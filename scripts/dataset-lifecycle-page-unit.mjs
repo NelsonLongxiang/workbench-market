@@ -20,6 +20,8 @@ ok('预检：有票却没到期时刻，当不像样', asPrecheck({ ...good, exp
 ok('预检：有阻断又有票，当不像样（不给确认）', asPrecheck({ ...good, blockers: [{ kind: 'view', view: 'v', block: 0 }] }) === null);
 const blocked = asPrecheck({ ...good, ticket: undefined, ticket_ref: undefined, expires_at: undefined, blockers: [{ kind: 'view', view: 'v', block: 0 }, { kind: 'report', dimension: 'weekly', reason: 'unresolvable' }] });
 ok('预检：有阻断时没有票，阻断照原样保留', blocked?.ticket === null && blocked.expires_at === null && blocked.blockers.length === 2 && blocked.blockers[1].reason === 'unresolvable');
+const safe = (f) => { try { return f(); } catch { return 'threw'; } };
+ok('预检：阻断不是数组当不像样回 null（不抛错、不卡在加载）', [undefined, null, 'x', { kind: 'view' }].every((v) => safe(() => asPrecheck({ ...good, ticket: undefined, blockers: v })) === null));
 ok('预检：阻断里有坏条目当不像样（不能当成没有阻断）', asPrecheck({ ...good, ticket: undefined, blockers: [{ kind: 'view' }, 7] }) === null);
 
 ok('阻断说法：视图块从 1 数，写下一步', blockerText({ kind: 'view', view: 'sales', block: 0 }) === '视图「sales」第 1 个块在用它：先在视图里改指别的数据集或删掉这个块，再预检');
