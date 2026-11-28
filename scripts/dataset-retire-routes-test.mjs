@@ -2,18 +2,21 @@
 /**
  * 数据集退役与恢复的接口（#1015 首版）：起隔离实例（假登录提供方，NODE_ENV=test），逐条看预检、短期确认票、确认、恢复和身份对抗。
  *
- *   一、谁进不了：没登录、管理口令、跨站、没有授予的员工、停用的账号，预检和确认都被拒；台不存在对没权限的人也是 403，不泄露存在
+ *   一、谁进不了：没登录、管理口令、跨站、没有授予的员工，预检和确认都被拒（停用账号在身份层即 401，本测试不单列；路由里「必须是启用的自然人」是纵深防御，见 PR 说明）；台不存在对没权限的人也是 403，不泄露存在
  *   二、预检：被现行视图引用的阻断并列出位置；没引用的发票；已退役的退役预检阻断；预检不带请求体
  *   三、确认：不复述名字、没理由、没操作号、带多余字段都 400；票错、票是别的人的、票是别的数据集的、票用过、数据集变了（视图修订）都 409
  *   四、退役：成功后普通读写、同名定义、查询都拒；列表里没有；「已退役」列表有；票只能用一次
  *   五、恢复：独立预检和确认；恢复后读写照旧、数据还在；退役中的数据集再退役预检阻断
- *   六、权限分档：预检、退役、恢复三个动作各自判权
+ *   六、数据集变了旧票作废
+ *   八、预检的阻断：现行报告绑定引用、读不出的报告槽、公共区数据集；未用票过多回 429
+ *   九、确认票模块：到期、只用一次、绑定、每账号上限
  */
 import { createServer } from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { readdirSync, statSync } from 'node:fs';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
 
@@ -56,7 +59,7 @@ async function boot() {
     let json = null; try { json = JSON.parse(text); } catch { /* 不是 JSON */ }
     return { status: res.status, text, json };
   };
-  return { base, host: new URL(base).host, call, log: () => log, db: () => new DatabaseSync(join(data, 'workbench-market.db'), { timeout: 5000 }) };
+  return { base, host: new URL(base).host, data, call, log: () => log, db: () => new DatabaseSync(join(data, 'workbench-market.db'), { timeout: 5000 }) };
 }
 
 try {
@@ -168,7 +171,48 @@ try {
   const staleCtx = await conf({ ...ok0, ticket: p7.json.ticket, operation_id: 'op-retire-0002' });
   check(staleCtx.status === 409, '预检之后视图改了（修订推进）：旧票 409，要重新预检', staleCtx.status);
 
-  console.log('七、确认票模块（到期、只用一次、绑定、数量上限）');
+  console.log('八、预检的阻断（直接往台库里造夹具：报告绑定、公共区列）');
+  const benchDbPath = (() => {
+    const walk = (dir) => readdirSync(dir).flatMap((n) => { const f = join(dir, n); return statSync(f).isDirectory() ? walk(f) : [f]; });
+    return walk(srv.data).filter((f) => /\.(db|sqlite)$/.test(f) && !f.endsWith('workbench-market.db')).find((f) => { try { const x = new DatabaseSync(f, { timeout: 5000 }); const ok = !!x.prepare("SELECT 1 FROM sqlite_master WHERE name = 'bs_dataset_catalog'").get(); x.close(); return ok; } catch { return false; } });
+  })();
+  check(!!benchDbPath, '（准备）找到台库文件', benchDbPath);
+  const bdb = new DatabaseSync(benchDbPath, { timeout: 10000 });
+  bdb.function('bench_protocol_v2', { deterministic: true }, () => 1); // 台库的协议守卫触发器要这个函数（和 bench-store-core.ts 同一写法）
+  bdb.exec('CREATE TABLE IF NOT EXISTS bs_report_bindings (dimension_id TEXT NOT NULL, version INTEGER NOT NULL, template_version INTEGER NOT NULL, slots TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (dimension_id, version))');
+  const bindReport = (dim, slots) => bdb.prepare('INSERT INTO bs_report_bindings (dimension_id, version, template_version, slots, created_by, created_at) VALUES (?, 1, 1, ?, ?, ?)').run(dim, JSON.stringify(slots), 'user:alpha', 1893456000000);
+  // 表单块（dataset 字段）引用数据集：预检同样阻断，位置带块序号（不只认取数块的 query.dataset）
+  const dpf = await srv.call('PUT', `${B}/datasets/form_orders`, { ...mgr, body: def });
+  const curView = await srv.call('GET', `${B}/view`, mgr);
+  const withForm = { ...doc, title: '台三版', views: [{ ...doc.views[0], blocks: [...doc.views[0].blocks, { type: 'form', dataset: 'form_orders', fields: ['id', 'region'] }] }] };
+  const pv = await srv.call('PUT', `${B}/view`, { ...mgr, body: { doc: withForm, base: curView.json?.view?.active_version, note: '加表单块引用 form_orders' } });
+  const rf = await pre('form_orders', mgr);
+  check(dpf.status === 200 && pv.status === 200 && rf.status === 200 && rf.json?.ticket === undefined && rf.json?.blockers?.some((x) => x.kind === 'view' && x.view === 'v' && x.block === 1), '表单块引用的数据集：预检列出视图阻断（块 1），不发票', { pv: pv.status, body: rf.text.slice(0, 200) });
+  // (a) 现行报告绑定的槽指向 used_orders 的那个块：预检要列出报告阻断（同时仍有视图阻断），不发票
+  bindReport('monthly', { orders: { view: 'v', block: 0, params: {}, columns: {} } });
+  const ra = await pre('used_orders', mgr);
+  check(ra.status === 200 && ra.json?.ticket === undefined && ra.json?.blockers?.some((x) => x.kind === 'report' && x.dimension === 'monthly' && x.reason === undefined) && ra.json?.blockers?.some((x) => x.kind === 'view'), '现行报告绑定引用它：预检列出报告阻断（含维度），不发票', ra.text.slice(0, 260));
+  const rb = await pre('old_orders', mgr);
+  check(rb.status === 200 && typeof rb.json?.ticket === 'string' && !rb.json?.blockers?.some((x) => x.kind === 'report'), '（对照）绑定没指向它的数据集：没有报告阻断，照常发票', rb.text.slice(0, 200));
+  // (c) 公共区数据集（带系统来源列）：首版不退役，预检阻断
+  const dp = await srv.call('PUT', `${B}/datasets/pub_orders`, { ...mgr, body: def });
+  const cat = bdb.prepare("SELECT columns FROM bs_dataset_catalog WHERE name = 'pub_orders'").get();
+  const cols = JSON.parse(String(cat.columns)); cols.push({ name: '_area', type: 'text', label: '写入方领域', required: true, system: true });
+  bdb.prepare("UPDATE bs_dataset_catalog SET columns = ? WHERE name = 'pub_orders'").run(JSON.stringify(cols));
+  const rd2 = await pre('pub_orders', mgr);
+  check(dp.status === 200 && rd2.status === 200 && rd2.json?.ticket === undefined && rd2.json?.blockers?.some((x) => x.kind === 'public_area' && x.reason === 'public_area_not_retirable'), '公共区数据集：预检以 public_area_not_retirable 阻断，不发票', rd2.text.slice(0, 260));
+  // (d) 同一账号未用的票攒到上限：路由回 429，不再发票
+  let tooMany = null, issued = 0;
+  for (let i = 0; i < 15 && !tooMany; i++) { const x = await pre('old_orders', mgr); if (x.status === 429) tooMany = x; else if (x.json?.ticket) issued++; }
+  check(!!tooMany && tooMany.json?.error === 'retire_ticket_limit' && issued <= 10, '未用的票攒满：预检回 429 retire_ticket_limit，不再发票（最多 10 张）', { issued, got: tooMany?.status });
+
+  // (b) 读不出的报告槽（放在最后：报告绑定表是只追加的，造了就删不掉，之后 old_orders 的预检都会被它挡住）：也算阻断（解析失败继续阻断退役），标 unresolvable
+  bindReport('broken', { x: { view: 'no-such-view', block: 9, params: {}, columns: {} } });
+  const rc = await pre('old_orders', mgr);
+  check(rc.status === 200 && rc.json?.ticket === undefined && rc.json?.blockers?.some((x) => x.kind === 'report' && x.dimension === 'broken' && x.reason === 'unresolvable'), '现行报告槽读不出来：预检以 unresolvable 阻断，不发票', rc.text.slice(0, 260));
+  bdb.close();
+
+  console.log('九、确认票模块（到期、只用一次、绑定、数量上限）');
   const { issueRetireTicket, takeRetireTicket, RETIRE_TICKET_TTL_MS } = await import('../server/src/dataset-retire-tickets.ts');
   const bind = (o = {}) => ({ action: 'retire', actor: 'user:u1', bench: 'demo', benchCreatedAt: 1, dataset: 'ds', contextSha256: 'c1', ...o });
   const i1 = issueRetireTicket(bind(), 1000);
