@@ -42,7 +42,7 @@ const seeded = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarni
   const { db } = await import(${JSON.stringify(pathToFileURL(join(ROOT, 'server/src/db.ts')).href)});
   db.prepare("INSERT INTO a2a_peers (id, root_url, zone, name, status, key_fingerprint, registered_by, registered_at, updated_at) VALUES ('peer-home', '${PEER}', 'zone', '', 'active', '${FP}', 'seed', '0', '0')").run();
   const now = Date.now();
-  const seat = (team, n) => ({ team, seat: 'zone/0000000' + n, seat_id: 'seat-0000000' + n, name: '合成总工' + n, role: 'router', online: true, queued: 0, last_active_at: new Date(now).toISOString() });
+  const seat = (team, n) => ({ team, seat: 'zone/0000000' + n, seat_id: 'seat-0000000' + n, name: '合成总工' + n, role: 'router', online: true, active: 0, queued: 0, last_active_at: new Date(now).toISOString() });
   console.log('ROSTER ' + recordRoster({ host: '${HOST}', peerRoot: '${PEER}', keyFingerprint: '${FP}', peerZone: 'zone', reportedAt: new Date(now).toISOString(), seats: [seat('zone/canvas/team-a', 'a'), seat('zone/canvas/team-b', 'b')], now }));
   process.exit(0);`], { env, encoding: 'utf8' });
 if (!/ROSTER recorded/.test(seeded.stdout)) { console.error('名册记不上：' + seeded.stdout + seeded.stderr.slice(-800)); process.exit(1); }
