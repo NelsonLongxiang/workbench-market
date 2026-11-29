@@ -67,6 +67,11 @@
       "GET /api/bench-views/:bench/reports/:dimension/binding  -> bench-store.report-read  read  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "PUT /api/bench-views/:bench/reports/:dimension/binding  -> bench-store.report-bind  write  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "POST /api/bench-views/:bench/reports/:dimension/binding/stop  -> bench-store.report-bind-stop  decide  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
+      "GET /api/bench-views/:bench/retired-datasets  -> bench-store.dataset-lifecycle-precheck  decide  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
+      "POST /api/bench-views/:bench/datasets/:name/retire/precheck  -> bench-store.dataset-lifecycle-precheck  decide  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
+      "POST /api/bench-views/:bench/datasets/:name/retire  -> bench-store.dataset-retire  decide  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
+      "POST /api/bench-views/:bench/datasets/:name/restore/precheck  -> bench-store.dataset-lifecycle-precheck  decide  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
+      "POST /api/bench-views/:bench/datasets/:name/restore  -> bench-store.dataset-restore  decide  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "POST /api/bench-views/:bench/reports  -> bench-store.report-generate  write  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "GET /api/bench-views/:bench/reports  -> bench-store.report-read  read  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "GET /api/bench-views/:bench/reports/:id  -> bench-store.report-read  read  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
@@ -133,6 +138,9 @@
       "DELETE /api/departments/:id  -> department.delete  admin",
       "PUT /api/departments/:id/members/:principal  -> department.member-add  admin",
       "DELETE /api/departments/:id/members/:principal  -> department.member-remove  admin",
+      "GET /api/teams/seat-session  -> team.seat-session-read  read  （状态码不代表授权：由路由按发起人、当前席位及团队关系判定；节点状态也会拒绝）",
+      "POST /api/teams/seat-session  -> team.seat-session-write  write  （状态码不代表授权：由路由按发起人、当前席位及团队关系判定；节点状态也会拒绝）",
+      "POST /api/teams/seat-session/pair  -> team.seat-session-pair  admin  （状态码不代表授权：由路由判市场属主，并核当前对端登记与配对状态）",
       "GET /api/teams  -> team.list  read",
       "GET /api/teams/mine  -> team.mine  read",
       "GET /api/teams/events  -> team.events  read  （状态码不代表授权：按关系判：管理员、管理层看全部，团队负责人看自己的团队，本人看自己的分配（按对象的范围，统一判定还不认，L13）；读不到的按不存在回）",
@@ -808,9 +816,24 @@
         "scoped": "write"
       },
       {
+        "action": "bench-store.dataset-lifecycle-precheck",
+        "global": "decide",
+        "scoped": null
+      },
+      {
         "action": "bench-store.dataset-list",
         "global": "write",
         "scoped": "write"
+      },
+      {
+        "action": "bench-store.dataset-restore",
+        "global": "decide",
+        "scoped": null
+      },
+      {
+        "action": "bench-store.dataset-retire",
+        "global": "decide",
+        "scoped": null
       },
       {
         "action": "bench-store.form-submit",

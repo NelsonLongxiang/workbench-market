@@ -364,6 +364,14 @@ body {
 .wm-bm-acts { display: inline-flex; gap: var(--wm-space-2); }
 .wm-bm-tools { display: inline-flex; flex-wrap: wrap; gap: var(--wm-space-1); }
 .wm-bm-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.wm-ds-intro { margin: 0 0 var(--wm-space-4); }
+.wm-ds-section { margin-bottom: var(--wm-space-6); }
+.wm-ds-n { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); font-weight: normal; }
+.wm-ds-note { margin: var(--wm-space-3) 0; }
+.wm-ds-blockers { margin: 0; padding-left: var(--wm-space-4); }
+.wm-ds-confirm { display: flex; flex-direction: column; gap: var(--wm-space-3); margin: var(--wm-space-3) 0 var(--wm-space-6); }
+.wm-ds-field { display: flex; flex-direction: column; gap: var(--wm-space-1); }
+.wm-ds-err { margin-top: var(--wm-space-3); }
 .wm-bm-block { margin-top: var(--wm-space-6); }
 .wm-bm-gap { margin-bottom: var(--wm-space-2); }
 .wm-bm-gap-l { margin-left: var(--wm-space-2); }
@@ -791,7 +799,11 @@ body { background: var(--wm-color-page); }
 .wm-team-member-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .wm-team-member-meta { display: flex; justify-content: space-between; gap: var(--wm-space-2); font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
 .wm-team-assigned { color: var(--wm-color-text); }
-.wm-team-member-ops { display: flex; justify-content: flex-end; gap: var(--wm-space-2); margin-top: var(--wm-space-1); }
+.wm-team-member-ops { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--wm-space-2); margin-top: var(--wm-space-1); }
+.wm-seat-session { width: 100%; }
+.wm-seat-session-entries { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--wm-space-2); }
+.wm-seat-session-entry { border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); padding: var(--wm-space-2) var(--wm-space-3); }
+.wm-seat-session-entry > div { white-space: pre-wrap; overflow-wrap: anywhere; }
 .wm-team-assign-body { display: flex; flex-direction: column; gap: var(--wm-space-2); }
 .wm-team-assign-select { width: 100%; }
 .wm-team-dot { flex: none; width: 8px; height: 8px; border-radius: var(--wm-radius-full); background: var(--wm-color-border); }

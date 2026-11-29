@@ -214,6 +214,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/bench-mcp-ui-browser.mjs
+      - name: 数据集退役与恢复页（#1015：真实后端＋浏览器——没授予只看到说法·被引用的阻断写清在哪·复述名字和理由·预检后变了要重新预检·恢复后数据一行不少）
+        env:
+          PYTHON: python
+        run: node scripts/dataset-lifecycle-browser.mjs
       - name: 设置页「个人令牌」真实闭环（#1063：属主签发·原文只显示一次·不进存储与地址·不带管理口令·刷新后看不到·名字重复照说·撤销后 401·非属主只见说明；个人令牌接口不截）
         env:
           PYTHON: python
@@ -322,6 +326,8 @@ jobs:
           echo "::endgroup::"
           echo "单测与对抗组退出码 $rc；变异测试退出码 $mutation"
           [ "$rc" -eq 0 ] && [ "$mutation" -eq 0 ]
+      - name: 团队席位会话（配对、发送前复核、关闭出站）
+        run: node scripts/seat-sessions-smoke.mjs && node scripts/seat-sessions-smoke.mjs --outbound-off
   upgrade-smoke:
     # 线上发布分支的库换成这份代码启动两次（自检、只加不改、幂等、回填），再退回发布分支能读能写；全程合成数据、只听回环
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
@@ -689,6 +695,8 @@ jobs:
         run: node scripts/report-page-unit.mjs && node scripts/report-image-unit.mjs
       - name: 台的 MCP 授权页单测（#904：状态·读写·授予从哪来·驳回要理由·没成的说法·应答不像样不当空·网关页「台上的申请」的行）
         run: node scripts/bench-mcp-page-unit.mjs
+      - name: 数据集退役与恢复页单测（#1015：应答不像样不当空·阻断写在哪怎么解·复述名字和理由·凭据剩余·没成的说法）
+        run: node scripts/dataset-lifecycle-page-unit.mjs
       - name: 身份变了以后页面重读单测（纯函数——认人只认 /api/auth/me·不通和 502 不算·合并去抖·世代号；单列一步）
         run: node scripts/session-watch-unit.mjs
       - name: 技能正文里写到的 MCP 工具名都在工具目录里（对照 surfaces/mcp-tools.json）
@@ -729,6 +737,10 @@ jobs:
         run: node scripts/spa-asset-rewrite-smoke.mjs
       - name: 控制面冒烟（#292 M1：浏览器管理写只认控制面·本机 CLI 保留·反代按远程·控制面围栏）
         run: node scripts/control-surface-smoke.mjs
+      - name: 冒烟脚本取端口共享件（系统分配、不重复、相邻预留、只对端口原因重试）
+        run: node scripts/free-port-test.mjs
+      - name: 数据集退役与恢复接口（#1015 首版：预检发短期确认票、确认和恢复各判权、数据集变了旧票作废、身份对抗）
+        run: node scripts/dataset-retire-routes-test.mjs
       - name: 远程写总门大小写一致性（/API/… 不能绕过口令）
         run: node scripts/api-gate-case-smoke.mjs
       - name: 安全对抗例组（PASS / SKIP / NEEDS-MATERIAL 分列）

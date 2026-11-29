@@ -281,6 +281,8 @@ GET              /api/health/ready              就绪：含 LayerFS 探测（�
 | 出站管理面 `GET /api/a2a/state`、`POST /api/a2a/send` | `server/src/routes/a2a-outbound.ts`，只给管理员；send 只发给对端登记表里状态为 active 的对端 |
 | 对端登记表 `/api/a2a/peers` | `server/src/routes/a2a-peers.ts`，登记时验签并钉住公钥 |
 | 团队名册 `GET /api/a2a/teams` | `server/src/routes/a2a-roster.ts` |
+| 团队席位会话 `/api/teams/seat-session` | GET 带 `host, team, seat, seat_id` 和可选的 `before, limit, chars`，返回 `entries, total, from, to, stale`。向前翻页用 `before=from`。POST 带同样的席位键、每次操作的 `request_id` 和 `action` 取 `steer`、`queue` 或 `stop`，前两项另传 `text`。本人或团队负责人凭同源登录会话调用。 |
+| 对端会话配对 `POST /api/teams/seat-session/pair` | 市场属主传 `{action:"start", peer_id}` 取得短码和配对句柄。节点属主确认短码后，市场属主传 `{action:"poll", handle}`，市场领取并保存限定范围的委托。需要服务端凭据库已解锁。 |
 
 名片上声明的能力（`canvasMemberProvenance`、`progressReceipts`、`teamRoster`、`directedSeats`）各有一个开关，见上方环境变量。
 要让 superagent 团队接市场派的工，节点侧怎么配（把市场加成团队画布的远端成员等）以上游的
@@ -434,6 +436,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   skill-snap-path.ts（技能快照的磁盘相对路径，只此一处：`skill-snapshots/<encodeURIComponent(全 slug)>/v<n>`；服务端发布和 scripts/skill-import.mjs、scripts/skill-upload-one.mjs 写快照都用它，snapshot_path 存这个相对形，跨源同名技能各有各的目录，#183、#810）
   upload-tickets.ts（MCP 上传票：先申请、再直传——票只存 sha256、只能用一次、10 分钟过期、每会话 20 张、全局 1000 张，只在内存里；发票在 skill_file_put / app_files_upload 不带内容时，用票在 PUT /api/mcp-rest/uploads/<票>）
   download-tickets.ts（MCP 附件短时下载票：app_files_list 带 ticket_for_id 申请——只读、只绑一份文件和发票的会话，票只存 sha256、2 分钟过期、默认 1 次最多 5 次、每会话 20 张、全局 1000 张，只在内存里；用票在 GET /api/mcp-rest/downloads/<票>，用票时再核会话、授权、台和文件）
+  dataset-retire-tickets.ts（数据集退役、恢复的短期确认票，#1015 首版：预检发、确认用一次；只存 sha256、5 分钟过期、绑动作、账号、台、数据集和当时的整套上下文摘要，每账号最多 10 张、全局 500 张，只在内存里）
   upload-file-name.ts（上传文件名的统一规则：台文件的 base64、上传票、REST 原始字节、两个 multipart 入口、工作项附件、SOP 运行文件共用，技能包路径和台与 SOP 源码发布的路径逐段用；拒路径分隔符、控制字符、DEL、方向控制符）
   redis.ts（Redis 连接和 SOP 执行实例的热态：连接只有这一条；SOP 的读写经共用状态层的 sop 句柄，只碰 wm:sop: 开头的键）
   request-person.ts  这个请求是哪个人：只经身份服务认请求带的登录凭据（登录提供方的会话或市场会话），主体须是启用的人；认不出就是没有，调用方照常放行（任务中心建录入、发布用）
@@ -519,6 +522,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   custom-role.ts（自定义角色：Cordis 服务 `customRoles`·从内置预设复制、改、删、属主放行、导出·每步留痕·带来管理类或决定类权限的要属主放行）
   department.ts（部门：Cordis 服务 `departments`·部门清单、负责人、成员归属、职能代号·部门标识即授予范围 dept:<标识>·还有没结束的部门授予时不能删）
   team.ts（团队与分配：Cordis 服务 `teams`·团队登记（认领、挂部门）、负责人（另外指定的加所挂部门的负责人）、成员分配（起止时间、同一席位只有一条生效、按时间点查那时归谁）·键和节点名册一致·认领、负责人、分配记下节点的根地址和完整指纹（peer_root、key_fingerprint），用时和名册、对端登记核对，对不上的不算数（状态 node-changed，「等你拍板」的团队归属给管理层列出来）·状态读的时候推·每步留痕 team_events）
+  seat-sessions.ts（团队席位会话：对端限有效节点和当前完整指纹，属主配对后将限范围委托交给服务端凭据库。登录人按分配和负责人关系核权，通过 sdk/user 翻页、插话、排队和停止，日志只留人、目标、动作及状态）
   team-binding-sql.ts（团队归属绑节点的核对条件 boundSql：只有 SQL 文本、不引任何服务，team.ts 和 bench-registry.ts 共用）
   relation-proposal.ts（关系的提议：Cordis 服务 `relationProposals`·部门负责人、团队负责人只有属主能确认，团队认领到部门要管理层或接收部门的负责人确认·提议期间关系不存在、不带来权限·确认接口和页面的 can_approve 共用 confirmRefusal）
   dept-lead-grant.ts（部门负责人的字段和授予一起落：属主确认、属主直接指定时同一事务里写负责人字段、发这个部门范围的 dept-lead 授予并记进 dept_lead_grants；换人、移除只收回记着的那条；字段单独不带来权力，只有字段的是「待属主放行」，启动时补记一条负责人提议给属主）
@@ -595,7 +599,7 @@ server/src/routes/    按域分的路由模块，各带一个注册函数（一�
   work-item-attachments.ts（「安排一件事」的附件：PUT /api/work-items/attachments/:name 登录的人传原始字节（X-Content-SHA256 核对、100MB 上限）；GET /api/work-items/:id/attachments/:aid 看得到这件事项的人才拿得到；GET /api/workbench-events/:id/attachments/:aid 接单节点凭回执令牌取件；读不到的一律 404）
   workbenches.ts（工作台 /api/workbenches、/api/check-all）
   workbench-vars.ts（工作台变量与常量的五条路由 /api/workbenches/:id/vars：列表、读、留痕、写、删；查台和判权的外壳、读写规则留在 server/src/workbench-vars.ts，经参数传进来）
-web/src/        pages/（Home/Market/Sops/Types/Settings/UseEntry/UseWorkbench/BenchPage/BenchReports/BenchMcp/BenchMcpRequests/Cockpit/McpGateways/Skills/SopSpace/SopRunDetail/Vault/OwnerPending/Attention/WorkItem/WorkItems/NotYet，子目录 market/access/knowledge/team/dev） bench-mcp-view.ts（台的 MCP 授权页 /bench-mcp/<台> 和 MCP 网关页「台上的申请」的状态、读写、授予从哪来、驳回检查、错误说法，纯函数） report-page-view.ts（报告页 /use/<卡片 id>/reports 的地址、按事物分组、并排取哪几份、回应接在谁后面，纯函数） work-items-view.ts（事项列表的分组、计数、行说明，纯函数） home-view.ts（全景首页的行、格子、总结句，纯函数） work-item-view.ts（事项详情页的提示、进展、结果解析，纯函数） NotYet.tsx（还没有数据来源的入口：说清要显示什么、在等哪项接口） components/（Shell.tsx 外壳：侧栏与主区卡片；WmPage.tsx 页面骨架：顶栏与内容区） admin-token.ts（统一口令注入）
+web/src/        pages/（Home/Market/Sops/Types/Settings/UseEntry/UseWorkbench/BenchPage/BenchReports/BenchMcp/BenchMcpRequests/BenchDatasets/Cockpit/McpGateways/Skills/SopSpace/SopRunDetail/Vault/OwnerPending/Attention/WorkItem/WorkItems/NotYet，子目录 market/access/knowledge/team/dev） bench-mcp-view.ts（台的 MCP 授权页 /bench-mcp/<台> 和 MCP 网关页「台上的申请」的状态、读写、授予从哪来、驳回检查、错误说法，纯函数） dataset-lifecycle-view.ts（数据集退役与恢复页 /bench-datasets/<台> 的应答整形、阻断说法、复述确认、凭据剩余、错误说法，纯函数） report-page-view.ts（报告页 /use/<卡片 id>/reports 的地址、按事物分组、并排取哪几份、回应接在谁后面，纯函数） work-items-view.ts（事项列表的分组、计数、行说明，纯函数） home-view.ts（全景首页的行、格子、总结句，纯函数） work-item-view.ts（事项详情页的提示、进展、结果解析，纯函数） NotYet.tsx（还没有数据来源的入口：说清要显示什么、在等哪项接口） components/（Shell.tsx 外壳：侧栏与主区卡片；WmPage.tsx 页面骨架：顶栏与内容区） admin-token.ts（统一口令注入）
 deploy/         Dockerfile.market（多阶段·非 root·HEALTHCHECK） docker-compose.yml（回环默认·LayerFS 必需·layerfs-p0 测试替身走 profile） docker-compose.control.yml（可选管理端口·回环） layerfs-svc.mjs
 docs/           layerfs-service-contract-v0/v1.md（LayerFS 服务契约） data-views.md（数据视图：模块化渲染组件、每台一份数据、经 MCP 更新；设计稿起步，各步进度见文内第十、十三节）
 data/           SQLite 数据文件（git 忽略）
