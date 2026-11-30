@@ -79,7 +79,8 @@ with sync_playwright() as p:
     details = pg.evaluate("[...document.querySelectorAll('.wm-mkt-cell')].map(c=>[c.querySelector('[data-testid=mkt-card]').dataset.kind, c.querySelector('[data-testid=mkt-detail]')?.getAttribute('href')||''])")
     check('工作台卡片右上角有「详情」入口去 /market/wb/<id>，流程卡片没有；卡片本身照旧去打开', sorted(h for k, h in details if k == '工作台') == sorted(f'/market/wb/{w["id"]}' for w in wbs) and all(h == '' for k, h in details if k != '工作台'), details)
     descs = pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-card]')].map(e=>e.querySelector('.wm-mkt-desc')?.innerText.trim()||'')")
-    check('每张卡片都有说明区：没有说明的写「还没有说明」', all(d for d in descs), descs)
+    missing_descs = pg.locator('.wm-mkt-desc-none').all_inner_texts()
+    check('每张卡片都有说明区：未填的明确写「待补说明」', all(d for d in descs) and len(missing_descs) >= 2 and all(d.strip() == '待补说明' for d in missing_descs), descs)
     bottoms = pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-card]')].slice(0,3).map(e=>Math.round(e.getBoundingClientRect().bottom))")
     check('同一排卡片底部对齐', len(set(bottoms)) == 1, bottoms)
 

@@ -1,6 +1,6 @@
 """单个台的详情（/market/wb/:id）浏览器回归；由 scripts/sider-menu-browser.mjs 起合成实例后调用，参数为配置 JSON 路径。
 合成实例里登记了两个工作台（读实例真的）；读不到、停用这几种用 page.route 截下的合成应答。
-  · 头部：名字、类别、在线状态；说明（没有写「还没有说明」）；「打开」去 /use/<id>；
+  · 头部：名字、类别、在线状态；说明（未填时写「待补说明」）；「打开」去 /use/<id>；
   · 不是管理员：没有「管理」那一栏，写一句由管理员来；
   · 不在了（404、台号不对）/ 没权限（403）/ 读不到（500，能再试一次）各说各的；停用的台对不是管理员的人只说已停用、没有「打开」；
   · 管理员：立即检测发 POST /check；编辑回到管理页那一行（?q=台名，表里只剩这一行）；停用先确认，「再想想」不发请求，确认才发 PUT {enabled:false}。
@@ -66,7 +66,8 @@ with sync_playwright() as p:
     check('从卡片右下角的「详情」进来：地址是 /market/wb/<id>，名字对', pg.url.endswith(f'/market/wb/{W["id"]}') and pg.locator('[data-testid=wbd-name]').inner_text().strip() == W['name'], pg.url)
     crumb = pg.locator('.wm-top-crumb').inner_text().replace('\n', ' ')
     check('顶栏「工作台市场 / 台名」', '工作台市场' in crumb and W['name'] in crumb, crumb)
-    check('头部有在线状态；说明区有字（没有说明写「还没有说明」）', pg.locator('[data-testid=wbd-status]').count() == 1 and pg.locator('[data-testid=wbd-desc]').inner_text().strip() != '')
+    expected_desc = str(W.get('description') or '').strip() or '待补说明'
+    check('头部有在线状态；有说明显示原文，未填时写待补说明', pg.locator('[data-testid=wbd-status]').count() == 1 and pg.locator('[data-testid=wbd-desc]').inner_text().strip() == expected_desc)
     check('不是管理员：没有「管理」那一栏，写一句由管理员来', pg.locator('[data-testid=wbd-admin]').count() == 0 and pg.locator('[data-testid=wbd-readonly]').count() == 1)
     pg.locator('[data-testid=wbd-open]').click(); pg.wait_for_url(re.compile(rf'/use/{W["id"]}$'))
     check('「打开」去 /use/<id>', pg.url.endswith(f'/use/{W["id"]}'))

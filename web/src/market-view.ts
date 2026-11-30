@@ -160,7 +160,7 @@ export function searchEmptyText(query: string, tab: MarketTab): string {
 }
 
 /** 没有说明的卡片在说明区写这一句（卡片等高、同一排底部对齐） */
-export const NO_DESCRIPTION = '还没有说明';
+export const NO_DESCRIPTION = '待补说明';
 
 /** 标签行只放类别以外的标签（类别已经是上面的分类页签了）；没有就不显示这一行 */
 export function extraTags(c: MarketCard): string[] {

@@ -42,7 +42,7 @@ ok('技能：应答是 { items } 也认；别的形状按空', skillCards({ item
 
 // 标签行、说明
 ok('标签行：只放类别以外的标签；只有类别时是空的（页面不显示这一行）', J(extraTags({ kind: '工作台', tags: ['工作台', '财务'] })) === '["财务"]' && extraTags({ kind: '流程', tags: [] }).length === 0);
-ok('没有说明的卡片写一句中性的话', NO_DESCRIPTION === '还没有说明');
+ok('没有说明的卡片写待补说明，不补造业务内容', NO_DESCRIPTION === '待补说明');
 
 // 分类与关键词过滤
 const all = [...wbs, ...sops, ...sks];
