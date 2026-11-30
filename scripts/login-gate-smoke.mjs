@@ -17,6 +17,7 @@
  *   G10 off：匿名照旧可读、不跳登录、health 报 off；口令轮换后旧 cookie 失效；非法开关值拒绝启动 */
 import { freePort } from './lib/free-port.mjs';
 import { spawn } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { networkInterfaces } from 'node:os';
@@ -200,8 +201,29 @@ try {
     ok('G5 凭证换到别的台 → 拦', other.status === 401, `${other.status}`);
     const forged = cap.slice(0, -1) + (cap.endsWith('0') ? '1' : '0');
     ok('G5 篡改凭证 → 拦', (await req(B, 'GET', `/apps/gate-app/~wm/${forged}/app.js`, SUB)).status === 401);
-    const expired = (Math.floor(Date.now() / 1000) - 10).toString(36) + '.' + cap.split('.')[1];
-    ok('G5 过期凭证（签名不符）→ 拦', (await req(B, 'GET', `/apps/gate-app/~wm/${expired}/app.js`, SUB)).status === 401);
+    const alteredExpiry = (Math.floor(Date.now() / 1000) - 10).toString(36) + '.' + cap.split('.')[1];
+    ok('G5 篡改到期时刻但沿用原签名 → 拦', (await req(B, 'GET', `/apps/gate-app/~wm/${alteredExpiry}/app.js`, SUB)).status === 401);
+    // #266 A12：只改时间不重签会先被签名校验拦住，不能证明到期检查有效。
+    // 只使用本次 start() 创建的隔离实例密钥；不读取现有实例或生产凭据，也不输出密钥/票值。
+    const fixtureKey = readFileSync(join(E.DATA, '.wm-login-gate.key'), 'utf8').trim();
+    const signedAt = (seconds) => {
+      const exp = seconds.toString(36);
+      const sig = createHmac('sha256', fixtureKey).update(`av1|gate-app|${exp}`, 'utf8').digest('hex').slice(0, 32);
+      return `${exp}.${sig}`;
+    };
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const validSigned = signedAt(nowSeconds + 3600), expiredSigned = signedAt(nowSeconds - 60);
+    const validJs = await req(B, 'GET', `/apps/gate-app/~wm/${validSigned}/app.js`, SUB);
+    const validFile = await req(B, 'GET', `/api/apps/gate-app/files/${fileId}?wm_av=${validSigned}`, REMOTE);
+    ok('G5/A12 同一合成签名器签出的未过期凭证：子资源与附件均 200 且内容正确',
+      validJs.status === 200 && (await validJs.text()).includes('GATE_APP') && validFile.status === 200 && (await validFile.text()) === 'synthetic file body');
+    const expiredJs = await req(B, 'GET', `/apps/gate-app/~wm/${expiredSigned}/app.js`, SUB);
+    const expiredFile = await req(B, 'GET', `/api/apps/gate-app/files/${fileId}?wm_av=${expiredSigned}`, REMOTE);
+    const expiredHead = await req(B, 'HEAD', `/api/apps/gate-app/files/${fileId}?wm_av=${expiredSigned}`, REMOTE);
+    ok('G5/A12 签名正确但已过期：子资源、附件 GET 与 HEAD 均 401，不给内容',
+      expiredJs.status === 401 && expiredFile.status === 401 && expiredHead.status === 401
+      && (await expiredJs.json()).error === 'login_required' && (await expiredFile.json()).error === 'login_required'
+      && (await expiredHead.text()) === '', `${expiredJs.status}/${expiredFile.status}/${expiredHead.status}`);
     const top = await req(B, 'GET', capBase + '/', PAGE);
     ok('G5 凭证地址不能当顶层页面匿名打开 → 302 登录（next 去掉凭证）', top.status === 302 && top.headers.get('location') === `/login?next=${encodeURIComponent('/apps/gate-app/')}`, `${top.status} ${top.headers.get('location')}`);
     const frame = await req(B, 'GET', capBase + '/', { ...REMOTE, accept: 'text/html', 'sec-fetch-dest': 'iframe' });
