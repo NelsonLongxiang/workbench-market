@@ -110,7 +110,12 @@ const positives = {
   gantt: { type: 'gantt', query: { dataset: 'tasks' }, id_col: 'id', label_col: 'name', start_col: 'start', end_col: 'due', deps_col: 'deps', role_col: 'role', status_col: 'st', done_values: ['done'], progress_col: 'pct', group_col: 'role', detail_cols: ['st'], value_labels: { st: { done: '完成' } } },
   records: { type: 'records', query: { dataset: 'd3' }, title_col: 't', badges: ['st'], fields: ['who'], details: ['note'], date_col: 'day', links: [{ col: 'url', label: '查看依据' }], page_size: 20, value_labels: { st: { open: '进行中' } }, empty_text: '暂无事项' },
 };
-for (const t of BLOCK_TYPES) assert.deepEqual(validateViewDoc(docOf([positives[t]]), datasets), [], `${t} 正例须过`);
+for (const t of BLOCK_TYPES) {
+  assert.deepEqual(validateViewDoc(docOf([positives[t]]), datasets), [], `${t} 正例须过`);
+  assert.deepEqual(validateViewDoc(docOf([{ ...positives[t], key: "stable-block" }]), datasets), [], `${t} 可用稳定 key`);
+}
+assert.ok(validateViewDoc(docOf([{ ...positives.table, key: "same" }, { ...positives.table, key: "same" }]), datasets).some(x => x.includes("重复")));
+assert.ok(validateViewDoc(docOf([{ ...positives.table, key: "../bad" }]), datasets).some(x => x.includes("key")));
 // 任务图的特征反例：聚合查询、写了 limit 或 offset、依赖或角色列不是文本、进度不是数值、缺角色列、done_values 没配状态列、方向不对
 {
   const base = { type: 'dag', query: { dataset: 'tasks' }, id_col: 'id', label_col: 'name', deps_col: 'deps', role_col: 'role' };

@@ -59,6 +59,8 @@ export const BLOCK_CONTRACT: Record<BlockType, { keys: readonly string[]; requir
   flow: { keys: ['type', 'title', 'span', 'query', 'id_col', 'label_col', 'deps_col', 'role_col', 'status_col', 'done_values', 'progress_col', 'source_col', 'group_col', 'detail_cols', 'direction', 'shape_col', 'value_labels', 'column_labels'], required: ['type', 'query', 'id_col', 'label_col', 'deps_col', 'role_col'],
     note: '流程图，只读。键同任务图 dag，另可给 shape_col（文本列：step 步骤、decision 判断画成菱形；起点、终点由角色列定）。与 dag 的不同：允许循环（如「审核不过 → 退回修改」），回边画成弯线，不因有环挡图；没有出口的循环报「走不到终点」；依赖写成 a=说法 或 ?a=说法 时，说法画在边上' },
 };
+// 可选稳定身份仅用于保存/绑定兼容，不把界面当前 bN 索引锚点冒作持久 key。
+for (const contract of Object.values(BLOCK_CONTRACT)) contract.keys = [...contract.keys, 'key'];
 /** 视图描述整体的契约（view_put 的 doc 参数从这里生成；上限与校验同源） */
 export const VIEW_DOC_CONTRACT = {
   titleMax: 64,
@@ -101,9 +103,15 @@ export function validateViewDoc(doc: unknown, datasets: Map<string, DatasetDef>)
     const declared = new Set<string>();
     for (const b of view.blocks) if (isObj(b) && b.type === 'filter-bar' && Array.isArray(b.fields)) for (const f of b.fields) if (isObj(f) && typeof f.name === 'string') declared.add(f.name);
 
+    const blockKeys = new Set<string>();
     view.blocks.forEach((block: unknown, bi: number) => {
       const at = `${vAt}第 ${bi + 1} 个组件`;
       if (!isObj(block)) { errs.push(`${at} 须为对象`); return; }
+      if (block.key !== undefined) {
+        if (typeof block.key !== 'string' || !VIEW_KEY_RE.test(block.key)) errs.push(at + '：块 key 须为小写字母开头、字母数字连字符，最多32字符');
+        else if (blockKeys.has(block.key)) errs.push(at + '：块 key 在同一视图内重复');
+        else blockKeys.add(block.key);
+      }
       const type = block.type;
       if (typeof type !== 'string' || !(BLOCK_TYPES as readonly string[]).includes(type)) { errs.push(`${at}：不认识的组件类型 ${String(type).slice(0, 40)}（现有：${BLOCK_TYPES.join('、')}）`); return; }
       if (block.title !== undefined && !isText(block.title, 64, 0)) errs.push(`${at}：title 须为 64 个字符以内的文本`);
