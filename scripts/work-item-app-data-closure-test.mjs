@@ -1,0 +1,178 @@
+#!/usr/bin/env node
+/** #1087 offline batches on a synthetic real schema; no production or external systems. */
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { spawn } from './owned-script-fixture.mjs';
+import { freePort } from './lib/free-port.mjs';
+import { mkdirSync, mkdtempSync, readFileSync, existsSync } from 'node:fs';
+import { resolve, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { APP_DATA_CLOSE_REASON, APP_DATA_CLOSURE_SOURCE, previewAppDataClosure, updateAppDataClosure } from '../server/src/services/work-item-app-data-closure.ts';
+
+const task = resolve('tmp/work-item-app-data-closure-test');
+mkdirSync(task, { recursive: true });
+const fixture = mkdtempSync(join(task, 'run-'));
+process.env.DATA_DIR = fixture;
+process.env.MARKET_PUBLIC_URL = 'http://market.synthetic.invalid';
+const file = join(fixture, 'workbench-market.db');
+const { db } = await import('../server/src/db.ts');
+const { root } = await import('../server/src/root-context.ts');
+const { initWorkbenchEvents } = await import('../server/src/workbench-events.ts');
+const { WorkItemService, nextState } = await import('../server/src/services/work-item.ts');
+initWorkbenchEvents();
+let serial = 0, checks = 0;
+const check = (name, fn) => { fn(); checks++; console.log('PASS ' + name); };
+function seed(conn, opts = {}) {
+  const n = ++serial, event = 'wbe-closure-' + n, id = 'wi_' + event;
+  const eventId = Number(conn.prepare("INSERT INTO workbench_events (event_id,source,workbench,item,context_id,submitter_kind,submitter,form_version,data_sha256,dispatch,routed) VALUES (?,'app-data','synthetic-closure',?,?, 'unverified','private-person@example.invalid',1,?,?,'default')")
+    .run(event, 'item:' + n, 'context:' + n, 'a'.repeat(64), opts.dispatch ?? 0).lastInsertRowid);
+  const recorded = Number(conn.prepare("INSERT INTO workbench_event_log (event_id,actor,action,detail) VALUES (?,'market','recorded','{}')").run(event).lastInsertRowid);
+  const queued = opts.note === false ? null : Number(conn.prepare("INSERT INTO workbench_event_log (event_id,actor,action,detail) VALUES (?,'market','queued','{}')").run(event).lastInsertRowid);
+  conn.prepare("INSERT INTO work_items (id,title,created_by,source_kind,source_ref,event_id,context) VALUES (?,'FORBIDDEN TITLE','unverified:private-person@example.invalid',?,?,?,'{}')").run(id, opts.kind ?? 'app-data', event, eventId);
+  conn.prepare("INSERT INTO work_item_log (item_id,fact,fact_source,fact_id,from_state,to_state,actor,detail) VALUES (?,'create','workbench-events',?,'draft','draft','market','{}')").run(id, String(recorded));
+  if (queued !== null) conn.prepare("INSERT INTO work_item_log (item_id,fact,fact_source,fact_id,from_state,to_state,actor,detail) VALUES (?,'note','workbench-events',?,'draft','draft','market',?)")
+    .run(id, String(queued), JSON.stringify({ note: opts.note ?? 'undispatched' }));
+  return { id, event, eventId };
+}
+const good = [seed(db), seed(db), seed(db)];
+const bad = [seed(db, { kind: 'task-center' }), seed(db, { note: 'untrusted' }), seed(db, { note: false }), seed(db, { dispatch: 1 })];
+const mismatch = seed(db); bad.push(mismatch);
+db.prepare("UPDATE work_items SET source_ref='synthetic-other-source' WHERE id=?").run(mismatch.id);
+const extra = seed(db); bad.push(extra);
+db.prepare("INSERT INTO work_item_log (item_id,fact,fact_source,fact_id,from_state,to_state,actor,detail) VALUES (?,'note','http:work-items','manual','draft','draft','user:synthetic','{\"text\":\"manual note\"}')").run(extra.id);
+const active = seed(db); bad.push(active);
+db.prepare("INSERT INTO work_item_log (item_id,fact,fact_source,fact_id,from_state,to_state,actor,detail) VALUES (?,'submit','test','active','draft','held','market','{}')").run(active.id);
+db.prepare("UPDATE work_items SET state='held' WHERE id=?").run(active.id);
+const attachment = seed(db); bad.push(attachment);
+db.prepare('INSERT INTO work_item_attachments(uploaded_by,name,mime,size,sha256,path,event_id,created_at) VALUES (?,?,?,?,?,?,?,?)').run('user:synthetic','private.txt','text/plain',0,'b'.repeat(64),'synthetic-no-file',attachment.event,'2026-01-01T00:00:00Z');
+const request = seed(db); bad.push(request);
+db.prepare('INSERT INTO work_item_requests VALUES (?,?,?,?,?,?)').run('user:synthetic','synthetic','c'.repeat(64),1,request.event,'2026-01-01T00:00:00Z');
+const delivery = seed(db); bad.push(delivery);
+db.prepare("INSERT INTO workbench_event_deliveries(event_id,target_team,target_url,caller_session,status) VALUES (?,'synthetic','http://127.0.0.1:1','market/synthetic','sent')").run(delivery.event);
+const metadata = seed(db); bad.push(metadata);
+db.prepare("UPDATE work_items SET evidence='[\"synthetic-evidence\"]' WHERE id=?").run(metadata.id);
+const rejected = seed(db); bad.push(rejected);
+db.prepare("INSERT INTO work_item_log(item_id,fact,fact_source,fact_id,from_state,to_state,actor,detail,rejected) VALUES (?,'submit','http:work-items','rejected','draft','draft','user:synthetic','{}','not_allowed')").run(rejected.id);
+const workItemsFiber = await root.plugin(WorkItemService);
+const items = root.get('workItems');
+for (let i = 0; i < 400 && items.backfillStatus().state !== 'done'; i++) await new Promise(resolve => setImmediate(resolve));
+check('ordinary Fact path rejects migration commands', () => {
+  const before = items.log(good[0].id).length;
+  for (const kind of ['batch-close','batch-undo']) assert.deepEqual(items.apply(good[0].id, { kind, source: APP_DATA_CLOSURE_SOURCE, id: 'forged' }), { ok: false, reason: 'bad_fact' });
+  assert.equal(items.get(good[0].id).state, 'draft');
+  assert.equal(items.log(good[0].id).length, before);
+  assert.equal(nextState('dropped', { kind: 'return', source: 'test', id: 'x' }), null);
+});
+check('raw state update still requires the latest fact', () => assert.throws(() => db.prepare("UPDATE work_items SET state='done' WHERE id=?").run(good[0].id), /只能经/));
+check('real schema preview selects only three precise legacy drafts', () => assert.equal(previewAppDataClosure(db).matched, 3));
+await workItemsFiber.dispose(); db.close();
+
+const edit = fn => { const conn = new DatabaseSync(file); try { return fn(conn); } finally { conn.close(); } };
+const read = fn => { const conn = new DatabaseSync(file, { readOnly: true }); try { return fn(conn); } finally { conn.close(); } };
+const rows = table => read(conn => conn.prepare('SELECT * FROM ' + table).all().map(row => ({ ...row })));
+const item = id => read(conn => ({ ...conn.prepare('SELECT * FROM work_items WHERE id=?').get(id) }));
+const logs = id => read(conn => conn.prepare('SELECT * FROM work_item_log WHERE item_id=? ORDER BY seq').all(id));
+const operate = (mode, batch, target = file) => spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs',mode,'--db',target,...(batch ? ['--batch',batch] : [])], { encoding: 'utf8' });
+const run = (mode, batch) => { const out = operate(mode,batch); assert.equal(out.status,0,out.stderr); return JSON.parse(out.stdout); };
+const bytes = () => ['', '-wal', '-shm'].map(s => existsSync(file+s) ? createHash('sha256').update(readFileSync(file+s)).digest('hex') : null);
+const source = JSON.stringify([rows('workbench_events'), rows('workbench_event_log'), rows('workbench_event_deliveries')]);
+const originalLogs = rows('work_item_log'), originalBad = bad.map(({ id }) => item(id));
+check('dry-run does not change DB/WAL/SHM bytes or leak content', () => {
+  const before = bytes(), out = run('dry-run');
+  assert.equal(out.matched,3); assert.deepEqual(bytes(),before);
+  assert.ok(!JSON.stringify(out).includes('private-person')); assert.ok(!JSON.stringify(out).includes('FORBIDDEN'));
+});
+check('CLI rejects missing, relative or invalid target and batch', () => {
+  assert.notEqual(operate('close', '../bad').status,0);
+  assert.notEqual(operate('close','bad', 'relative.db').status,0);
+  assert.notEqual(operate('close','good', join(fixture,'missing.db')).status,0);
+  assert.ok(!existsSync(join(fixture,'missing.db')));
+});
+check('close appends exact facts and immutable batch receipt', () => {
+  const out = run('close','synthetic-b1'); assert.equal(out.changed,3);
+  for (const { id } of good) {
+    assert.equal(item(id).state,'dropped'); assert.equal(item(id).receipt_outcome,''); assert.equal(item(id).receipt_at,'');
+    const last = logs(id).at(-1); assert.equal(last.fact,'batch-close'); assert.equal(last.rejected,'');
+    assert.equal(JSON.parse(last.detail).reason,APP_DATA_CLOSE_REASON);
+  }
+  assert.deepEqual(bad.map(({ id }) => item(id)),originalBad);
+  assert.deepEqual(rows('work_item_log').slice(0,originalLogs.length),originalLogs);
+  assert.equal(JSON.stringify([rows('workbench_events'),rows('workbench_event_log'),rows('workbench_event_deliveries')]),source);
+});
+// Restart the real app after offline maintenance: backfill must not reopen closed legacy items.
+{
+  const port = await freePort(), admin = 'synthetic-app-data-closure-admin';
+  const child = spawn(process.execPath, ['server/src/index.ts'], { cwd: process.cwd(),
+    env: { ...process.env, DATA_DIR: fixture, PORT: String(port), WM_CONTROL_PORT: '0', ADMIN_TOKEN: admin, NODE_ENV: 'test', WM_LOGIN_GATE: 'off', MCP_GATEWAY_ENABLED: 'off' }, stdio: ['ignore','pipe','pipe'] });
+  let output = ''; const collect = b => { output = (output + b).slice(-3000); };
+  child.stdout.on('data', collect); child.stderr.on('data', collect);
+  const base = 'http://127.0.0.1:' + port;
+  try {
+    let ready = false;
+    for (let i=0;i<100;i++) { try { if ((await fetch(base+'/api/health')).ok) { ready=true; break; } } catch {} await new Promise(resolve=>setTimeout(resolve,50)); }
+    assert.ok(ready,output);
+    for (const { id } of good) {
+      const response = await fetch(base+'/api/work-items/'+encodeURIComponent(id), { headers: { 'X-Admin-Token': admin } });
+      const body = await response.json(); assert.equal(response.status,200,JSON.stringify(body));
+      assert.equal((body.item ?? body).state,'dropped');
+    }
+    checks++; console.log('PASS real HTTP restart/backfill keeps the offline closed state');
+  } finally { if (child.exitCode===null) { child.kill('SIGTERM'); await once(child,'exit'); } }
+}
+check('show is readonly and repeated close is idempotent', () => {
+  const count = rows('work_item_log').length, before = bytes(), shown = run('show','synthetic-b1');
+  assert.deepEqual(shown.items.map(row => row.id),good.map(row => row.id)); assert.equal(shown.status,'closed');
+  assert.deepEqual(bytes(),before); assert.equal(run('close','synthetic-b1').changed,0); assert.equal(rows('work_item_log').length,count);
+});
+check('empty batch keeps its identity even after a new match appears', () => {
+  assert.equal(run('close','empty').changed,0);
+  const later = edit(conn => seed(conn));
+  assert.equal(run('close','empty').changed,0); assert.equal(item(later.id).state,'draft');
+  assert.equal(run('close','later').changed,1); assert.equal(run('undo','later').changed,1);
+});
+check('undo is append-only and cannot reuse the same batch', () => {
+  const before = rows('work_item_log').length;
+  assert.equal(run('undo','synthetic-b1').changed,3);
+  for (const { id } of good) { assert.equal(item(id).state,'draft'); assert.equal(logs(id).at(-1).fact,'batch-undo'); }
+  assert.equal(rows('work_item_log').length,before+3); assert.equal(run('undo','synthetic-b1').changed,0);
+  assert.notEqual(operate('close','synthetic-b1').status,0); assert.notEqual(operate('undo','unknown').status,0);
+});
+const conflicts = edit(conn => [seed(conn),seed(conn)]);
+run('close','conflict');
+check('a late fact makes undo fail atomically, preserving both closed items', () => {
+  edit(conn => conn.prepare("INSERT INTO work_item_log(item_id,fact,fact_source,fact_id,from_state,to_state,actor,detail) VALUES (?,'receipt','synthetic','late','dropped','dropped','market','{\"late\":true}')").run(conflicts[1].id));
+  const before = rows('work_item_log');
+  assert.notEqual(operate('undo','conflict').status,0);
+  assert.ok(conflicts.every(({ id }) => item(id).state==='dropped')); assert.deepEqual(rows('work_item_log'),before);
+});
+const changed = edit(conn => [seed(conn),seed(conn)]); run('close','changed');
+check('metadata drift without a new log also prevents the whole inverse', () => {
+  edit(conn => conn.prepare("UPDATE work_items SET title='changed after close' WHERE id=?").run(changed[1].id));
+  assert.notEqual(operate('undo','changed').status,0); assert.ok(changed.every(({ id }) => item(id).state==='dropped'));
+});
+check('batch receipts and item log cannot be rewritten or deleted', () => {
+  edit(conn => {
+    assert.throws(() => conn.exec("UPDATE work_item_closure_batches SET reason='x'"), /只增/);
+    assert.throws(() => conn.exec('DELETE FROM work_item_closure_batches'), /只增/);
+    assert.throws(() => conn.exec('INSERT OR REPLACE INTO work_item_closure_batches SELECT * FROM work_item_closure_batches'), /只增/);
+    assert.throws(() => conn.exec("UPDATE work_item_log SET detail='{}'"), /只增/);
+    assert.throws(() => conn.exec('DELETE FROM work_item_log'), /只增/);
+  });
+});
+const sourceChanged = edit(conn => [seed(conn),seed(conn)]); run('close','source-changed');
+check('new source activity before projection blocks the complete inverse', () => {
+  edit(conn => conn.prepare("INSERT INTO workbench_event_log(event_id,actor,action,detail) VALUES (?,'market','synthetic-new-fact','{}')").run(sourceChanged[1].event));
+  assert.notEqual(operate('undo','source-changed').status,0);
+  assert.ok(sourceChanged.every(({ id }) => item(id).state==='dropped'));
+});
+const rollback = edit(conn => [seed(conn),seed(conn)]);
+check('a second-member write failure rolls back the entire close and receipt', () => {
+  edit(conn => conn.exec("CREATE TRIGGER synthetic_fail_second_close BEFORE INSERT ON work_item_log WHEN NEW.fact_id='rollback:close' AND (SELECT COUNT(*) FROM work_item_log WHERE fact_source='market:app-data-closure' AND fact_id='rollback:close')=1 BEGIN SELECT RAISE(ABORT,'synthetic rejection'); END"));
+  const beforeItems=rows('work_items'), beforeLogs=rows('work_item_log'), beforeBatches=rows('work_item_closure_batches');
+  assert.notEqual(operate('close','rollback').status,0);
+  assert.deepEqual(rows('work_items'),beforeItems); assert.deepEqual(rows('work_item_log'),beforeLogs); assert.deepEqual(rows('work_item_closure_batches'),beforeBatches);
+  edit(conn => conn.exec('DROP TRIGGER synthetic_fail_second_close'));
+});
+console.log('work-item-app-data-closure-test: ' + checks + ' PASS');

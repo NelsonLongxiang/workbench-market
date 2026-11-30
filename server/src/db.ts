@@ -1733,6 +1733,23 @@ CREATE TABLE IF NOT EXISTS work_item_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_work_item_requests_time ON work_item_requests(requester, created_at);
 `);
+// #1087 offline app-data maintenance: immutable receipts, including successful empty batches.
+db.exec(`
+CREATE TABLE IF NOT EXISTS work_item_closure_batches (
+  batch TEXT NOT NULL CHECK (batch <> ''),
+  action TEXT NOT NULL CHECK (action IN ('close','undo')),
+  entries_json TEXT NOT NULL CHECK (json_valid(entries_json) AND json_type(entries_json) = 'array'),
+  item_count INTEGER NOT NULL CHECK (item_count >= 0 AND json_array_length(entries_json) = item_count),
+  reason TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (batch, action)
+);
+CREATE TRIGGER IF NOT EXISTS work_item_closure_batches_no_update BEFORE UPDATE ON work_item_closure_batches BEGIN SELECT RAISE(ABORT, 'work_item_closure_batches 只增不改'); END;
+CREATE TRIGGER IF NOT EXISTS work_item_closure_batches_no_delete BEFORE DELETE ON work_item_closure_batches BEGIN SELECT RAISE(ABORT, 'work_item_closure_batches 只增不改'); END;
+CREATE TRIGGER IF NOT EXISTS work_item_closure_batches_no_replace BEFORE INSERT ON work_item_closure_batches WHEN EXISTS (
+  SELECT 1 FROM work_item_closure_batches WHERE batch = NEW.batch AND action = NEW.action
+) BEGIN SELECT RAISE(ABORT, 'work_item_closure_batches 只增不改'); END;
+`);
 // 阶段八 8d：「关注」的答复记账。每个（来源、来源里的 id）一行：第一次答成功就记下应答，同一条再答返回这一份；
 //   pending 表示正有人在答（并发的第二个人被告知正在处理）；答失败就删掉这一行，可以再答。原件的状态和留痕在来源自己那里。
 db.exec(`
@@ -2647,6 +2664,7 @@ export const APPEND_ONLY_TRIGGERS: readonly string[] = [
   'a2a_rosters_frozen_insert', 'a2a_rosters_frozen_update', 'a2a_rosters_frozen_delete',
   'a2a_roster_seats_frozen_insert', 'a2a_roster_seats_frozen_update', 'a2a_roster_seats_frozen_delete',
   'work_item_requests_no_update', 'work_item_requests_no_delete', 'work_item_requests_no_replace',
+  'work_item_closure_batches_no_update', 'work_item_closure_batches_no_delete', 'work_item_closure_batches_no_replace',
   // 可以改的主表上的守护：授予不删、不能用同一个 id 覆盖（统筹定，#979 验收提出）
   'grants_no_delete', 'grants_no_replace',
   // 同一类、第一批之前就有的：事项、领域、报告维度不删、不能用同一个 id 覆盖（#980 验收核对时发现漏在名单外）
