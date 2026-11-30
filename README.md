@@ -503,6 +503,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   routes/report-governance.ts（报告治理的会话和站内入口）
   routes/owner-personal-tokens.ts（属主签发、撤销个人令牌；业务请求按精确动作与台限制）
   services/owner-personal-tokens.ts（个人令牌摘要、期限和使用记录）
+  services/db-audit-metadata.ts（审计触发器枚举的注入式入口，在线自检与离线维护共用）
   services/sop-run-closure.ts（旧 SOP 运行的只读演练、批次收口与撤销）
   services/work-item-app-data-closure.ts（#1087 旧 app-data 草稿只读演练、只增批次收口与受限撤销；见 docs/app-data-closure.md）
   attention-sources.ts（「关注」要用、来源里还没有现成函数的只读查询：席位未答的提问）

@@ -5,6 +5,7 @@ import { mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'n
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DB_BUSY_TIMEOUT_MS } from './db-busy.ts';
+import { auditTriggerNames } from './services/db-audit-metadata.ts';
 import { defineConfig, loadConfig } from './config.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -1738,8 +1739,8 @@ db.exec(`
 CREATE TABLE IF NOT EXISTS work_item_closure_batches (
   batch TEXT NOT NULL CHECK (batch <> ''),
   action TEXT NOT NULL CHECK (action IN ('close','undo')),
-  entries_json TEXT NOT NULL CHECK (json_valid(entries_json) AND json_type(entries_json) = 'array'),
-  item_count INTEGER NOT NULL CHECK (item_count >= 0 AND json_array_length(entries_json) = item_count),
+  entries_json TEXT NOT NULL,
+  item_count INTEGER NOT NULL CHECK (item_count >= 0),
   reason TEXT NOT NULL,
   at TEXT NOT NULL,
   PRIMARY KEY (batch, action)
@@ -2694,7 +2695,7 @@ export function appendOnlySelfCheck(conn: SelfCheckDb = db): { ok: boolean; reas
     return c === 5 || c === 6 ? 'busy' : c === 8 ? 'readonly' : c === 13 ? 'full' : 'error';
   };
   let have: Set<string>;
-  try { have = new Set((conn.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as { name: string }[]).map((r) => r.name)); }
+  try { have = auditTriggerNames(conn); }
   catch { return { ok: false, reason: 'error' }; }
   const missing = APPEND_ONLY_TRIGGERS.filter((n) => !have.has(n));
   if (missing.length) return { ok: false, reason: `missing:${missing.join(',')}` };

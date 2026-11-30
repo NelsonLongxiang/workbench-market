@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { spawn } from './owned-script-fixture.mjs';
 import { freePort } from './lib/free-port.mjs';
+import { instanceStartError, startWithEnvironmentRetry } from './lib/self-probe-env.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -101,26 +102,34 @@ check('close appends exact facts and immutable batch receipt', () => {
   assert.deepEqual(rows('work_item_log').slice(0,originalLogs.length),originalLogs);
   assert.equal(JSON.stringify([rows('workbench_events'),rows('workbench_event_log'),rows('workbench_event_deliveries')]),source);
 });
-// Restart the real app after offline maintenance: backfill must not reopen closed legacy items.
-{
+// Restart the real app after offline maintenance, using the shared bounded environment retry contract.
+async function startReader() {
   const port = await freePort(), admin = 'synthetic-app-data-closure-admin';
   const child = spawn(process.execPath, ['server/src/index.ts'], { cwd: process.cwd(),
     env: { ...process.env, DATA_DIR: fixture, PORT: String(port), WM_CONTROL_PORT: '0', ADMIN_TOKEN: admin, NODE_ENV: 'test', WM_LOGIN_GATE: 'off', MCP_GATEWAY_ENABLED: 'off' }, stdio: ['ignore','pipe','pipe'] });
-  let output = ''; const collect = b => { output = (output + b).slice(-3000); };
+  const exited = once(child,'exit');
+  let output = ''; const collect = b => { output = (output + b).slice(-64000); };
   child.stdout.on('data', collect); child.stderr.on('data', collect);
+  const stop = async () => { if (child.exitCode===null && child.signalCode===null) child.kill('SIGTERM'); await exited; };
   const base = 'http://127.0.0.1:' + port;
   try {
-    let ready = false;
-    for (let i=0;i<100;i++) { try { if ((await fetch(base+'/api/health')).ok) { ready=true; break; } } catch {} await new Promise(resolve=>setTimeout(resolve,50)); }
-    assert.ok(ready,output);
-    for (const { id } of good) {
-      const response = await fetch(base+'/api/work-items/'+encodeURIComponent(id), { headers: { 'X-Admin-Token': admin } });
-      const body = await response.json(); assert.equal(response.status,200,JSON.stringify(body));
-      assert.equal((body.item ?? body).state,'dropped');
+    const deadline = Date.now()+15000;
+    while (Date.now()<deadline && child.exitCode===null && child.signalCode===null) {
+      try { if ((await fetch(base+'/api/health',{signal:AbortSignal.timeout(500)})).ok) return {base,admin,stop}; } catch {}
+      await new Promise(resolve=>setTimeout(resolve,50));
     }
-    checks++; console.log('PASS real HTTP restart/backfill keeps the offline closed state');
-  } finally { if (child.exitCode===null) { child.kill('SIGTERM'); await once(child,'exit'); } }
+    throw instanceStartError('收口后的合成实例未就绪',output);
+  } catch(error) { await stop(); throw error; }
 }
+const reader = await startWithEnvironmentRetry(startReader,{label:'收口读回实例'});
+try {
+  for (const { id } of good) {
+    const response = await fetch(reader.base+'/api/work-items/'+encodeURIComponent(id), { headers: { 'X-Admin-Token': reader.admin } });
+    const body = await response.json(); assert.equal(response.status,200,JSON.stringify(body));
+    assert.equal((body.item ?? body).state,'dropped');
+  }
+  checks++; console.log('PASS real HTTP restart/backfill keeps the offline closed state');
+} finally { await reader.stop(); }
 check('show is readonly and repeated close is idempotent', () => {
   const count = rows('work_item_log').length, before = bytes(), shown = run('show','synthetic-b1');
   assert.deepEqual(shown.items.map(row => row.id),good.map(row => row.id)); assert.equal(shown.status,'closed');
@@ -142,7 +151,7 @@ check('undo is append-only and cannot reuse the same batch', () => {
 const conflicts = edit(conn => [seed(conn),seed(conn)]);
 run('close','conflict');
 check('a late fact makes undo fail atomically, preserving both closed items', () => {
-  edit(conn => conn.prepare("INSERT INTO work_item_log(item_id,fact,fact_source,fact_id,from_state,to_state,actor,detail) VALUES (?,'receipt','synthetic','late','dropped','dropped','market','{\"late\":true}')").run(conflicts[1].id));
+  edit(conn => conn.prepare("INSERT INTO work_item_log(item_id,fact,fact_source,fact_id,from_state,to_state,actor,detail,rejected) VALUES (?,'submit','http:work-items','late','dropped','dropped','user:synthetic',?,'terminal')").run(conflicts[1].id,JSON.stringify({kind:'submit',source:'http:work-items',id:'late',actor:'user:synthetic',dispatch_open:true})));
   const before = rows('work_item_log');
   assert.notEqual(operate('undo','conflict').status,0);
   assert.ok(conflicts.every(({ id }) => item(id).state==='dropped')); assert.deepEqual(rows('work_item_log'),before);

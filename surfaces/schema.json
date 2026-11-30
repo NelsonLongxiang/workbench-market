@@ -1162,6 +1162,14 @@
       "dirty INTEGER NOT NULL DEFAULT 0",
       "updated_at TEXT NOT NULL"
     ],
+    "work_item_closure_batches": [
+      "batch TEXT NOT NULL PK",
+      "action TEXT NOT NULL PK",
+      "entries_json TEXT NOT NULL",
+      "item_count INTEGER NOT NULL",
+      "reason TEXT NOT NULL",
+      "at TEXT NOT NULL"
+    ],
     "work_item_log": [
       "seq INTEGER PK",
       "item_id TEXT NOT NULL",
@@ -1630,6 +1638,9 @@
     "wbe_log_no_replace ON workbench_event_log: CREATE TRIGGER wbe_log_no_replace BEFORE INSERT ON workbench_event_log WHEN EXISTS (SELECT 1 FROM workbench_event_log WHERE id = NEW.id) BEGIN SELECT RAISE(ABORT,'workbench event log append only'); END",
     "wbe_log_no_update ON workbench_event_log: CREATE TRIGGER wbe_log_no_update BEFORE UPDATE ON workbench_event_log BEGIN SELECT RAISE(ABORT,'workbench event log append only'); END",
     "work_item_attachments_bind_once ON work_item_attachments: CREATE TRIGGER work_item_attachments_bind_once BEFORE UPDATE OF event_id ON work_item_attachments WHEN OLD.event_id <> '' AND NEW.event_id IS NOT OLD.event_id BEGIN SELECT RAISE(ABORT, '附件挂到事件上之后不再改'); END",
+    "work_item_closure_batches_no_delete ON work_item_closure_batches: CREATE TRIGGER work_item_closure_batches_no_delete BEFORE DELETE ON work_item_closure_batches BEGIN SELECT RAISE(ABORT, 'work_item_closure_batches 只增不改'); END",
+    "work_item_closure_batches_no_replace ON work_item_closure_batches: CREATE TRIGGER work_item_closure_batches_no_replace BEFORE INSERT ON work_item_closure_batches WHEN EXISTS ( SELECT 1 FROM work_item_closure_batches WHERE batch = NEW.batch AND action = NEW.action ) BEGIN SELECT RAISE(ABORT, 'work_item_closure_batches 只增不改'); END",
+    "work_item_closure_batches_no_update ON work_item_closure_batches: CREATE TRIGGER work_item_closure_batches_no_update BEFORE UPDATE ON work_item_closure_batches BEGIN SELECT RAISE(ABORT, 'work_item_closure_batches 只增不改'); END",
     "work_item_log_no_delete ON work_item_log: CREATE TRIGGER work_item_log_no_delete BEFORE DELETE ON work_item_log BEGIN SELECT RAISE(ABORT, 'work_item_log 只增不改'); END",
     "work_item_log_no_replace ON work_item_log: CREATE TRIGGER work_item_log_no_replace BEFORE INSERT ON work_item_log WHEN EXISTS (SELECT 1 FROM work_item_log WHERE seq = NEW.seq) OR EXISTS (SELECT 1 FROM work_item_log WHERE item_id = NEW.item_id AND fact_source = NEW.fact_source AND fact_id = NEW.fact_id) BEGIN SELECT RAISE(ABORT, 'work_item_log 只增不改'); END",
     "work_item_log_no_update ON work_item_log: CREATE TRIGGER work_item_log_no_update BEFORE UPDATE ON work_item_log BEGIN SELECT RAISE(ABORT, 'work_item_log 只增不改'); END",

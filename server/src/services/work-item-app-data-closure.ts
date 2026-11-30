@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { auditTriggerNames } from './db-audit-metadata.ts';
 import type { DatabaseSync } from 'node:sqlite';
 
 export const APP_DATA_CLOSE_REASON = '只通知事件，按 #1087 收口';
@@ -89,6 +90,14 @@ export function previewAppDataClosure(db: DatabaseSync) {
 export function assertAppDataClosureBatch(batch: string) {
   if (!BATCH.test(batch)) throw new Error('批次号须为1至64位字母、数字、点、下划线或连字符，且以字母或数字开头');
 }
+function entriesOf(receipt: Receipt): Entry[] {
+  const entries = JSON.parse(receipt.entries_json) as Entry[];
+  if (!Array.isArray(entries) || entries.length !== receipt.item_count || new Set(entries.map(entry => entry?.id)).size !== entries.length
+    || entries.some(entry => !entry || typeof entry.id !== 'string' || !entry.id || !Number.isSafeInteger(entry.close_seq) || entry.close_seq < 1 || !/^[a-f0-9]{64}$/.test(entry.closed_hash))) {
+    throw new Error('批次账本内容不可核验，未执行任何修改');
+  }
+  return entries;
+}
 function receipts(db: DatabaseSync, batch: string): Receipt[] {
   return db.prepare('SELECT action,entries_json,item_count,reason,at FROM work_item_closure_batches WHERE batch = ? ORDER BY action').all(batch) as Receipt[];
 }
@@ -97,13 +106,13 @@ export function showAppDataClosure(db: DatabaseSync, batch: string) {
   return readSnapshot(db, () => {
     const rows = receipts(db, batch), closed = rows.find(row => row.action === 'close');
     if (!closed) throw new Error('找不到已执行的收口批次');
-    const entries = JSON.parse(closed.entries_json) as Entry[];
+    const entries = entriesOf(closed);
     return { mode: 'show', batch, status: rows.some(row => row.action === 'undo') ? 'undone' : 'closed', matched: closed.item_count,
       reason: closed.reason, at: closed.at, items: entries.map(entry => ({ id: entry.id, close_seq: entry.close_seq })) };
   });
 }
 function assertLedger(db: DatabaseSync) {
-  const names = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'work_item_closure_batches'").all().map(row => row.name));
+  const names = auditTriggerNames(db);
   for (const suffix of ['no_update', 'no_delete', 'no_replace']) {
     if (!names.has('work_item_closure_batches_' + suffix)) throw new Error('批次账本保护未就绪，请先安装并核验对应版本');
   }
@@ -114,24 +123,24 @@ export function updateAppDataClosure(db: DatabaseSync, action: 'close' | 'undo',
   if (action !== 'close' && action !== 'undo') throw new Error('不支持的批次动作');
   const at = new Date(now).toISOString();
   assertLedger(db);
-  db.exec('BEGIN IMMEDIATE');
+  db.exec('BEGIN');
   try {
     const rows = receipts(db, batch), closed = rows.find(row => row.action === 'close'), undone = rows.some(row => row.action === 'undo');
     if (action === 'close' && undone) throw new Error('该批次已撤销，请使用新的批次号');
     if (action === 'undo' && !closed) throw new Error('找不到已执行的收口批次');
-    const original = closed ? JSON.parse(closed.entries_json) as Entry[] : [];
+    const original = closed ? entriesOf(closed) : [];
     if ((action === 'close' && closed) || undone) {
       db.exec('COMMIT');
       return { mode: action, batch, reason: APP_DATA_CLOSE_REASON, changed: 0, matched: original.length, repeated: true };
     }
-    const append = db.prepare("INSERT INTO work_item_log (item_id,fact,fact_source,fact_id,from_state,to_state,actor,detail,at) VALUES (?,?,?,?,?,?,'market',?,?)");
+    const append = db.prepare("INSERT INTO work_item_log (item_id,fact,fact_source,fact_id,from_state,to_state,actor,detail,at) VALUES (?,?,?,?,?,?,'market',?,?) RETURNING seq");
     const update = db.prepare('UPDATE work_items SET state = ?, updated_at = ? WHERE id = ? AND state = ?');
     const lookup = db.prepare('SELECT * FROM work_items WHERE id = ?');
     const entries: Entry[] = [];
     if (action === 'close') {
       for (const item of candidates(db).items) {
         const detail = JSON.stringify({ batch, reason: APP_DATA_CLOSE_REASON });
-        const seq = Number(append.run(item.id, 'batch-close', APP_DATA_CLOSURE_SOURCE, batch + ':close', 'draft', 'dropped', detail, at).lastInsertRowid);
+        const seq = Number(append.get(item.id, 'batch-close', APP_DATA_CLOSURE_SOURCE, batch + ':close', 'draft', 'dropped', detail, at)!.seq);
         if (update.run('dropped', at, item.id, 'draft').changes !== 1) throw new Error('事项已变动，收口未执行');
         const after = lookup.get(item.id) as Item;
         entries.push({ id: item.id, close_seq: seq, closed_hash: itemHash(db, after) });
@@ -146,7 +155,7 @@ export function updateAppDataClosure(db: DatabaseSync, action: 'close' | 'undo',
         }
       }
       for (const entry of original) {
-        append.run(entry.id, 'batch-undo', APP_DATA_CLOSURE_SOURCE, batch + ':undo', 'dropped', 'draft',
+        append.get(entry.id, 'batch-undo', APP_DATA_CLOSURE_SOURCE, batch + ':undo', 'dropped', 'draft',
           JSON.stringify({ batch, reason: '撤销 #1087 批次收口' }), at);
         if (update.run('draft', at, entry.id, 'dropped').changes !== 1) throw new Error('事项已变动，撤销未执行');
       }
