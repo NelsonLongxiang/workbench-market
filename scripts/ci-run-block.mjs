@@ -111,6 +111,7 @@ const FAST_TESTS = new Set([
   'mutation-run-test.mjs',
   'skill-tool-names-test.mjs',
   'work-item-service-test.mjs',
+  'work-item-app-data-closure-test.mjs',
   'sop-page-path-defense-test.mjs',
   'http-service-test.mjs',
   'worktree-review-env-test.mjs',
