@@ -9,9 +9,9 @@
  *      · 原有的行内容没被改（每张表按基线的列给原有行算摘要；基线自己每次启动都会动的表先量出来、排除；
  *        唯一写死的例外：回填版本确实升了时，回填进度表 work_item_backfill 的 version、phase、cursor 跟着变，见 upgradeExpected）；
  *      · 幂等：第二次启动后表结构逐字节相同、各表行数相同；
- *      · 回填：事项数等于事件数，第二次启动「补建 0 个」。
+ *      · 回填：可派发且已验证的事件有事项，只通知/未验证事件不新建；已有事项保留，第二次启动不补建。
  *   3. 回滚：再用基线的代码指向升级后的数据目录启动——自检全过，读、写（新建工作台、台数据提交、开录入）、凭据库都正常。
- *   4. 再上线：本检出的代码再启动一次，自检全过；回滚期间基线写进来的事件也建出了事项。
+ *   4. 再上线：本检出的代码再启动一次，自检全过；只通知事件不新建事项，回滚期间旧代码已建的事项保留。
  *   台库（数据视图）穿插在里面：入口缺省开着，升级本身不建台库、不登记台；开着入口建一个合成台、写数据之后，
  *   回滚到基线（它不认识台库）不动库文件，再上线后台库原样读得出来、再打开一次表结构不变。
  *
@@ -285,7 +285,8 @@ function schemaOf(file) {
     const counts = Object.fromEntries(tables.map((t) => [t, db.prepare(`SELECT COUNT(*) AS n FROM "${t}"`).get().n]));
     // 索引、触发器、视图按名字记定义（sqlite_ 开头的自动索引没有定义，随表走）
     const named = Object.fromEntries(objects.filter((o) => o.type !== 'table').map((o) => [o.name, `${o.type}|${o.tbl_name}|${o.sql}`]));
-    return { tables, cols, objects: JSON.stringify(objects), counts, named };
+    const itemIds = tables.includes('work_items') ? db.prepare('SELECT id FROM work_items ORDER BY id').all().map((r) => r.id) : [];
+    return { tables, cols, objects: JSON.stringify(objects), counts, named, itemIds };
   } finally { db.close(); }
 }
 /** 原有行的内容：只取 cols 里的列（基线的列）、按 rowid 取前 limits[t] 行（基线时的行数） */
@@ -340,9 +341,10 @@ const tasks = [];
 for (let i = 0; i < 8; i++) { const t = ins('tasks', { title: '合成任务 ' + i, kind: '录入', payload_json: '{}', status: i % 4 === 3 ? 'withdrawn' : 'published', material_sha256: sha('t' + i), published_at: now(), published_by: '发布人' + (i % 2), enabled: 1, agent_dispatch_enabled: i % 2, created_by: 'human:发布人' + (i % 2), intake_run_id: runs[i], template_version: 1 }); tasks.push(t); ins('task_events', { task_id: t, type: 'published', actor: 'human:发布人' + (i % 2), actor_kind: 'human', payload_json: '{}' }); }
 const log = (eid, did, action, detail = {}) => ins('workbench_event_log', { event_id: eid, delivery_id: did, actor: 'market', action, detail: JSON.stringify(detail) });
 const states = ['held', 'pending', 'sent', 'accept', 'ask', 'decline', 'dead', 'cancelled'];
-let events = 0;
+let events = 0; const itemEvents = [];
 for (let i = 0; i < 24; i++) {
   const eid = 'wbe-' + randomBytes(8).toString('hex'); const app = i % 4 === 3; events++;
+  if (!app) itemEvents.push(eid); // 合成规则：task-center 已验证且可派发，app-data 只通知
   ins('workbench_events', { event_id: eid, source: app ? 'app-data' : 'task-center', workbench: app ? 'syn-form' : 'syn-intake', item: app ? 'item:' + i : 'task:' + tasks[i % tasks.length], context_id: 'ctx-' + i, submitter_kind: app ? 'unverified' : 'human', submitter: app ? '填表人' + (i % 4) : 'human:发布人' + (i % 2), form_version: app ? null : 1, data_sha256: sha('e' + i), dispatch: app ? 0 : 1, routed: i === 0 ? 'unrouted' : 'target' });
   log(eid, null, 'recorded', { source: app ? 'app-data' : 'task-center', routed: 'target', submitter_kind: app ? 'unverified' : 'human', targets: 1 });
   if (i === 0) continue;
@@ -362,7 +364,7 @@ for (const [key, kind, value, by] of [['config.owner', 'const', { owner_login: '
   ins('workbench_vars', { workbench_id: board, key, kind, value: JSON.stringify(value), revision: 1, updated_by: by, owner: kind === 'const' ? by : '' });
   ins('workbench_var_audit', { workbench_id: board, key, action: 'create', actor: by, kind, old_revision: 0, new_revision: 1, new_sha256: sha(JSON.stringify(value)) });
 }
-console.log('SEEDED ' + JSON.stringify({ rows: written, events }));
+console.log('SEEDED ' + JSON.stringify({ rows: written, events, itemEvents }));
 `;
 
 // ---------- 台库（数据视图）：用本检出自己的服务模块读写，实例停着的时候跑 ----------
@@ -485,8 +487,9 @@ try {
   const lostRows = before.tables.filter((t) => (after1.counts[t] ?? 0) < before.counts[t]);
   check(lostRows.length === 0, '原有各表的行数没有变少', lostRows.map((t) => `${t} ${before.counts[t]} → ${after1.counts[t]}`).join('；'));
   // 判据是表里的数，不看日志的写法
-  check(after1.counts.work_items === before.counts.workbench_events && before.counts.workbench_events > 0,
-    `回填：每个事件建出一个事项（${after1.counts.work_items ?? '没有事项表'} / ${before.counts.workbench_events}）`);
+  const expectedItemIds = [...new Set([...before.itemIds, ...report.seed.itemEvents.map((id) => 'wi_' + id)])].sort();
+  check(JSON.stringify(after1.itemIds) === JSON.stringify(expectedItemIds) && expectedItemIds.length > 0,
+    `回填：可派发已验证事件建事项、已有事项保留（${after1.counts.work_items ?? '没有事项表'} / ${expectedItemIds.length}）`);
   s = await startServer(HEAD, DATA, 'head-2'); servers.push(s);
   const probe2 = await selfProbe(s.base);
   await waitBackfill(s.base);
@@ -525,15 +528,17 @@ try {
   await stopServer(s);
   check(benchSchema() === benchSchema1 && benchSchema1 !== null, '回滚：基线不认识台库，库文件的表结构原样没动');
 
+  const rollbackProjection = schemaOf(DB);
   // 4. 再上线
   s = await startServer(HEAD, DATA, 'reforward', { WM_BENCH_VIEWS: 'on' }); servers.push(s);
   check(s.ok && (await selfProbe(s.base))?.passed === true, '再上线：本检出的代码再启动（入口开着），自检全过');
-  // 回滚期间基线写进来的事件（它不认识事项），再上线后也要有事项。回填若在后台跑，等它报完成（最多 30 秒）
+  // 回滚期间写进来的只通知事件仍保留来源，旧代码若建过事项则保留；新代码不再制造草稿。等回填完成再核精确事项集合。
   await waitBackfill(s.base);
   await stopServer(s);
   const after3 = schemaOf(DB);
-  check(after3.counts.workbench_events > before.counts.workbench_events && after3.counts.work_items === after3.counts.workbench_events,
-    `再上线：回滚期间新增的事件也建出了事项（事件 ${before.counts.workbench_events} → ${after3.counts.workbench_events}，事项 ${after3.counts.work_items}）`);
+  const expectedReforwardIds = [...new Set([...rollbackProjection.itemIds, ...expectedItemIds])].sort();
+  check(after3.counts.workbench_events > before.counts.workbench_events && JSON.stringify(after3.itemIds) === JSON.stringify(expectedReforwardIds),
+    `再上线：只通知事件不新建事项、回滚旧事项保留（事件 ${before.counts.workbench_events} → ${after3.counts.workbench_events}，事项 ${after3.counts.work_items}）`);
   const benchBack = benchRun('read');
   check(benchBack.ok && benchBack.json === benchSeed.json && benchSeed.ok, '再上线：台库原样读得出来（登记、数据集、行、快照、视图、取数，和回滚之前逐字相同）', benchBack.err ?? `${benchBack.json.slice(0, 300)} ≠ ${benchSeed.json.slice(0, 300)}`);
   check(benchSchema() === benchSchema1 && readdirSync(join(DATA, 'bench-stores')).filter((f) => f.endsWith('.sqlite')).join() === 'syn-bench.sqlite', '再上线：台库再打开一次，表结构逐字相同，数据目录里只有这一个台的库');

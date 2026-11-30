@@ -6,7 +6,7 @@
  *
  *   出票：顶层打开、iframe 嵌入都给；匿名、提供方不认的会话不给（缓存头 no-store：页面里有台令牌，#266）；带票据的页面 Cache-Control: private, no-store、按 Cookie 区分；
  *         两个人先后打开同一个台，各拿各的，不串；票据不在任何地址里
- *   验票：有效票据 → 记下提交人（数据行、事件 submitter_kind=human、事项建立人）；应答和不带票据时一样
+ *   验票：有效票据 → 数据行与事件事实记下提交人；只通知事件不建事项，应答和不带票据时一样
  *   对抗：别的台的票据、过期的、有效期被改长的、改过一个字节的、主体已停用的 → 当没带（照样 201、留空）、记一笔「票据无效」、不回原因；
  *         请求体自报别人不认；票据拿去当会话 cookie、管理口令、台令牌、建立人验收、建任务中心录入——一律不认；直接形态（不套信封）不认
  *   不外泄：票据不进服务端日志、库里任何一张表（信封形态提交之后）
@@ -81,7 +81,7 @@ try {
     const pr = await ghPublish(base, gh, { slug, title: slug, files: [{ path: 'index.html', content: '<html><head><title>x</title></head><body>ok</body></html>' }] }, { 'X-Admin-Token': ADMIN_TOKEN });
     if (pr.status !== 201) throw new Error(`台 ${slug} 发布失败：${pr.status}`);
   }
-  // 给 tka 一个通知绑定：提交会建事件，事项随之建出来（投递本身发不出去不要紧）
+  // 给 tka 一个通知绑定：提交会建事件并保留验票事实；#1087 只通知事件不建事项。
   const bind = await call('POST', '/api/bindings', ADMIN, { target_type: 'app', target_slug: 'tka', agent_node: 'syn/1a2b3c4d', direction: 'notify', notify_url: 'http://127.0.0.1:9' });
   if (bind.status !== 201) throw new Error(`绑定失败：${bind.status} ${bind.text.slice(0, 200)}`);
 
@@ -119,17 +119,17 @@ try {
     const r = row(ok.body?.id), ev = eventOf(ok.body?.id), it = ev ? itemOf(ev.event_id) : null;
     const rec = ev ? JSON.parse(q("SELECT detail FROM workbench_event_log WHERE event_id = ? AND action = 'recorded'", ev.event_id)[0]?.detail ?? '{}') : {};
     check(ok.status === 201 && r?.submitter_principal === 'user:alpha' && r?.created_by === 'beta', '有效票据：数据行记下提交人 alpha；请求体自填的 beta 只进显示名', show({ s: ok.status, r }));
-    check(ev?.submitter_kind === 'unverified' && ev?.submitter === 'beta' && rec.requester === 'user:alpha' && rec.via === 'ticket' && it?.creator_principal === 'user:alpha', '对外不升级信任：事件的提交方照旧 unverified、显示名照旧；市场内部 recorded 记下提需求的人（via:ticket），事项的建立人是 alpha', show({ ev, rec, it }));
+    check(ev?.submitter_kind === 'unverified' && ev?.submitter === 'beta' && rec.requester === 'user:alpha' && rec.via === 'ticket' && !it, '#1087 对外不升级信任、内部仍记验票主体：只通知事件不再建事项', show({ ev, rec, it }));
     // 发给接收方的信封：不带票据的和今天逐字节相同的那一份对照；带票据的只多两个字段
     const env = (id) => { const e = eventOf(id); const m = e ? q('SELECT message FROM workbench_event_deliveries WHERE event_id = ?', e.event_id)[0]?.message : ''; try { return JSON.parse(m || '{}'); } catch { return {}; } };
     const eOk = env(ok.body?.id), ePlain = env(plain.body?.id);
     const extra = Object.keys(eOk).filter((k) => !(k in ePlain)).sort();
     check(eOk.submitter_kind === 'unverified' && eOk.submitter === ePlain.submitter && eOk.submitter_principal === 'user:alpha' && eOk.submitter_via === 'ticket' && show(extra) === show(['submitter_principal', 'submitter_via']) && !('submitter_principal' in ePlain) && !('submitter_via' in ePlain),
       '信封：submitter_kind 照旧 unverified，只多 submitter_principal、submitter_via:"ticket" 两个字段；不带票据的信封没有这两个字段', show({ extra, kind: eOk.submitter_kind, p: eOk.submitter_principal, via: eOk.submitter_via }));
-    // 对外 kind 是 unverified，市场内部的建立人照样认：alpha 能读这件事项，验收入口按「不在等验收」拒（不是「来源未验证」）
+    // #1087：验票事实仍记录，但只通知事件没有事项，读与验收都按不存在处理。
     const page = await call('GET', `/api/work-items/wi_${ev?.event_id}`, { ...SAME, ...cookieOf('alpha') });
     const dec = await call('POST', `/api/work-items/wi_${ev?.event_id}/decision`, { ...SAME, ...cookieOf('alpha') }, { answer: 'verify' });
-    check(page.status === 200 && dec.status === 409 && (dec.body?.result?.error ?? dec.body?.error) === 'work_item_not_ready', '对外 kind 仍是 unverified 时建立人照样记上：alpha 读得到事项，验收入口认他是建立人（只因不在等验收而拒）', show({ page: page.status, dec: dec.status, err: dec.body?.result?.error ?? dec.body?.error }));
+    check(page.status === 404 && dec.status === 404, '#1087 只通知事件不凭验票制造草稿：事项读与验收均404', show({ page: page.status, dec: dec.status, err: dec.body?.result?.error ?? dec.body?.error }));
     check(plain.status === 201 && show(Object.keys(plain.body ?? {}).sort()) === show(Object.keys(ok.body ?? {}).sort()), '带不带票据，应答的字段一样', show({ plain: plain.body, ok: ok.body }));
     const plainEv = eventOf(plain.body?.id);
     check(row(plain.body?.id)?.submitter_principal === null && plainEv?.submitter_kind === 'unverified', '不带票据：和今天一样（留空、unverified）', show(plainEv));

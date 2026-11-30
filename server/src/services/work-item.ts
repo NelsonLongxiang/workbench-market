@@ -500,7 +500,7 @@ export function factFromEventLog(event: EventRow, rows: readonly EventLogRow[], 
   let fact: Fact | null = null;
   if (messageOnlyReceipt(row)) return null;
   const seat = seatOfReceipt(row.action, detail);
-  // 8f-2：dispatch:false 的事件（只通知、不派发）没有回写通道，排上的投递不映射成「已转交」：停在草稿，日志记一行「未派发」。
+  // 兼容旧事项：dispatch:false 没有回写通道，排上的投递仍映射「未派发」；#1087 已在建事项入口跳过新通知。
   // 事实 id 和原来那条 submit 相同：存量里已经应用过的照旧按（来源、id）跳过，回填重跑结果不变
   if ((row.action === 'held' || row.action === 'queued') && Number(event.dispatch) === 0) return { ...base, kind: 'note', note: 'undispatched' };
   const reason = typeof detail.reason === 'string' && detail.reason ? { reason: detail.reason } : {};
@@ -551,7 +551,7 @@ export function factFromEventLog(event: EventRow, rows: readonly EventLogRow[], 
  * 版本没变时每次启动只做增量：从上次记下的事件日志水位往后核（没装事项服务的进程——比如回滚到旧版本期间——
  * 写进来的事件和事实，靠它补回来）。监听器漏过事实（dirty）也从头全量核。
  */
-export const BACKFILL_VERSION = 10; // 2：阶段七 R2 加了跟进、回复、看过的映射（#546）；3：进展回执的映射（PR-A）；4：回执的 by 记成承接席位；5：承接只取成员、重复事实补写承接（4 已被试联实例用过），终态事项承接空着的也补；6：承接只存句柄、进展只取在做的子项、回填按顺序最后一条为准；7、8 由 #567、#575 占用；9：打回之后旧任务晚到的结束回执只记录；10：子任务上只说明这条消息的回执（回复来信的、答复和打回的接单与拒收）不推事项、不覆盖原投递的结局
+export const BACKFILL_VERSION = 11; // 11：#1087 只通知或未验证事件不新建事项，旧事项保留； 2：阶段七 R2 加了跟进、回复、看过的映射（#546）；3：进展回执的映射（PR-A）；4：回执的 by 记成承接席位；5：承接只取成员、重复事实补写承接（4 已被试联实例用过），终态事项承接空着的也补；6：承接只存句柄、进展只取在做的子项、回填按顺序最后一条为准；7、8 由 #567、#575 占用；9：打回之后旧任务晚到的结束回执只记录；10：子任务上只说明这条消息的回执（回复来信的、答复和打回的接单与拒收）不推事项、不覆盖原投递的结局
 /** 后台回填每一片最多占用事件循环的时长（毫秒），之后让出，好让请求得到应答 */
 const BACKFILL_SLICE_MS = 25;
 /** 每次取的行数（取出来的一批跨片接着用，用完再取） */
@@ -789,6 +789,10 @@ export class WorkItemService extends Service {
     const itemId = itemIdForEvent(eventId);
     const creator = creatorPrincipalOf(event, recorded);
     const existing = this.get(itemId);
+    // #1087：只通知或来源未验证的事件只留在来源事件/日志里，不再制造无人能处理的草稿。
+    // 已有事项仍按原事实追踪，不删除、不重置；验过票据的 requester 沿既有认法，不信自填主体。
+    if (!existing && Number(event.dispatch) === 0) return;
+    if (!existing && event.submitter_kind === 'unverified' && creator === null) return;
     // 存量事项：建立人主体还空着、而事件能确定已验证主体的，补上（只补空的；确定不了的照旧空着）。重复跑结果相同
     if (existing && existing.creator_principal === null && creator !== null) db.prepare('UPDATE work_items SET creator_principal = ? WHERE id = ? AND creator_principal IS NULL').run(creator, itemId);
     // 存量事项：标题还是自动起的来源坐标、派给还空着的，按同一个规则补上（只补自动的缺省值，不碰别的）。重复跑结果相同
