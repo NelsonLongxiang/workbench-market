@@ -3,7 +3,7 @@
  *
  * 三条约束：
  *   · 事项是索引，不是第二份真相：只存 id 和摘要，原件各回各家。
- *   · 状态只由事实推进：唯一的改状态入口是 apply(事实)。查迁移表得到新状态，写一行日志；表里没有的一律拒绝。
+ *   · 普通交互状态只经 apply(事实) 的迁移表推进；#1087 离线批次维护另追加受限系统事实，不开放给普通 Fact。
  *     没有「直接设状态」的接口；库里也拦着——work_items.state 只能改成日志最近一行的 to_state（见 db.ts 的触发器）。
  *   · 身份只认已验证来源：8b 接来源时处理，8a 不接任何来源、不注册任何路由。
  *
@@ -1053,7 +1053,7 @@ export class WorkItemService extends Service {
     return new Set(rows.map((r) => Number(r.item.slice(5))));
   }
 
-  /** 唯一的改状态入口。 */
+  /** 普通事实唯一改状态入口；#1087 离线维护事实不在此输入词表中。 */
   apply(itemId: string, fact: Fact): ApplyResult {
     if (factProblem(fact)) return { ok: false, reason: 'bad_fact' };
     // 被拒的（not_allowed、terminal）也写了一行留痕，要提交；形式不对的、重复的什么都没写
