@@ -211,7 +211,9 @@ async function clientOf(project) {
 
 
 const json = (res, code, body) => { const s = JSON.stringify(body); res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(s)) }); res.end(s); };
-const readBody = (req) => new Promise((r) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { try { r(JSON.parse(b || '{}')); } catch { r({}); } }); });
+// Decode the request body as ONE byte stream: concatenating Buffers with += decodes each TCP chunk on its
+// own, and a multi-byte UTF-8 char split across two chunks becomes two U+FFFD. Collect, then decode once.
+const readBody = (req) => new Promise((r) => { const chunks = []; req.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c))); req.on('end', () => { try { r(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch { r({}); } }); });
 const auth = (req) => String(req.headers.authorization ?? '') === `Bearer ${token}`;
 
 const refusal = (code, message) => Object.assign(new Error(message), { code });
