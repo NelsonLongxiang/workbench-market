@@ -4,7 +4,7 @@
 
 ## 范围与跳过
 
-只处理 app-data 草稿：日志中恰有一条建立事实，其余全为 workbench-events 来源的 undispatched 备注；所指事件仍为 app-data/dispatch=0，没有投递、附件、安排请求、提问、产物或进展。
+只处理 app-data 草稿：日志中恰有一条建立事实，其余全为 workbench-events 来源的 undispatched 备注；所指事件仍为 app-data，dispatch 必须为实际数值 0（未知类型跳过），没有投递、附件、安排请求、提问、产物或进展。
 untrusted、人工或被拒的事实、派发事件、无可核来源以及其它活动迹象均跳过；演练输出 matched、最多 20 个系统事项 id 和 skipped_by_reason，不输出标题、提交人或业务正文。
 已收口或已撤回的事项有新的维护历史，不会被后来的“初次存量清理”再次命中。扩大到 untrusted 或其它类别不在本工具范围内。
 

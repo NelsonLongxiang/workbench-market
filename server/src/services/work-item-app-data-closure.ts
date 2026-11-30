@@ -6,7 +6,7 @@ export const APP_DATA_CLOSE_REASON = '只通知事件，按 #1087 收口';
 export const APP_DATA_CLOSURE_SOURCE = 'market:app-data-closure';
 const BATCH = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 type Item = Record<string, unknown> & { id: string; state: string; event_id: number | null; source_ref: string };
-type Event = { id: number; event_id: string; source: string; dispatch: number; data_sha256: string; routed: string };
+type Event = { id: number; event_id: string; source: string; dispatch: unknown; data_sha256: string; routed: string };
 type Log = { seq: number; fact: string; fact_source: string; fact_id: string; from_state: string; to_state: string; detail: string; rejected: string };
 type Entry = { id: string; close_seq: number; closed_hash: string };
 type Receipt = { action: 'close' | 'undo'; entries_json: string; item_count: number; reason: string; at: string };
@@ -54,7 +54,7 @@ function skipReason(db: DatabaseSync, item: Item): string | null {
   const event = eventOf(db, item);
   if (!event || event.source !== 'app-data') return 'missing_or_other_source';
   if (event.event_id !== item.source_ref) return 'source_reference_mismatch';
-  if (Number(event.dispatch) !== 0) return 'dispatch_enabled';
+  if (event.dispatch !== 0) return event.dispatch === 1 ? 'dispatch_enabled' : 'invalid_dispatch_flag';
   const activity = linked(db, event);
   if (activity.attachments || activity.requests || activity.deliveries) return 'linked_activity';
   for (const [key, empty] of [['task_ids', '[]'], ['open_asks', '[]'], ['evidence', '[]'], ['outputs', '{}']] as const) {

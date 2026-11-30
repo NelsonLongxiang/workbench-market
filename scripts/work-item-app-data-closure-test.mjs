@@ -38,7 +38,7 @@ function seed(conn, opts = {}) {
   return { id, event, eventId };
 }
 const good = [seed(db), seed(db), seed(db)];
-const bad = [seed(db, { kind: 'task-center' }), seed(db, { note: 'untrusted' }), seed(db, { note: false }), seed(db, { dispatch: 1 })];
+const bad = [seed(db, { kind: 'task-center' }), seed(db, { note: 'untrusted' }), seed(db, { note: false }), seed(db, { dispatch: 1 }), seed(db, { dispatch: '' })];
 const mismatch = seed(db); bad.push(mismatch);
 db.prepare("UPDATE work_items SET source_ref='synthetic-other-source' WHERE id=?").run(mismatch.id);
 const extra = seed(db); bad.push(extra);
