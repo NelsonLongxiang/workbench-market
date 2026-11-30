@@ -146,8 +146,8 @@ try {
     'change-requests': async (h) => { const r = await get('/api/change-requests?status=pending', h); return r.status === 200 ? r.body.length : null; },
     'mcp-access': async (h) => { const r = await get('/api/mcp/access-requests?status=pending', h); return r.status === 200 ? r.body.length : null; },
     'seat-asks': async (h) => { const r = await get('/api/workbench-events?limit=200', h); return r.status === 200 ? r.body.flatMap((e) => e.deliveries).filter((d) => d.decision === 'ask').length : null; },
-    // 统一待办：没做完的；别的提供方已经单独列出的变更申请剔掉（change-request:<id>）
-    tasks: async (h) => { const r = await get('/api/tasks', h); return r.status === 200 ? r.body.tasks.filter((t) => t.status !== 'done' && !t.id.startsWith('change-request:')).length : null; },
+    // 统一待办：普通 ygl 任务不是待决；没做完的其它任务仍列，已单列的变更申请去重（change-request:<id>）
+    tasks: async (h) => { const r = await get('/api/tasks', h); return r.status === 200 ? r.body.tasks.filter((t) => t.source !== 'ygl-trees' && t.status !== 'done' && !t.id.startsWith('change-request:')).length : null; },
     'owner-pending': async (h) => {
       const list = await get('/api/workbenches', { ...h });
       const board = (Array.isArray(list.body) ? list.body : []).find((w) => w.url === '/owner-pending');
