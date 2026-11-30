@@ -19,15 +19,18 @@ export default function BenchMcp() {
   const [s, setS] = useState<Load>({ phase: 'loading' });
   const [deciding, setDeciding] = useState<{ req: BenchMcpRequest; approve: boolean } | null>(null);
   const load = useCallback(async () => {
+    setS({ phase: 'loading' });
     const r = await getBenchMcp(bench);
     const page = r.status === 200 ? asMcpPage(r.body) : null;
     setS(page ? { phase: 'ok', data: page } : { phase: 'error', text: r.status === 200 ? '读到的内容不完整，稍后再试' : mcpError(r.status, r.body) });
   }, [bench]);
-  useEffect(() => { setS({ phase: 'loading' }); void load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
   useEffect(() => { if (s.phase === 'ok') document.title = `MCP 授权 · ${s.data.bench.title}`; }, [s]);
 
-  if (s.phase === 'loading') return <WmPage title="台的 MCP 授权"><Skeleton active /></WmPage>;
-  if (s.phase === 'error') return <WmPage title="台的 MCP 授权"><Alert type="error" showIcon message={s.text} data-testid="bench-mcp-error" /></WmPage>;
+  const refresh = async () => { setDeciding(null); await load(); };
+  const refreshButton = <Button loading={s.phase === 'loading'} onClick={() => void refresh()} data-testid="bench-mcp-refresh">{s.phase === 'error' ? '重试' : '刷新'}</Button>;
+  if (s.phase === 'loading') return <WmPage title="台的 MCP 授权" extra={refreshButton}><Skeleton active /></WmPage>;
+  if (s.phase === 'error') return <WmPage title="台的 MCP 授权" extra={refreshButton}><Alert type="error" showIcon message={s.text} data-testid="bench-mcp-error" /></WmPage>;
   const d = s.data;
   const { pending, done } = splitRequests(d.requests);
   const reqCols = (withActions: boolean) => [
@@ -51,7 +54,7 @@ export default function BenchMcp() {
     ]),
   ];
   return (
-    <WmPage title="台的 MCP 授权" detail={d.bench.title} wide>
+    <WmPage title="台的 MCP 授权" detail={d.bench.title} extra={refreshButton} wide>
       <Typography.Paragraph type="secondary" className="wm-caption" data-testid="bench-mcp-bench">
         台：{d.bench.title}（标识 <Typography.Text code>{d.bench.slug}</Typography.Text>{d.bench.workbench_id !== null ? `，卡片 ${d.bench.workbench_id}` : ''}）。
         AI 会话经 MCP 申请在这个台上用工具；批准后立即生效，会话看得到结果和理由。{d.can.decide ? '' : '你能看、不能批（要有这个台的拍板授予）。'}
@@ -108,12 +111,12 @@ export default function BenchMcp() {
           { title: '说明', dataIndex: 'note', render: (v: string) => <span className="wm-bm-wrap">{v || '—'}</span> },
         ]} />
 
-      {deciding ? <DecideDialog bench={d.bench.slug} req={deciding.req} approve={deciding.approve} onClose={() => setDeciding(null)} onDone={async () => { setDeciding(null); await load(); }} /> : null}
+      {deciding ? <DecideDialog bench={d.bench.slug} req={deciding.req} approve={deciding.approve} onClose={() => setDeciding(null)} onDone={refresh} /> : null}
     </WmPage>
   );
 }
 
-/** 批准（可以留一句）或驳回（必须写理由）：没成照服务端说，对话框不关 */
+/** 批准（可以留一句）或驳回（必须写理由）：没成照服务端说，保留对话框；用户可只读最新状态，不重发决定 */
 function DecideDialog({ bench, req, approve, onClose, onDone }: { bench: string; req: BenchMcpRequest; approve: boolean; onClose: () => void; onDone: () => Promise<void> }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -130,6 +133,7 @@ function DecideDialog({ bench, req, approve, onClose, onDone }: { bench: string;
     <Modal open title={`${approve ? '批准' : '驳回'}申请 #${req.id}`} onCancel={onClose} maskClosable={!busy}
       footer={[
         <Button key="c" onClick={onClose} disabled={busy}>取消</Button>,
+        ...(msg ? [<Button key="refresh" onClick={() => void onDone()} disabled={busy} data-testid="bench-mcp-refresh-status">查看最新状态</Button>] : []),
         <Button key="ok" type="primary" danger={!approve} loading={busy} disabled={!!problem} title={problem || undefined} onClick={() => void send()} data-testid="bench-mcp-confirm">{approve ? '批准' : '驳回'}</Button>,
       ]}>
       <div className="wm-bm-dialog" data-testid="bench-mcp-dialog">
