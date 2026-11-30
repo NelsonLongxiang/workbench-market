@@ -246,12 +246,16 @@ try {
     const id = first.json?.report?.id;
     const before = await bv(boss, 'GET', `/synth-orders/reports/${id}`);
     await rows([{ id: 6, day: '2026-11-25', amount: 999 }], 'append');
+    const bindingBefore = (await bv(boss, 'GET', '/synth-orders/reports/monthly/binding')).json?.binding;
     const VIEW2 = { ...VIEW, title: '合成订单台·二' };
     const v2 = await bv(boss, 'PUT', '/synth-orders/view', { doc: VIEW2, base: 1, note: '合成二版' });
     const after = await bv(boss, 'GET', `/synth-orders/reports/${id}`);
     const again = await gen(boss, G({ subject: 'card:synth-orders@2026-11c' }));
     const s1 = before.json?.report?.sources?.[0], s2 = again.json?.report?.sources?.[0];
+    const bindingAfter = (await bv(boss, 'GET', '/synth-orders/reports/monthly/binding')).json?.binding;
     check(before.status === 200 && after.text === before.text && v2.status === 200 && again.status === 201 && s2?.rows === 3 && s2?.view_version === 2 && s2?.view_sha256 !== s1?.view_sha256
+        && bindingAfter?.version === bindingBefore?.version + 1 && bindingAfter?.template_version === bindingBefore?.template_version
+        && bindingAfter?.view_version === 2 && bindingAfter?.view_sha256 === s2?.view_sha256 && JSON.stringify(bindingAfter?.slots) === JSON.stringify(bindingBefore?.slots)
         && JSON.stringify(after.json?.report?.body).includes('100.5') && !JSON.stringify(after.json?.report?.body).includes('999'),
       'G5 台里加了一行、视图改到第 2 版：已冻结的报告逐字不变；再生成一份，来源是视图第 2 版、哈希不同、3 行', { v2: v2.status, s1, s2 });
   }
@@ -275,9 +279,11 @@ try {
     await srv.call('POST', '/api/report-dimensions/monthly/templates/2/review', { ...sys, body: {} });
     const ac2 = await cli('POST', '/api/report-dimensions/monthly/activate', { version: 2 });
     const stale = await gen(boss, G({ subject: 'card:synth-orders@2026-11d' }));
-    const rebind = await bind(boss, BINDING, 3);
+    const staleRebind = await bind(boss, BINDING, 3); // 保存视图已自动续版，旧 base 必须继续冲突。
+    const currentBinding = (await bv(boss, 'GET', '/synth-orders/reports/monthly/binding')).json?.binding;
+    const rebind = await bind(boss, BINDING, currentBinding.version);
     const ok = await gen(boss, G({ subject: 'card:synth-orders@2026-11d' }));
-    check(t2.status === 201 && ac2.status === 200 && stale.status === 409 && rebind.status === 200 && rebind.json?.binding?.template_version === 2 && ok.status === 201 && ok.json?.report?.template_version === 2,
+    check(t2.status === 201 && ac2.status === 200 && stale.status === 409 && staleRebind.status === 409 && rebind.status === 200 && rebind.json?.binding?.version === currentBinding.version + 1 && rebind.json?.binding?.template_version === 2 && ok.status === 201 && ok.json?.report?.template_version === 2,
       'G7 模板换到第 2 版后，照第 1 版绑的生成 409；重新绑（第 2 版绑定）之后生成成，报告记模板第 2 版', { t2: t2.status, ac2: ac2.status, stale: stale.text?.slice(0, 160), rebind: rebind.status, ok: ok.status });
   }
 
