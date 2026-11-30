@@ -12,7 +12,7 @@
  *    同一条合法回执原样重发（含重启之后）→ 409 幂等、不重复推进；
  *    同一回执换新签名再发 → 409 -32003，不重复记；outcome 词表外（含 expired）→ 只记录不改状态；
  *    idempotencyKey 不是这个任务号 → 只记录；回执外形夹带指令 → 不开 run；投递没记对端 → 未采信；
- *    「收到未采信」每次投递最多 20 行；提交方未验证的事件 → 只记「收到未采信」。
+ *    「收到未采信」每次投递最多 20 行；#1087 未验证来源保留事件与回执，但不新建事项，重放也不复活。
  * 三、留痕：事件日志与服务端输出里没有签名、头的值。
  */
 import { spawn } from './owned-script-fixture.mjs';
@@ -398,8 +398,13 @@ try {
 
     // 12) 提交方未验证的事件
     const u = seedEvent({ submitter: 'unverified' });
-    await receipt(u.task, '完成', { outcome: 'completed', idempotencyKey: u.task, disposition: 'result' });
-    ok('提交方未验证的事件 → 回执也只记「收到未采信」，状态不动', lastLog(u.ev)?.action === 'receipt:completed' && itemState(u.ev)?.state === 'draft', JSON.stringify(itemState(u.ev)));
+    ok('#1087 未验证事件在收回执前没有事项', itemState(u.ev) === null);
+    const result = await receipt(u.task, '完成', { outcome: 'completed', idempotencyKey: u.task, disposition: 'result' });
+    const source = (() => { const d = db(); try { return d.prepare('SELECT submitter_kind FROM workbench_events WHERE event_id = ?').get(u.ev); } finally { d.close(); } })();
+    ok('#1087 未验证事件：合法回执留在来源日志，但不新建草稿', result.status === 200 && lastLog(u.ev)?.action === 'receipt:completed' && source?.submitter_kind === 'unverified' && itemState(u.ev) === null, JSON.stringify({ source, item: itemState(u.ev), response: result }));
+    const unverifiedRowsBeforeReplay = logRows(u.ev).length;
+    const replay = await receipt(u.task, '完成', { outcome: 'completed', idempotencyKey: u.task, disposition: 'result' });
+    ok('#1087 未验证事件重放回执幂等拒绝，来源不重复、事项不复活', replay.status === 409 && logRows(u.ev).length === unverifiedRowsBeforeReplay && itemState(u.ev) === null, JSON.stringify(replay));
   }
 
   console.log('二（续）、判据逐条钉住');

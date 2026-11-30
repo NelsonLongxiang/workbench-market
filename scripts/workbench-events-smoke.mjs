@@ -18,7 +18,7 @@
 //   W11 超过传输上限的载荷 → 一次即 dead（不重试 5 次）；W12 画布名与上游同规则（中文、中间空格可；>40 / 纯数字拒）
 //   W13 发送途中撤回：撤回如实报 in_flight，落定记 sent + sent-after-withdraw（不把 cancelled 事后改写）
 //   终态判据非空：注入一条 73h 前的 held，判据必须抓到
-//   W14 阶段八 8b：每个事件都建出事项、状态和来源对得上；监听器没出错；只跑回填和实时建的逐行相同
+//   W14 阶段八 8b / #1087：只通知或未验证事件保留来源但不建事项；合法派发状态对得上，回填与实时逐行相同
 import { freePort } from './lib/free-port.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -362,13 +362,14 @@ try {
     rw.close();
     await check('终态判据非空：73h 前的 held 被判不通过', () => assert.equal(caught, 1));
   }
-  // W14（阶段八 8b）：每个事件都在同一个事务里建出了事项，状态和来源对得上；实时建的和只跑回填建的逐行相同
+  // W14（阶段八 8b / #1087）：核两类不投影的来源及合法派发；本组无提交人票据，验票分支另有专测。
   {
     const db = dbRead();
-    const evs = db.prepare('SELECT event_id, submitter_kind, routed FROM workbench_events ORDER BY id').all();
+    const evs = db.prepare('SELECT event_id, submitter_kind, dispatch, routed FROM workbench_events ORDER BY id').all();
     const byEvent = (sql, id) => db.prepare(sql).all(id);
     const expected = (e) => {
-      if (e.submitter_kind === 'unverified' || e.routed === 'unrouted') return 'draft';
+      if (Number(e.dispatch) === 0 || e.submitter_kind === 'unverified') return undefined;
+      if (e.routed === 'unrouted') return 'draft';
       const ds = byEvent('SELECT status, decision FROM workbench_event_deliveries WHERE event_id = ?', e.event_id);
       const acts = byEvent('SELECT action FROM workbench_event_log WHERE event_id = ?', e.event_id).map((r) => r.action);
       if (ds.some((d) => d.decision === 'accept')) return 'accepted';
@@ -400,7 +401,11 @@ try {
     const back = new DatabaseSync(join(copyDir, 'workbench-market.db'), { readOnly: true });
     const backfilled = out.stdout.includes('BACKFILLED') ? dumpOf(back) : `回填没跑完：${out.stderr.slice(-500)}`;
     back.close();
-    await check(`W14a ${evs.length} 个事件各有一个事项，状态和来源对得上（未验证、未路由停在草稿）`, () => assert.deepEqual(wrong, []));
+    await check('W14a ' + evs.length + ' 个事件：通知/未验证不建事项，合法派发状态一致', () => {
+      assert.ok(evs.some((e) => Number(e.dispatch) === 0 && e.submitter_kind === 'unverified'), '存在只通知且未验证的来源正例');
+      assert.ok(evs.some((e) => Number(e.dispatch) === 1 && e.submitter_kind === 'human'), '存在合法已验证派发对照');
+      assert.deepEqual(wrong, []);
+    });
     await check('W14b 监听器没出过错（服务日志里没有「没推进到事项」）', () => assert.ok(!logs.includes('没推进到事项'), logs.slice(-800)));
     await check('W14c 只跑回填（两遍）建出来的事项和事项日志，和实时建的逐行相同', () => assert.equal(backfilled, live));
   }

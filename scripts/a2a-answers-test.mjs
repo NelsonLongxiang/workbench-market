@@ -241,7 +241,7 @@ try {
       `${String(r.text ?? '').slice(0, 80)} ${JSON.stringify(state(a.ev))}`);
     r = await receipt(redoTask, '改好了', { outcome: 'completed', idempotencyKey: redoTask, disposition: 'result' }, a.ctx);
     ok('……重做的 completed 回执 → 回到等验收', r.status === 200 && state(a.ev)?.state === 'ready', `${r.text} ${JSON.stringify(state(a.ev))}`);
-    // 只通知的事件（没派出去）：打回只记在事项上，不发
+    // #1087 新通知事件没有事项，打回不发，也不写答复表。
     const nd2 = seedEvent({ dispatch: 0 });
     r = await dapi('POST', '/api/attention/answer', { source: 'work-items', source_id: `wi_${nd2.ev}`, answer: 'return', input: { reason: '理由' } });
     ok('只通知的事件：打回不发回（事项不在等验收时照旧被拒），答复表没有行', q('SELECT COUNT(*) AS c FROM workbench_event_replies WHERE event_id = ?', nd2.ev)[0].c === 0, JSON.stringify(r.body));
@@ -342,10 +342,10 @@ try {
     ok('R4：没有 completed、派过两次 → 发给最近一次派工', tgt?.delivery_id === t2.id2 && tgt?.task === t2.t, String(probe).slice(-200));
   }
 
-  // 只通知的事件：事项不收提问（停在草稿），「关注」里也不列；答复表没有行
+  // #1087 新通知事件没有事项，「关注」里不列提问，答复表也没有行。
   const nd = seedEvent({ dispatch: 0 });
   await receipt(nd.task, '只通知的事件也问了', { idempotencyKey: nd.task, disposition: 'attention' }, nd.ctx);
-  ok('只通知的事件（dispatch:false）里的回执提问 → 「关注」不列，两边条数仍相等', !(await seatAsks()).some((x) => x.source_id === String(nd.delivery)) && (await seatAsks()).length === openAsksTotal());
+  ok('#1087 只通知的事件回执提问不建事项、关注不列，两边条数仍相等', state(nd.ev) === null && !(await seatAsks()).some((x) => x.source_id === String(nd.delivery)) && (await seatAsks()).length === openAsksTotal());
   r = await answer(nd.delivery, '答');
   ok('……硬答 → 不在列表里被拒，不排发送', r.status >= 400 && q('SELECT COUNT(*) AS c FROM workbench_event_replies WHERE delivery_id = ?', nd.delivery)[0].c === 0, JSON.stringify(r.body));
 
@@ -407,9 +407,17 @@ try {
       await receipt(B.task, '晚到的接单', { idempotencyKey: B.task, disposition: 'acknowledged' }, B.ctx, { inbound: `ack-${B.task}` });
       ok('B1：提问还开着时事项办完，之后同一投递晚到接单回执 → 不尝试补关（不多合上行、也不多被拒的行）', state(B.ev)?.state === 'done' && closesOf(B.ev) === before, `${before} → ${closesOf(B.ev)} ${JSON.stringify(state(B.ev))}`);
     }
-    // B2：提问没被事项收下（只通知的事件，事项停在草稿），同一投递接连来两条合上类回执 → 只尝试一次（只靠「已有过答复」这一道挡）
+    // B2：旧版已留下的通知草稿不收提问；被拒的合上尝试也须幂等，不因新建规则变化丢掉旧事项对照。
     {
       const N = seedEvent({ dispatch: 0 });
+      ok('#1087 新通知源没有事项，旧事项夹具须显式建立', state(N.ev) === null);
+      // 合成旧版本留下的原件：新 API 不会再造它，不改来源事实或生产逻辑。
+      { const d = db(); try {
+        const recorded = d.prepare("SELECT id FROM workbench_event_log WHERE event_id = ? AND action = 'recorded'").get(N.ev);
+        d.prepare("INSERT INTO work_items (id, title, created_by, source_kind, source_ref, context) VALUES (?, 'synthetic legacy notification', 'human:alice', 'task-center', ?, '{}')").run('wi_' + N.ev, N.ev);
+        d.prepare("INSERT INTO work_item_log (item_id, fact, fact_source, fact_id, from_state, to_state, actor, detail) VALUES (?, 'create', 'workbench-events', ?, 'draft', 'draft', 'human:alice', '{}')").run('wi_' + N.ev, String(recorded.id));
+      } finally { d.close(); } }
+      ok('B2 旧通知草稿夹具确实存在', state(N.ev)?.state === 'draft');
       await receipt(N.task, '问', { idempotencyKey: N.task, disposition: 'attention', question: { id: 'b2', text: '问' } }, N.ctx, { inbound: `attention-${N.task}-b2` });
       await receipt(N.task, '接下', { idempotencyKey: N.task, disposition: 'acknowledged' }, N.ctx, { inbound: `ack-${N.task}` });
       const once = closesOf(N.ev);

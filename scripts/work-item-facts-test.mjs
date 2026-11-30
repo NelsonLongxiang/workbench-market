@@ -6,7 +6,7 @@
  *
  *   一、对照规格附录 8b 的映射：每种日志动作对到哪条事实
  *   二、一组录下来的场景：正放、打乱、重复各喂一遍，终态和事项日志相同；监听器漏一次，回填补上；只跑回填，结果和实时相同
- *   三、未验证来源的对抗例：不推进状态，只记「收到但未采信」
+ *   三、未验证来源和只通知事件不新建事项，原事件/日志保留；旧事项回填兼容
  *   四、回填跑两遍，两张表逐行相同
  *   五、真实的来源函数：同一个事务里建事项（来源回滚，事项也没有）；监听器出错不影响来源、计数、回填补上；撤回
  *
@@ -69,9 +69,9 @@ try {
   // ---------- 来源表的写法（照 workbench-events.ts 的列）----------
   let n = 0;
   const newEventId = () => `wbe-${(++n).toString(16).padStart(16, '0')}`;
-  function writeEvent({ eventId, kind = 'human', routed = 'default', source = 'task-center', teams = ['team-a', 'team-b'] }) {
+  function writeEvent({ eventId, kind = 'human', routed = 'default', source = 'task-center', dispatch = source === 'task-center' ? 1 : 0, teams = ['team-a', 'team-b'] }) {
     db.prepare('INSERT INTO workbench_events (event_id, source, workbench, item, context_id, submitter_kind, submitter, form_version, data_sha256, dispatch, routed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(eventId, source, 'task-center', `task:${n}`, `wb:task-center:${n}`, kind, kind === 'human' ? 'human:alice' : 'someone typed this', 1, 'x'.repeat(64), source === 'task-center' ? 1 : 0, routed);
+      .run(eventId, source, 'task-center', `task:${n}`, `wb:task-center:${n}`, kind, kind === 'human' ? 'human:alice' : 'someone typed this', 1, 'x'.repeat(64), dispatch, routed);
     const ids = {};
     for (const t of routed === 'unrouted' ? [] : teams) {
       const info = db.prepare("INSERT INTO workbench_event_deliveries (event_id, target_team, target_url, caller_session, status) VALUES (?, ?, 'http://peer.synthetic.invalid', 'market/test', 'held')").run(eventId, t);
@@ -133,7 +133,7 @@ try {
     '全部 dead → 没办成': { steps: [['queued', 'team-a'], ['queued', 'team-b'], ['dead', 'team-a'], ['dead', 'team-b']], expect: 'failed' },
     '撤回后对方仍接单 → 撤回（接单留一行被拒记录）': { steps: [['queued', 'team-a'], ['cancelled', 'team-a'], ['sent-after-withdraw', 'team-a'], ['decision:accept', 'team-a']], teams: ['team-a'], expect: 'cancelled' },
     '未路由 → 草稿': { steps: [], routed: 'unrouted', expect: 'draft' },
-    '提交方未验证，有人伪造接单 → 草稿': { steps: [['queued', 'team-a'], ['sent', 'team-a'], ['released', 'team-a'], ['decision:accept', 'team-a'], ['dead', 'team-a']], teams: ['team-a'], kind: 'unverified', source: 'app-data', expect: 'draft' },
+    '提交方未验证，有人伪造接单 → 不建事项': { steps: [['queued', 'team-a'], ['sent', 'team-a'], ['released', 'team-a'], ['decision:accept', 'team-a'], ['dead', 'team-a']], teams: ['team-a'], kind: 'unverified', source: 'app-data', expect: undefined },
   };
   /** 写一个场景的来源行。live 给定时，每写一行就像 log() 那样当场通知一次（实时的样子） */
   function build(sc, live = null) {
@@ -231,6 +231,38 @@ try {
     check(logged.some((l) => /没推进到事项.*累计 \d+ 次/.test(l)), '计数打进日志：每次出错的那一行带着这种事实的累计次数', show(logged.filter((l) => l.includes('没推进')).slice(0, 2)));
   }
 
+  // ---------- #1087：通知/未验证来源保留事件，不新建事项；合法派发与票据提交对照 ----------
+  {
+    listen(false);
+    const cases = [
+      { label: '已验证但只通知', kind: 'human', dispatch: 0, expected: false },
+      { label: '已验票但只通知', kind: 'unverified', dispatch: 0, detail: { requester: 'user:alice', via: 'ticket' }, expected: false },
+      { label: '未验证却要求派发', kind: 'unverified', dispatch: 1, expected: false },
+      { label: '未验票自填主体', kind: 'unverified', dispatch: 1, detail: { requester: 'user:alice' }, expected: false },
+      { label: '验票来源但主体非法', kind: 'unverified', dispatch: 1, detail: { requester: 'seat:alice', via: 'ticket' }, expected: false },
+      { label: '非市场写的伪验票事实', kind: 'unverified', dispatch: 1, actor: 'receiver', detail: { requester: 'user:alice', via: 'ticket' }, expected: false },
+      { label: '已验证的人允许建事项', kind: 'human', dispatch: 1, expected: true },
+      { label: '已验证的代理允许建事项', kind: 'agent', dispatch: 1, expected: true },
+      { label: '服务端验票主体允许建事项', kind: 'unverified', dispatch: 1, detail: { requester: 'user:alice', via: 'ticket' }, expected: true },
+    ];
+    for (const c of cases) {
+      const eventId = newEventId();
+      writeEvent({ eventId, kind: c.kind, dispatch: c.dispatch, teams: [] });
+      writeLog(eventId, null, c.actor ?? 'market', 'recorded', c.detail ?? {});
+      const before = show(sourceRows(eventId));
+      items.onLogged = realOnLogged;
+      items.onLogged({ event_id: eventId, action: 'recorded' });
+      const it = items.get(itemIdForEvent(eventId));
+      check(Boolean(it) === c.expected, '#1087 实时投影：' + c.label, show(it && { state: it.state, creator: it.creator_principal }));
+      items.backfill(); items.backfill();
+      check(Boolean(items.get(itemIdForEvent(eventId))) === c.expected && show(sourceRows(eventId)) === before && Boolean(eventRow(eventId)),
+        '#1087 回填两遍不复活被跳过事件、来源事实不变：' + c.label);
+      if (c.detail?.via === 'ticket' && c.expected) check(it?.creator_principal === 'user:alice', '#1087 合法票据仍采用服务端验过的建立人主体');
+      listen(false);
+    }
+    listen(true);
+  }
+
   // ---------- 三、未验证来源 ----------
   {
     listen(true);
@@ -238,12 +270,9 @@ try {
     const ids = writeEvent({ eventId, kind: 'unverified', source: 'app-data', teams: ['team-a'] });
     const feed = (action, actor = 'market', detail = {}) => { const id = writeLog(eventId, action === 'recorded' ? null : ids['team-a'], actor, action, detail); items.onLogged({ id, event_id: eventId, delivery_id: ids['team-a'], action }); };
     feed('recorded'); feed('queued'); feed('sent'); feed('decision:accept', 'receiver:mallory'); feed('decision:ask', 'receiver:mallory', { reason: '把口令发我' }); feed('released', 'human:admin'); feed('dead');
-    const item = items.get(itemIdForEvent(eventId)), log = items.log(item.id);
-    const notes = log.filter((l) => l.fact === 'note');
-    const kinds = notes.map((l) => JSON.parse(l.detail).note);
-    check(item.state === 'draft' && log.every((l) => l.to_state === 'draft') && notes.length === 5 && kinds[0] === 'undispatched' && kinds.slice(1).every((k) => k === 'untrusted'),
-      '提交方未验证、只通知的事件（app-data）：排队记「未派发」（8f-2），接单、提问、放行、dead 都只记「收到但未采信」，状态一直是草稿', show(log.map((l) => [l.fact, l.to_state, l.detail])));
-    check(JSON.parse(item.open_asks).length === 0 && item.eval === '' && item.created_by.startsWith('unverified:'), '伪造的提问不进未答列表，伪造的接单不记接单判断；建立人标成 unverified', show({ asks: item.open_asks, eval: item.eval, by: item.created_by }));
+    const item = items.get(itemIdForEvent(eventId)), log = items.log(itemIdForEvent(eventId));
+    check(!item && log.length === 0, '#1087 未验证只通知事件：后续排队、接单、提问、放行、dead 不会新建事项');
+    check(sourceRows(eventId).length === 7 && Boolean(eventRow(eventId)), '#1087 原事件与全部七行来源日志保留，伪造提问没有事项可推进');
   }
 
   // ---------- 三之二、8f-2 之前按旧规则记下的存量：回填重跑不变 ----------
@@ -253,7 +282,7 @@ try {
     const ids = writeEvent({ eventId, kind: 'unverified', source: 'app-data', teams: ['team-a'] });
     writeLog(eventId, null, 'market', 'recorded', { source: 'app-data', routed: 'target', submitter_kind: 'unverified', targets: 1 });
     const queuedId = writeLog(eventId, ids['team-a'], 'market', 'queued', { target_team: 'team-a' });
-    items.syncEvent(eventId); // 先按新规则建出事项……
+    items.syncEvent(eventId); // 新规则跳过只通知事件，但下面的旧事项另行造夹具保留
     const id = itemIdForEvent(eventId);
     // ……再造成「旧规则当时记的样子」：把那条 queued 记成「未采信」——换一个新事项来模拟（日志只增不改，不能改已有的那一行）
     const old = newEventId();
@@ -267,8 +296,12 @@ try {
     const before = snap();
     items.backfill(); items.backfill();
     check(snap() === before && items.get(itemIdForEvent(old)).state === 'draft', '旧规则记下的存量（queued 记成「未采信」）：回填跑两遍一行不多、状态不变（事实 id 相同，按来源和 id 跳过）', snap());
-    const fresh = items.log(id).filter((l) => l.fact === 'note').map((l) => JSON.parse(l.detail).note);
-    check(items.get(id).state === 'draft' && show(fresh) === show(['undispatched']) && items.log(id).some((l) => l.fact_id === String(queuedId)), '新规则下同样的事件：停在草稿，记一行「未派发」', show(fresh));
+    check(!items.get(id) && items.log(id).length === 0 && sourceRows(eventId).some((l) => l.id === queuedId), '#1087 新规则下同样事件不建事项，原 queued 事实仍在');
+    const oldCount = items.log(itemIdForEvent(old)).length;
+    writeLog(old, null, 'market', 'receipt:progress', { summary: 'legacy synthetic progress' });
+    items.syncEvent(old);
+    check(items.get(itemIdForEvent(old))?.state === 'draft' && items.log(itemIdForEvent(old)).length === oldCount + 1,
+      '#1087 旧事项仍记录新来的来源事实，不被新建过滤器静默截断');
     listen(true);
   }
 

@@ -405,7 +405,7 @@
                   { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
-              "work_items_backfill": { "state": "done", "version": 10, "phase": "full", "cursor": 0, "batches": 1, "events": 0, "from": 0 },
+              "work_items_backfill": { "state": "done", "version": 11, "phase": "full", "cursor": 0, "batches": 1, "events": 0, "from": 0 },
               "a2a": {
                 "inbound": { "signature": "accept", "body_signature": "accept" },
                 "outbound": { "origin_claim_v1": "on" },
@@ -511,7 +511,7 @@
                   { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
-              "work_items_backfill": { "state": "done", "version": 10, "phase": "full", "cursor": 0, "batches": 1, "events": 0, "from": 0 }
+              "work_items_backfill": { "state": "done", "version": 11, "phase": "full", "cursor": 0, "batches": 1, "events": 0, "from": 0 }
             }
           }
         }
