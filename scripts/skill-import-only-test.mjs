@@ -80,6 +80,12 @@ const dirDigest = (dir) => {
 const diffKeys = (a, b) => ['rows', 'tree', 'report'].filter((k) => !same(a[k], b[k]));
 
 try {
+  // #783：非法选择连空目标也不能初始化；旧基线库会掩盖应用初始化的写入。
+  for (const [i, only] of ['agents:*', 'agents:missing', 'dsh:dupe', 'agents:only-a,agents:missing', 'agents:only-a,agents:only-a'].entries()) {
+    const freshData = join(BASE, 'fresh-refused-' + i);
+    const refused = run(['--only', only], freshData);
+    ok(`0 写前拒绝 ${only}：退出2且不创建目标目录`, refused.status === 2 && !existsSync(freshData), { status: refused.status, error: refused.err, created: existsSync(freshData) });
+  }
   console.log('0（准备）全源导入一次做基线');
   const base = run([]);
   ok('0 全源导入成功', base.status === 0, base.raw);
