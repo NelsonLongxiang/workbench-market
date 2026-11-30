@@ -1067,16 +1067,17 @@ process.exit(0);`;
   check(refusedServices.every((r) => r.status === 1 && r.stdout === ''), '夹具：假 GitHub、假 LayerFS 不是测试环境就让进程直接退出');
   // 统一待办的假来源：测试环境里把 ygl-trees、A2A、扩展目录都指到临时的假东西上，ygl 的命令行调用被截下；别的环境直接退出
   const tasksProbe = `import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 const e = process.env, entry = e.PNPM_HOME + '/node_modules/ygl-trees/dist/bundle/bin.cjs';
 const projects = await new Promise((ok) => execFile(process.execPath, [entry, 'project', 'list', '--json'], {}, (err, out) => ok(err ? null : JSON.parse(out).map((p) => p.name))));
 const state = await fetch(e.A2A_STATE_URL + '/__dsh_a2a/state', { headers: { 'X-API-Key': e.A2A_API_KEY } }).then((r) => r.json());
 const noKey = (await fetch(e.A2A_STATE_URL + '/__dsh_a2a/state')).status;
-console.log(JSON.stringify([existsSync(e.YGL_HOME + '/ygl-trees.db'), projects, state.tasks.length, state.archived.length, noKey, existsSync(e.WM_EXTENSIONS_DIR + '/replay-ok/server.mjs'), existsSync(e.WM_EXTENSIONS_DIR + '/replay-broken/server.mjs'), existsSync(e.WM_EXTENSIONS_DIR + '/replay-leaky/server.mjs')]));
+const tempInProject = [e.YGL_HOME,e.PNPM_HOME,e.WM_EXTENSIONS_DIR].every(p => realpathSync(p).startsWith(realpathSync(${JSON.stringify(join(ROOT, 'tmp'))}) + '/'));
+console.log(JSON.stringify([existsSync(e.YGL_HOME + '/ygl-trees.db'), projects, state.tasks.length, state.archived.length, noKey, existsSync(e.WM_EXTENSIONS_DIR + '/replay-ok/server.mjs'), existsSync(e.WM_EXTENSIONS_DIR + '/replay-broken/server.mjs'), existsSync(e.WM_EXTENSIONS_DIR + '/replay-leaky/server.mjs'),tempInProject]));
 process.exit(0);`;
   const tasksRun = spawnSync(process.execPath, ['--import', pathToFileURL(FIXTURES['tasks-fake'].preload).href, '--input-type=module', '-e', tasksProbe], { env: { PATH: process.env.PATH, TMPDIR: stubData, NODE_ENV: 'test' }, encoding: 'utf8' });
   const tasksRefused = spawnSync(process.execPath, ['--import', pathToFileURL(FIXTURES['tasks-fake'].preload).href, '-e', 'console.log(1)'], { env: { PATH: process.env.PATH, NODE_ENV: 'production' }, encoding: 'utf8' });
-  check(tasksRun.status === 0 && tasksRun.stdout.trim() === '[true,["alpha","beta","gamma"],1,1,401,true,true,true]' && tasksRefused.status === 1 && tasksRefused.stdout === '', `夹具：统一待办的假来源在测试环境里起得来（ygl 调用被截下、A2A 键不对 401、三个扩展就位），别的环境直接退出 ${tasksRun.stdout.trim() || tasksRun.stderr.trim().split('\n').at(-1)}`);
+  check(tasksRun.status === 0 && tasksRun.stdout.trim() === '[true,["alpha","beta","gamma"],1,1,401,true,true,true,true]' && tasksRefused.status === 1 && tasksRefused.stdout === '', `夹具：统一待办的假来源在测试环境里起得来（ygl 调用被截下、A2A 键不对 401、三个扩展就位），别的环境直接退出 ${tasksRun.stdout.trim() || tasksRun.stderr.trim().split('\n').at(-1)}`);
   // 前端占位：web/dist 下的路径改读占位（ESM 具名导入和 CJS 的 fs 都换了），别的路径原样，真的目录不碰；别的环境直接退出
   const stubProbe = `import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
