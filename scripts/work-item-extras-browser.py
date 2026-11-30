@@ -5,6 +5,7 @@
   · 改期限：照服务端的 can.due 给「改」；保存发 POST /due { due }，清掉发 { due: null }；结束了的事项、不是建立人都没有「改」；被拒说服务端的说法；
   · 优先级（#941 第 1a 步）：摘要里「优先级」一行；照服务端的 can.priority 给「改」，保存发 POST /priority { priority }；被拒说服务端的说法；没有 priority 这个键不画；
   · 安排一件事：选文件就传（PUT /api/work-items/attachments/<名字>，原始字节、带摘要头），传上的写大小、没传上的写原因、能去掉；安排时带 attachments:[id]。
+  · #1087 系统审计：批量收口／撤销收口显示中文事实名和已有中文原因，其余事实与未知事实回落不变；只读展示不新增操作。
 数据全是合成的。"""
 import json, re, sys
 from datetime import date, datetime, timedelta, timezone
@@ -53,6 +54,18 @@ DETAILS.update({'7': with_priority(item(7), 'P1', True), '8': with_priority(item
 DUE7 = (date.today() - timedelta(days=7)).isoformat()
 DROPPED_AT = (datetime.now(timezone.utc) - timedelta(days=1, hours=1)).strftime('%Y-%m-%d %H:%M:%S')
 DETAILS['10'] = item(10, state='dropped', due=DUE7, overdue=False, updated_at=DROPPED_AT)
+# #1087：按后端 #1177 契约造只读日志；不是调用离线服务或普通 Fact 写入口。
+DETAILS['11'] = item(11, state='draft', can_due=False, source_kind='app-data')
+def audit_row(seq, fact, before, after, detail):
+    return {'seq': seq, 'item_id': 'wi-syn-11', 'fact': fact, 'fact_source': 'market:app-data-closure', 'fact_id': f'syn-batch:{seq}',
+            'from_state': before, 'to_state': after, 'actor': 'market', 'detail': json.dumps(detail, ensure_ascii=False), 'at': f'2026-11-30 08:00:0{seq}', 'rejected': ''}
+DETAILS['11']['log'] = [
+    audit_row(1, 'create', '', 'draft', {}),
+    audit_row(2, 'batch-close', 'draft', 'dropped', {'batch': 'syn-batch', 'reason': '只通知事件，按 #1087 收口'}),
+    audit_row(3, 'batch-undo', 'dropped', 'draft', {'batch': 'syn-batch', 'reason': '撤销 #1087 批次收口'}),
+    audit_row(4, 'note', 'draft', 'draft', {'reason': '普通备注原文'}),
+    audit_row(5, 'future-ui-fact', 'draft', 'draft', {}),
+]
 DETAIL = re.compile(r'/api/work-items/wi-syn-(\d+)$')
 prio_posts = []
 def on_priority(route):
@@ -79,6 +92,13 @@ with sync_playwright() as p:
         # 期限、附件和摘要卡片来自同一次详情应答、同一次渲染：摘要卡片出来了，它们就都画好了。
         # 后面「没有改」「不画期限、没有附件卡片」这几条证明「没有」的，也以此为准
         pg.goto(M + f'/work-items/wi-syn-{i}'); pg.wait_for_selector('[data-testid=work-item-summary]')
+    open_item(11)
+    rows = pg.get_by_test_id('timeline-row')
+    labels = [row.locator('strong').first.inner_text() for row in rows.all()]
+    texts = rows.all_inner_texts()
+    check('#1087 时间线：批量收口／撤销收口译成中文，普通与未知事实不变', labels == ['建立', '批量收口', '撤销收口', '备注', 'future-ui-fact'], labels)
+    check('#1087 时间线：沿现 describe 显示两条中文 reason，不展示内部事实码或批次字段', len(texts) == 5 and '只通知事件，按 #1087 收口' in texts[1] and '撤销 #1087 批次收口' in texts[2] and 'batch-close' not in texts[1] and 'batch-undo' not in texts[2] and 'syn-batch' not in texts[1] + texts[2], texts)
+    check('#1087 只是事实展示：普通备注保留，不新增收口按钮或写请求', len(texts) == 5 and '普通备注原文' in texts[3] and pg.get_by_role('button', name='批量收口', exact=True).count() == 0 and not due_posts and not prio_posts)
     open_item(1)
     due = pg.locator('[data-testid=work-item-due]')
     check('有期限：摘要里「期限」一行，日期加离今天多远；没过期不标', due.inner_text().startswith('2099-12-31（还有') and pg.locator('[data-testid=work-item-overdue]').count() == 0, due.all_inner_texts())

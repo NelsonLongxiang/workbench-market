@@ -15,6 +15,7 @@ export const STATE: Record<string, { label: string; color: string }> = Object.fr
 const FACT: Record<string, string> = {
   create: '建立', submit: '提交', release: '放行', withdraw: '撤回', delivery: '投递结果', eval: '接单判断', report: '进展上报', ask: '席位问了',
   receipt: '回执', verify: '验收', return: '打回重做', answer: '答复', note: '备注',
+  'batch-close': '批量收口', 'batch-undo': '撤销收口',
 };
 
 const REJECTED: Record<string, string> = { not_allowed: '这时候不该有这条事实', terminal: '事项已经结束之后才到' };
