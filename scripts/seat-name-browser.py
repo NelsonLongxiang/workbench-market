@@ -59,6 +59,24 @@ with sync_playwright() as p:
     det = text_of(pg)
     check('事项详情（摘要、时间线）：整页没有 dsh/… 句柄', not HANDLE.search(det), HANDLE.findall(det))
     check('事项详情：承接写「一位 AI 员工」', '一位 AI 员工' in pg.locator('[data-testid=work-item-summary]').inner_text())
+    # #1087：只替两类系统审计行的 dropped 节点；其它行是显示反例，不代表后端允许这些迁移。
+    cases = [('batch-close', 'draft', 'dropped', '只通知事件，按 #1087 收口'),
+             ('batch-undo', 'dropped', 'draft', '撤销 #1087 批次收口'),
+             ('report', 'progress', 'dropped', '普通席位放弃'),
+             ('note', 'dropped', 'draft', '普通备注'),
+             ('batch-close', 'progress', 'failed', '其它状态反例'),
+             ('note', 'progress', 'failed', '普通状态对照')]
+    DETAIL['log'] = [{**LOG[0], 'seq': i, 'fact': fact, 'from_state': before, 'to_state': after, 'actor': 'market',
+                      'fact_source': 'market:app-data-closure' if fact.startswith('batch-') else 'a2a',
+                      'detail': json.dumps({'reason': reason}, ensure_ascii=False)}
+                     for i, (fact, before, after, reason) in enumerate(cases, 1)]
+    pg.reload(); pg.wait_for_selector('[data-testid=timeline-row]')
+    audit_rows = pg.get_by_test_id('timeline-row')
+    tags = [row.locator('.ant-tag').all_inner_texts() for row in audit_rows.all()]
+    texts = audit_rows.all_inner_texts()
+    check('#1087 两审计行的 dropped 节点显示已收口', tags[:2] == [['未派发', '已收口'], ['已收口', '未派发']], tags)
+    check('#1087 普通事实的放弃状态从/到均保持原文案', tags[2:4] == [['在办', '对方放弃了'], ['对方放弃了', '未派发']], tags)
+    check('#1087 审计行其它状态和中文原因保持原显示', tags[4:] == [['在办', '没办成'], ['在办', '没办成']] and len(texts) == 6 and '只通知事件，按 #1087 收口' in texts[0] and '撤销 #1087 批次收口' in texts[1], tags)
     b.close()
 
 print(f'seat-name-browser: {ok} 过 / {fail} 败')

@@ -26,7 +26,7 @@ function LogLine({ row, askIds, nameOf }: { row: LogRow; askIds?: Set<string>; n
     <Space wrap size={4}>
       <Typography.Text strong>{timelineLabel(row, FACT)}</Typography.Text>
       {jump && <Typography.Link data-testid="timeline-ask-link" onClick={() => document.getElementById(`ask-${jump}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>看这条提问</Typography.Link>}
-      {row.from_state !== row.to_state ? <>{stateTag(row.from_state)}→{stateTag(row.to_state)}</> : null}
+      {row.from_state !== row.to_state ? <>{timelineStateTag(row, row.from_state)}→{timelineStateTag(row, row.to_state)}</> : null}
       {row.rejected && <Tag color="default">收到，未采信：{REJECTED[row.rejected] ?? row.rejected}</Tag>}
     </Space>
     <div><Typography.Text type="secondary">{row.at} · {nameOf ? nameOf(rowActor(row)) : rowActor(row)}</Typography.Text></div>
@@ -34,6 +34,11 @@ function LogLine({ row, askIds, nameOf }: { row: LogRow; askIds?: Set<string>; n
   </div>;
 }
 export const stateTag = (s: string, viewer: Viewer = VIEWER_NONE) => <Tag color={STATE[s]?.color ?? 'default'}>{stateLabel(s, viewer)}</Tag>;
+
+function timelineStateTag(row: Pick<LogRow, 'fact'>, state: string) {
+  const closed = state === 'dropped' && (row.fact === 'batch-close' || row.fact === 'batch-undo');
+  return closed ? <Tag color={STATE[state]?.color ?? 'default'}>已收口</Tag> : stateTag(state);
+}
 
 /** askIds：这页上列出来的提问号；时间线里提到它们时给「看这条提问」（在页面里滚过去）。驾驶舱里不传 */
 export default function WorkItemTimeline({ log, askIds, nameOf }: { log: LogRow[]; askIds?: Set<string>; nameOf?: (s: string) => string }) {
