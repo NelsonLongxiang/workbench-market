@@ -129,7 +129,7 @@ export default function App() {
       <React.Fragment key={gen}>
         <OutboundBanner />
         <Routes>
-          <Route path="/use/:id" element={<UseEntry />} />
+          <Route path="/use/:id/:viewKey?" element={<UseEntry />} />
           <Route path="/use/:id/reports" element={<BenchReports />} />
         </Routes>
       </React.Fragment>

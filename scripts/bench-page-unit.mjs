@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 视图台页面（/use/<卡片 id>）的纯函数单测（web/src/bench-page-view.ts）：入口应答怎么走、地址里的视图和筛选、表单没交上去时说什么。数据都是合成的。 */
-import { BACKOFF_MS, POLL_MS, afterReload, nextDelay, pollAction, ENTRY_REFRESH_MIN_MS, ENTRY_TEXT, asEntry, entryOutcome, formError, pageTitle, paramsFromQuery, reloadOutcome, renameOutcome, shouldRefreshEntry, showFromCard, toQuery, viewFromQuery } from '../web/src/bench-page-view.ts';
+import { BACKOFF_MS, POLL_MS, afterReload, nextDelay, pollAction, ENTRY_REFRESH_MIN_MS, ENTRY_TEXT, asEntry, entryOutcome, formError, pageTitle, paramsFromQuery, reloadOutcome, renameOutcome, shouldRefreshEntry, showFromCard, toQuery, toViewPath, viewFromQuery } from '../web/src/bench-page-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -18,9 +18,14 @@ ok('默认视图不在清单里：用第一份；标题缺了用台名', asEntry
 // 地址
 const Q = (s) => new URLSearchParams(s);
 ok('地址里的视图：认得的照用，认不出、没写的用默认', viewFromQuery(E, Q('v=rows')) === 'rows' && viewFromQuery(E, Q('v=nope')) === 'board' && viewFromQuery(E, Q('')) === 'board');
+ok('路径里的页签优先于旧 query，直接打开不丢视图', viewFromQuery(E, Q('v=board'), 'rows') === 'rows');
+ok('路径页签不认识时沿用默认，不被 query 偷换成另一份', viewFromQuery(E, Q('v=rows'), 'gone') === 'board');
 ok('地址里的筛选：只收 p.<字段>，空值不算', J(paramsFromQuery(Q('v=rows&p.month=2026-11&p.site=&x=1&p.=y'))) === '{"month":"2026-11"}');
 ok('写回地址：默认视图不写 v，筛选空值不写', toQuery(E, 'board', {}) === '' && toQuery(E, 'rows', { month: '2026-11', site: '' }) === '?v=rows&p.month=2026-11');
 ok('写回再读回来是同一份（链接发给别人看到的一样）', (() => { const s = toQuery(E, 'rows', { month: '2026-11', 区域: '东 区' }); const q = Q(s.slice(1)); return viewFromQuery(E, q) === 'rows' && J(paramsFromQuery(q)) === J({ month: '2026-11', 区域: '东 区' }); })());
+ok('路径地址与筛选往返：p.编码保留、没有多余v', (() => { const u = new URL(toViewPath(E, '7', 'rows', { month: '2026-11', 区域: '东 区', empty: '' }), 'https://example.invalid'); return u.pathname === '/use/7/rows' && !u.searchParams.has('v') && viewFromQuery(E, u.searchParams, 'rows') === 'rows' && J(paramsFromQuery(u.searchParams)) === J({ month: '2026-11', 区域: '东 区' }); })());
+ok('路径形式的默认页签仍有自己的地址', toViewPath(E, '7', 'board', {}) === '/use/7/board');
+ok('reports同名视图沿旧地址，报告页保留原路径', toViewPath({ ...E, views: [...E.views, { key: 'reports', title: '报告视图' }] }, '7', 'reports', { month: '2026-11' }) === '/use/7?v=reports&p.month=2026-11');
 ok('标签页标题：视图标题和台名不同时带台名', pageTitle(E) === '合成看板 · 合成台' && pageTitle({ ...E, title: '合成台' }) === '合成台');
 
 // 表单
