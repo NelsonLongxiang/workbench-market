@@ -130,7 +130,7 @@ export function teamVisibleTo(v: { admin: boolean; principal: string | null; man
 export type RelationsSummary = {
   /** lead：已放行的负责人（有这个部门的拍板授予）；lead_pending：部门上写着他、还没有授予（待属主放行，不带权力） */
   departments: { id: string; name: string; member: boolean; lead: boolean; lead_pending: boolean }[];
-  teams_led: { host: string; team: string; name: string; department: { id: string; name: string } | null; source: 'explicit' | 'department' }[];
+  teams_led: { host: string; team: string; name: string; department: { id: string; name: string } | null; source: 'explicit' | 'department' | 'area' }[];
   members: { host: string; team: string; team_name: string; seat: string; seat_id: string; since: number }[];
 };
 export function relationsSummaryOf(principal: string): RelationsSummary {
