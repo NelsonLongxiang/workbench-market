@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { imageRefOk } from '../bench-query.ts';
 import { formatNumber, reportNumberSpec } from '../value-format.ts';
 import type { ReportSlotData } from './bench-store-core.ts';
-import { compileV3Body, ReportError, type ReportText } from './report-body-v3.ts';
+import { checkValueLabels, compileV3Body, ReportError, type ReportText } from './report-body-v3.ts';
 
 export { ReportError };
 
@@ -226,6 +226,18 @@ export function slotSpecs(t: ReportTemplate, b: Binding, input: Inputs): { slot:
   });
 }
 
+/** Translate only this table copy; expressions and claim bases retain the raw slot. */
+function labelledRows(raw: unknown, data: BlockData, path: string): Record<string, unknown>[] {
+  const labels = checkValueLabels(raw, path);
+  for (const column of Object.keys(labels)) if (!data.columns.some((c) => c.name === column)) fail('invalid_column_role', path + '/' + column);
+  return data.rows.map((row) => Object.fromEntries(Object.entries(row).map(([column, value]) => {
+    const map = own(labels, column) ? labels[column] : undefined;
+    if (!map || !own(map, String(value))) return [column, value];
+    const label = map[String(value)];
+    return [column, typeof label === 'string' ? label : label.text];
+  })));
+}
+
 /** 冻结：核每个槽取回的数（完整、列类型、行键），展开文档结构，核论断。回成品、来源、论断 */
 export function materialize(t: ReportTemplate, b: Binding, data: ReportSlotData[], input: Inputs, claimsIn: unknown): { body: FrozenBody; sources: SourceMeta[]; claims: FrozenClaim[] } {
   const slots = slotsOf(t);
@@ -313,13 +325,18 @@ export function materialize(t: ReportTemplate, b: Binding, data: ReportSlotData[
     if (n.type === 'data-view') {
       const d = slotData[n.data ?? '']; if (!d || !obj(n.props)) return fail('missing_slot', path);
       if (!['stat', 'table', 'bar'].includes(n.component ?? '')) return fail('unsupported_component', path);
-      const p = n.props; keys(p, n.component === 'stat' ? ['value', 'unit', 'format'] : n.component === 'bar' ? ['x', 'y'] : ['columns'], path + '/props');
+      const p = n.props; keys(p, n.component === 'stat' ? ['value', 'unit', 'format'] : n.component === 'bar' ? ['x', 'y'] : ['columns', 'value_labels'], path + '/props');
       const column = (cname: unknown, numeric = false) => { const c = d.columns.find((x) => x.name === cname); if (!c || (numeric && !['integer', 'decimal'].includes(c.type))) fail('invalid_column_role', path); };
       if (n.component === 'stat') { column(p.value, true); if (d.rows.length !== 1) return fail('scalar_cardinality', path); }
       if (n.component === 'bar') { column(p.x); if (!Array.isArray(p.y) || !p.y.length || p.y.length > 12) return fail('invalid_y', path); (p.y as unknown[]).forEach((c) => column(c, true)); }
       if (n.component === 'table') { if (!Array.isArray(p.columns) || !p.columns.length || new Set(p.columns).size !== p.columns.length) return fail('invalid_table_columns', path); (p.columns as unknown[]).forEach((c) => column(c)); }
       if (p.unit !== undefined) text(p.unit, path + '/unit');
       const frozen = { ...base, component: n.component, props: jsonCopy(p), data: jsonCopy(d) };
+      if (n.component === 'table' && own(p, 'value_labels')) {
+        frozen.data.rows = labelledRows(p.value_labels, frozen.data, path + '/props/value_labels');
+        // Frozen labels are display text; numeric column renderers must not format them as numbers.
+        frozen.data.columns = frozen.data.columns.map((c) => own(p.value_labels as object, c.name) ? { ...c, type: 'text' } : c);
+      }
       if (!own(p, 'format')) return [frozen];
 
       const f = p.format, formatPath = path + '/props/format';
