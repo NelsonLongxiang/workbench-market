@@ -392,6 +392,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   bench-table.ts（原生表格上下文校验与 CSV 编码：完整匹配导出、版本修订和公式形文本转义）
   bench-image.ts（图片代取：格子里的链接还原成地址〔图库相对路径拼 WM_IMAGE_GALLERY_BASE〕·完整链接指向本机、内网时不取〔图库主机除外〕，解析一次就钉住地址·只发 GET、不带读者的请求头、不跟随跳转、5 MB、10 秒、同时 8 个·只转出四种位图·进程内缓存 5 分钟；判权在路由里先做）
   bench-bindings.ts（视图显式引用本台常量变量的纯校验与数值解析；不执行表达式、不读库、不枚举空间）
+  bench-report-guards.ts（台库报告族只增守护的合同清单与只读核账，#994：清单从 benchStoreReportSchema 同一份语句取出；只查 sqlite_master，不建表、不补、不修；PostgreSQL 记 not-checked；六张有清旧职责的表不在清单里）
   config.ts（配置的落点：模块自己的 Config，defineConfig 声明认哪些环境变量、怎么解析，启动时取一次；服务类插件写成 static Config，由 Cordis 装插件时校验）
   admin-token-env.ts（启动环境给的管理口令 ADMIN_TOKEN：启动时取一次、全进程只认这一份；对外只给有没有、常量时间比对、登录门指纹三样，口令本身不出模块。index.ts 的口令校验、a2a.ts、管理口令路由都经它）
   admin-tier.ts（系统管理员的边界：认管理员时标出「这次只是系统管理员」（只持 admin 授予），各管理接口据此收紧——不能对业务侧的人（持 owner 或给业务数据的授予）重置密码、绑定解绑、停用恢复、收回授予，要属主或完整的管理员；见 docs/local-accounts.md 第 5 节）
