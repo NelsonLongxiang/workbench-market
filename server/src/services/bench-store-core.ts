@@ -33,7 +33,7 @@ import type { BenchDialect, BenchSqlKit } from '../db.ts';
 import { isInsideRoot } from '../path-inside.ts';
 import { isVarRef } from '../bench-bindings.ts';
 import {
-  BENCH_LIMITS, BenchError, COLUMN_TYPES, NAME_RE, REPORT_LIST_DATASET, SYSTEM_COLUMNS, coerceValue, decodeValue, hasProvenance, physCol, physTable, planQuery, publicColumn,
+  BENCH_LIMITS, BenchError, COLUMN_TYPES, NAME_RE, REPORT_LIST_DATASET, REPORT_READ_REQUIRED, SYSTEM_COLUMNS, coerceValue, decodeValue, hasProvenance, physCol, physTable, planQuery, publicColumn,
   type ColumnDef, type DatasetDef, type OutColumn,
 } from '../bench-query.ts';
 import { DAG_LIMITS, dagGraphMeta, diffJson, safeLink, validateViewDoc, type JsonDiff, type ViewDoc, type ViewBlock } from '../bench-views.ts';
@@ -520,20 +520,28 @@ export class BenchStoreCore {
    * 系统数据集（#1118 第 2 项「报告清单不再手填」）：_reports，一份正式报告一行，由报告表现算、只读。
    * 结论取这份报告 conclusion 类论断的正文（多条按论断键顺序用「；」连起来）；层取事物标识冒号前的前缀（entry、ptype、item…）；
    * next_step 取 next-step 类论断，取法同结论（统筹 2026-12-01 定）；维度没声明这一类的为空。superseded_by 是被哪一份更正了（链头为空）。试算（dry_run）不写报告表，自然不进来。
-   * 台里还没有报告表时是一份空的同形数据集（视图可以先配好）。只给视图取数用，且要读者有本台的报告读权限（renderView 的 reports）；
+   * 台里还没有报告表时是一份空的同形数据集（视图可以先配好）。只给视图取数、表格导出与行详情用，且都要读者有本台的报告读权限（opts.reports）；
    * 不进 dataset_list / dataset_query、报告绑定、写入口和表单。
+   * 只用两种库都认的写法（#1197 评审 R3）：层用 ltrim 去掉事物种类的字符（SUBJECT_RE 限定为 a-z0-9-）、再按长度差截取，不用 instr；
+   * 多条论断按论断键逐条取（LIMIT 1 OFFSET k）用 || 连，不用 group_concat。条数取现有报告里最多的论断数（claim_count），所以不会截断。
    */
   private async withSystem(defs: Map<string, DatasetDef>): Promise<Map<string, DatasetDef>> {
     const col = (name: string, type: 'integer' | 'text', label: string) => ({ name, type, label, required: false });
     const has = await this.hasReports();
+    const most = has ? Math.max(1, Number((await this.conn.all('SELECT MAX(claim_count) AS n FROM bs_reports'))[0]?.n ?? 0)) : 1;
+    // 某一类论断按论断键顺序用「；」连起来；一条都没有是 NULL（NULL || x 两种库都是 NULL）
+    const joined = (kind: 'conclusion' | 'next-step') => {
+      const nth = (k: number) => `(SELECT c.text FROM bs_report_claims c WHERE c.report_id = r.id AND c.kind = '${kind}' ORDER BY c.claim_key LIMIT 1 OFFSET ${k})`;
+      return `NULLIF(COALESCE(${nth(0)}, '')${Array.from({ length: most - 1 }, (_, i) => ` || COALESCE('；' || ${nth(i + 1)}, '')`).join('')}, '')`;
+    };
     const source = has
       ? `SELECT r.id AS rid, r.id AS c_id, r.dimension_id AS c_dimension, r.subject AS c_subject,
-          CASE WHEN instr(r.subject, ':') > 0 THEN substr(r.subject, 1, instr(r.subject, ':') - 1) ELSE NULL END AS c_layer,
-          (SELECT group_concat(x.text, '；') FROM (SELECT c.text FROM bs_report_claims c WHERE c.report_id = r.id AND c.kind = 'conclusion' ORDER BY c.claim_key) x) AS c_conclusion,
-          (SELECT group_concat(x.text, '；') FROM (SELECT c.text FROM bs_report_claims c WHERE c.report_id = r.id AND c.kind = 'next-step' ORDER BY c.claim_key) x) AS c_next_step,
+          substr(r.subject, 1, length(r.subject) - length(ltrim(r.subject, 'abcdefghijklmnopqrstuvwxyz0123456789-'))) AS c_layer,
+          ${joined('conclusion')} AS c_conclusion,
+          ${joined('next-step')} AS c_next_step,
           r.producer_kind AS c_producer_kind, r.created_at AS c_created_at, (SELECT n.id FROM bs_reports n WHERE n.supersedes = r.id) AS c_superseded_by
         FROM bs_reports r`
-      : 'SELECT NULL AS rid, NULL AS c_id, NULL AS c_dimension, NULL AS c_subject, NULL AS c_layer, NULL AS c_conclusion, NULL AS c_next_step, NULL AS c_producer_kind, NULL AS c_created_at, NULL AS c_superseded_by WHERE 0';
+      : 'SELECT NULL AS rid, NULL AS c_id, NULL AS c_dimension, NULL AS c_subject, NULL AS c_layer, NULL AS c_conclusion, NULL AS c_next_step, NULL AS c_producer_kind, NULL AS c_created_at, NULL AS c_superseded_by WHERE 1 = 0';
     const out = new Map(defs);
     out.set(REPORT_LIST_DATASET, {
       name: REPORT_LIST_DATASET, title: '报告清单（系统）', version: 1, key: ['id'], row_count: 0, data_bytes: 0, created_at: 0, updated_at: 0, updated_by: 'system',
@@ -1241,16 +1249,21 @@ export class BenchStoreCore {
   private async tableRevision(defs: Map<string, DatasetDef>): Promise<string> {
     const writes = await this.conn.all('SELECT MAX(id) AS n FROM bs_writes');
     const changes = await this.conn.all('SELECT MAX(id) AS n FROM bs_changes');
-    return tableDigest([this.slug, Array.from(defs.values()), Number(writes[0]?.n ?? 0), Number(changes[0]?.n ?? 0)]);
+    // 出报告不写 bs_writes / bs_changes：报告清单（_reports）的取数标识、变更游标要跟着报告变（#1197 评审 R2）。
+    // 台里还没有报告表时不加这一项，原有台的标识照旧不变
+    const reports = await this.hasReports() ? Number((await this.conn.all('SELECT MAX(id) AS n FROM bs_reports'))[0]?.n ?? 0) : null;
+    return tableDigest([this.slug, Array.from(defs.values()), Number(writes[0]?.n ?? 0), Number(changes[0]?.n ?? 0), ...(reports === null ? [] : [{ reports }])]);
   }
 
   /** Resolve only a saved table; the browser may not supply a dataset/query. Run entirely in one queue slot. */
-  private async tableRead(raw: TableTarget) {
+  private async tableRead(raw: TableTarget, reports = false) {
     const target = tableTarget(raw);
     const { version, doc } = await this.viewDoc(target.version);
     const view = doc.views.find(v => v.key === target.view), block = view?.blocks[target.block];
     if (!view || !block || block.type !== 'table') throw new BenchError('not_found', '这个位置不是表格');
-    const defs = await this.load(), params: Record<string, string> = {};
+    // 报告清单的表格：导出、行详情（含原行）和取数同一道门，要本台的报告读权限；没有的一行都不读（#1197 评审 R1）
+    if (isObj(block.query) && block.query.dataset === REPORT_LIST_DATASET && reports !== true) throw new BenchError('invalid', '这个表格是本台的报告清单，要有读本台报告的权限', [REPORT_READ_REQUIRED]);
+    const own = await this.load(), defs = await this.withSystem(own), params: Record<string, string> = {};
     const given = target.params ?? {};
     for (const b of view.blocks) if (b.type === 'filter-bar') for (const field of b.fields as FilterField[]) {
       const v = Object.hasOwn(given, field.name) ? given[field.name] : undefined;
@@ -1258,15 +1271,15 @@ export class BenchStoreCore {
       const value = typeof v === 'string' && v !== '' ? v : field.default ?? '';
       if (value !== '') params[field.name] = value;
     }
-    const revision = tableDigest([await this.tableRevision(defs), version, view.key, target.block, params, block.query]);
+    const revision = tableDigest([await this.tableRevision(own), version, view.key, target.block, params, block.query]);
     if (target.revision !== revision) throw new BenchError('conflict', '数据、筛选或版本已改变，请刷新后重新操作');
     return { target, version, view, block, defs, params, revision };
   }
 
   /** All matching results, ignoring the table's display limit/offset; bounded by the existing dataset cap. */
-  tableExport(target: TableTarget) {
+  tableExport(target: TableTarget, reports = false) {
     return this.serial(async () => {
-      const x = await this.tableRead(target), query = x.block.query as Record<string, unknown>;
+      const x = await this.tableRead(target, reports), query = x.block.query as Record<string, unknown>;
       const rows: Record<string, unknown>[] = [];
       let columns: OutColumn[] = [], room: number = BENCH_LIMITS.resultChars;
       for (let offset = 0; offset <= BENCH_LIMITS.rows; offset += BENCH_LIMITS.queryLimit) {
@@ -1279,17 +1292,18 @@ export class BenchStoreCore {
       const names = Array.isArray(x.block.columns) ? x.block.columns as string[] : columns.map(c => c.name);
       const selected = names.map(name => columns.find(c => c.name === name)).filter((c): c is OutColumn => !!c);
       if (selected.length !== names.length) throw new BenchError('conflict', '列定义已改变，请刷新后重新导出');
-      await this.tableRead(target); // Detect writes by a different process during a paged export; never publish mixed generations.
+      await this.tableRead(target, reports); // Detect writes by a different process during a paged export; never publish mixed generations.
       return { version: x.version, view: x.view.key, title: String(x.block.title ?? x.view.title), params: x.params, revision: x.revision,
         columns: selected.map(c => publicColumn({ ...c, label: Object.hasOwn(labels, c.name) ? labels[c.name] : c.labeled ? c.label : '' })), rows, row_count: rows.length, truncated: false,
-        value_labels: isObj(x.block.value_labels) ? x.block.value_labels as Record<string, unknown> : undefined };
+        value_labels: isObj(x.block.value_labels) ? x.block.value_labels as Record<string, unknown> : undefined,
+        reports: isObj(query) && query.dataset === REPORT_LIST_DATASET };
     });
   }
 
   /** Re-read the exact displayed result row in the same query/context; never silently move to newer data. */
-  tableRow(target: TableTarget, rowIndex: number, expected: unknown, includeOriginal = false) {
+  tableRow(target: TableTarget, rowIndex: number, expected: unknown, includeOriginal = false, reports = false) {
     return this.serial(async () => {
-      const x = await this.tableRead(target), query = x.block.query as Record<string, unknown>;
+      const x = await this.tableRead(target, reports), query = x.block.query as Record<string, unknown>;
       const original = planQuery(query, x.defs, { params: x.params });
       if (!Number.isSafeInteger(rowIndex) || rowIndex < 0 || rowIndex >= original.limit || !isObj(expected)) throw new BenchError('invalid', '要选择表格里的一条有效记录');
       const result = await this.runQuery(x.defs, { ...query, offset: Number(query.offset ?? 0) + rowIndex, limit: 1 }, x.params, BENCH_LIMITS.resultChars);
@@ -1310,7 +1324,7 @@ export class BenchStoreCore {
           sourceRows = raw.rows; sourceTruncated = raw.truncated;
         }
       }
-      await this.tableRead(target);
+      await this.tableRead(target, reports);
       const filterLabels = Object.fromEntries(x.view.blocks.filter(b => b.type === 'filter-bar').flatMap(b => (b.fields as FilterField[]).map(f => [f.name, f.label ?? '筛选项'])));
       return { version: x.version, view: x.view.key, params: x.params, filter_labels: filterLabels, revision: x.revision, dataset: ds.name, dataset_title: ds.title,
         row, columns: result.columns.map(publicColumn), source_row: !grouped ? sourceRows[0] ?? null : null, source_rows: sourceRows, source_truncated: sourceTruncated,

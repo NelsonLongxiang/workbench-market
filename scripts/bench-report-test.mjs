@@ -13,7 +13,7 @@
  *   G6 更正：supersedes 接链头成；接已经被更正过的 409；接别的事物 409；清单里标被谁更正了
  *   G7 模板换了版本（判据类、复核后生效）：旧绑定生成 409，要重新绑
  *   G8 读：管理层读得到清单和单份；普通员工 403；没登录 401；不存在的 404
- *   L1 （#1118 第 2 项）报告清单不再手填：只读系统数据集 _reports 一份报告一行（结论、下一步、层、被谁更正）；出报告自动多一行；不能读报告的人看不到；不能做表单、不能被报告绑定
+ *   L1 （#1118 第 2 项）报告清单不再手填（#1197 评审：导出、行详情同受报告读权限；出报告推进变更游标）：只读系统数据集 _reports 一份报告一行（结论、下一步、层、被谁更正）；出报告自动多一行；不能读报告的人看不到；不能做表单、不能被报告绑定
  *   G9 （#17）删卡片：台库里只有报告也算有数据，409 的规模里有报告份数，不带正文
  *   R1 回应：理由必填、立场照模板、回应者／类别／位置由服务端填；R2 未处理的反驳（人的链头、改主意接链头、不分叉）；
  *   R3 MCP 生成、回应记 AI，AI 的反驳不算；R4 被更正之后旧报告上的不算；R5 回应、报告、论断不能改不能删
@@ -1183,8 +1183,13 @@ try {
     const sameAsDb = rows1.length === want1.length && rows1.every((x, i) => x.id === want1[i].id && x.subject === want1[i].subject && x.conclusion === want1[i].conclusion && x.layer === x.subject.split(':')[0]);
     check(put.status === 200 && want1.length > 3 && sameAsDb && rows1.some((x) => x.conclusion === '本月合成结论' && x.layer === 'card') && rows1.some((x) => x.superseded_by !== null) && typeof r1?.blocks?.[1]?.data?.rows?.[0]?.n === 'number',
       'L1 不用手填：本台每份正式报告就是 _reports 的一行，编号、事物、结论（conclusion 类论断）与库里一致，层取事物前缀；被更正的标着被谁更正；统计卡能按它汇总', { put: put.status, n: rows1.length, db: want1.length, sample: rows1[0] });
+    const cursorOf = async () => (await bv(boss, 'GET', '/synth-orders/changes')).json?.cursor;
+    const cur0 = await cursorOf(), ctx0 = r1?.blocks?.[0]?.table_context?.revision;
     const extra = await gen(boss, G({ subject: 'item:synth-l1', claims: [{ kind: 'conclusion', text: '合成：清单自动多一行' }] }));
-    const rows2 = (await render(boss))?.blocks?.[0]?.data?.rows ?? [];
+    const cur1 = await cursorOf();
+    const r2 = await render(boss), rows2 = r2?.blocks?.[0]?.data?.rows ?? [];
+    check(typeof cur0 === 'string' && typeof cur1 === 'string' && cur0 !== cur1 && typeof ctx0 === 'string' && r2?.blocks?.[0]?.table_context?.revision !== ctx0,
+      'L1 出一份报告：变更游标变了（打开着的页面会自动重新取数），报告清单表格的取数标识也变了（#1197 评审 R2）', { cur0, cur1, ctx0, ctx1: r2?.blocks?.[0]?.table_context?.revision });
     const added = rows2.filter((x) => !rows1.some((y) => y.id === x.id));
     check(extra.status === 201 && added.length === 1 && added[0].id === extra.json?.report?.id && added[0].layer === 'item' && added[0].conclusion === '合成：清单自动多一行' && added[0].next_step === null && rows1.every((x) => x.next_step === null),
       'L1 出一份报告：清单恰好多一行，层是 item、结论是这份的结论；模板没声明 next-step 类论断的维度，下一步为空', { extra: extra.status, added });
@@ -1210,6 +1215,15 @@ try {
     const gv = await activate({ principal: 'user:no-flag', role: 'g-viewer', scope: '*' });
     const listDenied = (await bv(viewOnly, 'GET', '/synth-orders/reports')).status;
     const rm = await render(viewOnly);
+    // 报告清单表格的导出、行详情（#1197 评审 R1）：有报告读权限的人成功；只看台的人拿读者的表格上下文也一律 403，不给任何内容
+    const rb = await render(boss), tctx = rb?.blocks?.[0]?.table_context, trows = rb?.blocks?.[0]?.data?.rows ?? [];
+    const exBoss = await bv(boss, 'POST', '/synth-orders/table/export', tctx);
+    const rowBoss = await bv(boss, 'POST', '/synth-orders/table/row', { target: tctx, index: 0, row: trows[0] });
+    const exView = await bv(viewOnly, 'POST', '/synth-orders/table/export', tctx);
+    const rowView = await bv(viewOnly, 'POST', '/synth-orders/table/row', { target: tctx, index: 0, row: trows[0] });
+    check(!!tctx && trows.length > 0 && exBoss.status === 200 && exBoss.text.includes('合成：清单自动多一行') && rowBoss.status === 200 && rowBoss.json?.row?.id === trows[0].id && rowBoss.json?.dataset === '_reports'
+        && exView.status === 403 && rowView.status === 403 && !exView.text.includes('合成') && !rowView.text.includes('合成'),
+      'L1 报告清单表格：有报告读权限的人导出、行详情都成功；只看台的人两条都 403、不给任何内容', { exBoss: exBoss.status, rowBoss: `${rowBoss.status} ${rowBoss.text?.slice(0, 120)}`, exView: exView.status, rowView: rowView.status });
     const gid = db.prepare("SELECT id FROM grants WHERE principal_id = 'user:no-flag' AND role = 'g-viewer' AND status = 'active'").get()?.id;
     const rvk = await cli('POST', `/api/grants/${gid}/revoke`, { reason: '合成：L1 用完收回' });
     check(gv && listDenied === 403 && rm?.blocks?.[0]?.error?.code === 'forbidden' && rm?.blocks?.[0]?.data === undefined && rm?.blocks?.[1]?.error?.code === 'forbidden' && rm?.blocks?.[1]?.data === undefined
