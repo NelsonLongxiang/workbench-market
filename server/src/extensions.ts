@@ -43,7 +43,7 @@ export interface ExtensionMiddlewareRecord { extension: string; path: string; pu
  * 内容面和资源的首段。核心路由栈里的首段另在全部注册完之后自动收集（assertExtensionNamespaces）。
  * 前端页面的首段和 web/src/App.tsx 对得上（scripts/extension-routes-smoke.mjs 核对，漂了就红）
  */
-export const SPA_PAGE_SEGMENTS: readonly string[] = ['access', 'areas', 'attention', 'bench-datasets', 'bench-mcp', 'cockpit', 'dev', 'knowledge', 'lifecycle', 'market', 'mcp-gateways', 'owner-pending', 'settings', 'sops', 'team', 'types', 'use', 'vault', 'work-items'];
+export const SPA_PAGE_SEGMENTS: readonly string[] = ['access', 'areas', 'attention', 'bench-datasets', 'bench-mcp', 'cockpit', 'dev', 'knowledge', 'lifecycle', 'market', 'mcp-gateways', 'settings', 'sops', 'team', 'types', 'use', 'vault', 'work-items'];
 /**
  * 退役的前端页面首段：页面删了，路径照样不给扩展用——旧书签点进来落到市场自己的「找不到」，不会落到某个扩展的页面上。
  * 以后再删页面，把它的首段从上面挪到这里（scripts/extension-routes-smoke.mjs 核对：页面 = 上面那份，保留 = 页面 ∪ 退役）
@@ -53,6 +53,7 @@ export const RETIRED_PAGE_SEGMENTS: readonly string[] = [
   'tasks', // 2026-11-12 退役：统一待办（旧页面删除清单第二批；发布任务由「安排一件事」取代）
   'reviews', // 2026-11-12 退役：审核（变更申请在全景的卡片上当场办）
   'skills', // 2026-11-14 退役：上一版的「技能市场」总表（属主：demo，没有用于生产）；技能在市场里一个技能一页（/market/skill/<标识>）
+  'owner-pending', // #1094 退役：待属主看板（信任根是已下线的 Odoo 登录；待答复的事已汇进全景的「等你拍板」）
 ];
 const RESERVED_SEGMENTS: ReadonlySet<string> = new Set(['api', 'apps', 'go', 'sop', 'design', 'login', 'mcp', 'assets', 'static', 'openapi.json', '.well-known', '~wm', 'favicon.ico', 'index.html', ...SPA_PAGE_SEGMENTS, ...RETIRED_PAGE_SEGMENTS]);
 /** 扩展路由的模式：warn 点名计数（缺省），enforce 有没报动作的扩展路由就拒绝启动（6d 切换时打开） */
