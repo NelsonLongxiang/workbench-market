@@ -87,5 +87,19 @@ try{
     assert.equal(T[1][2], "'=说明,值\"y", 'the wording value is cell-encoded with its text marker');
     pass('the wording value keeps its CSV encoding and text marker while the raw column is untouched');
   }
+ {
+  // #1197 评审 R1 与 N1：报告清单系统数据集 _reports 的表格，存储层自己守读权——不传报告读权限（缺省）时取数组件 forbidden，导出、行详情直接拒、一行不读
+  const rs=await benchStore('synthetic-report-list');
+  await rs.putView({title:'清单',views:[{key:'rl',title:'报告',blocks:[{type:'table',title:'报告',query:{dataset:'_reports',select:['id','subject','conclusion'],sort:[{col:'id'}]}}]}]},{...ctx(),base:0,note:'synthetic'});
+  const denied=await rs.renderView({view:'rl'});
+  assert.equal(denied.blocks[0].error?.code,'forbidden','no report-read flag: the block is forbidden by default');assert.equal(denied.blocks[0].data,undefined);
+  const allowed=await rs.renderView({view:'rl',reports:true});const rt=allowed.blocks[0].table_context;
+  assert.ok(rt && Array.isArray(allowed.blocks[0].data.rows),'with report-read the block renders and carries a table context');
+  const refused=async(fn)=>{try{await fn();return null;}catch(e){return e.details?.[0]??e.code;}};
+  assert.equal(await refused(()=>rs.tableExport(rt)),'report_read_required','export without report-read is refused in the store');
+  assert.equal(await refused(()=>rs.tableRow(rt,0,{},true)),'report_read_required','row detail (incl. original rows) without report-read is refused in the store');
+  const ex=await rs.tableExport(rt,true);assert.equal(ex.reports,true);assert.equal(ex.row_count,0);
+  pass('_reports table: default render is forbidden; export/row refused in the store without report-read, allowed with it');
+ }
  console.log(JSON.stringify({passed:count,failed:0,synthetic:true,production:false}));
 }finally{await closeBenchStores();db.close();rmSync(dir,{recursive:true,force:true});}
