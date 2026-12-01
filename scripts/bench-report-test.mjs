@@ -13,7 +13,7 @@
  *   G6 更正：supersedes 接链头成；接已经被更正过的 409；接别的事物 409；清单里标被谁更正了
  *   G7 模板换了版本（判据类、复核后生效）：旧绑定生成 409，要重新绑
  *   G8 读：管理层读得到清单和单份；普通员工 403；没登录 401；不存在的 404
- *   P1（#994）真实写路径建出来的台库：报告族 15 条只增守护全部在位（只读核账，server/src/bench-report-guards.ts）
+ *   P1（#994）真实写路径建出来的台库：报告族 15 条只增守护全部在位（只读核账，server/src/services/bench-report-guards.ts）
  *   G9 （#17）删卡片：台库里只有报告也算有数据，409 的规模里有报告份数，不带正文
  *   R1 回应：理由必填、立场照模板、回应者／类别／位置由服务端填；R2 未处理的反驳（人的链头、改主意接链头、不分叉）；
  *   R3 MCP 生成、回应记 AI，AI 的反驳不算；R4 被更正之后旧报告上的不算；R5 回应、报告、论断不能改不能删
@@ -950,7 +950,7 @@ try {
     process.env.DATA_DIR = kitDir;
     const { benchSqlKit } = await import(pathToFileURL(join(ROOT, 'server', 'src', 'db.ts')).href);
     if (savedDataDir === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = savedDataDir;
-    const { inspectReportGuards } = await import(pathToFileURL(join(ROOT, 'server', 'src', 'bench-report-guards.ts')).href);
+    const { inspectReportGuards } = await import(pathToFileURL(join(ROOT, 'server', 'src', 'services', 'bench-report-guards.ts')).href);
     // 只读连接核账（实例开着，库是 WAL：只读连接照 SQLite 规矩会在 -shm 里登记读标记，库文件和 -wal 不写）
     const ro = new DatabaseSync(join(srv.data, 'bench-stores', 'synth-orders.sqlite'), { readOnly: true });
     let inv;

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * #994 P1：台库报告族只增守护的合同清单与只读核账（server/src/bench-report-guards.ts）。全是合成库：隔离目录里现建的 SQLite 文件，不碰任何真实台库。
+ * #994 P1：台库报告族只增守护的合同清单与只读核账（server/src/services/bench-report-guards.ts）。全是合成库：隔离目录里现建的 SQLite 文件，不碰任何真实台库。
  *
  *   C1 合同清单来自 benchSqlKit('sqlite').reportSchema 同一份语句：四张报告表各三条（不能改 / 不能删 / 不能用同一个键覆盖）、论断冻结一条、两条更正链唯一索引；
  *      六张有清旧职责的表（bs_writes、bs_changes、bs_dataset_versions、bs_view_versions、bs_snapshots、bs_snapshot_rows）一条都不在
@@ -26,7 +26,7 @@ const OUT = join(ROOT, 'tmp', `bench-report-guards-${process.pid}-${Date.now().t
 mkdirSync(join(OUT, 'main'), { recursive: true });
 process.env.DATA_DIR = join(OUT, 'main'); // db.ts 一引用就开主库：开在隔离目录里
 const { benchSqlKit } = await import(pathToFileURL(join(ROOT, 'server', 'src', 'db.ts')).href);
-const { inspectReportGuards, REPORT_GUARD_TABLES } = await import(pathToFileURL(join(ROOT, 'server', 'src', 'bench-report-guards.ts')).href);
+const { inspectReportGuards, REPORT_GUARD_TABLES } = await import(pathToFileURL(join(ROOT, 'server', 'src', 'services', 'bench-report-guards.ts')).href);
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${typeof extra === 'string' ? extra : JSON.stringify(extra)}`); } };
@@ -55,6 +55,9 @@ try {
   ok('C1 合同清单：四张报告表各三条守护、论断冻结一条、两条更正链唯一索引，共 15 条，都来自 reportSchema 原句',
     contract.length === 15 && REPORT_GUARD_TABLES.every((t) => ['no_update', 'no_delete', 'no_replace'].every((k) => contract.some((g) => g.table === t && g.kind === k)))
       && names.includes('bs_report_claims_frozen') && contract.filter((g) => g.kind === 'unique_chain').length === 2 && contract.every((g) => kit.reportSchema.includes(g.sql)) && triggers.length === 13, names);
+  // #1192 评审 N1：reportSchema 里每一条触发器、唯一索引都要进清单（名字后缀不认识、AFTER 触发器都不能静默漏掉）
+  const declared = kit.reportSchema.filter((s) => /^\s*CREATE\s+(?:TRIGGER|UNIQUE\s+INDEX)\b/i.test(s));
+  ok('C1 reportSchema 里的每一条触发器和唯一索引都在清单里，一条不漏', declared.length > 0 && declared.length === contract.length && declared.every((s) => contract.some((g) => g.sql === s)), { declared: declared.length, contract: contract.length });
   ok('C1 六张有清旧职责的表不在只增清单里', contract.every((g) => !RETENTION.includes(g.table)) && RETENTION.every((t) => !names.some((n) => n.startsWith(t + '_'))), names);
 
   // C2

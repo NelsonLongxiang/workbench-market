@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DB_BUSY_TIMEOUT_MS } from './db-busy.ts';
 import { auditTriggerNames } from './services/db-audit-metadata.ts';
-import { reportGuardContract, type ReportGuardSpec } from './bench-report-guards.ts';
+import { reportGuardContract, type ReportGuardSpec } from './services/bench-report-guards.ts';
 import { defineConfig, loadConfig } from './config.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -2994,7 +2994,7 @@ export type BenchSqlKit = {
   reportSchema: string[];
   reportProbes: string[];
   reportExists: string;
-  /** 报告族只增守护的合同清单（#994 P1）：从 reportSchema 同一份语句取出，只读核账用（bench-report-guards.ts）；PostgreSQL 分支现在只有唯一索引 */
+  /** 报告族只增守护的合同清单（#994 P1）：从 reportSchema 同一份语句取出，只读核账用（services/bench-report-guards.ts）；PostgreSQL 分支现在只有唯一索引 */
   reportGuards: ReportGuardSpec[];
   /** 固定的几张表 */
   schema: string[];

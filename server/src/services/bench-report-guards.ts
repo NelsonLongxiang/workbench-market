@@ -7,9 +7,20 @@
  * 台库那六张有清旧职责的表（bs_writes、bs_changes、bs_dataset_versions、bs_view_versions、bs_snapshots、bs_snapshot_rows）
  * 不在 benchStoreReportSchema 里，自然不进清单，它们的裁剪和改原因照旧。
  *
- * 核账只读：调用方给一个已经打开的连接（或只读连接），这里只查 sqlite_master，不建表、不补 DDL、不修、不碰业务行；
+ * 核账只读：调用方给一个已经打开的连接（或只读连接），这里只读 SQLite 的系统目录表，不建表、不补 DDL、不修、不碰业务行；
  * 不能用 BenchStore.init / ensureReports 来查（它们会先把缺的建上）。PostgreSQL 的成对守护到换库时再做，现在一律记 not-checked。
- * 这个文件不引用 db.ts（台库工作线程不能引它），只吃数据。
+ * 这个文件不引用 db.ts（台库工作线程不能引它），只吃数据。放在 services/ 下：库里的查询只放这里和 db.ts（#1192 评审 R1）。
+ *
+ * 为什么直接读系统目录表（#1192 评审 R2）：要核的就是「库里实际装着哪些触发器、定义是什么」，这只在目录表里；
+ * 走 BenchStore 的接口只会看到它自己建好的那一份。目录表的查询只有下面两处，PostgreSQL 换库时成对改成 pg_catalog 的写法。
+ *
+ * 覆盖范围（#1192 评审 N3/N4）：清单只有 benchStoreReportSchema 生成的 15 条（PostgreSQL 分支现在只有 2 条唯一索引，缺的 13 条触发器
+ * 在 PG 结果里没有条目，不表示 PG 只需要 2 条）。ensureReports 另装的 *_protocol_insert 写入围栏不是只增守护，不在清单；
+ * bs_report_binding_stops、bs_report_binding_operations 目前没有库层只增触发器。所以「全部 present」只说明这 15 条装着，
+ * 不说明报告相关各表都有库层保护。比较定义时合并空白（只差空格当作一致）。
+ *
+ * 文件边界（#1192 评审 N2）：只读连接不改库文件字节；已有 -wal 时其字节也不变。但对一个已正常关闭、目录里没有 -wal / -shm 的 WAL 库，
+ * SQLite 打开只读连接时会新建空的 -wal、-shm 并留下——用别的系统账户核实际台库时，要留意这两个新文件的归属。
  */
 
 export type ReportGuardKind = 'no_update' | 'no_delete' | 'no_replace' | 'claims_frozen' | 'unique_chain';
@@ -50,7 +61,7 @@ export function reportGuardContract(statements: readonly string[]): ReportGuardS
   return out;
 }
 
-/** SQLite 存进 sqlite_master 的定义会去掉 IF NOT EXISTS；比较时两边都去掉它、合并空白 */
+/** SQLite 存进系统目录表的定义会去掉 IF NOT EXISTS；比较时两边都去掉它、合并空白 */
 export function normalizeDefinition(sql: string): string {
   return sql.replace(/\s+/g, ' ').trim().replace(/^CREATE (UNIQUE )?(TRIGGER|INDEX) IF NOT EXISTS /i, (_m, u: string | undefined, k: string) => `CREATE ${u ?? ''}${k.toUpperCase()} `).replace(/;$/, '');
 }
@@ -58,7 +69,7 @@ export function normalizeDefinition(sql: string): string {
 const emptyCounts = (): Record<ReportGuardStatus, number> => ({ present: 0, missing: 0, 'definition-mismatch': 0, 'not-checked': 0 });
 
 /**
- * 只读核账：期望的每一条在不在、定义对不对得上。只查 sqlite_master，不写任何东西。
+ * 只读核账：期望的每一条在不在、定义对不对得上。只读系统目录表，不写任何东西（文件边界见文件头）。
  * 名字在、定义一致只说明守护装着，不等于所有冲突写都被拦（那由隔离库上的拒绝测试证明）。
  */
 export function inspectReportGuards(conn: ReadConn, engine: string, contract: readonly ReportGuardSpec[]): ReportGuardInventory {
