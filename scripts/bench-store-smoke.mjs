@@ -933,6 +933,20 @@ try {
     const open = await rc.renderView({ view: 'list', params: { st: 'open' } });
     const ob = open.blocks.find((b) => b.type === 'records');
     ok('RC5 筛选之后：卡片的行和链接一一对应', ob?.data?.rows?.length === 2 && ob?.link_targets?.length === 2 && ob.data.rows.every((r) => r.st === 'open'), ob?.link_targets);
+    // #1118 5b 行内下钻：{ view, params } 链接不是网址，服务端那一位给 null；指向不存在的视图、目标视图没有的筛选字段都拒
+    const rl = await benchStore('records-link-demo');
+    await rl.defineDataset({ name: 'items', columns: [{ name: 'id', type: 'integer', label: '编号' }, { name: 't', type: 'text', label: '事项' }, { name: 'st', type: 'text', label: '状态' }, { name: 'url', type: 'text', label: '来源' }], key: ['id'] }, ctx());
+    await rl.replace('items', [{ id: 1, t: '合成事项一', st: 'open', url: 'https://ok.example/doc' }, { id: 2, t: '合成事项二', st: 'done', url: null }], ctx());
+    const linkDoc = (link) => ({ title: '下钻台', views: [{ key: 'list', title: '事项', blocks: [{ type: 'records', query: { dataset: 'items', sort: [{ col: 'id' }] }, title_col: 't', links: [{ col: 'url', label: '查看依据' }, link] }] },
+      { key: 'by-state', title: '按状态', blocks: [{ type: 'filter-bar', fields: [{ name: 'st', kind: 'select', options: ['open', 'done'] }] }, { type: 'records', query: { dataset: 'items', filter: [{ col: 'st', op: '=', value: '$st' }] }, title_col: 't' }] }] });
+    const bad1 = await refused(() => rl.putView(linkDoc({ view: 'nope', params: { st: 'st' }, label: '同状态' }), ctx({ base: 0, note: '下钻' })));
+    const bad2 = await refused(() => rl.putView(linkDoc({ view: 'by-state', params: { owner: 'st' }, label: '同状态' }), ctx({ base: 0, note: '下钻' })));
+    ok('RC6 下钻链接指向不存在的视图、或带目标视图没有的筛选字段：保存被拒', bad1 !== null && bad2 !== null, [bad1, bad2]);
+    const okPut = await refused(() => rl.putView(linkDoc({ view: 'by-state', params: { st: 'st' }, label: '同状态' }), ctx({ base: 0, note: '下钻' })));
+    const lb = okPut === null ? (await rl.renderView({ view: 'list' })).blocks.find((b) => b.type === 'records') : null;
+    ok('RC7 下钻链接过核对；取数时网址那一位照旧核，下钻那一位给 null、行一一对应', okPut === null && JSON.stringify(lb?.link_targets) === JSON.stringify([[{ href: 'https://ok.example/doc', host: 'ok.example' }, null], [null, null]]), [okPut, lb?.link_targets]);
+    const drilled = await rl.renderView({ view: 'by-state', params: { st: 'done' } });
+    ok('RC8 按下钻带过去的筛选取目标视图：只剩这一状态的行', drilled.blocks.find((b) => b.type === 'records')?.data?.rows?.map((r) => r.t).join() === '合成事项二', drilled.blocks.map((b) => b.data?.rows));
   }
 } finally {
   onBenchChange(null);
