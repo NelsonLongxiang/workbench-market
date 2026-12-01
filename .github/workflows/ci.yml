@@ -202,6 +202,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/bench-page-browser.mjs
+      - name: 全路由基线（#1108 S1：管理员逐条打开每条路由·最终路径、标题、主标题、data-testid 集合与录下的一致·无未捕获脚本错误·App.tsx 增删路由须同步基线）
+        env:
+          PYTHON: python
+        run: node scripts/route-baseline-browser.mjs
       - name: 安排一件事端到端（真接口，不截请求·首页打开抽屉→选团队填表→进新事项详情→列表里有它·缺标题不发请求·打开后团队被撤时照服务端说、不跳走）
         env:
           PYTHON: python
