@@ -1,9 +1,9 @@
 /** 视图台页面：从市场打开一张视图台卡片（入口 200）后画这一页。
- *  顶栏：返回、台名、右边「详情」；下面一排视图页签（一份视图就不出），地址带 ?v=<键>，筛选值带 p.<字段>，链接发给别人看到的是同一份。
+ *  顶栏：返回、台名、右边「详情」；下面一排视图页签（一份视图就不出），兼容路径页签与旧 ?v=<键>，筛选值带 p.<字段>，链接发给别人看到的是同一份。
  *  正文：带外框的 BenchView（和驾驶舱里同一套组件，驾驶舱里是不带外框的紧凑版）。表单在这里能交：交上去之后整页重新取数；没交上去在表单里说原因。
  *  台标识、视图键都不写在页面的字上（键只在地址里）。 */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Button, Empty, Result, Skeleton } from 'antd';
 import { ApiOutlined, InfoCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { BenchView, type ViewResult } from '../bench-blocks/BenchView';
@@ -15,7 +15,7 @@ import { BackToTop, TocLayout, useAnchorJump } from '../components/PageToc';
 import ViewTabs from '../components/ViewTabs';
 import { viewTocEntries } from '../page-toc-view';
 import { BENCH_VIEWS_OFF, benchViewError, isBenchViewsOff } from '../cockpit-frame-view';
-import { afterReload, formError, pageTitle, paramsFromQuery, pollAction, shouldRefreshEntry, toQuery, viewFromQuery, type PollAction } from '../bench-page-view';
+import { afterReload, formError, pageTitle, paramsFromQuery, pollAction, shouldRefreshEntry, toQuery, toViewPath, viewFromQuery, type PollAction } from '../bench-page-view';
 import BenchRename from './BenchRename';
 import { ReportsLink } from './BenchReports';
 
@@ -24,7 +24,8 @@ type State = { phase: 'loading' } | { phase: 'ok'; result: ViewResult; requestKe
 export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: string; entry: BenchEntry; refreshEntry: () => Promise<BenchEntry | null> }) {
   const nav = useNavigate();
   const [q, setQ] = useSearchParams();
-  const view = viewFromQuery(entry, q);
+  const { viewKey } = useParams();
+  const view = viewFromQuery(entry, q, viewKey);
   const params = paramsFromQuery(q);
   const key = JSON.stringify([cardId, view, params]);
   const [s, setS] = useState<State>({ phase: 'loading' });
@@ -76,7 +77,10 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
-  const go = (v: string, p: Record<string, string>) => setQ(new URLSearchParams(toQuery(entry, v, p)), { replace: false });
+  const go = (v: string, p: Record<string, string>) => {
+    if (viewKey !== undefined) nav(toViewPath(entry, cardId, v, p));
+    else setQ(new URLSearchParams(toQuery(entry, v, p)), { replace: false });
+  };
   // #1099 打开带 #<块键> 的地址：这份视图画好以后定位到那一块
   useAnchorJump(s.phase === 'ok', view);
   const submit = async (block: number, values: Record<string, unknown>) => {

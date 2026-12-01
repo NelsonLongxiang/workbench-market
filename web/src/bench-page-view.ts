@@ -41,9 +41,9 @@ export function entryOutcome(status: number, body: unknown): EntryOutcome {
   return { kind: 'error' };
 }
 
-/** 地址里的视图：?v=<键>；认不出、没写的用默认那一份 */
-export function viewFromQuery(entry: BenchEntry, q: URLSearchParams): string {
-  const v = q.get('v');
+/** 路径页签优先，兼容旧 ?v=<键>；认不出、没写的用默认那一份。路径值由路由器解码。 */
+export function viewFromQuery(entry: BenchEntry, q: URLSearchParams, pathView?: string): string {
+  const v = pathView ?? q.get('v');
   return v && entry.views.some((x) => x.key === v) ? v : entry.default_view;
 }
 
@@ -61,6 +61,15 @@ export function toQuery(entry: BenchEntry, view: string, params: Record<string, 
   for (const [k, v] of Object.entries(params)) if (v !== '') q.set(`p.${k}`, v);
   const s = q.toString();
   return s ? `?${s}` : '';
+}
+
+/** 路径页签沿用 p.<字段> 筛选；reports 是已有报告入口，同名视图继续用旧 query 地址。 */
+export function toViewPath(entry: BenchEntry, cardId: string, view: string, params: Record<string, string>): string {
+  const base = `/use/${encodeURIComponent(cardId)}`;
+  if (view === 'reports') return `${base}${toQuery(entry, view, params)}`;
+  const q = new URLSearchParams(toQuery(entry, view, params));
+  q.delete('v');
+  return `${base}/${encodeURIComponent(view)}${q.size ? `?${q}` : ''}`;
 }
 
 /** 浏览器标签页的标题：视图描述的标题；和台名不同时带上台名 */
