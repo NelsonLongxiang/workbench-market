@@ -7,7 +7,7 @@
       选台的清单就是服务端给的那几个台（这个人有权限的），清单外的台（驾驶舱里引用着的也算）不出现；
   三、挂上一份：存进驾驶舱（实例里真的多了这条引用），「看板」页签里出现它的小标题「视图名 · 台名」；
   四、共用的筛选：两份都认「月份」的视图，在顶上那一排改一次月份，两份都按新的月份重取（看发出去的取数请求）。"""
-import json, sys, urllib.request
+import json, re, sys, urllib.request
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 cfg = json.load(open(sys.argv[1]))
@@ -155,6 +155,22 @@ with sync_playwright() as p:
     for route, bn, v, ps in held: fake(route, view_result(bn, v, ps))
     held.clear()
     check('放行以后：顶上一排两个框都是选的值', site.input_value() == '北区' and inp.input_value() == '2026-03', (inp.input_value(), site.input_value()))
+
+    print('六、不存在的驾驶舱、列表读不到（不一直转圈）')
+    pg.goto(f'{M}/cockpit/999999')
+    pg.wait_for_selector('[data-testid=ck-not-found]', timeout=10000)
+    check('不存在的编号：写「找不到这个驾驶舱」，不留转圈', '找不到这个驾驶舱' in pg.locator('[data-testid=ck-not-found]').inner_text() and pg.locator('.wm-ck-loading').count() == 0)
+    pg.locator('[data-testid=ck-not-found-back]').click()
+    pg.wait_for_function("() => location.pathname === '/cockpit'")
+    check('「回到驾驶舱列表」回到 /cockpit', pg.url.endswith('/cockpit'), pg.url)
+    pg.route(re.compile(r'/api/cockpits$'), lambda r: fake(r, {'error': 'internal'}, 500))
+    pg.goto(f'{M}/cockpit/{CK}')
+    pg.wait_for_selector('[data-testid=ck-list-error]', timeout=15000)
+    check('列表读不到：说「驾驶舱列表读不到」、有「再试一次」，不留转圈', '驾驶舱列表读不到' in pg.locator('[data-testid=ck-list-error]').inner_text() and pg.locator('.wm-ck-loading').count() == 0)
+    pg.unroute(re.compile(r'/api/cockpits$'))
+    pg.locator('[data-testid=ck-list-retry]').click()
+    pg.wait_for_selector('[data-testid=ck-list-error]', state='detached', timeout=10000)
+    check('点「再试一次」：读到了就进这个驾驶舱，不再是错误页', pg.locator('[data-testid=ck-not-found]').count() == 0 and pg.locator('[data-testid=ck-list-error]').count() == 0)
     b.close()
 
 print(f'cockpit-bench-view-browser: {ok} 过 / {fail} 败')

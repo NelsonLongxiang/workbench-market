@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useRequest } from 'ahooks';
-import { Space, Input, App, Badge, Button, Card, Col, Empty, Flex, Popconfirm, Popover, Select, Spin, Tooltip, Typography } from 'antd';
+import { Space, Input, App, Badge, Button, Card, Col, Empty, Flex, Popconfirm, Popover, Result, Select, Spin, Tooltip, Typography } from 'antd';
 import { EditOutlined, ExportOutlined, PlusOutlined, ReloadOutlined, CloseOutlined } from '@ant-design/icons';
 import 'react-resizable/css/styles.css';
 import { api, canCreateCockpit } from '../api';
@@ -239,6 +239,22 @@ export default function Cockpit() {
   }
 
   // ---------- 单驾驶舱视图 ----------
+  // 列表没读到：说明白、给「再试一次」，不一直转圈
+  if (!listReq.loading && !listReq.data && listReq.error) {
+    return (
+      <WmPage>
+        <div data-testid="ck-list-error"><Result status="warning" title="驾驶舱列表读不到" subTitle="稍后再试。" extra={<Button onClick={() => listReq.refresh()} data-testid="ck-list-retry">再试一次</Button>} /></div>
+      </WmPage>
+    );
+  }
+  // 列表读到了，但没有这个编号（不存在，或没有权限看）：不当成加载中
+  if (!listReq.loading && listReq.data && !active) {
+    return (
+      <WmPage>
+        <div data-testid="ck-not-found"><Result status="404" title="找不到这个驾驶舱" subTitle="它可能已经被删掉了，或者你没有权限看它。" extra={<Link to="/cockpit" data-testid="ck-not-found-back"><Button type="primary">回到驾驶舱列表</Button></Link>} /></div>
+      </WmPage>
+    );
+  }
   if (listReq.loading || !active || panels === null) {
     return (
       <WmPage detail={active?.name}>
