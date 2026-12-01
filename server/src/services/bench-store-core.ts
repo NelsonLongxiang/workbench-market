@@ -58,7 +58,7 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['varInsert', 'write'], ['varUpdate', 'write'], ['varDelete', 'write'], ['varsImport', 'write'], ['varForce', 'write'], ['varsSynced', 'write'], ['varsReplace', 'write'], ['varsHotPending', 'write'], ['varsApplyHot', 'write'],
   ['appDigest', 'read'], ['appCounts', 'read'], ['appDataPage', 'read'], ['appDataByIdem', 'read'], ['appFileById', 'read'], ['appFileIdsExisting', 'read'], ['appFilePage', 'read'], ['appFileCount', 'read'],
   ['appDataPut', 'write'], ['appFilePut', 'write'], ['appDataDrop', 'write'], ['appFileDrop', 'write'], ['appReplace', 'write'],
-  ['reportBindingGet', 'read'], ['reportSlots', 'read'], ['reportGet', 'read'], ['reportList', 'read'], ['reportCounts', 'read'],
+  ['reportBindingGet', 'read'], ['reportSlots', 'read'], ['reportGet', 'read'], ['reportList', 'read'], ['reportCounts', 'read'], ['reportSupersedeCheck', 'read'],
   ['responsesOf', 'read'],
   ['reportBindingPut', 'write'], ['reportInsert', 'write'], ['responseInsert', 'write'],
   ['datasetStorageTotals', 'read'], ['datasetFence', 'read'], ['datasetPrecheck', 'read'], ['retiredDatasets', 'read'], ['datasetLifecycle', 'write'], ['reportBindingContext', 'read'], ['reportBindingSnapshot', 'read'], ['reportBindingStop', 'write'], ['reportBindingReceipt', 'read'],
@@ -1842,12 +1842,7 @@ export class BenchStoreCore {
         throw new BenchError('conflict', '首次发布前报告绑定或视图已改变');
       }
       await this.assertBindingContext(fence);
-      if (r.supersedes !== null) {
-        const t = await this.conn.all('SELECT dimension_id, subject FROM bs_reports WHERE id = ?', [r.supersedes]);
-        if (!t.length) throw new BenchError('not_found', `没有第 ${r.supersedes} 份报告`);
-        if (String(t[0].dimension_id) !== r.dimension_id || String(t[0].subject) !== r.subject) throw new BenchError('conflict', '只能更正同一维度、同一事物的报告');
-        if ((await this.conn.all('SELECT 1 AS x FROM bs_reports WHERE supersedes = ?', [r.supersedes])).length) throw new BenchError('conflict', `第 ${r.supersedes} 份已经被更正过了，只能更正链头`);
-      }
+      if (r.supersedes !== null) await this.checkSupersedes(r.dimension_id, r.subject, r.supersedes);
       // claim_count：这份报告有几条论断，和论断同一个写事务；之后再插论断由触发器拒（冻结）
       const ins = await this.conn.all('INSERT INTO bs_reports (dimension_id, template_version, template_sha256, binding_version, subject, inputs, body, sources, content_sha256, producer, producer_kind, supersedes, created_at, claim_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
         [r.dimension_id, r.template_version, r.template_sha256, r.binding_version, r.subject, r.inputs, r.body, r.sources, r.content_sha256, r.producer, r.producer_kind, r.supersedes, r.created_at, claims.length]);
@@ -1855,6 +1850,20 @@ export class BenchStoreCore {
       for (const c of claims) await this.conn.run('INSERT INTO bs_report_claims (report_id, claim_key, kind, text, basis) VALUES (?, ?, ?, ?, ?)', [id, c.claim_key, c.kind, c.text, c.basis]);
       return id;
     }, fence.main);
+  }
+  /** 更正链的核对（正式发布在写事务里调，试算经 reportSupersedeCheck 只读调）：被更正的那份要在、同维度同事物、还是链头 */
+  private async checkSupersedes(dimension: string, subject: string, supersedes: number): Promise<void> {
+    const t = await this.conn.all('SELECT dimension_id, subject FROM bs_reports WHERE id = ?', [supersedes]);
+    if (!t.length) throw new BenchError('not_found', `没有第 ${supersedes} 份报告`);
+    if (String(t[0].dimension_id) !== dimension || String(t[0].subject) !== subject) throw new BenchError('conflict', '只能更正同一维度、同一事物的报告');
+    if ((await this.conn.all('SELECT 1 AS x FROM bs_reports WHERE supersedes = ?', [supersedes])).length) throw new BenchError('conflict', `第 ${supersedes} 份已经被更正过了，只能更正链头`);
+  }
+  /** 试算用（#1118 第 4 项）：和正式发布同一套更正链核对，只读；台里还没建报告的表时不建，等同于「没有这一份」 */
+  reportSupersedeCheck(dimension: string, subject: string, supersedes: number): Promise<void> {
+    return this.serial(async () => {
+      if (!(await this.hasReports())) throw new BenchError('not_found', `没有第 ${supersedes} 份报告`);
+      await this.checkSupersedes(dimension, subject, supersedes);
+    });
   }
   /** 一份报告（带论断）；没有是 null */
   reportGet(id: number): Promise<{ report: ReportRow; claims: ReportClaimRow[] } | null> {
