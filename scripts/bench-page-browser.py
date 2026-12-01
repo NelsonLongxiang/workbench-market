@@ -32,12 +32,12 @@ OWNER = {'name': 'owner', 'kind': 'search', 'label': '负责人'}
 FORM = {'type': 'form', 'title': '登记一次巡检', 'span': 6, 'columns': [{'name': 'site', 'type': 'text', 'label': '区域', 'required': True}, {'name': 'n', 'type': 'integer', 'label': '件数'}], 'submit_label': '登记'}
 XSS = '<script>window.__xss=1</script><img src=x onerror="window.__xss=2">'
 RECORDS = {'type': 'records', 'title': '下一动作', 'title_col': 't', 'badges': ['st'], 'fields': ['who', 'purpose'], 'details': ['note'], 'date_col': 'day',
-           'links': [{'col': 'url', 'label': '查看依据'}, {'col': 'url2', 'label': '打开资料'}], 'value_labels': {'st': {'open': {'text': '进行中', 'tone': 'warning'}}}, 'page_size': 5, 'span': 12,
+           'links': [{'col': 'url', 'label': '查看依据'}, {'col': 'url2', 'label': '打开资料'}, {'view': 'vk-rows', 'params': {'site': 'who'}, 'label': '看明细'}], 'value_labels': {'st': {'open': {'text': '进行中', 'tone': 'warning'}}}, 'page_size': 5, 'span': 12,
            'data': {'columns': [{'name': 't', 'type': 'text', 'label': '动作'}, {'name': 'st', 'type': 'text', 'label': '状态'}, {'name': 'who', 'type': 'text', 'label': '负责人'}, {'name': 'purpose', 'type': 'text', 'label': '目的'},
                                 {'name': 'note', 'type': 'text', 'label': '说明'}, {'name': 'day', 'type': 'date', 'label': '约定时间'}, {'name': 'url', 'type': 'text', 'label': '来源'}, {'name': 'url2', 'type': 'text', 'label': '资料'}],
                     'rows': [{'t': XSS, 'st': 'open', 'who': None, 'purpose': '长' * 200, 'note': XSS, 'day': None, 'url': 'https://ok.example/doc', 'url2': 'javascript:alert(1)'}]
                             + [{'t': f'合成动作{i}', 'st': 'weird', 'who': '合成乙', 'purpose': '短', 'note': '短', 'day': '2026-11-21', 'url': None, 'url2': None} for i in range(2, 8)], 'truncated': False},
-           'link_targets': [[{'href': 'https://ok.example/doc', 'host': 'ok.example'}, None]] + [[None, None] for _ in range(2, 8)]}
+           'link_targets': [[{'href': 'https://ok.example/doc', 'host': 'ok.example'}, None, None]] + [[None, None, None] for _ in range(2, 8)]}
 FORMAT_COLUMNS = [
     {'name': 'amount', 'label': '金额', 'type': 'decimal', 'format': {'unit': '万', 'decimals': 2}},
     {'name': 'ratio', 'label': '比例', 'type': 'decimal', 'format': {'percent': True, 'decimals': 2}},
@@ -46,7 +46,17 @@ FORMAT_COLUMNS = [
 FORMAT_ROW = {'amount': 7000, 'ratio': 0.15, 'raw': '7000.00000001'}
 FORMAT_CONTEXT = {'view': 'vk-board', 'version': 5, 'block': 1, 'revision': 'a' * 64, 'params': {}}
 
+LABELS_COLUMNS = [{'name': 'band', 'type': 'text', 'label': '金额分段'}, {'name': 'n', 'type': 'integer', 'label': '单数'}, {'name': 'avg', 'type': 'decimal', 'label': '平均金额', 'format': {'decimals': 1}}]
+LABELS_ROWS = [{'band': 'lt10', 'n': 3, 'avg': 4.25}, {'band': 'ge10', 'n': 2, 'avg': 15}, {'band': 'odd', 'n': 1, 'avg': 7}]
 def view_result(view, params):
+    # #1118 1b：柱状图横轴、下拉按 value_labels 显示说法；查询列覆盖的小数位（列的 format.decimals）照写
+    if mode.get('labels'):
+        data = {'columns': LABELS_COLUMNS, 'rows': LABELS_ROWS}
+        return {**ENTRY, 'view': {'key': view, 'title': '巡检看板'}, 'params': params, 'blocks': [
+            {'type': 'filter-bar', 'fields': [{'name': 'stage', 'kind': 'select', 'label': '阶段', 'options': ['p0', 'p1', 'p9']}], 'value_labels': {'stage': {'p0': '首单', 'p1': '复购'}}, 'span': 12},
+            {'type': 'bar', 'title': '按金额分段', 'x': 'band', 'y': 'n', 'span': 6, 'value_labels': {'band': {'lt10': '少于 10', 'ge10': '10 及以上'}}, 'data': data},
+            {'type': 'table', 'title': '分段明细', 'span': 6, 'data': data},
+        ]}
     if mode.get('format'):
         data = {'columns': FORMAT_COLUMNS, 'rows': [FORMAT_ROW]}
         return {**ENTRY, 'view': {'key': view, 'title': '巡检看板'}, 'params': params, 'blocks': [
@@ -483,6 +493,19 @@ with sync_playwright() as p:
     check('Enter 在新窗口打开来源，打开的是这条记录的地址', newp.url == 'https://ok.example/doc', newp.url)
     newp.close()
     check('没截断：不出框架的截断提示', pg.locator('[data-bb=records] .wm-bb-truncated').count() == 0)
+    # #1118 5b 行内下钻：这一行的值带成目标页签的筛选；值空的那一行不给这条链接
+    drill = cards.nth(1).locator('[data-testid=rec-view-link]')
+    href = drill.get_attribute('href') or ''
+    check('下钻链接：只显示说法，地址是路径页签并带这一行的筛选，同页打开', drill.inner_text() == '看明细' and urlparse(href).path == f'/use/{CARD}/vk-rows' and parse_qs(urlparse(href).query).get('p.site') == ['合成乙'] and drill.get_attribute('target') is None, href)
+    check('筛选列为空的那一行：不给下钻链接（不会跳过去看到没筛的全部）', first.locator('[data-testid=rec-view-link]').count() == 0)
+    n_drill = len(log['render'])
+    drill.click()
+    pg.wait_for_function("() => location.pathname.endsWith('/vk-rows')")
+    pg.wait_for_selector('[data-bb=records][data-bb-state=ready]')
+    check('点下钻：换到目标页签、按这一行的值取数，地址带上筛选', log['render'][n_drill:][-1:] == [('vk-rows', {'site': '合成乙'})] and q_of(pg).get('p.site') == '合成乙' and pg.locator('[data-testid=bench-page-tab][aria-selected=true]').inner_text() == '巡检明细', (pg.url, log['render'][n_drill:]))
+    pg.go_back(); pg.wait_for_function("() => !location.pathname.endsWith('/vk-rows')")
+    pg.wait_for_selector('[data-bb=records][data-bb-state=ready]')
+    check('后退回到下钻前那一页', pg.locator('[data-testid=bench-page-tab][aria-selected=true]').inner_text() == '巡检看板' and 'p.site' not in q_of(pg))
     # 查询被截断：截断只说一次（框架那句），不再写「共 N 条」——那不是总数
     mode['records'] = 'truncated'
     pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-bb=records][data-bb-state=ready] [data-testid=rec-card]')
@@ -666,6 +689,26 @@ with sync_playwright() as p:
     drawer.get_by_text(FORMAT_ROW['raw'], exact=True).wait_for()
     check('行详情显示仅详情列及其原始值', '来源校验' in drawer.inner_text() and FORMAT_ROW['raw'] in drawer.inner_text(), drawer.inner_text())
     mode['format'] = False
+
+    print('取值说法与小数位（#1118 1b）')
+    mode['labels'] = True
+    pg.goto(f'{M}/use/{CARD}')
+    pg.wait_for_selector('[data-bb=bar][data-bb-state=ready]')
+    canvas = pg.locator('[data-bb=bar] .wm-bb-canvas')
+    aria = canvas.get_attribute('aria-label') or ''
+    check('柱状图横轴照说法：少于 10、10 及以上；没配说法的照原值 odd；不露 lt10、ge10', '少于 10' in aria and '10 及以上' in aria and 'odd' in aria and 'lt10' not in aria and 'ge10' not in aria, aria)
+    tbl = pg.locator('[data-bb=table][data-bb-state=ready]')
+    check('查询列 format.decimals 为 1：4.25 显示 4.3，15 显示 15.0', tbl.get_by_role('cell', name='4.3', exact=True).count() == 1 and tbl.get_by_role('cell', name='15.0', exact=True).count() == 1, tbl.inner_text())
+    pg.locator('[data-filter=stage] .ant-select').click()
+    pg.wait_for_selector('.ant-select-item-option')
+    opts = [x.inner_text().strip() for x in pg.locator('.ant-select-item-option').all()]
+    check('下拉选项照说法：首单、复购；没配的 p9 照原值', opts == ['首单', '复购', 'p9'], opts)
+    n_lbl = len(log['render'])
+    pg.locator('.ant-select-item-option', has_text='首单').click()
+    pg.wait_for_function("() => new URLSearchParams(location.search).get('p.stage') === 'p0'")
+    until(pg, lambda: len(log['render']) > n_lbl)
+    check('选「首单」：地址和取数参数都是原值 p0，选择框显示说法', q_of(pg).get('p.stage') == 'p0' and log['render'][-1][1] == {'stage': 'p0'} and '首单' in pg.locator('[data-filter=stage]').inner_text(), (pg.url, log['render'][-1:], pg.locator('[data-filter=stage]').inner_text()))
+    mode['labels'] = False
 
     print('五、入口')
     mode['entry'] = '403'; pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('.wm-use-frame')

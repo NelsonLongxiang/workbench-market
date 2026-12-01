@@ -33,6 +33,8 @@ export interface BenchViewProps {
   tableDisabled?: boolean;
   /** 图片列经哪个台代取（台页面给卡片 id，驾驶舱给引用的台）；不给就画「图片取不到」占位 */
   imageBench?: string;
+  /** 记录卡里跳到本台别的页签的链接（#1118 行内下钻）怎么拼地址；只有台页面给，驾驶舱不给（这类链接不画） */
+  viewHref?: (view: string, params: Record<string, string>) => string | null;
 }
 
 export { FORM_DENIED } from './jr/render-block';

@@ -14,6 +14,8 @@
  *   G7e–h（#1194 评审）绑定引用的字段被删 409 不续绑；被拒的生成不写绑定；并发生成只续一版；参数变了 409
  *   G7 （#1118 第 3 项）发版/复核带 activate 一步生效（要复核的整笔 409 不发）；槽和参数没变时绑定自动跟到新版，槽变了 409 列出变了的槽；
  *   G7 旧说明：模板换了版本（判据类、复核后生效）：旧绑定生成 409，要重新绑
+ *   D1 （#1118 第 4 项）试算 dry_run: true：200、没有编号、带样稿和论断；报告表、论断表、清单都不变；重复试算一致；不合格的试算照常 400；
+ *      更正链照正式那一套核（分叉 409、不存在 404、接链头成）；dry_run 写法不对 400；没权限的照样 403；试算之后正式生成的编号接着上一份
  *   G8 读：管理层读得到清单和单份；普通员工 403；没登录 401；不存在的 404
  *   G9 （#17）删卡片：台库里只有报告也算有数据，409 的规模里有报告份数，不带正文
  *   R1 回应：理由必填、立场照模板、回应者／类别／位置由服务端填；R2 未处理的反驳（人的链头、改主意接链头、不分叉）；
@@ -275,6 +277,39 @@ try {
       'G6 更正链头成；再更正同一份（分叉）409；更正别的事物的 409；不存在的 404；清单里旧那份标着被谁更正了', { fix: fix.status, forked: forked.status, otherSubject: otherSubject.status, ghost: ghost.status, old });
   }
 
+  console.log('D1 试算不落库（#1118 第 4 项）');
+  {
+    const storeCounts = () => { const d = new DatabaseSync(join(srv.data, 'bench-stores', 'synth-orders.sqlite'), { readOnly: true }); try { return { reports: d.prepare('SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS max FROM bs_reports').get(), claims: d.prepare('SELECT COUNT(*) AS n FROM bs_report_claims').get().n }; } finally { d.close(); } };
+    const before = storeCounts();
+    const listBefore = (await bv(boss, 'GET', '/synth-orders/reports')).text;
+    const dry = await gen(boss, G({ subject: 'card:synth-orders@dry', dry_run: true }));
+    const dry2 = await gen(boss, G({ subject: 'card:synth-orders@dry', dry_run: true }));
+    const src = dry.json?.report?.sources?.[0];
+    check(dry.status === 200 && dry.json?.dry_run === true && !('id' in (dry.json?.report ?? {})) && JSON.stringify(dry.json?.report?.body ?? '').includes('100.5') && src?.rows === 3 && /^[0-9a-f]{64}$/.test(dry.json?.report?.content_sha256 ?? '')
+        && (dry.json?.claims ?? []).map((c) => c.claim_key).join() === 'conclusion-1' && dry2.status === 200 && dry2.json?.report?.content_sha256 === dry.json?.report?.content_sha256,
+      'D1 试算成功：200、dry_run true、没有编号，带冻结样稿（来源 3 行）和论断；同样的请求再试一次，样稿哈希一样', { dry: dry.text?.slice(0, 240), dry2: dry2.status });
+    const bad = await gen(boss, G({ subject: 'card:synth-orders@dry', claims: [], dry_run: true }));
+    const badFlag = await gen(boss, G({ subject: 'card:synth-orders@dry', dry_run: 'yes' }));
+    const memberDry = await gen(member, G({ subject: 'card:synth-orders@dry', dry_run: true }));
+    check(bad.status === 400 && /report_claim_count/.test(bad.text) && badFlag.status === 400 && memberDry.status === 403,
+      'D1 不合格的试算照正式那一道拒（论断条数 400）；dry_run 不是 true/false 的 400；没有生成权的人试算 403', { bad: bad.status, badFlag: badFlag.status, memberDry: memberDry.status });
+    const chain = (await bv(boss, 'GET', '/synth-orders/reports?subject=card:synth-orders@2026-11')).json?.reports ?? [];
+    const old = chain.find((r) => r.superseded_by), head = chain.find((r) => !r.superseded_by);
+    const forked = await gen(boss, G({ supersedes: old?.id, dry_run: true }));
+    const ghost = await gen(boss, G({ supersedes: 99999, dry_run: true }));
+    const other = await gen(boss, G({ subject: 'card:other', supersedes: head?.id, dry_run: true }));
+    const onHead = await gen(boss, G({ supersedes: head?.id, dry_run: true }));
+    check(!!old && !!head && forked.status === 409 && ghost.status === 404 && other.status === 409 && onHead.status === 200 && onHead.json?.report?.supersedes === head?.id,
+      'D1 试算照正式那一套核更正链：更正已被更正的 409、不存在的 404、别的事物 409；接链头试算成功', { forked: forked.status, ghost: ghost.status, other: other.status, onHead: onHead.status });
+    const after = storeCounts();
+    const listAfter = (await bv(boss, 'GET', '/synth-orders/reports')).text;
+    check(JSON.stringify(after) === JSON.stringify(before) && listAfter === listBefore,
+      'D1 以上全部试算（成功、重复、失败、更正链）之后：报告表、论断表的行数和最大编号不变，清单逐字不变', { before, after });
+    const real = await gen(boss, G({ subject: 'card:synth-orders@dry' }));
+    check(real.status === 201 && real.json?.report?.id === before.reports.max + 1 && storeCounts().reports.n === before.reports.n + 1,
+      'D1 试算之后正式生成：201，编号紧接试算前的最后一份（试算没有占号），清单多一份', { real: real.status, id: real.json?.report?.id, max: before.reports.max });
+  }
+
   console.log('G7 模板换版（#1118 第 3 项：一步生效、槽不变绑定自动跟上）');
   {
     const tplStatus = async (v) => (await srv.call('GET', `/api/report-dimensions/monthly/templates/${v}`, boss)).status;
@@ -335,6 +370,11 @@ try {
     // R1：再换一版（和第 4 版一样）；先发一个被拒的生成——绑定不变；再发合格的——恰好续一版
     const t6 = await pub('monthly', { body: v4body, activate: true });
     const b6a = await bindingNow();
+    // 合 #1193 后（两边都改 generateReport）：换版后的试算照新版核、200，不写绑定版本（#1194 评审非阻断）
+    const dry6 = await gen(boss, G({ subject: 'card:synth-orders@r1dry', dry_run: true }));
+    const b6d = await bindingNow();
+    check(dry6.status === 200 && dry6.json?.dry_run === true && b6d?.version === b6a?.version && b6d?.template_version === b6a?.template_version && dry6.json?.report?.binding_version === b6a?.version,
+      'G7f 换版后的试算：200、照新版出样稿，不写绑定版本（样稿记旧绑定版本号）', { dry6: dry6.status, b6a: b6a?.version, b6d: [b6d?.version, b6d?.template_version] });
     const bad6 = await gen(boss, G({ subject: 'card:synth-orders@r1bad', claims: [] }));
     const b6b = await bindingNow();
     const ok6 = await gen(boss, G({ subject: 'card:synth-orders@r1ok' }));
@@ -463,6 +503,11 @@ try {
     const listed = await call('report_list', { bench: 'synth-orders', subject: 'card:synth-orders@mcp' });
     const smuggle = await call('report_generate', { bench: 'synth-orders', ...G({ subject: 'card:synth-orders@mcp2' }), sources: [] });
     const other = await call('report_get', { bench: 'synth-orders-other', id: mid });
+    const countReports = () => { const d = new DatabaseSync(join(srv.data, 'bench-stores', 'synth-orders.sqlite'), { readOnly: true }); try { return d.prepare('SELECT COUNT(*) AS n FROM bs_reports').get().n; } finally { d.close(); } };
+    const nBeforeDry = countReports();
+    const mcpDry = await call('report_generate', { bench: 'synth-orders', ...G({ subject: 'card:synth-orders@mcp-dry' }), dry_run: true });
+    check(!mcpDry.isError && mcpDry.json?.dry_run === true && mcpDry.json?.report?.producer === 'mcp:synth-report-seat' && !('id' in (mcpDry.json?.report ?? {})) && countReports() === nBeforeDry,
+      'D1 MCP 的 report_generate 也认 dry_run：返回样稿、产出方照样记会话，不落库', { text: mcpDry.text?.slice(0, 200) });
     check(!!sess?.token && grant.status === 200 && !made.isError && made.json?.report?.producer === 'mcp:synth-report-seat' && made.json?.report?.producer_kind === 'ai'
         && !aiDispute.isError && aiDispute.json?.response?.responder_kind === 'ai' && aiDispute.json?.response?.position === 'mcp'
         && got.json?.claims?.[0]?.open_dispute === false && got.json?.open_disputes === 0 && listed.json?.reports?.length === 1
