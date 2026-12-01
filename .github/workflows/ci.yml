@@ -197,7 +197,14 @@ jobs:
       - name: 驾驶舱里的数据视图（能改的人才有入口·选台只列有权限的台·挂上后出现小标题·共用筛选改一次两份都重取·看不到的不露代号；数据视图接口截成合成的）
         env:
           PYTHON: python
-        run: node scripts/cockpit-bench-view-browser.mjs
+        run: |
+          set -u
+          for i in $(seq 1 15); do echo "== 修后整份第 $i 次"; node scripts/cockpit-bench-view-browser.mjs || exit 1; done
+          echo "== 探针：synth-b 应答晚到，原等待条件必须在「紧接着改区域」红"
+          set +e; PY_SCRIPT=scripts/probe-step5-old.py node scripts/cockpit-bench-view-browser.mjs > "$RUNNER_TEMP/probe-old.log" 2>&1; c=$?; set -e
+          cat "$RUNNER_TEMP/probe-old.log"; test "$c" -ne 0; grep -q '✗ 紧接着改区域' "$RUNNER_TEMP/probe-old.log"
+          echo "== 探针：同样晚到，新等待条件必须绿（3 次）"
+          for i in 1 2 3; do PY_SCRIPT=scripts/probe-step5-new.py node scripts/cockpit-bench-view-browser.mjs || exit 1; done
       - name: 视图台页面（打开卡片先问入口·视图台进数据视图页·换视图和筛选进地址·重开是同一份·交表单带版本、交完重取·没有台的卡片照原来嵌页面；视图台的接口截成合成的）
         env:
           PYTHON: python

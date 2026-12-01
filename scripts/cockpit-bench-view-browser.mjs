@@ -32,7 +32,7 @@ try {
   const cockpit = (await r.json()).id;
   const cfg = join(TMP, 'browser.json');
   writeFileSync(cfg, JSON.stringify({ base, token: ADMIN_TOKEN, cockpit }));
-  const py = spawn(pythonBin(), ['scripts/cockpit-bench-view-browser.py', cfg], { stdio: 'inherit' });
+  const py = spawn(pythonBin(), [process.env.PY_SCRIPT || 'scripts/cockpit-bench-view-browser.py', cfg], { stdio: 'inherit' });
   code = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
 } catch (e) {
   console.error(String(e?.stack ?? e));
