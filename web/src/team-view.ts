@@ -13,7 +13,8 @@ import { rosterCount } from './ai-staff-view.ts';
 export type Tone = 'success' | 'warning' | 'danger' | 'default';
 export type TeamStatus = 'unclaimed' | 'off-roster' | 'node-changed' | 'lead-vacant' | 'active';
 export interface Person { principal: string; display_name: string }
-export interface Lead extends Person { source: 'explicit' | 'department' | string }
+/** area：这个人同时是团队所挂领域的生效负责人（#1101 S1，服务端推出来的；source 为 area 时只因为领域才是负责人） */
+export interface Lead extends Person { source: 'explicit' | 'department' | 'area' | string; area?: { id: string; name: string } }
 /** 部门上写着的负责人。pending：只有字段、没有这个部门的拍板授予（服务端 grant='missing'，待属主放行）——他不算负责人，不带任何权力 */
 export interface DeptLead extends Person { pending: boolean }
 export interface Member {
@@ -258,14 +259,15 @@ export function reassignHintText(holder: string): string {
   return `现在分给 ${holder}。改派一步办完：分给 ${holder} 期间接手的事，${holder} 照样看得到；改派之后再接的事，算新的人的。`;
 }
 
-/** 负责人：去重，按出现先后；挂部门带来的标「部门负责人」 */
-export function leadsOf(t: Pick<Team, 'leads'>): { name: string; viaDepartment: boolean }[] {
+/** 负责人：去重，按出现先后；挂部门带来的标「部门负责人」；也是所挂领域负责人的带上领域名（viaArea，形状不对的不带） */
+export function leadsOf(t: Pick<Team, 'leads'>): { name: string; viaDepartment: boolean; viaArea?: string }[] {
   const seen = new Set<string>();
-  const out: { name: string; viaDepartment: boolean }[] = [];
+  const out: { name: string; viaDepartment: boolean; viaArea?: string }[] = [];
   for (const l of t.leads) {
     if (seen.has(l.principal)) continue;
     seen.add(l.principal);
-    out.push({ name: personName(l), viaDepartment: l.source === 'department' });
+    const area = l.area && typeof l.area.name === 'string' && l.area.name ? l.area.name : '';
+    out.push({ name: personName(l), viaDepartment: l.source === 'department', ...(area ? { viaArea: area } : {}) });
   }
   return out;
 }
