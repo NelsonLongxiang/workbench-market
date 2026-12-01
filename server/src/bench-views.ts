@@ -41,6 +41,8 @@ const FILTER_KINDS = ['month', 'date', 'select', 'search'];
 const MAX_VIEWS = 20, MAX_BLOCKS = 40, MAX_FIELDS = 40, MAX_FILTER_FIELDS = 12;
 
 export type BlockType = (typeof BLOCK_TYPES)[number];
+export type ViewBlock = { type: string; [k: string]: unknown };
+export type ViewDoc = { title: string; views: { key: string; title: string; blocks: ViewBlock[] }[] };
 /** 每种组件的契约：允许哪些键（顺序同校验）、哪些必填、条件写在 note。校验的键清单从这里取，view_put 工具定义的机器可读形态也从这里生成——同一份来源，不许漂移（scripts/bench-view-contract-test.mjs 钉住）。 */
 export const BLOCK_CONTRACT: Record<BlockType, { keys: readonly string[]; required: readonly string[]; note: string }> = {
   'filter-bar': { keys: ['type', 'title', 'span', 'fields'], required: ['type', 'fields'], note: 'fields 是 1～12 个筛选字段 { name, kind, label?, default?, options? }，kind 只有 month / date / select / search；查询里用 $名字 引用的参数要先在这里声明；只有 select 给 options（一组文本，或 { dataset, col } 取某列的不同取值）' },

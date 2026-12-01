@@ -36,7 +36,7 @@ import {
   BENCH_LIMITS, BenchError, COLUMN_TYPES, NAME_RE, SYSTEM_COLUMNS, coerceValue, decodeValue, hasProvenance, physCol, physTable, planQuery, publicColumn,
   type ColumnDef, type DatasetDef, type OutColumn,
 } from '../bench-query.ts';
-import { DAG_LIMITS, dagGraphMeta, diffJson, safeLink, validateViewDoc, type JsonDiff } from '../bench-views.ts';
+import { DAG_LIMITS, dagGraphMeta, diffJson, safeLink, validateViewDoc, type JsonDiff, type ViewDoc, type ViewBlock } from '../bench-views.ts';
 import { tableTarget, tableDigest, type TableTarget } from '../bench-table.ts';
 
 /** 变更游标：取数修订加启用的视图版本，再摘一次，不露内部编号 */
@@ -280,9 +280,7 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; c
 type CheckedRow = { cols: string[]; vals: (string | number | null)[] };
 /** 存下来的视图描述（保存时已经由 bench-views.ts 核对过，这里只取用到的形状） */
 type FilterField = { name: string; kind: string; label?: string; default?: string; options?: string[] | { dataset: string; col: string } };
-type ViewBlock = { type: string; [k: string]: unknown };
 type ReportSource = { dataset: string; digest: string };
-type ViewDoc = { title: string; views: { key: string; title: string; blocks: ViewBlock[] }[] };
 /** 报告（报告第 1 步 PR B）：绑定、冻结的报告、论断。JSON 的列在这一层是文本，由编排那一层解析 */
 export type ReportBindingRow = { dimension_id: string; version: number; template_version: number; slots: unknown; view_version?: number; view_sha256?: string; created_by: string; created_at: number; disabled?: true; disabled_reason?: string };
 export type ReportRow = {
