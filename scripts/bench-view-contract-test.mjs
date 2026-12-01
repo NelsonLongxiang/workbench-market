@@ -7,7 +7,7 @@
  *   四、每种组件一个正例过校验；特征反例仍拒——工具描述不许比服务端校验松
  */
 import assert from 'node:assert/strict';
-import { validateViewDoc, dagGraphMeta, BLOCK_TYPES, BLOCK_CONTRACT, VIEW_DOC_CONTRACT } from '../server/src/bench-views.ts';
+import { validateViewDoc, dagGraphMeta, BLOCK_TYPES, BLOCK_CONTRACT, VIEW_DOC_CONTRACT, RECORDS_LIMITS } from '../server/src/bench-views.ts';
 import { BENCH_TOOL_DEFS, VIEW_DOC_SCHEMA } from '../server/src/bench-mcp-tools.ts';
 import { readFileSync } from 'node:fs';
 import { render } from './gen-view-doc-schema.mjs';
@@ -226,6 +226,25 @@ for (const [name, blocks] of negatives) {
   };
   for (const [name, link] of Object.entries(bad)) assert.ok(validateViewDoc(two(link), datasets).length > 0, `行内下钻反例 ${name} 须拒`);
   assert.ok(validateViewDoc(two({ view: 'nope', label: '看明细' }), datasets).some((e) => e.includes('v、detail')), '报错列出可用的视图 key');
+}
+// #1118 5b R1：完整机器契约（VIEW_DOC_SCHEMA）也要表达链接两种写法必须且只能取其一、params 1～6 项（不只靠说明文字）
+{
+  const recBranch = branches.find((b) => b.properties?.type?.const === 'records' || (Array.isArray(b.properties?.type?.enum) && b.properties.type.enum.includes('records')));
+  assert.ok(recBranch, '找到 records 分支');
+  const items = recBranch.properties.links.items;
+  assert.equal(items.oneOf?.length, 2, 'links.items 用 oneOf 两个分支');
+  const [urlB, viewB] = items.oneOf;
+  assert.deepEqual([urlB.required, urlB.additionalProperties, Object.keys(urlB.properties)], [['col', 'label'], false, ['col', 'label']], '网址分支：col、label 必填，禁多余键（含 view、params）');
+  assert.deepEqual([viewB.required, viewB.additionalProperties, Object.keys(viewB.properties)], [['view', 'label'], false, ['view', 'params', 'label']], '跳转分支：view、label 必填，禁多余键（含 col）');
+  assert.deepEqual([viewB.properties.params.minProperties, viewB.properties.params.maxProperties], [1, RECORDS_LIMITS.linkParams], 'params 项数上下限是机器约束、上限取契约常量');
+  assert.equal(urlB.properties.label.maxLength, RECORDS_LIMITS.linkLabel, 'label 长度上限取契约常量');
+  // 只按这几处结构关键字（required / additionalProperties:false / min/maxProperties）判一个链接能命中几个分支；不是通用 JSON Schema 校验器
+  const fits = (b, l) => b.required.every((k) => Object.hasOwn(l, k)) && Object.keys(l).every((k) => Object.hasOwn(b.properties, k))
+    && (!l.params || (Object.keys(l.params).length >= (b.properties.params?.minProperties ?? 0) && Object.keys(l.params).length <= (b.properties.params?.maxProperties ?? Infinity)));
+  const hits = (l) => items.oneOf.filter((b) => fits(b, l)).length;
+  for (const l of [{ col: 'url', label: '查看依据' }, { view: 'detail', label: '看明细' }, { view: 'detail', params: { owner: 'who' }, label: '看明细' }]) assert.equal(hits(l), 1, '合法链接恰好命中一个分支：' + JSON.stringify(l));
+  for (const l of [{ label: '明细' }, { col: 'url', view: 'detail', label: '明细' }, { view: 'detail', params: {}, label: '明细' }, { view: 'detail', params: Object.fromEntries(Array.from({ length: RECORDS_LIMITS.linkParams + 1 }, (_, i) => ['f' + i, 'who'])), label: '明细' }, { params: { owner: 'who' }, label: '明细' }])
+    assert.equal(hits(l), 0, '机器契约结构上排除：' + JSON.stringify(l));
 }
 
 // 五、报错帮会话自己改对：不认识的键点名是哪个，并列出这里能用的键（和契约同一份）
