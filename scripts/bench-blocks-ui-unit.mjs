@@ -48,6 +48,15 @@ ok('列名撞上对象原型上的名字不出怪事', v.toSeries({ columns: [],
   const same = v.toSeries({ columns: [], rows: [{ b: 'a', n: 1 }, { b: 'c', n: 2 }] }, 'b', 'n', undefined, { b: { a: '同一句', c: '同一句' } });
   ok('两个取值配了同一句说法：仍各自一格，不合并', same.categories.length === 2 && same.series[0].values.join() === '1,2', same);
   ok('不给 value_labels：和原来一样', v.toSeries(band, 'b', 'n').categories.join() === 'lt10,ge10,odd');
+  // R1：两个系列原值配了同一句说法：仍是两个系列、不相加；显示名带原值区分
+  const twin = v.toSeries({ columns: [], rows: [{ b: 'x', r: 'e', n: 1 }, { b: 'x', r: 'w', n: 2 }] }, 'b', 'n', 'r', { r: { e: '同一区', w: '同一区' } });
+  ok('两个系列原值同一说法：两个系列各自的值，名字带原值区分', twin.series.map((s) => `${s.name}:${s.values.join()}`).join('|') === '同一区（e）:1|同一区（w）:2', twin.series);
+  const clash = v.toSeries({ columns: [], rows: [{ b: 'x', r: 'a', n: 1 }, { b: 'x', r: 'b', n: 2 }, { b: 'x', r: null, n: 3 }, { b: 'x', r: 'z', n: 4 }] }, 'b', 'n', 'r', { r: { a: 'b', z: '（空）' } });
+  ok('说法撞上另一行的原值、撞上「（空）」：都不合并，各自带原值区分', clash.series.length === 4 && clash.series.map((s) => s.values[0]).join() === '1,2,3,4' && new Set(clash.series.map((s) => s.name)).size === 4, clash.series);
+  const six = v.toSeries({ columns: [], rows: ['a', 'b', 'c', 'd', 'e', 'f'].map((r, i) => ({ b: 'x', r, n: i + 1 })) }, 'b', 'n', 'r', { r: { a: '同', b: '同' } });
+  ok('同说法不减少系列数：六个原值仍并出「其他」', six.merged && six.series.length === v.MAX_SERIES);
+  const catTwin = v.toSeries({ columns: [], rows: [{ b: 'a', n: 1 }, { b: 'c', n: 2 }] }, 'b', 'n', undefined, { b: { a: '同一句', c: '同一句' } });
+  ok('类目同说法：显示名带原值区分，点图反查不会落到另一格', catTwin.categories.join() === '同一句（a）,同一句（c）');
   ok('下拉选项：文本照说法显示、值仍是原文；{value,label} 照用；不认识的项丢掉', JSON.stringify(v.filterOptions('stage', ['p0', 'p9', { value: 'x', label: '叉' }, 5, null], { stage: { p0: '首单' } })) === JSON.stringify([{ value: 'p0', label: '首单' }, { value: 'p9', label: 'p9' }, { value: 'x', label: '叉' }]));
   ok('下拉选项：说法表里继承来的键不当说法', v.filterOptions('stage', ['toString'], { stage: {} })[0].label === 'toString');
 }
