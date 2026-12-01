@@ -174,12 +174,18 @@ v3 的 `title` 和 `content` 支持以下指令，可按需嵌套。其他 props
 | 指令 | 形状与含义 |
 | --- | --- |
 | `$format` | `{"$format":"percent","value":0.12,"locale":"zh-CN"}`。接受 `date`、`number`、`percent`、`currency`。日期用 UTC，接受 ISO 日期、带时区时间或毫秒时间戳。缺省地区 `zh-CN`，货币可用 `currency` 指定三字母代码，缺省 CNY。 |
+| `$first` | `{"$first":"orders","col":"amount"}`，取本报告已校验槽的第一行该列，等同 `$cell` 的第 0 行；槽为空返回 null。 |
+| `$cell` | `{"$cell":["orders",0,"amount"]}`，零起始行号，须为非负安全整数；行不存在返回 null，槽／列不存在拒收。只读冻结输入，不发查询。 |
 | `$count` | `{"$count":{"ref":{"scope":"slot","name":"orders"}}}`，取数组项数或文字长度。 |
 | `$join` | `{"$join":["甲","乙"],"separator":"、"}`，用分隔符合并数组。 |
 | `$concat` | `{"$concat":["共 ",{"$count":[1,2]}," 项"]}`，顺序拼接值。 |
 | `$math` | `{"$math":"divide","a":2,"b":4}`。二元操作为 `add`、`subtract`、`multiply`、`divide`、`mod`、`min`、`max`。单元操作 `round`、`floor`、`ceil`、`abs` 只收 `a`。操作数和结果须为有限数字。 |
 
 引用可读参数、文字字段、重复的当前行或这份报告已校验的数据槽。加 `column` 取得该槽的一列。不指定列的槽引用用于计数。引用值只当数据处理。服务端拒绝缺失引用、越界表达式和不合规的值，指令结果随报告冻结成普通正文，已存正文保持原格式。
+
+`$first`／`$cell` 返回原始标量，可组合已有 `$format`／`$math`。null 直接写正文为空文字；数值 `$format` 对 null 仍按原规则拒收，不悄悄转成 0。
+
+报告 `data-view` 的 `table.props.value_labels` 与视图同为「列 → 取值 → 文字或 `{text,tone}`」：最多 12 列、每列 1～50 个取值、取值键至多 64 字、说法 1～32 字；tone 收 success／warning／danger／default。列须在槽中声明，按 `String(原值)` 查自有键，未登记的值保留原类型与值。冻结时只翻译该表格的数据副本，带字典的展示列标为文字型，避免现有数字渲染把说法显示为缺值；字典（含 tone）也写入冻结 props；其他正文表达式、来源与论断仍使用原槽值，读取报告不再查视图／当前模板的标签。正文显示翻译好的文字，tone 元数据保持，不新建前端交互。
 
 `kind` 的判法：`claims`、`responses`、`gate`、`slots`（列和类型）、`parameters` 这几块和这个维度某个**复核过的**版本完全一样，就是 `layout`；否则是 `criteria`。不和上一版比（第二节第 1 小节，#926 独立验收）。
 

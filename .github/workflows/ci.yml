@@ -699,6 +699,8 @@ jobs:
         run: node scripts/bench-page-unit.mjs
       - name: 报告页单测（地址·按事物分组·并排取哪几份·回应接在谁后面·没成的说法）
         run: node scripts/report-page-unit.mjs && node scripts/report-image-unit.mjs
+      - name: 报告槽单值与表格取值说法（#1104：只读槽、空值、冻结副本、未知回落与字面量键）
+        run: node scripts/report-value-labels-unit.mjs
       - name: 台的 MCP 授权页单测（#904：状态·读写·授予从哪来·驳回要理由·没成的说法·应答不像样不当空·网关页「台上的申请」的行）
         run: node scripts/bench-mcp-page-unit.mjs
       - name: 数据集退役与恢复页单测（#1015：应答不像样不当空·阻断写在哪怎么解·复述名字和理由·凭据剩余·没成的说法）
