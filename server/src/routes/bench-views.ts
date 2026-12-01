@@ -196,7 +196,7 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   const rawRows = express.raw({ type: () => true, limit: BENCH_LIMITS.datasetBytes + 1_000_000 });
   /** 一条「在某个台上做一件事」的路由：先判权限，再核台登记过，然后把台库交给 fn */
   const on = (action: string, fn: (req: express.Request, res: express.Response, s: BenchStore, actor: string, fence: ReturnType<typeof captureBenchStorageFence> | undefined) => Promise<unknown>) => wrap(async (req, res) => {
-    const fence = ['bench-store.report-bind', 'bench-store.report-generate'].includes(action) ? captureBenchStorageFence() : undefined;
+    const fence = ['bench-store.report-bind', 'bench-store.report-generate', 'bench-store.view-put', 'bench-store.view-rollback'].includes(action) ? captureBenchStorageFence() : undefined;
     const bench = getBench(req.params.bench);
     const actor = await allow(req, res, action, bench);
     if (!actor) return;
@@ -457,10 +457,10 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
 
   // —— 视图描述 ——
   app.get('/api/bench-views/:bench/view', { action: 'bench-store.view-get', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.view-get', async (req, _res, s) => ({ view: await s.getView(qint(req.query.version, 'version')) })));
-  app.put('/api/bench-views/:bench/view', { action: 'bench-store.view-put', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.view-put', (req, _res, s, actor) => {
+  app.put('/api/bench-views/:bench/view', { action: 'bench-store.view-put', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.view-put', (req, _res, s, actor, fence) => {
     const base = int(req.body?.base);
     if (base === undefined) throw new BenchError('invalid', '要给 base（你是基于第几版改的；还没有版本时给 0）');
-    return s.putView(req.body?.doc, { ...ctxOf(req, actor, req.body?.note), base });
+    return s.putView(req.body?.doc, { ...ctxOf(req, actor, req.body?.note), base }, fence);
   }));
   app.get('/api/bench-views/:bench/view/versions', { action: 'bench-store.view-versions', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.view-versions', async (_req, _res, s) => ({ versions: await s.viewVersions() })));
   app.get('/api/bench-views/:bench/view/diff', { action: 'bench-store.view-diff', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.view-diff', async (req, _res, s) => {
@@ -468,10 +468,10 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     if (a === undefined || b === undefined) throw new BenchError('invalid', '要给 a 和 b 两个版本号');
     return { diff: await s.diffViews(a, b) };
   }));
-  app.post('/api/bench-views/:bench/view/rollback', { action: 'bench-store.view-rollback', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.view-rollback', (req, _res, s, actor) => {
+  app.post('/api/bench-views/:bench/view/rollback', { action: 'bench-store.view-rollback', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.view-rollback', (req, _res, s, actor, fence) => {
     const to = int(req.body?.to), base = int(req.body?.base);
     if (to === undefined || base === undefined) throw new BenchError('invalid', '要给 to（让第几版重新生效）和 base（你看到的生效版本）');
-    return s.rollbackView(to, { ...ctxOf(req, actor, req.body?.note), base });
+    return s.rollbackView(to, { ...ctxOf(req, actor, req.body?.note), base }, fence);
   }));
 
   // —— 取数和表单 ——

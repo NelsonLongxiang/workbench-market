@@ -25,6 +25,7 @@
  */
 import { columnNumberSpec, MAX_FRACTION_DIGITS } from '../value-format.ts';
 import { DatabaseSync } from 'node:sqlite';
+import { compatibleBindingSlots } from '../bench-view-binding-compat.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, linkSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -35,7 +36,7 @@ import {
   BENCH_LIMITS, BenchError, COLUMN_TYPES, NAME_RE, SYSTEM_COLUMNS, coerceValue, decodeValue, hasProvenance, physCol, physTable, planQuery, publicColumn,
   type ColumnDef, type DatasetDef, type OutColumn,
 } from '../bench-query.ts';
-import { DAG_LIMITS, dagGraphMeta, diffJson, safeLink, validateViewDoc, type JsonDiff } from '../bench-views.ts';
+import { DAG_LIMITS, dagGraphMeta, diffJson, safeLink, validateViewDoc, type JsonDiff, type ViewDoc, type ViewBlock } from '../bench-views.ts';
 import { tableTarget, tableDigest, type TableTarget } from '../bench-table.ts';
 
 /** 变更游标：取数修订加启用的视图版本，再摘一次，不露内部编号 */
@@ -279,11 +280,9 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; c
 type CheckedRow = { cols: string[]; vals: (string | number | null)[] };
 /** 存下来的视图描述（保存时已经由 bench-views.ts 核对过，这里只取用到的形状） */
 type FilterField = { name: string; kind: string; label?: string; default?: string; options?: string[] | { dataset: string; col: string } };
-type ViewBlock = { type: string; [k: string]: unknown };
 type ReportSource = { dataset: string; digest: string };
-type ViewDoc = { title: string; views: { key: string; title: string; blocks: ViewBlock[] }[] };
 /** 报告（报告第 1 步 PR B）：绑定、冻结的报告、论断。JSON 的列在这一层是文本，由编排那一层解析 */
-export type ReportBindingRow = { dimension_id: string; version: number; template_version: number; slots: unknown; created_by: string; created_at: number; disabled?: true; disabled_reason?: string };
+export type ReportBindingRow = { dimension_id: string; version: number; template_version: number; slots: unknown; view_version?: number; view_sha256?: string; created_by: string; created_at: number; disabled?: true; disabled_reason?: string };
 export type ReportRow = {
   id: number; dimension_id: string; template_version: number; template_sha256: string; binding_version: number; subject: string;
   inputs: string; body: string; sources: string; content_sha256: string; producer: string; producer_kind: 'human' | 'ai'; supersedes: number | null; created_at: number;
@@ -709,6 +708,41 @@ export class BenchStoreCore {
   private async currentViewDoc(): Promise<ViewDoc | null> {
     const active = await this.activeVersion();
     return active ? (await this.viewDoc(active)).doc : null;
+  }
+  private bindingViewKey(dimension: string, version: number) { return 'report_binding_view:' + JSON.stringify([dimension, version]); }
+  private async bindingWithView(binding: ReportBindingRow): Promise<ReportBindingRow> {
+    const saved = await this.meta(this.bindingViewKey(binding.dimension_id, binding.version));
+    if (saved === null) return binding; // 历史绑定未记录此字段，不伪造旧来源。
+    const ref = JSON.parse(saved) as { view_version: number; view_sha256: string };
+    if (!Number.isSafeInteger(ref.view_version) || ref.view_version < 1 || !/^[a-f0-9]{64}$/.test(ref.view_sha256)) throw new BenchError('invalid', '绑定版本的视图来源记录损坏');
+    return { ...binding, view_version: ref.view_version, view_sha256: ref.view_sha256 };
+  }
+  private async stampBindingView(dimension: string, version: number, view: number, sha: string): Promise<void> {
+    await this.setMeta(this.bindingViewKey(dimension, version), JSON.stringify({ view_version: view, view_sha256: sha }));
+  }
+  private async compatibleBindingCarry(next: ViewDoc): Promise<{ binding: ReportBindingRow; slots: unknown }[]> {
+    if (!(await this.hasReports())) return [];
+    const rows = await this.conn.all(`SELECT b.* FROM bs_report_bindings b WHERE b.version = (SELECT MAX(version) FROM bs_report_bindings WHERE dimension_id = b.dimension_id)
+      AND NOT EXISTS (SELECT 1 FROM bs_report_binding_stops s WHERE s.dimension_id = b.dimension_id AND s.version = b.version)`);
+    const before = await this.currentViewDoc(), defs = await this.load();
+    const carries: { binding: ReportBindingRow; slots: unknown }[] = [], details: string[] = [];
+    for (const row of rows) {
+      const binding = reportBindingOf(row), checked = compatibleBindingSlots(before, next, binding.slots, defs);
+      for (const e of checked.errors) details.push('绑定 ' + binding.dimension_id + ' 的数据槽 ' + e.slot + '：' + e.reason);
+      carries.push({ binding, slots: checked.slots });
+    }
+    if (details.length) throw new BenchError('conflict', '改动影响现有报告绑定；保持视图及绑定原态', details);
+    return carries;
+  }
+  private async carryBindings(carries: { binding: ReportBindingRow; slots: unknown }[], view: number, sha: string, c: WriteCtx): Promise<void> {
+    for (const { binding, slots } of carries) {
+      const version = binding.version + 1;
+      await this.conn.run('INSERT INTO bs_report_bindings (dimension_id, version, template_version, slots, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+        [binding.dimension_id, version, binding.template_version, JSON.stringify(slots), c.actor, c.at]);
+      await this.stampBindingView(binding.dimension_id, version, view, sha);
+      await this.change('report.binding', binding.dimension_id, binding.version, version, { ...c, note: '随视图 v' + view + ' 自动沿用' });
+    }
+    if (carries.length) await this.bumpRevision('binding_revision');
   }
   private async assertReportSourcesUnchanged(next: ViewDoc): Promise<void> {
     const before = await this.bindingReferences(await this.currentViewDoc());
@@ -1295,7 +1329,8 @@ export class BenchStoreCore {
    * 保存一份新的视图描述：成为新版本并生效。base 是「我是基于第几版改的」（还没有版本时给 0）；
    * 这期间生效版本变了就拒绝，由改的人看过最新版再存。内容和生效版本一样就不产生新版本。
    */
-  putView(doc: unknown, ctx: WriteCtx & { base: number }) {
+  putView(doc: unknown, ctx: WriteCtx & { base: number }, fence?: MainStoreFence) {
+    const viewFence = this.primaryPath && this.conn.dialect === 'sqlite' ? fence : undefined;
     return this.tx(async () => {
       const c = checkCtx(ctx, true), active = await this.activeVersion();
       if (ctx.base !== active) throw new BenchError('conflict', `你是基于第 ${String(ctx.base)} 版改的，现在生效的是第 ${active} 版：看过最新版再保存`, [`active_version=${active}`]);
@@ -1309,33 +1344,40 @@ export class BenchStoreCore {
         const cur = await this.conn.all('SELECT sha256 FROM bs_view_versions WHERE version = ?', [active]);
         if (cur.length && cur[0].sha256 === sum) return { version: active, active_version: active, unchanged: true, sha256: sum };
       }
-      await this.assertReportSourcesUnchanged(doc as ViewDoc);
+      const carries = await this.compatibleBindingCarry(doc as ViewDoc);
+      if (carries.length && !viewFence) throw new BenchError('unsupported', '自动沿用报告绑定要求主库判权围栏');
       const version = Number((await this.conn.all('SELECT MAX(version) AS m FROM bs_view_versions'))[0].m ?? 0) + 1;
       await this.conn.run('INSERT INTO bs_view_versions (version, content, sha256, author, note, at) VALUES (?, ?, ?, ?, ?, ?)', [version, text, sum, c.actor, c.note, c.at]);
       await this.setMeta('active_view', String(version));
+      await this.carryBindings(carries, version, sum, c);
       await this.bumpRevision('view_revision');
       // 只留最近若干版；生效的那一版不清
       await this.conn.run('DELETE FROM bs_view_versions WHERE version <= ? AND version <> ?', [version - BENCH_LIMITS.viewVersions, version]);
       await this.change('view.put', 'views', active, version, c);
       return { version, active_version: version, unchanged: false, sha256: sum };
-    });
+    }, viewFence);
   }
   /** 让某个旧版本重新生效：只移指针，不产生新版本、不删版本。旧版本引用的数据集或列已经不在了就拒绝 */
-  rollbackView(to: number, ctx: WriteCtx & { base: number }) {
+  rollbackView(to: number, ctx: WriteCtx & { base: number }, fence?: MainStoreFence) {
+    const viewFence = this.primaryPath && this.conn.dialect === 'sqlite' ? fence : undefined;
     return this.tx(async () => {
       const c = checkCtx(ctx, true), active = await this.activeVersion();
       if (ctx.base !== active) throw new BenchError('conflict', `你看到的生效版本是第 ${String(ctx.base)} 版，现在是第 ${active} 版`, [`active_version=${active}`]);
-      const r = Number.isSafeInteger(to) ? await this.conn.all('SELECT content FROM bs_view_versions WHERE version = ?', [to]) : [];
+      const r = Number.isSafeInteger(to) ? await this.conn.all('SELECT content, sha256 FROM bs_view_versions WHERE version = ?', [to]) : [];
       if (!r.length) throw new BenchError('not_found', `没有视图第 ${String(to)} 版`);
       if (to === active) return { active_version: active, unchanged: true };
       const errs = validateViewDoc(JSON.parse(String(r[0].content)), await this.load());
       if (errs.length) throw new BenchError('invalid', `第 ${to} 版引用的数据集或列现在已经不在了，不能生效`, errs.slice(0, 50));
-      await this.assertReportSourcesUnchanged(JSON.parse(String(r[0].content)) as ViewDoc);
+      const next = JSON.parse(String(r[0].content)) as ViewDoc;
+      await this.assertReportSourcesUnchanged(next); // 回退仍保留原有更保守的取数边界。
+      const carries = await this.compatibleBindingCarry(next);
+      if (carries.length && !viewFence) throw new BenchError('unsupported', '自动沿用报告绑定要求主库判权围栏');
       await this.setMeta('active_view', String(to));
+      await this.carryBindings(carries, to, String(r[0].sha256), c);
       await this.bumpRevision('view_revision');
       await this.change('view.rollback', 'views', active, to, c);
       return { active_version: to, unchanged: false };
-    });
+    }, viewFence);
   }
   // —— 卡片的常量、变量（第 5 步：从主库 workbench_vars 搬过来）——
   /** 这个库里已经有（并试读过）bs_vars 了 */
@@ -1649,7 +1691,7 @@ export class BenchStoreCore {
       binding.disabled = true;
       binding.disabled_reason = String(stopped.reason);
     }
-    return binding;
+    return this.bindingWithView(binding);
   }
   reportBindingStop(dimension: string, input: { base: number; reason: string; actor: string; at: number }, fence: MainStoreFence): Promise<ReportBindingRow> {
     if (!fence) return Promise.reject(new BenchError('unsupported', '停用报告生成要求主库判权围栏'));
@@ -1663,6 +1705,7 @@ export class BenchStoreCore {
       await this.bumpRevision('binding_revision');
       await this.conn.run('INSERT INTO bs_report_binding_stops (dimension_id, version, reason, actor, at) VALUES (?, ?, ?, ?, ?)',
         [dimension, version, input.reason, input.actor, input.at]);
+      if (binding.view_version !== undefined && binding.view_sha256 !== undefined) await this.stampBindingView(dimension, version, binding.view_version, binding.view_sha256);
       await this.change('report.binding-stop', dimension, binding.version, version, { actor: input.actor, at: input.at, note: input.reason });
       return { ...binding, version, created_by: input.actor, created_at: input.at, disabled: true, disabled_reason: input.reason };
     }, fence);
@@ -1704,7 +1747,7 @@ export class BenchStoreCore {
     if (row.snapshot_sha256 !== operation.snapshotSha256 || row.dimension_id !== dimension) {
       throw new BenchError('conflict', '该操作号已用于不同报告绑定');
     }
-    return reportBindingOf(row);
+    return this.bindingWithView(reportBindingOf(row));
   }
   /** 确认结果不明时只查回执，不重发写入。 */
   reportBindingReceipt(dimension: string, operation: ReportBindingOperation): Promise<ReportBindingRow | null> {
@@ -1733,7 +1776,10 @@ export class BenchStoreCore {
       if (input.operation) await this.conn.run('INSERT INTO bs_report_binding_operations (operation_id, snapshot_sha256, dimension_id, version) VALUES (?, ?, ?, ?)',
         [input.operation.id, input.operation.snapshotSha256, dimension, max + 1]);
       await this.bumpRevision('binding_revision');
-      return { dimension_id: dimension, version: max + 1, template_version: input.template_version, slots: JSON.parse(JSON.stringify(input.slots)), created_by: input.actor, created_at: input.at };
+      const [view] = await this.conn.all('SELECT sha256 FROM bs_view_versions WHERE version = ?', [input.context.view]);
+      if (!view) throw new BenchError('conflict', '绑定期间视图已改变');
+      await this.stampBindingView(dimension, max + 1, input.context.view, String(view.sha256));
+      return { dimension_id: dimension, version: max + 1, template_version: input.template_version, slots: JSON.parse(JSON.stringify(input.slots)), created_by: input.actor, created_at: input.at, view_version: input.context.view, view_sha256: String(view.sha256) };
     }, fence);
   }
   private async assertBindingContext(context: BindingContext): Promise<void> {

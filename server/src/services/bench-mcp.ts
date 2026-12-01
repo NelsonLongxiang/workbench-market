@@ -328,8 +328,8 @@ export async function runBenchTool(s: BenchStore, toolName: string, input: unkno
     case 'dataset_delete_rows': return s.deleteRows(dataset(), a.keys as never, ctx);
     case 'dataset_snapshot': return s.snapshot(dataset(), ctx);
     case 'dataset_restore': return s.restore(need(int(a.snapshot_id), 'snapshot_id（快照编号）'), ctx);
-    case 'view_put': return s.putView(a.doc, { ...ctx, base: need(int(a.base), 'base（你是基于第几版改的）') });
-    case 'view_rollback': return s.rollbackView(need(int(a.to), 'to（让第几版重新生效）'), { ...ctx, base: need(int(a.base), 'base（你看到的生效版本）') });
+    case 'view_put': return s.putView(a.doc, { ...ctx, base: need(int(a.base), 'base（你是基于第几版改的）') }, fence);
+    case 'view_rollback': return s.rollbackView(need(int(a.to), 'to（让第几版重新生效）'), { ...ctx, base: need(int(a.base), 'base（你看到的生效版本）') }, fence);
     // 报告（PR C）：和 REST 走同一处（services/bench-report.ts）；actor 是 mcp:<会话名>，记 AI
     case 'report_list': return listReports(s, { dimension: a.dimension, subject: a.subject, limit: int(a.limit) });
     case 'report_get': return readReport(s, a.id, actor);
