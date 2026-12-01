@@ -11,6 +11,7 @@
  *   G4 （#8）论断：条数不在模板范围内、类别不认识、正文空、依据指报告里没有的行：400；合格的冻结下来，claim_key 是「类别-序号」
  *   G5 （#9）生成之后台里数据变了、视图改了版：已冻结的报告逐字不变；再生成一份，来源的视图版本、哈希、行数都不同
  *   G6 更正：supersedes 接链头成；接已经被更正过的 409；接别的事物 409；清单里标被谁更正了
+ *   G7e–h（#1194 评审）绑定引用的字段被删 409 不续绑；被拒的生成不写绑定；并发生成只续一版；参数变了 409
  *   G7 （#1118 第 3 项）发版/复核带 activate 一步生效（要复核的整笔 409 不发）；槽和参数没变时绑定自动跟到新版，槽变了 409 列出变了的槽；
  *   G7 旧说明：模板换了版本（判据类、复核后生效）：旧绑定生成 409，要重新绑
  *   G8 读：管理层读得到清单和单份；普通员工 403；没登录 401；不存在的 404
@@ -318,6 +319,46 @@ try {
     check(t4.status === 201 && rv4.json?.dimension?.active_version === 4 && stale.status === 409 && /report_binding_slots_changed/.test(stale.text) && /槽 orders/.test(stale.text)
         && bAfter4?.version === bBefore4?.version && rebind.status === 200 && rebind.json?.binding?.template_version === 4 && ok.status === 201 && ok.json?.report?.template_version === 4,
       'G7d 槽变了（行数上限）：生成 409，列出「槽 orders」，绑定不动；重新绑之后生成成，记模板第 4 版', { t4: t4.status, rv4: rv4.status, stale: stale.text?.slice(0, 200), rebind: rebind.status, ok: ok.status });
+    // ---- #1194 评审修改：以下各步都用和第 4 版同判据的版本（作者同第 4 版，复核仍是作者以外的人），最后回到和第 4 版等价的状态 ----
+    const activeNow = async () => (await srv.call('GET', '/api/report-dimensions/monthly', boss)).json?.dimension?.active_version;
+    // R2：绑定的参数引用模板字段 subject_name；新版去掉这个字段（只改字段，不动判据）——不续绑，409 列出「字段 subject_name（删了）」
+    const fieldBind = { orders: { ...BINDING.orders, params: { month: { ref: { scope: 'field', name: 'subject_name' } } } } };
+    const fb = await bind(boss, fieldBind, (await bindingNow()).version);
+    const t5 = await pub('monthly', { body: { ...v4body, fields: { summary: v4body.fields.summary } }, activate: true });
+    const before5 = await bindingNow();
+    const stale5 = await gen(boss, G({ subject: 'card:synth-orders@r2' }));
+    const after5 = await bindingNow();
+    check(fb.status === 200 && t5.status === 201 && t5.json?.dimension?.active_version === await activeNow() && stale5.status === 409 && /report_binding_slots_changed/.test(stale5.text) && /字段 subject_name（删了）/.test(stale5.text)
+        && after5?.version === before5?.version && after5?.template_version === before5?.template_version,
+      'G7e（#1194 R2）绑定引用的模板字段在新版被删：生成 409 列出「字段 subject_name（删了）」，不写出新绑定版本', { fb: fb.status, t5: t5.status, stale5: stale5.text?.slice(0, 200), before5: before5?.version, after5: after5?.version });
+    const rb5 = await bind(boss, BINDING, after5.version);
+    // R1：再换一版（和第 4 版一样）；先发一个被拒的生成——绑定不变；再发合格的——恰好续一版
+    const t6 = await pub('monthly', { body: v4body, activate: true });
+    const b6a = await bindingNow();
+    const bad6 = await gen(boss, G({ subject: 'card:synth-orders@r1bad', claims: [] }));
+    const b6b = await bindingNow();
+    const ok6 = await gen(boss, G({ subject: 'card:synth-orders@r1ok' }));
+    const b6c = await bindingNow();
+    check(rb5.status === 200 && t6.status === 201 && bad6.status === 400 && b6b?.version === b6a?.version && b6b?.template_version === b6a?.template_version
+        && ok6.status === 201 && b6c?.version === b6a.version + 1 && b6c?.template_version === t6.json?.dimension?.active_version && ok6.json?.report?.binding_version === b6c.version,
+      'G7f（#1194 R1）换版后被拒的生成（论断条数不合 400）不写绑定版本；之后合格的生成才续一版', { bad6: bad6.status, b6a: b6a?.version, b6b: b6b?.version, ok6: ok6.status, b6c: [b6c?.version, b6c?.template_version] });
+    // R3：再换一版后同时发 3 个生成：都 201，绑定只续一版，三份报告记同一个绑定版本
+    const t7 = await pub('monthly', { body: { ...v4body, title: '合成·月度经营（并发）' }, activate: true });
+    const b7a = await bindingNow();
+    const conc = await Promise.all(['a', 'b', 'c'].map((x) => gen(boss, G({ subject: `card:synth-orders@r3${x}` }))));
+    const b7b = await bindingNow();
+    check(t7.status === 201 && conc.every((r) => r.status === 201) && b7b?.version === b7a.version + 1 && conc.every((r) => r.json?.report?.binding_version === b7b.version),
+      'G7g（#1194 R3）换版后 3 个并发生成都成功：绑定只续一版，三份报告记同一个绑定版本', { t7: t7.status, conc: conc.map((r) => r.status), b7a: b7a?.version, b7b: b7b?.version, bv: conc.map((r) => r.json?.report?.binding_version) });
+    // 非阻断补测：参数变了要重绑（判据变了，作者以外的人复核带 activate 生效），绑定不动；回到第 4 版的写法后照常续绑
+    const t8 = await pubBy(sys, { body: { ...v4body, parameters: { period: { type: 'month', required: false } } } });
+    const rv8 = await srv.call('POST', `/api/report-dimensions/monthly/templates/${t8.json?.template?.version}/review`, { ...boss, body: { activate: true } });
+    const b8a = await bindingNow();
+    const stale8 = await gen(boss, G({ subject: 'card:synth-orders@params' }));
+    const b8b = await bindingNow();
+    const t9 = await pub('monthly', { body: v4body, activate: true });
+    const ok9 = await gen(boss, G({ subject: 'card:synth-orders@back' }));
+    check(t8.status === 201 && rv8.status === 200 && stale8.status === 409 && /参数/.test(stale8.text) && b8b?.version === b8a?.version && t9.status === 201 && ok9.status === 201 && ok9.json?.report?.template_version === t9.json?.dimension?.active_version,
+      'G7h 参数变了：生成 409 列出「参数」，绑定不动；换回和第 4 版一样的版本后，绑定照常续上', { t8: t8.status, rv8: rv8.text?.slice(0, 120), stale8: stale8.text?.slice(0, 160), t9: t9.status, ok9: ok9.status });
   }
 
   console.log('G8 读');

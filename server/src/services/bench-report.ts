@@ -13,7 +13,7 @@ import { svc } from '../context.ts';
 import { BenchError } from '../bench-query.ts';
 import { getBench, type BenchEntry } from './bench-registry.ts';
 import type { BenchStore } from './bench-store.ts';
-import { reportSubjectName, type MainStoreFence, type ReportResponseRow } from './bench-store-core.ts';
+import { reportSubjectName, type MainStoreFence, type ReportBindingRow, type ReportResponseRow } from './bench-store-core.ts';
 import type { McpService } from './mcp.ts';
 import { SEAT_SUBJECT_PREFIX } from './seat-tokens.ts';
 import type { ReportDimensionService } from './report-dimension.ts';
@@ -127,12 +127,12 @@ export async function bindReport(bench: BenchEntry, s: BenchStore, dimension: un
 const stableJson = (v: unknown): string => Array.isArray(v) ? `[${v.map(stableJson).join(',')}]`
   : v && typeof v === 'object' ? `{${Object.keys(v as Record<string, unknown>).sort().map((k) => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`).join(',')}}` : JSON.stringify(v ?? null);
 /**
- * 两版模板之间，绑定依赖的部分变了哪些（#1118 第 3 项）：每个槽（列、类型、键、行数上限等整条定义）、参数表。
- * 空数组 = 绑定可以原样跟到新版；旧版读不到当作全变了
+ * 两版模板之间，绑定依赖的部分变了哪些（#1118 第 3 项）：每个槽（列、类型、键、行数上限等整条定义）、参数表，
+ * 以及绑定里引用到的字段（{ scope: 'field', name }，#1194 评审 R2）。空数组 = 绑定可以原样跟到新版；旧版读不到当作全变了
  */
-export function templateSlotChanges(before: unknown, after: ReportTemplate): string[] {
-  const b = (before && typeof before === 'object' ? before : {}) as { slots?: Record<string, unknown>; parameters?: unknown };
-  const a = after as unknown as { slots?: Record<string, unknown>; parameters?: unknown };
+export function templateSlotChanges(before: unknown, after: ReportTemplate, bindingSlots?: unknown): string[] {
+  const b = (before && typeof before === 'object' ? before : {}) as { slots?: Record<string, unknown>; parameters?: unknown; fields?: Record<string, unknown> };
+  const a = after as unknown as { slots?: Record<string, unknown>; parameters?: unknown; fields?: Record<string, unknown> };
   if (!before) return ['旧版模板读不到'];
   const out: string[] = [];
   for (const name of [...new Set([...Object.keys(b.slots ?? {}), ...Object.keys(a.slots ?? {})])].sort()) {
@@ -141,7 +141,21 @@ export function templateSlotChanges(before: unknown, after: ReportTemplate): str
     else if (stableJson(b.slots[name]) !== stableJson(a.slots[name])) out.push(`槽 ${name}`);
   }
   if (stableJson(b.parameters ?? {}) !== stableJson(a.parameters ?? {})) out.push('参数');
+  for (const name of fieldRefs(bindingSlots)) {
+    if (!a.fields?.[name]) out.push(`字段 ${name}（删了）`);
+    else if (stableJson(b.fields?.[name]) !== stableJson(a.fields[name])) out.push(`字段 ${name}`);
+  }
   return out;
+}
+/** 绑定里引用到的模板字段名（{ scope: 'field', name }，任意深度），排好序、去重 */
+function fieldRefs(v: unknown, out = new Set<string>()): string[] {
+  if (Array.isArray(v)) for (const x of v) fieldRefs(x, out);
+  else if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    if (o.scope === 'field' && typeof o.name === 'string') out.add(o.name);
+    for (const x of Object.values(o)) fieldRefs(x, out);
+  }
+  return [...out].sort();
 }
 
 /** 图片的配置：图库前缀（WM_IMAGE_GALLERY_BASE，没配是 null），冻结时按它把相对路径还原成地址 */
@@ -174,19 +188,15 @@ export async function generateReport(bench: BenchEntry, s: BenchStore, body: unk
   const binding = await s.reportBindingGet(dim.id);
   if (!binding) throw new BenchError('conflict', '这个台还没有绑这个维度，先绑再生成');
   if (binding.disabled) throw new BenchError('conflict', '这个维度的报告生成已停用，先重新绑定');
-  // #1118 第 3 项：模板换了版，但槽（列和类型）和参数两版一样——绑定自动跟到新版：追加一个绑定版本（记生成的人），不用重绑。
-  // 槽或参数变了才要重绑，并逐项列出变了的那些。试算只照新版核、不写这一版绑定
-  let bindingVersion = binding.version;
-  if (binding.template_version !== dim.version) {
-    const changed = templateSlotChanges(dims().template(dim.id, binding.template_version)?.body, dim.template);
-    if (changed.length) throw new BenchError('conflict', `模板已经换到第 ${dim.version} 版，绑定还是照第 ${binding.template_version} 版绑的；这些变了，要重新绑：${changed.join('、')}`, ['report_binding_slots_changed', ...changed]);
-    // 试算（#1118 第 4 项的 dry_run）不写这一版绑定；没有试算参数的版本里 dry_run 进不来（不认识的键 400），这里恒写
-    if ((b as { dry_run?: unknown }).dry_run !== true) {
-      const view = await s.getView();
-      const context = await s.reportBindingContext(binding.slots as Parameters<BenchStore['reportBindingContext']>[0]);
-      if (context.view !== (view?.version ?? 0)) throw new BenchError('conflict', '自动沿用绑定期间视图已改变，再试一次');
-      bindingVersion = (await s.reportBindingPut(dim.id, { base: binding.version, template_version: dim.version, slots: binding.slots, actor, at: now, context }, fence)).version;
-    }
+  // #1118 第 3 项：模板换了版，但绑定依赖的部分（槽、参数、绑定引用到的字段）两版一样——绑定自动跟到新版：追加一个绑定版本（记生成的人），不用重绑。
+  // 变了才要重绑，并逐项列出变了的那些；照新版模板核不过的绑定也一样要重绑，不写进去（#1194 评审 R2）。
+  // 先只判定，**全部校验通过之后**才写这一版绑定（#1194 评审 R1：被拒的生成不留写入）。试算只照新版核、不写
+  const carry = binding.template_version !== dim.version;
+  if (carry) {
+    const changed = templateSlotChanges(dims().template(dim.id, binding.template_version)?.body, dim.template, binding.slots);
+    const needRebind = (why: string[]) => new BenchError('conflict', `模板已经换到第 ${dim.version} 版，绑定还是照第 ${binding.template_version} 版绑的；这些变了，要重新绑：${why.join('、')}`, ['report_binding_slots_changed', ...why]);
+    if (changed.length) throw needRebind(changed);
+    try { checkBinding(dim.template, binding.slots); } catch (e) { if (e instanceof ReportError) throw needRebind([`照第 ${dim.version} 版核不过（${e.code}：${e.path}）`]); throw e; }
   }
   const slots = compiled(() => checkBinding(dim.template, binding.slots));
   const inputs = compiled(() => prepareInputs(dim.template, b.inputs));
@@ -195,13 +205,36 @@ export async function generateReport(bench: BenchEntry, s: BenchStore, body: unk
   await freezeImages(frozen.body, images);
   const text = JSON.stringify(frozen.body);
   const row = {
-    dimension_id: dim.id, template_version: dim.version, template_sha256: dim.sha256, binding_version: bindingVersion, subject: b.subject,
+    dimension_id: dim.id, template_version: dim.version, template_sha256: dim.sha256, binding_version: binding.version, subject: b.subject,
     inputs: JSON.stringify(inputs), body: text, sources: JSON.stringify(frozen.sources), content_sha256: sha256(text),
     producer: actor, producer_kind: kindOf(actor), supersedes, created_at: now,
   };
+  if (carry && (b as { dry_run?: unknown }).dry_run !== true) {
+    // 试算（#1118 第 4 项的 dry_run）不写这一版绑定；没有试算参数的版本里 dry_run 进不来（不认识的键 400），这里恒写
+    row.binding_version = await carryBinding(s, dim, binding, actor, now, fence);
+  }
   const id = await s.reportInsert(row, frozen.claims.map((c) => ({ claim_key: c.claim_key, kind: c.kind, text: c.text, basis: JSON.stringify(c.basis) })),
     { ...context, main: fence });
   return { report: { id, ...row, inputs, body: frozen.body, sources: frozen.sources }, claims: frozen.claims };
+}
+
+/**
+ * 把绑定原样续到生效的模板版本（#1118 第 3 项），返回续上的绑定版本。
+ * 并发生成撞版本时（#1194 评审 R3）重读：别人已经把同样的槽续到这一模板版本，就用那一版接着生成；别的冲突照原样抛
+ */
+async function carryBinding(s: BenchStore, dim: { id: string; version: number }, binding: ReportBindingRow, actor: string, now: number, fence: MainStoreFence): Promise<number> {
+  const followed = (x: ReportBindingRow | null) => !!x && !x.disabled && x.template_version === dim.version && stableJson(x.slots) === stableJson(binding.slots);
+  try {
+    const view = await s.getView();
+    const context = await s.reportBindingContext(binding.slots as Parameters<BenchStore['reportBindingContext']>[0]);
+    if (context.view !== (view?.version ?? 0)) throw new BenchError('conflict', '自动沿用绑定期间视图已改变，再试一次');
+    return (await s.reportBindingPut(dim.id, { base: binding.version, template_version: dim.version, slots: binding.slots, actor, at: now, context }, fence)).version;
+  } catch (e) {
+    if (!(e instanceof BenchError) || e.code !== 'conflict') throw e;
+    const again = await s.reportBindingGet(dim.id);
+    if (again && followed(again)) return again.version;
+    throw e;
+  }
 }
 
 /** 清单（不带成品正文），可按维度、事物筛 */
