@@ -99,6 +99,11 @@ try{
   assert.equal(await refused(()=>rs.tableExport(rt)),'report_read_required','export without report-read is refused in the store');
   assert.equal(await refused(()=>rs.tableRow(rt,0,{},true)),'report_read_required','row detail (incl. original rows) without report-read is refused in the store');
   const ex=await rs.tableExport(rt,true);assert.equal(ex.reports,true);assert.equal(ex.row_count,0);
+  // #1197 复评 N2：没出过报告的空台，系统数据集照样有全部列（含 next_step），0 行
+  const all=await rs.renderView({view:'rl',reports:true});
+  await rs.putView({title:'清单',views:[{key:'rl',title:'报告',blocks:[{type:'table',title:'报告',query:{dataset:'_reports',select:['id','subject','conclusion','next_step','layer','superseded_by'],sort:[{col:'id'}]}}]}]},{...ctx(),base:1,note:'synthetic all columns'});
+  const wide=await rs.renderView({view:'rl',reports:true});
+  assert.deepEqual(wide.blocks[0].data.columns.map(c=>c.name),['id','subject','conclusion','next_step','layer','superseded_by'],'empty bench: every _reports column incl. next_step is selectable');assert.equal(wide.blocks[0].data.rows.length,0);assert.ok(all);
   pass('_reports table: default render is forbidden; export/row refused in the store without report-read, allowed with it');
  }
  console.log(JSON.stringify({passed:count,failed:0,synthetic:true,production:false}));

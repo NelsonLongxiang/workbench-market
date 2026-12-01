@@ -1196,15 +1196,20 @@ try {
     // 统筹 2026-12-01 定：下一步读 next-step 类论断，取法同结论（多条按论断键顺序用「；」连）。另建一个声明了这一类的维度
     const ns = 'nsdim';
     const nsc = await cli('POST', '/api/report-dimensions', { id: ns, title: '合成·带下一步' });
-    const nsTpl = tpl({ claims: [{ kind: 'conclusion', label: '结论', min: 1, max: 2 }, { kind: 'next-step', label: '下一步', min: 0, max: 3 }] });
+    const nsTpl = tpl({ claims: [{ kind: 'conclusion', label: '结论', min: 1, max: 2 }, { kind: 'next-step', label: '下一步', min: 0, max: 12 }] });
     const nsp = await pub(ns, { body: nsTpl });
     const nsr = await srv.call('POST', `/api/report-dimensions/${ns}/templates/1/review`, { ...sys, body: {} });
     const nsa = await cli('POST', `/api/report-dimensions/${ns}/activate`, { version: 1 });
     const nsb = await bind(boss, BINDING, 0, ns);
     const nsg = await gen(boss, G({ dimension: ns, subject: 'entry:synth-ns', claims: [{ kind: 'conclusion', text: '合成：做' }, { kind: 'next-step', text: '合成：先打样' }, { kind: 'next-step', text: '合成：再询价' }] }));
     const nsg0 = await gen(boss, G({ dimension: ns, subject: 'entry:synth-ns0', claims: [{ kind: 'conclusion', text: '合成：不做' }] }));
+    // #1197 复评 N1：同一类 12 条，清单按提交顺序（论断键的序号）合并，不是按文本（不会出现 1,10,11,12,2…）
+    const twelve = Array.from({ length: 12 }, (_, k) => ({ kind: 'next-step', text: `步${k + 1}` }));
+    const ns12 = await gen(boss, G({ dimension: ns, subject: 'entry:synth-ns12', claims: [{ kind: 'conclusion', text: '合成：十二步' }, ...twelve] }));
     const rows3 = (await render(boss))?.blocks?.[0]?.data?.rows ?? [];
-    const r3 = rows3.find((x) => x.id === nsg.json?.report?.id), r30 = rows3.find((x) => x.id === nsg0.json?.report?.id);
+    const r3 = rows3.find((x) => x.id === nsg.json?.report?.id), r30 = rows3.find((x) => x.id === nsg0.json?.report?.id), r12 = rows3.find((x) => x.id === ns12.json?.report?.id);
+    check(ns12.status === 201 && r12?.next_step === twelve.map((x) => x.text).join('；'),
+      'L1 同一类 12 条下一步：按提交顺序合并（步1；步2；…；步12），第 10 条不排到第 2 条前（#1197 复评 N1）', { ns12: ns12.status, got: r12?.next_step });
     check(nsc.status === 201 && nsp.status === 201 && nsr.status === 200 && nsa.status === 200 && nsb.status === 200 && nsg.status === 201 && nsg0.status === 201
         && r3?.next_step === '合成：先打样；合成：再询价' && r3?.conclusion === '合成：做' && r3?.layer === 'entry' && r30?.next_step === null,
       'L1 声明了 next-step 类论断的维度：清单的下一步按论断键顺序合并两条；这份没写下一步的为空', { nsc: nsc.status, nsp: nsp.status, nsr: nsr.status, nsa: nsa.status, nsb: nsb.status, nsg: nsg.text?.slice(0, 160), r3, r30 });
@@ -1235,7 +1240,7 @@ try {
     const binding = (await bv(boss, 'GET', '/synth-orders/reports/monthly/binding')).json?.binding;
     const badBind = await bind(boss, { orders: { view: 'rlist', block: 0, params: {}, columns: { id: 'id', amount: 'id' } } }, binding?.version ?? 0);
     const after = dbList().length;
-    check(formPut.status === 400 && /系统数据集/.test(formPut.text) && badBind.status >= 400 && badBind.status < 500 && after === want1.length + 3,
+    check(formPut.status === 400 && /系统数据集/.test(formPut.text) && badBind.status >= 400 && badBind.status < 500 && after === want1.length + 4,
       'L1 系统数据集只读：视图里拿它做表单保存时拒（400）；报告绑定不能取它的块（不让报告读报告清单）；报告表没有因此多写', { formPut: `${formPut.status} ${formPut.text?.slice(0, 120)}`, badBind: `${badBind.status} ${badBind.text?.slice(0, 120)}`, after });
   }
   db.close();

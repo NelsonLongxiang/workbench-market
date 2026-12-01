@@ -523,7 +523,7 @@ export class BenchStoreCore {
    * 台里还没有报告表时是一份空的同形数据集（视图可以先配好）。只给视图取数、表格导出与行详情用，且都要读者有本台的报告读权限（opts.reports）；
    * 不进 dataset_list / dataset_query、报告绑定、写入口和表单。
    * 只用两种库都认的写法（#1197 评审 R3）：层用 ltrim 去掉事物种类的字符（SUBJECT_RE 限定为 a-z0-9-）、再按长度差截取，不用 instr；
-   * 多条论断按论断键逐条取（LIMIT 1 OFFSET k）用 || 连，不用 group_concat。条数取现有报告里最多的论断数（claim_count），所以不会截断。
+   * 多条论断按论断键的序号逐条取（同一类前缀相同，先比长度再比文本就是数字顺序，#1197 复评 N1：第 10 条不排到第 2 条前）（LIMIT 1 OFFSET k）用 || 连，不用 group_concat。条数取现有报告里最多的论断数（claim_count），所以不会截断。
    */
   private async withSystem(defs: Map<string, DatasetDef>): Promise<Map<string, DatasetDef>> {
     const col = (name: string, type: 'integer' | 'text', label: string) => ({ name, type, label, required: false });
@@ -531,7 +531,7 @@ export class BenchStoreCore {
     const most = has ? Math.max(1, Number((await this.conn.all('SELECT MAX(claim_count) AS n FROM bs_reports'))[0]?.n ?? 0)) : 1;
     // 某一类论断按论断键顺序用「；」连起来；一条都没有是 NULL（NULL || x 两种库都是 NULL）
     const joined = (kind: 'conclusion' | 'next-step') => {
-      const nth = (k: number) => `(SELECT c.text FROM bs_report_claims c WHERE c.report_id = r.id AND c.kind = '${kind}' ORDER BY c.claim_key LIMIT 1 OFFSET ${k})`;
+      const nth = (k: number) => `(SELECT c.text FROM bs_report_claims c WHERE c.report_id = r.id AND c.kind = '${kind}' ORDER BY length(c.claim_key), c.claim_key LIMIT 1 OFFSET ${k})`;
       return `NULLIF(COALESCE(${nth(0)}, '')${Array.from({ length: most - 1 }, (_, i) => ` || COALESCE('；' || ${nth(i + 1)}, '')`).join('')}, '')`;
     };
     const source = has
