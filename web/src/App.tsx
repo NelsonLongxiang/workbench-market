@@ -21,7 +21,6 @@ import Sops from './pages/Sops';
 import SopSpace from './pages/SopSpace';
 import SopRunDetail from './pages/SopRunDetail';
 import McpGateways from './pages/McpGateways';
-import OwnerPending from './pages/OwnerPending';
 import Vault from './pages/Vault';
 import { adminActive, adminTokenPresent, adminLogin, checkAdminToken, getAdminToken, refreshAdminIdentity, setAdminToken, subscribeAdminToken } from './admin-token';
 import { marketOnly, marketUrl, onSurface, surface } from './surface';
@@ -163,7 +162,6 @@ export default function App() {
         {extensionRoutes.filter((route) => route !== lifecycleExtension).map((route) => (
           <Route key={route.key} path={route.path} element={route.element} />
         ))}
-        <Route path="/owner-pending" element={<OwnerPending />} />
         <Route path="/mcp-gateways" element={<McpGateways />} />
         <Route path="/bench-mcp/:bench" element={<BenchMcp />} />
         <Route path="/bench-datasets/:bench" element={<BenchDatasets />} />

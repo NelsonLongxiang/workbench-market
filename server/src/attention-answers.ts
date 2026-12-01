@@ -2,7 +2,7 @@
  * 「关注」各来源的答法（阶段八 8d）：提供方的 answer() 和 deny()。规格见产品化文档 02 附录 8d。
  *
  * 两种实现：
- *   · 转给原路由（attention-forward.ts）：MCP 权限申请、待属主看板、待对接清单、事项的放行和撤回。
+ *   · 转给原路由（attention-forward.ts）：MCP 权限申请、待对接清单、事项的放行和撤回。（待属主看板 #1094 退役）
  *     路径和方法只来自下面的 FORWARD 表，id 先核形状再编码填进去；请求体只由答法换算，表里没有的答法拒绝，
  *     调用方多带的字段一概不用。检查、状态变化、留痕都是原路由那一套，原路由回什么就交回什么。
  *     阶段三把这些处理函数抽出来之后，逐个换成直接调用，接口不变。
@@ -11,7 +11,7 @@
  * 统一待办不提供答法。
  *
  * 重复答、并发答由「关注」服务的记账（once）给出：同一条再答返回第一次的结果，两个人同时答一个生效、另一个被告知。
- * 原路由本身不幂等的几个（变更申请批准后再批 400、MCP 申请处理过再批 409、看板答复常量已存在 409、绑定已绑 409）
+ * 原路由本身不幂等的几个（变更申请批准后再批 400、MCP 申请处理过再批 409、绑定已绑 409）
  * 都靠这一层先查「答没答过」再转，第二次根本不会转到原路由。
  */
 import { randomUUID } from 'node:crypto';
@@ -19,7 +19,6 @@ import type express from 'express';
 import { svc } from './context.ts';
 import { identity } from './identity.ts';
 import { forward } from './attention-forward.ts';
-import { answerBody, findBoardWorkbench } from './owner-pending.ts';
 import { principalsAdmin } from './routes/principals.ts';
 import { changeRequestReview } from './routes/change-requests.ts';
 import { benchMcpDecider } from './routes/bench-views.ts';
@@ -28,16 +27,13 @@ import { HttpError } from './errors.ts';
 import { askLogRow, currentAskOfDelivery, pendingAskOfDelivery, pendingPrincipalAppearance } from './services/attention-sources.ts';
 import { askTaskOf, deliveryTarget, eventDispatched, inReplyTx, queueReply, returnTargetOfEvent } from './services/a2a-replies.ts';
 import { kickWorkbenchEvents, logDeliveryFact } from './workbench-events.ts';
-import { listVars, workbenchScope } from './workbench-vars.ts';
 import type { AnswerOutcome, AttentionProvider, AttentionService } from './services/attention.ts';
 import type { HttpService } from './http.ts';
-import type { WorkbenchService } from './services/workbench.ts';
 import { itemIdForEvent, type WorkItemRow, type WorkItemService } from './services/work-item.ts';
 import { itemDecisionVerdict, requestViewer } from './work-item-access.ts';
 
 export type AnswerDeps = {
   adminGuard: (req: express.Request, res: express.Response) => boolean;
-  varsAuthorizeRead: (req: express.Request, res: express.Response, scope: { id: number; cls: 'app' | 'sop' | 'external'; slug: string | null }) => Promise<unknown>;
 };
 type Req = express.Request;
 type Input = Record<string, unknown>;
@@ -62,7 +58,6 @@ const guardDenial = (guard: (req: Req, res: express.Response) => boolean, req: R
 const bad = (error: string, status = 400): { error: AnswerOutcome } => ({ error: { status, body: { error } } });
 const text = (v: unknown, max = 2000) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const NUM = /^[1-9]\d{0,15}$/;
-const bjToday = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
 
 /** 谁在答：管理员落到人（口令是 admin-token，会话登录的是 odoo:<登录名>，本机命令行是 cli）；不是管理员的用登录的人 */
 export async function actorOf(req: Req): Promise<string> {
@@ -88,16 +83,6 @@ const FORWARD: Record<string, Record<string, (id: string, input: Input) => Route
     if (op === 'reject' && !note) return bad('reason_required');
     return { method: 'POST', path: `/api/bench-views/${m[1]}/mcp-requests/${m[2]}`, body: { approve: op === 'approve', note } };
   }])),
-  'owner-pending': {
-    answer: (no, input) => {
-      if (!/^\d{1,4}$/.test(no)) return bad('attention_id_invalid');
-      const list = (svc<WorkbenchService>('workbench').all() as { id: number; url: string }[]).map((w) => ({ id: w.id, url: w.url }));
-      const found = findBoardWorkbench(list, 'http://localhost');
-      if ('error' in found) return bad('owner_board_missing', 404);
-      const summary = text(input.summary);
-      return { method: 'PUT', path: `/api/workbenches/${found.id}/vars/${encodeURIComponent(`answer.${no}`)}`, body: answerBody(summary, bjToday(), null) };
-    },
-  },
   'principal-pending': {
     bind: (id, input) => {
       const cut = id.indexOf(':');
@@ -252,7 +237,6 @@ function applied(id: string, fact: Parameters<WorkItemService['apply']>[1]): Ans
  * 记账的键：分开同一个 id 的每一轮待决。答完之后键要不变（重复答才认得出），再次进入待处理时键要变。
  *   · 席位的提问：「投递:那次提问」——同一个投递答过之后又问一次，是新的一轮
  *   · 事项：「事项 id:最近一次进入 ready 或 held 那一行日志的 seq」——退回之后再进 ready 是新的一轮；验收、放行之后 seq 不变
- *   · 待属主看板：「编号:事项那条常量的 revision」——登记方改了事项（重新提出）是新的一轮
  *   · 待对接清单：「来源:标识@出现序号」——绑定之后这条外部身份又出现在清单里，清单那一行是新插入的、序号只增，是新的一轮
  *     （不靠时间分轮：时间只到秒，同一秒里又出现就分不开）
  *   · 变更申请、MCP 权限申请：每次申请都是新的一行、新的 id，不会再次进入待处理，键就是 id
@@ -265,13 +249,6 @@ async function keyOf(source: string, sourceId: string): Promise<string> {
   if (source === 'work-items') {
     const seq = svc<WorkItemService>('workItems').lastEntrySeq(sourceId, ['ready', 'held']);
     return seq === null ? sourceId : `${sourceId}:${seq}`;
-  }
-  if (source === 'owner-pending' && /^\d{1,4}$/.test(sourceId)) {
-    const list = (svc<WorkbenchService>('workbench').all() as { id: number; url: string }[]).map((w) => ({ id: w.id, url: w.url }));
-    const found = findBoardWorkbench(list, 'http://localhost');
-    if ('error' in found) return sourceId;
-    const v = ((await listVars(workbenchScope(found.id), `item.${sourceId}`)).items as { key: string; revision: number }[]).find((x) => x.key === `item.${sourceId}`);
-    return v ? `${sourceId}:${v.revision}` : sourceId;
   }
   if (source === 'principal-pending') {
     // 在清单里：「来源:标识@这一次出现的序号」；已经不在（答完了）：这条外部身份最近记过的那一轮，重复答才认得出
@@ -381,7 +358,6 @@ export function withAnswers(p: AttentionProvider<Req>, deps: AnswerDeps): Attent
 /** 看不到这个来源时的拒绝：和旧入口无权时一样（同一个守卫写出来的那个） */
 async function denial(source: string, req: Req, deps: AnswerDeps): Promise<AnswerOutcome> {
   if (source === 'principal-pending' && principalsAdmin) { const c = capturing(); await principalsAdmin(req, c.res); return c.out(); }
-  if (source === 'owner-pending') { const c = capturing(); await deps.varsAuthorizeRead(req, c.res, { id: 0, cls: 'external', slug: null }); return c.out(); }
   if (source === 'work-items') return { status: 401, body: { error: 'work_items_auth_required' } };
   if (source === 'bench-mcp') { if (!benchMcpDecider) return { status: 404, body: { error: 'bench_views_off' } }; const c = capturing(); await benchMcpDecider(req, c.res, null); return c.out(); }
   return guardDenial(deps.adminGuard, req);
