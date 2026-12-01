@@ -5,6 +5,7 @@
 import { DatePicker, Input, Select } from 'antd';
 import dayjs from 'dayjs';
 import { BlockFrame, type BlockFrameProps } from './Frame';
+import { filterOptions } from './blocks-view';
 
 export type FilterField = {
   name: string; kind: 'month' | 'date' | 'select' | 'search'; label?: string;
@@ -15,9 +16,11 @@ export interface FilterBarProps extends Omit<BlockFrameProps, 'data' | 'empty'> 
   fields: FilterField[];
   value: Record<string, string>;
   onChange: (next: Record<string, string>) => void;
+  /** 视图描述里的 value_labels（字段名 → 取值 → 说法）：下拉里照说法显示，选中的值仍是原文（#1118） */
+  valueLabels?: unknown;
 }
 
-export function FilterBar({ fields, value, onChange, span = 12, ...frame }: FilterBarProps) {
+export function FilterBar({ fields, value, onChange, valueLabels, span = 12, ...frame }: FilterBarProps) {
   const set = (name: string, v: string) => {
     const next = { ...value };
     if (v) next[name] = v; else delete next[name];
@@ -40,7 +43,7 @@ export function FilterBar({ fields, value, onChange, span = 12, ...frame }: Filt
               ) : f.kind === 'select' ? (
                 <Select
                   allowClear placeholder="全部" className="wm-bb-filter-select" value={v || undefined} popupMatchSelectWidth={false}
-                  options={(f.options ?? []).map((o) => (typeof o === 'string' ? { value: o, label: o } : o))}
+                  options={filterOptions(f.name, f.options, valueLabels)}
                   onChange={(x) => set(f.name, typeof x === 'string' ? x : '')}
                 />
               ) : (
