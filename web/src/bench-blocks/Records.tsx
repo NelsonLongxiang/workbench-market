@@ -5,6 +5,7 @@
  * 分页在页面上做（和表格同一个口径），卡片上方写「共 N 条」；查询被截断时不写这一行，只留框架那句截断提示（两处说同一件事）。
  */
 import { useId, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Pagination, Tag } from 'antd';
 import { BlockFrame, type BlockFrameProps } from './Frame';
 import { BenchImage } from './BenchImage';
@@ -16,6 +17,8 @@ export interface RecordsBlockProps extends BlockFrameProps {
   spec: RecordsSpec;
   /** 服务端核过的链接（取数应答的 link_targets） */
   linkTargets?: unknown;
+  /** 台内跳转链接（{ view, params }）的地址怎么拼；不给（驾驶舱面板里）就不画这类链接。返回 null 表示这份视图不在入口清单里，同样不画 */
+  viewHref?: (view: string, params: Record<string, string>) => string | null;
   pageSize?: number;
   dense?: boolean;
 }
@@ -32,7 +35,8 @@ function FieldRow({ f, open }: { f: RecordField; open: boolean }) {
   );
 }
 
-function Card({ c }: { c: RecordCard }) {
+function Card({ c, viewHref }: { c: RecordCard; viewHref?: RecordsBlockProps['viewHref'] }) {
+  const links = c.links.map((l) => ('view' in l ? { l, to: viewHref ? viewHref(l.view, l.params) : null } : { l, to: null })).filter((x) => !('view' in x.l) || x.to);
   const [open, setOpen] = useState(false);
   const id = useId();
   const expandable = c.details.length > 0 || c.fields.some((f) => isLongText(f.text));
@@ -51,14 +55,16 @@ function Card({ c }: { c: RecordCard }) {
       )}
       {c.fields.length > 0 && <dl className="wm-rec-fields">{c.fields.map((f) => <FieldRow key={f.name} f={f} open={open} />)}</dl>}
       {open && c.details.length > 0 && <dl className="wm-rec-fields wm-rec-details" id={id}>{c.details.map((f) => <FieldRow key={f.name} f={f} open={open} />)}</dl>}
-      {(expandable || c.links.length > 0) && (
+      {(expandable || links.length > 0) && (
         <footer className="wm-rec-foot">
           {expandable && (
             <button type="button" className="wm-rec-toggle" aria-expanded={open} aria-controls={c.details.length ? id : undefined} onClick={() => setOpen((x) => !x)} data-testid="rec-toggle">
               {open ? '收起' : '展开'}
             </button>
           )}
-          {c.links.map((l, i) => ('invalid' in l
+          {links.map(({ l, to }, i) => ('view' in l
+            ? <Link key={i} className="wm-rec-link" to={to as string} data-testid="rec-view-link">{l.label}</Link>
+            : 'invalid' in l
             ? <span key={i} className="wm-rec-link-invalid" data-testid="rec-link-invalid">{l.label}：来源地址无效</span>
             : <a key={i} className="wm-rec-link" href={l.href} target="_blank" rel="noopener noreferrer" title={`打开 ${l.host}`} aria-label={`${l.label}（打开 ${l.host}）`} data-testid="rec-link">{l.label}</a>))}
         </footer>
@@ -67,7 +73,7 @@ function Card({ c }: { c: RecordCard }) {
   );
 }
 
-export function RecordsBlock({ spec, linkTargets, pageSize = 20, dense, span = 12, empty, ...frame }: RecordsBlockProps) {
+export function RecordsBlock({ spec, linkTargets, viewHref, pageSize = 20, dense, span = 12, empty, ...frame }: RecordsBlockProps) {
   const cards = recordCards(frame.data, spec, linkTargets);
   const [page, setPage] = useState(1);
   const pages = Math.max(1, Math.ceil(cards.length / pageSize));
@@ -79,7 +85,7 @@ export function RecordsBlock({ spec, linkTargets, pageSize = 20, dense, span = 1
       <div className={`wm-rec${dense ? ' wm-rec-dense' : ''}`}>
         {/* 查询被截断时不写「共 N 条」（那不是总数）：框架已经说了「数据不止这些，只显示了前 N 行」，这里不再重复 */}
         {!truncated && <div className="wm-rec-count" data-testid="rec-count">共 {cards.length} 条</div>}
-        <div className="wm-rec-grid">{shown.map((c) => <Card key={`${cur}-${c.key}`} c={c} />)}</div>
+        <div className="wm-rec-grid">{shown.map((c) => <Card key={`${cur}-${c.key}`} c={c} viewHref={viewHref} />)}</div>
         {cards.length > pageSize && <Pagination size="small" current={cur} pageSize={pageSize} total={cards.length} showSizeChanger={false} onChange={setPage} />}
       </div>
     </BlockFrame>

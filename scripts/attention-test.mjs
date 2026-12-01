@@ -56,7 +56,7 @@ for (const status of ['pending', 'rejected']) db.prepare("INSERT INTO mcp_access
 db.prepare("INSERT INTO principal_pending (provider, external_id, display_name) VALUES ('synthetic', 'someone', 'Someone')").run();
 // 统一待办：一个进行中的 SOP run
 db.prepare("INSERT INTO sop_runs (sop_slug, sop_version, status, started_by) VALUES ('synthetic-sop', 1, 'running', 'user:alpha')").run();
-// 待属主看板：一张外部台卡片，属主常量、两条事项（一条已由属主答复）
+// 待属主看板（#1094 已退役）：库里照样留一张看板台和待答事项，「关注」里不能再出现这个来源
 const wb = db.prepare("INSERT INTO workbenches (name, url, type) VALUES ('看板', '/owner-pending', 'web')").run().lastInsertRowid;
 const putVar = (key, value, owner) => db.prepare("INSERT INTO workbench_vars (workbench_id, key, kind, value, owner, updated_by) VALUES (?, ?, 'const', ?, ?, ?)").run(wb, key, JSON.stringify(value), owner, owner);
 putVar('config.owner', { owner_login: 'boss', writers: ['mcp:writer'] }, 'odoo:boss');
@@ -139,7 +139,6 @@ try {
     远程匿名: { ...SAME, 'x-forwarded-for': '198.51.100.7' },
   };
   const get = async (path, headers) => { const r = await fetch(base + path, { headers }); let body = null; try { body = await r.json(); } catch { /* 不是 JSON */ } return { status: r.status, body }; };
-  const { buildBoard, parseConfig } = await import(at('web/src/owner-pending.ts'));
 
   /** 每个有旧接口的来源：旧接口的条数（看不见回 null） */
   const OLD = {
@@ -148,15 +147,6 @@ try {
     'seat-asks': async (h) => { const r = await get('/api/workbench-events?limit=200', h); return r.status === 200 ? r.body.flatMap((e) => e.deliveries).filter((d) => d.decision === 'ask').length : null; },
     // 统一待办：普通 ygl 任务不是待决；没做完的其它任务仍列，已单列的变更申请去重（change-request:<id>）
     tasks: async (h) => { const r = await get('/api/tasks', h); return r.status === 200 ? r.body.tasks.filter((t) => t.source !== 'ygl-trees' && t.status !== 'done' && !t.id.startsWith('change-request:')).length : null; },
-    'owner-pending': async (h) => {
-      const list = await get('/api/workbenches', { ...h });
-      const board = (Array.isArray(list.body) ? list.body : []).find((w) => w.url === '/owner-pending');
-      if (!board) return null;
-      const r = await get(`/api/workbenches/${board.id}/vars`, h);
-      if (r.status !== 200) return null;
-      const cfg = parseConfig(r.body.items.find((v) => v.key === 'config.owner'));
-      return buildBoard(r.body.items, cfg).rows.filter((x) => x.status === 'open').length;
-    },
     'principal-pending': async (h) => { const r = await get('/api/principals/pending', h); return r.status === 200 ? r.body.pending.length : null; },
   };
 
@@ -177,12 +167,14 @@ try {
       }
       if (n === null ? (meta.visible || meta.count !== 0) : (!meta.visible || meta.count !== n)) wrong.push(`${src}：旧接口 ${n === null ? '看不见' : n + ' 条'}，「关注」${meta.visible ? '可见' : '不可见'} ${meta.count} 条`);
     }
-    check(wrong.length === 0, `${who}：六个有旧接口的来源，可见性和条数都和旧接口一致（席位的提问按建立人另算，见例外）`, wrong.join('；'));
+    check(wrong.length === 0, `${who}：五个有旧接口的来源，可见性和条数都和旧接口一致（席位的提问按建立人另算，见例外）`, wrong.join('；'));
   }
 
   const admin = views.管理员;
   const bySource = (v, src, cat) => v.items.filter((x) => x.source === src && (!cat || x.category === cat));
-  check(['change-requests', 'mcp-access', 'seat-asks', 'tasks', 'owner-pending', 'principal-pending', 'work-items'].every((s) => admin.counts.by_source[s] >= 1), '七个来源各造的待决都出现在管理员的「关注」里', show(admin.counts.by_source));
+  check(['change-requests', 'mcp-access', 'seat-asks', 'tasks', 'principal-pending', 'work-items'].every((s) => admin.counts.by_source[s] >= 1), '六个来源各造的待决都出现在管理员的「关注」里', show(admin.counts.by_source));
+  check(Object.values(views).every((v) => !(v?.sources && 'owner-pending' in v.sources) && !(v?.counts?.by_source && 'owner-pending' in v.counts.by_source) && (v?.items ?? []).every((x) => x.source !== 'owner-pending')),
+    '#1094 待属主看板已退役：库里留着看板台和待答事项，谁的「关注」里都没有这个来源、也没有它的条目', show(Object.fromEntries(Object.entries(views).map(([k, v]) => [k, v?.counts?.by_source]))));
   check(bySource(admin, 'change-requests').length === 2 && bySource(admin, 'mcp-access').length === 1, '对照：已批、已拒的不出现', show(admin.counts.by_source));
   check(admin.items.every((x) => ['source', 'source_id', 'category', 'title', 'waiting_for', 'since', 'answers', 'object', 'phase', 'link'].every((k) => k in x)), '每条的形状统一（来源、id、类别、标题、谁在等、从何时等、答法、对象、阶段、链接）');
   // 显示名在汇总那一层统一补：每条都有 waiting_for_name（看不到的、不是人的为 null），从来不是内部键本身

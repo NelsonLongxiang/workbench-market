@@ -3,7 +3,7 @@
  * 「关注」的答（阶段八 8d）。规格见产品化文档 02 附录 8d。起一个隔离实例（假的登录提供方，NODE_ENV=test）。
  *
  *   一、每个转给原路由的来源：同样的两条待决，一条从新入口答、一条从旧入口答，状态、留痕、应答逐字段相同
- *       （变更申请的拒绝和批准失败、MCP 权限申请的批准、待属主看板的答复、待对接的绑定、事项的放行和撤回）
+ *       （变更申请的拒绝和批准失败、MCP 权限申请的批准、待对接的绑定、事项的放行和撤回；待属主看板 #1094 退役，答它回 404 attention_source_unknown 且不写常量）
  *   二、无权的人从新入口答，被拒的方式和旧入口一样；看得到但不在列表里的 404
  *   三、重复答返回第一次的结果、不再生效；并发答一个生效、另一个被告知
  *   三之二、重放答过的一条：先判权再认重复——无权的人、别的答的人、换了答法的，拿到的和这一条不存在时一模一样
@@ -200,13 +200,10 @@ try {
   }
   {
     const n = await answer('owner-pending', '1', 'answer', { summary: '可以' });
-    const { answerBody } = await import(at('server/src/owner-pending.ts'));
-    const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
-    const o = await call('PUT', `/api/workbenches/${S.board}/vars/answer.2`, ADMIN, answerBody('可以', today, null));
-    const v = (k) => strip(q('SELECT * FROM workbench_vars WHERE workbench_id = ? AND key = ?', S.board, k), ['key']);
-    const audit = (k) => strip(q('SELECT * FROM workbench_var_audit WHERE workbench_id = ? AND key = ?', S.board, k), ['key']);
-    check(n.status === o.status && sameApart({ ...n.body.result, key: '' }, { ...o.body, key: '' }) && same(v('answer.1'), v('answer.2')) && same(audit('answer.1'), audit('answer.2')) && v('answer.1')[0]?.owner === 'user:root-admin',
-      '待属主看板·答复：常量那一行（作者是属主本人）、审计那一行、应答逐字段相同', show({ n, o, v: [v('answer.1'), v('answer.2')], a: [audit('answer.1'), audit('answer.2')] }));
+    const v = q('SELECT key FROM workbench_vars WHERE workbench_id = ? AND key LIKE ?', S.board, 'answer.%');
+    const audit = q('SELECT key FROM workbench_var_audit WHERE workbench_id = ? AND key LIKE ?', S.board, 'answer.%');
+    check(n.status === 404 && n.body?.error === 'attention_source_unknown' && v.length === 0 && audit.length === 0,
+      '#1094 待属主看板已退役：从「关注」答它回 404 attention_source_unknown，看板台上不写答复常量、不留审计', show({ n, v, audit }));
   }
   {
     const n = await answer('principal-pending', 'synthetic:ext-new', 'bind', { principal: 'user:bound-x', create: true, reason: '对接' });
@@ -309,10 +306,9 @@ try {
     const b2 = await answer('principal-pending', 'synthetic:ext-extra', 'bind', { principal: 'user:bound-e', create: true, reason: '对接', display_name: '夹带的名字' });
     const p = q('SELECT display_name FROM principals WHERE id = ?', 'user:bound-e')[0];
     check(b2.status === 200 && p && p.display_name !== '夹带的名字', '绑定时夹带 display_name：不透传给原路由', show({ b2, p }));
-    // 身份原样：留痕里记「谁」的那几处（看板常量的作者、MCP 申请的批准人），是会话登录的那个管理员，不是本机命令行、不是口令
-    const owner = q('SELECT owner FROM workbench_vars WHERE workbench_id = ? AND key = ?', S.board, 'answer.1')[0]?.owner;
+    // 身份原样：留痕里记「谁」的那一处（MCP 申请的批准人），是会话登录的那个管理员，不是本机命令行、不是口令
     const decided = q('SELECT decided_by FROM mcp_access_requests WHERE id = ?', S.mcp.new)[0]?.decided_by;
-    check(owner === 'user:root-admin' && decided === q('SELECT decided_by FROM mcp_access_requests WHERE id = ?', S.mcp.old)[0]?.decided_by && !/^(cli|admin-token)$/.test(decided), '身份原样带过去：看板答复的作者、MCP 申请的批准人都是会话登录的那个管理员（和旧入口一样），不是本机命令行或口令', show({ owner, decided }));
+    check(decided === q('SELECT decided_by FROM mcp_access_requests WHERE id = ?', S.mcp.old)[0]?.decided_by && !/^(cli|admin-token)$/.test(decided), '身份原样带过去：MCP 申请的批准人是会话登录的那个管理员（和旧入口一样），不是本机命令行或口令', show({ decided }));
   }
 
   // ---------- 五、新写的两类 ----------
