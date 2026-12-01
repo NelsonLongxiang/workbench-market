@@ -148,7 +148,7 @@ function TeamBlock({ t, nameOf, onDone, admin, mine }: { t: TeamT; nameOf: (id: 
       <div className="wm-team-head">
         <div className="wm-team-head-top"><b>{teamTitle(t)}</b><Tag color={TAG[s.tone]} className="wm-team-st">{s.text}</Tag></div>
         <div className="wm-team-head-meta">
-          <span>负责人：{leads.length ? leads.map((l) => l.name + (l.viaDepartment ? '（沿用原部门负责人）' : '')).join('、') : '没有在职的负责人'}</span>
+          <span>负责人：{leads.length ? leads.map((l) => l.name + (l.viaDepartment ? '（沿用原部门负责人）' : l.viaArea ? `（领域「${l.viaArea}」的负责人）` : '')).join('、') : '没有在职的负责人'}</span>
           {leadPending && <span data-testid="team-lead-pending-grant">{leadPending}</span>}
           <span>总工：{t.router ? memberLabel(t.router) : '名册里没有总工'}</span>
           <span>{n.members} 个成员 · {n.active === null ? '在办数未上报' : `在办 ${n.active} 件`}</span>

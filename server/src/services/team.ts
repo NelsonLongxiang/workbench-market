@@ -16,11 +16,14 @@
  * 对端登记里这个根地址的完整指纹（key_fingerprint，只认启用的对端、指纹不空）；用的时候逐条和现在的名册、对端登记核对，
  * 对不上的那一行不算数（不给负责人、不算分配、不归属事项），要管理层重新认领、指定、分配。8 位号相同而节点不同的，接不走原来的归属。
  * 存量在加列那一次按当时的名册回填（db.ts），回填不上的一直不算数，「等你拍板」里列出来（status = node-changed）。
- * 负责人 = 另外指定的（team_leads 里没结束的）+ 团队所挂部门的负责人（读的时候从部门表推）。只算启用的人。
+ * 负责人 = 另外指定的（team_leads 里没结束的）+ 团队所挂部门的负责人（读的时候从部门表推）
+ *        + 团队所挂领域上生效的领域负责人（#1101 S1：读的时候从授予推，见 GrantService.leadsOf；授予撤销、到期、人停用、领域退役即刻不算）。只算启用的人。
+ *   推出来的负责人不写进 team_leads：回退这一步只少一种来源，另外指定的原样都在。
  *
  * 规则：
  *   · 认领要挂一个已有的部门；退回待认领时，另外指定的负责人一起结束，生效的分配也一起收回。
- *   · 最后一个负责人不能直接移除（409）：先另加一个，或者把团队退回待认领。部门负责人不算可移除的（它跟着部门表走）。
+ *   · 最后一个负责人不能直接移除（409）：先另加一个，或者把团队退回待认领。按移除之后还剩下的有效负责人算：
+ *     同一个人另外还是所挂领域的负责人，去掉他的「另外指定」不算移除最后一个。部门负责人、领域负责人不算可移除的（跟着部门表、领域授予走）。
  *   · 分配：只分给启用的人；总工（名册里 role 是 router 的席位）不能分配；同一席位同时只有一条生效（已有的先收回，409）；
  *     席位要在名册里、在这个团队下。
  * 时间由调用方给（毫秒），不在 SQL 里取。
@@ -29,6 +32,8 @@ import { Service } from '@deepseek-ai/cordis';
 import { db } from '../db.ts';
 import { rosters, LISTED_ROSTERS_SQL, rosterTeamLabels, teamName, type RosterSeat } from './a2a-roster.ts';
 import { leadGrantActive } from './dept-lead-grant.ts';
+import { svc } from '../context.ts';
+import type { GrantService } from './grant.ts';
 import { boundSql } from './team-binding-sql.ts';
 
 export const HOST_RE = /^[0-9a-f]{8}$/;
@@ -43,7 +48,8 @@ export type Actor = { by: string; principal: string | null };
 export type TeamRefusal = { ok: false; http: 400 | 403 | 404 | 409 | 422; code: string; message: string };
 type SeatSessionTarget = { ok: true; node: NodeBinding; seat: SeatKey; actor: { principal: string; display_name: string } };
 type SeatSessionRefusal = TeamRefusal | { ok: false; http: 401; code: string; message: string };
-export type Lead = { principal: string; display_name: string; source: 'explicit' | 'department' };
+/** source 是这个人排在前面的那种来源（另外指定 > 部门 > 领域）；area：这个人同时是所挂领域的生效负责人时给出领域（来源是 area 的必有） */
+export type Lead = { principal: string; display_name: string; source: 'explicit' | 'department' | 'area'; area?: { id: string; name: string } };
 export type Member = {
   seat: string; seat_id: string; name: string; role: string; online: boolean; router: boolean;
   assigned_to: { principal: string; display_name: string } | null; active_items: number | null; queued: number;
@@ -177,9 +183,10 @@ export class TeamService extends Service {
    * 在职的负责人：另外指定的（没结束、人还启用）+ 所挂部门的负责人（启用的人，并且持有这个部门的拍板授予）。
    * 部门上的负责人字段单独不算：字段可能来自存量、导入或将来的同步，不经属主；只有字段的是「待属主放行」（deptLeadPending）。
    */
-  leads(k: TeamKey): Lead[] {
+  leads(k: TeamKey, opts: { withoutExplicit?: string } = {}): Lead[] {
     const out: Lead[] = [];
     for (const r of db.prepare(`SELECT principal_id FROM team_leads l WHERE host = ? AND team = ? AND ended_at IS NULL AND ${boundSql('l')} ORDER BY id`).all(k.host, k.team) as { principal_id: string }[]) {
+      if (r.principal_id === opts.withoutExplicit) continue; // removeLead 用：按去掉这一条之后的有效集合判断
       const p = this.personActive(r.principal_id);
       if (p) out.push({ principal: r.principal_id, display_name: p.display_name, source: 'explicit' });
     }
@@ -188,6 +195,19 @@ export class TeamService extends Service {
       const d = db.prepare('SELECT lead_principal FROM departments WHERE id = ?').get(reg.department_id) as { lead_principal: string } | undefined;
       const p = d?.lead_principal ? this.personActive(d.lead_principal) : null;
       if (d?.lead_principal && p && !out.some((l) => l.principal === d.lead_principal) && leadGrantActive(d.lead_principal, reg.department_id)) out.push({ principal: d.lead_principal, display_name: p.display_name, source: 'department' });
+      // #1101 S1：所挂的是领域（S0 起 department_id 也存领域标识）时，领域上生效的负责人授予也算。退役的领域不算；
+      // 待放行（草稿、待核）、到期、撤销的授予和停用的人不算（leadsOf 只把 active 给到生效且人启用的）
+      const area = db.prepare("SELECT id, name FROM areas WHERE id = ? AND status <> 'retired'").get(reg.department_id) as { id: string; name: string } | undefined;
+      if (area) {
+        for (const g of svc<GrantService>('grants').leadsOf(area.id)) {
+          if (g.status !== 'active') continue;
+          const p = this.personActive(g.principal);
+          if (!p) continue;
+          const seen = out.find((l) => l.principal === g.principal);
+          if (seen) { seen.area ??= { id: area.id, name: area.name }; continue; }
+          out.push({ principal: g.principal, display_name: p.display_name, source: 'area', area: { id: area.id, name: area.name } });
+        }
+      }
     }
     return out;
   }
@@ -313,10 +333,12 @@ export class TeamService extends Service {
   removeLead(k: TeamKey, principal: string, actor: Actor, now: number): { ok: true; removed: boolean } | TeamRefusal {
     const row = db.prepare('SELECT id FROM team_leads WHERE host = ? AND team = ? AND principal_id = ? AND ended_at IS NULL').get(k.host, k.team, principal) as { id: number } | undefined;
     if (!row) {
-      if (this.leads(k).some((l) => l.principal === principal && l.source === 'department')) return refuse(409, 'lead_from_department', '这位是所挂部门的负责人，跟着部门走：换部门负责人，或者把团队挂到别的部门');
+      const derived = this.leads(k).find((l) => l.principal === principal);
+      if (derived?.source === 'department') return refuse(409, 'lead_from_department', '这位是所挂部门的负责人，跟着部门走：换部门负责人，或者把团队挂到别的部门');
+      if (derived?.source === 'area') return refuse(409, 'lead_from_area', '这位是所挂领域的负责人，跟着领域的负责人授予走：在领域上收回授予，或者把团队挂到别的领域');
       return { ok: true, removed: false };
     }
-    if (this.leads(k).filter((l) => l.principal !== principal).length === 0) return refuse(409, 'last_lead', '这是团队最后一个负责人，不能直接移除：先另加一个，或者把团队退回待认领');
+    if (this.leads(k, { withoutExplicit: principal }).length === 0) return refuse(409, 'last_lead', '这是团队最后一个负责人，不能直接移除：先另加一个，或者把团队退回待认领');
     return this.tx(() => {
       db.prepare('UPDATE team_leads SET ended_at = ?, ended_by = ? WHERE id = ?').run(now, actor.by.slice(0, 256), row.id);
       this.event(k, 'lead-remove', actor, now, { principal });
