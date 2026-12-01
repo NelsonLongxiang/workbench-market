@@ -326,13 +326,17 @@ try {
     [{ dataset: 'scores', group: ['kind', { col: 'score', as: 'kind', bucket: [10] }] }, '分段别名和分组列重名'],
     [{ dataset: 'scores', group: [{ col: 'score', as: 'b"; DROP TABLE ds_scores; --', bucket: [10] }] }, '分段别名里塞引号'],
     [{ dataset: 'scores', group: [{ col: 'score', as: 'b', bucket: [10], extra: 1 }] }, '分段多了不认识的键'],
+    [{ dataset: 'scores', group: [{ col: 'score', as: 'c_score', bucket: [20] }], measures: [{ as: 'n', fn: 'count' }] }, '分段别名撞物理列 c_score（#1195 R1）'],
+    [{ dataset: 'scores', group: [{ col: 'score', as: 'c_kind', bucket: [20] }], measures: [{ as: 'n', fn: 'count' }] }, '分段别名撞物理列 c_kind'],
+    [{ dataset: 'scores', group: [{ col: 'score', as: 'c_id', bucket: [20] }], measures: [{ as: 'n', fn: 'count' }] }, '分段别名撞物理列 c_id'],
+    [{ dataset: 'scores', group: [{ col: 'score', as: 'rid', bucket: [20] }], measures: [{ as: 'n', fn: 'count' }] }, '分段别名撞行号 rid'],
     [{ dataset: 'scores', measures: [{ as: 'n', fn: 'count', where: [{ col: 'score', op: 'like', value: 1 }] }] }, 'where 不认识的比较符'],
     [{ dataset: 'scores', measures: [{ as: 'n', fn: 'count', where: [{ col: 'x"); DELETE FROM ds_scores; --', op: '=', value: 1 }] }] }, 'where 列名注入'],
     [{ dataset: 'scores', measures: [{ as: 'n', fn: 'count', where: { col: 'score', op: '=', value: 1 } }] }, 'where 不是数组'],
   ];
   const bkBadRes = [];
   for (const [spec, why] of bkBad) { const bkE = await refused(() => s.query(spec)); bkBadRes.push([why, bkE?.code]); }
-  ok('B3 分段与 where 写法不对一律 400（invalid），不执行', bkBadRes.every(([, c]) => c === 'invalid'), bkBadRes);
+  ok('B3 分段与 where 写法不对、分段别名撞台库内部列名（c_<列>、rid）一律 400（invalid），不执行', bkBadRes.every(([, c]) => c === 'invalid'), bkBadRes);
   const bkAfter = (await s.query({ dataset: 'scores' })).rows.map((x) => [x.id, x.score]);
   ok('B3 原始数据保持原值（没有为汇总改写）', JSON.stringify(bkAfter) === JSON.stringify(SCORES.map((x) => [x.id, x.score])), bkAfter);
   const bkPlan = planQuery({ dataset: 'scores', filter: [{ col: 'kind', op: '=', value: 'a' }], group: [{ col: 'score', as: 'band', bucket: [10] }], measures: [{ as: 'n', fn: 'count', where: [{ col: 'score', op: '>', value: 1 }] }] }, new Map((await s.datasets()).map((d) => [d.name, d])), { params: {} });
