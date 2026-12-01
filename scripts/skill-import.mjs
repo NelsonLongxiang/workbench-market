@@ -252,6 +252,8 @@ if (DRY) {
 }
 
 // ---- 正式导入（写库走 SkillService）----
+// context 会初始化库：选择错误必须先拒绝；服务就绪后仍重新解析并核对前态。
+if (ONLY !== undefined) resolveOnly(ONLY);
 const { svc } = await import('../server/src/context.ts');
 await new Promise((r) => setTimeout(r, 400));
 const S = svc('skill');

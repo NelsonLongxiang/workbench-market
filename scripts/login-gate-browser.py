@@ -12,6 +12,43 @@ def ok(name, cond, extra=''):
     if cond: passed += 1; print('  ✓', name)
     else: failed += 1; print('  ✗', name, extra)
 
+
+SESSION_PROBE_OBSERVER = """(() => {
+  const native = window.fetch.bind(window);
+  const state = window.__wmLoginProbe = { started: 0, pending: 0, consumed: 0, authenticated: undefined };
+  window.fetch = (input, init) => {
+    const url = typeof input === 'string' ? input : input.url;
+    if (!String(url).includes('/api/auth/me?session_check=1')) return native(input, init);
+    const probe = ++state.started;
+    state.pending++;
+    const invalidate = () => {
+      if (probe === state.started) { state.consumed = 0; state.authenticated = undefined; }
+    };
+    invalidate();
+    let done = false;
+    // The application's await/finally reactions drain before this completion task.
+    const settled = () => { if (!done) { done = true; setTimeout(() => state.pending--, 0); } };
+    return native(input, init).then(response => {
+      const json = response.json.bind(response);
+      response.json = async (...args) => {
+        try {
+          const body = await json(...args);
+          if (probe === state.started) { state.consumed = probe; state.authenticated = body?.authenticated; }
+          return body;
+        } catch (error) { invalidate(); throw error; }
+        finally { settled(); }
+      };
+      return response;
+    }, error => { invalidate(); settled(); throw error; });
+  };
+})()"""
+def settled_session_probe(page):
+    state = page.wait_for_function("""() => {
+      const state = window.__wmLoginProbe;
+      return state?.started > 0 && state.pending === 0 ? { ...state } : false;
+    }""").json_value()
+    assert state.get('consumed') == state.get('started') and state.get('authenticated') is True, 'session-probe prerequisite: complete authenticated response'
+
 def app_result(frame):
     frame.wait_for_selector('#out[data-done="1"]', state='attached', timeout=15000)
     return json.loads(frame.locator('#out').text_content())
@@ -47,6 +84,7 @@ with sync_playwright() as p:
         ctx = b.new_context(viewport={'width': 1440, 'height': 900})
         page = ctx.new_page()
         slow(page)
+        page.add_init_script(SESSION_PROBE_OBSERVER)
         # ① 匿名 → 登录页
         page.goto(base + '/apps/gate-app/')
         ok('① 匿名打开自产台 → 登录页且 next 带原地址', page.url == f"{base}/login?next={quote('/apps/gate-app/', safe='')}", page.url)
@@ -99,9 +137,12 @@ with sync_playwright() as p:
         page.goto(base + '/login?next=' + quote('/market', safe=''))
         login(page, tok)
         page.wait_for_url(base + '/market', timeout=10000)
+        settled_session_probe(page)
         page.route('**/api/fixture-admin-probe', lambda route: route.fulfill(status=401, content_type='application/json', body='{"error":"admin_token_required"}'))
-        with page.expect_response(lambda response: response.url.endswith('/api/auth/me?session_check=1') and response.ok):
+        with page.expect_response(lambda response: response.url.endswith('/api/auth/me?session_check=1') and response.ok) as authenticated_probe:
             status = page.evaluate("() => fetch('/api/fixture-admin-probe').then(r => r.status)")
+        authenticated_probe.value.finished()
+        settled_session_probe(page)
         ok('⑥ 无登录标记的管理口令 401 不跳页', status == 401 and page.url == base + '/market', page.url)
         ctx.clear_cookies()
         page.evaluate("() => document.dispatchEvent(new Event('visibilitychange'))")
@@ -113,8 +154,11 @@ with sync_playwright() as p:
         nested = page.frame_locator(f'iframe[src^="/go/{wid}/"]').locator('#out[data-done="1"]')
         nested.wait_for(state='attached', timeout=15000)
         child = next(f for f in page.frames if f'/go/{wid}/~wm/' in f.url)
-        with page.expect_response(lambda response: response.url.endswith('/api/auth/me?session_check=1') and response.ok):
+        settled_session_probe(page)
+        with page.expect_response(lambda response: response.url.endswith('/api/auth/me?session_check=1') and response.ok) as authenticated_probe:
             child.evaluate("() => parent.postMessage('wm-app-login-check', new URL(location.href).origin)")
+        authenticated_probe.value.finished()
+        settled_session_probe(page)
         ok('⑥ 登录有效时，受管台页只触发重新核对，不跳页', page.url == f'{base}/use/{wid}', page.url)
         ctx.clear_cookies()
         # 不透明源的失败应答可能不会以 response 事件暴露给浏览器。

@@ -246,12 +246,16 @@ try {
     const id = first.json?.report?.id;
     const before = await bv(boss, 'GET', `/synth-orders/reports/${id}`);
     await rows([{ id: 6, day: '2026-11-25', amount: 999 }], 'append');
+    const bindingBefore = (await bv(boss, 'GET', '/synth-orders/reports/monthly/binding')).json?.binding;
     const VIEW2 = { ...VIEW, title: '合成订单台·二' };
     const v2 = await bv(boss, 'PUT', '/synth-orders/view', { doc: VIEW2, base: 1, note: '合成二版' });
     const after = await bv(boss, 'GET', `/synth-orders/reports/${id}`);
     const again = await gen(boss, G({ subject: 'card:synth-orders@2026-11c' }));
     const s1 = before.json?.report?.sources?.[0], s2 = again.json?.report?.sources?.[0];
+    const bindingAfter = (await bv(boss, 'GET', '/synth-orders/reports/monthly/binding')).json?.binding;
     check(before.status === 200 && after.text === before.text && v2.status === 200 && again.status === 201 && s2?.rows === 3 && s2?.view_version === 2 && s2?.view_sha256 !== s1?.view_sha256
+        && bindingAfter?.version === bindingBefore?.version + 1 && bindingAfter?.template_version === bindingBefore?.template_version
+        && bindingAfter?.view_version === 2 && bindingAfter?.view_sha256 === s2?.view_sha256 && JSON.stringify(bindingAfter?.slots) === JSON.stringify(bindingBefore?.slots)
         && JSON.stringify(after.json?.report?.body).includes('100.5') && !JSON.stringify(after.json?.report?.body).includes('999'),
       'G5 台里加了一行、视图改到第 2 版：已冻结的报告逐字不变；再生成一份，来源是视图第 2 版、哈希不同、3 行', { v2: v2.status, s1, s2 });
   }
@@ -275,9 +279,11 @@ try {
     await srv.call('POST', '/api/report-dimensions/monthly/templates/2/review', { ...sys, body: {} });
     const ac2 = await cli('POST', '/api/report-dimensions/monthly/activate', { version: 2 });
     const stale = await gen(boss, G({ subject: 'card:synth-orders@2026-11d' }));
-    const rebind = await bind(boss, BINDING, 3);
+    const staleRebind = await bind(boss, BINDING, 3); // 保存视图已自动续版，旧 base 必须继续冲突。
+    const currentBinding = (await bv(boss, 'GET', '/synth-orders/reports/monthly/binding')).json?.binding;
+    const rebind = await bind(boss, BINDING, currentBinding.version);
     const ok = await gen(boss, G({ subject: 'card:synth-orders@2026-11d' }));
-    check(t2.status === 201 && ac2.status === 200 && stale.status === 409 && rebind.status === 200 && rebind.json?.binding?.template_version === 2 && ok.status === 201 && ok.json?.report?.template_version === 2,
+    check(t2.status === 201 && ac2.status === 200 && stale.status === 409 && staleRebind.status === 409 && rebind.status === 200 && rebind.json?.binding?.version === currentBinding.version + 1 && rebind.json?.binding?.template_version === 2 && ok.status === 201 && ok.json?.report?.template_version === 2,
       'G7 模板换到第 2 版后，照第 1 版绑的生成 409；重新绑（第 2 版绑定）之后生成成，报告记模板第 2 版', { t2: t2.status, ac2: ac2.status, stale: stale.text?.slice(0, 160), rebind: rebind.status, ok: ok.status });
   }
 
@@ -1125,6 +1131,38 @@ try {
       JSON.stringify(readStat.json?.report?.body) === JSON.stringify(statBody),
       'V3e 文字及统计卡均冻结 21.10%，原数仍是 0.211，修改源行后读回不变',
       { published: v4.status, activate: a4.status, binding: b4.status, generate: withStat.status, read: readStat.status, node });
+
+    const labelled = conv({ $concat: ['首笔 ', { $format: 'number', value: { $first: 'orders', col: 'amount' }, minimum_fraction_digits: 2, maximum_fraction_digits: 2 }, ' / ', { $cell: ['orders', 1, 'id'] }] });
+    labelled.body.elements.main.children.push('labels');
+    labelled.body.elements.labels = { type: 'data-view', props: { component: 'table', data: 'orders', props: {
+      columns: ['id', 'amount'], value_labels: { id: { '1': { text: '首单', tone: 'success' } } },
+    } } };
+    const v5 = await pub(name, { body: labelled });
+    const a5 = await cli('POST', '/api/report-dimensions/' + name + '/activate', { version: 5 });
+    const b5 = await bind(boss, BINDING, 3, name);
+    await rows([{ id: 1, day: '2026-11-03', amount: 1234.5 }, { id: 2, day: '2026-11-09', amount: 2 }]);
+    const labelReport = await gen(boss, { ...request, subject: 'card:v3-labels' });
+    const labelBody = labelReport.json?.report?.body;
+    const labelNode = labelBody?.body?.find((n) => n.id === 'labels');
+    check(v5.status === 201 && a5.status === 200 && b5.status === 200 && labelReport.status === 201 &&
+      labelBody?.body?.[0]?.children?.[0]?.content === '首笔 1,234.50 / 2' && labelNode?.data?.rows?.[0]?.id === '首单' &&
+      labelNode?.data?.rows?.[1]?.id === 2 && labelNode?.data?.columns?.find((c) => c.name === 'id')?.type === 'text' && labelNode?.data?.rows?.[0]?.amount === 1234.5 && labelNode?.props?.value_labels?.id?.['1']?.tone === 'success',
+      'V3f #1104 真正生成冻结报告：槽标量共用格式化，标签写正文，未知值及数值原样', { published: v5.status, activate: a5.status, bind: b5.status, generate: labelReport.status, labelBody });
+    labelled.body.elements.labels.props.props.value_labels.id['1'].text = '后改说法';
+    const v6 = await pub(name, { body: labelled });
+    const a6 = await cli('POST', '/api/report-dimensions/' + name + '/activate', { version: 6 });
+    const b6 = await bind(boss, BINDING, 4, name);
+    await rows([{ id: 1, day: '2026-11-03', amount: 9 }]);
+    const labelRead = await bv(boss, 'GET', '/synth-orders/reports/' + labelReport.json?.report?.id);
+    check(v6.status === 201 && a6.status === 200 && b6.status === 200 && labelRead.status === 200 &&
+      JSON.stringify(labelRead.json?.report?.body) === JSON.stringify(labelBody) && labelRead.json?.report?.template_version === 5,
+      'V3g #1104 改模板字典及源数据后，从真实存储读回冻结正文逐字不变', { published: v6.status, active: a6.status, bind: b6.status, read: labelRead.status });
+    await rows([]);
+    const countBeforeEmpty = (await bv(boss, 'GET', '/synth-orders/reports')).json?.reports?.length;
+    const emptyFormat = await gen(boss, { ...request, subject: 'card:v3-labels-empty', claims: [{ kind: 'conclusion', text: '合成空槽' }] });
+    const countAfterEmpty = (await bv(boss, 'GET', '/synth-orders/reports')).json?.reports?.length;
+    check(emptyFormat.status === 400 && emptyFormat.text.includes('invalid_expression_number') && countAfterEmpty === countBeforeEmpty,
+      'V3h #1104 空槽返回null沿现数值格式化拒收，真实存储不出现半份报告', { status: emptyFormat.status, before: countBeforeEmpty, after: countAfterEmpty });
   }
   db.close();
 } catch (e) {

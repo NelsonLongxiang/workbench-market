@@ -3981,7 +3981,7 @@ async function mcpInvokeTool(sess: McpSess | null, toolName: string, args: any, 
   if (BENCH_TOOL_NAMES.has(toolName)) {
     // 数据视图的工具：授予按「会话 × 台 × 工具」核。入口关着、没有会话、没有授予、台没登记，都按未授权处理
     try {
-      const fence = toolName === 'report_generate' ? captureBenchStorageFence() : undefined;
+      const fence = ['report_generate', 'view_put', 'view_rollback'].includes(toolName) ? captureBenchStorageFence() : undefined;
       const store = await benchToolTarget(BENCH_VIEWS.on, sess ? sess.id : null, toolName, args);
       if (!store) { mcpAudit(sess, channel, 'tools/call', toolName, false, 'not granted: bench scope', Date.now() - t0, args); return { kind: 'not_granted' }; }
       const out = await runBenchTool(store, toolName, args, `mcp:${sess!.name}`, Date.now(), fence, { galleryBase: BENCH_VIEWS.imageGalleryBase });

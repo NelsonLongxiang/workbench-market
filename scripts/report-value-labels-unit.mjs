@@ -1,0 +1,38 @@
+#!/usr/bin/env node
+/** #1104: real server compiler and synthetic slots only. */
+import assert from 'node:assert/strict';
+import { materialize, checkBinding, prepareInputs, ReportError } from '../server/src/services/report-compile.ts';
+import { v3BodyProblem } from '../server/src/services/report-body-v3.ts';
+const columns=[{name:'id',type:'integer',label:'编号'},{name:'status',type:'text',label:'状态',nullable:true},{name:'amount',type:'decimal',label:'金额',nullable:true}];
+const rows=[{id:1,status:'verified',amount:1234.5},{id:2,status:'unknown',amount:2},{id:3,status:null,amount:null}];
+const binding={orders:{view:'source',block:0,params:{},columns:{id:'id',status:'status',amount:'amount'}}};
+const body=elements=>({root:'root',elements:{root:{type:'document',props:{},children:Object.keys(elements)},...elements}});
+const fixture=(elements,r=rows)=>({template:{schema_version:3,title:'合成标签报告',parameters:{},fields:{},slots:{orders:{columns:structuredClone(columns),key:['id'],max_rows:10,completeness:'all'}},claims:[],body:body(elements)},data:[{slot:'orders',view:'source',block:0,view_version:1,view_sha256:'synthetic',truncated:false,columns:structuredClone(columns),rows:structuredClone(r)}]});
+const run=f=>materialize(f.template,checkBinding(f.template,binding),f.data,prepareInputs(f.template,{parameters:{},fields:{}}),[]);
+const text=e=>({type:'text',props:{content:e}});
+const table=labels=>({type:'data-view',props:{component:'table',data:'orders',props:{columns:['id','status','amount'],...(labels===undefined?{}:{value_labels:labels})}}});
+const value=(e,r=rows)=>run(fixture({text:text(e)},r)).body.body[0].content;
+const refuses=(fn,code)=>assert.throws(fn,e=>e instanceof ReportError&&e.code===code);
+let passed=0,failed=0;
+const test=(name,fn)=>{try{fn();passed++;console.log('PASS '+name);}catch(e){failed++;console.error('FAIL '+name+': '+e.message);}};
+test('first returns declared first row column',()=>assert.equal(value({$first:'orders',col:'amount'}),'1234.5'));
+test('cell is zero based and agrees with first',()=>{assert.equal(value({$cell:['orders',1,'amount']}),'2');assert.equal(value({$cell:['orders',0,'amount']}),value({$first:'orders',col:'amount'}));});
+test('empty and out of range return null text',()=>{assert.equal(value({$first:'orders',col:'amount'},[]),'');assert.equal(value({$cell:['orders',9,'amount']}),'');});
+test('composes with existing format and math',()=>{assert.equal(value({$format:'number',value:{$first:'orders',col:'amount'},minimum_fraction_digits:2,maximum_fraction_digits:2}),'1,234.50');assert.equal(value({$math:'add',a:{$cell:['orders',0,'amount']},b:0.5}),'1235');});
+test('null number format keeps existing refusal',()=>{refuses(()=>value({$format:'number',value:null}),'invalid_expression_number');refuses(()=>value({$format:'number',value:{$first:'orders',col:'amount'}},[]),'invalid_expression_number');});
+test('unknown slot or column refuses even when empty',()=>{refuses(()=>value({$first:'missing',col:'amount'}),'missing_reference');refuses(()=>value({$first:'orders',col:'missing'},[]),'missing_reference');refuses(()=>value({$first:'constructor',col:'amount'}),'missing_reference');});
+test('malformed indices and references refuse',()=>{for(const row of [-1,0.5,'0',Number.MAX_SAFE_INTEGER+1])refuses(()=>value({$cell:['orders',row,'amount']}),'invalid_reference');for(const e of [{$cell:['orders',0]},{$first:'orders'},{$first:{ref:'orders'},col:'amount'},{$first:'orders',col:'amount/path'}])refuses(()=>value(e),'invalid_reference');refuses(()=>value({$first:'orders',col:'amount',extra:1}),'unknown_key');});
+test('validator accepts bounded first directive',()=>assert.equal(v3BodyProblem(body({text:text({$first:'orders',col:'amount'})})),null));
+test('labels freeze text and preserve unknown values and tone metadata',()=>{const n=run(fixture({table:table({status:{verified:{text:'已核验',tone:'success'}}})})).body.body[0];assert.equal(n.data.rows[0].status,'已核验');assert.equal(n.data.rows[1].status,'unknown');assert.equal(n.data.rows[2].status,null);assert.equal(n.props.value_labels.status.verified.tone,'success');});
+test('labels do not change source values used by later expressions',()=>{const f=fixture({table:table({amount:{'1234.5':'金额标签'}}),text:text({$format:'number',value:{$first:'orders',col:'amount'}})}),before=JSON.stringify(f),r=run(f);assert.equal(r.body.body[0].data.rows[0].amount,'金额标签');assert.equal(r.body.body[0].data.columns.find(c=>c.name==='amount').type,'text');assert.equal(r.body.body[1].content,'1,234.5');assert.equal(JSON.stringify(f),before);});
+test('literal dollar and prototype enum keys are supported safely',()=>{const map=JSON.parse('{"$ready":"就绪","__proto__":"原型名","constructor":"构造名"}');const r=run(fixture({table:table({status:map})},[{id:1,status:'$ready',amount:1},{id:2,status:'__proto__',amount:2},{id:3,status:'constructor',amount:3}]));assert.deepEqual(r.body.body[0].data.rows.map(x=>x.status),['就绪','原型名','构造名']);});
+test('unknown label column refuses',()=>refuses(()=>run(fixture({table:table({missing:{a:'甲'}})})),'invalid_column_role'));
+test('invalid label shape refuses instead of stringifying',()=>{for(const label of ['', ' '.repeat(2),'甲'.repeat(33),{text:'甲',tone:'blue'},{text:'甲',tone:['success']},{text:'甲',extra:1},{$format:'number'}])refuses(()=>run(fixture({table:table({status:{verified:label}})})),'invalid_value_labels');});
+test('frozen copy survives template and input mutation',()=>{const f=fixture({table:table({status:{verified:'已核验'}}),text:text({$first:'orders',col:'amount'})}),r=run(f),before=JSON.stringify(r);f.template.body.elements.table.props.props.value_labels.status.verified='已改';f.data[0].rows[0].amount=0;assert.equal(JSON.stringify(r),before);assert.deepEqual(JSON.parse(before),r);});
+test('dictionary limits and shape match view contracts',()=>{for(const labels of [[],{status:{}},{status:Object.fromEntries(Array.from({length:51},(_,i)=>[String(i),'值']))},{status:{['x'.repeat(65)]:'值'}}])refuses(()=>run(fixture({table:table(labels)})),'invalid_value_labels');});
+test('inherited dictionary keys never translate raw cells',()=>{const labels={status:Object.assign(Object.create({unknown:'错误继承'}),{verified:'已核验'})};assert.equal(run(fixture({table:table(labels)})).body.body[0].data.rows[1].status,'unknown');});
+test('ordinary static props still reject directives',()=>assert.match(v3BodyProblem(body({table:{type:'data-view',props:{component:'table',data:'orders',props:{columns:[{$first:'orders',col:'id'}]}}}})),/unsupported_directive/));
+test('v2 without new expressions remains compatible and can freeze labels',()=>{const f=fixture({});f.template.schema_version=2;f.template.body=[{id:'table',type:'data-view',component:'table',data:'orders',props:{columns:['status'],value_labels:{status:{verified:'已核验'}}}}];assert.equal(run(f).body.body[0].data.rows[0].status,'已核验');});
+test('publication validator and freeze share label shape rejection',()=>{for(const labels of [[],{status:{}},{status:{verified:{text:'已核验',tone:['success']}}}])assert.match(v3BodyProblem(body({table:table(labels)})),/invalid_value_labels/);});
+test('legacy table remains raw without dictionary',()=>assert.deepEqual(run(fixture({table:table()})).body.body[0].data.rows,rows));
+console.log(JSON.stringify({passed,failed}));process.exitCode=failed?1:0;
