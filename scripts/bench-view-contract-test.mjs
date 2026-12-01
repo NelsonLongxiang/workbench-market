@@ -207,6 +207,26 @@ for (const [name, blocks] of negatives) {
   const errs = validateViewDoc(docOf(blocks), datasets);
   assert.notEqual(errs.length, 0, `${name} 须被拒`);
 }
+// #1118 5b 记录卡行内下钻：{ view, params?, label } 跳到本台另一份视图，params 是「目标视图筛选字段 → 本块输出列」
+{
+  const two = (link) => ({ title: '契约台', views: [{ key: 'v', title: '总览', blocks: [{ type: 'records', query: { dataset: 'd3' }, title_col: 't', links: [link] }] }, { key: 'detail', title: '明细', blocks: [{ type: 'filter-bar', fields: [{ name: 'owner', kind: 'search' }] }] }] });
+  assert.deepEqual(validateViewDoc(two({ view: 'detail', params: { owner: 'who' }, label: '看明细' }), datasets), [], '行内下钻正例须过');
+  assert.deepEqual(validateViewDoc(two({ view: 'detail', label: '看明细' }), datasets), [], '不带筛选的页签链接须过');
+  assert.deepEqual(validateViewDoc(two({ view: 'v', label: '回总览' }), datasets), [], '指向本视图自身也可以');
+  const bad = {
+    '目标视图不存在': { view: 'nope', label: '看明细' },
+    '筛选字段不在目标视图筛选栏': { view: 'detail', params: { site: 'who' }, label: '看明细' },
+    '取值列不是输出列': { view: 'detail', params: { owner: 'nocol' }, label: '看明细' },
+    'col 和 view 同用': { col: 'url', view: 'detail', label: '看明细' },
+    'params 为空对象': { view: 'detail', params: {}, label: '看明细' },
+    'params 不是对象': { view: 'detail', params: ['who'], label: '看明细' },
+    'params 超过 6 项': { view: 'detail', params: Object.fromEntries(Array.from({ length: 7 }, (_, i) => ['f' + i, 'who'])), label: '看明细' },
+    '缺 label': { view: 'detail' },
+    '只有 params 没有 view': { params: { owner: 'who' }, label: '看明细' },
+  };
+  for (const [name, link] of Object.entries(bad)) assert.ok(validateViewDoc(two(link), datasets).length > 0, `行内下钻反例 ${name} 须拒`);
+  assert.ok(validateViewDoc(two({ view: 'nope', label: '看明细' }), datasets).some((e) => e.includes('v、detail')), '报错列出可用的视图 key');
+}
 
 // 五、报错帮会话自己改对：不认识的键点名是哪个，并列出这里能用的键（和契约同一份）
 {
