@@ -47,6 +47,7 @@ const QUERY: Schema = {
           col: { type: 'string', description: '对哪一列算（count 可以不写）' },
           as: { type: 'string', description: '结果列的别名（必填，小写字母开头）' },
           label: { type: 'string', description: '显示名' },
+          format: { type: 'object', description: '显示格式，写法同数据集列的 format（如 { "decimals": 1 }）；写了盖过从原列沿用的' },
         },
       },
     },
@@ -82,12 +83,14 @@ const DEFINITION: Schema = {
 
 /** #763 view_put 的 doc 参数：块类型、必填、上限全部从 bench-views.ts 的 VIEW_DOC_CONTRACT 生成（同一份来源）；字段语义见各分支描述与技能。服务端校验是权威，这份描述不许比它松——scripts/bench-view-contract-test.mjs 钉住同构。 */
 const TONE_RULES: Schema = { type: 'array', maxItems: 2, description: '按值着色，最多 2 条：{ col, op, value, tone }，tone 只有 danger / warning / success', items: { type: 'object' } };
+/** #1118 第 1 项 1b：柱状图、下拉也收 value_labels（写法同表格） */
+const AXIS_LABELS: Schema = { type: 'object', description: '列名（下拉是字段名）→ 取值 → 说法（一段文字，或 { text, tone }）；页面照说法显示，分组和选中的值仍是原值' };
 const BLOCK_BRANCH_PROPS: Record<string, Record<string, Schema>> = {
-  'filter-bar': { fields: { type: 'array', minItems: 1, maxItems: VIEW_DOC_CONTRACT.filterFieldsMax, description: '筛选字段 { name, kind: month/date/select/search, label?, default?, options? }；查询里用 $名字 引用；只有 select 给 options（一组文本，或 { dataset, col }）', items: { type: 'object' } } },
+  'filter-bar': { value_labels: AXIS_LABELS, fields: { type: 'array', minItems: 1, maxItems: VIEW_DOC_CONTRACT.filterFieldsMax, description: '筛选字段 { name, kind: month/date/select/search, label?, default?, options? }；查询里用 $名字 引用；只有 select 给 options（一组文本，或 { dataset, col }）', items: { type: 'object' } } },
   stat: { query: QUERY, value: { description: '查询的一个输出列；或本台引用 { var: 键名 }（此时不写 query）' }, unit: { type: 'string', description: '单位（12 字以内）' }, tone_rules: TONE_RULES },
   table: { query: QUERY, columns: { type: 'array', items: { type: 'string' }, description: '显示哪些输出列（不写是全部）' }, page_size: { type: 'integer', minimum: 5, maximum: 200 }, value_labels: { type: 'object', description: '列名 → 取值 → 说法（一段文字，或 { text, tone }）' }, column_labels: { type: 'object', description: '列名 → 说明名；每列要有说明名（或数据集列定义里的 label）' } },
   records: { query: QUERY, title_col: { type: 'string', description: '卡片标题列' }, badges: { type: 'array', maxItems: 3, items: { type: 'string' }, description: '0～3 列，显示成徽标（说法走 value_labels）' }, fields: { type: 'array', maxItems: 8, items: { type: 'string' }, description: '主要字段，0～8 列，一直可见' }, details: { type: 'array', maxItems: 12, items: { type: 'string' }, description: '次要字段，0～12 列，收在「展开」里' }, date_col: { type: 'string', description: '日期或时间列' }, links: { type: 'array', maxItems: 3, items: { type: 'object', required: ['col', 'label'], additionalProperties: false, properties: { col: { type: 'string', description: '值是网址的文本列（只认 http(s)）' }, label: { type: 'string', description: '卡片上显示的字（12 字以内），比如「查看依据」' } } }, description: '来源链接，卡片上只显示 label、不露网址' }, page_size: { type: 'integer', minimum: 5, maximum: 200 }, value_labels: { type: 'object', description: '列名 → 取值 → 说法（一段文字，或 { text, tone }）' }, column_labels: { type: 'object', description: '列名 → 说明名；每列要有说明名（或数据集列定义里的 label）' }, empty_text: { type: 'string', description: '没有记录时的说法（32 字以内）' } },
-  bar: { query: QUERY, x: { type: 'string', description: '分类列' }, y: { type: 'array', items: { type: 'string' }, description: '1～12 个数值列' }, series: { type: 'string', description: '拆系列的列（不和多个 y 同用）' }, stacked: { type: 'boolean' }, horizontal: { type: 'boolean' }, tone_rules: TONE_RULES },
+  bar: { query: QUERY, value_labels: AXIS_LABELS, x: { type: 'string', description: '分类列' }, y: { type: 'array', items: { type: 'string' }, description: '1～12 个数值列' }, series: { type: 'string', description: '拆系列的列（不和多个 y 同用）' }, stacked: { type: 'boolean' }, horizontal: { type: 'boolean' }, tone_rules: TONE_RULES },
   line: { query: QUERY, x: { type: 'string', description: '横轴列（通常是时间）' }, y: { type: 'array', items: { type: 'string' }, description: '1～12 个数值列' }, series: { type: 'string', description: '拆系列的列（不和多个 y 同用）' }, area: { type: 'boolean' } },
   pie: { query: QUERY, label: { type: 'string', description: '分类列' }, value: { type: 'string', description: '数值列' }, donut: { type: 'boolean' } },
   progress: { query: QUERY, value: { description: '数值输出列，或本台引用 { var: 键名 }' }, total: { description: '数值输出列、大于 0 的数字，或本台引用 { var: 键名 }' } },

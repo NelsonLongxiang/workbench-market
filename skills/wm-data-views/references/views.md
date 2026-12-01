@@ -24,11 +24,11 @@
 <!-- 由 node scripts/gen-view-doc-schema.mjs 生成。 -->
 | 类型 | 必填键 | 组件键 | 说明 |
 | --- | --- | --- | --- |
-| `filter-bar` | `fields` | `fields`、`key` | fields 是 1～12 个筛选字段 { name, kind, label?, default?, options? }，kind 只有 month / date / select / search；查询里用 $名字 引用的参数要先在这里声明；只有 select 给 options（一组文本，或 { dataset, col } 取某列的不同取值） |
+| `filter-bar` | `fields` | `fields`、`value_labels`、`key` | fields 是 1～12 个筛选字段 { name, kind, label?, default?, options? }，kind 只有 month / date / select / search；查询里用 $名字 引用的参数要先在这里声明；只有 select 给 options（一组文本，或 { dataset, col } 取某列的不同取值） |
 | `stat` | `value` | `query`、`value`、`unit`、`tone_rules`、`key` | value 指向查询的一个输出列，或写本台引用 { var: 键名 }（此时不写 query，块独立取值）；tone_rules 按值着色，最多 2 条 |
 | `table` | `query` | `query`、`columns`、`page_size`、`value_labels`、`column_labels`、`key` | columns 选显示哪些输出列；每列要有说明名（数据集列定义的 label 或 column_labels）；page_size 5～200；value_labels 是「列名 → 取值 → 说法」 |
 | `records` | `query`、`title_col` | `query`、`title_col`、`badges`、`fields`、`details`、`date_col`、`links`、`page_size`、`value_labels`、`column_labels`、`empty_text`、`key` | 每行一张卡片。title_col 是卡片标题列；badges 0～3 列显示成徽标（说法走 value_labels），fields 0～8 列一直可见，details 0～12 列收在「展开」里，date_col 是日期或时间列；这五处引用的列互不重复，每列要有说明名（数据集列定义的 label 或 column_labels）。links 0～3 个 { col, label }：col 的值是网址，只认 http(s)，卡片上只显示 label（12 字以内）；page_size 5～200；empty_text 是没有记录时的说法 |
-| `bar` | `query`、`x`、`y` | `query`、`x`、`y`、`series`、`stacked`、`horizontal`、`tone_rules`、`key` | x 是分类列，y 是 1～12 个数值列（或用 series 拆系列，不和多个 y 同用）；tone_rules 只用于单系列的柱子 |
+| `bar` | `query`、`x`、`y` | `query`、`x`、`y`、`series`、`stacked`、`horizontal`、`tone_rules`、`value_labels`、`key` | x 是分类列，y 是 1～12 个数值列（或用 series 拆系列，不和多个 y 同用）；tone_rules 只用于单系列的柱子 |
 | `line` | `query`、`x`、`y` | `query`、`x`、`y`、`series`、`area`、`key` | x 通常是时间列，y 是 1～12 个数值列；series 拆系列（不和多个 y 同用）；area 是面积填充 |
 | `pie` | `query`、`label`、`value` | `query`、`label`、`value`、`donut`、`key` | label 是分类列，value 是数值列，donut 画环形 |
 | `progress` | `value`、`total` | `query`、`value`、`total`、`key` | value、total 指向数值输出列，或写本台引用 { var: 键名 }（total 也可以写大于 0 的数字） |
@@ -214,6 +214,7 @@
 
 - 说法可以只是一段文字，也可以带颜色：`success`（绿）、`warning`（黄）、`danger`（红）、`default`（灰）。
 - 没配说法的取值会显示成灰色小字的原文——页面上一眼看得出「这个还没配」，不报错。
+- **柱状图和筛选栏的下拉也认 `value_labels`（写法一样）**：柱状图按列名配，横轴类目和拆系列的名字照说法显示，分组仍按原值；筛选栏按字段名配，下拉里显示说法，选中传给查询的仍是原值。不用为显示另写一列说法。
 - 有对照的列一定排在表格最左边，**不管 `columns` 里把它写在第几个**（列表的规矩：状态最左）。其余的列照 `columns` 的次序。
 
 ## 按值着色（`tone_rules`）

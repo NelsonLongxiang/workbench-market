@@ -76,6 +76,10 @@
                         "type": "object"
                       }
                     },
+                    "value_labels": {
+                      "type": "object",
+                      "description": "列名（下拉是字段名）→ 取值 → 说法（一段文字，或 { text, tone }）；页面照说法显示，分组和选中的值仍是原值"
+                    },
                     "key": {
                       "type": "string",
                       "pattern": "^[a-z][a-z0-9-]{0,31}$",
@@ -206,6 +210,10 @@
                               "label": {
                                 "type": "string",
                                 "description": "显示名"
+                              },
+                              "format": {
+                                "type": "object",
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的"
                               }
                             }
                           }
@@ -400,6 +408,10 @@
                               "label": {
                                 "type": "string",
                                 "description": "显示名"
+                              },
+                              "format": {
+                                "type": "object",
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的"
                               }
                             }
                           }
@@ -600,6 +612,10 @@
                               "label": {
                                 "type": "string",
                                 "description": "显示名"
+                              },
+                              "format": {
+                                "type": "object",
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的"
                               }
                             }
                           }
@@ -853,6 +869,10 @@
                               "label": {
                                 "type": "string",
                                 "description": "显示名"
+                              },
+                              "format": {
+                                "type": "object",
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的"
                               }
                             }
                           }
@@ -930,6 +950,10 @@
                       "items": {
                         "type": "object"
                       }
+                    },
+                    "value_labels": {
+                      "type": "object",
+                      "description": "列名（下拉是字段名）→ 取值 → 说法（一段文字，或 { text, tone }）；页面照说法显示，分组和选中的值仍是原值"
                     },
                     "key": {
                       "type": "string",
@@ -1063,6 +1087,10 @@
                               "label": {
                                 "type": "string",
                                 "description": "显示名"
+                              },
+                              "format": {
+                                "type": "object",
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的"
                               }
                             }
                           }
@@ -1262,6 +1290,10 @@
                               "label": {
                                 "type": "string",
                                 "description": "显示名"
+                              },
+                              "format": {
+                                "type": "object",
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的"
                               }
                             }
                           }
@@ -1453,6 +1485,10 @@
                               "label": {
                                 "type": "string",
                                 "description": "显示名"
+                              },
+                              "format": {
+                                "type": "object",
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的"
                               }
                             }
                           }
@@ -1690,6 +1726,10 @@
                               "label": {
                                 "type": "string",
                                 "description": "显示名"
+                              },
+                              "format": {
+                                "type": "object",
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的"
                               }
                             }
                           }
@@ -1937,6 +1977,10 @@
                               "label": {
                                 "type": "string",
                                 "description": "显示名"
+                              },
+                              "format": {
+                                "type": "object",
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的"
                               }
                             }
                           }
@@ -2180,6 +2224,10 @@
                               "label": {
                                 "type": "string",
                                 "description": "显示名"
+                              },
+                              "format": {
+                                "type": "object",
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的"
                               }
                             }
                           }

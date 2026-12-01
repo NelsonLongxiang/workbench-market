@@ -129,7 +129,8 @@ try {
         for (const k of ['ticket_for_id', 'max_uses', 'revoke_ticket']) delete c.input_schema.properties[k];
         return c;
       },
-      dataset_query: (t) => { const c = JSON.parse(J(t)); delete c.input_schema.properties.query.properties.current_only; return c; },
+      // dataset_query：查询描述加了 current_only；#1118 第 1 项 1b：度量可以带 format
+      dataset_query: (t) => { const c = JSON.parse(J(t)); delete c.input_schema.properties.query.properties.current_only; delete c.input_schema.properties.query.properties.measures.items.properties.format; return c; },
       view_put: (t) => {
         const c = JSON.parse(J(t));
         c.input_schema.properties.doc.description = c.input_schema.properties.doc.description
