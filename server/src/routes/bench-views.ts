@@ -487,7 +487,8 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     try {
       // No request-supplied variable selectors: only saved view slots may cause reads.
       const invalidSelectors = Object.keys(req.query).some(k => k !== 'view' && k !== 'version' && !k.startsWith('p.'));
-      const out = await renderBenchView(bench, await benchStore(bench.slug), { view: str(req.query.view), params, version: qint(req.query.version, 'version') }, invalidSelectors);
+      // 报告清单（系统数据集 _reports）只给能读本台报告的人（#1118 第 2 项）；别的组件照 render 权
+      const out = await renderBenchView(bench, await benchStore(bench.slug), { view: str(req.query.view), params, version: qint(req.query.version, 'version'), reports: may(actor, 'bench-store.report-read', bench) }, invalidSelectors);
       const canSubmit = may(actor, 'bench-store.form-submit', bench);
       assertBenchBinding(bench); // Last synchronous gate: nothing may await between this and res.json.
       res.json({ ...out, blocks: (out.blocks ?? []).map((b) => (b?.type === 'form' ? { ...b, can_submit: canSubmit } : b)) });

@@ -298,6 +298,12 @@ try {
   const plan = planQuery({ dataset: 'runs', filter: [{ col: 'status', op: '=', value: 'x' }, { col: 'id', op: 'in', values: [1, 2] }], group: ['status'], measures: [{ as: 'n', fn: 'count' }] }, new Map((await s.datasets()).map((d) => [d.name, d])), { params: {} });
   ok('Q7 语句里只有核对过的名字，值全在参数里', !plan.sql.includes("'") && plan.args.slice(0, 3).join() === 'x,1,2' && /^SELECT c_status AS "status", COUNT\(\*\) AS "n" FROM ds_runs WHERE /.test(plan.sql), plan.sql);
 
+  // #1118 第 2 项：系统数据集 _reports 只在视图取数里（且要读报告的权限）可见；直接查、写都不认
+  const sysQ = await refused(() => s.query({ dataset: '_reports' }));
+  const sysW = await refused(() => s.append('_reports', [{ id: 1 }], ctx()));
+  const sysList = (await s.datasets()).some((d) => d.name === '_reports');
+  ok('S1 系统数据集 _reports：dataset_query 一类的直接查询不认（invalid）、写入口不收、数据集清单里没有', sysQ?.code === 'invalid' && !!sysW && !sysList, { sysQ, sysW, sysList });
+
   // —— 视图描述与版本 ——
   console.log('视图描述与版本');
   await s.defineDataset({ name: 'reports', columns: [{ name: 'title', type: 'text', required: true }, { name: 'kind', type: 'text' }] }, ctx());

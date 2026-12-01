@@ -13,6 +13,7 @@
  *   G6 更正：supersedes 接链头成；接已经被更正过的 409；接别的事物 409；清单里标被谁更正了
  *   G7 模板换了版本（判据类、复核后生效）：旧绑定生成 409，要重新绑
  *   G8 读：管理层读得到清单和单份；普通员工 403；没登录 401；不存在的 404
+ *   L1 （#1118 第 2 项）报告清单不再手填：只读系统数据集 _reports 一份报告一行（结论、层、被谁更正）；出报告自动多一行；不能读报告的人看不到；不能做表单、不能被报告绑定
  *   G9 （#17）删卡片：台库里只有报告也算有数据，409 的规模里有报告份数，不带正文
  *   R1 回应：理由必填、立场照模板、回应者／类别／位置由服务端填；R2 未处理的反驳（人的链头、改主意接链头、不分叉）；
  *   R3 MCP 生成、回应记 AI，AI 的反驳不算；R4 被更正之后旧报告上的不算；R5 回应、报告、论断不能改不能删
@@ -1163,6 +1164,50 @@ try {
     const countAfterEmpty = (await bv(boss, 'GET', '/synth-orders/reports')).json?.reports?.length;
     check(emptyFormat.status === 400 && emptyFormat.text.includes('invalid_expression_number') && countAfterEmpty === countBeforeEmpty,
       'V3h #1104 空槽返回null沿现数值格式化拒收，真实存储不出现半份报告', { status: emptyFormat.status, before: countBeforeEmpty, after: countAfterEmpty });
+  }
+  console.log('L1 报告清单自动进只读系统数据集 _reports（#1118 第 2 项）');
+  {
+    const ro = () => new DatabaseSync(join(srv.data, 'bench-stores', 'synth-orders.sqlite'), { readOnly: true });
+    const dbList = () => { const d = ro(); try { return d.prepare("SELECT r.id, r.subject, (SELECT group_concat(x.text, '；') FROM (SELECT c.text FROM bs_report_claims c WHERE c.report_id = r.id AND c.kind = 'conclusion' ORDER BY c.claim_key) x) AS conclusion FROM bs_reports r ORDER BY r.id").all().map((x) => ({ ...x })); } finally { d.close(); } };
+    const got = (await bv(boss, 'GET', '/synth-orders/view')).json;
+    const doc = got?.view?.content ?? got?.content, base = got?.view?.version ?? got?.version ?? got?.active_version;
+    const RLIST = { key: 'rlist', title: '报告清单', blocks: [
+      { type: 'table', title: '报告', query: { dataset: '_reports', select: ['id', 'subject', 'layer', 'conclusion', 'superseded_by'], sort: [{ col: 'id' }], limit: 500 } },
+      { type: 'stat', title: '链头份数', query: { dataset: '_reports', filter: [{ col: 'superseded_by', op: 'is_null' }], measures: [{ as: 'n', fn: 'count' }] }, value: 'n' },
+      { type: 'table', title: '订单', query: { dataset: 'orders', sort: [{ col: 'id' }] } },
+    ] };
+    const put = await bv(boss, 'PUT', '/synth-orders/view', { doc: { ...doc, views: [...doc.views, RLIST] }, base, note: '合成：报告清单页签' });
+    const render = async (who) => (await bv(who, 'GET', '/synth-orders/render?view=rlist')).json;
+    const r1 = await render(boss), want1 = dbList();
+    const rows1 = r1?.blocks?.[0]?.data?.rows ?? [];
+    const sameAsDb = rows1.length === want1.length && rows1.every((x, i) => x.id === want1[i].id && x.subject === want1[i].subject && x.conclusion === want1[i].conclusion && x.layer === x.subject.split(':')[0]);
+    check(put.status === 200 && want1.length > 3 && sameAsDb && rows1.some((x) => x.conclusion === '本月合成结论' && x.layer === 'card') && rows1.some((x) => x.superseded_by !== null) && typeof r1?.blocks?.[1]?.data?.rows?.[0]?.n === 'number',
+      'L1 不用手填：本台每份正式报告就是 _reports 的一行，编号、事物、结论（conclusion 类论断）与库里一致，层取事物前缀；被更正的标着被谁更正；统计卡能按它汇总', { put: put.status, n: rows1.length, db: want1.length, sample: rows1[0] });
+    const extra = await gen(boss, G({ subject: 'item:synth-l1', claims: [{ kind: 'conclusion', text: '合成：清单自动多一行' }] }));
+    const rows2 = (await render(boss))?.blocks?.[0]?.data?.rows ?? [];
+    const added = rows2.filter((x) => !rows1.some((y) => y.id === x.id));
+    check(extra.status === 201 && added.length === 1 && added[0].id === extra.json?.report?.id && added[0].layer === 'item' && added[0].conclusion === '合成：清单自动多一行',
+      'L1 出一份报告：清单恰好多一行，层是 item、结论是这份的结论', { extra: extra.status, added });
+    // 只能看台、不能读报告的人：报告清单这两个组件各带 403 一类的错、不给行和条数；同页的订单表照常
+    // 用一个干净的合成人（user:no-flag，前面各节都没给过授予），只给「取数、读视图」；先证明他确实读不了报告清单
+    const viewOnly = who(SESSIONS.noAdminFlag);
+    await srv.call('GET', '/api/auth/viewer', { session: SESSIONS.noAdminFlag });
+    const gv = await activate({ principal: 'user:no-flag', role: 'g-viewer', scope: '*' });
+    const listDenied = (await bv(viewOnly, 'GET', '/synth-orders/reports')).status;
+    const rm = await render(viewOnly);
+    const gid = db.prepare("SELECT id FROM grants WHERE principal_id = 'user:no-flag' AND role = 'g-viewer' AND status = 'active'").get()?.id;
+    const rvk = await cli('POST', `/api/grants/${gid}/revoke`, { reason: '合成：L1 用完收回' });
+    check(gv && listDenied === 403 && rm?.blocks?.[0]?.error?.code === 'forbidden' && rm?.blocks?.[0]?.data === undefined && rm?.blocks?.[1]?.error?.code === 'forbidden' && rm?.blocks?.[1]?.data === undefined
+        && Array.isArray(rm?.blocks?.[2]?.data?.rows) && !JSON.stringify(rm).includes('本月合成结论') && rvk.status === 200,
+      'L1 只能看台、不能读报告的人：报告清单的组件不给行也不给条数（forbidden），同一页的别的组件照常；应答里不出现任何结论', { gv, listDenied, blocks: rm?.blocks?.map((b) => [b.type, b.error?.code ?? 'ok']) });
+    // 只读：表单不能指向它；报告绑定也不能取它的块
+    const cur = (await bv(boss, 'GET', '/synth-orders/view')).json, curDoc = cur?.view?.content ?? cur?.content, curBase = cur?.view?.version ?? cur?.version ?? cur?.active_version;
+    const formPut = await bv(boss, 'PUT', '/synth-orders/view', { doc: { ...curDoc, views: [...curDoc.views.filter((v) => v.key !== 'rform'), { key: 'rform', title: '表单', blocks: [{ type: 'form', dataset: '_reports', fields: ['subject'] }] }] }, base: curBase, note: '合成：表单写系统数据集' });
+    const binding = (await bv(boss, 'GET', '/synth-orders/reports/monthly/binding')).json?.binding;
+    const badBind = await bind(boss, { orders: { view: 'rlist', block: 0, params: {}, columns: { id: 'id', amount: 'id' } } }, binding?.version ?? 0);
+    const after = dbList().length;
+    check(formPut.status === 400 && /系统数据集/.test(formPut.text) && badBind.status >= 400 && badBind.status < 500 && after === want1.length + 1,
+      'L1 系统数据集只读：视图里拿它做表单保存时拒（400）；报告绑定不能取它的块（不让报告读报告清单）；报告表没有因此多写', { formPut: `${formPut.status} ${formPut.text?.slice(0, 120)}`, badBind: `${badBind.status} ${badBind.text?.slice(0, 120)}`, after });
   }
   db.close();
 } catch (e) {
