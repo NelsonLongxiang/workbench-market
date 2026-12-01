@@ -661,9 +661,10 @@ async function bootOnce(tag, env, clock, fixtures) {
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'data'), { recursive: true });
   mkdirSync(join(root, 'home'), { recursive: true });
+  mkdirSync(join(root, 'tmp'), { recursive: true });
   const child = spawn(process.execPath, plan.args, {
     cwd: join(ROOT, 'server'),
-    env: { PATH: process.env.PATH, HOME: join(root, 'home'), MCP_GATEWAY: 'off', NODE_ENV: 'test', PORT: String(port), WM_CONTROL_PORT: '0', DATA_DIR: join(root, 'data'), ...env, ...plan.env, ...JUDGMENT_ENV, ...VARS_ENV },
+    env: { PATH: process.env.PATH, TMPDIR: join(root, 'tmp'), HOME: join(root, 'home'), MCP_GATEWAY: 'off', NODE_ENV: 'test', PORT: String(port), WM_CONTROL_PORT: '0', DATA_DIR: join(root, 'data'), ...env, ...plan.env, ...JUDGMENT_ENV, ...VARS_ENV },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stderr = '';
@@ -1049,6 +1050,8 @@ async function selftest() {
   check(badMode.status === 1 && fixedProduction.status === 1 && fixedProduction.stdout === '', '固定回放时钟：拼错模式和生产环境均拒绝');
   check(refusedOutsideTest.status === 1 && refusedOutsideTest.stdout === '' && refusedBadClock.status === 1 && refusedBadClock.stdout === '', '定时钟：不是测试环境、或者没给时刻，预加载让进程直接退出，不带着假的时钟起来');
   // 假 GitHub、假 LayerFS：测试环境里起得来、把地址交给进程，commit 号每次一样；别的环境直接退出
+  const stubData = join(ROOT, 'tmp', `route-replay-selftest-stub-${process.pid}`, 'data');
+  mkdirSync(stubData, { recursive: true });
   const servicesProbe = `const a = process.env.WM_GITHUB_API, l = process.env.LAYERFS_SERVICE_URL, t = process.env.LAYERFS_SERVICE_TOKEN;
 const h = { authorization: 'Bearer ' + t, 'content-type': 'application/json' };
 const head = await (await fetch(a + '/repos/replay/app/commits/main')).json();
@@ -1056,7 +1059,7 @@ const pub = () => fetch(l + '/v1/projects/p/branches/release/publish', { method:
 const one = await pub(), two = await pub();
 console.log(JSON.stringify([/^http:\\/\\/127\\.0\\.0\\.1:\\d+$/.test(a), /^http:\\/\\/127\\.0\\.0\\.1:\\d+$/.test(l), head.sha, one.commit_id === two.commit_id, one.changed, two.changed, (await fetch(l + '/v1/projects/p', { method: 'DELETE' })).status]));
 process.exit(0);`;
-  const runServices = (env) => spawnSync(process.execPath, ['--import', pathToFileURL(FIXTURES['github-fake'].preload).href, '--import', pathToFileURL(FIXTURES['layerfs-fake'].preload).href, '--input-type=module', '-e', servicesProbe], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' });
+  const runServices = (env) => spawnSync(process.execPath, ['--import', pathToFileURL(FIXTURES['github-fake'].preload).href, '--import', pathToFileURL(FIXTURES['layerfs-fake'].preload).href, '--input-type=module', '-e', servicesProbe], { env: { PATH: process.env.PATH, TMPDIR: stubData, ...env }, encoding: 'utf8' });
   const [svcA, svcB] = [runServices({ NODE_ENV: 'test' }), runServices({ NODE_ENV: 'test' })];
   const svcOut = svcA.stdout.trim();
   check(svcA.status === 0 && svcOut === svcB.stdout.trim() && /^\[true,true,"[0-9a-f]{40}",true,true,false,401\]$/.test(svcOut), `夹具：假 GitHub、假 LayerFS 起在回环地址上，main 头的 commit 号和 LayerFS 的 commit 号每次一样，令牌不对 401 ${svcOut || svcA.stderr.trim().split('\n').at(-1)}`);
@@ -1064,19 +1067,18 @@ process.exit(0);`;
   check(refusedServices.every((r) => r.status === 1 && r.stdout === ''), '夹具：假 GitHub、假 LayerFS 不是测试环境就让进程直接退出');
   // 统一待办的假来源：测试环境里把 ygl-trees、A2A、扩展目录都指到临时的假东西上，ygl 的命令行调用被截下；别的环境直接退出
   const tasksProbe = `import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 const e = process.env, entry = e.PNPM_HOME + '/node_modules/ygl-trees/dist/bundle/bin.cjs';
 const projects = await new Promise((ok) => execFile(process.execPath, [entry, 'project', 'list', '--json'], {}, (err, out) => ok(err ? null : JSON.parse(out).map((p) => p.name))));
 const state = await fetch(e.A2A_STATE_URL + '/__dsh_a2a/state', { headers: { 'X-API-Key': e.A2A_API_KEY } }).then((r) => r.json());
 const noKey = (await fetch(e.A2A_STATE_URL + '/__dsh_a2a/state')).status;
-console.log(JSON.stringify([existsSync(e.YGL_HOME + '/ygl-trees.db'), projects, state.tasks.length, state.archived.length, noKey, existsSync(e.WM_EXTENSIONS_DIR + '/replay-ok/server.mjs'), existsSync(e.WM_EXTENSIONS_DIR + '/replay-broken/server.mjs'), existsSync(e.WM_EXTENSIONS_DIR + '/replay-leaky/server.mjs')]));
+const tempInProject = [e.YGL_HOME,e.PNPM_HOME,e.WM_EXTENSIONS_DIR].every(p => realpathSync(p).startsWith(realpathSync(${JSON.stringify(join(ROOT, 'tmp'))}) + '/'));
+console.log(JSON.stringify([existsSync(e.YGL_HOME + '/ygl-trees.db'), projects, state.tasks.length, state.archived.length, noKey, existsSync(e.WM_EXTENSIONS_DIR + '/replay-ok/server.mjs'), existsSync(e.WM_EXTENSIONS_DIR + '/replay-broken/server.mjs'), existsSync(e.WM_EXTENSIONS_DIR + '/replay-leaky/server.mjs'),tempInProject]));
 process.exit(0);`;
-  const tasksRun = spawnSync(process.execPath, ['--import', pathToFileURL(FIXTURES['tasks-fake'].preload).href, '--input-type=module', '-e', tasksProbe], { env: { PATH: process.env.PATH, NODE_ENV: 'test' }, encoding: 'utf8' });
+  const tasksRun = spawnSync(process.execPath, ['--import', pathToFileURL(FIXTURES['tasks-fake'].preload).href, '--input-type=module', '-e', tasksProbe], { env: { PATH: process.env.PATH, TMPDIR: stubData, NODE_ENV: 'test' }, encoding: 'utf8' });
   const tasksRefused = spawnSync(process.execPath, ['--import', pathToFileURL(FIXTURES['tasks-fake'].preload).href, '-e', 'console.log(1)'], { env: { PATH: process.env.PATH, NODE_ENV: 'production' }, encoding: 'utf8' });
-  check(tasksRun.status === 0 && tasksRun.stdout.trim() === '[true,["alpha","beta","gamma"],1,1,401,true,true,true]' && tasksRefused.status === 1 && tasksRefused.stdout === '', `夹具：统一待办的假来源在测试环境里起得来（ygl 调用被截下、A2A 键不对 401、三个扩展就位），别的环境直接退出 ${tasksRun.stdout.trim() || tasksRun.stderr.trim().split('\n').at(-1)}`);
+  check(tasksRun.status === 0 && tasksRun.stdout.trim() === '[true,["alpha","beta","gamma"],1,1,401,true,true,true,true]' && tasksRefused.status === 1 && tasksRefused.stdout === '', `夹具：统一待办的假来源在测试环境里起得来（ygl 调用被截下、A2A 键不对 401、三个扩展就位），别的环境直接退出 ${tasksRun.stdout.trim() || tasksRun.stderr.trim().split('\n').at(-1)}`);
   // 前端占位：web/dist 下的路径改读占位（ESM 具名导入和 CJS 的 fs 都换了），别的路径原样，真的目录不碰；别的环境直接退出
-  const stubData = join(ROOT, 'tmp', `route-replay-selftest-stub-${process.pid}`, 'data');
-  mkdirSync(stubData, { recursive: true });
   const stubProbe = `import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const dist = process.env.WM_REPLAY_ROOT + '/web/dist';
@@ -1084,7 +1086,7 @@ const cjs = createRequire(import.meta.url)('fs');
 const viaStream = await new Promise((ok) => { let t = ''; cjs.createReadStream(dist + '/assets/app.js').on('data', (d) => { t += d; }).on('end', () => ok(t)).on('error', () => ok(null)); });
 console.log(JSON.stringify([existsSync(dist), readFileSync(dist + '/index.html', 'utf8').includes('<head>'), statSync(dist + '/robots.txt').isFile(), cjs.existsSync(dist + '/nope.js'), viaStream, existsSync(process.env.WM_REPLAY_ROOT + '/package.json')]));
 process.exit(0);`;
-  const stubEnv = { PATH: process.env.PATH, WM_REPLAY_ROOT: ROOT, DATA_DIR: stubData };
+  const stubEnv = { PATH: process.env.PATH, TMPDIR: stubData, WM_REPLAY_ROOT: ROOT, DATA_DIR: stubData };
   const stubRun = spawnSync(process.execPath, ['--import', pathToFileURL(FIXTURES['web-dist-stub'].preload).href, '--input-type=module', '-e', stubProbe], { env: { ...stubEnv, NODE_ENV: 'test' }, encoding: 'utf8' });
   const stubRefused = spawnSync(process.execPath, ['--import', pathToFileURL(FIXTURES['web-dist-stub'].preload).href, '-e', 'console.log(1)'], { env: { ...stubEnv, NODE_ENV: 'production' }, encoding: 'utf8' });
   rmSync(join(stubData, '..'), { recursive: true, force: true });

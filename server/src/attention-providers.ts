@@ -261,7 +261,9 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
         // 待验收的派单 run：看得到「sop-runs」这个来源的人（能当场验收的），统一待办里的那一条不再列，以「sop-runs」为准
         const accept = sopRunAcceptance && await sopRunAcceptance.allowed(req)
           ? new Set((sop().runsDispatched() as { id: number }[]).map((r) => `market:run-${r.id}`)) : new Set<string>();
+        // #1157：统一待办可读不等于待属主决策；普通 ygl 任务没有待决人契约，默认不投关注。/api/tasks 本身不变。
         return payload.tasks
+          .filter((t) => t.source !== 'ygl-trees')
           .filter((t) => t.status !== 'done' && !TASKS_DEDUPED_PREFIXES.some((p) => t.id.startsWith(p)))
           .filter((t) => { const n = taskIdOf(t.id); return n === null || !withItems.has(n); })
           .filter((t) => !accept.has(t.id))
