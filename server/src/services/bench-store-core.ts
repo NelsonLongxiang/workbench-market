@@ -1186,9 +1186,10 @@ export class BenchStoreCore {
           const given = listed && isObj(b.column_labels) ? b.column_labels as Record<string, string> : {};
           const columns = r.data.columns.map((c) => (listed ? publicColumn({ ...c, label: Object.hasOwn(given, c.name) ? given[c.name] : c.labeled ? c.label : '' }) : publicColumn(c)));
           // 记录卡的来源链接先在服务端核一遍：每行每个链接给 { href, host }，不认的给 null（页面再核一次）
-          const links = b.type === 'records' && Array.isArray(b.links) ? b.links as { col: string }[] : [];
+          // 跳到本台别的页签的链接（{ view, params }）不是网址：这一位给 null，页面按视图键和行值自己拼台内地址
+          const links = b.type === 'records' && Array.isArray(b.links) ? b.links as { col?: string }[] : [];
           const q = b.query;
-          blocks.push({ ...b, data: { ...r.data, columns }, ...(b.type === 'records' ? { link_targets: r.data.rows.map((row) => links.map((l) => safeLink(row[l.col]))) } : {}), ...(isDag ? { graph_meta: dagGraphMeta(q) } : {}) });
+          blocks.push({ ...b, data: { ...r.data, columns }, ...(b.type === 'records' ? { link_targets: r.data.rows.map((row) => links.map((l) => (typeof l.col === 'string' ? safeLink(row[l.col]) : null))) } : {}), ...(isDag ? { graph_meta: dagGraphMeta(q) } : {}) });
         }
       }
       if (revision !== await this.tableRevision(await this.load())) throw new BenchError('conflict', '读取期间数据已改变，请刷新后重试');

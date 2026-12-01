@@ -383,7 +383,6 @@
           "scripts/odoo-offboard-preflight-test.mjs": 1,
           "scripts/ops/odoo-offboard-preflight.mjs": 1,
           "scripts/outbound-off-test.mjs": 1,
-          "scripts/owner-pending-board-smoke.mjs": 1,
           "scripts/p0-upload-auth-smoke.mjs": 1,
           "scripts/portal-access-test.mjs": 1,
           "scripts/portal-call-chain-test.mjs": 1,
@@ -598,7 +597,6 @@
           "web/src/components/LoginChip.tsx": 1,
           "web/src/components/ViewerChip.tsx": 1,
           "web/src/components/WorkbenchForm.tsx": 1,
-          "web/src/pages/OwnerPending.tsx": 1,
           "web/src/pages/Settings.tsx": 3,
           "web/src/pages/Sops.tsx": 4,
           "web/src/vault-api.ts": 1

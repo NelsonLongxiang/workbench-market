@@ -27,7 +27,6 @@ const PROXY: Record<string, string> = { answer: '代答', verify: '代为验收'
 const NEEDS: Record<string, Record<string, { key: string; label: string; max?: number; optional?: boolean }>> = {
   'seat-asks': { answer: { key: 'text', label: '你的答复' } },
   'work-items': { return: { key: 'reason', label: '打回的理由' } },
-  'owner-pending': { answer: { key: 'summary', label: '你的答复' } },
   // 待对接的外部账号：对到哪个主体（必填）；下面另有「这个主体还没有，就新建」的勾选（BIND_CREATE）
   'principal-pending': { bind: { key: 'principal', label: '对到哪个主体（user:<名>）', max: 160 } },
   // MCP 权限申请：不给时可以写一句理由（可不填），申请的 AI 会话会看到；批的时候不写

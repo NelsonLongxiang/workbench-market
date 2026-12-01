@@ -167,8 +167,16 @@ ok('表格组件的表头经 tableHead，没有「label || name」的兜底', /t
   ok('服务端核出来的地址和页面核出来的不是同一个：当无效', mismatch[0].links[0].invalid === true);
   ok('长文字（超过 120 字或有换行）先收起', v.isLongText('x'.repeat(121)) && v.isLongText('a\nb') && !v.isLongText('短'));
   ok('记录卡缺省占一整行', v.snapSpan(undefined, 'records') === 12);
+  // #1118 5b：跳到本台另一份视图，筛选值取这一行；值空就不给链接（免得跳过去是没筛的全部）
+  const vspec = { title_col: 't', links: [{ view: 'detail', params: { owner: 'who', day: 'day' }, label: '看明细' }, { view: 'list', label: '全部' }] };
+  const vcards = v.recordCards(data, vspec, undefined);
+  ok('行内下钻：带这一行的筛选值；有一项为空就不给这条链接；不带 params 的照给', JSON.stringify(vcards[1].links) === JSON.stringify([{ label: '看明细', view: 'detail', params: { owner: '合成乙', day: '2026-11-21' } }, { label: '全部', view: 'list', params: {} }]) && JSON.stringify(vcards[0].links) === JSON.stringify([{ label: '全部', view: 'list', params: {} }]), vcards.map((c) => c.links));
+  const mixed = v.recordCards(data, { title_col: 't', links: [{ col: 'url', label: '查看依据' }, { view: 'detail', params: { owner: 'who' }, label: '看明细' }] }, data.rows.map((r) => [srv.safeLink(r.url), null]));
+  ok('网址链接和下钻链接可以混用：服务端给下钻那一位 null 不影响网址链接', mixed[1].links[0].href === 'https://ok.example/x' && mixed[1].links[1].view === 'detail');
+  ok('下钻值是对象（不是文字、数字、布尔）：不给链接', v.recordCards({ columns: data.columns, rows: [{ t: 'x', who: { a: 1 } }], truncated: false }, { title_col: 't', links: [{ view: 'detail', params: { owner: 'who' }, label: '看明细' }] })[0].links.length === 0);
   const recSrc = (await import('node:fs')).readFileSync(new URL('../web/src/bench-blocks/Records.tsx', import.meta.url), 'utf8');
   ok('记录卡组件不用 innerHTML、链接带 noopener noreferrer 和新窗口、悬停和读屏给主机名', !/dangerouslySetInnerHTML|\.innerHTML\s*=/.test(recSrc) && /rel="noopener noreferrer"/.test(recSrc) && /target="_blank"/.test(recSrc) && /title=\{`打开 \$\{l\.host\}`\}/.test(recSrc) && /aria-label=\{`\$\{l\.label\}（打开 \$\{l\.host\}）`\}/.test(recSrc));
+  ok('下钻链接走站内路由（同页打开、不另开窗），没给拼地址的办法时不画', /<Link key=\{i\} className="wm-rec-link" to=\{to as string\} data-testid="rec-view-link">/.test(recSrc) && /filter\(\(x\) => !\('view' in x\.l\) \|\| x\.to\)/.test(recSrc));
 }
 
 console.log('图片列（docs/image-step1.md 用例 9）');

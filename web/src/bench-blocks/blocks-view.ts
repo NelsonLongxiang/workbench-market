@@ -299,9 +299,11 @@ export function safeLink(v: unknown): { href: string; host: string } | null {
 /** image：图片列的原值（格子里的链接）；有它时卡片上画缩略图，不画 text */
 export type RecordField = { name: string; label: string; text: string; empty: boolean; image?: string };
 export type RecordBadge = { text: string; tone: 'success' | 'warning' | 'danger' | 'default'; undefinedValue: boolean };
-export type RecordLink = { label: string; href: string; host: string } | { label: string; invalid: true };
+/** 链接三种：来源网址（href/host）、来源地址无效（invalid）、跳到本台另一份视图并带这一行的筛选（view/params，#1118） */
+export type RecordLink = { label: string; href: string; host: string } | { label: string; invalid: true } | { label: string; view: string; params: Record<string, string> };
+export type RecordLinkSpec = { col: string; label: string } | { view: string; params?: Record<string, string>; label: string };
 export type RecordCard = { key: string; title: string; badges: RecordBadge[]; date: string | null; fields: RecordField[]; details: RecordField[]; links: RecordLink[] };
-export type RecordsSpec = { title_col: string; badges?: string[]; fields?: string[]; details?: string[]; date_col?: string; links?: { col: string; label: string }[]; value_labels?: unknown };
+export type RecordsSpec = { title_col: string; badges?: string[]; fields?: string[]; details?: string[]; date_col?: string; links?: RecordLinkSpec[]; value_labels?: unknown };
 
 const fmtDate = (v: unknown, kind: CellKind): string => {
   if (typeof v !== 'string' || !v) return '未填';
@@ -342,6 +344,16 @@ export function recordCards(data: BlockData | null | undefined, spec: RecordsSpe
     const date = spec.date_col ? fmtDate(row[spec.date_col], dc ? cellKind(dc) : 'date') : null;
     const rowTargets = Array.isArray(targets[i]) ? targets[i] as unknown[] : [];
     const links = (spec.links ?? []).map((l, li): RecordLink | null => {
+      if ('view' in l) {
+        // 台内下钻：筛选值取这一行的列；有一项是空的（或不是文字、数字、布尔）就不给这条链接，免得跳过去看到的是没筛的全部
+        const params: Record<string, string> = {};
+        for (const [name, c] of Object.entries(l.params ?? {})) {
+          const v = row[c];
+          if (v === null || v === undefined || v === '' || (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean')) return null;
+          params[name] = String(v);
+        }
+        return { label: l.label, view: l.view, params };
+      }
       const raw = row[l.col];
       if (raw === null || raw === undefined || raw === '') return null; // 这一行没有这项来源：不显示
       const server = rowTargets[li] as { href?: unknown } | null | undefined;
