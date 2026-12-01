@@ -128,7 +128,7 @@ const FAST_UNITS = [
   'embed-guard-unit.mjs', 'home-ui-unit.mjs', 'host-decision-unit.mjs',
   'identity-status-unit.mjs', 'knowledge-startup-line-unit.mjs', 'knowledge-ui-unit.mjs',
   'login-href-unit.mjs', 'market-ui-unit.mjs', 'names-ui-unit.mjs',
-  'odoo-compat-unit.mjs', 'owner-pending-unit.mjs', 'page-paths-unit.mjs',
+  'odoo-compat-unit.mjs', 'page-paths-unit.mjs',
   'personal-tokens-ui-unit.mjs', 'portal-logins-unit.mjs', 'remember-ui-unit.mjs',
   'report-image-unit.mjs', 'report-page-unit.mjs', 'review-ui-unit.mjs',
   'session-watch-unit.mjs', 'tag-status-color-unit.mjs', 'task-graph-unit.mjs',

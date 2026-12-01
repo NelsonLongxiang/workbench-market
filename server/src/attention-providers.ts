@@ -14,7 +14,6 @@
  *   reply-rejected    没有旧接口：答复、打回任务被节点拒收（reply:rejected）  建立人本人 + 持有管理层授予的人（不认管理门）  提问（只提醒，没有答法）
  *   sop-runs          POST /api/sop/runs/:id/finish（派进来的 run 验收）  完成接口里不靠上传令牌的那两条（管理员、本机命令行）  验收
  *   tasks             GET /api/tasks（统一待办）                tasksReadAccess(adminHeaderOk) 审核
- *   owner-pending     GET /api/workbenches/:id/vars（看板台）  vars 接口的读门                提问
  *   principal-pending GET /api/principals/pending              主体路由的管理门               授权
  *   work-items        没有旧接口：验收 = ready（看得到这件事项的人）；过目 = held（负责人；团队没有负责人时管理层代办）  验收 / 过目
  *   bench-mcp         GET /api/bench-views/<台>/mcp-grants（台上的 MCP 授予申请）  那组路由自己的门（benchMcpDecider：先拒管理口令，再按「拍板」问判定）  授权
@@ -30,11 +29,9 @@ import { svc } from './context.ts';
 import { identity } from './identity.ts';
 import { collectTasks } from './tasks.ts';
 import { tasksReadAccess } from './tasks-read-access.ts';
-import { listVars, workbenchScope } from './workbench-vars.ts';
 import { principalsAdmin, selfSignup } from './routes/principals.ts';
 import type { LocalAccountService } from './services/local-account.ts';
 import { sopRunAcceptance } from './routes/sop-run-lifecycle.ts';
-import { buildBoard, findBoardWorkbench, parseConfig, BOARD_PATH, type BoardVar } from './owner-pending.ts';
 import { openSeatAsks, rejectedReplies, SEAT_ASK_BATCH, SEAT_ASK_LIMIT } from './services/attention-sources.ts';
 import { benchMcpDecider, benchViewsConfig } from './routes/bench-views.ts';
 import { pendingBenchRequests } from './services/bench-mcp.ts';
@@ -70,8 +67,6 @@ export type AttentionDeps = {
   adminGuard: (req: express.Request, res: express.Response) => boolean;
   /** index.ts 的管理头判断（统一待办把它交给 tasksReadAccess） */
   adminHeaderOk: (req: express.Request) => boolean;
-  /** vars 接口的读门（createWorkbenchVars 交出的 authorizeRead） */
-  varsAuthorizeRead: (req: express.Request, res: express.Response, scope: ReturnType<typeof workbenchScope>) => Promise<unknown>;
 };
 
 /** 不落地的应答：旧守卫判不过时写的 403 写到这里，不进「关注」的应答 */
@@ -272,24 +267,6 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
             since: '', answers: [], link: t.link ?? null, object: t.project ?? '', // 统一待办的信封没有「什么时候开始」；统一待办页已退役（#664），没给链接的就不给
             kind: taskKind(t),
           }));
-      },
-    }),
-    provide({
-      source: 'owner-pending', label: '待属主看板',
-      list: async (req) => {
-        const list = (svc<WorkbenchService>('workbench').all() as { id: number; url: string }[]).map((w) => ({ id: w.id, url: w.url }));
-        const found = findBoardWorkbench(list, `http://${String(req.headers.host ?? 'localhost')}`);
-        // 先过读门，再看有没有看板台：没有看板台时也不对看不见的人说「没有」。看板台是外部台，读门只在按台令牌那一支用到台本身
-        const scope = 'error' in found ? { id: 0, cls: 'external' as const, slug: null } : workbenchScope(found.id);
-        if (!(await deps.varsAuthorizeRead(req, silentRes(), scope))) return null;
-        if ('error' in found) return [];
-        const vars = (await listVars(scope)).items as BoardVar[];
-        const config = parseConfig(vars.find((v) => v.key === 'config.owner'));
-        if (!config || 'error' in config) return [];
-        return buildBoard(vars, config).rows.filter((r) => r.status === 'open').map((r) => item({
-          source: 'owner-pending', source_id: r.no, category: 'ask', title: r.question,
-          waiting_for: r.source || r.waitingFor, since: r.firstRaised, answers: r.answerTakenBy ? [] : ['answer'], link: `${BOARD_PATH}#${r.no}`,
-        }));
       },
     }),
     provide({
