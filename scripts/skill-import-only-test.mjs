@@ -14,6 +14,8 @@
  *   7b 事务里失败（第一个已经写进库、第二个写库时撞唯一索引）：整个事务回滚，第一个的元数据和版本行都不留，它的快照也删掉
  *   8 jf 遗产点名：已登记的不再动
  *   9 #810 跨源同名的首版：dsh:twin 先导入之后，--only agents:twin 照样能导入，各落各的 slug 目录、摘要各自对得上
+ *  10 活动 WAL 下试跑（#783 统筹裁定 2026-12-01）：另一个连接在 WAL 里留着未 checkpoint 的已提交写入，试跑看得到它；
+ *     db、-wal 逐字节不变，库的逻辑内容、快照、报告不变。唯一豁免是 -shm：SQLite 读者必然登记读标记的协调索引文件
  *
  *   node scripts/skill-import-only-test.mjs
  */
@@ -196,6 +198,33 @@ try {
     && dirDigest(join(DATA, pathOf(after9.rows, 'agents:twin'))) === digestOf(after9.rows, 'agents:twin') && dirDigest(join(DATA, pathOf(after9.rows, 'dsh:twin'))) === digestOf(after9.rows, 'dsh:twin')
     && !existsSync(join(DATA, pathOf(after9.rows, 'agents:twin'), 'only-in-dsh.txt')), after9.rows.skill_versions.map((v) => v.snapshot_path));
   ok('9 dsh:twin 的行和快照一点没动', same(before9.rows.skill_versions.filter((v) => v.skill_id === idOf(before9.rows, 'dsh:twin')), after9.rows.skill_versions.filter((v) => v.skill_id === idOf(after9.rows, 'dsh:twin'))) && same(before9.tree.filter((p) => p.startsWith('dsh%3Atwin')), after9.tree.filter((p) => p.startsWith('dsh%3Atwin'))));
+  console.log('10 活动 WAL 下试跑：只豁免 -shm');
+  {
+    const dbPath = join(DATA, 'workbench-market.db');
+    const writer = new DatabaseSync(dbPath);
+    try {
+      writer.exec('PRAGMA wal_autocheckpoint = 0');
+      const mode = writer.prepare('PRAGMA journal_mode').get();
+      const id = writer.prepare('SELECT id FROM skills WHERE slug = ?').get('agents:shared-x').id;
+      const latest = writer.prepare('SELECT * FROM skill_versions WHERE skill_id = ? ORDER BY version DESC LIMIT 1').get(id);
+      const row = { ...latest, version: latest.version + 1, tree_digest: 'f'.repeat(64) };
+      delete row.id;
+      const cols = Object.keys(row);
+      // 已提交但留在 WAL 里：别的连接开着、不 checkpoint，模拟正在跑的服务
+      writer.prepare(`INSERT INTO skill_versions (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => row[c]));
+      const worldWal = snapshotOfWorld();
+      const files = () => Object.fromEntries(['', '-wal'].map((s) => [s || 'db', existsSync(dbPath + s) ? sha(readFileSync(dbPath + s)) : null]));
+      const walBytes = existsSync(dbPath + '-wal') ? statSync(dbPath + '-wal').size : 0;
+      const before = files();
+      const walDry = run(['--dry-run', '--only', 'agents:shared-x,agents:only-a']);
+      const after = files();
+      const plan = Object.fromEntries((walDry.out?.plans ?? []).map((p) => [p.slug, p]));
+      ok('10（准备）目标是 WAL、WAL 里有未 checkpoint 的已提交写入', String(mode?.journal_mode).toLowerCase() === 'wal' && walBytes > 0, { mode, walBytes });
+      ok('10 试跑看得到只在 WAL 里的那一行：shared-x 由 same 变成 changed，最新版本号对得上', walDry.status === 0 && plan['agents:shared-x']?.status === 'changed' && plan['agents:shared-x']?.latestVersion === row.version, walDry.raw);
+      ok('10 试跑前后 db、-wal 逐字节不变（-shm 是 SQLite 读者的协调索引，按裁定豁免、不断言）', before.db !== null && before['-wal'] !== null && same(before, after), { before, after });
+      ok('10 库的逻辑内容、快照目录、固定报告都不变', diffKeys(worldWal, snapshotOfWorld()).length === 0, diffKeys(worldWal, snapshotOfWorld()));
+    } finally { writer.close(); }
+  }
 } catch (e) {
   fail++;
   console.log(`  ✗ 跑不下去：${e?.stack ?? e}`);
