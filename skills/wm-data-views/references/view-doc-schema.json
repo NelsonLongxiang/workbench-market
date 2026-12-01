@@ -75,6 +75,11 @@
                       "items": {
                         "type": "object"
                       }
+                    },
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                      "description": "可选持久块key，同一视图内唯一；已绑定块用此key在移动后保持同一取数身份。不要改已有key。"
                     }
                   }
                 },
@@ -264,6 +269,11 @@
                       "items": {
                         "type": "object"
                       }
+                    },
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                      "description": "可选持久块key，同一视图内唯一；已绑定块用此key在移动后保持同一取数身份。不要改已有key。"
                     }
                   }
                 },
@@ -458,6 +468,11 @@
                     "column_labels": {
                       "type": "object",
                       "description": "列名 → 说明名；每列要有说明名（或数据集列定义里的 label）"
+                    },
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                      "description": "可选持久块key，同一视图内唯一；已绑定块用此key在移动后保持同一取数身份。不要改已有key。"
                     }
                   }
                 },
@@ -705,6 +720,11 @@
                     "empty_text": {
                       "type": "string",
                       "description": "没有记录时的说法（32 字以内）"
+                    },
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                      "description": "可选持久块key，同一视图内唯一；已绑定块用此key在移动后保持同一取数身份。不要改已有key。"
                     }
                   }
                 },
@@ -910,6 +930,11 @@
                       "items": {
                         "type": "object"
                       }
+                    },
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                      "description": "可选持久块key，同一视图内唯一；已绑定块用此key在移动后保持同一取数身份。不要改已有key。"
                     }
                   }
                 },
@@ -1104,6 +1129,11 @@
                     },
                     "area": {
                       "type": "boolean"
+                    },
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                      "description": "可选持久块key，同一视图内唯一；已绑定块用此key在移动后保持同一取数身份。不要改已有key。"
                     }
                   }
                 },
@@ -1291,6 +1321,11 @@
                     },
                     "donut": {
                       "type": "boolean"
+                    },
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                      "description": "可选持久块key，同一视图内唯一；已绑定块用此key在移动后保持同一取数身份。不要改已有key。"
                     }
                   }
                 },
@@ -1472,6 +1507,11 @@
                     },
                     "total": {
                       "description": "数值输出列、大于 0 的数字，或本台引用 { var: 键名 }"
+                    },
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                      "description": "可选持久块key，同一视图内唯一；已绑定块用此key在移动后保持同一取数身份。不要改已有key。"
                     }
                   }
                 },
@@ -1515,6 +1555,11 @@
                     "submit_label": {
                       "type": "string",
                       "description": "提交按钮的字（16 字以内）"
+                    },
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                      "description": "可选持久块key，同一视图内唯一；已绑定块用此key在移动后保持同一取数身份。不要改已有key。"
                     }
                   }
                 },
@@ -1757,6 +1802,11 @@
                     "column_labels": {
                       "type": "object",
                       "description": "列名 → 说明名"
+                    },
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                      "description": "可选持久块key，同一视图内唯一；已绑定块用此key在移动后保持同一取数身份。不要改已有key。"
                     }
                   }
                 },
@@ -1995,6 +2045,11 @@
                     "column_labels": {
                       "type": "object",
                       "description": "列名 → 说明名"
+                    },
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                      "description": "可选持久块key，同一视图内唯一；已绑定块用此key在移动后保持同一取数身份。不要改已有key。"
                     }
                   }
                 },
@@ -2241,6 +2296,11 @@
                     "column_labels": {
                       "type": "object",
                       "description": "列名 → 说明名"
+                    },
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                      "description": "可选持久块key，同一视图内唯一；已绑定块用此key在移动后保持同一取数身份。不要改已有key。"
                     }
                   }
                 }

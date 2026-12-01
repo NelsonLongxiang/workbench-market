@@ -102,6 +102,7 @@ const BLOCK_ONEOF: Schema[] = Object.entries(VIEW_DOC_CONTRACT.blocks).map(([t, 
   const props: Record<string, Schema> = {};
   for (const k of c.keys) {
     if (k === 'type') props.type = { type: 'string', enum: [t] };
+    else if (k === 'key') props.key = { type: 'string', pattern: VIEW_DOC_CONTRACT.viewKeyPattern, description: '可选持久块key，同一视图内唯一；已绑定块用此key在移动后保持同一取数身份。不要改已有key。' };
     else if (k === 'title') props.title = { type: 'string', description: '标题（64 字以内）' };
     else if (k === 'span') props.span = { type: 'integer', minimum: 1, maximum: 12, description: '12 栏网格里占几栏' };
     else { const p = extra[k]; if (!p) throw new Error(`view_put 契约 ${t}.${k} 缺字段说明`); props[k] = p; }
