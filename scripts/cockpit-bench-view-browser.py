@@ -137,16 +137,21 @@ with sync_playwright() as p:
     print('五、连着改两个共用筛选（第一次取数还没回来就改第二个）')
     flags['two'] = True
     inp.click(); inp.fill('2026-01'); inp.press('Enter'); pg.mouse.click(800, 26)  # 换回去重取一次：这一回视图认「区域」了
+    # 两份视图都把这一回的结果收下（都显示 63，也就都知道自己认「区域」）才往下。每份视图只按它最后收下的结果里认的筛选项传值；
+    # 只等顶上出现「区域」的话一份收下就够了，另一份的应答要是晚到、又被下面改月份作废，它到放行前都不知道认「区域」，取数就不带——这是间歇红的来源
+    pg.wait_for_function("() => { const s = [...document.querySelectorAll('[data-testid=ck-bench-view] [data-bb=stat]')]; return s.length === 2 && s.every((e) => e.innerText.includes('63')); }")
     pg.wait_for_selector('[data-testid=ck-bv-filters] [data-filter=site]')
+    VIEWS = {('synth-a', 'board'), ('synth-b', 'main')}
+    def held_views(pred): return {(bn, v) for _, bn, v, ps in held if pred(ps)}
     flags['hold'] = True; held.clear(); before = len(renders)
     inp.click(); inp.fill('2026-03'); inp.press('Enter'); pg.mouse.click(800, 26)
-    for _ in range(250):  # 等到改月份引起的取数确实压在半路，等不到就失败
-        if any(ps.get('month') == '2026-03' for _, _, _, ps in held): break
+    for _ in range(250):  # 等到改月份引起的两份取数都确实压在半路，等不到就失败
+        if VIEWS <= held_views(lambda ps: ps.get('month') == '2026-03'): break
         pg.wait_for_timeout(20)
-    check('（前提）改了月份：取数压在半路还没回来', any(ps.get('month') == '2026-03' for _, _, _, ps in held), [h[3] for h in held])
+    check('（前提）改了月份：两份的取数都压在半路还没回来', VIEWS <= held_views(lambda ps: ps.get('month') == '2026-03'), [h[1:] for h in held])
     site = pg.locator('[data-testid=ck-bv-filters] [data-filter=site] input'); site.fill('北区'); site.press('Enter')
-    for _ in range(250):
-        if any(ps.get('site') == '北区' for _, _, _, ps in held): break
+    for _ in range(250):  # 两份都发出带「区域」的取数才往下（原来有一份发出就停，另一份可能还在路上）
+        if VIEWS <= held_views(lambda ps: ps.get('site') == '北区'): break
         pg.wait_for_timeout(20)
     last = {}
     for _, bn, v, ps in held: last[(bn, v)] = ps
@@ -154,6 +159,11 @@ with sync_playwright() as p:
     flags['hold'] = False
     for route, bn, v, ps in held: fake(route, view_result(bn, v, ps))
     held.clear()
+    def last_render(): return {(bn, v): ps for bn, v, ps in renders}
+    for _ in range(250):  # 放行以后两份最后一次取数（不再压）都带着新月份和区域；页面不会把哪个参数丢在半路
+        if all(last_render().get(k, {}) == {'month': '2026-03', 'site': '北区'} for k in VIEWS): break
+        pg.wait_for_timeout(20)
+    check('放行以后：两份视图最后一次取数都是新月份加区域', all(last_render().get(k, {}) == {'month': '2026-03', 'site': '北区'} for k in VIEWS), last_render())
     check('放行以后：顶上一排两个框都是选的值', site.input_value() == '北区' and inp.input_value() == '2026-03', (inp.input_value(), site.input_value()))
     b.close()
 
