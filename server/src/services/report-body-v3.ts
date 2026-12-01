@@ -73,6 +73,20 @@ function reference(raw: unknown, path: string): Expression {
   };
 }
 
+/** Bounded, read-only access to a declared slot column; no live query or coercion. */
+function slotCell(raw: unknown, path: string): Expression {
+  if (!Array.isArray(raw) || raw.length !== 3) return fail('invalid_reference', path);
+  const [name, index, column] = raw;
+  if (typeof name !== 'string' || !ID.test(name) || typeof column !== 'string' || !ID.test(column)
+    || typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) return fail('invalid_reference', path);
+  return ({ slots }) => {
+    const slot = own(slots, name) ? slots[name] : undefined;
+    if (!slot || !slot.columns.some((c) => c.name === column)) return fail('missing_reference', path);
+    const row = slot.rows[index];
+    return row === undefined ? null : scalar(own(row, column) ? row[column] : undefined, path);
+  };
+}
+
 function formatter(v: Record<string, unknown>, operand: Expression, path: string): Expression {
   const style = v.$format;
   if (style !== 'date' && style !== 'number' && style !== 'percent' && style !== 'currency') return fail('invalid_format', path);
@@ -109,6 +123,14 @@ function expression(v: unknown, path: string, depth = 0): Expression {
   }
   if (!obj(v)) { const value = scalar(v, path); return () => value; }
   if (own(v, 'ref')) { object(v, ['ref'], path); return reference(v.ref, path + '/ref'); }
+  if (own(v, '$first')) {
+    object(v, ['$first', 'col'], path);
+    return slotCell([v.$first, 0, v.col], path);
+  }
+  if (own(v, '$cell')) {
+    object(v, ['$cell'], path);
+    return slotCell(v.$cell, path);
+  }
   if (own(v, '$format')) {
     object(v, ['$format', 'value', 'locale', 'currency', 'minimum_fraction_digits', 'maximum_fraction_digits'], path);
     return formatter(v, child(v.value, 'value'), path);
@@ -169,15 +191,32 @@ function bodyText(v: unknown, path: string): ReportText {
   return (context) => limitText(stringify(run(context), path), path);
 }
 
-function staticProp(v: unknown, path: string, depth = 0): void {
+/** Report table dictionaries use the view's bounded literal value-label contract. */
+export function checkValueLabels(labels: unknown, path: string): Record<string, Record<string, string | { text: string; tone?: string }>> {
+  const bad = (): never => fail('invalid_value_labels', path);
+  const labelText = (v: unknown) => typeof v === 'string' && v.trim().length > 0 && v.length <= 32;
+  if (!obj(labels) || Object.keys(labels).length > 12) return bad();
+  for (const map of Object.values(labels)) {
+    if (!obj(map) || !Object.keys(map).length || Object.keys(map).length > 50) return bad();
+    for (const [key, label] of Object.entries(map)) {
+      if (key.length > 64) return bad();
+      if (typeof label === 'string') { if (!labelText(label)) return bad(); }
+      else if (!obj(label) || Object.keys(label).some((k) => k !== 'text' && k !== 'tone') || !own(label, 'text') || !labelText(label.text)
+        || (label.tone !== undefined && !['success', 'warning', 'danger', 'default'].includes(label.tone as string))) return bad();
+    }
+  }
+  return labels as Record<string, Record<string, string | { text: string; tone?: string }>>;
+}
+
+function staticProp(v: unknown, path: string, depth = 0, literalKeys = false): void {
   if (depth > 6) fail('node_depth', path);
   if (Array.isArray(v)) {
     if (v.length > 100) fail('node_limit', path);
-    v.forEach((part, i) => staticProp(part, path + '/' + i, depth + 1));
+    v.forEach((part, i) => staticProp(part, path + '/' + i, depth + 1, literalKeys));
   } else if (obj(v)) {
     for (const [key, value] of Object.entries(v)) {
-      if (key.startsWith('$')) fail('unsupported_directive', path + '/' + key);
-      staticProp(value, path + '/' + key, depth + 1);
+      if (!literalKeys && key.startsWith('$')) fail('unsupported_directive', path + '/' + key);
+      staticProp(value, path + '/' + key, depth + 1, literalKeys);
     }
   } else scalar(v, path);
 }
@@ -199,7 +238,11 @@ export function compileV3Body(body: unknown): BodyNode[] {
     if (typeof type !== 'string' || !(depth === 0 && type === 'document' || own(REPORT_NODE_PROPS, type))) return fail('unsupported_node', path);
     const props = { ...object(element.props, type === 'document' ? [] : REPORT_NODE_PROPS[type as keyof typeof REPORT_NODE_PROPS], path + '/props') };
     for (const [name, value] of Object.entries(props)) {
-      if (name !== 'title' && name !== 'content') staticProp(value, path + '/props/' + name);
+      if (name === 'props' && props.component === 'table' && obj(value)) {
+        // Validate at publish as well as freeze; enum keys remain literal, including '$'.
+        if (own(value, 'value_labels')) checkValueLabels(value.value_labels, path + '/props/props/value_labels');
+        for (const [key, part] of Object.entries(value)) staticProp(part, path + '/props/props/' + key, 0, key === 'value_labels');
+      } else if (name !== 'title' && name !== 'content') staticProp(value, path + '/props/' + name);
     }
     const children = element.children === undefined ? [] : element.children;
     if (!Array.isArray(children) || children.length > 300 || (!['section', 'repeat', 'grid', 'document'].includes(type) && children.length)) return fail('invalid_children', path);

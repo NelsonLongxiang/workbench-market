@@ -1,6 +1,6 @@
 ---
 name: wm-reports
-version: 0.4.1
+version: 0.4.2
 description: 工作台市场报告编写。定义报告维度和模板、绑定台数据、生成冻结报告并回应论断。适用于编写 schema_version 2 或 3 模板、准备生成输入或查找报告入口。
 ---
 
@@ -397,8 +397,8 @@ v2 的 body 是有 id 的节点数组。第十二次上线起可用 v3：把 sch
 
 - 槽对应的视图块用 `=` 精确筛出要的行，统计卡要求槽里恰好一行。
 - 槽按 `max_rows` 取数，多一行整份报告就拒收。要「前 N 名」，由写入方先写一列名次，块再按名次 `<=` N 筛，做法见 wm-data-views 的 [数据视图设计指南](../wm-data-views/references/layout.md) 第八节。
-- 正文的 `$format` 只能格式化参数、字段和计算结果。数据槽引用返回的是数组，要显示格式化的单个数，放进 `stat`。
-- 报告里的 `table` 不支持 `value_labels`，代号会原样显示。给人看的取值要在写入时就写成说法，或者不放进报告表格。
+- 正文取单值用 `{"$first":"orders","col":"amount"}`，或零起始行号的 `{"$cell":["orders",0,"amount"]}`；二者只读本报告声明的槽列，不发新查询。可作为 `$format` 的 value，例如 `{"$format":"number","value":{"$first":"orders","col":"amount"},"maximum_fraction_digits":2}`。空槽／不存在的行返回 null，直接写正文为空；数值 `$format` 对 null 仍拒收，不自动变 0。
+- 报告 `table` 的 props 支持 `value_labels`，例如 `{"columns":["status"],"value_labels":{"status":{"verified":{"text":"已核验","tone":"success"}}}}`（前提是槽已声明 status 列）。说法可为字符串或 `{text,tone}`，取值和列须用字典自有键；未登记值原样回落。最多 12 列、每列 1～50 个取值、取值键 64 字、说法 1～32 字，tone 为 success／warning／danger／default。服务端冻结表格副本中的翻译文字及 props 字典，不改原槽值；已存报告不受后改标签影响，tone 元数据保留。
 
 ## 3. 绑定台数据
 
