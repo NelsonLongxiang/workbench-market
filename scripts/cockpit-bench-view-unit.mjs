@@ -20,6 +20,11 @@ ok('按名字传值：只带这份视图认的、非空的', eq(paramsFor(fa, va
 ok('没有视图认的名字、空值，从共用的值里去掉', eq(pruneParams(merged, value), { month: '2026-01', q: '泵' }));
 
 const fc = filtersOf({ blocks: [{ type: 'stat' }, { type: 'filter-bar', fields: [{ name: 'region', kind: 'select', options: ['东区'] }] }], filters: [{ name: 'region', kind: 'select', label: '区域' }, { name: 'month', kind: 'month', label: '月份' }] });
+// #1118 1b R2：筛选栏块的 value_labels 带进驾驶舱合并的那一排：文本选项换成 { value, label }，值仍原文；没配的、继承键照原样
+const fl = filtersOf({ blocks: [{ type: 'filter-bar', fields: [{ name: 'stage', kind: 'select', options: ['p0', 'p1', 'toString', { value: 'x', label: '叉' }] }], value_labels: { stage: { p0: '首单', p1: { text: '复购', tone: 'success' } } } }] });
+ok('驾驶舱筛选：块的 value_labels 把选项换成说法、值仍原文；没配的、继承键、已写成对象的照原样', eq(fl[0].options, [{ value: 'p0', label: '首单' }, { value: 'p1', label: '复购' }, 'toString', { value: 'x', label: '叉' }]));
+ok('驾驶舱筛选：合并后先出现的那份视图的说法生效', eq(mergeFilters([fl, filtersOf({ blocks: [{ type: 'filter-bar', fields: [{ name: 'stage', kind: 'select', options: ['p0'] }] }] })])[0].options[0], { value: 'p0', label: '首单' }));
+ok('没有 value_labels：选项原样（和原来一样）', eq(filtersOf({ blocks: [{ type: 'filter-bar', fields: [{ name: 'stage', kind: 'select', options: ['p0'] }] }] })[0].options, ['p0']));
 ok('筛选项先从筛选栏块里取（带选项），块里没有的从 filters 补，同名不重复', eq(fc, [{ name: 'region', kind: 'select', options: ['东区'] }, { name: 'month', kind: 'month', label: '月份' }]));
 ok('那一排显示的值：各份视图生效的值（缺省值在里面），同名先出现的说了算，人选的盖在上面', eq(shownParams([{ month: '2026-02', a: '' }, { month: '2026-01', q: 'x' }], { q: 'y' }), { month: '2026-02', q: 'y' }) && eq(shownParams([], {}), {}));
 

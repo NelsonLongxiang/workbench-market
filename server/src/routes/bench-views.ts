@@ -409,7 +409,7 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   app.post('/api/bench-views/:bench/datasets/:name/restore', { action: 'bench-store.dataset-restore', kind: 'decide', statusNotVerdict: NOT_VERDICT }, lifecycleConfirm('restore'));
   app.post('/api/bench-views/:bench/reports', { action: 'bench-store.report-generate', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.report-generate', async (req, res, s, actor, fence) => {
     const out = await generateReport(benchOf(req), s, req.body, actor, Date.now(), fence!, { galleryBase: deps.imageGalleryBase ?? null });
-    res.status(201);
+    res.status('dry_run' in out ? 200 : 201); // 试算没有建出东西：200
     return out;
   }));
   app.get('/api/bench-views/:bench/reports', { action: 'bench-store.report-read', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.report-read', (req, _res, s) => {

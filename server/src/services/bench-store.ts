@@ -353,6 +353,7 @@ export class BenchStore {
   reportSlots(...a: Parameters<Core['reportSlots']>): ReturnType<Core['reportSlots']> { return this.rpc('reportSlots', a); }
   reportInsert(...a: Parameters<Core['reportInsert']>): ReturnType<Core['reportInsert']> { return this.rpc('reportInsert', a); }
   reportGet(...a: Parameters<Core['reportGet']>): ReturnType<Core['reportGet']> { return this.rpc('reportGet', a); }
+  reportSupersedeCheck(...a: Parameters<Core['reportSupersedeCheck']>): ReturnType<Core['reportSupersedeCheck']> { return this.rpc('reportSupersedeCheck', a); }
   reportList(...a: Parameters<Core['reportList']>): ReturnType<Core['reportList']> { return this.rpc('reportList', a); }
   reportCounts(): ReturnType<Core['reportCounts']> { return this.rpc('reportCounts', []); }
   responseInsert(...a: Parameters<Core['responseInsert']>): ReturnType<Core['responseInsert']> { return this.rpc('responseInsert', a); }
