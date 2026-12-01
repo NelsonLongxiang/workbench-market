@@ -77,6 +77,8 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
+  // #1118 记录卡行内下钻：只跳入口清单里有的视图，地址走 5a 的路径页签写法（reports 同名视图仍回旧 query）
+  const viewHref = (v: string, p: Record<string, string>) => (entry.views.some((x) => x.key === v) ? toViewPath(entry, cardId, v, p) : null);
   const go = (v: string, p: Record<string, string>) => {
     if (viewKey !== undefined) nav(toViewPath(entry, cardId, v, p));
     else setQ(new URLSearchParams(toQuery(entry, v, p)), { replace: false });
@@ -117,7 +119,7 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
         {s.phase === 'loading' ? <div className="wm-dash-card" data-testid="bench-page-loading"><Skeleton active paragraph={{ rows: 6 }} /></div>
           : s.phase === 'off' ? <div className="wm-bp-state" data-testid="bench-page-off"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={BENCH_VIEWS_OFF} /></div>
             : s.phase === 'error' ? <div className="wm-bp-state" data-testid="bench-page-error"><Result status="warning" title={s.text} extra={<Button onClick={() => { setS({ phase: 'loading' }); void load(); }}>再试一次</Button>} /></div>
-              : <TocLayout entries={viewTocEntries(s.result.blocks)}><BenchView result={s.result} tableBench={cardId} imageBench={cardId} tableDisabled={refreshing || s.requestKey !== key} frame="card" filterValue={params} onParams={(p) => go(view, p)} onSubmit={submit} /></TocLayout>}
+              : <TocLayout entries={viewTocEntries(s.result.blocks)}><BenchView result={s.result} tableBench={cardId} imageBench={cardId} viewHref={viewHref} tableDisabled={refreshing || s.requestKey !== key} frame="card" filterValue={params} onParams={(p) => go(view, p)} onSubmit={submit} /></TocLayout>}
         <BackToTop />
       </main>
     </div>

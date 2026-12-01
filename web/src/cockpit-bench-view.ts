@@ -14,12 +14,32 @@ export const MAX_VIEW_PANELS = 24;
 export type ViewFilter = { name: string; kind: 'month' | 'date' | 'select' | 'search'; label?: string; options?: (string | { value: string; label: string })[] };
 const KINDS = new Set(['month', 'date', 'select', 'search']);
 
+/** 下拉文本选项按 value_labels 换成 { value, label }；规则同 bench-blocks/blocks-view.ts 的 valueLabel（只认自有键，说法是非空文字或带非空 text 的对象），这里不引值所以各写一份 */
+function labeledOptions(field: string, options: unknown[], labels: unknown): unknown[] {
+  const own = (o: unknown, k: string) => !!o && typeof o === 'object' && Object.hasOwn(o, k);
+  const map = own(labels, field) ? (labels as Record<string, unknown>)[field] : undefined;
+  return options.map((o) => {
+    if (typeof o !== 'string' || !own(map, o)) return o;
+    const hit = (map as Record<string, unknown>)[o];
+    const text = typeof hit === 'string' ? hit : hit && typeof hit === 'object' && typeof (hit as { text?: unknown }).text === 'string' ? (hit as { text: string }).text : '';
+    return text ? { value: o, label: text } : o;
+  });
+}
+
 /** 一份取数应答认哪些筛选项：从它的筛选栏块里取（带着下拉的选项）；应答里另有一份 filters（只有名字、种类、显示名），块里没有的从那里补。
  *  只留写法对的（有名字、种类认识），同名只留先出现的 */
 export function filtersOf(result: unknown): ViewFilter[] {
   const r = result as { filters?: unknown; blocks?: unknown } | null;
   const raw: unknown[] = [];
-  if (Array.isArray(r?.blocks)) for (const b of r.blocks) { const o = b as { type?: unknown; fields?: unknown } | null; if (o?.type === 'filter-bar' && Array.isArray(o.fields)) raw.push(...o.fields); }
+  // #1118：筛选栏块的 value_labels（字段名 → 取值 → 说法）在这里就把文本选项换成 { value, label }，合并到驾驶舱那一排后下拉照说法显示、值仍是原文
+  if (Array.isArray(r?.blocks)) for (const b of r.blocks) {
+    const o = b as { type?: unknown; fields?: unknown; value_labels?: unknown } | null;
+    if (o?.type !== 'filter-bar' || !Array.isArray(o.fields)) continue;
+    for (const f of o.fields) {
+      const fo = f as Record<string, unknown> | null;
+      raw.push(fo && typeof fo.name === 'string' && Array.isArray(fo.options) && o.value_labels !== undefined ? { ...fo, options: labeledOptions(fo.name, fo.options, o.value_labels) } : f);
+    }
+  }
   if (Array.isArray(r?.filters)) raw.push(...r.filters);
   const out: ViewFilter[] = [], seen = new Set<string>();
   for (const f of raw) {

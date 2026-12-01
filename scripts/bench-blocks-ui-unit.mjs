@@ -38,6 +38,28 @@ m = v.toSeries(tooMany, 'm', 'a', 'r');
 ok('系列超过 5 个：留前 4 个，其余并成「其他」并相加', m.merged && m.series.length === v.MAX_SERIES && m.series[4].name === v.OTHER && m.series[4].values[0] === 5 + 6 + 7, m.series);
 ok('没有数据：空的类目和系列，不抛错', v.toSeries(null, 'm', 'a').categories.length === 0 && v.toSeries({ columns: [], rows: [] }, 'm', ['a']).series.length === 0);
 ok('列名撞上对象原型上的名字不出怪事', v.toSeries({ columns: [], rows: [{ constructor: 'k', toString: 3 }] }, 'constructor', 'toString').series[0].values[0] === 3);
+// #1118 1b：横轴类目、拆系列的名字按 value_labels 显示说法；分组仍按原值
+{
+  const band = { columns: [col('b', 'text'), col('r', 'text'), col('n', 'integer')], rows: [{ b: 'lt10', r: 'e', n: 1 }, { b: 'ge10', r: 'w', n: 2 }, { b: 'lt10', r: 'w', n: 3 }, { b: 'odd', r: null, n: 4 }] };
+  const L = { b: { lt10: '少于 10', ge10: { text: '10 及以上', tone: 'success' } }, r: { e: '东区', w: '西区' } };
+  const lm = v.toSeries(band, 'b', 'n', 'r', L);
+  ok('横轴类目照说法（文字或带颜色的说法都取文字）；没配的照原值', lm.categories.join() === '少于 10,10 及以上,odd', lm.categories);
+  ok('拆系列的名字照说法；空值仍叫「（空）」；数值照原值相加', lm.series.map((s) => `${s.name}:${s.values.map((x) => x ?? '_').join('/')}`).join() === '东区:1/_/_,西区:3/2/_,（空）:_/_/4', lm.series);
+  const same = v.toSeries({ columns: [], rows: [{ b: 'a', n: 1 }, { b: 'c', n: 2 }] }, 'b', 'n', undefined, { b: { a: '同一句', c: '同一句' } });
+  ok('两个取值配了同一句说法：仍各自一格，不合并', same.categories.length === 2 && same.series[0].values.join() === '1,2', same);
+  ok('不给 value_labels：和原来一样', v.toSeries(band, 'b', 'n').categories.join() === 'lt10,ge10,odd');
+  // R1：两个系列原值配了同一句说法：仍是两个系列、不相加；显示名带原值区分
+  const twin = v.toSeries({ columns: [], rows: [{ b: 'x', r: 'e', n: 1 }, { b: 'x', r: 'w', n: 2 }] }, 'b', 'n', 'r', { r: { e: '同一区', w: '同一区' } });
+  ok('两个系列原值同一说法：两个系列各自的值，名字带原值区分', twin.series.map((s) => `${s.name}:${s.values.join()}`).join('|') === '同一区（e）:1|同一区（w）:2', twin.series);
+  const clash = v.toSeries({ columns: [], rows: [{ b: 'x', r: 'a', n: 1 }, { b: 'x', r: 'b', n: 2 }, { b: 'x', r: null, n: 3 }, { b: 'x', r: 'z', n: 4 }] }, 'b', 'n', 'r', { r: { a: 'b', z: '（空）' } });
+  ok('说法撞上另一行的原值、撞上「（空）」：都不合并，各自带原值区分', clash.series.length === 4 && clash.series.map((s) => s.values[0]).join() === '1,2,3,4' && new Set(clash.series.map((s) => s.name)).size === 4, clash.series);
+  const six = v.toSeries({ columns: [], rows: ['a', 'b', 'c', 'd', 'e', 'f'].map((r, i) => ({ b: 'x', r, n: i + 1 })) }, 'b', 'n', 'r', { r: { a: '同', b: '同' } });
+  ok('同说法不减少系列数：六个原值仍并出「其他」', six.merged && six.series.length === v.MAX_SERIES);
+  const catTwin = v.toSeries({ columns: [], rows: [{ b: 'a', n: 1 }, { b: 'c', n: 2 }] }, 'b', 'n', undefined, { b: { a: '同一句', c: '同一句' } });
+  ok('类目同说法：显示名带原值区分，点图反查不会落到另一格', catTwin.categories.join() === '同一句（a）,同一句（c）');
+  ok('下拉选项：文本照说法显示、值仍是原文；{value,label} 照用；不认识的项丢掉', JSON.stringify(v.filterOptions('stage', ['p0', 'p9', { value: 'x', label: '叉' }, 5, null], { stage: { p0: '首单' } })) === JSON.stringify([{ value: 'p0', label: '首单' }, { value: 'p9', label: 'p9' }, { value: 'x', label: '叉' }]));
+  ok('下拉选项：说法表里继承来的键不当说法', v.filterOptions('stage', ['toString'], { stage: {} })[0].label === 'toString');
+}
 
 console.log('饼');
 let p = v.toSlices({ columns: [], rows: [{ k: '甲', n: 3 }, { k: '乙', n: 7 }, { k: '甲', n: 2 }, { k: '丙', n: 0 }, { k: '丁', n: -4 }, { k: '戊', n: 'x' }] }, 'k', 'n');
@@ -167,8 +189,16 @@ ok('表格组件的表头经 tableHead，没有「label || name」的兜底', /t
   ok('服务端核出来的地址和页面核出来的不是同一个：当无效', mismatch[0].links[0].invalid === true);
   ok('长文字（超过 120 字或有换行）先收起', v.isLongText('x'.repeat(121)) && v.isLongText('a\nb') && !v.isLongText('短'));
   ok('记录卡缺省占一整行', v.snapSpan(undefined, 'records') === 12);
+  // #1118 5b：跳到本台另一份视图，筛选值取这一行；值空就不给链接（免得跳过去是没筛的全部）
+  const vspec = { title_col: 't', links: [{ view: 'detail', params: { owner: 'who', day: 'day' }, label: '看明细' }, { view: 'list', label: '全部' }] };
+  const vcards = v.recordCards(data, vspec, undefined);
+  ok('行内下钻：带这一行的筛选值；有一项为空就不给这条链接；不带 params 的照给', JSON.stringify(vcards[1].links) === JSON.stringify([{ label: '看明细', view: 'detail', params: { owner: '合成乙', day: '2026-11-21' } }, { label: '全部', view: 'list', params: {} }]) && JSON.stringify(vcards[0].links) === JSON.stringify([{ label: '全部', view: 'list', params: {} }]), vcards.map((c) => c.links));
+  const mixed = v.recordCards(data, { title_col: 't', links: [{ col: 'url', label: '查看依据' }, { view: 'detail', params: { owner: 'who' }, label: '看明细' }] }, data.rows.map((r) => [srv.safeLink(r.url), null]));
+  ok('网址链接和下钻链接可以混用：服务端给下钻那一位 null 不影响网址链接', mixed[1].links[0].href === 'https://ok.example/x' && mixed[1].links[1].view === 'detail');
+  ok('下钻值是对象（不是文字、数字、布尔）：不给链接', v.recordCards({ columns: data.columns, rows: [{ t: 'x', who: { a: 1 } }], truncated: false }, { title_col: 't', links: [{ view: 'detail', params: { owner: 'who' }, label: '看明细' }] })[0].links.length === 0);
   const recSrc = (await import('node:fs')).readFileSync(new URL('../web/src/bench-blocks/Records.tsx', import.meta.url), 'utf8');
   ok('记录卡组件不用 innerHTML、链接带 noopener noreferrer 和新窗口、悬停和读屏给主机名', !/dangerouslySetInnerHTML|\.innerHTML\s*=/.test(recSrc) && /rel="noopener noreferrer"/.test(recSrc) && /target="_blank"/.test(recSrc) && /title=\{`打开 \$\{l\.host\}`\}/.test(recSrc) && /aria-label=\{`\$\{l\.label\}（打开 \$\{l\.host\}）`\}/.test(recSrc));
+  ok('下钻链接走站内路由（同页打开、不另开窗），没给拼地址的办法时不画', /<Link key=\{i\} className="wm-rec-link" to=\{to as string\} data-testid="rec-view-link">/.test(recSrc) && /filter\(\(x\) => !\('view' in x\.l\) \|\| x\.to\)/.test(recSrc));
 }
 
 console.log('图片列（docs/image-step1.md 用例 9）');
