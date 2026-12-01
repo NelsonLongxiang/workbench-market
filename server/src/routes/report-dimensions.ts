@@ -65,6 +65,11 @@ function onlyKeys(b: Record<string, unknown>, allowed: string[]): void {
   const extra = Object.keys(b).filter((k) => !allowed.includes(k));
   if (extra.length) throw new HttpError(400, `有不认识的键：${extra.map((k) => k.slice(0, 40)).join('、')}`, { code: 'unknown_key' });
 }
+/** activate：只收 true / false，不写等于 false（#1118 第 3 项） */
+const activateOf = (b: Record<string, unknown>): boolean => {
+  if (b.activate !== undefined && typeof b.activate !== 'boolean') throw new HttpError(400, 'activate 要写成 true 或 false', { code: 'report_template_activate_invalid' });
+  return b.activate === true;
+};
 const noteOf = (b: Record<string, unknown>, key: string): string => {
   if (b[key] === undefined) return '';
   if (typeof b[key] !== 'string') throw new HttpError(400, `${key} 要是一句话的字符串`, { code: 'report_template_note_invalid' });
@@ -160,26 +165,33 @@ export function registerReportDimensionRoutes(app: HttpService, deps: ReportDime
     const x = await existingSetter(req, res);
     if (!x) return;
     const b = bodyOf(req);
-    onlyKeys(b, ['body', 'note', 'sha256']);
+    onlyKeys(b, ['body', 'note', 'sha256', 'activate']);
     if (b.sha256 !== undefined && typeof b.sha256 !== 'string') throw new HttpError(400, 'sha256 要是模板正文的十六进制摘要', { code: 'report_template_sha256_mismatch' });
+    const activate = activateOf(b);
     const note = noteOf(b, 'note');
-    const r = dims().addTemplate(x.id, { body: b.body, note, sha256: typeof b.sha256 === 'string' ? b.sha256 : null }, x.w.actor, Date.now());
+    const input = { body: b.body, note, sha256: typeof b.sha256 === 'string' ? b.sha256 : null };
+    // #1118 第 3 项：activate: true 发版并生效一步办完；要复核的版本整笔 409，什么都不写
+    const r = activate ? dims().addTemplateAndActivate(x.id, input, x.w.actor, Date.now()) : dims().addTemplate(x.id, input, x.w.actor, Date.now());
     if (!r.ok) return void refused(res, r);
     logged('template-add', { id: x.id, version: r.template.version, kind: r.template.kind, sha256: r.template.sha256 }, x.w.actor.by);
-    res.status(201).json({ template: r.template });
+    if ('dimension' in r) logged('activate', { id: x.id, version: r.template.version }, x.w.actor.by);
+    res.status(201).json('dimension' in r ? { template: r.template, dimension: r.dimension } : { template: r.template });
   }));
 
   app.post('/api/report-dimensions/:id/templates/:version/review', { action: 'report.dimension-set', kind: 'decide', statusNotVerdict: SET_SCOPED }, route(async (req, res) => {
     const x = await existingSetter(req, res);
     if (!x) return;
     const b = bodyOf(req);
-    onlyKeys(b, ['note']);
+    onlyKeys(b, ['note', 'activate']);
+    const activate = activateOf(b);
     const note = noteOf(b, 'note');
     const version = versionOf(String(req.params.version ?? ''), 'path');
-    const r = dims().review(x.id, version, note, x.w.actor, Date.now());
+    // #1118 第 3 项：复核带 activate: true，复核通过即生效；生效判不过整笔回滚
+    const r = activate ? dims().reviewAndActivate(x.id, version, note, x.w.actor, Date.now()) : dims().review(x.id, version, note, x.w.actor, Date.now());
     if (!r.ok) return void refused(res, r);
     logged('template-review', { id: x.id, version }, x.w.actor.by);
-    res.json({ template: r.template });
+    if ('dimension' in r) logged('activate', { id: x.id, version }, x.w.actor.by);
+    res.json('dimension' in r ? { template: r.template, dimension: r.dimension } : { template: r.template });
   }));
 
   app.post('/api/report-dimensions/:id/activate', { action: 'report.dimension-set', kind: 'decide', statusNotVerdict: SET_SCOPED }, route(async (req, res) => {

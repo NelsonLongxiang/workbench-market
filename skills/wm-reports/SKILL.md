@@ -1,6 +1,6 @@
 ---
 name: wm-reports
-version: 0.4.2
+version: 0.4.3
 description: 工作台市场报告编写。定义报告维度和模板、绑定台数据、生成冻结报告并回应论断。适用于编写 schema_version 2 或 3 模板、准备生成输入或查找报告入口。
 ---
 
@@ -10,7 +10,7 @@ description: 工作台市场报告编写。定义报告维度和模板、绑定�
 
 ## 1. 定义维度和模板
 
-用有权的站内会话 POST /api/report-dimensions，填写 id、title 和适用领域的 area。维度先用 GET /api/report-dimensions/<维度> 读当前生效版和模板版本。发版用 POST /api/report-dimensions/<维度>/templates，把模板放在请求的 body 字段，另可写 note。发版追加版本。复核及激活完成后，再读 active_version 确认生效版。
+用有权的站内会话 POST /api/report-dimensions，填写 id、title 和适用领域的 area。维度先用 GET /api/report-dimensions/<维度> 读当前生效版和模板版本。发版用 POST /api/report-dimensions/<维度>/templates，把模板放在请求的 body 字段，另可写 note。发版追加版本。**换模板一步办完（不再需要单独调激活）**：只改版式、判据和某个复核过的版本一样时，发版带 `"activate": true` 直接生效；改了判据的版本先发版，作者以外的有权人复核时带 `"activate": true`，复核通过即生效。要复核而没复核的版本发版带 `activate` 会整笔 409，这一版不发。完成后再读 active_version 确认生效版。
 
 以下模板有一个 orders 槽，生成方填月份、摘要和至少一条结论。槽的 key 用于论断引用数据行，列的类型要和绑定视图的查询结果一致。
 
@@ -427,6 +427,8 @@ v2 的 body 是有 id 的节点数组。第十二次上线起可用 v3：把 sch
   }
 }
 ```
+
+模板换版后，槽（列、类型、键、行数上限）和参数两版一样时，台上的绑定在下次生成时自动跟到新版（追加一个绑定版本），不用重绑；槽或参数变了，生成返回 409 并列出变了的槽，再按下面重绑。
 
 已有绑定时，用当前绑定版本填写 base。请求体只有 base 和 slots，绑定自动对到当前生效的模板，写 template_version 会被拒。更改槽来源遇到 409 时按 [停用与重绑](../wm-data-views/SKILL.md#保持报告绑定有效) 处理。生成前核生效模板和当前绑定是否对应。
 

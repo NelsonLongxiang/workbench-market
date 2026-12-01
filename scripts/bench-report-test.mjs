@@ -11,7 +11,8 @@
  *   G4 （#8）论断：条数不在模板范围内、类别不认识、正文空、依据指报告里没有的行：400；合格的冻结下来，claim_key 是「类别-序号」
  *   G5 （#9）生成之后台里数据变了、视图改了版：已冻结的报告逐字不变；再生成一份，来源的视图版本、哈希、行数都不同
  *   G6 更正：supersedes 接链头成；接已经被更正过的 409；接别的事物 409；清单里标被谁更正了
- *   G7 模板换了版本（判据类、复核后生效）：旧绑定生成 409，要重新绑
+ *   G7 （#1118 第 3 项）发版/复核带 activate 一步生效（要复核的整笔 409 不发）；槽和参数没变时绑定自动跟到新版，槽变了 409 列出变了的槽；
+ *   G7 旧说明：模板换了版本（判据类、复核后生效）：旧绑定生成 409，要重新绑
  *   G8 读：管理层读得到清单和单份；普通员工 403；没登录 401；不存在的 404
  *   G9 （#17）删卡片：台库里只有报告也算有数据，409 的规模里有报告份数，不带正文
  *   R1 回应：理由必填、立场照模板、回应者／类别／位置由服务端填；R2 未处理的反驳（人的链头、改主意接链头、不分叉）；
@@ -273,18 +274,50 @@ try {
       'G6 更正链头成；再更正同一份（分叉）409；更正别的事物的 409；不存在的 404；清单里旧那份标着被谁更正了', { fix: fix.status, forked: forked.status, otherSubject: otherSubject.status, ghost: ghost.status, old });
   }
 
-  console.log('G7 模板换版');
+  console.log('G7 模板换版（#1118 第 3 项：一步生效、槽不变绑定自动跟上）');
   {
-    const t2 = await pub('monthly', { body: tpl({ claims: [{ kind: 'conclusion', label: '结论', min: 1, max: 1 }] }) });
-    await srv.call('POST', '/api/report-dimensions/monthly/templates/2/review', { ...sys, body: {} });
-    const ac2 = await cli('POST', '/api/report-dimensions/monthly/activate', { version: 2 });
-    const stale = await gen(boss, G({ subject: 'card:synth-orders@2026-11d' }));
-    const staleRebind = await bind(boss, BINDING, 3); // 保存视图已自动续版，旧 base 必须继续冲突。
-    const currentBinding = (await bv(boss, 'GET', '/synth-orders/reports/monthly/binding')).json?.binding;
-    const rebind = await bind(boss, BINDING, currentBinding.version);
-    const ok = await gen(boss, G({ subject: 'card:synth-orders@2026-11d' }));
-    check(t2.status === 201 && ac2.status === 200 && stale.status === 409 && staleRebind.status === 409 && rebind.status === 200 && rebind.json?.binding?.version === currentBinding.version + 1 && rebind.json?.binding?.template_version === 2 && ok.status === 201 && ok.json?.report?.template_version === 2,
-      'G7 模板换到第 2 版后，照第 1 版绑的生成 409；重新绑（第 2 版绑定）之后生成成，报告记模板第 2 版', { t2: t2.status, ac2: ac2.status, stale: stale.text?.slice(0, 160), rebind: rebind.status, ok: ok.status });
+    const tplStatus = async (v) => (await srv.call('GET', `/api/report-dimensions/monthly/templates/${v}`, boss)).status;
+    const pubBy = (opts, body) => srv.call('POST', '/api/report-dimensions/monthly/templates', { ...opts, body });
+    const bindingNow = async () => (await bv(boss, 'GET', '/synth-orders/reports/monthly/binding')).json?.binding;
+    const v2body = tpl({ claims: [{ kind: 'conclusion', label: '结论', min: 1, max: 1 }] });
+    // 另一个人（sys）先发判据变了的第 2 版、不生效；boss（属主）再发同判据的一版并带 activate：作者不只他一个，属主豁免不适用、也没人复核过——
+    // 整笔 409，第 3 版没写进去
+    const t2 = await pubBy(sys, { body: v2body });
+    const t2a = await pub('monthly', { body: v2body, activate: true });
+    const v3Missing = await tplStatus(3);
+    const badFlag = await pub('monthly', { body: v2body, activate: 'yes' });
+    const activeBefore = (await srv.call('GET', '/api/report-dimensions/monthly', boss)).json?.dimension?.active_version;
+    // 复核带 activate：boss 不是第 2 版的作者，复核通过即生效
+    const rv2 = await srv.call('POST', '/api/report-dimensions/monthly/templates/2/review', { ...boss, body: { activate: true } });
+    check(t2.status === 201 && t2.json?.template?.version === 2 && !t2.json?.dimension && t2a.status === 409 && /report_template_unreviewed/.test(t2a.text) && v3Missing === 404 && badFlag.status === 400
+        && activeBefore === 1 && rv2.status === 200 && rv2.json?.dimension?.active_version === 2,
+      'G7a 判据变了、没人复核的版本发版带 activate：409，这一版没发（第 3 版不存在），生效版不动；activate 写法不对 400；作者以外的人复核带 activate：复核通过即生效（第 2 版）', { t2: t2.status, t2a: t2a.text?.slice(0, 160), v3Missing, badFlag: badFlag.status, activeBefore, rv2: rv2.text?.slice(0, 160) });
+    // 槽和参数没变：照第 1 版绑的直接生成，绑定自动跟到第 2 版（追加一版、记生成的人）
+    const b1 = await bindingNow();
+    const carried = await gen(boss, G({ subject: 'card:synth-orders@2026-11d' }));
+    const b2 = await bindingNow();
+    const again = await gen(boss, G({ subject: 'card:synth-orders@2026-11e' }));
+    const b2b = await bindingNow();
+    check(b1?.template_version === 1 && carried.status === 201 && carried.json?.report?.template_version === 2 && b2?.version === b1.version + 1 && b2?.template_version === 2
+        && JSON.stringify(b2?.slots) === JSON.stringify(b1?.slots) && carried.json?.report?.binding_version === b2.version && again.status === 201 && b2b?.version === b2.version,
+      'G7b 模板换版但槽和参数没变：不用重绑，生成成（报告记模板第 2 版），绑定自动追加一版跟到第 2 版、槽原样；再生成不再追加', { b1: b1?.version, carried: carried.text?.slice(0, 160), b2: [b2?.version, b2?.template_version], b2b: b2b?.version });
+    // 只改版式（判据和复核过的第 2 版一样）：发版带 activate 一步生效
+    const t3 = await pubBy(sys, { body: { ...v2body, title: '合成·月度经营（新版式）' }, activate: true });
+    const g3 = await gen(boss, G({ subject: 'card:synth-orders@2026-11f' }));
+    check(t3.status === 201 && t3.json?.template?.kind === 'layout' && t3.json?.dimension?.active_version === 3 && g3.status === 201 && g3.json?.report?.template_version === 3,
+      'G7c 只改版式的版本：发版带 activate 一步生效（不用另调激活），随后生成记模板第 3 版', { t3: t3.text?.slice(0, 200), g3: g3.status });
+    // 槽变了：要重绑，逐项列出变了的槽；重绑之后照常
+    const v4body = tpl({ claims: [{ kind: 'conclusion', label: '结论', min: 1, max: 1 }], slots: { orders: { ...v2body.slots.orders, max_rows: 4 } } });
+    const t4 = await pub('monthly', { body: v4body });
+    const rv4 = await srv.call('POST', `/api/report-dimensions/monthly/templates/${t4.json?.template?.version}/review`, { ...sys, body: { activate: true } });
+    const bBefore4 = await bindingNow();
+    const stale = await gen(boss, G({ subject: 'card:synth-orders@2026-11g' }));
+    const bAfter4 = await bindingNow();
+    const rebind = await bind(boss, BINDING, bAfter4.version);
+    const ok = await gen(boss, G({ subject: 'card:synth-orders@2026-11g' }));
+    check(t4.status === 201 && rv4.json?.dimension?.active_version === 4 && stale.status === 409 && /report_binding_slots_changed/.test(stale.text) && /槽 orders/.test(stale.text)
+        && bAfter4?.version === bBefore4?.version && rebind.status === 200 && rebind.json?.binding?.template_version === 4 && ok.status === 201 && ok.json?.report?.template_version === 4,
+      'G7d 槽变了（行数上限）：生成 409，列出「槽 orders」，绑定不动；重新绑之后生成成，记模板第 4 版', { t4: t4.status, rv4: rv4.status, stale: stale.text?.slice(0, 200), rebind: rebind.status, ok: ok.status });
   }
 
   console.log('G8 读');

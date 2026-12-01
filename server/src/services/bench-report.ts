@@ -123,6 +123,27 @@ export async function bindReport(bench: BenchEntry, s: BenchStore, dimension: un
   return { binding: await s.reportBindingPut(dim.id, { base, template_version: dim.version, slots, actor, at: now, context }, fence) };
 }
 
+/** 键排好序的 JSON（比两版模板的槽和参数用；两边写法顺序不同也算一样） */
+const stableJson = (v: unknown): string => Array.isArray(v) ? `[${v.map(stableJson).join(',')}]`
+  : v && typeof v === 'object' ? `{${Object.keys(v as Record<string, unknown>).sort().map((k) => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`).join(',')}}` : JSON.stringify(v ?? null);
+/**
+ * 两版模板之间，绑定依赖的部分变了哪些（#1118 第 3 项）：每个槽（列、类型、键、行数上限等整条定义）、参数表。
+ * 空数组 = 绑定可以原样跟到新版；旧版读不到当作全变了
+ */
+export function templateSlotChanges(before: unknown, after: ReportTemplate): string[] {
+  const b = (before && typeof before === 'object' ? before : {}) as { slots?: Record<string, unknown>; parameters?: unknown };
+  const a = after as unknown as { slots?: Record<string, unknown>; parameters?: unknown };
+  if (!before) return ['旧版模板读不到'];
+  const out: string[] = [];
+  for (const name of [...new Set([...Object.keys(b.slots ?? {}), ...Object.keys(a.slots ?? {})])].sort()) {
+    if (!b.slots?.[name]) out.push(`槽 ${name}（新增）`);
+    else if (!a.slots?.[name]) out.push(`槽 ${name}（删了）`);
+    else if (stableJson(b.slots[name]) !== stableJson(a.slots[name])) out.push(`槽 ${name}`);
+  }
+  if (stableJson(b.parameters ?? {}) !== stableJson(a.parameters ?? {})) out.push('参数');
+  return out;
+}
+
 /** 图片的配置：图库前缀（WM_IMAGE_GALLERY_BASE，没配是 null），冻结时按它把相对路径还原成地址 */
 export type ReportImageConfig = { galleryBase: string | null };
 
@@ -153,7 +174,20 @@ export async function generateReport(bench: BenchEntry, s: BenchStore, body: unk
   const binding = await s.reportBindingGet(dim.id);
   if (!binding) throw new BenchError('conflict', '这个台还没有绑这个维度，先绑再生成');
   if (binding.disabled) throw new BenchError('conflict', '这个维度的报告生成已停用，先重新绑定');
-  if (binding.template_version !== dim.version) throw new BenchError('conflict', `模板已经换到第 ${dim.version} 版，绑定还是照第 ${binding.template_version} 版绑的，先重新绑`);
+  // #1118 第 3 项：模板换了版，但槽（列和类型）和参数两版一样——绑定自动跟到新版：追加一个绑定版本（记生成的人），不用重绑。
+  // 槽或参数变了才要重绑，并逐项列出变了的那些。试算只照新版核、不写这一版绑定
+  let bindingVersion = binding.version;
+  if (binding.template_version !== dim.version) {
+    const changed = templateSlotChanges(dims().template(dim.id, binding.template_version)?.body, dim.template);
+    if (changed.length) throw new BenchError('conflict', `模板已经换到第 ${dim.version} 版，绑定还是照第 ${binding.template_version} 版绑的；这些变了，要重新绑：${changed.join('、')}`, ['report_binding_slots_changed', ...changed]);
+    // 试算（#1118 第 4 项的 dry_run）不写这一版绑定；没有试算参数的版本里 dry_run 进不来（不认识的键 400），这里恒写
+    if ((b as { dry_run?: unknown }).dry_run !== true) {
+      const view = await s.getView();
+      const context = await s.reportBindingContext(binding.slots as Parameters<BenchStore['reportBindingContext']>[0]);
+      if (context.view !== (view?.version ?? 0)) throw new BenchError('conflict', '自动沿用绑定期间视图已改变，再试一次');
+      bindingVersion = (await s.reportBindingPut(dim.id, { base: binding.version, template_version: dim.version, slots: binding.slots, actor, at: now, context }, fence)).version;
+    }
+  }
   const slots = compiled(() => checkBinding(dim.template, binding.slots));
   const inputs = compiled(() => prepareInputs(dim.template, b.inputs));
   const { data, context } = await s.reportSlots(compiled(() => slotSpecs(dim.template, slots, inputs)));
@@ -161,7 +195,7 @@ export async function generateReport(bench: BenchEntry, s: BenchStore, body: unk
   await freezeImages(frozen.body, images);
   const text = JSON.stringify(frozen.body);
   const row = {
-    dimension_id: dim.id, template_version: dim.version, template_sha256: dim.sha256, binding_version: binding.version, subject: b.subject,
+    dimension_id: dim.id, template_version: dim.version, template_sha256: dim.sha256, binding_version: bindingVersion, subject: b.subject,
     inputs: JSON.stringify(inputs), body: text, sources: JSON.stringify(frozen.sources), content_sha256: sha256(text),
     producer: actor, producer_kind: kindOf(actor), supersedes, created_at: now,
   };
