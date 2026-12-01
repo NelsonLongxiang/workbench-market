@@ -1,5 +1,11 @@
 {
-  "note": "#1108 S1 全路由基线：node scripts/route-baseline-browser.mjs --record 重录；route 是 App.tsx 的登记写法，url 是实际打开的地址（{card} 是合成卡片 id）",
+  "note": "#1108 S1 全路由结构基线（只比路径、标题、主标题、data-testid 集合、脚本错误数；不比正文、样式、像素，带参数路由用不存在的对象或合成卡片，不是带数据的真页面）。node scripts/route-baseline-browser.mjs --record 重录；route 是 App.tsx 的登记写法，url 是实际打开的地址（{card} 是合成卡片 id）",
+  "dynamic": [
+    {
+      "expr": "route.path",
+      "note": "WEB_EXTENSIONS 构建期注入的扩展路由，随扩展目录变化；本基线不覆盖（未设扩展目录时为空）"
+    }
+  ],
   "routes": [
     {
       "route": "/",
@@ -232,7 +238,8 @@
         "wm-side",
         "wm-top"
       ],
-      "errors": 0
+      "errors": 0,
+      "known_unsettled": "驾驶舱 id 不存在时 Cockpit.tsx 走加载分支（!active），一直显示转圈、不给「不存在」的说法；页面修好后删掉这一项并重录"
     },
     {
       "route": "/market",
