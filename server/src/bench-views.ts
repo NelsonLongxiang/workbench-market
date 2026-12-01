@@ -35,7 +35,7 @@ export function safeLink(v: unknown): { href: string; host: string } | null {
 /** 表格和记录卡都在页面上分页：每页几条的上下限（两种块同一个口径） */
 export const PAGE_SIZE_MIN = 5, PAGE_SIZE_MAX = 200;
 /** 记录卡各部分最多几列 */
-export const RECORDS_LIMITS = { badges: 3, fields: 8, details: 12, links: 3, linkLabel: 12, emptyText: 32 } as const;
+export const RECORDS_LIMITS = { badges: 3, fields: 8, details: 12, links: 3, linkLabel: 12, emptyText: 32, linkParams: 6 } as const;
 const VIEW_KEY_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const FILTER_KINDS = ['month', 'date', 'select', 'search'];
 const MAX_VIEWS = 20, MAX_BLOCKS = 40, MAX_FIELDS = 40, MAX_FILTER_FIELDS = 12;
@@ -48,7 +48,7 @@ export const BLOCK_CONTRACT: Record<BlockType, { keys: readonly string[]; requir
   'filter-bar': { keys: ['type', 'title', 'span', 'fields'], required: ['type', 'fields'], note: 'fields 是 1～12 个筛选字段 { name, kind, label?, default?, options? }，kind 只有 month / date / select / search；查询里用 $名字 引用的参数要先在这里声明；只有 select 给 options（一组文本，或 { dataset, col } 取某列的不同取值）' },
   stat: { keys: ['type', 'title', 'span', 'query', 'value', 'unit', 'tone_rules'], required: ['type', 'value'], note: 'value 指向查询的一个输出列，或写本台引用 { var: 键名 }（此时不写 query，块独立取值）；tone_rules 按值着色，最多 2 条' },
   table: { keys: ['type', 'title', 'span', 'query', 'columns', 'page_size', 'value_labels', 'column_labels'], required: ['type', 'query'], note: 'columns 选显示哪些输出列；每列要有说明名（数据集列定义的 label 或 column_labels）；page_size 5～200；value_labels 是「列名 → 取值 → 说法」' },
-  records: { keys: ['type', 'title', 'span', 'query', 'title_col', 'badges', 'fields', 'details', 'date_col', 'links', 'page_size', 'value_labels', 'column_labels', 'empty_text'], required: ['type', 'query', 'title_col'], note: '每行一张卡片。title_col 是卡片标题列；badges 0～3 列显示成徽标（说法走 value_labels），fields 0～8 列一直可见，details 0～12 列收在「展开」里，date_col 是日期或时间列；这五处引用的列互不重复，每列要有说明名（数据集列定义的 label 或 column_labels）。links 0～3 个 { col, label }：col 的值是网址，只认 http(s)，卡片上只显示 label（12 字以内）；page_size 5～200；empty_text 是没有记录时的说法' },
+  records: { keys: ['type', 'title', 'span', 'query', 'title_col', 'badges', 'fields', 'details', 'date_col', 'links', 'page_size', 'value_labels', 'column_labels', 'empty_text'], required: ['type', 'query', 'title_col'], note: '每行一张卡片。title_col 是卡片标题列；badges 0～3 列显示成徽标（说法走 value_labels），fields 0～8 列一直可见，details 0～12 列收在「展开」里，date_col 是日期或时间列；这五处引用的列互不重复，每列要有说明名（数据集列定义的 label 或 column_labels）。links 0～3 个，两种写法：{ col, label } 的 col 值是网址，只认 http(s)；{ view, params?, label } 跳到本台另一份视图（页签），params 是「目标视图筛选栏的字段名 → 本块查询的输出列」（最多 6 个），取这一行的值带上筛选（#1118）。卡片上只显示 label（12 字以内）；page_size 5～200；empty_text 是没有记录时的说法' },
   bar: { keys: ['type', 'title', 'span', 'query', 'x', 'y', 'series', 'stacked', 'horizontal', 'tone_rules'], required: ['type', 'query', 'x', 'y'], note: 'x 是分类列，y 是 1～12 个数值列（或用 series 拆系列，不和多个 y 同用）；tone_rules 只用于单系列的柱子' },
   line: { keys: ['type', 'title', 'span', 'query', 'x', 'y', 'series', 'area'], required: ['type', 'query', 'x', 'y'], note: 'x 通常是时间列，y 是 1～12 个数值列；series 拆系列（不和多个 y 同用）；area 是面积填充' },
   pie: { keys: ['type', 'title', 'span', 'query', 'label', 'value', 'donut'], required: ['type', 'query', 'label', 'value'], note: 'label 是分类列，value 是数值列，donut 画环形' },
@@ -91,6 +91,13 @@ export function validateViewDoc(doc: unknown, datasets: Map<string, DatasetDef>)
   if (!isText(doc.title, 64)) errs.push('title 须为 1～64 个字符');
   if (!Array.isArray(doc.views) || !doc.views.length || doc.views.length > MAX_VIEWS) return [...errs, `views 须为 1～${MAX_VIEWS} 个视图的数组`];
   const seenKeys = new Set<string>();
+  // 各份视图的筛选栏字段：行内跳到别的页签（records 的 { view, params } 链接）时，params 只能写目标视图声明过的筛选字段
+  const viewFilters = new Map<string, Set<string>>();
+  for (const v of doc.views) if (isObj(v) && typeof v.key === 'string' && Array.isArray(v.blocks)) {
+    const names = new Set<string>();
+    for (const b of v.blocks) if (isObj(b) && b.type === 'filter-bar' && Array.isArray(b.fields)) for (const fd of b.fields) if (isObj(fd) && typeof fd.name === 'string') names.add(fd.name);
+    if (!viewFilters.has(v.key)) viewFilters.set(v.key, names);
+  }
   doc.views.forEach((view: unknown, vi: number) => {
     const vAt = `第 ${vi + 1} 个视图`;
     if (!isObj(view)) { errs.push(`${vAt} 须为对象`); return; }
@@ -294,16 +301,29 @@ export function validateViewDoc(doc: unknown, datasets: Map<string, DatasetDef>)
           const dc = typeof block.date_col === 'string' ? cols.find((c) => c.name === block.date_col) : undefined;
           if (dc && dc.type !== 'date' && dc.type !== 'datetime') errs.push(`${at}：date_col 指向的列 ${dc.name} 不是日期或时间`);
         }
-        // 来源链接：col 的值是网址（只认 http(s)，渲染时再核一次）；卡片上只显示 label
+        // 链接两种：{ col, label } 是来源网址（只认 http(s)，渲染时再核一次）；{ view, params?, label } 跳到本台另一份视图（#1118 行内下钻）。卡片上只显示 label
         if (block.links !== undefined) {
-          if (!Array.isArray(block.links) || block.links.length > RECORDS_LIMITS.links) errs.push(`${at}：links 须为 0～${RECORDS_LIMITS.links} 个 { col, label }`);
+          if (!Array.isArray(block.links) || block.links.length > RECORDS_LIMITS.links) errs.push(`${at}：links 须为 0～${RECORDS_LIMITS.links} 个 { col, label } 或 { view, params?, label }`);
           else block.links.forEach((l: unknown, li: number) => {
             const lAt = `${at}：links 第 ${li + 1} 个`;
-            if (!isObj(l)) { errs.push(`${lAt}须为 { col, label }`); return; }
-            keys(l, ['col', 'label'], lAt);
-            out(cols, l.col, `links 第 ${li + 1} 个的 col`);
-            const c = cols && typeof l.col === 'string' ? cols.find((x) => x.name === l.col) : undefined;
-            if (c && c.type !== 'text') errs.push(`${lAt}的 col 指向的列 ${c.name} 不是文本`);
+            if (!isObj(l)) { errs.push(`${lAt}须为 { col, label } 或 { view, params?, label }`); return; }
+            if (l.view !== undefined || l.params !== undefined) {
+              keys(l, ['view', 'params', 'label'], lAt);
+              const targetFilters = typeof l.view === 'string' ? viewFilters.get(l.view) : undefined;
+              if (!targetFilters) errs.push(`${lAt}的 view 须为本视图描述里某份视图的 key（${[...viewFilters.keys()].join('、')}）`);
+              if (l.params !== undefined) {
+                if (!isObj(l.params) || !Object.keys(l.params).length || Object.keys(l.params).length > RECORDS_LIMITS.linkParams) errs.push(`${lAt}的 params 须为 1～${RECORDS_LIMITS.linkParams} 项「目标视图的筛选字段 → 本块查询的输出列」`);
+                else for (const [name, colName] of Object.entries(l.params)) {
+                  if (targetFilters && !targetFilters.has(name)) errs.push(`${lAt}的 params 里的 ${name} 不是目标视图 ${String(l.view)} 筛选栏里的字段`);
+                  out(cols, colName, `links 第 ${li + 1} 个的 params.${name}`);
+                }
+              }
+            } else {
+              keys(l, ['col', 'label'], lAt);
+              out(cols, l.col, `links 第 ${li + 1} 个的 col`);
+              const c = cols && typeof l.col === 'string' ? cols.find((x) => x.name === l.col) : undefined;
+              if (c && c.type !== 'text') errs.push(`${lAt}的 col 指向的列 ${c.name} 不是文本`);
+            }
             if (!isText(l.label, RECORDS_LIMITS.linkLabel)) errs.push(`${lAt}的 label 须为 1～${RECORDS_LIMITS.linkLabel} 个字符（比如「查看依据」「打开资料」）`);
           });
         }
