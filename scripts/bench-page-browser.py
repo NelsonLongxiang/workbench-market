@@ -46,7 +46,17 @@ FORMAT_COLUMNS = [
 FORMAT_ROW = {'amount': 7000, 'ratio': 0.15, 'raw': '7000.00000001'}
 FORMAT_CONTEXT = {'view': 'vk-board', 'version': 5, 'block': 1, 'revision': 'a' * 64, 'params': {}}
 
+LABELS_COLUMNS = [{'name': 'band', 'type': 'text', 'label': '金额分段'}, {'name': 'n', 'type': 'integer', 'label': '单数'}, {'name': 'avg', 'type': 'decimal', 'label': '平均金额', 'format': {'decimals': 1}}]
+LABELS_ROWS = [{'band': 'lt10', 'n': 3, 'avg': 4.25}, {'band': 'ge10', 'n': 2, 'avg': 15}, {'band': 'odd', 'n': 1, 'avg': 7}]
 def view_result(view, params):
+    # #1118 1b：柱状图横轴、下拉按 value_labels 显示说法；查询列覆盖的小数位（列的 format.decimals）照写
+    if mode.get('labels'):
+        data = {'columns': LABELS_COLUMNS, 'rows': LABELS_ROWS}
+        return {**ENTRY, 'view': {'key': view, 'title': '巡检看板'}, 'params': params, 'blocks': [
+            {'type': 'filter-bar', 'fields': [{'name': 'stage', 'kind': 'select', 'label': '阶段', 'options': ['p0', 'p1', 'p9']}], 'value_labels': {'stage': {'p0': '首单', 'p1': '复购'}}, 'span': 12},
+            {'type': 'bar', 'title': '按金额分段', 'x': 'band', 'y': 'n', 'span': 6, 'value_labels': {'band': {'lt10': '少于 10', 'ge10': '10 及以上'}}, 'data': data},
+            {'type': 'table', 'title': '分段明细', 'span': 6, 'data': data},
+        ]}
     if mode.get('format'):
         data = {'columns': FORMAT_COLUMNS, 'rows': [FORMAT_ROW]}
         return {**ENTRY, 'view': {'key': view, 'title': '巡检看板'}, 'params': params, 'blocks': [
@@ -666,6 +676,26 @@ with sync_playwright() as p:
     drawer.get_by_text(FORMAT_ROW['raw'], exact=True).wait_for()
     check('行详情显示仅详情列及其原始值', '来源校验' in drawer.inner_text() and FORMAT_ROW['raw'] in drawer.inner_text(), drawer.inner_text())
     mode['format'] = False
+
+    print('取值说法与小数位（#1118 1b）')
+    mode['labels'] = True
+    pg.goto(f'{M}/use/{CARD}')
+    pg.wait_for_selector('[data-bb=bar][data-bb-state=ready]')
+    canvas = pg.locator('[data-bb=bar] .wm-bb-canvas')
+    aria = canvas.get_attribute('aria-label') or ''
+    check('柱状图横轴照说法：少于 10、10 及以上；没配说法的照原值 odd；不露 lt10、ge10', '少于 10' in aria and '10 及以上' in aria and 'odd' in aria and 'lt10' not in aria and 'ge10' not in aria, aria)
+    tbl = pg.locator('[data-bb=table][data-bb-state=ready]')
+    check('查询列 format.decimals 为 1：4.25 显示 4.3，15 显示 15.0', tbl.get_by_role('cell', name='4.3', exact=True).count() == 1 and tbl.get_by_role('cell', name='15.0', exact=True).count() == 1, tbl.inner_text())
+    pg.locator('[data-filter=stage] .ant-select').click()
+    pg.wait_for_selector('.ant-select-item-option')
+    opts = [x.inner_text().strip() for x in pg.locator('.ant-select-item-option').all()]
+    check('下拉选项照说法：首单、复购；没配的 p9 照原值', opts == ['首单', '复购', 'p9'], opts)
+    n_lbl = len(log['render'])
+    pg.locator('.ant-select-item-option', has_text='首单').click()
+    pg.wait_for_function("() => new URLSearchParams(location.search).get('p.stage') === 'p0'")
+    until(pg, lambda: len(log['render']) > n_lbl)
+    check('选「首单」：地址和取数参数都是原值 p0，选择框显示说法', q_of(pg).get('p.stage') == 'p0' and log['render'][-1][1] == {'stage': 'p0'} and '首单' in pg.locator('[data-filter=stage]').inner_text(), (pg.url, log['render'][-1:], pg.locator('[data-filter=stage]').inner_text()))
+    mode['labels'] = False
 
     print('五、入口')
     mode['entry'] = '403'; pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('.wm-use-frame')

@@ -105,6 +105,19 @@ export function progressOf(data: BlockData | null | undefined, value: string, to
   return { value: v, total: t, ratio: t > 0 ? Math.min(1, Math.max(0, v / t)) : null };
 }
 
+/** 下拉筛选的选项（#1118）：一组文本时按 value_labels（字段名 → 取值 → 说法）显示说法，值仍是原文；已写成 { value, label } 的照用 */
+export function filterOptions(field: string, options: unknown, labels?: unknown): { value: string; label: string }[] {
+  if (!Array.isArray(options)) return [];
+  return options.flatMap((o): { value: string; label: string }[] => {
+    if (typeof o === 'string') return [{ value: o, label: valueLabel(labels, field, o)?.text ?? o }];
+    if (o && typeof o === 'object' && typeof (o as { value?: unknown }).value === 'string') {
+      const x = o as { value: string; label?: unknown };
+      return [{ value: x.value, label: typeof x.label === 'string' && x.label ? x.label : x.value }];
+    }
+    return [];
+  });
+}
+
 export type SeriesModel = {
   categories: string[];
   series: { name: string; values: (number | null)[] }[];
@@ -118,13 +131,16 @@ const text = (v: unknown) => (v === null || v === undefined || v === '' ? '（�
 /**
  * 柱和线的系列。两种写法：给多个 y（每个 y 一个系列），或者给一个 y 加 series 列（按那一列的取值分系列）。
  * 类目按数据里出现的先后排；同一个类目、同一个系列出现多行时相加。
+ * labels 是视图描述里的 value_labels（列名 → 取值 → 说法，#1118）：横轴类目和拆系列的名字照说法显示；
+ * 分组仍按原值（两个取值配了同一句说法也各自一格），没配说法的照原值。
  */
-export function toSeries(data: BlockData | null | undefined, x: string, y: string | string[], seriesCol?: string): SeriesModel {
+export function toSeries(data: BlockData | null | undefined, x: string, y: string | string[], seriesCol?: string, labels?: unknown): SeriesModel {
   const rows = data?.rows ?? [], ys = Array.isArray(y) ? y : [y];
+  const shown = (col: string, v: unknown) => (v === null || v === undefined || v === '' ? text(v) : valueLabel(labels, col, v)?.text ?? text(v));
   const categories: string[] = [], catIndex = new Map<string, number>(), rowsAt: Record<string, unknown>[][] = [];
   for (const r of rows) {
     const c = text(r[x]);
-    if (!catIndex.has(c)) { catIndex.set(c, categories.length); categories.push(c); rowsAt.push([]); }
+    if (!catIndex.has(c)) { catIndex.set(c, categories.length); categories.push(shown(x, r[x])); rowsAt.push([]); }
     rowsAt[catIndex.get(c) as number].push(r);
   }
   const acc = new Map<string, (number | null)[]>();
@@ -134,7 +150,7 @@ export function toSeries(data: BlockData | null | undefined, x: string, y: strin
     const arr = acc.get(name) as (number | null)[], i = catIndex.get(cat) as number;
     arr[i] = (arr[i] ?? 0) + v;
   };
-  if (seriesCol) for (const r of rows) add(text(r[seriesCol]), text(r[x]), r[ys[0]]);
+  if (seriesCol) for (const r of rows) add(shown(seriesCol, r[seriesCol]), text(r[x]), r[ys[0]]);
   else for (const name of ys) { const label = colLabel(data, name); for (const r of rows) add(label, text(r[x]), r[name]); }
   let series = [...acc.entries()].map(([name, values]) => ({ name, values }));
   const merged = series.length > MAX_SERIES;

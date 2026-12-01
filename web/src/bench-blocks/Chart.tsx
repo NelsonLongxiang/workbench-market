@@ -49,12 +49,14 @@ const mergedNote = <div className="wm-bb-truncated">分得太细了，只画了�
 
 interface CartesianProps extends BlockFrameProps {
   x: string; y: string | string[]; series?: string;
+  /** 视图描述里的 value_labels：横轴类目、拆系列的名字照说法显示（#1118） */
+  valueLabels?: unknown;
   /** 点了某个类目（柱或点）：给出这个类目对应的那几行 */
   onSelect?: (rows: Row[], category: string) => void;
 }
 /** 柱状图另有：按值着色（只有一个系列时生效），图下自动带一行说明 */
-function Cartesian({ kind, x, y, series, onSelect, flags, rules, unit, ...frame }: CartesianProps & { kind: 'bar' | 'line'; flags: { stacked?: boolean; horizontal?: boolean; area?: boolean }; rules?: unknown; unit?: string }) {
-  const m = useMemo(() => toSeries(frame.data, x, y, series), [frame.data, x, y, series]);
+function Cartesian({ kind, x, y, series, valueLabels, onSelect, flags, rules, unit, ...frame }: CartesianProps & { kind: 'bar' | 'line'; flags: { stacked?: boolean; horizontal?: boolean; area?: boolean }; rules?: unknown; unit?: string }) {
+  const m = useMemo(() => toSeries(frame.data, x, y, series, valueLabels), [frame.data, x, y, series, valueLabels]);
   const tr = useMemo(() => (kind === 'bar' && m.series.length === 1 ? toneRules(rules) : []), [kind, m, rules]);
   const tones = useMemo(() => (tr.length ? m.rowsAt.map((rows) => toneOf(rows[0], tr)) : undefined), [m, tr]);
   const formats = useMemo(() => {

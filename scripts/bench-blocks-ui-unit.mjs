@@ -38,6 +38,19 @@ m = v.toSeries(tooMany, 'm', 'a', 'r');
 ok('系列超过 5 个：留前 4 个，其余并成「其他」并相加', m.merged && m.series.length === v.MAX_SERIES && m.series[4].name === v.OTHER && m.series[4].values[0] === 5 + 6 + 7, m.series);
 ok('没有数据：空的类目和系列，不抛错', v.toSeries(null, 'm', 'a').categories.length === 0 && v.toSeries({ columns: [], rows: [] }, 'm', ['a']).series.length === 0);
 ok('列名撞上对象原型上的名字不出怪事', v.toSeries({ columns: [], rows: [{ constructor: 'k', toString: 3 }] }, 'constructor', 'toString').series[0].values[0] === 3);
+// #1118 1b：横轴类目、拆系列的名字按 value_labels 显示说法；分组仍按原值
+{
+  const band = { columns: [col('b', 'text'), col('r', 'text'), col('n', 'integer')], rows: [{ b: 'lt10', r: 'e', n: 1 }, { b: 'ge10', r: 'w', n: 2 }, { b: 'lt10', r: 'w', n: 3 }, { b: 'odd', r: null, n: 4 }] };
+  const L = { b: { lt10: '少于 10', ge10: { text: '10 及以上', tone: 'success' } }, r: { e: '东区', w: '西区' } };
+  const lm = v.toSeries(band, 'b', 'n', 'r', L);
+  ok('横轴类目照说法（文字或带颜色的说法都取文字）；没配的照原值', lm.categories.join() === '少于 10,10 及以上,odd', lm.categories);
+  ok('拆系列的名字照说法；空值仍叫「（空）」；数值照原值相加', lm.series.map((s) => `${s.name}:${s.values.map((x) => x ?? '_').join('/')}`).join() === '东区:1/_/_,西区:3/2/_,（空）:_/_/4', lm.series);
+  const same = v.toSeries({ columns: [], rows: [{ b: 'a', n: 1 }, { b: 'c', n: 2 }] }, 'b', 'n', undefined, { b: { a: '同一句', c: '同一句' } });
+  ok('两个取值配了同一句说法：仍各自一格，不合并', same.categories.length === 2 && same.series[0].values.join() === '1,2', same);
+  ok('不给 value_labels：和原来一样', v.toSeries(band, 'b', 'n').categories.join() === 'lt10,ge10,odd');
+  ok('下拉选项：文本照说法显示、值仍是原文；{value,label} 照用；不认识的项丢掉', JSON.stringify(v.filterOptions('stage', ['p0', 'p9', { value: 'x', label: '叉' }, 5, null], { stage: { p0: '首单' } })) === JSON.stringify([{ value: 'p0', label: '首单' }, { value: 'p9', label: 'p9' }, { value: 'x', label: '叉' }]));
+  ok('下拉选项：说法表里继承来的键不当说法', v.filterOptions('stage', ['toString'], { stage: {} })[0].label === 'toString');
+}
 
 console.log('饼');
 let p = v.toSlices({ columns: [], rows: [{ k: '甲', n: 3 }, { k: '乙', n: 7 }, { k: '甲', n: 2 }, { k: '丙', n: 0 }, { k: '丁', n: -4 }, { k: '戊', n: 'x' }] }, 'k', 'n');
