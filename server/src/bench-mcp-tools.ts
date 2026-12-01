@@ -171,6 +171,7 @@ export const BENCH_TOOL_DEFS: BenchToolDef[] = [
     inputs: { type: 'object', description: '{ parameters: { 参数名: 值 }, fields: { 文字字段名: 值 } }，照模板声明的写', properties: { parameters: { type: 'object' }, fields: { type: 'object' } } },
     claims: { type: 'array', description: '论断：[{ kind, text, basis?: [{ slot, key: [行键的值…] }] }]，类别和条数照模板', items: { type: 'object' } },
     supersedes: { type: 'integer', minimum: 1, description: '更正哪一份（同维度、同事物、还没被更正过的那份）' },
+    dry_run: { type: 'boolean', description: '试算：照常取数、校验、冻结图片，只返回样稿，不写库、不占编号、不进清单' },
   }, ['dimension', 'subject', 'inputs', 'claims'])),
   tool('report_dimension_get', 'read', '读本台已绑定的报告维度及模板版本清单，含生效版本', obj({ dimension: { type: 'string' } }, ['dimension'])),
   tool('report_template_get', 'read', '读本台已绑定维度的模板正文和摘要；省略 version 时取生效版', obj({ dimension: { type: 'string' }, version: { type: 'integer', minimum: 1, maximum: 999999999 } }, ['dimension'])),
