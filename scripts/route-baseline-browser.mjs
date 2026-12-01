@@ -7,7 +7,8 @@
  *  路由守卫（起实例前）：逐个找 web/src/App.tsx 里的 <Route，字面量 path（双引号、单引号、{"…"}、不带插值的模板字符串）要和基线清单一致；
  *  path 是表达式的，必须在基线的 dynamic 里显式登记（如扩展注入的 route.path）；认不出 path 的写法（index 路由等）、对象路由（useRoutes、createBrowserRouter）一律失败。
  *  只读每个 <Route 开始标签里自己的 path 属性（按 JSX 属性边界，跳过 {…} 子树、data-* 等别的属性）；同一 path 出现两次失败；
- *  每次运行先跑守卫自检（评审反例：data-path、element 子树、index、展开属性、重复路由等），自检不过就失败。
+ *  每次运行先跑守卫自检（评审反例：data-path、element 子树、index、展开属性、重复路由等），自检不过就失败；
+ *  自检用脚本里固定的样本和基线，不依赖真实 App.tsx 的写法。
  *  页面在限定时间内没画完（转圈、骨架屏还在）的路由会点名并判失败；--record 遇到这种情况不写基线。
  *  例外只认基线里逐条写了原因的 known_unsettled（页面本身的已知问题），指纹照比。
  *  用法：node scripts/route-baseline-browser.mjs [--record | --check-routes]；除 --check-routes 外需先 pnpm --filter web build。 */
@@ -112,11 +113,23 @@ export function routeProblems(src, baseline) {
   };
 }
 
-/** 守卫自检：每次运行都拿当前 App.tsx 造变体。该失败的必须因指定的那一类问题失败，该过的必须过（含 #1199 评审的 data-path、element 子树、index 反例） */
-export function guardSelfTest(src, baseline) {
+/** 守卫自检用的固定样本：不读真实 App.tsx，真实路由怎么改写都不影响自检能不能跑。样本和它的基线一起写在这里 */
+const SELF_TEST_SRC = [
+  '<Routes>',
+  '  <Route path="/" element={<Home />} />',
+  '  <Route path="/items/:id" element={<Item />} />',
+  '  <Route path="/vault" element={<Vault />} />',
+  '  {extensionRoutes.map((route) => <Route key={route.key} path={route.path} element={route.element} />)}',
+  '  <Route path="*" element={<Navigate to="/" replace />} />',
+  '</Routes>',
+].join('\n');
+const SELF_TEST_BASELINE = { routes: [{ route: '/' }, { route: '/items/:id' }, { route: '/vault' }, { route: '*' }], dynamic: [{ expr: 'route.path' }] };
+
+/** 守卫自检：拿固定样本造变体。该失败的必须因指定的那一类问题失败，该过的必须过（含 #1199 评审的 data-path、element 子树、index 反例） */
+export function guardSelfTest() {
+  const src = SELF_TEST_SRC, baseline = SELF_TEST_BASELINE;
   const anchor = '<Route path="/vault"';
-  if (!src.includes(anchor)) return { errs: ['自检锚点 ' + anchor + ' 在 App.tsx 里找不到：更新自检'], count: 0 };
-  const add = (s) => src.replace(anchor, s + '\n        ' + anchor);
+  const add = (s) => src.replace(anchor, s + '\n  ' + anchor);
   const swap = (s) => src.replace(anchor, s);
   const mustFail = [
     ['前面带迷惑属性 data-path 的新路由', add('<Route data-path="/vault" path="/st-added" element={<Vault />} />'), '基线里缺'],
@@ -128,7 +141,7 @@ export function guardSelfTest(src, baseline) {
     ['{"…"} 新路由', add('<Route path={"/st-added"} element={null} />'), '基线里缺'],
     ['模板串新路由', add('<Route path={\x60/st-added\x60} element={null} />'), '基线里缺'],
     ['element 在前的新路由', add('<Route element={null} path="/st-added" />'), '基线里缺'],
-    ['多行新路由', add('<Route\n          path="/st-added"\n          element={null} />'), '基线里缺'],
+    ['多行新路由', add('<Route\n    path="/st-added"\n    element={null} />'), '基线里缺'],
     ['没登记的动态 path', add('<Route path={someVar} element={null} />'), '没登记的动态路由'],
     ['展开属性', add('<Route {...props} />'), '认不出的路由写法'],
     ['重复已有路由', add('<Route path="/vault" element={null} />'), '重复的路由'],
@@ -138,8 +151,13 @@ export function guardSelfTest(src, baseline) {
     ['原样', src],
     ['已有路由前加无关的 data-path', swap('<Route data-path="/elsewhere" path="/vault"')],
     ['已有路由的别的属性里写着 path', swap('<Route data-x={{ path: "/x" }} path="/vault"')],
+    ['已有路由改成单引号', swap("<Route path='/vault'")],
+    ['已有路由改成 {\"…\"}', swap('<Route path={"/vault"}')],
+    ['已有路由 element 在前', src.replace('<Route path="/vault" element={<Vault />} />', '<Route element={<Vault />} path="/vault" />')],
   ];
   const errs = [];
+  // 除「原样」外，每个变体都必须真的改动了样本（样本改了写法而替换没生效时，不能悄悄当成通过）
+  for (const [k, s] of [...mustFail, ...mustPass.slice(1)]) if (s === src) errs.push('变体没造出来：' + k);
   for (const [k, s, want] of mustFail) { const p = routeProblems(s, baseline); if (!p[want]?.length) errs.push('该因「' + want + '」失败却没有：' + k + ' ' + JSON.stringify(onlyProblems(p))); }
   for (const [k, s] of mustPass) { const p = routeProblems(s, baseline); if (hasProblems(p)) errs.push('该通过却失败：' + k + ' ' + JSON.stringify(onlyProblems(p))); }
   return { errs, count: mustFail.length + mustPass.length };
@@ -152,7 +170,7 @@ if (hasProblems(problems)) {
   console.error('App.tsx 的路由和基线清单对不上（改了路由就同步改 scripts/route-baseline.json；动态 path 登记进 dynamic）：', JSON.stringify(onlyProblems(problems)));
   process.exit(1);
 }
-const selfTest = guardSelfTest(appSrc, baseline);
+const selfTest = guardSelfTest();
 if (selfTest.errs.length) { console.error('路由守卫自检没过：', JSON.stringify(selfTest.errs)); process.exit(1); }
 if (process.argv.includes('--check-routes')) {
   const scan = scanRoutes(appSrc);
