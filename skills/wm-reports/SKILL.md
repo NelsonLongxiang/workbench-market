@@ -464,7 +464,7 @@ v2 的 body 是有 id 的节点数组。第十二次上线起可用 v3：把 sch
 }
 ```
 
-用 `report_list` 查已有报告，用 `report_get` 读一份。台的页面要列报告时，不用另建手填的报告清单：视图组件直接用只读系统数据集 `_reports`（一份报告一行，带结论和层；见 wm-data-views 的 references/query.md），出报告就自动多一行。给人发链接时用市场卡片编号打开 `/use/<台>/reports?report=<编号>`，台首页也有「报告」入口。
+用 `report_list` 查已有报告，用 `report_get` 读一份。台的页面要列报告时，不用另建手填的报告清单：视图组件直接用只读系统数据集 `_reports`（一份报告一行，带结论、下一步和层；下一步读 `next-step` 类论断，所以要清单出下一步，就在模板的 `claims` 里声明这一类；见 wm-data-views 的 references/query.md），出报告就自动多一行。给人发链接时用市场卡片编号打开 `/use/<台>/reports?report=<编号>`，台首页也有「报告」入口。
 
 用 `report_respond` 对论断或整份报告表态，正文选模板允许的立场并填理由。改变已有回应时接自己的链头，保留原回应和上下文。
 

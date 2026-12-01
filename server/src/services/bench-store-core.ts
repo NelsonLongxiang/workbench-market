@@ -519,7 +519,7 @@ export class BenchStoreCore {
   /**
    * 系统数据集（#1118 第 2 项「报告清单不再手填」）：_reports，一份正式报告一行，由报告表现算、只读。
    * 结论取这份报告 conclusion 类论断的正文（多条按论断键顺序用「；」连起来）；层取事物标识冒号前的前缀（entry、ptype、item…）；
-   * superseded_by 是被哪一份更正了（链头为空）。试算（dry_run）不写报告表，自然不进来。「下一步」一列口径未定，先不出。
+   * next_step 取 next-step 类论断，取法同结论（统筹 2026-12-01 定）；维度没声明这一类的为空。superseded_by 是被哪一份更正了（链头为空）。试算（dry_run）不写报告表，自然不进来。
    * 台里还没有报告表时是一份空的同形数据集（视图可以先配好）。只给视图取数用，且要读者有本台的报告读权限（renderView 的 reports）；
    * 不进 dataset_list / dataset_query、报告绑定、写入口和表单。
    */
@@ -530,13 +530,14 @@ export class BenchStoreCore {
       ? `SELECT r.id AS rid, r.id AS c_id, r.dimension_id AS c_dimension, r.subject AS c_subject,
           CASE WHEN instr(r.subject, ':') > 0 THEN substr(r.subject, 1, instr(r.subject, ':') - 1) ELSE NULL END AS c_layer,
           (SELECT group_concat(x.text, '；') FROM (SELECT c.text FROM bs_report_claims c WHERE c.report_id = r.id AND c.kind = 'conclusion' ORDER BY c.claim_key) x) AS c_conclusion,
+          (SELECT group_concat(x.text, '；') FROM (SELECT c.text FROM bs_report_claims c WHERE c.report_id = r.id AND c.kind = 'next-step' ORDER BY c.claim_key) x) AS c_next_step,
           r.producer_kind AS c_producer_kind, r.created_at AS c_created_at, (SELECT n.id FROM bs_reports n WHERE n.supersedes = r.id) AS c_superseded_by
         FROM bs_reports r`
-      : 'SELECT NULL AS rid, NULL AS c_id, NULL AS c_dimension, NULL AS c_subject, NULL AS c_layer, NULL AS c_conclusion, NULL AS c_producer_kind, NULL AS c_created_at, NULL AS c_superseded_by WHERE 0';
+      : 'SELECT NULL AS rid, NULL AS c_id, NULL AS c_dimension, NULL AS c_subject, NULL AS c_layer, NULL AS c_conclusion, NULL AS c_next_step, NULL AS c_producer_kind, NULL AS c_created_at, NULL AS c_superseded_by WHERE 0';
     const out = new Map(defs);
     out.set(REPORT_LIST_DATASET, {
       name: REPORT_LIST_DATASET, title: '报告清单（系统）', version: 1, key: ['id'], row_count: 0, data_bytes: 0, created_at: 0, updated_at: 0, updated_by: 'system',
-      columns: [col('id', 'integer', '报告编号'), col('dimension', 'text', '维度'), col('subject', 'text', '事物'), col('layer', 'text', '层'), col('conclusion', 'text', '结论'),
+      columns: [col('id', 'integer', '报告编号'), col('dimension', 'text', '维度'), col('subject', 'text', '事物'), col('layer', 'text', '层'), col('conclusion', 'text', '结论'), col('next_step', 'text', '下一步'),
         col('producer_kind', 'text', '产出方'), col('created_at', 'integer', '生成时间（毫秒）'), col('superseded_by', 'integer', '被哪一份更正')],
       source,
     });
