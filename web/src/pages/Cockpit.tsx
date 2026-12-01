@@ -109,6 +109,13 @@ export default function Cockpit() {
     () => listReq.data?.find((c) => String(c.id) === id),
     [listReq.data, id]
   );
+  // 列表里没有这个编号时，先重读一次列表再下「找不到」的结论：刚新建的驾驶舱跳过来时手上的列表还是旧的。每个编号只重读一次
+  const [recheckedId, setRecheckedId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!id || active || listReq.loading || !listReq.data || recheckedId === id) return;
+    setRecheckedId(id);
+    listReq.refresh();
+  }, [id, active, listReq.loading, listReq.data, recheckedId, listReq.refresh]);
   const READ_ONLY = active?.can?.edit !== true;
   // 口令输入、清掉、换了站内管理员之后，服务端算的 can 会变：重读一次
   useEffect(() => subscribeAdminToken(() => listReq.refresh()), [listReq.refresh]);
@@ -247,8 +254,8 @@ export default function Cockpit() {
       </WmPage>
     );
   }
-  // 列表读到了，但没有这个编号（不存在，或没有权限看）：不当成加载中
-  if (!listReq.loading && listReq.data && !active) {
+  // 重读过一次列表仍没有这个编号（不存在，或没有权限看）：不当成加载中
+  if (!listReq.loading && listReq.data && !active && recheckedId === id) {
     return (
       <WmPage>
         <div data-testid="ck-not-found"><Result status="404" title="找不到这个驾驶舱" subTitle="它可能已经被删掉了，或者你没有权限看它。" extra={<Link to="/cockpit" data-testid="ck-not-found-back"><Button type="primary">回到驾驶舱列表</Button></Link>} /></div>

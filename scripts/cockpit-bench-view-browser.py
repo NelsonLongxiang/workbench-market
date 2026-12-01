@@ -171,6 +171,17 @@ with sync_playwright() as p:
     pg.locator('[data-testid=ck-list-retry]').click()
     pg.wait_for_selector('[data-testid=ck-list-error]', state='detached', timeout=10000)
     check('点「再试一次」：读到了就进这个驾驶舱，不再是错误页', pg.locator('[data-testid=ck-not-found]').count() == 0 and pg.locator('[data-testid=ck-list-error]').count() == 0)
+
+    # 新建后直接跳到新编号：手上的列表还没有它，页面要先重读列表，不能说「找不到」，也不能一直转圈
+    pg.goto(f'{M}/cockpit')
+    set_token(pg)
+    pg.evaluate("() => { window.__nf = false; new MutationObserver(() => { if (document.querySelector('[data-testid=ck-not-found]')) window.__nf = true; }).observe(document.body, { childList: true, subtree: true }); }")
+    pg.get_by_role('button', name='新建驾驶舱').click()
+    pg.wait_for_function("(ck) => /^\\/cockpit\\/\\d+$/.test(location.pathname) && location.pathname !== '/cockpit/' + ck", arg=str(CK), timeout=10000)
+    entered = True
+    try: pg.wait_for_selector('[data-testid=ck-edit]', timeout=10000)
+    except PWTimeout: entered = False
+    check('新建后进入新驾驶舱：出现「编辑」，过程中没出现过「找不到」，也没留转圈', entered and not pg.evaluate('() => window.__nf') and pg.locator('.wm-ck-loading').count() == 0, (pg.url, entered, pg.evaluate('() => window.__nf')))
     b.close()
 
 print(f'cockpit-bench-view-browser: {ok} 过 / {fail} 败')
