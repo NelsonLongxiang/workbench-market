@@ -41,6 +41,7 @@ import { SetupWizardService } from './services/setup-wizard.ts';
 import { RelationProposalService } from './services/relation-proposal.ts';
 import { KnowledgeService } from './services/knowledge.ts';
 import { WorkItemService } from './services/work-item.ts';
+import { WorkItemMaterialService } from './services/work-item-material.ts';
 import { AttentionService } from './services/attention.ts';
 import { A2aPeerService } from './services/a2a-peers.ts';
 import { StateLayerService } from './services/state-layer.ts';
@@ -95,6 +96,7 @@ await Promise.all([
   TaskCenterService,
   RemoteAllowService,
   WorkItemService,
+  WorkItemMaterialService,
   AttentionService,
   A2aPeerService,
   StateLayerService,

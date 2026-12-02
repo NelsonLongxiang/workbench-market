@@ -151,6 +151,15 @@ function tx<T>(fn: () => T): T {
   }
 }
 
+/** 两步并一步时，后一步被拒要连前一步一起回滚：拒绝包成异常抛出事务，出了事务再原样还回去 */
+class Refused extends Error {
+  refusal: DimensionRefusal;
+  constructor(refusal: DimensionRefusal) { super(refusal.message); this.refusal = refusal; }
+}
+function untilRefused<T>(fn: () => T): T | DimensionRefusal {
+  try { return tx(fn); } catch (e) { if (e instanceof Refused) return e.refusal; throw e; }
+}
+
 /** 认得出的人：主体不为空、是人、启用着。复核判据类模板版本只认这种人（本机命令行、只带管理口令的主体为空，认不出是谁） */
 function identifiedPerson(principal: string | null): boolean {
   if (!principal) return false;
@@ -311,6 +320,32 @@ export class ReportDimensionService extends Service {
         .run(id, version, actor.by.slice(0, 256), actor.principal, now, note);
       this.event(id, 'template-review', version, actor, now, note);
       return { ok: true as const, template: this.templates(id).find((x) => x.version === version)! };
+    });
+  }
+
+  /**
+   * #1118 第 3 项「换模板一步」：发版时带 activate: true，同一个事务里发版并生效。生效照 activate 的判法（判据要和复核过的版本一样，
+   * 或属主本人发、本人激活的豁免）；判不过整笔回滚——这一版也不发，什么都不写，复核照旧不能绕过。
+   */
+  addTemplateAndActivate(id: string, input: { body: unknown; note: string; sha256: string | null }, actor: DimensionActor, now: number):
+    { ok: true; template: TemplateMeta; dimension: DimensionView } | DimensionRefusal {
+    return untilRefused(() => {
+      const p = this.addTemplate(id, input, actor, now);
+      if (!p.ok) throw new Refused(p);
+      const a = this.activate(id, p.template.version, actor, now);
+      if (!a.ok) throw new Refused(a);
+      return { ok: true as const, template: this.templates(id).find((t) => t.version === p.template.version)!, dimension: a.dimension };
+    });
+  }
+  /** #1118 第 3 项：复核时带 activate: true，复核通过就同一个事务里生效（复核和生效本来是同一档权限）；生效判不过整笔回滚，复核也不记 */
+  reviewAndActivate(id: string, version: number, note: string, actor: DimensionActor, now: number):
+    { ok: true; template: TemplateMeta; dimension: DimensionView } | DimensionRefusal {
+    return untilRefused(() => {
+      const r = this.review(id, version, note, actor, now);
+      if (!r.ok) throw new Refused(r);
+      const a = this.activate(id, version, actor, now);
+      if (!a.ok) throw new Refused(a);
+      return { ok: true as const, template: this.templates(id).find((t) => t.version === version)!, dimension: a.dimension };
     });
   }
 

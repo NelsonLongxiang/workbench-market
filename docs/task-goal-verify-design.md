@@ -159,15 +159,17 @@
 |---|---|---|
 | 0 | 核 ygl 0.126.0 的 `verify trace`、`archive verify` 现状，写进本稿。**`verify trace` 核不通时**：第 2 步改成挂 spec 时服务端记下 spec 声称出自的 material_id，和事项上的比对，对不上就 400；确认的人在页面上看到两者。等 trace 能用再补上真核 | — |
 | 1a | 事项加 `priority`（P0～P3，缺省 P2，改了留痕） | —（不等 #894） |
-| 1b | 建事项后在后台 `verify submit`，事项记 material_id，不挡建事项；Config 开关、启动自检 | #894 进 main |
+| 1b | 建事项后在后台 `verify submit`，事项记 material_id，不挡建事项；Config 开关、启动自检 | #894 已由合入 main 的 #1106 取代 |
 | 2 | 挂 spec、确认 spec（动作、判定、对抗组、独立验收；确认人名单的 Config） | 1a、1b |
 | 3 | `ready` 时异步 `verify run`，写 `evidence`；事项页显示判定 | 2 |
 | 4 | P2、P3 按判定自动验收、自动打回（最多 3 次）；P0、P1 人点时带上判定、override 留痕；新写元验证器 | 3 |
 
 每步一个 PR，先红后绿，身份与权限类的按红线做独立验收。
 
+第 1b 步的材料固定为 `item_id`、`intent`、`deliverable`，从建单事务落库并核过摘要的输入重建。`WM_WORK_ITEM_VERIFY_MATERIAL=on` 才登记待提交项，只处理开启后新建的事项。后台向同机 CLI 提交 JSON 文本，校验回执的正文摘要后，在可见事项详情附 `item.material_id`。重试沿用同一份材料，失败最多提交五次。此步不挂判据、不读取交付物、不改变人工验收或状态迁移。
+
 ## 六、未知（不凭猜测定）
 
-- `verify trace`、`archive verify` 在 ygl 0.126.0 的命令形态和 `--json` 输出：仓库里没用过，要先跑一次核（第 0 步）。
+- 第 0 步静态对照：ygl-trees v0.126.0 的 `verify trace <spec-id> [--spec-version N] --json` 返回对应版本的 trace（含 `material_id`），`verify archive verify <file> --json` 返回 `ok`、`archive_id`、`archive_sha256`、`items`、`problems`、`warnings`，失败退出 1。第 2、3 步接入前须用锁定版实跑正反例。第 1b 步仅消费 `verify submit` 回执；本地用 v0.128.0 合成库实跑 stdin、正文摘要与重交，钉定 v0.126.0 做源码契约对照。
 - `verify prepare` 的盲审、红队要不要人参与，耗时多久：开发验证器那条链是本机跑的，没有在席位上跑过。
 - ygl 按清单取交付物的方式（附件下载、台库读权限）：要和 ygl 那边对一次接口。
