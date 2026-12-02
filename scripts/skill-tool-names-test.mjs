@@ -19,6 +19,7 @@ const arg = process.argv.indexOf('--root');
 const ROOT = resolve(arg >= 0 ? process.argv[arg + 1] : join(HERE, '..'));
 /** 长得像工具名、其实不是的：名字 → 是什么 */
 const NOT_TOOLS = new Map([
+  ['report_id', '报告审阅看板与移动请求的报告编号字段（HTTP），不是 MCP 工具名'],
   ['view_version', '报告绑定和冻结来源的视图版本响应字段，不是工具名（#1113）'],
   ['view_sha256', '报告绑定和冻结来源的视图描述摘要响应字段，不是工具名（#1113）'],
   ['workbench_id', '数据视图台对应的市场台号（GET /api/bench-views 的字段）'],

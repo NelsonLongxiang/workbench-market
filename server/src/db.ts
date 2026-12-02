@@ -2975,8 +2975,36 @@ function benchStoreReportSchema(d: BenchDialect): string[] {
  * 所以这些写法由市场进程从这里取出来，在起线程的时候递给它；表结构因此仍然只登记在这一处。
  * 模板里的 {名字} 由台库的数据访问服务填；填进去的表名、列名都先过白名单并加了固定前缀，值一律走参数。
  */
+/** 审阅看板附加表：留在台库，与报告当前版核对/移动同事务；不改报告族四表。时间均由调用方传入。 */
+function benchReportReviewSchema(d: BenchDialect): string[] {
+  const big = d === 'postgres' ? 'BIGINT' : 'INTEGER';
+  const out = [
+    `CREATE TABLE IF NOT EXISTS report_review_columns (
+      bench TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, position INTEGER NOT NULL,
+      created_at ${big} NOT NULL, created_by TEXT NOT NULL, updated_at ${big} NOT NULL, updated_by TEXT NOT NULL,
+      PRIMARY KEY (bench, id), UNIQUE (bench, name), UNIQUE (bench, position))`,
+    `CREATE TABLE IF NOT EXISTS report_review_states (
+      bench TEXT NOT NULL, dimension_id TEXT NOT NULL, subject TEXT NOT NULL, column_id TEXT NOT NULL,
+      report_id ${big} NOT NULL, moved_at ${big} NOT NULL, moved_by TEXT NOT NULL,
+      PRIMARY KEY (bench, dimension_id, subject))`,
+    `CREATE TABLE IF NOT EXISTS report_review_events (
+      id ${benchAutoId(d)}, bench TEXT NOT NULL, dimension_id TEXT NOT NULL, subject TEXT NOT NULL,
+      from_column TEXT NOT NULL, to_column TEXT NOT NULL, report_id ${big} NOT NULL,
+      actor TEXT NOT NULL, at ${big} NOT NULL, cause TEXT NOT NULL CHECK (cause IN ('move', 'column-deleted')))`,
+    'CREATE INDEX IF NOT EXISTS idx_report_review_events_card ON report_review_events (bench, dimension_id, subject, id)',
+  ];
+  // 和既有台库审计的 SQLite 守护相同；PG 的成对触发器随真实搬库登记，语句本体不使用 SQLite 特有查询。
+  if (d === 'sqlite') out.push(
+    "CREATE TRIGGER IF NOT EXISTS report_review_events_no_update BEFORE UPDATE ON report_review_events BEGIN SELECT RAISE(ABORT, '审阅事件只增不改'); END",
+    "CREATE TRIGGER IF NOT EXISTS report_review_events_no_delete BEFORE DELETE ON report_review_events BEGIN SELECT RAISE(ABORT, '审阅事件不能删'); END",
+    "CREATE TRIGGER IF NOT EXISTS report_review_events_no_replace BEFORE INSERT ON report_review_events WHEN EXISTS (SELECT 1 FROM report_review_events WHERE id = NEW.id) BEGIN SELECT RAISE(ABORT, '审阅事件不能覆盖'); END",
+  );
+  return out;
+}
 export type BenchSqlKit = {
   dialect: BenchDialect;
+  /** 报告审阅看板（独立附加表；第一次读看板才建） */
+  reportReviewSchema: string[];
   datasetLifecycleSchema: string[];
   bindingWriteFence: string[];
   bindingOperationSchema: string;
@@ -3040,6 +3068,7 @@ export function benchSqlKit(d: BenchDialect): BenchSqlKit {
     appExists: d === 'postgres'
       ? "SELECT 1 AS x FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'bs_app_files'"
       : "SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'bs_app_files'",
+    reportReviewSchema: benchReportReviewSchema(d),
     reportSchema: benchStoreReportSchema(d),
     reportGuards: reportGuardContract(benchStoreReportSchema(d)),
     reportProbes: [
