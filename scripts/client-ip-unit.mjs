@@ -3,19 +3,27 @@
  *  缺省只认回环写入的 X-Real-IP/XFF；容器里 nginx 经 docker 网桥（如 172.17.0.1）转进来时，配了可信网段才按 X-Real-IP 分开计来源；
  *  不可信对端伪造的 X-Real-IP/XFF 一律不生效；IPv6 与 ::ffff: 映射；非法项列出且服务端拒绝启动。
  *  数据目录：本进程和拒启动的子进程都落在仓库 tmp/ 下这一次独立的夹具里（parent/、child/），跑完删掉；
- *  导入 login-gate 会连带打开主库，所以 DATA_DIR 要在导入之前设好，不然会在 server/data 建默认库。不用系统临时目录。 */
+ *  导入 login-gate 会连带打开主库，所以 DATA_DIR 要在导入之前设好，不然会在 server/data 建默认库。不用系统临时目录。
+ *  守住这一点（PR #1203 评审 N1）：导入后核主库模块实际用的 dataDir 在夹具里，且跑前后 server/data 没有新增；
+ *  中途抛错也删夹具、收子进程（N2：try/finally）。 */
 import { freePort } from './lib/free-port.mjs';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { dirname, join, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const TMP = join(dirname(fileURLToPath(import.meta.url)), '..', 'tmp');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const TMP = join(ROOT, 'tmp');
+const DEFAULT_DATA = join(ROOT, 'server', 'data');
+const listDefault = () => (existsSync(DEFAULT_DATA) ? readdirSync(DEFAULT_DATA).sort() : []);
+const defaultBefore = listDefault();
 mkdirSync(TMP, { recursive: true });
 const FIXTURE = mkdtempSync(join(TMP, 'client-ip-unit-'));
+let pass = 0, fail = 0;
+let p = null;
+try {
 process.env.DATA_DIR = join(FIXTURE, 'parent');
 const { clientIp, trustedProxies } = await import('../server/src/login-gate.ts');
-let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n} ${x}`); } };
 const req = (peer, headers = {}) => ({ socket: { remoteAddress: peer }, headers });
 const withProxies = (v, fn) => { const old = process.env.WM_TRUSTED_PROXIES; if (v === undefined) delete process.env.WM_TRUSTED_PROXIES; else process.env.WM_TRUSTED_PROXIES = v; try { return fn(); } finally { if (old === undefined) delete process.env.WM_TRUSTED_PROXIES; else process.env.WM_TRUSTED_PROXIES = old; } };
@@ -43,12 +51,22 @@ const dir = join(FIXTURE, 'child');
 mkdirSync(dir);
 const port = await freePort();
 const env = { ...process.env, NODE_ENV: 'test', MCP_GATEWAY: 'off', PORT: String(port), WM_CONTROL_PORT: '0', DATA_DIR: dir, WM_TRUSTED_PROXIES: '172.17.0.0/12, nope' };
-const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/src/index.ts'], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/src/index.ts'], { env, stdio: ['ignore', 'ignore', 'pipe'] });
 let err = ''; p.stderr.on('data', (c) => (err += c));
 const code = await Promise.race([new Promise((r) => p.on('exit', r)), new Promise((r) => setTimeout(() => r('timeout'), 40000))]);
 if (code === 'timeout') p.kill();
 ok('WM_TRUSTED_PROXIES 有非法项：拒绝启动并点名', code === 1 && /WM_TRUSTED_PROXIES 有非法项.*nope/.test(err), `code=${code} ${err.slice(-200)}`);
-rmSync(FIXTURE, { recursive: true, force: true });
+
+// N1：主库模块实际用的数据目录在本次夹具里（DATA_DIR 挪到导入之后就会落回 server/data），且跑完 server/data 没有新增
+const { dataDir } = await import('../server/src/db.ts');
+const rel = relative(FIXTURE, dataDir);
+const added = listDefault().filter((x) => !defaultBefore.includes(x));
+ok('数据目录在本次夹具里，没有在 server/data 建默认库', rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && added.length === 0, `dataDir=${dataDir} added=${added.join(',')}`);
+} finally {
+  // N2：中途抛错也收子进程、删夹具
+  if (p && p.exitCode === null && p.signalCode === null) p.kill();
+  rmSync(FIXTURE, { recursive: true, force: true });
+}
 
 console.log(`client-ip-unit: ${pass} passed / ${fail} failed`);
 process.exitCode = fail ? 1 : 0;
