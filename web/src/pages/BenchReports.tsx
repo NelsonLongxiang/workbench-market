@@ -1,5 +1,5 @@
 /** 报告页（/use/<卡片 id>/reports，报告第 1 步 PR D，#935）：看这个台上的报告，逐条论断回应。
- *  地址：没参数是清单（按事物分组）；?subject=<事物> 这件事的几个维度并排；?report=<编号> 只看这一份（被更正过的旧报告也能看）。
+ *  地址：没参数是审阅清单（默认按状态分组，可切看板或按事物分组）；?subject=<事物> 这件事的几个维度并排；?report=<编号> 只看这一份（被更正过的旧报告也能看）。
  *  入口里服务端说能看报告（can.reports）才进得来；能不能回应照 can.respond，回应框只在能回应时出。
  *  页面只消费接口，不另判：读、回应的规矩都在服务端（services/bench-report.ts），这里照它的应答画、照它的说法提示。 */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -9,6 +9,7 @@ import { FileTextOutlined } from '@ant-design/icons';
 import { getBenchEntry, getBenchReport, listBenchReports, respondBenchReport, type BenchEntry, type ReportListItem, type ReportListNames, type ReportNames, type ReportNode, type ReportRead, type ReportResponse } from '../api';
 import { entryOutcome } from '../bench-page-view';
 import UseTopBar from '../components/UseTopBar';
+import ReportReviewList from '../components/ReportReviewList';
 import { BackToTop, CopyAnchorButton, TocLayout, useAnchorJump } from '../components/PageToc';
 import { reportSectionAnchor, reportTocEntries } from '../page-toc-view';
 import { fmtNumber } from '../bench-blocks/blocks-view';
@@ -49,7 +50,7 @@ export default function BenchReports() {
         {entry.phase === 'denied' ? <div data-testid="report-page-denied"><Result status="403" title="看不到这个台的报告" subTitle="要看的话，请管理层为你开通这个台的权限。" /></div> : null}
         {entry.phase === 'error' ? <div data-testid="report-page-error"><Result status="warning" title={entry.text} subTitle="稍后再试。" /></div> : null}
         {entry.phase === 'ok' ? (
-          route.kind === 'list' ? <ReportList cardId={id} />
+          route.kind === 'list' ? <ReportReviewList key={id} cardId={id} />
             : route.kind === 'subject' ? <SubjectReports cardId={id} subject={route.subject} entry={entry.data} />
               : <OneReport key={`${id}:${route.id}`} cardId={id} reportId={route.id} entry={entry.data} />
         ) : null}
@@ -59,50 +60,10 @@ export default function BenchReports() {
   );
 }
 
+
+
 function SubjectName({ subject, name }: { subject: string; name?: string }) {
   return <span title={name ? subject : undefined}>{name || subject}</span>;
-}
-
-/** 清单：按事物分组，每组里各维度一份（被更正过的取更正后的那份） */
-function ReportList({ cardId }: { cardId: string }) {
-  const [s, setS] = useState<Load<{ list: ReportListItem[]; names: ReportListNames }>>({ phase: 'loading' });
-  useEffect(() => {
-    let live = true;
-    void listBenchReports(cardId).then((r) => {
-      if (!live) return;
-      const b = r.body as { reports?: ReportListItem[]; names?: ReportListNames } | null;
-      setS(r.status === 200 && Array.isArray(b?.reports) ? { phase: 'ok', data: { list: b.reports, names: b.names ?? { dimensions: {}, actors: {} } } } : { phase: 'error', text: reportError(r.status, r.body) });
-    });
-    return () => { live = false; };
-  }, [cardId]);
-  if (s.phase === 'loading') return <Skeleton active />;
-  if (s.phase === 'error') return <Alert type="error" showIcon message={s.text} data-testid="report-page-msg" />;
-  const groups = groupBySubject(s.data.list), names = s.data.names;
-  if (!groups.length) return <div data-testid="report-page-empty"><Empty description="这个台上还没有报告" /></div>;
-  const base = `/use/${encodeURIComponent(cardId)}/reports`;
-  return (
-    <div className="wm-rp-groups">
-      {groups.map((g) => (
-        <section key={g.subject} className="wm-rp-group" data-testid="report-group" data-subject={g.subject}>
-          <div className="wm-rp-group-head">
-            <h2 className="wm-rp-group-title"><SubjectName subject={g.subject} name={s.data.list.find((r) => r.subject === g.subject && r.subject_name)?.subject_name} /></h2>
-            {g.dims.length > 1 ? <Link to={`${base}?subject=${encodeURIComponent(g.subject)}`} data-testid="report-group-side">{g.dims.length} 个维度并排看</Link> : null}
-          </div>
-          <ul className="wm-rp-dims">
-            {g.dims.map((d) => (
-              <li key={d.dimension_id} data-testid="report-group-dim">
-                <Link to={`${base}?report=${d.head.id}`}>{nameOr(names.dimensions[d.dimension_id])}</Link>
-                <span className="wm-rp-meta">{timeText(d.head.created_at)} · 产出方 {names.actors[d.head.producer] || '未署名'}</span>
-                {d.head.producer_kind === 'ai' ? <Tag color="purple">AI</Tag> : null}
-                {d.head.supersedes !== null ? <Tag>更正版</Tag> : null}
-                {d.others > 0 ? <span className="wm-rp-meta">另有 {d.others} 份</span> : null}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
-    </div>
-  );
 }
 
 /** 同一事物的几个维度并排：每个维度一列（宽屏并排，窄屏上下排） */

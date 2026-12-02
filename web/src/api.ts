@@ -441,9 +441,9 @@ export async function getBenchChanges(bench: string): Promise<{ status: number; 
 
 /** 数据视图的两个只读入口（往驾驶舱里挂视图时选台、选视图用）：带登录的 cookie，不带管理口令。
  *  返回状态码和应答体（出错时应答体里有 error 代号），让页面给说法；断网当状态码 0 */
-async function benchViewsGet(path: string): Promise<{ status: number; body: unknown }> {
+async function benchViewsGet(path: string, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
   try {
-    const r = await fetch(path, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+    const r = await fetch(path, { credentials: 'same-origin', headers: { Accept: 'application/json' }, ...(signal ? { signal } : {}) });
     return { status: r.status, body: await r.json().catch(() => null) };
   } catch { return { status: 0, body: null }; }
 }
@@ -504,13 +504,33 @@ export type ReportNames = {
 export type ReportListNames = { dimensions: Record<string, string | null>; actors: Record<string, string | null> };
 const reportsBase = (ref: string | number) => `/api/bench-views/${encodeURIComponent(String(ref))}/reports`;
 export const listBenchReports = (ref: string | number, subject?: string) => benchViewsGet(reportsBase(ref) + (subject ? `?subject=${encodeURIComponent(subject)}` : ''));
-export const getBenchReport = (ref: string | number, id: number) => benchViewsGet(`${reportsBase(ref)}/${id}`);
+export const getBenchReport = (ref: string | number, id: number, signal?: AbortSignal) => benchViewsGet(`${reportsBase(ref)}/${id}`, signal);
 export async function respondBenchReport(ref: string | number, id: number, body: { claim_key?: string; stance: string; reason: string; supersedes?: number }): Promise<{ status: number; body: unknown }> {
   try {
     const r = await fetch(`${reportsBase(ref)}/${id}/responses`, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     return { status: r.status, body: await r.json().catch(() => null) };
   } catch { return { status: 0, body: null }; }
 }
+/** 报告审阅：台共享列与流程状态；能力与并发判定由服务端提供。 */
+export type ReviewColumn = { id: string; name: string; position: number };
+export type ReviewCard = { dimension_id: string; subject: string; report_id: number; column_id: string; corrected: boolean; moved_at: number | null; moved_by: string | null; subject_name?: string; producer: string; producer_kind: string; created_at: number };
+export type ReviewPage = { columns: ReviewColumn[]; cards: ReviewCard[]; updated_at: number; names: ReportListNames; can: { move: boolean; edit_columns: boolean } };
+export type ReviewEvent = { id: number; dimension_id: string; subject: string; from_column: string; to_column: string; report_id: number; actor: string; at: number; cause: string };
+export type ReviewEvents = { events: ReviewEvent[]; names: ReportListNames };
+export type ReviewMove = { dimension: string; subject: string; report_id: number; to_column: string; from_column: string };
+export type ReviewColumnDraft = { id?: string; name: string };
+const reviewBase = (ref: string | number) => '/api/bench-views/' + encodeURIComponent(String(ref)) + '/report-review';
+export const getReportReview = (ref: string | number) => benchViewsGet(reviewBase(ref));
+export const getReportReviewEvents = (ref: string | number) => benchViewsGet(reviewBase(ref) + '/events');
+async function reviewWrite(ref: string | number, path: string, method: string, body: unknown): Promise<{ status: number; body: unknown }> {
+  try {
+    const r = await fetch(reviewBase(ref) + path, { method, credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  } catch { return { status: 0, body: null }; }
+}
+export const moveReportReview = (ref: string | number, body: ReviewMove) => reviewWrite(ref, '/moves', 'POST', body);
+export const saveReportReviewColumns = (ref: string | number, body: { expected_updated_at: number; columns: ReviewColumnDraft[] }) => reviewWrite(ref, '/columns', 'PUT', body);
+
 /** 台的 MCP 管理页（#904）：会话在这个台上的授予、申请、写法对不上的申请、留痕；can.decide 是能不能批（和批准接口同一个判法） */
 export type BenchMcpTool = { tool: string; category: string };
 export type BenchMcpRequest = { id: number; bench: string; tools: string[]; tool_kinds: BenchMcpTool[]; reason: string; status: 'pending' | 'approved' | 'rejected' | 'expired'; note: string; created_at: number; decided_at: number | null; session_id: number; session: string; decided_by: string };
