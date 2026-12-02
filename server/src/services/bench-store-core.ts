@@ -367,6 +367,36 @@ function checkRows(ds: DatasetDef, rows: unknown, mode: 'full' | 'partial', max:
   return out;
 }
 
+
+/**
+ * 报告清单系统数据集 _reports 的结论、下一步两列每列最多合并几条论断（#1197 复评非阻断建议）。
+ * 原先按台里最大的论断条数展开，一份报告上百条论断时每次渲染、轮询重取、导出、行详情的 SQL 长度和耗时都线性变长；
+ * 现在展开条数封顶，超出的在列末标「；……（共 N 条）」，全文看报告本身。
+ */
+export const REPORT_LIST_CLAIMS_MAX = 20;
+/**
+ * _reports 的取数子查询（纯函数，测试直接量它的长度）：maxClaims 是台里最大的论断条数，展开条数取它和上限的小者。
+ * 只用两种库都认的写法：LIMIT 1 OFFSET k 逐条取、|| 连、COALESCE / NULLIF / CASE、CAST(… AS TEXT)；不用 group_concat、instr
+ */
+export function reportListSource(maxClaims: number): string {
+  const expand = Math.max(1, Math.min(Math.floor(maxClaims) || 1, REPORT_LIST_CLAIMS_MAX));
+  const truncates = maxClaims > REPORT_LIST_CLAIMS_MAX;
+  // 某一类论断按论断键的序号用「；」连起来；一条都没有是 NULL（NULL || x 两种库都是 NULL）；超过上限的标出共几条
+  const joined = (kind: 'conclusion' | 'next-step') => {
+    const of = `FROM bs_report_claims c WHERE c.report_id = r.id AND c.kind = '${kind}'`;
+    const nth = (k: number) => `(SELECT c.text ${of} ORDER BY length(c.claim_key), c.claim_key LIMIT 1 OFFSET ${k})`;
+    const parts = [`COALESCE(${nth(0)}, '')`, ...Array.from({ length: expand - 1 }, (_, i) => `COALESCE('；' || ${nth(i + 1)}, '')`)];
+    if (truncates) parts.push(`CASE WHEN (SELECT COUNT(*) ${of}) > ${REPORT_LIST_CLAIMS_MAX} THEN '；……（共 ' || CAST((SELECT COUNT(*) ${of}) AS TEXT) || ' 条）' ELSE '' END`);
+    return `NULLIF(${parts.join(' || ')}, '')`;
+  };
+  return `SELECT r.id AS rid, r.id AS c_id, r.dimension_id AS c_dimension, r.subject AS c_subject,
+          substr(r.subject, 1, length(r.subject) - length(ltrim(r.subject, 'abcdefghijklmnopqrstuvwxyz0123456789-'))) AS c_layer,
+          ${joined('conclusion')} AS c_conclusion,
+          ${joined('next-step')} AS c_next_step,
+          r.producer_kind AS c_producer_kind, r.created_at AS c_created_at, (SELECT n.id FROM bs_reports n WHERE n.supersedes = r.id) AS c_superseded_by
+        FROM bs_reports r`;
+}
+
 export class BenchStoreCore {
   readonly slug: string;
   private conn: Conn;
@@ -526,21 +556,12 @@ export class BenchStoreCore {
    * 多条论断按论断键的序号逐条取（同一类前缀相同，先比长度再比文本就是数字顺序，#1197 复评 N1：第 10 条不排到第 2 条前）（LIMIT 1 OFFSET k）用 || 连，不用 group_concat。条数取现有报告里最多的论断数（claim_count），所以不会截断。
    */
   private async withSystem(defs: Map<string, DatasetDef>): Promise<Map<string, DatasetDef>> {
+    // 结论、下一步每列最多合并 REPORT_LIST_CLAIMS_MAX 条（#1197 复评非阻断建议）：多出来的在末尾标「……（共 N 条）」，全文看报告本身
     const col = (name: string, type: 'integer' | 'text', label: string) => ({ name, type, label, required: false });
     const has = await this.hasReports();
     const most = has ? Math.max(1, Number((await this.conn.all('SELECT MAX(claim_count) AS n FROM bs_reports'))[0]?.n ?? 0)) : 1;
-    // 某一类论断按论断键顺序用「；」连起来；一条都没有是 NULL（NULL || x 两种库都是 NULL）
-    const joined = (kind: 'conclusion' | 'next-step') => {
-      const nth = (k: number) => `(SELECT c.text FROM bs_report_claims c WHERE c.report_id = r.id AND c.kind = '${kind}' ORDER BY length(c.claim_key), c.claim_key LIMIT 1 OFFSET ${k})`;
-      return `NULLIF(COALESCE(${nth(0)}, '')${Array.from({ length: most - 1 }, (_, i) => ` || COALESCE('；' || ${nth(i + 1)}, '')`).join('')}, '')`;
-    };
     const source = has
-      ? `SELECT r.id AS rid, r.id AS c_id, r.dimension_id AS c_dimension, r.subject AS c_subject,
-          substr(r.subject, 1, length(r.subject) - length(ltrim(r.subject, 'abcdefghijklmnopqrstuvwxyz0123456789-'))) AS c_layer,
-          ${joined('conclusion')} AS c_conclusion,
-          ${joined('next-step')} AS c_next_step,
-          r.producer_kind AS c_producer_kind, r.created_at AS c_created_at, (SELECT n.id FROM bs_reports n WHERE n.supersedes = r.id) AS c_superseded_by
-        FROM bs_reports r`
+      ? reportListSource(most)
       : 'SELECT NULL AS rid, NULL AS c_id, NULL AS c_dimension, NULL AS c_subject, NULL AS c_layer, NULL AS c_conclusion, NULL AS c_next_step, NULL AS c_producer_kind, NULL AS c_created_at, NULL AS c_superseded_by WHERE 1 = 0';
     const out = new Map(defs);
     out.set(REPORT_LIST_DATASET, {
