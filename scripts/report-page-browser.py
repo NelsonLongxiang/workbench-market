@@ -177,7 +177,7 @@ with sync_playwright() as p:
     c = claim(f); c.locator('[data-testid=report-respond-open]').click()
     send = c.locator('[data-testid=report-respond-send]')
     check('立场和理由都没有：「提交」不能点', send.is_disabled())
-    c.locator('[data-testid=report-respond-stance] label', has_text='反驳').click()
+    c.locator('[data-testid=report-respond-stance] [role=radio]', has_text='反驳').click()
     check('只选了立场、理由空：还是不能点', send.is_disabled())
     c.locator('[data-testid=report-respond-reason]').fill('合成：口径不对')
     send.click()
@@ -188,21 +188,55 @@ with sync_playwright() as p:
     btn = claim(f).locator('[data-testid=report-respond-open]')
     check('自己回应过：按钮写「改主意（现在是反驳）」', '改主意（现在是反驳）' in btn.inner_text(), btn.inner_text())
     btn.click(); c = claim(f)
-    c.locator('[data-testid=report-respond-stance] label', has_text='认可').click(); c.locator('[data-testid=report-respond-reason]').fill('合成：看错了')
+    check('改主意：表单上方先列出自己上一条的全文', '你上一条（反驳）：合成：口径不对' in c.locator('[data-testid=report-respond-prev]').inner_text(), c.locator('[data-testid=report-respond-prev]').inner_text())
+    c.locator('[data-testid=report-respond-stance] [role=radio]', has_text='认可').click(); c.locator('[data-testid=report-respond-reason]').fill('合成：看错了')
     c.locator('[data-testid=report-respond-send]').click()
     pg.wait_for_function("() => (document.querySelector('[data-testid=report-doc][data-dimension=finance] [data-testid=report-open-disputes]')?.textContent ?? '').includes('没有未处理的反驳')")
     rows = claim(f).locator('[data-testid=report-response]')
-    check('改主意：请求带 supersedes（自己上一条）；旧的划掉、新的照常；未处理的反驳没了',
-          log['respond'][-1].get('supersedes') == first and rows.count() == 2 and rows.nth(0).get_attribute('data-replaced') == 'true' and rows.nth(1).get_attribute('data-replaced') == 'false', (log['respond'][-1:], rows.count()))
+    olds = claim(f).locator('[data-testid=report-response-olds] summary')
+    check('改主意：请求带 supersedes（自己上一条）；新的在前照常显示，旧的折进「改过主意 1 次」、划掉；未处理的反驳没了',
+          log['respond'][-1].get('supersedes') == first and [rows.nth(i).get_attribute('data-replaced') for i in range(rows.count())] == ['false', 'true']
+          and olds.count() == 1 and '改过主意 1 次' in olds.inner_text() and not rows.nth(1).is_visible(), (log['respond'][-1:], rows.count()))
+    olds.click()
+    old_reason = rows.nth(1).locator('.wm-rp-reason')
+    check('展开历史：原理由仍可读，呈删除线', old_reason.is_visible() and old_reason.inner_text() == '合成：口径不对'
+          and old_reason.evaluate("(el) => getComputedStyle(el).textDecorationLine") == 'line-through')
     # 409：照服务端说，回应框不关
     mode['respond'] = '409'
     w = f.locator('[data-testid=report-whole]'); w.locator('[data-testid=report-respond-open]').click()
-    w.locator('[data-testid=report-respond-stance] label', has_text='补充').click(); w.locator('[data-testid=report-respond-reason]').fill('合成：补一句')
+    w.locator('[data-testid=report-respond-stance] [role=radio]', has_text='补充').click(); w.locator('[data-testid=report-respond-reason]').fill('合成：补一句')
     w.locator('[data-testid=report-respond-send]').click(); w.locator('[data-testid=report-respond-msg]').wait_for()
     check('对整份报告回应：请求不带论断编号；409 照服务端的说法提示，回应框不关、填的还在',
           'claim_key' not in log['respond'][-1] and '链头' in w.locator('[data-testid=report-respond-msg]').inner_text() and w.locator('[data-testid=report-respond-reason]').input_value() == '合成：补一句', log['respond'][-1:])
     check('409 之后「提交」还能点（可以再交一次）', not w.locator('[data-testid=report-respond-send]').is_disabled())
     mode['respond'] = 'ok'
+
+    print('四之二、反馈表单、键盘操作与草稿')
+    r = doc(pg, 'risk'); c = claim(r)
+    c.locator('[data-testid=report-respond-open]').click(); c.locator('[data-testid=report-respond]').wait_for()
+    radios = c.locator('[data-testid=report-respond-stance] [role=radio]')
+    prob = c.locator('[data-testid=report-respond-problem]')
+    focus = pg.evaluate("() => document.activeElement?.getAttribute('role')")
+    check('立场是几块带说明的选项（反驳写「这条结论不成立或有错」）；打开时焦点落在立场上；框下直接写「先选一个立场」',
+          '这条结论不成立或有错' in c.locator('[data-testid=report-respond-stance]').inner_text() and focus == 'radio' and prob.inner_text() == '先选一个立场', (focus, prob.inner_text()))
+    pg.keyboard.press('ArrowRight')
+    check('方向键选立场：焦点和选中项一起移到反驳', radios.filter(has_text='反驳').evaluate('(el) => el === document.activeElement')
+          and radios.filter(has_text='反驳').get_attribute('aria-checked') == 'true')
+    ta = c.locator('[data-testid=report-respond-reason]')
+    check('选了反驳：标成选中；理由框提示问哪里不对、依据是什么；框下写「理由还没写」',
+          radios.filter(has_text='反驳').get_attribute('aria-checked') == 'true' and '哪里不对' in (ta.get_attribute('placeholder') or '') and prob.inner_text() == '理由还没写', (ta.get_attribute('placeholder'), prob.inner_text()))
+    ta.fill('合成：周转口径含寄售')
+    n0 = len(log['respond'])
+    c.locator('[data-testid=report-respond-close]').click()
+    check('收起：草稿还在（按钮旁写「有未提交的草稿」），没发请求', c.locator('[data-testid=report-respond-draft]').count() == 1 and len(log['respond']) == n0)
+    c.locator('[data-testid=report-respond-open]').click(); c.locator('[data-testid=report-respond]').wait_for(); painted(pg)
+    focus = pg.evaluate("() => document.activeElement?.tagName")
+    check('再打开：立场和理由都还在，焦点落在理由框', ta.input_value() == '合成：周转口径含寄售' and radios.filter(has_text='反驳').get_attribute('aria-checked') == 'true' and focus == 'TEXTAREA', focus)
+    pg.keyboard.press('Control+Enter')
+    c.locator('[data-testid=report-response][data-stance=dispute][data-kind=human]').wait_for()
+    check('Ctrl+Enter 提交：请求带立场和理由；新回应高亮；标题行计数「反驳 2」（AI 那条也算一条）',
+          len(log['respond']) == n0 + 1 and log['respond'][-1].get('stance') == 'dispute' and log['respond'][-1].get('reason') == '合成：周转口径含寄售'
+          and c.locator('.wm-rp-fresh').count() == 1 and '反驳 2' in c.locator('[data-testid=report-claim-counts]').inner_text(), (log['respond'][-1:], c.locator('[data-testid=report-claim-counts]').inner_text()))
 
     print('五、单看一份')
     can['respond'] = False

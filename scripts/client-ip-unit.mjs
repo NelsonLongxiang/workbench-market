@@ -1,13 +1,19 @@
 #!/usr/bin/env node
 /** 来源 IP 单测（server/src/login-gate.ts clientIp / trustedProxies · WM_TRUSTED_PROXIES）：
  *  缺省只认回环写入的 X-Real-IP/XFF；容器里 nginx 经 docker 网桥（如 172.17.0.1）转进来时，配了可信网段才按 X-Real-IP 分开计来源；
- *  不可信对端伪造的 X-Real-IP/XFF 一律不生效；IPv6 与 ::ffff: 映射；非法项列出且服务端拒绝启动。 */
+ *  不可信对端伪造的 X-Real-IP/XFF 一律不生效；IPv6 与 ::ffff: 映射；非法项列出且服务端拒绝启动。
+ *  数据目录：本进程和拒启动的子进程都落在仓库 tmp/ 下这一次独立的夹具里（parent/、child/），跑完删掉；
+ *  导入 login-gate 会连带打开主库，所以 DATA_DIR 要在导入之前设好，不然会在 server/data 建默认库。不用系统临时目录。 */
 import { freePort } from './lib/free-port.mjs';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+const TMP = join(dirname(fileURLToPath(import.meta.url)), '..', 'tmp');
+mkdirSync(TMP, { recursive: true });
+const FIXTURE = mkdtempSync(join(TMP, 'client-ip-unit-'));
+process.env.DATA_DIR = join(FIXTURE, 'parent');
 const { clientIp, trustedProxies } = await import('../server/src/login-gate.ts');
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n} ${x}`); } };
@@ -33,7 +39,8 @@ const t = trustedProxies('172.17.0.1, 10.0.0.0/8, fd00::/8, bad, 10.0.0.0/33, 1.
 ok('trustedProxies：合法项收下，非法项列出', t.entries.length === 3 && t.invalid.join('|') === 'bad|10.0.0.0/33|1.2.3.4/8/1|::1/129', JSON.stringify(t));
 
 // 非法值拒绝启动
-const dir = mkdtempSync(join(tmpdir(), 'wm-trusted-proxies-'));
+const dir = join(FIXTURE, 'child');
+mkdirSync(dir);
 const port = await freePort();
 const env = { ...process.env, NODE_ENV: 'test', MCP_GATEWAY: 'off', PORT: String(port), WM_CONTROL_PORT: '0', DATA_DIR: dir, WM_TRUSTED_PROXIES: '172.17.0.0/12, nope' };
 const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/src/index.ts'], { env, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -41,7 +48,7 @@ let err = ''; p.stderr.on('data', (c) => (err += c));
 const code = await Promise.race([new Promise((r) => p.on('exit', r)), new Promise((r) => setTimeout(() => r('timeout'), 40000))]);
 if (code === 'timeout') p.kill();
 ok('WM_TRUSTED_PROXIES 有非法项：拒绝启动并点名', code === 1 && /WM_TRUSTED_PROXIES 有非法项.*nope/.test(err), `code=${code} ${err.slice(-200)}`);
-rmSync(dir, { recursive: true, force: true });
+rmSync(FIXTURE, { recursive: true, force: true });
 
 console.log(`client-ip-unit: ${pass} passed / ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

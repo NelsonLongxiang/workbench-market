@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DB_BUSY_TIMEOUT_MS } from './db-busy.ts';
 import { auditTriggerNames } from './services/db-audit-metadata.ts';
+import { reportGuardContract, type ReportGuardSpec } from './services/bench-report-guards.ts';
 import { defineConfig, loadConfig } from './config.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -2993,6 +2994,8 @@ export type BenchSqlKit = {
   reportSchema: string[];
   reportProbes: string[];
   reportExists: string;
+  /** 报告族只增守护的合同清单（#994 P1）：从 reportSchema 同一份语句取出，只读核账用（services/bench-report-guards.ts）；PostgreSQL 分支现在只有唯一索引 */
+  reportGuards: ReportGuardSpec[];
   /** 固定的几张表 */
   schema: string[];
   /** 打开库时逐条试一遍：哪条跑不通，就是库文件的结构和这份代码对不上（比如还没定稿时旧代码建的文件），明确拒绝，不静默照用 */
@@ -3038,6 +3041,7 @@ export function benchSqlKit(d: BenchDialect): BenchSqlKit {
       ? "SELECT 1 AS x FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'bs_app_files'"
       : "SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'bs_app_files'",
     reportSchema: benchStoreReportSchema(d),
+    reportGuards: reportGuardContract(benchStoreReportSchema(d)),
     reportProbes: [
       'SELECT dimension_id, version, template_version, slots, created_by, created_at FROM bs_report_bindings WHERE 1 = 0',
       'SELECT id, dimension_id, template_version, template_sha256, binding_version, subject, inputs, body, sources, content_sha256, producer, producer_kind, supersedes, created_at, claim_count FROM bs_reports WHERE 1 = 0',
