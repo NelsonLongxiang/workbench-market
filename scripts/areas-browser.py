@@ -49,7 +49,10 @@ def setup(ctx):
         return fake(r, {'area': a, 'leads': LEADS.get(aid, [])} if a else {'error': 'area_missing'}, 200 if a else 404)
     def migrate(r):
         rec(r); code, res = state.get('migrate', (200, {'created': [], 'drafted': [], 'skipped': []})); fake(r, res, code)
-    def principals(r): rec(r); fake(r, PRINCIPALS)
+    def principals(r):
+        rec(r)
+        if state.get('principals_fail'): return r.abort()  # 主体清单读不到（连接断开）
+        fake(r, PRINCIPALS)
     def me(r): fake(r, {'gate': 'off', 'authenticated': True, 'via': 'session', 'login': 'syn-a', 'principal': 'user:syn-a', 'display_name': '合成甲', 'roles': ['owner']})
     def grants(r):
         rec(r); p = re.sub(r'^https?://[^/]+', '', r.request.url)
@@ -236,6 +239,30 @@ with sync_playwright() as p:
         err = buy.locator('[data-testid=area-lead-err]')
         check('放行被拒（凭据是系统管理员设的）：说已起草并提交、放行没成、为什么，给去「谁能做什么」的链接', '已起草并提交，但放行没成' in err.inner_text() and '系统管理员设的' in err.inner_text()
               and err.get_by_role('link').get_attribute('href') == '/access', err.inner_text())
+        ctx.close()
+        # 放行后重读时主体清单读不到：保留上次读到的候选，不清成「没有可选的人」；卡片上提示再试一次，再试一次读到了提示就收起
+        ctx, pg = open_page(b)
+        buy = card(pg, 'syn-buy')
+        buy.locator('[data-testid=area-lead-open]').click(); buy.locator('[data-testid=area-lead-pick]').click()
+        soft(lambda: pg.locator('.ant-select-dropdown:visible .ant-select-item-option').first.wait_for(timeout=10000))  # 等候选人的下拉选项出来
+        pg.locator('.ant-select-dropdown:visible .ant-select-item-option', has_text='合成甲').click()
+        state['principals_fail'] = True; sent.clear(); buy.locator('[data-testid=area-lead-save]').click()
+        until(pg, lambda: any(x['path'] == '/api/principals' for x in sent))  # 放行后重读，主体清单这一次读不到
+        soft(lambda: pg.wait_for_function("() => document.querySelector('[data-testid=area-card][data-area=syn-buy] [data-testid=area-status]')?.innerText === '在用'", timeout=10000))
+        fin = card(pg, 'syn-fin')
+        fin.locator('[data-testid=area-lead-open]').click()
+        soft(lambda: fin.locator('[data-testid=area-lead-candidates-err]').wait_for(timeout=10000))
+        fin.locator('[data-testid=area-lead-pick]').click()
+        soft(lambda: pg.locator('.ant-select-dropdown:visible .ant-select-item-option').first.wait_for(timeout=10000))  # 等候选人的下拉选项出来
+        opts = pg.locator('.ant-select-dropdown:visible .ant-select-item-option').all_inner_texts()
+        hint = fin.locator('[data-testid=area-lead-candidates-err]')
+        check('重读时主体清单读不到：下拉仍是上次读到的候选（合成丙），不变成「没有可选的人」；卡片上提示候选人没读到、再试一次', opts == ['合成丙'] and hint.count() == 1 and '再试一次' in hint.inner_text(), (opts, hint.count()))
+        pg.keyboard.press('Escape')
+        state['principals_fail'] = False; sent.clear()
+        fin.locator('[data-testid=area-lead-candidates-retry]').click()
+        until(pg, lambda: any(x['path'] == '/api/principals' for x in sent))
+        soft(lambda: fin.locator('[data-testid=area-lead-candidates-err]').wait_for(state='detached', timeout=10000))
+        check('再试一次：重读主体清单，读到了提示就收起', any(x['path'] == '/api/principals' for x in sent) and fin.locator('[data-testid=area-lead-candidates-err]').count() == 0)
         ctx.close()
 
         print('五、属主：把部门迁成领域')
