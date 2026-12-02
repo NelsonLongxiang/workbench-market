@@ -1,0 +1,240 @@
+#!/usr/bin/env node
+/** #1108 S1 全路由「结构基线」：起一个全新的合成实例，管理员身份逐条打开网页的全部路由，记下每条路由的结构指纹，和录下的基线逐条比。
+ *  口径（只比结构）：最终路径、页面标题、主标题、页面上 data-testid 的集合、未捕获的脚本错误数。
+ *  不在其内：页面正文文字、样式、像素；带参数的路由用的是不存在的对象或一张合成卡片，记的是空态／错误态，不是带数据的真页面；
+ *  /use/{card} 只开默认视图；退役路径的跳转只测了一条未知路径。所以它能证明「路由、标题、结构骨架没变」，不能证明「页面零差异」。
+ *  截图只作附件（ROUTE_BASELINE_SHOTS=<目录>），不比像素。
+ *  路由守卫（起实例前）：逐个找 web/src/App.tsx 里的 <Route，字面量 path（双引号、单引号、{"…"}、不带插值的模板字符串）要和基线清单一致；
+ *  path 是表达式的，必须在基线的 dynamic 里显式登记（如扩展注入的 route.path）；认不出 path 的写法（index 路由等）、对象路由（useRoutes、createBrowserRouter）一律失败。
+ *  只读每个 <Route 开始标签里自己的 path 属性（按 JSX 属性边界，跳过 {…} 子树、data-* 等别的属性）；同一 path 出现两次失败；
+ *  每次运行先跑守卫自检（评审反例：data-path、element 子树、index、展开属性、重复路由等），自检不过就失败；
+ *  自检用脚本里固定的样本和基线，不依赖真实 App.tsx 的写法。
+ *  页面在限定时间内没画完（转圈、骨架屏还在）的路由会点名并判失败；--record 遇到这种情况不写基线。
+ *  例外只认基线里逐条写了原因的 known_unsettled（页面本身的已知问题），指纹照比。
+ *  用法：node scripts/route-baseline-browser.mjs [--record | --check-routes]；除 --check-routes 外需先 pnpm --filter web build。 */
+import { freePort } from './lib/free-port.mjs';
+import { pythonBin } from './python-bin.mjs';
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const ROOT = resolve('.');
+const BASELINE = join(ROOT, 'scripts/route-baseline.json');
+const RECORD = process.argv.includes('--record');
+
+/** 从 <Route 开始，按 JSX 开始标签的边界读出它自己的属性。{…} 里的表达式（含 element 子树）、字符串、注释整段跳过，
+ *  data-path 之类别的属性名不会当成 path。读不出（括号或引号不配、{...展开}、重复属性）返回 null，调用方失败关闭。 */
+export function routeTagAttrs(src, at) {
+  const n = src.length;
+  let i = at + '<Route'.length;
+  const attrs = new Map();
+  const skipWs = () => { while (i < n && /\s/.test(src[i])) i++; };
+  const skipQuoted = (q) => { i++; while (i < n && src[i] !== q) { if (src[i] === '\\') i++; i++; } if (i >= n) return false; i++; return true; };
+  const readBraced = () => {
+    const start = i;
+    let depth = 0;
+    while (i < n) {
+      const c = src[i];
+      if (c === '"' || c === "'" || c === '\x60') { if (!skipQuoted(c)) return null; continue; }
+      if (c === '/' && src[i + 1] === '/') { while (i < n && src[i] !== '\n') i++; continue; }
+      if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); if (e < 0) return null; i = e + 2; continue; }
+      if (c === '{') depth++;
+      else if (c === '}') { depth--; if (depth === 0) { i++; return src.slice(start + 1, i - 1); } }
+      i++;
+    }
+    return null;
+  };
+  for (;;) {
+    skipWs();
+    if (i >= n) return null;
+    if (src[i] === '>' || (src[i] === '/' && src[i + 1] === '>')) return attrs;
+    const m = /^[A-Za-z_$][\w$:.-]*/.exec(src.slice(i, i + 200));
+    if (!m) return null;
+    const name = m[0];
+    i += name.length;
+    skipWs();
+    let val = { kind: 'bool' };
+    if (src[i] === '=') {
+      i++;
+      skipWs();
+      if (src[i] === '"' || src[i] === "'") {
+        const q = src[i], e = src.indexOf(q, i + 1);
+        if (e < 0) return null;
+        val = { kind: 'string', text: src.slice(i + 1, e) };
+        i = e + 1;
+      } else if (src[i] === '{') {
+        const inner = readBraced();
+        if (inner === null) return null;
+        val = { kind: 'expr', text: inner.trim() };
+      } else return null;
+    }
+    if (attrs.has(name)) return null;
+    attrs.set(name, val);
+  }
+}
+
+/** App.tsx 里每个 <Route 自己的 path：literal 字面量、dynamic 表达式、unknown 认不出（失败关闭） */
+export function scanRoutes(src) {
+  const out = { literal: [], dynamic: [], unknown: [] };
+  if (/\buseRoutes\s*\(|\bcreate\w*Router\s*\(/.test(src)) out.unknown.push('对象路由（useRoutes / createBrowserRouter）');
+  for (const m of src.matchAll(/<Route(?=[\s/>])/g)) {
+    const where = src.slice(m.index, m.index + 60).replace(/\s+/g, ' ');
+    const attrs = routeTagAttrs(src, m.index);
+    if (!attrs) { out.unknown.push('开始标签读不出：' + where); continue; }
+    const p = attrs.get('path');
+    if (!p || p.kind === 'bool') { out.unknown.push((attrs.has('index') ? 'index 路由：' : '没有 path：') + where); continue; }
+    if (p.kind === 'string') { out.literal.push(p.text); continue; }
+    const lit = /^(?:"([^"\\]*)"|'([^'\\]*)'|\x60([^\x60$\\]*)\x60)$/.exec(p.text);
+    if (lit) out.literal.push(lit[1] ?? lit[2] ?? lit[3]);
+    else out.dynamic.push(p.text);
+  }
+  return out;
+}
+
+function hasProblems(p) { return Object.values(p).some((v) => v.length); }
+function onlyProblems(p) { return Object.fromEntries(Object.entries(p).filter(([, v]) => v.length)); }
+
+/** 守卫判定：App.tsx 源码对上基线清单，返回各类问题（都空才通过）。同一 path 出现两次也算问题，不靠去重掩盖 */
+export function routeProblems(src, baseline) {
+  const scan = scanRoutes(src);
+  const lits = scan.literal.filter((r) => r !== '*' && !r.startsWith('/dev/'));
+  const declared = [...new Set(lits)].sort();
+  const listed = [...new Set(baseline.routes.map((r) => r.route).filter((r) => r !== '*'))].sort();
+  const known = (baseline.dynamic ?? []).map((d) => d.expr);
+  return {
+    基线里缺: declared.filter((r) => !listed.includes(r)),
+    基线里多: listed.filter((r) => !declared.includes(r)),
+    重复的路由: [...new Set(lits.filter((r, k) => lits.indexOf(r) !== k))],
+    认不出的路由写法: scan.unknown,
+    没登记的动态路由: scan.dynamic.filter((d) => !known.includes(d)),
+    已登记但找不到的动态路由: known.filter((d) => !scan.dynamic.includes(d)),
+  };
+}
+
+/** 守卫自检用的固定样本：不读真实 App.tsx，真实路由怎么改写都不影响自检能不能跑。样本和它的基线一起写在这里 */
+const SELF_TEST_SRC = [
+  '<Routes>',
+  '  <Route path="/" element={<Home />} />',
+  '  <Route path="/items/:id" element={<Item />} />',
+  '  <Route path="/vault" element={<Vault />} />',
+  '  {extensionRoutes.map((route) => <Route key={route.key} path={route.path} element={route.element} />)}',
+  '  <Route path="*" element={<Navigate to="/" replace />} />',
+  '</Routes>',
+].join('\n');
+const SELF_TEST_BASELINE = { routes: [{ route: '/' }, { route: '/items/:id' }, { route: '/vault' }, { route: '*' }], dynamic: [{ expr: 'route.path' }] };
+
+/** 守卫自检：拿固定样本造变体。该失败的必须因指定的那一类问题失败，该过的必须过（含 #1199 评审的 data-path、element 子树、index 反例） */
+export function guardSelfTest() {
+  const src = SELF_TEST_SRC, baseline = SELF_TEST_BASELINE;
+  const anchor = '<Route path="/vault"';
+  const add = (s) => src.replace(anchor, s + '\n  ' + anchor);
+  const swap = (s) => src.replace(anchor, s);
+  const mustFail = [
+    ['前面带迷惑属性 data-path 的新路由', add('<Route data-path="/vault" path="/st-added" element={<Vault />} />'), '基线里缺'],
+    ['element 子树里有 data-path 的新路由', add('<Route element={<div data-path="/vault" />} path="/st-added" />'), '基线里缺'],
+    ['已有路由改名、前面带 data-path', swap('<Route data-path="/vault" path="/st-renamed"'), '基线里多'],
+    ['index 路由（element 里带 data-path）', add('<Route index element={<div data-path="/vault" />} />'), '认不出的路由写法'],
+    ['没有 path 的路由', add('<Route element={null} />'), '认不出的路由写法'],
+    ['单引号新路由', add("<Route path='/st-added' element={null} />"), '基线里缺'],
+    ['{"…"} 新路由', add('<Route path={"/st-added"} element={null} />'), '基线里缺'],
+    ['模板串新路由', add('<Route path={\x60/st-added\x60} element={null} />'), '基线里缺'],
+    ['element 在前的新路由', add('<Route element={null} path="/st-added" />'), '基线里缺'],
+    ['多行新路由', add('<Route\n    path="/st-added"\n    element={null} />'), '基线里缺'],
+    ['没登记的动态 path', add('<Route path={someVar} element={null} />'), '没登记的动态路由'],
+    ['展开属性', add('<Route {...props} />'), '认不出的路由写法'],
+    ['重复已有路由', add('<Route path="/vault" element={null} />'), '重复的路由'],
+    ['对象路由', src + '\nconst r = useRoutes([]);\n', '认不出的路由写法'],
+  ];
+  const mustPass = [
+    ['原样', src],
+    ['已有路由前加无关的 data-path', swap('<Route data-path="/elsewhere" path="/vault"')],
+    ['已有路由的别的属性里写着 path', swap('<Route data-x={{ path: "/x" }} path="/vault"')],
+    ['已有路由改成单引号', swap("<Route path='/vault'")],
+    ['已有路由改成 {\"…\"}', swap('<Route path={"/vault"}')],
+    ['已有路由 element 在前', src.replace('<Route path="/vault" element={<Vault />} />', '<Route element={<Vault />} path="/vault" />')],
+  ];
+  const errs = [];
+  // 除「原样」外，每个变体都必须真的改动了样本（样本改了写法而替换没生效时，不能悄悄当成通过）
+  for (const [k, s] of [...mustFail, ...mustPass.slice(1)]) if (s === src) errs.push('变体没造出来：' + k);
+  for (const [k, s, want] of mustFail) { const p = routeProblems(s, baseline); if (!p[want]?.length) errs.push('该因「' + want + '」失败却没有：' + k + ' ' + JSON.stringify(onlyProblems(p))); }
+  for (const [k, s] of mustPass) { const p = routeProblems(s, baseline); if (hasProblems(p)) errs.push('该通过却失败：' + k + ' ' + JSON.stringify(onlyProblems(p))); }
+  return { errs, count: mustFail.length + mustPass.length };
+}
+
+const baseline = JSON.parse(readFileSync(BASELINE, 'utf8'));
+const appSrc = readFileSync(join(ROOT, 'web/src/App.tsx'), 'utf8');
+const problems = routeProblems(appSrc, baseline);
+if (hasProblems(problems)) {
+  console.error('App.tsx 的路由和基线清单对不上（改了路由就同步改 scripts/route-baseline.json；动态 path 登记进 dynamic）：', JSON.stringify(onlyProblems(problems)));
+  process.exit(1);
+}
+const selfTest = guardSelfTest();
+if (selfTest.errs.length) { console.error('路由守卫自检没过：', JSON.stringify(selfTest.errs)); process.exit(1); }
+if (process.argv.includes('--check-routes')) {
+  const scan = scanRoutes(appSrc);
+  console.log('路由守卫通过：字面量 ' + new Set(scan.literal.filter((x) => x !== '*' && !x.startsWith('/dev/'))).size + ' 条，已登记动态 ' + scan.dynamic.length + ' 条；自检 ' + selfTest.count + ' 项通过');
+  process.exit(0);
+}
+if (!existsSync('web/dist/index.html')) { console.error('缺 web/dist：先跑 pnpm --filter web build'); process.exit(2); }
+
+// 进程号 + 随机串：同一毫秒并发起两个实例也不会共用数据目录
+const TMP = resolve(`tmp/route-baseline-${process.pid}-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`);
+for (const d of ['data', 'home', 'ext']) mkdirSync(join(TMP, d), { recursive: true });
+const PORT = await freePort();
+const base = `http://127.0.0.1:${PORT}`;
+const ADMIN_TOKEN = 'synthetic-route-baseline-admin';
+const env = { ...process.env, NODE_ENV: 'test', PORT: String(PORT), DATA_DIR: join(TMP, 'data'), YGL_HOME: join(TMP, 'home'), ADMIN_TOKEN, REDIS_URL: '', MCP_GATEWAY: 'off', WM_CONTROL_PORT: '0',
+  IDENTITY_SEAM_ROOT: ROOT, WM_EXTENSIONS_DIR: join(TMP, 'ext'), WM_BENCH_VIEWS: 'on' };
+for (const k of ['WM_ODOO_URL', 'WM_ODOO_ORIGINS']) delete env[k];
+const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(join(ROOT, 'scripts/identity-fake-preload.mjs')).href, 'server/src/index.ts'], { stdio: ['ignore', 'ignore', 'pipe'], env });
+let serverErr = ''; server.stderr.on('data', (c) => (serverErr += c));
+let code = 1;
+try {
+  const end = Date.now() + 40_000;
+  for (;;) { try { if ((await fetch(base + '/api/health')).ok) break; } catch {} if (Date.now() > end) throw new Error('server not ready'); await new Promise((x) => setTimeout(x, 250)); }
+  // 一张合成卡片：/market/wb/:id、/use/:id 有对象可开（地址指向不通的回环端口，页面对它的请求一律中止）
+  const r = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN_TOKEN, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ name: '合成·基线卡片', url: 'http://127.0.0.1:9/', type: 'web' }) });
+  if (!r.ok) throw new Error(`seed workbench → ${r.status} ${await r.text()}`);
+  const card = String((await r.json()).id);
+  const out = join(TMP, 'actual.json');
+  const cfg = join(TMP, 'config.json');
+  writeFileSync(cfg, JSON.stringify({ base, card, admin_token: ADMIN_TOKEN, routes: baseline.routes, out, shots: process.env.ROUTE_BASELINE_SHOTS || '' }));
+  const py = spawn(pythonBin(), ['scripts/route-baseline-browser.py', cfg], { stdio: 'inherit' });
+  code = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
+  if (code === 0) {
+    const actual = JSON.parse(readFileSync(out, 'utf8'));
+    // 基线里写了 known_unsettled（带原因）的路由：已知页面本身一直在转，照常比指纹，不判「没画完」；修好那个页面时一并删掉这一项
+    const knownSlow = new Map(baseline.routes.filter((x) => x.known_unsettled).map((x) => [x.url, x.known_unsettled]));
+    for (const a of actual) if (!a.settled && knownSlow.has(a.url)) console.log(`  （已知）${a.url} 一直在转：${knownSlow.get(a.url)}`);
+    const unsettled = actual.filter((a) => !a.settled && !knownSlow.has(a.url)).map((a) => a.url);
+    if (unsettled.length) {
+      console.log(`  ✗ 页面在限定时间内没画完（转圈或骨架屏还在），指纹不可信：${unsettled.join('、')}`);
+      if (RECORD) console.log('  基线没有写入：先查清这些页面为什么慢，再重录');
+      code = 1;
+    } else if (RECORD) {
+      writeFileSync(BASELINE, JSON.stringify({ ...baseline, routes: actual.map(({ settled: _s, ...rest }) => { const k = baseline.routes.find((x) => x.url === rest.url)?.known_unsettled; return k ? { ...rest, known_unsettled: k } : rest; }) }, null, 2) + '\n');
+      console.log(`已重录 ${actual.length} 条路由的基线：scripts/route-baseline.json`);
+    } else {
+      let bad = 0;
+      for (const want of baseline.routes) {
+        const got = actual.find((a) => a.url === want.url);
+        const keys = ['path', 'title', 'heading', 'testids', 'errors'];
+        const diff = keys.filter((k) => JSON.stringify(got?.[k]) !== JSON.stringify(want[k]));
+        if (diff.length) { bad++; console.log(`  ✗ ${want.url}：${diff.map((k) => `${k} 录的 ${JSON.stringify(want[k])} 现在 ${JSON.stringify(got?.[k])}`).join('；')}`); }
+        else console.log(`  ✓ ${want.url}`);
+      }
+      console.log(`\nroute-baseline-browser: ${baseline.routes.length - bad} 过 / ${bad} 败`);
+      code = bad ? 1 : 0;
+    }
+  }
+} catch (e) {
+  console.error(String(e?.stack ?? e));
+} finally {
+  server.kill();
+  await new Promise((x) => setTimeout(x, 400));
+  if (code && serverErr) console.log(serverErr.slice(-1500));
+  rmSync(TMP, { recursive: true, force: true });
+}
+process.exitCode = code ? 1 : 0;

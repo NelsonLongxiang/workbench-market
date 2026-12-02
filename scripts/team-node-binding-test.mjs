@@ -11,6 +11,8 @@
  *   五、节点没核过（名册里没有、对端没登记、对端没有指纹、对端停用）：认领、指定负责人、分配都拒（409 node_unverified），什么都不写
  *   六、存量回填只做一次：加列那一次按当时的名册回填；回填不上的留空、不算数；以后再启动、哪怕那个号后来有了名册，也不回填（不让后来的节点接走）
  *   七、「等你拍板」：团队归属要重新确认的，管理层、管理员看得到；普通员工看不到；不露节点标识以外的东西
+ *   八、#1101 S1：所挂领域上生效的领域负责人授予自动算团队负责人（来源 area、带领域）；待放行、撤销、人停用不算；
+ *       另外指定的不受影响、同一个人两种来源只列一次；移除按移除后的有效集合判断；领域来的不能当另外指定的移除；mine 一致
  *
  *   node scripts/team-node-binding-test.mjs
  */
@@ -325,6 +327,57 @@ out.ok = 1;`);
     && view?.area?.status === 'pending-lead' && view?.area?.name === '合成领域'
     && movements.length === 1 && movements[0]?.department === 'claim-fixture' && movements[0]?.before === 'sales',
     'S0：旧部门仍可认领、area 优先、未知领域 404；改挂 pending-lead 领域仅记一条 department 事件', show({ area, missing, moved, again, movements }));
+
+  // ---------- 八、#1101 S1：领域负责人推导 ----------
+  const teamView = async () => { const all = (await call('GET', '/api/teams')).json?.departments ?? []; for (const g of all) for (const t of g.teams ?? []) if (t.host === H && t.team === TEAM) return t; return null; };
+  const leadsNow = async () => ((await teamView())?.leads ?? []).map((l) => ({ p: l.principal, s: l.source, a: l.area?.id ?? null }));
+  const draftAreaLead = async (principal) => { const d = await call('POST', '/api/grants', { body: { principal, role: 'area-lead', scope: 'area:claim-fixture', reason: '合成：领域负责人推导' } }); const id = d.json?.grant?.id; const s = await call('POST', `/api/grants/${id}/submit`); return { id, draft: d.status, submit: s.status }; };
+  const approve = async (id) => (await call('POST', `/api/grants/${id}/approve`)).status;
+  const revoke = async (id) => (await call('POST', `/api/grants/${id}/revoke`, { body: { reason: '合成：撤销' } })).status;
+  const removeLead = (principal) => call('POST', '/api/teams/leads/remove', { body: { host: H, team: TEAM, principal } });
+  const mineHas = async (session) => ((await call('GET', '/api/teams/mine', { session, headers: REMOTE })).json?.teams ?? []).some((t) => t.host === H && t.team === TEAM);
+  await call('GET', '/api/auth/viewer', { session: SESSIONS.beta });
+  const before8 = await leadsNow();
+  const gBeta = await draftAreaLead('user:beta');
+  const pendingLeads = await leadsNow();
+  check(show(before8) === show([{ p: 'user:alpha', s: 'explicit', a: null }]) && gBeta.draft === 201 && gBeta.submit === 200 && show(pendingLeads) === show(before8) && !(await mineHas(SESSIONS.beta)),
+    'S1 负例：领域负责人授予还在待放行（已提交未批准）：不算团队负责人，mine 里也没有', show({ before8, gBeta, pendingLeads }));
+  const okBeta = await approve(gBeta.id);
+  const withBeta = await leadsNow();
+  const viewBeta = await teamView();
+  check(okBeta === 200 && show(withBeta) === show([{ p: 'user:alpha', s: 'explicit', a: null }, { p: 'user:beta', s: 'area', a: 'claim-fixture' }]) && viewBeta?.area?.status === 'active' && viewBeta?.status === 'active' && await mineHas(SESSIONS.beta),
+    'S1 正例：放行后领域负责人自动是团队负责人（来源 area、带领域），另外指定的 alpha 不受影响；beta 的 mine 里有这个团队', show({ okBeta, withBeta, area: viewBeta?.area, status: viewBeta?.status }));
+  const rmBeta = await removeLead('user:beta');
+  check(rmBeta.status === 409 && rmBeta.json?.error === 'lead_from_area' && show(await leadsNow()) === show(withBeta),
+    'S1：领域来的负责人不能当另外指定的移除（409 lead_from_area），什么都不变', show(rmBeta));
+  const rmAlpha = await removeLead('user:alpha');
+  check(rmAlpha.status === 200 && show(await leadsNow()) === show([{ p: 'user:beta', s: 'area', a: 'claim-fixture' }]),
+    'S1：还有领域负责人时，移除唯一另外指定的 alpha 不算移除最后一个（200）', show({ rmAlpha: rmAlpha.status, leads: await leadsNow() }));
+  // 同一个人两种来源：alpha 另外指定 + 领域负责人；beta 的授予撤销
+  const addAlpha = await call('POST', '/api/teams/leads', { body: { host: H, team: TEAM, principal: 'user:alpha' } });
+  const gAlpha = await draftAreaLead('user:alpha');
+  const okAlpha = await approve(gAlpha.id);
+  const both = await leadsNow();
+  const rvBeta = await revoke(gBeta.id);
+  const afterRevoke = await leadsNow();
+  check(addAlpha.status === 201 && okAlpha === 200 && show(both) === show([{ p: 'user:alpha', s: 'explicit', a: 'claim-fixture' }, { p: 'user:beta', s: 'area', a: 'claim-fixture' }])
+      && rvBeta === 200 && show(afterRevoke) === show([{ p: 'user:alpha', s: 'explicit', a: 'claim-fixture' }]) && !(await mineHas(SESSIONS.beta)),
+    'S1：同一个人另外指定又是领域负责人只列一次（来源 explicit、带领域）；撤销 beta 的授予后他即刻不算、mine 里也没了', show({ addAlpha: addAlpha.status, okAlpha, both, rvBeta, afterRevoke }));
+  const rmAlpha2 = await removeLead('user:alpha');
+  check(rmAlpha2.status === 200 && show(await leadsNow()) === show([{ p: 'user:alpha', s: 'area', a: 'claim-fixture' }]),
+    'S1：alpha 是唯一负责人但还是领域负责人：去掉他的另外指定不算移除最后一个（200），他照样以领域来源在', show({ rmAlpha2: rmAlpha2.status, leads: await leadsNow() }));
+  const off = await call('POST', '/api/principals/disable', { body: { id: 'user:alpha', reason: '合成：停用' } });
+  const offView = await teamView();
+  const on = await call('POST', '/api/principals/restore', { body: { id: 'user:alpha', reason: '合成：恢复' } });
+  const onLeads = await leadsNow();
+  check(off.status === 200 && (offView?.leads ?? []).length === 0 && offView?.status === 'lead-vacant' && on.status === 200 && show(onLeads) === show([{ p: 'user:alpha', s: 'area', a: 'claim-fixture' }]),
+    'S1 负例：人停用后推出来的负责人即刻不算（团队负责人缺位）；恢复后照旧', show({ off: off.status, offLeads: offView?.leads, offStatus: offView?.status, on: on.status, onLeads }));
+  // 领域最后一位负责人的授予按授予守卫不能直接收回（area_last_lead）：推导不绕这条规则，团队负责人照旧
+  const rvAlpha = await call('POST', `/api/grants/${gAlpha.id}/revoke`, { body: { reason: '合成：撤销' } });
+  const rvLeads = await leadsNow();
+  const leadAdds = (await call('GET', `/api/teams/events?host=${H}&team=${encodeURIComponent(TEAM)}`)).json?.events?.filter((e) => e.kind === 'lead-add').length;
+  check(rvAlpha.status === 409 && rvAlpha.json?.error === 'area_last_lead' && show(rvLeads) === show([{ p: 'user:alpha', s: 'area', a: 'claim-fixture' }]) && leadAdds === 2,
+    'S1：领域最后一位负责人的授予照授予守卫不能收回（409 area_last_lead），团队负责人不变；推导从不写 team_leads（lead-add 只有两次另外指定）', show({ rv: rvAlpha.status, err: rvAlpha.json?.error, rvLeads, leadAdds }));
 } catch (e) {
   fail++;
   console.log(`  ✗ 没跑完：${e?.stack ?? e}`);
