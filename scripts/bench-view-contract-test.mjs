@@ -5,9 +5,14 @@
  *       它在技能 wm-data-views 的 references/view-doc-schema.json 里，和代码一字不差；view_put 的工具定义里只留最小形状
  *   三、每个 oneOf 分支与 BLOCK_CONTRACT 同构（键集合+顺序、必填、禁多余键）
  *   四、每种组件一个正例过校验；特征反例仍拒——工具描述不许比服务端校验松
+ *   五、（#1198 评审 R1）bar / filter-bar 的 value_labels 与度量的 format：机器契约写出完整形状与静态界限，数值取自校验用的同一份常量；
+ *       每条反例写明契约里挡它的那一条规则，并确认服务端同样拒、正例两边都收。本仓没有标准 JSON Schema 解释器（不新增依赖），所以这里核的是
+ *       契约的结构与常量逐项对上，不是拿解释器去跑反例
  */
 import assert from 'node:assert/strict';
 import { validateViewDoc, dagGraphMeta, BLOCK_TYPES, BLOCK_CONTRACT, VIEW_DOC_CONTRACT, RECORDS_LIMITS } from '../server/src/bench-views.ts';
+import { columnNumberSpec, CURRENCY_RE, MAX_FRACTION_DIGITS, UNIT_DIVISORS } from '../server/src/value-format.ts';
+import { planQuery } from '../server/src/bench-query.ts';
 import { BENCH_TOOL_DEFS, VIEW_DOC_SCHEMA } from '../server/src/bench-mcp-tools.ts';
 import { readFileSync } from 'node:fs';
 import { render } from './gen-view-doc-schema.mjs';
@@ -256,6 +261,65 @@ for (const [name, blocks] of negatives) {
   const top = validateViewDoc({ title: 'x', views: [{ key: 'v', title: 't', blocks: [] }], theme: 'dark' }, datasets).find((e) => e.includes('有不认识的键 theme'));
   assert.ok(top?.includes('这里能用的键：title、views'), `顶层也列出能用的键（${top}）`);
 }
+// 五、value_labels（bar、filter-bar）与度量 format 的完整机器形状
+{
+  const L = VIEW_DOC_CONTRACT.valueLabels;
+  const branch = (t) => branches.find((b) => b.properties.type.enum[0] === t);
+  const labelText = { type: 'string', minLength: 1, maxLength: L.textMax, pattern: '\\S' };
+  const shape = (s) => JSON.parse(JSON.stringify(s, (k, v) => (k === 'description' ? undefined : v)));
+  const want = {
+    type: 'object', maxProperties: L.columnsMax,
+    additionalProperties: {
+      type: 'object', minProperties: 1, maxProperties: L.valuesMax, propertyNames: { maxLength: L.valueMax },
+      additionalProperties: { oneOf: [labelText, { type: 'object', additionalProperties: false, required: ['text'], properties: { text: labelText, tone: { type: 'string', enum: [...L.tones] } } }] },
+    },
+  };
+  for (const t of ['bar', 'filter-bar']) assert.deepEqual(shape(branch(t).properties.value_labels), want, `${t}.value_labels：机器契约写出完整形状，界限取自 VIEW_DOC_CONTRACT.valueLabels`);
+  const fmt = shape(branch('bar').properties.query.properties.measures.items.properties.format);
+  assert.deepEqual(fmt, {
+    type: 'object', additionalProperties: false,
+    properties: { decimals: { type: 'integer', minimum: 0, maximum: MAX_FRACTION_DIGITS }, thousands: { type: 'boolean' }, percent: { type: 'boolean' }, currency: { type: 'string', pattern: CURRENCY_RE.source }, unit: { type: 'string', enum: Object.keys(UNIT_DIVISORS) } },
+    not: { anyOf: [{ required: ['currency', 'unit'] }, { required: ['percent', 'currency'], properties: { percent: { const: true } } }, { required: ['percent', 'unit'], properties: { percent: { const: true } } }] },
+  }, '度量 format：机器契约写出已知键、类型、界限与三者互斥，常量取自 value-format');
+
+  // 正反例：每条反例写明契约里挡它的规则；服务端同样拒。正例两边都收
+  const bar = (vl) => docOf([{ type: 'bar', query: agg, x: 'a', y: ['s'], value_labels: vl }]);
+  const fbar = (vl) => docOf([{ type: 'filter-bar', fields: [{ name: 'p', kind: 'select', options: ['x', 'y'] }], value_labels: vl }]);
+  const many = (n, f) => Object.fromEntries(Array.from({ length: n }, (_, i) => f(i)));
+  const vlCases = [
+    ['数组当映射', bar({ a: ['wrong'] }), 'additionalProperties.type = object'],
+    ['说法是数字', bar({ a: { open: 7 } }), 'oneOf：既不是字符串也不是对象'],
+    ['空映射', fbar({ p: {} }), 'minProperties = 1'],
+    [`超过 ${L.valuesMax} 个取值`, bar({ a: many(L.valuesMax + 1, (i) => [`v${i}`, '说']) }), `maxProperties = ${L.valuesMax}`],
+    [`取值超过 ${L.valueMax} 字`, bar({ a: { ['x'.repeat(L.valueMax + 1)]: '说' } }), `propertyNames.maxLength = ${L.valueMax}`],
+    [`说法超过 ${L.textMax} 字`, bar({ a: { open: '字'.repeat(L.textMax + 1) } }), `maxLength = ${L.textMax}`],
+    ['说法全是空白', bar({ a: { open: '   ' } }), 'pattern \\S'],
+    ['对象说法没有 text', fbar({ p: { x: { tone: 'success' } } }), 'required text'],
+    ['tone 不认识', bar({ a: { open: { text: '开', tone: 'purple' } } }), 'tone enum'],
+    ['对象说法多余键', bar({ a: { open: { text: '开', html: '<b>' } } }), 'additionalProperties = false'],
+  ];
+  for (const [why, d, rule] of vlCases) assert.ok(validateViewDoc(d, datasets).length > 0, `value_labels 反例（契约规则：${rule}）服务端也拒：${why}`);
+  assert.ok(validateViewDoc(bar(many(L.columnsMax + 1, (i) => [`c${i}`, { x: '说' }])), datasets).length > 0, `value_labels 超过 ${L.columnsMax} 列（契约规则：maxProperties）服务端也拒`);
+  for (const [why, d] of [['文字与 { text, tone } 两种说法', bar({ a: { open: '开', done: { text: '完', tone: 'success' } } })], ['下拉按字段名', fbar({ p: { x: '甲', y: { text: '乙' } } })],
+    [`恰好 ${L.valuesMax} 个取值、取值 ${L.valueMax} 字、说法 ${L.textMax} 字`, bar({ a: { ...many(L.valuesMax - 1, (i) => [`v${i}`, '说']), ['x'.repeat(L.valueMax)]: '字'.repeat(L.textMax) } })]])
+    assert.deepEqual(validateViewDoc(d, datasets), [], `value_labels 正例服务端收：${why}`);
+
+  const fmtCases = [
+    [`decimals 超过 ${MAX_FRACTION_DIGITS}`, { decimals: MAX_FRACTION_DIGITS + 1 }, 'decimals maximum'], ['decimals 不是整数', { decimals: 1.5 }, 'decimals type integer'],
+    ['不认识的键', { decimals: 1, color: 'red' }, 'additionalProperties = false'], ['thousands 不是布尔', { thousands: 'yes' }, 'thousands type boolean'],
+    ['币种小写', { currency: 'cny' }, `currency pattern ${CURRENCY_RE.source}`], ['单位不认识', { unit: '兆' }, 'unit enum'],
+    ['percent 与 unit 并存', { percent: true, unit: '万' }, 'not anyOf（percent true + unit）'], ['percent 与 currency 并存', { percent: true, currency: 'CNY' }, 'not anyOf（percent true + currency）'],
+    ['currency 与 unit 并存', { currency: 'CNY', unit: '万' }, 'not anyOf（currency + unit）'], ['不是对象', '2', 'type object'],
+  ];
+  const fmtDefs = new Map([['d', datasets.get('d')]]);
+  for (const [why, fm, rule] of fmtCases) {
+    assert.equal(columnNumberSpec(fm).ok, false, `format 反例（契约规则：${rule}）columnNumberSpec 拒：${why}`);
+    assert.throws(() => planQuery({ dataset: 'd', group: ['a'], measures: [{ fn: 'sum', col: 'n', as: 's', format: fm }] }, fmtDefs, { params: {} }), (e) => e.code === 'invalid', `format 反例在取数描述里也是 invalid：${why}`);
+  }
+  for (const fm of [{ decimals: 0 }, { decimals: MAX_FRACTION_DIGITS, thousands: false }, { percent: true, decimals: 1 }, { percent: false, currency: 'CNY' }, { unit: '万', decimals: 2 }])
+    assert.equal(columnNumberSpec(fm).ok, true, `format 正例服务端收：${JSON.stringify(fm)}`);
+}
+
 const { renderComponentCatalog } = await import('./gen-view-doc-schema.mjs');
 const componentCatalog = readFileSync(new URL('../skills/wm-data-views/references/views.md', import.meta.url), 'utf8');
 assert.equal(componentCatalog, renderComponentCatalog(componentCatalog), '组件一览与服务端契约一致');

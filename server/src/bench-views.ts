@@ -64,8 +64,12 @@ export const BLOCK_CONTRACT: Record<BlockType, { keys: readonly string[]; requir
 // 可选稳定身份仅用于保存/绑定兼容，不把界面当前 bN 索引锚点冒作持久 key。
 for (const contract of Object.values(BLOCK_CONTRACT)) contract.keys = [...contract.keys, 'key'];
 /** 视图描述整体的契约（view_put 的 doc 参数从这里生成；上限与校验同源） */
+/** 「取值 → 说法」对照（value_labels）的静态界限：校验和机器契约（bench-mcp-tools 的 view_put 完整契约）共用这一份（#1198 评审 R1） */
+export const VALUE_LABEL_LIMITS = { columnsMax: 12, valuesMax: 50, valueMax: 64, textMax: 32, tones: ['success', 'warning', 'danger', 'default'] } as const;
+
 export const VIEW_DOC_CONTRACT = {
   titleMax: 64,
+  valueLabels: VALUE_LABEL_LIMITS,
   maxViews: MAX_VIEWS,
   viewKeyPattern: VIEW_KEY_RE.source,
   viewTitleMax: 32,
@@ -184,18 +188,18 @@ export function validateViewDoc(doc: unknown, datasets: Map<string, DatasetDef>)
         // 「取值 → 说法」对照：列名 → 取值 → 说法（一段文字，或 { text, tone }）。没给对照的取值，页面显示成灰色的原文
         if (block.value_labels !== undefined) {
           const vl = block.value_labels;
-          if (!isObj(vl) || Object.keys(vl).length > 12) errs.push(`${at}：value_labels 须为对象（列名 → 取值 → 说法，最多 12 列）`);
+          if (!isObj(vl) || Object.keys(vl).length > VALUE_LABEL_LIMITS.columnsMax) errs.push(`${at}：value_labels 须为对象（列名 → 取值 → 说法，最多 ${VALUE_LABEL_LIMITS.columnsMax} 列）`);
           else for (const [colName, map] of Object.entries(vl)) {
             out(cols, colName, 'value_labels 的列');
-            if (!isObj(map) || !Object.keys(map).length || Object.keys(map).length > 50) { errs.push(`${at}：value_labels.${colName.slice(0, 48)} 须为 1～50 个「取值 → 说法」`); continue; }
+            if (!isObj(map) || !Object.keys(map).length || Object.keys(map).length > VALUE_LABEL_LIMITS.valuesMax) { errs.push(`${at}：value_labels.${colName.slice(0, 48)} 须为 1～${VALUE_LABEL_LIMITS.valuesMax} 个「取值 → 说法」`); continue; }
             for (const [val, label] of Object.entries(map)) {
               const where = `${at}：value_labels.${colName.slice(0, 48)} 里 ${val.slice(0, 32)} 的说法`;
-              if (val.length > 64) errs.push(`${at}：value_labels.${colName.slice(0, 48)} 的取值最多 64 个字符`);
-              if (typeof label === 'string') { if (!isText(label, 32)) errs.push(`${where}须为 1～32 个字符`); }
+              if (val.length > VALUE_LABEL_LIMITS.valueMax) errs.push(`${at}：value_labels.${colName.slice(0, 48)} 的取值最多 ${VALUE_LABEL_LIMITS.valueMax} 个字符`);
+              if (typeof label === 'string') { if (!isText(label, VALUE_LABEL_LIMITS.textMax)) errs.push(`${where}须为 1～${VALUE_LABEL_LIMITS.textMax} 个字符`); }
               else if (isObj(label)) {
                 keys(label, ['text', 'tone'], where);
-                if (!isText(label.text, 32)) errs.push(`${where}的 text 须为 1～32 个字符`);
-                if (label.tone !== undefined && !['success', 'warning', 'danger', 'default'].includes(label.tone as string)) errs.push(`${where}的 tone 须为 success / warning / danger / default`);
+                if (!isText(label.text, VALUE_LABEL_LIMITS.textMax)) errs.push(`${where}的 text 须为 1～${VALUE_LABEL_LIMITS.textMax} 个字符`);
+                if (label.tone !== undefined && !(VALUE_LABEL_LIMITS.tones as readonly string[]).includes(label.tone as string)) errs.push(`${where}的 tone 须为 ${VALUE_LABEL_LIMITS.tones.join(' / ')}`);
               } else errs.push(`${where}须为一段文字，或 { text, tone }`);
             }
           }
