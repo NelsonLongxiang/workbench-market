@@ -45,11 +45,11 @@ export type ViewBlock = { type: string; [k: string]: unknown };
 export type ViewDoc = { title: string; views: { key: string; title: string; blocks: ViewBlock[] }[] };
 /** 每种组件的契约：允许哪些键（顺序同校验）、哪些必填、条件写在 note。校验的键清单从这里取，view_put 工具定义的机器可读形态也从这里生成——同一份来源，不许漂移（scripts/bench-view-contract-test.mjs 钉住）。 */
 export const BLOCK_CONTRACT: Record<BlockType, { keys: readonly string[]; required: readonly string[]; note: string }> = {
-  'filter-bar': { keys: ['type', 'title', 'span', 'fields'], required: ['type', 'fields'], note: 'fields 是 1～12 个筛选字段 { name, kind, label?, default?, options? }，kind 只有 month / date / select / search；查询里用 $名字 引用的参数要先在这里声明；只有 select 给 options（一组文本，或 { dataset, col } 取某列的不同取值）' },
+  'filter-bar': { keys: ['type', 'title', 'span', 'fields', 'value_labels'], required: ['type', 'fields'], note: 'fields 是 1～12 个筛选字段 { name, kind, label?, default?, options? }，kind 只有 month / date / select / search；查询里用 $名字 引用的参数要先在这里声明；只有 select 给 options（一组文本，或 { dataset, col } 取某列的不同取值）' },
   stat: { keys: ['type', 'title', 'span', 'query', 'value', 'unit', 'tone_rules'], required: ['type', 'value'], note: 'value 指向查询的一个输出列，或写本台引用 { var: 键名 }（此时不写 query，块独立取值）；tone_rules 按值着色，最多 2 条' },
   table: { keys: ['type', 'title', 'span', 'query', 'columns', 'page_size', 'value_labels', 'column_labels'], required: ['type', 'query'], note: 'columns 选显示哪些输出列；每列要有说明名（数据集列定义的 label 或 column_labels）；page_size 5～200；value_labels 是「列名 → 取值 → 说法」' },
   records: { keys: ['type', 'title', 'span', 'query', 'title_col', 'badges', 'fields', 'details', 'date_col', 'links', 'page_size', 'value_labels', 'column_labels', 'empty_text'], required: ['type', 'query', 'title_col'], note: '每行一张卡片。title_col 是卡片标题列；badges 0～3 列显示成徽标（说法走 value_labels），fields 0～8 列一直可见，details 0～12 列收在「展开」里，date_col 是日期或时间列；这五处引用的列互不重复，每列要有说明名（数据集列定义的 label 或 column_labels）。links 0～3 个，两种写法：{ col, label } 的 col 值是网址，只认 http(s)；{ view, params?, label } 跳到本台另一份视图（页签），params 是「目标视图筛选栏的字段名 → 本块查询的输出列」（最多 6 个），取这一行的值带上筛选（#1118）。卡片上只显示 label（12 字以内）；page_size 5～200；empty_text 是没有记录时的说法' },
-  bar: { keys: ['type', 'title', 'span', 'query', 'x', 'y', 'series', 'stacked', 'horizontal', 'tone_rules'], required: ['type', 'query', 'x', 'y'], note: 'x 是分类列，y 是 1～12 个数值列（或用 series 拆系列，不和多个 y 同用）；tone_rules 只用于单系列的柱子' },
+  bar: { keys: ['type', 'title', 'span', 'query', 'x', 'y', 'series', 'stacked', 'horizontal', 'tone_rules', 'value_labels'], required: ['type', 'query', 'x', 'y'], note: 'x 是分类列，y 是 1～12 个数值列（或用 series 拆系列，不和多个 y 同用）；tone_rules 只用于单系列的柱子' },
   line: { keys: ['type', 'title', 'span', 'query', 'x', 'y', 'series', 'area'], required: ['type', 'query', 'x', 'y'], note: 'x 通常是时间列，y 是 1～12 个数值列；series 拆系列（不和多个 y 同用）；area 是面积填充' },
   pie: { keys: ['type', 'title', 'span', 'query', 'label', 'value', 'donut'], required: ['type', 'query', 'label', 'value'], note: 'label 是分类列，value 是数值列，donut 画环形' },
   progress: { keys: ['type', 'title', 'span', 'query', 'value', 'total'], required: ['type', 'value', 'total'], note: 'value、total 指向数值输出列，或写本台引用 { var: 键名 }（total 也可以写大于 0 的数字）' },
@@ -64,8 +64,12 @@ export const BLOCK_CONTRACT: Record<BlockType, { keys: readonly string[]; requir
 // 可选稳定身份仅用于保存/绑定兼容，不把界面当前 bN 索引锚点冒作持久 key。
 for (const contract of Object.values(BLOCK_CONTRACT)) contract.keys = [...contract.keys, 'key'];
 /** 视图描述整体的契约（view_put 的 doc 参数从这里生成；上限与校验同源） */
+/** 「取值 → 说法」对照（value_labels）的静态界限：校验和机器契约（bench-mcp-tools 的 view_put 完整契约）共用这一份（#1198 评审 R1） */
+export const VALUE_LABEL_LIMITS = { columnsMax: 12, valuesMax: 50, valueMax: 64, textMax: 32, tones: ['success', 'warning', 'danger', 'default'] } as const;
+
 export const VIEW_DOC_CONTRACT = {
   titleMax: 64,
+  valueLabels: VALUE_LABEL_LIMITS,
   maxViews: MAX_VIEWS,
   viewKeyPattern: VIEW_KEY_RE.source,
   viewTitleMax: 32,
@@ -77,6 +81,10 @@ export const VIEW_DOC_CONTRACT = {
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const isText = (v: unknown, max: number, min = 1): v is string => typeof v === 'string' && v.trim().length >= min && v.length <= max;
+/** 按 Unicode 字符（码点）计的长度：和 JSON Schema 的 maxLength 同一个计法（emoji 这类补充平面字符算 1 个，不按 UTF-16 算 2 个）。
+ *  value_labels 的说法、取值键用它，机器契约（view_put 完整契约）的 maxLength 与这里一致（#1198 增量复评 P2） */
+export const charLen = (s: string): number => [...s].length;
+const isLabelText = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim().length >= 1 && charLen(v) <= max;
 
 /** 核对一份视图描述；返回不合格的地方（空数组 = 合格），每条写明在哪个视图的第几个组件 */
 export function validateViewDoc(doc: unknown, datasets: Map<string, DatasetDef>): string[] {
@@ -184,18 +192,18 @@ export function validateViewDoc(doc: unknown, datasets: Map<string, DatasetDef>)
         // 「取值 → 说法」对照：列名 → 取值 → 说法（一段文字，或 { text, tone }）。没给对照的取值，页面显示成灰色的原文
         if (block.value_labels !== undefined) {
           const vl = block.value_labels;
-          if (!isObj(vl) || Object.keys(vl).length > 12) errs.push(`${at}：value_labels 须为对象（列名 → 取值 → 说法，最多 12 列）`);
+          if (!isObj(vl) || Object.keys(vl).length > VALUE_LABEL_LIMITS.columnsMax) errs.push(`${at}：value_labels 须为对象（列名 → 取值 → 说法，最多 ${VALUE_LABEL_LIMITS.columnsMax} 列）`);
           else for (const [colName, map] of Object.entries(vl)) {
             out(cols, colName, 'value_labels 的列');
-            if (!isObj(map) || !Object.keys(map).length || Object.keys(map).length > 50) { errs.push(`${at}：value_labels.${colName.slice(0, 48)} 须为 1～50 个「取值 → 说法」`); continue; }
+            if (!isObj(map) || !Object.keys(map).length || Object.keys(map).length > VALUE_LABEL_LIMITS.valuesMax) { errs.push(`${at}：value_labels.${colName.slice(0, 48)} 须为 1～${VALUE_LABEL_LIMITS.valuesMax} 个「取值 → 说法」`); continue; }
             for (const [val, label] of Object.entries(map)) {
               const where = `${at}：value_labels.${colName.slice(0, 48)} 里 ${val.slice(0, 32)} 的说法`;
-              if (val.length > 64) errs.push(`${at}：value_labels.${colName.slice(0, 48)} 的取值最多 64 个字符`);
-              if (typeof label === 'string') { if (!isText(label, 32)) errs.push(`${where}须为 1～32 个字符`); }
+              if (charLen(val) > VALUE_LABEL_LIMITS.valueMax) errs.push(`${at}：value_labels.${colName.slice(0, 48)} 的取值最多 ${VALUE_LABEL_LIMITS.valueMax} 个字符`);
+              if (typeof label === 'string') { if (!isLabelText(label, VALUE_LABEL_LIMITS.textMax)) errs.push(`${where}须为 1～${VALUE_LABEL_LIMITS.textMax} 个字符`); }
               else if (isObj(label)) {
                 keys(label, ['text', 'tone'], where);
-                if (!isText(label.text, 32)) errs.push(`${where}的 text 须为 1～32 个字符`);
-                if (label.tone !== undefined && !['success', 'warning', 'danger', 'default'].includes(label.tone as string)) errs.push(`${where}的 tone 须为 success / warning / danger / default`);
+                if (!isLabelText(label.text, VALUE_LABEL_LIMITS.textMax)) errs.push(`${where}的 text 须为 1～${VALUE_LABEL_LIMITS.textMax} 个字符`);
+                if (label.tone !== undefined && !(VALUE_LABEL_LIMITS.tones as readonly string[]).includes(label.tone as string)) errs.push(`${where}的 tone 须为 ${VALUE_LABEL_LIMITS.tones.join(' / ')}`);
               } else errs.push(`${where}须为一段文字，或 { text, tone }`);
             }
           }
@@ -230,6 +238,8 @@ export function validateViewDoc(doc: unknown, datasets: Map<string, DatasetDef>)
             } else errs.push(`${fAt}：select 要给 options（一组文本，或 { dataset, col }）`);
           } else if (f.options !== undefined) errs.push(`${fAt}：只有 select 才有 options`);
         });
+        // #1118 第 1 项 1b：下拉照说法显示（字段名 → 取值 → 说法，写法同表格的 value_labels），选中的值仍是原文
+        valueLabels([...names].map((name) => ({ name, type: 'text' as const, label: name, role: 'dimension' as const })));
         return;
       }
       if (type === 'form') {
@@ -335,6 +345,8 @@ export function validateViewDoc(doc: unknown, datasets: Map<string, DatasetDef>)
           toneRules(cols);
           // 按值着色是给每根柱子换色，只有一个系列时才说得清
           if (block.tone_rules !== undefined && (block.series !== undefined || (Array.isArray(block.y) && block.y.length > 1))) errs.push(`${at}：tone_rules 只用在一个系列的柱状图上（不能和 series、多个 y 一起用）`);
+          // #1118 第 1 项 1b：横轴类目、拆系列的名字照说法显示（列名 → 取值 → 说法，写法同表格）
+          valueLabels(cols);
         }
         out(cols, block.x, 'x');
         outMany(cols, block.y, 'y');
