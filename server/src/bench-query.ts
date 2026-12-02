@@ -81,7 +81,15 @@ export const hasProvenance = (ds: Pick<DatasetDef, 'columns'>): boolean => ds.co
 export type DatasetDef = {
   name: string; title: string; version: number; columns: ColumnDef[]; key: string[];
   row_count: number; data_bytes: number; created_at: number; updated_at: number; updated_by: string;
+  /** 系统数据集（#1118 第 2 项）：服务端由别的表现算出来的只读数据集，名字以 _ 开头；source 是它的取数子查询（列名照 c_<列>、行号 rid）。写入口、表单都不收 */
+  source?: string;
 };
+/** 系统数据集的名字：下划线开头，台的作者建不出这种名字，所以撞不上自己的数据集 */
+export const SYSTEM_DATASET_RE = /^_[a-z][a-z0-9_]{0,46}$/;
+/** 本台的报告清单（#1118 第 2 项） */
+export const REPORT_LIST_DATASET = '_reports';
+/** 报告清单的表格操作缺报告读权限时 BenchError 带的细目：路由据此回 403（不当成写法错误） */
+export const REPORT_READ_REQUIRED = 'report_read_required';
 /** labeled：这一列有人起过说明名（数据集列定义的 label、聚合的 label）；没有时 label 退回列名。只在服务端内部用，不进应答 */
 export type OutColumn = { name: string; type: BenchColumnType; label: string; role: 'dimension' | 'measure'; labeled?: boolean; format?: ColumnFormat; scale?: number; detail_only?: true };
 /** #1095 原样选出、按它分组的列带上列定义里的格式和「只在行详情」 */
@@ -195,7 +203,7 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
   if (!isObj(spec)) invalid('查询描述须为对象');
   const q = spec as Record<string, unknown>;
   onlyKeys(q, ['dataset', 'select', 'filter', 'group', 'measures', 'sort', 'limit', 'offset', 'current_only'], '查询描述');
-  if (typeof q.dataset !== 'string' || !NAME_RE.test(q.dataset)) invalid('dataset 须为数据集名');
+  if (typeof q.dataset !== 'string' || !(NAME_RE.test(q.dataset) || (SYSTEM_DATASET_RE.test(q.dataset) && datasets.get(q.dataset)?.source !== undefined))) invalid('dataset 须为数据集名');
   const ds = datasets.get(q.dataset as string);
   if (!ds) throw new BenchError('not_found', `没有数据集 ${String(q.dataset)}`);
   const prov = hasProvenance(ds);
@@ -349,7 +357,7 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
     where.push(`rid NOT IN (SELECT ${sup} FROM ${physTable(ds.name)} WHERE ${sup} IS NOT NULL)`);
   }
   const cond = where.length ? where.join(' AND ') : null, guarded = opts.guard ? opts.guard(cond) : cond;
-  const sql = `SELECT ${selects.join(', ')} FROM ${physTable(ds.name)}`
+  const sql = `SELECT ${selects.join(', ')} FROM ${ds.source !== undefined ? `(${ds.source}) AS ${physTable(ds.name)}` : physTable(ds.name)}`
     + (guarded ? ` WHERE ${guarded}` : '')
     + (group.length ? ` GROUP BY ${group.map((g) => physCol(g.name)).join(', ')}` : '')
     + (order.length ? ` ORDER BY ${order.join(', ')}` : '')

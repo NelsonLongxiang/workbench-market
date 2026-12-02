@@ -21,7 +21,7 @@ const grantIdOf = (body: unknown): number | null => {
 };
 
 /** 一个领域：名字、标识、状态、负责人；属主能指定负责人 */
-function AreaCard({ a, leads, principals, me, can, onChanged }: { a: Area; leads: Lead[] | null; principals: unknown; me: string | null; can: AreasCan; onChanged: () => void }) {
+function AreaCard({ a, leads, principals, principalsFailed, me, can, onChanged }: { a: Area; leads: Lead[] | null; principals: unknown; principalsFailed: boolean; me: string | null; can: AreasCan; onChanged: () => void }) {
   const { message } = App.useApp();
   const [open, setOpen] = useState(false);
   const [who, setWho] = useState<string | undefined>();
@@ -70,6 +70,8 @@ function AreaCard({ a, leads, principals, me, can, onChanged }: { a: Area; leads
           <Button size="small" type="text" disabled={busy} onClick={() => { setOpen(false); setWho(undefined); setErr(null); }}>算了</Button>
         </Space>
       : <Button size="small" icon={<PlusOutlined />} onClick={() => setOpen(true)} data-testid="area-lead-open">指定负责人</Button>)}
+    {open && principalsFailed && <Alert type="warning" showIcon message="候选人这次没读到，下拉里还是上次读到的人；再试一次" data-testid="area-lead-candidates-err"
+      action={<Button size="small" onClick={onChanged} data-testid="area-lead-candidates-retry">再试一次</Button>} />}
     {err && <Alert type="warning" showIcon message={err} action={<Link to="/access">去谁能做什么</Link>} data-testid="area-lead-err" />}
   </Card>;
 }
@@ -111,6 +113,8 @@ export default function Areas() {
   const [can, setCan] = useState<AreasCan>({ create: false, migrate: false, assignLead: false });
   const [leads, setLeads] = useState<Record<string, Lead[]>>({});
   const [principals, setPrincipals] = useState<unknown>(null);
+  // 主体清单这次读失败了：保留上次读到的候选，卡片上提示再试一次（不把候选清空成「没有可选的人」）
+  const [principalsFailed, setPrincipalsFailed] = useState(false);
   const [me, setMe] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [migrating, setMigrating] = useState(false);
@@ -129,7 +133,9 @@ export default function Areas() {
     setLeads(Object.fromEntries(each));
     if (v.can.assignLead) {
       const [p, m] = await Promise.all([getAccessPrincipals(), getAuthMe()]);
-      setPrincipals(p.body); setMe(typeof m?.principal === 'string' ? m.principal : null);
+      if (p.status === 200 && p.body) { setPrincipals(p.body); setPrincipalsFailed(false); } else setPrincipalsFailed(true);
+      // 「我是谁」没读到时同样沿用上次的，不当成「没有我」
+      if (m) setMe(typeof m.principal === 'string' ? m.principal : null);
     }
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -177,7 +183,7 @@ export default function Areas() {
         ? <Empty image={<ApartmentOutlined className="wm-areas-empty-icon" />} data-testid="areas-empty"
             description={emptyText(can)} />
         : <div className="wm-areas-grid" data-testid="areas-list">
-            {areas.map((a) => <AreaCard key={a.id} a={a} leads={leads[a.id] ?? null} principals={principals} me={me} can={can} onChanged={() => void load()} />)}
+            {areas.map((a) => <AreaCard key={a.id} a={a} leads={leads[a.id] ?? null} principals={principals} principalsFailed={principalsFailed} me={me} can={can} onChanged={() => void load()} />)}
           </div>}
     </Space>
   </WmPage>;

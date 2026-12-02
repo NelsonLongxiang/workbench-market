@@ -33,7 +33,7 @@ import type { BenchDialect, BenchSqlKit } from '../db.ts';
 import { isInsideRoot } from '../path-inside.ts';
 import { isVarRef } from '../bench-bindings.ts';
 import {
-  BENCH_LIMITS, BenchError, COLUMN_TYPES, NAME_RE, SYSTEM_COLUMNS, coerceValue, decodeValue, hasProvenance, physCol, physTable, planQuery, publicColumn,
+  BENCH_LIMITS, BenchError, COLUMN_TYPES, NAME_RE, REPORT_LIST_DATASET, REPORT_READ_REQUIRED, SYSTEM_COLUMNS, coerceValue, decodeValue, hasProvenance, physCol, physTable, planQuery, publicColumn,
   type ColumnDef, type DatasetDef, type OutColumn,
 } from '../bench-query.ts';
 import { DAG_LIMITS, dagGraphMeta, diffJson, safeLink, validateViewDoc, type JsonDiff, type ViewDoc, type ViewBlock } from '../bench-views.ts';
@@ -42,6 +42,8 @@ import { tableTarget, tableDigest, type TableTarget } from '../bench-table.ts';
 /** 变更游标：取数修订加启用的视图版本，再摘一次，不露内部编号 */
 const cursorOf = (revision: string, active: number): string => tableDigest([revision, active]);
 import { DB_BUSY_TIMEOUT_MS } from '../db-busy.ts';
+import { reportSubjectName } from './bench-report-subject.ts';
+import { readReview, moveReview, replaceReviewColumns, reviewEvents, reviewMoveInput, reviewColumnsInput, reviewEventQuery } from './bench-report-review-store.ts';
 
 export const BENCH_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const IDEM_RE = /^[\x21-\x7e]{8,128}$/;
@@ -58,8 +60,9 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['varInsert', 'write'], ['varUpdate', 'write'], ['varDelete', 'write'], ['varsImport', 'write'], ['varForce', 'write'], ['varsSynced', 'write'], ['varsReplace', 'write'], ['varsHotPending', 'write'], ['varsApplyHot', 'write'],
   ['appDigest', 'read'], ['appCounts', 'read'], ['appDataPage', 'read'], ['appDataByIdem', 'read'], ['appFileById', 'read'], ['appFileIdsExisting', 'read'], ['appFilePage', 'read'], ['appFileCount', 'read'],
   ['appDataPut', 'write'], ['appFilePut', 'write'], ['appDataDrop', 'write'], ['appFileDrop', 'write'], ['appReplace', 'write'],
-  ['reportBindingGet', 'read'], ['reportSlots', 'read'], ['reportGet', 'read'], ['reportList', 'read'], ['reportCounts', 'read'],
+  ['reportBindingGet', 'read'], ['reportSlots', 'read'], ['reportGet', 'read'], ['reportList', 'read'], ['reportCounts', 'read'], ['reportSupersedeCheck', 'read'],
   ['responsesOf', 'read'],
+  ['reportReviewGet', 'write'], ['reportReviewMove', 'write'], ['reportReviewColumnsPut', 'write'], ['reportReviewEvents', 'write'],
   ['reportBindingPut', 'write'], ['reportInsert', 'write'], ['responseInsert', 'write'],
   ['datasetStorageTotals', 'read'], ['datasetFence', 'read'], ['datasetPrecheck', 'read'], ['retiredDatasets', 'read'], ['datasetLifecycle', 'write'], ['reportBindingContext', 'read'], ['reportBindingSnapshot', 'read'], ['reportBindingStop', 'write'], ['reportBindingReceipt', 'read'],
 ]);
@@ -293,13 +296,7 @@ export type ReportResponseRow = {
   responder: string; responder_kind: 'human' | 'ai'; position: string; supersedes: number | null; created_at: number;
 };
 export type ReportListItem = Omit<ReportRow, 'inputs' | 'body' | 'sources' | 'template_sha256'> & { superseded_by: number | null; subject_name?: string };
-/** 对象名称来自这份报告已有权读取的模板字段。旧报告没有该字段时用对象键。 */
-export function reportSubjectName(inputs: unknown): string | undefined {
-  if (!inputs || typeof inputs !== 'object' || !('fields' in inputs)) return undefined;
-  const fields = inputs.fields;
-  if (!fields || typeof fields !== 'object' || !('subject_name' in fields)) return undefined;
-  return typeof fields.subject_name === 'string' ? fields.subject_name.trim().slice(0, 120) || undefined : undefined;
-}
+export { reportSubjectName } from './bench-report-subject.ts';
 /** 一个数据槽按绑定取回来的数：视图的版本、这一版视图描述的 sha256 由台库填 */
 export type ReportSlotData = { slot: string; view: string; block: number; block_type: string; view_version: number; view_sha256: string; columns: { name: string; type: string; label?: string }[]; rows: Record<string, unknown>[]; truncated: boolean };
 const reportBindingOf = (r: Record<string, unknown>): ReportBindingRow => ({
@@ -365,6 +362,36 @@ function checkRows(ds: DatasetDef, rows: unknown, mode: 'full' | 'partial', max:
   if (total) throw new BenchError('invalid', `有 ${total} 处不合格，整批未写入`, total > errs.length ? [...errs, `……只列前 ${errs.length} 条`] : errs);
   if (bytes > maxBytes) throw new BenchError('limit', `这次写入有 ${mb(bytes)}，超过一次写入的上限 ${mb(maxBytes)}，整批未写入`);
   return out;
+}
+
+
+/**
+ * 报告清单系统数据集 _reports 的结论、下一步两列每列最多合并几条论断（#1197 复评非阻断建议）。
+ * 原先按台里最大的论断条数展开，一份报告上百条论断时每次渲染、轮询重取、导出、行详情的 SQL 长度和耗时都线性变长；
+ * 现在展开条数封顶，超出的在列末标「；……（共 N 条）」，全文看报告本身。
+ */
+export const REPORT_LIST_CLAIMS_MAX = 20;
+/**
+ * _reports 的取数子查询（纯函数，测试直接量它的长度）：maxClaims 是台里最大的论断条数，展开条数取它和上限的小者。
+ * 只用两种库都认的写法：LIMIT 1 OFFSET k 逐条取、|| 连、COALESCE / NULLIF / CASE、CAST(… AS TEXT)；不用 group_concat、instr
+ */
+export function reportListSource(maxClaims: number): string {
+  const expand = Math.max(1, Math.min(Math.floor(maxClaims) || 1, REPORT_LIST_CLAIMS_MAX));
+  const truncates = maxClaims > REPORT_LIST_CLAIMS_MAX;
+  // 某一类论断按论断键的序号用「；」连起来；一条都没有是 NULL（NULL || x 两种库都是 NULL）；超过上限的标出共几条
+  const joined = (kind: 'conclusion' | 'next-step') => {
+    const of = `FROM bs_report_claims c WHERE c.report_id = r.id AND c.kind = '${kind}'`;
+    const nth = (k: number) => `(SELECT c.text ${of} ORDER BY length(c.claim_key), c.claim_key LIMIT 1 OFFSET ${k})`;
+    const parts = [`COALESCE(${nth(0)}, '')`, ...Array.from({ length: expand - 1 }, (_, i) => `COALESCE('；' || ${nth(i + 1)}, '')`)];
+    if (truncates) parts.push(`CASE WHEN (SELECT COUNT(*) ${of}) > ${REPORT_LIST_CLAIMS_MAX} THEN '；……（共 ' || CAST((SELECT COUNT(*) ${of}) AS TEXT) || ' 条）' ELSE '' END`);
+    return `NULLIF(${parts.join(' || ')}, '')`;
+  };
+  return `SELECT r.id AS rid, r.id AS c_id, r.dimension_id AS c_dimension, r.subject AS c_subject,
+          substr(r.subject, 1, length(r.subject) - length(ltrim(r.subject, 'abcdefghijklmnopqrstuvwxyz0123456789-'))) AS c_layer,
+          ${joined('conclusion')} AS c_conclusion,
+          ${joined('next-step')} AS c_next_step,
+          r.producer_kind AS c_producer_kind, r.created_at AS c_created_at, (SELECT n.id FROM bs_reports n WHERE n.supersedes = r.id) AS c_superseded_by
+        FROM bs_reports r`;
 }
 
 export class BenchStoreCore {
@@ -438,6 +465,7 @@ export class BenchStoreCore {
           this.pending = [];
           // 延迟建表可能随事务回滚，下一次重新试读。
           this.reportsReady = false;
+          this.reviewReady = false;
           if (!(e instanceof BenchError) && /unique|duplicate/i.test(String((e as Error)?.message ?? ''))) throw new BenchError('conflict', '主键重复：已有同主键的行');
           throw e;
         }
@@ -515,6 +543,32 @@ export class BenchStoreCore {
       name: String(r.name), title: String(r.title), version: Number(r.version), columns: JSON.parse(String(r.columns)), key: JSON.parse(String(r.key_cols)),
       row_count: Number(r.row_count), data_bytes: Number(r.data_bytes), created_at: Number(r.created_at), updated_at: Number(r.updated_at), updated_by: String(r.updated_by),
     } as DatasetDef]));
+  }
+  /**
+   * 系统数据集（#1118 第 2 项「报告清单不再手填」）：_reports，一份正式报告一行，由报告表现算、只读。
+   * 结论取这份报告 conclusion 类论断的正文（多条按论断键顺序用「；」连起来）；层取事物标识冒号前的前缀（entry、ptype、item…）；
+   * next_step 取 next-step 类论断，取法同结论（统筹 2026-12-01 定）；维度没声明这一类的为空。superseded_by 是被哪一份更正了（链头为空）。试算（dry_run）不写报告表，自然不进来。
+   * 台里还没有报告表时是一份空的同形数据集（视图可以先配好）。只给视图取数、表格导出与行详情用，且都要读者有本台的报告读权限（opts.reports）；
+   * 不进 dataset_list / dataset_query、报告绑定、写入口和表单。
+   * 只用两种库都认的写法（#1197 评审 R3）：层用 ltrim 去掉事物种类的字符（SUBJECT_RE 限定为 a-z0-9-）、再按长度差截取，不用 instr；
+   * 多条论断按论断键的序号逐条取（同一类前缀相同，先比长度再比文本就是数字顺序，#1197 复评 N1：第 10 条不排到第 2 条前）（LIMIT 1 OFFSET k）用 || 连，不用 group_concat。条数取现有报告里最多的论断数（claim_count），所以不会截断。
+   */
+  private async withSystem(defs: Map<string, DatasetDef>): Promise<Map<string, DatasetDef>> {
+    // 结论、下一步每列最多合并 REPORT_LIST_CLAIMS_MAX 条（#1197 复评非阻断建议）：多出来的在末尾标「……（共 N 条）」，全文看报告本身
+    const col = (name: string, type: 'integer' | 'text', label: string) => ({ name, type, label, required: false });
+    const has = await this.hasReports();
+    const most = has ? Math.max(1, Number((await this.conn.all('SELECT MAX(claim_count) AS n FROM bs_reports'))[0]?.n ?? 0)) : 1;
+    const source = has
+      ? reportListSource(most)
+      : 'SELECT NULL AS rid, NULL AS c_id, NULL AS c_dimension, NULL AS c_subject, NULL AS c_layer, NULL AS c_conclusion, NULL AS c_next_step, NULL AS c_producer_kind, NULL AS c_created_at, NULL AS c_superseded_by WHERE 1 = 0';
+    const out = new Map(defs);
+    out.set(REPORT_LIST_DATASET, {
+      name: REPORT_LIST_DATASET, title: '报告清单（系统）', version: 1, key: ['id'], row_count: 0, data_bytes: 0, created_at: 0, updated_at: 0, updated_by: 'system',
+      columns: [col('id', 'integer', '报告编号'), col('dimension', 'text', '维度'), col('subject', 'text', '事物'), col('layer', 'text', '层'), col('conclusion', 'text', '结论'), col('next_step', 'text', '下一步'),
+        col('producer_kind', 'text', '产出方'), col('created_at', 'integer', '生成时间（毫秒）'), col('superseded_by', 'integer', '被哪一份更正')],
+      source,
+    });
+    return out;
   }
   /** 要改已有行的操作（替换、按主键改、删、退回快照、表单）：带来源列的数据集一律不收，只能经公共区的写入口追加 */
   private async needOpen(name: string, what: string): Promise<DatasetDef> {
@@ -1120,14 +1174,15 @@ export class BenchStoreCore {
    * 一个组件的查询出了错（参数的写法不对、取回的太多、引用的列后来被删了），只这一个组件带 error，别的照常；超时是整个这一次的，照常抛。
    * 整个视图取回的内容合计不超过一次查询的上限。全部在同一格里做完：各组件看到的是同一时刻的数据。
    */
-  renderView(opts: { view?: string; params?: Record<string, unknown>; version?: number } = {}) {
+  renderView(opts: { view?: string; params?: Record<string, unknown>; version?: number; reports?: boolean } = {}) {
     return this.serial(async () => {
       if (!isObj(opts)) throw new BenchError('invalid', '参数须为对象');
       const { version, active, doc } = await this.viewDoc(opts.version);
       const view = opts.view === undefined ? doc.views[0] : doc.views.find((x) => x.key === opts.view);
       if (!view) throw new BenchError('not_found', `没有视图 ${String(opts.view).slice(0, 40)}`);
-      const defs = await this.load(), given = isObj(opts.params) ? opts.params : {};
-      const revision = await this.tableRevision(defs);
+      const own = await this.load(), given = isObj(opts.params) ? opts.params : {};
+      const revision = await this.tableRevision(own);
+      const defs = await this.withSystem(own); // 系统数据集只在这里（视图取数）可见
       // 筛选栏的值：只认声明过的字段；值只收文本
       const params: Record<string, string> = {};
       // 这份视图认哪些筛选项（名字、类型、显示名）：驾驶舱把顶上那一排选中的值按名字传进来，认的就生效，不认的忽略
@@ -1144,6 +1199,8 @@ export class BenchStoreCore {
       }
       let room: number = BENCH_LIMITS.resultChars;
       const run = async (spec: unknown) => {
+        // 报告清单要读者能读本台的报告：读不了的这一个组件带错，别的照常（不回行、不回条数）
+        if (isObj(spec) && spec.dataset === REPORT_LIST_DATASET && opts.reports !== true) return { data: undefined, error: { code: 'forbidden', message: '这个组件是本台的报告清单，要有读本台报告的权限才能看' } };
         try {
           const { chars, dataset: _d, ...data } = await this.runQuery(defs, spec, params, room);
           room -= chars;
@@ -1212,16 +1269,22 @@ export class BenchStoreCore {
   private async tableRevision(defs: Map<string, DatasetDef>): Promise<string> {
     const writes = await this.conn.all('SELECT MAX(id) AS n FROM bs_writes');
     const changes = await this.conn.all('SELECT MAX(id) AS n FROM bs_changes');
-    return tableDigest([this.slug, Array.from(defs.values()), Number(writes[0]?.n ?? 0), Number(changes[0]?.n ?? 0)]);
+    // 出报告不写 bs_writes / bs_changes：报告清单（_reports）的取数标识、变更游标要跟着报告变（#1197 评审 R2）。
+    // 台里还没有报告表时不加这一项，原有台的标识照旧不变
+    const reports = await this.hasReports() ? Number((await this.conn.all('SELECT MAX(id) AS n FROM bs_reports'))[0]?.n ?? 0) : null;
+    const review = await this.meta('report_review_revision');
+    return tableDigest([this.slug, Array.from(defs.values()), Number(writes[0]?.n ?? 0), Number(changes[0]?.n ?? 0), ...(reports === null ? [] : [{ reports }]), ...(review === null ? [] : [{ review }])]);
   }
 
   /** Resolve only a saved table; the browser may not supply a dataset/query. Run entirely in one queue slot. */
-  private async tableRead(raw: TableTarget) {
+  private async tableRead(raw: TableTarget, reports = false) {
     const target = tableTarget(raw);
     const { version, doc } = await this.viewDoc(target.version);
     const view = doc.views.find(v => v.key === target.view), block = view?.blocks[target.block];
     if (!view || !block || block.type !== 'table') throw new BenchError('not_found', '这个位置不是表格');
-    const defs = await this.load(), params: Record<string, string> = {};
+    // 报告清单的表格：导出、行详情（含原行）和取数同一道门，要本台的报告读权限；没有的一行都不读（#1197 评审 R1）
+    if (isObj(block.query) && block.query.dataset === REPORT_LIST_DATASET && reports !== true) throw new BenchError('invalid', '这个表格是本台的报告清单，要有读本台报告的权限', [REPORT_READ_REQUIRED]);
+    const own = await this.load(), defs = await this.withSystem(own), params: Record<string, string> = {};
     const given = target.params ?? {};
     for (const b of view.blocks) if (b.type === 'filter-bar') for (const field of b.fields as FilterField[]) {
       const v = Object.hasOwn(given, field.name) ? given[field.name] : undefined;
@@ -1229,15 +1292,15 @@ export class BenchStoreCore {
       const value = typeof v === 'string' && v !== '' ? v : field.default ?? '';
       if (value !== '') params[field.name] = value;
     }
-    const revision = tableDigest([await this.tableRevision(defs), version, view.key, target.block, params, block.query]);
+    const revision = tableDigest([await this.tableRevision(own), version, view.key, target.block, params, block.query]);
     if (target.revision !== revision) throw new BenchError('conflict', '数据、筛选或版本已改变，请刷新后重新操作');
     return { target, version, view, block, defs, params, revision };
   }
 
   /** All matching results, ignoring the table's display limit/offset; bounded by the existing dataset cap. */
-  tableExport(target: TableTarget) {
+  tableExport(target: TableTarget, reports = false) {
     return this.serial(async () => {
-      const x = await this.tableRead(target), query = x.block.query as Record<string, unknown>;
+      const x = await this.tableRead(target, reports), query = x.block.query as Record<string, unknown>;
       const rows: Record<string, unknown>[] = [];
       let columns: OutColumn[] = [], room: number = BENCH_LIMITS.resultChars;
       for (let offset = 0; offset <= BENCH_LIMITS.rows; offset += BENCH_LIMITS.queryLimit) {
@@ -1250,17 +1313,18 @@ export class BenchStoreCore {
       const names = Array.isArray(x.block.columns) ? x.block.columns as string[] : columns.map(c => c.name);
       const selected = names.map(name => columns.find(c => c.name === name)).filter((c): c is OutColumn => !!c);
       if (selected.length !== names.length) throw new BenchError('conflict', '列定义已改变，请刷新后重新导出');
-      await this.tableRead(target); // Detect writes by a different process during a paged export; never publish mixed generations.
+      await this.tableRead(target, reports); // Detect writes by a different process during a paged export; never publish mixed generations.
       return { version: x.version, view: x.view.key, title: String(x.block.title ?? x.view.title), params: x.params, revision: x.revision,
         columns: selected.map(c => publicColumn({ ...c, label: Object.hasOwn(labels, c.name) ? labels[c.name] : c.labeled ? c.label : '' })), rows, row_count: rows.length, truncated: false,
-        value_labels: isObj(x.block.value_labels) ? x.block.value_labels as Record<string, unknown> : undefined };
+        value_labels: isObj(x.block.value_labels) ? x.block.value_labels as Record<string, unknown> : undefined,
+        reports: isObj(query) && query.dataset === REPORT_LIST_DATASET };
     });
   }
 
   /** Re-read the exact displayed result row in the same query/context; never silently move to newer data. */
-  tableRow(target: TableTarget, rowIndex: number, expected: unknown, includeOriginal = false) {
+  tableRow(target: TableTarget, rowIndex: number, expected: unknown, includeOriginal = false, reports = false) {
     return this.serial(async () => {
-      const x = await this.tableRead(target), query = x.block.query as Record<string, unknown>;
+      const x = await this.tableRead(target, reports), query = x.block.query as Record<string, unknown>;
       const original = planQuery(query, x.defs, { params: x.params });
       if (!Number.isSafeInteger(rowIndex) || rowIndex < 0 || rowIndex >= original.limit || !isObj(expected)) throw new BenchError('invalid', '要选择表格里的一条有效记录');
       const result = await this.runQuery(x.defs, { ...query, offset: Number(query.offset ?? 0) + rowIndex, limit: 1 }, x.params, BENCH_LIMITS.resultChars);
@@ -1281,7 +1345,7 @@ export class BenchStoreCore {
           sourceRows = raw.rows; sourceTruncated = raw.truncated;
         }
       }
-      await this.tableRead(target);
+      await this.tableRead(target, reports);
       const filterLabels = Object.fromEntries(x.view.blocks.filter(b => b.type === 'filter-bar').flatMap(b => (b.fields as FilterField[]).map(f => [f.name, f.label ?? '筛选项'])));
       return { version: x.version, view: x.view.key, params: x.params, filter_labels: filterLabels, revision: x.revision, dataset: ds.name, dataset_title: ds.title,
         row, columns: result.columns.map(publicColumn), source_row: !grouped ? sourceRows[0] ?? null : null, source_rows: sourceRows, source_truncated: sourceTruncated,
@@ -1337,7 +1401,7 @@ export class BenchStoreCore {
       if (ctx.base !== active) throw new BenchError('conflict', `你是基于第 ${String(ctx.base)} 版改的，现在生效的是第 ${active} 版：看过最新版再保存`, [`active_version=${active}`]);
       const text = canonical(doc);
       if (Buffer.byteLength(text, 'utf8') > BENCH_LIMITS.viewBytes) throw new BenchError('limit', `视图描述超过 ${BENCH_LIMITS.viewBytes} 字节`);
-      const errs = validateViewDoc(doc, await this.load());
+      const errs = validateViewDoc(doc, await this.withSystem(await this.load()));
       // view_put 的工具定义里只有 doc 的大致形状（#861），被拒时指向完整契约
       if (errs.length) throw new BenchError('invalid', `视图描述有 ${errs.length} 处不合格，未保存。每种组件的键、必填、上限见技能 wm-data-views 的 references/view-doc-schema.json`, errs.slice(0, 50));
       const sum = sha256(text);
@@ -1367,7 +1431,7 @@ export class BenchStoreCore {
       const r = Number.isSafeInteger(to) ? await this.conn.all('SELECT content, sha256 FROM bs_view_versions WHERE version = ?', [to]) : [];
       if (!r.length) throw new BenchError('not_found', `没有视图第 ${String(to)} 版`);
       if (to === active) return { active_version: active, unchanged: true };
-      const errs = validateViewDoc(JSON.parse(String(r[0].content)), await this.load());
+      const errs = validateViewDoc(JSON.parse(String(r[0].content)), await this.withSystem(await this.load()));
       if (errs.length) throw new BenchError('invalid', `第 ${to} 版引用的数据集或列现在已经不在了，不能生效`, errs.slice(0, 50));
       const next = JSON.parse(String(r[0].content)) as ViewDoc;
       await this.assertReportSourcesUnchanged(next); // 回退仍保留原有更保守的取数边界。
@@ -1663,6 +1727,49 @@ export class BenchStoreCore {
     });
   }
 
+  // —— 报告审阅流程：附加表与报告同台库，全部在同一事务内，不改变报告正文/论断/回应 ——
+  private reviewReady = false;
+  private async ensureReview(): Promise<void> {
+    if (this.reviewReady) return;
+    for (const sql of this.kit.reportReviewSchema) await this.conn.run(sql);
+    this.reviewReady = true;
+  }
+  reportReviewGet(at: number, fence: MainStoreFence) {
+    if (!fence) return Promise.reject(new BenchError('unsupported', '审阅看板要求主库判权围栏'));
+    return this.tx(async () => {
+      await this.ensureReview();
+      return readReview(this.conn, this.slug, at, await this.hasReports());
+    }, fence);
+  }
+  reportReviewMove(value: unknown, actor: string, at: number, fence: MainStoreFence) {
+    if (!fence) return Promise.reject(new BenchError('unsupported', '审阅移动要求主库判权围栏'));
+    return this.tx(async () => {
+      const input = reviewMoveInput(value);
+      await this.ensureReview();
+      const result = await moveReview(this.conn, this.slug, input, actor, at, await this.hasReports());
+      if (!('error' in result)) await this.setMeta('report_review_revision', String(Number(await this.meta('report_review_revision') ?? 0) + 1));
+      return result;
+    }, fence);
+  }
+  reportReviewColumnsPut(value: unknown, actor: string, at: number, fence: MainStoreFence) {
+    if (!fence) return Promise.reject(new BenchError('unsupported', '审阅设置要求主库判权围栏'));
+    return this.tx(async () => {
+      const input = reviewColumnsInput(value);
+      await this.ensureReview();
+      const result = await replaceReviewColumns(this.conn, this.slug, input, actor, at, await this.hasReports());
+      if (!('error' in result)) await this.setMeta('report_review_revision', String(Number(await this.meta('report_review_revision') ?? 0) + 1));
+      return result;
+    }, fence);
+  }
+  reportReviewEvents(value: Record<string, unknown>, fence: MainStoreFence) {
+    if (!fence) return Promise.reject(new BenchError('unsupported', '审阅记录要求主库判权围栏'));
+    return this.tx(async () => {
+      const q = reviewEventQuery(value);
+      await this.ensureReview();
+      return { events: await reviewEvents(this.conn, this.slug, q) };
+    }, fence);
+  }
+
   // —— 报告（docs/report-step1.md 第二节第 2 小节，报告第 1 步 PR B）——
   // 这一层只管存、取、按绑定取数；模板怎么核、怎么冻结在 services/report-compile.ts，谁能做在路由里
   private reportsReady = false;
@@ -1843,12 +1950,7 @@ export class BenchStoreCore {
         throw new BenchError('conflict', '首次发布前报告绑定或视图已改变');
       }
       await this.assertBindingContext(fence);
-      if (r.supersedes !== null) {
-        const t = await this.conn.all('SELECT dimension_id, subject FROM bs_reports WHERE id = ?', [r.supersedes]);
-        if (!t.length) throw new BenchError('not_found', `没有第 ${r.supersedes} 份报告`);
-        if (String(t[0].dimension_id) !== r.dimension_id || String(t[0].subject) !== r.subject) throw new BenchError('conflict', '只能更正同一维度、同一事物的报告');
-        if ((await this.conn.all('SELECT 1 AS x FROM bs_reports WHERE supersedes = ?', [r.supersedes])).length) throw new BenchError('conflict', `第 ${r.supersedes} 份已经被更正过了，只能更正链头`);
-      }
+      if (r.supersedes !== null) await this.checkSupersedes(r.dimension_id, r.subject, r.supersedes);
       // claim_count：这份报告有几条论断，和论断同一个写事务；之后再插论断由触发器拒（冻结）
       const ins = await this.conn.all('INSERT INTO bs_reports (dimension_id, template_version, template_sha256, binding_version, subject, inputs, body, sources, content_sha256, producer, producer_kind, supersedes, created_at, claim_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
         [r.dimension_id, r.template_version, r.template_sha256, r.binding_version, r.subject, r.inputs, r.body, r.sources, r.content_sha256, r.producer, r.producer_kind, r.supersedes, r.created_at, claims.length]);
@@ -1856,6 +1958,20 @@ export class BenchStoreCore {
       for (const c of claims) await this.conn.run('INSERT INTO bs_report_claims (report_id, claim_key, kind, text, basis) VALUES (?, ?, ?, ?, ?)', [id, c.claim_key, c.kind, c.text, c.basis]);
       return id;
     }, fence.main);
+  }
+  /** 更正链的核对（正式发布在写事务里调，试算经 reportSupersedeCheck 只读调）：被更正的那份要在、同维度同事物、还是链头 */
+  private async checkSupersedes(dimension: string, subject: string, supersedes: number): Promise<void> {
+    const t = await this.conn.all('SELECT dimension_id, subject FROM bs_reports WHERE id = ?', [supersedes]);
+    if (!t.length) throw new BenchError('not_found', `没有第 ${supersedes} 份报告`);
+    if (String(t[0].dimension_id) !== dimension || String(t[0].subject) !== subject) throw new BenchError('conflict', '只能更正同一维度、同一事物的报告');
+    if ((await this.conn.all('SELECT 1 AS x FROM bs_reports WHERE supersedes = ?', [supersedes])).length) throw new BenchError('conflict', `第 ${supersedes} 份已经被更正过了，只能更正链头`);
+  }
+  /** 试算用（#1118 第 4 项）：和正式发布同一套更正链核对，只读；台里还没建报告的表时不建，等同于「没有这一份」 */
+  reportSupersedeCheck(dimension: string, subject: string, supersedes: number): Promise<void> {
+    return this.serial(async () => {
+      if (!(await this.hasReports())) throw new BenchError('not_found', `没有第 ${supersedes} 份报告`);
+      await this.checkSupersedes(dimension, subject, supersedes);
+    });
   }
   /** 一份报告（带论断）；没有是 null */
   reportGet(id: number): Promise<{ report: ReportRow; claims: ReportClaimRow[] } | null> {

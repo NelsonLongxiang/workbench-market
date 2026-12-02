@@ -353,8 +353,13 @@ export class BenchStore {
   reportSlots(...a: Parameters<Core['reportSlots']>): ReturnType<Core['reportSlots']> { return this.rpc('reportSlots', a); }
   reportInsert(...a: Parameters<Core['reportInsert']>): ReturnType<Core['reportInsert']> { return this.rpc('reportInsert', a); }
   reportGet(...a: Parameters<Core['reportGet']>): ReturnType<Core['reportGet']> { return this.rpc('reportGet', a); }
+  reportSupersedeCheck(...a: Parameters<Core['reportSupersedeCheck']>): ReturnType<Core['reportSupersedeCheck']> { return this.rpc('reportSupersedeCheck', a); }
   reportList(...a: Parameters<Core['reportList']>): ReturnType<Core['reportList']> { return this.rpc('reportList', a); }
   reportCounts(): ReturnType<Core['reportCounts']> { return this.rpc('reportCounts', []); }
+  reportReviewGet(...a: Parameters<Core['reportReviewGet']>): ReturnType<Core['reportReviewGet']> { return this.rpc('reportReviewGet', a); }
+  reportReviewMove(...a: Parameters<Core['reportReviewMove']>): ReturnType<Core['reportReviewMove']> { return this.rpc('reportReviewMove', a); }
+  reportReviewColumnsPut(...a: Parameters<Core['reportReviewColumnsPut']>): ReturnType<Core['reportReviewColumnsPut']> { return this.rpc('reportReviewColumnsPut', a); }
+  reportReviewEvents(...a: Parameters<Core['reportReviewEvents']>): ReturnType<Core['reportReviewEvents']> { return this.rpc('reportReviewEvents', a); }
   responseInsert(...a: Parameters<Core['responseInsert']>): ReturnType<Core['responseInsert']> { return this.rpc('responseInsert', a); }
   responsesOf(...a: Parameters<Core['responsesOf']>): ReturnType<Core['responsesOf']> { return this.rpc('responsesOf', a); }
   appReplace(...a: Parameters<Core['appReplace']>): ReturnType<Core['appReplace']> { return this.rpc('appReplace', a); }

@@ -246,6 +246,7 @@ export function validateViewDoc(doc: unknown, datasets: Map<string, DatasetDef>)
         keys(block, BLOCK_CONTRACT.form.keys, at);
         const ds = typeof block.dataset === 'string' ? datasets.get(block.dataset) : undefined;
         if (!ds) { errs.push(`${at}：数据集 ${String(block.dataset).slice(0, 48)} 不存在`); return; }
+        if (ds.source !== undefined) { errs.push(`${at}：${ds.name} 是系统数据集，只读，不能做表单`); return; }
         if (!Array.isArray(block.fields) || !block.fields.length || block.fields.length > MAX_FIELDS) { errs.push(`${at}：fields 须为 1～${MAX_FIELDS} 个列名`); return; }
         if (new Set(block.fields).size !== block.fields.length) errs.push(`${at}：fields 里有重复的列`);
         for (const f of block.fields) if (!ds.columns.some((c) => c.name === f)) errs.push(`${at}：数据集 ${ds.name} 没有列 ${String(f).slice(0, 48)}`);

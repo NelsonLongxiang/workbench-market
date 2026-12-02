@@ -2,7 +2,7 @@
 /** 报告页（/use/<卡片 id>/reports，报告第 1 步 PR D）的纯函数单测（web/src/report-page-view.ts）：地址、分组、并排取哪几份、回应接在谁后面、错误说法。数据都是合成的。 */
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { REPORT_IMAGE_TEXT, loadReportImage, reportImageSrc, reportImageState, STANCE_TEXT, UNNAMED, actorKindText, basisText, gateText, nameOr, positionText, sourceText, groupBySubject, headsOf, kindLabel, myHead, replacedIds, reportError, reportRoute, respondProblem, stanceText } from '../web/src/report-page-view.ts';
+import { stanceHelp, stanceCounts, reasonCounter, REPORT_IMAGE_TEXT, loadReportImage, reportImageSrc, reportImageState, STANCE_TEXT, UNNAMED, actorKindText, basisText, gateText, nameOr, positionText, sourceText, groupBySubject, headsOf, kindLabel, myHead, replacedIds, reportError, reportRoute, respondProblem, stanceText } from '../web/src/report-page-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -42,10 +42,17 @@ ok('自己没回应过、或者没标 mine（读接口没给读的人）：没�
 ok('被接掉（改过主意）的回应：划掉显示', J([...replacedIds(rs)]) === '[10]');
 
 // 回应框、说法
-ok('回应框：立场要是模板允许的；理由必填（空白不算）、最多 4000 字', respondProblem(['agree', 'dispute'], 'supplement', '理由') === '先选一个立场' && respondProblem(['agree'], '', '理由') === '先选一个立场' && respondProblem(['agree'], 'agree', '  ') === '理由必填' && respondProblem(['agree'], 'agree', '理'.repeat(4001)).includes('4000') && respondProblem(['agree'], 'agree', '理'.repeat(4000)) === '');
+ok('回应框：立场要是模板允许的；理由必填（空白不算）、最多 4000 字', respondProblem(['agree', 'dispute'], 'supplement', '理由') === '先选一个立场' && respondProblem(['agree'], '', '理由') === '先选一个立场' && respondProblem(['agree'], 'agree', '  ') === '理由还没写' && respondProblem(['agree'], 'agree', '理'.repeat(4001)).includes('4000') && respondProblem(['agree'], 'agree', '理'.repeat(4000)) === '');
 ok('没成的说法：400、404、409 照服务端说，它没说给一句默认的；401、403、断网各一句；500 不透露原文',
   reportError(400, { message: '理由必填：1～4000 个字' }) === '理由必填：1～4000 个字' && reportError(409, { message: '只能接在你自己回应链的链头上' }).includes('链头') && reportError(409, null).includes('刷新')
   && reportError(404, {}) === '没有这份报告' && reportError(401, null) === '请先登录' && reportError(403, { message: 'x' }).includes('权限') && reportError(0, null).includes('连不上') && reportError(500, { message: 'SQLITE_ERROR raw' }) === '这次没成，稍后再试');
+ok('反馈表单：三种常见立场有说明、按立场变的理由提示和色调；模板里别的立场只有名字、提示写「写下你的理由」，继承键不当立场', stanceHelp('dispute').tone === 'danger' && stanceHelp('dispute').prompt.includes('哪里不对') && stanceHelp('agree').tone === 'success' && stanceHelp('supplement').tone === 'info' && stanceHelp('other').desc === '' && stanceHelp('other').prompt === '写下你的理由' && stanceHelp('toString').tone === 'neutral' && stanceText('toString') === UNNAMED);
+{
+  const R = (id, stance, supersedes = null) => ({ id, report_id: 1, claim_key: 'c', stance, reason: 'x', responder: 'u', responder_kind: 'human', position: 'p', supersedes, created_at: id });
+  ok('各立场计数：只算链头（改过主意被接掉的不算），按模板次序，模板外的排后，0 条不列', J(stanceCounts([R(1, 'agree'), R(2, 'dispute'), R(3, 'agree', 1), R(4, 'odd')], ['dispute', 'agree', 'supplement'])) === J([{ stance: 'dispute', n: 1 }, { stance: 'agree', n: 1 }, { stance: 'odd', n: 1 }]));
+  ok('没有回应：计数是空的', stanceCounts([], ['agree']).length === 0);
+}
+ok('理由字数：快到上限（超过 3600）才显示', reasonCounter(3600) === '' && reasonCounter(3601) === '3601 / 4000');
 ok('立场、类别、人或 AI、验收声明的说法（认不出的立场、模板里没有的类别写「未命名」，不显示键）', STANCE_TEXT.dispute === '反驳' && stanceText('agree') === '认可' && stanceText('other') === UNNAMED && kindLabel([{ kind: 'conclusion', label: '结论' }], 'conclusion') === '结论' && kindLabel([], 'risk') === UNNAMED
   && actorKindText('ai') === 'AI' && actorKindText('human') === '人' && gateText(null) === '' && gateText({ open_dispute_blocks_acceptance: true }).includes('不能验收') && gateText({ open_dispute_blocks_acceptance: false }).includes('也可以验收'));
 

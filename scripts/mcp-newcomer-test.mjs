@@ -122,6 +122,8 @@ try {
         delete c.input_schema.oneOf;
         return c;
       },
+      // app_data_submit（#452 P1）：可以按台授权了，目录项多了 scopable: true，别的不变
+      app_data_submit: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
       // app_files_list（#1055）：加了短时下载票——说明末尾一段和三个参数（ticket_for_id、max_uses、revoke_ticket）
       app_files_list: (t) => {
         const c = JSON.parse(J(t));
@@ -149,7 +151,9 @@ try {
     // 把这次加的那几项按它们现在的位置放回基准里，再和现在的应答逐字节比
     const insertAt = (list, items, nameOf) => { const out = [...list]; for (const it of items) { const i = nowFull.catalog.findIndex((x) => x.name === nameOf(it)); out.splice(i, 0, it); } return out; };
     const newEntries = nowFull.catalog.filter((t) => ADDED.includes(t.name));
-    const patched = { ...before, granted_tools: (() => { const out = [...before.granted_tools]; for (const name of ADDED) { const i = nowFull.granted_tools.indexOf(name); if (i >= 0) out.splice(i, 0, name); } return out; })(), catalog: insertAt(before.catalog.map((t) => changedNow.get(t.name) ?? t), newEntries, (t) => t.name) };
+    // #452 P1：按台授权的工具名单里多了 app_data_submit——申请说明里只插这一处，别的字不变
+    const howTo = before.how_to_request.replace('app_files_list 支持', 'app_files_list / app_data_submit 支持');
+    const patched = { ...before, how_to_request: howTo, granted_tools: (() => { const out = [...before.granted_tools]; for (const name of ADDED) { const i = nowFull.granted_tools.indexOf(name); if (i >= 0) out.splice(i, 0, name); } return out; })(), catalog: insertAt(before.catalog.map((t) => changedNow.get(t.name) ?? t), newEntries, (t) => t.name) };
     const reportCaps = [
       { name: 'report.governance-propose', description: '提出报告治理请求，由站内有权的人确认', area: '按目标台和维度', kind: 'decide', granted: false },
       { name: 'report.governance-result', description: '查询本会话提出的报告治理请求', area: '按原目标台和维度', kind: 'read', granted: false },

@@ -25,7 +25,7 @@ import type { PrincipalService } from '../services/principal.ts';
 import { browserMarked, originIsThisSurface, rawLoopback } from '../surfaces.ts';
 import type { JudgedActor } from '../judgment.ts';
 import { everywhere, within, inDept, canBenchAction } from '../services/bench-access.ts';
-import { BENCH_LIMITS, BenchError } from '../bench-query.ts';
+import { BENCH_LIMITS, BenchError, REPORT_LIST_DATASET, REPORT_READ_REQUIRED } from '../bench-query.ts';
 import { tableTarget, tableCsv } from '../bench-table.ts';
 import { benchStore, benchStoreExists, type BenchStore } from '../services/bench-store.ts';
 import { captureBenchStorageFence, bindBench, linkWorkbench, renameBench, cardTitle, createBench, getBench, listBenches, resolveBenchRef, unopenedCard, cardSlug, type BenchEntry } from '../services/bench-registry.ts';
@@ -33,7 +33,7 @@ import { checkBenchRequest, decideBenchRequest, listBenchMcp, setBenchGrants } f
 import { personalTokenAuditName, personalTokenOf } from './owner-personal-tokens.ts';
 import { viaBegin, viaSettle } from '../attention-via.ts';
 import { assertBenchBinding, renderBenchView } from '../services/bench-render.ts';
-import { bindReport, generateReport, listReports, readReport, respondReport, SUBJECT_RE } from '../services/bench-report.ts';
+import { bindReport, generateReport, listReports, readReport, respondReport, SUBJECT_RE, actorName, producerName, dimensionName } from '../services/bench-report.ts';
 import { fetchImage, ImageError, viewRefersImage } from '../bench-image.ts';
 import { imageNodesOf } from '../services/report-compile.ts';
 import { createHash } from 'node:crypto';
@@ -312,6 +312,42 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     });
   }));
 
+  // 审阅流程不改变报告/回应。读门同报告清单，移动同 can.respond，改列同台视图管理（view-put）。
+  // 判权前捕获主库围栏，台库事务内复核；读出结果发布前再核能力，防异步取数期间收回授予。
+  const reviewOn = (action: string, fn: (req: express.Request, s: BenchStore, actor: JudgedActor, bench: BenchEntry, fence: ReturnType<typeof captureBenchStorageFence>) => Promise<unknown>) => wrap(async (req, res) => {
+    const fence = captureBenchStorageFence();
+    const bench = getBench(req.params.bench);
+    const actor = await allowActor(req, res, action, bench);
+    if (!actor) return;
+    if (!bench) return void res.status(404).json({ error: 'bench_not_found' });
+    if (!may(actor, 'bench-store.report-read', bench)) return void forbid(res);
+    try {
+      const out = await fn(req, await benchStore(bench.slug), actor, bench, fence);
+      if (!may(actor, action, getBench(bench.slug)) || !may(actor, 'bench-store.report-read', getBench(bench.slug))) return void forbid(res);
+      const status = out && typeof out === 'object' && 'error' in out ? 409 : 200;
+      res.status(status).json(out);
+    } catch (e) { fail(res, e); }
+  });
+  app.get('/api/bench-views/:bench/report-review', { action: 'bench-store.report-read', kind: 'read', statusNotVerdict: NOT_VERDICT }, reviewOn('bench-store.report-read', async (req, s, actor, bench, fence) => {
+    if (Object.keys(req.query).length) throw new BenchError('invalid', '审阅看板读取不收查询参数');
+    const out = await s.reportReviewGet(Date.now(), fence);
+    return { ...out, names: {
+      dimensions: Object.fromEntries([...new Set(out.cards.map(c => c.dimension_id))].map(d => [d, dimensionName(d)])),
+      actors: Object.fromEntries([...new Set(out.cards.flatMap(c => [c.producer, ...(c.moved_by ? [c.moved_by] : [])]))].map(a => [a, producerName(a, bench)])),
+    }, can: { move: may(actor, 'bench-store.report-respond', bench), edit_columns: may(actor, 'bench-store.view-put', bench) } };
+  }));
+  app.post('/api/bench-views/:bench/report-review/moves', { action: 'bench-store.report-respond', kind: 'write', statusNotVerdict: NOT_VERDICT }, reviewOn('bench-store.report-respond', (req, s, actor, _bench, fence) =>
+    s.reportReviewMove(req.body, auditActor(req, idOf(actor)), Date.now(), fence)));
+  app.put('/api/bench-views/:bench/report-review/columns', { action: 'bench-store.view-put', kind: 'write', statusNotVerdict: NOT_VERDICT }, reviewOn('bench-store.view-put', (req, s, actor, _bench, fence) =>
+    s.reportReviewColumnsPut(req.body, auditActor(req, idOf(actor)), Date.now(), fence)));
+  app.get('/api/bench-views/:bench/report-review/events', { action: 'bench-store.report-read', kind: 'read', statusNotVerdict: NOT_VERDICT }, reviewOn('bench-store.report-read', async (req, s, _actor, _bench, fence) => {
+    const out = await s.reportReviewEvents(req.query as Record<string, unknown>, fence);
+    return { ...out, names: {
+      actors: Object.fromEntries([...new Set(out.events.map(e => e.actor))].map(a => [a, actorName(a)])),
+      dimensions: Object.fromEntries([...new Set(out.events.map(e => e.dimension_id))].map(d => [d, dimensionName(d)])),
+    } };
+  }));
+
   // —— 报告（docs/report-step1.md 第四节；报告第 1 步 PR B、C）——
   // 规矩都在 services/bench-report.ts（和 MCP 的 report_* 工具共用）；这里只按动作判谁能做。四个动作和视图描述、取数同一档
   // （ASKED 里 global、scoped 都按「写」问）：管理层，和台所绑的领域上有授予的人
@@ -409,7 +445,7 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   app.post('/api/bench-views/:bench/datasets/:name/restore', { action: 'bench-store.dataset-restore', kind: 'decide', statusNotVerdict: NOT_VERDICT }, lifecycleConfirm('restore'));
   app.post('/api/bench-views/:bench/reports', { action: 'bench-store.report-generate', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.report-generate', async (req, res, s, actor, fence) => {
     const out = await generateReport(benchOf(req), s, req.body, actor, Date.now(), fence!, { galleryBase: deps.imageGalleryBase ?? null });
-    res.status(201);
+    res.status('dry_run' in out ? 200 : 201); // 试算没有建出东西：200
     return out;
   }));
   app.get('/api/bench-views/:bench/reports', { action: 'bench-store.report-read', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.report-read', (req, _res, s) => {
@@ -487,7 +523,8 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     try {
       // No request-supplied variable selectors: only saved view slots may cause reads.
       const invalidSelectors = Object.keys(req.query).some(k => k !== 'view' && k !== 'version' && !k.startsWith('p.'));
-      const out = await renderBenchView(bench, await benchStore(bench.slug), { view: str(req.query.view), params, version: qint(req.query.version, 'version') }, invalidSelectors);
+      // 报告清单（系统数据集 _reports）只给能读本台报告的人（#1118 第 2 项）；别的组件照 render 权
+      const out = await renderBenchView(bench, await benchStore(bench.slug), { view: str(req.query.view), params, version: qint(req.query.version, 'version'), reports: may(actor, 'bench-store.report-read', bench) }, invalidSelectors);
       const canSubmit = may(actor, 'bench-store.form-submit', bench);
       assertBenchBinding(bench); // Last synchronous gate: nothing may await between this and res.json.
       res.json({ ...out, blocks: (out.blocks ?? []).map((b) => (b?.type === 'form' ? { ...b, can_submit: canSubmit } : b)) });
@@ -566,11 +603,13 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     if (!bench) return res.status(404).json({ error: 'bench_not_found' });
     try {
       const target = tableTarget(req.body);
-      const out = await (await benchStore(bench.slug)).tableExport(target);
+      // 报告清单（_reports）的表格另要本台的报告读权限（#1197 评审 R1）；发布前对现在的身份再核一次
+      const out = await (await benchStore(bench.slug)).tableExport(target, may(actor, 'bench-store.report-read', bench));
       const csv = tableCsv(out.columns, out.rows, out.value_labels);
       // Long reads must not publish after access was revoked or a binding changed.
       const current = await allowActor(req, res, 'bench-store.render', getBench(bench.slug));
       if (!current) return;
+      if (out.reports && !may(current, 'bench-store.report-read', getBench(bench.slug))) return forbid(res);
       assertBenchBinding(bench);
       res.set('Content-Type', 'text/csv; charset=utf-8');
       res.set('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent('table-' + out.view + '-v' + out.version + '.csv'));
@@ -579,7 +618,7 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
       res.set('X-View-Version', String(out.version));
       res.set('X-Table-Revision', out.revision);
       res.send(csv);
-    } catch (e) { fail(res, e); }
+    } catch (e) { if (e instanceof BenchError && e.details[0] === REPORT_READ_REQUIRED) return void forbid(res); fail(res, e); }
   }));
   app.post('/api/bench-views/:bench/table/row', { action: 'bench-store.render', kind: 'read', statusNotVerdict: NOT_VERDICT }, wrap(async (req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -592,13 +631,14 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
       const body = req.body;
       if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !['target', 'index', 'row'].includes(k))) throw new BenchError('invalid', '记录详情需要表格上下文、行号和所选记录');
       const target = tableTarget(body.target), mayOriginal = may(actor, 'bench-store.query', bench);
-      const out = await (await benchStore(bench.slug)).tableRow(target, body.index, body.row, mayOriginal);
+      const out = await (await benchStore(bench.slug)).tableRow(target, body.index, body.row, mayOriginal, may(actor, 'bench-store.report-read', bench));
       const current = await allowActor(req, res, 'bench-store.render', getBench(bench.slug));
       if (!current) return;
+      if (out.dataset === REPORT_LIST_DATASET && !may(current, 'bench-store.report-read', getBench(bench.slug))) return forbid(res);
       const canReadOriginal = mayOriginal && may(current, 'bench-store.query', getBench(bench.slug));
       assertBenchBinding(bench);
       res.json(canReadOriginal ? out : { ...out, source_row: null, source_rows: [], source_truncated: false, source_columns: [], source_status: 'forbidden', source_message: '你无权查看原行或原证详情；未扩大读取权限。' });
-    } catch (e) { fail(res, e); }
+    } catch (e) { if (e instanceof BenchError && e.details[0] === REPORT_READ_REQUIRED) return void forbid(res); fail(res, e); }
   }));
   app.post('/api/bench-views/:bench/form', { action: 'bench-store.form-submit', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.form-submit', (req, _res, s, actor) => {
     const b = (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}) as Record<string, unknown>;

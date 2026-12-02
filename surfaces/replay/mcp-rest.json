@@ -1831,7 +1831,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "14051", "etag": "W/\"36e3-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "14085", "etag": "W/\"3705-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "gateway": "on",
               "session": "replay-none",
@@ -1856,7 +1856,7 @@
                 { "name": "sop_run_sandbox", "description": "派发 SOP 步骤到 VM sandbox 容器执行（LayerFS）——返回 commit_hash（交付物=LayerFS Commit 引用）+ exi…", "category": "write", "granted": false },
                 { "name": "sop_run_finish", "description": "归档 run（热态全量沉淀 SQLite，Redis 条目平滑淘汰）。", "category": "write", "granted": false },
                 { "name": "app_data_list", "description": "读自产台的表单提交数据（倒序游标分页）——台页面经 /api/apps/<slug>/data 提交的数据，agent 在这里消费。", "category": "read", "granted": false, "scopable": true },
-                { "name": "app_data_submit", "description": "向自产台写一条表单数据（与台页面 POST /api/apps/<slug>/data 同一条写入链：1MB 上限、按台的 data-contract.jso…", "category": "write", "granted": false },
+                { "name": "app_data_submit", "description": "向自产台写一条表单数据（与台页面 POST /api/apps/<slug>/data 同一条写入链：1MB 上限、按台的 data-contract.jso…", "category": "write", "granted": false, "scopable": true },
                 { "name": "app_files_list", "description": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；", "category": "read", "granted": false, "scopable": true },
                 { "name": "app_files_upload", "description": "向自产台上传一个文件：content_base64 放文件内容（原始 ≤100MB），存进台的文件面，返回 id/url/mime/size/sha256/n…", "category": "write", "granted": false },
                 { "name": "workbench_vars_get", "description": "读某工作台的看板变量/常量：带 key 取单个（含 revision），不带 key 列全部（可按 prefix 过滤）。", "category": "read", "granted": false, "scopable": true },
@@ -1912,7 +1912,7 @@
               "requests": [],
               "bench_requests": [],
               "how_to_request_bench": "access_request {tools: [工具名@bench:台的标识], reason: 用途}：数据视图的工具必须限定到台，读也一样；一次只申请一个台；由台的管理层批准，不经 MCP 网关页",
-              "how_to_request": "access_request {tools: [工具名], reason: 用途}；只要一张台时写 工具@台号（数字台号，workbench_list 里的 id；自产台、SOP 台也可以写台的标识，服务端换成台号；目前 workbench_vars_get / workbench_vars_set / app_data_list / app_files_list 支持）；管理员在「MCP 网关」页「权限申请」批准后立即生效（并入现有授权）",
+              "how_to_request": "access_request {tools: [工具名], reason: 用途}；只要一张台时写 工具@台号（数字台号，workbench_list 里的 id；自产台、SOP 台也可以写台的标识，服务端换成台号；目前 workbench_vars_get / workbench_vars_set / app_data_list / app_files_list / app_data_submit 支持）；管理员在「MCP 网关」页「权限申请」批准后立即生效（并入现有授权）",
               "openapi_url": "https://market.example/openapi.json",
               "rest_base": "https://market.example/api/mcp-rest",
               "rest_hint": "同一个会话令牌（Authorization: Bearer）可按 REST 调用：大文件上传 PUT {rest_base}/apps/<slug>/files/<文件名>（请求体为原始字节），下载 GET {rest_base}/apps/<slug>/files/<id>（支持 Range）；完整接口见 openapi_url"

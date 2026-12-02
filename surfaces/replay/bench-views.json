@@ -42,7 +42,11 @@
     "POST /api/bench-views/:bench/datasets/:name/retire/precheck",
     "POST /api/bench-views/:bench/datasets/:name/retire",
     "POST /api/bench-views/:bench/datasets/:name/restore/precheck",
-    "POST /api/bench-views/:bench/datasets/:name/restore"
+    "POST /api/bench-views/:bench/datasets/:name/restore",
+    "GET /api/bench-views/:bench/report-review",
+    "POST /api/bench-views/:bench/report-review/moves",
+    "PUT /api/bench-views/:bench/report-review/columns",
+    "GET /api/bench-views/:bench/report-review/events"
   ],
   "exempt": [],
   "scenarios": [
@@ -4223,6 +4227,199 @@
                 { "id": 1, "dimension_id": "monthly", "template_version": 1, "binding_version": 1, "subject": "card:demo@replay", "content_sha256": "20e10360ab3d6d298467cbe0dc3ccef505ef7cbe5f7a1c53eca5222d59748ba4", "producer": "user:alpha", "producer_kind": "human", "supersedes": null, "superseded_by": null, "created_at": 1893456000000 }
               ],
               "names": { "dimensions": { "monthly": "回放月报" }, "actors": { "user:alpha": "Synthetic alpha" } }
+            }
+          }
+        },
+        {
+          "id": "review-anon-0",
+          "route": "GET /api/bench-views/:bench/report-review",
+          "class": "unauthorized",
+          "what": "报告审阅看板：review-anon-0",
+          "request": { "method": "GET", "path": "/api/bench-views/demo/report-review", "headers": { "x-forwarded-for": "198.51.100.7" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required" }
+          }
+        },
+        {
+          "id": "review-anon-1",
+          "route": "POST /api/bench-views/:bench/report-review/moves",
+          "class": "unauthorized",
+          "what": "报告审阅看板：review-anon-1",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/report-review/moves", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": {} },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required" }
+          }
+        },
+        {
+          "id": "review-anon-2",
+          "route": "PUT /api/bench-views/:bench/report-review/columns",
+          "class": "unauthorized",
+          "what": "报告审阅看板：review-anon-2",
+          "request": { "method": "PUT", "path": "/api/bench-views/demo/report-review/columns", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": {} },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required" }
+          }
+        },
+        {
+          "id": "review-anon-3",
+          "route": "GET /api/bench-views/:bench/report-review/events",
+          "class": "unauthorized",
+          "what": "报告审阅看板：review-anon-3",
+          "request": { "method": "GET", "path": "/api/bench-views/demo/report-review/events", "headers": { "x-forwarded-for": "198.51.100.7" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required" }
+          }
+        },
+        {
+          "id": "review-read-bad",
+          "route": "GET /api/bench-views/:bench/report-review",
+          "class": "invalid",
+          "what": "报告审阅看板：review-read-bad",
+          "request": { "method": "GET", "path": "/api/bench-views/demo/report-review?unknown=1", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "68", "etag": "W/\"44-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "审阅看板读取不收查询参数" }
+          }
+        },
+        {
+          "id": "review-read",
+          "route": "GET /api/bench-views/:bench/report-review",
+          "class": "normal",
+          "what": "报告审阅看板：review-read",
+          "vary": { "updated_at": 60000, "cards.0.created_at": 60000 },
+          "request": { "method": "GET", "path": "/api/bench-views/demo/report-review", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "save": { "review_at": "updated_at" },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "596", "etag": "W/\"254-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "columns": [{ "id": "pending", "name": "待看", "position": 0 }, { "id": "reviewing", "name": "审阅中", "position": 1 }, { "id": "disputed", "name": "有异议", "position": 2 }, { "id": "accepted", "name": "已认可", "position": 3 }],
+              "cards": [
+                { "dimension_id": "monthly", "subject": "card:demo@replay", "report_id": 1, "column_id": "pending", "corrected": false, "moved_at": null, "moved_by": null, "producer": "user:alpha", "producer_kind": "human", "created_at": 1893456000000 }
+              ],
+              "updated_at": 1893456000000,
+              "names": { "dimensions": { "monthly": "回放月报" }, "actors": { "user:alpha": "Synthetic alpha" } },
+              "can": { "move": true, "edit_columns": true }
+            }
+          }
+        },
+        {
+          "id": "review-move-bad",
+          "route": "POST /api/bench-views/:bench/report-review/moves",
+          "class": "invalid",
+          "what": "报告审阅看板：review-move-bad",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/report-review/moves", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "66", "etag": "W/\"42-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "dimension 或 subject 写法不对" }
+          }
+        },
+        {
+          "id": "review-move",
+          "route": "POST /api/bench-views/:bench/report-review/moves",
+          "class": "normal",
+          "what": "报告审阅看板：review-move",
+          "vary": { "card.moved_at": 60000, "card.created_at": 60000 },
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/demo/report-review/moves",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json" },
+            "text": "{\"dimension\":\"monthly\",\"subject\":\"card:demo@replay\",\"report_id\":{{rid}},\"from_column\":\"pending\",\"to_column\":\"reviewing\"}"
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "244", "etag": "W/\"f4-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "card": { "dimension_id": "monthly", "subject": "card:demo@replay", "report_id": 1, "column_id": "reviewing", "corrected": false, "moved_at": 1893456000000, "moved_by": "user:alpha", "producer": "user:alpha", "producer_kind": "human", "created_at": 1893456000000 }
+            }
+          }
+        },
+        {
+          "id": "review-columns-bad",
+          "route": "PUT /api/bench-views/:bench/report-review/columns",
+          "class": "invalid",
+          "what": "报告审阅看板：review-columns-bad",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/report-review/columns",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json" },
+            "text": "{\"columns\":[],\"expected_updated_at\":{{review_at}}}"
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "58", "etag": "W/\"3a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "审阅列须为 1～12 列" }
+          }
+        },
+        {
+          "id": "review-columns",
+          "route": "PUT /api/bench-views/:bench/report-review/columns",
+          "class": "normal",
+          "what": "报告审阅看板：review-columns",
+          "vary": { "updated_at": 60000 },
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/report-review/columns",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json" },
+            "text": "{\"columns\":[{\"id\":\"pending\",\"name\":\"待重看\"},{\"id\":\"reviewing\",\"name\":\"审阅中\"}],\"expected_updated_at\":{{review_at}}}"
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "140", "etag": "W/\"8c-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "columns": [{ "id": "pending", "name": "待重看", "position": 0 }, { "id": "reviewing", "name": "审阅中", "position": 1 }], "updated_at": 1893456000000 }
+          }
+        },
+        {
+          "id": "review-events-bad",
+          "route": "GET /api/bench-views/:bench/report-review/events",
+          "class": "invalid",
+          "what": "报告审阅看板：review-events-bad",
+          "request": { "method": "GET", "path": "/api/bench-views/demo/report-review/events?limit=0", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "52", "etag": "W/\"34-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "limit 须为 1～200" }
+          }
+        },
+        {
+          "id": "review-events",
+          "route": "GET /api/bench-views/:bench/report-review/events",
+          "class": "normal",
+          "what": "报告审阅看板：review-events",
+          "vary": { "events.0.at": 60000 },
+          "request": {
+            "method": "GET",
+            "path": "/api/bench-views/demo/report-review/events?dimension=monthly&subject=card%3Ademo%40replay&limit=10",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "299", "etag": "W/\"12b-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "events": [{ "id": 1, "bench": "demo", "dimension_id": "monthly", "subject": "card:demo@replay", "from_column": "pending", "to_column": "reviewing", "report_id": 1, "actor": "user:alpha", "at": 1893456000000, "cause": "move" }],
+              "names": { "actors": { "user:alpha": "Synthetic alpha" }, "dimensions": { "monthly": "回放月报" } }
             }
           }
         },

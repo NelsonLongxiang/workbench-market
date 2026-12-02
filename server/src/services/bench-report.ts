@@ -56,7 +56,7 @@ export function positionOf(actor: string, now: number, bench: BenchEntry | null)
 export type PositionPart = { role: string | null; scope: string | null };
 export function dimensionName(id: string): string | null { return dims().get(id)?.title ?? null; }
 export function actorName(id: string): string | null { return ((svc<PrincipalService>('principals').get(id) as { display_name?: string } | null)?.display_name ?? '').trim() || null; }
-function producerName(id: string, bench: BenchEntry | null): string | null {
+export function producerName(id: string, bench: BenchEntry | null): string | null {
   const registered = actorName(id);
   if (registered || !id.startsWith('mcp:')) return registered;
   const sessionName = id.slice('mcp:'.length).trim();
@@ -143,9 +143,15 @@ export async function freezeImages(body: FrozenBody, images: ReportImageConfig):
   }));
 }
 
-/** 生成并冻结一份报告。来源（视图版本、哈希、行数）、产出方由服务端填：请求里写了就拒 */
+/**
+ * 生成并冻结一份报告。来源（视图版本、哈希、行数）、产出方由服务端填：请求里写了就拒。
+ * dry_run: true（#1118 第 4 项「试算」）：判权、取数、模板与论断校验、图片冻结、更正链核对都和正式发布一样走，
+ * 只在写库之前停下，返回冻结样稿；不建报告的表、不写报告和论断、不占编号、不进清单。没有 id，dry_run 为 true
+ */
 export async function generateReport(bench: BenchEntry, s: BenchStore, body: unknown, actor: string, now: number, fence: MainStoreFence, images: ReportImageConfig) {
-  const b = onlyKeys(body, ['dimension', 'subject', 'inputs', 'claims', 'supersedes'], '{ dimension, subject, inputs, claims, supersedes? }');
+  const b = onlyKeys(body, ['dimension', 'subject', 'inputs', 'claims', 'supersedes', 'dry_run'], '{ dimension, subject, inputs, claims, supersedes?, dry_run? }');
+  if (b.dry_run !== undefined && typeof b.dry_run !== 'boolean') throw new BenchError('invalid', 'dry_run 要写成 true 或 false');
+  const dryRun = b.dry_run === true;
   if (typeof b.subject !== 'string' || !SUBJECT_RE.test(b.subject)) throw new BenchError('invalid', 'subject 要写成「种类:标识」，比如 item:123');
   const supersedes = b.supersedes === undefined ? null : posInt(b.supersedes);
   if (supersedes === undefined) throw new BenchError('invalid', 'supersedes 要写成被更正的那份报告的编号');
@@ -165,6 +171,10 @@ export async function generateReport(bench: BenchEntry, s: BenchStore, body: unk
     inputs: JSON.stringify(inputs), body: text, sources: JSON.stringify(frozen.sources), content_sha256: sha256(text),
     producer: actor, producer_kind: kindOf(actor), supersedes, created_at: now,
   };
+  if (dryRun) {
+    if (supersedes !== null) await s.reportSupersedeCheck(dim.id, b.subject, supersedes);
+    return { dry_run: true as const, report: { ...row, inputs, body: frozen.body, sources: frozen.sources }, claims: frozen.claims };
+  }
   const id = await s.reportInsert(row, frozen.claims.map((c) => ({ claim_key: c.claim_key, kind: c.kind, text: c.text, basis: JSON.stringify(c.basis) })),
     { ...context, main: fence });
   return { report: { id, ...row, inputs, body: frozen.body, sources: frozen.sources }, claims: frozen.claims };
