@@ -198,9 +198,11 @@ function bucketOf(g: Record<string, unknown>, at: string, colOf: (name: unknown,
   const col = colOf(g.col, at);
   if (col.type !== 'integer' && col.type !== 'decimal') invalid(`${at}：分段只用于整数列和小数列，${col.name} 是 ${col.type}`);
   if (typeof g.as !== 'string' || !NAME_RE.test(g.as) || g.as.length > 50) invalid(`${at}：as 须为别名（小写字母开头，字母、数字、下划线，50 个字符以内）`);
-  // 分段的说法列、序号列按别名进 GROUP BY；SQLite（PostgreSQL 同样）在 GROUP BY 里先认表的列，台库物理列叫 c_<列名> 和 rid，
-  // 别名撞上就会静默按原始列分组、数字错（#1195 非作者评审 R1）。这类名字一律拒；序号列 <as>_order 与 as 同前缀，一并避开
-  if (g.as === 'rid' || (g.as as string).startsWith('c_')) invalid(`${at}：as 不能是 rid，也不能以 c_ 开头（和台库内部列名冲突），换一个别名`);
+  // 分段的说法列 <as>、序号列 <as>_order 都按别名进 GROUP BY；SQLite（PostgreSQL 同样）在 GROUP BY 里先认表的列，台库物理列叫 c_<列名> 和 rid，
+  // 别名撞上就会静默按原始列分组、数字错（#1195 评审 R1）。两个名字都要核：as 是单字母 c 时序号列是 c_order，正是数据列 order 的物理列（#1195 增量复评 R1）
+  const orderName = `${g.as as string}_order`;
+  const clash = (n: string) => n === 'rid' || n.startsWith('c_');
+  if (clash(g.as as string) || clash(orderName)) invalid(`${at}：as 不能是 rid、不能以 c_ 开头，它派生的序号列 ${orderName} 也不能以 c_ 开头（都会和台库内部列名冲突），换一个别名`);
   const b = g.bucket;
   if (!Array.isArray(b) || b.length < 1 || b.length > 20 || !b.every((x) => typeof x === 'number' && Number.isFinite(x))) invalid(`${at}：bucket 须为 1～20 个数字边界`);
   const bounds = b as number[];
@@ -212,7 +214,7 @@ function bucketOf(g: Record<string, unknown>, at: string, colOf: (name: unknown,
     labels = g.labels as string[];
   }
   if (g.label !== undefined && (typeof g.label !== 'string' || g.label.length > 64)) invalid(`${at}：label 须为 64 个字符以内的文本`);
-  return { col, as: g.as as string, order: `${g.as}_order`, bounds, labels, label: (g.label as string) ?? '' };
+  return { col, as: g.as as string, order: orderName, bounds, labels, label: (g.label as string) ?? '' };
 }
 
 export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts: PlanOpts = {}): QueryPlan {
