@@ -48,14 +48,14 @@ export type YglResult = { ok: true; code: 0; json: unknown } | { ok: false; code
  * 调一次，按 ygl-trees 的 --json 契约读 stdout：退出 0 且 stdout 是一个 JSON 值才算成；
  * 退出码非 0 时 stdout 若是 JSON（比如 rc 1 的 {"error":…}）照样交回去，调用方据此区分「不存在」和「坏了」。
  */
-export function execYgl(args: readonly string[], opts: { timeoutMs: number; home?: string; maxBuffer?: number }): Promise<YglResult> {
+export function execYgl(args: readonly string[], opts: { timeoutMs: number; home?: string; maxBuffer?: number; stdin?: string; signal?: AbortSignal; env?: Record<string, string> }): Promise<YglResult> {
   return new Promise((resolve) => {
     const entry = yglCliEntry();
     if (!entry) return resolve({ ok: false, code: null, json: null, error: 'no_cli' });
     const home = opts.home ?? yglHome();
     if (!home) return resolve({ ok: false, code: null, json: null, error: 'no_home' });
     try {
-      execFile(process.execPath, [entry, ...args], { timeout: opts.timeoutMs, windowsHide: true, maxBuffer: opts.maxBuffer ?? 8 * 1024 * 1024, env: { ...process.env, YGL_HOME: home } }, (err, stdout) => {
+      const child = execFile(process.execPath, [entry, ...args], { timeout: opts.timeoutMs, windowsHide: true, maxBuffer: opts.maxBuffer ?? 8 * 1024 * 1024, signal: opts.signal, env: { ...(opts.env ?? process.env), YGL_HOME: home } }, (err, stdout) => {
         let json: unknown = null, parsed = false;
         try { json = JSON.parse(String(stdout)); parsed = true; } catch { /* 不是 JSON */ }
         if (!err) return resolve(parsed ? { ok: true, code: 0, json } : { ok: false, code: 0, json: null, error: 'not_json' });
@@ -63,6 +63,11 @@ export function execYgl(args: readonly string[], opts: { timeoutMs: number; home
         if (e.killed || e.signal === 'SIGTERM') return resolve({ ok: false, code: null, json: null, error: 'timeout' });
         resolve({ ok: false, code: typeof e.code === 'number' ? e.code : null, json: parsed ? json : null, error: 'exit' });
       });
+      if (opts.stdin !== undefined) {
+        // 进程早退时 stdin 可能 EPIPE。由上面的退出和 JSON 契约报告失败。
+        child.stdin?.on('error', () => {});
+        child.stdin?.end(opts.stdin, 'utf8');
+      }
     } catch { resolve({ ok: false, code: null, json: null, error: 'exit' }); }
   });
 }

@@ -48,6 +48,7 @@ import { markSeatMessagesRead, replySeatMessage, seatAsksOf, seatMessagesOf, sea
 import { principalsAdmin } from './principals.ts';
 import { canOf, canSee, creatorOf, dueWriterOk, decidesNow, priorityWriter, itemDecisionVerdict, itemRoles, releaseBy, turnOf, VIEW_ALL_ACTION, VIEW_ALL_KIND, VIEWS, viewScopes, workItemViewer, writerVerdict, type ItemRole, type ViewName } from '../work-item-access.ts';
 import { arrangeTask } from '../task-center.ts';
+import type { WorkItemMaterialService } from '../services/work-item-material.ts';
 import { AREA_ID_RE, type AreaService } from '../services/area.ts';
 import type { GrantService } from '../services/grant.ts';
 import { assignableTeams, kickWorkbenchEvents, logEventFact, releaseCore } from '../workbench-events.ts';
@@ -267,7 +268,8 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       const item = items.get(id);
       if (!item || !canSee(item, viewer)) return void res.status(404).json({ error: 'work_item_not_found' });
       // 只增：这个人能做什么（can）、是不是轮到他（turn）、建立人是谁（creator）。判断都在 work-item-access.ts，和各动作接口同一处
-      res.json({ item: itemView(item, items), ...areaView(item), due: item.due_at ? item.due_at.slice(0, 10) : null, overdue: overdueOf(item), priority: item.priority, attachments: attachmentsOfEvent(item.source_ref).map((a) => ({ name: a.name, size: a.size, url: `/api/work-items/${id}/attachments/${a.id}`, id: a.id, mime: a.mime, sha256: a.sha256 })), log: items.log(id), ...seatMessagesOf(item), progress: seatProgressOf(item), subitems: seatSubitemsOf(item), asks: seatAsksOf(item), can: canOf(item, viewer), turn: turnOf(item, viewer), creator: creatorOf(item), release_by: releaseBy(item, viewer) });
+      const materialId = svc<WorkItemMaterialService>('workItemMaterial').materialId(id);
+      res.json({ item: { ...itemView(item, items), ...(materialId ? { material_id: materialId } : {}) }, ...areaView(item), due: item.due_at ? item.due_at.slice(0, 10) : null, overdue: overdueOf(item), priority: item.priority, attachments: attachmentsOfEvent(item.source_ref).map((a) => ({ name: a.name, size: a.size, url: `/api/work-items/${id}/attachments/${a.id}`, id: a.id, mime: a.mime, sha256: a.sha256 })), log: items.log(id), ...seatMessagesOf(item), progress: seatProgressOf(item), subitems: seatSubitemsOf(item), asks: seatAsksOf(item), can: canOf(item, viewer), turn: turnOf(item, viewer), creator: creatorOf(item), release_by: releaseBy(item, viewer) });
     })().catch(next);
   });
 

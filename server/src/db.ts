@@ -1504,6 +1504,18 @@ for (const [column, ddl] of [
 }
 db.exec('CREATE INDEX IF NOT EXISTS idx_work_items_cockpit ON work_items (cockpit_id, updated_at)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_work_items_area ON work_items (area_id, updated_at)');
+// #941 第 1b 步：只有开关打开后新建的事项进队。正文沿用安排时冻结的 tasks.payload_json。
+db.exec(`
+CREATE TABLE IF NOT EXISTS work_item_verify_submissions (
+  item_id TEXT PRIMARY KEY,
+  task_id INTEGER NOT NULL,
+  payload_sha256 TEXT NOT NULL,
+  material_id TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_work_item_verify_due ON work_item_verify_submissions (next_at, item_id);
+`);
 // 「安排一件事」的附件：先由登录的人上传（只存引用：落盘路径、名字、类型、大小、sha256），安排时挂到那一次的事件上。
 //   uploaded_by 是上传的人（主体）；event_id 空 = 还没挂到哪件事上（只有上传的人自己能挂）；挂上之后不再改。
 //   读：看得到这件事项的人经事项读（work-item-access 的 canSee）；接单节点凭那次投递的回执令牌取。时间由代码给。
