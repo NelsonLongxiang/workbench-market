@@ -16,11 +16,14 @@ export default function ReportReviewList({ cardId }: { cardId: string }) {
   const [stats, setStats] = useState<Record<number, ReviewStats | null>>({});
   const [events, setEvents] = useState<ReviewEvents | null>(null), [eventsError, setEventsError] = useState('');
   const [busy, setBusy] = useState(false), writing = useRef(false), epoch = useRef(0);
+  const statsAbort = useRef<AbortController | null>(null);
   const [dragged, setDragged] = useState<number | null>(null), [target, setTarget] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [subject, setSubject] = useState(''), [dimension, setDimension] = useState(''), [producer, setProducer] = useState(''), [disputed, setDisputed] = useState(false);
   const load = useCallback(async () => {
     const generation = ++epoch.current;
+    statsAbort.current?.abort();
+    statsAbort.current = null;
     setLoading(true); setError('');
     const [result, history] = await Promise.all([getReportReview(cardId), getReportReviewEvents(cardId)]);
     if (epoch.current !== generation) return;
@@ -34,19 +37,21 @@ export default function ReportReviewList({ cardId }: { cardId: string }) {
     const e = history.body as ReviewEvents | null;
     setEvents(history.status === 200 && Array.isArray(e?.events) ? e : null);
     setEventsError(history.status === 200 && Array.isArray(e?.events) ? '' : '移动记录暂时读不到');
-    // 现接口无统计汇总，沿用报告读接口补齐，最多四个并发；失败保持未知而非0。
+    // 补充统计独立于权威看板读回：不让慢统计延长写锁。刷新/离页取消旧任务，最多四个并发。
+    const controller = new AbortController();
+    statsAbort.current = controller;
     let index = 0;
-    await Promise.all(Array.from({ length: Math.min(4, next.cards.length) }, async () => {
-      while (epoch.current === generation && index < next.cards.length) {
+    void Promise.all(Array.from({ length: Math.min(4, next.cards.length) }, async () => {
+      while (epoch.current === generation && !controller.signal.aborted && index < next.cards.length) {
         const card = next.cards[index++];
-        const r = await getBenchReport(cardId, card.report_id);
-        if (epoch.current !== generation) return;
+        const r = await getBenchReport(cardId, card.report_id, controller.signal);
+        if (epoch.current !== generation || controller.signal.aborted) return;
         const value = r.status === 200 ? reviewStats(r.body, card.report_id) : null;
         setStats(cur => ({ ...cur, [card.report_id]: value }));
       }
     }));
   }, [cardId]);
-  useEffect(() => { void load(); return () => { epoch.current++; }; }, [load]);
+  useEffect(() => { void load(); return () => { epoch.current++; statsAbort.current?.abort(); }; }, [load]);
   const display = (key: string, value: string) => { const q = new URLSearchParams(query); q.set(key, value); setQuery(q); };
   const move = async (card: ReviewCard, column: string) => {
     if (writing.current || loading || !page?.can.move || (column === card.column_id && !card.corrected)) return;

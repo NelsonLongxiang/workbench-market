@@ -71,7 +71,13 @@ RESP = [  # 风险那份上已有一条 AI 的反驳（不算未处理）
     {'id': 51, 'report_id': 5, 'claim_key': 'conclusion-1', 'stance': 'supplement', 'reason': XSS, 'responder': 'user:beta', 'responder_kind': 'human', 'position': 'area-member@area:zeta', 'supersedes': None, 'created_at': T0 - 8000},
 ]
 RESP.append({'id': 52, 'report_id': 4, 'claim_key': 'conclusion-1', 'stance': 'dispute', 'reason': '合成：待核对口径', 'responder': ME, 'responder_kind': 'human', 'position': 'management@*', 'supersedes': None, 'created_at': T0})
-mode = {'respond': 'ok'}
+mode = {'respond': 'ok', 'hold_stats': False}
+held_stats = []
+def release_stats():
+    pending = list(held_stats); held_stats.clear()
+    for route, body in pending:
+        try: fake(route, body)
+        except Exception: pass  # 已取消的旧世代请求不再交付
 log = {'respond': []}
 
 
@@ -158,7 +164,11 @@ def on_bv(route):
         items = [list_item(r) for r in sorted(REPORTS.values(), key=lambda r: -r['id']) if subject is None or r['subject'] == subject]
         return fake(route, {'reports': items, 'names': {'dimensions': {i['dimension_id']: DIM_NAMES.get(i['dimension_id']) for i in items}, 'actors': {i['producer']: '合成报告会话' if i['id'] == 2 else ACTOR_NAMES.get(i['producer']) for i in items}}})
     if len(parts) == 6 and parts[4] == 'reports' and method == 'GET':
-        id = int(parts[5]); return fake(route, read(id)) if id in REPORTS else fake(route, {'error': 'not_found', 'message': '没有这份报告'}, 404)
+        id = int(parts[5])
+        if id == 3 and mode['hold_stats']:
+            snapshot = read(id); snapshot['open_disputes'] = 99  # 旧世代的可区分统计
+            held_stats.append((route, snapshot)); return
+        return fake(route, read(id)) if id in REPORTS else fake(route, {'error': 'not_found', 'message': '没有这份报告'}, 404)
     if len(parts) == 7 and parts[4] == 'reports' and parts[6] == 'responses' and method == 'POST':
         b = json.loads(route.request.post_data or '{}'); log['respond'].append(b)
         if mode['respond'] == '409': return fake(route, {'error': 'conflict', 'message': '只能接在你自己回应链的链头上'}, 409)
@@ -206,30 +216,67 @@ with sync_playwright() as p:
     def move_menu(card, name):
         card.locator('[data-testid=review-move]').click()
         pg.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option', has_text=name).last.click()
+    mode['hold_stats'] = True
     move_menu(card, '审阅中')
     pg.wait_for_selector('[data-status=reviewing] [data-report="3"]')
+    for _ in range(100):
+        if held_stats: break
+        pg.wait_for_timeout(20)
+    painted(pg)
+    unlocked = not pg.locator('[data-testid=review-refresh]').is_disabled()
+    check('移动已保存且权威状态已回读：统计GET暂挂不锁刷新、设置或拖拽', bool(held_stats) and unlocked
+          and not pg.locator('[data-testid=review-columns]').is_disabled() and card.get_attribute('draggable') == 'true'
+          and pg.locator('[data-testid=review-list-groups]').get_attribute('aria-busy') == 'false')
+    if unlocked:
+        pg.locator('[data-testid=review-refresh]').click()
+        pg.wait_for_function("() => document.querySelector('[data-testid=review-refresh]')?.disabled === false")
+        check('统计仍未完成时可以刷新，权威清单正常更新', '读取中' in card.locator('[data-testid=review-stats]').inner_text())
+    mode['hold_stats'] = False
+    if unlocked:
+        pg.locator('[data-testid=review-refresh]').click()
+        pg.wait_for_function("() => document.querySelector('[data-testid=review-refresh]')?.disabled === false")
+    release_stats()
+    pg.wait_for_function("""() => [...document.querySelectorAll('[data-testid=review-card][data-report="3"] [data-testid=review-stats]')].some(e => !e.textContent.includes('读取中'))""")
+    if unlocked:
+        painted(pg); painted(pg)
+        check('已刷新后的旧世代统计不能覆盖新数据', '未处理反驳 99' not in card.inner_text())
     pg.wait_for_function("() => document.querySelector('[data-testid=review-refresh]')?.disabled === false")
     check('清单移到：只提交流程字段，更正标记消失，不写正式回应', log['moves'][-1] == {'dimension': 'finance', 'subject': 'item:7', 'report_id': 3, 'from_column': 'pending', 'to_column': 'reviewing'} and '更正后待重看' not in card.inner_text() and len(log['respond']) == 0, log['moves'])
     pg.locator('[data-testid=review-board]').click()
     check('切到看板仍是同一份状态', pg.locator('[data-status=reviewing] [data-report="3"]').count() == 1)
+    mode['hold_stats'] = True
     pg.drag_and_drop('[data-testid=review-card][data-report="3"]', '[data-status=accepted]')
     pg.wait_for_selector('[data-status=accepted] [data-report="3"]')
     pg.wait_for_function("() => document.querySelector('[data-testid=review-refresh]')?.disabled === false")
+    for _ in range(100):
+        if held_stats: break
+        pg.wait_for_timeout(20)
+    check('第二次移动后的统计仍暂挂，下一次移动入口可用', bool(held_stats) and card.get_attribute('draggable') == 'true'
+          and not card.locator('[data-testid=review-move] input').is_disabled())
     check('看板拖拽提交一次，原来的状态作为并发条件', len(log['moves']) == 2 and log['moves'][-1]['from_column'] == 'reviewing' and log['moves'][-1]['to_column'] == 'accepted', log['moves'])
     review['mode'] = 'move-conflict'
     move_menu(card, '审阅中')
     pg.wait_for_selector('[data-status=disputed] [data-report="3"]')
     pg.wait_for_function("() => document.querySelector('[data-testid=review-refresh]')?.disabled === false")
     check('并发冲突重读实际位置，不盲重试', len(log['moves']) == 3 and '卡片已移动' in pg.locator('[data-testid=review-notice]').inner_text())
+    mode['hold_stats'] = False; release_stats()
     review['mode'] = 'ok'
     pg.locator('[data-testid=review-columns]').click(); pg.wait_for_selector('[data-testid=review-columns-editor]')
     pg.locator('[data-testid=review-add-column]').click()
     editor = pg.locator('[data-testid=review-columns-editor]')
     editor.locator('input').last.fill('等作者改')
     version = review['version']
+    mode['hold_stats'] = True
     pg.locator('[data-testid=review-save-columns]').click()
     pg.wait_for_selector('[data-testid=review-columns-editor]', state='hidden')
     pg.wait_for_function("() => document.querySelectorAll('[data-testid=review-status-group]').length === 5")
+    for _ in range(100):
+        if held_stats: break
+        pg.wait_for_timeout(20)
+    painted(pg)
+    check('状态设置已保存：补充统计暂挂也释放写锁', bool(held_stats) and not pg.locator('[data-testid=review-refresh]').is_disabled()
+          and not pg.locator('[data-testid=review-columns]').is_disabled() and card.get_attribute('draggable') == 'true')
+    mode['hold_stats'] = False; release_stats()
     pg.wait_for_function("() => document.querySelector('[data-testid=review-refresh]')?.disabled === false")
     check('自定义状态同看板列，保存带列版本；新项不伪造id', log['columns'][-1]['expected_updated_at'] == version and log['columns'][-1]['columns'][-1] == {'name': '等作者改'} and '等作者改' in pg.locator('[data-testid=review-board-columns]').inner_text(), log['columns'])
     pg.locator('[data-testid=review-columns]').click(); editor = pg.locator('[data-testid=review-columns-editor]:visible')

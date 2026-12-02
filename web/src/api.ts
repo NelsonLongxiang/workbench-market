@@ -441,9 +441,9 @@ export async function getBenchChanges(bench: string): Promise<{ status: number; 
 
 /** 数据视图的两个只读入口（往驾驶舱里挂视图时选台、选视图用）：带登录的 cookie，不带管理口令。
  *  返回状态码和应答体（出错时应答体里有 error 代号），让页面给说法；断网当状态码 0 */
-async function benchViewsGet(path: string): Promise<{ status: number; body: unknown }> {
+async function benchViewsGet(path: string, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
   try {
-    const r = await fetch(path, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+    const r = await fetch(path, { credentials: 'same-origin', headers: { Accept: 'application/json' }, ...(signal ? { signal } : {}) });
     return { status: r.status, body: await r.json().catch(() => null) };
   } catch { return { status: 0, body: null }; }
 }
@@ -504,7 +504,7 @@ export type ReportNames = {
 export type ReportListNames = { dimensions: Record<string, string | null>; actors: Record<string, string | null> };
 const reportsBase = (ref: string | number) => `/api/bench-views/${encodeURIComponent(String(ref))}/reports`;
 export const listBenchReports = (ref: string | number, subject?: string) => benchViewsGet(reportsBase(ref) + (subject ? `?subject=${encodeURIComponent(subject)}` : ''));
-export const getBenchReport = (ref: string | number, id: number) => benchViewsGet(`${reportsBase(ref)}/${id}`);
+export const getBenchReport = (ref: string | number, id: number, signal?: AbortSignal) => benchViewsGet(`${reportsBase(ref)}/${id}`, signal);
 export async function respondBenchReport(ref: string | number, id: number, body: { claim_key?: string; stance: string; reason: string; supersedes?: number }): Promise<{ status: number; body: unknown }> {
   try {
     const r = await fetch(`${reportsBase(ref)}/${id}/responses`, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
