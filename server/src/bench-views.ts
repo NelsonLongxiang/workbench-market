@@ -81,6 +81,10 @@ export const VIEW_DOC_CONTRACT = {
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const isText = (v: unknown, max: number, min = 1): v is string => typeof v === 'string' && v.trim().length >= min && v.length <= max;
+/** 按 Unicode 字符（码点）计的长度：和 JSON Schema 的 maxLength 同一个计法（emoji 这类补充平面字符算 1 个，不按 UTF-16 算 2 个）。
+ *  value_labels 的说法、取值键用它，机器契约（view_put 完整契约）的 maxLength 与这里一致（#1198 增量复评 P2） */
+export const charLen = (s: string): number => [...s].length;
+const isLabelText = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim().length >= 1 && charLen(v) <= max;
 
 /** 核对一份视图描述；返回不合格的地方（空数组 = 合格），每条写明在哪个视图的第几个组件 */
 export function validateViewDoc(doc: unknown, datasets: Map<string, DatasetDef>): string[] {
@@ -194,11 +198,11 @@ export function validateViewDoc(doc: unknown, datasets: Map<string, DatasetDef>)
             if (!isObj(map) || !Object.keys(map).length || Object.keys(map).length > VALUE_LABEL_LIMITS.valuesMax) { errs.push(`${at}：value_labels.${colName.slice(0, 48)} 须为 1～${VALUE_LABEL_LIMITS.valuesMax} 个「取值 → 说法」`); continue; }
             for (const [val, label] of Object.entries(map)) {
               const where = `${at}：value_labels.${colName.slice(0, 48)} 里 ${val.slice(0, 32)} 的说法`;
-              if (val.length > VALUE_LABEL_LIMITS.valueMax) errs.push(`${at}：value_labels.${colName.slice(0, 48)} 的取值最多 ${VALUE_LABEL_LIMITS.valueMax} 个字符`);
-              if (typeof label === 'string') { if (!isText(label, VALUE_LABEL_LIMITS.textMax)) errs.push(`${where}须为 1～${VALUE_LABEL_LIMITS.textMax} 个字符`); }
+              if (charLen(val) > VALUE_LABEL_LIMITS.valueMax) errs.push(`${at}：value_labels.${colName.slice(0, 48)} 的取值最多 ${VALUE_LABEL_LIMITS.valueMax} 个字符`);
+              if (typeof label === 'string') { if (!isLabelText(label, VALUE_LABEL_LIMITS.textMax)) errs.push(`${where}须为 1～${VALUE_LABEL_LIMITS.textMax} 个字符`); }
               else if (isObj(label)) {
                 keys(label, ['text', 'tone'], where);
-                if (!isText(label.text, VALUE_LABEL_LIMITS.textMax)) errs.push(`${where}的 text 须为 1～${VALUE_LABEL_LIMITS.textMax} 个字符`);
+                if (!isLabelText(label.text, VALUE_LABEL_LIMITS.textMax)) errs.push(`${where}的 text 须为 1～${VALUE_LABEL_LIMITS.textMax} 个字符`);
                 if (label.tone !== undefined && !(VALUE_LABEL_LIMITS.tones as readonly string[]).includes(label.tone as string)) errs.push(`${where}的 tone 须为 ${VALUE_LABEL_LIMITS.tones.join(' / ')}`);
               } else errs.push(`${where}须为一段文字，或 { text, tone }`);
             }

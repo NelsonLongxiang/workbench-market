@@ -94,7 +94,7 @@
                               "minLength": 1,
                               "maxLength": 32,
                               "pattern": "\\S",
-                              "description": "1～32 个字符，不能全是空白"
+                              "description": "1～32 个字符（按 Unicode 字符计，emoji 算 1 个），不能全是空白"
                             },
                             {
                               "type": "object",
@@ -108,7 +108,7 @@
                                   "minLength": 1,
                                   "maxLength": 32,
                                   "pattern": "\\S",
-                                  "description": "1～32 个字符，不能全是空白"
+                                  "description": "1～32 个字符（按 Unicode 字符计，emoji 算 1 个），不能全是空白"
                                 },
                                 "tone": {
                                   "type": "string",
@@ -1305,7 +1305,7 @@
                               "minLength": 1,
                               "maxLength": 32,
                               "pattern": "\\S",
-                              "description": "1～32 个字符，不能全是空白"
+                              "description": "1～32 个字符（按 Unicode 字符计，emoji 算 1 个），不能全是空白"
                             },
                             {
                               "type": "object",
@@ -1319,7 +1319,7 @@
                                   "minLength": 1,
                                   "maxLength": 32,
                                   "pattern": "\\S",
-                                  "description": "1～32 个字符，不能全是空白"
+                                  "description": "1～32 个字符（按 Unicode 字符计，emoji 算 1 个），不能全是空白"
                                 },
                                 "tone": {
                                   "type": "string",

@@ -107,7 +107,7 @@ const TONE_RULES: Schema = { type: 'array', maxItems: 2, description: '按值着
 /** #1118 第 1 项 1b：柱状图、下拉也收 value_labels（写法同表格）。机器契约写出完整形状与静态界限，取自 VIEW_DOC_CONTRACT.valueLabels（校验同一份，#1198 评审 R1）；
  *  键是不是查询输出列、筛选字段名，要看运行时的查询，仍由服务端核 */
 const VLL = VIEW_DOC_CONTRACT.valueLabels;
-const LABEL_TEXT: Schema = { type: 'string', minLength: 1, maxLength: VLL.textMax, pattern: '\\S', description: `1～${VLL.textMax} 个字符，不能全是空白` };
+const LABEL_TEXT: Schema = { type: 'string', minLength: 1, maxLength: VLL.textMax, pattern: '\\S', description: `1～${VLL.textMax} 个字符（按 Unicode 字符计，emoji 算 1 个），不能全是空白` };
 const AXIS_LABELS: Schema = {
   type: 'object', maxProperties: VLL.columnsMax,
   description: '列名（下拉是字段名）→ 取值 → 说法（一段文字，或 { text, tone }）；页面照说法显示，分组和选中的值仍是原值',

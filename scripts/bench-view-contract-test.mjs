@@ -304,6 +304,22 @@ for (const [name, blocks] of negatives) {
     [`恰好 ${L.valuesMax} 个取值、取值 ${L.valueMax} 字、说法 ${L.textMax} 字`, bar({ a: { ...many(L.valuesMax - 1, (i) => [`v${i}`, '说']), ['x'.repeat(L.valueMax)]: '字'.repeat(L.textMax) } })]])
     assert.deepEqual(validateViewDoc(d, datasets), [], `value_labels 正例服务端收：${why}`);
 
+  // 长度计法两端一致（#1198 增量复评 P2）：契约的 maxLength 按 Unicode 字符计，服务端也按字符计（不按 UTF-16 码元）。
+  // 每条用「按字符计是否在上限内」当契约的判定，和服务端的结果逐条对上；含补充平面字符（emoji）与汉字混合
+  const emo = (n) => '😀'.repeat(n), han = (n) => '字'.repeat(n);
+  const lenCases = [
+    ['说法 32 个 emoji', bar({ a: { open: emo(L.textMax) } }), [...emo(L.textMax)].length <= L.textMax],
+    ['说法 33 个 emoji', bar({ a: { open: emo(L.textMax + 1) } }), false],
+    ['说法 31 汉字 + 1 emoji', bar({ a: { open: han(L.textMax - 1) + '😀' } }), true],
+    ['说法 32 汉字 + 1 emoji', bar({ a: { open: han(L.textMax) + '😀' } }), false],
+    ['{ text } 32 个 emoji（下拉）', fbar({ p: { x: { text: emo(L.textMax), tone: 'success' } } }), true],
+    ['{ text } 33 个 emoji', fbar({ p: { x: { text: emo(L.textMax + 1), tone: 'success' } } }), false],
+    ['取值键 64 个 emoji', bar({ a: { [emo(L.valueMax)]: '说' } }), true],
+    ['取值键 65 个 emoji', bar({ a: { [emo(L.valueMax + 1)]: '说' } }), false],
+    ['取值键 63 汉字 + 1 emoji', bar({ a: { [han(L.valueMax - 1) + '😀']: '说' } }), true],
+  ];
+  for (const [why, d, schemaOk] of lenCases) assert.equal(validateViewDoc(d, datasets).length === 0, schemaOk, `长度按字符计，契约与服务端一致：${why}（契约判${schemaOk ? '收' : '拒'}）`);
+
   const fmtCases = [
     [`decimals 超过 ${MAX_FRACTION_DIGITS}`, { decimals: MAX_FRACTION_DIGITS + 1 }, 'decimals maximum'], ['decimals 不是整数', { decimals: 1.5 }, 'decimals type integer'],
     ['不认识的键', { decimals: 1, color: 'red' }, 'additionalProperties = false'], ['thousands 不是布尔', { thousands: 'yes' }, 'thousands type boolean'],
