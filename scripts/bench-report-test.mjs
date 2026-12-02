@@ -1245,7 +1245,9 @@ try {
   console.log('L1 报告清单自动进只读系统数据集 _reports（#1118 第 2 项）');
   {
     const ro = () => new DatabaseSync(join(srv.data, 'bench-stores', 'synth-orders.sqlite'), { readOnly: true });
-    const dbList = () => { const d = ro(); try { return d.prepare("SELECT r.id, r.subject, (SELECT group_concat(x.text, '；') FROM (SELECT c.text FROM bs_report_claims c WHERE c.report_id = r.id AND c.kind = 'conclusion' ORDER BY c.claim_key) x) AS conclusion FROM bs_reports r ORDER BY r.id").all().map((x) => ({ ...x })); } finally { d.close(); } };
+    // 库里直接算的对照：结论、下一步各按论断键的序号合并（先比长度再比文本，第 10 条不排到第 2 条前），和 _reports 的取法一致
+    const joinedOf = (kind) => `(SELECT group_concat(x.text, '；') FROM (SELECT c.text FROM bs_report_claims c WHERE c.report_id = r.id AND c.kind = '${kind}' ORDER BY length(c.claim_key), c.claim_key) x)`;
+    const dbList = () => { const d = ro(); try { return d.prepare(`SELECT r.id, r.subject, ${joinedOf('conclusion')} AS conclusion, ${joinedOf('next-step')} AS next_step FROM bs_reports r ORDER BY r.id`).all().map((x) => ({ ...x })); } finally { d.close(); } };
     const got = (await bv(boss, 'GET', '/synth-orders/view')).json;
     const doc = got?.view?.content ?? got?.content, base = got?.view?.version ?? got?.version ?? got?.active_version;
     const RLIST = { key: 'rlist', title: '报告清单', blocks: [
@@ -1257,9 +1259,10 @@ try {
     const render = async (who) => (await bv(who, 'GET', '/synth-orders/render?view=rlist')).json;
     const r1 = await render(boss), want1 = dbList();
     const rows1 = r1?.blocks?.[0]?.data?.rows ?? [];
-    const sameAsDb = rows1.length === want1.length && rows1.every((x, i) => x.id === want1[i].id && x.subject === want1[i].subject && x.conclusion === want1[i].conclusion && x.layer === x.subject.split(':')[0]);
-    check(put.status === 200 && want1.length > 3 && sameAsDb && rows1.some((x) => x.conclusion === '本月合成结论' && x.layer === 'card') && rows1.some((x) => x.superseded_by !== null) && typeof r1?.blocks?.[1]?.data?.rows?.[0]?.n === 'number',
-      'L1 不用手填：本台每份正式报告就是 _reports 的一行，编号、事物、结论（conclusion 类论断）与库里一致，层取事物前缀；被更正的标着被谁更正；统计卡能按它汇总', { put: put.status, n: rows1.length, db: want1.length, sample: rows1[0] });
+    const sameAsDb = rows1.length === want1.length && rows1.every((x, i) => x.id === want1[i].id && x.subject === want1[i].subject && x.conclusion === want1[i].conclusion && x.next_step === want1[i].next_step && x.layer === x.subject.split(':')[0]);
+    check(put.status === 200 && want1.length > 3 && sameAsDb && rows1.some((x) => x.conclusion === '本月合成结论' && x.layer === 'card') && rows1.some((x) => x.superseded_by !== null) && typeof r1?.blocks?.[1]?.data?.rows?.[0]?.n === 'number'
+        && rows1.some((x) => x.subject === 'card:synth-orders@order' && x.conclusion === Array.from({ length: 12 }, (_, k) => `结论${k + 1}`).join('；') && x.next_step === '先甲；再乙'),
+      'L1 不用手填：本台每份正式报告就是 _reports 的一行，编号、事物、结论、下一步与库里按序号合并的一致（含 G7z 那份 12 条结论、2 条下一步），层取事物前缀；被更正的标着被谁更正；统计卡能按它汇总', { put: put.status, n: rows1.length, db: want1.length, sample: rows1[0] });
     const cursorOf = async () => (await bv(boss, 'GET', '/synth-orders/changes')).json?.cursor;
     const cur0 = await cursorOf(), ctx0 = r1?.blocks?.[0]?.table_context?.revision;
     const extra = await gen(boss, G({ subject: 'item:synth-l1', claims: [{ kind: 'conclusion', text: '合成：清单自动多一行' }] }));
@@ -1268,8 +1271,8 @@ try {
     check(typeof cur0 === 'string' && typeof cur1 === 'string' && cur0 !== cur1 && typeof ctx0 === 'string' && r2?.blocks?.[0]?.table_context?.revision !== ctx0,
       'L1 出一份报告：变更游标变了（打开着的页面会自动重新取数），报告清单表格的取数标识也变了（#1197 评审 R2）', { cur0, cur1, ctx0, ctx1: r2?.blocks?.[0]?.table_context?.revision });
     const added = rows2.filter((x) => !rows1.some((y) => y.id === x.id));
-    check(extra.status === 201 && added.length === 1 && added[0].id === extra.json?.report?.id && added[0].layer === 'item' && added[0].conclusion === '合成：清单自动多一行' && added[0].next_step === null && rows1.every((x) => x.next_step === null),
-      'L1 出一份报告：清单恰好多一行，层是 item、结论是这份的结论；模板没声明 next-step 类论断的维度，下一步为空', { extra: extra.status, added });
+    check(extra.status === 201 && added.length === 1 && added[0].id === extra.json?.report?.id && added[0].layer === 'item' && added[0].conclusion === '合成：清单自动多一行' && added[0].next_step === null,
+      'L1 出一份报告：清单恰好多一行，层是 item、结论是这份的结论；这份没写下一步，下一步为空（别的报告的下一步按库里逐份核，见上）', { extra: extra.status, added });
     // 统筹 2026-12-01 定：下一步读 next-step 类论断，取法同结论（多条按论断键顺序用「；」连）。另建一个声明了这一类的维度
     const ns = 'nsdim';
     const nsc = await cli('POST', '/api/report-dimensions', { id: ns, title: '合成·带下一步' });
