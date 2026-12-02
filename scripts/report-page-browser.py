@@ -70,8 +70,60 @@ RESP = [  # 风险那份上已有一条 AI 的反驳（不算未处理）
     {'id': 50, 'report_id': 2, 'claim_key': 'conclusion-1', 'stance': 'dispute', 'reason': '合成：AI 觉得口径不对', 'responder': 'mcp:synth-seat', 'responder_kind': 'ai', 'position': 'mcp', 'supersedes': None, 'created_at': T0 + 3000},
     {'id': 51, 'report_id': 5, 'claim_key': 'conclusion-1', 'stance': 'supplement', 'reason': XSS, 'responder': 'user:beta', 'responder_kind': 'human', 'position': 'area-member@area:zeta', 'supersedes': None, 'created_at': T0 - 8000},
 ]
+RESP.append({'id': 52, 'report_id': 4, 'claim_key': 'conclusion-1', 'stance': 'dispute', 'reason': '合成：待核对口径', 'responder': ME, 'responder_kind': 'human', 'position': 'management@*', 'supersedes': None, 'created_at': T0})
 mode = {'respond': 'ok'}
 log = {'respond': []}
+
+
+REVIEW_COLS = [{'id': k, 'name': n, 'position': i} for i, (k, n) in enumerate([('pending', '待看'), ('reviewing', '审阅中'), ('disputed', '有异议'), ('accepted', '已认可')])]
+REVIEW_STATES = {('finance', 'item:7'): {'report_id': 1, 'column_id': 'accepted'}}
+REVIEW_EVENTS = []
+review = {'can_move': True, 'can_edit': True, 'version': 100, 'mode': 'ok'}
+log['moves'] = []; log['columns'] = []
+def review_cards():
+    heads = {}
+    for r in sorted(REPORTS.values(), key=lambda r: r['id']): heads[(r['dimension_id'], r['subject'])] = r
+    rows = []
+    for (dim, subj), r in heads.items():
+        state = REVIEW_STATES.get((dim, subj)); corrected = bool(state and state['report_id'] != r['id'])
+        row = {'dimension_id': dim, 'subject': subj, 'report_id': r['id'], 'column_id': REVIEW_COLS[0]['id'] if not state or corrected else state['column_id'], 'corrected': corrected,
+               'moved_at': None, 'moved_by': None, 'producer': r['producer'], 'producer_kind': r['producer_kind'], 'created_at': r['created_at']}
+        if 'subject_name' in r: row['subject_name'] = r['subject_name']
+        rows.append(row)
+    return rows
+
+def review_api(route, rest, method):
+    names = {'dimensions': DIM_NAMES, 'actors': ACTOR_NAMES | {'mcp:synth-seat': '合成报告会话'}}
+    if rest == 'report-review' and method == 'GET':
+        if review['mode'] == 'read-error': return fake(route, {'error': 'internal'}, 500)
+        return fake(route, {'columns': REVIEW_COLS, 'cards': review_cards(), 'updated_at': review['version'], 'names': names, 'can': {'move': review['can_move'], 'edit_columns': review['can_edit']}})
+    if rest == 'report-review/events': return fake(route, {'events': REVIEW_EVENTS, 'names': names})
+    body = json.loads(route.request.post_data or '{}')
+    if rest.endswith('/moves'):
+        log['moves'].append(body)
+        if not review['can_move']: return fake(route, {'message': '当前账号不能移动'}, 403)
+        if review['mode'] == 'move-conflict':
+            REVIEW_STATES[(body['dimension'], body['subject'])] = {'report_id': body['report_id'], 'column_id': 'disputed'}
+            return fake(route, {'error': 'moved_by_other', 'message': '卡片已移动，先重新读一次'}, 409)
+        current = next(c for c in review_cards() if c['report_id'] == body['report_id'])
+        REVIEW_STATES[(body['dimension'], body['subject'])] = {'report_id': body['report_id'], 'column_id': body['to_column']}
+        REVIEW_EVENTS.insert(0, {'id': len(REVIEW_EVENTS) + 1, 'dimension_id': body['dimension'], 'subject': body['subject'], 'from_column': body['from_column'], 'to_column': body['to_column'], 'report_id': body['report_id'], 'actor': ME, 'at': T0, 'cause': 'move'})
+        return fake(route, {'card': current | {'column_id': body['to_column'], 'corrected': False}})
+    if rest.endswith('/columns'):
+        log['columns'].append(body)
+        if review['mode'] == 'columns-conflict':
+            review['version'] += 1
+            return fake(route, {'error': 'conflict', 'message': '列设置已改变，先重新读一次'}, 409)
+        old_ids = {c['id'] for c in REVIEW_COLS}
+        new_cols = [dict(c, id=c.get('id', 'custom-' + str(i)), position=i) for i, c in enumerate(body['columns'])]
+        remaining = {c['id'] for c in new_cols}
+        for c in review_cards():
+            if c['column_id'] not in remaining:
+                key = (c['dimension_id'], c['subject'])
+                REVIEW_STATES[key] = {'column_id': new_cols[0]['id'], 'report_id': REVIEW_STATES.get(key, {}).get('report_id', c['report_id'])}
+        REVIEW_COLS[:] = new_cols; review['version'] += 1
+        return fake(route, {'columns': REVIEW_COLS, 'updated_at': review['version']})
+    return fake(route, {'error': 'not_found'}, 404)
 
 def superseded_by(id):
     return next((r['id'] for r in REPORTS.values() if r['supersedes'] == id), None)
@@ -100,6 +152,7 @@ def on_bv(route):
     rest = '/'.join(parts[4:]); method = route.request.method
     if rest == 'entry': return fake(route, ENTRY | {'can': dict(can)})
     if rest == 'render': return fake(route, VIEW)
+    if rest.startswith('report-review'): return review_api(route, rest, method)
     if rest == 'reports' and method == 'GET':
         subject = parse_qs(u.query).get('subject', [None])[0]
         items = [list_item(r) for r in sorted(REPORTS.values(), key=lambda r: -r['id']) if subject is None or r['subject'] == subject]
@@ -137,19 +190,94 @@ with sync_playwright() as p:
 
     print('二、清单')
     pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=bench-page-reports]')
-    pg.locator('[data-testid=bench-page-reports]').click(); pg.wait_for_selector('[data-testid=report-group]')
+
+    pg.locator('[data-testid=bench-page-reports]').click(); pg.wait_for_selector('[data-testid=review-status-group]')
+    check('清单默认按共享状态分四组，空状态保留', pg.locator('[data-testid=review-status-group]').count() == 4 and pg.locator('[data-status=accepted] [data-testid=review-card]').count() == 0)
+    pg.wait_for_function("() => [...document.querySelectorAll('[data-testid=review-stats]')].every(e => !e.textContent.includes('读取中'))")
+    pg.get_by_role('checkbox', name='只看有异议').check()
+    pg.wait_for_function("() => document.querySelectorAll('[data-testid=review-card]').length === 1")
+    check('异议筛选按实际未处理反驳，不把AI反驳或其它状态当异议', pg.locator('[data-testid=review-card]').get_attribute('data-report') == '4')
+    pg.locator('[data-testid=review-board]').click()
+    check('清单与看板共用筛选条件', pg.locator('[data-testid=review-card]').count() == 1)
+    pg.locator('[data-testid=review-list]').click()
+    pg.get_by_role('checkbox', name='只看有异议').uncheck()
+    card = pg.locator('[data-testid=review-card][data-report="3"]')
+    check('更正后回待看，明确提示待重看', '更正后待重看' in card.inner_text() and pg.locator('[data-status=pending] [data-report="3"]').count() == 1)
+    def move_menu(card, name):
+        card.locator('[data-testid=review-move]').click()
+        pg.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option', has_text=name).last.click()
+    move_menu(card, '审阅中')
+    pg.wait_for_selector('[data-status=reviewing] [data-report="3"]')
+    pg.wait_for_function("() => document.querySelector('[data-testid=review-refresh]')?.disabled === false")
+    check('清单移到：只提交流程字段，更正标记消失，不写正式回应', log['moves'][-1] == {'dimension': 'finance', 'subject': 'item:7', 'report_id': 3, 'from_column': 'pending', 'to_column': 'reviewing'} and '更正后待重看' not in card.inner_text() and len(log['respond']) == 0, log['moves'])
+    pg.locator('[data-testid=review-board]').click()
+    check('切到看板仍是同一份状态', pg.locator('[data-status=reviewing] [data-report="3"]').count() == 1)
+    pg.drag_and_drop('[data-testid=review-card][data-report="3"]', '[data-status=accepted]')
+    pg.wait_for_selector('[data-status=accepted] [data-report="3"]')
+    pg.wait_for_function("() => document.querySelector('[data-testid=review-refresh]')?.disabled === false")
+    check('看板拖拽提交一次，原来的状态作为并发条件', len(log['moves']) == 2 and log['moves'][-1]['from_column'] == 'reviewing' and log['moves'][-1]['to_column'] == 'accepted', log['moves'])
+    review['mode'] = 'move-conflict'
+    move_menu(card, '审阅中')
+    pg.wait_for_selector('[data-status=disputed] [data-report="3"]')
+    pg.wait_for_function("() => document.querySelector('[data-testid=review-refresh]')?.disabled === false")
+    check('并发冲突重读实际位置，不盲重试', len(log['moves']) == 3 and '卡片已移动' in pg.locator('[data-testid=review-notice]').inner_text())
+    review['mode'] = 'ok'
+    pg.locator('[data-testid=review-columns]').click(); pg.wait_for_selector('[data-testid=review-columns-editor]')
+    pg.locator('[data-testid=review-add-column]').click()
+    editor = pg.locator('[data-testid=review-columns-editor]')
+    editor.locator('input').last.fill('等作者改')
+    version = review['version']
+    pg.locator('[data-testid=review-save-columns]').click()
+    pg.wait_for_selector('[data-testid=review-columns-editor]', state='hidden')
+    pg.wait_for_function("() => document.querySelectorAll('[data-testid=review-status-group]').length === 5")
+    pg.wait_for_function("() => document.querySelector('[data-testid=review-refresh]')?.disabled === false")
+    check('自定义状态同看板列，保存带列版本；新项不伪造id', log['columns'][-1]['expected_updated_at'] == version and log['columns'][-1]['columns'][-1] == {'name': '等作者改'} and '等作者改' in pg.locator('[data-testid=review-board-columns]').inner_text(), log['columns'])
+    pg.locator('[data-testid=review-columns]').click(); editor = pg.locator('[data-testid=review-columns-editor]:visible')
+    editor.locator('input').last.fill('待看')
+    check('状态重名不发请求，保存禁用', pg.locator('[data-testid=review-save-columns]').is_disabled())
+    editor.locator('input').last.fill('等作者修改')
+    review['mode'] = 'columns-conflict'; ncol = len(log['columns'])
+    pg.locator('[data-testid=review-save-columns]').click(); pg.wait_for_selector('[data-testid=review-columns-error]')
+    pg.wait_for_function("() => document.querySelector('[data-testid=review-refresh]')?.disabled === false")
+    check('状态版本冲突保留输入，不盲重试整组替换', len(log['columns']) == ncol + 1 and editor.locator('input').last.input_value() == '等作者修改')
+    review['mode'] = 'ok'
+    editor.get_by_role('button', name='采用最新设置（放弃本次编辑）').click()
+    editor.locator('.wm-review-column-row').nth(2).get_by_role('button', name='删除', exact=True).click()
+    check('删除状态前明确告知卡片退回首项', '退回保存后的第一项' in editor.inner_text())
+    pg.locator('[data-testid=review-save-columns]').click()
+    pg.wait_for_selector('[data-testid=review-columns-editor]', state='hidden')
+    pg.wait_for_selector('[data-status=pending] [data-report="3"]')
+    pg.wait_for_function("() => document.querySelector('[data-testid=review-refresh]')?.disabled === false")
+    check('删状态后卡片按服务端结果回首项，清单看板共用', len(log['columns'][-1]['columns']) == 4 and pg.locator('[data-status=disputed]').count() == 0)
+    review['mode'] = 'read-error'
+    pg.locator('[data-testid=review-refresh]').click(); pg.wait_for_selector('[data-testid=report-page-msg]')
+    check('读取失败不伪装空板，有原位重试', pg.locator('[data-testid=review-card]').count() == 0 and pg.locator('[data-testid=review-refresh]').inner_text() == '重试')
+    review['mode'] = 'ok'
+    pg.locator('[data-testid=review-refresh]').click(); pg.wait_for_selector('[data-testid=review-card]')
+    pg.set_viewport_size({'width': 390, 'height': 900}); painted(pg)
+    check('窄屏看板只在列容器内横向滚动，不撑开整页', pg.evaluate('() => document.documentElement.scrollWidth') <= 390)
+    pg.set_viewport_size({'width': 1440, 'height': 900})
+    review['can_move'] = False; review['can_edit'] = False
+    pg.locator('[data-testid=review-refresh]').click()
+    pg.wait_for_function("() => document.querySelector('[data-testid=review-refresh]')?.disabled === false")
+    check('只读能力：不出移动和设置入口，卡片不可拖拽', pg.locator('[data-testid=review-move]').count() == 0 and pg.locator('[data-testid=review-columns]').count() == 0 and all(x.get_attribute('draggable') == 'false' for x in pg.locator('[data-testid=review-card]').all()))
+    review['can_move'] = True; review['can_edit'] = True
+    pg.locator('[data-testid=review-refresh]').click()
+    pg.wait_for_function("() => document.querySelector('[data-testid=review-refresh]')?.disabled === false")
+    pg.locator('[data-testid=review-list]').click(); pg.locator('[data-testid=review-by-subject]').click(); pg.wait_for_selector('[data-testid=report-group]')
     groups = pg.locator('[data-testid=report-group]')
     check('按事物分组：最近有新报告的事物在前', groups.count() == 3 and groups.nth(0).get_attribute('data-subject') == 'item:7' and groups.nth(1).get_attribute('data-subject') == 'item:9', [groups.nth(i).get_attribute('data-subject') for i in range(groups.count())])
     dims = groups.nth(0).locator('[data-testid=report-group-dim]')
+    pg.wait_for_function("() => [...document.querySelectorAll('[data-testid=report-group-dim]')].some(e => e.innerText.includes('更正版'))")
     texts = [dims.nth(i).inner_text() for i in range(dims.count())]
     check('一件事下每个维度一份：被更正过的旧财务报告不出，出更正版；AI 产出的标出；写维度名和产出方的名字，不写维度键、主体串',
           dims.count() == 2 and '合成财务' in texts[0] and '更正版' in texts[0] and '合成甲' in texts[0] and '合成风险' in texts[1] and 'AI' in texts[1] and '合成报告会话' in texts[1]
           and not any(k in ' '.join(texts) for k in ['finance', 'risk', 'user:', 'mcp:']), texts)
     check('有两个维度：给「并排看」；只有一个维度的事物不给', groups.nth(0).locator('[data-testid=report-group-side]').count() == 1 and groups.nth(1).locator('[data-testid=report-group-side]').count() == 0)
 
-    subject = groups.first.locator('h2 span')
+    subject = groups.first.locator('h2 span[title]')
     check('报告清单铺满内容区，对象名优先，悬停可读原键', subject.inner_text() == '合成登记对象'
-          and subject.get_attribute('title') == 'item:7' and 'item:9' in groups.nth(1).locator('h2').inner_text()
+          and subject.get_attribute('title') == 'item:7' and '未命名' in groups.nth(1).locator('h2').inner_text()
           and groups.first.bounding_box()['width'] >= 1300, groups.first.bounding_box())
 
     print('三、并排')

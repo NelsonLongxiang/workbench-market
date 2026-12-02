@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { stanceHelp, stanceCounts, reasonCounter, REPORT_IMAGE_TEXT, loadReportImage, reportImageSrc, reportImageState, STANCE_TEXT, UNNAMED, actorKindText, basisText, gateText, nameOr, positionText, sourceText, groupBySubject, headsOf, kindLabel, myHead, replacedIds, reportError, reportRoute, respondProblem, stanceText } from '../web/src/report-page-view.ts';
 
+import { columnProblem, filterReview, reviewError, reviewPage, reviewStats } from '../web/src/report-review-view.ts';
+
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
 const J = (x) => JSON.stringify(x);
@@ -28,6 +30,18 @@ ok('分组：按事物分，最近有新报告的事物排前面', J(g.map((x) =
 ok('并排：一件事物下每个维度一份，按维度标识排；被更正过的不选，选更正后的那份', J(g[0].dims.map((d) => [d.dimension_id, d.head.id])) === J([['finance', 3], ['risk', 5]]));
 ok('并排：同一维度有几份各自独立生成的链头，取编号最大的，另有几份记在 others', g[0].dims.find((d) => d.dimension_id === 'risk').others === 1 && g[0].dims.find((d) => d.dimension_id === 'finance').others === 0);
 ok('并排：全部被更正（链头不在这批里）的维度不出；没有一份能看的事物整组不出', J(headsOf([R(1, 'a', 's:1', 1, { superseded_by: 2 })])) === '[]' && J(groupBySubject([R(1, 'a', 's:1', 1, { superseded_by: 2 })])) === '[]');
+
+// 共享审阅状态的防错边界
+{
+  const card = { dimension_id: 'quality', subject: 'item:7', report_id: 5, column_id: 'pending', corrected: false, producer: 'actor', producer_kind: 'ai', created_at: 1, moved_at: null, moved_by: null };
+  const page = { columns: [{ id: 'pending', name: '待看', position: 0 }], cards: [card], updated_at: 100, can: { move: false, edit_columns: false }, names: { dimensions: {}, actors: {} } };
+  ok('审阅读回必须具备列、报告身份、对应状态和明确能力，不把坏应答当空板', reviewPage(page)?.cards.length === 1 && reviewPage({ ...page, columns: [] }) === null && reviewPage({ ...page, can: {} }) === null && reviewPage({ ...page, cards: [{ ...card, column_id: 'missing' }] }) === null);
+  ok('自定义状态名：去空白后唯一，1–12个Unicode字符；控制字符、空板和重复均拒绝', !columnProblem([{ name: ' 待看 ' }, { name: '审阅中' }]) && !!columnProblem([{ name: '同名' }, { name: ' 同名 ' }]) && !!columnProblem([{ name: 'x\n' }]) && !!columnProblem([]) && !columnProblem([{ name: '🙂'.repeat(12) }]) && !!columnProblem([{ name: '🙂'.repeat(13) }]));
+  const filter = { subject: '', dimension: '', producer: '', disputed: true };
+  ok('只看有异议依据正式统计，未知和零都不冒成有异议', filterReview([card], filter, {}).length === 0 && filterReview([card], filter, { 5: null }).length === 0 && filterReview([card], filter, { 5: { replies: 1, disputes: 1, mine: false, replacement: false } }).length === 1);
+  ok('回应统计绑定报告编号，字段不完整保持未知；整份与论断回应均计算', reviewStats({ report: { id: 5 }, claims: [{ responses: [{ mine: true }] }], responses: [], open_disputes: 1 }, 5)?.mine && reviewStats({ report: { id: 5 }, claims: [], responses: [], open_disputes: 0 }, 6) === null && reviewStats({ report: { id: 5 }, claims: [], responses: [] }, 5) === null);
+  ok('审阅错误不泄500正文；断线是结果未确认，冲突提示先核对', !reviewError(500, { message: 'SQL raw' }).includes('SQL') && reviewError(0, null).includes('未确认') && reviewError(409, null).includes('核对'));
+}
 
 // 回应接在谁后面
 const rs = [
