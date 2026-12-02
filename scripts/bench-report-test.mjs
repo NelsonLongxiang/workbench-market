@@ -46,6 +46,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
 import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { REPORT_LIST_CLAIMS_MAX, reportListSource } from '../server/src/services/bench-store-core.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -1254,7 +1255,7 @@ try {
     // 统筹 2026-12-01 定：下一步读 next-step 类论断，取法同结论（多条按论断键顺序用「；」连）。另建一个声明了这一类的维度
     const ns = 'nsdim';
     const nsc = await cli('POST', '/api/report-dimensions', { id: ns, title: '合成·带下一步' });
-    const nsTpl = tpl({ claims: [{ kind: 'conclusion', label: '结论', min: 1, max: 2 }, { kind: 'next-step', label: '下一步', min: 0, max: 12 }] });
+    const nsTpl = tpl({ claims: [{ kind: 'conclusion', label: '结论', min: 1, max: 2 }, { kind: 'next-step', label: '下一步', min: 0, max: 30 }] });
     const nsp = await pub(ns, { body: nsTpl });
     const nsr = await srv.call('POST', `/api/report-dimensions/${ns}/templates/1/review`, { ...sys, body: {} });
     const nsa = await cli('POST', `/api/report-dimensions/${ns}/activate`, { version: 1 });
@@ -1264,8 +1265,18 @@ try {
     // #1197 复评 N1：同一类 12 条，清单按提交顺序（论断键的序号）合并，不是按文本（不会出现 1,10,11,12,2…）
     const twelve = Array.from({ length: 12 }, (_, k) => ({ kind: 'next-step', text: `步${k + 1}` }));
     const ns12 = await gen(boss, G({ dimension: ns, subject: 'entry:synth-ns12', claims: [{ kind: 'conclusion', text: '合成：十二步' }, ...twelve] }));
+    // #1197 复评非阻断建议：每列最多合并 REPORT_LIST_CLAIMS_MAX 条，多出来的在末尾标共几条（SQL 长度不再随最大论断数线性变长）
+    const many = Array.from({ length: REPORT_LIST_CLAIMS_MAX + 5 }, (_, k) => ({ kind: 'next-step', text: `长${k + 1}` }));
+    const nsBig = await gen(boss, G({ dimension: ns, subject: 'entry:synth-ns-big', claims: [{ kind: 'conclusion', text: '合成：很多步' }, ...many] }));
     const rows3 = (await render(boss))?.blocks?.[0]?.data?.rows ?? [];
     const r3 = rows3.find((x) => x.id === nsg.json?.report?.id), r30 = rows3.find((x) => x.id === nsg0.json?.report?.id), r12 = rows3.find((x) => x.id === ns12.json?.report?.id);
+    const rBig = rows3.find((x) => x.id === nsBig.json?.report?.id);
+    check(nsBig.status === 201 && rBig?.next_step === many.slice(0, REPORT_LIST_CLAIMS_MAX).map((x) => x.text).join('；') + `；……（共 ${many.length} 条）` && rBig?.conclusion === '合成：很多步',
+      `L1 同一类超过 ${REPORT_LIST_CLAIMS_MAX} 条：清单只合并前 ${REPORT_LIST_CLAIMS_MAX} 条，末尾标「……（共 ${many.length} 条）」；结论照常`, { nsBig: nsBig.status, got: rBig?.next_step?.slice(-60) });
+    check(r12?.next_step === twelve.map((x) => x.text).join('；'), `L1 有一份超过上限时，别的报告（12 条）照样全合并、不带截断标记`, { got: r12?.next_step });
+    const len = (n) => reportListSource(n).length;
+    check(len(REPORT_LIST_CLAIMS_MAX + 1) === len(200) && len(200) === len(1000) && len(REPORT_LIST_CLAIMS_MAX) < len(REPORT_LIST_CLAIMS_MAX + 1) && len(3) < len(REPORT_LIST_CLAIMS_MAX),
+      `L1 规模：清单取数 SQL 的长度到上限（${REPORT_LIST_CLAIMS_MAX} 条）为止，台里最大论断数 21、200、1000 条时一样长`, { l3: len(3), l20: len(REPORT_LIST_CLAIMS_MAX), l21: len(REPORT_LIST_CLAIMS_MAX + 1), l200: len(200), l1000: len(1000) });
     check(ns12.status === 201 && r12?.next_step === twelve.map((x) => x.text).join('；'),
       'L1 同一类 12 条下一步：按提交顺序合并（步1；步2；…；步12），第 10 条不排到第 2 条前（#1197 复评 N1）', { ns12: ns12.status, got: r12?.next_step });
     check(nsc.status === 201 && nsp.status === 201 && nsr.status === 200 && nsa.status === 200 && nsb.status === 200 && nsg.status === 201 && nsg0.status === 201
@@ -1298,7 +1309,7 @@ try {
     const binding = (await bv(boss, 'GET', '/synth-orders/reports/monthly/binding')).json?.binding;
     const badBind = await bind(boss, { orders: { view: 'rlist', block: 0, params: {}, columns: { id: 'id', amount: 'id' } } }, binding?.version ?? 0);
     const after = dbList().length;
-    check(formPut.status === 400 && /系统数据集/.test(formPut.text) && badBind.status >= 400 && badBind.status < 500 && after === want1.length + 4,
+    check(formPut.status === 400 && /系统数据集/.test(formPut.text) && badBind.status >= 400 && badBind.status < 500 && after === want1.length + 5,
       'L1 系统数据集只读：视图里拿它做表单保存时拒（400）；报告绑定不能取它的块（不让报告读报告清单）；报告表没有因此多写', { formPut: `${formPut.status} ${formPut.text?.slice(0, 120)}`, badBind: `${badBind.status} ${badBind.text?.slice(0, 120)}`, after });
   }
   db.close();
