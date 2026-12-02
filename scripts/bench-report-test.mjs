@@ -1427,6 +1427,11 @@ try {
         && (await events()).json.events.length === eBeforeFirstDelete + beforeFirstDelete.cards.length
         && afterFirstDelete.cards.find(c => c.subject === 'item:board-chain').corrected,
       'B14b 删首列：从未移动的隐式卡片也逐张留删除事件；删列不等于看过更正版，corrected不被清掉');
+    const readerGrant = db.prepare("SELECT id FROM grants WHERE principal_id = ? AND role = ? AND status = 'active'").get('user:no-flag', 'board-reader');
+    const revokedReader = await cli('POST', '/api/grants/' + readerGrant.id + '/revoke', { reason: '合成：验证仅回应不可越过报告读权' });
+    const blind = await moving({ ...mv(), from_column: newFirst.json.columns[0].id, to_column: newFirst.json.columns[0].id }, noRights);
+    check(revokedReader.status === 200 && blind.status === 403 && !(await board(noRights)).json?.cards,
+      'B14c 仍能回应但读权已收回：移动和看板都403，不以can.respond绕读权限');
     const saved = (await board()).json;
     await srv.stop();
     const restart = await boot('on', { WM_BENCH_VIEWS: 'on' });
