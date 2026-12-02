@@ -199,6 +199,33 @@ const onlyKeys = (o: Record<string, unknown>, allowed: string[], where: string) 
  * guard：把整段筛选条件包一层（扫描守卫，同样出自 benchSqlKit）；参数是条件（没有筛选时是 null），返回包好的条件。
  */
 export type PlanOpts = { params?: Record<string, unknown>; contains?: (col: string) => string; guard?: (cond: string | null) => string | null };
+type Bucket = { col: ColumnDef; as: string; order: string; bounds: number[]; labels: string[]; label: string };
+const fmtBound = (n: number) => String(n);
+/** 分段的写法核对（#1118 第 1 项）：只用于整数列、小数列；边界 1～20 个、严格递增的有限数；labels 不写就按边界生成（<a、a–b、≥z） */
+function bucketOf(g: Record<string, unknown>, at: string, colOf: (name: unknown, where: string) => ColumnDef): Bucket {
+  onlyKeys(g, ['col', 'as', 'bucket', 'labels', 'label'], at);
+  const col = colOf(g.col, at);
+  if (col.type !== 'integer' && col.type !== 'decimal') invalid(`${at}：分段只用于整数列和小数列，${col.name} 是 ${col.type}`);
+  if (typeof g.as !== 'string' || !NAME_RE.test(g.as) || g.as.length > 50) invalid(`${at}：as 须为别名（小写字母开头，字母、数字、下划线，50 个字符以内）`);
+  // 分段的说法列 <as>、序号列 <as>_order 都按别名进 GROUP BY；SQLite（PostgreSQL 同样）在 GROUP BY 里先认表的列，台库物理列叫 c_<列名> 和 rid，
+  // 别名撞上就会静默按原始列分组、数字错（#1195 评审 R1）。两个名字都要核：as 是单字母 c 时序号列是 c_order，正是数据列 order 的物理列（#1195 增量复评 R1）
+  const orderName = `${g.as as string}_order`;
+  const clash = (n: string) => n === 'rid' || n.startsWith('c_');
+  if (clash(g.as as string) || clash(orderName)) invalid(`${at}：as 不能是 rid、不能以 c_ 开头，它派生的序号列 ${orderName} 也不能以 c_ 开头（都会和台库内部列名冲突），换一个别名`);
+  const b = g.bucket;
+  if (!Array.isArray(b) || b.length < 1 || b.length > 20 || !b.every((x) => typeof x === 'number' && Number.isFinite(x))) invalid(`${at}：bucket 须为 1～20 个数字边界`);
+  const bounds = b as number[];
+  for (let k = 1; k < bounds.length; k++) if (!(bounds[k] > bounds[k - 1])) invalid(`${at}：bucket 的边界须严格递增`);
+  let labels: string[];
+  if (g.labels === undefined) labels = [`<${fmtBound(bounds[0])}`, ...bounds.slice(1).map((v, k) => `${fmtBound(bounds[k])}–${fmtBound(v)}`), `≥${fmtBound(bounds[bounds.length - 1])}`];
+  else {
+    if (!Array.isArray(g.labels) || g.labels.length !== bounds.length + 1 || !g.labels.every((x) => typeof x === 'string' && x.length >= 1 && x.length <= 64)) invalid(`${at}：labels 须为 ${bounds.length + 1} 个（边界数加 1）1～64 个字符的文本`);
+    labels = g.labels as string[];
+  }
+  if (g.label !== undefined && (typeof g.label !== 'string' || g.label.length > 64)) invalid(`${at}：label 须为 64 个字符以内的文本`);
+  return { col, as: g.as as string, order: orderName, bounds, labels, label: (g.label as string) ?? '' };
+}
+
 export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts: PlanOpts = {}): QueryPlan {
   if (!isObj(spec)) invalid('查询描述须为对象');
   const q = spec as Record<string, unknown>;
@@ -222,12 +249,14 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
     return v as string[];
   };
 
-  // 筛选
+  // 筛选。条件的写法在 filter 和度量的 where（#1118 第 1 项）里共用这一份：compileConds 把一组条件编成 SQL 片段和参数
   const where: string[] = [], args: unknown[] = [], paramNames: string[] = [];
-  const filters = q.filter === undefined ? [] : q.filter;
-  if (!Array.isArray(filters) || filters.length > BENCH_LIMITS.filters) invalid(`filter 须为数组（最多 ${BENCH_LIMITS.filters} 条）`);
+  const compileConds = (list: unknown, label: string, outSql: string[], outArgs: unknown[]): void => {
+  const filters = list === undefined ? [] : list;
+  if (!Array.isArray(filters) || filters.length > BENCH_LIMITS.filters) invalid(`${label} 须为数组（最多 ${BENCH_LIMITS.filters} 条）`);
   (filters as unknown[]).forEach((f, i) => {
-    const at = `filter 第 ${i + 1} 条`;
+    const at = `${label} 第 ${i + 1} 条`;
+    const where = outSql, args = outArgs;
     if (!isObj(f)) invalid(`${at} 须为对象`);
     const fo = f as Record<string, unknown>;
     onlyKeys(fo, ['col', 'op', 'value', 'values'], at);
@@ -269,24 +298,55 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
       args.push(one(raw));
     }
   });
+  };
+  compileConds(q.filter, 'filter', where, args);
 
   // 输出列：有分组或聚合就是聚合查询，否则是明细
-  const group = strList(q.group, 'group', BENCH_LIMITS.columns).map((g) => colOf(g, 'group'));
+  // group 的一项：列名，或分段 { col, as, bucket: [边界…], labels? }（#1118 第 1 项：按边界切段，自动带排序序号 <as>_order）
+  const groupRaw = q.group === undefined ? [] : q.group;
+  if (!Array.isArray(groupRaw) || groupRaw.length > BENCH_LIMITS.columns) invalid(`group 须为数组（最多 ${BENCH_LIMITS.columns} 项）`);
+  const buckets: Bucket[] = [];
+  const group = (groupRaw as unknown[]).flatMap((g, i) => {
+    if (!isObj(g)) return [colOf(g, 'group')];
+    const at = `group 第 ${i + 1} 项`;
+    const b = bucketOf(g as Record<string, unknown>, at, colOf);
+    buckets.push(b);
+    return [];
+  });
   if (new Set(group.map((g) => g.name)).size !== group.length) invalid('group 里有重复的列');
   for (const g of group) if (g.type === 'image') invalid(`group：图片列 ${g.name} 不能拿来分组`);
+  const selArgs: unknown[] = []; // SELECT 里的占位参数（分段边界、度量条件），排在 WHERE 的参数前面
+  const groupKeys: string[] = group.map((g) => physCol(g.name));
   const measuresRaw = q.measures === undefined ? [] : q.measures;
   if (!Array.isArray(measuresRaw) || measuresRaw.length > BENCH_LIMITS.measures) invalid(`measures 须为数组（最多 ${BENCH_LIMITS.measures} 项）`);
   const measures = measuresRaw as unknown[];
   const columns: OutColumn[] = [], selects: string[] = [];
-  const aggregate = group.length > 0 || measures.length > 0;
+  const aggregate = group.length > 0 || buckets.length > 0 || measures.length > 0;
   if (aggregate) {
     if (q.select !== undefined) invalid('有 group 或 measures 时不能再写 select');
     for (const g of group) { columns.push({ name: g.name, type: g.type, label: g.label || g.name, role: 'dimension', labeled: !!g.label, ...carry(g) }); selects.push(`${physCol(g.name)} AS ${quoted(g.name)}`); }
+    for (const b of buckets) {
+      for (const n of [b.as, b.order]) if (columns.some((c) => c.name === n)) invalid(`group：分段的输出列 ${n} 和别的输出列重名`);
+      const col = physCol(b.col.name);
+      // 序号：空值是 NULL（排最后）；小于第 1 个边界是 0，依次往上，大于等于最后一个边界是边界个数
+      const idx = `CASE WHEN ${col} IS NULL THEN NULL ${b.bounds.map(() => `WHEN ${col} < ? THEN ?`).join(' ')} ELSE ? END`;
+      const lbl = `CASE WHEN ${col} IS NULL THEN NULL ${b.bounds.map(() => `WHEN ${col} < ? THEN ?`).join(' ')} ELSE ? END`;
+      selects.push(`${lbl} AS ${quoted(b.as)}`, `${idx} AS ${quoted(b.order)}`);
+      b.bounds.forEach((v, k) => selArgs.push(v, b.labels[k])); selArgs.push(b.labels[b.bounds.length]);
+      b.bounds.forEach((v, k) => selArgs.push(v, k)); selArgs.push(b.bounds.length);
+      columns.push({ name: b.as, type: 'text', label: b.label || b.as, role: 'dimension', labeled: !!b.label }, { name: b.order, type: 'integer', label: `${b.label || b.as}（序号）`, role: 'dimension', labeled: false });
+      groupKeys.push(quoted(b.as), quoted(b.order)); // 说法和序号都进 GROUP BY（两者都由同一列算出；PostgreSQL 要求输出列都在分组里）
+    }
     measures.forEach((m, i) => {
       const at = `measures 第 ${i + 1} 项`;
       if (!isObj(m)) invalid(`${at} 须为对象`);
       const mo = m as Record<string, unknown>;
-      onlyKeys(mo, ['as', 'fn', 'col', 'label', 'format'], at);
+      onlyKeys(mo, ['as', 'fn', 'col', 'label', 'where', 'format'], at);
+      // 条件度量（#1118 第 1 项）：where 和 filter 同一套写法，只对满足条件的行算；引用的参数没给时这一条不生效
+      const condSql: string[] = [], condArgs: unknown[] = [];
+      if (mo.where !== undefined) compileConds(mo.where, `${at} 的 where`, condSql, condArgs);
+      const when = condSql.length ? condSql.join(' AND ') : null;
+      const on = (x: string) => when ? `CASE WHEN ${when} THEN ${x} END` : x;
       // #1118 第 1 项 1b：度量可以自己给显示格式（比如小数位 { decimals: 1 }），盖过从原列沿用的；写法同列定义的 format
       let ownFormat: ColumnFormat | undefined;
       if (mo.format !== undefined) { const f = columnNumberSpec(mo.format); if (!f.ok) invalid(`${at}：${f.error}`); ownFormat = mo.format as ColumnFormat; }
@@ -295,12 +355,13 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
       if (typeof mo.fn !== 'string' || !FNS.includes(mo.fn)) invalid(`${at}：fn 须为 ${FNS.join(' / ')}`);
       if (mo.label !== undefined && (typeof mo.label !== 'string' || mo.label.length > 64)) invalid(`${at}：label 须为 64 个字符以内的文本`);
       const fn = mo.fn as string, label = (mo.label as string) || (mo.as as string), labeled = !!mo.label;
-      if (fn === 'count' && mo.col === undefined) { selects.push(`COUNT(*) AS ${quoted(mo.as as string)}`); columns.push({ name: mo.as as string, type: 'integer', label, role: 'measure', labeled, ...(ownFormat ? { format: ownFormat } : {}) }); return; }
+      if (fn === 'count' && mo.col === undefined) { selects.push(`COUNT(${when ? on('1') : '*'}) AS ${quoted(mo.as as string)}`); selArgs.push(...condArgs); columns.push({ name: mo.as as string, type: 'integer', label, role: 'measure', labeled, ...(ownFormat ? { format: ownFormat } : {}) }); return; }
       const c = colOf(mo.col, at), col = physCol(c.name);
       if ((fn === 'sum' || fn === 'avg') && c.type !== 'integer' && c.type !== 'decimal') invalid(`${at}：${fn} 只用于整数列和小数列`);
       if ((fn === 'min' || fn === 'max') && c.type === 'boolean') invalid(`${at}：${fn} 不用于布尔列`);
       if (c.type === 'image' && fn !== 'count' && fn !== 'count_distinct') invalid(`${at}：图片列只能计数（count、count_distinct）`);
-      const expr = fn === 'count' ? `COUNT(${col})` : fn === 'count_distinct' ? `COUNT(DISTINCT ${col})` : `${fn.toUpperCase()}(${col})`;
+      const expr = fn === 'count' ? `COUNT(${on(col)})` : fn === 'count_distinct' ? `COUNT(DISTINCT ${on(col)})` : `${fn.toUpperCase()}(${on(col)})`;
+      selArgs.push(...condArgs);
       const type: BenchColumnType = fn === 'count' || fn === 'count_distinct' ? 'integer' : fn === 'avg' ? 'decimal' : c.type;
       selects.push(`${expr} AS ${quoted(mo.as as string)}`);
       // #1095 合计、平均、最小、最大和原列同一个量纲：沿用原列的格式；计数不沿用
@@ -332,14 +393,15 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
     if (!colName(so.col)) invalid(`${at}：列名写法不对`);
     if (aggregate) {
       if (!columns.some((c) => c.name === so.col)) invalid(`${at}：聚合查询只能按输出列排序，没有 ${String(so.col)}`);
-      order.push(`${quoted(so.col as string)} ${dir} NULLS LAST`);
+      const bk = buckets.find((b) => b.as === so.col); // 按分段的说法排，实际按它的序号排
+      order.push(`${quoted(bk ? bk.order : so.col as string)} ${dir} NULLS LAST`);
     } else {
       const c = colOf(so.col, at);
       if (c.type === 'image') invalid(`${at}：图片列 ${c.name} 不能拿来排序`);
       order.push(`${physCol(c.name)} ${dir} NULLS LAST`);
     }
   });
-  if (aggregate) for (const g of group) order.push(`${quoted(g.name)} ASC NULLS LAST`);
+  if (aggregate) { for (const g of group) order.push(`${quoted(g.name)} ASC NULLS LAST`); for (const b of buckets) order.push(`${quoted(b.order)} ASC NULLS LAST`); }
   else order.push('rid ASC');
 
   const int = (v: unknown, def: number, min: number, max: number, name: string): number => {
@@ -359,8 +421,8 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
   const cond = where.length ? where.join(' AND ') : null, guarded = opts.guard ? opts.guard(cond) : cond;
   const sql = `SELECT ${selects.join(', ')} FROM ${ds.source !== undefined ? `(${ds.source}) AS ${physTable(ds.name)}` : physTable(ds.name)}`
     + (guarded ? ` WHERE ${guarded}` : '')
-    + (group.length ? ` GROUP BY ${group.map((g) => physCol(g.name)).join(', ')}` : '')
+    + (groupKeys.length ? ` GROUP BY ${groupKeys.join(', ')}` : '')
     + (order.length ? ` ORDER BY ${order.join(', ')}` : '')
     + ` LIMIT ? OFFSET ?`;
-  return { dataset: ds.name, columns, params: paramNames, sql, args: [...args, limit + 1, offset], limit };
+  return { dataset: ds.name, columns, params: paramNames, sql, args: [...selArgs, ...args, limit + 1, offset], limit };
 }
