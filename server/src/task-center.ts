@@ -15,6 +15,7 @@ import { rosterHostOfRoot, rosterSeatById } from './services/a2a-roster.ts';
 import { relationOf } from './team-relation.ts';
 import { canDispatchWithoutReview } from './work-item-access.ts';
 import { ATTACHMENTS_PER_ITEM, bindAttachments, ownUnbound } from './services/work-item-attachments.ts';
+import type { WorkItemMaterialService } from './services/work-item-material.ts';
 
 export const taskCenterSteps = [
   { key: 'title', title: '任务标题' }, { key: 'intent', title: '任务意图' },
@@ -212,6 +213,7 @@ export function arrangeTask(raw: unknown, requester: string, now: Date = new Dat
     if (attIds.length && bindAttachments(attIds, requester, eventId, now.toISOString()) !== attIds.length) throw new Error('附件挂到事件上没有全部成功');
     if (area && !items.setArea(itemIdForEvent(eventId), area.area, 'chosen', '')) throw new Error('事项没有落到领域上');
     tasks.insertArrangeRequest({ requester, key, sha256: sha, taskId, eventId, at });
+    svc<WorkItemMaterialService>('workItemMaterial').enqueue(itemIdForEvent(eventId), taskId, sha);
     tasks.arrangeCommit();
     return { status: 201, body: view(taskId, eventId, false, { ...(!reviewNow && !direct ? { reason: 'review_required_by_policy' } : {}), ...(directed ? { handoff: pinned ? pinned.handoff : 'team', directed: pinned ? 'seat' : 'fallback_team' } : {}) }) };
   } catch (e) {
