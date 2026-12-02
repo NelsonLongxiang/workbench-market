@@ -82,10 +82,54 @@ def until(pg, pred, timeout_ms=10000):
     for _ in range(max(1, timeout_ms // 20)):
         if pred(): return
         pg.wait_for_timeout(20)
+def painted(pg):
+    """等页面再画两帧：截下的应答交回去以后，页面把结果写进状态、画出来"""
+    pg.evaluate('() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null))))')
+# 页面每次 fetch 记一条：发出 → 拿到应答 → 应答体交给页面（页面对它调用 json() 并拿到结果）。
+# 页面的取数都是 fetch 之后 await res.json()，拿到结果的下一步就是写进状态；所以「应答体交给页面」是能从页面外面看到的、这一轮取数真读完的信号
+NET_LOG = """(() => {
+  const log = []; window.__wmNet = log; const orig = window.fetch;
+  window.fetch = function (input) {
+    const url = typeof input === 'string' ? input : input.url;
+    const e = { path: new URL(url, location.href).pathname, stage: 'sent' }; log.push(e);
+    return orig.apply(this, arguments).then((res) => {
+      e.stage = 'response'; const json = res.json.bind(res);
+      res.json = () => json().then((v) => { e.stage = 'body'; return v; }, (err) => { e.stage = 'body-error'; throw err; });
+      return res;
+    }, (err) => { e.stage = 'failed'; throw err; });
+  };
+})()"""
+# 放行之后页面整页重读：领域列表 → 每个领域 → 主体清单（和 /api/auth/me 并行；auth/me 有共用缓存，可能不再发）。
+# 读完 = 放行之后主体清单的应答体已交给页面，而且放行之后这几类取数没有一条还停在半路
+RELOAD_DONE = """(mark) => {
+  const net = window.__wmNet.slice(mark); const ap = net.findIndex((e) => e.path.endsWith('/approve'));
+  if (ap < 0) return false;
+  const after = net.slice(ap + 1).filter((e) => /^\\/api\\/(areas(\\/[^/]+)?|principals|auth\\/me)$/.test(e.path));
+  return after.some((e) => e.path === '/api/principals' && e.stage === 'body') && after.every((e) => e.stage === 'body');
+}"""
+def reload_done(pg, mark, timeout_ms=10000):
+    """等放行后的这一轮重读真读完（见 RELOAD_DONE），再等两帧让页面把状态写进去、画出来。
+    等不到返回放行之后各个取数停在哪一步（现场），调用方判失败"""
+    try: pg.wait_for_function(RELOAD_DONE, arg=mark, timeout=timeout_ms)
+    except PWTimeout: return pg.evaluate("(mark) => window.__wmNet.slice(mark).map((e) => e.path + ':' + e.stage)", mark)
+    painted(pg); return None
+OPEN_WITH_OPTIONS = "() => [...document.querySelectorAll('.ant-select-dropdown')].some((d) => !d.classList.contains('ant-select-dropdown-hidden') && d.offsetHeight > 0 && d.querySelector('.ant-select-item-option'))"
+DROPDOWN_STATE = """(aid) => ({
+  dropdowns: [...document.querySelectorAll('.ant-select-dropdown')].map((d) => ({ hidden: d.classList.contains('ant-select-dropdown-hidden'), height: d.offsetHeight, options: [...d.querySelectorAll('.ant-select-item-option')].map((o) => o.innerText), empty: d.innerText.includes('没有可选的人') })),
+  expanded: document.querySelector('[data-testid=area-card][data-area="' + aid + '"] [role=combobox]')?.getAttribute('aria-expanded') ?? null,
+  order: [...document.querySelectorAll('[data-testid=area-card]')].map((e) => e.dataset.area).join(),
+  focus: document.activeElement?.getAttribute('data-testid') || document.activeElement?.tagName || null })"""
+def pick_options(pg, aid):
+    """点开某个领域「指定负责人」的下拉，等下拉真开出来、里面有选项再读选项（只点一次，不重试，免得盖住页面的问题）。
+    开不出来返回 (None, 当时的状态)：调用方把状态写进断言，CI 上红了能看出是没开、开了是空的、还是被关掉了"""
+    card(pg, aid).locator('[data-testid=area-lead-pick]').click()
+    try: pg.wait_for_function(OPEN_WITH_OPTIONS, timeout=10000)
+    except PWTimeout: return None, pg.evaluate(DROPDOWN_STATE, aid)
+    return pg.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').all_inner_texts(), None
 def open_page(b, **st):
     state.clear(); state.update({'areas': [dict(a) for a in AREAS], 'can': OWNER}, **st); sent.clear()
     for k in list(LEADS): LEADS[k] = [dict(x) for x in LEADS[k]] if k == 'syn-fin' else []
-    ctx = b.new_context(viewport={'width': 1440, 'height': 900}); setup(ctx)
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900}); setup(ctx); ctx.add_init_script(NET_LOG)
     pg = ctx.new_page(); pg.set_default_timeout(10000)
     pg.goto(M + '/areas'); pg.wait_for_selector('[data-testid=areas-list], [data-testid=areas-empty], [data-testid=areas-login], [data-testid=areas-forbidden], [data-testid=areas-error]')
     # 等页面的取数都回来了（网络空闲），后面点「指定负责人」时候选人已经取到
@@ -158,11 +202,10 @@ with sync_playwright() as p:
         ctx, pg = open_page(b)
         buy = card(pg, 'syn-buy')
         buy.locator('[data-testid=area-lead-open]').click()
-        buy.locator('[data-testid=area-lead-pick]').click()
-        soft(lambda: pg.locator('.ant-select-dropdown:visible .ant-select-item-option').first.wait_for(timeout=10000))  # 等候选人的下拉选项出来
-        opts = pg.locator('.ant-select-dropdown:visible .ant-select-item-option').all_inner_texts()
-        check('可选的人：包括属主本人，只列在用的人', sorted(opts) == sorted(['合成甲', '合成乙', '合成丙']), opts)
-        pg.locator('.ant-select-dropdown:visible .ant-select-item-option', has_text='合成甲').click()
+        opts, why = pick_options(pg, 'syn-buy')
+        check('可选的人：包括属主本人，只列在用的人', opts is not None and sorted(opts) == sorted(['合成甲', '合成乙', '合成丙']), opts if why is None else why)
+        pg.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option', has_text='合成甲').click()
+        net_mark = pg.evaluate('() => window.__wmNet.length')
         sent.clear(); buy.locator('[data-testid=area-lead-save]').click()
         # 等三步都发出去了（起草 → 提交 → 放行，放行那一条记下来了），再等「已放行」的提示和重读后的「在用」
         until(pg, lambda: any(x['path'].endswith('/approve') for x in sent))
@@ -174,17 +217,21 @@ with sync_playwright() as p:
               and g[0]['body']['role'] == 'area-lead' and g[0]['body']['scope'] == 'area:syn-buy' and g[0]['body']['reason'].strip() != '', g)
         check('放行后：提示已放行；重读后这个领域是「在用」，负责人是属主合成甲', '已放行' in ' '.join(pg.locator('.ant-message-notice').all_inner_texts())
               and buy.locator('[data-testid=area-status]').inner_text() == '在用' and buy.locator('[data-testid=area-leads]').inner_text().endswith('合成甲'))
+        # 放行后页面整页重读。等这一轮重读真读完（应答体都交给了页面）、画出来，再去点另一个领域，不在重读半路上点（CI 46740846072 在这里读到过空列表）；
+        # 等不到就判失败并写出各个取数停在哪一步，不悄悄往下走
+        stuck = reload_done(pg, net_mark)
+        check('放行后这一轮重读读完了（主体清单等应答体都交给了页面），才去点另一个领域', stuck is None, stuck)
         fin = card(pg, 'syn-fin')
-        fin.locator('[data-testid=area-lead-open]').click(); fin.locator('[data-testid=area-lead-pick]').click()
-        soft(lambda: pg.locator('.ant-select-dropdown:visible .ant-select-item-option').first.wait_for(timeout=10000))  # 等候选人的下拉选项出来
-        opts = pg.locator('.ant-select-dropdown:visible .ant-select-item-option').all_inner_texts()
-        check('已经有负责人（生效、待放行）的领域：这两个人不再列', opts == ['合成丙'], opts)
+        fin.locator('[data-testid=area-lead-open]').click()
+        opts, why = pick_options(pg, 'syn-fin')
+        check('已经有负责人（生效、待放行）的领域：这两个人不再列', opts == ['合成丙'], opts if why is None else why)
         ctx.close()
         ctx, pg = open_page(b, approve=(409, {'error': 'credentials_set_by_system_admin', 'message': 'x'}))
         buy = card(pg, 'syn-buy')
-        buy.locator('[data-testid=area-lead-open]').click(); buy.locator('[data-testid=area-lead-pick]').click()
-        soft(lambda: pg.locator('.ant-select-dropdown:visible .ant-select-item-option').first.wait_for(timeout=10000))  # 等候选人的下拉选项出来
-        pg.locator('.ant-select-dropdown:visible .ant-select-item-option', has_text='合成丙').click()
+        buy.locator('[data-testid=area-lead-open]').click()
+        opts, why = pick_options(pg, 'syn-buy')
+        check('放行被拒那一轮：下拉开出来，有合成丙可选', opts is not None and '合成丙' in opts, opts if why is None else why)
+        pg.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option', has_text='合成丙').click()
         buy.locator('[data-testid=area-lead-save]').click(); pg.wait_for_selector('[data-testid=area-lead-err]')
         err = buy.locator('[data-testid=area-lead-err]')
         check('放行被拒（凭据是系统管理员设的）：说已起草并提交、放行没成、为什么，给去「谁能做什么」的链接', '已起草并提交，但放行没成' in err.inner_text() and '系统管理员设的' in err.inner_text()
