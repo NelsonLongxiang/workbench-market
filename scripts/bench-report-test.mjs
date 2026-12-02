@@ -11,6 +11,7 @@
  *   G4 （#8）论断：条数不在模板范围内、类别不认识、正文空、依据指报告里没有的行：400；合格的冻结下来，claim_key 是「类别-序号」
  *   G5 （#9）生成之后台里数据变了、视图改了版：已冻结的报告逐字不变；再生成一份，来源的视图版本、哈希、行数都不同
  *   G6 更正：supersedes 接链头成；接已经被更正过的 409；接别的事物 409；清单里标被谁更正了
+ *   G7i（#1194 增量复评）换版后更正链 404/409 不留绑定、报告、论断
  *   G7e–h（#1194 评审）绑定引用的字段被删 409 不续绑；被拒的生成不写绑定；并发生成只续一版；参数变了 409
  *   G7 （#1118 第 3 项）发版/复核带 activate 一步生效（要复核的整笔 409 不发）；槽和参数没变时绑定自动跟到新版，槽变了 409 列出变了的槽；
  *   G7 旧说明：模板换了版本（判据类、复核后生效）：旧绑定生成 409，要重新绑
@@ -389,6 +390,22 @@ try {
     const b7b = await bindingNow();
     check(t7.status === 201 && conc.every((r) => r.status === 201) && b7b?.version === b7a.version + 1 && conc.every((r) => r.json?.report?.binding_version === b7b.version),
       'G7g（#1194 R3）换版后 3 个并发生成都成功：绑定只续一版，三份报告记同一个绑定版本', { t7: t7.status, conc: conc.map((r) => r.status), b7a: b7a?.version, b7b: b7b?.version, bv: conc.map((r) => r.json?.report?.binding_version) });
+    // R1 续（#1194 增量复评）：换版后正式更正被拒（不存在的报告 404、已不是链头 409）——续绑和写报告同一个事务，报告、论断、绑定都不变；
+    // 合格的更正才续一版。原先续绑先提交、更正链在写报告的事务里才核，这两种拒绝各留下一版绑定
+    const counts = () => { const d = new DatabaseSync(join(srv.data, 'bench-stores', 'synth-orders.sqlite'), { readOnly: true }); try { return { reports: d.prepare('SELECT COUNT(*) AS n FROM bs_reports').get().n, claims: d.prepare('SELECT COUNT(*) AS n FROM bs_report_claims').get().n }; } finally { d.close(); } };
+    const head1 = await gen(boss, G({ subject: 'card:synth-orders@chain' }));
+    const head2 = await gen(boss, G({ subject: 'card:synth-orders@chain', supersedes: head1.json?.report?.id }));
+    const t10 = await pub('monthly', { body: { ...v4body, title: '合成·月度经营（更正链）' }, activate: true });
+    const b10a = await bindingNow(), c10a = counts();
+    const ghost10 = await gen(boss, G({ subject: 'card:synth-orders@chain', supersedes: 2147483647 }));
+    const stale10 = await gen(boss, G({ subject: 'card:synth-orders@chain', supersedes: head1.json?.report?.id }));
+    const b10b = await bindingNow(), c10b = counts();
+    const ok10 = await gen(boss, G({ subject: 'card:synth-orders@chain', supersedes: head2.json?.report?.id }));
+    const b10c = await bindingNow();
+    check(head1.status === 201 && head2.status === 201 && t10.status === 201 && ghost10.status === 404 && stale10.status === 409
+        && b10b?.version === b10a?.version && b10b?.template_version === b10a?.template_version && JSON.stringify(c10b) === JSON.stringify(c10a)
+        && ok10.status === 201 && b10c?.version === b10a.version + 1 && b10c?.template_version === t10.json?.dimension?.active_version && ok10.json?.report?.binding_version === b10c.version && ok10.json?.report?.supersedes === head2.json?.report?.id,
+      'G7i（#1194 增量复评 R1）换版后更正不存在的报告 404、更正已不是链头的 409：报告、论断、绑定都不变；合格的更正才续一版', { head: [head1.status, head2.status], t10: t10.status, ghost10: ghost10.status, stale10: stale10.status, b10: [b10a?.version, b10b?.version, b10c?.version], c10a, c10b, ok10: ok10.status });
     // 非阻断补测：参数变了要重绑（判据变了，作者以外的人复核带 activate 生效），绑定不动；回到第 4 版的写法后照常续绑
     const t8 = await pubBy(sys, { body: { ...v4body, parameters: { period: { type: 'month', required: false } } } });
     const rv8 = await srv.call('POST', `/api/report-dimensions/monthly/templates/${t8.json?.template?.version}/review`, { ...boss, body: { activate: true } });

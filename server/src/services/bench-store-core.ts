@@ -1766,22 +1766,27 @@ export class BenchStoreCore {
         const prior = await this.bindingReceipt(dimension, input.operation);
         if (prior) return prior;
       }
-      await this.assertBindingContext(input.context);
-      const sources = await this.reportSlotsFor(await this.currentViewDoc(), input.slots);
-      const names = [...new Set(Object.values(sources).map(source => source.dataset))].sort();
-      if (canonical(names) !== canonical(input.context.datasets.map(x => x.name).sort())) throw new BenchError('conflict', '拟绑定数据集范围已改变');
-      const max = Number((await this.conn.all('SELECT MAX(version) AS m FROM bs_report_bindings WHERE dimension_id = ?', [dimension]))[0].m ?? 0);
-      if (input.base !== max) throw new BenchError('conflict', `绑定已经是第 ${max} 版了，先重新读一次再改`);
-      await this.conn.run('INSERT INTO bs_report_bindings (dimension_id, version, template_version, slots, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-        [dimension, max + 1, input.template_version, JSON.stringify(input.slots), input.actor, input.at]);
-      if (input.operation) await this.conn.run('INSERT INTO bs_report_binding_operations (operation_id, snapshot_sha256, dimension_id, version) VALUES (?, ?, ?, ?)',
-        [input.operation.id, input.operation.snapshotSha256, dimension, max + 1]);
-      await this.bumpRevision('binding_revision');
-      const [view] = await this.conn.all('SELECT sha256 FROM bs_view_versions WHERE version = ?', [input.context.view]);
-      if (!view) throw new BenchError('conflict', '绑定期间视图已改变');
-      await this.stampBindingView(dimension, max + 1, input.context.view, String(view.sha256));
-      return { dimension_id: dimension, version: max + 1, template_version: input.template_version, slots: JSON.parse(JSON.stringify(input.slots)), created_by: input.actor, created_at: input.at, view_version: input.context.view, view_sha256: String(view.sha256) };
+      return this.bindingInsertIn(dimension, input, input.base);
     }, fence);
+  }
+  /** 绑定加一版的写入本体（要在写事务里调）：核视图与数据集围栏、拟绑数据集范围，base 对上当前最大版本才写。
+   *  reportBindingPut 与报告首次发布里的自动沿用（#1194 评审 R1：和写报告同一个事务）共用 */
+  private async bindingInsertIn(dimension: string, input: { template_version: number; slots: unknown; actor: string; at: number; context: BindingContext; operation?: ReportBindingOperation }, base: number): Promise<ReportBindingRow> {
+    await this.assertBindingContext(input.context);
+    const sources = await this.reportSlotsFor(await this.currentViewDoc(), input.slots);
+    const names = [...new Set(Object.values(sources).map(source => source.dataset))].sort();
+    if (canonical(names) !== canonical(input.context.datasets.map(x => x.name).sort())) throw new BenchError('conflict', '拟绑定数据集范围已改变');
+    const max = Number((await this.conn.all('SELECT MAX(version) AS m FROM bs_report_bindings WHERE dimension_id = ?', [dimension]))[0].m ?? 0);
+    if (base !== max) throw new BenchError('conflict', `绑定已经是第 ${max} 版了，先重新读一次再改`);
+    await this.conn.run('INSERT INTO bs_report_bindings (dimension_id, version, template_version, slots, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      [dimension, max + 1, input.template_version, JSON.stringify(input.slots), input.actor, input.at]);
+    if (input.operation) await this.conn.run('INSERT INTO bs_report_binding_operations (operation_id, snapshot_sha256, dimension_id, version) VALUES (?, ?, ?, ?)',
+      [input.operation.id, input.operation.snapshotSha256, dimension, max + 1]);
+    await this.bumpRevision('binding_revision');
+    const [view] = await this.conn.all('SELECT sha256 FROM bs_view_versions WHERE version = ?', [input.context.view]);
+    if (!view) throw new BenchError('conflict', '绑定期间视图已改变');
+    await this.stampBindingView(dimension, max + 1, input.context.view, String(view.sha256));
+    return { dimension_id: dimension, version: max + 1, template_version: input.template_version, slots: JSON.parse(JSON.stringify(input.slots)), created_by: input.actor, created_at: input.at, view_version: input.context.view, view_sha256: String(view.sha256) };
   }
   private async assertBindingContext(context: BindingContext): Promise<void> {
     if (!context || context.view !== await this.activeVersion() || context.viewRevision !== await this.revisionOf('view_revision') ||
@@ -1833,11 +1838,21 @@ export class BenchStoreCore {
       return { data: out, context };
     });
   }
-  /** 存一份冻结的报告和它的论断（同一个事务）。supersedes 要是同维度、同事物、还没被更正过的那份（链头），否则 409 */
-  reportInsert(r: Omit<ReportRow, 'id'>, claims: ReportClaimRow[], fence: PublicationFence): Promise<number> {
+  /**
+   * 存一份冻结的报告和它的论断（同一个事务）。supersedes 要是同维度、同事物、还没被更正过的那份（链头），否则 409。
+   * carry（#1118 第 3 项「绑定自动跟上」）：模板换了版、绑定原样跟到新版时，追加的那一版绑定和这份报告**在同一个写事务里**写：
+   * 后面任何一道核不过（更正链 404 / 409、视图或围栏变了……）整笔回滚，绑定也不留（#1194 评审 R1）。
+   * 并发里别人已经把同样的槽续到同一模板版本（未停用）就沿用那一版（#1194 评审 R3），不再追加。返回报告编号和它记的绑定版本
+   */
+  reportInsert(r: Omit<ReportRow, 'id'>, claims: ReportClaimRow[], fence: PublicationFence, carry?: { base: number; template_version: number; slots: unknown; actor: string }): Promise<{ id: number; binding_version: number }> {
     if (!fence?.main) return Promise.reject(new BenchError('unsupported', '报告首次发布要求主库判权和来源围栏'));
     return this.tx(async () => {
       await this.ensureReports();
+      if (carry) {
+        const latest = await this.latestBinding(r.dimension_id);
+        const same = !!latest && !latest.disabled && latest.template_version === carry.template_version && canonical(latest.slots) === canonical(carry.slots);
+        r = { ...r, binding_version: same ? latest!.version : (await this.bindingInsertIn(r.dimension_id, { template_version: carry.template_version, slots: carry.slots, actor: carry.actor, at: r.created_at, context: fence }, carry.base)).version };
+      }
       const binding = await this.latestBinding(r.dimension_id);
       if (!binding || binding.disabled || binding.version !== r.binding_version || await this.activeVersion() !== fence.view) {
         throw new BenchError('conflict', '首次发布前报告绑定或视图已改变');
@@ -1849,7 +1864,7 @@ export class BenchStoreCore {
         [r.dimension_id, r.template_version, r.template_sha256, r.binding_version, r.subject, r.inputs, r.body, r.sources, r.content_sha256, r.producer, r.producer_kind, r.supersedes, r.created_at, claims.length]);
       const id = Number(ins[0].id);
       for (const c of claims) await this.conn.run('INSERT INTO bs_report_claims (report_id, claim_key, kind, text, basis) VALUES (?, ?, ?, ?, ?)', [id, c.claim_key, c.kind, c.text, c.basis]);
-      return id;
+      return { id, binding_version: r.binding_version };
     }, fence.main);
   }
   /** 更正链的核对（正式发布在写事务里调，试算经 reportSupersedeCheck 只读调）：被更正的那份要在、同维度同事物、还是链头 */

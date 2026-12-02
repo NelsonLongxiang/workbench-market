@@ -13,7 +13,7 @@ import { svc } from '../context.ts';
 import { BenchError } from '../bench-query.ts';
 import { getBench, type BenchEntry } from './bench-registry.ts';
 import type { BenchStore } from './bench-store.ts';
-import { reportSubjectName, type MainStoreFence, type ReportBindingRow, type ReportResponseRow } from './bench-store-core.ts';
+import { reportSubjectName, type MainStoreFence, type ReportResponseRow } from './bench-store-core.ts';
 import type { McpService } from './mcp.ts';
 import { SEAT_SUBJECT_PREFIX } from './seat-tokens.ts';
 import type { ReportDimensionService } from './report-dimension.ts';
@@ -219,32 +219,11 @@ export async function generateReport(bench: BenchEntry, s: BenchStore, body: unk
     if (supersedes !== null) await s.reportSupersedeCheck(dim.id, b.subject, supersedes);
     return { dry_run: true as const, report: { ...row, inputs, body: frozen.body, sources: frozen.sources }, claims: frozen.claims };
   }
-  if (carry) {
-    // 试算在上面已经返回，不写这一版绑定；走到这里的是正式生成：全部校验通过后、写报告前才续绑（#1194 评审 R1）
-    row.binding_version = await carryBinding(s, dim, binding, actor, now, fence);
-  }
-  const id = await s.reportInsert(row, frozen.claims.map((c) => ({ claim_key: c.claim_key, kind: c.kind, text: c.text, basis: JSON.stringify(c.basis) })),
-    { ...context, main: fence });
+  // 试算在上面已经返回，不写这一版绑定。正式生成：续绑和写报告在同一个写事务里（#1194 评审 R1），更正链等任何一道拒都不留绑定
+  const { id, binding_version } = await s.reportInsert(row, frozen.claims.map((c) => ({ claim_key: c.claim_key, kind: c.kind, text: c.text, basis: JSON.stringify(c.basis) })),
+    { ...context, main: fence }, carry ? { base: binding.version, template_version: dim.version, slots: binding.slots, actor } : undefined);
+  row.binding_version = binding_version;
   return { report: { id, ...row, inputs, body: frozen.body, sources: frozen.sources }, claims: frozen.claims };
-}
-
-/**
- * 把绑定原样续到生效的模板版本（#1118 第 3 项），返回续上的绑定版本。
- * 并发生成撞版本时（#1194 评审 R3）重读：别人已经把同样的槽续到这一模板版本，就用那一版接着生成；别的冲突照原样抛
- */
-async function carryBinding(s: BenchStore, dim: { id: string; version: number }, binding: ReportBindingRow, actor: string, now: number, fence: MainStoreFence): Promise<number> {
-  const followed = (x: ReportBindingRow | null) => !!x && !x.disabled && x.template_version === dim.version && stableJson(x.slots) === stableJson(binding.slots);
-  try {
-    const view = await s.getView();
-    const context = await s.reportBindingContext(binding.slots as Parameters<BenchStore['reportBindingContext']>[0]);
-    if (context.view !== (view?.version ?? 0)) throw new BenchError('conflict', '自动沿用绑定期间视图已改变，再试一次');
-    return (await s.reportBindingPut(dim.id, { base: binding.version, template_version: dim.version, slots: binding.slots, actor, at: now, context }, fence)).version;
-  } catch (e) {
-    if (!(e instanceof BenchError) || e.code !== 'conflict') throw e;
-    const again = await s.reportBindingGet(dim.id);
-    if (again && followed(again)) return again.version;
-    throw e;
-  }
 }
 
 /** 清单（不带成品正文），可按维度、事物筛 */
