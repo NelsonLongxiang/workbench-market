@@ -3,6 +3,9 @@
  *  把视图挂进驾驶舱时面板清单怎么变（别的面板原样留着）、选台选视图取不到时的几种说法、小标题。 */
 import { ANON_VIEW, NO_BENCH, rowName, nextChosen, shownParams, MAX_VIEW_PANELS, addRef, benchListState, filtersOf, mergeFilters, moveRef, orderedRefs, panelHeading, paramsFor, pruneParams, removeRef, retabRef, viewChoices } from '../web/src/cockpit-bench-view.ts';
 import { benchViewRefs as P } from '../web/src/cockpit-frame-view.ts';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { pythonBin } from './python-bin.mjs';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${typeof extra === 'string' ? extra : JSON.stringify(extra)}`); } };
@@ -88,6 +91,49 @@ ok('小标题：视图名 · 台名；两样一样只写一个', panelHeading({ 
 ok('没取到（没权限、出错）：只写「一份数据视图」，不拿台标识、视图键顶替', panelHeading(null) === ANON_VIEW && panelHeading({ error: 'bench_views_forbidden' }) === ANON_VIEW && !/[a-z]/.test(ANON_VIEW));
 ok('配置对话框里一行的名字：哪样没取到就不写哪样，都没有写「一份数据视图」', rowName('总览', '销售台') === '总览 · 销售台' && rowName(undefined, '销售台') === '销售台' && rowName('总览', undefined) === '总览' && rowName(undefined, undefined) === ANON_VIEW);
 ok('一个台都看不到：说清挂视图要先有台的读权限', /读权限/.test(NO_BENCH) && texts.none.text === NO_BENCH);
+
+
+// 浏览器场景的真实完成守卫：请求日志已齐但还没采用响应时必须为 false。
+// 只用 Python 标准库提取实际函数，既不启动浏览器，也不复制一份判定逻辑。
+try {
+  const output = execFileSync(pythonBin(), ['-c', String.raw`
+import ast,json,sys
+source=ast.parse(open(sys.argv[1],encoding='utf8').read())
+views={('synth-a','board'),('synth-b','main')}
+ns={'renders':[(bn,v,{'month':'2026-03','site':'北区'}) for bn,v in views], 'VIEWS':views, 'PWTimeout':TimeoutError}
+helpers=[n for n in ast.walk(source) if isinstance(n,ast.FunctionDef) and n.name=='joint_state_applied']
+class Field:
+    def __init__(self,value): self.value=value
+    def input_value(self): return self.value
+class Page:
+    def __init__(self,seen): self.seen=seen
+    def wait_for_function(self,*args,**kwargs):
+        if self.seen!=2: raise TimeoutError('synthetic missing adopted responses')
+month,site=Field('2026-03'),Field('北区')
+if not helpers:
+    # 旧头采用的真实原谓词：完整请求日志即 True，零个已采用响应也误判完成。
+    last=next(n for n in ast.walk(source) if isinstance(n,ast.FunctionDef) and n.name=='last_render')
+    expr=next(n.test for n in ast.walk(source) if isinstance(n,ast.If) and any(isinstance(c,ast.Call) and isinstance(c.func,ast.Name) and c.func.id=='last_render' for c in ast.walk(n.test)))
+    exec(compile(ast.Module(body=[last],type_ignores=[]),sys.argv[1],'exec'),ns)
+    observed=eval(compile(ast.Expression(expr),sys.argv[1],'eval'),ns)
+    assert observed is False, '放行前的联合请求不能证明响应已采用：旧谓词在零响应观察时为True'
+else:
+    constants=[n for n in source.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id in ['JOINT_PARAMS','JOINT_MARKERS','JOINT_ADOPTED'] for t in n.targets)]
+    exec(compile(ast.Module(body=constants+helpers,type_ignores=[]),sys.argv[1],'exec'),ns)
+    call=lambda seen: ns['joint_state_applied'](Page(seen),site,month,timeout=1)
+    assert call(0) is False, '只有请求、零响应观察不能通过'
+    assert call(1) is False, '只有一份面板采用不能通过'
+    assert call(2) is True, '两份已采用且请求和框值正确应通过，不要求额外重取'
+    ns['renders'].append(('synth-b','main',{'month':'2026-01','site':'北区'}))
+    assert call(2) is False, '采用后参数回退必须被抓住'
+    print(json.dumps({'predicate':ns['JOINT_ADOPTED'],'markers':list(ns['JOINT_MARKERS'].values())}))
+`, fileURLToPath(new URL('./cockpit-bench-view-browser.py', import.meta.url))], { encoding: 'utf8' });
+  const { predicate, markers } = JSON.parse(output);
+  const apply = texts => new Function('document', 'return (' + predicate + ');')({ querySelectorAll: () => texts.map(innerText => ({ innerText })) })(markers);
+  ok('响应采用守卫：请求已齐仍等双面板；参数回退拒绝；同一面板不能代替另一份',
+    !apply(['合成计数42', '合成计数42']) && !apply([markers[0], '合成计数42'])
+    && !apply([markers[0], markers[0]]) && apply(markers));
+} catch (e) { ok('响应采用守卫拒绝零观察的假通过', false, e.stderr?.toString() ?? String(e)); }
 
 console.log(`cockpit-bench-view-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
