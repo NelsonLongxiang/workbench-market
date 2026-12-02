@@ -2,7 +2,7 @@
  *  地址：没参数是清单（按事物分组）；?subject=<事物> 这件事的几个维度并排；?report=<编号> 只看这一份（被更正过的旧报告也能看）。
  *  入口里服务端说能看报告（can.reports）才进得来；能不能回应照 can.respond，回应框只在能回应时出。
  *  页面只消费接口，不另判：读、回应的规矩都在服务端（services/bench-report.ts），这里照它的应答画、照它的说法提示。 */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Empty, Image, Input, Radio, Result, Skeleton, Tag } from 'antd';
 import { FileTextOutlined } from '@ant-design/icons';
@@ -13,7 +13,7 @@ import { BackToTop, CopyAnchorButton, TocLayout, useAnchorJump } from '../compon
 import { reportSectionAnchor, reportTocEntries } from '../page-toc-view';
 import { fmtNumber } from '../bench-blocks/blocks-view';
 import { BarBlock } from '../bench-blocks/Chart';
-import { REPORT_IMAGE_TEXT, loadReportImage, actorKindText, basisText, gateText, groupBySubject, headsOf, kindLabel, myHead, nameOr, positionText, replacedIds, reportError, reportImageSrc, reportImageState, reportRoute, respondProblem, sourceText, stanceText, timeText, type ReportImageLoad } from '../report-page-view';
+import { REPORT_IMAGE_TEXT, loadReportImage, actorKindText, basisText, gateText, groupBySubject, headsOf, kindLabel, myHead, nameOr, positionText, reasonCounter, replacedIds, reportError, reportImageSrc, reportImageState, reportRoute, respondProblem, sourceText, stanceCounts, stanceHelp, stanceText, timeText, type ReportImageLoad } from '../report-page-view';
 
 type Load<T> = { phase: 'loading' } | { phase: 'ok'; data: T } | { phase: 'error'; text: string };
 
@@ -51,7 +51,7 @@ export default function BenchReports() {
         {entry.phase === 'ok' ? (
           route.kind === 'list' ? <ReportList cardId={id} />
             : route.kind === 'subject' ? <SubjectReports cardId={id} subject={route.subject} entry={entry.data} />
-              : <OneReport cardId={id} reportId={route.id} entry={entry.data} />
+              : <OneReport key={`${id}:${route.id}`} cardId={id} reportId={route.id} entry={entry.data} />
         ) : null}
         <BackToTop />
       </div>
@@ -133,6 +133,9 @@ function SubjectReports({ cardId, subject, entry }: { cardId: string; subject: s
 /** 一份报告：成品、来源、更正链、论断和回应 */
 function OneReport({ cardId, reportId, entry, column }: { cardId: string; reportId: number; entry: BenchEntry; column?: boolean }) {
   const [s, setS] = useState<Load<ReportRead>>({ phase: 'loading' });
+  // 刚交上去的那条回应：高亮一下、滚到它那里
+  const [fresh, setFresh] = useState<number | null>(null);
+  const article = useRef<HTMLElement>(null);
   const load = useCallback(async () => {
     const r = await getBenchReport(cardId, reportId);
     const body = r.body as ReportRead | null;
@@ -141,6 +144,13 @@ function OneReport({ cardId, reportId, entry, column }: { cardId: string; report
   useEffect(() => { setS({ phase: 'loading' }); void load(); }, [load]);
   // #1099 单看一份时：章节带锚点，打开带 #<章节键> 的地址定位到那一节（并排看时几份的章节键会重，不给锚点）
   useAnchorJump(s.phase === 'ok' && !column, `r${reportId}`);
+  useEffect(() => {
+    if (fresh === null) return;
+    article.current?.querySelector(`[data-response="${fresh}"]`)?.scrollIntoView({ block: 'center' });
+    const timer = window.setTimeout(() => setFresh(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [fresh]);
+  const sent = useCallback(async (id: number | null) => { await load(); setFresh(id); }, [load]);
   if (s.phase === 'loading') return <div className="wm-rp-col"><Skeleton active /></div>;
   if (s.phase === 'error') return <div className="wm-rp-col"><Alert type="error" showIcon message={s.text} data-testid="report-page-msg" /></div>;
   const d = s.data, rep = d.report;
@@ -149,7 +159,7 @@ function OneReport({ cardId, reportId, entry, column }: { cardId: string; report
   const names: ReportNames = d.names ?? { dimension: null, actors: {}, positions: {}, sources: [] };
   return (
     <TocLayout narrow entries={column ? [] : reportTocEntries(rep.body.body, rep.id)}>
-    <article className={column ? 'wm-rp-col wm-rp-doc' : 'wm-rp-doc'} data-testid="report-doc" data-report={rep.id} data-dimension={rep.dimension_id}>
+    <article ref={article} className={column ? 'wm-rp-col wm-rp-doc' : 'wm-rp-doc'} data-testid="report-doc" data-report={rep.id} data-dimension={rep.dimension_id}>
       <header className="wm-rp-doc-head">
         <div className="wm-rp-doc-dim" data-testid="report-dimension">{nameOr(names.dimension)}<span className="wm-rp-meta"> · 模板第 {rep.template_version} 版 · <SubjectName subject={rep.subject} name={rep.subject_name} /></span></div>
         <div className="wm-rp-meta" data-testid="report-producer">
@@ -174,17 +184,18 @@ function OneReport({ cardId, reportId, entry, column }: { cardId: string; report
               <Tag>{kindLabel(d.template.claims, c.kind)}</Tag>
               <span className="wm-rp-claim-key">第 {ci + 1} 条</span>
               {c.open_dispute ? <Tag color="error" data-testid="report-claim-open">有未处理的反驳</Tag> : null}
+              <StanceCounts list={c.responses} stances={d.template.stances} />
             </div>
             <p className="wm-rp-claim-text">{c.text}</p>
             {c.basis.length ? <div className="wm-rp-meta">依据：{c.basis.map((b) => basisText(names.sources, b)).join('；')}</div> : null}
-            <Responses list={c.responses} names={names} />
-            {canRespond ? <RespondBox cardId={cardId} reportId={rep.id} claimKey={c.claim_key} stances={d.template.stances} mine={myHead(c.responses, c.claim_key)} onDone={load} /> : null}
+            <Responses list={c.responses} names={names} fresh={fresh} />
+            {canRespond ? <RespondBox cardId={cardId} reportId={rep.id} claimKey={c.claim_key} stances={d.template.stances} mine={myHead(c.responses, c.claim_key)} onDone={sent} /> : null}
           </div>
         ))}
         <div className="wm-rp-claim" data-testid="report-whole" data-claim="">
-          <div className="wm-rp-claim-head"><Tag>整份报告</Tag></div>
-          <Responses list={d.responses} names={names} />
-          {canRespond ? <RespondBox cardId={cardId} reportId={rep.id} claimKey="" stances={d.template.stances} mine={myHead(d.responses, '')} onDone={load} /> : null}
+          <div className="wm-rp-claim-head"><Tag>整份报告</Tag><StanceCounts list={d.responses} stances={d.template.stances} /></div>
+          <Responses list={d.responses} names={names} fresh={fresh} />
+          {canRespond ? <RespondBox cardId={cardId} reportId={rep.id} claimKey="" stances={d.template.stances} mine={myHead(d.responses, '')} onDone={sent} /> : null}
         </div>
       </section>
     </article>
@@ -192,51 +203,131 @@ function OneReport({ cardId, reportId, entry, column }: { cardId: string; report
   );
 }
 
-/** 回应列表：改过主意的旧回应划掉；AI 的回应另外标出 */
-function Responses({ list, names }: { list: ReportResponse[]; names: ReportNames }) {
+/** 论断（或整份报告）标题行的各立场计数：「认可 2」「反驳 1」，只算链头；还没人回应写一句 */
+function StanceCounts({ list, stances }: { list: ReportResponse[]; stances: string[] }) {
+  const counts = stanceCounts(list, stances);
+  return (
+    <span className="wm-rp-counts" data-testid="report-claim-counts">
+      {counts.length ? counts.map((x) => <Tag key={x.stance}>{stanceText(x.stance)} {x.n}</Tag>) : <span className="wm-rp-meta">还没有回应</span>}
+    </span>
+  );
+}
+
+/** 回应列表：每条一张小卡片（立场色点、谁、位置、时间，下面一段理由）；改过主意被接掉的旧回应折起来、划掉；AI 的回应另外标出 */
+function Responses({ list, names, fresh }: { list: ReportResponse[]; names: ReportNames; fresh: number | null }) {
   if (!list.length) return null;
   const replaced = replacedIds(list);
+  const item = (r: ReportResponse) => {
+    const old = replaced.has(r.id), pos = positionText(names.positions[r.position]);
+    return (
+      <li key={r.id} className={['wm-rp-resp', old ? 'wm-rp-replaced' : '', fresh === r.id ? 'wm-rp-fresh' : ''].filter(Boolean).join(' ')}
+        data-testid="report-response" data-response={r.id} data-stance={r.stance} data-kind={r.responder_kind} data-replaced={old ? 'true' : 'false'}>
+        <div className="wm-rp-resp-head">
+          <span className={`wm-rp-dot wm-rp-tone-${stanceHelp(r.stance).tone}`} aria-hidden="true" />
+          <b>{stanceText(r.stance)}</b>
+          <span className="wm-rp-resp-who">{nameOr(names.actors[r.responder])}</span>
+          {pos ? <span className="wm-rp-meta">（{pos}）</span> : null}
+          {r.responder_kind === 'ai' ? <Tag color="purple" data-testid="report-response-ai">AI</Tag> : null}
+          <span className="wm-rp-meta">{timeText(r.created_at)}</span>
+          {r.mine ? <Tag>我</Tag> : null}
+        </div>
+        <p className="wm-rp-reason">{r.reason}</p>
+      </li>
+    );
+  };
+  const live = list.filter((r) => !replaced.has(r.id)), old = list.filter((r) => replaced.has(r.id));
   return (
     <ul className="wm-rp-responses">
-      {list.map((r) => (
-        <li key={r.id} className={replaced.has(r.id) ? 'wm-rp-resp wm-rp-replaced' : 'wm-rp-resp'} data-testid="report-response" data-stance={r.stance} data-kind={r.responder_kind} data-replaced={replaced.has(r.id) ? 'true' : 'false'}>
-          <Tag color={r.stance === 'dispute' ? 'error' : r.stance === 'agree' ? 'success' : 'processing'}>{stanceText(r.stance)}</Tag>
-          {r.responder_kind === 'ai' ? <Tag color="purple" data-testid="report-response-ai">AI</Tag> : null}
-          <span className="wm-rp-reason">{r.reason}</span>
-          <span className="wm-rp-meta"> — {nameOr(names.actors[r.responder])}{positionText(names.positions[r.position]) ? `（${positionText(names.positions[r.position])}）` : ''} · {timeText(r.created_at)}{r.mine ? ' · 我' : ''}</span>
+      {live.map(item)}
+      {old.length ? (
+        <li className="wm-rp-olds">
+          <details data-testid="report-response-olds"><summary>改过主意 {old.length} 次</summary><ul className="wm-rp-responses">{old.map(item)}</ul></details>
         </li>
-      ))}
+      ) : null}
     </ul>
   );
 }
 
-/** 回应框：立场只能选模板允许的；理由必填；自己已经回应过就接在自己的链头后面（改主意） */
-function RespondBox({ cardId, reportId, claimKey, stances, mine, onDone }: { cardId: string; reportId: number; claimKey: string; stances: string[]; mine: ReportResponse | null; onDone: () => Promise<void> }) {
+/**
+ * 回应框：立场是几块带颜色、带一句说明的选项（模板允许哪些就列哪些），选了立场理由框的提示跟着变；
+ * 缺什么在框下直接写；Ctrl/⌘+Enter 提交；收起不丢草稿；改主意时先列出自己上一条全文，接在自己的链头后面。
+ * 打开时把焦点放进来，但人已经点进了框里的某处就不抢焦点（否则 Ctrl/⌘+Enter 会落空）
+ */
+function RespondBox({ cardId, reportId, claimKey, stances, mine, onDone }: { cardId: string; reportId: number; claimKey: string; stances: string[]; mine: ReportResponse | null; onDone: (id: number | null) => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const [stance, setStance] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const box = useRef<HTMLDivElement>(null);
+  const sending = useRef(false);
   const problem = respondProblem(stances, stance, reason);
-  if (!open) return <Button size="small" className="wm-rp-respond-btn" onClick={() => { setOpen(true); setMsg(''); }} data-testid="report-respond-open">{mine ? `改主意（现在是${stanceText(mine.stance)}）` : '回应'}</Button>;
+  useEffect(() => {
+    if (!open) return;
+    const el = box.current;
+    if (!el || el.contains(document.activeElement)) return;
+    el.querySelector<HTMLElement>(stance ? 'textarea' : '[role=radio]')?.focus();
+  }, [open, stance]);
+  if (!open) {
+    return (
+      <div className="wm-rp-respond-closed">
+        <Button size="small" className="wm-rp-respond-btn" onClick={() => { setOpen(true); setMsg(''); }} data-testid="report-respond-open">{mine ? `改主意（现在是${stanceText(mine.stance)}）` : '回应'}</Button>
+        {stance || reason ? <span className="wm-rp-meta" data-testid="report-respond-draft">有未提交的草稿</span> : null}
+      </div>
+    );
+  }
   const send = async () => {
+    if (problem || sending.current) return;
+    sending.current = true;
     setBusy(true);
-    const r = await respondBenchReport(cardId, reportId, { ...(claimKey ? { claim_key: claimKey } : {}), stance, reason, ...(mine ? { supersedes: mine.id } : {}) });
-    setBusy(false);
-    if (r.status === 201) { setOpen(false); setStance(''); setReason(''); await onDone(); return; }
-    setMsg(reportError(r.status, r.body));
+    setMsg('');
+    try {
+      const r = await respondBenchReport(cardId, reportId, { ...(claimKey ? { claim_key: claimKey } : {}), stance, reason, ...(mine ? { supersedes: mine.id } : {}) });
+      if (r.status === 201) {
+        const id = (r.body as { response?: { id?: unknown } } | null)?.response?.id;
+        await onDone(typeof id === 'number' ? id : null);
+        setOpen(false); setStance(''); setReason('');
+      } else {
+        setMsg(reportError(r.status, r.body));
+      }
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
   };
+  const pick = (i: number) => {
+    const index = (i + stances.length) % stances.length;
+    setStance(stances[index]);
+    box.current?.querySelectorAll<HTMLElement>('[role=radio]')[index]?.focus();
+  };
+  const counter = reasonCounter(reason.length);
   return (
-    <div className="wm-rp-respond" data-testid="report-respond">
-      {mine ? <div className="wm-rp-meta">接在你上一条（{stanceText(mine.stance)}）后面，旧的会划掉、仍然留着</div> : null}
-      <Radio.Group value={stance} onChange={(e) => setStance(e.target.value)} data-testid="report-respond-stance">
-        {stances.map((x) => <Radio key={x} value={x}>{stanceText(x)}</Radio>)}
-      </Radio.Group>
-      <Input.TextArea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={4000} showCount autoSize={{ minRows: 2, maxRows: 6 }} placeholder="理由（必填）" aria-label="理由" data-testid="report-respond-reason" />
+    <div ref={box} className="wm-rp-respond" data-testid="report-respond">
+      {mine ? <div className="wm-rp-respond-prev" data-testid="report-respond-prev">你上一条（{stanceText(mine.stance)}）：{mine.reason}　—— 提交后上一条会划掉，仍然留着</div> : null}
+      <div className="wm-rp-stances" role="radiogroup" aria-label="立场" data-testid="report-respond-stance">
+        {stances.map((x, i) => {
+          const h = stanceHelp(x);
+          return (
+            <button key={x} type="button" role="radio" aria-checked={stance === x} tabIndex={stance ? (stance === x ? 0 : -1) : i === 0 ? 0 : -1}
+              className={`wm-rp-stance wm-rp-tone-${h.tone}`} data-stance={x} disabled={busy} onClick={() => setStance(x)}
+              onKeyDown={(e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); pick(i + 1); } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); pick(i - 1); } }}>
+              <span className="wm-rp-stance-name"><span className={`wm-rp-dot wm-rp-tone-${h.tone}`} aria-hidden="true" />{stanceText(x)}</span>
+              {h.desc ? <span className="wm-rp-stance-desc">{h.desc}</span> : null}
+            </button>
+          );
+        })}
+      </div>
+      <Input.TextArea value={reason} readOnly={busy} onChange={(e) => setReason(e.target.value)} maxLength={4000} autoSize={{ minRows: 4, maxRows: 10 }}
+        placeholder={stance ? stanceHelp(stance).prompt : '先在上面选一个立场'} aria-label="理由" data-testid="report-respond-reason"
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }} />
       {msg ? <Alert type="error" showIcon message={msg} data-testid="report-respond-msg" /> : null}
       <div className="wm-rp-respond-actions">
-        <Button size="small" onClick={() => setOpen(false)} disabled={busy}>取消</Button>
-        <Button size="small" type="primary" loading={busy} disabled={!!problem} title={problem || undefined} onClick={() => void send()} data-testid="report-respond-send">提交</Button>
+        <span className="wm-rp-respond-problem" role="status" data-testid="report-respond-problem">{problem}</span>
+        <span className="wm-rp-respond-spacer" />
+        {counter ? <span className="wm-rp-meta wm-rp-respond-counter">{counter}</span> : null}
+        <span className="wm-rp-meta">Ctrl/⌘ + Enter 提交</span>
+        <Button size="small" onClick={() => setOpen(false)} disabled={busy} data-testid="report-respond-close">收起（保留草稿）</Button>
+        <Button size="small" type="primary" loading={busy} disabled={busy || !!problem} onClick={() => void send()} data-testid="report-respond-send">提交</Button>
       </div>
     </div>
   );

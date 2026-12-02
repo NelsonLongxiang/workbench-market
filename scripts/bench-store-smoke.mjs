@@ -307,6 +307,12 @@ try {
   const bkBig = [{ col: 'score', op: '>=', value: 20 }];
   q = await s.query({ dataset: 'scores', group: ['kind'], measures: [{ as: 'n', fn: 'count' }, { as: 'big', fn: 'count', where: bkBig }, { as: 'big_sum', fn: 'sum', col: 'score', where: bkBig }, { as: 'kinds', fn: 'count_distinct', col: 'id', where: bkBig }] });
   ok('W1 条件计数、条件求和、条件去重计数：只算满足 where 的行，没有满足的求和是空', JSON.stringify(bkPick(q.rows, 'kind', 'n', 'big', 'big_sum', 'kinds')) === '[["a",3,0,null,0],["b",3,2,60,2]]', q.rows);
+  const bkJoint = await s.query({ dataset: 'scores', group: [{ col: 'score', as: 'band', bucket: [20], labels: ['低', '高'] }], measures: [
+    { as: 'n', fn: 'count', where: bkBig, format: { decimals: 0 } },
+    { as: 'total', fn: 'sum', col: 'score', where: bkBig, format: { decimals: 2 } },
+  ] });
+  ok('W3 分段与条件计数、求和和 format 同时生效：不满足条件的分组保持零计数与空求和', JSON.stringify(bkPick(bkJoint.rows, 'band', 'n', 'total')) === '[["低",0,null],["高",2,60],[null,0,null]]', bkJoint.rows);
+  ok('W3 条件计数（不带col）和条件求和均保留度量自己的显示格式', JSON.stringify(bkJoint.columns.filter(c => c.role === 'measure').map(c => [c.name, c.format])) === '[["n",{"decimals":0}],["total",{"decimals":2}]]', bkJoint.columns);
   const bkPq = (params) => s.query({ dataset: 'scores', measures: [{ as: 'hi', fn: 'count', where: [{ col: 'score', op: '>=', value: '$min' }] }] }, params);
   const bkWithMin = (await bkPq({ min: 30 })).rows[0].hi, bkNoMin = (await bkPq({})).rows[0].hi;
   ok('W2 where 里引用筛选栏参数：给了按参数算（1 行），没给这一条不生效（6 行都算）', bkWithMin === 1 && bkNoMin === 6, { withMin: bkWithMin, noMin: bkNoMin });
@@ -704,6 +710,23 @@ try {
   const badRules = [['x', '不是数组'], [[], '一条也没有'], [[...rule({}), ...rule({}), ...rule({})], '超过两条'], [rule({ tone: '#ff0000' }), '给了任意色值'], [rule({ tone: 'primary' }), '不是三种语义色'], [rule({ op: 'like' }), '比较符不认识'], [rule({ op: 'constructor' }), '比较符撞原型'], [rule({ value: '20' }), '值不是数字'], [rule({ value: Infinity }), '值不是有限的数'], [rule({ col: 'status' }), '列不是数值'], [rule({ col: 'nope' }), '列不在输出里'], [rule({ css: 'x' }), '多出来的键']];
   for (const [tr, why] of badRules) ok(`R11 着色规则不合格被指出：${why}`, trErrs(bar1({ tone_rules: tr })).length > 0, trErrs(bar1({ tone_rules: tr })));
   ok('R11 多个系列的柱状图、线图不能带着色规则', trErrs(bar1({ y: ['n', 'n'], tone_rules: rule({}) })).length > 0 && trErrs({ type: 'line', query: barQ, x: 'status', y: 'n', tone_rules: rule({}) }).length > 0);
+
+  // #1118 第 1 项 1b：柱状图、下拉的 value_labels（写法同表格），度量自己的显示格式
+  const fbar = (fields, value_labels) => ({ type: 'filter-bar', fields, ...(value_labels === undefined ? {} : { value_labels }) });
+  const stField = [{ name: 'st', kind: 'select', options: ['p0', 'p1'] }];
+  ok('L1b 柱状图横轴、下拉都可以配说法（列名或字段名 → 取值 → 说法）', trErrs(bar1({ value_labels: { status: { done: '已完成', late: { text: '超期', tone: 'danger' } } } })).length === 0 && trErrs(fbar(stField, { st: { p0: '首单', p1: '复购' } })).length === 0,
+    [trErrs(bar1({ value_labels: { status: { done: '已完成' } } })), trErrs(fbar(stField, { st: { p0: '首单' } }))]);
+  const badAxis = [[bar1({ value_labels: { nope: { a: 'b' } } }), '柱状图：列不在查询输出里'], [bar1({ value_labels: { status: { a: 'x'.repeat(33) } } }), '柱状图：说法太长'], [bar1({ value_labels: 'x' }), '柱状图：不是对象'],
+    [fbar(stField, { other: { p0: 'x' } }), '下拉：字段名不在筛选栏里'], [fbar(stField, { st: {} }), '下拉：一个取值都没有'], [fbar(stField, { st: { p0: { text: 'ok', html: '<b>' } } }), '下拉：说法里多出来的键'],
+    [{ type: 'line', query: barQ, x: 'status', y: 'n', value_labels: { status: { a: 'b' } } }, '线图不收 value_labels']];
+  for (const [b, why] of badAxis) ok(`L1b 不合格被指出：${why}`, trErrs(b).length > 0, trErrs(b));
+  const fmtDefs = trDefs; // 这里的台库已经关了，用上面同形的静态定义
+  const fmtPlan = (measures) => planQuery({ dataset: 'runs', group: ['status'], measures }, fmtDefs, { params: {} });
+  const avgCol = fmtPlan([{ as: 'a', fn: 'avg', col: 'done', format: { decimals: 1 } }, { as: 'c', fn: 'count', format: { decimals: 0, thousands: true } }]).columns;
+  ok('L1b 度量可以自己给显示格式（小数位），计数也可以', JSON.stringify(avgCol.find((c) => c.name === 'a')?.format) === '{"decimals":1}' && JSON.stringify(avgCol.find((c) => c.name === 'c')?.format) === '{"decimals":0,"thousands":true}', avgCol);
+  const fmtBad = [[{ decimals: 9 }, '小数位超出 0～6'], [{ decimals: 1, color: 'red' }, '不认识的键'], ['2', '不是对象'], [{ percent: true, unit: '万' }, '百分比和单位同时给']];
+  const fmtRes = fmtBad.map(([fm, why]) => { try { fmtPlan([{ as: 'a', fn: 'avg', col: 'done', format: fm }]); return [why, 'accepted']; } catch (e) { return [why, e.code]; } });
+  ok('L1b 度量的显示格式写法不对一律 invalid', fmtRes.every(([, c]) => c === 'invalid'), fmtRes);
 
   // 表格的表头不露键名：保存时每一列都要有说明名；渲染时没配的给空（页面写「第 N 列」）
   console.log('表格的列说明名');

@@ -66,6 +66,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install playwright==1.57.0
 - `WM_PROPOSAL_TTL_DAYS`（缺省 `14`：关系的提议（部门负责人、团队负责人、团队认领）超过这么多天没人处理就失效，目标不在了的也失效；每小时收一轮，失效的在提议人那里留 7 天；1～365 的整数，别的值拒绝启动）
 - `WM_ROSTER_STALE_MINUTES`（缺省 `60`：某个节点的团队名册超过这么多分钟没更新，就在管理员的「等你拍板」里列出来；1～10080 的整数，别的值拒绝启动）
 - `WM_WORK_ITEM_STUCK_HOURS`（缺省 `24`：一件事项在已转交、已接单、在做、在等、卡住这几步里，最后一次变动超过这么多小时，就冒给事项交给的团队的负责人，团队没有负责人时冒给管理层，进「等你拍板」的「停太久的事项」；只按自然时间算；不算进角标，`/api/attention` 的 `counts.stuck_count` 单独数；1～720 的整数，别的值拒绝启动）
+- `WM_WORK_ITEM_VERIFY_MATERIAL`（缺省 `off`，只认 `on` / `off`。打开后只为新安排的事项在后台把目标与交付要求冻结到配置的可写 `YGL_HOME`，事项详情在原有读权限下返回 `item.material_id`。缺 CLI 或库时等接入，失败有上限地重交；事项照常建立和人工验收。请把 `YGL_HOME` 配到获准存放这些材料的工作区）
 - `LAYERFS_SERVICE_URL`/`LAYERFS_SERVICE_TOKEN`（LayerFS·缺一即禁用）
 - `LAYERFS_SERVICE_TOKEN_FILE`（LayerFS 令牌文件·设了就以文件为准，不回落到库里或环境变量里的令牌；内容不足 32 字节拒绝启动）
 - `AI_GATEWAY_API_KEY`（`skill_search` 评估模型令牌·缺=工具报错不降级）
@@ -493,6 +494,8 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   a2a-stats.ts（A2A 出站积压的聚合读数：两张出站表按状态计数、最老待发、最近回执时长）
   area.ts（领域：Cordis 服务 `areas`·领域、领域规范的版本（建好不能改、不能删，改规范 = 新加一版、回退 = 移生效指针）、留痕·新建的是 pending-lead·撤领域时同一个写事务里一并撤销 area:<标识> 的没结束的授予（草稿、待核、生效）·撤了只读不删；docs/domains-step1.md·负责人：生效的负责人没有了（收回、到期、本人停用）就退回 pending-lead、有了就回 active，留痕 lead-active / lead-missing·收回最后一位负责人回 409（撤领域除外）·workGate：pending-lead 时不能触发、验收·migrateDepartments：每个部门一个写事务，建同标识领域（source=department），给有生效负责人授予的部门起草 area-lead（待核），旧表不删）
   area-access.ts（第 16 篇第 2 步的领域接入服务：属主按负责人授予设置动作上限，审批事务核当前领域、归属及回避，领域审批单独留痕）
+  bench-report-review-store.ts（报告审阅看板的三张台库附加表：当前报告、流程移动、列设置CAS和只增事件同一事务；四接口见 docs/report-review-board.md）
+  bench-report-subject.ts（报告清单与审阅看板共用的事物显示名提取，原口径不变）
   bench-report.ts（台上的报告：绑定、生成并冻结、清单、读、回应，路由和 MCP 的 report_* 工具都走这一处；维度属于某个领域时只有绑在这个领域的台能用；产出方、回应者由调用方身份定，席位和 MCP 会话记 AI；回应者的位置按回应时生效的授予记；「未处理的反驳」只算人的回应链的链头，报告被更正之后不再算）
   report-compile.ts（报告的编排：第二版或第三版模板 + 台的绑定 + 台库按绑定取回的数 + 输入 + 论断 → 冻结的报告；纯函数，不碰库。由 P0 的技术试验（web/src/report-template/p0.ts）改写：来源（视图版本、视图描述的 sha256、行数）由台库填，不收调用方给的；取不完、列类型不合就拒，不出半份报告；论断的类别、条数照模板，依据指的行要在这份报告里；图像保持既有链接与冻结摘要约束）
   report-body-v3.ts（校验模板第三版平铺正文及白名单指令，冻结时用已校验的数据求值）
@@ -541,6 +544,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   submission-counts.ts（「人提需求」的提交计数：只记通道、有没有登录凭据、认没认出人，按天累计次数，不存内容；提交人票据验得过、验不过的次数）
   task-center.ts（任务中心：任务、事件、总开关、状态迁移）
   work-item.ts（事项与事项日志：Cordis 服务 `workItems`·按迁移表推进状态的唯一入口 `apply`·日志只增不改；听 workbench-events 每写一行事件日志发的 `workbench-event/logged`，在来源的事务里用保存点推进事项，出错不影响来源、按事实种类计数；`backfill()` 从事件表和事件日志补建存量事项，可重跑；只通知（dispatch:false）或未验证来源不新建事项，事件与来源日志保留；已有事项继续按事实追踪，不删除或重置；建事项时记下交给方式（handoff：team / own-seat / lead-directed，存量是 team）、等谁过目（review_by）和指名的席位（directed_seat_id，只认 seatId），都从事件层 recorded 那一行取；建事项时标题取任务中心的任务标题（取不到退到来源坐标）、派给取投递的目标团队，存量里还是自动缺省值的启动时补上；建立人主体 `creator_principal` 只取发布时经身份服务认出、来源已验证的人，认不出就空着，「是不是他的」只认它（`isCreator`），`created_by` 只用于显示（认出提需求人时就是他的主体，认不出才用事件上自填的名字；不拿发布人顶替））
+  work-item-material.ts（新事项目标冻结：开关缺省关，建事项事务登记待办，异步 ygl verify submit；核正文摘要后只存材料编号）
   work-item-attachments.ts（「安排一件事」的附件：只存引用（名字、类型、大小、sha256、落盘路径）；上传、挂到那一次的事件上（只能挂本人上传、还没挂出去的，每件最多 5 个）、按事件列出）
 server/src/routes/    按域分的路由模块，各带一个注册函数（一个文件一行，按文件名排序）：
   a2a-direct.ts（A2A 入站 /a2a/direct：POST 收对端投递（回执分流、入站签名、绑定准入），GET 一律 404）

@@ -1,6 +1,6 @@
 ---
 name: wm-reports
-version: 0.4.4
+version: 0.4.5
 description: 工作台市场报告编写。定义报告维度和模板、绑定台数据、生成冻结报告并回应论断。适用于编写 schema_version 2 或 3 模板、准备生成输入或查找报告入口。
 ---
 
@@ -8,9 +8,15 @@ description: 工作台市场报告编写。定义报告维度和模板、绑定�
 
 按维度、模板、台绑定、生成、回应的顺序做。维度和模板版本在市场，绑定和冻结报告在各自的台。需要授权、复核或停用重绑时，见 [wm-report-governance](../wm-report-governance/SKILL.md)。
 
+## 审阅流程看板（HTTP，不是正式回应）
+
+用有本台报告读权的站内会话 GET /api/bench-views/<台>/report-review，返回共享列、每个维度×事物当前版卡片、can.move/can.edit_columns、列版本updated_at和名称。更正版corrected=true，显示第一列；这是待重看提示，不改报告。可移动者与can.respond相同，改列要台视图管理权。
+
+移动用 POST 同路径/moves，带dimension、subject、report_id、from_column、to_column；409 stale_report或moved_by_other时重读后再处理，不盲目重发。设置列用 PUT /columns，带整组columns和expected_updated_at（来自GET）；删列卡回新首列并记事件。GET /events读最近的移动/删列记录。拖动不等于认可或反驳，正式反馈仍走下文回应入口；新异议不自动移卡。准确契约见仓库 docs/report-review-board.md，前端实现另行交付。
+
 ## 1. 定义维度和模板
 
-用有权的站内会话 POST /api/report-dimensions，填写 id、title 和适用领域的 area。维度先用 GET /api/report-dimensions/<维度> 读当前生效版和模板版本。发版用 POST /api/report-dimensions/<维度>/templates，把模板放在请求的 body 字段，另可写 note。发版追加版本。复核及激活完成后，再读 active_version 确认生效版。
+用有权的站内会话 POST /api/report-dimensions，填写 id、title 和适用领域的 area。维度先用 GET /api/report-dimensions/<维度> 读当前生效版和模板版本。发版用 POST /api/report-dimensions/<维度>/templates，把模板放在请求的 body 字段，另可写 note。发版追加版本。**换模板一步办完（不再需要单独调激活）**：只改版式、判据和某个复核过的版本一样时，发版带 `"activate": true` 直接生效；改了判据的版本先发版，作者以外的有权人复核时带 `"activate": true`，复核通过即生效。要复核而没复核的版本发版带 `activate` 会整笔 409，这一版不发。完成后再读 active_version 确认生效版。
 
 以下模板有一个 orders 槽，生成方填月份、摘要和至少一条结论。槽的 key 用于论断引用数据行，列的类型要和绑定视图的查询结果一致。
 
@@ -427,6 +433,8 @@ v2 的 body 是有 id 的节点数组。第十二次上线起可用 v3：把 sch
   }
 }
 ```
+
+模板换版后，槽（列、类型、键、行数上限）和参数两版一样时，台上的绑定在下次生成时自动跟到新版（追加一个绑定版本），不用重绑；槽或参数变了，生成返回 409 并列出变了的槽，再按下面重绑。
 
 已有绑定时，用当前绑定版本填写 base。请求体只有 base 和 slots，绑定自动对到当前生效的模板，写 template_version 会被拒。更改槽来源遇到 409 时按 [停用与重绑](../wm-data-views/SKILL.md#保持报告绑定有效) 处理。生成前核生效模板和当前绑定是否对应。
 

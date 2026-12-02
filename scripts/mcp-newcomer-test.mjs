@@ -131,12 +131,13 @@ try {
         for (const k of ['ticket_for_id', 'max_uses', 'revoke_ticket']) delete c.input_schema.properties[k];
         return c;
       },
-      // dataset_query：查询描述加了 current_only；#1118 第 1 项：group 的一项可以写分段对象、度量可以带 where
+      // dataset_query：查询描述加了 current_only、分段对象、条件 where 和度量 format
       dataset_query: (t) => {
         const c = JSON.parse(J(t)), q = c.input_schema.properties.query.properties;
         delete q.current_only;
         q.group = { type: 'array', items: { type: 'string' }, description: '按哪些列分组' };
         delete q.measures.items.properties.where;
+        delete q.measures.items.properties.format;
         return c;
       },
       view_put: (t) => {

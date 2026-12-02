@@ -5,11 +5,32 @@
  * 这些工具都**必须限定到台**：授予按「会话 × 台 × 工具」记，读也一样；不带台的授予不存在。
  */
 import { RECORDS_LIMITS, VIEW_DOC_CONTRACT } from './bench-views.ts';
+import { CURRENCY_RE, MAX_FRACTION_DIGITS, UNIT_DIVISORS } from './value-format.ts';
 
 type Schema = Record<string, unknown>;
 export interface BenchToolDef { name: string; description: string; category: 'read' | 'write'; benchScoped: true; inputSchema: Schema }
 
 const BENCH = { type: 'string', description: '台的标识' };
+/**
+ * 数字显示格式（度量的 format，写法同数据集列的 format）：机器契约写出已知键、类型、界限和互斥，取自 value-format.ts 的同一份常量（#1198 评审 R1）。
+ * 服务端 columnNumberSpec 是权威；percent 为 true、currency、unit 三者至多一个。
+ */
+const NUMBER_FORMAT: Schema = {
+  type: 'object', additionalProperties: false,
+  description: '显示格式，写法同数据集列的 format（如 { "decimals": 1 }）；写了盖过从原列沿用的。percent 为 true、currency、unit 三者至多一个',
+  properties: {
+    decimals: { type: 'integer', minimum: 0, maximum: MAX_FRACTION_DIGITS, description: '固定小数位' },
+    thousands: { type: 'boolean', description: '千分位（缺省是）' },
+    percent: { type: 'boolean', description: '值 ×100 加 %' },
+    currency: { type: 'string', pattern: CURRENCY_RE.source, description: '币种，三个大写字母' },
+    unit: { type: 'string', enum: Object.keys(UNIT_DIVISORS), description: '单位' },
+  },
+  not: { anyOf: [
+    { required: ['currency', 'unit'] },
+    { required: ['percent', 'currency'], properties: { percent: { const: true } } },
+    { required: ['percent', 'unit'], properties: { percent: { const: true } } },
+  ] },
+};
 const DATASET = { type: 'string', description: '数据集名' };
 const NOTE = { type: 'string', description: '一句说明' };
 const IDEM = { type: 'string', description: '幂等键：8～128 个可见 ASCII 字符。超时、断线后带同一个键重发，不会写两遍' };
@@ -62,6 +83,7 @@ const QUERY: Schema = {
           as: { type: 'string', description: '结果列的别名（必填，小写字母开头）' },
           label: { type: 'string', description: '显示名' },
           where: { type: 'array', items: FILTER_ITEM, description: '只对满足这些条件的行算（写法同 filter，可引用 $参数）：比如条件计数 { fn: "count", where: [...] }' },
+          format: NUMBER_FORMAT,
         },
       },
     },
@@ -97,17 +119,32 @@ const DEFINITION: Schema = {
 
 /** #763 view_put 的 doc 参数：块类型、必填、上限全部从 bench-views.ts 的 VIEW_DOC_CONTRACT 生成（同一份来源）；字段语义见各分支描述与技能。服务端校验是权威，这份描述不许比它松——scripts/bench-view-contract-test.mjs 钉住同构。 */
 const TONE_RULES: Schema = { type: 'array', maxItems: 2, description: '按值着色，最多 2 条：{ col, op, value, tone }，tone 只有 danger / warning / success', items: { type: 'object' } };
+/** #1118 第 1 项 1b：柱状图、下拉也收 value_labels（写法同表格）。机器契约写出完整形状与静态界限，取自 VIEW_DOC_CONTRACT.valueLabels（校验同一份，#1198 评审 R1）；
+ *  键是不是查询输出列、筛选字段名，要看运行时的查询，仍由服务端核 */
+const VLL = VIEW_DOC_CONTRACT.valueLabels;
+const LABEL_TEXT: Schema = { type: 'string', minLength: 1, maxLength: VLL.textMax, pattern: '\\S', description: `1～${VLL.textMax} 个字符（按 Unicode 字符计，emoji 算 1 个），不能全是空白` };
+const AXIS_LABELS: Schema = {
+  type: 'object', maxProperties: VLL.columnsMax,
+  description: '列名（下拉是字段名）→ 取值 → 说法（一段文字，或 { text, tone }）；页面照说法显示，分组和选中的值仍是原值',
+  additionalProperties: {
+    type: 'object', minProperties: 1, maxProperties: VLL.valuesMax, propertyNames: { maxLength: VLL.valueMax },
+    additionalProperties: { oneOf: [
+      LABEL_TEXT,
+      { type: 'object', additionalProperties: false, required: ['text'], properties: { text: LABEL_TEXT, tone: { type: 'string', enum: [...VLL.tones] } } },
+    ] },
+  },
+};
 /** 记录卡链接两种写法（#1118）：来源网址 { col, label } 或台内跳转 { view, params?, label }，二者必须且只能取其一（additionalProperties 禁另一写法的键）；params 项数取契约常量 */
 const RECORD_LINK_BRANCHES: Schema[] = [
   { type: 'object', required: ['col', 'label'], additionalProperties: false, properties: { col: { type: 'string', description: '来源网址写法：值是网址的文本列（只认 http(s)）' }, label: { type: 'string', minLength: 1, maxLength: RECORDS_LIMITS.linkLabel, description: '卡片上显示的字（12 字以内），比如「查看依据」「看明细」' } } },
   { type: 'object', required: ['view', 'label'], additionalProperties: false, properties: { view: { type: 'string', description: '台内跳转写法：本视图描述里另一份视图的 key' }, params: { type: 'object', minProperties: 1, maxProperties: RECORDS_LIMITS.linkParams, additionalProperties: { type: 'string' }, description: '台内跳转带的筛选：目标视图筛选栏字段名 → 本块查询的输出列（取这一行的值）' }, label: { type: 'string', minLength: 1, maxLength: RECORDS_LIMITS.linkLabel, description: '卡片上显示的字（12 字以内），比如「查看依据」「看明细」' } } },
 ];
 const BLOCK_BRANCH_PROPS: Record<string, Record<string, Schema>> = {
-  'filter-bar': { fields: { type: 'array', minItems: 1, maxItems: VIEW_DOC_CONTRACT.filterFieldsMax, description: '筛选字段 { name, kind: month/date/select/search, label?, default?, options? }；查询里用 $名字 引用；只有 select 给 options（一组文本，或 { dataset, col }）', items: { type: 'object' } } },
+  'filter-bar': { value_labels: AXIS_LABELS, fields: { type: 'array', minItems: 1, maxItems: VIEW_DOC_CONTRACT.filterFieldsMax, description: '筛选字段 { name, kind: month/date/select/search, label?, default?, options? }；查询里用 $名字 引用；只有 select 给 options（一组文本，或 { dataset, col }）', items: { type: 'object' } } },
   stat: { query: QUERY, value: { description: '查询的一个输出列；或本台引用 { var: 键名 }（此时不写 query）' }, unit: { type: 'string', description: '单位（12 字以内）' }, tone_rules: TONE_RULES },
   table: { query: QUERY, columns: { type: 'array', items: { type: 'string' }, description: '显示哪些输出列（不写是全部）' }, page_size: { type: 'integer', minimum: 5, maximum: 200 }, value_labels: { type: 'object', description: '列名 → 取值 → 说法（一段文字，或 { text, tone }）' }, column_labels: { type: 'object', description: '列名 → 说明名；每列要有说明名（或数据集列定义里的 label）' } },
   records: { query: QUERY, title_col: { type: 'string', description: '卡片标题列' }, badges: { type: 'array', maxItems: 3, items: { type: 'string' }, description: '0～3 列，显示成徽标（说法走 value_labels）' }, fields: { type: 'array', maxItems: 8, items: { type: 'string' }, description: '主要字段，0～8 列，一直可见' }, details: { type: 'array', maxItems: 12, items: { type: 'string' }, description: '次要字段，0～12 列，收在「展开」里' }, date_col: { type: 'string', description: '日期或时间列' }, links: { type: 'array', maxItems: 3, items: { oneOf: RECORD_LINK_BRANCHES }, description: '链接：来源网址 { col, label }，或跳到本台另一份视图并带上这一行的筛选 { view, params?, label }；卡片上只显示 label、不露网址' }, page_size: { type: 'integer', minimum: 5, maximum: 200 }, value_labels: { type: 'object', description: '列名 → 取值 → 说法（一段文字，或 { text, tone }）' }, column_labels: { type: 'object', description: '列名 → 说明名；每列要有说明名（或数据集列定义里的 label）' }, empty_text: { type: 'string', description: '没有记录时的说法（32 字以内）' } },
-  bar: { query: QUERY, x: { type: 'string', description: '分类列' }, y: { type: 'array', items: { type: 'string' }, description: '1～12 个数值列' }, series: { type: 'string', description: '拆系列的列（不和多个 y 同用）' }, stacked: { type: 'boolean' }, horizontal: { type: 'boolean' }, tone_rules: TONE_RULES },
+  bar: { query: QUERY, value_labels: AXIS_LABELS, x: { type: 'string', description: '分类列' }, y: { type: 'array', items: { type: 'string' }, description: '1～12 个数值列' }, series: { type: 'string', description: '拆系列的列（不和多个 y 同用）' }, stacked: { type: 'boolean' }, horizontal: { type: 'boolean' }, tone_rules: TONE_RULES },
   line: { query: QUERY, x: { type: 'string', description: '横轴列（通常是时间）' }, y: { type: 'array', items: { type: 'string' }, description: '1～12 个数值列' }, series: { type: 'string', description: '拆系列的列（不和多个 y 同用）' }, area: { type: 'boolean' } },
   pie: { query: QUERY, label: { type: 'string', description: '分类列' }, value: { type: 'string', description: '数值列' }, donut: { type: 'boolean' } },
   progress: { query: QUERY, value: { description: '数值输出列，或本台引用 { var: 键名 }' }, total: { description: '数值输出列、大于 0 的数字，或本台引用 { var: 键名 }' } },

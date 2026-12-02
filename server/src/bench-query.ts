@@ -11,6 +11,7 @@
  * 这个文件运行时不引用 db.ts（只引用类型），所以引用它不会顺带打开主库。
  */
 import type { BenchColumnType } from './db.ts';
+import { columnNumberSpec } from './value-format.ts';
 
 export const BENCH_LIMITS = {
   datasets: 50, columns: 60, keyColumns: 8, rows: 50_000, rowsPerWrite: 5_000, textChars: 10_000,
@@ -340,18 +341,21 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
       const at = `measures 第 ${i + 1} 项`;
       if (!isObj(m)) invalid(`${at} 须为对象`);
       const mo = m as Record<string, unknown>;
-      onlyKeys(mo, ['as', 'fn', 'col', 'label', 'where'], at);
+      onlyKeys(mo, ['as', 'fn', 'col', 'label', 'where', 'format'], at);
       // 条件度量（#1118 第 1 项）：where 和 filter 同一套写法，只对满足条件的行算；引用的参数没给时这一条不生效
       const condSql: string[] = [], condArgs: unknown[] = [];
       if (mo.where !== undefined) compileConds(mo.where, `${at} 的 where`, condSql, condArgs);
       const when = condSql.length ? condSql.join(' AND ') : null;
       const on = (x: string) => when ? `CASE WHEN ${when} THEN ${x} END` : x;
+      // #1118 第 1 项 1b：度量可以自己给显示格式（比如小数位 { decimals: 1 }），盖过从原列沿用的；写法同列定义的 format
+      let ownFormat: ColumnFormat | undefined;
+      if (mo.format !== undefined) { const f = columnNumberSpec(mo.format); if (!f.ok) invalid(`${at}：${f.error}`); ownFormat = mo.format as ColumnFormat; }
       if (typeof mo.as !== 'string' || !NAME_RE.test(mo.as)) invalid(`${at}：as 须为别名（小写字母开头，字母、数字、下划线）`);
       if (columns.some((c) => c.name === mo.as)) invalid(`${at}：别名 ${String(mo.as)} 和别的输出列重名`);
       if (typeof mo.fn !== 'string' || !FNS.includes(mo.fn)) invalid(`${at}：fn 须为 ${FNS.join(' / ')}`);
       if (mo.label !== undefined && (typeof mo.label !== 'string' || mo.label.length > 64)) invalid(`${at}：label 须为 64 个字符以内的文本`);
       const fn = mo.fn as string, label = (mo.label as string) || (mo.as as string), labeled = !!mo.label;
-      if (fn === 'count' && mo.col === undefined) { selects.push(`COUNT(${when ? on('1') : '*'}) AS ${quoted(mo.as as string)}`); selArgs.push(...condArgs); columns.push({ name: mo.as as string, type: 'integer', label, role: 'measure', labeled }); return; }
+      if (fn === 'count' && mo.col === undefined) { selects.push(`COUNT(${when ? on('1') : '*'}) AS ${quoted(mo.as as string)}`); selArgs.push(...condArgs); columns.push({ name: mo.as as string, type: 'integer', label, role: 'measure', labeled, ...(ownFormat ? { format: ownFormat } : {}) }); return; }
       const c = colOf(mo.col, at), col = physCol(c.name);
       if ((fn === 'sum' || fn === 'avg') && c.type !== 'integer' && c.type !== 'decimal') invalid(`${at}：${fn} 只用于整数列和小数列`);
       if ((fn === 'min' || fn === 'max') && c.type === 'boolean') invalid(`${at}：${fn} 不用于布尔列`);
@@ -363,7 +367,7 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
       // #1095 合计、平均、最小、最大和原列同一个量纲：沿用原列的格式；计数不沿用
       const inheritsFormat = fn === 'sum' || fn === 'avg' || fn === 'min' || fn === 'max';
       columns.push({ name: mo.as as string, type, label, role: 'measure', labeled,
-        ...(inheritsFormat && c.format ? { format: c.format } : {}),
+        ...(ownFormat ? { format: ownFormat } : inheritsFormat && c.format ? { format: c.format } : {}),
         ...(inheritsFormat && c.scale !== undefined ? { scale: c.scale } : {}) });
     });
   } else {

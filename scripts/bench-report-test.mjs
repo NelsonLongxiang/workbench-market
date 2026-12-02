@@ -11,9 +11,12 @@
  *   G4 （#8）论断：条数不在模板范围内、类别不认识、正文空、依据指报告里没有的行：400；合格的冻结下来，claim_key 是「类别-序号」
  *   G5 （#9）生成之后台里数据变了、视图改了版：已冻结的报告逐字不变；再生成一份，来源的视图版本、哈希、行数都不同
  *   G6 更正：supersedes 接链头成；接已经被更正过的 409；接别的事物 409；清单里标被谁更正了
+ *   G7i（#1194 增量复评）换版后更正链 404/409 不留绑定、报告、论断
+ *   G7e–h（#1194 评审）绑定引用的字段被删 409 不续绑；被拒的生成不写绑定；并发生成只续一版；参数变了 409
+ *   G7 （#1118 第 3 项）发版/复核带 activate 一步生效（要复核的整笔 409 不发）；槽和参数没变时绑定自动跟到新版，槽变了 409 列出变了的槽；
+ *   G7 旧说明：模板换了版本（判据类、复核后生效）：旧绑定生成 409，要重新绑
  *   D1 （#1118 第 4 项）试算 dry_run: true：200、没有编号、带样稿和论断；报告表、论断表、清单都不变；重复试算一致；不合格的试算照常 400；
  *      更正链照正式那一套核（分叉 409、不存在 404、接链头成）；dry_run 写法不对 400；没权限的照样 403；试算之后正式生成的编号接着上一份
- *   G7 模板换了版本（判据类、复核后生效）：旧绑定生成 409，要重新绑
  *   G8 读：管理层读得到清单和单份；普通员工 403；没登录 401；不存在的 404
  *   L1 （#1118 第 2 项）报告清单不再手填（#1197 评审：导出、行详情同受报告读权限；出报告推进变更游标）：只读系统数据集 _reports 一份报告一行（结论、下一步、层、被谁更正）；出报告自动多一行；不能读报告的人看不到；不能做表单、不能被报告绑定
  *   P1（#994）真实写路径建出来的台库：报告族 15 条只增守护全部在位（只读核账，server/src/services/bench-report-guards.ts）
@@ -36,6 +39,7 @@
  *
  *   node scripts/bench-report-test.mjs
  */
+import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
 import { request as httpRequest, createServer as createHttpServer } from 'node:http';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
@@ -311,18 +315,111 @@ try {
       'D1 试算之后正式生成：201，编号紧接试算前的最后一份（试算没有占号），清单多一份', { real: real.status, id: real.json?.report?.id, max: before.reports.max });
   }
 
-  console.log('G7 模板换版');
+  console.log('G7 模板换版（#1118 第 3 项：一步生效、槽不变绑定自动跟上）');
   {
-    const t2 = await pub('monthly', { body: tpl({ claims: [{ kind: 'conclusion', label: '结论', min: 1, max: 1 }] }) });
-    await srv.call('POST', '/api/report-dimensions/monthly/templates/2/review', { ...sys, body: {} });
-    const ac2 = await cli('POST', '/api/report-dimensions/monthly/activate', { version: 2 });
-    const stale = await gen(boss, G({ subject: 'card:synth-orders@2026-11d' }));
-    const staleRebind = await bind(boss, BINDING, 3); // 保存视图已自动续版，旧 base 必须继续冲突。
-    const currentBinding = (await bv(boss, 'GET', '/synth-orders/reports/monthly/binding')).json?.binding;
-    const rebind = await bind(boss, BINDING, currentBinding.version);
-    const ok = await gen(boss, G({ subject: 'card:synth-orders@2026-11d' }));
-    check(t2.status === 201 && ac2.status === 200 && stale.status === 409 && staleRebind.status === 409 && rebind.status === 200 && rebind.json?.binding?.version === currentBinding.version + 1 && rebind.json?.binding?.template_version === 2 && ok.status === 201 && ok.json?.report?.template_version === 2,
-      'G7 模板换到第 2 版后，照第 1 版绑的生成 409；重新绑（第 2 版绑定）之后生成成，报告记模板第 2 版', { t2: t2.status, ac2: ac2.status, stale: stale.text?.slice(0, 160), rebind: rebind.status, ok: ok.status });
+    const tplStatus = async (v) => (await srv.call('GET', `/api/report-dimensions/monthly/templates/${v}`, boss)).status;
+    const pubBy = (opts, body) => srv.call('POST', '/api/report-dimensions/monthly/templates', { ...opts, body });
+    const bindingNow = async () => (await bv(boss, 'GET', '/synth-orders/reports/monthly/binding')).json?.binding;
+    const v2body = tpl({ claims: [{ kind: 'conclusion', label: '结论', min: 1, max: 1 }] });
+    // 另一个人（sys）先发判据变了的第 2 版、不生效；boss（属主）再发同判据的一版并带 activate：作者不只他一个，属主豁免不适用、也没人复核过——
+    // 整笔 409，第 3 版没写进去
+    const t2 = await pubBy(sys, { body: v2body });
+    const t2a = await pub('monthly', { body: v2body, activate: true });
+    const v3Missing = await tplStatus(3);
+    const badFlag = await pub('monthly', { body: v2body, activate: 'yes' });
+    const activeBefore = (await srv.call('GET', '/api/report-dimensions/monthly', boss)).json?.dimension?.active_version;
+    // 复核带 activate：boss 不是第 2 版的作者，复核通过即生效
+    const rv2 = await srv.call('POST', '/api/report-dimensions/monthly/templates/2/review', { ...boss, body: { activate: true } });
+    check(t2.status === 201 && t2.json?.template?.version === 2 && !t2.json?.dimension && t2a.status === 409 && /report_template_unreviewed/.test(t2a.text) && v3Missing === 404 && badFlag.status === 400
+        && activeBefore === 1 && rv2.status === 200 && rv2.json?.dimension?.active_version === 2,
+      'G7a 判据变了、没人复核的版本发版带 activate：409，这一版没发（第 3 版不存在），生效版不动；activate 写法不对 400；作者以外的人复核带 activate：复核通过即生效（第 2 版）', { t2: t2.status, t2a: t2a.text?.slice(0, 160), v3Missing, badFlag: badFlag.status, activeBefore, rv2: rv2.text?.slice(0, 160) });
+    // 槽和参数没变：照第 1 版绑的直接生成，绑定自动跟到第 2 版（追加一版、记生成的人）
+    const b1 = await bindingNow();
+    const carried = await gen(boss, G({ subject: 'card:synth-orders@2026-11d' }));
+    const b2 = await bindingNow();
+    const again = await gen(boss, G({ subject: 'card:synth-orders@2026-11e' }));
+    const b2b = await bindingNow();
+    check(b1?.template_version === 1 && carried.status === 201 && carried.json?.report?.template_version === 2 && b2?.version === b1.version + 1 && b2?.template_version === 2
+        && JSON.stringify(b2?.slots) === JSON.stringify(b1?.slots) && carried.json?.report?.binding_version === b2.version && again.status === 201 && b2b?.version === b2.version,
+      'G7b 模板换版但槽和参数没变：不用重绑，生成成（报告记模板第 2 版），绑定自动追加一版跟到第 2 版、槽原样；再生成不再追加', { b1: b1?.version, carried: carried.text?.slice(0, 160), b2: [b2?.version, b2?.template_version], b2b: b2b?.version });
+    // 只改版式（判据和复核过的第 2 版一样）：发版带 activate 一步生效
+    const t3 = await pubBy(sys, { body: { ...v2body, title: '合成·月度经营（新版式）' }, activate: true });
+    const g3 = await gen(boss, G({ subject: 'card:synth-orders@2026-11f' }));
+    check(t3.status === 201 && t3.json?.template?.kind === 'layout' && t3.json?.dimension?.active_version === 3 && g3.status === 201 && g3.json?.report?.template_version === 3,
+      'G7c 只改版式的版本：发版带 activate 一步生效（不用另调激活），随后生成记模板第 3 版', { t3: t3.text?.slice(0, 200), g3: g3.status });
+    // 槽变了：要重绑，逐项列出变了的槽；重绑之后照常
+    const v4body = tpl({ claims: [{ kind: 'conclusion', label: '结论', min: 1, max: 1 }], slots: { orders: { ...v2body.slots.orders, max_rows: 4 } } });
+    const t4 = await pub('monthly', { body: v4body });
+    const rv4 = await srv.call('POST', `/api/report-dimensions/monthly/templates/${t4.json?.template?.version}/review`, { ...sys, body: { activate: true } });
+    const bBefore4 = await bindingNow();
+    const stale = await gen(boss, G({ subject: 'card:synth-orders@2026-11g' }));
+    const bAfter4 = await bindingNow();
+    const rebind = await bind(boss, BINDING, bAfter4.version);
+    const ok = await gen(boss, G({ subject: 'card:synth-orders@2026-11g' }));
+    check(t4.status === 201 && rv4.json?.dimension?.active_version === 4 && stale.status === 409 && /report_binding_slots_changed/.test(stale.text) && /槽 orders/.test(stale.text)
+        && bAfter4?.version === bBefore4?.version && rebind.status === 200 && rebind.json?.binding?.template_version === 4 && ok.status === 201 && ok.json?.report?.template_version === 4,
+      'G7d 槽变了（行数上限）：生成 409，列出「槽 orders」，绑定不动；重新绑之后生成成，记模板第 4 版', { t4: t4.status, rv4: rv4.status, stale: stale.text?.slice(0, 200), rebind: rebind.status, ok: ok.status });
+    // ---- #1194 评审修改：以下各步都用和第 4 版同判据的版本（作者同第 4 版，复核仍是作者以外的人），最后回到和第 4 版等价的状态 ----
+    const activeNow = async () => (await srv.call('GET', '/api/report-dimensions/monthly', boss)).json?.dimension?.active_version;
+    // R2：绑定的参数引用模板字段 subject_name；新版去掉这个字段（只改字段，不动判据）——不续绑，409 列出「字段 subject_name（删了）」
+    const fieldBind = { orders: { ...BINDING.orders, params: { month: { ref: { scope: 'field', name: 'subject_name' } } } } };
+    const fb = await bind(boss, fieldBind, (await bindingNow()).version);
+    const t5 = await pub('monthly', { body: { ...v4body, fields: { summary: v4body.fields.summary } }, activate: true });
+    const before5 = await bindingNow();
+    const stale5 = await gen(boss, G({ subject: 'card:synth-orders@r2' }));
+    const after5 = await bindingNow();
+    check(fb.status === 200 && t5.status === 201 && t5.json?.dimension?.active_version === await activeNow() && stale5.status === 409 && /report_binding_slots_changed/.test(stale5.text) && /字段 subject_name（删了）/.test(stale5.text)
+        && after5?.version === before5?.version && after5?.template_version === before5?.template_version,
+      'G7e（#1194 R2）绑定引用的模板字段在新版被删：生成 409 列出「字段 subject_name（删了）」，不写出新绑定版本', { fb: fb.status, t5: t5.status, stale5: stale5.text?.slice(0, 200), before5: before5?.version, after5: after5?.version });
+    const rb5 = await bind(boss, BINDING, after5.version);
+    // R1：再换一版（和第 4 版一样）；先发一个被拒的生成——绑定不变；再发合格的——恰好续一版
+    const t6 = await pub('monthly', { body: v4body, activate: true });
+    const b6a = await bindingNow();
+    // 合 #1193 后（两边都改 generateReport）：换版后的试算照新版核、200，不写绑定版本（#1194 评审非阻断）
+    const dry6 = await gen(boss, G({ subject: 'card:synth-orders@r1dry', dry_run: true }));
+    const b6d = await bindingNow();
+    check(dry6.status === 200 && dry6.json?.dry_run === true && b6d?.version === b6a?.version && b6d?.template_version === b6a?.template_version && dry6.json?.report?.binding_version === b6a?.version,
+      'G7f 换版后的试算：200、照新版出样稿，不写绑定版本（样稿记旧绑定版本号）', { dry6: dry6.status, b6a: b6a?.version, b6d: [b6d?.version, b6d?.template_version] });
+    const bad6 = await gen(boss, G({ subject: 'card:synth-orders@r1bad', claims: [] }));
+    const b6b = await bindingNow();
+    const ok6 = await gen(boss, G({ subject: 'card:synth-orders@r1ok' }));
+    const b6c = await bindingNow();
+    check(rb5.status === 200 && t6.status === 201 && bad6.status === 400 && b6b?.version === b6a?.version && b6b?.template_version === b6a?.template_version
+        && ok6.status === 201 && b6c?.version === b6a.version + 1 && b6c?.template_version === t6.json?.dimension?.active_version && ok6.json?.report?.binding_version === b6c.version,
+      'G7f（#1194 R1）换版后被拒的生成（论断条数不合 400）不写绑定版本；之后合格的生成才续一版', { bad6: bad6.status, b6a: b6a?.version, b6b: b6b?.version, ok6: ok6.status, b6c: [b6c?.version, b6c?.template_version] });
+    // R3：再换一版后同时发 3 个生成：都 201，绑定只续一版，三份报告记同一个绑定版本
+    const t7 = await pub('monthly', { body: { ...v4body, title: '合成·月度经营（并发）' }, activate: true });
+    const b7a = await bindingNow();
+    const conc = await Promise.all(['a', 'b', 'c'].map((x) => gen(boss, G({ subject: `card:synth-orders@r3${x}` }))));
+    const b7b = await bindingNow();
+    check(t7.status === 201 && conc.every((r) => r.status === 201) && b7b?.version === b7a.version + 1 && conc.every((r) => r.json?.report?.binding_version === b7b.version),
+      'G7g（#1194 R3）换版后 3 个并发生成都成功：绑定只续一版，三份报告记同一个绑定版本', { t7: t7.status, conc: conc.map((r) => r.status), b7a: b7a?.version, b7b: b7b?.version, bv: conc.map((r) => r.json?.report?.binding_version) });
+    // R1 续（#1194 增量复评）：换版后正式更正被拒（不存在的报告 404、已不是链头 409）——续绑和写报告同一个事务，报告、论断、绑定都不变；
+    // 合格的更正才续一版。原先续绑先提交、更正链在写报告的事务里才核，这两种拒绝各留下一版绑定
+    const counts = () => { const d = new DatabaseSync(join(srv.data, 'bench-stores', 'synth-orders.sqlite'), { readOnly: true }); try { return { reports: d.prepare('SELECT COUNT(*) AS n FROM bs_reports').get().n, claims: d.prepare('SELECT COUNT(*) AS n FROM bs_report_claims').get().n }; } finally { d.close(); } };
+    const head1 = await gen(boss, G({ subject: 'card:synth-orders@chain' }));
+    const head2 = await gen(boss, G({ subject: 'card:synth-orders@chain', supersedes: head1.json?.report?.id }));
+    const t10 = await pub('monthly', { body: { ...v4body, title: '合成·月度经营（更正链）' }, activate: true });
+    const b10a = await bindingNow(), c10a = counts();
+    const ghost10 = await gen(boss, G({ subject: 'card:synth-orders@chain', supersedes: 2147483647 }));
+    const stale10 = await gen(boss, G({ subject: 'card:synth-orders@chain', supersedes: head1.json?.report?.id }));
+    const b10b = await bindingNow(), c10b = counts();
+    const ok10 = await gen(boss, G({ subject: 'card:synth-orders@chain', supersedes: head2.json?.report?.id }));
+    const b10c = await bindingNow();
+    check(head1.status === 201 && head2.status === 201 && t10.status === 201 && ghost10.status === 404 && stale10.status === 409
+        && b10b?.version === b10a?.version && b10b?.template_version === b10a?.template_version && JSON.stringify(c10b) === JSON.stringify(c10a)
+        && ok10.status === 201 && b10c?.version === b10a.version + 1 && b10c?.template_version === t10.json?.dimension?.active_version && ok10.json?.report?.binding_version === b10c.version && ok10.json?.report?.supersedes === head2.json?.report?.id,
+      'G7i（#1194 增量复评 R1）换版后更正不存在的报告 404、更正已不是链头的 409：报告、论断、绑定都不变；合格的更正才续一版', { head: [head1.status, head2.status], t10: t10.status, ghost10: ghost10.status, stale10: stale10.status, b10: [b10a?.version, b10b?.version, b10c?.version], c10a, c10b, ok10: ok10.status });
+    // 非阻断补测：参数变了要重绑（判据变了，作者以外的人复核带 activate 生效），绑定不动；回到第 4 版的写法后照常续绑
+    const t8 = await pubBy(sys, { body: { ...v4body, parameters: { period: { type: 'month', required: false } } } });
+    const rv8 = await srv.call('POST', `/api/report-dimensions/monthly/templates/${t8.json?.template?.version}/review`, { ...boss, body: { activate: true } });
+    const b8a = await bindingNow();
+    const stale8 = await gen(boss, G({ subject: 'card:synth-orders@params' }));
+    const b8b = await bindingNow();
+    const t9 = await pub('monthly', { body: v4body, activate: true });
+    const ok9 = await gen(boss, G({ subject: 'card:synth-orders@back' }));
+    check(t8.status === 201 && rv8.status === 200 && stale8.status === 409 && /参数/.test(stale8.text) && b8b?.version === b8a?.version && t9.status === 201 && ok9.status === 201 && ok9.json?.report?.template_version === t9.json?.dimension?.active_version,
+      'G7h 参数变了：生成 409 列出「参数」，绑定不动；换回和第 4 版一样的版本后，绑定照常续上', { t8: t8.status, rv8: rv8.text?.slice(0, 120), stale8: stale8.text?.slice(0, 160), t9: t9.status, ok9: ok9.status });
   }
 
   console.log('G8 读');
@@ -1311,6 +1408,180 @@ try {
     const after = dbList().length;
     check(formPut.status === 400 && /系统数据集/.test(formPut.text) && badBind.status >= 400 && badBind.status < 500 && after === want1.length + 5,
       'L1 系统数据集只读：视图里拿它做表单保存时拒（400）；报告绑定不能取它的块（不让报告读报告清单）；报告表没有因此多写', { formPut: `${formPut.status} ${formPut.text?.slice(0, 120)}`, badBind: `${badBind.status} ${badBind.text?.slice(0, 120)}`, after });
+  }
+
+  // guard-kit 的 db.ts 已在上面的 P1 合同核对中隔离加载；复用同一 kit 与该合成主库。
+  // 公共 HTTP 不能确定地停在提交过期点，这里直接核真实核心事务，读 SQLite schema 不碰缓存私有字段。
+  {
+    const { db: authority, benchSqlKit } = await import(pathToFileURL(join(ROOT, 'server/src/db.ts')).href);
+    const { BenchHost } = await import(pathToFileURL(join(ROOT, 'server/src/services/bench-store-core.ts')).href);
+    const { captureBenchStorageFence } = await import(pathToFileURL(join(ROOT, 'server/src/services/bench-registry.ts')).href);
+    const base = join(OUT, 'review-first-read'), slug = 'synthetic-review-rollback';
+    mkdirSync(base, { recursive: true });
+    authority.prepare('INSERT INTO bench_views(slug, title, created_by, created_at) VALUES (?, ?, ?, ?)').run(slug, '合成首读恢复', 'fixture', Date.now());
+    const host = new BenchHost(base, benchSqlKit('sqlite'), {}, join(OUT, 'guard-kit', 'workbench-market.db'));
+    const tables = ['report_review_columns', 'report_review_events', 'report_review_states'];
+    const schema = () => {
+      const ro = new DatabaseSync(join(base, slug + '.sqlite'), { readOnly: true });
+      try { return ro.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?, ?) ORDER BY name").all(...tables).map(r => r.name); }
+      finally { ro.close(); }
+    };
+    let failure;
+    try {
+      const handle = await host.store(slug); // 两次读取一直持有它，不关闭/重开来掩盖 readiness 缓存。
+      assert.deepEqual(schema(), [], '首次读取前不存在审阅表');
+      await assert.rejects(handle.reportReviewGet(Date.now(), { ...captureBenchStorageFence(), expiresAt: 0 }),
+        e => e.code === 'conflict' && /授予已到期/.test(e.message), '必须在事务提交前的过期检查拒绝，而非提前判权失败');
+      assert.deepEqual(schema(), [], '首读延迟 DDL 随过期事务全部回滚');
+      const board = await handle.reportReviewGet(Date.now(), { ...captureBenchStorageFence(), expiresAt: Date.now() + 60000 });
+      assert.deepEqual(schema(), tables, '同句柄恢复后重建三张审阅表');
+      assert.deepEqual(board.columns.map(c => c.name), ['待看', '审阅中', '有异议', '已认可']);
+      assert.deepEqual(board.cards, []);
+      const again = await handle.reportReviewGet(Date.now(), captureBenchStorageFence());
+      assert.deepEqual(again.columns, board.columns, '成功后再读不重复建默认列');
+      assert.equal(again.updated_at, board.updated_at);
+    } catch (e) { failure = e; }
+    finally { await host.closeAll(); }
+    check(!failure, 'B0 首读DDL因提交围栏过期回滚后，同句柄用有效围栏恢复schema与四默认列', failure?.stack ?? '');
+  }
+
+  console.log('B1 报告审阅看板（独立流程，不改报告/论断/回应）');
+  {
+    const root = '/synth-orders/report-review';
+    const board = (as = boss) => bv(as, 'GET', root);
+    const moving = (body, as = boss) => bv(as, 'POST', root + '/moves', body);
+    const columns = (body, as = boss) => bv(as, 'PUT', root + '/columns', body);
+    const events = () => bv(boss, 'GET', root + '/events');
+    const observe = () => { const d = new DatabaseSync(join(srv.data, 'bench-stores', 'synth-orders.sqlite'), { readOnly: true }); try {
+      return { reports: d.prepare('SELECT COUNT(*) AS n FROM bs_reports').get().n, claims: d.prepare('SELECT COUNT(*) AS n FROM bs_report_claims').get().n, responses: d.prepare('SELECT COUNT(*) AS n FROM bs_report_responses').get().n };
+    } finally { d.close(); } };
+    const [b0, b0b] = await Promise.all([board(), board()]);
+    const C = b0.json?.columns ?? [];
+    const target = b0.json?.cards?.[0];
+    if (!target || C.length !== 4) throw Error('审阅看板准备失败：' + b0.text.slice(0, 250));
+    const mv = (extra = {}) => ({ dimension: target.dimension_id, subject: target.subject, report_id: target.report_id, from_column: C[0].id, to_column: C[1].id, ...extra });
+    check(b0.status === 200 && b0b.status === 200 && C.map(c => c.name).join() === '待看,审阅中,有异议,已认可'
+        && b0.json.updated_at === b0b.json.updated_at && b0.json.cards.every(c => c.column_id === C[0].id && !c.corrected)
+        && new Set(b0.json.cards.map(c => c.dimension_id + ':' + c.subject)).size === b0.json.cards.length
+        && b0.json.can.move && b0.json.can.edit_columns && Object.hasOwn(b0.json.names.dimensions, target.dimension_id),
+      'B1 首读并发只建四默认列、每个维度×事物一张当前版卡；同报告读权且给名称、can', b0.json);
+    const noRights = who(SESSIONS.noAdminFlag);
+    const anonymous = await bv({ headers: REMOTE }, 'GET', root);
+    const denied = await Promise.all([bv(noRights, 'GET', root), bv(noRights, 'GET', root + '/events'), moving(mv(), noRights), columns({ columns: [{ name: '待看' }], expected_updated_at: b0.json.updated_at }, noRights)]);
+    check(anonymous.status === 401 && denied.every(r => r.status === 403 && !r.text.includes(target.subject)), 'B2 未登录401；无报告读/回应/管理权四入口403且不泄漏卡片', denied.map(r => r.status));
+    // 同一个人只给不同的精确动作：读、回应、管理的能力和入口一致；不靠前端 can 放行。
+    const role = async (id, actions) => {
+      await cli('POST', '/api/roles/guest/copy', { id, name: '合成·' + id });
+      await cli('PUT', '/api/roles/' + id, { permissions: [{ actions }] });
+      await cli('POST', '/api/roles/' + id + '/approve');
+      return activate({ principal: 'user:no-flag', role: id, scope: '*' });
+    };
+    await role('board-reader', ['bench-store.report-read']);
+    const reader = await board(noRights), deniedMove = await moving(mv(), noRights);
+    check(reader.status === 200 && reader.json.can.move === false && reader.json.can.edit_columns === false && deniedMove.status === 403, 'B3 只读报告：看得到卡，move/edit_columns均false且移动403');
+    await role('board-responder', ['bench-store.report-respond']);
+    const responder = await board(noRights), editDenied = await columns({ columns: [{ name: '待看' }], expected_updated_at: b0.json.updated_at }, noRights);
+    check(responder.json?.can.move === true && responder.json?.can.edit_columns === false && editDenied.status === 403, 'B4 能回应就能移，改列仍须台管理权');
+    const before = observe();
+    const cursor0 = (await bv(boss, 'GET', '/synth-orders/changes')).json?.cursor;
+    const competing = await Promise.all([moving(mv(), noRights), moving(mv({ to_column: C[2].id }))]);
+    const winner = competing.find(r => r.status === 200), loser = competing.find(r => r.status === 409);
+    const card = winner?.json?.card;
+    if (!card) throw Error('移动未成功：' + JSON.stringify(competing));
+    check(winner && loser?.json?.error === 'moved_by_other' && loser.json.current.column_id === card.column_id
+        && (await events()).json?.events.length === 1,
+      'B5 两人从同列并发移动：只提交一次，另一个409 moved_by_other带当前状态；事件只一条', competing.map(r => [r.status, r.json]));
+    const ev1 = (await events()).json?.events?.[0];
+    const noOp = await moving(mv({ from_column: card.column_id, to_column: card.column_id }));
+    const invalidMove = await moving(mv({ report_id: '1' }));
+    const missing = await moving(mv({ from_column: card.column_id, to_column: 'ghost' }));
+    check(noOp.status === 200 && invalidMove.status === 400 && missing.status === 404 && (await events()).json.events.length === 1
+        && ev1.cause === 'move' && ev1.report_id === target.report_id && ev1.from_column === C[0].id && ev1.to_column === card.column_id
+        && JSON.stringify(observe()) === JSON.stringify(before)
+        && (await bv(boss, 'GET', '/synth-orders/changes')).json?.cursor !== cursor0,
+      'B6 事件记报告/操作者/前后列；同列不重复留痕、坏输入400、缺列404；报告论断回应不变、游标推进');
+    // 后半写入失败：状态和事件必须一起回滚。
+    const raw = new DatabaseSync(join(srv.data, 'bench-stores', 'synth-orders.sqlite'));
+    try {
+      raw.exec("CREATE TRIGGER synth_reject_review_event BEFORE INSERT ON report_review_events BEGIN SELECT RAISE(ABORT, 'synthetic event failure'); END");
+      const bad = await moving(mv({ from_column: card.column_id, to_column: C[3].id }));
+      const still = (await board()).json.cards.find(c => c.report_id === target.report_id);
+      check(bad.status === 500 && still.column_id === card.column_id && (await events()).json.events.length === 1,
+        'B7 事件插入失败，先写的状态回滚，卡片与事件均不变', { status: bad.status, still });
+    } finally { raw.exec('DROP TRIGGER synth_reject_review_event'); raw.close(); }
+    // 更正只读时判定；不挂生成钩子，不改报告。
+    const chain = await gen(boss, G({ subject: 'item:board-chain', claims: [{ kind: 'conclusion', text: '合成审阅链' }] }));
+    const chainMv = extra => ({ dimension: 'monthly', subject: 'item:board-chain', report_id: chain.json?.report?.id, from_column: C[0].id, to_column: C[3].id, ...extra });
+    await moving(chainMv({}));
+    const fixed = await gen(boss, G({ subject: 'item:board-chain', supersedes: chain.json?.report?.id, claims: [{ kind: 'conclusion', text: '合成审阅链更正' }] }));
+    const corrected = (await board()).json.cards.find(c => c.subject === 'item:board-chain');
+    const countAtCorrection = (await events()).json.events.length;
+    const stale = await moving(chainMv({ from_column: C[3].id }));
+    const confirm = await moving(chainMv({ report_id: fixed.json?.report?.id, to_column: C[0].id }));
+    check(chain.status === 201 && fixed.status === 201 && corrected?.report_id === fixed.json.report.id && corrected.corrected && corrected.column_id === C[0].id
+        && stale.status === 409 && stale.json?.error === 'stale_report' && stale.json.current.corrected
+        && confirm.status === 200 && !confirm.json.card.corrected && confirm.json.card.column_id === C[0].id
+        && (await events()).json.events.length === countAtCorrection + 1,
+      'B8 更正版读时回第一列并corrected；旧报告移动409 stale_report无事件；在第一列确认新版也清corrected', { chain: chain.text, fixed: fixed.text, corrected, stale: stale.status, confirm: confirm.json });
+    const short = (await board()).json;
+    const badColumns = await Promise.all([
+      columns({ columns: [], expected_updated_at: short.updated_at }),
+      columns({ columns: Array.from({ length: 13 }, (_, i) => ({ name: '列' + i })), expected_updated_at: short.updated_at }),
+      columns({ columns: [{ name: '重复' }, { name: ' 重复 ' }], expected_updated_at: short.updated_at }),
+      columns({ columns: [{ name: '😀'.repeat(13) }], expected_updated_at: short.updated_at }),
+      columns({ columns: [{ name: '唯一' }] }),
+      columns({ columns: [{ id: C[0].id, name: '甲' }, { id: C[0].id, name: '乙' }], expected_updated_at: short.updated_at }),
+    ]);
+    check(badColumns.every(r => r.status === 400), 'B9 整组列设置：拒0/13列、重名、超12码点、缺版本、重复id', badColumns.map(r => r.status));
+    const change = { columns: [{ id: C[0].id, name: '待看新' }, { name: '😀'.repeat(12) }], expected_updated_at: short.updated_at };
+    const edited = await columns(change);
+    const outdated = await columns(change);
+    const remaining = (await board()).json;
+    const movedBack = remaining.cards.find(c => c.report_id === target.report_id);
+    const audit = (await events()).json.events;
+    check(edited.status === 200 && edited.json.updated_at > short.updated_at && edited.json.columns.length === 2 && edited.json.columns[1].id.startsWith('col-')
+        && outdated.status === 409 && outdated.json.expected_updated_at === edited.json.updated_at
+        && movedBack.column_id === C[0].id && audit.some(e => e.cause === 'column-deleted' && e.report_id === target.report_id && e.from_column === card.column_id && e.to_column === C[0].id),
+      'B10 删列卡退新第一列并逐卡记column-deleted；新列分配id；旧版本409带当前expected_updated_at', { edit: edited.status, outdated: outdated.json, movedBack });
+    const badEvents = await bv(boss, 'GET', root + '/events?limit=0');
+    const filtered = await bv(boss, 'GET', root + '/events?dimension=monthly&subject=item%3Aboard-chain&limit=1');
+    check(badEvents.status === 400 && filtered.status === 200 && filtered.json.events.length === 1 && filtered.json.events[0].subject === 'item:board-chain'
+        && filtered.json.events[0].id === Math.max(...audit.filter(e => e.subject === 'item:board-chain').map(e => e.id)), 'B11 记录按卡片筛选、限数、最新优先；非法限数400');
+    const guard = new DatabaseSync(join(srv.data, 'bench-stores', 'synth-orders.sqlite'));
+    try {
+      let rejected = 0;
+      for (const sql of ['UPDATE report_review_events SET actor = actor', 'DELETE FROM report_review_events', 'INSERT OR REPLACE INTO report_review_events SELECT * FROM report_review_events']) {
+        try { guard.exec(sql); } catch { rejected++; }
+      }
+      check(rejected === 3, 'B12 审阅事件在库层不能改/删/同键覆盖');
+    } finally { guard.close(); }
+    await bv(boss, 'POST', '', { slug: 'board-empty', title: '合成空板' });
+    const empty = await bv(boss, 'GET', '/board-empty/report-review');
+    check(empty.status === 200 && empty.json.cards.length === 0 && empty.json.columns.length === 4 && empty.json.columns[0].name === '待看', 'B13 空台也有独立默认列、不借用别台状态');
+    // 同列设置快照竞争仅一笔提交；列级CAS不借毫秒碰巧不同作保证。
+    const fresh = (await board()).json;
+    const racers = await Promise.all(['先改', '后改'].map(name => columns({ columns: [{ id: C[0].id, name }], expected_updated_at: fresh.updated_at })));
+    check(racers.filter(r => r.status === 200).length === 1 && racers.filter(r => r.status === 409).length === 1, 'B14 两人用同一列版本编辑，仅一笔提交', racers.map(r => r.status));
+    const fixedAgain = await gen(boss, G({ subject: 'item:board-chain', supersedes: fixed.json?.report?.id, claims: [{ kind: 'conclusion', text: '合成审阅链再次更正' }] }));
+    const beforeFirstDelete = (await board()).json, eBeforeFirstDelete = (await events()).json.events.length;
+    const newFirst = await columns({ columns: [{ name: '新首列' }], expected_updated_at: beforeFirstDelete.updated_at });
+    const afterFirstDelete = (await board()).json;
+    check(fixedAgain.status === 201 && newFirst.status === 200 && afterFirstDelete.cards.every(c => c.column_id === newFirst.json.columns[0].id)
+        && (await events()).json.events.length === eBeforeFirstDelete + beforeFirstDelete.cards.length
+        && afterFirstDelete.cards.find(c => c.subject === 'item:board-chain').corrected,
+      'B14b 删首列：从未移动的隐式卡片也逐张留删除事件；删列不等于看过更正版，corrected不被清掉');
+    const readerGrant = db.prepare("SELECT id FROM grants WHERE principal_id = ? AND role = ? AND status = 'active'").get('user:no-flag', 'board-reader');
+    const revokedReader = await cli('POST', '/api/grants/' + readerGrant.id + '/revoke', { reason: '合成：验证仅回应不可越过报告读权' });
+    const blind = await moving({ ...mv(), from_column: newFirst.json.columns[0].id, to_column: newFirst.json.columns[0].id }, noRights);
+    check(revokedReader.status === 200 && blind.status === 403 && !(await board(noRights)).json?.cards,
+      'B14c 仍能回应但读权已收回：移动和看板都403，不以can.respond绕读权限');
+    const saved = (await board()).json;
+    await srv.stop();
+    const restart = await boot('on', { WM_BENCH_VIEWS: 'on' });
+    const restartWho = { ...boss, headers: { ...REMOTE, origin: 'http://' + restart.host, 'sec-fetch-site': 'same-origin' } };
+    const persisted = await restart.call('GET', '/api/bench-views' + root, restartWho);
+    check(persisted.status === 200 && persisted.json.updated_at === saved.updated_at && JSON.stringify(persisted.json.columns) === JSON.stringify(saved.columns)
+        && persisted.json.cards.length === saved.cards.length, 'B15 重启后列与卡片持久，首次读不会重置默认值', persisted.status);
   }
   db.close();
 } catch (e) {

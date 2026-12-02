@@ -76,6 +76,55 @@
                         "type": "object"
                       }
                     },
+                    "value_labels": {
+                      "type": "object",
+                      "maxProperties": 12,
+                      "description": "列名（下拉是字段名）→ 取值 → 说法（一段文字，或 { text, tone }）；页面照说法显示，分组和选中的值仍是原值",
+                      "additionalProperties": {
+                        "type": "object",
+                        "minProperties": 1,
+                        "maxProperties": 50,
+                        "propertyNames": {
+                          "maxLength": 64
+                        },
+                        "additionalProperties": {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 32,
+                              "pattern": "\\S",
+                              "description": "1～32 个字符（按 Unicode 字符计，emoji 算 1 个），不能全是空白"
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "text"
+                              ],
+                              "properties": {
+                                "text": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 32,
+                                  "pattern": "\\S",
+                                  "description": "1～32 个字符（按 Unicode 字符计，emoji 算 1 个），不能全是空白"
+                                },
+                                "tone": {
+                                  "type": "string",
+                                  "enum": [
+                                    "success",
+                                    "warning",
+                                    "danger",
+                                    "default"
+                                  ]
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    },
                     "key": {
                       "type": "string",
                       "pattern": "^[a-z][a-z0-9-]{0,31}$",
@@ -291,6 +340,74 @@
                                   }
                                 },
                                 "description": "只对满足这些条件的行算（写法同 filter，可引用 $参数）：比如条件计数 { fn: \"count\", where: [...] }"
+                              },
+                              "format": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的。percent 为 true、currency、unit 三者至多一个",
+                                "properties": {
+                                  "decimals": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 6,
+                                    "description": "固定小数位"
+                                  },
+                                  "thousands": {
+                                    "type": "boolean",
+                                    "description": "千分位（缺省是）"
+                                  },
+                                  "percent": {
+                                    "type": "boolean",
+                                    "description": "值 ×100 加 %"
+                                  },
+                                  "currency": {
+                                    "type": "string",
+                                    "pattern": "^[A-Z]{3}$",
+                                    "description": "币种，三个大写字母"
+                                  },
+                                  "unit": {
+                                    "type": "string",
+                                    "enum": [
+                                      "千",
+                                      "万",
+                                      "百万",
+                                      "亿"
+                                    ],
+                                    "description": "单位"
+                                  }
+                                },
+                                "not": {
+                                  "anyOf": [
+                                    {
+                                      "required": [
+                                        "currency",
+                                        "unit"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "currency"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "unit"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
                               }
                             }
                           }
@@ -570,6 +687,74 @@
                                   }
                                 },
                                 "description": "只对满足这些条件的行算（写法同 filter，可引用 $参数）：比如条件计数 { fn: \"count\", where: [...] }"
+                              },
+                              "format": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的。percent 为 true、currency、unit 三者至多一个",
+                                "properties": {
+                                  "decimals": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 6,
+                                    "description": "固定小数位"
+                                  },
+                                  "thousands": {
+                                    "type": "boolean",
+                                    "description": "千分位（缺省是）"
+                                  },
+                                  "percent": {
+                                    "type": "boolean",
+                                    "description": "值 ×100 加 %"
+                                  },
+                                  "currency": {
+                                    "type": "string",
+                                    "pattern": "^[A-Z]{3}$",
+                                    "description": "币种，三个大写字母"
+                                  },
+                                  "unit": {
+                                    "type": "string",
+                                    "enum": [
+                                      "千",
+                                      "万",
+                                      "百万",
+                                      "亿"
+                                    ],
+                                    "description": "单位"
+                                  }
+                                },
+                                "not": {
+                                  "anyOf": [
+                                    {
+                                      "required": [
+                                        "currency",
+                                        "unit"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "currency"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "unit"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
                               }
                             }
                           }
@@ -855,6 +1040,74 @@
                                   }
                                 },
                                 "description": "只对满足这些条件的行算（写法同 filter，可引用 $参数）：比如条件计数 { fn: \"count\", where: [...] }"
+                              },
+                              "format": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的。percent 为 true、currency、unit 三者至多一个",
+                                "properties": {
+                                  "decimals": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 6,
+                                    "description": "固定小数位"
+                                  },
+                                  "thousands": {
+                                    "type": "boolean",
+                                    "description": "千分位（缺省是）"
+                                  },
+                                  "percent": {
+                                    "type": "boolean",
+                                    "description": "值 ×100 加 %"
+                                  },
+                                  "currency": {
+                                    "type": "string",
+                                    "pattern": "^[A-Z]{3}$",
+                                    "description": "币种，三个大写字母"
+                                  },
+                                  "unit": {
+                                    "type": "string",
+                                    "enum": [
+                                      "千",
+                                      "万",
+                                      "百万",
+                                      "亿"
+                                    ],
+                                    "description": "单位"
+                                  }
+                                },
+                                "not": {
+                                  "anyOf": [
+                                    {
+                                      "required": [
+                                        "currency",
+                                        "unit"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "currency"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "unit"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
                               }
                             }
                           }
@@ -1228,6 +1481,74 @@
                                   }
                                 },
                                 "description": "只对满足这些条件的行算（写法同 filter，可引用 $参数）：比如条件计数 { fn: \"count\", where: [...] }"
+                              },
+                              "format": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的。percent 为 true、currency、unit 三者至多一个",
+                                "properties": {
+                                  "decimals": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 6,
+                                    "description": "固定小数位"
+                                  },
+                                  "thousands": {
+                                    "type": "boolean",
+                                    "description": "千分位（缺省是）"
+                                  },
+                                  "percent": {
+                                    "type": "boolean",
+                                    "description": "值 ×100 加 %"
+                                  },
+                                  "currency": {
+                                    "type": "string",
+                                    "pattern": "^[A-Z]{3}$",
+                                    "description": "币种，三个大写字母"
+                                  },
+                                  "unit": {
+                                    "type": "string",
+                                    "enum": [
+                                      "千",
+                                      "万",
+                                      "百万",
+                                      "亿"
+                                    ],
+                                    "description": "单位"
+                                  }
+                                },
+                                "not": {
+                                  "anyOf": [
+                                    {
+                                      "required": [
+                                        "currency",
+                                        "unit"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "currency"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "unit"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
                               }
                             }
                           }
@@ -1304,6 +1625,55 @@
                       "description": "按值着色，最多 2 条：{ col, op, value, tone }，tone 只有 danger / warning / success",
                       "items": {
                         "type": "object"
+                      }
+                    },
+                    "value_labels": {
+                      "type": "object",
+                      "maxProperties": 12,
+                      "description": "列名（下拉是字段名）→ 取值 → 说法（一段文字，或 { text, tone }）；页面照说法显示，分组和选中的值仍是原值",
+                      "additionalProperties": {
+                        "type": "object",
+                        "minProperties": 1,
+                        "maxProperties": 50,
+                        "propertyNames": {
+                          "maxLength": 64
+                        },
+                        "additionalProperties": {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 32,
+                              "pattern": "\\S",
+                              "description": "1～32 个字符（按 Unicode 字符计，emoji 算 1 个），不能全是空白"
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "text"
+                              ],
+                              "properties": {
+                                "text": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 32,
+                                  "pattern": "\\S",
+                                  "description": "1～32 个字符（按 Unicode 字符计，emoji 算 1 个），不能全是空白"
+                                },
+                                "tone": {
+                                  "type": "string",
+                                  "enum": [
+                                    "success",
+                                    "warning",
+                                    "danger",
+                                    "default"
+                                  ]
+                                }
+                              }
+                            }
+                          ]
+                        }
                       }
                     },
                     "key": {
@@ -1523,6 +1893,74 @@
                                   }
                                 },
                                 "description": "只对满足这些条件的行算（写法同 filter，可引用 $参数）：比如条件计数 { fn: \"count\", where: [...] }"
+                              },
+                              "format": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的。percent 为 true、currency、unit 三者至多一个",
+                                "properties": {
+                                  "decimals": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 6,
+                                    "description": "固定小数位"
+                                  },
+                                  "thousands": {
+                                    "type": "boolean",
+                                    "description": "千分位（缺省是）"
+                                  },
+                                  "percent": {
+                                    "type": "boolean",
+                                    "description": "值 ×100 加 %"
+                                  },
+                                  "currency": {
+                                    "type": "string",
+                                    "pattern": "^[A-Z]{3}$",
+                                    "description": "币种，三个大写字母"
+                                  },
+                                  "unit": {
+                                    "type": "string",
+                                    "enum": [
+                                      "千",
+                                      "万",
+                                      "百万",
+                                      "亿"
+                                    ],
+                                    "description": "单位"
+                                  }
+                                },
+                                "not": {
+                                  "anyOf": [
+                                    {
+                                      "required": [
+                                        "currency",
+                                        "unit"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "currency"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "unit"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
                               }
                             }
                           }
@@ -1807,6 +2245,74 @@
                                   }
                                 },
                                 "description": "只对满足这些条件的行算（写法同 filter，可引用 $参数）：比如条件计数 { fn: \"count\", where: [...] }"
+                              },
+                              "format": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的。percent 为 true、currency、unit 三者至多一个",
+                                "properties": {
+                                  "decimals": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 6,
+                                    "description": "固定小数位"
+                                  },
+                                  "thousands": {
+                                    "type": "boolean",
+                                    "description": "千分位（缺省是）"
+                                  },
+                                  "percent": {
+                                    "type": "boolean",
+                                    "description": "值 ×100 加 %"
+                                  },
+                                  "currency": {
+                                    "type": "string",
+                                    "pattern": "^[A-Z]{3}$",
+                                    "description": "币种，三个大写字母"
+                                  },
+                                  "unit": {
+                                    "type": "string",
+                                    "enum": [
+                                      "千",
+                                      "万",
+                                      "百万",
+                                      "亿"
+                                    ],
+                                    "description": "单位"
+                                  }
+                                },
+                                "not": {
+                                  "anyOf": [
+                                    {
+                                      "required": [
+                                        "currency",
+                                        "unit"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "currency"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "unit"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
                               }
                             }
                           }
@@ -2083,6 +2589,74 @@
                                   }
                                 },
                                 "description": "只对满足这些条件的行算（写法同 filter，可引用 $参数）：比如条件计数 { fn: \"count\", where: [...] }"
+                              },
+                              "format": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的。percent 为 true、currency、unit 三者至多一个",
+                                "properties": {
+                                  "decimals": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 6,
+                                    "description": "固定小数位"
+                                  },
+                                  "thousands": {
+                                    "type": "boolean",
+                                    "description": "千分位（缺省是）"
+                                  },
+                                  "percent": {
+                                    "type": "boolean",
+                                    "description": "值 ×100 加 %"
+                                  },
+                                  "currency": {
+                                    "type": "string",
+                                    "pattern": "^[A-Z]{3}$",
+                                    "description": "币种，三个大写字母"
+                                  },
+                                  "unit": {
+                                    "type": "string",
+                                    "enum": [
+                                      "千",
+                                      "万",
+                                      "百万",
+                                      "亿"
+                                    ],
+                                    "description": "单位"
+                                  }
+                                },
+                                "not": {
+                                  "anyOf": [
+                                    {
+                                      "required": [
+                                        "currency",
+                                        "unit"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "currency"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "unit"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
                               }
                             }
                           }
@@ -2405,6 +2979,74 @@
                                   }
                                 },
                                 "description": "只对满足这些条件的行算（写法同 filter，可引用 $参数）：比如条件计数 { fn: \"count\", where: [...] }"
+                              },
+                              "format": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的。percent 为 true、currency、unit 三者至多一个",
+                                "properties": {
+                                  "decimals": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 6,
+                                    "description": "固定小数位"
+                                  },
+                                  "thousands": {
+                                    "type": "boolean",
+                                    "description": "千分位（缺省是）"
+                                  },
+                                  "percent": {
+                                    "type": "boolean",
+                                    "description": "值 ×100 加 %"
+                                  },
+                                  "currency": {
+                                    "type": "string",
+                                    "pattern": "^[A-Z]{3}$",
+                                    "description": "币种，三个大写字母"
+                                  },
+                                  "unit": {
+                                    "type": "string",
+                                    "enum": [
+                                      "千",
+                                      "万",
+                                      "百万",
+                                      "亿"
+                                    ],
+                                    "description": "单位"
+                                  }
+                                },
+                                "not": {
+                                  "anyOf": [
+                                    {
+                                      "required": [
+                                        "currency",
+                                        "unit"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "currency"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "unit"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
                               }
                             }
                           }
@@ -2737,6 +3379,74 @@
                                   }
                                 },
                                 "description": "只对满足这些条件的行算（写法同 filter，可引用 $参数）：比如条件计数 { fn: \"count\", where: [...] }"
+                              },
+                              "format": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的。percent 为 true、currency、unit 三者至多一个",
+                                "properties": {
+                                  "decimals": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 6,
+                                    "description": "固定小数位"
+                                  },
+                                  "thousands": {
+                                    "type": "boolean",
+                                    "description": "千分位（缺省是）"
+                                  },
+                                  "percent": {
+                                    "type": "boolean",
+                                    "description": "值 ×100 加 %"
+                                  },
+                                  "currency": {
+                                    "type": "string",
+                                    "pattern": "^[A-Z]{3}$",
+                                    "description": "币种，三个大写字母"
+                                  },
+                                  "unit": {
+                                    "type": "string",
+                                    "enum": [
+                                      "千",
+                                      "万",
+                                      "百万",
+                                      "亿"
+                                    ],
+                                    "description": "单位"
+                                  }
+                                },
+                                "not": {
+                                  "anyOf": [
+                                    {
+                                      "required": [
+                                        "currency",
+                                        "unit"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "currency"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "unit"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
                               }
                             }
                           }
@@ -3065,6 +3775,74 @@
                                   }
                                 },
                                 "description": "只对满足这些条件的行算（写法同 filter，可引用 $参数）：比如条件计数 { fn: \"count\", where: [...] }"
+                              },
+                              "format": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "description": "显示格式，写法同数据集列的 format（如 { \"decimals\": 1 }）；写了盖过从原列沿用的。percent 为 true、currency、unit 三者至多一个",
+                                "properties": {
+                                  "decimals": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 6,
+                                    "description": "固定小数位"
+                                  },
+                                  "thousands": {
+                                    "type": "boolean",
+                                    "description": "千分位（缺省是）"
+                                  },
+                                  "percent": {
+                                    "type": "boolean",
+                                    "description": "值 ×100 加 %"
+                                  },
+                                  "currency": {
+                                    "type": "string",
+                                    "pattern": "^[A-Z]{3}$",
+                                    "description": "币种，三个大写字母"
+                                  },
+                                  "unit": {
+                                    "type": "string",
+                                    "enum": [
+                                      "千",
+                                      "万",
+                                      "百万",
+                                      "亿"
+                                    ],
+                                    "description": "单位"
+                                  }
+                                },
+                                "not": {
+                                  "anyOf": [
+                                    {
+                                      "required": [
+                                        "currency",
+                                        "unit"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "currency"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "required": [
+                                        "percent",
+                                        "unit"
+                                      ],
+                                      "properties": {
+                                        "percent": {
+                                          "const": true
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
                               }
                             }
                           }

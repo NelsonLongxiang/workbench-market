@@ -15,7 +15,8 @@ export const MAX_FRACTION_DIGITS = 6;
 /** unit 换算：写了哪个单位，就按它的除数换算后接在后面 */
 export const UNIT_DIVISORS: Readonly<Record<string, number>> = { 千: 1e3, 万: 1e4, 百万: 1e6, 亿: 1e8 };
 const LOCALE_RE = /^[a-zA-Z0-9-]{2,35}$/;
-const CURRENCY_RE = /^[A-Z]{3}$/;
+/** 币种写法（三个大写字母）；导出给机器契约（bench-mcp-tools 的度量 format）用同一份 */
+export const CURRENCY_RE = /^[A-Z]{3}$/;
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 const digits = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_FRACTION_DIGITS;
 
