@@ -36,6 +36,7 @@
  *
  *   node scripts/bench-report-test.mjs
  */
+import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
 import { request as httpRequest, createServer as createHttpServer } from 'node:http';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
@@ -1311,6 +1312,41 @@ try {
     const after = dbList().length;
     check(formPut.status === 400 && /系统数据集/.test(formPut.text) && badBind.status >= 400 && badBind.status < 500 && after === want1.length + 5,
       'L1 系统数据集只读：视图里拿它做表单保存时拒（400）；报告绑定不能取它的块（不让报告读报告清单）；报告表没有因此多写', { formPut: `${formPut.status} ${formPut.text?.slice(0, 120)}`, badBind: `${badBind.status} ${badBind.text?.slice(0, 120)}`, after });
+  }
+
+  // guard-kit 的 db.ts 已在上面的 P1 合同核对中隔离加载；复用同一 kit 与该合成主库。
+  // 公共 HTTP 不能确定地停在提交过期点，这里直接核真实核心事务，读 SQLite schema 不碰缓存私有字段。
+  {
+    const { db: authority, benchSqlKit } = await import(pathToFileURL(join(ROOT, 'server/src/db.ts')).href);
+    const { BenchHost } = await import(pathToFileURL(join(ROOT, 'server/src/services/bench-store-core.ts')).href);
+    const { captureBenchStorageFence } = await import(pathToFileURL(join(ROOT, 'server/src/services/bench-registry.ts')).href);
+    const base = join(OUT, 'review-first-read'), slug = 'synthetic-review-rollback';
+    mkdirSync(base, { recursive: true });
+    authority.prepare('INSERT INTO bench_views(slug, title, created_by, created_at) VALUES (?, ?, ?, ?)').run(slug, '合成首读恢复', 'fixture', Date.now());
+    const host = new BenchHost(base, benchSqlKit('sqlite'), {}, join(OUT, 'guard-kit', 'workbench-market.db'));
+    const tables = ['report_review_columns', 'report_review_events', 'report_review_states'];
+    const schema = () => {
+      const ro = new DatabaseSync(join(base, slug + '.sqlite'), { readOnly: true });
+      try { return ro.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?, ?) ORDER BY name").all(...tables).map(r => r.name); }
+      finally { ro.close(); }
+    };
+    let failure;
+    try {
+      const handle = await host.store(slug); // 两次读取一直持有它，不关闭/重开来掩盖 readiness 缓存。
+      assert.deepEqual(schema(), [], '首次读取前不存在审阅表');
+      await assert.rejects(handle.reportReviewGet(Date.now(), { ...captureBenchStorageFence(), expiresAt: 0 }),
+        e => e.code === 'conflict' && /授予已到期/.test(e.message), '必须在事务提交前的过期检查拒绝，而非提前判权失败');
+      assert.deepEqual(schema(), [], '首读延迟 DDL 随过期事务全部回滚');
+      const board = await handle.reportReviewGet(Date.now(), { ...captureBenchStorageFence(), expiresAt: Date.now() + 60000 });
+      assert.deepEqual(schema(), tables, '同句柄恢复后重建三张审阅表');
+      assert.deepEqual(board.columns.map(c => c.name), ['待看', '审阅中', '有异议', '已认可']);
+      assert.deepEqual(board.cards, []);
+      const again = await handle.reportReviewGet(Date.now(), captureBenchStorageFence());
+      assert.deepEqual(again.columns, board.columns, '成功后再读不重复建默认列');
+      assert.equal(again.updated_at, board.updated_at);
+    } catch (e) { failure = e; }
+    finally { await host.closeAll(); }
+    check(!failure, 'B0 首读DDL因提交围栏过期回滚后，同句柄用有效围栏恢复schema与四默认列', failure?.stack ?? '');
   }
 
   console.log('B1 报告审阅看板（独立流程，不改报告/论断/回应）');
