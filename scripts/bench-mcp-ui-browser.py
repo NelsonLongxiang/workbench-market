@@ -1,4 +1,4 @@
-"""#904 台上的 MCP 申请：浏览器这一段；由 scripts/bench-mcp-ui-browser.mjs 起合成实例、经 MCP 提好三条申请后调用，参数为配置 JSON 路径。业务接口不截。
+"""#904 台上的 MCP 申请：浏览器这一段；由 scripts/bench-mcp-ui-browser.mjs 起合成实例、经 MCP 提好三条申请后调用，参数为配置 JSON 路径。审批/授予和工具接口不截；仅在读取异常用例替换关注 GET 正文。
   一、看不到的人：只能取数、读视图的 beta，台页面打得开、不出「MCP 授权」，直接打开管理页照服务端说不能管；能看授予、不能批的人看得到申请、没有批准驳回；
   二、找得到：管理层 alpha 在 MCP 网关页「台上的申请」看到三条待批，链到台的授权页；台页面顶栏也有「MCP 授权」；
   三、管理页：待批的三条写着编号、会话、工具读写、理由；批准一条（留一句）：状态、谁定的、留的那句、授予标「批准申请 #n」、留痕；
@@ -100,6 +100,24 @@ with sync_playwright() as p:
         discovery.wait_for_function("() => document.querySelectorAll('[data-testid=mcp-bench-requests] tr[data-row-key]').length === 2")
         check('另一页批准后，列表刷新读取真实后端，移除已批准项且保留其余待批', discovery.locator(f'tr[data-row-key="{BENCH}:{IDS[0]}"]').count() == 0
               and discovery.locator('[data-testid=mcp-bench-requests-go]').count() == 2)
+        # HTTP 成功不代表正文有效；审批/授予仍用真实隔离后端。
+        for label, payload in [('截断JSON', '{"items": ['), ('缺失items', '{"counts":{"total":0}}'), ('items不是数组', '{"items":{}}')]:
+            def invalid_attention(route):
+                route.fulfill(status=200, content_type='application/json', body=payload)
+            discovery.route('**/api/attention', invalid_attention)
+            try:
+                with discovery.expect_response(lambda r: r.url.endswith('/api/attention') and r.status == 200):
+                    discovery.get_by_test_id('mcp-bench-requests-refresh').click()
+                discovery.wait_for_function("() => document.querySelector('[data-testid=mcp-bench-requests-error], [data-testid=mcp-bench-requests-empty]') !== null")
+                check(f'HTTP200正文无效（{label}）保持读取错误和重试，不显示假空态', discovery.get_by_test_id('mcp-bench-requests-error').count() == 1
+                      and discovery.get_by_test_id('mcp-bench-requests-empty').count() == 0
+                      and ''.join(discovery.get_by_test_id('mcp-bench-requests-refresh').inner_text().split()) == '重试')
+            finally:
+                discovery.unroute('**/api/attention', invalid_attention)
+            with discovery.expect_response(lambda r: r.url.endswith('/api/attention') and r.status == 200):
+                discovery.get_by_test_id('mcp-bench-requests-refresh').click()
+            discovery.wait_for_function("() => document.querySelectorAll('[data-testid=mcp-bench-requests] tr[data-row-key]').length === 2")
+            check(f'坏正文（{label}）恢复后重试取回两条真实申请', discovery.get_by_test_id('mcp-bench-requests-error').count() == 0)
         list_net = ctx.new_cdp_session(discovery)
         list_net.send('Network.emulateNetworkConditions', {'offline': True, 'latency': 0, 'downloadThroughput': -1, 'uploadThroughput': -1})
         discovery.get_by_test_id('mcp-bench-requests-refresh').click()

@@ -23,7 +23,7 @@ export default function BenchMcpRequests() {
     setS({ phase: 'loading' });
     void getAttention().then((a) => {
       if (!live) return;
-      if (a.status !== 200) { setS({ phase: 'error', text: a.status === 401 ? '请先登录' : a.identityDown ? '暂时取不到（身份服务连不上），稍后再试' : '暂时取不到台上的申请，稍后再试' }); return; }
+      if (a.status !== 200 || !a.readable) { setS({ phase: 'error', text: a.status === 401 ? '请先登录' : a.identityDown ? '暂时取不到（身份服务连不上），稍后再试' : '暂时取不到台上的申请，稍后再试' }); return; }
       setS({ phase: 'ok', rows: benchRequestRows(a.items, grantDetailOf) });
     });
     // 切换轮次或离页后，旧读取不能覆盖当前清单。
