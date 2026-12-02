@@ -298,6 +298,62 @@ try {
   const plan = planQuery({ dataset: 'runs', filter: [{ col: 'status', op: '=', value: 'x' }, { col: 'id', op: 'in', values: [1, 2] }], group: ['status'], measures: [{ as: 'n', fn: 'count' }] }, new Map((await s.datasets()).map((d) => [d.name, d])), { params: {} });
   ok('Q7 语句里只有核对过的名字，值全在参数里', !plan.sql.includes("'") && plan.args.slice(0, 3).join() === 'x,1,2' && /^SELECT c_status AS "status", COUNT\(\*\) AS "n" FROM ds_runs WHERE /.test(plan.sql), plan.sql);
 
+  // —— #1118 第 1 项：度量条件（where）与分段（bucket），写入方不再先做宽表 ——
+  console.log('度量条件与分段');
+  await s.defineDataset({ name: 'scores', title: '得分', columns: [{ name: 'id', type: 'integer' }, { name: 'kind', type: 'text' }, { name: 'score', type: 'decimal' }, { name: 'note', type: 'text' }], key: ['id'] }, ctx());
+  const SCORES = [{ id: 1, kind: 'a', score: 5 }, { id: 2, kind: 'a', score: 15 }, { id: 3, kind: 'b', score: 25 }, { id: 4, kind: 'b', score: 35 }, { id: 5, kind: 'a', score: null }, { id: 6, kind: 'b', score: 10 }];
+  await s.replace('scores', SCORES, ctx());
+  const bkPick = (rows, ...ks) => rows.map((x) => ks.map((k) => x[k]));
+  const bkBig = [{ col: 'score', op: '>=', value: 20 }];
+  q = await s.query({ dataset: 'scores', group: ['kind'], measures: [{ as: 'n', fn: 'count' }, { as: 'big', fn: 'count', where: bkBig }, { as: 'big_sum', fn: 'sum', col: 'score', where: bkBig }, { as: 'kinds', fn: 'count_distinct', col: 'id', where: bkBig }] });
+  ok('W1 条件计数、条件求和、条件去重计数：只算满足 where 的行，没有满足的求和是空', JSON.stringify(bkPick(q.rows, 'kind', 'n', 'big', 'big_sum', 'kinds')) === '[["a",3,0,null,0],["b",3,2,60,2]]', q.rows);
+  const bkJoint = await s.query({ dataset: 'scores', group: [{ col: 'score', as: 'band', bucket: [20], labels: ['低', '高'] }], measures: [
+    { as: 'n', fn: 'count', where: bkBig, format: { decimals: 0 } },
+    { as: 'total', fn: 'sum', col: 'score', where: bkBig, format: { decimals: 2 } },
+  ] });
+  ok('W3 分段与条件计数、求和和 format 同时生效：不满足条件的分组保持零计数与空求和', JSON.stringify(bkPick(bkJoint.rows, 'band', 'n', 'total')) === '[["低",0,null],["高",2,60],[null,0,null]]', bkJoint.rows);
+  ok('W3 条件计数（不带col）和条件求和均保留度量自己的显示格式', JSON.stringify(bkJoint.columns.filter(c => c.role === 'measure').map(c => [c.name, c.format])) === '[["n",{"decimals":0}],["total",{"decimals":2}]]', bkJoint.columns);
+  const bkPq = (params) => s.query({ dataset: 'scores', measures: [{ as: 'hi', fn: 'count', where: [{ col: 'score', op: '>=', value: '$min' }] }] }, params);
+  const bkWithMin = (await bkPq({ min: 30 })).rows[0].hi, bkNoMin = (await bkPq({})).rows[0].hi;
+  ok('W2 where 里引用筛选栏参数：给了按参数算（1 行），没给这一条不生效（6 行都算）', bkWithMin === 1 && bkNoMin === 6, { withMin: bkWithMin, noMin: bkNoMin });
+  q = await s.query({ dataset: 'scores', group: [{ col: 'score', as: 'band', bucket: [10, 20, 30] }], measures: [{ as: 'n', fn: 'count' }] });
+  ok('B1 分段：按边界切成 <10、10–20、20–30、≥30，自动带序号 band_order 并按它排；空值单独一组排最后',
+    JSON.stringify(bkPick(q.rows, 'band', 'band_order', 'n')) === '[["<10",0,1],["10–20",1,2],["20–30",2,1],["≥30",3,1],[null,null,1]]'
+      && q.columns.some((c) => c.name === 'band' && c.role === 'dimension') && q.columns.some((c) => c.name === 'band_order' && c.type === 'integer'), q.rows);
+  q = await s.query({ dataset: 'scores', group: ['kind', { col: 'score', as: 'band', bucket: [20], labels: ['低', '高'], label: '档位' }], measures: [{ as: 'n', fn: 'count' }], sort: [{ col: 'band', dir: 'desc' }, { col: 'kind' }] });
+  ok('B2 自定说法、和普通列一起分组；按说法排序实际按序号排（高在前），空值仍在最后',
+    JSON.stringify(bkPick(q.rows, 'kind', 'band', 'n')) === '[["b","高",2],["a","低",2],["b","低",1],["a",null,1]]' && q.columns.find((c) => c.name === 'band')?.label === '档位', q.rows);
+  const bkBad = [
+    [{ dataset: 'scores', group: [{ col: 'kind', as: 'k', bucket: [1] }] }, '分段用在文本列'],
+    [{ dataset: 'scores', group: [{ col: 'score', as: 'b', bucket: [20, 10] }] }, '边界不递增'],
+    [{ dataset: 'scores', group: [{ col: 'score', as: 'b', bucket: [] }] }, '没有边界'],
+    [{ dataset: 'scores', group: [{ col: 'score', as: 'b', bucket: [1, 'x'] }] }, '边界不是数'],
+    [{ dataset: 'scores', group: [{ col: 'score', as: 'b', bucket: [10], labels: ['只一个'] }] }, 'labels 个数不对'],
+    [{ dataset: 'scores', group: ['kind', { col: 'score', as: 'kind', bucket: [10] }] }, '分段别名和分组列重名'],
+    [{ dataset: 'scores', group: [{ col: 'score', as: 'b"; DROP TABLE ds_scores; --', bucket: [10] }] }, '分段别名里塞引号'],
+    [{ dataset: 'scores', group: [{ col: 'score', as: 'b', bucket: [10], extra: 1 }] }, '分段多了不认识的键'],
+    [{ dataset: 'scores', group: [{ col: 'score', as: 'c_score', bucket: [20] }], measures: [{ as: 'n', fn: 'count' }] }, '分段别名撞物理列 c_score（#1195 R1）'],
+    [{ dataset: 'scores', group: [{ col: 'score', as: 'c_kind', bucket: [20] }], measures: [{ as: 'n', fn: 'count' }] }, '分段别名撞物理列 c_kind'],
+    [{ dataset: 'scores', group: [{ col: 'score', as: 'c_id', bucket: [20] }], measures: [{ as: 'n', fn: 'count' }] }, '分段别名撞物理列 c_id'],
+    [{ dataset: 'scores', group: [{ col: 'score', as: 'rid', bucket: [20] }], measures: [{ as: 'n', fn: 'count' }] }, '分段别名撞行号 rid'],
+    [{ dataset: 'scores', group: [{ col: 'score', as: 'c', bucket: [20] }], measures: [{ as: 'n', fn: 'count' }] }, '分段别名 c 派生的序号列 c_order 撞数据列 order 的物理列（#1195 增量复评 R1）'],
+    [{ dataset: 'scores', measures: [{ as: 'n', fn: 'count', where: [{ col: 'score', op: 'like', value: 1 }] }] }, 'where 不认识的比较符'],
+    [{ dataset: 'scores', measures: [{ as: 'n', fn: 'count', where: [{ col: 'x"); DELETE FROM ds_scores; --', op: '=', value: 1 }] }] }, 'where 列名注入'],
+    [{ dataset: 'scores', measures: [{ as: 'n', fn: 'count', where: { col: 'score', op: '=', value: 1 } }] }, 'where 不是数组'],
+  ];
+  const bkBadRes = [];
+  for (const [spec, why] of bkBad) { const bkE = await refused(() => s.query(spec)); bkBadRes.push([why, bkE?.code]); }
+  ok('B3 分段与 where 写法不对、分段别名撞台库内部列名（c_<列>、rid）一律 400（invalid），不执行', bkBadRes.every(([, c]) => c === 'invalid'), bkBadRes);
+  // 相邻的合法名字照常能用（核对只拦会撞内部列的，不误伤）：cscore、c1、rid2 及其派生 *_order 都不以 c_ 开头、不是 rid
+  const bkNear = [];
+  for (const as of ['cscore', 'c1', 'rid2', 'band']) { const r = await refused(() => s.query({ dataset: 'scores', group: [{ col: 'score', as, bucket: [20] }], measures: [{ as: 'n', fn: 'count' }] })); bkNear.push([as, r?.code ?? 'ok']); }
+  ok('B3 和内部列名相邻、但不会撞的分段别名（cscore、c1、rid2、band）照常收', bkNear.every(([, c]) => c === 'ok'), bkNear);
+  const bkAfter = (await s.query({ dataset: 'scores' })).rows.map((x) => [x.id, x.score]);
+  ok('B3 原始数据保持原值（没有为汇总改写）', JSON.stringify(bkAfter) === JSON.stringify(SCORES.map((x) => [x.id, x.score])), bkAfter);
+  const bkPlan = planQuery({ dataset: 'scores', filter: [{ col: 'kind', op: '=', value: 'a' }], group: [{ col: 'score', as: 'band', bucket: [10] }], measures: [{ as: 'n', fn: 'count', where: [{ col: 'score', op: '>', value: 1 }] }] }, new Map((await s.datasets()).map((d) => [d.name, d])), { params: {} });
+  ok('B4 语句里只有核对过的名字；分段边界、说法和条件值都在参数里，排在 WHERE 的参数前面',
+    !bkPlan.sql.includes("'") && JSON.stringify(bkPlan.args.slice(0, 8)) === '[10,"<10","≥10",10,0,1,1,"a"]', { sql: bkPlan.sql, args: bkPlan.args });
+
   // #1118 第 2 项：系统数据集 _reports 只在视图取数里（且要读报告的权限）可见；直接查、写都不认
   const sysQ = await refused(() => s.query({ dataset: '_reports' }));
   const sysW = await refused(() => s.append('_reports', [{ id: 1 }], ctx()));

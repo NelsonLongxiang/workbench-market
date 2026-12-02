@@ -39,6 +39,16 @@ const tool = (name: string, category: 'read' | 'write', description: string, inp
 const rows = (what: string) => obj({ dataset: DATASET, rows: { type: 'array', description: what, items: { type: 'object' } }, idempotency_key: IDEM, note: NOTE }, ['dataset', 'rows']);
 
 const SKILL = '完整写法和例子见技能 wm-data-views（references/query.md）';
+/** 一条筛选条件（filter 和度量的 where 共用同一套写法，#1118 第 1 项） */
+const FILTER_ITEM: Schema = {
+    type: 'object', additionalProperties: false, required: ['col', 'op'],
+    properties: {
+      col: { type: 'string', description: '列名' },
+      op: { type: 'string', enum: ['=', '!=', '>', '>=', '<', '<=', 'in', 'is_null', 'not_null', 'contains', 'prefix'], description: '比较符：= != > >= < <= 比大小；in 是「在这几个值里」（值放 values）；is_null / not_null 判空（不用 value）；contains 文本包含；prefix 开头是（文本、日期、时间列，比如按月筛日期列：prefix 2026-01）' },
+      value: { description: '比较的值；写成 $名字 引用 params 里的值（没给就这条不生效）' },
+      values: { type: 'array', description: 'op 为 in 时的取值，1～200 个' },
+    },
+  };
 /** 查询描述的样子：键、比较符、聚合函数全列出来，席位不用猜（和 bench-query.ts 的 planQuery 一致） */
 const QUERY: Schema = {
   type: 'object',
@@ -48,17 +58,21 @@ const QUERY: Schema = {
     select: { type: 'array', items: { type: 'string' }, description: '明细查询要哪些列；不写是全部列。和 group、measures 不能同时写' },
     filter: {
       type: 'array', description: '筛选条件，最多 20 条，全部满足才算（AND）',
-      items: {
-        type: 'object', additionalProperties: false, required: ['col', 'op'],
-        properties: {
-          col: { type: 'string', description: '列名' },
-          op: { type: 'string', enum: ['=', '!=', '>', '>=', '<', '<=', 'in', 'is_null', 'not_null', 'contains', 'prefix'], description: '比较符：= != > >= < <= 比大小；in 是「在这几个值里」（值放 values）；is_null / not_null 判空（不用 value）；contains 文本包含；prefix 开头是（文本、日期、时间列，比如按月筛日期列：prefix 2026-01）' },
-          value: { description: '比较的值；写成 $名字 引用 params 里的值（没给就这条不生效）' },
-          values: { type: 'array', description: 'op 为 in 时的取值，1～200 个' },
-        },
-      },
+      items: FILTER_ITEM,
     },
-    group: { type: 'array', items: { type: 'string' }, description: '按哪些列分组' },
+    group: {
+      type: 'array', description: '按哪些列分组。一项写列名；或写分段 { col, as, bucket: [边界…], labels?, label? }：整数、小数列按边界切段（<a、a–b、≥z），输出说法列 as 和排序序号列 <as>_order，空值单独一组排最后',
+      items: { anyOf: [{ type: 'string' }, {
+        type: 'object', additionalProperties: false, required: ['col', 'as', 'bucket'],
+        properties: {
+          col: { type: 'string', description: '整数或小数列' },
+          as: { type: 'string', description: '分段说法的列名（小写字母开头）；序号列是 <as>_order' },
+          bucket: { type: 'array', items: { type: 'number' }, minItems: 1, maxItems: 20, description: '严格递增的边界' },
+          labels: { type: 'array', items: { type: 'string' }, description: '每段的说法，个数是边界数加 1；不写按边界生成' },
+          label: { type: 'string', description: '显示名' },
+        },
+      }] },
+    },
     measures: {
       type: 'array', description: '聚合，最多 12 项',
       items: {
@@ -68,6 +82,7 @@ const QUERY: Schema = {
           col: { type: 'string', description: '对哪一列算（count 可以不写）' },
           as: { type: 'string', description: '结果列的别名（必填，小写字母开头）' },
           label: { type: 'string', description: '显示名' },
+          where: { type: 'array', items: FILTER_ITEM, description: '只对满足这些条件的行算（写法同 filter，可引用 $参数）：比如条件计数 { fn: "count", where: [...] }' },
           format: NUMBER_FORMAT,
         },
       },
