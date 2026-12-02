@@ -42,6 +42,8 @@ import { tableTarget, tableDigest, type TableTarget } from '../bench-table.ts';
 /** 变更游标：取数修订加启用的视图版本，再摘一次，不露内部编号 */
 const cursorOf = (revision: string, active: number): string => tableDigest([revision, active]);
 import { DB_BUSY_TIMEOUT_MS } from '../db-busy.ts';
+import { reportSubjectName } from './bench-report-subject.ts';
+import { readReview, moveReview, replaceReviewColumns, reviewEvents, reviewMoveInput, reviewColumnsInput, reviewEventQuery } from './bench-report-review-store.ts';
 
 export const BENCH_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const IDEM_RE = /^[\x21-\x7e]{8,128}$/;
@@ -60,6 +62,7 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['appDataPut', 'write'], ['appFilePut', 'write'], ['appDataDrop', 'write'], ['appFileDrop', 'write'], ['appReplace', 'write'],
   ['reportBindingGet', 'read'], ['reportSlots', 'read'], ['reportGet', 'read'], ['reportList', 'read'], ['reportCounts', 'read'], ['reportSupersedeCheck', 'read'],
   ['responsesOf', 'read'],
+  ['reportReviewGet', 'write'], ['reportReviewMove', 'write'], ['reportReviewColumnsPut', 'write'], ['reportReviewEvents', 'write'],
   ['reportBindingPut', 'write'], ['reportInsert', 'write'], ['responseInsert', 'write'],
   ['datasetStorageTotals', 'read'], ['datasetFence', 'read'], ['datasetPrecheck', 'read'], ['retiredDatasets', 'read'], ['datasetLifecycle', 'write'], ['reportBindingContext', 'read'], ['reportBindingSnapshot', 'read'], ['reportBindingStop', 'write'], ['reportBindingReceipt', 'read'],
 ]);
@@ -293,13 +296,7 @@ export type ReportResponseRow = {
   responder: string; responder_kind: 'human' | 'ai'; position: string; supersedes: number | null; created_at: number;
 };
 export type ReportListItem = Omit<ReportRow, 'inputs' | 'body' | 'sources' | 'template_sha256'> & { superseded_by: number | null; subject_name?: string };
-/** 对象名称来自这份报告已有权读取的模板字段。旧报告没有该字段时用对象键。 */
-export function reportSubjectName(inputs: unknown): string | undefined {
-  if (!inputs || typeof inputs !== 'object' || !('fields' in inputs)) return undefined;
-  const fields = inputs.fields;
-  if (!fields || typeof fields !== 'object' || !('subject_name' in fields)) return undefined;
-  return typeof fields.subject_name === 'string' ? fields.subject_name.trim().slice(0, 120) || undefined : undefined;
-}
+export { reportSubjectName } from './bench-report-subject.ts';
 /** 一个数据槽按绑定取回来的数：视图的版本、这一版视图描述的 sha256 由台库填 */
 export type ReportSlotData = { slot: string; view: string; block: number; block_type: string; view_version: number; view_sha256: string; columns: { name: string; type: string; label?: string }[]; rows: Record<string, unknown>[]; truncated: boolean };
 const reportBindingOf = (r: Record<string, unknown>): ReportBindingRow => ({
@@ -438,6 +435,7 @@ export class BenchStoreCore {
           this.pending = [];
           // 延迟建表可能随事务回滚，下一次重新试读。
           this.reportsReady = false;
+          this.reviewReady = false;
           if (!(e instanceof BenchError) && /unique|duplicate/i.test(String((e as Error)?.message ?? ''))) throw new BenchError('conflict', '主键重复：已有同主键的行');
           throw e;
         }
@@ -1253,7 +1251,8 @@ export class BenchStoreCore {
     // 出报告不写 bs_writes / bs_changes：报告清单（_reports）的取数标识、变更游标要跟着报告变（#1197 评审 R2）。
     // 台里还没有报告表时不加这一项，原有台的标识照旧不变
     const reports = await this.hasReports() ? Number((await this.conn.all('SELECT MAX(id) AS n FROM bs_reports'))[0]?.n ?? 0) : null;
-    return tableDigest([this.slug, Array.from(defs.values()), Number(writes[0]?.n ?? 0), Number(changes[0]?.n ?? 0), ...(reports === null ? [] : [{ reports }])]);
+    const review = await this.meta('report_review_revision');
+    return tableDigest([this.slug, Array.from(defs.values()), Number(writes[0]?.n ?? 0), Number(changes[0]?.n ?? 0), ...(reports === null ? [] : [{ reports }]), ...(review === null ? [] : [{ review }])]);
   }
 
   /** Resolve only a saved table; the browser may not supply a dataset/query. Run entirely in one queue slot. */
@@ -1705,6 +1704,49 @@ export class BenchStoreCore {
       const rows = await this.conn.all('SELECT id, dataset, op, body_sha256, row_count, actor, at FROM bs_writes ORDER BY id DESC LIMIT ?', [Math.max(1, Math.min(500, Math.floor(limit) || 100))]);
       return rows.map((r) => ({ id: Number(r.id), dataset: String(r.dataset), op: String(r.op), body_sha256: String(r.body_sha256), rows: Number(r.row_count), actor: String(r.actor), at: Number(r.at) }));
     });
+  }
+
+  // —— 报告审阅流程：附加表与报告同台库，全部在同一事务内，不改变报告正文/论断/回应 ——
+  private reviewReady = false;
+  private async ensureReview(): Promise<void> {
+    if (this.reviewReady) return;
+    for (const sql of this.kit.reportReviewSchema) await this.conn.run(sql);
+    this.reviewReady = true;
+  }
+  reportReviewGet(at: number, fence: MainStoreFence) {
+    if (!fence) return Promise.reject(new BenchError('unsupported', '审阅看板要求主库判权围栏'));
+    return this.tx(async () => {
+      await this.ensureReview();
+      return readReview(this.conn, this.slug, at, await this.hasReports());
+    }, fence);
+  }
+  reportReviewMove(value: unknown, actor: string, at: number, fence: MainStoreFence) {
+    if (!fence) return Promise.reject(new BenchError('unsupported', '审阅移动要求主库判权围栏'));
+    return this.tx(async () => {
+      const input = reviewMoveInput(value);
+      await this.ensureReview();
+      const result = await moveReview(this.conn, this.slug, input, actor, at, await this.hasReports());
+      if (!('error' in result)) await this.setMeta('report_review_revision', String(Number(await this.meta('report_review_revision') ?? 0) + 1));
+      return result;
+    }, fence);
+  }
+  reportReviewColumnsPut(value: unknown, actor: string, at: number, fence: MainStoreFence) {
+    if (!fence) return Promise.reject(new BenchError('unsupported', '审阅设置要求主库判权围栏'));
+    return this.tx(async () => {
+      const input = reviewColumnsInput(value);
+      await this.ensureReview();
+      const result = await replaceReviewColumns(this.conn, this.slug, input, actor, at, await this.hasReports());
+      if (!('error' in result)) await this.setMeta('report_review_revision', String(Number(await this.meta('report_review_revision') ?? 0) + 1));
+      return result;
+    }, fence);
+  }
+  reportReviewEvents(value: Record<string, unknown>, fence: MainStoreFence) {
+    if (!fence) return Promise.reject(new BenchError('unsupported', '审阅记录要求主库判权围栏'));
+    return this.tx(async () => {
+      const q = reviewEventQuery(value);
+      await this.ensureReview();
+      return { events: await reviewEvents(this.conn, this.slug, q) };
+    }, fence);
   }
 
   // —— 报告（docs/report-step1.md 第二节第 2 小节，报告第 1 步 PR B）——

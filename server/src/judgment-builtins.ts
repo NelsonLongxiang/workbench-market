@@ -377,6 +377,7 @@ export const NOT_SWITCHED: readonly { action: string; why: string }[] = [];
  * 进快照（surfaces/actions.json 的 builtins.readWithSideEffects），新增的读接口有副作用的要登记在这里。
  */
 export const READ_WITH_SIDE_EFFECTS: readonly { action: string; why: string }[] = [
+  { action: 'bench-store.report-read', why: '审阅看板首次读取时在台库初始化默认列（不改报告正文）；报告清单与详情本身仍只读' },
   { action: 'app.page', why: '冷版本经 LayerFS 服务回读文件（外呼）' },
   { action: 'grant.list', why: '列之前先把到期的授予标成过期（写）' },
   { action: 'judgment.report', why: '读报告之前先把攒着的比对记录写进比对库' },

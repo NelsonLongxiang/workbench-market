@@ -1301,6 +1301,140 @@ try {
     check(formPut.status === 400 && /系统数据集/.test(formPut.text) && badBind.status >= 400 && badBind.status < 500 && after === want1.length + 4,
       'L1 系统数据集只读：视图里拿它做表单保存时拒（400）；报告绑定不能取它的块（不让报告读报告清单）；报告表没有因此多写', { formPut: `${formPut.status} ${formPut.text?.slice(0, 120)}`, badBind: `${badBind.status} ${badBind.text?.slice(0, 120)}`, after });
   }
+
+  console.log('B1 报告审阅看板（独立流程，不改报告/论断/回应）');
+  {
+    const root = '/synth-orders/report-review';
+    const board = (as = boss) => bv(as, 'GET', root);
+    const moving = (body, as = boss) => bv(as, 'POST', root + '/moves', body);
+    const columns = (body, as = boss) => bv(as, 'PUT', root + '/columns', body);
+    const events = () => bv(boss, 'GET', root + '/events');
+    const observe = () => { const d = new DatabaseSync(join(srv.data, 'bench-stores', 'synth-orders.sqlite'), { readOnly: true }); try {
+      return { reports: d.prepare('SELECT COUNT(*) AS n FROM bs_reports').get().n, claims: d.prepare('SELECT COUNT(*) AS n FROM bs_report_claims').get().n, responses: d.prepare('SELECT COUNT(*) AS n FROM bs_report_responses').get().n };
+    } finally { d.close(); } };
+    const [b0, b0b] = await Promise.all([board(), board()]);
+    const C = b0.json?.columns ?? [];
+    const target = b0.json?.cards?.[0];
+    if (!target || C.length !== 4) throw Error('审阅看板准备失败：' + b0.text.slice(0, 250));
+    const mv = (extra = {}) => ({ dimension: target.dimension_id, subject: target.subject, report_id: target.report_id, from_column: C[0].id, to_column: C[1].id, ...extra });
+    check(b0.status === 200 && b0b.status === 200 && C.map(c => c.name).join() === '待看,审阅中,有异议,已认可'
+        && b0.json.updated_at === b0b.json.updated_at && b0.json.cards.every(c => c.column_id === C[0].id && !c.corrected)
+        && new Set(b0.json.cards.map(c => c.dimension_id + ':' + c.subject)).size === b0.json.cards.length
+        && b0.json.can.move && b0.json.can.edit_columns && Object.hasOwn(b0.json.names.dimensions, target.dimension_id),
+      'B1 首读并发只建四默认列、每个维度×事物一张当前版卡；同报告读权且给名称、can', b0.json);
+    const noRights = who(SESSIONS.noAdminFlag);
+    const anonymous = await bv({ headers: REMOTE }, 'GET', root);
+    const denied = await Promise.all([bv(noRights, 'GET', root), bv(noRights, 'GET', root + '/events'), moving(mv(), noRights), columns({ columns: [{ name: '待看' }], expected_updated_at: b0.json.updated_at }, noRights)]);
+    check(anonymous.status === 401 && denied.every(r => r.status === 403 && !r.text.includes(target.subject)), 'B2 未登录401；无报告读/回应/管理权四入口403且不泄漏卡片', denied.map(r => r.status));
+    // 同一个人只给不同的精确动作：读、回应、管理的能力和入口一致；不靠前端 can 放行。
+    const role = async (id, actions) => {
+      await cli('POST', '/api/roles/guest/copy', { id, name: '合成·' + id });
+      await cli('PUT', '/api/roles/' + id, { permissions: [{ actions }] });
+      await cli('POST', '/api/roles/' + id + '/approve');
+      return activate({ principal: 'user:no-flag', role: id, scope: '*' });
+    };
+    await role('board-reader', ['bench-store.report-read']);
+    const reader = await board(noRights), deniedMove = await moving(mv(), noRights);
+    check(reader.status === 200 && reader.json.can.move === false && reader.json.can.edit_columns === false && deniedMove.status === 403, 'B3 只读报告：看得到卡，move/edit_columns均false且移动403');
+    await role('board-responder', ['bench-store.report-respond']);
+    const responder = await board(noRights), editDenied = await columns({ columns: [{ name: '待看' }], expected_updated_at: b0.json.updated_at }, noRights);
+    check(responder.json?.can.move === true && responder.json?.can.edit_columns === false && editDenied.status === 403, 'B4 能回应就能移，改列仍须台管理权');
+    const before = observe();
+    const cursor0 = (await bv(boss, 'GET', '/synth-orders/changes')).json?.cursor;
+    const competing = await Promise.all([moving(mv(), noRights), moving(mv({ to_column: C[2].id }))]);
+    const winner = competing.find(r => r.status === 200), loser = competing.find(r => r.status === 409);
+    const card = winner?.json?.card;
+    if (!card) throw Error('移动未成功：' + JSON.stringify(competing));
+    check(winner && loser?.json?.error === 'moved_by_other' && loser.json.current.column_id === card.column_id
+        && (await events()).json?.events.length === 1,
+      'B5 两人从同列并发移动：只提交一次，另一个409 moved_by_other带当前状态；事件只一条', competing.map(r => [r.status, r.json]));
+    const ev1 = (await events()).json?.events?.[0];
+    const noOp = await moving(mv({ from_column: card.column_id, to_column: card.column_id }));
+    const invalidMove = await moving(mv({ report_id: '1' }));
+    const missing = await moving(mv({ from_column: card.column_id, to_column: 'ghost' }));
+    check(noOp.status === 200 && invalidMove.status === 400 && missing.status === 404 && (await events()).json.events.length === 1
+        && ev1.cause === 'move' && ev1.report_id === target.report_id && ev1.from_column === C[0].id && ev1.to_column === card.column_id
+        && JSON.stringify(observe()) === JSON.stringify(before)
+        && (await bv(boss, 'GET', '/synth-orders/changes')).json?.cursor !== cursor0,
+      'B6 事件记报告/操作者/前后列；同列不重复留痕、坏输入400、缺列404；报告论断回应不变、游标推进');
+    // 后半写入失败：状态和事件必须一起回滚。
+    const raw = new DatabaseSync(join(srv.data, 'bench-stores', 'synth-orders.sqlite'));
+    try {
+      raw.exec("CREATE TRIGGER synth_reject_review_event BEFORE INSERT ON report_review_events BEGIN SELECT RAISE(ABORT, 'synthetic event failure'); END");
+      const bad = await moving(mv({ from_column: card.column_id, to_column: C[3].id }));
+      const still = (await board()).json.cards.find(c => c.report_id === target.report_id);
+      check(bad.status === 500 && still.column_id === card.column_id && (await events()).json.events.length === 1,
+        'B7 事件插入失败，先写的状态回滚，卡片与事件均不变', { status: bad.status, still });
+    } finally { raw.exec('DROP TRIGGER synth_reject_review_event'); raw.close(); }
+    // 更正只读时判定；不挂生成钩子，不改报告。
+    const chain = await gen(boss, G({ subject: 'item:board-chain', claims: [{ kind: 'conclusion', text: '合成审阅链' }] }));
+    const chainMv = extra => ({ dimension: 'monthly', subject: 'item:board-chain', report_id: chain.json?.report?.id, from_column: C[0].id, to_column: C[3].id, ...extra });
+    await moving(chainMv({}));
+    const fixed = await gen(boss, G({ subject: 'item:board-chain', supersedes: chain.json?.report?.id, claims: [{ kind: 'conclusion', text: '合成审阅链更正' }] }));
+    const corrected = (await board()).json.cards.find(c => c.subject === 'item:board-chain');
+    const countAtCorrection = (await events()).json.events.length;
+    const stale = await moving(chainMv({ from_column: C[3].id }));
+    const confirm = await moving(chainMv({ report_id: fixed.json?.report?.id, to_column: C[0].id }));
+    check(chain.status === 201 && fixed.status === 201 && corrected?.report_id === fixed.json.report.id && corrected.corrected && corrected.column_id === C[0].id
+        && stale.status === 409 && stale.json?.error === 'stale_report' && stale.json.current.corrected
+        && confirm.status === 200 && !confirm.json.card.corrected && confirm.json.card.column_id === C[0].id
+        && (await events()).json.events.length === countAtCorrection + 1,
+      'B8 更正版读时回第一列并corrected；旧报告移动409 stale_report无事件；在第一列确认新版也清corrected', { chain: chain.text, fixed: fixed.text, corrected, stale: stale.status, confirm: confirm.json });
+    const short = (await board()).json;
+    const badColumns = await Promise.all([
+      columns({ columns: [], expected_updated_at: short.updated_at }),
+      columns({ columns: Array.from({ length: 13 }, (_, i) => ({ name: '列' + i })), expected_updated_at: short.updated_at }),
+      columns({ columns: [{ name: '重复' }, { name: ' 重复 ' }], expected_updated_at: short.updated_at }),
+      columns({ columns: [{ name: '😀'.repeat(13) }], expected_updated_at: short.updated_at }),
+      columns({ columns: [{ name: '唯一' }] }),
+      columns({ columns: [{ id: C[0].id, name: '甲' }, { id: C[0].id, name: '乙' }], expected_updated_at: short.updated_at }),
+    ]);
+    check(badColumns.every(r => r.status === 400), 'B9 整组列设置：拒0/13列、重名、超12码点、缺版本、重复id', badColumns.map(r => r.status));
+    const change = { columns: [{ id: C[0].id, name: '待看新' }, { name: '😀'.repeat(12) }], expected_updated_at: short.updated_at };
+    const edited = await columns(change);
+    const outdated = await columns(change);
+    const remaining = (await board()).json;
+    const movedBack = remaining.cards.find(c => c.report_id === target.report_id);
+    const audit = (await events()).json.events;
+    check(edited.status === 200 && edited.json.updated_at > short.updated_at && edited.json.columns.length === 2 && edited.json.columns[1].id.startsWith('col-')
+        && outdated.status === 409 && outdated.json.expected_updated_at === edited.json.updated_at
+        && movedBack.column_id === C[0].id && audit.some(e => e.cause === 'column-deleted' && e.report_id === target.report_id && e.from_column === card.column_id && e.to_column === C[0].id),
+      'B10 删列卡退新第一列并逐卡记column-deleted；新列分配id；旧版本409带当前expected_updated_at', { edit: edited.status, outdated: outdated.json, movedBack });
+    const badEvents = await bv(boss, 'GET', root + '/events?limit=0');
+    const filtered = await bv(boss, 'GET', root + '/events?dimension=monthly&subject=item%3Aboard-chain&limit=1');
+    check(badEvents.status === 400 && filtered.status === 200 && filtered.json.events.length === 1 && filtered.json.events[0].subject === 'item:board-chain'
+        && filtered.json.events[0].id === Math.max(...audit.filter(e => e.subject === 'item:board-chain').map(e => e.id)), 'B11 记录按卡片筛选、限数、最新优先；非法限数400');
+    const guard = new DatabaseSync(join(srv.data, 'bench-stores', 'synth-orders.sqlite'));
+    try {
+      let rejected = 0;
+      for (const sql of ['UPDATE report_review_events SET actor = actor', 'DELETE FROM report_review_events', 'INSERT OR REPLACE INTO report_review_events SELECT * FROM report_review_events']) {
+        try { guard.exec(sql); } catch { rejected++; }
+      }
+      check(rejected === 3, 'B12 审阅事件在库层不能改/删/同键覆盖');
+    } finally { guard.close(); }
+    await bv(boss, 'POST', '', { slug: 'board-empty', title: '合成空板' });
+    const empty = await bv(boss, 'GET', '/board-empty/report-review');
+    check(empty.status === 200 && empty.json.cards.length === 0 && empty.json.columns.length === 4 && empty.json.columns[0].name === '待看', 'B13 空台也有独立默认列、不借用别台状态');
+    // 同列设置快照竞争仅一笔提交；列级CAS不借毫秒碰巧不同作保证。
+    const fresh = (await board()).json;
+    const racers = await Promise.all(['先改', '后改'].map(name => columns({ columns: [{ id: C[0].id, name }], expected_updated_at: fresh.updated_at })));
+    check(racers.filter(r => r.status === 200).length === 1 && racers.filter(r => r.status === 409).length === 1, 'B14 两人用同一列版本编辑，仅一笔提交', racers.map(r => r.status));
+    const fixedAgain = await gen(boss, G({ subject: 'item:board-chain', supersedes: fixed.json?.report?.id, claims: [{ kind: 'conclusion', text: '合成审阅链再次更正' }] }));
+    const beforeFirstDelete = (await board()).json, eBeforeFirstDelete = (await events()).json.events.length;
+    const newFirst = await columns({ columns: [{ name: '新首列' }], expected_updated_at: beforeFirstDelete.updated_at });
+    const afterFirstDelete = (await board()).json;
+    check(fixedAgain.status === 201 && newFirst.status === 200 && afterFirstDelete.cards.every(c => c.column_id === newFirst.json.columns[0].id)
+        && (await events()).json.events.length === eBeforeFirstDelete + beforeFirstDelete.cards.length
+        && afterFirstDelete.cards.find(c => c.subject === 'item:board-chain').corrected,
+      'B14b 删首列：从未移动的隐式卡片也逐张留删除事件；删列不等于看过更正版，corrected不被清掉');
+    const saved = (await board()).json;
+    await srv.stop();
+    const restart = await boot('on', { WM_BENCH_VIEWS: 'on' });
+    const restartWho = { ...boss, headers: { ...REMOTE, origin: 'http://' + restart.host, 'sec-fetch-site': 'same-origin' } };
+    const persisted = await restart.call('GET', '/api/bench-views' + root, restartWho);
+    check(persisted.status === 200 && persisted.json.updated_at === saved.updated_at && JSON.stringify(persisted.json.columns) === JSON.stringify(saved.columns)
+        && persisted.json.cards.length === saved.cards.length, 'B15 重启后列与卡片持久，首次读不会重置默认值', persisted.status);
+  }
   db.close();
 } catch (e) {
   fail++;
