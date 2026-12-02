@@ -654,7 +654,7 @@
                     "query",
                     "title_col"
                   ],
-                  "description": "每行一张卡片。title_col 是卡片标题列；badges 0～3 列显示成徽标（说法走 value_labels），fields 0～8 列一直可见，details 0～12 列收在「展开」里，date_col 是日期或时间列；这五处引用的列互不重复，每列要有说明名（数据集列定义的 label 或 column_labels）。links 0～3 个 { col, label }：col 的值是网址，只认 http(s)，卡片上只显示 label（12 字以内）；page_size 5～200；empty_text 是没有记录时的说法",
+                  "description": "每行一张卡片。title_col 是卡片标题列；badges 0～3 列显示成徽标（说法走 value_labels），fields 0～8 列一直可见，details 0～12 列收在「展开」里，date_col 是日期或时间列；这五处引用的列互不重复，每列要有说明名（数据集列定义的 label 或 column_labels）。links 0～3 个，两种写法：{ col, label } 的 col 值是网址，只认 http(s)；{ view, params?, label } 跳到本台另一份视图（页签），params 是「目标视图筛选栏的字段名 → 本块查询的输出列」（最多 6 个），取这一行的值带上筛选（#1118）。卡片上只显示 label（12 字以内）；page_size 5～200；empty_text 是没有记录时的说法",
                   "properties": {
                     "type": {
                       "type": "string",
@@ -940,24 +940,59 @@
                       "type": "array",
                       "maxItems": 3,
                       "items": {
-                        "type": "object",
-                        "required": [
-                          "col",
-                          "label"
-                        ],
-                        "additionalProperties": false,
-                        "properties": {
-                          "col": {
-                            "type": "string",
-                            "description": "值是网址的文本列（只认 http(s)）"
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "required": [
+                              "col",
+                              "label"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "col": {
+                                "type": "string",
+                                "description": "来源网址写法：值是网址的文本列（只认 http(s)）"
+                              },
+                              "label": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 12,
+                                "description": "卡片上显示的字（12 字以内），比如「查看依据」「看明细」"
+                              }
+                            }
                           },
-                          "label": {
-                            "type": "string",
-                            "description": "卡片上显示的字（12 字以内），比如「查看依据」"
+                          {
+                            "type": "object",
+                            "required": [
+                              "view",
+                              "label"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "view": {
+                                "type": "string",
+                                "description": "台内跳转写法：本视图描述里另一份视图的 key"
+                              },
+                              "params": {
+                                "type": "object",
+                                "minProperties": 1,
+                                "maxProperties": 6,
+                                "additionalProperties": {
+                                  "type": "string"
+                                },
+                                "description": "台内跳转带的筛选：目标视图筛选栏字段名 → 本块查询的输出列（取这一行的值）"
+                              },
+                              "label": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 12,
+                                "description": "卡片上显示的字（12 字以内），比如「查看依据」「看明细」"
+                              }
+                            }
                           }
-                        }
+                        ]
                       },
-                      "description": "来源链接，卡片上只显示 label、不露网址"
+                      "description": "链接：来源网址 { col, label }，或跳到本台另一份视图并带上这一行的筛选 { view, params?, label }；卡片上只显示 label、不露网址"
                     },
                     "page_size": {
                       "type": "integer",

@@ -2156,7 +2156,7 @@ registerAreaAccessRoutes(http, (req) => req.headers['sec-fetch-site'] === 'cross
 registerPersonalTokenRoutes(http, onVaultHost);
 registerReportDimensionRoutes(http, { publicPerson, markAdmin, adminHeaderOk, adminActor, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 报告的维度和模板（第 19 篇）：属主和持本领域 area-report 的人定；登录的人读
 registerAccessRoutes(http, { markAdmin, adminGuard, adminHeaderOk, adminActor, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 角色预设 ②：以某人的身份看、红线清单、首次安装向导
-registerAttentionRoutes(http, { markAdmin, adminGuard, adminHeaderOk, adminTokenOk: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined), varsAuthorizeRead: workbenchVars.authorizeRead, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 阶段八 8c：「关注」的读
+registerAttentionRoutes(http, { markAdmin, adminGuard, adminHeaderOk, adminTokenOk: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined), crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 阶段八 8c：「关注」的读
 registerWorkItemRoutes(http, { markAdmin, adminGuard, adminTokenOk: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined), crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 阶段八 8d：事项页的时间线
 registerWorkItemAttachmentRoutes(http, { markAdmin, adminGuard, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 「安排一件事」的附件：上传、人读（跟事项走）、接单节点凭回执令牌取
 registerRosterRoutes(http, { markAdmin, adminGuard, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 阶段七：团队名册的读（登录即可读，只有席位信息）
@@ -3657,13 +3657,14 @@ function mcpByRef(sess: McpSess | null, toolName: string, args: any, out: unknow
     how_to_fetch: `结果有 ${bytes} 字节，没有放进应答。能执行代码的：curl -H "Authorization: Bearer <会话令牌>" ${url}（取到的字节算 sha256 对一下）；不能执行代码的：result_read {id: "${id}"} 分段读。引用只给本会话、${Math.round(MCP_RESULT_LIMITS.ttl / 60000) || 1} 分钟内有效，过期就重新调 ${toolName}`,
   };
 }
-/** #452 可按台授权（工具@台）的工具：按 id 参数取工作台的；读台数据和附件的两个按 slug 取，台 id 是这个自产台在市场里的卡片（/apps/<slug>/）。
- *  不带 @ 的全局授权照旧是全部台（和 vars 一样）。以后可扩到 app_files_upload / app_sync。
+/** #452 可按台授权（工具@台）的工具：按 id 参数取工作台的；读台数据、附件和提交台数据的三个按 slug 取，台 id 是这个自产台在市场里的卡片（/apps/<slug>/）。
+ *  不带 @ 的全局授权照旧是全部台（和 vars 一样）。app_data_submit@台 只放开工具层的台范围，契约、幂等、删除中拒写照旧由工具核。
+ *  以后可扩到 app_files_upload / app_sync（上传要把上传票和下载一并纳入同一个台，不只改这张名单）。
  *  依赖 workbenches.id 为 AUTOINCREMENT、不复用：台删除后旧的 工具@台 要到下次保存才剔除，期间新台拿不到旧 id。
  *  例外：从备份恢复库或 sqlite_sequence 被重置时，要先清理各会话 grants 里的 工具@台。 */
-const MCP_SCOPED_TOOLS: ReadonlySet<string> = new Set(['workbench_vars_get', 'workbench_vars_set', 'app_data_list', 'app_files_list']);
+const MCP_SCOPED_TOOLS: ReadonlySet<string> = new Set(['workbench_vars_get', 'workbench_vars_set', 'app_data_list', 'app_files_list', 'app_data_submit']);
 /** 按 slug 限定到台的工具：授权里的台 id 对的是这个自产台的市场卡片 */
-const MCP_APP_SCOPED_TOOLS: ReadonlySet<string> = new Set(['app_data_list', 'app_files_list']);
+const MCP_APP_SCOPED_TOOLS: ReadonlySet<string> = new Set(['app_data_list', 'app_files_list', 'app_data_submit']);
 /** 一次调用落在哪张台上：按 slug 的取自产台卡片的编号（没登记卡片的台为 null，只有全局授权能读），其余按 id 参数。
  *  id 和工具自己同一口径（workbenchIdOf：十进制正整数、不带前导零）；写法不对的不算任何一张台（null，按台外拒绝）——
  *  不能像 Number() 那样把 '0x2'、'02'、'2.0' 认成台 2 */

@@ -83,6 +83,17 @@
 - 参数名必须在同一个视图的筛选栏里声明过，否则保存视图时被拒。
 - 筛选栏的值都是文本，拿去比数字列、布尔列时会自动转；转不了（比如拿月份去比日期的 `>=`）这个组件会显示出错，别的组件照常。
 
+## 系统数据集：本台的报告清单 `_reports`
+
+台上出过的每一份正式报告，自动是只读数据集 `_reports` 的一行，**不用再另建、手填一份报告清单**。列：`id`（报告编号）、`dimension`（维度）、`subject`（事物）、`layer`（层：事物标识冒号前的前缀，如 `entry`、`ptype`、`item`）、`conclusion`（这份报告 `conclusion` 类论断的正文，多条用「；」连起来）、`next_step`（下一步：`next-step` 类论断的正文，取法同结论；维度模板没声明这一类时为空）、`producer_kind`（人还是 AI）、`created_at`（生成时间，毫秒）、`superseded_by`（被哪一份更正了；链头为空）。
+```json
+{ "dataset": "_reports", "filter": [ { "col": "superseded_by", "op": "is_null" }, { "col": "layer", "op": "=", "value": "item" } ], "select": ["id", "subject", "conclusion"], "sort": [ { "col": "id", "dir": "desc" } ] }
+```
+
+- 只在视图的组件里能用，并且看页面的人要有读本台报告的权限；没有的，这个组件显示「没有权限」、不给行也不给条数，同一页的别的组件照常。
+- `dataset_query`、数据集清单、报告绑定里都没有它；不能做表单、写不进去。试算的报告不进清单。
+- 原来手填的报告清单数据集，改用它之后可以撤掉；手填的「下一步」要等维度模板声明了 `next-step` 类论断（照原样走模板复核）再撤。
+
 ## 结果
 
 `{ dataset, columns: [{ name, type, label, role }], rows: [{…}], truncated }`。`truncated` 为真表示数据不止这些（到了 `limit`）。一次取回的内容（各格字符数相加）超过 800 万会被拒：少取几列，或者把 `limit` 调小。

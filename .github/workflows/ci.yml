@@ -202,6 +202,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/bench-page-browser.mjs
+      - name: 全路由基线（#1108 S1：管理员逐条打开每条路由·最终路径、标题、主标题、data-testid 集合与录下的一致·无未捕获脚本错误·App.tsx 增删路由须同步基线）
+        env:
+          PYTHON: python
+        run: node scripts/route-baseline-browser.mjs
       - name: 安排一件事端到端（真接口，不截请求·首页打开抽屉→选团队填表→进新事项详情→列表里有它·缺标题不发请求·打开后团队被撤时照服务端说、不跳走）
         env:
           PYTHON: python
@@ -396,7 +400,7 @@ jobs:
       - name: 台库分道（同一个台固定一道·不同道互不排队·大写入全局一次一件且做完换线程·一道终止不碍别的道·排队上限按各道合计）
         run: node scripts/bench-store-lanes-test.mjs
       - name: 台库按卡片 id 开放（卡片 id 和台标识都认·删卡片要管理层并确认、409 只给规模·删前备份·连带清登记、授予、库文件、驾驶舱面板）与清扫（孤儿库、过期备份、Redis 孤儿键）
-        run: node scripts/bench-card-test.mjs && node scripts/bench-sweep-test.mjs && node scripts/bench-report-test.mjs && node scripts/bench-image-test.mjs
+        run: node scripts/bench-card-test.mjs && node scripts/bench-sweep-test.mjs && node scripts/bench-report-test.mjs && node scripts/bench-report-guards-test.mjs && node scripts/bench-image-test.mjs
       - name: 库的写锁等待有上限（市场主库、判定比对库：别的进程短暂持写锁时等得到、一直不放时 5 秒前后报错不无限等·台库按这一次的时限取小）
         run: node scripts/db-busy-timeout-test.mjs
       - name: 按时间排序的列表在时间相同时次序固定（SOP 运行列表同一秒的按 id 倒序·成员分配同一毫秒的按 id 正序·反复取次序不变）
@@ -643,8 +647,8 @@ jobs:
         run: node scripts/cockpit-layout-unit.mjs
       - name: 名字的显示规则单测（纯函数——名册、线和步的名字；单列一步）
         run: node scripts/names-ui-unit.mjs
-      - name: 待属主看板（作者核验：config.owner 只认属主本人·事项只认登记身份·答复只认属主·冒名点名不采信·只授三个工具）
-        run: node scripts/owner-pending-unit.mjs && node scripts/owner-pending-board-smoke.mjs && node scripts/attention-ui-unit.mjs && node scripts/work-item-detail-ui-unit.mjs && node scripts/market-ui-unit.mjs && node scripts/home-ui-unit.mjs && node scripts/arrange-ui-unit.mjs && node scripts/review-ui-unit.mjs
+      - name: 「关注」和各页卡片的前端单测（关注·事项详情·市场·全景·安排一件事·评审；待属主看板已退役 #1094）
+        run: node scripts/attention-ui-unit.mjs && node scripts/work-item-detail-ui-unit.mjs && node scripts/market-ui-unit.mjs && node scripts/home-ui-unit.mjs && node scripts/arrange-ui-unit.mjs && node scripts/review-ui-unit.mjs
       - name: 数据视图组件单测（纯函数——格式、取值说法、按值着色、图表配置、工具契约一致性；单列一步，不和上面那行挤在一起）
         run: node scripts/bench-blocks-ui-unit.mjs && node scripts/task-graph-unit.mjs && node scripts/bench-var-bindings-test.mjs && node scripts/bench-view-contract-test.mjs && node scripts/bench-table-test.mjs
       - name: 报告模板 P0 编排（正反例、数据完整性、源定义签名、稳定键与冻结值）

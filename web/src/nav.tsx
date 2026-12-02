@@ -7,7 +7,6 @@ import {
   BookOutlined,
   ClusterOutlined,
   DashboardOutlined,
-  InboxOutlined,
   LayoutOutlined,
   LockOutlined,
   ProfileOutlined,
@@ -41,7 +40,6 @@ const BASE_GROUPS: NavGroup[] = [
     { path: '/sops', name: 'SOP 交付空间', icon: null },
   ] },
   { key: '/g/admin', name: '管理', admin: true, pages: [
-    { path: '/owner-pending', name: '待属主看板', icon: <InboxOutlined /> },
     { path: '/mcp-gateways', name: 'MCP 网关', icon: <SafetyCertificateOutlined /> },
     { path: '/vault', name: '凭据库', icon: <LockOutlined /> },
     { path: '/types', name: '类型管理', icon: <ClusterOutlined /> },
