@@ -323,6 +323,25 @@ try {
       'G7 模板换到第 2 版后，照第 1 版绑的生成 409；重新绑（第 2 版绑定）之后生成成，报告记模板第 2 版', { t2: t2.status, ac2: ac2.status, stale: stale.text?.slice(0, 160), rebind: rebind.status, ok: ok.status });
   }
 
+  console.log('G7z 报告详情的论断顺序');
+  {
+    // 同一类超过 9 条：详情按序号排（1、2、…、12），不按键文本（1、10、11、12、2…）；不同类仍按类别分组，次序和原来一样
+    const od = 'orderdim';
+    const odc = await cli('POST', '/api/report-dimensions', { id: od, title: '合成·论断顺序' });
+    const odp = await pub(od, { body: tpl({ claims: [{ kind: 'conclusion', label: '结论', min: 1, max: 12 }, { kind: 'next-step', label: '下一步', min: 0, max: 3 }] }) });
+    const odr = await srv.call('POST', `/api/report-dimensions/${od}/templates/1/review`, { ...sys, body: {} });
+    const oda = await cli('POST', `/api/report-dimensions/${od}/activate`, { version: 1 });
+    const odb = await bind(boss, BINDING, 0, od);
+    const twelve = Array.from({ length: 12 }, (_, k) => ({ kind: 'conclusion', text: `结论${k + 1}` }));
+    const odg = await gen(boss, G({ dimension: od, subject: 'card:synth-orders@order', claims: [...twelve, { kind: 'next-step', text: '先甲' }, { kind: 'next-step', text: '再乙' }] }));
+    const detail = await bv(boss, 'GET', `/synth-orders/reports/${odg.json?.report?.id}`);
+    const keys = (detail.json?.claims ?? []).map((c) => c.claim_key);
+    const want = [...twelve.map((_, k) => `conclusion-${k + 1}`), 'next-step-1', 'next-step-2'];
+    check(odc.status === 201 && odp.status === 201 && odr.status === 200 && oda.status === 200 && odb.status === 200 && odg.status === 201 && detail.status === 200
+        && JSON.stringify(keys) === JSON.stringify(want) && (detail.json?.claims ?? []).slice(0, 12).map((c) => c.text).join() === twelve.map((c) => c.text).join(),
+      'G7z 报告详情：同一类 12 条论断按序号排（conclusion-1…12，不是 1、10、11、12、2…），不同类仍按类别分组（结论在前、下一步在后）', { statuses: [odc.status, odp.status, odr.status, oda.status, odb.status, odg.status, detail.status], keys, gen: odg.text?.slice(0, 160) });
+  }
+
   console.log('G8 读');
   {
     const id = first.json?.report?.id;

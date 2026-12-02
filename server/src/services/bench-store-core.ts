@@ -1872,7 +1872,8 @@ export class BenchStoreCore {
       if (!(await this.hasReports()) || !Number.isSafeInteger(id)) return null;
       const r = await this.conn.all('SELECT * FROM bs_reports WHERE id = ?', [id]);
       if (!r.length) return null;
-      const c = await this.conn.all('SELECT claim_key, kind, text, basis FROM bs_report_claims WHERE report_id = ? ORDER BY claim_key', [id]);
+      // 论断键是「类别-序号」：按类别分组（和原来按键文本排的分组一致），组内按序号排——先比长度再比文本，第 10 条不排到第 2 条前；两种库都认
+      const c = await this.conn.all('SELECT claim_key, kind, text, basis FROM bs_report_claims WHERE report_id = ? ORDER BY kind, length(claim_key), claim_key', [id]);
       return { report: reportRowOf(r[0]), claims: c.map((x) => ({ claim_key: String(x.claim_key), kind: String(x.kind), text: String(x.text), basis: String(x.basis) })) };
     });
   }
