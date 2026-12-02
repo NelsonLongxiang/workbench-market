@@ -56,7 +56,7 @@ export function positionOf(actor: string, now: number, bench: BenchEntry | null)
 export type PositionPart = { role: string | null; scope: string | null };
 export function dimensionName(id: string): string | null { return dims().get(id)?.title ?? null; }
 export function actorName(id: string): string | null { return ((svc<PrincipalService>('principals').get(id) as { display_name?: string } | null)?.display_name ?? '').trim() || null; }
-function producerName(id: string, bench: BenchEntry | null): string | null {
+export function producerName(id: string, bench: BenchEntry | null): string | null {
   const registered = actorName(id);
   if (registered || !id.startsWith('mcp:')) return registered;
   const sessionName = id.slice('mcp:'.length).trim();

@@ -3,7 +3,7 @@
 import type { ReportListItem, ReportNames, ReportPositionPart, ReportResponse, ReportStance } from './api';
 
 export const STANCE_TEXT: Record<ReportStance, string> = { agree: '认可', dispute: '反驳', supplement: '补充' };
-export const stanceText = (s: string): string => (s in STANCE_TEXT ? STANCE_TEXT[s as ReportStance] : UNNAMED);
+export const stanceText = (s: string): string => (Object.hasOwn(STANCE_TEXT, s) ? STANCE_TEXT[s as ReportStance] : UNNAMED);
 
 /** 地址里的状态：?report=<编号> 看一份；?subject=<事物> 看这件事的几个维度并排；都没有是清单。认不出的当没写 */
 export type ReportRoute = { kind: 'list' } | { kind: 'subject'; subject: string } | { kind: 'one'; id: number };
@@ -52,10 +52,35 @@ export function replacedIds(responses: ReportResponse[]): Set<number> {
 /** 回应框交之前的检查：立场要是模板允许的，理由必填、最多 4000 字；没问题回空串 */
 export function respondProblem(stances: string[], stance: string, reason: string): string {
   if (!stances.includes(stance)) return '先选一个立场';
-  if (!reason.trim()) return '理由必填';
+  if (!reason.trim()) return '理由还没写';
   if (reason.length > 4000) return '理由最多 4000 个字';
   return '';
 }
+
+/** 三种常见立场的说明、理由提示和色调（反馈表单用）。属主 2026-12-02 定：前端写死这三种，模板里别的立场只显示名字 */
+export type StanceTone = 'success' | 'danger' | 'info' | 'neutral';
+export type StanceHelp = { desc: string; prompt: string; tone: StanceTone };
+const STANCE_HELP: Record<ReportStance, StanceHelp> = {
+  agree: { desc: '这条结论成立', prompt: '哪些依据支持这条结论？可以简写。', tone: 'success' },
+  dispute: { desc: '这条结论不成立或有错', prompt: '哪里不对？依据是什么（哪张表、哪一行、哪个口径）？', tone: 'danger' },
+  supplement: { desc: '结论没错，但还要补上一点', prompt: '还有什么要补上的？', tone: 'info' },
+};
+export function stanceHelp(s: string): StanceHelp {
+  return Object.hasOwn(STANCE_HELP, s) ? STANCE_HELP[s as ReportStance] : { desc: '', prompt: '写下你的理由', tone: 'neutral' };
+}
+
+/** 论断（或整份报告）标题行的各立场计数：只算链头，改过主意被接掉的不算；先按模板立场的次序，模板里没有的排后面；0 条的不列 */
+export function stanceCounts(responses: ReportResponse[], stances: string[]): { stance: string; n: number }[] {
+  const replaced = replacedIds(responses);
+  const counts = new Map(stances.map((stance) => [stance, 0]));
+  for (const r of responses) {
+    if (!replaced.has(r.id)) counts.set(r.stance, (counts.get(r.stance) ?? 0) + 1);
+  }
+  return Array.from(counts, ([stance, n]) => ({ stance, n })).filter(({ n }) => n > 0);
+}
+
+/** 理由框的字数提示：快到上限（超过 3600 字）才显示，平时不占地方 */
+export const reasonCounter = (n: number): string => (n > 3600 ? `${n} / 4000` : '');
 
 /** 读报告、回应没成时的说法：400、404、409 照服务端说（它没说给一句默认的）；没登录、没权限、断网各一句；别的不透露原文 */
 export function reportError(status: number, body: unknown): string {

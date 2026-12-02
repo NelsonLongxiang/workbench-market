@@ -33,7 +33,7 @@ import { checkBenchRequest, decideBenchRequest, listBenchMcp, setBenchGrants } f
 import { personalTokenAuditName, personalTokenOf } from './owner-personal-tokens.ts';
 import { viaBegin, viaSettle } from '../attention-via.ts';
 import { assertBenchBinding, renderBenchView } from '../services/bench-render.ts';
-import { bindReport, generateReport, listReports, readReport, respondReport, SUBJECT_RE } from '../services/bench-report.ts';
+import { bindReport, generateReport, listReports, readReport, respondReport, SUBJECT_RE, actorName, producerName, dimensionName } from '../services/bench-report.ts';
 import { fetchImage, ImageError, viewRefersImage } from '../bench-image.ts';
 import { imageNodesOf } from '../services/report-compile.ts';
 import { createHash } from 'node:crypto';
@@ -310,6 +310,42 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
       // 和对应接口是同一个判法（PUT /title、mayRename / may）
       can: { rename, mcp: may(actor, 'bench-store.mcp-list', bench), mcp_decide: may(actor, 'bench-store.mcp-decide', bench), reports: may(actor, 'bench-store.report-read', bench), respond: may(actor, 'bench-store.report-respond', bench) },
     });
+  }));
+
+  // 审阅流程不改变报告/回应。读门同报告清单，移动同 can.respond，改列同台视图管理（view-put）。
+  // 判权前捕获主库围栏，台库事务内复核；读出结果发布前再核能力，防异步取数期间收回授予。
+  const reviewOn = (action: string, fn: (req: express.Request, s: BenchStore, actor: JudgedActor, bench: BenchEntry, fence: ReturnType<typeof captureBenchStorageFence>) => Promise<unknown>) => wrap(async (req, res) => {
+    const fence = captureBenchStorageFence();
+    const bench = getBench(req.params.bench);
+    const actor = await allowActor(req, res, action, bench);
+    if (!actor) return;
+    if (!bench) return void res.status(404).json({ error: 'bench_not_found' });
+    if (!may(actor, 'bench-store.report-read', bench)) return void forbid(res);
+    try {
+      const out = await fn(req, await benchStore(bench.slug), actor, bench, fence);
+      if (!may(actor, action, getBench(bench.slug)) || !may(actor, 'bench-store.report-read', getBench(bench.slug))) return void forbid(res);
+      const status = out && typeof out === 'object' && 'error' in out ? 409 : 200;
+      res.status(status).json(out);
+    } catch (e) { fail(res, e); }
+  });
+  app.get('/api/bench-views/:bench/report-review', { action: 'bench-store.report-read', kind: 'read', statusNotVerdict: NOT_VERDICT }, reviewOn('bench-store.report-read', async (req, s, actor, bench, fence) => {
+    if (Object.keys(req.query).length) throw new BenchError('invalid', '审阅看板读取不收查询参数');
+    const out = await s.reportReviewGet(Date.now(), fence);
+    return { ...out, names: {
+      dimensions: Object.fromEntries([...new Set(out.cards.map(c => c.dimension_id))].map(d => [d, dimensionName(d)])),
+      actors: Object.fromEntries([...new Set(out.cards.flatMap(c => [c.producer, ...(c.moved_by ? [c.moved_by] : [])]))].map(a => [a, producerName(a, bench)])),
+    }, can: { move: may(actor, 'bench-store.report-respond', bench), edit_columns: may(actor, 'bench-store.view-put', bench) } };
+  }));
+  app.post('/api/bench-views/:bench/report-review/moves', { action: 'bench-store.report-respond', kind: 'write', statusNotVerdict: NOT_VERDICT }, reviewOn('bench-store.report-respond', (req, s, actor, _bench, fence) =>
+    s.reportReviewMove(req.body, auditActor(req, idOf(actor)), Date.now(), fence)));
+  app.put('/api/bench-views/:bench/report-review/columns', { action: 'bench-store.view-put', kind: 'write', statusNotVerdict: NOT_VERDICT }, reviewOn('bench-store.view-put', (req, s, actor, _bench, fence) =>
+    s.reportReviewColumnsPut(req.body, auditActor(req, idOf(actor)), Date.now(), fence)));
+  app.get('/api/bench-views/:bench/report-review/events', { action: 'bench-store.report-read', kind: 'read', statusNotVerdict: NOT_VERDICT }, reviewOn('bench-store.report-read', async (req, s, _actor, _bench, fence) => {
+    const out = await s.reportReviewEvents(req.query as Record<string, unknown>, fence);
+    return { ...out, names: {
+      actors: Object.fromEntries([...new Set(out.events.map(e => e.actor))].map(a => [a, actorName(a)])),
+      dimensions: Object.fromEntries([...new Set(out.events.map(e => e.dimension_id))].map(d => [d, dimensionName(d)])),
+    } };
   }));
 
   // —— 报告（docs/report-step1.md 第四节；报告第 1 步 PR B、C）——
