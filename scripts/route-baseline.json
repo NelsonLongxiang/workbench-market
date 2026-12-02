@@ -223,6 +223,8 @@
       "title": "工作台市场 · workbench-market",
       "heading": "驾驶舱",
       "testids": [
+        "ck-not-found",
+        "ck-not-found-back",
         "nav-/",
         "nav-/access",
         "nav-/areas",
@@ -238,8 +240,7 @@
         "wm-side",
         "wm-top"
       ],
-      "errors": 0,
-      "known_unsettled": "驾驶舱 id 不存在时 Cockpit.tsx 走加载分支（!active），一直显示转圈、不给「不存在」的说法；页面修好后删掉这一项并重录"
+      "errors": 0
     },
     {
       "route": "/market",
