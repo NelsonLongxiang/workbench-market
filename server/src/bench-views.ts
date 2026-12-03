@@ -42,7 +42,7 @@ const MAX_VIEWS = 20, MAX_BLOCKS = 40, MAX_FIELDS = 40, MAX_FILTER_FIELDS = 12;
 
 export type BlockType = (typeof BLOCK_TYPES)[number];
 export type ViewBlock = { type: string; [k: string]: unknown };
-export type ViewDoc = { title: string; views: { key: string; title: string; blocks: ViewBlock[] }[] };
+export type ViewDoc = { title: string; views: { key: string; title: string; blocks: ViewBlock[]; report_only?: boolean }[] };
 /** 每种组件的契约：允许哪些键（顺序同校验）、哪些必填、条件写在 note。校验的键清单从这里取，view_put 工具定义的机器可读形态也从这里生成——同一份来源，不许漂移（scripts/bench-view-contract-test.mjs 钉住）。 */
 export const BLOCK_CONTRACT: Record<BlockType, { keys: readonly string[]; required: readonly string[]; note: string }> = {
   'filter-bar': { keys: ['type', 'title', 'span', 'fields', 'value_labels'], required: ['type', 'fields'], note: 'fields 是 1～12 个筛选字段 { name, kind, label?, default?, options? }，kind 只有 month / date / select / search；查询里用 $名字 引用的参数要先在这里声明；只有 select 给 options（一组文本，或 { dataset, col } 取某列的不同取值）' },
@@ -61,8 +61,8 @@ export const BLOCK_CONTRACT: Record<BlockType, { keys: readonly string[]; requir
   flow: { keys: ['type', 'title', 'span', 'query', 'id_col', 'label_col', 'deps_col', 'role_col', 'status_col', 'done_values', 'progress_col', 'source_col', 'group_col', 'detail_cols', 'direction', 'shape_col', 'value_labels', 'column_labels'], required: ['type', 'query', 'id_col', 'label_col', 'deps_col', 'role_col'],
     note: '流程图，只读。键同任务图 dag，另可给 shape_col（文本列：step 步骤、decision 判断画成菱形；起点、终点由角色列定）。与 dag 的不同：允许循环（如「审核不过 → 退回修改」），回边画成弯线，不因有环挡图；没有出口的循环报「走不到终点」；依赖写成 a=说法 或 ?a=说法 时，说法画在边上' },
 };
-// 可选稳定身份仅用于保存/绑定兼容，不把界面当前 bN 索引锚点冒作持久 key。
-for (const contract of Object.values(BLOCK_CONTRACT)) contract.keys = [...contract.keys, 'key'];
+// 可选稳定身份仅用于保存/绑定兼容，不把界面当前 bN 索引锚点冒作持久 key；report_only 标为「仅供报告取数」（#1237）。
+for (const contract of Object.values(BLOCK_CONTRACT)) contract.keys = [...contract.keys, 'key', 'report_only'];
 /** 视图描述整体的契约（view_put 的 doc 参数从这里生成；上限与校验同源） */
 /** 「取值 → 说法」对照（value_labels）的静态界限：校验和机器契约（bench-mcp-tools 的 view_put 完整契约）共用这一份（#1198 评审 R1） */
 export const VALUE_LABEL_LIMITS = { columnsMax: 12, valuesMax: 50, valueMax: 64, textMax: 32, tones: ['success', 'warning', 'danger', 'default'] } as const;
@@ -109,7 +109,8 @@ export function validateViewDoc(doc: unknown, datasets: Map<string, DatasetDef>)
   doc.views.forEach((view: unknown, vi: number) => {
     const vAt = `第 ${vi + 1} 个视图`;
     if (!isObj(view)) { errs.push(`${vAt} 须为对象`); return; }
-    keys(view, ['key', 'title', 'blocks'], vAt);
+    keys(view, ['key', 'title', 'blocks', 'report_only'], vAt);
+    if (view.report_only !== undefined && typeof view.report_only !== 'boolean') errs.push(`${vAt}：report_only 须为 true 或 false`);
     if (typeof view.key !== 'string' || !VIEW_KEY_RE.test(view.key)) errs.push(`${vAt}：key 须为小写字母开头，只含小写字母、数字、连字符，最多 32 个字符`);
     else if (seenKeys.has(view.key)) errs.push(`${vAt}：key ${view.key} 重复`);
     else seenKeys.add(view.key);
@@ -133,6 +134,7 @@ export function validateViewDoc(doc: unknown, datasets: Map<string, DatasetDef>)
       if (typeof type !== 'string' || !(BLOCK_TYPES as readonly string[]).includes(type)) { errs.push(`${at}：不认识的组件类型 ${String(type).slice(0, 40)}（现有：${BLOCK_TYPES.join('、')}）`); return; }
       if (block.title !== undefined && !isText(block.title, 64, 0)) errs.push(`${at}：title 须为 64 个字符以内的文本`);
       if (block.span !== undefined && (!Number.isInteger(block.span) || (block.span as number) < 1 || (block.span as number) > 12)) errs.push(`${at}：span 须为 1～12 的整数（12 栏网格里占几栏）`);
+      if (block.report_only !== undefined && typeof block.report_only !== 'boolean') errs.push(`${at}：report_only 须为 true 或 false`);
 
       /** 核对组件里的查询，返回它的输出列；查询不合格时返回 null */
       const query = (): OutColumn[] | null => {

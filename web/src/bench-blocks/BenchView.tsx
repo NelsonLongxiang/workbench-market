@@ -11,7 +11,7 @@ import { layoutSpans, type BlockData, type BlockError } from './blocks-view';
 
 type Block = { type: string; title?: string; span?: number; data?: BlockData; error?: BlockError; [k: string]: unknown };
 /** cursor：变更游标（实时刷新用，见 web/src/bench-change-poll.ts） */
-export type ViewResult = { title: string; version: number; view: { key: string; title: string }; params: Record<string, string>; blocks: Block[]; cursor?: string };
+export type ViewResult = { title: string; version: number; view: { key: string; title: string; report_only?: boolean }; params: Record<string, string>; blocks: Block[]; cursor?: string };
 
 export interface BenchViewProps {
   result: ViewResult | null;
@@ -28,6 +28,8 @@ export interface BenchViewProps {
   dense?: boolean;
   /** 不画视图自己的筛选栏：筛选由外面管（驾驶舱顶上那一排），值照样经取数传进来 */
   hideFilters?: boolean;
+  /** 是否显示标为「仅供报告取数」的块（默认 false；有台管理权的人可切开核对，#1237） */
+  showReportOnly?: boolean;
   /** Only the standalone bench page enables authenticated table download/detail actions. */
   tableBench?: string;
   tableDisabled?: boolean;
@@ -39,13 +41,13 @@ export interface BenchViewProps {
 
 export { FORM_DENIED } from './jr/render-block';
 export function BenchView(props: BenchViewProps) {
-  const { result, imageBench, hideFilters } = props;
+  const { result, imageBench, hideFilters, showReportOnly = false } = props;
   const imageSource = imageBench && result ? { bench: imageBench, view: result.view.key, version: result.version, params: result.params } : null;
   const blocks = result?.blocks ?? [];
-  const shown = blocks.map((b, i) => ({ b, i })).filter(({ b }) => !(b.type === 'filter-bar' && hideFilters));
+  const shown = blocks.map((b, i) => ({ b, i })).filter(({ b }) => !(b.type === 'filter-bar' && hideFilters) && (showReportOnly || b.report_only !== true));
   const laid = layoutSpans(shown.map(({ b }) => b));
   const spanOf = new Map(shown.map(({ i }, k) => [i, laid[k]]));
-  const spec = useMemo(() => viewResultToSpec(result, hideFilters), [result, hideFilters]);
+  const spec = useMemo(() => viewResultToSpec(result, hideFilters, showReportOnly), [result, hideFilters, showReportOnly]);
   return (
     <ImageSourceContext.Provider value={imageSource}>
       <BenchBlockContext.Provider value={{ result, spanOf, props }}>

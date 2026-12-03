@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 工作台市场页的纯函数单测（web/src/market-view.ts）：三个来源合成卡片、分类计数、读不到和空着时怎么说。数据都是合成的。 */
-import { NO_DESCRIPTION, reviewerLabel, sizeLabel, skillHref, skillOf, skillProblem, skillVersionsOf, benchSlugFor, viewTitles, cardTags, connectorCards, detailProblem, filterCards, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
+import { cockpitDirectory, directoryCards, isTestOrDemo, needsDescription, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillHref, skillOf, skillProblem, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, cardTags, connectorCards, detailProblem, filterCards, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -13,7 +13,7 @@ const skill = (slug, more = {}) => ({ slug, name: slug, layer: 1, layer_name: '�
 // 头一个字、图标
 ok('头一个字：汉字、英文转大写、emoji 不切坏；空的给一个点', initialOf('合成台') === '合' && initialOf('alpha') === 'A' && initialOf('🧪实验') === '🧪' && initialOf('  ') === '·');
 ok('图标：emoji 直接用；网址、英文图标名、长串、非字符串都不用', usableIcon('💹') === '💹' && usableIcon('https://x/a.png') === null && usableIcon('AppstoreOutlined') === null && usableIcon('很长的一串文字') === null && usableIcon(3) === null && usableIcon('') === null);
-ok('健康：在线、离线、还没检查过；认不出的当还没检查过', healthLabel('up') === '在线' && healthLabel('down') === '离线' && healthLabel('unknown') === '还没检查过' && healthLabel('weird') === '还没检查过');
+ok('健康：在线、离线、未巡检、还没检查过；认不出的当还没检查过', healthLabel('up') === '在线' && healthLabel('down') === '离线' && healthLabel('unchecked') === '未巡检' && healthLabel('unknown') === '还没检查过' && healthLabel('weird') === '还没检查过');
 
 // 工作台
 const wbs = workbenchCards([wb(2, '乙台', { sort: 1 }), wb(1, '甲台', { icon: '💹', category: '分类一', tags: ['a', '', 'b', 'c', 'd'], last_status: 'down' }), wb(3, '停用台', { enabled: false }), { id: 'x', name: 'bad' }, null]);
@@ -77,10 +77,42 @@ ok('「编辑」回管理页那一行：?q=台名（编码过）', manageHref('�
   ok('视图的名字：取 view.content.views[].title；没写名字的不拿键顶替；没取到都是空', viewTitles(200, doc).join() === '利润看板,商品明细' && viewTitles(403, doc).length === 0 && viewTitles(200, { view: null }).length === 0);
 }
 
+// #1229: presentation-only marker and filter scenarios.
+const directory = [
+  ...sopCards([sop('probe', { description: '一次性探测合成输入，勿使用' }), sop('sample', { title: '示例（演示）' }),
+    sop('regular', { title: '产品测试报告', description: '使用说明' }), sop('needs-copy', { description: '待补说明' })], null),
+  ...workbenchCards([wb(91, '合成台', { tags: ['甲', '乙', '丙', ' DEMO '] }), wb(92, '未写说明的台')]),
+];
+const names = cards => cards.map(c => c.key).sort().join();
+ok('目录：明确标记的演示和测试默认隐藏，开关打开恢复，不误隐藏正式测试报告',
+  names(directoryCards(directory, false, false)) === 'sop-needs-copy,sop-regular,wb-92'
+  && directoryCards(directory, true, false).length === directory.length && directory.length === 6);
+ok('目录：待补说明认空值和精确占位，两个开关可叠加',
+  names(directoryCards(directory, false, true)) === 'sop-needs-copy,wb-92'
+  && names(directoryCards(directory, true, true)) === 'sop-needs-copy,sop-sample,wb-91,wb-92'
+  && !needsDescription({ description: '这里介绍如何补写「待补说明」' }));
+ok('只识别明确的独立标记或警示，不用标题子串猜测',
+  isTestOrDemo('[test] 合成流程') && isTestOrDemo('合成（测试）旧档（演示）')
+  && !isTestOrDemo('数据（测试）报告') && !isTestOrDemo('我的驾驶舱') && !isTestOrDemo('公开指南', '勿使用已失效的链接'));
+const emptyCockpit = { id: 1, name: '我的驾驶舱', panels: [] };
+const unknownCockpit = { id: 2, name: '未返回面板信息' };
+const demoCockpit = { id: 99, name: '示例【演示】', panels: [] };
+const regularCockpits = Array.from({ length: 9 }, (_, i) => ({ id: i + 10, name: '合成驾驶舱 ' + i, panels: [{}] }));
+const cockpits = [emptyCockpit, unknownCockpit, ...regularCockpits, demoCockpit];
+const initialCockpits = cockpitDirectory(cockpits, false), expandedCockpits = cockpitDirectory(cockpits, true);
+ok('侧栏：默认隐藏测试/演示，只给已知零面板的驾驶舱标空；开关也能找回排在第八条之后的演示',
+  initialCockpits.length === 8 && !initialCockpits.some(c => c.cockpit === demoCockpit)
+  && initialCockpits[0].empty && !initialCockpits[1].empty && !initialCockpits[2].empty
+  && expandedCockpits.length === 9 && expandedCockpits.at(-1).cockpit === demoCockpit && expandedCockpits.at(-1).empty);
+
 // 技能自己的页面（/market/skill/<标识>；上一版的 /skills 总表删了）
 ok('技能卡片的「查看」去这个技能自己的页面；标识编码进地址', skillHref('dsh:a b') === '/market/skill/dsh%3Aa%20b' && skillCards([skill('s-1')])[0].href === '/market/skill/s-1');
 ok('按标识找技能是整串相等：列表有 s-10，找 s-1 找不到；只有前缀、只有后缀都不算', skillOf([skill('s-10')], 's-1') === null && skillOf([skill('xs-1')], 's-1') === null && skillOf([skill('s-10'), skill('s-1')], 's-1').slug === 's-1');
 ok('按标识在技能列表里找一条：数组、{ items } 都认；找不到给 null', skillOf([skill('s-1'), skill('s-2')], 's-2').slug === 's-2' && skillOf({ items: [skill('s-1')] }, 's-1') !== null && skillOf([skill('s-1')], 'x') === null && skillOf(null, 's-1') === null);
+ok('技能版本请求成功但列表为空：说明旧版尚未登记，不报读取错误',
+  J(skillVersionHistory(200, { versions: [] })) === J({ versions: [], message: '还没有登记版本（旧版技能）' }));
+ok('技能版本请求失败：非 2xx 或断网才提示稍后再试',
+  [503, 0].every(status => J(skillVersionHistory(status, null)) === J({ versions: [], message: '读不到版本记录，稍后再试。' })));
 const VS = skillVersionsOf({ versions: [
   { version: 1, changelog: ' 首版 ', breaking: 0, active: false, file_count: 3, total_bytes: 2048, reviewed_by: '合成审阅人', created_at: '2026-11-10 08:00:00', tree_digest: 'sha256:abc', snapshot_path: 'skill-snapshots/x/v1' },
   { version: 2, changelog: '', breaking: 1, active: true, file_count: 4, total_bytes: 3 * 1024 * 1024, reviewed_by: 'user:syn-r', created_at: '2026-11-12 08:00:00' },

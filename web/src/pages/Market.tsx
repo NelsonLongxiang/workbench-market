@@ -6,7 +6,7 @@ import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { ProTable } from '@ant-design/pro-components';
 import Markdown from 'react-markdown';
 import { api } from '../api';
-import { cardHealthKey } from '../bench-link-view';
+import { cardHealthKey, isPatrolOff } from '../bench-link-view';
 import { healthLabel } from '../market-view';
 import type { Workbench, WorkbenchType } from '../types';
 import { loginLabel } from '../portal-logins';
@@ -35,6 +35,7 @@ export default function Market() {
   const [dataSlug, setDataSlug] = useState<string | null>(null);
   const [checkingAll, setCheckingAll] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [patrolOff, setPatrolOff] = useState(false);
   const [searchParams] = useSearchParams();
   const [filters, setFilters] = useState(() => {
     const sp = searchParams.get('status');
@@ -49,6 +50,7 @@ export default function Market() {
 
   useEffect(() => {
     api.listTypes().then(setTypes).catch(() => undefined);
+    api.getSettings().then((s) => setPatrolOff(isPatrolOff(s))).catch(() => undefined);
   }, []);
 
   const categories = useMemo(() => {
@@ -112,8 +114,13 @@ export default function Market() {
             error={w.last_error}
             checkedAt={w.last_checked_at}
             url={w.url}
+            patrolOff={patrolOff}
           />
-          {w.last_checked_at ? <RelTime value={w.last_checked_at} /> : null}
+          {w.last_checked_at ? (
+            patrolOff
+              ? <Typography.Text type="secondary" className="wm-caption">上次检测 <RelTime value={w.last_checked_at} /></Typography.Text>
+              : <RelTime value={w.last_checked_at} />
+          ) : null}
         </Flex>
       ),
     },
@@ -385,7 +392,7 @@ export default function Market() {
                     : detail.access === 'listed' ? `管理员和：${(detail.access_logins ?? []).map(loginLabel).join('、')}`
                     : '登录即可',
                 },
-                { key: 'status', label: '状态', children: <StatusBadge status={detail.last_status} latency={detail.last_latency_ms} error={detail.last_error} checkedAt={detail.last_checked_at} url={detail.url} /> },
+                { key: 'status', label: '状态', children: <StatusBadge status={detail.last_status} latency={detail.last_latency_ms} error={detail.last_error} checkedAt={detail.last_checked_at} url={detail.url} patrolOff={patrolOff} /> },
                 { key: 'category', label: '分类', children: detail.category || '-' },
                 { key: 'tags', label: '标签', children: detail.tags.length ? detail.tags.join('、') : '-' },
                 { key: 'path', label: '探测路径', children: detail.health_path || '类型默认' },
