@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 经验库页（web/src/knowledge-view.ts）的纯函数单测：四类的先后和说法、认不出的类别不露代号；读接口（#717）的应答怎么读、状态和读不到怎么说。数据都是合成的。 */
-import { KNOWLEDGE_EMPTY, KNOWLEDGE_FORBIDDEN, KNOWLEDGE_INTRO, KNOWLEDGE_KINDS, SOURCE_DEGRADED, SOURCE_NOT_CONNECTED, SOURCE_NOT_READY, asItem, asList, countsOf, emptyKindText, itemsOf, kindLabel, problemOf, safeUrl, stanceLabel, statusOf, tabFromQuery, NO_DEPT, asProjectDepts, projectDeptLogLine, projectDeptSaveError, projectDeptText, projectDeptsProblem } from '../web/src/knowledge-view.ts';
+import { KNOWLEDGE_EMPTY, KNOWLEDGE_FORBIDDEN, KNOWLEDGE_INTRO, KNOWLEDGE_KINDS, SOURCE_DEGRADED, SOURCE_NOT_CONNECTED, SOURCE_NOT_READY, asItem, asList, countsOf, emptyKindText, itemsOf, kindLabel, problemOf, safeUrl, stanceLabel, statusOf, tabFromQuery, NO_DEPT, asProjectDepts, effectiveSuggestion, groupProjectDepts, isReviewProcessProject, projectDeptLogLine, projectDeptSaveError, projectDeptText, projectDeptsProblem, projectDeptsSummary, suggestDepartmentForProject } from '../web/src/knowledge-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -49,5 +49,59 @@ ok('改动记录：写名字，不露部门标识和人的标识；人查不到�
 ok('没改成的说法：401、403、部门不在了、别的；不露代号', projectDeptSaveError(401, null) === '请先登录。' && projectDeptSaveError(403, null).includes('管理层和属主') && projectDeptSaveError(404, { error: 'department_missing' }).includes('部门已经不在') && projectDeptSaveError(400, { error: 'project_invalid' }).includes('改不了') && projectDeptSaveError(0, null).includes('连不上') && ![401, 403, 404, 400, 0, 500].some((x) => /project_|department_|body_/.test(projectDeptSaveError(x, { error: 'department_missing' }))));
 ok('读不到这张表：403 说只有管理层和属主能看、不给再试；别的给再试', projectDeptsProblem(403).text.includes('只有管理层和属主') && !projectDeptsProblem(403).retry && projectDeptsProblem(500).retry && projectDeptsProblem(200) === null);
 ok('经验条目的拍板人（#745）：有名字留着（去空格），没有、空串、不是文字都是 null', asItem({ key: 'k', title: 't', decided_by_name: ' 合成管理层 ' }).decided_by_name === '合成管理层' && asItem({ key: 'k', title: 't', decided_by_name: null }).decided_by_name === null && asItem({ key: 'k', title: 't', decided_by_name: '  ' }).decided_by_name === null && asItem({ key: 'k', title: 't', decided_by_name: 3 }).decided_by_name === null && asItem({ key: 'k', title: 't' }).decided_by_name === null);
+
+// #1222 评审过程项目归并 + 建议部门
+ok('评审过程项目识别：review-0.105.0 / review-66d10ab / review-issue-3 命中，正式项目不误判',
+  isReviewProcessProject('review-0.105.0')
+  && isReviewProcessProject('review-66d10ab')
+  && isReviewProcessProject('review-issue-3')
+  && !isReviewProcessProject('workbench-market')
+  && !isReviewProcessProject('review'));
+
+const DEPTS_1222 = [
+  { id: 'dept-dev', name: '研发部' },
+  { id: 'dept-buy', name: '采购部' },
+  { id: 'dept-qc', name: '品控部' },
+];
+const PROJS_1222 = asProjectDepts({
+  projects: [
+    { project: 'workbench-market', department: null, department_missing: false, items: 5, updated_at: null },
+    { project: 'purchase-flow', department: null, department_missing: false, items: 3, updated_at: null },
+    { project: 'review-workbench-market-01', department: null, department_missing: false, items: 2, updated_at: null },
+    { project: 'review-0.105.0', department: null, department_missing: false, items: 4, updated_at: null },
+    { project: 'review-66d10ab', department: null, department_missing: false, items: 2, updated_at: null },
+    { project: 'review-issue-3', department: null, department_missing: false, items: 1, updated_at: null },
+  ],
+  log: [],
+  departments: DEPTS_1222,
+});
+const grouped = groupProjectDepts(PROJS_1222.projects, DEPTS_1222);
+ok('归并：属于正式项目的 review-workbench-market-01 并入 workbench-market；其余 3 个版本/提交评审项目折叠成 1 行',
+  grouped.length === 3
+  && grouped[0].kind === 'formal' && grouped[0].project === 'workbench-market' && grouped[0].children.length === 1 && grouped[0].totalItems === 7
+  && grouped[1].kind === 'formal' && grouped[1].project === 'purchase-flow' && grouped[1].children.length === 0 && grouped[1].totalItems === 3
+  && grouped[2].kind === 'review-group' && grouped[2].children.length === 3 && grouped[2].totalItems === 7,
+  JSON.stringify(grouped.map((r) => [r.kind, r.project, r.children.length, r.totalItems])));
+
+ok('建议部门：研发/采购/评审过程项目各自命中对应建议部门，且理由不露 dept- 标识',
+  grouped[0].suggested_department?.id === 'dept-dev'
+  && grouped[1].suggested_department?.id === 'dept-buy'
+  && grouped[2].suggested_department?.id === 'dept-dev'
+  && grouped.every((r) => !r.suggested_department?.reason.includes('dept-')));
+
+ok('无 review-* 项目时，列表行序与原表完全一致（不影响旧场景）',
+  groupProjectDepts(PD.projects, PD.departments).map((r) => r.project).join() === 'proj-a,proj-b,proj-c');
+
+ok('服务端已给 suggested_department 时优先采用；已设有效部门时不再重复给建议',
+  effectiveSuggestion({ project: 'x-unknown', department: null, department_missing: false, items: 1, updated_at: null, suggested_department: { id: 'dept-qc', name: '品控部', reason: '项目下已有条目归属该部门' } }, DEPTS_1222)?.id === 'dept-qc'
+  && effectiveSuggestion({ project: 'workbench-market', department: { id: 'dept-dev', name: '研发部' }, department_missing: false, items: 1, updated_at: 1 }, DEPTS_1222) === null);
+
+ok('单部门兜底：公司只有 1 个部门时对未知项目名也给出该部门建议',
+  suggestDepartmentForProject('arbitrary-proj', [{ id: 'dept-only', name: '综合部' }])?.id === 'dept-only');
+
+const sum1222 = projectDeptsSummary(PROJS_1222.projects);
+ok('页头汇总：正式 2 个、评审过程 4 个、未对应 6 个',
+  sum1222.total === 6 && sum1222.formalCount === 2 && sum1222.reviewCount === 4 && sum1222.unmappedCount === 6);
+
 console.log(`\nknowledge-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
