@@ -88,7 +88,8 @@ ok('页头主文案区分平台免逐会话授权基础操作与需明确授权�
   !MCP_HEADER_PLAIN.includes('不开放任何工具')
   && MCP_HEADER_PLAIN.includes('免逐会话授权')
   && MCP_HEADER_PLAIN.includes('业务能力')
-  && MCP_HEADER_PLAIN.includes('明确授权'));
+  && MCP_HEADER_PLAIN.includes('明确授权')
+  && MCP_HEADER_PLAIN.includes('默认拒绝'));
 ok('技术细节完整收进折叠说明',
   MCP_TECH_NOTES.some((t) => t.includes('sha256'))
   && MCP_TECH_NOTES.some((t) => t.includes('401'))
