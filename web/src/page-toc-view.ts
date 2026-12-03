@@ -7,11 +7,12 @@ export interface TocEntry { key: string; title: string; level: number }
 /** 数据视图的块键：json-render 元素的 key（jr/to-spec.ts 里的 b<序号>） */
 export const blockAnchor = (index: number): string => `b${index}`;
 
-/** 数据视图的目录：有标题的块按次序进目录（没标题的不进）；整页不超过 TOC_MIN_BLOCKS 块不出目录（空数组） */
-export function viewTocEntries(blocks: readonly { type?: unknown; title?: unknown }[] | null | undefined): TocEntry[] {
+/** 数据视图的目录：有标题的块按次序进目录（没标题的不进，默认隐藏的 report_only 块不进）；整页不超过 TOC_MIN_BLOCKS 块不出目录（空数组） */
+export function viewTocEntries(blocks: readonly { type?: unknown; title?: unknown; report_only?: unknown }[] | null | undefined, showReportOnly = false): TocEntry[] {
   const list = Array.isArray(blocks) ? blocks : [];
-  if (list.length <= TOC_MIN_BLOCKS) return [];
-  return list.flatMap((b, i) => (typeof b?.title === 'string' && b.title.trim() ? [{ key: blockAnchor(i), title: b.title.trim(), level: 1 }] : []));
+  const visibleCount = list.filter((b) => showReportOnly || b?.report_only !== true).length;
+  if (visibleCount <= TOC_MIN_BLOCKS) return [];
+  return list.flatMap((b, i) => ((showReportOnly || b?.report_only !== true) && typeof b?.title === 'string' && b.title.trim() ? [{ key: blockAnchor(i), title: b.title.trim(), level: 1 }] : []));
 }
 
 /** 冻结正文的位置在报告生命周期内稳定。报告号和位置组成页面锚点，业务 ID 仍用于 data-node。 */
