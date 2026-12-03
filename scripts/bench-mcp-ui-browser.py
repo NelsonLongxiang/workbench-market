@@ -1,4 +1,4 @@
-"""#904 台上的 MCP 申请：浏览器这一段；由 scripts/bench-mcp-ui-browser.mjs 起合成实例、经 MCP 提好三条申请后调用，参数为配置 JSON 路径。业务接口不截。
+"""#904 台上的 MCP 申请：浏览器这一段；由 scripts/bench-mcp-ui-browser.mjs 起合成实例、经 MCP 提好三条申请后调用，参数为配置 JSON 路径。审批/授予和工具接口不截；仅在读取异常用例替换关注 GET 正文。
   一、看不到的人：只能取数、读视图的 beta，台页面打得开、不出「MCP 授权」，直接打开管理页照服务端说不能管；能看授予、不能批的人看得到申请、没有批准驳回；
   二、找得到：管理层 alpha 在 MCP 网关页「台上的申请」看到三条待批，链到台的授权页；台页面顶栏也有「MCP 授权」；
   三、管理页：待批的三条写着编号、会话、工具读写、理由；批准一条（留一句）：状态、谁定的、留的那句、授予标「批准申请 #n」、留痕；
@@ -57,6 +57,11 @@ with sync_playwright() as p:
     check('MCP 网关页「台上的申请」：三条待批都在，按编号先来先办', keys == [f'{BENCH}:{i}' for i in IDS], keys)
     go = box.locator(f'tr[data-row-key="{BENCH}:{IDS[0]}"] [data-testid=mcp-bench-requests-go]')
     check('每条链到台的授权页', go.get_attribute('href') == f'/bench-mcp/{BENCH}', go.get_attribute('href'))
+    discovery = ctx.new_page(); discovery.set_default_timeout(15000)
+    discovery.goto(f'{M}/mcp-gateways'); discovery.get_by_role('tab', name='台上的申请').click()
+    discovery.locator('[data-testid=mcp-bench-requests] tr[data-row-key]').first.wait_for()
+    has_refresh = discovery.get_by_test_id('mcp-bench-requests-refresh').count() == 1
+    check('可发现的待批列表有原位刷新入口，无需重载整个网关页', has_refresh)
     pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=bench-page-mcp]')
     pg.locator('[data-testid=bench-page-mcp]').click(); pg.wait_for_selector('[data-testid=bench-mcp-pending]')
     check('台页面顶栏「MCP 授权」：进到这个台的管理页', pg.url.endswith(f'/bench-mcp/{BENCH}') and BENCH in pg.locator('[data-testid=bench-mcp-bench]').inner_text())
@@ -89,6 +94,44 @@ with sync_playwright() as p:
     check('现有授予：两个工具都在，标着「批准申请 #编号」（和直接授予分得开）', set(srcs) == {'dataset_list', 'dataset_append'} and all(f'批准申请 #{IDS[0]}' in v for v in srcs.values()), srcs)
     check('留痕里有这次批准', '批准申请' in pg.locator('[data-testid=bench-mcp-log]').inner_text())
 
+    if has_refresh:
+        with discovery.expect_response(lambda r: r.url.endswith('/api/attention') and r.status == 200):
+            discovery.get_by_test_id('mcp-bench-requests-refresh').click()
+        discovery.wait_for_function("() => document.querySelectorAll('[data-testid=mcp-bench-requests] tr[data-row-key]').length === 2")
+        check('另一页批准后，列表刷新读取真实后端，移除已批准项且保留其余待批', discovery.locator(f'tr[data-row-key="{BENCH}:{IDS[0]}"]').count() == 0
+              and discovery.locator('[data-testid=mcp-bench-requests-go]').count() == 2)
+        # HTTP 成功不代表正文有效；审批/授予仍用真实隔离后端。
+        for label, payload in [('截断JSON', '{"items": ['), ('缺失items', '{"counts":{"total":0}}'), ('items不是数组', '{"items":{}}')]:
+            def invalid_attention(route):
+                route.fulfill(status=200, content_type='application/json', body=payload)
+            discovery.route('**/api/attention', invalid_attention)
+            try:
+                with discovery.expect_response(lambda r: r.url.endswith('/api/attention') and r.status == 200):
+                    discovery.get_by_test_id('mcp-bench-requests-refresh').click()
+                discovery.wait_for_function("() => document.querySelector('[data-testid=mcp-bench-requests-error], [data-testid=mcp-bench-requests-empty]') !== null")
+                check(f'HTTP200正文无效（{label}）保持读取错误和重试，不显示假空态', discovery.get_by_test_id('mcp-bench-requests-error').count() == 1
+                      and discovery.get_by_test_id('mcp-bench-requests-empty').count() == 0
+                      and ''.join(discovery.get_by_test_id('mcp-bench-requests-refresh').inner_text().split()) == '重试')
+            finally:
+                discovery.unroute('**/api/attention', invalid_attention)
+            with discovery.expect_response(lambda r: r.url.endswith('/api/attention') and r.status == 200):
+                discovery.get_by_test_id('mcp-bench-requests-refresh').click()
+            discovery.wait_for_function("() => document.querySelectorAll('[data-testid=mcp-bench-requests] tr[data-row-key]').length === 2")
+            check(f'坏正文（{label}）恢复后重试取回两条真实申请', discovery.get_by_test_id('mcp-bench-requests-error').count() == 0)
+        list_net = ctx.new_cdp_session(discovery)
+        list_net.send('Network.emulateNetworkConditions', {'offline': True, 'latency': 0, 'downloadThroughput': -1, 'uploadThroughput': -1})
+        discovery.get_by_test_id('mcp-bench-requests-refresh').click()
+        discovery.get_by_test_id('mcp-bench-requests-error').wait_for()
+        check('列表刷新断网不伪装空清单或旧成功，有原位重试', discovery.locator('[data-testid=mcp-bench-requests] tr[data-row-key]').count() == 0
+              and discovery.get_by_test_id('mcp-bench-requests-empty').count() == 0
+              and ''.join(discovery.get_by_test_id('mcp-bench-requests-refresh').inner_text().split()) == '重试')
+        list_net.send('Network.emulateNetworkConditions', {'offline': False, 'latency': 0, 'downloadThroughput': -1, 'uploadThroughput': -1})
+        with discovery.expect_response(lambda r: r.url.endswith('/api/attention') and r.status == 200):
+            discovery.get_by_test_id('mcp-bench-requests-refresh').click()
+        discovery.locator('[data-testid=mcp-bench-requests] tr[data-row-key]').first.wait_for()
+        check('恢复网络后重试不命中失败缓存，重新显示两条真实待批及办理链接', discovery.locator('[data-testid=mcp-bench-requests] tr[data-row-key]').count() == 2
+              and discovery.get_by_test_id('mcp-bench-requests-error').count() == 0)
+
     print('四、驳回')
     row(pend, IDS[1]).locator('[data-testid=bench-mcp-reject]').click(); pg.wait_for_selector('[data-testid=bench-mcp-dialog]')
     confirm = pg.locator('[data-testid=bench-mcp-confirm]')
@@ -110,5 +153,11 @@ with sync_playwright() as p:
     check('冲突后只读最新状态：待批空了，原申请是已批准，对话框关闭', pg.get_by_test_id('bench-mcp-dialog').count() == 0 and pg.locator('[data-testid=bench-mcp-pending] tr[data-row-key]').count() == 0 and '已批准' in row(pg.locator('[data-testid=bench-mcp-done]'), IDS[2]).inner_text())
     pg.goto(f'{M}/mcp-gateways'); pg.get_by_role('tab', name='台上的申请').click(); pg.wait_for_selector('[data-testid=mcp-bench-requests-empty]')
     check('MCP 网关页「台上的申请」也空了，说「没有你能批的」', '没有你能批的' in pg.locator('[data-testid=mcp-bench-requests-empty]').inner_text())
+    if has_refresh:
+        with discovery.expect_response(lambda r: r.url.endswith('/api/attention') and r.status == 200):
+            discovery.get_by_test_id('mcp-bench-requests-refresh').click()
+        discovery.get_by_test_id('mcp-bench-requests-empty').wait_for()
+        check('批准和驳回全部办完后，原列表刷新为后端确认的空态', discovery.locator('[data-testid=mcp-bench-requests] tr[data-row-key]').count() == 0
+              and discovery.get_by_test_id('mcp-bench-requests-error').count() == 0)
     ctx.close(); b.close()
 print(f'\nbench-mcp-ui-browser: {ok} 过 / {fail} 败'); sys.exit(1 if fail else 0)
