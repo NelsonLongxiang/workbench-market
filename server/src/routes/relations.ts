@@ -20,7 +20,8 @@ import { HttpError } from '../errors.ts';
 import { identity } from '../identity.ts';
 import type { PrincipalService } from '../services/principal.ts';
 import type { GrantService } from '../services/grant.ts';
-import { CONFIRM_BY, CONFIRM_TEXT, type ProposalActor, type ProposalRow, type RelationProposalService } from '../services/relation-proposal.ts';
+import { CONFIRM_TEXT, parseClaimPayload, type ProposalActor, type ProposalRow, type RelationProposalService } from '../services/relation-proposal.ts';
+import type { AreaService } from '../services/area.ts';
 import type { DepartmentService } from '../services/department.ts';
 import type { TeamService } from '../services/team.ts';
 import { teamName } from '../team-relation.ts';
@@ -37,6 +38,7 @@ const proposals = () => svc<RelationProposalService>('relationProposals');
 const principals = () => svc<PrincipalService>('principals');
 const grants = () => svc<GrantService>('grants');
 const departments = () => svc<DepartmentService>('departments');
+const areas = () => svc<AreaService>('areas');
 const teams = () => svc<TeamService>('teams');
 /** 主体的显示名；没有显示名、不存在为 null（页面写「一位同事」） */
 const personNameOf = (id: string | null): string | null => {
@@ -83,11 +85,15 @@ export function registerRelationRoutes(app: HttpService, deps: RelationRouteDeps
     if (!/^[1-9][0-9]{0,15}$/.test(raw)) throw new HttpError(404, `提议 ${raw} 不存在`);
     return Number(raw);
   };
+  const areaOrDeptName = (id: string): string | null =>
+    areas().get(id)?.name ?? departments().get(id)?.name ?? null;
   const shape = (p: ProposalRow, w: { actor: ProposalActor; admin: boolean }) => {
     const no = proposals().confirmRefusal(p, w.actor);
     const mine = proposals().isMine(p, w.actor);
+    const { payload: rawPayload, ...base } = p;
+    const parsed = parseClaimPayload(rawPayload);
     return {
-      ...p, confirm_by_text: CONFIRM_BY[p.kind], can_approve: !no, approve_denied: no?.code ?? null, approve_denied_text: no ? (CONFIRM_TEXT[no.code] ?? no.message) : null,
+      ...base, confirm_by_text: proposals().confirmByTextFor(p), can_approve: !no, approve_denied: no?.code ?? null, approve_denied_text: no ? (CONFIRM_TEXT[no.code] ?? no.message) : null,
       can_reject: proposals().rejectRefusal(p, w.actor) === null, // 和驳回接口同一处：自己提的撤回、能确认的驳回
       // 只增：是不是看的人提的（和 can_reject 用的同一个）；显示名（不是管理员的确认人读不到团队页、人名表，这里给齐）
       mine,
@@ -96,10 +102,12 @@ export function registerRelationRoutes(app: HttpService, deps: RelationRouteDeps
       outcome_reason: p.status === 'rejected' && p.reason ? p.reason : null,
       team_name: p.team ? teamName(p.team) || null : null,
       node_name: p.host ? teams().nodeInfo(p.host).node_name : null,
-      department_name: p.department_id ? departments().get(p.department_id)?.name ?? null : null,
+      department_name: p.department_id ? areaOrDeptName(p.department_id) : null,
       principal_name: personNameOf(p.principal_id || null),
       proposed_by_name: actorNameOf(p.proposed_by, p.proposed_by_principal),
       decided_by_name: actorNameOf(p.decided_by, p.decided_by_principal),
+      ...(parsed?.areas?.length ? { areas: parsed.areas.map((a) => ({ id: a.id, name: areaOrDeptName(a.id) ?? a.id, primary: a.primary })) } : {}),
+      ...(parsed?.leads?.length ? { leads: parsed.leads.map((id) => ({ principal: id, display_name: personNameOf(id) ?? '' })) } : {}),
     };
   };
   const logged = (event: string, p: ProposalRow, by: string) =>

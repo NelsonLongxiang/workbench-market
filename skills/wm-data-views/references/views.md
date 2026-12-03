@@ -24,7 +24,7 @@
 <!-- 由 node scripts/gen-view-doc-schema.mjs 生成。 -->
 | 类型 | 必填键 | 组件键 | 说明 |
 | --- | --- | --- | --- |
-| `filter-bar` | `fields` | `fields`、`value_labels`、`key`、`report_only` | fields 是 1～12 个筛选字段 { name, kind, label?, default?, options? }，kind 只有 month / date / select / search；查询里用 $名字 引用的参数要先在这里声明；只有 select 给 options（一组文本，或 { dataset, col } 取某列的不同取值） |
+| `filter-bar` | `fields` | `fields`、`value_labels`、`key`、`report_only` | fields 是 1～12 个筛选字段 { name, kind, label?, default?, options? }，kind 只有 month / date / select / search；查询里用 $名字 引用的参数要先在这里声明；只有 select 给 options（一组文本或 { value, label }（可混用），或 { dataset, col } 取某列的不同取值） |
 | `stat` | `value` | `query`、`value`、`unit`、`tone_rules`、`key`、`report_only` | value 指向查询的一个输出列，或写本台引用 { var: 键名 }（此时不写 query，块独立取值）；tone_rules 按值着色，最多 2 条 |
 | `table` | `query` | `query`、`columns`、`page_size`、`value_labels`、`column_labels`、`key`、`report_only` | columns 选显示哪些输出列；每列要有说明名（数据集列定义的 label 或 column_labels）；page_size 5～200；value_labels 是「列名 → 取值 → 说法」 |
 | `records` | `query`、`title_col` | `query`、`title_col`、`badges`、`fields`、`details`、`date_col`、`links`、`page_size`、`value_labels`、`column_labels`、`empty_text`、`key`、`report_only` | 每行一张卡片。title_col 是卡片标题列；badges 0～3 列显示成徽标（说法走 value_labels），fields 0～8 列一直可见，details 0～12 列收在「展开」里，date_col 是日期或时间列；这五处引用的列互不重复，每列要有说明名（数据集列定义的 label 或 column_labels）。links 0～3 个，两种写法：{ col, label } 的 col 值是网址，只认 http(s)；{ view, params?, label } 跳到本台另一份视图（页签），params 是「目标视图筛选栏的字段名 → 本块查询的输出列」（最多 6 个），取这一行的值带上筛选（#1118）。卡片上只显示 label（12 字以内）；page_size 5～200；empty_text 是没有记录时的说法 |
@@ -175,7 +175,7 @@
 |---|---|
 | `month` | `YYYY-MM` |
 | `date` | `YYYY-MM-DD` |
-| `select` | 选项里的一个。`options` 给一组文本，或者 `{ dataset, col }`（取那一列出现过的值，最多 100 个） |
+| `select` | 选项里的一个。`options` 给一组文本或 `{ value, label }`（可混用，各≤64 字，显示 `label`、取参传 `value`），或者 `{ dataset, col }`（取那一列出现过的值，最多 100 个） |
 | `search` | 人输入的文本 |
 
 `name` 就是查询里 `$名字` 引用的那个名字。`default` 是没选的时候用的值（一段文本）。

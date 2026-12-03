@@ -2695,9 +2695,10 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "709", "etag": "W/\"2c5-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "814", "etag": "W/\"32e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "grants": [],
+              "effective": [],
               "requests": [
                 {
                   "id": 2,
@@ -2708,6 +2709,8 @@
                   "note": "",
                   "created_at": 1893456000000,
                   "decided_at": null,
+                  "revoked_at": null,
+                  "revoked_by": "",
                   "session_id": 1,
                   "session": "replay-seat",
                   "decided_by": "",
@@ -2722,6 +2725,8 @@
                   "note": "",
                   "created_at": 1893456000000,
                   "decided_at": null,
+                  "revoked_at": null,
+                  "revoked_by": "",
                   "session_id": 1,
                   "session": "replay-seat",
                   "decided_by": "",
@@ -2730,6 +2735,7 @@
               ],
               "unmatched": [],
               "log": [],
+              "names": { "actors": {} },
               "bench": { "slug": "demo", "title": "示例台", "workbench_id": null },
               "can": { "decide": true }
             }
@@ -3073,18 +3079,28 @@
           "route": "GET /api/bench-views/:bench/mcp-grants",
           "class": "normal",
           "what": "现在：授予、两条定过的申请、留痕",
-          "vary": { "grants.0.tools.0.granted_at": 60000, "grants.0.tools.1.granted_at": 60000, "requests.0.created_at": 60000, "requests.0.decided_at": 60000, "requests.1.created_at": 60000, "requests.1.decided_at": 60000, "log.0.at": 60000, "log.1.at": 60000, "log.2.at": 60000, "log.3.at": 60000 },
+          "vary": { "grants.0.tools.0.granted_at": 60000, "grants.0.tools.1.granted_at": 60000, "effective.0.tools.0.granted_at": 60000, "effective.0.tools.1.granted_at": 60000, "requests.0.created_at": 60000, "requests.0.decided_at": 60000, "requests.1.created_at": 60000, "requests.1.decided_at": 60000, "log.0.at": 60000, "log.1.at": 60000, "log.2.at": 60000, "log.3.at": 60000 },
           "request": { "method": "GET", "path": "/api/bench-views/demo/mcp-grants", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "1661", "etag": "W/\"67d-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "2072", "etag": "W/\"818-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "grants": [
                 {
                   "session_id": 1,
                   "session": "replay-seat",
                   "revoked": false,
+                  "tools": [
+                    { "tool": "dataset_append", "category": "write", "granted_by": "user:alpha", "granted_at": 1893456000000, "request_id": null },
+                    { "tool": "dataset_list", "category": "read", "granted_by": "user:alpha", "granted_at": 1893456000000, "request_id": 1 }
+                  ]
+                }
+              ],
+              "effective": [
+                {
+                  "session_id": 1,
+                  "session": "replay-seat",
                   "tools": [
                     { "tool": "dataset_append", "category": "write", "granted_by": "user:alpha", "granted_at": 1893456000000, "request_id": null },
                     { "tool": "dataset_list", "category": "read", "granted_by": "user:alpha", "granted_at": 1893456000000, "request_id": 1 }
@@ -3101,6 +3117,8 @@
                   "note": "页面由人改",
                   "created_at": 1893456000000,
                   "decided_at": 1893456000000,
+                  "revoked_at": null,
+                  "revoked_by": "",
                   "session_id": 1,
                   "session": "replay-seat",
                   "decided_by": "user:alpha",
@@ -3115,6 +3133,8 @@
                   "note": "可以",
                   "created_at": 1893456000000,
                   "decided_at": 1893456000000,
+                  "revoked_at": null,
+                  "revoked_by": "",
                   "session_id": 1,
                   "session": "replay-seat",
                   "decided_by": "user:alpha",
@@ -3128,6 +3148,7 @@
                 { "id": 2, "session_id": 1, "action": "reject", "tools": ["view_put"], "actor": "user:alpha", "request_id": 2, "note": "页面由人改", "at": 1893456000000 },
                 { "id": 1, "session_id": 1, "action": "approve", "tools": ["dataset_list", "dataset_query"], "actor": "user:alpha", "request_id": 1, "note": "可以", "at": 1893456000000 }
               ],
+              "names": { "actors": { "user:alpha": "Synthetic alpha" } },
               "bench": { "slug": "demo", "title": "示例台", "workbench_id": null },
               "can": { "decide": true }
             }

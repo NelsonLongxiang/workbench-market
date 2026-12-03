@@ -90,7 +90,9 @@ import { benchViewsConfig, registerBenchViewRoutes, BENCH_ROWS_PATH } from './ro
 import { registerKnowledgeRoutes } from './routes/knowledge.ts';
 import { BENCH_TOOL_NAMES, BENCH_GRANT_RE } from './bench-mcp-tools.ts';
 import { BenchToolScopeError, benchGrantsOf, benchRequestOfSession, benchRequestTtlConfig, benchRequestsOf, benchToolTarget, hasBenchGrant, requestBenchTools, runBenchTool, setBenchRequestTtlHours } from './services/bench-mcp.ts';
-import { benchOfCard, captureBenchStorageFence, resolveBenchRef } from './services/bench-registry.ts';
+import { checkBenchImageRateLimit, ingestBenchImage, lookupExistingBenchImage, parseImageIngestSha256, validateOptionalFilename, type ImageIngestConfig } from './services/bench-image-ingest.ts';
+import { IMAGE_LIMITS } from './bench-image.ts';
+import { benchOfCard, captureBenchStorageFence, getBench, resolveBenchRef } from './services/bench-registry.ts';
 import { ownUseRef, pendingLinkError } from './services/bench-card-health.ts';
 import { cardDeleterOf, checkCardDeletable, deleteCardWithBench, type CardDeleter } from './bench-card-delete.ts';
 import { BenchError } from './bench-query.ts';
@@ -113,6 +115,7 @@ import { capability, capabilityIndex, capabilityBrief, capabilityDetail, capabil
 import { registerAppsStaticRoutes } from './routes/apps-static.ts';
 import { managementGrantHolders } from './work-item-access.ts';
 import { registerHealthRoutes } from './routes/health.ts';
+import { readBuildInfo } from './build-info.ts';
 import { registerMcpProtocolRoutes } from './routes/mcp-protocol.ts';
 import { registerSopRunControlRoutes } from './routes/sop-run-control.ts';
 import { registerSopRunAccessRoutes } from './routes/sop-run-access.ts';
@@ -552,7 +555,8 @@ const REMOTE_ALLOW_PREFIX = [
   /^\/api\/work-items\/wi_[A-Za-z0-9_-]{1,96}\/asks\/[1-9]\d{0,15}\/answer$/,
   // MCP 工具 REST 开放：与 /mcp 同口径，凭会话令牌在路由内鉴权，不认管理口令
   // 上传票的直传：票本身就是凭据（只能用一次、10 分钟过期），路由内核票、再核发票的会话和授权还在
-  /^\/api\/mcp-rest\/(tools\/[^/]+|apps\/[a-z0-9-]{1,64}\/files(\/[^/]+)?|uploads\/[A-Za-z0-9_-]{43})$/,
+  // #1114 图片入库（multipart）：同凭会话令牌在路由内核 image_ingest 台写权限
+  /^\/api\/mcp-rest\/(tools\/[^/]+|apps\/[a-z0-9-]{1,64}\/files(\/[^/]+)?|benches\/[a-z0-9][a-z0-9-]{0,63}\/images|uploads\/[A-Za-z0-9_-]{43})$/,
   /^\/api\/mcp-rest\/capabilities\/[a-z][a-z0-9-]{0,47}\.[a-z][a-z0-9-]{0,47}$/,
   /^\/api\/report-governance\/(proposals|inbox\/p-[1-9][0-9]{0,14}\/(confirm|reject))$/,
   // 数据视图的入口（开关关着时每条都回 404）：路由内自己判——先拒管理口令，再经身份服务认人、问判定，只有管理层和范围是「全部」的授予放行。
@@ -2250,7 +2254,11 @@ function uploadTicketSession(t: UploadTicket): McpSess | null | 'denied' {
   let grants: string[] = [];
   try { grants = JSON.parse(row.grants || '[]'); } catch { grants = []; }
   const sess: McpSess = { id: row.id, name: row.name, grants };
-  const ok = t.kind === 'app_file' ? mcpToolAllowsApp(sess, 'app_files_upload', t.slug ?? '') : mcpToolScope(sess, 'skill_file_put') !== null;
+  const ok = t.kind === 'bench_image'
+    ? (BENCH_VIEWS.on && !!t.slug && hasBenchGrant(sess.id, t.slug, 'image_ingest') && !!getBench(t.slug))
+    : t.kind === 'app_file'
+      ? mcpToolAllowsApp(sess, 'app_files_upload', t.slug ?? '')
+      : mcpToolScope(sess, 'skill_file_put') !== null;
   return ok ? sess : 'denied';
 }
 // ---------- MCP 附件短时下载票（见 download-tickets.ts）----------
@@ -2884,6 +2892,7 @@ function layerfsReadiness(): Promise<'healthy' | 'unhealthy' | 'unreachable'> {
   })().finally(() => { layerfsProbing = null; });
   return layerfsProbing;
 }
+const buildInfo = readBuildInfo();
 function healthBase(req?: express.Request): Record<string, unknown> {
   // 事项回填的状态只报告（没跑、在跑到第几批、已完成），不因为它没跑完而报不就绪。
   // 匿名只给 state；批数、游标、核过的事件数会透露事件量，只给带管理口令的请求
@@ -2899,7 +2908,7 @@ function healthBase(req?: express.Request): Record<string, unknown> {
   }
   // 对外断开时健康检查和就绪检查都带上 outbound（匿名只给开关，管理员再给计数）：免得把预发实例当成正常实例
   const outbound = outboundStatus(Boolean(req && adminTokenCheck(req.headers['x-admin-token'] as string | undefined)));
-  return { ok: true, service: 'workbench-market-server', version: '0.1.0', uptime_s: Math.round(process.uptime()), login_gate: loginGate.mode, ...(workItems ? { work_items: workItems } : {}), ...(outbound ? { outbound } : {}), self_probe: startupSecurity.snapshot(), work_items_backfill: backfill };
+  return { ok: true, service: 'workbench-market-server', ...buildInfo, uptime_s: Math.round(process.uptime()), login_gate: loginGate.mode, ...(workItems ? { work_items: workItems } : {}), ...(outbound ? { outbound } : {}), self_probe: startupSecurity.snapshot(), work_items_backfill: backfill };
 }
 registerHealthRoutes(http, { healthBase, layerfsProbeCached, layerfsReadiness, A2A_DIRECT_SIG, A2A_DIRECT_SIG_BODY, adminRead: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined) });
 // 没有任何主体持有管理层授予：团队没有负责人时，等过目的事项没人能代办放行。只告警、不拒绝启动（存量差异清单 L21）
@@ -3969,6 +3978,50 @@ async function invokeCapability(sess: McpSess | null, target: unknown, args: unk
   }
 }
 
+const BENCH_IMAGE_INGEST_KEYS = new Set(['bench', 'sha256', 'size', 'filename', 'content_base64']);
+const benchImageIngestConfig = (): ImageIngestConfig => ({
+  galleryBase: BENCH_VIEWS.imageGalleryBase,
+  uploadBase: BENCH_VIEWS.imageGalleryUploadBase,
+  uploadToken: BENCH_VIEWS.imageGalleryUploadToken,
+  hourlyMax: BENCH_VIEWS.imageIngestHourlyMax,
+});
+function benchImageTarget(sess: McpSess | null, rawBench: unknown): string | null {
+  if (!BENCH_VIEWS.on || !sess || typeof rawBench !== 'string') return null;
+  const bench = resolveBenchRef(rawBench.trim());
+  if (!bench || !hasBenchGrant(sess.id, bench, 'image_ingest') || !getBench(bench)) return null;
+  return bench;
+}
+async function invokeBenchImageIngestTool(bench: string, sess: McpSess, input: unknown, origin: string): Promise<unknown> {
+  const a = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
+  const extra = Object.keys(a).filter((k) => !BENCH_IMAGE_INGEST_KEYS.has(k));
+  if (extra.length) throw new HttpError(400, `image_ingest 不认识这些参数：${extra.map((k) => k.slice(0, 40)).join('、')}`);
+  const sha256 = parseImageIngestSha256(a.sha256);
+  const filename = validateOptionalFilename(a.filename);
+  const config = benchImageIngestConfig();
+  const actor = `mcp:${sess.name}`;
+  if (a.content_base64 === undefined) {
+    const existing = await lookupExistingBenchImage({ bench, sessionId: sess.id, actor, declaredSha256: sha256, config });
+    if (existing) return existing;
+    const size = Number(a.size);
+    if (!Number.isSafeInteger(size) || size <= 0) throw new HttpError(400, '不带 content_base64 申请上传票时 size 必填（正整数，原始字节数）');
+    if (size > IMAGE_LIMITS.bytes) throw new HttpError(413, '图片超过 5 MB 上限');
+    checkBenchImageRateLimit(bench, config.hourlyMax);
+    return issueUploadTicket({ kind: 'bench_image', slug: bench, name: filename, size, sha256 }, actor, origin);
+  }
+  const b64 = typeof a.content_base64 === 'string' ? a.content_base64 : '';
+  if (!b64) throw new HttpError(400, 'content_base64 不能为空');
+  const compact = b64.replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9+/_-]*={0,2}$/.test(compact) || compact.length % 4 !== 0) {
+    throw new HttpError(400, 'content_base64 不是完整的 base64：请改用上传票或 REST multipart 上传');
+  }
+  const wantSize = a.size === undefined || a.size === null || a.size === '' ? null : Number(a.size);
+  if (wantSize !== null && (!Number.isSafeInteger(wantSize) || wantSize <= 0)) throw new HttpError(400, 'size 须为正整数（原始字节数）');
+  const buf = Buffer.from(compact, 'base64');
+  if (wantSize !== null && buf.length !== wantSize) {
+    throw new HttpError(400, `收到 ${buf.length} 字节，声明 ${wantSize} 字节：内容可能在传输中被截断，未入库`);
+  }
+  return ingestBenchImage({ bench, sessionId: sess.id, actor, buf, declaredSha256: sha256, filename, config });
+}
 /** tools/call 唯一执行链：授权检查 → 免授权工具 / 上游转发 / 本地工具 → 审计。两个渠道各自把结果映射成自己的应答形状。 */
 async function mcpInvokeTool(sess: McpSess | null, toolName: string, args: any, channel: McpChannel, origin: string, t0 = Date.now()): Promise<McpInvokeResult> {
   if (toolName === 'invoke') {
@@ -3985,7 +4038,9 @@ async function mcpInvokeTool(sess: McpSess | null, toolName: string, args: any, 
       const fence = ['report_generate', 'view_put', 'view_rollback'].includes(toolName) ? captureBenchStorageFence() : undefined;
       const store = await benchToolTarget(BENCH_VIEWS.on, sess ? sess.id : null, toolName, args);
       if (!store) { mcpAudit(sess, channel, 'tools/call', toolName, false, 'not granted: bench scope', Date.now() - t0, args); return { kind: 'not_granted' }; }
-      const out = await runBenchTool(store, toolName, args, `mcp:${sess!.name}`, Date.now(), fence, { galleryBase: BENCH_VIEWS.imageGalleryBase });
+      const out = toolName === 'image_ingest'
+        ? await invokeBenchImageIngestTool(store.slug, sess!, args, origin)
+        : await runBenchTool(store, toolName, args, `mcp:${sess!.name}`, Date.now(), fence, { galleryBase: BENCH_VIEWS.imageGalleryBase });
       mcpAudit(sess, channel, 'tools/call', toolName, true, '', Date.now() - t0, args);
       return { kind: 'ok', out, upstream: false };
     } catch (e: any) {
@@ -4117,6 +4172,11 @@ function mcpRestResourceOps(): { path: string; method: 'get' | 'put' | 'post'; t
     responses: { '200': binary('文件内容（Content-Type 为入库时识别的类型，Content-Disposition: attachment）'), '206': binary('Range 片段'), '304': { description: '未变化' } } };
   const base = MCP_REST_BASE;
   return [
+    { path: `${base}/benches/{bench}/images`, method: 'post', tool: 'image_ingest', operationId: 'rest_bench_image_ingest', summary: '图片入库（multipart，#1114）',
+      description: 'multipart/form-data：字段 file（PNG/JPEG/WebP，≤5MB，≤4000 万像素）+ 必填 sha256（也可放请求头 X-Content-SHA256，两处都带须一致）+ 可选 filename。服务端真解码、经本机图库接口转存并回读核验 sha256，返回 relative_path、sha256、bytes、width、height；同一 sha256 幂等返回已有路径。',
+      parameters: [P('bench', '数据视图台的标识或卡片 id'), H('X-Content-SHA256', '期望的图片 sha256（64 位十六进制，与表单字段 sha256 二选一必填，两处都带须一致）')],
+      requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' }, sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' }, filename: { type: 'string' } } } } } },
+      responses: { '201': json('{ relative_path, sha256, bytes, width, height, duplicate }'), '200': json('同一 sha256 幂等命中 { relative_path, sha256, bytes, width, height, duplicate: true }') }, errors: ['400', '401', '403', '413', '415', '429', '502', '503'] },
     { path: `${base}/apps/{slug}/files/{name}`, method: 'put', tool: 'app_files_upload', operationId: 'rest_file_upload', summary: '上传文件（原始字节，流式落盘）',
       description: '请求体即文件内容（≤100MB），边收边落盘，不经 base64。与浏览器上传同一套核心：按内容识别类型（扩展名与内容不符 415）、台文件数配额。推荐带请求头 X-Content-SHA256：服务端核对，不符 400、不保存。返回 id / sha256 / mime / url / integrity / next；应答的 sha256 是对已保存字节算的，与本地一致即完整，不必下载回读。',
       parameters: [slug, P('name', '文件名（含扩展名，URL 编码）'), Q('note', '备注（≤500 字）', { type: 'string' }), Q('created_by', '提交人（缺省 mcp:<会话名>）', { type: 'string' }), H('X-Content-SHA256', '期望的文件 sha256（64 位十六进制，推荐带：不符 400、不保存）')],
@@ -4238,7 +4298,8 @@ async function mcpRestRunReadable(req: express.Request, sess: McpSess | null, ru
 }
 const runIdParam = (v: unknown): number => { if (!/^\d+$/.test(String(v))) throw new HttpError(404, `run not found: ${v}`); return Number(v); };
 registerMcpRestRoutes(http, { wrap, serveMcpOpenApi, mcpGatewaySession, mcpAudit, mcpRegisteredNames, MCP_REST_DENIED_HINT, mcpInvokeTool, mcpPublicOrigin, mcpRestSession, mcpToolAllowsApp, mcpRestRun, bad, getApp, appFilesQuota, APP_FILES_MAX, UPLOAD_MAX, uploadMonthDir, uploadFileName, appFileStoreCore, MCP_REST_BASE, upload, fixFileName, fileSha256, sendStoredFile, restFileItem, mcpRestRunReadable, runIdParam, sopRunRow, runReadCapHeader,
-  takeUploadTicket: (token) => uploadTickets.take(token), uploadTicketSession, takeDownloadTicket: (token) => downloadTickets.take(token), dropDownloadTicket: (token) => downloadTickets.drop(token), openDownloadTicket, noteDownloadRejected, skillStageIncomingPath, skillStageFromFile, mcpByRef, mcpResultAccess });
+  takeUploadTicket: (token) => uploadTickets.take(token), uploadTicketSession, takeDownloadTicket: (token) => downloadTickets.take(token), dropDownloadTicket: (token) => downloadTickets.drop(token), openDownloadTicket, noteDownloadRejected, skillStageIncomingPath, skillStageFromFile, mcpByRef, mcpResultAccess,
+  benchImageTarget, benchImageIngest: (input) => ingestBenchImage({ ...input, config: benchImageIngestConfig() }) });
 import { goPrefix, moduleProxy, stripSessionIdCookie, verifyPortalSessionStrip } from './portal.ts';
 import { registerPortalRoutes } from './routes/portal.ts';
 import { stripIncoming as stripPortalForward, verifyPortalForwardStrip, useMarketTokenCheck } from './portal-forward-headers.ts';

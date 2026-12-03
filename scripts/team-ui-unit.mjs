@@ -2,7 +2,7 @@
 /** 「团队」页的纯函数单测（web/src/team-view.ts）：应答整形、管理员视图、团队状态、负责人、成员归谁用、计数、空的说法、读不到和被拒的说法、建部门的校验。数据都是合成的。 */
 // 在非 UTC 的时区里跑（东八区）：不带时区的时间写法要按 UTC 解析，在这里才看得出来
 process.env.TZ = 'Asia/Shanghai';
-import { actionProblem, approvedNotice, needsMigration, DEPT_LEAD_DRAFTED, assignedText, memberlessText, departmentsOf, claimedTeams, emptyText, isAdminView, leadsOf, newDeptProblem, personName, memberLabel, nodeLabel, rosterAt, rosterStaleText, deptLeadText, leadPendingGrantText, reassignHintText, sourceProblem, teamCounts, teamStatusLabel, teamTitle, teamsOf, pendingText, proposedText , proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, claimButtonText, LEAD_SKIPPED_TEXT, teamKey, outcomeLabel, outcomeReasonText, assignOps, assigneeOptions, assignDoneText, unassignConfirmText, ASSIGN_BY_TEXT } from '../web/src/team-view.ts';
+import { actionProblem, approvedNotice, areasOf, claimedAreaGroups, needsMigration, DEPT_LEAD_DRAFTED, assignedText, memberlessText, departmentsOf, claimedTeams, emptyText, isAdminView, leadsOf, newDeptProblem, personName, memberLabel, nodeLabel, rosterAt, rosterStaleText, deptLeadText, leadPendingGrantText, reassignHintText, sourceProblem, teamCounts, teamStatusLabel, teamTitle, teamsOf, pendingText, proposedText , proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, claimButtonText, LEAD_SKIPPED_TEXT, teamKey, outcomeLabel, outcomeReasonText, assignOps, assigneeOptions, assignDoneText, unassignConfirmText, ASSIGN_BY_TEXT } from '../web/src/team-view.ts';
 
 import { canOpenSeatSession } from '../web/src/seat-session.ts';
 
@@ -169,6 +169,31 @@ ok('改派前的说明：一步办完，事项归属和收回同一个口径', r
   ok('团队上的 lead_pending_grant：头卡补一句「部门负责人 X（待属主放行权限）」；不是人（形状不对）、没给的不写', leadPendingGrantText(pg.departments[0].teams[0]) === '部门负责人 张经理（待属主放行权限）' && leadPendingGrantText(pg.departments[1].teams[0]) === null && leadPendingGrantText(teamsOf({ departments: [{ id: 'd', teams: [team()] }] }).departments[0].teams[0]) === null);
 }
 ok('分配被拒：服务端的说法原样给（409 已分给别人、422 不是启用的人、403 不是负责人）', actionProblem({ status: 409, body: { error: 'seat_assigned', message: '这个成员已经分给 user:wang，先收回再分' } }) === '这个成员已经分给 user:wang，先收回再分' && actionProblem({ status: 403, body: { error: 'not_team_lead' } }) === '你的账号现在不能做这一步。');
+
+// #1101 多领域与整包提议视图逻辑
+{
+  const parsedAreas = areasOf({ areas: [{ id: 'ops', name: '运营', status: 'active' }, { id: 'fin', name: '财务', status: 'pending-lead' }, { id: 'old', name: '已撤', status: 'retired' }] });
+  ok('#1101 areasOf：过滤已撤领域，保留 active 与 pending-lead', J(parsedAreas.map((a) => a.id)) === '["ops","fin"]');
+  const multi = teamsOf({
+    departments: [
+      { id: 'ops', name: '运营', teams: [team({ areas: [{ id: 'ops', name: '运营', primary: true }, { id: 'fin', name: '财务', primary: false }], leads: [{ principal: 'user:a', display_name: '甲', source: 'area', area: { id: 'fin', name: '财务' } }] })] },
+      { id: 'fin', name: '财务', teams: [team({ collaborative: true, areas: [{ id: 'ops', name: '运营', primary: true }, { id: 'fin', name: '财务', primary: false }] })] },
+    ],
+  });
+  const grp = claimedAreaGroups(multi);
+  ok('#1101 多领域分组与协作标记：主领域无协作标，协作领域带协作标，且 teamOf 保留 leads[].area',
+    grp.grouped === true && grp.groups.length === 2 && grp.groups[0].teams[0].collaborative === false && grp.groups[1].teams[0].collaborative === true
+    && multi.departments[0].teams[0].leads[0].area?.name === '财务' && claimedAreaGroups(t).grouped === false);
+  const bundled = proposalsOf({
+    proposals: [
+      P(61, 'team-claim', { areas: [{ id: 'ops', name: '运营', primary: true }, { id: 'fin', name: '财务', primary: false }], leads: [{ principal: 'user:a', display_name: '甲' }, { principal: 'user:b', display_name: '乙' }] }),
+      P(62, 'team-area-add', { department_id: 'fin', department_name: '财务' }),
+    ],
+  });
+  ok('#1101 提议标题：整包认领列出主/协作领域与多位负责人，协作领域添加单列标题',
+    proposalTitle(bundled[0], kn) === '把「合成运营」挂到「运营（主）、财务（协作）」并指定负责人 甲、乙'
+    && proposalTitle(bundled[1], kn) === '把「合成运营」协作挂到「财务」');
+}
 
 console.log(`\nteam-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

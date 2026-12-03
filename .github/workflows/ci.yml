@@ -382,6 +382,8 @@ jobs:
         run: node scripts/knowledge-startup-line-unit.mjs
       - name: 本机 CI 复放入口单测（scripts/ci-run-block.mjs：只剔共享浅取·actions、安装、诊断步骤不跑·未知表达式不猜·全跑全过才退出 0；夹具只在 tmp/）
         run: node scripts/ci-run-block-test.mjs
+      - name: Build identity and local dev fallback (#1230)
+        run: node --test scripts/build-info-test.mjs
       - name: tsc (web)
         run: pnpm --filter web typecheck
       - name: server 语法核（esbuild）
@@ -400,7 +402,7 @@ jobs:
       - name: 台库分道（同一个台固定一道·不同道互不排队·大写入全局一次一件且做完换线程·一道终止不碍别的道·排队上限按各道合计）
         run: node scripts/bench-store-lanes-test.mjs
       - name: 台库按卡片 id 开放（卡片 id 和台标识都认·删卡片要管理层并确认、409 只给规模·删前备份·连带清登记、授予、库文件、驾驶舱面板）与清扫（孤儿库、过期备份、Redis 孤儿键）
-        run: node scripts/bench-card-test.mjs && node scripts/bench-sweep-test.mjs && node scripts/bench-report-test.mjs && node scripts/bench-report-guards-test.mjs && node scripts/bench-image-test.mjs
+        run: node scripts/bench-card-test.mjs && node scripts/bench-sweep-test.mjs && node scripts/bench-report-test.mjs && node scripts/bench-report-guards-test.mjs && node scripts/bench-image-test.mjs && node scripts/bench-image-ingest-test.mjs
       - name: 库的写锁等待有上限（市场主库、判定比对库：别的进程短暂持写锁时等得到、一直不放时 5 秒前后报错不无限等·台库按这一次的时限取小）
         run: node scripts/db-busy-timeout-test.mjs
       - name: 按时间排序的列表在时间相同时次序固定（SOP 运行列表同一秒的按 id 倒序·成员分配同一毫秒的按 id 正序·反复取次序不变）
@@ -709,6 +711,8 @@ jobs:
         run: node scripts/bench-mcp-page-unit.mjs
       - name: MCP 网关页单测（#1221：无责任人/长期未用判定与计数·页头通俗文案与折叠技术说明）
         run: node scripts/mcp-gateways-ui-unit.mjs
+      - name: 台的 MCP 授权页改进单测（#1224：已收回状态与时间·页顶当前生效汇总·主体显示名与悬停原始主体）
+        run: node scripts/bench-mcp-1224-unit.mjs
       - name: 数据集退役与恢复页单测（#1015：应答不像样不当空·阻断写在哪怎么解·复述名字和理由·凭据剩余·没成的说法）
         run: node scripts/dataset-lifecycle-page-unit.mjs
       - name: 身份变了以后页面重读单测（纯函数——认人只认 /api/auth/me·不通和 502 不算·合并去抖·世代号；单列一步）

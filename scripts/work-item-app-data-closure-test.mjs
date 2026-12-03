@@ -7,13 +7,86 @@ import { once } from 'node:events';
 import { spawn } from './owned-script-fixture.mjs';
 import { freePort } from './lib/free-port.mjs';
 import { instanceStartError, startWithEnvironmentRetry } from './lib/self-probe-env.mjs';
-import { mkdirSync, mkdtempSync, readFileSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { APP_DATA_CLOSE_REASON, APP_DATA_CLOSURE_SOURCE, previewAppDataClosure, updateAppDataClosure } from '../server/src/services/work-item-app-data-closure.ts';
 
 const task = resolve('tmp/work-item-app-data-closure-test');
 mkdirSync(task, { recursive: true });
+
+// Deliberately minimal schema: exercise only the offline CLI contract, without
+// starting the app, importing the global db or running close/undo.
+function testDryRun() {
+  const dir = mkdtempSync(join(task, 'preview-'));
+  const ddl = `CREATE TABLE work_items(id TEXT PRIMARY KEY, source_kind TEXT, state TEXT, event_id INTEGER, source_ref TEXT,
+      task_ids TEXT DEFAULT '[]', open_asks TEXT DEFAULT '[]', evidence TEXT DEFAULT '[]', outputs TEXT DEFAULT '{}',
+      receipt_outcome TEXT DEFAULT '', receipt_at TEXT DEFAULT '', progress_summary TEXT DEFAULT '', progress_at TEXT DEFAULT '', title TEXT);
+    CREATE TABLE work_item_log(item_id TEXT, seq INTEGER, fact TEXT, fact_source TEXT, fact_id TEXT,
+      from_state TEXT, to_state TEXT, detail TEXT, rejected TEXT);
+    CREATE TABLE workbench_events(id INTEGER, event_id TEXT, source TEXT, dispatch INTEGER, data_sha256 TEXT, routed TEXT);
+    CREATE TABLE workbench_event_log(id INTEGER, event_id TEXT);
+    CREATE TABLE work_item_attachments(event_id TEXT);
+    CREATE TABLE work_item_requests(event_id TEXT);
+    CREATE TABLE workbench_event_deliveries(event_id TEXT);`;
+  function fixture(name, sql) {
+    const file = join(dir, name + '.db');
+    const db = new DatabaseSync(file);
+    try { db.exec(sql); } finally { db.close(); }
+    return file;
+  }
+  function run(file, refusal) {
+    const bytes = () => ['', '-wal', '-shm', '-journal'].map(s => existsSync(file + s)
+      ? createHash('sha256').update(readFileSync(file + s)).digest('hex') : null);
+    const before = bytes();
+    const out = spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs', 'dry-run', '--db', file], { encoding: 'utf8' });
+    assert.deepEqual(bytes(), before, 'database and side-file presence/bytes must not change');
+    assert.equal(out.error, undefined);
+    if (refusal) {
+      assert.equal(out.status, 1, out.stderr);
+      assert.equal(out.stdout, '');
+      assert.match(out.stderr, /NOT_RUN:/);
+      assert.ok(out.stderr.includes(refusal), out.stderr);
+      assert.ok(!out.stderr.includes(file), 'no local input path in the refusal');
+      return;
+    }
+    assert.equal(out.status, 0, out.stderr);
+    return JSON.parse(out.stdout);
+  }
+  const empty = fixture('validated empty', ddl);
+  assert.deepEqual(run(empty), { mode: 'dry-run', reason: APP_DATA_CLOSE_REASON, matched: 0, sample_ids: [], skipped_by_reason: {} });
+  console.log('PASS complete empty schema yields an unchanged zero-match snapshot');
+  run(fixture('missing table', ddl + 'DROP TABLE workbench_event_deliveries;'), 'workbench_event_deliveries');
+  run(fixture('missing field', ddl.replace(', rejected TEXT', '')), 'work_item_log.rejected');
+  run(fixture('wrong type', ddl.replace('dispatch INTEGER', 'dispatch TEXT')), 'workbench_events.dispatch');
+  run(fixture('wrong relation', ddl.replace('CREATE TABLE work_item_requests(event_id TEXT);',
+    'CREATE VIEW work_item_requests AS SELECT CAST(NULL AS TEXT) AS event_id;')), 'work_item_requests');
+  console.log('PASS empty snapshots with a missing table/column, wrong type or view produce NOT_RUN');
+
+  const populated = fixture('checkpointed snapshot #1', 'PRAGMA journal_mode=WAL; ' + ddl + `
+    INSERT INTO work_items (id, source_kind, state, event_id, source_ref, title) VALUES
+      ('ok','app-data','draft',1,'e1','SYNTHETIC TITLE'),('untrusted','app-data','draft',2,'e2','SYNTHETIC TITLE'),
+      ('seen','app-data','draft',3,'e3','SYNTHETIC TITLE'),('manual','app-data','draft',4,'e4','SYNTHETIC TITLE'),
+      ('unknown','app-data','draft',5,'e5','SYNTHETIC TITLE'),('absent','app-data','draft',6,'e6','SYNTHETIC TITLE');
+    INSERT INTO workbench_events (id,event_id,source,dispatch) VALUES
+      (1,'e1','app-data',0),(2,'e2','app-data',0),(3,'e3','app-data',1),(4,'e4','app-data',0),(5,'e5','app-data','unknown');
+    INSERT INTO work_item_log SELECT id,1,'create','workbench-events','create','draft','draft','{}','' FROM work_items;
+    INSERT INTO work_item_log SELECT id,2,'note',CASE id WHEN 'manual' THEN 'human' ELSE 'workbench-events' END,
+      'note','draft','draft',CASE id WHEN 'untrusted' THEN '{"note":"untrusted"}' ELSE '{"note":"undispatched"}' END,'' FROM work_items;`);
+  assert.deepEqual(run(populated), { mode: 'dry-run', reason: APP_DATA_CLOSE_REASON, matched: 1, sample_ids: ['ok'],
+    skipped_by_reason: { missing_or_other_source: 1, other_history: 1, dispatch_enabled: 1, invalid_dispatch_flag: 1, untrusted_note: 1 } });
+  console.log('PASS checkpointed WAL-mode file remains unchanged; exact match and five skip reasons, no row content');
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    const file = fixture('copy' + suffix, ddl);
+    writeFileSync(file + suffix, 'synthetic side file');
+    run(file, suffix);
+  }
+  run(join(dir, 'missing.db'), '无法读取或核验离线副本');
+  console.log('PASS side files and absent inputs fail closed without creating or changing files');
+}
+
+testDryRun();
+if (process.argv.includes('--dry-run-only')) process.exit(0);
 const fixture = mkdtempSync(join(task, 'run-'));
 process.env.DATA_DIR = fixture;
 process.env.MARKET_PUBLIC_URL = 'http://market.synthetic.invalid';
@@ -76,13 +149,45 @@ const rows = table => read(conn => conn.prepare('SELECT * FROM ' + table).all().
 const item = id => read(conn => ({ ...conn.prepare('SELECT * FROM work_items WHERE id=?').get(id) }));
 const logs = id => read(conn => conn.prepare('SELECT * FROM work_item_log WHERE item_id=? ORDER BY seq').all(id));
 const operate = (mode, batch, target = file) => spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs',mode,'--db',target,...(batch ? ['--batch',batch] : [])], { encoding: 'utf8' });
-const run = (mode, batch) => { const out = operate(mode,batch); assert.equal(out.status,0,out.stderr); return JSON.parse(out.stdout); };
+const run = (mode, batch, target = file) => { const out = operate(mode,batch,target); assert.equal(out.status,0,out.stderr); return JSON.parse(out.stdout); };
 const bytes = () => ['', '-wal', '-shm'].map(s => existsSync(file+s) ? createHash('sha256').update(readFileSync(file+s)).digest('hex') : null);
 const source = JSON.stringify([rows('workbench_events'), rows('workbench_event_log'), rows('workbench_event_deliveries')]);
 const originalLogs = rows('work_item_log'), originalBad = bad.map(({ id }) => item(id));
+// The offline CLI accepts only a stopped, complete, standalone file. Prove first that
+// a running database (a writer connection open with its WAL active) is still refused
+// and left untouched, then prepare the dry-run input the way a custodian would:
+// checkpoint through a regular connection, close that connection, and hand the CLI an
+// independent copy. No side file is deleted and no check is relaxed for the live file.
+check('running database with an open writer and WAL is refused as a dry-run input and stays unchanged', () => {
+  const writer = new DatabaseSync(file);
+  let began = false;
+  try {
+    writer.exec('BEGIN IMMEDIATE'); began = true;
+    writer.prepare('UPDATE work_items SET title = title WHERE id = ?').run(good[0].id);
+    assert.ok(existsSync(file + '-wal'), 'the open writer keeps the database in WAL mode');
+    // The open writer locks -shm on Windows, so only the main file and WAL are hashed here.
+    const unlockedBytes = () => ['', '-wal'].map(s => existsSync(file + s) ? createHash('sha256').update(readFileSync(file + s)).digest('hex') : null);
+    const before = unlockedBytes(), out = operate('dry-run');
+    assert.equal(out.status, 1, out.stderr); assert.equal(out.stdout, '');
+    assert.match(out.stderr, /NOT_RUN: 离线副本存在 SQLite 侧文件/);
+    assert.ok(!out.stderr.includes(file), 'no local input path in the refusal');
+    assert.deepEqual(unlockedBytes(), before);
+  } finally { if (began) writer.exec('ROLLBACK'); writer.close(); }
+});
+const snapshot = join(fixture, 'dry-run-snapshot.db');
+{
+  const conn = new DatabaseSync(file);
+  try {
+    const checkpoint = conn.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+    assert.equal(checkpoint.busy, 0, 'checkpoint must complete before the dry-run copy is taken');
+  } finally { conn.close(); }
+  copyFileSync(file, snapshot);
+}
+const snapshotBytes = () => ['', '-wal', '-shm', '-journal'].map(s => existsSync(snapshot + s) ? createHash('sha256').update(readFileSync(snapshot + s)).digest('hex') : null);
 check('dry-run does not change DB/WAL/SHM bytes or leak content', () => {
-  const before = bytes(), out = run('dry-run');
-  assert.equal(out.matched,3); assert.deepEqual(bytes(),before);
+  const before = bytes(), copy = snapshotBytes(), out = run('dry-run', undefined, snapshot);
+  assert.equal(out.matched,3); assert.deepEqual(bytes(),before); assert.deepEqual(snapshotBytes(),copy);
+  assert.equal(existsSync(snapshot + '-wal') || existsSync(snapshot + '-shm'), false);
   assert.ok(!JSON.stringify(out).includes('private-person')); assert.ok(!JSON.stringify(out).includes('FORBIDDEN'));
 });
 check('CLI rejects missing, relative or invalid target and batch', () => {

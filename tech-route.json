@@ -648,6 +648,7 @@
       "market-a2a-user-sdk",
       "multer",
       "redis",
+      "sharp",
       "yaml"
     ],
     "web": [

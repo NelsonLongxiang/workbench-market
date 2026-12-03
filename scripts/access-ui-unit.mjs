@@ -2,6 +2,7 @@
 /** 「谁能做什么」页的纯函数单测（web/src/access-view.ts）：状态、范围、期限的说法，待核准卡片，按人排的权限表，矩阵格子，读不到时怎么说。数据都是合成的。 */
 import { ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantActorRaw, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf, pendingGrants, principalName, responsibleOf, roleName, roleUsage, rolesOf, scopeLabel, scopeNotYetEffective, scopeEffectNote, scopeEffectOf, SCOPE_DEPT_NOTE, sourceProblem, statusLabel, tabFromQuery, termLabel, myRolesOf, summaryDo, OTHERS_ONLY_ADMINS, approvalText, approveState, mayReadAccessAdmin, accountsOf, accountTags, accountOrigin, lastLoginLabel, usernameOk, accountsProblem, accountActionProblem, TEMP_PASSWORD_NOTE, passwordFormProblem, hasLocalAccount, localUsernameOf } from '../web/src/access-view.ts';
 import { actorLabel } from '../web/src/people.ts';
+import { groupAccessGrants, grantOrigin, grantCurrentlyActive } from '../web/src/access-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -123,5 +124,27 @@ ok('「你的权限」带上服务端给的范围显示名，没给就不带', m
     && mayReadAccessAdmin({ authenticated: true, principal: null, roles: [] }, false) && mayReadAccessAdmin({ authenticated: true, principal: 'user:x' }, false));
 }
 
+// #1093 同人一组，概览不修改授予。
+const summaryPeople = indexPrincipals({ principals: [
+  { id: 'user:one', kind: 'person', display_name: '同名', status: 'active', identities: [{ provider: 'odoo', external_id: 'one' }] },
+  { id: 'user:two', kind: 'person', display_name: '同名', status: 'active' },
+  { id: 'user:off', kind: 'person', display_name: '已停用', status: 'disabled' },
+  { id: 'seat:a', kind: 'seat', display_name: '合成员工', status: 'active', owner: 'user:one' },
+] });
+const rawGrant = (id, more = {}) => ({ id, principal_id: 'user:one', role: 'member', scope: '*', status: 'active', expires_at: null, ...more });
+const combine = grantsOf({ grants: [rawGrant(1, { role: 'owner' }), rawGrant(2), rawGrant(3, { status: 'revoked' }), rawGrant(4, { status: 'pending' }), rawGrant(5, { principal_id: 'user:two' }), rawGrant(6, { principal_id: 'seat:a' })] });
+const grouped = groupAccessGrants(combine, summaryPeople, NOW);
+const person = grouped.find(g => g.principal_id === 'user:one');
+ok('人员聚合：同人一组，同名不同账号不合并，AI 主体单独一组', grouped.length === 3 && person.grants.length === 4 && grouped.find(g => g.principal_id === 'seat:a').kind === 'seat');
+ok('覆盖：长期有效属主全部只在概览覆盖普通员工，原授予记录仍有四条', person.effective.length === 1 && person.effective[0].role === 'owner' && person.covered.get(2) === 1 && person.grants.length === 4 && !person.covered.has(3) && !person.covered.has(4));
+const uncovered = (owner, other) => { const rows = grantsOf({ grants: [rawGrant(1, owner), rawGrant(2, other)] }); return groupAccessGrants(rows, summaryPeople, NOW)[0].covered.size === 0; };
+ok('覆盖边界：过期、撤销、待核准、局部属主均不能覆盖', ['expired', 'revoked', 'pending', 'draft'].every(status => uncovered({ role: 'owner', status }, {})) && uncovered({ role: 'owner', scope: 'area:x' }, {}) && uncovered({ role: 'owner', expires_at: NOW }, {}));
+ok('覆盖边界：临时属主不能覆盖长期或更晚到期的授予', uncovered({ role: 'owner', expires_at: NOW + 100 }, {}) && uncovered({ role: 'owner', expires_at: NOW + 100 }, { expires_at: NOW + 200 }));
+ok('覆盖边界：不猜管理层和自定义角色包含关系，不标未生效的范围已覆盖', uncovered({ role: 'management' }, {}) && uncovered({ role: 'owner' }, { role: 'custom-a' }) && uncovered({ role: 'owner' }, { scope: 'bench:x', scope_effect: 'none' }));
+ok('属主全部也覆盖已有领域负责人，同一主体原始记录仍保留', !uncovered({ role: 'owner' }, { role: 'area-lead', scope: 'area:x', scope_effect: 'area' }));
+ok('停用账号没有当前权限，全部原记录保留', groupAccessGrants(grantsOf({ grants: [rawGrant(1, { principal_id: 'user:off' })] }), summaryPeople, NOW)[0].effective.length === 0);
+ok('过期边界：等于当前时刻已过期，待核准、已收回不是当前权限', !grantCurrentlyActive(rawGrant(1, { expires_at: NOW }), NOW) && !grantCurrentlyActive(rawGrant(1, { status: 'pending' }), NOW) && !grantCurrentlyActive(rawGrant(1, { status: 'revoked' }), NOW) && grantCurrentlyActive(rawGrant(1, { expires_at: NOW + 1 }), NOW));
+ok('来源：账号与唯一的旧身份都对到显示名，渠道单列，不按同名猜账号', J(grantOrigin('user:one', summaryPeople)) === J({ name: '同名', channel: '账号' }) && J(grantOrigin('odoo:one', summaryPeople)) === J({ name: '同名', channel: '历史登录' }) && grantOrigin('odoo:missing', summaryPeople).name === 'missing' && grantOrigin('同名', summaryPeople).channel === '');
+ok('来源：迁移、命令行、口令不冒充个人账号', J(['system:migration', 'cli', 'admin-token'].map(v => grantOrigin(v, summaryPeople))) === J([{ name: '系统', channel: '迁移' }, { name: '本机命令行', channel: '' }, { name: '管理员', channel: '管理口令' }]));
 console.log(`\naccess-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

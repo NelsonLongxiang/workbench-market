@@ -48,6 +48,9 @@ python3 -m venv .venv && .venv/bin/python -m pip install playwright==1.57.0
 - `A2A_API_KEY`/`A2A_STATE_URL`（A2A 外部面）
 - `WM_BENCH_VIEWS`（数据视图的入口·缺省 `on`（未设即开；不需要时设 `off`，`/api/bench-views` 下的每条路由都直接回 404）：开着时开放给有管理层授予（范围「全部」）的登录账号，和在台所绑的部门上有已放行授予的人；只有普通员工授予的人读也不行，管理口令看不了台里的数据；其它值拒绝启动；见 [docs/data-views.md](docs/data-views.md)）
 - `WM_IMAGE_GALLERY_BASE`（图片的图库前缀·可不设；形如 `http://127.0.0.1:8090/`，要是 http(s)、以 `/` 结尾、不带账号口令和查询串，不合法拒绝启动。数据集的图片列里可以写图库内的相对路径，代取时拼在这个前缀后面；不设时只认完整的 http(s) 链接。浏览器不访问图库：图片一律经 `/api/bench-views/<台>/image` 由市场代取，判权同取数（能看这个台或能读它的报告）；不跟随跳转，单张 5 MB、10 秒、同时 8 个；只转出 PNG、JPEG、WebP、GIF；完整链接指向本机或内网地址时不取，图库那台主机除外。图库不要凭据，按属主决定只绑本机回环；见 [docs/image-support-design.md](docs/image-support-design.md)）
+- `WM_IMAGE_GALLERY_UPLOAD_BASE`（图片入库上传前缀·可不设·#1114；规则同 `WM_IMAGE_GALLERY_BASE`，须为 http(s) 且以 `/` 结尾、不带账号口令和查询串，不合法拒绝启动；未设时复用 `WM_IMAGE_GALLERY_BASE`。仅由市场服务端在 `image_ingest` 校验通过后执行 `PUT <前缀><relative_path>` 转存图库，再经 `WM_IMAGE_GALLERY_BASE` 回读校验 sha256）
+- `WM_IMAGE_GALLERY_UPLOAD_TOKEN`（图片入库上传凭据·可不设·#1114；若本机图库上传接口需要 Bearer 凭据，仅由服务端附在 `PUT` 请求头中，不暴露给调用方、日志、错误信息与浏览器）
+- `WM_IMAGE_INGEST_HOURLY_MAX`（图片入库按台限流·缺省 `120`·#1114；只收 `1`～`10000` 的整数，否则拒绝启动；单台每小时成功入库达上限返回 429）
 - `WM_MCP_RESULT_LIMITS`（只给测试用：大结果给引用的阈值和期限，写成 `inline=<字节>,ttl=<毫秒>`；只在 `NODE_ENV=test` 时认，别的环境设了就拒绝启动。生产上固定是 64 KB、15 分钟）
 - `WM_TEST_SCHEMA_PAUSE_MS`（只给测试用：主库启动装视图时，在「核对定义」「删」「建」之间各停这么多毫秒；缺列补列（`addColumnIfMissing`）、只做一次的迁移（`migrateOnce`）在「事务里再核一次」和「补」之间也停这么久，0～5000，用来把多进程同时启动的竞态窗口撑大，见 `scripts/db-startup-race-test.mjs`；只在 `NODE_ENV=test` 时认，别的环境设了就拒绝启动。生产上不设，恒为 0）
 - `WM_TEST_SCHEMA_BARRIER`（只给测试用：写成 `<名字>@<进程数>@<绝对路径的目录>`，主库启动迁移走到标着这个名字的地方（现在只有 `teams`，那四张表的补列加回填）时，在目录里留一个以进程号为名的空文件，等目录里凑够这么多个再一起往下，最多等 10 秒；目录要写绝对路径、不能带 `..`、要已经存在，按软链展开以后的真实路径要是 `DATA_DIR` 下面的子目录（不能是 `DATA_DIR` 本身；不认系统临时目录；`DATA_DIR` 自己是 `/` 或只有一层的根也不收），不满足的读配置时就拒绝启动；多个进程同时启动时用来让它们一起进同一段迁移，见 `scripts/db-startup-race-test.mjs`；只在 `NODE_ENV=test` 时认，别的环境设了就拒绝启动。生产上不设）
@@ -496,6 +499,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   a2a-stats.ts（A2A 出站积压的聚合读数：两张出站表按状态计数、最老待发、最近回执时长）
   area.ts（领域：Cordis 服务 `areas`·领域、领域规范的版本（建好不能改、不能删，改规范 = 新加一版、回退 = 移生效指针）、留痕·新建的是 pending-lead·撤领域时同一个写事务里一并撤销 area:<标识> 的没结束的授予（草稿、待核、生效）·撤了只读不删；docs/domains-step1.md·负责人：生效的负责人没有了（收回、到期、本人停用）就退回 pending-lead、有了就回 active，留痕 lead-active / lead-missing·收回最后一位负责人回 409（撤领域除外）·workGate：pending-lead 时不能触发、验收·migrateDepartments：每个部门一个写事务，建同标识领域（source=department），给有生效负责人授予的部门起草 area-lead（待核），旧表不删）
   area-access.ts（第 16 篇第 2 步的领域接入服务：属主按负责人授予设置动作上限，审批事务核当前领域、归属及回避，领域审批单独留痕）
+  bench-image-ingest.ts（#1114 图片入库服务：核对 PNG/JPEG/WebP、大小与像素、真解码与 sha256 后经本机图库接口转存并回读核验，按 sha256 幂等返回 relative_path、记审计并按台限流）
   bench-report-review-store.ts（报告审阅看板的三张台库附加表：当前报告、流程移动、列设置CAS和只增事件同一事务；四接口见 docs/report-review-board.md）
   bench-report-subject.ts（报告清单与审阅看板共用的事物显示名提取，原口径不变）
   bench-report.ts（台上的报告：绑定、生成并冻结、清单、读、回应，路由和 MCP 的 report_* 工具都走这一处；维度属于某个领域时只有绑在这个领域的台能用；产出方、回应者由调用方身份定，席位和 MCP 会话记 AI；回应者的位置按回应时生效的授予记；「未处理的反驳」只算人的回应链的链头，报告被更正之后不再算）
@@ -509,7 +513,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   routes/owner-personal-tokens.ts（属主签发、撤销个人令牌；业务请求按精确动作与台限制）
   services/owner-personal-tokens.ts（个人令牌摘要、期限和使用记录）
   services/db-audit-metadata.ts（审计触发器枚举的注入式入口，在线自检与离线维护共用）
-  services/bench-report-guards.ts（台库报告族只增守护的合同清单与只读核账，#994：清单从 benchStoreReportSchema 同一份语句取出；只读 SQLite 的系统目录表，不建表、不补、不修；PostgreSQL 记 not-checked；六张有清旧职责的表不在清单里）
+  services/bench-report-guards.ts（台库报告族只增守护的合同清单与只读核账，#994：清单从 benchStoreReportSchema 同一份语句取出，SQLite 与 PostgreSQL 各 15 条；SQLite 同步只读系统目录表，PostgreSQL 异步只读 pg_catalog 核触发器启用态、定义、同 schema 函数体与唯一索引有效性，不建表、不补、不修；六张有清旧职责的表不在清单里）
   services/sop-run-closure.ts（旧 SOP 运行的只读演练、批次收口与撤销）
   services/work-item-app-data-closure.ts（#1087 旧 app-data 草稿只读演练、只增批次收口与受限撤销；见 docs/app-data-closure.md）
   attention-sources.ts（「关注」要用、来源里还没有现成函数的只读查询：席位未答的提问）
@@ -839,15 +843,15 @@ curl -s -X POST "$REST_BASE/tools/workbench_summary" \
 2. 服务令牌文件：放在仓库外、只给容器读，内容不少于 32 字节，下面命令里的 LAYERFS_TOKEN_FILE 指过去（Compose 以 secret 挂进两个容器，不走环境变量）。
 
 ```bash
-LAYERFS_CONTEXT=<上一步的目录> LAYERFS_TOKEN_FILE=<令牌文件> docker compose -f deploy/docker-compose.yml up -d --build
+WM_BUILD_SHA="$(git rev-parse HEAD)" LAYERFS_CONTEXT=<上一步的目录> LAYERFS_TOKEN_FILE=<令牌文件> docker compose -f deploy/docker-compose.yml up -d --build
 # 打开 http://127.0.0.1:9800（基文件默认仅回环绑定——安全默认）
 ```
 
-两个变量缺一个，Compose 解析就报错。部署要求与发布前检查见 [docs/docker-layerfs-integrated-deployment.md](docs/docker-layerfs-integrated-deployment.md)。
+LayerFS 的两个变量缺一个，Compose 解析就报错。市场镜像构建须传实际构建检出的完整提交 SHA，可选传入发布批次；参数详见下方部署指南。构建阶段用 `gen-build-info.mjs` 生成 `build-info.json`，`build-info.ts` 在启动时读取一次。设置 → 关于与 `/api/health` 使用同一份标识：`version` 为 12 位短 SHA，另带构建时间 `built_at` 和可选 `release_batch`；直接启动源码、未生成文件时为 `dev`。运行时无需设置这两个构建参数。部署要求与发布前检查见 [docs/docker-layerfs-integrated-deployment.md](docs/docker-layerfs-integrated-deployment.md)。
 
 构建要求：Node 镜像内需要有网（npm registry）。内网/离线请换镜像站：
 ```bash
-docker build -f deploy/Dockerfile.market --build-arg NPM_REGISTRY=https://registry.npmmirror.com/ -t market .
+docker build -f deploy/Dockerfile.market --build-arg WM_BUILD_SHA="$(git rev-parse HEAD)" --build-arg NPM_REGISTRY=https://registry.npmmirror.com/ -t market .
 ```
 
 ### 网络模式（重要）

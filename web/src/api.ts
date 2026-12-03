@@ -1,4 +1,5 @@
 import type { TableContext } from './bench-table-view';
+import type { HealthBuildInfo } from './build-info';
 import { lifecycleRetryAt, type LifecycleReply } from './lifecycle-view';
 
 export function getReportReviewInvitation(id: string, signal: AbortSignal): Promise<Response> {
@@ -77,7 +78,7 @@ export const api = {
   updateCockpit: (id: number, data: Partial<{ name: string; description: string; panels: PanelConfig[] }>) =>
     req<Cockpit>(`/api/cockpits/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteCockpit: (id: number) => req<{ ok: boolean }>(`/api/cockpits/${id}`, { method: 'DELETE' }),
-  getHealth: () => req<{ version: string; uptime_s: number; workbenches: number; outbound?: { mode: 'off' } }>('/api/health'),
+  getHealth: () => req<HealthBuildInfo & { uptime_s: number; workbenches: number; outbound?: { mode: 'off' } }>('/api/health'),
   importAll: (payload: ExportPayload, mode: 'merge' | 'replace') =>
     req<{ ok: boolean; imported: number; skipped: number }>('/api/import', {
       method: 'POST',
@@ -374,9 +375,23 @@ export const getTeams = () => teamCall('/api/teams');
 /** 分给我的成员、我负责的团队（驾驶舱「AI 员工」用） */
 export const getMyTeams = () => teamCall('/api/teams/mine');
 export const getTeamDepartments = () => teamCall('/api/departments');
+export const getTeamAreas = () => teamCall('/api/areas');
 export const getTeamPeople = () => teamCall('/api/principals');
-export const claimTeam = (host: string, team: string, department: string) => teamCall('/api/teams/claim', { method: 'POST', body: { host, team, department } });
+export const claimTeam = (
+  host: string,
+  team: string,
+  target: string | { areas: { id: string; primary?: boolean }[]; leads?: string[] },
+) => teamCall('/api/teams/claim', {
+  method: 'POST',
+  body: typeof target === 'string'
+    ? { host, team, department: target }
+    : { host, team, areas: target.areas, ...(target.leads?.length ? { leads: target.leads } : {}) },
+});
+export const addTeamArea = (host: string, team: string, area: string) => teamCall('/api/teams/areas/add', { method: 'POST', body: { host, team, area } });
+export const removeTeamArea = (host: string, team: string, area: string) => teamCall('/api/teams/areas/remove', { method: 'POST', body: { host, team, area } });
+export const setTeamPrimaryArea = (host: string, team: string, area: string) => teamCall('/api/teams/areas/primary', { method: 'POST', body: { host, team, area } });
 export const addTeamLead = (host: string, team: string, principal: string) => teamCall('/api/teams/leads', { method: 'POST', body: { host, team, principal } });
+export const removeTeamLead = (host: string, team: string, principal: string) => teamCall('/api/teams/leads/remove', { method: 'POST', body: { host, team, principal } });
 /** 把一个成员分配给某位员工、收回（规范 14 第二节）：席位按 seat 加 seat_id 认；能不能做服务端判（负责人、管理层） */
 export const assignTeamSeat = (host: string, team: string, seat: string, seat_id: string, principal: string) => teamCall('/api/teams/assign', { method: 'POST', body: { host, team, seat, seat_id, principal } });
 /** 一步改派（#682）：一个事务里收回并分给另一个人；200 { ok, changed, id, from }，拒绝的状态码和错误码同分配 */
@@ -537,10 +552,14 @@ export const saveReportReviewColumns = (ref: string | number, body: { expected_u
 
 /** 台的 MCP 管理页（#904）：会话在这个台上的授予、申请、写法对不上的申请、留痕；can.decide 是能不能批（和批准接口同一个判法） */
 export type BenchMcpTool = { tool: string; category: string };
-export type BenchMcpRequest = { id: number; bench: string; tools: string[]; tool_kinds: BenchMcpTool[]; reason: string; status: 'pending' | 'approved' | 'rejected' | 'expired'; note: string; created_at: number; decided_at: number | null; session_id: number; session: string; decided_by: string };
+export type BenchMcpGrantTool = BenchMcpTool & { granted_by: string; granted_at: number; request_id: number | null; inherited?: boolean };
+export type BenchMcpEffectiveGrant = { session_id: number; session: string; tools: BenchMcpGrantTool[] };
+export type BenchMcpRequest = { id: number; bench: string; tools: string[]; tool_kinds: BenchMcpTool[]; reason: string; status: 'pending' | 'approved' | 'rejected' | 'expired' | 'revoked'; note: string; created_at: number; decided_at: number | null; revoked_at?: number | null; revoked_by?: string; session_id: number; session: string; decided_by: string };
 export type BenchMcpPage = {
   bench: { slug: string; title: string; workbench_id: number | null };
-  grants: { session_id: number; session: string; revoked: boolean; tools: (BenchMcpTool & { granted_by: string; granted_at: number; request_id: number | null })[] }[];
+  grants: { session_id: number; session: string; revoked: boolean; tools: BenchMcpGrantTool[] }[];
+  effective?: BenchMcpEffectiveGrant[];
+  names?: { actors: Record<string, string | null> };
   requests: BenchMcpRequest[]; unmatched: (BenchMcpRequest & { why: string })[];
   log: { id: number; session_id: number; action: string; tools: string[]; actor: string; request_id: number | null; note: string; at: number }[];
   can: { decide: boolean };

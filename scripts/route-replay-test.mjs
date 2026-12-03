@@ -383,6 +383,7 @@ async function send(base, request, vars) {
   let body;
   if ('json' in request) { body = JSON.stringify(fill(request.json, vars)); if (!Object.keys(headers).some((h) => h.toLowerCase() === 'content-type')) headers['content-type'] = 'application/json'; }
   else if ('text' in request) body = fill(request.text, vars);
+  else if ('base64' in request) body = Buffer.from(fill(request.base64, vars), 'base64');
   if (request.raw === true) return sendRaw(base, request, fill(request.path, vars), headers, body);
   // 不跟着跳转走：3xx 本身和它的 Location 就是要比的应答
   const res = await fetch(base + fill(request.path, vars), { method: request.method, headers, body, redirect: 'manual', signal: AbortSignal.timeout(15000) });

@@ -39,20 +39,40 @@ import { imageNodesOf } from '../services/report-compile.ts';
 import { createHash } from 'node:crypto';
 import { issueRetireTicket, takeRetireTicket } from '../dataset-retire-tickets.ts';
 
-export type BenchViewsConfig = { on: boolean; imageGalleryBase: string | null };
-/** 启动时读一次：WM_BENCH_VIEWS（on / off，缺省 on；不需要时显式 off 关掉）；WM_IMAGE_GALLERY_BASE（图库前缀，可不设）。不合法拒绝启动 */
+export const IMAGE_INGEST_HOURLY_DEFAULT = 120;
+export type BenchViewsConfig = {
+  on: boolean;
+  imageGalleryBase: string | null;
+  imageGalleryUploadBase: string | null;
+  imageGalleryUploadToken: string | null;
+  imageIngestHourlyMax: number;
+};
+/** 启动时读一次：WM_BENCH_VIEWS（on / off，缺省 on）；WM_IMAGE_GALLERY_BASE（图库前缀）；WM_IMAGE_GALLERY_UPLOAD_BASE（图库上传前缀，缺省同读前缀）；WM_IMAGE_GALLERY_UPLOAD_TOKEN（图库上传凭据，仅服务端持用）；WM_IMAGE_INGEST_HOURLY_MAX（按台每小时入库上限，缺省 120）。不合法拒绝启动 */
 export function benchViewsConfig(env: NodeJS.ProcessEnv = process.env): BenchViewsConfig {
   const raw = String(env.WM_BENCH_VIEWS ?? '').trim();
   if (raw !== '' && raw !== 'on' && raw !== 'off') throw new Error(`WM_BENCH_VIEWS 只接受 on 或 off，现在是 ${JSON.stringify(raw)}`);
-  return { on: raw !== 'off', imageGalleryBase: galleryBaseOf(String(env.WM_IMAGE_GALLERY_BASE ?? '').trim()) };
+  const imageGalleryBase = galleryBaseOf(String(env.WM_IMAGE_GALLERY_BASE ?? '').trim(), 'WM_IMAGE_GALLERY_BASE');
+  const uploadRaw = String(env.WM_IMAGE_GALLERY_UPLOAD_BASE ?? '').trim();
+  const imageGalleryUploadBase = uploadRaw ? galleryBaseOf(uploadRaw, 'WM_IMAGE_GALLERY_UPLOAD_BASE') : imageGalleryBase;
+  const tokenRaw = String(env.WM_IMAGE_GALLERY_UPLOAD_TOKEN ?? '').trim();
+  const hourlyRaw = String(env.WM_IMAGE_INGEST_HOURLY_MAX ?? '').trim();
+  let imageIngestHourlyMax = IMAGE_INGEST_HOURLY_DEFAULT;
+  if (hourlyRaw !== '') {
+    const n = Number(hourlyRaw);
+    if (!/^\d+$/.test(hourlyRaw) || !Number.isSafeInteger(n) || n < 1 || n > 10000) {
+      throw new Error(`WM_IMAGE_INGEST_HOURLY_MAX 要是 1～10000 的整数，现在是 ${JSON.stringify(hourlyRaw)}`);
+    }
+    imageIngestHourlyMax = n;
+  }
+  return { on: raw !== 'off', imageGalleryBase, imageGalleryUploadBase, imageGalleryUploadToken: tokenRaw || null, imageIngestHourlyMax };
 }
 /** 图库前缀：http(s)，以 / 结尾，不带账号口令、查询串和片段（docs/image-step1.md 第三节）；空就是没配 */
-function galleryBaseOf(raw: string): string | null {
+function galleryBaseOf(raw: string, envName: string): string | null {
   if (!raw) return null;
   let u: URL;
-  try { u = new URL(raw); } catch { throw new Error(`WM_IMAGE_GALLERY_BASE 不是合法的地址：${JSON.stringify(raw)}`); }
+  try { u = new URL(raw); } catch { throw new Error(`${envName} 不是合法的地址：${JSON.stringify(raw)}`); }
   if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password || u.search || u.hash || !u.pathname.endsWith('/')) {
-    throw new Error(`WM_IMAGE_GALLERY_BASE 要是 http(s) 地址、以 / 结尾、不带账号口令和查询串，现在是 ${JSON.stringify(raw)}`);
+    throw new Error(`${envName} 要是 http(s) 地址、以 / 结尾、不带账号口令和查询串，现在是 ${JSON.stringify(raw)}`);
   }
   return u.href;
 }
@@ -660,7 +680,15 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     const judged = await allowActor(req, res, 'bench-store.mcp-list', bench);
     if (!judged) return;
     if (!bench) return void res.status(404).json({ error: 'bench_not_found' });
-    res.json({ ...listBenchMcp(req.params.bench), bench: { slug: bench.slug, title: bench.title, workbench_id: bench.workbench_id }, can: { decide: may(judged, 'bench-store.mcp-decide', bench) } });
+    const data = listBenchMcp(req.params.bench);
+    const actorIds = new Set<string>();
+    for (const g of data.grants) for (const t of g.tools) if (t.granted_by) actorIds.add(t.granted_by);
+    for (const g of data.effective) for (const t of g.tools) if (t.granted_by) actorIds.add(t.granted_by);
+    for (const r of data.requests) { if (r.decided_by) actorIds.add(r.decided_by); if (r.revoked_by) actorIds.add(r.revoked_by); }
+    for (const u of data.unmatched) if (u.decided_by) actorIds.add(u.decided_by);
+    for (const l of data.log) if (l.actor) actorIds.add(l.actor);
+    const actors = Object.fromEntries([...actorIds].map((a) => [a, actorName(a)]));
+    res.json({ ...data, names: { actors }, bench: { slug: bench.slug, title: bench.title, workbench_id: bench.workbench_id }, can: { decide: may(judged, 'bench-store.mcp-decide', bench) } });
   }));
   app.put('/api/bench-views/:bench/mcp-grants', { action: 'bench-store.mcp-grant', kind: 'decide', statusNotVerdict: NOT_VERDICT }, on('bench-store.mcp-grant', async (req, _res, _s, actor) => setBenchGrants(req.params.bench, req.body, actor, Date.now())));
   // 「关注」里「台的 MCP 授予申请」卡片照 answer_via 调这里：带来的（from_attention）批成了记进「关注」的答复账，可以顺带记成经验（attention-via.ts）；

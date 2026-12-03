@@ -3,6 +3,7 @@ import { Alert, App, Button, Card, Descriptions, Flex, Form, Input, InputNumber,
 import { DownloadOutlined, KeyOutlined, SaveOutlined, UploadOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { api } from '../api';
+import { aboutBuildInfo } from '../build-info';
 import { isPatrolOff, patrolDisabledNotice } from '../bench-link-view';
 import type { ExportPayload } from '../types';
 import WmPage from '../components/WmPage';
@@ -27,6 +28,7 @@ export default function Settings() {
     },
   });
   const healthReq = useRequest(api.getHealth);
+  const build = aboutBuildInfo(healthReq.data);
 
   const loadTokenState = () => {
     fetch('/api/admin-token/state').then((r) => r.json()).then(setTokenState).catch(() => setTokenState(null));
@@ -249,10 +251,16 @@ export default function Settings() {
           size="small"
           items={[
             { key: 'name', label: '产品', children: 'workbench-market · 工作台市场' },
-            { key: 'ver', label: '版本', children: <span className="wm-num">{String((healthReq.data as { version?: string })?.version ?? '0.1.0')}</span> },
+            { key: 'ver', label: '构建提交', children: (
+              <>
+                <span className="wm-num">{build.version}</span>
+                {build.builtAt && <details><summary>构建时间</summary><time dateTime={build.builtAt}>{build.builtAt}</time></details>}
+              </>
+            ) },
+            ...(build.batch ? [{ key: 'batch', label: '发布批次', children: <span className="wm-num">{build.batch}</span> }] : []),
             { key: 'arch', label: '架构', children: 'Express + node:sqlite（单文件 SQLite，零原生依赖）· React + antd + pro-components' },
             { key: 'db', label: '数据位置', children: <span className="wm-mono wm-caption">server/data/workbench-market.db（可用 DATA_DIR 环境变量重定向）</span> },
-            { key: 'up', label: '服务运行时长', children: <span className="wm-num">{healthReq.data ? `${(healthReq.data as { uptime_s?: number }).uptime_s}s` : '-'}</span> },
+            { key: 'up', label: '服务运行时长', children: <span className="wm-num">{healthReq.data ? `${healthReq.data.uptime_s}s` : '-'}</span> },
           ]}
         />
       </Card>

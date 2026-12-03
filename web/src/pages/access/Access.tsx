@@ -8,21 +8,20 @@
  * /api/auth/me 带的本人角色显示「你的权限」，下面一句别人的权限谁能看。
  * 判断逻辑在 web/src/access-view.ts（有单测）。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Alert, Button, Empty, Input, Skeleton, Table, Tag } from 'antd';
+import { Alert, App, Button, Empty, Input, Modal, Skeleton, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import WmPage from '../../components/WmPage';
 import AccountsTab from './AccountsTab';
-import { actorLabel } from '../../people';
 import { approveAccessGrant, declineAccessGrant, getAccessGrants, getAccessMatrix, getAccessPrincipals, getAccessRoles, getAuthMe } from '../../api';
 import { adminActive, subscribeAdminToken } from '../../admin-token';
 import {
-  ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantActorRaw, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf,
+  ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf,
   pendingGrants, principalName, responsibleOf, roleName, roleUsage, rolesOf, SCOPED_CELL, scopeEffectNote, scopeLabel, scopeNotYetEffective, sourceProblem, statusLabel, tabFromQuery, termLabel, SCOPE_PENDING,
-  OTHERS_ONLY_ADMINS, myRolesOf, mayReadAccessAdmin, summaryDo, approvalText, approveState,
+  OTHERS_ONLY_ADMINS, myRolesOf, mayReadAccessAdmin, summaryDo, approvalText, approveState, groupAccessGrants, grantOrigin, grantCurrentlyActive,
 } from '../../access-view';
-import type { AccessTab, Grant, Principal, RoleInfo, SourceResult, Tone } from '../../access-view';
+import type { AccessGroup, AccessTab, Grant, Principal, RoleInfo, SourceResult, Tone } from '../../access-view';
 
 const TAG: Record<Tone, string> = { success: 'success', warning: 'warning', danger: 'error', default: 'default' };
 const ok = (r: SourceResult | null) => !!r && r.status >= 200 && r.status < 300;
@@ -76,13 +75,40 @@ function PendingCard({ g, who, kind, role, by, scope, approval, onDone }: { g: G
   );
 }
 
+function RevokeGrant({ grant, people, roles, onClose, onDone }: { grant: Grant; people: Map<string, Principal>; roles: Map<string, RoleInfo>; onClose: () => void; onDone: () => void }) {
+  const { message } = App.useApp();
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const lock = useRef(false);
+  const submit = async () => {
+    if (lock.current || !reason.trim()) return;
+    lock.current = true; setBusy(true); setError('');
+    const result = await declineAccessGrant(grant.id, reason.trim());
+    lock.current = false; setBusy(false);
+    const problem = actionProblem(result);
+    if (problem) { setError(problem); return; }
+    onClose(); onDone(); void message.success('已收回这条授予');
+  };
+  return <Modal open title={'收回授予 #' + grant.id} onCancel={busy ? undefined : onClose} maskClosable={false}
+    okText="确认收回" cancelText="取消" okButtonProps={{ danger: true, disabled: !reason.trim() }} confirmLoading={busy} onOk={() => void submit()}>
+    <p>{principalName(grant.principal_id, people)} · {roleName(grant.role, roles)} · {scopeLabel(grant.scope, undefined, grant.scope_name)}</p>
+    <p>只收回这一条授予，其他授予保留；收回后仍可能通过其他授予拥有相同权限。</p>
+    <label>收回理由<Input.TextArea aria-label="收回理由" value={reason} maxLength={500} autoSize={{ minRows: 2, maxRows: 4 }} onChange={e => setReason(e.target.value)} /></label>
+    {error && <Alert className="wm-acc-err" type="error" showIcon message={error} data-testid="acc-revoke-error" />}
+  </Modal>;
+}
+
 export default function Access() {
   const [params, setParams] = useSearchParams();
   const tab = tabFromQuery(params.get('tab'));
   const [src, setSrc] = useState<Sources>(NONE);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(timer); }, []);
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
   const [roleSel, setRoleSel] = useState<string | null>(null);
+  const [revoking, setRevoking] = useState<Grant | null>(null);
 
   const reload = useCallback(() => setTick((n) => n + 1), []);
   useEffect(() => subscribeAdminToken(reload), [reload]);
@@ -110,28 +136,55 @@ export default function Access() {
   const matrix = useMemo(() => (ok(src.matrix) ? matrixOf(src.matrix!.body) : null), [src]);
   const pending = pendingGrants(grants);
   const rows = grantRows(grants, people);
+  const groups = groupAccessGrants(grants, people, now);
+  const personGroups = groups.filter(g => g.kind === 'person');
+  const otherGroups = groups.filter(g => g.kind !== 'person');
   const usage = roleUsage(grants);
   const selected = matrix?.roles.find((r) => r.id === roleSel) ?? matrix?.roles[0] ?? null;
   const blocks = useMemo(() => new Map((matrix?.blocks ?? []).map((b) => [b.key, b.name])), [matrix]);
-  const byLabel = (raw: unknown) => actorLabel(grantActorRaw(raw, people), '');
+  const byLabel = (raw: unknown) => { const by = grantOrigin(raw, people); return by.name + (by.channel ? `（${by.channel}）` : ''); };
   const scopeText = (s: string, name?: unknown) => scopeLabel(s, blocks, name);
   const pick = (t: AccessTab) => setParams(t === 'people' ? {} : { tab: t }, { replace: true });
 
-  const columns: ColumnsType<Grant> = [
+  const grantColumns: ColumnsType<Grant> = [
     { title: '状态', dataIndex: 'status', width: 120, render: (_v, g) => {
       // 一条授予只显示一个状态（以服务端的 scope_effect 为准）：范围统一判定还不认的只标「尚未生效」，不再同时标「生效中」；
       // 部门范围标「生效中」，后面补一句只在哪里起作用（这是说明，不是第二个状态）
+      if (g.status === 'active' && !grantCurrentlyActive(g, now)) return <span data-testid="acc-grant-status"><Tag>已过期</Tag></span>;
       if (scopeNotYetEffective(g)) return <span className="wm-acc-st" data-testid="acc-grant-status"><Tag color="warning" title={SCOPE_PENDING}>尚未生效</Tag></span>;
-      const s = statusLabel(g.status), note = scopeEffectNote(g);
+      const s = statusLabel(g.status === 'active' && !grantCurrentlyActive(g, now) ? 'expired' : g.status), note = scopeEffectNote(g);
       return <span className="wm-acc-st" data-testid="acc-grant-status"><Tag color={TAG[s.tone]}>{s.text}</Tag>{note && <span className="wm-acc-note">{note}</span>}</span>;
     } },
-    { title: '谁', dataIndex: 'principal_id', render: (_v, g) => <span className="wm-acc-who"><b>{principalName(g.principal_id, people)}</b>{kindLabel(people.get(g.principal_id)?.kind) && <span className="wm-acc-kind">{kindLabel(people.get(g.principal_id)?.kind)}</span>}</span> },
     { title: '角色', dataIndex: 'role', render: (_v, g) => roleName(g.role, roles) },
     { title: '范围', dataIndex: 'scope', render: (_v, g) => scopeText(g.scope, g.scope_name) },
     { title: '期限', dataIndex: 'expires_at', render: (_v, g) => termLabel(g.expires_at, Date.now()) },
-    { title: '谁给的', dataIndex: 'approved_by', render: (_v, g) => byLabel(g.approved_by ?? g.created_by) },
-    { title: '负责人', dataIndex: 'principal_id', key: 'resp', render: (_v, g) => <span className={responsibleOf(g.principal_id, people) === '本人' ? 'wm-acc-muted' : ''}>{responsibleOf(g.principal_id, people)}</span> },
+    { title: '谁给的', dataIndex: 'approved_by', render: (_v, g) => { const origin = grantOrigin(g.approved_by ?? g.created_by, people); return <span>{origin.name}{origin.channel && <small className="wm-acc-muted">（{origin.channel}）</small>}</span>; } },
+    { title: '理由', dataIndex: 'reason', render: (v: string) => v || '—' },
   ];
+
+  const summary = (group: AccessGroup) => {
+    const visible = group.effective.filter(g => !scopeNotYetEffective(g));
+    if (people.get(group.principal_id)?.status === 'disabled') return <span className="wm-acc-muted">账号已停用</span>;
+    if (!visible.length) return <span className="wm-acc-muted">暂无生效权限</span>;
+    return <div className="wm-acc-summary">{visible.map(g => <span key={g.id} data-testid="acc-summary-grant">
+      <b>{roleName(g.role, roles)}</b><span>{scopeText(g.scope, g.scope_name)}</span>
+      {scopeEffectNote(g) && <span className="wm-acc-note">{scopeEffectNote(g)}</span>}
+    </span>)}{group.covered.size > 0 && <small className="wm-acc-muted" data-testid="acc-covered-count">另有 {group.covered.size} 条授予被「属主 · 全部」覆盖</small>}</div>;
+  };
+  const columns: ColumnsType<AccessGroup> = [
+    { title: '谁', key: 'who', width: 200, render: (_v, group) => <span className="wm-acc-who"><b>{principalName(group.principal_id, people)}</b>{group.kind !== 'person' && <span className="wm-acc-kind">{kindLabel(group.kind as Principal['kind']) || '主体未识别'}</span>}</span> },
+    { title: '当前权限', key: 'summary', render: (_v, group) => summary(group) },
+    { title: '授予记录', key: 'total', width: 125, render: (_v, group) => group.grants.length + ' 条' },
+  ];
+  const details = (group: AccessGroup) => <div className="wm-acc-grant-detail" data-testid="acc-grant-detail">
+    <p className="wm-acc-cap">全部 {group.grants.length} 条授予保留。覆盖提示只作概览，不收回任何授予，也不改变服务端判权。</p>
+    <Table<Grant> size="small" rowKey="id" className="wm-acc-detail-table" rowClassName={g => group.covered.has(g.id) ? 'wm-acc-covered' : ''} dataSource={group.grants} pagination={false} scroll={{ x: 880 }} columns={[
+      { title: '编号', dataIndex: 'id', width: 65, render: (id: number) => '#' + id },
+      ...grantColumns,
+      { title: '概览说明', key: 'covered', render: (_v, g) => group.covered.has(g.id) ? <Tag data-testid="acc-covered">已由属主 · 全部覆盖（#{group.covered.get(g.id)}）</Tag> : null },
+      { title: '操作', key: 'revoke', width: 85, render: (_v, g) => ['active', 'draft', 'pending'].includes(g.status) ? <Button size="small" danger onClick={() => setRevoking(g)} data-testid="acc-revoke">收回</Button> : null },
+    ]} />
+  </div>;
 
   const peopleTab = (() => {
     const p = sourceProblem('给出去的权限', src.grants);
@@ -175,12 +228,23 @@ export default function Access() {
             ))}</div>
           </>
         )}
-        <div className="wm-acc-sec"><h3>给出去的权限</h3><span className="wm-acc-n">{rows.length}</span><span className="wm-acc-cap">谁 · 什么角色 · 什么范围 · 到什么时候 · 谁给的</span></div>
+        <div className="wm-acc-sec"><h3>给出去的权限</h3><span className="wm-acc-n">{personGroups.length} 人</span><span className="wm-acc-cap">一人一行；展开查看全部授予、范围、期限和来源</span></div>
         {rows.some(scopeNotYetEffective) && <div className="wm-acc-pending-cap" data-testid="acc-pending-cap">标「尚未生效」的是按台、流程、工具、对象给的权限：统一判定还不认这几种范围，现在先按没有算。领域、部门范围的照常起作用。</div>}
         {sourceProblem('人的名字', src.principals) && <Alert className="wm-acc-alert" type="info" showIcon message="读不到人的名字，先用标识显示。" />}
         {rows.length === 0
           ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有给出去的权限。管理员起草一项授予、提交之后，会出现在这里等核准。" />
-          : <Table<Grant> className="wm-acc-table" size="middle" rowKey="id" columns={columns} dataSource={rows} pagination={rows.length > 20 ? { pageSize: 20 } : false} />}
+          : <>
+            <Table<AccessGroup> className="wm-acc-table" data-testid="acc-people-table" size="middle" rowKey="principal_id" columns={columns} dataSource={personGroups}
+              expandable={{ expandedRowRender: details, expandRowByClick: false }}
+              locale={{ emptyText: '当前授予中没有人员记录' }} pagination={personGroups.length > 20 ? { pageSize: 20 } : false} />
+            {otherGroups.length > 0 && <>
+              <div className="wm-acc-sec"><h3>其他主体的权限</h3><span className="wm-acc-n">{otherGroups.length}</span><span className="wm-acc-cap">这里是授予主体，不代表节点名册或全部工具授权</span></div>
+              <Table<AccessGroup> className="wm-acc-table" data-testid="acc-other-table" size="middle" rowKey="principal_id" columns={[
+                ...columns,
+                { title: '负责人', key: 'responsible', width: 180, render: (_v, group) => responsibleOf(group.principal_id, people) },
+              ]} dataSource={otherGroups} expandable={{ expandedRowRender: details }} pagination={otherGroups.length > 20 ? { pageSize: 20 } : false} />
+            </>}
+          </>}
       </>
     );
   })();
@@ -237,6 +301,7 @@ export default function Access() {
       {loading ? <Skeleton active /> : tab === 'people' ? peopleTab : tab === 'accounts'
         ? (src.limited ? <Alert className="wm-acc-alert" type="warning" showIcon message="账号只有管理员能看、能管。" data-testid="acct-limited" /> : <AccountsTab key={tick} />)
         : rolesTab}
+      {revoking && <RevokeGrant grant={revoking} people={people} roles={roles} onClose={() => setRevoking(null)} onDone={reload} />}
     </WmPage>
   );
 }

@@ -1,10 +1,13 @@
 {
   "domain": "teams",
-  "what": "团队与分配：/api/teams 的 14 条路由。response 由 scripts/route-replay-test.mjs --record 写入，不手改。人、部门、名册都是合成的。",
+  "what": "团队与分配：/api/teams 的 17 条路由。response 由 scripts/route-replay-test.mjs --record 写入，不手改。人、部门、领域、名册都是合成的。",
   "routes": [
     "GET /api/teams",
     "GET /api/teams/mine",
     "POST /api/teams/claim",
+    "POST /api/teams/areas/add",
+    "POST /api/teams/areas/remove",
+    "POST /api/teams/areas/primary",
     "POST /api/teams/release",
     "POST /api/teams/leads",
     "POST /api/teams/leads/remove",
@@ -78,7 +81,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "1014", "etag": "W/\"3f6-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "1025", "etag": "W/\"401-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "roster_stale_minutes": 60,
               "can": { "claim": true, "propose_claim": false, "release": true, "add_lead": true, "propose_lead": false, "manage_leads": true, "manage_departments": true },
@@ -90,6 +93,7 @@
                   "status": "unclaimed",
                   "in_roster": true,
                   "department": null,
+                  "areas": [],
                   "leads": [],
                   "router": { "seat": "zone1/0000000a", "seat_id": "seat-0000000a", "name": "合成总工", "role": "router", "online": true, "router": true, "assigned_to": null, "active_items": null, "queued": 0 },
                   "members": [{ "seat": "zone1/0000000b", "seat_id": "seat-0000000b", "name": "合成成员", "role": "member", "online": true, "router": false, "assigned_to": null, "active_items": null, "queued": 0 }],
@@ -117,7 +121,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "1014", "etag": "W/\"3f6-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "1025", "etag": "W/\"401-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "roster_stale_minutes": 60,
               "can": { "claim": true, "propose_claim": false, "release": true, "add_lead": true, "propose_lead": false, "manage_leads": true, "manage_departments": true },
@@ -129,6 +133,7 @@
                   "status": "unclaimed",
                   "in_roster": true,
                   "department": null,
+                  "areas": [],
                   "leads": [],
                   "router": { "seat": "zone1/0000000a", "seat_id": "seat-0000000a", "name": "合成总工", "role": "router", "online": true, "router": true, "assigned_to": null, "active_items": null, "queued": 0 },
                   "members": [{ "seat": "zone1/0000000b", "seat_id": "seat-0000000b", "name": "合成成员", "role": "member", "online": true, "router": false, "assigned_to": null, "active_items": null, "queued": 0 }],
@@ -426,7 +431,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "1352", "etag": "W/\"548-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "1417", "etag": "W/\"589-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "roster_stale_minutes": 60,
               "can": { "claim": false, "propose_claim": false, "release": false, "add_lead": false, "propose_lead": false, "manage_leads": false, "manage_departments": false },
@@ -442,6 +447,7 @@
                       "status": "active",
                       "in_roster": true,
                       "department": { "id": "sales", "name": "合成销售部" },
+                      "areas": [{ "id": "sales", "name": "合成销售部", "primary": true }],
                       "leads": [{ "principal": "user:alpha", "display_name": "合成甲", "source": "explicit" }, { "principal": "user:beta", "display_name": "合成乙", "source": "department" }],
                       "router": { "seat": "zone1/0000000a", "seat_id": "seat-0000000a", "name": "合成总工", "role": "router", "online": true, "router": true, "assigned_to": null, "active_items": null, "queued": 0 },
                       "members": [
@@ -933,6 +939,152 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "72", "etag": "W/\"48-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": { "error": "未知配对操作", "code": "seat_session_pair_action_invalid" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "multi-area",
+      "what": "#1101 多领域挂载：POST /api/teams/areas/add、/remove、/primary 的未授权、参数非法与正常路径",
+      "env": {},
+      "clock": "2030-01-01T00:00:00Z",
+      "fixtures": ["identity-fake"],
+      "seed": [
+        { "table": "areas", "row": { "id": "area-main", "name": "合成主领域", "status": "pending-lead", "source": "manual", "created_at": 0, "created_by": "cli", "updated_at": 0, "updated_by": "cli" } },
+        { "table": "areas", "row": { "id": "area-coop", "name": "合成协作领域", "status": "pending-lead", "source": "manual", "created_at": 0, "created_by": "cli", "updated_at": 0, "updated_by": "cli" } },
+        {
+          "table": "a2a_roster_nodes",
+          "row": { "host": "a1b2c3d4", "key_fingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "peer_root": "https://node.synthetic.invalid", "peer_zone": "zone1", "reported_at": "2030-01-01T00:00:00Z", "received_at": "2030-01-01T00:00:00Z" }
+        },
+        {
+          "table": "a2a_peers",
+          "row": { "id": "peer-replay-area", "root_url": "https://node.synthetic.invalid", "zone": "zone1", "name": "", "status": "active", "key_fingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "registered_by": "seed", "registered_at": "2030-01-01T00:00:00Z", "updated_at": "2030-01-01T00:00:00Z" }
+        },
+        {
+          "table": "a2a_roster_node_seats",
+          "row": { "peer_root": "https://node.synthetic.invalid", "host": "a1b2c3d4", "key_fingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "team": "zone1/canvas/Area Team", "seat": "zone1/0000000a", "seat_id": "seat-0000000a", "name": "合成总工", "role": "router", "online": 1, "first_seen_at": "2030-01-01T00:00:00Z" }
+        }
+      ],
+      "steps": [
+        {
+          "id": "claim-main",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/teams/claim", "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Area Team", "area": "area-main" } },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "area-add-remote-anon",
+          "route": "POST /api/teams/areas/add",
+          "class": "unauthorized",
+          "what": "远程匿名不能添加协作领域：403",
+          "request": { "method": "POST", "path": "/api/teams/areas/add", "headers": { "x-forwarded-for": "192.0.2.10" }, "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Area Team", "area": "area-coop" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" }
+          }
+        },
+        {
+          "id": "area-add-missing",
+          "route": "POST /api/teams/areas/add",
+          "class": "invalid",
+          "what": "不存在的领域：404",
+          "request": { "method": "POST", "path": "/api/teams/areas/add", "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Area Team", "area": "area-none" } },
+          "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "57", "etag": "W/\"39-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "area_not_found", "message": "没有这个领域" } }
+        },
+        {
+          "id": "area-add-ok",
+          "route": "POST /api/teams/areas/add",
+          "class": "normal",
+          "what": "添加协作领域成功：201",
+          "request": { "method": "POST", "path": "/api/teams/areas/add", "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Area Team", "area": "area-coop" } },
+          "response": { "status": 201, "type": "application/json; charset=utf-8", "headers": { "content-length": "24", "etag": "W/\"18-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "ok": true, "added": true } }
+        },
+        {
+          "id": "area-primary-remote-anon",
+          "route": "POST /api/teams/areas/primary",
+          "class": "unauthorized",
+          "what": "远程匿名不能切换主领域：403",
+          "request": { "method": "POST", "path": "/api/teams/areas/primary", "headers": { "x-forwarded-for": "192.0.2.10" }, "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Area Team", "area": "area-coop" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" }
+          }
+        },
+        {
+          "id": "area-primary-not-attached",
+          "route": "POST /api/teams/areas/primary",
+          "class": "invalid",
+          "what": "未挂接的领域不能设为主领域：404",
+          "request": { "method": "POST", "path": "/api/teams/areas/primary", "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Area Team", "area": "area-none" } },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "122", "etag": "W/\"7a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "area_not_attached", "message": "这个团队没有挂在领域 area-none 上，先添加领域再设为主领域" }
+          }
+        },
+        {
+          "id": "area-primary-ok",
+          "route": "POST /api/teams/areas/primary",
+          "class": "normal",
+          "what": "切换主领域成功：200",
+          "request": { "method": "POST", "path": "/api/teams/areas/primary", "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Area Team", "area": "area-coop" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "47", "etag": "W/\"2f-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "changed": true, "before": "area-main" }
+          }
+        },
+        {
+          "id": "area-remove-remote-anon",
+          "route": "POST /api/teams/areas/remove",
+          "class": "unauthorized",
+          "what": "远程匿名不能移除领域：403",
+          "request": { "method": "POST", "path": "/api/teams/areas/remove", "headers": { "x-forwarded-for": "192.0.2.10" }, "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Area Team", "area": "area-main" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" }
+          }
+        },
+        {
+          "id": "area-remove-primary-refused",
+          "route": "POST /api/teams/areas/remove",
+          "class": "invalid",
+          "what": "主领域不能直接移除：409",
+          "request": { "method": "POST", "path": "/api/teams/areas/remove", "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Area Team", "area": "area-coop" } },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "126", "etag": "W/\"7e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "primary_area_cannot_remove", "message": "主领域不能直接移除：请先将另一个协作领域设为主领域" }
+          }
+        },
+        {
+          "id": "area-remove-ok",
+          "route": "POST /api/teams/areas/remove",
+          "class": "normal",
+          "what": "移除协作领域成功：200",
+          "request": { "method": "POST", "path": "/api/teams/areas/remove", "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Area Team", "area": "area-main" } },
+          "response": { "status": 200, "type": "application/json; charset=utf-8", "headers": { "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "ok": true, "removed": true } }
+        },
+        {
+          "id": "area-remove-last-refused",
+          "route": "POST /api/teams/areas/remove",
+          "class": "invalid",
+          "what": "最后一个领域不能移除（须走 release）：409",
+          "request": { "method": "POST", "path": "/api/teams/areas/remove", "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Area Team", "area": "area-coop" } },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "131", "etag": "W/\"83-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "last_area", "message": "这是团队最后一个领域，去掉等于退回待认领：请走退回待认领（release）" }
           }
         }
       ]
