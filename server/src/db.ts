@@ -2621,7 +2621,34 @@ CREATE TABLE IF NOT EXISTS bench_mcp_audit (
   note TEXT NOT NULL DEFAULT '',
   at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_bench_mcp_audit_bench ON bench_mcp_audit (bench, id);`);
+CREATE INDEX IF NOT EXISTS idx_bench_mcp_audit_bench ON bench_mcp_audit (bench, id);
+CREATE TABLE IF NOT EXISTS bench_image_ingests (
+  sha256 TEXT PRIMARY KEY,
+  relative_path TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  bytes INTEGER NOT NULL,
+  width INTEGER NOT NULL,
+  height INTEGER NOT NULL,
+  bench TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bench_image_ingest_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bench TEXT NOT NULL,
+  session_id INTEGER,
+  actor TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  relative_path TEXT NOT NULL DEFAULT '',
+  bytes INTEGER NOT NULL DEFAULT 0,
+  width INTEGER NOT NULL DEFAULT 0,
+  height INTEGER NOT NULL DEFAULT 0,
+  ok INTEGER NOT NULL,
+  duplicate INTEGER NOT NULL DEFAULT 0,
+  error TEXT NOT NULL DEFAULT '',
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bench_image_ingest_log_bench_at ON bench_image_ingest_log (bench, at);`);
 
 // 主库鉴权状态变动和围栏推进在同一个事务。跨库提交只写台库。
 db.exec(`CREATE TABLE IF NOT EXISTS bench_storage_fence (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL);

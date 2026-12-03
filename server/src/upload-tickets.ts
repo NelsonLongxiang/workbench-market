@@ -12,7 +12,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { HttpError } from './errors.ts';
 
-export type UploadTicketKind = 'skill_file' | 'app_file';
+export type UploadTicketKind = 'skill_file' | 'app_file' | 'bench_image';
 export interface UploadTicket {
   kind: UploadTicketKind;
   /** 发票的会话名（null：网关关着时的匿名调用，用票时网关也得还关着） */

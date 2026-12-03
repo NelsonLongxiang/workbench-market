@@ -9,10 +9,12 @@
  *   · 只转出 png、jpeg、webp 三种（Q4），宽高从文件头纯解析、像素 ≤ 4000 万（Q2）；进程内短时缓存。
  *   · 判权在路由里按引用判（Q9）：来源视图属于这个台、读者能读、视图里确实有这条链接，见 viewRefersImage。
  */
+import { createHash } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { inflateSync } from 'node:zlib';
 import { outboundOff } from './outbound-gate.ts';
 import { IMAGE_REF_CHARS, galleryPathOk, imageRefOk } from './bench-query.ts';
 import { classifyV4, classifyV6, parseV4, parseV6 } from './url-admission.ts';
@@ -180,4 +182,347 @@ export async function fetchImage(ref: string, galleryBase: string | null, now = 
     toCache(key, got, now);
     return got;
   } finally { running--; }
+}
+
+// ---------- #1114 图片入库：真解码校验 + 图库上传 + 回读 sha256 核对 ----------
+
+export type DecodedImage = {
+  mime: 'image/png' | 'image/jpeg' | 'image/webp';
+  ext: 'png' | 'jpg' | 'webp';
+  width: number;
+  height: number;
+};
+
+const CRC32_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+const PNG_BIT_DEPTHS: Record<number, readonly number[]> = {
+  0: [1, 2, 4, 8, 16],
+  2: [8, 16],
+  3: [1, 2, 4, 8],
+  4: [8, 16],
+  6: [8, 16],
+};
+const PNG_CHANNELS: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+const ADAM7_PASSES: readonly [number, number, number, number][] = [
+  [0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2],
+];
+
+/** 真解码校验 PNG：逐 chunk 核 CRC32、IHDR 参数、zlib 解压 IDAT 并核扫描线字节数与 filter 类型 */
+function decodePng(b: Buffer): { width: number; height: number } {
+  if (b.length < 33 || b.readUInt32BE(0) !== 0x89504e47 || b.readUInt32BE(4) !== 0x0d0a1a0a) {
+    throw new ImageError(415, 'image_decode_failed', 'PNG 图片解码失败：文件头不合法');
+  }
+  let off = 8;
+  let ihdr: { w: number; h: number; bitDepth: number; colorType: number; interlace: number } | null = null;
+  let hasPlte = false;
+  let seenIend = false;
+  const idats: Buffer[] = [];
+  while (off < b.length) {
+    if (seenIend) throw new ImageError(415, 'image_decode_failed', 'PNG 图片解码失败：IEND 之后有多余字节');
+    if (off + 12 > b.length) throw new ImageError(415, 'image_decode_failed', 'PNG 图片解码失败：chunk 被截断');
+    const len = b.readUInt32BE(off);
+    if (len > 0x7fffffff || off + 12 + len > b.length) throw new ImageError(415, 'image_decode_failed', 'PNG 图片解码失败：chunk 长度越界');
+    const type = b.toString('latin1', off + 4, off + 8);
+    const data = b.subarray(off + 8, off + 8 + len);
+    const expectedCrc = b.readUInt32BE(off + 8 + len);
+    if (crc32(b.subarray(off + 4, off + 8 + len)) !== expectedCrc) {
+      throw new ImageError(415, 'image_decode_failed', `PNG 图片解码失败：${type} chunk CRC 校验不通过`);
+    }
+    if (!ihdr) {
+      if (type !== 'IHDR' || len !== 13) throw new ImageError(415, 'image_decode_failed', 'PNG 图片解码失败：缺少合法 IHDR');
+      const w = data.readUInt32BE(0);
+      const h = data.readUInt32BE(4);
+      const bitDepth = data[8];
+      const colorType = data[9];
+      const compression = data[10];
+      const filter = data[11];
+      const interlace = data[12];
+      if (!w || !h) throw new ImageError(415, 'image_unreadable', 'PNG 宽高必须大于 0');
+      if (w * h > IMAGE_LIMITS.pixels) throw new ImageError(413, 'image_too_many_pixels', '图片超过 4000 万像素');
+      if (compression !== 0 || filter !== 0 || (interlace !== 0 && interlace !== 1) || !(PNG_BIT_DEPTHS[colorType]?.includes(bitDepth))) {
+        throw new ImageError(415, 'image_decode_failed', 'PNG 图片解码失败：IHDR 参数不合法');
+      }
+      ihdr = { w, h, bitDepth, colorType, interlace };
+    } else if (type === 'IHDR') {
+      throw new ImageError(415, 'image_decode_failed', 'PNG 图片解码失败：重复的 IHDR');
+    } else if (type === 'PLTE') {
+      if (len === 0 || len % 3 !== 0 || len > 768) throw new ImageError(415, 'image_decode_failed', 'PNG 图片解码失败：PLTE 长度不合法');
+      hasPlte = true;
+    } else if (type === 'IDAT') {
+      idats.push(data);
+    } else if (type === 'IEND') {
+      if (len !== 0) throw new ImageError(415, 'image_decode_failed', 'PNG 图片解码失败：IEND 非空');
+      seenIend = true;
+    }
+    off += 12 + len;
+  }
+  if (!ihdr || !seenIend || !idats.length) throw new ImageError(415, 'image_decode_failed', 'PNG 图片解码失败：缺少 IDAT 或 IEND');
+  if (ihdr.colorType === 3 && !hasPlte) throw new ImageError(415, 'image_decode_failed', 'PNG 图片解码失败：索引色图缺少 PLTE');
+  const bppBits = PNG_CHANNELS[ihdr.colorType] * ihdr.bitDepth;
+  const passSpecs: { rows: number; rowBytes: number }[] = [];
+  if (ihdr.interlace === 0) {
+    passSpecs.push({ rows: ihdr.h, rowBytes: 1 + Math.ceil((ihdr.w * bppBits) / 8) });
+  } else {
+    for (const [sx, sy, dx, dy] of ADAM7_PASSES) {
+      const pw = Math.ceil((ihdr.w - sx) / dx);
+      const ph = Math.ceil((ihdr.h - sy) / dy);
+      if (pw > 0 && ph > 0) passSpecs.push({ rows: ph, rowBytes: 1 + Math.ceil((pw * bppBits) / 8) });
+    }
+  }
+  let expectedRaw = 0;
+  for (const p of passSpecs) expectedRaw += p.rows * p.rowBytes;
+  // 像素 ≤ 4000 万，单像素最多 8 字节 + filter 字节；硬封上限防解压炸弹
+  const maxRaw = Math.min(expectedRaw + 1, 340 * 1024 * 1024);
+  let raw: Buffer;
+  try {
+    raw = inflateSync(Buffer.concat(idats), { maxOutputLength: maxRaw });
+  } catch {
+    throw new ImageError(415, 'image_decode_failed', 'PNG 图片解码失败：IDAT 解压失败');
+  }
+  if (raw.length !== expectedRaw) {
+    throw new ImageError(415, 'image_decode_failed', 'PNG 图片解码失败：解码像素流长度与尺寸不符');
+  }
+  let pos = 0;
+  for (const p of passSpecs) {
+    for (let r = 0; r < p.rows; r++) {
+      if (raw[pos] > 4) throw new ImageError(415, 'image_decode_failed', 'PNG 图片解码失败：扫描线滤波类型不合法');
+      pos += p.rowBytes;
+    }
+  }
+  return { width: ihdr.w, height: ihdr.h };
+}
+
+/** 结构与扫描流校验 JPEG：核 SOI、DQT、SOF、SOS、熵编码段和 EOI，拒截断/仅文件头伪造 */
+function decodeJpeg(b: Buffer): { width: number; height: number } {
+  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) {
+    throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：缺少 SOI');
+  }
+  let i = 2;
+  let width = 0;
+  let height = 0;
+  let sofComps = 0;
+  let hasDqt = false;
+  let hasSos = false;
+  let hasEoi = false;
+  while (i < b.length) {
+    if (b[i] !== 0xff) throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：标记同步错位');
+    while (i < b.length && b[i] === 0xff) i++;
+    if (i >= b.length) break;
+    const marker = b[i++];
+    if (marker === 0xd9) { hasEoi = true; break; }
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
+    if (i + 2 > b.length) throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：段长度被截断');
+    const segLen = b.readUInt16BE(i);
+    if (segLen < 2 || i + segLen > b.length) throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：段数据越界');
+    const segStart = i + 2;
+    if (marker === 0xdb) {
+      if (segLen < 67) throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：DQT 长度不合法');
+      hasDqt = true;
+    } else if (marker >= 0xc0 && marker <= 0xc3) {
+      if (segLen < 8) throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：SOF 长度不合法');
+      const precision = b[segStart];
+      const h = b.readUInt16BE(segStart + 1);
+      const w = b.readUInt16BE(segStart + 3);
+      const nf = b[segStart + 5];
+      if ((precision !== 8 && precision !== 12) || !w || !h || (nf !== 1 && nf !== 3 && nf !== 4) || segLen !== 8 + nf * 3) {
+        throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：SOF 参数不合法');
+      }
+      if (w * h > IMAGE_LIMITS.pixels) throw new ImageError(413, 'image_too_many_pixels', '图片超过 4000 万像素');
+      for (let c = 0; c < nf; c++) {
+        const hv = b[segStart + 6 + c * 3 + 1];
+        if (((hv >> 4) & 0x0f) === 0 || (hv & 0x0f) === 0) {
+          throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：采样因子为 0');
+        }
+      }
+      width = w;
+      height = h;
+      sofComps = nf;
+    } else if (marker === 0xda) {
+      if (!width || !height || !hasDqt) throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：SOS 前缺少 SOF 或 DQT');
+      const ns = b[segStart];
+      if (ns < 1 || ns > sofComps || segLen !== 6 + ns * 2) {
+        throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：SOS 参数不合法');
+      }
+      i += segLen;
+      let entropyBytes = 0;
+      let foundNext = false;
+      while (i < b.length) {
+        if (b[i] === 0xff) {
+          if (i + 1 >= b.length) throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：扫描流截断');
+          const next = b[i + 1];
+          if (next === 0x00) { entropyBytes += 2; i += 2; continue; }
+          if (next === 0xff) { i++; continue; }
+          if (next >= 0xd0 && next <= 0xd7) { i += 2; continue; } // RSTn
+          foundNext = true;
+          break;
+        }
+        entropyBytes++;
+        i++;
+      }
+      if (!foundNext || entropyBytes === 0) throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：缺少扫描数据或结束标记');
+      hasSos = true;
+      continue;
+    }
+    i += segLen;
+  }
+  if (!width || !height || !hasDqt || !hasSos || !hasEoi) {
+    throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：缺少必需的图像帧、扫描数据或 EOI');
+  }
+  return { width, height };
+}
+
+/** 结构与帧流校验 WebP：核 RIFF 尺寸、子 chunk 边界，以及 VP8/VP8L 帧载荷（拒仅 VP8X 头的伪造文件） */
+function decodeWebp(b: Buffer): { width: number; height: number } {
+  if (b.length < 20 || b.toString('latin1', 0, 4) !== 'RIFF' || b.toString('latin1', 8, 12) !== 'WEBP') {
+    throw new ImageError(415, 'image_decode_failed', 'WebP 图片解码失败：RIFF/WEBP 文件头不合法');
+  }
+  const riffSize = b.readUInt32LE(4);
+  if (riffSize < 12 || 8 + riffSize > b.length) {
+    throw new ImageError(415, 'image_decode_failed', 'WebP 图片解码失败：RIFF 长度越界');
+  }
+  const end = 8 + riffSize;
+  let off = 12;
+  let width = 0;
+  let height = 0;
+  let hasFrame = false;
+  while (off < end) {
+    if (off + 8 > end) throw new ImageError(415, 'image_decode_failed', 'WebP 图片解码失败：子 chunk 截断');
+    const fourcc = b.toString('latin1', off, off + 4);
+    const size = b.readUInt32LE(off + 4);
+    const dataStart = off + 8;
+    const dataEnd = dataStart + size;
+    if (dataEnd > end) throw new ImageError(415, 'image_decode_failed', `WebP 图片解码失败：${fourcc} 越界`);
+    const payload = b.subarray(dataStart, dataEnd);
+    if (fourcc === 'VP8 ') {
+      if (payload.length < 10) throw new ImageError(415, 'image_decode_failed', 'WebP 图片解码失败：VP8 帧过短');
+      const frameTag = payload[0] | (payload[1] << 8) | (payload[2] << 16);
+      const isKeyframe = (frameTag & 1) === 0;
+      const firstPartSize = frameTag >>> 5;
+      if (!isKeyframe || payload[3] !== 0x9d || payload[4] !== 0x01 || payload[5] !== 0x2a) {
+        throw new ImageError(415, 'image_decode_failed', 'WebP 图片解码失败：VP8 关键帧签名不合法');
+      }
+      const w = payload.readUInt16LE(6) & 0x3fff;
+      const h = payload.readUInt16LE(8) & 0x3fff;
+      if (!w || !h || firstPartSize <= 0 || 10 + firstPartSize > payload.length) {
+        throw new ImageError(415, 'image_decode_failed', 'WebP 图片解码失败：VP8 分区载荷不完整');
+      }
+      if (!width) { width = w; height = h; }
+      hasFrame = true;
+    } else if (fourcc === 'VP8L') {
+      if (payload.length <= 5 || payload[0] !== 0x2f) {
+        throw new ImageError(415, 'image_decode_failed', 'WebP 图片解码失败：VP8L 签名或长度不合法');
+      }
+      const bits = payload.readUInt32LE(1);
+      const w = (bits & 0x3fff) + 1;
+      const h = ((bits >>> 14) & 0x3fff) + 1;
+      const version = (bits >>> 29) & 0x7;
+      if (version !== 0 || !w || !h) {
+        throw new ImageError(415, 'image_decode_failed', 'WebP 图片解码失败：VP8L 参数不合法');
+      }
+      if (!width) { width = w; height = h; }
+      hasFrame = true;
+    } else if (fourcc === 'VP8X') {
+      if (payload.length !== 10 || (payload[0] & 0xc1) !== 0) {
+        throw new ImageError(415, 'image_decode_failed', 'WebP 图片解码失败：VP8X 扩展头不合法');
+      }
+      width = 1 + payload.readUIntLE(4, 3);
+      height = 1 + payload.readUIntLE(7, 3);
+    }
+    off = dataEnd + (size & 1);
+  }
+  if (!width || !height || !hasFrame) {
+    throw new ImageError(415, 'image_decode_failed', 'WebP 图片解码失败：缺少有效图像帧数据');
+  }
+  if (width * height > IMAGE_LIMITS.pixels) {
+    throw new ImageError(413, 'image_too_many_pixels', '图片超过 4000 万像素');
+  }
+  return { width, height };
+}
+
+/** 图片入库用：限制大小（≤5MB）、像素（≤4000 万）、格式（仅 PNG/JPEG/WebP），并真解码确认不是伪造或损坏文件 */
+export function decodeAndValidateImage(buf: Buffer): DecodedImage {
+  if (!buf.length) throw new ImageError(400, 'image_empty', '图片内容为空');
+  if (buf.length > IMAGE_LIMITS.bytes) throw new ImageError(413, 'image_too_large', '图片超过 5 MB 上限');
+  if (buf.length >= 8 && buf.readUInt32BE(0) === 0x89504e47 && buf.readUInt32BE(4) === 0x0d0a1a0a) {
+    const { width, height } = decodePng(buf);
+    return { mime: 'image/png', ext: 'png', width, height };
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    const { width, height } = decodeJpeg(buf);
+    return { mime: 'image/jpeg', ext: 'jpg', width, height };
+  }
+  if (buf.length >= 12 && buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') {
+    const { width, height } = decodeWebp(buf);
+    return { mime: 'image/webp', ext: 'webp', width, height };
+  }
+  throw new ImageError(415, 'image_type_unsupported', '只收 PNG、JPEG、WebP 图片');
+}
+
+export interface GalleryUploadOptions {
+  uploadBase: string;
+  uploadToken: string | null;
+}
+
+/** 经主机内图库接口上传图片（PUT <uploadBase><relativePath>）。凭据只由服务端附带，不进日志与错误信息 */
+export async function uploadToGallery(relativePath: string, body: Buffer, mime: string, sha256: string, opts: GalleryUploadOptions): Promise<void> {
+  if (!galleryPathOk(relativePath)) throw new ImageError(400, 'image_ref_invalid', '图片目标路径不合法');
+  const u = new URL(relativePath, opts.uploadBase);
+  if (!u.href.startsWith(opts.uploadBase)) throw new ImageError(400, 'image_ref_invalid', '图片目标路径出了图库范围');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const pin = await Promise.race([
+    pinAddress(u, opts.uploadBase),
+    new Promise<never>((_r, reject) => { timer = setTimeout(() => reject(new ImageError(504, 'image_timeout', '解析图库上传地址超时')), IMAGE_LIMITS.timeoutMs); }),
+  ]).finally(() => clearTimeout(timer));
+  await new Promise<void>((resolve, reject) => {
+    const headers: Record<string, string> = {
+      'content-type': mime,
+      'content-length': String(body.length),
+      'x-content-sha256': sha256,
+      'user-agent': 'workbench-market-image-ingest',
+    };
+    if (opts.uploadToken) headers.authorization = `Bearer ${opts.uploadToken}`;
+    const req = (u.protocol === 'https:' ? httpsRequest : httpRequest)(u, {
+      method: 'PUT',
+      headers,
+      lookup: pinnedLookup(pin),
+      timeout: IMAGE_LIMITS.timeoutMs,
+    } as never, (res: IncomingMessage) => {
+      const status = res.statusCode ?? 0;
+      res.resume();
+      if (status === 200 || status === 201 || status === 204) return resolve();
+      reject(new ImageError(502, 'image_gallery_upload_failed', status >= 300 && status < 400 ? '图库上传接口要跳转，不跟' : `图库上传接口回了 ${status}`));
+    });
+    const deadline = setTimeout(() => { req.destroy(); reject(new ImageError(504, 'image_timeout', '上传图库超时')); }, IMAGE_LIMITS.timeoutMs);
+    req.on('timeout', () => { req.destroy(); reject(new ImageError(504, 'image_timeout', '上传图库超时')); });
+    req.on('error', (e) => reject(e instanceof ImageError ? e : new ImageError(502, 'image_gallery_upload_failed', '图库上传失败')));
+    req.on('close', () => clearTimeout(deadline));
+    req.end(body);
+  });
+}
+
+/** 上传后从图库回读一次，计算实际 sha256 与字节数（不走进程内缓存，确保回读的是图库刚存的字节） */
+export async function readbackGallerySha256(relativePath: string, galleryBase: string): Promise<{ sha256: string; bytes: number; type: string }> {
+  const u = resolveImageRef(relativePath, galleryBase);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const pin = await Promise.race([
+    pinAddress(u, galleryBase),
+    new Promise<never>((_r, reject) => { timer = setTimeout(() => reject(new ImageError(504, 'image_timeout', '解析图库回读地址超时')), IMAGE_LIMITS.timeoutMs); }),
+  ]).finally(() => clearTimeout(timer));
+  const got = await get(u, pin);
+  const sha256 = createHash('sha256').update(got.body).digest('hex');
+  return { sha256, bytes: got.body.length, type: got.type };
 }

@@ -233,6 +233,12 @@ export const BENCH_TOOL_DEFS: BenchToolDef[] = [
     stance: { type: 'string', enum: ['agree', 'dispute', 'supplement'] }, reason: { type: 'string', description: '理由（1～4000 字）' },
     supersedes: { type: 'integer', minimum: 1, description: '你上一条回应的编号（改主意时）' },
   }, ['id', 'stance', 'reason'])),
+  tool('image_ingest', 'write', '图片入库（#1114）：核对 PNG/JPEG/WebP、大小（≤5MB）、像素（≤4000 万）、真解码与 sha256 后经服务端转存本机图库并回读核验，返回可直接填进 image 列的 relative_path、sha256、bytes、width、height；同一 sha256 重复入库幂等返回已有路径。不带 content_base64 且图库尚未存过时发一张短时上传票（用 PUT /api/mcp-rest/uploads/<票> 直传原始字节）；也可以直接用 REST multipart POST /api/mcp-rest/benches/<台>/images', obj({
+    sha256: { type: 'string', pattern: '^[0-9a-f]{64}$', description: '图片原始字节的 sha256（64 位小写十六进制，必填）' },
+    size: { type: 'integer', minimum: 1, maximum: 5 * 1024 * 1024, description: '原始字节数（不带 content_base64 申请上传票时必填，≤5MB）' },
+    filename: { type: 'string', description: '可选的建议文件名（仅影响新路径后缀，如 photo.png）' },
+    content_base64: { type: 'string', description: '可选：直接内联图片 base64；省略时走上传票直传（同一 sha256 已入库时直接幂等返回，无需再传）' },
+  }, ['sha256'])),
 ];
 export const REPORT_PREFLIGHT_TOOLS: ReadonlySet<string> = new Set(['report_dimension_get', 'report_template_get', 'report_binding_get']);
 export const BENCH_TOOL_NAMES: ReadonlySet<string> = new Set(BENCH_TOOL_DEFS.map((t) => t.name));

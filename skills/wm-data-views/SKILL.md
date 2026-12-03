@@ -71,6 +71,8 @@ access_request { "tools": ["dataset_list@bench:12", "dataset_query@bench:12"], "
 
 照片列用 `image`，值写完整 HTTP(S) 链接。市场配置了图库前缀时，也可用图库内相对路径。把这列选进表格或记录卡，市场会显示可点开的缩略图。浏览器经市场的图片代取路由加载，服务端先核当前读者权限及这份视图是否确实引用了链接。写法和查询限制见 [数据集参考](references/datasets.md)。
 
+**图片入库（取消运维中转）**：需要把新图片存进图库并回填 `image` 列时，对该台有 `image_ingest` 写权限的成员直接调用 MCP 工具 `image_ingest`（`bench` + `sha256` + `size` 领上传票再 `PUT /api/mcp-rest/uploads/<票>`，或带 `content_base64`），或用同一会话令牌调 REST `POST /api/mcp-rest/benches/<台>/images`（multipart 字段 `file` + `sha256` + 可选 `filename`）。服务端核对 PNG/JPEG/WebP、≤5MB、≤4000 万像素、真解码与 sha256，经本机图库转存并回读核验后返回 `relative_path`、`sha256`、`bytes`、`width`、`height`（同 sha256 重复入库幂等返回已有路径），直接写入 `image` 列即可。过去「打包 → 申请文件上传票 → 运维转存图库回对照表 → 回填」的四手流程已取代。
+
 **② 写数据**：四种写法，按数据的性质选一种（见下表）。下面这批用整份替换写进去。
 
 ```json rows:orders
