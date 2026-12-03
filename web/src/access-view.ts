@@ -12,6 +12,8 @@ export type ScopeEffect = 'all' | 'area' | 'dept' | 'none';
 export interface Grant {
   id: number; principal_id: string; role: string; scope: string; expires_at: number | null; reason: string; status: GrantStatus;
   created_by: string; approved_by: string | null; created_at: number; updated_at: number; source?: 'manual' | 'migration';
+  /** 持久操作主体用于来源名；旧 by 字段仅说明操作渠道。旧应答可能缺失。 */
+  created_by_principal?: string | null; approved_by_principal?: string | null;
   /** 当前看的人能不能放行这一条（服务端算好的，身份线 #618）；不能时的代码和短说法 */
   can_approve?: boolean; approve_denied?: string | null; approve_denied_text?: string | null;
   /** 范围的显示名（身份线在授予的应答里带上；没带时页面不露部门标识）；领域范围给领域名 */
@@ -130,6 +132,7 @@ export function grantActorRaw(raw: unknown, byId?: Map<string, Principal>): stri
 export function grantsOf(body: unknown): Grant[] {
   return body && typeof body === 'object' && Array.isArray((body as { grants?: unknown }).grants)
     ? (body as { grants: Grant[] }).grants.filter((g) => g && Number.isInteger(g.id) && typeof g.principal_id === 'string')
+      .map(g => ({ ...g, created_by_principal: originPrincipal(g.created_by_principal), approved_by_principal: originPrincipal(g.approved_by_principal) }))
     : [];
 }
 export function rolesOf(body: unknown): Map<string, RoleInfo> {
@@ -198,19 +201,26 @@ export function groupAccessGrants(grants: Grant[], people: Map<string, Principal
   });
 }
 
-/** 明确匹配主体标识，再核旧提供方身份；同名账号不合并，不把口令和 CLI 冒认为某个人。 */
-export function grantOrigin(raw: unknown, people: Map<string, Principal>): { name: string; channel: string } {
-  const value = String(raw ?? '').trim();
-  if (people.has(value)) return { name: principalName(value, people), channel: '账号' };
+/** 来源字段只用于显示，不参与判权。空值和旧应答均不能据当前登录关联推定历史操作人。 */
+function originPrincipal(raw: unknown): string | null {
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+}
+export function grantOrigin(raw: unknown, people: Map<string, Principal>, canonical?: unknown): { name: string; channel: string } {
+  const value = originPrincipal(raw) ?? '';
+  const principal = originPrincipal(canonical);
+  const channel = value === 'cli' ? '本机命令行' : value === 'admin-token' ? '管理口令' : value === 'system:migration' ? '迁移'
+    : value.startsWith('odoo:') ? '历史登录' : /^(user|human|mcp|seat):/.test(value) ? '账号' : '';
+  if (principal) return { name: principalName(principal, people), channel };
   if (value === 'cli') return { name: '本机命令行', channel: '' };
   if (value === 'admin-token') return { name: '管理员', channel: '管理口令' };
   if (value === 'system:migration') return { name: '系统', channel: '迁移' };
-  if (value.startsWith('odoo:')) {
-    const login = value.slice(5);
-    const matches = [...people.values()].filter(p => p.identities?.some(i => i.provider === 'odoo' && i.external_id === login));
-    return { name: matches.length === 1 ? principalName(matches[0].id, people) : login || '历史账号', channel: '历史登录' };
-  }
-  return { name: value.replace(/^(user|human|mcp|seat):/, '') || '—', channel: '' };
+  return { name: value ? '未记录操作人' : '—', channel };
+}
+/** 核准来源存在时使用整对核准字段；否则整对退回创建来源，不把创建人配到核准渠道。 */
+export function grantGiverOrigin(g: Grant, people: Map<string, Principal>): { name: string; channel: string } {
+  return originPrincipal(g.approved_by_principal) || originPrincipal(g.approved_by)
+    ? grantOrigin(g.approved_by, people, g.approved_by_principal)
+    : grantOrigin(g.created_by, people, g.created_by_principal);
 }
 
 /** 负责人：不是人的主体挂在谁名下；人自己就是「本人」 */

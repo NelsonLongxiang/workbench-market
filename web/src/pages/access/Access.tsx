@@ -19,7 +19,7 @@ import { adminActive, subscribeAdminToken } from '../../admin-token';
 import {
   ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf,
   pendingGrants, principalName, responsibleOf, roleName, roleUsage, rolesOf, SCOPED_CELL, scopeEffectNote, scopeLabel, scopeNotYetEffective, sourceProblem, statusLabel, tabFromQuery, termLabel, SCOPE_PENDING,
-  OTHERS_ONLY_ADMINS, myRolesOf, mayReadAccessAdmin, summaryDo, approvalText, approveState, groupAccessGrants, grantOrigin, grantCurrentlyActive,
+  OTHERS_ONLY_ADMINS, myRolesOf, mayReadAccessAdmin, summaryDo, approvalText, approveState, groupAccessGrants, grantOrigin, grantGiverOrigin, grantCurrentlyActive,
 } from '../../access-view';
 import type { AccessGroup, AccessTab, Grant, Principal, RoleInfo, SourceResult, Tone } from '../../access-view';
 
@@ -142,7 +142,7 @@ export default function Access() {
   const usage = roleUsage(grants);
   const selected = matrix?.roles.find((r) => r.id === roleSel) ?? matrix?.roles[0] ?? null;
   const blocks = useMemo(() => new Map((matrix?.blocks ?? []).map((b) => [b.key, b.name])), [matrix]);
-  const byLabel = (raw: unknown) => { const by = grantOrigin(raw, people); return by.name + (by.channel ? `（${by.channel}）` : ''); };
+  const byLabel = (g: Grant) => { const by = grantOrigin(g.created_by, people, g.created_by_principal); return by.name + (by.channel ? `（${by.channel}）` : ''); };
   const scopeText = (s: string, name?: unknown) => scopeLabel(s, blocks, name);
   const pick = (t: AccessTab) => setParams(t === 'people' ? {} : { tab: t }, { replace: true });
 
@@ -158,7 +158,7 @@ export default function Access() {
     { title: '角色', dataIndex: 'role', render: (_v, g) => roleName(g.role, roles) },
     { title: '范围', dataIndex: 'scope', render: (_v, g) => scopeText(g.scope, g.scope_name) },
     { title: '期限', dataIndex: 'expires_at', render: (_v, g) => termLabel(g.expires_at, Date.now()) },
-    { title: '谁给的', dataIndex: 'approved_by', render: (_v, g) => { const origin = grantOrigin(g.approved_by ?? g.created_by, people); return <span>{origin.name}{origin.channel && <small className="wm-acc-muted">（{origin.channel}）</small>}</span>; } },
+    { title: '谁给的', dataIndex: 'approved_by', render: (_v, g) => { const origin = grantGiverOrigin(g, people); return <span>{origin.name}{origin.channel && <small className="wm-acc-muted">（{origin.channel}）</small>}</span>; } },
     { title: '理由', dataIndex: 'reason', render: (v: string) => v || '—' },
   ];
 
@@ -194,7 +194,7 @@ export default function Access() {
       <>
         <div className="wm-acc-sec"><h3>待你核准</h3><span className="wm-acc-n">{pending.length}</span></div>
         <div className="wm-acc-asks">{pending.map((g) => (
-          <PendingCard key={g.id} g={g} who={principalName(g.principal_id, people)} kind={kindLabel(people.get(g.principal_id)?.kind)} role={roleName(g.role, roles)} by={byLabel(g.created_by)} scope={scopeText(g.scope)} approval={approvalText(g.role, roles)} onDone={reload} />
+          <PendingCard key={g.id} g={g} who={principalName(g.principal_id, people)} kind={kindLabel(people.get(g.principal_id)?.kind)} role={roleName(g.role, roles)} by={byLabel(g)} scope={scopeText(g.scope)} approval={approvalText(g.role, roles)} onDone={reload} />
         ))}</div>
       </>
     ) : null;
@@ -224,7 +224,7 @@ export default function Access() {
           <>
             <div className="wm-acc-sec"><h3>待你核准</h3><span className="wm-acc-n">{pending.length}</span></div>
             <div className="wm-acc-asks">{pending.map((g) => (
-              <PendingCard key={g.id} g={g} who={principalName(g.principal_id, people)} kind={kindLabel(people.get(g.principal_id)?.kind)} role={roleName(g.role, roles)} by={byLabel(g.created_by)} scope={scopeText(g.scope, g.scope_name)} approval={approvalText(g.role, roles)} onDone={reload} />
+              <PendingCard key={g.id} g={g} who={principalName(g.principal_id, people)} kind={kindLabel(people.get(g.principal_id)?.kind)} role={roleName(g.role, roles)} by={byLabel(g)} scope={scopeText(g.scope, g.scope_name)} approval={approvalText(g.role, roles)} onDone={reload} />
             ))}</div>
           </>
         )}
