@@ -35,6 +35,12 @@ const graphSpec = viewResultToSpec({ blocks: graphTypes.map((type) => ({ type, s
 assert.deepEqual(graphSpec.elements.grid.children.map((id) => graphSpec.elements[id]),
   graphTypes.map((type, index) => ({ type, props: { index }, children: [] })), '三种任务图保留原来的类型和序号');
 assert.deepEqual(viewResultToSpec(null).elements.grid.children, [], '空结果保留空网格');
+// #1237 仅供报告取数块：默认不进 spec 且不重新编号，showReportOnly=true 时原序原号出现
+{
+  const mixed = { blocks: [{ type: 'stat', title: '正式' }, { type: 'table', title: '取数', report_only: true }, { type: 'bar', title: '图表' }] };
+  assert.deepEqual(viewResultToSpec(mixed, false, false).elements.grid.children, ['b0', 'b2'], '默认隐藏 report_only 块且保留原序号');
+  assert.deepEqual(viewResultToSpec(mixed, false, true).elements.grid.children, ['b0', 'b1', 'b2'], 'showReportOnly=true 恢复显示 report_only 块');
+}
 
 // 报告预检工具只收台、维度和可选模板版本，且在目录里归 read。
 for (const name of ['report_dimension_get', 'report_template_get', 'report_binding_get']) {
@@ -118,7 +124,11 @@ const positives = {
 for (const t of BLOCK_TYPES) {
   assert.deepEqual(validateViewDoc(docOf([positives[t]]), datasets), [], `${t} 正例须过`);
   assert.deepEqual(validateViewDoc(docOf([{ ...positives[t], key: "stable-block" }]), datasets), [], `${t} 可用稳定 key`);
+  assert.deepEqual(validateViewDoc(docOf([{ ...positives[t], report_only: true }]), datasets), [], `${t} 可标 report_only`);
 }
+assert.deepEqual(validateViewDoc({ title: '契约台', views: [{ key: 'src', title: '报告取数', report_only: true, blocks: [positives.table] }] }, datasets), [], '页签可标 report_only');
+assert.ok(validateViewDoc({ title: '契约台', views: [{ key: 'src', title: '报告取数', report_only: 'yes', blocks: [positives.table] }] }, datasets).some(x => x.includes('report_only')), '页签 report_only 非布尔拒收');
+assert.ok(validateViewDoc(docOf([{ ...positives.table, report_only: 1 }]), datasets).some(x => x.includes('report_only')), '块 report_only 非布尔拒收');
 assert.ok(validateViewDoc(docOf([{ ...positives.table, key: "same" }, { ...positives.table, key: "same" }]), datasets).some(x => x.includes("重复")));
 assert.ok(validateViewDoc(docOf([{ ...positives.table, key: "../bad" }]), datasets).some(x => x.includes("key")));
 // 任务图的特征反例：聚合查询、写了 limit 或 offset、依赖或角色列不是文本、进度不是数值、缺角色列、done_values 没配状态列、方向不对
@@ -211,6 +221,34 @@ const negatives = [
 for (const [name, blocks] of negatives) {
   const errs = validateViewDoc(docOf(blocks), datasets);
   assert.notEqual(errs.length, 0, `${name} 须被拒`);
+}
+// #1242：select 筛选的 options 放行 { value, label }（各 1～64 字，与纯文本可混用）
+{
+  const sel = (options) => docOf([{ type: 'filter-bar', fields: [{ name: 'batch', kind: 'select', label: '批次', options }] }]);
+  assert.deepEqual(validateViewDoc(sel(['b1', 'b2']), datasets), [], 'select 纯文本 options 兼容');
+  assert.deepEqual(validateViewDoc(sel([{ value: 'b1', label: '批次一' }, { value: 'b2', label: '批次二' }]), datasets), [], 'select { value, label } options 须过');
+  assert.deepEqual(validateViewDoc(sel(['legacy', { value: 'b1', label: '批次一' }]), datasets), [], 'select 纯文本与 { value, label } 混用须过');
+  assert.deepEqual(validateViewDoc(sel([{ value: 'v'.repeat(64), label: '标'.repeat(64) }]), datasets), [], 'select { value, label } 恰好 64 字符须过');
+  assert.deepEqual(validateViewDoc(sel(Array.from({ length: 100 }, (_, i) => ({ value: `v${i}`, label: `项${i}` }))), datasets), [], 'select { value, label } 恰好 100 项须过');
+  const badOptions = {
+    '空数组': [],
+    '超过 100 项': Array.from({ length: 101 }, (_, i) => ({ value: `v${i}`, label: `项${i}` })),
+    '缺 label': [{ value: 'b1' }],
+    '缺 value': [{ label: '批次一' }],
+    '空 value': [{ value: '', label: '批次一' }],
+    '全空白 label': [{ value: 'b1', label: '   ' }],
+    'value 超 64 字': [{ value: 'v'.repeat(65), label: '批次一' }],
+    'label 超 64 字': [{ value: 'b1', label: '标'.repeat(65) }],
+    'value 非文本': [{ value: 123, label: '批次一' }],
+    'label 非文本': [{ value: 'b1', label: null }],
+    '多余键': [{ value: 'b1', label: '批次一', extra: true }],
+    '数组项为 null': [null],
+    '数组项为数字': [42],
+    '数组项为嵌套数组': [['b1']],
+  };
+  for (const [why, opts] of Object.entries(badOptions)) assert.ok(validateViewDoc(sel(opts), datasets).length > 0, `select options 反例 ${why} 须拒`);
+  const extraErr = validateViewDoc(sel([{ value: 'b1', label: '批次一', extra: true }]), datasets).find((e) => e.includes('有不认识的键 extra'));
+  assert.ok(extraErr?.includes('这里能用的键：value、label'), `select options 多余键须点名并列出可用键（${extraErr}）`);
 }
 // #1118 5b 记录卡行内下钻：{ view, params?, label } 跳到本台另一份视图，params 是「目标视图筛选字段 → 本块输出列」
 {

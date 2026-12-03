@@ -4,8 +4,8 @@
  *  台标识、视图键都不写在页面的字上（键只在地址里）。 */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Button, Empty, Result, Skeleton } from 'antd';
-import { ApiOutlined, InfoCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Alert, Button, Empty, Result, Skeleton } from 'antd';
+import { ApiOutlined, EyeInvisibleOutlined, EyeOutlined, InfoCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { BenchView, type ViewResult } from '../bench-blocks/BenchView';
 import { getBenchView, submitBenchForm, type BenchEntry } from '../api';
 import { useChangePoll } from '../bench-change-poll';
@@ -15,7 +15,7 @@ import { BackToTop, TocLayout, useAnchorJump } from '../components/PageToc';
 import ViewTabs from '../components/ViewTabs';
 import { viewTocEntries } from '../page-toc-view';
 import { BENCH_VIEWS_OFF, benchViewError, isBenchViewsOff } from '../cockpit-frame-view';
-import { afterReload, formError, pageTitle, paramsFromQuery, pollAction, shouldRefreshEntry, toQuery, toViewPath, viewFromQuery, type PollAction } from '../bench-page-view';
+import { afterReload, canToggleReportOnly, formError, pageTitle, paramsFromQuery, pollAction, shouldRefreshEntry, toQuery, toViewPath, viewFromQuery, visibleViewsOf, type PollAction } from '../bench-page-view';
 import BenchRename from './BenchRename';
 import { ReportsLink } from './BenchReports';
 
@@ -25,7 +25,11 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
   const nav = useNavigate();
   const [q, setQ] = useSearchParams();
   const { viewKey } = useParams();
-  const view = viewFromQuery(entry, q, viewKey);
+  const canShowAll = canToggleReportOnly(entry);
+  const [showReportOnly, setShowReportOnly] = useState(false);
+  const effectiveShowAll = canShowAll && showReportOnly;
+  const shownViews = visibleViewsOf(entry, effectiveShowAll);
+  const view = viewFromQuery(entry, q, viewKey, effectiveShowAll);
   const params = paramsFromQuery(q);
   const key = JSON.stringify([cardId, view, params]);
   const [s, setS] = useState<State>({ phase: 'loading' });
@@ -77,11 +81,19 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
-  // #1118 记录卡行内下钻：只跳入口清单里有的视图，地址走 5a 的路径页签写法（reports 同名视图仍回旧 query）
-  const viewHref = (v: string, p: Record<string, string>) => (entry.views.some((x) => x.key === v) ? toViewPath(entry, cardId, v, p) : null);
+  // #1118 记录卡行内下钻：只跳当前可见页签清单里有的视图，地址走 5a 的路径页签写法（reports 同名视图仍回旧 query）
+  const viewHref = (v: string, p: Record<string, string>) => (shownViews.some((x) => x.key === v) ? toViewPath(entry, cardId, v, p) : null);
   const go = (v: string, p: Record<string, string>) => {
     if (viewKey !== undefined) nav(toViewPath(entry, cardId, v, p));
     else setQ(new URLSearchParams(toQuery(entry, v, p)), { replace: false });
+  };
+  const toggleShowAll = () => {
+    const next = !showReportOnly;
+    setShowReportOnly(next);
+    if (!next && entry.views.find((x) => x.key === view)?.report_only === true) {
+      const fallback = visibleViewsOf(entry, false)[0]?.key ?? entry.default_view;
+      if (fallback !== view) go(fallback, {});
+    }
   };
   // #1099 打开带 #<块键> 的地址：这份视图画好以后定位到那一块
   useAnchorJump(s.phase === 'ok', view);
@@ -106,21 +118,43 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
       </UseTopBar>
       <div className="wm-bp-head">
         <h1 className="wm-bp-title" data-testid="bench-page-title">{entry.title}</h1>
-        {entry.views.length > 1 ? (
-          <ViewTabs views={entry.views} view={view} onPick={(k) => { if (k !== view) go(k, {}); }}>{entry.views.map((v) => (
-              <button key={v.key} type="button" role="tab" aria-selected={v.key === view} className={v.key === view ? 'wm-ck-tab on' : 'wm-ck-tab'} onClick={() => { if (v.key !== view) go(v.key, {}); }} data-testid="bench-page-tab">
-                {v.title}
+        {shownViews.length > 1 ? (
+          <ViewTabs views={shownViews} view={view} onPick={(k) => { if (k !== view) go(k, {}); }}>{shownViews.map((v) => (
+              <button key={v.key} type="button" role="tab" aria-selected={v.key === view} className={v.key === view ? 'wm-ck-tab on' : 'wm-ck-tab'} onClick={() => { if (v.key !== view) go(v.key, {}); }} data-testid="bench-page-tab" {...(v.report_only ? { 'data-report-only': 'true' } : {})}>
+                {v.title}{v.report_only ? <span className="wm-bp-report-tag" data-testid="bench-tab-report-only">仅供取数</span> : null}
               </button>
             ))}</ViewTabs>
         ) : null}
-        <Button size="small" type="text" icon={<ReloadOutlined />} loading={refreshing && s.phase === 'ok'} onClick={() => { setRefreshing(true); void refreshEntry(); void load(); }} className="wm-bp-refresh" data-testid="bench-page-refresh">刷新</Button>
+        <div className="wm-bp-head-actions">
+          {canShowAll && (
+            <Button
+              size="small"
+              type={effectiveShowAll ? 'primary' : 'default'}
+              icon={effectiveShowAll ? <EyeInvisibleOutlined /> : <EyeOutlined />}
+              onClick={toggleShowAll}
+              data-testid="bench-page-show-report-only"
+            >
+              {effectiveShowAll ? '隐藏取数块' : '显示全部（含取数块）'}
+            </Button>
+          )}
+          <Button size="small" type="text" icon={<ReloadOutlined />} loading={refreshing && s.phase === 'ok'} onClick={() => { setRefreshing(true); void refreshEntry(); void load(); }} data-testid="bench-page-refresh">刷新</Button>
+        </div>
       </div>
       <main className="wm-bp-body">
         {paused && s.phase === 'ok' && <div className="wm-bb-truncated" role="status" data-testid="bench-page-poll-paused">自动刷新暂停（连不上服务），稍后会再试；现在显示的是上一次取到的数据。</div>}
+        {s.phase === 'ok' && s.result.view.report_only === true && (
+          <Alert
+            type="info"
+            showIcon
+            className="wm-mb-3"
+            data-testid="bench-view-report-only-banner"
+            message="当前页签标为「仅供报告取数」，前台默认对读者隐藏，不影响报告绑定与生成。"
+          />
+        )}
         {s.phase === 'loading' ? <div className="wm-dash-card" data-testid="bench-page-loading"><Skeleton active paragraph={{ rows: 6 }} /></div>
           : s.phase === 'off' ? <div className="wm-bp-state" data-testid="bench-page-off"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={BENCH_VIEWS_OFF} /></div>
             : s.phase === 'error' ? <div className="wm-bp-state" data-testid="bench-page-error"><Result status="warning" title={s.text} extra={<Button onClick={() => { setS({ phase: 'loading' }); void load(); }}>再试一次</Button>} /></div>
-              : <TocLayout entries={viewTocEntries(s.result.blocks)}><BenchView result={s.result} tableBench={cardId} imageBench={cardId} viewHref={viewHref} tableDisabled={refreshing || s.requestKey !== key} frame="card" filterValue={params} onParams={(p) => go(view, p)} onSubmit={submit} /></TocLayout>}
+              : <TocLayout entries={viewTocEntries(s.result.blocks, effectiveShowAll)}><BenchView result={s.result} tableBench={cardId} imageBench={cardId} viewHref={viewHref} tableDisabled={refreshing || s.requestKey !== key} frame="card" showReportOnly={effectiveShowAll} filterValue={params} onParams={(p) => go(view, p)} onSubmit={submit} /></TocLayout>}
         <BackToTop />
       </main>
     </div>

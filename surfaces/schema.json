@@ -320,6 +320,34 @@
       "note TEXT NOT NULL DEFAULT ''",
       "at INTEGER NOT NULL"
     ],
+    "bench_image_ingest_log": [
+      "id INTEGER PK",
+      "bench TEXT NOT NULL",
+      "session_id INTEGER",
+      "actor TEXT NOT NULL",
+      "sha256 TEXT NOT NULL",
+      "relative_path TEXT NOT NULL DEFAULT ''",
+      "bytes INTEGER NOT NULL DEFAULT 0",
+      "width INTEGER NOT NULL DEFAULT 0",
+      "height INTEGER NOT NULL DEFAULT 0",
+      "ok INTEGER NOT NULL",
+      "duplicate INTEGER NOT NULL DEFAULT 0",
+      "error TEXT NOT NULL DEFAULT ''",
+      "at INTEGER NOT NULL"
+    ],
+    "bench_image_ingests": [
+      "sha256 TEXT PK",
+      "relative_path TEXT NOT NULL",
+      "mime TEXT NOT NULL",
+      "bytes INTEGER NOT NULL",
+      "width INTEGER NOT NULL",
+      "height INTEGER NOT NULL",
+      "bench TEXT NOT NULL",
+      "actor TEXT NOT NULL",
+      "status TEXT NOT NULL DEFAULT 'confirmed'",
+      "created_at INTEGER NOT NULL",
+      "updated_at INTEGER NOT NULL DEFAULT 0"
+    ],
     "bench_mcp_audit": [
       "id INTEGER PK",
       "bench TEXT NOT NULL",
@@ -1392,6 +1420,7 @@
     "idx_area_access_requests_session ON area_access_requests: CREATE INDEX idx_area_access_requests_session ON area_access_requests (session_id, created_at)",
     "idx_area_events_area ON area_events: CREATE INDEX idx_area_events_area ON area_events (area_id, seq)",
     "idx_bench_bind_audit_slug ON bench_bind_audit: CREATE INDEX idx_bench_bind_audit_slug ON bench_bind_audit (slug, id)",
+    "idx_bench_image_ingest_log_bench_at ON bench_image_ingest_log: CREATE INDEX idx_bench_image_ingest_log_bench_at ON bench_image_ingest_log (bench, at)",
     "idx_bench_mcp_audit_bench ON bench_mcp_audit: CREATE INDEX idx_bench_mcp_audit_bench ON bench_mcp_audit (bench, id)",
     "idx_bench_mcp_grants_bench ON bench_mcp_grants: CREATE INDEX idx_bench_mcp_grants_bench ON bench_mcp_grants (bench, session_id)",
     "idx_bench_mcp_requests_bench ON bench_mcp_requests: CREATE INDEX idx_bench_mcp_requests_bench ON bench_mcp_requests (bench, id)",

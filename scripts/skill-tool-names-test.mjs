@@ -27,6 +27,10 @@ const NOT_TOOLS = new Map([
   ['result_id', 'wm-capability-access 例子里的占位 {{result_id}}：换成上一步 result_ref.id'],
   ['report_scope', 'access_request 的报告治理授权范围字段（server/src/mcp-tools.ts），不是工具名'],
   ['report_image_unavailable', '生成报告时图片取不到的错误代号（server/src/services/bench-report.ts 的 details），见 wm-reports「图片」，不是工具名'],
+  ['image_changed', '报告图片回读摘要变化时的错误代号（409 image_changed），见 wm-reports「图片」，不是工具名'],
+  ['image_limit', '报告图片节点数或总字节数超限时的错误代号（server/src/services/report-compile.ts），见 wm-reports「图片」，不是工具名'],
+  ['image_source_type', '报告图片节点引用非 image 列或参数时的错误代号（server/src/services/report-compile.ts），见 wm-reports「图片」，不是工具名'],
+  ['report_only', '数据视图页签或块的「仅供报告取数」可见性字段（server/src/bench-views.ts），不是 MCP 工具名（#1237）'],
 ]);
 
 const tools = new Set(JSON.parse(readFileSync(join(ROOT, 'surfaces/mcp-tools.json'), 'utf8')).map((x) => String(x).split(/\s+/)[0]));

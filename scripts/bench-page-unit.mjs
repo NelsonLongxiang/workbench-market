@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 /** 视图台页面（/use/<卡片 id>）的纯函数单测（web/src/bench-page-view.ts）：入口应答怎么走、地址里的视图和筛选、表单没交上去时说什么。数据都是合成的。 */
-import { BACKOFF_MS, POLL_MS, afterReload, nextDelay, pollAction, ENTRY_REFRESH_MIN_MS, ENTRY_TEXT, asEntry, entryOutcome, formError, pageTitle, paramsFromQuery, reloadOutcome, renameOutcome, shouldRefreshEntry, showFromCard, toQuery, toViewPath, viewFromQuery } from '../web/src/bench-page-view.ts';
+import { BACKOFF_MS, POLL_MS, afterReload, canToggleReportOnly, nextDelay, pollAction, ENTRY_REFRESH_MIN_MS, ENTRY_TEXT, asEntry, entryOutcome, formError, pageTitle, paramsFromQuery, reloadOutcome, renameOutcome, shouldRefreshEntry, showFromCard, toQuery, toViewPath, viewFromQuery, visibleViewsOf } from '../web/src/bench-page-view.ts';
+import { viewTocEntries } from '../web/src/page-toc-view.ts';
+import { viewTitles } from '../web/src/market-view.ts';
+import { viewChoices } from '../web/src/cockpit-bench-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -69,6 +72,57 @@ ok('间隔：平时 5 秒；连续失败按 5、10、20、40、60 秒退避，�
   ok('台页面：自动刷新走后台取数，按 afterReload 换上、留着或收起', /onChanged: \(\) => load\(true\)/.test(page) && /async \(background = false\): Promise<PollAction>/.test(page) && /const next = afterReload\(act, background\);\s*if \(next === 'show'\) setS\(/.test(page) && /else if \(next === 'collapse'\) setS\(/.test(page));
   ok('驾驶舱面板：同样只在结果对应当前台、视图、筛选且没在取数时轮询', /const reqKey = JSON\.stringify\(\[refItem\.bench, refItem\.view, key\]\)/.test(panel) && /requestKey: JSON\.stringify\(\[refItem\.bench, refItem\.view, key\]\)/.test(panel) && /active: s\.phase === 'ok' && s\.requestKey === reqKey && !fetching/.test(panel) && /setFetching\(true\); void load\(\);/.test(panel) && /if \(mine !== seq\.current\) return 'ok';[^\n]*\n\s*setFetching\(false\);/.test(panel));
   ok('驾驶舱面板：停下时作废在途取数、叫页签清掉这份结果；后台取数临时失败留着旧图也不清', /onStop: \(status, error\) => \{ seq\.current\+\+; setFetching\(false\); onLoaded\?\.\(refItem\.i, null\); setS\(/.test(panel) && /onChanged: \(\) => load\(true\)/.test(panel) && /const next = afterReload\(act, background\);\s*if \(next === 'keep'\) return act;\s*const got = next === 'show'/.test(panel) && /data-testid="ck-bench-view-poll-paused"/.test(panel));
+}
+
+// #1237 仅供报告取数的页签与块：读者默认隐藏，有台管理权可切「显示全部（含取数块）」
+{
+  const mgrEntry = asEntry({
+    ...E,
+    default_view: 'board',
+    views: [{ key: 'src', title: '报告取数', report_only: true }, { key: 'board', title: '看板' }, { key: 'rows', title: '明细' }],
+    has_report_only: true,
+    can: { rename: false, manage_views: true },
+  });
+  const readerEntry = asEntry({
+    ...E,
+    default_view: 'board',
+    views: [{ key: 'src', title: '报告取数', report_only: true }, { key: 'board', title: '看板' }],
+    has_report_only: true,
+    can: { rename: false, manage_views: false },
+  });
+  ok('取数页签：无论读者还是管理员，默认页签清单都隐藏 report_only 页签；管理视图切开后显示全部并保留标记',
+    J(visibleViewsOf(mgrEntry, false).map((v) => v.key)) === J(['board', 'rows'])
+    && J(visibleViewsOf(mgrEntry, true).map((v) => [v.key, !!v.report_only])) === J([['src', true], ['board', false], ['rows', false]])
+    && J(visibleViewsOf(readerEntry, true).map((v) => v.key)) === J(['board']));
+  const invalidDefaultEntry = asEntry({
+    ...E,
+    default_view: 'nonexistent',
+    views: [{ key: 'src', title: '报告取数', report_only: true }, { key: 'board', title: '看板' }, { key: 'rows', title: '明细' }],
+    has_report_only: true,
+    can: { rename: false, manage_views: true },
+  });
+  ok('取数页签地址解析：默认状态下直接访问 report_only 路径回落到默认正式页签；服务端 default_view 非法时也落到首个公开页签而非 report_only；管理员切开后可正常打开',
+    viewFromQuery(mgrEntry, Q(''), 'src', false) === 'board'
+    && viewFromQuery(invalidDefaultEntry, Q(''), undefined, false) === 'board'
+    && viewFromQuery(mgrEntry, Q(''), 'src', true) === 'src'
+    && viewFromQuery(readerEntry, Q('v=src'), undefined, true) === 'board');
+  ok('切换开关资格：只有 can.manage_views 且存在 report_only 内容时才显示',
+    canToggleReportOnly(mgrEntry)
+    && !canToggleReportOnly(readerEntry)
+    && !canToggleReportOnly(asEntry({ ...E, can: { manage_views: true } })));
+  const tocBlocks = [
+    { type: 'stat', title: '一' },
+    { type: 'stat', title: '二' },
+    { type: 'stat', title: '三' },
+    { type: 'table', title: '隐藏取数', report_only: true },
+  ];
+  ok('本页目录：默认隐藏 report_only 块不进目录；切开后恢复并保留原锚点序号',
+    viewTocEntries(tocBlocks, false).length === 0
+    && J(viewTocEntries(tocBlocks, true).map((t) => [t.key, t.title])) === J([['b0', '一'], ['b1', '二'], ['b2', '三'], ['b3', '隐藏取数']]));
+  const docBody = { view: { content: { views: [{ key: 'board', title: '看板' }, { key: 'src', title: '报告取数', report_only: true }] } } };
+  ok('详情页视图名与驾驶舱可选视图均自动过滤 report_only 页签',
+    J(viewTitles(200, docBody)) === J(['看板'])
+    && J(viewChoices(200, docBody).views.map((v) => v.key)) === J(['board']));
 }
 
 console.log(`\nbench-page-unit: ${pass} 过 / ${fail} 败`);

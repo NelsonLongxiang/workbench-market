@@ -169,7 +169,7 @@ export type ViewChoice = { key: string; title: string };
 export function viewChoices(status: number, body: unknown): { views: ViewChoice[]; text: string } {
   if (status === 200) {
     const views = ((body as { view?: { content?: { views?: unknown } } | null } | null)?.view?.content?.views);
-    const list = Array.isArray(views) ? views.flatMap((v) => { const o = v as Record<string, unknown> | null; return o && typeof o.key === 'string' ? [{ key: o.key, title: typeof o.title === 'string' && o.title ? o.title : o.key }] : []; }) : [];
+    const list = Array.isArray(views) ? views.flatMap((v) => { const o = v as Record<string, unknown> | null; return o && o.report_only !== true && typeof o.key === 'string' ? [{ key: o.key, title: typeof o.title === 'string' && o.title ? o.title : o.key }] : []; }) : [];
     return { views: list, text: list.length ? '' : '这个台还没有视图。' };
   }
   if (status === 403) return { views: [], text: '你看不到这个台。' };

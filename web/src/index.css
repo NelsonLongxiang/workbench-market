@@ -318,6 +318,8 @@ body {
 .wm-anchor-copy:hover, .wm-anchor-copy:focus-visible { opacity: 1; }
 .wm-back-top { position: fixed; right: var(--wm-space-6); bottom: var(--wm-space-6); z-index: 10; }
 .wm-bp-refresh { margin-left: auto; }
+.wm-bp-head-actions { margin-left: auto; display: flex; align-items: center; gap: var(--wm-space-2); }
+.wm-bp-report-tag { margin-left: var(--wm-space-1); padding: 0 var(--wm-space-1); border-radius: var(--wm-radius-sm); background: var(--wm-color-warning-bg); color: var(--wm-color-warning-text); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-caption); }
 .wm-bp-body { flex: 1; min-height: 0; overflow: auto; padding: var(--wm-space-4) var(--wm-space-6) var(--wm-space-6); }
 .wm-bp-state { margin-top: var(--wm-space-6); }
 /* 报告页（/use/<卡片 id>/reports，报告第 1 步 PR D） */

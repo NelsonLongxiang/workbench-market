@@ -292,7 +292,7 @@ export function viewTitles(status: number, body: unknown): string[] {
   if (status !== 200) return [];
   const views = (body as { view?: { content?: { views?: unknown } } | null } | null)?.view?.content?.views;
   if (!Array.isArray(views)) return [];
-  return views.flatMap((v) => (v && typeof v === 'object' && typeof (v as { title?: unknown }).title === 'string' && (v as { title: string }).title.trim() ? [(v as { title: string }).title.trim()] : []));
+  return views.flatMap((v) => (v && typeof v === 'object' && (v as { report_only?: unknown }).report_only !== true && typeof (v as { title?: unknown }).title === 'string' && (v as { title: string }).title.trim() ? [(v as { title: string }).title.trim()] : []));
 }
 
 /** 技能自己的页面（/market/skill/<标识>）：标识只在地址里，不写在页面的字上。上一版的「技能市场」总表（/skills）属主 2026-11-14 定了删掉 */
@@ -313,6 +313,12 @@ export function skillVersionsOf(body: unknown): SkillVersion[] {
     return [{ version: x.version, changelog: typeof x.changelog === 'string' ? x.changelog.trim() : '', breaking: x.breaking === true || x.breaking === 1, active: x.active === true,
       files: typeof x.file_count === 'number' ? x.file_count : 0, bytes: typeof x.total_bytes === 'number' ? x.total_bytes : 0, reviewer: reviewerLabel(x.reviewed_by), at: typeof x.created_at === 'string' ? x.created_at : '' }];
   }).sort((a, b) => b.version - a.version);
+}
+/** 版本请求的提示不能只看列表长度：读失败和未登记是两回事。 */
+export function skillVersionHistory(status: number, body: unknown): { versions: SkillVersion[]; message: string | null } {
+  if (status < 200 || status >= 300) return { versions: [], message: '读不到版本记录，稍后再试。' };
+  const versions = skillVersionsOf(body);
+  return { versions, message: versions.length === 0 ? '还没有登记版本（旧版技能）' : null };
 }
 /** 谁审的：写的是名字就写名字；像内部标识（带冒号的 user:…、cli:… 这类）就不写 */
 export function reviewerLabel(v: unknown): string {

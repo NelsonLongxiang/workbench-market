@@ -18,20 +18,38 @@ export function asEntry(body: unknown): BenchEntry | null {
   if (!b.bench || typeof b.bench !== 'object' || !isStr(b.bench.title)) return null;
   if (typeof b.version !== 'number' || !Array.isArray(b.views) || b.views.length === 0) return null;
   const keys = new Set<string>();
+  const views: BenchEntry['views'] = [];
   for (const v of b.views) {
     if (!v || !isStr(v.key) || !isStr(v.title) || keys.has(v.key)) return null;
     keys.add(v.key);
+    views.push({ key: v.key, title: v.title, ...((v as { report_only?: unknown }).report_only === true ? { report_only: true } : {}) });
   }
   const rename = (b.can as { rename?: unknown } | undefined)?.rename === true;
+  const manageViews = (b.can as { manage_views?: unknown } | undefined)?.manage_views === true;
   // 卡片名只在能改名时留着（「跟卡片同名」用），写法不对当没有
   const { card_title: card, ...bench } = b.bench as BenchEntry['bench'];
   if (rename && (typeof card === 'string' || card === null)) (bench as BenchEntry['bench']).card_title = card;
-  return { bench, version: b.version, title: isStr(b.title) ? b.title : b.bench.title, default_view: isStr(b.default_view) && keys.has(b.default_view) ? b.default_view : b.views[0].key, views: b.views,
+  const publicFirst = views.find((v) => !v.report_only) ?? views[0];
+  const hasReportOnly = b.has_report_only === true || views.some((v) => v.report_only === true);
+  return {
+    bench,
+    version: b.version,
+    title: isStr(b.title) ? b.title : b.bench.title,
+    default_view: isStr(b.default_view) && keys.has(b.default_view) ? b.default_view : publicFirst.key,
+    views,
+    ...(hasReportOnly ? { has_report_only: true } : {}),
     // 能不能改台名：服务端说是 true 才算（缺了、写法不对都当不能，按钮不出）
-    // MCP 管理页（#904）、报告（PR D）：同样只认 true
-    can: { rename, mcp: (b.can as { mcp?: unknown } | undefined)?.mcp === true, mcp_decide: (b.can as { mcp_decide?: unknown } | undefined)?.mcp_decide === true,
-      reports: (b.can as { reports?: unknown } | undefined)?.reports === true, respond: (b.can as { respond?: unknown } | undefined)?.respond === true,
-      dataset_lifecycle: b.can?.dataset_lifecycle === true } };
+    // MCP 管理页（#904）、报告（PR D）、显示全部取数块（#1237）、数据集退役与恢复（#1015）：同样只认 true
+    can: {
+      rename,
+      mcp: (b.can as { mcp?: unknown } | undefined)?.mcp === true,
+      mcp_decide: (b.can as { mcp_decide?: unknown } | undefined)?.mcp_decide === true,
+      reports: (b.can as { reports?: unknown } | undefined)?.reports === true,
+      respond: (b.can as { respond?: unknown } | undefined)?.respond === true,
+      ...(manageViews ? { manage_views: true } : {}),
+      dataset_lifecycle: (b.can as { dataset_lifecycle?: unknown } | undefined)?.dataset_lifecycle === true,
+    },
+  };
 }
 
 export function entryOutcome(status: number, body: unknown): EntryOutcome {
@@ -42,10 +60,23 @@ export function entryOutcome(status: number, body: unknown): EntryOutcome {
   return { kind: 'error' };
 }
 
-/** 路径页签优先，兼容旧 ?v=<键>；认不出、没写的用默认那一份。路径值由路由器解码。 */
-export function viewFromQuery(entry: BenchEntry, q: URLSearchParams, pathView?: string): string {
+/** 是否有权限且存在可切换显示的「仅供报告取数」页签或块（#1237） */
+export function canToggleReportOnly(entry: BenchEntry): boolean {
+  return entry.can.manage_views === true && (entry.has_report_only === true || entry.views.some((v) => v.report_only === true));
+}
+
+/** 当前应在页签栏展示的视图清单：默认隐藏 report_only 页签，仅当有管理权且打开「显示全部」时显示（#1237） */
+export function visibleViewsOf(entry: BenchEntry, showReportOnly = false): BenchEntry['views'] {
+  if (showReportOnly && entry.can.manage_views === true) return entry.views;
+  const visible = entry.views.filter((v) => !v.report_only);
+  return visible.length > 0 ? visible : entry.views;
+}
+
+/** 路径页签优先，兼容旧 ?v=<键>；认不出、没写或当前处于隐藏状态的取数页签用默认那一份。路径值由路由器解码。 */
+export function viewFromQuery(entry: BenchEntry, q: URLSearchParams, pathView?: string, showReportOnly = false): string {
   const v = pathView ?? q.get('v');
-  return v && entry.views.some((x) => x.key === v) ? v : entry.default_view;
+  const allowed = visibleViewsOf(entry, showReportOnly);
+  return v && allowed.some((x) => x.key === v) ? v : (allowed.some((x) => x.key === entry.default_view) ? entry.default_view : allowed[0].key);
 }
 
 /** 地址里的筛选：p.<字段>=<值>，空值不算 */
