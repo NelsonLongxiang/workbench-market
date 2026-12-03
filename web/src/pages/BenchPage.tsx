@@ -111,6 +111,7 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
           <BenchRename cardId={cardId} entry={entry} refreshEntry={refreshEntry} />
           <BenchLink cardId={cardId} entry={entry} refreshEntry={refreshEntry} />
           <ReportsLink cardId={cardId} entry={entry} />
+          {entry.can.dataset_lifecycle === true && <Link to={`/bench-datasets/${encodeURIComponent(entry.bench.slug)}`} data-testid="bench-page-datasets"><Button type="text" size="small">数据集管理</Button></Link>}
           {entry.can.mcp ? <Link to={`/bench-mcp/${encodeURIComponent(entry.bench.slug)}`} data-testid="bench-page-mcp"><Button type="text" size="small" icon={<ApiOutlined />}>MCP 授权</Button></Link> : null}
           <Link to={`/market/wb/${encodeURIComponent(cardId)}`} data-testid="bench-page-detail"><Button type="text" size="small" icon={<InfoCircleOutlined />}>详情</Button></Link>
         </div>

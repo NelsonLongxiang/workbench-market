@@ -15,7 +15,7 @@ export default function UseEntry() {
   useEffect(() => {
     let live = true;
     setOut(null);
-    void getBenchEntry(id).then((r) => { if (live) setOut(entryOutcome(r.status, r.body)); });
+    void getBenchEntry(id, true).then((r) => { if (live) setOut(entryOutcome(r.status, r.body)); });
     return () => { live = false; };
   }, [id, tries]);
   // 页内显式刷新（BenchPage 的刷新按钮、改名、切回标签页）：后台再问一次入口，不闪整页、不重挂页面；
@@ -28,7 +28,7 @@ export default function UseEntry() {
   const refreshEntry = useCallback((): Promise<BenchEntry | null> => {
     const asked = id, n = (latest.current?.n ?? 0) + 1;
     const p = (async (): Promise<BenchEntry | null> => {
-      const r = await getBenchEntry(asked);
+      const r = await getBenchEntry(asked, true);
       if (latest.current && latest.current.n !== n) return latest.current.p; // 后面又发了一次：认那一次
       if (idNow.current !== asked) return null; // 已经换到别的卡片了
       const next = entryOutcome(r.status, r.body);

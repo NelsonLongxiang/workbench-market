@@ -302,7 +302,7 @@ with sync_playwright() as p:
     #   先等两件一定会发生的事——入口那次（500）的应答到了，正文的重新取数发了而且画好了；
     #   再留一段固定时间，让「错误晚一点才出来」也有机会出来，然后再看没有发生。等不到的不在这里抛错，交给下面的断言报
     try:
-        with pg.expect_response(lambda r: r.url.endswith('/entry'), timeout=10000): pg.locator('[data-testid=bench-page-refresh]').click()
+        with pg.expect_response(lambda r: urlparse(r.url).path.endswith('/entry'), timeout=10000): pg.locator('[data-testid=bench-page-refresh]').click()
     except PWTimeout:
         pass
     until(pg, lambda: len(log['render']) > r2)
@@ -393,14 +393,14 @@ with sync_playwright() as p:
     # 「跟卡片同名」（#927）：没有对应卡片（card_title 为 null）不出；卡片名和台名不同才出，按钮上写着卡片名；点了请求带 from_card 和 base_title
     mgr['card'] = None
     # 等这一次入口真回来再往下（等不到就超时失败），不靠固定时长：机器慢时入口没回来就点开对话框，用的还是旧的 card_title
-    with pg.expect_response(lambda r: r.url.endswith('/entry')): pg.locator('[data-testid=bench-page-refresh]').click()
+    with pg.expect_response(lambda r: urlparse(r.url).path.endswith('/entry')): pg.locator('[data-testid=bench-page-refresh]').click()
     pg.locator('[data-testid=bench-page-rename]').click(); pg.locator('[data-testid=bench-rename-input]').wait_for()
     check('台没有对应卡片（card_title 为 null）：不出「跟卡片同名」', pg.locator('[data-testid=bench-rename-from-card]').count() == 0)
     # Esc 要落在对话框里才关（焦点还在顶栏的「改名」上时按 Esc 不关），所以按在输入框上
     pg.locator('[data-testid=bench-rename-input]').press('Escape'); pg.wait_for_selector('[data-testid=bench-rename-input]', state='detached')
     mgr['card'] = '合成·巡检卡片'
     # 等这一次入口真回来再往下（等不到就超时失败），不靠固定时长：机器慢时入口没回来就点开对话框，用的还是旧的 card_title
-    with pg.expect_response(lambda r: r.url.endswith('/entry')): pg.locator('[data-testid=bench-page-refresh]').click()
+    with pg.expect_response(lambda r: urlparse(r.url).path.endswith('/entry')): pg.locator('[data-testid=bench-page-refresh]').click()
     pg.locator('[data-testid=bench-page-rename]').click(); fc = pg.locator('[data-testid=bench-rename-from-card]'); fc.wait_for()
     check('卡片名和台名不同：出「跟卡片同名」，按钮上写着卡片名', '合成·巡检卡片' in fc.inner_text(), fc.inner_text())
     base = mgr['title']; fc.click()
@@ -423,7 +423,7 @@ with sync_playwright() as p:
     mgr['title'] = '合成·新名'; mode['entry'] = 'mgr'
     pg.locator('[data-testid=bench-page-refresh]').click()
     pg.wait_for_function("() => document.querySelector('[data-testid=bench-page-name]')?.textContent === '合成·新名'")
-    with pg.expect_event('requestfinished', lambda r: r.url.endswith('/entry')):
+    with pg.expect_event('requestfinished', lambda r: urlparse(r.url).path.endswith('/entry')):
         route, body = held_entry.pop(); fake(route, body)
     pg.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")  # 晚到的应答交给页面以后，再等两帧让它画完
     check('先发出的那次晚到（带旧名）：顶栏仍是后一次的新名字，不退回旧名', pg.locator('[data-testid=bench-page-name]').inner_text() == '合成·新名' and pg.title().endswith('合成·新名'), (pg.locator('[data-testid=bench-page-name]').inner_text(), pg.title()))
