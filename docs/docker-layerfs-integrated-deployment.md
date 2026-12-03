@@ -11,7 +11,7 @@ This guide describes a generic deployment shape. Substitute local service names 
 
 ## Build and update
 
-1. Build Workbench only from a clean checkout of reviewed, merged main. Never build a production image from an unreviewed feature branch or dirty tree.
+1. Build Workbench only from a clean checkout of reviewed, merged main. Never build a production image from an unreviewed feature branch or dirty tree. Set `WM_BUILD_SHA` to `git rev-parse HEAD` from that checkout (a full 40-character commit SHA); optionally pass `WM_RELEASE_BATCH` as a 1–12 digit batch number. Pass both as build arguments for direct Docker builds, or set them for the standard Compose build. Check that About and `/api/health` report the expected short SHA after rollout.
 2. Prepare LayerFS source from the exact reviewed commit pin using deploy/build-layerfs.sh; verify its generated manifest before building.
 3. Run the Compose contract check and unit/smoke tests. Generate CycloneDX SBOMs into a protected release-artifact directory outside this public source tree; attach reviewed artifacts to a release or retain them in an access-controlled repository. Do not commit generated SBOM JSON here.
 4. Before an update, stop writers and create protected backups of application data, LayerFS data, and required lifecycle state. Verify checksums and SQLite integrity; perform a restore check in an isolated environment.

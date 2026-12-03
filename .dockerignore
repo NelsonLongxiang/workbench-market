@@ -10,3 +10,4 @@ verify
 *.log
 worktree-ledger.jsonl
 server/data
+server/build-info.json

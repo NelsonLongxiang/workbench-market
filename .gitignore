@@ -2,6 +2,7 @@ node_modules
 .venv
 dist/
 server/data/
+/server/build-info.json
 *.log
 .DS_Store
 tmp/

@@ -115,6 +115,7 @@ import { capability, capabilityIndex, capabilityBrief, capabilityDetail, capabil
 import { registerAppsStaticRoutes } from './routes/apps-static.ts';
 import { managementGrantHolders } from './work-item-access.ts';
 import { registerHealthRoutes } from './routes/health.ts';
+import { readBuildInfo } from './build-info.ts';
 import { registerMcpProtocolRoutes } from './routes/mcp-protocol.ts';
 import { registerSopRunControlRoutes } from './routes/sop-run-control.ts';
 import { registerSopRunAccessRoutes } from './routes/sop-run-access.ts';
@@ -2891,6 +2892,7 @@ function layerfsReadiness(): Promise<'healthy' | 'unhealthy' | 'unreachable'> {
   })().finally(() => { layerfsProbing = null; });
   return layerfsProbing;
 }
+const buildInfo = readBuildInfo();
 function healthBase(req?: express.Request): Record<string, unknown> {
   // 事项回填的状态只报告（没跑、在跑到第几批、已完成），不因为它没跑完而报不就绪。
   // 匿名只给 state；批数、游标、核过的事件数会透露事件量，只给带管理口令的请求
@@ -2906,7 +2908,7 @@ function healthBase(req?: express.Request): Record<string, unknown> {
   }
   // 对外断开时健康检查和就绪检查都带上 outbound（匿名只给开关，管理员再给计数）：免得把预发实例当成正常实例
   const outbound = outboundStatus(Boolean(req && adminTokenCheck(req.headers['x-admin-token'] as string | undefined)));
-  return { ok: true, service: 'workbench-market-server', version: '0.1.0', uptime_s: Math.round(process.uptime()), login_gate: loginGate.mode, ...(workItems ? { work_items: workItems } : {}), ...(outbound ? { outbound } : {}), self_probe: startupSecurity.snapshot(), work_items_backfill: backfill };
+  return { ok: true, service: 'workbench-market-server', ...buildInfo, uptime_s: Math.round(process.uptime()), login_gate: loginGate.mode, ...(workItems ? { work_items: workItems } : {}), ...(outbound ? { outbound } : {}), self_probe: startupSecurity.snapshot(), work_items_backfill: backfill };
 }
 registerHealthRoutes(http, { healthBase, layerfsProbeCached, layerfsReadiness, A2A_DIRECT_SIG, A2A_DIRECT_SIG_BODY, adminRead: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined) });
 // 没有任何主体持有管理层授予：团队没有负责人时，等过目的事项没人能代办放行。只告警、不拒绝启动（存量差异清单 L21）

@@ -1,4 +1,5 @@
 import type { TableContext } from './bench-table-view';
+import type { HealthBuildInfo } from './build-info';
 import { lifecycleRetryAt, type LifecycleReply } from './lifecycle-view';
 
 export function getReportReviewInvitation(id: string, signal: AbortSignal): Promise<Response> {
@@ -77,7 +78,7 @@ export const api = {
   updateCockpit: (id: number, data: Partial<{ name: string; description: string; panels: PanelConfig[] }>) =>
     req<Cockpit>(`/api/cockpits/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteCockpit: (id: number) => req<{ ok: boolean }>(`/api/cockpits/${id}`, { method: 'DELETE' }),
-  getHealth: () => req<{ version: string; uptime_s: number; workbenches: number; outbound?: { mode: 'off' } }>('/api/health'),
+  getHealth: () => req<HealthBuildInfo & { uptime_s: number; workbenches: number; outbound?: { mode: 'off' } }>('/api/health'),
   importAll: (payload: ExportPayload, mode: 'merge' | 'replace') =>
     req<{ ok: boolean; imported: number; skipped: number }>('/api/import', {
       method: 'POST',
