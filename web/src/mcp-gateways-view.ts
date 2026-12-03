@@ -1,0 +1,121 @@
+/**
+ * #1221 MCP 网关页的纯函数与通俗文案：
+ * - 识别有效会话里的「无责任人」「从未用过」「长期未用（>=14 天）」并统计页头提示计数
+ * - 页头主文案写通俗中文，运维/实现细节收进折叠说明
+ * 纯函数，不碰 React、不碰网络，Node 直接加载做单测。
+ */
+
+export const IDLE_SESSION_DAYS = 14;
+const DAY_MS = 86_400_000;
+
+export interface McpSessionViewRow {
+  revoked_at?: string | null;
+  last_used_at?: string | null;
+  created_at?: string | null;
+  responsible_principal?: string | null;
+  responsibility_kind?: 'named' | 'legacy' | 'seat' | 'system' | string;
+}
+
+export type SessionIdleState = 'none' | 'never' | 'stale';
+
+export interface McpSessionSummary {
+  activeCount: number;
+  noOwnerCount: number;
+  idleCount: number;
+  neverUsedCount: number;
+  staleCount: number;
+  attentionCount: number;
+}
+
+export const MCP_HEADER_SUBTITLE = '管理接入本平台的工具会话、责任人归属、工具权限与调用记录';
+
+export const MCP_HEADER_PLAIN =
+  '这里管理外部助手接入本平台的访问会话：新建会话默认不开放任何工具，需要明确授权后才能使用；一旦吊销，对应令牌会立即失效，历史调用记录仍会保留备查。';
+
+export const MCP_TECH_NOTES: readonly string[] = [
+  '令牌原文只在创建成功时展示一次，系统仅保存 sha256 摘要，遗失后无法找回，需重新创建。',
+  '未通过认证（401）的请求只做次数统计，不写入调用审计列表。',
+  '启用网关需在服务端同时配置 ADMIN_TOKEN 与 MCP_GATEWAY=on。',
+];
+
+/** 解析服务端时间（SQLite UTC 'YYYY-MM-DD HH:mm:ss' 或带时区的 ISO 时间）；空或非法返回 null */
+export function parseSessionTimeMs(value: string | null | undefined): number | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const iso = /Z|[+-]\d\d:?\d\d$/.test(trimmed) ? trimmed : `${trimmed.replace(' ', 'T')}Z`;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** 有效会话是否缺少明确责任人（系统会话与按席位分配的会话除外；已吊销会话不计入） */
+export function sessionNeedsOwner(session: McpSessionViewRow): boolean {
+  if (session.revoked_at && session.revoked_at.trim()) return false;
+  if (session.responsible_principal && session.responsible_principal.trim()) return false;
+  if (session.responsibility_kind === 'system' || session.responsibility_kind === 'seat') return false;
+  return true;
+}
+
+/** 有效会话的闲置状态：never（从未用过）/ stale（超过 idleDays 天未用）/ none（正常或已吊销） */
+export function sessionIdleState(
+  session: McpSessionViewRow,
+  nowMs = Date.now(),
+  idleDays = IDLE_SESSION_DAYS,
+): SessionIdleState {
+  if (session.revoked_at && session.revoked_at.trim()) return 'none';
+  const lastMs = parseSessionTimeMs(session.last_used_at);
+  if (lastMs === null) return 'never';
+  return nowMs - lastMs >= idleDays * DAY_MS ? 'stale' : 'none';
+}
+
+/** 有效会话是否需要在列表里醒目提醒（无责任人或长期未用/从未用过） */
+export function sessionNeedsAttention(
+  session: McpSessionViewRow,
+  nowMs = Date.now(),
+  idleDays = IDLE_SESSION_DAYS,
+): boolean {
+  return sessionNeedsOwner(session) || sessionIdleState(session, nowMs, idleDays) !== 'none';
+}
+
+/** 统计页头提醒计数（只统计有效会话） */
+export function summarizeMcpSessions(
+  sessions: readonly McpSessionViewRow[],
+  nowMs = Date.now(),
+  idleDays = IDLE_SESSION_DAYS,
+): McpSessionSummary {
+  let activeCount = 0;
+  let noOwnerCount = 0;
+  let neverUsedCount = 0;
+  let staleCount = 0;
+  let attentionCount = 0;
+  for (const s of sessions) {
+    if (!s || (s.revoked_at && s.revoked_at.trim())) continue;
+    activeCount++;
+    const noOwner = sessionNeedsOwner(s);
+    const idle = sessionIdleState(s, nowMs, idleDays);
+    if (noOwner) noOwnerCount++;
+    if (idle === 'never') neverUsedCount++;
+    else if (idle === 'stale') staleCount++;
+    if (noOwner || idle !== 'none') attentionCount++;
+  }
+  return {
+    activeCount,
+    noOwnerCount,
+    idleCount: neverUsedCount + staleCount,
+    neverUsedCount,
+    staleCount,
+    attentionCount,
+  };
+}
+
+/** 页头提醒的通俗中文说明；全部正常时返回 null */
+export function sessionAttentionMessage(
+  summary: McpSessionSummary,
+  idleDays = IDLE_SESSION_DAYS,
+): string | null {
+  if (summary.noOwnerCount === 0 && summary.idleCount === 0) return null;
+  const parts: string[] = [];
+  if (summary.noOwnerCount > 0) parts.push(`${summary.noOwnerCount} 个还没有责任人`);
+  if (summary.idleCount > 0) parts.push(`${summary.idleCount} 个超过 ${idleDays} 天未使用或从未用过`);
+  return `当前 ${summary.activeCount} 个有效会话中，有 ${parts.join('、')}。是否绑定责任人或吊销由管理员自行决定，这里只做提醒。`;
+}

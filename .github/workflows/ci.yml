@@ -707,6 +707,8 @@ jobs:
         run: node scripts/report-value-labels-unit.mjs
       - name: 台的 MCP 授权页单测（#904：状态·读写·授予从哪来·驳回要理由·没成的说法·应答不像样不当空·网关页「台上的申请」的行）
         run: node scripts/bench-mcp-page-unit.mjs
+      - name: MCP 网关页单测（#1221：无责任人/长期未用判定与计数·页头通俗文案与折叠技术说明）
+        run: node scripts/mcp-gateways-ui-unit.mjs
       - name: 数据集退役与恢复页单测（#1015：应答不像样不当空·阻断写在哪怎么解·复述名字和理由·凭据剩余·没成的说法）
         run: node scripts/dataset-lifecycle-page-unit.mjs
       - name: 身份变了以后页面重读单测（纯函数——认人只认 /api/auth/me·不通和 502 不算·合并去抖·世代号；单列一步）
