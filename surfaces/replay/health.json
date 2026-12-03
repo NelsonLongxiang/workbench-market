@@ -11,7 +11,7 @@
   "scenarios": [
     {
       "name": "open",
-      "what": "登录门关，不配 LayerFS。运行秒数按 10 万秒取整再比（只比量级）。",
+      "what": "登录门关，不配 LayerFS。运行秒数按 10 万秒取整再比（只比量级）；原始秒数的位数会影响响应字节长度和 ETag，因此这两个头只比类型和长度。",
       "env": { "ADMIN_TOKEN": "replay-synthetic-admin" },
       "steps": [
         {
@@ -19,16 +19,16 @@
           "route": "GET /api/health",
           "class": "normal",
           "what": "健康：服务名、版本、登录门模式、启动自检快照、A2A 的开关和计数；运行秒数只比到量级",
-          "vary": { "uptime_s": 100000 },
+          "vary": { "uptime_s": 100000, "$header:content-length": "random", "$header:etag": "random" },
           "request": { "method": "GET", "path": "/api/health", "headers": {} },
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "11589", "etag": "W/\"2d45-<指纹>\"", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "<每个实例随机·string·5>", "etag": "<每个实例随机·string·36>", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "service": "workbench-market-server",
-              "version": "0.1.0",
+              "version": "dev",
               "uptime_s": 0,
               "login_gate": "off",
               "self_probe": {
@@ -122,16 +122,16 @@
           "route": "GET /api/health/ready",
           "class": "normal",
           "what": "就绪：没配 LayerFS，200",
-          "vary": { "uptime_s": 100000 },
+          "vary": { "uptime_s": 100000, "$header:content-length": "random", "$header:etag": "random" },
           "request": { "method": "GET", "path": "/api/health/ready", "headers": {} },
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "11044", "etag": "W/\"2b24-<指纹>\"", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "<每个实例随机·string·5>", "etag": "<每个实例随机·string·36>", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "service": "workbench-market-server",
-              "version": "0.1.0",
+              "version": "dev",
               "uptime_s": 0,
               "login_gate": "off",
               "self_probe": {
@@ -216,16 +216,16 @@
           "route": "GET /api/health",
           "class": "normal",
           "what": "远程匿名也能读",
-          "vary": { "uptime_s": 100000 },
+          "vary": { "uptime_s": 100000, "$header:content-length": "random", "$header:etag": "random" },
           "request": { "method": "GET", "path": "/api/health", "headers": { "x-forwarded-for": "198.51.100.7" } },
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "11589", "etag": "W/\"2d45-<指纹>\"", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "<每个实例随机·string·5>", "etag": "<每个实例随机·string·36>", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "service": "workbench-market-server",
-              "version": "0.1.0",
+              "version": "dev",
               "uptime_s": 0,
               "login_gate": "off",
               "self_probe": {
@@ -319,16 +319,16 @@
           "route": "GET /api/health",
           "class": "normal",
           "what": "带管理口令：事项回填给细节（版本、批数、游标、核过的事件数）；匿名只给状态",
-          "vary": { "uptime_s": 100000 },
+          "vary": { "uptime_s": 100000, "$header:content-length": "random", "$header:etag": "random" },
           "request": { "method": "GET", "path": "/api/health", "headers": { "x-admin-token": "replay-synthetic-admin" } },
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "11888", "etag": "W/\"2e70-<指纹>\"", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "<每个实例随机·string·5>", "etag": "<每个实例随机·string·36>", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "service": "workbench-market-server",
-              "version": "0.1.0",
+              "version": "dev",
               "uptime_s": 0,
               "login_gate": "off",
               "work_items": { "management_grant_holders": 0 },
@@ -425,16 +425,16 @@
           "route": "GET /api/health/ready",
           "class": "normal",
           "what": "带管理口令的就绪：同样给回填细节",
-          "vary": { "uptime_s": 100000 },
+          "vary": { "uptime_s": 100000, "$header:content-length": "random", "$header:etag": "random" },
           "request": { "method": "GET", "path": "/api/health/ready", "headers": { "x-admin-token": "replay-synthetic-admin" } },
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "11159", "etag": "W/\"2b97-<指纹>\"", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "<每个实例随机·string·5>", "etag": "<每个实例随机·string·36>", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "service": "workbench-market-server",
-              "version": "0.1.0",
+              "version": "dev",
               "uptime_s": 0,
               "login_gate": "off",
               "work_items": { "management_grant_holders": 0 },
@@ -528,16 +528,16 @@
           "route": "GET /api/health",
           "class": "normal",
           "what": "配了 LayerFS、还没探过：不带 layerfs 字段（只回缓存，不触发探测）",
-          "vary": { "uptime_s": 100000 },
+          "vary": { "uptime_s": 100000, "$header:content-length": "random", "$header:etag": "random" },
           "request": { "method": "GET", "path": "/api/health", "headers": {} },
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "11589", "etag": "W/\"2d45-<指纹>\"", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "<每个实例随机·string·5>", "etag": "<每个实例随机·string·36>", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "service": "workbench-market-server",
-              "version": "0.1.0",
+              "version": "dev",
               "uptime_s": 0,
               "login_gate": "off",
               "self_probe": {
@@ -629,16 +629,16 @@
         {
           "id": "lfs-ready",
           "what": "就绪：探 LayerFS（假的不答健康检查），不健康就 503（5xx 不标路由，只录下来比）",
-          "vary": { "uptime_s": 100000 },
+          "vary": { "uptime_s": 100000, "$header:content-length": "random", "$header:etag": "random" },
           "request": { "method": "GET", "path": "/api/health/ready", "headers": {} },
           "response": {
             "status": 503,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "11067", "etag": "W/\"2b3b-<指纹>\"", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "<每个实例随机·string·5>", "etag": "<每个实例随机·string·36>", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": false,
               "service": "workbench-market-server",
-              "version": "0.1.0",
+              "version": "dev",
               "uptime_s": 0,
               "login_gate": "off",
               "self_probe": {
@@ -724,16 +724,16 @@
           "route": "GET /api/health",
           "class": "normal",
           "what": "探过之后：health 带上次的 layerfs 结果",
-          "vary": { "uptime_s": 100000 },
+          "vary": { "uptime_s": 100000, "$header:content-length": "random", "$header:etag": "random" },
           "request": { "method": "GET", "path": "/api/health", "headers": {} },
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "11611", "etag": "W/\"2d5b-<指纹>\"", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "<每个实例随机·string·5>", "etag": "<每个实例随机·string·36>", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "service": "workbench-market-server",
-              "version": "0.1.0",
+              "version": "dev",
               "uptime_s": 0,
               "login_gate": "off",
               "self_probe": {
@@ -835,16 +835,16 @@
           "route": "GET /api/health",
           "class": "normal",
           "what": "登录门开着：健康照样公开",
-          "vary": { "uptime_s": 100000 },
+          "vary": { "uptime_s": 100000, "$header:content-length": "random", "$header:etag": "random" },
           "request": { "method": "GET", "path": "/api/health", "headers": { "x-forwarded-for": "198.51.100.7" } },
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "12755", "etag": "W/\"31d3-<指纹>\"", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "<每个实例随机·string·5>", "etag": "<每个实例随机·string·36>", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "service": "workbench-market-server",
-              "version": "0.1.0",
+              "version": "dev",
               "uptime_s": 0,
               "login_gate": "enforce",
               "self_probe": {
@@ -946,16 +946,16 @@
           "route": "GET /api/health/ready",
           "class": "normal",
           "what": "登录门开着：就绪照样公开",
-          "vary": { "uptime_s": 100000 },
+          "vary": { "uptime_s": 100000, "$header:content-length": "random", "$header:etag": "random" },
           "request": { "method": "GET", "path": "/api/health/ready", "headers": { "x-forwarded-for": "198.51.100.7" } },
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "12195", "etag": "W/\"2fa3-<指纹>\"", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "<每个实例随机·string·5>", "etag": "<每个实例随机·string·36>", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "service": "workbench-market-server",
-              "version": "0.1.0",
+              "version": "dev",
               "uptime_s": 0,
               "login_gate": "enforce",
               "self_probe": {

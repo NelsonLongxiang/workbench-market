@@ -34,6 +34,9 @@ RUN corepack enable && corepack prepare pnpm@11.28.5 --activate \
 COPY . .
 COPY --from=wm-extensions / /opt/wm-extensions/
 # P0-1：前端构建产物入镜像（web/dist 不入库·必须 build）；设了 WM_EXTENSIONS_DIR 时扩展页面同时并入
+ARG WM_BUILD_SHA
+ARG WM_RELEASE_BATCH=
+RUN node scripts/gen-build-info.mjs "$WM_BUILD_SHA" "$WM_RELEASE_BATCH" > server/build-info.json
 ARG WM_EXTENSIONS_DIR=
 RUN WM_EXTENSIONS_DIR="$WM_EXTENSIONS_DIR" pnpm --filter web build && node scripts/gen-verifier.mjs
 

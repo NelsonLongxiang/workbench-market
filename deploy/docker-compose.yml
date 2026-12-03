@@ -8,6 +8,9 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.market
+      args:
+        WM_BUILD_SHA: ${WM_BUILD_SHA:-}
+        WM_RELEASE_BATCH: ${WM_RELEASE_BATCH:-}
     environment:
       LAYERFS_SERVICE_URL: http://layerfs:8067
       LAYERFS_SERVICE_TOKEN_FILE: /run/secrets/layerfs_service_token

@@ -837,15 +837,15 @@ curl -s -X POST "$REST_BASE/tools/workbench_summary" \
 2. 服务令牌文件：放在仓库外、只给容器读，内容不少于 32 字节，下面命令里的 LAYERFS_TOKEN_FILE 指过去（Compose 以 secret 挂进两个容器，不走环境变量）。
 
 ```bash
-LAYERFS_CONTEXT=<上一步的目录> LAYERFS_TOKEN_FILE=<令牌文件> docker compose -f deploy/docker-compose.yml up -d --build
+WM_BUILD_SHA="$(git rev-parse HEAD)" LAYERFS_CONTEXT=<上一步的目录> LAYERFS_TOKEN_FILE=<令牌文件> docker compose -f deploy/docker-compose.yml up -d --build
 # 打开 http://127.0.0.1:9800（基文件默认仅回环绑定——安全默认）
 ```
 
-两个变量缺一个，Compose 解析就报错。部署要求与发布前检查见 [docs/docker-layerfs-integrated-deployment.md](docs/docker-layerfs-integrated-deployment.md)。
+LayerFS 的两个变量缺一个，Compose 解析就报错。市场镜像构建须传实际构建检出的完整提交 SHA，可选传入发布批次；参数详见下方部署指南。构建阶段用 `gen-build-info.mjs` 生成 `build-info.json`，`build-info.ts` 在启动时读取一次。设置 → 关于与 `/api/health` 使用同一份标识：`version` 为 12 位短 SHA，另带构建时间 `built_at` 和可选 `release_batch`；直接启动源码、未生成文件时为 `dev`。运行时无需设置这两个构建参数。部署要求与发布前检查见 [docs/docker-layerfs-integrated-deployment.md](docs/docker-layerfs-integrated-deployment.md)。
 
 构建要求：Node 镜像内需要有网（npm registry）。内网/离线请换镜像站：
 ```bash
-docker build -f deploy/Dockerfile.market --build-arg NPM_REGISTRY=https://registry.npmmirror.com/ -t market .
+docker build -f deploy/Dockerfile.market --build-arg WM_BUILD_SHA="$(git rev-parse HEAD)" --build-arg NPM_REGISTRY=https://registry.npmmirror.com/ -t market .
 ```
 
 ### 网络模式（重要）
