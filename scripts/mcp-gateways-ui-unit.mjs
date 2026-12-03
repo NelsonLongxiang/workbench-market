@@ -84,6 +84,11 @@ ok('全部正常时不显示提醒（返回 null）',
 // 通俗主文案 vs 折叠技术说明
 ok('页头主文案通俗中文，不含 sha256 / 401 / ADMIN_TOKEN / MCP_GATEWAY 等技术细节',
   !/sha256|401|ADMIN_TOKEN|MCP_GATEWAY/i.test(MCP_HEADER_SUBTITLE + MCP_HEADER_PLAIN));
+ok('页头主文案区分平台免逐会话授权基础操作与需明确授权的业务能力，不做「不开放任何工具」绝对断言',
+  !MCP_HEADER_PLAIN.includes('不开放任何工具')
+  && MCP_HEADER_PLAIN.includes('免逐会话授权')
+  && MCP_HEADER_PLAIN.includes('业务能力')
+  && MCP_HEADER_PLAIN.includes('明确授权'));
 ok('技术细节完整收进折叠说明',
   MCP_TECH_NOTES.some((t) => t.includes('sha256'))
   && MCP_TECH_NOTES.some((t) => t.includes('401'))

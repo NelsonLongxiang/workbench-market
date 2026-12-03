@@ -542,6 +542,8 @@
       "heading": "MCP 网关",
       "testids": [
         "also-in-attention",
+        "mcp-header-plain",
+        "mcp-tech-notes",
         "nav-/",
         "nav-/access",
         "nav-/areas",
