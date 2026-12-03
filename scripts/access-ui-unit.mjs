@@ -2,6 +2,10 @@
 /** 「谁能做什么」页的纯函数单测（web/src/access-view.ts）：状态、范围、期限的说法，待核准卡片，按人排的权限表，矩阵格子，读不到时怎么说。数据都是合成的。 */
 import { ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantActorRaw, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf, pendingGrants, principalName, responsibleOf, roleName, roleUsage, rolesOf, scopeLabel, scopeNotYetEffective, scopeEffectNote, scopeEffectOf, SCOPE_DEPT_NOTE, sourceProblem, statusLabel, tabFromQuery, termLabel, myRolesOf, summaryDo, OTHERS_ONLY_ADMINS, approvalText, approveState, mayReadAccessAdmin, accountsOf, accountTags, accountOrigin, lastLoginLabel, usernameOk, accountsProblem, accountActionProblem, TEMP_PASSWORD_NOTE, passwordFormProblem, hasLocalAccount, localUsernameOf } from '../web/src/access-view.ts';
 import { actorLabel } from '../web/src/people.ts';
+import * as accessView from '../web/src/access-view.ts';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import vm from 'node:vm';
 import { groupAccessGrants, grantOrigin, grantCurrentlyActive } from '../web/src/access-view.ts';
 
 let pass = 0, fail = 0;
@@ -144,7 +148,91 @@ ok('覆盖边界：不猜管理层和自定义角色包含关系，不标未生�
 ok('属主全部也覆盖已有领域负责人，同一主体原始记录仍保留', !uncovered({ role: 'owner' }, { role: 'area-lead', scope: 'area:x', scope_effect: 'area' }));
 ok('停用账号没有当前权限，全部原记录保留', groupAccessGrants(grantsOf({ grants: [rawGrant(1, { principal_id: 'user:off' })] }), summaryPeople, NOW)[0].effective.length === 0);
 ok('过期边界：等于当前时刻已过期，待核准、已收回不是当前权限', !grantCurrentlyActive(rawGrant(1, { expires_at: NOW }), NOW) && !grantCurrentlyActive(rawGrant(1, { status: 'pending' }), NOW) && !grantCurrentlyActive(rawGrant(1, { status: 'revoked' }), NOW) && grantCurrentlyActive(rawGrant(1, { expires_at: NOW + 1 }), NOW));
-ok('来源：账号与唯一的旧身份都对到显示名，渠道单列，不按同名猜账号', J(grantOrigin('user:one', summaryPeople)) === J({ name: '同名', channel: '账号' }) && J(grantOrigin('odoo:one', summaryPeople)) === J({ name: '同名', channel: '历史登录' }) && grantOrigin('odoo:missing', summaryPeople).name === 'missing' && grantOrigin('同名', summaryPeople).channel === '');
+ok('来源：由持久主体取名字，旧标记只作渠道，不按旧登录或同名猜人', J(grantOrigin('user:one', summaryPeople, 'user:one')) === J({ name: '同名', channel: '账号' }) && J(grantOrigin('odoo:one', summaryPeople, 'user:one')) === J({ name: '同名', channel: '历史登录' }) && grantOrigin('odoo:missing', summaryPeople).name === '未记录操作人' && grantOrigin('同名', summaryPeople).channel === '');
 ok('来源：迁移、命令行、口令不冒充个人账号', J(['system:migration', 'cli', 'admin-token'].map(v => grantOrigin(v, summaryPeople))) === J([{ name: '系统', channel: '迁移' }, { name: '本机命令行', channel: '' }, { name: '管理员', channel: '管理口令' }]));
+// Persisted actor A must not become B after the legacy login is reassigned.
+const originPeople = indexPrincipals({ principals: [
+  { id: 'user:operator-a', kind: 'person', display_name: '操作甲', status: 'active' },
+  { id: 'user:operator-b', kind: 'person', display_name: '当前关联乙', status: 'active', identities: [{ provider: 'odoo', external_id: 'reused' }] },
+  { id: 'user:approver-c', kind: 'person', display_name: '核准丙', status: 'active' },
+  { id: 'user:recipient', kind: 'person', display_name: '接收人', status: 'active' },
+] });
+const originGrant = (more = {}) => g(201, 'user:recipient', 'pending', {
+  created_by: 'odoo:reused', created_by_principal: 'user:operator-a', ...more,
+});
+ok('canonical 冲突：持久操作人甲优先，旧登录只提供历史登录渠道',
+  J(grantOrigin('odoo:reused', originPeople, 'user:operator-a')) === J({ name: '操作甲', channel: '历史登录' }));
+ok('仅 canonical：没有旧标记也能显示持久主体',
+  J(grantOrigin(null, originPeople, 'user:operator-a')) === J({ name: '操作甲', channel: '' }));
+ok('canonical 不在名册时保留该主体的退化名字，不沿旧登录认成乙',
+  grantOrigin('odoo:reused', originPeople, 'user:unlisted').name === 'unlisted');
+ok('canonical 缺失、null、空白或坏类型均不从当前登录关联推定历史操作人',
+  [undefined, null, '', '  ', 4, {}].every(value => grantOrigin('odoo:reused', originPeople, value).name === '未记录操作人'));
+const normalizedOrigins = grantsOf({ grants: [originGrant({ created_by_principal: ' user:operator-a ', approved_by_principal: ' user:approver-c ' }), originGrant({ created_by_principal: '', approved_by_principal: 7 }), originGrant({ created_by_principal: null })] });
+ok('grantsOf 归一 canonical 字符串与空值，同时保留旧渠道和其他授予字段',
+  normalizedOrigins[0].created_by_principal === 'user:operator-a' && normalizedOrigins[0].approved_by_principal === 'user:approver-c'
+  && normalizedOrigins[1].created_by_principal === null && normalizedOrigins[1].approved_by_principal === null
+  && normalizedOrigins[2].created_by_principal === null && normalizedOrigins[2].approved_by_principal === null
+  && normalizedOrigins[0].created_by === 'odoo:reused' && normalizedOrigins[0].status === 'pending');
+
+// Execute the real Access JSX and column callbacks. Hooks, UI widgets and loaded state are synthetic;
+// no HTTP, authentication or permission decision is exercised here.
+const ts = createRequire(new URL('../web/package.json', import.meta.url))('typescript');
+const accessPageSource = readFileSync(new URL('../web/src/pages/access/Access.tsx', import.meta.url), 'utf8');
+function accessPageFixture(limited, grant, source = accessPageSource) {
+  const state = {
+    grants: { status: 200, body: { grants: [grant] } },
+    principals: { status: 200, body: { principals: [...originPeople.values()] } },
+    roles: { status: 200, body: { roles: [] } }, matrix: { status: 200, body: { blocks: [], kinds: [], roles: [] } },
+    limited, me: { authenticated: true, principal: 'user:viewer', roles: [] },
+  };
+  let hook = 0;
+  const jsx = (type, props) => ({ type, props: props ?? {} });
+  const modules = {
+    react: { useState: initial => { const n = hook++; return [n === 0 ? state : n === 2 ? false : typeof initial === 'function' ? initial() : initial, () => {}]; }, useEffect() {}, useMemo: fn => fn(), useCallback: fn => fn, useRef: current => ({ current }) },
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    'react-router-dom': { useSearchParams: () => [new URLSearchParams(), () => {}] },
+    antd: { ...Object.fromEntries(['Alert', 'Button', 'Modal', 'Skeleton', 'Table', 'Tag'].map(n => [n, n])), App: {}, Input: { TextArea: 'TextArea' }, Empty: Object.assign(() => null, { PRESENTED_IMAGE_SIMPLE: 'simple' }) },
+    '../../components/WmPage': { default: 'WmPage' }, './AccountsTab': { default: 'AccountsTab' },
+    '../../api': new Proxy({}, { get: () => () => { throw Error('HTTP is outside this fixture'); } }),
+    '../../admin-token': { adminActive: () => false, subscribeAdminToken: () => () => {} },
+    '../../access-view': accessView,
+  };
+  const exports = {};
+  vm.runInNewContext(ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }), {
+    exports, URLSearchParams, Date, require: name => { if (!(name in modules)) throw Error('unexpected import: ' + name); return modules[name]; },
+  });
+  return exports.default();
+}
+function nodes(root) {
+  if (Array.isArray(root)) return root.flatMap(nodes);
+  if (!root || typeof root !== 'object') return [];
+  return [root, ...nodes(root.props?.children)];
+}
+function text(root) {
+  if (Array.isArray(root)) return root.map(text).join('');
+  return root && typeof root === 'object' ? text(root.props?.children) : typeof root === 'string' || typeof root === 'number' ? String(root) : '';
+}
+for (const limited of [true, false]) {
+  const card = nodes(accessPageFixture(limited, originGrant())).find(n => n.type?.name === 'PendingCard');
+  ok((limited ? '本人待核准' : '管理员待核准') + '实际 JSX 调用点把 canonical 操作甲和旧渠道传到卡片', card?.props.by === '操作甲（历史登录）');
+}
+function givenBy(grant) {
+  const page = accessPageFixture(false, grant);
+  const table = nodes(page).find(n => n.props?.['data-testid'] === 'acc-people-table');
+  const group = table.props.dataSource[0];
+  const details = table.props.expandable.expandedRowRender(group);
+  const history = nodes(details).find(n => n.type === 'Table');
+  const column = history.props.columns.find(c => c.title === '谁给的');
+  return text(column.render(undefined, history.props.dataSource[0]));
+}
+ok('谁给的列实际回调：核准 canonical 与核准渠道配对，不用创建人或现关联乙',
+  givenBy(originGrant({ status: 'active', approved_by: 'odoo:reused', approved_by_principal: 'user:approver-c' })) === '核准丙（历史登录）');
+ok('谁给的列实际回调：只有核准 canonical、没有旧核准标记仍显示核准丙',
+  givenBy(originGrant({ status: 'active', approved_by: null, approved_by_principal: 'user:approver-c' })) === '核准丙');
+ok('谁给的列实际回调：没有核准记录时退回创建 canonical', givenBy(originGrant()) === '操作甲（历史登录）');
+ok('无 canonical 的旧记录明确未知操作人，不从当前旧登录关联认人',
+  givenBy(originGrant({ created_by_principal: null, approved_by: 'odoo:reused' })) === '未记录操作人（历史登录）');
+
 console.log(`\naccess-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
