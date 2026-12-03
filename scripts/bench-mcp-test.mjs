@@ -742,6 +742,83 @@ try {
     check(gone.status === 403 && goneRead.isError, '收回这个台上的授予：REST 和 result_read 都取不到', { rest: gone.status, read: goneRead.text.slice(0, 80) });
     await rr.stop();
   }
+
+  console.log('十、#1224 台 MCP 授权页：已收回状态、当前生效汇总与主体显示名');
+  {
+    const u = await boot('ux-1224', { WM_BENCH_VIEWS: 'on' });
+    for (const s of [SESSIONS.admin, SESSIONS.alpha]) await u.call('GET', '/api/auth/viewer', { session: s });
+    const sameU = { origin: `http://${u.host}`, 'sec-fetch-site': 'same-origin' };
+    const mgrU = { headers: { ...REMOTE, ...sameU }, session: SESSIONS.alpha };
+    const adminU = { headers: { ...REMOTE, 'x-admin-token': ADMIN_TOKEN } };
+    const g = await u.call('POST', '/api/grants', { body: { scope: '*', reason: '合成：#1224 验收', principal: 'user:alpha', role: 'management' } });
+    await u.call('POST', `/api/grants/${g.json?.grant?.id}/submit`);
+    await u.call('POST', `/api/grants/${g.json?.grant?.id}/approve`);
+    await u.call('POST', '/api/bench-views', { ...mgrU, body: { slug: 'demo', title: '合成台' } });
+    const mkU = async (name) => { const x = await u.call('POST', '/api/mcp/sessions', { ...adminU, body: { name } }); return { id: x.json?.id, token: x.json?.token, name }; };
+    const S1 = await mkU('sess-1224-a'), S2 = await mkU('sess-1224-b');
+    const effToolsOf = (page, name) => (page?.effective?.find((e) => e.session === name)?.tools ?? []).map((t) => t.tool).sort();
+    const reqOf = (page, id) => page?.requests?.find((q) => q.id === id);
+
+    // 1. 申请两个工具（一读一写）并批准
+    const ask1 = await tool(u, S1.token, 'access_request', { tools: ['dataset_list@bench:demo', 'dataset_append@bench:demo'], reason: '合成：首轮申请读写' });
+    const id1 = ask1.json?.request?.id;
+    const dec1 = await u.call('POST', `/api/bench-views/demo/mcp-requests/${id1}`, { ...mgrU, body: { approve: true, note: '同意首轮' } });
+    const p1 = (await u.call('GET', '/api/bench-views/demo/mcp-grants', mgrU)).json;
+    const callOk1 = await tool(u, S1.token, 'dataset_list', { bench: 'demo' });
+    check(dec1.status === 200 && reqOf(p1, id1)?.status === 'approved' && reqOf(p1, id1)?.revoked_at === null
+      && JSON.stringify(effToolsOf(p1, S1.name)) === '["dataset_append","dataset_list"]'
+      && callOk1.rpcError === null && !callOk1.isError
+      && p1?.names?.actors?.['user:alpha'] === 'Synthetic alpha',
+      '#1224 批准后：申请状态已批准、当前生效与 MCP 放行一致、names.actors 返回显示名', { req: reqOf(p1, id1), eff: effToolsOf(p1, S1.name), actors: p1?.names?.actors });
+
+    // 2. 部分收回（只收回写权限，保留只读）：申请尚未全收回，当前生效仅剩只读
+    await u.call('PUT', '/api/bench-views/demo/mcp-grants', { ...mgrU, body: { session: S1.name, tools: ['dataset_list'], note: '收回写权限' } });
+    const pPartial = (await u.call('GET', '/api/bench-views/demo/mcp-grants', mgrU)).json;
+    const denyWrite = await tool(u, S1.token, 'dataset_append', { bench: 'demo', dataset: 'x', rows: [] });
+    const allowRead = await tool(u, S1.token, 'dataset_list', { bench: 'demo' });
+    check(reqOf(pPartial, id1)?.status === 'approved' && reqOf(pPartial, id1)?.revoked_at === null
+      && JSON.stringify(effToolsOf(pPartial, S1.name)) === '["dataset_list"]'
+      && denyWrite.rpcError === -32601 && allowRead.rpcError === null,
+      '#1224 部分收回：当前生效立刻去掉被收回工具并与实际放行一致，未全收回的申请暂保持已批准', { req: reqOf(pPartial, id1), eff: effToolsOf(pPartial, S1.name) });
+
+    // 3. 全部收回：申请状态变为 revoked，revoked_at 与留痕最后一次收回一致，当前生效清空
+    await u.call('PUT', '/api/bench-views/demo/mcp-grants', { ...mgrU, body: { session: S1.name, tools: [], note: '全部收回' } });
+    const pRev = (await u.call('GET', '/api/bench-views/demo/mcp-grants', mgrU)).json;
+    const lastRevLog = pRev?.log?.find((l) => l.action === 'revoke' && l.tools.includes('dataset_list'));
+    const denyRead = await tool(u, S1.token, 'dataset_list', { bench: 'demo' });
+    check(reqOf(pRev, id1)?.status === 'revoked' && reqOf(pRev, id1)?.revoked_at === lastRevLog?.at && typeof lastRevLog?.at === 'number'
+      && effToolsOf(pRev, S1.name).length === 0 && denyRead.rpcError === -32601,
+      '#1224 全部收回：申请标 revoked 且 revoked_at 与留痕收回时间一致，当前生效为空且 MCP 拒绝', { req: reqOf(pRev, id1), log: lastRevLog, eff: effToolsOf(pRev, S1.name) });
+
+    // 4. 再批准（同一会话重新申请 dataset_append 并批准）：旧申请 #1 保持 revoked，新申请 #2 为 approved，当前生效只含新批准工具
+    const ask2 = await tool(u, S1.token, 'access_request', { tools: ['dataset_append@bench:demo'], reason: '合成：收回后再申请写' });
+    const id2 = ask2.json?.request?.id;
+    await u.call('POST', `/api/bench-views/demo/mcp-requests/${id2}`, { ...mgrU, body: { approve: true, note: '再批准' } });
+    const pRe = (await u.call('GET', '/api/bench-views/demo/mcp-grants', mgrU)).json;
+    const reGrant = pRe?.effective?.find((e) => e.session === S1.name)?.tools?.find((t) => t.tool === 'dataset_append');
+    const callAgain = await tool(u, S1.token, 'dataset_append', { bench: 'demo', dataset: 'missing', rows: [] });
+    check(reqOf(pRe, id1)?.status === 'revoked' && reqOf(pRe, id1)?.revoked_at === lastRevLog?.at
+      && reqOf(pRe, id2)?.status === 'approved' && reqOf(pRe, id2)?.revoked_at === null
+      && JSON.stringify(effToolsOf(pRe, S1.name)) === '["dataset_append"]' && reGrant?.request_id === id2
+      && callAgain.rpcError === null,
+      '#1224 批准→收回→再批准：旧申请仍标已收回及原收回时间，新申请已批准，当前生效与放行一致', { r1: reqOf(pRe, id1), r2: reqOf(pRe, id2), eff: effToolsOf(pRe, S1.name) });
+
+    // 5. 附带只读（report_generate）与前置要求（report_respond 需 report_get）及已吊销会话不入当前生效
+    await u.call('PUT', '/api/bench-views/demo/mcp-grants', { ...mgrU, body: { session: S2.name, tools: ['report_generate', 'report_respond'] } });
+    const pS2 = (await u.call('GET', '/api/bench-views/demo/mcp-grants', mgrU)).json;
+    const s2Eff = effToolsOf(pS2, S2.name);
+    const s2Listed = (await listed(u, S2.token)).filter((n) => n.startsWith('report_')).sort();
+    const s2RespDenied = await tool(u, S2.token, 'report_respond', { bench: 'demo', id: 1, stance: 'agree', reason: 'x' });
+    check(JSON.stringify(s2Eff) === '["report_binding_get","report_dimension_get","report_generate","report_template_get"]'
+      && s2RespDenied.rpcError === -32601 && s2Listed.includes('report_binding_get'),
+      '#1224 当前生效包含 report_generate 附带只读工具，并剔除缺 report_get 而不可用的 report_respond', { s2Eff, s2Listed, respRpc: s2RespDenied.rpcError });
+
+    await u.call('DELETE', `/api/mcp/sessions/${S2.id}`, adminU);
+    const pRevSess = (await u.call('GET', '/api/bench-views/demo/mcp-grants', mgrU)).json;
+    check(effToolsOf(pRevSess, S2.name).length === 0 && pRevSess?.grants?.some((x) => x.session === S2.name && x.revoked === true),
+      '#1224 已吊销会话不再出现在当前生效汇总中', { eff: effToolsOf(pRevSess, S2.name) });
+    await u.stop();
+  }
 } catch (e) {
   fail++; console.log(`  ✗ 中途抛错：${e?.stack ?? e}`);
 } finally {

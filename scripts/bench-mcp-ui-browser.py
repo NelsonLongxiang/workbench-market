@@ -88,7 +88,8 @@ with sync_playwright() as p:
     pg.locator('[data-testid=bench-mcp-confirm]').click()
     pg.wait_for_function(f"() => document.querySelectorAll('[data-testid=bench-mcp-pending] tr[data-row-key]').length === 2")
     done = pg.locator('[data-testid=bench-mcp-done]'); d1 = row(done, IDS[0]).inner_text()
-    check('批准后：从待批里挪到办过的，状态已批准、谁定的、留的那句', '已批准' in d1 and 'user:alpha' in d1 and '合成：同意' in d1, d1)
+    actor_el = row(done, IDS[0]).locator('[data-testid=bench-mcp-actor]').first
+    check('批准后：从待批里挪到办过的，状态已批准、谁定的显示名字（原始主体放悬停）、留的那句', '已批准' in d1 and 'Synthetic alpha' in d1 and 'user:alpha' not in d1 and actor_el.get_attribute('title') == 'user:alpha' and '合成：同意' in d1, (d1, actor_el.get_attribute('title')))
     g = pg.locator('[data-testid=bench-mcp-grant][data-session=sess-ui]')
     srcs = {g.locator('[data-testid=bench-mcp-grant-tool]').nth(i).get_attribute('data-tool'): g.locator('[data-testid=bench-mcp-grant-tool]').nth(i).inner_text() for i in range(g.locator('[data-testid=bench-mcp-grant-tool]').count())}
     check('现有授予：两个工具都在，标着「批准申请 #编号」（和直接授予分得开）', set(srcs) == {'dataset_list', 'dataset_append'} and all(f'批准申请 #{IDS[0]}' in v for v in srcs.values()), srcs)
