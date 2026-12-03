@@ -167,6 +167,52 @@ export function grantRows(grants: Grant[], byId: Map<string, Principal>): Grant[
   return [...grants].sort((a, b) => principalName(a.principal_id, byId).localeCompare(principalName(b.principal_id, byId), 'zh-CN')
     || order(a.status) - order(b.status) || b.id - a.id);
 }
+/** 人员概览只压缩显示，不参与判权。仅认当前仍有效的「属主 · 全部」覆盖；
+ *  不猜管理层、自定义角色、领域和旧部门之间的包含关系，也不隐藏期限更长的授予。 */
+export interface AccessGroup {
+  principal_id: string; kind: PrincipalKind | 'unknown'; grants: Grant[]; effective: Grant[]; covered: Map<number, number>;
+}
+export function grantCurrentlyActive(g: Grant, now: number): boolean {
+  return g.status === 'active' && (g.expires_at === null || Number.isFinite(g.expires_at) && g.expires_at > now);
+}
+export function groupAccessGrants(grants: Grant[], people: Map<string, Principal>, now: number): AccessGroup[] {
+  const grouped = new Map<string, Grant[]>();
+  for (const g of grantRows(grants, people)) {
+    const list = grouped.get(g.principal_id);
+    if (list) list.push(g); else grouped.set(g.principal_id, [g]);
+  }
+  return [...grouped].map(([principal_id, rows]) => {
+    const p = people.get(principal_id);
+    const active = p?.status === 'disabled' ? [] : rows.filter(g => grantCurrentlyActive(g, now));
+    const owners = active.filter(g => g.role === 'owner' && g.scope === '*' && scopeEffectOf(g) === 'all')
+      .sort((a, b) => (b.expires_at ?? Infinity) - (a.expires_at ?? Infinity) || a.id - b.id);
+    const covered = new Map<number, number>();
+    for (const g of active) {
+      if (!['owner', 'member', 'guest', 'admin', 'management', 'dept-lead', 'dept-member', 'area-member', 'area-lead', 'area-spec', 'area-report'].includes(g.role) || scopeEffectOf(g) === 'none') continue;
+      const owner = owners.find(o => o.id !== g.id && (o.expires_at === null || g.expires_at !== null && o.expires_at >= g.expires_at)
+        && (g.role !== 'owner' || owners.indexOf(o) < owners.indexOf(g)));
+      if (owner) covered.set(g.id, owner.id);
+    }
+    return { principal_id, kind: p?.kind ?? 'unknown', grants: rows,
+      effective: active.filter(g => !covered.has(g.id)).sort((a, b) => (a.role === 'owner' ? 0 : 1) - (b.role === 'owner' ? 0 : 1) || a.id - b.id), covered };
+  });
+}
+
+/** 明确匹配主体标识，再核旧提供方身份；同名账号不合并，不把口令和 CLI 冒认为某个人。 */
+export function grantOrigin(raw: unknown, people: Map<string, Principal>): { name: string; channel: string } {
+  const value = String(raw ?? '').trim();
+  if (people.has(value)) return { name: principalName(value, people), channel: '账号' };
+  if (value === 'cli') return { name: '本机命令行', channel: '' };
+  if (value === 'admin-token') return { name: '管理员', channel: '管理口令' };
+  if (value === 'system:migration') return { name: '系统', channel: '迁移' };
+  if (value.startsWith('odoo:')) {
+    const login = value.slice(5);
+    const matches = [...people.values()].filter(p => p.identities?.some(i => i.provider === 'odoo' && i.external_id === login));
+    return { name: matches.length === 1 ? principalName(matches[0].id, people) : login || '历史账号', channel: '历史登录' };
+  }
+  return { name: value.replace(/^(user|human|mcp|seat):/, '') || '—', channel: '' };
+}
+
 /** 负责人：不是人的主体挂在谁名下；人自己就是「本人」 */
 export function responsibleOf(id: string, byId: Map<string, Principal>): string {
   const p = byId.get(id);
