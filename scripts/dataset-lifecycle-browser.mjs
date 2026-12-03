@@ -8,6 +8,7 @@
  * 身份用合成的（identity-fake-provider）。隔离目录 tmp/dataset-lifecycle-ui-*，跑完清掉。需先 pnpm --filter web build。
  */
 import { pythonBin } from './python-bin.mjs';
+import { legacySeed } from './lib/legacy-dept-seed.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -51,7 +52,13 @@ try {
   for (const s of [SESSIONS.alpha, SESSIONS.beta]) await call('GET', '/api/auth/viewer', { session: s });
   const g = await call('POST', '/api/grants', { body: { principal: 'user:alpha', role: 'management', scope: '*', reason: '合成：#1015 页面' } });
   await call('POST', `/api/grants/${g.json?.grant?.id}/submit`); const ga = await call('POST', `/api/grants/${g.json?.grant?.id}/approve`);
-  const reg = await call('POST', '/api/bench-views', { ...mgr, body: { slug: 'demo', title: '合成·示例台' } });
+  const seed = legacySeed(join(TMP, 'data', 'workbench-market.db'));
+  seed.department('sales', '合成部门');
+  seed.grant('user:beta', 'management', 'dept:sales');
+  const card = await call('POST', '/api/workbenches', { body: { name: '合成·示例台', url: 'http://127.0.0.1:9/', type: 'web' } });
+  if (card.status !== 201 || !Number.isInteger(card.json?.id)) throw new Error('synthetic card setup failed');
+  const cardId = card.json.id;
+  const reg = await call('POST', '/api/bench-views', { ...mgr, body: { slug: 'demo', title: '合成·示例台', department: 'sales', workbench_id: cardId } });
   const def = { title: '订单', key: ['id'], columns: [{ name: 'id', type: 'integer', label: '编号' }, { name: 'region', type: 'text', label: '地区' }] };
   const d1 = await call('PUT', '/api/bench-views/demo/datasets/old_orders', { ...mgr, body: { ...def, title: '旧订单' } });
   const d2 = await call('PUT', '/api/bench-views/demo/datasets/used_orders', { ...mgr, body: { ...def, title: '在用订单' } });
@@ -59,8 +66,14 @@ try {
   const view = await call('PUT', '/api/bench-views/demo/view', { ...mgr, body: { base: 0, note: '合成：引用 used_orders', doc: { title: '台', views: [{ key: 'v', title: '总览', blocks: [{ type: 'table', query: { dataset: 'used_orders', sort: [{ col: 'id' }] } }] }] } } });
   check(ga.status === 200 && reg.status === 201 && d1.status === 200 && d2.status === 200 && rows.status === 200 && view.status === 200,
     '（准备）alpha 管理层、台、两个数据集、两行数据、视图引用 used_orders', { ga: ga.status, reg: reg.status, d1: d1.status, d2: d2.status, rows: rows.status, view: view.status });
+  const path = '/api/bench-views/' + cardId + '/entry';
+  const ordinary = await call('GET', path, mgr);
+  const enabled = await call('GET', path + '?include=dataset_lifecycle', mgr);
+  const scoped = await call('GET', path + '?include=dataset_lifecycle', { ...mgr, session: SESSIONS.beta });
+  check(ordinary.status === 200 && !Object.hasOwn(ordinary.json.can, 'dataset_lifecycle') && enabled.status === 200 && enabled.json?.can?.dataset_lifecycle === true && scoped.status === 200 && scoped.json?.can?.dataset_lifecycle === false,
+    '入口按需返回现有生命周期许可，普通应答不变、部门范围不获许可');
   const cfg = join(TMP, 'browser.json');
-  writeFileSync(cfg, JSON.stringify({ base, bench: 'demo', session_alpha: SESSIONS.alpha, session_beta: SESSIONS.beta, shots: process.env.DATASET_SHOTS ?? '' }));
+  writeFileSync(cfg, JSON.stringify({ base, bench: 'demo', card_id: cardId, session_alpha: SESSIONS.alpha, session_beta: SESSIONS.beta, shots: process.env.DATASET_SHOTS ?? '' }));
   const py = spawn(pythonBin(), ['scripts/dataset-lifecycle-browser.py', cfg], { stdio: 'inherit' });
   const pyCode = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
 

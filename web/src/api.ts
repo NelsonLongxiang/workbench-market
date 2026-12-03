@@ -485,7 +485,7 @@ export async function exportBenchTable(bench: string, target: TableContext): Pro
 export const listBenchViews = () => benchViewsGet('/api/bench-views');
 export const getBenchViewDoc = (bench: string) => benchViewsGet(`/api/bench-views/${encodeURIComponent(bench)}/view`);
 /** 视图台页面的入口：ref 写卡片 id 或台标识。200 时 body 是 BenchEntry；读不到的、不存在的、没开台库的、还没有视图描述的都是同一个 404（页面照原来的方式打开卡片）；没登录 401 */
-export type BenchEntry = { bench: { slug: string; title: string; workbench_id: number | null; /** 卡片现在的名字：只给能改名的人；没有对应卡片是 null */ card_title?: string | null }; version: number; title: string; default_view: string; views: { key: string; title: string; report_only?: boolean }[]; has_report_only?: boolean; can: { rename: boolean; /** 能进这个台的 MCP 管理页（#904） */ mcp: boolean; /** 能批台上的 MCP 申请 */ mcp_decide: boolean; /** 能看这个台的报告（报告第 1 步 PR D） */ reports: boolean; /** 能对报告回应 */ respond: boolean; /** 能管理这个台的视图，可切换「显示全部（含取数块）」（#1237） */ manage_views?: boolean } };
+export type BenchEntry = { bench: { slug: string; title: string; workbench_id: number | null; /** 卡片现在的名字：只给能改名的人；没有对应卡片是 null */ card_title?: string | null }; version: number; title: string; default_view: string; views: { key: string; title: string; report_only?: boolean }[]; has_report_only?: boolean; can: { rename: boolean; /** 能进这个台的 MCP 管理页（#904） */ mcp: boolean; /** 能批台上的 MCP 申请 */ mcp_decide: boolean; /** 能看这个台的报告（报告第 1 步 PR D） */ reports: boolean; /** 能对报告回应 */ respond: boolean; /** 能管理这个台的视图，可切换「显示全部（含取数块）」（#1237） */ manage_views?: boolean; /** 能进入数据集退役与恢复页 */ dataset_lifecycle?: boolean } };
 /** #1086 改台对应的卡片：PUT /api/bench-views/<台标识>/workbench { workbench_id }，null 是去掉对应；只有管理层（和改台名同一个判法）。返回状态码和应答体；断网当状态码 0 */
 export async function linkBenchCard(slug: string, workbenchId: number | null): Promise<{ status: number; body: unknown }> {
   try {
@@ -502,7 +502,7 @@ export async function renameBenchTitle(ref: string | number, body: { title?: str
 }
 /** 台上的报告（报告第 1 步 PR D）：清单、一份、回应。返回状态码和应答体，页面据此给说法；断网当状态码 0 */
 export type ReportStance = 'agree' | 'dispute' | 'supplement';
-export type ReportListItem = { id: number; dimension_id: string; template_version: number; binding_version: number; subject: string; subject_name?: string; content_sha256: string; producer: string; producer_kind: 'human' | 'ai'; supersedes: number | null; superseded_by: number | null; created_at: number };
+export type ReportListItem = { id: number; dimension_id: string; template_version: number; binding_version: number; subject: string; subject_name?: string; content_sha256: string; producer: string; producer_kind: 'human' | 'ai'; supersedes: number | null; superseded_by: number | null; created_at: number; archived?: boolean; archived_at?: number; archived_by?: string; archive_reason?: string };
 export type ReportResponse = { id: number; report_id: number; claim_key: string; stance: ReportStance; reason: string; responder: string; responder_kind: 'human' | 'ai'; position: string; supersedes: number | null; created_at: number; mine?: boolean };
 export type ReportClaim = { claim_key: string; kind: string; text: string; basis: { slot: string; key: (string | number | boolean)[] }[]; responses: ReportResponse[]; open_dispute: boolean };
 export type ReportNode = { id: string; type: string; display_text?: string; /** 图片节点：冻结的链接、替代文字、图的 sha256 */ src?: string; alt?: string; sha256?: string; title?: string; content?: string; children?: ReportNode[]; columns?: number[]; component?: string; props?: Record<string, unknown>; data?: { columns: { name: string; type: string; label?: string }[]; rows: Record<string, unknown>[] } };
@@ -521,8 +521,16 @@ export type ReportNames = {
   sources: { slot: string; view: string | null; block: string | null }[];
 };
 export type ReportListNames = { dimensions: Record<string, string | null>; actors: Record<string, string | null> };
+export type ReportArchiveMode = 'active' | 'archived' | 'all';
+export type ReportSubjectNameEntry = { subject: string; display_name: string; updated_by: string; updated_at: number };
 const reportsBase = (ref: string | number) => `/api/bench-views/${encodeURIComponent(String(ref))}/reports`;
-export const listBenchReports = (ref: string | number, subject?: string) => benchViewsGet(reportsBase(ref) + (subject ? `?subject=${encodeURIComponent(subject)}` : ''));
+export const listBenchReports = (ref: string | number, subject?: string, archived?: ReportArchiveMode) => {
+  const q = new URLSearchParams();
+  if (subject) q.set('subject', subject);
+  if (archived && archived !== 'active') q.set('archived', archived);
+  const qs = q.toString();
+  return benchViewsGet(reportsBase(ref) + (qs ? `?${qs}` : ''));
+};
 export const getBenchReport = (ref: string | number, id: number, signal?: AbortSignal) => benchViewsGet(`${reportsBase(ref)}/${id}`, signal);
 export async function respondBenchReport(ref: string | number, id: number, body: { claim_key?: string; stance: string; reason: string; supersedes?: number }): Promise<{ status: number; body: unknown }> {
   try {
@@ -530,16 +538,30 @@ export async function respondBenchReport(ref: string | number, id: number, body:
     return { status: r.status, body: await r.json().catch(() => null) };
   } catch { return { status: 0, body: null }; }
 }
+export async function archiveBenchReport(ref: string | number, id: number, archived: boolean, reason?: string): Promise<{ status: number; body: unknown }> {
+  try {
+    const r = await fetch(`${reportsBase(ref)}/${id}/archive`, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ archived, ...(reason ? { reason } : {}) }) });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  } catch { return { status: 0, body: null }; }
+}
+export const getReportSubjectNames = (ref: string | number) => benchViewsGet(`/api/bench-views/${encodeURIComponent(String(ref))}/report-subject-names`);
+export async function putReportSubjectNames(ref: string | number, names: Record<string, string | null>): Promise<{ status: number; body: unknown }> {
+  try {
+    const r = await fetch(`/api/bench-views/${encodeURIComponent(String(ref))}/report-subject-names`, { method: 'PUT', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ names }) });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  } catch { return { status: 0, body: null }; }
+}
 /** 报告审阅：台共享列与流程状态；能力与并发判定由服务端提供。 */
 export type ReviewColumn = { id: string; name: string; position: number };
-export type ReviewCard = { dimension_id: string; subject: string; report_id: number; column_id: string; corrected: boolean; moved_at: number | null; moved_by: string | null; subject_name?: string; producer: string; producer_kind: string; created_at: number };
-export type ReviewPage = { columns: ReviewColumn[]; cards: ReviewCard[]; updated_at: number; names: ReportListNames; can: { move: boolean; edit_columns: boolean } };
+export type ReviewCard = { dimension_id: string; subject: string; report_id: number; column_id: string; corrected: boolean; moved_at: number | null; moved_by: string | null; subject_name?: string; producer: string; producer_kind: string; created_at: number; archived?: boolean; archived_at?: number; archived_by?: string; archive_reason?: string };
+export type ReviewPage = { columns: ReviewColumn[]; cards: ReviewCard[]; updated_at: number; archived_count?: number; names: ReportListNames; can: { move: boolean; edit_columns: boolean } };
 export type ReviewEvent = { id: number; dimension_id: string; subject: string; from_column: string; to_column: string; report_id: number; actor: string; at: number; cause: string };
 export type ReviewEvents = { events: ReviewEvent[]; names: ReportListNames };
 export type ReviewMove = { dimension: string; subject: string; report_id: number; to_column: string; from_column: string };
 export type ReviewColumnDraft = { id?: string; name: string };
 const reviewBase = (ref: string | number) => '/api/bench-views/' + encodeURIComponent(String(ref)) + '/report-review';
-export const getReportReview = (ref: string | number) => benchViewsGet(reviewBase(ref));
+export const getReportReview = (ref: string | number, archived?: ReportArchiveMode) =>
+  benchViewsGet(reviewBase(ref) + (archived && archived !== 'active' ? `?archived=${encodeURIComponent(archived)}` : ''));
 export const getReportReviewEvents = (ref: string | number) => benchViewsGet(reviewBase(ref) + '/events');
 async function reviewWrite(ref: string | number, path: string, method: string, body: unknown): Promise<{ status: number; body: unknown }> {
   try {
@@ -584,7 +606,7 @@ export async function datasetLifecyclePost(bench: string, name: string, action: 
     return { status: r.status, body: await r.json().catch(() => null) };
   } catch { return { status: 0, body: null }; }
 }
-export const getBenchEntry = (ref: string | number) => benchViewsGet(`/api/bench-views/${encodeURIComponent(String(ref))}/entry`) as Promise<{ status: number; body: BenchEntry | { error?: string } | null }>;
+export const getBenchEntry = (ref: string | number, includeDatasetLifecycle = false) => benchViewsGet(`/api/bench-views/${encodeURIComponent(String(ref))}/entry${includeDatasetLifecycle ? '?include=dataset_lifecycle' : ''}`) as Promise<{ status: number; body: BenchEntry | { error?: string } | null }>;
 /** 视图台页面上交表单：路径写卡片 id。返回状态码和应答体（出错时带 error、message），让表单说原因；断网当状态码 0 */
 export async function submitBenchForm(ref: string | number, req: { view: string; block: number; version: number; values: Record<string, unknown> }): Promise<{ status: number; body: unknown }> {
   try {

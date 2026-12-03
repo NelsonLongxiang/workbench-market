@@ -33,7 +33,7 @@ import { checkBenchRequest, decideBenchRequest, listBenchMcp, setBenchGrants } f
 import { personalTokenAuditName, personalTokenOf } from './owner-personal-tokens.ts';
 import { viaBegin, viaSettle } from '../attention-via.ts';
 import { assertBenchBinding, renderBenchView } from '../services/bench-render.ts';
-import { bindReport, generateReport, listReports, readReport, respondReport, SUBJECT_RE, actorName, producerName, dimensionName } from '../services/bench-report.ts';
+import { bindReport, generateReport, listReports, readReport, respondReport, SUBJECT_RE, actorName, producerName, dimensionName, archiveFilterOf, archivedMap, listSubjectNames, setReportArchive, subjectNameMap, upsertSubjectNames } from '../services/bench-report.ts';
 import { fetchImage, ImageError, viewRefersImage } from '../bench-image.ts';
 import { imageNodesOf } from '../services/report-compile.ts';
 import { createHash } from 'node:crypto';
@@ -183,6 +183,8 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   const may = canBenchAction;
   /** 能不能改台名（#905）：PUT /title 拒不拒、入口给不给 can.rename，都只问这一处——页面的按钮和接口不会一个说能一个说不能 */
   const mayRename = (actor: JudgedActor): boolean => everywhere(actor, 'bench-store.bench-link');
+  const mayUseLifecycle = (actor: JudgedActor, action: string): boolean =>
+    actor.type === 'principal' && actor.kind === 'person' && actor.status === 'active' && everywhere(actor, action);
 
   benchMcpDecider = async (req, res, bench) => {
     if (!deps.on) { res.status(404).json({ error: 'bench_views_off' }); return null; }
@@ -333,7 +335,15 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
       ...(hasReportOnly ? { has_report_only: true } : {}),
       // 页面据此决定出不出「改名」按钮、「MCP 授权」入口和上面的批准驳回（#904）、「报告」按钮和报告上的回应框（报告第 1 步 PR D）、「显示全部（含取数块）」切换（#1237）；
       // 和对应接口是同一个判法（PUT /title、mayRename / may）
-      can: { rename, mcp: may(actor, 'bench-store.mcp-list', bench), mcp_decide: may(actor, 'bench-store.mcp-decide', bench), reports: may(actor, 'bench-store.report-read', bench), respond: may(actor, 'bench-store.report-respond', bench), manage_views: manageViews },
+      can: {
+        rename,
+        mcp: may(actor, 'bench-store.mcp-list', bench),
+        mcp_decide: may(actor, 'bench-store.mcp-decide', bench),
+        reports: may(actor, 'bench-store.report-read', bench),
+        respond: may(actor, 'bench-store.report-respond', bench),
+        manage_views: manageViews,
+        ...(req.query.include === 'dataset_lifecycle' ? { dataset_lifecycle: mayUseLifecycle(actor, 'bench-store.dataset-lifecycle-precheck') } : {}),
+      },
     });
   }));
 
@@ -354,12 +364,34 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     } catch (e) { fail(res, e); }
   });
   app.get('/api/bench-views/:bench/report-review', { action: 'bench-store.report-read', kind: 'read', statusNotVerdict: NOT_VERDICT }, reviewOn('bench-store.report-read', async (req, s, actor, bench, fence) => {
-    if (Object.keys(req.query).length) throw new BenchError('invalid', '审阅看板读取不收查询参数');
+    const extraKeys = Object.keys(req.query).filter((k) => k !== 'archived');
+    if (extraKeys.length) throw new BenchError('invalid', '审阅看板读取不收查询参数');
+    const archMode = archiveFilterOf((req.query as Record<string, unknown>).archived);
     const out = await s.reportReviewGet(Date.now(), fence);
-    return { ...out, names: {
-      dimensions: Object.fromEntries([...new Set(out.cards.map(c => c.dimension_id))].map(d => [d, dimensionName(d)])),
-      actors: Object.fromEntries([...new Set(out.cards.flatMap(c => [c.producer, ...(c.moved_by ? [c.moved_by] : [])]))].map(a => [a, producerName(a, bench)])),
-    }, can: { move: may(actor, 'bench-store.report-respond', bench), edit_columns: may(actor, 'bench-store.view-put', bench) } };
+    const subjMap = subjectNameMap(bench.slug);
+    const archMap = archivedMap(bench.slug);
+    const archivedCount = out.cards.filter((c) => archMap.has(c.report_id)).length;
+    const cards = out.cards
+      .filter((c) => (archMode === 'all' ? true : archMode === 'archived' ? archMap.has(c.report_id) : !archMap.has(c.report_id)))
+      .map((c) => {
+        const subjectName = c.subject_name ?? subjMap.get(c.subject);
+        const arch = archMap.get(c.report_id);
+        return {
+          ...c,
+          ...(subjectName ? { subject_name: subjectName } : {}),
+          ...(arch ? { archived: true as const, archived_at: arch.archived_at, archived_by: arch.archived_by, ...(arch.reason ? { archive_reason: arch.reason } : {}) } : {}),
+        };
+      });
+    return {
+      ...out,
+      cards,
+      ...(archivedCount > 0 ? { archived_count: archivedCount } : {}),
+      names: {
+        dimensions: Object.fromEntries([...new Set(cards.map(c => c.dimension_id))].map(d => [d, dimensionName(d)])),
+        actors: Object.fromEntries([...new Set(cards.flatMap(c => [c.producer, ...(c.moved_by ? [c.moved_by] : [])]))].map(a => [a, producerName(a, bench)])),
+      },
+      can: { move: may(actor, 'bench-store.report-respond', bench), edit_columns: may(actor, 'bench-store.view-put', bench) },
+    };
   }));
   app.post('/api/bench-views/:bench/report-review/moves', { action: 'bench-store.report-respond', kind: 'write', statusNotVerdict: NOT_VERDICT }, reviewOn('bench-store.report-respond', (req, s, actor, _bench, fence) =>
     s.reportReviewMove(req.body, auditActor(req, idOf(actor)), Date.now(), fence)));
@@ -410,7 +442,7 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   const lifecycleActor = async (req: express.Request, res: express.Response, action: string): Promise<{ id: string } | null> => {
     const actor = await who(req, res);
     if (!actor) return null;
-    if (actor.type !== 'principal' || actor.kind !== 'person' || actor.status !== 'active' || !everywhere(actor, action)) return forbid(res);
+    if (actor.type !== 'principal' || !mayUseLifecycle(actor, action)) return forbid(res);
     return { id: actor.id };
   };
   const lifecyclePrecheck = (lifecycle: 'retire' | 'restore') => wrap(async (req, res) => {
@@ -475,7 +507,18 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   }));
   app.get('/api/bench-views/:bench/reports', { action: 'bench-store.report-read', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.report-read', (req, _res, s) => {
     const q = req.query as Record<string, unknown>;
-    return listReports(s, { dimension: q.dimension, subject: q.subject, limit: qint(q.limit, 'limit') });
+    return listReports(s, { dimension: q.dimension, subject: q.subject, limit: qint(q.limit, 'limit'), archived: q.archived });
+  }));
+  app.get('/api/bench-views/:bench/report-subject-names', { action: 'bench-store.report-read', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.report-read', async (req, _res, s) => {
+    if (Object.keys(req.query).length) throw new BenchError('invalid', '对象显示名读取不收查询参数');
+    return { bench: s.slug, names: listSubjectNames(s.slug) };
+  }));
+  app.put('/api/bench-views/:bench/report-subject-names', { action: 'bench-store.view-put', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.view-put', async (req, _res, s, actor) => {
+    const out = upsertSubjectNames(s.slug, req.body, auditActor(req, actor), Date.now());
+    return { ok: true, ...out };
+  }));
+  app.post('/api/bench-views/:bench/reports/:id/archive', { action: 'bench-store.report-respond', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.report-respond', (req, _res, s, actor) => {
+    return setReportArchive(s, qint(req.params.id, '报告编号'), req.body, auditActor(req, actor), Date.now());
   }));
   app.get('/api/bench-views/:bench/reports/:id', { action: 'bench-store.report-read', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.report-read', (req, _res, s, actor) => {
     const id = qint(req.params.id, '报告编号');
@@ -490,12 +533,14 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     try {
       const subject = req.params.subject;
       if (typeof subject !== 'string' || !SUBJECT_RE.test(subject)) throw new BenchError('invalid', 'subject 要写成「种类:标识」，比如 item:123');
-      const limit = qint((req.query as Record<string, unknown>).limit, 'limit');
+      const q = req.query as Record<string, unknown>;
+      const limit = qint(q.limit, 'limit');
+      const archived = archiveFilterOf(q.archived);
       const benches: Array<{ bench: { slug: string; title: string } } & Awaited<ReturnType<typeof listReports>>> = [];
       for (const b of listBenches()) {
         if (!may(actor, 'bench-store.report-read', b) || !benchStoreExists(b.slug)) continue;
         let got: Awaited<ReturnType<typeof listReports>>;
-        try { got = await listReports(await benchStore(b.slug), { subject, limit }); }
+        try { got = await listReports(await benchStore(b.slug), { subject, limit, archived }); }
         catch (e) { if (e instanceof BenchError && e.code === 'conflict') continue; throw e; } // 这个台正在删：当它不在
         if (got.reports.length) benches.push({ bench: { slug: b.slug, title: b.title }, ...got });
       }

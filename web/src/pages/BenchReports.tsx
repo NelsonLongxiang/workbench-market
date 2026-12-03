@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Empty, Image, Input, Radio, Result, Skeleton, Tag } from 'antd';
 import { FileTextOutlined } from '@ant-design/icons';
-import { getBenchEntry, getBenchReport, listBenchReports, respondBenchReport, type BenchEntry, type ReportListItem, type ReportListNames, type ReportNames, type ReportNode, type ReportRead, type ReportResponse } from '../api';
+import { archiveBenchReport, getBenchEntry, getBenchReport, listBenchReports, respondBenchReport, type BenchEntry, type ReportListItem, type ReportListNames, type ReportNames, type ReportNode, type ReportRead, type ReportResponse } from '../api';
 import { entryOutcome } from '../bench-page-view';
 import UseTopBar from '../components/UseTopBar';
 import ReportReviewList from '../components/ReportReviewList';
@@ -71,7 +71,7 @@ function SubjectReports({ cardId, subject, entry }: { cardId: string; subject: s
   const [s, setS] = useState<Load<{ ids: number[]; name?: string }>>({ phase: 'loading' });
   useEffect(() => {
     let live = true;
-    void listBenchReports(cardId, subject).then((r) => {
+    void listBenchReports(cardId, subject, 'all').then((r) => {
       if (!live) return;
       const list = (r.body as { reports?: ReportListItem[] } | null)?.reports;
       setS(r.status === 200 && Array.isArray(list) ? { phase: 'ok', data: { ids: headsOf(list).map((d) => d.head.id), name: list.find((r) => r.subject_name)?.subject_name } } : { phase: 'error', text: reportError(r.status, r.body) });
@@ -96,12 +96,22 @@ function OneReport({ cardId, reportId, entry, column }: { cardId: string; report
   const [s, setS] = useState<Load<ReportRead>>({ phase: 'loading' });
   // 刚交上去的那条回应：高亮一下、滚到它那里
   const [fresh, setFresh] = useState<number | null>(null);
+  const [archBusy, setArchBusy] = useState(false);
+  const [archErr, setArchErr] = useState('');
   const article = useRef<HTMLElement>(null);
   const load = useCallback(async () => {
     const r = await getBenchReport(cardId, reportId);
     const body = r.body as ReportRead | null;
     setS(r.status === 200 && body?.report ? { phase: 'ok', data: body } : { phase: 'error', text: reportError(r.status, r.body) });
   }, [cardId, reportId]);
+  const toggleArchive = useCallback(async (archived: boolean) => {
+    setArchBusy(true); setArchErr('');
+    try {
+      const r = await archiveBenchReport(cardId, reportId, archived);
+      if (r.status === 200) await load();
+      else setArchErr(reportError(r.status, r.body));
+    } finally { setArchBusy(false); }
+  }, [cardId, reportId, load]);
   useEffect(() => { setS({ phase: 'loading' }); void load(); }, [load]);
   // #1099 单看一份时：章节带锚点，打开带 #<章节键> 的地址定位到那一节（并排看时几份的章节键会重，不给锚点）
   useAnchorJump(s.phase === 'ok' && !column, `r${reportId}`);
@@ -130,8 +140,11 @@ function OneReport({ cardId, reportId, entry, column }: { cardId: string; report
         {rep.supersedes !== null ? <div className="wm-rp-meta" data-testid="report-supersedes">更正了 <Link to={`${base}?report=${rep.supersedes}`}>报告 #{rep.supersedes}</Link></div> : null}
         <div className="wm-rp-status">
           <Tag color={d.open_disputes > 0 ? 'error' : 'success'} data-testid="report-open-disputes">{d.open_disputes > 0 ? `未处理的反驳 ${d.open_disputes} 处` : '没有未处理的反驳'}</Tag>
+          {rep.archived ? <Tag data-testid="report-archived-tag">历史归档</Tag> : null}
+          {canRespond ? <Button size="small" loading={archBusy} onClick={() => void toggleArchive(!rep.archived)} data-testid="report-archive-toggle">{rep.archived ? '恢复为现行' : '标为历史归档'}</Button> : null}
           {gateText(d.gate) ? <span className="wm-rp-meta" data-testid="report-gate">{gateText(d.gate)}</span> : null}
         </div>
+        {archErr ? <Alert type="warning" showIcon message={archErr} data-testid="report-archive-err" /> : null}
       </header>
       <div className="wm-rp-body"><Nodes nodes={rep.body.body} level={1} img={{ bench: entry.bench.slug, report: rep.id }} anchors={!column} /></div>
       <footer className="wm-rp-meta wm-rp-sources" data-testid="report-sources">

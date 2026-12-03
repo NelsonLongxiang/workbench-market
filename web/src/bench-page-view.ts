@@ -39,7 +39,7 @@ export function asEntry(body: unknown): BenchEntry | null {
     views,
     ...(hasReportOnly ? { has_report_only: true } : {}),
     // 能不能改台名：服务端说是 true 才算（缺了、写法不对都当不能，按钮不出）
-    // MCP 管理页（#904）、报告（PR D）、显示全部取数块（#1237）：同样只认 true
+    // MCP 管理页（#904）、报告（PR D）、显示全部取数块（#1237）、数据集退役与恢复（#1015）：同样只认 true
     can: {
       rename,
       mcp: (b.can as { mcp?: unknown } | undefined)?.mcp === true,
@@ -47,6 +47,7 @@ export function asEntry(body: unknown): BenchEntry | null {
       reports: (b.can as { reports?: unknown } | undefined)?.reports === true,
       respond: (b.can as { respond?: unknown } | undefined)?.respond === true,
       ...(manageViews ? { manage_views: true } : {}),
+      dataset_lifecycle: (b.can as { dataset_lifecycle?: unknown } | undefined)?.dataset_lifecycle === true,
     },
   };
 }

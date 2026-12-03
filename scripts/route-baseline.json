@@ -95,7 +95,8 @@
       "title": "工作台市场 · workbench-market",
       "heading": "谁能做什么",
       "testids": [
-        "acc-grant-status",
+        "acc-people-table",
+        "acc-summary-grant",
         "acc-tab-accounts",
         "acc-tab-people",
         "acc-tab-roles",
