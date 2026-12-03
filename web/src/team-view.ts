@@ -21,6 +21,8 @@ export interface Member {
   seat: string; seat_id: string; name: string; role: string; online: boolean; router: boolean;
   assigned_to: Person | null; active_items: number | null; queued: number;
 }
+export interface TeamArea { id: string; name: string; primary: boolean; status?: string }
+export interface AreaOption { id: string; name: string; status: string }
 export interface Team {
   host: string; team: string; name: string; status: TeamStatus | string; in_roster: boolean;
   /** 节点的名字（服务端给了才有）；节点的标识（host）是内部代号，页面不显示 */
@@ -33,9 +35,14 @@ export interface Team {
   roster_stale_for: number | null;
   /** 所挂部门上写着负责人、但他还没有这个部门的拍板授予（待属主放行）：不在 leads 里，不算负责人 */
   lead_pending_grant: Person | null;
-  department: { id: string; name: string } | null; leads: Lead[]; router: Member | null; members: Member[];
+  department: { id: string; name: string } | null;
+  /** 团队挂载的全部领域（主领域在前，其余为协作领域） */
+  areas: TeamArea[];
+  /** 在协作领域分组下展示时为真；主领域分组下为假 */
+  collaborative: boolean;
+  leads: Lead[]; router: Member | null; members: Member[];
   /** 待确认的提议（关系确认制，只在管理员的视图里有）：认领到哪个部门、指定谁做负责人，等谁确认 */
-  pending_claim?: Pending | null; pending_leads?: Pending[];
+  pending_claim?: Pending | null; pending_leads?: Pending[]; pending_areas?: Pending[];
   /** 看的人能不能在这个团队里分配、收回成员（服务端判好：团队的负责人、管理层能；系统管理员、管理口令不代办）。没给按不能 */
   can_assign: boolean;
   /** 不能分配时服务端给的说法（页面不用它出按钮，只在要解释时用） */
@@ -78,6 +85,16 @@ export function rosterAt(v: unknown): number | null {
   return Number.isFinite(ms) && ms > 0 ? ms : null;
 }
 const wholeMinutes = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
+function teamAreaOf(v: unknown): TeamArea | null {
+  const a = obj(v);
+  if (!a || typeof a.id !== 'string' || !a.id) return null;
+  return {
+    id: a.id,
+    name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : a.id,
+    primary: a.primary === true,
+    ...(typeof a.status === 'string' ? { status: a.status } : {}),
+  };
+}
 function teamOf(v: unknown): Team | null {
   const t = obj(v);
   if (!t || typeof t.host !== 'string' || typeof t.team !== 'string') return null;
@@ -85,12 +102,23 @@ function teamOf(v: unknown): Team | null {
   return {
     host: t.host, team: t.team, name: typeof t.name === 'string' ? t.name : '', ...(typeof t.node_name === 'string' && t.node_name.trim() ? { node_name: t.node_name.trim() } : {}), ...(rosterAt(t.roster_received_at) !== null ? { roster_at: rosterAt(t.roster_received_at)! } : {}), roster_stale: t.roster_stale === true, roster_stale_for: t.roster_stale === true ? wholeMinutes(t.roster_stale_for_minutes) : null, lead_pending_grant: personOf(t.lead_pending_grant), status: typeof t.status === 'string' ? t.status : '', in_roster: t.in_roster !== false,
     department: d && typeof d.id === 'string' ? { id: d.id, name: typeof d.name === 'string' ? d.name : d.id } : null,
+    areas: arr<unknown>(t.areas).map(teamAreaOf).filter((a): a is TeamArea => !!a),
+    collaborative: t.collaborative === true,
     leads: arr<unknown>(t.leads).map(obj).filter((l): l is Record<string, unknown> => !!l && typeof l.principal === 'string')
-      .map((l) => ({ principal: l.principal as string, display_name: typeof l.display_name === 'string' ? l.display_name : '', source: typeof l.source === 'string' ? l.source : '' })),
+      .map((l) => {
+        const area = obj(l.area);
+        return {
+          principal: l.principal as string,
+          display_name: typeof l.display_name === 'string' ? l.display_name : '',
+          source: typeof l.source === 'string' ? l.source : '',
+          ...(area && typeof area.id === 'string' && typeof area.name === 'string' ? { area: { id: area.id, name: area.name } } : {}),
+        };
+      }),
     router: memberOf(t.router),
     members: arr<unknown>(t.members).map(memberOf).filter((m): m is Member => !!m),
     ...('pending_claim' in t ? { pending_claim: pendingOf(t.pending_claim) } : {}),
     ...(Array.isArray(t.pending_leads) ? { pending_leads: (t.pending_leads as unknown[]).map(pendingOf).filter((p): p is Pending => !!p) } : {}),
+    ...(Array.isArray(t.pending_areas) ? { pending_areas: (t.pending_areas as unknown[]).map(pendingOf).filter((p): p is Pending => !!p) } : {}),
     can_assign: t.can_assign === true,
     assign_denied_text: typeof t.assign_denied_text === 'string' && t.assign_denied_text.trim() ? t.assign_denied_text.trim() : null,
     assignable: t.can_assign === true ? arr<unknown>(t.assignable).map(personOf).filter((p): p is Person => !!p) : [],
@@ -150,6 +178,12 @@ export function teamsOf(body: unknown): Teams {
 export function departmentsOf(body: unknown): Department[] {
   return arr<unknown>(obj(body)?.departments).map(obj).filter((d): d is Record<string, unknown> => !!d && typeof d.id === 'string')
     .map((d) => ({ id: d.id as string, name: typeof d.name === 'string' && d.name.trim() ? d.name : (d.id as string), lead: deptLeadOf(d.lead), member_count: typeof d.member_count === 'number' ? d.member_count : 0 }));
+}
+/** GET /api/areas：可用于团队认领与协作挂接的领域列表（排除已撤领域） */
+export function areasOf(body: unknown): AreaOption[] {
+  return arr<unknown>(obj(body)?.areas).map(obj)
+    .filter((a): a is Record<string, unknown> => !!a && typeof a.id === 'string' && a.status !== 'retired')
+    .map((a) => ({ id: a.id as string, name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : (a.id as string), status: typeof a.status === 'string' ? a.status : 'active' }));
 }
 
 /**
@@ -302,6 +336,13 @@ export function claimedTeams(t: Teams): Team[] {
   return t.departments.flatMap(group => group.teams);
 }
 
+/** 是否按领域分组展示：任一团队带有多领域或协作标记时按领域分组，主领域无「协作」标，协作领域带「协作」标；旧部门单挂仍平铺展示 */
+export function claimedAreaGroups(t: Teams): { grouped: boolean; groups: DeptBlock[] } {
+  const all = claimedTeams(t);
+  const multi = all.some((x) => x.collaborative || x.areas.length > 1);
+  return { grouped: multi, groups: t.departments.filter((g) => g.teams.length > 0) };
+}
+
 /** 页面没有可显示的团队时的提示。 */
 export function emptyText(t: Teams, admin: boolean): string | null {
   if (claimedTeams(t).length || t.unclaimed?.length) return null;
@@ -360,7 +401,7 @@ export function newDeptProblem(id: string, name: string, existing: Department[])
 // 服务端已经按看的人裁好（不是管理员只拿到自己能确认的、自己提的），每条带 can_approve / approve_denied_text / can_reject。
 // 页面只照这些字段出按钮、写说法，不自己判谁能确认。显示名优先用服务端给的，缺了才用页面已有的，再缺就写人话，不露标识。
 
-export type ProposalKind = 'team-claim' | 'team-lead' | 'dept-lead';
+export type ProposalKind = 'team-claim' | 'team-lead' | 'dept-lead' | 'team-area-add';
 export interface Proposal {
   id: number; kind: ProposalKind; status: string; department_id: string; host: string; team: string; principal_id: string;
   proposed_by: string; proposed_at: number; confirm_by_text: string;
@@ -368,12 +409,15 @@ export interface Proposal {
   /** 是不是当前看的人提的（服务端给了才有；没有就当不是） */
   mine: boolean | null;
   team_name: string | null; node_name: string | null; department_name: string | null; principal_name: string | null; proposed_by_name: string | null;
+  /** 整包认领提议的多领域与多负责人（可选） */
+  areas?: TeamArea[];
+  leads?: Person[];
   /** 结局（服务端给的，#645）：pending、approved、rejected、withdrawn、expired；后三种带原因。没给时按 status 推，只认 pending */
   outcome: ProposalOutcome; outcome_reason: string | null;
 }
 export type ProposalOutcome = 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'expired';
 const OUTCOMES: readonly ProposalOutcome[] = ['pending', 'approved', 'rejected', 'withdrawn', 'expired'];
-const KINDS: readonly ProposalKind[] = ['team-claim', 'team-lead', 'dept-lead'];
+const KINDS: readonly ProposalKind[] = ['team-claim', 'team-lead', 'dept-lead', 'team-area-add'];
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
 /** 结局：服务端给了 outcome 就用它；没给时只认 status 为 pending 的（处理过的不知道是驳回、撤回还是失效，就不列） */
 function outcomeOf(p: Record<string, unknown>): ProposalOutcome | null {
@@ -384,15 +428,21 @@ function outcomeOf(p: Record<string, unknown>): ProposalOutcome | null {
 export function proposalsOf(body: unknown): Proposal[] {
   return arr<unknown>(obj(body)?.proposals).map(obj).filter((p): p is Record<string, unknown> => !!p && typeof p.id === 'number' && KINDS.includes(p.kind as ProposalKind)
       && (outcomeOf(p) === 'pending' || (outcomeOf(p) !== null && p.mine === true)))
-    .map((p) => ({
-      id: p.id as number, kind: p.kind as ProposalKind, status: outcomeOf(p) === 'pending' ? 'pending' : 'decided', outcome: outcomeOf(p)!, outcome_reason: strOrNull(p.outcome_reason), department_id: String(p.department_id ?? ''), host: String(p.host ?? ''), team: String(p.team ?? ''),
-      principal_id: String(p.principal_id ?? ''), proposed_by: String(p.proposed_by ?? ''), proposed_at: typeof p.proposed_at === 'number' ? p.proposed_at : 0,
-      confirm_by_text: strOrNull(p.confirm_by_text) ?? '业务侧',
-      can_approve: p.can_approve === true, approve_denied_text: strOrNull(p.approve_denied_text), can_reject: p.can_reject === true,
-      mine: typeof p.mine === 'boolean' ? p.mine : null,
-      team_name: strOrNull(p.team_name), node_name: strOrNull(p.node_name), department_name: strOrNull(p.department_name),
-      principal_name: strOrNull(p.principal_name), proposed_by_name: strOrNull(p.proposed_by_name),
-    }));
+    .map((p) => {
+      const areas = arr<unknown>(p.areas).map(teamAreaOf).filter((a): a is TeamArea => !!a);
+      const leads = arr<unknown>(p.leads).map(personOf).filter((x): x is Person => !!x);
+      return {
+        id: p.id as number, kind: p.kind as ProposalKind, status: outcomeOf(p) === 'pending' ? 'pending' : 'decided', outcome: outcomeOf(p)!, outcome_reason: strOrNull(p.outcome_reason), department_id: String(p.department_id ?? ''), host: String(p.host ?? ''), team: String(p.team ?? ''),
+        principal_id: String(p.principal_id ?? ''), proposed_by: String(p.proposed_by ?? ''), proposed_at: typeof p.proposed_at === 'number' ? p.proposed_at : 0,
+        confirm_by_text: strOrNull(p.confirm_by_text) ?? '业务侧',
+        can_approve: p.can_approve === true, approve_denied_text: strOrNull(p.approve_denied_text), can_reject: p.can_reject === true,
+        mine: typeof p.mine === 'boolean' ? p.mine : null,
+        team_name: strOrNull(p.team_name), node_name: strOrNull(p.node_name), department_name: strOrNull(p.department_name),
+        principal_name: strOrNull(p.principal_name), proposed_by_name: strOrNull(p.proposed_by_name),
+        ...(areas.length ? { areas } : {}),
+        ...(leads.length ? { leads } : {}),
+      };
+    });
 }
 
 /** 页面已经知道的名字（服务端没给时用）：团队名按「节点 + 团队」，部门名，人名 */
@@ -410,7 +460,16 @@ export function proposalTitle(p: Proposal, k: KnownNames): string {
   const team = p.team_name ?? k.teams.get(teamKey(p.host, p.team)) ?? '一个团队';
   const dept = p.department_name ?? k.departments.get(p.department_id) ?? '一个部门';
   const person = p.principal_name ?? k.people.get(p.principal_id) ?? '一位同事';
-  if (p.kind === 'team-claim') return `把「${team}」挂到「${dept}」`;
+  if (p.kind === 'team-area-add') return `把「${team}」协作挂到「${dept}」`;
+  if (p.kind === 'team-claim') {
+    const areaText = p.areas && p.areas.length > 1
+      ? p.areas.map((a) => `${a.name}${a.primary ? '（主）' : '（协作）'}`).join('、')
+      : dept;
+    const leadText = p.leads && p.leads.length > 0
+      ? `并指定负责人 ${p.leads.map((l) => personName(l) || k.people.get(l.principal) || '一位同事').join('、')}`
+      : '';
+    return `把「${team}」挂到「${areaText}」${leadText}`;
+  }
   if (p.kind === 'team-lead') return `让 ${person} 做「${team}」的负责人`;
   return `让 ${person} 做「${dept}」的负责人`;
 }

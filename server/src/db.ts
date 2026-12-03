@@ -2219,7 +2219,7 @@ CREATE TABLE IF NOT EXISTS team_events (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   host TEXT NOT NULL,
   team TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('claim','release','department','lead-add','lead-remove','assign','unassign')),
+  kind TEXT NOT NULL CHECK (kind IN ('claim','release','department','lead-add','lead-remove','assign','unassign','area-add','area-remove','area-primary')),
   seat TEXT NOT NULL DEFAULT '',
   seat_id TEXT NOT NULL DEFAULT '',
   principal_id TEXT NOT NULL DEFAULT '',
@@ -2255,6 +2255,76 @@ migrateOnce(() => !hasColumn('teams', 'peer_root'), () => {
           WHERE r.host = ${t}.host AND r.peer_root <> '' AND p.status = 'active' AND p.key_fingerprint <> '' AND p.key_fingerprint = r.key_fingerprint), '')`);
     }
 });
+// #1101：团队支持多领域（一主多协作）与三种领域事件（area-add / area-remove / area-primary）。
+//   1) team_areas：每个团队可挂多个领域，其中主领域最多一个（部分唯一索引）；存量已认领的 teams.department_id 幂等回填为一行主领域。
+//   2) team_events 旧库 CHECK 不含 area-add/area-remove/area-primary：整表迁一次，触发器和索引照旧。
+{
+  const teamEventsSql = () => (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'team_events'").get() as { sql: string } | undefined)?.sql ?? '';
+  const needsTeamEventsRebuild = () => { const s = teamEventsSql(); return !!s && !s.includes("'area-primary'"); };
+  migrateOnce(needsTeamEventsRebuild, () => {
+    db.exec(`DROP TRIGGER IF EXISTS team_events_no_update;
+      DROP TRIGGER IF EXISTS team_events_no_delete;
+      DROP TRIGGER IF EXISTS team_events_no_replace;
+      DROP INDEX IF EXISTS idx_team_events_team;
+      ALTER TABLE team_events RENAME TO team_events_before_1101;
+      CREATE TABLE team_events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        host TEXT NOT NULL,
+        team TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('claim','release','department','lead-add','lead-remove','assign','unassign','area-add','area-remove','area-primary')),
+        seat TEXT NOT NULL DEFAULT '',
+        seat_id TEXT NOT NULL DEFAULT '',
+        principal_id TEXT NOT NULL DEFAULT '',
+        detail TEXT NOT NULL DEFAULT '',
+        actor TEXT NOT NULL,
+        actor_principal TEXT,
+        at INTEGER NOT NULL,
+        peer_root TEXT NOT NULL DEFAULT '',
+        key_fingerprint TEXT NOT NULL DEFAULT ''
+      );
+      INSERT INTO team_events (seq, host, team, kind, seat, seat_id, principal_id, detail, actor, actor_principal, at, peer_root, key_fingerprint)
+        SELECT seq, host, team, kind, seat, seat_id, principal_id, detail, actor, actor_principal, at, peer_root, key_fingerprint FROM team_events_before_1101;
+      DROP TABLE team_events_before_1101;
+      CREATE INDEX IF NOT EXISTS idx_team_events_team ON team_events (host, team, seq);
+      CREATE TRIGGER IF NOT EXISTS team_events_no_update BEFORE UPDATE ON team_events
+        BEGIN SELECT RAISE(ABORT, 'team_events 只增不改'); END;
+      CREATE TRIGGER IF NOT EXISTS team_events_no_delete BEFORE DELETE ON team_events
+        BEGIN SELECT RAISE(ABORT, 'team_events 只增不改'); END;
+      CREATE TRIGGER IF NOT EXISTS team_events_no_replace BEFORE INSERT ON team_events WHEN EXISTS (SELECT 1 FROM team_events WHERE seq = NEW.seq)
+        BEGIN SELECT RAISE(ABORT, 'team_events 只增不改'); END;`);
+  });
+}
+db.exec(`
+CREATE TABLE IF NOT EXISTS team_areas (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  host TEXT NOT NULL,
+  team TEXT NOT NULL,
+  area_id TEXT NOT NULL CHECK (area_id <> ''),
+  is_primary INTEGER NOT NULL DEFAULT 0 CHECK (is_primary IN (0, 1)),
+  added_by TEXT NOT NULL,
+  added_at INTEGER NOT NULL,
+  ended_by TEXT,
+  ended_at INTEGER,
+  peer_root TEXT NOT NULL DEFAULT '',
+  key_fingerprint TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_team_areas_active ON team_areas (host, team, area_id) WHERE ended_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_team_areas_primary ON team_areas (host, team) WHERE ended_at IS NULL AND is_primary = 1;
+CREATE INDEX IF NOT EXISTS idx_team_areas_area ON team_areas (area_id, ended_at);
+`);
+migrateOnce(
+  () => !!db.prepare("SELECT 1 FROM teams WHERE claimed = 1 AND department_id <> '' AND NOT EXISTS (SELECT 1 FROM team_areas a WHERE a.host = teams.host AND a.team = teams.team AND a.ended_at IS NULL)").get(),
+  () => {
+    db.exec(`INSERT OR IGNORE INTO team_areas (host, team, area_id, is_primary, added_by, added_at, peer_root, key_fingerprint)
+      SELECT host, team, department_id, 1,
+        CASE WHEN claimed_by <> '' THEN claimed_by ELSE 'system:migration' END,
+        COALESCE(claimed_at, updated_at, 0),
+        peer_root, key_fingerprint
+      FROM teams
+      WHERE claimed = 1 AND department_id <> ''
+        AND NOT EXISTS (SELECT 1 FROM team_areas a WHERE a.host = teams.host AND a.team = teams.team AND a.ended_at IS NULL)`);
+  },
+);
 
 // 首次安装向导（角色预设 ②）：一次运行按形态生成一批草稿授予。授予本身照常在 grants 里（来源列只认 manual、migration，老库改不了），
 //   「这条是向导建的」记在这两张表里，读的时候推出来源 wizard。属主一次放行这一批。时间由代码给（毫秒）。
@@ -2283,11 +2353,12 @@ CREATE INDEX IF NOT EXISTS idx_setup_wizard_grants_grant ON setup_wizard_grants 
 db.exec(`
 CREATE TABLE IF NOT EXISTS relation_proposals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  kind TEXT NOT NULL CHECK (kind IN ('dept-lead', 'team-lead', 'team-claim')),
+  kind TEXT NOT NULL CHECK (kind IN ('dept-lead', 'team-lead', 'team-claim', 'team-area-add')),
   department_id TEXT NOT NULL DEFAULT '',
   host TEXT NOT NULL DEFAULT '',
   team TEXT NOT NULL DEFAULT '',
   principal_id TEXT NOT NULL DEFAULT '',
+  payload TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
   proposed_by TEXT NOT NULL,
   proposed_by_principal TEXT,
@@ -2297,7 +2368,38 @@ CREATE TABLE IF NOT EXISTS relation_proposals (
   decided_at INTEGER,
   reason TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS idx_relation_proposals_status ON relation_proposals (status, id);
+CREATE INDEX IF NOT EXISTS idx_relation_proposals_status ON relation_proposals (status, id);`);
+{
+  const propSql = () => (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'relation_proposals'").get() as { sql: string } | undefined)?.sql ?? '';
+  const needsPropRebuild = () => { const s = propSql(); return !!s && (!s.includes("'team-area-add'") || !hasColumn('relation_proposals', 'payload')); };
+  migrateOnce(needsPropRebuild, () => {
+    const hasPayload = hasColumn('relation_proposals', 'payload');
+    db.exec(`DROP INDEX IF EXISTS idx_relation_proposals_status;
+      ALTER TABLE relation_proposals RENAME TO relation_proposals_before_1101;
+      CREATE TABLE relation_proposals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL CHECK (kind IN ('dept-lead', 'team-lead', 'team-claim', 'team-area-add')),
+        department_id TEXT NOT NULL DEFAULT '',
+        host TEXT NOT NULL DEFAULT '',
+        team TEXT NOT NULL DEFAULT '',
+        principal_id TEXT NOT NULL DEFAULT '',
+        payload TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+        proposed_by TEXT NOT NULL,
+        proposed_by_principal TEXT,
+        proposed_at INTEGER NOT NULL,
+        decided_by TEXT,
+        decided_by_principal TEXT,
+        decided_at INTEGER,
+        reason TEXT NOT NULL DEFAULT ''
+      );
+      INSERT INTO relation_proposals (id, kind, department_id, host, team, principal_id, payload, status, proposed_by, proposed_by_principal, proposed_at, decided_by, decided_by_principal, decided_at, reason)
+        SELECT id, kind, department_id, host, team, principal_id, ${hasPayload ? 'payload' : "''"}, status, proposed_by, proposed_by_principal, proposed_at, decided_by, decided_by_principal, decided_at, reason FROM relation_proposals_before_1101;
+      DROP TABLE relation_proposals_before_1101;
+      CREATE INDEX IF NOT EXISTS idx_relation_proposals_status ON relation_proposals (status, id);`);
+  });
+}
+db.exec(`
 -- 随部门负责人发的那条授予（规范 14「关系由谁说了算」）：属主确认部门负责人时，同一事务里落负责人字段、发这个部门范围的 dept-lead 授予，
 --   记在这里；换人、移除负责人时只收这一条，这个人另外持有的授予不碰。一个部门同时最多一条（换人时先删后记）
 CREATE TABLE IF NOT EXISTS dept_lead_grants (
@@ -2662,7 +2764,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS bench_storage_fence (id INTEGER PRIMARY KEY 
   CREATE TRIGGER IF NOT EXISTS bench_storage_identity_delete AFTER DELETE ON bench_views
   BEGIN DELETE FROM bench_storage_identities WHERE slug = OLD.slug; END`);
 for (const table of ['bench_views', 'workbenches', 'principals', 'principal_identities', 'grants', 'custom_roles', 'areas', 'report_dimensions',
-  'report_templates', 'bench_mcp_grants', 'area_access_requests', 'teams', 'seat_assignments', 'team_leads', 'mcp_sessions', 'market_sessions',
+  'report_templates', 'bench_mcp_grants', 'area_access_requests', 'teams', 'team_areas', 'seat_assignments', 'team_leads', 'mcp_sessions', 'market_sessions',
   'a2a_peers', 'a2a_roster_nodes', 'a2a_roster_node_seats']) {
   for (const operation of ['INSERT', 'UPDATE', 'DELETE']) {
     const event = table === 'mcp_sessions' && operation === 'UPDATE' ? 'UPDATE OF revoked_at, responsible_principal, grants' : operation;

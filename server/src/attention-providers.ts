@@ -464,10 +464,10 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
         if (!cli && !principal) return null;
         const actor = { by: cli ? 'cli' : principal!, principal, owner: cli || svc<GrantService>('grants').isOwner(principal) };
         const ps = svc<RelationProposalService>('relationProposals');
-        const what = { 'dept-lead': '部门负责人', 'team-lead': '团队负责人', 'team-claim': '团队认领到部门' } as const;
+        const what = { 'dept-lead': '部门负责人', 'team-lead': '团队负责人', 'team-claim': '团队认领', 'team-area-add': '团队协作领域' } as const;
         return ps.list().filter((p) => p.status === 'pending' && ps.confirmRefusal(p, actor) === null).map((p) => item({
           source: 'relation-proposals', source_id: String(p.id), category: 'grant',
-          title: `${what[p.kind]}：${p.kind === 'team-claim' ? `团队 ${teamName(p.team) || '（没有名字）'} → 部门 ${p.department_id}` : `${p.principal_id}${p.kind === 'dept-lead' ? ` 做部门 ${p.department_id} 的负责人` : ` 做团队 ${teamName(p.team) || '（没有名字）'} 的负责人`}`}（${p.proposed_by} 提议）`,
+          title: `${what[p.kind]}：${p.kind === 'team-claim' ? `团队 ${teamName(p.team) || '（没有名字）'} → ${p.department_id}` : p.kind === 'team-area-add' ? `团队 ${teamName(p.team) || '（没有名字）'} + 协作领域 ${p.department_id}` : `${p.principal_id}${p.kind === 'dept-lead' ? ` 做部门 ${p.department_id} 的负责人` : ` 做团队 ${teamName(p.team) || '（没有名字）'} 的负责人`}`}（${p.proposed_by} 提议）`,
           waiting_for: p.proposed_by, since: new Date(p.proposed_at).toISOString(), link: '/team', phase: p.kind,
         }));
       },

@@ -132,6 +132,28 @@ export class GrantService extends Service {
     return !!principal && this.activeFor(principal, now).some((g) => (g.scope === '*' || g.scope === scope) && !!this.roleViews.get(g.role)?.businessDecide);
   }
 
+  /** 这个主体在某个领域或旧部门上是不是生效的业务负责人（管理层/属主、dept:<id> 带业务拍板、或 area:<id> 生效的领域负责人授予） */
+  decidesArea(principal: string | null, areaOrDeptId: string, now = Date.now()): boolean {
+    if (!principal || !areaOrDeptId) return false;
+    if (this.decidesBusinessIn(principal, `dept:${areaOrDeptId}`, now)) return true;
+    return this.leadsOf(areaOrDeptId, now).some((l) => l.status === 'active' && l.principal === principal);
+  }
+
+  /** 这个主体持有生效授予的所有领域标识（scope 为 area:<id>） */
+  areasOf(principal: string | null, now = Date.now()): string[] {
+    if (!principal) return [];
+    return [...new Set(this.activeFor(principal, now).filter((g) => g.scope.startsWith('area:')).map((g) => g.scope.slice(5)))];
+  }
+
+  /** 这个领域上持有生效授予的启用的人（领域成员、领域负责人等；用于团队成员可分配候选与读可见） */
+  membersOfArea(area: string, now = Date.now()): { principal: string; display_name: string }[] {
+    const rows = db.prepare(`SELECT DISTINCT g.principal_id AS principal, COALESCE(p.display_name, '') AS display_name
+      FROM grants g JOIN principals p ON p.id = g.principal_id
+      WHERE g.scope = ? AND g.status = 'active' AND (g.expires_at IS NULL OR g.expires_at > ?)
+        AND p.kind = 'person' AND p.status = 'active' ORDER BY g.principal_id`).all(`area:${area}`, now) as { principal: string; display_name: string }[];
+    return rows;
+  }
+
   /**
    * 业务侧的主体：持有 owner 授予，或者持有任何给业务数据的授予（业务域的读写决定，范围不论；见 roles.ts 的 grantsBusinessData）——
    * 生效的、草稿、待放行的都算（还没放行的，放行之后就是业务侧；先动了手再等放行，等于拿到业务）。

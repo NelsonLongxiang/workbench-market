@@ -375,9 +375,23 @@ export const getTeams = () => teamCall('/api/teams');
 /** 分给我的成员、我负责的团队（驾驶舱「AI 员工」用） */
 export const getMyTeams = () => teamCall('/api/teams/mine');
 export const getTeamDepartments = () => teamCall('/api/departments');
+export const getTeamAreas = () => teamCall('/api/areas');
 export const getTeamPeople = () => teamCall('/api/principals');
-export const claimTeam = (host: string, team: string, department: string) => teamCall('/api/teams/claim', { method: 'POST', body: { host, team, department } });
+export const claimTeam = (
+  host: string,
+  team: string,
+  target: string | { areas: { id: string; primary?: boolean }[]; leads?: string[] },
+) => teamCall('/api/teams/claim', {
+  method: 'POST',
+  body: typeof target === 'string'
+    ? { host, team, department: target }
+    : { host, team, areas: target.areas, ...(target.leads?.length ? { leads: target.leads } : {}) },
+});
+export const addTeamArea = (host: string, team: string, area: string) => teamCall('/api/teams/areas/add', { method: 'POST', body: { host, team, area } });
+export const removeTeamArea = (host: string, team: string, area: string) => teamCall('/api/teams/areas/remove', { method: 'POST', body: { host, team, area } });
+export const setTeamPrimaryArea = (host: string, team: string, area: string) => teamCall('/api/teams/areas/primary', { method: 'POST', body: { host, team, area } });
 export const addTeamLead = (host: string, team: string, principal: string) => teamCall('/api/teams/leads', { method: 'POST', body: { host, team, principal } });
+export const removeTeamLead = (host: string, team: string, principal: string) => teamCall('/api/teams/leads/remove', { method: 'POST', body: { host, team, principal } });
 /** 把一个成员分配给某位员工、收回（规范 14 第二节）：席位按 seat 加 seat_id 认；能不能做服务端判（负责人、管理层） */
 export const assignTeamSeat = (host: string, team: string, seat: string, seat_id: string, principal: string) => teamCall('/api/teams/assign', { method: 'POST', body: { host, team, seat, seat_id, principal } });
 /** 一步改派（#682）：一个事务里收回并分给另一个人；200 { ok, changed, id, from }，拒绝的状态码和错误码同分配 */

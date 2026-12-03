@@ -22,17 +22,17 @@ import { Link } from 'react-router-dom';
 import { Alert, App, Button, Empty, Input, Modal, Select, Skeleton, Tag } from 'antd';
 import type { ButtonProps } from 'antd';
 import WmPage from '../../components/WmPage';
-import { addTeamLead, approveRelationProposal, assignTeamSeat, attentionChanged, claimTeam, getRelationProposals, getTeamDepartments, getTeamPeople, getTeams, reassignTeamSeat, rejectRelationProposal, unassignTeamSeat } from '../../api';
+import { addTeamArea, addTeamLead, approveRelationProposal, assignTeamSeat, attentionChanged, claimTeam, getRelationProposals, getTeamAreas, getTeamDepartments, getTeamPeople, getTeams, reassignTeamSeat, rejectRelationProposal, removeTeamArea, removeTeamLead, setTeamPrimaryArea, unassignTeamSeat } from '../../api';
 import RelTime from '../../components/RelTime';
 import SeatSessionDrawer from './SeatSessionDrawer';
 import { canOpenSeatSession, getSeatSessionRelations, type SeatTarget } from '../../seat-session';
 import { subscribeAdminToken } from '../../admin-token';
 import { busyText, sessionLoadedText } from '../../ai-staff-view';
 import {
-  actionProblem, approvedNotice, needsMigration, ASSIGN_BY_TEXT, assignDoneText, assigneeOptions, assignOps, claimedTeams, leadPendingGrantText, reassignHintText, unassignConfirmText, pendingText, proposedText, claimButtonText, LEAD_SKIPPED_TEXT, proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, outcomeLabel, outcomeReasonText, assignedText, memberlessText, departmentsOf, emptyText, isAdminView, leadsOf, personName, memberLabel, nodeLabel, rosterStaleText, sourceProblem,
+  actionProblem, approvedNotice, areasOf, claimedAreaGroups, needsMigration, ASSIGN_BY_TEXT, assignDoneText, assigneeOptions, assignOps, claimedTeams, leadPendingGrantText, reassignHintText, unassignConfirmText, pendingText, proposedText, claimButtonText, LEAD_SKIPPED_TEXT, proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, outcomeLabel, outcomeReasonText, assignedText, memberlessText, departmentsOf, emptyText, isAdminView, leadsOf, personName, memberLabel, nodeLabel, rosterStaleText, sourceProblem,
   teamCounts, teamStatusLabel, teamTitle, teamsOf,
 } from '../../team-view';
-import type { Department, KnownNames, Member, Proposal, SourceResult, Team as TeamT, TeamsCan, Tone } from '../../team-view';
+import type { AreaOption, Department, KnownNames, Member, Proposal, SourceResult, Team as TeamT, TeamsCan, Tone } from '../../team-view';
 
 const TAG: Record<Tone, string> = { success: 'success', warning: 'warning', danger: 'error', default: 'default' };
 const ok = (r: SourceResult | null) => !!r && r.status >= 200 && r.status < 300;
@@ -137,7 +137,84 @@ function MemberCard({ m, chief, t, onDone, mine }: { m: Member; chief?: boolean;
   );
 }
 
-function TeamBlock({ t, nameOf, onDone, admin, mine }: { t: TeamT; nameOf: (id: string) => string; onDone: () => void; admin: boolean; mine: unknown }) {
+/** 已认领团队的领域与负责人管理弹窗：增减协作领域、换主领域、增减负责人 */
+function TeamManageModal({ t, areas, people, open, onClose, onDone, onNotice }: {
+  t: TeamT; areas: AreaOption[]; people: Person[]; open: boolean; onClose: () => void; onDone: () => void; onNotice: (text: string) => void;
+}) {
+  const [newArea, setNewArea] = useState<string | undefined>();
+  const [newLead, setNewLead] = useState<string | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const attachedIds = new Set(t.areas.map((a) => a.id));
+  const addableAreas = areas.filter((a) => !attachedIds.has(a.id));
+  const explicitLeadIds = new Set(t.leads.filter((l) => l.source === 'explicit').map((l) => l.principal));
+  const addablePeople = people.filter((p) => !explicitLeadIds.has(p.id));
+  const run = async (fn: () => Promise<SourceResult>, label: string, reset?: () => void) => {
+    setBusy(true); setErr(null);
+    const r = await fn();
+    const p = actionProblem(r);
+    setBusy(false);
+    if (p) { setErr(p); return; }
+    const prop = proposedText(r);
+    if (prop) onNotice(`${label}：${prop}。`);
+    reset?.();
+    onDone();
+  };
+  return (
+    <Modal open={open} title={`管理「${teamTitle(t)}」的领域与负责人`} onCancel={busy ? undefined : onClose} footer={null} destroyOnClose>
+      <div data-testid="team-manage-modal" className="wm-team-manage">
+        <div>
+          <div className="wm-team-manage-title">挂载领域</div>
+          <div className="wm-team-manage-list">
+            {t.areas.map((a) => (
+              <div key={a.id} data-testid="team-manage-area-row" className="wm-team-manage-row">
+                <span>{a.name} {a.primary ? <Tag color="success">主领域</Tag> : <Tag color="processing">协作</Tag>}</span>
+                {!a.primary && (
+                  <span className="wm-team-manage-ops">
+                    <Button size="small" disabled={busy} onClick={() => run(() => setTeamPrimaryArea(t.host, t.team, a.id), `将「${a.name}」设为「${teamTitle(t)}」主领域`)} data-testid={`team-area-primary-${a.id}`} {...NO_SPACE}>设为主领域</Button>
+                    <Button size="small" danger disabled={busy} onClick={() => run(() => removeTeamArea(t.host, t.team, a.id), `移除协作领域「${a.name}」`)} data-testid={`team-area-remove-${a.id}`} {...NO_SPACE}>移除</Button>
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+          {addableAreas.length > 0 && (
+            <div className="wm-team-manage-add">
+              <Select size="small" className="wm-team-manage-select" placeholder="添加协作领域" value={newArea} onChange={setNewArea} options={addableAreas.map((a) => ({ value: a.id, label: a.name }))} showSearch optionFilterProp="label" data-testid="team-manage-add-area-select" />
+              <Button size="small" type="primary" disabled={!newArea} loading={busy} onClick={() => newArea && run(() => addTeamArea(t.host, t.team, newArea), `添加协作领域`, () => setNewArea(undefined))} data-testid="team-manage-add-area-btn" {...NO_SPACE}>添加</Button>
+            </div>
+          )}
+        </div>
+        <div>
+          <div className="wm-team-manage-title">负责人</div>
+          <div className="wm-team-manage-list">
+            {t.leads.map((l) => (
+              <div key={l.principal} data-testid="team-manage-lead-row" className="wm-team-manage-row">
+                <span>{personName(l)}{l.source === 'area' && l.area ? `（领域「${l.area.name}」的负责人）` : l.source === 'department' ? '（沿用原部门负责人）' : '（指定）'}</span>
+                {l.source === 'explicit' && (
+                  <Button size="small" danger disabled={busy} onClick={() => run(() => removeTeamLead(t.host, t.team, l.principal), `移除负责人 ${personName(l)}`)} data-testid={`team-lead-remove-${l.principal}`} {...NO_SPACE}>移除</Button>
+                )}
+              </div>
+            ))}
+            {t.leads.length === 0 && <span className="wm-team-hint">没有在职的负责人</span>}
+          </div>
+          {addablePeople.length > 0 && (
+            <div className="wm-team-manage-add">
+              <Select size="small" className="wm-team-manage-select" placeholder="指定新负责人" value={newLead} onChange={setNewLead} options={addablePeople.map((p) => ({ value: p.id, label: p.name }))} showSearch optionFilterProp="label" data-testid="team-manage-add-lead-select" />
+              <Button size="small" type="primary" disabled={!newLead} loading={busy} onClick={() => newLead && run(() => addTeamLead(t.host, t.team, newLead), `指定负责人`, () => setNewLead(undefined))} data-testid="team-manage-add-lead-btn" {...NO_SPACE}>添加</Button>
+            </div>
+          )}
+        </div>
+        {err && <Alert type="warning" showIcon message={err} data-testid="team-manage-err" />}
+      </div>
+    </Modal>
+  );
+}
+
+function TeamBlock({ t, nameOf, areas, people, onDone, onNotice, admin, mine }: {
+  t: TeamT; nameOf: (id: string) => string; areas: AreaOption[]; people: Person[]; onDone: () => void; onNotice: (text: string) => void; admin: boolean; mine: unknown;
+}) {
+  const [manageOpen, setManageOpen] = useState(false);
   const leads = leadsOf(t);
   const n = teamCounts(t);
   const stale = rosterStaleText(t, Date.now());
@@ -146,8 +223,16 @@ function TeamBlock({ t, nameOf, onDone, admin, mine }: { t: TeamT; nameOf: (id: 
   return (
     <div className="wm-team-team" data-testid="team-team">
       <div className="wm-team-head">
-        <div className="wm-team-head-top"><b>{teamTitle(t)}</b><Tag color={TAG[s.tone]} className="wm-team-st">{s.text}</Tag></div>
+        <div className="wm-team-head-top">
+          <b>{teamTitle(t)}</b>
+          <Tag color={TAG[s.tone]} className="wm-team-st">{s.text}</Tag>
+          {t.collaborative && <Tag color="processing" className="wm-team-st" data-testid="team-collaborative-tag">协作</Tag>}
+          {admin && !t.collaborative && t.areas.length > 0 && t.status !== 'unclaimed' && (
+            <Button size="small" onClick={() => setManageOpen(true)} data-testid="team-manage-open" {...NO_SPACE}>管理领域与负责人</Button>
+          )}
+        </div>
         <div className="wm-team-head-meta">
+          {t.areas.length > 1 && <span data-testid="team-areas-summary">领域：{t.areas.map((a) => a.name + (a.primary ? '（主）' : '（协作）')).join('、')}</span>}
           <span>负责人：{leads.length ? leads.map((l) => l.name + (l.viaDepartment ? '（沿用原部门负责人）' : l.viaArea ? `（领域「${l.viaArea}」的负责人）` : '')).join('、') : '没有在职的负责人'}</span>
           {leadPending && <span data-testid="team-lead-pending-grant">{leadPending}</span>}
           <span>总工：{t.router ? memberLabel(t.router) : '名册里没有总工'}</span>
@@ -158,7 +243,11 @@ function TeamBlock({ t, nameOf, onDone, admin, mine }: { t: TeamT; nameOf: (id: 
         {(t.pending_leads ?? []).map((p) => (
           <div key={p.id} className="wm-team-pending" data-testid="team-lead-pending">负责人待确认：{p.principal ? nameOf(p.principal) : '（没写是谁）'}，{pendingText(p)}</div>
         ))}
+        {(t.pending_areas ?? []).map((p) => (
+          <div key={p.id} className="wm-team-pending" data-testid="team-area-pending">协作领域待确认：{areas.find((a) => a.id === p.department)?.name ?? p.department ?? '领域'}，{pendingText(p)}</div>
+        ))}
       </div>
+      {manageOpen && <TeamManageModal t={t} areas={areas} people={people} open={manageOpen} onClose={() => setManageOpen(false)} onDone={onDone} onNotice={onNotice} />}
       {t.router && <MemberCard key={JSON.stringify([t.router.seat, t.router.seat_id])} m={t.router} t={t} mine={mine} chief />}
       {t.members.map(m => <MemberCard key={JSON.stringify([m.seat, m.seat_id])} m={m} t={t} mine={mine} onDone={onDone} />)}
       {t.members.length === 0 && <div className="wm-team-none">{memberlessText(t)}</div>}
@@ -166,15 +255,39 @@ function TeamBlock({ t, nameOf, onDone, admin, mine }: { t: TeamT; nameOf: (id: 
   );
 }
 
-/** 待认领的团队：挂到部门，顺带指定一位负责人（可不选：部门负责人自动是团队负责人） */
-function ClaimCard({ t, depts, people, can, onDone, onNotice }: { t: TeamT; depts: Department[]; people: Person[]; can: TeamsCan | null; onDone: () => void; onNotice: (text: string) => void }) {
+/** 待认领的团队：有领域时支持多领域（一主多协作）与多负责人整包认领；无领域时保留原部门兼容认领 */
+function ClaimCard({ t, areas, depts, people, can, onDone, onNotice }: { t: TeamT; areas: AreaOption[]; depts: Department[]; people: Person[]; can: TeamsCan | null; onDone: () => void; onNotice: (text: string) => void }) {
+  const [selectedAreas, setSelectedAreas] = useState<string[]>([]);
+  const [primaryArea, setPrimaryArea] = useState<string | undefined>();
+  const [selectedLeads, setSelectedLeads] = useState<string[]>([]);
   const [dept, setDept] = useState<string | undefined>();
   const [lead, setLead] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const useAreas = areas.length > 0;
   const n = teamCounts(t);
   const stale = rosterStaleText(t, Date.now());
+  const onAreasChange = (ids: string[]) => {
+    setSelectedAreas(ids);
+    if (ids.length === 0) setPrimaryArea(undefined);
+    else if (!primaryArea || !ids.includes(primaryArea)) setPrimaryArea(ids[0]);
+  };
   const submit = async () => {
+    if (useAreas) {
+      if (selectedAreas.length === 0) return;
+      const primary = primaryArea && selectedAreas.includes(primaryArea) ? primaryArea : selectedAreas[0];
+      setBusy(true); setErr(null);
+      const r = await claimTeam(t.host, t.team, {
+        areas: selectedAreas.map((id) => ({ id, primary: id === primary })),
+        leads: selectedLeads,
+      });
+      const p = actionProblem(r);
+      const claimProposed = p ? null : proposedText(r);
+      if (claimProposed) onNotice(`认领「${teamTitle(t)}」${claimProposed}。`);
+      setBusy(false);
+      if (p) setErr(p); else onDone();
+      return;
+    }
     if (!dept) return;
     setBusy(true); setErr(null);
     const r = await claimTeam(t.host, t.team, dept);
@@ -194,9 +307,8 @@ function ClaimCard({ t, depts, people, can, onDone, onNotice }: { t: TeamT; dept
   const pending = t.pending_claim;
   const claimText = claimButtonText(can);
   const canClaim = claimText !== null;
-  // 认领是直接生效还是只记成提议，服务端按接收部门定（接收部门的负责人能直接认领），页面事先不知道：
-  // 负责人照旧可选；结果是提议时，负责人这一步跳过，提示里说清楚（LEAD_SKIPPED_TEXT）
   const canLead = !can || can.add_lead || can.propose_lead;
+  const effectivePrimary = primaryArea && selectedAreas.includes(primaryArea) ? primaryArea : selectedAreas[0];
   return (
     <div className="wm-team-claim" data-testid="team-unclaimed">
       <div className="wm-team-head-top"><b>{teamTitle(t)}</b><Tag color="warning" className="wm-team-st" data-testid="team-claim-state">{pending ? '待确认' : '待认领'}</Tag></div>
@@ -206,8 +318,17 @@ function ClaimCard({ t, depts, people, can, onDone, onNotice }: { t: TeamT; dept
       </div>
       {stale && <div className="wm-team-stale" data-testid="team-roster-stale">{stale}</div>}
       {pending ? (
-        <div className="wm-team-pending" data-testid="team-claim-pending">挂到{depts.find((d) => d.id === pending.department)?.name ?? pending.department ?? '部门'}：{pendingText(pending)}</div>
-      ) : !canClaim ? null : depts.length === 0 ? <div className="wm-team-none" data-testid="team-claim-nodept">当前没有可用于认领的原部门。领域及负责人可在<Link to="/areas">「领域」</Link>页管理。</div> : (
+        <div className="wm-team-pending" data-testid="team-claim-pending">挂到{areas.find((a) => a.id === pending.department)?.name ?? depts.find((d) => d.id === pending.department)?.name ?? pending.department ?? '部门'}：{pendingText(pending)}</div>
+      ) : !canClaim ? null : useAreas ? (
+        <div className="wm-team-claim-form">
+          <Select size="small" mode="multiple" placeholder="选择领域（可多选，一主多协作）" value={selectedAreas} onChange={onAreasChange} options={areas.map((a) => ({ value: a.id, label: a.name }))} showSearch optionFilterProp="label" data-testid="team-claim-areas" className="wm-team-select" />
+          {selectedAreas.length > 1 && (
+            <Select size="small" placeholder="指定主领域" value={effectivePrimary} onChange={setPrimaryArea} options={selectedAreas.map((id) => ({ value: id, label: `主领域：${areas.find((a) => a.id === id)?.name ?? id}` }))} data-testid="team-claim-primary" className="wm-team-select" />
+          )}
+          {canLead && <Select size="small" mode="multiple" allowClear placeholder="一并指定负责人（可多选、可不选）" value={selectedLeads} onChange={setSelectedLeads} options={people.map((p) => ({ value: p.id, label: p.name }))} showSearch optionFilterProp="label" data-testid="team-claim-leads" className="wm-team-select" />}
+          <Button size="small" type="primary" disabled={selectedAreas.length === 0} loading={busy} onClick={submit} data-testid="team-claim" autoInsertSpace={false}>{claimText}</Button>
+        </div>
+      ) : depts.length === 0 ? <div className="wm-team-none" data-testid="team-claim-nodept">当前没有可用于认领的原部门。领域及负责人可在<Link to="/areas">「领域」</Link>页管理。</div> : (
         <div className="wm-team-claim-form">
           <Select size="small" placeholder="现有部门（兼容认领）" value={dept} onChange={setDept} options={depts.map((d) => ({ value: d.id, label: d.lead ? `${d.name}（负责人 ${personName(d.lead)}${d.lead.pending ? '，待属主放行权限' : ''}）` : d.name }))} data-testid="team-claim-dept" className="wm-team-select" />
           {canLead && <Select size="small" allowClear placeholder={can && !can.add_lead ? '另外提议负责人（可不选）' : '另外指定负责人（可不选）'} value={lead} onChange={setLead} options={people.map((p) => ({ value: p.id, label: p.name }))} showSearch optionFilterProp="label" data-testid="team-claim-lead" className="wm-team-select" />}
@@ -293,7 +414,7 @@ function ProposalsSection({ list, names, onDone, onNotice }: { list: Proposal[];
 }
 
 export default function Team() {
-  const [src, setSrc] = useState<{ tick: number; teams: SourceResult | null; depts: SourceResult | null; people: SourceResult | null; proposals: SourceResult | null }>({ tick: -1, teams: null, depts: null, people: null, proposals: null });
+  const [src, setSrc] = useState<{ tick: number; teams: SourceResult | null; areas: SourceResult | null; depts: SourceResult | null; people: SourceResult | null; proposals: SourceResult | null }>({ tick: -1, teams: null, areas: null, depts: null, people: null, proposals: null });
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -310,18 +431,19 @@ export default function Team() {
   useEffect(() => {
     let live = true;
     if (tick === 0) setLoading(true); // 办完事重读时不闪骨架、不丢滚动位置：卡片原地更新
-    void Promise.all([getTeams(), getTeamDepartments(), getRelationProposals()]).then(async ([teams, depts, proposals]) => {
+    void Promise.all([getTeams(), getTeamAreas(), getTeamDepartments(), getRelationProposals()]).then(async ([teams, areas, depts, proposals]) => {
       // 人的列表只有管理员读得到，也只在管理员的操作里用：是管理员的视图才去读
       const admin = ok(teams) && isAdminView(teamsOf(teams.body));
       const people = admin ? await getTeamPeople() : null;
       if (!live) return;
-      setSrc({ tick, teams, depts, people, proposals });
+      setSrc({ tick, teams, areas, depts, people, proposals });
       setLoading(false);
     });
     return () => { live = false; };
   }, [tick]);
 
   const t = useMemo(() => teamsOf(ok(src.teams) ? src.teams!.body : null), [src]);
+  const areas = useMemo(() => (ok(src.areas) ? areasOf(src.areas!.body) : []), [src]);
   const depts = useMemo(() => (ok(src.depts) ? departmentsOf(src.depts!.body) : null), [src]);
   const people = useMemo(() => (ok(src.people) ? peopleOf(src.people!.body) : []), [src]);
   const nameOf = (id: string) => people.find((p) => p.id === id)?.name ?? '一位同事';
@@ -332,6 +454,7 @@ export default function Team() {
 
   const problem = sourceProblem('团队', src.teams);
   const teams = claimedTeams(t);
+  const areaGrouping = useMemo(() => claimedAreaGroups(t), [t]);
   const empty = problem || loading ? null : emptyText(t, admin);
 
   return (
@@ -348,15 +471,26 @@ export default function Team() {
       {teams.length > 0 && (
         <section aria-labelledby="claimed-teams-title" data-testid="claimed-teams">
           <div className="wm-team-sec"><h3 id="claimed-teams-title">已认领的团队</h3></div>
-          <div className="wm-team-grid">
-            {teams.map((x) => <TeamBlock key={JSON.stringify([x.host, x.team])} t={x} nameOf={nameOf} onDone={reload} admin={admin} mine={mine} />)}
-          </div>
+          {areaGrouping.grouped ? (
+            areaGrouping.groups.map((g) => (
+              <div key={g.id} data-testid="team-area-group" data-area={g.id} className="wm-team-area-group">
+                <div className="wm-team-sec"><h4>{g.name}</h4></div>
+                <div className="wm-team-grid">
+                  {g.teams.map((x) => <TeamBlock key={JSON.stringify([g.id, x.host, x.team])} t={x} nameOf={nameOf} areas={areas} people={people} onDone={reload} onNotice={setNotice} admin={admin} mine={mine} />)}
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="wm-team-grid">
+              {teams.map((x) => <TeamBlock key={JSON.stringify([x.host, x.team])} t={x} nameOf={nameOf} areas={areas} people={people} onDone={reload} onNotice={setNotice} admin={admin} mine={mine} />)}
+            </div>
+          )}
         </section>
       )}
       {admin && (t.unclaimed?.length ?? 0) > 0 && (
         <section className="wm-team-unclaimed">
-          <div className="wm-team-sec"><h3>待认领的团队</h3><span className="wm-team-n">{t.unclaimed!.length}</span><span className="wm-team-cap">认领暂沿用现有部门。</span></div>
-          <div className="wm-team-claims">{t.unclaimed!.map((x) => <ClaimCard key={`${x.host}-${x.team}`} t={x} depts={depts ?? []} people={people} can={t.can} onDone={reload} onNotice={setNotice} />)}</div>
+          <div className="wm-team-sec"><h3>待认领的团队</h3><span className="wm-team-n">{t.unclaimed!.length}</span><span className="wm-team-cap">{areas.length > 0 ? '认领可多选领域（一主多协作）并一并指定多位负责人。' : '认领暂沿用现有部门。'}</span></div>
+          <div className="wm-team-claims">{t.unclaimed!.map((x) => <ClaimCard key={`${x.host}-${x.team}`} t={x} areas={areas} depts={depts ?? []} people={people} can={t.can} onDone={reload} onNotice={setNotice} />)}</div>
         </section>
       )}
     </WmPage>

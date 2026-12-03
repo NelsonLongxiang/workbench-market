@@ -877,6 +877,14 @@ body { background: var(--wm-color-page); }
 .wm-team-claim .wm-team-none { margin-left: 0; }
 .wm-team-claim-form { display: flex; flex-wrap: wrap; gap: var(--wm-space-2); margin-top: var(--wm-space-2); }
 .wm-team-select { min-width: 180px; }
+.wm-team-area-group { margin-bottom: var(--wm-space-4); }
+.wm-team-manage { display: flex; flex-direction: column; gap: var(--wm-space-4); }
+.wm-team-manage-title { font-weight: 600; margin-bottom: var(--wm-space-2); }
+.wm-team-manage-list { display: flex; flex-direction: column; gap: var(--wm-space-2); }
+.wm-team-manage-row { display: flex; align-items: center; justify-content: space-between; gap: var(--wm-space-2); }
+.wm-team-manage-ops { display: flex; gap: var(--wm-space-2); }
+.wm-team-manage-add { display: flex; gap: var(--wm-space-2); margin-top: var(--wm-space-2); }
+.wm-team-manage-select { flex: 1; }
 /* 领域页（/areas）：两列卡片；卡片头一行写名字、标识、状态 */
 .wm-areas-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--wm-space-3); align-items: start; }
 @media (max-width: 767px) { .wm-areas-grid { grid-template-columns: 1fr; } }
