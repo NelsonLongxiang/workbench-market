@@ -3,11 +3,11 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useRequest } from 'ahooks';
 import { App, Button, Result, Space, Spin, Tag, Tooltip, Typography } from 'antd';
 import { ExportOutlined, ReloadOutlined } from '@ant-design/icons';
-import { api, getBenchEntry } from '../api';
+import { api, getBenchEntry, getMarketSettings } from '../api';
 import StatusBadge from '../components/StatusBadge';
 import GoFrame from '../components/GoFrame';
 import UseTopBar from '../components/UseTopBar';
-import { benchUseRef, benchUseText } from '../bench-link-view';
+import { benchUseRef, benchUseText, isPatrolOff } from '../bench-link-view';
 import { USE_SELF_TEXT, pointsAtMarket } from '../embed-guard';
 
 export default function UseWorkbench() {
@@ -16,8 +16,16 @@ export default function UseWorkbench() {
   const { message } = App.useApp();
   const [frameKey, setFrameKey] = useState(0);
   const [checking, setChecking] = useState(false);
+  const [patrolOff, setPatrolOff] = useState(false);
 
   const req = useRequest(() => api.getWorkbench(Number(id)), { manual: false });
+  useEffect(() => {
+    let live = true;
+    void getMarketSettings().then((r) => {
+      if (live && r.status >= 200 && r.status < 300) setPatrolOff(isPatrolOff(r.body));
+    });
+    return () => { live = false; };
+  }, []);
 
   if (req.loading) {
     return (
@@ -55,7 +63,7 @@ export default function UseWorkbench() {
   return (
     <div className="wm-use-wrap">
       <UseTopBar cardId={String(id ?? '')} page="card" title={<span className="wm-use-title"><span className="wm-use-icon">{w.icon || '▢'}</span> {w.name}</span>}>
-        <StatusBadge status={w.last_status} latency={w.last_latency_ms} error={w.last_error} checkedAt={w.last_checked_at} url={w.url} />
+        <StatusBadge status={w.last_status} latency={w.last_latency_ms} error={w.last_error} checkedAt={w.last_checked_at} url={w.url} patrolOff={patrolOff} />
         <Tag color="geekblue">{w.type}</Tag>
         <Typography.Text className="wm-num wm-mono wm-caption">
           {w.url}
