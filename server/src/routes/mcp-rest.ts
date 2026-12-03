@@ -9,7 +9,7 @@
 import type express from 'express';
 import type multer from 'multer';
 import { createHash } from 'node:crypto';
-import { createWriteStream, rmSync } from 'node:fs';
+import { createWriteStream, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -20,6 +20,8 @@ import { dataDir, type AppRow, type SopRunRow } from '../db.ts';
 import type { AppDataService } from '../services/app-data.ts';
 import type { SopService } from '../services/sop.ts';
 import { HttpError } from '../errors.ts';
+import { IMAGE_LIMITS } from '../bench-image.ts';
+import type { ImageIngestResult } from '../services/bench-image-ingest.ts';
 import { expectedSha256, uploadIntegrity } from '../upload-integrity.ts';
 import type { UploadTicket } from '../upload-tickets.ts';
 import type { DownloadTicket } from '../download-tickets.ts';
@@ -77,6 +79,9 @@ export interface McpRestDeps {
   /** 大结果给引用（渐进开放第 5 步）：结果大就换成引用；拿引用去取时按会话和原工具再判一次 */
   mcpByRef: (sess: McpSess | null, toolName: string, args: any, out: unknown, origin: string) => unknown;
   mcpResultAccess: (sess: McpSess | null, id: unknown) => { kind: 'ok'; row: { id: string; tool: string; sha256: string; bytes: number; body: string } } | { kind: 'missing' } | { kind: 'denied'; tool: string };
+  /** #1114 图片入库：判这个会话对这个台有没有 image_ingest 写权限，以及执行入库核心 */
+  benchImageTarget: (sess: McpSess | null, rawBench: unknown) => string | null;
+  benchImageIngest: (input: { bench: string; sessionId: number | null; actor: string; buf: Buffer; declaredSha256: string; filename?: string }) => Promise<ImageIngestResult>;
 }
 
 /** 这一域只认网关的 MCP 会话令牌和工具授权（不是登录身份）：401、403 是会话的结论，不和统一判定比 */
@@ -87,7 +92,7 @@ const DOWNLOAD_TICKET_DECIDES = '下载票本身就是凭据（2 分钟、限次
 const UPLOAD_TICKET_DECIDES = '上传票本身就是凭据（只能用一次、10 分钟过期），用票时再核发票的会话和授权，不是登录身份的结论';
 
 export function registerMcpRestRoutes(app: HttpService, deps: McpRestDeps): void {
-  const { wrap, serveMcpOpenApi, mcpGatewaySession, mcpAudit, mcpRegisteredNames, MCP_REST_DENIED_HINT, mcpInvokeTool, mcpPublicOrigin, mcpRestSession, mcpToolAllowsApp, mcpRestRun, bad, getApp, appFilesQuota, APP_FILES_MAX, UPLOAD_MAX, uploadMonthDir, uploadFileName, appFileStoreCore, MCP_REST_BASE, upload, fixFileName, fileSha256, sendStoredFile, restFileItem, mcpRestRunReadable, runIdParam, sopRunRow, runReadCapHeader, takeUploadTicket, uploadTicketSession, skillStageIncomingPath, skillStageFromFile, mcpByRef, mcpResultAccess, takeDownloadTicket, dropDownloadTicket, openDownloadTicket, noteDownloadRejected } = deps;
+  const { wrap, serveMcpOpenApi, mcpGatewaySession, mcpAudit, mcpRegisteredNames, MCP_REST_DENIED_HINT, mcpInvokeTool, mcpPublicOrigin, mcpRestSession, mcpToolAllowsApp, mcpRestRun, bad, getApp, appFilesQuota, APP_FILES_MAX, UPLOAD_MAX, uploadMonthDir, uploadFileName, appFileStoreCore, MCP_REST_BASE, upload, fixFileName, fileSha256, sendStoredFile, restFileItem, mcpRestRunReadable, runIdParam, sopRunRow, runReadCapHeader, takeUploadTicket, uploadTicketSession, skillStageIncomingPath, skillStageFromFile, mcpByRef, mcpResultAccess, takeDownloadTicket, dropDownloadTicket, openDownloadTicket, noteDownloadRejected, benchImageTarget, benchImageIngest } = deps;
   app.get('/openapi.json', { action: 'mcp-rest.openapi', kind: 'read', statusNotVerdict: MCP_SESSION_DECIDES }, serveMcpOpenApi);
   app.get('/api/mcp-rest/openapi.json', { action: 'mcp-rest.openapi', kind: 'read', statusNotVerdict: MCP_SESSION_DECIDES }, serveMcpOpenApi);
   // 拿引用去取大结果（渐进开放第 5 步）：只给建它的会话；按原工具再判一次授权。别的会话的、过期的、不存在的同一个 404
@@ -186,7 +191,7 @@ export function registerMcpRestRoutes(app: HttpService, deps: McpRestDeps): void
     const t = takeUploadTicket(req.params.ticket);
     // 没有、用过、过期、写法不对：一律同一句 404（不说是哪一种，也不进审计——没有票就没有会话可记）
     if (!t) return res.status(404).json({ error: '上传票不存在、已用过或已过期：重新调工具申请一张' });
-    const tool = t.kind === 'skill_file' ? 'skill_file_put' : 'app_files_upload';
+    const tool = t.kind === 'skill_file' ? 'skill_file_put' : t.kind === 'bench_image' ? 'image_ingest' : 'app_files_upload';
     // 审计只记票上写的东西，不记票本身
     const auditArgs = { kind: t.kind, ...(t.slug ? { slug: t.slug } : {}), name: t.name, size: t.size, sha256: t.sha256 };
     const sess = uploadTicketSession(t);
@@ -198,6 +203,36 @@ export function registerMcpRestRoutes(app: HttpService, deps: McpRestDeps): void
     try {
       const declared = req.headers['content-length'];
       if (declared !== undefined && Number(declared) !== t.size) throw new HttpError(400, `Content-Length ${String(declared)} 和申请时的 size ${t.size} 不一样：未保存`);
+      if (t.kind === 'bench_image') {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        const h = createHash('sha256');
+        try {
+          for await (const raw of req) {
+            const c = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+            size += c.length;
+            if (size > t.size) throw new HttpError(413, `收到的字节超过申请时的 size（${t.size}）：未保存`);
+            h.update(c);
+            chunks.push(c);
+          }
+        } catch (e) {
+          if (e instanceof HttpError) throw e;
+          throw new HttpError(400, `上传中断：${String((e as Error)?.message ?? e).slice(0, 120)}`);
+        }
+        const sha256 = h.digest('hex');
+        if (size !== t.size) throw new HttpError(400, `收到 ${size} 字节，申请时是 ${t.size} 字节：内容可能被截断，未保存`);
+        if (sha256 !== t.sha256) throw new HttpError(400, `收到内容的 sha256 和申请时的不一样（收到 ${size} 字节）：内容可能被改动，未保存`);
+        const out = await benchImageIngest({
+          bench: t.slug!,
+          sessionId: sess ? sess.id : null,
+          actor: sess ? `mcp:${sess.name}` : 'anonymous',
+          buf: Buffer.concat(chunks),
+          declaredSha256: t.sha256,
+          filename: t.name,
+        });
+        mcpAudit(sess, 'rest', 'rest/ticket_upload', tool, true, '', Date.now() - t0, auditArgs);
+        return res.status(out.duplicate ? 200 : 201).json(out);
+      }
       let a: AppRow | null = null;
       if (t.kind === 'app_file') {
         a = getApp(t.slug!, true); // 期间台被删（或正在删）：404 / 409
@@ -267,6 +302,49 @@ export function registerMcpRestRoutes(app: HttpService, deps: McpRestDeps): void
       mcpAudit(opened.sess, 'rest', 'rest/ticket_download', 'app_files_list', false, String((e as Error)?.message ?? e).slice(0, 200), Date.now() - t0, auditArgs);
       throw e;
     }
+  }));
+  // #1114 图片入库（multipart）：POST /api/mcp-rest/benches/:bench/images，与 image_ingest 共用同一会话令牌、台写权限判定与入库核心
+  app.post('/api/mcp-rest/benches/:bench/images', { action: 'mcp-rest.bench-image-ingest', kind: 'write', statusNotVerdict: MCP_SESSION_DECIDES }, wrap(async (req, res) => {
+    res.setHeader('connection', 'close');
+    const sess = mcpGatewaySession(req, res);
+    if (sess === undefined) return;
+    const bench = benchImageTarget(sess, req.params.bench);
+    if (!bench) {
+      mcpAudit(sess, 'rest', 'rest/bench_image_ingest', 'image_ingest', false, 'not granted: bench scope', 0, { bench: req.params.bench });
+      return res.status(403).json({ error: '会话未获授权：image_ingest 需要该台的 image_ingest 写权限', required_tool: 'image_ingest', hint: MCP_REST_DENIED_HINT });
+    }
+    await mcpRestRun(sess, 'image_ingest', 'bench_image_ingest', { bench }, async () => {
+      await new Promise<void>((resolve, reject) => upload.single('file')(req, res, (err: any) => {
+        if (!err) return resolve();
+        reject(err.code === 'LIMIT_FILE_SIZE' ? new HttpError(413, '图片超过 5 MB 上限') : new HttpError(400, `上传失败：${err.message}`));
+      }));
+      if (!req.file) bad('缺少 file 字段（multipart/form-data）');
+      const file = req.file!;
+      try {
+        const fromHeader = expectedSha256(req.headers['x-content-sha256']);
+        const fromField = expectedSha256(req.body?.sha256);
+        if (fromHeader === 'bad' || fromField === 'bad') bad('sha256 须为 64 位十六进制');
+        if (fromHeader !== null && fromField !== null && fromHeader !== fromField) bad('X-Content-SHA256 与表单字段 sha256 不一致');
+        const wantSha = (fromHeader ?? fromField) as string | null;
+        if (!wantSha) throw new HttpError(400, 'sha256 必填（放在表单字段 sha256 或请求头 X-Content-SHA256）');
+        if (file.size > IMAGE_LIMITS.bytes) throw new HttpError(413, '图片超过 5 MB 上限');
+        const buf = readFileSync(file.path);
+        const filename = typeof req.body?.filename === 'string' && req.body.filename.trim()
+          ? req.body.filename.trim()
+          : fixFileName(file.originalname || '');
+        const out = await benchImageIngest({
+          bench,
+          sessionId: sess!.id,
+          actor: `mcp:${sess!.name}`,
+          buf,
+          declaredSha256: wantSha,
+          filename,
+        });
+        res.status(out.duplicate ? 200 : 201).json(out);
+      } finally {
+        rmSync(file.path, { force: true });
+      }
+    });
   }));
   // 上传（multipart）：POST /api/mcp-rest/apps/<slug>/files，字段 file + 可选 note/created_by——与浏览器上传同一个 multer 与入库核心
   app.post('/api/mcp-rest/apps/:slug/files', { action: 'mcp-rest.file-upload', kind: 'write', statusNotVerdict: MCP_SESSION_DECIDES }, wrap(async (req, res) => {
