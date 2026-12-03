@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 工作台市场页的纯函数单测（web/src/market-view.ts）：三个来源合成卡片、分类计数、读不到和空着时怎么说。数据都是合成的。 */
-import { NO_DESCRIPTION, reviewerLabel, sizeLabel, skillHref, skillOf, skillProblem, skillVersionsOf, benchSlugFor, viewTitles, cardTags, connectorCards, detailProblem, filterCards, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
+import { NO_DESCRIPTION, reviewerLabel, sizeLabel, skillHref, skillOf, skillProblem, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, cardTags, connectorCards, detailProblem, filterCards, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -81,6 +81,10 @@ ok('「编辑」回管理页那一行：?q=台名（编码过）', manageHref('�
 ok('技能卡片的「查看」去这个技能自己的页面；标识编码进地址', skillHref('dsh:a b') === '/market/skill/dsh%3Aa%20b' && skillCards([skill('s-1')])[0].href === '/market/skill/s-1');
 ok('按标识找技能是整串相等：列表有 s-10，找 s-1 找不到；只有前缀、只有后缀都不算', skillOf([skill('s-10')], 's-1') === null && skillOf([skill('xs-1')], 's-1') === null && skillOf([skill('s-10'), skill('s-1')], 's-1').slug === 's-1');
 ok('按标识在技能列表里找一条：数组、{ items } 都认；找不到给 null', skillOf([skill('s-1'), skill('s-2')], 's-2').slug === 's-2' && skillOf({ items: [skill('s-1')] }, 's-1') !== null && skillOf([skill('s-1')], 'x') === null && skillOf(null, 's-1') === null);
+ok('技能版本请求成功但列表为空：说明旧版尚未登记，不报读取错误',
+  J(skillVersionHistory(200, { versions: [] })) === J({ versions: [], message: '还没有登记版本（旧版技能）' }));
+ok('技能版本请求失败：非 2xx 或断网才提示稍后再试',
+  [503, 0].every(status => J(skillVersionHistory(status, null)) === J({ versions: [], message: '读不到版本记录，稍后再试。' })));
 const VS = skillVersionsOf({ versions: [
   { version: 1, changelog: ' 首版 ', breaking: 0, active: false, file_count: 3, total_bytes: 2048, reviewed_by: '合成审阅人', created_at: '2026-11-10 08:00:00', tree_digest: 'sha256:abc', snapshot_path: 'skill-snapshots/x/v1' },
   { version: 2, changelog: '', breaking: 1, active: true, file_count: 4, total_bytes: 3 * 1024 * 1024, reviewed_by: 'user:syn-r', created_at: '2026-11-12 08:00:00' },
