@@ -2942,7 +2942,7 @@ function benchStoreAppSchema(): string[] {
  *   bs_reports：生成时冻结的报告（模板版本、绑定版本、事物、输入、成品、来源由服务端填）；supersedes 是更正的哪一份，更正链不分叉（唯一索引）；
  *   bs_report_claims：随报告一起写、一起冻结的论断；
  *   bs_report_responses：对论断（claim_key 空是对整份报告）的认可、反驳、补充，必须写理由；只追加，改主意就接自己的链头（supersedes，唯一索引防分叉，报告第 1 步 PR C）。
- * 四张表都不能改、不能删、不能用同一个键覆盖（SQLite 各三个触发器；PostgreSQL 那一份成对的到搬库时登记，和主库领域的表一样）。时间是毫秒整数，由代码给
+ * 四张表都不能改、不能删、不能用同一个键覆盖（SQLite 各三个触发器；PostgreSQL 14+ 成对生成触发器函数与 CREATE OR REPLACE TRIGGER，实际行为须经真实 PG 角色验收）。时间是毫秒整数，由代码给
  */
 function benchStoreReportSchema(d: BenchDialect): string[] {
   const big = d === 'postgres' ? 'BIGINT' : 'INTEGER';
@@ -2966,17 +2966,60 @@ function benchStoreReportSchema(d: BenchDialect): string[] {
   ];
   // 主键：INSERT OR REPLACE 删旧行时不触发 DELETE 触发器（除非开了 recursive_triggers），所以键已存在的插入一律拦下（#930 独立验收；同 work_item_log_no_replace）
   const keys: [string, string][] = [['bs_report_bindings', 'dimension_id = NEW.dimension_id AND version = NEW.version'], ['bs_reports', 'id = NEW.id'], ['bs_report_claims', 'report_id = NEW.report_id AND claim_key = NEW.claim_key'], ['bs_report_responses', 'id = NEW.id']];
-  if (d === 'sqlite') for (const [t, key] of keys) {
-    out.push(`CREATE TRIGGER IF NOT EXISTS ${t}_no_update BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT, '${t} 建好不能改'); END`);
-    out.push(`CREATE TRIGGER IF NOT EXISTS ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT, '${t} 不能删'); END`);
-    out.push(`CREATE TRIGGER IF NOT EXISTS ${t}_no_replace BEFORE INSERT ON ${t} WHEN EXISTS (SELECT 1 FROM ${t} WHERE ${key}) BEGIN SELECT RAISE(ABORT, '${t} 不能用同一个键覆盖'); END`);
-  }
-  // 论断随报告一起冻结（#930 独立验收）：报告写下时记着有几条论断（claim_count，建好不改）；
-  // 挂到不存在的报告上、或者报告的论断已经写满了还要再加，一律拒——冻结以后不能补论断
-  if (d === 'sqlite') out.push(`CREATE TRIGGER IF NOT EXISTS bs_report_claims_frozen BEFORE INSERT ON bs_report_claims
+  if (d === 'sqlite') {
+    for (const [t, key] of keys) {
+      out.push(`CREATE TRIGGER IF NOT EXISTS ${t}_no_update BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT, '${t} 建好不能改'); END`);
+      out.push(`CREATE TRIGGER IF NOT EXISTS ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT, '${t} 不能删'); END`);
+      out.push(`CREATE TRIGGER IF NOT EXISTS ${t}_no_replace BEFORE INSERT ON ${t} WHEN EXISTS (SELECT 1 FROM ${t} WHERE ${key}) BEGIN SELECT RAISE(ABORT, '${t} 不能用同一个键覆盖'); END`);
+    }
+    // 论断随报告一起冻结（#930 独立验收）：报告写下时记着有几条论断（claim_count，建好不改）；
+    // 挂到不存在的报告上、或者报告的论断已经写满了还要再加，一律拒——冻结以后不能补论断
+    out.push(`CREATE TRIGGER IF NOT EXISTS bs_report_claims_frozen BEFORE INSERT ON bs_report_claims
     WHEN NOT EXISTS (SELECT 1 FROM bs_reports WHERE id = NEW.report_id)
       OR (SELECT COUNT(*) FROM bs_report_claims WHERE report_id = NEW.report_id) >= (SELECT claim_count FROM bs_reports WHERE id = NEW.report_id)
     BEGIN SELECT RAISE(ABORT, '论断随报告一起冻结：不能挂到不存在的报告上，也不能事后补'); END`);
+  } else {
+    // PostgreSQL 14+ 成对只增守护（#994 P2）：函数体只做只读 SELECT + RAISE EXCEPTION，不要求对表有 UPDATE/DELETE 权限（兼容最小权限角色）。
+    out.push(
+      `CREATE OR REPLACE FUNCTION bs_report_forbid_update() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+      BEGIN
+        RAISE EXCEPTION '% 建好不能改', TG_TABLE_NAME;
+      END;
+      $$`,
+      `CREATE OR REPLACE FUNCTION bs_report_forbid_delete() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+      BEGIN
+        RAISE EXCEPTION '% 不能删', TG_TABLE_NAME;
+      END;
+      $$`,
+    );
+    for (const [t, key] of keys) {
+      out.push(
+        `CREATE OR REPLACE FUNCTION ${t}_no_replace_fn() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+        BEGIN
+          IF EXISTS (SELECT 1 FROM ${t} WHERE ${key}) THEN
+            RAISE EXCEPTION '${t} 不能用同一个键覆盖';
+          END IF;
+          RETURN NEW;
+        END;
+        $$`,
+        `CREATE OR REPLACE TRIGGER ${t}_no_update BEFORE UPDATE ON ${t} FOR EACH ROW EXECUTE FUNCTION bs_report_forbid_update()`,
+        `CREATE OR REPLACE TRIGGER ${t}_no_delete BEFORE DELETE ON ${t} FOR EACH ROW EXECUTE FUNCTION bs_report_forbid_delete()`,
+        `CREATE OR REPLACE TRIGGER ${t}_no_replace BEFORE INSERT ON ${t} FOR EACH ROW EXECUTE FUNCTION ${t}_no_replace_fn()`,
+      );
+    }
+    out.push(
+      `CREATE OR REPLACE FUNCTION bs_report_claims_frozen_fn() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM bs_reports WHERE id = NEW.report_id)
+          OR (SELECT COUNT(*) FROM bs_report_claims WHERE report_id = NEW.report_id) >= (SELECT claim_count FROM bs_reports WHERE id = NEW.report_id) THEN
+          RAISE EXCEPTION '论断随报告一起冻结：不能挂到不存在的报告上，也不能事后补';
+        END IF;
+        RETURN NEW;
+      END;
+      $$`,
+      `CREATE OR REPLACE TRIGGER bs_report_claims_frozen BEFORE INSERT ON bs_report_claims FOR EACH ROW EXECUTE FUNCTION bs_report_claims_frozen_fn()`,
+    );
+  }
   return out;
 }
 
@@ -3034,7 +3077,7 @@ export type BenchSqlKit = {
   reportSchema: string[];
   reportProbes: string[];
   reportExists: string;
-  /** 报告族只增守护的合同清单（#994 P1）：从 reportSchema 同一份语句取出，只读核账用（services/bench-report-guards.ts）；PostgreSQL 分支现在只有唯一索引 */
+  /** 报告族只增守护的合同清单（#994 P1/P2）：从 reportSchema 同一份语句取出，SQLite 与 PostgreSQL 各 15 条，供只读核账使用（services/bench-report-guards.ts） */
   reportGuards: ReportGuardSpec[];
   /** 固定的几张表 */
   schema: string[];

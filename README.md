@@ -509,7 +509,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   routes/owner-personal-tokens.ts（属主签发、撤销个人令牌；业务请求按精确动作与台限制）
   services/owner-personal-tokens.ts（个人令牌摘要、期限和使用记录）
   services/db-audit-metadata.ts（审计触发器枚举的注入式入口，在线自检与离线维护共用）
-  services/bench-report-guards.ts（台库报告族只增守护的合同清单与只读核账，#994：清单从 benchStoreReportSchema 同一份语句取出；只读 SQLite 的系统目录表，不建表、不补、不修；PostgreSQL 记 not-checked；六张有清旧职责的表不在清单里）
+  services/bench-report-guards.ts（台库报告族只增守护的合同清单与只读核账，#994：清单从 benchStoreReportSchema 同一份语句取出，SQLite 与 PostgreSQL 各 15 条；SQLite 同步只读系统目录表，PostgreSQL 异步只读 pg_catalog 核触发器启用态、定义、同 schema 函数体与唯一索引有效性，不建表、不补、不修；六张有清旧职责的表不在清单里）
   services/sop-run-closure.ts（旧 SOP 运行的只读演练、批次收口与撤销）
   services/work-item-app-data-closure.ts（#1087 旧 app-data 草稿只读演练、只增批次收口与受限撤销；见 docs/app-data-closure.md）
   attention-sources.ts（「关注」要用、来源里还没有现成函数的只读查询：席位未答的提问）
