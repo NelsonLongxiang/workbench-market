@@ -208,6 +208,40 @@ with sync_playwright() as p:
         pg.goto(M + old); pg.wait_for_function("() => location.pathname === '/market'"); pg.wait_for_selector('[data-testid=mkt-card][data-kind=技能]')
         check(f'旧链接 {old}：不落到首页、不白屏，跳到市场的「技能」分类（地址带 k=技能），不出上一版那张按层分类的总表',
               parse_qs(urlparse(pg.url).query).get('k') == ['技能'] and pg.locator('.ant-pro-table').count() == 0 and '五层治理' not in pg.locator('body').inner_text(), pg.url)
+    pg.close()
+
+    # #1229: use only synthetic directory and sidebar responses.
+    pg = b.new_page(viewport={'width': 1440, 'height': 900})
+    pg.set_default_timeout(10000)
+    pg.route(re.compile(r'/api/sops$'), fake(200, [
+        {'slug': 'syn-formal', 'title': '合成正式流程', 'description': '合成说明', 'status': 'published'},
+        {'slug': 'syn-test', 'title': '合成探测流程', 'description': '一次性探测合成输入，勿使用', 'status': 'published'},
+        {'slug': 'syn-demo', 'title': '合成流程（演示）', 'description': '合成说明', 'status': 'published'},
+        {'slug': 'syn-missing', 'title': '合成流程待维护', 'description': '待补说明', 'status': 'published'},
+    ]))
+    pg.route(re.compile(r'/api/cockpits$'), fake(200, [
+        {'id': 101, 'name': '合成空驾驶舱', 'description': '', 'panels': []},
+        {'id': 102, 'name': '合成驾驶舱（演示）', 'description': '', 'panels': [{'kind': 'tasks'}]},
+    ]))
+    pg.goto(M + '/market?k=流程')
+    cards = pg.get_by_test_id('mkt-card')
+    cards.filter(has_text='合成正式流程').wait_for()
+    nav = pg.get_by_role('navigation', name='我的驾驶舱')
+    empty_link = nav.get_by_role('link', name='合成空驾驶舱 · 空')
+    empty_link.wait_for()
+    check('#1229 默认目录和侧栏隐藏测试和演示，已知零面板写「空」',
+          cards.count() == 2 and empty_link.get_attribute('href') == '/cockpit/101'
+          and nav.locator('a[href="/cockpit/102"]').count() == 0)
+    pg.locator('main').get_by_role('checkbox', name='显示测试与演示').check()
+    cards.filter(has_text='合成探测流程').wait_for()
+    nav.get_by_role('checkbox', name='显示测试与演示').check()
+    demo_link = nav.get_by_role('link', name='合成驾驶舱（演示）', exact=True)
+    demo_link.wait_for()
+    check('#1229 打开开关可找回演示和测试，非空舱不标空',
+          cards.count() == 4 and demo_link.get_attribute('href') == '/cockpit/102')
+    pg.get_by_role('checkbox', name='只看待补说明').check()
+    check('#1229 说明筛选只保留待补卡片',
+          cards.count() == 1 and '合成流程待维护' in cards.first.inner_text())
     b.close()
 
 print(f'market-detail-browser: {ok} 过 / {fail} 败')

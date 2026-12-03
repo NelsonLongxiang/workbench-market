@@ -10,15 +10,8 @@ import UseTopBar from '../components/UseTopBar';
 import { benchUseRef, benchUseText, isPatrolOff } from '../bench-link-view';
 import { USE_SELF_TEXT, pointsAtMarket } from '../embed-guard';
 
-export default function UseWorkbench() {
-  const { id } = useParams();
-  const nav = useNavigate();
-  const { message } = App.useApp();
-  const [frameKey, setFrameKey] = useState(0);
-  const [checking, setChecking] = useState(false);
+function usePatrolOff(): boolean {
   const [patrolOff, setPatrolOff] = useState(false);
-
-  const req = useRequest(() => api.getWorkbench(Number(id)), { manual: false });
   useEffect(() => {
     let live = true;
     void getMarketSettings().then((r) => {
@@ -26,6 +19,18 @@ export default function UseWorkbench() {
     });
     return () => { live = false; };
   }, []);
+  return patrolOff;
+}
+
+export default function UseWorkbench() {
+  const { id } = useParams();
+  const nav = useNavigate();
+  const { message } = App.useApp();
+  const [frameKey, setFrameKey] = useState(0);
+  const [checking, setChecking] = useState(false);
+  const patrolOff = usePatrolOff();
+
+  const req = useRequest(() => api.getWorkbench(Number(id)), { manual: false });
 
   if (req.loading) {
     return (

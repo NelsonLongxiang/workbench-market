@@ -9,14 +9,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import './market.css';
-import { Alert, Button, Dropdown, Empty, Skeleton } from 'antd';
+import { Alert, Button, Checkbox, Dropdown, Empty, Skeleton, Space } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
 import RelTime from '../../components/RelTime';
 import WmPage from '../../components/WmPage';
 import { getMarketConnectors, getMarketRunningSops, getMarketSettings, getMarketSkills, getMarketSops, getMarketWorkbenches } from '../../api';
 import { adminActive, subscribeAdminToken } from '../../admin-token';
 import { isPatrolOff } from '../../bench-link-view';
-import { NO_DESCRIPTION, cardTags, cardsOf, connectorCards, emptyText, filterCards, runningBySlug, searchEmptyText, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, workbenchCards } from '../../market-view';
+import { NO_DESCRIPTION, cardTags, cardsOf, connectorCards, directoryCards, emptyText, filterCards, needsDescription, runningBySlug, searchEmptyText, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, workbenchCards } from '../../market-view';
 import type { MarketCard, MarketKind, MarketTab, SourceResult } from '../../market-view';
 
 type Sources = { wb: SourceResult | null; sop: SourceResult | null; skill: SourceResult | null; running: SourceResult | null; conn: SourceResult | null; settings: SourceResult | null };
@@ -39,7 +39,7 @@ function Card({ c, tab }: { c: MarketCard; tab: MarketTab }) {
           {c.caption && <span className="wm-mkt-caption">{c.caption}</span>}
         </span>
       </div>
-      {c.description ? <div className="wm-mkt-desc">{c.description}</div> : <div className="wm-mkt-desc wm-mkt-desc-none">{NO_DESCRIPTION}</div>}
+      {needsDescription(c) ? <div className="wm-mkt-desc wm-mkt-desc-none">{NO_DESCRIPTION}</div> : <div className="wm-mkt-desc">{c.description}</div>}
       {tags.length > 0 && <div className="wm-mkt-tags">{tags.map((t) => <span key={t} className="wm-mkt-tag">{t}</span>)}</div>}
       <div className="wm-mkt-foot">
         <span className="wm-mkt-usage">{c.usage}{c.checkedAt && <> · {c.checkedPrefix ?? ''}<RelTime value={c.checkedAt} /></>}</span>
@@ -61,6 +61,8 @@ export default function Market() {
   const [q, setQ] = useState(urlQ);
   const [src, setSrc] = useState<Sources>(NONE);
   const [loading, setLoading] = useState(true);
+  const [showTestDemo, setShowTestDemo] = useState(false);
+  const [onlyNeedsDescription, setOnlyNeedsDescription] = useState(false);
 
   useEffect(() => setQ(urlQ), [urlQ]);
 
@@ -85,7 +87,10 @@ export default function Market() {
     ...(admin && ok(src.conn) ? connectorCards(src.conn!.body) : []),
   ], [src, admin, patrolOff]);
   const byTab = cardsOf(cards, tab);
-  const shown = filterCards(byTab, q);
+  const listed = directoryCards(byTab, showTestDemo, onlyNeedsDescription);
+  const shown = filterCards(listed, q);
+  const noMatch = q.trim() && listed.length > 0 ? searchEmptyText(q, tab)
+    : onlyNeedsDescription || byTab.length > 0 ? '没有符合当前筛选的条目。' : emptyText(tab, admin);
   const problems = ([['工作台', src.wb], ['流程', src.sop], ['技能', src.skill], ...(admin ? [['连接器', src.conn]] : [])] as [MarketKind, SourceResult | null][])
     .filter(([k]) => tab === '全部' || tab === k)
     .map(([k, r]) => ({ k, p: sourceProblem(k, r) }))
@@ -117,10 +122,14 @@ export default function Market() {
           onChange={(e) => setQ(e.target.value)}
         />
       </div>
+      <Space wrap className="wm-mb-4">
+        <Checkbox checked={showTestDemo} onChange={e => setShowTestDemo(e.target.checked)}>显示测试与演示</Checkbox>
+        <Checkbox checked={onlyNeedsDescription} onChange={e => setOnlyNeedsDescription(e.target.checked)}>只看待补说明</Checkbox>
+      </Space>
       {problems.map(({ k, p }) => <Alert key={k} className="wm-mkt-alert" type={p!.type} showIcon message={p!.text} />)}
       {loading ? <Skeleton active /> : shown.length > 0
         ? <div className="wm-mkt-grid">{shown.map((c) => <Card key={c.key} c={c} tab={tab} />)}</div>
-        : problems.length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={q.trim() && byTab.length > 0 ? searchEmptyText(q, tab) : emptyText(tab, admin)} />}
+        : problems.length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={noMatch} />}
     </WmPage>
   );
 }
