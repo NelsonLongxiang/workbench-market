@@ -2631,7 +2631,9 @@ CREATE TABLE IF NOT EXISTS bench_image_ingests (
   height INTEGER NOT NULL,
   bench TEXT NOT NULL,
   actor TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  status TEXT NOT NULL DEFAULT 'confirmed' CHECK (status IN ('pending', 'confirmed')),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS bench_image_ingest_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

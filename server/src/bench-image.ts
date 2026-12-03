@@ -15,6 +15,7 @@ import { isIP } from 'node:net';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { inflateSync } from 'node:zlib';
+import sharp from 'sharp';
 import { outboundOff } from './outbound-gate.ts';
 import { IMAGE_REF_CHARS, galleryPathOk, imageRefOk } from './bench-query.ts';
 import { classifyV4, classifyV6, parseV4, parseV6 } from './url-admission.ts';
@@ -316,6 +317,7 @@ function decodeJpeg(b: Buffer): { width: number; height: number } {
   let height = 0;
   let sofComps = 0;
   let hasDqt = false;
+  let hasDht = false;
   let hasSos = false;
   let hasEoi = false;
   while (i < b.length) {
@@ -332,6 +334,9 @@ function decodeJpeg(b: Buffer): { width: number; height: number } {
     if (marker === 0xdb) {
       if (segLen < 67) throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：DQT 长度不合法');
       hasDqt = true;
+    } else if (marker === 0xc4) {
+      if (segLen < 19) throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：DHT 长度不合法');
+      hasDht = true;
     } else if (marker >= 0xc0 && marker <= 0xc3) {
       if (segLen < 8) throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：SOF 长度不合法');
       const precision = b[segStart];
@@ -352,7 +357,7 @@ function decodeJpeg(b: Buffer): { width: number; height: number } {
       height = h;
       sofComps = nf;
     } else if (marker === 0xda) {
-      if (!width || !height || !hasDqt) throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：SOS 前缺少 SOF 或 DQT');
+      if (!width || !height || !hasDqt || !hasDht) throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：SOS 前缺少 SOF、DQT 或 DHT');
       const ns = b[segStart];
       if (ns < 1 || ns > sofComps || segLen !== 6 + ns * 2) {
         throw new ImageError(415, 'image_decode_failed', 'JPEG 图片解码失败：SOS 参数不合法');
@@ -453,20 +458,80 @@ function decodeWebp(b: Buffer): { width: number; height: number } {
   return { width, height };
 }
 
-/** 图片入库用：限制大小（≤5MB）、像素（≤4000 万）、格式（仅 PNG/JPEG/WebP），并真解码确认不是伪造或损坏文件 */
-export function decodeAndValidateImage(buf: Buffer): DecodedImage {
+/**
+ * 经 sharp（libvips + libpng / libjpeg-turbo / libwebp）完整解码像素流：
+ * 真正解完所有像素到原始缓冲区，校验格式、宽高、像素上限（≤4000 万）及解出字节数。
+ */
+async function fullDecodePixels(
+  buf: Buffer,
+  expectedFormat: 'png' | 'jpeg' | 'webp',
+): Promise<{ width: number; height: number }> {
+  let meta: { format?: string; width?: number; height?: number };
+  try {
+    meta = await sharp(buf, { failOn: 'warning', limitInputPixels: IMAGE_LIMITS.pixels }).metadata();
+  } catch (e: unknown) {
+    const msg = String((e as Error)?.message ?? e);
+    if (/pixel limit|exceeds pixel/i.test(msg)) {
+      throw new ImageError(413, 'image_too_many_pixels', '图片超过 4000 万像素');
+    }
+    throw new ImageError(415, 'image_decode_failed', `${expectedFormat.toUpperCase()} 图片完整解码失败：${msg.slice(0, 120)}`);
+  }
+  if (meta.format !== expectedFormat) {
+    throw new ImageError(415, 'image_decode_failed', `图片实际格式与文件头不符（期望 ${expectedFormat}）`);
+  }
+  const mw = meta.width ?? 0;
+  const mh = meta.height ?? 0;
+  if (!mw || !mh) throw new ImageError(415, 'image_unreadable', '图片宽高必须大于 0');
+  if (mw * mh > IMAGE_LIMITS.pixels) throw new ImageError(413, 'image_too_many_pixels', '图片超过 4000 万像素');
+  try {
+    const { data, info } = await sharp(buf, { failOn: 'warning', limitInputPixels: IMAGE_LIMITS.pixels })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    if (!info.width || !info.height) throw new ImageError(415, 'image_unreadable', '图片宽高必须大于 0');
+    if (info.width * info.height > IMAGE_LIMITS.pixels) {
+      throw new ImageError(413, 'image_too_many_pixels', '图片超过 4000 万像素');
+    }
+    const expectedBytes = info.width * info.height * info.channels;
+    if (expectedBytes <= 0 || data.length !== expectedBytes) {
+      throw new ImageError(415, 'image_decode_failed', `${expectedFormat.toUpperCase()} 图片完整像素解码长度与尺寸不符`);
+    }
+    return { width: info.width, height: info.height };
+  } catch (e: unknown) {
+    if (e instanceof ImageError) throw e;
+    const msg = String((e as Error)?.message ?? e);
+    if (/pixel limit|exceeds pixel/i.test(msg)) {
+      throw new ImageError(413, 'image_too_many_pixels', '图片超过 4000 万像素');
+    }
+    throw new ImageError(415, 'image_decode_failed', `${expectedFormat.toUpperCase()} 图片完整像素流解码失败`);
+  }
+}
+
+/** 图片入库用：限制大小（≤5MB）、像素（≤4000 万）、格式（仅 PNG/JPEG/WebP），并完整解码像素流确认不是伪造或损坏文件 */
+export async function decodeAndValidateImage(buf: Buffer): Promise<DecodedImage> {
   if (!buf.length) throw new ImageError(400, 'image_empty', '图片内容为空');
   if (buf.length > IMAGE_LIMITS.bytes) throw new ImageError(413, 'image_too_large', '图片超过 5 MB 上限');
   if (buf.length >= 8 && buf.readUInt32BE(0) === 0x89504e47 && buf.readUInt32BE(4) === 0x0d0a1a0a) {
-    const { width, height } = decodePng(buf);
+    decodePng(buf);
+    const { width, height } = await fullDecodePixels(buf, 'png');
     return { mime: 'image/png', ext: 'png', width, height };
   }
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-    const { width, height } = decodeJpeg(buf);
+    // 先做头尺寸快检拦截像素炸弹，再走 libjpeg-turbo 完整像素流解码
+    const header = imageSize(buf, 'image/jpeg');
+    if (header && header.w * header.h > IMAGE_LIMITS.pixels) {
+      throw new ImageError(413, 'image_too_many_pixels', '图片超过 4000 万像素');
+    }
+    decodeJpeg(buf);
+    const { width, height } = await fullDecodePixels(buf, 'jpeg');
     return { mime: 'image/jpeg', ext: 'jpg', width, height };
   }
   if (buf.length >= 12 && buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') {
-    const { width, height } = decodeWebp(buf);
+    const header = imageSize(buf, 'image/webp');
+    if (header && header.w * header.h > IMAGE_LIMITS.pixels) {
+      throw new ImageError(413, 'image_too_many_pixels', '图片超过 4000 万像素');
+    }
+    decodeWebp(buf);
+    const { width, height } = await fullDecodePixels(buf, 'webp');
     return { mime: 'image/webp', ext: 'webp', width, height };
   }
   throw new ImageError(415, 'image_type_unsupported', '只收 PNG、JPEG、WebP 图片');
@@ -504,6 +569,9 @@ export async function uploadToGallery(relativePath: string, body: Buffer, mime: 
       const status = res.statusCode ?? 0;
       res.resume();
       if (status === 200 || status === 201 || status === 204) return resolve();
+      if (status >= 400 && status < 500) {
+        return reject(new ImageError(502, 'image_gallery_upload_refused', `图库上传接口明确拒绝（HTTP ${status}）`));
+      }
       reject(new ImageError(502, 'image_gallery_upload_failed', status >= 300 && status < 400 ? '图库上传接口要跳转，不跟' : `图库上传接口回了 ${status}`));
     });
     const deadline = setTimeout(() => { req.destroy(); reject(new ImageError(504, 'image_timeout', '上传图库超时')); }, IMAGE_LIMITS.timeoutMs);
@@ -514,15 +582,54 @@ export async function uploadToGallery(relativePath: string, body: Buffer, mime: 
   });
 }
 
-/** 上传后从图库回读一次，计算实际 sha256 与字节数（不走进程内缓存，确保回读的是图库刚存的字节） */
-export async function readbackGallerySha256(relativePath: string, galleryBase: string): Promise<{ sha256: string; bytes: number; type: string }> {
+export type GalleryReadbackResult =
+  | { status: 'found'; sha256: string; bytes: number; type: string }
+  | { status: 'not_found' };
+
+/** 上传后/恢复对账时从图库新鲜回读一次（不走进程内缓存），区分 404 明确不存在与失联/异常 */
+export async function readbackGallerySha256(relativePath: string, galleryBase: string): Promise<GalleryReadbackResult> {
   const u = resolveImageRef(relativePath, galleryBase);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const pin = await Promise.race([
     pinAddress(u, galleryBase),
     new Promise<never>((_r, reject) => { timer = setTimeout(() => reject(new ImageError(504, 'image_timeout', '解析图库回读地址超时')), IMAGE_LIMITS.timeoutMs); }),
   ]).finally(() => clearTimeout(timer));
-  const got = await get(u, pin);
-  const sha256 = createHash('sha256').update(got.body).digest('hex');
-  return { sha256, bytes: got.body.length, type: got.type };
+  return await new Promise<GalleryReadbackResult>((resolve, reject) => {
+    const req = (u.protocol === 'https:' ? httpsRequest : httpRequest)(u, {
+      method: 'GET',
+      headers: { accept: 'image/png, image/jpeg, image/webp', 'user-agent': 'workbench-market-image-readback' },
+      lookup: pinnedLookup(pin),
+      timeout: IMAGE_LIMITS.timeoutMs,
+    } as never, (res: IncomingMessage) => {
+      const status = res.statusCode ?? 0;
+      if (status === 404) { res.resume(); return resolve({ status: 'not_found' }); }
+      if (status !== 200) {
+        res.resume();
+        return reject(new ImageError(502, 'image_fetch_failed', status >= 300 && status < 400 ? '图库回读地址要跳转，不跟' : `图库回读接口回了 ${status}`));
+      }
+      const type = String(res.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+      if (!TYPES.has(type)) { res.resume(); return reject(new ImageError(415, 'image_type_unsupported', '只认 PNG、JPEG、WebP')); }
+      const chunks: Buffer[] = [];
+      let n = 0;
+      res.on('data', (c: Buffer) => {
+        n += c.length;
+        if (n > IMAGE_LIMITS.bytes) { req.destroy(); reject(new ImageError(502, 'image_too_large', '图片超过 5 MB')); }
+        else chunks.push(c);
+      });
+      res.on('end', () => {
+        const body = Buffer.concat(chunks);
+        const size = imageSize(body, type);
+        if (!size || !size.w || !size.h) return reject(new ImageError(415, 'image_unreadable', '回读内容不是声明的图片格式'));
+        if (size.w * size.h > IMAGE_LIMITS.pixels) return reject(new ImageError(502, 'image_too_many_pixels', '图片超过 4000 万像素'));
+        const sha256 = createHash('sha256').update(body).digest('hex');
+        resolve({ status: 'found', sha256, bytes: body.length, type });
+      });
+      res.on('error', () => reject(new ImageError(502, 'image_fetch_failed', '图库回读到一半断了')));
+    });
+    const deadline = setTimeout(() => { req.destroy(); reject(new ImageError(504, 'image_timeout', '图库回读超时')); }, IMAGE_LIMITS.timeoutMs);
+    req.on('timeout', () => { req.destroy(); reject(new ImageError(504, 'image_timeout', '图库回读超时')); });
+    req.on('error', (e) => reject(e instanceof ImageError ? e : new ImageError(502, 'image_fetch_failed', '图库回读失败')));
+    req.on('close', () => clearTimeout(deadline));
+    req.end();
+  });
 }

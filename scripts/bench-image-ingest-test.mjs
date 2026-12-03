@@ -20,6 +20,7 @@ import { createServer as createNetServer } from 'node:net';
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { spawn } from './owned-script-fixture.mjs';
@@ -97,83 +98,104 @@ function makePng(w, h, rgba = [0x11, 0x22, 0x33, 0xff]) {
     pngChunk('IEND', Buffer.alloc(0)),
   ]);
 }
-function makeJpeg(w = 4, h = 3) {
+// 真实独立编码器产出的合法 JPEG / WebP 样本（确保经 sharp / libjpeg-turbo / libwebp 完整像素流解码通过）：
+// - JPG_1：macOS CoreGraphics (/usr/bin/sips) 编码的 4x3 真 JPEG
+// - JPG_16X12：macOS CoreGraphics (/usr/bin/sips) 编码的 16x12 真 JPEG（同时用于派生截断扫描流反例）
+// - WEBP_1 / WEBP_LOSSY：libwebp 编码的 3x5 真 VP8L 无损与 VP8 有损 WebP
+const JPG_1 = Buffer.from(
+  '/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAABKADAAQAAAABAAAAAwAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgAAwAEAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAgICAgICAwICAwUDAwMFBgUFBQUGCAYGBgYGCAoICAgICAgKCgoKCgoKCgwMDAwMDA4ODg4ODw8PDw8PDw8PD//bAEMBAgICBAQEBwQEBxALCQsQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEP/dAAQAAf/aAAwDAQACEQMRAD8A+c/Av/It2/8AnsK7CuP8C/8AIt2/+ewrsK/qA/Cz/9k=',
+  'base64',
+);
+const JPG_16X12 = Buffer.from(
+  '/9j/4AAQSkZJRgABAQAAGQAZAAD/4QCARXhpZgAATU0AKgAAAAgABAEaAAUAAAABAAAAPgEbAAUAAAABAAAARgEoAAMAAAABAAIAAIdpAAQAAAABAAAATgAAAAAAAAAZAAAAAQAAABkAAAABAAOgAQADAAAAAQABAACgAgAEAAAAAQAAABCgAwAEAAAAAQAAAAwAAAAA/+0AOFBob3Rvc2hvcCAzLjAAOEJJTQQEAAAAAAAAOEJJTQQlAAAAAAAQ1B2M2Y8AsgTpgAmY7PhCfv/AABEIAAwAEAMBIgACEQEDEQH/xAAfAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgv/xAC1EAACAQMDAgQDBQUEBAAAAX0BAgMABBEFEiExQQYTUWEHInEUMoGRoQgjQrHBFVLR8CQzYnKCCQoWFxgZGiUmJygpKjQ1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4eLj5OXm5+jp6vHy8/T19vf4+fr/xAAfAQADAQEBAQEBAQEBAAAAAAAAAQIDBAUGBwgJCgv/xAC1EQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2wBDAAICAgICAgMCAgMFAwMDBQYFBQUFBggGBgYGBggKCAgICAgICgoKCgoKCgoMDAwMDAwODg4ODg8PDw8PDw8PDw//2wBDAQICAgQEBAcEBAcQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/3QAEAAH/2gAMAwEAAhEDEQA/AMf+x/h9FBZxa58I7bSV02J7t73R7e3jt0g/jM8thePEQAhbEpDRj5uFY7ktrTw5ZWv2nwT8RJFMEbkW9+bG5M8hCmJPLsrfdCockMxWY7SGwNpBvfEu/wDEfw58eeKPDuia/fyWegWcUkAeVYS5azS4IkFssKsC7kdAduBngVj6F48HimzN54k0DTtQu9QkhWe6YXMd2wjA2/6TFOk4wEVeHHyjafl4qsC3WwtRx/gwtzRd/ZpXako0Nea6balOtvvF6WvijAvJnRlim4KpFShKk21Zr7VGrzQXxNtQkm2l76eq/9k=',
+  'base64',
+);
+const WEBP_1 = Buffer.from(
+  'UklGRjoAAABXRUJQVlA4TC0AAAAvAgABAHcgEEhC3F9ohSt4HHl//rPSQEEjSc33RvWEJzzhCWER/Y9NR2+89icA',
+  'base64',
+);
+const WEBP_LOSSY = Buffer.from(
+  'UklGRkQAAABXRUJQVlA4IDgAAACwAQCdASoDAAUAAUAmJbACdAEOZzzEAP7u7kRDK4/7Dc037OWzganD34P5O3/8BvvuZ/9M92oAAA==',
+  'base64',
+);
+
+// 仅拼凑头与假扫描字节（无 DHT/无真实像素流）的伪造 JPEG，用于回归验证真解码拦截
+function makeFakeJpeg(w = 4, h = 3) {
   const dqt = Buffer.concat([Buffer.from([0xff, 0xdb, 0x00, 0x43, 0x00]), Buffer.alloc(64, 16)]);
   const sof = Buffer.from([
     0xff, 0xc0, 0x00, 0x11, 0x08,
     (h >> 8) & 0xff, h & 0xff,
     (w >> 8) & 0xff, w & 0xff,
-    0x03,
-    0x01, 0x22, 0x00,
-    0x02, 0x11, 0x00,
-    0x03, 0x11, 0x00,
+    0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00,
   ]);
   const sos = Buffer.from([0xff, 0xda, 0x00, 0x0c, 0x03, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x00, 0x3f, 0x00]);
   const entropy = Buffer.from([0xaa, 0x55, 0x12, 0x34]);
   return Buffer.concat([Buffer.from([0xff, 0xd8]), dqt, sof, sos, entropy, Buffer.from([0xff, 0xd9])]);
 }
-function makeWebpLossless(w = 3, h = 5) {
-  const bits = ((w - 1) & 0x3fff) | (((h - 1) & 0x3fff) << 14);
-  const payload = Buffer.alloc(10);
-  payload[0] = 0x2f;
-  payload.writeUInt32LE(bits >>> 0, 1);
-  payload[5] = 0x00;
-  payload[6] = 0x11;
-  const chunk = Buffer.alloc(8 + payload.length);
-  chunk.write('VP8L', 0, 'latin1');
-  chunk.writeUInt32LE(payload.length, 4);
-  payload.copy(chunk, 8);
-  const riff = Buffer.alloc(12 + chunk.length);
-  riff.write('RIFF', 0, 'latin1');
-  riff.writeUInt32LE(4 + chunk.length, 4);
-  riff.write('WEBP', 8, 'latin1');
-  chunk.copy(riff, 12);
-  return riff;
-}
 
 const PNG_1 = makePng(2, 2, [10, 20, 30, 255]);
 const PNG_2 = makePng(3, 2, [40, 50, 60, 255]);
 const PNG_3 = makePng(4, 2, [70, 80, 90, 255]);
-const JPG_1 = makeJpeg(4, 3);
-const WEBP_1 = makeWebpLossless(3, 5);
+const PNG_4 = makePng(5, 2, [100, 110, 120, 255]);
+const PNG_5 = makePng(6, 2, [130, 140, 150, 255]);
+const PNG_6 = makePng(7, 2, [160, 170, 180, 255]);
 const GIF_1 = Buffer.from('474946383961010001000000002c00000000010001000002003b', 'hex');
 
-// —— 1. 纯单测：decodeAndValidateImage ——
+// —— 1. 纯单测：decodeAndValidateImage（sharp 完整像素流解码） ——
 console.log('1) decodeAndValidateImage 纯单测');
 {
-  const p = decodeAndValidateImage(PNG_1);
-  check(p.mime === 'image/png' && p.ext === 'png' && p.width === 2 && p.height === 2, '合法 PNG 解码返回尺寸与类型');
-  const j = decodeAndValidateImage(JPG_1);
-  check(j.mime === 'image/jpeg' && j.ext === 'jpg' && j.width === 4 && j.height === 3, '合法 JPEG 解码返回尺寸与类型');
-  const w = decodeAndValidateImage(WEBP_1);
-  check(w.mime === 'image/webp' && w.ext === 'webp' && w.width === 3 && w.height === 5, '合法 WebP (VP8L) 解码返回尺寸与类型');
+  const p = await decodeAndValidateImage(PNG_1);
+  check(p.mime === 'image/png' && p.ext === 'png' && p.width === 2 && p.height === 2, '合法 PNG 完整解码返回尺寸与类型');
+  const j = await decodeAndValidateImage(JPG_1);
+  check(j.mime === 'image/jpeg' && j.ext === 'jpg' && j.width === 4 && j.height === 3, '独立编码器真 JPEG (4x3) 完整解码返回尺寸与类型');
+  const j2 = await decodeAndValidateImage(JPG_16X12);
+  check(j2.mime === 'image/jpeg' && j2.ext === 'jpg' && j2.width === 16 && j2.height === 12, '独立编码器真 JPEG (16x12) 完整解码返回尺寸与类型');
+  const w = await decodeAndValidateImage(WEBP_1);
+  check(w.mime === 'image/webp' && w.ext === 'webp' && w.width === 3 && w.height === 5, '合法 WebP (VP8L 无损) 完整解码返回尺寸与类型');
+  const wl = await decodeAndValidateImage(WEBP_LOSSY);
+  check(wl.mime === 'image/webp' && wl.ext === 'webp' && wl.width === 3 && wl.height === 5, '合法 WebP (VP8 有损) 完整解码返回尺寸与类型');
 
-  const expectErr = (fn, code, http, label) => {
-    try { fn(); check(false, label, '意外通过'); }
+  const expectErr = async (fn, code, http, label) => {
+    try { await fn(); check(false, label, '意外通过'); }
     catch (e) { check(e instanceof ImageError && e.code === code && e.http === http, label, e instanceof ImageError ? `${e.http}/${e.code}` : String(e)); }
   };
-  expectErr(() => decodeAndValidateImage(GIF_1), 'image_type_unsupported', 415, '拒绝 GIF（415）');
-  expectErr(() => decodeAndValidateImage(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')), 'image_type_unsupported', 415, '拒绝 SVG（415）');
-  expectErr(() => decodeAndValidateImage(Buffer.alloc(5 * 1024 * 1024 + 1)), 'image_too_large', 413, '拒绝超 5MB（413）');
+  await expectErr(() => decodeAndValidateImage(GIF_1), 'image_type_unsupported', 415, '拒绝 GIF（415）');
+  await expectErr(() => decodeAndValidateImage(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')), 'image_type_unsupported', 415, '拒绝 SVG（415）');
+  await expectErr(() => decodeAndValidateImage(Buffer.alloc(5 * 1024 * 1024 + 1)), 'image_too_large', 413, '拒绝超 5MB（413）');
   // 构造 8000x8000 超像素 PNG（带正确 CRC，在解压前即按像素上限拒收）
   const hugeIhdr = Buffer.alloc(13);
   hugeIhdr.writeUInt32BE(8000, 0); hugeIhdr.writeUInt32BE(8000, 4); hugeIhdr[8] = 8; hugeIhdr[9] = 6;
   const hugePng = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), pngChunk('IHDR', hugeIhdr), pngChunk('IEND', Buffer.alloc(0))]);
-  expectErr(() => decodeAndValidateImage(hugePng), 'image_too_many_pixels', 413, '拒绝超 4000 万像素 PNG（413）');
+  await expectErr(() => decodeAndValidateImage(hugePng), 'image_too_many_pixels', 413, '拒绝超 4000 万像素 PNG（413）');
   const badCrc = Buffer.from(PNG_1); badCrc[badCrc.length - 1] ^= 0xff;
-  expectErr(() => decodeAndValidateImage(badCrc), 'image_decode_failed', 415, '拒绝 CRC 损坏的 PNG（415）');
+  await expectErr(() => decodeAndValidateImage(badCrc), 'image_decode_failed', 415, '拒绝 CRC 损坏的 PNG（415）');
   const badIdat = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), pngChunk('IHDR', PNG_1.subarray(16, 29)), pngChunk('IDAT', Buffer.from('not-zlib')), pngChunk('IEND', Buffer.alloc(0))]);
-  expectErr(() => decodeAndValidateImage(badIdat), 'image_decode_failed', 415, '拒绝 IDAT 非合法 zlib 流的伪造 PNG（415）');
+  await expectErr(() => decodeAndValidateImage(badIdat), 'image_decode_failed', 415, '拒绝 IDAT 非合法 zlib 流的伪造 PNG（415）');
   const headerOnlyJpg = Buffer.from('ffd8ffe000104a46494600010100000100010000ffc0001108000300040301220002110103110001ffd9', 'hex');
-  expectErr(() => decodeAndValidateImage(headerOnlyJpg), 'image_decode_failed', 415, '拒绝仅文件头无 DQT/SOS 扫描流的伪造 JPEG（415）');
+  await expectErr(() => decodeAndValidateImage(headerOnlyJpg), 'image_decode_failed', 415, '拒绝仅文件头无 DQT/SOS 扫描流的伪造 JPEG（415）');
+  await expectErr(() => decodeAndValidateImage(makeFakeJpeg(4, 3)), 'image_decode_failed', 415, '拒绝缺 DHT 的伪造 JPEG（415）');
+  // 头标记齐全（SOI/DQT/DHT/SOF0/SOS/EOI），但扫描熵编码流被截断的损坏 JPEG → 经 libjpeg-turbo 真解码拒收
+  const sosIdx = JPG_16X12.indexOf(Buffer.from([0xff, 0xda]));
+  const truncatedScanJpg = Buffer.concat([JPG_16X12.subarray(0, sosIdx + 20), Buffer.from([0xff, 0xd9])]);
+  await expectErr(() => decodeAndValidateImage(truncatedScanJpg), 'image_decode_failed', 415, '拒绝头标记齐全但扫描像素流截断损坏的 JPEG（415）');
   const headerOnlyWebpX = Buffer.alloc(30);
   headerOnlyWebpX.write('RIFF', 0, 'latin1'); headerOnlyWebpX.writeUInt32LE(22, 4); headerOnlyWebpX.write('WEBPVP8X', 8, 'latin1'); headerOnlyWebpX.writeUInt32LE(10, 16); headerOnlyWebpX.writeUIntLE(1, 24, 3); headerOnlyWebpX.writeUIntLE(1, 27, 3);
-  expectErr(() => decodeAndValidateImage(headerOnlyWebpX), 'image_decode_failed', 415, '拒绝仅 VP8X 扩展头无图像帧的伪造 WebP（415）');
+  await expectErr(() => decodeAndValidateImage(headerOnlyWebpX), 'image_decode_failed', 415, '拒绝仅 VP8X 扩展头无图像帧的伪造 WebP（415）');
+  // RIFF/VP8L 头与尺寸签名合法，但像素压缩比特流被破坏 → 经 libwebp 真解码拒收
+  const corruptWebpL = Buffer.from(WEBP_1);
+  for (let i = 25; i < corruptWebpL.length; i++) corruptWebpL[i] ^= 0xff;
+  await expectErr(() => decodeAndValidateImage(corruptWebpL), 'image_decode_failed', 415, '拒绝头合法但像素流损坏的 WebP VP8L（415）');
+  // RIFF/VP8 关键帧头与同步码合法，但宏块像素流被破坏 → 经 libwebp 真解码拒收
+  const corruptWebpLossy = Buffer.from(WEBP_LOSSY);
+  for (let i = 30; i < corruptWebpLossy.length; i++) corruptWebpLossy[i] ^= 0xaa;
+  await expectErr(() => decodeAndValidateImage(corruptWebpLossy), 'image_decode_failed', 415, '拒绝头合法但像素流损坏的 WebP VP8（415）');
 }
 
-// —— 假图库：PUT 要求服务端私有 Bearer 凭据，GET 提供读回 ——
+// —— 假图库：PUT 要求服务端私有 Bearer 凭据，GET 提供读回，支持按路径注入失联/403 拒收故障 ——
 const galleryStore = new Map();
 const galleryLog = [];
+const dropReadbackMatches = new Set();
+const refusePutMatches = new Set();
 const gallery = createHttpServer((req, res) => {
   const u = req.url || '/';
   if (req.method === 'PUT') {
@@ -186,6 +208,10 @@ const gallery = createHttpServer((req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
+      if ([...refusePutMatches].some((m) => u.includes(m))) {
+        res.writeHead(403, { 'content-type': 'text/plain' });
+        return void res.end('forbidden');
+      }
       let body = Buffer.concat(chunks);
       // 模拟图库写入损坏/篡改：带 tamper-readback 文件名时改写回读字节
       if (u.includes('tamper-readback')) body = Buffer.from(PNG_2);
@@ -197,6 +223,10 @@ const gallery = createHttpServer((req, res) => {
   }
   if (req.method === 'GET') {
     galleryLog.push({ method: 'GET', path: u, hasAuth: !!req.headers.authorization });
+    if ([...dropReadbackMatches].some((m) => u.includes(m))) {
+      req.socket.destroy();
+      return;
+    }
     const hit = galleryStore.get(u);
     if (!hit) { res.writeHead(404); return void res.end(); }
     res.writeHead(200, { 'content-type': hit.type, 'content-length': hit.body.length });
@@ -544,6 +574,136 @@ try {
   const r2 = await sLim.mcpCall(limTok, 'image_ingest', { bench: 'bench-lim', sha256: sha256Hex(PNG_2), size: PNG_2.length, content_base64: PNG_2.toString('base64') });
   const r3 = await sLim.mcpCall(limTok, 'image_ingest', { bench: 'bench-lim', sha256: sha256Hex(PNG_3), size: PNG_3.length, content_base64: PNG_3.toString('base64') });
   check(r1.status === 200 && r2.status === 200 && r3.status === 429, '每小时上限 2 次时第 3 次入库返回 429', { r1: r1.status, r2: r2.status, r3: r3.status });
+
+  // —— 4. 崩溃/重启后先对账恢复（reconcile-first）与明确 4xx 拒收重试（B2） ——
+  console.log('4) 崩溃/重启后 pending 先回读对账恢复 + 明确 4xx 拒收重试');
+  const recDbPath = join(OUT, 'reconcile', 'data', 'workbench-market.db');
+  const readIngestRow = (sha) => {
+    const dbh = new DatabaseSync(recDbPath, { readOnly: true });
+    try {
+      return dbh.prepare('SELECT sha256, relative_path, status FROM bench_image_ingests WHERE sha256 = ?').get(sha) ?? null;
+    } finally {
+      dbh.close();
+    }
+  };
+
+  const sRec1 = await boot('reconcile');
+  const recBoss = (await setupBoss(sRec1)).opts;
+  await sRec1.call('POST', '/api/bench-views', { ...recBoss, body: { slug: 'bench-rec', title: '对账恢复台' } });
+  const recSess = await sRec1.call('POST', '/api/mcp/sessions', { headers: { 'x-admin-token': ADMIN }, body: { name: 'rec-writer', grants: [] } });
+  const recTok = recSess.json.token;
+  await sRec1.call('PUT', '/api/bench-views/bench-rec/mcp-grants', { ...recBoss, body: { session: 'rec-writer', tools: ['image_ingest'], note: 'rec' } });
+
+  // 4a) 错 sha256 在碰图库前即 400 拒收，图库零请求
+  const logBeforeBad = galleryLog.length;
+  const mpWrongSha = makeMultipart({ sha256: 'f'.repeat(64), filename: 'wrong.png' }, { field: 'file', filename: 'wrong.png', buf: PNG_4, type: 'image/png' });
+  const wrongShaRes = await sRec1.call('POST', '/api/mcp-rest/benches/bench-rec/images', {
+    token: recTok, headers: { 'content-type': `multipart/form-data; boundary=${mpWrongSha.boundary}` }, raw: mpWrongSha.body,
+  });
+  check(wrongShaRes.status === 400 && galleryLog.length === logBeforeBad, '对账台错 sha256 返回 400 且不触碰图库', { status: wrongShaRes.status, calls: galleryLog.length - logBeforeBad });
+
+  // 4b) REST 链路：PUT 201 写入图库后回读断连 → 502 + SQLite 持久留 pending → 重启服务 + 恢复图库 → 同 sha256 重试先 GET 对账转 confirmed，PUT 次数保持 1
+  const png4Sha = sha256Hex(PNG_4);
+  dropReadbackMatches.add('drop-rest');
+  const mpDropRest = makeMultipart({ sha256: png4Sha, filename: 'drop-rest.png' }, { field: 'file', filename: 'drop-rest.png', buf: PNG_4, type: 'image/png' });
+  const dropRestRes = await sRec1.call('POST', '/api/mcp-rest/benches/bench-rec/images', {
+    token: recTok, headers: { 'content-type': `multipart/form-data; boundary=${mpDropRest.boundary}` }, raw: mpDropRest.body,
+  });
+  const pendingRowRest = readIngestRow(png4Sha);
+  const relDropRest = pendingRowRest?.relative_path;
+  const putCountDropRest1 = galleryLog.filter((x) => x.method === 'PUT' && x.path === `/${relDropRest}`).length;
+  check(
+    dropRestRes.status === 502 && pendingRowRest?.status === 'pending' && putCountDropRest1 === 1,
+    'REST 上传 PUT 成功但回读断连时返回 502 且 SQLite 持久记录 pending',
+    { status: dropRestRes.status, row: pendingRowRest, puts: putCountDropRest1 },
+  );
+
+  // 模拟市场服务进程重启并恢复图库连通
+  await sRec1.stop();
+  dropReadbackMatches.delete('drop-rest');
+  const sRec2 = await boot('reconcile');
+  const logBeforeRestRetry = galleryLog.length;
+  const retryRestRes = await sRec2.call('POST', '/api/mcp-rest/benches/bench-rec/images', {
+    token: recTok, headers: { 'content-type': `multipart/form-data; boundary=${mpDropRest.boundary}` }, raw: mpDropRest.body,
+  });
+  const afterRestRetryOps = galleryLog.slice(logBeforeRestRetry);
+  const confirmedRowRest = readIngestRow(png4Sha);
+  const putCountDropRest2 = galleryLog.filter((x) => x.method === 'PUT' && x.path === `/${relDropRest}`).length;
+  check(
+    retryRestRes.status === 200 &&
+    retryRestRes.json?.duplicate === true &&
+    retryRestRes.json?.relative_path === relDropRest &&
+    afterRestRetryOps.length === 1 &&
+    afterRestRetryOps[0].method === 'GET' &&
+    afterRestRetryOps[0].path === `/${relDropRest}` &&
+    putCountDropRest2 === 1 &&
+    confirmedRowRest?.status === 'confirmed',
+    '服务重启后 REST 重试先发 GET 回读对账转 confirmed，不重复 PUT（总 PUT=1）',
+    { status: retryRestRes.status, body: retryRestRes.json, ops: afterRestRetryOps, puts: putCountDropRest2, row: confirmedRowRest },
+  );
+
+  // 4c) MCP 链路：PUT 201 写入图库后回读断连 → 502 + pending → 重启服务 + 恢复图库 → MCP 重试先 GET 对账转 confirmed，总 PUT=1
+  const png5Sha = sha256Hex(PNG_5);
+  dropReadbackMatches.add('drop-mcp');
+  const dropMcpRes = await sRec2.mcpCall(recTok, 'image_ingest', {
+    bench: 'bench-rec', sha256: png5Sha, size: PNG_5.length, filename: 'drop-mcp.png', content_base64: PNG_5.toString('base64'),
+  });
+  const pendingRowMcp = readIngestRow(png5Sha);
+  const relDropMcp = pendingRowMcp?.relative_path;
+  const putCountDropMcp1 = galleryLog.filter((x) => x.method === 'PUT' && x.path === `/${relDropMcp}`).length;
+  check(
+    dropMcpRes.status === 502 && pendingRowMcp?.status === 'pending' && putCountDropMcp1 === 1,
+    'MCP 上传 PUT 成功但回读断连时返回 502 且 SQLite 持久记录 pending',
+    { status: dropMcpRes.status, row: pendingRowMcp, puts: putCountDropMcp1 },
+  );
+
+  await sRec2.stop();
+  dropReadbackMatches.delete('drop-mcp');
+  const sRec3 = await boot('reconcile');
+  const logBeforeMcpRetry = galleryLog.length;
+  const retryMcpRes = await sRec3.mcpCall(recTok, 'image_ingest', { bench: 'bench-rec', sha256: png5Sha });
+  const afterMcpRetryOps = galleryLog.slice(logBeforeMcpRetry);
+  const confirmedRowMcp = readIngestRow(png5Sha);
+  const putCountDropMcp2 = galleryLog.filter((x) => x.method === 'PUT' && x.path === `/${relDropMcp}`).length;
+  check(
+    retryMcpRes.status === 200 &&
+    retryMcpRes.json?.duplicate === true &&
+    retryMcpRes.json?.relative_path === relDropMcp &&
+    afterMcpRetryOps.length === 1 &&
+    afterMcpRetryOps[0].method === 'GET' &&
+    afterMcpRetryOps[0].path === `/${relDropMcp}` &&
+    putCountDropMcp2 === 1 &&
+    confirmedRowMcp?.status === 'confirmed',
+    '服务重启后 MCP 重试先发 GET 回读对账转 confirmed，不重复 PUT（总 PUT=1）',
+    { status: retryMcpRes.status, body: retryMcpRes.json, ops: afterMcpRetryOps, puts: putCountDropMcp2, row: confirmedRowMcp },
+  );
+
+  // 4d) 图库 PUT 明确 4xx（403）拒绝 → 返回 502 并清除 pending → 恢复后重试正常新建入库（201, confirmed）
+  const png6Sha = sha256Hex(PNG_6);
+  refusePutMatches.add('refuse-403');
+  const mpRefuse = makeMultipart({ sha256: png6Sha, filename: 'refuse-403.png' }, { field: 'file', filename: 'refuse-403.png', buf: PNG_6, type: 'image/png' });
+  const refuseRes = await sRec3.call('POST', '/api/mcp-rest/benches/bench-rec/images', {
+    token: recTok, headers: { 'content-type': `multipart/form-data; boundary=${mpRefuse.boundary}` }, raw: mpRefuse.body,
+  });
+  const rowAfterRefuse = readIngestRow(png6Sha);
+  check(
+    refuseRes.status === 502 && rowAfterRefuse === null,
+    '图库明确 403 拒绝 PUT 时返回 502 并清除 pending 记录',
+    { status: refuseRes.status, row: rowAfterRefuse },
+  );
+
+  refusePutMatches.delete('refuse-403');
+  const retryAfterRefuse = await sRec3.call('POST', '/api/mcp-rest/benches/bench-rec/images', {
+    token: recTok, headers: { 'content-type': `multipart/form-data; boundary=${mpRefuse.boundary}` }, raw: mpRefuse.body,
+  });
+  const rowAfterRecovery = readIngestRow(png6Sha);
+  check(
+    retryAfterRefuse.status === 201 &&
+    retryAfterRefuse.json?.duplicate === false &&
+    rowAfterRecovery?.status === 'confirmed',
+    '明确 4xx 清除 pending 后图库恢复，重试正常完成 PUT + GET 入库并转 confirmed',
+    { status: retryAfterRefuse.status, body: retryAfterRefuse.json, row: rowAfterRecovery },
+  );
 } finally {
   for (const inst of running) await inst.stop();
   gallery.close();

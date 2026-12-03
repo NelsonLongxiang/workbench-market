@@ -44,6 +44,11 @@ type StoredRow = {
   bytes: number;
   width: number;
   height: number;
+  status: 'pending' | 'confirmed';
+};
+
+export type StoredIngestRecord = Omit<ImageIngestResult, 'duplicate'> & {
+  status: 'pending' | 'confirmed';
 };
 
 const SHA256_RE = /^[0-9a-f]{64}$/;
@@ -75,9 +80,9 @@ export function buildGalleryRelativePath(sha256: string, ext: 'png' | 'jpg' | 'w
   return `ingested/${sha256.slice(0, 2)}/${sha256.slice(0, 16)}${suffix}.${ext}`;
 }
 
-export function findIngestedImage(sha256: string): Omit<ImageIngestResult, 'duplicate'> | null {
+export function findIngestedRecord(sha256: string): StoredIngestRecord | null {
   const row = db.prepare(
-    'SELECT sha256, relative_path, mime, bytes, width, height FROM bench_image_ingests WHERE sha256 = ?',
+    'SELECT sha256, relative_path, mime, bytes, width, height, status FROM bench_image_ingests WHERE sha256 = ?',
   ).get(sha256) as StoredRow | undefined;
   if (!row) return null;
   return {
@@ -86,6 +91,43 @@ export function findIngestedImage(sha256: string): Omit<ImageIngestResult, 'dupl
     bytes: Number(row.bytes),
     width: Number(row.width),
     height: Number(row.height),
+    status: row.status === 'pending' ? 'pending' : 'confirmed',
+  };
+}
+
+export function findIngestedImage(sha256: string): Omit<ImageIngestResult, 'duplicate'> | null {
+  const rec = findIngestedRecord(sha256);
+  if (!rec || rec.status !== 'confirmed') return null;
+  const { status: _s, ...rest } = rec;
+  return rest;
+}
+
+/**
+ * 对待确认（pending）记录做新鲜回读对账：
+ * - 回读命中且 sha256 一致 -> 确认映射（status = confirmed），无需重传；
+ * - 回读 404（明确不存在） -> 清除待确认行，允许后续重新上传；
+ * - 回读失联 / 5xx / sha256 不一致 -> 保留 pending 状态并报错，严禁盲目重写图库。
+ */
+async function reconcilePendingImage(
+  pending: StoredIngestRecord,
+  galleryBase: string,
+  at: number,
+): Promise<Omit<ImageIngestResult, 'duplicate'> | null> {
+  const readback = await readbackGallerySha256(pending.relative_path, galleryBase);
+  if (readback.status === 'not_found') {
+    db.prepare(`DELETE FROM bench_image_ingests WHERE sha256 = ? AND status = 'pending'`).run(pending.sha256);
+    return null;
+  }
+  if (readback.sha256 !== pending.sha256) {
+    throw new ImageError(502, 'image_readback_mismatch', '待确认图片回读校验失败：回读 sha256 与声明不一致，未重复写入');
+  }
+  db.prepare(`UPDATE bench_image_ingests SET status = 'confirmed', updated_at = ? WHERE sha256 = ?`).run(at, pending.sha256);
+  return {
+    relative_path: pending.relative_path,
+    sha256: pending.sha256,
+    bytes: pending.bytes,
+    width: pending.width,
+    height: pending.height,
   };
 }
 
@@ -167,39 +209,52 @@ export function listBenchImageIngestAudit(bench: string, limit = 50): Array<{
   }));
 }
 
-/** 已入库 sha256 的无字节幂等查询（MCP 申请票前短路用）：照样核图库配置、按台限流并记审计 */
-export function lookupExistingBenchImage(params: {
+/** 已入库 sha256 的无字节幂等查询（MCP 申请票前短路用）：若存在 pending 记录则先新鲜回读对账，照样核图库配置、按台限流并记审计 */
+export async function lookupExistingBenchImage(params: {
   bench: string;
   sessionId: number | null;
   actor: string;
   declaredSha256: string;
   config: ImageIngestConfig;
   now?: number;
-}): ImageIngestResult | null {
+}): Promise<ImageIngestResult | null> {
   const at = params.now ?? Date.now();
   if (!params.config.galleryBase || !params.config.uploadBase) {
     throw new HttpError(503, '未配置图库地址（WM_IMAGE_GALLERY_BASE），暂不支持图片入库');
   }
-  const existing = findIngestedImage(params.declaredSha256);
+  const existing = findIngestedRecord(params.declaredSha256);
   if (!existing) return null;
   try {
     checkBenchImageRateLimit(params.bench, params.config.hourlyMax, at);
-  } catch (e: any) {
+    let confirmed: Omit<ImageIngestResult, 'duplicate'> | null;
+    if (existing.status === 'pending') {
+      confirmed = await reconcilePendingImage(existing, params.config.galleryBase, at);
+      if (!confirmed) return null;
+    } else {
+      const { status: _s, ...rest } = existing;
+      confirmed = rest;
+    }
+    recordImageIngestAudit({
+      bench: params.bench, sessionId: params.sessionId, actor: params.actor, sha256: confirmed.sha256,
+      relativePath: confirmed.relative_path, bytes: confirmed.bytes, width: confirmed.width, height: confirmed.height,
+      ok: true, duplicate: true, at,
+    });
+    return { ...confirmed, duplicate: true };
+  } catch (e: unknown) {
+    const httpErr = e instanceof HttpError
+      ? e
+      : e instanceof ImageError
+        ? new HttpError(e.http, e.message, { code: e.code })
+        : new HttpError(502, String((e as Error)?.message ?? e));
     recordImageIngestAudit({
       bench: params.bench, sessionId: params.sessionId, actor: params.actor, sha256: params.declaredSha256,
-      ok: false, error: String(e?.message ?? e), at,
+      ok: false, error: httpErr.message, at,
     });
-    throw e;
+    throw httpErr;
   }
-  recordImageIngestAudit({
-    bench: params.bench, sessionId: params.sessionId, actor: params.actor, sha256: existing.sha256,
-    relativePath: existing.relative_path, bytes: existing.bytes, width: existing.width, height: existing.height,
-    ok: true, duplicate: true, at,
-  });
-  return { ...existing, duplicate: true };
 }
 
-/** 执行图片入库：核限流、大小、sha256、真解码、幂等命中、图库上传与回读核验、落账与审计 */
+/** 执行图片入库：核限流、大小、sha256、完整像素解码、先对账/持久待确认、图库上传与回读核验、落账与审计 */
 export async function ingestBenchImage(input: IngestBenchImageInput): Promise<ImageIngestResult> {
   const at = input.now ?? Date.now();
   const sha256 = parseImageIngestSha256(input.declaredSha256);
@@ -234,44 +289,82 @@ export async function ingestBenchImage(input: IngestBenchImageInput): Promise<Im
     if (actualSha !== sha256) {
       throw new HttpError(400, `收到内容的 sha256 与声明不符（收到 ${input.buf.length} 字节）：内容可能在传输中被截断或改动，未入库`);
     }
-    const decoded = decodeAndValidateImage(input.buf);
-    const existing = findIngestedImage(sha256);
-    if (existing) {
+    const decoded = await decodeAndValidateImage(input.buf);
+
+    const resolveExisting = async (rec: StoredIngestRecord): Promise<ImageIngestResult | null> => {
+      let confirmed: Omit<ImageIngestResult, 'duplicate'> | null;
+      if (rec.status === 'pending') {
+        confirmed = await reconcilePendingImage(rec, input.config.galleryBase!, at);
+        if (!confirmed) return null;
+      } else {
+        const { status: _s, ...rest } = rec;
+        confirmed = rest;
+      }
       recordImageIngestAudit({
-        bench: input.bench, sessionId: input.sessionId, actor: input.actor, sha256: existing.sha256,
-        relativePath: existing.relative_path, bytes: existing.bytes, width: existing.width, height: existing.height,
+        bench: input.bench, sessionId: input.sessionId, actor: input.actor, sha256: confirmed.sha256,
+        relativePath: confirmed.relative_path, bytes: confirmed.bytes, width: confirmed.width, height: confirmed.height,
         ok: true, duplicate: true, at,
       });
-      return { ...existing, duplicate: true };
+      return { ...confirmed, duplicate: true };
+    };
+
+    const existing = findIngestedRecord(sha256);
+    if (existing) {
+      const hit = await resolveExisting(existing);
+      if (hit) return hit;
     }
+
     const relativePath = buildGalleryRelativePath(sha256, decoded.ext, filename);
-    await uploadToGallery(relativePath, input.buf, decoded.mime, sha256, {
-      uploadBase: input.config.uploadBase,
-      uploadToken: input.config.uploadToken,
-    });
+    // 外部写入前先持久登记 pending 状态：若随后失联或进程重启，下次必须先 GET 回读对账，不得盲目重写图库
+    const inserted = db.prepare(
+      `INSERT INTO bench_image_ingests (sha256, relative_path, mime, bytes, width, height, bench, actor, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+       ON CONFLICT (sha256) DO NOTHING`,
+    ).run(sha256, relativePath, decoded.mime, input.buf.length, decoded.width, decoded.height, input.bench, input.actor, at, at);
+    if (inserted.changes === 0) {
+      const raced = findIngestedRecord(sha256);
+      if (raced) {
+        const hit = await resolveExisting(raced);
+        if (hit) return hit;
+      }
+      throw new ImageError(502, 'image_reconcile_conflict', '同一图片的入库记录正在核对中，请稍后重试');
+    }
+
+    try {
+      await uploadToGallery(relativePath, input.buf, decoded.mime, sha256, {
+        uploadBase: input.config.uploadBase,
+        uploadToken: input.config.uploadToken,
+      });
+    } catch (uploadErr) {
+      // 仅当图库返回明确 4xx 拒绝时确认未写入并清除 pending；网络断开/超时/5xx 结果不明，保留 pending 以便下次先回读对账
+      if (uploadErr instanceof ImageError && uploadErr.code === 'image_gallery_upload_refused') {
+        db.prepare(`DELETE FROM bench_image_ingests WHERE sha256 = ? AND status = 'pending'`).run(sha256);
+      }
+      throw uploadErr;
+    }
+
     const readback = await readbackGallerySha256(relativePath, input.config.galleryBase);
+    if (readback.status === 'not_found') {
+      throw new ImageError(502, 'image_readback_not_found', '图库上传后回读返回 404，结果待确认，请稍后重试核对');
+    }
     if (readback.sha256 !== sha256) {
       throw new ImageError(502, 'image_readback_mismatch', '图库回读校验失败：回读 sha256 与上传内容不一致');
     }
-    db.prepare(
-      `INSERT INTO bench_image_ingests (sha256, relative_path, mime, bytes, width, height, bench, actor, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (sha256) DO NOTHING`,
-    ).run(sha256, relativePath, decoded.mime, input.buf.length, decoded.width, decoded.height, input.bench, input.actor, at);
-    const stored = findIngestedImage(sha256) ?? {
+
+    db.prepare(`UPDATE bench_image_ingests SET status = 'confirmed', updated_at = ? WHERE sha256 = ?`).run(at, sha256);
+    const stored: Omit<ImageIngestResult, 'duplicate'> = {
       relative_path: relativePath,
       sha256,
       bytes: input.buf.length,
       width: decoded.width,
       height: decoded.height,
     };
-    const duplicate = stored.relative_path !== relativePath;
     recordImageIngestAudit({
       bench: input.bench, sessionId: input.sessionId, actor: input.actor, sha256: stored.sha256,
       relativePath: stored.relative_path, bytes: stored.bytes, width: stored.width, height: stored.height,
-      ok: true, duplicate, at,
+      ok: true, duplicate: false, at,
     });
-    return { ...stored, duplicate };
+    return { ...stored, duplicate: false };
   } catch (e) {
     return fail(e);
   }

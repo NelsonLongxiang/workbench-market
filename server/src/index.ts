@@ -3998,7 +3998,7 @@ async function invokeBenchImageIngestTool(bench: string, sess: McpSess, input: u
   const config = benchImageIngestConfig();
   const actor = `mcp:${sess.name}`;
   if (a.content_base64 === undefined) {
-    const existing = lookupExistingBenchImage({ bench, sessionId: sess.id, actor, declaredSha256: sha256, config });
+    const existing = await lookupExistingBenchImage({ bench, sessionId: sess.id, actor, declaredSha256: sha256, config });
     if (existing) return existing;
     const size = Number(a.size);
     if (!Number.isSafeInteger(size) || size <= 0) throw new HttpError(400, '不带 content_base64 申请上传票时 size 必填（正整数，原始字节数）');

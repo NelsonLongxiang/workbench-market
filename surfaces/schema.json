@@ -344,7 +344,9 @@
       "height INTEGER NOT NULL",
       "bench TEXT NOT NULL",
       "actor TEXT NOT NULL",
-      "created_at INTEGER NOT NULL"
+      "status TEXT NOT NULL DEFAULT 'confirmed'",
+      "created_at INTEGER NOT NULL",
+      "updated_at INTEGER NOT NULL DEFAULT 0"
     ],
     "bench_mcp_audit": [
       "id INTEGER PK",
