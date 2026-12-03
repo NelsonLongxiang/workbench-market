@@ -93,8 +93,16 @@ ok('间隔：平时 5 秒；连续失败按 5、10、20、40、60 秒退避，�
     J(visibleViewsOf(mgrEntry, false).map((v) => v.key)) === J(['board', 'rows'])
     && J(visibleViewsOf(mgrEntry, true).map((v) => [v.key, !!v.report_only])) === J([['src', true], ['board', false], ['rows', false]])
     && J(visibleViewsOf(readerEntry, true).map((v) => v.key)) === J(['board']));
-  ok('取数页签地址解析：默认状态下直接访问 report_only 路径回落到默认正式页签；管理员切开后可正常打开',
+  const invalidDefaultEntry = asEntry({
+    ...E,
+    default_view: 'nonexistent',
+    views: [{ key: 'src', title: '报告取数', report_only: true }, { key: 'board', title: '看板' }, { key: 'rows', title: '明细' }],
+    has_report_only: true,
+    can: { rename: false, manage_views: true },
+  });
+  ok('取数页签地址解析：默认状态下直接访问 report_only 路径回落到默认正式页签；服务端 default_view 非法时也落到首个公开页签而非 report_only；管理员切开后可正常打开',
     viewFromQuery(mgrEntry, Q(''), 'src', false) === 'board'
+    && viewFromQuery(invalidDefaultEntry, Q(''), undefined, false) === 'board'
     && viewFromQuery(mgrEntry, Q(''), 'src', true) === 'src'
     && viewFromQuery(readerEntry, Q('v=src'), undefined, true) === 'board');
   ok('切换开关资格：只有 can.manage_views 且存在 report_only 内容时才显示',

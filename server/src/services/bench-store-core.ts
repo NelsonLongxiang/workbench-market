@@ -1214,8 +1214,8 @@ export class BenchStoreCore {
       };
       const blocks: Record<string, unknown>[] = [];
       for (const b of view.blocks) {
-        // #1237：仅供报告取数的块在不要求展示取数块时不跑查询、不回数据，同时保留原数组序号（bN 与表单/表格索引不变）
-        if (b.report_only === true && opts.includeReportOnly === false) {
+        // #1237：仅供报告取数的页签或块在不要求展示取数内容时不跑查询、不回数据，同时保留原数组序号（bN 与表单/表格索引不变）
+        if ((view.report_only === true || b.report_only === true) && opts.includeReportOnly === false) {
           blocks.push({ type: b.type, report_only: true, ...(typeof b.key === 'string' ? { key: b.key } : {}) });
           continue;
         }
