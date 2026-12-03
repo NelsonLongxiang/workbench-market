@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { spawn } from './owned-script-fixture.mjs';
 import { freePort } from './lib/free-port.mjs';
 import { instanceStartError, startWithEnvironmentRetry } from './lib/self-probe-env.mjs';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { APP_DATA_CLOSE_REASON, APP_DATA_CLOSURE_SOURCE, previewAppDataClosure, updateAppDataClosure } from '../server/src/services/work-item-app-data-closure.ts';
@@ -149,13 +149,45 @@ const rows = table => read(conn => conn.prepare('SELECT * FROM ' + table).all().
 const item = id => read(conn => ({ ...conn.prepare('SELECT * FROM work_items WHERE id=?').get(id) }));
 const logs = id => read(conn => conn.prepare('SELECT * FROM work_item_log WHERE item_id=? ORDER BY seq').all(id));
 const operate = (mode, batch, target = file) => spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs',mode,'--db',target,...(batch ? ['--batch',batch] : [])], { encoding: 'utf8' });
-const run = (mode, batch) => { const out = operate(mode,batch); assert.equal(out.status,0,out.stderr); return JSON.parse(out.stdout); };
+const run = (mode, batch, target = file) => { const out = operate(mode,batch,target); assert.equal(out.status,0,out.stderr); return JSON.parse(out.stdout); };
 const bytes = () => ['', '-wal', '-shm'].map(s => existsSync(file+s) ? createHash('sha256').update(readFileSync(file+s)).digest('hex') : null);
 const source = JSON.stringify([rows('workbench_events'), rows('workbench_event_log'), rows('workbench_event_deliveries')]);
 const originalLogs = rows('work_item_log'), originalBad = bad.map(({ id }) => item(id));
+// The offline CLI accepts only a stopped, complete, standalone file. Prove first that
+// a running database (a writer connection open with its WAL active) is still refused
+// and left untouched, then prepare the dry-run input the way a custodian would:
+// checkpoint through a regular connection, close that connection, and hand the CLI an
+// independent copy. No side file is deleted and no check is relaxed for the live file.
+check('running database with an open writer and WAL is refused as a dry-run input and stays unchanged', () => {
+  const writer = new DatabaseSync(file);
+  let began = false;
+  try {
+    writer.exec('BEGIN IMMEDIATE'); began = true;
+    writer.prepare('UPDATE work_items SET title = title WHERE id = ?').run(good[0].id);
+    assert.ok(existsSync(file + '-wal'), 'the open writer keeps the database in WAL mode');
+    // The open writer locks -shm on Windows, so only the main file and WAL are hashed here.
+    const unlockedBytes = () => ['', '-wal'].map(s => existsSync(file + s) ? createHash('sha256').update(readFileSync(file + s)).digest('hex') : null);
+    const before = unlockedBytes(), out = operate('dry-run');
+    assert.equal(out.status, 1, out.stderr); assert.equal(out.stdout, '');
+    assert.match(out.stderr, /NOT_RUN: 离线副本存在 SQLite 侧文件/);
+    assert.ok(!out.stderr.includes(file), 'no local input path in the refusal');
+    assert.deepEqual(unlockedBytes(), before);
+  } finally { if (began) writer.exec('ROLLBACK'); writer.close(); }
+});
+const snapshot = join(fixture, 'dry-run-snapshot.db');
+{
+  const conn = new DatabaseSync(file);
+  try {
+    const checkpoint = conn.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+    assert.equal(checkpoint.busy, 0, 'checkpoint must complete before the dry-run copy is taken');
+  } finally { conn.close(); }
+  copyFileSync(file, snapshot);
+}
+const snapshotBytes = () => ['', '-wal', '-shm', '-journal'].map(s => existsSync(snapshot + s) ? createHash('sha256').update(readFileSync(snapshot + s)).digest('hex') : null);
 check('dry-run does not change DB/WAL/SHM bytes or leak content', () => {
-  const before = bytes(), out = run('dry-run');
-  assert.equal(out.matched,3); assert.deepEqual(bytes(),before);
+  const before = bytes(), copy = snapshotBytes(), out = run('dry-run', undefined, snapshot);
+  assert.equal(out.matched,3); assert.deepEqual(bytes(),before); assert.deepEqual(snapshotBytes(),copy);
+  assert.equal(existsSync(snapshot + '-wal') || existsSync(snapshot + '-shm'), false);
   assert.ok(!JSON.stringify(out).includes('private-person')); assert.ok(!JSON.stringify(out).includes('FORBIDDEN'));
 });
 check('CLI rejects missing, relative or invalid target and batch', () => {
