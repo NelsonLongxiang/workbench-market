@@ -17,12 +17,30 @@ export function benchUseRef(url: unknown, origin: string): string | null {
   try { return decodeURIComponent(m[1]).trim() || null; } catch { return null; }
 }
 
-export type CardHealthKey = 'up' | 'down' | 'unknown' | 'pending';
-/** 卡片的健康状态：服务端记了「待对应」，或地址是本站 /use/<台> 而且不在线——都是「待对应」，不显示「离线」 */
-export function cardHealthKey(status: unknown, lastError: unknown, url: unknown, origin: string): CardHealthKey {
+export type CardHealthKey = 'up' | 'down' | 'unknown' | 'pending' | 'unchecked';
+
+/** 周期健康巡检是否处于关闭状态（#1220）：与服务端 armPatrol 同口径，间隔小于 10 秒（含 0）即视为关闭；读不到设置时返回 false */
+export function isPatrolOff(settings: unknown): boolean {
+  if (!settings || typeof settings !== 'object') return false;
+  const raw = (settings as { health_interval_seconds?: unknown }).health_interval_seconds;
+  if (raw === undefined || raw === null || raw === '') return false;
+  const seconds = Number(raw);
+  return !Number.isFinite(seconds) || seconds < 10;
+}
+
+/** 设置页在周期巡检关闭时的提示文案（#1220）；开启或未读到设置时返回 null */
+export function patrolDisabledNotice(settings: unknown): string | null {
+  if (!isPatrolOff(settings)) return null;
+  return '当前未开启定期巡检，卡片只会显示「未巡检」和上次检测时间，不会自动刷新在线状态。如需定时巡检，请将巡检间隔设为 10 秒及以上并保存。';
+}
+
+/** 卡片的健康状态：服务端记了「待对应」，或地址是本站 /use/<台> 而且不在线——都是「待对应」，不显示「离线」；
+ *  周期巡检关闭时（#1220）不标「在线 / 离线」，统一标「未巡检」（仍保留「待对应」提示）。 */
+export function cardHealthKey(status: unknown, lastError: unknown, url: unknown, origin: string, patrolOff = false): CardHealthKey {
   if (typeof lastError === 'string' && lastError.startsWith(PENDING_LINK_PREFIX)) return 'pending';
+  if (status !== 'up' && benchUseRef(url, origin) !== null) return 'pending';
+  if (patrolOff) return 'unchecked';
   if (status === 'up') return 'up';
-  if (benchUseRef(url, origin) !== null) return 'pending';
   return status === 'down' ? 'down' : 'unknown';
 }
 

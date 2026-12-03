@@ -13,13 +13,14 @@ import { Alert, Button, Checkbox, Dropdown, Empty, Skeleton, Space } from 'antd'
 import { DownOutlined } from '@ant-design/icons';
 import RelTime from '../../components/RelTime';
 import WmPage from '../../components/WmPage';
-import { getMarketConnectors, getMarketRunningSops, getMarketSkills, getMarketSops, getMarketWorkbenches } from '../../api';
+import { getMarketConnectors, getMarketRunningSops, getMarketSettings, getMarketSkills, getMarketSops, getMarketWorkbenches } from '../../api';
 import { adminActive, subscribeAdminToken } from '../../admin-token';
+import { isPatrolOff } from '../../bench-link-view';
 import { NO_DESCRIPTION, cardTags, cardsOf, connectorCards, directoryCards, emptyText, filterCards, needsDescription, runningBySlug, searchEmptyText, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, workbenchCards } from '../../market-view';
 import type { MarketCard, MarketKind, MarketTab, SourceResult } from '../../market-view';
 
-type Sources = { wb: SourceResult | null; sop: SourceResult | null; skill: SourceResult | null; running: SourceResult | null; conn: SourceResult | null };
-const NONE: Sources = { wb: null, sop: null, skill: null, running: null, conn: null };
+type Sources = { wb: SourceResult | null; sop: SourceResult | null; skill: SourceResult | null; running: SourceResult | null; conn: SourceResult | null; settings: SourceResult | null };
+const NONE: Sources = { wb: null, sop: null, skill: null, running: null, conn: null, settings: null };
 const ok = (r: SourceResult | null) => !!r && r.status >= 200 && r.status < 300;
 
 /** 详情入口：只有工作台有详情页（/market/wb/:id）。放在卡片外面一层，免得链接套链接 */
@@ -41,7 +42,7 @@ function Card({ c, tab }: { c: MarketCard; tab: MarketTab }) {
       {needsDescription(c) ? <div className="wm-mkt-desc wm-mkt-desc-none">{NO_DESCRIPTION}</div> : <div className="wm-mkt-desc">{c.description}</div>}
       {tags.length > 0 && <div className="wm-mkt-tags">{tags.map((t) => <span key={t} className="wm-mkt-tag">{t}</span>)}</div>}
       <div className="wm-mkt-foot">
-        <span className="wm-mkt-usage">{c.usage}{c.checkedAt && <> · <RelTime value={c.checkedAt} /></>}</span>
+        <span className="wm-mkt-usage">{c.usage}{c.checkedAt && <> · {c.checkedPrefix ?? ''}<RelTime value={c.checkedAt} /></>}</span>
         <span className="wm-mkt-go">{c.action} →</span>
       </div>
     </Link>
@@ -69,21 +70,22 @@ export default function Market() {
   useEffect(() => {
     let live = true;
     setLoading(true);
-    // 连接器只给管理员去问（不是管理员的不发这个请求）
-    void Promise.all([getMarketWorkbenches(), getMarketSops(), getMarketSkills(), getMarketRunningSops(), admin ? getMarketConnectors() : Promise.resolve(null)]).then(([wb, sop, skill, running, conn]) => {
+    // 连接器只给管理员去问（不是管理员的不发这个请求）；公开设置用于判断定期巡检是否开启（#1220）
+    void Promise.all([getMarketWorkbenches(), getMarketSops(), getMarketSkills(), getMarketRunningSops(), admin ? getMarketConnectors() : Promise.resolve(null), getMarketSettings()]).then(([wb, sop, skill, running, conn, settings]) => {
       if (!live) return;
-      setSrc({ wb, sop, skill, running, conn });
+      setSrc({ wb, sop, skill, running, conn, settings });
       setLoading(false);
     });
     return () => { live = false; };
   }, [admin]);
 
+  const patrolOff = ok(src.settings) && isPatrolOff(src.settings!.body);
   const cards = useMemo(() => [
-    ...(ok(src.wb) ? workbenchCards(src.wb!.body, window.location.origin) : []),
+    ...(ok(src.wb) ? workbenchCards(src.wb!.body, window.location.origin, patrolOff) : []),
     ...(ok(src.sop) ? sopCards(src.sop!.body, ok(src.running) ? runningBySlug(src.running!.body) : null) : []),
     ...(ok(src.skill) ? skillCards(src.skill!.body) : []),
     ...(admin && ok(src.conn) ? connectorCards(src.conn!.body) : []),
-  ], [src, admin]);
+  ], [src, admin, patrolOff]);
   const byTab = cardsOf(cards, tab);
   const listed = directoryCards(byTab, showTestDemo, onlyNeedsDescription);
   const shown = filterCards(listed, q);

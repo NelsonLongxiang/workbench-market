@@ -13,7 +13,7 @@ const skill = (slug, more = {}) => ({ slug, name: slug, layer: 1, layer_name: '�
 // 头一个字、图标
 ok('头一个字：汉字、英文转大写、emoji 不切坏；空的给一个点', initialOf('合成台') === '合' && initialOf('alpha') === 'A' && initialOf('🧪实验') === '🧪' && initialOf('  ') === '·');
 ok('图标：emoji 直接用；网址、英文图标名、长串、非字符串都不用', usableIcon('💹') === '💹' && usableIcon('https://x/a.png') === null && usableIcon('AppstoreOutlined') === null && usableIcon('很长的一串文字') === null && usableIcon(3) === null && usableIcon('') === null);
-ok('健康：在线、离线、还没检查过；认不出的当还没检查过', healthLabel('up') === '在线' && healthLabel('down') === '离线' && healthLabel('unknown') === '还没检查过' && healthLabel('weird') === '还没检查过');
+ok('健康：在线、离线、未巡检、还没检查过；认不出的当还没检查过', healthLabel('up') === '在线' && healthLabel('down') === '离线' && healthLabel('unchecked') === '未巡检' && healthLabel('unknown') === '还没检查过' && healthLabel('weird') === '还没检查过');
 
 // 工作台
 const wbs = workbenchCards([wb(2, '乙台', { sort: 1 }), wb(1, '甲台', { icon: '💹', category: '分类一', tags: ['a', '', 'b', 'c', 'd'], last_status: 'down' }), wb(3, '停用台', { enabled: false }), { id: 'x', name: 'bad' }, null]);

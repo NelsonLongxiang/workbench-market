@@ -266,6 +266,8 @@ async function marketGet(url: string): Promise<{ status: number; body: unknown }
   } catch { return { status: 0, body: null }; }
 }
 export const getMarketWorkbenches = () => marketGet('/api/workbenches');
+/** 市场的公开巡检设置（不弹口令，用于判断是否关闭定期健康巡检，#1220） */
+export const getMarketSettings = () => marketGet('/api/settings');
 /** 市场的连接器（MCP 上游）：只给管理员，页面只在管理员身份下才调 */
 export const getMarketConnectors = () => marketGet('/api/mcp/upstreams');
 /** 单个台的详情页（/market/wb/:id）：带状态码，让页面分「不在了」「没权限」「读不到」 */

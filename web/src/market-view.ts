@@ -61,6 +61,8 @@ export interface MarketCard {
   usage: string;
   /** 工作台最近一次检测的时间（服务端 UTC 时间）：页面在状态后面接相对时间 */
   checkedAt?: string;
+  /** 时间前面的中文前缀（如周期巡检关闭时写「上次检测 」，页面显示「未巡检 · 上次检测 X」） */
+  checkedPrefix?: string;
   /** 卡片底部右边的去处 */
   href: string;
   action: '打开' | '查看';
@@ -83,19 +85,21 @@ export function usableIcon(icon: unknown): string | null {
   return Array.from(s).length <= 2 ? s : null;
 }
 
-const HEALTH: Record<string, string> = { up: '在线', down: '离线', unknown: '还没检查过', pending: '待对应' }; // 和管理工作台那页的说法一致
+const HEALTH: Record<string, string> = { up: '在线', down: '离线', unknown: '还没检查过', pending: '待对应', unchecked: '未巡检' }; // 和管理工作台那页的说法一致
 export function healthLabel(status: unknown): string {
   return HEALTH[String(status)] ?? '还没检查过';
 }
 
-/** origin：页面的来源（地址是本站 /use/<台> 的卡片显示「待对应」，#1086）；不传当不知道 */
-export function workbenchCards(list: unknown, origin = ''): MarketCard[] {
+/** origin：页面的来源（地址是本站 /use/<台> 的卡片显示「待对应」，#1086）；patrolOff：周期巡检是否关闭（#1220） */
+export function workbenchCards(list: unknown, origin = '', patrolOff = false): MarketCard[] {
   if (!Array.isArray(list)) return [];
   return (list as Workbench[])
     .filter((w) => w && typeof w === 'object' && w.enabled !== false && typeof w.name === 'string' && Number.isInteger(w.id))
     .sort((a, b) => (Number(a.sort) || 0) - (Number(b.sort) || 0) || a.name.localeCompare(b.name, 'zh-CN'))
     .map((w) => {
       const icon = usableIcon(w.icon);
+      const key = cardHealthKey(w.last_status, w.last_error, w.url, origin, patrolOff);
+      const checkedAt = typeof w.last_checked_at === 'string' && w.last_checked_at.trim() ? w.last_checked_at.trim() : '';
       return {
         key: `wb-${w.id}`, kind: '工作台' as const,
         icon: icon ?? initialOf(w.name), initial: !icon,
@@ -103,8 +107,8 @@ export function workbenchCards(list: unknown, origin = ''): MarketCard[] {
         name: w.name, caption: String(w.category ?? '').trim(),
         description: String(w.description ?? '').trim(),
         tags: Array.isArray(w.tags) ? w.tags.filter((t) => typeof t === 'string' && t.trim()).slice(0, 3) : [],
-        usage: healthLabel(cardHealthKey(w.last_status, w.last_error, w.url, origin)),
-        ...(typeof w.last_checked_at === 'string' && w.last_checked_at.trim() ? { checkedAt: w.last_checked_at.trim() } : {}),
+        usage: healthLabel(key),
+        ...(checkedAt ? { checkedAt, ...(key === 'unchecked' ? { checkedPrefix: '上次检测 ' } : {}) } : {}),
         href: `/use/${w.id}`, action: '打开' as const,
       };
     });
