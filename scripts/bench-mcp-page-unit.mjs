@@ -2,6 +2,12 @@
 /** 台的 MCP 管理页（/bench-mcp/<台>，#904）和 MCP 网关页「台上的申请」的纯函数单测（web/src/bench-mcp-view.ts）。数据都是合成的。 */
 import { asMcpPage, benchRequestRows, categoryText, decideProblem, grantSource, logActionText, mcpError, splitRequests, statusOf } from '../web/src/bench-mcp-view.ts';
 import { grantDetailOf } from '../web/src/review-view.ts';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import vm from 'node:vm';
+import * as lifecycle from '../web/src/lifecycle-view.ts';
+import * as attention from '../web/src/attention-view.ts';
+import * as identity from '../web/src/identity-status.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -33,6 +39,62 @@ const rows = benchRequestRows([
 ], grantDetailOf);
 ok('台上的申请：只收 bench-mcp 来源、编号读得出的；按编号先来先办', J(rows.map((r) => r.key)) === J(['wb-7:4', 'synth:12']));
 ok('台登记过的链到台的授权页；还没开台库的卡片链到「等你拍板」（批准会顺带开台库）；工具读写分开', rows[1].to === '/bench-mcp/synth' && rows[1].registered && J(rows[1].read) === '["dataset_list"]' && J(rows[1].write) === '["dataset_append"]' && rows[0].to === '/attention' && rows[0].registered === false && rows[0].id === 4);
+
+// Exercise the actual API module and shared cache. Only browser identity storage and HTTP are synthetic;
+// this tests read invalidation, not real authentication, grants, or the original-session tool loop.
+const ts = createRequire(new URL('../web/package.json', import.meta.url))('typescript');
+const apiSource = readFileSync(new URL('../web/src/api.ts', import.meta.url), 'utf8');
+function apiFixture(status = 200, source = apiSource) {
+  let reads = 0, writes = 0, pending = true, sent = null;
+  const events = new EventTarget();
+  const modules = { './lifecycle-view': lifecycle, './attention-view': attention, './identity-status': identity,
+    './admin-token': { getAdminToken: () => 'synthetic-memory-only', loginRequired: () => false, redirectToLogin() { throw new Error('unexpected redirect'); } } };
+  class Clock extends Date { static now() { return 0; } } // Cache cannot expire to hide a missing invalidation.
+  const exports = {};
+  vm.runInNewContext(ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }), {
+    exports, Date: Clock, Event, window: events,
+    require: name => { if (!(name in modules)) throw new Error('unexpected API import: ' + name); return modules[name]; },
+    fetch: async (url, init) => {
+      if (url === '/api/attention') { reads++; return new Response(JSON.stringify({ items: pending ? [{ source: 'bench-mcp', source_id: 'synthetic:1', category: 'grant', detail: { session: 'synthetic-session', bench: 'synthetic', bench_title: '合成台', bench_registered: true, workbench_id: 1, tools: [{ tool: 'dataset_list', category: 'read' }], reason: 'synthetic', created_at: 1 } }] : [], counts: { total: pending ? 1 : 0 } })); }
+      writes++; sent = { url, init };
+      if (status === 0) throw new Error('synthetic disconnect');
+      if (status === 200) pending = false;
+      return new Response(JSON.stringify(status === 200 ? { request: { status: JSON.parse(init.body).approve ? 'approved' : 'rejected' } } : { message: 'synthetic refusal' }), { status });
+    },
+  });
+  let notifications = 0, notifiedRead = null;
+  events.addEventListener(exports.ATTENTION_CHANGED, () => { notifications++; notifiedRead = exports.getAttention(); });
+  return { api: exports, state: () => ({ reads, writes, notifications, sent, notifiedRead }) };
+}
+for (const approve of [true, false]) {
+  const f = apiFixture(), before = await f.api.getAttention();
+  const reply = await f.api.decideBenchMcp('synthetic', 1, approve, approve ? '' : 'synthetic reason');
+  const after = await f.api.getAttention(), state = f.state();
+  ok((approve ? '批准' : '驳回') + '成功清掉原关注缓存，返回列表即时重读，而非等TTL', benchRequestRows(before.items, grantDetailOf).length === 1 && reply.status === 200 && after.items.length === 0 && state.reads === 2 && state.writes === 1);
+  ok('先清缓存再通知，订阅者拿到办理后重新读取的清单', state.notifications === 1 && (await state.notifiedRead)?.items.length === 0);
+  ok('审批仍只用站内会话，不把管理口令传进业务决定', state.sent.init.credentials === 'same-origin' && !new Headers(state.sent.init.headers).has('x-admin-token'));
+}
+for (const status of [401, 403, 404, 409, 500, 0]) {
+  const f = apiFixture(status); await f.api.getAttention();
+  const result = await f.api.decideBenchMcp('synthetic', 1, true, '');
+  const after = await f.api.getAttention(), state = f.state();
+  ok('未成功的决定不广播已办理或假清申请：' + status, result.status === status && state.notifications === 0 && after.items.length === 1 && state.reads === 1 && state.writes === 1);
+}
+
+// Negative controls use the same real API module and fixed clock, not a second cache implementation.
+const notice = 'if (r.status === 200) attentionChanged();';
+const noNotice = apiSource.replace(notice, '');
+const unconditional = apiSource.replace(notice, 'attentionChanged();');
+if (noNotice === apiSource || unconditional === apiSource) throw new Error('notification mutation did not apply');
+{
+  const f = apiFixture(200, noNotice); await f.api.getAttention(); await f.api.decideBenchMcp('synthetic', 1, true, '');
+  const after = await f.api.getAttention();
+  ok('反控：删除成功失效通知会重现旧待批缓存，订阅者不更新', after.items.length === 1 && f.state().reads === 1 && f.state().notifications === 0);
+}
+{
+  const f = apiFixture(403, unconditional); await f.api.getAttention(); await f.api.decideBenchMcp('synthetic', 1, true, '');
+  ok('反控：失败也广播的变异违反零成功通知判据', f.state().notifications === 1 && f.state().reads === 2);
+}
 
 console.log(`\nbench-mcp-page-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

@@ -2,7 +2,7 @@
 import { Component, createContext, useContext, type ReactNode } from 'react';
 import type { ComponentRegistry, ComponentRenderProps } from '@json-render/react';
 import { DashGrid } from '../../components/Dash';
-import { BlockFrame } from '../Frame';
+import { BlockFrame, BlockReportOnlyContext } from '../Frame';
 import { snapSpan } from '../blocks-view';
 import { BLOCK_TYPE_LIST } from './block-types.ts';
 import { renderBenchBlock, type BlockCtx } from './render-block';
@@ -53,7 +53,13 @@ function BenchBlockElement({ element }: ComponentRenderProps<{ index?: number }>
   if (!block) return null;
   // #1099 块锚点：单独成页（带外框）时每块有 b<序号> 锚点；拼进驾驶舱面板的不给（一页里会有好几份同样的序号）
   const anchor = context.props.frame === 'none' ? null : blockAnchor(index);
-  return <BlockAnchorContext.Provider value={anchor}><BlockBoundary block={block} index={index} context={context} /></BlockAnchorContext.Provider>;
+  return (
+    <BlockAnchorContext.Provider value={anchor}>
+      <BlockReportOnlyContext.Provider value={block.report_only === true}>
+        <BlockBoundary block={block} index={index} context={context} />
+      </BlockReportOnlyContext.Provider>
+    </BlockAnchorContext.Provider>
+  );
 }
 export const benchRegistry: ComponentRegistry = {
   BenchGrid: BenchGrid as ComponentRegistry[string],

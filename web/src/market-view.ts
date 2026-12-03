@@ -23,6 +23,27 @@ export interface SkillRow {
   description?: string; legacy: boolean; versions: number; active_version: number | null;
 }
 
+/** #1229: only explicit markers, never a substring such as “测试报告” in an ordinary title. */
+const NON_OFFICIAL_MARKER = /^(?:test|demo|测试|演示)$/i;
+const BRACKETED_MARKER = /（(?:test|demo|测试|演示)）|【(?:test|demo|测试|演示)】|\[(?:test|demo|测试|演示)\]|\((?:test|demo|测试|演示)\)/gi;
+function hasEdgeMarker(text: string): boolean {
+  return Array.from(text.matchAll(BRACKETED_MARKER)).some(match => match.index === 0 || match.index + match[0].length === text.length);
+}
+export function isTestOrDemo(name: string, description?: string, tags?: readonly string[]): boolean {
+  const title = name.trim();
+  const text = typeof description === 'string' ? description.trim() : '';
+  return NON_OFFICIAL_MARKER.test(title) || hasEdgeMarker(title) || hasEdgeMarker(text)
+    || (text.startsWith('一次性探测') && /(?:^|[，。；、,;\s])勿使用(?:$|[，。；、,;\s！!])/.test(text))
+    || (tags?.some(tag => typeof tag === 'string' && NON_OFFICIAL_MARKER.test(tag.trim())) ?? false);
+}
+
+export function cockpitDirectory<T extends { name: string; description?: string; panels?: unknown }>(items: readonly T[], showTestDemo: boolean) {
+  // Keep the existing eight formal entries; revealing demos cannot displace them.
+  let ordinary = 0;
+  return items.filter(c => c && typeof c.name === 'string' && (isTestOrDemo(c.name, c.description) ? showTestDemo : ordinary++ < 8))
+    .map(c => ({ cockpit: c, empty: Array.isArray(c.panels) && c.panels.length === 0 }));
+}
+
 export interface MarketCard {
   key: string;
   kind: MarketKind;
@@ -35,10 +56,13 @@ export interface MarketCard {
   caption: string;
   description: string;
   tags: string[];
+  testDemo?: boolean;
   /** 卡片底部左边：一句有来源的事实（工作台的在线状态、流程在办几件、技能几个版本）；没有来源就只写状态，不造数字 */
   usage: string;
   /** 工作台最近一次检测的时间（服务端 UTC 时间）：页面在状态后面接相对时间 */
   checkedAt?: string;
+  /** 时间前面的中文前缀（如周期巡检关闭时写「上次检测 」，页面显示「未巡检 · 上次检测 X」） */
+  checkedPrefix?: string;
   /** 卡片底部右边的去处 */
   href: string;
   action: '打开' | '查看';
@@ -61,27 +85,30 @@ export function usableIcon(icon: unknown): string | null {
   return Array.from(s).length <= 2 ? s : null;
 }
 
-const HEALTH: Record<string, string> = { up: '在线', down: '离线', unknown: '还没检查过', pending: '待对应' }; // 和管理工作台那页的说法一致
+const HEALTH: Record<string, string> = { up: '在线', down: '离线', unknown: '还没检查过', pending: '待对应', unchecked: '未巡检' }; // 和管理工作台那页的说法一致
 export function healthLabel(status: unknown): string {
   return HEALTH[String(status)] ?? '还没检查过';
 }
 
-/** origin：页面的来源（地址是本站 /use/<台> 的卡片显示「待对应」，#1086）；不传当不知道 */
-export function workbenchCards(list: unknown, origin = ''): MarketCard[] {
+/** origin：页面的来源（地址是本站 /use/<台> 的卡片显示「待对应」，#1086）；patrolOff：周期巡检是否关闭（#1220） */
+export function workbenchCards(list: unknown, origin = '', patrolOff = false): MarketCard[] {
   if (!Array.isArray(list)) return [];
   return (list as Workbench[])
     .filter((w) => w && typeof w === 'object' && w.enabled !== false && typeof w.name === 'string' && Number.isInteger(w.id))
     .sort((a, b) => (Number(a.sort) || 0) - (Number(b.sort) || 0) || a.name.localeCompare(b.name, 'zh-CN'))
     .map((w) => {
       const icon = usableIcon(w.icon);
+      const key = cardHealthKey(w.last_status, w.last_error, w.url, origin, patrolOff);
+      const checkedAt = typeof w.last_checked_at === 'string' && w.last_checked_at.trim() ? w.last_checked_at.trim() : '';
       return {
         key: `wb-${w.id}`, kind: '工作台' as const,
         icon: icon ?? initialOf(w.name), initial: !icon,
+        testDemo: isTestOrDemo(w.name, String(w.description ?? ''), Array.isArray(w.tags) ? w.tags : []),
         name: w.name, caption: String(w.category ?? '').trim(),
         description: String(w.description ?? '').trim(),
         tags: Array.isArray(w.tags) ? w.tags.filter((t) => typeof t === 'string' && t.trim()).slice(0, 3) : [],
-        usage: healthLabel(cardHealthKey(w.last_status, w.last_error, w.url, origin)),
-        ...(typeof w.last_checked_at === 'string' && w.last_checked_at.trim() ? { checkedAt: w.last_checked_at.trim() } : {}),
+        usage: healthLabel(key),
+        ...(checkedAt ? { checkedAt, ...(key === 'unchecked' ? { checkedPrefix: '上次检测 ' } : {}) } : {}),
         href: `/use/${w.id}`, action: '打开' as const,
       };
     });
@@ -110,6 +137,7 @@ export function sopCards(list: unknown, running: Map<string, number> | null): Ma
       return {
         key: `sop-${s.slug}`, kind: '流程' as const,
         icon: initialOf(name), initial: true,
+        testDemo: isTestOrDemo(name, String(s.description ?? '')) || NON_OFFICIAL_MARKER.test(s.kind),
         name, caption: Number.isInteger(s.active_version) && s.active_version > 0 ? `第 ${s.active_version} 版` : '',
         description: String(s.description ?? '').trim(),
         tags: [],
@@ -133,6 +161,7 @@ export function skillCards(body: unknown): MarketCard[] {
       return {
         key: `skill-${k.slug}`, kind: '技能' as const,
         icon: initialOf(name), initial: true,
+        testDemo: isTestOrDemo(name, String(k.description ?? '')),
         name, caption: String(k.layer_name ?? '').trim(),
         description: String(k.description ?? '').trim(),
         tags,
@@ -162,6 +191,16 @@ export function searchEmptyText(query: string, tab: MarketTab): string {
 /** 没有说明的卡片在说明区写这一句（卡片等高、同一排底部对齐） */
 export const NO_DESCRIPTION = '待补说明';
 
+/** 说明标记和筛选用同一个判断。 */
+export function needsDescription(card: Pick<MarketCard, 'description'>): boolean {
+  const description = card.description.trim();
+  return !description || description === NO_DESCRIPTION;
+}
+
+export function directoryCards(cards: MarketCard[], showTestDemo: boolean, onlyNeedsDescription: boolean): MarketCard[] {
+  return cards.filter(c => (showTestDemo || !c.testDemo) && (!onlyNeedsDescription || needsDescription(c)));
+}
+
 /** 标签行只放类别以外的标签（类别已经是上面的分类页签了）；没有就不显示这一行 */
 export function extraTags(c: MarketCard): string[] {
   return c.tags.filter((t) => t !== c.kind);
@@ -185,6 +224,7 @@ export function connectorCards(list: unknown): MarketCard[] {
       return {
         key: `conn-${u.prefix}`, kind: '连接器' as const,
         icon: initialOf(u.prefix), initial: true,
+        testDemo: isTestOrDemo(u.prefix),
         name: u.prefix, caption: u.kind === 'ygl-trees' ? '经验库连接' : 'MCP 上游',
         description: '', tags: [], usage,
         ...(typeof u.last_checked_at === 'string' && u.last_checked_at.trim() && u.enabled !== false ? { checkedAt: u.last_checked_at.trim() } : {}),
@@ -252,7 +292,7 @@ export function viewTitles(status: number, body: unknown): string[] {
   if (status !== 200) return [];
   const views = (body as { view?: { content?: { views?: unknown } } | null } | null)?.view?.content?.views;
   if (!Array.isArray(views)) return [];
-  return views.flatMap((v) => (v && typeof v === 'object' && typeof (v as { title?: unknown }).title === 'string' && (v as { title: string }).title.trim() ? [(v as { title: string }).title.trim()] : []));
+  return views.flatMap((v) => (v && typeof v === 'object' && (v as { report_only?: unknown }).report_only !== true && typeof (v as { title?: unknown }).title === 'string' && (v as { title: string }).title.trim() ? [(v as { title: string }).title.trim()] : []));
 }
 
 /** 技能自己的页面（/market/skill/<标识>）：标识只在地址里，不写在页面的字上。上一版的「技能市场」总表（/skills）属主 2026-11-14 定了删掉 */
