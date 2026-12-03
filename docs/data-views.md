@@ -145,7 +145,7 @@
 - 页面读结果不等于获得原行或附件权限。原行仍按既有 query 权限判断，回复前再核访问与绑定；无权、失效、缺证分开说。来源字段原样转义，不从文字定位猜 URL，不跨台找近似证据，也不把当前原行冒充原文件已核实。
 - HTTP 为 POST /api/bench-views/:bench/table/export 与 /table/row；均复用既有 render 读动作，原行另核 query。浏览器只能提交 render 返回的上下文及所选行，不能指定 dataset、任意查询、外部 URL 或权限；不新增授权或业务配置。
 
-相关回归：scripts/bench-table-test.mjs（隔离合成台库）及 scripts/bench-table-browser.mjs（合成真实后端＋实际浏览器下载，业务接口不截）。上线前仍按集成分支的版本评测与发布流程；测试通过不等于生产已发布。
+相关回归：scripts/bench-table-test.mjs（隔离合成台库）及 scripts/bench-table-browser.mjs（合成真实后端＋实际浏览器下载，业务接口不截）。上线前仍按[集成分支与版本评测](../CONTRIBUTING.md#集成分支与版本评测)执行；测试通过不等于生产已发布。
 
 ## 六、视图描述
 
