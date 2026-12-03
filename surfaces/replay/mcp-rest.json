@@ -14,6 +14,7 @@
     "GET /api/mcp-rest/sop/runs/:id/files",
     "GET /api/mcp-rest/sop/runs/:id/files/:fileId",
     "PUT /api/mcp-rest/uploads/:ticket",
+    "POST /api/mcp-rest/benches/:bench/images",
     "GET /api/mcp-rest/downloads/:ticket",
     "GET /api/mcp-rest/results/:id"
   ],
@@ -1831,7 +1832,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "14085", "etag": "W/\"3705-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "14394", "etag": "W/\"383a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "gateway": "on",
               "session": "replay-none",
@@ -1902,7 +1903,16 @@
                 { "name": "report_dimension_get", "description": "[数据视图·必须限定到台] 读本台已绑定的报告维度及模板版本清单，含生效版本", "category": "read", "granted": false, "bench_scoped": true, "scope": "必须限定到台", "granted_benches": [] },
                 { "name": "report_template_get", "description": "[数据视图·必须限定到台] 读本台已绑定维度的模板正文和摘要；", "category": "read", "granted": false, "bench_scoped": true, "scope": "必须限定到台", "granted_benches": [] },
                 { "name": "report_binding_get", "description": "[数据视图·必须限定到台] 读本台对这个维度的最新绑定，含模板版本、数据槽和停用原因", "category": "read", "granted": false, "bench_scoped": true, "scope": "必须限定到台", "granted_benches": [] },
-                { "name": "report_respond", "description": "[数据视图·必须限定到台] 对一份报告的一条论断表态：认可、反驳或补充，理由必填；", "category": "write", "granted": false, "bench_scoped": true, "scope": "必须限定到台", "granted_benches": [] }
+                { "name": "report_respond", "description": "[数据视图·必须限定到台] 对一份报告的一条论断表态：认可、反驳或补充，理由必填；", "category": "write", "granted": false, "bench_scoped": true, "scope": "必须限定到台", "granted_benches": [] },
+                {
+                  "name": "image_ingest",
+                  "description": "[数据视图·必须限定到台] 图片入库（#1114）：核对 PNG/JPEG/WebP、大小（≤5MB）、像素（≤4000 万）、真解码与 sha256 后经服…",
+                  "category": "write",
+                  "granted": false,
+                  "bench_scoped": true,
+                  "scope": "必须限定到台",
+                  "granted_benches": []
+                }
               ],
               "capabilities": [
                 { "name": "report.governance-propose", "description": "提出报告治理请求，由站内有权的人确认", "area": "按目标台和维度", "kind": "decide", "granted": false },
@@ -5535,6 +5545,124 @@
           "what": "编号写法不对：404",
           "request": { "method": "GET", "path": "/api/mcp-rest/results/0x1", "headers": { "authorization": "Bearer cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" } },
           "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "114", "etag": "W/\"72-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "没有这个结果（编号不对、已过期，或者不是本会话的）：重新调原来的工具" } }
+        }
+      ]
+    },
+    {
+      "name": "bench-images",
+      "what": "#1114 数据视图台图片入库 REST（POST /api/mcp-rest/benches/:bench/images）：校验会话令牌、按台 image_ingest 写权限、缺文件/非法 sha256/摘要不符拒收，以及对已确认同 sha256 1x1 PNG 经真解码后幂等返回 200（不触发外部图库网络调用）。",
+      "env": { "MCP_GATEWAY": "on", "ADMIN_TOKEN": "replay-synthetic-admin", "MARKET_PUBLIC_URL": "https://market.example", "WM_IMAGE_GALLERY_BASE": "https://gallery.example/" },
+      "seed": [
+        { "table": "mcp_sessions", "row": { "id": 1, "name": "replay-img-agent", "token_sha256": "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb", "grants": "[]" } },
+        { "table": "mcp_sessions", "row": { "id": 2, "name": "replay-img-none", "token_sha256": "a0fab1377f49a759b57f63318262ebe89fabfc990e8e93ceac2984561482b9d4", "grants": "[]" } },
+        { "table": "bench_views", "row": { "slug": "replay-img-bench", "title": "回放图片台", "created_by": "seed", "created_at": 1893456000000 } },
+        { "table": "bench_mcp_grants", "row": { "session_id": 1, "bench": "replay-img-bench", "tool": "image_ingest", "granted_by": "seed", "granted_at": 1893456000000 } },
+        {
+          "table": "bench_image_ingests",
+          "row": { "sha256": "af8d8a963072760a6cf2d2c4aab7d198f95c141f4fd66c37442a5b3fe7f58419", "relative_path": "ingested/af/af8d8a963072760a-pixel.png", "mime": "image/png", "bytes": 90, "width": 1, "height": 1, "bench": "replay-img-bench", "actor": "seed", "status": "confirmed", "created_at": 1893456000000, "updated_at": 1893456000000 }
+        }
+      ],
+      "steps": [
+        {
+          "id": "bi-no-token",
+          "route": "POST /api/mcp-rest/benches/:bench/images",
+          "class": "unauthorized",
+          "what": "不带令牌：401",
+          "request": { "method": "POST", "path": "/api/mcp-rest/benches/replay-img-bench/images", "headers": {} },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "125", "etag": "W/\"7d-<指纹>\"", "vary": "Origin", "www-authenticate": "Bearer realm=\"workbench-market mcp\"", "x-powered-by": "Express" },
+            "body": { "error": "unauthorized: valid session token required", "hint": "会话与令牌由管理员经 /api/mcp/sessions 创建分发" }
+          }
+        },
+        {
+          "id": "bi-not-granted",
+          "route": "POST /api/mcp-rest/benches/:bench/images",
+          "class": "unauthorized",
+          "what": "会话没有该台 image_ingest 写权限：403",
+          "request": { "method": "POST", "path": "/api/mcp-rest/benches/replay-img-bench/images", "headers": { "authorization": "Bearer bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "238", "etag": "W/\"ee-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "会话未获授权：image_ingest 需要该台的 image_ingest 写权限", "required_tool": "image_ingest", "hint": "调 access_info 查看可用工具与授权状态，用 access_request 申请（管理员批准后立即生效）" }
+          }
+        },
+        {
+          "id": "bi-wrong-bench",
+          "route": "POST /api/mcp-rest/benches/:bench/images",
+          "class": "unauthorized",
+          "what": "有 A 台权限访问别的台：403",
+          "request": { "method": "POST", "path": "/api/mcp-rest/benches/other-bench/images", "headers": { "authorization": "Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "238", "etag": "W/\"ee-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "会话未获授权：image_ingest 需要该台的 image_ingest 写权限", "required_tool": "image_ingest", "hint": "调 access_info 查看可用工具与授权状态，用 access_request 申请（管理员批准后立即生效）" }
+          }
+        },
+        {
+          "id": "bi-missing-file",
+          "route": "POST /api/mcp-rest/benches/:bench/images",
+          "class": "invalid",
+          "what": "缺 file 字段：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/mcp-rest/benches/replay-img-bench/images",
+            "headers": { "authorization": "Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "content-type": "multipart/form-data; boundary=replayImgBoundary7MA4YWxkTrZu0gW" },
+            "text": "--replayImgBoundary7MA4YWxkTrZu0gW\r\nContent-Disposition: form-data; name=\"sha256\"\r\n\r\naf8d8a963072760a6cf2d2c4aab7d198f95c141f4fd66c37442a5b3fe7f58419\r\n--replayImgBoundary7MA4YWxkTrZu0gW--\r\n"
+          },
+          "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "55", "etag": "W/\"37-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "缺少 file 字段（multipart/form-data）" } }
+        },
+        {
+          "id": "bi-bad-sha",
+          "route": "POST /api/mcp-rest/benches/:bench/images",
+          "class": "invalid",
+          "what": "sha256 格式非法：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/mcp-rest/benches/replay-img-bench/images",
+            "headers": { "authorization": "Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "content-type": "multipart/form-data; boundary=replayImgBoundary7MA4YWxkTrZu0gW" },
+            "base64": "LS1yZXBsYXlJbWdCb3VuZGFyeTdNQTRZV3hrVHJadTBnVw0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJzaGEyNTYiDQoNCm5vdC1oZXgNCi0tcmVwbGF5SW1nQm91bmRhcnk3TUE0WVd4a1RyWnUwZ1cNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJwaXhlbC5wbmciDQpDb250ZW50LVR5cGU6IGltYWdlL3BuZw0KDQqJUE5HDQoaCgAAAA1JSERSAAAAAQAAAAEIAgAAAJB3U94AAAAJcEhZcwAAA+gAAAPoAbV7UmsAAAAMSURBVAiZY/jPwAAAAwEBAJzjv1kAAAAASUVORK5CYIINCi0tcmVwbGF5SW1nQm91bmRhcnk3TUE0WVd4a1RyWnUwZ1ctLQ0K"
+          },
+          "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "44", "etag": "W/\"2c-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "sha256 须为 64 位十六进制" } }
+        },
+        {
+          "id": "bi-sha-mismatch",
+          "route": "POST /api/mcp-rest/benches/:bench/images",
+          "class": "invalid",
+          "what": "内容与声明 sha256 不符：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/mcp-rest/benches/replay-img-bench/images",
+            "headers": { "authorization": "Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "content-type": "multipart/form-data; boundary=replayImgBoundary7MA4YWxkTrZu0gW" },
+            "base64": "LS1yZXBsYXlJbWdCb3VuZGFyeTdNQTRZV3hrVHJadTBnVw0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJzaGEyNTYiDQoNCjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDANCi0tcmVwbGF5SW1nQm91bmRhcnk3TUE0WVd4a1RyWnUwZ1cNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJwaXhlbC5wbmciDQpDb250ZW50LVR5cGU6IGltYWdlL3BuZw0KDQqJUE5HDQoaCgAAAA1JSERSAAAAAQAAAAEIAgAAAJB3U94AAAAJcEhZcwAAA+gAAAPoAbV7UmsAAAAMSURBVAiZY/jPwAAAAwEBAJzjv1kAAAAASUVORK5CYIINCi0tcmVwbGF5SW1nQm91bmRhcnk3TUE0WVd4a1RyWnUwZ1ctLQ0K"
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "129", "etag": "W/\"81-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "收到内容的 sha256 与声明不符（收到 90 字节）：内容可能在传输中被截断或改动，未入库" }
+          }
+        },
+        {
+          "id": "bi-ok-idempotent",
+          "route": "POST /api/mcp-rest/benches/:bench/images",
+          "class": "normal",
+          "what": "合法 1x1 PNG 经真解码并命中已确认记录幂等返回 200",
+          "request": {
+            "method": "POST",
+            "path": "/api/mcp-rest/benches/replay-img-bench/images",
+            "headers": { "authorization": "Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "content-type": "multipart/form-data; boundary=replayImgBoundary7MA4YWxkTrZu0gW" },
+            "base64": "LS1yZXBsYXlJbWdCb3VuZGFyeTdNQTRZV3hrVHJadTBnVw0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJzaGEyNTYiDQoNCmFmOGQ4YTk2MzA3Mjc2MGE2Y2YyZDJjNGFhYjdkMTk4Zjk1YzE0MWY0ZmQ2NmMzNzQ0MmE1YjNmZTdmNTg0MTkNCi0tcmVwbGF5SW1nQm91bmRhcnk3TUE0WVd4a1RyWnUwZ1cNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJwaXhlbC5wbmciDQpDb250ZW50LVR5cGU6IGltYWdlL3BuZw0KDQqJUE5HDQoaCgAAAA1JSERSAAAAAQAAAAEIAgAAAJB3U94AAAAJcEhZcwAAA+gAAAPoAbV7UmsAAAAMSURBVAiZY/jPwAAAAwEBAJzjv1kAAAAASUVORK5CYIINCi0tcmVwbGF5SW1nQm91bmRhcnk3TUE0WVd4a1RyWnUwZ1ctLQ0K"
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "183", "etag": "W/\"b7-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "relative_path": "ingested/af/af8d8a963072760a-pixel.png", "sha256": "af8d8a963072760a6cf2d2c4aab7d198f95c141f4fd66c37442a5b3fe7f58419", "bytes": 90, "width": 1, "height": 1, "duplicate": true }
+          }
         }
       ]
     }
