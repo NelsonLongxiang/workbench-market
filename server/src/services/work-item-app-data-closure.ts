@@ -80,9 +80,37 @@ function readSnapshot<T>(db: DatabaseSync, fn: () => T): T {
   try { const out = fn(); db.exec('COMMIT'); return out; }
   catch (error) { db.exec('ROLLBACK'); throw error; }
 }
+// Only the columns consumed by dry-run. In particular, this is not a migration,
+// a ledger check, or a test of any future close/undo preconditions.
+const previewColumns = {
+  work_items: { id: 'TEXT', source_kind: 'TEXT', state: 'TEXT', event_id: 'INTEGER', source_ref: 'TEXT',
+    task_ids: 'TEXT', open_asks: 'TEXT', evidence: 'TEXT', outputs: 'TEXT', receipt_outcome: 'TEXT', receipt_at: 'TEXT',
+    progress_summary: 'TEXT', progress_at: 'TEXT' },
+  work_item_log: { item_id: 'TEXT', seq: 'INTEGER', fact: 'TEXT', fact_source: 'TEXT', fact_id: 'TEXT',
+    from_state: 'TEXT', to_state: 'TEXT', detail: 'TEXT', rejected: 'TEXT' },
+  workbench_events: { id: 'INTEGER', event_id: 'TEXT', source: 'TEXT', dispatch: 'INTEGER', data_sha256: 'TEXT', routed: 'TEXT' },
+  workbench_event_log: { id: 'INTEGER', event_id: 'TEXT' },
+  work_item_attachments: { event_id: 'TEXT' },
+  work_item_requests: { event_id: 'TEXT' },
+  workbench_event_deliveries: { event_id: 'TEXT' },
+};
+
+function assertPreviewSchema(db: DatabaseSync) {
+  const table = db.prepare("SELECT 1 FROM pragma_table_list WHERE schema = 'main' AND name = ? AND type = 'table'");
+  const info = db.prepare("SELECT name, type FROM pragma_table_info(?, 'main')");
+  for (const [name, required] of Object.entries(previewColumns)) {
+    if (!table.get(name)) throw new Error('NOT_RUN: 缺少普通表 ' + name);
+    const actual = new Map(info.all(name).map(row => [row.name, String(row.type).trim().toUpperCase()]));
+    for (const [column, type] of Object.entries(required)) {
+      if (actual.get(column) !== type) throw new Error('NOT_RUN: 缺列或列类型不符 ' + name + '.' + column + '（需 ' + type + '）');
+    }
+  }
+}
+
 /** Read-only discovery; no schema migration, body, title or submitter in the result. */
 export function previewAppDataClosure(db: DatabaseSync) {
   return readSnapshot(db, () => {
+    assertPreviewSchema(db);
     const { items, skipped } = candidates(db);
     return { mode: 'dry-run', reason: APP_DATA_CLOSE_REASON, matched: items.length, sample_ids: items.slice(0, 20).map(item => item.id), skipped_by_reason: skipped };
   });
