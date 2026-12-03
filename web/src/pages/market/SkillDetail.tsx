@@ -10,9 +10,9 @@ import './market.css';
 import WmPage from '../../components/WmPage';
 import RelTime from '../../components/RelTime';
 import { getMarketSkills, getMarketSkillVersions } from '../../api';
-import { NO_DESCRIPTION, initialOf, sizeLabel, skillOf, skillProblem, skillVersionsOf, type SkillRow, type SkillVersion } from '../../market-view';
+import { NO_DESCRIPTION, initialOf, sizeLabel, skillOf, skillProblem, skillVersionHistory, type SkillRow } from '../../market-view';
 
-type State = { phase: 'loading' } | { phase: 'ok'; k: SkillRow; versions: SkillVersion[] | null } | { phase: 'problem'; kind: 'gone' | 'login' | 'denied' | 'error'; text: string };
+type State = { phase: 'loading' } | { phase: 'ok'; k: SkillRow; history: ReturnType<typeof skillVersionHistory> | null } | { phase: 'problem'; kind: 'gone' | 'login' | 'denied' | 'error'; text: string };
 
 export default function SkillDetail() {
   const { slug = '' } = useParams();
@@ -26,10 +26,10 @@ export default function SkillDetail() {
     if (p) { setS({ phase: 'problem', ...p }); return; }
     const k = skillOf(r.body, slug);
     if (!k) { setS({ phase: 'problem', ...skillProblem(404)! }); return; }
-    setS({ phase: 'ok', k, versions: null });
+    setS({ phase: 'ok', k, history: null });
     // 版本读不到不影响上面那块：版本那一块自己说读不到
     const v = await getMarketSkillVersions(slug);
-    setS({ phase: 'ok', k, versions: v.status === 200 ? skillVersionsOf(v.body) : [] });
+    setS({ phase: 'ok', k, history: skillVersionHistory(v.status, v.body) });
   }, [slug]);
   useEffect(() => { void load(); }, [load]);
 
@@ -68,9 +68,9 @@ export default function SkillDetail() {
           </Flex>
         </Card>
         <Card size="small" title="历次版本" data-testid="skd-versions">
-          {s.versions === null ? <Skeleton active title={false} paragraph={{ rows: 3 }} />
-            : s.versions.length === 0 ? <Typography.Text type="secondary">读不到版本记录，稍后再试。</Typography.Text>
-              : <Timeline items={s.versions.map((v) => ({
+          {s.history === null ? <Skeleton active title={false} paragraph={{ rows: 3 }} />
+            : s.history.message !== null ? <Typography.Text type="secondary">{s.history.message}</Typography.Text>
+              : <Timeline items={s.history.versions.map((v) => ({
                 color: v.breaking ? 'red' : v.active ? 'blue' : 'gray',
                 children: <div data-testid="skd-version">
                   <Space size={8} wrap>

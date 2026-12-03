@@ -160,6 +160,7 @@ const BLOCK_ONEOF: Schema[] = Object.entries(VIEW_DOC_CONTRACT.blocks).map(([t, 
   for (const k of c.keys) {
     if (k === 'type') props.type = { type: 'string', enum: [t] };
     else if (k === 'key') props.key = { type: 'string', pattern: VIEW_DOC_CONTRACT.viewKeyPattern, description: '可选持久块key，同一视图内唯一；已绑定块用此key在移动后保持同一取数身份。不要改已有key。' };
+    else if (k === 'report_only') props.report_only = { type: 'boolean', description: '可选，设为 true 表示该块仅供报告取数：前台默认隐藏，报告绑定/生成与 MCP 照常可读；有台管理权的人可切换「显示全部」核对' };
     else if (k === 'title') props.title = { type: 'string', description: '标题（64 字以内）' };
     else if (k === 'span') props.span = { type: 'integer', minimum: 1, maximum: 12, description: '12 栏网格里占几栏' };
     else { const p = extra[k]; if (!p) throw new Error(`view_put 契约 ${t}.${k} 缺字段说明`); props[k] = p; }
@@ -183,6 +184,7 @@ export const VIEW_DOC_SCHEMA: Schema = {
         key: { type: 'string', pattern: VIEW_DOC_CONTRACT.viewKeyPattern, description: '视图键：小写字母开头，只含小写字母、数字、连字符，≤32 字符；不重复' },
         title: { type: 'string', description: `视图标题（${VIEW_DOC_CONTRACT.viewTitleMax} 字以内）` },
         blocks: { type: 'array', maxItems: VIEW_DOC_CONTRACT.maxBlocks, description: '组件（按顺序渲染）', items: { type: 'object', oneOf: BLOCK_ONEOF } },
+        report_only: { type: 'boolean', description: '可选，设为 true 表示整份页签仅供报告取数：前台页签栏默认隐藏，报告绑定/生成与 MCP 照常可读；有台管理权的人可切换「显示全部」核对' },
       },
     } },
   },

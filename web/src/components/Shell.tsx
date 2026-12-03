@@ -3,12 +3,13 @@
  *  入口数据只来自 nav.tsx；AI 员工列表、在岗数、搜索等接口有了再加（不放占位）。 */
 import { Fragment, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Alert, Button, Dropdown, Popover } from 'antd';
+import { Alert, Button, Checkbox, Dropdown, Popover } from 'antd';
 import { PlusOutlined, SettingOutlined } from '@ant-design/icons';
 import { NAV_GROUPS, findNav } from '../nav';
 import { ATTENTION_CHANGED, getAttention, getAuthMe, listCockpitsShared } from '../api';
 import { answerChoices, decideCount, type AttentionItem } from '../attention-view';
 import type { Cockpit } from '../types';
+import { cockpitDirectory } from '../market-view';
 import { IDENTITY_DOWN_TEXT, identityDown, retryIdentityNow, subscribeIdentity } from '../identity-status';
 import { personLabel } from '../people';
 
@@ -30,6 +31,7 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
   const [pending, setPending] = useState<Pending>(null);
   const down = useSyncExternalStore(subscribeIdentity, identityDown);
   const [cockpits, setCockpits] = useState<Cockpit[] | null>(null);
+  const [showTestDemo, setShowTestDemo] = useState(false);
   /** 用户卡上的名字：有显示名用显示名，没有再退登录名（people.ts 同一个取名函数） */
   /** undefined = 还在问是谁（不写「未登录」，不先说一句否定的话）；null = 问过了，没登录 */
   const [login, setLogin] = useState<string | null | undefined>(undefined);
@@ -49,6 +51,7 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
   useEffect(() => { listCockpitsShared().then((x) => setCockpits(Array.isArray(x) ? x : null), () => setCockpits(null)); }, [admin]);
   useEffect(() => { void getAuthMe().then((m) => setLogin(m?.authenticated ? personLabel({ principal: m.login ?? '', display_name: m.display_name }) || null : null)); }, []);
 
+  const shownCockpits = cockpitDirectory(cockpits ?? [], showTestDemo);
   const groups = NAV_GROUPS.filter((g) => !g.admin && !g.hidden);
   const adminPages = NAV_GROUPS.filter((g) => g.admin).flatMap((g) => g.pages);
   return (
@@ -64,9 +67,10 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
         </nav>)}
         {cockpits && <nav aria-label="我的驾驶舱">
           <div className="wm-nav-sec"><span>我的驾驶舱</span><Link to="/cockpit" aria-label="新建或管理驾驶舱" className="wm-nav-sec-act"><PlusOutlined /></Link></div>
-          {cockpits.length === 0
-            ? <span className="wm-nav-sub wm-nav-empty">还没有驾驶舱</span>
-            : cockpits.slice(0, 8).map((c) => <Link key={c.id} to={`/cockpit/${c.id}`} className={pathname === `/cockpit/${c.id}` ? 'wm-nav-sub on' : 'wm-nav-sub'}>{c.name}</Link>)}
+          {cockpits.length > 0 && <div className="wm-nav-sub"><Checkbox checked={showTestDemo} onChange={e => setShowTestDemo(e.target.checked)}>显示测试与演示</Checkbox></div>}
+          {shownCockpits.length === 0
+            ? <span className="wm-nav-sub wm-nav-empty">{cockpits.length ? '没有正式驾驶舱' : '还没有驾驶舱'}</span>
+            : shownCockpits.map(({ cockpit: c, empty }) => <Link key={c.id} to={`/cockpit/${c.id}`} className={pathname === `/cockpit/${c.id}` ? 'wm-nav-sub on' : 'wm-nav-sub'}>{c.name}{empty && <span className="wm-mkt-caption"> · 空</span>}</Link>)}
         </nav>}
         <div className="wm-side-foot">
           {admin && adminPages.length > 0 && <Dropdown placement="topLeft" trigger={['click', 'hover']} menu={{ items: adminPages.map((p) => ({ key: p.path, icon: p.icon, label: <Link to={p.path}>{p.name}</Link> })) }}>

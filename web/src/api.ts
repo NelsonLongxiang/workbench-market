@@ -266,6 +266,8 @@ async function marketGet(url: string): Promise<{ status: number; body: unknown }
   } catch { return { status: 0, body: null }; }
 }
 export const getMarketWorkbenches = () => marketGet('/api/workbenches');
+/** 市场的公开巡检设置（不弹口令，用于判断是否关闭定期健康巡检，#1220） */
+export const getMarketSettings = () => marketGet('/api/settings');
 /** 市场的连接器（MCP 上游）：只给管理员，页面只在管理员身份下才调 */
 export const getMarketConnectors = () => marketGet('/api/mcp/upstreams');
 /** 单个台的详情页（/market/wb/:id）：带状态码，让页面分「不在了」「没权限」「读不到」 */
@@ -468,7 +470,7 @@ export async function exportBenchTable(bench: string, target: TableContext): Pro
 export const listBenchViews = () => benchViewsGet('/api/bench-views');
 export const getBenchViewDoc = (bench: string) => benchViewsGet(`/api/bench-views/${encodeURIComponent(bench)}/view`);
 /** 视图台页面的入口：ref 写卡片 id 或台标识。200 时 body 是 BenchEntry；读不到的、不存在的、没开台库的、还没有视图描述的都是同一个 404（页面照原来的方式打开卡片）；没登录 401 */
-export type BenchEntry = { bench: { slug: string; title: string; workbench_id: number | null; /** 卡片现在的名字：只给能改名的人；没有对应卡片是 null */ card_title?: string | null }; version: number; title: string; default_view: string; views: { key: string; title: string }[]; can: { rename: boolean; /** 能进这个台的 MCP 管理页（#904） */ mcp: boolean; /** 能批台上的 MCP 申请 */ mcp_decide: boolean; /** 能看这个台的报告（报告第 1 步 PR D） */ reports: boolean; /** 能对报告回应 */ respond: boolean } };
+export type BenchEntry = { bench: { slug: string; title: string; workbench_id: number | null; /** 卡片现在的名字：只给能改名的人；没有对应卡片是 null */ card_title?: string | null }; version: number; title: string; default_view: string; views: { key: string; title: string; report_only?: boolean }[]; has_report_only?: boolean; can: { rename: boolean; /** 能进这个台的 MCP 管理页（#904） */ mcp: boolean; /** 能批台上的 MCP 申请 */ mcp_decide: boolean; /** 能看这个台的报告（报告第 1 步 PR D） */ reports: boolean; /** 能对报告回应 */ respond: boolean; /** 能管理这个台的视图，可切换「显示全部（含取数块）」（#1237） */ manage_views?: boolean } };
 /** #1086 改台对应的卡片：PUT /api/bench-views/<台标识>/workbench { workbench_id }，null 是去掉对应；只有管理层（和改台名同一个判法）。返回状态码和应答体；断网当状态码 0 */
 export async function linkBenchCard(slug: string, workbenchId: number | null): Promise<{ status: number; body: unknown }> {
   try {
@@ -544,11 +546,13 @@ export type BenchMcpPage = {
   can: { decide: boolean };
 };
 export const getBenchMcp = (bench: string) => benchViewsGet(`/api/bench-views/${encodeURIComponent(bench)}/mcp-grants`);
-/** 批准或驳回台上的一条申请（驳回要写理由，服务端核）。返回状态码和应答体；断网当状态码 0 */
+/** 批准或驳回台上的一条申请（驳回要写理由，服务端核）。成功后失效关注读取并通知列表/角标重读，不在客户端推定授予；断网当状态码 0。 */
 export async function decideBenchMcp(bench: string, id: number, approve: boolean, note: string): Promise<{ status: number; body: unknown }> {
   try {
     const r = await fetch(`/api/bench-views/${encodeURIComponent(bench)}/mcp-requests/${id}`, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ approve, ...(note.trim() ? { note: note.trim() } : {}) }) });
-    return { status: r.status, body: await r.json().catch(() => null) };
+    const body: unknown = await r.json().catch(() => null);
+    if (r.status === 200) attentionChanged();
+    return { status: r.status, body };
   } catch { return { status: 0, body: null }; }
 }
 /** #1015 数据集退役与恢复页：在用清单、已退役清单、预检、确认。预检和确认都是 POST，返回状态码和应答体；断网当状态码 0 */

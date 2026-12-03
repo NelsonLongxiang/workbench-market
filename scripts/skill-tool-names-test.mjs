@@ -30,6 +30,7 @@ const NOT_TOOLS = new Map([
   ['image_changed', '报告图片回读摘要变化时的错误代号（409 image_changed），见 wm-reports「图片」，不是工具名'],
   ['image_limit', '报告图片节点数或总字节数超限时的错误代号（server/src/services/report-compile.ts），见 wm-reports「图片」，不是工具名'],
   ['image_source_type', '报告图片节点引用非 image 列或参数时的错误代号（server/src/services/report-compile.ts），见 wm-reports「图片」，不是工具名'],
+  ['report_only', '数据视图页签或块的「仅供报告取数」可见性字段（server/src/bench-views.ts），不是 MCP 工具名（#1237）'],
 ]);
 
 const tools = new Set(JSON.parse(readFileSync(join(ROOT, 'surfaces/mcp-tools.json'), 'utf8')).map((x) => String(x).split(/\s+/)[0]));
