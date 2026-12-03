@@ -11,11 +11,13 @@
  * 凭据纪律：URL 不进源码/git。解析顺序：
  *   process.env.REDIS_URL → DATA_DIR/redis.url 文件（一行 URL，gitignore）→ 无则降级模式。
  */
-import { createClient } from 'redis';
+import * as redisDriver from 'redis';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir } from './db.ts';
 import { stateDomain } from './services/state-layer.ts';
+
+const { createClient } = redisDriver;
 
 function resolveUrl(): string | null {
   // PR#45 TEST 红修复：空串/纯空白一律归入「未设」（评审席干净环境 '' 挂死；本机 6379 兜底掩盖）
@@ -32,6 +34,16 @@ function resolveUrl(): string | null {
 let client: ReturnType<typeof createClient> | null = null;
 let degraded = true; // 未连上即降级；连接成功后翻转
 
+type RedisErrorSummary = { kind: 'timeout' | 'connection_error'; at: string };
+let redisLastError: RedisErrorSummary | null = null;
+
+function recordRedisError(error: unknown): void {
+  // Never retain the driver error itself: its message, properties and stack are private.
+  const timeout = [redisDriver.ConnectionTimeoutError, redisDriver.SocketTimeoutError, redisDriver.TimeoutError]
+    .some((ErrorType) => typeof ErrorType === 'function' && error instanceof ErrorType);
+  redisLastError = { kind: timeout ? 'timeout' : 'connection_error', at: new Date().toISOString() };
+}
+
 export function startRedis(): void {
   const url = resolveUrl();
   if (!url) {
@@ -39,6 +51,7 @@ export function startRedis(): void {
     return;
   }
   client = createClient({ url });
+  redisLastError = null;
   const connection = client;
   degraded = true;
   connection.on('ready', () => {
@@ -50,14 +63,17 @@ export function startRedis(): void {
   const unavailable = () => { if (client === connection) degraded = true; };
   connection.on('reconnecting', unavailable);
   connection.on('end', unavailable);
-  connection.on('error', () => {
+  connection.on('error', (error) => {
     if (client !== connection) return;
+    recordRedisError(error);
     if (!degraded) console.warn('[redis] 连接错误，进入降级模式（直写 SQLite）');
     degraded = true;
   });
   // Only ready events restore availability; a delayed initial Promise must not undo a newer error.
-  void connection.connect().catch(() => {
-    if (client === connection && degraded) console.warn('[redis] 首连失败，降级模式（直写 SQLite）');
+  void connection.connect().catch((error) => {
+    if (client !== connection || !degraded) return;
+    if (!redisLastError) recordRedisError(error);
+    console.warn('[redis] 首连失败，降级模式（直写 SQLite）');
   });
 }
 
@@ -70,6 +86,15 @@ export function redisHealthy(): boolean {
   return !degraded && client !== null && client.isReady;
 }
 
+/** Public health observation only: synchronous, no Redis command, wait, or retry. */
+export function redisHealthSignal(): { redis: 'ok' | 'down'; redis_configured: boolean; redis_last_error: RedisErrorSummary | null } {
+  return {
+    redis: redisHealthy() ? 'ok' : 'down',
+    redis_configured: redisConfigured(),
+    redis_last_error: redisLastError ? { ...redisLastError } : null,
+  };
+}
+
 /** 共用状态层（services/state-layer.ts）取这条连接：连着时给，降级态给 null。SOP 执行实例和别的域用的是同一条 */
 export function redisClient(): unknown {
   return redisHealthy() ? client : null;
@@ -80,6 +105,7 @@ export function stopRedis(): void {
   const c = client as unknown as { destroy?: () => void } | null;
   client = null;
   degraded = true;
+  redisLastError = null;
   try { c?.destroy?.(); } catch { /* 断开失败也当已停：之后不再用这条连接 */ }
 }
 
