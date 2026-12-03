@@ -151,26 +151,90 @@ const audit =(bench: string, sessionId: number, action: string, tools: string[],
 export function listBenchMcp(bench: string, at = Date.now()) {
   expireBenchRequests(at);
   const grants = new Map<number, { session_id: number; session: string; revoked: boolean; tools: { tool: string; category: string; granted_by: string; granted_at: number; request_id: number | null }[] }>();
+  const activeGrants = new Map<string, number | null>();
   for (const r of db.prepare(`SELECT g.session_id, g.tool, g.granted_by, g.granted_at, g.request_id, s.name, s.revoked_at FROM bench_mcp_grants g LEFT JOIN mcp_sessions s ON s.id = g.session_id WHERE g.bench = ? ORDER BY g.session_id, g.tool`).all(bench) as Row[]) {
-    const id = Number(r.session_id);
+    const id = Number(r.session_id), tool = String(r.tool), reqId = r.request_id === null ? null : Number(r.request_id);
+    activeGrants.set(`${id}\0${tool}`, reqId);
     const e = grants.get(id) ?? { session_id: id, session: r.name === null ? '' : String(r.name), revoked: r.name === null || String(r.revoked_at ?? '') !== '', tools: [] };
-    e.tools.push({ tool: String(r.tool), category: CATEGORY.get(String(r.tool)) ?? 'write', granted_by: String(r.granted_by), granted_at: Number(r.granted_at), request_id: r.request_id === null ? null : Number(r.request_id) });
+    e.tools.push({ tool, category: CATEGORY.get(tool) ?? 'write', granted_by: String(r.granted_by), granted_at: Number(r.granted_at), request_id: reqId });
     grants.set(id, e);
   }
+  // #1224：当前生效汇总——与运行时 benchToolTarget / hasBenchGrant 实际放行的集合一致（剔除已吊销会话，补入 report_generate 附带只读，缺 report_get 时排除 report_respond）
+  const effective: { session_id: number; session: string; tools: { tool: string; category: string; granted_by: string; granted_at: number; request_id: number | null; inherited?: boolean }[] }[] = [];
+  for (const g of grants.values()) {
+    if (g.revoked) continue;
+    const held = new Map(g.tools.map((t) => [t.tool, t]));
+    const allowed: { tool: string; category: string; granted_by: string; granted_at: number; request_id: number | null; inherited?: boolean }[] = [];
+    for (const t of g.tools) {
+      if (!hasBenchGrant(g.session_id, bench, t.tool)) continue;
+      if (t.tool === 'report_respond' && !hasBenchGrant(g.session_id, bench, 'report_get')) continue;
+      allowed.push(t);
+    }
+    const gen = held.get('report_generate');
+    if (gen) {
+      for (const tool of REPORT_PREFLIGHT_TOOLS) {
+        if (!held.has(tool)) allowed.push({ tool, category: CATEGORY.get(tool) ?? 'read', granted_by: gen.granted_by, granted_at: gen.granted_at, request_id: gen.request_id, inherited: true });
+      }
+    }
+    if (allowed.length) effective.push({ session_id: g.session_id, session: g.session, tools: allowed.sort((a, b) => a.tool.localeCompare(b.tool)) });
+  }
+  // #1224：用留痕里的 approve / revoke 顺序判断已批准申请是否已被收回（不受最近 100 条 log 截断影响）
+  const approveAuditId = new Map<number, number>();
+  const revokes = new Map<string, { id: number; at: number; actor: string }[]>();
+  for (const r of db.prepare("SELECT id, session_id, action, tools, actor, request_id, at FROM bench_mcp_audit WHERE bench = ? AND action IN ('approve', 'revoke') ORDER BY id ASC").all(bench) as Row[]) {
+    const aid = Number(r.id);
+    if (String(r.action) === 'approve') {
+      if (r.request_id !== null) approveAuditId.set(Number(r.request_id), aid);
+      continue;
+    }
+    const sid = Number(r.session_id), revAt = Number(r.at), actor = String(r.actor);
+    for (const t of parseTools(r.tools)) {
+      const k = `${sid}\0${t}`;
+      const arr = revokes.get(k);
+      if (arr) arr.push({ id: aid, at: revAt, actor });
+      else revokes.set(k, [{ id: aid, at: revAt, actor }]);
+    }
+  }
+  const requestRevocation = (req: BenchRequest, sessionId: number): { revoked_at: number; revoked_by: string } | null => {
+    if (req.status !== 'approved' || !req.tools.length) return null;
+    const appId = approveAuditId.get(req.id);
+    let latest: { at: number; actor: string } | null = null;
+    for (const t of req.tools) {
+      const k = `${sessionId}\0${t}`;
+      if (activeGrants.get(k) === req.id) return null;
+      const ev = (revokes.get(k) ?? []).find((x) => (appId !== undefined ? x.id > appId : req.decided_at !== null && x.at >= req.decided_at));
+      if (!ev) return null;
+      if (!latest || ev.at >= latest.at) latest = { at: ev.at, actor: ev.actor };
+    }
+    return latest ? { revoked_at: latest.at, revoked_by: latest.actor } : null;
+  };
   // 写成卡片号的申请也算这个台的
   const b = getBench(bench), refs = b ? benchAliases(b) : [bench];
   const requests = (db.prepare(`SELECT q.*, s.name FROM bench_mcp_requests q LEFT JOIN mcp_sessions s ON s.id = q.session_id WHERE q.bench IN (${refs.map(() => '?').join(', ')}) ORDER BY q.id DESC LIMIT 100`).all(...refs) as Row[])
-    .map((r) => ({ ...forSession(r), session_id: Number(r.session_id), session: r.name === null ? '' : String(r.name), decided_by: String(r.decided_by), tool_kinds: parseTools(r.tools).map((x) => ({ tool: x, category: CATEGORY.get(x) ?? 'write' })) }));
+    .map((r) => {
+      const base = forSession(r), sessionId = Number(r.session_id);
+      const rev = requestRevocation(base, sessionId);
+      return {
+        ...base,
+        status: rev ? 'revoked' : base.status,
+        revoked_at: rev ? rev.revoked_at : null,
+        revoked_by: rev ? rev.revoked_by : '',
+        session_id: sessionId,
+        session: r.name === null ? '' : String(r.name),
+        decided_by: String(r.decided_by),
+        tool_kinds: parseTools(r.tools).map((x) => ({ tool: x, category: CATEGORY.get(x) ?? 'write' })),
+      };
+    });
   // 卡片已对应了这个台（标识不是 wb-<卡片 id>），会话却写成 wb-<卡片 id>：这个台批不了（开不出第二个台库），只列出来说明原因
   // 只在 wb-<卡片 id> 不是任何登记了的台时才列：台自己就叫 wb-<卡片 id> 时它查得到自己；wb-<卡片 id> 是另一个登记了的台
   // （卡片后来改对应到这个台）时，那些申请是那个台的，列出来就越界看到别的台的会话、理由和工具（#938 独立验收）
   const stray = b && b.workbench_id !== null && !getBench(cardSlug(b.workbench_id)) ? cardSlug(b.workbench_id) : null;
   const unmatched = stray === null ? [] : (db.prepare('SELECT q.*, s.name FROM bench_mcp_requests q LEFT JOIN mcp_sessions s ON s.id = q.session_id WHERE q.bench = ? ORDER BY q.id DESC LIMIT 100').all(stray) as Row[])
-    .map((r) => ({ ...forSession(r), session_id: Number(r.session_id), session: r.name === null ? '' : String(r.name), decided_by: String(r.decided_by), tool_kinds: parseTools(r.tools).map((x) => ({ tool: x, category: CATEGORY.get(x) ?? 'write' })),
+    .map((r) => ({ ...forSession(r), revoked_at: null, revoked_by: '', session_id: Number(r.session_id), session: r.name === null ? '' : String(r.name), decided_by: String(r.decided_by), tool_kinds: parseTools(r.tools).map((x) => ({ tool: x, category: CATEGORY.get(x) ?? 'write' })),
       why: `会话写的是 ${stray}，这张卡片对应的台标识是 ${b!.slug}：这个台批不了，请让会话用 ${b!.slug} 重新申请` }));
   const log = (db.prepare('SELECT id, session_id, action, tools, actor, request_id, note, at FROM bench_mcp_audit WHERE bench = ? ORDER BY id DESC LIMIT 100').all(bench) as Row[])
     .map((r) => ({ id: Number(r.id), session_id: Number(r.session_id), action: String(r.action), tools: parseTools(r.tools), actor: String(r.actor), request_id: r.request_id === null ? null : Number(r.request_id), note: String(r.note), at: Number(r.at) }));
-  return { grants: [...grants.values()], requests, unmatched, log };
+  return { grants: [...grants.values()], effective, requests, unmatched, log };
 }
 /**
  * 还没定、批得了的申请（「关注」里的待批清单用）：登记过的台上的，和写成「还没开台库的卡片」的（批准时顺带开台库，bench_registered 为 false）。

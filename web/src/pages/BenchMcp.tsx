@@ -1,18 +1,22 @@
 /** 台的 MCP 管理页（/bench-mcp/<台标识>，#904）：AI 会话在这个台上的工具授予、申请、写法对不上的申请、留痕；能批的人在这里批准或驳回。
  *  入口：视图台页面顶栏的「MCP 授权」（入口说 can.mcp 才出）、MCP 网关页「台上的申请」。
  *  页面只消费接口：谁能看（GET mcp-grants 的门）、谁能批（应答里的 can.decide）、批得了批不了，都由服务端说；没成照服务端的说法提示，读不到不显示成「没有申请」。 */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type HTMLAttributes } from 'react';
 import { useParams } from 'react-router-dom';
 import { Alert, Button, Empty, Input, Modal, Skeleton, Table, Tag, Typography } from 'antd';
 import WmPage from '../components/WmPage';
-import { decideBenchMcp, getBenchMcp, type BenchMcpPage, type BenchMcpRequest, type BenchMcpTool } from '../api';
-import { asMcpPage, categoryText, decideProblem, grantSource, logActionText, mcpError, splitRequests, statusOf, timeText } from '../bench-mcp-view';
+import { decideBenchMcp, getBenchMcp, type BenchMcpEffectiveGrant, type BenchMcpPage, type BenchMcpRequest, type BenchMcpTool } from '../api';
+import { actorDisplay, asMcpPage, categoryText, decideProblem, effectiveGrantsOf, grantAccessKinds, grantSource, logActionText, mcpError, requestStatusDisplay, splitRequests, statusOf, timeText } from '../bench-mcp-view';
 
 type Load = { phase: 'loading' } | { phase: 'ok'; data: BenchMcpPage } | { phase: 'error'; text: string };
 
 const Tools = ({ list }: { list: BenchMcpTool[] }) => (
   <span className="wm-bm-tools">{list.map((t) => <Tag key={t.tool} color={t.category === 'read' ? 'processing' : 'warning'} data-testid="bench-mcp-tool" data-category={t.category}>{t.tool} · {categoryText(t.category)}</Tag>)}</span>
 );
+const Actor = ({ raw, actors }: { raw: string; actors?: Record<string, string | null> }) => {
+  const { label, raw: title } = actorDisplay(raw, actors);
+  return <span title={title ?? undefined} data-testid="bench-mcp-actor" data-raw={title ?? undefined}>{label}</span>;
+};
 
 export default function BenchMcp() {
   const { bench = '' } = useParams();
@@ -32,6 +36,8 @@ export default function BenchMcp() {
   if (s.phase === 'loading') return <WmPage title="台的 MCP 授权" extra={refreshButton}><Skeleton active /></WmPage>;
   if (s.phase === 'error') return <WmPage title="台的 MCP 授权" extra={refreshButton}><Alert type="error" showIcon message={s.text} data-testid="bench-mcp-error" /></WmPage>;
   const d = s.data;
+  const actors = d.names?.actors;
+  const effective = effectiveGrantsOf(d);
   const { pending, done } = splitRequests(d.requests);
   const reqCols = (withActions: boolean) => [
     { title: '编号', dataIndex: 'id', width: 70, render: (v: number) => `#${v}` },
@@ -39,7 +45,7 @@ export default function BenchMcp() {
     { title: '工具', dataIndex: 'tool_kinds', render: (v: BenchMcpTool[]) => <Tools list={v ?? []} /> },
     { title: '理由', dataIndex: 'reason', render: (v: string) => <span className="wm-bm-wrap">{v}</span> },
     { title: '提出', dataIndex: 'created_at', width: 140, render: (v: number) => timeText(v) },
-    { title: '状态', dataIndex: 'status', width: 90, render: (v: string) => <Tag color={statusOf(v).color} data-testid="bench-mcp-status">{statusOf(v).text}</Tag> },
+    { title: '状态', dataIndex: 'status', width: withActions ? 90 : 180, render: (_: string, r: BenchMcpRequest) => { const st = requestStatusDisplay(r); return <Tag color={st.color} data-testid="bench-mcp-status">{st.text}</Tag>; } },
     ...(withActions ? (d.can.decide ? [{
       title: '办理', key: 'act', width: 150,
       render: (_: unknown, r: BenchMcpRequest) => (
@@ -49,7 +55,7 @@ export default function BenchMcp() {
         </span>
       ),
     }] : []) : [
-      { title: '谁定的', dataIndex: 'decided_by', width: 130, render: (v: string, r: BenchMcpRequest) => (r.status === 'expired' ? '到期' : v || '—') },
+      { title: '谁定的', dataIndex: 'decided_by', width: 130, render: (v: string, r: BenchMcpRequest) => (r.status === 'expired' ? '到期' : <Actor raw={v} actors={actors} />) },
       { title: '定的时候写的', dataIndex: 'note', render: (v: string) => <span className="wm-bm-wrap" data-testid="bench-mcp-note">{v || '—'}</span> },
     ]),
   ];
@@ -60,7 +66,42 @@ export default function BenchMcp() {
         AI 会话经 MCP 申请在这个台上用工具；批准后立即生效，会话看得到结果和理由。{d.can.decide ? '' : '你能看、不能批（要有这个台的拍板授予）。'}
       </Typography.Paragraph>
 
-      <Typography.Title level={5}>待批的申请（{pending.length}）</Typography.Title>
+      <Typography.Title level={5}>当前生效（{effective.length}）</Typography.Title>
+      <div data-testid="bench-mcp-grants">
+        <Table<BenchMcpEffectiveGrant> rowKey="session_id" size="small" dataSource={effective} pagination={false} scroll={{ x: true }} data-testid="bench-mcp-effective"
+          locale={{ emptyText: <Empty description="这个台上当前没有生效的会话授权" /> }}
+          onRow={(g) => ({ 'data-testid': 'bench-mcp-grant', 'data-session': g.session } as HTMLAttributes<HTMLElement>)}
+          columns={[
+            { title: '会话', dataIndex: 'session', width: 160, render: (v: string) => v || '（已删）' },
+            {
+              title: '读 / 写', key: 'kinds', width: 140,
+              render: (_: unknown, g: BenchMcpEffectiveGrant) => {
+                const k = grantAccessKinds(g.tools);
+                return (
+                  <span className="wm-bm-tools" data-testid="bench-mcp-effective-kinds">
+                    {k.read ? <Tag color="processing">只读 {k.read}</Tag> : null}
+                    {k.write ? <Tag color="warning">写 {k.write}</Tag> : null}
+                  </span>
+                );
+              },
+            },
+            {
+              title: '工具', dataIndex: 'tools',
+              render: (_: unknown, g: BenchMcpEffectiveGrant) => (
+                <ul className="wm-bm-grant-tools">
+                  {g.tools.map((t) => (
+                    <li key={t.tool} data-testid="bench-mcp-grant-tool" data-tool={t.tool} data-category={t.category} data-source={t.inherited ? 'inherited' : t.request_id === null ? 'direct' : 'request'}>
+                      <Tag color={t.category === 'read' ? 'processing' : 'warning'}>{t.tool} · {categoryText(t.category)}</Tag>
+                      <span className="wm-caption">{grantSource(t.request_id, t.inherited)} · <Actor raw={t.granted_by} actors={actors} /> · {timeText(t.granted_at)}</span>
+                    </li>
+                  ))}
+                </ul>
+              ),
+            },
+          ]} />
+      </div>
+
+      <Typography.Title level={5} className="wm-bm-block">待批的申请（{pending.length}）</Typography.Title>
       <div data-testid="bench-mcp-pending">
         <Table<BenchMcpRequest> rowKey="id" size="small" columns={reqCols(true)} dataSource={pending} pagination={false} scroll={{ x: true }}
           locale={{ emptyText: <Empty description="没有待批的申请" /> }} />
@@ -77,23 +118,6 @@ export default function BenchMcp() {
         </div>
       ) : null}
 
-      <Typography.Title level={5} className="wm-bm-block">现有授予</Typography.Title>
-      <div data-testid="bench-mcp-grants">
-        {d.grants.length ? d.grants.map((g) => (
-          <div key={g.session_id} className="wm-bm-grant" data-testid="bench-mcp-grant" data-session={g.session}>
-            <div className="wm-bm-grant-head">会话 {g.session || '（已删）'}{g.revoked ? <Tag className="wm-bm-gap-l">已吊销</Tag> : null}</div>
-            <ul className="wm-bm-grant-tools">
-              {g.tools.map((t) => (
-                <li key={t.tool} data-testid="bench-mcp-grant-tool" data-tool={t.tool} data-source={t.request_id === null ? 'direct' : 'request'}>
-                  <Tag color={t.category === 'read' ? 'processing' : 'warning'}>{t.tool} · {categoryText(t.category)}</Tag>
-                  <span className="wm-caption">{grantSource(t.request_id)} · {t.granted_by} · {timeText(t.granted_at)}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )) : <Empty description="这个台上还没有会话的工具授予" />}
-      </div>
-
       <Typography.Title level={5} className="wm-bm-block">办过的申请（{done.length}）</Typography.Title>
       <div data-testid="bench-mcp-done">
         <Table<BenchMcpRequest> rowKey="id" size="small" columns={reqCols(false)} dataSource={done} pagination={{ pageSize: 20, hideOnSinglePage: true }} scroll={{ x: true }}
@@ -106,7 +130,7 @@ export default function BenchMcp() {
           { title: '时间', dataIndex: 'at', width: 140, render: (v: number) => timeText(v) },
           { title: '动作', dataIndex: 'action', width: 100, render: (v: string) => logActionText(v) },
           { title: '工具', dataIndex: 'tools', render: (v: string[]) => v.join('、') },
-          { title: '谁', dataIndex: 'actor', width: 130 },
+          { title: '谁', dataIndex: 'actor', width: 130, render: (v: string) => <Actor raw={v} actors={actors} /> },
           { title: '申请', dataIndex: 'request_id', width: 80, render: (v: number | null) => (v === null ? '—' : `#${v}`) },
           { title: '说明', dataIndex: 'note', render: (v: string) => <span className="wm-bm-wrap">{v || '—'}</span> },
         ]} />

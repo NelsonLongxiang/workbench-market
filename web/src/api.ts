@@ -537,10 +537,14 @@ export const saveReportReviewColumns = (ref: string | number, body: { expected_u
 
 /** 台的 MCP 管理页（#904）：会话在这个台上的授予、申请、写法对不上的申请、留痕；can.decide 是能不能批（和批准接口同一个判法） */
 export type BenchMcpTool = { tool: string; category: string };
-export type BenchMcpRequest = { id: number; bench: string; tools: string[]; tool_kinds: BenchMcpTool[]; reason: string; status: 'pending' | 'approved' | 'rejected' | 'expired'; note: string; created_at: number; decided_at: number | null; session_id: number; session: string; decided_by: string };
+export type BenchMcpGrantTool = BenchMcpTool & { granted_by: string; granted_at: number; request_id: number | null; inherited?: boolean };
+export type BenchMcpEffectiveGrant = { session_id: number; session: string; tools: BenchMcpGrantTool[] };
+export type BenchMcpRequest = { id: number; bench: string; tools: string[]; tool_kinds: BenchMcpTool[]; reason: string; status: 'pending' | 'approved' | 'rejected' | 'expired' | 'revoked'; note: string; created_at: number; decided_at: number | null; revoked_at?: number | null; revoked_by?: string; session_id: number; session: string; decided_by: string };
 export type BenchMcpPage = {
   bench: { slug: string; title: string; workbench_id: number | null };
-  grants: { session_id: number; session: string; revoked: boolean; tools: (BenchMcpTool & { granted_by: string; granted_at: number; request_id: number | null })[] }[];
+  grants: { session_id: number; session: string; revoked: boolean; tools: BenchMcpGrantTool[] }[];
+  effective?: BenchMcpEffectiveGrant[];
+  names?: { actors: Record<string, string | null> };
   requests: BenchMcpRequest[]; unmatched: (BenchMcpRequest & { why: string })[];
   log: { id: number; session_id: number; action: string; tools: string[]; actor: string; request_id: number | null; note: string; at: number }[];
   can: { decide: boolean };

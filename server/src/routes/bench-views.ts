@@ -680,7 +680,15 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     const judged = await allowActor(req, res, 'bench-store.mcp-list', bench);
     if (!judged) return;
     if (!bench) return void res.status(404).json({ error: 'bench_not_found' });
-    res.json({ ...listBenchMcp(req.params.bench), bench: { slug: bench.slug, title: bench.title, workbench_id: bench.workbench_id }, can: { decide: may(judged, 'bench-store.mcp-decide', bench) } });
+    const data = listBenchMcp(req.params.bench);
+    const actorIds = new Set<string>();
+    for (const g of data.grants) for (const t of g.tools) if (t.granted_by) actorIds.add(t.granted_by);
+    for (const g of data.effective) for (const t of g.tools) if (t.granted_by) actorIds.add(t.granted_by);
+    for (const r of data.requests) { if (r.decided_by) actorIds.add(r.decided_by); if (r.revoked_by) actorIds.add(r.revoked_by); }
+    for (const u of data.unmatched) if (u.decided_by) actorIds.add(u.decided_by);
+    for (const l of data.log) if (l.actor) actorIds.add(l.actor);
+    const actors = Object.fromEntries([...actorIds].map((a) => [a, actorName(a)]));
+    res.json({ ...data, names: { actors }, bench: { slug: bench.slug, title: bench.title, workbench_id: bench.workbench_id }, can: { decide: may(judged, 'bench-store.mcp-decide', bench) } });
   }));
   app.put('/api/bench-views/:bench/mcp-grants', { action: 'bench-store.mcp-grant', kind: 'decide', statusNotVerdict: NOT_VERDICT }, on('bench-store.mcp-grant', async (req, _res, _s, actor) => setBenchGrants(req.params.bench, req.body, actor, Date.now())));
   // 「关注」里「台的 MCP 授予申请」卡片照 answer_via 调这里：带来的（from_attention）批成了记进「关注」的答复账，可以顺带记成经验（attention-via.ts）；
