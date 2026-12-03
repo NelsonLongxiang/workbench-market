@@ -10,9 +10,9 @@ import { ExportOutlined, ReloadOutlined } from '@ant-design/icons';
 import './market.css';
 import WmPage from '../../components/WmPage';
 import RelTime from '../../components/RelTime';
-import { api, getBenchViewDoc, getMarketWorkbench, listBenchViews } from '../../api';
+import { api, getBenchViewDoc, getMarketSettings, getMarketWorkbench, listBenchViews } from '../../api';
 import { adminActive, subscribeAdminToken } from '../../admin-token';
-import { cardHealthKey } from '../../bench-link-view';
+import { cardHealthKey, isPatrolOff } from '../../bench-link-view';
 import { benchSlugFor, detailProblem, healthLabel, initialOf, manageHref, usableIcon, viewTitles, workbenchIdOf, NO_DESCRIPTION } from '../../market-view';
 import type { Workbench } from '../../types';
 
@@ -27,11 +27,13 @@ export default function WorkbenchDetail() {
   const admin = useSyncExternalStore(subscribeAdminToken, adminActive);
   const [s, setS] = useState<State>({ phase: 'loading' });
   const [busy, setBusy] = useState<'check' | 'toggle' | null>(null);
+  const [patrolOff, setPatrolOff] = useState(false);
 
   const load = useCallback(async () => {
     if (id === null) { setS({ phase: 'problem', ...detailProblem(404)! }); return; }
     setS((cur) => (cur.phase === 'ok' ? cur : { phase: 'loading' }));
-    const r = await getMarketWorkbench(id);
+    const [r, settingsRes] = await Promise.all([getMarketWorkbench(id), getMarketSettings()]);
+    if (settingsRes.status >= 200 && settingsRes.status < 300) setPatrolOff(isPatrolOff(settingsRes.body));
     const p = detailProblem(r.status);
     setS(p ? { phase: 'problem', ...p } : { phase: 'ok', w: r.body as Workbench });
   }, [id]);
@@ -84,7 +86,13 @@ export default function WorkbenchDetail() {
                 <h2 className="wm-wbd-name" data-testid="wbd-name">{w.name}</h2>
                 <Space size={6} className="wm-wbd-sub" wrap>
                   {w.category && <span data-testid="wbd-category">{w.category}</span>}
-                  {(() => { const k = cardHealthKey(w.last_status, w.last_error, w.url, window.location.origin); return <Tag color={TONE[k] ?? 'default'} data-testid="wbd-status" title={k === 'pending' && typeof w.last_error === 'string' ? w.last_error : undefined}>{healthLabel(k)}</Tag>; })()}
+                  {(() => {
+                    const k = cardHealthKey(w.last_status, w.last_error, w.url, window.location.origin, patrolOff);
+                    const tip = k === 'pending' && typeof w.last_error === 'string'
+                      ? w.last_error
+                      : k === 'unchecked' ? '定期健康巡检已关闭，状态不会自动更新' : undefined;
+                    return <Tag color={TONE[k] ?? 'default'} data-testid="wbd-status" title={tip}>{healthLabel(k)}</Tag>;
+                  })()}
                   {w.last_checked_at && <span>上次检测 <RelTime value={w.last_checked_at} /></span>}
                   {w.enabled === false && <Tag data-testid="wbd-off">已停用</Tag>}
                 </Space>

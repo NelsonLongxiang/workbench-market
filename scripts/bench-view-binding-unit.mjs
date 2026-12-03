@@ -77,6 +77,35 @@ try {
     } });
     await test('all incompatible binding slots are listed before any writes', async () => { const x = await setup(); const second = { summary: slots().orders }; await x.s.reportBindingPut('dimension-two', { base: 0, template_version: 1, slots: second, actor: 'test', at: clock, context: await x.s.reportBindingContext(second) }, fence()); const next = copy(x.v); next.views[0].blocks[1].query.select = ['id']; const error = await refusal(x, next); assert(error.details.some(x => x.includes('dimension-two') && x.includes('summary'))); });
     await test('failure after first derived insert rolls back every binding and view', async () => { const x = await setup(); await x.s.reportBindingPut('dimension-two', { base: 0, template_version: 1, slots: slots(), actor: 'test', at: clock, context: await x.s.reportBindingContext(slots()) }, fence()); const c = new DatabaseSync(join(base, x.slug + '.sqlite')); c.exec("CREATE TRIGGER fixture_fail_second BEFORE INSERT ON bs_report_bindings WHEN NEW.version=2 AND EXISTS(SELECT 1 FROM bs_report_bindings WHERE version=2) BEGIN SELECT RAISE(ABORT,'synthetic second carry failure'); END"); c.close(); const before = state(x.slug), next = copy(x.v); next.title = 'atomic'; await assert.rejects(x.s.putView(next, ctx(1), fence()), e => e.code === 'internal'); assert.equal(state(x.slug), before); });
+    await test('#1237 report_only view/block: binding carries, report data byte-identical, retire still blocked, MCP view_get/dataset_query & reader/manager render behave as specified', async () => {
+        const x = await setup(true);
+        const slotPayload = (rows) => JSON.stringify(rows.map(({ view_version: _v, view_sha256: _h, ...rest }) => rest));
+        const beforeSlots = slotPayload((await x.s.reportSlots([{ slot: 'orders', view: 'board', block: 1, params: { month: '2026-11' }, limit: 10 }])).data);
+        const next = copy(x.v);
+        next.views[0].report_only = true;
+        next.views[0].blocks[1].report_only = true;
+        next.views.push({ key: 'public', title: 'Public', blocks: [{ type: 'stat', title: 'Count', query: { dataset: 'orders', measures: [{ fn: 'count', as: 'n', label: 'N' }] }, value: 'n' }, { type: 'table', title: 'Hidden', report_only: true, query: { dataset: 'orders', select: ['id', 'amount'] } }] });
+        const saved = await x.s.putView(next, ctx(1), fence());
+        assert.equal(saved.version, 2);
+        const afterSlots = slotPayload((await x.s.reportSlots([{ slot: 'orders', view: 'board', block: 1, params: { month: '2026-11' }, limit: 10 }])).data);
+        assert.equal(afterSlots, beforeSlots, 'report slot content is byte-identical after marking view/block report_only');
+        const mcpView = await runBenchTool(x.s, 'view_get', {}, 'mcp:synthetic', ++clock, fence());
+        assert.equal(mcpView.view.content.views[0].report_only, true, 'MCP view_get still reads report_only view');
+        const mcpQuery = await runBenchTool(x.s, 'dataset_query', { query: { dataset: 'orders', select: ['id', 'amount'] } }, 'mcp:synthetic', ++clock, fence());
+        assert.equal(mcpQuery.rows.length, 1, 'MCP dataset_query still reads underlying dataset');
+        const readerRender = await x.s.renderView({ includeReportOnly: false });
+        assert.equal(readerRender.view.key, 'public', 'default render lands on first non-report_only view');
+        assert.deepEqual(readerRender.views.map((v) => v.key), ['public'], 'reader render hides report_only tab');
+        assert.equal(readerRender.blocks.length, 2, 'block indices preserved');
+        assert.equal(readerRender.blocks[1].report_only, true);
+        assert.equal(readerRender.blocks[1].data, undefined, 'reader render does not query report_only block');
+        const managerRender = await x.s.renderView({ view: 'public', includeReportOnly: true });
+        assert.deepEqual(managerRender.views.map((v) => v.key), ['board', 'public']);
+        assert.equal(managerRender.blocks[1].data.rows.length, 1, 'manager render queries report_only block');
+        const precheck = await x.s.datasetPrecheck('orders');
+        assert.ok(precheck.references.some((r) => r.kind === 'report' && r.dimension === 'dimension-one'), 'retire precheck still blocks dataset referenced by report_only bound block');
+        assert.ok(precheck.references.some((r) => r.kind === 'view' && r.view === 'board'), 'retire precheck still sees report_only view reference');
+    });
 }
 finally {
     await host.closeAll();
