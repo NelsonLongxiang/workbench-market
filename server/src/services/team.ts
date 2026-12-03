@@ -40,12 +40,17 @@ export const HOST_RE = /^[0-9a-f]{8}$/;
 export const TEAM_RE = /^([a-z0-9-]+\/canvas\/[^/]+)?$/; // 空串也是合法的团队（不在任何画布上的席位）
 export const SEAT_RE = /^[a-z0-9-]+\/[0-9a-f]{8}$/;
 export const SEAT_ID_RE = /^([A-Za-z0-9._:-]{1,64})?$/;
+export const AREA_ID_RE = /^[a-z][a-z0-9-]{0,47}$/;
 
 export type TeamKey = { host: string; team: string };
 export type SeatKey = { host: string; team: string; seat: string; seat_id: string };
 export type TeamStatus = 'unclaimed' | 'off-roster' | 'node-changed' | 'lead-vacant' | 'active';
 export type Actor = { by: string; principal: string | null };
 export type TeamRefusal = { ok: false; http: 400 | 403 | 404 | 409 | 422; code: string; message: string };
+export type TeamAreaInput = { id: string; primary?: boolean };
+export type NormalizedArea = { id: string; primary: boolean };
+export type TeamArea = { id: string; name: string; primary: boolean; status?: 'pending-lead' | 'active' | 'retired' };
+export type ClaimOpts = { areaOnly?: boolean; leads?: string[] };
 type SeatSessionTarget = { ok: true; node: NodeBinding; seat: SeatKey; actor: { principal: string; display_name: string } };
 type SeatSessionRefusal = TeamRefusal | { ok: false; http: 401; code: string; message: string };
 /** source 是这个人排在前面的那种来源（另外指定 > 部门 > 领域）；area：这个人同时是所挂领域的生效负责人时给出领域（来源是 area 的必有） */
@@ -73,6 +78,8 @@ export type TeamView = {
   host: string; team: string; name: string; status: TeamStatus; in_roster: boolean;
   department: { id: string; name: string } | null;
   area?: { id: string; name: string; status: 'pending-lead' | 'active' | 'retired' };
+  /** 团队挂载的全部领域（主领域在前，其余为协作领域）；待认领或节点换了为空数组 */
+  areas: TeamArea[];
   leads: Lead[]; router: Member | null; members: Member[];
   /** 所挂部门上写着的负责人，但他没有这个部门的拍板授予（待属主放行）：不算负责人、不带任何权力，只给页面显示；没有为 null */
   lead_pending_grant: { principal: string; display_name: string } | null;
@@ -81,6 +88,30 @@ export type TeamView = {
 };
 
 const refuse = (http: TeamRefusal['http'], code: string, message: string): TeamRefusal => ({ ok: false, http, code, message });
+
+/** 规范化并校验多领域入参：至少一个、标识合法不重复、多于一个时必须有且只有一个主领域；主领域排第一，协作领域按 id 排序 */
+export function normalizeTeamAreas(raw: readonly TeamAreaInput[]): { ok: true; areas: NormalizedArea[] } | TeamRefusal {
+  if (!Array.isArray(raw) || raw.length === 0) return refuse(400, 'areas_required', '至少选择一个领域');
+  const seen = new Set<string>();
+  const items: NormalizedArea[] = [];
+  let primaryCount = 0;
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !AREA_ID_RE.test(item.id)) {
+      return refuse(400, 'area_invalid', '领域标识写法不对');
+    }
+    if (seen.has(item.id)) return refuse(400, 'areas_duplicate', `领域 ${item.id} 重复了`);
+    seen.add(item.id);
+    const primary = item.primary === true;
+    if (primary) primaryCount++;
+    items.push({ id: item.id, primary });
+  }
+  if (items.length === 1 && primaryCount === 0) { items[0].primary = true; primaryCount = 1; }
+  if (primaryCount === 0) return refuse(400, 'primary_area_required', '多领域认领必须指定一个主领域');
+  if (primaryCount > 1) return refuse(400, 'multiple_primary_areas', '主领域只能有一个');
+  const primary = items.find((a) => a.primary)!;
+  const collab = items.filter((a) => !a.primary).sort((a, b) => a.id.localeCompare(b.id));
+  return { ok: true, areas: [primary, ...collab] };
+}
 
 /** 节点：名册里的根地址 + 对端登记里的完整指纹 */
 export type NodeBinding = { peer_root: string; key_fingerprint: string };
@@ -179,8 +210,26 @@ export class TeamService extends Service {
     return (db.prepare('SELECT display_name FROM principals WHERE id = ?').get(id) as { display_name: string } | undefined)?.display_name ?? '';
   }
 
+  /** 团队当前生效的全部挂载领域（主领域在前，其余按 id 排序）；存量仅写 teams.department_id 的兜底回主领域一行 */
+  attachedAreas(k: TeamKey): { area_id: string; is_primary: boolean }[] {
+    const reg = this.registration(k);
+    if (!claimedNow(reg)) return [];
+    const rows = db.prepare(`SELECT area_id, is_primary FROM team_areas a WHERE host = ? AND team = ? AND ended_at IS NULL AND ${boundSql('a')} ORDER BY is_primary DESC, area_id ASC`).all(k.host, k.team) as { area_id: string; is_primary: number }[];
+    if (rows.length > 0) return rows.map((r) => ({ area_id: r.area_id, is_primary: Number(r.is_primary) === 1 }));
+    return reg.department_id ? [{ area_id: reg.department_id, is_primary: true }] : [];
+  }
+
+  /** 若团队已认领但 team_areas 尚无生效行（例如测试直接写库造的存量行），在写事务里先补出主领域一行 */
+  private ensurePrimaryAreaRowInTx(k: TeamKey, reg: Reg, node: NodeBinding, now: number): void {
+    const has = db.prepare(`SELECT 1 FROM team_areas a WHERE host = ? AND team = ? AND ended_at IS NULL AND ${boundSql('a')}`).get(k.host, k.team);
+    if (has || !reg.department_id) return;
+    db.prepare(`UPDATE team_areas SET ended_at = ?, ended_by = ? WHERE host = ? AND team = ? AND ended_at IS NULL AND NOT ${boundSql('team_areas')}`).run(now, NODE_CHANGED_ACTOR, k.host, k.team);
+    db.prepare('INSERT INTO team_areas (host, team, area_id, is_primary, added_by, added_at, peer_root, key_fingerprint) VALUES (?, ?, ?, 1, ?, ?, ?, ?)')
+      .run(k.host, k.team, reg.department_id, reg.claimed_by || 'system:migration', reg.claimed_at ?? now, node.peer_root, node.key_fingerprint);
+  }
+
   /**
-   * 在职的负责人：另外指定的（没结束、人还启用）+ 所挂部门的负责人（启用的人，并且持有这个部门的拍板授予）。
+   * 在职的负责人：另外指定的（没结束、人还启用）+ 所挂全部领域的旧部门负责人与生效领域负责人授予（#1101：主领域与协作领域都算）。
    * 部门上的负责人字段单独不算：字段可能来自存量、导入或将来的同步，不经属主；只有字段的是「待属主放行」（deptLeadPending）。
    */
   leads(k: TeamKey, opts: { withoutExplicit?: string } = {}): Lead[] {
@@ -190,14 +239,15 @@ export class TeamService extends Service {
       const p = this.personActive(r.principal_id);
       if (p) out.push({ principal: r.principal_id, display_name: p.display_name, source: 'explicit' });
     }
-    const reg = this.registration(k);
-    if (claimedNow(reg) && reg.department_id) {
-      const d = db.prepare('SELECT lead_principal FROM departments WHERE id = ?').get(reg.department_id) as { lead_principal: string } | undefined;
-      const p = d?.lead_principal ? this.personActive(d.lead_principal) : null;
-      if (d?.lead_principal && p && !out.some((l) => l.principal === d.lead_principal) && leadGrantActive(d.lead_principal, reg.department_id)) out.push({ principal: d.lead_principal, display_name: p.display_name, source: 'department' });
-      // #1101 S1：所挂的是领域（S0 起 department_id 也存领域标识）时，领域上生效的负责人授予也算。退役的领域不算；
-      // 待放行（草稿、待核）、到期、撤销的授予和停用的人不算（leadsOf 只把 active 给到生效且人启用的）
-      const area = db.prepare("SELECT id, name FROM areas WHERE id = ? AND status <> 'retired'").get(reg.department_id) as { id: string; name: string } | undefined;
+    const attached = this.attachedAreas(k);
+    for (const a of attached) {
+      const d = db.prepare('SELECT lead_principal FROM departments WHERE id = ?').get(a.area_id) as { lead_principal: string } | undefined;
+      const dp = d?.lead_principal ? this.personActive(d.lead_principal) : null;
+      if (d?.lead_principal && dp && !out.some((l) => l.principal === d.lead_principal) && leadGrantActive(d.lead_principal, a.area_id)) {
+        out.push({ principal: d.lead_principal, display_name: dp.display_name, source: 'department' });
+      }
+      // #1101：每个在挂领域（主领域 + 协作领域）上生效的领域负责人授予都自动算作团队负责人；退役领域、待放行/撤销/过期授予与停用的人不算
+      const area = db.prepare("SELECT id, name FROM areas WHERE id = ? AND status <> 'retired'").get(a.area_id) as { id: string; name: string } | undefined;
       if (area) {
         for (const g of svc<GrantService>('grants').leadsOf(area.id)) {
           if (g.status !== 'active') continue;
@@ -257,18 +307,45 @@ export class TeamService extends Service {
     try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 事务已经不在了 */ } throw e; }
   }
 
-  /** 认领并挂部门；已经认领的换部门（记 department）。团队要在名册里 */
-  /** S0：在原单一归属字段存标识，优先核领域，部门留作兼容。pending-lead 可以挂接。 */
-  claimCheck(k: TeamKey, departmentId: string, areaOnly = false): TeamRefusal | 'unchanged' | null {
-    if (!this.rosterTeams().has(tkey(k.host, k.team))) return refuse(404, 'team_not_in_roster', '名册里没有这个团队');
-    const area = db.prepare('SELECT status FROM areas WHERE id = ?').get(departmentId) as { status: string } | undefined;
+  /** 校验单个领域或旧部门是否可挂接 */
+  private targetAreaRefusal(areaId: string, areaOnly: boolean): TeamRefusal | null {
+    const area = db.prepare('SELECT status FROM areas WHERE id = ?').get(areaId) as { status: string } | undefined;
     if (area?.status === 'retired') return refuse(409, 'area_retired', '不能认领到已撤的领域');
     if (!area && areaOnly) return refuse(404, 'area_not_found', '没有这个领域');
-    if (!area && !db.prepare('SELECT 1 FROM departments WHERE id = ?').get(departmentId)) return refuse(422, 'department_unknown', `部门 ${departmentId} 不存在`);
+    if (!area && !db.prepare('SELECT 1 FROM departments WHERE id = ?').get(areaId)) return refuse(422, 'department_unknown', `部门 ${areaId} 不存在`);
+    return null;
+  }
+
+  private resolveClaimArgs(target: string | readonly TeamAreaInput[], opts?: boolean | ClaimOpts): { ok: true; areas: NormalizedArea[]; areaOnly: boolean; leads: string[]; multiInput: boolean } | TeamRefusal {
+    const areaOnly = typeof opts === 'boolean' ? opts : Boolean(opts?.areaOnly);
+    const leads = typeof opts === 'object' && opts?.leads ? [...new Set(opts.leads)] : [];
+    if (typeof target === 'string') return { ok: true, areas: [{ id: target, primary: true }], areaOnly, leads, multiInput: false };
+    const norm = normalizeTeamAreas(target);
+    if (!norm.ok) return norm;
+    return { ok: true, areas: norm.areas, areaOnly, leads, multiInput: true };
+  }
+
+  /** 认领并挂一个或多个领域（一主多协作），可一并指定多位负责人；兼容旧的单个 department/area 入参 */
+  claimCheck(k: TeamKey, target: string | readonly TeamAreaInput[], opts: boolean | ClaimOpts = false): TeamRefusal | 'unchanged' | null {
+    const parsed = this.resolveClaimArgs(target, opts);
+    if (!parsed.ok) return parsed;
+    if (!this.rosterTeams().has(tkey(k.host, k.team))) return refuse(404, 'team_not_in_roster', '名册里没有这个团队');
+    for (const a of parsed.areas) {
+      const bad = this.targetAreaRefusal(a.id, parsed.areaOnly);
+      if (bad) return bad;
+    }
+    for (const principal of parsed.leads) {
+      if (!this.personActive(principal)) return refuse(422, 'lead_not_person', `负责人要是启用的人，${principal} 不是`);
+    }
     if (!currentNode(k.host)) return NODE_UNVERIFIED();
     const reg = this.registration(k);
-    // 记在旧节点上的认领不算「已经挂在这个部门」：重新认领，记下现在的节点
-    return claimedNow(reg) && reg.department_id === departmentId ? 'unchanged' : null;
+    if (!claimedNow(reg)) return null;
+    const curAreas = this.attachedAreas(k);
+    const sameAreas = curAreas.length === parsed.areas.length
+      && curAreas.every((c, i) => c.area_id === parsed.areas[i].id && c.is_primary === parsed.areas[i].primary);
+    const allLeadsPresent = parsed.leads.every((principal) =>
+      !!db.prepare(`SELECT 1 FROM team_leads l WHERE host = ? AND team = ? AND principal_id = ? AND ended_at IS NULL AND ${boundSql('l')}`).get(k.host, k.team, principal));
+    return sameAreas && allLeadsPresent ? 'unchanged' : null;
   }
 
   /** 指定负责人之前的核对：提议和直接指定用同一处。null 表示能指定；already 表示已经是 */
@@ -279,37 +356,152 @@ export class TeamService extends Service {
     return db.prepare(`SELECT 1 FROM team_leads l WHERE host = ? AND team = ? AND principal_id = ? AND ended_at IS NULL AND ${boundSql('l')}`).get(k.host, k.team, principal) ? 'already' : null;
   }
 
-  claim(k: TeamKey, departmentId: string, actor: Actor, now: number, areaOnly = false): { ok: true; changed: boolean } | TeamRefusal {
-    const check = this.claimCheck(k, departmentId, areaOnly);
-    if (check === 'unchanged') return { ok: true, changed: false };
+  /** 认领并挂领域（一主多协作）与一并指定负责人，同一事务写入 */
+  claim(k: TeamKey, target: string | readonly TeamAreaInput[], actor: Actor, now: number, opts: boolean | ClaimOpts = false): { ok: true; changed: boolean; leads_added?: string[] } | TeamRefusal {
+    const parsed = this.resolveClaimArgs(target, opts);
+    if (!parsed.ok) return parsed;
+    const check = this.claimCheck(k, target, opts);
+    if (check === 'unchanged') return { ok: true, changed: false, ...(parsed.leads.length ? { leads_added: [] } : {}) };
     if (check) return check;
     const reg = this.registration(k);
     const node = currentNode(k.host)!;
     const fresh = !claimedNow(reg); // 没认领过、退回过、或者认领记在旧节点上：这一次算新的认领
+    const primary = parsed.areas.find((a) => a.primary)!;
+    const by = actor.by.slice(0, 256);
     return this.tx(() => {
-      // 记在旧节点上、还挂着的负责人和分配：一起结束（原节点哪天用同样的根地址和公钥回来，也要重新指定、分配）
+      // 记在旧节点上、还挂着的负责人、分配和领域：一起结束（原节点哪天用同样的根地址和公钥回来，也要重新认领、指定、分配）
       if (fresh) {
         db.prepare(`UPDATE team_leads SET ended_at = ?, ended_by = ? WHERE host = ? AND team = ? AND ended_at IS NULL AND NOT ${boundSql('team_leads')}`).run(now, NODE_CHANGED_ACTOR, k.host, k.team);
         db.prepare(`UPDATE seat_assignments SET ended_at = ?, ended_by = ? WHERE host = ? AND team = ? AND ended_at IS NULL AND NOT ${boundSql('seat_assignments')}`).run(now, NODE_CHANGED_ACTOR, k.host, k.team);
+        db.prepare(`UPDATE team_areas SET ended_at = ?, ended_by = ? WHERE host = ? AND team = ? AND ended_at IS NULL AND NOT ${boundSql('team_areas')}`).run(now, NODE_CHANGED_ACTOR, k.host, k.team);
       }
+      const prevAreas = fresh ? [] : this.attachedAreas(k);
+      const areasChanged = fresh || prevAreas.length !== parsed.areas.length
+        || prevAreas.some((c, i) => c.area_id !== parsed.areas[i].id || c.is_primary !== parsed.areas[i].primary);
       db.prepare(`INSERT INTO teams (host, team, department_id, claimed, claimed_by, claimed_at, updated_at, peer_root, key_fingerprint) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)
         ON CONFLICT (host, team) DO UPDATE SET department_id = excluded.department_id, claimed = 1,
           claimed_by = CASE WHEN ? THEN excluded.claimed_by ELSE teams.claimed_by END,
           claimed_at = CASE WHEN ? THEN excluded.claimed_at ELSE teams.claimed_at END, updated_at = excluded.updated_at,
           peer_root = excluded.peer_root, key_fingerprint = excluded.key_fingerprint`)
-        .run(k.host, k.team, departmentId, actor.by.slice(0, 256), now, now, node.peer_root, node.key_fingerprint, fresh ? 1 : 0, fresh ? 1 : 0);
-      this.event(k, fresh ? 'claim' : 'department', actor, now, { detail: { department: departmentId, before: fresh ? null : reg.department_id } });
-      return { ok: true as const, changed: true };
+        .run(k.host, k.team, primary.id, by, now, now, node.peer_root, node.key_fingerprint, fresh ? 1 : 0, fresh ? 1 : 0);
+      // 同步 team_areas：结束不再挂接的与旧节点上的行，更新主领域标记，补入新挂接的领域
+      const wantIds = new Set(parsed.areas.map((a) => a.id));
+      const existingRows = db.prepare('SELECT id, area_id, is_primary, peer_root, key_fingerprint FROM team_areas WHERE host = ? AND team = ? AND ended_at IS NULL').all(k.host, k.team) as
+        { id: number; area_id: string; is_primary: number; peer_root: string; key_fingerprint: string }[];
+      for (const row of existingRows) {
+        const sameNode = row.peer_root === node.peer_root && row.key_fingerprint === node.key_fingerprint;
+        if (!sameNode || !wantIds.has(row.area_id)) {
+          db.prepare('UPDATE team_areas SET ended_at = ?, ended_by = ? WHERE id = ?').run(now, sameNode ? by : NODE_CHANGED_ACTOR, row.id);
+        }
+      }
+      db.prepare('UPDATE team_areas SET is_primary = 0 WHERE host = ? AND team = ? AND ended_at IS NULL AND area_id <> ?').run(k.host, k.team, primary.id);
+      for (const a of parsed.areas) {
+        const cur = db.prepare('SELECT id FROM team_areas WHERE host = ? AND team = ? AND area_id = ? AND ended_at IS NULL').get(k.host, k.team, a.id) as { id: number } | undefined;
+        if (cur) {
+          db.prepare('UPDATE team_areas SET is_primary = ? WHERE id = ?').run(a.primary ? 1 : 0, cur.id);
+        } else {
+          db.prepare('INSERT INTO team_areas (host, team, area_id, is_primary, added_by, added_at, peer_root, key_fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(k.host, k.team, a.id, a.primary ? 1 : 0, by, now, node.peer_root, node.key_fingerprint);
+        }
+      }
+      const addedLeads: string[] = [];
+      for (const principal of parsed.leads) {
+        const already = db.prepare(`SELECT 1 FROM team_leads l WHERE host = ? AND team = ? AND principal_id = ? AND ended_at IS NULL AND ${boundSql('l')}`).get(k.host, k.team, principal);
+        if (already) continue;
+        db.prepare(`UPDATE team_leads SET ended_at = ?, ended_by = ? WHERE host = ? AND team = ? AND principal_id = ? AND ended_at IS NULL AND NOT ${boundSql('team_leads')}`).run(now, NODE_CHANGED_ACTOR, k.host, k.team, principal);
+        db.prepare('INSERT INTO team_leads (host, team, principal_id, added_by, added_at, peer_root, key_fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?)').run(k.host, k.team, principal, by, now, node.peer_root, node.key_fingerprint);
+        addedLeads.push(principal);
+      }
+      if (areasChanged) {
+        const detail: Record<string, unknown> = { department: primary.id, before: fresh ? null : reg!.department_id };
+        if (parsed.areas.length > 1) detail.areas = parsed.areas;
+        if (addedLeads.length) detail.leads = addedLeads;
+        this.event(k, fresh ? 'claim' : 'department', actor, now, { detail });
+      }
+      for (const principal of addedLeads) this.event(k, 'lead-add', actor, now, { principal });
+      return { ok: true as const, changed: true, ...(parsed.leads.length ? { leads_added: addedLeads } : {}) };
     });
   }
 
-  /** 退回待认领：另外指定的负责人结束，生效的分配收回 */
+  /** 添加一个协作领域前的核对（提议和直接添加共用） */
+  addAreaCheck(k: TeamKey, areaId: string, areaOnly = false): TeamRefusal | 'already' | null {
+    if (!AREA_ID_RE.test(areaId)) return refuse(400, 'area_invalid', '领域标识写法不对');
+    if (!claimedNow(this.registration(k))) return refuse(409, 'team_not_claimed', '先认领团队，再添加协作领域');
+    if (!currentNode(k.host)) return NODE_UNVERIFIED();
+    const bad = this.targetAreaRefusal(areaId, areaOnly);
+    if (bad) return bad;
+    if (this.attachedAreas(k).some((a) => a.area_id === areaId)) return 'already';
+    return null;
+  }
+
+  /** 给已认领团队添加一个协作领域（记 area-add 事件） */
+  addArea(k: TeamKey, areaId: string, actor: Actor, now: number, areaOnly = false): { ok: true; added: boolean } | TeamRefusal {
+    const check = this.addAreaCheck(k, areaId, areaOnly);
+    if (check === 'already') return { ok: true, added: false };
+    if (check) return check;
+    const reg = this.registration(k)!;
+    const node = currentNode(k.host)!;
+    const by = actor.by.slice(0, 256);
+    return this.tx(() => {
+      this.ensurePrimaryAreaRowInTx(k, reg, node, now);
+      db.prepare(`UPDATE team_areas SET ended_at = ?, ended_by = ? WHERE host = ? AND team = ? AND area_id = ? AND ended_at IS NULL AND NOT ${boundSql('team_areas')}`).run(now, NODE_CHANGED_ACTOR, k.host, k.team, areaId);
+      db.prepare('INSERT INTO team_areas (host, team, area_id, is_primary, added_by, added_at, peer_root, key_fingerprint) VALUES (?, ?, ?, 0, ?, ?, ?, ?)').run(k.host, k.team, areaId, by, now, node.peer_root, node.key_fingerprint);
+      this.event(k, 'area-add', actor, now, { detail: { area: areaId } });
+      return { ok: true as const, added: true };
+    });
+  }
+
+  /** 移除已认领团队的协作领域：去掉最后一个领域被拒（409 last_area，需走 release）；主领域需先换主再移除 */
+  removeArea(k: TeamKey, areaId: string, actor: Actor, now: number): { ok: true; removed: boolean } | TeamRefusal {
+    if (!AREA_ID_RE.test(areaId)) return refuse(400, 'area_invalid', '领域标识写法不对');
+    const reg = this.registration(k);
+    if (!claimedNow(reg)) return refuse(409, 'team_not_claimed', '这个团队没有认领');
+    const node = currentNode(k.host);
+    if (!node) return NODE_UNVERIFIED();
+    const attached = this.attachedAreas(k);
+    const hit = attached.find((a) => a.area_id === areaId);
+    if (!hit) return { ok: true, removed: false };
+    if (attached.length <= 1) return refuse(409, 'last_area', '这是团队最后一个领域，去掉等于退回待认领：请走退回待认领（release）');
+    if (hit.is_primary) return refuse(409, 'primary_area_cannot_remove', '主领域不能直接移除：请先将另一个协作领域设为主领域');
+    const by = actor.by.slice(0, 256);
+    return this.tx(() => {
+      this.ensurePrimaryAreaRowInTx(k, reg, node, now);
+      db.prepare('UPDATE team_areas SET ended_at = ?, ended_by = ? WHERE host = ? AND team = ? AND area_id = ? AND ended_at IS NULL').run(now, by, k.host, k.team, areaId);
+      this.event(k, 'area-remove', actor, now, { detail: { area: areaId } });
+      return { ok: true as const, removed: true };
+    });
+  }
+
+  /** 切换团队的主领域（目标须已在挂；同步 teams.department_id 并记 area-primary 事件） */
+  setPrimaryArea(k: TeamKey, areaId: string, actor: Actor, now: number): { ok: true; changed: boolean; before?: string } | TeamRefusal {
+    if (!AREA_ID_RE.test(areaId)) return refuse(400, 'area_invalid', '领域标识写法不对');
+    const reg = this.registration(k);
+    if (!claimedNow(reg)) return refuse(409, 'team_not_claimed', '这个团队没有认领');
+    const node = currentNode(k.host);
+    if (!node) return NODE_UNVERIFIED();
+    const attached = this.attachedAreas(k);
+    const hit = attached.find((a) => a.area_id === areaId);
+    if (!hit) return refuse(404, 'area_not_attached', `这个团队没有挂在领域 ${areaId} 上，先添加领域再设为主领域`);
+    if (hit.is_primary) return { ok: true, changed: false };
+    const prev = attached.find((a) => a.is_primary)?.area_id ?? reg.department_id;
+    return this.tx(() => {
+      this.ensurePrimaryAreaRowInTx(k, reg, node, now);
+      db.prepare('UPDATE team_areas SET is_primary = 0 WHERE host = ? AND team = ? AND ended_at IS NULL AND is_primary = 1').run(k.host, k.team);
+      db.prepare('UPDATE team_areas SET is_primary = 1 WHERE host = ? AND team = ? AND area_id = ? AND ended_at IS NULL').run(k.host, k.team, areaId);
+      db.prepare('UPDATE teams SET department_id = ?, updated_at = ? WHERE host = ? AND team = ?').run(areaId, now, k.host, k.team);
+      this.event(k, 'area-primary', actor, now, { detail: { area: areaId, before: prev } });
+      return { ok: true as const, changed: true, before: prev };
+    });
+  }
+
+  /** 退回待认领：另外指定的负责人、在挂领域结束，生效的分配收回 */
   release(k: TeamKey, actor: Actor, now: number): { ok: true; leads_ended: number; assignments_ended: number } | TeamRefusal {
     const reg = this.registration(k);
     if (!reg?.claimed) return refuse(409, 'team_not_claimed', '这个团队没有认领');
     return this.tx(() => {
       const leads = db.prepare('UPDATE team_leads SET ended_at = ?, ended_by = ? WHERE host = ? AND team = ? AND ended_at IS NULL').run(now, actor.by.slice(0, 256), k.host, k.team).changes;
       const asg = db.prepare('UPDATE seat_assignments SET ended_at = ?, ended_by = ? WHERE host = ? AND team = ? AND ended_at IS NULL').run(now, actor.by.slice(0, 256), k.host, k.team).changes;
+      db.prepare('UPDATE team_areas SET ended_at = ?, ended_by = ? WHERE host = ? AND team = ? AND ended_at IS NULL').run(now, actor.by.slice(0, 256), k.host, k.team);
       db.prepare("UPDATE teams SET claimed = 0, department_id = '', updated_at = ? WHERE host = ? AND team = ?").run(now, k.host, k.team);
       this.event(k, 'release', actor, now, { detail: { department: reg.department_id, leads_ended: Number(leads), assignments_ended: Number(asg) } });
       return { ok: true as const, leads_ended: Number(leads), assignments_ended: Number(asg) };
@@ -528,10 +720,22 @@ export class TeamService extends Service {
           active_items: s.active, queued: s.queued,
         };
       });
+      const attached = this.attachedAreas(key);
+      const teamAreas: TeamArea[] = attached.map((a) => {
+        const info = areaById.get(a.area_id);
+        return {
+          id: a.area_id,
+          name: info?.name ?? deptName.get(a.area_id) ?? '',
+          primary: a.is_primary,
+          ...(info ? { status: info.status } : {}),
+        };
+      });
+      const primaryArea = teamAreas.find((a) => a.primary) ?? teamAreas[0] ?? null;
       out.push({
         host: key.host, team: key.team, name: labels.get(k) ?? teamName(key.team), status: this.status(key, !!rt), in_roster: !!rt,
-        department: claimedNow(reg) && reg.department_id ? { id: reg.department_id, name: deptName.get(reg.department_id) ?? areaById.get(reg.department_id)?.name ?? '' } : null,
-        ...(claimedNow(reg) && areaById.has(reg.department_id) ? { area: areaById.get(reg.department_id) } : {}),
+        department: primaryArea ? { id: primaryArea.id, name: deptName.get(primaryArea.id) ?? primaryArea.name } : null,
+        ...(primaryArea && areaById.has(primaryArea.id) ? { area: areaById.get(primaryArea.id) } : {}),
+        areas: teamAreas,
         leads: this.leads(key), router: members.find((m) => m.router) ?? null, members: members.filter((m) => !m.router),
         lead_pending_grant: this.deptLeadPending(key), ...this.rosterStaleness(key.host),
       });

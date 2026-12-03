@@ -29,18 +29,31 @@ import { svc } from '../context.ts';
 import { db } from '../db.ts';
 import type { GrantService } from './grant.ts';
 import type { DepartmentService } from './department.ts';
-import type { TeamService } from './team.ts';
+import type { TeamService, NormalizedArea } from './team.ts';
 import { leadGrantActive, setDepartmentLead } from './dept-lead-grant.ts';
 import { MIGRATE_REASON, type AreaService } from './area.ts';
 import type { PrincipalService } from './principal.ts';
 import { isoTime } from './team.ts';
 
-export type ProposalKind = 'dept-lead' | 'team-lead' | 'team-claim';
+export type ProposalKind = 'dept-lead' | 'team-lead' | 'team-claim' | 'team-area-add';
+export type ClaimProposalPayload = { areas?: NormalizedArea[]; leads?: string[]; areaOnly?: boolean };
 export type ProposalRow = {
-  id: number; kind: ProposalKind; department_id: string; host: string; team: string; principal_id: string;
+  id: number; kind: ProposalKind; department_id: string; host: string; team: string; principal_id: string; payload: string;
   status: 'pending' | 'approved' | 'rejected'; proposed_by: string; proposed_by_principal: string | null; proposed_at: number;
   decided_by: string | null; decided_by_principal: string | null; decided_at: number | null; reason: string;
 };
+export function parseClaimPayload(raw: string | null | undefined): ClaimProposalPayload | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as unknown;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    const o = v as Record<string, unknown>;
+    const areas = Array.isArray(o.areas) ? o.areas.filter((a): a is NormalizedArea => !!a && typeof a === 'object' && typeof (a as { id?: unknown }).id === 'string').map((a) => ({ id: a.id, primary: a.primary === true })) : undefined;
+    const leads = Array.isArray(o.leads) ? o.leads.filter((l): l is string => typeof l === 'string' && l.length > 0) : undefined;
+    const areaOnly = o.areaOnly === true ? true : undefined;
+    return { ...(areas?.length ? { areas } : {}), ...(leads?.length ? { leads } : {}), ...(areaOnly ? { areaOnly } : {}) };
+  } catch { return null; }
+}
 /** 做这一步的是谁：留痕写法、对到的主体（没有为 null）、是不是属主 */
 export type ProposalActor = { by: string; principal: string | null; owner: boolean };
 export type ProposalRefusal = { ok: false; http: 403 | 404 | 409 | 422; code: string; message: string };
@@ -89,7 +102,10 @@ export function proposalTtlDaysFromEnv(env: NodeJS.ProcessEnv = process.env): nu
 
 /** 这种提议等谁确认（给页面原样显示：「已提出，等〈谁〉确认」）。和 confirmRefusal 的规则对应 */
 export const CONFIRM_BY: Readonly<Record<ProposalKind, string>> = {
-  'dept-lead': '属主（确认后起草领域负责人，属主放行后生效）', 'team-lead': '属主', 'team-claim': '管理层或接收部门的负责人',
+  'dept-lead': '属主（确认后起草领域负责人，属主放行后生效）',
+  'team-lead': '属主',
+  'team-claim': '管理层或接收部门的负责人',
+  'team-area-add': '管理层或接收领域的负责人',
 };
 
 /** 被拒时给页面的短说法（按代码） */
@@ -155,11 +171,23 @@ export class RelationProposalService extends Service {
         if (gone !== null && gone > this.rosterGoneMs) return `团队已经不在节点名册里超过 ${Math.round(this.rosterGoneMs / 3600_000)} 小时`;
       }
       const reg = teams().registration(k);
+      const targetExists = (id: string) => {
+        const a = areas().get(id);
+        if (a) return a.status !== 'retired';
+        return !!departments().get(id);
+      };
       if (p.kind === 'team-lead') {
         if (!reg?.claimed) return '团队已退回待认领';
         if (personGone(p.principal_id)) return '被提名的人已停用或不在了';
+      } else if (p.kind === 'team-area-add') {
+        if (!reg?.claimed) return '团队已退回待认领';
+        if (!targetExists(p.department_id)) return '要挂的领域已经不在了';
+        if (teams().attachedAreas(k).some((a) => a.area_id === p.department_id)) return '团队已经挂到这个领域了';
       } else {
-        if (!departments().get(p.department_id)) return '要挂的部门已经不在了';
+        const parsed = parseClaimPayload(p.payload);
+        const areaIds = parsed?.areas?.length ? parsed.areas.map((a) => a.id) : [p.department_id];
+        if (!areaIds.every(targetExists)) return areaIds.length > 1 ? '要挂的领域中有已经不在的' : '要挂的部门已经不在了';
+        if (parsed?.leads?.some(personGone)) return '被提名的人已停用或不在了';
         if (reg?.claimed) return reg.department_id === p.department_id ? '团队已经挂到这个部门了' : '团队已经挂到了别的部门';
       }
     }
@@ -212,23 +240,42 @@ export class RelationProposalService extends Service {
     return [...pending, ...recent];
   }
 
-  /** 这个关系要不要经提议：属主直接做；团队认领另外认业务侧和接收部门的负责人 */
-  direct(kind: ProposalKind, actor: ProposalActor, departmentId = '', now = Date.now()): boolean {
+  /** 按提议内容给「等谁确认」的说法（含一并指定负责人或多领域认领） */
+  confirmByTextFor(p: Pick<ProposalRow, 'kind' | 'payload'>): string {
+    if (p.kind === 'team-claim') {
+      const parsed = parseClaimPayload(p.payload);
+      if (parsed?.leads?.length) return '属主';
+      if ((parsed?.areas?.length ?? 0) > 1) return '管理层或各接收领域的负责人';
+    }
+    return CONFIRM_BY[p.kind];
+  }
+
+  /** 这个关系要不要经提议：属主直接做；团队认领（不含指定负责人）与添加协作领域另外认业务侧和接收领域/部门的负责人 */
+  direct(kind: ProposalKind, actor: ProposalActor, departmentId = '', now = Date.now(), opts?: { areas?: readonly NormalizedArea[]; leads?: readonly string[] }): boolean {
     if (actor.owner) return true;
-    if (kind !== 'team-claim') return false;
-    return grants().isBusinessSide(actor.principal, now) || grants().decidesBusinessIn(actor.principal, `dept:${departmentId}`, now);
+    if (kind === 'team-lead' || kind === 'dept-lead') return false;
+    if (kind === 'team-claim') {
+      if ((opts?.leads?.length ?? 0) > 0) return false;
+      if (grants().isBusinessSide(actor.principal, now)) return true;
+      const ids = opts?.areas?.length ? opts.areas.map((a) => a.id) : (departmentId ? [departmentId] : []);
+      return ids.length > 0 && ids.every((id) => grants().decidesArea(actor.principal, id, now));
+    }
+    if (kind === 'team-area-add') {
+      return grants().isBusinessSide(actor.principal, now) || grants().decidesArea(actor.principal, departmentId, now);
+    }
+    return false;
   }
 
   /** 记一条提议。同样的提议已经在等就不重复记，返回原来那条 */
-  propose(p: { kind: ProposalKind; department_id?: string; host?: string; team?: string; principal_id?: string }, actor: ProposalActor, now: number): { id: number; created: boolean } {
+  propose(p: { kind: ProposalKind; department_id?: string; host?: string; team?: string; principal_id?: string; payload?: string }, actor: ProposalActor, now: number): { id: number; created: boolean } {
     // 部门已停写：不再收部门负责人提议（入口已经 410，这里再兜一层）
     if (p.kind === 'dept-lead') throw new Error('部门负责人提议已停收：改用领域负责人（area-lead）');
-    const f = { department_id: p.department_id ?? '', host: p.host ?? '', team: p.team ?? '', principal_id: p.principal_id ?? '' };
-    const cur = db.prepare("SELECT id FROM relation_proposals WHERE status = 'pending' AND kind = ? AND department_id = ? AND host = ? AND team = ? AND principal_id = ?")
-      .get(p.kind, f.department_id, f.host, f.team, f.principal_id) as { id: number } | undefined;
+    const f = { department_id: p.department_id ?? '', host: p.host ?? '', team: p.team ?? '', principal_id: p.principal_id ?? '', payload: p.payload ?? '' };
+    const cur = db.prepare("SELECT id FROM relation_proposals WHERE status = 'pending' AND kind = ? AND department_id = ? AND host = ? AND team = ? AND principal_id = ? AND payload = ?")
+      .get(p.kind, f.department_id, f.host, f.team, f.principal_id, f.payload) as { id: number } | undefined;
     if (cur) return { id: cur.id, created: false };
-    const id = Number(db.prepare('INSERT INTO relation_proposals (kind, department_id, host, team, principal_id, proposed_by, proposed_by_principal, proposed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(p.kind, f.department_id, f.host, f.team, f.principal_id, actor.by.slice(0, 256), actor.principal, now).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO relation_proposals (kind, department_id, host, team, principal_id, payload, proposed_by, proposed_by_principal, proposed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(p.kind, f.department_id, f.host, f.team, f.principal_id, f.payload, actor.by.slice(0, 256), actor.principal, now).lastInsertRowid);
     return { id, created: true };
   }
 
@@ -236,8 +283,18 @@ export class RelationProposalService extends Service {
   confirmRefusal(p: ProposalRow, actor: ProposalActor, now = Date.now()): ProposalRefusal | null {
     if (p.status !== 'pending') return refuse(409, 'state', `提议 ${p.id} 现在是 ${p.status}，不能确认`);
     if (actor.owner) return null;
-    if (p.kind !== 'team-claim') return refuse(403, 'owner_required', `指定负责人带拍板，${CONFIRM_TEXT.owner_required}`);
-    if (!this.direct('team-claim', actor, p.department_id, now)) return refuse(403, 'business_confirm_required', `把团队认领到部门，${CONFIRM_TEXT.business_confirm_required}`);
+    if (p.kind === 'dept-lead' || p.kind === 'team-lead') return refuse(403, 'owner_required', `指定负责人带拍板，${CONFIRM_TEXT.owner_required}`);
+    if (p.kind === 'team-claim') {
+      const parsed = parseClaimPayload(p.payload);
+      if (parsed?.leads?.length) return refuse(403, 'owner_required', `认领并指定负责人带拍板，${CONFIRM_TEXT.owner_required}`);
+      if (!this.direct('team-claim', actor, p.department_id, now, { areas: parsed?.areas })) {
+        return refuse(403, 'business_confirm_required', `把团队认领到部门，${CONFIRM_TEXT.business_confirm_required}`);
+      }
+    } else if (p.kind === 'team-area-add') {
+      if (!this.direct('team-area-add', actor, p.department_id, now)) {
+        return refuse(403, 'business_confirm_required', '添加协作领域，要管理层或接收领域的负责人确认');
+      }
+    }
     if (p.proposed_by === actor.by || (!!actor.principal && p.proposed_by_principal === actor.principal)) return refuse(403, 'proposer_cannot_confirm', CONFIRM_TEXT.proposer_cannot_confirm);
     return null;
   }
@@ -330,7 +387,20 @@ export class RelationProposalService extends Service {
 
   private apply(p: ProposalRow, actor: ProposalActor, now: number): ProposalRefusal | null {
     const k = { host: p.host, team: p.team };
-    const r = p.kind === 'team-lead' ? teams().addLead(k, p.principal_id, actor, now) : teams().claim(k, p.department_id, actor, now);
+    let r;
+    if (p.kind === 'team-lead') {
+      r = teams().addLead(k, p.principal_id, actor, now);
+    } else if (p.kind === 'team-area-add') {
+      r = teams().addArea(k, p.department_id, actor, now);
+    } else {
+      const parsed = parseClaimPayload(p.payload);
+      if (parsed && (parsed.areas?.length || parsed.leads?.length)) {
+        const targetAreas = parsed.areas?.length ? parsed.areas : [{ id: p.department_id, primary: true }];
+        r = teams().claim(k, targetAreas, actor, now, { areaOnly: parsed.areaOnly, leads: parsed.leads });
+      } else {
+        r = teams().claim(k, p.department_id, actor, now);
+      }
+    }
     return r.ok ? null : refuse(r.http === 400 ? 422 : r.http as ProposalRefusal['http'], r.code, r.message);
   }
 }

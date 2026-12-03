@@ -378,6 +378,128 @@ out.ok = 1;`);
   const leadAdds = (await call('GET', `/api/teams/events?host=${H}&team=${encodeURIComponent(TEAM)}`)).json?.events?.filter((e) => e.kind === 'lead-add').length;
   check(rvAlpha.status === 409 && rvAlpha.json?.error === 'area_last_lead' && show(rvLeads) === show([{ p: 'user:alpha', s: 'area', a: 'claim-fixture' }]) && leadAdds === 2,
     'S1：领域最后一位负责人的授予照授予守卫不能收回（409 area_last_lead），团队负责人不变；推导从不写 team_leads（lead-add 只有两次另外指定）', show({ rv: rvAlpha.status, err: rvAlpha.json?.error, rvLeads, leadAdds }));
+
+  // ---------- 九、#1101 多领域（一主多协作）与多负责人整包认领 ----------
+  // 1) 存量迁移回填：已有 claimed=1 的团队只有 teams.department_id、没有 team_areas 行 → 重新启动后各有且仅有一条 primary 行
+  const d9 = join(OUT, 'data-9');
+  inProc('fresh9', d9, `out.ok = 1;`);
+  {
+    const db9 = new DatabaseSync(join(d9, 'workbench-market.db'));
+    try {
+      db9.prepare("INSERT INTO teams (host, team, department_id, claimed, claimed_by, claimed_at, updated_at, peer_root, key_fingerprint) VALUES ('cccc0001', 'zsyn/canvas/legacy1', 'sales', 1, 'cli', 100, 100, 'https://m1.synthetic.invalid', 'sha256:cccc000100000000000000000000000000000000000000000000000000000000')").run();
+      db9.prepare("INSERT INTO teams (host, team, department_id, claimed, claimed_by, claimed_at, updated_at, peer_root, key_fingerprint) VALUES ('cccc0002', 'zsyn/canvas/legacy2', 'ops', 1, 'cli', 100, 100, 'https://m2.synthetic.invalid', 'sha256:cccc000200000000000000000000000000000000000000000000000000000000')").run();
+      db9.prepare("INSERT INTO teams (host, team, department_id, claimed, claimed_by, claimed_at, updated_at) VALUES ('cccc0003', 'zsyn/canvas/unclaimed', '', 0, '', NULL, 100)").run();
+    } finally { db9.close(); }
+  }
+  const m9 = inProc('migrate9', d9, `out.rows = db.prepare('SELECT host, team, area_id, is_primary FROM team_areas WHERE ended_at IS NULL ORDER BY host').all();`);
+  check(show(m9.rows) === show([
+    { host: 'cccc0001', team: 'zsyn/canvas/legacy1', area_id: 'sales', is_primary: 1 },
+    { host: 'cccc0002', team: 'zsyn/canvas/legacy2', area_id: 'ops', is_primary: 1 },
+  ]), '#1101 存量迁移：已认领的存量团队各回填且仅回填一条 primary 领域行，未认领的不回填', show(m9.rows));
+
+  // 2) 多领域认领、加减、换主领域、去掉最后一个被拒、多领域负责人推导、协作领域成员读权限与可分配、整包提议一次确认
+  for (const s of [SESSIONS.claimsAdmin, SESSIONS.strasse]) await call('GET', '/api/auth/viewer', { session: s });
+  const aCoop = await call('POST', '/api/areas', { body: { id: 'coop-area', name: '合成协作领域' } });
+  const aExtra = await call('POST', '/api/areas', { body: { id: 'extra-area', name: '合成扩展领域' } });
+  const grantAndApprove = async (principal, role, scope) => {
+    const d = await call('POST', '/api/grants', { body: { principal, role, scope, reason: '合成：#1101' } });
+    const id = d.json?.grant?.id;
+    await call('POST', `/api/grants/${id}/submit`);
+    const ap = await call('POST', `/api/grants/${id}/approve`);
+    return { id, status: ap.status };
+  };
+  const gCoopLead = await grantAndApprove('user:beta', 'area-lead', 'area:coop-area');
+  const gCoopMember = await grantAndApprove('user:claims-admin', 'area-member', 'area:coop-area');
+  const gExtraLead = await grantAndApprove('user:beta', 'area-lead', 'area:extra-area');
+
+  // 退回待认领，再多领域 + 多负责人一次认领（一主一协作 + 明确指定两位负责人）
+  const rel0 = await call('POST', '/api/teams/release', { body: { host: H, team: TEAM } });
+  const multiClaim = await call('POST', '/api/teams/claim', {
+    body: {
+      host: H, team: TEAM,
+      areas: [{ id: 'claim-fixture', primary: true }, { id: 'coop-area' }],
+      leads: ['user:alpha', 'user:no-flag'],
+    },
+  });
+  const listAll = (await call('GET', '/api/teams')).json?.departments ?? [];
+  const mainGroupTeam = listAll.find((g) => g.id === 'claim-fixture')?.teams?.find((t) => t.host === H && t.team === TEAM);
+  const coopGroupTeam = listAll.find((g) => g.id === 'coop-area')?.teams?.find((t) => t.host === H && t.team === TEAM);
+  const leadPrincipals = (mainGroupTeam?.leads ?? []).map((l) => l.principal);
+  check(aCoop.status === 201 && aExtra.status === 201 && gCoopLead.status === 200 && gCoopMember.status === 200 && gExtraLead.status === 200
+      && rel0.status === 200 && multiClaim.status === 200 && multiClaim.json?.changed === true
+      && show(multiClaim.json?.leads_added) === show(['user:alpha', 'user:no-flag'])
+      && mainGroupTeam && !mainGroupTeam.collaborative && coopGroupTeam?.collaborative === true
+      && show(mainGroupTeam.areas.map((a) => [a.id, a.primary])) === show([['claim-fixture', true], ['coop-area', false]])
+      && leadPrincipals.includes('user:alpha') && leadPrincipals.includes('user:no-flag') && leadPrincipals.includes('user:beta')
+      && mainGroupTeam.leads.find((l) => l.principal === 'user:beta')?.source === 'area'
+      && mainGroupTeam.leads.find((l) => l.principal === 'user:beta')?.area?.id === 'coop-area',
+    '#1101 多领域+多负责人认领：一次写入一主一协作与两位指定负责人，两领域下都可见（主领域无协作标、协作领域有协作标），协作领域负责人 beta 也自动推入',
+    show({ multiClaim: multiClaim.json, mainAreas: mainGroupTeam?.areas, mainCollab: mainGroupTeam?.collaborative, coopCollab: coopGroupTeam?.collaborative, leads: mainGroupTeam?.leads }));
+
+  // 读权限与可分配：协作领域成员 user:claims-admin 看得到团队且在 assignable 里；不相干的 user:strasse 看不到
+  const coopMemberView = await call('GET', '/api/teams', { session: SESSIONS.claimsAdmin, headers: REMOTE });
+  const outsiderView = await call('GET', '/api/teams', { session: SESSIONS.strasse, headers: REMOTE });
+  const assignableIds = (mainGroupTeam?.assignable ?? []).map((p) => p.principal);
+  const assignCoopMember = await call('POST', '/api/teams/assign', { body: { host: H, team: TEAM, ...SEAT, principal: 'user:claims-admin' } });
+  const unassignCoopMember = await call('POST', '/api/teams/unassign', { body: { host: H, team: TEAM, ...SEAT } });
+  check((coopMemberView.json?.departments ?? []).some((g) => g.teams.some((t) => t.host === H && t.team === TEAM))
+      && (outsiderView.json?.departments ?? []).length === 0
+      && assignableIds.includes('user:claims-admin')
+      && assignCoopMember.status === 201 && unassignCoopMember.status === 200,
+    '#1101 读权限与可分配：协作领域成员看得到团队且可被分配席位，无关员工照旧看不到',
+    show({ coopDepts: coopMemberView.json?.departments?.length, outsiderDepts: outsiderView.json?.departments?.length, assignableIds, assign: assignCoopMember.status }));
+
+  // 增减领域、换主领域、去掉最后一个领域被拒、事件记录 area-add / area-primary / area-remove
+  const addExtra = await call('POST', '/api/teams/areas/add', { body: { host: H, team: TEAM, area: 'extra-area' } });
+  const swPrimary = await call('POST', '/api/teams/areas/primary', { body: { host: H, team: TEAM, area: 'coop-area' } });
+  const rmPrimaryDenied = await call('POST', '/api/teams/areas/remove', { body: { host: H, team: TEAM, area: 'coop-area' } });
+  const rmMain = await call('POST', '/api/teams/areas/remove', { body: { host: H, team: TEAM, area: 'claim-fixture' } });
+  const rmExtra = await call('POST', '/api/teams/areas/remove', { body: { host: H, team: TEAM, area: 'extra-area' } });
+  const rmLast = await call('POST', '/api/teams/areas/remove', { body: { host: H, team: TEAM, area: 'coop-area' } });
+  const areaEventKinds = ((await call('GET', q)).json?.events ?? []).map((e) => e.kind).filter((k) => k.startsWith('area-'));
+  check(addExtra.status === 201 && swPrimary.status === 200 && swPrimary.json?.changed === true
+      && rmPrimaryDenied.status === 409 && rmPrimaryDenied.json?.error === 'primary_area_cannot_remove'
+      && rmMain.status === 200 && rmExtra.status === 200
+      && rmLast.status === 409 && rmLast.json?.error === 'last_area'
+      && show(areaEventKinds) === show(['area-add', 'area-primary', 'area-remove', 'area-remove']),
+    '#1101 领域管理：添加协作、切换主领域、主领域直删拒（409）、移除协作、去掉最后一个领域拒（409 last_area），记录 area-add/area-primary/area-remove 事件',
+    show({ addExtra: addExtra.status, swPrimary: swPrimary.json, rmPrimaryDenied: rmPrimaryDenied.json, rmLast: rmLast.json, areaEventKinds }));
+
+  // 整包提议一次确认：口令管理员（非属主）提交「双领域 + 双负责人」认领，只生成一条提议，属主确认一次后全部生效
+  const rel1 = await call('POST', '/api/teams/release', { body: { host: H, team: TEAM } });
+  const tokenHeaders = { ...REMOTE, 'x-admin-token': 'team-binding-synthetic-admin' };
+  const bundledProp = await call('POST', '/api/teams/claim', {
+    headers: tokenHeaders,
+    body: {
+      host: H, team: TEAM,
+      areas: [{ id: 'claim-fixture', primary: true }, { id: 'coop-area' }],
+      leads: ['user:alpha', 'user:no-flag'],
+    },
+  });
+  const pid = bundledProp.json?.proposal?.id;
+  const beforeApprove = await teamView();
+  // 管理层（非属主）不能确认带指定负责人的整包认领提议
+  const mgApprove = await call('POST', `/api/relations/proposals/${pid}/approve`, { session: SESSIONS.noAdminFlag, headers: REMOTE });
+  // 属主（CLI）确认一次：双领域与双负责人一并生效
+  const ownerApprove = await call('POST', `/api/relations/proposals/${pid}/approve`);
+  const afterBundle = await teamView();
+  const afterLeadIds = (afterBundle?.leads ?? []).map((l) => l.principal);
+  check(rel1.status === 200 && bundledProp.status === 202 && typeof pid === 'number' && !beforeApprove
+      && mgApprove.status === 404 && ownerApprove.status === 200
+      && show(afterBundle?.areas?.map((a) => [a.id, a.primary])) === show([['claim-fixture', true], ['coop-area', false]])
+      && afterLeadIds.includes('user:alpha') && afterLeadIds.includes('user:no-flag') && afterLeadIds.includes('user:beta'),
+    '#1101 整包提议确认：非属主认领带多领域+多负责人只记一条提议，管理层不能越权确认，属主确认一次后双领域与双负责人全部生效',
+    show({ bundledProp: [bundledProp.status, bundledProp.json], mgApprove: mgApprove.status, ownerApprove: ownerApprove.status, areas: afterBundle?.areas, leads: afterLeadIds }));
+
+  // 新加协作领域由该领域的负责人确认（beta 是 extra-area 的领域负责人）
+  const areaAddProp = await call('POST', '/api/teams/areas/add', { headers: tokenHeaders, body: { host: H, team: TEAM, area: 'extra-area' } });
+  const apid = areaAddProp.json?.proposal?.id;
+  const betaApproveArea = await call('POST', `/api/relations/proposals/${apid}/approve`, { session: SESSIONS.beta, headers: REMOTE });
+  const afterAreaApprove = await teamView();
+  check(areaAddProp.status === 202 && typeof apid === 'number' && betaApproveArea.status === 200
+      && (afterAreaApprove?.areas ?? []).some((a) => a.id === 'extra-area' && a.primary === false),
+    '#1101 协作领域提议确认：非业务侧管理员添加协作领域记成提议，由该协作领域的负责人（beta）确认后生效',
+    show({ areaAddProp: [areaAddProp.status, areaAddProp.json], betaApproveArea: betaApproveArea.status, areas: afterAreaApprove?.areas }));
 } catch (e) {
   fail++;
   console.log(`  ✗ 没跑完：${e?.stack ?? e}`);

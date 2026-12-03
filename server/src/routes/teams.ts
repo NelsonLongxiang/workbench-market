@@ -45,10 +45,11 @@ import { HttpError } from '../errors.ts';
 import { identity } from '../identity.ts';
 import type { PrincipalService } from '../services/principal.ts';
 import type { GrantService } from '../services/grant.ts';
+import type { AreaService } from '../services/area.ts';
 import type { DepartmentService } from '../services/department.ts';
-import { HOST_RE, SEAT_ID_RE, SEAT_RE, TEAM_RE, type Actor, type SeatKey, type TeamKey, type TeamRefusal, type TeamService, type TeamView } from '../services/team.ts';
+import { AREA_ID_RE, HOST_RE, SEAT_ID_RE, SEAT_RE, TEAM_RE, normalizeTeamAreas, type Actor, type NormalizedArea, type SeatKey, type TeamAreaInput, type TeamKey, type TeamRefusal, type TeamService, type TeamView } from '../services/team.ts';
 import { orgWideManagement, teamName, teamVisibleTo } from '../team-relation.ts';
-import { CONFIRM_BY, type RelationProposalService } from '../services/relation-proposal.ts';
+import { CONFIRM_BY, parseClaimPayload, type RelationProposalService } from '../services/relation-proposal.ts';
 
 export type TeamRouteDeps = {
   markAdmin: (req: express.Request) => Promise<void>;
@@ -62,6 +63,7 @@ const teams = () => svc<TeamService>('teams');
 const principals = () => svc<PrincipalService>('principals');
 const grants = () => svc<GrantService>('grants');
 const departments = () => svc<DepartmentService>('departments');
+const areasSvc = () => svc<AreaService>('areas');
 const proposals = () => svc<RelationProposalService>('relationProposals');
 const PRINCIPAL_RE = /^[a-z]+:[\x21-\x7e]{1,150}$/;
 const LEAD_DECIDES = '按团队的负责人判：负责人是按对象的范围，统一判定还不认（L13），由团队这个域自己判';
@@ -118,10 +120,15 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
     return { code: 'not_team_lead', message: '只有这个团队的负责人或管理层能分配、收回成员' };
   }
 
-  /** 可以分给谁：所挂部门的成员和负责人、这个团队的负责人，只要启用的人 */
+  /** 可以分给谁：所挂全部领域（主领域 + 协作领域）的成员和负责人、这个团队的负责人，只要启用的人 */
   function assignableOf(t: TeamView): { principal: string; display_name: string }[] {
     const out = new Map<string, string>();
-    if (t.department) for (const m of departments().members(t.department.id)) if (m.kind === 'person' && m.status === 'active') out.set(m.principal, m.display_name);
+    const areaIds = new Set<string>(t.areas.map((a) => a.id));
+    if (t.department) areaIds.add(t.department.id);
+    for (const id of areaIds) {
+      for (const m of departments().members(id)) if (m.kind === 'person' && m.status === 'active') out.set(m.principal, m.display_name);
+      for (const m of grants().membersOfArea(id)) out.set(m.principal, m.display_name);
+    }
     for (const l of t.leads) out.set(l.principal, l.display_name);
     return [...out.entries()].map(([principal, display_name]) => ({ principal, display_name })).sort((a, b) => (a.principal < b.principal ? -1 : 1));
   }
@@ -207,29 +214,43 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
     if (!v) return;
     const all = teams().allViews();
     const seen = all.filter((t) => visible(v, t));
-    const depts = new Map<string, { id: string; name: string; lead: { principal: string; display_name: string } | null; teams: TeamView[] }>();
+    const depts = new Map<string, { id: string; name: string; lead: { principal: string; display_name: string } | null; teams: { view: TeamView; collaborative: boolean }[] }>();
     const deptRows = departments().list();
+    const areaRows = areasSvc().list();
     for (const t of seen) {
-      if (t.status === 'unclaimed' || !t.department) continue;
-      const d = deptRows.find((x) => x.id === t.department!.id);
-      const e = depts.get(t.department.id) ?? { id: t.department.id, name: d?.name ?? t.department.name, lead: d?.lead ?? null, teams: [] };
-      e.teams.push(t);
-      depts.set(t.department.id, e);
+      if (t.status === 'unclaimed' || (!t.department && t.areas.length === 0)) continue;
+      const entries = t.areas.length > 0 ? t.areas.map((a) => ({ id: a.id, name: a.name, collaborative: !a.primary })) : [{ id: t.department!.id, name: t.department!.name, collaborative: false }];
+      for (const item of entries) {
+        const d = deptRows.find((x) => x.id === item.id);
+        const ar = areaRows.find((x) => x.id === item.id);
+        const e = depts.get(item.id) ?? { id: item.id, name: ar?.name ?? d?.name ?? item.name, lead: d?.lead ?? null, teams: [] };
+        e.teams.push({ view: t, collaborative: item.collaborative });
+        depts.set(item.id, e);
+      }
     }
     const nodes = new Map<string, ReturnType<TeamService['nodeInfo']>>();
     const nodeOf = (host: string) => { if (!nodes.has(host)) nodes.set(host, teams().nodeInfo(host)); return nodes.get(host)!; };
     const isAdmin = v.kind === 'admin';
     // 待确认的提议（只给管理员的视图）：页面在那一项上写「待确认，等〈谁〉确认」，不当成已生效
     const pending = isAdmin ? proposals().list().filter((p) => p.status === 'pending') : [];
-    const pendingOf = (p: (typeof pending)[number]) => ({ id: p.id, principal: p.principal_id || null, department: p.department_id || null, confirm_by_text: CONFIRM_BY[p.kind] });
-    const shape = (t: TeamView) => {
+    const pendingOf = (p: (typeof pending)[number]) => {
+      const parsed = parseClaimPayload(p.payload);
+      return {
+        id: p.id, principal: p.principal_id || null, department: p.department_id || null, confirm_by_text: proposals().confirmByTextFor(p),
+        ...(parsed?.areas?.length ? { areas: parsed.areas } : {}),
+        ...(parsed?.leads?.length ? { leads: parsed.leads } : {}),
+      };
+    };
+    const shape = (t: TeamView, collaborative = false) => {
       const no = assignRefusal(v, t);
       const claim = pending.find((p) => p.kind === 'team-claim' && p.host === t.host && p.team === t.team);
       const leads = pending.filter((p) => p.kind === 'team-lead' && p.host === t.host && p.team === t.team);
+      const pendingAreas = pending.filter((p) => p.kind === 'team-area-add' && p.host === t.host && p.team === t.team);
       const { name, ...view } = t;
       return {
-        ...view, name, ...nodeOf(t.host), can_assign: !no, assign_denied_text: no?.message ?? null, ...(no ? {} : { assignable: assignableOf(t) }),
-        ...(isAdmin ? { pending_claim: claim ? pendingOf(claim) : null, pending_leads: leads.map(pendingOf) } : {}),
+        ...view, name, ...nodeOf(t.host), ...(collaborative ? { collaborative: true } : {}),
+        can_assign: !no, assign_denied_text: no?.message ?? null, ...(no ? {} : { assignable: assignableOf(t) }),
+        ...(isAdmin ? { pending_claim: claim ? pendingOf(claim) : null, pending_leads: leads.map(pendingOf), ...(pendingAreas.length ? { pending_areas: pendingAreas.map(pendingOf) } : {}) } : {}),
       };
     };
     const deptPending = (id: string) => { const p = pending.find((x) => x.kind === 'dept-lead' && x.department_id === id); return p ? pendingOf(p) : null; };
@@ -243,9 +264,9 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
         claim: isAdmin && business, propose_claim: isAdmin && !business, release: isAdmin,
         add_lead: owner, propose_lead: isAdmin && !owner, manage_leads: isAdmin, manage_departments: isAdmin,
       },
-      departments: [...depts.values()].sort((a, b) => a.id.localeCompare(b.id)).map((d) => ({ ...d, ...(isAdmin ? { pending_lead: deptPending(d.id) } : {}), teams: d.teams.map(shape) })),
+      departments: [...depts.values()].sort((a, b) => a.id.localeCompare(b.id)).map((d) => ({ ...d, ...(isAdmin ? { pending_lead: deptPending(d.id) } : {}), teams: d.teams.map((x) => shape(x.view, x.collaborative)) })),
       // 节点换了的团队原来的认领不算数：和待认领的一起列，在这里重新认领
-      ...(v.kind === 'admin' ? { unclaimed: seen.filter((t) => t.status === 'unclaimed' || t.status === 'node-changed').map(shape) } : {}),
+      ...(v.kind === 'admin' ? { unclaimed: seen.filter((t) => t.status === 'unclaimed' || t.status === 'node-changed').map((t) => shape(t, false)) } : {}),
     });
   }));
 
@@ -316,22 +337,94 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
     if (!actor) return;
     const b = bodyOf(req);
     const k = teamKeyOf(b);
-    const areaOnly = b.area !== undefined;
-    const field = areaOnly ? 'area' : 'department';
-    const dept = str(b[field], field, /^[a-z][a-z0-9-]{0,47}$/, 48);
+    let targetAreas: NormalizedArea[];
+    let areaOnly = false;
+    if (b.areas !== undefined) {
+      if (!Array.isArray(b.areas)) throw new HttpError(400, 'areas 写法不对', { code: 'areas_invalid' });
+      const norm = normalizeTeamAreas(b.areas as TeamAreaInput[]);
+      if (!norm.ok) return void refused(res, norm);
+      targetAreas = norm.areas;
+    } else {
+      areaOnly = b.area !== undefined;
+      const field = areaOnly ? 'area' : 'department';
+      const dept = str(b[field], field, AREA_ID_RE, 48);
+      targetAreas = [{ id: dept, primary: true }];
+    }
+    let leadList: string[] = [];
+    if (b.leads !== undefined) {
+      if (!Array.isArray(b.leads)) throw new HttpError(400, 'leads 写法不对', { code: 'leads_invalid' });
+      leadList = [...new Set(b.leads.map((x) => str(x, 'leads', PRINCIPAL_RE, 160)))];
+    }
+    const primaryId = targetAreas[0].id;
     const now = Date.now();
-    if (!proposals().direct('team-claim', actor, dept, now)) {
-      const check = teams().claimCheck(k, dept, areaOnly);
+    if (!proposals().direct('team-claim', actor, primaryId, now, { areas: targetAreas, leads: leadList })) {
+      const check = teams().claimCheck(k, targetAreas, { areaOnly, leads: leadList });
       if (check === 'unchanged') return void res.json({ ok: true, changed: false });
       if (check) return void refused(res, check);
-      const pr = proposals().propose({ kind: 'team-claim', host: k.host, team: k.team, department_id: dept }, actor, now);
-      logged('claim-propose', k, { department: dept, proposal: pr.id }, actor.by);
-      return void res.status(202).json({ ok: true, proposed: true, proposal: { id: pr.id, status: 'pending', confirm_by_text: CONFIRM_BY['team-claim'] } });
+      const bundled = targetAreas.length > 1 || leadList.length > 0 || areaOnly;
+      const payload = bundled ? JSON.stringify({ areas: targetAreas, ...(leadList.length ? { leads: leadList } : {}), ...(areaOnly ? { areaOnly: true } : {}) }) : '';
+      const pr = proposals().propose({ kind: 'team-claim', host: k.host, team: k.team, department_id: primaryId, payload }, actor, now);
+      const confirmBy = proposals().confirmByTextFor({ kind: 'team-claim', payload });
+      logged('claim-propose', k, { department: primaryId, ...(targetAreas.length > 1 ? { areas: targetAreas } : {}), ...(leadList.length ? { leads: leadList } : {}), proposal: pr.id }, actor.by);
+      return void res.status(202).json({ ok: true, proposed: true, proposal: { id: pr.id, status: 'pending', confirm_by_text: confirmBy } });
     }
-    const r = teams().claim(k, dept, actor, now, areaOnly);
+    const r = teams().claim(k, targetAreas, actor, now, { areaOnly, leads: leadList });
     if (!r.ok) return void refused(res, r);
-    if (r.changed) logged('claim', k, { department: dept }, actor.by);
-    res.json({ ok: true, changed: r.changed });
+    if (r.changed) logged('claim', k, { department: primaryId, ...(targetAreas.length > 1 ? { areas: targetAreas } : {}), ...(leadList.length ? { leads: r.leads_added ?? [] } : {}) }, actor.by);
+    res.json({ ok: true, changed: r.changed, ...(leadList.length ? { leads_added: r.leads_added ?? [] } : {}) });
+  }));
+
+  app.post('/api/teams/areas/add', { action: 'team.area-add', kind: 'admin' }, route(async (req, res) => {
+    const actor = await admin(req, res);
+    if (!actor) return;
+    const b = bodyOf(req);
+    const k = teamKeyOf(b);
+    const areaOnly = b.area !== undefined;
+    const field = areaOnly ? 'area' : 'department';
+    const areaId = str(b[field], field, AREA_ID_RE, 48);
+    const now = Date.now();
+    if (!proposals().direct('team-area-add', actor, areaId, now)) {
+      const check = teams().addAreaCheck(k, areaId, areaOnly);
+      if (check === 'already') return void res.json({ ok: true, added: false });
+      if (check) return void refused(res, check);
+      const pr = proposals().propose({ kind: 'team-area-add', host: k.host, team: k.team, department_id: areaId }, actor, now);
+      logged('area-add-propose', k, { area: areaId, proposal: pr.id }, actor.by);
+      return void res.status(202).json({ ok: true, proposed: true, proposal: { id: pr.id, status: 'pending', confirm_by_text: CONFIRM_BY['team-area-add'] } });
+    }
+    const r = teams().addArea(k, areaId, actor, now, areaOnly);
+    if (!r.ok) return void refused(res, r);
+    if (r.added) logged('area-add', k, { area: areaId }, actor.by);
+    res.status(r.added ? 201 : 200).json(r);
+  }));
+
+  app.post('/api/teams/areas/remove', { action: 'team.area-remove', kind: 'admin' }, route(async (req, res) => {
+    const actor = await admin(req, res);
+    if (!actor) return;
+    const b = bodyOf(req);
+    const k = teamKeyOf(b);
+    const field = b.area !== undefined ? 'area' : 'department';
+    const areaId = str(b[field], field, AREA_ID_RE, 48);
+    const r = teams().removeArea(k, areaId, actor, Date.now());
+    if (!r.ok) return void refused(res, r);
+    if (r.removed) logged('area-remove', k, { area: areaId }, actor.by);
+    res.json(r);
+  }));
+
+  app.post('/api/teams/areas/primary', { action: 'team.area-primary', kind: 'admin' }, route(async (req, res) => {
+    const actor = await admin(req, res);
+    if (!actor) return;
+    const b = bodyOf(req);
+    const k = teamKeyOf(b);
+    const field = b.area !== undefined ? 'area' : 'department';
+    const areaId = str(b[field], field, AREA_ID_RE, 48);
+    const now = Date.now();
+    if (!proposals().direct('team-area-add', actor, areaId, now)) {
+      return void res.status(403).json({ error: 'business_confirm_required', message: '切换主领域要属主、管理层或该领域的负责人操作' });
+    }
+    const r = teams().setPrimaryArea(k, areaId, actor, now);
+    if (!r.ok) return void refused(res, r);
+    if (r.changed) logged('area-primary', k, { area: areaId, before: r.before }, actor.by);
+    res.json(r);
   }));
 
   app.post('/api/teams/release', { action: 'team.release', kind: 'admin' }, route(async (req, res) => {

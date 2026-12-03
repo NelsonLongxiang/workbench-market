@@ -53,12 +53,17 @@ export function relationOf(subject: Subject, target: Target): RelationResult {
   let team: TeamKey | null = null;
   let seat: SeatKey | null = null;
   let departmentId = '';
+  let attachedIds: string[] = [];
   if ('department' in target) departmentId = target.department;
   else if ('team' in target) team = target.team;
   else { seat = seatKey(target.seat); team = { host: seat.host, team: seat.team }; }
   if (team) {
     const reg = teams().registration(team);
-    if (reg?.claimed) departmentId = reg.department_id;
+    if (reg?.claimed) {
+      departmentId = reg.department_id;
+      attachedIds = teams().attachedAreas(team).map((a) => a.area_id);
+      if (attachedIds.length === 0 && departmentId) attachedIds = [departmentId];
+    }
     display.team = { host: team.host, team: team.team, name: teamName(team.team) };
     display.leads = teams().leads(team).map((l) => ({ principal: l.principal, display_name: l.display_name }));
   }
@@ -73,7 +78,8 @@ export function relationOf(subject: Subject, target: Target): RelationResult {
 
   if ('principal' in subject) {
     const p = subject.principal;
-    if (departmentId) for (const r of deptRelations(p, departmentId)) rel.add(r);
+    const deptIds = attachedIds.length ? attachedIds : (departmentId ? [departmentId] : []);
+    for (const did of deptIds) for (const r of deptRelations(p, did)) rel.add(r);
     if (team && display.leads.some((l) => l.principal === p)) rel.add('team-lead');
     if (seat && display.owner?.principal === p) rel.add('seat-owner');
     if (team && !seat && teams().assignedTo(p).some((a) => a.host === team.host && a.team === team.team)) rel.add('seat-owner');
@@ -87,7 +93,8 @@ export function relationOf(subject: Subject, target: Target): RelationResult {
       const sameTeam = team ? team.host === sTeam.host && team.team === sTeam.team : false;
       if ('department' in target) {
         const reg = teams().registration(sTeam);
-        if (reg?.claimed && reg.department_id === target.department) rel.add('team-seat');
+        const sAreas = reg?.claimed ? teams().attachedAreas(sTeam).map((a) => a.area_id) : [];
+        if (reg?.claimed && (reg.department_id === target.department || sAreas.includes(target.department))) rel.add('team-seat');
       } else if (sameTeam) {
         rel.add('team-seat');
         if (inRoster.role === 'router') rel.add('router');
@@ -115,9 +122,13 @@ export function teamVisibleTo(v: { admin: boolean; principal: string | null; man
   if (!v.principal) return false;
   if (t.leads.some((l) => l.principal === v.principal)) return true;
   if (t.members.some((m) => m.assigned_to?.principal === v.principal)) return true;
-  if (t.department) {
-    const d = t.department.id;
-    if (svc<DepartmentService>('departments').of(v.principal).some((x) => x.id === d)) return true;
+  const areaIds = new Set<string>(t.areas?.map((a) => a.id) ?? []);
+  if (t.department) areaIds.add(t.department.id);
+  if (areaIds.size > 0) {
+    const myDepts = svc<DepartmentService>('departments').of(v.principal);
+    if (myDepts.some((x) => areaIds.has(x.id))) return true;
+    const myAreas = svc<GrantService>('grants').areasOf(v.principal);
+    if (myAreas.some((id) => areaIds.has(id))) return true;
   }
   return false;
 }
