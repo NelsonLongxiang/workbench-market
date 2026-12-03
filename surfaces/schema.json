@@ -351,6 +351,20 @@
       "note TEXT NOT NULL DEFAULT ''",
       "created_at INTEGER NOT NULL"
     ],
+    "bench_report_archives": [
+      "bench TEXT NOT NULL PK",
+      "report_id INTEGER NOT NULL PK",
+      "archived_by TEXT NOT NULL",
+      "archived_at INTEGER NOT NULL",
+      "reason TEXT NOT NULL DEFAULT ''"
+    ],
+    "bench_report_subject_names": [
+      "bench TEXT NOT NULL PK",
+      "subject TEXT NOT NULL PK",
+      "display_name TEXT NOT NULL",
+      "updated_by TEXT NOT NULL",
+      "updated_at INTEGER NOT NULL"
+    ],
     "bench_storage_fence": [
       "id INTEGER PK",
       "revision INTEGER NOT NULL"
@@ -1396,6 +1410,7 @@
     "idx_bench_mcp_grants_bench ON bench_mcp_grants: CREATE INDEX idx_bench_mcp_grants_bench ON bench_mcp_grants (bench, session_id)",
     "idx_bench_mcp_requests_bench ON bench_mcp_requests: CREATE INDEX idx_bench_mcp_requests_bench ON bench_mcp_requests (bench, id)",
     "idx_bench_mcp_requests_session ON bench_mcp_requests: CREATE INDEX idx_bench_mcp_requests_session ON bench_mcp_requests (session_id, created_at)",
+    "idx_bench_report_archives_bench ON bench_report_archives: CREATE INDEX idx_bench_report_archives_bench ON bench_report_archives (bench, archived_at)",
     "idx_bench_views_workbench ON bench_views: CREATE UNIQUE INDEX idx_bench_views_workbench ON bench_views (workbench_id) WHERE workbench_id IS NOT NULL",
     "idx_bindings_node ON bindings: CREATE INDEX idx_bindings_node ON bindings (agent_node, revoked_at)",
     "idx_bindings_target ON bindings: CREATE INDEX idx_bindings_target ON bindings (target_type, target_slug, revoked_at)",

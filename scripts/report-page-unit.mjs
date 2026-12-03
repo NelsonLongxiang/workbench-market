@@ -36,6 +36,7 @@ ok('并排：全部被更正（链头不在这批里）的维度不出；没有�
   const card = { dimension_id: 'quality', subject: 'item:7', report_id: 5, column_id: 'pending', corrected: false, producer: 'actor', producer_kind: 'ai', created_at: 1, moved_at: null, moved_by: null };
   const page = { columns: [{ id: 'pending', name: '待看', position: 0 }], cards: [card], updated_at: 100, can: { move: false, edit_columns: false }, names: { dimensions: {}, actors: {} } };
   ok('审阅读回必须具备列、报告身份、对应状态和明确能力，不把坏应答当空板', reviewPage(page)?.cards.length === 1 && reviewPage({ ...page, columns: [] }) === null && reviewPage({ ...page, can: {} }) === null && reviewPage({ ...page, cards: [{ ...card, column_id: 'missing' }] }) === null);
+  ok('#1245 审阅读回支持 archived_count 与归档卡片字段、保留 subject_name', reviewPage({ ...page, archived_count: 2, cards: [{ ...card, archived: true, subject_name: '合成中文对象' }] })?.archived_count === 2);
   ok('自定义状态名：去空白后唯一，1–12个Unicode字符；控制字符、空板和重复均拒绝', !columnProblem([{ name: ' 待看 ' }, { name: '审阅中' }]) && !!columnProblem([{ name: '同名' }, { name: ' 同名 ' }]) && !!columnProblem([{ name: 'x\n' }]) && !!columnProblem([]) && !columnProblem([{ name: '🙂'.repeat(12) }]) && !!columnProblem([{ name: '🙂'.repeat(13) }]));
   const filter = { subject: '', dimension: '', producer: '', disputed: true };
   ok('只看有异议依据正式统计，未知和零都不冒成有异议', filterReview([card], filter, {}).length === 0 && filterReview([card], filter, { 5: null }).length === 0 && filterReview([card], filter, { 5: { replies: 1, disputes: 1, mine: false, replacement: false } }).length === 1);

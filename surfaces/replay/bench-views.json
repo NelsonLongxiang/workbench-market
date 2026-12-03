@@ -33,6 +33,9 @@
     "POST /api/bench-views/:bench/reports/:dimension/binding/stop",
     "POST /api/bench-views/:bench/reports",
     "GET /api/bench-views/:bench/reports",
+    "GET /api/bench-views/:bench/report-subject-names",
+    "PUT /api/bench-views/:bench/report-subject-names",
+    "POST /api/bench-views/:bench/reports/:id/archive",
     "GET /api/bench-views/:bench/reports/:id",
     "GET /api/report-subjects/:subject",
     "POST /api/bench-views/:bench/reports/:id/responses",
@@ -4474,6 +4477,165 @@
               ]
             }
           }
+        },
+        {
+          "id": "subj-names-anon",
+          "route": "GET /api/bench-views/:bench/report-subject-names",
+          "class": "unauthorized",
+          "what": "台级对象显示名：未登录 401",
+          "request": { "method": "GET", "path": "/api/bench-views/demo/report-subject-names", "headers": { "x-forwarded-for": "198.51.100.7" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required" }
+          }
+        },
+        {
+          "id": "subj-names-get-bad",
+          "route": "GET /api/bench-views/:bench/report-subject-names",
+          "class": "invalid",
+          "what": "台级对象显示名读接口不收查询参数：400",
+          "request": { "method": "GET", "path": "/api/bench-views/demo/report-subject-names?bad=1", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "71", "etag": "W/\"47-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "对象显示名读取不收查询参数" }
+          }
+        },
+        {
+          "id": "subj-names-put-anon",
+          "route": "PUT /api/bench-views/:bench/report-subject-names",
+          "class": "unauthorized",
+          "what": "写台级对象显示名：未登录 401",
+          "request": { "method": "PUT", "path": "/api/bench-views/demo/report-subject-names", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": { "names": { "card:demo@replay": "合成展示名" } } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required" }
+          }
+        },
+        {
+          "id": "subj-names-put-bad",
+          "route": "PUT /api/bench-views/:bench/report-subject-names",
+          "class": "invalid",
+          "what": "对象键写法不对：400",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/report-subject-names",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "names": { "bad": "名称" } }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "58", "etag": "W/\"3a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "subject 写法不对：bad" }
+          }
+        },
+        {
+          "id": "subj-names-put-ok",
+          "route": "PUT /api/bench-views/:bench/report-subject-names",
+          "class": "normal",
+          "what": "设置台级对象显示名映射",
+          "vary": { "names.0.updated_at": 60000 },
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/report-subject-names",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "names": { "card:demo@replay": "合成展示名" } }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "162", "etag": "W/\"a2-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "ok": true, "updated": 1, "deleted": 0, "names": [{ "subject": "card:demo@replay", "display_name": "合成展示名", "updated_by": "user:alpha", "updated_at": 1893456000000 }] }
+          }
+        },
+        {
+          "id": "subj-names-get-ok",
+          "route": "GET /api/bench-views/:bench/report-subject-names",
+          "class": "normal",
+          "what": "读回台级对象显示名映射",
+          "vary": { "names.0.updated_at": 60000 },
+          "request": { "method": "GET", "path": "/api/bench-views/demo/report-subject-names", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "143", "etag": "W/\"8f-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "bench": "demo", "names": [{ "subject": "card:demo@replay", "display_name": "合成展示名", "updated_by": "user:alpha", "updated_at": 1893456000000 }] }
+          }
+        },
+        {
+          "id": "subj-names-clear",
+          "what": "清回对象显示名映射，保持后续步骤原样",
+          "compare": "status",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/report-subject-names",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "names": { "card:demo@replay": null } }
+          },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "rep-archive-anon",
+          "route": "POST /api/bench-views/:bench/reports/:id/archive",
+          "class": "unauthorized",
+          "what": "报告归档：未登录 401",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/reports/{{rid}}/archive", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": { "archived": true } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required" }
+          }
+        },
+        {
+          "id": "rep-archive-bad",
+          "route": "POST /api/bench-views/:bench/reports/:id/archive",
+          "class": "invalid",
+          "what": "archived 非布尔：400",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/reports/{{rid}}/archive", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "62", "etag": "W/\"3e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "archived 须为 true 或 false" }
+          }
+        },
+        {
+          "id": "rep-archive-ok",
+          "route": "POST /api/bench-views/:bench/reports/:id/archive",
+          "class": "normal",
+          "what": "标为历史归档",
+          "vary": { "archived_at": 60000 },
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/demo/reports/{{rid}}/archive",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "archived": true, "reason": "合成归档" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "135", "etag": "W/\"87-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "ok": true, "report_id": 1, "archived": true, "changed": true, "archived_at": 1893456000000, "archived_by": "user:alpha", "reason": "合成归档" }
+          }
+        },
+        {
+          "id": "rep-unarchive-cleanup",
+          "what": "恢复现行，保持后续步骤原样",
+          "compare": "status",
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/demo/reports/{{rid}}/archive",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "archived": false }
+          },
+          "response": { "status": 200 }
         },
         {
           "id": "rep-get-anon",

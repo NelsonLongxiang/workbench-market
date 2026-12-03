@@ -10,6 +10,7 @@
  *     这条论断就有未处理的反驳。AI 的回应不算。状态由此算出，不存。
  */
 import { svc } from '../context.ts';
+import { db } from '../db.ts';
 import { BenchError } from '../bench-query.ts';
 import { getBench, type BenchEntry } from './bench-registry.ts';
 import type { BenchStore } from './bench-store.ts';
@@ -27,7 +28,106 @@ const dims = () => svc<ReportDimensionService>('reportDimensions');
 export const SUBJECT_RE = /^[a-z][a-z0-9-]{0,15}:[^\s]{1,200}$/;
 const DIM_RE = /^[a-z][a-z0-9-]{0,47}$/;
 const CLAIM_KEY_RE = /^[a-z][a-z0-9-]{0,31}-[1-9][0-9]{0,2}$/;
+const SUBJECT_NAME_MAX = 120;
+const SUBJECT_NAME_BATCH_MAX = 500;
+const ARCHIVE_REASON_MAX = 500;
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f]/;
 type Row = Record<string, unknown>;
+
+export type ReportArchiveFilter = 'active' | 'archived' | 'all';
+export type SubjectNameEntry = { subject: string; display_name: string; updated_by: string; updated_at: number };
+export type ReportArchiveRow = { report_id: number; archived_by: string; archived_at: number; reason: string };
+
+/** 清单/看板的归档筛选参数：缺省 active（只看现行），可选 archived（只看历史归档）或 all（全部） */
+export function archiveFilterOf(raw: unknown): ReportArchiveFilter {
+  if (raw === undefined || raw === '') return 'active';
+  if (raw === 'active' || raw === 'archived' || raw === 'all') return raw;
+  throw new BenchError('invalid', 'archived 只收 active、archived 或 all');
+}
+
+/** 台级对象显示名映射列表（#1245） */
+export function listSubjectNames(bench: string): SubjectNameEntry[] {
+  return (db.prepare('SELECT subject, display_name, updated_by, updated_at FROM bench_report_subject_names WHERE bench = ? ORDER BY subject').all(bench) as SubjectNameEntry[])
+    .map((r) => ({ subject: String(r.subject), display_name: String(r.display_name), updated_by: String(r.updated_by), updated_at: Number(r.updated_at) }));
+}
+export function subjectNameMap(bench: string): Map<string, string> {
+  return new Map(listSubjectNames(bench).map((r) => [r.subject, r.display_name]));
+}
+export function subjectNameOf(bench: string, subject: string): string | undefined {
+  const r = db.prepare('SELECT display_name FROM bench_report_subject_names WHERE bench = ? AND subject = ?').get(bench, subject) as { display_name: string } | undefined;
+  return r?.display_name || undefined;
+}
+/** 批量写入或清除台级对象显示名映射（值为 null 或空串时删除该条映射，不修改任何冻结报告） */
+export function upsertSubjectNames(bench: string, body: unknown, actor: string, now: number): { updated: number; deleted: number; names: SubjectNameEntry[] } {
+  const b = onlyKeys(body, ['names'], '{ names: Record<string, string | null> }');
+  if (!b.names || typeof b.names !== 'object' || Array.isArray(b.names)) throw new BenchError('invalid', 'names 须为对象（键为对象标识，值为显示名或 null）');
+  const entries = Object.entries(b.names as Record<string, unknown>);
+  if (!entries.length) throw new BenchError('invalid', 'names 不能为空');
+  if (entries.length > SUBJECT_NAME_BATCH_MAX) throw new BenchError('invalid', `单次最多提交 ${SUBJECT_NAME_BATCH_MAX} 条对象显示名`);
+  const ops: { subject: string; display_name: string | null }[] = [];
+  for (const [subject, raw] of entries) {
+    if (!SUBJECT_RE.test(subject)) throw new BenchError('invalid', `subject 写法不对：${subject.slice(0, 60)}`);
+    if (raw === null) { ops.push({ subject, display_name: null }); continue; }
+    if (typeof raw !== 'string') throw new BenchError('invalid', `对象 ${subject} 的显示名须为文字或 null`);
+    const trimmed = raw.trim();
+    if (!trimmed) { ops.push({ subject, display_name: null }); continue; }
+    if ([...trimmed].length > SUBJECT_NAME_MAX || CONTROL_CHAR_RE.test(raw)) {
+      throw new BenchError('invalid', `显示名须为 1～${SUBJECT_NAME_MAX} 个字符且不含控制字符`);
+    }
+    ops.push({ subject, display_name: trimmed });
+  }
+  const by = actor.slice(0, 256);
+  let updated = 0, deleted = 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const up = db.prepare(`INSERT INTO bench_report_subject_names (bench, subject, display_name, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (bench, subject) DO UPDATE SET display_name = excluded.display_name, updated_by = excluded.updated_by, updated_at = excluded.updated_at`);
+    const del = db.prepare('DELETE FROM bench_report_subject_names WHERE bench = ? AND subject = ?');
+    for (const op of ops) {
+      if (op.display_name === null) deleted += Number(del.run(bench, op.subject).changes);
+      else { up.run(bench, op.subject, op.display_name, by, now); updated++; }
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch { /* noop */ }
+    throw e;
+  }
+  return { updated, deleted, names: listSubjectNames(bench) };
+}
+
+/** 台内已标为历史归档的报告映射（#1245） */
+export function archivedMap(bench: string): Map<number, ReportArchiveRow> {
+  const rows = db.prepare('SELECT report_id, archived_by, archived_at, reason FROM bench_report_archives WHERE bench = ?').all(bench) as ReportArchiveRow[];
+  return new Map(rows.map((r) => [Number(r.report_id), { report_id: Number(r.report_id), archived_by: String(r.archived_by), archived_at: Number(r.archived_at), reason: String(r.reason ?? '') }]));
+}
+export function archiveOf(bench: string, reportId: number): ReportArchiveRow | null {
+  const r = db.prepare('SELECT report_id, archived_by, archived_at, reason FROM bench_report_archives WHERE bench = ? AND report_id = ?').get(bench, reportId) as ReportArchiveRow | undefined;
+  return r ? { report_id: Number(r.report_id), archived_by: String(r.archived_by), archived_at: Number(r.archived_at), reason: String(r.reason ?? '') } : null;
+}
+/** 标为历史归档或恢复为现行（不改冻结报告正文、摘要和只增表） */
+export async function setReportArchive(s: BenchStore, idIn: unknown, body: unknown, actor: string, now: number) {
+  const b = onlyKeys(body, ['archived', 'reason'], '{ archived: boolean, reason? }');
+  if (typeof b.archived !== 'boolean') throw new BenchError('invalid', 'archived 须为 true 或 false');
+  let reason = '';
+  if (b.reason !== undefined) {
+    if (typeof b.reason !== 'string' || [...b.reason.trim()].length > ARCHIVE_REASON_MAX || CONTROL_CHAR_RE.test(b.reason)) {
+      throw new BenchError('invalid', `reason 最多 ${ARCHIVE_REASON_MAX} 个字符且不含控制字符`);
+    }
+    reason = b.reason.trim();
+  }
+  const id = posInt(idIn);
+  const existing = id === undefined ? null : await s.reportGet(id);
+  if (!existing) throw new BenchError('not_found', '没有这份报告');
+  const by = actor.slice(0, 256);
+  if (b.archived) {
+    const cur = archiveOf(s.slug, id!);
+    if (cur) return { ok: true as const, report_id: id!, archived: true as const, changed: false, archived_at: cur.archived_at, archived_by: cur.archived_by, ...(cur.reason ? { reason: cur.reason } : {}) };
+    db.prepare('INSERT INTO bench_report_archives (bench, report_id, archived_by, archived_at, reason) VALUES (?, ?, ?, ?, ?)').run(s.slug, id!, by, now, reason);
+    return { ok: true as const, report_id: id!, archived: true as const, changed: true, archived_at: now, archived_by: by, ...(reason ? { reason } : {}) };
+  }
+  const changed = Number(db.prepare('DELETE FROM bench_report_archives WHERE bench = ? AND report_id = ?').run(s.slug, id!).changes) > 0;
+  return { ok: true as const, report_id: id!, archived: false as const, changed };
+}
 
 /** 调用方的身份算 AI 还是人：只有主体表里 kind 为 person 的是人；席位、MCP 会话、应用、节点、系统、内置、查不到的都是 AI（report-compile.ts 的 actorKindOf，#930 统筹验收） */
 export const kindOf = (actor: string): 'human' | 'ai' => actorKindOf((svc<PrincipalService>('principals').get(actor) as { kind?: string } | null)?.kind);
@@ -226,13 +326,28 @@ export async function generateReport(bench: BenchEntry, s: BenchStore, body: unk
   return { report: { id, ...row, inputs, body: frozen.body, sources: frozen.sources }, claims: frozen.claims };
 }
 
-/** 清单（不带成品正文），可按维度、事物筛 */
-export async function listReports(s: BenchStore, q: { dimension?: unknown; subject?: unknown; limit?: number }) {
+/** 清单（不带成品正文），可按维度、事物、归档状态（缺省 active 现行）筛 */
+export async function listReports(s: BenchStore, q: { dimension?: unknown; subject?: unknown; limit?: number; archived?: unknown }) {
   const dimension = typeof q.dimension === 'string' && q.dimension ? q.dimension : undefined;
   const subject = typeof q.subject === 'string' && q.subject ? q.subject : undefined;
   if (dimension !== undefined && !DIM_RE.test(dimension)) throw new BenchError('invalid', 'dimension 要是报告维度的标识');
   if (subject !== undefined && !SUBJECT_RE.test(subject)) throw new BenchError('invalid', 'subject 要写成「种类:标识」');
-  const reports = await s.reportList({ dimension, subject, limit: q.limit });
+  const archMode = archiveFilterOf(q.archived);
+  const archMap = archivedMap(s.slug);
+  const subjMap = subjectNameMap(s.slug);
+  const fetchLimit = archMode !== 'all' && archMap.size > 0 ? Math.min(200, Math.max(q.limit ?? 50, 50) + archMap.size) : q.limit;
+  const raw = await s.reportList({ dimension, subject, limit: fetchLimit });
+  const filtered = raw.filter((r) => (archMode === 'all' ? true : archMode === 'archived' ? archMap.has(r.id) : !archMap.has(r.id)));
+  const lim = q.limit === undefined ? 50 : Math.max(1, Math.min(200, Math.floor(q.limit) || 50));
+  const reports = filtered.slice(0, lim).map((r) => {
+    const fallbackName = r.subject_name ?? subjMap.get(r.subject);
+    const arch = archMap.get(r.id);
+    return {
+      ...r,
+      ...(fallbackName ? { subject_name: fallbackName } : {}),
+      ...(arch ? { archived: true as const, archived_at: arch.archived_at, archived_by: arch.archived_by, ...(arch.reason ? { archive_reason: arch.reason } : {}) } : {}),
+    };
+  });
   // 给人看的名字（#937）：维度标题、产出方的显示名；取不到是 null
   const bench = getBench(s.slug);
   const names = { dimensions: Object.fromEntries([...new Set(reports.map((r) => r.dimension_id))].map((d) => [d, dimensionName(d)])),
@@ -290,10 +405,16 @@ export async function readReport(s: BenchStore, idIn: unknown, actor?: string) {
     }),
   };
   const input = JSON.parse(inputs);
-  const subjectName = reportSubjectName(input);
+  const subjectName = reportSubjectName(input) ?? subjectNameOf(s.slug, meta.subject);
+  const arch = archiveOf(s.slug, r.report.id);
   return {
     names,
-    report: { ...meta, ...(subjectName ? { subject_name: subjectName } : {}), inputs: input, body: JSON.parse(body), sources: srcs, superseded_by: supersededBy },
+    report: {
+      ...meta,
+      ...(subjectName ? { subject_name: subjectName } : {}),
+      ...(arch ? { archived: true as const, archived_at: arch.archived_at, archived_by: arch.archived_by, ...(arch.reason ? { archive_reason: arch.reason } : {}) } : {}),
+      inputs: input, body: JSON.parse(body), sources: srcs, superseded_by: supersededBy,
+    },
     claims, responses: whole, gate, template: { stances, claims: kinds },
     open_disputes: claims.filter((c) => c.open_dispute).length + (openWhole ? 1 : 0),
   };

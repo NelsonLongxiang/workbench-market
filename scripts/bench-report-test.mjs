@@ -1597,13 +1597,74 @@ try {
     const blind = await moving({ ...mv(), from_column: newFirst.json.columns[0].id, to_column: newFirst.json.columns[0].id }, noRights);
     check(revokedReader.status === 200 && blind.status === 403 && !(await board(noRights)).json?.cards,
       'B14c 仍能回应但读权已收回：移动和看板都403，不以can.respond绕读权限');
+    // ---------- #1245 台级对象显示名映射 + 历史归档（不重生成、不改冻结报告正文） ----------
+    const oldSubj = 'item:legacy-no-name';
+    const ownNameSubj = 'item:has-own-name';
+    const rOld = await gen(boss, G({ subject: oldSubj, claims: [{ kind: 'conclusion', text: '合成旧报告无对象名' }] }));
+    const rOwn = await gen(boss, G({ subject: ownNameSubj, inputs: { ...INPUTS, fields: { ...INPUTS.fields, subject_name: '报告自有名称' } }, claims: [{ kind: 'conclusion', text: '合成新报告自有对象名' }] }));
+    const oldId = rOld.json?.report?.id;
+    const ownId = rOwn.json?.report?.id;
+    const oldShaBefore = rOld.json?.report?.content_sha256;
+    // B16：台级对象显示名映射（兜底旧报告、不覆盖自有 subject_name、不改冻结摘要）
+    const badMap = await bv(boss, 'PUT', '/synth-orders/report-subject-names', { names: { bad_key: '非法键' } });
+    const putMap = await bv(boss, 'PUT', '/synth-orders/report-subject-names', { names: { [oldSubj]: '合成旧报告中文名', [ownNameSubj]: '台级不应覆盖自有名' } });
+    const getMap = await bv(boss, 'GET', '/synth-orders/report-subject-names');
+    const listMapped = await bv(boss, 'GET', '/synth-orders/reports');
+    const readOld = await bv(boss, 'GET', `/synth-orders/reports/${oldId}`);
+    const readOwn = await bv(boss, 'GET', `/synth-orders/reports/${ownId}`);
+    const boardMapped = await board();
+    const crossMapped = await srv.call('GET', `/api/report-subjects/${encodeURIComponent(oldSubj)}`, boss);
+    check(rOld.status === 201 && rOwn.status === 201 && badMap.status === 400 && putMap.status === 200 && putMap.json?.updated === 2
+        && getMap.status === 200 && getMap.json?.names?.length === 2
+        && listMapped.json?.reports?.find(x => x.id === oldId)?.subject_name === '合成旧报告中文名'
+        && listMapped.json?.reports?.find(x => x.id === ownId)?.subject_name === '报告自有名称'
+        && readOld.json?.report?.subject_name === '合成旧报告中文名'
+        && readOld.json?.report?.content_sha256 === oldShaBefore
+        && readOwn.json?.report?.subject_name === '报告自有名称'
+        && boardMapped.json?.cards?.find(c => c.report_id === oldId)?.subject_name === '合成旧报告中文名'
+        && crossMapped.json?.benches?.[0]?.reports?.find(x => x.id === oldId)?.subject_name === '合成旧报告中文名',
+      'B16（#1245）台级对象显示名映射：旧报告在清单/详情/审阅看板/跨台视图均显示中文名，不改冻结哈希，也不覆盖报告自有 subject_name',
+      { badMap: badMap.status, putMap: putMap.json, oldRead: readOld.json?.report?.subject_name, ownRead: readOwn.json?.report?.subject_name });
+    // B17：历史归档——默认清单与审阅看板只列现行，archived=archived 只列归档（含中文名），详情直达照旧可读，不改冻结报告
+    const archBad = await bv(boss, 'POST', `/synth-orders/reports/${oldId}/archive`, {});
+    const archMissing = await bv(boss, 'POST', '/synth-orders/reports/999999/archive', { archived: true });
+    const archOk = await bv(boss, 'POST', `/synth-orders/reports/${oldId}/archive`, { archived: true, reason: '合成历史批次' });
+    const archIdem = await bv(boss, 'POST', `/synth-orders/reports/${oldId}/archive`, { archived: true });
+    const listDefault = await bv(boss, 'GET', '/synth-orders/reports');
+    const listArch = await bv(boss, 'GET', '/synth-orders/reports?archived=archived');
+    const listAll = await bv(boss, 'GET', '/synth-orders/reports?archived=all');
+    const listBadArch = await bv(boss, 'GET', '/synth-orders/reports?archived=bogus');
+    const boardDefault = await board();
+    const boardArch = await bv(boss, 'GET', root + '?archived=archived');
+    const readArchived = await bv(boss, 'GET', `/synth-orders/reports/${oldId}`);
+    check(archBad.status === 400 && archMissing.status === 404 && archOk.status === 200 && archOk.json?.changed === true
+        && archIdem.status === 200 && archIdem.json?.changed === false && listBadArch.status === 400
+        && !listDefault.json?.reports?.some(x => x.id === oldId) && listDefault.json?.reports?.some(x => x.id === ownId)
+        && listArch.json?.reports?.length === 1 && listArch.json.reports[0].id === oldId && listArch.json.reports[0].archived === true && listArch.json.reports[0].subject_name === '合成旧报告中文名'
+        && listAll.json?.reports?.some(x => x.id === oldId) && listAll.json?.reports?.some(x => x.id === ownId)
+        && !boardDefault.json?.cards?.some(c => c.report_id === oldId) && boardDefault.json?.archived_count === 1
+        && boardArch.json?.cards?.length === 1 && boardArch.json.cards[0].report_id === oldId && boardArch.json.cards[0].archived === true && boardArch.json.cards[0].subject_name === '合成旧报告中文名'
+        && readArchived.status === 200 && readArchived.json?.report?.archived === true && readArchived.json?.report?.content_sha256 === oldShaBefore,
+      'B17（#1245）历史归档：默认清单和审阅看板隐藏归档报告并给出 archived_count，archived=archived 展示归档与中文名，直达详情可读且冻结哈希不变',
+      { archOk: archOk.json, archCount: boardDefault.json?.archived_count, boardArch: boardArch.json?.cards?.length });
+    // B18：恢复现行与清除显示名映射
+    const unarch = await bv(boss, 'POST', `/synth-orders/reports/${oldId}/archive`, { archived: false });
+    const reArch = await bv(boss, 'POST', `/synth-orders/reports/${oldId}/archive`, { archived: true, reason: '合成保留验证重启持久' });
+    const listAfterUnarch = await bv(boss, 'GET', '/synth-orders/reports?archived=archived');
+    const clearOne = await bv(boss, 'PUT', '/synth-orders/report-subject-names', { names: { [ownNameSubj]: null } });
+    check(unarch.status === 200 && unarch.json?.changed === true && reArch.status === 200 && listAfterUnarch.json?.reports?.length === 1
+        && clearOne.status === 200 && clearOne.json?.deleted === 1,
+      'B18（#1245）支持恢复现行、再次归档与清除单条显示名映射', { unarch: unarch.json, clearOne: clearOne.json });
     const saved = (await board()).json;
     await srv.stop();
     const restart = await boot('on', { WM_BENCH_VIEWS: 'on' });
     const restartWho = { ...boss, headers: { ...REMOTE, origin: 'http://' + restart.host, 'sec-fetch-site': 'same-origin' } };
     const persisted = await restart.call('GET', '/api/bench-views' + root, restartWho);
+    const persistedArch = await restart.call('GET', '/api/bench-views' + root + '?archived=archived', restartWho);
     check(persisted.status === 200 && persisted.json.updated_at === saved.updated_at && JSON.stringify(persisted.json.columns) === JSON.stringify(saved.columns)
-        && persisted.json.cards.length === saved.cards.length, 'B15 重启后列与卡片持久，首次读不会重置默认值', persisted.status);
+        && persisted.json.cards.length === saved.cards.length && persisted.json.archived_count === 1
+        && persistedArch.status === 200 && persistedArch.json.cards.length === 1 && persistedArch.json.cards[0].subject_name === '合成旧报告中文名',
+      'B15 重启后列、卡片、历史归档与台级显示名映射均持久，首次读不会重置默认值', persisted.status);
   }
   db.close();
 } catch (e) {

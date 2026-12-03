@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Checkbox, Empty, Input, Modal, Select, Skeleton, Tag } from 'antd';
-import { getBenchReport, getReportReview, getReportReviewEvents, moveReportReview, saveReportReviewColumns,
-  type ReviewCard, type ReviewColumnDraft, type ReviewEvents, type ReviewPage } from '../api';
+import { archiveBenchReport, getBenchReport, getReportReview, getReportReviewEvents, getReportSubjectNames, moveReportReview, putReportSubjectNames, saveReportReviewColumns,
+  type ReportSubjectNameEntry, type ReviewCard, type ReviewColumnDraft, type ReviewEvents, type ReviewPage } from '../api';
 import { nameOr, timeText } from '../report-page-view';
 import { columnProblem, filterReview, reviewError, reviewPage, reviewStats, type ReviewStats } from '../report-review-view';
 
@@ -10,6 +10,7 @@ import { columnProblem, filterReview, reviewError, reviewPage, reviewStats, type
 export default function ReportReviewList({ cardId }: { cardId: string }) {
   const [query, setQuery] = useSearchParams();
   const board = query.get('display') === 'board', bySubject = query.get('group') === 'subject';
+  const archiveScope = query.get('archived') === 'archived' ? 'archived' : 'active';
   const [page, setPage] = useState<ReviewPage | null>(null);
   const [loading, setLoading] = useState(true), [error, setError] = useState('');
   const [notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null);
@@ -20,12 +21,13 @@ export default function ReportReviewList({ cardId }: { cardId: string }) {
   const [dragged, setDragged] = useState<number | null>(null), [target, setTarget] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [subject, setSubject] = useState(''), [dimension, setDimension] = useState(''), [producer, setProducer] = useState(''), [disputed, setDisputed] = useState(false);
+  const [nameEdit, setNameEdit] = useState<{ rows: { subject: string; display_name: string }[]; error: string } | null>(null);
   const load = useCallback(async () => {
     const generation = ++epoch.current;
     statsAbort.current?.abort();
     statsAbort.current = null;
     setLoading(true); setError('');
-    const [result, history] = await Promise.all([getReportReview(cardId), getReportReviewEvents(cardId)]);
+    const [result, history] = await Promise.all([getReportReview(cardId, archiveScope), getReportReviewEvents(cardId)]);
     if (epoch.current !== generation) return;
     const next = result.status === 200 ? reviewPage(result.body) : null;
     if (!next) {
@@ -50,9 +52,9 @@ export default function ReportReviewList({ cardId }: { cardId: string }) {
         setStats(cur => ({ ...cur, [card.report_id]: value }));
       }
     }));
-  }, [cardId]);
+  }, [cardId, archiveScope]);
   useEffect(() => { void load(); return () => { epoch.current++; statsAbort.current?.abort(); }; }, [load]);
-  const display = (key: string, value: string) => { const q = new URLSearchParams(query); q.set(key, value); setQuery(q); };
+  const display = (key: string, value: string) => { const q = new URLSearchParams(query); if (!value) q.delete(key); else q.set(key, value); setQuery(q); };
   const move = async (card: ReviewCard, column: string) => {
     if (writing.current || loading || !page?.can.move || (column === card.column_id && !card.corrected)) return;
     writing.current = true; setBusy(true); setDragged(null); setTarget(null);
@@ -60,6 +62,44 @@ export default function ReportReviewList({ cardId }: { cardId: string }) {
       const r = await moveReportReview(cardId, { dimension: card.dimension_id, subject: card.subject, report_id: card.report_id, from_column: card.column_id, to_column: column });
       setNotice({ text: r.status === 200 ? '审阅状态已保存' : reviewError(r.status, r.body), ok: r.status === 200 });
       await load();
+    } finally { writing.current = false; setBusy(false); }
+  };
+  const toggleArchive = async (card: ReviewCard, archived: boolean) => {
+    if (writing.current || loading || !page?.can.move) return;
+    writing.current = true; setBusy(true);
+    try {
+      const r = await archiveBenchReport(cardId, card.report_id, archived);
+      setNotice({ text: r.status === 200 ? (archived ? '已移入历史归档' : '已恢复到现行报告') : reviewError(r.status, r.body), ok: r.status === 200 });
+      await load();
+    } finally { writing.current = false; setBusy(false); }
+  };
+  const openSubjectNames = async () => {
+    if (!page?.can.edit_columns || busy) return;
+    setBusy(true);
+    try {
+      const r = await getReportSubjectNames(cardId);
+      const saved = r.status === 200 && Array.isArray((r.body as { names?: unknown })?.names)
+        ? (r.body as { names: ReportSubjectNameEntry[] }).names : [];
+      const bySubj = new Map<string, string>(saved.map((x) => [x.subject, x.display_name]));
+      for (const c of page.cards) if (!bySubj.has(c.subject)) bySubj.set(c.subject, '');
+      const rows = [...bySubj.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([s, d]) => ({ subject: s, display_name: d }));
+      setNameEdit({ rows, error: r.status === 200 ? '' : reviewError(r.status, r.body) });
+    } finally { setBusy(false); }
+  };
+  const saveSubjectNames = async () => {
+    if (!nameEdit || writing.current || !page?.can.edit_columns) return;
+    const payload: Record<string, string | null> = {};
+    for (const row of nameEdit.rows) {
+      const s = row.subject.trim();
+      if (!s) continue;
+      payload[s] = row.display_name.trim() || null;
+    }
+    if (!Object.keys(payload).length) { setNameEdit(null); return; }
+    writing.current = true; setBusy(true);
+    try {
+      const r = await putReportSubjectNames(cardId, payload);
+      if (r.status === 200) { setNameEdit(null); setNotice({ ok: true, text: '对象显示名已保存' }); await load(); }
+      else setNameEdit((cur) => cur && { ...cur, error: reviewError(r.status, r.body) });
     } finally { writing.current = false; setBusy(false); }
   };
   const [editing, setEditing] = useState<{ columns: ReviewColumnDraft[]; version: number } | null>(null), [editError, setEditError] = useState('');
@@ -98,11 +138,13 @@ export default function ReportReviewList({ cardId }: { cardId: string }) {
       {c.producer_kind === 'ai' ? <Tag color="purple">AI</Tag> : null}
       {bySubject && !board ? <Tag>{stateName(c.column_id)}</Tag> : null}
       {c.corrected ? <Tag color="warning">更正后待重看</Tag> : s?.replacement ? <Tag>更正版</Tag> : null}
+      {c.archived ? <Tag data-testid="review-archived-tag">历史归档</Tag> : null}
       {s?.disputes ? <Tag color="error">未处理反驳 {s.disputes}</Tag> : null}
       <span className="wm-rp-meta" data-testid="review-stats">{s === undefined ? '回应统计读取中' : s === null ? '回应统计未读到' : '回应 ' + s.replies + (s.mine ? ' · 我已回应' : ' · 我还没回应')}</span>
       {page.can.move ? <Select<string> size="small" className="wm-review-move" aria-label="移到审阅状态" placeholder="移到…" value={undefined} disabled={busy || loading}
         options={page.columns.filter(col => col.id !== c.column_id || c.corrected).map(col => ({ value: col.id, label: col.id === c.column_id ? col.name + '（确认已重看）' : col.name }))}
         onChange={id => void move(c, id)} data-testid="review-move" /> : null}
+      {page.can.move ? <Button size="small" disabled={busy || loading} onClick={() => void toggleArchive(c, !c.archived)} data-testid={c.archived ? 'review-unarchive' : 'review-archive'}>{c.archived ? '恢复现行' : '归档'}</Button> : null}
     </div>;
   };
   const group = (id: string, title: string, cards: ReviewCard[], status: boolean) => <section key={id} className={'wm-rp-group wm-review-group' + (target === id ? ' wm-review-drop' : '')}
@@ -114,18 +156,24 @@ export default function ReportReviewList({ cardId }: { cardId: string }) {
   </section>;
   return <div data-testid="report-review">
     <div className="wm-review-toolbar">
+      <div role="group" aria-label="报告范围">
+        <Button type={archiveScope === 'active' ? 'primary' : 'default'} onClick={() => display('archived', '')} data-testid="review-scope-active">现行</Button>
+        <Button type={archiveScope === 'archived' ? 'primary' : 'default'} onClick={() => display('archived', 'archived')} data-testid="review-scope-archived">历史归档{page.archived_count ? ` (${page.archived_count})` : ''}</Button>
+      </div>
       <div role="group" aria-label="报告呈现方式"><Button type={!board ? 'primary' : 'default'} onClick={() => display('display', 'list')} data-testid="review-list">清单</Button><Button type={board ? 'primary' : 'default'} onClick={() => display('display', 'board')} data-testid="review-board">看板</Button></div>
       <Select allowClear aria-label="事物" placeholder="全部事物" value={subject || undefined} options={options(subjects, subjectName)} onChange={v => setSubject(v ?? '')} />
       <Select allowClear aria-label="维度" placeholder="全部维度" value={dimension || undefined} options={options(dimensions, id => nameOr(page.names.dimensions[id]))} onChange={v => setDimension(v ?? '')} />
       <Select allowClear aria-label="产出方" placeholder="全部产出方" value={producer || undefined} options={options(producers, id => page.names.actors[id] || '未署名')} onChange={v => setProducer(v ?? '')} />
       <Checkbox checked={disputed} onChange={e => setDisputed(e.target.checked)} data-testid="review-disputed-filter">只看有异议</Checkbox>
-      {refresh}{page.can.edit_columns ? <Button disabled={busy || loading} onClick={() => { setEditError(''); setEditing({ columns: page.columns.map(({ id, name }) => ({ id, name })), version: page.updated_at }); }} data-testid="review-columns">设置状态</Button> : null}
+      {refresh}
+      {page.can.edit_columns ? <Button disabled={busy || loading} onClick={() => void openSubjectNames()} data-testid="review-subject-names-open">对象显示名</Button> : null}
+      {page.can.edit_columns ? <Button disabled={busy || loading} onClick={() => { setEditError(''); setEditing({ columns: page.columns.map(({ id, name }) => ({ id, name })), version: page.updated_at }); }} data-testid="review-columns">设置状态</Button> : null}
     </div>
     {!board ? <div className="wm-review-toolbar" role="group" aria-label="清单分组"><span className="wm-rp-meta">分组</span><Button type={!bySubject ? 'primary' : 'default'} size="small" onClick={() => display('group', 'status')} data-testid="review-by-status">按状态</Button><Button type={bySubject ? 'primary' : 'default'} size="small" onClick={() => display('group', 'subject')} data-testid="review-by-subject">按事物</Button></div> : null}
     <p className="wm-rp-meta">审阅状态在这个台上共享；移动只更新审阅进度，不算正式回应。</p>
     {notice ? <Alert type={notice.ok ? 'success' : 'warning'} showIcon message={notice.text} data-testid="review-notice" /> : null}
     {disputed && page.cards.some(c => !stats[c.report_id]) ? <p className="wm-rp-meta">部分报告的异议统计尚未读到，暂未纳入筛选；可刷新重试。</p> : null}
-    {!page.cards.length ? <div data-testid="report-page-empty"><Empty description="这个台上还没有报告" /></div> : !visible.length && bySubject && !board ? <Empty description="当前筛选下没有报告" /> : null}
+    {!page.cards.length ? <div data-testid="report-page-empty"><Empty description={archiveScope === 'archived' ? '还没有历史归档的报告' : '这个台上还没有报告'} /></div> : !visible.length && bySubject && !board ? <Empty description="当前筛选下没有报告" /> : null}
     <div className={board ? 'wm-review-board' : 'wm-rp-groups'} data-testid={board ? 'review-board-columns' : 'review-list-groups'} aria-busy={loading || busy}>
       {board || !bySubject ? page.columns.map(col => group(col.id, col.name, visible.filter(c => c.column_id === col.id), true))
         : [...new Set(visible.map(c => c.subject))].sort((a, b) => Math.max(...visible.filter(c => c.subject === b).map(c => c.created_at)) - Math.max(...visible.filter(c => c.subject === a).map(c => c.created_at))).map(s => group(s, subjectName(s), visible.filter(c => c.subject === s).sort((a, b) => a.dimension_id.localeCompare(b.dimension_id)), false))}
@@ -146,6 +194,21 @@ export default function ReportReviewList({ cardId }: { cardId: string }) {
         {editError ? <Alert type="error" showIcon message={editError} data-testid="review-columns-error" /> : null}
         {editError ? <Button disabled={busy || loading} onClick={() => { setEditing({ columns: page.columns.map(({ id, name }) => ({ id, name })), version: page.updated_at }); setEditError(''); }}>采用最新设置（放弃本次编辑）</Button> : null}
         <div className="wm-review-editor-actions"><Button disabled={busy} onClick={() => setEditing(null)}>取消</Button><Button type="primary" loading={busy} disabled={busy || loading || !page.can.edit_columns || !!columnProblem(editing.columns)} onClick={() => void save()} data-testid="review-save-columns">保存设置</Button></div>
+      </div> : null}
+    </Modal>
+    <Modal title="对象显示名映射" open={!!nameEdit} onCancel={() => { if (!busy) setNameEdit(null); }} footer={null} closable={!busy} maskClosable={!busy}>
+      {nameEdit ? <div data-testid="review-subject-names-modal">
+        <p>报告自身没有对象名称时，清单和页眉按此映射显示中文名（不改冻结报告正文）。留空保存即清除映射。</p>
+        {nameEdit.rows.map((r, i) => <div className="wm-review-column-row" key={i}>
+          <Input aria-label="对象键" placeholder="种类:标识" value={r.subject} disabled={busy} onChange={e => setNameEdit(cur => cur && { ...cur, rows: cur.rows.map((x, n) => n === i ? { ...x, subject: e.target.value } : x) })} />
+          <Input aria-label="中文显示名" placeholder="中文显示名（留空清除）" value={r.display_name} disabled={busy} onChange={e => setNameEdit(cur => cur && { ...cur, rows: cur.rows.map((x, n) => n === i ? { ...x, display_name: e.target.value } : x) })} />
+        </div>)}
+        <Button disabled={busy} onClick={() => setNameEdit(cur => cur && { ...cur, rows: [...cur.rows, { subject: '', display_name: '' }] })} data-testid="review-subject-names-add">新增一条</Button>
+        {nameEdit.error ? <Alert type="error" showIcon message={nameEdit.error} data-testid="review-subject-names-error" /> : null}
+        <div className="wm-review-editor-actions">
+          <Button disabled={busy} onClick={() => setNameEdit(null)}>取消</Button>
+          <Button type="primary" loading={busy} disabled={busy} onClick={() => void saveSubjectNames()} data-testid="review-subject-names-save">保存映射</Button>
+        </div>
       </div> : null}
     </Modal>
   </div>;

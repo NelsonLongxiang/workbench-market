@@ -2070,6 +2070,25 @@ CREATE TRIGGER IF NOT EXISTS report_template_owner_exemptions_no_delete BEFORE D
 CREATE TRIGGER IF NOT EXISTS report_template_owner_exemptions_no_replace BEFORE INSERT ON report_template_owner_exemptions
   WHEN EXISTS (SELECT 1 FROM report_template_owner_exemptions WHERE dimension_id = NEW.dimension_id AND version = NEW.version)
   BEGIN SELECT RAISE(ABORT, '属主豁免记录不能覆盖'); END;
+-- 台级报告对象显示名映射（#1245）：不重生成、不改冻结报告正文，报告无 inputs.fields.subject_name 时兜底显示中文名
+CREATE TABLE IF NOT EXISTS bench_report_subject_names (
+  bench TEXT NOT NULL CHECK (bench <> ''),
+  subject TEXT NOT NULL CHECK (subject <> ''),
+  display_name TEXT NOT NULL CHECK (display_name <> ''),
+  updated_by TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (bench, subject)
+);
+-- 报告历史归档标记（#1245）：不改冻结报告正文与摘要；默认清单与审阅看板只列现行报告，另有入口查看历史归档
+CREATE TABLE IF NOT EXISTS bench_report_archives (
+  bench TEXT NOT NULL CHECK (bench <> ''),
+  report_id INTEGER NOT NULL CHECK (report_id >= 1),
+  archived_by TEXT NOT NULL,
+  archived_at INTEGER NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (bench, report_id)
+);
+CREATE INDEX IF NOT EXISTS idx_bench_report_archives_bench ON bench_report_archives (bench, archived_at);
 `);
 /** 生效指针的守卫按版本认属主豁免（#1057）。旧库上要把 #1046 建的旧定义换掉：经 ensureTrigger 在事务里比了再换，多个进程同时启动也不撞 */
 export const REPORT_DIMENSIONS_ACTIVE_REVIEWED_SQL = `CREATE TRIGGER report_dimensions_active_reviewed BEFORE UPDATE OF active_version ON report_dimensions
