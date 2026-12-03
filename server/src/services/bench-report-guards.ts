@@ -133,12 +133,12 @@ export function normalizePostgresDefinition(sql: string, type: 'trigger' | 'inde
   let s = sql.replace(/\s+/g, ' ').trim().replace(/;$/, '');
   if (type === 'trigger') {
     s = s.replace(/^CREATE\s+(?:OR\s+REPLACE\s+)?TRIGGER\s+/i, 'CREATE TRIGGER ');
-    s = s.replace(/\bON\s+(?:"?[a-z_][a-z0-9_]*"?\.)?"?([a-z_][a-z0-9_]*)"?/i, 'ON $1');
-    s = s.replace(/\bEXECUTE\s+FUNCTION\s+(?:"?[a-z_][a-z0-9_]*"?\.)?"?([a-z_][a-z0-9_]*)"?\s*\(\s*\)/i, 'EXECUTE FUNCTION $1()');
+    s = s.replace(/\bON\s+(?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?([a-z_][a-z0-9_]*)"?/i, 'ON $1');
+    s = s.replace(/\bEXECUTE\s+FUNCTION\s+(?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?([a-z_][a-z0-9_]*)"?\s*\(\s*\)/i, 'EXECUTE FUNCTION $1()');
     return s;
   }
   s = s.replace(/^CREATE\s+UNIQUE\s+INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?/i, 'CREATE UNIQUE INDEX ');
-  s = s.replace(/\bON\s+(?:"?[a-z_][a-z0-9_]*"?\.)?"?([a-z_][a-z0-9_]*)"?/i, 'ON $1');
+  s = s.replace(/\bON\s+(?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?([a-z_][a-z0-9_]*)"?/i, 'ON $1');
   s = s.replace(/\s+USING\s+btree\s*\(/i, ' (');
   const where = /\s+WHERE\s+(.+)$/i.exec(s);
   if (where) s = `${s.slice(0, where.index)} WHERE ${unwrapOuterParens(where[1])}`;

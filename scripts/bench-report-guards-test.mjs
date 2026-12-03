@@ -211,16 +211,19 @@ try {
       && allFuncsBeforeTriggers,
     { declaredGuards: pgDeclaredGuards.length, declaredFuncs: pgDeclaredFuncs.length, usedFuncs: usedFuncs.size, allFuncsBeforeTriggers });
 
-  // C10: PostgreSQL 齐备目录（public schema 与自定义 schema + 带 schema 前缀函数 + ALWAYS 启用态）
+  // C10: PostgreSQL 齐备目录（public schema、自定义 schema 与带连字符的引号 schema + 带 schema 前缀函数 + ALWAYS 启用态）
   {
     const f1 = makePgCatalogFixture({ schema: 'public', withReports: true });
     const inv1 = await inspectPostgresReportGuards(f1.conn, pgContract);
     const f2 = makePgCatalogFixture({ schema: 'bench_tenant', withReports: true, qualifyFunc: true, enabledMode: 'A' });
     const inv2 = await inspectPostgresReportGuards(f2.conn, pgContract);
-    ok('C10 PostgreSQL 合成 pg_catalog 齐备库（public 与自定义 schema）：scope checked、15 条全部 present、仅发三条只读 SELECT',
+    const f3 = makePgCatalogFixture({ schema: '"bench-tenant-01"', withReports: true, qualifyFunc: true, enabledMode: 'O' });
+    const inv3 = await inspectPostgresReportGuards(f3.conn, pgContract);
+    ok('C10 PostgreSQL 合成 pg_catalog 齐备库（public、自定义与带连字符引号 schema）：scope checked、15 条全部 present、仅发三条只读 SELECT',
       inv1.engine === 'postgres' && inv1.scope === 'checked' && inv1.counts.present === 15 && f1.queries.length === 3
-        && inv2.scope === 'checked' && inv2.counts.present === 15 && f2.queries.length === 3,
-      { inv1: inv1.counts, inv2: inv2.counts, q1: f1.queries.length });
+        && inv2.scope === 'checked' && inv2.counts.present === 15 && f2.queries.length === 3
+        && inv3.scope === 'checked' && inv3.counts.present === 15 && f3.queries.length === 3,
+      { inv1: inv1.counts, inv2: inv2.counts, inv3: inv3.counts, q1: f1.queries.length });
   }
 
   // C11: PostgreSQL 没建报告表的台
@@ -299,6 +302,19 @@ try {
     ok('C13 PostgreSQL 索引换 USING hash 或去掉 WHERE 均判 definition-mismatch',
       idxSt.idx_bs_reports_supersedes === 'definition-mismatch' && idxSt.idx_bs_report_responses_supersedes === 'definition-mismatch',
       idxSt);
+
+    // 额外触发器反例：同 schema 下把触发器改绑到不同函数名（即使函数体相同也判不符）
+    const fnRename = makePgCatalogFixture({
+      mutate(s) {
+        const t = s.triggers.find((x) => x.name === 'bs_report_bindings_no_update');
+        t.func_name = 'evil_noop_update';
+        t.trigger_def = t.trigger_def.replace('bs_report_forbid_update()', 'evil_noop_update()');
+      },
+    });
+    const fnSt = statusOf(await inspectPostgresReportGuards(fnRename.conn, pgContract));
+    ok('C13 PostgreSQL 触发器改绑同名体不同名函数判 definition-mismatch',
+      fnSt.bs_report_bindings_no_update === 'definition-mismatch' && Object.values(fnSt).filter((v) => v === 'present').length === 14,
+      fnSt);
   }
 
   // C14: 跨方言防呆——SQLite 合同喂给 PG 核账绝不误报触发器 present
@@ -320,9 +336,10 @@ try {
     const pgInsertGuardsOk = pgTriggers
       .filter((g) => g.kind === 'no_replace' || g.kind === 'claims_frozen')
       .every((g) => /RAISE\s+EXCEPTION/.test(g.functionBody ?? '') && /\bRETURN\s+NEW\s*;/.test(g.functionBody ?? ''));
-    ok('C15 PostgreSQL DDL 不含 SQLite 专有语法，守护函数均含 RAISE EXCEPTION 且插入前守护正常路径返回 NEW',
-      noSqliteSyntax && pgUpdateDeleteOk && pgInsertGuardsOk,
-      { noSqliteSyntax, pgUpdateDeleteOk, pgInsertGuardsOk });
+    const allPgIdempotent = pgKit.reportSchema.every((s) => /^\s*CREATE\s+(?:OR\s+REPLACE\s+(?:FUNCTION|TRIGGER)|(?:TABLE|INDEX|UNIQUE\s+INDEX)\s+IF\s+NOT\s+EXISTS)\b/i.test(s));
+    ok('C15 PostgreSQL DDL 不含 SQLite 专有语法，全部语句幂等（IF NOT EXISTS / OR REPLACE），守护函数均含 RAISE EXCEPTION 且插入前守护正常路径返回 NEW',
+      noSqliteSyntax && allPgIdempotent && pgUpdateDeleteOk && pgInsertGuardsOk,
+      { noSqliteSyntax, allPgIdempotent, pgUpdateDeleteOk, pgInsertGuardsOk });
   }
 } catch (e) {
   fail++;
