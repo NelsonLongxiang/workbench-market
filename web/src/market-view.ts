@@ -252,7 +252,7 @@ export function viewTitles(status: number, body: unknown): string[] {
   if (status !== 200) return [];
   const views = (body as { view?: { content?: { views?: unknown } } | null } | null)?.view?.content?.views;
   if (!Array.isArray(views)) return [];
-  return views.flatMap((v) => (v && typeof v === 'object' && typeof (v as { title?: unknown }).title === 'string' && (v as { title: string }).title.trim() ? [(v as { title: string }).title.trim()] : []));
+  return views.flatMap((v) => (v && typeof v === 'object' && (v as { report_only?: unknown }).report_only !== true && typeof (v as { title?: unknown }).title === 'string' && (v as { title: string }).title.trim() ? [(v as { title: string }).title.trim()] : []));
 }
 
 /** 技能自己的页面（/market/skill/<标识>）：标识只在地址里，不写在页面的字上。上一版的「技能市场」总表（/skills）属主 2026-11-14 定了删掉 */

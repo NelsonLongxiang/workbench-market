@@ -1174,11 +1174,13 @@ export class BenchStoreCore {
    * 一个组件的查询出了错（参数的写法不对、取回的太多、引用的列后来被删了），只这一个组件带 error，别的照常；超时是整个这一次的，照常抛。
    * 整个视图取回的内容合计不超过一次查询的上限。全部在同一格里做完：各组件看到的是同一时刻的数据。
    */
-  renderView(opts: { view?: string; params?: Record<string, unknown>; version?: number; reports?: boolean } = {}) {
+  renderView(opts: { view?: string; params?: Record<string, unknown>; version?: number; reports?: boolean; includeReportOnly?: boolean } = {}) {
     return this.serial(async () => {
       if (!isObj(opts)) throw new BenchError('invalid', '参数须为对象');
       const { version, active, doc } = await this.viewDoc(opts.version);
-      const view = opts.view === undefined ? doc.views[0] : doc.views.find((x) => x.key === opts.view);
+      const view = opts.view === undefined
+        ? (doc.views.find((x) => x.report_only !== true) ?? doc.views[0])
+        : doc.views.find((x) => x.key === opts.view);
       if (!view) throw new BenchError('not_found', `没有视图 ${String(opts.view).slice(0, 40)}`);
       const own = await this.load(), given = isObj(opts.params) ? opts.params : {};
       const revision = await this.tableRevision(own);
@@ -1212,6 +1214,11 @@ export class BenchStoreCore {
       };
       const blocks: Record<string, unknown>[] = [];
       for (const b of view.blocks) {
+        // #1237：仅供报告取数的块在不要求展示取数块时不跑查询、不回数据，同时保留原数组序号（bN 与表单/表格索引不变）
+        if (b.report_only === true && opts.includeReportOnly === false) {
+          blocks.push({ type: b.type, report_only: true, ...(typeof b.key === 'string' ? { key: b.key } : {}) });
+          continue;
+        }
         if (b.type === 'filter-bar') {
           const fields: Record<string, unknown>[] = [];
           for (const f of b.fields as FilterField[]) {
@@ -1254,8 +1261,21 @@ export class BenchStoreCore {
         const q = b.query as Record<string, unknown>;
         b.table_context = { view: view.key, block: index, version, params, revision: tableDigest([revision, version, view.key, index, params, q]) };
       }
+      const allViewItems = doc.views.map((x) => ({ key: x.key, title: x.title, ...(x.report_only === true ? { report_only: true } : {}) }));
+      const publicViewItems = allViewItems.filter((x) => !x.report_only);
+      const outViews = opts.includeReportOnly === false && publicViewItems.length > 0 ? publicViewItems : allViewItems;
       // 变更游标（docs/task-graph-step1.md 第五节之六）：和 changeCursor 同一算法、在同一个排队槽里算，页面拿它和 /changes 的回答比
-      return { title: doc.title, version, active_version: active, views: doc.views.map((x) => ({ key: x.key, title: x.title })), view: { key: view.key, title: view.title }, filters, params, blocks, cursor: cursorOf(revision, active) };
+      return {
+        title: doc.title,
+        version,
+        active_version: active,
+        views: outViews,
+        view: { key: view.key, title: view.title, ...(view.report_only === true ? { report_only: true } : {}) },
+        filters,
+        params,
+        blocks,
+        cursor: cursorOf(revision, active),
+      };
     });
   }
   /**

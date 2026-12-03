@@ -296,19 +296,24 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     if (!bench || !(everywhere(actor, 'bench-store.view-get') || within(actor, 'bench-store.view-get', bench))) return none();
     let view: Awaited<ReturnType<BenchStore['getView']>>;
     try { view = await (await benchStore(bench.slug)).getView(); } catch (e) { return fail(res, e); }
-    const doc = view?.content as { title?: unknown; views?: { key: string; title: string }[] } | undefined;
+    const doc = view?.content as { title?: unknown; views?: { key: string; title: string; report_only?: boolean; blocks?: { report_only?: unknown }[] }[] } | undefined;
     if (!view || !Array.isArray(doc?.views) || !doc.views.length) return none();
     const rename = mayRename(actor);
+    const manageViews = may(actor, 'bench-store.view-put', bench);
+    const allViews = doc.views.map((v) => ({ key: v.key, title: v.title, ...(v.report_only === true ? { report_only: true } : {}) }));
+    const visibleViews = allViews.filter((v) => !v.report_only);
+    const hasReportOnly = doc.views.some((v) => v.report_only === true || (Array.isArray(v.blocks) && v.blocks.some((b) => !!b && typeof b === 'object' && b.report_only === true)));
     res.json({
       // card_title（卡片现在的名字）只给能改名的人：页面据此决定出不出「跟卡片同名」；不能改的人用不上，也不多给
       bench: { slug: bench.slug, title: bench.title, workbench_id: bench.workbench_id, ...(rename ? { card_title: cardTitle(bench.workbench_id) } : {}) },
       version: view.version,
       title: typeof doc.title === 'string' ? doc.title : bench.title,
-      default_view: doc.views[0].key,
-      views: doc.views.map((v) => ({ key: v.key, title: v.title })),
-      // 页面据此决定出不出「改名」按钮、「MCP 授权」入口和上面的批准驳回（#904）、「报告」按钮和报告上的回应框（报告第 1 步 PR D）；
+      default_view: (visibleViews[0] ?? allViews[0]).key,
+      views: manageViews ? allViews : (visibleViews.length > 0 ? visibleViews : allViews),
+      ...(hasReportOnly ? { has_report_only: true } : {}),
+      // 页面据此决定出不出「改名」按钮、「MCP 授权」入口和上面的批准驳回（#904）、「报告」按钮和报告上的回应框（报告第 1 步 PR D）、「显示全部（含取数块）」切换（#1237）；
       // 和对应接口是同一个判法（PUT /title、mayRename / may）
-      can: { rename, mcp: may(actor, 'bench-store.mcp-list', bench), mcp_decide: may(actor, 'bench-store.mcp-decide', bench), reports: may(actor, 'bench-store.report-read', bench), respond: may(actor, 'bench-store.report-respond', bench) },
+      can: { rename, mcp: may(actor, 'bench-store.mcp-list', bench), mcp_decide: may(actor, 'bench-store.mcp-decide', bench), reports: may(actor, 'bench-store.report-read', bench), respond: may(actor, 'bench-store.report-respond', bench), manage_views: manageViews },
     });
   }));
 
@@ -523,8 +528,8 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     try {
       // No request-supplied variable selectors: only saved view slots may cause reads.
       const invalidSelectors = Object.keys(req.query).some(k => k !== 'view' && k !== 'version' && !k.startsWith('p.'));
-      // 报告清单（系统数据集 _reports）只给能读本台报告的人（#1118 第 2 项）；别的组件照 render 权
-      const out = await renderBenchView(bench, await benchStore(bench.slug), { view: str(req.query.view), params, version: qint(req.query.version, 'version'), reports: may(actor, 'bench-store.report-read', bench) }, invalidSelectors);
+      // 报告清单（系统数据集 _reports）只给能读本台报告的人（#1118 第 2 项）；仅供报告取数的块仅对有台视图管理权的人返回数据（#1237）
+      const out = await renderBenchView(bench, await benchStore(bench.slug), { view: str(req.query.view), params, version: qint(req.query.version, 'version'), reports: may(actor, 'bench-store.report-read', bench), includeReportOnly: may(actor, 'bench-store.view-put', bench) }, invalidSelectors);
       const canSubmit = may(actor, 'bench-store.form-submit', bench);
       assertBenchBinding(bench); // Last synchronous gate: nothing may await between this and res.json.
       res.json({ ...out, blocks: (out.blocks ?? []).map((b) => (b?.type === 'form' ? { ...b, can_submit: canSubmit } : b)) });

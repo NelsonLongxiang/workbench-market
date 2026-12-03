@@ -20,7 +20,8 @@ const str = (v: unknown) => (typeof v === 'string' ? v : '');
 export interface BlockCtx { result: ViewResult | null; spanOf: Map<number, ReturnType<typeof layoutSpans>[number]>; props: BenchViewProps }
 export function renderBenchBlock(b: Block, i: number, c: BlockCtx) {
   const { result, spanOf } = c;
-  const { loading, onParams, onSubmit, formDisabledReason, frame, dense, hideFilters, tableBench, tableDisabled, filterValue, viewHref } = c.props;
+  const { loading, onParams, onSubmit, formDisabledReason, frame, dense, hideFilters, showReportOnly = false, tableBench, tableDisabled, filterValue, viewHref } = c.props;
+  if (b.report_only === true && !showReportOnly) return null;
 
   const common = { frame, title: b.title, span: spanOf.get(i) ?? snapSpan(b.span, b.type), loading, error: b.error ?? null, data: b.data ?? null };
   if (b.type === 'filter-bar') return hideFilters ? null : <FilterBar key={i} frame={frame} title={b.title} span={common.span} fields={(b.fields as FilterField[]) ?? []} value={filterValue ? filterBarValue((b.fields as FilterField[]) ?? [], filterValue) : result?.params ?? {}} valueLabels={b.value_labels} onChange={onParams} />;

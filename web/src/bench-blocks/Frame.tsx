@@ -4,10 +4,14 @@
  * 外框的类名沿用现有看板的（.wm-dash-card、.wm-span-N），放进 12 列栅格（DashGrid）里，宽度只取 3 / 4 / 6 / 12。
  */
 import { CopyAnchorButton, useBlockAnchor } from '../components/PageToc';
-import type { KeyboardEvent, ReactNode } from 'react';
-import { Alert, Empty, Skeleton } from 'antd';
+import { createContext, useContext, type KeyboardEvent, type ReactNode } from 'react';
+import { Alert, Empty, Skeleton, Tag } from 'antd';
 import dayjs from 'dayjs';
 import { errorText, isEmptyData, type BlockData, type BlockError } from './blocks-view';
+
+/** #1237 仅供报告取数的块在管理视图展示时带「仅供取数」标记 */
+export const BlockReportOnlyContext = createContext(false);
+export const useBlockReportOnly = () => useContext(BlockReportOnlyContext);
 
 export type BlockSpan = 3 | 4 | 6 | 12;
 export interface BlockFrameProps {
@@ -36,14 +40,17 @@ export function BlockFrame({ title, span = 6, extra, asOf, staleAfterMs, loading
   const stale = asOf != null && staleAfterMs != null && Date.now() - asOf > staleAfterMs;
   // #1099 块锚点：有锚点的块带 id；有标题行的放「复制本块链接」
   const anchor = useBlockAnchor();
+  const reportOnly = useBlockReportOnly();
   const copy = anchor && title && !smallTitle ? <CopyAnchorButton anchor={anchor} /> : null;
-  const head = (title && !smallTitle) || extra || stale;
+  const reportBadge = reportOnly ? <Tag data-testid="block-report-only">仅供取数</Tag> : null;
+  const head = (title && !smallTitle) || extra || stale || reportOnly;
   const onKey = (e: KeyboardEvent) => { if (onClick && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onClick(); } };
   const state = loading ? 'loading' : error ? 'error' : !skipEmpty && isEmptyData(data) ? 'empty' : 'ready';
   return (
     <section
       className={`${frame === 'none' ? 'wm-bb-bare' : 'wm-dash-card'} wm-bb wm-bb-${kind} wm-span-${span}${onClick ? ' wm-dash-clickable' : ''}`}
       data-span={span} data-bb={kind} data-bb-state={state} data-bb-frame={frame}
+      {...(reportOnly ? { 'data-report-only': 'true' } : {})}
       {...(anchor ? { id: anchor, 'data-anchor': anchor } : {})}
       {...(onClick ? { role: 'button', tabIndex: 0, 'aria-label': label, onClick, onKeyDown: onKey } : {})}
     >
@@ -51,6 +58,7 @@ export function BlockFrame({ title, span = 6, extra, asOf, staleAfterMs, loading
         <header className="wm-dash-card-head">
           <h3 className="wm-dash-card-title">{smallTitle ? null : title}{copy}</h3>
           <div className="wm-dash-card-extra">
+            {reportBadge}
             {stale && <span className="wm-dash-stale">数据截至 {dayjs(asOf).format('HH:mm')}</span>}
             {extra}
           </div>
