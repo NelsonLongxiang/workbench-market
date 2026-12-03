@@ -163,6 +163,8 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   const may = canBenchAction;
   /** 能不能改台名（#905）：PUT /title 拒不拒、入口给不给 can.rename，都只问这一处——页面的按钮和接口不会一个说能一个说不能 */
   const mayRename = (actor: JudgedActor): boolean => everywhere(actor, 'bench-store.bench-link');
+  const mayUseLifecycle = (actor: JudgedActor, action: string): boolean =>
+    actor.type === 'principal' && actor.kind === 'person' && actor.status === 'active' && everywhere(actor, action);
 
   benchMcpDecider = async (req, res, bench) => {
     if (!deps.on) { res.status(404).json({ error: 'bench_views_off' }); return null; }
@@ -308,7 +310,8 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
       views: doc.views.map((v) => ({ key: v.key, title: v.title })),
       // 页面据此决定出不出「改名」按钮、「MCP 授权」入口和上面的批准驳回（#904）、「报告」按钮和报告上的回应框（报告第 1 步 PR D）；
       // 和对应接口是同一个判法（PUT /title、mayRename / may）
-      can: { rename, mcp: may(actor, 'bench-store.mcp-list', bench), mcp_decide: may(actor, 'bench-store.mcp-decide', bench), reports: may(actor, 'bench-store.report-read', bench), respond: may(actor, 'bench-store.report-respond', bench) },
+      can: { rename, mcp: may(actor, 'bench-store.mcp-list', bench), mcp_decide: may(actor, 'bench-store.mcp-decide', bench), reports: may(actor, 'bench-store.report-read', bench), respond: may(actor, 'bench-store.report-respond', bench),
+        ...(req.query.include === 'dataset_lifecycle' ? { dataset_lifecycle: mayUseLifecycle(actor, 'bench-store.dataset-lifecycle-precheck') } : {}) },
     });
   }));
 
@@ -385,7 +388,7 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   const lifecycleActor = async (req: express.Request, res: express.Response, action: string): Promise<{ id: string } | null> => {
     const actor = await who(req, res);
     if (!actor) return null;
-    if (actor.type !== 'principal' || actor.kind !== 'person' || actor.status !== 'active' || !everywhere(actor, action)) return forbid(res);
+    if (actor.type !== 'principal' || !mayUseLifecycle(actor, action)) return forbid(res);
     return { id: actor.id };
   };
   const lifecyclePrecheck = (lifecycle: 'retire' | 'restore') => wrap(async (req, res) => {

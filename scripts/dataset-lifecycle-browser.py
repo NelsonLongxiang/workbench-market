@@ -29,6 +29,10 @@ with sync_playwright() as p:
 
     print('一、没授予的人')
     ctx, pg = page_as(cfg['session_beta'])
+    bench_url = f"{B}/use/{cfg['card_id']}"
+    pg.goto(bench_url)
+    expect(pg.get_by_test_id('bench-page-name')).to_be_visible()
+    check('部门范围可以看视图台，但看不到数据集管理入口', pg.get_by_test_id('bench-page-datasets').count() == 0)
     pg.goto(URL)
     err = pg.get_by_test_id('datasets-error')
     expect(err).to_be_visible()
@@ -38,7 +42,12 @@ with sync_playwright() as p:
 
     print('二、管理层看清单、被引用的阻断')
     ctx, pg = page_as(cfg['session_alpha'])
-    pg.goto(URL)
+    pg.goto(bench_url)
+    link = pg.get_by_role('link', name='数据集管理')
+    expect(link).to_have_attribute('href', f'/bench-datasets/{BENCH}')
+    link.click()
+    expect(pg).to_have_url(URL)
+    check('全局管理层从正常视图台入口到达同一台数据集管理页', True)
     active = pg.get_by_test_id('datasets-active'); retired = pg.get_by_test_id('datasets-retired')
     expect(active.get_by_test_id('dataset-retire')).to_have_count(2)
     check('两张表：在用有两个，已退役为空', retired.get_by_test_id('dataset-restore').count() == 0 and '没有已退役的数据集' in retired.inner_text())
