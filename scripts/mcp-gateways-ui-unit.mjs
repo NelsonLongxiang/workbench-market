@@ -47,6 +47,25 @@ ok('闲置判定：从未用过 -> never；19 天/30 天前 -> stale；3 天前 
   && sessionIdleState({ last_used_at: '2026-11-30 12:00:00', revoked_at: '' }, NOW) === 'none'
   && sessionIdleState({ last_used_at: '', revoked_at: '2026-11-01 00:00:00' }, NOW) === 'none');
 
+// 14 天临界：判定、汇总与用户看到的提醒须一致（旧 FAIL #1235）。
+for (const { label, elapsedMs, stale } of [
+  { label: '差 1 秒满 14 天', elapsedMs: 14 * 86_400_000 - 1000, stale: false },
+  { label: '恰满 14 天', elapsedMs: 14 * 86_400_000, stale: true },
+  { label: '超过 14 天 1 秒', elapsedMs: 14 * 86_400_000 + 1000, stale: true },
+]) {
+  const row = {
+    responsibility_kind: 'named', responsible_principal: 'user:boundary', revoked_at: '',
+    last_used_at: new Date(NOW - elapsedMs).toISOString(),
+  };
+  const summary = summarizeMcpSessions([row], NOW);
+  const message = sessionAttentionMessage(summary);
+  ok(`14 天边界：${label} 判定与提醒一致`,
+    sessionIdleState(row, NOW) === (stale ? 'stale' : 'none')
+    && summary.idleCount === (stale ? 1 : 0)
+    && summary.attentionCount === (stale ? 1 : 0)
+    && (stale ? message?.includes('1 个已满 14 天未使用或从未用过') : message === null));
+}
+
 // 统计与汇总（复现 #1221 典型场景：9 个有效会话全无责任人，其中 1 个月前 1 个、19 天前 1 个、从未用过 1 个，另加 1 个已吊销）
 const sample = [
   { responsibility_kind: 'legacy', responsible_principal: null, last_used_at: '2026-11-02 00:00:00', revoked_at: '' },
@@ -77,7 +96,7 @@ ok('行高亮：无责任人或闲置的有效会话高亮，正常负责且近�
 // 页头提醒文案
 const msg = sessionAttentionMessage(sum);
 ok('页头提醒文案：同时包含有效总数、无责任人数、长期未用数，且声明由管理员自行决定是否吊销',
-  typeof msg === 'string' && msg.includes('9 个有效会话') && msg.includes('9 个还没有责任人') && msg.includes('3 个超过 14 天未使用或从未用过') && msg.includes('由管理员自行决定'));
+  typeof msg === 'string' && msg.includes('9 个有效会话') && msg.includes('9 个还没有责任人') && msg.includes('3 个已满 14 天未使用或从未用过') && msg.includes('由管理员自行决定'));
 ok('全部正常时不显示提醒（返回 null）',
   sessionAttentionMessage({ activeCount: 3, noOwnerCount: 0, idleCount: 0, neverUsedCount: 0, staleCount: 0, attentionCount: 0 }) === null);
 

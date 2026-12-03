@@ -56,7 +56,7 @@ export function sessionNeedsOwner(session: McpSessionViewRow): boolean {
   return true;
 }
 
-/** 有效会话的闲置状态：never（从未用过）/ stale（超过 idleDays 天未用）/ none（正常或已吊销） */
+/** 有效会话的闲置状态：never（从未用过）/ stale（已满 idleDays 天未用）/ none（正常或已吊销） */
 export function sessionIdleState(
   session: McpSessionViewRow,
   nowMs = Date.now(),
@@ -116,6 +116,6 @@ export function sessionAttentionMessage(
   if (summary.noOwnerCount === 0 && summary.idleCount === 0) return null;
   const parts: string[] = [];
   if (summary.noOwnerCount > 0) parts.push(`${summary.noOwnerCount} 个还没有责任人`);
-  if (summary.idleCount > 0) parts.push(`${summary.idleCount} 个超过 ${idleDays} 天未使用或从未用过`);
+  if (summary.idleCount > 0) parts.push(`${summary.idleCount} 个已满 ${idleDays} 天未使用或从未用过`);
   return `当前 ${summary.activeCount} 个有效会话中，有 ${parts.join('、')}。是否绑定责任人或吊销由管理员自行决定，这里只做提醒。`;
 }
