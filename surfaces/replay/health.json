@@ -113,7 +113,10 @@
                 "outbox": { "receipts": { "counts": {}, "oldest_pending_s": null, "recent_delay_s": { "samples": 0, "median": null, "max": null } }, "events": { "counts": {} }, "followup_receipts": { "pending": 0, "max_attempts": 0 } },
                 "refused": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "counts": {} }
               },
-              "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null }
+              "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
+              "redis": "down",
+              "redis_configured": false,
+              "redis_last_error": null
             }
           }
         },
@@ -310,7 +313,10 @@
                 "outbox": { "receipts": { "counts": {}, "oldest_pending_s": null, "recent_delay_s": { "samples": 0, "median": null, "max": null } }, "events": { "counts": {} }, "followup_receipts": { "pending": 0, "max_attempts": 0 } },
                 "refused": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "counts": {} }
               },
-              "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null }
+              "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
+              "redis": "down",
+              "redis_configured": false,
+              "redis_last_error": null
             }
           }
         },
@@ -416,6 +422,9 @@
                 "roster": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "outcomes": {}, "sources": { "sources": 0, "stalest_received_at": null, "stale_15m": 0 } }
               },
               "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
+              "redis": "down",
+              "redis_configured": false,
+              "redis_last_error": null,
               "guard_would_deny": { "app_data_read": [], "sop_run_write": [] }
             }
           }
@@ -622,7 +631,10 @@
                 "outbox": { "receipts": { "counts": {}, "oldest_pending_s": null, "recent_delay_s": { "samples": 0, "median": null, "max": null } }, "events": { "counts": {} }, "followup_receipts": { "pending": 0, "max_attempts": 0 } },
                 "refused": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "counts": {} }
               },
-              "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null }
+              "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
+              "redis": "down",
+              "redis_configured": false,
+              "redis_last_error": null
             }
           }
         },
@@ -819,7 +831,10 @@
                 "outbox": { "receipts": { "counts": {}, "oldest_pending_s": null, "recent_delay_s": { "samples": 0, "median": null, "max": null } }, "events": { "counts": {} }, "followup_receipts": { "pending": 0, "max_attempts": 0 } },
                 "refused": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "counts": {} }
               },
-              "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null }
+              "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
+              "redis": "down",
+              "redis_configured": false,
+              "redis_last_error": null
             }
           }
         }
@@ -937,7 +952,10 @@
                 "outbox": { "receipts": { "counts": {}, "oldest_pending_s": null, "recent_delay_s": { "samples": 0, "median": null, "max": null } }, "events": { "counts": {} }, "followup_receipts": { "pending": 0, "max_attempts": 0 } },
                 "refused": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "counts": { "sig:absent": 2 } }
               },
-              "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null }
+              "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
+              "redis": "down",
+              "redis_configured": false,
+              "redis_last_error": null
             }
           }
         },

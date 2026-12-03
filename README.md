@@ -256,6 +256,8 @@ GET              /api/health                    存活：版本与运行时长�
 GET              /api/health/ready              就绪：含 LayerFS 探测（结果缓存 10 秒），不健康 503
 ```
 
+`GET /api/health` 的 Redis 观察项：`redis` 为 `ok`（现有客户端就绪）或 `down`；`redis_configured=false` 区分未配置的可选热层。`redis_last_error` 为 `null` 或本连接最近一次脱敏错误（`kind` 仅 `timeout` / `connection_error`，`at` 为 UTC），恢复后仍保留为历史。本项只读进程内状态，不等待、不重试，不改变 HTTP 状态码、顶层 `ok` 或 LayerFS 就绪判据。
+
 ### A2A P3 回执（评审席 network/a2a-receipt）
 
 派单 run 完成时向**绑定上人填的 `callback_url`** 投递回执（`[A2A receipt] task <id>` + 上游 `receipt.ts` 信封，outcome=completed、幂等键 `run-<id>-finished`）；

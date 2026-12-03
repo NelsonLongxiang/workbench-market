@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { App, Button, Card, Descriptions, Flex, Form, Input, InputNumber, Modal, Popconfirm, Radio, Space, Tag, Typography, Upload } from 'antd';
+import { Alert, App, Button, Card, Descriptions, Flex, Form, Input, InputNumber, Modal, Popconfirm, Radio, Space, Tag, Typography, Upload } from 'antd';
 import { DownloadOutlined, KeyOutlined, SaveOutlined, UploadOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { api } from '../api';
 import { aboutBuildInfo } from '../build-info';
+import { isPatrolOff, patrolDisabledNotice } from '../bench-link-view';
 import type { ExportPayload } from '../types';
 import WmPage from '../components/WmPage';
 import PersonalTokensCard from '../components/PersonalTokensCard';
@@ -105,11 +106,31 @@ export default function Settings() {
     }
   };
 
+  const patrolOff = isPatrolOff(settingsReq.data);
+  const patrolNotice = patrolDisabledNotice(settingsReq.data);
+
   return (
     <WmPage subTitle="个人令牌 · 健康巡检 · 导入导出 · 系统信息">
     <Flex vertical gap={16} align="flex-start" className="wm-w-full">
       <PersonalTokensCard />
-      <Card title="健康巡检" className="wm-w-full wm-max-w-640" styles={{ body: { paddingTop: 8 } }}>
+      <Card
+        title="健康巡检"
+        className="wm-w-full wm-max-w-640"
+        styles={{ body: { paddingTop: 12 } }}
+        extra={settingsReq.data ? (
+          patrolOff ? <Tag color="warning">定期巡检已关闭</Tag> : <Tag color="success">定期巡检已开启</Tag>
+        ) : null}
+      >
+        <Flex vertical gap={12} className="wm-w-full">
+          {patrolNotice && (
+            <Alert
+              type="warning"
+              showIcon
+              message="当前已关闭定期健康巡检"
+              description={patrolNotice}
+              data-testid="settings-patrol-off-notice"
+            />
+          )}
         <Form
           form={form}
           layout="vertical"
@@ -134,6 +155,7 @@ export default function Settings() {
             保存
           </Button>
         </Form>
+        </Flex>
       </Card>
 
       <Card title="数据备份 / 迁移" className="wm-w-full wm-max-w-640" styles={{ body: { paddingTop: 12 } }}>

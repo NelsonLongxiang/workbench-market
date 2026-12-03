@@ -35,6 +35,12 @@ const graphSpec = viewResultToSpec({ blocks: graphTypes.map((type) => ({ type, s
 assert.deepEqual(graphSpec.elements.grid.children.map((id) => graphSpec.elements[id]),
   graphTypes.map((type, index) => ({ type, props: { index }, children: [] })), '三种任务图保留原来的类型和序号');
 assert.deepEqual(viewResultToSpec(null).elements.grid.children, [], '空结果保留空网格');
+// #1237 仅供报告取数块：默认不进 spec 且不重新编号，showReportOnly=true 时原序原号出现
+{
+  const mixed = { blocks: [{ type: 'stat', title: '正式' }, { type: 'table', title: '取数', report_only: true }, { type: 'bar', title: '图表' }] };
+  assert.deepEqual(viewResultToSpec(mixed, false, false).elements.grid.children, ['b0', 'b2'], '默认隐藏 report_only 块且保留原序号');
+  assert.deepEqual(viewResultToSpec(mixed, false, true).elements.grid.children, ['b0', 'b1', 'b2'], 'showReportOnly=true 恢复显示 report_only 块');
+}
 
 // 报告预检工具只收台、维度和可选模板版本，且在目录里归 read。
 for (const name of ['report_dimension_get', 'report_template_get', 'report_binding_get']) {
@@ -118,7 +124,11 @@ const positives = {
 for (const t of BLOCK_TYPES) {
   assert.deepEqual(validateViewDoc(docOf([positives[t]]), datasets), [], `${t} 正例须过`);
   assert.deepEqual(validateViewDoc(docOf([{ ...positives[t], key: "stable-block" }]), datasets), [], `${t} 可用稳定 key`);
+  assert.deepEqual(validateViewDoc(docOf([{ ...positives[t], report_only: true }]), datasets), [], `${t} 可标 report_only`);
 }
+assert.deepEqual(validateViewDoc({ title: '契约台', views: [{ key: 'src', title: '报告取数', report_only: true, blocks: [positives.table] }] }, datasets), [], '页签可标 report_only');
+assert.ok(validateViewDoc({ title: '契约台', views: [{ key: 'src', title: '报告取数', report_only: 'yes', blocks: [positives.table] }] }, datasets).some(x => x.includes('report_only')), '页签 report_only 非布尔拒收');
+assert.ok(validateViewDoc(docOf([{ ...positives.table, report_only: 1 }]), datasets).some(x => x.includes('report_only')), '块 report_only 非布尔拒收');
 assert.ok(validateViewDoc(docOf([{ ...positives.table, key: "same" }, { ...positives.table, key: "same" }]), datasets).some(x => x.includes("重复")));
 assert.ok(validateViewDoc(docOf([{ ...positives.table, key: "../bad" }]), datasets).some(x => x.includes("key")));
 // 任务图的特征反例：聚合查询、写了 limit 或 offset、依赖或角色列不是文本、进度不是数值、缺角色列、done_values 没配状态列、方向不对
