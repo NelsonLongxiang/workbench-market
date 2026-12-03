@@ -395,7 +395,7 @@ export class RelationProposalService extends Service {
     } else {
       const parsed = parseClaimPayload(p.payload);
       if (parsed && (parsed.areas?.length || parsed.leads?.length)) {
-        const targetAreas = parsed.areas?.length ? parsed.areas : [{ id: p.department_id, primary: true }];
+        const targetAreas: string | NormalizedArea[] = parsed.areas?.length ? parsed.areas : p.department_id;
         r = teams().claim(k, targetAreas, actor, now, { areaOnly: parsed.areaOnly, leads: parsed.leads });
       } else {
         r = teams().claim(k, p.department_id, actor, now);

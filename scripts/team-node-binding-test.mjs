@@ -450,20 +450,60 @@ out.ok = 1;`);
     show({ coopDepts: coopMemberView.json?.departments?.length, outsiderDepts: outsiderView.json?.departments?.length, assignableIds, assign: assignCoopMember.status }));
 
   // 增减领域、换主领域、去掉最后一个领域被拒、事件记录 area-add / area-primary / area-remove
+  const evSeqBeforeAreaOps = Math.max(0, ...((await call('GET', q)).json?.events ?? []).map((e) => e.seq));
   const addExtra = await call('POST', '/api/teams/areas/add', { body: { host: H, team: TEAM, area: 'extra-area' } });
+  // 仅负责协作领域 coop-area 的 beta（即使持管理员口令）也不能单方面把主领域从 claim-fixture 切成 coop-area（需属主/管理层或同时负责原主领域与目标领域）
+  const betaHijackPrimary = await call('POST', '/api/teams/areas/primary', { session: SESSIONS.beta, headers: { ...REMOTE, 'x-admin-token': 'team-binding-synthetic-admin' }, body: { host: H, team: TEAM, area: 'coop-area' } });
+  // 旧式单字段认领兼容（#1249 评审阻断回归）：已挂多领域时，重放旧式 { department: 'claim-fixture' } 必须判 unchanged、保留所有协作领域且不新增事件
+  const evBeforeLegacySame = ((await call('GET', q)).json?.events ?? []).length;
+  const legacyReplaySame = await call('POST', '/api/teams/claim', { body: { host: H, team: TEAM, department: 'claim-fixture' } });
+  const afterLegacySame = await teamView();
+  const evAfterLegacySame = ((await call('GET', q)).json?.events ?? []).length;
+  check(legacyReplaySame.status === 200 && legacyReplaySame.json?.changed === false
+      && evAfterLegacySame === evBeforeLegacySame
+      && show(afterLegacySame?.areas?.map((a) => [a.id, a.primary])) === show([['claim-fixture', true], ['coop-area', false], ['extra-area', false]]),
+    '#1101 旧式单字段认领幂等：多领域团队重放同主领域 { department } 返回 changed:false、保留协作领域且不写多余事件',
+    show({ legacyReplaySame: legacyReplaySame.json, evDiff: evAfterLegacySame - evBeforeLegacySame, areas: afterLegacySame?.areas }));
+
+  // 旧式单字段切换主领域：仅替换主领域并保留既有协作领域，且记 department(含 removed) 与 area-remove(via: claim)
+  const aAltMain = await call('POST', '/api/areas', { body: { id: 'alt-main', name: '合成备选主领域' } });
+  const legacySwitchPrimary = await call('POST', '/api/teams/claim', { body: { host: H, team: TEAM, department: 'alt-main' } });
+  const afterLegacySwitch = await teamView();
+  const evAfterLegacySwitch = (await call('GET', q)).json?.events ?? [];
+  const legacySwitchDeptEv = [...evAfterLegacySwitch].reverse().find((e) => e.kind === 'department');
+  const legacySwitchRmEv = [...evAfterLegacySwitch].reverse().find((e) => e.kind === 'area-remove');
+  const legacySwitchBack = await call('POST', '/api/teams/claim', { body: { host: H, team: TEAM, department: 'claim-fixture' } });
+  check(aAltMain.status === 201 && legacySwitchPrimary.status === 200 && legacySwitchPrimary.json?.changed === true
+      && afterLegacySwitch?.department?.id === 'alt-main'
+      && show(afterLegacySwitch?.areas?.map((a) => [a.id, a.primary])) === show([['alt-main', true], ['coop-area', false], ['extra-area', false]])
+      && show(legacySwitchDeptEv?.detail?.removed) === show(['claim-fixture'])
+      && legacySwitchRmEv?.detail?.area === 'claim-fixture' && legacySwitchRmEv?.detail?.via === 'claim'
+      && legacySwitchBack.status === 200 && legacySwitchBack.json?.changed === true,
+    '#1101 旧式单字段换主：只换主领域并保留协作领域，同步 teams.department_id，并记录 department.removed 与 area-remove 事件',
+    show({ legacySwitchPrimary: legacySwitchPrimary.json, dept: afterLegacySwitch?.department, areas: afterLegacySwitch?.areas, deptEv: legacySwitchDeptEv?.detail, rmEv: legacySwitchRmEv?.detail }));
+
   const swPrimary = await call('POST', '/api/teams/areas/primary', { body: { host: H, team: TEAM, area: 'coop-area' } });
+  const afterSwPrimary = await teamView();
+  let dbDeptAfterSw = null;
+  {
+    const db7 = new DatabaseSync(join(d7, 'workbench-market.db'), { readOnly: true });
+    try { dbDeptAfterSw = db7.prepare('SELECT department_id FROM teams WHERE host = ? AND team = ?').get(H, TEAM)?.department_id ?? null; }
+    finally { db7.close(); }
+  }
   const rmPrimaryDenied = await call('POST', '/api/teams/areas/remove', { body: { host: H, team: TEAM, area: 'coop-area' } });
   const rmMain = await call('POST', '/api/teams/areas/remove', { body: { host: H, team: TEAM, area: 'claim-fixture' } });
   const rmExtra = await call('POST', '/api/teams/areas/remove', { body: { host: H, team: TEAM, area: 'extra-area' } });
   const rmLast = await call('POST', '/api/teams/areas/remove', { body: { host: H, team: TEAM, area: 'coop-area' } });
-  const areaEventKinds = ((await call('GET', q)).json?.events ?? []).map((e) => e.kind).filter((k) => k.startsWith('area-'));
-  check(addExtra.status === 201 && swPrimary.status === 200 && swPrimary.json?.changed === true
+  const areaEventKinds = ((await call('GET', q)).json?.events ?? []).filter((e) => e.seq > evSeqBeforeAreaOps).map((e) => e.kind).filter((k) => k.startsWith('area-'));
+  check(addExtra.status === 201 && betaHijackPrimary.status === 403 && betaHijackPrimary.json?.error === 'business_confirm_required'
+      && swPrimary.status === 200 && swPrimary.json?.changed === true
+      && afterSwPrimary?.department?.id === 'coop-area' && dbDeptAfterSw === 'coop-area'
       && rmPrimaryDenied.status === 409 && rmPrimaryDenied.json?.error === 'primary_area_cannot_remove'
       && rmMain.status === 200 && rmExtra.status === 200
       && rmLast.status === 409 && rmLast.json?.error === 'last_area'
-      && show(areaEventKinds) === show(['area-add', 'area-primary', 'area-remove', 'area-remove']),
-    '#1101 领域管理：添加协作、切换主领域、主领域直删拒（409）、移除协作、去掉最后一个领域拒（409 last_area），记录 area-add/area-primary/area-remove 事件',
-    show({ addExtra: addExtra.status, swPrimary: swPrimary.json, rmPrimaryDenied: rmPrimaryDenied.json, rmLast: rmLast.json, areaEventKinds }));
+      && show(areaEventKinds) === show(['area-add', 'area-remove', 'area-remove', 'area-primary', 'area-remove', 'area-remove']),
+    '#1101 领域管理：单协作领域负责人不可越权换主（403）、切主同步 teams.department_id、主领域直删拒（409）、去掉最后一个领域拒（409 last_area），事件序列完整',
+    show({ addExtra: addExtra.status, betaHijackPrimary: [betaHijackPrimary.status, betaHijackPrimary.json], swPrimary: swPrimary.json, dbDeptAfterSw, rmPrimaryDenied: rmPrimaryDenied.json, rmLast: rmLast.json, areaEventKinds }));
 
   // 整包提议一次确认：口令管理员（非属主）提交「双领域 + 双负责人」认领，只生成一条提议，属主确认一次后全部生效
   const rel1 = await call('POST', '/api/teams/release', { body: { host: H, team: TEAM } });
@@ -500,6 +540,109 @@ out.ok = 1;`);
       && (afterAreaApprove?.areas ?? []).some((a) => a.id === 'extra-area' && a.primary === false),
     '#1101 协作领域提议确认：非业务侧管理员添加协作领域记成提议，由该协作领域的负责人（beta）确认后生效',
     show({ areaAddProp: [areaAddProp.status, areaAddProp.json], betaApproveArea: betaApproveArea.status, areas: afterAreaApprove?.areas }));
+
+  // 3) 真实旧库迁移验证（覆盖未认领残值不回填、team_events / relation_proposals 整表重建保数据/高水位/只增触发器、二次启动幂等）
+  const legacyDir = join(OUT, 'legacy-1101');
+  mkdirSync(legacyDir, { recursive: true });
+  const legacyDbFile = join(legacyDir, 'workbench-market.db');
+  const ldb = new DatabaseSync(legacyDbFile);
+  ldb.exec(`
+    CREATE TABLE teams (
+      host TEXT NOT NULL CHECK (length(host) = 8),
+      team TEXT NOT NULL,
+      department_id TEXT NOT NULL DEFAULT '',
+      claimed INTEGER NOT NULL DEFAULT 0 CHECK (claimed IN (0, 1)),
+      claimed_by TEXT NOT NULL DEFAULT '',
+      claimed_at INTEGER,
+      updated_at INTEGER NOT NULL,
+      peer_root TEXT NOT NULL DEFAULT '',
+      key_fingerprint TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (host, team),
+      CHECK (claimed = 0 OR department_id <> '')
+    );
+    CREATE TABLE team_events (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      host TEXT NOT NULL,
+      team TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('claim','release','department','lead-add','lead-remove','assign','unassign')),
+      seat TEXT NOT NULL DEFAULT '',
+      seat_id TEXT NOT NULL DEFAULT '',
+      principal_id TEXT NOT NULL DEFAULT '',
+      detail TEXT NOT NULL DEFAULT '',
+      actor TEXT NOT NULL,
+      actor_principal TEXT,
+      at INTEGER NOT NULL,
+      peer_root TEXT NOT NULL DEFAULT '',
+      key_fingerprint TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX idx_team_events_team ON team_events (host, team, seq);
+    CREATE TRIGGER team_events_no_update BEFORE UPDATE ON team_events
+      BEGIN SELECT RAISE(ABORT, 'team_events 只增不改'); END;
+    CREATE TRIGGER team_events_no_delete BEFORE DELETE ON team_events
+      BEGIN SELECT RAISE(ABORT, 'team_events 只增不改'); END;
+    CREATE TRIGGER team_events_no_replace BEFORE INSERT ON team_events WHEN EXISTS (SELECT 1 FROM team_events WHERE seq = NEW.seq)
+      BEGIN SELECT RAISE(ABORT, 'team_events 只增不改'); END;
+    CREATE TABLE relation_proposals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind TEXT NOT NULL CHECK (kind IN ('dept-lead', 'team-lead', 'team-claim')),
+      department_id TEXT NOT NULL DEFAULT '',
+      host TEXT NOT NULL DEFAULT '',
+      team TEXT NOT NULL DEFAULT '',
+      principal_id TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+      proposed_by TEXT NOT NULL,
+      proposed_by_principal TEXT,
+      proposed_at INTEGER NOT NULL,
+      decided_by TEXT,
+      decided_by_principal TEXT,
+      decided_at INTEGER,
+      reason TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX idx_relation_proposals_status ON relation_proposals (status, id);
+  `);
+  ldb.prepare("INSERT INTO teams (host, team, department_id, claimed, claimed_by, claimed_at, updated_at, peer_root, key_fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run('11111111', 't-claimed-a', 'sales', 1, 'user:alpha', 1000, 1500, 'https://a.invalid', 'sha256:aaa');
+  ldb.prepare("INSERT INTO teams (host, team, department_id, claimed, claimed_by, claimed_at, updated_at, peer_root, key_fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run('11111111', 't-claimed-b', 'ops', 1, '', null, 2000, 'https://a.invalid', 'sha256:aaa');
+  // 未认领但 department_id 有残值：绝对不能回填进 team_areas
+  ldb.prepare("INSERT INTO teams (host, team, department_id, claimed, claimed_by, claimed_at, updated_at, peer_root, key_fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run('11111111', 't-unclaimed-stale', 'sales', 0, '', null, 2500, 'https://a.invalid', 'sha256:aaa');
+  for (let i = 1; i <= 3; i++) {
+    ldb.prepare("INSERT INTO team_events (host, team, kind, detail, actor, at, peer_root, key_fingerprint) VALUES (?, ?, 'claim', ?, 'cli', ?, 'https://a.invalid', 'sha256:aaa')")
+      .run('11111111', 't-claimed-a', `{"n":${i}}`, 1000 + i);
+  }
+  for (let i = 1; i <= 2; i++) {
+    ldb.prepare("INSERT INTO relation_proposals (kind, department_id, host, team, status, proposed_by, proposed_at) VALUES ('team-claim', 'sales', '11111111', ?, 'pending', 'cli', ?)")
+      .run(`t-prop-${i}`, 1000 + i);
+  }
+  ldb.close();
+  const runMigrateOnce = () => spawnSync(process.execPath, [
+    '--experimental-strip-types', '-e', `await import(${at('server/src/db.ts')});`,
+  ], { cwd: ROOT, env: { ...process.env, DATA_DIR: legacyDir }, encoding: 'utf8' });
+  const mig1 = runMigrateOnce();
+  const mig2 = runMigrateOnce();
+  const ldb2 = new DatabaseSync(legacyDbFile);
+  const backfilled = ldb2.prepare('SELECT team, area_id, is_primary, added_by, added_at FROM team_areas ORDER BY team').all();
+  const evRows = ldb2.prepare('SELECT seq, kind, detail FROM team_events ORDER BY seq').all();
+  const propRows = ldb2.prepare('SELECT id, kind, team, payload FROM relation_proposals ORDER BY id').all();
+  const leftover = ldb2.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%before_1101%'").all();
+  let updateBlocked = false, deleteBlocked = false;
+  try { ldb2.prepare("UPDATE team_events SET detail = 'tampered' WHERE seq = 1").run(); } catch { updateBlocked = true; }
+  try { ldb2.prepare("DELETE FROM team_events WHERE seq = 1").run(); } catch { deleteBlocked = true; }
+  const nextEvSeq = Number(ldb2.prepare("INSERT INTO team_events (host, team, kind, detail, actor, at) VALUES ('11111111', 't-claimed-a', 'area-primary', '{}', 'cli', 3000)").run().lastInsertRowid);
+  const nextPropId = Number(ldb2.prepare("INSERT INTO relation_proposals (kind, department_id, host, team, status, proposed_by, proposed_at) VALUES ('team-area-add', 'ops', '11111111', 't-claimed-a', 'pending', 'cli', 3000)").run().lastInsertRowid);
+  ldb2.close();
+  check(mig1.status === 0 && mig2.status === 0
+      && backfilled.length === 2
+      && show(backfilled.map((r) => [r.team, r.area_id, r.is_primary, r.added_by, r.added_at])) === show([
+        ['t-claimed-a', 'sales', 1, 'user:alpha', 1000],
+        ['t-claimed-b', 'ops', 1, 'system:migration', 2000],
+      ])
+      && evRows.length === 3 && propRows.length === 2 && propRows.every((r) => r.payload === '')
+      && leftover.length === 0 && updateBlocked && deleteBlocked
+      && nextEvSeq === 4 && nextPropId === 3,
+    '#1101 旧库迁移与幂等：未认领残值不回填、二次启动幂等、team_events/relation_proposals 重建保行与高水位（续号 4/3）且只增触发器有效、无残表',
+    show({ mig: [mig1.status, mig2.status, mig1.stderr, mig2.stderr], backfilled, evLen: evRows.length, propLen: propRows.length, leftover, updateBlocked, deleteBlocked, nextEvSeq, nextPropId }));
 } catch (e) {
   fail++;
   console.log(`  ✗ 没跑完：${e?.stack ?? e}`);

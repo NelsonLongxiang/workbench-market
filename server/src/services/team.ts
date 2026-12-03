@@ -325,6 +325,21 @@ export class TeamService extends Service {
     return { ok: true, areas: norm.areas, areaOnly, leads, multiInput: true };
   }
 
+  /**
+   * 计算本次认领生效的领域集合：
+   *   · 显式传 areas 数组时按传入集合同步；
+   *   · 兼容旧式单字符串（department / area）认领：团队在当前节点已认领时，仅切换主领域并保留现有协作领域（主领域未变则判 unchanged），
+   *     避免旧客户端或历史待确认提议重放静默清掉协作领域。
+   */
+  private effectiveClaimAreas(k: TeamKey, parsed: { areas: NormalizedArea[]; multiInput: boolean }, claimed: boolean): NormalizedArea[] {
+    if (parsed.multiInput || !claimed) return parsed.areas;
+    const primaryId = parsed.areas[0].id;
+    const keptCollab = this.attachedAreas(k)
+      .filter((c) => !c.is_primary && c.area_id !== primaryId)
+      .map((c) => ({ id: c.area_id, primary: false }));
+    return [{ id: primaryId, primary: true }, ...keptCollab];
+  }
+
   /** 认领并挂一个或多个领域（一主多协作），可一并指定多位负责人；兼容旧的单个 department/area 入参 */
   claimCheck(k: TeamKey, target: string | readonly TeamAreaInput[], opts: boolean | ClaimOpts = false): TeamRefusal | 'unchanged' | null {
     const parsed = this.resolveClaimArgs(target, opts);
@@ -340,9 +355,10 @@ export class TeamService extends Service {
     if (!currentNode(k.host)) return NODE_UNVERIFIED();
     const reg = this.registration(k);
     if (!claimedNow(reg)) return null;
+    const wantAreas = this.effectiveClaimAreas(k, parsed, true);
     const curAreas = this.attachedAreas(k);
-    const sameAreas = curAreas.length === parsed.areas.length
-      && curAreas.every((c, i) => c.area_id === parsed.areas[i].id && c.is_primary === parsed.areas[i].primary);
+    const sameAreas = curAreas.length === wantAreas.length
+      && curAreas.every((c, i) => c.area_id === wantAreas[i].id && c.is_primary === wantAreas[i].primary);
     const allLeadsPresent = parsed.leads.every((principal) =>
       !!db.prepare(`SELECT 1 FROM team_leads l WHERE host = ? AND team = ? AND principal_id = ? AND ended_at IS NULL AND ${boundSql('l')}`).get(k.host, k.team, principal));
     return sameAreas && allLeadsPresent ? 'unchanged' : null;
@@ -366,7 +382,8 @@ export class TeamService extends Service {
     const reg = this.registration(k);
     const node = currentNode(k.host)!;
     const fresh = !claimedNow(reg); // 没认领过、退回过、或者认领记在旧节点上：这一次算新的认领
-    const primary = parsed.areas.find((a) => a.primary)!;
+    const wantAreas = this.effectiveClaimAreas(k, parsed, !fresh);
+    const primary = wantAreas.find((a) => a.primary)!;
     const by = actor.by.slice(0, 256);
     return this.tx(() => {
       // 记在旧节点上、还挂着的负责人、分配和领域：一起结束（原节点哪天用同样的根地址和公钥回来，也要重新认领、指定、分配）
@@ -376,8 +393,8 @@ export class TeamService extends Service {
         db.prepare(`UPDATE team_areas SET ended_at = ?, ended_by = ? WHERE host = ? AND team = ? AND ended_at IS NULL AND NOT ${boundSql('team_areas')}`).run(now, NODE_CHANGED_ACTOR, k.host, k.team);
       }
       const prevAreas = fresh ? [] : this.attachedAreas(k);
-      const areasChanged = fresh || prevAreas.length !== parsed.areas.length
-        || prevAreas.some((c, i) => c.area_id !== parsed.areas[i].id || c.is_primary !== parsed.areas[i].primary);
+      const areasChanged = fresh || prevAreas.length !== wantAreas.length
+        || prevAreas.some((c, i) => c.area_id !== wantAreas[i].id || c.is_primary !== wantAreas[i].primary);
       db.prepare(`INSERT INTO teams (host, team, department_id, claimed, claimed_by, claimed_at, updated_at, peer_root, key_fingerprint) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)
         ON CONFLICT (host, team) DO UPDATE SET department_id = excluded.department_id, claimed = 1,
           claimed_by = CASE WHEN ? THEN excluded.claimed_by ELSE teams.claimed_by END,
@@ -385,17 +402,20 @@ export class TeamService extends Service {
           peer_root = excluded.peer_root, key_fingerprint = excluded.key_fingerprint`)
         .run(k.host, k.team, primary.id, by, now, now, node.peer_root, node.key_fingerprint, fresh ? 1 : 0, fresh ? 1 : 0);
       // 同步 team_areas：结束不再挂接的与旧节点上的行，更新主领域标记，补入新挂接的领域
-      const wantIds = new Set(parsed.areas.map((a) => a.id));
+      const wantIds = new Set(wantAreas.map((a) => a.id));
       const existingRows = db.prepare('SELECT id, area_id, is_primary, peer_root, key_fingerprint FROM team_areas WHERE host = ? AND team = ? AND ended_at IS NULL').all(k.host, k.team) as
         { id: number; area_id: string; is_primary: number; peer_root: string; key_fingerprint: string }[];
+      const removedAreas: string[] = [];
       for (const row of existingRows) {
         const sameNode = row.peer_root === node.peer_root && row.key_fingerprint === node.key_fingerprint;
         if (!sameNode || !wantIds.has(row.area_id)) {
           db.prepare('UPDATE team_areas SET ended_at = ?, ended_by = ? WHERE id = ?').run(now, sameNode ? by : NODE_CHANGED_ACTOR, row.id);
+          if (sameNode && !fresh) removedAreas.push(row.area_id);
         }
       }
+      removedAreas.sort();
       db.prepare('UPDATE team_areas SET is_primary = 0 WHERE host = ? AND team = ? AND ended_at IS NULL AND area_id <> ?').run(k.host, k.team, primary.id);
-      for (const a of parsed.areas) {
+      for (const a of wantAreas) {
         const cur = db.prepare('SELECT id FROM team_areas WHERE host = ? AND team = ? AND area_id = ? AND ended_at IS NULL').get(k.host, k.team, a.id) as { id: number } | undefined;
         if (cur) {
           db.prepare('UPDATE team_areas SET is_primary = ? WHERE id = ?').run(a.primary ? 1 : 0, cur.id);
@@ -414,10 +434,12 @@ export class TeamService extends Service {
       }
       if (areasChanged) {
         const detail: Record<string, unknown> = { department: primary.id, before: fresh ? null : reg!.department_id };
-        if (parsed.areas.length > 1) detail.areas = parsed.areas;
+        if (wantAreas.length > 1) detail.areas = wantAreas;
+        if (removedAreas.length) detail.removed = removedAreas;
         if (addedLeads.length) detail.leads = addedLeads;
         this.event(k, fresh ? 'claim' : 'department', actor, now, { detail });
       }
+      for (const removedId of removedAreas) this.event(k, 'area-remove', actor, now, { detail: { area: removedId, via: 'claim' } });
       for (const principal of addedLeads) this.event(k, 'lead-add', actor, now, { principal });
       return { ok: true as const, changed: true, ...(parsed.leads.length ? { leads_added: addedLeads } : {}) };
     });

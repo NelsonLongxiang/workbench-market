@@ -337,9 +337,10 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
     if (!actor) return;
     const b = bodyOf(req);
     const k = teamKeyOf(b);
+    const hasAreasList = b.areas !== undefined;
     let targetAreas: NormalizedArea[];
     let areaOnly = false;
-    if (b.areas !== undefined) {
+    if (hasAreasList) {
       if (!Array.isArray(b.areas)) throw new HttpError(400, 'areas 写法不对', { code: 'areas_invalid' });
       const norm = normalizeTeamAreas(b.areas as TeamAreaInput[]);
       if (!norm.ok) return void refused(res, norm);
@@ -356,21 +357,22 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
       leadList = [...new Set(b.leads.map((x) => str(x, 'leads', PRINCIPAL_RE, 160)))];
     }
     const primaryId = targetAreas[0].id;
+    const claimTarget: string | NormalizedArea[] = hasAreasList ? targetAreas : primaryId;
     const now = Date.now();
     if (!proposals().direct('team-claim', actor, primaryId, now, { areas: targetAreas, leads: leadList })) {
-      const check = teams().claimCheck(k, targetAreas, { areaOnly, leads: leadList });
+      const check = teams().claimCheck(k, claimTarget, { areaOnly, leads: leadList });
       if (check === 'unchanged') return void res.json({ ok: true, changed: false });
       if (check) return void refused(res, check);
-      const bundled = targetAreas.length > 1 || leadList.length > 0 || areaOnly;
-      const payload = bundled ? JSON.stringify({ areas: targetAreas, ...(leadList.length ? { leads: leadList } : {}), ...(areaOnly ? { areaOnly: true } : {}) }) : '';
+      const bundled = hasAreasList || leadList.length > 0 || areaOnly;
+      const payload = bundled ? JSON.stringify({ ...(hasAreasList ? { areas: targetAreas } : {}), ...(leadList.length ? { leads: leadList } : {}), ...(areaOnly ? { areaOnly: true } : {}) }) : '';
       const pr = proposals().propose({ kind: 'team-claim', host: k.host, team: k.team, department_id: primaryId, payload }, actor, now);
       const confirmBy = proposals().confirmByTextFor({ kind: 'team-claim', payload });
-      logged('claim-propose', k, { department: primaryId, ...(targetAreas.length > 1 ? { areas: targetAreas } : {}), ...(leadList.length ? { leads: leadList } : {}), proposal: pr.id }, actor.by);
+      logged('claim-propose', k, { department: primaryId, ...(hasAreasList && targetAreas.length > 1 ? { areas: targetAreas } : {}), ...(leadList.length ? { leads: leadList } : {}), proposal: pr.id }, actor.by);
       return void res.status(202).json({ ok: true, proposed: true, proposal: { id: pr.id, status: 'pending', confirm_by_text: confirmBy } });
     }
-    const r = teams().claim(k, targetAreas, actor, now, { areaOnly, leads: leadList });
+    const r = teams().claim(k, claimTarget, actor, now, { areaOnly, leads: leadList });
     if (!r.ok) return void refused(res, r);
-    if (r.changed) logged('claim', k, { department: primaryId, ...(targetAreas.length > 1 ? { areas: targetAreas } : {}), ...(leadList.length ? { leads: r.leads_added ?? [] } : {}) }, actor.by);
+    if (r.changed) logged('claim', k, { department: primaryId, ...(hasAreasList && targetAreas.length > 1 ? { areas: targetAreas } : {}), ...(leadList.length ? { leads: r.leads_added ?? [] } : {}) }, actor.by);
     res.json({ ok: true, changed: r.changed, ...(leadList.length ? { leads_added: r.leads_added ?? [] } : {}) });
   }));
 
@@ -418,8 +420,11 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
     const field = b.area !== undefined ? 'area' : 'department';
     const areaId = str(b[field], field, AREA_ID_RE, 48);
     const now = Date.now();
-    if (!proposals().direct('team-area-add', actor, areaId, now)) {
-      return void res.status(403).json({ error: 'business_confirm_required', message: '切换主领域要属主、管理层或该领域的负责人操作' });
+    const curPrimary = teams().attachedAreas(k).find((a) => a.is_primary)?.area_id ?? '';
+    const canSwitchPrimary = proposals().direct('team-area-add', actor, areaId, now)
+      && (!curPrimary || curPrimary === areaId || proposals().direct('team-area-add', actor, curPrimary, now));
+    if (!canSwitchPrimary) {
+      return void res.status(403).json({ error: 'business_confirm_required', message: '切换主领域要属主、管理层，或同时负责原主领域与目标领域' });
     }
     const r = teams().setPrimaryArea(k, areaId, actor, now);
     if (!r.ok) return void refused(res, r);
