@@ -140,7 +140,7 @@ const RECORD_LINK_BRANCHES: Schema[] = [
   { type: 'object', required: ['view', 'label'], additionalProperties: false, properties: { view: { type: 'string', description: '台内跳转写法：本视图描述里另一份视图的 key' }, params: { type: 'object', minProperties: 1, maxProperties: RECORDS_LIMITS.linkParams, additionalProperties: { type: 'string' }, description: '台内跳转带的筛选：目标视图筛选栏字段名 → 本块查询的输出列（取这一行的值）' }, label: { type: 'string', minLength: 1, maxLength: RECORDS_LIMITS.linkLabel, description: '卡片上显示的字（12 字以内），比如「查看依据」「看明细」' } } },
 ];
 const BLOCK_BRANCH_PROPS: Record<string, Record<string, Schema>> = {
-  'filter-bar': { value_labels: AXIS_LABELS, fields: { type: 'array', minItems: 1, maxItems: VIEW_DOC_CONTRACT.filterFieldsMax, description: '筛选字段 { name, kind: month/date/select/search, label?, default?, options? }；查询里用 $名字 引用；只有 select 给 options（一组文本，或 { dataset, col }）', items: { type: 'object' } } },
+  'filter-bar': { value_labels: AXIS_LABELS, fields: { type: 'array', minItems: 1, maxItems: VIEW_DOC_CONTRACT.filterFieldsMax, description: '筛选字段 { name, kind: month/date/select/search, label?, default?, options? }；查询里用 $名字 引用；只有 select 给 options（一组文本或 { value, label }（可混用），或 { dataset, col }）', items: { type: 'object' } } },
   stat: { query: QUERY, value: { description: '查询的一个输出列；或本台引用 { var: 键名 }（此时不写 query）' }, unit: { type: 'string', description: '单位（12 字以内）' }, tone_rules: TONE_RULES },
   table: { query: QUERY, columns: { type: 'array', items: { type: 'string' }, description: '显示哪些输出列（不写是全部）' }, page_size: { type: 'integer', minimum: 5, maximum: 200 }, value_labels: { type: 'object', description: '列名 → 取值 → 说法（一段文字，或 { text, tone }）' }, column_labels: { type: 'object', description: '列名 → 说明名；每列要有说明名（或数据集列定义里的 label）' } },
   records: { query: QUERY, title_col: { type: 'string', description: '卡片标题列' }, badges: { type: 'array', maxItems: 3, items: { type: 'string' }, description: '0～3 列，显示成徽标（说法走 value_labels）' }, fields: { type: 'array', maxItems: 8, items: { type: 'string' }, description: '主要字段，0～8 列，一直可见' }, details: { type: 'array', maxItems: 12, items: { type: 'string' }, description: '次要字段，0～12 列，收在「展开」里' }, date_col: { type: 'string', description: '日期或时间列' }, links: { type: 'array', maxItems: 3, items: { oneOf: RECORD_LINK_BRANCHES }, description: '链接：来源网址 { col, label }，或跳到本台另一份视图并带上这一行的筛选 { view, params?, label }；卡片上只显示 label、不露网址' }, page_size: { type: 'integer', minimum: 5, maximum: 200 }, value_labels: { type: 'object', description: '列名 → 取值 → 说法（一段文字，或 { text, tone }）' }, column_labels: { type: 'object', description: '列名 → 说明名；每列要有说明名（或数据集列定义里的 label）' }, empty_text: { type: 'string', description: '没有记录时的说法（32 字以内）' } },
@@ -235,6 +235,12 @@ export const BENCH_TOOL_DEFS: BenchToolDef[] = [
     stance: { type: 'string', enum: ['agree', 'dispute', 'supplement'] }, reason: { type: 'string', description: '理由（1～4000 字）' },
     supersedes: { type: 'integer', minimum: 1, description: '你上一条回应的编号（改主意时）' },
   }, ['id', 'stance', 'reason'])),
+  tool('image_ingest', 'write', '图片入库（#1114）：核对 PNG/JPEG/WebP、大小（≤5MB）、像素（≤4000 万）、真解码与 sha256 后经服务端转存本机图库并回读核验，返回可直接填进 image 列的 relative_path、sha256、bytes、width、height；同一 sha256 重复入库幂等返回已有路径。不带 content_base64 且图库尚未存过时发一张短时上传票（用 PUT /api/mcp-rest/uploads/<票> 直传原始字节）；也可以直接用 REST multipart POST /api/mcp-rest/benches/<台>/images', obj({
+    sha256: { type: 'string', pattern: '^[0-9a-f]{64}$', description: '图片原始字节的 sha256（64 位小写十六进制，必填）' },
+    size: { type: 'integer', minimum: 1, maximum: 5 * 1024 * 1024, description: '原始字节数（不带 content_base64 申请上传票时必填，≤5MB）' },
+    filename: { type: 'string', description: '可选的建议文件名（仅影响新路径后缀，如 photo.png）' },
+    content_base64: { type: 'string', description: '可选：直接内联图片 base64；省略时走上传票直传（同一 sha256 已入库时直接幂等返回，无需再传）' },
+  }, ['sha256'])),
 ];
 export const REPORT_PREFLIGHT_TOOLS: ReadonlySet<string> = new Set(['report_dimension_get', 'report_template_get', 'report_binding_get']);
 export const BENCH_TOOL_NAMES: ReadonlySet<string> = new Set(BENCH_TOOL_DEFS.map((t) => t.name));

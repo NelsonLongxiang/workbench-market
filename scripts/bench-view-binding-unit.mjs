@@ -106,6 +106,57 @@ try {
         assert.ok(precheck.references.some((r) => r.kind === 'report' && r.dimension === 'dimension-one'), 'retire precheck still blocks dataset referenced by report_only bound block');
         assert.ok(precheck.references.some((r) => r.kind === 'view' && r.view === 'board'), 'retire precheck still sees report_only view reference');
     });
+    await test('#1242 select options {value,label}: save/read-back/render preserve labels, query filters by value, report binding carries across label-only updates and rejects value changes', async () => {
+        const slug = 'select-opt-' + (++n);
+        db.prepare('INSERT INTO bench_views(slug,title,created_by,created_at) VALUES(?,?,?,?)').run(slug, 'Synthetic', 'test', clock);
+        const s = await host.store(slug);
+        await s.defineDataset({ name: 'items', key: ['id'], columns: [{ name: 'id', type: 'text', label: 'ID' }, { name: 'batch', type: 'text', label: 'Batch' }, { name: 'amount', type: 'decimal', label: 'Amount' }] }, ctx());
+        await s.append('items', [{ id: 'r1', batch: 'batch_01', amount: 12 }, { id: 'r2', batch: 'batch_02', amount: 34 }], ctx());
+        const makeDoc = (options) => ({
+            title: 'Select Options Test',
+            views: [{
+                key: 'main', title: 'Main',
+                blocks: [
+                    { type: 'filter-bar', fields: [{ name: 'batch', kind: 'select', label: '批次', default: 'batch_01', options }] },
+                    { type: 'table', title: 'Items', query: { dataset: 'items', select: ['id', 'batch', 'amount'], filter: [{ col: 'batch', op: '=', value: '$batch' }], sort: [{ col: 'id' }] } },
+                ],
+            }],
+        });
+        const slotSpec = { items: { view: 'main', block: 1, params: { batch: { ref: { scope: 'parameter', name: 'batch' } } }, columns: { id: 'id', amount: 'amount' } } };
+        const v1 = makeDoc(['batch_01', 'batch_02']);
+        await s.putView(v1, ctx(0), fence());
+        await s.reportBindingPut('dim-batch', { base: 0, template_version: 1, slots: slotSpec, actor: 'test', at: clock, context: await s.reportBindingContext(slotSpec) }, fence());
+        const beforeSlots = JSON.stringify((await s.reportSlots([{ slot: 'items', view: 'main', block: 1, params: { batch: 'batch_01' }, limit: 10 }])).data.map(({ view_version: _v, view_sha256: _h, ...rest }) => rest));
+
+        // 1) Pure string -> {value,label} + mixed plain string: save, read-back, renderView, and report binding carry all succeed
+        const mixedOpts = [{ value: 'batch_01', label: '一号批次（展示名）' }, 'batch_02'];
+        const p2 = await s.putView(makeDoc(mixedOpts), ctx(1), fence());
+        assert.equal(p2.version, 2);
+        const got2 = await s.getView();
+        assert.deepEqual(got2.content.views[0].blocks[0].fields[0].options, mixedOpts, 'getView reads back {value,label} and plain strings verbatim');
+        const rendered = await s.renderView({ view: 'main', params: { batch: 'batch_01' } });
+        assert.deepEqual(rendered.blocks[0].fields[0].options, mixedOpts, 'renderView returns {value,label} options verbatim');
+        assert.equal(rendered.blocks[0].fields[0].value, 'batch_01', 'renderView keeps raw value in filter state');
+        assert.deepEqual(rendered.blocks[1].data.rows.map((r) => r.id), ['r1'], 'query filters by raw value');
+        const afterSlots = JSON.stringify((await s.reportSlots([{ slot: 'items', view: 'main', block: 1, params: { batch: 'batch_01' }, limit: 10 }])).data.map(({ view_version: _v, view_sha256: _h, ...rest }) => rest));
+        assert.equal(afterSlots, beforeSlots, 'report slot output stays byte-identical');
+        assert.equal((await s.reportBindingGet('dim-batch')).version, 2, 'report binding carried across label-only options update');
+
+        // 2) All {value,label} objects save and read back cleanly
+        const objOpts = [{ value: 'batch_01', label: '第一批' }, { value: 'batch_02', label: '第二批' }];
+        const p3 = await s.putView(makeDoc(objOpts), ctx(2), fence());
+        assert.equal(p3.version, 3);
+        assert.deepEqual((await s.getView()).content.views[0].blocks[0].fields[0].options, objOpts);
+
+        // 3) Changing option value still rejects report binding compatibility
+        const beforeValChange = state(slug);
+        await assert.rejects(s.putView(makeDoc([{ value: 'batch_01', label: '第一批' }, { value: 'batch_03', label: '第三批' }]), ctx(3), fence()), (e) => e.code === 'conflict');
+        assert.equal(state(slug), beforeValChange);
+
+        // 4) Invalid {value,label} (missing label) rejects with invalid and leaves DB state unchanged
+        await assert.rejects(s.putView(makeDoc([{ value: 'batch_01' }, { value: 'batch_02', label: '第二批' }]), ctx(3), fence()), (e) => e.code === 'invalid');
+        assert.equal(state(slug), beforeValChange);
+    });
 }
 finally {
     await host.closeAll();

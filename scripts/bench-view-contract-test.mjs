@@ -222,6 +222,34 @@ for (const [name, blocks] of negatives) {
   const errs = validateViewDoc(docOf(blocks), datasets);
   assert.notEqual(errs.length, 0, `${name} 须被拒`);
 }
+// #1242：select 筛选的 options 放行 { value, label }（各 1～64 字，与纯文本可混用）
+{
+  const sel = (options) => docOf([{ type: 'filter-bar', fields: [{ name: 'batch', kind: 'select', label: '批次', options }] }]);
+  assert.deepEqual(validateViewDoc(sel(['b1', 'b2']), datasets), [], 'select 纯文本 options 兼容');
+  assert.deepEqual(validateViewDoc(sel([{ value: 'b1', label: '批次一' }, { value: 'b2', label: '批次二' }]), datasets), [], 'select { value, label } options 须过');
+  assert.deepEqual(validateViewDoc(sel(['legacy', { value: 'b1', label: '批次一' }]), datasets), [], 'select 纯文本与 { value, label } 混用须过');
+  assert.deepEqual(validateViewDoc(sel([{ value: 'v'.repeat(64), label: '标'.repeat(64) }]), datasets), [], 'select { value, label } 恰好 64 字符须过');
+  assert.deepEqual(validateViewDoc(sel(Array.from({ length: 100 }, (_, i) => ({ value: `v${i}`, label: `项${i}` }))), datasets), [], 'select { value, label } 恰好 100 项须过');
+  const badOptions = {
+    '空数组': [],
+    '超过 100 项': Array.from({ length: 101 }, (_, i) => ({ value: `v${i}`, label: `项${i}` })),
+    '缺 label': [{ value: 'b1' }],
+    '缺 value': [{ label: '批次一' }],
+    '空 value': [{ value: '', label: '批次一' }],
+    '全空白 label': [{ value: 'b1', label: '   ' }],
+    'value 超 64 字': [{ value: 'v'.repeat(65), label: '批次一' }],
+    'label 超 64 字': [{ value: 'b1', label: '标'.repeat(65) }],
+    'value 非文本': [{ value: 123, label: '批次一' }],
+    'label 非文本': [{ value: 'b1', label: null }],
+    '多余键': [{ value: 'b1', label: '批次一', extra: true }],
+    '数组项为 null': [null],
+    '数组项为数字': [42],
+    '数组项为嵌套数组': [['b1']],
+  };
+  for (const [why, opts] of Object.entries(badOptions)) assert.ok(validateViewDoc(sel(opts), datasets).length > 0, `select options 反例 ${why} 须拒`);
+  const extraErr = validateViewDoc(sel([{ value: 'b1', label: '批次一', extra: true }]), datasets).find((e) => e.includes('有不认识的键 extra'));
+  assert.ok(extraErr?.includes('这里能用的键：value、label'), `select options 多余键须点名并列出可用键（${extraErr}）`);
+}
 // #1118 5b 记录卡行内下钻：{ view, params?, label } 跳到本台另一份视图，params 是「目标视图筛选字段 → 本块输出列」
 {
   const two = (link) => ({ title: '契约台', views: [{ key: 'v', title: '总览', blocks: [{ type: 'records', query: { dataset: 'd3' }, title_col: 't', links: [link] }] }, { key: 'detail', title: '明细', blocks: [{ type: 'filter-bar', fields: [{ name: 'owner', kind: 'search' }] }] }] });

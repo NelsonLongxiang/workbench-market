@@ -282,7 +282,7 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; c
 
 type CheckedRow = { cols: string[]; vals: (string | number | null)[] };
 /** 存下来的视图描述（保存时已经由 bench-views.ts 核对过，这里只取用到的形状） */
-type FilterField = { name: string; kind: string; label?: string; default?: string; options?: string[] | { dataset: string; col: string } };
+type FilterField = { name: string; kind: string; label?: string; default?: string; options?: (string | { value: string; label: string })[] | { dataset: string; col: string } };
 type ReportSource = { dataset: string; digest: string };
 /** 报告（报告第 1 步 PR B）：绑定、冻结的报告、论断。JSON 的列在这一层是文本，由编排那一层解析 */
 export type ReportBindingRow = { dimension_id: string; version: number; template_version: number; slots: unknown; view_version?: number; view_sha256?: string; created_by: string; created_at: number; disabled?: true; disabled_reason?: string };

@@ -261,6 +261,8 @@ v2 的 body 是有 id 的节点数组。第十二次上线起可用 v3：把 sch
 
 **格式**：只收 PNG、JPEG、WebP（GIF、SVG 不收）。单张不超过 5MB、4000 万像素，取图超过 10 秒算超时。
 
+**图片入库（取消运维中转）**：持有该台 `image_ingest` 写权限的成员，可直接调用 MCP 工具 `image_ingest`（传 `bench`、`sha256`、`size` 与可选 `filename` 领一次性上传票后 `PUT /api/mcp-rest/uploads/<票>` 直传原始字节，或小图直接带 `content_base64`），或持同一会话 Bearer 令牌调 REST `POST /api/mcp-rest/benches/<台>/images`（`multipart/form-data`，字段 `file`、`sha256`、可选 `filename`）。服务端核对格式（PNG/JPEG/WebP）、大小（≤5MB）、像素（≤4000 万）、真解码与 sha256 后转存主机内图库并回读校验，返回 `{ relative_path, sha256, bytes, width, height }`，同一 sha256 重复入库幂等返回已有路径；拿到 `relative_path` 直接回填 `image` 列或报告参数即可。原先「写入方打包 → 申请上传票 → 运维手工转存图库回对照表 → 回填」的四手流程已取代，不再走人工中转。
+
 **网格**：`grid` 的子项支持 `image`，每个图片节点仍须提供图片来源和替代文字。
 
 **冻结**：生成时服务端对同一链接只取图一次，只把链接和 sha256 记进冻结正文，不存图片本身。取不到就不出报告：返回 `report_image_unavailable` 和代取的错误代号（对方断开或忙 503，超时 504，其余 400）。

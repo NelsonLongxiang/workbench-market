@@ -5,7 +5,8 @@ type Obj = Record<string, unknown>;
 const object = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);
 const canonical = (x: unknown): string => JSON.stringify(x, function (_key, value) { return object(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value; });
 const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
-const parameters = (view: ViewDoc['views'][number]) => new Map(view.blocks.filter(b => b.type === 'filter-bar').flatMap(b => (b.fields as Obj[]).map(f => { const { label: _label, ...meaning } = f; return [String(f.name), meaning] as const; })));
+const optionValues = (options: unknown) => Array.isArray(options) ? options.map(o => object(o) && typeof o.value === 'string' ? o.value : o) : options;
+const parameters = (view: ViewDoc['views'][number]) => new Map(view.blocks.filter(b => b.type === 'filter-bar').flatMap(b => (b.fields as Obj[]).map(f => { const { label: _label, ...meaning } = f; return [String(f.name), Object.hasOwn(meaning, 'options') ? { ...meaning, options: optionValues(meaning.options) } : meaning] as const; })));
 const queryCore = (q: Obj) => { const { select: _select, measures: _measures, ...rest } = q; return rest; };
 const expression = (q: Obj, name: string) => { const m = Array.isArray(q.measures) ? q.measures.find(x => object(x) && x.as === name) : undefined; if (!object(m)) return { column: name }; const { label: _label, ...meaning } = m; return meaning; };
 export function compatibleBindingSlots(before: ViewDoc | null, after: ViewDoc, slots: unknown, datasets: Map<string, DatasetDef>): { slots: unknown; errors: { slot: string; reason: string }[] } {
