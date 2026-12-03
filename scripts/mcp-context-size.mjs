@@ -86,11 +86,11 @@ async function main() {
   // 数据视图的工具不能整体授予（要限定到台），授予接口会拒；先试全部，被拒就按提示剔掉
   let fullGrants = grantable;
   const tokenAll = await (async () => {
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 8; i++) {
       try { return await session(`ctx-all-${i}`, fullGrants); } catch (e) {
         const m = /([a-z_]+) 是数据视图的工具/.exec(String(e.message));
         if (!m) throw e;
-        fullGrants = fullGrants.filter((n) => !/^(dataset_|view_|report_)/.test(n)); // 报告的 report_* 也是数据视图的工具（报告第 1 步 PR C）
+        fullGrants = fullGrants.filter((n) => n !== m[1] && !/^(dataset_|view_|report_|image_)/.test(n)); // 报告的 report_* 与图片的 image_* 也是数据视图的工具（按台授权）
       }
     }
     throw new Error('全授会话建不起来');
