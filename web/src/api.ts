@@ -546,11 +546,13 @@ export type BenchMcpPage = {
   can: { decide: boolean };
 };
 export const getBenchMcp = (bench: string) => benchViewsGet(`/api/bench-views/${encodeURIComponent(bench)}/mcp-grants`);
-/** 批准或驳回台上的一条申请（驳回要写理由，服务端核）。返回状态码和应答体；断网当状态码 0 */
+/** 批准或驳回台上的一条申请（驳回要写理由，服务端核）。成功后失效关注读取并通知列表/角标重读，不在客户端推定授予；断网当状态码 0。 */
 export async function decideBenchMcp(bench: string, id: number, approve: boolean, note: string): Promise<{ status: number; body: unknown }> {
   try {
     const r = await fetch(`/api/bench-views/${encodeURIComponent(bench)}/mcp-requests/${id}`, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ approve, ...(note.trim() ? { note: note.trim() } : {}) }) });
-    return { status: r.status, body: await r.json().catch(() => null) };
+    const body: unknown = await r.json().catch(() => null);
+    if (r.status === 200) attentionChanged();
+    return { status: r.status, body };
   } catch { return { status: 0, body: null }; }
 }
 /** #1015 数据集退役与恢复页：在用清单、已退役清单、预检、确认。预检和确认都是 POST，返回状态码和应答体；断网当状态码 0 */
