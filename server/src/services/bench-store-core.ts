@@ -2019,13 +2019,14 @@ export class BenchStoreCore {
       return { report: reportRowOf(r[0]), claims: c.map((x) => ({ claim_key: String(x.claim_key), kind: String(x.kind), text: String(x.text), basis: String(x.basis) })) };
     });
   }
-  /** 报告清单（不带成品正文），新的在前；可按维度、事物筛；superseded_by 是被哪一份更正了 */
-  reportList(filter: { dimension?: string; subject?: string; limit?: number }): Promise<ReportListItem[]> {
+  /** 报告清单（不带成品正文），新的在前；可按维度、事物筛，支持 beforeId 向前翻页；superseded_by 是被哪一份更正了 */
+  reportList(filter: { dimension?: string; subject?: string; limit?: number; beforeId?: number }): Promise<ReportListItem[]> {
     return this.serial(async () => {
       if (!(await this.hasReports())) return [];
       const where: string[] = [], args: unknown[] = [];
       if (filter.dimension) { where.push('r.dimension_id = ?'); args.push(filter.dimension); }
       if (filter.subject) { where.push('r.subject = ?'); args.push(filter.subject); }
+      if (filter.beforeId !== undefined && Number.isSafeInteger(filter.beforeId)) { where.push('r.id < ?'); args.push(filter.beforeId); }
       const lim = Math.max(1, Math.min(200, Math.floor(filter.limit ?? 50) || 50));
       const rows = await this.conn.all(`SELECT r.id, r.dimension_id, r.template_version, r.binding_version, r.subject, r.inputs, r.content_sha256, r.producer, r.producer_kind, r.supersedes, r.created_at,
         (SELECT n.id FROM bs_reports n WHERE n.supersedes = r.id) AS superseded_by FROM bs_reports r ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY r.id DESC LIMIT ?`, [...args, lim]);

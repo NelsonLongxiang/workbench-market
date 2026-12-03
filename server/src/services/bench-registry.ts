@@ -308,6 +308,8 @@ export function removeCardBench(workbenchId: number, actor: string, at: number, 
       for (const g of held) bySession.set(g.session_id, [...(bySession.get(g.session_id) ?? []), g.tool]);
       for (const [sessionId, tools] of bySession) db.prepare('INSERT INTO bench_mcp_audit (bench, session_id, action, tools, actor, note, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(slug, sessionId, 'revoke', JSON.stringify(tools), actor, why, at);
       db.prepare('DELETE FROM bench_mcp_grants WHERE bench = ?').run(slug);
+      db.prepare('DELETE FROM bench_report_archives WHERE bench = ?').run(slug);
+      db.prepare('DELETE FROM bench_report_subject_names WHERE bench = ?').run(slug);
       const refs = benchAliases(cur!);
       for (const q of db.prepare(`SELECT id, session_id, tools FROM bench_mcp_requests WHERE bench IN (${inList(refs.length)}) AND status = 'pending' ORDER BY id`).all(...refs) as { id: number; session_id: number; tools: string }[]) {
         db.prepare("UPDATE bench_mcp_requests SET status = 'rejected', decided_by = ?, decided_at = ?, note = ? WHERE id = ? AND status = 'pending'").run(actor, at, '卡片已删', q.id);

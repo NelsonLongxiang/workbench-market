@@ -14,7 +14,7 @@ import { db } from '../db.ts';
 import { BenchError } from '../bench-query.ts';
 import { getBench, type BenchEntry } from './bench-registry.ts';
 import type { BenchStore } from './bench-store.ts';
-import { reportSubjectName, type MainStoreFence, type ReportResponseRow } from './bench-store-core.ts';
+import { reportSubjectName, type MainStoreFence, type ReportListItem, type ReportResponseRow } from './bench-store-core.ts';
 import type { McpService } from './mcp.ts';
 import { SEAT_SUBJECT_PREFIX } from './seat-tokens.ts';
 import type { ReportDimensionService } from './report-dimension.ts';
@@ -335,10 +335,46 @@ export async function listReports(s: BenchStore, q: { dimension?: unknown; subje
   const archMode = archiveFilterOf(q.archived);
   const archMap = archivedMap(s.slug);
   const subjMap = subjectNameMap(s.slug);
-  const fetchLimit = archMode !== 'all' && archMap.size > 0 ? Math.min(200, Math.max(q.limit ?? 50, 50) + archMap.size) : q.limit;
-  const raw = await s.reportList({ dimension, subject, limit: fetchLimit });
-  const filtered = raw.filter((r) => (archMode === 'all' ? true : archMode === 'archived' ? archMap.has(r.id) : !archMap.has(r.id)));
   const lim = q.limit === undefined ? 50 : Math.max(1, Math.min(200, Math.floor(q.limit) || 50));
+  const matchesArchive = (id: number) => (archMode === 'all' ? true : archMode === 'archived' ? archMap.has(id) : !archMap.has(id));
+  let filtered: ReportListItem[] = [];
+  if (archMode === 'archived' && archMap.size === 0) {
+    filtered = [];
+  } else if (archMode === 'all' || archMap.size === 0) {
+    filtered = await s.reportList({ dimension, subject, limit: lim });
+  } else {
+    // 归档筛选必须在数据源翻页补读之内完成，不能先按 limit/200 截断再筛：
+    // - archived 模式直接从最大归档 id+1 向前翻页，到最小归档 id 或凑够 lim 即停；
+    // - active 模式从最新开始按 200 条一页向前翻页，直到凑够 lim 或台库穷尽。
+    const pageSize = 200;
+    let beforeId: number | undefined;
+    let minArchId: number | undefined;
+    if (archMode === 'archived') {
+      let maxId = 0;
+      let minId = Infinity;
+      for (const id of archMap.keys()) {
+        if (id > maxId) maxId = id;
+        if (id < minId) minId = id;
+      }
+      beforeId = maxId + 1;
+      minArchId = minId;
+    }
+    while (filtered.length < lim) {
+      const batch = await s.reportList({ dimension, subject, limit: pageSize, ...(beforeId !== undefined ? { beforeId } : {}) });
+      if (!batch.length) break;
+      for (const r of batch) {
+        if (matchesArchive(r.id)) {
+          filtered.push(r);
+          if (filtered.length >= lim) break;
+        }
+      }
+      const lastId = batch[batch.length - 1].id;
+      if (batch.length < pageSize) break;
+      if (minArchId !== undefined && lastId <= minArchId) break;
+      if (beforeId !== undefined && lastId >= beforeId) break;
+      beforeId = lastId;
+    }
+  }
   const reports = filtered.slice(0, lim).map((r) => {
     const fallbackName = r.subject_name ?? subjMap.get(r.subject);
     const arch = archMap.get(r.id);

@@ -1543,6 +1543,7 @@
     "bench_mcp_audit_no_delete ON bench_mcp_audit: CREATE TRIGGER bench_mcp_audit_no_delete BEFORE DELETE ON bench_mcp_audit BEGIN SELECT RAISE(ABORT, 'bench_mcp_audit 只增不改'); END",
     "bench_mcp_audit_no_replace ON bench_mcp_audit: CREATE TRIGGER bench_mcp_audit_no_replace BEFORE INSERT ON bench_mcp_audit WHEN EXISTS (SELECT 1 FROM bench_mcp_audit WHERE id = NEW.id) BEGIN SELECT RAISE(ABORT, 'bench_mcp_audit 只增不改'); END",
     "bench_mcp_audit_no_update ON bench_mcp_audit: CREATE TRIGGER bench_mcp_audit_no_update BEFORE UPDATE ON bench_mcp_audit BEGIN SELECT RAISE(ABORT, 'bench_mcp_audit 只增不改'); END",
+    "bench_report_meta_delete ON bench_views: CREATE TRIGGER bench_report_meta_delete AFTER DELETE ON bench_views BEGIN DELETE FROM bench_report_archives WHERE bench = OLD.slug; DELETE FROM bench_report_subject_names WHERE bench = OLD.slug; END",
     "bench_storage_identity_delete ON bench_views: CREATE TRIGGER bench_storage_identity_delete AFTER DELETE ON bench_views BEGIN DELETE FROM bench_storage_identities WHERE slug = OLD.slug; END",
     "bench_storage_identity_insert ON bench_views: CREATE TRIGGER bench_storage_identity_insert AFTER INSERT ON bench_views BEGIN INSERT INTO bench_storage_identities (slug, identity) VALUES (NEW.slug, lower(hex(randomblob(16)))); END",
     "custom_role_events_no_delete ON custom_role_events: CREATE TRIGGER custom_role_events_no_delete BEFORE DELETE ON custom_role_events BEGIN SELECT RAISE(ABORT, 'custom_role_events 只增不改'); END",

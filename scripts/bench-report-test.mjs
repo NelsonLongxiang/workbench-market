@@ -1655,6 +1655,110 @@ try {
     check(unarch.status === 200 && unarch.json?.changed === true && reArch.status === 200 && listAfterUnarch.json?.reports?.length === 1
         && clearOne.status === 200 && clearOne.json?.deleted === 1,
       'B18（#1245）支持恢复现行、再次归档与清除单条显示名映射', { unarch: unarch.json, clearOne: clearOne.json });
+    // B19：删台时清掉归档标记与台级对象显示名，同名重建后第 1 号报告不被隐藏也不继承旧名（#1250 评审必改 1）
+    {
+      const mkCard = await srv.call('POST', '/api/workbenches', { headers: { ...REMOTE, 'x-admin-token': ADMIN_TOKEN }, body: { name: '合成可删台卡片', url: 'http://127.0.0.1:9/recreate', type: 'web' } });
+      const cid = mkCard.json?.id;
+      const mkB = await bv(boss, 'POST', '', { slug: 'synth-recreate', title: '合成可删台' });
+      const linkB = await bv(boss, 'PUT', '/synth-recreate/workbench', { workbench_id: cid });
+      await bv(boss, 'PUT', '/synth-recreate/datasets/orders', { key: ['id'], columns: [{ name: 'id', type: 'integer', label: '单号' }, { name: 'day', type: 'date', label: '日期' }, { name: 'amount', type: 'decimal', label: '金额' }] });
+      await srv.call('POST', '/api/bench-views/synth-recreate/datasets/orders/rows?op=replace', { ...boss, raw: JSON.stringify([{ id: 1, day: '2026-11-01', amount: 100 }]) });
+      await bv(boss, 'PUT', '/synth-recreate/view', { doc: VIEW, base: 0, note: '合成' });
+      await bv(boss, 'PUT', '/synth-recreate/reports/monthly/binding', { base: 0, slots: BINDING });
+      const r1 = await bv(boss, 'POST', '/synth-recreate/reports', G({ subject: 'item:reuse-1', claims: [{ kind: 'conclusion', text: '旧台第一号' }] }));
+      const setOldName = await bv(boss, 'PUT', '/synth-recreate/report-subject-names', { names: { 'item:reuse-1': '旧台残留名字' } });
+      const setOldArch = await bv(boss, 'POST', `/synth-recreate/reports/${r1.json?.report?.id}/archive`, { archived: true, reason: '旧台归档' });
+      const beforeDelArch = db.prepare("SELECT COUNT(*) AS n FROM bench_report_archives WHERE bench = 'synth-recreate'").get().n;
+      const beforeDelName = db.prepare("SELECT COUNT(*) AS n FROM bench_report_subject_names WHERE bench = 'synth-recreate'").get().n;
+      const delCard = await srv.call('DELETE', `/api/workbenches/${cid}?confirm_bench_data=true`, boss);
+      const afterDelArch = db.prepare("SELECT COUNT(*) AS n FROM bench_report_archives WHERE bench = 'synth-recreate'").get().n;
+      const afterDelName = db.prepare("SELECT COUNT(*) AS n FROM bench_report_subject_names WHERE bench = 'synth-recreate'").get().n;
+      const mkB2 = await bv(boss, 'POST', '', { slug: 'synth-recreate', title: '合成同名重建台' });
+      await bv(boss, 'PUT', '/synth-recreate/datasets/orders', { key: ['id'], columns: [{ name: 'id', type: 'integer', label: '单号' }, { name: 'day', type: 'date', label: '日期' }, { name: 'amount', type: 'decimal', label: '金额' }] });
+      await srv.call('POST', '/api/bench-views/synth-recreate/datasets/orders/rows?op=replace', { ...boss, raw: JSON.stringify([{ id: 1, day: '2026-11-02', amount: 200 }]) });
+      await bv(boss, 'PUT', '/synth-recreate/view', { doc: VIEW, base: 0, note: '合成重建' });
+      await bv(boss, 'PUT', '/synth-recreate/reports/monthly/binding', { base: 0, slots: BINDING });
+      const r2 = await bv(boss, 'POST', '/synth-recreate/reports', G({ subject: 'item:reuse-1', claims: [{ kind: 'conclusion', text: '新台第一号' }] }));
+      const list2 = await bv(boss, 'GET', '/synth-recreate/reports');
+      const board2 = await bv(boss, 'GET', '/synth-recreate/report-review');
+      const got2 = list2.json?.reports?.find(x => x.id === r2.json?.report?.id);
+      check(mkCard.status === 201 && mkB.status === 201 && linkB.status === 200 && r1.status === 201 && setOldName.status === 200 && setOldArch.status === 200
+          && beforeDelArch === 1 && beforeDelName === 1 && delCard.status === 200 && afterDelArch === 0 && afterDelName === 0
+          && mkB2.status === 201 && r2.status === 201 && r2.json?.report?.id === 1
+          && !!got2 && got2.archived === undefined && got2.subject_name === undefined
+          && board2.json?.cards?.some(c => c.report_id === 1) && board2.json?.archived_count === undefined,
+        'B19（#1250）删台同步清空两张新表；同名重建后新第 1 号报告不被旧归档隐藏，也不继承旧台对象显示名',
+        { mkCard: mkCard.status, linkB: linkB.status, del: [delCard.status, delCard.text?.slice(0, 100)], counts: [beforeDelArch, beforeDelName, afterDelArch, afterDelName], mkB2: [mkB2.status, mkB2.text?.slice(0, 80)], r2Id: r2.json?.report?.id, got2, archCount: board2.json?.archived_count });
+    }
+    // B20：归档筛选落于分页补读之内——旧归档落在首批窗口之外（70份里旧10份归档）以及 active 模式受 200 上限挤出（最新205份全归档）均不假空（#1250 评审必改 2）
+    {
+      // (a) 真实 HTTP + SQLite 台库：60 份报告，旧 5 份归档、新 55 份现行；请求 archived=archived&limit=50 仍能取齐旧 5 份
+      await bv(boss, 'POST', '', { slug: 'synth-arch-win', title: '合成归档分页窗口' });
+      await bv(boss, 'PUT', '/synth-arch-win/datasets/orders', { key: ['id'], columns: [{ name: 'id', type: 'integer', label: '单号' }, { name: 'day', type: 'date', label: '日期' }, { name: 'amount', type: 'decimal', label: '金额' }] });
+      await srv.call('POST', '/api/bench-views/synth-arch-win/datasets/orders/rows?op=replace', { ...boss, raw: JSON.stringify([{ id: 1, day: '2026-11-01', amount: 10 }]) });
+      await bv(boss, 'PUT', '/synth-arch-win/view', { doc: VIEW, base: 0, note: '合成' });
+      await bv(boss, 'PUT', '/synth-arch-win/reports/monthly/binding', { base: 0, slots: BINDING });
+      const winIds = [];
+      for (let i = 1; i <= 60; i++) {
+        const rr = await bv(boss, 'POST', '/synth-arch-win/reports', G({ subject: `item:win-${i}`, claims: [{ kind: 'conclusion', text: `第${i}份` }] }));
+        winIds.push(rr.json?.report?.id);
+      }
+      for (const id of winIds.slice(0, 5)) {
+        await bv(boss, 'POST', `/synth-arch-win/reports/${id}/archive`, { archived: true, reason: '旧批次' });
+      }
+      const winArch = await bv(boss, 'GET', '/synth-arch-win/reports?archived=archived&limit=50');
+      const winActive = await bv(boss, 'GET', '/synth-arch-win/reports?archived=active&limit=50');
+      check(winIds.length === 60 && winArch.status === 200 && JSON.stringify((winArch.json?.reports ?? []).map(r => r.id)) === JSON.stringify([5, 4, 3, 2, 1])
+          && winActive.status === 200 && winActive.json?.reports?.length === 50 && winActive.json.reports[0].id === 60 && winActive.json.reports[49].id === 11,
+        'B20a（#1250 真实库）60 份报告中旧 5 份归档、新 55 份现行：archived=archived&limit=50 完整返回旧 5 份，不因先截断而假空',
+        { winArch: (winArch.json?.reports ?? []).map(r => r.id), activeLen: winActive.json?.reports?.length });
+      // (b) 200+ 上限跨页回归：真实生成到 215 份，验证 active 被前 205 份归档挤出和 archived 横跨 200 页两端
+      for (let id = 61; id <= 215; id++) {
+        await bv(boss, 'POST', '/synth-arch-win/reports', G({ subject: `item:win-${id}`, claims: [{ kind: 'conclusion', text: `第${id}份` }] }));
+      }
+      // 归档最新 205 份（id 11..215），留下 id 6..10 现行（共 5 份现行落在前 200 之外），同时 id 1..5 仍是旧归档
+      const insArch = db.prepare("INSERT OR REPLACE INTO bench_report_archives (bench, report_id, archived_by, archived_at, reason) VALUES ('synth-arch-win', ?, 'user:alpha', ?, '批量归档')");
+      db.exec('BEGIN');
+      for (let id = 11; id <= 215; id++) insArch.run(id, Date.now());
+      db.exec('COMMIT');
+      const deepActive = await bv(boss, 'GET', '/synth-arch-win/reports?archived=active&limit=50');
+      const deepArch = await bv(boss, 'GET', '/synth-arch-win/reports?archived=archived&limit=50');
+      // 清除 11..210 归档，只留旧 1..5 和新 211..215 归档（横跨 200 窗口两端）
+      db.prepare("DELETE FROM bench_report_archives WHERE bench = 'synth-arch-win' AND report_id BETWEEN 11 AND 210").run();
+      const splitArch = await bv(boss, 'GET', '/synth-arch-win/reports?archived=archived&limit=50');
+      check(deepActive.status === 200 && JSON.stringify((deepActive.json?.reports ?? []).map(r => r.id)) === JSON.stringify([10, 9, 8, 7, 6])
+          && deepArch.status === 200 && deepArch.json?.reports?.length === 50 && deepArch.json.reports[0].id === 215
+          && splitArch.status === 200 && JSON.stringify((splitArch.json?.reports ?? []).map(r => r.id)) === JSON.stringify([215, 214, 213, 212, 211, 5, 4, 3, 2, 1]),
+        'B20b（#1250 真实库跨200页）最新 205 份全归档时 active 模式跨页取回更早的 6..10；横跨两端的归档（211..215 + 1..5）一次取齐',
+        { deepActive: (deepActive.json?.reports ?? []).map(r => r.id), deepArchLen: deepArch.json?.reports?.length, splitArch: (splitArch.json?.reports ?? []).map(r => r.id) });
+    }
+    // B21：只读权限拒归档/写显示名、跨台视图归档筛选与输入校验边界（杀变异 N6–N11）
+    {
+      const respGrant = db.prepare("SELECT id FROM grants WHERE principal_id = 'user:no-flag' AND role = 'board-responder' AND status = 'active'").get();
+      if (respGrant) await cli('POST', `/api/grants/${respGrant.id}/revoke`, { reason: '合成：B21 清理旧回应权' });
+      await cli('POST', '/api/roles/guest/copy', { id: 'rep-read-only-1250', name: '合成·仅读报告1250' });
+      await cli('PUT', '/api/roles/rep-read-only-1250', { permissions: [{ actions: ['bench-store.report-read'] }] });
+      await cli('POST', '/api/roles/rep-read-only-1250/approve');
+      const gRO = await activate({ principal: 'user:no-flag', role: 'rep-read-only-1250', scope: '*' });
+      const roGetNames = await bv(noRights, 'GET', '/synth-orders/report-subject-names');
+      const roPutNames = await bv(noRights, 'PUT', '/synth-orders/report-subject-names', { names: { [oldSubj]: '越权改名' } });
+      const roArchive = await bv(noRights, 'POST', `/synth-orders/reports/${ownId}/archive`, { archived: true });
+      const gidRO = db.prepare("SELECT id FROM grants WHERE principal_id = 'user:no-flag' AND role = 'rep-read-only-1250' AND status = 'active'").get()?.id;
+      const rvRO = await cli('POST', `/api/grants/${gidRO}/revoke`, { reason: '合成：B21 用完收回' });
+      const crossDefault = await srv.call('GET', `/api/report-subjects/${encodeURIComponent(oldSubj)}`, boss);
+      const crossArch = await srv.call('GET', `/api/report-subjects/${encodeURIComponent(oldSubj)}?archived=archived`, boss);
+      const crossAll = await srv.call('GET', `/api/report-subjects/${encodeURIComponent(oldSubj)}?archived=all`, boss);
+      const badCtrl = await bv(boss, 'PUT', '/synth-orders/report-subject-names', { names: { [oldSubj]: '带控制\u0007符' } });
+      const badLongName = await bv(boss, 'PUT', '/synth-orders/report-subject-names', { names: { [oldSubj]: '名'.repeat(121) } });
+      const badLongReason = await bv(boss, 'POST', `/synth-orders/reports/${ownId}/archive`, { archived: true, reason: '由'.repeat(501) });
+      check(gRO && roGetNames.status === 200 && roPutNames.status === 403 && roArchive.status === 403 && rvRO.status === 200
+          && crossDefault.status === 200 && crossDefault.json?.total === 0
+          && crossArch.status === 200 && crossArch.json?.total === 1 && crossArch.json.benches[0].reports[0].id === oldId
+          && crossAll.status === 200 && crossAll.json?.total === 1
+          && badCtrl.status === 400 && badLongName.status === 400 && badLongReason.status === 400,
+        'B21（#1250）仅读报告权限拒归档和写显示名(403)；跨台接口遵循 archived 筛选；拒控制字符、超长显示名和超长归档理由(400)',
+        { ro: [roGetNames.status, roPutNames.status, roArchive.status], cross: [crossDefault.json?.total, crossArch.json?.total, crossAll.json?.total], bad: [badCtrl.status, badLongName.status, badLongReason.status] });
+    }
     const saved = (await board()).json;
     await srv.stop();
     const restart = await boot('on', { WM_BENCH_VIEWS: 'on' });

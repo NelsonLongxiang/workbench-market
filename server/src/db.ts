@@ -2679,7 +2679,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS bench_storage_fence (id INTEGER PRIMARY KEY 
   CREATE TRIGGER IF NOT EXISTS bench_storage_identity_insert AFTER INSERT ON bench_views
   BEGIN INSERT INTO bench_storage_identities (slug, identity) VALUES (NEW.slug, lower(hex(randomblob(16)))); END;
   CREATE TRIGGER IF NOT EXISTS bench_storage_identity_delete AFTER DELETE ON bench_views
-  BEGIN DELETE FROM bench_storage_identities WHERE slug = OLD.slug; END`);
+  BEGIN DELETE FROM bench_storage_identities WHERE slug = OLD.slug; END;
+  CREATE TRIGGER IF NOT EXISTS bench_report_meta_delete AFTER DELETE ON bench_views
+  BEGIN DELETE FROM bench_report_archives WHERE bench = OLD.slug; DELETE FROM bench_report_subject_names WHERE bench = OLD.slug; END`);
 for (const table of ['bench_views', 'workbenches', 'principals', 'principal_identities', 'grants', 'custom_roles', 'areas', 'report_dimensions',
   'report_templates', 'bench_mcp_grants', 'area_access_requests', 'teams', 'seat_assignments', 'team_leads', 'mcp_sessions', 'market_sessions',
   'a2a_peers', 'a2a_roster_nodes', 'a2a_roster_node_seats']) {
