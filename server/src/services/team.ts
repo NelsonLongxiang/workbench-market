@@ -59,6 +59,14 @@ export type Member = {
   seat: string; seat_id: string; name: string; role: string; online: boolean; router: boolean;
   assigned_to: { principal: string; display_name: string } | null; active_items: number | null; queued: number;
 };
+/** #1107 首片回退开关：WM_ASSISTANT_SEAT_MARK（on / off，缺省 on）；别的值返回 null（启动时拒绝） */
+export function assistantMarkEnabledFromEnv(env: NodeJS.ProcessEnv = process.env): boolean | null {
+  const raw = String(env.WM_ASSISTANT_SEAT_MARK ?? '').trim();
+  if (raw === '' || raw === 'on') return true;
+  if (raw === 'off') return false;
+  return null;
+}
+
 /** 名册多久没更新算停推（分钟）：WM_ROSTER_STALE_MINUTES，缺省 60，1～10080 的整数；别的值返回 null（启动时拒绝） */
 export function rosterStaleMinutesFromEnv(env: NodeJS.ProcessEnv = process.env): number | null {
   const raw = String(env.WM_ROSTER_STALE_MINUTES ?? '');
@@ -132,7 +140,11 @@ const NODE_CHANGED_ACTOR = 'system:node-changed';
 const tkey = (host: string, team: string) => `${host}\u0000${team}`;
 
 type Reg = { host: string; team: string; department_id: string; claimed: number; claimed_by: string; claimed_at: number | null; bound: number };
-type AssignRow = { id: number; host: string; team: string; seat: string; seat_id: string; principal_id: string; assigned_at: number; ended_at: number | null; peer_root: string; key_fingerprint: string };
+type AssignRow = {
+  id: number; host: string; team: string; seat: string; seat_id: string; principal_id: string;
+  assigned_at: number; ended_at: number | null; peer_root: string; key_fingerprint: string;
+  assistant?: number; assistant_marked_by?: string; assistant_marked_at?: number | null;
+};
 /** 认领算数：认领了、而且记下的节点就是现在的节点 */
 const claimedNow = (r: Reg | null | undefined): r is Reg => !!r?.claimed && !!r.bound;
 
@@ -646,6 +658,61 @@ export class TeamService extends Service {
   }
 
   /**
+   * #1107 首片：在已生效的席位分配上设置或取消「个人助理」标记（不新建身份/令牌，不授额外权限）。
+   * 规则：
+   *   · 团队须在当前已核节点上已认领，席位在名册中且非总工，且存在归属本团队的生效分配（默认未标记，不自动补绑）；
+   *   · 同一人在同一节点最多一个生效助理标记（应用层校验 + 数据库部分唯一索引兜底），第二个同节点标记拒 409；
+   *   · 一旦收回（unassign）、改派（reassign）、退回（release）或节点变更，旧分配行结束或失效，旧标记即刻失效且不随席位继承。
+   */
+  setAssistant(k: SeatKey, assistant: boolean, actor: Actor, now: number): { ok: true; changed: boolean; assistant: boolean; assignment_id: number; principal: string } | TeamRefusal {
+    if (!claimedNow(this.registration(k))) return refuse(409, 'team_not_claimed', '团队还没认领，不能标记助理');
+    const node = currentNode(k.host);
+    if (!node) return NODE_UNVERIFIED();
+    const seat = this.rosterSeat(k);
+    if (!seat) return refuse(404, 'seat_not_in_roster', '名册里这个团队下没有这个席位');
+    if (seat.role === 'router') return refuse(422, 'router_not_assignable', '总工不能标为个人助理');
+    const key: SeatKey = { host: k.host, team: k.team, seat: seat.seat, seat_id: seat.seat_id };
+    const cur = this.activeAssignment(key);
+    if (cur && (cur.host !== k.host || cur.team !== k.team)) return refuse(404, 'seat_not_in_team', '这个团队下没有这个席位的分配');
+    if (!cur) return refuse(409, 'seat_not_assigned', '这个席位还没有分配给员工，不能标记助理');
+    if (assistant && !this.personActive(cur.principal_id)) return refuse(422, 'assignee_not_person', `只有启用的员工才能标记助理，${cur.principal_id} 不是`);
+    const currentlyMarked = Number(cur.assistant) === 1;
+    if (currentlyMarked === assistant) {
+      return { ok: true, changed: false, assistant, assignment_id: cur.id, principal: cur.principal_id };
+    }
+    const by = actor.by.slice(0, 256);
+    try {
+      return this.tx(() => {
+        if (assistant) {
+          // 记在旧节点上、已经不算数的同一人同节点助理分配先结束（与 addLead / endStaleAssignment 一致）
+          db.prepare(`UPDATE seat_assignments SET ended_at = ?, ended_by = ?
+            WHERE principal_id = ? AND host = ? AND ended_at IS NULL AND assistant = 1 AND NOT ${boundSql('seat_assignments')}`)
+            .run(now, NODE_CHANGED_ACTOR, cur.principal_id, key.host);
+          const dup = db.prepare(`SELECT id, team, seat, seat_id FROM seat_assignments a
+            WHERE principal_id = ? AND host = ? AND ended_at IS NULL AND assistant = 1 AND id <> ? AND ${boundSql('a')}`)
+            .get(cur.principal_id, key.host, cur.id) as { id: number; team: string; seat: string; seat_id: string } | undefined;
+          if (dup) {
+            return refuse(409, 'assistant_already_marked', '这位员工在这个节点上已有标记为助理的席位，每人每节点最多一个；先取消原标记再设');
+          }
+        }
+        const updated = db.prepare('UPDATE seat_assignments SET assistant = ?, assistant_marked_by = ?, assistant_marked_at = ? WHERE id = ? AND ended_at IS NULL')
+          .run(assistant ? 1 : 0, by, now, cur.id).changes;
+        if (Number(updated) === 0) return refuse(409, 'seat_not_assigned', '这个席位的分配已经结束，不能标记助理');
+        this.event(key, assistant ? 'assistant-mark' : 'assistant-unmark', actor, now, {
+          seat: key.seat, seat_id: key.seat_id, principal: cur.principal_id,
+          detail: { assignment_id: cur.id, assistant },
+        });
+        return { ok: true as const, changed: true, assistant, assignment_id: cur.id, principal: cur.principal_id };
+      });
+    } catch (error) {
+      if (String(error).includes('UNIQUE constraint failed')) {
+        return refuse(409, 'assistant_already_marked', '这位员工在这个节点上已有标记为助理的席位，每人每节点最多一个；先取消原标记再设');
+      }
+      throw error;
+    }
+  }
+
+  /**
    * 节点的两样：名字（名册报上来的节点根地址，对到对端登记表里登记的名字；没登记、没名字为 null，页面不显示节点标识），
    * 和最近一次成功收下这个节点名册的时间（a2a_roster_nodes.received_at，和 GET /api/a2a/teams 同一个来源，统一成 ISO 时刻；没收过为 null）
    */
@@ -769,6 +836,11 @@ export class TeamService extends Service {
    * 要人拍板的团队（「等你拍板」的聚合在读时调这个，不另写判断）：待认领、负责人缺位、不在名册。
    * 和团队页同一个推导（allViews → status），正常的不出现。按 host、team 排序。
    */
+  /** #1107 首片回退开关（WM_ASSISTANT_SEAT_MARK，缺省开）：停用时拒绝新标记读写、读面不返回 assistant */
+  private assistantMarkOn = true;
+  setAssistantMarkEnabled(on: boolean): void { this.assistantMarkOn = on; }
+  assistantMarkEnabled(): boolean { return this.assistantMarkOn; }
+
   /** 名册多久没更新算停推（毫秒）：启动时由 index.ts 按 WM_ROSTER_STALE_MINUTES 设一次 */
   private rosterStaleMs = 60 * 60_000;
   setRosterStaleMs(ms: number): void { this.rosterStaleMs = ms; }

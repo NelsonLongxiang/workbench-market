@@ -2238,7 +2238,7 @@ CREATE TABLE IF NOT EXISTS team_events (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   host TEXT NOT NULL,
   team TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('claim','release','department','lead-add','lead-remove','assign','unassign','area-add','area-remove','area-primary')),
+  kind TEXT NOT NULL CHECK (kind IN ('claim','release','department','lead-add','lead-remove','assign','unassign','area-add','area-remove','area-primary','assistant-mark','assistant-unmark')),
   seat TEXT NOT NULL DEFAULT '',
   seat_id TEXT NOT NULL DEFAULT '',
   principal_id TEXT NOT NULL DEFAULT '',
@@ -2274,23 +2274,25 @@ migrateOnce(() => !hasColumn('teams', 'peer_root'), () => {
           WHERE r.host = ${t}.host AND r.peer_root <> '' AND p.status = 'active' AND p.key_fingerprint <> '' AND p.key_fingerprint = r.key_fingerprint), '')`);
     }
 });
-// #1101：团队支持多领域（一主多协作）与三种领域事件（area-add / area-remove / area-primary）。
+// #1101 / #1107：团队支持多领域事件（area-add / area-remove / area-primary）与个人助理标记事件（assistant-mark / assistant-unmark）。
 //   1) team_areas：每个团队可挂多个领域，其中主领域最多一个（部分唯一索引）；存量已认领的 teams.department_id 幂等回填为一行主领域。
-//   2) team_events 旧库 CHECK 不含 area-add/area-remove/area-primary：整表迁一次，触发器和索引照旧。
+//   2) team_events 旧库 CHECK 不含上述事件种类时整表迁一次，触发器和索引照旧。
+//   3) seat_assignments 新增 assistant / assistant_marked_by / assistant_marked_at（默认 0，不自动回填）；
+//      按 (principal_id, host) 建部分唯一索引，保证每人每节点至多一个生效个人助理席位。
 {
   const teamEventsSql = () => (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'team_events'").get() as { sql: string } | undefined)?.sql ?? '';
-  const needsTeamEventsRebuild = () => { const s = teamEventsSql(); return !!s && !s.includes("'area-primary'"); };
+  const needsTeamEventsRebuild = () => { const s = teamEventsSql(); return !!s && (!s.includes("'area-primary'") || !s.includes("'assistant-mark'")); };
   migrateOnce(needsTeamEventsRebuild, () => {
     db.exec(`DROP TRIGGER IF EXISTS team_events_no_update;
       DROP TRIGGER IF EXISTS team_events_no_delete;
       DROP TRIGGER IF EXISTS team_events_no_replace;
       DROP INDEX IF EXISTS idx_team_events_team;
-      ALTER TABLE team_events RENAME TO team_events_before_1101;
+      ALTER TABLE team_events RENAME TO team_events_before_1107;
       CREATE TABLE team_events (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         host TEXT NOT NULL,
         team TEXT NOT NULL,
-        kind TEXT NOT NULL CHECK (kind IN ('claim','release','department','lead-add','lead-remove','assign','unassign','area-add','area-remove','area-primary')),
+        kind TEXT NOT NULL CHECK (kind IN ('claim','release','department','lead-add','lead-remove','assign','unassign','area-add','area-remove','area-primary','assistant-mark','assistant-unmark')),
         seat TEXT NOT NULL DEFAULT '',
         seat_id TEXT NOT NULL DEFAULT '',
         principal_id TEXT NOT NULL DEFAULT '',
@@ -2302,8 +2304,8 @@ migrateOnce(() => !hasColumn('teams', 'peer_root'), () => {
         key_fingerprint TEXT NOT NULL DEFAULT ''
       );
       INSERT INTO team_events (seq, host, team, kind, seat, seat_id, principal_id, detail, actor, actor_principal, at, peer_root, key_fingerprint)
-        SELECT seq, host, team, kind, seat, seat_id, principal_id, detail, actor, actor_principal, at, peer_root, key_fingerprint FROM team_events_before_1101;
-      DROP TABLE team_events_before_1101;
+        SELECT seq, host, team, kind, seat, seat_id, principal_id, detail, actor, actor_principal, at, peer_root, key_fingerprint FROM team_events_before_1107;
+      DROP TABLE team_events_before_1107;
       CREATE INDEX IF NOT EXISTS idx_team_events_team ON team_events (host, team, seq);
       CREATE TRIGGER IF NOT EXISTS team_events_no_update BEFORE UPDATE ON team_events
         BEGIN SELECT RAISE(ABORT, 'team_events 只增不改'); END;
@@ -2313,6 +2315,12 @@ migrateOnce(() => !hasColumn('teams', 'peer_root'), () => {
         BEGIN SELECT RAISE(ABORT, 'team_events 只增不改'); END;`);
   });
 }
+migrateOnce(() => !hasColumn('seat_assignments', 'assistant'), () => {
+  db.exec(`ALTER TABLE seat_assignments ADD COLUMN assistant INTEGER NOT NULL DEFAULT 0 CHECK (assistant IN (0, 1))`);
+  db.exec(`ALTER TABLE seat_assignments ADD COLUMN assistant_marked_by TEXT NOT NULL DEFAULT ''`);
+  db.exec(`ALTER TABLE seat_assignments ADD COLUMN assistant_marked_at INTEGER`);
+});
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_seat_assign_assistant_per_host ON seat_assignments (principal_id, host) WHERE ended_at IS NULL AND assistant = 1;`);
 db.exec(`
 CREATE TABLE IF NOT EXISTS team_areas (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

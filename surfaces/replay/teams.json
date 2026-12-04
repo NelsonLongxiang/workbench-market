@@ -1,6 +1,6 @@
 {
   "domain": "teams",
-  "what": "团队与分配：/api/teams 的 17 条路由。response 由 scripts/route-replay-test.mjs --record 写入，不手改。人、部门、领域、名册都是合成的。",
+  "what": "团队与分配：/api/teams 的 18 条路由。response 由 scripts/route-replay-test.mjs --record 写入，不手改。人、部门、领域、名册都是合成的。",
   "routes": [
     "GET /api/teams",
     "GET /api/teams/mine",
@@ -14,6 +14,7 @@
     "POST /api/teams/assign",
     "POST /api/teams/unassign",
     "POST /api/teams/reassign",
+    "POST /api/teams/assistant",
     "GET /api/teams/events",
     "GET /api/teams/assignments",
     "GET /api/teams/seat-session",
@@ -1085,6 +1086,194 @@
             "type": "application/json; charset=utf-8",
             "headers": { "content-length": "131", "etag": "W/\"83-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": { "error": "last_area", "message": "这是团队最后一个领域，去掉等于退回待认领：请走退回待认领（release）" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "assistant-mark",
+      "what": "#1107 首片：POST /api/teams/assistant 的未授权、非法参数、未分配拒绝、标记与本人读回、取消标记",
+      "env": {},
+      "clock": "2030-01-01T00:00:00Z",
+      "fixtures": ["identity-fake"],
+      "seed": [
+        { "table": "principals", "row": { "id": "user:alpha", "id_key": "user:alpha", "kind": "person", "display_name": "合成甲" } },
+        { "table": "principals", "row": { "id": "user:beta", "id_key": "user:beta", "kind": "person", "display_name": "合成乙" } },
+        { "table": "principal_identities", "row": { "provider": "fake", "external_id": "alpha", "external_key": "alpha", "principal_id": "user:alpha" } },
+        { "table": "principal_identities", "row": { "provider": "fake", "external_id": "beta", "external_key": "beta", "principal_id": "user:beta" } },
+        { "table": "departments", "row": { "id": "sales", "name": "合成销售部", "lead_principal": "user:beta", "created_at": 0, "updated_at": 0 } },
+        { "table": "department_members", "row": { "department_id": "sales", "principal_id": "user:alpha", "created_at": 0 } },
+        {
+          "table": "a2a_roster_nodes",
+          "row": { "host": "a1b2c3d4", "key_fingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "peer_root": "https://node.synthetic.invalid", "peer_zone": "zone1", "reported_at": "2030-01-01T00:00:00Z", "received_at": "2030-01-01T00:00:00Z" }
+        },
+        {
+          "table": "a2a_peers",
+          "row": { "id": "peer-replay-assistant", "root_url": "https://node.synthetic.invalid", "zone": "zone1", "name": "", "status": "active", "key_fingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "registered_by": "seed", "registered_at": "2030-01-01T00:00:00Z", "updated_at": "2030-01-01T00:00:00Z" }
+        },
+        {
+          "table": "a2a_roster_node_seats",
+          "row": { "peer_root": "https://node.synthetic.invalid", "host": "a1b2c3d4", "key_fingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "team": "zone1/canvas/Sales Team", "seat": "zone1/0000000a", "seat_id": "seat-0000000a", "name": "合成总工", "role": "router", "online": 1, "first_seen_at": "2030-01-01T00:00:00Z" }
+        },
+        {
+          "table": "a2a_roster_node_seats",
+          "row": { "peer_root": "https://node.synthetic.invalid", "host": "a1b2c3d4", "key_fingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "team": "zone1/canvas/Sales Team", "seat": "zone1/0000000b", "seat_id": "seat-0000000b", "name": "合成成员甲", "role": "member", "online": 1, "first_seen_at": "2030-01-01T00:00:00Z" }
+        },
+        { "table": "grants", "row": { "id": 9101, "principal_id": "user:beta", "role": "dept-lead", "scope": "dept:sales", "reason": "随部门负责人确认", "status": "draft", "created_by": "cli", "created_at": 0, "updated_at": 0 } },
+        { "table": "dept_lead_grants", "row": { "department_id": "sales", "grant_id": 9101, "principal_id": "user:beta", "created_at": 0 } }
+      ],
+      "steps": [
+        {
+          "id": "grant-submit",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/grants/9101/submit" },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "grant-approve",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/grants/9101/approve" },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "claim",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/teams/claim", "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Sales Team", "department": "sales" } },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "assistant-remote-anon",
+          "route": "POST /api/teams/assistant",
+          "class": "unauthorized",
+          "what": "远程匿名不能标记助理：401",
+          "request": {
+            "method": "POST",
+            "path": "/api/teams/assistant",
+            "headers": { "x-forwarded-for": "192.0.2.10" },
+            "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Sales Team", "seat": "zone1/0000000b", "seat_id": "seat-0000000b", "assistant": true }
+          },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "31", "etag": "W/\"1f-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "teams_auth_required" }
+          }
+        },
+        {
+          "id": "assistant-bad-flag",
+          "route": "POST /api/teams/assistant",
+          "class": "invalid",
+          "what": "assistant 非布尔值：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/teams/assistant",
+            "headers": { "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" },
+            "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Sales Team", "seat": "zone1/0000000b", "seat_id": "seat-0000000b", "assistant": "yes" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "84", "etag": "W/\"54-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "assistant 要是布尔值（true 或 false）", "code": "assistant_invalid" }
+          }
+        },
+        {
+          "id": "assistant-unassigned",
+          "route": "POST /api/teams/assistant",
+          "class": "invalid",
+          "what": "未分配席位不能标记助理：409",
+          "request": {
+            "method": "POST",
+            "path": "/api/teams/assistant",
+            "headers": { "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" },
+            "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Sales Team", "seat": "zone1/0000000b", "seat_id": "seat-0000000b", "assistant": true }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "99", "etag": "W/\"63-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "seat_not_assigned", "message": "这个席位还没有分配给员工，不能标记助理" }
+          }
+        },
+        {
+          "id": "assign-alpha",
+          "compare": "status",
+          "request": {
+            "method": "POST",
+            "path": "/api/teams/assign",
+            "headers": { "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" },
+            "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Sales Team", "seat": "zone1/0000000b", "seat_id": "seat-0000000b", "principal": "user:alpha" }
+          },
+          "response": { "status": 201 }
+        },
+        {
+          "id": "assistant-mark-ok",
+          "route": "POST /api/teams/assistant",
+          "class": "normal",
+          "what": "团队负责人 beta 标记 alpha 的既有分配席位为助理：200",
+          "request": {
+            "method": "POST",
+            "path": "/api/teams/assistant",
+            "headers": { "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" },
+            "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Sales Team", "seat": "zone1/0000000b", "seat_id": "seat-0000000b", "assistant": true }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "86", "etag": "W/\"56-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "changed": true, "assistant": true, "assignment_id": 1, "principal": "user:alpha" }
+          }
+        },
+        {
+          "id": "mine-alpha-marked",
+          "route": "GET /api/teams/mine",
+          "class": "normal",
+          "what": "被分配本人 alpha 在「我的 AI 员工」读回 assistant: true",
+          "request": { "method": "GET", "path": "/api/teams/mine", "headers": { "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "381", "etag": "W/\"17d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "principal": "user:alpha",
+              "members": [
+                {
+                  "host": "a1b2c3d4",
+                  "team": "zone1/canvas/Sales Team",
+                  "team_name": "Sales Team",
+                  "status": "active",
+                  "seat": "zone1/0000000b",
+                  "seat_id": "seat-0000000b",
+                  "name": "合成成员甲",
+                  "role": "member",
+                  "online": true,
+                  "router": false,
+                  "assigned_to": { "principal": "user:alpha", "display_name": "合成甲" },
+                  "active_items": null,
+                  "queued": 0,
+                  "assistant": true
+                }
+              ],
+              "teams": []
+            }
+          }
+        },
+        {
+          "id": "assistant-unmark-ok",
+          "route": "POST /api/teams/assistant",
+          "class": "normal",
+          "what": "团队负责人 beta 取消助理标记：200",
+          "request": {
+            "method": "POST",
+            "path": "/api/teams/assistant",
+            "headers": { "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" },
+            "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Sales Team", "seat": "zone1/0000000b", "seat_id": "seat-0000000b", "assistant": false }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "87", "etag": "W/\"57-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "changed": true, "assistant": false, "assignment_id": 1, "principal": "user:alpha" }
           }
         }
       ]

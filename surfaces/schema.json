@@ -898,7 +898,10 @@
       "ended_by TEXT",
       "ended_at INTEGER",
       "peer_root TEXT NOT NULL DEFAULT ''",
-      "key_fingerprint TEXT NOT NULL DEFAULT ''"
+      "key_fingerprint TEXT NOT NULL DEFAULT ''",
+      "assistant INTEGER NOT NULL DEFAULT 0",
+      "assistant_marked_by TEXT NOT NULL DEFAULT ''",
+      "assistant_marked_at INTEGER"
     ],
     "settings": [
       "key TEXT PK",
@@ -1485,6 +1488,7 @@
     "idx_sdr_skill ON skill_digest_reports: CREATE INDEX idx_sdr_skill ON skill_digest_reports (skill_id, version)",
     "idx_seat_assign_active_handle ON seat_assignments: CREATE UNIQUE INDEX idx_seat_assign_active_handle ON seat_assignments (host, team, seat) WHERE ended_at IS NULL AND seat_id = ''",
     "idx_seat_assign_active_id ON seat_assignments: CREATE UNIQUE INDEX idx_seat_assign_active_id ON seat_assignments (host, seat_id) WHERE ended_at IS NULL AND seat_id <> ''",
+    "idx_seat_assign_assistant_per_host ON seat_assignments: CREATE UNIQUE INDEX idx_seat_assign_assistant_per_host ON seat_assignments (principal_id, host) WHERE ended_at IS NULL AND assistant = 1",
     "idx_seat_assign_principal ON seat_assignments: CREATE INDEX idx_seat_assign_principal ON seat_assignments (principal_id, ended_at)",
     "idx_setup_wizard_grants_grant ON setup_wizard_grants: CREATE INDEX idx_setup_wizard_grants_grant ON setup_wizard_grants (grant_id)",
     "idx_skill_versions_domain_digest ON skill_versions: CREATE UNIQUE INDEX idx_skill_versions_domain_digest ON skill_versions(skill_id, tree_digest)",

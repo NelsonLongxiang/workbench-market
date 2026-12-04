@@ -16,6 +16,7 @@
  *   POST /api/teams/assign           把成员分配给员工。这个团队的负责人，或者管理层（本机命令行也行）；系统管理员、管理口令不能代办。
  *   POST /api/teams/unassign         收回。同上。
  *   POST /api/teams/reassign         改派：一个事务里收回并分给另一个人（现在没人分着就等同于分配；改给同一个人回 changed=false）。同上。
+ *   POST /api/teams/assistant        #1107 首片：在已有生效分配上标记或取消「个人助理」（默认未标记、每人每节点至多一个；受 WM_ASSISTANT_SEAT_MARK 开关保护，off 回 404）。同上。
  *
  * 谁能看到哪些团队（读）：
  *   · 管理员（口令或管理员登录，同源）、本机命令行：全部，包括待认领的；
@@ -47,7 +48,7 @@ import type { PrincipalService } from '../services/principal.ts';
 import type { GrantService } from '../services/grant.ts';
 import type { AreaService } from '../services/area.ts';
 import type { DepartmentService } from '../services/department.ts';
-import { AREA_ID_RE, HOST_RE, SEAT_ID_RE, SEAT_RE, TEAM_RE, normalizeTeamAreas, type Actor, type NormalizedArea, type SeatKey, type TeamAreaInput, type TeamKey, type TeamRefusal, type TeamService, type TeamView } from '../services/team.ts';
+import { AREA_ID_RE, HOST_RE, SEAT_ID_RE, SEAT_RE, TEAM_RE, normalizeTeamAreas, sameSeat, type Actor, type NormalizedArea, type SeatKey, type TeamAreaInput, type TeamKey, type TeamRefusal, type TeamService, type TeamView } from '../services/team.ts';
 import { orgWideManagement, teamName, teamVisibleTo } from '../team-relation.ts';
 import { CONFIRM_BY, parseClaimPayload, type RelationProposalService } from '../services/relation-proposal.ts';
 
@@ -276,7 +277,18 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
     const me = v.principal;
     if (!me) return void res.json({ principal: null, members: [], teams: [] });
     const all = teams().allViews();
-    const members = all.flatMap((t) => t.members.filter((m) => m.assigned_to?.principal === me).map((m) => ({ host: t.host, team: t.team, team_name: t.name, status: t.status, ...m })));
+    // #1107 首片：仅在「我的 AI 员工」读面把本人当前有效助理标记返回给本人；普通分配仍按现状显示；停用开关时不读不回
+    const assistantMarks = teams().assistantMarkEnabled()
+      ? teams().assignedTo(me).filter((a) => Number(a.assistant) === 1)
+      : [];
+    const isAssistant = (host: string, team: string, seat: string, seat_id: string): boolean =>
+      assistantMarks.some((a) => a.team === team && sameSeat(a, { host, team, seat, seat_id }));
+    const members = all.flatMap((t) => t.members
+      .filter((m) => m.assigned_to?.principal === me)
+      .map((m) => ({
+        host: t.host, team: t.team, team_name: t.name, status: t.status, ...m,
+        ...(isAssistant(t.host, t.team, m.seat, m.seat_id) ? { assistant: true as const } : {}),
+      })));
     const led = all.filter((t) => t.leads.some((l) => l.principal === me)).map((t) => ({ host: t.host, team: t.team, name: t.name, status: t.status, router: t.router }));
     res.json({ principal: me, members, teams: led });
   }));
@@ -516,5 +528,21 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
     if (!r.ok) return void refused(res, r);
     if (r.changed) logged('reassign', k, { seat: k.seat, seat_id: k.seat_id, from: r.from, to: principal }, actor.by);
     res.json({ ok: true, changed: r.changed, id: r.id, from: r.from });
+  }));
+
+  app.post('/api/teams/assistant', { action: 'team.assistant-mark', kind: 'write', statusNotVerdict: LEAD_DECIDES }, route(async (req, res) => {
+    if (!teams().assistantMarkEnabled()) {
+      res.setHeader('Cache-Control', 'private, no-store');
+      return void res.status(404).json({ error: 'assistant_mark_disabled', message: '助理席位标记已停用（WM_ASSISTANT_SEAT_MARK=off）' });
+    }
+    const b = bodyOf(req);
+    const k = seatKeyOf(b);
+    if (typeof b.assistant !== 'boolean') throw new HttpError(400, 'assistant 要是布尔值（true 或 false）', { code: 'assistant_invalid' });
+    const actor = await leadOrAdmin(req, res, k);
+    if (!actor) return;
+    const r = teams().setAssistant(k, b.assistant, actor, Date.now());
+    if (!r.ok) return void refused(res, r);
+    if (r.changed) logged(b.assistant ? 'assistant-mark' : 'assistant-unmark', k, { seat: k.seat, seat_id: k.seat_id, principal: r.principal, assignment_id: r.assignment_id, assistant: r.assistant }, actor.by);
+    res.json({ ok: true, changed: r.changed, assistant: r.assistant, assignment_id: r.assignment_id, principal: r.principal });
   }));
 }
