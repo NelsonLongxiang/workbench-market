@@ -378,6 +378,15 @@ try {
     '回滚开关 WM_ASSISTANT_SEAT_MARK=off：写入口 404，mine 隐藏标记，既有分配与在途事项完好无需迁移',
     show({ writeWhenOff, anonWhenOff, mineWhenOff: mineWhenOff.json?.members, canaryItem }));
 
+  // 6b. 开关恢复 on 后，原有效标记重新可见（off 仅停用读写，不删除存量有效标记）
+  srv = await boot({ WM_ASSISTANT_SEAT_MARK: 'on' });
+  const mineWhenReenabled = await srv.call('GET', '/api/teams/mine', mkAs(SESSIONS.alpha, srv.host));
+  const reenabledM2 = mineWhenReenabled.json?.members?.find((m) => m.seat_id === M2.seat_id);
+  const reenabledN2 = mineWhenReenabled.json?.members?.find((m) => m.seat_id === N2_M1.seat_id);
+  check(mineWhenReenabled.status === 200 && reenabledM2?.assistant === true && reenabledN2?.assistant === true,
+    '回滚开关 off -> on 恢复：原有效标记重新可见，既有分配零损失',
+    show({ reenabledM2, reenabledN2 }));
+
   console.log(`team-assistant-mark-test: ${pass} passed / ${fail} failed`);
   if (fail > 0) process.exitCode = 1;
 } finally {
