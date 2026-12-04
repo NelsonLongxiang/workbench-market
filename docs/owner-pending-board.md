@@ -8,10 +8,19 @@
 
 代码合入、上线之后，库里那张地址为本站 `/owner-pending` 的外部台卡片和它的变量还在，只是没有页面和来源再读它。按顺序：
 
-1. **只读导出保全**。用本机命令行身份读这张卡片的全部变量（`GET /api/workbenches/<卡片 id>/vars`），原样存成 JSON，算 sha256，放进私有仓库或运维归档区，再读回一次核 sha256 相同。**内容不进公开仓、issue 和 PR**；公开处只写「已归档、sha256 已回读」。
-2. **停用卡片，不删行**。把这张卡片改成停用（`enabled=false`），保留卡片和变量行；不删变量、不删审计。
-3. **核对**：主页和市场上看不到这张卡片；打开 `/owner-pending` 落到全景；「关注」接口的 `sources` 里没有 `owner-pending`。
-4. 如需撤回本次退役，回滚代码版本即可，卡片重新启用（`enabled=true`），变量原样都在。
+1. **只读预检**：先确认待停用卡片 id、启用状态与变量条数（只读打开库，不输出任何变量内容）：
+   ```bash
+   node scripts/ops/retire-owner-pending-card.mjs --db <DATA_DIR>/workbench-market.db --json
+   ```
+2. **只读导出保全并停用卡片（不删行）**：一次性完成变量导出 JSON（`0600`）、写 `.sha256`、**回读磁盘校验 sha256 一致**后将卡片置为停用（`enabled=0`），保留卡片、变量与审计行；归档或回读校验失败时不碰库。**归档文件放进私有仓库或运维归档区，内容不进公开仓、issue 和 PR**；公开处只贴命令返回的 `card_id`、`vars_count` 与 `archive_sha256`：
+   ```bash
+   node scripts/ops/retire-owner-pending-card.mjs --db <DATA_DIR>/workbench-market.db --apply --archive <私有归档目录>/owner-pending-archive.json --json
+   ```
+3. **核对**：主页和市场上看不到这张卡片（且健康探测不再对 `/owner-pending` 超时报警）；打开 `/owner-pending` 落到全景；「关注」接口的 `sources` 里没有 `owner-pending`。
+4. 如需撤回本次退役，回滚代码版本并恢复卡片启用（变量原样都在）：
+   ```bash
+   node scripts/ops/retire-owner-pending-card.mjs --db <DATA_DIR>/workbench-market.db --rollback --json
+   ```
 
 以下为退役前的说明。
 
