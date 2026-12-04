@@ -255,11 +255,11 @@ POST             /api/vault/generate|strength   生成密码或口令短语 / �
 GET              /api/vault/health|history      安全体检（复用项不回明文）/ 活动记录（新→旧 200 条）
 GET              /api/export                    全量导出（缺省掩码；?reveal=1 取真值要完整管理员：口令、管理员登录或 owner 授予，浏览器来的要同源，否则 403；只持 admin 授予的系统管理员也 403）
 POST             /api/import?mode=merge|replace 导入
-GET              /api/health                    存活：版本与运行时长（不发外部请求；配了 LayerFS 时回缓存的上次就绪结果；`a2a` 块：入站签名开关的生效值、名片有效期、幂等窗口、出站积压与回执时长、拒收计数——只有计数，查无 SOP 与没有绑定并成 `not-found` 一个桶，计数进程内、重启清零）
-GET              /api/health/ready              就绪：含 LayerFS 探测（结果缓存 10 秒），不健康 503
+GET              /api/health                    存活：版本与运行时长（配了 LayerFS 时回缓存的上次就绪结果；带 `redis` 只读 PING 探活项；`a2a` 块：入站签名开关的生效值、名片有效期、幂等窗口、出站积压与回执时长、拒收计数——只有计数，查无 SOP 与没有绑定并成 `not-found` 一个桶，计数进程内、重启清零）
+GET              /api/health/ready              就绪：含 `redis` 只读 PING 探活项与 LayerFS 探测（结果缓存 10 秒），LayerFS 不健康 503
 ```
 
-`GET /api/health` 的 Redis 观察项：`redis` 为 `ok`（现有客户端就绪）或 `down`；`redis_configured=false` 区分未配置的可选热层。`redis_last_error` 为 `null` 或本连接最近一次脱敏错误（`kind` 仅 `timeout` / `connection_error`，`at` 为 UTC），恢复后仍保留为历史。本项只读进程内状态，不等待、不重试，不改变 HTTP 状态码、顶层 `ok` 或 LayerFS 就绪判据。
+`GET /api/health` 与 `GET /api/health/ready` 的 Redis 依赖项（#1257）：`redis` 返回固定白名单对象 `{ ok, configured, latencyMs, error }`——使用现有连接做一次带超时的只读 `PING`（默认 1000ms，不另建连接、不等重连），不含任何连接串、主机地址或凭据。未配置时返回 `{ ok: false, configured: false, latencyMs: null, error: "unconfigured" }`；连通且返回 `PONG` 时 `ok: true`、`latencyMs` 为毫秒数、`error: null`；不可达、超时或认证失败时 `ok: false`，`error` 仅返回脱敏枚举（`auth_error` / `timeout` / `connection_error` / `ping_error`）。`GET /api/health` 另保留 `redis_configured` 与 `redis_last_error`（最近一次脱敏错误 `{ kind, at }`，恢复后保留为历史）。**就绪判定策略**：Redis 在本服务中是可选状态热层（SQLite 为持久真源，Redis 未配置或不可达时自动降级直落 SQLite），因此 Redis 不通**不改变** HTTP 状态码、顶层 `ok` 或 LayerFS 的 503 就绪判据；上线前若需强校验 Redis 认证与连通，直接断言两接口的 `redis.ok === true`。
 
 ### A2A P3 回执（评审席 network/a2a-receipt）
 

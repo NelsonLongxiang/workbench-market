@@ -34,14 +34,59 @@ function resolveUrl(): string | null {
 let client: ReturnType<typeof createClient> | null = null;
 let degraded = true; // 未连上即降级；连接成功后翻转
 
-type RedisErrorSummary = { kind: 'timeout' | 'connection_error'; at: string };
+export type RedisErrorKind = 'timeout' | 'auth_error' | 'connection_error';
+export type RedisProbeErrorKind = RedisErrorKind | 'unconfigured' | 'ping_error';
+
+type RedisErrorSummary = { kind: RedisErrorKind; at: string };
+
+export interface RedisProbeResult {
+  ok: boolean;
+  configured: boolean;
+  latencyMs: number | null;
+  error: RedisProbeErrorKind | null;
+}
+
+const REDIS_PING_TIMEOUT_MS = 1000;
+const REDIS_AUTH_ERROR_RE = /\b(?:NOAUTH|WRONGPASS|NOPERM)\b|ERR\s+AUTH\b|invalid\s+(?:username-password|password)/i;
+const REDIS_CONN_ERROR_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ENOTFOUND', 'EHOSTUNREACH', 'EAI_AGAIN']);
+
 let redisLastError: RedisErrorSummary | null = null;
 
-function recordRedisError(error: unknown): void {
-  // Never retain the driver error itself: its message, properties and stack are private.
-  const timeout = [redisDriver.ConnectionTimeoutError, redisDriver.SocketTimeoutError, redisDriver.TimeoutError]
+function isTimeoutError(error: unknown): boolean {
+  const driverTimeout = [redisDriver.ConnectionTimeoutError, redisDriver.SocketTimeoutError, redisDriver.TimeoutError]
     .some((ErrorType) => typeof ErrorType === 'function' && error instanceof ErrorType);
-  redisLastError = { kind: timeout ? 'timeout' : 'connection_error', at: new Date().toISOString() };
+  if (driverTimeout) return true;
+  return (error as { code?: unknown } | null)?.code === 'ETIMEDOUT';
+}
+
+function isAuthError(error: unknown): boolean {
+  const msg = typeof (error as { message?: unknown } | null)?.message === 'string'
+    ? (error as { message: string }).message
+    : '';
+  return msg !== '' && REDIS_AUTH_ERROR_RE.test(msg);
+}
+
+function classifyRedisError(error: unknown): RedisErrorKind {
+  // Never retain or expose the driver error itself: its message, properties and stack are private.
+  if (isTimeoutError(error)) return 'timeout';
+  if (isAuthError(error)) return 'auth_error';
+  return 'connection_error';
+}
+
+function classifyPingError(error: unknown, timedOut: boolean): RedisProbeErrorKind {
+  if (timedOut || isTimeoutError(error)) return 'timeout';
+  if (isAuthError(error)) return 'auth_error';
+  const driverConn = [redisDriver.SocketClosedUnexpectedlyError, redisDriver.ClientClosedError]
+    .some((ErrorType) => typeof ErrorType === 'function' && error instanceof ErrorType);
+  const code = (error as { code?: unknown } | null)?.code;
+  if (driverConn || (typeof code === 'string' && REDIS_CONN_ERROR_CODES.has(code)) || !redisHealthy()) {
+    return 'connection_error';
+  }
+  return 'ping_error';
+}
+
+function recordRedisError(error: unknown): void {
+  redisLastError = { kind: classifyRedisError(error), at: new Date().toISOString() };
 }
 
 export function startRedis(): void {
@@ -93,6 +138,50 @@ export function redisHealthSignal(): { redis: 'ok' | 'down'; redis_configured: b
     redis_configured: redisConfigured(),
     redis_last_error: redisLastError ? { ...redisLastError } : null,
   };
+}
+
+/**
+ * Read-only Redis liveness/auth probe on the existing connection (bounded timeout, no new client or reconnect wait).
+ * Returns strictly allowlisted fields `{ ok, configured, latencyMs, error }`; never exposes URLs, hosts, or credentials.
+ */
+export async function redisPingProbe(timeoutMs = REDIS_PING_TIMEOUT_MS): Promise<RedisProbeResult> {
+  if (!redisConfigured()) {
+    return { ok: false, configured: false, latencyMs: null, error: 'unconfigured' };
+  }
+  const conn = client;
+  if (!conn || !redisHealthy()) {
+    return { ok: false, configured: true, latencyMs: null, error: redisLastError?.kind ?? 'connection_error' };
+  }
+  const boundMs = typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? Math.min(Math.trunc(timeoutMs), 5000)
+    : REDIS_PING_TIMEOUT_MS;
+  const startedAt = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  try {
+    const pingPromise = Promise.resolve().then(() => (conn as unknown as { ping: () => Promise<unknown> }).ping());
+    pingPromise.catch(() => {});
+    const reply = await Promise.race([
+      pingPromise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => { timedOut = true; reject(new Error('redis_ping_timeout')); }, boundMs);
+      }),
+    ]);
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    if (reply === 'PONG') {
+      return { ok: true, configured: true, latencyMs, error: null };
+    }
+    return { ok: false, configured: true, latencyMs, error: 'ping_error' };
+  } catch (error) {
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    const kind = classifyPingError(error, timedOut);
+    if (kind === 'timeout' || kind === 'auth_error' || kind === 'connection_error') {
+      redisLastError = { kind, at: new Date().toISOString() };
+    }
+    return { ok: false, configured: true, latencyMs, error: kind };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 /** 共用状态层（services/state-layer.ts）取这条连接：连着时给，降级态给 null。SOP 执行实例和别的域用的是同一条 */

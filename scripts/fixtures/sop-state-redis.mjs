@@ -16,6 +16,7 @@ const client={
  async sAdd(_key,value){requireOnline();maybeFail('active');active.add(value);persist();},
  async sRem(_key,value){requireOnline();active.delete(value);persist();},
  async sMembers(){requireOnline();return [...active];},async expire(){requireOnline();return 1;},
+ async ping(){requireOnline();maybeFail('ping');return 'PONG';},
 };
 export const createClient=()=>client;
 process.on('message',msg=>{

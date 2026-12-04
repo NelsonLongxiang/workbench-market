@@ -10,7 +10,7 @@ import type express from 'express';
 import type { HttpService } from '../http.ts';
 import { a2aHealth } from '../a2a/health.ts';
 import { identity } from '../identity.ts';
-import { redisHealthSignal } from '../redis.ts';
+import { redisHealthSignal, redisPingProbe } from '../redis.ts';
 import { defineConfig, loadConfig } from '../config.ts';
 import { appDataReadWarnCounts } from './app-data.ts';
 import { sopRunWriteWarnCounts } from './sop-run-lifecycle.ts';
@@ -41,7 +41,7 @@ export function warnCountRows(counts: Record<string, number>): { route: string; 
 
 export function registerHealthRoutes(app: HttpService, deps: HealthDeps): void {
   const { healthBase, layerfsProbeCached, layerfsReadiness, A2A_DIRECT_SIG, A2A_DIRECT_SIG_BODY, adminRead } = deps;
-  app.get('/api/health', { action: 'health.read', kind: 'read' }, (req, res) => {
+  app.get('/api/health', { action: 'health.read', kind: 'read' }, async (req, res) => {
     // 应答因人而异（带有效管理口令时多了 a2a.roster、出站计数、回填细节）：不让共享缓存把管理员那份发给匿名
     res.set('Cache-Control', 'private, no-store'); res.vary('X-Admin-Token');
     const result = healthBase(req);
@@ -50,7 +50,12 @@ export function registerHealthRoutes(app: HttpService, deps: HealthDeps): void {
     result.a2a = a2aHealth({ directSig: A2A_DIRECT_SIG, directSigBody: A2A_DIRECT_SIG_BODY!, admin: adminRead(req) }); // 阶段七第 5 步：只出开关、计数和时长；名册一块只给管理员
     // 身份来源慢或不通看得出来：问了几次、到点没回答几次、失败几次、合并和认不出缓存挡下几次、最近一次耗时。只有计数，不带凭据和人
     result.identity_source = identity().sourceStats();
-    Object.assign(result, redisHealthSignal());
+    // #1257：用现有连接做一次只读 PING（带超时），返回 { ok, configured, latencyMs, error }，不含连接串或凭据
+    const redisProbe = await redisPingProbe();
+    const redisSignal = redisHealthSignal();
+    result.redis = redisProbe;
+    result.redis_configured = redisSignal.redis_configured;
+    result.redis_last_error = redisSignal.redis_last_error;
     // 读台数据（WM_APP_DATA_READ）、写 run（WM_SOP_RUN_WRITE）两个守卫在 warn 档下「本会拒」的次数，进程启动以来累计，按路由模板 × 调用方类别。
     // 判什么时候能从 warn 改成 enforce 用；只给管理口令（谁在被放行的规模不对外）。enforce 档下守卫直接拒，不计数，这里是空的
     if (adminRead(req)) result.guard_would_deny = { app_data_read: warnCountRows(appDataReadWarnCounts()), sop_run_write: warnCountRows(sopRunWriteWarnCounts()) };
@@ -59,6 +64,8 @@ export function registerHealthRoutes(app: HttpService, deps: HealthDeps): void {
   app.get('/api/health/ready', { action: 'health.ready', kind: 'read' }, async (req, res) => {
     res.set('Cache-Control', 'private, no-store'); res.vary('X-Admin-Token'); // 同上：带管理口令时多了回填细节、出站计数
     const result = healthBase(req);
+    // #1257：Redis 为可选热层（SQLite 为持久真源），ready 返回只读 PING 结果供上线前核验，但不因 Redis 不通返回 503
+    result.redis = await redisPingProbe();
     if (config.layerfs) {
       result.layerfs = await layerfsReadiness();
       if (result.layerfs !== 'healthy') { result.ok = false; return res.status(503).json(result); }
