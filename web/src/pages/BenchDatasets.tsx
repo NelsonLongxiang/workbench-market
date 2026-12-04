@@ -225,7 +225,7 @@ export default function BenchDatasets() {
             { key: 'dataset', label: '数据集', children: <Typography.Text code>{receiptState.receipt.dataset}</Typography.Text> },
             { key: 'state', label: '提交时状态', children: receiptState.receipt.state === 'retired' ? '已退役（提交时点）' : '在用（提交时点）' },
             { key: 'rev', label: '提交修订', children: receiptState.receipt.revision },
-            { key: 'gen', label: '代次核对', children: receiptState.receipt.current_generation ? <Tag color="green">当前代次</Tag> : <Tag color="default">非当前代次</Tag> },
+            { key: 'gen', label: '代次核对', children: receiptState.receipt.current_generation ? <Tag color="success">当前代次</Tag> : <Tag color="default">非当前代次</Tag> },
             { key: 'actor', label: '执行人', children: receiptState.receipt.actor },
             { key: 'at', label: '提交时间', children: receiptTimeText(receiptState.receipt.at) },
             { key: 'reason', label: '理由', span: 2, children: receiptState.receipt.reason || '—' },
