@@ -7,6 +7,21 @@ export type ActiveDataset = { name: string; title: string; columns: number };
 export type RetiredDataset = { name: string; title: string; row_count: number; data_bytes: number; revision: number };
 export type Blocker = { kind: string; reason?: string; view?: string; block?: number; dimension?: string };
 export type Precheck = { dataset: string; title: string; rows: number; bytes: number; state: string; blockers: Blocker[]; ticket: string | null; ticket_ref: string | null; expires_at: number | null };
+export type OperationReceipt = {
+  bench: string;
+  operation_id: string;
+  dataset: string;
+  action: LifecycleAction;
+  actor: string;
+  reason: string;
+  at: number;
+  state: 'active' | 'retired';
+  revision: number;
+  current_generation: boolean;
+};
+
+/** 服务端操作号格式（8～64 位字母、数字、下划线或连字符，与 bench-views.ts LIFECYCLE_OP_ID_RE 一致） */
+export const OPERATION_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -85,6 +100,47 @@ export function confirmProblem(name: string, typed: string, reason: string): str
 /** 操作号：一次确认一个，16 字节随机十六进制（服务端要 8～64 位字母数字、下划线或连字符） */
 export function newOperationId(bytes: Uint8Array): string {
   return 'op-' + Array.from(bytes, (n) => n.toString(16).padStart(2, '0')).join('');
+}
+
+/** 查询历史回执前校验操作号格式；合法回空串 */
+export function operationIdProblem(raw: string): string {
+  const id = raw.trim();
+  if (!id) return '请输入操作号（8～64 位字母、数字、下划线或连字符）';
+  if (!OPERATION_ID_RE.test(id)) return '操作号须为 8～64 位字母、数字、下划线或连字符';
+  return '';
+}
+
+/** GET /dataset-operations/:operationId：历史操作回执。字段缺失或格式不合规回 null */
+export function asOperationReceipt(body: unknown): OperationReceipt | null {
+  const o = obj(body);
+  if (!o) return null;
+  const bench = str(o.bench), opId = str(o.operation_id), dataset = str(o.dataset), actor = str(o.actor);
+  const action = o.action === 'retire' || o.action === 'restore' ? o.action : null;
+  const state = o.state === 'active' || o.state === 'retired' ? o.state : null;
+  const at = num(o.at), revision = num(o.revision);
+  if (!bench || !OPERATION_ID_RE.test(opId) || !dataset || !actor || !action || !state || typeof o.reason !== 'string' ||
+    at === null || at < 0 || revision === null || !Number.isSafeInteger(revision) || revision < 0 || typeof o.current_generation !== 'boolean') {
+    return null;
+  }
+  return { bench, operation_id: opId, dataset, action, actor, reason: o.reason, at, state, revision, current_generation: o.current_generation };
+}
+
+/** 回执提交时间格式化（统一 UTC，避免跨时区歧义） */
+export function receiptTimeText(at: number): string {
+  if (!Number.isFinite(at) || at <= 0) return '—';
+  return new Date(at).toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC');
+}
+
+/** 按操作号查历史回执失败时的提示：区分 404 未命中与 403 缺对应动作授予 */
+export function receiptError(status: number, body: unknown): string {
+  const o = obj(body);
+  const msg = str(o?.message);
+  if (status === 400) return msg || '操作号写法不对';
+  if (status === 401) return '请先登录';
+  if (status === 403) return crossOriginError(body) ?? '你没有查看这条操作回执的权限（要有范围「全部」且覆盖对应动作的专用授予）';
+  if (status === 404) return o?.error === 'bench_views_off' ? '这个实例没有开数据视图' : msg || '没有这条操作回执';
+  if (status === 0) return '连不上服务，稍后再试';
+  return '这次没成，稍后再试';
 }
 
 /** 凭据还剩多久：「4:59」；过期回 null */

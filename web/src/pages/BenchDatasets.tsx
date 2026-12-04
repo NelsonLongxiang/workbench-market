@@ -6,18 +6,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Alert, App, Button, Descriptions, Empty, Input, Modal, Skeleton, Table, Tag, Typography } from 'antd';
 import WmPage from '../components/WmPage';
-import { datasetLifecyclePost, getBenchDatasets, getRetiredDatasets } from '../api';
+import { datasetLifecyclePost, getBenchDatasets, getDatasetOperationReceipt, getRetiredDatasets } from '../api';
 import {
-  ACTION_TEXT, UNKNOWN_RESULT_TEXT, asActive, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, lifecycleError, newOperationId, ticketLeft,
-  type ActiveDataset, type LifecycleAction, type Precheck, type RetiredDataset,
+  ACTION_TEXT, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, lifecycleError, newOperationId, operationIdProblem, receiptError, receiptTimeText, ticketLeft,
+  type ActiveDataset, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset,
 } from '../dataset-lifecycle-view';
 
 type Lists = { active: ActiveDataset[]; retired: RetiredDataset[] };
 type Load = { phase: 'loading' } | { phase: 'ok'; data: Lists } | { phase: 'error'; text: string };
 type Target = { action: LifecycleAction; name: string; title: string };
+type SubmittedOp = { operationId: string; dataset: string; action: LifecycleAction; outcome: 'ok' | 'unknown' };
+type ReceiptLoad = { phase: 'idle' } | { phase: 'loading' } | { phase: 'ok'; receipt: OperationReceipt } | { phase: 'error'; text: string };
 const TITLE = '数据集退役与恢复';
 
-function LifecycleDialog({ bench, target, onClose, onChanged }: { bench: string; target: Target; onClose: () => void; onChanged: () => Promise<void> }) {
+function LifecycleDialog({ bench, target, onClose, onChanged, onSubmitted }: { bench: string; target: Target; onClose: () => void; onChanged: () => Promise<void>; onSubmitted: (op: SubmittedOp) => void }) {
   const { message } = App.useApp();
   const { action, name } = target, text = ACTION_TEXT[action];
   const [pre, setPre] = useState<Precheck | null>(null);
@@ -52,12 +54,19 @@ function LifecycleDialog({ bench, target, onClose, onChanged }: { bench: string;
     const r = await datasetLifecyclePost(bench, name, action, 'confirm', { ticket: pre.ticket, confirm_name: typed, reason: reason.trim(), operation_id: opId.current });
     setBusy(false);
     if (r.status === 200) {
+      onSubmitted({ operationId: opId.current, dataset: name, action, outcome: 'ok' });
       onClose();
       void message.success(`「${name}」${text.done}`);
       await onChanged();
       return;
     }
-    if (r.status === 0) { onClose(); await onChanged(); void message.warning(UNKNOWN_RESULT_TEXT, 8); return; }
+    if (r.status === 0) {
+      onSubmitted({ operationId: opId.current, dataset: name, action, outcome: 'unknown' });
+      onClose();
+      await onChanged();
+      void message.warning(UNKNOWN_RESULT_TEXT, 8);
+      return;
+    }
     // 凭据只能用一次：确认被拒后旧凭据不再可用，要重新预检
     setPre((p) => (p ? { ...p, ticket: null, expires_at: null } : p));
     setErr(lifecycleError(r.status, r.body));
@@ -107,6 +116,9 @@ export default function BenchDatasets() {
   const { bench = '' } = useParams();
   const [s, setS] = useState<Load>({ phase: 'loading' });
   const [target, setTarget] = useState<Target | null>(null);
+  const [lastOp, setLastOp] = useState<SubmittedOp | null>(null);
+  const [opInput, setOpInput] = useState('');
+  const [receiptState, setReceiptState] = useState<ReceiptLoad>({ phase: 'idle' });
   const load = useCallback(async () => {
     // 先问已退役清单：它的门就是「能不能做退役、恢复」，没权限的人只看到一句说法，不看清单
     const retired = await getRetiredDatasets(bench);
@@ -117,17 +129,58 @@ export default function BenchDatasets() {
     if (!a) return setS({ phase: 'error', text: active.status === 200 ? '读到的内容不完整，稍后再试' : lifecycleError(active.status, active.body) });
     setS({ phase: 'ok', data: { active: a, retired: r } });
   }, [bench]);
-  useEffect(() => { setS({ phase: 'loading' }); void load(); }, [load]);
+  useEffect(() => {
+    setS({ phase: 'loading' });
+    setLastOp(null);
+    setOpInput('');
+    setReceiptState({ phase: 'idle' });
+    void load();
+  }, [load]);
   useEffect(() => { document.title = `${TITLE} · ${bench}`; }, [bench]);
+
+  const lookupReceipt = useCallback(async (raw?: string) => {
+    const id = (raw ?? opInput).trim();
+    const prob = operationIdProblem(id);
+    if (prob) { setReceiptState({ phase: 'error', text: prob }); return; }
+    setOpInput(id);
+    setReceiptState({ phase: 'loading' });
+    const r = await getDatasetOperationReceipt(bench, id);
+    if (r.status === 200) {
+      const parsed = asOperationReceipt(r.body);
+      if (parsed) setReceiptState({ phase: 'ok', receipt: parsed });
+      else setReceiptState({ phase: 'error', text: '回执内容不完整，稍后再试' });
+      return;
+    }
+    setReceiptState({ phase: 'error', text: receiptError(r.status, r.body) });
+  }, [bench, opInput]);
+
+  const onSubmitted = useCallback((op: SubmittedOp) => {
+    setLastOp(op);
+    setOpInput(op.operationId);
+    setReceiptState({ phase: 'idle' });
+  }, []);
 
   const header = { title: TITLE, detail: bench, wide: true as const };
   if (s.phase === 'loading') return <WmPage {...header}><Skeleton active /></WmPage>;
   if (s.phase === 'error') return <WmPage {...header}><Alert type="error" showIcon message={s.text} data-testid="datasets-error" /></WmPage>;
   const { active, retired } = s.data;
   const open = (action: LifecycleAction, d: { name: string; title: string }) => setTarget({ action, name: d.name, title: d.title });
+  const opProblem = operationIdProblem(opInput);
   return (
     <WmPage {...header} content={<Typography.Paragraph type="secondary" className="wm-ds-intro">每次退役或恢复都先预检：被现行视图、报告绑定用着的不能退役，先在原处改掉。确认要复述数据集名并写理由。</Typography.Paragraph>}
       extra={<Button onClick={() => { setS({ phase: 'loading' }); void load(); }} data-testid="datasets-refresh">刷新</Button>}>
+      {lastOp ? (
+        <Alert
+          type={lastOp.outcome === 'ok' ? 'success' : 'warning'}
+          showIcon
+          className="wm-ds-last-op"
+          data-testid="datasets-last-op"
+          message={lastOp.outcome === 'ok'
+            ? <>已提交{ACTION_TEXT[lastOp.action].verb}数据集「{lastOp.dataset}」，操作号 <Typography.Text code data-testid="last-op-id">{lastOp.operationId}</Typography.Text></>
+            : <>确认{ACTION_TEXT[lastOp.action].verb}「{lastOp.dataset}」未收到应答，操作号 <Typography.Text code data-testid="last-op-id">{lastOp.operationId}</Typography.Text>（未自动重发，请先查询回执核对）</>}
+          action={<Button size="small" onClick={() => void lookupReceipt(lastOp.operationId)} data-testid="last-op-lookup">查询回执</Button>}
+        />
+      ) : null}
       <section className="wm-ds-section" data-testid="datasets-active">
         <Typography.Title level={5}>在用的数据集 <span className="wm-ds-n">{active.length}</span></Typography.Title>
         <Table rowKey="name" size="middle" pagination={false} dataSource={active} locale={{ emptyText: <Empty description="这个台没有在用的数据集" /> }} columns={[
@@ -148,7 +201,29 @@ export default function BenchDatasets() {
           { title: '', key: 'op', width: 140, align: 'right' as const, render: (_: unknown, d: RetiredDataset) => <Button size="small" onClick={() => open('restore', d)} data-testid="dataset-restore" data-name={d.name}>恢复…</Button> },
         ]} />
       </section>
-      {target ? <LifecycleDialog key={`${target.action}:${target.name}`} bench={bench} target={target} onClose={() => setTarget(null)} onChanged={load} /> : null}
+      <section className="wm-ds-section" data-testid="datasets-receipt">
+        <Typography.Title level={5}>操作回执查询</Typography.Title>
+        <Typography.Paragraph type="secondary" className="wm-ds-note">确认请求未收到应答或需复核历史操作时，可按操作号只读查询已提交回执（不消耗确认凭据，不重发写入）。</Typography.Paragraph>
+        <div className="wm-ds-receipt-bar">
+          <Input value={opInput} onChange={(e) => setOpInput(e.target.value)} onPressEnter={() => { if (!opProblem && receiptState.phase !== 'loading') void lookupReceipt(); }} placeholder="输入操作号（如 op-...）" maxLength={64} autoComplete="off" spellCheck={false} data-testid="receipt-op-id" />
+          <Button type="primary" loading={receiptState.phase === 'loading'} disabled={!!opProblem || receiptState.phase === 'loading'} onClick={() => void lookupReceipt()} data-testid="receipt-lookup">查询回执</Button>
+        </div>
+        {receiptState.phase === 'error' ? <Alert type="error" showIcon message={receiptState.text} className="wm-ds-err" data-testid="receipt-error" /> : null}
+        {receiptState.phase === 'ok' ? (
+          <Descriptions size="small" column={2} bordered className="wm-ds-summary wm-ds-receipt-box" data-testid="receipt-result" items={[
+            { key: 'op', label: '操作号', children: <Typography.Text code>{receiptState.receipt.operation_id}</Typography.Text> },
+            { key: 'action', label: '动作', children: ACTION_TEXT[receiptState.receipt.action].verb },
+            { key: 'dataset', label: '数据集', children: <Typography.Text code>{receiptState.receipt.dataset}</Typography.Text> },
+            { key: 'state', label: '提交时状态', children: receiptState.receipt.state === 'retired' ? '已退役（提交时点）' : '在用（提交时点）' },
+            { key: 'rev', label: '提交修订', children: receiptState.receipt.revision },
+            { key: 'gen', label: '代次核对', children: receiptState.receipt.current_generation ? <Tag color="green">当前代次</Tag> : <Tag color="default">非当前代次</Tag> },
+            { key: 'actor', label: '执行人', children: receiptState.receipt.actor },
+            { key: 'at', label: '提交时间', children: receiptTimeText(receiptState.receipt.at) },
+            { key: 'reason', label: '理由', span: 2, children: receiptState.receipt.reason || '—' },
+          ]} />
+        ) : null}
+      </section>
+      {target ? <LifecycleDialog key={`${target.action}:${target.name}`} bench={bench} target={target} onClose={() => setTarget(null)} onChanged={load} onSubmitted={onSubmitted} /> : null}
     </WmPage>
   );
 }

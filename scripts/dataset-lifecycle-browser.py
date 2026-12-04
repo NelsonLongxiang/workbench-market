@@ -36,8 +36,9 @@ with sync_playwright() as p:
     pg.goto(URL)
     err = pg.get_by_test_id('datasets-error')
     expect(err).to_be_visible()
-    check('没授予：说要范围「全部」的专用授予；没有清单、没有退役恢复按钮', '专用授予' in err.inner_text()
-          and pg.get_by_test_id('datasets-active').count() == 0 and pg.get_by_test_id('dataset-retire').count() == 0, err.inner_text())
+    check('没授予：说要范围「全部」的专用授予；没有清单、没有退役恢复按钮、没有操作回执查询区', '专用授予' in err.inner_text()
+          and pg.get_by_test_id('datasets-active').count() == 0 and pg.get_by_test_id('dataset-retire').count() == 0
+          and pg.get_by_test_id('datasets-receipt').count() == 0, err.inner_text())
     ctx.close()
 
     print('二、管理层看清单、被引用的阻断')
@@ -80,6 +81,22 @@ with sync_playwright() as p:
     expect(retired.get_by_test_id('dataset-restore')).to_have_count(1)
     check('退役成功：old_orders 移到已退役，行数照旧；在用只剩 used_orders', active.locator('[data-name=old_orders]').count() == 0
           and active.get_by_test_id('dataset-retire').count() == 1 and '2' in retired.locator('tr', has_text='old_orders').inner_text())
+
+    print('三（续）、按操作号只读查询刚提交的退役回执与未命中提示')
+    expect(pg.get_by_test_id('datasets-last-op')).to_be_visible()
+    op_id_text = pg.get_by_test_id('last-op-id').inner_text().strip()
+    pg.get_by_test_id('last-op-lookup').click()
+    rec_box = pg.get_by_test_id('receipt-result')
+    expect(rec_box).to_be_visible()
+    rec_txt = rec_box.inner_text()
+    check('按操作号查到历史退役回执（含数据集、提交时状态、当前代次、理由）',
+          op_id_text.startswith('op-') and op_id_text in rec_txt and 'old_orders' in rec_txt and '已退役（提交时点）' in rec_txt and '当前代次' in rec_txt and '合成：已废弃的旧表' in rec_txt,
+          rec_txt[:240])
+    pg.get_by_test_id('receipt-op-id').fill('op-0000000000000000')
+    pg.get_by_test_id('receipt-lookup').click()
+    rec_err = pg.get_by_test_id('receipt-error')
+    expect(rec_err).to_be_visible()
+    check('查不存在的操作号：显示 404 未命中提示', '没有这条操作回执' in rec_err.inner_text(), rec_err.inner_text())
 
     print('四、恢复：预检后视图变了要重新预检')
     retired.locator('[data-testid=dataset-restore][data-name=old_orders]').click()
