@@ -3674,14 +3674,23 @@ function mcpByRef(sess: McpSess | null, toolName: string, args: any, out: unknow
   };
 }
 /** #452 可按台授权（工具@台）的工具清单与严格目标解析抽至 server/src/mcp-scope.ts（N2 共用解析）：
- *  - workbench_vars_get/set 按 id 参数（workbenchIdOf 严格十进制正整数）；
+ *  - workbench_vars_get/set、workbench_check（禁 all）、workbench_update、workbench_unregister 按 id 参数（workbenchIdOf 严格十进制正整数）；
  *  - app_data_list / app_files_list / app_data_submit / app_files_upload 按严格规范 slug 找自产台卡片（/apps/<slug>/）；
- *  - app_sync 按严格规范 slug 找自产台或 SOP 台卡片（/apps/<slug>/ 或 /sop/<slug>/）。
+ *  - app_sync、change_request_create（仅 kind=app）按严格规范 slug 找自产台或 SOP 台卡片（/apps/<slug>/ 或 /sop/<slug>/）；
+ *  - sop_publish / sop_run_start 按严格规范 slug 找 SOP 台卡片（/sop/<slug>/）；
+ *  - sop_run_step_save / sop_run_sandbox / sop_run_finish 按严格正整数 run_id 反查 sop_runs.sop_slug 再找 SOP 台卡片（/sop/<slug>/）。
  *  app_files_upload@台 覆盖全部入口：MCP base64、上传票签发与 PUT /uploads/:ticket 核销、REST 原始字节与 multipart 上传。
  *  依赖 workbenches.id 为 AUTOINCREMENT、不复用：台删除后旧的 工具@台 要到下次保存才剔除，期间新台拿不到旧 id。
  *  例外：从备份恢复库或 sqlite_sequence 被重置时，要先清理各会话 grants 里的 工具@台。 */
 function mcpScopeTarget(toolName: string, args: any): number | null {
-  return resolveScopedTarget(toolName, args, { lookupCardByUrl: wmWorkbenchIdFor, parseWorkbenchId: workbenchIdOf });
+  return resolveScopedTarget(toolName, args, {
+    lookupCardByUrl: wmWorkbenchIdFor,
+    parseWorkbenchId: workbenchIdOf,
+    lookupSopRunSlug: (runId) => {
+      const row = svc<SopService>('sop').runById(runId) as unknown as SopRunRow | undefined;
+      return row ? row.sop_slug : null;
+    },
+  });
 }
 /** 会话能不能对这个台用这个工具（MCP 内嵌 REST 上传/下载与上传票/下载票不走工具分发，在这里核） */
 function mcpToolAllowsApp(sess: McpSess | null, toolName: string, slug: string): boolean {

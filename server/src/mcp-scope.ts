@@ -10,11 +10,20 @@
 export const MCP_SCOPED_TOOLS: ReadonlySet<string> = new Set([
   'workbench_vars_get',
   'workbench_vars_set',
+  'workbench_check',
+  'workbench_update',
+  'workbench_unregister',
   'app_data_list',
   'app_files_list',
   'app_data_submit',
   'app_files_upload',
   'app_sync',
+  'change_request_create',
+  'sop_publish',
+  'sop_run_start',
+  'sop_run_step_save',
+  'sop_run_sandbox',
+  'sop_run_finish',
 ]);
 
 /** Scoped tools whose target workbench is resolved from an app/SOP slug instead of a numeric `id`. */
@@ -24,11 +33,28 @@ export const MCP_APP_SCOPED_TOOLS: ReadonlySet<string> = new Set([
   'app_data_submit',
   'app_files_upload',
   'app_sync',
+  'change_request_create',
+  'sop_publish',
+  'sop_run_start',
 ]);
 
-/** Slug-scoped tools that also govern SOP workbenches (`/sop/<slug>/`) in addition to self-built apps (`/apps/<slug>/`). */
+/** Slug-scoped tools that govern both self-built apps (`/apps/<slug>/`) and SOP workbenches (`/sop/<slug>/`). */
 export const MCP_SOP_COMPAT_SCOPED_TOOLS: ReadonlySet<string> = new Set([
   'app_sync',
+  'change_request_create',
+]);
+
+/** Slug-scoped tools that govern SOP workbenches (`/sop/<slug>/`) exclusively. */
+export const MCP_SOP_ONLY_SCOPED_TOOLS: ReadonlySet<string> = new Set([
+  'sop_publish',
+  'sop_run_start',
+]);
+
+/** Scoped tools whose target SOP workbench is resolved via `args.run_id` -> `sop_runs.sop_slug` -> `/sop/<slug>/`. */
+export const MCP_SOP_RUN_SCOPED_TOOLS: ReadonlySet<string> = new Set([
+  'sop_run_step_save',
+  'sop_run_sandbox',
+  'sop_run_finish',
 ]);
 
 /** Strict canonical slug pattern (matches `SLUG_RE` in server/src/index.ts). */
@@ -58,6 +84,9 @@ export function resolveScopedAppCardId(
 ): number | null {
   const slug = strictScopedSlug(rawSlug);
   if (!slug) return null;
+  if (MCP_SOP_ONLY_SCOPED_TOOLS.has(toolName)) {
+    return lookupCardByUrl(`/sop/${slug}/`);
+  }
   const appWid = lookupCardByUrl(`/apps/${slug}/`);
   if (appWid !== null) return appWid;
   if (MCP_SOP_COMPAT_SCOPED_TOOLS.has(toolName)) {
@@ -73,11 +102,29 @@ export function resolveScopedTarget(
   deps: {
     lookupCardByUrl: (url: string) => number | null;
     parseWorkbenchId: (raw: unknown) => number;
+    lookupSopRunSlug?: (runId: number) => string | null;
   },
 ): number | null {
+  if (!MCP_SCOPED_TOOLS.has(toolName)) return null;
+  if (toolName === 'change_request_create') {
+    if (args?.kind !== 'app') return null;
+    return resolveScopedAppCardId(toolName, args?.slug, deps.lookupCardByUrl);
+  }
+  if (MCP_SOP_RUN_SCOPED_TOOLS.has(toolName)) {
+    if (!deps.lookupSopRunSlug) return null;
+    let runId: number;
+    try {
+      runId = deps.parseWorkbenchId(args?.run_id);
+    } catch {
+      return null;
+    }
+    const slug = strictScopedSlug(deps.lookupSopRunSlug(runId));
+    return slug ? deps.lookupCardByUrl(`/sop/${slug}/`) : null;
+  }
   if (MCP_APP_SCOPED_TOOLS.has(toolName)) {
     return resolveScopedAppCardId(toolName, args?.slug, deps.lookupCardByUrl);
   }
+  if (toolName === 'workbench_check' && args?.all) return null;
   try {
     return deps.parseWorkbenchId(args?.id);
   } catch {

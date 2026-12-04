@@ -82,7 +82,7 @@ try {
   ok('未知工具@台 400', r.status === 400 && String(r.body?.error).includes('未知工具名'), JSON.stringify(r.body));
   ok('非法保存不改动原授权', JSON.stringify(await grantsOf(s.id)) === JSON.stringify([`workbench_vars_set@${A}`, `workbench_vars_get@${A}`]));
   const tools = (await call('GET', '/api/mcp/tools', null, AT)).body ?? [];
-  ok('/api/mcp/tools 标出可按台授权的工具', tools.filter((t) => t.scopable).map((t) => t.name).sort().join() === 'app_data_list,app_data_submit,app_files_list,app_files_upload,app_sync,workbench_vars_get,workbench_vars_set');
+  ok('/api/mcp/tools 标出可按台授权的工具', tools.filter((t) => t.scopable).map((t) => t.name).sort().join() === 'app_data_list,app_data_submit,app_files_list,app_files_upload,app_sync,change_request_create,sop_publish,sop_run_finish,sop_run_sandbox,sop_run_start,sop_run_step_save,workbench_check,workbench_unregister,workbench_update,workbench_vars_get,workbench_vars_set');
 
   // ============ 台内可调、台外拒绝（MCP 与 REST） ============
   ok('tools/list 列出限定到台的工具', (await listNames(s.token)).includes('workbench_vars_set'));
@@ -321,6 +321,106 @@ try {
   gh.commit('fixture/sync-app-b', [{ path: 'index.html', content: '<h1>b v3</h1>' }]);
   r = await tool(gsync.token, 'app_sync', { slug: 'sync-app-b', changelog: 'global v3', force: true });
   ok('全局 app_sync：照旧可同步任意台', !r.rpcError && !r.isError && r.payload?.version === 3, JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
+
+  // ============ 其余 9 个写台类 MCP 工具按台授权（#452 续做） ============
+  // 1) workbench_check@A：单台放行、越台与 all:true 拒绝
+  const chkSess = await newSession('agent-check-a', [`workbench_check@${A}`]);
+  r = await tool(chkSess.token, 'workbench_check', { id: A });
+  ok('workbench_check@A：探测台 A 过授权门', !r.rpcError && !r.isError && r.payload?.id === A, JSON.stringify(r.rpcError ?? r.text).slice(0, 120));
+  r = await tool(chkSess.token, 'workbench_check', { id: B });
+  ok('workbench_check@A：越台探测台 B 拒绝（-32601）', r.rpcError?.code === -32601, JSON.stringify(r.rpcError ?? r.text).slice(0, 120));
+  r = await rest(chkSess.token, 'workbench_check', { id: B });
+  ok('workbench_check@A：REST 越台探测台 B 403', r.status === 403, JSON.stringify(r.body).slice(0, 120));
+  r = await tool(chkSess.token, 'workbench_check', { all: true });
+  const rChkBoth = await tool(chkSess.token, 'workbench_check', { id: A, all: true });
+  ok('workbench_check@A：传 all=true（含同时传 id=A）均按越台拒绝（-32601）', r.rpcError?.code === -32601 && rChkBoth.rpcError?.code === -32601, `${r.rpcError?.code} ${rChkBoth.rpcError?.code}`);
+
+  // 2) workbench_update@A：改台 A 成功、改台 B 拒绝（MCP + REST）
+  const updSess = await newSession('agent-update-a', [`workbench_update@${A}`]);
+  r = await tool(updSess.token, 'workbench_update', { id: A, description: 'scoped-updated-a' });
+  ok('workbench_update@A：更新台 A 成功', !r.rpcError && !r.isError && r.payload?.description === 'scoped-updated-a', JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
+  r = await tool(updSess.token, 'workbench_update', { id: B, description: 'should-not-write-b' });
+  const rUpdRestB = await rest(updSess.token, 'workbench_update', { id: B, description: 'should-not-write-b' });
+  ok('workbench_update@A：越台更新台 B 被拒（MCP -32601 / REST 403）', r.rpcError?.code === -32601 && rUpdRestB.status === 403, `${r.rpcError?.code} ${rUpdRestB.status}`);
+
+  // 3) workbench_unregister@U1：拒删 U2（MCP + REST），允许删 U1
+  const U1 = await wbCreate('unreg-u1'), U2 = await wbCreate('unreg-u2');
+  const unregSess = await newSession('agent-unreg-u1', [`workbench_unregister@${U1}`]);
+  r = await tool(unregSess.token, 'workbench_unregister', { id: U2 });
+  const rUnregRest = await rest(unregSess.token, 'workbench_unregister', { id: U2 });
+  ok('workbench_unregister@U1：越台删 U2 被拒（MCP -32601 / REST 403）且 U2 仍在', r.rpcError?.code === -32601 && rUnregRest.status === 403 && (await call('GET', `/api/workbenches/${U2}`, null, AT)).status === 200, `${r.rpcError?.code} ${rUnregRest.status}`);
+  r = await tool(unregSess.token, 'workbench_unregister', { id: U1 });
+  ok('workbench_unregister@U1：删除台 U1 成功', !r.rpcError && !r.isError, JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
+
+  // 4) change_request_create@syncAppAId / @syncSopAId：本台 app/sop 成功，越台与 kind=skill 拒绝
+  const crSess = await newSession('agent-cr-a', [`change_request_create@${syncAppAId}`, `change_request_create@${syncSopAId}`]);
+  r = await tool(crSess.token, 'change_request_create', { kind: 'app', op: 'delete', slug: 'sync-app-a', reason: 'scoped app cr' });
+  ok('change_request_create@自产台A：提交台 A 变更请求成功', !r.rpcError && !r.isError && Number.isInteger(r.payload?.id), JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
+  r = await tool(crSess.token, 'change_request_create', { kind: 'app', op: 'delete', slug: 'sync-sop-a', reason: 'scoped sop cr' });
+  ok('change_request_create@SOP台A：提交 SOP 台 A 变更请求成功', !r.rpcError && !r.isError && Number.isInteger(r.payload?.id), JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
+  r = await tool(crSess.token, 'change_request_create', { kind: 'app', op: 'delete', slug: 'sync-app-b', reason: 'deny b' });
+  const rCrRestB = await rest(crSess.token, 'change_request_create', { kind: 'app', op: 'delete', slug: 'sync-app-b', reason: 'deny b' });
+  const rCrSkill = await tool(crSess.token, 'change_request_create', { kind: 'skill', op: 'delete', slug: 'sync-app-a', reason: 'deny skill' });
+  ok('change_request_create@A：越台 B（MCP -32601 / REST 403）与 kind=skill（-32601）均拒绝', r.rpcError?.code === -32601 && rCrRestB.status === 403 && rCrSkill.rpcError?.code === -32601, `${r.rpcError?.code} ${rCrRestB.status} ${rCrSkill.rpcError?.code}`);
+
+  // 5-9) SOP 台写入工具：sop_publish / sop_run_start / sop_run_step_save / sop_run_sandbox / sop_run_finish
+  const pubSopB = await ghPublish(BASE, gh, { slug: 'sync-sop-b', kind: 'sop', title: 'Sync SOP B', changelog: 'v1', files: [{ path: 'sop.yaml', content: 'title: Sync SOP B\nsteps:\n  - key: s1\n    title: Step 1\n' }] }, AT);
+  const pubSopBResp = await call('POST', '/api/sops/sync-sop-b/publish', { changelog: 'publish' }, AT);
+  const syncSopBId = pubSopBResp.body?.workbench_id ?? (await pubSopB.json())?.workbench_id;
+  ok('（准备）发布第二个 SOP 台 sync-sop-b', Number.isInteger(syncSopBId), `${syncSopBId}`);
+
+  // 5) sop_publish@syncSopAId：先把两张 SOP 置为 deprecated，验证只允许重新发布 A，拒 B 与非 SOP 自产台
+  { const d = dbw(); try { d.prepare("UPDATE apps SET status = 'deprecated' WHERE slug IN ('sync-sop-a', 'sync-sop-b')").run(); } finally { d.close(); } }
+  const sopSess = await newSession('agent-sop-a', [
+    `sop_publish@${syncSopAId}`,
+    `sop_run_start@${syncSopAId}`,
+    `sop_run_step_save@${syncSopAId}`,
+    `sop_run_sandbox@${syncSopAId}`,
+    `sop_run_finish@${syncSopAId}`,
+  ]);
+  r = await tool(sopSess.token, 'sop_publish', { slug: 'sync-sop-b', note: 'deny b' });
+  const rPubRestB = await rest(sopSess.token, 'sop_publish', { slug: 'sync-sop-b', note: 'deny b' });
+  const rPubApp = await tool(sopSess.token, 'sop_publish', { slug: 'sync-app-a', note: 'deny app' });
+  ok('sop_publish@SOP台A：越台发布 B（MCP -32601 / REST 403）与传自产台 slug（-32601）均拒绝', r.rpcError?.code === -32601 && rPubRestB.status === 403 && rPubApp.rpcError?.code === -32601, `${r.rpcError?.code} ${rPubRestB.status} ${rPubApp.rpcError?.code}`);
+  r = await tool(sopSess.token, 'sop_publish', { slug: 'sync-sop-a', note: 'republish a' });
+  ok('sop_publish@SOP台A：发布本台 sync-sop-a 成功', !r.rpcError && !r.isError && r.payload?.status === 'published', JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
+  // 恢复 sync-sop-b 为 published，并用全局会话为 B 开一个对照 runB
+  await call('POST', '/api/sops/sync-sop-b/publish', { changelog: 'republish b' }, AT);
+  const gSop = await newSession('agent-sop-all', ['sop_run_start']);
+  const runBRes = await tool(gSop.token, 'sop_run_start', { slug: 'sync-sop-b', started_by: 'global-b' });
+  const runB = runBRes.payload?.id;
+  ok('（准备）用全局会话为 SOP 台 B 创建对照 runB', Number.isInteger(runB), JSON.stringify(runBRes.payload ?? runBRes.text).slice(0, 140));
+
+  // 6) sop_run_start@syncSopAId：本台 A 成功，越台 B 拒
+  r = await tool(sopSess.token, 'sop_run_start', { slug: 'sync-sop-a', started_by: 'scoped-a' });
+  const runA = r.payload?.id;
+  ok('sop_run_start@SOP台A：为本台 A 开 run 成功', !r.rpcError && !r.isError && Number.isInteger(runA), JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
+  r = await tool(sopSess.token, 'sop_run_start', { slug: 'sync-sop-b', started_by: 'deny-b' });
+  const rStartRestB = await rest(sopSess.token, 'sop_run_start', { slug: 'sync-sop-b', started_by: 'deny-b' });
+  ok('sop_run_start@SOP台A：越台为 B 开 run 被拒（MCP -32601 / REST 403）', r.rpcError?.code === -32601 && rStartRestB.status === 403, `${r.rpcError?.code} ${rStartRestB.status}`);
+
+  // 7) sop_run_step_save@syncSopAId：写 runA 成功，写 runB / 非规范 run_id 被拒
+  r = await tool(sopSess.token, 'sop_run_step_save', { run_id: runA, step_key: 's1', value: { ok: true } });
+  ok('sop_run_step_save@SOP台A：写本台 runA 步骤成功', !r.rpcError && !r.isError, JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
+  r = await tool(sopSess.token, 'sop_run_step_save', { run_id: runB, step_key: 's1', value: { evil: true } });
+  const rStepRestB = await rest(sopSess.token, 'sop_run_step_save', { run_id: runB, step_key: 's1', value: { evil: true } });
+  const rStepBadId = await tool(sopSess.token, 'sop_run_step_save', { run_id: `0${runA}`, step_key: 's1', value: { x: 1 } });
+  ok('sop_run_step_save@SOP台A：越台写 runB（MCP -32601 / REST 403）与非规范 run_id 均拒绝', r.rpcError?.code === -32601 && rStepRestB.status === 403 && rStepBadId.rpcError?.code === -32601, `${r.rpcError?.code} ${rStepRestB.status} ${rStepBadId.rpcError?.code}`);
+
+  // 8) sop_run_sandbox@syncSopAId：越台 runB 拒，本台 runA 过授权门
+  r = await tool(sopSess.token, 'sop_run_sandbox', { run_id: runB, script: 'console.log(1)' });
+  const rSbxRestB = await rest(sopSess.token, 'sop_run_sandbox', { run_id: runB, script: 'console.log(1)' });
+  ok('sop_run_sandbox@SOP台A：越台派发 runB 被拒（MCP -32601 / REST 403）', r.rpcError?.code === -32601 && rSbxRestB.status === 403, `${r.rpcError?.code} ${rSbxRestB.status}`);
+  r = await tool(sopSess.token, 'sop_run_sandbox', { run_id: runA, script: 'console.log(1)' });
+  ok('sop_run_sandbox@SOP台A：本台 runA 通过授权门（非 -32601）', !r.rpcError, JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
+
+  // 9) sop_run_finish@syncSopAId：越台归档 runB 拒且状态不变，归档 runA 成功
+  r = await tool(sopSess.token, 'sop_run_finish', { run_id: runB });
+  const rFinRestB = await rest(sopSess.token, 'sop_run_finish', { run_id: runB });
+  const runBStatus = (() => { const d = dbw(); try { return d.prepare('SELECT status FROM sop_runs WHERE id = ?').get(runB)?.status; } finally { d.close(); } })();
+  ok('sop_run_finish@SOP台A：越台归档 runB 被拒（MCP -32601 / REST 403）且 runB 仍为 running', r.rpcError?.code === -32601 && rFinRestB.status === 403 && runBStatus === 'running', `${r.rpcError?.code} ${rFinRestB.status} ${runBStatus}`);
+  r = await tool(sopSess.token, 'sop_run_finish', { run_id: runA });
+  ok('sop_run_finish@SOP台A：归档本台 runA 成功', !r.rpcError && !r.isError && r.payload?.status === 'finished', JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
 
   // ============ 台删除后 ============
   const C = await wbCreate('scope-c');

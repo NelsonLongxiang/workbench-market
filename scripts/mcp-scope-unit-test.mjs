@@ -4,6 +4,8 @@ import {
   MCP_APP_SCOPED_TOOLS,
   MCP_SCOPED_TOOLS,
   MCP_SOP_COMPAT_SCOPED_TOOLS,
+  MCP_SOP_ONLY_SCOPED_TOOLS,
+  MCP_SOP_RUN_SCOPED_TOOLS,
   parseGrant,
   resolveScopedAppCardId,
   resolveScopedTarget,
@@ -17,13 +19,33 @@ const ok = (name, cond, extra = '') => {
 };
 
 // 1. Scoped tool registry invariants
+const EXPECTED_SCOPED = [
+  'app_data_list',
+  'app_data_submit',
+  'app_files_list',
+  'app_files_upload',
+  'app_sync',
+  'change_request_create',
+  'sop_publish',
+  'sop_run_finish',
+  'sop_run_sandbox',
+  'sop_run_start',
+  'sop_run_step_save',
+  'workbench_check',
+  'workbench_unregister',
+  'workbench_update',
+  'workbench_vars_get',
+  'workbench_vars_set',
+];
 ok(
-  'MCP_SCOPED_TOOLS contains the 7 expected tools',
-  [...MCP_SCOPED_TOOLS].sort().join(',') === 'app_data_list,app_data_submit,app_files_list,app_files_upload,app_sync,workbench_vars_get,workbench_vars_set',
+  `MCP_SCOPED_TOOLS contains the ${EXPECTED_SCOPED.length} expected tools`,
+  [...MCP_SCOPED_TOOLS].sort().join(',') === EXPECTED_SCOPED.join(','),
   [...MCP_SCOPED_TOOLS].sort().join(','),
 );
 ok('every app-scoped tool is in MCP_SCOPED_TOOLS', [...MCP_APP_SCOPED_TOOLS].every((t) => MCP_SCOPED_TOOLS.has(t)));
 ok('every sop-compat tool is in MCP_APP_SCOPED_TOOLS', [...MCP_SOP_COMPAT_SCOPED_TOOLS].every((t) => MCP_APP_SCOPED_TOOLS.has(t)));
+ok('every sop-only tool is in MCP_APP_SCOPED_TOOLS', [...MCP_SOP_ONLY_SCOPED_TOOLS].every((t) => MCP_APP_SCOPED_TOOLS.has(t)));
+ok('every sop-run tool is in MCP_SCOPED_TOOLS', [...MCP_SOP_RUN_SCOPED_TOOLS].every((t) => MCP_SCOPED_TOOLS.has(t)));
 
 // 2. parseGrant
 ok('parseGrant global tool', JSON.stringify(parseGrant('app_files_upload')) === JSON.stringify({ tool: 'app_files_upload', wid: null }));
@@ -47,29 +69,62 @@ ok('strictScopedSlug rejects non-canonical / padded / uppercase / traversal / no
 const cards = new Map([
   ['/apps/app-a/', 11],
   ['/sop/sop-a/', 22],
+  ['/sop/sop-b/', 33],
 ]);
 const lookup = (url) => cards.get(url) ?? null;
+const runs = new Map([
+  [101, 'sop-a'],
+  [102, 'sop-b'],
+  [103, 'missing-sop'],
+]);
+const lookupRun = (runId) => runs.get(runId) ?? null;
 
 ok('app_files_upload resolves /apps/<slug>/ card', resolveScopedAppCardId('app_files_upload', 'app-a', lookup) === 11);
 ok('app_files_upload does NOT resolve /sop/<slug>/ card', resolveScopedAppCardId('app_files_upload', 'sop-a', lookup) === null);
 ok('app_sync resolves /apps/<slug>/ card', resolveScopedAppCardId('app_sync', 'app-a', lookup) === 11);
 ok('app_sync also resolves /sop/<slug>/ card', resolveScopedAppCardId('app_sync', 'sop-a', lookup) === 22);
+ok('sop_publish and sop_run_start resolve /sop/<slug>/ ONLY (not /apps/<slug>/)',
+  resolveScopedAppCardId('sop_publish', 'sop-a', lookup) === 22 &&
+  resolveScopedAppCardId('sop_publish', 'app-a', lookup) === null &&
+  resolveScopedAppCardId('sop_run_start', 'sop-a', lookup) === 22 &&
+  resolveScopedAppCardId('sop_run_start', 'app-a', lookup) === null,
+);
 ok('non-canonical slug fails closed even when lowercase card exists',
   resolveScopedAppCardId('app_sync', 'APP-A', lookup) === null &&
   resolveScopedAppCardId('app_sync', ' app-a ', lookup) === null &&
-  resolveScopedAppCardId('app_files_upload', 'app-a/', lookup) === null,
+  resolveScopedAppCardId('app_files_upload', 'app-a/', lookup) === null &&
+  resolveScopedAppCardId('sop_run_start', 'SOP-A', lookup) === null,
 );
 ok('missing card returns null', resolveScopedAppCardId('app_sync', 'missing-app', lookup) === null);
 
-// 5. resolveScopedTarget (vars id vs slug)
+// 5. resolveScopedTarget (all 16 scoped tools + cross-workbench / bypass fail-closed)
 const strictId = (v) => {
   if (typeof v === 'number' && Number.isSafeInteger(v) && v > 0) return v;
   if (typeof v === 'string' && /^[1-9]\d{0,9}$/.test(v)) return Number(v);
   throw new Error('bad id');
 };
-const deps = { lookupCardByUrl: lookup, parseWorkbenchId: strictId };
+const deps = { lookupCardByUrl: lookup, parseWorkbenchId: strictId, lookupSopRunSlug: lookupRun };
 ok('workbench_vars_set resolves valid id', resolveScopedTarget('workbench_vars_set', { id: 7 }, deps) === 7);
 ok('workbench_vars_set rejects malformed id', resolveScopedTarget('workbench_vars_set', { id: '0x7' }, deps) === null);
+ok('workbench_check resolves single id and rejects all=true (even when id is also provided)',
+  resolveScopedTarget('workbench_check', { id: 7 }, deps) === 7 &&
+  resolveScopedTarget('workbench_check', { all: true }, deps) === null &&
+  resolveScopedTarget('workbench_check', { id: 7, all: true }, deps) === null &&
+  resolveScopedTarget('workbench_check', { id: 7, all: '1' }, deps) === null &&
+  resolveScopedTarget('workbench_check', { id: '07' }, deps) === null,
+);
+ok('workbench_update resolves valid id and rejects malformed/missing id',
+  resolveScopedTarget('workbench_update', { id: 7, name: 'x' }, deps) === 7 &&
+  resolveScopedTarget('workbench_update', { id: '0x7' }, deps) === null &&
+  resolveScopedTarget('workbench_update', { id: ' 7 ' }, deps) === null &&
+  resolveScopedTarget('workbench_update', {}, deps) === null,
+);
+ok('workbench_unregister resolves valid id and rejects malformed/non-positive id',
+  resolveScopedTarget('workbench_unregister', { id: 7 }, deps) === 7 &&
+  resolveScopedTarget('workbench_unregister', { id: 0 }, deps) === null &&
+  resolveScopedTarget('workbench_unregister', { id: -1 }, deps) === null &&
+  resolveScopedTarget('workbench_unregister', { id: '07' }, deps) === null,
+);
 ok('app_sync resolves app and sop targets through unified resolver',
   resolveScopedTarget('app_sync', { slug: 'app-a' }, deps) === 11 &&
   resolveScopedTarget('app_sync', { slug: 'sop-a' }, deps) === 22,
@@ -77,6 +132,37 @@ ok('app_sync resolves app and sop targets through unified resolver',
 ok('app_files_upload resolves app target through unified resolver',
   resolveScopedTarget('app_files_upload', { slug: 'app-a' }, deps) === 11 &&
   resolveScopedTarget('app_files_upload', { slug: 'missing' }, deps) === null,
+);
+ok('change_request_create resolves kind=app (app or sop) and rejects kind=skill / non-canonical slug',
+  resolveScopedTarget('change_request_create', { kind: 'app', op: 'delete', slug: 'app-a' }, deps) === 11 &&
+  resolveScopedTarget('change_request_create', { kind: 'app', op: 'delete', slug: 'sop-a' }, deps) === 22 &&
+  resolveScopedTarget('change_request_create', { kind: 'skill', op: 'delete', slug: 'app-a' }, deps) === null &&
+  resolveScopedTarget('change_request_create', { kind: 'APP', op: 'delete', slug: 'app-a' }, deps) === null &&
+  resolveScopedTarget('change_request_create', { kind: 'app', op: 'delete', slug: ' app-a ' }, deps) === null,
+);
+ok('sop_publish and sop_run_start resolve /sop/<slug>/ and reject /apps/<slug>/ or non-canonical slug',
+  resolveScopedTarget('sop_publish', { slug: 'sop-a' }, deps) === 22 &&
+  resolveScopedTarget('sop_publish', { slug: 'app-a' }, deps) === null &&
+  resolveScopedTarget('sop_run_start', { slug: 'sop-a' }, deps) === 22 &&
+  resolveScopedTarget('sop_run_start', { slug: 'app-a' }, deps) === null &&
+  resolveScopedTarget('sop_run_start', { slug: ' sop-a ' }, deps) === null,
+);
+for (const runTool of ['sop_run_step_save', 'sop_run_sandbox', 'sop_run_finish']) {
+  ok(`${runTool} resolves run_id via sop_slug card and fails closed on other/missing/malformed run_id`,
+    resolveScopedTarget(runTool, { run_id: 101 }, deps) === 22 &&
+    resolveScopedTarget(runTool, { run_id: 102 }, deps) === 33 &&
+    resolveScopedTarget(runTool, { run_id: 103 }, deps) === null &&
+    resolveScopedTarget(runTool, { run_id: 999 }, deps) === null &&
+    resolveScopedTarget(runTool, { run_id: '0x65' }, deps) === null &&
+    resolveScopedTarget(runTool, { run_id: '0101' }, deps) === null &&
+    resolveScopedTarget(runTool, { run_id: ' 101 ' }, deps) === null &&
+    resolveScopedTarget(runTool, { run_id: 101 }, { lookupCardByUrl: lookup, parseWorkbenchId: strictId }) === null,
+  );
+}
+ok('unscoped tools return null fail-closed',
+  resolveScopedTarget('workbench_register', { id: 7 }, deps) === null &&
+  resolveScopedTarget('skill_publish', { slug: 'app-a' }, deps) === null &&
+  resolveScopedTarget('use_url', { id: 7 }, deps) === null,
 );
 
 console.log(`\nmcp-scope-unit-test: ${pass} 过 / ${fail} 败`);
