@@ -68,9 +68,14 @@ try {
   const same = { origin: `http://${srv.host}`, 'sec-fetch-site': 'same-origin' };
   const cross = { origin: 'https://elsewhere.example', 'sec-fetch-site': 'cross-site' };
   const as = (session) => ({ headers: { ...REMOTE, ...same }, session });
-  for (const s of [SESSIONS.admin, SESSIONS.alpha, SESSIONS.beta]) await srv.call('GET', '/api/auth/viewer', { session: s });
+  for (const s of [SESSIONS.admin, SESSIONS.alpha, SESSIONS.beta, SESSIONS.noAdminFlag, SESSIONS.truthyAdmin]) await srv.call('GET', '/api/auth/viewer', { session: s });
   // 授予：alpha 管理层（范围全部）；beta 没有授予；admin（属主）本来就有
   const grant = async (principal, role) => { const g = await srv.call('POST', '/api/grants', { body: { principal, role, scope: '*', reason: '合成：退役接口' } }); const id = g.json?.grant?.id; await srv.call('POST', `/api/grants/${id}/submit`); return (await srv.call('POST', `/api/grants/${id}/approve`)).status; };
+  const makeRole = async (id, name, actions) => {
+    const c = await srv.call('POST', '/api/roles/guest/copy', { body: { id, name } });
+    const u = await srv.call('PUT', `/api/roles/${id}`, { body: { permissions: [{ actions }] } });
+    return { ok: c.status === 201 && u.status === 200, statuses: [c.status, u.status] };
+  };
   const gs = await grant('user:alpha', 'management');
   check(gs === 200, '（准备）alpha 拿到管理层、范围「全部」的授予', gs);
   const mgr = as(SESSIONS.alpha), nobody = as(SESSIONS.beta);
@@ -165,11 +170,12 @@ try {
 
   console.log('五、恢复与历史回执查询（应答丢失兜底，不烧票）');
   const opBad = await srv.call('GET', `${B}/dataset-operations/short`, mgr);
+  const opDot = await srv.call('GET', `${B}/dataset-operations/op.retire.01`, mgr);
   const opQuery = await srv.call('GET', `${B}/dataset-operations/op-retire-0001?extra=1`, mgr);
   const opMissing = await srv.call('GET', `${B}/dataset-operations/op-missing-0001`, mgr);
   const opNoBench = await srv.call('GET', '/api/bench-views/ghost/dataset-operations/op-retire-0001', mgr);
-  check(opBad.status === 400 && opQuery.status === 400 && opMissing.status === 404 && opNoBench.status === 404,
-    '历史回执查询：非法操作号/带查询参数 400，不存在的台或操作号 404', [opBad.status, opQuery.status, opMissing.status, opNoBench.status]);
+  check(opBad.status === 400 && opDot.status === 400 && opQuery.status === 400 && opMissing.status === 404 && opNoBench.status === 404,
+    '历史回执查询：非法操作号（含带点号 op.retire.01）/带查询参数 400，不存在的台或操作号 404', [opBad.status, opDot.status, opQuery.status, opMissing.status, opNoBench.status]);
   const rp = await srv.call('POST', `${B}/datasets/old_orders/restore/precheck`, mgr);
   check(rp.status === 200 && rp.json?.state === 'retired' && typeof rp.json?.ticket === 'string', '恢复预检：发票', rp.text.slice(0, 200));
   const opRet = await srv.call('GET', `${B}/dataset-operations/op-retire-0001`, mgr);
@@ -187,6 +193,19 @@ try {
   check(opRetAfterRestore.status === 200 && opRetAfterRestore.json?.state === 'retired' && opRetAfterRestore.json?.revision === done.json?.revision &&
     opRes.status === 200 && opRes.json?.action === 'restore' && opRes.json?.state === 'active' && opRes.json?.revision === rest.json?.revision && opRes.json?.current_generation === true,
     '恢复后再查旧退役操作号仍回提交时历史态（不冒充当前 active），查恢复操作号回 active 回执', [opRetAfterRestore.json, opRes.json]);
+  // 细粒度三道判权：缺 precheck 拒 403；只有 precheck + restore 查 retire 拒 403、查 restore 200（#1261 评审补强）
+  const r1Ok = await makeRole('op-retire-no-precheck', '合成·仅退役无预检', ['bench-store.dataset-retire']);
+  const r2Ok = await makeRole('op-restore-only', '合成·预检与仅恢复', ['bench-store.dataset-lifecycle-precheck', 'bench-store.dataset-restore']);
+  const g1 = await grant('user:no-flag', 'op-retire-no-precheck');
+  const g2 = await grant('user:truthy-flag', 'op-restore-only');
+  check(r1Ok.ok && r2Ok.ok && g1 === 200 && g2 === 200, '（准备）创建并授予两个部分动作自定义角色', [r1Ok, r2Ok, g1, g2]);
+  const noPre = as(SESSIONS.noAdminFlag), restoreOnly = as(SESSIONS.truthyAdmin);
+  const opNoPre = await srv.call('GET', `${B}/dataset-operations/op-retire-0001`, noPre);
+  check(opNoPre.status === 403, '有 dataset-retire 但无 dataset-lifecycle-precheck 查历史回执 403', opNoPre.status);
+  const opResReadsRetire = await srv.call('GET', `${B}/dataset-operations/op-retire-0001`, restoreOnly);
+  const opResReadsRestore = await srv.call('GET', `${B}/dataset-operations/op-restore-0001`, restoreOnly);
+  check(opResReadsRetire.status === 403 && opResReadsRestore.status === 200 && opResReadsRestore.json?.action === 'restore',
+    '只有 precheck + dataset-restore 的人查退役操作号 403、查恢复操作号 200', [opResReadsRetire.status, opResReadsRestore.status, opResReadsRestore.json?.action]);
   const q = await srv.call('POST', `${B}/query`, { ...mgr, body: { query: { dataset: 'old_orders', sort: [{ col: 'id' }] } } });
   check(q.status === 200 && JSON.stringify(q.json).includes('东') && JSON.stringify(q.json).includes('西'), '恢复后数据一行不少', q.text.slice(0, 200));
   const rp2 = await srv.call('POST', `${B}/datasets/old_orders/restore/precheck`, mgr);
