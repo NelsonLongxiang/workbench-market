@@ -316,10 +316,13 @@ export function grantGiverOrigin(g: Grant, people: Map<string, Principal>): { na
     : grantOrigin(g.created_by, people, g.created_by_principal);
 }
 
-/** 负责人：不是人的主体挂在谁名下；人自己就是「本人」 */
+/** 没有挂在任何人名下：和「AI 员工」栏的「未挂人」同一个说法，不写成「本人」 */
+export const UNOWNED = '未挂人';
+/** 负责人：人自己就是「本人」；不是人的主体写它挂在谁名下，没挂人（含名册里查不到的主体）写「未挂人」 */
 export function responsibleOf(id: string, byId: Map<string, Principal>): string {
   const p = byId.get(id);
-  if (!p || p.kind === 'person' || !p.owner) return '本人';
+  if (p?.kind === 'person') return '本人';
+  if (!p?.owner) return UNOWNED;
   return principalName(p.owner, byId);
 }
 
