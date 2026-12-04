@@ -10,6 +10,14 @@
 
 更早的上线记录原文照录挪到了本篇末尾的「历史」节。
 
+#### 第十七次（进行中）
+
+- **公开改动**（见[提交 `23521166`](https://github.com/NelsonLongxiang/workbench-market/commit/2352116643165da2f817b211a2b84813e5e540a9)）：报告清单按状态分组、审阅看板支持拖拽与自定义状态（[PR #1214](https://github.com/NelsonLongxiang/workbench-market/pull/1214)）；报告详情的论断按类别分组、组内按序号排列（[PR #1207](https://github.com/NelsonLongxiang/workbench-market/pull/1207)）；台上 MCP 申请列表支持刷新与失败重试（[PR #1217](https://github.com/NelsonLongxiang/workbench-market/pull/1217)）。
+
+#### 第十六次
+
+- **公开代码出处**：[提交 `b25ac373`](https://github.com/NelsonLongxiang/workbench-market/commit/b25ac373e952586907b3e6555726b056aab5da8a)（视图查询支持条件度量与分段）。此处只记录代码出处，不据此确认上线。
+
 #### 第十四次（2026-11-27 已上线）
 
 - **内容**：换 PostgreSQL 第 1 步清零（`services/` 与 `db.ts` 之外的 SQL、`db.ts` 之外的建表改表归零，末批 #1129）；陈旧零步骤 SOP 运行按批次收口（#1087，先以热修上线，经 #1153 带入）；团队名册显示团队名（#1149）；派单人有放行权时直接派出（#1144）；认领可挂领域（#1145）；会话过期回登录页（#1146）；台页面与报告改进（#1102、#1123、#1127、#1137）；个人令牌的 HTTPS 访问提示（#1135）；经验库分页计数（#1151）；知识库启动提示、测试与 CI 工具（#1097、#1133、#1138、#1140、#1141、#1142、#1148），变异脚本在 Windows 上不再弹控制台窗口（#1155）。
