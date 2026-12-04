@@ -43,7 +43,7 @@ dry-run/show 用 SQLite readOnly 打开，只读查询，不创建表。dry-run 
      node scripts/work-item-app-data-closure.mjs close --db <停写目标库绝对路径> --batch <唯一批次号> --manifest <收口清单绝对路径>
      ```
    - `verify-manifest` 会先核清单自身版本、排序、去重与 `candidate_set_sha256` 完整性，再对照离线库现算候选集与每件 `pre_close_hash`，精确报出 `added_ids`、`removed_ids`、`changed_ids`；只要有任何漂移即返回非零退出码。
-   - `close --manifest` 在同一个 `BEGIN` 事务内执行与 `verify-manifest` 相同的全量核验，只要候选集合新增、消失或任一件状态/来源哈希变化（即便件数恰好相同），整批拒绝并零写入。重复以同批次号重跑时，若传入清单与原批次对象集合不一致同样拒绝。
+   - `close --manifest` 在同一个 `BEGIN` 事务内执行与 `verify-manifest` 相同的全量核验，只要候选集合新增、消失或任一件状态/来源哈希变化（即便件数恰好相同），整批拒绝并零写入。重复以同批次号重跑时，会核对原批次落账的对象集合与首次收口绑定的 `candidate_set_sha256` 摘要；若对象集合不一致、相同 ID 但前态指纹不同，或原批次首次收口未绑定清单摘要，均拒绝并零写入，不会将未核同的清单标为已验证。
    - 未获原生产授权前，只做到离线副本的 `dry-run` / `manifest` / `verify-manifest` 为止，不执行 `close`、`undo` 或任何生产写入。
 
 ## 两级回退方案
