@@ -234,5 +234,100 @@ ok('谁给的列实际回调：没有核准记录时退回创建 canonical', giv
 ok('无 canonical 的旧记录明确未知操作人，不从当前旧登录关联认人',
   givenBy(originGrant({ created_by_principal: null, approved_by: 'odoo:reused' })) === '未记录操作人（历史登录）');
 
+// ---------- #1093：旧部门负责人被同人同范围领域负责人接替 + 非人主体清单与页头双计数 ----------
+{
+  const { groupAccessGrants, supersededCloseReason, nonHumanAccessOf, accessHeaderCount } = accessView;
+  const leadPeople = indexPrincipals({ principals: [{ id: 'user:lead-a', kind: 'person', display_name: '负责人甲', status: 'active' }] });
+  const nowTs = 2_000_000_000_000;
+  const supGrants = [
+    g(301, 'user:lead-a', 'active', { role: 'area-lead', scope: 'area:sales', scope_effect: 'area', scope_name: '销售领域', expires_at: null }),
+    g(302, 'user:lead-a', 'active', { role: 'dept-lead', scope: 'dept:sales', scope_effect: 'dept', scope_name: '销售部', expires_at: null }),
+    // 不同范围的旧部门负责人：不能被 area:sales 接替
+    g(303, 'user:lead-a', 'active', { role: 'dept-lead', scope: 'dept:ops', scope_effect: 'dept', scope_name: '运营部', expires_at: null }),
+    // 期限更短的 area-lead 不接替长期 dept-lead
+    g(304, 'user:lead-a', 'active', { role: 'area-lead', scope: 'area:fin', scope_effect: 'area', scope_name: '财务领域', expires_at: nowTs + 60_000 }),
+    g(305, 'user:lead-a', 'active', { role: 'dept-lead', scope: 'dept:fin', scope_effect: 'dept', scope_name: '财务部', expires_at: null }),
+    // 已收回的旧部门负责人不标接替
+    g(306, 'user:lead-a', 'revoked', { role: 'dept-lead', scope: 'dept:sales', scope_effect: 'dept', scope_name: '销售部', expires_at: null }),
+  ];
+  const [grp] = groupAccessGrants(supGrants, leadPeople, nowTs);
+  ok('#1093 旧部门负责人：同人同范围且期限覆盖时标已由领域负责人接替，并从折叠概览收起',
+    grp.superseded.get(302) === 301 && !grp.effective.some(x => x.id === 302) && grp.effective.some(x => x.id === 301));
+  ok('#1093 旧部门负责人：不同范围、领域期限更短或已收回的不误标接替',
+    !grp.superseded.has(303) && !grp.superseded.has(305) && !grp.superseded.has(306)
+    && grp.effective.some(x => x.id === 303) && grp.effective.some(x => x.id === 305));
+  ok('#1093 一键收口预设理由带接替领域授予编号', supersededCloseReason(301) === '已由领域负责人（#301）接替，收口旧部门负责人授予');
+
+  // 同时持有 owner · * 时优先归入 covered，不重复计入 superseded
+  const withOwner = groupAccessGrants([
+    g(401, 'user:lead-a', 'active', { role: 'owner', scope: '*', scope_effect: 'all', expires_at: null }),
+    ...supGrants.slice(0, 2),
+  ], leadPeople, nowTs)[0];
+  ok('#1093 属主覆盖优先于部门接替，不重复计数', withOwner.covered.get(302) === 401 && !withOwner.superseded.has(302));
+
+  // 非人主体解析与页头双计数
+  const parsed = nonHumanAccessOf({
+    ai_staff: [
+      { id: 'mcp:1', session_id: 1, name: '小助', kind: 'seat', responsibility_kind: 'named', status: 'active', responsible_principal: 'user:lead-a', responsible_name: '负责人甲', responsible_active: true, unassigned: false, market_tools: ['workbench_list'], bench_grants: [{ bench: 'demo-app', bench_title: '演示台', tools: ['app_data_list'] }], pending_requests: 1, last_used_at: '' },
+      { id: 'mcp:2', session_id: 2, name: '孤儿会话', kind: 'seat', responsibility_kind: 'legacy', status: 'active', responsible_principal: null, responsible_name: null, responsible_active: null, unassigned: true, market_tools: [], bench_grants: [], pending_requests: 0, last_used_at: '' },
+    ],
+    external_nodes: [{ id: 'node:peer-a', name: 'peer-a', peer_zone: 'peer-a', host: 'peer-a', seat_count: 2, needs_review: false, reported_at: '2030-01-01', responsible_principal: null, responsible_name: null, unassigned: true }],
+    counts: { ai_staff: 2, active_ai_staff: 2, external_nodes: 1, other_principals: 0, unassigned: 2 },
+  });
+  ok('#1093 nonHumanAccessOf 保留 AI 员工、台授权与外部节点', parsed !== null && parsed.ai_staff.length === 2 && parsed.ai_staff[0].bench_grants[0].bench_title === '演示台' && parsed.external_nodes.length === 1);
+  ok('#1093 页头双计数：有 AI 员工时同时显示人数与 AI 员工数，否则只显示人数',
+    accessHeaderCount(3, parsed) === '3 人 · 2 个 AI 员工' && accessHeaderCount(3, null) === '3 人');
+
+  // 实际 Access.tsx JSX 渲染核对：接替标签、一键收口按钮、非人主体区块与页头计数
+  function accessPageFull(grantsList, nonHumanBody) {
+    const state = {
+      grants: { status: 200, body: { grants: grantsList } },
+      principals: { status: 200, body: { principals: [...leadPeople.values()] } },
+      roles: { status: 200, body: { roles: [] } },
+      matrix: { status: 200, body: { blocks: [], kinds: [], roles: [] } },
+      nonHuman: nonHumanBody ? { status: 200, body: nonHumanBody } : { status: 200, body: { ai_staff: [], external_nodes: [], counts: { ai_staff: 0, active_ai_staff: 0, external_nodes: 0, other_principals: 0, unassigned: 0 } } },
+      limited: false, me: { authenticated: true, principal: 'user:lead-a', roles: [{ id: 'owner', preset: true }] },
+    };
+    let hook = 0;
+    const jsx = (type, props) => ({ type, props: props ?? {} });
+    const modules = {
+      react: { useState: initial => { const n = hook++; return [n === 0 ? state : n === 2 ? false : typeof initial === 'function' ? initial() : initial, () => {}]; }, useEffect() {}, useMemo: fn => fn(), useCallback: fn => fn, useRef: current => ({ current }) },
+      'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+      'react-router-dom': { useSearchParams: () => [new URLSearchParams(), () => {}] },
+      antd: { ...Object.fromEntries(['Alert', 'Button', 'Modal', 'Skeleton', 'Table', 'Tag'].map(n => [n, n])), App: {}, Input: { TextArea: 'TextArea' }, Empty: Object.assign(() => null, { PRESENTED_IMAGE_SIMPLE: 'simple' }) },
+      '../../components/WmPage': { default: 'WmPage' }, './AccountsTab': { default: 'AccountsTab' },
+      '../../api': new Proxy({}, { get: () => () => { throw Error('HTTP is outside this fixture'); } }),
+      '../../admin-token': { adminActive: () => false, subscribeAdminToken: () => () => {} },
+      '../../access-view': accessView,
+    };
+    const exports = {};
+    vm.runInNewContext(ts.transpile(accessPageSource, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }), {
+      exports, URLSearchParams, Date, require: name => { if (!(name in modules)) throw Error('unexpected import: ' + name); return modules[name]; },
+    });
+    return exports.default();
+  }
+  const page = accessPageFull(supGrants.slice(0, 2), {
+    ai_staff: parsed.ai_staff, external_nodes: parsed.external_nodes, counts: parsed.counts,
+  });
+  const allNodes = nodes(page);
+  const hdr = allNodes.find(n => n.props?.['data-testid'] === 'acc-header-count');
+  ok('#1093 Access.tsx 页头同时显示人数与 AI 员工数', text(hdr) === '1 人 · 2 个 AI 员工');
+  const pTable = allNodes.find(n => n.props?.['data-testid'] === 'acc-people-table');
+  const detailTree = pTable.props.expandable.expandedRowRender(pTable.props.dataSource[0]);
+  const detailTable = nodes(detailTree).find(n => n.type === 'Table');
+  const noteCol = detailTable.props.columns.find(c => c.key === 'covered');
+  const opCol = detailTable.props.columns.find(c => c.key === 'revoke');
+  const deptRow = detailTable.props.dataSource.find(x => x.id === 302);
+  ok('#1093 Access.tsx 展开行对被接替的旧部门负责人展示接替标签与一键收口按钮',
+    text(noteCol.render(undefined, deptRow)) === '已由领域负责人接替（#301）'
+    && text(opCol.render(undefined, deptRow)) === '一键收口');
+  const aiTable = allNodes.find(n => n.props?.['data-testid'] === 'acc-ai-staff-table');
+  const nodeTable = allNodes.find(n => n.props?.['data-testid'] === 'acc-external-nodes-table');
+  ok('#1093 Access.tsx 渲染 AI 员工与外部节点两张表且列名为挂在谁名下',
+    aiTable?.props.dataSource.length === 2
+    && aiTable.props.columns.some(c => c.title === '挂在谁名下')
+    && nodeTable?.props.dataSource.length === 1);
+}
+
 console.log(`\naccess-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

@@ -14,21 +14,22 @@ import { Alert, App, Button, Empty, Input, Modal, Skeleton, Table, Tag } from 'a
 import type { ColumnsType } from 'antd/es/table';
 import WmPage from '../../components/WmPage';
 import AccountsTab from './AccountsTab';
-import { approveAccessGrant, declineAccessGrant, getAccessGrants, getAccessMatrix, getAccessPrincipals, getAccessRoles, getAuthMe } from '../../api';
+import { approveAccessGrant, declineAccessGrant, getAccessGrants, getAccessMatrix, getAccessNonHuman, getAccessPrincipals, getAccessRoles, getAuthMe } from '../../api';
 import { adminActive, subscribeAdminToken } from '../../admin-token';
 import {
   ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf,
   pendingGrants, principalName, responsibleOf, roleName, roleUsage, rolesOf, SCOPED_CELL, scopeEffectNote, scopeLabel, scopeNotYetEffective, sourceProblem, statusLabel, tabFromQuery, termLabel, SCOPE_PENDING,
   OTHERS_ONLY_ADMINS, myRolesOf, mayReadAccessAdmin, summaryDo, approvalText, approveState, groupAccessGrants, grantOrigin, grantGiverOrigin, grantCurrentlyActive,
+  supersededCloseReason, nonHumanAccessOf, accessHeaderCount,
 } from '../../access-view';
-import type { AccessGroup, AccessTab, Grant, Principal, RoleInfo, SourceResult, Tone } from '../../access-view';
+import type { AccessGroup, AccessTab, Grant, NonHumanAiStaffView, NonHumanNodeView, Principal, RoleInfo, SourceResult, Tone } from '../../access-view';
 
 const TAG: Record<Tone, string> = { success: 'success', warning: 'warning', danger: 'error', default: 'default' };
 const ok = (r: SourceResult | null) => !!r && r.status >= 200 && r.status < 300;
 
-/** limited：认出了人、明知没有管理权（主体、角色、矩阵三个读接口没去问）；授予照常问（L19 起登录的人读得到自己能放行的那些） */
-type Sources = { grants: SourceResult | null; principals: SourceResult | null; roles: SourceResult | null; matrix: SourceResult | null; me: unknown; limited: boolean };
-const NONE: Sources = { grants: null, principals: null, roles: null, matrix: null, me: null, limited: false };
+/** limited：认出了人、明知没有管理权（主体、角色、矩阵、非人清单几个读接口没去问）；授予照常问（L19 起登录的人读得到自己能放行的那些） */
+type Sources = { grants: SourceResult | null; principals: SourceResult | null; roles: SourceResult | null; matrix: SourceResult | null; nonHuman: SourceResult | null; me: unknown; limited: boolean };
+const NONE: Sources = { grants: null, principals: null, roles: null, matrix: null, nonHuman: null, me: null, limited: false };
 /** 没去问的管理读接口：按身份已知问了也是 403，页面照 403 的样子说（不是取到的数据） */
 const NOT_ASKED: SourceResult = { status: 403, body: null };
 
@@ -75,9 +76,12 @@ function PendingCard({ g, who, kind, role, by, scope, approval, onDone }: { g: G
   );
 }
 
-function RevokeGrant({ grant, people, roles, onClose, onDone }: { grant: Grant; people: Map<string, Principal>; roles: Map<string, RoleInfo>; onClose: () => void; onDone: () => void }) {
+type RevokeTarget = { grant: Grant; defaultReason?: string; titlePrefix?: string };
+
+function RevokeGrant({ target, people, roles, onClose, onDone }: { target: RevokeTarget; people: Map<string, Principal>; roles: Map<string, RoleInfo>; onClose: () => void; onDone: () => void }) {
+  const { grant, defaultReason = '', titlePrefix = '收回授予' } = target;
   const { message } = App.useApp();
-  const [reason, setReason] = useState('');
+  const [reason, setReason] = useState(defaultReason);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const lock = useRef(false);
@@ -88,12 +92,12 @@ function RevokeGrant({ grant, people, roles, onClose, onDone }: { grant: Grant; 
     lock.current = false; setBusy(false);
     const problem = actionProblem(result);
     if (problem) { setError(problem); return; }
-    onClose(); onDone(); void message.success('已收回这条授予');
+    onClose(); onDone(); void message.success(defaultReason ? '已收口这条旧授予' : '已收回这条授予');
   };
-  return <Modal open title={'收回授予 #' + grant.id} onCancel={busy ? undefined : onClose} maskClosable={false}
+  return <Modal open title={`${titlePrefix} #${grant.id}`} onCancel={busy ? undefined : onClose} maskClosable={false}
     okText="确认收回" cancelText="取消" okButtonProps={{ danger: true, disabled: !reason.trim() }} confirmLoading={busy} onOk={() => void submit()}>
     <p>{principalName(grant.principal_id, people)} · {roleName(grant.role, roles)} · {scopeLabel(grant.scope, undefined, grant.scope_name)}</p>
-    <p>只收回这一条授予，其他授予保留；收回后仍可能通过其他授予拥有相同权限。</p>
+    <p>只收回这一条授予，其他授予保留；收回会完整留痕在授予记录里，收回后仍可能通过其他授予拥有相同权限。</p>
     <label>收回理由<Input.TextArea aria-label="收回理由" value={reason} maxLength={500} autoSize={{ minRows: 2, maxRows: 4 }} onChange={e => setReason(e.target.value)} /></label>
     {error && <Alert className="wm-acc-err" type="error" showIcon message={error} data-testid="acc-revoke-error" />}
   </Modal>;
@@ -108,7 +112,7 @@ export default function Access() {
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
   const [roleSel, setRoleSel] = useState<string | null>(null);
-  const [revoking, setRevoking] = useState<Grant | null>(null);
+  const [revoking, setRevoking] = useState<RevokeTarget | null>(null);
 
   const reload = useCallback(() => setTick((n) => n + 1), []);
   useEffect(() => subscribeAdminToken(reload), [reload]);
@@ -116,15 +120,15 @@ export default function Access() {
     let live = true;
     setLoading(true);
     // 先认人。授予照常问：管理员看全部，登录的人（L19）只拿到自己能放行的待核授予，没有就是空列表。
-    // 主体、角色、矩阵只给有管理权的：明知没有的（普通员工、负责人、管理层）不去问，当作 403
+    // 主体、角色、矩阵、非人清单只给有管理权的：明知没有的（普通员工、负责人、管理层）不去问，当作 403
     void getAuthMe().then(async (me) => {
       const limited = !mayReadAccessAdmin(me, adminActive());
-      const [grants, principals, roles, matrix] = await Promise.all([
+      const [grants, principals, roles, matrix, nonHuman] = await Promise.all([
         getAccessGrants(),
-        ...(limited ? [NOT_ASKED, NOT_ASKED, NOT_ASKED] : [getAccessPrincipals(), getAccessRoles(), getAccessMatrix()]),
+        ...(limited ? [NOT_ASKED, NOT_ASKED, NOT_ASKED, NOT_ASKED] : [getAccessPrincipals(), getAccessRoles(), getAccessMatrix(), getAccessNonHuman()]),
       ]);
       if (!live) return;
-      setSrc({ grants, principals, roles, matrix, me, limited });
+      setSrc({ grants, principals, roles, matrix, nonHuman, me, limited });
       setLoading(false);
     });
     return () => { live = false; };
@@ -134,6 +138,7 @@ export default function Access() {
   const people = useMemo<Map<string, Principal>>(() => (ok(src.principals) ? indexPrincipals(src.principals!.body) : new Map()), [src]);
   const roles = useMemo<Map<string, RoleInfo>>(() => (ok(src.roles) ? rolesOf(src.roles!.body) : new Map()), [src]);
   const matrix = useMemo(() => (ok(src.matrix) ? matrixOf(src.matrix!.body) : null), [src]);
+  const nonHuman = useMemo(() => (ok(src.nonHuman) ? nonHumanAccessOf(src.nonHuman!.body) : null), [src]);
   const pending = pendingGrants(grants);
   const rows = grantRows(grants, people);
   const groups = groupAccessGrants(grants, people, now);
@@ -169,7 +174,8 @@ export default function Access() {
     return <div className="wm-acc-summary">{visible.map(g => <span key={g.id} data-testid="acc-summary-grant">
       <b>{roleName(g.role, roles)}</b><span>{scopeText(g.scope, g.scope_name)}</span>
       {scopeEffectNote(g) && <span className="wm-acc-note">{scopeEffectNote(g)}</span>}
-    </span>)}{group.covered.size > 0 && <small className="wm-acc-muted" data-testid="acc-covered-count">另有 {group.covered.size} 条授予被「属主 · 全部」覆盖</small>}</div>;
+    </span>)}{group.covered.size > 0 && <small className="wm-acc-muted" data-testid="acc-covered-count">另有 {group.covered.size} 条授予被「属主 · 全部」覆盖</small>}
+      {group.superseded.size > 0 && <small className="wm-acc-muted" data-testid="acc-superseded-count">另有 {group.superseded.size} 条旧「部门负责人」已由领域负责人接替</small>}</div>;
   };
   const columns: ColumnsType<AccessGroup> = [
     { title: '谁', key: 'who', width: 200, render: (_v, group) => <span className="wm-acc-who"><b>{principalName(group.principal_id, people)}</b>{group.kind !== 'person' && <span className="wm-acc-kind">{kindLabel(group.kind as Principal['kind']) || '主体未识别'}</span>}</span> },
@@ -177,12 +183,20 @@ export default function Access() {
     { title: '授予记录', key: 'total', width: 125, render: (_v, group) => group.grants.length + ' 条' },
   ];
   const details = (group: AccessGroup) => <div className="wm-acc-grant-detail" data-testid="acc-grant-detail">
-    <p className="wm-acc-cap">全部 {group.grants.length} 条授予保留。覆盖提示只作概览，不收回任何授予，也不改变服务端判权。</p>
-    <Table<Grant> size="small" rowKey="id" className="wm-acc-detail-table" rowClassName={g => group.covered.has(g.id) ? 'wm-acc-covered' : ''} dataSource={group.grants} pagination={false} scroll={{ x: 880 }} columns={[
+    <p className="wm-acc-cap">全部 {group.grants.length} 条授予保留。覆盖与接替提示只作概览，不自动收回任何授予，也不改变服务端判权。</p>
+    <Table<Grant> size="small" rowKey="id" className="wm-acc-detail-table" rowClassName={g => group.covered.has(g.id) || group.superseded.has(g.id) ? 'wm-acc-covered' : ''} dataSource={group.grants} pagination={false} scroll={{ x: 880 }} columns={[
       { title: '编号', dataIndex: 'id', width: 65, render: (id: number) => '#' + id },
       ...grantColumns,
-      { title: '概览说明', key: 'covered', render: (_v, g) => group.covered.has(g.id) ? <Tag data-testid="acc-covered">已由属主 · 全部覆盖（#{group.covered.get(g.id)}）</Tag> : null },
-      { title: '操作', key: 'revoke', width: 85, render: (_v, g) => ['active', 'draft', 'pending'].includes(g.status) ? <Button size="small" danger onClick={() => setRevoking(g)} data-testid="acc-revoke">收回</Button> : null },
+      { title: '概览说明', key: 'covered', render: (_v, g) => group.covered.has(g.id)
+        ? <Tag data-testid="acc-covered">已由属主 · 全部覆盖（#{group.covered.get(g.id)}）</Tag>
+        : group.superseded.has(g.id)
+          ? <Tag color="blue" data-testid="acc-superseded">已由领域负责人接替（#{group.superseded.get(g.id)}）</Tag>
+          : null },
+      { title: '操作', key: 'revoke', width: 96, render: (_v, g) => group.superseded.has(g.id)
+        ? <Button size="small" danger onClick={() => setRevoking({ grant: g, defaultReason: supersededCloseReason(group.superseded.get(g.id)!), titlePrefix: '收口旧部门负责人授予' })} data-testid="acc-close-dept-lead">一键收口</Button>
+        : ['active', 'draft', 'pending'].includes(g.status)
+          ? <Button size="small" danger onClick={() => setRevoking({ grant: g })} data-testid="acc-revoke">收回</Button>
+          : null },
     ]} />
   </div>;
 
@@ -228,22 +242,63 @@ export default function Access() {
             ))}</div>
           </>
         )}
-        <div className="wm-acc-sec"><h3>给出去的权限</h3><span className="wm-acc-n">{personGroups.length} 人</span><span className="wm-acc-cap">一人一行；展开查看全部授予、范围、期限和来源</span></div>
+        <div className="wm-acc-sec"><h3>给出去的权限</h3><span className="wm-acc-n" data-testid="acc-header-count">{accessHeaderCount(personGroups.length, nonHuman)}</span><span className="wm-acc-cap">一人一行；展开查看全部授予、范围、期限和来源</span></div>
         {rows.some(scopeNotYetEffective) && <div className="wm-acc-pending-cap" data-testid="acc-pending-cap">标「尚未生效」的是按台、流程、工具、对象给的权限：统一判定还不认这几种范围，现在先按没有算。领域、部门范围的照常起作用。</div>}
         {sourceProblem('人的名字', src.principals) && <Alert className="wm-acc-alert" type="info" showIcon message="读不到人的名字，先用标识显示。" />}
-        {rows.length === 0
+        {rows.length === 0 && !(nonHuman && (nonHuman.ai_staff.length > 0 || nonHuman.external_nodes.length > 0))
           ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有给出去的权限。管理员起草一项授予、提交之后，会出现在这里等核准。" />
           : <>
-            <Table<AccessGroup> className="wm-acc-table" data-testid="acc-people-table" size="middle" rowKey="principal_id" columns={columns} dataSource={personGroups}
+            {rows.length > 0 && <Table<AccessGroup> className="wm-acc-table" data-testid="acc-people-table" size="middle" rowKey="principal_id" columns={columns} dataSource={personGroups}
               expandable={{ expandedRowRender: details, expandRowByClick: false }}
-              locale={{ emptyText: '当前授予中没有人员记录' }} pagination={personGroups.length > 20 ? { pageSize: 20 } : false} />
+              locale={{ emptyText: '当前授予中没有人员记录' }} pagination={personGroups.length > 20 ? { pageSize: 20 } : false} />}
             {otherGroups.length > 0 && <>
               <div className="wm-acc-sec"><h3>其他主体的权限</h3><span className="wm-acc-n">{otherGroups.length}</span><span className="wm-acc-cap">这里是授予主体，不代表节点名册或全部工具授权</span></div>
               <Table<AccessGroup> className="wm-acc-table" data-testid="acc-other-table" size="middle" rowKey="principal_id" columns={[
                 ...columns,
-                { title: '负责人', key: 'responsible', width: 180, render: (_v, group) => responsibleOf(group.principal_id, people) },
+                { title: '挂在谁名下', key: 'responsible', width: 180, render: (_v, group) => responsibleOf(group.principal_id, people) },
               ]} dataSource={otherGroups} expandable={{ expandedRowRender: details }} pagination={otherGroups.length > 20 ? { pageSize: 20 } : false} />
             </>}
+            {nonHuman && (nonHuman.ai_staff.length > 0 || nonHuman.external_nodes.length > 0) && (
+              <div data-testid="acc-non-human-section">
+                {nonHuman.ai_staff.length > 0 && <>
+                  <div className="wm-acc-sec">
+                    <h3>AI 员工</h3>
+                    <span className="wm-acc-n" data-testid="acc-ai-staff-count">{nonHuman.ai_staff.length}</span>
+                    <span className="wm-acc-muted">MCP 会话、挂在谁名下、市场工具与各台工具授权{nonHuman.counts.unassigned > 0 ? ` · ${nonHuman.counts.unassigned} 项未挂人` : ''}</span>
+                  </div>
+                  <Table<NonHumanAiStaffView> className="wm-acc-table" data-testid="acc-ai-staff-table" size="middle" rowKey="id" dataSource={nonHuman.ai_staff}
+                    pagination={nonHuman.ai_staff.length > 20 ? { pageSize: 20 } : false}
+                    columns={[
+                      { title: 'AI 员工', key: 'name', width: 200, render: (_v, r) => <span className="wm-acc-who"><b>{r.name}</b><Tag color={r.status === 'active' ? 'success' : 'default'}>{r.status === 'active' ? '启用' : '已停用'}</Tag></span> },
+                      { title: '挂在谁名下', key: 'owner', width: 180, render: (_v, r) => r.unassigned
+                        ? <Tag color="warning" data-testid="acc-unassigned">未挂人</Tag>
+                        : <span>{r.responsible_name || '—'}{r.responsible_active === false && <Tag color="error">责任人已停用</Tag>}</span> },
+                      { title: '市场工具', key: 'market_tools', render: (_v, r) => r.market_tools.length > 0 ? r.market_tools.join('、') : <span className="wm-acc-muted">无</span> },
+                      { title: '工作台工具授权', key: 'bench_grants', render: (_v, r) => <>
+                        {r.bench_grants.length > 0
+                          ? r.bench_grants.map((bg) => <div key={bg.bench}><b>{bg.bench_title}</b>：{bg.tools.join('、')}</div>)
+                          : <span className="wm-acc-muted">无</span>}
+                        {r.pending_requests > 0 && <small className="wm-acc-muted">（另有 {r.pending_requests} 条待审申请）</small>}
+                      </> },
+                    ]} />
+                </>}
+                {nonHuman.external_nodes.length > 0 && <>
+                  <div className="wm-acc-sec">
+                    <h3>外部节点</h3>
+                    <span className="wm-acc-n" data-testid="acc-external-nodes-count">{nonHuman.external_nodes.length}</span>
+                    <span className="wm-acc-muted">已上报的外部 A2A 节点与席位概览</span>
+                  </div>
+                  <Table<NonHumanNodeView> className="wm-acc-table" data-testid="acc-external-nodes-table" size="middle" rowKey="id" dataSource={nonHuman.external_nodes}
+                    pagination={nonHuman.external_nodes.length > 20 ? { pageSize: 20 } : false}
+                    columns={[
+                      { title: '外部节点', key: 'name', width: 220, render: (_v, r) => <span className="wm-acc-who"><b>{r.name}</b>{r.needs_review && <Tag color="warning">待核</Tag>}</span> },
+                      { title: '挂在谁名下', key: 'owner', width: 180, render: (_v, r) => r.unassigned ? <Tag color="warning" data-testid="acc-unassigned">未挂人</Tag> : (r.responsible_name || '—') },
+                      { title: '席位数', dataIndex: 'seat_count', width: 100 },
+                      { title: '最近上报', dataIndex: 'reported_at', render: (v: string) => v || '—' },
+                    ]} />
+                </>}
+              </div>
+            )}
           </>}
       </>
     );
@@ -301,7 +356,7 @@ export default function Access() {
       {loading ? <Skeleton active /> : tab === 'people' ? peopleTab : tab === 'accounts'
         ? (src.limited ? <Alert className="wm-acc-alert" type="warning" showIcon message="账号只有管理员能看、能管。" data-testid="acct-limited" /> : <AccountsTab key={tick} />)
         : rolesTab}
-      {revoking && <RevokeGrant grant={revoking} people={people} roles={roles} onClose={() => setRevoking(null)} onDone={reload} />}
+      {revoking && <RevokeGrant target={revoking} people={people} roles={roles} onClose={() => setRevoking(null)} onDone={reload} />}
     </WmPage>
   );
 }

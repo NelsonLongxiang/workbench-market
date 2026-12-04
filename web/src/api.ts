@@ -300,6 +300,7 @@ export const submitAccessGrant = (id: number) => accessCall(`/api/grants/${id}/s
 export const getAccessPrincipals = () => accessCall('/api/principals');
 export const getAccessRoles = () => accessCall('/api/roles');
 export const getAccessMatrix = () => accessCall('/api/roles/matrix');
+export const getAccessNonHuman = () => accessCall('/api/access/non-human');
 export const approveAccessGrant = (id: number) => accessCall(`/api/grants/${id}/approve`, { method: 'POST', body: {} });
 export const declineAccessGrant = (id: number, reason: string) => accessCall(`/api/grants/${id}/revoke`, { method: 'POST', body: { reason } });
 /** 站内账号（docs/local-accounts.md P4，「谁能做什么」的「账号」页签）：只有管理员能用 */

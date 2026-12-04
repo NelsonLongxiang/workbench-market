@@ -170,13 +170,18 @@ export function grantRows(grants: Grant[], byId: Map<string, Principal>): Grant[
   return [...grants].sort((a, b) => principalName(a.principal_id, byId).localeCompare(principalName(b.principal_id, byId), 'zh-CN')
     || order(a.status) - order(b.status) || b.id - a.id);
 }
-/** 人员概览只压缩显示，不参与判权。仅认当前仍有效的「属主 · 全部」覆盖；
- *  不猜管理层、自定义角色、领域和旧部门之间的包含关系，也不隐藏期限更长的授予。 */
+/** 人员概览只压缩显示，不参与判权。仅认当前仍有效的「属主 · 全部」覆盖，以及同人同范围
+ *  「领域负责人（area:<x>）」对旧「部门负责人（dept:<x>）」的接替；不猜其他包含关系，也不隐藏期限更长的授予。 */
 export interface AccessGroup {
   principal_id: string; kind: PrincipalKind | 'unknown'; grants: Grant[]; effective: Grant[]; covered: Map<number, number>;
+  /** 生效中的旧部门负责人（dept:<x>）已被同人同范围生效领域负责人（area:<x>）接替：deptGrantId -> areaGrantId */
+  superseded: Map<number, number>;
 }
 export function grantCurrentlyActive(g: Grant, now: number): boolean {
   return g.status === 'active' && (g.expires_at === null || Number.isFinite(g.expires_at) && g.expires_at > now);
+}
+export function supersededCloseReason(areaGrantId: number): string {
+  return `已由领域负责人（#${areaGrantId}）接替，收口旧部门负责人授予`;
 }
 export function groupAccessGrants(grants: Grant[], people: Map<string, Principal>, now: number): AccessGroup[] {
   const grouped = new Map<string, Grant[]>();
@@ -196,9 +201,97 @@ export function groupAccessGrants(grants: Grant[], people: Map<string, Principal
         && (g.role !== 'owner' || owners.indexOf(o) < owners.indexOf(g)));
       if (owner) covered.set(g.id, owner.id);
     }
+    const areaLeads = active.filter(g => g.role === 'area-lead' && g.scope.startsWith('area:'))
+      .sort((a, b) => (b.expires_at ?? Infinity) - (a.expires_at ?? Infinity) || a.id - b.id);
+    const superseded = new Map<number, number>();
+    for (const g of active) {
+      if (covered.has(g.id) || g.role !== 'dept-lead' || !g.scope.startsWith('dept:')) continue;
+      const targetAreaScope = `area:${g.scope.slice(5)}`;
+      const replacement = areaLeads.find(a => a.scope === targetAreaScope && (a.expires_at === null || g.expires_at !== null && a.expires_at >= g.expires_at));
+      if (replacement) superseded.set(g.id, replacement.id);
+    }
     return { principal_id, kind: p?.kind ?? 'unknown', grants: rows,
-      effective: active.filter(g => !covered.has(g.id)).sort((a, b) => (a.role === 'owner' ? 0 : 1) - (b.role === 'owner' ? 0 : 1) || a.id - b.id), covered };
+      effective: active.filter(g => !covered.has(g.id) && !superseded.has(g.id)).sort((a, b) => (a.role === 'owner' ? 0 : 1) - (b.role === 'owner' ? 0 : 1) || a.id - b.id),
+      covered, superseded };
   });
+}
+
+// ---------- 非人主体清单（#1093：AI 员工 MCP 会话 + 外部节点，只读聚合） ----------
+
+export interface NonHumanBenchGrantView { bench: string; bench_title: string; tools: string[] }
+export interface NonHumanAiStaffView {
+  id: string; session_id: number; name: string; kind: 'seat' | 'system'; responsibility_kind: string; status: 'active' | 'revoked';
+  responsible_principal: string | null; responsible_name: string | null; responsible_active: boolean | null; unassigned: boolean;
+  market_tools: string[]; bench_grants: NonHumanBenchGrantView[]; pending_requests: number; last_used_at: string;
+}
+export interface NonHumanNodeView {
+  id: string; name: string; peer_zone: string; host: string; seat_count: number; needs_review: boolean; reported_at: string;
+  responsible_principal: string | null; responsible_name: string | null; unassigned: boolean;
+}
+export interface NonHumanAccessView {
+  ai_staff: NonHumanAiStaffView[];
+  external_nodes: NonHumanNodeView[];
+  counts: { ai_staff: number; active_ai_staff: number; external_nodes: number; other_principals: number; unassigned: number };
+}
+
+export function nonHumanAccessOf(body: unknown): NonHumanAccessView | null {
+  if (!body || typeof body !== 'object') return null;
+  const b = body as Record<string, unknown>;
+  if (!Array.isArray(b.ai_staff) || !Array.isArray(b.external_nodes)) return null;
+  const strArr = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : []);
+  const ai_staff: NonHumanAiStaffView[] = [];
+  for (const raw of b.ai_staff) {
+    if (!raw || typeof raw !== 'object') continue;
+    const x = raw as Record<string, unknown>;
+    if (typeof x.id !== 'string' || !x.id) continue;
+    const bench_grants: NonHumanBenchGrantView[] = Array.isArray(x.bench_grants)
+      ? x.bench_grants.filter((bg): bg is Record<string, unknown> => !!bg && typeof bg === 'object' && typeof (bg as { bench?: unknown }).bench === 'string')
+        .map(bg => ({ bench: String(bg.bench), bench_title: typeof bg.bench_title === 'string' && bg.bench_title.trim() ? bg.bench_title : String(bg.bench), tools: strArr(bg.tools) }))
+      : [];
+    ai_staff.push({
+      id: x.id, session_id: Number(x.session_id) || 0, name: typeof x.name === 'string' && x.name.trim() ? x.name : x.id,
+      kind: x.kind === 'system' ? 'system' : 'seat', responsibility_kind: typeof x.responsibility_kind === 'string' ? x.responsibility_kind : 'legacy',
+      status: x.status === 'revoked' ? 'revoked' : 'active',
+      responsible_principal: typeof x.responsible_principal === 'string' && x.responsible_principal ? x.responsible_principal : null,
+      responsible_name: typeof x.responsible_name === 'string' && x.responsible_name ? x.responsible_name : null,
+      responsible_active: typeof x.responsible_active === 'boolean' ? x.responsible_active : null,
+      unassigned: x.unassigned === true, market_tools: strArr(x.market_tools), bench_grants,
+      pending_requests: Number(x.pending_requests) || 0, last_used_at: typeof x.last_used_at === 'string' ? x.last_used_at : '',
+    });
+  }
+  const external_nodes: NonHumanNodeView[] = [];
+  for (const raw of b.external_nodes) {
+    if (!raw || typeof raw !== 'object') continue;
+    const x = raw as Record<string, unknown>;
+    if (typeof x.id !== 'string' || !x.id) continue;
+    external_nodes.push({
+      id: x.id, name: typeof x.name === 'string' && x.name.trim() ? x.name : x.id,
+      peer_zone: typeof x.peer_zone === 'string' ? x.peer_zone : '', host: typeof x.host === 'string' ? x.host : '',
+      seat_count: Number(x.seat_count) || 0, needs_review: x.needs_review === true,
+      reported_at: typeof x.reported_at === 'string' ? x.reported_at : '',
+      responsible_principal: typeof x.responsible_principal === 'string' && x.responsible_principal ? x.responsible_principal : null,
+      responsible_name: typeof x.responsible_name === 'string' && x.responsible_name ? x.responsible_name : null,
+      unassigned: x.unassigned === true,
+    });
+  }
+  const rawCounts = b.counts && typeof b.counts === 'object' ? b.counts as Record<string, unknown> : {};
+  const active_ai_staff = typeof rawCounts.active_ai_staff === 'number' ? rawCounts.active_ai_staff : ai_staff.filter(s => s.status === 'active').length;
+  return {
+    ai_staff,
+    external_nodes,
+    counts: {
+      ai_staff: typeof rawCounts.ai_staff === 'number' ? rawCounts.ai_staff : ai_staff.length,
+      active_ai_staff,
+      external_nodes: typeof rawCounts.external_nodes === 'number' ? rawCounts.external_nodes : external_nodes.length,
+      other_principals: typeof rawCounts.other_principals === 'number' ? rawCounts.other_principals : 0,
+      unassigned: typeof rawCounts.unassigned === 'number' ? rawCounts.unassigned : (ai_staff.filter(s => s.unassigned).length + external_nodes.filter(n => n.unassigned).length),
+    },
+  };
+}
+
+export function accessHeaderCount(personCount: number, nonHuman: NonHumanAccessView | null): string {
+  const ai = nonHuman?.counts.ai_staff ?? 0;
+  return ai > 0 ? `${personCount} 人 · ${ai} 个 AI 员工` : `${personCount} 人`;
 }
 
 /** 来源字段只用于显示，不参与判权。空值和旧应答均不能据当前登录关联推定历史操作人。 */

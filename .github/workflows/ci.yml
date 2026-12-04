@@ -657,8 +657,8 @@ jobs:
         run: node scripts/bench-blocks-ui-unit.mjs && node scripts/task-graph-unit.mjs && node scripts/bench-var-bindings-test.mjs && node scripts/bench-view-contract-test.mjs && node scripts/bench-table-test.mjs
       - name: 报告模板 P0 编排（正反例、数据完整性、源定义签名、稳定键与冻结值）
         run: node scripts/report-template-p0-test.mjs && node scripts/report-template-p0-store-test.mjs
-      - name: 「谁能做什么」页单测（纯函数——授予的状态、范围、期限，待核准，按人排的表，矩阵格子；单列一步）
-        run: node scripts/access-ui-unit.mjs
+      - name: 「谁能做什么」页单测与 #1093 授权收口回归（纯函数与 JSX 回调、migrateOnSight 跳过 owner/management、GET /api/access/non-human）
+        run: node scripts/access-ui-unit.mjs && node scripts/access-1093-cleanup-test.mjs
       - name: 设置页「个人令牌」单测（纯函数——清单、状态与期限、签发表单核对、出错说法；原文不落地、不带管理口令；单列一步）
         run: node scripts/personal-tokens-ui-unit.mjs
       - name: 「经验库」页单测（纯数据——四类的先后和说法、认不出的类别不露代号；单列一步）
