@@ -12,12 +12,22 @@
    ```bash
    node scripts/ops/retire-owner-pending-card.mjs --db <DATA_DIR>/workbench-market.db --origin <https://本站> --json
    ```
-2. **只读导出保全、校验快照并停用卡片（不删行）**：必须显式传入第 1 步确认的 `--card-id <id>` 与全新归档路径（严禁覆盖原始保全）。脚本写出 `0600` 归档 JSON 与伴生 `.sha256`、**回读归档正文与 `.sha256` 双方校验一致**，再在 `BEGIN IMMEDIATE` 事务内核对卡片与变量快照未变后条件更新 `enabled=0`（校验 `changes=1`），最后落盘不可覆盖的操作回执 `<归档>.receipt.json`。**归档、摘要与回执放进私有仓库或运维归档区，内容不进公开仓、issue 和 PR**；公开处只贴命令返回的 `operation_id`、`card_id`、`vars_count` 与 `archive_sha256`：
+2. **只读导出保全、校验快照并停用卡片（不删行）**：必须显式传入第 1 步确认的 `--card-id <id>` 与全新归档路径（严禁覆盖原始保全）。脚本按以下顺序执行：
+   1) 以不可覆盖方式写出 `0600` 原始保全归档 JSON 与伴生 `.sha256`，并回读归档正文与 `.sha256` 双方校验一致；
+   2) **先**以不可覆盖方式落盘预提交回执 `<归档>.receipt.json`（状态 `pending-commit`，即「已准备、待提交」）；
+   3) 进入 `BEGIN IMMEDIATE` 写事务，复核卡片与变量快照未变后条件更新 `enabled=0`（校验 `changes=1`），并在**同一事务内**把本次 `operation_id` 的提交归属证据写入库内 `ops_retire_journal`（含 `card_id`、`before_updated_at`、`after_updated_at`、`snapshot_sha256`、`vars_sha256`、`archive_sha256`）；
+   4) 事务 `COMMIT` 成功后，将 `<归档>.receipt.json` 原子升级为已提交状态（`committed`，补写 `after_updated_at`）。
+   **保全顺序与存放纪律**：归档 JSON、伴生 `.sha256`、操作回执 `<归档>.receipt.json` 与库内 `ops_retire_journal` 记录四者**缺一不可、均须保留**；归档、摘要与回执放进私有仓库或运维归档区，内容不进公开仓、issue 和 PR，公开处只贴命令返回的 `operation_id`、`card_id`、`vars_count` 与 `archive_sha256`：
    ```bash
    node scripts/ops/retire-owner-pending-card.mjs --db <DATA_DIR>/workbench-market.db --apply --card-id <id> --origin <https://本站> --archive <私有归档目录>/owner-pending-archive.json --json
    ```
 3. **核对**：主页和市场上看不到这张卡片（且健康探测不再对 `/owner-pending` 超时报警）；打开 `/owner-pending` 落到全景；「关注」接口的 `sources` 里没有 `owner-pending`。
-4. **按回执撤回（回滚）**：如需撤回本次退役，回滚代码版本并凭第 2 步生成的不可覆盖回执按原启用态恢复（若原本已停用、无对应回执、摘要被篡改或停用后卡片/变量已变，脚本将拒绝自动启用）：
+4. **按回执撤回与状态处置（先恢复卡片，再决定是否降版）**：
+   - **顺序要求（严禁先降版）**：回滚脚本强依赖本版本对 `pending-commit` 回执与库内 `ops_retire_journal` 的校验逻辑。如需撤回，**必须先使用支持该记录格式的本版本脚本完成卡片恢复并确认生效，再决定是否回滚代码版本**；切勿先降版导致无法核对 `pending-commit` 回执或 `ops_retire_journal`。
+   - **三类状态核对顺序**（均依次校验：归档与 `.sha256` 一致 → 回执 `operation_id`/`card_id` 与归档一致 → 库内 `ops_retire_journal` 未曾回滚且提交归属匹配 → 停用后卡片与变量未变）：
+     - **已提交（`committed`）**：回执已升级完成，脚本核对归档、`.sha256`、回执、库内 `ops_retire_journal` 与当前库 `after_updated_at` 及变量摘要一致后，同事务恢复 `enabled=1` 并写入 `rolled_back_at` 防重放。
+     - **已准备（`pending-commit`，回执升级未完成）**：若写事务提交前后进程中断导致回执停留在 `pending-commit`，先用本版本脚本按回执执行回滚核验；脚本仅在库内 `ops_retire_journal` 存在与本次 `operation_id` 完全匹配的同事务提交记录（含 `before_updated_at`、`after_updated_at`、三项摘要、身份字段及未回滚标记）且当前库状态一致时，才恢复 `enabled=1` 并写入 `rolled_back_at`。
+     - **提交结果待对账（缺证或不匹配）**：若库内缺少本次 `operation_id` 的 `ops_retire_journal` 提交证据、记录字段与回执不符、已回滚过、摘要被篡改或停用后卡片/变量已被他人修改，脚本将直接报「待对账」或拒绝错误并**保持库内原态不动**。遇到此类报错时，**维持原态并交获准运维席人工对账处置，严禁通过重试停用或手动 SQL 启用去消除报错**。
    ```bash
    node scripts/ops/retire-owner-pending-card.mjs --db <DATA_DIR>/workbench-market.db --rollback --card-id <id> --origin <https://本站> --receipt <私有归档目录>/owner-pending-archive.json.receipt.json --json
    ```

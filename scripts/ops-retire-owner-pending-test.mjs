@@ -458,6 +458,88 @@ try {
     errVarMut,
   );
   sN1415.db.close();
+
+  // 11. 补齐 node-a 建议的 4 组变异防线反例（N19 / N22 / N23 / N24 / N25）
+  // N19：已回滚过的 operation_id 即使卡片随后再次被停用（enabled=0），rolled_back_at 防重放仍拒重复回滚
+  {
+    const sN19 = seedDb('n19.db');
+    const cId = Number(sN19.db.prepare("INSERT INTO workbenches (name, url, type, enabled, health_path) VALUES ('cardN19', '/owner-pending', 'web', 1, '/owner-pending')").run().lastInsertRowid);
+    const res = applyRetireOwnerPendingCard(sN19.db, { cardId: cId, archivePath: join(TMP, 'n19-archive.json') });
+    const recObj = JSON.parse(readFileSync(res.receipt_path, 'utf8'));
+    rollbackOwnerPendingCard(sN19.db, { cardId: cId, receiptPath: res.receipt_path });
+    // 模拟卡片随后又被停用为 enabled=0 且 updated_at 仍碰巧一致：rolled_back_at 必须直接拦下重放
+    sN19.db.prepare('UPDATE workbenches SET enabled = 0, updated_at = ? WHERE id = ?').run(recObj.after_updated_at, cId);
+    let errReplay = '';
+    try { rollbackOwnerPendingCard(sN19.db, { cardId: cId, receiptPath: res.receipt_path }); }
+    catch (e) { errReplay = e.message; }
+    ok('N19：rolled_back_at 非空时拒绝同一回执重复回滚，卡片保持 enabled=0',
+      errReplay.includes('已执行过回滚') &&
+      sN19.db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(cId).enabled === 0,
+      errReplay,
+    );
+    sN19.db.close();
+  }
+
+  // N22：committed 路径下，库内 ops_retire_journal 的 after_updated_at 与回执不一致时报「待对账」拒回滚
+  {
+    const sN22 = seedDb('n22.db');
+    const cId = Number(sN22.db.prepare("INSERT INTO workbenches (name, url, type, enabled, health_path) VALUES ('cardN22', '/owner-pending', 'web', 1, '/owner-pending')").run().lastInsertRowid);
+    const res = applyRetireOwnerPendingCard(sN22.db, { cardId: cId, archivePath: join(TMP, 'n22-archive.json') });
+    sN22.db.prepare("UPDATE ops_retire_journal SET after_updated_at = '2026-01-01 00:00:00' WHERE operation_id = ?").run(res.operation_id);
+    let errMismatch = '';
+    try { rollbackOwnerPendingCard(sN22.db, { cardId: cId, receiptPath: res.receipt_path }); }
+    catch (e) { errMismatch = e.message; }
+    ok('N22：committed 路径库内日志 after_updated_at 与回执不一致时报待对账拒回滚',
+      errMismatch.includes('待对账') &&
+      sN22.db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(cId).enabled === 0,
+      errMismatch,
+    );
+    sN22.db.close();
+  }
+
+  // N23 / N24 / N25：pending-commit 路径下，卡片身份字段改动、journal.before_updated_at 不符、journal.archive_sha256 不符均拒回滚
+  {
+    const sPend = seedDb('n23-n25.db');
+    const cId = Number(sPend.db.prepare("INSERT INTO workbenches (name, url, type, enabled, health_path) VALUES ('cardPend', '/owner-pending', 'web', 1, '/owner-pending')").run().lastInsertRowid);
+    const archPath = join(TMP, 'pend-n23-25-archive.json');
+    const recPath = `${archPath}.receipt.json`;
+    let caughtFinalize = false;
+    try {
+      applyRetireOwnerPendingCard(sPend.db, {
+        cardId: cId,
+        archivePath: archPath,
+        finalizeReceipt: () => { throw new Error('simulate finalize interrupt'); },
+      });
+    } catch { caughtFinalize = true; }
+    const origJournal = sPend.db.prepare('SELECT * FROM ops_retire_journal WHERE card_id = ?').get(cId);
+
+    // N24: journal.before_updated_at 与回执不一致 -> 待对账
+    sPend.db.prepare("UPDATE ops_retire_journal SET before_updated_at = '2020-01-01 00:00:00' WHERE operation_id = ?").run(origJournal.operation_id);
+    let errN24 = '';
+    try { rollbackOwnerPendingCard(sPend.db, { cardId: cId, receiptPath: recPath }); } catch (e) { errN24 = e.message; }
+    sPend.db.prepare('UPDATE ops_retire_journal SET before_updated_at = ? WHERE operation_id = ?').run(origJournal.before_updated_at, origJournal.operation_id);
+
+    // N25: journal.archive_sha256 与回执不一致 -> 待对账
+    sPend.db.prepare("UPDATE ops_retire_journal SET archive_sha256 = ? WHERE operation_id = ?").run('0'.repeat(64), origJournal.operation_id);
+    let errN25 = '';
+    try { rollbackOwnerPendingCard(sPend.db, { cardId: cId, receiptPath: recPath }); } catch (e) { errN25 = e.message; }
+    sPend.db.prepare('UPDATE ops_retire_journal SET archive_sha256 = ? WHERE operation_id = ?').run(origJournal.archive_sha256, origJournal.operation_id);
+
+    // N23: 卡片身份字段（name）在停用后被改动（即使 updated_at 未变）-> 拒回滚
+    sPend.db.prepare("UPDATE workbenches SET name = 'cardPendRenamed' WHERE id = ?").run(cId);
+    let errN23 = '';
+    try { rollbackOwnerPendingCard(sPend.db, { cardId: cId, receiptPath: recPath }); } catch (e) { errN23 = e.message; }
+
+    ok('N23/N24/N25：pending-commit 路径下身份字段被改、before_updated_at 或 archive_sha256 不符均拒回滚',
+      caughtFinalize &&
+      errN24.includes('待对账') &&
+      errN25.includes('待对账') &&
+      errN23.includes('非预期字段修改') &&
+      sPend.db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(cId).enabled === 0,
+      JSON.stringify({ errN24, errN25, errN23 }),
+    );
+    sPend.db.close();
+  }
 } finally {
   rmSync(TMP, { recursive: true, force: true });
 }
