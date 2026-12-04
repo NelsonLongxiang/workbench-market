@@ -438,6 +438,7 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   // —— 数据集退役与恢复（#1015 首版）：预检发短期确认票，确认和恢复各自再判权、再核台库围栏 ——
   // 只认站内同源、当前启用且覆盖对应全局动作的自然人；管理口令、本机内置身份、MCP 会话都不行。无权限时不打开台库、不泄露台和数据集是否存在。
   const LIFECYCLE_NAME_RE = /^[a-z][a-z0-9_]{0,47}$/;
+  const LIFECYCLE_OP_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
   const lifecycleDigest = (c: unknown): string => createHash('sha256').update(JSON.stringify(c)).digest('hex');
   const lifecycleActor = async (req: express.Request, res: express.Response, action: string): Promise<{ id: string } | null> => {
     const actor = await who(req, res);
@@ -477,7 +478,7 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
       const name = String(req.params.name), body = req.body ?? {};
       const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
       if (!LIFECYCLE_NAME_RE.test(name) || typeof body !== 'object' || Object.keys(body).some(k => !['ticket', 'confirm_name', 'reason', 'operation_id'].includes(k)) ||
-        body.confirm_name !== name || !reason || reason.length > 500 || typeof body.operation_id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(body.operation_id)) {
+        body.confirm_name !== name || !reason || reason.length > 500 || typeof body.operation_id !== 'string' || !LIFECYCLE_OP_ID_RE.test(body.operation_id)) {
         throw new BenchError('invalid', '确认需要复述数据集名、理由（1～500 字）、操作号和预检凭据');
       }
       const store = await benchStore(bench.slug);
@@ -495,6 +496,30 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     const bench = getBench(req.params.bench);
     if (!bench) return res.status(404).json({ error: 'bench_not_found' });
     try { return res.json({ bench: bench.slug, datasets: await (await benchStore(bench.slug)).retiredDatasets() }); } catch (err) { fail(res, err); }
+  }));
+  // #1015 应答丢失兜底：按操作号只读查 bs_dataset_operations 历史回执；与 retire/restore 同级鉴权，不烧确认票、不改 POST 一票一次 409 契约
+  app.get('/api/bench-views/:bench/dataset-operations/:operationId', { action: 'bench-store.dataset-lifecycle-precheck', kind: 'decide', statusNotVerdict: NOT_VERDICT }, wrap(async (req, res) => {
+    if (!deps.on) return res.status(404).json({ error: 'bench_views_off' });
+    const actor = await who(req, res);
+    if (!actor) return;
+    if (!mayUseLifecycle(actor, 'bench-store.dataset-lifecycle-precheck') ||
+      (!mayUseLifecycle(actor, 'bench-store.dataset-retire') && !mayUseLifecycle(actor, 'bench-store.dataset-restore'))) {
+      return forbid(res);
+    }
+    const bench = getBench(req.params.bench);
+    if (!bench) return res.status(404).json({ error: 'bench_not_found' });
+    try {
+      const operationId = String(req.params.operationId ?? '');
+      if (!LIFECYCLE_OP_ID_RE.test(operationId) || Object.keys(req.query).length) {
+        throw new BenchError('invalid', '操作号写法不对，且不收查询参数');
+      }
+      const receipt = await (await benchStore(bench.slug)).datasetLifecycleReceipt(operationId);
+      if (!receipt) throw new BenchError('not_found', '没有这条操作回执');
+      if (!mayUseLifecycle(actor, receipt.action === 'retire' ? 'bench-store.dataset-retire' : 'bench-store.dataset-restore')) {
+        return forbid(res);
+      }
+      return res.json({ bench: bench.slug, ...receipt });
+    } catch (err) { fail(res, err); }
   }));
   app.post('/api/bench-views/:bench/datasets/:name/retire/precheck', { action: 'bench-store.dataset-lifecycle-precheck', kind: 'decide', statusNotVerdict: NOT_VERDICT }, lifecyclePrecheck('retire'));
   app.post('/api/bench-views/:bench/datasets/:name/retire', { action: 'bench-store.dataset-retire', kind: 'decide', statusNotVerdict: NOT_VERDICT }, lifecycleConfirm('retire'));

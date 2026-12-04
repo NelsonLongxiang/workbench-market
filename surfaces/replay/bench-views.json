@@ -42,6 +42,7 @@
     "PUT /api/bench-views/:bench/title",
     "GET /api/bench-views/:bench/changes",
     "GET /api/bench-views/:bench/retired-datasets",
+    "GET /api/bench-views/:bench/dataset-operations/:operationId",
     "POST /api/bench-views/:bench/datasets/:name/retire/precheck",
     "POST /api/bench-views/:bench/datasets/:name/retire",
     "POST /api/bench-views/:bench/datasets/:name/restore/precheck",
@@ -6151,6 +6152,86 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": { "bench": "demo", "dataset": "old_orders", "action": "restore", "state": "active", "revision": 3, "ticket_ref": "<每个实例随机·string·11>" }
+          }
+        },
+        {
+          "id": "op-anon",
+          "route": "GET /api/bench-views/:bench/dataset-operations/:operationId",
+          "class": "unauthorized",
+          "what": "没登录查历史回执",
+          "request": { "method": "GET", "path": "/api/bench-views/demo/dataset-operations/op-replay-0001", "headers": { "x-forwarded-for": "198.51.100.7" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required" }
+          }
+        },
+        {
+          "id": "op-staff",
+          "route": "GET /api/bench-views/:bench/dataset-operations/:operationId",
+          "class": "unauthorized",
+          "what": "普通员工查历史回执",
+          "request": { "method": "GET", "path": "/api/bench-views/demo/dataset-operations/op-replay-0001", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "33", "etag": "W/\"21-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "bench_views_forbidden" }
+          }
+        },
+        {
+          "id": "op-badid",
+          "route": "GET /api/bench-views/:bench/dataset-operations/:operationId",
+          "class": "invalid",
+          "what": "非法操作号",
+          "request": { "method": "GET", "path": "/api/bench-views/demo/dataset-operations/short", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "77", "etag": "W/\"4d-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "操作号写法不对，且不收查询参数" }
+          }
+        },
+        {
+          "id": "op-missing",
+          "route": "GET /api/bench-views/:bench/dataset-operations/:operationId",
+          "class": "invalid",
+          "what": "不存在的操作号",
+          "request": { "method": "GET", "path": "/api/bench-views/demo/dataset-operations/op-missing-0001", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "58", "etag": "W/\"3a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "not_found", "message": "没有这条操作回执" }
+          }
+        },
+        {
+          "id": "op-retire-ok",
+          "route": "GET /api/bench-views/:bench/dataset-operations/:operationId",
+          "class": "normal",
+          "what": "查退役历史回执（不冒充当前 active 态）",
+          "vary": { "at": 60000 },
+          "request": { "method": "GET", "path": "/api/bench-views/demo/dataset-operations/op-replay-0001", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "213", "etag": "W/\"d5-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "bench": "demo", "operation_id": "op-replay-0001", "dataset": "old_orders", "action": "retire", "actor": "user:alpha", "reason": "合成：回放", "at": 1893456000000, "state": "retired", "revision": 2, "current_generation": true }
+          }
+        },
+        {
+          "id": "op-restore-ok",
+          "route": "GET /api/bench-views/:bench/dataset-operations/:operationId",
+          "class": "normal",
+          "what": "查恢复历史回执",
+          "vary": { "at": 60000 },
+          "request": { "method": "GET", "path": "/api/bench-views/demo/dataset-operations/op-replay-0002", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "213", "etag": "W/\"d5-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "bench": "demo", "operation_id": "op-replay-0002", "dataset": "old_orders", "action": "restore", "actor": "user:alpha", "reason": "合成：回放", "at": 1893456000000, "state": "active", "revision": 3, "current_generation": true }
           }
         }
       ]
