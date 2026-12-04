@@ -3734,12 +3734,13 @@ function mcpByRef(sess: McpSess | null, toolName: string, args: any, out: unknow
   };
 }
 /** #452 可按台授权（工具@台）的工具清单与严格目标解析抽至 server/src/mcp-scope.ts（N2 共用解析）：
- *  - workbench_vars_get/set、workbench_check（禁 all）、workbench_update（按台禁改 url/type，防跨台顶替）、workbench_unregister 按 id 参数（workbenchIdOf 严格十进制正整数）；
+ *  - workbench_vars_get/set、workbench_check（禁 all）、workbench_update（按台禁改 url/type，防跨台顶替）、workbench_unregister、use_url 按 id 参数（workbenchIdOf 严格十进制正整数）；
  *  - app_data_list / app_files_list / app_data_submit / app_files_upload 按严格规范 slug 找自产台卡片（/apps/<slug>/）；
  *  - app_sync、change_request_create（仅 kind=app）按严格规范 slug 找自产台或 SOP 台卡片（/apps/<slug>/ 或 /sop/<slug>/）；
- *  - sop_publish / sop_run_start 按严格规范 slug 找 SOP 台卡片（/sop/<slug>/）；
- *  - sop_run_step_save / sop_run_sandbox / sop_run_finish 按严格正整数 run_id 反查 sop_runs.sop_slug 再找 SOP 台卡片（/sop/<slug>/）。
- *  app_files_upload@台 覆盖全部入口：MCP base64、上传票签发与 PUT /uploads/:ticket 核销、REST 原始字节与 multipart 上传。
+ *  - sop_publish / sop_run_start / sop_run_list（按台时必传规范 slug）按严格规范 slug 找 SOP 台卡片（/sop/<slug>/）；
+ *  - sop_run_step_save / sop_run_get / sop_run_sandbox / sop_run_finish 按严格正整数 run_id 反查 sop_runs.sop_slug 再找 SOP 台卡片（/sop/<slug>/）。
+ *  app_files_upload@台 覆盖全部入口：MCP base64、上传票签发与 PUT /uploads/:ticket 核销、REST 原始字节与 multipart 上传；
+ *  sop_run_get@台 同时覆盖 MCP、REST /sop/runs/:id 与附件 /sop/runs/:id/files(/:fileId)（不放松 #309 run 级读授权）。
  *  依赖 workbenches.id 为 AUTOINCREMENT、不复用：台删除后旧的 工具@台 要到下次保存才剔除，期间新台拿不到旧 id。
  *  例外：从备份恢复库或 sqlite_sequence 被重置时，要先清理各会话 grants 里的 工具@台。 */
 function mcpScopeTarget(toolName: string, args: any): number | null {
@@ -3759,6 +3760,14 @@ function mcpToolAllowsApp(sess: McpSess | null, toolName: string, slug: string):
   if (scope === null) return false;
   if (scope === 'all') return true;
   const wid = mcpScopeTarget(toolName, { slug });
+  return wid !== null && scope.has(wid);
+}
+/** 会话能不能对这个 SOP run 所属的台用这个工具（MCP 内嵌 REST /sop/runs/:id/files(/:fileId) 不走工具分发，在这里核） */
+function mcpToolAllowsSopRun(sess: McpSess | null, toolName: string, runId: number): boolean {
+  const scope = mcpToolScope(sess, toolName);
+  if (scope === null) return false;
+  if (scope === 'all') return true;
+  const wid = mcpScopeTarget(toolName, { run_id: runId });
   return wid !== null && scope.has(wid);
 }
 const ACCESS_REQUEST_HOURLY_MAX = 10;
@@ -4368,7 +4377,7 @@ async function mcpRestRunReadable(req: express.Request, sess: McpSess | null, ru
   return (await authorizeRunRead({ cap: runReadCapHeader(req), mcpSubject: sess ? `mcp:${sess.name}` : undefined }, runId)).authorized;
 }
 const runIdParam = (v: unknown): number => { if (!/^\d+$/.test(String(v))) throw new HttpError(404, `run not found: ${v}`); return Number(v); };
-registerMcpRestRoutes(http, { wrap, serveMcpOpenApi, mcpGatewaySession, mcpAudit, mcpRegisteredNames, MCP_REST_DENIED_HINT, mcpInvokeTool, mcpPublicOrigin, mcpRestSession, mcpToolAllowsApp, mcpRestRun, bad, getApp, appFilesQuota, APP_FILES_MAX, UPLOAD_MAX, uploadMonthDir, uploadFileName, appFileStoreCore, MCP_REST_BASE, upload, fixFileName, fileSha256, sendStoredFile, restFileItem, mcpRestRunReadable, runIdParam, sopRunRow, runReadCapHeader,
+registerMcpRestRoutes(http, { wrap, serveMcpOpenApi, mcpGatewaySession, mcpAudit, mcpRegisteredNames, MCP_REST_DENIED_HINT, mcpInvokeTool, mcpPublicOrigin, mcpRestSession, mcpToolAllowsApp, mcpToolAllowsSopRun, mcpRestRun, bad, getApp, appFilesQuota, APP_FILES_MAX, UPLOAD_MAX, uploadMonthDir, uploadFileName, appFileStoreCore, MCP_REST_BASE, upload, fixFileName, fileSha256, sendStoredFile, restFileItem, mcpRestRunReadable, runIdParam, sopRunRow, runReadCapHeader,
   takeUploadTicket: (token) => uploadTickets.take(token), uploadTicketSession, takeDownloadTicket: (token) => downloadTickets.take(token), dropDownloadTicket: (token) => downloadTickets.drop(token), openDownloadTicket, noteDownloadRejected, skillStageIncomingPath, skillStageFromFile, mcpByRef, mcpResultAccess,
   benchImageTarget, benchImageIngest: (input) => ingestBenchImage({ ...input, config: benchImageIngestConfig() }) });
 import { goPrefix, moduleProxy, stripSessionIdCookie, verifyPortalSessionStrip } from './portal.ts';

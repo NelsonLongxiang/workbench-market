@@ -122,13 +122,16 @@ try {
         delete c.input_schema.oneOf;
         return c;
       },
-      // #452：按台授权的写台类工具目录项多了 scopable: true，别的不变
+      // #452：按台授权的写台/读台类工具目录项多了 scopable: true，别的不变
       workbench_check: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
+      use_url: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
       app_sync: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
       change_request_create: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
       sop_publish: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
       sop_run_start: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
       sop_run_step_save: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
+      sop_run_get: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
+      sop_run_list: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
       sop_run_sandbox: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
       sop_run_finish: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
       app_data_submit: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
