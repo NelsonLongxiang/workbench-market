@@ -17,12 +17,13 @@ import type { SettingService } from '../services/setting.ts';
 import { HttpError } from '../errors.ts';
 import { closeYglUpstreams, yglHomeProblem } from '../mcp-stdio-upstream.ts';
 import type { McpToolDef } from '../mcp-tools.ts';
+import type { YglUpstreamTool } from '../mcp-scope.ts';
 import { SEAT_SUBJECT_PREFIX } from '../services/seat-tokens.ts';
 import { isSystemAdminOnly } from '../admin-tier.ts';
 import { actorPrincipal, requestPerson } from '../request-person.ts';
 
 /** 上游配置（和 index.ts 里的 McpUpstream 同形） */
-type McpUpstream = { prefix: string; url: string; headers?: Record<string, string>; enabled?: boolean; toolCallTimeoutMs?: number; kind?: 'ygl-trees'; ygl_home?: string };
+type McpUpstream = { prefix: string; url: string; headers?: Record<string, string>; enabled?: boolean; toolCallTimeoutMs?: number; kind?: 'ygl-trees'; ygl_home?: string; allowed_tools?: YglUpstreamTool[] };
 /** 权限申请的一行（和 index.ts 里的 AccessRequestRow 同形） */
 type AccessRequestRow = { id: number; session_id: number; tools: string; reason: string; status: string; decided_by: string; decided_at: string; note: string; created_at: string };
 type UpstreamHealth = { reachable: boolean; tools: number; last_error: string; last_ok_at: string; last_checked_at: string };
@@ -35,11 +36,15 @@ export interface McpDeps {
   MCP_UPSTREAM_PREFIX_RE: RegExp;
   MCP_SESSION_NAME_RE: RegExp;
   MCP_SCOPED_TOOLS: ReadonlySet<string>;
+  YGL_UPSTREAM_TOOLS: readonly YglUpstreamTool[];
+  YGL_UPSTREAM_TOOL_SET: ReadonlySet<string>;
+  isScopableTool: (toolName: string) => boolean;
   ACCESS_STATUSES: string[];
   ACCESS_REASON_MAX: number;
   upstreamHealth: Map<string, UpstreamHealth>;
   upstreamToolCache: Map<string, { at: number; tools: McpToolDef[] }>;
   mcpUpstreams: () => McpUpstream[];
+  mcpConfiguredUpstreams: () => McpUpstream[];
   mcpAggregatedTools: () => Promise<McpToolDef[]>;
   mcpRegisteredNames: () => Promise<Set<string>>;
   resolveGrants: (raw: unknown[], held: string[], registered: Set<string>) => { saved: string[]; dropped: string[]; keptUnavailable: string[] };
@@ -51,15 +56,29 @@ export interface McpDeps {
 }
 
 export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
-  const { adminGuard, bad, sha256Hex, MCP_UPSTREAM_PREFIX_RE, MCP_SESSION_NAME_RE, MCP_SCOPED_TOOLS, ACCESS_STATUSES, ACCESS_REASON_MAX, upstreamHealth, upstreamToolCache, mcpUpstreams, mcpAggregatedTools, mcpRegisteredNames, resolveGrants, pageLimit, parseToolList, adminActor, accessRequestId } = deps;
+  const { adminGuard, bad, sha256Hex, MCP_UPSTREAM_PREFIX_RE, MCP_SESSION_NAME_RE, YGL_UPSTREAM_TOOLS, YGL_UPSTREAM_TOOL_SET, isScopableTool, ACCESS_STATUSES, ACCESS_REASON_MAX, upstreamHealth, upstreamToolCache, mcpConfiguredUpstreams, mcpAggregatedTools, mcpRegisteredNames, resolveGrants, pageLimit, parseToolList, adminActor, accessRequestId } = deps;
   app.get('/api/mcp/upstreams', { action: 'mcp.upstreams', kind: 'admin' }, (req, res, next) => {
     if (!adminGuard(req, res)) return;
-    // 先走一遍聚合（有缓存时不打上游），让每个上游都带上可达状态
+    // 先走一遍聚合（有缓存时不打上游；停用项不探测、不启子进程），让启用中的上游都带上可达状态
     void mcpAggregatedTools().then(() => {
-      res.json(mcpUpstreams().map((u) => {
-        const h = upstreamHealth.get(u.prefix);
-        return { prefix: u.prefix, kind: u.kind ?? 'http', url: u.url ?? '', ygl_home: u.ygl_home, enabled: u.enabled !== false, headers: Object.keys(u.headers ?? {}), toolCallTimeoutMs: u.toolCallTimeoutMs ?? 15000,
-          reachable: h ? h.reachable : null, tools: h?.tools ?? 0, last_error: h?.last_error ?? '', last_ok_at: h?.last_ok_at ?? '', last_checked_at: h?.last_checked_at ?? '' };
+      res.json(mcpConfiguredUpstreams().map((u) => {
+        const enabled = u.enabled !== false;
+        const h = enabled ? upstreamHealth.get(u.prefix) : undefined;
+        return {
+          prefix: u.prefix,
+          kind: u.kind ?? 'http',
+          url: u.url ?? '',
+          ygl_home: u.ygl_home,
+          ...(u.kind === 'ygl-trees' && u.allowed_tools !== undefined ? { allowed_tools: u.allowed_tools } : {}),
+          enabled,
+          headers: Object.keys(u.headers ?? {}),
+          toolCallTimeoutMs: u.toolCallTimeoutMs ?? 15000,
+          reachable: enabled && h ? h.reachable : null,
+          tools: enabled ? (h?.tools ?? 0) : 0,
+          last_error: enabled ? (h?.last_error ?? '') : '',
+          last_ok_at: enabled ? (h?.last_ok_at ?? '') : '',
+          last_checked_at: enabled ? (h?.last_checked_at ?? '') : '',
+        };
       }));
     }).catch(next);
   });
@@ -74,11 +93,19 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
       if (clean.some((x) => x.prefix === u.prefix)) bad(`上游前缀重复：${u.prefix}`);
       if (u.kind !== undefined && u.kind !== 'ygl-trees') bad(`上游 ${u.prefix} 的 kind 只能是 ygl-trees 或不写`);
       if (u.kind === 'ygl-trees') {
-        // 只认服务端自己解析的 ygl-trees 入口，配置里不能写命令、参数或环境变量
-        if (u.url !== undefined || u.headers !== undefined || u.command !== undefined || u.args !== undefined || u.env !== undefined) bad(`上游 ${u.prefix}（ygl-trees）只接受 prefix、ygl_home、enabled、toolCallTimeoutMs`);
+        // 只认服务端自己解析的 ygl-trees 入口，配置里不能写命令、参数或环境变量；#474 默认关闭（enabled=false）且默认只暴露 read
+        if (u.url !== undefined || u.headers !== undefined || u.command !== undefined || u.args !== undefined || u.env !== undefined) bad(`上游 ${u.prefix}（ygl-trees）只接受 prefix、ygl_home、enabled、allowed_tools、toolCallTimeoutMs`);
+        if (u.enabled !== undefined && typeof u.enabled !== 'boolean') bad(`上游 ${u.prefix} 的 enabled 必须是布尔值`);
+        let allowedTools: YglUpstreamTool[] = ['read'];
+        if (u.allowed_tools !== undefined) {
+          if (!Array.isArray(u.allowed_tools) || u.allowed_tools.length === 0 || u.allowed_tools.some((t: unknown) => typeof t !== 'string' || !YGL_UPSTREAM_TOOL_SET.has(t))) {
+            bad(`上游 ${u.prefix} 的 allowed_tools 必须是非空数组，元素限于 ${YGL_UPSTREAM_TOOLS.join(' / ')}`);
+          }
+          allowedTools = [...new Set(u.allowed_tools as YglUpstreamTool[])];
+        }
         const why = yglHomeProblem(u.ygl_home);
         if (why) bad(`上游 ${u.prefix}：${why}`);
-        clean.push({ prefix: u.prefix, kind: 'ygl-trees', ygl_home: u.ygl_home, url: '', enabled: u.enabled !== false, toolCallTimeoutMs: Number(u.toolCallTimeoutMs) || 30000 });
+        clean.push({ prefix: u.prefix, kind: 'ygl-trees', ygl_home: u.ygl_home, url: '', enabled: u.enabled === true, allowed_tools: allowedTools, toolCallTimeoutMs: Number(u.toolCallTimeoutMs) || 30000 });
         continue;
       }
       if (typeof u.url !== 'string' || !/^https?:\/\//.test(u.url)) bad(`上游 ${u.prefix} 的 url 必须是 http(s)://`);
@@ -87,8 +114,10 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
     }
     svc<SettingService>('setting').upsertStmt().run('mcp_upstreams', JSON.stringify(clean));
     upstreamToolCache.clear();
+    const activePrefixes = new Set(clean.filter((u) => u.enabled !== false).map((u) => u.prefix));
+    for (const p of [...upstreamHealth.keys()]) if (!activePrefixes.has(p)) upstreamHealth.delete(p);
     closeYglUpstreams();
-    res.json({ ok: true, upstreams: clean.map((u) => ({ prefix: u.prefix, kind: u.kind ?? 'http', url: u.url, ygl_home: u.ygl_home, enabled: u.enabled !== false })) });
+    res.json({ ok: true, upstreams: clean.map((u) => ({ prefix: u.prefix, kind: u.kind ?? 'http', url: u.url, ygl_home: u.ygl_home, enabled: u.enabled !== false, ...(u.kind === 'ygl-trees' ? { allowed_tools: u.allowed_tools } : {}) })) });
   });
 
   // 控制面（全部 X-Admin-Token 常量时间 + Origin 空或同源；MCP 零会话/令牌/授权写工具——人工锁）
@@ -188,7 +217,7 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
     if (!adminGuard(req, res)) return;
     // 本地 + 上游聚合面（上游不可达时只列本地，不报错）
     void mcpAggregatedTools()
-      .then((tools) => res.json(tools.map((t) => ({ name: t.name, description: t.description, category: t.category, ...(MCP_SCOPED_TOOLS.has(t.name) ? { scopable: true } : {}), ...(t.exempt ? { always_allowed: true } : {}) }))))
+      .then((tools) => res.json(tools.map((t) => ({ name: t.name, description: t.description, category: t.category, ...(isScopableTool(t.name) ? { scopable: true } : {}), ...(t.exempt ? { always_allowed: true } : {}) }))))
       .catch(next);
   });
 

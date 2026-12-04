@@ -15,15 +15,18 @@ import {
   MCP_HEADER_PLAIN,
   MCP_HEADER_SUBTITLE,
   MCP_TECH_NOTES,
+  type McpUpstreamViewRow,
   sessionAttentionMessage,
   sessionIdleState,
   sessionNeedsAttention,
   sessionNeedsOwner,
   summarizeMcpSessions,
+  upstreamPutEntry,
+  upstreamReachabilityState,
 } from '../mcp-gateways-view';
 
-/** #379：上游带可达状态（reachable=null 表示还没探过） */
-interface McpUpstreamRow { prefix: string; url: string; enabled: boolean; reachable?: boolean | null; tools?: number; last_error?: string; last_ok_at?: string }
+/** #379 / #474：上游带可达状态（reachable=null 表示未探测或已停用） */
+type McpUpstreamRow = McpUpstreamViewRow;
 interface McpSession {
   id: number; name: string; grants: string[]; revoked_at: string; last_used_at: string; created_at: string;
   responsible_principal: string | null;
@@ -289,14 +292,18 @@ export default function McpGateways() {
     }
   };
 
-  const saveUpstreams = async (next: { prefix: string; url: string; enabled: boolean }[]) => {
+  const saveUpstreams = async (next: McpUpstreamRow[]) => {
     setLoading(true);
     try {
+      const httpHeaders = JSON.parse(upHeaders || '{}') as Record<string, string>;
       const r = await apiFetch('/api/mcp/upstreams', {
         method: 'PUT',
-        body: JSON.stringify({ upstreams: next.map((u) => ({ ...u, headers: JSON.parse(upHeaders || '{}') })) }),
+        body: JSON.stringify({ upstreams: next.map((u) => upstreamPutEntry(u, httpHeaders)) }),
       });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        throw new Error((j as { error?: string })?.error ?? `HTTP ${r.status}`);
+      }
       message.success('上游已保存（工具面 30s 内刷新）');
       reload();
     } catch (e) {
@@ -309,7 +316,7 @@ export default function McpGateways() {
   const addUpstream = () => {
     if (!/^[a-z][a-z0-9]{0,15}$/.test(upPrefix)) { message.error('prefix 规范：小写字母开头，小写字母/数字，≤16 字符'); return; }
     if (!/^https?:\/\//.test(upUrl)) { message.error('url 必须 http(s)://'); return; }
-    void saveUpstreams([...upstreams.filter((u) => u.prefix !== upPrefix), { prefix: upPrefix, url: upUrl, enabled: true }]);
+    void saveUpstreams([...upstreams.filter((u) => u.prefix !== upPrefix), { prefix: upPrefix, kind: 'http', url: upUrl, enabled: true }]);
     setUpPrefix(''); setUpUrl('');
   };
 
@@ -557,20 +564,41 @@ export default function McpGateways() {
                 <Table rowKey="prefix" size="small" dataSource={upstreams} loading={loading} pagination={false}
                   columns={[
                     { title: 'prefix', dataIndex: 'prefix', render: (v: string) => <Typography.Text className="wm-mono" strong>{v}</Typography.Text> },
-                    { title: '端点', dataIndex: 'url', render: (v: string) => <Typography.Text className="wm-mono wm-caption">{v}</Typography.Text> },
+                    {
+                      title: '端点', dataIndex: 'url',
+                      render: (v: string, u: McpUpstreamRow) => u.kind === 'ygl-trees' ? (
+                        <Space size={4} wrap>
+                          <Typography.Text className="wm-mono wm-caption">ygl-trees · {u.ygl_home ?? ''}</Typography.Text>
+                          {Array.isArray(u.allowed_tools) && u.allowed_tools.length > 0 && (
+                            <Tag>{u.allowed_tools.join(' / ')}</Tag>
+                          )}
+                        </Space>
+                      ) : <Typography.Text className="wm-mono wm-caption">{v}</Typography.Text>,
+                    },
                     { title: '状态', dataIndex: 'enabled', width: 80, render: (v: boolean) => (v ? <Tag color="success">启用</Tag> : <Tag>停用</Tag>) },
                     {
                       title: '可达', dataIndex: 'reachable', width: 200,
-                      render: (_: unknown, u: McpUpstreamRow) => (u.reachable === false
-                        ? <span title={u.last_error}><Tag color="error">不可达</Tag><Typography.Text type="secondary" className="wm-caption">{u.last_ok_at ? `上次可达 ${u.last_ok_at.slice(0, 16).replace('T', ' ')}` : '从未连通'}</Typography.Text></span>
-                        : u.reachable ? <Tag color="success">可达 · {u.tools ?? 0} 个工具</Tag> : <Tag>未探测</Tag>),
+                      render: (_: unknown, u: McpUpstreamRow) => {
+                        const state = upstreamReachabilityState(u);
+                        if (state === 'disabled') return <Tag>已停用</Tag>;
+                        if (state === 'unreachable') {
+                          return <span title={u.last_error}><Tag color="error">不可达</Tag><Typography.Text type="secondary" className="wm-caption">{u.last_ok_at ? `上次可达 ${u.last_ok_at.slice(0, 16).replace('T', ' ')}` : '从未连通'}</Typography.Text></span>;
+                        }
+                        if (state === 'reachable') return <Tag color="success">可达 · {u.tools ?? 0} 个工具</Tag>;
+                        return <Tag>未探测</Tag>;
+                      },
                     },
                     {
-                      title: '操作', width: 90,
+                      title: '操作', width: 150,
                       render: (_: unknown, u: McpUpstreamRow) => (
-                        <Popconfirm title={`移除上游 ${u.prefix}？`} onConfirm={() => void saveUpstreams(upstreams.filter((x) => x.prefix !== u.prefix))}>
-                          <Button size="small" danger>移除</Button>
-                        </Popconfirm>
+                        <Space size={4}>
+                          <Button size="small" onClick={() => void saveUpstreams(upstreams.map((x) => x.prefix === u.prefix ? { ...x, enabled: !x.enabled } : x))}>
+                            {u.enabled ? '停用' : '启用'}
+                          </Button>
+                          <Popconfirm title={`移除上游 ${u.prefix}？`} onConfirm={() => void saveUpstreams(upstreams.filter((x) => x.prefix !== u.prefix))}>
+                            <Button size="small" danger>移除</Button>
+                          </Popconfirm>
+                        </Space>
                       ),
                     },
                   ]}

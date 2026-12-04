@@ -6,6 +6,11 @@ import {
   MCP_SOP_COMPAT_SCOPED_TOOLS,
   MCP_SOP_ONLY_SCOPED_TOOLS,
   MCP_SOP_RUN_SCOPED_TOOLS,
+  YGL_BENCH_SCOPED_READ_ROUTES,
+  YGL_UPSTREAM_TOOLS,
+  isYglBenchScopedReadRoute,
+  isYglReadTool,
+  parseBenchScopeWid,
   parseGrant,
   resolveScopedAppCardId,
   resolveScopedTarget,
@@ -176,6 +181,70 @@ ok('unscoped tools return null fail-closed',
   resolveScopedTarget('workbench_register', { id: 7 }, deps) === null &&
   resolveScopedTarget('skill_publish', { slug: 'app-a' }, deps) === null &&
   resolveScopedTarget('use_url', { id: 7 }, deps) === null,
+);
+
+// 6. #474 ygl-trees read tool scoped grant helpers
+ok('YGL_UPSTREAM_TOOLS contains read/write/verify/doctor',
+  YGL_UPSTREAM_TOOLS.join(',') === 'read,write,verify,doctor',
+  YGL_UPSTREAM_TOOLS.join(','),
+);
+ok('parseBenchScopeWid accepts strict bench:<positive-int>',
+  parseBenchScopeWid('bench:1') === 1 && parseBenchScopeWid('bench:42') === 42,
+);
+ok('parseBenchScopeWid rejects malformed / padded / non-bench scopes',
+  ['', 'bench:', 'bench:0', 'bench:01', 'bench:-1', 'bench:1 ', ' bench:1', 'BENCH:1', 'dept:1', '1', 'bench:10000000000', null, undefined, 1, {}].every(
+    (s) => parseBenchScopeWid(s) === null,
+  ),
+);
+const yglPrefixes = new Set(['ygla', 'team1']);
+ok('isYglReadTool matches only <ygl-prefix>__read',
+  isYglReadTool('ygla__read', yglPrefixes) &&
+  isYglReadTool('team1__read', yglPrefixes) &&
+  !isYglReadTool('ygla__write', yglPrefixes) &&
+  !isYglReadTool('ygla__verify', yglPrefixes) &&
+  !isYglReadTool('ygla__doctor', yglPrefixes) &&
+  !isYglReadTool('other__read', yglPrefixes) &&
+  !isYglReadTool('read', yglPrefixes),
+);
+const yglDeps = { ...deps, yglPrefixes };
+ok('YGL_BENCH_SCOPED_READ_ROUTES allows ONLY kb/(search|list), library/list, skill/list',
+  isYglBenchScopedReadRoute('kb', 'search') &&
+  isYglBenchScopedReadRoute('kb', 'list') &&
+  isYglBenchScopedReadRoute('library', 'list') &&
+  isYglBenchScopedReadRoute('skill', 'list') &&
+  Object.keys(YGL_BENCH_SCOPED_READ_ROUTES).sort().join(',') === 'kb,library,skill' &&
+  !isYglBenchScopedReadRoute('kb', 'show') &&
+  !isYglBenchScopedReadRoute('library', 'show') &&
+  !isYglBenchScopedReadRoute('skill', 'show') &&
+  !isYglBenchScopedReadRoute('skill', 'match') &&
+  !isYglBenchScopedReadRoute('db', 'timeline') &&
+  !isYglBenchScopedReadRoute('db', 'stats') &&
+  !isYglBenchScopedReadRoute('research', 'claim-list') &&
+  !isYglBenchScopedReadRoute('tree', 'list') &&
+  !isYglBenchScopedReadRoute('node', 'ready') &&
+  !isYglBenchScopedReadRoute('task', 'list') &&
+  !isYglBenchScopedReadRoute('agent', 'brief') &&
+  !isYglBenchScopedReadRoute('toString', 'call') &&
+  !isYglBenchScopedReadRoute('constructor', 'toString') &&
+  !isYglBenchScopedReadRoute('__proto__', 'list') &&
+  !isYglBenchScopedReadRoute(undefined, 'list') &&
+  !isYglBenchScopedReadRoute('kb', undefined),
+);
+ok('resolveScopedTarget resolves ygl read scope bench:<wid> ONLY on scope-filtered routes and rejects show/timeline/research/invalid/write',
+  resolveScopedTarget('ygla__read', { domain: 'kb', action: 'search', scope: 'bench:42' }, yglDeps) === 42 &&
+  resolveScopedTarget('ygla__read', { domain: 'kb', action: 'list', scope: 'bench:42' }, yglDeps) === 42 &&
+  resolveScopedTarget('ygla__read', { domain: 'library', action: 'list', scope: 'bench:42' }, yglDeps) === 42 &&
+  resolveScopedTarget('ygla__read', { domain: 'skill', action: 'list', scope: 'bench:42' }, yglDeps) === 42 &&
+  resolveScopedTarget('ygla__read', { domain: 'kb', action: 'show', id: 'n1', scope: 'bench:42' }, yglDeps) === null &&
+  resolveScopedTarget('ygla__read', { domain: 'library', action: 'show', kind: 'note', id: 'n1', scope: 'bench:42' }, yglDeps) === null &&
+  resolveScopedTarget('ygla__read', { domain: 'db', action: 'timeline', scope: 'bench:42' }, yglDeps) === null &&
+  resolveScopedTarget('ygla__read', { domain: 'research', action: 'claim-list', scope: 'bench:42' }, yglDeps) === null &&
+  resolveScopedTarget('ygla__read', { domain: 'skill', action: 'show', name: 's1', scope: 'bench:42' }, yglDeps) === null &&
+  resolveScopedTarget('ygla__read', { scope: 'bench:42' }, yglDeps) === null &&
+  resolveScopedTarget('ygla__read', { domain: 'kb', action: 'search', scope: 'dept:42' }, yglDeps) === null &&
+  resolveScopedTarget('ygla__read', { domain: 'kb', action: 'search' }, yglDeps) === null &&
+  resolveScopedTarget('ygla__write', { domain: 'kb', action: 'add', scope: 'bench:42' }, yglDeps) === null &&
+  resolveScopedTarget('other__read', { domain: 'kb', action: 'search', scope: 'bench:42' }, yglDeps) === null,
 );
 
 console.log(`\nmcp-scope-unit-test: ${pass} 过 / ${fail} 败`);

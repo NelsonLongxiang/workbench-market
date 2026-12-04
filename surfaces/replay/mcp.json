@@ -205,8 +205,8 @@
           "response": {
             "status": 400,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "93", "etag": "W/\"5d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "上游 yg（ygl-trees）只接受 prefix、ygl_home、enabled、toolCallTimeoutMs" }
+            "headers": { "content-length": "109", "etag": "W/\"6d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "上游 yg（ygl-trees）只接受 prefix、ygl_home、enabled、allowed_tools、toolCallTimeoutMs" }
           }
         },
         {

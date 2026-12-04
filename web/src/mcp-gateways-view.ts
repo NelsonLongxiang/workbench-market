@@ -119,3 +119,51 @@ export function sessionAttentionMessage(
   if (summary.idleCount > 0) parts.push(`${summary.idleCount} 个已满 ${idleDays} 天未使用或从未用过`);
   return `当前 ${summary.activeCount} 个有效会话中，有 ${parts.join('、')}。是否绑定责任人或吊销由管理员自行决定，这里只做提醒。`;
 }
+
+export interface McpUpstreamViewRow {
+  prefix: string;
+  kind?: 'http' | 'ygl-trees';
+  url: string;
+  ygl_home?: string;
+  enabled: boolean;
+  allowed_tools?: string[];
+  toolCallTimeoutMs?: number;
+  reachable?: boolean | null;
+  tools?: number;
+  last_error?: string;
+  last_ok_at?: string;
+}
+
+export type UpstreamReachabilityState = 'disabled' | 'unreachable' | 'reachable' | 'unprobed';
+
+/** 上游列表「可达」列的状态判定：停用上游不探测、优先显示已停用 */
+export function upstreamReachabilityState(u: Pick<McpUpstreamViewRow, 'enabled' | 'reachable'>): UpstreamReachabilityState {
+  if (!u.enabled) return 'disabled';
+  if (u.reachable === false) return 'unreachable';
+  if (u.reachable === true) return 'reachable';
+  return 'unprobed';
+}
+
+/** 构造 PUT /api/mcp/upstreams 的单项载荷：ygl-trees 保留 ygl_home / allowed_tools / enabled，绝不附带 url / headers */
+export function upstreamPutEntry(
+  u: McpUpstreamViewRow,
+  httpHeaders?: Record<string, string>,
+): Record<string, unknown> {
+  if (u.kind === 'ygl-trees') {
+    return {
+      prefix: u.prefix,
+      kind: 'ygl-trees',
+      ygl_home: u.ygl_home ?? '',
+      enabled: u.enabled === true,
+      ...(Array.isArray(u.allowed_tools) && u.allowed_tools.length > 0 ? { allowed_tools: u.allowed_tools } : {}),
+      ...(u.toolCallTimeoutMs && u.toolCallTimeoutMs > 0 ? { toolCallTimeoutMs: u.toolCallTimeoutMs } : {}),
+    };
+  }
+  return {
+    prefix: u.prefix,
+    url: u.url,
+    enabled: u.enabled !== false,
+    ...(httpHeaders ? { headers: httpHeaders } : {}),
+    ...(u.toolCallTimeoutMs && u.toolCallTimeoutMs > 0 ? { toolCallTimeoutMs: u.toolCallTimeoutMs } : {}),
+  };
+}

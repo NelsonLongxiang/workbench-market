@@ -3085,7 +3085,7 @@ const wbById = (id: number): ReturnType<typeof rowToWorkbench> | null => {
 };
 
 import { MCP_RESULT_LIMITS } from './mcp-result-limits.ts';
-import { MCP_SCOPED_TOOLS, parseGrant, resolveScopedTarget } from './mcp-scope.ts';
+import { MCP_SCOPED_TOOLS, YGL_UPSTREAM_TOOLS, isYglReadTool, parseGrant, resolveScopedTarget, type YglUpstreamTool } from './mcp-scope.ts';
 import { MCP_TOOLS, catalogSummary, type McpToolDef, type McpToolCategory } from './mcp-tools.ts';
 import { evalCandidates, evalConfigured } from './eval.ts'; // #178 评估模型客户端
 
@@ -3456,26 +3456,60 @@ async function callTool(name: string, args: any, subject = 'anonymous', origin =
 // 配置：settings.mcp_upstreams = JSON 数组 [{prefix,url,headers?,enabled?,toolCallTimeoutMs?}]
 // prefix 规范 [a-z][a-z0-9]{0,15}（与本地工具名不冲突——本地工具无 __ 分隔）。
 // 工具列表 30s 缓存（每请求不直打上游）；上游不可达时跳过其工具、不影响本地工具面。
-// #474 kind='ygl-trees'：不走 HTTP，由服务端启动 `ygl-trees mcp`（stdio），工作区为 ygl_home（见 mcp-stdio-upstream.ts）
-interface McpUpstream { prefix: string; url: string; headers?: Record<string, string>; enabled?: boolean; toolCallTimeoutMs?: number; kind?: 'ygl-trees'; ygl_home?: string }
+// #474 kind='ygl-trees'：不走 HTTP，由服务端启动 `ygl-trees mcp`（stdio），工作区为 ygl_home（见 mcp-stdio-upstream.ts）；
+// 默认关闭（enabled=false）且默认只暴露只读工具（allowed_tools=['read']），<prefix>__read 支持按台授权（@<id>）。
+interface McpUpstream { prefix: string; url: string; headers?: Record<string, string>; enabled?: boolean; toolCallTimeoutMs?: number; kind?: 'ygl-trees'; ygl_home?: string; allowed_tools?: YglUpstreamTool[] }
 const MCP_UPSTREAM_PREFIX_RE = /^[a-z][a-z0-9]{0,15}$/;
+const YGL_UPSTREAM_TOOL_SET: ReadonlySet<string> = new Set(YGL_UPSTREAM_TOOLS);
 const upstreamToolCache = new Map<string, { at: number; tools: McpToolDef[] }>();
 const UPSTREAM_CACHE_MS = 30_000;
 /** 上游健康（#379）：tools/list 成败都记下来，授权面缩水时管理端看得到原因 */
 const upstreamHealth = new Map<string, { reachable: boolean; tools: number; last_error: string; last_ok_at: string; last_checked_at: string }>();
 
-function mcpUpstreams(): McpUpstream[] {
+/** 全部已登记的上游（含 enabled=false 停用项，供管理端 GET /api/mcp/upstreams 与授权保留判断用） */
+function mcpConfiguredUpstreams(): McpUpstream[] {
   try {
     const raw = getSettings()['mcp_upstreams'] ?? '';
     if (!raw) return [];
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return [];
     if (outboundOff()) return []; // 对外断开：库里随副本带来的上游一律按关处理
-    return arr.filter((u: any) => u && typeof u.prefix === 'string' && MCP_UPSTREAM_PREFIX_RE.test(u.prefix) && u.enabled !== false
-      && (u.kind === 'ygl-trees' ? typeof u.ygl_home === 'string' : (u.kind === undefined && typeof u.url === 'string' && /^https?:\/\//.test(u.url))));
+    const out: McpUpstream[] = [];
+    for (const u of arr) {
+      if (!u || typeof u.prefix !== 'string' || !MCP_UPSTREAM_PREFIX_RE.test(u.prefix)) continue;
+      if (u.kind === 'ygl-trees') {
+        if (typeof u.ygl_home !== 'string') continue;
+        // #474 只读先行：库里历史未带 allowed_tools 的 ygl-trees 旧配置行读侧同样默认 ['read']，不隐式放开 write/verify/doctor/trees
+        const allowed: YglUpstreamTool[] = Array.isArray(u.allowed_tools)
+          ? [...new Set((u.allowed_tools as unknown[]).filter((t): t is YglUpstreamTool => typeof t === 'string' && YGL_UPSTREAM_TOOL_SET.has(t)))]
+          : ['read'];
+        out.push({ prefix: u.prefix, kind: 'ygl-trees', ygl_home: u.ygl_home, url: '', enabled: u.enabled !== false, toolCallTimeoutMs: u.toolCallTimeoutMs, allowed_tools: allowed });
+      } else if (u.kind === undefined && typeof u.url === 'string' && /^https?:\/\//.test(u.url)) {
+        out.push({ prefix: u.prefix, url: u.url, headers: u.headers, enabled: u.enabled !== false, toolCallTimeoutMs: u.toolCallTimeoutMs });
+      }
+    }
+    return out;
   } catch {
     return [];
   }
+}
+
+/** 仅启用中的上游（聚合、探测与调用只走这里；停用项不启子进程、不探测、不进 /mcp 工具面） */
+function mcpUpstreams(): McpUpstream[] {
+  return mcpConfiguredUpstreams().filter((u) => u.enabled !== false);
+}
+
+function yglToolAllowed(u: McpUpstream, remoteTool: string): boolean {
+  if (u.kind !== 'ygl-trees') return true;
+  return (u.allowed_tools ?? ['read']).includes(remoteTool as YglUpstreamTool);
+}
+
+function yglUpstreamPrefixes(): Set<string> {
+  return new Set(mcpUpstreams().filter((u) => u.kind === 'ygl-trees' && yglToolAllowed(u, 'read')).map((u) => u.prefix));
+}
+
+function isScopableTool(toolName: string): boolean {
+  return MCP_SCOPED_TOOLS.has(toolName) || isYglReadTool(toolName, yglUpstreamPrefixes());
 }
 
 async function upstreamRpc(u: McpUpstream, method: string, params: unknown, id = 1, clientIdent?: string): Promise<any> {
@@ -3514,9 +3548,10 @@ async function mcpAggregatedTools(): Promise<McpToolDef[]> {
     }
     try {
       const res = await upstreamRpc(u, 'tools/list', {}, 1);
-      const tools = (res?.tools ?? []) as { name: string; description?: string; inputSchema?: Record<string, unknown>; annotations?: { readOnlyHint?: unknown } }[];
+      const rawTools = (res?.tools ?? []) as { name: string; description?: string; inputSchema?: Record<string, unknown>; annotations?: { readOnlyHint?: unknown } }[];
+      const tools = rawTools.filter((t) => typeof t.name === 'string' && yglToolAllowed(u, t.name));
       upstreamHealth.set(u.prefix, { reachable: true, tools: tools.length, last_error: '', last_ok_at: new Date().toISOString(), last_checked_at: new Date().toISOString() });
-      const clean = tools.filter((t) => typeof t.name === 'string').map((t) => ({
+      const clean = tools.map((t) => ({
         // ygl-trees 的工具没有 readOnlyHint；它的 read 工具只读（只路由到 CLI 的读动作），按 read 归类，其余仍按 write
         name: t.name, description: t.description ?? '', category: (t.annotations?.readOnlyHint === true || (u.kind === 'ygl-trees' && t.name === 'read') ? 'read' : 'write') as McpToolCategory,
         inputSchema: t.inputSchema ?? { type: 'object', properties: {} },
@@ -3532,7 +3567,7 @@ async function mcpAggregatedTools(): Promise<McpToolDef[]> {
   return out;
 }
 
-/** 上游工具路由：taste__rules → (upstream taste, tool rules) */
+/** 上游工具路由：taste__rules → (upstream taste, tool rules)；受 allowed_tools 白名单约束 */
 function routeUpstream(toolName: string): { upstream: McpUpstream; remoteTool: string } | null {
   const i = toolName.indexOf('__');
   if (i <= 0) return null;
@@ -3540,7 +3575,8 @@ function routeUpstream(toolName: string): { upstream: McpUpstream; remoteTool: s
   const remoteTool = toolName.slice(i + 2);
   if (!remoteTool) return null;
   const u = mcpUpstreams().find((x) => x.prefix === prefix);
-  return u ? { upstream: u, remoteTool } : null;
+  if (!u || !yglToolAllowed(u, remoteTool)) return null;
+  return { upstream: u, remoteTool };
 }
 
 /** 当前注册表（本地 + 上游可用工具名；grants 校验用） */
@@ -3577,10 +3613,26 @@ function mcpSessionByToken(token: string): { id: number; name: string; grants: s
   return { id: row.id, name: row.name, grants };
 }
 
+function scopableToolsListLabel(): string {
+  const yglRead = [...yglUpstreamPrefixes()].map((p) => `${p}__read`);
+  return [...MCP_SCOPED_TOOLS, ...yglRead].join(' / ');
+}
+
 /** grants 校验口径（#379，整体替换与批准申请共用）：注册表里有的保留；不在注册表的，只有 held 里已有的才不报错——
- *  所属上游已配置但暂不可达 → 保留（kept_unavailable）；其余（工具已下线/改名）→ 剔除（dropped）。held 之外的未知名 400。 */
+ *  所属上游已配置但暂不可达或已停用 → 保留（kept_unavailable）；其余（工具已下线/改名/已移出白名单）→ 剔除（dropped）。held 之外的未知名 400。 */
 function resolveGrants(raw: unknown[], held: string[], registered: Set<string>): { saved: string[]; dropped: string[]; keptUnavailable: string[] } {
-  const upPrefixes = new Set(mcpUpstreams().map((u) => u.prefix));
+  const configured = mcpConfiguredUpstreams();
+  const upByPrefix = new Map(configured.map((u) => [u.prefix, u]));
+  const configuredYglReadPrefixes = new Set(configured.filter((u) => u.kind === 'ygl-trees' && yglToolAllowed(u, 'read')).map((u) => u.prefix));
+  const isUpstreamUnavailable = (toolName: string): boolean => {
+    const i = toolName.indexOf('__');
+    if (i <= 0) return false;
+    const prefix = toolName.slice(0, i);
+    const remoteTool = toolName.slice(i + 2);
+    const u = upByPrefix.get(prefix);
+    if (!u || !yglToolAllowed(u, remoteTool)) return false;
+    return u.enabled === false || upstreamHealth.get(prefix)?.reachable === false;
+  };
   const saved: string[] = [], dropped: string[] = [], keptUnavailable: string[] = [];
   for (const g of raw) {
     if (typeof g !== 'string') bad(`工具名必须是字符串: ${JSON.stringify(g)}`);
@@ -3588,9 +3640,17 @@ function resolveGrants(raw: unknown[], held: string[], registered: Set<string>):
     // 数据视图的工具不经这里授予：台里是业务数据，由台的管理层在台上批（/api/bench-views/<台>/mcp-grants）
     if (BENCH_GRANT_RE.test(name) || BENCH_TOOL_NAMES.has(parseGrant(name).tool)) bad(`${parseGrant(name).tool.split('@')[0]} 是数据视图的工具，必须限定到台，由台的管理层在台上授予，不经 MCP 网关页`);
     const scoped = parseGrant(name);
-    if (scoped.wid !== null) { // #452 工具@台：工具须支持按台授权、台须存在；已持有但台已删除的剔除
-      if (!registered.has(scoped.tool)) bad(`未知工具名: ${JSON.stringify(scoped.tool)}（合法面见 GET /api/mcp/tools）`);
-      if (!MCP_SCOPED_TOOLS.has(scoped.tool)) bad(`${scoped.tool} 暂不支持按台授权（目前只有 ${[...MCP_SCOPED_TOOLS].join(' / ')}）`);
+    if (scoped.wid !== null) { // #452 / #474 工具@台：工具须支持按台授权、台须存在；已持有但台已删除的剔除，上游暂不可用时保留
+      if (!registered.has(scoped.tool)) {
+        if (!held.includes(name)) bad(`未知工具名: ${JSON.stringify(scoped.tool)}（合法面见 GET /api/mcp/tools）`);
+        if (isYglReadTool(scoped.tool, configuredYglReadPrefixes) && isUpstreamUnavailable(scoped.tool) && svc<WorkbenchService>('workbench').exists(scoped.wid)) {
+          if (!saved.includes(name)) { saved.push(name); keptUnavailable.push(name); }
+        } else {
+          dropped.push(name);
+        }
+        continue;
+      }
+      if (!isScopableTool(scoped.tool)) bad(`${scoped.tool} 暂不支持按台授权（目前只有 ${scopableToolsListLabel()}）`);
       if (svc<WorkbenchService>('workbench').exists(scoped.wid)) { if (!saved.includes(name)) saved.push(name); }
       else if (held.includes(name)) dropped.push(name);
       else bad(`台不存在: ${scoped.wid}（${name}）`);
@@ -3598,8 +3658,7 @@ function resolveGrants(raw: unknown[], held: string[], registered: Set<string>):
     }
     if (registered.has(name)) { if (!saved.includes(name)) saved.push(name); continue; }
     if (!held.includes(name)) bad(`未知工具名: ${JSON.stringify(name)}（合法面见 GET /api/mcp/tools）`);
-    const prefix = name.includes('__') ? name.slice(0, name.indexOf('__')) : '';
-    if (prefix && upPrefixes.has(prefix) && upstreamHealth.get(prefix)?.reachable === false) { if (!saved.includes(name)) { saved.push(name); keptUnavailable.push(name); } }
+    if (isUpstreamUnavailable(name)) { if (!saved.includes(name)) { saved.push(name); keptUnavailable.push(name); } }
     else dropped.push(name);
   }
   return { saved, dropped, keptUnavailable };
@@ -3647,6 +3706,7 @@ function mcpResultAccess(sess: McpSess | null, id: unknown): { kind: 'ok'; row: 
     const granted = BENCH_VIEWS.on && hasBenchGrant(sess.id, row.bench, row.tool);
     return granted ? { kind: 'ok', row } : { kind: 'denied', tool: row.tool };
   }
+  if (row.tool.includes('__') && !routeUpstream(row.tool)) return { kind: 'denied', tool: row.tool };
   const scope = mcpToolScope(sess, row.tool);
   if (scope === null || (scope !== 'all' && (row.target === null || !scope.has(row.target)))) return { kind: 'denied', tool: row.tool };
   return { kind: 'ok', row };
@@ -3690,6 +3750,7 @@ function mcpScopeTarget(toolName: string, args: any): number | null {
       const row = svc<SopService>('sop').runById(runId) as unknown as SopRunRow | undefined;
       return row ? row.sop_slug : null;
     },
+    yglPrefixes: yglUpstreamPrefixes(),
   });
 }
 /** 会话能不能对这个台用这个工具（MCP 内嵌 REST 上传/下载与上传票/下载票不走工具分发，在这里核） */
@@ -3799,7 +3860,7 @@ async function mcpAccessTool(name: string, args: any, sess: McpSess | null, orig
     const benchGrants = sess && BENCH_VIEWS.on ? benchGrantsOf(sess.id) : new Map<string, string[]>();
     const scopeOf = (t: McpToolDef) => { const sc = mcpToolScope(sess, t.name); return sc && sc !== 'all' ? [...sc].sort((a, b) => a - b) : null; };
     /** 目录一项：标记（台的范围、免授权……）在索引和全量里一样；full 时带完整说明和参数表，否则只有一行说明 */
-    const entry = (t: McpToolDef, detail: boolean) => ({ name: t.name, description: detail ? t.description : catalogSummary(t.description), category: t.category, granted: granted(t), ...(detail ? { input_schema: t.inputSchema } : {}), ...(t.benchScoped ? { bench_scoped: true, scope: '必须限定到台', granted_benches: benchGrants.get(t.name) ?? [] } : {}), ...(scopeOf(t) ? { granted_workbenches: scopeOf(t) } : {}), ...(MCP_SCOPED_TOOLS.has(t.name) ? { scopable: true } : {}), ...(t.exempt ? { always_allowed: true } : {}) });
+    const entry = (t: McpToolDef, detail: boolean) => ({ name: t.name, description: detail ? t.description : catalogSummary(t.description), category: t.category, granted: granted(t), ...(detail ? { input_schema: t.inputSchema } : {}), ...(t.benchScoped ? { bench_scoped: true, scope: '必须限定到台', granted_benches: benchGrants.get(t.name) ?? [] } : {}), ...(scopeOf(t) ? { granted_workbenches: scopeOf(t) } : {}), ...(isScopableTool(t.name) ? { scopable: true } : {}), ...(t.exempt ? { always_allowed: true } : {}) });
     // 渐进开放第 1 步：按名字取一个工具的详情（没批的也给：目录本来就看得到，参数名不算机密）
     if (args?.tool !== undefined) {
       if (typeof args.tool !== 'string' || !args.tool.trim()) bad('tool 写工具名（来自目录）');
@@ -3820,7 +3881,7 @@ async function mcpAccessTool(name: string, args: any, sess: McpSess | null, orig
       ...(full ? {} : { how_to_detail: '要某个工具的参数表和完整说明：access_info {tool: "工具名"}（没批的也取得到）' }),
       requests: sess ? (svc<McpService>('mcp').accessRequestsBySession(sess.id) as AccessRequestRow[]).map(accessRequestForSession) : [],
       ...(BENCH_VIEWS.on ? { bench_requests: sess ? benchRequestsOf(sess.id).map(benchRequestForSession) : [], how_to_request_bench: 'access_request {tools: [工具名@bench:台的标识], reason: 用途}：数据视图的工具必须限定到台，读也一样；一次只申请一个台；由台的管理层批准，不经 MCP 网关页' } : {}),
-      how_to_request: `access_request {tools: [工具名], reason: 用途}；只要一张台时写 工具@台号（数字台号，workbench_list 里的 id；自产台、SOP 台也可以写台的标识，服务端换成台号；目前 ${[...MCP_SCOPED_TOOLS].join(' / ')} 支持）；管理员在「MCP 网关」页「权限申请」批准后立即生效（并入现有授权）`,
+      how_to_request: `access_request {tools: [工具名], reason: 用途}；只要一张台时写 工具@台号（数字台号，workbench_list 里的 id；自产台、SOP 台也可以写台的标识，服务端换成台号；目前 ${scopableToolsListLabel()} 支持）；管理员在「MCP 网关」页「权限申请」批准后立即生效（并入现有授权）`,
       ...mcpRestInfo(origin),
     };
   }
@@ -3850,7 +3911,7 @@ async function mcpAccessTool(name: string, args: any, sess: McpSess | null, orig
   for (const t of raw) {
     const bySlug = typeof t === 'string' ? /^(.+)@([a-z0-9][a-z0-9-]{0,63})$/.exec(t) : null;
     if (bySlug && !/^\d+$/.test(bySlug[2]) && known.has(bySlug[1])) {
-      if (!MCP_SCOPED_TOOLS.has(bySlug[1])) bad(`${bySlug[1]} 暂不支持按台申请（目前只有 ${[...MCP_SCOPED_TOOLS].join(' / ')}）`);
+      if (!isScopableTool(bySlug[1])) bad(`${bySlug[1]} 暂不支持按台申请（目前只有 ${scopableToolsListLabel()}）`);
       const wid = wmWorkbenchIdFor(`/apps/${bySlug[2]}/`) ?? wmWorkbenchIdFor(`/sop/${bySlug[2]}/`);
       if (wid === null) bad(`台不存在: ${bySlug[2]}`);
       asked.push(`${bySlug[1]}@${wid}`);
@@ -3859,7 +3920,7 @@ async function mcpAccessTool(name: string, args: any, sess: McpSess | null, orig
     const p = typeof t === 'string' ? parseGrant(t) : null;
     if (!p || !known.has(p.tool)) bad(`不在工具目录里: ${JSON.stringify(t)}（先调 access_info 查目录）`);
     if (p!.wid !== null) {
-      if (!MCP_SCOPED_TOOLS.has(p!.tool)) bad(`${p!.tool} 暂不支持按台申请（目前只有 ${[...MCP_SCOPED_TOOLS].join(' / ')}）`);
+      if (!isScopableTool(p!.tool)) bad(`${p!.tool} 暂不支持按台申请（目前只有 ${scopableToolsListLabel()}）`);
       if (!svc<WorkbenchService>('workbench').exists(p!.wid)) bad(`台不存在: ${p!.wid}`);
     }
     asked.push(t as string);
@@ -3898,7 +3959,7 @@ function accessRequestId(req: express.Request): number {
   return id;
 }
 
-registerMcpRoutes(http, { adminGuard, bad, sha256Hex, MCP_UPSTREAM_PREFIX_RE, MCP_SESSION_NAME_RE, MCP_SCOPED_TOOLS, ACCESS_STATUSES, ACCESS_REASON_MAX, upstreamHealth, upstreamToolCache, mcpUpstreams, mcpAggregatedTools, mcpRegisteredNames, resolveGrants, pageLimit, parseToolList, adminActor, accessRequestId, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) });
+registerMcpRoutes(http, { adminGuard, bad, sha256Hex, MCP_UPSTREAM_PREFIX_RE, MCP_SESSION_NAME_RE, MCP_SCOPED_TOOLS, YGL_UPSTREAM_TOOLS, YGL_UPSTREAM_TOOL_SET, isScopableTool, ACCESS_STATUSES, ACCESS_REASON_MAX, upstreamHealth, upstreamToolCache, mcpUpstreams, mcpConfiguredUpstreams, mcpAggregatedTools, mcpRegisteredNames, resolveGrants, pageLimit, parseToolList, adminActor, accessRequestId, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) });
 
 // ---------- /mcp 与 REST（/api/mcp-rest/*）共用：会话认定、审计、tools/call ----------
 type McpChannel = 'mcp' | CapabilityChannel;
@@ -3928,7 +3989,7 @@ function mcpToolScope(sess: McpSess | null, toolName: string): 'all' | Set<numbe
   // 数据视图的工具不看会话的 grants，也不因为网关关了就放开：只认 services/bench-mcp.ts 里按台记的授予（mcpInvokeTool 里另核）
   if (BENCH_TOOL_NAMES.has(toolName)) return null;
   if (!sess || MCP_EXEMPT_TOOLS.has(toolName) || (!toolName.includes('@') && sess.grants.includes(toolName))) return 'all'; // 全局授权只认不带 @ 的工具名
-  if (!MCP_SCOPED_TOOLS.has(toolName)) return null;
+  if (!isScopableTool(toolName)) return null;
   const ids = new Set<number>();
   for (const g of sess.grants) { const p = parseGrant(g); if (p.wid !== null && p.tool === toolName) ids.add(p.wid); }
   return ids.size ? ids : null;
@@ -4066,8 +4127,12 @@ async function mcpInvokeTool(sess: McpSess | null, toolName: string, args: any, 
     mcpAudit(sess, channel, 'tools/call', toolName, false, scope === null ? 'not granted' : 'not granted: workbench scope', Date.now() - t0, args);
     return { kind: 'not_granted' };
   }
-  // 上游路由（P2）：<prefix>__<tool> → 转发到对应上游 MCP
+  // 上游路由（P2 / #474）：<prefix>__<tool> → 转发到对应上游 MCP；上游未启用或工具不在白名单内一律 fail-closed（不启子进程、不落回本地工具）
   const up = MCP_EXEMPT_TOOLS.has(toolName) ? null : routeUpstream(toolName);
+  if (!MCP_EXEMPT_TOOLS.has(toolName) && toolName.includes('__') && !up) {
+    mcpAudit(sess, channel, 'tools/call', toolName, false, 'not granted: upstream tool unavailable', Date.now() - t0, args);
+    return { kind: 'not_granted' };
+  }
   try {
     const out = MCP_ACCESS_TOOLS.has(toolName)
       ? await mcpAccessTool(toolName, args ?? {}, sess, origin)

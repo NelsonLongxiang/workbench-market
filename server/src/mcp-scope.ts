@@ -95,6 +95,44 @@ export function resolveScopedAppCardId(
   return null;
 }
 
+/** Tools allowed in `kind: 'ygl-trees'` MCP upstreams (#474). Default is read-only (`['read']`). */
+export const YGL_UPSTREAM_TOOLS = ['read', 'write', 'verify', 'doctor'] as const;
+export type YglUpstreamTool = (typeof YGL_UPSTREAM_TOOLS)[number];
+const BENCH_SCOPE_WID_RE = /^bench:([1-9]\d{0,9})$/;
+
+/** Parse a strict `bench:<positive_int>` scope argument for single-workbench ygl-trees read grants (`<prefix>__read@<wid>`).
+ *  Fail closed (null) for missing, non-string, whitespace, `dept:...`, leading zero, or non-canonical values. */
+export function parseBenchScopeWid(rawScope: unknown): number | null {
+  if (typeof rawScope !== 'string') return null;
+  const m = BENCH_SCOPE_WID_RE.exec(rawScope);
+  return m ? Number(m[1]) : null;
+}
+
+/** Whether a tool name is a ygl-trees upstream read tool (`<prefix>__read`) eligible for single-workbench `@<wid>` grants. */
+export function isYglReadTool(toolName: string, yglPrefixes: ReadonlySet<string>): boolean {
+  const i = toolName.indexOf('__');
+  if (i <= 0) return false;
+  return toolName.slice(i + 2) === 'read' && yglPrefixes.has(toolName.slice(0, i));
+}
+
+/** Closed allowlist of `ygl-trees` `read` `(domain, action)` pairs that actually enforce `scope` filtering
+ *  in `ygl-trees` (`packages/ops/tools/src/mcp.ts` `READ_ROUTES` `scopeOpt`).
+ *  Per-bench grants (`<prefix>__read@<wid>`) MUST reject every other read route (such as `kb/show`,
+ *  `library/show`, `research/*`, `db/*`, `tree/*`, `node/*`, `task/*`, `agent/*`, `skill/show`) fail-closed
+ *  so a single-bench token cannot read other benches' data by guessing IDs or listing unscoped domains. */
+export const YGL_BENCH_SCOPED_READ_ROUTES: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze({
+  kb: new Set(['search', 'list']),
+  library: new Set(['list']),
+  skill: new Set(['list']),
+});
+
+/** Whether `(domain, action)` on `<prefix>__read` enforces `scope` filtering for `@<wid>` grants. */
+export function isYglBenchScopedReadRoute(domain: unknown, action: unknown): boolean {
+  if (typeof domain !== 'string' || typeof action !== 'string') return false;
+  if (!Object.prototype.hasOwnProperty.call(YGL_BENCH_SCOPED_READ_ROUTES, domain)) return false;
+  return YGL_BENCH_SCOPED_READ_ROUTES[domain].has(action);
+}
+
 /** Resolve the target workbench id for any scoped MCP tool call. */
 export function resolveScopedTarget(
   toolName: string,
@@ -103,8 +141,13 @@ export function resolveScopedTarget(
     lookupCardByUrl: (url: string) => number | null;
     parseWorkbenchId: (raw: unknown) => number;
     lookupSopRunSlug?: (runId: number) => string | null;
+    yglPrefixes?: ReadonlySet<string>;
   },
 ): number | null {
+  if (deps.yglPrefixes && isYglReadTool(toolName, deps.yglPrefixes)) {
+    if (!isYglBenchScopedReadRoute(args?.domain, args?.action)) return null;
+    return parseBenchScopeWid(args?.scope);
+  }
   if (!MCP_SCOPED_TOOLS.has(toolName)) return null;
   if (toolName === 'change_request_create') {
     if (args?.kind !== 'app') return null;
