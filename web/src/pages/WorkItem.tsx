@@ -13,7 +13,8 @@ import WmPage from '../components/WmPage';
 import RelTime from '../components/RelTime';
 import { apiFetch } from '../admin-token';
 import { OUTCOME, VERDICT, answerLabel, type AttentionItem, type LogRow } from '../attention-view';
-import { getLifecycleNameSources, getRosterTeams, getWorkItem, postAskAnswer, postCreatorDecision, postSeatMessageReply, postSeatMessagesRead } from '../api';
+import { getLifecycleNameSources, getRosterTeams, getWorkItem, getWorkItemVerify, postAskAnswer, postCreatorDecision, postSeatMessageReply, postSeatMessagesRead } from '../api';
+import { hasVerifySummaryContent, parseWorkItemVerifySummary, shortDigest, verifyGoalLabel, verifyMachineStateTag, verifyRunOverallTag, type WorkItemVerifySummary } from '../work-item-verify-view';
 import dayjs from 'dayjs';
 import SectionBoundary from '../components/SectionBoundary';
 import WorkItemTimeline, { STATE, stateTag } from '../components/WorkItemTimeline';
@@ -254,6 +255,7 @@ export default function WorkItem() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const [data, setData] = useState<Data | null>(null);
+  const [verifySummary, setVerifySummary] = useState<WorkItemVerifySummary | null>(null);
   const [pending, setPending] = useState<AttentionItem[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -266,6 +268,10 @@ export default function WorkItem() {
       if (status !== 200) throw Error((body as { error?: string })?.error || '读取失败');
       const d = body as Data;
       setData(d);
+      // #941 第 2a 步：只读目标验收绑定视图；旧服务端 404 或不可达时不阻断事项页
+      void getWorkItemVerify(id).then(({ status: vs, body: vb }) => {
+        setVerifySummary(vs === 200 ? parseWorkItemVerifySummary(vb) : null);
+      }).catch(() => setVerifySummary(null));
       // 打开就算看过：有未读才标（不是待决，只是提示）；标不了（没权限写）不影响看
       // 标成功就把本页的未读也改成看过（不用等下次刷新）
       if ((d.unread ?? 0) > 0) void postSeatMessagesRead(id).then(({ status }) => {
@@ -277,7 +283,7 @@ export default function WorkItem() {
         const v = await r.json().catch(() => ({})) as { items?: AttentionItem[] };
         setPending(r.ok ? pendingFor(v.items ?? [], id) : []);
       } catch { setPending([]); }
-    } catch (e) { setData(null); setPending([]); setError(e instanceof Error ? e.message : '读取失败'); }
+    } catch (e) { setData(null); setVerifySummary(null); setPending([]); setError(e instanceof Error ? e.message : '读取失败'); }
     finally { setLoading(false); }
   }, [id]);
   useEffect(() => { void load(); }, [load]);
@@ -391,6 +397,31 @@ export default function WorkItem() {
           </SectionBoundary>
           <SectionBoundary name="依据">
           {evidence.length > 0 && <Card size="small" title={`依据 ${evidence.length}`}><Artifacts list={evidence} empty="" /></Card>}
+          </SectionBoundary>
+          <SectionBoundary name="目标验收">
+          {hasVerifySummaryContent(verifySummary) && verifySummary && (() => {
+            const st = verifyMachineStateTag(verifySummary.machine_state);
+            const shown = verifySummary.active_binding ?? verifySummary.latest_binding;
+            return <Card size="small" title={<Space size={6}><span>目标验收</span><Tag color={st.color}>{st.label}</Tag></Space>} data-testid="work-item-verify">
+              <Flex vertical gap="small">
+                <Descriptions column={1} size="small" items={[
+                  { key: 'goal', label: '目标材料', children: <Space size={6} wrap><span>{verifyGoalLabel(verifySummary.goal.status)}</span>{verifySummary.goal.material_id && <Typography.Text copyable className="wm-num">{verifySummary.goal.material_id}</Typography.Text>}</Space> },
+                  ...(shown ? [
+                    { key: 'spec', label: '判据修订', children: <Space size={6} wrap><Typography.Text className="wm-num">{shown.spec_id} v{shown.spec_version} (r{shown.revision})</Typography.Text><Tag color={shown.provenance_verified ? 'success' : 'warning'}>{shown.provenance_verified ? '来源已核' : '来源未核'}</Tag></Space> },
+                    ...(shown.spec_digest ? [{ key: 'digest', label: '判据摘要', children: <Typography.Text className="wm-num">{shortDigest(shown.spec_digest)}</Typography.Text> }] : []),
+                    ...(shown.confirmation ? [{ key: 'confirm', label: '采用确认', children: <Space size={6} wrap><span>{actorLabel(shown.confirmation.confirmed_by, '')}</span>{shown.confirmation.revoked && <Tag color="warning">已撤销</Tag>}</Space> }] : []),
+                  ] : []),
+                ]} />
+                {verifySummary.runs.length > 0 && <List size="small" dataSource={verifySummary.runs} rowKey={(r) => r.id} renderItem={(r) => {
+                  const ov = verifyRunOverallTag(r.overall);
+                  return <List.Item extra={<Tag color={ov.color}>{ov.label}</Tag>}>
+                    <Space size={6} wrap><Typography.Text className="wm-num">{r.run_id}</Typography.Text><Typography.Text type="secondary">r{r.binding_revision}</Typography.Text>{r.failed_count > 0 && <Typography.Text type="secondary">未过 {r.failed_count}</Typography.Text>}</Space>
+                  </List.Item>;
+                }} />}
+                <Typography.Text type="secondary" className="wm-caption">只读绑定视图（未接入自动验收执行，仍以人工验收为准）</Typography.Text>
+              </Flex>
+            </Card>;
+          })()}
           </SectionBoundary>
           <SectionBoundary name="细节">
           <Card size="small" title="细节">
