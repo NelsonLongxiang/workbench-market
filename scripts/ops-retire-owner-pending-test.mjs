@@ -1,14 +1,16 @@
 #!/usr/bin/env node
-/** #1094 生产旧卡保全与停用脚本（scripts/ops/retire-owner-pending-card.mjs）的合成库单测与 CLI 回归。 */
+/** #1094 生产旧卡保全、事务快照校验停用与回执绑定回滚脚本（scripts/ops/retire-owner-pending-card.mjs）的合成库回归。 */
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   applyRetireOwnerPendingCard,
   dryRunOwnerPendingCard,
+  evaluateOwnerPendingCard,
   findOwnerPendingCards,
+  normalizeOrigin,
   normalizePathTail,
   rollbackOwnerPendingCard,
 } from './ops/retire-owner-pending-card.mjs';
@@ -21,6 +23,7 @@ const ok = (name, cond, extra = '') => {
 
 const TMP = join('tmp', 'test-retire-owner-pending-' + Date.now().toString(36));
 mkdirSync(TMP, { recursive: true });
+const SITE_ORIGIN = 'https://market.synthetic.invalid';
 
 function seedDb(name) {
   const p = join(TMP, name);
@@ -66,142 +69,248 @@ function runCli(args) {
 }
 
 try {
-  // 1. 路径规范化与匹配精度
-  ok('normalizePathTail 仅精确匹配 /owner-pending（兼容尾斜杠、完整 URL、查询串）',
+  // 1. 来源、类型与路径边界校验
+  ok('normalizePathTail 与 normalizeOrigin 边界',
     normalizePathTail('/owner-pending') === '/owner-pending' &&
     normalizePathTail('/owner-pending/') === '/owner-pending' &&
-    normalizePathTail('https://market.synthetic.invalid/owner-pending/?x=1#a') === '/owner-pending' &&
+    normalizePathTail(`${SITE_ORIGIN}/owner-pending/?x=1#a`) === '/owner-pending' &&
     normalizePathTail('/owner-pendingx') === '/owner-pendingx' &&
-    normalizePathTail('/nested/owner-pending') === '/nested/owner-pending',
+    normalizeOrigin(`${SITE_ORIGIN}/`) === SITE_ORIGIN,
+  );
+  ok('evaluateOwnerPendingCard 拒绝异源、非 web 类型、缺 origin 的绝对 URL；放行同源与相对路径 web 外部台',
+    evaluateOwnerPendingCard({ type: 'web', url: '/owner-pending', health_path: '' }, null).ok === true &&
+    evaluateOwnerPendingCard({ type: 'web', url: `${SITE_ORIGIN}/owner-pending`, health_path: '' }, SITE_ORIGIN).ok === true &&
+    evaluateOwnerPendingCard({ type: 'web', url: SITE_ORIGIN, health_path: '/owner-pending' }, SITE_ORIGIN).ok === true &&
+    evaluateOwnerPendingCard({ type: 'web', url: `${SITE_ORIGIN}/owner-pending`, health_path: '' }, null).reason === 'origin_required' &&
+    evaluateOwnerPendingCard({ type: 'web', url: 'https://evil.synthetic.invalid/owner-pending', health_path: '' }, SITE_ORIGIN).reason.startsWith('origin_mismatch:') &&
+    evaluateOwnerPendingCard({ type: 'market-app', url: '/owner-pending', health_path: '' }, SITE_ORIGIN).reason === 'type_not_web:market-app' &&
+    evaluateOwnerPendingCard({ type: 'sop', url: `${SITE_ORIGIN}/owner-pending`, health_path: '/owner-pending' }, SITE_ORIGIN).reason === 'type_not_web:sop',
   );
 
-  // 2. 标准场景：--dry-run → --apply --archive → 幂等复跑 → --rollback
-  const s1 = seedDb('std.db');
-  const otherId = Number(s1.db.prepare("INSERT INTO workbenches (name, url, enabled, health_path) VALUES ('other', 'http://other.synthetic.invalid/', 1, '/health')").run().lastInsertRowid);
-  const boardId = Number(s1.db.prepare("INSERT INTO workbenches (name, url, category, enabled, health_path, auth_config) VALUES ('board', 'https://market.synthetic.invalid/owner-pending', 'governance', 1, '/owner-pending', 'SECRET_AUTH_SHOULD_NOT_EXPORT')").run().lastInsertRowid);
-  s1.db.prepare("INSERT INTO workbench_vars (workbench_id, key, kind, value, revision, owner, updated_by) VALUES (?, ?, 'const', ?, 1, 'odoo:synthetic', 'odoo:synthetic')").run(boardId, 'config.owner', JSON.stringify({ owner_login: 'synthetic-owner', writers: ['mcp:board'] }));
-  s1.db.prepare("INSERT INTO workbench_vars (workbench_id, key, kind, value, revision, owner, updated_by) VALUES (?, ?, 'const', ?, 2, 'mcp:board', 'mcp:board')").run(boardId, 'item.01', JSON.stringify({ question: 'SENSITIVE_SYNTHETIC_QUESTION' }));
-  s1.db.prepare("INSERT INTO workbench_var_audit (workbench_id, key, action) VALUES (?, 'item.01', 'set')").run(boardId);
-  s1.db.close();
+  // 2. 异源与非 web 类型同路径卡片在 CLI 预检/停用均被拒且不改库
+  const sScope = seedDb('scope.db');
+  const foreignId = Number(sScope.db.prepare("INSERT INTO workbenches (name, url, type, enabled, health_path) VALUES ('foreign', 'https://other.synthetic.invalid/owner-pending', 'web', 1, '/owner-pending')").run().lastInsertRowid);
+  const appTypeId = Number(sScope.db.prepare("INSERT INTO workbenches (name, url, type, enabled, health_path) VALUES ('app-card', '/owner-pending', 'market-app', 1, '/owner-pending')").run().lastInsertRowid);
+  const validId = Number(sScope.db.prepare("INSERT INTO workbenches (name, url, type, category, enabled, health_path, auth_config) VALUES ('board', ?, 'web', 'governance', 1, '/owner-pending', 'SECRET_AUTH_SHOULD_NOT_EXPORT')").run(`${SITE_ORIGIN}/owner-pending`).lastInsertRowid);
+  sScope.db.prepare("INSERT INTO workbench_vars (workbench_id, key, kind, value, revision, owner, updated_by) VALUES (?, ?, 'const', ?, 1, 'odoo:synthetic', 'odoo:synthetic')").run(validId, 'config.owner', JSON.stringify({ owner_login: 'synthetic-owner', writers: ['mcp:board'] }));
+  sScope.db.prepare("INSERT INTO workbench_vars (workbench_id, key, kind, value, revision, owner, updated_by) VALUES (?, ?, 'const', ?, 2, 'mcp:board', 'mcp:board')").run(validId, 'item.01', JSON.stringify({ question: 'SENSITIVE_SYNTHETIC_QUESTION' }));
+  sScope.db.prepare("INSERT INTO workbench_var_audit (workbench_id, key, action) VALUES (?, 'item.01', 'set')").run(validId);
+  sScope.db.close();
 
-  const rDry = runCli(['--db', s1.path, '--json']);
-  const dryJson = JSON.parse(rDry.stdout);
-  ok('--dry-run 退出 0、定位唯一卡片且 stdout 绝不泄露任何变量值或 auth_config',
-    rDry.status === 0 &&
-    dryJson.mode === 'dry-run' && dryJson.card_id === boardId && dryJson.enabled === 1 && dryJson.needs_disable === true && dryJson.vars_count === 2 &&
-    !rDry.stdout.includes('SENSITIVE_SYNTHETIC_QUESTION') &&
-    !rDry.stdout.includes('SECRET_AUTH_SHOULD_NOT_EXPORT'),
-    rDry.stdout,
+  const rNoOriginDry = runCli(['--db', sScope.path]);
+  ok('存在绝对 URL 卡片但未传 --origin 时预检拒绝（rc=1）', rNoOriginDry.status === 1 && rNoOriginDry.stderr.includes('--origin'), `${rNoOriginDry.status} ${rNoOriginDry.stderr}`);
+
+  const rForeignApply = runCli(['--db', sScope.path, '--apply', '--card-id', String(foreignId), '--origin', SITE_ORIGIN, '--archive', join(TMP, 'foreign.json')]);
+  const rAppTypeApply = runCli(['--db', sScope.path, '--apply', '--card-id', String(appTypeId), '--origin', SITE_ORIGIN, '--archive', join(TMP, 'apptype.json')]);
+  ok('异源卡片与非 web 类型卡片均被 --apply 拒绝（rc=1）且零落盘零改库',
+    rForeignApply.status === 1 && rForeignApply.stderr.includes('origin_mismatch') && !existsSync(join(TMP, 'foreign.json')) &&
+    rAppTypeApply.status === 1 && rAppTypeApply.stderr.includes('type_not_web') && !existsSync(join(TMP, 'apptype.json')),
+    `${rForeignApply.status}/${rAppTypeApply.status}`,
   );
   {
-    const chk = new DatabaseSync(s1.path, { readOnly: true });
-    ok('--dry-run 保持数据库零修改（enabled 仍为 1）', chk.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(boardId).enabled === 1);
+    const chk = new DatabaseSync(sScope.path, { readOnly: true });
+    ok('被拒后的异源与非 web 卡片均保持 enabled=1',
+      chk.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(foreignId).enabled === 1 &&
+      chk.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(appTypeId).enabled === 1,
+    );
     chk.close();
   }
 
-  // 缺 --archive 必须以用法错误 rc=2 拒绝，不碰库
-  const rNoArch = runCli(['--db', s1.path, '--apply']);
-  ok('--apply 未指定 --archive 拒绝（退出码 2）', rNoArch.status === 2, `status=${rNoArch.status}`);
+  // 3. 标准全链路：--dry-run → --apply --card-id --origin --archive → 拒绝覆写原始保全 → --rollback --card-id --origin --receipt
+  const rDry = runCli(['--db', sScope.path, '--origin', SITE_ORIGIN, '--json']);
+  const dryJson = JSON.parse(rDry.stdout);
+  ok('--dry-run 仅命中同源 web 卡片、退出 0、stdout 零敏感内容且不改库',
+    rDry.status === 0 && dryJson.card_id === validId && dryJson.type === 'web' && dryJson.enabled === 1 && dryJson.vars_count === 2 &&
+    !rDry.stdout.includes('SENSITIVE_SYNTHETIC_QUESTION') && !rDry.stdout.includes('SECRET_AUTH_SHOULD_NOT_EXPORT'),
+    rDry.stdout,
+  );
+  ok('--apply 缺少 --card-id 或 --archive 均报用法错误（rc=2）',
+    runCli(['--db', sScope.path, '--apply', '--origin', SITE_ORIGIN, '--archive', join(TMP, 'x.json')]).status === 2 &&
+    runCli(['--db', sScope.path, '--apply', '--card-id', String(validId), '--origin', SITE_ORIGIN]).status === 2,
+  );
 
   const archPath = join(TMP, 'private', 'owner-pending-archive.json');
-  const rApply = runCli(['--db', s1.path, '--apply', '--archive', archPath, '--json']);
+  const rApply = runCli(['--db', sScope.path, '--apply', '--card-id', String(validId), '--origin', SITE_ORIGIN, '--archive', archPath, '--json']);
   const applyJson = JSON.parse(rApply.stdout);
   const archBytes = readFileSync(archPath);
   const archSha = createHash('sha256').update(archBytes).digest('hex');
   const shaFile = readFileSync(`${archPath}.sha256`, 'utf8').trim();
+  const receiptPath = `${archPath}.receipt.json`;
+  const receiptObj = JSON.parse(readFileSync(receiptPath, 'utf8'));
   const archObj = JSON.parse(archBytes.toString('utf8'));
-  ok('--apply 导出全部变量 + 伴生 .sha256 且回读一致、权限 0600、不导出 auth_config、stdout 零敏感内容',
+  ok('--apply 导出全部变量 + .sha256 + 不可覆盖操作回执（0600），不含 auth_config，stdout 零敏感信息',
     rApply.status === 0 &&
-    applyJson.mode === 'apply' && applyJson.card_id === boardId && applyJson.previous_enabled === 1 && applyJson.enabled === 0 &&
-    applyJson.vars_count === 2 && applyJson.readback_verified === true && applyJson.archive_sha256 === archSha &&
-    shaFile === `${archSha}  owner-pending-archive.json` &&
-    (statSync(archPath).mode & 0o777) === 0o600 &&
-    archObj.vars_count === 2 && archObj.vars.length === 2 && !('auth_config' in archObj.card) &&
-    !rApply.stdout.includes('SENSITIVE_SYNTHETIC_QUESTION') &&
-    !rApply.stdout.includes('SECRET_AUTH_SHOULD_NOT_EXPORT'),
-    `${rApply.status} ${rApply.stdout}`,
+    applyJson.mode === 'apply' && applyJson.card_id === validId && applyJson.previous_enabled === 1 && applyJson.enabled === 0 &&
+    applyJson.updated_rows === 1 && applyJson.sha256_verified === true && applyJson.readback_verified === true &&
+    applyJson.archive_sha256 === archSha && shaFile === `${archSha}  owner-pending-archive.json` &&
+    (statSync(archPath).mode & 0o777) === 0o600 && (statSync(receiptPath).mode & 0o777) === 0o600 &&
+    receiptObj.operation_id === applyJson.operation_id && receiptObj.previous_enabled === 1 && receiptObj.updated_rows === 1 &&
+    archObj.vars_count === 2 && !('auth_config' in archObj.card) &&
+    !rApply.stdout.includes('SENSITIVE_SYNTHETIC_QUESTION') && !rApply.stdout.includes('SECRET_AUTH_SHOULD_NOT_EXPORT'),
+    `${rApply.status} ${rApply.stdout} ${rApply.stderr}`,
   );
   {
-    const chk = new DatabaseSync(s1.path, { readOnly: true });
-    const row = chk.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(boardId);
-    const otherRow = chk.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(otherId);
-    const varCount = chk.prepare('SELECT COUNT(*) AS n FROM workbench_vars WHERE workbench_id = ?').get(boardId).n;
-    const auditCount = chk.prepare('SELECT COUNT(*) AS n FROM workbench_var_audit WHERE workbench_id = ?').get(boardId).n;
-    ok('--apply 仅停用目标卡（enabled=0），不删卡片、不删变量、不删审计、不动其他台',
-      row?.enabled === 0 && otherRow?.enabled === 1 && varCount === 2 && auditCount === 1,
-      JSON.stringify({ row, otherRow, varCount, auditCount }),
+    const chk = new DatabaseSync(sScope.path, { readOnly: true });
+    ok('--apply 仅停用目标卡（enabled=0），不删卡片、不删变量、不删审计、不动其他卡',
+      chk.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(validId).enabled === 0 &&
+      chk.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(foreignId).enabled === 1 &&
+      chk.prepare('SELECT COUNT(*) AS n FROM workbench_vars WHERE workbench_id = ?').get(validId).n === 2 &&
+      chk.prepare('SELECT COUNT(*) AS n FROM workbench_var_audit WHERE workbench_id = ?').get(validId).n === 1,
     );
     chk.close();
   }
 
-  // 已存在归档不加 --force 拒绝覆盖
-  const rNoForce = runCli(['--db', s1.path, '--apply', '--archive', archPath]);
-  ok('归档已存在且未传 --force 时拒绝覆盖（退出码 1）', rNoForce.status === 1 && rNoForce.stderr.includes('拒绝覆盖'), `${rNoForce.status} ${rNoForce.stderr}`);
+  // 严禁覆盖原始保全（即使传不存在的参数 --force 也报用法错误，绝不覆写）
+  const rOverwrite = runCli(['--db', sScope.path, '--apply', '--card-id', String(validId), '--origin', SITE_ORIGIN, '--archive', archPath]);
+  const rForceRejected = runCli(['--db', sScope.path, '--apply', '--card-id', String(validId), '--origin', SITE_ORIGIN, '--archive', archPath, '--force']);
+  ok('原始保全与回执不可被覆盖（rc=1），且不提供 --force 覆盖旁路（rc=2）',
+    rOverwrite.status === 1 && rOverwrite.stderr.includes('严禁覆盖') && rForceRejected.status === 2,
+    `${rOverwrite.status}/${rForceRejected.status}`,
+  );
 
-  // 幂等复跑（--force）
-  const rIdem = runCli(['--db', s1.path, '--apply', '--archive', archPath, '--force', '--json']);
-  const idemJson = JSON.parse(rIdem.stdout);
-  ok('已停用卡片加 --force 可幂等复跑（already_disabled=true）', rIdem.status === 0 && idemJson.already_disabled === true && idemJson.enabled === 0, rIdem.stdout);
+  // 4. 归档回读失败（正文或伴生 .sha256）、归档后数据变化、条件更新 changes=0 均不得报停用成功且保持库不变
+  const sGuard = seedDb('guard.db');
+  const gId = Number(sGuard.db.prepare("INSERT INTO workbenches (name, url, type, enabled, health_path) VALUES ('g', '/owner-pending', 'web', 1, '/owner-pending')").run().lastInsertRowid);
+  sGuard.db.prepare("INSERT INTO workbench_vars (workbench_id, key, kind, value) VALUES (?, 'item.01', 'const', '{\"q\":1}')").run(gId);
 
-  // --rollback 恢复启用且保留变量
-  const rBack = runCli(['--db', s1.path, '--rollback', '--json']);
+  let errArchiveRb = '';
+  try {
+    applyRetireOwnerPendingCard(sGuard.db, {
+      cardId: gId,
+      archivePath: join(TMP, 'bad-archive-rb.json'),
+      verifyArchiveReadback: () => Buffer.from('CORRUPT_ARCHIVE', 'utf8'),
+    });
+  } catch (e) { errArchiveRb = e.message; }
+  ok('归档正文回读 sha256 不一致时抛错中止，enabled 仍为 1 且不写回执',
+    errArchiveRb.includes('归档正文回读 sha256 不一致') &&
+    sGuard.db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(gId).enabled === 1 &&
+    !existsSync(join(TMP, 'bad-archive-rb.json.receipt.json')),
+    errArchiveRb,
+  );
+
+  let errShaRb = '';
+  try {
+    applyRetireOwnerPendingCard(sGuard.db, {
+      cardId: gId,
+      archivePath: join(TMP, 'bad-sha-rb.json'),
+      verifyShaReadback: () => '0'.repeat(64) + '  bad-sha-rb.json\n',
+    });
+  } catch (e) { errShaRb = e.message; }
+  ok('伴生 .sha256 摘要回读不一致时抛错中止，enabled 仍为 1 且不写回执',
+    errShaRb.includes('伴生摘要文件回读不一致') &&
+    sGuard.db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(gId).enabled === 1 &&
+    !existsSync(join(TMP, 'bad-sha-rb.json.receipt.json')),
+    errShaRb,
+  );
+
+  let errDrifted = '';
+  try {
+    applyRetireOwnerPendingCard(sGuard.db, {
+      cardId: gId,
+      archivePath: join(TMP, 'drifted.json'),
+      beforeTxCommit: () => {
+        sGuard.db.prepare("UPDATE workbench_vars SET value = '{\"q\":2}' WHERE workbench_id = ? AND key = 'item.01'").run(gId);
+      },
+    });
+  } catch (e) { errDrifted = e.message; }
+  ok('归档后事务内变量发生变化时拒绝停用并回滚，enabled 仍为 1 且不写回执',
+    errDrifted.includes('快照不再一致') &&
+    sGuard.db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(gId).enabled === 1 &&
+    !existsSync(join(TMP, 'drifted.json.receipt.json')),
+    errDrifted,
+  );
+
+  let errZeroRows = '';
+  try {
+    applyRetireOwnerPendingCard(sGuard.db, {
+      cardId: gId,
+      archivePath: join(TMP, 'zero-rows.json'),
+      runUpdate: () => ({ changes: 0 }),
+    });
+  } catch (e) { errZeroRows = e.message; }
+  ok('条件更新未命中行（changes=0）时抛错回滚且绝不报停用成功、不写回执',
+    errZeroRows.includes('未命中目标行') &&
+    sGuard.db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(gId).enabled === 1 &&
+    !existsSync(join(TMP, 'zero-rows.json.receipt.json')),
+    errZeroRows,
+  );
+  sGuard.db.close();
+
+  // 5. 回滚必须绑定成功操作回执，按原启用态恢复；原本已停用/无回执/后续状态变化均拒绝启用
+  ok('--rollback 缺 --receipt 报用法错误（rc=2）', runCli(['--db', sScope.path, '--rollback', '--card-id', String(validId), '--origin', SITE_ORIGIN]).status === 2);
+
+  // 5a) 原本已停用的卡片：apply 记 previous_enabled=0 / updated_rows=0，随后 rollback 必须拒绝自动启用
+  const sPreOff = seedDb('pre-disabled.db');
+  const offId = Number(sPreOff.db.prepare("INSERT INTO workbenches (name, url, type, enabled, health_path) VALUES ('pre-off', '/owner-pending', 'web', 0, '/owner-pending')").run().lastInsertRowid);
+  const preOffArch = join(TMP, 'pre-off-archive.json');
+  const resPreOff = applyRetireOwnerPendingCard(sPreOff.db, { cardId: offId, archivePath: preOffArch });
+  let errPreOffBack = '';
+  try { rollbackOwnerPendingCard(sPreOff.db, { cardId: offId, receiptPath: resPreOff.receipt_path }); }
+  catch (e) { errPreOffBack = e.message; }
+  ok('原本已停用的卡片：apply 记 updated_rows=0，rollback 拒绝自动启用且 enabled 仍为 0',
+    resPreOff.already_disabled === true && resPreOff.updated_rows === 0 &&
+    errPreOffBack.includes('拒绝自动启用') &&
+    sPreOff.db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(offId).enabled === 0,
+    `${JSON.stringify(resPreOff)} ${errPreOffBack}`,
+  );
+  sPreOff.db.close();
+
+  // 5b) 停用后若卡片被改动，rollback 必须拒绝自动启用
+  const sPostMut = seedDb('post-mut.db');
+  const pmId = Number(sPostMut.db.prepare("INSERT INTO workbenches (name, url, type, enabled, health_path) VALUES ('pm', '/owner-pending', 'web', 1, '/owner-pending')").run().lastInsertRowid);
+  const pmArch = join(TMP, 'pm-archive.json');
+  const resPm = applyRetireOwnerPendingCard(sPostMut.db, { cardId: pmId, archivePath: pmArch });
+  sPostMut.db.prepare("UPDATE workbenches SET updated_at = '2099-01-01 00:00:00' WHERE id = ?").run(pmId);
+  let errPostMut = '';
+  try { rollbackOwnerPendingCard(sPostMut.db, { cardId: pmId, receiptPath: resPm.receipt_path }); }
+  catch (e) { errPostMut = e.message; }
+  ok('停用后卡片状态再被修改时，rollback 拒绝自动启用且 enabled 仍为 0',
+    errPostMut.includes('updated_at 已变') &&
+    sPostMut.db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(pmId).enabled === 0,
+    errPostMut,
+  );
+  sPostMut.db.close();
+
+  // 5c) 正常凭有效回执回滚：恢复 enabled=1，变量完好
+  const rBack = runCli(['--db', sScope.path, '--rollback', '--card-id', String(validId), '--origin', SITE_ORIGIN, '--receipt', receiptPath, '--json']);
   const backJson = JSON.parse(rBack.stdout);
   {
-    const chk = new DatabaseSync(s1.path, { readOnly: true });
-    const row = chk.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(boardId);
-    const varCount = chk.prepare('SELECT COUNT(*) AS n FROM workbench_vars WHERE workbench_id = ?').get(boardId).n;
-    ok('--rollback 恢复 enabled=1 且变量完好',
-      rBack.status === 0 && backJson.previous_enabled === 0 && backJson.enabled === 1 && row?.enabled === 1 && varCount === 2,
-      rBack.stdout,
+    const chk = new DatabaseSync(sScope.path, { readOnly: true });
+    ok('凭有效操作回执回滚成功恢复 previous_enabled=1 且变量完好',
+      rBack.status === 0 && backJson.operation_id === applyJson.operation_id && backJson.restored_enabled === 1 && backJson.updated_rows === 1 &&
+      chk.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(validId).enabled === 1 &&
+      chk.prepare('SELECT COUNT(*) AS n FROM workbench_vars WHERE workbench_id = ?').get(validId).n === 2,
+      `${rBack.status} ${rBack.stdout} ${rBack.stderr}`,
     );
     chk.close();
   }
 
-  // 3. 回读 sha256 不一致时必须中止且不修改数据库（M-readback 保护）
-  {
-    const db = new DatabaseSync(s1.path);
-    const corruptArch = join(TMP, 'corrupt-check.json');
-    let threw = false;
-    try {
-      applyRetireOwnerPendingCard(db, {
-        archivePath: corruptArch,
-        verifyReadback: () => Buffer.from('CORRUPTED_BYTES', 'utf8'),
-      });
-    } catch (err) {
-      threw = /sha256 不一致/.test(err.message);
-    }
-    const stillEnabled = db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(boardId).enabled;
-    ok('归档回读 sha256 不一致时抛错并中止，数据库 enabled 仍为 1（绝不先停后核）', threw && stillEnabled === 1, `threw=${threw} enabled=${stillEnabled}`);
-    db.close();
-  }
+  // 5d) 同回执重复回滚（当前已非停用态）拒绝
+  const rBackAgain = runCli(['--db', sScope.path, '--rollback', '--card-id', String(validId), '--origin', SITE_ORIGIN, '--receipt', receiptPath]);
+  ok('已恢复启用后再次用同回执回滚被拒绝（rc=1）', rBackAgain.status === 1 && rBackAgain.stderr.includes('已非停用态'), `${rBackAgain.status} ${rBackAgain.stderr}`);
 
-  // 4. 仅 health_path 指向 /owner-pending 的卡片（对应 12-03 生产反馈）也能精准命中
+  // 6. 仅 health_path=/owner-pending 的同源 web 卡仍被兼容定位
   const sHp = seedDb('health-path.db');
-  const hpId = Number(sHp.db.prepare("INSERT INTO workbenches (name, url, enabled, health_path) VALUES ('legacy-hp', 'https://market.synthetic.invalid', 1, '/owner-pending')").run().lastInsertRowid);
-  const dryHp = dryRunOwnerPendingCard(sHp.db);
-  ok('url 为根路径但 health_path=/owner-pending 的卡片可被精准定位', dryHp.card_id === hpId && dryHp.enabled === 1, JSON.stringify(dryHp));
-  const backHp = rollbackOwnerPendingCard(sHp.db);
-  ok('rollbackOwnerPendingCard 对已启用卡幂等', backHp.previous_enabled === 1 && backHp.enabled === 1);
+  const hpId = Number(sHp.db.prepare("INSERT INTO workbenches (name, url, type, enabled, health_path) VALUES ('legacy-hp', ?, 'web', 1, '/owner-pending')").run(SITE_ORIGIN).lastInsertRowid);
+  const dryHp = dryRunOwnerPendingCard(sHp.db, { origin: SITE_ORIGIN });
+  ok('兼容场景：url 为本站根路径但 health_path=/owner-pending 的 web 卡仍精准命中', dryHp.card_id === hpId && findOwnerPendingCards(sHp.db, { origin: SITE_ORIGIN }).length === 1);
   sHp.db.close();
 
-  // 5. 多张匹配卡（歧义）拒绝执行，除非显式 --card-id；非看板 --card-id 拒绝
-  const sAmb = seedDb('ambiguous.db');
-  const a1 = Number(sAmb.db.prepare("INSERT INTO workbenches (name, url, enabled) VALUES ('b1', '/owner-pending', 1)").run().lastInsertRowid);
-  const a2 = Number(sAmb.db.prepare("INSERT INTO workbenches (name, url, enabled) VALUES ('b2', 'https://m.synthetic.invalid/owner-pending/', 1)").run().lastInsertRowid);
-  const nonBoard = Number(sAmb.db.prepare("INSERT INTO workbenches (name, url, enabled) VALUES ('unrelated', 'https://m.synthetic.invalid/other', 1)").run().lastInsertRowid);
-  ok('findOwnerPendingCards 仅命中两张看板卡，排除无关卡', findOwnerPendingCards(sAmb.db).map((x) => x.id).join(',') === `${a1},${a2}`);
-  sAmb.db.close();
-  const rAmb = runCli(['--db', sAmb.path, '--apply', '--archive', join(TMP, 'amb.json')]);
-  ok('多张匹配卡未指定 --card-id 时拒绝（rc=1）且不生成归档', rAmb.status === 1 && !existsSync(join(TMP, 'amb.json')), `${rAmb.status} ${rAmb.stderr}`);
-  const rWrongId = runCli(['--db', sAmb.path, '--apply', '--card-id', String(nonBoard), '--archive', join(TMP, 'wrong.json')]);
-  ok('--card-id 指向非 /owner-pending 卡片时拒绝（rc=1）', rWrongId.status === 1 && !existsSync(join(TMP, 'wrong.json')), `${rWrongId.status} ${rWrongId.stderr}`);
-
-  // 6. 无匹配卡退出码 1
-  const sEmpty = seedDb('empty.db');
-  sEmpty.db.prepare("INSERT INTO workbenches (name, url, enabled) VALUES ('x', 'https://m.synthetic.invalid/', 1)").run();
-  sEmpty.db.close();
-  const rMiss = runCli(['--db', sEmpty.path]);
-  ok('无 /owner-pending 卡片时退出码 1', rMiss.status === 1 && rMiss.stderr.includes('未找到'), `${rMiss.status} ${rMiss.stderr}`);
+  // 7. 摘要被篡改时拒绝回滚
+  const sTamp = seedDb('tamper.db');
+  const tId = Number(sTamp.db.prepare("INSERT INTO workbenches (name, url, type, enabled, health_path) VALUES ('t', '/owner-pending', 'web', 1, '/owner-pending')").run().lastInsertRowid);
+  const tArch = join(TMP, 't-archive.json');
+  const resT = applyRetireOwnerPendingCard(sTamp.db, { cardId: tId, archivePath: tArch });
+  writeFileSync(`${tArch}.sha256`, 'f'.repeat(64) + '  t-archive.json\n');
+  let errTamp = '';
+  try { rollbackOwnerPendingCard(sTamp.db, { cardId: tId, receiptPath: resT.receipt_path }); }
+  catch (e) { errTamp = e.message; }
+  ok('原始归档伴生 .sha256 遭篡改时拒绝回滚且 enabled 仍为 0',
+    errTamp.includes('摘要校验不通过') &&
+    sTamp.db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(tId).enabled === 0,
+    errTamp,
+  );
+  sTamp.db.close();
 } finally {
   rmSync(TMP, { recursive: true, force: true });
 }

@@ -8,18 +8,18 @@
 
 代码合入、上线之后，库里那张地址为本站 `/owner-pending` 的外部台卡片和它的变量还在，只是没有页面和来源再读它。按顺序：
 
-1. **只读预检**：先确认待停用卡片 id、启用状态与变量条数（只读打开库，不输出任何变量内容）：
+1. **只读预检并确认目标卡片 id**：只读打开库，校验来源（绝对 URL 卡片须带 `--origin <本站 http(s) origin>`）与外部台类型（`type='web'`），确认待停用 `card_id`、启用状态与变量条数（不输出任何变量内容）：
    ```bash
-   node scripts/ops/retire-owner-pending-card.mjs --db <DATA_DIR>/workbench-market.db --json
+   node scripts/ops/retire-owner-pending-card.mjs --db <DATA_DIR>/workbench-market.db --origin <https://本站> --json
    ```
-2. **只读导出保全并停用卡片（不删行）**：一次性完成变量导出 JSON（`0600`）、写 `.sha256`、**回读磁盘校验 sha256 一致**后将卡片置为停用（`enabled=0`），保留卡片、变量与审计行；归档或回读校验失败时不碰库。**归档文件放进私有仓库或运维归档区，内容不进公开仓、issue 和 PR**；公开处只贴命令返回的 `card_id`、`vars_count` 与 `archive_sha256`：
+2. **只读导出保全、校验快照并停用卡片（不删行）**：必须显式传入第 1 步确认的 `--card-id <id>` 与全新归档路径（严禁覆盖原始保全）。脚本写出 `0600` 归档 JSON 与伴生 `.sha256`、**回读归档正文与 `.sha256` 双方校验一致**，再在 `BEGIN IMMEDIATE` 事务内核对卡片与变量快照未变后条件更新 `enabled=0`（校验 `changes=1`），最后落盘不可覆盖的操作回执 `<归档>.receipt.json`。**归档、摘要与回执放进私有仓库或运维归档区，内容不进公开仓、issue 和 PR**；公开处只贴命令返回的 `operation_id`、`card_id`、`vars_count` 与 `archive_sha256`：
    ```bash
-   node scripts/ops/retire-owner-pending-card.mjs --db <DATA_DIR>/workbench-market.db --apply --archive <私有归档目录>/owner-pending-archive.json --json
+   node scripts/ops/retire-owner-pending-card.mjs --db <DATA_DIR>/workbench-market.db --apply --card-id <id> --origin <https://本站> --archive <私有归档目录>/owner-pending-archive.json --json
    ```
 3. **核对**：主页和市场上看不到这张卡片（且健康探测不再对 `/owner-pending` 超时报警）；打开 `/owner-pending` 落到全景；「关注」接口的 `sources` 里没有 `owner-pending`。
-4. 如需撤回本次退役，回滚代码版本并恢复卡片启用（变量原样都在）：
+4. **按回执撤回（回滚）**：如需撤回本次退役，回滚代码版本并凭第 2 步生成的不可覆盖回执按原启用态恢复（若原本已停用、无对应回执、摘要被篡改或停用后卡片/变量已变，脚本将拒绝自动启用）：
    ```bash
-   node scripts/ops/retire-owner-pending-card.mjs --db <DATA_DIR>/workbench-market.db --rollback --json
+   node scripts/ops/retire-owner-pending-card.mjs --db <DATA_DIR>/workbench-market.db --rollback --card-id <id> --origin <https://本站> --receipt <私有归档目录>/owner-pending-archive.json.receipt.json --json
    ```
 
 以下为退役前的说明。

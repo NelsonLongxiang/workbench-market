@@ -1,25 +1,43 @@
 #!/usr/bin/env node
 /**
  * #1094 退役待属主看板（/owner-pending）外部台卡片的线上收尾脚本：
- *   1. 默认只读预检（--dry-run）：只读打开库，定位唯一一张 /owner-pending 卡片，报卡片 id、启用态与变量条数（不输出变量内容）。
- *   2. 执行收尾（--apply --archive <文件>）：先把卡片元数据（不含 auth_config）与 workbench_vars 全部原样导出成 JSON（0600），
- *      写伴生 .sha256 文件，回读磁盘文件复算 sha256 校验一致后，再将卡片停用（enabled=0，不删卡片、不删变量、不删审计）。
- *      归档或回读校验失败时不碰库。
- *   3. 回滚（--rollback）：将该卡片重新启用（enabled=1），变量原样保留。
+ *   1. 只读预检（--dry-run，默认）：只读打开库，仅匹配本站（相对路径或与 --origin 同源）且 type='web'、
+ *      路径或 health_path 为 /owner-pending 的外部台卡片，报候选 card_id、启用态与变量条数（绝不输出变量内容）。
+ *   2. 保全并停用（--apply --card-id <id> --archive <文件> [--origin <本站 origin>]）：
+ *      - 必须显式传入预检确认后的 --card-id；绝对 URL 卡片必须传 --origin 核对同源，且 type 必须为 web；
+ *      - 严禁覆盖已有归档/摘要/回执文件（首次保全不可覆写）；
+ *      - 先写出 0600 归档 JSON 与伴生 .sha256，强制回读归档正文与 .sha256 双方一致；
+ *      - 在 BEGIN IMMEDIATE 事务内核对实时卡片与变量快照仍与归档一致后，条件 UPDATE（校验 changes===1），
+ *        提交后落盘不可覆盖的操作回执（<archive>.receipt.json，记录前态 previous_enabled 与后态 after_updated_at）。
+ *      - 归档/摘要回读失败、快照已变或更新未命中时一律回滚并报错，绝不误报成功。
+ *   3. 回滚（--rollback --card-id <id> --receipt <回执.json> [--origin <本站 origin>]）：
+ *      - 必须绑定本次成功停用写出的操作回执，且仅当回执记录 previous_enabled===1、updated_rows===1，
+ *        且事务内实时卡片/变量仍与停用后状态一致时，按原启用态恢复；
+ *      - 原本已停用、无对应成功操作或后续状态已变化时一律拒绝，不盲目启用。
  *
  * 用法：
- *   node scripts/ops/retire-owner-pending-card.mjs --db <库文件> [--json]
- *   node scripts/ops/retire-owner-pending-card.mjs --db <库文件> --apply --archive <私有归档.json> [--force] [--json]
- *   node scripts/ops/retire-owner-pending-card.mjs --db <库文件> --rollback [--json]
- *   不带 --db 时读 DATA_DIR/workbench-market.db
+ *   node scripts/ops/retire-owner-pending-card.mjs --db <库文件> [--origin <https://本站>] [--json]
+ *   node scripts/ops/retire-owner-pending-card.mjs --db <库文件> --apply --card-id <id> [--origin <https://本站>] --archive <私有归档.json> [--json]
+ *   node scripts/ops/retire-owner-pending-card.mjs --db <库文件> --rollback --card-id <id> [--origin <https://本站>] --receipt <私有归档.json.receipt.json> [--json]
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 export class UsageError extends Error {}
+
+export function normalizeOrigin(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  let u;
+  try { u = new URL(s); } catch { throw new UsageError(`--origin 不是合法的 http(s) origin：${s}`); }
+  if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.pathname !== '/' || u.search || u.hash || u.username || u.password) {
+    throw new UsageError(`--origin 只能写纯 scheme://host[:port]（不含路径/查询/凭据）：${s}`);
+  }
+  return u.origin;
+}
 
 export function normalizePathTail(raw) {
   const s = String(raw ?? '').trim();
@@ -31,17 +49,30 @@ export function normalizePathTail(raw) {
   return path.split(/[?#]/)[0].replace(/\/+$/, '');
 }
 
-export function isOwnerPendingCard(row) {
-  return normalizePathTail(row?.url) === '/owner-pending' || normalizePathTail(row?.health_path) === '/owner-pending';
+/** 仅认可外部台类型 type === 'web'，且路径或 health_path 为 /owner-pending，且来源归属本站（相对路径或与 origin 严格同源）。 */
+export function evaluateOwnerPendingCard(row, expectedOrigin = null) {
+  if (!row || typeof row !== 'object') return { ok: false, reason: 'missing_row' };
+  if (String(row.type ?? '') !== 'web') return { ok: false, reason: `type_not_web:${String(row.type ?? '')}` };
+  const rawUrl = String(row.url ?? '').trim();
+  const isRelative = rawUrl.startsWith('/') && !rawUrl.startsWith('//');
+  let urlOrigin = null;
+  if (!isRelative) {
+    if (!/^https?:\/\//i.test(rawUrl)) return { ok: false, reason: 'unsupported_url_scheme' };
+    try { urlOrigin = new URL(rawUrl).origin; } catch { return { ok: false, reason: 'malformed_url' }; }
+    if (!expectedOrigin) return { ok: false, reason: 'origin_required' };
+    if (urlOrigin !== expectedOrigin) return { ok: false, reason: `origin_mismatch:${urlOrigin}` };
+  }
+  const pathMatch = normalizePathTail(rawUrl) === '/owner-pending' || normalizePathTail(row.health_path) === '/owner-pending';
+  if (!pathMatch) return { ok: false, reason: 'path_not_owner_pending' };
+  return { ok: true, isRelative, urlOrigin };
 }
 
 export function parseArgs(argv) {
-  const out = { db: '', mode: 'dry-run', archive: '', force: false, json: false, cardId: null };
+  const out = { db: '', mode: 'dry-run', archive: '', receipt: '', origin: null, json: false, cardId: null };
   let modeCount = 0;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') out.json = true;
-    else if (a === '--force') out.force = true;
     else if (a === '--dry-run') { out.mode = 'dry-run'; modeCount++; }
     else if (a === '--apply') { out.mode = 'apply'; modeCount++; }
     else if (a === '--rollback') { out.mode = 'rollback'; modeCount++; }
@@ -49,10 +80,18 @@ export function parseArgs(argv) {
       if (i + 1 >= argv.length) throw new UsageError('--db 后面要跟库文件路径');
       out.db = argv[++i];
     } else if (a.startsWith('--db=')) out.db = a.slice(5);
+    else if (a === '--origin') {
+      if (i + 1 >= argv.length) throw new UsageError('--origin 后面要跟本站 http(s) origin');
+      out.origin = normalizeOrigin(argv[++i]);
+    } else if (a.startsWith('--origin=')) out.origin = normalizeOrigin(a.slice(9));
     else if (a === '--archive') {
       if (i + 1 >= argv.length) throw new UsageError('--archive 后面要跟归档文件路径');
       out.archive = argv[++i];
     } else if (a.startsWith('--archive=')) out.archive = a.slice(10);
+    else if (a === '--receipt') {
+      if (i + 1 >= argv.length) throw new UsageError('--receipt 后面要跟停用回执文件路径');
+      out.receipt = argv[++i];
+    } else if (a.startsWith('--receipt=')) out.receipt = a.slice(10);
     else if (a === '--card-id') {
       if (i + 1 >= argv.length) throw new UsageError('--card-id 后面要跟正整数卡片 id');
       const v = argv[++i];
@@ -67,8 +106,18 @@ export function parseArgs(argv) {
     }
   }
   if (modeCount > 1) throw new UsageError('--dry-run / --apply / --rollback 一次只能指定一个');
-  if (out.mode === 'apply' && !out.archive.trim()) throw new UsageError('--apply 必须同时指定 --archive <私有归档.json>（先保全再停用）');
-  if (out.mode !== 'apply' && out.archive.trim()) throw new UsageError('--archive 只与 --apply 同用');
+  if (out.mode === 'apply') {
+    if (out.cardId === null) throw new UsageError('--apply 必须显式指定预检确认后的 --card-id <id>');
+    if (!out.archive.trim()) throw new UsageError('--apply 必须同时指定 --archive <私有归档.json>（先保全再停用）');
+    if (out.receipt.trim()) throw new UsageError('--receipt 只与 --rollback 同用');
+  } else if (out.mode === 'rollback') {
+    if (out.cardId === null) throw new UsageError('--rollback 必须显式指定 --card-id <id>');
+    if (!out.receipt.trim()) throw new UsageError('--rollback 必须指定对应停用操作生成的 --receipt <回执.json>');
+    if (out.archive.trim()) throw new UsageError('--archive 只与 --apply 同用');
+  } else {
+    if (out.archive.trim()) throw new UsageError('--archive 只与 --apply 同用');
+    if (out.receipt.trim()) throw new UsageError('--receipt 只与 --rollback 同用');
+  }
   return out;
 }
 
@@ -76,26 +125,30 @@ function hasTable(db, name) {
   return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
 }
 
-export function findOwnerPendingCards(db, cardId = null) {
-  if (!hasTable(db, 'workbenches')) return [];
-  const cols = 'id, name, url, type, category, enabled, health_path, last_status, created_at, updated_at';
-  const rows = cardId !== null
-    ? db.prepare(`SELECT ${cols} FROM workbenches WHERE id = ?`).all(cardId)
-    : db.prepare(`SELECT ${cols} FROM workbenches ORDER BY id ASC`).all();
-  return rows.filter(isOwnerPendingCard);
+const CARD_COLS = 'id, name, url, type, category, enabled, health_path, last_status, created_at, updated_at';
+
+function readCardById(db, cardId) {
+  if (!hasTable(db, 'workbenches')) return null;
+  return db.prepare(`SELECT ${CARD_COLS} FROM workbenches WHERE id = ?`).get(cardId) ?? null;
 }
 
-function resolveUniqueCard(db, cardId = null) {
-  const matches = findOwnerPendingCards(db, cardId);
-  if (matches.length === 0) {
-    throw new Error(cardId !== null
-      ? `卡片 #${cardId} 不存在或不是 /owner-pending 看板卡片，已中止`
-      : '未找到指向 /owner-pending 的外部台卡片，已中止');
+export function findOwnerPendingCards(db, { cardId = null, origin = null } = {}) {
+  if (!hasTable(db, 'workbenches')) return [];
+  const rows = cardId !== null
+    ? db.prepare(`SELECT ${CARD_COLS} FROM workbenches WHERE id = ?`).all(cardId)
+    : db.prepare(`SELECT ${CARD_COLS} FROM workbenches ORDER BY id ASC`).all();
+  return rows.filter((row) => evaluateOwnerPendingCard(row, origin).ok);
+}
+
+function assertConfirmedCard(db, cardId, origin) {
+  if (!Number.isInteger(cardId) || cardId <= 0) throw new UsageError('必须提供正整数 cardId');
+  const row = readCardById(db, cardId);
+  if (!row) throw new Error(`卡片 #${cardId} 不存在，已中止`);
+  const check = evaluateOwnerPendingCard(row, origin);
+  if (!check.ok) {
+    throw new Error(`卡片 #${cardId} 未通过本站 /owner-pending 外部台校验（${check.reason}），已中止`);
   }
-  if (matches.length > 1) {
-    throw new Error(`匹配到 ${matches.length} 张 /owner-pending 卡片（id: ${matches.map((m) => m.id).join(', ')}），请核对并用 --card-id 显式指定`);
-  }
-  return matches[0];
+  return row;
 }
 
 function readVars(db, cardId) {
@@ -107,104 +160,283 @@ function sha256Buf(buf) {
   return createHash('sha256').update(buf).digest('hex');
 }
 
-export function dryRunOwnerPendingCard(db, { cardId = null } = {}) {
-  const card = resolveUniqueCard(db, cardId);
+function cardSnapshotObj(card) {
+  return {
+    id: Number(card.id),
+    name: String(card.name ?? ''),
+    url: String(card.url ?? ''),
+    type: String(card.type ?? ''),
+    category: String(card.category ?? ''),
+    enabled: Number(card.enabled) ? 1 : 0,
+    health_path: String(card.health_path ?? ''),
+    last_status: String(card.last_status ?? ''),
+    created_at: String(card.created_at ?? ''),
+    updated_at: String(card.updated_at ?? ''),
+  };
+}
+
+function varsHash(vars) {
+  return sha256Buf(Buffer.from(JSON.stringify(vars), 'utf8'));
+}
+
+function snapshotHash(card, vars) {
+  return sha256Buf(Buffer.from(JSON.stringify({ card: cardSnapshotObj(card), vars }), 'utf8'));
+}
+
+function atomicWrite0600(absPath, content) {
+  mkdirSync(dirname(absPath), { recursive: true });
+  const tmp = `${absPath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}`;
+  try {
+    writeFileSync(tmp, content, { mode: 0o600 });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, absPath);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
+export function dryRunOwnerPendingCard(db, { cardId = null, origin = null } = {}) {
+  if (cardId !== null) {
+    const card = assertConfirmedCard(db, cardId, origin);
+    const vars = readVars(db, card.id);
+    return {
+      mode: 'dry-run',
+      card_id: Number(card.id),
+      type: String(card.type),
+      origin_checked: origin ?? 'relative',
+      enabled: Number(card.enabled) ? 1 : 0,
+      needs_disable: Number(card.enabled) !== 0,
+      vars_count: vars.length,
+    };
+  }
+  const matches = findOwnerPendingCards(db, { origin });
+  if (matches.length === 0) {
+    // 若库里存在绝对 URL 的 /owner-pending 卡片但未给 --origin，点名提示
+    const allRows = hasTable(db, 'workbenches') ? db.prepare(`SELECT ${CARD_COLS} FROM workbenches ORDER BY id ASC`).all() : [];
+    const needsOrigin = allRows.some((r) => evaluateOwnerPendingCard(r, null).reason === 'origin_required');
+    throw new Error(needsOrigin
+      ? '发现绝对 URL 的 /owner-pending 候选卡片，请显式传入 --origin <本站 http(s) origin> 核对来源后再预检'
+      : '未找到符合本站 type=web 的 /owner-pending 外部台卡片，已中止');
+  }
+  if (matches.length > 1) {
+    throw new Error(`匹配到 ${matches.length} 张本站 /owner-pending 卡片（id: ${matches.map((m) => m.id).join(', ')}），请核对并用 --card-id 显式指定`);
+  }
+  const card = matches[0];
   const vars = readVars(db, card.id);
   return {
     mode: 'dry-run',
     card_id: Number(card.id),
+    type: String(card.type),
+    origin_checked: origin ?? 'relative',
     enabled: Number(card.enabled) ? 1 : 0,
     needs_disable: Number(card.enabled) !== 0,
     vars_count: vars.length,
   };
 }
 
-export function applyRetireOwnerPendingCard(db, { archivePath, force = false, cardId = null, verifyReadback } = {}) {
+export function applyRetireOwnerPendingCard(
+  db,
+  { archivePath, cardId, origin = null, verifyArchiveReadback, verifyShaReadback, beforeTxCommit, runUpdate } = {},
+) {
+  if (cardId === null || cardId === undefined) throw new UsageError('--apply 必须显式指定 --card-id');
   if (!archivePath) throw new UsageError('缺少 archivePath');
   const absArchive = resolve(archivePath);
   const absSha = `${absArchive}.sha256`;
-  if (!force && (existsSync(absArchive) || existsSync(absSha))) {
-    throw new Error(`归档目标已存在（拒绝覆盖，需显式 --force）：${absArchive}`);
+  const absReceipt = `${absArchive}.receipt.json`;
+  if (existsSync(absArchive) || existsSync(absSha) || existsSync(absReceipt)) {
+    throw new Error(`保全文件或操作回执已存在，严禁覆盖原始保全（请换新路径或核对既有回执）：${absArchive}`);
   }
-  const card = resolveUniqueCard(db, cardId);
+
+  const card = assertConfirmedCard(db, cardId, origin);
   const vars = readVars(db, card.id);
+  const beforeSnap = snapshotHash(card, vars);
+  const beforeVarsSha = varsHash(vars);
+  const operationId = `retire-op-${randomUUID()}`;
+  const archivedAt = new Date().toISOString();
+
   const payload = {
     schema: 'owner-pending-archive/v1',
-    archived_at: new Date().toISOString(),
-    card: {
-      id: Number(card.id),
-      name: String(card.name ?? ''),
-      url: String(card.url ?? ''),
-      type: String(card.type ?? ''),
-      category: String(card.category ?? ''),
-      enabled: Number(card.enabled) ? 1 : 0,
-      health_path: String(card.health_path ?? ''),
-      last_status: String(card.last_status ?? ''),
-      created_at: String(card.created_at ?? ''),
-      updated_at: String(card.updated_at ?? ''),
-    },
+    operation_id: operationId,
+    archived_at: archivedAt,
+    origin_checked: origin ?? 'relative',
+    snapshot_sha256: beforeSnap,
+    vars_sha256: beforeVarsSha,
+    card: cardSnapshotObj(card),
     vars_count: vars.length,
     vars,
   };
   const raw = Buffer.from(JSON.stringify(payload, null, 2) + '\n', 'utf8');
-  const expectedSha = sha256Buf(raw);
+  const expectedArchiveSha = sha256Buf(raw);
+  const expectedShaLine = `${expectedArchiveSha}  ${basename(absArchive)}`;
 
-  mkdirSync(dirname(absArchive), { recursive: true });
-  const tmpArchive = `${absArchive}.tmp.${process.pid}.${Date.now()}`;
-  const tmpSha = `${absSha}.tmp.${process.pid}.${Date.now()}`;
+  atomicWrite0600(absArchive, raw);
+  atomicWrite0600(absSha, `${expectedShaLine}\n`);
+
+  // 强制回读归档正文与伴生 .sha256 双方，任一不一致即中止，绝不进入写事务
+  const readBackBuf = typeof verifyArchiveReadback === 'function' ? verifyArchiveReadback(absArchive) : readFileSync(absArchive);
+  const readBackSha = sha256Buf(readBackBuf);
+  if (readBackSha !== expectedArchiveSha) {
+    throw new Error(`归档正文回读 sha256 不一致（预期 ${expectedArchiveSha}，实读 ${readBackSha}），未修改数据库`);
+  }
+  const parsedBack = JSON.parse(readBackBuf.toString('utf8'));
+  if (!Array.isArray(parsedBack?.vars) || parsedBack.vars.length !== vars.length || parsedBack.snapshot_sha256 !== beforeSnap) {
+    throw new Error('归档正文回读结构或快照哈希不一致，未修改数据库');
+  }
+  const readBackShaText = String(typeof verifyShaReadback === 'function' ? verifyShaReadback(absSha) : readFileSync(absSha, 'utf8')).trim();
+  if (readBackShaText !== expectedShaLine) {
+    throw new Error(`伴生摘要文件回读不一致（预期 "${expectedShaLine}"，实读 "${readBackShaText}"），未修改数据库`);
+  }
+
+  // 在受控写事务内复核同一快照后再条件停用，并校验写入行数
+  let previousEnabled;
+  let updatedRows = 0;
+  let beforeUpdatedAt = String(card.updated_at ?? '');
+  let afterUpdatedAt = beforeUpdatedAt;
+  db.exec('BEGIN IMMEDIATE');
   try {
-    writeFileSync(tmpArchive, raw, { mode: 0o600 });
-    chmodSync(tmpArchive, 0o600);
-    renameSync(tmpArchive, absArchive);
-    writeFileSync(tmpSha, `${expectedSha}  ${basename(absArchive)}\n`, { mode: 0o600 });
-    chmodSync(tmpSha, 0o600);
-    renameSync(tmpSha, absSha);
+    if (typeof beforeTxCommit === 'function') beforeTxCommit();
+    const liveCard = assertConfirmedCard(db, cardId, origin);
+    const liveVars = readVars(db, cardId);
+    const liveSnap = snapshotHash(liveCard, liveVars);
+    if (liveSnap !== beforeSnap) {
+      throw new Error('归档后卡片或变量已发生变化，快照不再一致，拒绝停用并已回滚');
+    }
+    previousEnabled = Number(liveCard.enabled) ? 1 : 0;
+    beforeUpdatedAt = String(liveCard.updated_at ?? '');
+    if (previousEnabled === 1) {
+      const res = typeof runUpdate === 'function'
+        ? runUpdate(db, liveCard)
+        : db.prepare("UPDATE workbenches SET enabled = 0, updated_at = datetime('now') WHERE id = ? AND enabled = 1 AND updated_at = ?").run(liveCard.id, beforeUpdatedAt);
+      updatedRows = Number(res?.changes ?? 0);
+      if (updatedRows !== 1) {
+        throw new Error(`停用条件更新未命中目标行（changes=${updatedRows}），已回滚`);
+      }
+      const afterCard = readCardById(db, liveCard.id);
+      if (!afterCard || Number(afterCard.enabled) !== 0) {
+        throw new Error('停用后复读状态异常，已回滚');
+      }
+      afterUpdatedAt = String(afterCard.updated_at ?? '');
+    }
+    db.exec('COMMIT');
   } catch (err) {
-    rmSync(tmpArchive, { force: true });
-    rmSync(tmpSha, { force: true });
+    try { db.exec('ROLLBACK'); } catch { /* already rolled back */ }
     throw err;
   }
 
-  // 强制回读磁盘归档并复算 sha256，不一致时中止、不修改数据库
-  const readBackBuf = typeof verifyReadback === 'function' ? verifyReadback(absArchive) : readFileSync(absArchive);
-  const readBackSha = sha256Buf(readBackBuf);
-  if (readBackSha !== expectedSha) {
-    throw new Error(`归档回读 sha256 不一致（预期 ${expectedSha}，实读 ${readBackSha}），未修改数据库`);
-  }
-  const parsedBack = JSON.parse(readBackBuf.toString('utf8'));
-  if (!Array.isArray(parsedBack?.vars) || parsedBack.vars.length !== vars.length) {
-    throw new Error('归档回读变量条数不一致，未修改数据库');
-  }
+  const receipt = {
+    schema: 'owner-pending-retire-receipt/v1',
+    operation_id: operationId,
+    executed_at: new Date().toISOString(),
+    card_id: Number(card.id),
+    type: 'web',
+    origin_checked: origin ?? 'relative',
+    previous_enabled: previousEnabled,
+    after_enabled: 0,
+    updated_rows: updatedRows,
+    before_updated_at: beforeUpdatedAt,
+    after_updated_at: afterUpdatedAt,
+    snapshot_sha256: beforeSnap,
+    vars_sha256: beforeVarsSha,
+    vars_count: vars.length,
+    archive_file: basename(absArchive),
+    archive_sha256: readBackSha,
+    sha256_file: basename(absSha),
+    sha256_verified: true,
+    readback_verified: true,
+  };
+  atomicWrite0600(absReceipt, JSON.stringify(receipt, null, 2) + '\n');
 
-  const previousEnabled = Number(card.enabled) ? 1 : 0;
-  if (previousEnabled !== 0) {
-    db.prepare("UPDATE workbenches SET enabled = 0, updated_at = datetime('now') WHERE id = ?").run(card.id);
-  }
   return {
     mode: 'apply',
+    operation_id: operationId,
     card_id: Number(card.id),
     previous_enabled: previousEnabled,
     enabled: 0,
+    updated_rows: updatedRows,
     already_disabled: previousEnabled === 0,
     vars_count: vars.length,
+    snapshot_sha256: beforeSnap,
     archive_sha256: readBackSha,
+    sha256_verified: true,
     readback_verified: true,
+    receipt_path: absReceipt,
   };
 }
 
-export function rollbackOwnerPendingCard(db, { cardId = null } = {}) {
-  const card = resolveUniqueCard(db, cardId);
-  const previousEnabled = Number(card.enabled) ? 1 : 0;
-  if (previousEnabled !== 1) {
-    db.prepare("UPDATE workbenches SET enabled = 1, updated_at = datetime('now') WHERE id = ?").run(card.id);
+export function rollbackOwnerPendingCard(db, { cardId, receiptPath, origin = null, runUpdate } = {}) {
+  if (cardId === null || cardId === undefined) throw new UsageError('--rollback 必须显式指定 --card-id');
+  if (!receiptPath) throw new UsageError('--rollback 必须指定 --receipt');
+  const absReceipt = resolve(receiptPath);
+  if (!existsSync(absReceipt)) throw new Error(`停用操作回执不存在：${absReceipt}`);
+  let receipt;
+  try { receipt = JSON.parse(readFileSync(absReceipt, 'utf8')); }
+  catch { throw new Error(`停用操作回执 JSON 解析失败：${absReceipt}`); }
+
+  if (receipt?.schema !== 'owner-pending-retire-receipt/v1' ||
+    typeof receipt.operation_id !== 'string' || !receipt.operation_id ||
+    receipt.card_id !== cardId ||
+    receipt.readback_verified !== true || receipt.sha256_verified !== true ||
+    (receipt.previous_enabled !== 0 && receipt.previous_enabled !== 1) ||
+    receipt.after_enabled !== 0 ||
+    typeof receipt.after_updated_at !== 'string' ||
+    typeof receipt.vars_sha256 !== 'string') {
+    throw new Error('停用操作回执不完整或与 --card-id 不匹配，拒绝回滚');
   }
-  const vars = readVars(db, card.id);
+  if (receipt.previous_enabled !== 1 || receipt.updated_rows !== 1) {
+    throw new Error(`回执记录本次操作前卡片已停用（previous_enabled=${receipt.previous_enabled}, updated_rows=${receipt.updated_rows}），拒绝自动启用`);
+  }
+
+  // 若回执同目录存在归档与摘要文件，一并核对摘要未遭篡改
+  const receiptDir = dirname(absReceipt);
+  const refArchive = join(receiptDir, String(receipt.archive_file || ''));
+  const refSha = join(receiptDir, String(receipt.sha256_file || ''));
+  if (!existsSync(refArchive) || !existsSync(refSha)) {
+    throw new Error('回执指向的原始保全归档或 .sha256 文件缺失，拒绝回滚');
+  }
+  const actualArchiveSha = sha256Buf(readFileSync(refArchive));
+  const actualShaLine = readFileSync(refSha, 'utf8').trim();
+  if (actualArchiveSha !== receipt.archive_sha256 || actualShaLine !== `${receipt.archive_sha256}  ${receipt.archive_file}`) {
+    throw new Error('原始保全归档或 .sha256 摘要校验不通过，拒绝回滚');
+  }
+
+  let updatedRows = 0;
+  let varsCount = 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const liveCard = assertConfirmedCard(db, cardId, origin);
+    const liveVars = readVars(db, cardId);
+    varsCount = liveVars.length;
+    if (Number(liveCard.enabled) !== 0) {
+      throw new Error(`当前卡片状态已非停用态（enabled=${liveCard.enabled}），拒绝回滚`);
+    }
+    if (String(liveCard.updated_at ?? '') !== receipt.after_updated_at) {
+      throw new Error('卡片在停用后被再次修改（updated_at 已变），拒绝自动回滚');
+    }
+    if (varsHash(liveVars) !== receipt.vars_sha256) {
+      throw new Error('卡片变量在停用后发生变化，拒绝自动回滚');
+    }
+    const res = typeof runUpdate === 'function'
+      ? runUpdate(db, liveCard, receipt)
+      : db.prepare("UPDATE workbenches SET enabled = ?, updated_at = datetime('now') WHERE id = ? AND enabled = 0 AND updated_at = ?").run(receipt.previous_enabled, liveCard.id, receipt.after_updated_at);
+    updatedRows = Number(res?.changes ?? 0);
+    if (updatedRows !== 1) {
+      throw new Error(`回滚条件更新未命中目标行（changes=${updatedRows}），已回滚`);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch { /* already rolled back */ }
+    throw err;
+  }
+
   return {
     mode: 'rollback',
-    card_id: Number(card.id),
-    previous_enabled: previousEnabled,
-    enabled: 1,
-    vars_count: vars.length,
+    operation_id: receipt.operation_id,
+    card_id: Number(cardId),
+    previous_enabled: 0,
+    restored_enabled: receipt.previous_enabled,
+    updated_rows: updatedRows,
+    vars_count: varsCount,
   };
 }
 
@@ -224,18 +456,18 @@ function main() {
   const db = new DatabaseSync(dbPath, { readOnly: opts.mode === 'dry-run' });
   try {
     const res = opts.mode === 'dry-run'
-      ? dryRunOwnerPendingCard(db, { cardId: opts.cardId })
+      ? dryRunOwnerPendingCard(db, { cardId: opts.cardId, origin: opts.origin })
       : opts.mode === 'apply'
-      ? applyRetireOwnerPendingCard(db, { archivePath: opts.archive, force: opts.force, cardId: opts.cardId })
-      : rollbackOwnerPendingCard(db, { cardId: opts.cardId });
+      ? applyRetireOwnerPendingCard(db, { archivePath: opts.archive, cardId: opts.cardId, origin: opts.origin })
+      : rollbackOwnerPendingCard(db, { cardId: opts.cardId, receiptPath: opts.receipt, origin: opts.origin });
     if (opts.json) {
       console.log(JSON.stringify(res));
     } else if (res.mode === 'dry-run') {
-      console.log(`dry-run: card #${res.card_id} enabled=${res.enabled} vars=${res.vars_count} needs_disable=${res.needs_disable}`);
+      console.log(`dry-run: card #${res.card_id} type=${res.type} enabled=${res.enabled} vars=${res.vars_count} needs_disable=${res.needs_disable}`);
     } else if (res.mode === 'apply') {
-      console.log(`apply: card #${res.card_id} enabled ${res.previous_enabled} -> 0, archived vars=${res.vars_count}, sha256=${res.archive_sha256} (readback verified)`);
+      console.log(`apply: op=${res.operation_id} card #${res.card_id} enabled ${res.previous_enabled}->0 (rows=${res.updated_rows}), vars=${res.vars_count}, sha256=${res.archive_sha256}, receipt=${res.receipt_path}`);
     } else {
-      console.log(`rollback: card #${res.card_id} enabled ${res.previous_enabled} -> 1, vars=${res.vars_count} preserved`);
+      console.log(`rollback: op=${res.operation_id} card #${res.card_id} restored enabled=${res.restored_enabled} (rows=${res.updated_rows}), vars=${res.vars_count}`);
     }
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));
