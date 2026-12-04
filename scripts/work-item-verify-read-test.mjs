@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -25,6 +25,11 @@ const ext = join(tmp, 'ext');
 mkdirSync(data, { recursive: true });
 mkdirSync(ext, { recursive: true });
 
+const cliSentinel = join(tmp, 'must-not-be-invoked-cli.cjs');
+const cliMarker = join(tmp, 'cli-was-invoked.marker');
+writeFileSync(cliSentinel, `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(cliMarker)}, 'invoked');\nprocess.exit(0);\n`, 'utf8');
+chmodSync(cliSentinel, 0o755);
+
 const env = {
   PATH: process.env.PATH,
   DATA_DIR: data,
@@ -36,7 +41,7 @@ const env = {
   IDENTITY_FAKE_ADMIN_GRANT: 'admin',
   IDENTITY_SEAM_ROOT: root,
   WM_KNOWLEDGE_SYNC_MINUTES: '0',
-  WM_YGL_CLI: join(tmp, 'must-not-be-invoked-cli.cjs'),
+  WM_YGL_CLI: cliSentinel,
 };
 
 const headers = (session) => ({ 'sec-fetch-site': 'same-origin', cookie: 'session_id=' + session });
@@ -153,19 +158,39 @@ try {
     assert.equal(afterGoal.body.goal.material_id, 'mat_aabbccddeeff');
     assert.equal(afterGoal.body.machine_state, 'awaiting_spec');
 
-    // 2b. DB 触发器：禁止 provenance_verified = 0 直接标 active
+    // 2b. DB 触发器与唯一活跃索引护栏：
+    //   - INSERT 触发器：禁止 provenance_verified = 0 直接标 active
     assert.throws(() => {
       db.prepare(`INSERT INTO work_item_verify_spec_bindings
         (id, item_id, revision, status, provenance_verified, goal_payload_sha256, material_id, spec_id, spec_version, spec_digest, submitted_by, author_principal, created_at, updated_at)
         VALUES (?, ?, ?, 'active', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run('bind_illegal', id, 1, goalDigest, 'mat_aabbccddeeff', 'spec_demo', 1, specDigest, 'user:lead-1', 'user:author-1', now, now);
-    }, /provenance_verified = 1/, 'DB 触发器必须阻止未核来源直接成为 active');
+    }, /provenance_verified = 1/, 'DB INSERT 触发器必须阻止未核来源直接成为 active');
+
+    //   - UPDATE 触发器：禁止将 provenance_verified = 0 的 checking 行直接更新为 active
+    db.prepare(`INSERT INTO work_item_verify_spec_bindings
+      (id, item_id, revision, status, provenance_verified, goal_payload_sha256, material_id, spec_id, spec_version, spec_digest, submitted_by, author_principal, created_at, updated_at)
+      VALUES (?, ?, ?, 'checking', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run('bind_checking_unverified', id, 99, goalDigest, 'mat_aabbccddeeff', 'spec_demo', 1, specDigest, 'user:lead-1', 'user:author-1', now, now);
+    assert.throws(() => {
+      db.prepare(`UPDATE work_item_verify_spec_bindings SET status = 'active' WHERE id = ?`)
+        .run('bind_checking_unverified');
+    }, /provenance_verified = 1/, 'DB UPDATE 触发器必须阻止未核来源更新为 active');
+    db.prepare('DELETE FROM work_item_verify_spec_bindings WHERE id = ?').run('bind_checking_unverified');
 
     // 2c. provenance_verified = 1 但缺确认记录：读面降级 unverified，不暴露 active_binding
     db.prepare(`INSERT INTO work_item_verify_spec_bindings
       (id, item_id, revision, status, provenance_verified, goal_payload_sha256, material_id, namespace_ref, spec_id, spec_version, spec_digest, trace_digest, submitted_by, author_principal, author_team, created_at, updated_at)
       VALUES (?, ?, ?, 'active', 1, ?, ?, 'default', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run('bind_r1', id, 1, goalDigest, 'mat_aabbccddeeff', 'spec_demo', 1, specDigest, '3'.repeat(64), 'user:lead-1', 'user:author-1', 'dsh/canvas/team-a', now, now);
+
+    //   - 唯一部分索引 idx_wi_verify_spec_active：同一事项禁止同时存在第二条 active 绑定
+    assert.throws(() => {
+      db.prepare(`INSERT INTO work_item_verify_spec_bindings
+        (id, item_id, revision, status, provenance_verified, goal_payload_sha256, material_id, spec_id, spec_version, spec_digest, submitted_by, author_principal, created_at, updated_at)
+        VALUES (?, ?, ?, 'active', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run('bind_r2_dup_active', id, 2, goalDigest, 'mat_aabbccddeeff', 'spec_demo', 2, specDigest, 'user:lead-1', 'user:author-1', now, now);
+    }, /UNIQUE constraint failed/, '唯一部分索引必须阻止同一事项并存两条 active 绑定');
 
     const noConfirm = await call(`/api/work-items/${id}/verify`, SESSIONS.alpha);
     assert.equal(noConfirm.body.active_binding, null, '无确认记录不得视为有效 active_binding');
@@ -181,9 +206,24 @@ try {
     assert.equal(selfConfirm.body.active_binding, null, '自审确认不得生效');
     assert.equal(selfConfirm.body.machine_state, 'unverified');
 
-    // 2e. 替换为有效非作者确认 + 12 条 run 引用（验证上限 10 与严格字段白名单）
-    db.prepare('UPDATE work_item_verify_spec_confirmations SET confirmed_by = ? WHERE binding_id = ? AND revision = 1')
-      .run('user:reviewer-2', 'bind_r1');
+    // 2d-2. 摘要失配（confirmation.spec_digest !== binding.spec_digest）：即使非作者确认也不得生效
+    db.prepare('UPDATE work_item_verify_spec_confirmations SET confirmed_by = ?, spec_digest = ? WHERE binding_id = ? AND revision = 1')
+      .run('user:reviewer-2', '9'.repeat(64), 'bind_r1');
+    const digestMismatch = await call(`/api/work-items/${id}/verify`, SESSIONS.alpha);
+    assert.equal(digestMismatch.body.active_binding, null, 'spec_digest 失配不得视为有效 active_binding');
+    assert.equal(digestMismatch.body.machine_state, 'unverified');
+
+    // 2d-3. 已撤销确认（revoked_at 非空）：即使非作者且摘要匹配也不得生效，并透出 revoked=true
+    db.prepare('UPDATE work_item_verify_spec_confirmations SET spec_digest = ?, revoked_at = ? WHERE binding_id = ? AND revision = 1')
+      .run(specDigest, '2026-12-04T02:01:00Z', 'bind_r1');
+    const revokedConfirm = await call(`/api/work-items/${id}/verify`, SESSIONS.alpha);
+    assert.equal(revokedConfirm.body.active_binding, null, '已撤销确认不得视为有效 active_binding');
+    assert.equal(revokedConfirm.body.latest_binding?.confirmation?.revoked, true, '撤销标记应透出给只读视图');
+    assert.equal(revokedConfirm.body.machine_state, 'unverified');
+
+    // 2e. 恢复为有效非作者确认 + 12 条 run 引用（验证上限 10 与严格字段白名单）
+    db.prepare("UPDATE work_item_verify_spec_confirmations SET confirmed_by = ?, spec_digest = ?, revoked_at = '' WHERE binding_id = ? AND revision = 1")
+      .run('user:reviewer-2', specDigest, 'bind_r1');
     for (let i = 1; i <= 12; i++) {
       const idx = String(i).padStart(2, '0');
       db.prepare(`INSERT INTO work_item_verify_run_refs
@@ -204,14 +244,15 @@ try {
     assert.equal('report_body' in active.body.runs[0], false);
     assert.equal('path' in active.body.runs[0], false);
 
-    // 确认只读读面不会改写事项状态（不产生 verify 事实）
+    // 确认只读读面不会改写事项状态（不产生 verify 事实）且全程零 CLI 调用
     const detail = await call(`/api/work-items/${id}`, SESSIONS.alpha);
     assert.equal(detail.body.item.state, 'held', '只读绑定视图不得改变事项状态');
+    assert.equal(existsSync(cliMarker), false, '只读接口绝不得触发 WM_YGL_CLI');
   } finally {
     db.close();
   }
 
-  console.log('work-item-verify-read-test: PASS（鉴权401/403/400/404、private/no-store、DB触发器、非作者确认降级、有界run引用、零写回）');
+  console.log('work-item-verify-read-test: PASS（鉴权401/403/400/404、private/no-store、DB INSERT/UPDATE 触发器与唯一索引、自审/撤销/摘要失配降级、有界run引用、零写回、零CLI执行）');
 } catch (error) {
   console.error(log.split('\n').slice(-24).join('\n'));
   throw error;

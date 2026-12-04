@@ -119,7 +119,8 @@ export function isConfirmationValidForBinding(
   if (!binding.goal_payload_sha256 || confirmation.goal_payload_sha256 !== binding.goal_payload_sha256) return false;
   if (!binding.spec_digest || confirmation.spec_digest !== binding.spec_digest) return false;
   if (!confirmation.confirmed_by) return false;
-  const author = binding.author_principal || confirmation.author_principal;
+  // §7.3：作者归属只认绑定行上经服务端核过的值；binding.author_principal 未知时不得借用确认行字段宣称满足非作者条件
+  const author = binding.author_principal;
   if (!author || confirmation.confirmed_by === author) return false;
   return true;
 }

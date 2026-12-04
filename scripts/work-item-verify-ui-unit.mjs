@@ -71,6 +71,7 @@ ok('isConfirmationValidForBinding 放行精确绑定且非作者未撤销确认'
 ok('isConfirmationValidForBinding 拒绝自审、未知作者、未核来源、已撤销与摘要/修订失配', () => {
   assert.equal(isConfirmationValidForBinding(baseBinding, { ...validConfirm, confirmed_by: 'user:author-1' }), false);
   assert.equal(isConfirmationValidForBinding({ ...baseBinding, author_principal: null }, { ...validConfirm, author_principal: '' }), false);
+  assert.equal(isConfirmationValidForBinding({ ...baseBinding, author_principal: null }, { ...validConfirm, author_principal: 'user:someone-else', confirmed_by: 'user:reviewer-2' }), false);
   assert.equal(isConfirmationValidForBinding({ ...baseBinding, provenance_verified: false }, validConfirm), false);
   assert.equal(isConfirmationValidForBinding(baseBinding, { ...validConfirm, revoked: true }), false);
   assert.equal(isConfirmationValidForBinding(baseBinding, { ...validConfirm, revision: 1 }), false);
