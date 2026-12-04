@@ -465,6 +465,8 @@ jobs:
         run: node scripts/sop-page-path-defense-test.mjs
       - name: 出自产台页面的单测（阶段八 8f-2：出票抛错页面照常不带票据·认人抛错当认不出·拼页面抛错回到原样页面并计数·历史版本不出票）
         run: node --disable-warning=ExperimentalWarning scripts/app-html-unit.mjs
+      - name: 自产台读面只读内部 actor-scope 适配层单测（#266 D1：分离主体证据、请求目标与既有守卫裁决·保持检查顺序/结果/错误传播/warn 计数与既有等价·拒绝或对象未确认不关联实例·归属记录不授权）
+        run: node --disable-warning=ExperimentalWarning scripts/app-data-read-scope-unit.mjs
       - name: 表结构探查函数（数据库规划第 0 步：迁移里查表、列、索引在不在只经 db.ts 的几个函数；名字不是小写标识符一律抛错不碰库；列名与直接查表结构逐个相同）
         run: node --disable-warning=ExperimentalWarning scripts/db-schema-probe-test.mjs
       - name: 多个进程同时打开主库（启动迁移不互相撞·视图在事务里比定义、一样就跳过、变了照样更新·旧库缺列补回来和新建的一样·补列和补列加回填只做一次·去掉事务里的再核一次必红·每个子进程有超时不挂住）
@@ -493,8 +495,8 @@ jobs:
         run: node scripts/portal-access-test.mjs
       - name: Tasks identity and project/run grant isolation (#324, synthetic only)
         run: node scripts/tasks-read-authority-http-test.mjs
-      - name: Redis ready recovery and durable-generation rebound (#351, synthetic only)
-        run: node scripts/redis-ready-state-test.mjs && node scripts/redis-ready-recovery-http-test.mjs && node scripts/redis-ready-fingerprint-mutation.mjs && node scripts/sop-redis-read-503-test.mjs && node scripts/sop-hot-pending-restart-test.mjs
+      - name: Redis ready recovery and durable-generation rebound (#351, #1257, synthetic only)
+        run: node scripts/redis-ready-state-test.mjs && node scripts/health-redis-probe-test.mjs && node scripts/redis-ready-recovery-http-test.mjs && node scripts/redis-ready-fingerprint-mutation.mjs && node scripts/sop-redis-read-503-test.mjs && node scripts/sop-hot-pending-restart-test.mjs
       - name: 共用状态层（Redis 可选——没配、连着、中途断开、出错、卸载；台的键按台 id 前缀，删台一起清；假 Redis，不连网络）
         run: node scripts/state-layer-test.mjs
       - name: SOP checkpoint deadlines and active-list completeness (#337, #338; synthetic only)
@@ -709,6 +711,8 @@ jobs:
         run: node scripts/report-value-labels-unit.mjs
       - name: 台的 MCP 授权页单测（#904：状态·读写·授予从哪来·驳回要理由·没成的说法·应答不像样不当空·网关页「台上的申请」的行）
         run: node scripts/bench-mcp-page-unit.mjs
+      - name: MCP 网关页单测（#1221：无责任人/长期未用判定与计数·页头通俗文案与折叠技术说明）
+        run: node scripts/mcp-gateways-ui-unit.mjs
       - name: 台的 MCP 授权页改进单测（#1224：已收回状态与时间·页顶当前生效汇总·主体显示名与悬停原始主体）
         run: node scripts/bench-mcp-1224-unit.mjs
       - name: 数据集退役与恢复页单测（#1015：应答不像样不当空·阻断写在哪怎么解·复述名字和理由·凭据剩余·没成的说法）

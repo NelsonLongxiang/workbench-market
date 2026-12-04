@@ -312,6 +312,28 @@ try {
       && show(log.map((l) => [l.old_department_name, l.new_department_name])) === show([[null, null], ['合成销售部', null], [null, '合成销售部']]) && log.every((l) => l.by_name === 'Synthetic no-flag')
       && show((clear.json?.departments ?? []).map((d) => d.id)) === show(['ops', 'sales']) && clear.json.departments.find((d) => d.id === 'sales')?.name === '合成销售部',
       '清掉：依据回到只给管理层；改动记录三行、新的在前，带部门名和改的人的名字（部门删了给 null，不露主体标识），被拒的、写坏了的、没变的都没记；能选的部门列全', show({ clear: clear.status, beta: titles(bAfter), log }));
+    // #1222：未对应部门的项目返回非空 suggested_department（含纯中文理由、不露 dept:），对应后置为 null
+    seed.run((d) => d.prepare(
+      `INSERT INTO knowledge_items (kind, ygl_id, key, title, scope, project, tags, updated, seen_at)
+       VALUES ('note', 'suggest-fixture-1', 'suggestFixtureKey00001', '合成线索：销售跟进记录', 'dept:sales', 'syn-suggest-proj', 'sales', '2026-11-15T08:00:00Z', 1)`
+    ).run());
+    try {
+      const sugBefore = (await srv.call('GET', P, who.mgmt)).json?.projects?.find((p) => p.project === 'syn-suggest-proj');
+      const sugSet = await srv.call('PUT', P, { ...who.mgmt, body: { project: 'syn-suggest-proj', department: 'sales' } });
+      const sugAfter = sugSet.json?.projects?.find((p) => p.project === 'syn-suggest-proj');
+      check(sugBefore?.department === null && sugBefore?.suggested_department?.id === 'sales'
+        && sugBefore?.suggested_department?.name === '合成销售部'
+        && typeof sugBefore?.suggested_department?.reason === 'string' && sugBefore.suggested_department.reason.length > 0
+        && !sugBefore.suggested_department.reason.includes('dept:')
+        && sugSet.status === 200 && sugAfter?.department?.id === 'sales' && sugAfter?.suggested_department === null,
+        '建议部门契约：未对应部门项目返回非空 suggested_department（带纯中文理由、不露 dept:），对应部门后返回 null',
+        show({ sugBefore, sugAfter }));
+    } finally {
+      seed.run((d) => {
+        d.prepare("DELETE FROM knowledge_items WHERE ygl_id = 'suggest-fixture-1'").run();
+        d.prepare("DELETE FROM knowledge_project_depts WHERE project = 'syn-suggest-proj'").run();
+      });
+    }
   }
 
   // ---------- 五、来源坏了 ----------

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import BenchMcpRequests from './BenchMcpRequests';
 import { Link } from 'react-router-dom';
-import { App, Button, Empty, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag, Typography } from 'antd';
+import { Alert, App, Button, Collapse, Empty, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag, Typography } from 'antd';
 import { KeyOutlined, PlusOutlined } from '@ant-design/icons';
 import { ProTable } from '@ant-design/pro-components';
 import type { ProColumns } from '@ant-design/pro-components';
@@ -10,6 +10,17 @@ import AlsoInAttention from '../components/AlsoInAttention';
 import RelTime from '../components/RelTime';
 import { adminActive, adminLogin, apiFetch, checkAdminToken, setAdminToken, subscribeAdminToken } from '../admin-token';
 import { api } from '../api';
+import {
+  IDLE_SESSION_DAYS,
+  MCP_HEADER_PLAIN,
+  MCP_HEADER_SUBTITLE,
+  MCP_TECH_NOTES,
+  sessionAttentionMessage,
+  sessionIdleState,
+  sessionNeedsAttention,
+  sessionNeedsOwner,
+  summarizeMcpSessions,
+} from '../mcp-gateways-view';
 
 /** #379：上游带可达状态（reachable=null 表示还没探过） */
 interface McpUpstreamRow { prefix: string; url: string; enabled: boolean; reachable?: boolean | null; tools?: number; last_error?: string; last_ok_at?: string }
@@ -302,14 +313,38 @@ export default function McpGateways() {
     setUpPrefix(''); setUpUrl('');
   };
 
+  const sessionSummary = useMemo(() => summarizeMcpSessions(sessions), [sessions]);
+  const sessionAlertText = sessionAttentionMessage(sessionSummary, IDLE_SESSION_DAYS);
+
   // 列序按 PATTERNS.md §5：状态（最左）→ 名称 → 关键属性 → 时间 → 操作
   const sessCols: ProColumns<McpSession>[] = [
     { title: '状态', dataIndex: 'revoked_at', width: 90, fixed: 'left', render: (_, s) => (s.revoked_at ? <Tag color="error">已吊销</Tag> : <Tag color="success">有效</Tag>) },
     { title: '会话', dataIndex: 'name', render: (_, s) => <Typography.Text className="wm-mono" strong>{s.name}</Typography.Text> },
-    { title: '责任人', dataIndex: 'responsible_principal', render: (_, s) => s.responsible_principal ||
-      ({ legacy: '待绑定', seat: '按当前席位分配', system: '系统会话', named: '—' }[s.responsibility_kind]) },
+    {
+      title: '责任人', dataIndex: 'responsible_principal',
+      render: (_, s) => {
+        if (s.responsible_principal) return s.responsible_principal;
+        if (sessionNeedsOwner(s)) return <Tag color="warning">无责任人（待绑定）</Tag>;
+        return ({ legacy: '待绑定', seat: '按当前席位分配', system: '系统会话', named: '—' }[s.responsibility_kind]);
+      },
+    },
     { title: '授权工具', dataIndex: 'grants', width: 110, render: (_, s) => (s.grants.length ? <Tag color="success">{s.grants.length} 个</Tag> : <Tag color="error">默认拒绝</Tag>) },
-    { title: '最近使用', dataIndex: 'last_used_at', width: 120, render: (_, s) => <RelTime value={s.last_used_at || null} /> },
+    {
+      title: '最近使用', dataIndex: 'last_used_at', width: 170,
+      render: (_, s) => {
+        const idle = sessionIdleState(s);
+        if (idle === 'never') return <Tag color="warning">从未用过</Tag>;
+        if (idle === 'stale') {
+          return (
+            <Space size={4} wrap>
+              <RelTime value={s.last_used_at || null} />
+              <Tag color="warning">长期未用</Tag>
+            </Space>
+          );
+        }
+        return <RelTime value={s.last_used_at || null} />;
+      },
+    },
     {
       title: '操作', valueType: 'option', width: 160, fixed: 'right',
       render: (_, s) => s.revoked_at ? <Typography.Text type="secondary" className="wm-caption">留审计</Typography.Text> : (
@@ -373,7 +408,7 @@ export default function McpGateways() {
   ];
 
   return (
-    <WmPage subTitle="会话 · 令牌 · 授权 · 权限申请 · 审计（默认拒绝）">
+    <WmPage subTitle={MCP_HEADER_SUBTITLE}>
       {responsibilityError && <Typography.Paragraph type="danger">{responsibilityError}</Typography.Paragraph>}
       {proposals.length > 0 && (
         <Space direction="vertical" className="wm-mb-4">
@@ -393,10 +428,40 @@ export default function McpGateways() {
         <Input aria-label="站内个人主体" placeholder="例如 user:alex" value={proposedPerson} onChange={e => setProposedPerson(e.target.value)} />
       </Modal>
       <AlsoInAttention what="待批的权限申请" />
-      <Typography.Paragraph type="secondary" className="wm-caption">
-        令牌只经创建响应出现一次（库存 sha256）；新会话授权为空=默认拒绝；吊销即时生效。
-        401 拒绝不进审计只计数。激活需服务端 ADMIN_TOKEN+MCP_GATEWAY=on。
+      <Typography.Paragraph type="secondary" className="wm-caption wm-mb-2" data-testid="mcp-header-plain">
+        {MCP_HEADER_PLAIN}
       </Typography.Paragraph>
+      <Collapse
+        ghost
+        size="small"
+        className="wm-mb-3"
+        data-testid="mcp-tech-notes"
+        items={[{
+          key: 'tech',
+          label: <Typography.Text type="secondary" className="wm-caption">技术说明（运维与接入细节）</Typography.Text>,
+          children: (
+            <ul className="wm-list-compact wm-caption wm-secondary">
+              {MCP_TECH_NOTES.map((line) => <li key={line}>{line}</li>)}
+            </ul>
+          ),
+        }]}
+      />
+      {active && sessionAlertText && (
+        <Alert
+          type="warning"
+          showIcon
+          className="wm-mb-3"
+          data-testid="mcp-sessions-attention"
+          message={
+            <Space size={6} wrap>
+              <span>有效会话需关注</span>
+              {sessionSummary.noOwnerCount > 0 && <Tag color="warning">无责任人 {sessionSummary.noOwnerCount} 个</Tag>}
+              {sessionSummary.idleCount > 0 && <Tag color="warning">长期未用 / 从未用过 {sessionSummary.idleCount} 个</Tag>}
+            </Space>
+          }
+          description={sessionAlertText}
+        />
+      )}
       {active ? (
         <Space className="wm-mb-3">
           <Typography.Text type="secondary" className="wm-caption">
@@ -437,6 +502,7 @@ export default function McpGateways() {
             children: (
               <>
                 <ProTable<McpSession> rowKey="id" size="middle" columns={sessCols} dataSource={sessions} loading={loading} search={false} options={false} toolBarRender={false}
+                  rowClassName={(s) => (sessionNeedsAttention(s) ? 'wm-row-attention' : '')}
                   pagination={{ pageSize: 20, hideOnSinglePage: true }}
                   locale={{ emptyText: <Empty description={active ? "无会话——创建首个会话" : "需要管理员：输入口令，或用有管理员授予的站内账号登录"} /> }} />
                 <Typography.Title level={5} className="wm-mt-6">审计（最近 100 条）</Typography.Title>

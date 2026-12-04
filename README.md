@@ -255,11 +255,11 @@ POST             /api/vault/generate|strength   生成密码或口令短语 / �
 GET              /api/vault/health|history      安全体检（复用项不回明文）/ 活动记录（新→旧 200 条）
 GET              /api/export                    全量导出（缺省掩码；?reveal=1 取真值要完整管理员：口令、管理员登录或 owner 授予，浏览器来的要同源，否则 403；只持 admin 授予的系统管理员也 403）
 POST             /api/import?mode=merge|replace 导入
-GET              /api/health                    存活：版本与运行时长（不发外部请求；配了 LayerFS 时回缓存的上次就绪结果；`a2a` 块：入站签名开关的生效值、名片有效期、幂等窗口、出站积压与回执时长、拒收计数——只有计数，查无 SOP 与没有绑定并成 `not-found` 一个桶，计数进程内、重启清零）
-GET              /api/health/ready              就绪：含 LayerFS 探测（结果缓存 10 秒），不健康 503
+GET              /api/health                    存活：版本与运行时长（配了 LayerFS 时回缓存的上次就绪结果；带 `redis` 只读 PING 探活项；`a2a` 块：入站签名开关的生效值、名片有效期、幂等窗口、出站积压与回执时长、拒收计数——只有计数，查无 SOP 与没有绑定并成 `not-found` 一个桶，计数进程内、重启清零）
+GET              /api/health/ready              就绪：含 `redis` 只读 PING 探活项与 LayerFS 探测（结果缓存 10 秒），LayerFS 不健康 503
 ```
 
-`GET /api/health` 的 Redis 观察项：`redis` 为 `ok`（现有客户端就绪）或 `down`；`redis_configured=false` 区分未配置的可选热层。`redis_last_error` 为 `null` 或本连接最近一次脱敏错误（`kind` 仅 `timeout` / `connection_error`，`at` 为 UTC），恢复后仍保留为历史。本项只读进程内状态，不等待、不重试，不改变 HTTP 状态码、顶层 `ok` 或 LayerFS 就绪判据。
+`GET /api/health` 与 `GET /api/health/ready` 的 Redis 依赖项（#1257）：`redis` 返回固定白名单对象 `{ ok, configured, latencyMs, error }`——使用现有连接做一次带超时的只读 `PING`（默认 1000ms，不另建连接、不等重连），不含任何连接串、主机地址或凭据。未配置时返回 `{ ok: false, configured: false, latencyMs: null, error: "unconfigured" }`；连通且返回 `PONG` 时 `ok: true`、`latencyMs` 为毫秒数、`error: null`；不可达、超时或认证失败时 `ok: false`，`error` 仅返回脱敏枚举（`auth_error` / `timeout` / `connection_error` / `ping_error`）。`GET /api/health` 另保留 `redis_configured` 与 `redis_last_error`（最近一次脱敏错误 `{ kind, at }`，恢复后保留为历史）。**就绪判定策略**：Redis 在本服务中是可选状态热层（SQLite 为持久真源，Redis 未配置或不可达时自动降级直落 SQLite），因此 Redis 不通**不改变** HTTP 状态码、顶层 `ok` 或 LayerFS 的 503 就绪判据；上线前若需强校验 Redis 认证与连通，直接断言两接口的 `redis.ok === true`。
 
 ### A2A P3 回执（评审席 network/a2a-receipt）
 
@@ -381,6 +381,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   a2a/reply-outbound.ts（市场回给团队的消息：人的答复与对席位消息的回复作为同一 context 的新任务发回；收下跟进后在 receipt-<跟进任务号> 上回结清回执（只用跟进的任务号，发不出去一直重试）；复用事件投递的发送函数、退避与签名）
   a2a/roster-stats.ts（团队名册入站的结果计数：收下、过期、不认、撞键、来源不是投递过的宿主、验签不过、名片没声明、超长、首行格式不对，各自的次数和最近一次的时间；给 health 的 `a2a.roster`，只出计数和时间、不出对端标识，进程内、重启清零）
   app-data-contract.ts（自产台数据契约：必填/枚举/格式/条件规则（含条件格式）/数组对象逐元素，POST 数据时服务端权威校验）
+  app-data-read-scope.ts（#266 D1 首片：自产台列表与附件读取的只读内部 actor-scope 适配层，显式分离主体证据、请求目标与既有守卫裁决，原守卫允许且既有 getApp 成功后才关联稳定台实例，不改现行权限与外部响应）
   app-html.ts（出自产台页面 HTML：注入按台令牌，认得出的人在当前上架版本上再注入提交人票据；出票抛错页面照常不带票据，别的出错回到原样页面并计数）
   seat-messages.ts（事项对话里的席位消息：跟进不进「关注」，在事项页列出、带未读数；看过标已读、回复作为同一 context 的新任务发回）
   cockpit-access.ts（谁能建、改、删驾驶舱：本机命令行和管理员照旧；登录的人交给判定，管理层的预设点名了 cockpit.create / update / delete；写路由、读应答的 can.edit、/api/auth/me 的 can.create_cockpit 都问这一处）
