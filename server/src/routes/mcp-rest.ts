@@ -45,6 +45,8 @@ export interface McpRestDeps {
   mcpRestSession: (req: express.Request, res: express.Response, tool: string, op: string) => McpSess | null | undefined;
   /** 会话能不能对这个台用这个工具（只授权了 工具@台 的，台外不行） */
   mcpToolAllowsApp: (sess: McpSess | null, toolName: string, slug: string) => boolean;
+  /** 会话能不能对这个 SOP run 所属的台用这个工具（只授权了 sop_run_get@台 的，台外 run 附件不行） */
+  mcpToolAllowsSopRun: (sess: McpSess | null, toolName: string, runId: number) => boolean;
   mcpRestRun: (sess: McpSess | null, tool: string, op: string, auditArgs: unknown, fn: () => Promise<void> | void) => Promise<void>;
   bad: (msg: string) => never;
   /** forWrite：正在删除的台写入回 409 */
@@ -92,7 +94,7 @@ const DOWNLOAD_TICKET_DECIDES = '下载票本身就是凭据（2 分钟、限次
 const UPLOAD_TICKET_DECIDES = '上传票本身就是凭据（只能用一次、10 分钟过期），用票时再核发票的会话和授权，不是登录身份的结论';
 
 export function registerMcpRestRoutes(app: HttpService, deps: McpRestDeps): void {
-  const { wrap, serveMcpOpenApi, mcpGatewaySession, mcpAudit, mcpRegisteredNames, MCP_REST_DENIED_HINT, mcpInvokeTool, mcpPublicOrigin, mcpRestSession, mcpToolAllowsApp, mcpRestRun, bad, getApp, appFilesQuota, APP_FILES_MAX, UPLOAD_MAX, uploadMonthDir, uploadFileName, appFileStoreCore, MCP_REST_BASE, upload, fixFileName, fileSha256, sendStoredFile, restFileItem, mcpRestRunReadable, runIdParam, sopRunRow, runReadCapHeader, takeUploadTicket, uploadTicketSession, skillStageIncomingPath, skillStageFromFile, mcpByRef, mcpResultAccess, takeDownloadTicket, dropDownloadTicket, openDownloadTicket, noteDownloadRejected, benchImageTarget, benchImageIngest } = deps;
+  const { wrap, serveMcpOpenApi, mcpGatewaySession, mcpAudit, mcpRegisteredNames, MCP_REST_DENIED_HINT, mcpInvokeTool, mcpPublicOrigin, mcpRestSession, mcpToolAllowsApp, mcpToolAllowsSopRun, mcpRestRun, bad, getApp, appFilesQuota, APP_FILES_MAX, UPLOAD_MAX, uploadMonthDir, uploadFileName, appFileStoreCore, MCP_REST_BASE, upload, fixFileName, fileSha256, sendStoredFile, restFileItem, mcpRestRunReadable, runIdParam, sopRunRow, runReadCapHeader, takeUploadTicket, uploadTicketSession, skillStageIncomingPath, skillStageFromFile, mcpByRef, mcpResultAccess, takeDownloadTicket, dropDownloadTicket, openDownloadTicket, noteDownloadRejected, benchImageTarget, benchImageIngest } = deps;
   app.get('/openapi.json', { action: 'mcp-rest.openapi', kind: 'read', statusNotVerdict: MCP_SESSION_DECIDES }, serveMcpOpenApi);
   app.get('/api/mcp-rest/openapi.json', { action: 'mcp-rest.openapi', kind: 'read', statusNotVerdict: MCP_SESSION_DECIDES }, serveMcpOpenApi);
   // 拿引用去取大结果（渐进开放第 5 步）：只给建它的会话；按原工具再判一次授权。别的会话的、过期的、不存在的同一个 404
@@ -434,6 +436,11 @@ export function registerMcpRestRoutes(app: HttpService, deps: McpRestDeps): void
     const sess = mcpRestSession(req, res, 'sop_run_get', 'sop_run_files');
     if (sess === undefined) return;
     const runId = runIdParam(req.params.id);
+    // #452：只授权了 sop_run_get@台 的会话：台外 run 附件不给（先于查 run 与读能力，run 在不在应答一样）
+    if (!mcpToolAllowsSopRun(sess, 'sop_run_get', runId)) {
+      mcpAudit(sess, 'rest', 'rest/sop_run_files', 'sop_run_get', false, 'not granted: workbench scope', 0, { run_id: runId });
+      return res.status(403).json({ error: '会话未获授权：sop_run_files 需要工具 sop_run_get 对这个台的授权', required_tool: 'sop_run_get', hint: MCP_REST_DENIED_HINT });
+    }
     await mcpRestRun(sess, 'sop_run_get', 'sop_run_files', { run_id: runId }, async () => {
       sopRunRow(runId); // 404 语义与 run 一致
       if (!(await mcpRestRunReadable(req, sess, runId))) throw new HttpError(403, 'run read authorization required', { hint: '会话需有该 run 的读授权（run grant），或带 X-Run-Read-Capability' });
@@ -445,6 +452,11 @@ export function registerMcpRestRoutes(app: HttpService, deps: McpRestDeps): void
     const sess = mcpRestSession(req, res, 'sop_run_get', 'sop_run_file_download');
     if (sess === undefined) return;
     const runId = runIdParam(req.params.id);
+    // #452：只授权了 sop_run_get@台 的会话：台外 run 附件下载不给（先于查 run 与读能力，run 在不在应答一样）
+    if (!mcpToolAllowsSopRun(sess, 'sop_run_get', runId)) {
+      mcpAudit(sess, 'rest', 'rest/sop_run_file_download', 'sop_run_get', false, 'not granted: workbench scope', 0, { run_id: runId, file_id: req.params.fileId });
+      return res.status(403).json({ error: '会话未获授权：sop_run_file_download 需要工具 sop_run_get 对这个台的授权', required_tool: 'sop_run_get', hint: MCP_REST_DENIED_HINT });
+    }
     await mcpRestRun(sess, 'sop_run_get', 'sop_run_file_download', { run_id: runId, file_id: req.params.fileId }, async () => {
       if (!(await mcpRestRunReadable(req, sess, runId))) throw new HttpError(403, 'run read authorization required', { hint: '会话需有该 run 的读授权（run grant），或带 X-Run-Read-Capability' });
       const row = /^\d+$/.test(String(req.params.fileId)) ? svc<SopService>('sop').runFileById(runId, Number(req.params.fileId)) as any : null;
