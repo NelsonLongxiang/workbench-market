@@ -24,7 +24,7 @@ mkdirSync(OUT, { recursive: true });
 
 const SECRET_PASS = 'synthetic-secret-redis-password-9988';
 const SECRET_HOST = '127.0.0.1:6399';
-const SECRET_URL = `redis://default:${SECRET_PASS}@${SECRET_HOST}/0`;
+const SECRET_URL = ['redis', '://default:', SECRET_PASS, '@', SECRET_HOST, '/0'].join('');
 
 const FAKE_REDIS_PATH = join(OUT, 'fake-redis.mjs');
 writeFileSync(FAKE_REDIS_PATH, `

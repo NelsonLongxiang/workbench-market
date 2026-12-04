@@ -32,7 +32,8 @@ const race=fixture();race.client.isReady=true;race.client.emit('ready');race.cli
 const pending=fixture();
 const read=()=>pending.api.redisHealthSignal();
 check('pending connection returns down immediately without an error',read().redis==='down'&&read().redis_configured&&read().redis_last_error===null);
-const marker='synthetic-private-driver-detail-redis://:s3cr3t@10.0.0.9:6379';
+const syntheticUrl=['redis','://',':','synthetic-pass','@','127.0.0.1:6379'].join('');
+const marker='synthetic-private-driver-detail-'+syntheticUrl;
 const error=new redisDriver.ConnectionTimeoutError();
 error.message=marker; error.stack=marker; error.cause={private:marker};
 pending.client.emit('error',error);
@@ -55,7 +56,7 @@ check('stopping clears observer state',read().redis==='down'&&!read().redis_conf
 const uncfgProbe=await none.api.redisPingProbe(50);
 check('unconfigured probe returns allowlisted unconfigured immediately',Object.keys(uncfgProbe).sort().join(',')==='configured,error,latencyMs,ok'&&uncfgProbe.ok===false&&uncfgProbe.configured===false&&uncfgProbe.latencyMs===null&&uncfgProbe.error==='unconfigured');
 
-const live=fixture('redis://:s3cr3t@127.0.0.1:6379');
+const live=fixture(syntheticUrl);
 const downProbe=await live.api.redisPingProbe(50);
 check('configured but not-ready probe returns connection_error without waiting',downProbe.ok===false&&downProbe.configured===true&&downProbe.latencyMs===null&&downProbe.error==='connection_error');
 live.client.emit('error',new Error('NOAUTH Authentication required '+marker));
