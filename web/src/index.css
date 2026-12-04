@@ -1074,3 +1074,5 @@ button.wm-view:focus-visible { outline: 2px solid var(--wm-color-primary); outli
 .wm-set-num { width: 160px; }
 /* 设置页「个人令牌」（#1063）：清单比表单宽 */
 .wm-pt-card { max-width: 960px; }
+/* MCP 网关：无责任人或长期未用的有效会话行醒目底色（#1221） */
+.ant-table-tbody > tr.wm-row-attention > td { background: var(--wm-color-warning-bg); }
