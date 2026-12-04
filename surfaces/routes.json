@@ -207,6 +207,7 @@
       "POST /api/report-dimensions/:id/retire  <- <anonymous>",
       "GET /api/principals/:id/access  <- <anonymous>",
       "GET /api/access/red-lines  <- <anonymous>",
+      "GET /api/access/non-human  <- <anonymous>",
       "GET /api/setup/wizard  <- <anonymous>",
       "POST /api/setup/wizard  <- <anonymous>",
       "POST /api/setup/wizard/approve  <- <anonymous>",

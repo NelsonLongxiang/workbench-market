@@ -1,9 +1,10 @@
 {
   "domain": "access",
-  "what": "角色预设 ②：以某人的身份看、红线清单、首次安装向导的 5 条路由。response 由 scripts/route-replay-test.mjs --record 写入，不手改。人都是合成的。",
-  "routes": ["GET /api/principals/:id/access", "GET /api/access/red-lines", "GET /api/setup/wizard", "POST /api/setup/wizard", "POST /api/setup/wizard/approve"],
+  "what": "角色预设 ② 与 #1093：以某人的身份看、红线清单、非人主体清单、首次安装向导的 6 条路由。response 由 scripts/route-replay-test.mjs --record 写入，不手改。人都是合成的。",
+  "routes": ["GET /api/principals/:id/access", "GET /api/access/red-lines", "GET /api/access/non-human", "GET /api/setup/wizard", "POST /api/setup/wizard", "POST /api/setup/wizard/approve"],
   "exempt": [
     { "route": "GET /api/access/red-lines", "class": "invalid", "why": "这条路由不读查询串、路径参数和请求体，没有会被拒的输入", "shown_by": "open/redlines-junk" },
+    { "route": "GET /api/access/non-human", "class": "invalid", "why": "这条路由不读查询串、路径参数和请求体，没有会被拒的输入", "shown_by": "open/non-human-junk" },
     { "route": "GET /api/setup/wizard", "class": "invalid", "why": "这条路由不读查询串、路径参数和请求体，没有会被拒的输入", "shown_by": "open/wizard-read-empty" }
   ],
   "scenarios": [
@@ -177,6 +178,45 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "32", "etag": "W/\"20-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": { "error": "access_auth_required" }
+          }
+        },
+        {
+          "id": "non-human-cli",
+          "route": "GET /api/access/non-human",
+          "class": "normal",
+          "what": "本机命令行读非人主体清单",
+          "request": { "method": "GET", "path": "/api/access/non-human" },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "156", "etag": "W/\"9c-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ai_staff": [], "external_nodes": [], "other_principals": [], "counts": { "ai_staff": 0, "active_ai_staff": 0, "external_nodes": 0, "other_principals": 0, "unassigned": 0 } }
+          }
+        },
+        {
+          "id": "non-human-junk",
+          "route": "GET /api/access/non-human",
+          "class": "normal",
+          "what": "这条路由不读查询串",
+          "request": { "method": "GET", "path": "/api/access/non-human?x=1" },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "156", "etag": "W/\"9c-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ai_staff": [], "external_nodes": [], "other_principals": [], "counts": { "ai_staff": 0, "active_ai_staff": 0, "external_nodes": 0, "other_principals": 0, "unassigned": 0 } }
+          }
+        },
+        {
+          "id": "non-human-remote-anon",
+          "route": "GET /api/access/non-human",
+          "class": "unauthorized",
+          "what": "远程、没有口令：403",
+          "request": { "method": "GET", "path": "/api/access/non-human", "headers": { "x-forwarded-for": "192.0.2.10" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" }
           }
         },
         {

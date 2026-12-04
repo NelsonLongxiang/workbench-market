@@ -117,6 +117,9 @@ export function actorResolver(deps: Pick<CompareDeps, 'adminTokenOk'> & { reques
  */
 export function migrateOnSight(actor: JudgedActor): void {
   if (actor.type === 'principal' && actor.kind === 'person' && actor.status === 'active') {
+    // #1093：已持有生效的高阶全局业务授予（属主 owner / 管理层 management，范围 *）不再补迁移 member；
+    // 仅持系统管理员（admin）或无授予的人照旧最多迁一次（保留 L6 契约与 refused_before 不重补）。
+    if (grants().activeFor(actor.id).some((g) => g.scope === '*' && (g.role === 'owner' || g.role === 'management'))) return;
     grants().migrate(actor.id, 'member', '迁移：首次见到的人，默认成员');
   }
 }

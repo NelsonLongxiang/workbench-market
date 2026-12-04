@@ -29,6 +29,7 @@ import type { AreaService } from '../services/area.ts';
 import type { PrincipalService } from '../services/principal.ts';
 import type { Actor, GrantService } from '../services/grant.ts';
 import type { SetupWizardService } from '../services/setup-wizard.ts';
+import { listNonHumanAccess } from '../services/non-human-access.ts';
 import { relationsSummaryOf } from '../team-relation.ts';
 
 export type AccessRouteDeps = {
@@ -154,6 +155,13 @@ export function registerAccessRoutes(app: HttpService, deps: AccessRouteDeps): v
   app.get('/api/access/red-lines', { action: 'access.red-lines', kind: 'read' }, route(async (req, res) => {
     if (!(await viewer(req, res))) return;
     res.json({ red_lines: RED_LINES.map((r) => ({ ...r })) });
+  }));
+
+  // #1093：非人主体只读清单（AI 员工 MCP 会话、台工具授权、外部节点及非人主体登记），管理员只读，不露凭据哈希。
+  app.get('/api/access/non-human', { action: 'access.non-human', kind: 'admin' }, route(async (req, res) => {
+    if (!(await adminActor(req, res))) return;
+    res.set('Cache-Control', 'private, no-store');
+    res.json(listNonHumanAccess());
   }));
 
   app.get('/api/setup/wizard', { action: 'setup.wizard-read', kind: 'admin' }, route(async (req, res) => {

@@ -134,6 +134,7 @@ export const BUILTINS: readonly BuiltinIdentity[] = [
       'department.membership',
       'department.read',
       'department.upsert',
+      'access.non-human',
       'access.red-lines',
       'principal.access',
       // 报告的维度和模板：本机命令行在这里算属主（docs/report-step1.md 第四节）
