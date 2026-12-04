@@ -2,6 +2,7 @@ import { sessionGeneration, subscribeSession } from './session-watch';
 import React from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { retiredRedirect } from './page-paths';
+import { BUILT_IN_ROUTE_MANIFEST, type BuiltInRoutePluginId } from './cordis-shell/route-manifest';
 import Shell from './components/Shell';
 import { KeyOutlined } from '@ant-design/icons';
 import { api } from './api';
@@ -113,6 +114,47 @@ function OutboundBanner() {
   return <Alert type="error" banner showIcon message="预发实例：对外已断开（WM_OUTBOUND=off）" description="这个实例的所有出站都在发出前被拦下：投递、回执、通知都不会发出，探活和外部登录也不可用。不要把它当成正式环境使用。" />;
 }
 
+const FRAMELESS_USE_ROUTES = BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'frameless-use' && !entry.fallback);
+const SHELL_ROUTES = BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'shell' && !entry.fallback);
+const LIFECYCLE_ROUTE_INDEX = SHELL_ROUTES.findIndex((entry) => entry.pluginId === 'wm.page.lifecycle');
+const SHELL_ROUTES_BEFORE_EXT = LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(0, LIFECYCLE_ROUTE_INDEX + 1) : SHELL_ROUTES;
+const SHELL_ROUTES_AFTER_EXT = LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(LIFECYCLE_ROUTE_INDEX + 1) : [];
+
+type RenderableBuiltInPluginId = Exclude<BuiltInRoutePluginId, 'wm.page.fallback'>;
+
+/** #1108 第一步薄适配：运行侧组件绑定表，严格穷举 BUILT_IN_ROUTE_MANIFEST 的每个内置页面插件 ID。 */
+const BUILT_IN_ROUTE_ELEMENTS: Readonly<Record<RenderableBuiltInPluginId, () => React.ReactNode>> = {
+  'wm.page.use-entry': () => <UseEntry />,
+  'wm.page.bench-reports': () => <BenchReports />,
+  'wm.page.home': () => <Home />,
+  'wm.page.team': () => <Team />,
+  'wm.page.areas': () => <Areas />,
+  'wm.page.access': () => <Access />,
+  'wm.page.knowledge': () => <Knowledge />,
+  'wm.page.knowledge-projects': () => <KnowledgeProjects />,
+  'wm.page.knowledge-item': () => <KnowledgeItem />,
+  'wm.page.cockpit': () => <Cockpit />,
+  'wm.page.cockpit-detail': () => <Cockpit />,
+  'wm.page.market': () => <MarketHome />,
+  'wm.page.market-manage': () => <Market />,
+  'wm.page.market-workbench-detail': () => <WorkbenchDetail />,
+  'wm.page.market-skill-detail': () => <SkillDetail />,
+  'wm.page.sops': () => <Sops />,
+  'wm.page.sop-space': () => <SopSpace />,
+  'wm.page.sop-run-detail': () => <SopRunDetail />,
+  'wm.page.attention': () => <Attention />,
+  'wm.page.work-items': () => <WorkItems />,
+  'wm.page.work-item-detail': () => <WorkItem />,
+  'wm.page.lifecycle': () => <LifecycleOverview extension={lifecycleExtension?.element} />,
+  'wm.page.mcp-gateways': () => <McpGateways />,
+  'wm.page.bench-mcp': () => <BenchMcp />,
+  'wm.page.bench-datasets': () => <BenchDatasets />,
+  'wm.page.vault': () => <Vault />,
+  'wm.page.types': () => <Types />,
+  'wm.page.settings': () => <Settings />,
+  'wm.page.dev-bench-blocks': () => (BenchBlocksDemo ? <React.Suspense fallback={null}><BenchBlocksDemo /></React.Suspense> : null),
+};
+
 export default function App() {
   const location = useLocation();
   const admin = React.useSyncExternalStore(subscribeAdminToken, adminActive);
@@ -128,8 +170,9 @@ export default function App() {
       <React.Fragment key={gen}>
         <OutboundBanner />
         <Routes>
-          <Route path="/use/:id/:viewKey?" element={<UseEntry />} />
-          <Route path="/use/:id/reports" element={<BenchReports />} />
+          {FRAMELESS_USE_ROUTES.map((entry) => (
+            <Route key={entry.pluginId} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.pluginId as RenderableBuiltInPluginId]()} />
+          ))}
         </Routes>
       </React.Fragment>
     );
@@ -139,37 +182,15 @@ export default function App() {
     <Shell key={gen} admin={admin} footer={<><LoginChip />{surface !== 'control' && <ViewerChip />}{surface !== 'control' && <PasswordChip />}<AdminTokenBadge /></>}>
       <OutboundBanner />
       <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/team" element={<Team />} />
-        <Route path="/areas" element={<Areas />} />
-        <Route path="/access" element={<Access />} />
-        <Route path="/knowledge" element={<Knowledge />} />
-        <Route path="/knowledge/projects" element={<KnowledgeProjects />} />
-        <Route path="/knowledge/:key" element={<KnowledgeItem />} />
-        <Route path="/cockpit" element={<Cockpit />} />
-        <Route path="/cockpit/:id" element={<Cockpit />} />
-        <Route path="/market" element={<MarketHome />} />
-        <Route path="/market/manage" element={<Market />} />
-        <Route path="/market/wb/:id" element={<WorkbenchDetail />} />
-        <Route path="/market/skill/:slug" element={<SkillDetail />} />
-        <Route path="/sops" element={<Sops />} />
-        <Route path="/sops/:slug" element={<SopSpace />} />
-        <Route path="/sops/:slug/runs/:id" element={<SopRunDetail />} />
-        <Route path="/attention" element={<Attention />} />
-        <Route path="/work-items" element={<WorkItems />} />
-        <Route path="/work-items/:id" element={<WorkItem />} />
-        <Route path="/lifecycle" element={<LifecycleOverview extension={lifecycleExtension?.element} />} />
+        {SHELL_ROUTES_BEFORE_EXT.map((entry) => (
+          <Route key={entry.pluginId} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.pluginId as RenderableBuiltInPluginId]()} />
+        ))}
         {extensionRoutes.filter((route) => route !== lifecycleExtension).map((route) => (
           <Route key={route.key} path={route.path} element={route.element} />
         ))}
-        <Route path="/mcp-gateways" element={<McpGateways />} />
-        <Route path="/bench-mcp/:bench" element={<BenchMcp />} />
-        <Route path="/bench-datasets/:bench" element={<BenchDatasets />} />
-        <Route path="/vault" element={<Vault />} />
-        <Route path="/types" element={<Types />} />
-        <Route path="/settings" element={<Settings />} />
-        {/* 数据视图组件的演示页：只在开发时有（合成数据），正式构建里没有这一行，也不进侧栏 */}
-        {BenchBlocksDemo ? <Route path="/dev/bench-blocks" element={<React.Suspense fallback={null}><BenchBlocksDemo /></React.Suspense>} /> : null}
+        {SHELL_ROUTES_AFTER_EXT.filter((entry) => !entry.devOnly || BenchBlocksDemo !== null).map((entry) => (
+          <Route key={entry.pluginId} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.pluginId as RenderableBuiltInPluginId]()} />
+        ))}
         <Route path="*" element={<Navigate to={retiredRedirect(location.pathname) ?? '/'} replace />} />
       </Routes>
     </Shell>

@@ -14,6 +14,7 @@
  *  用法：node scripts/route-baseline-browser.mjs [--record | --check-routes]；除 --check-routes 外需先 pnpm --filter web build。 */
 import { freePort } from './lib/free-port.mjs';
 import { pythonBin } from './python-bin.mjs';
+import { BUILT_IN_ROUTE_MANIFEST, DYNAMIC_ROUTE_SOURCES, validateRouteManifest } from '../web/src/cordis-shell/route-manifest.ts';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -96,19 +97,49 @@ export function scanRoutes(src) {
 function hasProblems(p) { return Object.values(p).some((v) => v.length); }
 function onlyProblems(p) { return Object.fromEntries(Object.entries(p).filter(([, v]) => v.length)); }
 
-/** 守卫判定：App.tsx 源码对上基线清单，返回各类问题（都空才通过）。同一 path 出现两次也算问题，不靠去重掩盖 */
-export function routeProblems(src, baseline) {
+/** 守卫判定：App.tsx 源码（以及可选的纯数据路由注册清单）对上冻结基线，返回各类问题（都空才通过）。
+ *  同一 path 出现两次也算问题，不靠去重掩盖；清单元数据模式同步拒绝 /apps、/api、重复插件 ID、非法布局与绕过清单的硬编码路由。 */
+export function routeProblems(src, baseline, manifestEntries = null) {
   const scan = scanRoutes(src);
-  const lits = scan.literal.filter((r) => r !== '*' && !r.startsWith('/dev/'));
-  const declared = [...new Set(lits)].sort();
   const listed = [...new Set(baseline.routes.map((r) => r.route).filter((r) => r !== '*'))].sort();
   const known = (baseline.dynamic ?? []).map((d) => d.expr);
+
+  if (manifestEntries === null) {
+    const lits = scan.literal.filter((r) => r !== '*' && !r.startsWith('/dev/'));
+    const declared = [...new Set(lits)].sort();
+    return {
+      基线里缺: declared.filter((r) => !listed.includes(r)),
+      基线里多: listed.filter((r) => !declared.includes(r)),
+      重复的路由: [...new Set(lits.filter((r, k) => lits.indexOf(r) !== k))],
+      认不出的路由写法: scan.unknown,
+      没登记的动态路由: scan.dynamic.filter((d) => !known.includes(d)),
+      已登记但找不到的动态路由: known.filter((d) => !scan.dynamic.includes(d)),
+    };
+  }
+
+  const check = validateRouteManifest(manifestEntries);
+  const manifestPaths = manifestEntries
+    .filter((entry) => typeof entry?.path === 'string' && !entry.devOnly && !entry.fallback && entry.path !== '*' && !entry.path.startsWith('/dev/'))
+    .map((entry) => entry.path);
+  const declared = [...new Set(manifestPaths)].sort();
+  const rogueLiterals = scan.literal.filter((r) => r !== '*');
+  const allowedDynamic = new Set([...known, 'entry.path']);
+  const manifestWired = /\bBUILT_IN_ROUTE_MANIFEST\b/.test(src) && scan.dynamic.includes('entry.path');
+  const unknown = [
+    ...scan.unknown,
+    ...check.invalidPaths,
+    ...(manifestWired ? [] : ['App.tsx 未通过 BUILT_IN_ROUTE_MANIFEST 渲染 entry.path']),
+  ];
   return {
     基线里缺: declared.filter((r) => !listed.includes(r)),
     基线里多: listed.filter((r) => !declared.includes(r)),
-    重复的路由: [...new Set(lits.filter((r, k) => lits.indexOf(r) !== k))],
-    认不出的路由写法: scan.unknown,
-    没登记的动态路由: scan.dynamic.filter((d) => !known.includes(d)),
+    重复的路由: [...new Set([...check.duplicatePaths, ...rogueLiterals.filter((r, k) => rogueLiterals.indexOf(r) !== k)])],
+    清单插件冲突: check.duplicatePluginIds,
+    禁止进入客户端的路径: check.forbiddenPaths,
+    布局归属不合法: check.invalidLayouts,
+    未进清单的硬编码路由: rogueLiterals,
+    认不出的路由写法: unknown,
+    没登记的动态路由: scan.dynamic.filter((d) => !allowedDynamic.has(d)),
     已登记但找不到的动态路由: known.filter((d) => !scan.dynamic.includes(d)),
   };
 }
@@ -125,7 +156,22 @@ const SELF_TEST_SRC = [
 ].join('\n');
 const SELF_TEST_BASELINE = { routes: [{ route: '/' }, { route: '/items/:id' }, { route: '/vault' }, { route: '*' }], dynamic: [{ expr: 'route.path' }] };
 
-/** 守卫自检：拿固定样本造变体。该失败的必须因指定的那一类问题失败，该过的必须过（含 #1199 评审的 data-path、element 子树、index 反例） */
+const SELF_TEST_MANIFEST_SRC = [
+  'const routes = BUILT_IN_ROUTE_MANIFEST;',
+  '<Routes>',
+  '  {routes.map((entry) => <Route key={entry.pluginId} path={entry.path} element={render(entry.pluginId)} />)}',
+  '  {extensionRoutes.map((route) => <Route key={route.key} path={route.path} element={route.element} />)}',
+  '  <Route path="*" element={<Navigate to="/" replace />} />',
+  '</Routes>',
+].join('\n');
+const SELF_TEST_MANIFEST = [
+  { pluginId: 'wm.page.home', path: '/', layout: 'shell' },
+  { pluginId: 'wm.page.items', path: '/items/:id', layout: 'shell' },
+  { pluginId: 'wm.page.vault', path: '/vault', layout: 'shell' },
+  { pluginId: 'wm.page.fallback', path: '*', layout: 'shell', fallback: true },
+];
+
+/** 守卫自检：拿固定样本造变体。该失败的必须因指定的那一类问题失败，该过的必须过（含 #1199 评审与 #1108 清单模式反例） */
 export function guardSelfTest() {
   const src = SELF_TEST_SRC, baseline = SELF_TEST_BASELINE;
   const anchor = '<Route path="/vault"';
@@ -155,26 +201,46 @@ export function guardSelfTest() {
     ['已有路由改成 {\"…\"}', swap('<Route path={"/vault"}')],
     ['已有路由 element 在前', src.replace('<Route path="/vault" element={<Vault />} />', '<Route element={<Vault />} path="/vault" />')],
   ];
+  const manifestMustFail = [
+    ['清单重复路径', SELF_TEST_MANIFEST_SRC, [...SELF_TEST_MANIFEST, { pluginId: 'wm.page.vault-dup', path: '/vault', layout: 'shell' }], '重复的路由'],
+    ['清单重复插件 ID', SELF_TEST_MANIFEST_SRC, [...SELF_TEST_MANIFEST, { pluginId: 'wm.page.vault', path: '/extra', layout: 'shell' }], '清单插件冲突'],
+    ['清单遗漏基线路由', SELF_TEST_MANIFEST_SRC, SELF_TEST_MANIFEST.filter((e) => e.path !== '/vault'), '基线里多'],
+    ['清单新增未入基线路由', SELF_TEST_MANIFEST_SRC, [...SELF_TEST_MANIFEST, { pluginId: 'wm.page.added', path: '/added', layout: 'shell' }], '基线里缺'],
+    ['清单误收 /apps 沙箱路径', SELF_TEST_MANIFEST_SRC, [...SELF_TEST_MANIFEST, { pluginId: 'wm.page.sandbox', path: '/apps/:slug', layout: 'shell' }], '禁止进入客户端的路径'],
+    ['清单 /use 路由错配 shell 布局', SELF_TEST_MANIFEST_SRC, [...SELF_TEST_MANIFEST, { pluginId: 'wm.page.use-bad', path: '/use/:id', layout: 'shell' }], '布局归属不合法'],
+    ['App.tsx 绕过清单硬编码路由', SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '<Route path="/sneaky" element={null} />\n  <Route path="*"'), SELF_TEST_MANIFEST, '未进清单的硬编码路由'],
+    ['App.tsx 未登记动态表达式', SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '<Route path={mysteryPath} element={null} />\n  <Route path="*"'), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['清空清单试图把全部页面藏进动态来源', SELF_TEST_MANIFEST_SRC, [{ pluginId: 'wm.page.fallback', path: '*', layout: 'shell', fallback: true }], '基线里多'],
+  ];
   const errs = [];
   // 除「原样」外，每个变体都必须真的改动了样本（样本改了写法而替换没生效时，不能悄悄当成通过）
   for (const [k, s] of [...mustFail, ...mustPass.slice(1)]) if (s === src) errs.push('变体没造出来：' + k);
   for (const [k, s, want] of mustFail) { const p = routeProblems(s, baseline); if (!p[want]?.length) errs.push('该因「' + want + '」失败却没有：' + k + ' ' + JSON.stringify(onlyProblems(p))); }
   for (const [k, s] of mustPass) { const p = routeProblems(s, baseline); if (hasProblems(p)) errs.push('该通过却失败：' + k + ' ' + JSON.stringify(onlyProblems(p))); }
-  return { errs, count: mustFail.length + mustPass.length };
+  const manifestPass = routeProblems(SELF_TEST_MANIFEST_SRC, baseline, SELF_TEST_MANIFEST);
+  if (hasProblems(manifestPass)) errs.push('清单模式正例失败：' + JSON.stringify(onlyProblems(manifestPass)));
+  for (const [k, s, m, want] of manifestMustFail) { const p = routeProblems(s, baseline, m); if (!p[want]?.length) errs.push('清单模式该因「' + want + '」失败却没有：' + k + ' ' + JSON.stringify(onlyProblems(p))); }
+  return { errs, count: mustFail.length + mustPass.length + 1 + manifestMustFail.length };
 }
 
 const baseline = JSON.parse(readFileSync(BASELINE, 'utf8'));
 const appSrc = readFileSync(join(ROOT, 'web/src/App.tsx'), 'utf8');
-const problems = routeProblems(appSrc, baseline);
+const problems = routeProblems(appSrc, baseline, BUILT_IN_ROUTE_MANIFEST);
 if (hasProblems(problems)) {
-  console.error('App.tsx 的路由和基线清单对不上（改了路由就同步改 scripts/route-baseline.json；动态 path 登记进 dynamic）：', JSON.stringify(onlyProblems(problems)));
+  console.error('路由清单 / App.tsx 和基线清单对不上（改了路由就同步改清单与 scripts/route-baseline.json；动态 path 登记进 dynamic）：', JSON.stringify(onlyProblems(problems)));
+  process.exit(1);
+}
+const dynamicExprs = DYNAMIC_ROUTE_SOURCES.map((d) => d.expr).sort();
+const baselineDynamicExprs = (baseline.dynamic ?? []).map((d) => d.expr).sort();
+if (JSON.stringify(dynamicExprs) !== JSON.stringify(baselineDynamicExprs)) {
+  console.error('DYNAMIC_ROUTE_SOURCES 和基线 dynamic 对不上：', JSON.stringify({ manifest: dynamicExprs, baseline: baselineDynamicExprs }));
   process.exit(1);
 }
 const selfTest = guardSelfTest();
 if (selfTest.errs.length) { console.error('路由守卫自检没过：', JSON.stringify(selfTest.errs)); process.exit(1); }
 if (process.argv.includes('--check-routes')) {
-  const scan = scanRoutes(appSrc);
-  console.log('路由守卫通过：字面量 ' + new Set(scan.literal.filter((x) => x !== '*' && !x.startsWith('/dev/'))).size + ' 条，已登记动态 ' + scan.dynamic.length + ' 条；自检 ' + selfTest.count + ' 项通过');
+  const manifestCount = BUILT_IN_ROUTE_MANIFEST.filter((e) => !e.devOnly && !e.fallback && e.path !== '*' && !e.path.startsWith('/dev/')).length;
+  console.log('路由守卫通过：清单路由 ' + manifestCount + ' 条，已登记动态 ' + dynamicExprs.length + ' 条；自检 ' + selfTest.count + ' 项通过');
   process.exit(0);
 }
 if (!existsSync('web/dist/index.html')) { console.error('缺 web/dist：先跑 pnpm --filter web build'); process.exit(2); }

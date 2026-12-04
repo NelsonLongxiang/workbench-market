@@ -695,6 +695,8 @@ jobs:
         run: node scripts/work-items-ui-unit.mjs
       - name: 站内页面路径单测（卡片上只把站内真有的页面做成链接·路由表和 App.tsx 一致；单列一步）
         run: node scripts/page-paths-unit.mjs
+      - name: #1108 第一步 Cordis 客户端外壳前置单测（纯数据路由清单、/apps 隔离、client-cordis-compatibility 版本/peer/混装自检；单列一步）
+        run: node scripts/cordis-shell-step1-unit.mjs
       - name: 驾驶舱骨架单测（纯函数——三栏尺寸、放大还原、数据视图引用、页签；单列一步）
         run: node scripts/cockpit-frame-unit.mjs
       - name: 驾驶舱「AI 员工」单测（纯函数——分给我的成员·我负责的团队不重复·忙闲说法·点进去的地址；单列一步）
