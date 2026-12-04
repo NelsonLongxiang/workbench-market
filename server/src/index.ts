@@ -1743,6 +1743,12 @@ registerAppDataRoutes(http, { getApp, submitAppData, pageLimit, pageBeforeId, ap
   adminOk: async (req) => { await markAdmin(req); return adminHeaderOk(req); },
   cliOk: (req) => !browserMarked(req) && rawLoopback(req),
   viewCapOk: (slug, cap) => loginGate.viewCapOk(slug, cap),
+  verifiedAdminPrincipal: (req) => {
+    const marked = adminReqs.get(req);
+    if (marked?.startsWith('grant:')) return marked.slice('grant:'.length);
+    if (marked?.startsWith('grant-system:')) return marked.slice('grant-system:'.length);
+    return null;
+  },
 } });
 
 // ---------- SOP 台：状态机（draft → published → deprecated）+ 执行 Runner + 分层持久化 ----------
