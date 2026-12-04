@@ -10,7 +10,14 @@ import { instanceStartError, startWithEnvironmentRetry } from './lib/self-probe-
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { APP_DATA_CLOSE_REASON, APP_DATA_CLOSURE_SOURCE, previewAppDataClosure, updateAppDataClosure } from '../server/src/services/work-item-app-data-closure.ts';
+import {
+  APP_DATA_CLOSE_REASON,
+  APP_DATA_CLOSURE_SOURCE,
+  APP_DATA_MANIFEST_VERSION,
+  computeCandidateSetSha256,
+  previewAppDataClosure,
+  updateAppDataClosure,
+} from '../server/src/services/work-item-app-data-closure.ts';
 
 const task = resolve('tmp/work-item-app-data-closure-test');
 mkdirSync(task, { recursive: true });
@@ -83,6 +90,71 @@ function testDryRun() {
   }
   run(join(dir, 'missing.db'), '无法读取或核验离线副本');
   console.log('PASS side files and absent inputs fail closed without creating or changing files');
+
+  // Manifest >20 items, immutable bytes, zero content/path leak, wx no-overwrite, and same-count drift detection.
+  const manyRows = Array.from({ length: 25 }, (_, i) => {
+    const k = String(i + 1).padStart(2, '0');
+    return `INSERT INTO work_items (id, source_kind, state, event_id, source_ref, title) VALUES ('wi_${k}','app-data','draft',${i + 1},'ev_${k}','PRIVATE_TITLE_${k}');
+      INSERT INTO workbench_events (id,event_id,source,dispatch,data_sha256,routed) VALUES (${i + 1},'ev_${k}','app-data',0,'${'a'.repeat(64)}','default');
+      INSERT INTO work_item_log VALUES ('wi_${k}',1,'create','workbench-events','c_${k}','draft','draft','{}','');
+      INSERT INTO work_item_log VALUES ('wi_${k}',2,'note','workbench-events','n_${k}','draft','draft','{"note":"undispatched"}','');`;
+  }).join('\n');
+  const large = fixture('manifest-25', 'PRAGMA journal_mode=WAL; ' + ddl + '\n' + manyRows);
+  const hashLarge = () => ['', '-wal', '-shm', '-journal'].map(s => existsSync(large + s)
+    ? createHash('sha256').update(readFileSync(large + s)).digest('hex') : null);
+  const largeBefore = hashLarge();
+  const dryLarge = run(large);
+  assert.equal(dryLarge.matched, 25);
+  assert.equal(dryLarge.sample_ids.length, 20, 'dry-run keeps 20-item sample cap');
+  const manifestFile = join(dir, 'closure-manifest.json');
+  const mOut = spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs', 'manifest', '--db', large, '--out', manifestFile], { encoding: 'utf8' });
+  assert.equal(mOut.status, 0, mOut.stderr);
+  assert.deepEqual(hashLarge(), largeBefore, 'manifest generation must not mutate snapshot or create sidecars');
+  const summary = JSON.parse(mOut.stdout);
+  assert.equal(summary.out_written, true);
+  assert.equal(summary.matched, 25);
+  assert.ok(!mOut.stdout.includes(large) && !mOut.stdout.includes(manifestFile), 'stdout summary must not leak local paths');
+  const manifestRaw = readFileSync(manifestFile, 'utf8');
+  assert.ok(!manifestRaw.includes('PRIVATE_TITLE') && !manifestRaw.includes(large), 'manifest must not leak titles or local paths');
+  const manifest = JSON.parse(manifestRaw);
+  assert.equal(manifest.version, APP_DATA_MANIFEST_VERSION);
+  assert.equal(manifest.items.length, 25, 'manifest captures complete candidate set (>20)');
+  assert.equal(manifest.snapshot.sha256, largeBefore[0]);
+  assert.equal(manifest.rollback_plan.primary.kind, 'append-only-undo');
+  assert.equal(manifest.rollback_plan.fallback.kind, 'cold-backup-restore');
+  // Refusing to overwrite an existing frozen manifest file
+  const overwriteOut = spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs', 'manifest', '--db', large, '--out', manifestFile], { encoding: 'utf8' });
+  assert.notEqual(overwriteOut.status, 0, 'manifest --out must refuse overwriting an existing file');
+  // verify-manifest exact match
+  const vOk = spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs', 'verify-manifest', '--db', large, '--manifest', manifestFile], { encoding: 'utf8' });
+  assert.equal(vOk.status, 0, vOk.stderr);
+  assert.equal(JSON.parse(vOk.stdout).ok, true);
+  assert.deepEqual(hashLarge(), largeBefore);
+  // Tampered manifest fails closed
+  const tamperedFile = join(dir, 'tampered-manifest.json');
+  writeFileSync(tamperedFile, JSON.stringify({ ...manifest, items: manifest.items.slice(0, 24), matched: 24 }));
+  const vTamper = spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs', 'verify-manifest', '--db', large, '--manifest', tamperedFile], { encoding: 'utf8' });
+  assert.notEqual(vTamper.status, 0);
+  // Same count (25), mutated item state (title changed) -> drift caught via pre_close_hash
+  const driftedSameCount = join(dir, 'drifted-same-count.db');
+  copyFileSync(large, driftedSameCount);
+  {
+    const conn = new DatabaseSync(driftedSameCount);
+    try {
+      conn.prepare("UPDATE work_items SET title = 'MUTATED_TITLE' WHERE id = 'wi_05'").run();
+      conn.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+    } finally { conn.close(); }
+  }
+  const vDrift = spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs', 'verify-manifest', '--db', driftedSameCount, '--manifest', manifestFile], { encoding: 'utf8' });
+  assert.notEqual(vDrift.status, 0);
+  const driftReport = JSON.parse(vDrift.stdout);
+  assert.equal(driftReport.ok, false);
+  assert.equal(driftReport.expected_matched, 25);
+  assert.equal(driftReport.live_matched, 25);
+  assert.deepEqual(driftReport.changed_ids, ['wi_05']);
+  assert.deepEqual(driftReport.added_ids, []);
+  assert.deepEqual(driftReport.removed_ids, []);
+  console.log('PASS manifest captures >20 items immutably without leaks, refuses overwrite, and verify-manifest catches same-count drift');
 }
 
 testDryRun();
@@ -289,4 +361,195 @@ check('a second-member write failure rolls back the entire close and receipt', (
   assert.deepEqual(rows('work_items'),beforeItems); assert.deepEqual(rows('work_item_log'),beforeLogs); assert.deepEqual(rows('work_item_closure_batches'),beforeBatches);
   edit(conn => conn.exec('DROP TRIGGER synthetic_fail_second_close'));
 });
+
+// Full real-schema manifest -> verify-manifest -> close --manifest (drift refusal + match) -> show -> undo round-trip.
+{
+  const runCli = (args) => spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs', ...args], { encoding: 'utf8' });
+  const snapForManifest = join(fixture, 'manifest-roundtrip-snapshot.db');
+  const mPath = join(fixture, 'real-schema-manifest.json');
+  const mItems = rollback;
+  edit(conn => {
+    const cp = conn.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+    assert.equal(cp.busy, 0);
+  });
+  copyFileSync(file, snapForManifest);
+
+  check('real-schema manifest + verify-manifest succeeds on checkpointed snapshot', () => {
+    const mOut = runCli(['manifest', '--db', snapForManifest, '--out', mPath]);
+    assert.equal(mOut.status, 0, mOut.stderr);
+    const parsed = JSON.parse(readFileSync(mPath, 'utf8'));
+    assert.equal(parsed.matched, mItems.length);
+    assert.deepEqual(parsed.items.map(r => r.id), mItems.map(r => r.id).sort());
+    const vOut = runCli(['verify-manifest', '--db', snapForManifest, '--manifest', mPath]);
+    assert.equal(vOut.status, 0, vOut.stderr);
+    assert.equal(JSON.parse(vOut.stdout).ok, true);
+  });
+
+  check('close --manifest refuses same-count drifted candidate set with zero writes', () => {
+    // Mutate one item title without changing candidate count -> pre_close_hash drifts
+    edit(conn => conn.prepare("UPDATE work_items SET title = 'DRIFTED_BEFORE_CLOSE' WHERE id = ?").run(mItems[0].id));
+    const beforeItems = rows('work_items'), beforeLogs = rows('work_item_log'), beforeBatches = rows('work_item_closure_batches');
+    const cOut = runCli(['close', '--db', file, '--batch', 'manifest-drift', '--manifest', mPath]);
+    assert.notEqual(cOut.status, 0);
+    assert.match(cOut.stderr, /漂移/);
+    assert.deepEqual(rows('work_items'), beforeItems);
+    assert.deepEqual(rows('work_item_log'), beforeLogs);
+    assert.deepEqual(rows('work_item_closure_batches'), beforeBatches);
+    // Restore original title so we can generate a fresh matching manifest and execute the full round-trip
+    edit(conn => conn.prepare("UPDATE work_items SET title = 'FORBIDDEN TITLE' WHERE id = ?").run(mItems[0].id));
+  });
+
+  check('close --manifest succeeds on exact match, is idempotent with same manifest, rejects mismatched manifest, and undo restores cleanly', () => {
+    const cOut = runCli(['close', '--db', file, '--batch', 'manifest-ok', '--manifest', mPath]);
+    assert.equal(cOut.status, 0, cOut.stderr);
+    const closedRes = JSON.parse(cOut.stdout);
+    assert.equal(closedRes.changed, mItems.length);
+    assert.equal(closedRes.manifest_verified, true);
+    for (const { id } of mItems) assert.equal(item(id).state, 'dropped');
+    // Same batch + same manifest -> idempotent repeat with verified digest matching persisted record
+    const repeatOut = runCli(['close', '--db', file, '--batch', 'manifest-ok', '--manifest', mPath]);
+    assert.equal(repeatOut.status, 0, repeatOut.stderr);
+    const repeatRes = JSON.parse(repeatOut.stdout);
+    assert.equal(repeatRes.repeated, true);
+    assert.equal(repeatRes.manifest_verified, true);
+    assert.equal(repeatRes.candidate_set_sha256, closedRes.candidate_set_sha256);
+    // Same batch + SAME IDs but DIFFERENT pre_close_hash (valid self-consistent manifest with forged pre-close digest) -> MUST reject
+    const origManifest = JSON.parse(readFileSync(mPath, 'utf8'));
+    const forgedItems = origManifest.items.map((row, idx) => idx === 0
+      ? { id: row.id, pre_close_hash: 'f'.repeat(64) }
+      : row);
+    const forgedManifest = {
+      ...origManifest,
+      items: forgedItems,
+      candidate_set_sha256: computeCandidateSetSha256(forgedItems),
+    };
+    assert.notEqual(forgedManifest.candidate_set_sha256, origManifest.candidate_set_sha256);
+    const forgedManifestPath = join(fixture, 'same-ids-different-hash-manifest.json');
+    writeFileSync(forgedManifestPath, JSON.stringify(forgedManifest, null, 2) + '\n', 'utf8');
+    const beforeForgedLogs = rows('work_item_log'), beforeForgedBatches = rows('work_item_closure_batches');
+    const forgedRepeat = runCli(['close', '--db', file, '--batch', 'manifest-ok', '--manifest', forgedManifestPath]);
+    assert.notEqual(forgedRepeat.status, 0);
+    assert.match(forgedRepeat.stderr, /不同清单指纹/);
+    assert.deepEqual(rows('work_item_log'), beforeForgedLogs);
+    assert.deepEqual(rows('work_item_closure_batches'), beforeForgedBatches);
+    // Same batch + different (empty) manifest -> rejected
+    const emptySnap = join(fixture, 'after-close-snapshot.db');
+    edit(conn => { conn.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get(); });
+    copyFileSync(file, emptySnap);
+    const emptyManifestPath = join(fixture, 'empty-manifest.json');
+    assert.equal(runCli(['manifest', '--db', emptySnap, '--out', emptyManifestPath]).status, 0);
+    const mismatchRepeat = runCli(['close', '--db', file, '--batch', 'manifest-ok', '--manifest', emptyManifestPath]);
+    assert.notEqual(mismatchRepeat.status, 0);
+    // show exposes persisted candidate_set_sha256 -> undo -> show
+    const shownManifest = run('show', 'manifest-ok');
+    assert.equal(shownManifest.status, 'closed');
+    assert.equal(shownManifest.candidate_set_sha256, closedRes.candidate_set_sha256);
+    assert.equal(run('undo', 'manifest-ok').changed, mItems.length);
+    assert.equal(run('show', 'manifest-ok').status, 'undone');
+    for (const { id } of mItems) assert.equal(item(id).state, 'draft');
+  });
+
+  check('legacy unmanifested close refuses --manifest repeat (never claims verified), while plain repeat stays idempotent', () => {
+    const legacyItems = edit(conn => [seed(conn), seed(conn)]);
+    const legacySnap = join(fixture, 'legacy-before-close.db');
+    const legacyManifestPath = join(fixture, 'legacy-manifest.json');
+    edit(conn => { assert.equal(conn.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy, 0); });
+    copyFileSync(file, legacySnap);
+    assert.equal(runCli(['manifest', '--db', legacySnap, '--out', legacyManifestPath]).status, 0);
+    // First close WITHOUT --manifest (legacy mode)
+    const closedLegacy = run('close', 'legacy-no-manifest');
+    assert.equal(closedLegacy.changed, legacyItems.length);
+    assert.equal('manifest_verified' in closedLegacy, false);
+    assert.equal('candidate_set_sha256' in run('show', 'legacy-no-manifest'), false);
+    // Repeating WITH --manifest (even with the exact pre-close manifest and same IDs!) MUST fail closed
+    const repeatWithManifest = runCli(['close', '--db', file, '--batch', 'legacy-no-manifest', '--manifest', legacyManifestPath]);
+    assert.notEqual(repeatWithManifest.status, 0);
+    assert.match(repeatWithManifest.stderr, /未绑定清单摘要/);
+    // Plain repeat without --manifest remains idempotent and does not claim manifest_verified
+    const plainRepeat = run('close', 'legacy-no-manifest');
+    assert.equal(plainRepeat.repeated, true);
+    assert.equal(plainRepeat.changed, 0);
+    assert.equal('manifest_verified' in plainRepeat, false);
+    assert.equal(run('undo', 'legacy-no-manifest').changed, legacyItems.length);
+  });
+
+  check('empty batch distinguishes manifested vs unmanifested repeat and verifies empty digest', () => {
+    // Undo above restored legacyItems as draft with batch-undo history (so they are no longer candidates); candidate set is now empty.
+    const emptySnap2 = join(fixture, 'empty-repeat-snap.db');
+    const emptyManifest2 = join(fixture, 'empty-repeat-manifest.json');
+    edit(conn => { assert.equal(conn.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy, 0); });
+    copyFileSync(file, emptySnap2);
+    assert.equal(runCli(['manifest', '--db', emptySnap2, '--out', emptyManifest2]).status, 0);
+    const parsedEmpty = JSON.parse(readFileSync(emptyManifest2, 'utf8'));
+    assert.equal(parsedEmpty.matched, 0);
+
+    // 1) Manifested empty batch: close -> idempotent repeat with same manifest -> show -> undo
+    const cEmpty = runCli(['close', '--db', file, '--batch', 'empty-manifested', '--manifest', emptyManifest2]);
+    assert.equal(cEmpty.status, 0, cEmpty.stderr);
+    const cEmptyRes = JSON.parse(cEmpty.stdout);
+    assert.equal(cEmptyRes.matched, 0);
+    assert.equal(cEmptyRes.manifest_verified, true);
+    assert.equal(cEmptyRes.candidate_set_sha256, parsedEmpty.candidate_set_sha256);
+    const rEmpty = runCli(['close', '--db', file, '--batch', 'empty-manifested', '--manifest', emptyManifest2]);
+    assert.equal(rEmpty.status, 0, rEmpty.stderr);
+    const rEmptyRes = JSON.parse(rEmpty.stdout);
+    assert.equal(rEmptyRes.repeated, true);
+    assert.equal(rEmptyRes.manifest_verified, true);
+    assert.equal(rEmptyRes.candidate_set_sha256, parsedEmpty.candidate_set_sha256);
+    assert.equal(run('show', 'empty-manifested').candidate_set_sha256, parsedEmpty.candidate_set_sha256);
+    assert.equal(run('undo', 'empty-manifested').changed, 0);
+
+    // 2) Unmanifested empty batch: plain repeat succeeds, --manifest repeat refuses
+    const cLegacyEmpty = run('close', 'empty-legacy');
+    assert.equal(cLegacyEmpty.matched, 0);
+    const rLegacyWithManifest = runCli(['close', '--db', file, '--batch', 'empty-legacy', '--manifest', emptyManifest2]);
+    assert.notEqual(rLegacyWithManifest.status, 0);
+    assert.match(rLegacyWithManifest.stderr, /未绑定清单摘要/);
+    assert.equal(run('close', 'empty-legacy').repeated, true);
+  });
+
+  check('cross-checks log manifest_sha256 for prior array-only entries_json and rejects forged hash or ledger/log mismatch', () => {
+    const compatItems = edit(conn => [seed(conn)]);
+    const compatSnap = join(fixture, 'compat-snap.db');
+    const compatManifestPath = join(fixture, 'compat-manifest.json');
+    edit(conn => { assert.equal(conn.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy, 0); });
+    copyFileSync(file, compatSnap);
+    assert.equal(runCli(['manifest', '--db', compatSnap, '--out', compatManifestPath]).status, 0);
+    const compatManifest = JSON.parse(readFileSync(compatManifestPath, 'utf8'));
+
+    // Simulate a batch written in the prior array-only entries_json format where manifest_sha256 lived only in work_item_log.detail
+    const cCompat = runCli(['close', '--db', file, '--batch', 'compat-log-digest', '--manifest', compatManifestPath]);
+    assert.equal(cCompat.status, 0, cCompat.stderr);
+    // Insert a second synthetic receipt in an isolated copy with plain array entries_json + log detail carrying manifest_sha256
+    const isolatedCopy = join(fixture, 'compat-isolated.db');
+    edit(conn => { assert.equal(conn.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy, 0); });
+    copyFileSync(file, isolatedCopy);
+    const idb = new DatabaseSync(isolatedCopy);
+    try {
+      const origRow = idb.prepare("SELECT entries_json,item_count,reason,at FROM work_item_closure_batches WHERE batch='compat-log-digest' AND action='close'").get();
+      const parsedObj = JSON.parse(origRow.entries_json);
+      // Drop triggers only in this isolated copy to simulate prior-format row and mismatched-digest row
+      idb.exec('DROP TRIGGER work_item_closure_batches_no_update');
+      idb.prepare("UPDATE work_item_closure_batches SET entries_json = ? WHERE batch='compat-log-digest' AND action='close'")
+        .run(JSON.stringify(parsedObj.entries));
+      idb.exec("CREATE TRIGGER work_item_closure_batches_no_update BEFORE UPDATE ON work_item_closure_batches BEGIN SELECT RAISE(ABORT, 'work_item_closure_batches 只增不改'); END;");
+      // Matching manifest succeeds via work_item_log cross-check
+      const okRep = updateAppDataClosure(idb, 'close', 'compat-log-digest', Date.now(), { manifest: compatManifest });
+      assert.equal(okRep.repeated, true);
+      assert.equal(okRep.manifest_verified, true);
+      assert.equal(okRep.candidate_set_sha256, compatManifest.candidate_set_sha256);
+      // Same ID with forged pre_close_hash fails via work_item_log cross-check
+      const badItems = [{ id: compatItems[0].id, pre_close_hash: 'e'.repeat(64) }];
+      const badManifest = { ...compatManifest, items: badItems, candidate_set_sha256: computeCandidateSetSha256(badItems) };
+      assert.throws(() => updateAppDataClosure(idb, 'close', 'compat-log-digest', Date.now(), { manifest: badManifest }), /不同清单指纹/);
+      // Ledger/log disagreement fails closed as unverifiable ledger
+      idb.exec('DROP TRIGGER work_item_closure_batches_no_update');
+      idb.prepare("UPDATE work_item_closure_batches SET entries_json = ? WHERE batch='compat-log-digest' AND action='close'")
+        .run(JSON.stringify({ entries: parsedObj.entries, manifest_sha256: 'a'.repeat(64) }));
+      idb.exec("CREATE TRIGGER work_item_closure_batches_no_update BEFORE UPDATE ON work_item_closure_batches BEGIN SELECT RAISE(ABORT, 'work_item_closure_batches 只增不改'); END;");
+      assert.throws(() => updateAppDataClosure(idb, 'close', 'compat-log-digest', Date.now(), { manifest: compatManifest }), /批次账本内容不可核验/);
+    } finally { idb.close(); }
+    assert.equal(run('undo', 'compat-log-digest').changed, compatItems.length);
+  });
+}
 console.log('work-item-app-data-closure-test: ' + checks + ' PASS');

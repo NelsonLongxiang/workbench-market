@@ -15,7 +15,9 @@ untrusted、人工或被拒的事实、派发事件、无可核来源以及其�
 
 ```sh
 node scripts/work-item-app-data-closure.mjs dry-run --db <冷备库绝对路径>
-node scripts/work-item-app-data-closure.mjs close --db <停写的目标库绝对路径> --batch <唯一批次号>
+node scripts/work-item-app-data-closure.mjs manifest --db <冷备库绝对路径> --out <收口清单绝对路径>
+node scripts/work-item-app-data-closure.mjs verify-manifest --db <停写后的目标库快照绝对路径> --manifest <收口清单绝对路径>
+node scripts/work-item-app-data-closure.mjs close --db <停写的目标库绝对路径> --batch <唯一批次号> --manifest <收口清单绝对路径>
 node scripts/work-item-app-data-closure.mjs show --db <目标库绝对路径> --batch <同一批次号>
 node scripts/work-item-app-data-closure.mjs undo --db <停写的目标库绝对路径> --batch <同一批次号>
 ```
@@ -27,8 +29,43 @@ dry-run/show 用 SQLite readOnly 打开，只读查询，不创建表。dry-run 
 1. **固定输入。** 由获准保管方交一致的离线只读副本及来源回执：捕获 UTC、目标身份、实际部署构件与迁移版本、主库及必要侧文件的完整清单、大小与 SHA256。dry-run 仅接受保管方确认完整的单文件快照：发现 `-wal`、`-shm` 或 `-journal` 即拒绝，工具不处理这些文件，也不能仅凭侧文件缺席证明快照完整。不得把有未合入 WAL 的主文件单独当完整快照。不打开在线库、不从默认路径选库、不为演练修库或做迁移。副本、工具版本、只读挂载或来源任一项无法确认，记 **NOT_RUN**。
 2. **先核实际 schema。** 对同一只读副本用 `sqlite_master`、`table_info`、`foreign_key_list` 和 `index_list` 等只读目录查询，逐项核验工具实际依赖的七张表：`work_items`、`work_item_log`、`workbench_events`、`workbench_event_log`、`work_item_attachments`、`work_item_requests`、`workbench_event_deliveries`。核对每张表存在，以及候选、历史、来源、关联查询用到的列名和类型齐全（含 `work_items.source_kind/state/event_id/source_ref` 和 `task_ids/open_asks/evidence/outputs/receipt_outcome/receipt_at/progress_summary/progress_at` 等活动元数据列）；同时确认 `work_item_log.rejected` 等被读取的列存在。任一表或列缺失、类型不符、查询失败或结果无法解读，记 **NOT_RUN** 并停止，不继续 dry-run。核验结果写入回执；不能用部署版本、迁移标签、CLI 退出 0 或输出形状代替。
 3. **仅运行上文的 dry-run。** schema 核验通过后，在隔离环境只读打开这份副本，记录输入清单指纹、工具源码提交、UTC、真实退出码、命中件数和跳过原因计数。工具以 SQLite immutable 模式避免生成侧文件，只有前后主文件 SHA256 一致、无侧文件才输出选集；这要求副本始终离线且不被替换。回执仍应独立记录前后主文件及侧文件的存在性和 SHA256；副本变化、退出非零或输出不完整时，保留失败记录，不能写成零命中。正式回执只出聚合，至多 20 个系统事项 ID 的样本只留在获准的内部核对材料中；不回传标题、提交人、业务正文或凭据。
-4. **复核判据。** 开发侧的合成对照须同时含正例（只通知草稿）和排除例（未验证备注、已派发、人工活动、来源或标记无法核实），用于证明选集谓词；它不是存量副本的件数证明。存量副本本身允许合法零命中，也允许某一类跳过计数缺席，不能为凑齐对照而放宽选集或补造数据。零命中只有在实际 schema 核验、输入及输出全部通过时才成立。输出的 `sample_ids` 是截断样本，不能证明完整选集；若后来请求有边界的变更，要有同一可信快照上的完整候选集合回执，不能把“件数相同”当“对象相同”。
-5. **到演练为止。** 现有 close 会在事务中重新选集，不接受外部预演的期望集合或指纹；预演不会锁定未来写入范围。后续若要执行，必须另走原生产审批，具名确认全写者停写、当窗冷备与可恢复性、目标库和工具版本一致、完整候选无漂移；否则 HOLD。演练不调用 close、undo 或任何在线入口，不建批次，不触发作业。
+4. **复核判据。** 开发侧的合成对照须同时含正例（只通知草稿）和排除例（未验证备注、已派发、人工活动、来源或标记无法核实），用于证明选集谓词；它不是存量副本的件数证明。存量副本本身允许合法零命中，也允许某一类跳过计数缺席，不能为凑齐对照而放宽选集或补造数据。零命中只有在实际 schema 核验、输入及输出全部通过时才成立。`dry-run` 输出的 `sample_ids` 是截断样本，不能证明完整选集；正式变更必须使用下文 `manifest` 生成同一可信快照上的完整候选清单与 `candidate_set_sha256` 回执，不能把“件数相同”当“对象相同”。
+5. **收口清单生成与漂移闸门（不动生产）。**
+   - 在保管方交付的离线只读单文件快照上执行：
+     ```sh
+     node scripts/work-item-app-data-closure.mjs manifest --db <冷备快照绝对路径> --out <收口清单绝对路径>
+     ```
+   - `manifest` 与 `dry-run` 复用同一条 `immutable=1` 只读打开、无侧文件校验、前后主文件 SHA256 一致性与七表 schema 闸门；若目标 `--out` 文件已存在则拒绝覆盖（`wx`），避免误改已冻结的审核清单。
+   - 清单文件（`version: "app-data-closure-manifest/1"`）仅包含：`snapshot`（主文件 `sha256` 与字节数）、`matched`、按系统事项 `id` 严格递增排列的完整 `{ id, pre_close_hash }[]`、`candidate_set_sha256`（完整选集与每件前态哈希的 SHA256）、`skipped_by_reason` 以及结构化两级回退方案 `rollback_plan`；不含任何事项标题、提交人、业务正文、内网地址或本地路径。
+   - 维护窗停写并再次核验时，先执行只读核对（或直接在 `close` 传入 `--manifest`）：
+     ```sh
+     node scripts/work-item-app-data-closure.mjs verify-manifest --db <停写快照绝对路径> --manifest <收口清单绝对路径>
+     node scripts/work-item-app-data-closure.mjs close --db <停写目标库绝对路径> --batch <唯一批次号> --manifest <收口清单绝对路径>
+     ```
+   - `verify-manifest` 会先核清单自身版本、排序、去重与 `candidate_set_sha256` 完整性，再对照离线库现算候选集与每件 `pre_close_hash`，精确报出 `added_ids`、`removed_ids`、`changed_ids`；只要有任何漂移即返回非零退出码。
+   - `close --manifest` 在同一个 `BEGIN` 事务内执行与 `verify-manifest` 相同的全量核验，只要候选集合新增、消失或任一件状态/来源哈希变化（即便件数恰好相同），整批拒绝并零写入。重复以同批次号重跑时，会核对原批次落账的对象集合与首次收口绑定的 `candidate_set_sha256` 摘要；若对象集合不一致、相同 ID 但前态指纹不同，或原批次首次收口未绑定清单摘要，均拒绝并零写入，不会将未核同的清单标为已验证。
+   - 未获原生产授权前，只做到离线副本的 `dry-run` / `manifest` / `verify-manifest` 为止，不执行 `close`、`undo` 或任何生产写入。
+
+## 两级回退方案
+
+执行收口前必须同时固化以下两级回退路径（清单 `rollback_plan` 字段同步携带）：
+
+1. **首选回退：同库只增整批撤销（`undo`）**
+   - 适用条件：收口批次内所有事项在收口后均未发生新事实、元数据修改或来源事件变化。
+   - 步骤：
+     1. 确认全部写者已停止，目标库无活跃写连接和未合入侧文件；
+     2. 运行 `show --db <目标库绝对路径> --batch <批次号>` 核对批次状态为 `closed` 且件数与清单一致；
+     3. 运行 `undo --db <停写目标库绝对路径> --batch <批次号>`，工具在事务内先全员校验每件仍为 `dropped`、最新日志为本次 `batch-close` 且 `closed_hash` 未变，再只增追加 `batch-undo`（`dropped -> draft`）与撤销回执；
+     4. 再次运行 `show` 确认状态变为 `undone`，并抽核事项与日志顺序后，经授权恢复写者。
+   - 原子性保证：只要任一件出现事后活动或指纹漂移，`undo` 整批拒绝且零写入，绝不做“部分恢复”。
+2. **兜底回退：当窗冷备整库回滚（`cold-backup-restore`）**
+   - 适用条件：首选 `undo` 因事后活动/漂移整批拒绝，或维护窗内出现宿主/文件异常无法继续时启用。
+   - 步骤：
+     1. 保持全部写者停止，禁止在未完成核验前启动服务；
+     2. 核对维护窗前冷备主文件的 SHA256 与清单 `snapshot.sha256` 及保管方回执一致；
+     3. 移走当前目标库及残留 `-wal` / `-shm` / `-journal` 侧文件，将冷备单文件原位恢复为目标库；
+     4. 对恢复后的单文件执行 `verify-manifest`（或 `dry-run`），确认候选集与 `candidate_set_sha256` 回到收口前一致状态；
+     5. 留存故障与恢复回执，经原生产授权确认后再恢复写者。
 
 开发侧用合成库覆盖正例与排除例；合成结果不是现存件数，也不是生产演练已完成。正文第 4 条的 SOP 运行和历史批次不进入此选集。反例提示：只有空 `work_items` 而缺历史、来源或关联表的残缺库，在未含 schema 闸门的旧工具中可能返回退出 0 和 `matched: 0`；新版会拒绝，旧输出不得采信。
 
