@@ -22,6 +22,16 @@ import { dataDir, type AppRow } from '../db.ts';
 import type { AppDataService } from '../services/app-data.ts';
 import { HttpError } from '../errors.ts';
 import { hasLoginCredential } from '../request-person.ts';
+import {
+  bindAppDataReadInstance,
+  evaluateAppDataReadScope,
+  type AppDataReadAction,
+  type AppDataReadAdapterDeps,
+  type AppDataReadMode,
+  type AppDataReadScope,
+} from '../app-data-read-scope.ts';
+
+export type { AppDataReadMode, AppDataReadScope } from '../app-data-read-scope.ts';
 
 /** 路径里的数据号、文件号（#955）：只收十进制正整数（不带前导零、符号、空白、小数点、指数和十六进制），别的写法当作没有这一行（调用方回 404） */
 export function rowIdParam(raw: unknown): number | null {
@@ -30,8 +40,6 @@ export function rowIdParam(raw: unknown): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
-/** 读台数据与附件的守卫模式：enforce 拒绝（缺省），warn 只告警计数（上线过渡） */
-export type AppDataReadMode = 'enforce' | 'warn';
 /** 启动时读一次 WM_APP_DATA_READ：没设或空是 enforce，别的值抛错（装配方拒绝启动） */
 export function appDataReadMode(raw: string | undefined): AppDataReadMode {
   const v = (raw ?? '').trim();
@@ -41,17 +49,7 @@ export function appDataReadMode(raw: string | undefined): AppDataReadMode {
 }
 
 /** 读守卫要用的判定，由装配方给（台令牌、管理员认定、本机命令行、登录门的查看凭证都在 index.ts / login-gate.ts） */
-export interface AppDataReadDeps {
-  mode: AppDataReadMode;
-  /** 带来的台令牌是不是这个台的（常量时间比较） */
-  appTokenOk: (slug: string, presented: string) => boolean;
-  /** 管理员：口令或管理员登录，且同源（会先做管理员认定） */
-  adminOk: (req: express.Request) => Promise<boolean>;
-  /** 本机命令行：回环直连、不带浏览器标记、没有反代头 */
-  cliOk: (req: express.Request) => boolean;
-  /** 登录门签给这个台的页面的查看凭证（只认下载） */
-  viewCapOk: (slug: string, cap: string) => boolean;
-}
+export type AppDataReadDeps = AppDataReadAdapterDeps;
 
 /** 告警模式的计数：按路由 × 调用方类别。不记正文、不记凭据 */
 const warnCounts = new Map<string, number>();
@@ -81,38 +79,39 @@ export interface AppDataDeps {
 export function registerAppDataRoutes(app: HttpService, deps: AppDataDeps): void {
   const { getApp, submitAppData, pageLimit, pageBeforeId, appFilesQuota, APP_FILES_MAX, upload, fixFileName, appFileStoreCore, adminGuard, bad, read } = deps;
 
-  /** 读守卫：先于查台。放行返回 true；拒绝时已回 403 */
-  async function readAllowed(req: express.Request, res: express.Response, route: string, download: boolean): Promise<boolean> {
-    const slug = String(req.params.slug ?? '');
-    const presented = req.headers['x-app-token'];
-    const token = typeof presented === 'string' ? presented.trim() : '';
-    if (token && read.appTokenOk(slug, token)) return true;
-    if (read.cliOk(req)) return true;
-    if (download && typeof req.query.wm_av === 'string' && read.viewCapOk(slug, req.query.wm_av)) return true;
-    if (await read.adminOk(req)) return true;
-    // 拒绝或告警：调用方类别只分这几种，不记凭据本身
-    const caller = token ? 'other-token' : req.headers['x-admin-token'] !== undefined ? 'admin-token-rejected' : hasLoginCredential(req) ? 'login-not-admin' : 'anonymous';
-    if (read.mode === 'warn') {
-      const key = `${route}|${caller}`;
-      const n = (warnCounts.get(key) ?? 0) + 1;
-      warnCounts.set(key, n);
-      if (n === 1 || n % 100 === 0) console.warn(JSON.stringify({ source: 'app-data-read', event: 'would-deny', route, caller, count: n, at: new Date().toISOString() }));
-      return true;
+  /** 读守卫（#266 D1 只读内部适配）：先于查台。放行返回只读 scope；拒绝时已回 403 */
+  async function readAllowed(req: express.Request, res: express.Response, route: string, action: AppDataReadAction, download: boolean): Promise<AppDataReadScope | null> {
+    const scope = await evaluateAppDataReadScope({ req, route, action, download, deps: read, hasLoginCredential, warnCounts });
+    if (!scope.guard.allowed) {
+      read.onReadScope?.(scope);
+      res.status(403).set('Cache-Control', 'no-store').json(READ_DENIED);
+      return null;
     }
-    res.status(403).set('Cache-Control', 'no-store').json(READ_DENIED);
-    return false;
+    return scope;
   }
+  /** 仅在原守卫放行后复用既有 getApp 查找：成功时关联稳定台实例，失败（如 404）保留 instance=null 并原样抛错 */
+  const resolveTargetApp = (slug: string, scope: AppDataReadScope): AppRow => {
+    try {
+      const a = getApp(slug);
+      read.onReadScope?.(bindAppDataReadInstance(scope, a));
+      return a;
+    } catch (e) {
+      read.onReadScope?.(scope);
+      throw e;
+    }
+  };
   /** 读路由：先过守卫再执行；处理函数里抛的错交给统一出口 */
   /** 台数据与附件的读：放不放行看台令牌（不是登录身份），401、403、200 都不拿来和统一判定比 */
   const APP_READ_DECIDES = '台数据与附件的读按台令牌或管理员判：带台令牌的匿名也能读，403 不是登录身份的结论';
   // 处理函数可以是异步的（台数据的接口都是异步的）：同步抛的、异步拒的都交给 next，和原来同步抛错走同一个错误处理
   type Handler = (req: express.Request, res: express.Response, next: express.NextFunction) => unknown;
+  type GuardedReadHandler = (req: express.Request, res: express.Response, scope: AppDataReadScope) => unknown;
   const run = (fn: Handler, req: express.Request, res: express.Response, next: express.NextFunction): void => {
     try { Promise.resolve(fn(req, res, next)).catch(next); } catch (e) { next(e); }
   };
   const aw = (fn: Handler): express.RequestHandler => (req, res, next) => run(fn, req, res, next);
-  const guardedRead = (route: string, download: boolean, fn: Handler): express.RequestHandler => (req, res, next) => {
-    readAllowed(req, res, route, download).then((ok) => { if (ok) run(fn, req, res, next); }, next);
+  const guardedRead = (route: string, action: AppDataReadAction, download: boolean, fn: GuardedReadHandler): express.RequestHandler => (req, res, next) => {
+    readAllowed(req, res, route, action, download).then((scope) => { if (scope) run((r, s) => fn(r, s, scope), req, res, next); }, next);
   };
   app.post('/api/apps/:slug/data', { action: 'app-data.submit', kind: 'write' }, aw(async (req, res) => {
     const a = getApp(req.params.slug, true);
@@ -130,8 +129,8 @@ export function registerAppDataRoutes(app: HttpService, deps: AppDataDeps): void
     res.status(out.status).json(out.body);
   }));
 
-  app.get('/api/apps/:slug/data', { action: 'app-data.list', kind: 'read', statusNotVerdict: APP_READ_DECIDES }, guardedRead('GET /api/apps/:slug/data', false, async (req, res) => {
-    const a = getApp(req.params.slug);
+  app.get('/api/apps/:slug/data', { action: 'app-data.list', kind: 'read', statusNotVerdict: APP_READ_DECIDES }, guardedRead('GET /api/apps/:slug/data', 'app-data.list', false, async (req, res, scope) => {
+    const a = resolveTargetApp(req.params.slug, scope);
     const limit = pageLimit(req.query.limit);
     const beforeId = pageBeforeId(req.query.before_id);
     const rows = beforeId > 0
@@ -163,8 +162,8 @@ export function registerAppDataRoutes(app: HttpService, deps: AppDataDeps): void
     }, req, res, next));
   }));
 
-  app.get('/api/apps/:slug/files', { action: 'app-data.files', kind: 'read', statusNotVerdict: APP_READ_DECIDES }, guardedRead('GET /api/apps/:slug/files', false, async (req, res) => {
-    const a = getApp(req.params.slug);
+  app.get('/api/apps/:slug/files', { action: 'app-data.files', kind: 'read', statusNotVerdict: APP_READ_DECIDES }, guardedRead('GET /api/apps/:slug/files', 'app-data.files', false, async (req, res, scope) => {
+    const a = resolveTargetApp(req.params.slug, scope);
     const limit = pageLimit(req.query.limit);
     const beforeId = pageBeforeId(req.query.before_id);
     const rows = beforeId > 0
@@ -217,8 +216,8 @@ export function registerAppDataRoutes(app: HttpService, deps: AppDataDeps): void
     res.json({ ok: true, id, deleted: 'soft' });
   }));
 
-  app.get('/api/apps/:slug/files/:id', { action: 'app-data.download', kind: 'read', statusNotVerdict: APP_READ_DECIDES }, guardedRead('GET /api/apps/:slug/files/:id', true, async (req, res) => {
-    const a = getApp(req.params.slug);
+  app.get('/api/apps/:slug/files/:id', { action: 'app-data.download', kind: 'read', statusNotVerdict: APP_READ_DECIDES }, guardedRead('GET /api/apps/:slug/files/:id', 'app-data.download', true, async (req, res, scope) => {
+    const a = resolveTargetApp(req.params.slug, scope);
     const id = rowIdParam(req.params.id); // #955：别的数字写法和不存在的号一样 404
     const row = id === null ? null : await svc<AppDataService>('appData').fileById(id, a.slug) as any;
     if (!row) throw new HttpError(404, `file not found: ${req.params.id}`);
