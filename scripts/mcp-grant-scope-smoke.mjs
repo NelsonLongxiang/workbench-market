@@ -82,7 +82,7 @@ try {
   ok('未知工具@台 400', r.status === 400 && String(r.body?.error).includes('未知工具名'), JSON.stringify(r.body));
   ok('非法保存不改动原授权', JSON.stringify(await grantsOf(s.id)) === JSON.stringify([`workbench_vars_set@${A}`, `workbench_vars_get@${A}`]));
   const tools = (await call('GET', '/api/mcp/tools', null, AT)).body ?? [];
-  ok('/api/mcp/tools 标出可按台授权的工具', tools.filter((t) => t.scopable).map((t) => t.name).sort().join() === 'app_data_list,app_data_submit,app_files_list,app_files_upload,app_sync,change_request_create,sop_publish,sop_run_finish,sop_run_sandbox,sop_run_start,sop_run_step_save,workbench_check,workbench_unregister,workbench_update,workbench_vars_get,workbench_vars_set');
+  ok('/api/mcp/tools 标出可按台授权的工具', tools.filter((t) => t.scopable).map((t) => t.name).sort().join() === 'app_data_list,app_data_submit,app_files_list,app_files_upload,app_sync,change_request_create,sop_publish,sop_run_finish,sop_run_get,sop_run_list,sop_run_sandbox,sop_run_start,sop_run_step_save,use_url,workbench_check,workbench_unregister,workbench_update,workbench_vars_get,workbench_vars_set');
 
   // ============ 台内可调、台外拒绝（MCP 与 REST） ============
   ok('tools/list 列出限定到台的工具', (await listNames(s.token)).includes('workbench_vars_set'));
@@ -422,12 +422,14 @@ try {
   const gSop = await newSession('agent-sop-all', ['sop_run_start']);
   const runBRes = await tool(gSop.token, 'sop_run_start', { slug: 'sync-sop-b', started_by: 'global-b' });
   const runB = runBRes.payload?.id;
-  ok('（准备）用全局会话为 SOP 台 B 创建对照 runB', Number.isInteger(runB), JSON.stringify(runBRes.payload ?? runBRes.text).slice(0, 140));
+  const capB = runBRes.payload?.read_capability;
+  ok('（准备）用全局会话为 SOP 台 B 创建对照 runB', Number.isInteger(runB) && typeof capB === 'string' && capB.length > 10, JSON.stringify(runBRes.payload ?? runBRes.text).slice(0, 140));
 
   // 6) sop_run_start@syncSopAId：本台 A 成功，越台 B 拒
   r = await tool(sopSess.token, 'sop_run_start', { slug: 'sync-sop-a', started_by: 'scoped-a' });
   const runA = r.payload?.id;
-  ok('sop_run_start@SOP台A：为本台 A 开 run 成功', !r.rpcError && !r.isError && Number.isInteger(runA), JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
+  const capA = r.payload?.read_capability;
+  ok('sop_run_start@SOP台A：为本台 A 开 run 成功', !r.rpcError && !r.isError && Number.isInteger(runA) && typeof capA === 'string' && capA.length > 10, JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
   r = await tool(sopSess.token, 'sop_run_start', { slug: 'sync-sop-b', started_by: 'deny-b' });
   const rStartRestB = await rest(sopSess.token, 'sop_run_start', { slug: 'sync-sop-b', started_by: 'deny-b' });
   ok('sop_run_start@SOP台A：越台为 B 开 run 被拒（MCP -32601 / REST 403）', r.rpcError?.code === -32601 && rStartRestB.status === 403, `${r.rpcError?.code} ${rStartRestB.status}`);
@@ -439,6 +441,127 @@ try {
   const rStepRestB = await rest(sopSess.token, 'sop_run_step_save', { run_id: runB, step_key: 's1', value: { evil: true } });
   const rStepBadId = await tool(sopSess.token, 'sop_run_step_save', { run_id: `0${runA}`, step_key: 's1', value: { x: 1 } });
   ok('sop_run_step_save@SOP台A：越台写 runB（MCP -32601 / REST 403）与非规范 run_id 均拒绝', r.rpcError?.code === -32601 && rStepRestB.status === 403 && rStepBadId.rpcError?.code === -32601, `${r.rpcError?.code} ${rStepRestB.status} ${rStepBadId.rpcError?.code}`);
+
+  // ============ 最后 3 个单台读类 MCP 工具按台授权（#452）：use_url / sop_run_list / sop_run_get（含 REST 附件镜像守卫） ============
+  // 10) use_url@A：本台 A 成功，越台 B / 非规范 id / 缺 id 拒绝（MCP + REST）+ 审计；全局 use_url 不变
+  const useSess = await newSession('agent-use-url-a', [`use_url@${A}`]);
+  r = await tool(useSess.token, 'use_url', { id: A });
+  ok('use_url@A：MCP 取台 A 入口成功', !r.rpcError && !r.isError && r.payload?.id === A && r.payload?.portal === `/go/${A}/`, JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
+  r = await tool(useSess.token, 'use_url', { id: B });
+  const rUseRestB = await rest(useSess.token, 'use_url', { id: B });
+  const rUseBadId = await tool(useSess.token, 'use_url', { id: `0${A}` });
+  const rUseNoId = await tool(useSess.token, 'use_url', {});
+  ok('use_url@A：越台 B（MCP -32601 / REST 403）、前导零 id、缺 id 均拒绝',
+    r.rpcError?.code === -32601 && rUseRestB.status === 403 && rUseBadId.rpcError?.code === -32601 && rUseNoId.rpcError?.code === -32601,
+    `${r.rpcError?.code}/${rUseRestB.status}/${rUseBadId.rpcError?.code}/${rUseNoId.rpcError?.code}`,
+  );
+  ok('审计记下 use_url 台外拒绝（MCP ≥3、REST 1）', (await toolDenials('use_url', 'mcp')) >= 3 && (await toolDenials('use_url', 'rest')) === 1, `${await toolDenials('use_url', 'mcp')} ${await toolDenials('use_url', 'rest')}`);
+  const gUse = await newSession('agent-use-url-all', ['use_url']);
+  r = await tool(gUse.token, 'use_url', { id: B });
+  ok('全局 use_url：照旧可取任意台入口', !r.rpcError && !r.isError && r.payload?.id === B, JSON.stringify(r.rpcError ?? r.text).slice(0, 140));
+
+  // 11) sop_run_list@syncSopAId：传 slug=sync-sop-a 成功，省 slug / 越台 B / 非规范 slug / 自产台 slug 均拒绝；全局省略 slug 不变
+  const sopReadSess = await newSession('agent-sop-read-a', [`sop_run_list@${syncSopAId}`, `sop_run_get@${syncSopAId}`]);
+  r = await tool(sopReadSess.token, 'sop_run_list', { slug: 'sync-sop-a' });
+  ok('sop_run_list@SOP台A：传本台 slug 成功且仅含本台 run',
+    !r.rpcError && !r.isError && Array.isArray(r.payload) && r.payload.some((x) => x.id === runA) && r.payload.every((x) => x.sop_slug === 'sync-sop-a'),
+    JSON.stringify(r.rpcError ?? r.text).slice(0, 160),
+  );
+  const rListNoSlugMcp = await tool(sopReadSess.token, 'sop_run_list', {});
+  const rListNoSlugRest = await rest(sopReadSess.token, 'sop_run_list', {});
+  const rListBMcp = await tool(sopReadSess.token, 'sop_run_list', { slug: 'sync-sop-b' });
+  const rListBRest = await rest(sopReadSess.token, 'sop_run_list', { slug: 'sync-sop-b' });
+  const rListBadSlug = await tool(sopReadSess.token, 'sop_run_list', { slug: 'SYNC-SOP-A' });
+  const rListAppSlug = await tool(sopReadSess.token, 'sop_run_list', { slug: 'sync-app-a' });
+  ok('sop_run_list@SOP台A：省 slug、越台 B（MCP -32601 / REST 403）、非规范 slug、自产台 slug 均拒绝',
+    rListNoSlugMcp.rpcError?.code === -32601 && rListNoSlugRest.status === 403 &&
+    rListBMcp.rpcError?.code === -32601 && rListBRest.status === 403 &&
+    rListBadSlug.rpcError?.code === -32601 && rListAppSlug.rpcError?.code === -32601,
+    `${rListNoSlugMcp.rpcError?.code}/${rListNoSlugRest.status}/${rListBMcp.rpcError?.code}/${rListBRest.status}/${rListBadSlug.rpcError?.code}/${rListAppSlug.rpcError?.code}`,
+  );
+  ok('审计记下 sop_run_list 台外拒绝（MCP ≥4、REST ≥2）', (await toolDenials('sop_run_list', 'mcp')) >= 4 && (await toolDenials('sop_run_list', 'rest')) >= 2, `${await toolDenials('sop_run_list', 'mcp')} ${await toolDenials('sop_run_list', 'rest')}`);
+  const gSopRead = await newSession('agent-sop-read-all', ['sop_run_list', 'sop_run_get']);
+  r = await tool(gSopRead.token, 'sop_run_list', {});
+  ok('全局 sop_run_list：省略 slug 照旧可列所有 SOP 台的 run',
+    !r.rpcError && !r.isError && Array.isArray(r.payload) && r.payload.some((x) => x.id === runA) && r.payload.some((x) => x.id === runB),
+    JSON.stringify(r.rpcError ?? r.text).slice(0, 160),
+  );
+
+  // 12) sop_run_get@syncSopAId：覆盖 MCP + REST /sop/runs/:id + REST /sop/runs/:id/files(/:fileId)，且不放松 #309 run 级读授权
+  const uploadRunFile = async (runId, name, text) => {
+    const fd = new FormData();
+    fd.append('file', new Blob([text], { type: 'text/plain' }), name);
+    const resp = await fetch(`${BASE}/api/sop/runs/${runId}/files`, { method: 'POST', headers: AT, body: fd });
+    const body = await resp.json();
+    if (resp.status !== 201 && resp.status !== 200) throw new Error(`上传 SOP 附件失败 ${resp.status} ${JSON.stringify(body)}`);
+    return body;
+  };
+  const fileA = await uploadRunFile(runA, 'a-delivery.txt', 'run-a-secret-file');
+  const fileB = await uploadRunFile(runB, 'b-delivery.txt', 'run-b-secret-file');
+  ok('（准备）为 runA 与 runB 各上传一份附件', Number.isInteger(fileA?.id) && Number.isInteger(fileB?.id), `${fileA?.id} ${fileB?.id}`);
+
+  // 12a) 本台 runA：未带 read_capability 时仍受 #309 约束（只回元数据、附件 403）；带 capA 时返回完整数据与附件
+  r = await tool(sopReadSess.token, 'sop_run_get', { run_id: runA });
+  const rRunARestMeta = await call('GET', `/api/mcp-rest/sop/runs/${runA}`, null, { Authorization: `Bearer ${sopReadSess.token}` });
+  const rRunAFilesNoCap = await call('GET', `/api/mcp-rest/sop/runs/${runA}/files`, null, { Authorization: `Bearer ${sopReadSess.token}` });
+  const rRunAFileNoCap = await fetch(`${BASE}/api/mcp-rest/sop/runs/${runA}/files/${fileA.id}`, { headers: { Authorization: `Bearer ${sopReadSess.token}` } });
+  ok('sop_run_get@SOP台A：本台 runA 无读能力时仍受 #309 约束（仅元数据无 data，附件列/下 403）',
+    !r.rpcError && !r.isError && r.payload?.id === runA && r.payload?.data === undefined &&
+    rRunARestMeta.status === 200 && rRunARestMeta.body?.data === undefined &&
+    rRunAFilesNoCap.status === 403 && rRunAFileNoCap.status === 403,
+    `${r.payload?.id}/${typeof r.payload?.data} ${rRunARestMeta.status}/${rRunAFilesNoCap.status}/${rRunAFileNoCap.status}`,
+  );
+  r = await tool(sopReadSess.token, 'sop_run_get', { run_id: runA, read_capability: capA });
+  const rRunARestFull = await call('GET', `/api/mcp-rest/sop/runs/${runA}`, null, { Authorization: `Bearer ${sopReadSess.token}`, 'X-Run-Read-Capability': capA });
+  const rRunAFilesCap = await call('GET', `/api/mcp-rest/sop/runs/${runA}/files`, null, { Authorization: `Bearer ${sopReadSess.token}`, 'X-Run-Read-Capability': capA });
+  const rRunAFileCap = await fetch(`${BASE}/api/mcp-rest/sop/runs/${runA}/files/${fileA.id}`, { headers: { Authorization: `Bearer ${sopReadSess.token}`, 'X-Run-Read-Capability': capA } });
+  const rRunAFileBody = await rRunAFileCap.text();
+  ok('sop_run_get@SOP台A：本台 runA 带 read_capability 时 MCP/REST 数据与附件列/下均成功',
+    !r.rpcError && !r.isError && r.payload?.data?.s1?.ok === true &&
+    rRunARestFull.status === 200 && rRunARestFull.body?.data?.s1?.ok === true &&
+    rRunAFilesCap.status === 200 && rRunAFilesCap.body?.items?.some((it) => it.id === fileA.id) &&
+    rRunAFileCap.status === 200 && rRunAFileBody === 'run-a-secret-file',
+    `${r.payload?.data?.s1?.ok} ${rRunARestFull.status}/${rRunAFilesCap.status}/${rRunAFileCap.status}`,
+  );
+
+  // 12b) 越台 runB：即使同时持有 runB 的 read_capability 且给该会话加了 runB 的 run grant，全部入口仍按越台拒绝（含 REST 附件与不存在 run 同 403 零存在性泄露）
+  await call('PUT', `/api/sop/runs/${runB}/read-grants`, { subject: 'mcp:agent-sop-read-a' }, AT);
+  const rGetBMcp = await tool(sopReadSess.token, 'sop_run_get', { run_id: runB, read_capability: capB });
+  const rGetBToolRest = await rest(sopReadSess.token, 'sop_run_get', { run_id: runB, read_capability: capB });
+  const rGetBRest = await call('GET', `/api/mcp-rest/sop/runs/${runB}`, null, { Authorization: `Bearer ${sopReadSess.token}`, 'X-Run-Read-Capability': capB });
+  const rGetBFiles = await call('GET', `/api/mcp-rest/sop/runs/${runB}/files`, null, { Authorization: `Bearer ${sopReadSess.token}`, 'X-Run-Read-Capability': capB });
+  const rGetBFileDl = await fetch(`${BASE}/api/mcp-rest/sop/runs/${runB}/files/${fileB.id}`, { headers: { Authorization: `Bearer ${sopReadSess.token}`, 'X-Run-Read-Capability': capB } });
+  const rGetMissingFiles = await call('GET', '/api/mcp-rest/sop/runs/999999/files', null, { Authorization: `Bearer ${sopReadSess.token}` });
+  const rGetMissingFileDl = await fetch(`${BASE}/api/mcp-rest/sop/runs/999999/files/1`, { headers: { Authorization: `Bearer ${sopReadSess.token}` } });
+  const rGetBadRunId = await tool(sopReadSess.token, 'sop_run_get', { run_id: `0${runA}`, read_capability: capA });
+  ok('sop_run_get@SOP台A：越台 runB（即便持 capB 与 run grant）全入口拒（MCP -32601 / REST run+files+download 403）且不存在 run 同 403 无存在性泄露',
+    rGetBMcp.rpcError?.code === -32601 && rGetBToolRest.status === 403 && rGetBRest.status === 403 &&
+    rGetBFiles.status === 403 && rGetBFileDl.status === 403 &&
+    rGetMissingFiles.status === 403 && rGetMissingFileDl.status === 403 &&
+    rGetBadRunId.rpcError?.code === -32601,
+    `${rGetBMcp.rpcError?.code}/${rGetBToolRest.status}/${rGetBRest.status}/${rGetBFiles.status}/${rGetBFileDl.status}/${rGetMissingFiles.status}/${rGetMissingFileDl.status}/${rGetBadRunId.rpcError?.code}`,
+  );
+  ok('审计记下 sop_run_get 台外拒绝（MCP ≥2、REST ≥6）', (await toolDenials('sop_run_get', 'mcp')) >= 2 && (await toolDenials('sop_run_get', 'rest')) >= 6, `${await toolDenials('sop_run_get', 'mcp')} ${await toolDenials('sop_run_get', 'rest')}`);
+
+  // 对照：全局 sop_run_get 仍可下载 runB 附件，且不存在 run 仍回 404
+  const rGlobalBFile = await fetch(`${BASE}/api/mcp-rest/sop/runs/${runB}/files/${fileB.id}`, { headers: { Authorization: `Bearer ${gSopRead.token}`, 'X-Run-Read-Capability': capB } });
+  const rGlobalMissingFiles = await call('GET', '/api/mcp-rest/sop/runs/999999/files', null, { Authorization: `Bearer ${gSopRead.token}` });
+  ok('全局 sop_run_get：照旧可下任意 SOP run 附件且不存在 run 仍 404',
+    rGlobalBFile.status === 200 && (await rGlobalBFile.text()) === 'run-b-secret-file' && rGlobalMissingFiles.status === 404,
+    `${rGlobalBFile.status}/${rGlobalMissingFiles.status}`,
+  );
+
+  // access_request 申请 sop_run_get@sync-sop-b / sop_run_list@sync-sop-b 并批准后立即生效
+  r = await tool(sopReadSess.token, 'access_request', { tools: ['sop_run_get@sync-sop-b', 'sop_run_list@sync-sop-b'], reason: '读 SOP 台 B 执行记录' });
+  ok('access_request 支持 sop_run_get/list@<slug> 并规范化为台号',
+    !r.isError && JSON.stringify(r.payload?.request?.tools) === JSON.stringify([`sop_run_get@${syncSopBId}`, `sop_run_list@${syncSopBId}`]),
+    r.text.slice(0, 160),
+  );
+  const sopReadReqId = r.payload?.request?.id;
+  r = await call('POST', `/api/mcp/access-requests/${sopReadReqId}/approve`, { note: '同意读 SOP 台 B' }, AT);
+  ok('批准 sop_run_get/list@SOP台B 后并入授权', r.status === 200 && r.body?.grants?.includes(`sop_run_get@${syncSopBId}`) && r.body?.grants?.includes(`sop_run_list@${syncSopBId}`), JSON.stringify(r.body).slice(0, 200));
+  const rAfterApproveFileB = await fetch(`${BASE}/api/mcp-rest/sop/runs/${runB}/files/${fileB.id}`, { headers: { Authorization: `Bearer ${sopReadSess.token}`, 'X-Run-Read-Capability': capB } });
+  ok('批准后可经 REST 下载 runB 附件', rAfterApproveFileB.status === 200 && (await rAfterApproveFileB.text()) === 'run-b-secret-file', `status=${rAfterApproveFileB.status}`);
 
   // 8) sop_run_sandbox@syncSopAId：越台 runB 拒，本台 runA 过授权门
   r = await tool(sopSess.token, 'sop_run_sandbox', { run_id: runB, script: 'console.log(1)' });

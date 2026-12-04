@@ -597,9 +597,11 @@ export async function decideBenchMcp(bench: string, id: number, approve: boolean
     return { status: r.status, body };
   } catch { return { status: 0, body: null }; }
 }
-/** #1015 数据集退役与恢复页：在用清单、已退役清单、预检、确认。预检和确认都是 POST，返回状态码和应答体；断网当状态码 0 */
+/** #1015 数据集退役与恢复页：在用清单、已退役清单、按操作号查历史回执、预检、确认。预检和确认都是 POST，返回状态码和应答体；断网当状态码 0 */
 export const getBenchDatasets = (bench: string) => benchViewsGet(`/api/bench-views/${encodeURIComponent(bench)}/datasets`);
 export const getRetiredDatasets = (bench: string) => benchViewsGet(`/api/bench-views/${encodeURIComponent(bench)}/retired-datasets`);
+export const getDatasetOperationReceipt = (bench: string, operationId: string, signal?: AbortSignal) =>
+  benchViewsGet(`/api/bench-views/${encodeURIComponent(bench)}/dataset-operations/${encodeURIComponent(operationId)}`, signal);
 export async function datasetLifecyclePost(bench: string, name: string, action: 'retire' | 'restore', step: 'precheck' | 'confirm', body?: { ticket: string; confirm_name: string; reason: string; operation_id: string }): Promise<{ status: number; body: unknown }> {
   const path = `/api/bench-views/${encodeURIComponent(bench)}/datasets/${encodeURIComponent(name)}/${action}${step === 'precheck' ? '/precheck' : ''}`;
   try {

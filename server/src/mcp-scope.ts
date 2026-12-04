@@ -13,6 +13,7 @@ export const MCP_SCOPED_TOOLS: ReadonlySet<string> = new Set([
   'workbench_check',
   'workbench_update',
   'workbench_unregister',
+  'use_url',
   'app_data_list',
   'app_files_list',
   'app_data_submit',
@@ -22,6 +23,8 @@ export const MCP_SCOPED_TOOLS: ReadonlySet<string> = new Set([
   'sop_publish',
   'sop_run_start',
   'sop_run_step_save',
+  'sop_run_get',
+  'sop_run_list',
   'sop_run_sandbox',
   'sop_run_finish',
 ]);
@@ -36,6 +39,7 @@ export const MCP_APP_SCOPED_TOOLS: ReadonlySet<string> = new Set([
   'change_request_create',
   'sop_publish',
   'sop_run_start',
+  'sop_run_list',
 ]);
 
 /** Slug-scoped tools that govern both self-built apps (`/apps/<slug>/`) and SOP workbenches (`/sop/<slug>/`). */
@@ -48,11 +52,13 @@ export const MCP_SOP_COMPAT_SCOPED_TOOLS: ReadonlySet<string> = new Set([
 export const MCP_SOP_ONLY_SCOPED_TOOLS: ReadonlySet<string> = new Set([
   'sop_publish',
   'sop_run_start',
+  'sop_run_list',
 ]);
 
 /** Scoped tools whose target SOP workbench is resolved via `args.run_id` -> `sop_runs.sop_slug` -> `/sop/<slug>/`. */
 export const MCP_SOP_RUN_SCOPED_TOOLS: ReadonlySet<string> = new Set([
   'sop_run_step_save',
+  'sop_run_get',
   'sop_run_sandbox',
   'sop_run_finish',
 ]);

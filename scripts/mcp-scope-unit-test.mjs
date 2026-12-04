@@ -33,9 +33,12 @@ const EXPECTED_SCOPED = [
   'change_request_create',
   'sop_publish',
   'sop_run_finish',
+  'sop_run_get',
+  'sop_run_list',
   'sop_run_sandbox',
   'sop_run_start',
   'sop_run_step_save',
+  'use_url',
   'workbench_check',
   'workbench_unregister',
   'workbench_update',
@@ -92,11 +95,13 @@ ok('app_files_upload resolves /apps/<slug>/ card', resolveScopedAppCardId('app_f
 ok('app_files_upload does NOT resolve /sop/<slug>/ card', resolveScopedAppCardId('app_files_upload', 'sop-a', lookup) === null);
 ok('app_sync resolves /apps/<slug>/ card', resolveScopedAppCardId('app_sync', 'app-a', lookup) === 11);
 ok('app_sync also resolves /sop/<slug>/ card', resolveScopedAppCardId('app_sync', 'sop-a', lookup) === 22);
-ok('sop_publish and sop_run_start resolve /sop/<slug>/ ONLY (not /apps/<slug>/)',
+ok('sop_publish, sop_run_start, and sop_run_list resolve /sop/<slug>/ ONLY (not /apps/<slug>/)',
   resolveScopedAppCardId('sop_publish', 'sop-a', lookup) === 22 &&
   resolveScopedAppCardId('sop_publish', 'app-a', lookup) === null &&
   resolveScopedAppCardId('sop_run_start', 'sop-a', lookup) === 22 &&
-  resolveScopedAppCardId('sop_run_start', 'app-a', lookup) === null,
+  resolveScopedAppCardId('sop_run_start', 'app-a', lookup) === null &&
+  resolveScopedAppCardId('sop_run_list', 'sop-a', lookup) === 22 &&
+  resolveScopedAppCardId('sop_run_list', 'app-a', lookup) === null,
 );
 ok('non-canonical slug fails closed even when lowercase card exists',
   resolveScopedAppCardId('app_sync', 'APP-A', lookup) === null &&
@@ -156,14 +161,31 @@ ok('change_request_create resolves kind=app (app or sop) and rejects kind=skill 
   resolveScopedTarget('change_request_create', { kind: 'APP', op: 'delete', slug: 'app-a' }, deps) === null &&
   resolveScopedTarget('change_request_create', { kind: 'app', op: 'delete', slug: ' app-a ' }, deps) === null,
 );
-ok('sop_publish and sop_run_start resolve /sop/<slug>/ and reject /apps/<slug>/ or non-canonical slug',
+ok('sop_publish, sop_run_start, and sop_run_list resolve /sop/<slug>/ and reject /apps/<slug>/, omitted, or non-canonical slug',
   resolveScopedTarget('sop_publish', { slug: 'sop-a' }, deps) === 22 &&
   resolveScopedTarget('sop_publish', { slug: 'app-a' }, deps) === null &&
   resolveScopedTarget('sop_run_start', { slug: 'sop-a' }, deps) === 22 &&
   resolveScopedTarget('sop_run_start', { slug: 'app-a' }, deps) === null &&
-  resolveScopedTarget('sop_run_start', { slug: ' sop-a ' }, deps) === null,
+  resolveScopedTarget('sop_run_start', { slug: ' sop-a ' }, deps) === null &&
+  resolveScopedTarget('sop_run_list', { slug: 'sop-a' }, deps) === 22 &&
+  resolveScopedTarget('sop_run_list', { slug: 'sop-a', status: 'running', limit: 10 }, deps) === 22 &&
+  resolveScopedTarget('sop_run_list', {}, deps) === null &&
+  resolveScopedTarget('sop_run_list', { slug: '' }, deps) === null &&
+  resolveScopedTarget('sop_run_list', { slug: 'app-a' }, deps) === null &&
+  resolveScopedTarget('sop_run_list', { slug: 'SOP-A' }, deps) === null &&
+  resolveScopedTarget('sop_run_list', { slug: ' sop-a ' }, deps) === null,
 );
-for (const runTool of ['sop_run_step_save', 'sop_run_sandbox', 'sop_run_finish']) {
+ok('use_url resolves valid id and rejects malformed/missing/non-positive id',
+  resolveScopedTarget('use_url', { id: 7 }, deps) === 7 &&
+  resolveScopedTarget('use_url', { id: '7' }, deps) === 7 &&
+  resolveScopedTarget('use_url', { id: 0 }, deps) === null &&
+  resolveScopedTarget('use_url', { id: -1 }, deps) === null &&
+  resolveScopedTarget('use_url', { id: '07' }, deps) === null &&
+  resolveScopedTarget('use_url', { id: '0x7' }, deps) === null &&
+  resolveScopedTarget('use_url', { id: ' 7 ' }, deps) === null &&
+  resolveScopedTarget('use_url', {}, deps) === null,
+);
+for (const runTool of ['sop_run_step_save', 'sop_run_get', 'sop_run_sandbox', 'sop_run_finish']) {
   ok(`${runTool} resolves run_id via sop_slug card and fails closed on other/missing/malformed run_id or non-canonical sop_slug`,
     resolveScopedTarget(runTool, { run_id: 101 }, deps) === 22 &&
     resolveScopedTarget(runTool, { run_id: 102 }, deps) === 33 &&
@@ -180,7 +202,7 @@ for (const runTool of ['sop_run_step_save', 'sop_run_sandbox', 'sop_run_finish']
 ok('unscoped tools return null fail-closed',
   resolveScopedTarget('workbench_register', { id: 7 }, deps) === null &&
   resolveScopedTarget('skill_publish', { slug: 'app-a' }, deps) === null &&
-  resolveScopedTarget('use_url', { id: 7 }, deps) === null,
+  resolveScopedTarget('workbench_list', { id: 7 }, deps) === null,
 );
 
 // 6. #474 ygl-trees read tool scoped grant helpers
