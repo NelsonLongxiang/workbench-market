@@ -10,7 +10,13 @@ import { instanceStartError, startWithEnvironmentRetry } from './lib/self-probe-
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { APP_DATA_CLOSE_REASON, APP_DATA_CLOSURE_SOURCE, previewAppDataClosure, updateAppDataClosure } from '../server/src/services/work-item-app-data-closure.ts';
+import {
+  APP_DATA_CLOSE_REASON,
+  APP_DATA_CLOSURE_SOURCE,
+  APP_DATA_MANIFEST_VERSION,
+  previewAppDataClosure,
+  updateAppDataClosure,
+} from '../server/src/services/work-item-app-data-closure.ts';
 
 const task = resolve('tmp/work-item-app-data-closure-test');
 mkdirSync(task, { recursive: true });
@@ -83,6 +89,71 @@ function testDryRun() {
   }
   run(join(dir, 'missing.db'), '无法读取或核验离线副本');
   console.log('PASS side files and absent inputs fail closed without creating or changing files');
+
+  // Manifest >20 items, immutable bytes, zero content/path leak, wx no-overwrite, and same-count drift detection.
+  const manyRows = Array.from({ length: 25 }, (_, i) => {
+    const k = String(i + 1).padStart(2, '0');
+    return `INSERT INTO work_items (id, source_kind, state, event_id, source_ref, title) VALUES ('wi_${k}','app-data','draft',${i + 1},'ev_${k}','PRIVATE_TITLE_${k}');
+      INSERT INTO workbench_events (id,event_id,source,dispatch,data_sha256,routed) VALUES (${i + 1},'ev_${k}','app-data',0,'${'a'.repeat(64)}','default');
+      INSERT INTO work_item_log VALUES ('wi_${k}',1,'create','workbench-events','c_${k}','draft','draft','{}','');
+      INSERT INTO work_item_log VALUES ('wi_${k}',2,'note','workbench-events','n_${k}','draft','draft','{"note":"undispatched"}','');`;
+  }).join('\n');
+  const large = fixture('manifest-25', 'PRAGMA journal_mode=WAL; ' + ddl + '\n' + manyRows);
+  const hashLarge = () => ['', '-wal', '-shm', '-journal'].map(s => existsSync(large + s)
+    ? createHash('sha256').update(readFileSync(large + s)).digest('hex') : null);
+  const largeBefore = hashLarge();
+  const dryLarge = run(large);
+  assert.equal(dryLarge.matched, 25);
+  assert.equal(dryLarge.sample_ids.length, 20, 'dry-run keeps 20-item sample cap');
+  const manifestFile = join(dir, 'closure-manifest.json');
+  const mOut = spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs', 'manifest', '--db', large, '--out', manifestFile], { encoding: 'utf8' });
+  assert.equal(mOut.status, 0, mOut.stderr);
+  assert.deepEqual(hashLarge(), largeBefore, 'manifest generation must not mutate snapshot or create sidecars');
+  const summary = JSON.parse(mOut.stdout);
+  assert.equal(summary.out_written, true);
+  assert.equal(summary.matched, 25);
+  assert.ok(!mOut.stdout.includes(large) && !mOut.stdout.includes(manifestFile), 'stdout summary must not leak local paths');
+  const manifestRaw = readFileSync(manifestFile, 'utf8');
+  assert.ok(!manifestRaw.includes('PRIVATE_TITLE') && !manifestRaw.includes(large), 'manifest must not leak titles or local paths');
+  const manifest = JSON.parse(manifestRaw);
+  assert.equal(manifest.version, APP_DATA_MANIFEST_VERSION);
+  assert.equal(manifest.items.length, 25, 'manifest captures complete candidate set (>20)');
+  assert.equal(manifest.snapshot.sha256, largeBefore[0]);
+  assert.equal(manifest.rollback_plan.primary.kind, 'append-only-undo');
+  assert.equal(manifest.rollback_plan.fallback.kind, 'cold-backup-restore');
+  // Refusing to overwrite an existing frozen manifest file
+  const overwriteOut = spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs', 'manifest', '--db', large, '--out', manifestFile], { encoding: 'utf8' });
+  assert.notEqual(overwriteOut.status, 0, 'manifest --out must refuse overwriting an existing file');
+  // verify-manifest exact match
+  const vOk = spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs', 'verify-manifest', '--db', large, '--manifest', manifestFile], { encoding: 'utf8' });
+  assert.equal(vOk.status, 0, vOk.stderr);
+  assert.equal(JSON.parse(vOk.stdout).ok, true);
+  assert.deepEqual(hashLarge(), largeBefore);
+  // Tampered manifest fails closed
+  const tamperedFile = join(dir, 'tampered-manifest.json');
+  writeFileSync(tamperedFile, JSON.stringify({ ...manifest, items: manifest.items.slice(0, 24), matched: 24 }));
+  const vTamper = spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs', 'verify-manifest', '--db', large, '--manifest', tamperedFile], { encoding: 'utf8' });
+  assert.notEqual(vTamper.status, 0);
+  // Same count (25), mutated item state (title changed) -> drift caught via pre_close_hash
+  const driftedSameCount = join(dir, 'drifted-same-count.db');
+  copyFileSync(large, driftedSameCount);
+  {
+    const conn = new DatabaseSync(driftedSameCount);
+    try {
+      conn.prepare("UPDATE work_items SET title = 'MUTATED_TITLE' WHERE id = 'wi_05'").run();
+      conn.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+    } finally { conn.close(); }
+  }
+  const vDrift = spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs', 'verify-manifest', '--db', driftedSameCount, '--manifest', manifestFile], { encoding: 'utf8' });
+  assert.notEqual(vDrift.status, 0);
+  const driftReport = JSON.parse(vDrift.stdout);
+  assert.equal(driftReport.ok, false);
+  assert.equal(driftReport.expected_matched, 25);
+  assert.equal(driftReport.live_matched, 25);
+  assert.deepEqual(driftReport.changed_ids, ['wi_05']);
+  assert.deepEqual(driftReport.added_ids, []);
+  assert.deepEqual(driftReport.removed_ids, []);
+  console.log('PASS manifest captures >20 items immutably without leaks, refuses overwrite, and verify-manifest catches same-count drift');
 }
 
 testDryRun();
@@ -289,4 +360,68 @@ check('a second-member write failure rolls back the entire close and receipt', (
   assert.deepEqual(rows('work_items'),beforeItems); assert.deepEqual(rows('work_item_log'),beforeLogs); assert.deepEqual(rows('work_item_closure_batches'),beforeBatches);
   edit(conn => conn.exec('DROP TRIGGER synthetic_fail_second_close'));
 });
+
+// Full real-schema manifest -> verify-manifest -> close --manifest (drift refusal + match) -> show -> undo round-trip.
+{
+  const runCli = (args) => spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs', ...args], { encoding: 'utf8' });
+  const snapForManifest = join(fixture, 'manifest-roundtrip-snapshot.db');
+  const mPath = join(fixture, 'real-schema-manifest.json');
+  const mItems = rollback;
+  edit(conn => {
+    const cp = conn.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+    assert.equal(cp.busy, 0);
+  });
+  copyFileSync(file, snapForManifest);
+
+  check('real-schema manifest + verify-manifest succeeds on checkpointed snapshot', () => {
+    const mOut = runCli(['manifest', '--db', snapForManifest, '--out', mPath]);
+    assert.equal(mOut.status, 0, mOut.stderr);
+    const parsed = JSON.parse(readFileSync(mPath, 'utf8'));
+    assert.equal(parsed.matched, mItems.length);
+    assert.deepEqual(parsed.items.map(r => r.id), mItems.map(r => r.id).sort());
+    const vOut = runCli(['verify-manifest', '--db', snapForManifest, '--manifest', mPath]);
+    assert.equal(vOut.status, 0, vOut.stderr);
+    assert.equal(JSON.parse(vOut.stdout).ok, true);
+  });
+
+  check('close --manifest refuses same-count drifted candidate set with zero writes', () => {
+    // Mutate one item title without changing candidate count -> pre_close_hash drifts
+    edit(conn => conn.prepare("UPDATE work_items SET title = 'DRIFTED_BEFORE_CLOSE' WHERE id = ?").run(mItems[0].id));
+    const beforeItems = rows('work_items'), beforeLogs = rows('work_item_log'), beforeBatches = rows('work_item_closure_batches');
+    const cOut = runCli(['close', '--db', file, '--batch', 'manifest-drift', '--manifest', mPath]);
+    assert.notEqual(cOut.status, 0);
+    assert.match(cOut.stderr, /漂移/);
+    assert.deepEqual(rows('work_items'), beforeItems);
+    assert.deepEqual(rows('work_item_log'), beforeLogs);
+    assert.deepEqual(rows('work_item_closure_batches'), beforeBatches);
+    // Restore original title so we can generate a fresh matching manifest and execute the full round-trip
+    edit(conn => conn.prepare("UPDATE work_items SET title = 'FORBIDDEN TITLE' WHERE id = ?").run(mItems[0].id));
+  });
+
+  check('close --manifest succeeds on exact match, is idempotent with same manifest, rejects mismatched manifest, and undo restores cleanly', () => {
+    const cOut = runCli(['close', '--db', file, '--batch', 'manifest-ok', '--manifest', mPath]);
+    assert.equal(cOut.status, 0, cOut.stderr);
+    const closedRes = JSON.parse(cOut.stdout);
+    assert.equal(closedRes.changed, mItems.length);
+    assert.equal(closedRes.manifest_verified, true);
+    for (const { id } of mItems) assert.equal(item(id).state, 'dropped');
+    // Same batch + same manifest -> idempotent repeat
+    const repeatOut = runCli(['close', '--db', file, '--batch', 'manifest-ok', '--manifest', mPath]);
+    assert.equal(repeatOut.status, 0, repeatOut.stderr);
+    assert.equal(JSON.parse(repeatOut.stdout).repeated, true);
+    // Same batch + different (empty) manifest -> rejected
+    const emptySnap = join(fixture, 'after-close-snapshot.db');
+    edit(conn => { conn.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get(); });
+    copyFileSync(file, emptySnap);
+    const emptyManifestPath = join(fixture, 'empty-manifest.json');
+    assert.equal(runCli(['manifest', '--db', emptySnap, '--out', emptyManifestPath]).status, 0);
+    const mismatchRepeat = runCli(['close', '--db', file, '--batch', 'manifest-ok', '--manifest', emptyManifestPath]);
+    assert.notEqual(mismatchRepeat.status, 0);
+    // show -> undo -> show
+    assert.equal(run('show', 'manifest-ok').status, 'closed');
+    assert.equal(run('undo', 'manifest-ok').changed, mItems.length);
+    assert.equal(run('show', 'manifest-ok').status, 'undone');
+    for (const { id } of mItems) assert.equal(item(id).state, 'draft');
+  });
+}
 console.log('work-item-app-data-closure-test: ' + checks + ' PASS');

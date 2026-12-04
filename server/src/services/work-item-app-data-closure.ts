@@ -4,12 +4,40 @@ import type { DatabaseSync } from 'node:sqlite';
 
 export const APP_DATA_CLOSE_REASON = '只通知事件，按 #1087 收口';
 export const APP_DATA_CLOSURE_SOURCE = 'market:app-data-closure';
+export const APP_DATA_MANIFEST_VERSION = 'app-data-closure-manifest/1';
 const BATCH = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+const SHA256_HEX = /^[a-f0-9]{64}$/;
 type Item = Record<string, unknown> & { id: string; state: string; event_id: number | null; source_ref: string };
 type Event = { id: number; event_id: string; source: string; dispatch: unknown; data_sha256: string; routed: string };
 type Log = { seq: number; fact: string; fact_source: string; fact_id: string; from_state: string; to_state: string; detail: string; rejected: string };
 type Entry = { id: string; close_seq: number; closed_hash: string };
 type Receipt = { action: 'close' | 'undo'; entries_json: string; item_count: number; reason: string; at: string };
+
+export type AppDataClosureManifestItem = { id: string; pre_close_hash: string };
+export type AppDataClosureManifest = {
+  version: typeof APP_DATA_MANIFEST_VERSION;
+  mode: 'manifest';
+  reason: string;
+  generated_at: string;
+  snapshot: { sha256: string; bytes: number };
+  matched: number;
+  candidate_set_sha256: string;
+  items: AppDataClosureManifestItem[];
+  skipped_by_reason: Record<string, number>;
+  rollback_plan: {
+    primary: {
+      kind: 'append-only-undo';
+      command_template: string;
+      preconditions: string[];
+      atomicity: string;
+    };
+    fallback: {
+      kind: 'cold-backup-restore';
+      when: string;
+      steps: string[];
+    };
+  };
+};
 
 function object(text: unknown): Record<string, unknown> | null {
   try { const v = JSON.parse(String(text)); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; }
@@ -115,6 +143,129 @@ export function previewAppDataClosure(db: DatabaseSync) {
     return { mode: 'dry-run', reason: APP_DATA_CLOSE_REASON, matched: items.length, sample_ids: items.slice(0, 20).map(item => item.id), skipped_by_reason: skipped };
   });
 }
+
+export function computeCandidateSetSha256(items: AppDataClosureManifestItem[]): string {
+  return createHash('sha256').update(JSON.stringify(items.map(item => [item.id, item.pre_close_hash]))).digest('hex');
+}
+
+function buildRollbackPlan(): AppDataClosureManifest['rollback_plan'] {
+  return {
+    primary: {
+      kind: 'append-only-undo',
+      command_template: 'node scripts/work-item-app-data-closure.mjs undo --db <停写目标库绝对路径> --batch <同批次号>',
+      preconditions: [
+        '停止全部写者并确认目标库无活跃写连接与未合入侧文件',
+        '先执行 show 核对批次状态为 closed 且件数与本清单一致',
+        '批次内每件事项仍为 dropped、最新日志为本次 batch-close、事项与来源事件指纹未漂移',
+      ],
+      atomicity: '整批原子校验：任一件在收口后有新事实、元数据改动或来源事件变化，整批拒绝且零写入，不会部分恢复',
+    },
+    fallback: {
+      kind: 'cold-backup-restore',
+      when: '当首选 undo 因事后活动/漂移整批拒绝，或维护窗内发生宿主/文件异常无法继续时启用',
+      steps: [
+        '保持全部写者停止，禁止在未核验前拉起服务',
+        '核对维护窗前冷备主文件 SHA256 与清单 snapshot.sha256 及备份回执一致',
+        '移走当前目标库及残留 -wal/-shm/-journal 侧文件，将冷备文件原位恢复为目标库',
+        '对恢复后的副本执行 verify-manifest 或 dry-run 核对恢复到收口前选集',
+        '留存事件回执并经原生产授权确认后再恢复写者',
+      ],
+    },
+  };
+}
+
+/** Read-only full closure manifest; contains only system IDs, pre-close hashes, counts and rollback runbook (never titles, submitters or business bodies). */
+export function buildAppDataClosureManifest(
+  db: DatabaseSync,
+  snapshotMeta: { sha256: string; bytes: number },
+  now = Date.now(),
+): AppDataClosureManifest {
+  if (!snapshotMeta || !SHA256_HEX.test(snapshotMeta.sha256) || !Number.isSafeInteger(snapshotMeta.bytes) || snapshotMeta.bytes < 0) {
+    throw new Error('NOT_RUN: 快照元数据不完整或格式无效');
+  }
+  return readSnapshot(db, () => {
+    assertPreviewSchema(db);
+    const { items, skipped } = candidates(db);
+    const manifestItems: AppDataClosureManifestItem[] = items.map(item => ({ id: item.id, pre_close_hash: itemHash(db, item) }));
+    return {
+      version: APP_DATA_MANIFEST_VERSION,
+      mode: 'manifest',
+      reason: APP_DATA_CLOSE_REASON,
+      generated_at: new Date(now).toISOString(),
+      snapshot: { sha256: snapshotMeta.sha256, bytes: snapshotMeta.bytes },
+      matched: manifestItems.length,
+      candidate_set_sha256: computeCandidateSetSha256(manifestItems),
+      items: manifestItems,
+      skipped_by_reason: skipped,
+      rollback_plan: buildRollbackPlan(),
+    };
+  });
+}
+
+export function parseAppDataClosureManifest(raw: unknown): AppDataClosureManifest {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('收口清单格式无效');
+  const m = raw as Record<string, unknown>;
+  if (m.version !== APP_DATA_MANIFEST_VERSION || m.mode !== 'manifest' || m.reason !== APP_DATA_CLOSE_REASON) {
+    throw new Error('收口清单版本或口径不匹配');
+  }
+  const snap = m.snapshot as Record<string, unknown> | undefined;
+  if (!snap || typeof snap !== 'object' || !SHA256_HEX.test(String(snap.sha256 ?? ''))
+    || !Number.isSafeInteger(snap.bytes) || (snap.bytes as number) < 0) {
+    throw new Error('收口清单缺少合法的快照指纹');
+  }
+  if (!Array.isArray(m.items) || !Number.isSafeInteger(m.matched) || m.items.length !== m.matched) {
+    throw new Error('收口清单条目数与 matched 不一致');
+  }
+  const items: AppDataClosureManifestItem[] = [];
+  let prev = '';
+  for (const row of m.items) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error('收口清单条目格式无效');
+    const id = (row as Record<string, unknown>).id;
+    const hash = (row as Record<string, unknown>).pre_close_hash;
+    if (typeof id !== 'string' || !id || !SHA256_HEX.test(String(hash ?? ''))) {
+      throw new Error('收口清单条目缺少合法的 id 或 pre_close_hash');
+    }
+    if (prev && id <= prev) throw new Error('收口清单条目未按 id 严格递增排序或存在重复');
+    prev = id;
+    items.push({ id, pre_close_hash: String(hash) });
+  }
+  const expectedHash = computeCandidateSetSha256(items);
+  if (m.candidate_set_sha256 !== expectedHash) {
+    throw new Error('收口清单 candidate_set_sha256 校验不通过，清单可能已篡改或截断');
+  }
+  return m as unknown as AppDataClosureManifest;
+}
+
+export function verifyAppDataClosureManifest(db: DatabaseSync, rawManifest: unknown) {
+  const manifest = parseAppDataClosureManifest(rawManifest);
+  return readSnapshot(db, () => {
+    assertPreviewSchema(db);
+    const { items, skipped } = candidates(db);
+    const liveItems: AppDataClosureManifestItem[] = items.map(item => ({ id: item.id, pre_close_hash: itemHash(db, item) }));
+    const liveHash = computeCandidateSetSha256(liveItems);
+    const expectedMap = new Map(manifest.items.map(item => [item.id, item.pre_close_hash]));
+    const liveMap = new Map(liveItems.map(item => [item.id, item.pre_close_hash]));
+    const added_ids = liveItems.filter(item => !expectedMap.has(item.id)).map(item => item.id);
+    const removed_ids = manifest.items.filter(item => !liveMap.has(item.id)).map(item => item.id);
+    const changed_ids = liveItems
+      .filter(item => expectedMap.has(item.id) && expectedMap.get(item.id) !== item.pre_close_hash)
+      .map(item => item.id);
+    const ok = added_ids.length === 0 && removed_ids.length === 0 && changed_ids.length === 0
+      && liveHash === manifest.candidate_set_sha256;
+    return {
+      mode: 'verify-manifest' as const,
+      ok,
+      expected_matched: manifest.matched,
+      live_matched: liveItems.length,
+      expected_candidate_set_sha256: manifest.candidate_set_sha256,
+      live_candidate_set_sha256: liveHash,
+      added_ids,
+      removed_ids,
+      changed_ids,
+      skipped_by_reason: skipped,
+    };
+  });
+}
 export function assertAppDataClosureBatch(batch: string) {
   if (!BATCH.test(batch)) throw new Error('批次号须为1至64位字母、数字、点、下划线或连字符，且以字母或数字开头');
 }
@@ -146,9 +297,17 @@ function assertLedger(db: DatabaseSync) {
   }
 }
 /** Privileged OFFLINE maintenance only; never exposed as an HTTP/A2A Fact. Quiesce all writers and cold-back up first. */
-export function updateAppDataClosure(db: DatabaseSync, action: 'close' | 'undo', batch: string, now = Date.now()) {
+export function updateAppDataClosure(
+  db: DatabaseSync,
+  action: 'close' | 'undo',
+  batch: string,
+  now = Date.now(),
+  options?: { manifest?: unknown },
+) {
   assertAppDataClosureBatch(batch);
   if (action !== 'close' && action !== 'undo') throw new Error('不支持的批次动作');
+  if (action === 'undo' && options?.manifest !== undefined) throw new Error('undo 不接受 --manifest 参数');
+  const expectedManifest = options?.manifest !== undefined ? parseAppDataClosureManifest(options.manifest) : null;
   const at = new Date(now).toISOString();
   assertLedger(db);
   db.exec('BEGIN');
@@ -158,16 +317,44 @@ export function updateAppDataClosure(db: DatabaseSync, action: 'close' | 'undo',
     if (action === 'undo' && !closed) throw new Error('找不到已执行的收口批次');
     const original = closed ? entriesOf(closed) : [];
     if ((action === 'close' && closed) || undone) {
+      if (action === 'close' && expectedManifest) {
+        const expectedIds = expectedManifest.items.map(item => item.id);
+        const closedIds = original.map(entry => entry.id);
+        if (JSON.stringify(expectedIds) !== JSON.stringify(closedIds)) {
+          throw new Error('该批次已按不同清单收口，拒绝以不匹配的清单重复执行');
+        }
+      }
       db.exec('COMMIT');
-      return { mode: action, batch, reason: APP_DATA_CLOSE_REASON, changed: 0, matched: original.length, repeated: true };
+      return {
+        mode: action,
+        batch,
+        reason: APP_DATA_CLOSE_REASON,
+        changed: 0,
+        matched: original.length,
+        repeated: true,
+        ...(expectedManifest ? { manifest_verified: true, candidate_set_sha256: expectedManifest.candidate_set_sha256 } : {}),
+      };
     }
     const append = db.prepare("INSERT INTO work_item_log (item_id,fact,fact_source,fact_id,from_state,to_state,actor,detail,at) VALUES (?,?,?,?,?,?,'market',?,?) RETURNING seq");
     const update = db.prepare('UPDATE work_items SET state = ?, updated_at = ? WHERE id = ? AND state = ?');
     const lookup = db.prepare('SELECT * FROM work_items WHERE id = ?');
     const entries: Entry[] = [];
     if (action === 'close') {
-      for (const item of candidates(db).items) {
-        const detail = JSON.stringify({ batch, reason: APP_DATA_CLOSE_REASON });
+      const matchedItems = candidates(db).items;
+      if (expectedManifest) {
+        const check = verifyAppDataClosureManifest(db, expectedManifest);
+        if (!check.ok) {
+          throw new Error(
+            `候选集合相对清单发生漂移（新增 ${check.added_ids.length}、消失 ${check.removed_ids.length}、状态变化 ${check.changed_ids.length}），整批收口未执行`,
+          );
+        }
+      }
+      for (const item of matchedItems) {
+        const detail = JSON.stringify({
+          batch,
+          reason: APP_DATA_CLOSE_REASON,
+          ...(expectedManifest ? { manifest_sha256: expectedManifest.candidate_set_sha256 } : {}),
+        });
         const seq = Number(append.get(item.id, 'batch-close', APP_DATA_CLOSURE_SOURCE, batch + ':close', 'draft', 'dropped', detail, at)!.seq);
         if (update.run('dropped', at, item.id, 'draft').changes !== 1) throw new Error('事项已变动，收口未执行');
         const after = lookup.get(item.id) as Item;
@@ -192,6 +379,14 @@ export function updateAppDataClosure(db: DatabaseSync, action: 'close' | 'undo',
     db.prepare('INSERT INTO work_item_closure_batches (batch,action,entries_json,item_count,reason,at) VALUES (?,?,?,?,?,?)')
       .run(batch, action, JSON.stringify(entries), entries.length, APP_DATA_CLOSE_REASON, at);
     db.exec('COMMIT');
-    return { mode: action, batch, reason: APP_DATA_CLOSE_REASON, changed: entries.length, matched: entries.length, repeated: false };
+    return {
+      mode: action,
+      batch,
+      reason: APP_DATA_CLOSE_REASON,
+      changed: entries.length,
+      matched: entries.length,
+      repeated: false,
+      ...(expectedManifest ? { manifest_verified: true, candidate_set_sha256: expectedManifest.candidate_set_sha256 } : {}),
+    };
   } catch (error) { db.exec('ROLLBACK'); throw error; }
 }

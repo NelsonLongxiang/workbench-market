@@ -1,11 +1,26 @@
 #!/usr/bin/env node
 /** #1087 offline maintenance. close/undo require stopped writers, a cold backup and the original production authorization. */
 import { createHash } from 'node:crypto';
-import { createReadStream, lstatSync, realpathSync, statSync } from 'node:fs';
+import { createReadStream, lstatSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { assertAppDataClosureBatch, previewAppDataClosure, showAppDataClosure, updateAppDataClosure } from '../server/src/services/work-item-app-data-closure.ts';
+import {
+  assertAppDataClosureBatch,
+  buildAppDataClosureManifest,
+  parseAppDataClosureManifest,
+  previewAppDataClosure,
+  showAppDataClosure,
+  updateAppDataClosure,
+  verifyAppDataClosureManifest,
+} from '../server/src/services/work-item-app-data-closure.ts';
+
+const USAGE = '用法：work-item-app-data-closure.mjs dry-run --db <绝对数据库路径>'
+  + ' | manifest --db <绝对数据库路径> [--out <绝对输出路径>]'
+  + ' | verify-manifest --db <绝对数据库路径> --manifest <绝对清单路径>'
+  + ' | show --db <绝对数据库路径> --batch <批次号>'
+  + ' | close --db <绝对数据库路径> --batch <批次号> [--manifest <绝对清单路径>]'
+  + ' | undo --db <绝对数据库路径> --batch <批次号>';
 
 function assertNoSidecars(file) {
   for (const suffix of ['-wal', '-shm', '-journal']) {
@@ -21,9 +36,10 @@ async function fingerprint(file) {
   return hash.digest('hex');
 }
 
-async function dryRun(file) {
+async function withImmutableSnapshot(file, fn) {
   const snapshot = realpathSync(file);
-  if (!statSync(snapshot).isFile()) throw new Error('NOT_RUN: 指定的副本不是普通文件');
+  const st = statSync(snapshot);
+  if (!st.isFile()) throw new Error('NOT_RUN: 指定的副本不是普通文件');
   assertNoSidecars(snapshot);
   const before = await fingerprint(snapshot);
   // SQLite can create WAL/SHM even on some read-only opens. Immutable tells it
@@ -33,7 +49,7 @@ async function dryRun(file) {
   uri.searchParams.set('immutable', '1');
   const db = new DatabaseSync(uri, { readOnly: true, timeout: 5000 });
   let result;
-  try { result = previewAppDataClosure(db); }
+  try { result = fn(db, { sha256: before, bytes: st.size }); }
   finally { db.close(); }
   const after = await fingerprint(snapshot);
   assertNoSidecars(snapshot);
@@ -41,24 +57,122 @@ async function dryRun(file) {
   return result;
 }
 
-async function main([mode, pathFlag, file, batchFlag, batch, ...rest]) {
-  const dry = mode === 'dry-run', show = mode === 'show';
-  if (!['dry-run', 'show', 'close', 'undo'].includes(mode) || pathFlag !== '--db' || !file || !isAbsolute(file) || rest.length
-    || (dry ? batchFlag !== undefined : batchFlag !== '--batch' || !batch)) {
-    throw new Error('用法：work-item-app-data-closure.mjs dry-run --db <绝对数据库路径> | show|close|undo --db <绝对数据库路径> --batch <批次号>');
+function parseFlags(argv) {
+  const flags = new Map();
+  for (let i = 0; i < argv.length; i += 2) {
+    const key = argv[i], value = argv[i + 1];
+    if (!key?.startsWith('--') || value === undefined || value.startsWith('--') || flags.has(key)) {
+      throw new Error(USAGE);
+    }
+    flags.set(key, value);
   }
-  if (!dry) assertAppDataClosureBatch(batch);
-  if (dry) {
-    try { console.log(JSON.stringify(await dryRun(file), null, 2)); }
+  return flags;
+}
+
+function assertOnlyFlags(flags, allowed) {
+  for (const key of flags.keys()) {
+    if (!allowed.includes(key)) throw new Error(USAGE);
+  }
+}
+
+function loadManifest(manifestPath) {
+  if (!manifestPath || !isAbsolute(manifestPath)) throw new Error('清单路径须为绝对路径');
+  if (!statSync(manifestPath).isFile()) throw new Error('指定的清单路径不是普通文件');
+  let parsed;
+  try { parsed = JSON.parse(readFileSync(manifestPath, 'utf8')); }
+  catch { throw new Error('收口清单不是合法 JSON'); }
+  return parseAppDataClosureManifest(parsed);
+}
+
+async function main([mode, ...rest]) {
+  if (!['dry-run', 'manifest', 'verify-manifest', 'show', 'close', 'undo'].includes(mode)) {
+    throw new Error(USAGE);
+  }
+  const flags = parseFlags(rest);
+  const file = flags.get('--db');
+  if (!file || !isAbsolute(file)) throw new Error(USAGE);
+
+  if (mode === 'dry-run') {
+    assertOnlyFlags(flags, ['--db']);
+    try { console.log(JSON.stringify(await withImmutableSnapshot(file, db => previewAppDataClosure(db)), null, 2)); }
     catch (error) {
       // Known schema/input diagnostics name only fixed table/column/suffix literals.
       throw new Error(error instanceof Error && error.message.startsWith('NOT_RUN:') ? error.message : 'NOT_RUN: 无法读取或核验离线副本');
     }
     return;
   }
+
+  if (mode === 'manifest') {
+    assertOnlyFlags(flags, ['--db', '--out']);
+    const outPath = flags.get('--out');
+    if (outPath !== undefined && !isAbsolute(outPath)) throw new Error('清单输出路径须为绝对路径');
+    let manifest;
+    try {
+      manifest = await withImmutableSnapshot(file, (db, meta) => buildAppDataClosureManifest(db, meta));
+    } catch (error) {
+      throw new Error(error instanceof Error && error.message.startsWith('NOT_RUN:') ? error.message : 'NOT_RUN: 无法读取或核验离线副本');
+    }
+    if (outPath !== undefined) {
+      // Fail closed: never overwrite an already-frozen manifest file.
+      writeFileSync(outPath, JSON.stringify(manifest, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
+      console.log(JSON.stringify({
+        mode: 'manifest',
+        version: manifest.version,
+        out_written: true,
+        matched: manifest.matched,
+        candidate_set_sha256: manifest.candidate_set_sha256,
+        snapshot: manifest.snapshot,
+      }, null, 2));
+      return;
+    }
+    console.log(JSON.stringify(manifest, null, 2));
+    return;
+  }
+
+  if (mode === 'verify-manifest') {
+    assertOnlyFlags(flags, ['--db', '--manifest']);
+    const manifestPath = flags.get('--manifest');
+    if (!manifestPath) throw new Error(USAGE);
+    const manifest = loadManifest(manifestPath);
+    let result;
+    try {
+      result = await withImmutableSnapshot(file, db => verifyAppDataClosureManifest(db, manifest));
+    } catch (error) {
+      throw new Error(error instanceof Error && error.message.startsWith('NOT_RUN:') ? error.message : 'NOT_RUN: 无法读取或核验离线副本');
+    }
+    console.log(JSON.stringify(result, null, 2));
+    if (!result.ok) process.exitCode = 1;
+    return;
+  }
+
+  const batch = flags.get('--batch');
+  if (!batch) throw new Error(USAGE);
+  assertAppDataClosureBatch(batch);
+
+  if (mode === 'show') {
+    assertOnlyFlags(flags, ['--db', '--batch']);
+    if (!statSync(file).isFile()) throw new Error('指定的数据库路径不是普通文件');
+    const db = new DatabaseSync(file, { readOnly: true, timeout: 5000 });
+    try { console.log(JSON.stringify(showAppDataClosure(db, batch), null, 2)); }
+    finally { db.close(); }
+    return;
+  }
+
+  if (mode === 'close') {
+    assertOnlyFlags(flags, ['--db', '--batch', '--manifest']);
+    const manifestPath = flags.get('--manifest');
+    const manifest = manifestPath !== undefined ? loadManifest(manifestPath) : undefined;
+    if (!statSync(file).isFile()) throw new Error('指定的数据库路径不是普通文件');
+    const db = new DatabaseSync(file, { readOnly: false, timeout: 5000 });
+    try { console.log(JSON.stringify(updateAppDataClosure(db, 'close', batch, Date.now(), manifest ? { manifest } : undefined), null, 2)); }
+    finally { db.close(); }
+    return;
+  }
+
+  assertOnlyFlags(flags, ['--db', '--batch']);
   if (!statSync(file).isFile()) throw new Error('指定的数据库路径不是普通文件');
-  const db = new DatabaseSync(file, { readOnly: show, timeout: 5000 });
-  try { console.log(JSON.stringify(show ? showAppDataClosure(db, batch) : updateAppDataClosure(db, mode, batch), null, 2)); }
+  const db = new DatabaseSync(file, { readOnly: false, timeout: 5000 });
+  try { console.log(JSON.stringify(updateAppDataClosure(db, 'undo', batch), null, 2)); }
   finally { db.close(); }
 }
 try { await main(process.argv.slice(2)); }
