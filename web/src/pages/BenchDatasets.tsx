@@ -8,18 +8,17 @@ import { Alert, App, Button, Descriptions, Empty, Input, Modal, Skeleton, Table,
 import WmPage from '../components/WmPage';
 import { datasetLifecyclePost, getBenchDatasets, getDatasetOperationReceipt, getRetiredDatasets } from '../api';
 import {
-  ACTION_TEXT, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, lifecycleError, newOperationId, operationIdProblem, receiptError, receiptTimeText, ticketLeft,
-  type ActiveDataset, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset,
+  ACTION_TEXT, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
+  type ActiveDataset, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset, type SubmittedOperation,
 } from '../dataset-lifecycle-view';
 
 type Lists = { active: ActiveDataset[]; retired: RetiredDataset[] };
 type Load = { phase: 'loading' } | { phase: 'ok'; data: Lists } | { phase: 'error'; text: string };
 type Target = { action: LifecycleAction; name: string; title: string };
-type SubmittedOp = { operationId: string; dataset: string; action: LifecycleAction; outcome: 'ok' | 'unknown' };
 type ReceiptLoad = { phase: 'idle' } | { phase: 'loading' } | { phase: 'ok'; receipt: OperationReceipt } | { phase: 'error'; text: string };
 const TITLE = '数据集退役与恢复';
 
-function LifecycleDialog({ bench, target, onClose, onChanged, onSubmitted }: { bench: string; target: Target; onClose: () => void; onChanged: () => Promise<void>; onSubmitted: (op: SubmittedOp) => void }) {
+function LifecycleDialog({ bench, target, onClose, onChanged, onSubmitted }: { bench: string; target: Target; onClose: () => void; onChanged: () => Promise<void>; onSubmitted: (op: SubmittedOperation) => void }) {
   const { message } = App.useApp();
   const { action, name } = target, text = ACTION_TEXT[action];
   const [pre, setPre] = useState<Precheck | null>(null);
@@ -116,9 +115,10 @@ export default function BenchDatasets() {
   const { bench = '' } = useParams();
   const [s, setS] = useState<Load>({ phase: 'loading' });
   const [target, setTarget] = useState<Target | null>(null);
-  const [lastOp, setLastOp] = useState<SubmittedOp | null>(null);
+  const [lastOp, setLastOp] = useState<SubmittedOperation | null>(null);
   const [opInput, setOpInput] = useState('');
   const [receiptState, setReceiptState] = useState<ReceiptLoad>({ phase: 'idle' });
+  const receiptGuard = useRef(createReceiptLookupGuard());
   const load = useCallback(async () => {
     // 先问已退役清单：它的门就是「能不能做退役、恢复」，没权限的人只看到一句说法，不看清单
     const retired = await getRetiredDatasets(bench);
@@ -130,23 +130,29 @@ export default function BenchDatasets() {
     setS({ phase: 'ok', data: { active: a, retired: r } });
   }, [bench]);
   useEffect(() => {
+    const guard = receiptGuard.current;
+    guard.cancel();
+    const saved = readLastOperation(bench, typeof window !== 'undefined' ? window.sessionStorage : null);
     setS({ phase: 'loading' });
-    setLastOp(null);
-    setOpInput('');
+    setLastOp(saved);
+    setOpInput(saved?.operationId ?? '');
     setReceiptState({ phase: 'idle' });
     void load();
-  }, [load]);
+    return () => { guard.cancel(); };
+  }, [bench, load]);
   useEffect(() => { document.title = `${TITLE} · ${bench}`; }, [bench]);
 
   const lookupReceipt = useCallback(async (raw?: string) => {
     const id = (raw ?? opInput).trim();
     const prob = operationIdProblem(id);
-    if (prob) { setReceiptState({ phase: 'error', text: prob }); return; }
+    if (prob) { receiptGuard.current.cancel(); setReceiptState({ phase: 'error', text: prob }); return; }
+    const token = receiptGuard.current.start(bench);
     setOpInput(id);
     setReceiptState({ phase: 'loading' });
-    const r = await getDatasetOperationReceipt(bench, id);
+    const r = await getDatasetOperationReceipt(bench, id, token.signal);
+    if (!receiptGuard.current.isCurrent(token)) return;
     if (r.status === 200) {
-      const parsed = asOperationReceipt(r.body);
+      const parsed = asOperationReceipt(r.body, bench);
       if (parsed) setReceiptState({ phase: 'ok', receipt: parsed });
       else setReceiptState({ phase: 'error', text: '回执内容不完整，稍后再试' });
       return;
@@ -154,11 +160,13 @@ export default function BenchDatasets() {
     setReceiptState({ phase: 'error', text: receiptError(r.status, r.body) });
   }, [bench, opInput]);
 
-  const onSubmitted = useCallback((op: SubmittedOp) => {
+  const onSubmitted = useCallback((op: SubmittedOperation) => {
+    receiptGuard.current.cancel();
+    writeLastOperation(bench, op, typeof window !== 'undefined' ? window.sessionStorage : null);
     setLastOp(op);
     setOpInput(op.operationId);
     setReceiptState({ phase: 'idle' });
-  }, []);
+  }, [bench]);
 
   const header = { title: TITLE, detail: bench, wide: true as const };
   if (s.phase === 'loading') return <WmPage {...header}><Skeleton active /></WmPage>;
@@ -166,6 +174,7 @@ export default function BenchDatasets() {
   const { active, retired } = s.data;
   const open = (action: LifecycleAction, d: { name: string; title: string }) => setTarget({ action, name: d.name, title: d.title });
   const opProblem = operationIdProblem(opInput);
+  const receiptLoading = receiptState.phase === 'loading';
   return (
     <WmPage {...header} content={<Typography.Paragraph type="secondary" className="wm-ds-intro">每次退役或恢复都先预检：被现行视图、报告绑定用着的不能退役，先在原处改掉。确认要复述数据集名并写理由。</Typography.Paragraph>}
       extra={<Button onClick={() => { setS({ phase: 'loading' }); void load(); }} data-testid="datasets-refresh">刷新</Button>}>
@@ -178,7 +187,7 @@ export default function BenchDatasets() {
           message={lastOp.outcome === 'ok'
             ? <>已提交{ACTION_TEXT[lastOp.action].verb}数据集「{lastOp.dataset}」，操作号 <Typography.Text code data-testid="last-op-id">{lastOp.operationId}</Typography.Text></>
             : <>确认{ACTION_TEXT[lastOp.action].verb}「{lastOp.dataset}」未收到应答，操作号 <Typography.Text code data-testid="last-op-id">{lastOp.operationId}</Typography.Text>（未自动重发，请先查询回执核对）</>}
-          action={<Button size="small" onClick={() => void lookupReceipt(lastOp.operationId)} data-testid="last-op-lookup">查询回执</Button>}
+          action={<Button size="small" loading={receiptLoading} disabled={receiptLoading} onClick={() => void lookupReceipt(lastOp.operationId)} data-testid="last-op-lookup">查询回执</Button>}
         />
       ) : null}
       <section className="wm-ds-section" data-testid="datasets-active">
@@ -205,8 +214,8 @@ export default function BenchDatasets() {
         <Typography.Title level={5}>操作回执查询</Typography.Title>
         <Typography.Paragraph type="secondary" className="wm-ds-note">确认请求未收到应答或需复核历史操作时，可按操作号只读查询已提交回执（不消耗确认凭据，不重发写入）。</Typography.Paragraph>
         <div className="wm-ds-receipt-bar">
-          <Input value={opInput} onChange={(e) => setOpInput(e.target.value)} onPressEnter={() => { if (!opProblem && receiptState.phase !== 'loading') void lookupReceipt(); }} placeholder="输入操作号（如 op-...）" maxLength={64} autoComplete="off" spellCheck={false} data-testid="receipt-op-id" />
-          <Button type="primary" loading={receiptState.phase === 'loading'} disabled={!!opProblem || receiptState.phase === 'loading'} onClick={() => void lookupReceipt()} data-testid="receipt-lookup">查询回执</Button>
+          <Input value={opInput} onChange={(e) => setOpInput(e.target.value)} onPressEnter={() => { if (!opProblem && !receiptLoading) void lookupReceipt(); }} placeholder="输入操作号（如 op-...）" autoComplete="off" spellCheck={false} data-testid="receipt-op-id" />
+          <Button type="primary" loading={receiptLoading} disabled={!!opProblem || receiptLoading} onClick={() => void lookupReceipt()} data-testid="receipt-lookup">查询回执</Button>
         </div>
         {receiptState.phase === 'error' ? <Alert type="error" showIcon message={receiptState.text} className="wm-ds-err" data-testid="receipt-error" /> : null}
         {receiptState.phase === 'ok' ? (

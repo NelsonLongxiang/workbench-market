@@ -110,19 +110,71 @@ export function operationIdProblem(raw: string): string {
   return '';
 }
 
-/** GET /dataset-operations/:operationId：历史操作回执。字段缺失或格式不合规回 null */
-export function asOperationReceipt(body: unknown): OperationReceipt | null {
+/** GET /dataset-operations/:operationId：历史操作回执。字段缺失、格式不合规或归属台不匹配回 null */
+export function asOperationReceipt(body: unknown, expectedBench?: string): OperationReceipt | null {
   const o = obj(body);
   if (!o) return null;
   const bench = str(o.bench), opId = str(o.operation_id), dataset = str(o.dataset), actor = str(o.actor);
   const action = o.action === 'retire' || o.action === 'restore' ? o.action : null;
   const state = o.state === 'active' || o.state === 'retired' ? o.state : null;
   const at = num(o.at), revision = num(o.revision);
-  if (!bench || !OPERATION_ID_RE.test(opId) || !dataset || !actor || !action || !state || typeof o.reason !== 'string' ||
+  if (!bench || (expectedBench !== undefined && bench !== expectedBench) || !OPERATION_ID_RE.test(opId) || !dataset || !actor || !action || !state || typeof o.reason !== 'string' ||
     at === null || at < 0 || revision === null || !Number.isSafeInteger(revision) || revision < 0 || typeof o.current_generation !== 'boolean') {
     return null;
   }
   return { bench, operation_id: opId, dataset, action, actor, reason: o.reason, at, state, revision, current_generation: o.current_generation };
+}
+
+/** 回执查询的防串台/防过期应答守卫：新查询、换台、卸载时中止在途 AbortController 并推进序号，晚到应答一律丢弃 */
+export interface ReceiptLookupGuard {
+  start(bench: string): { seq: number; bench: string; signal: AbortSignal };
+  isCurrent(token: { seq: number; bench: string }): boolean;
+  cancel(): void;
+}
+export function createReceiptLookupGuard(): ReceiptLookupGuard {
+  let seq = 0;
+  let activeBench = '';
+  let controller: AbortController | null = null;
+  const cancel = () => {
+    seq++;
+    activeBench = '';
+    if (controller) { controller.abort(); controller = null; }
+  };
+  return {
+    start(bench: string) {
+      if (controller) controller.abort();
+      seq++;
+      activeBench = bench;
+      controller = new AbortController();
+      return { seq, bench, signal: controller.signal };
+    },
+    isCurrent(token: { seq: number; bench: string }) {
+      return token.seq === seq && token.bench === activeBench;
+    },
+    cancel,
+  };
+}
+
+/** 最近一次提交的操作号按台暂存（sessionStorage）：断网刷新页面后仍可一键查回执，不存业务行 */
+export type SubmittedOperation = { operationId: string; dataset: string; action: LifecycleAction; outcome: 'ok' | 'unknown' };
+const LAST_OP_PREFIX = 'wm:ds-last-op:';
+export function readLastOperation(bench: string, storage?: Pick<Storage, 'getItem'> | null): SubmittedOperation | null {
+  if (!bench || !storage) return null;
+  try {
+    const raw = storage.getItem(LAST_OP_PREFIX + bench);
+    if (!raw) return null;
+    const o = obj(JSON.parse(raw));
+    if (!o) return null;
+    const operationId = str(o.operationId), dataset = str(o.dataset);
+    const action = o.action === 'retire' || o.action === 'restore' ? o.action : null;
+    const outcome = o.outcome === 'ok' || o.outcome === 'unknown' ? o.outcome : null;
+    if (!OPERATION_ID_RE.test(operationId) || !dataset || !action || !outcome) return null;
+    return { operationId, dataset, action, outcome };
+  } catch { return null; }
+}
+export function writeLastOperation(bench: string, op: SubmittedOperation, storage?: Pick<Storage, 'setItem'> | null): void {
+  if (!bench || !storage) return;
+  try { storage.setItem(LAST_OP_PREFIX + bench, JSON.stringify(op)); } catch { /* 隐私模式等只降级到内存态 */ }
 }
 
 /** 回执提交时间格式化（统一 UTC，避免跨时区歧义） */
@@ -131,13 +183,13 @@ export function receiptTimeText(at: number): string {
   return new Date(at).toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC');
 }
 
-/** 按操作号查历史回执失败时的提示：区分 404 未命中与 403 缺对应动作授予 */
+/** 按操作号查历史回执失败时的提示：区分 404 未命中与 403 缺对应动作授予；403 优先采用服务端具体说明 */
 export function receiptError(status: number, body: unknown): string {
   const o = obj(body);
   const msg = str(o?.message);
   if (status === 400) return msg || '操作号写法不对';
   if (status === 401) return '请先登录';
-  if (status === 403) return crossOriginError(body) ?? '你没有查看这条操作回执的权限（要有范围「全部」且覆盖对应动作的专用授予）';
+  if (status === 403) return crossOriginError(body) ?? (msg || '你没有查看这条操作回执的权限（要有范围「全部」且覆盖对应动作的专用授予）');
   if (status === 404) return o?.error === 'bench_views_off' ? '这个实例没有开数据视图' : msg || '没有这条操作回执';
   if (status === 0) return '连不上服务，稍后再试';
   return '这次没成，稍后再试';
