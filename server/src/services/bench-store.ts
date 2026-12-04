@@ -294,6 +294,7 @@ export class BenchStore {
   datasetStorageTotals(): ReturnType<Core['datasetStorageTotals']> { return this.rpc('datasetStorageTotals', []); }
   datasetFence(...a: Parameters<Core['datasetFence']>): ReturnType<Core['datasetFence']> { return this.rpc('datasetFence', a); }
   datasetLifecycle(...a: Parameters<Core['datasetLifecycle']>): ReturnType<Core['datasetLifecycle']> { return this.rpc('datasetLifecycle', a); }
+  datasetLifecycleReceipt(...a: Parameters<Core['datasetLifecycleReceipt']>): ReturnType<Core['datasetLifecycleReceipt']> { return this.rpc('datasetLifecycleReceipt', a); }
   defineDataset(...a: Parameters<Core['defineDataset']>): ReturnType<Core['defineDataset']> { return this.rpc('defineDataset', a); }
   datasetVersions(...a: Parameters<Core['datasetVersions']>): ReturnType<Core['datasetVersions']> { return this.rpc('datasetVersions', a); }
   replace(...a: Parameters<Core['replace']>): ReturnType<Core['replace']> { return this.rpc('replace', a); }

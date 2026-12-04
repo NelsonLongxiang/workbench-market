@@ -64,7 +64,7 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['responsesOf', 'read'],
   ['reportReviewGet', 'write'], ['reportReviewMove', 'write'], ['reportReviewColumnsPut', 'write'], ['reportReviewEvents', 'write'],
   ['reportBindingPut', 'write'], ['reportInsert', 'write'], ['responseInsert', 'write'],
-  ['datasetStorageTotals', 'read'], ['datasetFence', 'read'], ['datasetPrecheck', 'read'], ['retiredDatasets', 'read'], ['datasetLifecycle', 'write'], ['reportBindingContext', 'read'], ['reportBindingSnapshot', 'read'], ['reportBindingStop', 'write'], ['reportBindingReceipt', 'read'],
+  ['datasetStorageTotals', 'read'], ['datasetFence', 'read'], ['datasetPrecheck', 'read'], ['retiredDatasets', 'read'], ['datasetLifecycle', 'write'], ['datasetLifecycleReceipt', 'read'], ['reportBindingContext', 'read'], ['reportBindingSnapshot', 'read'], ['reportBindingStop', 'write'], ['reportBindingReceipt', 'read'],
 ]);
 
 /** 卡片的一个常量或变量（和主库 workbench_vars 的一行同形，只是不带 workbench_id） */
@@ -92,6 +92,7 @@ export type MainStoreFence = { revision: number; expiresAt?: number };
 export type DatasetFence = { name: string; id: string; revision: number; generation: string; state: 'active' | 'retired' };
 export type DatasetContext = DatasetFence & { viewRevision: number; bindingRevision: number };
 export type DatasetTransition = { expected: DatasetContext; operationId: string; action: 'retire' | 'restore'; reason: string; actor: string; at: number };
+export type DatasetLifecycleReceipt = { operation_id: string; dataset: string; action: 'retire' | 'restore'; actor: string; reason: string; at: number; state: 'active' | 'retired'; revision: number; current_generation: boolean };
 export type BindingContext = { view: number; viewRevision: number; generation: string; datasets: DatasetFence[] };
 export type PublicationFence = BindingContext & { main: MainStoreFence };
 export type ReportBindingOperation = { id: string; snapshotSha256: string };
@@ -853,6 +854,32 @@ export class BenchStoreCore {
       await this.change('dataset.' + action, next.name, current.revision, next.revision, { actor, at, note: reason });
       return next;
     }, mainFence);
+  }
+
+  /** 按操作号只读查已提交的生命周期回执（#1015 应答丢失兜底）：不烧票、不改库，返回提交时点与提交态而非当前态。 */
+  datasetLifecycleReceipt(operationId: string): Promise<DatasetLifecycleReceipt | null> {
+    return this.serial(async () => {
+      if (typeof operationId !== 'string' || !IDEM_RE.test(operationId)) throw new BenchError('invalid', '操作号写法不对');
+      const row = (await this.conn.all('SELECT operation_id, generation, actor, action, reason, at, receipt FROM bs_dataset_operations WHERE operation_id = ?', [operationId]))[0];
+      if (!row) return null;
+      const parsed = JSON.parse(String(row.receipt)) as DatasetFence;
+      const action = String(row.action);
+      if ((action !== 'retire' && action !== 'restore') || typeof parsed?.name !== 'string' || (parsed.state !== 'active' && parsed.state !== 'retired') || !Number.isSafeInteger(parsed.revision)) {
+        throw new BenchError('internal', '历史操作回执格式损坏');
+      }
+      const generation = await this.meta('dataset_generation');
+      return {
+        operation_id: String(row.operation_id),
+        dataset: parsed.name,
+        action,
+        actor: String(row.actor),
+        reason: String(row.reason),
+        at: Number(row.at),
+        state: parsed.state,
+        revision: parsed.revision,
+        current_generation: !!generation && String(row.generation) === generation,
+      };
+    });
   }
 
   /** 列定义的历史版本（新的在前） */

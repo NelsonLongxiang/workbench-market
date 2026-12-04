@@ -103,6 +103,16 @@ try {
   check(deniedConfirm.every((x) => [401, 403].includes(x.status)), '确认和恢复：没登录、没授予的员工被拒', deniedConfirm.map((x) => x.status));
   const list0 = await srv.call('GET', `${B}/retired-datasets`, nobody);
   check(list0.status === 403, '「已退役」清单：没授予的员工 403', list0.status);
+  const opDenied = {
+    anonymous: await srv.call('GET', `${B}/dataset-operations/op-retire-0001`, { headers: { ...REMOTE, ...same } }),
+    token: await srv.call('GET', `${B}/dataset-operations/op-retire-0001`, { headers: { ...REMOTE, ...same, 'x-admin-token': ADMIN_TOKEN } }),
+    cross: await srv.call('GET', `${B}/dataset-operations/op-retire-0001`, { headers: { ...REMOTE, ...cross }, session: SESSIONS.alpha }),
+    staff: await srv.call('GET', `${B}/dataset-operations/op-retire-0001`, nobody),
+    noBenchStaff: await srv.call('GET', '/api/bench-views/ghost/dataset-operations/op-retire-0001', nobody),
+  };
+  check(opDenied.anonymous.status === 401 && opDenied.token.status === 403 && opDenied.cross.status === 403 &&
+    opDenied.staff.status === 403 && opDenied.noBenchStaff.status === 403 && opDenied.staff.text === opDenied.noBenchStaff.text,
+    '历史回执查询：没登录/管理口令/跨站/普通员工均拒，且不泄露不存在的台', opDenied);
 
   console.log('二、预检');
   const p1 = await pre('old_orders', { ...mgr });
@@ -153,13 +163,30 @@ try {
   const aud = db.prepare("SELECT COUNT(*) n FROM sqlite_master").get();
   check(Number(aud.n) > 0, '（对照）主库可读', aud.n);
 
-  console.log('五、恢复');
+  console.log('五、恢复与历史回执查询（应答丢失兜底，不烧票）');
+  const opBad = await srv.call('GET', `${B}/dataset-operations/short`, mgr);
+  const opQuery = await srv.call('GET', `${B}/dataset-operations/op-retire-0001?extra=1`, mgr);
+  const opMissing = await srv.call('GET', `${B}/dataset-operations/op-missing-0001`, mgr);
+  const opNoBench = await srv.call('GET', '/api/bench-views/ghost/dataset-operations/op-retire-0001', mgr);
+  check(opBad.status === 400 && opQuery.status === 400 && opMissing.status === 404 && opNoBench.status === 404,
+    '历史回执查询：非法操作号/带查询参数 400，不存在的台或操作号 404', [opBad.status, opQuery.status, opMissing.status, opNoBench.status]);
   const rp = await srv.call('POST', `${B}/datasets/old_orders/restore/precheck`, mgr);
   check(rp.status === 200 && rp.json?.state === 'retired' && typeof rp.json?.ticket === 'string', '恢复预检：发票', rp.text.slice(0, 200));
+  const opRet = await srv.call('GET', `${B}/dataset-operations/op-retire-0001`, mgr);
+  check(opRet.status === 200 && opRet.json?.bench === 'demo' && opRet.json?.operation_id === 'op-retire-0001' &&
+    opRet.json?.dataset === 'old_orders' && opRet.json?.action === 'retire' && opRet.json?.actor === 'user:alpha' &&
+    opRet.json?.reason === '合成：废弃' && opRet.json?.state === 'retired' && opRet.json?.revision === done.json?.revision &&
+    Number.isSafeInteger(opRet.json?.at) && opRet.json?.current_generation === true,
+    '按操作号查退役历史回执：返回提交态、修订、理由与操作时点，且不烧恢复票', opRet.text.slice(0, 240));
   const stale = await srv.call('POST', `${B}/datasets/old_orders/retire`, { ...mgr, body: { ...ok0, ticket: rp.json.ticket, operation_id: 'op-wrong-action1' } });
   check(stale.status === 409, '恢复票不能拿去退役', stale.status);
   const rest = await srv.call('POST', `${B}/datasets/old_orders/restore`, { ...mgr, body: { ticket: rp.json.ticket, confirm_name: 'old_orders', reason: '合成：恢复', operation_id: 'op-restore-0001' } });
-  check(rest.status === 200 && rest.json?.state === 'active', '恢复成功', rest.text.slice(0, 200));
+  check(rest.status === 200 && rest.json?.state === 'active', '恢复成功（此前查历史回执未烧票）', rest.text.slice(0, 200));
+  const opRetAfterRestore = await srv.call('GET', `${B}/dataset-operations/op-retire-0001`, mgr);
+  const opRes = await srv.call('GET', `${B}/dataset-operations/op-restore-0001`, mgr);
+  check(opRetAfterRestore.status === 200 && opRetAfterRestore.json?.state === 'retired' && opRetAfterRestore.json?.revision === done.json?.revision &&
+    opRes.status === 200 && opRes.json?.action === 'restore' && opRes.json?.state === 'active' && opRes.json?.revision === rest.json?.revision && opRes.json?.current_generation === true,
+    '恢复后再查旧退役操作号仍回提交时历史态（不冒充当前 active），查恢复操作号回 active 回执', [opRetAfterRestore.json, opRes.json]);
   const q = await srv.call('POST', `${B}/query`, { ...mgr, body: { query: { dataset: 'old_orders', sort: [{ col: 'id' }] } } });
   check(q.status === 200 && JSON.stringify(q.json).includes('东') && JSON.stringify(q.json).includes('西'), '恢复后数据一行不少', q.text.slice(0, 200));
   const rp2 = await srv.call('POST', `${B}/datasets/old_orders/restore/precheck`, mgr);

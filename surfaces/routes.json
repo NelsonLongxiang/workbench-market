@@ -88,6 +88,7 @@
       "PUT /api/bench-views/:bench/reports/:dimension/binding  <- <anonymous>",
       "POST /api/bench-views/:bench/reports/:dimension/binding/stop  <- <anonymous>",
       "GET /api/bench-views/:bench/retired-datasets  <- <anonymous>",
+      "GET /api/bench-views/:bench/dataset-operations/:operationId  <- <anonymous>",
       "POST /api/bench-views/:bench/datasets/:name/retire/precheck  <- <anonymous>",
       "POST /api/bench-views/:bench/datasets/:name/retire  <- <anonymous>",
       "POST /api/bench-views/:bench/datasets/:name/restore/precheck  <- <anonymous>",

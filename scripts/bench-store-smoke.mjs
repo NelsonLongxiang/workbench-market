@@ -904,11 +904,12 @@ try {
     const retired = await life.datasetFence('alpha');
     const revived = await doTransition(context(retired, 'restore-alpha-1', 'restore'));
     const oldReceipt = await doTransition(first);
+    const liveOpReceipt = await life.datasetLifecycleReceipt('retire-alpha-1');
     const fresh = await life.datasetFence('alpha');
     const badAba = await refused(() => doTransition(context(changed, 'old-context-aba')));
     ok('F5 恢复保留同一数据集身份，旧回执不冒充当前状态，旧上下文不能 ABA 重放', revived.id === start.id && revived.state === 'active' &&
-      oldReceipt.state === 'retired' && fresh.state === 'active' && fresh.revision > retired.revision && badAba?.code === 'conflict' &&
-      (await life.query({ dataset: 'alpha' })).rows.length === 2, { fresh, badAba });
+      oldReceipt.state === 'retired' && liveOpReceipt?.state === 'retired' && liveOpReceipt?.current_generation === true && fresh.state === 'active' && fresh.revision > retired.revision && badAba?.code === 'conflict' &&
+      (await life.query({ dataset: 'alpha' })).rows.length === 2, { fresh, badAba, liveOpReceipt });
     const staged = join(DATA, 'lifecycle-staged.sqlite'), stagedAgain = join(DATA, 'lifecycle-staged-again.sqlite');
     const target = { slug: 'lifecycle', identity: db.prepare("SELECT identity FROM bench_storage_identities WHERE slug = 'lifecycle'").get().identity };
     const wrongIdentity = await refused(() => stageBenchRecovery(backup, staged, { ...target, identity: '0'.repeat(32) }, kit));
@@ -923,8 +924,9 @@ try {
     const imported = await lifecycleHost.store('lifecycle');
     const importedContext = await imported.datasetFence('alpha');
     const oldGeneration = await refused(() => imported.datasetLifecycle(first, captureBenchStorageFence()));
-    ok('F6 恢复备份保留退役数据与审计但旧代次的操作号无效', importedContext.id === start.id && importedContext.state === 'retired' &&
-      importedContext.generation === generation && oldGeneration?.code === 'conflict', oldGeneration);
+    const importedReceipt = await imported.datasetLifecycleReceipt('retire-alpha-1');
+    ok('F6 恢复备份保留退役数据与审计但旧代次的操作号无效（历史回执标明非当前代次）', importedContext.id === start.id && importedContext.state === 'retired' &&
+      importedContext.generation === generation && oldGeneration?.code === 'conflict' && importedReceipt?.state === 'retired' && importedReceipt?.current_generation === false, { oldGeneration, importedReceipt });
     await lifecycleHost.closeAll();
 
   }
