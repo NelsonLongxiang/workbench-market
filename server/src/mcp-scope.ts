@@ -1,0 +1,86 @@
+/**
+ * #452 MCP single-workbench grant scope (`tool@workbench_id`) — shared strict parser & target resolver.
+ *
+ * Pure module (zero DB / HTTP side effects) shared by grant validation (`PUT /api/mcp/sessions/:id/grants`,
+ * `access_request`), MCP tool dispatch (`mcpInvokeTool`), REST upload/download guards, and upload/download
+ * ticket redemption so every entry surface enforces the exact same canonical target boundary (#452 N2).
+ */
+
+/** Tools that accept single-workbench grants (`tool@<workbench_id>`). */
+export const MCP_SCOPED_TOOLS: ReadonlySet<string> = new Set([
+  'workbench_vars_get',
+  'workbench_vars_set',
+  'app_data_list',
+  'app_files_list',
+  'app_data_submit',
+  'app_files_upload',
+  'app_sync',
+]);
+
+/** Scoped tools whose target workbench is resolved from an app/SOP slug instead of a numeric `id`. */
+export const MCP_APP_SCOPED_TOOLS: ReadonlySet<string> = new Set([
+  'app_data_list',
+  'app_files_list',
+  'app_data_submit',
+  'app_files_upload',
+  'app_sync',
+]);
+
+/** Slug-scoped tools that also govern SOP workbenches (`/sop/<slug>/`) in addition to self-built apps (`/apps/<slug>/`). */
+export const MCP_SOP_COMPAT_SCOPED_TOOLS: ReadonlySet<string> = new Set([
+  'app_sync',
+]);
+
+/** Strict canonical slug pattern (matches `SLUG_RE` in server/src/index.ts). */
+export const SCOPED_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+/** Parse a grant token: `'tool'` (global) or `'tool@<positive_int>'` (single workbench).
+ *  Any `@` suffix that is not a positive decimal integer (1..9999999999) stays in `tool`
+ *  so downstream unknown-tool validation rejects it with 400. */
+export function parseGrant(g: string): { tool: string; wid: number | null } {
+  const m = /^(.+)@([1-9]\d{0,9})$/.exec(g);
+  return m ? { tool: m[1], wid: Number(m[2]) } : { tool: g, wid: null };
+}
+
+/** Strict canonical slug extractor for scoped authorization checks: never trims, never lowercases,
+ *  never accepts path separators or non-string values. */
+export function strictScopedSlug(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  return SCOPED_SLUG_RE.test(raw) ? raw : null;
+}
+
+/** Resolve a slug-scoped tool call's target workbench card id.
+ *  Returns `null` (fail-closed out-of-scope) when the slug is non-canonical or has no registered card. */
+export function resolveScopedAppCardId(
+  toolName: string,
+  rawSlug: unknown,
+  lookupCardByUrl: (url: string) => number | null,
+): number | null {
+  const slug = strictScopedSlug(rawSlug);
+  if (!slug) return null;
+  const appWid = lookupCardByUrl(`/apps/${slug}/`);
+  if (appWid !== null) return appWid;
+  if (MCP_SOP_COMPAT_SCOPED_TOOLS.has(toolName)) {
+    return lookupCardByUrl(`/sop/${slug}/`);
+  }
+  return null;
+}
+
+/** Resolve the target workbench id for any scoped MCP tool call. */
+export function resolveScopedTarget(
+  toolName: string,
+  args: any,
+  deps: {
+    lookupCardByUrl: (url: string) => number | null;
+    parseWorkbenchId: (raw: unknown) => number;
+  },
+): number | null {
+  if (MCP_APP_SCOPED_TOOLS.has(toolName)) {
+    return resolveScopedAppCardId(toolName, args?.slug, deps.lookupCardByUrl);
+  }
+  try {
+    return deps.parseWorkbenchId(args?.id);
+  } catch {
+    return null;
+  }
+}

@@ -5,6 +5,7 @@
  *  app_data_submit@台（#452 P1）：只写授予的那个自产台（按 slug 找它的市场卡片）；别的台 MCP 与 REST 都拒、不落库并记审计；
  *  读的授权不推出写；不带 @ 的全局授权不变；slug 写法不对、卡片没了、授予撤了一律拒绝不回落全局；台正在删除照旧 409，不当成功。 */
 import { freePort } from './lib/free-port.mjs';
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { rmSync, mkdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -75,13 +76,13 @@ try {
   ok('grants 收 工具@台', r.status === 200 && JSON.stringify(r.body?.grants) === JSON.stringify([`workbench_vars_set@${A}`, `workbench_vars_get@${A}`]), JSON.stringify(r.body));
   r = await call('PUT', `/api/mcp/sessions/${s.id}/grants`, { grants: ['workbench_vars_set@999999'] }, AT);
   ok('台不存在 400', r.status === 400 && String(r.body?.error).includes('台不存在'), JSON.stringify(r.body));
-  r = await call('PUT', `/api/mcp/sessions/${s.id}/grants`, { grants: [`app_files_upload@${A}`] }, AT);
+  r = await call('PUT', `/api/mcp/sessions/${s.id}/grants`, { grants: [`workbench_list@${A}`] }, AT);
   ok('不支持按台的工具 400', r.status === 400 && String(r.body?.error).includes('暂不支持按台授权'), JSON.stringify(r.body));
   r = await call('PUT', `/api/mcp/sessions/${s.id}/grants`, { grants: [`no_such_tool@${A}`] }, AT);
   ok('未知工具@台 400', r.status === 400 && String(r.body?.error).includes('未知工具名'), JSON.stringify(r.body));
   ok('非法保存不改动原授权', JSON.stringify(await grantsOf(s.id)) === JSON.stringify([`workbench_vars_set@${A}`, `workbench_vars_get@${A}`]));
   const tools = (await call('GET', '/api/mcp/tools', null, AT)).body ?? [];
-  ok('/api/mcp/tools 标出可按台授权的工具', tools.filter((t) => t.scopable).map((t) => t.name).sort().join() === 'app_data_list,app_data_submit,app_files_list,workbench_vars_get,workbench_vars_set');
+  ok('/api/mcp/tools 标出可按台授权的工具', tools.filter((t) => t.scopable).map((t) => t.name).sort().join() === 'app_data_list,app_data_submit,app_files_list,app_files_upload,app_sync,workbench_vars_get,workbench_vars_set');
 
   // ============ 台内可调、台外拒绝（MCP 与 REST） ============
   ok('tools/list 列出限定到台的工具', (await listNames(s.token)).includes('workbench_vars_set'));
@@ -116,7 +117,7 @@ try {
   let info = await tool(s.token, 'access_info');
   const setItem = (info.payload?.catalog ?? []).find((t) => t.name === 'workbench_vars_set');
   ok('access_info 标出限定的台', setItem?.granted === true && JSON.stringify(setItem?.granted_workbenches) === JSON.stringify([A]) && setItem?.scopable === true, JSON.stringify(setItem));
-  r = await tool(s.token, 'access_request', { tools: [`app_files_upload@${A}`], reason: '试' });
+  r = await tool(s.token, 'access_request', { tools: [`workbench_list@${A}`], reason: '试' });
   ok('申请不支持按台的工具@台拒绝', r.isError && r.text.includes('暂不支持按台申请'), r.text.slice(0, 120));
   r = await tool(s.token, 'access_request', { tools: ['workbench_vars_set@999999'], reason: '试' });
   ok('申请不存在的台拒绝', r.isError && r.text.includes('台不存在'), r.text.slice(0, 120));
@@ -213,6 +214,113 @@ try {
   ok('（准备）撤掉全部授权', r.status === 200, JSON.stringify(r.body));
   r = await tool(sub.token, 'app_data_submit', { slug: 'submit-a', data: { n: 9 } });
   ok('撤权后提交台 A：按未授权拒绝、不落库', r.rpcError?.code === -32601 && rowsOf('submit-a') === 2, JSON.stringify(r.rpcError ?? r.text).slice(0, 120));
+
+  // ============ app_files_upload@台（#452）：MCP base64 / 上传票签发+核销 / REST 原始字节 / REST multipart ============
+  const filesOf = (slug) => { const d = dbw(); try { return d.prepare('SELECT COUNT(*) AS n FROM app_files WHERE app_slug = ?').get(slug).n; } finally { d.close(); } };
+  const toolDenials = async (toolName, channel) => ((await call('GET', '/api/mcp/calls?limit=500', null, AT)).body ?? []).filter((c) => c.tool === toolName && c.error === 'not granted: workbench scope' && (c.channel ?? 'mcp') === channel).length;
+  const UA = seedApp('upload-a'), UB = seedApp('upload-b');
+  const up = await newSession('agent-upload-a', [`app_files_upload@${UA}`]);
+  ok('grants 收 app_files_upload@自产台卡片', JSON.stringify(await grantsOf(up.id)) === JSON.stringify([`app_files_upload@${UA}`]));
+
+  // 1) MCP inline base64：台 A 过，台 B 拒
+  const b1 = Buffer.from('hello-upload-a', 'utf8');
+  r = await tool(up.token, 'app_files_upload', { slug: 'upload-a', name: 'a1.txt', content_base64: b1.toString('base64') });
+  ok('app_files_upload@A：MCP base64 上传台 A 成功', !r.rpcError && !r.isError && filesOf('upload-a') === 1, JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
+  r = await tool(up.token, 'app_files_upload', { slug: 'upload-b', name: 'b1.txt', content_base64: b1.toString('base64') });
+  ok('app_files_upload@A：MCP base64 上传台 B 按未授权拒绝（-32601）', r.rpcError?.code === -32601 && filesOf('upload-b') === 0, JSON.stringify(r.rpcError ?? r.text).slice(0, 120));
+
+  // 2) 上传票：台 A 签发+核销过；台 B 签发拒；签发后撤权再核销 403
+  const b2 = Buffer.from('ticket-upload-a', 'utf8');
+  const sha2 = createHash('sha256').update(b2).digest('hex');
+  r = await tool(up.token, 'app_files_upload', { slug: 'upload-b', name: 'tb.txt', size: b2.length, sha256: sha2 });
+  ok('app_files_upload@A：为台 B 申请上传票按未授权拒绝', r.rpcError?.code === -32601, JSON.stringify(r.rpcError ?? r.text).slice(0, 120));
+  const tk1 = await tool(up.token, 'app_files_upload', { slug: 'upload-a', name: 'ta1.txt', size: b2.length, sha256: sha2 });
+  ok('app_files_upload@A：为台 A 申请上传票成功', !tk1.rpcError && !tk1.isError && !!tk1.payload?.upload_path, tk1.text.slice(0, 160));
+  const putTk1 = await fetch(BASE + tk1.payload.upload_path, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: b2 });
+  ok('app_files_upload@A：台 A 上传票核销 201 入库', putTk1.status === 201 && filesOf('upload-a') === 2, `status=${putTk1.status}`);
+
+  // 3) REST 原始字节 PUT：台 A 201，台 B 与不存在的台均 403 且零入库
+  const putRawA = await fetch(`${BASE}/api/mcp-rest/apps/upload-a/files/raw-a.txt`, { method: 'PUT', headers: { Authorization: `Bearer ${up.token}`, 'Content-Type': 'text/plain' }, body: 'raw-a' });
+  ok('app_files_upload@A：REST 原始字节上传台 A 201', putRawA.status === 201 && filesOf('upload-a') === 3, `status=${putRawA.status}`);
+  const putRawB = await fetch(`${BASE}/api/mcp-rest/apps/upload-b/files/raw-b.txt`, { method: 'PUT', headers: { Authorization: `Bearer ${up.token}`, 'Content-Type': 'text/plain' }, body: 'raw-b' });
+  const putRawMissing = await fetch(`${BASE}/api/mcp-rest/apps/no-such-upload-app/files/raw-x.txt`, { method: 'PUT', headers: { Authorization: `Bearer ${up.token}`, 'Content-Type': 'text/plain' }, body: 'raw-x' });
+  ok('app_files_upload@A：REST 原始字节上传台 B 与不存在台均 403 且零写入', putRawB.status === 403 && putRawMissing.status === 403 && filesOf('upload-b') === 0, `${putRawB.status} ${putRawMissing.status}`);
+
+  // 4) REST multipart POST：台 A 201，台 B 403 且零入库
+  const mkForm = (name, text) => { const fd = new FormData(); fd.append('file', new Blob([text], { type: 'text/plain' }), name); return fd; };
+  const postMpA = await fetch(`${BASE}/api/mcp-rest/apps/upload-a/files`, { method: 'POST', headers: { Authorization: `Bearer ${up.token}` }, body: mkForm('mp-a.txt', 'mp-a') });
+  ok('app_files_upload@A：REST multipart 上传台 A 201', postMpA.status === 201 && filesOf('upload-a') === 4, `status=${postMpA.status}`);
+  const postMpB = await fetch(`${BASE}/api/mcp-rest/apps/upload-b/files`, { method: 'POST', headers: { Authorization: `Bearer ${up.token}` }, body: mkForm('mp-b.txt', 'mp-b') });
+  ok('app_files_upload@A：REST multipart 上传台 B 403 且零写入', postMpB.status === 403 && filesOf('upload-b') === 0, `status=${postMpB.status}`);
+
+  // 5) 审计 + 跨工具隔离（上传不推出列/下文件）+ 非规范 slug 拒
+  ok('审计记下 app_files_upload 台外拒绝（MCP ≥2、REST ≥3）', (await toolDenials('app_files_upload', 'mcp')) >= 2 && (await toolDenials('app_files_upload', 'rest')) >= 3, `${await toolDenials('app_files_upload', 'mcp')} ${await toolDenials('app_files_upload', 'rest')}`);
+  r = await tool(up.token, 'app_files_list', { slug: 'upload-a' });
+  ok('只有 app_files_upload@A：不能列/下载台 A 文件（写不推出读）', r.rpcError?.code === -32601, JSON.stringify(r.rpcError ?? r.text).slice(0, 120));
+  for (const badSlug of ['UPLOAD-A', ' upload-a', 'upload-a/', '../upload-a']) {
+    r = await tool(up.token, 'app_files_upload', { slug: badSlug, name: 'x.txt', content_base64: b1.toString('base64') });
+    ok(`app_files_upload@A：非规范 slug ${JSON.stringify(badSlug)} 按未授权拒绝`, r.rpcError?.code === -32601, JSON.stringify(r.rpcError ?? r.text).slice(0, 120));
+  }
+
+  // 6) 上传票签发后改授到台 B：原台 A 的票核销必须 403，不入库
+  const tkRev = await tool(up.token, 'app_files_upload', { slug: 'upload-a', name: 'ta-rev.txt', size: b2.length, sha256: sha2 });
+  ok('（准备）签发一张待撤权复核的台 A 上传票', !tkRev.rpcError && !tkRev.isError && !!tkRev.payload?.upload_path, tkRev.text.slice(0, 160));
+  await call('PUT', `/api/mcp/sessions/${up.id}/grants`, { grants: [`app_files_upload@${UB}`] }, AT);
+  const putTkRev = await fetch(BASE + tkRev.payload.upload_path, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: b2 });
+  ok('app_files_upload@A 改授为 @B 后：原台 A 上传票核销 403 且零入库', putTkRev.status === 403 && filesOf('upload-a') === 4, `status=${putTkRev.status}`);
+
+  // 7) 全局 app_files_upload 不变
+  const gup = await newSession('agent-upload-all', ['app_files_upload']);
+  const putGlobalB = await fetch(`${BASE}/api/mcp-rest/apps/upload-b/files/g-b.txt`, { method: 'PUT', headers: { Authorization: `Bearer ${gup.token}`, 'Content-Type': 'text/plain' }, body: 'g-b' });
+  ok('全局 app_files_upload：照旧可上传任意台', putGlobalB.status === 201 && filesOf('upload-b') === 1, `status=${putGlobalB.status}`);
+
+  // ============ app_sync@台（#452）：覆盖自产台 /apps/<slug>/ 与 SOP 台 /sop/<slug>/ ============
+  const pubAppA = await ghPublish(BASE, gh, { slug: 'sync-app-a', title: 'Sync App A', files: [{ path: 'index.html', content: '<h1>a v1</h1>' }] }, AT);
+  const pubAppB = await ghPublish(BASE, gh, { slug: 'sync-app-b', title: 'Sync App B', files: [{ path: 'index.html', content: '<h1>b v1</h1>' }] }, AT);
+  const pubSopA = await ghPublish(BASE, gh, { slug: 'sync-sop-a', kind: 'sop', title: 'Sync SOP A', changelog: 'v1', files: [{ path: 'sop.yaml', content: 'title: Sync SOP A\nsteps:\n  - key: s1\n    title: Step 1\n' }] }, AT);
+  const pubSopAResp = await call('POST', '/api/sops/sync-sop-a/publish', { changelog: 'publish' }, AT);
+  const syncAppAId = (await pubAppA.json())?.workbench_id;
+  const syncAppBId = (await pubAppB.json())?.workbench_id;
+  const syncSopAId = pubSopAResp.body?.workbench_id ?? (await pubSopA.json())?.workbench_id;
+  ok('（准备）发布自产台 sync-app-a/b 与 SOP 台 sync-sop-a', Number.isInteger(syncAppAId) && Number.isInteger(syncAppBId) && Number.isInteger(syncSopAId), `${syncAppAId} ${syncAppBId} ${syncSopAId}`);
+
+  const syncSess = await newSession('agent-sync-a', [`app_sync@${syncAppAId}`, `app_sync@${syncSopAId}`]);
+  gh.commit('fixture/sync-app-a', [{ path: 'index.html', content: '<h1>a v2</h1>' }]);
+  r = await tool(syncSess.token, 'app_sync', { slug: 'sync-app-a', changelog: 'v2', force: true });
+  ok('app_sync@自产台A：MCP 同步台 A 成功', !r.rpcError && !r.isError && r.payload?.version === 2, JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
+
+  gh.commit('fixture/sync-sop-a', [{ path: 'sop.yaml', content: 'title: Sync SOP A v2\nsteps:\n  - key: s1\n    title: Step 1\n' }]);
+  r = await tool(syncSess.token, 'app_sync', { slug: 'sync-sop-a', changelog: 'sop v2', force: true });
+  ok('app_sync@SOP台A：MCP 同步 SOP 台 A 成功', !r.rpcError && !r.isError && r.payload?.version === 2, JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
+
+  gh.commit('fixture/sync-app-b', [{ path: 'index.html', content: '<h1>b v2</h1>' }]);
+  r = await tool(syncSess.token, 'app_sync', { slug: 'sync-app-b', changelog: 'deny', force: true });
+  ok('app_sync@A：MCP 同步台 B 按未授权拒绝（-32601）', r.rpcError?.code === -32601, JSON.stringify(r.rpcError ?? r.text).slice(0, 120));
+  r = await rest(syncSess.token, 'app_sync', { slug: 'sync-app-b', changelog: 'deny rest', force: true });
+  ok('app_sync@A：REST 镜像同步台 B 403', r.status === 403, JSON.stringify(r.body).slice(0, 120));
+  ok('审计记下 app_sync 台外拒绝（MCP 1 次、REST 1 次）', (await toolDenials('app_sync', 'mcp')) === 1 && (await toolDenials('app_sync', 'rest')) === 1, `${await toolDenials('app_sync', 'mcp')} ${await toolDenials('app_sync', 'rest')}`);
+
+  for (const badSlug of ['SYNC-APP-A', ' sync-app-a ', 'sync-app-a/']) {
+    r = await tool(syncSess.token, 'app_sync', { slug: badSlug, force: true });
+    ok(`app_sync@A：非规范 slug ${JSON.stringify(badSlug)} 按未授权拒绝（N2 严格一致）`, r.rpcError?.code === -32601, JSON.stringify(r.rpcError ?? r.text).slice(0, 120));
+  }
+  r = await tool(syncSess.token, 'app_sync', { slug: 'sync-app-a', source_repo: 'evil/repo', force: true });
+  ok('app_sync@A：台内照旧禁止经 MCP 改来源（403）', r.isError && /不能绑定或改来源/.test(r.text), r.text.slice(0, 160));
+
+  // access_request 申请 app_sync@<slug> 与 app_files_upload@<slug>，批准后立即生效
+  r = await tool(syncSess.token, 'access_request', { tools: ['app_sync@sync-app-b'], reason: '允许同步台 B' });
+  ok('access_request 支持 app_sync@<slug> 并规范化为台号', !r.isError && JSON.stringify(r.payload?.request?.tools) === JSON.stringify([`app_sync@${syncAppBId}`]), r.text.slice(0, 160));
+  const appSyncReqId = r.payload?.request?.id;
+  r = await call('POST', `/api/mcp/access-requests/${appSyncReqId}/approve`, { note: '同意同步台 B' }, AT);
+  ok('批准 app_sync@B 后并入授权', r.status === 200 && r.body?.grants?.includes(`app_sync@${syncAppBId}`), JSON.stringify(r.body).slice(0, 200));
+  r = await tool(syncSess.token, 'app_sync', { slug: 'sync-app-b', changelog: 'v2 after approve', force: true });
+  ok('批准后同步台 B 成功', !r.rpcError && !r.isError && r.payload?.version === 2, JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
+
+  // 全局 app_sync 不变
+  const gsync = await newSession('agent-sync-all', ['app_sync']);
+  gh.commit('fixture/sync-app-b', [{ path: 'index.html', content: '<h1>b v3</h1>' }]);
+  r = await tool(gsync.token, 'app_sync', { slug: 'sync-app-b', changelog: 'global v3', force: true });
+  ok('全局 app_sync：照旧可同步任意台', !r.rpcError && !r.isError && r.payload?.version === 3, JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
 
   // ============ 台删除后 ============
   const C = await wbCreate('scope-c');
