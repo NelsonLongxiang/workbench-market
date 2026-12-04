@@ -12,6 +12,8 @@ import {
   sessionNeedsAttention,
   sessionNeedsOwner,
   summarizeMcpSessions,
+  upstreamPutEntry,
+  upstreamReachabilityState,
 } from '../web/src/mcp-gateways-view.ts';
 
 let pass = 0, fail = 0;
@@ -113,6 +115,42 @@ ok('技术细节完整收进折叠说明',
   MCP_TECH_NOTES.some((t) => t.includes('sha256'))
   && MCP_TECH_NOTES.some((t) => t.includes('401'))
   && MCP_TECH_NOTES.some((t) => t.includes('ADMIN_TOKEN') && t.includes('MCP_GATEWAY')));
+
+// #474 上游可达状态与 PUT 载荷构造（ygl-trees 与 http 区分）
+ok('上游可达状态：停用优先判定为 disabled，启用按 reachable 三态区分',
+  upstreamReachabilityState({ enabled: false, reachable: false }) === 'disabled'
+  && upstreamReachabilityState({ enabled: false, reachable: true }) === 'disabled'
+  && upstreamReachabilityState({ enabled: false, reachable: null }) === 'disabled'
+  && upstreamReachabilityState({ enabled: true, reachable: true }) === 'reachable'
+  && upstreamReachabilityState({ enabled: true, reachable: false }) === 'unreachable'
+  && upstreamReachabilityState({ enabled: true, reachable: null }) === 'unprobed');
+
+const yglPut = upstreamPutEntry(
+  { prefix: 'ygla', kind: 'ygl-trees', url: '', ygl_home: '/var/lib/ygl-team', enabled: false, allowed_tools: ['read'], toolCallTimeoutMs: 30000 },
+  { 'X-Market-Client': 'mcp/gateway' },
+);
+ok('upstreamPutEntry 对 ygl-trees 保留 ygl_home / allowed_tools / enabled，不附带 url / headers',
+  yglPut.prefix === 'ygla'
+  && yglPut.kind === 'ygl-trees'
+  && yglPut.ygl_home === '/var/lib/ygl-team'
+  && yglPut.enabled === false
+  && JSON.stringify(yglPut.allowed_tools) === JSON.stringify(['read'])
+  && yglPut.toolCallTimeoutMs === 30000
+  && !Object.hasOwn(yglPut, 'url')
+  && !Object.hasOwn(yglPut, 'headers'),
+  JSON.stringify(yglPut));
+
+const httpPut = upstreamPutEntry(
+  { prefix: 'taste', kind: 'http', url: 'http://127.0.0.1:9810/mcp', enabled: true },
+  { 'X-Market-Client': 'mcp/gateway' },
+);
+ok('upstreamPutEntry 对 http 上游保留 url / headers / enabled',
+  httpPut.prefix === 'taste'
+  && httpPut.url === 'http://127.0.0.1:9810/mcp'
+  && httpPut.enabled === true
+  && !Object.hasOwn(httpPut, 'kind')
+  && JSON.stringify(httpPut.headers) === JSON.stringify({ 'X-Market-Client': 'mcp/gateway' }),
+  JSON.stringify(httpPut));
 
 console.log(`\nmcp-gateways-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

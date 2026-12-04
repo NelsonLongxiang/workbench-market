@@ -3,9 +3,10 @@
  *  覆盖：配置校验（绝对路径/不存在/不能用服务端自己的 YGL_HOME/不能写命令）、tools/list 聚合与类别、tools/call 转发、
  *  子进程环境不含市场口令且 YGL_VERIFY_ALLOW_CMD 显式为空、按会话授权（只读会话调不了 write）、超时后杀进程并在下次调用时重启、改配置后换工作区。 */
 import { spawn } from './owned-script-fixture.mjs';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -13,20 +14,26 @@ async function reservePort() { const s = createServer(); await new Promise((r) =
 
 const tmp = resolve('tmp/ygl-upstream-' + Date.now().toString(36));
 const data = join(tmp, 'data'), pnpm = join(tmp, 'pnpm'), teamA = join(tmp, 'team-a'), teamB = join(tmp, 'team-b'), ownHome = join(tmp, 'own-home');
+const spawnLog = join(tmp, 'spawns.log');
 for (const d of [data, teamA, teamB, ownHome, join(pnpm, 'node_modules', 'ygl-trees', 'dist', 'bundle')]) mkdirSync(d, { recursive: true });
-// 假 ygl-trees：按行读 JSON-RPC，回 initialize / tools/list / tools/call
+const spawnCount = () => (existsSync(spawnLog) ? readFileSync(spawnLog, 'utf8').trim().split('\n').filter(Boolean).length : 0);
+// 假 ygl-trees：按行读 JSON-RPC，回 initialize / tools/list / tools/call，并仅记录 mcp 子进程启动次数
 writeFileSync(join(pnpm, 'node_modules', 'ygl-trees', 'dist', 'bundle', 'bin.cjs'), `
+const fs = require('fs');
+if (process.argv.includes('mcp')) fs.appendFileSync(${JSON.stringify(spawnLog)}, process.pid + '\\n');
 const rl = require('readline').createInterface({ input: process.stdin });
 const out = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
 rl.on('line', (line) => {
   const m = JSON.parse(line);
   if (m.id === undefined) return;
   if (m.method === 'initialize') return out({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'fake-ygl', version: '0' } } });
-  if (m.method === 'tools/list') return out({ jsonrpc: '2.0', id: m.id, result: { tools: ['read', 'write', 'verify', 'doctor'].map((name) => ({ name, description: name + ' tool', inputSchema: { type: 'object', properties: {} } })) } });
+  if (m.method === 'tools/list') return out({ jsonrpc: '2.0', id: m.id, result: { tools: ['read', 'write', 'verify', 'doctor', 'trees'].map((name) => ({ name, description: name + ' tool', inputSchema: { type: 'object', properties: { domain: { type: 'string' }, action: { type: 'string' }, scope: { type: 'string' } } } })) } });
   if (m.method === 'tools/call') {
     const a = m.params.arguments || {};
     if (a.sleep) return setTimeout(() => out({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'late' }] } }), a.sleep);
     const info = { fake: true, tool: m.params.name, pid: process.pid, home: process.env.YGL_HOME, cwd: process.cwd(), HOME: process.env.HOME,
+      domain: a.domain ?? null, action: a.action ?? null, scope: a.scope ?? null,
+      ...(a.big ? { padding: 'x'.repeat(70_000) } : {}),
       verifyAllowCmdSet: Object.prototype.hasOwnProperty.call(process.env, 'YGL_VERIFY_ALLOW_CMD'), verifyAllowCmd: process.env.YGL_VERIFY_ALLOW_CMD,
       leaked: Object.keys(process.env).filter((k) => /ADMIN|TOKEN|KEY|SECRET|PASSWORD|REDIS|ODOO|MCP_|WM_/i.test(k)) };
     return out({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(info) }] } });
@@ -67,14 +74,135 @@ try {
   ok('Y1 未知 kind 被拒', r.status === 400);
   r = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA }, { prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamB }]);
   ok('Y1 前缀重复被拒', r.status === 400);
+  r = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, allowed_tools: [] }]);
+  ok('Y1 allowed_tools 空数组被拒', r.status === 400, JSON.stringify(r.body));
+  r = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, allowed_tools: ['read', 'exec'] }]);
+  ok('Y1 allowed_tools 非法工具名被拒', r.status === 400, JSON.stringify(r.body));
+  r = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, enabled: 'yes' }]);
+  ok('Y1 enabled 非布尔被拒', r.status === 400, JSON.stringify(r.body));
+
+  // Y8：#474 默认关闭 + 默认只读（不写 enabled / allowed_tools → enabled=false, allowed_tools=['read']，不启子进程）
   r = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, toolCallTimeoutMs: 1500 }]);
-  ok('Y1 合法配置 200', r.status === 200 && r.body?.upstreams?.[0]?.kind === 'ygl-trees', JSON.stringify(r.body));
+  ok('Y8 省略 enabled 与 allowed_tools 时默认关闭且只读',
+    r.status === 200
+    && r.body?.upstreams?.[0]?.kind === 'ygl-trees'
+    && r.body?.upstreams?.[0]?.enabled === false
+    && JSON.stringify(r.body?.upstreams?.[0]?.allowed_tools) === JSON.stringify(['read']),
+    JSON.stringify(r.body));
+  r = await call('GET', '/api/mcp/upstreams', null, AT);
+  ok('Y8 停用上游在管理端列表可见且不探测（reachable=null, tools=0）',
+    r.status === 200 && r.body?.length === 1 && r.body[0].enabled === false && r.body[0].reachable === null && r.body[0].tools === 0
+    && JSON.stringify(r.body[0].allowed_tools) === JSON.stringify(['read']),
+    JSON.stringify(r.body));
+  r = await call('GET', '/api/mcp/tools', null, AT);
+  ok('Y8 停用上游不暴露工具且零子进程启动',
+    r.status === 200 && !(r.body ?? []).some((t) => String(t.name).startsWith('ygla__')) && spawnCount() === 0,
+    `spawns=${spawnCount()}`);
 
-  const mk = async (name, grants) => { const s = await call('POST', '/api/mcp/sessions', { name }, AT); await call('PUT', `/api/mcp/sessions/${s.body.id}/grants`, { grants }, AT); return s.body.token; };
-  const reader = await mk('team-reader', ['ygla__read']);
-  const member = await mk('team-member', ['ygla__read', 'ygla__write', 'ygla__verify', 'ygla__doctor']);
+  // Y9：显式 enabled=true 但省略 allowed_tools → 仅聚合只读工具 ygla__read（scopable=true）
+  r = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, enabled: true, toolCallTimeoutMs: 1500 }]);
+  ok('Y9 显式开启但省略 allowed_tools 时只暴露 read',
+    r.status === 200 && r.body?.upstreams?.[0]?.enabled === true && JSON.stringify(r.body?.upstreams?.[0]?.allowed_tools) === JSON.stringify(['read']),
+    JSON.stringify(r.body));
+  r = await call('GET', '/api/mcp/tools', null, AT);
+  const yglToolsDefault = (r.body ?? []).filter((t) => String(t.name).startsWith('ygla__'));
+  ok('Y9 工具目录仅有 ygla__read 且标记 scopable=true / category=read',
+    yglToolsDefault.length === 1 && yglToolsDefault[0].name === 'ygla__read' && yglToolsDefault[0].category === 'read' && yglToolsDefault[0].scopable === true,
+    JSON.stringify(yglToolsDefault));
 
-  let j = await rpc(member, 'tools/list');
+  const mkSess = async (name, grants) => {
+    const s = await call('POST', '/api/mcp/sessions', { name }, AT);
+    const g = await call('PUT', `/api/mcp/sessions/${s.body.id}/grants`, { grants }, AT);
+    return { id: s.body.id, token: s.body.token, grantRes: g };
+  };
+  const tryWriteGrant = await mkSess('try-write', ['ygla__write']);
+  ok('Y9 默认只读下授 ygla__write 被拒 400', tryWriteGrant.grantRes.status === 400, JSON.stringify(tryWriteGrant.grantRes.body));
+
+  // Y10：#474 按台授权 ygla__read@<wid>（只允许 scope='bench:<wid>'，拒绝跨台/缺 scope/非规范 scope）
+  const wb1Res = await call('POST', '/api/workbenches', { name: 'ygl-bench-a', url: 'http://127.0.0.1:19801', type: 'web' }, AT);
+  const wb2Res = await call('POST', '/api/workbenches', { name: 'ygl-bench-b', url: 'http://127.0.0.1:19802', type: 'web' }, AT);
+  const wb1 = wb1Res.body?.id, wb2 = wb2Res.body?.id;
+  ok('Y10 建两张测试工作台', Number.isInteger(wb1) && Number.isInteger(wb2), JSON.stringify([wb1Res.body, wb2Res.body]));
+  const scopedReader = await mkSess('bench-reader', [`ygla__read@${wb1}`]);
+  ok('Y10 授 ygla__read@<wb1> 成功 200', scopedReader.grantRes.status === 200 && scopedReader.grantRes.body?.grants?.includes(`ygla__read@${wb1}`), JSON.stringify(scopedReader.grantRes.body));
+  let j = await rpc(scopedReader.token, 'tools/call', { name: 'access_info', arguments: {} });
+  const yglEntry = (text(j)?.catalog ?? []).find((t) => t.name === 'ygla__read');
+  ok('Y10 access_info 展示 ygla__read 的 scopable 与 granted_workbenches',
+    yglEntry?.scopable === true && yglEntry?.granted === true && JSON.stringify(yglEntry?.granted_workbenches) === JSON.stringify([wb1]),
+    JSON.stringify(yglEntry));
+  for (const [domain, action] of [['kb', 'search'], ['kb', 'list'], ['skill', 'list'], ['library', 'list']]) {
+    j = await rpc(scopedReader.token, 'tools/call', { name: 'ygla__read', arguments: { domain, action, scope: `bench:${wb1}` } });
+    ok(`Y10 本台 scope=bench:<wb1> 放行 ${domain}/${action}`, text(j)?.tool === 'read' && text(j)?.domain === domain && text(j)?.action === action && text(j)?.scope === `bench:${wb1}`, JSON.stringify(j).slice(0, 200));
+  }
+  for (const [label, badArgs] of [
+    ['跨台', { domain: 'kb', action: 'search', scope: `bench:${wb2}` }],
+    ['缺 scope', { domain: 'kb', action: 'search' }],
+    ['非 bench 前缀', { domain: 'kb', action: 'search', scope: `dept:${wb1}` }],
+    ['前导空格', { domain: 'kb', action: 'search', scope: ` bench:${wb1}` }],
+    ['前导零', { domain: 'kb', action: 'search', scope: `bench:0${wb1}` }],
+    ['未按 scope 过滤：kb/show', { domain: 'kb', action: 'show', id: 'other-note', scope: `bench:${wb1}` }],
+    ['未按 scope 过滤：library/show', { domain: 'library', action: 'show', kind: 'note', id: 'other-note', scope: `bench:${wb1}` }],
+    ['未按 scope 过滤：db/timeline', { domain: 'db', action: 'timeline', scope: `bench:${wb1}` }],
+    ['未按 scope 过滤：research/claim-list', { domain: 'research', action: 'claim-list', scope: `bench:${wb1}` }],
+    ['未按 scope 过滤：skill/show', { domain: 'skill', action: 'show', name: 's1', scope: `bench:${wb1}` }],
+    ['未按 scope 过滤：tree/list', { domain: 'tree', action: 'list', scope: `bench:${wb1}` }],
+    ['缺 domain/action', { scope: `bench:${wb1}` }],
+  ]) {
+    j = await rpc(scopedReader.token, 'tools/call', { name: 'ygla__read', arguments: badArgs });
+    ok(`Y10 ${label} 被拒（-32601）`, j.error?.code === -32601, JSON.stringify(j).slice(0, 160));
+  }
+  // M7 覆盖：用全局授权 ygla__read（停用上游后 mcpToolScope 仍为 'all'）和按台授权 ygla__read@<wb1> 各产出 >64KB 大结果引用，验证启用时可读、Y11 停用后均被拒
+  const globalBigReader = await mkSess('global-big-reader', ['ygla__read']);
+  j = await rpc(globalBigReader.token, 'tools/call', { name: 'ygla__read', arguments: { domain: 'kb', action: 'search', big: true } });
+  const globalBigRef = text(j)?.result_ref;
+  ok('Y10 全局 ygla__read 大结果落为 result_ref', typeof globalBigRef?.id === 'string' && globalBigRef.id.length > 0, JSON.stringify(j).slice(0, 220));
+  j = await rpc(globalBigReader.token, 'tools/call', { name: 'result_read', arguments: { id: globalBigRef?.id, offset: 0, length: 128 } });
+  ok('Y10 启用期间全局 ygla__read result_read 可读取引用', typeof text(j)?.text === 'string' && text(j).text.length > 0, JSON.stringify(j).slice(0, 200));
+  j = await rpc(scopedReader.token, 'tools/call', { name: 'ygla__read', arguments: { domain: 'kb', action: 'search', scope: `bench:${wb1}`, big: true } });
+  const bigRef = text(j)?.result_ref;
+  ok('Y10 按台 ygla__read@<wb1> 大结果落为 result_ref', typeof bigRef?.id === 'string' && bigRef.id.length > 0, JSON.stringify(j).slice(0, 220));
+  j = await rpc(scopedReader.token, 'tools/call', { name: 'result_read', arguments: { id: bigRef?.id, offset: 0, length: 128 } });
+  ok('Y10 启用期间 result_read 可读取 ygla__read@<wb1> 引用', typeof text(j)?.text === 'string' && text(j).text.length > 0, JSON.stringify(j).slice(0, 200));
+  j = await rpc(scopedReader.token, 'tools/call', { name: 'access_request', arguments: { tools: [`ygla__read@${wb2}`], reason: '申请第二张台只读知识库' } });
+  ok('Y10 access_request 申请 ygla__read@<wb2> 成功', text(j)?.ok === true && text(j)?.request?.tools?.includes(`ygla__read@${wb2}`), JSON.stringify(text(j)));
+
+  // Y11：停用 ygl-trees 上游后，已持有的 ygla__read@<wb1> 保留在 kept_unavailable，调用与既有结果取回均被拒且不再启子进程
+  r = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, enabled: false, allowed_tools: ['read'], toolCallTimeoutMs: 1500 }]);
+  ok('Y11 停用上游 200', r.status === 200 && r.body?.upstreams?.[0]?.enabled === false, JSON.stringify(r.body));
+  const spawnsBeforeDisabled = spawnCount();
+  r = await call('PUT', `/api/mcp/sessions/${scopedReader.id}/grants`, { grants: [`ygla__read@${wb1}`, 'workbench_list'] }, AT);
+  ok('Y11 停用期间重存 grants 保留 ygla__read@<wb1> 于 kept_unavailable',
+    r.status === 200 && r.body?.kept_unavailable?.includes(`ygla__read@${wb1}`) && (r.body?.dropped ?? []).length === 0,
+    JSON.stringify(r.body));
+  j = await rpc(scopedReader.token, 'tools/call', { name: 'ygla__read', arguments: { domain: 'kb', action: 'search', scope: `bench:${wb1}` } });
+  ok('Y11 停用期间调用 ygla__read 被拒（-32601）且不启子进程',
+    j.error?.code === -32601 && spawnCount() === spawnsBeforeDisabled,
+    `code=${j.error?.code} spawns=${spawnCount()}/${spawnsBeforeDisabled}`);
+  // 击杀 M7：上游停用后，即便会话仍持有全局 ygla__read 或按台 ygla__read@<wb1> 授权，mcpResultAccess 也必须拒绝取回既有大结果
+  j = await rpc(globalBigReader.token, 'tools/call', { name: 'result_read', arguments: { id: globalBigRef?.id, offset: 0, length: 128 } });
+  ok('Y11 停用上游后全局 ygla__read MCP result_read 取回被拒（击杀 M7）',
+    j.result?.isError === true || !!j.error,
+    JSON.stringify(j).slice(0, 200));
+  const globalRestDenied = await fetch(`${BASE}/api/mcp-rest/results/${globalBigRef?.id}`, { headers: { Authorization: `Bearer ${globalBigReader.token}` } });
+  ok('Y11 停用上游后全局 ygla__read REST 取回被拒 403（击杀 M7）', globalRestDenied.status === 403, `status=${globalRestDenied.status}`);
+  j = await rpc(scopedReader.token, 'tools/call', { name: 'result_read', arguments: { id: bigRef?.id, offset: 0, length: 128 } });
+  ok('Y11 停用上游后按台 ygla__read@<wb1> MCP result_read 取回被拒',
+    j.result?.isError === true || !!j.error,
+    JSON.stringify(j).slice(0, 200));
+  const restDenied = await fetch(`${BASE}/api/mcp-rest/results/${bigRef?.id}`, { headers: { Authorization: `Bearer ${scopedReader.token}` } });
+  ok('Y11 停用上游后按台 ygla__read@<wb1> REST 取回被拒 403', restDenied.status === 403, `status=${restDenied.status}`);
+
+  // 显式开启全部 4 工具，覆盖原有 Y2-Y7 + 白名单收窄后旧授权 fail-closed + write 不支持 @台
+  r = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, enabled: true, allowed_tools: ['read', 'write', 'verify', 'doctor'], toolCallTimeoutMs: 1500 }]);
+  ok('Y1 显式开启全工具配置 200', r.status === 200 && r.body?.upstreams?.[0]?.kind === 'ygl-trees' && r.body?.upstreams?.[0]?.enabled === true, JSON.stringify(r.body));
+
+  const reader = (await mkSess('team-reader', ['ygla__read'])).token;
+  const memberSess = await mkSess('team-member', ['ygla__read', 'ygla__write', 'ygla__verify', 'ygla__doctor']);
+  const member = memberSess.token;
+  const writeScopedAttempt = await call('PUT', `/api/mcp/sessions/${scopedReader.id}/grants`, { grants: [`ygla__write@${wb1}`] }, AT);
+  ok('Y10 ygla__write 不支持按台授权（400）', writeScopedAttempt.status === 400, JSON.stringify(writeScopedAttempt.body));
+
+  j = await rpc(member, 'tools/list');
   const names = (j.result?.tools ?? []).map((t) => t.name);
   ok('Y2 聚合出 4 个 ygl 工具', ['read', 'write', 'verify', 'doctor'].every((n) => names.includes('ygla__' + n)), JSON.stringify(names));
   j = await rpc(member, 'tools/call', { name: 'access_info', arguments: {} });
@@ -91,8 +219,10 @@ try {
 
   j = await rpc(reader, 'tools/call', { name: 'ygla__write', arguments: {} });
   ok('Y5 只读会话调 write 被拒（同不存在）', j.error?.code === -32601, JSON.stringify(j).slice(0, 160));
-  j = await rpc(reader, 'tools/call', { name: 'ygla__read', arguments: {} });
-  ok('Y5 只读会话能调 read', text(j)?.tool === 'read');
+  j = await rpc(reader, 'tools/call', { name: 'ygla__read', arguments: { domain: 'kb', action: 'show', id: 'n1' } });
+  ok('Y5 全局只读会话仍可调 kb/show 与 db/timeline', text(j)?.tool === 'read' && text(j)?.domain === 'kb' && text(j)?.action === 'show');
+  j = await rpc(reader, 'tools/call', { name: 'ygla__read', arguments: { domain: 'db', action: 'timeline' } });
+  ok('Y5 全局只读会话可调 db/timeline', text(j)?.tool === 'read' && text(j)?.domain === 'db' && text(j)?.action === 'timeline');
 
   const pid1 = info.pid;
   j = await rpc(member, 'tools/call', { name: 'ygla__read', arguments: { sleep: 4000 } });
@@ -100,11 +230,42 @@ try {
   j = await rpc(member, 'tools/call', { name: 'ygla__read', arguments: {} });
   ok('Y6 超时后下次调用重启子进程并恢复', text(j)?.tool === 'read' && text(j).pid !== pid1, JSON.stringify(text(j)));
 
-  r = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamB }]);
+  // Y9b：把 allowed_tools 收窄回 ['read'] 后，持有旧 ygla__write 授权的会话也无法调 write（-32601）
+  r = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamB, enabled: true }]);
   j = await rpc(member, 'tools/call', { name: 'ygla__read', arguments: {} });
   ok('Y7 改配置后换到新工作区', text(j)?.home === teamB, JSON.stringify(text(j)));
+  j = await rpc(member, 'tools/call', { name: 'ygla__write', arguments: {} });
+  ok('Y9b 收窄回默认只读后旧授权调 write 被拒（-32601）', j.error?.code === -32601, JSON.stringify(j).slice(0, 160));
   r = await call('GET', '/api/mcp/upstreams', null, AT);
-  ok('Y7 管理端列表带 kind 与可达状态', r.body?.[0]?.kind === 'ygl-trees' && r.body[0].reachable === true, JSON.stringify(r.body));
+  ok('Y7 管理端列表带 kind 与可达状态', r.body?.[0]?.kind === 'ygl-trees' && r.body[0].reachable === true && JSON.stringify(r.body[0].allowed_tools) === JSON.stringify(['read']), JSON.stringify(r.body));
+
+  // Y12（非阻断收紧）：库里历史未带 allowed_tools 的旧 ygl-trees 行，读侧默认按 ['read'] 兜底（write/verify/doctor/trees 均不暴露且拒调）
+  {
+    const db = new DatabaseSync(join(data, 'workbench-market.db'));
+    try {
+      db.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES('mcp_upstreams', ?)").run(
+        JSON.stringify([{ prefix: 'yglold', kind: 'ygl-trees', ygl_home: teamA, url: '' }]),
+      );
+    } finally {
+      db.close();
+    }
+    r = await call('GET', '/api/mcp/upstreams', null, AT);
+    ok('Y12 历史缺 allowed_tools 旧行读侧默认只读 [read]',
+      r.status === 200 && r.body?.length === 1 && r.body[0].prefix === 'yglold' && JSON.stringify(r.body[0].allowed_tools) === JSON.stringify(['read']),
+      JSON.stringify(r.body));
+    r = await call('GET', '/api/mcp/tools', null, AT);
+    const oldTools = (r.body ?? []).filter((t) => String(t.name).startsWith('yglold__')).map((t) => t.name);
+    ok('Y12 历史旧行仅聚合 yglold__read（不暴露 write/verify/doctor/trees）',
+      JSON.stringify(oldTools) === JSON.stringify(['yglold__read']),
+      JSON.stringify(oldTools));
+    const oldSess = await mkSess('old-reader', ['yglold__read']);
+    j = await rpc(oldSess.token, 'tools/call', { name: 'yglold__read', arguments: { domain: 'kb', action: 'list' } });
+    ok('Y12 历史旧行 yglold__read 可正常调用', text(j)?.tool === 'read', JSON.stringify(j).slice(0, 180));
+    for (const blocked of ['yglold__write', 'yglold__trees']) {
+      j = await rpc(oldSess.token, 'tools/call', { name: blocked, arguments: {} });
+      ok(`Y12 历史旧行 ${blocked} fail-closed 被拒（-32601）`, j.error?.code === -32601, JSON.stringify(j).slice(0, 160));
+    }
+  }
 } finally {
   child.kill();
   await new Promise((r) => setTimeout(r, 400));
