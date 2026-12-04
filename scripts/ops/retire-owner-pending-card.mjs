@@ -21,7 +21,7 @@
  *   node scripts/ops/retire-owner-pending-card.mjs --db <库文件> --rollback --card-id <id> [--origin <https://本站>] --receipt <私有归档.json.receipt.json> [--json]
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -183,12 +183,46 @@ function snapshotHash(card, vars) {
   return sha256Buf(Buffer.from(JSON.stringify({ card: cardSnapshotObj(card), vars }), 'utf8'));
 }
 
-function atomicWrite0600(absPath, content) {
+function writeTemp0600(absPath, content) {
   mkdirSync(dirname(absPath), { recursive: true });
   const tmp = `${absPath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}`;
+  const buf = Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf8');
+  const fd = openSync(tmp, 'wx', 0o600);
   try {
-    writeFileSync(tmp, content, { mode: 0o600 });
-    chmodSync(tmp, 0o600);
+    let offset = 0;
+    while (offset < buf.length) {
+      offset += writeSync(fd, buf, offset, buf.length - offset);
+    }
+    fsyncSync(fd);
+  } catch (err) {
+    try { closeSync(fd); } catch { /* ignore */ }
+    rmSync(tmp, { force: true });
+    throw err;
+  }
+  closeSync(fd);
+  chmodSync(tmp, 0o600);
+  return tmp;
+}
+
+/** 原子不可覆盖发布：使用 linkSync(tmp, absPath)，目标已存在必抛 EEXIST，并发竞争下绝不覆盖首份原件。 */
+function writeExclusive0600(absPath, content) {
+  const tmp = writeTemp0600(absPath, content);
+  try {
+    linkSync(tmp, absPath);
+  } catch (err) {
+    if (err && err.code === 'EEXIST') {
+      throw new Error(`保全文件或操作回执已存在，严禁覆盖原始保全（并发竞争已拦截）：${absPath}`);
+    }
+    throw err;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+/** 仅用于将本操作已独占预落的 pending-commit 回执原子升级为 committed，失败时保留原 pending-commit 回执。 */
+function atomicReplace0600(absPath, content) {
+  const tmp = writeTemp0600(absPath, content);
+  try {
     renameSync(tmp, absPath);
   } catch (err) {
     rmSync(tmp, { force: true });
@@ -237,7 +271,17 @@ export function dryRunOwnerPendingCard(db, { cardId = null, origin = null } = {}
 
 export function applyRetireOwnerPendingCard(
   db,
-  { archivePath, cardId, origin = null, verifyArchiveReadback, verifyShaReadback, beforeTxCommit, runUpdate } = {},
+  {
+    archivePath,
+    cardId,
+    origin = null,
+    beforeArchivePublish,
+    verifyArchiveReadback,
+    verifyShaReadback,
+    beforeTxCommit,
+    runUpdate,
+    finalizeReceipt,
+  } = {},
 ) {
   if (cardId === null || cardId === undefined) throw new UsageError('--apply 必须显式指定 --card-id');
   if (!archivePath) throw new UsageError('缺少 archivePath');
@@ -270,8 +314,9 @@ export function applyRetireOwnerPendingCard(
   const expectedArchiveSha = sha256Buf(raw);
   const expectedShaLine = `${expectedArchiveSha}  ${basename(absArchive)}`;
 
-  atomicWrite0600(absArchive, raw);
-  atomicWrite0600(absSha, `${expectedShaLine}\n`);
+  if (typeof beforeArchivePublish === 'function') beforeArchivePublish({ absArchive, absSha, absReceipt });
+  writeExclusive0600(absArchive, raw);
+  writeExclusive0600(absSha, `${expectedShaLine}\n`);
 
   // 强制回读归档正文与伴生 .sha256 双方，任一不一致即中止，绝不进入写事务
   const readBackBuf = typeof verifyArchiveReadback === 'function' ? verifyArchiveReadback(absArchive) : readFileSync(absArchive);
@@ -286,6 +331,33 @@ export function applyRetireOwnerPendingCard(
   const readBackShaText = String(typeof verifyShaReadback === 'function' ? verifyShaReadback(absSha) : readFileSync(absSha, 'utf8')).trim();
   if (readBackShaText !== expectedShaLine) {
     throw new Error(`伴生摘要文件回读不一致（预期 "${expectedShaLine}"，实读 "${readBackShaText}"），未修改数据库`);
+  }
+
+  // 先以原子不可覆盖方式落盘 pending-commit 回执并回读确认，再进入写事务；
+  // 即使事务 COMMIT 后进程被杀或最终回执升级失败，pending-commit 回执仍完整在盘，可凭其安全回滚。
+  const pendingReceipt = {
+    schema: 'owner-pending-retire-receipt/v1',
+    status: 'pending-commit',
+    operation_id: operationId,
+    prepared_at: archivedAt,
+    card_id: Number(card.id),
+    type: 'web',
+    origin_checked: origin ?? 'relative',
+    previous_enabled: Number(card.enabled) ? 1 : 0,
+    before_updated_at: String(card.updated_at ?? ''),
+    snapshot_sha256: beforeSnap,
+    vars_sha256: beforeVarsSha,
+    vars_count: vars.length,
+    archive_file: basename(absArchive),
+    archive_sha256: readBackSha,
+    sha256_file: basename(absSha),
+    sha256_verified: true,
+    readback_verified: true,
+  };
+  writeExclusive0600(absReceipt, JSON.stringify(pendingReceipt, null, 2) + '\n');
+  const pendingBack = JSON.parse(readFileSync(absReceipt, 'utf8'));
+  if (pendingBack?.operation_id !== operationId || pendingBack?.status !== 'pending-commit') {
+    throw new Error('预提交回执回读校验失败，未修改数据库');
   }
 
   // 在受控写事务内复核同一快照后再条件停用，并校验写入行数
@@ -321,31 +393,37 @@ export function applyRetireOwnerPendingCard(
     db.exec('COMMIT');
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch { /* already rolled back */ }
+    // 事务未提交：仅清理本次预落的 pending-commit 回执，不动归档与库
+    try {
+      const cur = JSON.parse(readFileSync(absReceipt, 'utf8'));
+      if (cur?.operation_id === operationId && cur?.status === 'pending-commit') {
+        rmSync(absReceipt, { force: true });
+      }
+    } catch { /* keep untouched if unexpected */ }
     throw err;
   }
 
   const receipt = {
-    schema: 'owner-pending-retire-receipt/v1',
-    operation_id: operationId,
+    ...pendingReceipt,
+    status: 'committed',
     executed_at: new Date().toISOString(),
-    card_id: Number(card.id),
-    type: 'web',
-    origin_checked: origin ?? 'relative',
     previous_enabled: previousEnabled,
     after_enabled: 0,
     updated_rows: updatedRows,
     before_updated_at: beforeUpdatedAt,
     after_updated_at: afterUpdatedAt,
-    snapshot_sha256: beforeSnap,
-    vars_sha256: beforeVarsSha,
-    vars_count: vars.length,
-    archive_file: basename(absArchive),
-    archive_sha256: readBackSha,
-    sha256_file: basename(absSha),
-    sha256_verified: true,
-    readback_verified: true,
   };
-  atomicWrite0600(absReceipt, JSON.stringify(receipt, null, 2) + '\n');
+  const finalRaw = JSON.stringify(receipt, null, 2) + '\n';
+  try {
+    if (typeof finalizeReceipt === 'function') finalizeReceipt(absReceipt, finalRaw);
+    else atomicReplace0600(absReceipt, finalRaw);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `数据库停用已提交（card_id=${card.id}, enabled=0），但最终回执升级失败（${msg}）；` +
+      `预提交回执仍完好保留于 ${absReceipt}，如需回滚请执行：--rollback --card-id ${card.id} --receipt ${absReceipt}`,
+    );
+  }
 
   return {
     mode: 'apply',
@@ -373,31 +451,40 @@ export function rollbackOwnerPendingCard(db, { cardId, receiptPath, origin = nul
   try { receipt = JSON.parse(readFileSync(absReceipt, 'utf8')); }
   catch { throw new Error(`停用操作回执 JSON 解析失败：${absReceipt}`); }
 
+  const status = receipt?.status ?? 'committed';
+  const isCommitted = status === 'committed';
+  const isPendingCommit = status === 'pending-commit';
   if (receipt?.schema !== 'owner-pending-retire-receipt/v1' ||
+    (!isCommitted && !isPendingCommit) ||
     typeof receipt.operation_id !== 'string' || !receipt.operation_id ||
     receipt.card_id !== cardId ||
     receipt.readback_verified !== true || receipt.sha256_verified !== true ||
     (receipt.previous_enabled !== 0 && receipt.previous_enabled !== 1) ||
-    receipt.after_enabled !== 0 ||
-    typeof receipt.after_updated_at !== 'string' ||
-    typeof receipt.vars_sha256 !== 'string') {
+    typeof receipt.vars_sha256 !== 'string' ||
+    (isCommitted && (receipt.after_enabled !== 0 || typeof receipt.after_updated_at !== 'string')) ||
+    (isPendingCommit && typeof receipt.before_updated_at !== 'string')) {
     throw new Error('停用操作回执不完整或与 --card-id 不匹配，拒绝回滚');
   }
-  if (receipt.previous_enabled !== 1 || receipt.updated_rows !== 1) {
-    throw new Error(`回执记录本次操作前卡片已停用（previous_enabled=${receipt.previous_enabled}, updated_rows=${receipt.updated_rows}），拒绝自动启用`);
+  if (receipt.previous_enabled !== 1 || (isCommitted && receipt.updated_rows !== 1)) {
+    throw new Error(`回执记录本次操作前卡片已停用（previous_enabled=${receipt.previous_enabled}, updated_rows=${receipt.updated_rows ?? 'pending'}），拒绝自动启用`);
   }
 
-  // 若回执同目录存在归档与摘要文件，一并核对摘要未遭篡改
+  // 核对原始归档与伴生 .sha256 摘要未遭篡改
   const receiptDir = dirname(absReceipt);
   const refArchive = join(receiptDir, String(receipt.archive_file || ''));
   const refSha = join(receiptDir, String(receipt.sha256_file || ''));
   if (!existsSync(refArchive) || !existsSync(refSha)) {
     throw new Error('回执指向的原始保全归档或 .sha256 文件缺失，拒绝回滚');
   }
-  const actualArchiveSha = sha256Buf(readFileSync(refArchive));
+  const archiveBuf = readFileSync(refArchive);
+  const actualArchiveSha = sha256Buf(archiveBuf);
   const actualShaLine = readFileSync(refSha, 'utf8').trim();
   if (actualArchiveSha !== receipt.archive_sha256 || actualShaLine !== `${receipt.archive_sha256}  ${receipt.archive_file}`) {
     throw new Error('原始保全归档或 .sha256 摘要校验不通过，拒绝回滚');
+  }
+  const archiveObj = JSON.parse(archiveBuf.toString('utf8'));
+  if (archiveObj?.operation_id !== receipt.operation_id || Number(archiveObj?.card?.id) !== cardId) {
+    throw new Error('原始保全归档与回执 operation_id 或 card_id 不一致，拒绝回滚');
   }
 
   let updatedRows = 0;
@@ -410,15 +497,28 @@ export function rollbackOwnerPendingCard(db, { cardId, receiptPath, origin = nul
     if (Number(liveCard.enabled) !== 0) {
       throw new Error(`当前卡片状态已非停用态（enabled=${liveCard.enabled}），拒绝回滚`);
     }
-    if (String(liveCard.updated_at ?? '') !== receipt.after_updated_at) {
-      throw new Error('卡片在停用后被再次修改（updated_at 已变），拒绝自动回滚');
+    const liveUpdatedAt = String(liveCard.updated_at ?? '');
+    if (isCommitted) {
+      if (liveUpdatedAt !== receipt.after_updated_at) {
+        throw new Error('卡片在停用后被再次修改（updated_at 已变），拒绝自动回滚');
+      }
+    } else {
+      // pending-commit 恢复路径：库已停用但最终回执未升级，核对除 enabled/updated_at 外全部字段与原归档一致且 updated_at 未倒退
+      const archivedCard = archiveObj.card;
+      const liveObj = cardSnapshotObj(liveCard);
+      const sameIdentity = ['id', 'name', 'url', 'type', 'category', 'health_path', 'last_status', 'created_at']
+        .every((k) => liveObj[k] === archivedCard[k]);
+      if (!sameIdentity || liveUpdatedAt < receipt.before_updated_at) {
+        throw new Error('卡片在预提交停用后发生非预期字段修改，拒绝自动回滚');
+      }
     }
     if (varsHash(liveVars) !== receipt.vars_sha256) {
       throw new Error('卡片变量在停用后发生变化，拒绝自动回滚');
     }
+    const expectedUpdatedAt = isCommitted ? receipt.after_updated_at : liveUpdatedAt;
     const res = typeof runUpdate === 'function'
       ? runUpdate(db, liveCard, receipt)
-      : db.prepare("UPDATE workbenches SET enabled = ?, updated_at = datetime('now') WHERE id = ? AND enabled = 0 AND updated_at = ?").run(receipt.previous_enabled, liveCard.id, receipt.after_updated_at);
+      : db.prepare("UPDATE workbenches SET enabled = ?, updated_at = datetime('now') WHERE id = ? AND enabled = 0 AND updated_at = ?").run(receipt.previous_enabled, liveCard.id, expectedUpdatedAt);
     updatedRows = Number(res?.changes ?? 0);
     if (updatedRows !== 1) {
       throw new Error(`回滚条件更新未命中目标行（changes=${updatedRows}），已回滚`);
@@ -432,6 +532,7 @@ export function rollbackOwnerPendingCard(db, { cardId, receiptPath, origin = nul
   return {
     mode: 'rollback',
     operation_id: receipt.operation_id,
+    receipt_status: status,
     card_id: Number(cardId),
     previous_enabled: 0,
     restored_enabled: receipt.previous_enabled,

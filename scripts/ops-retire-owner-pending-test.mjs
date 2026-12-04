@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   applyRetireOwnerPendingCard,
@@ -311,6 +311,87 @@ try {
     errTamp,
   );
   sTamp.db.close();
+
+  // 8. 必改1：COMMIT 后最终回执升级失败（如 EISDIR / 进程中断）仍保留 pending-commit 回执，报错给可执行回滚命令且凭其可成功回滚
+  const sPostFail = seedDb('post-commit-receipt-fail.db');
+  const pfId = Number(sPostFail.db.prepare("INSERT INTO workbenches (name, url, type, enabled, health_path) VALUES ('pf', '/owner-pending', 'web', 1, '/owner-pending')").run().lastInsertRowid);
+  sPostFail.db.prepare("INSERT INTO workbench_vars (workbench_id, key, kind, value) VALUES (?, 'item.pf', 'const', '{\"ok\":true}')").run(pfId);
+  const pfArch = resolve(join(TMP, 'pf-archive.json'));
+  const pfReceipt = `${pfArch}.receipt.json`;
+  let errPf = '';
+  try {
+    applyRetireOwnerPendingCard(sPostFail.db, {
+      cardId: pfId,
+      archivePath: pfArch,
+      finalizeReceipt: () => {
+        const e = new Error('EISDIR: simulated post-commit receipt finalize failure');
+        e.code = 'EISDIR';
+        throw e;
+      },
+    });
+  } catch (e) { errPf = e.message; }
+  const pendingObj = JSON.parse(readFileSync(pfReceipt, 'utf8'));
+  const rbPending = rollbackOwnerPendingCard(sPostFail.db, { cardId: pfId, receiptPath: pfReceipt });
+  ok('COMMIT 后最终回执升级失败：保留 pending-commit 回执并给出可执行回滚说明，且凭该回执成功恢复 enabled=1',
+    errPf.includes('最终回执升级失败') && errPf.includes(`--rollback --card-id ${pfId} --receipt ${pfReceipt}`) &&
+    pendingObj.status === 'pending-commit' && pendingObj.previous_enabled === 1 &&
+    rbPending.receipt_status === 'pending-commit' && rbPending.restored_enabled === 1 && rbPending.updated_rows === 1 &&
+    sPostFail.db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(pfId).enabled === 1,
+    `${errPf} / ${JSON.stringify(rbPending)}`,
+  );
+  sPostFail.db.close();
+
+  // 9. 必改2：并发竞争写同一保全路径时，linkSync 原子不可覆盖拒绝二次写入并原样保留首份原件
+  const sRace = seedDb('race-no-overwrite.db');
+  const rId = Number(sRace.db.prepare("INSERT INTO workbenches (name, url, type, enabled, health_path) VALUES ('race', '/owner-pending', 'web', 1, '/owner-pending')").run().lastInsertRowid);
+  const raceArch = join(TMP, 'race-archive.json');
+  const FIRST_ORIGINAL = '{"schema":"first-winner-original"}\n';
+  let errRace = '';
+  try {
+    applyRetireOwnerPendingCard(sRace.db, {
+      cardId: rId,
+      archivePath: raceArch,
+      beforeArchivePublish: ({ absArchive }) => {
+        // 模拟通过入口 existsSync 预检后，另一并发进程抢先落盘首份原件
+        writeFileSync(absArchive, FIRST_ORIGINAL, { mode: 0o600 });
+      },
+    });
+  } catch (e) { errRace = e.message; }
+  ok('同路径并发竞争时 linkSync 拒覆写（EEXIST），保留首份原件字节且数据库保持 enabled=1',
+    errRace.includes('严禁覆盖') &&
+    readFileSync(raceArch, 'utf8') === FIRST_ORIGINAL &&
+    !existsSync(`${raceArch}.receipt.json`) &&
+    sRace.db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(rId).enabled === 1,
+    errRace,
+  );
+  sRace.db.close();
+
+  // 10. 变异补缺 N14（停用后变量被改，回滚拒）与 N15（拿 A 卡回执配 B 卡 --card-id，回滚拒）
+  const sN1415 = seedDb('n14-n15.db');
+  const cardA = Number(sN1415.db.prepare("INSERT INTO workbenches (name, url, type, enabled, health_path) VALUES ('cardA', '/owner-pending', 'web', 1, '/owner-pending')").run().lastInsertRowid);
+  const cardB = Number(sN1415.db.prepare("INSERT INTO workbenches (name, url, type, enabled, health_path) VALUES ('cardB', '/owner-pending', 'web', 0, '/owner-pending')").run().lastInsertRowid);
+  sN1415.db.prepare("INSERT INTO workbench_vars (workbench_id, key, kind, value) VALUES (?, 'k1', 'const', 'v1')").run(cardA);
+  const resA = applyRetireOwnerPendingCard(sN1415.db, { cardId: cardA, archivePath: join(TMP, 'cardA-archive.json') });
+
+  let errCrossCard = '';
+  try { rollbackOwnerPendingCard(sN1415.db, { cardId: cardB, receiptPath: resA.receipt_path }); }
+  catch (e) { errCrossCard = e.message; }
+  ok('N15：拿 A 卡回执配 B 卡 --card-id 回滚被拒，B 卡保持 enabled=0',
+    errCrossCard.includes('与 --card-id 不匹配') &&
+    sN1415.db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(cardB).enabled === 0,
+    errCrossCard,
+  );
+
+  sN1415.db.prepare("UPDATE workbench_vars SET value = 'v2-mutated' WHERE workbench_id = ? AND key = 'k1'").run(cardA);
+  let errVarMut = '';
+  try { rollbackOwnerPendingCard(sN1415.db, { cardId: cardA, receiptPath: resA.receipt_path }); }
+  catch (e) { errVarMut = e.message; }
+  ok('N14：停用后变量内容被修改时回滚被拒，A 卡保持 enabled=0',
+    errVarMut.includes('变量在停用后发生变化') &&
+    sN1415.db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(cardA).enabled === 0,
+    errVarMut,
+  );
+  sN1415.db.close();
 } finally {
   rmSync(TMP, { recursive: true, force: true });
 }
