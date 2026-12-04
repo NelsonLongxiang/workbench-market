@@ -114,7 +114,7 @@
                 "refused": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "counts": {} }
               },
               "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
-              "redis": "down",
+              "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" },
               "redis_configured": false,
               "redis_last_error": null
             }
@@ -210,7 +210,8 @@
                   { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
-              "work_items_backfill": { "state": "done" }
+              "work_items_backfill": { "state": "done" },
+              "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" }
             }
           }
         },
@@ -314,7 +315,7 @@
                 "refused": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "counts": {} }
               },
               "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
-              "redis": "down",
+              "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" },
               "redis_configured": false,
               "redis_last_error": null
             }
@@ -422,7 +423,7 @@
                 "roster": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "outcomes": {}, "sources": { "sources": 0, "stalest_received_at": null, "stale_15m": 0 } }
               },
               "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
-              "redis": "down",
+              "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" },
               "redis_configured": false,
               "redis_last_error": null,
               "guard_would_deny": { "app_data_read": [], "sop_run_write": [] }
@@ -520,7 +521,8 @@
                   { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
-              "work_items_backfill": { "state": "done", "version": 11, "phase": "full", "cursor": 0, "batches": 1, "events": 0, "from": 0 }
+              "work_items_backfill": { "state": "done", "version": 11, "phase": "full", "cursor": 0, "batches": 1, "events": 0, "from": 0 },
+              "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" }
             }
           }
         }
@@ -632,7 +634,7 @@
                 "refused": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "counts": {} }
               },
               "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
-              "redis": "down",
+              "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" },
               "redis_configured": false,
               "redis_last_error": null
             }
@@ -727,6 +729,7 @@
                 ]
               },
               "work_items_backfill": { "state": "done" },
+              "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" },
               "layerfs": "unhealthy"
             }
           }
@@ -832,7 +835,7 @@
                 "refused": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "counts": {} }
               },
               "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
-              "redis": "down",
+              "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" },
               "redis_configured": false,
               "redis_last_error": null
             }
@@ -953,7 +956,7 @@
                 "refused": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "counts": { "sig:absent": 2 } }
               },
               "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
-              "redis": "down",
+              "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" },
               "redis_configured": false,
               "redis_last_error": null
             }
@@ -1057,7 +1060,8 @@
                   { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
-              "work_items_backfill": { "state": "done" }
+              "work_items_backfill": { "state": "done" },
+              "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" }
             }
           }
         }
