@@ -48,25 +48,28 @@ def set_token(pg):
 
 NOW = 1_800_000_000_000
 PRINCIPALS = {'principals': [
-    {'id': 'user:jia', 'kind': 'person', 'display_name': '甲经理', 'owner': '', 'status': 'active', 'identities': [{'provider': 'odoo', 'external_id': 'jia'}]},
-    {'id': 'user:bing', 'kind': 'person', 'display_name': '丙', 'owner': '', 'status': 'active', 'identities': []},
+    {'id': 'user:jia', 'kind': 'person', 'display_name': '甲经理', 'owner': '', 'status': 'active', 'identities': []},
+    {'id': 'user:bing', 'kind': 'person', 'display_name': '丙', 'owner': '', 'status': 'active', 'identities': [{'provider': 'odoo', 'external_id': 'jia'}]},
     {'id': 'seat:xiaosuan', 'kind': 'seat', 'display_name': '小算', 'owner': 'user:jia', 'status': 'active', 'identities': []},
 ]}
-def grant(i, pid, role, scope, status, by='odoo:jia', appr=None, exp=None, reason='合成'):
-    return {'id': i, 'principal_id': pid, 'role': role, 'scope': scope, 'expires_at': exp, 'reason': reason, 'status': status, 'created_by': by, 'approved_by': appr, 'created_at': NOW - i, 'updated_at': NOW - i, 'source': 'manual'}
+# 历史登录 jia 已换绑到丙；持久操作主体仍可能是甲经理。
+def grant(i, pid, role, scope, status, by='odoo:jia', appr=None, exp=None, reason='合成', by_principal=None, appr_principal=None):
+    return {'id': i, 'principal_id': pid, 'role': role, 'scope': scope, 'expires_at': exp, 'reason': reason, 'status': status, 'created_by': by, 'created_by_principal': by_principal, 'approved_by': appr, 'approved_by_principal': appr_principal, 'created_at': NOW - i, 'updated_at': NOW - i, 'source': 'manual'}
 GRANTS = {'grants': [
     grant(1, 'user:jia', 'owner', '*', 'active', by='cli', appr='cli'),
     grant(2, 'seat:xiaosuan', 'ai-staff', 'bench:3', 'active', appr='odoo:jia'),
-    grant(3, 'user:bing', 'member', '*', 'pending', reason='新入职，先给只读'),
+    grant(3, 'user:bing', 'member', '*', 'pending', reason='新入职，先给只读', by_principal='user:jia'),
     grant(4, 'user:bing', 'management', '*', 'pending', reason='临时代管'),
     grant(5, 'user:bing', 'guest', '*', 'draft', reason='还在起草'),
-    grant(6, 'user:jia', 'member', '*', 'revoked', appr='odoo:jia'),
-    grant(7, 'user:bing', 'ai-staff', '*', 'expired', exp=NOW - 1),
+    grant(6, 'user:jia', 'member', '*', 'revoked', appr='odoo:jia', appr_principal='user:jia'),
+    grant(7, 'user:bing', 'ai-staff', '*', 'expired', by='', exp=NOW - 1, by_principal='user:jia'),
     # 服务端给了 scope_name、scope_effect 的（grant-scope-view.ts）：领域范围的负责人只标「生效中」；部门范围标「生效中」再补一句只在哪里起作用
     {**grant(8, 'user:bing', 'area-lead', 'area:syn-fin', 'active', appr='cli'), 'scope_name': '合成利润核算', 'scope_effect': 'area'},
     {**grant(9, 'user:jia', 'dept-lead', 'dept:syn-sales', 'active', appr='cli'), 'scope_name': '合成销售部', 'scope_effect': 'dept'},
     grant(10, 'user:jia', 'member', '*', 'active', by='system:migration', appr='system:migration'),
 ]}
+# 5 号是没有 canonical 字段的旧记录；4 号保留显式 null。
+GRANTS['grants'][4].pop('created_by_principal')
 # 服务端（身份线 #618）在授予上给出当前的人能不能放行：3 号说不能；4 号不带这个字段（服务端还没给时的样子）
 GRANTS['grants'][2].update({'can_approve': False, 'approve_denied': 'drafter_cannot_approve', 'approve_denied_text': '起草的人不能自己放行，要另一位放行'})
 posted = []
@@ -164,7 +167,8 @@ with sync_playwright() as p:
     cards = pg.locator('[data-testid=acc-pending]')
     ids = [cards.nth(i).get_attribute('data-id') for i in range(cards.count())]
     check('待核准：只有两条待核准的进卡片（草稿 5、生效中、已收回 6、已过期 7 都不进），先提交的在前', ids == ['4', '3'], ids)
-    check('卡片标题：旧身份对到同一个人，渠道独立标示，不显示原始登录前缀', '甲经理（历史登录） 想给 丙 加一项权限' in cards.nth(1).inner_text() and 'odoo:' not in cards.nth(1).inner_text())
+    check('卡片标题：持久主体甲不随旧登录换绑丙改变，渠道独立且不露前缀', '甲经理（历史登录） 想给 丙 加一项权限' in cards.nth(1).inner_text() and 'odoo:' not in cards.nth(1).inner_text())
+    check('待核准卡 canonical 为 null 时明确未知操作人，不反查当前登录关联', '未记录操作人（历史登录） 想给 丙 加一项权限' in cards.nth(0).inner_text())
     check('卡片写明这一项要谁放行（照服务端的说法），核准按钮不置灰', cards.nth(0).locator('[data-testid=acc-approval]').inner_text().strip() == '这一项只有属主能放行' and cards.nth(1).locator('[data-testid=acc-approval]').inner_text().strip() == '这一项管理员即可放行' and cards.nth(0).locator('[data-testid=acc-approve]').is_enabled(), [cards.nth(i).inner_text() for i in range(cards.count())])
     people_table = pg.get_by_test_id('acc-people-table')
     staff_table = pg.get_by_test_id('acc-other-table')
@@ -181,12 +185,14 @@ with sync_playwright() as p:
     owner_detail = pg.get_by_test_id('acc-grant-detail')
     expect(owner_detail.locator('tr[data-row-key]')).to_have_count(4)
     check('展开后保留原四条记录，已收回的记录不标已覆盖', owner_detail.get_by_test_id('acc-covered').count() == 2 and '已收回' in owner_detail.inner_text() and owner_detail.locator('tr[data-row-key="6"]').get_by_test_id('acc-covered').count() == 0, owner_detail.inner_text())
-    check('授予来源明确区分系统迁移与旧账号渠道', '系统（迁移）' in owner_detail.locator('tr[data-row-key="10"]').inner_text() and '甲经理（历史登录）' in owner_detail.locator('tr[data-row-key="6"]').inner_text())
+    check('授予来源区分系统迁移与持久核准主体，不随旧登录换绑', '系统（迁移）' in owner_detail.locator('tr[data-row-key="10"]').inner_text() and '甲经理（历史登录）' in owner_detail.locator('tr[data-row-key="6"]').inner_text())
     if os.environ.get('ACCESS_SHOTS'):
         pg.screenshot(path=os.path.join(os.environ['ACCESS_SHOTS'], 'expanded-1440.png'), full_page=True, animations='disabled')
     people_table.locator('tr[data-row-key="user:bing"] .ant-table-row-expand-icon').click()
     staff_table.locator('.ant-table-row-expand-icon').click()
     body = ' '.join(pg.locator('.wm-acc-detail-table tbody').all_inner_texts())
+    check('授予来源仅有创建 canonical 而无旧标记时仍显示甲经理', '甲经理' in pg.locator('.wm-acc-detail-table tr[data-row-key="7"]').inner_text())
+    check('授予来源 canonical 为 null 或字段缺失都明确未知，不反查现关联人', all('未记录操作人（历史登录）' in pg.locator(f'.wm-acc-detail-table tr[data-row-key="{i}"]').inner_text() for i in (4, 5)))
     check('展开后：AI 员工按工作台给的权限仍标尚未生效，领域/部门不标', body.count('尚未生效') == 1 and '工作台 3' in body and '统一判定还不认' in pg.get_by_test_id('acc-pending-cap').inner_text(), body)
     st = lambda t: ''.join(pg.locator('.wm-acc-detail-table tbody tr', has_text=t).locator('[data-testid=acc-grant-status]').inner_text().split())
     area_row = pg.locator('.wm-acc-detail-table tbody tr', has_text='合成利润核算').inner_text()
