@@ -145,6 +145,11 @@ export function registerMcpRestRoutes(app: HttpService, deps: McpRestDeps): void
     const sess = mcpRestSession(req, res, 'app_files_upload', 'file_upload');
     if (sess === undefined) return;
     const name = String(req.params.name ?? '').trim();
+    // #452：只授权了 app_files_upload@台 的会话，台外一律在查台与读流之前 403（零落盘、不泄露台存在性）
+    if (!mcpToolAllowsApp(sess, 'app_files_upload', String(req.params.slug ?? ''))) {
+      mcpAudit(sess, 'rest', 'rest/file_upload', 'app_files_upload', false, 'not granted: workbench scope', 0, { slug: req.params.slug, name });
+      return res.status(403).json({ error: '会话未获授权：file_upload 需要工具 app_files_upload 对这个台的授权', required_tool: 'app_files_upload', hint: MCP_REST_DENIED_HINT });
+    }
     const note = typeof req.query.note === 'string' ? req.query.note.trim().slice(0, 500) : '';
     const createdBy = typeof req.query.created_by === 'string' && req.query.created_by.trim() ? req.query.created_by.trim().slice(0, 128) : (sess ? `mcp:${sess.name}` : '');
     await mcpRestRun(sess, 'app_files_upload', 'file_upload', { slug: req.params.slug, name }, async () => {
@@ -351,6 +356,11 @@ export function registerMcpRestRoutes(app: HttpService, deps: McpRestDeps): void
     res.setHeader('connection', 'close'); // 同上
     const sess = mcpRestSession(req, res, 'app_files_upload', 'file_upload');
     if (sess === undefined) return;
+    // #452：先于查台和 multer 落盘核对单台范围（台外 403、零磁盘暂存、不泄露台存在性）
+    if (!mcpToolAllowsApp(sess, 'app_files_upload', String(req.params.slug ?? ''))) {
+      mcpAudit(sess, 'rest', 'rest/file_upload', 'app_files_upload', false, 'not granted: workbench scope', 0, { slug: req.params.slug });
+      return res.status(403).json({ error: '会话未获授权：file_upload 需要工具 app_files_upload 对这个台的授权', required_tool: 'app_files_upload', hint: MCP_REST_DENIED_HINT });
+    }
     await mcpRestRun(sess, 'app_files_upload', 'file_upload', { slug: req.params.slug }, async () => {
       const a = getApp(req.params.slug, true); // 正在删除的台：上传 409
       { const quota = await appFilesQuota(a.slug); if (quota.files_left <= 0) throw new HttpError(413, `该台文件数已达上限（${APP_FILES_MAX}）`, { quota }); }

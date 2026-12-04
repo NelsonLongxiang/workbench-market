@@ -195,8 +195,8 @@ try {
       'MCP 只授权了 工具@台A 的会话：读 A 能读；读 B 的数据、文件列表、下载都 403（下载先于查台，台不存在也 403）', show({ aData: aData.status, bData: bData.status, aFiles: aFiles.status, bFiles: bFiles.status, bDown: bDown.status, noApp: noApp.status }));
     const gA = await rest(global, '/apps/ra/data'), gB = await rest(global, '/apps/rb/data');
     check(gA.status === 200 && gB.status === 200, '不带 @ 的全局授权照旧能读全部台（存量会话不变，不自动收紧也不放宽）', show({ gA: gA.status, gB: gB.status }));
-    const badGrant = await srv.call('PUT', `/api/mcp/sessions/1/grants`, { 'x-admin-token': ADMIN_TOKEN }, { grants: ['app_files_upload@1'] });
-    check(badGrant.status === 400, '不支持按台的工具（上传）写 工具@台 照旧 400', show({ status: badGrant.status }));
+    const badGrant = await srv.call('PUT', `/api/mcp/sessions/1/grants`, { 'x-admin-token': ADMIN_TOKEN }, { grants: ['workbench_list@1'] });
+    check(badGrant.status === 400, '不支持按台的工具写 工具@台 照旧 400', show({ status: badGrant.status }));
   }
 
   // ---------- 四之二、#266：响应头、Range、重复的认证头、软删和缺失、日志里没有凭据 ----------
