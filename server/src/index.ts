@@ -3674,7 +3674,7 @@ function mcpByRef(sess: McpSess | null, toolName: string, args: any, out: unknow
   };
 }
 /** #452 可按台授权（工具@台）的工具清单与严格目标解析抽至 server/src/mcp-scope.ts（N2 共用解析）：
- *  - workbench_vars_get/set、workbench_check（禁 all）、workbench_update、workbench_unregister 按 id 参数（workbenchIdOf 严格十进制正整数）；
+ *  - workbench_vars_get/set、workbench_check（禁 all）、workbench_update（按台禁改 url/type，防跨台顶替）、workbench_unregister 按 id 参数（workbenchIdOf 严格十进制正整数）；
  *  - app_data_list / app_files_list / app_data_submit / app_files_upload 按严格规范 slug 找自产台卡片（/apps/<slug>/）；
  *  - app_sync、change_request_create（仅 kind=app）按严格规范 slug 找自产台或 SOP 台卡片（/apps/<slug>/ 或 /sop/<slug>/）；
  *  - sop_publish / sop_run_start 按严格规范 slug 找 SOP 台卡片（/sop/<slug>/）；

@@ -70,12 +70,16 @@ const cards = new Map([
   ['/apps/app-a/', 11],
   ['/sop/sop-a/', 22],
   ['/sop/sop-b/', 33],
+  ['/sop/SOP-A/', 44],
+  ['/sop/../evil/', 55],
 ]);
 const lookup = (url) => cards.get(url) ?? null;
 const runs = new Map([
   [101, 'sop-a'],
   [102, 'sop-b'],
   [103, 'missing-sop'],
+  [104, 'SOP-A'],
+  [105, '../evil'],
 ]);
 const lookupRun = (runId) => runs.get(runId) ?? null;
 
@@ -113,8 +117,15 @@ ok('workbench_check resolves single id and rejects all=true (even when id is als
   resolveScopedTarget('workbench_check', { id: 7, all: '1' }, deps) === null &&
   resolveScopedTarget('workbench_check', { id: '07' }, deps) === null,
 );
-ok('workbench_update resolves valid id and rejects malformed/missing id',
-  resolveScopedTarget('workbench_update', { id: 7, name: 'x' }, deps) === 7 &&
+ok('workbench_update resolves valid id for metadata updates and rejects url/type mutations or malformed/missing id',
+  resolveScopedTarget('workbench_update', { id: 7, name: 'x', description: 'y' }, deps) === 7 &&
+  resolveScopedTarget('workbench_update', { id: 7, url: '/apps/victim/' }, deps) === null &&
+  resolveScopedTarget('workbench_update', { id: 7, url: '/sop/victim/' }, deps) === null &&
+  resolveScopedTarget('workbench_update', { id: 7, url: '' }, deps) === null &&
+  resolveScopedTarget('workbench_update', { id: 7, url: null }, deps) === null &&
+  resolveScopedTarget('workbench_update', { id: 7, type: 'market-app' }, deps) === null &&
+  resolveScopedTarget('workbench_update', { id: 7, type: 'external' }, deps) === null &&
+  resolveScopedTarget('workbench_update', { id: 7, type: null }, deps) === null &&
   resolveScopedTarget('workbench_update', { id: '0x7' }, deps) === null &&
   resolveScopedTarget('workbench_update', { id: ' 7 ' }, deps) === null &&
   resolveScopedTarget('workbench_update', {}, deps) === null,
@@ -148,10 +159,12 @@ ok('sop_publish and sop_run_start resolve /sop/<slug>/ and reject /apps/<slug>/ 
   resolveScopedTarget('sop_run_start', { slug: ' sop-a ' }, deps) === null,
 );
 for (const runTool of ['sop_run_step_save', 'sop_run_sandbox', 'sop_run_finish']) {
-  ok(`${runTool} resolves run_id via sop_slug card and fails closed on other/missing/malformed run_id`,
+  ok(`${runTool} resolves run_id via sop_slug card and fails closed on other/missing/malformed run_id or non-canonical sop_slug`,
     resolveScopedTarget(runTool, { run_id: 101 }, deps) === 22 &&
     resolveScopedTarget(runTool, { run_id: 102 }, deps) === 33 &&
     resolveScopedTarget(runTool, { run_id: 103 }, deps) === null &&
+    resolveScopedTarget(runTool, { run_id: 104 }, deps) === null &&
+    resolveScopedTarget(runTool, { run_id: 105 }, deps) === null &&
     resolveScopedTarget(runTool, { run_id: 999 }, deps) === null &&
     resolveScopedTarget(runTool, { run_id: '0x65' }, deps) === null &&
     resolveScopedTarget(runTool, { run_id: '0101' }, deps) === null &&

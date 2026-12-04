@@ -343,6 +343,39 @@ try {
   const rUpdRestB = await rest(updSess.token, 'workbench_update', { id: B, description: 'should-not-write-b' });
   ok('workbench_update@A：越台更新台 B 被拒（MCP -32601 / REST 403）', r.rpcError?.code === -32601 && rUpdRestB.status === 403, `${r.rpcError?.code} ${rUpdRestB.status}`);
 
+  // 2b) 防越台顶替回归（#1262 review）：workbench_update@mine 禁改 url/type，且重复 internal URL 时 marketAppIdByUrl fail-closed
+  const HM = seedApp('hijack-mine'), HV = seedApp('hijack-victim');
+  { const d = dbw(); try { d.prepare("INSERT INTO app_data (app_slug, data, created_by) VALUES (?, ?, ?)").run('hijack-victim', JSON.stringify({ secret: 'victim-row' }), 'owner'); } finally { d.close(); } }
+  const hijackSess = await newSession('agent-hijack', [`workbench_update@${HM}`, `app_data_list@${HM}`]);
+  r = await tool(hijackSess.token, 'app_data_list', { slug: 'hijack-victim' });
+  ok('防顶替（改前）：app_data_list@mine 读 victim 被拒（-32601）', r.rpcError?.code === -32601, JSON.stringify(r.rpcError ?? r.text).slice(0, 120));
+  const rHijackUrlMcp = await tool(hijackSess.token, 'workbench_update', { id: HM, url: '/apps/hijack-victim/' });
+  const rHijackUrlRest = await rest(hijackSess.token, 'workbench_update', { id: HM, url: '/apps/hijack-victim/' });
+  const rHijackTypeMcp = await tool(hijackSess.token, 'workbench_update', { id: HM, type: 'web' });
+  const rHijackTypeRest = await rest(hijackSess.token, 'workbench_update', { id: HM, type: 'web' });
+  ok('workbench_update@mine：改 url 到 victim 或改 type 均被拒（MCP -32601 / REST 403）',
+    rHijackUrlMcp.rpcError?.code === -32601 && rHijackUrlRest.status === 403 &&
+    rHijackTypeMcp.rpcError?.code === -32601 && rHijackTypeRest.status === 403,
+    `${rHijackUrlMcp.rpcError?.code}/${rHijackUrlRest.status} ${rHijackTypeMcp.rpcError?.code}/${rHijackTypeRest.status}`,
+  );
+  r = await tool(hijackSess.token, 'workbench_update', { id: HM, description: 'mine-meta-ok' });
+  ok('workbench_update@mine：不改 url/type 的元数据更新仍成功', !r.rpcError && !r.isError && r.payload?.description === 'mine-meta-ok', JSON.stringify(r.rpcError ?? r.text).slice(0, 140));
+  r = await tool(hijackSess.token, 'app_data_list', { slug: 'hijack-victim' });
+  const hmUrlAfter = (() => { const d = dbw(); try { return d.prepare('SELECT url FROM workbenches WHERE id = ?').get(HM)?.url; } finally { d.close(); } })();
+  ok('防顶替（改后）：mine 的 url 未变，app_data_list@mine 读 victim 仍被拒（-32601）', hmUrlAfter === '/apps/hijack-mine/' && r.rpcError?.code === -32601, `${hmUrlAfter} ${r.rpcError?.code}`);
+  // 对照：全局 workbench_update 仍可改外链台 url；但即使库中出现多行同 internal URL，marketAppIdByUrl 必须 fail-closed
+  const gUpd = await newSession('agent-upd-global', ['workbench_update']);
+  r = await tool(gUpd.token, 'workbench_update', { id: B, url: 'http://127.0.0.1:19899/' });
+  ok('全局 workbench_update：改外链台 url 仍可用', !r.rpcError && !r.isError && r.payload?.url === 'http://127.0.0.1:19899/', JSON.stringify(r.rpcError ?? r.text).slice(0, 140));
+  const victimReader = await newSession('agent-victim-reader', [`app_data_list@${HV}`]);
+  r = await tool(victimReader.token, 'app_data_list', { slug: 'hijack-victim' });
+  ok('（准备）唯一卡片时 app_data_list@victim 可读 victim 数据', !r.rpcError && !r.isError && r.payload?.count === 1, JSON.stringify(r.rpcError ?? r.text).slice(0, 140));
+  let dupCardId;
+  { const d = dbw(); try { dupCardId = Number(d.prepare("INSERT INTO workbenches (name, url, type) VALUES ('dup-victim', '/apps/hijack-victim/', 'market-app')").run().lastInsertRowid); } finally { d.close(); } }
+  r = await tool(victimReader.token, 'app_data_list', { slug: 'hijack-victim' });
+  ok('双行同 internal URL 时 marketAppIdByUrl fail-closed（-32601，不取任意行）', r.rpcError?.code === -32601, JSON.stringify(r.rpcError ?? r.text).slice(0, 140));
+  { const d = dbw(); try { d.prepare('DELETE FROM workbenches WHERE id = ?').run(dupCardId); } finally { d.close(); } }
+
   // 3) workbench_unregister@U1：拒删 U2（MCP + REST），允许删 U1
   const U1 = await wbCreate('unreg-u1'), U2 = await wbCreate('unreg-u2');
   const unregSess = await newSession('agent-unreg-u1', [`workbench_unregister@${U1}`]);

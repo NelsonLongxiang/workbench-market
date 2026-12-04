@@ -125,6 +125,9 @@ export function resolveScopedTarget(
     return resolveScopedAppCardId(toolName, args?.slug, deps.lookupCardByUrl);
   }
   if (toolName === 'workbench_check' && args?.all) return null;
+  // Scoped `workbench_update@<id>` may only edit non-binding metadata: mutating `url` or `type`
+  // could hijack another bench's `/apps/<slug>/` or `/sop/<slug>/` card resolution (`marketAppIdByUrl`).
+  if (toolName === 'workbench_update' && (args?.url !== undefined || args?.type !== undefined)) return null;
   try {
     return deps.parseWorkbenchId(args?.id);
   } catch {

@@ -30,7 +30,9 @@ export class WorkbenchService extends Service {
     ).run(title, url, icon, description, category);
   }
   marketAppIdByUrl(url: string) {
-    return db.prepare(`SELECT id FROM workbenches WHERE url = ? AND type = 'market-app'`).get(url);
+    // Fail-closed when multiple market-app cards share the same internal URL instead of picking an arbitrary row.
+    const rows = db.prepare(`SELECT id FROM workbenches WHERE url = ? AND type = 'market-app' LIMIT 2`).all(url) as Array<{ id: number }>;
+    return rows.length === 1 ? rows[0] : undefined;
   }
   all() {
     return db.prepare('SELECT * FROM workbenches ORDER BY sort ASC, id ASC').all();
