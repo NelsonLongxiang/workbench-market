@@ -103,7 +103,15 @@ export const safeUrl = (u: unknown): string | null => (typeof u === 'string' && 
 /** 「项目 → 部门」对照（#729，GET/PUT /api/knowledge/project-depts，只有管理层和属主看得到、改得了）。
  *  经验库里有项目、没给范围的条目，按这张表当那个部门的部门级；对不上部门的只给管理层看。
  *  部门的标识只当下拉的值、在 PUT 里回传，不写在页面的字上；项目名照 ygl-trees 原样显示。 */
-export type ProjectDept = { project: string; department: { id: string; name: string } | null; department_missing: boolean; items: number; updated_at: number | null };
+export type SuggestedDepartment = { id: string; name: string; reason: string };
+export type ProjectDept = {
+  project: string;
+  department: { id: string; name: string } | null;
+  department_missing: boolean;
+  items: number;
+  updated_at: number | null;
+  suggested_department?: SuggestedDepartment | null;
+};
 export type ProjectDeptLog = { project: string; old_department: string | null; old_department_name: string | null; new_department: string | null; new_department_name: string | null; by_name: string | null; at: number };
 export type ProjectDepts = { projects: ProjectDept[]; log: ProjectDeptLog[]; departments: { id: string; name: string }[] };
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -113,6 +121,12 @@ const deptOf = (v: unknown): { id: string; name: string } | null => {
   const d = v as Record<string, unknown>;
   return typeof d.id === 'string' && d.id && typeof d.name === 'string' ? { id: d.id, name: d.name } : null;
 };
+const suggestedDeptOf = (v: unknown): SuggestedDepartment | null => {
+  const d = deptOf(v);
+  if (!d) return null;
+  const r = (v as Record<string, unknown>).reason;
+  return { ...d, reason: typeof r === 'string' && r.trim() ? r.trim() : '按项目名称与性质建议' };
+};
 /** 应答整形：形状不对的行丢掉，不让页面在非数组上崩 */
 export function asProjectDepts(body: unknown): ProjectDepts {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
@@ -120,7 +134,15 @@ export function asProjectDepts(body: unknown): ProjectDepts {
     if (!v || typeof v !== 'object') return [];
     const x = v as Record<string, unknown>;
     if (typeof x.project !== 'string' || !x.project) return [];
-    return [{ project: x.project, department: deptOf(x.department), department_missing: x.department_missing === true, items: Math.max(0, num(x.items) ?? 0), updated_at: num(x.updated_at) }];
+    const suggested = suggestedDeptOf(x.suggested_department);
+    return [{
+      project: x.project,
+      department: deptOf(x.department),
+      department_missing: x.department_missing === true,
+      items: Math.max(0, num(x.items) ?? 0),
+      updated_at: num(x.updated_at),
+      ...(suggested ? { suggested_department: suggested } : {}),
+    }];
   });
   const log = (Array.isArray(b.log) ? b.log : []).flatMap((v): ProjectDeptLog[] => {
     if (!v || typeof v !== 'object') return [];
@@ -160,4 +182,260 @@ export function projectDeptsProblem(status: number): { text: string; retry: bool
   if (status === 403) return { text: '项目对应哪个部门决定谁能看哪些经验，只有管理层和属主能看、能改这张表。', retry: false };
   if (status === 0) return { text: '连不上服务器，稍后再试。', retry: true };
   return { text: '读不到这张表，稍后再试。', retry: true };
+}
+
+// ---------- #1222 评审过程项目归并 + 建议部门 ----------
+
+const REVIEW_PROJECT_RE = /^review-[a-z0-9._-]+$/i;
+const DEPT_SUFFIX_RE = /(部门|部|中心|团队|小组|组)$/;
+const FRONTEND_DEPT_RULES: readonly { projectRe: RegExp; deptRe: RegExp; reason: string }[] = [
+  { projectRe: /^review-/i, deptRe: /研发|技术|开发|工程|产研|信息|dev|tech|eng|rd|it|qa|质量|品控/i, reason: '评审过程项目，建议归属研发或技术部门' },
+  { projectRe: /(^|[-_./])(qa|qc|test|quality|audit|check)([-_./]|$)/i, deptRe: /品控|质量|测试|质检|审核|qa|qc/i, reason: '按项目名称与性质建议' },
+  { projectRe: /(^|[-_./])(ops|sre|deploy|patrol|monitor|infra)([-_./]|$)/i, deptRe: /运维|基础架构|技术|研发|ops|sre/i, reason: '按项目名称与性质建议' },
+  { projectRe: /(^|[-_./])(buy|purchase|procure|supply|vendor|stock|warehouse)([-_./]|$)/i, deptRe: /采购|供应|仓储|物流|buy|purchase|supply/i, reason: '按项目名称与性质建议' },
+  { projectRe: /(^|[-_./])(fin|finance|cost|price|pricing|budget|tax|acct|accounting|invoice|billing)([-_./]|$)/i, deptRe: /财务|成本|核算|结算|fin|finance/i, reason: '按项目名称与性质建议' },
+  { projectRe: /(^|[-_./])(sales|crm|biz|commerce|order|customer|client|marketing|growth|brand)([-_./]|$)/i, deptRe: /销售|商务|营销|市场|客服|运营|sales|crm|marketing/i, reason: '按项目名称与性质建议' },
+  { projectRe: /(^|[-_./])(product|design|ux|ui|pm|proto)([-_./]|$)/i, deptRe: /产品|设计|产研|product|design/i, reason: '按项目名称与性质建议' },
+  { projectRe: /(^|[-_./])(hr|admin|people|recruit|office|legal|contract|policy)([-_./]|$)/i, deptRe: /人事|人力|行政|法务|综合|hr|admin|legal/i, reason: '按项目名称与性质建议' },
+  { projectRe: /(^|[-_./])(dev|tech|eng|code|repo|api|cli|sdk|mcp|a2a|tree|trees|workbench|market|prompt|bot|agent|platform|web|server|app|tool|system|data|ai|llm|sync|verify|spec|skill)([-_./]|$)/i, deptRe: /研发|技术|开发|工程|产研|信息|dev|tech|eng|rd|it/i, reason: '按项目名称与性质建议' },
+];
+
+/** 判断是否为按版本/提交/议题命名的评审过程项目（如 review-0.105.0、review-66d10ab、review-issue-3） */
+export function isReviewProcessProject(project: string): boolean {
+  return REVIEW_PROJECT_RE.test(project.trim());
+}
+
+/** 前端侧兜底建议部门（服务端未带 suggested_department 时使用；不露部门标识） */
+export function suggestDepartmentForProject(
+  project: string,
+  departments: readonly { id: string; name: string }[],
+): SuggestedDepartment | null {
+  if (departments.length === 0) return null;
+  const lower = project.trim().toLowerCase();
+  const tokens = new Set(lower.split(/[^a-z0-9\u4e00-\u9fff]+/).filter((t) => t.length >= 2));
+  for (const d of departments) {
+    const nameLower = d.name.trim().toLowerCase();
+    const stem = nameLower.replace(DEPT_SUFFIX_RE, '');
+    const idLower = d.id.toLowerCase();
+    const idParts = idLower.split('-').filter((p) => p.length >= 2 && p !== 'dept' && p !== 'syn');
+    if (
+      (nameLower.length >= 2 && lower.includes(nameLower)) ||
+      (stem.length >= 2 && lower.includes(stem)) ||
+      tokens.has(idLower) ||
+      idParts.some((p) => tokens.has(p))
+    ) {
+      return { id: d.id, name: d.name, reason: '项目名与该部门名称相关' };
+    }
+  }
+  for (const rule of FRONTEND_DEPT_RULES) {
+    if (!rule.projectRe.test(project)) continue;
+    const hit = departments.find((d) => rule.deptRe.test(`${d.name} ${d.id}`));
+    if (hit) return { id: hit.id, name: hit.name, reason: rule.reason };
+  }
+  if (departments.length === 1) {
+    return { id: departments[0].id, name: departments[0].name, reason: '当前仅有一个可选部门' };
+  }
+  return null;
+}
+
+/** 取一个项目的有效建议部门：优先服务端建议（确认部门仍在），否则走前端规则 */
+export function effectiveSuggestion(
+  p: ProjectDept,
+  departments: readonly { id: string; name: string }[],
+): SuggestedDepartment | null {
+  if (p.department && !p.department_missing) return null;
+  const validIds = new Set(departments.map((d) => d.id));
+  if (p.suggested_department && validIds.has(p.suggested_department.id)) return p.suggested_department;
+  return suggestDepartmentForProject(p.project, departments);
+}
+
+export type ProjectDeptGroupRow =
+  | {
+    kind: 'formal';
+    key: string;
+    project: string;
+    primary: ProjectDept;
+    children: ProjectDept[];
+    totalItems: number;
+    department: { id: string; name: string } | null;
+    department_missing: boolean;
+    mixed: boolean;
+    mappedCount: number;
+    updated_at: number | null;
+    suggested_department: SuggestedDepartment | null;
+  }
+  | {
+    kind: 'review-group';
+    key: '__review_group__';
+    project: string;
+    children: ProjectDept[];
+    totalItems: number;
+    department: { id: string; name: string } | null;
+    department_missing: boolean;
+    mixed: boolean;
+    mappedCount: number;
+    updated_at: number | null;
+    suggested_department: SuggestedDepartment | null;
+  };
+
+function majoritySuggestion(
+  members: readonly ProjectDept[],
+  departments: readonly { id: string; name: string }[],
+  fallbackProject: string,
+): SuggestedDepartment | null {
+  const counts = new Map<string, { n: number; sug: SuggestedDepartment }>();
+  for (const m of members) {
+    const sug = effectiveSuggestion(m, departments);
+    if (!sug) continue;
+    const cur = counts.get(sug.id);
+    if (cur) cur.n++;
+    else counts.set(sug.id, { n: 1, sug });
+  }
+  if (counts.size > 0) {
+    const ranked = [...counts.values()].sort((a, b) => b.n - a.n || (a.sug.id < b.sug.id ? -1 : 1));
+    return ranked[0].sug;
+  }
+  return suggestDepartmentForProject(fallbackProject, departments);
+}
+
+function summarizeGroupState(members: readonly ProjectDept[]): {
+  department: { id: string; name: string } | null;
+  department_missing: boolean;
+  mixed: boolean;
+  mappedCount: number;
+  updated_at: number | null;
+  totalItems: number;
+} {
+  let totalItems = 0;
+  let mappedCount = 0;
+  let anyMissing = false;
+  let maxUpdated: number | null = null;
+  const distinctIds = new Set<string>();
+  let sampleDept: { id: string; name: string } | null = null;
+  for (const m of members) {
+    totalItems += m.items;
+    if (m.department_missing) anyMissing = true;
+    if (m.department && !m.department_missing) {
+      mappedCount++;
+      distinctIds.add(m.department.id);
+      sampleDept = m.department;
+    } else {
+      distinctIds.add('');
+    }
+    if (m.updated_at !== null && (maxUpdated === null || m.updated_at > maxUpdated)) maxUpdated = m.updated_at;
+  }
+  const uniform = distinctIds.size === 1;
+  return {
+    department: uniform && mappedCount === members.length ? sampleDept : null,
+    department_missing: anyMissing && mappedCount === 0,
+    mixed: !uniform,
+    mappedCount,
+    updated_at: maxUpdated,
+    totalItems,
+  };
+}
+
+/**
+ * 将项目列表归并：
+ * 1) 属于某个正式项目的 review-<正式项目>* 合并到该正式项目行下；
+ * 2) 其余按版本/提交/议题命名的 review-* 过程项目折叠为一行「评审过程项目」，避免淹没正式项目；
+ * 3) 没有 review-* 项目时，行序与内容与原表完全一致。
+ */
+export function groupProjectDepts(
+  projects: readonly ProjectDept[],
+  departments: readonly { id: string; name: string }[],
+): ProjectDeptGroupRow[] {
+  const formal: ProjectDept[] = [];
+  const reviews: ProjectDept[] = [];
+  for (const p of projects) {
+    if (isReviewProcessProject(p.project)) reviews.push(p);
+    else formal.push(p);
+  }
+
+  // 最长正式项目名优先匹配 review-<formal> 或 review-<formal>-*
+  const formalByLen = [...formal].sort((a, b) => b.project.length - a.project.length);
+  const attached = new Map<string, ProjectDept[]>();
+  const standaloneReviews: ProjectDept[] = [];
+  for (const r of reviews) {
+    const rest = r.project.slice('review-'.length).toLowerCase();
+    const owner = formalByLen.find((f) => {
+      const fl = f.project.toLowerCase();
+      return rest === fl || rest.startsWith(`${fl}-`) || rest.startsWith(`${fl}_`);
+    });
+    if (owner) {
+      const arr = attached.get(owner.project) ?? [];
+      arr.push(r);
+      attached.set(owner.project, arr);
+    } else {
+      standaloneReviews.push(r);
+    }
+  }
+
+  const rows: ProjectDeptGroupRow[] = formal.map((p) => {
+    const children = attached.get(p.project) ?? [];
+    if (children.length === 0) {
+      return {
+        kind: 'formal',
+        key: p.project,
+        project: p.project,
+        primary: p,
+        children: [],
+        totalItems: p.items,
+        department: p.department,
+        department_missing: p.department_missing,
+        mixed: false,
+        mappedCount: p.department && !p.department_missing ? 1 : 0,
+        updated_at: p.updated_at,
+        suggested_department: effectiveSuggestion(p, departments),
+      };
+    }
+    const members = [p, ...children];
+    const st = summarizeGroupState(members);
+    const sug = st.department && !st.mixed
+      ? null
+      : (p.department && !p.department_missing
+        ? { id: p.department.id, name: p.department.name, reason: '与所属正式项目保持一致' }
+        : effectiveSuggestion(p, departments) ?? majoritySuggestion(children, departments, p.project));
+    return {
+      kind: 'formal',
+      key: p.project,
+      project: p.project,
+      primary: p,
+      children,
+      ...st,
+      suggested_department: sug,
+    };
+  });
+
+  if (standaloneReviews.length > 0) {
+    const st = summarizeGroupState(standaloneReviews);
+    const sug = st.department && !st.mixed
+      ? null
+      : majoritySuggestion(standaloneReviews, departments, 'review-process');
+    rows.push({
+      kind: 'review-group',
+      key: '__review_group__',
+      project: '评审过程项目',
+      children: standaloneReviews,
+      ...st,
+      suggested_department: sug,
+    });
+  }
+  return rows;
+}
+
+/** 汇总项目与未对应部门的数量，供页头通俗提示使用 */
+export function projectDeptsSummary(projects: readonly ProjectDept[]): {
+  total: number;
+  formalCount: number;
+  reviewCount: number;
+  unmappedCount: number;
+} {
+  let reviewCount = 0;
+  let unmappedCount = 0;
+  for (const p of projects) {
+    if (isReviewProcessProject(p.project)) reviewCount++;
+    if (!p.department || p.department_missing) unmappedCount++;
+  }
+  return { total: projects.length, formalCount: projects.length - reviewCount, reviewCount, unmappedCount };
 }

@@ -79,6 +79,98 @@ const REASON_TEXT: Record<string, string> = {
 
 export type SourceState = 'ok' | 'not_connected' | 'not_ready' | 'degraded';
 
+type DeptRow = { id: string; name: string; function_code: string };
+export type SuggestedDepartment = { id: string; name: string; reason: string };
+
+const DEPT_SUFFIX_RE = /(部门|部|中心|团队|小组|组)$/;
+const KEYWORD_RULES: readonly { projectRe: RegExp; deptRe: RegExp; reason: string }[] = [
+  { projectRe: /^review-/i, deptRe: /研发|技术|开发|工程|产研|信息|dev|tech|eng|rd|it|qa|质量|品控/i, reason: '评审过程项目，建议归属研发或技术部门' },
+  { projectRe: /(^|[-_./])(qa|qc|test|quality|audit|check)([-_./]|$)/i, deptRe: /品控|质量|测试|质检|审核|qa|qc/i, reason: '按项目名称与性质建议' },
+  { projectRe: /(^|[-_./])(ops|sre|deploy|patrol|monitor|infra)([-_./]|$)/i, deptRe: /运维|基础架构|技术|研发|ops|sre/i, reason: '按项目名称与性质建议' },
+  { projectRe: /(^|[-_./])(buy|purchase|procure|supply|vendor|stock|warehouse)([-_./]|$)/i, deptRe: /采购|供应|仓储|物流|buy|purchase|supply/i, reason: '按项目名称与性质建议' },
+  { projectRe: /(^|[-_./])(fin|finance|cost|price|pricing|budget|tax|acct|accounting|invoice|billing)([-_./]|$)/i, deptRe: /财务|成本|核算|结算|fin|finance/i, reason: '按项目名称与性质建议' },
+  { projectRe: /(^|[-_./])(sales|crm|biz|commerce|order|customer|client|marketing|growth|brand)([-_./]|$)/i, deptRe: /销售|商务|营销|市场|客服|运营|sales|crm|marketing/i, reason: '按项目名称与性质建议' },
+  { projectRe: /(^|[-_./])(product|design|ux|ui|pm|proto)([-_./]|$)/i, deptRe: /产品|设计|产研|product|design/i, reason: '按项目名称与性质建议' },
+  { projectRe: /(^|[-_./])(hr|admin|people|recruit|office|legal|contract|policy)([-_./]|$)/i, deptRe: /人事|人力|行政|法务|综合|hr|admin|legal/i, reason: '按项目名称与性质建议' },
+  { projectRe: /(^|[-_./])(dev|tech|eng|code|repo|api|cli|sdk|mcp|a2a|tree|trees|workbench|market|prompt|bot|agent|platform|web|server|app|tool|system|data|ai|llm|sync|verify|spec|skill)([-_./]|$)/i, deptRe: /研发|技术|开发|工程|产研|信息|dev|tech|eng|rd|it/i, reason: '按项目名称与性质建议' },
+];
+
+export function suggestProjectDepartment(
+  project: string,
+  departments: readonly DeptRow[],
+  items: readonly { scope: string; title: string; tags: string }[],
+): SuggestedDepartment | null {
+  if (departments.length === 0) return null;
+  const byId = new Map(departments.map((d) => [d.id, d]));
+
+  // 1) 该项目下已有明确 dept:<id> 归属的条目：取出现最多且存在的部门
+  const scopeCounts = new Map<string, number>();
+  for (const item of items) {
+    if (!item.scope.startsWith('dept:')) continue;
+    const id = item.scope.slice(5);
+    if (byId.has(id)) scopeCounts.set(id, (scopeCounts.get(id) ?? 0) + 1);
+  }
+  if (scopeCounts.size > 0) {
+    const ranked = [...scopeCounts.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+    const top = byId.get(ranked[0][0])!;
+    return { id: top.id, name: top.name, reason: '项目下已有条目归属该部门' };
+  }
+
+  // 2) 条目标题或标签里提到现有部门名称：取唯一最高分
+  if (items.length > 0) {
+    const mentions = new Map<string, number>();
+    const corpus = items.map((it) => `${it.title} ${it.tags}`).join('\n').toLowerCase();
+    for (const d of departments) {
+      const full = d.name.trim().toLowerCase();
+      const stem = full.replace(DEPT_SUFFIX_RE, '');
+      let hits = 0;
+      if (full.length >= 2 && corpus.includes(full)) hits += 2;
+      else if (stem.length >= 2 && corpus.includes(stem)) hits += 1;
+      if (hits > 0) mentions.set(d.id, hits);
+    }
+    if (mentions.size > 0) {
+      const ranked = [...mentions.entries()].sort((a, b) => b[1] - a[1]);
+      if (ranked.length === 1 || ranked[0][1] > ranked[1][1]) {
+        const top = byId.get(ranked[0][0])!;
+        return { id: top.id, name: top.name, reason: '项目条目内容提到该部门' };
+      }
+    }
+  }
+
+  // 3) 项目名直接命中部门名称 / 标识 / 职能代号
+  const lower = project.toLowerCase();
+  const tokens = new Set(lower.split(/[^a-z0-9\u4e00-\u9fff]+/).filter((t) => t.length >= 2));
+  for (const d of departments) {
+    const nameLower = d.name.trim().toLowerCase();
+    const stem = nameLower.replace(DEPT_SUFFIX_RE, '');
+    const idLower = d.id.toLowerCase();
+    const idParts = idLower.split('-').filter((p) => p.length >= 2 && p !== 'dept' && p !== 'syn');
+    const fnLower = d.function_code.trim().toLowerCase();
+    if (
+      (nameLower.length >= 2 && lower.includes(nameLower)) ||
+      (stem.length >= 2 && lower.includes(stem)) ||
+      tokens.has(idLower) ||
+      (fnLower.length >= 2 && tokens.has(fnLower)) ||
+      idParts.some((p) => tokens.has(p))
+    ) {
+      return { id: d.id, name: d.name, reason: '项目名与该部门名称相关' };
+    }
+  }
+
+  // 4) 常见领域/过程关键词匹配现有部门
+  for (const rule of KEYWORD_RULES) {
+    if (!rule.projectRe.test(project)) continue;
+    const hit = departments.find((d) => rule.deptRe.test(`${d.name} ${d.id} ${d.function_code}`));
+    if (hit) return { id: hit.id, name: hit.name, reason: rule.reason };
+  }
+
+  // 5) 公司仅有一个部门时直接建议该部门
+  if (departments.length === 1) {
+    return { id: departments[0].id, name: departments[0].name, reason: '当前仅有一个可选部门' };
+  }
+  return null;
+}
+
 export class KnowledgeService extends Service {
   private running = false;
   private secret: string | null = null;
@@ -263,22 +355,50 @@ export class KnowledgeService extends Service {
    * 项目名只在这里给（看的人是能改对照的人），条目的列表、详情里不给。
    */
   projectDepts(): {
-    projects: { project: string; department: { id: string; name: string } | null; department_missing: boolean; items: number; updated_at: number | null }[];
+    projects: { project: string; department: { id: string; name: string } | null; department_missing: boolean; items: number; updated_at: number | null; suggested_department: SuggestedDepartment | null }[];
     log: { project: string; old_department: string | null; old_department_name: string | null; new_department: string | null; new_department_name: string | null; by_name: string | null; at: number }[];
     departments: { id: string; name: string }[];
   } {
     const set = db.prepare(`SELECT p.project, p.department_id, p.updated_at, d.name AS dept_name FROM knowledge_project_depts p LEFT JOIN departments d ON d.id = p.department_id`).all() as { project: string; department_id: string; updated_at: number; dept_name: string | null }[];
     const counts = new Map((db.prepare(`SELECT project, COUNT(*) AS n FROM knowledge_items WHERE project != '' GROUP BY project`).all() as { project: string; n: number }[]).map((r) => [r.project, Number(r.n)]));
-    const out = new Map<string, { project: string; department: { id: string; name: string } | null; department_missing: boolean; items: number; updated_at: number | null }>();
-    for (const r of set) out.set(r.project, { project: r.project, department: r.dept_name === null ? null : { id: r.department_id, name: r.dept_name }, department_missing: r.dept_name === null, items: counts.get(r.project) ?? 0, updated_at: Number(r.updated_at) });
-    for (const [project, n] of counts) if (!out.has(project)) out.set(project, { project, department: null, department_missing: false, items: n, updated_at: null });
+    const itemSignals = new Map<string, { scope: string; title: string; tags: string }[]>();
+    for (const r of db.prepare(`SELECT project, scope, title, tags FROM knowledge_items WHERE project != ''`).all() as { project: string; scope: string; title: string; tags: string }[]) {
+      const list = itemSignals.get(r.project) ?? [];
+      list.push({ scope: r.scope, title: r.title, tags: r.tags });
+      itemSignals.set(r.project, list);
+    }
+    const deptRows = db.prepare('SELECT id, name, function_code FROM departments ORDER BY id').all() as DeptRow[];
+    const out = new Map<string, { project: string; department: { id: string; name: string } | null; department_missing: boolean; items: number; updated_at: number | null; suggested_department: SuggestedDepartment | null }>();
+    for (const r of set) {
+      const dept = r.dept_name === null ? null : { id: r.department_id, name: r.dept_name };
+      out.set(r.project, {
+        project: r.project,
+        department: dept,
+        department_missing: r.dept_name === null,
+        items: counts.get(r.project) ?? 0,
+        updated_at: Number(r.updated_at),
+        suggested_department: dept ? null : suggestProjectDepartment(r.project, deptRows, itemSignals.get(r.project) ?? []),
+      });
+    }
+    for (const [project, n] of counts) {
+      if (!out.has(project)) {
+        out.set(project, {
+          project,
+          department: null,
+          department_missing: false,
+          items: n,
+          updated_at: null,
+          suggested_department: suggestProjectDepartment(project, deptRows, itemSignals.get(project) ?? []),
+        });
+      }
+    }
     // 改动记录给名字（部门名、改的人的显示名；查不到给 null），不给主体标识
     const log = (db.prepare(`SELECT l.project, l.old_department, od.name AS old_department_name, l.new_department, nd.name AS new_department_name, p.display_name AS by_name, l.at
       FROM knowledge_project_dept_log l LEFT JOIN departments od ON od.id = l.old_department LEFT JOIN departments nd ON nd.id = l.new_department LEFT JOIN principals p ON p.id = l.actor
       ORDER BY l.id DESC LIMIT 50`).all() as { project: string; old_department: string | null; old_department_name: string | null; new_department: string | null; new_department_name: string | null; by_name: string | null; at: number }[])
       .map((r) => ({ ...r, old_department_name: r.old_department_name || null, new_department_name: r.new_department_name || null, by_name: r.by_name || null, at: Number(r.at) }));
     // 能选的部门：全部现有部门（对照只要求部门在）
-    const departments = db.prepare('SELECT id, name FROM departments ORDER BY id').all() as { id: string; name: string }[];
+    const departments = deptRows.map(({ id, name }) => ({ id, name }));
     return { projects: [...out.values()].sort((a, b) => (a.project < b.project ? -1 : a.project > b.project ? 1 : 0)), log, departments };
   }
 
