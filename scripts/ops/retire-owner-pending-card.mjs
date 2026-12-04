@@ -269,6 +269,34 @@ export function dryRunOwnerPendingCard(db, { cardId = null, origin = null } = {}
   };
 }
 
+const OPS_RETIRE_JOURNAL_DDL = `
+CREATE TABLE IF NOT EXISTS ops_retire_journal (
+  operation_id TEXT PRIMARY KEY,
+  card_id INTEGER NOT NULL,
+  previous_enabled INTEGER NOT NULL,
+  after_enabled INTEGER NOT NULL,
+  updated_rows INTEGER NOT NULL,
+  before_updated_at TEXT NOT NULL,
+  after_updated_at TEXT NOT NULL,
+  snapshot_sha256 TEXT NOT NULL,
+  vars_sha256 TEXT NOT NULL,
+  archive_sha256 TEXT NOT NULL,
+  committed_at TEXT NOT NULL,
+  rolled_back_at TEXT
+)`;
+
+function hasRetireJournalTable(db) {
+  const row = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ops_retire_journal'").get();
+  return Boolean(row);
+}
+
+function readRetireJournalRow(db, operationId) {
+  if (!hasRetireJournalTable(db)) return null;
+  return db.prepare(
+    'SELECT operation_id, card_id, previous_enabled, after_enabled, updated_rows, before_updated_at, after_updated_at, snapshot_sha256, vars_sha256, archive_sha256, committed_at, rolled_back_at FROM ops_retire_journal WHERE operation_id = ?',
+  ).get(operationId) ?? null;
+}
+
 export function applyRetireOwnerPendingCard(
   db,
   {
@@ -360,7 +388,7 @@ export function applyRetireOwnerPendingCard(
     throw new Error('预提交回执回读校验失败，未修改数据库');
   }
 
-  // 在受控写事务内复核同一快照后再条件停用，并校验写入行数
+  // 在受控写事务内复核同一快照后再条件停用，并校验写入行数；同事务写入 ops_retire_journal 作为提交归属证据
   let previousEnabled;
   let updatedRows = 0;
   let beforeUpdatedAt = String(card.updated_at ?? '');
@@ -368,6 +396,7 @@ export function applyRetireOwnerPendingCard(
   db.exec('BEGIN IMMEDIATE');
   try {
     if (typeof beforeTxCommit === 'function') beforeTxCommit();
+    db.exec(OPS_RETIRE_JOURNAL_DDL);
     const liveCard = assertConfirmedCard(db, cardId, origin);
     const liveVars = readVars(db, cardId);
     const liveSnap = snapshotHash(liveCard, liveVars);
@@ -390,6 +419,11 @@ export function applyRetireOwnerPendingCard(
       }
       afterUpdatedAt = String(afterCard.updated_at ?? '');
     }
+    db.prepare(
+      `INSERT INTO ops_retire_journal
+        (operation_id, card_id, previous_enabled, after_enabled, updated_rows, before_updated_at, after_updated_at, snapshot_sha256, vars_sha256, archive_sha256, committed_at)
+       VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+    ).run(operationId, Number(liveCard.id), previousEnabled, updatedRows, beforeUpdatedAt, afterUpdatedAt, beforeSnap, beforeVarsSha, readBackSha);
     db.exec('COMMIT');
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch { /* already rolled back */ }
@@ -498,30 +532,62 @@ export function rollbackOwnerPendingCard(db, { cardId, receiptPath, origin = nul
       throw new Error(`当前卡片状态已非停用态（enabled=${liveCard.enabled}），拒绝回滚`);
     }
     const liveUpdatedAt = String(liveCard.updated_at ?? '');
+    const journalRow = readRetireJournalRow(db, receipt.operation_id);
+    if (journalRow !== null) {
+      if (journalRow.rolled_back_at !== null && journalRow.rolled_back_at !== undefined) {
+        throw new Error(`本次停用操作已执行过回滚（rolled_back_at=${journalRow.rolled_back_at}），拒绝重复回滚`);
+      }
+    }
+    let expectedUpdatedAt;
     if (isCommitted) {
+      if (journalRow !== null && (Number(journalRow.card_id) !== Number(cardId) || String(journalRow.after_updated_at) !== receipt.after_updated_at)) {
+        throw new Error('待对账：库内提交记录与回执不一致，拒绝自动回滚');
+      }
       if (liveUpdatedAt !== receipt.after_updated_at) {
         throw new Error('卡片在停用后被再次修改（updated_at 已变），拒绝自动回滚');
       }
+      expectedUpdatedAt = receipt.after_updated_at;
     } else {
-      // pending-commit 恢复路径：库已停用但最终回执未升级，核对除 enabled/updated_at 外全部字段与原归档一致且 updated_at 未倒退
+      // pending-commit 恢复路径：必须核到与停用同事务持久化的 ops_retire_journal 提交归属证据，缺证只报待对账、绝不自动启用
+      const journalValid = journalRow !== null &&
+        Number(journalRow.card_id) === Number(cardId) &&
+        Number(journalRow.previous_enabled) === 1 &&
+        Number(journalRow.after_enabled) === 0 &&
+        Number(journalRow.updated_rows) === 1 &&
+        String(journalRow.before_updated_at) === receipt.before_updated_at &&
+        String(journalRow.snapshot_sha256) === receipt.snapshot_sha256 &&
+        String(journalRow.vars_sha256) === receipt.vars_sha256 &&
+        String(journalRow.archive_sha256) === receipt.archive_sha256;
+      if (!journalValid) {
+        throw new Error(
+          `待对账：库内缺少本次预提交操作（operation_id=${receipt.operation_id}）的事务提交证据，` +
+          '当前停用态不能确认为本次操作提交（可能事务未落盘且由其他操作停用）；拒绝自动启用，请人工核对后处置',
+        );
+      }
       const archivedCard = archiveObj.card;
       const liveObj = cardSnapshotObj(liveCard);
       const sameIdentity = ['id', 'name', 'url', 'type', 'category', 'health_path', 'last_status', 'created_at']
         .every((k) => liveObj[k] === archivedCard[k]);
-      if (!sameIdentity || liveUpdatedAt < receipt.before_updated_at) {
+      if (!sameIdentity) {
         throw new Error('卡片在预提交停用后发生非预期字段修改，拒绝自动回滚');
       }
+      if (liveUpdatedAt !== String(journalRow.after_updated_at)) {
+        throw new Error('卡片在停用后被再次修改（updated_at 已变），拒绝自动回滚');
+      }
+      expectedUpdatedAt = String(journalRow.after_updated_at);
     }
     if (varsHash(liveVars) !== receipt.vars_sha256) {
       throw new Error('卡片变量在停用后发生变化，拒绝自动回滚');
     }
-    const expectedUpdatedAt = isCommitted ? receipt.after_updated_at : liveUpdatedAt;
     const res = typeof runUpdate === 'function'
       ? runUpdate(db, liveCard, receipt)
       : db.prepare("UPDATE workbenches SET enabled = ?, updated_at = datetime('now') WHERE id = ? AND enabled = 0 AND updated_at = ?").run(receipt.previous_enabled, liveCard.id, expectedUpdatedAt);
     updatedRows = Number(res?.changes ?? 0);
     if (updatedRows !== 1) {
       throw new Error(`回滚条件更新未命中目标行（changes=${updatedRows}），已回滚`);
+    }
+    if (journalRow !== null) {
+      db.prepare("UPDATE ops_retire_journal SET rolled_back_at = datetime('now') WHERE operation_id = ? AND rolled_back_at IS NULL").run(receipt.operation_id);
     }
     db.exec('COMMIT');
   } catch (err) {

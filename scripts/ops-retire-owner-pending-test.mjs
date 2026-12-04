@@ -331,15 +331,81 @@ try {
     });
   } catch (e) { errPf = e.message; }
   const pendingObj = JSON.parse(readFileSync(pfReceipt, 'utf8'));
+  const journalBeforeRb = sPostFail.db.prepare('SELECT operation_id, card_id, after_enabled, rolled_back_at FROM ops_retire_journal WHERE operation_id = ?').get(pendingObj.operation_id);
   const rbPending = rollbackOwnerPendingCard(sPostFail.db, { cardId: pfId, receiptPath: pfReceipt });
-  ok('COMMIT 后最终回执升级失败：保留 pending-commit 回执并给出可执行回滚说明，且凭该回执成功恢复 enabled=1',
+  const journalAfterRb = sPostFail.db.prepare('SELECT rolled_back_at FROM ops_retire_journal WHERE operation_id = ?').get(pendingObj.operation_id);
+  ok('COMMIT 后最终回执升级失败：保留 pending-commit 回执并同事务落盘提交证据，凭该回执成功恢复 enabled=1 并记回滚时间',
     errPf.includes('最终回执升级失败') && errPf.includes(`--rollback --card-id ${pfId} --receipt ${pfReceipt}`) &&
     pendingObj.status === 'pending-commit' && pendingObj.previous_enabled === 1 &&
+    journalBeforeRb?.operation_id === pendingObj.operation_id && Number(journalBeforeRb?.card_id) === pfId && journalBeforeRb?.rolled_back_at === null &&
     rbPending.receipt_status === 'pending-commit' && rbPending.restored_enabled === 1 && rbPending.updated_rows === 1 &&
+    Boolean(journalAfterRb?.rolled_back_at) &&
     sPostFail.db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(pfId).enabled === 1,
     `${errPf} / ${JSON.stringify(rbPending)}`,
   );
   sPostFail.db.close();
+
+  // 8b. 必改（提交归属证据反例，node-a 复现路径）：写事务提交前进程崩溃留下 pending-commit 回执，之后他人正当停用该卡；
+  // 凭崩溃残留的 pending-commit 回执调用回滚必须报「待对账」并拒绝启用，保持他人的停用态与 updated_at 原样不动！
+  const sCrash = seedDb('crash-uncommitted-then-other-disable.db');
+  const crashId = Number(
+    sCrash.db.prepare(
+      "INSERT INTO workbenches (name, url, type, enabled, health_path, updated_at) VALUES ('crash-card', '/owner-pending', 'web', 1, '/owner-pending', '2026-01-01 00:00:00')",
+    ).run().lastInsertRowid,
+  );
+  sCrash.db.prepare("INSERT INTO workbench_vars (workbench_id, key, kind, value) VALUES (?, 'item.c', 'const', '{\"v\":1}')").run(crashId);
+  sCrash.db.close();
+
+  const crashArch = resolve(join(TMP, 'crash-archive.json'));
+  const crashReceipt = `${crashArch}.receipt.json`;
+  const crashRunner = [
+    `import { DatabaseSync } from 'node:sqlite';`,
+    `import { applyRetireOwnerPendingCard } from ${JSON.stringify(resolve('scripts/ops/retire-owner-pending-card.mjs'))};`,
+    `const db = new DatabaseSync(${JSON.stringify(sCrash.path)});`,
+    `applyRetireOwnerPendingCard(db, { cardId: ${crashId}, archivePath: ${JSON.stringify(crashArch)}, beforeTxCommit: () => process.exit(9) });`,
+  ].join('\n');
+  const crashChild = spawnSync(process.execPath, ['--input-type=module', '-e', crashRunner], { encoding: 'utf8' });
+  const crashDb = new DatabaseSync(sCrash.path);
+  const afterCrashRow = crashDb.prepare('SELECT enabled, updated_at FROM workbenches WHERE id = ?').get(crashId);
+  // 他人随后正当停用该卡
+  crashDb.prepare("UPDATE workbenches SET enabled = 0, updated_at = '2026-06-01 00:00:00' WHERE id = ?").run(crashId);
+  let errCrashRb = '';
+  try { rollbackOwnerPendingCard(crashDb, { cardId: crashId, receiptPath: crashReceipt }); }
+  catch (e) { errCrashRb = e.message; }
+  const afterRefusedRb = crashDb.prepare('SELECT enabled, updated_at FROM workbenches WHERE id = ?').get(crashId);
+  ok('未提交崩溃遗留 pending-commit 回执 + 后续他人正当停用：回滚报「待对账」拒绝启用，保留他人停用态与 updated_at',
+    crashChild.status === 9 &&
+    existsSync(crashReceipt) &&
+    Number(afterCrashRow.enabled) === 1 &&
+    errCrashRb.includes('待对账') &&
+    Number(afterRefusedRb.enabled) === 0 &&
+    String(afterRefusedRb.updated_at) === '2026-06-01 00:00:00',
+    `exit=${crashChild.status} err=${errCrashRb} after=${JSON.stringify(afterRefusedRb)}`,
+  );
+  crashDb.close();
+
+  // 8c. 已提交但回执未升级后，若卡片在停用后又被他人修改 updated_at，凭 pending-commit 回执回滚必须拒绝启用
+  const sPostMutPending = seedDb('post-commit-pending-mutated.db');
+  const pmpId = Number(sPostMutPending.db.prepare("INSERT INTO workbenches (name, url, type, enabled, health_path) VALUES ('pmp', '/owner-pending', 'web', 1, '/owner-pending')").run().lastInsertRowid);
+  const pmpArch = resolve(join(TMP, 'pmp-archive.json'));
+  const pmpReceipt = `${pmpArch}.receipt.json`;
+  try {
+    applyRetireOwnerPendingCard(sPostMutPending.db, {
+      cardId: pmpId,
+      archivePath: pmpArch,
+      finalizeReceipt: () => { throw new Error('simulated finalize fail'); },
+    });
+  } catch { /* expected */ }
+  sPostMutPending.db.prepare("UPDATE workbenches SET updated_at = '2099-01-01 00:00:00' WHERE id = ?").run(pmpId);
+  let errPmpRb = '';
+  try { rollbackOwnerPendingCard(sPostMutPending.db, { cardId: pmpId, receiptPath: pmpReceipt }); }
+  catch (e) { errPmpRb = e.message; }
+  ok('已提交但回执未升级后卡片 updated_at 被再改时，pending-commit 回滚拒绝自动启用且 enabled 仍为 0',
+    errPmpRb.includes('updated_at 已变') &&
+    sPostMutPending.db.prepare('SELECT enabled FROM workbenches WHERE id = ?').get(pmpId).enabled === 0,
+    errPmpRb,
+  );
+  sPostMutPending.db.close();
 
   // 9. 必改2：并发竞争写同一保全路径时，linkSync 原子不可覆盖拒绝二次写入并原样保留首份原件
   const sRace = seedDb('race-no-overwrite.db');
