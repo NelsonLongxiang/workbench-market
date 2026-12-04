@@ -18,7 +18,7 @@ import { approveAccessGrant, declineAccessGrant, getAccessGrants, getAccessMatri
 import { adminActive, subscribeAdminToken } from '../../admin-token';
 import {
   ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf,
-  pendingGrants, principalName, responsibleOf, roleName, roleUsage, rolesOf, SCOPED_CELL, scopeEffectNote, scopeLabel, scopeNotYetEffective, sourceProblem, statusLabel, tabFromQuery, termLabel, SCOPE_PENDING,
+  pendingGrants, principalName, responsibleOf, UNOWNED, roleName, roleUsage, rolesOf, SCOPED_CELL, scopeEffectNote, scopeLabel, scopeNotYetEffective, sourceProblem, statusLabel, tabFromQuery, termLabel, SCOPE_PENDING,
   OTHERS_ONLY_ADMINS, myRolesOf, mayReadAccessAdmin, summaryDo, approvalText, approveState, groupAccessGrants, grantOrigin, grantGiverOrigin, grantCurrentlyActive,
   supersededCloseReason, nonHumanAccessOf, accessHeaderCount,
 } from '../../access-view';
@@ -255,7 +255,7 @@ export default function Access() {
               <div className="wm-acc-sec"><h3>其他主体的权限</h3><span className="wm-acc-n">{otherGroups.length}</span><span className="wm-acc-cap">这里是授予主体，不代表节点名册或全部工具授权</span></div>
               <Table<AccessGroup> className="wm-acc-table" data-testid="acc-other-table" size="middle" rowKey="principal_id" columns={[
                 ...columns,
-                { title: '挂在谁名下', key: 'responsible', width: 180, render: (_v, group) => responsibleOf(group.principal_id, people) },
+                { title: '挂在谁名下', key: 'responsible', width: 180, render: (_v, group) => { const who = responsibleOf(group.principal_id, people); return who === UNOWNED ? <Tag color="warning" data-testid="acc-other-unowned">{who}</Tag> : who; } },
               ]} dataSource={otherGroups} expandable={{ expandedRowRender: details }} pagination={otherGroups.length > 20 ? { pageSize: 20 } : false} />
             </>}
             {nonHuman && (nonHuman.ai_staff.length > 0 || nonHuman.external_nodes.length > 0) && (
