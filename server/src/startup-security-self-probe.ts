@@ -131,6 +131,8 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       { id: 'market.work-items.due-set-anonymous', target: m, surface: 'market', method: 'POST', path: '/api/work-items/wi_selfprobe/due', body: '{"due":null}', origin: true, headers: REMOTE_ANON, status: 401 },
       // #941 第 1a 步：改优先级没登录 401（优先级以后决定机器判定能不能直接当验收结论）
       { id: 'market.work-items.priority-set-anonymous', target: m, surface: 'market', method: 'POST', path: '/api/work-items/wi_selfprobe/priority', body: '{"priority":"P3"}', origin: true, headers: REMOTE_ANON, status: 401 },
+      // #941 第 2a 步：目标验收绑定只读视图没登录 401
+      { id: 'market.work-items.verify-anonymous-read', target: m, surface: 'market', method: 'GET', path: '/api/work-items/wi_selfprobe/verify', headers: REMOTE_ANON, status: 401 },
       { id: 'market.export.reveal-anonymous', target: m, surface: 'market', method: 'GET', path: '/api/export?reveal=1', headers: REMOTE_ANON, status: loginGate === 'enforce' ? 401 : 403 },
       // 领域（docs/domains-step1.md）：远程匿名建不了领域、定不了规范（写请求总门先拦；登录门开着时登录门先拦 401），也列不出领域（路由自己认人，401）
       { id: 'market.areas.anonymous-create', target: m, surface: 'market', method: 'POST', path: '/api/areas', body: '{"id":"wm-self-probe","name":"x"}', origin: true, headers: REMOTE_ANON, status: loginGate === 'enforce' ? 401 : 403 },

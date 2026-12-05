@@ -202,6 +202,7 @@
       "GET /api/work-items/teams  -> work-items.teams  read",
       "POST /api/work-items  -> work-items.create  write  （状态码不代表授权：按请求判：登录的人建事项；带了领域时按这个领域的授予判（属主、管理层、领域成员），是对象范围的规则）  （没认出人回 401）；细分：area.trigger  write（在领域里触发任务：请求带了领域时，按领域的授予判）",
       "GET /api/work-items/:id  -> work-item.read  read  （没认出人回 401）",
+      "GET /api/work-items/:id/verify  -> work-item.verify-read  read  （没认出人回 401）",
       "POST /api/work-items/:id/asks/:qid/answer  -> work-items.asks-answer  decide  （状态码不代表授权：按事项的建立人判：建立人本人或管理员，是事项上的规则不是角色授权）",
       "POST /api/work-items/:id/messages/read  -> work-items.messages-read  write  （状态码不代表授权：按事项的建立人判：建立人本人或管理员，是事项上的规则不是角色授权）",
       "POST /api/work-items/:id/messages/:mid/reply  -> work-items.messages-reply  write  （状态码不代表授权：按事项判：建立人本人回复；持有管理层授予的人代办（过了管理门不算），是事项上的规则不是角色授权）",

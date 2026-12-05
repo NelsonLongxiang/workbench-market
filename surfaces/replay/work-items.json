@@ -6,6 +6,7 @@
     "POST /api/work-items",
     "GET /api/work-items",
     "GET /api/work-items/:id",
+    "GET /api/work-items/:id/verify",
     "POST /api/work-items/:id/decision",
     "POST /api/work-items/:id/messages/read",
     "POST /api/work-items/:id/messages/:mid/reply",
@@ -362,6 +363,81 @@
           }
         },
         {
+          "id": "verify-admin",
+          "route": "GET /api/work-items/:id/verify",
+          "class": "normal",
+          "what": "管理员：看得到事项的只读目标验收绑定视图",
+          "request": { "method": "GET", "path": "/api/work-items/wi_replay_alpha/verify", "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "336", "etag": "W/\"150-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "item_id": "wi_replay_alpha",
+              "execution_enabled": false,
+              "machine_state": "not_configured",
+              "goal": { "status": "not_submitted", "material_id": null, "payload_sha256": null, "priority": "P2", "attempts": 0 },
+              "active_binding": null,
+              "latest_binding": null,
+              "binding_count": 0,
+              "runs": [],
+              "actions": { "submit_spec": false, "confirm_spec": false, "run_verify": false }
+            }
+          }
+        },
+        {
+          "id": "verify-missing",
+          "route": "GET /api/work-items/:id/verify",
+          "class": "invalid",
+          "what": "管理员：没有这件事项的验收绑定，404",
+          "request": { "method": "GET", "path": "/api/work-items/wi_no_such_item/verify", "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "31", "etag": "W/\"1f-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "work_item_not_found" }
+          }
+        },
+        {
+          "id": "verify-bad-id",
+          "route": "GET /api/work-items/:id/verify",
+          "class": "invalid",
+          "what": "验收绑定查询 id 非法：400",
+          "request": { "method": "GET", "path": "/api/work-items/not-an-item/verify", "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "32", "etag": "W/\"20-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "work_item_id_invalid" }
+          }
+        },
+        {
+          "id": "verify-anonymous-remote",
+          "route": "GET /api/work-items/:id/verify",
+          "class": "unauthorized",
+          "what": "验收绑定远程匿名：没登录，401",
+          "request": { "method": "GET", "path": "/api/work-items/wi_replay_alpha/verify", "headers": { "x-forwarded-for": "198.51.100.7" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "36", "etag": "W/\"24-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "work_items_auth_required" }
+          }
+        },
+        {
+          "id": "verify-cross-site",
+          "route": "GET /api/work-items/:id/verify",
+          "class": "unauthorized",
+          "what": "验收绑定跨站请求：拒，403",
+          "request": { "method": "GET", "path": "/api/work-items/wi_replay_alpha/verify", "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "cross-site" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "42", "etag": "W/\"2a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "work_items_cross_origin_denied" }
+          }
+        },
+        {
           "id": "release-bad-id",
           "route": "POST /api/work-items/:id/release",
           "class": "invalid",
@@ -436,6 +512,42 @@
           "class": "invalid",
           "what": "别人 beta：不说有没有这件事项，404",
           "request": { "method": "GET", "path": "/api/work-items/wi_replay_alpha", "headers": { "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" } },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "31", "etag": "W/\"1f-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "work_item_not_found" }
+          }
+        },
+        {
+          "id": "verify-creator",
+          "route": "GET /api/work-items/:id/verify",
+          "class": "normal",
+          "what": "建立人 alpha：看得到自己事项的只读验收绑定视图",
+          "request": { "method": "GET", "path": "/api/work-items/wi_replay_alpha/verify", "headers": { "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "336", "etag": "W/\"150-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "item_id": "wi_replay_alpha",
+              "execution_enabled": false,
+              "machine_state": "not_configured",
+              "goal": { "status": "not_submitted", "material_id": null, "payload_sha256": null, "priority": "P2", "attempts": 0 },
+              "active_binding": null,
+              "latest_binding": null,
+              "binding_count": 0,
+              "runs": [],
+              "actions": { "submit_spec": false, "confirm_spec": false, "run_verify": false }
+            }
+          }
+        },
+        {
+          "id": "verify-other",
+          "route": "GET /api/work-items/:id/verify",
+          "class": "invalid",
+          "what": "别人 beta：不说有没有这件事项，404",
+          "request": { "method": "GET", "path": "/api/work-items/wi_replay_alpha/verify", "headers": { "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" } },
           "response": {
             "status": 404,
             "type": "application/json; charset=utf-8",

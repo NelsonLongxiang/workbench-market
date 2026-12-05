@@ -436,7 +436,7 @@ jobs:
       - name: 对端登记表（升级回填建对端行、取不到名片的待登记不挡投递、重跑不变·登记取名片验签钉公钥·公钥变了不自动接受、进「关注」、指纹对得上才换·停用和重新启用·canDeliver 原因分得开·健康从现有表算·对外只给指纹）
         run: node scripts/a2a-peers-test.mjs
       - name: 「安排一件事」（放宽访问的对抗：只认会话登录的启用的人·建立人是本人、自报的不认·只能派给绑在任务中心上的团队·缺省先过目、员工直派要两个开关都开·幂等按人·限流管理员可调·匿名、口令、跨站、停用拒·启动自检一行）
-        run: node scripts/work-item-arrange-test.mjs && node scripts/work-item-material-test.mjs
+        run: node scripts/work-item-arrange-test.mjs && node scripts/work-item-material-test.mjs && node scripts/work-item-verify-read-test.mjs
       - name: 事项的优先级（#941 第 1a 步：不填是 P2·填错 400·幂等哈希不变·建立人本人或管理层改、负责人和别人改不了·每次改留痕·结束了不改·重建按最后一条回来）
         run: node scripts/work-item-priority-test.mjs
       - name: 「关注」的读（阶段八 8c：提供方随插件卸载撤销·七个来源都出现·每个看的人每个来源的可见性和条数等于旧接口·事项验收只给建立人和管理员、过目只给管理员·事件层未答提问 = 事项 open_asks·跨站拒）
@@ -677,6 +677,8 @@ jobs:
         run: node scripts/embed-guard-unit.mjs
       - name: 事项的期限和附件单测（纯函数——字段没到不画、链接只认本站 /api/、大小怎么说；单列一步）
         run: node scripts/work-item-extras-unit.mjs
+      - name: 事项的目标验收绑定只读视图单测（#941 第 2a 步：状态归约、非作者确认校验、白名单解析与空白不画）
+        run: node scripts/work-item-verify-ui-unit.mjs
       - name: 台页与报告页顶栏单测（#1098：面包屑每一级去哪、「上一页」直接打开时回全景）
         run: node scripts/use-topbar-unit.mjs
       - name: 台和主页卡片的对应（#1086：本站台页面地址显示「待对应」不判离线、对应卡片的结果说法；同源卡片巡检不探测、对应后在线）

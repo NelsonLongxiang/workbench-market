@@ -138,6 +138,13 @@ export async function getWorkItem(id: string): Promise<{ status: number; body: u
   return { status: res.status, body: await res.json().catch(() => ({})) };
 }
 
+/** #941 第 2a 步：读取事项的目标验收绑定只读视图（不触发 verify 执行）。 */
+export async function getWorkItemVerify(id: string): Promise<{ status: number; body: unknown }> {
+  const token = getAdminToken();
+  const res = await fetch(`/api/work-items/${encodeURIComponent(id)}/verify`, { headers: token ? { 'X-Admin-Token': token } : {} });
+  return { status: res.status, body: await res.json().catch(() => ({})) };
+}
+
 /** 事项对话里的席位消息（阶段七 R2）：看过、回复。管理员带口令；建立人本人凭登录 */
 export async function postSeatMessagesRead(id: string): Promise<{ status: number; body: { marked?: number; error?: string } }> {
   const token = getAdminToken();
