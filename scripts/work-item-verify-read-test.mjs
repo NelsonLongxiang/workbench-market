@@ -244,6 +244,16 @@ try {
     assert.equal('report_body' in active.body.runs[0], false);
     assert.equal('path' in active.body.runs[0], false);
 
+    // 2f. 修订号失配（binding 升为 revision=2，确认行仍停在 revision=1）：
+    //     确认查询必须按 (binding_id, revision) 精确匹配，不透出旧修订确认且降级 unverified
+    db.prepare('UPDATE work_item_verify_spec_bindings SET revision = 2 WHERE id = ?').run('bind_r1');
+    const revMismatch = await call(`/api/work-items/${id}/verify`, SESSIONS.alpha);
+    assert.equal(revMismatch.status, 200);
+    assert.equal(revMismatch.body.active_binding, null, '旧修订确认不得使新修订生效');
+    assert.equal(revMismatch.body.latest_binding?.confirmation, null, '确认查询必须按 revision 过滤，不得返回旧修订确认');
+    assert.equal(revMismatch.body.machine_state, 'unverified');
+    db.prepare('UPDATE work_item_verify_spec_bindings SET revision = 1 WHERE id = ?').run('bind_r1');
+
     // 确认只读读面不会改写事项状态（不产生 verify 事实）且全程零 CLI 调用
     const detail = await call(`/api/work-items/${id}`, SESSIONS.alpha);
     assert.equal(detail.body.item.state, 'held', '只读绑定视图不得改变事项状态');
