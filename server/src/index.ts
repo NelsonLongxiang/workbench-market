@@ -3085,7 +3085,7 @@ const wbById = (id: number): ReturnType<typeof rowToWorkbench> | null => {
 };
 
 import { MCP_RESULT_LIMITS } from './mcp-result-limits.ts';
-import { MCP_SCOPED_TOOLS, YGL_UPSTREAM_TOOLS, isYglReadTool, parseGrant, resolveScopedTarget, type YglUpstreamTool } from './mcp-scope.ts';
+import { MCP_SCOPED_TOOLS, YGL_UPSTREAM_TOOLS, isYglReadTool, parseGrant, parseScopedGrantSlug, resolveScopedGrantSlug, resolveScopedTarget, type YglUpstreamTool } from './mcp-scope.ts';
 import { MCP_TOOLS, catalogSummary, type McpToolDef, type McpToolCategory } from './mcp-tools.ts';
 import { evalCandidates, evalConfigured } from './eval.ts'; // #178 评估模型客户端
 
@@ -3762,12 +3762,12 @@ function mcpToolAllowsApp(sess: McpSess | null, toolName: string, slug: string):
   const wid = mcpScopeTarget(toolName, { slug });
   return wid !== null && scope.has(wid);
 }
-/** 会话能不能对这个 SOP run 所属的台用这个工具（MCP 内嵌 REST /sop/runs/:id/files(/:fileId) 不走工具分发，在这里核） */
-function mcpToolAllowsSopRun(sess: McpSess | null, toolName: string, runId: number): boolean {
+/** 会话能不能对这个 SOP run 所属的台用这个工具（MCP 内嵌 REST /sop/runs/:id(/files(/:fileId)) 与 MCP 共用严格口径，先于 runIdParam 核） */
+function mcpToolAllowsSopRun(sess: McpSess | null, toolName: string, rawRunId: unknown): boolean {
   const scope = mcpToolScope(sess, toolName);
   if (scope === null) return false;
   if (scope === 'all') return true;
-  const wid = mcpScopeTarget(toolName, { run_id: runId });
+  const wid = mcpScopeTarget(toolName, { run_id: rawRunId });
   return wid !== null && scope.has(wid);
 }
 const ACCESS_REQUEST_HOURLY_MAX = 10;
@@ -3915,15 +3915,15 @@ async function mcpAccessTool(name: string, args: any, sess: McpSess | null, orig
     // 台存不存在照旧不核（没有授予的会话看不出台存不存在，docs/data-views.md 第十节 3b）：写清写错了会怎样、拿什么去核对
     return { ...made, request, note: `${made.note}——拿不准时把申请编号 ${request.ref} 和标识「${benches[0]}」交给给你任务的人核对。`, next: accessNext(request.ref) };
   }
-  // 工具@台 的「台」也可以写自产台、SOP 台的标识（工具@<slug>）：服务端换成台号再记；换不到和数字台号不存在同一句
+  // 工具@台 的「台」也可以写自产台、SOP 台的标识（工具@<slug>）：经共用 mcp-scope 解析（按工具类别区分自产台/SOP 台），换不到和数字台号不存在同一句
   const asked: string[] = [];
   for (const t of raw) {
-    const bySlug = typeof t === 'string' ? /^(.+)@([a-z0-9][a-z0-9-]{0,63})$/.exec(t) : null;
-    if (bySlug && !/^\d+$/.test(bySlug[2]) && known.has(bySlug[1])) {
-      if (!isScopableTool(bySlug[1])) bad(`${bySlug[1]} 暂不支持按台申请（目前只有 ${scopableToolsListLabel()}）`);
-      const wid = wmWorkbenchIdFor(`/apps/${bySlug[2]}/`) ?? wmWorkbenchIdFor(`/sop/${bySlug[2]}/`);
-      if (wid === null) bad(`台不存在: ${bySlug[2]}`);
-      asked.push(`${bySlug[1]}@${wid}`);
+    const bySlug = typeof t === 'string' ? parseScopedGrantSlug(t) : null;
+    if (bySlug && known.has(bySlug.tool)) {
+      if (!isScopableTool(bySlug.tool)) bad(`${bySlug.tool} 暂不支持按台申请（目前只有 ${scopableToolsListLabel()}）`);
+      const wid = resolveScopedGrantSlug(bySlug.tool, bySlug.slug, wmWorkbenchIdFor);
+      if (wid === null) bad(`台不存在: ${bySlug.slug}`);
+      asked.push(`${bySlug.tool}@${wid}`);
       continue;
     }
     const p = typeof t === 'string' ? parseGrant(t) : null;

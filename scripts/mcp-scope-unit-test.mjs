@@ -12,10 +12,13 @@ import {
   isYglReadTool,
   parseBenchScopeWid,
   parseGrant,
+  parseScopedGrantSlug,
   resolveScopedAppCardId,
+  resolveScopedGrantSlug,
   resolveScopedTarget,
   strictScopedSlug,
 } from '../server/src/mcp-scope.ts';
+import { MCP_TOOLS } from '../server/src/mcp-tools.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => {
@@ -267,6 +270,93 @@ ok('resolveScopedTarget resolves ygl read scope bench:<wid> ONLY on scope-filter
   resolveScopedTarget('ygla__read', { domain: 'kb', action: 'search' }, yglDeps) === null &&
   resolveScopedTarget('ygla__write', { domain: 'kb', action: 'add', scope: 'bench:42' }, yglDeps) === null &&
   resolveScopedTarget('other__read', { domain: 'kb', action: 'search', scope: 'bench:42' }, yglDeps) === null,
+);
+
+// 7. #452 N2 unified slug-form grant request parsing & card-kind boundary
+ok('parseScopedGrantSlug accepts canonical non-numeric slug suffix and rejects numeric/leading-zero/malformed suffixes',
+  JSON.stringify(parseScopedGrantSlug('app_sync@app-a')) === JSON.stringify({ tool: 'app_sync', slug: 'app-a' }) &&
+  JSON.stringify(parseScopedGrantSlug('ygla__read@sop-a')) === JSON.stringify({ tool: 'ygla__read', slug: 'sop-a' }) &&
+  JSON.stringify(parseScopedGrantSlug('app_data_list@0-start')) === JSON.stringify({ tool: 'app_data_list', slug: '0-start' }) &&
+  ['app_sync@123', 'app_sync@01', 'app_sync@0', 'app_sync@APP-A', 'app_sync@ app-a', 'app_sync@app-a/', 'app_sync@', '@app-a', 'app_sync'].every(
+    (g) => parseScopedGrantSlug(g) === null,
+  ),
+);
+ok('resolveScopedGrantSlug enforces app-only vs sop-only card boundaries matching resolveScopedTarget',
+  resolveScopedGrantSlug('sop_publish', 'sop-a', lookup) === 22 &&
+  resolveScopedGrantSlug('sop_publish', 'app-a', lookup) === null &&
+  resolveScopedGrantSlug('sop_run_start', 'sop-a', lookup) === 22 &&
+  resolveScopedGrantSlug('sop_run_start', 'app-a', lookup) === null &&
+  resolveScopedGrantSlug('sop_run_list', 'sop-a', lookup) === 22 &&
+  resolveScopedGrantSlug('sop_run_list', 'app-a', lookup) === null &&
+  resolveScopedGrantSlug('sop_run_get', 'sop-a', lookup) === 22 &&
+  resolveScopedGrantSlug('sop_run_get', 'app-a', lookup) === null &&
+  resolveScopedGrantSlug('sop_run_step_save', 'sop-a', lookup) === 22 &&
+  resolveScopedGrantSlug('sop_run_step_save', 'app-a', lookup) === null &&
+  resolveScopedGrantSlug('sop_run_sandbox', 'sop-a', lookup) === 22 &&
+  resolveScopedGrantSlug('sop_run_sandbox', 'app-a', lookup) === null &&
+  resolveScopedGrantSlug('sop_run_finish', 'sop-a', lookup) === 22 &&
+  resolveScopedGrantSlug('sop_run_finish', 'app-a', lookup) === null &&
+  resolveScopedGrantSlug('app_data_list', 'app-a', lookup) === 11 &&
+  resolveScopedGrantSlug('app_data_list', 'sop-a', lookup) === null &&
+  resolveScopedGrantSlug('app_data_submit', 'app-a', lookup) === 11 &&
+  resolveScopedGrantSlug('app_data_submit', 'sop-a', lookup) === null &&
+  resolveScopedGrantSlug('app_files_list', 'app-a', lookup) === 11 &&
+  resolveScopedGrantSlug('app_files_list', 'sop-a', lookup) === null &&
+  resolveScopedGrantSlug('app_files_upload', 'app-a', lookup) === 11 &&
+  resolveScopedGrantSlug('app_files_upload', 'sop-a', lookup) === null &&
+  resolveScopedGrantSlug('app_sync', 'app-a', lookup) === 11 &&
+  resolveScopedGrantSlug('app_sync', 'sop-a', lookup) === 22 &&
+  resolveScopedGrantSlug('change_request_create', 'app-a', lookup) === 11 &&
+  resolveScopedGrantSlug('change_request_create', 'sop-a', lookup) === 22 &&
+  resolveScopedGrantSlug('workbench_vars_get', 'app-a', lookup) === 11 &&
+  resolveScopedGrantSlug('workbench_vars_get', 'sop-a', lookup) === 22 &&
+  resolveScopedGrantSlug('ygla__read', 'app-a', lookup) === 11 &&
+  resolveScopedGrantSlug('ygla__read', 'sop-a', lookup) === 22 &&
+  resolveScopedGrantSlug('app_sync', 'APP-A', lookup) === null,
+);
+
+// 8. #452 exhaustive classification invariant over ALL local MCP_TOOLS:
+//    every local tool MUST be accounted for in exactly one bucket so no future per-workbench tool slips through unscoped.
+const INTENTIONALLY_UNSCOPED_GLOBAL = new Set([
+  'change_requests',     // lists change requests by status only (no workbench target param)
+  'design_standard',     // static platform design spec
+  'skill_download',      // skill registry (skill slug, not workbench)
+  'skill_file_put',      // skill registry staging
+  'skill_install_plan',  // skill registry
+  'skill_publish',       // skill registry
+  'skill_versions',      // skill registry
+  'workbench_list',      // cross-workbench catalog discovery
+  'workbench_register',  // creates a new workbench card (no existing id)
+  'workbench_summary',   // aggregate cross-workbench summary (no params)
+]);
+const bucketIssues = [];
+const counts = { scoped: 0, bench: 0, exempt: 0, global: 0 };
+for (const t of MCP_TOOLS) {
+  const hits = [];
+  if (MCP_SCOPED_TOOLS.has(t.name)) hits.push('scoped');
+  if (t.benchScoped) hits.push('bench');
+  if (t.exempt) hits.push('exempt');
+  if (INTENTIONALLY_UNSCOPED_GLOBAL.has(t.name)) hits.push('global');
+  if (hits.length !== 1) bucketIssues.push(`${t.name}:[${hits.join(',')}]`);
+  else counts[hits[0]] += 1;
+}
+ok(
+  `every local MCP tool (${MCP_TOOLS.length}) belongs to exactly one scope bucket (scoped=${counts.scoped}, bench=${counts.bench}, exempt=${counts.exempt}, global=${counts.global})`,
+  bucketIssues.length === 0 && counts.scoped === 19 && counts.bench === 23 && counts.exempt === 7 && counts.global === 10,
+  bucketIssues.join('; '),
+);
+const forbiddenTargetParams = ['id', 'run_id', 'bench'];
+const globalWithTargetParam = MCP_TOOLS
+  .filter((t) => INTENTIONALLY_UNSCOPED_GLOBAL.has(t.name))
+  .filter((t) => {
+    const props = Object.keys((t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema.properties : null) ?? {});
+    return forbiddenTargetParams.some((p) => props.includes(p));
+  })
+  .map((t) => t.name);
+ok(
+  'no intentionally-unscoped global tool accepts workbench target params (id / run_id / bench)',
+  globalWithTargetParam.length === 0,
+  globalWithTargetParam.join(','),
 );
 
 console.log(`\nmcp-scope-unit-test: ${pass} 过 / ${fail} 败`);

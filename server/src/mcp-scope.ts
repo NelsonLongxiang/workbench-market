@@ -74,6 +74,17 @@ export function parseGrant(g: string): { tool: string; wid: number | null } {
   return m ? { tool: m[1], wid: Number(m[2]) } : { tool: g, wid: null };
 }
 
+/** Parse a slug-form single-workbench grant request `'tool@<canonical_slug>'` (excluding pure-decimal suffixes,
+ *  which are always numeric workbench ids handled by `parseGrant`). Returns `null` for non-matching syntax. */
+export function parseScopedGrantSlug(g: string): { tool: string; slug: string } | null {
+  const at = g.lastIndexOf('@');
+  if (at <= 0) return null;
+  const tool = g.slice(0, at);
+  const slug = g.slice(at + 1);
+  if (/^\d+$/.test(slug)) return null;
+  return SCOPED_SLUG_RE.test(slug) ? { tool, slug } : null;
+}
+
 /** Strict canonical slug extractor for scoped authorization checks: never trims, never lowercases,
  *  never accepts path separators or non-string values. */
 export function strictScopedSlug(raw: unknown): string | null {
@@ -99,6 +110,28 @@ export function resolveScopedAppCardId(
     return lookupCardByUrl(`/sop/${slug}/`);
   }
   return null;
+}
+
+/** Resolve a slug-form single-workbench grant request (`tool@<slug>`) to its target workbench card id
+ *  using the exact same card-kind boundary as `resolveScopedTarget` (#452 N2):
+ *  - SOP-only and SOP-run tools (`sop_publish`, `sop_run_*`) resolve `/sop/<slug>/` ONLY;
+ *  - App-only tools (`app_data_*`, `app_files_*`) resolve `/apps/<slug>/` ONLY;
+ *  - App+SOP compat (`app_sync`, `change_request_create`), numeric-id workbench tools (`workbench_*`, `use_url`),
+ *    and ygl-trees `<prefix>__read` resolve `/apps/<slug>/` then `/sop/<slug>/`. */
+export function resolveScopedGrantSlug(
+  toolName: string,
+  rawSlug: unknown,
+  lookupCardByUrl: (url: string) => number | null,
+): number | null {
+  const slug = strictScopedSlug(rawSlug);
+  if (!slug) return null;
+  if (MCP_SOP_ONLY_SCOPED_TOOLS.has(toolName) || MCP_SOP_RUN_SCOPED_TOOLS.has(toolName)) {
+    return lookupCardByUrl(`/sop/${slug}/`);
+  }
+  if (MCP_APP_SCOPED_TOOLS.has(toolName)) {
+    return resolveScopedAppCardId(toolName, slug, lookupCardByUrl);
+  }
+  return lookupCardByUrl(`/apps/${slug}/`) ?? lookupCardByUrl(`/sop/${slug}/`);
 }
 
 /** Tools allowed in `kind: 'ygl-trees'` MCP upstreams (#474). Default is read-only (`['read']`). */
