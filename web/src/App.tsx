@@ -114,11 +114,11 @@ function OutboundBanner() {
   return <Alert type="error" banner showIcon message="预发实例：对外已断开（WM_OUTBOUND=off）" description="这个实例的所有出站都在发出前被拦下：投递、回执、通知都不会发出，探活和外部登录也不可用。不要把它当成正式环境使用。" />;
 }
 
-const FRAMELESS_USE_ROUTES = BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'frameless-use' && !entry.fallback);
-const SHELL_ROUTES = BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'shell' && !entry.fallback);
+const FRAMELESS_USE_ROUTES = Object.freeze(BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'frameless-use' && !entry.fallback));
+const SHELL_ROUTES = Object.freeze(BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'shell' && !entry.fallback));
 const LIFECYCLE_ROUTE_INDEX = SHELL_ROUTES.findIndex((entry) => entry.pluginId === 'wm.page.lifecycle');
-const SHELL_ROUTES_BEFORE_EXT = LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(0, LIFECYCLE_ROUTE_INDEX + 1) : SHELL_ROUTES;
-const SHELL_ROUTES_AFTER_EXT = LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(LIFECYCLE_ROUTE_INDEX + 1) : [];
+const SHELL_ROUTES_BEFORE_EXT = Object.freeze(LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(0, LIFECYCLE_ROUTE_INDEX + 1) : SHELL_ROUTES);
+const SHELL_ROUTES_AFTER_EXT = Object.freeze(LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(LIFECYCLE_ROUTE_INDEX + 1) : []);
 
 type RenderableBuiltInPluginId = Exclude<BuiltInRoutePluginId, 'wm.page.fallback'>;
 

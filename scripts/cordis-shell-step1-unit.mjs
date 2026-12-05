@@ -37,6 +37,8 @@ const ok = (name, cond, extra = '') => {
 // 1. 纯数据路由注册清单与冻结基线核对
 const manifestCheck = validateRouteManifest(BUILT_IN_ROUTE_MANIFEST);
 ok('BUILT_IN_ROUTE_MANIFEST 自检通过（无重复路径/插件ID/禁用路径/非法布局）', manifestCheck.ok, JSON.stringify(manifestCheck));
+ok('BUILT_IN_ROUTE_MANIFEST 及全部条目均已 Object.freeze 不可变',
+  Object.isFrozen(BUILT_IN_ROUTE_MANIFEST) && BUILT_IN_ROUTE_MANIFEST.every((e) => Object.isFrozen(e)));
 
 const baseline = JSON.parse(readFileSync(new URL('./route-baseline.json', import.meta.url), 'utf8'));
 const baselineLiteralRoutes = baseline.routes.map((r) => r.route).filter((r) => r !== '*').sort();

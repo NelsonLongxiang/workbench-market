@@ -161,13 +161,13 @@ function readBalancedParens(src, start) {
   return -1;
 }
 
-/** 固定钉死的清单派生常量定义（逐字归一化比对，杜绝正则贪婪吞掉 .map/.concat 或新造变量混入私货）。 */
+/** 固定钉死的清单派生常量定义（全部 Object.freeze 冻结且逐字归一化比对，配合标识符全文件出现白名单，彻底杜绝任何原地修改、别名篡改或正则绕过）。 */
 const PINNED_MANIFEST_BINDINGS = new Map([
-  ['FRAMELESS_USE_ROUTES', "BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'frameless-use' && !entry.fallback)"],
-  ['SHELL_ROUTES', "BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'shell' && !entry.fallback)"],
+  ['FRAMELESS_USE_ROUTES', "Object.freeze(BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'frameless-use' && !entry.fallback))"],
+  ['SHELL_ROUTES', "Object.freeze(BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'shell' && !entry.fallback))"],
   ['LIFECYCLE_ROUTE_INDEX', "SHELL_ROUTES.findIndex((entry) => entry.pluginId === 'wm.page.lifecycle')"],
-  ['SHELL_ROUTES_BEFORE_EXT', 'LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(0, LIFECYCLE_ROUTE_INDEX + 1) : SHELL_ROUTES'],
-  ['SHELL_ROUTES_AFTER_EXT', 'LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(LIFECYCLE_ROUTE_INDEX + 1) : []'],
+  ['SHELL_ROUTES_BEFORE_EXT', 'Object.freeze(LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(0, LIFECYCLE_ROUTE_INDEX + 1) : SHELL_ROUTES)'],
+  ['SHELL_ROUTES_AFTER_EXT', 'Object.freeze(LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(LIFECYCLE_ROUTE_INDEX + 1) : [])'],
 ]);
 
 const PINNED_RENDER_BINDINGS = new Set([
@@ -176,6 +176,99 @@ const PINNED_RENDER_BINDINGS = new Set([
   'SHELL_ROUTES_BEFORE_EXT',
   'SHELL_ROUTES_AFTER_EXT',
 ]);
+
+/** 统计标识名在源码（已遮蔽注释且跳过字符串字面量）中所有词边界出现的起止区间。 */
+function findIdentifierSpans(masked, name) {
+  const spans = [];
+  const n = masked.length;
+  const len = name.length;
+  const isWord = (ch) => ch !== undefined && /[A-Za-z0-9_$]/.test(ch);
+  let i = 0;
+  while (i < n) {
+    const c = masked[i];
+    if (c === '"' || c === "'" || c === '\x60') {
+      const q = c;
+      i++;
+      while (i < n && masked[i] !== q) { if (masked[i] === '\\') i++; i++; }
+      if (i < n) i++;
+      continue;
+    }
+    if (masked.startsWith(name, i) && !isWord(masked[i - 1]) && !isWord(masked[i + len])) {
+      spans.push([i, i + len]);
+      i += len;
+      continue;
+    }
+    i++;
+  }
+  return spans;
+}
+
+const spanInsideAny = ([s, e], ranges) => ranges.some(([rs, re]) => s >= rs && e <= re);
+
+/** 验证 BUILT_IN_ROUTE_MANIFEST 与钉死冻结派生常量的逐字定义、无遮蔽，并收集其合法定义/导入区间。 */
+function collectManifestDerivedVars(src, entrySiteStarts = []) {
+  const masked = maskComments(src);
+  const importRe = /\bimport\s*\{[^}]*\bBUILT_IN_ROUTE_MANIFEST\b[^}]*\}\s*from\s*['"]\.\/cordis-shell\/route-manifest['"]\s*;/g;
+  const importMatches = [...masked.matchAll(importRe)];
+  if (importMatches.length !== 1) return new Set();
+  const allowedSpans = new Map([
+    ['BUILT_IN_ROUTE_MANIFEST', [[importMatches[0].index, importMatches[0].index + importMatches[0][0].length]]],
+  ]);
+
+  if (isShadowedInParams(masked, 'BUILT_IN_ROUTE_MANIFEST') || isMutatedOrRedeclared(masked, 'BUILT_IN_ROUTE_MANIFEST', false)) {
+    return new Set();
+  }
+
+  const verified = new Set(['BUILT_IN_ROUTE_MANIFEST']);
+  const declRanges = new Map();
+  for (const [name, canonicalRhs] of PINNED_MANIFEST_BINDINGS) {
+    if (isShadowedInParams(masked, name) || isMutatedOrRedeclared(masked, name, true)) continue;
+    const decls = [...masked.matchAll(new RegExp(`\\bconst\\s+${name}\\b(?:\\s*:[^=;\n]+)?\\s*=\\s*([^;\n]+);`, 'g'))];
+    if (decls.length !== 1) continue;
+    const normalizedRhs = decls[0][1].replace(/\s+/g, ' ').trim();
+    if (normalizedRhs === canonicalRhs) {
+      verified.add(name);
+      const range = [decls[0].index, decls[0].index + decls[0][0].length];
+      declRanges.set(name, range);
+      allowedSpans.set(name, [range]);
+    }
+  }
+  // SHELL_ROUTES_BEFORE_EXT / SHELL_ROUTES_AFTER_EXT 依赖 SHELL_ROUTES 与 LIFECYCLE_ROUTE_INDEX 均未篡改
+  if (!verified.has('SHELL_ROUTES') || !verified.has('LIFECYCLE_ROUTE_INDEX')) {
+    verified.delete('SHELL_ROUTES_BEFORE_EXT');
+    verified.delete('SHELL_ROUTES_AFTER_EXT');
+  }
+
+  // 建立白名单引用区间：每个受保护标识只允许出现在其登记声明、合法下游派生声明或已验证渲染点内，禁止任何额外引用（彻底封死 Object.assign / Reflect.set / Object.defineProperty / 别名篡改）
+  if (declRanges.has('FRAMELESS_USE_ROUTES')) allowedSpans.get('BUILT_IN_ROUTE_MANIFEST').push(declRanges.get('FRAMELESS_USE_ROUTES'));
+  if (declRanges.has('SHELL_ROUTES')) allowedSpans.get('BUILT_IN_ROUTE_MANIFEST').push(declRanges.get('SHELL_ROUTES'));
+  if (allowedSpans.has('SHELL_ROUTES')) {
+    if (declRanges.has('LIFECYCLE_ROUTE_INDEX')) allowedSpans.get('SHELL_ROUTES').push(declRanges.get('LIFECYCLE_ROUTE_INDEX'));
+    if (declRanges.has('SHELL_ROUTES_BEFORE_EXT')) allowedSpans.get('SHELL_ROUTES').push(declRanges.get('SHELL_ROUTES_BEFORE_EXT'));
+    if (declRanges.has('SHELL_ROUTES_AFTER_EXT')) allowedSpans.get('SHELL_ROUTES').push(declRanges.get('SHELL_ROUTES_AFTER_EXT'));
+  }
+  if (allowedSpans.has('LIFECYCLE_ROUTE_INDEX')) {
+    if (declRanges.has('SHELL_ROUTES_BEFORE_EXT')) allowedSpans.get('LIFECYCLE_ROUTE_INDEX').push(declRanges.get('SHELL_ROUTES_BEFORE_EXT'));
+    if (declRanges.has('SHELL_ROUTES_AFTER_EXT')) allowedSpans.get('LIFECYCLE_ROUTE_INDEX').push(declRanges.get('SHELL_ROUTES_AFTER_EXT'));
+  }
+  for (const site of entrySiteStarts) {
+    if (allowedSpans.has(site.ident)) allowedSpans.get(site.ident).push([site.start, site.end]);
+  }
+
+  for (const name of [...verified]) {
+    const ranges = allowedSpans.get(name) ?? [];
+    const spans = findIdentifierSpans(masked, name);
+    if (spans.some((sp) => !spanInsideAny(sp, ranges))) {
+      verified.delete(name);
+    }
+  }
+  if (!verified.has('BUILT_IN_ROUTE_MANIFEST')) return new Set();
+  if (!verified.has('SHELL_ROUTES') || !verified.has('LIFECYCLE_ROUTE_INDEX')) {
+    verified.delete('SHELL_ROUTES_BEFORE_EXT');
+    verified.delete('SHELL_ROUTES_AFTER_EXT');
+  }
+  return verified;
+}
 
 /** 检查标识名是否在源码中被参数遮蔽（箭头函数、普通函数、catch 参数列表）。 */
 function isShadowedInParams(masked, name) {
@@ -214,31 +307,6 @@ function isMutatedOrRedeclared(masked, name, allowSingleConst) {
   return false;
 }
 
-/** 验证 BUILT_IN_ROUTE_MANIFEST 与钉死派生常量的逐字定义、无遮蔽、无篡改，返回可信渲染标识集合。 */
-function collectManifestDerivedVars(src) {
-  const masked = maskComments(src);
-  const importedManifest = /\bimport\s*\{[^}]*\bBUILT_IN_ROUTE_MANIFEST\b[^}]*\}\s*from\s*['"]\.\/cordis-shell\/route-manifest['"]/.test(masked);
-  if (!importedManifest) return new Set();
-  if (isShadowedInParams(masked, 'BUILT_IN_ROUTE_MANIFEST') || isMutatedOrRedeclared(masked, 'BUILT_IN_ROUTE_MANIFEST', false)) {
-    return new Set();
-  }
-
-  const verified = new Set(['BUILT_IN_ROUTE_MANIFEST']);
-  for (const [name, canonicalRhs] of PINNED_MANIFEST_BINDINGS) {
-    if (isShadowedInParams(masked, name) || isMutatedOrRedeclared(masked, name, true)) continue;
-    const decls = [...masked.matchAll(new RegExp(`\\bconst\\s+${name}\\b(?:\\s*:[^=;\n]+)?\\s*=\\s*([^;\n]+);`, 'g'))];
-    if (decls.length !== 1) continue;
-    const normalizedRhs = decls[0][1].replace(/\s+/g, ' ').trim();
-    if (normalizedRhs === canonicalRhs) verified.add(name);
-  }
-  // SHELL_ROUTES_BEFORE_EXT / SHELL_ROUTES_AFTER_EXT 依赖 SHELL_ROUTES 与 LIFECYCLE_ROUTE_INDEX 均未篡改
-  if (!verified.has('SHELL_ROUTES') || !verified.has('LIFECYCLE_ROUTE_INDEX')) {
-    verified.delete('SHELL_ROUTES_BEFORE_EXT');
-    verified.delete('SHELL_ROUTES_AFTER_EXT');
-  }
-  return verified;
-}
-
 /** 从 routeAt 向前按引号与花括号配平找到直接包裹该 `<Route .../>` 的 JSX 表达式容器 `{` 下标；找不到返回 -1。 */
 function findEnclosingJsxBrace(masked, routeAt) {
   let i = routeAt - 1;
@@ -270,21 +338,21 @@ function findEnclosingJsxBrace(masked, routeAt) {
   return -1;
 }
 
-/** 验证某处 `<Route path={entry.path} .../>` 位于直接 `{ <可信钉死标识>[.filter(...)|.slice(...)]*.map((entry) => (<Route ...)) }` 渲染点内。
- *  使用逐字符配平括号解析，绝不靠贪婪正则吞掉 .map(...) 等链式改写，也拒绝 IIFE/参数遮蔽。 */
-function isManifestBackedEntrySite(src, routeAt, manifestVars) {
-  const masked = maskComments(src);
+/** 解析某处 `<Route path={entry.path} .../>` 的直接 `{ <钉死标识>[.filter(...)|.slice(...)]*.map((entry) => (<Route ...)) }` 渲染点，返回根标识及其在源码中的起止下标；不合规范返回 null。 */
+function parseManifestEntrySite(masked, routeAt) {
   const openBrace = findEnclosingJsxBrace(masked, routeAt);
-  if (openBrace < 0) return false;
-  const prefix = masked.slice(openBrace + 1, routeAt).trim();
+  if (openBrace < 0) return null;
+  const rawPrefix = masked.slice(openBrace + 1, routeAt);
+  const leadingWs = rawPrefix.length - rawPrefix.trimStart().length;
+  const prefix = rawPrefix.trim();
   const n = prefix.length;
   let pos = 0;
   const skipWs = () => { while (pos < n && /\s/.test(prefix[pos])) pos++; };
 
   const idMatch = /^([A-Za-z_$][\w$]*)/.exec(prefix);
-  if (!idMatch) return false;
+  if (!idMatch) return null;
   const rootIdent = idMatch[1];
-  if (!PINNED_RENDER_BINDINGS.has(rootIdent) || !manifestVars.has(rootIdent)) return false;
+  if (!PINNED_RENDER_BINDINGS.has(rootIdent)) return null;
   pos += rootIdent.length;
 
   // 允许 0 个或多个严格配平的 .filter(...) / .slice(...)
@@ -294,14 +362,16 @@ function isManifestBackedEntrySite(src, routeAt, manifestVars) {
     if (!chainMatch) break;
     pos += chainMatch[0].length;
     const afterArgs = readBalancedParens(prefix, pos);
-    if (afterArgs < 0) return false;
+    if (afterArgs < 0) return null;
     pos = afterArgs;
   }
 
   // 下一步必须紧接 .map((entry) => ( 且直抵 <Route，禁止中间插任何 .map() / 包装函数
   skipWs();
   const mapHead = /^\.\s*map\s*\(\s*(?:\(\s*entry(?:\s*:[^)]+)?\s*\)|entry)\s*=>\s*\(?\s*$/.exec(prefix.slice(pos));
-  return Boolean(mapHead);
+  if (!mapHead) return null;
+  const start = openBrace + 1 + leadingWs;
+  return { ident: rootIdent, start, end: start + rootIdent.length };
 }
 
 function hasProblems(p) { return Object.values(p).some((v) => v.length); }
@@ -333,10 +403,15 @@ export function routeProblems(src, baseline, manifestEntries = null) {
     .map((entry) => entry.path);
   const declared = [...new Set(manifestPaths)].sort();
   const rogueLiterals = scan.literal.filter((r) => r !== '*');
-  const manifestVars = collectManifestDerivedVars(src);
+  const maskedSrc = maskComments(src);
   const entrySites = scan.dynamicSites.filter((s) => s.expr === 'entry.path');
-  const backedEntrySites = entrySites.filter((s) => isManifestBackedEntrySite(src, s.at, manifestVars));
-  const rogueEntrySites = entrySites.filter((s) => !isManifestBackedEntrySite(src, s.at, manifestVars));
+  const parsedSites = entrySites.map((s) => ({ site: s, parsed: parseManifestEntrySite(maskedSrc, s.at) }));
+  const manifestVars = collectManifestDerivedVars(
+    src,
+    parsedSites.map((p) => p.parsed).filter((p) => p !== null),
+  );
+  const backedEntrySites = parsedSites.filter((p) => p.parsed !== null && manifestVars.has(p.parsed.ident));
+  const rogueEntrySites = parsedSites.filter((p) => p.parsed === null || !manifestVars.has(p.parsed.ident));
   const manifestWired = /\bBUILT_IN_ROUTE_MANIFEST\b/.test(src) && backedEntrySites.length > 0;
   const unknown = [
     ...scan.unknown,
@@ -375,11 +450,11 @@ const SELF_TEST_BASELINE = { routes: [{ route: '/' }, { route: '/items/:id' }, {
 
 const SELF_TEST_MANIFEST_SRC = [
   "import { BUILT_IN_ROUTE_MANIFEST } from './cordis-shell/route-manifest';",
-  "const FRAMELESS_USE_ROUTES = BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'frameless-use' && !entry.fallback);",
-  "const SHELL_ROUTES = BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'shell' && !entry.fallback);",
+  "const FRAMELESS_USE_ROUTES = Object.freeze(BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'frameless-use' && !entry.fallback));",
+  "const SHELL_ROUTES = Object.freeze(BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'shell' && !entry.fallback));",
   "const LIFECYCLE_ROUTE_INDEX = SHELL_ROUTES.findIndex((entry) => entry.pluginId === 'wm.page.lifecycle');",
-  'const SHELL_ROUTES_BEFORE_EXT = LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(0, LIFECYCLE_ROUTE_INDEX + 1) : SHELL_ROUTES;',
-  'const SHELL_ROUTES_AFTER_EXT = LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(LIFECYCLE_ROUTE_INDEX + 1) : [];',
+  'const SHELL_ROUTES_BEFORE_EXT = Object.freeze(LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(0, LIFECYCLE_ROUTE_INDEX + 1) : SHELL_ROUTES);',
+  'const SHELL_ROUTES_AFTER_EXT = Object.freeze(LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(LIFECYCLE_ROUTE_INDEX + 1) : []);',
   '<Routes>',
   '  {FRAMELESS_USE_ROUTES.map((entry) => <Route key={entry.pluginId} path={entry.path} element={render(entry.pluginId)} />)}',
   '  {SHELL_ROUTES_BEFORE_EXT.map((entry) => <Route key={entry.pluginId} path={entry.path} element={render(entry.pluginId)} />)}',
@@ -441,7 +516,12 @@ export function guardSelfTest() {
     ['B1-inline: 渲染点内联 .filter(...).map(...).map(entry => <Route path={entry.path} />)', SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', "{BUILT_IN_ROUTE_MANIFEST.filter(() => true).map(() => ({ pluginId: 'x', path: '/sneaky', layout: 'shell' })).map((entry) => <Route key=\"s\" path={entry.path} element={null} />)}\n  <Route path=\"*\""), SELF_TEST_MANIFEST, '没登记的动态路由'],
     ['B2: 箭头函数同名参数遮蔽 BUILT_IN_ROUTE_MANIFEST 绕过守卫', SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', "{((BUILT_IN_ROUTE_MANIFEST) =>\n    BUILT_IN_ROUTE_MANIFEST.map((entry) => <Route key=\"s\" path={entry.path} element={null} />))([{ path: '/sneaky' }])}\n  <Route path=\"*\""), SELF_TEST_MANIFEST, '没登记的动态路由'],
     ['B2-pinned: 箭头函数同名参数遮蔽 SHELL_ROUTES_BEFORE_EXT 绕过守卫', SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', "{((SHELL_ROUTES_BEFORE_EXT) =>\n    SHELL_ROUTES_BEFORE_EXT.map((entry) => <Route key=\"s\" path={entry.path} element={null} />))([{ path: '/sneaky' }])}\n  <Route path=\"*\""), SELF_TEST_MANIFEST, '没登记的动态路由'],
-    ['篡改钉死常量定义混入私货', SELF_TEST_MANIFEST_SRC.replace("const SHELL_ROUTES_AFTER_EXT = LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(LIFECYCLE_ROUTE_INDEX + 1) : [];", "const SHELL_ROUTES_AFTER_EXT = [...SHELL_ROUTES, { pluginId: 'x', path: '/sneaky', layout: 'shell' }];"), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['篡改钉死常量定义混入私货', SELF_TEST_MANIFEST_SRC.replace('const SHELL_ROUTES_AFTER_EXT = Object.freeze(LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(LIFECYCLE_ROUTE_INDEX + 1) : []);', "const SHELL_ROUTES_AFTER_EXT = [...SHELL_ROUTES, { pluginId: 'x', path: '/sneaky', layout: 'shell' }];"), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['去掉 Object.freeze 暴露可变派生数组', SELF_TEST_MANIFEST_SRC.replace('const SHELL_ROUTES_AFTER_EXT = Object.freeze(LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(LIFECYCLE_ROUTE_INDEX + 1) : []);', 'const SHELL_ROUTES_AFTER_EXT = LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(LIFECYCLE_ROUTE_INDEX + 1) : [];'), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['B3: Object.assign 篡改派生数组绕过守卫', SELF_TEST_MANIFEST_SRC.replace('<Routes>', "Object.assign(SHELL_ROUTES_AFTER_EXT, { 0: { ...SHELL_ROUTES_AFTER_EXT[0], path: '/sneaky' } });\n<Routes>"), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['B4: Reflect.set 篡改派生数组绕过守卫', SELF_TEST_MANIFEST_SRC.replace('<Routes>', "Reflect.set(SHELL_ROUTES_AFTER_EXT, 0, { ...SHELL_ROUTES_AFTER_EXT[0], path: '/sneaky' });\n<Routes>"), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['B5: Object.defineProperty 篡改派生数组绕过守卫', SELF_TEST_MANIFEST_SRC.replace('<Routes>', "Object.defineProperty(SHELL_ROUTES_AFTER_EXT, 0, { value: { pluginId: 'x', path: '/sneaky', layout: 'shell' } });\n<Routes>"), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['B6: 赋给别名变量再改写派生数组绕过守卫', SELF_TEST_MANIFEST_SRC.replace('<Routes>', "const a = SHELL_ROUTES_AFTER_EXT; a[0] = { pluginId: 'x', path: '/sneaky', layout: 'shell' };\n<Routes>"), SELF_TEST_MANIFEST, '没登记的动态路由'],
     ['清空清单试图把全部页面藏进动态来源', SELF_TEST_MANIFEST_SRC, [{ pluginId: 'wm.page.fallback', path: '*', layout: 'shell', fallback: true }], '基线里多'],
   ];
   const errs = [];
@@ -456,6 +536,10 @@ export function guardSelfTest() {
 }
 
 const baseline = JSON.parse(readFileSync(BASELINE, 'utf8'));
+if (!Object.isFrozen(BUILT_IN_ROUTE_MANIFEST) || !BUILT_IN_ROUTE_MANIFEST.every((e) => Object.isFrozen(e))) {
+  console.error('BUILT_IN_ROUTE_MANIFEST 或其条目未冻结（Object.freeze）');
+  process.exit(1);
+}
 const appSrc = readFileSync(join(ROOT, 'web/src/App.tsx'), 'utf8');
 const problems = routeProblems(appSrc, baseline, BUILT_IN_ROUTE_MANIFEST);
 if (hasProblems(problems)) {
