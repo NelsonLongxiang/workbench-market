@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 角色预设 ② 的对抗组：以某人的身份看、红线清单、首次安装向导。真实的 server/src/index.ts，身份来源是假提供方，
  * 只在 127.0.0.1 上，不访问任何外部系统。

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 比对打开时的「按人迁移授予」不放宽（遗留差异 L6）：系统管理员（持 admin 授予）第一次被见到，只迁 member，不迁 management、也不迁 admin
  * （管理员只认授予，2026-11-17 起不再按身份来源的说法迁 admin）。

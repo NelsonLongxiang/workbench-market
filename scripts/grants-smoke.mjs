@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 角色声明与授予的对抗组（阶段六 6b，安全面）。真实的 server/src/index.ts，身份来源是假提供方（identity-fake-provider.mjs），
  * 只在 127.0.0.1 上，不访问任何外部系统。库里的规则另用一个旁路连接直接改库来验（绕过服务也拦得住）。

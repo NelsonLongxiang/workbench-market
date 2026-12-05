@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 「以某人的身份看」（GET /api/principals/:id/access?action=…&scope=area:x）的结论和实际调领域接口逐格一致（#914，统筹 11-20）。
  * 隔离实例（NODE_ENV=test），站内账号走浏览器的真实路径，合成的人：

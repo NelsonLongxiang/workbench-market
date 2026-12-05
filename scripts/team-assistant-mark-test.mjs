@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * #1107 首片（「标记既有分配＋本人读回」）定向对抗测试。
  * 真实 server/src/index.ts + 合成名册/人员（identity-fake-provider.mjs），仅 127.0.0.1，不接触任何真实数据或外部系统。

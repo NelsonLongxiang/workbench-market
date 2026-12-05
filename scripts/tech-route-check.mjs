@@ -22,6 +22,7 @@ import { basename, dirname, join, posix, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { suiteOf, suitesRunIn } from './ci-suite.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -408,7 +409,9 @@ const RULES = [
     measure: (repo, list) => {
       const ci = repo.read('.github/workflows/ci.yml');
       const tests = repo.walk('scripts').filter((f) => f.split('/').length === 2 && RE.testLike.test(f)).map((f) => basename(f));
-      const inCi = (n) => ci.includes(`scripts/${n}`) || ci.includes(`scripts/${n.replace(/\.[a-z]+$/, '')} `);
+      const suites = suitesRunIn(ci);
+      // 按套件自动收集的脚本（开头写 // ci-suite: <名>，ci.yml 跑了这个套件）也算在 CI 里
+      const inCi = (n) => ci.includes(`scripts/${n}`) || ci.includes(`scripts/${n.replace(/\.[a-z]+$/, '')} `) || suites.has(suiteOf(repo.read(`scripts/${n}`)));
       const outside = tests.filter((n) => !inCi(n));
       const packages = ['package.json', 'server/package.json', 'web/package.json'].map(repo.read).join('\n');
       const runnable = repo.walk('scripts').filter((f) => RE.runnable.test(f));
@@ -418,8 +421,9 @@ const RULES = [
       return { total: items.length, items, note: `测试类脚本 ${tests.length} 个，${tests.length - outside.length} 个在 CI；不在 CI 的 ${outside.length} 个里 ${outside.filter((n) => !hasEntry(n)).length} 个没有任何执行入口` };
     },
     sample: {
-      clean: { 'scripts/a-test.mjs': '', '.github/workflows/ci.yml': 'run: node scripts/a-test.mjs\n' },
-      dirty: { 'scripts/b-smoke.mjs': '', '.github/workflows/ci.yml': 'run: node scripts/a-test.mjs\n' }, expect: 1,
+      clean: { 'scripts/a-test.mjs': '', 'scripts/c-test.mjs': '#!/usr/bin/env node\n// ci-suite: identity\n', '.github/workflows/ci.yml': 'run: node scripts/a-test.mjs\nrun: node scripts/ci-suite.mjs identity\n' },
+      // 没进 CI 的一个；写了归属、但 ci.yml 没跑那个套件的一个
+      dirty: { 'scripts/b-smoke.mjs': '', 'scripts/d-test.mjs': '// ci-suite: other\n', '.github/workflows/ci.yml': 'run: node scripts/a-test.mjs\nrun: node scripts/ci-suite.mjs identity\n' }, expect: 2,
     },
   },
   {

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 导出真值要求管理员的对抗组（安全面）：GET /api/export?reveal=1。真实的 server/src/index.ts，身份来源是假提供方
  * （identity-fake-provider.mjs，只在 127.0.0.1 上，不访问任何外部系统）。台里放合成的密钥，逐条看应答正文里有没有它。

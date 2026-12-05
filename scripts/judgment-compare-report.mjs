@@ -21,6 +21,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { collectSuite } from './ci-suite.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -51,7 +52,9 @@ const offline = fromFiles.length > 0 || !!snapshotFile;
 const runs = offline ? [] : [run('route-replay', process.execPath, ['scripts/route-replay-test.mjs'])];
 if (!replayOnly && !offline) {
   const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
-  const cmds = [...new Set(ci.split(/&&|\n/).map((p) => p.trim().replace(/^(-\s*)?run:\s*/, '').trim()).filter((p) => /^node scripts\/[a-z0-9-]+\.mjs( [-a-z0-9 ]+)?$/.test(p)))]
+  // node scripts/ci-suite.mjs <套件> 展开成它收集到的每个脚本，各自单独记一份比对（和原来 ci.yml 里逐个写时一样）
+  const expand = (p) => { const m = /^node scripts\/ci-suite\.mjs ([a-z][a-z0-9-]*)$/.exec(p); return m ? collectSuite(ROOT, m[1]).map((f) => `node ${f}`) : [p]; };
+  const cmds = [...new Set(ci.split(/&&|\n/).map((p) => p.trim().replace(/^(-\s*)?run:\s*/, '').replace(/\s*>.*$/, '').trim()).flatMap(expand).filter((p) => /^node scripts\/[a-z0-9-]+\.mjs( [-a-z0-9 ]+)?$/.test(p)))]
     .filter((c) => !/route-replay-test|judgment-compare|identity-seam-mutation|browser|e2e-full-run|tech-route-check|surface-snapshot/.test(c));
   for (const c of cmds) { const [, script, ...rest] = c.split(/\s+/); runs.push(run(script.replace('scripts/', '').replace('.mjs', '') + (rest.length ? `_${rest.join('_')}` : ''), process.execPath, [script, ...rest])); }
 }

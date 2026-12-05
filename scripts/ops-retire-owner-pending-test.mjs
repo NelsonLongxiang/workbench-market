@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /** #1094 生产旧卡保全、事务快照校验停用与回执绑定回滚脚本（scripts/ops/retire-owner-pending-card.mjs）的合成库回归。 */
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 飞书登录和市场会话的对抗组（安全面）。真实的 server/src/index.ts；Odoo 那一侧换成假的提供方（identity-fake-provider.mjs），
  * 飞书是真插件对本机起的假飞书（feishu-fake.mjs）；应用凭证预先放进一个临时凭据库，服务端用合成的主密码打开。

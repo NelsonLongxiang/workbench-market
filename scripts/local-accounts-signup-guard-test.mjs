@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 自己注册的三道闸（docs/local-accounts.md 第 4 节）：缺省关着、待核准有上限、只能经核准新建主体。
  * 隔离实例（NODE_ENV=test），注册、登录都走浏览器的真实路径；合成的人：olga 持 owner（完整管理员）、sam 持 admin（系统管理员）。

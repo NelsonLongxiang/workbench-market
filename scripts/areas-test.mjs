@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 领域对象（docs/domains-step1.md 第 1 步的 PR1：三张表、服务、七条路由）的对抗组。隔离实例（NODE_ENV=test），站内账号走浏览器的真实路径。
  * 合成的人：olga 持 owner（属主）、mona 持 management（管理层）、sam 持 admin（系统管理员）、tom 持 member（普通员工）、nina 什么授予都没有。

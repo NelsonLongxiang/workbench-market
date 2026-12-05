@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 主体标识的规范化（NFKC_Casefold）成批测试。进程内，开一个临时数据目录里的库；不起服务，不访问任何外部系统。
  *

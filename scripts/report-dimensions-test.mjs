@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 报告的维度和模板（docs/report-step1.md 报告第 1 步 PR A：两张表加复核、留痕，维度服务，report.dimension-* 路由，area-report 预设和收窄规则）的对抗组。
  * 隔离实例（NODE_ENV=test），站内账号走浏览器的真实路径。照 scripts/areas-test.mjs 的做法起实例、登录。

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 离职即时失效的对抗组（安全面）：飞书通讯录事件和每日对账。真实的 server/src/index.ts；Odoo 一侧是假提供方，
  * 飞书是真插件对本机起的假飞书（feishu-fake.mjs）；事件照飞书的规则加密、签名（signedEvent）。

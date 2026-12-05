@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 身份接缝的对抗组（安全面）。真实的 server/src/index.ts，登录提供方换成假的（scripts/identity-fake-provider.mjs），
  * 不访问任何真实的外部系统。请求都带反代转发头，按远程浏览器算（本机命令行的免口令不适用）。

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 站内账号（docs/local-accounts.md P1）：起隔离实例（NODE_ENV=test，不接任何外部身份来源），走浏览器的真实路径。
  *   〇、没登录的人问 /api/auth/viewer：401 带登录入口（没有身份来源、有登录方式时也一样）

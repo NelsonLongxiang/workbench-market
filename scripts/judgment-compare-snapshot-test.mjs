@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 判定比对报告的「接口合计」入口（judgment-compare-report.mjs --snapshot / --since）的单测。
  * 生产上不开 WM_JUDGMENT_COMPARE_OUT（每比一次加一行、不轮转），报告改拿 GET /api/judgment/compare 的应答出；

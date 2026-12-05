@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 身份来源慢或不通时的对抗组。真实的 server/src/index.ts，身份来源是假提供方（identity-fake-provider.mjs，自报期限 250 毫秒），
  * 只在 127.0.0.1 上，不访问任何外部系统。
