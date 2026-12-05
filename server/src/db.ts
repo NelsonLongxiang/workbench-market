@@ -1516,6 +1516,79 @@ CREATE TABLE IF NOT EXISTS work_item_verify_submissions (
 );
 CREATE INDEX IF NOT EXISTS idx_work_item_verify_due ON work_item_verify_submissions (next_at, item_id);
 `);
+// #941 第 2a 步（docs/task-goal-verify-design.md §7.2）：目标验收绑定的数据结构与只读读面（本片不接真实 verify 执行）。
+// 候选判据按 (item_id, revision) 递增存，不能覆盖已确认对象；active 必须来源真核（provenance_verified = 1）且每事项至多一条。
+db.exec(`
+CREATE TABLE IF NOT EXISTS work_item_verify_spec_bindings (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL,
+  revision INTEGER NOT NULL CHECK (revision >= 1),
+  status TEXT NOT NULL CHECK (status IN ('checking', 'unverified', 'pending_confirm', 'active', 'superseded', 'rejected')),
+  provenance_verified INTEGER NOT NULL DEFAULT 0 CHECK (provenance_verified IN (0, 1)),
+  goal_payload_sha256 TEXT NOT NULL,
+  goal_text_sha256 TEXT NOT NULL DEFAULT '',
+  material_id TEXT NOT NULL DEFAULT '',
+  namespace_ref TEXT NOT NULL DEFAULT '',
+  spec_id TEXT NOT NULL,
+  spec_version INTEGER NOT NULL CHECK (spec_version >= 1),
+  spec_digest TEXT NOT NULL DEFAULT '',
+  trace_digest TEXT NOT NULL DEFAULT '',
+  submitted_by TEXT NOT NULL,
+  author_principal TEXT NOT NULL DEFAULT '',
+  author_team TEXT NOT NULL DEFAULT '',
+  idempotency_key TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (item_id, revision)
+);
+CREATE INDEX IF NOT EXISTS idx_wi_verify_spec_item ON work_item_verify_spec_bindings (item_id, revision DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wi_verify_spec_active ON work_item_verify_spec_bindings (item_id) WHERE status = 'active';
+CREATE TRIGGER IF NOT EXISTS wi_verify_spec_active_requires_provenance_ins BEFORE INSERT ON work_item_verify_spec_bindings
+  WHEN NEW.status = 'active' AND NEW.provenance_verified <> 1
+  BEGIN SELECT RAISE(ABORT, 'active spec binding requires provenance_verified = 1'); END;
+CREATE TRIGGER IF NOT EXISTS wi_verify_spec_active_requires_provenance_upd BEFORE UPDATE OF status, provenance_verified ON work_item_verify_spec_bindings
+  WHEN NEW.status = 'active' AND NEW.provenance_verified <> 1
+  BEGIN SELECT RAISE(ABORT, 'active spec binding requires provenance_verified = 1'); END;
+`);
+// 采用确认独立落账（§7.2）：确认的是「采用这份固定判据」，不调用事项 apply(verify)，不使事项进入 done。
+db.exec(`
+CREATE TABLE IF NOT EXISTS work_item_verify_spec_confirmations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  binding_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  revision INTEGER NOT NULL CHECK (revision >= 1),
+  goal_payload_sha256 TEXT NOT NULL,
+  spec_digest TEXT NOT NULL,
+  confirmed_by TEXT NOT NULL,
+  author_principal TEXT NOT NULL DEFAULT '',
+  auth_basis TEXT NOT NULL DEFAULT '',
+  confirmed_at TEXT NOT NULL,
+  revoked_at TEXT NOT NULL DEFAULT '',
+  revoked_reason TEXT NOT NULL DEFAULT '',
+  UNIQUE (binding_id, revision)
+);
+CREATE INDEX IF NOT EXISTS idx_wi_verify_confirm_item ON work_item_verify_spec_confirmations (item_id, revision DESC);
+`);
+// 受控验收 run 引用（§7.2/§7.3）：只保存绑定身份、摘要与有限结论计数，不保存报告正文或本机文件系统路径。
+db.exec(`
+CREATE TABLE IF NOT EXISTS work_item_verify_run_refs (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL,
+  binding_id TEXT NOT NULL,
+  binding_revision INTEGER NOT NULL CHECK (binding_revision >= 1),
+  manifest_revision INTEGER NOT NULL DEFAULT 0 CHECK (manifest_revision >= 0),
+  manifest_digest TEXT NOT NULL DEFAULT '',
+  run_id TEXT NOT NULL,
+  overall TEXT NOT NULL CHECK (overall IN ('PASS', 'FAIL', 'NEEDS-MATERIAL', 'ERROR', 'UNKNOWN')),
+  failed_count INTEGER NOT NULL DEFAULT 0 CHECK (failed_count >= 0),
+  archive_sha256 TEXT NOT NULL DEFAULT '',
+  archive_verified INTEGER NOT NULL DEFAULT 0 CHECK (archive_verified IN (0, 1)),
+  policy_priority TEXT NOT NULL DEFAULT '',
+  adoption_status TEXT NOT NULL DEFAULT 'evidence_only' CHECK (adoption_status IN ('evidence_only', 'adopted_verify', 'adopted_return', 'ignored_stale', 'ignored_unverified')),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wi_verify_runs_item ON work_item_verify_run_refs (item_id, created_at DESC);
+`);
 // 「安排一件事」的附件：先由登录的人上传（只存引用：落盘路径、名字、类型、大小、sha256），安排时挂到那一次的事件上。
 //   uploaded_by 是上传的人（主体）；event_id 空 = 还没挂到哪件事上（只有上传的人自己能挂）；挂上之后不再改。
 //   读：看得到这件事项的人经事项读（work-item-access 的 canSee）；接单节点凭那次投递的回执令牌取。时间由代码给。
