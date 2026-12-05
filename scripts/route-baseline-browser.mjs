@@ -17,7 +17,9 @@ import { pythonBin } from './python-bin.mjs';
 import { BUILT_IN_ROUTE_MANIFEST, DYNAMIC_ROUTE_SOURCES, validateRouteManifest } from '../web/src/cordis-shell/route-manifest.ts';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -76,16 +78,187 @@ export function routeTagAttrs(src, at) {
   }
 }
 
+/** 检测注释与字符串字面量之外是否出现 `\u` Unicode 转义标识符（如 `const Rx = \u0052oute;`，B18）。 */
+function hasCodeUnicodeEscape(masked) {
+  const n = masked.length;
+  let i = 0;
+  while (i < n) {
+    const c = masked[i];
+    if (c === '"' || c === "'" || c === '\x60') {
+      const q = c;
+      i++;
+      while (i < n && masked[i] !== q) { if (masked[i] === '\\') i++; i++; }
+      if (i < n) i++;
+      continue;
+    }
+    if (c === '\\' && masked[i + 1] === 'u') return true;
+    i++;
+  }
+  return false;
+}
+
+/** 从 start（指向 '{'）读取配平花括号（跳过字符串字面量），返回右花括号后一个下标；不配平返回 -1。 */
+function readBalancedBraces(masked, start) {
+  if (masked[start] !== '{') return -1;
+  const n = masked.length;
+  let i = start;
+  let depth = 0;
+  while (i < n) {
+    const c = masked[i];
+    if (c === '"' || c === "'" || c === '\x60') {
+      const q = c;
+      i++;
+      while (i < n && masked[i] !== q) { if (masked[i] === '\\') i++; i++; }
+      if (i >= n) return -1;
+      i++;
+      continue;
+    }
+    if (c === '{') depth++;
+    else if (c === '}') {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+    i++;
+  }
+  return -1;
+}
+
+/** 从 start（指向 '<'）读取 JSX 开始标签直到匹配的 '>' 或 '/>'（跳过引号与 '{...}'），返回标签结束后下标与是否自闭合；失败返回 null。 */
+function readJsxOpeningTagEnd(masked, start) {
+  if (masked[start] !== '<') return null;
+  const n = masked.length;
+  let i = start + 1;
+  while (i < n) {
+    const c = masked[i];
+    if (c === '"' || c === "'" || c === '\x60') {
+      const q = c;
+      i++;
+      while (i < n && masked[i] !== q) { if (masked[i] === '\\') i++; i++; }
+      if (i >= n) return null;
+      i++;
+      continue;
+    }
+    if (c === '{') {
+      const next = readBalancedBraces(masked, i);
+      if (next < 0) return null;
+      i = next;
+      continue;
+    }
+    if (c === '/' && masked[i + 1] === '>') return { end: i + 2, selfClosing: true };
+    if (c === '>') return { end: i + 1, selfClosing: false };
+    i++;
+  }
+  return null;
+}
+
+/** 校验 `<Routes>` 内单个 `{ ... }` 表达式子节点必须是纯 `<ident>[.filter(...)|.slice(...)]*.map((...) => (<Route .../>))` 形态，
+ *  拒绝 `{sneaky}`（B19）、`{React.createElement(Route, ...)}`（B9）、数组拼接或夹带表达式。 */
+function isCleanMappedRouteExpr(masked, openBrace, closeBrace, verifiedRouteOpenStarts) {
+  const insideRoutes = [];
+  for (const rStart of verifiedRouteOpenStarts) {
+    const ltAt = rStart - 1;
+    if (ltAt > openBrace && ltAt < closeBrace) insideRoutes.push(ltAt);
+  }
+  if (insideRoutes.length !== 1) return false;
+  const routeAt = insideRoutes[0];
+  const tagEnd = readJsxOpeningTagEnd(masked, routeAt);
+  if (!tagEnd || !tagEnd.selfClosing || tagEnd.end >= closeBrace) return false;
+
+  const prefix = masked.slice(openBrace + 1, routeAt).trim();
+  const suffix = masked.slice(tagEnd.end, closeBrace - 1).trim();
+  if (!/^\)*$/.test(suffix)) return false;
+
+  const n = prefix.length;
+  let pos = 0;
+  const skipWs = () => { while (pos < n && /\s/.test(prefix[pos])) pos++; };
+  const idMatch = /^([A-Za-z_$][\w$]*)/.exec(prefix);
+  if (!idMatch) return false;
+  pos += idMatch[0].length;
+  while (true) {
+    skipWs();
+    const chainMatch = /^\.\s*(filter|slice)\s*(?=\()/.exec(prefix.slice(pos));
+    if (!chainMatch) break;
+    pos += chainMatch[0].length;
+    const afterArgs = readBalancedParens(prefix, pos);
+    if (afterArgs < 0) return false;
+    pos = afterArgs;
+  }
+  skipWs();
+  return /^\.\s*map\s*\(\s*(?:\(\s*[A-Za-z_$][\w$]*(?:\s*:[^)]+)?\s*\)|[A-Za-z_$][\w$]*)\s*=>\s*\(?\s*$/.test(prefix.slice(pos));
+}
+
+/** 严格扫描每个 `<Routes>...</Routes>` 块的直接子节点：只允许已核验的 `<Route .../>` 或纯 `.map(...) => <Route .../>` 表达式，
+ *  彻底封死 `<Rt .../>`（B17 旁路模块重导出）与 `{sneaky}`（B19 外部模块预建元素）。 */
+function auditRoutesBlocks(src, masked, verifiedRouteOpenStarts, outUnknown) {
+  const openRe = /<Routes(?=[\s/>])/g;
+  const openMatches = [...masked.matchAll(openRe)];
+  for (const m of openMatches) {
+    const tag = readJsxOpeningTagEnd(masked, m.index);
+    if (!tag) {
+      outUnknown.push('Routes 开始标签读不出：' + src.slice(m.index, m.index + 40).replace(/\s+/g, ' '));
+      continue;
+    }
+    if (tag.selfClosing) continue;
+    const closeIdx = masked.indexOf('</Routes>', tag.end);
+    if (closeIdx < 0) {
+      outUnknown.push('Routes 缺少闭合标签 </Routes>');
+      continue;
+    }
+    let i = tag.end;
+    while (i < closeIdx) {
+      while (i < closeIdx && /\s/.test(masked[i])) i++;
+      if (i >= closeIdx) break;
+      if (masked[i] === '<') {
+        const childTag = readJsxOpeningTagEnd(masked, i);
+        if (!childTag || childTag.end > closeIdx) {
+          outUnknown.push('Routes 内子标签读不出：' + src.slice(i, Math.min(closeIdx, i + 60)).replace(/\s+/g, ' '));
+          break;
+        }
+        if (!verifiedRouteOpenStarts.has(i + 1)) {
+          outUnknown.push('Routes 内出现非 <Route> 子节点（禁止旁路重导出/组件别名绕过）：' + src.slice(i, Math.min(childTag.end, i + 80)).replace(/\s+/g, ' '));
+          i = childTag.end;
+          continue;
+        }
+        i = childTag.end;
+        if (!childTag.selfClosing) {
+          const endRoute = masked.indexOf('</Route>', i);
+          if (endRoute < 0 || endRoute > closeIdx) {
+            outUnknown.push('Routes 内 <Route> 缺少闭合标签 </Route>');
+            break;
+          }
+          i = endRoute + '</Route>'.length;
+        }
+        continue;
+      }
+      if (masked[i] === '{') {
+        const afterBrace = readBalancedBraces(masked, i);
+        if (afterBrace < 0 || afterBrace > closeIdx) {
+          outUnknown.push('Routes 内 JSX 表达式花括号未闭合：' + src.slice(i, Math.min(closeIdx, i + 60)).replace(/\s+/g, ' '));
+          break;
+        }
+        if (!isCleanMappedRouteExpr(masked, i, afterBrace, verifiedRouteOpenStarts)) {
+          outUnknown.push('Routes 内出现未核验 JSX 表达式（禁止外部预建 Route / createElement 绕过）：' + src.slice(i, Math.min(afterBrace, i + 90)).replace(/\s+/g, ' '));
+        }
+        i = afterBrace;
+        continue;
+      }
+      outUnknown.push('Routes 内出现非法子节点文本：' + src.slice(i, Math.min(closeIdx, i + 60)).replace(/\s+/g, ' '));
+      break;
+    }
+  }
+}
+
 /** App.tsx 里每个 <Route 自己的 path：literal 字面量、dynamic 表达式、dynamicSites 含源码偏移、unknown 认不出（失败关闭）。
- *  同时把 `Route` 标识纳入全文件出现白名单：只允许出现在 `react-router-dom` 非别名命名导入与已核验的 `<Route ...>` / `</Route>` JSX 标签位置，
- *  彻底封死 `React.createElement(Route, ...)`（B9）、`const R2 = Route; <R2 ... />`（B15）、`Route as R2` 别名导入、`import * as RR` 命名空间导入与 `cloneElement` 绕过。 */
+ *  同时把 `Route`/`Routes` 标识纳入全文件出现白名单、禁止代码区 `\u` Unicode 转义（B18）、并按结构严格审核每个 `<Routes>` 块直接子节点，
+ *  彻底封死 `React.createElement(Route, ...)`（B9）、`const R2 = Route`（B15）、旁路重导出 `<Rt .../>`（B17）与外部预建元素 `{sneaky}`（B19）。 */
 export function scanRoutes(src) {
   const out = { literal: [], dynamic: [], dynamicSites: [], unknown: [] };
   const masked = maskComments(src);
   if (/\buseRoutes\s*\(|\bcreate\w*Router\s*\(/.test(masked)) out.unknown.push('对象路由（useRoutes / createBrowserRouter）');
   if (/\bcloneElement\s*\(/.test(masked)) out.unknown.push('cloneElement 绕过（禁止复制改写 Route 元素）');
+  if (hasCodeUnicodeEscape(masked)) out.unknown.push('源码含 Unicode 转义标识符（禁止 \\u 转义绕过路由守卫）');
 
-  // 校验所有 react-router / react-router-dom 导入：禁止命名空间导入、默认导入、动态导入/require，以及 `Route as <别名>` 重命名
+  // 校验所有 react-router / react-router-dom 导入：禁止命名空间导入、默认导入、动态导入/require，以及 `Route`/`Routes` 别名重命名
   if (/\b(?:import|require)\s*\(\s*['"]react-router(?:-dom)?['"]\s*\)/.test(masked)) {
     out.unknown.push('动态导入 react-router(-dom)（禁止绕过 <Route> 守卫）');
   }
@@ -93,7 +266,7 @@ export function scanRoutes(src) {
   for (const imp of masked.matchAll(/\bimport\s+([^;\n]+?)\s+from\s+['"]react-router(?:-dom)?['"]\s*;?/g)) {
     const clause = imp[1].trim();
     const isNamedOnly = /^\{[^}]*\}$/.test(clause);
-    if (!isNamedOnly || /\bRoute\s+as\b/.test(clause)) {
+    if (!isNamedOnly || /\b(?:Route|Routes)\s+as\b/.test(clause)) {
       out.unknown.push('非法 react-router 导入（禁止命名空间/默认/Route 别名导入）：' + imp[0].trim());
       continue;
     }
@@ -117,7 +290,7 @@ export function scanRoutes(src) {
     }
   }
 
-  // 全文件 `Route` 标识符白名单：仅允许在合法 react-router 命名导入、已扫描的 `<Route` 开始标签或 `</Route>` 结束标签出现
+  // 全文件 `Route` / `Routes` 标识符白名单：仅允许在合法 react-router 命名导入或 JSX `<Route`/`<Routes` 开关标签出现
   for (const [s, e] of findIdentifierSpans(masked, 'Route')) {
     if (spanInsideAny([s, e], allowedRouteSpans)) continue;
     if (verifiedRouteOpenStarts.has(s)) continue;
@@ -125,6 +298,15 @@ export function scanRoutes(src) {
     const snippet = src.slice(Math.max(0, s - 24), Math.min(src.length, e + 36)).replace(/\s+/g, ' ').trim();
     out.unknown.push('非法 Route 引用（禁止 createElement / 别名绕过 <Route> 守卫）：' + snippet);
   }
+  for (const [s, e] of findIdentifierSpans(masked, 'Routes')) {
+    if (spanInsideAny([s, e], allowedRouteSpans)) continue;
+    if (s >= 1 && masked[s - 1] === '<' && /[\s/>]/.test(masked[e] ?? '')) continue;
+    if (s >= 2 && masked[s - 2] === '<' && masked[s - 1] === '/' && /^\s*>/.test(masked.slice(e, e + 16))) continue;
+    const snippet = src.slice(Math.max(0, s - 24), Math.min(src.length, e + 36)).replace(/\s+/g, ' ').trim();
+    out.unknown.push('非法 Routes 引用（禁止别名绕过 <Routes> 守卫）：' + snippet);
+  }
+
+  auditRoutesBlocks(src, masked, verifiedRouteOpenStarts, out.unknown);
   return out;
 }
 
@@ -557,6 +739,9 @@ export function guardSelfTest() {
     ['B15: const R2 = Route 组件别名绕过 JSX <Route> 守卫', SELF_TEST_MANIFEST_SRC.replace('<Routes>', 'const R2 = Route;\n<Routes>').replace('<Route path="*"', '<R2 key="sn" path="/sneaky" element={null} />\n  <Route path="*"'), SELF_TEST_MANIFEST, '认不出的路由写法'],
     ['B15-import-alias: import { Route as R2 } 别名导入绕过守卫', "import { Route as R2 } from 'react-router-dom';\n" + SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '<R2 key="sn" path="/sneaky" element={null} />\n  <Route path="*"'), SELF_TEST_MANIFEST, '认不出的路由写法'],
     ['B15-namespace: import * as RR 命名空间导入绕过守卫', "import * as RR from 'react-router-dom';\n" + SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '<RR.Route key="sn" path="/sneaky" element={null} />\n  <Route path="*"'), SELF_TEST_MANIFEST, '认不出的路由写法'],
+    ['B17: 旁路模块重导出 Route 为 <Rt /> 绕过守卫', "import { Rt } from './rt-shim';\n" + SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '<Rt key="sn" path="/sneaky" element={null} />\n  <Route path="*"'), SELF_TEST_MANIFEST, '认不出的路由写法'],
+    ['B18: Unicode 转义标识符 \\u0052oute 绕过守卫', SELF_TEST_MANIFEST_SRC.replace('<Routes>', 'const Rx = \\u0052oute;\n<Routes>').replace('<Route path="*"', '<Rx key="sn" path="/sneaky" element={null} />\n  <Route path="*"'), SELF_TEST_MANIFEST, '认不出的路由写法'],
+    ['B19: 外部模块预建 Route 元素 {sneaky} 插进 Routes 绕过守卫', "import { sneaky } from './sneaky';\n" + SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '{sneaky}\n  <Route path="*"'), SELF_TEST_MANIFEST, '认不出的路由写法'],
     ['清空清单试图把全部页面藏进动态来源', SELF_TEST_MANIFEST_SRC, [{ pluginId: 'wm.page.fallback', path: '*', layout: 'shell', fallback: true }], '基线里多'],
   ];
   const errs = [];
@@ -570,6 +755,161 @@ export function guardSelfTest() {
   return { errs, count: mustFail.length + mustPass.length + 1 + manifestMustFail.length };
 }
 
+/** 运行时真实路由树核对（结果比对防线）：用仓内 esbuild 编译真实 web/src/App.tsx（含所有本地子模块，如 B17/B19 的旁路模块与 B18 的转义标识），
+ *  在真实 React 18 + react-router-dom@6.30.6 MemoryRouter 中分别渲染主壳 `/` 与无壳 `/use/test-card` 两条分支，
+ *  经真实 `createRoutesFromChildren` 提取实际注册的路由路径集合，并与 BUILT_IN_ROUTE_MANIFEST + `*` 1:1 严格核对。 */
+export async function auditRuntimeAppRoutes(baselineData, manifestEntries, rootDir = ROOT) {
+  const webPkg = join(rootDir, 'web/package.json');
+  const webReq = createRequire(webPkg);
+  const viteReq = createRequire(webReq.resolve('vite'));
+  const esbuild = viteReq('esbuild');
+  const React = webReq('react');
+  const jsxRuntime = webReq('react/jsx-runtime');
+  const ReactDOMServer = webReq('react-dom/server');
+  const rrd = webReq('react-router-dom');
+
+  const prevGlobals = {
+    window: globalThis.window,
+    location: globalThis.location,
+    document: globalThis.document,
+    addEventListener: globalThis.addEventListener,
+    removeEventListener: globalThis.removeEventListener,
+    localStorage: globalThis.localStorage,
+    sessionStorage: globalThis.sessionStorage,
+    matchMedia: globalThis.matchMedia,
+    __WM_REACT__: globalThis.__WM_REACT__,
+    __WM_JSX__: globalThis.__WM_JSX__,
+    __WM_RRD__: globalThis.__WM_RRD__,
+  };
+  const prevConsoleError = console.error;
+  const captured = [];
+  let capturedRoutesCalls = 0;
+
+  const dir = mkdtempSync(join(tmpdir(), 'wm-rt-routes-'));
+  const outfile = join(dir, 'app.cjs');
+  try {
+    globalThis.window = globalThis;
+    globalThis.location = { pathname: '/', search: '', hash: '', host: '127.0.0.1', hostname: '127.0.0.1', origin: 'http://127.0.0.1', protocol: 'http:' };
+    globalThis.document = { title: '', cookie: '', querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} };
+    globalThis.addEventListener = () => {};
+    globalThis.removeEventListener = () => {};
+    const memStore = () => ({ getItem: () => null, setItem() {}, removeItem() {}, clear() {} });
+    globalThis.localStorage = memStore();
+    globalThis.sessionStorage = memStore();
+    globalThis.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+
+    globalThis.__WM_REACT__ = Object.assign({}, React, {
+      useSyncExternalStore: (sub, get, getServer) => React.useSyncExternalStore(sub, get, getServer ?? get),
+    });
+    globalThis.__WM_JSX__ = jsxRuntime;
+    globalThis.__WM_RRD__ = Object.assign({ __esModule: true }, rrd, {
+      Routes: function Routes({ children }) {
+        capturedRoutesCalls++;
+        const tree = rrd.createRoutesFromChildren(children);
+        const walk = (nodes, prefix = '') => {
+          for (const n of nodes) {
+            if (n.index) captured.push({ kind: 'index', path: prefix || '/' });
+            else if (typeof n.path === 'string') {
+              const full = n.path.startsWith('/') || n.path === '*' ? n.path : `${prefix.replace(/\/$/, '')}/${n.path}`;
+              captured.push({ kind: 'route', path: full });
+              if (Array.isArray(n.children)) walk(n.children, full);
+            } else {
+              captured.push({ kind: 'pathless', path: '(none)' });
+              if (Array.isArray(n.children)) walk(n.children, prefix);
+            }
+          }
+        };
+        walk(tree);
+        return null;
+      },
+      useRoutes: function useRoutes() {
+        captured.push({ kind: 'forbidden', path: '__FORBIDDEN_useRoutes__' });
+        return null;
+      },
+      createBrowserRouter: function createBrowserRouter() {
+        throw new Error('forbidden createBrowserRouter');
+      },
+    });
+
+    await esbuild.build({
+      entryPoints: [join(rootDir, 'web/src/App.tsx')],
+      bundle: true,
+      format: 'cjs',
+      platform: 'node',
+      jsx: 'automatic',
+      outfile,
+      define: { 'import.meta.hot': 'undefined', 'import.meta.env': '{}' },
+      plugins: [
+        {
+          name: 'route-capture-shim',
+          setup(build) {
+            build.onResolve({ filter: /\.css$/ }, () => ({ path: 'empty-css', namespace: 'empty' }));
+            build.onLoad({ filter: /.*/, namespace: 'empty' }, () => ({ contents: 'module.exports = {};', loader: 'js' }));
+            build.onResolve({ filter: /^(?:antd(?:\/.*)?|@ant-design\/.*|echarts(?:\/.*)?)$/ }, (args) => ({ path: args.path, namespace: 'ui-stub' }));
+            build.onLoad({ filter: /.*/, namespace: 'ui-stub' }, () => ({
+              contents: 'const Comp = ({ children } = {}) => children ?? null; const proxy = new Proxy(Comp, { get: (_t, k) => (k === "__esModule" ? true : proxy) }); module.exports = proxy;',
+              loader: 'js',
+            }));
+            build.onResolve({ filter: /^react$/ }, () => ({ path: 'react-real', namespace: 'shim' }));
+            build.onLoad({ filter: /^react-real$/, namespace: 'shim' }, () => ({ contents: 'module.exports = globalThis.__WM_REACT__;', loader: 'js' }));
+            build.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: 'jsx-real', namespace: 'shim' }));
+            build.onLoad({ filter: /^jsx-real$/, namespace: 'shim' }, () => ({ contents: 'module.exports = globalThis.__WM_JSX__;', loader: 'js' }));
+            build.onResolve({ filter: /^\.\/components\/Shell$/ }, (args) => (args.importer.endsWith('/App.tsx') ? { path: 'shell-passthrough', namespace: 'shim' } : null));
+            build.onLoad({ filter: /^shell-passthrough$/, namespace: 'shim' }, () => ({ contents: 'export default function Shell({ children }) { return children; }', loader: 'js' }));
+            build.onResolve({ filter: /^react-router(?:-dom)?$/ }, () => ({ path: 'rrd-wrap', namespace: 'shim' }));
+            build.onLoad({ filter: /^rrd-wrap$/, namespace: 'shim' }, () => ({ contents: 'module.exports = globalThis.__WM_RRD__;', loader: 'js' }));
+          },
+        },
+      ],
+    });
+
+    console.error = (...args) => {
+      const msg = String(args[0] ?? '');
+      if (msg.includes('useLayoutEffect does nothing on the server') || msg.includes('React.jsx: type is invalid')) return;
+      prevConsoleError(...args);
+    };
+    const mod = webReq(outfile);
+    const App = mod.default ?? mod;
+    ReactDOMServer.renderToStaticMarkup(React.createElement(rrd.MemoryRouter, { initialEntries: ['/'] }, React.createElement(App)));
+    ReactDOMServer.renderToStaticMarkup(React.createElement(rrd.MemoryRouter, { initialEntries: ['/use/test-card'] }, React.createElement(App)));
+  } finally {
+    console.error = prevConsoleError;
+    delete webReq.cache[outfile];
+    for (const [k, v] of Object.entries(prevGlobals)) {
+      if (v === undefined) delete globalThis[k];
+      else globalThis[k] = v;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  const runtimeProblems = [];
+  if (capturedRoutesCalls < 2) runtimeProblems.push(`运行时仅捕获到 ${capturedRoutesCalls} 棵 <Routes> 树（预期主壳与无壳各 1 棵）`);
+  const nonStandard = captured.filter((c) => c.kind !== 'route');
+  if (nonStandard.length) runtimeProblems.push(`运行时出现非法路由节点：${JSON.stringify(nonStandard)}`);
+
+  const runtimePaths = captured.filter((c) => c.kind === 'route').map((c) => c.path);
+  const dupRuntime = [...new Set(runtimePaths.filter((p, idx) => runtimePaths.indexOf(p) !== idx))];
+  if (dupRuntime.length) runtimeProblems.push(`运行时出现重复路由：${JSON.stringify(dupRuntime)}`);
+
+  const expectedFromManifest = [...new Set(
+    manifestEntries
+      .filter((e) => typeof e?.path === 'string' && !e.devOnly && !e.path.startsWith('/dev/'))
+      .map((e) => e.path),
+  )].sort();
+  const expectedFromBaseline = [...new Set(baselineData.routes.map((r) => r.route))].sort();
+  const actualSorted = [...new Set(runtimePaths)].sort();
+  const extraPaths = actualSorted.filter((p) => !expectedFromManifest.includes(p));
+  const missingPaths = expectedFromManifest.filter((p) => !actualSorted.includes(p));
+  if (extraPaths.length) runtimeProblems.push(`运行时多出清单外路由：${JSON.stringify(extraPaths)}`);
+  if (missingPaths.length) runtimeProblems.push(`运行时缺少清单路由：${JSON.stringify(missingPaths)}`);
+  if (JSON.stringify(expectedFromManifest) !== JSON.stringify(expectedFromBaseline)) {
+    runtimeProblems.push('运行时期望清单与冻结基线 routes 不一致');
+  }
+  return { problems: runtimeProblems, count: runtimePaths.length };
+}
+
+const IS_MAIN = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+if (IS_MAIN) {
 const baseline = JSON.parse(readFileSync(BASELINE, 'utf8'));
 if (!Object.isFrozen(BUILT_IN_ROUTE_MANIFEST) || !BUILT_IN_ROUTE_MANIFEST.every((e) => Object.isFrozen(e))) {
   console.error('BUILT_IN_ROUTE_MANIFEST 或其条目未冻结（Object.freeze）');
@@ -579,6 +919,11 @@ const appSrc = readFileSync(join(ROOT, 'web/src/App.tsx'), 'utf8');
 const problems = routeProblems(appSrc, baseline, BUILT_IN_ROUTE_MANIFEST);
 if (hasProblems(problems)) {
   console.error('路由清单 / App.tsx 和基线清单对不上（改了路由就同步改清单与 scripts/route-baseline.json；动态 path 登记进 dynamic）：', JSON.stringify(onlyProblems(problems)));
+  process.exit(1);
+}
+const runtimeAudit = await auditRuntimeAppRoutes(baseline, BUILT_IN_ROUTE_MANIFEST, ROOT);
+if (runtimeAudit.problems.length) {
+  console.error('运行时 <App> createRoutesFromChildren 路由树核对失败：', JSON.stringify(runtimeAudit.problems));
   process.exit(1);
 }
 const dynamicExprs = DYNAMIC_ROUTE_SOURCES.map((d) => d.expr).sort();
@@ -591,7 +936,7 @@ const selfTest = guardSelfTest();
 if (selfTest.errs.length) { console.error('路由守卫自检没过：', JSON.stringify(selfTest.errs)); process.exit(1); }
 if (process.argv.includes('--check-routes')) {
   const manifestCount = BUILT_IN_ROUTE_MANIFEST.filter((e) => !e.devOnly && !e.fallback && e.path !== '*' && !e.path.startsWith('/dev/')).length;
-  console.log('路由守卫通过：清单路由 ' + manifestCount + ' 条，已登记动态 ' + dynamicExprs.length + ' 条；自检 ' + selfTest.count + ' 项通过');
+  console.log('路由守卫通过：清单路由 ' + manifestCount + ' 条，已登记动态 ' + dynamicExprs.length + ' 条，运行时实得路由 ' + runtimeAudit.count + ' 条；自检 ' + selfTest.count + ' 项通过');
   process.exit(0);
 }
 if (!existsSync('web/dist/index.html')) { console.error('缺 web/dist：先跑 pnpm --filter web build'); process.exit(2); }
@@ -655,3 +1000,4 @@ try {
   rmSync(TMP, { recursive: true, force: true });
 }
 process.exitCode = code ? 1 : 0;
+}
