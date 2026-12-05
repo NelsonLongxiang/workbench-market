@@ -1,6 +1,8 @@
 # #1108 第一步：Cordis 客户端外壳设计
 
 > 状态：设计提案，待非作者评审。这里只设计第一步，不表示外壳、依赖或界面模块已实现/上线。关联 [#1108](https://github.com/NelsonLongxiang/workbench-market/issues/1108)。现状读取基线 `aa522f0e921b814a25694e698f7d84713050a65a`（2026-12-04）。
+>
+> 实现进度（2026-12-05 补记）：本稿已随 PR #1267 合入。首片实现 PR #1273（`04247abc`）已合入：纯数据路由注册清单 `web/src/cordis-shell/route-manifest.ts`、`App.tsx` 改为按清单渲染、#1199 路由守卫与清单同源核对（自检 30 项），以及 `client-cordis-compatibility` 的判定内核与启用前门 `web/src/cordis-shell/compatibility.ts`。这个内核目前只有单测在用，还没接进浏览器启动流程；浏览器侧没有装 Cordis 客户端依赖，服务端仍是 `@deepseek-ai/cordis@4.0.5`，根也还没切。下面的 E1–E4 仍是后续步骤的验收合同。
 
 ## 上下文
 

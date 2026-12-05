@@ -1,6 +1,6 @@
 ---
 name: wm-capability-access
-version: 0.2.0
+version: 0.3.0
 description: 工作台市场·能力接入——agent 怎么找到、申请、调用市场的能力：tools/list 里只有一部分，完整目录在 access_info；参数表按名字取；没批的用 access_request 申请；MCP 和 REST 两条路同一个令牌；结果太大时只给引用，用 url 取或用 result_read 分段读。当「找不到想要的工具」「调工具被拒」「要申请权限」「想用 REST 或脚本调」「结果里只有 result_ref、没有数据」时使用。
 ---
 
@@ -50,6 +50,10 @@ description: 工作台市场·能力接入——agent 怎么找到、申请、�
 
 - `reason` 必填，写清要做什么（不超过 500 字）。
 - 只要一张台：写成 `工具@台号`（`workbench_list` 里的 id；自产台、SOP 台也可以写台的标识）。目录里标了 `scopable` 的工具才支持这样写。
+  - 台号只认十进制正整数，前导 0、空格、负数等写法会被当成不认识的工具名拒掉。台的标识只认小写字母、数字和连字符，服务端不替你去空格或转小写。
+  - 写标识时按工具的类型找台：只管自产台的工具（`app_data_list`、`app_data_submit`、`app_files_list`、`app_files_upload`）只认 `/apps/<标识>/`；SOP 发布、运行和执行记录类工具只认 `/sop/<标识>/`；`app_sync`、`change_request_create` 和按台号操作的工具先找自产台、再找 SOP 台。标识对不上同类的台，申请会被拒。
+  - 调用时同样按这个边界核对：执行记录类工具按 `run_id` 反查它属于哪个 SOP 台；`change_request_create` 按台授予时只放行 `kind: "app"`。目标不在批给你的台上，和没批一样处理。
+  - 经市场接入的 ygl-trees 只读工具可以写成 `<前缀>__read@台号`。调用时 `scope` 必须是 `bench:<台号>`，而且只能用 `kb` 的 `search`/`list`、`library` 的 `list`、`skill` 的 `list`，其他读路由一律拒。
 - 数据视图的工具必须限定到台：写成 `工具@bench:台的标识`，一条只申请一个台，由台的管理层批。详见 `wm-data-views`。
 - 同一组工具已有待批的申请，会返回那一条，不重复建；每会话每小时最多 10 条。会话不能自己批。
 
