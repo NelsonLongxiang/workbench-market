@@ -12,7 +12,8 @@
  *   · 收口（apply）仅允许属主身份调用，必须提供批次号与非空理由，并在取得写锁（BEGIN IMMEDIATE）后重新核对全部收口前提，
  *     每条记录 `grant_events`（不删库行）；
  *   · 回退（rollback）按精确字面批次号（大小写敏感、不按 LIKE 通配符解释 `_`）从 `grant_events` 查回被收口的授予，
- *     以只增方式重新签发等价的生效 `member` 授予并记录 `draft/submit/approve` 事件（幂等，不篡改或删除历史事件）。
+ *     以只增方式重新签发等价的生效 `member` 授予（`source = 'manual'`，有意使人工回退后的授予不再被后续迁移收口重复扫入）
+ *     并记录 `draft/submit/approve` 事件（幂等，不篡改或删除历史事件）。
  */
 import type { DatabaseSync } from 'node:sqlite';
 
@@ -190,45 +191,6 @@ export function planOwnerRedundantMemberClosure(
   };
 }
 
-/** 在写事务内逐条复核全部收口前提：主体仍启用、目标迁移 member 仍生效未过期、且仍存在有效期完全覆盖它的生效 owner 授予。 */
-function verifyClosurePreconditionsInLock(
-  database: DatabaseSync,
-  grantId: number,
-  now: number,
-): boolean {
-  const row = database.prepare(`
-    SELECT g.id, g.principal_id, g.expires_at
-    FROM grants g
-    JOIN principals p ON p.id = g.principal_id
-    WHERE g.id = ?
-      AND g.role = 'member'
-      AND g.scope = '*'
-      AND g.source = 'migration'
-      AND g.status = 'active'
-      AND (g.expires_at IS NULL OR g.expires_at > ?)
-      AND p.kind = 'person'
-      AND p.status = 'active'
-    LIMIT 1
-  `).get(grantId, now) as { id: number; principal_id: string; expires_at: number | null } | undefined;
-  if (!row) return false;
-  const memberExp = row.expires_at === null ? null : Number(row.expires_at);
-  const covering = database.prepare(`
-    SELECT g.id
-    FROM grants g
-    JOIN principals p ON p.id = g.principal_id
-    WHERE g.principal_id = ?
-      AND g.role = 'owner'
-      AND g.scope = '*'
-      AND g.status = 'active'
-      AND (g.expires_at IS NULL OR g.expires_at > ?)
-      AND (? IS NULL AND g.expires_at IS NULL OR ? IS NOT NULL AND (g.expires_at IS NULL OR g.expires_at >= ?))
-      AND p.kind = 'person'
-      AND p.status = 'active'
-    LIMIT 1
-  `).get(String(row.principal_id), now, memberExp, memberExp, memberExp) as { id: number } | undefined;
-  return Boolean(covering);
-}
-
 /** 执行属主多余迁移 `member` 授予收口（默认干跑；非干跑仅认属主、在写锁内重核全部前提并按批次只增撤销）。 */
 export function closeOwnerRedundantMembers(options: {
   readonly database: DatabaseSync;
@@ -237,7 +199,7 @@ export function closeOwnerRedundantMembers(options: {
   readonly reason?: string;
   readonly actor: ClosureActor;
   readonly now?: number;
-  /** 可选：来自先前预览的候选授予 ID 集合；写锁内逐条重核，前提失效者记入 skipped 且绝不撤销。 */
+  /** 可选：来自先前预览的候选授予 ID 集合；写锁内重核，前提失效者记入 skipped 且绝不撤销。 */
   readonly candidateGrantIds?: readonly number[];
 }): ClosureOutcome {
   const database = requireDatabase(options.database);
@@ -264,7 +226,7 @@ export function closeOwnerRedundantMembers(options: {
 
   database.exec('BEGIN IMMEDIATE');
   try {
-    // 取得写锁后再生成收口清单，确保覆盖 owner、主体状态与目标 member 授予均反映锁内最新事实
+    // 单一真源防线：取得写锁后在事务内重新生成收口清单，确保覆盖 owner、主体状态与目标 member 授予全部反映锁内最新事实。
     manifest = planOwnerRedundantMemberClosure(database, now);
     const liveById = new Map<number, OwnerMemberClosureItem>(
       manifest.items.map((item) => [item.grant_id, item]),
@@ -292,10 +254,6 @@ export function closeOwnerRedundantMembers(options: {
       "INSERT INTO grant_events (grant_id, event, from_status, to_status, actor, actor_principal, reason, at) VALUES (?, 'revoke', 'active', 'revoked', ?, ?, ?, ?)",
     );
     for (const item of targetItems) {
-      if (!verifyClosurePreconditionsInLock(database, item.grant_id, now)) {
-        skipped.push({ grant_id: item.grant_id, why: '写锁内重核不再满足收口前提（缺少有效覆盖属主或主体/授予状态已变更）' });
-        continue;
-      }
       if (revokeStmt.run(now, item.grant_id).changes !== 1) {
         skipped.push({ grant_id: item.grant_id, why: '并发状态下授予已变更' });
         continue;

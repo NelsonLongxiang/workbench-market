@@ -70,7 +70,11 @@ function sameFileIdentity(statA, statB) {
   return Boolean(statA && statB && statA.dev === statB.dev && statA.ino === statB.ino);
 }
 
-/** 列出已知应用运行库候选路径（只读推导，不建目录、不打开库）。 */
+/**
+ * 列出已知应用运行库候选路径（只读推导，不建目录、不打开库）。
+ * 主运行库为 `server/data/workbench-market.db` 或 `DATA_DIR/workbench-market.db`；
+ * `market.db` 与 `WM_DB_PATH` 作为防御性兼容别名一并拦截。
+ */
 function knownRuntimeDbPaths() {
   const paths = new Set([
     join(ROOT, 'server', 'data', 'workbench-market.db'),
@@ -143,7 +147,7 @@ function assertSafeOutPath(outPath, dbInfo) {
   const parentReal = realpathSync(outParent);
   const canonicalOut = join(parentReal, basename(outAbs));
 
-  // 禁止 --out 是已有目录或符号链接（防止经软链接别名覆盖输入库或其他文件）
+  // 禁止 --out 是已有目录或符号链接；真正防线由 assertSafeOutPath（路径/inode/sidecar 排除）+ writeManifestAtomic（同目录 wx 临时文件 rename）共同组成
   let existingLstat = null;
   try { existingLstat = lstatSync(outAbs); } catch { /* 不存在时忽略 */ }
   if (existingLstat?.isSymbolicLink()) {

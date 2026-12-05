@@ -9,10 +9,10 @@
  *      拒绝 --out 覆盖输入库或其 sidecar（含软/硬链接别名）并保持输入库逐字节不变。
  */
 import { createHash } from 'node:crypto';
-import { existsSync, linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -119,6 +119,16 @@ try {
   });
   ok('非属主调用收口被拒（owner_required）', !deniedNonOwner.ok && deniedNonOwner.code === 'owner_required');
 
+  const badCloseBatch = closeOwnerRedundantMembers({
+    database: db, dryRun: false, batchId: 'x', reason: '非法批次', actor: { by: 'cli', principal: null, owner: true }, now,
+  });
+  const emptyCloseReason = closeOwnerRedundantMembers({
+    database: db, dryRun: false, batchId: 'b-ok', reason: '   ', actor: { by: 'cli', principal: null, owner: true }, now,
+  });
+  ok('服务层直调收口拒绝非法 batch_id 与空 reason',
+    !badCloseBatch.ok && badCloseBatch.code === 'batch_invalid'
+    && !emptyCloseReason.ok && emptyCloseReason.code === 'reason_required');
+
   const applied = closeOwnerRedundantMembers({
     database: db, dryRun: false, batchId: 'omc-20261204-a', reason: '收口属主多余迁移 member', actor: { by: 'cli', principal: null, owner: true }, now: now + 1000,
   });
@@ -137,6 +147,30 @@ try {
 
   // 为验证可逆回退（且不误判手工 member 占位），把上面测隔离用的手工 member 撤掉，测试纯回退路径
   db.prepare("UPDATE grants SET status = 'revoked' WHERE principal_id = 'user:owner-a' AND role = 'member' AND source = 'manual'").run();
+
+  // 非属主调用回退必须被拒，且不得新增任何 grant 或 grant_event（钉住 S17）
+  const grantsBeforeDeniedRb = Number(db.prepare('SELECT COUNT(*) AS n FROM grants').get().n);
+  const eventsBeforeDeniedRb = Number(db.prepare('SELECT COUNT(*) AS n FROM grant_events').get().n);
+  const deniedRollback = rollbackOwnerRedundantMembers({
+    database: db, batchId: 'omc-20261204-a', reason: '非属主尝试回退', actor: { by: 'user:sys-d', principal: 'user:sys-d', owner: false }, now: now + 2500,
+  });
+  const grantsAfterDeniedRb = Number(db.prepare('SELECT COUNT(*) AS n FROM grants').get().n);
+  const eventsAfterDeniedRb = Number(db.prepare('SELECT COUNT(*) AS n FROM grant_events').get().n);
+  ok('非属主调用回退被拒（owner_required）且零新增 grant/event',
+    !deniedRollback.ok && deniedRollback.code === 'owner_required'
+    && grantsAfterDeniedRb === grantsBeforeDeniedRb && eventsAfterDeniedRb === eventsBeforeDeniedRb,
+    JSON.stringify({ deniedRollback, grantsBeforeDeniedRb, grantsAfterDeniedRb, eventsBeforeDeniedRb, eventsAfterDeniedRb }));
+
+  const badRbBatch = rollbackOwnerRedundantMembers({
+    database: db, batchId: 'x', reason: '非法批次', actor: { by: 'cli', principal: null, owner: true }, now: now + 2600,
+  });
+  const emptyRbReason = rollbackOwnerRedundantMembers({
+    database: db, batchId: 'omc-20261204-a', reason: '   ', actor: { by: 'cli', principal: null, owner: true }, now: now + 2600,
+  });
+  ok('服务层直调回退拒绝非法 batch_id 与空 reason',
+    !badRbBatch.ok && badRbBatch.code === 'batch_invalid'
+    && !emptyRbReason.ok && emptyRbReason.code === 'reason_required');
+
   const rolled = rollbackOwnerRedundantMembers({
     database: db, batchId: 'omc-20261204-a', reason: '演练回退验证', actor: { by: 'cli', principal: null, owner: true }, now: now + 3000,
   });
@@ -149,6 +183,52 @@ try {
     database: db, batchId: 'omc-20261204-a', reason: '重复回退', actor: { by: 'cli', principal: null, owner: true }, now: now + 4000,
   });
   ok('重复回退幂等（0 重复签发）', rolledAgain.ok && rolledAgain.restored.length === 0 && rolledAgain.skipped.length === 1);
+
+  // 独立钉住回退幂等防线 ①（hasRollback / S13）：把回退新签发的 member 撤销使主体不再有任何生效 member，再回退同一批次仍须跳过
+  db.prepare("UPDATE grants SET status = 'revoked', updated_at = ? WHERE id = ?").run(now + 4100, rolled.restored[0].new_grant_id);
+  const rolledAfterRevoke = rollbackOwnerRedundantMembers({
+    database: db, batchId: 'omc-20261204-a', reason: '撤销回退授予后再次回退', actor: { by: 'cli', principal: null, owner: true }, now: now + 4200,
+  });
+  ok('已回退批次即使新签发 member 后被撤销，再次回退仍按 hasRollback 跳过且不重复签发',
+    rolledAfterRevoke.ok && rolledAfterRevoke.restored.length === 0
+    && rolledAfterRevoke.skipped.length === 1 && rolledAfterRevoke.skipped[0].why.includes('已回退')
+    && Number(db.prepare("SELECT COUNT(*) AS n FROM grants WHERE principal_id = 'user:owner-a' AND role = 'member' AND status = 'active'").get().n) === 0,
+    JSON.stringify(rolledAfterRevoke));
+
+  // 独立钉住回退幂等防线 ②（hasActiveMember / S15）：从未回退过的批次，若主体已有其他生效 member，回退必须跳过且不再签发
+  addPrincipal('user:owner-active-guard', 'person', '已有生效成员防线');
+  addGrant('user:owner-active-guard', 'owner', '*', 'manual', null, 'owner');
+  const guardMigMember = addGrant('user:owner-active-guard', 'member', '*', 'migration', null, '迁移');
+  const guardClose = closeOwnerRedundantMembers({
+    database: db, dryRun: false, batchId: 'rb-active-guard', reason: '收口后测试已有生效 member', actor: { by: 'cli', principal: null, owner: true }, now: now + 4300, candidateGrantIds: [guardMigMember],
+  });
+  addGrant('user:owner-active-guard', 'member', '*', 'manual', null, '手工新签发 member');
+  const rbActiveGuard = rollbackOwnerRedundantMembers({
+    database: db, batchId: 'rb-active-guard', reason: '主体已有生效 member 时回退', actor: { by: 'cli', principal: null, owner: true }, now: now + 4400,
+  });
+  ok('未回退批次若主体已有生效 member，回退按 hasActiveMember 跳过且不重复签发',
+    guardClose.ok && guardClose.closed.length === 1
+    && rbActiveGuard.ok && rbActiveGuard.restored.length === 0
+    && rbActiveGuard.skipped.length === 1 && rbActiveGuard.skipped[0].why.includes('已有生效')
+    && Number(db.prepare("SELECT COUNT(*) AS n FROM grants WHERE principal_id = 'user:owner-active-guard' AND role = 'member' AND status = 'active'").get().n) === 1,
+    JSON.stringify(rbActiveGuard));
+
+  // 独立钉住原授予已过期时不补发（S14）
+  addPrincipal('user:owner-exp-rb', 'person', '过期原授予防线');
+  addGrant('user:owner-exp-rb', 'owner', '*', 'manual', null, 'owner');
+  const expMigMember = addGrant('user:owner-exp-rb', 'member', '*', 'migration', now + 4700, '短期迁移');
+  const expClose = closeOwnerRedundantMembers({
+    database: db, dryRun: false, batchId: 'rb-expired-orig', reason: '收口短期迁移', actor: { by: 'cli', principal: null, owner: true }, now: now + 4500, candidateGrantIds: [expMigMember],
+  });
+  const rbExpired = rollbackOwnerRedundantMembers({
+    database: db, batchId: 'rb-expired-orig', reason: '过期后回退', actor: { by: 'cli', principal: null, owner: true }, now: now + 4800,
+  });
+  ok('原迁移 member 超过有效期后回退跳过且不签发脏行',
+    expClose.ok && expClose.closed.length === 1
+    && rbExpired.ok && rbExpired.restored.length === 0
+    && rbExpired.skipped.length === 1 && rbExpired.skipped[0].why.includes('有效期')
+    && Number(db.prepare("SELECT COUNT(*) AS n FROM grants WHERE principal_id = 'user:owner-exp-rb' AND role = 'member' AND status = 'active'").get().n) === 0,
+    JSON.stringify(rbExpired));
 
   // ── 2. 精确批次隔离回归（`_` 不得作通配符，大小写不得混淆） ──
   addPrincipal('user:owner-b1', 'person', '批次隔离甲');
@@ -227,34 +307,57 @@ try {
     && db.prepare('SELECT status FROM grants WHERE id = ?').get(raceMember).status === 'active',
     JSON.stringify(afterOwnerLost));
 
-  // 双连接真实写锁测试：连接 2 先取得写锁撤销覆盖 owner 并提交，连接 1 随后在写锁内执行收口不得撤销 member
+  // 真实跨进程写锁竞争测试（钉住 S22b）：
+  // 子进程先持有 BEGIN IMMEDIATE 写锁（此时 owner 仍是 active，若收口在 BEGIN IMMEDIATE 前做 plan 会读到过期的 active 状态），
+  // 主进程启动 closeOwnerRedundantMembers 在 BEGIN IMMEDIATE 上等待写锁；子进程在锁内撤销 owner 并 COMMIT；
+  // 主进程取得写锁后在锁内重核必须看到 owner 已撤销，从而保持 member active 并记入 skipped。
   const raceDbPath = join(dir, 'lock-race.db');
   createMinimalOfflineDb(raceDbPath);
   const conn1 = new DatabaseSync(raceDbPath, { timeout: 5000 });
-  const conn2 = new DatabaseSync(raceDbPath, { timeout: 5000 });
   try {
     const pre = planOwnerRedundantMemberClosure(conn1, 100);
     const targetMemberId = pre.items[0]?.grant_id;
-    conn2.exec('BEGIN IMMEDIATE');
-    conn2.prepare("UPDATE grants SET status = 'revoked', updated_at = 200 WHERE principal_id = 'user:o1' AND role = 'owner'").run();
-    conn2.exec('COMMIT');
+    const holderScript = `
+      const { DatabaseSync } = require('node:sqlite');
+      const d = new DatabaseSync(process.argv[1], { timeout: 5000 });
+      d.exec('BEGIN IMMEDIATE');
+      process.stdout.write('LOCKED\\n');
+      setTimeout(() => {
+        d.prepare("UPDATE grants SET status = 'revoked', updated_at = 200 WHERE principal_id = 'user:o1' AND role = 'owner'").run();
+        d.exec('COMMIT');
+        d.close();
+      }, 250);
+    `;
+    const child = spawn(process.execPath, ['-e', holderScript, raceDbPath], { stdio: ['ignore', 'pipe', 'pipe'] });
+    await new Promise((resolveReady, rejectReady) => {
+      let buf = '';
+      child.stdout.on('data', (chunk) => {
+        buf += chunk.toString('utf8');
+        if (buf.includes('LOCKED')) resolveReady();
+      });
+      child.on('error', rejectReady);
+      child.on('exit', (code) => { if (!buf.includes('LOCKED')) rejectReady(new Error(`holder exited early: ${code}`)); });
+    });
+    const childExit = new Promise((resolveExit) => child.on('exit', (code) => resolveExit(code)));
+    // 此时子进程仍持写锁且 owner 仍 active；若把 plan 挪到 BEGIN IMMEDIATE 前，会先读到 active 再等锁并误撤 member
     const lockOutcome = closeOwnerRedundantMembers({
       database: conn1,
       dryRun: false,
       batchId: 'lock-race-b1',
-      reason: '双连接状态变化后执行收口',
+      reason: '真实跨进程写锁竞争后锁内重核',
       actor: { by: 'cli', principal: null, owner: true },
       now: 300,
       candidateGrantIds: [targetMemberId],
     });
-    ok('双连接写锁序列化后，owner 已撤销时连接 1 保持 member active 不误撤',
-      lockOutcome.ok && !lockOutcome.dry_run
+    const holderCode = await childExit;
+    ok('真实写锁竞争：规划与拿锁之间 owner 被撤，锁内重核保持 member active 并记入 skipped',
+      holderCode === 0
+      && lockOutcome.ok && !lockOutcome.dry_run
       && lockOutcome.closed.length === 0
-      && lockOutcome.skipped.length === 1
+      && lockOutcome.skipped.length === 1 && lockOutcome.skipped[0].grant_id === targetMemberId
       && conn1.prepare('SELECT status FROM grants WHERE id = ?').get(targetMemberId).status === 'active',
-      JSON.stringify(lockOutcome));
+      JSON.stringify({ holderCode, lockOutcome, status: conn1.prepare('SELECT status FROM grants WHERE id = ?').get(targetMemberId).status }));
   } finally {
-    conn2.close();
     conn1.close();
   }
 
@@ -313,11 +416,20 @@ try {
   rmSync(`${offlineDbPath}-wal`, { force: true });
 
   const manifestFile = join(dir, 'manifest.json');
-  const cliDry = spawnSync(process.execPath, [join(ROOT, 'scripts/owner-member-closure.mjs'), '--db', offlineDbPath, '--dry-run', '--out', manifestFile], { encoding: 'utf8', env: isolatedEnv });
+  const dryBeforeHash = sha256File(offlineDbPath);
+  // 将副本暂设为只读（0444）验证 --dry-run 真正以 readOnly 打开且不修改副本任何字节（钉住 C7）
+  chmodSync(offlineDbPath, 0o444);
+  let cliDry;
+  try {
+    cliDry = spawnSync(process.execPath, [join(ROOT, 'scripts/owner-member-closure.mjs'), '--db', offlineDbPath, '--dry-run', '--out', manifestFile], { encoding: 'utf8', env: isolatedEnv });
+  } finally {
+    chmodSync(offlineDbPath, 0o644);
+  }
   const dryJson = JSON.parse(cliDry.stdout);
-  ok('CLI 离线干跑原子写出清单且仍未创建默认 DATA_DIR',
+  ok('CLI 离线干跑以只读打开、副本逐字节不变、原子写出清单且未创建默认 DATA_DIR',
     cliDry.status === 0 && dryJson.dry_run === true && dryJson.manifest.count === 1
     && dryJson.manifest.rollback_plan.reversible === true
+    && sha256File(offlineDbPath) === dryBeforeHash
     && JSON.parse(readFileSync(manifestFile, 'utf8')).manifest.count === 1
     && !existsSync(untouchedDataDir));
 
