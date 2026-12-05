@@ -1,4 +1,6 @@
 > 状态：已归档（2026-11-20）。原因：这份设计稿的身份模型建在 Odoo 认人上（`resolveOdooViewer`、`odoo-viewer.ts`、Odoo 管理员认定），这些随 Odoo 全面下线删掉了；现在认人走站内主体和授予（[local-accounts](../local-accounts.md)、[11-identity-and-permission](../productization/11-identity-and-permission.md)）。#266 本身仍开着、待裁，要按站内主体重写方案。配套矩阵一起挪到 `docs/archive/app-read-scope-266.matrix.json`，原文的相对链接仍有效；矩阵里的 `doc` 字段是原文，未改。相关：#266、Odoo 全面下线（#823）。原位置：`docs/app-read-scope-266.md`。下面是原文，未改。
+>
+> **2026-12-04 接续补齐（仅文档，提案待审）**：D1 只读内部适配层已随 PR #1255（合入提交 `2fed25f5`）落入 `main`。响应 `#266` 2026-12-04 10:58Z 静态设计评审（`#issuecomment-7409438635`），文末新增 **[§10 D2+ 授权发放、撤回、失效与审计契约（站内主体版，提案）](#10-d2-授权发放撤回失效与审计契约站内主体版提案)**，按现行站内主体与授予模型逐条补齐评审必补项。§0–§9 仍保留为历史归档参考，**不作为新版授权契约**。
 
 # #266 自产台读面：可信身份、读票据与分阶段收口（设计稿，待裁）
 
@@ -295,3 +297,260 @@ wmd1.<payload>.<sig>   payload = {"t":"dl","s":"<slug>","f":<file id>,"sub":…,
 4. **Q4 下载**：接受「单文件绑定的短期下载票据（可以放进 URL）」吗？还是要求一次性票据，或者只允许 Blob 下载？
 5. **Q5 TTL**：读票据 60 分钟、下载票据 10 分钟是否合适？
 6. **Q6 上线**：是否先在测试机跑 `report` 模式 24 到 48 小时，还是直接 `enforce`？
+
+---
+
+## 10. D2+ 授权发放、撤回、失效与审计契约（站内主体版，提案）
+
+> **文档状态与边界**：本节为**仅文档设计契约（提案，待非作者静态设计评审与属主裁定）**，不构成 D2+ 实施授权、运行验收或线上配置核验。
+> - **代码基线**：`main@29cac506`（含已合入的 D1 首片 PR #1255 `2fed25f5`、登录门 `#386`、下载响应头加固 `#956`、列表 `no-store` `#1164`、过期查看凭证回归 `#1172`、机器附件短票 `#1080`）。
+> - **与历史稿的关系**：本文 §0–§9 建在已下线的 Odoo 身份模型上，仅作历史背景保留，**不作为新版授权契约**；新版身份与权限口径以站内账号（[local-accounts](../local-accounts.md)）和主体/授予体系（[11-identity-and-permission](../productization/11-identity-and-permission.md)）为准。
+> - **D1 已交边界**：`server/src/app-data-read-scope.ts`（`#1255`）仅对三条既有读面（`GET /api/apps/:slug/data`、`/files`、`/files/:id`）显式分离主体证据（`actor`）、请求目标（`target`，含仅在原守卫允许且既有 `getApp` 成功后才绑定的 `target.instance`）与既有守卫裁决（`guard`），且显式固定 `attributionOnly: true`——**D1 归属记录不授予任何读取、发行或写权限，未新增存储、路由或凭据**。
+
+### 10.0 评审必补项逐条映射（对照 `#266` 2026-12-04 10:58Z 静态设计评审 `#issuecomment-7409438635`）
+
+| 评审必补项 | 子要求 | 本节对应条款 |
+|---|---|---|
+| **1. 确切的授权真源及责任** | 由谁对规范主体、稳定台实例和具体读动作发放、审计和撤回 | [§10.1.1](#1011-唯一授权真源与四元组精确绑定)、[§10.1.2](#1012-发放审批撤回与审计责任矩阵) |
+| | 请求中的台标识（`slug`）只表示目标，不能代替许可 | [§10.1.1](#1011-唯一授权真源与四元组精确绑定) |
+| | 主体、实例或授权状态无法确认时，不新增放行路径（fail-closed） | [§10.1.3](#1013-不确定状态失败关闭fail-closed规则) |
+| | 台重建后的旧权限处理写入契约 | [§10.1.4](#1014-台删除与同名重建后的旧权限处理契约) |
+| **2. 分列可读（`canRead`）和可发行（`canIssue`）** | 分别定义决策来源和适用入口 | [§10.2.1](#1021-canread-与-canissue-决策分界与入口清单) |
+| | 不以读取成功、D1 归属记录或其他用途能力自动推导发行权 | [§10.2.2](#1022-禁止自动推导红线) |
+| | 派生凭据限定对象、动作、有效期 | [§10.2.3](#1023-派生凭据最小范围与结构约束) |
+| | 授权撤销、账号停用、对象变更后何时停止生效及失败处理 | [§10.2.4](#1024-撤销停用对象变更生效时序与失败处理) |
+| **3. 分列浏览器与机器下载、响应防护、一致性、兼容回退与验收** | 明确浏览器下载与机器下载各自的身份和受检对象 | [§10.3.1](#1031-浏览器下载与机器下载分离契约) |
+| | 保留既有响应防护（`#956`、`#1164`、`#1080`、`#215`） | [§10.3.2](#1032-必须保留的既有响应防护基线) |
+| | 页面入口、列表与下载在授予和撤回后的结果保持一致 | [§10.3.3](#1033-页面入口列表与下载跨入口一致性) |
+| | 兼容期规则与回退责任 | [§10.3.4](#1034-兼容期与回退责任契约) |
+| | 审计契约（发放/撤回/失效/使用/拒绝全链留痕） | [§10.4](#104-审计契约) |
+| | 隔离合成数据验收（允许/拒绝/未知/撤回），不以 D1 单测替代 D2+ 验收 | [§10.5](#105-d2-独立验收契约隔离合成数据不以-d1-单测替代) |
+
+---
+
+### 10.1 授权真源、对象绑定与角色责任
+
+#### 10.1.1 唯一授权真源与四元组精确绑定
+
+自产台业务读面的唯一授权真源建立在站内主体与授予体系之上（复用 `principals`、`grants`、`grant_events` 同一审批与留痕纪律，并由 D2 落地**绑定稳定台实例的逐台读授权账本** `app_instance_read_grants` 及实例纪元表 `app_read_epochs`；是否复用 `grants` 表加实例约束或独立建表并受同一 `GrantService` 审批状态机管辖，在 D2 实施前由评审定案，无论哪种物理形态均须满足下述逻辑契约）。
+
+每条生效读授权必须精确绑定四元组 `(principal_id, app_instance, action, validity)`：
+
+1. **规范主体（`principal_id`）**：
+   - 仅接受经服务端身份服务（`server/src/identity.ts`）校验通过、在 `principals` 表中存在且 `kind = 'person'`、`status = 'active'` 的规范主体 `user:<...>`（格式满足 `server/src/app-data-read-scope.ts` 的 `canonicalVerifiedPrincipal`）。
+   - **禁止通配与非人混用**：禁止 `*`、`all`、部门/角色泛指直接代替授权表主体列；禁止未对接外部身份（`held`）、已停用主体（`disabled`）持有或行使有效读授权；绝不采信请求头（`Origin`、`Referer`、`Host`、`X-Forwarded-*`、`X-User`）、查询串或请求体中的自报主体。
+2. **稳定台实例（`app_instance`）**：
+   - 必须以三元组 `(app_id, app_created_at, slug)` 唯一锚定自产台物理实例：对应 `apps.id`（`INTEGER PRIMARY KEY AUTOINCREMENT`）、`apps.created_at` 与 `apps.slug`（与现有 `server/src/download-tickets.ts` 及 `openDownloadTicket` 的防重建绑定保持一致）。
+   - **目标非许可不变式**：HTTP 路径参数 `:slug`（即 D1 的 `target.requestedSlug`）**只表示客户端请求的资源目标，绝不构成任何授权证据**。授权判定必须先由服务端把 `:slug` 解析为活跃的物理台实例（或在不泄露存在性的守卫路径下按 `(principal_id, active_app_id, active_app_created_at, slug, action)` 精确查验），未命中稳定实例绑定即拒绝。
+3. **具体读动作（`action`）**：
+   - 按 `server/src/routes/app-data.ts` 既有动作名精确枚举，互不隐含、互不连带：
+     - `app-data.list`：`GET /api/apps/:slug/data`（业务数据列表）
+     - `app-data.files`：`GET /api/apps/:slug/files`（附件元数据列表）
+     - `app-data.download`：`GET/HEAD /api/apps/:slug/files/:id`（浏览器附件原件下载）
+   - 发行动作（`app-read-ticket.issue`、`app-dl-ticket.issue`）单独列项，见 §10.2，不由上述读动作自动包含。
+   - 写与管理动作（`app-data.submit`、`app-data.upload`、`app-data.delete`、`app-data.file-note`、`app-data.file-delete`）与本契约隔离，不因读授权自动放开。
+4. **有效期与状态机（`validity`）**：
+   - 每条业务读授权必须携带明确的 UTC 到期时间 `expires_at`（必填，建议默认 ≤ 90 天、硬上限 180 天；不允许无期限的常规业务读授权）、`reason`（必填）、`created_by_principal`、`approved_by_principal`、`revoked_at`、`revoked_by_principal`、`revoke_reason`。
+   - 状态仅单向迁移：`draft → pending → active → revoked | expired`（`draft`/`pending` 可直接 `revoked`）；历史授权行只增状态与审计事件，**禁止原地删除或篡改主体/实例/动作/期限**。
+
+#### 10.1.2 发放、审批、撤回与审计责任矩阵
+
+`app-data` 在 `server/src/roles.ts` 中属于 `BUSINESS_DOMAINS`（业务域），严格遵守 [local-accounts.md](../local-accounts.md) 第 5 节的权限隔离边界：
+
+| 职责 | 允许执行者 | 强制约束 |
+|---|---|---|
+| **起草与提交（`draft` / `submit`）** | 属主（有效 `owner` 授予）、对应业务范围负责人（管理层或所属领域/部门负责人）、系统管理员（`admin` 授予，用于日常新人开通准备） | 除既有 `grants` 明确允许的窄例外外，禁止自授（`created_by_principal !== principal_id`）；起草/提交本身不生效 |
+| **放行生效（`approve` → `active`）** | **仅限业务侧放行人**：属主（有效 `owner` 授予）或持有对应范围业务拍板权的管理层/业务负责人 | **系统管理员（仅 `admin` 授予）严禁放行**任何自产台业务读授权；实行两人制（起草人/提交人不得自己放行，属主另有明确规则除外）；若目标主体的站内账号或外部身份绑定系系统管理员创建/7 天内重置密码/绑定，沿用 `credentials_set_by_system_admin` 拦截，放行须显式提交 `confirm_credentials: true` |
+| **撤回（`revoke`）与实例纪元作废（`bump read_epoch`）** | 属主、原放行人、对应业务范围负责人；安全应急场景下允许经登记的应急通道（完整管理员/本机 CLI）执行**只收紧**的撤回或纪元递增 | 撤回必填 `revoke_reason`；立即生效（§10.2.4）；应急通道只允许收紧（撤回/作废），不得绕过业务审批发放新读权 |
+| **审计查阅与复核** | 属主、授权审计/安全复核人、系统管理员（仅限不含业务正文的授权元信息与只增审计账本） | 审计记录只增不改，不含任何凭据原文、文件存储路径或业务记录内容 |
+
+**明确禁止自动赋权的来源**（以下任一项均**不得**自动推导出自产台业务读授权）：
+- 台的 `created_by`、发布者、上传人或版本提交者；
+- 系统管理员（仅持 `admin` 授予，不持业务读授予）；
+- 旧按台令牌 `X-App-Token`（`HMAC(slug)`）、旧登录门查看凭证 `wm_av`、提交人票据 `submitter_ticket`；
+- MCP 工具授权或连接器/席位工具清单（机器读走独立 MCP 契约，见 §10.3.1，不自动成为浏览器业务人读权）；
+- 市场卡片可见性、同源 `Origin`/`Referer`/`Host`、代理头或未声明例外的回环来源。
+
+#### 10.1.3 不确定状态失败关闭（Fail-Closed）规则
+
+以下任一状态无法由服务端明确确认时，**必须立即拒绝（fail-closed），绝不新增放行路径，绝不回落到旧能力或观测归属放行**：
+
+| 不确定场景 | 强制行为 | 外部表现与泄露防护 |
+|---|---|---|
+| 匿名请求或未携带可识别凭证 | 拒绝 | 固定拒绝码（未登录走登录门 `401 login_required`，读守卫阶段固定 `403 app_read_denied` / `401`，先于查台） |
+| 身份服务/登录源不可达（`IDENTITY_UNAVAILABLE`） | 拒绝，不降级放行 | 返回 `502 identity_unavailable`（与 `server/src/login-gate.ts` 一致），不签发任何票据 |
+| 登录成功但主体未对接（`held`）或主体已停用（`status !== 'active'`） | 拒绝 | 页面返回等待/受限页，API 返回固定拒绝码；立即拒绝其名下所有派生凭据 |
+| 目标 `:slug` 不存在、处于 `APP_DELETING`、或尚未完成发布/实例状态异常 | 拒绝 | 守卫先于对象存在性暴露：未获授权时一律返回与「无权」相同的固定拒绝响应，不泄露台或文件是否存在 |
+| 授权账本读失败、事务异常、实例记录缺失或字段损坏 | 拒绝 | 失败关闭（`503` / 拒绝），记录错误审计事件（无敏感内容），不回落为「放行」或「仅告警放行」 |
+| 请求出现多个同名凭据头、查询串夹带只认头的凭据、或凭据格式畸形 | 拒绝 | 直接拒（不挑第一个头、不做宽容解析） |
+
+#### 10.1.4 台删除与同名重建后的旧权限处理契约
+
+现行 `server/src/db.ts` 中 `apps.id` 为自增主键，`apps.created_at` 记录建台时刻；`server/src/index.ts` 的 `deleteAppCascade` 会先将 `apps.status` 置为 `APP_DELETING`，再级联删除卡片、版本、数据、附件与 `apps` 行。若之后以**同一个 `slug`** 重建新台，新台会获得全新的 `(new_app_id, new_created_at)`。契约固定以下四条刚性规则：
+
+1. **按实例自然隔离（零复活）**：所有授权校验与派生凭据校验均以 `(app_id, app_created_at, slug)` 三元组精确比对。同名新台的 `app_id` 与 `created_at` 与旧台不同，旧台的任何历史授权行与旧派生凭据在新台上**天然零命中，永久失效**，绝不允许仅凭 `slug` 相同而继承旧权限。
+2. **删台即级联撤销（删除前置事务）**：在 `deleteAppCascade` 将 `apps.status` 置为 `APP_DELETING` 的同一事务/前置步骤中，必须把绑定 `old_app_id` 的全部未终结授权（`draft`、`pending`、`active`）统一置为 `revoked`（`revoke_reason = 'app_deleted'`），并同步递增/作废该实例的 `read_epoch`，写入只增审计事件 `grant.cascade_revoke_app_delete`。
+3. **半删除重试期保持关闭**：若 `deleteAppCascade` 在远端（如 LayerFS）失败而保留 `apps.status === APP_DELETING` 等待重试，所有读接口、发行入口与既有派生凭据均视为实例不可用并**继续失败关闭**，不得恢复旧授权。
+4. **同名重建与备份恢复须重新审批**：同名重建的新台初始授权集为空（零读权）；即使将来引入从备份恢复旧台的运维流程，已撤销的旧授权也不得静默复活，必须经业务责任人显式重新起草与放行。
+
+---
+
+### 10.2 可读（`canRead`）与可发行（`canIssue`）分离及派生凭据契约
+
+#### 10.2.1 `canRead` 与 `canIssue` 决策分界与入口清单
+
+| 维度 | `canRead`（直接读取判定） | `canIssue`（受控派生凭据发行判定） |
+|---|---|---|
+| **回答的问题** | 该主体此刻能否执行目标台实例上的某个具体读动作 | 该主体此刻能否在受控入口为**自己**签发一张受限派生凭据（浏览器读票据或浏览器单文件下载票据） |
+| **决策来源** | 1. 服务端已验证且 `status='active'` 的规范主体 `user:<...>` + 活跃市场会话；<br>2. 命中绑定当前稳定台实例 `(app_id, app_created_at, slug)`、覆盖目标 `action`、状态为 `active` 且未过期的授权行；<br>3. 或 §10.3.4 明确列管的应急/兼容通道 | **必须同时满足两道独立条件（逻辑 AND）**：<br>1. **独立显式发行许可**：该主体持有覆盖对应发行动作（`app-read-ticket.issue` 或 `app-dl-ticket.issue`）且绑定同一稳定台实例的生效授权（或角色策略显式授予该发行动作）；<br>2. **实时底层读权成立**：对应底层 `canRead` 在发行这一刻为真，且只允许为**本人**签发不超出本人当前动作子集的凭据（禁止代他人发行） |
+| **适用入口** | - `GET /api/apps/:slug/data`（`app-data.list`）<br>- `GET /api/apps/:slug/files`（`app-data.files`）<br>- `GET/HEAD /api/apps/:slug/files/:id`（`app-data.download`） | **浏览器读票据发行点（仅当前活跃版本 `ver === active_version`）**：<br>- `GET /apps/<slug>/**/*.html`（`serveApp` → `serveAppHtml`）<br>- `GET /go/<id>/**` 映射至自产台（经 `portal` 调 `serveApp`）<br>- `GET /sop/<slug>/**/*.html` 子页（`sop-page.ts`，仅当该台启用自产台读面且满足 `canIssue`）<br>**浏览器下载票据发行点**：<br>- 已验权 `GET /api/apps/:slug/files` 为返回条目附带单文件短票（仅当主体同时满足 `canIssue(browser-dl)` 与 `app-data.download`）<br>- 显式换票端点（提案：`POST /api/apps/:slug/files/:id/browser-dl-ticket`，核同源/读票据 + 实时 `canIssue` + 文件归属） |
+| **明确不发行的入口** | — | - `serveApp` 的冷回读分支（LayerFS 冷版本返回原样文件，**不注入任何读票据**）<br>- 历史版本预览（`?version=N` 且 `N !== active_version`，沿用 `serveAppHtml` `current: false` 不出票纪律）<br>- 非 HTML 静态资源、SPA 回落页、未鉴权公开路由 |
+
+#### 10.2.2 禁止自动推导红线
+
+1. **读权不推发行权**：`canRead == true`（某次列表或下载成功）**绝不自动推出** `canIssue == true`；同理，能拿到页面 HTML 也不推出可读或可发行。
+2. **D1 归属记录不推任何权限**：`server/src/app-data-read-scope.ts` 产出的 `AppDataReadScope` 恒带 `attributionOnly: true`，只能用于观测和归属，**严禁**作为 `canRead` 或 `canIssue` 的输入凭证或放行依据。
+3. **其他用途能力一律不跨界推导发行权**：
+   - 旧 `X-App-Token`（`HMAC(slug)`，仅保留写面 CORS 用途）、旧无主体查看凭证 `wm_av`、提交人票据 `submitter_ticket`（仅记录提交人归属，见 `app-html.ts`）、个人令牌（`#1063`）、MCP 工具授权、仅系统管理员 `admin` 授予、管理口令，**均不得**自动推导 `canIssue`。
+   - **严禁**把管理口令、市场会话 Cookie（`SESSION_COOKIE`）或个人令牌注入 sandbox 页面 HTML。
+
+#### 10.2.3 派生凭据最小范围与结构约束
+
+浏览器侧派生凭据仅设两类，均使用独立密钥文件（与 `.wm-app-token.key`、`.wm-login-gate.key` 物理隔离，权限 `0600`）和独立版本前缀，**严格禁止跨类互认**：
+
+| 维度 | 浏览器读票据（`purpose = "browser-read"`） | 浏览器单文件下载票据（`purpose = "browser-dl"`） |
+|---|---|---|
+| **绑定对象** | 稳定台实例 `(app_id, app_created_at, slug)` | 稳定台实例 `(app_id, app_created_at, slug)` + 单个文件 `(file_id, file_sha256)` |
+| **绑定动作** | 精确动作子集（仅可含 `app-data.list` / `app-data.files`，**不得直接用于单文件下载**） | 仅限 `app-data.download`（`GET/HEAD /api/apps/:slug/files/:id`），**不得用于数据或文件列表** |
+| **绑定主体与源授权** | `sub`（规范主体 `user:<...>`）、`sid`（签发时的市场会话 ID）、`grant_id`（源授权行 ID）、`read_epoch`（实例纪元）、`ref`（非保密审计编号） | 同左，附加 `file_id` 与 `file_sha256` |
+| **有效期（TTL）** | 建议默认 15–30 分钟，硬上限 ≤ 60 分钟（不可配置超过上限） | 建议默认 2–5 分钟，硬上限 ≤ 10 分钟（不可配置超过上限） |
+| **续期规则** | **禁止拿旧票续期**；过期返回 `401 app_read_ticket_expired`，必须回到文档入口重新核验市场会话与实时授予 | **禁止拿旧票续期**；过期返回固定拒绝，必须经有效读态重新获取单文件下载票据 |
+| **传递通道** | 仅限请求头（不认查询串、URL userinfo 或请求体；同名头出现多个直接拒绝） | sandbox `<a>`/`<img>` 场景允许作为单文件 URL 查询参数（带 `Referrer-Policy: no-referrer` 与 `Cache-Control: no-store`，日志与 `endpoint-stats` 剥离查询串）；同源 SPA 优先走带头 `fetch` → Blob |
+
+#### 10.2.4 撤销、停用、对象变更生效时序与失败处理
+
+为弥补历史稿 §2.5「等 TTL 到期才失效」的窗口缺口并对齐 [local-accounts.md](../local-accounts.md)「停用后所有入口立即不认」，D2+ 的派生凭据**绝不采用纯无状态信任**：每次使用派生凭据访问列表、下载或换票时，服务端在完成验签、`purpose`、路由参数与 `exp` 校验后，**必须现查服务端状态**（主体、会话、源授权、台实例、文件）。
+
+| 变更事件 | 停止生效时机 | 服务端必检条件 |
+|---|---|---|
+| **授权撤销（`revoke`）或自然到期（`expires_at <= now`）** | **立即生效（下一次请求即拒，0 宽限窗）** | 按 `grant_id` 查授权行：非 `active` 或已过 `expires_at` 即拒；页面下次导航不再发行 |
+| **账号停用（`principals/disable`）、外部身份解绑、市场会话登出、改密/重置密码** | **立即生效（下一次请求即拒，0 宽限窗）** | 核 `principals.status === 'active'` 且 `sid` 对应市场会话未注销/未过期；任一不满足即拒 |
+| **实例纪元递增（`read_epoch + 1`）或读票据密钥轮换** | **立即生效（下一次请求即拒）** | `ticket.read_epoch !== current_read_epoch` 或验签失败即拒 |
+| **台删除（`APP_DELETING`）、同名重建或台下架/非活跃** | **立即生效（下一次请求即拒）** | `apps` 行不存在、状态为 `deleting`/不允许读，或 `(app_id, app_created_at)` 不匹配即拒 |
+| **附件软删（`deleted_at` 置位）、磁盘缺失或文件被替换** | **立即生效（下一次下载即拒）** | `fileById(fileId, slug)` 无结果、盘上文件缺失，或 `size`/`sha256`/`storage_path` 变化即拒 |
+
+**失败处理（全部遵循 fail-closed）**：
+- **发行时失败**：`serveAppHtml` / `/go` / `/sop` 在认人失败、授权查询抛错、实例不可确认或签名异常时，绝不降级签发旧免检读权，不注入读票据（`WM_APP_READ = false`），页面/接口按既有错误边界返回受限页或 `502`/`503` 并记失败审计。
+- **使用时校验失败**：列表或下载请求遇到身份/授权存储异常、验签错误、凭据损坏或多头冲突时，一律拒绝，不吞异常、不降级为 `warn-allow`，响应固定带 `Cache-Control: no-store` 且不泄露凭据原文、失败细因或对象存在性。
+
+---
+
+### 10.3 浏览器下载与机器下载分离、响应防护、一致性与兼容回退
+
+#### 10.3.1 浏览器下载与机器下载分离契约
+
+浏览器下载与机器下载是两条**完全独立的身份与凭据通道**，严禁互认身份、严禁凭据串用：
+
+| 维度 | 浏览器下载（人面） | 机器下载（MCP / Agent 面，`#1080` 既有契约延续） |
+|---|---|---|
+| **路由入口** | `GET/HEAD /api/apps/:slug/files/:id`（`server/src/routes/app-data.ts`） | 1. `GET /api/mcp-rest/apps/:slug/files/:id`（网关会话直下）<br>2. `GET /api/mcp-rest/downloads/:ticket`（短时下载票取件，`server/src/routes/mcp-rest.ts`） |
+| **身份来源** | 服务端已核验且 `active` 的规范人主体 `user:<...>`（市场会话 Cookie，或由其经 `canIssue` 派生并绑定 `sub`+`sid`+`grant_id` 的浏览器单文件下载票据） | MCP 网关已核验的活跃会话 `(sessionId, sessionName)`，且 `sessionOwnerEnabled(row.id) === true`；短票路径仅凭 `DownloadTickets` 32 字节随机票，由 `openDownloadTicket` 回核签发会话与责任人 |
+| **授权真源** | §10.1 自产台实例读授权（`action = 'app-data.download'`，绑定 `(app_id, app_created_at, slug)`） | MCP 会话的 `app_files_list@<slug>`（或经审定的显式单台工具作用域授权，见 `mcpToolAllowsApp`） |
+| **受检对象** | 稳定台实例 `(app_id, app_created_at, slug)` + 精确文件 `(file_id, slug, 未软删, 盘上存在, file_sha256)`；`HEAD`/Range/条件请求先过授权门 | `DownloadTickets` 绑定的 `(slug, appId, appCreatedAt, fileId, size, sha256, storagePath)` + 同步扣次（TTL 2 分钟、默认 1 次、上限 5 次；条件请求与 Range 均先核票再扣次） |
+| **互不接受清单** | **拒绝** MCP 会话 Bearer、拒绝 `/api/mcp-rest/downloads/:ticket` 机器票、拒绝个人令牌（`#1063`）、拒绝浏览器读票据（`purpose=browser-read`）直接下载 | **拒绝**浏览器市场会话 Cookie、拒绝 `wm_av`、拒绝浏览器读/下载票据、拒绝旧 `X-App-Token`、拒绝未授权跨台 `slug` |
+| **拒绝语义** | 授权门先于 `getApp`/查文件：无权固定 `403 app_read_denied`（无登录态走 `401`），过门后文件不在/跨台/软删统一 `404` | 短票任意失效（不存在/过期/用尽/会话吊销/责任人停用/授权收回/台重建/文件替换）先于 `If-None-Match` 统一返回固定 `404` 并 `drop()`；直下缺作用域返回 `403` |
+
+#### 10.3.2 必须保留的既有响应防护基线
+
+D2+ 任何实现不得弱化以下已合入 `main` 的响应安全头与行为回归基线：
+
+1. **列表面（`#1164`，`GET /api/apps/:slug/data`、`GET /api/apps/:slug/files`）**：
+   - 成功与拒绝响应均保留 `Cache-Control: no-store`；携带主体差异（如附带按人签发的单文件下载票据）时同时输出 `Vary: Cookie`（及对应凭据头）。
+2. **浏览器页面 HTML（`serveAppHtml` / `sop-page.ts`）**：
+   - 保留自产台 `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads`（严禁加 `allow-same-origin`）；
+   - 保留 `Cache-Control: private, no-store`（无主体票据时 `no-store`）、`Referrer-Policy: no-referrer`，带主体票据时 `Vary: Cookie`。
+3. **浏览器附件下载（`#956` / `#215`，`GET/HEAD /api/apps/:slug/files/:id`）**：
+   - `X-Content-Type-Options: nosniff`；
+   - `Cache-Control: no-store`、`Referrer-Policy: no-referrer`；
+   - `Content-Disposition` 沿用「白名单 MIME（`image/(png|jpeg|webp|gif)`、`application/pdf`、`text/(plain|csv|markdown)`）且非二进制容器扩展名（`.xlsx/.xls/.docx/.doc/.zip/.rar/.7z/.gz/.tar/.bz2/.xz`）才 `inline`，其余强制 `attachment`」，文件名统一 `filename*=UTF-8''<encoded>`；
+   - `Content-Security-Policy` 保留 `default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'`，除 `application/pdf` 且 `inline` 外一律带 `; sandbox`；
+   - 拒绝响应严禁携带文件名、大小、`ETag`、`Last-Modified`、`Content-Range` 或 `storage_path`。
+4. **机器附件下载（`#1080`，`server/src/routes/mcp-rest.ts` + `sendStoredFile`）**：
+   - 保留 `Referrer-Policy: no-referrer`、`Cache-Control: no-store`（短票 `noStore: true`）、`Content-Disposition: attachment; filename*=UTF-8''...`、`X-Content-Type-Options: nosniff`、`X-Content-SHA256`、`ETag`；
+   - 保留「先核票再处理 `If-None-Match` / `Range`」顺序（失效票不得回 `304`）。
+
+#### 10.3.3 页面入口、列表与下载跨入口一致性
+
+对同一规范主体 `user:<...>` 与同一稳定台实例 `(app_id, app_created_at, slug)`，**页面入口**（`/apps/<slug>/...`、`/go/<id>/...`、`/sop/<slug>/...`）、**数据列表**（`GET /api/apps/:slug/data`）、**文件列表**（`GET /api/apps/:slug/files`）与**浏览器下载**（`GET/HEAD /api/apps/:slug/files/:id`）必须遵循统一状态机：
+
+| 状态变化 | 页面入口（`/apps`、`/go`、`/sop`） | 数据列表 & 文件列表 | 浏览器单文件下载（含 `HEAD`/Range） | 机器下载（MCP） |
+|---|---|---|---|---|
+| **授予生效（`active`）** | 仅当同时满足 `canIssue` 时在下次文档导航注入受限读票据；仅授 `canRead` 不授 `canIssue` 时不注入票据 | 对应已授动作（`list` / `files`）立即返回 `200`；未授动作仍 `403` | 仅当授予含 `app-data.download` 时放行 `200`；列表带出的单文件短票与下载校验同一 `(app_id, app_created_at, file_id, file_sha256)` | 独立由 MCP `app_files_list@<slug>` 决定，不受浏览器授予连带放开 |
+| **撤回 / 到期 / 停用 / `read_epoch` 递增** | 下次打开/刷新不再签发任何票据（且因 `no-store` 不复用缓存页） | 已打开页面内存里的旧读票据在**下一次请求即 `403`/`401` 拒绝** | 旧下载链接/旧单文件短票在**下一次请求即拒绝**（含 `HEAD`/Range/条件请求），不回文件流与元信息 | 浏览器侧撤回不误伤无关 MCP 机器会话；若主体被停用且其为某 MCP 会话责任人，该机器会话下载亦随 `sessionOwnerEnabled` 立即失效 |
+| **台删除 / 同名重建** | 旧实例不可访问；新同名台初始无授权，不发旧票 | 旧实例授权与旧票对新台全部失效，返回拒绝 | 旧单文件短票与旧授权全部失效，返回拒绝 | 旧机器短票因 `appId`/`appCreatedAt` 失配统一 `404` 并 `drop()` |
+
+#### 10.3.4 兼容期与回退责任契约
+
+1. **模式开关与过渡阶段**：
+   - 保留既有 `WM_APP_DATA_READ=enforce|warn`（控制 D1 既有读守卫底线），D2 另设独立切换开关（提案：`WM_APP_READ_GRANTS_MODE=off|shadow|enforce`，默认 `off`）：
+     - `off`：维持 D1 现行行为，仅用于发布前合入结构与离线验收；
+     - `shadow`：并行计算新版 `canRead`/`canIssue` 并写入对比审计，**不改变外部放行结果**，用于上线前摸底受影响台与调用方；
+     - `enforce`：以 §10.1–§10.2 契约为唯一生效判定，旧 `X-App-Token` 仅保留写面 CORS（不再授读权），旧无主体 `wm_av` 退出浏览器读授权（或仅对经书面登记的过渡白名单在有限窗口内受控兼容）。
+2. **兼容期落日纪律**：
+   - `shadow` 或任何过渡白名单兼容窗必须登记**显式截止日期**（单次不超过 7 天）；到期未获属主书面续批即视为必须收口，**严禁把兼容放宽转为永久默认**。
+   - 切入 `enforce` 前，业务侧须在维护窗口完成真实授权名单播种（名单绝不进入公开仓库）并清零已知阻断项。
+3. **变更与回退责任矩阵**：
+   - **批准开启 `shadow`**：属主或经授权的发布负责人；
+   - **批准切入 `enforce` / 关闭旧 `X-App-Token` 与无主体 `wm_av` 读放行**：**仅属主**（高档身份与权限变更，须先通过非作者评审与 §10.5 合成验收）；
+   - **批准与执行紧急回退（`enforce → shadow/off`）**：属主，或紧急阻断时由指定值守发布负责人先行止血并在 24 小时内补属主书面确认与复盘；
+   - **回退触发条件**：已播种授权的合法业务页面出现大面积误拒阻断、身份/授权存储持续故障导致服务不可用、或发现跨台/越权放行缺陷。
+4. **回退操作底线（不可撤销的防护）**：
+   - 回退仅允许关闭 D2 逐台授权门切换开关并还原对应路由接线；
+   - **严禁在回退中取消或放宽既有底线防护**：`#386` 登录门、`#956` 下载响应安全头、`#1164` 列表 `no-store`、`#1172` 过期查看凭证拒绝、`#1080` 机器下载短票实时回核与 D1 只读归属分离均不得随回退失效；
+   - 若因越权或异常发行触发回退，必须同步轮换 D2 读票据密钥或递增受影响台 `read_epoch`，立刻作废窗口内已签发派生凭据，并写入 `rollback` 审计事件。
+
+---
+
+### 10.4 审计契约
+
+所有授权生命周期、受控发行、特权放行、拒绝、实例变更与模式切换均须写入**只增不改**的审计账本（授权生命周期复用/对齐 `grant_events` 语义，运行期发行与拒绝按有界策略落库或结构化审计日志）：
+
+1. **必记事件类型**：
+   - 授权生命周期：`grant.draft`、`grant.submit`、`grant.approve`、`grant.revoke`、`grant.expire`、`grant.cascade_revoke_app_delete`；
+   - 派生凭据生命周期：`ticket.issue`（仅记非保密 `ticket_ref`）、`ticket.issue_denied`、`epoch.bump`、`key.rotate`；
+   - 读取判定：`read.deny`（按主体的拒绝逐条记；匿名/伪造凭据拒绝采用类似 `server/src/index.ts` 中 `noteDownloadRejected()` 的**每分钟有界聚合**防日志放大）、`read.allow_privileged`（应急通道如管理口令/本机 CLI 读业务台数据必须逐次留痕）；
+   - 运营开关：`mode.change`、`rollback`。
+2. **必填审计字段**：
+   `event_id`、`occurred_at`（UTC ISO-8601）、`event_type`、`actor_principal`（规范 `user:<...>`，或显式标注 `cli` / `admin-token` / `mcp:<name>` / `unknown`）、`target_principal`（如适用）、`app_id`、`app_created_at`、`slug`、`file_id`（下载类适用）、`action`、`grant_id`、`ticket_ref`（仅非保密编号）、`decision`（`allow` / `deny` / `error`）、`reason_code`、`route`。
+3. **脱敏红线**：
+   - 严禁在审计表、应用日志、告警输出或 `endpoint-stats` 中出现任何票据原文、会话 Cookie、管理口令、`X-App-Token`、`wm_av` 原文、磁盘 `storage_path` 或业务数据正文。
+
+---
+
+### 10.5 D2+ 独立验收契约（隔离合成数据，不以 D1 单测替代）
+
+> **验收隔离声明**：已合入的 `scripts/app-data-read-scope-unit.mjs`（D1）仅验证只读内部适配层与旧守卫的行为等价、调用顺序及 `attributionOnly: true`，**绝不作为 D2+ 授权发放、发行门、撤回失效或下载一致性的验收替代**。D2+ 须交付独立的新增合成验收套件，全部用例先红后绿并交非作者评审复核。
+
+1. **隔离合成夹具**：
+   - 独立临时 `DATA_DIR` 与临时 SQLite 库，随机回环端口，**零真实业务数据、零生产配置、零真实人员或密钥**。
+   - 合成主体：启用普通员工 `user:alice`（获台 A 授权）、启用普通员工 `user:bob`（无授权）、停用主体 `user:carol`、待核准未对接账号 `user:pending`、仅持 `admin` 授予的系统管理员 `user:sysadmin`、属主 `user:owner`、匿名请求方。
+   - 合成对象：稳定台实例 A（`app_id=1`）、台 B（`app_id=2`）、台 A 删除后同名重建的新实例 A'（`app_id=3`, 新 `created_at`）；合成数据行与附件（正常 PNG、PDF、伪 MIME 的 `.xlsx`、软删附件、盘上缺失附件、属于台 B 的附件）。
+   - 独立合成 MCP 会话：`mcp:reader-a`（仅授 `app_files_list@app-a`）、`mcp:other`（无台 A 授权）。
+2. **必测验收分组**：
+   - **G1 授权发放与责任边界**：系统管理员尝试自行放行业务读授予被拒（403）；自授与同人起草+放行被拒；系统管理员设密账号缺 `confirm_credentials: true` 返回 409；无 `expires_at` 或通配主体 `*` 被拒；属主/业务负责人放行后生效并写入 `grant_events`。
+   - **G2 允许 / 拒绝 / 未知 / 故障（Fail-Closed）**：`alice` 在台 A 允许、台 B 拒绝；`bob`/匿名/`pending`/`sysadmin` 均拒绝；旧 `X-App-Token` 与 `attributionOnly` 记录不放行；身份源不可达返回 `502`、授权读异常 fail-closed；未授权访问不存在的 slug/file 与存在对象的拒绝响应逐字节一致（防存在性探测）。
+   - **G3 `canRead` 与 `canIssue` 分离**：仅授 `canRead`（无 `canIssue`）时列表/下载按动作成立，但打开 `/apps/app-a/` 不签发读票据；`browser-read` 票据打下载路由被拒、`browser-dl` 票据打列表或其他 `file_id` 被拒；冷回读与 `?version=N` 历史版本不发行票据；过期票据返回明确过期错误且无自续期接口。
+   - **G4 撤回、停用与台重建即时失效**：撤销 `alice` 授权后，其已持有且未过期的读票据与下载票据在**下一次请求即拒**；停用 `alice` 或登出其会话后**下一次请求即拒**；删除台 A 并同名重建 A' 后，旧授权行均标记 `revoked`（`app_deleted`），旧授权与旧票据打 A' 全部拒绝；附件软删或替换后旧下载票据立即拒绝。
+   - **G5 浏览器与机器下载分离及响应防护回归**：浏览器 Cookie/读票/下载票打 `/api/mcp-rest/downloads/:ticket` 或 `/api/mcp-rest/apps/...` 全部被拒；MCP Bearer 与机器短票打浏览器 `/api/apps/:slug/files/:id` 全部被拒；逐项核对列表 `no-store`、HTML `sandbox`+`no-store`+`no-referrer`、浏览器下载 `nosniff`+`no-store`+`no-referrer`+`CSP`（含 PDF inline 例外与 `.xlsx` 强制 `attachment`）及机器下载失效短票带 `If-None-Match` 仍回 `404`（非 `304`）。
+   - **G6 跨入口一致性与审计脱敏**：授予与撤回前后，连续核对 `/apps`、`/go`、`/sop` 页面入口 + `GET data` + `GET files` + `GET/HEAD files/:id` 四面一致；核对所有生命周期与拒绝事件落账完整，且审计表与日志零凭据原文、零 `storage_path`、零业务正文泄露。
+
+---
+
+### 10.6 未验证项与实施前置门
+
+- **本轮未验证**：本 PR 仅补齐文档契约，未改动任何运行时源码，未执行 D2+ 运行时验收，未核验任何现役部署实例、生产开关状态或真实业务授权名单。
+- **待裁定参数（实施前由非作者静态设计评审与属主确认）**：
+  1. 物理存储选型：在现有 `grants` 表引入实例锚定列（`app_id` / `app_created_at`），还是新建 `app_instance_read_grants` 表并复用 `GrantService` 同一状态机与触发器；
+  2. 默认 TTL 数值确认：浏览器读票据（建议 15–30 分钟、上限 60 分钟）与浏览器单文件下载票据（建议 2–5 分钟、上限 10 分钟）；
+  3. `shadow` 摸底窗与 `enforce` 切换窗口排期（含过渡白名单是否允许及最长天数）。
+- **分片实施建议（待本契约审定后再拆 PR）**：D2a（授权表、状态机、删台级联撤销与只增审计，开关默认 `off`）→ D2b（受控 `canIssue` 发行门、派生凭据与即时回核、`shadow` 比对）→ D2c（页面/列表/下载跨入口接管、独立合成验收套件与 `enforce` 切换）。
