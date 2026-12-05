@@ -97,55 +97,211 @@ export function scanRoutes(src) {
   return out;
 }
 
-/** 仅认可从 BUILT_IN_ROUTE_MANIFEST 纯派生（直引 / .filter / .slice / 三元二选一或空数组 []）的标识符集合。
- *  禁止数组字面量、展开运算符（...）或 .concat(...) 混入清单外路由。 */
-function collectManifestDerivedVars(src) {
-  const vars = new Set(['BUILT_IN_ROUTE_MANIFEST']);
-  const isDerivedExpr = (expr) => {
-    const trimmed = expr.trim();
-    if (trimmed === '[]') return true;
-    // 含展开或 concat 一律不视为纯派生
-    if (/\.\.\.|\.\s*concat\s*\(/.test(trimmed)) return false;
-    // 允许顶层三元：cond ? branchA : branchB（两端都须纯派生）
-    const q = trimmed.indexOf('?');
-    if (q > 0) {
-      const rest = trimmed.slice(q + 1);
-      const colon = rest.lastIndexOf(':');
-      if (colon > 0) {
-        return isDerivedExpr(rest.slice(0, colon)) && isDerivedExpr(rest.slice(colon + 1));
+/** 用空格遮蔽注释（保留字符串字面量、换行和全部字符下标），让扫描位置与原源码下标严格 1:1 对齐。 */
+function maskComments(src) {
+  const n = src.length;
+  const out = src.split('');
+  let i = 0;
+  while (i < n) {
+    const c = src[i];
+    if (c === '"' || c === "'" || c === '\x60') {
+      const q = c;
+      i++;
+      while (i < n && src[i] !== q) {
+        if (src[i] === '\\') i++;
+        i++;
       }
+      if (i < n) i++;
+      continue;
     }
-    const m = /^([A-Za-z_$][\w$]*)\s*(?:\.(?:filter|slice)\s*\([\s\S]*\))?$/.exec(trimmed);
-    return Boolean(m && vars.has(m[1]));
-  };
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const m of src.matchAll(/\bconst\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*([^;\n]+);/g)) {
-      const [, name, rhs] = m;
-      if (!vars.has(name) && isDerivedExpr(rhs)) {
-        vars.add(name);
-        changed = true;
+    if (c === '/' && src[i + 1] === '/') {
+      while (i < n && src[i] !== '\n') { out[i] = ' '; i++; }
+      continue;
+    }
+    if (c === '/' && src[i + 1] === '*') {
+      out[i] = ' '; out[i + 1] = ' '; i += 2;
+      while (i < n && !(src[i] === '*' && src[i + 1] === '/')) {
+        if (src[i] !== '\n') out[i] = ' ';
+        i++;
       }
+      if (i + 1 < n) { out[i] = ' '; out[i + 1] = ' '; i += 2; }
+      continue;
     }
+    i++;
   }
-  return vars;
+  return out.join('');
 }
 
-/** 验证某处 `<Route path={entry.path} .../>` 的直接 `.map((entry) => ...)` 接收者确为清单纯派生变量。 */
+/** 从 start（指向 '('）读取严格括号配平的参数串，跳过字符串字面量，返回右括号后一个下标；不配平返回 -1。 */
+function readBalancedParens(src, start) {
+  if (src[start] !== '(') return -1;
+  const n = src.length;
+  let i = start;
+  let depth = 0;
+  while (i < n) {
+    const c = src[i];
+    if (c === '"' || c === "'" || c === '\x60') {
+      const q = c;
+      i++;
+      while (i < n && src[i] !== q) {
+        if (src[i] === '\\') i++;
+        i++;
+      }
+      if (i >= n) return -1;
+      i++;
+      continue;
+    }
+    if (c === '(') depth++;
+    else if (c === ')') {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+    i++;
+  }
+  return -1;
+}
+
+/** 固定钉死的清单派生常量定义（逐字归一化比对，杜绝正则贪婪吞掉 .map/.concat 或新造变量混入私货）。 */
+const PINNED_MANIFEST_BINDINGS = new Map([
+  ['FRAMELESS_USE_ROUTES', "BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'frameless-use' && !entry.fallback)"],
+  ['SHELL_ROUTES', "BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'shell' && !entry.fallback)"],
+  ['LIFECYCLE_ROUTE_INDEX', "SHELL_ROUTES.findIndex((entry) => entry.pluginId === 'wm.page.lifecycle')"],
+  ['SHELL_ROUTES_BEFORE_EXT', 'LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(0, LIFECYCLE_ROUTE_INDEX + 1) : SHELL_ROUTES'],
+  ['SHELL_ROUTES_AFTER_EXT', 'LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(LIFECYCLE_ROUTE_INDEX + 1) : []'],
+]);
+
+const PINNED_RENDER_BINDINGS = new Set([
+  'BUILT_IN_ROUTE_MANIFEST',
+  'FRAMELESS_USE_ROUTES',
+  'SHELL_ROUTES_BEFORE_EXT',
+  'SHELL_ROUTES_AFTER_EXT',
+]);
+
+/** 检查标识名是否在源码中被参数遮蔽（箭头函数、普通函数、catch 参数列表）。 */
+function isShadowedInParams(masked, name) {
+  const identRe = new RegExp(`\\b${name}\\b`);
+  if (new RegExp(`\\b${name}\\s*=>`).test(masked)) return true;
+  const n = masked.length;
+  for (let i = 0; i < n; i++) {
+    const c = masked[i];
+    if (c === '"' || c === "'" || c === '\x60') {
+      const q = c;
+      i++;
+      while (i < n && masked[i] !== q) { if (masked[i] === '\\') i++; i++; }
+      continue;
+    }
+    if (c !== '(') continue;
+    const end = readBalancedParens(masked, i);
+    if (end < 0) continue;
+    const inside = masked.slice(i + 1, end - 1);
+    if (!identRe.test(inside)) continue;
+    const before = masked.slice(Math.max(0, i - 64), i);
+    const after = masked.slice(end, Math.min(n, end + 80));
+    const isArrowParams = /^\s*(?::[^=>{;\n]+)?=>/.test(after);
+    const isFnOrCatchParams = /\b(?:function(?:\s+[A-Za-z_$][\w$]*)?|catch)\s*$/.test(before);
+    if (isArrowParams || isFnOrCatchParams) return true;
+  }
+  return false;
+}
+
+/** 检查标识名是否被非法重声明、解构绑定或原地修改。 */
+function isMutatedOrRedeclared(masked, name, allowSingleConst) {
+  if (new RegExp(`\\b(?:let|var|function|class)\\s+${name}\\b`).test(masked)) return true;
+  if (new RegExp(`\\b(?:const|let|var)\\s*(?:\\{[^}]*\\b${name}\\b[^}]*\\}|\\[[^\\]]*\\b${name}\\b[^\\]]*\\])\\s*=`).test(masked)) return true;
+  if (new RegExp(`\\b${name}\\s*(?:\\.\\s*(?:push|unshift|splice|fill|copyWithin)\\s*\\(|\\[[^\\]]*\\]\\s*=)`).test(masked)) return true;
+  if (new RegExp(`(?<!const\\s+)(?<!let\\s+)(?<!var\\s+)\\b${name}\\s*=(?!=)`).test(masked)) return true;
+  if (!allowSingleConst && new RegExp(`\\bconst\\s+${name}\\b`).test(masked)) return true;
+  return false;
+}
+
+/** 验证 BUILT_IN_ROUTE_MANIFEST 与钉死派生常量的逐字定义、无遮蔽、无篡改，返回可信渲染标识集合。 */
+function collectManifestDerivedVars(src) {
+  const masked = maskComments(src);
+  const importedManifest = /\bimport\s*\{[^}]*\bBUILT_IN_ROUTE_MANIFEST\b[^}]*\}\s*from\s*['"]\.\/cordis-shell\/route-manifest['"]/.test(masked);
+  if (!importedManifest) return new Set();
+  if (isShadowedInParams(masked, 'BUILT_IN_ROUTE_MANIFEST') || isMutatedOrRedeclared(masked, 'BUILT_IN_ROUTE_MANIFEST', false)) {
+    return new Set();
+  }
+
+  const verified = new Set(['BUILT_IN_ROUTE_MANIFEST']);
+  for (const [name, canonicalRhs] of PINNED_MANIFEST_BINDINGS) {
+    if (isShadowedInParams(masked, name) || isMutatedOrRedeclared(masked, name, true)) continue;
+    const decls = [...masked.matchAll(new RegExp(`\\bconst\\s+${name}\\b(?:\\s*:[^=;\n]+)?\\s*=\\s*([^;\n]+);`, 'g'))];
+    if (decls.length !== 1) continue;
+    const normalizedRhs = decls[0][1].replace(/\s+/g, ' ').trim();
+    if (normalizedRhs === canonicalRhs) verified.add(name);
+  }
+  // SHELL_ROUTES_BEFORE_EXT / SHELL_ROUTES_AFTER_EXT 依赖 SHELL_ROUTES 与 LIFECYCLE_ROUTE_INDEX 均未篡改
+  if (!verified.has('SHELL_ROUTES') || !verified.has('LIFECYCLE_ROUTE_INDEX')) {
+    verified.delete('SHELL_ROUTES_BEFORE_EXT');
+    verified.delete('SHELL_ROUTES_AFTER_EXT');
+  }
+  return verified;
+}
+
+/** 从 routeAt 向前按引号与花括号配平找到直接包裹该 `<Route .../>` 的 JSX 表达式容器 `{` 下标；找不到返回 -1。 */
+function findEnclosingJsxBrace(masked, routeAt) {
+  let i = routeAt - 1;
+  let braceDepth = 0;
+  while (i >= 0) {
+    const c = masked[i];
+    if (c === '"' || c === "'" || c === '\x60') {
+      const q = c;
+      i--;
+      while (i >= 0) {
+        if (masked[i] === q) {
+          let slashes = 0;
+          let k = i - 1;
+          while (k >= 0 && masked[k] === '\\') { slashes++; k--; }
+          if (slashes % 2 === 0) break;
+        }
+        i--;
+      }
+      i--;
+      continue;
+    }
+    if (c === '}') braceDepth++;
+    else if (c === '{') {
+      if (braceDepth === 0) return i;
+      braceDepth--;
+    }
+    i--;
+  }
+  return -1;
+}
+
+/** 验证某处 `<Route path={entry.path} .../>` 位于直接 `{ <可信钉死标识>[.filter(...)|.slice(...)]*.map((entry) => (<Route ...)) }` 渲染点内。
+ *  使用逐字符配平括号解析，绝不靠贪婪正则吞掉 .map(...) 等链式改写，也拒绝 IIFE/参数遮蔽。 */
 function isManifestBackedEntrySite(src, routeAt, manifestVars) {
-  const lookbackStart = Math.max(0, routeAt - 320);
-  const before = src.slice(lookbackStart, routeAt);
-  const mapMatches = [...before.matchAll(/\.map\s*\(\s*\(?\s*entry\b[^)]*\)?\s*=>/g)];
-  if (!mapMatches.length) return false;
-  const lastMap = mapMatches[mapMatches.length - 1];
-  const exprBeforeMap = before.slice(0, lastMap.index);
-  // 取最近一层 JSX `{` 或行首之后的接收者表达式
-  const braceIdx = Math.max(exprBeforeMap.lastIndexOf('{'), exprBeforeMap.lastIndexOf('\n'));
-  const receiver = exprBeforeMap.slice(braceIdx + 1).trim();
-  if (!receiver || receiver.includes('[') || receiver.includes('...') || /\.\s*concat\s*\(/.test(receiver)) return false;
-  const m = /^([A-Za-z_$][\w$]*)(?:\s*\.(?:filter|slice)\s*\([\s\S]*\))*$/.exec(receiver);
-  return Boolean(m && manifestVars.has(m[1]));
+  const masked = maskComments(src);
+  const openBrace = findEnclosingJsxBrace(masked, routeAt);
+  if (openBrace < 0) return false;
+  const prefix = masked.slice(openBrace + 1, routeAt).trim();
+  const n = prefix.length;
+  let pos = 0;
+  const skipWs = () => { while (pos < n && /\s/.test(prefix[pos])) pos++; };
+
+  const idMatch = /^([A-Za-z_$][\w$]*)/.exec(prefix);
+  if (!idMatch) return false;
+  const rootIdent = idMatch[1];
+  if (!PINNED_RENDER_BINDINGS.has(rootIdent) || !manifestVars.has(rootIdent)) return false;
+  pos += rootIdent.length;
+
+  // 允许 0 个或多个严格配平的 .filter(...) / .slice(...)
+  while (true) {
+    skipWs();
+    const chainMatch = /^\.\s*(filter|slice)\s*(?=\()/.exec(prefix.slice(pos));
+    if (!chainMatch) break;
+    pos += chainMatch[0].length;
+    const afterArgs = readBalancedParens(prefix, pos);
+    if (afterArgs < 0) return false;
+    pos = afterArgs;
+  }
+
+  // 下一步必须紧接 .map((entry) => ( 且直抵 <Route，禁止中间插任何 .map() / 包装函数
+  skipWs();
+  const mapHead = /^\.\s*map\s*\(\s*(?:\(\s*entry(?:\s*:[^)]+)?\s*\)|entry)\s*=>\s*\(?\s*$/.exec(prefix.slice(pos));
+  return Boolean(mapHead);
 }
 
 function hasProblems(p) { return Object.values(p).some((v) => v.length); }
@@ -218,10 +374,17 @@ const SELF_TEST_SRC = [
 const SELF_TEST_BASELINE = { routes: [{ route: '/' }, { route: '/items/:id' }, { route: '/vault' }, { route: '*' }], dynamic: [{ expr: 'route.path' }] };
 
 const SELF_TEST_MANIFEST_SRC = [
-  'const routes = BUILT_IN_ROUTE_MANIFEST;',
+  "import { BUILT_IN_ROUTE_MANIFEST } from './cordis-shell/route-manifest';",
+  "const FRAMELESS_USE_ROUTES = BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'frameless-use' && !entry.fallback);",
+  "const SHELL_ROUTES = BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'shell' && !entry.fallback);",
+  "const LIFECYCLE_ROUTE_INDEX = SHELL_ROUTES.findIndex((entry) => entry.pluginId === 'wm.page.lifecycle');",
+  'const SHELL_ROUTES_BEFORE_EXT = LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(0, LIFECYCLE_ROUTE_INDEX + 1) : SHELL_ROUTES;',
+  'const SHELL_ROUTES_AFTER_EXT = LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(LIFECYCLE_ROUTE_INDEX + 1) : [];',
   '<Routes>',
-  '  {routes.map((entry) => <Route key={entry.pluginId} path={entry.path} element={render(entry.pluginId)} />)}',
+  '  {FRAMELESS_USE_ROUTES.map((entry) => <Route key={entry.pluginId} path={entry.path} element={render(entry.pluginId)} />)}',
+  '  {SHELL_ROUTES_BEFORE_EXT.map((entry) => <Route key={entry.pluginId} path={entry.path} element={render(entry.pluginId)} />)}',
   '  {extensionRoutes.map((route) => <Route key={route.key} path={route.path} element={route.element} />)}',
+  '  {SHELL_ROUTES_AFTER_EXT.filter((entry) => !entry.devOnly || BenchBlocksDemo !== null).map((entry) => <Route key={entry.pluginId} path={entry.path} element={render(entry.pluginId)} />)}',
   '  <Route path="*" element={<Navigate to="/" replace />} />',
   '</Routes>',
 ].join('\n');
@@ -273,7 +436,12 @@ export function guardSelfTest() {
     ['App.tsx 未登记动态表达式', SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '<Route path={mysteryPath} element={null} />\n  <Route path="*"'), SELF_TEST_MANIFEST, '没登记的动态路由'],
     ['另一数组字面量借用 entry.path 绕过清单', SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '{[{ path: "/sneaky" }].map((entry) => <Route key="s" path={entry.path} element={null} />)}\n  <Route path="*"'), SELF_TEST_MANIFEST, '没登记的动态路由'],
     ['非清单派生变量数组借用 entry.path 绕过清单', 'const rogue = [{ path: "/sneaky" }];\n' + SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '{rogue.map((entry) => <Route key="s" path={entry.path} element={null} />)}\n  <Route path="*"'), SELF_TEST_MANIFEST, '没登记的动态路由'],
-    ['展开数组混入私货借用 entry.path 绕过清单', SELF_TEST_MANIFEST_SRC.replace('const routes = BUILT_IN_ROUTE_MANIFEST;', 'const routes = BUILT_IN_ROUTE_MANIFEST;\nconst mixed = [...routes, { path: "/sneaky" }];').replace('<Route path="*"', '{mixed.map((entry) => <Route key="s" path={entry.path} element={null} />)}\n  <Route path="*"'), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['展开数组混入私货借用 entry.path 绕过清单', SELF_TEST_MANIFEST_SRC.replace('<Routes>', 'const mixed = [...SHELL_ROUTES_BEFORE_EXT, { path: "/sneaky" }];\n<Routes>').replace('<Route path="*"', '{mixed.map((entry) => <Route key="s" path={entry.path} element={null} />)}\n  <Route path="*"'), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['B1: .filter(...) 后链式 .map(...) 伪造路由数组再借用 entry.path', SELF_TEST_MANIFEST_SRC.replace('<Routes>', "const SNEAKY = BUILT_IN_ROUTE_MANIFEST.filter(() => true).map(() => ({ pluginId: 'x', path: '/sneaky', layout: 'shell' }));\n<Routes>").replace('<Route path="*"', '{SNEAKY.map((entry) => <Route key="s" path={entry.path} element={null} />)}\n  <Route path="*"'), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['B1-inline: 渲染点内联 .filter(...).map(...).map(entry => <Route path={entry.path} />)', SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', "{BUILT_IN_ROUTE_MANIFEST.filter(() => true).map(() => ({ pluginId: 'x', path: '/sneaky', layout: 'shell' })).map((entry) => <Route key=\"s\" path={entry.path} element={null} />)}\n  <Route path=\"*\""), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['B2: 箭头函数同名参数遮蔽 BUILT_IN_ROUTE_MANIFEST 绕过守卫', SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', "{((BUILT_IN_ROUTE_MANIFEST) =>\n    BUILT_IN_ROUTE_MANIFEST.map((entry) => <Route key=\"s\" path={entry.path} element={null} />))([{ path: '/sneaky' }])}\n  <Route path=\"*\""), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['B2-pinned: 箭头函数同名参数遮蔽 SHELL_ROUTES_BEFORE_EXT 绕过守卫', SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', "{((SHELL_ROUTES_BEFORE_EXT) =>\n    SHELL_ROUTES_BEFORE_EXT.map((entry) => <Route key=\"s\" path={entry.path} element={null} />))([{ path: '/sneaky' }])}\n  <Route path=\"*\""), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['篡改钉死常量定义混入私货', SELF_TEST_MANIFEST_SRC.replace("const SHELL_ROUTES_AFTER_EXT = LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(LIFECYCLE_ROUTE_INDEX + 1) : [];", "const SHELL_ROUTES_AFTER_EXT = [...SHELL_ROUTES, { pluginId: 'x', path: '/sneaky', layout: 'shell' }];"), SELF_TEST_MANIFEST, '没登记的动态路由'],
     ['清空清单试图把全部页面藏进动态来源', SELF_TEST_MANIFEST_SRC, [{ pluginId: 'wm.page.fallback', path: '*', layout: 'shell', fallback: true }], '基线里多'],
   ];
   const errs = [];

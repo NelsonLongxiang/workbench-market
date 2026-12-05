@@ -292,6 +292,47 @@ ok(
   JSON.stringify(unlistedChunkReport),
 );
 
+const emptyLoadedDigestGate = createCandidateShellActivationGate(expectedManifest, matchingActual, {
+  'index.html': '',
+  'assets/index.js': '   ',
+});
+ok(
+  '隔离验收 3c-3（loadedAssetDigests 值全为空串/空白）：status=unverified、empty-loaded-asset-digest、禁止启用',
+  emptyLoadedDigestGate.report.status === 'unverified'
+    && emptyLoadedDigestGate.report.allowCandidateShell === false
+    && emptyLoadedDigestGate.report.reasons.includes('empty-loaded-asset-digest:index.html')
+    && emptyLoadedDigestGate.report.reasons.includes('empty-loaded-asset-digest:assets/index.js')
+    && emptyLoadedDigestGate.tryActivate(() => {}) === false,
+  JSON.stringify(emptyLoadedDigestGate.report),
+);
+
+const missingManifestDigestsReport = evaluateClientCordisCompatibility(expectedManifest, {
+  ...matchingActual,
+  assetDigests: undefined,
+}, matchingDigests);
+ok(
+  '隔离验收 3c-4（actual.assetDigests 缺席）：status=unverified、missing-manifest-asset-digests、禁止启用',
+  missingManifestDigestsReport.status === 'unverified'
+    && missingManifestDigestsReport.allowCandidateShell === false
+    && missingManifestDigestsReport.reasons.includes('missing-manifest-asset-digests'),
+  JSON.stringify(missingManifestDigestsReport),
+);
+
+const dupPkgExpectedReport = evaluateClientCordisCompatibility({
+  ...expectedManifest,
+  packages: [
+    ...expectedManifest.packages,
+    { ...expectedManifest.packages[0] },
+  ],
+}, matchingActual, matchingDigests);
+ok(
+  '隔离验收 3a-4（expected.packages 含重复包名）：status=fail、duplicate-expected-package、禁止启用',
+  dupPkgExpectedReport.status === 'fail'
+    && dupPkgExpectedReport.allowCandidateShell === false
+    && dupPkgExpectedReport.reasons.includes(`duplicate-expected-package:${expectedManifest.packages[0].name}`),
+  JSON.stringify(dupPkgExpectedReport),
+);
+
 // 确认自检报告不含 URL、凭据或本机绝对路径
 const serialized = JSON.stringify([
   gatePass.report,
@@ -300,11 +341,14 @@ const serialized = JSON.stringify([
   missingDigestsGate.report,
   emptyPackagesReport,
   dupPkgActualReport,
+  dupPkgExpectedReport,
   dupInstanceReport,
   zeroInstanceReport,
   artifactMismatchReport,
   mixedChunkReport,
   unlistedChunkReport,
+  emptyLoadedDigestGate.report,
+  missingManifestDigestsReport,
 ]);
 ok(
   '自检报告只含包/构建标识与原因，不泄露 URL、凭据或绝对路径',
