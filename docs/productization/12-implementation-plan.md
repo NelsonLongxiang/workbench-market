@@ -13,10 +13,21 @@
 #### 第十七次（进行中）
 
 - **公开改动**（见[提交 `23521166`](https://github.com/NelsonLongxiang/workbench-market/commit/2352116643165da2f817b211a2b84813e5e540a9)）：报告清单按状态分组、审阅看板支持拖拽与自定义状态（[PR #1214](https://github.com/NelsonLongxiang/workbench-market/pull/1214)）；报告详情的论断按类别分组、组内按序号排列（[PR #1207](https://github.com/NelsonLongxiang/workbench-market/pull/1207)）；台上 MCP 申请列表支持刷新与失败重试（[PR #1217](https://github.com/NelsonLongxiang/workbench-market/pull/1217)）。
+- **目标**（据执行票 `d1e5b175` 的阶段回执）：候选头 [`23521166`](https://github.com/NelsonLongxiang/workbench-market/commit/2352116643165da2f817b211a2b84813e5e540a9)（tree `a9718720`）；.88 隔离快测 fast 52/52，类型检查与语法检查均 rc0。
+- **参与**：执行票 `d1e5b175`；发布由统筹牵头，独立复核另席（具体席位本稿未核）。
+- **上线状态**：未上线。首停、冷备与全宿主写者核空尚未取得回执；现役 Workbench `3c471064`／镜像 `77ca52e7` 仍在运行、启动时间未变。
+- **结果**：留待部署判词与独立复核判词回执后补；本稿不预写结果。
 
-#### 第十六次
+#### 第十六次（2026-12-02 已上线）
 
-- **公开代码出处**：[提交 `b25ac373`](https://github.com/NelsonLongxiang/workbench-market/commit/b25ac373e952586907b3e6555726b056aab5da8a)（视图查询支持条件度量与分段）。此处只记录代码出处，不据此确认上线。
+- **公开代码出处**：[提交 `b25ac373`](https://github.com/NelsonLongxiang/workbench-market/commit/b25ac373e952586907b3e6555726b056aab5da8a)（视图查询支持条件度量与分段）。本条只记录代码出处，不据此确认上线。
+- **上线**（据执行票 `eaadd254` 与两次只读地面真值）：镜像 `77ca52e7`（sha256:77ca52e7b02a…，1.76GB，18:51:13Z 构建，tag `yuanguang/workbench-market:lcos` 自 `d7ba9174` 重指）实装为新容器 `3c471064`，StartedAt 18:56:58Z、healthy、workbench-lifecycle 已加载、6 路由（5 GET + 1 POST）、health/ready 200 且 LayerFS healthy；首停 T0=18:53:35Z，T0→启动 203 秒、整窗闭环 252 秒。停后内存 5.57GB 过门、三源 lsof 写者静默、6/6 sudo；冷备三卷 22 个 SQLite 全 ok。旧容器 `da40da7f`（旧镜像 `d7ba9174`）改名 `16th-old` 停态保留作回退 R，旧镜像按 ID 保留；LC/WEB 复服 running。
+- **独立复核**（`94eb` 判词，复核席 `593729a1`，非执行席，2026-12-03 02:14Z 只读）：PASS。FULL-SHA256SUMS 26 件中 25 件核同，唯一不符是清单把自身记成空文件哈希（自引用笔误），两份子清单全 OK；现役 `3c471064`/`77ca52e7` Restart 0 healthy，`16th-old` exited(0) 未动，旧镜像与三卷冷备在位。
+- **限定与未证**：候选头 `b25ac373`/tree `06d34f82` 无法从镜像标签直接证实，依赖构建回执（未证）；认证三接口与依赖空态 NOT_RUN（统筹已接受）。复核结论只覆盖上述范围。
+- **这次学到的**：
+  - 镜像标签不能直接证明候选头与树，判词要写明「依赖构建回执」，不能凭标签认定同一个提交。
+  - 清单把自身算进哈希会天然不符（自引用），复核要区分这类笔误与真差异。
+  - 外部读回的 uptime 可能是切换前旧容器的快照；判断现役以切换后的只读地面真值为准。
 
 #### 第十四次（2026-11-27 已上线）
 
