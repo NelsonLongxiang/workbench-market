@@ -102,9 +102,14 @@ try {
   check(two?.detail?.ready === true && show(two.detail.attachments) === show({ count: 1, names: ['对账单.pdf'] }), 'detail：附件数和文件名（不给内容）；必填都填了 ready:true', show(two?.detail));
 
   // ---------- 去重 ----------
-  const taskIds = att.filter((x) => x.source === 'tasks').map((x) => x.source_id);
+  const taskItems = att.filter((x) => x.source === 'tasks');
+  const taskIds = taskItems.map((x) => x.source_id);
   const inbox = ((await call('GET', '/api/tasks', ADMIN)).body?.tasks ?? []).map((x) => x.id);
   check(!taskIds.includes(`market:run-${S.r1}`) && inbox.includes(`market:run-${S.r1}`), '看得到 sop-runs 的人：统一待办里的同一条不再列；/api/tasks 本身照旧列着', show({ taskIds, inbox }));
+  const ownTask = taskItems.find((x) => x.source_id === `market:run-${S.own}`);
+  const ownDbUpdated = q('SELECT updated_at FROM sop_runs WHERE id = ?', S.own)[0]?.updated_at;
+  check(Boolean(ownTask && ownTask.kind === 'sop-run' && ownTask.title.includes('进行中（未指派）') && ownTask.since && ownTask.since === String(ownDbUpdated)),
+    '#1087：未指派进行中 SOP run 在 /api/attention 带真实 updated_at 作为 since，供前端折叠超过 7 天的陈旧条目', show({ ownTask, ownDbUpdated }));
 
   // ---------- 员工 ----------
   {

@@ -257,16 +257,27 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
         const accept = sopRunAcceptance && await sopRunAcceptance.allowed(req)
           ? new Set((sop().runsDispatched() as { id: number }[]).map((r) => `market:run-${r.id}`)) : new Set<string>();
         // #1157：统一待办可读不等于待属主决策；普通 ygl 任务没有待决人契约，默认不投关注。/api/tasks 本身不变。
-        return payload.tasks
+        const runIdOf = (id: string) => { const m = /^market:run-([1-9]\d{0,15})$/.exec(id); return m ? Number(m[1]) : null; };
+        const filtered = payload.tasks
           .filter((t) => t.source !== 'ygl-trees')
           .filter((t) => t.status !== 'done' && !TASKS_DEDUPED_PREFIXES.some((p) => t.id.startsWith(p)))
           .filter((t) => { const n = taskIdOf(t.id); return n === null || !withItems.has(n); })
-          .filter((t) => !accept.has(t.id))
-          .map((t) => item({
-            source: 'tasks', source_id: t.id, category: 'review', title: t.title, waiting_for: t.source,
-            since: '', answers: [], link: t.link ?? null, object: t.project ?? '', // 统一待办的信封没有「什么时候开始」；统一待办页已退役（#664），没给链接的就不给
-            kind: taskKind(t),
-          }));
+          .filter((t) => !accept.has(t.id));
+        const runIds = filtered.map((t) => runIdOf(t.id)).filter((n): n is number => n !== null);
+        // #1087 第四项：为进行中的 SOP run 补齐真实更新时间（since），供首页与关注页折叠超过 7 天的未指派陈旧运行；/api/tasks 本身不变
+        const runSince = new Map<string, string>();
+        if (runIds.length > 0) {
+          for (const r of sop().runsRunning(runIds) as { id: number; updated_at?: string | null }[]) {
+            if (typeof r.updated_at === 'string' && r.updated_at.trim()) {
+              runSince.set(`market:run-${r.id}`, r.updated_at.trim());
+            }
+          }
+        }
+        return filtered.map((t) => item({
+          source: 'tasks', source_id: t.id, category: 'review', title: t.title, waiting_for: t.source,
+          since: runSince.get(t.id) ?? '', answers: [], link: t.link ?? null, object: t.project ?? '', // 非 SOP run 的统一待办信封无开始时间；统一待办页已退役（#664），没给链接的就不给
+          kind: taskKind(t),
+        }));
       },
     }),
     provide({

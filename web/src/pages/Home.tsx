@@ -13,7 +13,7 @@ import { adminActive, subscribeAdminToken } from '../admin-token';
 import { ATTENTION_CHANGED, getAttention, getAuthMe } from '../api';
 import { LifecycleStatus, useLifecycleData } from '../components/LifecycleStatus';
 import { readHomepageLines } from '../lifecycle-view';
-import { SEAT_ASKS_MORE, answerChoices, groupCards, stuckTotal, type AttentionItem } from '../attention-view';
+import { SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, groupCards, splitElsewhereStale, stuckTotal, type AttentionItem } from '../attention-view';
 import { buildRows, splitRows, daysLabel, filterAttention, greeting, stageColumns, summaryLine, decideLine, downLine, DECIDE_DOWN, toggleFocus, type Focus } from '../home-view';
 
 export default function Home() {
@@ -57,8 +57,10 @@ export default function Home() {
   const visibleFocus = current ? focus : null;
   // 总结句按全部条目算（不随点格筛选变）：能当场办的才算「等你拍板」
   const all = groupCards(attention, (x) => answerChoices(admin, x));
+  const allElsewhere = splitElsewhereStale(all.elsewhere);
   const cards = filterAttention(attention, visibleFocus);
   const { now, proxy, stuck, elsewhere } = groupCards(cards, (x) => answerChoices(admin, x));
+  const { active: activeElsewhere, stale: staleElsewhere } = splitElsewhereStale(elsewhere);
   const stuckN = stuckTotal(stuckCount, all.stuck.length);
   const card = (a: AttentionItem) => <DecisionCard key={`${a.source}:${a.source_id}`} item={a} admin={admin} onDone={() => undefined} />;
   const focusRow = visibleFocus ? rows.find((r) => r.id === visibleFocus.object) : null;
@@ -68,7 +70,7 @@ export default function Home() {
     <div className="wm-home">
       <h1 className="wm-home-hi" data-testid="home-greeting">{greeting(new Date().getHours(), name)}</h1>
       <Typography.Paragraph type="secondary" className="wm-home-sum" data-testid="home-summary" aria-busy={!attLoaded}>
-        {!attLoaded ? null : attDown ? downLine(current ? rows : null) : current ? summaryLine(rows, all.now.length, all.elsewhere.length, all.proxy.length, stuckN) : decideLine(all.now.length, all.elsewhere.length, false, all.proxy.length, stuckN)}
+        {!attLoaded ? null : attDown ? downLine(current ? rows : null) : current ? summaryLine(rows, all.now.length, allElsewhere.active.length, all.proxy.length, stuckN, allElsewhere.stale.length) : decideLine(all.now.length, allElsewhere.active.length, false, all.proxy.length, stuckN, allElsewhere.stale.length)}
       </Typography.Paragraph>
       {attLoaded && !attDown && more && <Typography.Paragraph type="secondary" className="wm-caption" data-testid="home-more">{SEAT_ASKS_MORE}</Typography.Paragraph>}
 
@@ -126,10 +128,14 @@ export default function Home() {
             <div className="wm-sub-h">停太久的<span className="wm-sec-n">{stuck.length}</span></div>
             <div className="wm-decisions" data-testid="decisions-stuck">{stuck.map(card)}</div>
           </>}
-          {elsewhere.length > 0 && <>
-            <div className="wm-sub-h">要到别处处理的<span className="wm-sec-n">{elsewhere.length}</span></div>
-            <div className="wm-decisions" data-testid="decisions-elsewhere">{elsewhere.map(card)}</div>
+          {activeElsewhere.length > 0 && <>
+            <div className="wm-sub-h">要到别处处理的<span className="wm-sec-n">{activeElsewhere.length}</span></div>
+            <div className="wm-decisions" data-testid="decisions-elsewhere">{activeElsewhere.map(card)}</div>
           </>}
+          {staleElsewhere.length > 0 && <details className="wm-ended" data-testid="decisions-elsewhere-stale">
+            <summary>陈旧（未指派 SOP 运行，超过 {STALE_UNASSIGNED_SOP_DAYS} 天） {staleElsewhere.length} 件</summary>
+            <div className="wm-decisions">{staleElsewhere.map(card)}</div>
+          </details>}
         </>}
     </div>
     <ArrangeDrawer open={arrange} onClose={() => setArrange(false)} preset={focus ? { object: focus.object, phase: focus.stage } : undefined}
