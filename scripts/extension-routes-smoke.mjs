@@ -12,7 +12,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -151,14 +151,21 @@ try {
       if (!r.failed) await r.stop();
     }
     check(pathClash.every((x) => x.ok), '扩展名和核心路径的首段重名（api、design、go、前端页面 tasks、退役的页面 overview、只在核心路由栈里的 a2a，自动收集）：拒绝启动，不让扩展抢走核心的路由', show(pathClash.filter((x) => !x.ok)));
-    // 前端页面的首段清单和 web/src/App.tsx 对得上
+    // 前端页面的首段清单和纯数据路由清单（web/src/cordis-shell/route-manifest.ts）及 web/src/App.tsx 硬编码路由都对得上
     const app = readFileSync(join(ROOT, 'web', 'src', 'App.tsx'), 'utf8');
-    const pages = [...new Set([...app.matchAll(/<Route path="\/([a-z0-9-]+)/g)].map((m) => m[1]))].sort();
+    const appPages = [...app.matchAll(/<Route path="\/([a-z0-9-]+)/g)].map((m) => m[1]);
+    const manifestPath = join(ROOT, 'web', 'src', 'cordis-shell', 'route-manifest.ts');
+    let manifestPages = [];
+    if (existsSync(manifestPath)) {
+      const mod = await import(pathToFileURL(manifestPath).href);
+      manifestPages = typeof mod.manifestPageSegments === 'function' ? mod.manifestPageSegments() : [];
+    }
+    const pages = [...new Set([...manifestPages, ...appPages])].sort();
     const extSrc = readFileSync(join(ROOT, 'server', 'src', 'extensions.ts'), 'utf8');
     const listOf = (name) => JSON.parse(new RegExp(`${name}: readonly string\\[\\] = (\\[[^\\]]*\\])`).exec(extSrc)?.[1].replace(/\/\/[^\n]*/g, '').replace(/,\s*\]/, ']').replace(/'/g, '"') ?? '[]').sort();
     const listed = listOf('SPA_PAGE_SEGMENTS');
     const retired = listOf('RETIRED_PAGE_SEGMENTS');
-    check(JSON.stringify(pages) === JSON.stringify(listed), '扩展名的保留名单里的前端页面首段和 web/src/App.tsx 一致（页面加了、名单没跟上就红）', show({ pages, listed }));
+    check(JSON.stringify(pages) === JSON.stringify(listed), '扩展名的保留名单里的前端页面首段和路由清单/App.tsx 一致（页面加了、名单没跟上就红）', show({ pages, listed }));
     check(retired.every((s) => !pages.includes(s)) && !retired.some((s) => listed.includes(s)), '退役的页面首段（页面删了、路径照样保留）不在现有页面里、也不和现有页面那份重复：保留 = 页面 ∪ 退役', show({ pages, retired }));
     // 删掉过的页面首段不能悄悄丢出保留集：丢了，扩展就能占用旧书签的地址。以后再删页面，把它加进这张表
     const MUST_RETIRE = ['overview', 'tasks', 'reviews', 'skills', 'owner-pending']; // owner-pending：#1094 待属主看板退役
