@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * #1093 回归测试：
  *   1. planOwnerRedundantMemberClosure / closeOwnerRedundantMembers / rollbackOwnerRedundantMembers：

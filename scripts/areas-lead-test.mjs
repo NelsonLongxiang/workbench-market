@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 领域负责人的服务层守护（docs/domains-step1.md 第二节第 1 小节，用例 28、29b；第 1 步 PR2b）。不起服务，只用临时数据目录。
  *

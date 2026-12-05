@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 站内账号的核准、管理员建账号只新建人，不接到已有的人身上（docs/local-accounts.md）。
  * 隔离实例（NODE_ENV=test），注册、登录都走浏览器的真实路径；合成的人：olga 持 owner（完整管理员）、sam 持 admin（系统管理员）。

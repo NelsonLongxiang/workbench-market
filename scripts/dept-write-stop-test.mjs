@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 旧部门接口停写（docs/domains-step1.md 第六节、用例 17；统筹 11-20 对 dept-lead 提议的裁定）。隔离实例（NODE_ENV=test，假的登录提供方）。
  * 部门、成员、提议、旧授予一律直接写库造（停写以后接口造不出来）：部门 sales、ops、legacy；领域 sales（pending-lead）、ops（撤了）；legacy 没迁。

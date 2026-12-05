@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 判定切换开关（WM_JUDGMENT_ENFORCE，阶段六 6d 第 0 步）的对抗组。真实的 server/src/index.ts，身份来源是假提供方，
  * 只在 127.0.0.1 上，不访问任何外部系统。

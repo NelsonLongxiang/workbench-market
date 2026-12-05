@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 部门读写接口的对抗组（安全面）。真实的 server/src/index.ts，身份来源是假提供方（identity-fake-provider.mjs），
  * 只在 127.0.0.1 上，不访问任何外部系统。

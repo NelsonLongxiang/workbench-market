@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 任务带领域（领域第 2 步 4a，docs/domains-step1.md 第三节第 1 小节、第七节第 1 条）：建事项时显式选领域。隔离实例（NODE_ENV=test，假的登录提供方）。
  * 合成的人：alpha 持 area:sales 的领域成员；beta 只持停写前的 dept:sales 部门成员；no-flag 是管理层；strasse 只有范围「全部」的普通员工。

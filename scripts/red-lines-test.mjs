@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 红线清单（server/src/red-lines.ts）的核对：每一条红线都要有对抗例盯着。
  *   · 标识唯一、写法对；标题、说明不空；
@@ -12,6 +13,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { suiteOf, suitesRunIn } from './ci-suite.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const { RED_LINES } = await import(pathToFileURL(join(ROOT, 'server/src/red-lines.ts')).href);
@@ -30,7 +32,8 @@ const noTest = [], notInCi = [], noMarker = [], noCode = [];
 for (const r of RED_LINES) {
   const p = join(ROOT, r.test);
   if (!existsSync(p)) { noTest.push(r.id); continue; }
-  if (!ci.includes(`node ${r.test}`)) notInCi.push(`${r.id}（${r.test}）`);
+  // 直接写在 ci.yml 里，或开头写了 // ci-suite: <名> 而 ci.yml 跑了这个套件，都算接进了 CI
+  if (!ci.includes(`node ${r.test}`) && !suitesRunIn(ci).has(suiteOf(readFileSync(p, 'utf8')))) notInCi.push(`${r.id}（${r.test}）`);
   if (!readFileSync(p, 'utf8').includes(`[red-line:${r.id}]`)) noMarker.push(`${r.id}（${r.test}）`);
   for (const f of r.enforced_in.split('、')) if (!existsSync(join(ROOT, f.trim()))) noCode.push(`${r.id}：${f}`);
 }

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 身份契约的单测：身份服务对提供方的回答怎么收，认出来的人怎么对到主体上。进程内，不开数据库，不起服务，不访问任何外部系统。
  * 登录提供方换成假的，主体目录用内存版（都在 scripts/identity-fake-provider.mjs）。

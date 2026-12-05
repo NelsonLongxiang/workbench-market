@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 数据视图的台改按领域判（docs/domains-step1.md 第 1 步 PR3b）。隔离实例（NODE_ENV=test，WM_BENCH_VIEWS=on，假的登录提供方）。
  * 合成的人：alpha 管理层（登记、绑台）；beta 是 sales 的领域成员（area:sales）；strasse 是 sales 的领域负责人；no-flag 只有旧的部门范围授予（dept:ops、dept:legacy）。

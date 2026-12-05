@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 一次登录持续保持（server/src/session-policy.ts、services/login-session.ts 的 renewSession）：起隔离实例（NODE_ENV=test，只开站内账号），
  * 走浏览器的真实登录路径，拿到 wm_session 之后在库里把时间往回拨，模拟「过了几天」。

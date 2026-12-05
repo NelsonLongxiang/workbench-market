@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * Odoo 下线预检（scripts/ops/odoo-offboard-preflight.mjs）：用真实建表建一个合成库，核三项判定、确认人数的开关、只读。
  *

@@ -53,7 +53,7 @@
 | 会往外发的周期任务或发送 | 发之前先问 `outboundOff()`（`server/src/outbound-gate.ts`），关着就整轮跳过、不记失败，并在 `scripts/outbound-off-test.mjs` 里加一个触发点 | 只靠底层的闸：发送会被当成失败，按退避重试、最后判死 |
 | 认人 | 经身份服务：`server/src/identity.ts` 的 `identity()`、`loginRelay()` | 引用 `server/src/login-providers/` 里面的文件 |
 | 缓存认人的结果 | 用 `identity().cachedResolver()`：缓存的只有登录提供方的回答，主体停没停用每次现查 | 自己把 `resolveViewer()` 的结果存起来（停用和恢复就不是立即生效了） |
-| 测试脚本 | 接进 CI；确实进不了的，在 `tech-route.json` 的 `tests` 里写明理由 | 写了不跑 |
+| 测试脚本 | 接进 CI；确实进不了的，在 `tech-route.json` 的 `tests` 里写明理由。身份套件（ci.yml 的 identity-seam）按脚本开头的 `// ci-suite: identity` 自动收集，新增身份测试只写这一行、不改 ci.yml | 写了不跑 |
 | 测试里起隔离实例 | `NODE_ENV=test`，起不来时用 `scripts/lib/self-probe-env.mjs` 的 `instanceStartError` 打标、`startWithEnvironmentRetry` 有限次重试环境问题；并行起实例要限并发 | 把自检超时当成被测行为失败；开满核数并行起实例 |
 | 测试脚本读写库 | 经统一入口（还没有：暂时照旧直接开库，但新脚本尽量经接口造数据、核对结果，确需开库的在 PR 里说明） | 不说明就新增直接开库的脚本 |
 | 运行时依赖 | 先登记进 `tech-route.json` 的 `deps` | 顺手加 |

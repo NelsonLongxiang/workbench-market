@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 系统管理员的边界（docs/local-accounts.md 第 5 节）：只持 admin 授予的人管系统、看不到业务，系统面上也不能借道拿到业务。
  * 隔离实例（NODE_ENV=test），站内账号走浏览器的真实路径；合成的人：olga 持 owner（完整管理员）、sam 持 admin（系统管理员）、

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * 账号密码登录的限额（对抗组，docs/local-accounts.md 第 8 节）：算哈希之前先占名额、表单 state 一次性、来源识别不认直连的转发头。
  *

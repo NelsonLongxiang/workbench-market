@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// ci-suite: identity
 /**
  * Odoo 下线后的旧环境变量（server/src/retired-env.ts）：还设着时启动只告警、忽略，不拒绝启动。隔离实例（NODE_ENV=test）起两次：
  *   一、一个都没设：没有任何「已下线」告警
