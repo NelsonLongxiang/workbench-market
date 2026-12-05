@@ -89,7 +89,16 @@ const badLayout = validateRouteManifest([
 ok('清单拒绝错配的布局归属', !badLayout.ok && badLayout.invalidLayouts.length === 2);
 
 // 2. semver / peer 范围边界核对
-ok('~4.1.0 接受 4.1.0 与 4.1.9，拒绝 4.0.5 与 4.2.0', satisfiesCordisPeer('4.1.0', '~4.1.0') && satisfiesCordisPeer('4.1.9', '~4.1.0') && !satisfiesCordisPeer('4.0.5', '~4.1.0') && !satisfiesCordisPeer('4.2.0', '~4.1.0'));
+ok(
+  '~4.1.0 与 ~4.1.3 严格校验补丁号下界（~4.1.3 接受 4.1.3/4.1.4，拒绝 4.1.0/4.0.5/4.2.0）',
+  satisfiesCordisPeer('4.1.0', '~4.1.0')
+    && satisfiesCordisPeer('4.1.9', '~4.1.0')
+    && !satisfiesCordisPeer('4.0.5', '~4.1.0')
+    && !satisfiesCordisPeer('4.2.0', '~4.1.0')
+    && !satisfiesCordisPeer('4.1.0', '~4.1.3')
+    && satisfiesCordisPeer('4.1.3', '~4.1.3')
+    && satisfiesCordisPeer('4.1.4', '~4.1.3'),
+);
 ok('^4.1.0 接受 4.2.0，拒绝 4.0.5 与 5.0.0', satisfiesCordisPeer('4.2.0', '^4.1.0') && !satisfiesCordisPeer('4.0.5', '^4.1.0') && !satisfiesCordisPeer('5.0.0', '^4.1.0'));
 ok('非法版本或范围表达式一律失败关闭', !satisfiesCordisPeer('latest', '~4.1.0') && !satisfiesCordisPeer('4.1.0', '*'));
 
@@ -106,6 +115,12 @@ const expectedManifest = {
   ],
 };
 
+const matchingDigests = {
+  'index.html': 'sha256:aaa111',
+  'assets/index.js': 'sha256:bbb222',
+  'assets/index.css': 'sha256:ccc333',
+};
+
 const matchingActual = {
   schemaVersion: 1,
   resolvedCordisVersion: '4.1.0',
@@ -116,19 +131,11 @@ const matchingActual = {
     { name: '@deepseek-ai/dsh-client-ui-renderer', version: '0.2.2-rc.5', cordisPeer: '~4.1.0' },
     { name: '@deepseek-ai/dsh-client-store', version: '0.2.2-rc.5', cordisPeer: '~4.1.0' },
   ],
-  assetDigests: {
-    'index.html': 'sha256:aaa111',
-    'assets/index.js': 'sha256:bbb222',
-    'assets/index.css': 'sha256:ccc333',
-  },
+  assetDigests: matchingDigests,
 };
 
 // 3a. 版本匹配：自检通过后候选仅启用一次，支持释放再挂与异常回滚
-const gatePass = createCandidateShellActivationGate(expectedManifest, matchingActual, {
-  'index.html': 'sha256:aaa111',
-  'assets/index.js': 'sha256:bbb222',
-  'assets/index.css': 'sha256:ccc333',
-});
+const gatePass = createCandidateShellActivationGate(expectedManifest, matchingActual, matchingDigests);
 let activateCalls = 0;
 let releaseCalls = 0;
 const firstAct = gatePass.tryActivate(() => { activateCalls += 1; });
@@ -148,7 +155,7 @@ ok(
 );
 
 // 激活抛错时必须先调用 rollback 撤销半套外壳
-const gateThrow = createCandidateShellActivationGate(expectedManifest, matchingActual);
+const gateThrow = createCandidateShellActivationGate(expectedManifest, matchingActual, matchingDigests);
 let rolledBack = false;
 let threw = false;
 try {
@@ -160,7 +167,7 @@ ok('激活中途失败时立即回滚且不留在激活态', threw && rolledBack
 
 // 3b. 版本不匹配（4.0.5 vs 审定 4.1.0 / peer ~4.1.0）
 const mismatchActual = { ...matchingActual, resolvedCordisVersion: '4.0.5' };
-const gateMismatch = createCandidateShellActivationGate(expectedManifest, mismatchActual);
+const gateMismatch = createCandidateShellActivationGate(expectedManifest, mismatchActual, matchingDigests);
 let mismatchActivated = false;
 const mismatchRes = gateMismatch.tryActivate(() => { mismatchActivated = true; });
 ok(
@@ -174,11 +181,11 @@ ok(
   JSON.stringify(gateMismatch.report),
 );
 
-// 3c. 不可核 / 重复实例 / 资产摘要不符（新旧 chunk 混装）
+// 3c. 不可核 / 缺摘要 / 空清单 / 同名重包 / 0 实例 / 重复实例 / artifactId 不符 / 未登记 chunk / 摘要不符
 const unverifiedReport = evaluateClientCordisCompatibility(expectedManifest, {
   ...matchingActual,
   resolvedCordisVersion: null,
-});
+}, matchingDigests);
 ok(
   '隔离验收 3a（缺实际版本证据）：status=unverified、不记 pass、禁止启用',
   unverifiedReport.status === 'unverified'
@@ -187,16 +194,78 @@ ok(
   JSON.stringify(unverifiedReport),
 );
 
+const missingDigestsGate = createCandidateShellActivationGate(expectedManifest, { ...matchingActual, assetDigests: undefined });
+ok(
+  '隔离验收 3a-2（省略 loadedAssetDigests 缺摘要证据）：status=unverified、禁止启用',
+  missingDigestsGate.report.status === 'unverified'
+    && missingDigestsGate.report.allowCandidateShell === false
+    && missingDigestsGate.report.reasons.includes('missing-loaded-asset-digests')
+    && missingDigestsGate.tryActivate(() => {}) === false,
+  JSON.stringify(missingDigestsGate.report),
+);
+
+const emptyPackagesReport = evaluateClientCordisCompatibility(
+  { ...expectedManifest, packages: [] },
+  { ...matchingActual, packages: [] },
+  matchingDigests,
+);
+ok(
+  '隔离验收 3a-3（期望清单 packages 为空）：status=unverified、missing-or-invalid-expected-manifest、禁止启用',
+  emptyPackagesReport.status === 'unverified'
+    && emptyPackagesReport.allowCandidateShell === false
+    && emptyPackagesReport.reasons.includes('missing-or-invalid-expected-manifest'),
+  JSON.stringify(emptyPackagesReport),
+);
+
+const dupPkgActualReport = evaluateClientCordisCompatibility(expectedManifest, {
+  ...matchingActual,
+  packages: [
+    { name: '@deepseek-ai/dsh-client-ui-slots', version: '9.9.9', cordisPeer: '~4.1.0' },
+    ...matchingActual.packages,
+  ],
+}, matchingDigests);
+ok(
+  '隔离验收 3a-4（actual.packages 同名包重复出现）：status=fail、绝不后写覆盖、禁止启用',
+  dupPkgActualReport.status === 'fail'
+    && dupPkgActualReport.allowCandidateShell === false
+    && dupPkgActualReport.reasons.includes('duplicate-actual-package:@deepseek-ai/dsh-client-ui-slots'),
+  JSON.stringify(dupPkgActualReport),
+);
+
 const dupInstanceReport = evaluateClientCordisCompatibility(expectedManifest, {
   ...matchingActual,
   cordisInstanceCount: 2,
-});
+}, matchingDigests);
 ok(
-  '隔离验收 3b（重复 Cordis 实例）：status=fail、禁止启用',
+  '隔离验收 3b（重复 Cordis 实例=2）：status=fail、禁止启用',
   dupInstanceReport.status === 'fail'
     && dupInstanceReport.allowCandidateShell === false
     && dupInstanceReport.reasons.includes('invalid-cordis-instance-count:2'),
   JSON.stringify(dupInstanceReport),
+);
+
+const zeroInstanceReport = evaluateClientCordisCompatibility(expectedManifest, {
+  ...matchingActual,
+  cordisInstanceCount: 0,
+}, matchingDigests);
+ok(
+  '隔离验收 3b-2（Cordis 实例数=0）：status=fail、禁止启用',
+  zeroInstanceReport.status === 'fail'
+    && zeroInstanceReport.allowCandidateShell === false
+    && zeroInstanceReport.reasons.includes('invalid-cordis-instance-count:0'),
+  JSON.stringify(zeroInstanceReport),
+);
+
+const artifactMismatchReport = evaluateClientCordisCompatibility(expectedManifest, {
+  ...matchingActual,
+  artifactId: 'web-build-stale-999',
+}, matchingDigests);
+ok(
+  '隔离验收 3b-3（artifactId 不一致）：status=fail、禁止启用',
+  artifactMismatchReport.status === 'fail'
+    && artifactMismatchReport.allowCandidateShell === false
+    && artifactMismatchReport.reasons.includes('artifact-id-mismatch:expected=web-build-synthetic-001,actual=web-build-stale-999'),
+  JSON.stringify(artifactMismatchReport),
 );
 
 const mixedChunkReport = evaluateClientCordisCompatibility(expectedManifest, matchingActual, {
@@ -211,8 +280,32 @@ ok(
   JSON.stringify(mixedChunkReport),
 );
 
+const unlistedChunkReport = evaluateClientCordisCompatibility(expectedManifest, matchingActual, {
+  ...matchingDigests,
+  'assets/legacy-extra.js': 'sha256:zzz999',
+});
+ok(
+  '隔离验收 3c-2（已加载但不在清单内的额外 chunk）：status=fail、unlisted-loaded-asset、禁止启用',
+  unlistedChunkReport.status === 'fail'
+    && unlistedChunkReport.allowCandidateShell === false
+    && unlistedChunkReport.reasons.includes('unlisted-loaded-asset:assets/legacy-extra.js'),
+  JSON.stringify(unlistedChunkReport),
+);
+
 // 确认自检报告不含 URL、凭据或本机绝对路径
-const serialized = JSON.stringify([gatePass.report, gateMismatch.report, unverifiedReport, dupInstanceReport, mixedChunkReport]);
+const serialized = JSON.stringify([
+  gatePass.report,
+  gateMismatch.report,
+  unverifiedReport,
+  missingDigestsGate.report,
+  emptyPackagesReport,
+  dupPkgActualReport,
+  dupInstanceReport,
+  zeroInstanceReport,
+  artifactMismatchReport,
+  mixedChunkReport,
+  unlistedChunkReport,
+]);
 ok(
   '自检报告只含包/构建标识与原因，不泄露 URL、凭据或绝对路径',
   !/https?:\/\/|\/Users\/|C:\\|token=/i.test(serialized),

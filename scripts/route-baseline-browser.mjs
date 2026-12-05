@@ -76,9 +76,9 @@ export function routeTagAttrs(src, at) {
   }
 }
 
-/** App.tsx 里每个 <Route 自己的 path：literal 字面量、dynamic 表达式、unknown 认不出（失败关闭） */
+/** App.tsx 里每个 <Route 自己的 path：literal 字面量、dynamic 表达式、dynamicSites 含源码偏移、unknown 认不出（失败关闭） */
 export function scanRoutes(src) {
-  const out = { literal: [], dynamic: [], unknown: [] };
+  const out = { literal: [], dynamic: [], dynamicSites: [], unknown: [] };
   if (/\buseRoutes\s*\(|\bcreate\w*Router\s*\(/.test(src)) out.unknown.push('对象路由（useRoutes / createBrowserRouter）');
   for (const m of src.matchAll(/<Route(?=[\s/>])/g)) {
     const where = src.slice(m.index, m.index + 60).replace(/\s+/g, ' ');
@@ -89,9 +89,63 @@ export function scanRoutes(src) {
     if (p.kind === 'string') { out.literal.push(p.text); continue; }
     const lit = /^(?:"([^"\\]*)"|'([^'\\]*)'|\x60([^\x60$\\]*)\x60)$/.exec(p.text);
     if (lit) out.literal.push(lit[1] ?? lit[2] ?? lit[3]);
-    else out.dynamic.push(p.text);
+    else {
+      out.dynamic.push(p.text);
+      out.dynamicSites.push({ expr: p.text, at: m.index });
+    }
   }
   return out;
+}
+
+/** 仅认可从 BUILT_IN_ROUTE_MANIFEST 纯派生（直引 / .filter / .slice / 三元二选一或空数组 []）的标识符集合。
+ *  禁止数组字面量、展开运算符（...）或 .concat(...) 混入清单外路由。 */
+function collectManifestDerivedVars(src) {
+  const vars = new Set(['BUILT_IN_ROUTE_MANIFEST']);
+  const isDerivedExpr = (expr) => {
+    const trimmed = expr.trim();
+    if (trimmed === '[]') return true;
+    // 含展开或 concat 一律不视为纯派生
+    if (/\.\.\.|\.\s*concat\s*\(/.test(trimmed)) return false;
+    // 允许顶层三元：cond ? branchA : branchB（两端都须纯派生）
+    const q = trimmed.indexOf('?');
+    if (q > 0) {
+      const rest = trimmed.slice(q + 1);
+      const colon = rest.lastIndexOf(':');
+      if (colon > 0) {
+        return isDerivedExpr(rest.slice(0, colon)) && isDerivedExpr(rest.slice(colon + 1));
+      }
+    }
+    const m = /^([A-Za-z_$][\w$]*)\s*(?:\.(?:filter|slice)\s*\([\s\S]*\))?$/.exec(trimmed);
+    return Boolean(m && vars.has(m[1]));
+  };
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const m of src.matchAll(/\bconst\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*([^;\n]+);/g)) {
+      const [, name, rhs] = m;
+      if (!vars.has(name) && isDerivedExpr(rhs)) {
+        vars.add(name);
+        changed = true;
+      }
+    }
+  }
+  return vars;
+}
+
+/** 验证某处 `<Route path={entry.path} .../>` 的直接 `.map((entry) => ...)` 接收者确为清单纯派生变量。 */
+function isManifestBackedEntrySite(src, routeAt, manifestVars) {
+  const lookbackStart = Math.max(0, routeAt - 320);
+  const before = src.slice(lookbackStart, routeAt);
+  const mapMatches = [...before.matchAll(/\.map\s*\(\s*\(?\s*entry\b[^)]*\)?\s*=>/g)];
+  if (!mapMatches.length) return false;
+  const lastMap = mapMatches[mapMatches.length - 1];
+  const exprBeforeMap = before.slice(0, lastMap.index);
+  // 取最近一层 JSX `{` 或行首之后的接收者表达式
+  const braceIdx = Math.max(exprBeforeMap.lastIndexOf('{'), exprBeforeMap.lastIndexOf('\n'));
+  const receiver = exprBeforeMap.slice(braceIdx + 1).trim();
+  if (!receiver || receiver.includes('[') || receiver.includes('...') || /\.\s*concat\s*\(/.test(receiver)) return false;
+  const m = /^([A-Za-z_$][\w$]*)(?:\s*\.(?:filter|slice)\s*\([\s\S]*\))*$/.exec(receiver);
+  return Boolean(m && manifestVars.has(m[1]));
 }
 
 function hasProblems(p) { return Object.values(p).some((v) => v.length); }
@@ -123,12 +177,19 @@ export function routeProblems(src, baseline, manifestEntries = null) {
     .map((entry) => entry.path);
   const declared = [...new Set(manifestPaths)].sort();
   const rogueLiterals = scan.literal.filter((r) => r !== '*');
-  const allowedDynamic = new Set([...known, 'entry.path']);
-  const manifestWired = /\bBUILT_IN_ROUTE_MANIFEST\b/.test(src) && scan.dynamic.includes('entry.path');
+  const manifestVars = collectManifestDerivedVars(src);
+  const entrySites = scan.dynamicSites.filter((s) => s.expr === 'entry.path');
+  const backedEntrySites = entrySites.filter((s) => isManifestBackedEntrySite(src, s.at, manifestVars));
+  const rogueEntrySites = entrySites.filter((s) => !isManifestBackedEntrySite(src, s.at, manifestVars));
+  const manifestWired = /\bBUILT_IN_ROUTE_MANIFEST\b/.test(src) && backedEntrySites.length > 0;
   const unknown = [
     ...scan.unknown,
     ...check.invalidPaths,
     ...(manifestWired ? [] : ['App.tsx 未通过 BUILT_IN_ROUTE_MANIFEST 渲染 entry.path']),
+  ];
+  const unregisteredDynamic = [
+    ...scan.dynamic.filter((d) => d !== 'entry.path' && !known.includes(d)),
+    ...rogueEntrySites.map(() => 'entry.path（非 BUILT_IN_ROUTE_MANIFEST 派生数组）'),
   ];
   return {
     基线里缺: declared.filter((r) => !listed.includes(r)),
@@ -139,7 +200,7 @@ export function routeProblems(src, baseline, manifestEntries = null) {
     布局归属不合法: check.invalidLayouts,
     未进清单的硬编码路由: rogueLiterals,
     认不出的路由写法: unknown,
-    没登记的动态路由: scan.dynamic.filter((d) => !allowedDynamic.has(d)),
+    没登记的动态路由: unregisteredDynamic,
     已登记但找不到的动态路由: known.filter((d) => !scan.dynamic.includes(d)),
   };
 }
@@ -210,6 +271,9 @@ export function guardSelfTest() {
     ['清单 /use 路由错配 shell 布局', SELF_TEST_MANIFEST_SRC, [...SELF_TEST_MANIFEST, { pluginId: 'wm.page.use-bad', path: '/use/:id', layout: 'shell' }], '布局归属不合法'],
     ['App.tsx 绕过清单硬编码路由', SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '<Route path="/sneaky" element={null} />\n  <Route path="*"'), SELF_TEST_MANIFEST, '未进清单的硬编码路由'],
     ['App.tsx 未登记动态表达式', SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '<Route path={mysteryPath} element={null} />\n  <Route path="*"'), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['另一数组字面量借用 entry.path 绕过清单', SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '{[{ path: "/sneaky" }].map((entry) => <Route key="s" path={entry.path} element={null} />)}\n  <Route path="*"'), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['非清单派生变量数组借用 entry.path 绕过清单', 'const rogue = [{ path: "/sneaky" }];\n' + SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '{rogue.map((entry) => <Route key="s" path={entry.path} element={null} />)}\n  <Route path="*"'), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['展开数组混入私货借用 entry.path 绕过清单', SELF_TEST_MANIFEST_SRC.replace('const routes = BUILT_IN_ROUTE_MANIFEST;', 'const routes = BUILT_IN_ROUTE_MANIFEST;\nconst mixed = [...routes, { path: "/sneaky" }];').replace('<Route path="*"', '{mixed.map((entry) => <Route key="s" path={entry.path} element={null} />)}\n  <Route path="*"'), SELF_TEST_MANIFEST, '没登记的动态路由'],
     ['清空清单试图把全部页面藏进动态来源', SELF_TEST_MANIFEST_SRC, [{ pluginId: 'wm.page.fallback', path: '*', layout: 'shell', fallback: true }], '基线里多'],
   ];
   const errs = [];

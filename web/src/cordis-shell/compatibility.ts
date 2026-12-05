@@ -116,9 +116,9 @@ export function satisfiesCordisPeer(actualVersion: string, peerRange: string): b
 
 /**
  * 执行 client-cordis-compatibility 启动自检。
- * @param expected - 审定冻结的期望清单（绝不从实际安装包反推）
+ * @param expected - 审定冻结的期望清单（绝不从实际安装包反推，且 packages 不得为空）
  * @param actual - 构建器生成的实际解析与产物清单
- * @param loadedAssetDigests - 当前加载的 HTML/JS/CSS 产物摘要（可选；若提供则必须与 actual.assetDigests 完全一致）
+ * @param loadedAssetDigests - 当前加载的 HTML/JS/CSS 产物摘要（必核项；缺席或与 actual.assetDigests 不一致一律阻止候选外壳启用）
  */
 export function evaluateClientCordisCompatibility(
   expected: ExpectedClientCordisManifest | null | undefined,
@@ -140,8 +140,20 @@ export function evaluateClientCordisCompatibility(
   const failReasons: string[] = [];
   const unverifiedReasons: string[] = [];
 
-  if (!expected || expected.schemaVersion !== 1 || !parseStrictSemver(expectedCordis) || !expected.artifactId?.trim() || !expected.lockDigest?.trim()) {
+  const expectedPackagesValid = Array.isArray(expected?.packages)
+    && expected.packages.length > 0
+    && expected.packages.every((p) => typeof p?.name === 'string' && p.name.trim() !== '' && typeof p.version === 'string' && p.version.trim() !== '' && typeof p.cordisPeer === 'string' && p.cordisPeer.trim() !== '');
+  if (!expected || expected.schemaVersion !== 1 || !parseStrictSemver(expectedCordis) || !expected.artifactId?.trim() || !expected.lockDigest?.trim() || !expectedPackagesValid) {
     unverifiedReasons.push('missing-or-invalid-expected-manifest');
+  }
+  if (Array.isArray(expected?.packages)) {
+    const seenExpected = new Set<string>();
+    for (const pkg of expected.packages) {
+      const name = typeof pkg?.name === 'string' ? pkg.name.trim() : '';
+      if (!name) continue;
+      if (seenExpected.has(name)) failReasons.push(`duplicate-expected-package:${name}`);
+      else seenExpected.add(name);
+    }
   }
   if (!actual || actual.schemaVersion !== 1) {
     unverifiedReasons.push('missing-actual-build-manifest');
@@ -167,8 +179,15 @@ export function evaluateClientCordisCompatibility(
     }
 
     const actualByName = new Map<string, ActualClientPackage>();
+    const duplicateActual = new Set<string>();
     for (const pkg of actual.packages ?? []) {
-      if (pkg?.name) actualByName.set(pkg.name, pkg);
+      const name = typeof pkg?.name === 'string' ? pkg.name.trim() : '';
+      if (!name) continue;
+      if (actualByName.has(name)) duplicateActual.add(name);
+      else actualByName.set(name, pkg);
+    }
+    for (const dupName of duplicateActual) {
+      failReasons.push(`duplicate-actual-package:${dupName}`);
     }
 
     for (const expPkg of expected?.packages ?? []) {
@@ -199,20 +218,22 @@ export function evaluateClientCordisCompatibility(
       }
     }
 
-    // 产物清单摘要绑定核对（防止新旧 chunk 混装）
-    if (loadedAssetDigests !== undefined) {
-      if (!loadedAssetDigests || Object.keys(loadedAssetDigests).length === 0) {
-        unverifiedReasons.push('missing-loaded-asset-digests');
-      } else if (!actual.assetDigests || Object.keys(actual.assetDigests).length === 0) {
-        unverifiedReasons.push('missing-manifest-asset-digests');
-      } else {
-        for (const [assetName, loadedDigest] of Object.entries(loadedAssetDigests)) {
-          const manifestDigest = actual.assetDigests[assetName];
-          if (!manifestDigest) {
-            failReasons.push(`unlisted-loaded-asset:${assetName}`);
-          } else if (manifestDigest !== loadedDigest) {
-            failReasons.push(`asset-digest-mismatch:${assetName}`);
-          }
+    // 产物清单摘要绑定必核（防止缺证据或新旧 chunk 混装）
+    if (!loadedAssetDigests || Object.keys(loadedAssetDigests).length === 0) {
+      unverifiedReasons.push('missing-loaded-asset-digests');
+    } else if (!actual.assetDigests || Object.keys(actual.assetDigests).length === 0) {
+      unverifiedReasons.push('missing-manifest-asset-digests');
+    } else {
+      for (const [assetName, loadedDigest] of Object.entries(loadedAssetDigests)) {
+        if (typeof loadedDigest !== 'string' || loadedDigest.trim() === '') {
+          unverifiedReasons.push(`empty-loaded-asset-digest:${assetName}`);
+          continue;
+        }
+        const manifestDigest = actual.assetDigests[assetName];
+        if (!manifestDigest) {
+          failReasons.push(`unlisted-loaded-asset:${assetName}`);
+        } else if (manifestDigest !== loadedDigest) {
+          failReasons.push(`asset-digest-mismatch:${assetName}`);
         }
       }
     }
