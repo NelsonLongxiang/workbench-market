@@ -14,8 +14,29 @@ import { fileURLToPath } from 'node:url';
 import { collectSuite, suiteOf, suitesRunIn } from './ci-suite.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-let pass = 0, fail = 0;
-const ok = (cond, label, detail = '') => { if (cond) pass++; else fail++; console.log(`  ${cond ? '✓' : '✗'} ${label}${cond || !detail ? '' : `（${detail}）`}`); };
+/** 断言工具：参数顺序是（说明，条件，失败时的细节）。条件必须是布尔值，传成别的（比如把说明和条件写反）一律记失败，不会空过。 */
+function makeChecker(log = console.log) {
+  const c = { pass: 0, fail: 0 };
+  c.ok = (label, cond, detail = '') => {
+    const good = cond === true;
+    if (good) c.pass++; else c.fail++;
+    const why = typeof cond === 'boolean' ? detail : `条件不是布尔值：${typeof cond}`;
+    log(`  ${good ? '✓' : '✗'} ${label}${good || !why ? '' : `（${why}）`}`);
+  };
+  return c;
+}
+const checker = makeChecker();
+const ok = checker.ok;
+
+// 反例：断言工具自己必须会红。故意失败的条件、把说明和条件写反，都要记成失败，否则下面的断言可能全是空跑。
+{
+  const probe = makeChecker(() => {});
+  probe.ok('故意失败', false);
+  probe.ok(true, '说明和条件写反');
+  probe.ok('说明和条件写反（字符串当条件）', 'identity');
+  probe.ok('正常通过', true);
+  ok('断言工具会红：故意失败、参数写反、非布尔条件都记失败，正常的记通过', probe.fail === 3 && probe.pass === 1, J(probe));
+}
 
 ok('归属：shebang 后一行、文件第一行都认', suiteOf('#!/usr/bin/env node\n// ci-suite: identity\n') === 'identity' && suiteOf('// ci-suite: identity\nimport x;') === 'identity');
 ok('归属：没写、写在注释正文里、前面有空格、大写、超过 20 行都不认',
@@ -84,5 +105,5 @@ ok('--list 只列出不跑', list.status === 0 && list.stdout.includes(`收集�
 
 function J(v) { return JSON.stringify(v); }
 function readCi() { return readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8'); }
-console.log(`\nci-suite-test: ${pass} 过 / ${fail} 败`);
-process.exit(fail ? 1 : 0);
+console.log(`\nci-suite-test: ${checker.pass} 过 / ${checker.fail} 败`);
+process.exit(checker.fail ? 1 : 0);
