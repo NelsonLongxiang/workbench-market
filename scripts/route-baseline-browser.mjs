@@ -76,11 +76,33 @@ export function routeTagAttrs(src, at) {
   }
 }
 
-/** App.tsx 里每个 <Route 自己的 path：literal 字面量、dynamic 表达式、dynamicSites 含源码偏移、unknown 认不出（失败关闭） */
+/** App.tsx 里每个 <Route 自己的 path：literal 字面量、dynamic 表达式、dynamicSites 含源码偏移、unknown 认不出（失败关闭）。
+ *  同时把 `Route` 标识纳入全文件出现白名单：只允许出现在 `react-router-dom` 非别名命名导入与已核验的 `<Route ...>` / `</Route>` JSX 标签位置，
+ *  彻底封死 `React.createElement(Route, ...)`（B9）、`const R2 = Route; <R2 ... />`（B15）、`Route as R2` 别名导入、`import * as RR` 命名空间导入与 `cloneElement` 绕过。 */
 export function scanRoutes(src) {
   const out = { literal: [], dynamic: [], dynamicSites: [], unknown: [] };
-  if (/\buseRoutes\s*\(|\bcreate\w*Router\s*\(/.test(src)) out.unknown.push('对象路由（useRoutes / createBrowserRouter）');
-  for (const m of src.matchAll(/<Route(?=[\s/>])/g)) {
+  const masked = maskComments(src);
+  if (/\buseRoutes\s*\(|\bcreate\w*Router\s*\(/.test(masked)) out.unknown.push('对象路由（useRoutes / createBrowserRouter）');
+  if (/\bcloneElement\s*\(/.test(masked)) out.unknown.push('cloneElement 绕过（禁止复制改写 Route 元素）');
+
+  // 校验所有 react-router / react-router-dom 导入：禁止命名空间导入、默认导入、动态导入/require，以及 `Route as <别名>` 重命名
+  if (/\b(?:import|require)\s*\(\s*['"]react-router(?:-dom)?['"]\s*\)/.test(masked)) {
+    out.unknown.push('动态导入 react-router(-dom)（禁止绕过 <Route> 守卫）');
+  }
+  const allowedRouteSpans = [];
+  for (const imp of masked.matchAll(/\bimport\s+([^;\n]+?)\s+from\s+['"]react-router(?:-dom)?['"]\s*;?/g)) {
+    const clause = imp[1].trim();
+    const isNamedOnly = /^\{[^}]*\}$/.test(clause);
+    if (!isNamedOnly || /\bRoute\s+as\b/.test(clause)) {
+      out.unknown.push('非法 react-router 导入（禁止命名空间/默认/Route 别名导入）：' + imp[0].trim());
+      continue;
+    }
+    allowedRouteSpans.push([imp.index, imp.index + imp[0].length]);
+  }
+
+  const verifiedRouteOpenStarts = new Set();
+  for (const m of masked.matchAll(/<Route(?=[\s/>])/g)) {
+    verifiedRouteOpenStarts.add(m.index + 1);
     const where = src.slice(m.index, m.index + 60).replace(/\s+/g, ' ');
     const attrs = routeTagAttrs(src, m.index);
     if (!attrs) { out.unknown.push('开始标签读不出：' + where); continue; }
@@ -93,6 +115,15 @@ export function scanRoutes(src) {
       out.dynamic.push(p.text);
       out.dynamicSites.push({ expr: p.text, at: m.index });
     }
+  }
+
+  // 全文件 `Route` 标识符白名单：仅允许在合法 react-router 命名导入、已扫描的 `<Route` 开始标签或 `</Route>` 结束标签出现
+  for (const [s, e] of findIdentifierSpans(masked, 'Route')) {
+    if (spanInsideAny([s, e], allowedRouteSpans)) continue;
+    if (verifiedRouteOpenStarts.has(s)) continue;
+    if (s >= 2 && masked[s - 2] === '<' && masked[s - 1] === '/' && /^\s*>/.test(masked.slice(e, e + 16))) continue;
+    const snippet = src.slice(Math.max(0, s - 24), Math.min(src.length, e + 36)).replace(/\s+/g, ' ').trim();
+    out.unknown.push('非法 Route 引用（禁止 createElement / 别名绕过 <Route> 守卫）：' + snippet);
   }
   return out;
 }
@@ -522,6 +553,10 @@ export function guardSelfTest() {
     ['B4: Reflect.set 篡改派生数组绕过守卫', SELF_TEST_MANIFEST_SRC.replace('<Routes>', "Reflect.set(SHELL_ROUTES_AFTER_EXT, 0, { ...SHELL_ROUTES_AFTER_EXT[0], path: '/sneaky' });\n<Routes>"), SELF_TEST_MANIFEST, '没登记的动态路由'],
     ['B5: Object.defineProperty 篡改派生数组绕过守卫', SELF_TEST_MANIFEST_SRC.replace('<Routes>', "Object.defineProperty(SHELL_ROUTES_AFTER_EXT, 0, { value: { pluginId: 'x', path: '/sneaky', layout: 'shell' } });\n<Routes>"), SELF_TEST_MANIFEST, '没登记的动态路由'],
     ['B6: 赋给别名变量再改写派生数组绕过守卫', SELF_TEST_MANIFEST_SRC.replace('<Routes>', "const a = SHELL_ROUTES_AFTER_EXT; a[0] = { pluginId: 'x', path: '/sneaky', layout: 'shell' };\n<Routes>"), SELF_TEST_MANIFEST, '没登记的动态路由'],
+    ['B9: React.createElement(Route, ...) 绕过 JSX <Route> 守卫', SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', "{React.createElement(Route, { key: 'sn', path: '/sneaky', element: null })}\n  <Route path=\"*\""), SELF_TEST_MANIFEST, '认不出的路由写法'],
+    ['B15: const R2 = Route 组件别名绕过 JSX <Route> 守卫', SELF_TEST_MANIFEST_SRC.replace('<Routes>', 'const R2 = Route;\n<Routes>').replace('<Route path="*"', '<R2 key="sn" path="/sneaky" element={null} />\n  <Route path="*"'), SELF_TEST_MANIFEST, '认不出的路由写法'],
+    ['B15-import-alias: import { Route as R2 } 别名导入绕过守卫', "import { Route as R2 } from 'react-router-dom';\n" + SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '<R2 key="sn" path="/sneaky" element={null} />\n  <Route path="*"'), SELF_TEST_MANIFEST, '认不出的路由写法'],
+    ['B15-namespace: import * as RR 命名空间导入绕过守卫', "import * as RR from 'react-router-dom';\n" + SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '<RR.Route key="sn" path="/sneaky" element={null} />\n  <Route path="*"'), SELF_TEST_MANIFEST, '认不出的路由写法'],
     ['清空清单试图把全部页面藏进动态来源', SELF_TEST_MANIFEST_SRC, [{ pluginId: 'wm.page.fallback', path: '*', layout: 'shell', fallback: true }], '基线里多'],
   ];
   const errs = [];
