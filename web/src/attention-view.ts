@@ -149,6 +149,35 @@ export function groupCards(items: AttentionItem[], choicesOf: (x: AttentionItem)
   return { now: can.filter(isMine), proxy: can.filter((x) => !isMine(x)), stuck: rest.filter(isStuck), elsewhere: rest.filter((x) => !isStuck(x)) };
 }
 
+/** #1087 第四项：「要到别处处理的」中，进行中（未指派）超过 7 天的 SOP 运行归入默认折叠的「陈旧」分组，首页只展示仍需处理的条目。 */
+export const STALE_UNASSIGNED_SOP_DAYS = 7;
+export const STALE_UNASSIGNED_SOP_MS = STALE_UNASSIGNED_SOP_DAYS * 24 * 60 * 60 * 1000;
+
+/** 判定条目是否属于超过 7 天的陈旧未指派 SOP 运行；缺时间或时间不可解析时保守返回 false（不静默折叠）。 */
+export function isStaleUnassignedSopRun(
+  item: Pick<AttentionItem, 'source' | 'source_id' | 'kind' | 'title' | 'since'>,
+  now = Date.now(),
+): boolean {
+  if (item.source !== 'tasks' || item.kind !== 'sop-run' || !item.source_id.startsWith('market:run-')) return false;
+  if (!item.title.includes('进行中（未指派）')) return false;
+  const t = sinceMs(item.since);
+  return Number.isFinite(t) && (now - t) > STALE_UNASSIGNED_SOP_MS;
+}
+
+/** 将「要到别处处理的」拆分为活跃条目与归入折叠「陈旧」分组的未指派 SOP 运行，各组内保持原先后顺序。 */
+export function splitElsewhereStale(
+  elsewhere: AttentionItem[],
+  now = Date.now(),
+): { active: AttentionItem[]; stale: AttentionItem[] } {
+  const active: AttentionItem[] = [];
+  const stale: AttentionItem[] = [];
+  for (const entry of elsewhere) {
+    if (isStaleUnassignedSopRun(entry, now)) stale.push(entry);
+    else active.push(entry);
+  }
+  return { active, stale };
+}
+
 /** 「等你拍板」条目自带的答复入口（answer_via 约定）：条目说清用什么方法、发到哪个地址、每个答法的请求体和要填的东西，
  *  卡片照着发，不按来源逐个写死地址。单测在 scripts/answer-via-unit.mjs。
  *

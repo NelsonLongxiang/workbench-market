@@ -1,6 +1,16 @@
 #!/usr/bin/env node
 /** 「关注」页、事项页的纯函数单测（阶段八 8d，web/src/attention-view.ts）：等了多久、排序、日志一行的说明。 */
-import { answerChoices, answerRoute, byWaited, describe, waited } from '../web/src/attention-view.ts';
+import {
+  STALE_UNASSIGNED_SOP_DAYS,
+  STALE_UNASSIGNED_SOP_MS,
+  answerChoices,
+  answerRoute,
+  byWaited,
+  describe,
+  isStaleUnassignedSopRun,
+  splitElsewhereStale,
+  waited,
+} from '../web/src/attention-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -26,5 +36,48 @@ ok('不是管理员：自己「等验收」的事项能答验收、退回，走�
 ok('管理员：答法照条目给的列出，都走答复入口', JSON.stringify(answerChoices(true, cr)) === '["approve","reject"]' && answerRoute(true, acc) === 'attention' && answerRoute(true, cr) === 'attention');
 
 ok('建立人（非管理员）能答自己事项上的席位提问，走事项的提问入口', answerChoices(false, { source: 'seat-asks', category: 'ask', answers: ['answer'] }).join() === 'answer' && answerRoute(false, { source: 'seat-asks', category: 'ask' }) === 'ask' && answerRoute(true, { source: 'seat-asks', category: 'ask' }) === 'attention');
+
+// #1087 第四项：陈旧未指派 SOP 运行折叠分组（阈值严格 > 7 天）
+{
+  const sopItem = (id, title, since, extra = {}) => ({
+    source: 'tasks', source_id: `market:run-${id}`, category: 'review', kind: 'sop-run',
+    title, waiting_for: 'market', since, answers: [], object: 'demo', phase: '', link: `/sop/demo/?run=${id}`,
+    ...extra,
+  });
+  const exactly7d = new Date(NOW - STALE_UNASSIGNED_SOP_MS).toISOString();
+  const over7d = new Date(NOW - STALE_UNASSIGNED_SOP_MS - 1000).toISOString();
+  const older10d = '2026-11-01 11:00:00'; // SQLite UTC 格式，10 天前
+  const fresh2d = '2026-11-09 12:00:00';
+
+  const staleOld = sopItem(1, 'SOP demo run#1 进行中（未指派）', older10d);
+  const staleJustOver = sopItem(2, 'SOP demo run#2 进行中（未指派）', over7d);
+  const boundaryExact7d = sopItem(3, 'SOP demo run#3 进行中（未指派）', exactly7d);
+  const freshRun = sopItem(4, 'SOP demo run#4 进行中（未指派）', fresh2d);
+  const dispatchedOld = sopItem(5, 'SOP demo run#5 待验收', older10d);
+  const missingSince = sopItem(6, 'SOP demo run#6 进行中（未指派）', '');
+  const badSince = sopItem(7, 'SOP demo run#7 进行中（未指派）', 'not-a-date');
+  const nonSopTask = { ...staleOld, source_id: 'market:task-9', kind: 'task', title: '普通任务 进行中（未指派）' };
+  const otherSource = { ...staleOld, source: 'sop-runs' };
+
+  ok('陈旧 SOP 判定：阈值 7 天，严格超过 7 天且未指派才归陈旧，恰好 7 天不归陈旧',
+    STALE_UNASSIGNED_SOP_DAYS === 7
+    && isStaleUnassignedSopRun(staleOld, NOW) === true
+    && isStaleUnassignedSopRun(staleJustOver, NOW) === true
+    && isStaleUnassignedSopRun(boundaryExact7d, NOW) === false
+    && isStaleUnassignedSopRun(freshRun, NOW) === false);
+
+  ok('陈旧 SOP 判定：待验收、缺时间、坏时间、普通任务或其他来源绝不误折叠',
+    isStaleUnassignedSopRun(dispatchedOld, NOW) === false
+    && isStaleUnassignedSopRun(missingSince, NOW) === false
+    && isStaleUnassignedSopRun(badSince, NOW) === false
+    && isStaleUnassignedSopRun(nonSopTask, NOW) === false
+    && isStaleUnassignedSopRun(otherSource, NOW) === false);
+
+  const split = splitElsewhereStale([staleOld, dispatchedOld, staleJustOver, boundaryExact7d, freshRun, missingSince], NOW);
+  ok('splitElsewhereStale 拆分活跃与陈旧两组并各自保持原先后顺序',
+    split.stale.map((x) => x.source_id).join(',') === 'market:run-1,market:run-2'
+    && split.active.map((x) => x.source_id).join(',') === 'market:run-5,market:run-3,market:run-4,market:run-6',
+    JSON.stringify({ stale: split.stale.map((x) => x.source_id), active: split.active.map((x) => x.source_id) }));
+}
 console.log(`\nattention-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
