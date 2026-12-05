@@ -541,7 +541,21 @@ try {
     rGetBadRunId.rpcError?.code === -32601,
     `${rGetBMcp.rpcError?.code}/${rGetBToolRest.status}/${rGetBRest.status}/${rGetBFiles.status}/${rGetBFileDl.status}/${rGetMissingFiles.status}/${rGetMissingFileDl.status}/${rGetBadRunId.rpcError?.code}`,
   );
-  ok('审计记下 sop_run_get 台外拒绝（MCP ≥2、REST ≥6）', (await toolDenials('sop_run_get', 'mcp')) >= 2 && (await toolDenials('sop_run_get', 'rest')) >= 6, `${await toolDenials('sop_run_get', 'mcp')} ${await toolDenials('sop_run_get', 'rest')}`);
+  // 12c) #452 N2 严格口径回归：REST /sop/runs/:id(/files(/:fileId)) 与 MCP 同样拒收前导零 0<runA> 与非数字 abc（403 且记审计），全局仍回 404
+  const rLeadZeroMeta = await call('GET', `/api/mcp-rest/sop/runs/0${runA}`, null, { Authorization: `Bearer ${sopReadSess.token}`, 'X-Run-Read-Capability': capA });
+  const rLeadZeroFiles = await call('GET', `/api/mcp-rest/sop/runs/0${runA}/files`, null, { Authorization: `Bearer ${sopReadSess.token}`, 'X-Run-Read-Capability': capA });
+  const rLeadZeroFileDl = await fetch(`${BASE}/api/mcp-rest/sop/runs/0${runA}/files/${fileA.id}`, { headers: { Authorization: `Bearer ${sopReadSess.token}`, 'X-Run-Read-Capability': capA } });
+  const rAlphaMeta = await call('GET', '/api/mcp-rest/sop/runs/abc', null, { Authorization: `Bearer ${sopReadSess.token}` });
+  const rAlphaFiles = await call('GET', '/api/mcp-rest/sop/runs/abc/files', null, { Authorization: `Bearer ${sopReadSess.token}` });
+  const rAlphaFileDl = await fetch(`${BASE}/api/mcp-rest/sop/runs/abc/files/1`, { headers: { Authorization: `Bearer ${sopReadSess.token}` } });
+  const rGlobalAlphaMeta = await call('GET', '/api/mcp-rest/sop/runs/abc', null, { Authorization: `Bearer ${gSopRead.token}` });
+  ok('sop_run_get@SOP台A：REST 前导零 0<runA> 与非数字 abc 全入口按越台 403（N2 严格一致），全局 /abc 仍 404',
+    rLeadZeroMeta.status === 403 && rLeadZeroFiles.status === 403 && rLeadZeroFileDl.status === 403 &&
+    rAlphaMeta.status === 403 && rAlphaFiles.status === 403 && rAlphaFileDl.status === 403 &&
+    rGlobalAlphaMeta.status === 404,
+    `${rLeadZeroMeta.status}/${rLeadZeroFiles.status}/${rLeadZeroFileDl.status}/${rAlphaMeta.status}/${rAlphaFiles.status}/${rAlphaFileDl.status}/${rGlobalAlphaMeta.status}`,
+  );
+  ok('审计记下 sop_run_get 台外拒绝（MCP ≥2、REST ≥12）', (await toolDenials('sop_run_get', 'mcp')) >= 2 && (await toolDenials('sop_run_get', 'rest')) >= 12, `${await toolDenials('sop_run_get', 'mcp')} ${await toolDenials('sop_run_get', 'rest')}`);
 
   // 对照：全局 sop_run_get 仍可下载 runB 附件，且不存在 run 仍回 404
   const rGlobalBFile = await fetch(`${BASE}/api/mcp-rest/sop/runs/${runB}/files/${fileB.id}`, { headers: { Authorization: `Bearer ${gSopRead.token}`, 'X-Run-Read-Capability': capB } });
@@ -549,6 +563,18 @@ try {
   ok('全局 sop_run_get：照旧可下任意 SOP run 附件且不存在 run 仍 404',
     rGlobalBFile.status === 200 && (await rGlobalBFile.text()) === 'run-b-secret-file' && rGlobalMissingFiles.status === 404,
     `${rGlobalBFile.status}/${rGlobalMissingFiles.status}`,
+  );
+
+  // access_request 跨类别 slug 拒绝（自产台 slug 不能申请 SOP 专属工具，SOP slug 不能申请自产台专属工具），通用 id 工具两者皆可
+  for (const badReq of ['sop_publish@sync-app-a', 'sop_run_start@sync-app-a', 'sop_run_get@sync-app-a', 'sop_run_list@sync-app-a', 'app_data_list@sync-sop-a', 'app_files_upload@sync-sop-a']) {
+    const rBad = await tool(sopReadSess.token, 'access_request', { tools: [badReq], reason: '跨类别应拒' });
+    ok(`access_request 拒绝跨类别 slug ${badReq}`, rBad.isError && rBad.text.includes('台不存在'), rBad.text.slice(0, 120));
+  }
+  const rVarsBySlug = await tool(sopReadSess.token, 'access_request', { tools: ['workbench_vars_get@sync-app-a', 'workbench_vars_get@sync-sop-a'], reason: 'id 类工具支持自产台和 SOP 台 slug' });
+  ok('access_request id 类工具按 slug 规范化为对应台号（自产台 + SOP 台）',
+    !rVarsBySlug.isError &&
+    JSON.stringify(rVarsBySlug.payload?.request?.tools) === JSON.stringify([`workbench_vars_get@${syncAppAId}`, `workbench_vars_get@${syncSopAId}`].sort()),
+    rVarsBySlug.text.slice(0, 160),
   );
 
   // access_request 申请 sop_run_get@sync-sop-b / sop_run_list@sync-sop-b 并批准后立即生效
