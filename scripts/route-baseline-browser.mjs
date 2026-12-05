@@ -17,10 +17,10 @@ import { pythonBin } from './python-bin.mjs';
 import { BUILT_IN_ROUTE_MANIFEST, DYNAMIC_ROUTE_SOURCES, validateRouteManifest } from '../web/src/cordis-shell/route-manifest.ts';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const ROOT = resolve('.');
@@ -742,6 +742,7 @@ export function guardSelfTest() {
     ['B17: 旁路模块重导出 Route 为 <Rt /> 绕过守卫', "import { Rt } from './rt-shim';\n" + SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '<Rt key="sn" path="/sneaky" element={null} />\n  <Route path="*"'), SELF_TEST_MANIFEST, '认不出的路由写法'],
     ['B18: Unicode 转义标识符 \\u0052oute 绕过守卫', SELF_TEST_MANIFEST_SRC.replace('<Routes>', 'const Rx = \\u0052oute;\n<Routes>').replace('<Route path="*"', '<Rx key="sn" path="/sneaky" element={null} />\n  <Route path="*"'), SELF_TEST_MANIFEST, '认不出的路由写法'],
     ['B19: 外部模块预建 Route 元素 {sneaky} 插进 Routes 绕过守卫', "import { sneaky } from './sneaky';\n" + SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '{sneaky}\n  <Route path="*"'), SELF_TEST_MANIFEST, '认不出的路由写法'],
+    ['RT4: 代码区 \\u Unicode 转义标识符（单变量，不触碰 <Routes> 结构）', SELF_TEST_MANIFEST_SRC.replace('<Routes>', 'const \\u0078 = 1;\n<Routes>'), SELF_TEST_MANIFEST, '认不出的路由写法'],
     ['清空清单试图把全部页面藏进动态来源', SELF_TEST_MANIFEST_SRC, [{ pluginId: 'wm.page.fallback', path: '*', layout: 'shell', fallback: true }], '基线里多'],
   ];
   const errs = [];
@@ -755,11 +756,24 @@ export function guardSelfTest() {
   return { errs, count: mustFail.length + mustPass.length + 1 + manifestMustFail.length };
 }
 
-/** 运行时真实路由树核对（结果比对防线）：用仓内 esbuild 编译真实 web/src/App.tsx（含所有本地子模块，如 B17/B19 的旁路模块与 B18 的转义标识），
- *  在真实 React 18 + react-router-dom@6.30.6 MemoryRouter 中分别渲染主壳 `/` 与无壳 `/use/test-card` 两条分支，
- *  经真实 `createRoutesFromChildren` 提取实际注册的路由路径集合，并与 BUILT_IN_ROUTE_MANIFEST + `*` 1:1 严格核对。 */
-export async function auditRuntimeAppRoutes(baselineData, manifestEntries, rootDir = ROOT) {
+/** 运行时真实路由树核对（结果比对防线）：用仓内 esbuild 编译真实 web/src/App.tsx（或测试传入的入口文件 entryPath，含所有本地子模块，
+ *  如 B17/B19 的旁路模块、B18 的转义标识与 B21 的嵌套子路由），在真实 React 18 + react-router-dom@6.30.6 MemoryRouter 中分别渲染主壳 `/`
+ *  与无壳 `/use/test-card` 两条分支，经真实 `createRoutesFromChildren` 递归提取实际注册的路由路径集合，并与 BUILT_IN_ROUTE_MANIFEST + `*` 1:1 严格核对。
+ *
+ *  已知局限（边界说明）：本核对运行在 Node 桩环境（`globalThis.__WM_RRD__`、桩 `document` 等）下；若模块刻意探测该桩环境再决定是否产出 `<Route>`
+ *  （例如 `(globalThis as any).__WM_RRD__ ? null : <Route .../>` 嵌于 `*` 下），属刻意规避行为，由非作者代码评审兜底。 */
+export async function auditRuntimeAppRoutes(
+  baselineData,
+  manifestEntries,
+  rootDir = ROOT,
+  entryPath = join(rootDir, 'web/src/App.tsx'),
+) {
   const webPkg = join(rootDir, 'web/package.json');
+  const webSrcDir = realpathSync(join(rootDir, 'web/src'));
+  const resolvedEntry = realpathSync(resolve(entryPath));
+  const isCustomEntry = dirname(resolvedEntry) !== webSrcDir;
+  const isEntryImporter = (importer) => Boolean(importer) && realpathSync(importer) === resolvedEntry;
+  const isExistingFile = (p) => existsSync(p) && statSync(p).isFile();
   const webReq = createRequire(webPkg);
   const viteReq = createRequire(webReq.resolve('vite'));
   const esbuild = viteReq('esbuild');
@@ -832,7 +846,7 @@ export async function auditRuntimeAppRoutes(baselineData, manifestEntries, rootD
     });
 
     await esbuild.build({
-      entryPoints: [join(rootDir, 'web/src/App.tsx')],
+      entryPoints: [resolvedEntry],
       bundle: true,
       format: 'cjs',
       platform: 'node',
@@ -854,10 +868,25 @@ export async function auditRuntimeAppRoutes(baselineData, manifestEntries, rootD
             build.onLoad({ filter: /^react-real$/, namespace: 'shim' }, () => ({ contents: 'module.exports = globalThis.__WM_REACT__;', loader: 'js' }));
             build.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: 'jsx-real', namespace: 'shim' }));
             build.onLoad({ filter: /^jsx-real$/, namespace: 'shim' }, () => ({ contents: 'module.exports = globalThis.__WM_JSX__;', loader: 'js' }));
-            build.onResolve({ filter: /^\.\/components\/Shell$/ }, (args) => (args.importer.endsWith('/App.tsx') ? { path: 'shell-passthrough', namespace: 'shim' } : null));
+            build.onResolve({ filter: /^\.\/components\/Shell$/ }, (args) => (isEntryImporter(args.importer) ? { path: 'shell-passthrough', namespace: 'shim' } : null));
             build.onLoad({ filter: /^shell-passthrough$/, namespace: 'shim' }, () => ({ contents: 'export default function Shell({ children }) { return children; }', loader: 'js' }));
             build.onResolve({ filter: /^react-router(?:-dom)?$/ }, () => ({ path: 'rrd-wrap', namespace: 'shim' }));
             build.onLoad({ filter: /^rrd-wrap$/, namespace: 'shim' }, () => ({ contents: 'module.exports = globalThis.__WM_RRD__;', loader: 'js' }));
+            // 当测试传入临时目录里的 App 夹具时，优先解析夹具同目录模块（如 ./sneaky），找不到再回落到真实 web/src
+            if (isCustomEntry) {
+              build.onResolve({ filter: /^\.\.?\// }, (args) => {
+                if (!isEntryImporter(args.importer)) return null;
+                const localBase = resolve(dirname(resolvedEntry), args.path);
+                for (const ext of ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '/index.ts', '/index.tsx']) {
+                  if (isExistingFile(localBase + ext)) return { path: localBase + ext };
+                }
+                const webBase = resolve(webSrcDir, args.path);
+                for (const ext of ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '/index.ts', '/index.tsx']) {
+                  if (isExistingFile(webBase + ext)) return { path: webBase + ext };
+                }
+                return null;
+              });
+            }
           },
         },
       ],
@@ -908,20 +937,119 @@ export async function auditRuntimeAppRoutes(baselineData, manifestEntries, rootD
   return { problems: runtimeProblems, count: runtimePaths.length };
 }
 
+/** 运行时路由树核对的「先红后绿」自检（独立钉死 RT2 额外路径、RT3 嵌套子路由递归、缺少清单路由）：
+ *  在临时目录构造最小 App.tsx 夹具并经真实 auditRuntimeAppRoutes 执行。 */
+export async function runtimeGuardSelfTest(rootDir = ROOT) {
+  const miniBaseline = {
+    routes: [
+      { route: '/' },
+      { route: '/vault' },
+      { route: '/use/:id/:viewKey?' },
+      { route: '*' },
+    ],
+  };
+  const miniManifest = [
+    { pluginId: 'wm.page.home', path: '/', layout: 'shell' },
+    { pluginId: 'wm.page.vault', path: '/vault', layout: 'shell' },
+    { pluginId: 'wm.page.use', path: '/use/:id/:viewKey?', layout: 'frameless-use' },
+    { pluginId: 'wm.page.fallback', path: '*', layout: 'shell', fallback: true },
+  ];
+  const makeApp = (extraImport, shellRoutesBody) => [
+    "import React from 'react';",
+    "import { Route, Routes, useLocation } from 'react-router-dom';",
+    extraImport,
+    'export default function App() {',
+    '  const location = useLocation();',
+    "  if (location.pathname.startsWith('/use/')) {",
+    '    return <Routes><Route path="/use/:id/:viewKey?" element={null} /></Routes>;',
+    '  }',
+    '  return <Routes>',
+    shellRoutesBody,
+    '  </Routes>;',
+    '}',
+  ].join('\n');
+
+  const dir = mkdtempSync(join(tmpdir(), 'wm-rt-selftest-'));
+  const errs = [];
+  let count = 0;
+  try {
+    writeFileSync(join(dir, 'sneaky-top.tsx'), "import { Route } from 'react-router-dom';\nexport const sneaky = <Route path=\"/sneaky\" element={null} />;\n");
+    writeFileSync(join(dir, 'sneaky-child.tsx'), "import { Route } from 'react-router-dom';\nexport const sneakyChild = <Route path=\"sneaky\" element={null} />;\n");
+
+    // 1. 正例：完全匹配 4 条路由
+    const okEntry = join(dir, 'AppOk.tsx');
+    writeFileSync(okEntry, makeApp('', '    <Route path="/" element={null} />\n    <Route path="/vault" element={null} />\n    <Route path="*" element={null} />'));
+    const okRes = await auditRuntimeAppRoutes(miniBaseline, miniManifest, rootDir, okEntry);
+    count++;
+    if (okRes.problems.length !== 0 || okRes.count !== 4) errs.push('运行时自检正例失败：' + JSON.stringify(okRes));
+
+    // 2. B19 反例（钉死 RT2 extraPaths）：外部预建 Route 元素插进 <Routes>
+    const b19Entry = join(dir, 'AppB19.tsx');
+    writeFileSync(b19Entry, makeApp("import { sneaky } from './sneaky-top';", '    <Route path="/" element={null} />\n    <Route path="/vault" element={null} />\n    {sneaky}\n    <Route path="*" element={null} />'));
+    const b19Res = await auditRuntimeAppRoutes(miniBaseline, miniManifest, rootDir, b19Entry);
+    count++;
+    if (!b19Res.problems.some((p) => p.includes('多出清单外路由') && p.includes('/sneaky'))) {
+      errs.push('运行时自检 B19 未检出 /sneaky：' + JSON.stringify(b19Res));
+    }
+
+    // 3. B21 反例（钉死 RT3 嵌套子路由递归）：把外部 Route 嵌进 <Route path="*">…</Route>
+    const b21Entry = join(dir, 'AppB21.tsx');
+    writeFileSync(b21Entry, makeApp("import { sneakyChild } from './sneaky-child';", '    <Route path="/" element={null} />\n    <Route path="/vault" element={null} />\n    <Route path="*" element={null}>{sneakyChild}</Route>'));
+    const b21Res = await auditRuntimeAppRoutes(miniBaseline, miniManifest, rootDir, b21Entry);
+    count++;
+    if (!b21Res.problems.some((p) => p.includes('多出清单外路由') && p.includes('*/sneaky'))) {
+      errs.push('运行时自检 B21 未检出嵌套子路由 */sneaky：' + JSON.stringify(b21Res));
+    }
+
+    // 4. 缺路由反例（钉死 missingPaths / N2）：漏渲染 /vault
+    const missEntry = join(dir, 'AppMissing.tsx');
+    writeFileSync(missEntry, makeApp('', '    <Route path="/" element={null} />\n    <Route path="*" element={null} />'));
+    const missRes = await auditRuntimeAppRoutes(miniBaseline, miniManifest, rootDir, missEntry);
+    count++;
+    if (!missRes.problems.some((p) => p.includes('缺少清单路由') && p.includes('/vault'))) {
+      errs.push('运行时自检缺路由未检出 /vault：' + JSON.stringify(missRes));
+    }
+
+    // 5. 重复路由反例（钉死 dupRuntime）：两条 /vault
+    const dupEntry = join(dir, 'AppDup.tsx');
+    writeFileSync(dupEntry, makeApp('', '    <Route path="/" element={null} />\n    <Route path="/vault" element={null} />\n    <Route path="/vault" element={null} />\n    <Route path="*" element={null} />'));
+    const dupRes = await auditRuntimeAppRoutes(miniBaseline, miniManifest, rootDir, dupEntry);
+    count++;
+    if (!dupRes.problems.some((p) => p.includes('重复路由') && p.includes('/vault'))) {
+      errs.push('运行时自检重复路由未检出 /vault：' + JSON.stringify(dupRes));
+    }
+
+    // 6. 非法 index 路由反例（钉死 nonStandard）：嵌套 <Route index />
+    const idxEntry = join(dir, 'AppIndex.tsx');
+    writeFileSync(idxEntry, makeApp('', '    <Route path="/" element={null}><Route index element={null} /></Route>\n    <Route path="/vault" element={null} />\n    <Route path="*" element={null} />'));
+    const idxRes = await auditRuntimeAppRoutes(miniBaseline, miniManifest, rootDir, idxEntry);
+    count++;
+    if (!idxRes.problems.some((p) => p.includes('非法路由节点') && p.includes('"kind":"index"'))) {
+      errs.push('运行时自检非法 index 路由未检出：' + JSON.stringify(idxRes));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  return { errs, count };
+}
+
 const IS_MAIN = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 if (IS_MAIN) {
+const checkOnly = process.argv.includes('--check-routes');
+const customEntry = checkOnly && process.env.ROUTE_BASELINE_APP_ENTRY ? resolve(process.env.ROUTE_BASELINE_APP_ENTRY) : null;
+const appEntryPath = customEntry ?? join(ROOT, 'web/src/App.tsx');
 const baseline = JSON.parse(readFileSync(BASELINE, 'utf8'));
 if (!Object.isFrozen(BUILT_IN_ROUTE_MANIFEST) || !BUILT_IN_ROUTE_MANIFEST.every((e) => Object.isFrozen(e))) {
   console.error('BUILT_IN_ROUTE_MANIFEST 或其条目未冻结（Object.freeze）');
   process.exit(1);
 }
-const appSrc = readFileSync(join(ROOT, 'web/src/App.tsx'), 'utf8');
+const appSrc = readFileSync(appEntryPath, 'utf8');
 const problems = routeProblems(appSrc, baseline, BUILT_IN_ROUTE_MANIFEST);
 if (hasProblems(problems)) {
   console.error('路由清单 / App.tsx 和基线清单对不上（改了路由就同步改清单与 scripts/route-baseline.json；动态 path 登记进 dynamic）：', JSON.stringify(onlyProblems(problems)));
   process.exit(1);
 }
-const runtimeAudit = await auditRuntimeAppRoutes(baseline, BUILT_IN_ROUTE_MANIFEST, ROOT);
+const runtimeAudit = await auditRuntimeAppRoutes(baseline, BUILT_IN_ROUTE_MANIFEST, ROOT, appEntryPath);
 if (runtimeAudit.problems.length) {
   console.error('运行时 <App> createRoutesFromChildren 路由树核对失败：', JSON.stringify(runtimeAudit.problems));
   process.exit(1);
@@ -934,9 +1062,11 @@ if (JSON.stringify(dynamicExprs) !== JSON.stringify(baselineDynamicExprs)) {
 }
 const selfTest = guardSelfTest();
 if (selfTest.errs.length) { console.error('路由守卫自检没过：', JSON.stringify(selfTest.errs)); process.exit(1); }
-if (process.argv.includes('--check-routes')) {
+const rtSelfTest = customEntry ? { errs: [], count: 0 } : await runtimeGuardSelfTest(ROOT);
+if (rtSelfTest.errs.length) { console.error('运行时路由守卫自检没过：', JSON.stringify(rtSelfTest.errs)); process.exit(1); }
+if (checkOnly) {
   const manifestCount = BUILT_IN_ROUTE_MANIFEST.filter((e) => !e.devOnly && !e.fallback && e.path !== '*' && !e.path.startsWith('/dev/')).length;
-  console.log('路由守卫通过：清单路由 ' + manifestCount + ' 条，已登记动态 ' + dynamicExprs.length + ' 条，运行时实得路由 ' + runtimeAudit.count + ' 条；自检 ' + selfTest.count + ' 项通过');
+  console.log('路由守卫通过：清单路由 ' + manifestCount + ' 条，已登记动态 ' + dynamicExprs.length + ' 条，运行时实得路由 ' + runtimeAudit.count + ' 条；静态自检 ' + selfTest.count + ' 项 + 运行时自检 ' + rtSelfTest.count + ' 项通过');
   process.exit(0);
 }
 if (!existsSync('web/dist/index.html')) { console.error('缺 web/dist：先跑 pnpm --filter web build'); process.exit(2); }

@@ -8,7 +8,10 @@
  *    - 不可核/混装/重复实例（缺版本证据、重复 Cordis 实例、资产摘要不符 → fail/unverified，不启用）
  * 全部采用合成数据，不连网络、不改 server 依赖。
  */
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import {
   BUILT_IN_ROUTE_MANIFEST,
   DYNAMIC_ROUTE_SOURCES,
@@ -356,6 +359,40 @@ ok(
   '自检报告只含包/构建标识与原因，不泄露 URL、凭据或绝对路径',
   !/https?:\/\/|\/Users\/|C:\\|token=/i.test(serialized),
 );
+
+// 4. 路由守卫运行时防线（CLI 入口端到端先红后绿，钉死 RT1/RT2/RT3）：
+//    构造嵌套子路由 B21（静态直接子节点审核放行，必须由运行时 createRoutesFromChildren 递归核对拦截并返回 rc=1）
+const rtTmpDir = mkdtempSync(join(tmpdir(), 'wm-1273-b21-cli-'));
+try {
+  const realAppSrc = readFileSync(resolve('web/src/App.tsx'), 'utf8');
+  writeFileSync(
+    join(rtTmpDir, 'sneaky.tsx'),
+    "import { Route } from 'react-router-dom';\nexport const sneaky = <Route path=\"sneaky\" element={null} />;\n",
+  );
+  const fallbackTag = '<Route path="*" element={<Navigate to={retiredRedirect(location.pathname) ?? \'/\'} replace />} />';
+  const b21Body = realAppSrc.replace(
+    fallbackTag,
+    '<Route path="*" element={<Navigate to={retiredRedirect(location.pathname) ?? \'/\'} replace />}>{sneaky}</Route>',
+  );
+  if (b21Body === realAppSrc) throw new Error('未能定位真实 App.tsx 的兜底 <Route path="*"> 锚点');
+  const b21AppSrc = "import { sneaky } from './sneaky';\n" + b21Body;
+  const b21Entry = join(rtTmpDir, 'App.tsx');
+  writeFileSync(b21Entry, b21AppSrc);
+  const b21Run = spawnSync(
+    process.execPath,
+    ['scripts/route-baseline-browser.mjs', '--check-routes'],
+    { encoding: 'utf8', env: { ...process.env, ROUTE_BASELINE_APP_ENTRY: b21Entry } },
+  );
+  ok(
+    'CLI --check-routes 运行时防线拦截嵌套子路由 B21（先红后绿，钉死 RT1/RT2/RT3）',
+    b21Run.status !== 0
+      && b21Run.stderr.includes('运行时 <App> createRoutesFromChildren 路由树核对失败')
+      && b21Run.stderr.includes('*/sneaky'),
+    JSON.stringify({ status: b21Run.status, stdout: b21Run.stdout, stderr: b21Run.stderr }),
+  );
+} finally {
+  rmSync(rtTmpDir, { recursive: true, force: true });
+}
 
 console.log(`\ncordis-shell-step1-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
