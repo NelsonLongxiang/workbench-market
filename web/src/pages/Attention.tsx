@@ -12,7 +12,7 @@ import RecentAnswers from '../components/RecentAnswers';
 import ReportGovernanceInbox from '../components/ReportGovernanceInbox';
 import ReportReviewInvitation from '../components/ReportReviewInvitation';
 import { useSearchParams } from 'react-router-dom';
-import { SEAT_ASKS_MORE, answerChoices, groupCards, isStuck, stuckTotal, type AttentionItem, type Category } from '../attention-view';
+import { SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, groupCards, isStuck, splitElsewhereStale, stuckTotal, type AttentionItem, type Category } from '../attention-view';
 import { decideLine } from '../home-view';
 
 /** 筛的类别和说法（同卡片标签的叫法） */
@@ -50,8 +50,10 @@ export default function Attention() {
   const choicesOf = useCallback((x: AttentionItem) => answerChoices(admin, x), [admin]);
   // 总结句照全部算；下面的卡按选的类别筛
   const all = useMemo(() => groupCards(items ?? [], choicesOf), [items, choicesOf]);
+  const allElsewhere = useMemo(() => splitElsewhereStale(all.elsewhere), [all.elsewhere]);
   // 停太久的不算进它的类别（服务端给的是 glance），单独一项「停太久」
   const shown = useMemo(() => groupCards((items ?? []).filter((x) => cat === 'all' || (cat === 'stuck' ? isStuck(x) : !isStuck(x) && x.category === cat)), choicesOf), [items, cat, choicesOf]);
+  const shownElsewhere = useMemo(() => splitElsewhereStale(shown.elsewhere), [shown.elsewhere]);
   const n = (c: Category) => (items ?? []).filter((x) => !isStuck(x) && x.category === c).length;
   const nStuck = (items ?? []).filter(isStuck).length;
   const card = (a: AttentionItem) => <DecisionCard key={`${a.source}:${a.source_id}`} item={a} admin={admin} onDone={() => undefined} />;
@@ -62,7 +64,7 @@ export default function Attention() {
     <div className="wm-home">
       {inviteId && <ReportReviewInvitation key={inviteId} id={inviteId} />}
       <Typography.Paragraph type="secondary" className="wm-home-sum" data-testid="attention-summary">
-        {items === null ? '正在读……' : failed ? (status === 401 ? '请先登录。' : '这会儿读不到等你拍板的事，稍后再试。') : decideLine(all.now.length, all.elsewhere.length, false, all.proxy.length, stuckTotal(stuckCount, all.stuck.length))}
+        {items === null ? '正在读……' : failed ? (status === 401 ? '请先登录。' : '这会儿读不到等你拍板的事，稍后再试。') : decideLine(all.now.length, allElsewhere.active.length, false, all.proxy.length, stuckTotal(stuckCount, all.stuck.length), allElsewhere.stale.length)}
       </Typography.Paragraph>
       {more && !failed && items !== null && <Typography.Paragraph type="secondary" className="wm-caption" data-testid="attention-more">{SEAT_ASKS_MORE}</Typography.Paragraph>}
       {items !== null && !failed && <Segmented value={cat} onChange={(v) => setCat(v as Category | 'all' | 'stuck')} data-testid="attention-filter"
@@ -81,10 +83,14 @@ export default function Attention() {
         <div className="wm-sub-h">停太久的<span className="wm-sec-n">{shown.stuck.length}</span></div>
         <div className="wm-decisions" data-testid="attention-stuck">{shown.stuck.map(card)}</div>
       </>}
-      {shown.elsewhere.length > 0 && <>
-        <div className="wm-sub-h">要到别处处理的<span className="wm-sec-n">{shown.elsewhere.length}</span></div>
-        <div className="wm-decisions" data-testid="attention-elsewhere">{shown.elsewhere.map(card)}</div>
+      {shownElsewhere.active.length > 0 && <>
+        <div className="wm-sub-h">要到别处处理的<span className="wm-sec-n">{shownElsewhere.active.length}</span></div>
+        <div className="wm-decisions" data-testid="attention-elsewhere">{shownElsewhere.active.map(card)}</div>
       </>}
+      {shownElsewhere.stale.length > 0 && <details className="wm-ended" data-testid="attention-elsewhere-stale">
+        <summary>陈旧（未指派 SOP 运行，超过 {STALE_UNASSIGNED_SOP_DAYS} 天） {shownElsewhere.stale.length} 件</summary>
+        <div className="wm-decisions">{shownElsewhere.stale.map(card)}</div>
+      </details>}
       {(cat === 'all' || cat === 'review') && <ReportGovernanceInbox />}
       {canRemember && <RecentAnswers />}
     </div>

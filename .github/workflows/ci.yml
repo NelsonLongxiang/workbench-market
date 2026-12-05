@@ -318,7 +318,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: 身份接缝与主体（契约单测·主体服务单测·主体标识规范化（NFKC_Casefold）全部码位对照 Unicode 属性、成批过主体服务·飞书登录与市场会话对抗组（本机假飞书：state 伪造与重放、next 外跳、换令牌失败、用户标识缺失或被篡改、停用注销过期即失效）·离职即时失效对抗组（通讯录事件验签与重放、对账补漏）·假提供方对抗组：缺省/登录门/登录中继/中继加登录门四个实例上的拒绝例与合法对照，停用一个主体各入口立即不认、恢复立即照常·部门读写（登录的人读、管理员写、dept:<部门标识> 只认部门表里有的）·夹具只在测试环境可用·变异测试逐个改坏必须变红；不访问任何外部系统）
         run: |
-          ( node scripts/identity-contract-test.mjs && node scripts/principal-service-test.mjs && node scripts/principal-fold-test.mjs && node scripts/identity-seam-smoke.mjs && node scripts/identity-source-timeout-test.mjs && node scripts/feishu-login-smoke.mjs && node scripts/feishu-offboard-smoke.mjs && node scripts/local-accounts-test.mjs && node scripts/session-persistence-test.mjs && node scripts/retired-env-test.mjs && node scripts/local-accounts-create-only-test.mjs && node scripts/local-accounts-signup-guard-test.mjs && node scripts/odoo-offboard-preflight-test.mjs && node scripts/local-login-limits-test.mjs && node scripts/system-admin-boundary-test.mjs && node scripts/areas-test.mjs && node scripts/areas-lead-test.mjs && node scripts/areas-scope-test.mjs && node scripts/report-dimensions-test.mjs && node scripts/report-governance-proposal-test.mjs && node scripts/dept-write-stop-test.mjs && node scripts/area-task-test.mjs && node scripts/export-reveal-smoke.mjs && node scripts/grants-smoke.mjs && node scripts/departments-smoke.mjs && node scripts/access-smoke.mjs && node scripts/access-decision-matrix-test.mjs && node scripts/red-lines-test.mjs && node scripts/teams-smoke.mjs && node scripts/team-node-binding-test.mjs && node scripts/judgment-compare-smoke.mjs && node scripts/judgment-compare-snapshot-test.mjs && node scripts/judgment-migration-test.mjs && node scripts/judgment-compare-zero-test.mjs && node scripts/judgment-compare-sweep-test.mjs && node scripts/judgment-enforce-test.mjs && node scripts/role-presets-test.mjs && node scripts/role-matrix-judgment-test.mjs && node scripts/custom-roles-smoke.mjs && node scripts/ops-retire-owner-pending-test.mjs ) > identity-suites.log 2>&1 &
+          ( node scripts/identity-contract-test.mjs && node scripts/principal-service-test.mjs && node scripts/principal-fold-test.mjs && node scripts/identity-seam-smoke.mjs && node scripts/identity-source-timeout-test.mjs && node scripts/feishu-login-smoke.mjs && node scripts/feishu-offboard-smoke.mjs && node scripts/local-accounts-test.mjs && node scripts/session-persistence-test.mjs && node scripts/retired-env-test.mjs && node scripts/local-accounts-create-only-test.mjs && node scripts/local-accounts-signup-guard-test.mjs && node scripts/odoo-offboard-preflight-test.mjs && node scripts/local-login-limits-test.mjs && node scripts/system-admin-boundary-test.mjs && node scripts/areas-test.mjs && node scripts/areas-lead-test.mjs && node scripts/areas-scope-test.mjs && node scripts/report-dimensions-test.mjs && node scripts/report-governance-proposal-test.mjs && node scripts/dept-write-stop-test.mjs && node scripts/area-task-test.mjs && node scripts/export-reveal-smoke.mjs && node scripts/grants-smoke.mjs && node scripts/departments-smoke.mjs && node scripts/access-smoke.mjs && node scripts/owner-member-closure-test.mjs && node scripts/access-decision-matrix-test.mjs && node scripts/red-lines-test.mjs && node scripts/teams-smoke.mjs && node scripts/team-node-binding-test.mjs && node scripts/judgment-compare-smoke.mjs && node scripts/judgment-compare-snapshot-test.mjs && node scripts/judgment-migration-test.mjs && node scripts/judgment-compare-zero-test.mjs && node scripts/judgment-compare-sweep-test.mjs && node scripts/judgment-enforce-test.mjs && node scripts/role-presets-test.mjs && node scripts/role-matrix-judgment-test.mjs && node scripts/custom-roles-smoke.mjs && node scripts/ops-retire-owner-pending-test.mjs ) > identity-suites.log 2>&1 &
           suites=$!
           set +e
           node scripts/identity-seam-mutation.mjs --jobs 2
@@ -436,7 +436,7 @@ jobs:
       - name: 对端登记表（升级回填建对端行、取不到名片的待登记不挡投递、重跑不变·登记取名片验签钉公钥·公钥变了不自动接受、进「关注」、指纹对得上才换·停用和重新启用·canDeliver 原因分得开·健康从现有表算·对外只给指纹）
         run: node scripts/a2a-peers-test.mjs
       - name: 「安排一件事」（放宽访问的对抗：只认会话登录的启用的人·建立人是本人、自报的不认·只能派给绑在任务中心上的团队·缺省先过目、员工直派要两个开关都开·幂等按人·限流管理员可调·匿名、口令、跨站、停用拒·启动自检一行）
-        run: node scripts/work-item-arrange-test.mjs && node scripts/work-item-material-test.mjs
+        run: node scripts/work-item-arrange-test.mjs && node scripts/work-item-material-test.mjs && node scripts/work-item-verify-read-test.mjs
       - name: 事项的优先级（#941 第 1a 步：不填是 P2·填错 400·幂等哈希不变·建立人本人或管理层改、负责人和别人改不了·每次改留痕·结束了不改·重建按最后一条回来）
         run: node scripts/work-item-priority-test.mjs
       - name: 「关注」的读（阶段八 8c：提供方随插件卸载撤销·七个来源都出现·每个看的人每个来源的可见性和条数等于旧接口·事项验收只给建立人和管理员、过目只给管理员·事件层未答提问 = 事项 open_asks·跨站拒）
@@ -677,6 +677,8 @@ jobs:
         run: node scripts/embed-guard-unit.mjs
       - name: 事项的期限和附件单测（纯函数——字段没到不画、链接只认本站 /api/、大小怎么说；单列一步）
         run: node scripts/work-item-extras-unit.mjs
+      - name: 事项的目标验收绑定只读视图单测（#941 第 2a 步：状态归约、非作者确认校验、白名单解析与空白不画）
+        run: node scripts/work-item-verify-ui-unit.mjs
       - name: 台页与报告页顶栏单测（#1098：面包屑每一级去哪、「上一页」直接打开时回全景）
         run: node scripts/use-topbar-unit.mjs
       - name: 台和主页卡片的对应（#1086：本站台页面地址显示「待对应」不判离线、对应卡片的结果说法；同源卡片巡检不探测、对应后在线）
@@ -695,6 +697,8 @@ jobs:
         run: node scripts/work-items-ui-unit.mjs
       - name: 站内页面路径单测（卡片上只把站内真有的页面做成链接·路由表和 App.tsx 一致；单列一步）
         run: node scripts/page-paths-unit.mjs
+      - name: #1108 第一步 Cordis 客户端外壳前置单测（纯数据路由清单、/apps 隔离、client-cordis-compatibility 版本/peer/混装自检；单列一步）
+        run: node scripts/cordis-shell-step1-unit.mjs
       - name: 驾驶舱骨架单测（纯函数——三栏尺寸、放大还原、数据视图引用、页签；单列一步）
         run: node scripts/cockpit-frame-unit.mjs
       - name: 驾驶舱「AI 员工」单测（纯函数——分给我的成员·我负责的团队不重复·忙闲说法·点进去的地址；单列一步）
