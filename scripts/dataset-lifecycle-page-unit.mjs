@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 数据集退役与恢复页（web/src/dataset-lifecycle-view.ts，#1015）的纯函数单测：应答整形、阻断的说法、占用、确认检查、凭据剩余、没成的说法。数据都是合成的。 */
-import { asActive, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, lifecycleError, newOperationId, ticketLeft } from '../web/src/dataset-lifecycle-view.ts';
+import { asActive, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -42,6 +42,106 @@ ok('没成：400、409 照服务端说', lifecycleError(400, { message: '确认�
 ok('没成：403 不透露台在不在，说要什么授予', lifecycleError(403, { error: 'forbidden' }).includes('专用授予'));
 ok('没成：401、断网、429、未开数据视图各一句', lifecycleError(401, null) === '请先登录' && lifecycleError(0, null) === '连不上服务，稍后再试' && lifecycleError(429, null).includes('太多') && lifecycleError(404, { error: 'bench_views_off' }) === '这个实例没有开数据视图');
 ok('没成：500 不透露原文', lifecycleError(500, { message: 'stack trace secret' }) === '这次没成，稍后再试');
+
+// #1015 操作回执查询（对接 #1261 GET /dataset-operations/:operationId）
+ok('操作号校验：空串、过短、含点或斜杠拒绝；合法 8～64 位（含前后空白裁剪）放行',
+  operationIdProblem('') !== '' &&
+  operationIdProblem('   ') !== '' &&
+  operationIdProblem('op-1234') !== '' &&
+  operationIdProblem('op.12345678') !== '' &&
+  operationIdProblem('op/12345678') !== '' &&
+  operationIdProblem('a'.repeat(65)) !== '' &&
+  operationIdProblem('op-12345678') === '' &&
+  operationIdProblem('  op-12345678  ') === '',
+);
+
+const goodReceipt = {
+  bench: 'b',
+  operation_id: 'op-1234567890abcdef',
+  dataset: 'old_orders',
+  action: 'retire',
+  actor: 'user:alpha',
+  reason: '合成退役',
+  at: 1700000000000,
+  state: 'retired',
+  revision: 3,
+  current_generation: true,
+};
+ok('历史回执解析：retire 与 restore 均原样保留字段',
+  asOperationReceipt(goodReceipt)?.operation_id === goodReceipt.operation_id &&
+  asOperationReceipt(goodReceipt)?.state === 'retired' &&
+  asOperationReceipt(goodReceipt)?.current_generation === true &&
+  asOperationReceipt({ ...goodReceipt, action: 'restore', state: 'active', current_generation: false })?.current_generation === false,
+);
+ok('历史回执解析：缺字段、非法动作/状态、非法操作号、非布尔代次或负修订一律回 null',
+  [
+    null,
+    {},
+    { ...goodReceipt, bench: '' },
+    { ...goodReceipt, operation_id: 'bad.id' },
+    { ...goodReceipt, dataset: '' },
+    { ...goodReceipt, action: 'delete' },
+    { ...goodReceipt, state: 'deleted' },
+    { ...goodReceipt, actor: '' },
+    { ...goodReceipt, reason: 123 },
+    { ...goodReceipt, at: -1 },
+    { ...goodReceipt, revision: -1 },
+    { ...goodReceipt, revision: 1.5 },
+    { ...goodReceipt, current_generation: 'yes' },
+  ].every((bad) => asOperationReceipt(bad) === null),
+);
+ok('回执时间格式化：合法时间戳出 UTC，非法回破折号',
+  receiptTimeText(1700000000000) === '2023-11-14 22:13:20 UTC' &&
+  receiptTimeText(0) === '—' &&
+  receiptTimeText(Number.NaN) === '—',
+);
+ok('回执查不到与无权提示：404 未命中、403 优先服务端说明并回落专用授予、400 照服务端、401/0/500 各一句不泄栈',
+  receiptError(404, { message: '没有这条操作回执' }) === '没有这条操作回执' &&
+  receiptError(404, { error: 'bench_views_off' }) === '这个实例没有开数据视图' &&
+  receiptError(403, { message: '管理口令不能操作数据集生命周期' }) === '管理口令不能操作数据集生命周期' &&
+  receiptError(403, { error: 'forbidden' }).includes('专用授予') &&
+  receiptError(400, { message: '操作号写法不对，且不收查询参数' }) === '操作号写法不对，且不收查询参数' &&
+  receiptError(401, null) === '请先登录' &&
+  receiptError(0, null) === '连不上服务，稍后再试' &&
+  receiptError(500, { message: 'sql stack secret' }) === '这次没成，稍后再试',
+);
+ok('历史回执归属台校验：传 expectedBench 时跨台回执一律回 null',
+  asOperationReceipt(goodReceipt, 'b')?.bench === 'b' &&
+  asOperationReceipt(goodReceipt, 'other-bench') === null,
+);
+{
+  // 换台/重查/卸载时的在途应答防护：旧请求 signal 中止且晚到应答不落地
+  const guard = createReceiptLookupGuard();
+  const reqA = guard.start('bench-a');
+  ok('回执守卫：新请求启动时为当前有效、signal 未中止', guard.isCurrent(reqA) && !reqA.signal.aborted);
+  // 场景 1：同台连发第二次查询，旧请求被中止且失效
+  const reqA2 = guard.start('bench-a');
+  ok('回执守卫：发起第二次查询后，旧请求 signal 中止且晚到应答失效',
+    reqA.signal.aborted && !guard.isCurrent(reqA) && !reqA2.signal.aborted && guard.isCurrent(reqA2),
+  );
+  // 场景 2：换台（effect 调用 cancel）后，原台在途请求被中止且晚到应答不落地
+  guard.cancel();
+  ok('回执守卫：换台/卸载 cancel 后，原台在途请求 signal 中止且晚到应答不落地',
+    reqA2.signal.aborted && !guard.isCurrent(reqA2),
+  );
+  // 场景 3：切到台 B 后即便台 A 的旧 token 晚到，也不会覆盖台 B
+  const reqB = guard.start('bench-b');
+  ok('回执守卫：切到台 B 后仅台 B 当前请求有效，台 A 旧请求均无效',
+    !guard.isCurrent(reqA) && !guard.isCurrent(reqA2) && guard.isCurrent(reqB),
+  );
+}
+{
+  // 最近操作号按台持久化（sessionStorage）：刷新后可回读，且不同台隔离、坏数据回 null
+  const mem = new Map();
+  const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => { mem.set(k, v); } };
+  const op = { operationId: 'op-1234567890abcdef', dataset: 'old_orders', action: 'retire', outcome: 'unknown' };
+  writeLastOperation('bench-a', op, storage);
+  ok('最近操作号按台读写：本台可回读，他台互不串台，坏内容回 null',
+    J(readLastOperation('bench-a', storage)) === J(op) &&
+    readLastOperation('bench-b', storage) === null &&
+    (() => { storage.setItem('wm:ds-last-op:bad', '{bad'); return readLastOperation('bad', storage) === null; })(),
+  );
+}
 
 console.log(`dataset-lifecycle-page-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
