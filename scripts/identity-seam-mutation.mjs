@@ -540,6 +540,19 @@ const MUTANTS = [
     find: "if (principals().principalOf(PROVIDER, username)) throw new HttpError(409, '这个账号已经对接了，不能拒绝；要停用请用停用');", replace: '' },
   { id: 'signup-state-reusable', what: '注册不换 state（同一个表单 state 能反复交）', file: 'server/src/login-providers/local/index.ts', suites: [LOCAL],
     find: "    const fresh = sessions().rotateState('local', state);\n    if (!fresh) return stalePage();\n    const typedName", replace: "    const fresh = state;\n    const typedName" },
+  // —— #1107 首片：既有分配席位标记个人助理（权限边界、总工拒绝、部分唯一索引、本人读回不越界、回滚开关） ——
+  { id: 'assistant-mark-skips-lead-auth', what: '助理标记绕过负责人/管理层权限门', file: 'server/src/routes/teams.ts', suites: ['team-assistant-mark-test.mjs'],
+    find: "    const actor = await leadOrAdmin(req, res, k);\n    if (!actor) return;\n    const r = teams().setAssistant(", replace: "    const actor: Actor = { by: 'mutated', principal: null };\n    const r = teams().setAssistant(" },
+  { id: 'assistant-mark-allows-router', what: '允许把总工席位标为个人助理', file: 'server/src/services/team.ts', suites: ['team-assistant-mark-test.mjs'],
+    find: "    if (seat.role === 'router') return refuse(422, 'router_not_assignable', '总工不能标为个人助理');\n", replace: '' },
+  { id: 'assistant-mark-drops-unique-index', what: '去掉同人同节点助理部分唯一索引兜底', file: DB, suites: ['team-assistant-mark-test.mjs'],
+    find: 'CREATE UNIQUE INDEX IF NOT EXISTS idx_seat_assign_assistant_per_host ON seat_assignments', replace: 'CREATE INDEX IF NOT EXISTS idx_seat_assign_assistant_per_host ON seat_assignments' },
+  { id: 'assistant-mark-leaks-unmarked-seat', what: '「我的 AI 员工」对未标记席位也返回 assistant:true', file: 'server/src/routes/teams.ts', suites: ['team-assistant-mark-test.mjs'],
+    find: '...(isAssistant(t.host, t.team, m.seat, m.seat_id) ? { assistant: true as const } : {}),', replace: 'assistant: true as const,' },
+  { id: 'assistant-mark-ignores-rollback-write', what: 'WM_ASSISTANT_SEAT_MARK=off 时仍放行写入口', file: 'server/src/routes/teams.ts', suites: ['team-assistant-mark-test.mjs'],
+    find: "    if (!teams().assistantMarkEnabled()) {\n      res.setHeader('Cache-Control', 'private, no-store');", replace: "    if (false) {\n      res.setHeader('Cache-Control', 'private, no-store');" },
+  { id: 'assistant-mark-ignores-rollback-read', what: 'WM_ASSISTANT_SEAT_MARK=off 时「我的 AI 员工」仍泄露 assistant 标记', file: 'server/src/routes/teams.ts', suites: ['team-assistant-mark-test.mjs'],
+    find: 'const assistantMarks = teams().assistantMarkEnabled()\n      ? teams().assignedTo(me).filter((a) => Number(a.assistant) === 1)\n      : [];', replace: 'const assistantMarks = teams().assignedTo(me).filter((a) => Number(a.assistant) === 1);' },
 ];
 
 if (process.argv.includes('--list')) {

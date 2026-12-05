@@ -76,7 +76,7 @@ import { registerAreaAccessRoutes } from './routes/area-access.ts';
 import type { AreaAccessService } from './services/area-access.ts';
 import { registerReportDimensionRoutes } from './routes/report-dimensions.ts';
 import { personalTokenAdmission, personalTokenOf, registerPersonalTokenRoutes } from './routes/owner-personal-tokens.ts';
-import { rosterStaleMinutesFromEnv, type TeamService } from './services/team.ts';
+import { assistantMarkEnabledFromEnv, rosterStaleMinutesFromEnv, type TeamService } from './services/team.ts';
 import { proposalTtlDaysFromEnv, rosterGoneHoursFromEnv, type RelationProposalService } from './services/relation-proposal.ts';
 import { registerAccessRoutes } from './routes/access.ts';
 import { registerLoginFlowRoutes } from './routes/login-flows.ts';
@@ -329,6 +329,13 @@ if (ROSTER_STALE_MINUTES === null) {
   process.exit(1);
 }
 svc<TeamService>('teams').setRosterStaleMs(ROSTER_STALE_MINUTES * 60_000);
+// #1107 首片：席位助理标记开关（WM_ASSISTANT_SEAT_MARK，缺省 on，显式 off 回退）；值不合法拒绝启动
+const ASSISTANT_MARK_ENABLED = assistantMarkEnabledFromEnv();
+if (ASSISTANT_MARK_ENABLED === null) {
+  console.error('[teams] 拒绝启动：WM_ASSISTANT_SEAT_MARK 只接受 on 或 off（缺省 on）');
+  process.exit(1);
+}
+svc<TeamService>('teams').setAssistantMarkEnabled(ASSISTANT_MARK_ENABLED);
 // 关系的提议多久没人处理就失效（WM_PROPOSAL_TTL_DAYS，缺省 14 天）；值不合法拒绝启动
 const PROPOSAL_TTL_DAYS = proposalTtlDaysFromEnv();
 if (PROPOSAL_TTL_DAYS === null) {
@@ -541,8 +548,8 @@ const REMOTE_ALLOW_PREFIX = [
   /^\/api\/work-items\/wi_[A-Za-z0-9_-]{1,96}\/due$/,
   // #941 第 1a 步：改优先级（路由内经身份服务认人：建立人本人或持有管理层授予的人；只此一条子路径）
   /^\/api\/work-items\/wi_[A-Za-z0-9_-]{1,96}\/priority$/,
-  // 团队：成员的分配、收回、改派由团队的负责人做（路由内认人、核同源、判是不是负责人或管理员；只此三条）
-  /^\/api\/teams\/(assign|unassign|reassign)$/,
+  // 团队：成员的分配、收回、改派、标记个人助理由团队的负责人做（路由内认人、核同源、判是不是负责人或管理层；只此四条）
+  /^\/api\/teams\/(assign|unassign|reassign|assistant)$/,
   // 会话写回只放精确业务路径；路由核登录人和当前席位。配对仍经管理员面。
   /^[/]api[/]teams[/]seat-session$/,
   // 授予的放行（L19）：管理层、属主多半不是管理员。路由内认人、核同源，三档规则判能不能放行；只此一条子路径
