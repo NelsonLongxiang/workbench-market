@@ -329,7 +329,7 @@ function decodeInput(input: unknown, maxBytes: number): unknown {
  * 逐行按列定义核对。full：每行都落全部列（没给的可空列记空）；partial：只落给了的列，但主键列和必填列必须给。
  * 不合格整批拒收，逐条说明（最多列 50 条）。
  */
-function checkRows(ds: DatasetDef, rows: unknown, mode: 'full' | 'partial', max: number, maxBytes: number): CheckedRow[] {
+function checkRows(ds: DatasetDef, rows: unknown, mode: 'full' | 'partial', max: number, maxBytes: number, opts: { readonly enforceValues?: boolean } = {}): CheckedRow[] {
   if (!Array.isArray(rows)) throw new BenchError('invalid', 'rows 须为数组');
   if (rows.length > max) throw new BenchError('limit', `一次最多 ${max} 行（收到 ${rows.length} 行）`);
   const byName = new Map(ds.columns.map((c) => [c.name, c]));
@@ -347,6 +347,8 @@ function checkRows(ds: DatasetDef, rows: unknown, mode: 'full' | 'partial', max:
       const r = coerceValue(c.type, given ? row[c.name] : null);
       if ('error' in r) { push(`${at} 列 ${c.name}：${r.error}`); continue; }
       if (r.value === null && c.required) { push(`${at} 列 ${c.name}：必填`); continue; }
+      // 表单提交限定取值（列定义带 values 时）：写错一个键，按取值汇总的块就会漏掉这一行
+      if (opts.enforceValues === true && r.value !== null && c.values !== undefined && !Object.prototype.hasOwnProperty.call(c.values, String(r.value))) { push(`${at} 列 ${c.name}：只能是 ${Object.keys(c.values).join('、')} 之一`); continue; }
       cols.push(c.name); vals.push(r.value);
       bytes += cellBytes(r.value);
     }
@@ -1048,7 +1050,7 @@ export class BenchStoreCore {
         return { ...r, [auto.name]: next };
       });
     }
-    const checked = checkRows(ds, filled, 'full', BENCH_LIMITS.rowsPerWrite, this.caps.writeBytes);
+    const checked = checkRows(ds, filled, 'full', BENCH_LIMITS.rowsPerWrite, this.caps.writeBytes, { enforceValues: op === 'form' });
     return this.logged(ds, op, rows, ctx, async () => {
       await this.insert(ds, checked);
       return { dataset: ds.name, op, rows: checked.length, row_count: 0, inserted: checked.length, ...(ids && ids.length ? { ids } : {}) };
