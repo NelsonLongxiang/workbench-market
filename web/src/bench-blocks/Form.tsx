@@ -3,12 +3,25 @@
  * 只提交表单里列出的字段；没填的不带（留空）。
  */
 import { useState } from 'react';
-import { Alert, Button, DatePicker, Form, Input, InputNumber, Switch } from 'antd';
+import { Alert, Button, DatePicker, Form, Input, InputNumber, Select, Switch } from 'antd';
 import type { Dayjs } from 'dayjs';
 import { BlockFrame, type BlockFrameProps } from './Frame';
 import { errorText, type BlockColType, type BlockError } from './blocks-view';
 
-export type FormField = { name: string; type: BlockColType; label?: string; required?: boolean };
+export type FormField = {
+  name: string;
+  type: BlockColType;
+  label?: string;
+  required?: boolean;
+  /** 自增主键：服务端分配，可以留空，因此不加必填规则 */
+  auto?: boolean;
+  /** 取值说明（键 → 说法）：有它就只能选，不让手填新取值 */
+  values?: Record<string, string>;
+};
+
+/** 自增主键留空时的说明 */
+const AUTO_HINT = '留空自动编号';
+
 export interface FormBlockProps extends Omit<BlockFrameProps, 'data' | 'empty'> {
   fields: FormField[];
   submitLabel?: string;
@@ -42,9 +55,11 @@ export function FormBlock({ fields, submitLabel = '提交', onSubmit, disabledRe
         {fields.map((f) => (
           <Form.Item
             key={f.name} name={f.name} label={f.label || f.name} valuePropName={f.type === 'boolean' ? 'checked' : 'value'}
-            rules={f.required ? [{ required: true, message: `请填${f.label || f.name}` }] : undefined}
+            rules={f.required && !f.auto ? [{ required: true, message: `请填${f.label || f.name}` }] : undefined}
+            extra={f.auto ? AUTO_HINT : undefined}
           >
-            {f.type === 'integer' ? <InputNumber precision={0} className="wm-bb-form-wide" />
+            {f.values !== undefined && f.type === 'text' ? <Select className="wm-bb-form-wide" showSearch allowClear={!f.required} optionFilterProp="label" options={Object.entries(f.values).map(([value, label]) => ({ value, label }))} />
+              : f.type === 'integer' ? <InputNumber precision={0} className="wm-bb-form-wide" placeholder={f.auto ? AUTO_HINT : undefined} />
               : f.type === 'decimal' ? <InputNumber className="wm-bb-form-wide" />
                 : f.type === 'date' ? <DatePicker className="wm-bb-form-wide" />
                   : f.type === 'datetime' ? <DatePicker showTime className="wm-bb-form-wide" />
