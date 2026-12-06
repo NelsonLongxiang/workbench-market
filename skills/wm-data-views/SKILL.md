@@ -51,6 +51,11 @@ access_request { "tools": ["dataset_list@bench:12", "dataset_query@bench:12"], "
 
 ## 三步做一个台
 
+> **第 0 步（硬要求）：先写台说明，再建数据集。** 台说明写四件事：**用途**（给谁用、解决什么问题）、**数据来源**（采集 / 导入 / 从别的台复制 / 人工录入）、**谁维护**、**更新方式**（每天几点、什么触发、谁负责跑）。没有这四句就先别建数据集——接手的人（和下一个会话）只能从列名猜，猜错就是口径事故。
+>
+> 写在哪：台的 `description`（`workbench_update { id, description }`，建台时也可直接带上）。**当前平台不会因为说明为空而拒绝建台**（实测：`POST /api/workbenches` 不带 `description` 仍回 201、存空串），所以这一条是**作业要求**，靠你自己执行和自检，不是靠接口拦。
+
+
 **① 建数据集**（`dataset_define`，要给 `bench` 和 `definition`——下面这一块就是 `definition`）：起名、列出列和类型、定主键。
 
 ```json dataset
