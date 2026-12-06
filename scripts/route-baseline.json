@@ -252,6 +252,7 @@
       "heading": "工作台市场",
       "testids": [
         "mkt-card",
+        "mkt-desc-missing",
         "mkt-detail",
         "mkt-manage",
         "mkt-search",
