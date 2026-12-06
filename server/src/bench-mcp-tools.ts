@@ -103,6 +103,7 @@ const DEFINITION: Schema = {
   properties: {
     name: { type: 'string', description: '数据集名：小写字母开头，只含小写字母、数字、下划线' },
     title: { type: 'string' },
+    description: { type: 'string', maxLength: 1000, description: '#1287 数据集说明：用途（回答什么问题、给谁看）、来源（哪个系统/哪次导入、从哪个台复制）、口径（关键列怎么算、边界与排除）、维护方（谁负责增改、多久一次）。一段话，≤1000 字。**更新时省略这个字段表示不改**（已写的说明保留、不涨版本）；要清空就显式给空串。新建不写就是空串' },
     key: { type: 'array', items: { type: 'string' }, description: '主键列' },
     columns: {
       type: 'array', items: {
@@ -205,7 +206,7 @@ export const BENCH_TOOL_DEFS: BenchToolDef[] = [
   tool('view_get', 'read', '读视图描述：不写 version 读现在生效的那一版', obj({ version: { type: 'integer', minimum: 1 } }, [])),
   tool('view_versions', 'read', '视图描述的版本清单', obj({}, [])),
   tool('view_diff', 'read', '两版视图描述差在哪', obj({ a: { type: 'integer', minimum: 1 }, b: { type: 'integer', minimum: 1 } }, ['a', 'b'])),
-  tool('dataset_define', 'write', '建数据集，或者改它的列（给完整的新定义）。列可以带取值说明 values；唯一的整数主键可以设 auto 由服务端分配', obj({ definition: DEFINITION, note: NOTE }, ['definition'])),
+  tool('dataset_define', 'write', '建数据集，或者改它的列（给完整的新定义）。列可以带取值说明 values；唯一的整数主键可以设 auto 由服务端分配；数据集说明写 description（用途/来源/口径/维护方），可以不写', obj({ definition: DEFINITION, note: NOTE }, ['definition'])),
   tool('dataset_replace', 'write', '整份替换一个数据集的行；替换前的那一份自动留作快照', rows('全部行')),
   tool('dataset_upsert', 'write', '按主键更新：有的改、没有的加', rows('要更新或新增的行')),
   tool('dataset_append', 'write', '追加行；主键和已有的行撞了整批拒收。主键列设了 auto 的数据集，行里不给主键，由服务端按现有最大值往上数，应答的 ids 是分配到的号（不要自己查最大值再加一：两个席位同时写会撞）。重放同一个幂等键时 duplicate 为 true、inserted 为 0', rows('要追加的行')),
