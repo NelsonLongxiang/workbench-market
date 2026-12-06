@@ -5,10 +5,21 @@ import type { DatabaseSync } from 'node:sqlite';
 export const APP_DATA_CLOSE_REASON = '只通知事件，按 #1087 收口';
 export const APP_DATA_CLOSURE_SOURCE = 'market:app-data-closure';
 export const APP_DATA_MANIFEST_VERSION = 'app-data-closure-manifest/1';
+/** notify-unverified：只通知且提交方未验证的草稿（undispatched 与 untrusted 备注都在、来源事件 submitter_kind=unverified、投递全是 dead、回执结论为空）。与 notify-only 互斥，走同一只增/撤销机制。 */
+export const APP_DATA_CLOSE_REASON_UNVERIFIED = '只通知且提交方未验证的事件，按 #1087 收口';
+export type AppDataClosureScope = 'notify-only' | 'notify-unverified';
+export const APP_DATA_CLOSURE_SCOPES: readonly AppDataClosureScope[] = ['notify-only', 'notify-unverified'];
+export function isAppDataClosureScope(value: unknown): value is AppDataClosureScope {
+  return APP_DATA_CLOSURE_SCOPES.includes(value as AppDataClosureScope);
+}
+export function appDataCloseReason(scope: AppDataClosureScope): string {
+  if (!isAppDataClosureScope(scope)) throw new Error('未知的选择器口径');
+  return scope === 'notify-unverified' ? APP_DATA_CLOSE_REASON_UNVERIFIED : APP_DATA_CLOSE_REASON;
+}
 const BATCH = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const SHA256_HEX = /^[a-f0-9]{64}$/;
 type Item = Record<string, unknown> & { id: string; state: string; event_id: number | null; source_ref: string };
-type Event = { id: number; event_id: string; source: string; dispatch: unknown; data_sha256: string; routed: string };
+type Event = { id: number; event_id: string; source: string; dispatch: unknown; data_sha256: string; routed: string; submitter_kind: unknown };
 type Log = { seq: number; fact: string; fact_source: string; fact_id: string; from_state: string; to_state: string; detail: string; rejected: string };
 type Entry = { id: string; close_seq: number; closed_hash: string };
 type Receipt = { action: 'close' | 'undo'; entries_json: string; item_count: number; reason: string; at: string };
@@ -17,6 +28,7 @@ export type AppDataClosureManifestItem = { id: string; pre_close_hash: string };
 export type AppDataClosureManifest = {
   version: typeof APP_DATA_MANIFEST_VERSION;
   mode: 'manifest';
+  scope: AppDataClosureScope;
   reason: string;
   generated_at: string;
   snapshot: { sha256: string; bytes: number };
@@ -45,8 +57,8 @@ function object(text: unknown): Record<string, unknown> | null {
 }
 function eventOf(db: DatabaseSync, item: Item): Event | undefined {
   return (item.event_id === null
-    ? db.prepare('SELECT id,event_id,source,dispatch,data_sha256,routed FROM workbench_events WHERE event_id = ?').get(item.source_ref)
-    : db.prepare('SELECT id,event_id,source,dispatch,data_sha256,routed FROM workbench_events WHERE id = ?').get(item.event_id)) as Event | undefined;
+    ? db.prepare('SELECT id,event_id,source,dispatch,data_sha256,routed,submitter_kind FROM workbench_events WHERE event_id = ?').get(item.source_ref)
+    : db.prepare('SELECT id,event_id,source,dispatch,data_sha256,routed,submitter_kind FROM workbench_events WHERE id = ?').get(item.event_id)) as Event | undefined;
 }
 function linked(db: DatabaseSync, event: Event) {
   return {
@@ -56,6 +68,10 @@ function linked(db: DatabaseSync, event: Event) {
     source_seq: db.prepare('SELECT MAX(id) AS n FROM workbench_event_log WHERE event_id = ?').get(event.event_id)!.n,
   };
 }
+// Deliveries that reached a target or are still trying: an answer, a receipt or a pending send is real activity.
+function liveDeliveries(db: DatabaseSync, event: Event) {
+  return Number(db.prepare("SELECT COUNT(*) AS n FROM workbench_event_deliveries WHERE event_id = ? AND status <> 'dead'").get(event.event_id)!.n) > 0;
+}
 function history(db: DatabaseSync, id: string): Log[] {
   return db.prepare('SELECT seq,fact,fact_source,fact_id,from_state,to_state,detail,rejected FROM work_item_log WHERE item_id = ? ORDER BY seq').all(id) as Log[];
 }
@@ -64,39 +80,49 @@ function itemHash(db: DatabaseSync, item: Item): string {
   const ordered = Object.keys(item).sort().map(key => [key, item[key]]);
   return createHash('sha256').update(JSON.stringify([ordered, event ?? null, event ? linked(db, event) : null])).digest('hex');
 }
-function skipReason(db: DatabaseSync, item: Item): string | null {
+function skipReason(db: DatabaseSync, item: Item, scope: AppDataClosureScope): string | null {
   if (item.state !== 'draft') return 'not_draft';
   const logs = history(db, item.id);
   if (logs.some(row => row.rejected !== '')) return 'rejected_history';
   if (logs.filter(row => row.fact === 'create').length !== 1) return 'invalid_history';
-  let notes = 0;
+  let undispatched = 0, untrusted = 0;
   for (const row of logs) {
     if (row.fact_source !== 'workbench-events' || row.from_state !== 'draft' || row.to_state !== 'draft') return 'other_history';
     if (row.fact === 'create') continue;
     if (row.fact !== 'note') return 'other_history';
-    const detail = object(row.detail);
-    if (detail?.note !== 'undispatched') return detail?.note === 'untrusted' ? 'untrusted_note' : 'other_note';
-    notes++;
+    const note = object(row.detail)?.note;
+    if (note === 'undispatched') undispatched++;
+    else if (note === 'untrusted' && scope === 'notify-unverified') untrusted++;
+    else return note === 'untrusted' ? 'untrusted_note' : 'other_note';
   }
-  if (!notes) return 'no_undispatched_note';
+  if (!undispatched) return 'no_undispatched_note';
+  // The extended class stays disjoint from notify-only: it must carry the untrusted note too.
+  if (scope === 'notify-unverified' && !untrusted) return 'no_untrusted_note';
   const event = eventOf(db, item);
   if (!event || event.source !== 'app-data') return 'missing_or_other_source';
+  if (scope === 'notify-unverified' && event.submitter_kind !== 'unverified') {
+    return event.submitter_kind === 'human' || event.submitter_kind === 'agent' ? 'verified_submitter' : 'unknown_submitter';
+  }
   if (event.event_id !== item.source_ref) return 'source_reference_mismatch';
   if (event.dispatch !== 0) return event.dispatch === 1 ? 'dispatch_enabled' : 'invalid_dispatch_flag';
   const activity = linked(db, event);
-  if (activity.attachments || activity.requests || activity.deliveries) return 'linked_activity';
+  if (activity.attachments || activity.requests) return 'linked_activity';
+  // notify-unverified carries the dead delivery of a never-trusted event; anything alive or answered stays out.
+  if (activity.deliveries && (scope === 'notify-only' || liveDeliveries(db, event))) return scope === 'notify-only' ? 'linked_activity' : 'live_delivery';
   for (const [key, empty] of [['task_ids', '[]'], ['open_asks', '[]'], ['evidence', '[]'], ['outputs', '{}']] as const) {
     try { if (JSON.stringify(JSON.parse(String(item[key]))) !== empty) return 'activity_metadata'; }
     catch { return 'activity_metadata'; }
   }
-  if (item.receipt_outcome || item.receipt_at || item.progress_summary || item.progress_at) return 'activity_metadata';
+  // A recorded note also stamps receipt_at while the outcome stays empty, and the log shape above already rules out any receipt fact;
+  // so under notify-unverified an empty outcome is what counts, not the stamp.
+  if (item.receipt_outcome || item.progress_summary || item.progress_at || (scope === 'notify-only' && item.receipt_at)) return 'activity_metadata';
   return null;
 }
-function candidates(db: DatabaseSync) {
+function candidates(db: DatabaseSync, scope: AppDataClosureScope) {
   const items: Item[] = [], skipped: Record<string, number> = {};
   const rows = db.prepare("SELECT * FROM work_items WHERE source_kind = 'app-data' ORDER BY id");
   for (const item of rows.iterate() as Iterable<Item>) {
-    const why = skipReason(db, item);
+    const why = skipReason(db, item, scope);
     if (why) skipped[why] = (skipped[why] ?? 0) + 1;
     else items.push(item);
   }
@@ -116,11 +142,11 @@ const previewColumns = {
     progress_summary: 'TEXT', progress_at: 'TEXT' },
   work_item_log: { item_id: 'TEXT', seq: 'INTEGER', fact: 'TEXT', fact_source: 'TEXT', fact_id: 'TEXT',
     from_state: 'TEXT', to_state: 'TEXT', detail: 'TEXT', rejected: 'TEXT' },
-  workbench_events: { id: 'INTEGER', event_id: 'TEXT', source: 'TEXT', dispatch: 'INTEGER', data_sha256: 'TEXT', routed: 'TEXT' },
+  workbench_events: { id: 'INTEGER', event_id: 'TEXT', source: 'TEXT', dispatch: 'INTEGER', data_sha256: 'TEXT', routed: 'TEXT', submitter_kind: 'TEXT' },
   workbench_event_log: { id: 'INTEGER', event_id: 'TEXT' },
   work_item_attachments: { event_id: 'TEXT' },
   work_item_requests: { event_id: 'TEXT' },
-  workbench_event_deliveries: { event_id: 'TEXT' },
+  workbench_event_deliveries: { event_id: 'TEXT', status: 'TEXT' },
 };
 
 function assertPreviewSchema(db: DatabaseSync) {
@@ -136,11 +162,12 @@ function assertPreviewSchema(db: DatabaseSync) {
 }
 
 /** Read-only discovery; no schema migration, body, title or submitter in the result. */
-export function previewAppDataClosure(db: DatabaseSync) {
+export function previewAppDataClosure(db: DatabaseSync, scope: AppDataClosureScope = 'notify-only') {
+  const reason = appDataCloseReason(scope);
   return readSnapshot(db, () => {
     assertPreviewSchema(db);
-    const { items, skipped } = candidates(db);
-    return { mode: 'dry-run', reason: APP_DATA_CLOSE_REASON, matched: items.length, sample_ids: items.slice(0, 20).map(item => item.id), skipped_by_reason: skipped };
+    const { items, skipped } = candidates(db, scope);
+    return { mode: 'dry-run', scope, reason, matched: items.length, sample_ids: items.slice(0, 20).map(item => item.id), skipped_by_reason: skipped };
   });
 }
 
@@ -179,18 +206,21 @@ export function buildAppDataClosureManifest(
   db: DatabaseSync,
   snapshotMeta: { sha256: string; bytes: number },
   now = Date.now(),
+  scope: AppDataClosureScope = 'notify-only',
 ): AppDataClosureManifest {
   if (!snapshotMeta || !SHA256_HEX.test(snapshotMeta.sha256) || !Number.isSafeInteger(snapshotMeta.bytes) || snapshotMeta.bytes < 0) {
     throw new Error('NOT_RUN: 快照元数据不完整或格式无效');
   }
+  const reason = appDataCloseReason(scope);
   return readSnapshot(db, () => {
     assertPreviewSchema(db);
-    const { items, skipped } = candidates(db);
+    const { items, skipped } = candidates(db, scope);
     const manifestItems: AppDataClosureManifestItem[] = items.map(item => ({ id: item.id, pre_close_hash: itemHash(db, item) }));
     return {
       version: APP_DATA_MANIFEST_VERSION,
       mode: 'manifest',
-      reason: APP_DATA_CLOSE_REASON,
+      scope,
+      reason,
       generated_at: new Date(now).toISOString(),
       snapshot: { sha256: snapshotMeta.sha256, bytes: snapshotMeta.bytes },
       matched: manifestItems.length,
@@ -205,7 +235,9 @@ export function buildAppDataClosureManifest(
 export function parseAppDataClosureManifest(raw: unknown): AppDataClosureManifest {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('收口清单格式无效');
   const m = raw as Record<string, unknown>;
-  if (m.version !== APP_DATA_MANIFEST_VERSION || m.mode !== 'manifest' || m.reason !== APP_DATA_CLOSE_REASON) {
+  // Manifests written before scopes existed are notify-only.
+  const scope = m.scope === undefined ? 'notify-only' : m.scope;
+  if (!isAppDataClosureScope(scope) || m.version !== APP_DATA_MANIFEST_VERSION || m.mode !== 'manifest' || m.reason !== appDataCloseReason(scope)) {
     throw new Error('收口清单版本或口径不匹配');
   }
   const snap = m.snapshot as Record<string, unknown> | undefined;
@@ -233,14 +265,14 @@ export function parseAppDataClosureManifest(raw: unknown): AppDataClosureManifes
   if (m.candidate_set_sha256 !== expectedHash) {
     throw new Error('收口清单 candidate_set_sha256 校验不通过，清单可能已篡改或截断');
   }
-  return m as unknown as AppDataClosureManifest;
+  return { ...m, scope } as unknown as AppDataClosureManifest;
 }
 
 export function verifyAppDataClosureManifest(db: DatabaseSync, rawManifest: unknown) {
   const manifest = parseAppDataClosureManifest(rawManifest);
   return readSnapshot(db, () => {
     assertPreviewSchema(db);
-    const { items, skipped } = candidates(db);
+    const { items, skipped } = candidates(db, manifest.scope);
     const liveItems: AppDataClosureManifestItem[] = items.map(item => ({ id: item.id, pre_close_hash: itemHash(db, item) }));
     const liveHash = computeCandidateSetSha256(liveItems);
     const expectedMap = new Map(manifest.items.map(item => [item.id, item.pre_close_hash]));
@@ -254,6 +286,7 @@ export function verifyAppDataClosureManifest(db: DatabaseSync, rawManifest: unkn
       && liveHash === manifest.candidate_set_sha256;
     return {
       mode: 'verify-manifest' as const,
+      scope: manifest.scope,
       ok,
       expected_matched: manifest.matched,
       live_matched: liveItems.length,
@@ -349,18 +382,59 @@ function assertLedger(db: DatabaseSync) {
     if (!names.has('work_item_closure_batches_' + suffix)) throw new Error('批次账本保护未就绪，请先安装并核验对应版本');
   }
 }
+/** Everything undo will check, without writing: every member must still be dropped, its latest log this batch's batch-close, and its fingerprint unchanged. */
+function undoState(db: DatabaseSync, batch: string) {
+  const rows = receipts(db, batch), closed = rows.find(row => row.action === 'close');
+  if (!closed) throw new Error('找不到已执行的收口批次');
+  const entries = parseReceipt(closed).entries;
+  const undone = rows.some(row => row.action === 'undo');
+  const lookup = db.prepare('SELECT * FROM work_items WHERE id = ?');
+  const conflicts: { id: string; reason: string }[] = [];
+  if (!undone) {
+    for (const entry of entries) {
+      const item = lookup.get(entry.id) as Item | undefined, last = history(db, entry.id).at(-1);
+      const why = !item || item.state !== 'dropped' ? 'not_dropped'
+        : last?.seq !== entry.close_seq || last.fact !== 'batch-close' || last.fact_source !== APP_DATA_CLOSURE_SOURCE || last.fact_id !== batch + ':close' ? 'newer_fact'
+        : itemHash(db, item) !== entry.closed_hash ? 'fingerprint_drift' : null;
+      if (why) conflicts.push({ id: entry.id, reason: why });
+    }
+  }
+  return { closed, entries, undone, conflicts };
+}
+/** Read-only: would `undo --batch` succeed right now? Same checks as undo, plus the ledger guard undo depends on. */
+export function checkAppDataClosureUndo(db: DatabaseSync, batch: string) {
+  assertAppDataClosureBatch(batch);
+  return readSnapshot(db, () => {
+    const state = undoState(db, batch);
+    let ledgerReady = true;
+    try { assertLedger(db); } catch { ledgerReady = false; }
+    return {
+      mode: 'undo-check',
+      batch,
+      status: state.undone ? 'undone' : 'closed',
+      matched: state.entries.length,
+      ledger_ready: ledgerReady,
+      conflicts: state.conflicts,
+      ok: !state.undone && state.conflicts.length === 0 && ledgerReady,
+    };
+  });
+}
 /** Privileged OFFLINE maintenance only; never exposed as an HTTP/A2A Fact. Quiesce all writers and cold-back up first. */
 export function updateAppDataClosure(
   db: DatabaseSync,
   action: 'close' | 'undo',
   batch: string,
   now = Date.now(),
-  options?: { manifest?: unknown },
+  options?: { manifest?: unknown; scope?: AppDataClosureScope },
 ) {
   assertAppDataClosureBatch(batch);
   if (action !== 'close' && action !== 'undo') throw new Error('不支持的批次动作');
-  if (action === 'undo' && options?.manifest !== undefined) throw new Error('undo 不接受 --manifest 参数');
+  if (action === 'undo' && (options?.manifest !== undefined || options?.scope !== undefined)) throw new Error('undo 不接受 --manifest 或 --scope 参数');
   const expectedManifest = options?.manifest !== undefined ? parseAppDataClosureManifest(options.manifest) : null;
+  // Without a manifest the caller names the scope; a manifest carries its own and the two must agree.
+  const scope = expectedManifest ? expectedManifest.scope : (options?.scope ?? 'notify-only');
+  if (expectedManifest && options?.scope !== undefined && options.scope !== expectedManifest.scope) throw new Error('--scope 与收口清单的口径不一致');
+  const reason = appDataCloseReason(scope);
   const at = new Date(now).toISOString();
   assertLedger(db);
   db.exec('BEGIN');
@@ -369,6 +443,8 @@ export function updateAppDataClosure(
     if (action === 'close' && undone) throw new Error('该批次已撤销，请使用新的批次号');
     if (action === 'undo' && !closed) throw new Error('找不到已执行的收口批次');
     const parsedClosed = closed ? parseReceipt(closed) : null;
+    // undo keeps the class of the batch it reverses; close speaks for its own scope.
+    const batchReason = action === 'undo' && closed ? closed.reason : reason;
     const original = parsedClosed ? parsedClosed.entries : [];
     if ((action === 'close' && closed) || undone) {
       let verifiedSha256: string | null = null;
@@ -391,7 +467,8 @@ export function updateAppDataClosure(
       return {
         mode: action,
         batch,
-        reason: APP_DATA_CLOSE_REASON,
+        scope: action === 'close' ? scope : undefined,
+        reason: batchReason,
         changed: 0,
         matched: original.length,
         repeated: true,
@@ -403,7 +480,7 @@ export function updateAppDataClosure(
     const lookup = db.prepare('SELECT * FROM work_items WHERE id = ?');
     const entries: Entry[] = [];
     if (action === 'close') {
-      const matchedItems = candidates(db).items;
+      const matchedItems = candidates(db, scope).items;
       if (expectedManifest) {
         const check = verifyAppDataClosureManifest(db, expectedManifest);
         if (!check.ok) {
@@ -415,7 +492,8 @@ export function updateAppDataClosure(
       for (const item of matchedItems) {
         const detail = JSON.stringify({
           batch,
-          reason: APP_DATA_CLOSE_REASON,
+          scope,
+          reason,
           ...(expectedManifest ? { manifest_sha256: expectedManifest.candidate_set_sha256 } : {}),
         });
         const seq = Number(append.get(item.id, 'batch-close', APP_DATA_CLOSURE_SOURCE, batch + ':close', 'draft', 'dropped', detail, at)!.seq);
@@ -425,12 +503,8 @@ export function updateAppDataClosure(
       }
     } else {
       // Check EVERY member before any inverse fact; a conflict rolls back the complete batch.
-      for (const entry of original) {
-        const item = lookup.get(entry.id) as Item | undefined, last = history(db, entry.id).at(-1);
-        if (!item || item.state !== 'dropped' || last?.seq !== entry.close_seq || last.fact !== 'batch-close'
-          || last.fact_source !== APP_DATA_CLOSURE_SOURCE || last.fact_id !== batch + ':close' || itemHash(db, item) !== entry.closed_hash) {
-          throw new Error('批次内事项或来源已变动（' + entry.id + '），整批撤销未执行');
-        }
+      for (const { id } of undoState(db, batch).conflicts) {
+        throw new Error('批次内事项或来源已变动（' + id + '），整批撤销未执行');
       }
       for (const entry of original) {
         append.get(entry.id, 'batch-undo', APP_DATA_CLOSURE_SOURCE, batch + ':undo', 'dropped', 'draft',
@@ -443,12 +517,13 @@ export function updateAppDataClosure(
       ? JSON.stringify({ entries, manifest_sha256: expectedManifest.candidate_set_sha256 })
       : JSON.stringify(entries);
     db.prepare('INSERT INTO work_item_closure_batches (batch,action,entries_json,item_count,reason,at) VALUES (?,?,?,?,?,?)')
-      .run(batch, action, entriesPayload, entries.length, APP_DATA_CLOSE_REASON, at);
+      .run(batch, action, entriesPayload, entries.length, batchReason, at);
     db.exec('COMMIT');
     return {
       mode: action,
       batch,
-      reason: APP_DATA_CLOSE_REASON,
+      scope: action === 'close' ? scope : undefined,
+      reason: batchReason,
       changed: entries.length,
       matched: entries.length,
       repeated: false,
