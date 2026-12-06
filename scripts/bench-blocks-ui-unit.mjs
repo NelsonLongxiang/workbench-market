@@ -149,8 +149,13 @@ ok('有说明名用说明名；没有（空、空白、没给）写「第 N 列�
 
 // 表格组件本身（React，这里不渲染）：表头和列宽都经 tableHead，源码里不再有拿列名兜底的写法（页面上的真实表头由前端的浏览器回归核）
 const tableSrc = (await import('node:fs')).readFileSync(new URL('../web/src/bench-blocks/Table.tsx', import.meta.url), 'utf8');
-// #1285 起表头节点可能被包一层铅笔提示（headWithPencil），所以这里认「title 取的是 head 或它的包装」，仍要求表头文字出自 tableHead、且不得拿列名兜底
-ok('表格组件的表头经 tableHead，没有「label || name」的兜底', /title: head(?:WithPencil)?\b/.test(tableSrc) && /const head = tableHead\(c, i\)/.test(tableSrc) && !/label \|\| c\.name/.test(tableSrc));
+// 表头文字的唯一来源是 tableHead（#1285 起它可能被包一层铅笔，所以这里不再钉 title 的具体形式，只钉来源与不得拿列名兜底）
+ok('表格组件的表头经 tableHead，没有「label || name」的兜底', /const head = tableHead\(c, i\)/.test(tableSrc) && !/label \|\| c\.name/.test(tableSrc));
+// #1285：声明了可编辑的列，表头带一个铅笔提示。这条盯判定，不盯形式——铅笔那个 span 必须由 editableHead 的三元判定决定，
+// 真分支才是 spanned 的表头、假分支原样返回 head；两处都要在，改成恒真或恒假下面的变异就会红。
+ok('可编辑列的表头铅笔由 editableHead 判定决定（不是有就画、也不是恒不画）',
+  /const headWithPencil = editableHead\?\.\(c\) \? <span className="wm-bb-editable"[^>]*>\{head\}<EditOutlined[^/]*\/><\/span> : head;/.test(tableSrc)
+  && /title: headWithPencil\b/.test(tableSrc));
 // #1285 行内编辑的接线（React，这里不渲染，照上一条的做法核源码）：页面持有的表格要真的把编辑接上，而不是只多了参数
 const nativeSrc = (await import('node:fs')).readFileSync(new URL('../web/src/bench-blocks/NativeTable.tsx', import.meta.url), 'utf8');
 ok('页面持有的表格把 renderCell 与 editableHead 都接给了共用渲染器', /renderCell=\{mayEdit \?/.test(nativeSrc) && /editableHead=\{mayEdit \?/.test(nativeSrc));
