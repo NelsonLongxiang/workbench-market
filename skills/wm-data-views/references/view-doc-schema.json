@@ -832,6 +832,14 @@
                       "type": "object",
                       "description": "列名 → 说明名；每列要有说明名（或数据集列定义里的 label）"
                     },
+                    "editable": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "description": "#1285 可在页面上直接改的列名（子集，不能是主键或自增列）"
+                    },
                     "key": {
                       "type": "string",
                       "pattern": "^[a-z][a-z0-9-]{0,31}$",

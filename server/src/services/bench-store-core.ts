@@ -55,6 +55,7 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['grantRows', 'read'],
   ['defineDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'],
   ['snapshot', 'write'], ['restore', 'write'], ['putView', 'write'], ['rollbackView', 'write'], ['backupTo', 'write'], ['submitForm', 'write'],
+  ['updateCell', 'write'],
   ['varsList', 'read'], ['varGet', 'read'], ['varCount', 'read'], ['varsDigest', 'read'],
   ['varsSyncGet', 'read'],
   ['varInsert', 'write'], ['varUpdate', 'write'], ['varDelete', 'write'], ['varsImport', 'write'], ['varForce', 'write'], ['varsSynced', 'write'], ['varsReplace', 'write'], ['varsHotPending', 'write'], ['varsApplyHot', 'write'],
@@ -1303,6 +1304,8 @@ export class BenchStoreCore {
       for (const [index, b] of blocks.entries()) if (b.type === 'table' && b.data && !b.error) {
         const q = b.query as Record<string, unknown>;
         b.table_context = { view: view.key, block: index, version, params, revision: tableDigest([revision, version, view.key, index, params, q]) };
+        // #1285 行内编辑：可编辑列放在块上（不进 table_context，那份上下文要原样回传，多一个键会被 tableTarget 拒）
+        if (Array.isArray(b.editable) && b.editable.length) b.editable = b.editable.slice();
       }
       const allViewItems = doc.views.map((x) => ({ key: x.key, title: x.title, ...(x.report_only === true ? { report_only: true } : {}) }));
       const publicViewItems = allViewItems.filter((x) => !x.report_only);
@@ -1441,6 +1444,84 @@ export class BenchStoreCore {
     });
   }
 
+  /**
+   * #1285 按主键更新单格：表格块的行内编辑写回本台数据集。
+   *
+   * 只改一格——不批量、不新增行、不改主键列或 auto 列。列类型与 values 一律在服务端判（不依赖前端）；
+   * 改动人与时间沿用 logged() 写进 bs_writes 与 bs_dataset_catalog 的 updated_by / updated_at，不另建审计表。
+   *
+   * target 是表格取数时拿到的那份上下文（和导出、行详情同一个 tableTarget 校验）：revision 对不上就拒。
+   * key 要给齐数据集的主键列；expect 可选，给了就按「值没变才写」处理，防止覆盖别人刚改的值。
+   * 整笔在一个事务里：定位 → 校验 → 更新 → 记审计，任何一步失败整笔回滚，不留半写。
+   */
+  updateCell(target: unknown, cell: unknown, ctx: WriteCtx) {
+    return this.tx(async () => {
+      const x = await this.tableRead(target as TableTarget);
+      const query = x.block.query as Record<string, unknown>;
+      const ds = x.defs.get(String(planQuery(query, x.defs, { params: x.params }).dataset));
+      if (!ds) throw new BenchError('not_found', '这个表格引用的数据集现在不在了');
+      if (ds.source !== undefined) throw new BenchError('unsupported', '数据集 ' + ds.name + ' 是系统数据集，只读');
+      if (!isObj(cell)) throw new BenchError('invalid', '要写明改哪一格（cell）');
+      const c = cell as Record<string, unknown>;
+      const extraKeys = Object.keys(c).filter((k) => !['key', 'column', 'value', 'expect'].includes(k));
+      if (extraKeys.length) throw new BenchError('invalid', 'cell 里没有这些字段：' + extraKeys.map((k) => k.slice(0, 48)).join('、'));
+      const editable = Array.isArray(x.block.editable) ? x.block.editable as string[] : [];
+      const column = c.column;
+      if (typeof column !== 'string' || !column) throw new BenchError('invalid', '要给列名（column）');
+      const col = ds.columns.find((y) => y.name === column);
+      if (!col) throw new BenchError('invalid', '数据集 ' + ds.name + ' 没有列 ' + column.slice(0, 48));
+      if (!ds.key.length) throw new BenchError('unsupported', '数据集 ' + ds.name + ' 没有主键，不能按主键改');
+      if (ds.key.includes(column)) throw new BenchError('invalid', '主键列 ' + column + ' 不能改');
+      if (col.auto === true) throw new BenchError('invalid', '自增列 ' + column + ' 不能改');
+      if (!editable.includes(column)) throw new BenchError('invalid', '列 ' + column + ' 没有在 editable 里声明，不能在这里改');
+      if (hasProvenance(ds)) throw new BenchError('unsupported', '数据集 ' + ds.name + ' 是公共区的，只能追加（改格不收）');
+      if (!isObj(c.key)) throw new BenchError('invalid', '要给主键（cell.key）');
+      const key = c.key as Record<string, unknown>;
+      const keyNames = Object.keys(key);
+      if (keyNames.some((k) => !ds.key.includes(k))) throw new BenchError('invalid', '主键里只能有 ' + ds.key.join('、'));
+      if (ds.key.some((k) => !keyNames.includes(k))) throw new BenchError('invalid', '主键要给齐：' + ds.key.join('、'));
+      if (!Object.hasOwn(c, 'value')) throw new BenchError('invalid', '要给新值（value，清空用 null）');
+      const typed = coerceValue(col.type, c.value);
+      if ('error' in typed) throw new BenchError('invalid', '列 ' + column + '：' + typed.error);
+      if (typed.value === null && col.required) throw new BenchError('invalid', '列 ' + column + '：必填，不能清空');
+      if (typed.value !== null && col.values !== undefined && !valueKeyMatches(col.values, col.type, typed.value)) {
+        throw new BenchError('invalid', '列 ' + column + '：只能是 ' + Object.keys(col.values).join('、'));
+      }
+      const keyVals: (string | number | null)[] = [];
+      for (const k of ds.key) {
+        const kc = ds.columns.find((y) => y.name === k)!;
+        const kv = coerceValue(kc.type, key[k]);
+        if ('error' in kv) throw new BenchError('invalid', '主键列 ' + k + '：' + kv.error);
+        if (kv.value === null) throw new BenchError('invalid', '主键列 ' + k + ' 不能为空');
+        keyVals.push(kv.value);
+      }
+      const expectGiven = Object.hasOwn(c, 'expect');
+      let expectVal: string | number | null = null;
+      if (expectGiven) {
+        const ex = coerceValue(col.type, c.expect);
+        if ('error' in ex) throw new BenchError('invalid', 'expect：' + ex.error);
+        expectVal = ex.value;
+      }
+      const tbl = physTable(ds.name);
+      const where = ds.key.map((k) => physCol(k) + ' = ?').join(' AND ');
+      const current = await this.conn.all('SELECT ' + physCol(column) + ' AS v FROM ' + tbl + ' WHERE ' + where, keyVals);
+      if (!current.length) throw new BenchError('not_found', '这一行已经不在了，请刷新');
+      if (current.length > 1) throw new BenchError('conflict', '主键对上了不止一行，不能改');
+      const before = current[0].v as string | number | null;
+      const norm = (v: unknown) => (v === null || v === undefined ? null : String(v));
+      if (expectGiven && norm(before) !== norm(expectVal)) throw new BenchError('conflict', '这一行已经被别人改过，已恢复为原值，请刷新后再改');
+      if (norm(before) === norm(typed.value)) {
+        return { dataset: ds.name, column, value: typed.value, updated: 0, revision: x.revision, unchanged: true };
+      }
+      const res = await this.logged(ds, 'cell-update', { key: keyVals, column, value: typed.value }, ctx, async () => {
+        const n = await this.conn.run('UPDATE ' + tbl + ' SET ' + physCol(column) + ' = ? WHERE ' + where, [typed.value, ...keyVals]);
+        // 主键定位到的行必须在，且只能是一行：0 行说明这一行刚被删，多于 1 行说明主键没有唯一约束——一律整笔回滚
+        if (n !== 1) throw new BenchError('conflict', '改的时候这一行变了，请刷新后再改');
+        return { dataset: ds.name, op: 'cell-update', rows: 1, row_count: 0, updated: 1 };
+      });
+      return { ...res, column, value: typed.value, updated_by: ctx.actor, updated_at: ctx.at };
+    });
+  }
   // —— 视图描述与版本 ——
   private async activeVersion(): Promise<number> { return Number((await this.meta('active_view')) ?? 0); }
   /** 读当前生效的视图描述，或指定的某一版；还没有任何版本时返回 null */
