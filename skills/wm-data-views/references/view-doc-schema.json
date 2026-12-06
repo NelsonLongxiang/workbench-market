@@ -2759,7 +2759,7 @@
                     "dataset",
                     "fields"
                   ],
-                  "description": "直接写数据集（表单没有 query）；fields 是 1～40 个列名，数据集的必填列都要在表单里",
+                  "description": "直接写数据集（表单没有 query）；fields 是 1～40 个列名，数据集的必填列都要在表单里（自增主键除外：它由服务端分配，可以不在表单里，也可以留空）",
                   "properties": {
                     "type": {
                       "type": "string",
