@@ -657,7 +657,7 @@ jobs:
       - name: 「关注」和各页卡片的前端单测（关注·事项详情·市场·全景·安排一件事·评审；待属主看板已退役 #1094）
         run: node scripts/attention-ui-unit.mjs && node scripts/work-item-detail-ui-unit.mjs && node scripts/market-ui-unit.mjs && node scripts/home-ui-unit.mjs && node scripts/arrange-ui-unit.mjs && node scripts/review-ui-unit.mjs
       - name: 数据视图组件单测（纯函数——格式、取值说法、按值着色、图表配置、工具契约一致性；单列一步，不和上面那行挤在一起）
-        run: node scripts/bench-blocks-ui-unit.mjs && node scripts/task-graph-unit.mjs && node scripts/bench-var-bindings-test.mjs && node scripts/bench-view-contract-test.mjs && node scripts/bench-table-test.mjs
+        run: node scripts/bench-blocks-ui-unit.mjs && node scripts/task-graph-unit.mjs && node scripts/bench-var-bindings-test.mjs && node scripts/bench-view-contract-test.mjs && node scripts/bench-table-test.mjs && node scripts/bench-cell-edit-unit.mjs
       - name: 报告模板 P0 编排（正反例、数据完整性、源定义签名、稳定键与冻结值）
         run: node scripts/report-template-p0-test.mjs && node scripts/report-template-p0-store-test.mjs
       - name: 「谁能做什么」页单测与 #1093 授权收口回归（纯函数与 JSX 回调、migrateOnSight 跳过 owner/management、GET /api/access/non-human）

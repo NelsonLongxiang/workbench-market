@@ -490,6 +490,15 @@ export async function exportBenchTable(bench: string, target: TableContext): Pro
     return {status: response.status, blob: await response.blob(), count: Number(count)};
   } catch { return {status: 0}; }
 }
+/** #1285 行内编辑：按主键改表格的一格（服务端 bench-store.updateCell）。table 原样回传取数时的 TableContext（严格白名单，不加键）；
+ *  cell.key 要给齐数据集的全部主键列，value 为 null 表示清空，expect 给了就「值没变才写」。成功时应答里的 value 是服务端规范化后的值，以它为准 */
+export type BenchCellUpdate = { dataset: string; column: string; value: unknown; updated: number; revision: string; updated_by?: string; updated_at?: number; unchanged?: boolean };
+export async function updateBenchTableCell(bench: string, target: TableContext, cell: { key: Record<string, unknown>; column: string; value: unknown; expect?: unknown }): Promise<{ status: number; body: (BenchCellUpdate & { error?: string; message?: string }) | null }> {
+  try {
+    const response = await fetch('/api/bench-views/' + encodeURIComponent(bench) + '/table/cell', { method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', Accept: 'application/json'}, body: JSON.stringify({ table: target, cell }) });
+    return { status: response.status, body: await response.json().catch(() => null) };
+  } catch { return {status: 0, body: null}; }
+}
 export const listBenchViews = () => benchViewsGet('/api/bench-views');
 export const getBenchViewDoc = (bench: string) => benchViewsGet(`/api/bench-views/${encodeURIComponent(bench)}/view`);
 /** 视图台页面的入口：ref 写卡片 id 或台标识。200 时 body 是 BenchEntry；读不到的、不存在的、没开台库的、还没有视图描述的都是同一个 404（页面照原来的方式打开卡片）；没登录 401 */

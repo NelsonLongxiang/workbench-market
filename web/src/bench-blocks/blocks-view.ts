@@ -9,7 +9,11 @@ export type BlockColType = 'text' | 'integer' | 'decimal' | 'date' | 'datetime' 
 /** 表格里这一列按什么画；不给就按列的类型推（数字 → number，时间 → time，其余 → text） */
 export type CellKind = 'text' | 'number' | 'time' | 'date' | 'bool' | 'person' | 'seat' | 'status' | 'image';
 /** format：#1095 列的显示格式（写法见 server/src/value-format.ts 的 columnNumberSpec）；detail_only：只在行详情里显示，主表不占列 */
-export type BlockColumn = { name: string; type: BlockColType; label?: string; role?: string; display?: CellKind; format?: Record<string, unknown>; scale?: number; detail_only?: boolean };
+/**
+ * #1285 行内编辑：声明了 editable 的表格块，取数应答的列上多带四项（服务端 bench-query.ts 的 OutColumn 同名同义）：
+ * key 是主键列（组 cell.key 用）、auto 是自增列、required 必填、values 是取值表（键为写回的值）。只在那一种块上出现。
+ */
+export type BlockColumn = { name: string; type: BlockColType; label?: string; role?: string; display?: CellKind; format?: Record<string, unknown>; scale?: number; detail_only?: boolean; key?: true; auto?: true; required?: true; values?: Record<string, string> };
 export type BlockData = { columns: BlockColumn[]; rows: Record<string, unknown>[]; truncated?: boolean };
 export type BlockError = { code: string; message?: string };
 
