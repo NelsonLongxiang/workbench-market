@@ -591,7 +591,7 @@ export class BenchStoreCore {
       : 'SELECT NULL AS rid, NULL AS c_id, NULL AS c_dimension, NULL AS c_subject, NULL AS c_layer, NULL AS c_conclusion, NULL AS c_next_step, NULL AS c_producer_kind, NULL AS c_created_at, NULL AS c_superseded_by WHERE 1 = 0';
     const out = new Map(defs);
     out.set(REPORT_LIST_DATASET, {
-      name: REPORT_LIST_DATASET, title: '报告清单（系统）', version: 1, key: ['id'], row_count: 0, data_bytes: 0, created_at: 0, updated_at: 0, updated_by: 'system',
+      name: REPORT_LIST_DATASET, title: '报告清单（系统）', description: '', version: 1, key: ['id'], row_count: 0, data_bytes: 0, created_at: 0, updated_at: 0, updated_by: 'system',
       columns: [col('id', 'integer', '报告编号'), col('dimension', 'text', '维度'), col('subject', 'text', '事物'), col('layer', 'text', '层'), col('conclusion', 'text', '结论'), col('next_step', 'text', '下一步'),
         col('producer_kind', 'text', '产出方'), col('created_at', 'integer', '生成时间（毫秒）'), col('superseded_by', 'integer', '被哪一份更正')],
       source,
