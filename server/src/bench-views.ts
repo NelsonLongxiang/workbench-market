@@ -53,7 +53,7 @@ export const BLOCK_CONTRACT: Record<BlockType, { keys: readonly string[]; requir
   line: { keys: ['type', 'title', 'span', 'query', 'x', 'y', 'series', 'area'], required: ['type', 'query', 'x', 'y'], note: 'x 通常是时间列，y 是 1～12 个数值列；series 拆系列（不和多个 y 同用）；area 是面积填充' },
   pie: { keys: ['type', 'title', 'span', 'query', 'label', 'value', 'donut'], required: ['type', 'query', 'label', 'value'], note: 'label 是分类列，value 是数值列，donut 画环形' },
   progress: { keys: ['type', 'title', 'span', 'query', 'value', 'total'], required: ['type', 'value', 'total'], note: 'value、total 指向数值输出列，或写本台引用 { var: 键名 }（total 也可以写大于 0 的数字）' },
-  form: { keys: ['type', 'title', 'span', 'dataset', 'fields', 'submit_label'], required: ['type', 'dataset', 'fields'], note: '直接写数据集（表单没有 query）；fields 是 1～40 个列名，数据集的必填列都要在表单里' },
+  form: { keys: ['type', 'title', 'span', 'dataset', 'fields', 'submit_label'], required: ['type', 'dataset', 'fields'], note: '直接写数据集（表单没有 query）；fields 是 1～40 个列名，数据集的必填列都要在表单里（自增主键除外：它由服务端分配，可以不在表单里，也可以留空）' },
   dag: { keys: ['type', 'title', 'span', 'query', 'id_col', 'label_col', 'deps_col', 'role_col', 'status_col', 'done_values', 'progress_col', 'source_col', 'group_col', 'detail_cols', 'direction', 'value_labels', 'column_labels'], required: ['type', 'query', 'id_col', 'label_col', 'deps_col', 'role_col'],
     note: '任务依赖图，只读。一行一个任务：query 是明细查询（不能有 group、measures，不能写 limit、offset，最多画 500 个）；deps_col 是文本列，逗号分隔前置编号：a 必需、?a 可选、a|b 任一；role_col 是文本列，start 起点、end 主线终点、branch_end 支线终点，其余留空（起点终点各恰好一个，没有后继的任务都要标终点）；status_col 配 done_values（缺省 ["done"]）认完成；progress_col 是 0～100 的数值列；detail_cols 是点开任务时显示的 1～12 列；direction 为 LR 或 TB' },
   gantt: { keys: ['type', 'title', 'span', 'query', 'id_col', 'label_col', 'start_col', 'end_col', 'deps_col', 'role_col', 'status_col', 'done_values', 'progress_col', 'group_col', 'detail_cols', 'value_labels', 'column_labels'], required: ['type', 'query', 'id_col', 'label_col', 'start_col', 'end_col'],
@@ -265,7 +265,8 @@ export function validateViewDoc(doc: unknown, datasets: Map<string, DatasetDef>)
         if (new Set(block.fields).size !== block.fields.length) errs.push(`${at}：fields 里有重复的列`);
         for (const f of block.fields) if (!ds.columns.some((c) => c.name === f)) errs.push(`${at}：数据集 ${ds.name} 没有列 ${String(f).slice(0, 48)}`);
         // 必填列不在表单里，提交一定会被拒：保存时就指出来
-        for (const c of ds.columns) if (c.required && !block.fields.includes(c.name)) errs.push(`${at}：数据集 ${ds.name} 的必填列 ${c.name} 不在表单里`);
+        // 自增主键（auto）由服务端分配：表单里可以留空，因此不要求它一定出现在 fields 里
+        for (const c of ds.columns) if (c.required && !c.auto && !block.fields.includes(c.name)) errs.push(`${at}：数据集 ${ds.name} 的必填列 ${c.name} 不在表单里`);
         if (block.submit_label !== undefined && !isText(block.submit_label, 16)) errs.push(`${at}：submit_label 须为 1～16 个字符`);
         return;
       }
