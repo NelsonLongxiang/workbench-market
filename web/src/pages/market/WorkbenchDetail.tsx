@@ -5,7 +5,8 @@
  *  读不到时分「不在了 / 请先登录 / 没权限 / 读不到」各说各的；停用的台对不是管理员的人只说已停用。判断在 web/src/market-view.ts。 */
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Alert, App, Button, Card, Empty, Flex, Popconfirm, Skeleton, Space, Tag, Typography } from 'antd';
+import { App, Button, Card, Empty, Flex, Popconfirm, Skeleton, Space, Tag, Typography } from 'antd';
+import { MissingDescriptionAlert } from './MissingDescription';
 import { ExportOutlined, ReloadOutlined } from '@ant-design/icons';
 import './market.css';
 import WmPage from '../../components/WmPage';
@@ -13,7 +14,7 @@ import RelTime from '../../components/RelTime';
 import { api, getBenchViewDoc, getMarketSettings, getMarketWorkbench, listBenchViews } from '../../api';
 import { adminActive, subscribeAdminToken } from '../../admin-token';
 import { cardHealthKey, isPatrolOff } from '../../bench-link-view';
-import { benchSlugFor, detailProblem, healthLabel, initialOf, manageHref, usableIcon, viewTitles, workbenchIdOf, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION } from '../../market-view';
+import { benchSlugFor, detailProblem, healthLabel, initialOf, manageHref, usableIcon, viewTitles, workbenchIdOf, NO_DESCRIPTION } from '../../market-view';
 import type { Workbench } from '../../types';
 
 type State = { phase: 'loading' } | { phase: 'ok'; w: Workbench } | { phase: 'problem'; kind: 'gone' | 'login' | 'denied' | 'error'; text: string };
@@ -100,9 +101,7 @@ export default function WorkbenchDetail() {
             </div>
             {w.description?.trim()
               ? <Typography.Paragraph className="wm-wbd-desc wm-m-0" data-testid="wbd-desc">{w.description.trim()}</Typography.Paragraph>
-              : <Alert type="warning" showIcon data-testid="wbd-desc"
-                  message={<span>{NO_DESCRIPTION}：{MISSING_DESCRIPTION_HINT}</span>}
-                  description="新建时不拦，但接手的人没有这四句就只能猜口径。补写用工作台编辑或 workbench_update 的 description。" />}
+              : <MissingDescriptionAlert />}
             {Array.isArray(w.tags) && w.tags.length > 0 && <div className="wm-mkt-tags" data-testid="wbd-tags">{w.tags.map((t) => <span key={t} className="wm-mkt-tag">{t}</span>)}</div>}
           </Flex>
         </Card>
