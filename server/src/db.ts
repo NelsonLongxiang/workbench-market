@@ -3299,6 +3299,8 @@ export type BenchSqlKit = {
   datasetDescriptionSchema: string[];
   /** 有了 description 之后，开库试读要能读到它 */
   datasetDescriptionProbe: string;
+  /** description 在不在 bs_dataset_catalog 上（查目录，不试读：PostgreSQL 里一条语句出错整个事务就作废） */
+  datasetDescriptionExists: string;
   bindingWriteFence: string[];
   bindingOperationSchema: string;
   schemaVersion: number;
@@ -3348,6 +3350,9 @@ export function benchSqlKit(d: BenchDialect): BenchSqlKit {
     datasetLifecycleSchema: benchDatasetLifecycleSchema(d),
     datasetDescriptionSchema: [`ALTER TABLE bs_dataset_catalog ADD COLUMN description TEXT NOT NULL DEFAULT ''`],
     datasetDescriptionProbe: 'SELECT description FROM bs_dataset_catalog WHERE 1 = 0',
+    datasetDescriptionExists: d === 'postgres'
+      ? "SELECT 1 AS x FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'bs_dataset_catalog' AND column_name = 'description'"
+      : "SELECT 1 AS x FROM pragma_table_info('bs_dataset_catalog') WHERE name = 'description'",
     bindingWriteFence: benchReportWriteFence(d),
     bindingOperationSchema: 'CREATE TABLE IF NOT EXISTS bs_report_binding_operations (operation_id TEXT PRIMARY KEY, snapshot_sha256 TEXT NOT NULL, dimension_id TEXT NOT NULL, version INTEGER NOT NULL, FOREIGN KEY (dimension_id, version) REFERENCES bs_report_bindings (dimension_id, version))',
     varsSchema: benchStoreVarsSchema(),

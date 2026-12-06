@@ -227,7 +227,7 @@ function checkProvenance(p: Provenance): void {
 }
 
 /** 把一份数据集定义核对并规范化（列名、类型、主键）；主键列一律必填 */
-function normalizeDataset(input: DatasetInput): { name: string; title: string; description: string; columns: ColumnDef[]; key: string[] } {
+function normalizeDataset(input: DatasetInput): { name: string; title: string; description: string | undefined; columns: ColumnDef[]; key: string[] } {
   if (!isObj(input)) throw new BenchError('invalid', '数据集定义须为对象');
   const extra = Object.keys(input).filter((k) => !['name', 'title', 'description', 'columns', 'key'].includes(k));
   if (extra.length) throw new BenchError('invalid', `数据集定义有不认识的键：${extra.join('、')}`);
@@ -236,8 +236,10 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; d
   if (typeof title !== 'string' || !title.trim() || title.length > 64) throw new BenchError('invalid', '标题须为 1～64 个字符');
   // #1287 数据集说明：用途/来源/口径/维护方，一段话（≤1000 字符），可以不写（旧定义照旧能建）。
   if (input.description !== undefined && typeof input.description !== 'string') throw new BenchError('invalid', '数据集说明须为文本');
-  const description = typeof input.description === 'string' ? input.description.trim() : '';
-  if (description.length > 1000) throw new BenchError('invalid', '数据集说明最多 1000 个字符');
+  // #1287 评审必改 2：不写（undefined）和写空串是两回事——不写表示「这次不动说明」，写空串才是清空。
+  // 旧调用方给的是完整定义但不认识这个字段，不能因为省略就把别人写的说明抹掉。
+  const description = typeof input.description === 'string' ? input.description.trim() : undefined;
+  if (description !== undefined && description.length > 1000) throw new BenchError('invalid', '数据集说明最多 1000 个字符');
   if (!Array.isArray(input.columns) || !input.columns.length) throw new BenchError('invalid', '至少要有一列');
   if (input.columns.length > BENCH_LIMITS.columns) throw new BenchError('limit', `列数超过上限 ${BENCH_LIMITS.columns}`);
   const key = input.key ?? [];
@@ -522,6 +524,9 @@ export class BenchStoreCore {
           try { await this.conn.all('SELECT data_bytes FROM bs_datasets WHERE 1 = 0'); }
           catch (e) { throw new BenchError('unsupported', '原台库结构不符，缺少数据集固定列，未升级', [], e); }
           for (const sql of this.kit.datasetLifecycleSchema) await this.conn.run(sql);
+          // #1287 评审必改 1：真正的第 1 版旧库没有 description 列（CREATE IF NOT EXISTS 在已存在的表上不生效），
+          // 改名成 bs_dataset_catalog 后必须补这一列，否则下面的试读会「no such column」、旧库打不开。
+          await this.ensureDatasetDescriptionColumn();
           for (const row of await this.conn.all('SELECT name FROM bs_dataset_catalog')) {
             await this.conn.run("INSERT INTO bs_dataset_lifecycle (name, dataset_id, revision, state) VALUES (?, ?, 1, 'active')", [row.name, randomUUID()]);
           }
@@ -532,7 +537,7 @@ export class BenchStoreCore {
           await this.setMeta('schema_version', String(mine));
         } else if (Number(v) === 2) {
           // #1287 第 2 版 → 第 3 版：只加 description 列（NOT NULL DEFAULT ''），旧行内容一个字节不改。
-          for (const sql of this.kit.datasetDescriptionSchema) await this.conn.run(sql);
+          await this.ensureDatasetDescriptionColumn();
           if (!(await this.meta('dataset_generation')) || await this.meta('bench_slug') !== this.slug) {
             throw new BenchError('unsupported', '台库结构或数据集恢复代次不受支持');
           }
@@ -550,6 +555,13 @@ export class BenchStoreCore {
       } catch (e) { await this.conn.rollback(); throw e; }
     });
   }
+  /** #1287：bs_dataset_catalog 上没有 description 列就补上（新建库建表就带，这里只对旧库生效） */
+  private async ensureDatasetDescriptionColumn(): Promise<void> {
+    const has = await this.conn.all(this.kit.datasetDescriptionExists);
+    if (has.length) return;
+    for (const sql of this.kit.datasetDescriptionSchema) await this.conn.run(sql);
+  }
+
   private async meta(k: string): Promise<string | null> {
     const r = await this.conn.all('SELECT v FROM bs_meta WHERE k = ?', [k]);
     return r.length ? String(r[0].v) : null;
@@ -694,7 +706,7 @@ export class BenchStoreCore {
         await this.conn.run(fill(this.kit.createTable, { table: tbl, columns: def.columns.map((x) => `, ${physCol(x.name)} ${this.sqlType(x.type)}`).join('') }));
         if (def.key.length) await this.conn.run(fill(this.kit.keyIndex, { index: idx, table: tbl, cols: def.key.map(physCol).join(', ') }));
         await this.conn.run('INSERT INTO bs_dataset_catalog (name, title, description, version, columns, key_cols, row_count, data_bytes, created_at, updated_at, updated_by) VALUES (?, ?, ?, 1, ?, ?, 0, 0, ?, ?, ?)',
-          [def.name, def.title, def.description, JSON.stringify(def.columns), JSON.stringify(def.key), c.at, c.at, c.actor]);
+          [def.name, def.title, def.description ?? '', JSON.stringify(def.columns), JSON.stringify(def.key), c.at, c.at, c.actor]);
         await this.conn.run("INSERT INTO bs_dataset_lifecycle (name, dataset_id, revision, state) VALUES (?, ?, 1, 'active')", [def.name, randomUUID()]);
         await this.conn.run('INSERT INTO bs_dataset_versions (dataset, version, title, columns, key_cols, author, note, at) VALUES (?, 1, ?, ?, ?, ?, ?, ?)',
           [def.name, def.title, JSON.stringify(def.columns), JSON.stringify(def.key), c.actor, c.note, c.at]);
@@ -705,7 +717,9 @@ export class BenchStoreCore {
       for (const x of def.columns) { const o = oldBy.get(x.name); if (o && o.type !== x.type) throw new BenchError('unsupported', `列 ${x.name} 的类型不能从 ${o.type} 改成 ${x.type}：新建一列，由写入方重写数据`); }
       const added = def.columns.filter((x) => !oldBy.has(x.name)), removed = old.columns.filter((x) => !newBy.has(x.name));
       const keyChanged = JSON.stringify(old.key) !== JSON.stringify(def.key);
-      if (!added.length && !removed.length && !keyChanged && old.title === def.title && (old.description ?? '') === def.description && JSON.stringify(old.columns) === JSON.stringify(def.columns)) {
+      // 更新时省略说明表示「不动」：沿用旧值，不因此清空、也不因此判成 changed
+      const nextDescription = def.description === undefined ? (old.description ?? '') : def.description;
+      if (!added.length && !removed.length && !keyChanged && old.title === def.title && (old.description ?? '') === nextDescription && JSON.stringify(old.columns) === JSON.stringify(def.columns)) {
         return { name: def.name, version: old.version, created: false, unchanged: true, added: [], removed: [], snapshot_id: undefined };
       }
       if (old.row_count > 0) {
@@ -731,7 +745,7 @@ export class BenchStoreCore {
       }
       const version = old.version + 1;
       await this.conn.run('UPDATE bs_dataset_catalog SET title = ?, description = ?, version = ?, columns = ?, key_cols = ?, updated_at = ?, updated_by = ? WHERE name = ?',
-        [def.title, def.description, version, JSON.stringify(def.columns), JSON.stringify(def.key), c.at, c.actor, def.name]);
+        [def.title, nextDescription, version, JSON.stringify(def.columns), JSON.stringify(def.key), c.at, c.actor, def.name]);
       await this.conn.run('INSERT INTO bs_dataset_versions (dataset, version, title, columns, key_cols, author, note, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         [def.name, version, def.title, JSON.stringify(def.columns), JSON.stringify(def.key), c.actor, c.note, c.at]);
       // 列定义的历史只留最近若干版

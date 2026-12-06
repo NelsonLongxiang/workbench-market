@@ -15,6 +15,8 @@ mkdirSync('tmp', { recursive: true })
 const DATA = mkdtempSync(resolve('tmp/bench-dataset-description-'))
 process.env.DATA_DIR = DATA
 const { benchStore, closeBenchStores } = await import('../server/src/services/bench-store.ts')
+const { benchSqlKit } = await import('../server/src/db.ts')
+const kit = benchSqlKit('sqlite')
 
 let pass = 0, fail = 0
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  ✓ ${n}`) } else { fail++; console.log(`  ✗ ${n} ${typeof x === 'string' ? x : JSON.stringify(x)}`) } }
@@ -71,6 +73,41 @@ try {
   ok("A12 迁移后旧数据集也能补写说明并读回", migrated.unchanged === false && (await reopened.datasets()).find((d) => d.name === "zombie")?.description === "用途：迁移后补写")
 
   // REST 层的写读一致由 scripts/bench-views-entry-test.mjs 覆盖（那里有管理层的登录会话；管理口令按设计看不了台数据）。
+
+  // ---------- A13–A14：省略说明 ≠ 清空说明（#1290 评审必改 2） ----------
+  await reopened.defineDataset({ name: "keepdesc", title: "保持", description: "用途：别被抹掉", columns: COLS, key: ["id"] }, ctx())
+  const omit = await reopened.defineDataset({ name: "keepdesc", title: "保持", columns: COLS, key: ["id"] }, ctx())
+  const kept = (await reopened.datasets()).find((d) => d.name === "keepdesc")
+  ok("A13 重定义时省略 description：不清空、不涨版本", omit.unchanged === true && omit.version === 1 && kept?.description === "用途：别被抹掉", { omit, desc: kept?.description })
+  const cleared = await reopened.defineDataset({ name: "keepdesc", title: "保持", description: "   ", columns: COLS, key: ["id"] }, ctx())
+  const afterClear = (await reopened.datasets()).find((d) => d.name === "keepdesc")
+  ok("A14 显式给空白才清空（清空是有意为之）", cleared.unchanged === false && afterClear?.description === "", { cleared, desc: afterClear?.description })
+
+  // ---------- A15–A17：真第 1 版旧库（旧 DDL，没有 description 列）（#1290 评审必改 1） ----------
+  await closeBenchStores()
+  const v1Dir = join(DATA, "v1-check"); mkdirSync(join(v1Dir, "bench-stores"), { recursive: true })
+  const v1db = new DatabaseSync(join(v1Dir, "bench-stores", "legacy.sqlite"))
+  v1db.exec("CREATE TABLE bs_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)")
+  v1db.exec("CREATE TABLE bs_datasets (name TEXT PRIMARY KEY, title TEXT NOT NULL, version INTEGER NOT NULL, columns TEXT NOT NULL, key_cols TEXT NOT NULL, row_count INTEGER NOT NULL, data_bytes INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL)")
+  v1db.exec("CREATE TABLE ds_alpha (rid INTEGER PRIMARY KEY AUTOINCREMENT, c_n INTEGER)")
+  v1db.exec("INSERT INTO ds_alpha(c_n) VALUES (7)")
+  v1db.exec("INSERT INTO bs_meta VALUES ('schema_version','1')")
+  v1db.prepare("INSERT INTO bs_datasets (name,title,version,columns,key_cols,row_count,data_bytes,created_at,updated_at,updated_by) VALUES (?,?,1,?,?,1,8,1,1,?)").run("alpha", "Alpha", JSON.stringify([{ name: "n", type: "integer", label: "n", required: false }]), "[]", "tester")
+  const v1Before = v1db.prepare("SELECT name,title,version,columns,key_cols,row_count,data_bytes,created_at,updated_at,updated_by FROM bs_datasets ORDER BY name").all()
+  const v1HashBefore = createHash("sha256").update(JSON.stringify(v1Before)).digest("hex")
+  v1db.close()
+  const { BenchHost } = await import("../server/src/services/bench-store-core.ts")
+  const v1Host = new BenchHost(join(v1Dir, "bench-stores"), kit, {}, join(v1Dir, "workbench-market.db"))
+  let v1Store = null, v1Err = null
+  try { v1Store = await v1Host.store("legacy") } catch (e) { v1Err = { code: e.code, message: String(e.message), cause: String(e.cause?.message ?? "") } }
+  ok("A15 真第 1 版旧库能打开（旧 DDL 没有 description 列）", !!v1Store && !v1Err, v1Err)
+  const v1Rows = v1Store ? await v1Store.datasets() : []
+  const v1Data = v1Store ? (await v1Store.query({ dataset: "alpha" })).rows : []
+  ok("A16 升级后旧行可读、说明读回空串", v1Rows.length === 1 && v1Rows[0].name === "alpha" && v1Rows[0].description === "" && v1Data[0]?.n === 7, JSON.stringify({ v1Rows, v1Data }))
+  const v1db2 = new DatabaseSync(join(v1Dir, "bench-stores", "legacy.sqlite"))
+  const v1After = v1db2.prepare("SELECT name,title,version,columns,key_cols,row_count,data_bytes,created_at,updated_at,updated_by FROM bs_dataset_catalog ORDER BY name").all()
+  v1db2.close()
+  ok("A17 旧库零迁移：升级后原有列内容哈希不变", createHash("sha256").update(JSON.stringify(v1After)).digest("hex") === v1HashBefore, { before: v1HashBefore })
 } finally {
   await closeBenchStores().catch(() => {})
   rmSync(DATA, { recursive: true, force: true })
