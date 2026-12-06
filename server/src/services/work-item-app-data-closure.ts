@@ -69,8 +69,10 @@ function linked(db: DatabaseSync, event: Event) {
   };
 }
 // Deliveries that reached a target or are still trying: an answer, a receipt or a pending send is real activity.
+// Belt and braces on top of the status machine: a row that carries `sent_at` or a `decision` counts as live even if its
+// status still says dead, so a stale status can never pull an answered delivery into the batch.
 function liveDeliveries(db: DatabaseSync, event: Event) {
-  return Number(db.prepare("SELECT COUNT(*) AS n FROM workbench_event_deliveries WHERE event_id = ? AND status <> 'dead'").get(event.event_id)!.n) > 0;
+  return Number(db.prepare("SELECT COUNT(*) AS n FROM workbench_event_deliveries WHERE event_id = ? AND NOT (status = 'dead' AND sent_at = '' AND decision = '')").get(event.event_id)!.n) > 0;
 }
 function history(db: DatabaseSync, id: string): Log[] {
   return db.prepare('SELECT seq,fact,fact_source,fact_id,from_state,to_state,detail,rejected FROM work_item_log WHERE item_id = ? ORDER BY seq').all(id) as Log[];
@@ -146,7 +148,8 @@ const previewColumns = {
   workbench_event_log: { id: 'INTEGER', event_id: 'TEXT' },
   work_item_attachments: { event_id: 'TEXT' },
   work_item_requests: { event_id: 'TEXT' },
-  workbench_event_deliveries: { event_id: 'TEXT', status: 'TEXT' },
+  // The live-delivery belt-and-braces check reads these two columns, so an offline copy without them is refused rather than half-checked.
+  workbench_event_deliveries: { event_id: 'TEXT', status: 'TEXT', sent_at: 'TEXT', decision: 'TEXT' },
 };
 
 function assertPreviewSchema(db: DatabaseSync) {
@@ -462,6 +465,11 @@ export function updateAppDataClosure(
           throw new Error('该批次已按不同清单指纹收口，拒绝以不匹配的清单重复执行');
         }
         verifiedSha256 = recorded;
+      }
+      // Without a manifest the class comes from the command line. A repeat that names another class must not echo its
+      // own scope/reason as if it were this batch's: refuse instead of reporting a misleading read-back.
+      if (action === 'close' && !expectedManifest && closed && closed.reason !== reason) {
+        throw new Error(`该批次已按另一口径收口（${closed.reason}），不接受以 ${reason} 重复执行`);
       }
       db.exec('COMMIT');
       return {
