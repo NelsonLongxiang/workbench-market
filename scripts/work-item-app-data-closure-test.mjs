@@ -12,6 +12,7 @@ import { resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   APP_DATA_CLOSE_REASON,
+  APP_DATA_CLOSE_REASON_UNVERIFIED,
   APP_DATA_CLOSURE_SOURCE,
   APP_DATA_MANIFEST_VERSION,
   computeCandidateSetSha256,
@@ -31,22 +32,22 @@ function testDryRun() {
       receipt_outcome TEXT DEFAULT '', receipt_at TEXT DEFAULT '', progress_summary TEXT DEFAULT '', progress_at TEXT DEFAULT '', title TEXT);
     CREATE TABLE work_item_log(item_id TEXT, seq INTEGER, fact TEXT, fact_source TEXT, fact_id TEXT,
       from_state TEXT, to_state TEXT, detail TEXT, rejected TEXT);
-    CREATE TABLE workbench_events(id INTEGER, event_id TEXT, source TEXT, dispatch INTEGER, data_sha256 TEXT, routed TEXT);
+    CREATE TABLE workbench_events(id INTEGER, event_id TEXT, source TEXT, dispatch INTEGER, data_sha256 TEXT, routed TEXT, submitter_kind TEXT);
     CREATE TABLE workbench_event_log(id INTEGER, event_id TEXT);
     CREATE TABLE work_item_attachments(event_id TEXT);
     CREATE TABLE work_item_requests(event_id TEXT);
-    CREATE TABLE workbench_event_deliveries(event_id TEXT);`;
+    CREATE TABLE workbench_event_deliveries(event_id TEXT, status TEXT);`;
   function fixture(name, sql) {
     const file = join(dir, name + '.db');
     const db = new DatabaseSync(file);
     try { db.exec(sql); } finally { db.close(); }
     return file;
   }
-  function run(file, refusal) {
+  function run(file, refusal, scope) {
     const bytes = () => ['', '-wal', '-shm', '-journal'].map(s => existsSync(file + s)
       ? createHash('sha256').update(readFileSync(file + s)).digest('hex') : null);
     const before = bytes();
-    const out = spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs', 'dry-run', '--db', file], { encoding: 'utf8' });
+    const out = spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs', 'dry-run', '--db', file, ...(scope ? ['--scope', scope] : [])], { encoding: 'utf8' });
     assert.deepEqual(bytes(), before, 'database and side-file presence/bytes must not change');
     assert.equal(out.error, undefined);
     if (refusal) {
@@ -61,10 +62,12 @@ function testDryRun() {
     return JSON.parse(out.stdout);
   }
   const empty = fixture('validated empty', ddl);
-  assert.deepEqual(run(empty), { mode: 'dry-run', reason: APP_DATA_CLOSE_REASON, matched: 0, sample_ids: [], skipped_by_reason: {} });
+  assert.deepEqual(run(empty), { mode: 'dry-run', scope: 'notify-only', reason: APP_DATA_CLOSE_REASON, matched: 0, sample_ids: [], skipped_by_reason: {} });
   console.log('PASS complete empty schema yields an unchanged zero-match snapshot');
   run(fixture('missing table', ddl + 'DROP TABLE workbench_event_deliveries;'), 'workbench_event_deliveries');
   run(fixture('missing field', ddl.replace(', rejected TEXT', '')), 'work_item_log.rejected');
+  run(fixture('missing submitter field', ddl.replace(', submitter_kind TEXT', '')), 'workbench_events.submitter_kind');
+  run(fixture('missing delivery status', ddl.replace('event_id TEXT, status TEXT);', 'event_id TEXT);')), 'workbench_event_deliveries.status');
   run(fixture('wrong type', ddl.replace('dispatch INTEGER', 'dispatch TEXT')), 'workbench_events.dispatch');
   run(fixture('wrong relation', ddl.replace('CREATE TABLE work_item_requests(event_id TEXT);',
     'CREATE VIEW work_item_requests AS SELECT CAST(NULL AS TEXT) AS event_id;')), 'work_item_requests');
@@ -80,9 +83,50 @@ function testDryRun() {
     INSERT INTO work_item_log SELECT id,1,'create','workbench-events','create','draft','draft','{}','' FROM work_items;
     INSERT INTO work_item_log SELECT id,2,'note',CASE id WHEN 'manual' THEN 'human' ELSE 'workbench-events' END,
       'note','draft','draft',CASE id WHEN 'untrusted' THEN '{"note":"untrusted"}' ELSE '{"note":"undispatched"}' END,'' FROM work_items;`);
-  assert.deepEqual(run(populated), { mode: 'dry-run', reason: APP_DATA_CLOSE_REASON, matched: 1, sample_ids: ['ok'],
+  assert.deepEqual(run(populated), { mode: 'dry-run', scope: 'notify-only', reason: APP_DATA_CLOSE_REASON, matched: 1, sample_ids: ['ok'],
     skipped_by_reason: { missing_or_other_source: 1, other_history: 1, dispatch_enabled: 1, invalid_dispatch_flag: 1, untrusted_note: 1 } });
   console.log('PASS checkpointed WAL-mode file remains unchanged; exact match and five skip reasons, no row content');
+  // notify-unverified is a disjoint class: the untrusted note must be there, and the source submitter must be unverified.
+  const unverified = fixture('unverified-notify', 'PRAGMA journal_mode=WAL; ' + ddl + `
+    INSERT INTO work_items (id, source_kind, state, event_id, source_ref, title) VALUES
+      ('uv_ok','app-data','draft',1,'e1','SYNTHETIC TITLE'),('uv_verified','app-data','draft',2,'e2','SYNTHETIC TITLE'),
+      ('uv_unknown','app-data','draft',3,'e3','SYNTHETIC TITLE'),('uv_only_undispatched','app-data','draft',4,'e4','SYNTHETIC TITLE'),
+      ('uv_other_note','app-data','draft',5,'e5','SYNTHETIC TITLE'),('uv_dispatch','app-data','draft',6,'e6','SYNTHETIC TITLE'),
+      ('uv_live_delivery','app-data','draft',7,'e7','SYNTHETIC TITLE'),('uv_attachment','app-data','draft',8,'e8','SYNTHETIC TITLE'),
+      ('uv_receipt_outcome','app-data','draft',9,'e9','SYNTHETIC TITLE'),('uv_progress','app-data','draft',10,'e10','SYNTHETIC TITLE');
+    INSERT INTO workbench_events (id,event_id,source,dispatch,submitter_kind) VALUES
+      (1,'e1','app-data',0,'unverified'),(2,'e2','app-data',0,'human'),(3,'e3','app-data',0,NULL),
+      (4,'e4','app-data',0,'unverified'),(5,'e5','app-data',0,'unverified'),(6,'e6','app-data',1,'unverified'),
+      (7,'e7','app-data',0,'unverified'),(8,'e8','app-data',0,'unverified'),(9,'e9','app-data',0,'unverified'),(10,'e10','app-data',0,'unverified');
+    INSERT INTO workbench_event_deliveries (event_id,status) VALUES ('e1','dead'),('e7','sent');
+    INSERT INTO work_item_attachments (event_id) VALUES ('e8');
+    INSERT INTO work_item_log SELECT id,1,'create','workbench-events','create','draft','draft','{}','' FROM work_items;
+    INSERT INTO work_item_log SELECT id,2,'note','workbench-events','n1','draft','draft','{"note":"undispatched"}','' FROM work_items;
+    INSERT INTO work_item_log SELECT id,3,'note','workbench-events','n2','draft','draft','{"note":"untrusted"}',''
+      FROM work_items WHERE id IN ('uv_ok','uv_verified','uv_unknown','uv_dispatch','uv_live_delivery','uv_attachment','uv_receipt_outcome','uv_progress');
+    UPDATE work_items SET receipt_at = '2026-01-01 00:00:00' WHERE id = 'uv_ok';
+    UPDATE work_items SET receipt_at = '2026-01-01 00:00:00', receipt_outcome = 'accepted' WHERE id = 'uv_receipt_outcome';
+    UPDATE work_items SET progress_summary = 'synthetic' WHERE id = 'uv_progress';
+    INSERT INTO work_item_log VALUES ('uv_other_note',3,'note','workbench-events','n3','draft','draft','{"note":"manual"}','');`);
+  assert.deepEqual(run(unverified), { mode: 'dry-run', scope: 'notify-only', reason: APP_DATA_CLOSE_REASON, matched: 1, sample_ids: ['uv_only_undispatched'],
+    skipped_by_reason: { untrusted_note: 8, other_note: 1 } });
+  assert.deepEqual(run(unverified, undefined, 'notify-unverified'), { mode: 'dry-run', scope: 'notify-unverified', reason: APP_DATA_CLOSE_REASON_UNVERIFIED,
+    matched: 1, sample_ids: ['uv_ok'],
+    skipped_by_reason: { verified_submitter: 1, unknown_submitter: 1, no_untrusted_note: 1, other_note: 1, dispatch_enabled: 1, live_delivery: 1, linked_activity: 1, activity_metadata: 2 } });
+  {
+    const bytes = () => ['', '-wal', '-shm', '-journal'].map(s => existsSync(unverified + s) ? createHash('sha256').update(readFileSync(unverified + s)).digest('hex') : null);
+    const before = bytes(), out = spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs', 'dry-run', '--db', unverified, '--scope', 'everything'], { encoding: 'utf8' });
+    assert.equal(out.status, 1); assert.equal(out.stdout, ''); assert.match(out.stderr, /用法/); assert.deepEqual(bytes(), before);
+  }
+  // Under the default scope a dead delivery is still linked activity; under notify-unverified only dead deliveries are carried along.
+  const legacyDead = fixture('legacy-dead-delivery', 'PRAGMA journal_mode=WAL; ' + ddl + `
+    INSERT INTO work_items (id, source_kind, state, event_id, source_ref, title) VALUES ('ok','app-data','draft',1,'e1','SYNTHETIC TITLE');
+    INSERT INTO workbench_events (id,event_id,source,dispatch,submitter_kind) VALUES (1,'e1','app-data',0,'unverified');
+    INSERT INTO workbench_event_deliveries (event_id,status) VALUES ('e1','dead');
+    INSERT INTO work_item_log VALUES ('ok',1,'create','workbench-events','create','draft','draft','{}',''),('ok',2,'note','workbench-events','n1','draft','draft','{"note":"undispatched"}','');`);
+  assert.deepEqual(run(legacyDead).skipped_by_reason, { linked_activity: 1 });
+  assert.deepEqual(run(legacyDead, undefined, 'notify-unverified').skipped_by_reason, { no_untrusted_note: 1 });
+  console.log('PASS notify-unverified matches only unverified notify drafts with both notes, dead-only deliveries and an empty receipt outcome (a bare receipt_at stamp is carried); the default scope and its skips are unchanged; an unknown scope is refused');
   for (const suffix of ['-wal', '-shm', '-journal']) {
     const file = fixture('copy' + suffix, ddl);
     writeFileSync(file + suffix, 'synthetic side file');
@@ -172,14 +216,17 @@ let serial = 0, checks = 0;
 const check = (name, fn) => { fn(); checks++; console.log('PASS ' + name); };
 function seed(conn, opts = {}) {
   const n = ++serial, event = 'wbe-closure-' + n, id = 'wi_' + event;
-  const eventId = Number(conn.prepare("INSERT INTO workbench_events (event_id,source,workbench,item,context_id,submitter_kind,submitter,form_version,data_sha256,dispatch,routed) VALUES (?,'app-data','synthetic-closure',?,?, 'unverified','private-person@example.invalid',1,?,?,'default')")
-    .run(event, 'item:' + n, 'context:' + n, 'a'.repeat(64), opts.dispatch ?? 0).lastInsertRowid);
+  const notes = opts.notes ?? (opts.note === false ? [] : [opts.note ?? 'undispatched']);
+  const eventId = Number(conn.prepare("INSERT INTO workbench_events (event_id,source,workbench,item,context_id,submitter_kind,submitter,form_version,data_sha256,dispatch,routed) VALUES (?,'app-data','synthetic-closure',?,?,?,'private-person@example.invalid',1,?,?,'default')")
+    .run(event, 'item:' + n, 'context:' + n, opts.submitter ?? 'unverified', 'a'.repeat(64), opts.dispatch ?? 0).lastInsertRowid);
   const recorded = Number(conn.prepare("INSERT INTO workbench_event_log (event_id,actor,action,detail) VALUES (?,'market','recorded','{}')").run(event).lastInsertRowid);
-  const queued = opts.note === false ? null : Number(conn.prepare("INSERT INTO workbench_event_log (event_id,actor,action,detail) VALUES (?,'market','queued','{}')").run(event).lastInsertRowid);
   conn.prepare("INSERT INTO work_items (id,title,created_by,source_kind,source_ref,event_id,context) VALUES (?,'FORBIDDEN TITLE','unverified:private-person@example.invalid',?,?,?,'{}')").run(id, opts.kind ?? 'app-data', event, eventId);
   conn.prepare("INSERT INTO work_item_log (item_id,fact,fact_source,fact_id,from_state,to_state,actor,detail) VALUES (?,'create','workbench-events',?,'draft','draft','market','{}')").run(id, String(recorded));
-  if (queued !== null) conn.prepare("INSERT INTO work_item_log (item_id,fact,fact_source,fact_id,from_state,to_state,actor,detail) VALUES (?,'note','workbench-events',?,'draft','draft','market',?)")
-    .run(id, String(queued), JSON.stringify({ note: opts.note ?? 'undispatched' }));
+  for (const note of notes) {
+    const queued = Number(conn.prepare("INSERT INTO workbench_event_log (event_id,actor,action,detail) VALUES (?,'market','queued','{}')").run(event).lastInsertRowid);
+    conn.prepare("INSERT INTO work_item_log (item_id,fact,fact_source,fact_id,from_state,to_state,actor,detail) VALUES (?,'note','workbench-events',?,'draft','draft','market',?)")
+      .run(id, String(queued), JSON.stringify({ note }));
+  }
   return { id, event, eventId };
 }
 const good = [seed(db), seed(db), seed(db)];
@@ -220,8 +267,8 @@ const read = fn => { const conn = new DatabaseSync(file, { readOnly: true }); tr
 const rows = table => read(conn => conn.prepare('SELECT * FROM ' + table).all().map(row => ({ ...row })));
 const item = id => read(conn => ({ ...conn.prepare('SELECT * FROM work_items WHERE id=?').get(id) }));
 const logs = id => read(conn => conn.prepare('SELECT * FROM work_item_log WHERE item_id=? ORDER BY seq').all(id));
-const operate = (mode, batch, target = file) => spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs',mode,'--db',target,...(batch ? ['--batch',batch] : [])], { encoding: 'utf8' });
-const run = (mode, batch, target = file) => { const out = operate(mode,batch,target); assert.equal(out.status,0,out.stderr); return JSON.parse(out.stdout); };
+const operate = (mode, batch, target = file, extra = []) => spawnSync(process.execPath, ['scripts/work-item-app-data-closure.mjs',mode,'--db',target,...(batch ? ['--batch',batch] : []), ...extra], { encoding: 'utf8' });
+const run = (mode, batch, target = file, extra = []) => { const out = operate(mode,batch,target,extra); assert.equal(out.status,0,out.stderr); return JSON.parse(out.stdout); };
 const bytes = () => ['', '-wal', '-shm'].map(s => existsSync(file+s) ? createHash('sha256').update(readFileSync(file+s)).digest('hex') : null);
 const source = JSON.stringify([rows('workbench_events'), rows('workbench_event_log'), rows('workbench_event_deliveries')]);
 const originalLogs = rows('work_item_log'), originalBad = bad.map(({ id }) => item(id));
@@ -317,6 +364,84 @@ check('empty batch keeps its identity even after a new match appears', () => {
   const later = edit(conn => seed(conn));
   assert.equal(run('close','empty').changed,0); assert.equal(item(later.id).state,'draft');
   assert.equal(run('close','later').changed,1); assert.equal(run('undo','later').changed,1);
+});
+// notify-unverified on the real schema: only notify drafts with the untrusted note AND an unverified source event,
+// with its own reason; the manifest carries the scope so a close cannot mix classes. undo-check is the read-only twin of undo.
+const uvBoth = { notes: ['undispatched', 'untrusted'] };
+const uv = edit(conn => [seed(conn, uvBoth), seed(conn, uvBoth), seed(conn, { ...uvBoth, submitter: 'human' }), seed(conn, { ...uvBoth, dispatch: 1 }),
+  seed(conn, uvBoth), seed(conn, uvBoth)]);
+edit(conn => {
+  conn.prepare("INSERT INTO workbench_event_deliveries(event_id,target_team,target_url,caller_session,status) VALUES (?,'synthetic','http://127.0.0.1:1','market/synthetic','dead')").run(uv[4].event);
+  conn.prepare("INSERT INTO workbench_event_deliveries(event_id,target_team,target_url,caller_session,status) VALUES (?,'synthetic','http://127.0.0.1:1','market/synthetic','sent')").run(uv[5].event);
+  conn.prepare("UPDATE work_items SET receipt_at = '2026-01-01 00:00:00' WHERE id = ?").run(uv[1].id);
+});
+const UV = ['--scope', 'notify-unverified'];
+const uvSnap = join(fixture, 'unverified-snapshot.db'), uvManifestPath = join(fixture, 'unverified-manifest.json');
+const uvLegacyManifestPath = join(fixture, 'unverified-legacy-manifest.json');
+const checkpointCopy = target => edit(conn => { assert.equal(conn.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy, 0); copyFileSync(file, target); });
+checkpointCopy(uvSnap);
+check('notify-unverified selects only unverified notify drafts and the default scope is unchanged', () => {
+  const legacy = run('dry-run', undefined, uvSnap);
+  assert.equal(legacy.scope, 'notify-only'); assert.equal(legacy.reason, APP_DATA_CLOSE_REASON); assert.equal(legacy.matched, 0);
+  const extended = run('dry-run', undefined, uvSnap, UV);
+  assert.equal(extended.scope, 'notify-unverified'); assert.equal(extended.reason, APP_DATA_CLOSE_REASON_UNVERIFIED);
+  assert.equal(extended.matched, 3); assert.deepEqual(extended.sample_ids, [uv[0], uv[1], uv[4]].map(({ id }) => id).sort());
+  assert.equal(extended.skipped_by_reason.verified_submitter, 1); assert.equal(extended.skipped_by_reason.dispatch_enabled, 1);
+  assert.equal(extended.skipped_by_reason.live_delivery, 1); assert.equal(extended.skipped_by_reason.linked_activity, undefined);
+  assert.equal(legacy.skipped_by_reason.untrusted_note, 7); // six seeded above plus the one untrusted-only draft from the bad list
+  // Under the default scope a bare receipt_at stamp is still activity: no legacy candidate may carry one.
+  assert.equal(legacy.matched, 0);
+  assert.equal(run('manifest', undefined, uvSnap, ['--out', uvManifestPath, ...UV]).scope, 'notify-unverified');
+  const uvManifest = JSON.parse(readFileSync(uvManifestPath, 'utf8'));
+  assert.equal(uvManifest.matched, 3); assert.equal(uvManifest.scope, 'notify-unverified'); assert.equal(uvManifest.reason, APP_DATA_CLOSE_REASON_UNVERIFIED);
+  assert.equal(run('verify-manifest', undefined, uvSnap, ['--manifest', uvManifestPath]).scope, 'notify-unverified');
+  assert.equal(run('verify-manifest', undefined, uvSnap, ['--manifest', uvManifestPath]).ok, true);
+  assert.equal(run('manifest', undefined, uvSnap, ['--out', uvLegacyManifestPath]).matched, 0);
+  // A scope named on the command line must agree with the manifest's own scope.
+  assert.notEqual(operate('close', 'uv-mismatch', file, ['--manifest', uvManifestPath, '--scope', 'notify-only']).status, 0);
+  assert.notEqual(operate('close', 'uv-mismatch', file, ['--manifest', uvLegacyManifestPath, ...UV]).status, 0);
+  assert.ok(uv.every(({ id }) => item(id).state === 'draft'));
+  assert.equal(rows('work_item_closure_batches').filter(row => row.batch === 'uv-mismatch').length, 0);
+});
+check('close under notify-unverified appends its own reason and scope; undo-check is read-only', () => {
+  const closed = run('close', 'uv-b1', file, ['--manifest', uvManifestPath]);
+  assert.equal(closed.changed, 3); assert.equal(closed.scope, 'notify-unverified'); assert.equal(closed.reason, APP_DATA_CLOSE_REASON_UNVERIFIED);
+  for (const { id } of uv.slice(0, 2)) {
+    assert.equal(item(id).state, 'dropped');
+    const last = logs(id).at(-1), detail = JSON.parse(last.detail);
+    assert.equal(last.fact, 'batch-close'); assert.equal(detail.scope, 'notify-unverified'); assert.equal(detail.reason, APP_DATA_CLOSE_REASON_UNVERIFIED);
+    assert.equal(item(id).receipt_outcome, ''); assert.equal(item(id).receipt_at, id === uv[1].id ? '2026-01-01 00:00:00' : '');
+  }
+  assert.equal(item(uv[2].id).state, 'draft'); assert.equal(item(uv[3].id).state, 'draft');
+  assert.equal(item(uv[4].id).state, 'dropped'); assert.equal(item(uv[5].id).state, 'draft');
+  assert.equal(run('show', 'uv-b1').reason, APP_DATA_CLOSE_REASON_UNVERIFIED);
+  const before = bytes(), precheck = run('undo-check', 'uv-b1');
+  assert.equal(precheck.ok, true); assert.equal(precheck.status, 'closed'); assert.equal(precheck.matched, 3);
+  assert.equal(precheck.ledger_ready, true); assert.deepEqual(precheck.conflicts, []); assert.deepEqual(bytes(), before);
+  assert.equal(run('close', 'uv-b1', file, ['--manifest', uvManifestPath, ...UV]).repeated, true);
+  assert.notEqual(operate('undo', 'uv-b1', file, UV).status, 0);
+});
+check('undo restores the unverified class; undo-check then reports the batch as undone', () => {
+  const undone = run('undo', 'uv-b1');
+  assert.equal(undone.changed, 3); assert.equal(undone.reason, APP_DATA_CLOSE_REASON_UNVERIFIED);
+  for (const { id } of [uv[0], uv[1], uv[4]]) { assert.equal(item(id).state, 'draft'); assert.equal(logs(id).at(-1).fact, 'batch-undo'); }
+  const after = operate('undo-check', 'uv-b1');
+  assert.equal(after.status, 1);
+  assert.equal(JSON.parse(after.stdout).ok, false); assert.equal(JSON.parse(after.stdout).status, 'undone');
+});
+check('undo-check names the conflict that makes the whole inverse refuse', () => {
+  const pair = edit(conn => [seed(conn, uvBoth), seed(conn, uvBoth)]);
+  const unmanifested = run('close', 'uv-conflict', file, UV);
+  assert.equal(unmanifested.changed, 2); assert.equal(unmanifested.scope, 'notify-unverified'); assert.equal('manifest_verified' in unmanifested, false);
+  assert.equal(run('undo-check', 'uv-conflict').ok, true);
+  edit(conn => conn.prepare("INSERT INTO work_item_log(item_id,fact,fact_source,fact_id,from_state,to_state,actor,detail,rejected) VALUES (?,'submit','http:work-items','late','dropped','dropped','user:synthetic','{}','terminal')").run(pair[1].id));
+  const precheck = operate('undo-check', 'uv-conflict');
+  assert.equal(precheck.status, 1);
+  assert.deepEqual(JSON.parse(precheck.stdout).conflicts, [{ id: pair[1].id, reason: 'newer_fact' }]);
+  assert.notEqual(operate('undo', 'uv-conflict').status, 0);
+  assert.ok(pair.every(({ id }) => item(id).state === 'dropped'));
+  assert.notEqual(operate('undo-check', 'never-closed').status, 0);
+  assert.notEqual(operate('undo-check', 'bad batch').status, 0);
 });
 check('undo is append-only and cannot reuse the same batch', () => {
   const before = rows('work_item_log').length;

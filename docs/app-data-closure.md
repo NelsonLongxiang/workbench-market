@@ -6,7 +6,20 @@
 
 只处理 app-data 草稿：日志中恰有一条建立事实，其余全为 workbench-events 来源的 undispatched 备注；所指事件仍为 app-data，dispatch 必须为实际数值 0（未知类型跳过），没有投递、附件、安排请求、提问、产物或进展。
 untrusted、人工或被拒的事实、派发事件、无可核来源以及其它活动迹象均跳过；演练输出 matched、最多 20 个系统事项 id 和 skipped_by_reason，不输出标题、提交人或业务正文。
-已收口或已撤回的事项有新的维护历史，不会被后来的“初次存量清理”再次命中。扩大到 untrusted 或其它类别不在本工具范围内。
+已收口或已撤回的事项有新的维护历史，不会被后来的“初次存量清理”再次命中。已验证提交方的草稿不在本工具范围内。
+
+## 选择器口径（`--scope`）
+
+`notify-only` 是默认口径，即上面一节：只有 undispatched 备注，没有任何投递。
+
+`notify-unverified` 要显式写出，是另一类互斥的草稿：只通知、提交方未验证，所以从未被采信。四条都要满足，缺一条就不选：
+
+- 日志恰好一条建立事实，其余全是 workbench-events 的备注，undispatched 与 untrusted 两种都在，没有别的；
+- 来源事件仍是 app-data，`submitter_kind = unverified`，dispatch 为实际数值 0；
+- 没有附件、安排请求；投递只允许全部为 dead（到过对方或还在重试的不算）；
+- 回执结论为空、没有进展。记一条备注时 `receipt_at` 也会被写上时间而结论仍为空，这种只有时间戳的不算活动，因为上面的日志形态已经排除了任何回执事实。
+
+两类的跳过原因分开计数：`untrusted_note`、`no_untrusted_note`、`verified_submitter`、`unknown_submitter`、`live_delivery`。dry-run 的输出带 `scope`，清单也带 `scope`；带清单 close 时以清单的口径为准，命令行另给 `--scope` 则两者必须一致。两类的原因文字不同（“只通知且提交方未验证的事件，按 #1087 收口”），`show` 能看出来。撤销不分口径，机制相同。
 
 ## 原生产授权与维护窗口
 
@@ -14,15 +27,16 @@ untrusted、人工或被拒的事实、派发事件、无可核来源以及其�
 工具只打开 --db 明确给定的绝对路径，文件须已存在；不会引用全局 db.ts、自动迁移库、默认选生产库、联系 11088 或发出工作台通知。生产部署、件数和实况未读回前仍为 UNKNOWN。
 
 ```sh
-node scripts/work-item-app-data-closure.mjs dry-run --db <冷备库绝对路径>
-node scripts/work-item-app-data-closure.mjs manifest --db <冷备库绝对路径> --out <收口清单绝对路径>
+node scripts/work-item-app-data-closure.mjs dry-run --db <冷备库绝对路径> [--scope notify-only|notify-unverified]
+node scripts/work-item-app-data-closure.mjs manifest --db <冷备库绝对路径> --out <收口清单绝对路径> [--scope notify-only|notify-unverified]
 node scripts/work-item-app-data-closure.mjs verify-manifest --db <停写后的目标库快照绝对路径> --manifest <收口清单绝对路径>
-node scripts/work-item-app-data-closure.mjs close --db <停写的目标库绝对路径> --batch <唯一批次号> --manifest <收口清单绝对路径>
+node scripts/work-item-app-data-closure.mjs close --db <停写的目标库绝对路径> --batch <唯一批次号> [--manifest <收口清单绝对路径>] [--scope notify-only|notify-unverified]
 node scripts/work-item-app-data-closure.mjs show --db <目标库绝对路径> --batch <同一批次号>
+node scripts/work-item-app-data-closure.mjs undo-check --db <目标库绝对路径> --batch <同一批次号>
 node scripts/work-item-app-data-closure.mjs undo --db <停写的目标库绝对路径> --batch <同一批次号>
 ```
 
-dry-run/show 用 SQLite readOnly 打开，只读查询，不创建表。dry-run 在同一只读事务内先核下文七张普通表及实际查询依赖的列名、类型，再查选集；即使事项表为空，缺表或缺列也报 `NOT_RUN`，不输出命中数。工具检查不能替代来源回执和运行前的目录核验；不能用部署/迁移标签、退出码或输出形状代替。close/undo 要求新版本只增账本保护已就绪。执行后按批查回，并在原操作链读回事项列表；恢复写者前核对预期命中数和跳过原因。
+dry-run/show/undo-check 用 SQLite readOnly 打开，只读查询，不创建表。`undo-check` 是 undo 的只读预检：逐件核对仍是 dropped、最新日志是本批次的 batch-close、指纹未变，并看批次账本保护是否就绪；有冲突时列出事项 id 与原因、退出码 1，不写任何东西。dry-run 在同一只读事务内先核下文七张普通表及实际查询依赖的列名、类型，再查选集；即使事项表为空，缺表或缺列也报 `NOT_RUN`，不输出命中数。工具检查不能替代来源回执和运行前的目录核验；不能用部署/迁移标签、退出码或输出形状代替。close/undo 要求新版本只增账本保护已就绪。执行后按批查回，并在原操作链读回事项列表；恢复写者前核对预期命中数和跳过原因。
 
 ## 只读演练设计（不执行收口）
 

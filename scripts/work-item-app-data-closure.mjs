@@ -8,6 +8,8 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   assertAppDataClosureBatch,
   buildAppDataClosureManifest,
+  checkAppDataClosureUndo,
+  isAppDataClosureScope,
   parseAppDataClosureManifest,
   previewAppDataClosure,
   showAppDataClosure,
@@ -15,12 +17,20 @@ import {
   verifyAppDataClosureManifest,
 } from '../server/src/services/work-item-app-data-closure.ts';
 
-const USAGE = '用法：work-item-app-data-closure.mjs dry-run --db <绝对数据库路径>'
-  + ' | manifest --db <绝对数据库路径> [--out <绝对输出路径>]'
+const USAGE = '用法：work-item-app-data-closure.mjs dry-run --db <绝对数据库路径> [--scope notify-only|notify-unverified]'
+  + ' | manifest --db <绝对数据库路径> [--out <绝对输出路径>] [--scope notify-only|notify-unverified]'
   + ' | verify-manifest --db <绝对数据库路径> --manifest <绝对清单路径>'
   + ' | show --db <绝对数据库路径> --batch <批次号>'
-  + ' | close --db <绝对数据库路径> --batch <批次号> [--manifest <绝对清单路径>]'
+  + ' | undo-check --db <绝对数据库路径> --batch <批次号>'
+  + ' | close --db <绝对数据库路径> --batch <批次号> [--manifest <绝对清单路径>] [--scope notify-only|notify-unverified]'
   + ' | undo --db <绝对数据库路径> --batch <批次号>';
+// The default scope is the original criterion; the extended class must be named explicitly.
+function scopeOf(flags) {
+  const scope = flags.get('--scope');
+  if (scope === undefined) return 'notify-only';
+  if (!isAppDataClosureScope(scope)) throw new Error(USAGE);
+  return scope;
+}
 
 function assertNoSidecars(file) {
   for (const suffix of ['-wal', '-shm', '-journal']) {
@@ -85,7 +95,7 @@ function loadManifest(manifestPath) {
 }
 
 async function main([mode, ...rest]) {
-  if (!['dry-run', 'manifest', 'verify-manifest', 'show', 'close', 'undo'].includes(mode)) {
+  if (!['dry-run', 'manifest', 'verify-manifest', 'show', 'undo-check', 'close', 'undo'].includes(mode)) {
     throw new Error(USAGE);
   }
   const flags = parseFlags(rest);
@@ -93,8 +103,9 @@ async function main([mode, ...rest]) {
   if (!file || !isAbsolute(file)) throw new Error(USAGE);
 
   if (mode === 'dry-run') {
-    assertOnlyFlags(flags, ['--db']);
-    try { console.log(JSON.stringify(await withImmutableSnapshot(file, db => previewAppDataClosure(db)), null, 2)); }
+    assertOnlyFlags(flags, ['--db', '--scope']);
+    const scope = scopeOf(flags);
+    try { console.log(JSON.stringify(await withImmutableSnapshot(file, db => previewAppDataClosure(db, scope)), null, 2)); }
     catch (error) {
       // Known schema/input diagnostics name only fixed table/column/suffix literals.
       throw new Error(error instanceof Error && error.message.startsWith('NOT_RUN:') ? error.message : 'NOT_RUN: 无法读取或核验离线副本');
@@ -103,12 +114,13 @@ async function main([mode, ...rest]) {
   }
 
   if (mode === 'manifest') {
-    assertOnlyFlags(flags, ['--db', '--out']);
+    assertOnlyFlags(flags, ['--db', '--out', '--scope']);
+    const scope = scopeOf(flags);
     const outPath = flags.get('--out');
     if (outPath !== undefined && !isAbsolute(outPath)) throw new Error('清单输出路径须为绝对路径');
     let manifest;
     try {
-      manifest = await withImmutableSnapshot(file, (db, meta) => buildAppDataClosureManifest(db, meta));
+      manifest = await withImmutableSnapshot(file, (db, meta) => buildAppDataClosureManifest(db, meta, Date.now(), scope));
     } catch (error) {
       throw new Error(error instanceof Error && error.message.startsWith('NOT_RUN:') ? error.message : 'NOT_RUN: 无法读取或核验离线副本');
     }
@@ -118,6 +130,7 @@ async function main([mode, ...rest]) {
       console.log(JSON.stringify({
         mode: 'manifest',
         version: manifest.version,
+        scope: manifest.scope,
         out_written: true,
         matched: manifest.matched,
         candidate_set_sha256: manifest.candidate_set_sha256,
@@ -158,13 +171,27 @@ async function main([mode, ...rest]) {
     return;
   }
 
+  if (mode === 'undo-check') {
+    assertOnlyFlags(flags, ['--db', '--batch']);
+    if (!statSync(file).isFile()) throw new Error('指定的数据库路径不是普通文件');
+    const db = new DatabaseSync(file, { readOnly: true, timeout: 5000 });
+    try {
+      const result = checkAppDataClosureUndo(db, batch);
+      console.log(JSON.stringify(result, null, 2));
+      if (!result.ok) process.exitCode = 1;
+    } finally { db.close(); }
+    return;
+  }
+
   if (mode === 'close') {
-    assertOnlyFlags(flags, ['--db', '--batch', '--manifest']);
+    assertOnlyFlags(flags, ['--db', '--batch', '--manifest', '--scope']);
     const manifestPath = flags.get('--manifest');
     const manifest = manifestPath !== undefined ? loadManifest(manifestPath) : undefined;
+    const scope = scopeOf(flags);
     if (!statSync(file).isFile()) throw new Error('指定的数据库路径不是普通文件');
     const db = new DatabaseSync(file, { readOnly: false, timeout: 5000 });
-    try { console.log(JSON.stringify(updateAppDataClosure(db, 'close', batch, Date.now(), manifest ? { manifest } : undefined), null, 2)); }
+    // With a manifest its own scope governs unless the caller names one too (then they must agree).
+    try { console.log(JSON.stringify(updateAppDataClosure(db, 'close', batch, Date.now(), manifest ? { manifest, ...(flags.has('--scope') ? { scope } : {}) } : { scope }), null, 2)); }
     finally { db.close(); }
     return;
   }
