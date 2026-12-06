@@ -819,10 +819,12 @@ try {
     db.prepare("INSERT INTO bench_views (slug, title, created_by, created_at) VALUES ('lifecycle', '临时', 'tester', 1)").run();
     // v1 连接保持打开，数据库在同一文件上升级。
     const legacy = new DatabaseSync(ledger);
-    for (const sql of kit.schema) legacy.exec(sql);
+    // #1290 评审：v1 夹具不能直接跑当前 kit.schema（那样建出来的表已经带 description，测不到真实的旧库）。
+    // 真第 1 版的 bs_datasets 没有 description 列，这里按旧 DDL 建（只去掉这一列，别的与当时一致），
+    // 升级路径必须自己把列补上，否则这条用例会红。
+    for (const sql of kit.schema) legacy.exec(sql.replace(", description TEXT NOT NULL DEFAULT ''", ''));
     legacy.exec("INSERT INTO bs_meta VALUES ('schema_version','1'); CREATE TABLE ds_alpha (rid INTEGER PRIMARY KEY AUTOINCREMENT, c_n INTEGER); INSERT INTO ds_alpha(c_n) VALUES (1)");
-    // #1287：bs_datasets 多了 description（第 3 列，默认空串），v1 夹具按完整列序补一个空串
-    legacy.prepare("INSERT INTO bs_datasets VALUES (?, ?, '', 1, ?, ?, 1, 8, 1, 1, ?)")
+    legacy.prepare('INSERT INTO bs_datasets VALUES (?, ?, 1, ?, ?, 1, 8, 1, 1, ?)')
       .run('alpha', 'Alpha', JSON.stringify([{ name: 'n', type: 'integer', label: 'n', required: false }]), '[]', 'tester');
     const oldSelect = legacy.prepare('SELECT name FROM bs_datasets');
     ok('F1 v1 句柄确实能读原目录', oldSelect.get()?.name === 'alpha');

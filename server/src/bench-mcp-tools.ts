@@ -103,7 +103,7 @@ const DEFINITION: Schema = {
   properties: {
     name: { type: 'string', description: '数据集名：小写字母开头，只含小写字母、数字、下划线' },
     title: { type: 'string' },
-    description: { type: 'string', maxLength: 1000, description: '#1287 数据集说明：用途（回答什么问题、给谁看）、来源（哪个系统/哪次导入/从哪个台复制）、口径（关键列怎么算、边界与排除）、维护方（谁负责增改、多久一次）。一段话，≤1000 字；可以不写（旧定义照旧能建，缺说明时为空串）' },
+    description: { type: 'string', maxLength: 1000, description: '#1287 数据集说明：用途（回答什么问题、给谁看）、来源（哪个系统/哪次导入、从哪个台复制）、口径（关键列怎么算、边界与排除）、维护方（谁负责增改、多久一次）。一段话，≤1000 字。**更新时省略这个字段表示不改**（已写的说明保留、不涨版本）；要清空就显式给空串。新建不写就是空串' },
     key: { type: 'array', items: { type: 'string' }, description: '主键列' },
     columns: {
       type: 'array', items: {
