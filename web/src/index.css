@@ -917,6 +917,25 @@ body { background: var(--wm-color-page); }
 .wm-bb-row-click { cursor: pointer; }
 .wm-bb-actions { white-space: nowrap; }
 .wm-bb-nowrap { white-space: nowrap; }
+/* 表格块行内编辑（#1285）：可编辑格平时与普通格一样，悬停才显浅底和铅笔；编辑中占满单元格；刚保存成功浅绿闪一下 */
+.wm-bb-cell { display: inline-flex; align-items: center; gap: var(--wm-space-1); min-width: 0; border-radius: var(--wm-radius-sm); }
+.wm-bb-cell-editable { cursor: text; }
+.wm-bb-cell-editable:hover, .wm-bb-cell-editable:focus-visible { background: var(--wm-color-primary-subtle); }
+.wm-bb-cell-editable:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: -1px; }
+.wm-bb-cell-on { display: flex; width: 100%; }
+.wm-bb-cell-saved { background: var(--wm-color-success-bg); }
+.wm-bb-cell-failed { background: var(--wm-color-danger-bg); }
+.wm-bb-cell-shown { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wm-bb-cell-pencil { color: var(--wm-color-text-disabled); font-size: var(--wm-font-size-caption); flex: none; }
+.wm-bb-cell-editable:hover .wm-bb-cell-pencil, .wm-bb-cell-editable:focus-visible .wm-bb-cell-pencil { color: var(--wm-color-primary); }
+.wm-bb-cell-box { display: flex; flex-direction: column; gap: var(--wm-space-1); width: 100%; min-width: 0; }
+.wm-bb-cell-input { width: 100%; }
+.wm-bb-cell-spin { color: var(--wm-color-text-secondary); }
+.wm-bb-cell-error { font-size: var(--wm-font-size-caption); color: var(--wm-color-danger); }
+.wm-bb-cell-note { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
+/* 表头里带「可修改」的铅笔提示 */
+.wm-bb-editable { display: inline-flex; align-items: center; gap: var(--wm-space-1); }
+.wm-bb-editable .anticon { color: var(--wm-color-text-disabled); font-size: var(--wm-font-size-caption); }
 .wm-bb-table .ant-table { font-size: var(--wm-font-size-body); }
 .wm-bb-table .ant-table-thead > tr > th { font-size: var(--wm-font-size-caption); font-weight: 600; color: var(--wm-color-text-secondary); background: var(--wm-color-surface); }
 .wm-bb-filter-bar { box-shadow: none; }

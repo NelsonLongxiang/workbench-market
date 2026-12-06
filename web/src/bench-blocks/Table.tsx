@@ -4,6 +4,7 @@
  */
 import type { ReactNode } from 'react';
 import { Table, Tag } from 'antd';
+import { EditOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import RelTime from '../components/RelTime';
 import { seatLabel, who } from '../people';
@@ -23,11 +24,16 @@ export interface TableBlockProps extends BlockFrameProps {
   dense?: boolean;
   /** 状态列的值怎么说、用什么颜色；没给的值原样显示成灰标签。不要把服务端的状态代号直接给人看 */
   statusText?: (value: unknown, column: string) => { text: string; tone?: 'success' | 'warning' | 'danger' | 'default' } | null;
+  /** #1285 行内编辑：这一格由调用方来画（可编辑格的进入、编辑中、保存中、刚保存）。
+   *  返回 undefined 就照原来的画法。不给这个钩子时整张表和以前完全一样 */
+  renderCell?: (value: unknown, row: Row, column: BlockColumn) => ReactNode | undefined;
+  /** 哪些列的表头带「可修改」的铅笔提示；给了才画，没给不画 */
+  editableHead?: (column: BlockColumn) => boolean;
 }
 
 const TONE: Record<string, string> = { success: 'success', warning: 'warning', danger: 'error', default: 'default' };
 
-export function TableBlock({ columns, pageSize = 10, onRowClick, rowActions, statusText, dense, span = 12, ...frame }: TableBlockProps) {
+export function TableBlock({ columns, pageSize = 10, onRowClick, rowActions, statusText, renderCell, editableHead, dense, span = 12, ...frame }: TableBlockProps) {
   const defs = frame.data?.columns ?? [];
   // #1095 只在行详情里显示的列不进主表
   const picked = mainColumns(columns ? columns.map((n) => defs.find((c) => c.name === n)).filter((c): c is BlockColumn => !!c) : defs);
@@ -39,14 +45,20 @@ export function TableBlock({ columns, pageSize = 10, onRowClick, rowActions, sta
     const kind = cellKind(c);
     // 表头只用说明名；没配的写「第 N 列」（按页面上的次序），不拿列名（键名）兜底——表头和悬停都不露键名
     const head = tableHead(c, i);
+    // #1285 行内编辑：声明了可编辑的列，表头后面加个铅笔并说明「双击可以改」；整表只读时调用方不给这个判断，就不画
+    const headWithPencil = editableHead?.(c) ? <span className="wm-bb-editable" title="双击单元格可修改">{head}<EditOutlined aria-hidden /></span> : head;
     // 短值列（数字、日期、时间、是否、状态）不折行：按这一页最长的值给列宽；文本列分剩下的宽度、超长省略
     const shownText = (v: unknown) => (kind === 'status' ? (statusText?.(v, c.name)?.text ?? String(v ?? '')) : cellText(v, kind, c));
     const width = nowrapWidth(kind, head, rows.map((r) => shownText(r[c.name])));
     if (width) fixedSum += width; else flexCount++;
     return {
-      title: head, dataIndex: c.name, key: c.name, align: kind === 'number' ? 'right' : 'left', ellipsis: kind === 'text',
+      title: headWithPencil,
+      dataIndex: c.name, key: c.name, align: kind === 'number' ? 'right' : 'left', ellipsis: kind === 'text',
       width, className: [kind === 'number' ? 'wm-num' : '', width ? 'wm-bb-nowrap' : ''].filter(Boolean).join(' ') || undefined,
-      render: (v: unknown) => {
+      render: (v: unknown, row: Row) => {
+        // 行内编辑：可编辑的格由调用方画；它说不管（undefined）就照原来的画法
+        const own = renderCell?.(v, row, c);
+        if (own !== undefined) return own;
         if (kind === 'image') return <BenchImage value={v} size="cell" />;
         if (kind === 'time') return <RelTime value={typeof v === 'string' ? v : null} />;
         if (kind === 'person') return who(v) || '-';

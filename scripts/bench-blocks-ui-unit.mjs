@@ -149,7 +149,8 @@ ok('有说明名用说明名；没有（空、空白、没给）写「第 N 列�
 
 // 表格组件本身（React，这里不渲染）：表头和列宽都经 tableHead，源码里不再有拿列名兜底的写法（页面上的真实表头由前端的浏览器回归核）
 const tableSrc = (await import('node:fs')).readFileSync(new URL('../web/src/bench-blocks/Table.tsx', import.meta.url), 'utf8');
-ok('表格组件的表头经 tableHead，没有「label || name」的兜底', /title: head\b/.test(tableSrc) && /const head = tableHead\(c, i\)/.test(tableSrc) && !/label \|\| c\.name/.test(tableSrc));
+// #1285 起表头节点可能被包一层铅笔提示（headWithPencil），所以这里认「title 取的是 head 或它的包装」，仍要求表头文字出自 tableHead、且不得拿列名兜底
+ok('表格组件的表头经 tableHead，没有「label || name」的兜底', /title: head(?:WithPencil)?\b/.test(tableSrc) && /const head = tableHead\(c, i\)/.test(tableSrc) && !/label \|\| c\.name/.test(tableSrc));
 
 // 筛选栏的值（连着改两个筛选，第一个不丢）
 {
