@@ -58,7 +58,7 @@ export function FormBlock({ fields, submitLabel = '提交', onSubmit, disabledRe
             rules={f.required && !f.auto ? [{ required: true, message: `请填${f.label || f.name}` }] : undefined}
             extra={f.auto ? AUTO_HINT : undefined}
           >
-            {f.values !== undefined ? <Select className="wm-bb-form-wide" showSearch optionFilterProp="label" options={Object.entries(f.values).map(([value, label]) => ({ value, label }))} />
+            {f.values !== undefined && f.type === 'text' ? <Select className="wm-bb-form-wide" showSearch allowClear={!f.required} optionFilterProp="label" options={Object.entries(f.values).map(([value, label]) => ({ value, label }))} />
               : f.type === 'integer' ? <InputNumber precision={0} className="wm-bb-form-wide" placeholder={f.auto ? AUTO_HINT : undefined} />
               : f.type === 'decimal' ? <InputNumber className="wm-bb-form-wide" />
                 : f.type === 'date' ? <DatePicker className="wm-bb-form-wide" />
