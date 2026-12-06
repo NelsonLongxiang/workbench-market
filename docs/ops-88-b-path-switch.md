@@ -1,0 +1,79 @@
+# .88 运维：workbench 换镜像走 B 路（create → compare → start）与回滚
+
+> 脱敏：公开仓口径。主机地址、端口、项目名、容器实名与配置文件路径一律用占位，不写内网地址、主机名、凭证；占位对照见下表。
+
+| 占位 | 含义 |
+| --- | --- |
+| `<宿主>` | 运行容器的宿主机（本文不写地址） |
+| `<workbench 容器>` `<lifecycle 容器>` `<web 容器>` | 三个业务容器 |
+| `<LC 项目名>` | compose 项目名 |
+| `<部署目录>` | 部署目录 |
+| `<配置目录>` | 仓库外配置目录（令牌 env 文件所在） |
+| `<令牌文件>` | 含 `WM_GITHUB_TOKEN=` 的 env 文件 |
+| `<市场地址>` | 市场对外地址（含端口） |
+| `<网络 A>` `<网络 B>` `<网络 C>` | 容器接入的三张 docker 网络 |
+| `<CID>` | 当窗实际容器 ID（不写死） |
+
+## 适用与相邻条目
+
+- **换镜像上线（workbench 单服务）、需要「启动前闸」的切换**：走本条 B 路。不要用 `compose up` 动 workbench——同项目 + 硬依赖 + 带标签的历史副本 + 手工创建的名字占位会把 layerfs 和回滚容器一起卷进计划；`compose stop` 也会打偏（报 0 但现役容器仍 running）。判据与只读核对见 [ops-88-compose-up-cascade.md](ops-88-compose-up-cascade.md)。
+- **只改配置、加服务、不换镜像**：仍用现有 compose 入口；只把 workbench 当普通服务看时先 `--dry-run` 确认计划里只有 workbench。
+- **容器内访问宿主发布端口超时**：见 [ops-88-redis-same-bridge-nat.md](ops-88-redis-same-bridge-nat.md)；B 路验收里的 `/api/health` 状态层（Redis）项依赖容器内用服务名访问，两条互为关联。
+
+## 前置（任一项不满足就不执行首次 stop）
+
+1. 三个 CID 从当窗实值取（`docker inspect`）；只换 workbench 时 lifecycle/web 可以不停，但回滚仍需它们的 CID。
+2. 候选镜像已可见：`docker image inspect <候选镜像>` 成功。
+3. 令牌文件非空且含 `WM_GITHUB_TOKEN=` 行：只查存在性与长度，不打印值。
+4. 静默闸以 `docker inspect <CID> --format '{{.State.Status}}'` 的 `exited` 为准，不看 `compose stop` 的退出码。
+5. 入口链工具可执行、状态目录可写。
+
+## 序列（参数化，不手抄 CID）
+
+```bash
+# 只换 workbench（lifecycle/web 不动）
+b-path-switch.sh preflight --candidate-image <候选镜像> --env-file <配置目录>/<令牌文件> \
+  --workbench-cid <workbench CID> [--replace workbench] --state-dir <状态目录>
+b-path-switch.sh switch    (同参数) [--workbench-name <workbench 容器>] \
+  [--networks "<网络 A> <网络 B> <网络 C>"] [--base-url <市场地址>]
+b-path-switch.sh rollback  --workbench-cid <workbench CID> [--lc-cid <CID> --web-cid <CID>] --state-dir <状态目录>
+```
+
+1. T0 落盘 → `docker stop` 目标 → 轮询 `inspect` 至 `exited` → `POST-STOP-PASS`。
+2. 入口链 `preflight --originals <实际停的 CID>`（只停 workbench 就只传它；对未停容器传与会 die 3——这是入口链的退出码，不是 `b-path-switch.sh` 的 rc2）。
+3. workbench 改名为 `<workbench 容器>-old-<UTC>`，三网 disconnect（停态保留原 CID）。
+4. 派生 `docker create` 参数：从原容器 `docker inspect` 复刻 Config/HostConfig，只换镜像；旧 `WM_GITHUB_TOKEN` 剔除，新值只经 `--env-file` 交给 `docker create`（不进 argv、不进日志）。
+5. `entry-chain.sh compare --original <CID> --candidate <新 CID> --candidate-image <候选镜像>`；非 0 即停，候选保持未启动。
+6. `entry-chain.sh start --candidate <新 CID>`，守 T0+720；rc124 不重发。
+7. 验收（下节）通过后，`--replace all` 时依次 start 回 lifecycle/web。
+
+## 失败分支
+
+| 分支 | 表现 | 处置 |
+| --- | --- | --- |
+| preflight 拒（`b-path-switch.sh`） | 目标容器仍 running / 令牌文件缺行或为空 / 镜像不可见 / 入口链不可执行 | 先修前置，工具不停未授权的容器；`b-path-switch.sh` 退出 2；入口链自己拒绝时退出 3（如对未停容器传 `--originals`） |
+| compare 失败（入口链退出码） | rc1，候选未启动 | 整改候选参数或镜像；重跑或直接 rollback |
+| start 超时（入口链退出码） | rc124，不重发 | 直接 rollback，别反复 start |
+| 验收失败 | rc1 | 先取证（health/日志/令牌长度），再 rollback |
+
+## 回滚
+
+`b-path-switch.sh rollback`：停新容器 → workbench 原名改回 → 三网 connect 回原 CID → 按 workbench、lifecycle、web 顺序 start 原 CID。**没停的容器跳过**（`--replace workbench` 时 lifecycle/web 一直 running，不要对它们再执行 start）。不删任何容器或镜像，不动其它容器。
+
+## 验收
+
+1. `/api/health` 200 且含状态层（Redis）项；
+2. 容器内 `WM_GITHUB_TOKEN` 长度>0（只打印长度）；
+3. `/api/health/ready` 200；
+4. 私有源同步一次（取带 `source_repo` 的 app 再 sync，回读 commit/version；无此类 app 记 NOT_RUN）。
+
+## 工具位置与验证
+
+- 工具在运维仓 `producer/scripts/`：`b-path-switch.sh`（preflight／switch／rollback／status）、`b-path-derive-argv.py`、`entry-chain.sh`（与入口链比较器同目录）。
+- 干跑：假 docker＋假入口链＋假市场端，16 项覆盖两条正常路径、preflight 拒 running（rc2）、compare 失败（rc1，候选不启动）、start 超时（rc124）、回滚（rc0）与「日志/argv 无令牌值」，原生退出 0。
+- **NOT_RUN**：真实窗口未在本条目重跑（干跑不连接 Engine、不碰生产）；真实宿主上的静默闸与验收以窗口记录为准。
+
+## 备注
+
+- 这条把「序列」与「当窗实值」分开：CID、镜像、名字、网络全部从参数取，换一次上线只需换参数。
+- 与另外两条同目录：compose 什么时候还能用、什么时候必须走 B 路、以及 B 路验收里状态层为什么必须用服务名。
