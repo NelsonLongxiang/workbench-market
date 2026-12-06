@@ -200,6 +200,12 @@ export function needsDescription(card: Pick<MarketCard, 'description'>): boolean
   return !description || description === NO_DESCRIPTION;
 }
 
+/** #1288：只有工作台卡片缺说明时标黄。流程 / 技能 / 连接器的说明区保持中性占位——连接器的说明恒为空串，
+ *  贴「这台还没写台说明」会指错对象（评审必改 2）。 */
+export function shouldWarnMissingDescription(card: Pick<MarketCard, 'kind' | 'description'>): boolean {
+  return card.kind === '工作台' && needsDescription(card);
+}
+
 export function directoryCards(cards: MarketCard[], showTestDemo: boolean, onlyNeedsDescription: boolean): MarketCard[] {
   return cards.filter(c => (showTestDemo || !c.testDemo) && (!onlyNeedsDescription || needsDescription(c)));
 }

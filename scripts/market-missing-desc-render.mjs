@@ -14,7 +14,8 @@ const ts = requireWeb('typescript')
 const React = requireWeb('react')
 const { renderToStaticMarkup } = requireWeb('react-dom/server')
 
-const out = join(ROOT, 'web', '.tmp-1288-render')
+// #1290 评审建议：用随机目录，避免两个会话同时跑时互相删对方的临时编译产物
+const out = join(ROOT, 'web', `.tmp-1288-render-${process.pid}-${Date.now()}`)
 rmSync(out, { recursive: true, force: true })
 mkdirSync(out, { recursive: true })
 

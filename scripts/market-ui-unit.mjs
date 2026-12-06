@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 工作台市场页的纯函数单测（web/src/market-view.ts）：三个来源合成卡片、分类计数、读不到和空着时怎么说。数据都是合成的。 */
-import { cockpitDirectory, directoryCards, isTestOrDemo, needsDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillHref, skillOf, skillProblem, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, cardTags, connectorCards, detailProblem, filterCards, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
+import { cockpitDirectory, directoryCards, isTestOrDemo, needsDescription, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillHref, skillOf, skillProblem, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, cardTags, connectorCards, detailProblem, filterCards, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -43,6 +43,7 @@ ok('技能：应答是 { items } 也认；别的形状按空', skillCards({ item
 // 标签行、说明
 ok('标签行：只放类别以外的标签；只有类别时是空的（页面不显示这一行）', J(extraTags({ kind: '工作台', tags: ['工作台', '财务'] })) === '["财务"]' && extraTags({ kind: '流程', tags: [] }).length === 0);
 ok('没有说明的卡片写待补说明，不补造业务内容', NO_DESCRIPTION === '待补说明');
+ok('#1288 只有工作台卡片缺说明才标黄；流程/技能/连接器保持中性占位（连接器说明恒为空串）', shouldWarnMissingDescription({ kind: '工作台', description: '' }) && shouldWarnMissingDescription({ kind: '工作台', description: '   ' }) && !shouldWarnMissingDescription({ kind: '工作台', description: '用途：有说明' }) && !shouldWarnMissingDescription({ kind: '流程', description: '' }) && !shouldWarnMissingDescription({ kind: '技能', description: '' }) && !shouldWarnMissingDescription({ kind: '连接器', description: '' }));
 ok('#1288 缺说明的标黄提示点名四件事，且只对缺说明的卡片成立', MISSING_DESCRIPTION_HINT.includes('用途') && MISSING_DESCRIPTION_HINT.includes('数据来源') && MISSING_DESCRIPTION_HINT.includes('谁维护') && MISSING_DESCRIPTION_HINT.includes('更新方式')
   && needsDescription({ description: '' }) && needsDescription({ description: NO_DESCRIPTION }) && !needsDescription({ description: MISSING_DESCRIPTION_HINT }));
 
