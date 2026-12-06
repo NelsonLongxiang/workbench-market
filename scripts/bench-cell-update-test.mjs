@@ -112,7 +112,7 @@ try {
   r = await srv.call('GET', B + '/render', { ...mgr });
   const tb = (r.json?.blocks ?? [])[0];
   check(Array.isArray(tb?.editable) && tb.editable.length === 2, '表格块带 editable', JSON.stringify(tb?.editable ?? null));
-  check(tb?.can_edit === true, '表格块带 can_edit（可编辑）', String(tb?.can_edit));
+  check(tb?.can_submit === true, '表格块带 can_submit（有权限时）', String(tb?.can_submit));
   const ctx = tb?.table_context;
   check(typeof ctx?.revision === 'string' && ctx.revision.length > 10, '表格块带 revision', String(ctx?.revision));
 

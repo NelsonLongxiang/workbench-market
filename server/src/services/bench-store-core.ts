@@ -1304,9 +1304,8 @@ export class BenchStoreCore {
       for (const [index, b] of blocks.entries()) if (b.type === 'table' && b.data && !b.error) {
         const q = b.query as Record<string, unknown>;
         b.table_context = { view: view.key, block: index, version, params, revision: tableDigest([revision, version, view.key, index, params, q]) };
-        // #1285 行内编辑：可编辑列随表格上下文一起给出，页面不必自己翻视图描述；没声明就不带这个字段
         // #1285 行内编辑：可编辑列放在块上（不进 table_context，那份上下文要原样回传，多一个键会被 tableTarget 拒）
-        if (Array.isArray(b.editable) && b.editable.length) { b.editable = b.editable.slice(); b.can_edit = true; }
+        if (Array.isArray(b.editable) && b.editable.length) b.editable = b.editable.slice();
       }
       const allViewItems = doc.views.map((x) => ({ key: x.key, title: x.title, ...(x.report_only === true ? { report_only: true } : {}) }));
       const publicViewItems = allViewItems.filter((x) => !x.report_only);
