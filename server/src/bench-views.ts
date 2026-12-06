@@ -47,7 +47,7 @@ export type ViewDoc = { title: string; views: { key: string; title: string; bloc
 export const BLOCK_CONTRACT: Record<BlockType, { keys: readonly string[]; required: readonly string[]; note: string }> = {
   'filter-bar': { keys: ['type', 'title', 'span', 'fields', 'value_labels'], required: ['type', 'fields'], note: 'fields 是 1～12 个筛选字段 { name, kind, label?, default?, options? }，kind 只有 month / date / select / search；查询里用 $名字 引用的参数要先在这里声明；只有 select 给 options（一组文本或 { value, label }（可混用），或 { dataset, col } 取某列的不同取值）' },
   stat: { keys: ['type', 'title', 'span', 'query', 'value', 'unit', 'tone_rules'], required: ['type', 'value'], note: 'value 指向查询的一个输出列，或写本台引用 { var: 键名 }（此时不写 query，块独立取值）；tone_rules 按值着色，最多 2 条' },
-  table: { keys: ['type', 'title', 'span', 'query', 'columns', 'page_size', 'value_labels', 'column_labels'], required: ['type', 'query'], note: 'columns 选显示哪些输出列；每列要有说明名（数据集列定义的 label 或 column_labels）；page_size 5～200；value_labels 是「列名 → 取值 → 说法」' },
+  table: { keys: ['type', 'title', 'span', 'query', 'columns', 'page_size', 'value_labels', 'column_labels', 'editable'], required: ['type', 'query'], note: 'columns 选显示哪些输出列；每列要有说明名（数据集列定义的 label 或 column_labels）；page_size 5～200；value_labels 是「列名 → 取值 → 说法」' },
   records: { keys: ['type', 'title', 'span', 'query', 'title_col', 'badges', 'fields', 'details', 'date_col', 'links', 'page_size', 'value_labels', 'column_labels', 'empty_text'], required: ['type', 'query', 'title_col'], note: '每行一张卡片。title_col 是卡片标题列；badges 0～3 列显示成徽标（说法走 value_labels），fields 0～8 列一直可见，details 0～12 列收在「展开」里，date_col 是日期或时间列；这五处引用的列互不重复，每列要有说明名（数据集列定义的 label 或 column_labels）。links 0～3 个，两种写法：{ col, label } 的 col 值是网址，只认 http(s)；{ view, params?, label } 跳到本台另一份视图（页签），params 是「目标视图筛选栏的字段名 → 本块查询的输出列」（最多 6 个），取这一行的值带上筛选（#1118）。卡片上只显示 label（12 字以内）；page_size 5～200；empty_text 是没有记录时的说法' },
   bar: { keys: ['type', 'title', 'span', 'query', 'x', 'y', 'series', 'stacked', 'horizontal', 'tone_rules', 'value_labels'], required: ['type', 'query', 'x', 'y'], note: 'x 是分类列，y 是 1～12 个数值列（或用 series 拆系列，不和多个 y 同用）；tone_rules 只用于单系列的柱子' },
   line: { keys: ['type', 'title', 'span', 'query', 'x', 'y', 'series', 'area'], required: ['type', 'query', 'x', 'y'], note: 'x 通常是时间列，y 是 1～12 个数值列；series 拆系列（不和多个 y 同用）；area 是面积填充' },
@@ -296,6 +296,24 @@ export function validateViewDoc(doc: unknown, datasets: Map<string, DatasetDef>)
         if (block.columns !== undefined) {
           if (!Array.isArray(block.columns) || !block.columns.length) errs.push(`${at}：columns 须为非空数组`);
           else for (const n of block.columns) out(cols, n, 'columns');
+        }
+        // #1285 可编辑列：必须是这张表能显示的列，且不能是主键或自增列（服务端 updateCell 会再判一次，这里先让保存就失败）
+        if (block.editable !== undefined) {
+          if (!Array.isArray(block.editable) || !block.editable.length) errs.push(`${at}：editable 须为非空数组`);
+          else if (new Set(block.editable).size !== (block.editable as unknown[]).length) errs.push(`${at}：editable 里有重复的列`);
+          else {
+            const q = isObj(block.query) ? block.query as Record<string, unknown> : {};
+            const ds = typeof q.dataset === 'string' ? datasets.get(q.dataset) : undefined;
+            for (const n of block.editable as unknown[]) {
+              if (typeof n !== 'string') { errs.push(`${at}：editable 里只能是列名`); continue; }
+              if (cols) out(cols, n, 'editable');
+              if (!ds) continue;
+              const c = ds.columns.find((y) => y.name === n);
+              if (!c) { errs.push(`${at}：数据集 ${ds.name} 没有列 ${n.slice(0, 48)}`); continue; }
+              if (ds.key.includes(n)) errs.push(`${at}：主键列 ${n} 不能编辑`);
+              if (c.auto === true) errs.push(`${at}：自增列 ${n} 不能编辑`);
+            }
+          }
         }
         pageSize();
       } else if (type === 'records') {

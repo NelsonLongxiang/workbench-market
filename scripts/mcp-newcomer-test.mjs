@@ -154,6 +154,14 @@ try {
         delete q.measures.items.properties.format;
         return c;
       },
+      // #1287：dataset_define 的说明加了「数据集说明写 description（用途/来源/口径/维护方），可以不写」，
+      // definition 里多了 description 字段（数据集说明）。放回基准时把这两处去掉。
+      dataset_define: (t) => {
+        const c = JSON.parse(J(t));
+        c.description = c.description.replace('；数据集说明写 description（用途/来源/口径/维护方），可以不写', '');
+        delete c.input_schema.properties.definition.properties.description;
+        return c;
+      },
       view_put: (t) => {
         const c = JSON.parse(J(t));
         c.input_schema.properties.doc.description = c.input_schema.properties.doc.description

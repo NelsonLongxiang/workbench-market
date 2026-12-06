@@ -287,7 +287,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "21021", "etag": "W/\"521d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "21105", "etag": "W/\"5271-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
               { "name": "access_info", "description": "查本会话的权限：会话名、已授权工具、工具目录（本地 + 上游聚合；默认只给索引——每项是名字、一行说明、category=read/write/admin、granted，不带参数表）、本会话提过的权限申请及状态（通用申请编号 mcp-N，台的申请 bench-N）。要某个工具的参数表和完整说明，带 tool（没批的工具也取得到）；带 ref 只回这一条申请；带 full: true 回整份目录连参数表（大，只在确实要全量时用）。三者一次只能给一个。任何已认证会话都能调，不受授权限制——调用工具被拒或 tools/list 里找不到想要的工具时先调它。", "category": "read", "always_allowed": true },
               { "name": "invoke", "description": "调用已声明的领域能力。先用 access_info 找目标与参数，决定类只会提交待人确认的提案。", "category": "write", "always_allowed": true },
@@ -331,7 +331,7 @@
               { "name": "view_get", "description": "[数据视图·必须限定到台] 读视图描述：不写 version 读现在生效的那一版", "category": "read" },
               { "name": "view_versions", "description": "[数据视图·必须限定到台] 视图描述的版本清单", "category": "read" },
               { "name": "view_diff", "description": "[数据视图·必须限定到台] 两版视图描述差在哪", "category": "read" },
-              { "name": "dataset_define", "description": "[数据视图·必须限定到台] 建数据集，或者改它的列（给完整的新定义）。列可以带取值说明 values；唯一的整数主键可以设 auto 由服务端分配", "category": "write" },
+              { "name": "dataset_define", "description": "[数据视图·必须限定到台] 建数据集，或者改它的列（给完整的新定义）。列可以带取值说明 values；唯一的整数主键可以设 auto 由服务端分配；数据集说明写 description（用途/来源/口径/维护方），可以不写", "category": "write" },
               { "name": "dataset_replace", "description": "[数据视图·必须限定到台] 整份替换一个数据集的行；替换前的那一份自动留作快照", "category": "write" },
               { "name": "dataset_upsert", "description": "[数据视图·必须限定到台] 按主键更新：有的改、没有的加", "category": "write" },
               { "name": "dataset_append", "description": "[数据视图·必须限定到台] 追加行；主键和已有的行撞了整批拒收。主键列设了 auto 的数据集，行里不给主键，由服务端按现有最大值往上数，应答的 ids 是分配到的号（不要自己查最大值再加一：两个席位同时写会撞）。重放同一个幂等键时 duplicate 为 true、inserted 为 0", "category": "write" },

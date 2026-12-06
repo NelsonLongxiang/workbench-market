@@ -3071,7 +3071,8 @@ CREATE TRIGGER IF NOT EXISTS attention_answers_done_kept BEFORE DELETE ON attent
  * 第一次写常量、变量（只有 WM_VARS_STORE 是 shadow、bench 时才会写）才建。旧代码只认识第 1 版的表、不碰多出来的表，
  * 所以 main 档下台库和原来逐字一样，切过 shadow、bench 以后回退到旧代码也照样能开
  */
-export const BENCH_STORE_SCHEMA_VERSION = 2;
+/** 第 3 版（#1287）：bs_dataset_catalog 加 description（数据集说明）。旧行默认空串，不改存量。 */
+export const BENCH_STORE_SCHEMA_VERSION = 3;
 export type BenchDialect = 'sqlite' | 'postgres';
 export type BenchColumnType = 'text' | 'integer' | 'decimal' | 'date' | 'datetime' | 'boolean' | 'image';
 
@@ -3090,7 +3091,7 @@ function benchStoreSchema(d: BenchDialect): string[] {
   return [
     `CREATE TABLE IF NOT EXISTS bs_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS bs_datasets (
-      name TEXT PRIMARY KEY, title TEXT NOT NULL, version INTEGER NOT NULL, columns TEXT NOT NULL, key_cols TEXT NOT NULL,
+      name TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', version INTEGER NOT NULL, columns TEXT NOT NULL, key_cols TEXT NOT NULL,
       row_count INTEGER NOT NULL, data_bytes ${big} NOT NULL, created_at ${big} NOT NULL, updated_at ${big} NOT NULL, updated_by TEXT NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS bs_dataset_versions (
       dataset TEXT NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL, columns TEXT NOT NULL, key_cols TEXT NOT NULL,
@@ -3294,6 +3295,12 @@ export type BenchSqlKit = {
   /** 报告审阅看板（独立附加表；第一次读看板才建） */
   reportReviewSchema: string[];
   datasetLifecycleSchema: string[];
+  /** 第 3 版（#1287）：给 bs_dataset_catalog 加 description 的语句；只在从第 2 版升上来时跑一次 */
+  datasetDescriptionSchema: string[];
+  /** 有了 description 之后，开库试读要能读到它 */
+  datasetDescriptionProbe: string;
+  /** description 在不在 bs_dataset_catalog 上（查目录，不试读：PostgreSQL 里一条语句出错整个事务就作废） */
+  datasetDescriptionExists: string;
   bindingWriteFence: string[];
   bindingOperationSchema: string;
   schemaVersion: number;
@@ -3341,6 +3348,11 @@ export function benchSqlKit(d: BenchDialect): BenchSqlKit {
     dialect: d,
     schemaVersion: BENCH_STORE_SCHEMA_VERSION,
     datasetLifecycleSchema: benchDatasetLifecycleSchema(d),
+    datasetDescriptionSchema: [`ALTER TABLE bs_dataset_catalog ADD COLUMN description TEXT NOT NULL DEFAULT ''`],
+    datasetDescriptionProbe: 'SELECT description FROM bs_dataset_catalog WHERE 1 = 0',
+    datasetDescriptionExists: d === 'postgres'
+      ? "SELECT 1 AS x FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'bs_dataset_catalog' AND column_name = 'description'"
+      : "SELECT 1 AS x FROM pragma_table_info('bs_dataset_catalog') WHERE name = 'description'",
     bindingWriteFence: benchReportWriteFence(d),
     bindingOperationSchema: 'CREATE TABLE IF NOT EXISTS bs_report_binding_operations (operation_id TEXT PRIMARY KEY, snapshot_sha256 TEXT NOT NULL, dimension_id TEXT NOT NULL, version INTEGER NOT NULL, FOREIGN KEY (dimension_id, version) REFERENCES bs_report_bindings (dimension_id, version))',
     varsSchema: benchStoreVarsSchema(),
@@ -3370,7 +3382,7 @@ export function benchSqlKit(d: BenchDialect): BenchSqlKit {
       : "SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'bs_report_responses'",
     schema: benchStoreSchema(d),
     probes: [
-      'SELECT name, title, version, columns, key_cols, row_count, data_bytes, created_at, updated_at, updated_by FROM bs_dataset_catalog WHERE 1 = 0',
+      'SELECT name, title, description, version, columns, key_cols, row_count, data_bytes, created_at, updated_at, updated_by FROM bs_dataset_catalog WHERE 1 = 0',
       'SELECT name, dataset_id, revision, state FROM bs_dataset_lifecycle WHERE 1 = 0',
       'SELECT dataset, version, title, columns, key_cols, author, note, at FROM bs_dataset_versions WHERE 1 = 0',
       'SELECT version, content, sha256, author, note, at FROM bs_view_versions WHERE 1 = 0',

@@ -21,6 +21,7 @@
     "GET /api/bench-views/:bench/image",
     "POST /api/bench-views/:bench/table/export",
     "POST /api/bench-views/:bench/table/row",
+    "POST /api/bench-views/:bench/table/cell",
     "POST /api/bench-views/:bench/form",
     "GET /api/bench-views/:bench/log",
     "GET /api/bench-views/:bench/mcp-grants",
@@ -990,12 +991,13 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "433", "etag": "W/\"1b1-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "450", "etag": "W/\"1c2-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "datasets": [
                 {
                   "name": "orders",
                   "title": "订单",
+                  "description": "",
                   "version": 1,
                   "columns": [
                     { "name": "id", "type": "integer", "label": "", "required": true },
@@ -5670,6 +5672,171 @@
             "type": "text/csv; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-disposition": "attachment; filename*=UTF-8''table-rows-v1.csv", "content-length": "72", "etag": "W/\"48-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-content-type-options": "nosniff", "x-powered-by": "Express", "x-row-count": "2", "x-table-revision": "<每个实例随机·string·64>", "x-view-version": "1" },
             "body": "﻿\"编号\",\"结果\"\r\n\"1\",\"'=literal-synthetic\"\r\n\"2\",\"other-synthetic\"\r\n"
+          }
+        },
+        {
+          "id": "cell-anonymous",
+          "route": "POST /api/bench-views/:bench/table/cell",
+          "class": "unauthorized",
+          "what": "匿名401，不能改格",
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/table-replay/table/cell",
+            "headers": { "x-forwarded-for": "198.51.100.7" },
+            "json": { "table": { "view": "rows", "block": 0, "version": 1, "params": {}, "revision": "{{table_revision}}" }, "cell": { "key": { "id": 1 }, "column": "result", "value": "x" } }
+          },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required" }
+          }
+        },
+        {
+          "id": "cell-no-grant",
+          "route": "POST /api/bench-views/:bench/table/cell",
+          "class": "unauthorized",
+          "what": "已登录无form-submit授予403，不扩权",
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/table-replay/table/cell",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" },
+            "json": { "table": { "view": "rows", "block": 0, "version": 1, "params": {}, "revision": "{{table_revision}}" }, "cell": { "key": { "id": 1 }, "column": "result", "value": "x" } }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "33", "etag": "W/\"21-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "bench_views_forbidden" }
+          }
+        },
+        {
+          "id": "cell-cross-site",
+          "route": "POST /api/bench-views/:bench/table/cell",
+          "class": "unauthorized",
+          "what": "跨源403，即使管理层也拒绝",
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/table-replay/table/cell",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "cross-site", "cookie": "session_id=fake-internal-alpha-0001", "origin": "https://attacker.invalid" },
+            "json": { "table": { "view": "rows", "block": 0, "version": 1, "params": {}, "revision": "{{table_revision}}" }, "cell": { "key": { "id": 1 }, "column": "result", "value": "x" } }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "43", "etag": "W/\"2b-<指纹>\"", "vary": "Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "bench_views_cross_origin_denied" }
+          }
+        },
+        {
+          "id": "cell-invalid-shape",
+          "route": "POST /api/bench-views/:bench/table/cell",
+          "class": "invalid",
+          "what": "cell 缺字段400",
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/table-replay/table/cell",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "table": { "view": "rows", "block": 0, "version": 1, "params": {}, "revision": "{{table_revision}}" } }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "63", "etag": "W/\"3f-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "要写明改哪一格（cell）" }
+          }
+        },
+        {
+          "id": "cell-not-editable",
+          "route": "POST /api/bench-views/:bench/table/cell",
+          "class": "invalid",
+          "what": "视图没声明 editable，列不可改400",
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/table-replay/table/cell",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "table": { "view": "rows", "block": 0, "version": 1, "params": {}, "revision": "{{table_revision}}" }, "cell": { "key": { "id": 1 }, "column": "result", "value": "x" } }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "92", "etag": "W/\"5c-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "列 result 没有在 editable 里声明，不能在这里改" }
+          }
+        },
+        {
+          "id": "table-save-view-editable",
+          "what": "行内编辑HTTP回放准备：存一版带 editable 的视图",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/table-replay/view",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": {
+              "base": 1,
+              "note": "合成二版：可编辑 result",
+              "doc": { "title": "合成表格", "views": [{ "key": "rows", "title": "表格", "blocks": [{ "type": "table", "query": { "dataset": "items", "select": ["id", "result"], "sort": [{ "col": "id" }], "limit": 1 }, "editable": ["result"] }] }] }
+            }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "126", "etag": "W/\"7e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "version": 2, "active_version": 2, "unchanged": false, "sha256": "4cc6db51a682b3b81747c1bc69f4f7fb56bc4933ec248b01acb23538b278c2bc" }
+          }
+        },
+        {
+          "id": "table-render-editable",
+          "what": "行内编辑HTTP回放准备：取二版修订",
+          "vary": { "blocks.0.table_context.revision": "random", "cursor": "random" },
+          "request": { "method": "GET", "path": "/api/bench-views/table-replay/render?view=rows", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "save": { "table_revision_v2": "blocks.0.table_context.revision" },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "755", "etag": "W/\"2f3-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "title": "合成表格",
+              "version": 2,
+              "active_version": 2,
+              "views": [{ "key": "rows", "title": "表格" }],
+              "view": { "key": "rows", "title": "表格" },
+              "filters": [],
+              "params": {},
+              "blocks": [
+                {
+                  "editable": ["result"],
+                  "query": { "dataset": "items", "limit": 1, "select": ["id", "result"], "sort": [{ "col": "id" }] },
+                  "type": "table",
+                  "data": {
+                    "columns": [{ "name": "id", "type": "integer", "label": "编号", "role": "dimension" }, { "name": "result", "type": "text", "label": "结果", "role": "dimension" }],
+                    "truncated": true,
+                    "rows": [{ "id": 1, "result": "=literal-synthetic" }]
+                  },
+                  "table_context": { "view": "rows", "block": 0, "version": 2, "params": {}, "revision": "<每个实例随机·string·64>" },
+                  "can_submit": true
+                }
+              ],
+              "cursor": "<每个实例随机·string·64>"
+            }
+          }
+        },
+        {
+          "id": "cell-normal",
+          "route": "POST /api/bench-views/:bench/table/cell",
+          "class": "normal",
+          "what": "已声明且有授予：按主键改一格200",
+          "vary": { "updated_at": "random" },
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/table-replay/table/cell",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "table": { "view": "rows", "block": 0, "version": 2, "params": {}, "revision": "{{table_revision_v2}}" }, "cell": { "key": { "id": 2 }, "column": "result", "value": "edited-synthetic" } }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "187", "etag": "W/\"bb-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "dataset": "items", "op": "cell-update", "rows": 1, "row_count": 2, "updated": 1, "data_bytes": 90, "column": "result", "value": "edited-synthetic", "updated_by": "user:alpha", "updated_at": "<每个实例随机·number·13>" }
           }
         }
       ]

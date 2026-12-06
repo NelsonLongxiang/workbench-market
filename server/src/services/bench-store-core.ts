@@ -55,6 +55,7 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['grantRows', 'read'],
   ['defineDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'],
   ['snapshot', 'write'], ['restore', 'write'], ['putView', 'write'], ['rollbackView', 'write'], ['backupTo', 'write'], ['submitForm', 'write'],
+  ['updateCell', 'write'],
   ['varsList', 'read'], ['varGet', 'read'], ['varCount', 'read'], ['varsDigest', 'read'],
   ['varsSyncGet', 'read'],
   ['varInsert', 'write'], ['varUpdate', 'write'], ['varDelete', 'write'], ['varsImport', 'write'], ['varForce', 'write'], ['varsSynced', 'write'], ['varsReplace', 'write'], ['varsHotPending', 'write'], ['varsApplyHot', 'write'],
@@ -104,7 +105,7 @@ export type WriteCtx = { actor: string; at: number; idemKey?: string; idemActor?
 export type Provenance = { area: string; task: string; batch: string; grant: string; upstream?: string[]; supersedes?: (number | null)[] };
 const PROV_TEXT_RE = /^[\x21-\x7e]{1,128}$/;
 export type WriteResult = { dataset: string; op: string; rows: number; row_count: number; data_bytes?: number; snapshot_id?: number; inserted?: number; updated?: number; deleted?: number; duplicate?: boolean; ids?: number[] };
-export type DatasetInput = { name: string; title?: string; columns: { name: string; type: string; label?: string; required?: boolean; values?: Record<string, string>; auto?: boolean; format?: unknown; scale?: unknown; detail_only?: unknown}[]; key?: string[] };
+export type DatasetInput = { name: string; title?: string; description?: string; columns: { name: string; type: string; label?: string; required?: boolean; values?: Record<string, string>; auto?: boolean; format?: unknown; scale?: unknown; detail_only?: unknown}[]; key?: string[] };
 export type ViewVersion = { version: number; sha256: string; author: string; note: string; at: number; active: boolean };
 export type BenchChange = { kind: string; bench: string; target: string; from: number; to: number; actor: string; at: number };
 
@@ -227,13 +228,19 @@ function checkProvenance(p: Provenance): void {
 }
 
 /** 把一份数据集定义核对并规范化（列名、类型、主键）；主键列一律必填 */
-function normalizeDataset(input: DatasetInput): { name: string; title: string; columns: ColumnDef[]; key: string[] } {
+function normalizeDataset(input: DatasetInput): { name: string; title: string; description: string | undefined; columns: ColumnDef[]; key: string[] } {
   if (!isObj(input)) throw new BenchError('invalid', '数据集定义须为对象');
-  const extra = Object.keys(input).filter((k) => !['name', 'title', 'columns', 'key'].includes(k));
+  const extra = Object.keys(input).filter((k) => !['name', 'title', 'description', 'columns', 'key'].includes(k));
   if (extra.length) throw new BenchError('invalid', `数据集定义有不认识的键：${extra.join('、')}`);
   if (typeof input.name !== 'string' || !NAME_RE.test(input.name)) throw new BenchError('invalid', '数据集名须为小写字母开头，只含小写字母、数字、下划线，最多 48 个字符');
   const title = input.title === undefined ? input.name : input.title;
   if (typeof title !== 'string' || !title.trim() || title.length > 64) throw new BenchError('invalid', '标题须为 1～64 个字符');
+  // #1287 数据集说明：用途/来源/口径/维护方，一段话（≤1000 字符），可以不写（旧定义照旧能建）。
+  if (input.description !== undefined && typeof input.description !== 'string') throw new BenchError('invalid', '数据集说明须为文本');
+  // #1287 评审必改 2：不写（undefined）和写空串是两回事——不写表示「这次不动说明」，写空串才是清空。
+  // 旧调用方给的是完整定义但不认识这个字段，不能因为省略就把别人写的说明抹掉。
+  const description = typeof input.description === 'string' ? input.description.trim() : undefined;
+  if (description !== undefined && description.length > 1000) throw new BenchError('invalid', '数据集说明最多 1000 个字符');
   if (!Array.isArray(input.columns) || !input.columns.length) throw new BenchError('invalid', '至少要有一列');
   if (input.columns.length > BENCH_LIMITS.columns) throw new BenchError('limit', `列数超过上限 ${BENCH_LIMITS.columns}`);
   const key = input.key ?? [];
@@ -278,7 +285,7 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; c
     if (!c) throw new BenchError('invalid', `主键里的列 ${k} 不在列定义里`);
     if (c.type === 'decimal' || c.type === 'boolean') throw new BenchError('invalid', `主键列 ${k} 不能是小数或布尔`);
   }
-  return { name: input.name, title: title.trim(), columns, key: [...key] };
+  return { name: input.name, title: title.trim(), description, columns, key: [...key] };
 }
 
 type CheckedRow = { cols: string[]; vals: (string | number | null)[] };
@@ -518,6 +525,9 @@ export class BenchStoreCore {
           try { await this.conn.all('SELECT data_bytes FROM bs_datasets WHERE 1 = 0'); }
           catch (e) { throw new BenchError('unsupported', '原台库结构不符，缺少数据集固定列，未升级', [], e); }
           for (const sql of this.kit.datasetLifecycleSchema) await this.conn.run(sql);
+          // #1287 评审必改 1：真正的第 1 版旧库没有 description 列（CREATE IF NOT EXISTS 在已存在的表上不生效），
+          // 改名成 bs_dataset_catalog 后必须补这一列，否则下面的试读会「no such column」、旧库打不开。
+          await this.ensureDatasetDescriptionColumn();
           for (const row of await this.conn.all('SELECT name FROM bs_dataset_catalog')) {
             await this.conn.run("INSERT INTO bs_dataset_lifecycle (name, dataset_id, revision, state) VALUES (?, ?, 1, 'active')", [row.name, randomUUID()]);
           }
@@ -525,6 +535,13 @@ export class BenchStoreCore {
           await this.setMeta('bench_slug', this.slug);
           // 发布事务必须从升级提交的瞬间即受保护，包括还没生成过报告的台。
           await this.ensureReports();
+          await this.setMeta('schema_version', String(mine));
+        } else if (Number(v) === 2) {
+          // #1287 第 2 版 → 第 3 版：只加 description 列（NOT NULL DEFAULT ''），旧行内容一个字节不改。
+          await this.ensureDatasetDescriptionColumn();
+          if (!(await this.meta('dataset_generation')) || await this.meta('bench_slug') !== this.slug) {
+            throw new BenchError('unsupported', '台库结构或数据集恢复代次不受支持');
+          }
           await this.setMeta('schema_version', String(mine));
         } else if (Number(v) !== mine || !(await this.meta('dataset_generation')) || await this.meta('bench_slug') !== this.slug) {
           throw new BenchError('unsupported', '台库结构或数据集恢复代次不受支持');
@@ -539,6 +556,13 @@ export class BenchStoreCore {
       } catch (e) { await this.conn.rollback(); throw e; }
     });
   }
+  /** #1287：bs_dataset_catalog 上没有 description 列就补上（新建库建表就带，这里只对旧库生效） */
+  private async ensureDatasetDescriptionColumn(): Promise<void> {
+    const has = await this.conn.all(this.kit.datasetDescriptionExists);
+    if (has.length) return;
+    for (const sql of this.kit.datasetDescriptionSchema) await this.conn.run(sql);
+  }
+
   private async meta(k: string): Promise<string | null> {
     const r = await this.conn.all('SELECT v FROM bs_meta WHERE k = ?', [k]);
     return r.length ? String(r[0].v) : null;
@@ -557,7 +581,7 @@ export class BenchStoreCore {
   private async load(): Promise<Map<string, DatasetDef>> {
     const rows = await this.conn.all("SELECT d.* FROM bs_dataset_catalog d JOIN bs_dataset_lifecycle l ON l.name = d.name WHERE l.state = 'active' ORDER BY d.name");
     return new Map(rows.map((r) => [String(r.name), {
-      name: String(r.name), title: String(r.title), version: Number(r.version), columns: JSON.parse(String(r.columns)), key: JSON.parse(String(r.key_cols)),
+      name: String(r.name), title: String(r.title), description: String(r.description ?? ''), version: Number(r.version), columns: JSON.parse(String(r.columns)), key: JSON.parse(String(r.key_cols)),
       row_count: Number(r.row_count), data_bytes: Number(r.data_bytes), created_at: Number(r.created_at), updated_at: Number(r.updated_at), updated_by: String(r.updated_by),
     } as DatasetDef]));
   }
@@ -580,7 +604,7 @@ export class BenchStoreCore {
       : 'SELECT NULL AS rid, NULL AS c_id, NULL AS c_dimension, NULL AS c_subject, NULL AS c_layer, NULL AS c_conclusion, NULL AS c_next_step, NULL AS c_producer_kind, NULL AS c_created_at, NULL AS c_superseded_by WHERE 1 = 0';
     const out = new Map(defs);
     out.set(REPORT_LIST_DATASET, {
-      name: REPORT_LIST_DATASET, title: '报告清单（系统）', version: 1, key: ['id'], row_count: 0, data_bytes: 0, created_at: 0, updated_at: 0, updated_by: 'system',
+      name: REPORT_LIST_DATASET, title: '报告清单（系统）', description: '', version: 1, key: ['id'], row_count: 0, data_bytes: 0, created_at: 0, updated_at: 0, updated_by: 'system',
       columns: [col('id', 'integer', '报告编号'), col('dimension', 'text', '维度'), col('subject', 'text', '事物'), col('layer', 'text', '层'), col('conclusion', 'text', '结论'), col('next_step', 'text', '下一步'),
         col('producer_kind', 'text', '产出方'), col('created_at', 'integer', '生成时间（毫秒）'), col('superseded_by', 'integer', '被哪一份更正')],
       source,
@@ -682,8 +706,8 @@ export class BenchStoreCore {
         if (Number((await this.conn.all('SELECT COUNT(*) AS n FROM bs_dataset_catalog'))[0].n) >= BENCH_LIMITS.datasets) throw new BenchError('limit', `数据集个数已到上限 ${BENCH_LIMITS.datasets}`);
         await this.conn.run(fill(this.kit.createTable, { table: tbl, columns: def.columns.map((x) => `, ${physCol(x.name)} ${this.sqlType(x.type)}`).join('') }));
         if (def.key.length) await this.conn.run(fill(this.kit.keyIndex, { index: idx, table: tbl, cols: def.key.map(physCol).join(', ') }));
-        await this.conn.run('INSERT INTO bs_dataset_catalog (name, title, version, columns, key_cols, row_count, data_bytes, created_at, updated_at, updated_by) VALUES (?, ?, 1, ?, ?, 0, 0, ?, ?, ?)',
-          [def.name, def.title, JSON.stringify(def.columns), JSON.stringify(def.key), c.at, c.at, c.actor]);
+        await this.conn.run('INSERT INTO bs_dataset_catalog (name, title, description, version, columns, key_cols, row_count, data_bytes, created_at, updated_at, updated_by) VALUES (?, ?, ?, 1, ?, ?, 0, 0, ?, ?, ?)',
+          [def.name, def.title, def.description ?? '', JSON.stringify(def.columns), JSON.stringify(def.key), c.at, c.at, c.actor]);
         await this.conn.run("INSERT INTO bs_dataset_lifecycle (name, dataset_id, revision, state) VALUES (?, ?, 1, 'active')", [def.name, randomUUID()]);
         await this.conn.run('INSERT INTO bs_dataset_versions (dataset, version, title, columns, key_cols, author, note, at) VALUES (?, 1, ?, ?, ?, ?, ?, ?)',
           [def.name, def.title, JSON.stringify(def.columns), JSON.stringify(def.key), c.actor, c.note, c.at]);
@@ -694,7 +718,9 @@ export class BenchStoreCore {
       for (const x of def.columns) { const o = oldBy.get(x.name); if (o && o.type !== x.type) throw new BenchError('unsupported', `列 ${x.name} 的类型不能从 ${o.type} 改成 ${x.type}：新建一列，由写入方重写数据`); }
       const added = def.columns.filter((x) => !oldBy.has(x.name)), removed = old.columns.filter((x) => !newBy.has(x.name));
       const keyChanged = JSON.stringify(old.key) !== JSON.stringify(def.key);
-      if (!added.length && !removed.length && !keyChanged && old.title === def.title && JSON.stringify(old.columns) === JSON.stringify(def.columns)) {
+      // 更新时省略说明表示「不动」：沿用旧值，不因此清空、也不因此判成 changed
+      const nextDescription = def.description === undefined ? (old.description ?? '') : def.description;
+      if (!added.length && !removed.length && !keyChanged && old.title === def.title && (old.description ?? '') === nextDescription && JSON.stringify(old.columns) === JSON.stringify(def.columns)) {
         return { name: def.name, version: old.version, created: false, unchanged: true, added: [], removed: [], snapshot_id: undefined };
       }
       if (old.row_count > 0) {
@@ -719,8 +745,8 @@ export class BenchStoreCore {
         await this.conn.run(fill(this.kit.keyIndex, { index: idx, table: tbl, cols: def.key.map(physCol).join(', ') }));
       }
       const version = old.version + 1;
-      await this.conn.run('UPDATE bs_dataset_catalog SET title = ?, version = ?, columns = ?, key_cols = ?, updated_at = ?, updated_by = ? WHERE name = ?',
-        [def.title, version, JSON.stringify(def.columns), JSON.stringify(def.key), c.at, c.actor, def.name]);
+      await this.conn.run('UPDATE bs_dataset_catalog SET title = ?, description = ?, version = ?, columns = ?, key_cols = ?, updated_at = ?, updated_by = ? WHERE name = ?',
+        [def.title, nextDescription, version, JSON.stringify(def.columns), JSON.stringify(def.key), c.at, c.actor, def.name]);
       await this.conn.run('INSERT INTO bs_dataset_versions (dataset, version, title, columns, key_cols, author, note, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         [def.name, version, def.title, JSON.stringify(def.columns), JSON.stringify(def.key), c.actor, c.note, c.at]);
       // 列定义的历史只留最近若干版
@@ -1303,6 +1329,8 @@ export class BenchStoreCore {
       for (const [index, b] of blocks.entries()) if (b.type === 'table' && b.data && !b.error) {
         const q = b.query as Record<string, unknown>;
         b.table_context = { view: view.key, block: index, version, params, revision: tableDigest([revision, version, view.key, index, params, q]) };
+        // #1285 行内编辑：可编辑列放在块上（不进 table_context，那份上下文要原样回传，多一个键会被 tableTarget 拒）
+        if (Array.isArray(b.editable) && b.editable.length) b.editable = b.editable.slice();
       }
       const allViewItems = doc.views.map((x) => ({ key: x.key, title: x.title, ...(x.report_only === true ? { report_only: true } : {}) }));
       const publicViewItems = allViewItems.filter((x) => !x.report_only);
@@ -1441,6 +1469,84 @@ export class BenchStoreCore {
     });
   }
 
+  /**
+   * #1285 按主键更新单格：表格块的行内编辑写回本台数据集。
+   *
+   * 只改一格——不批量、不新增行、不改主键列或 auto 列。列类型与 values 一律在服务端判（不依赖前端）；
+   * 改动人与时间沿用 logged() 写进 bs_writes 与 bs_dataset_catalog 的 updated_by / updated_at，不另建审计表。
+   *
+   * target 是表格取数时拿到的那份上下文（和导出、行详情同一个 tableTarget 校验）：revision 对不上就拒。
+   * key 要给齐数据集的主键列；expect 可选，给了就按「值没变才写」处理，防止覆盖别人刚改的值。
+   * 整笔在一个事务里：定位 → 校验 → 更新 → 记审计，任何一步失败整笔回滚，不留半写。
+   */
+  updateCell(target: unknown, cell: unknown, ctx: WriteCtx) {
+    return this.tx(async () => {
+      const x = await this.tableRead(target as TableTarget);
+      const query = x.block.query as Record<string, unknown>;
+      const ds = x.defs.get(String(planQuery(query, x.defs, { params: x.params }).dataset));
+      if (!ds) throw new BenchError('not_found', '这个表格引用的数据集现在不在了');
+      if (ds.source !== undefined) throw new BenchError('unsupported', '数据集 ' + ds.name + ' 是系统数据集，只读');
+      if (!isObj(cell)) throw new BenchError('invalid', '要写明改哪一格（cell）');
+      const c = cell as Record<string, unknown>;
+      const extraKeys = Object.keys(c).filter((k) => !['key', 'column', 'value', 'expect'].includes(k));
+      if (extraKeys.length) throw new BenchError('invalid', 'cell 里没有这些字段：' + extraKeys.map((k) => k.slice(0, 48)).join('、'));
+      const editable = Array.isArray(x.block.editable) ? x.block.editable as string[] : [];
+      const column = c.column;
+      if (typeof column !== 'string' || !column) throw new BenchError('invalid', '要给列名（column）');
+      const col = ds.columns.find((y) => y.name === column);
+      if (!col) throw new BenchError('invalid', '数据集 ' + ds.name + ' 没有列 ' + column.slice(0, 48));
+      if (!ds.key.length) throw new BenchError('unsupported', '数据集 ' + ds.name + ' 没有主键，不能按主键改');
+      if (ds.key.includes(column)) throw new BenchError('invalid', '主键列 ' + column + ' 不能改');
+      if (col.auto === true) throw new BenchError('invalid', '自增列 ' + column + ' 不能改');
+      if (!editable.includes(column)) throw new BenchError('invalid', '列 ' + column + ' 没有在 editable 里声明，不能在这里改');
+      if (hasProvenance(ds)) throw new BenchError('unsupported', '数据集 ' + ds.name + ' 是公共区的，只能追加（改格不收）');
+      if (!isObj(c.key)) throw new BenchError('invalid', '要给主键（cell.key）');
+      const key = c.key as Record<string, unknown>;
+      const keyNames = Object.keys(key);
+      if (keyNames.some((k) => !ds.key.includes(k))) throw new BenchError('invalid', '主键里只能有 ' + ds.key.join('、'));
+      if (ds.key.some((k) => !keyNames.includes(k))) throw new BenchError('invalid', '主键要给齐：' + ds.key.join('、'));
+      if (!Object.hasOwn(c, 'value')) throw new BenchError('invalid', '要给新值（value，清空用 null）');
+      const typed = coerceValue(col.type, c.value);
+      if ('error' in typed) throw new BenchError('invalid', '列 ' + column + '：' + typed.error);
+      if (typed.value === null && col.required) throw new BenchError('invalid', '列 ' + column + '：必填，不能清空');
+      if (typed.value !== null && col.values !== undefined && !valueKeyMatches(col.values, col.type, typed.value)) {
+        throw new BenchError('invalid', '列 ' + column + '：只能是 ' + Object.keys(col.values).join('、'));
+      }
+      const keyVals: (string | number | null)[] = [];
+      for (const k of ds.key) {
+        const kc = ds.columns.find((y) => y.name === k)!;
+        const kv = coerceValue(kc.type, key[k]);
+        if ('error' in kv) throw new BenchError('invalid', '主键列 ' + k + '：' + kv.error);
+        if (kv.value === null) throw new BenchError('invalid', '主键列 ' + k + ' 不能为空');
+        keyVals.push(kv.value);
+      }
+      const expectGiven = Object.hasOwn(c, 'expect');
+      let expectVal: string | number | null = null;
+      if (expectGiven) {
+        const ex = coerceValue(col.type, c.expect);
+        if ('error' in ex) throw new BenchError('invalid', 'expect：' + ex.error);
+        expectVal = ex.value;
+      }
+      const tbl = physTable(ds.name);
+      const where = ds.key.map((k) => physCol(k) + ' = ?').join(' AND ');
+      const current = await this.conn.all('SELECT ' + physCol(column) + ' AS v FROM ' + tbl + ' WHERE ' + where, keyVals);
+      if (!current.length) throw new BenchError('not_found', '这一行已经不在了，请刷新');
+      if (current.length > 1) throw new BenchError('conflict', '主键对上了不止一行，不能改');
+      const before = current[0].v as string | number | null;
+      const norm = (v: unknown) => (v === null || v === undefined ? null : String(v));
+      if (expectGiven && norm(before) !== norm(expectVal)) throw new BenchError('conflict', '这一行已经被别人改过，已恢复为原值，请刷新后再改');
+      if (norm(before) === norm(typed.value)) {
+        return { dataset: ds.name, column, value: typed.value, updated: 0, revision: x.revision, unchanged: true };
+      }
+      const res = await this.logged(ds, 'cell-update', { key: keyVals, column, value: typed.value }, ctx, async () => {
+        const n = await this.conn.run('UPDATE ' + tbl + ' SET ' + physCol(column) + ' = ? WHERE ' + where, [typed.value, ...keyVals]);
+        // 主键定位到的行必须在，且只能是一行：0 行说明这一行刚被删，多于 1 行说明主键没有唯一约束——一律整笔回滚
+        if (n !== 1) throw new BenchError('conflict', '改的时候这一行变了，请刷新后再改');
+        return { dataset: ds.name, op: 'cell-update', rows: 1, row_count: 0, updated: 1 };
+      });
+      return { ...res, column, value: typed.value, updated_by: ctx.actor, updated_at: ctx.at };
+    });
+  }
   // —— 视图描述与版本 ——
   private async activeVersion(): Promise<number> { return Number((await this.meta('active_view')) ?? 0); }
   /** 读当前生效的视图描述，或指定的某一版；还没有任何版本时返回 null */

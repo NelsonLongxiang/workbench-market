@@ -103,6 +103,7 @@ const DEFINITION: Schema = {
   properties: {
     name: { type: 'string', description: '数据集名：小写字母开头，只含小写字母、数字、下划线' },
     title: { type: 'string' },
+    description: { type: 'string', maxLength: 1000, description: '#1287 数据集说明：用途（回答什么问题、给谁看）、来源（哪个系统/哪次导入、从哪个台复制）、口径（关键列怎么算、边界与排除）、维护方（谁负责增改、多久一次）。一段话，≤1000 字。**更新时省略这个字段表示不改**（已写的说明保留、不涨版本）；要清空就显式给空串。新建不写就是空串' },
     key: { type: 'array', items: { type: 'string' }, description: '主键列' },
     columns: {
       type: 'array', items: {
@@ -142,7 +143,7 @@ const RECORD_LINK_BRANCHES: Schema[] = [
 const BLOCK_BRANCH_PROPS: Record<string, Record<string, Schema>> = {
   'filter-bar': { value_labels: AXIS_LABELS, fields: { type: 'array', minItems: 1, maxItems: VIEW_DOC_CONTRACT.filterFieldsMax, description: '筛选字段 { name, kind: month/date/select/search, label?, default?, options? }；查询里用 $名字 引用；只有 select 给 options（一组文本或 { value, label }（可混用），或 { dataset, col }）', items: { type: 'object' } } },
   stat: { query: QUERY, value: { description: '查询的一个输出列；或本台引用 { var: 键名 }（此时不写 query）' }, unit: { type: 'string', description: '单位（12 字以内）' }, tone_rules: TONE_RULES },
-  table: { query: QUERY, columns: { type: 'array', items: { type: 'string' }, description: '显示哪些输出列（不写是全部）' }, page_size: { type: 'integer', minimum: 5, maximum: 200 }, value_labels: { type: 'object', description: '列名 → 取值 → 说法（一段文字，或 { text, tone }）' }, column_labels: { type: 'object', description: '列名 → 说明名；每列要有说明名（或数据集列定义里的 label）' } },
+  table: { query: QUERY, columns: { type: 'array', items: { type: 'string' }, description: '显示哪些输出列（不写是全部）' }, editable: { type: 'array', items: { type: 'string' }, minItems: 1, description: '#1285 可在页面上直接改的列名（子集，不能是主键或自增列）' }, page_size: { type: 'integer', minimum: 5, maximum: 200 }, value_labels: { type: 'object', description: '列名 → 取值 → 说法（一段文字，或 { text, tone }）' }, column_labels: { type: 'object', description: '列名 → 说明名；每列要有说明名（或数据集列定义里的 label）' } },
   records: { query: QUERY, title_col: { type: 'string', description: '卡片标题列' }, badges: { type: 'array', maxItems: 3, items: { type: 'string' }, description: '0～3 列，显示成徽标（说法走 value_labels）' }, fields: { type: 'array', maxItems: 8, items: { type: 'string' }, description: '主要字段，0～8 列，一直可见' }, details: { type: 'array', maxItems: 12, items: { type: 'string' }, description: '次要字段，0～12 列，收在「展开」里' }, date_col: { type: 'string', description: '日期或时间列' }, links: { type: 'array', maxItems: 3, items: { oneOf: RECORD_LINK_BRANCHES }, description: '链接：来源网址 { col, label }，或跳到本台另一份视图并带上这一行的筛选 { view, params?, label }；卡片上只显示 label、不露网址' }, page_size: { type: 'integer', minimum: 5, maximum: 200 }, value_labels: { type: 'object', description: '列名 → 取值 → 说法（一段文字，或 { text, tone }）' }, column_labels: { type: 'object', description: '列名 → 说明名；每列要有说明名（或数据集列定义里的 label）' }, empty_text: { type: 'string', description: '没有记录时的说法（32 字以内）' } },
   bar: { query: QUERY, value_labels: AXIS_LABELS, x: { type: 'string', description: '分类列' }, y: { type: 'array', items: { type: 'string' }, description: '1～12 个数值列' }, series: { type: 'string', description: '拆系列的列（不和多个 y 同用）' }, stacked: { type: 'boolean' }, horizontal: { type: 'boolean' }, tone_rules: TONE_RULES },
   line: { query: QUERY, x: { type: 'string', description: '横轴列（通常是时间）' }, y: { type: 'array', items: { type: 'string' }, description: '1～12 个数值列' }, series: { type: 'string', description: '拆系列的列（不和多个 y 同用）' }, area: { type: 'boolean' } },
@@ -205,7 +206,7 @@ export const BENCH_TOOL_DEFS: BenchToolDef[] = [
   tool('view_get', 'read', '读视图描述：不写 version 读现在生效的那一版', obj({ version: { type: 'integer', minimum: 1 } }, [])),
   tool('view_versions', 'read', '视图描述的版本清单', obj({}, [])),
   tool('view_diff', 'read', '两版视图描述差在哪', obj({ a: { type: 'integer', minimum: 1 }, b: { type: 'integer', minimum: 1 } }, ['a', 'b'])),
-  tool('dataset_define', 'write', '建数据集，或者改它的列（给完整的新定义）。列可以带取值说明 values；唯一的整数主键可以设 auto 由服务端分配', obj({ definition: DEFINITION, note: NOTE }, ['definition'])),
+  tool('dataset_define', 'write', '建数据集，或者改它的列（给完整的新定义）。列可以带取值说明 values；唯一的整数主键可以设 auto 由服务端分配；数据集说明写 description（用途/来源/口径/维护方），可以不写', obj({ definition: DEFINITION, note: NOTE }, ['definition'])),
   tool('dataset_replace', 'write', '整份替换一个数据集的行；替换前的那一份自动留作快照', rows('全部行')),
   tool('dataset_upsert', 'write', '按主键更新：有的改、没有的加', rows('要更新或新增的行')),
   tool('dataset_append', 'write', '追加行；主键和已有的行撞了整批拒收。主键列设了 auto 的数据集，行里不给主键，由服务端按现有最大值往上数，应答的 ids 是分配到的号（不要自己查最大值再加一：两个席位同时写会撞）。重放同一个幂等键时 duplicate 为 true、inserted 为 0', rows('要追加的行')),
