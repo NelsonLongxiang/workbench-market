@@ -191,6 +191,9 @@ export function searchEmptyText(query: string, tab: MarketTab): string {
 /** 没有说明的卡片在说明区写这一句（卡片等高、同一排底部对齐） */
 export const NO_DESCRIPTION = '待补说明';
 
+/** 缺台说明时的标黄提示（属主 2026-12-06 裁定：新建仍放行、列表与详情标黄不阻断；新建必填随 #1287）。 */
+export const MISSING_DESCRIPTION_HINT = '这台还没写台说明：用途 · 数据来源 · 谁维护 · 更新方式';
+
 /** 说明标记和筛选用同一个判断。 */
 export function needsDescription(card: Pick<MarketCard, 'description'>): boolean {
   const description = card.description.trim();

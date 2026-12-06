@@ -16,7 +16,7 @@ import WmPage from '../../components/WmPage';
 import { getMarketConnectors, getMarketRunningSops, getMarketSettings, getMarketSkills, getMarketSops, getMarketWorkbenches } from '../../api';
 import { adminActive, subscribeAdminToken } from '../../admin-token';
 import { isPatrolOff } from '../../bench-link-view';
-import { NO_DESCRIPTION, cardTags, cardsOf, connectorCards, directoryCards, emptyText, filterCards, needsDescription, runningBySlug, searchEmptyText, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, workbenchCards } from '../../market-view';
+import { MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, cardTags, cardsOf, connectorCards, directoryCards, emptyText, filterCards, needsDescription, runningBySlug, searchEmptyText, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, workbenchCards } from '../../market-view';
 import type { MarketCard, MarketKind, MarketTab, SourceResult } from '../../market-view';
 
 type Sources = { wb: SourceResult | null; sop: SourceResult | null; skill: SourceResult | null; running: SourceResult | null; conn: SourceResult | null; settings: SourceResult | null };
@@ -39,7 +39,9 @@ function Card({ c, tab }: { c: MarketCard; tab: MarketTab }) {
           {c.caption && <span className="wm-mkt-caption">{c.caption}</span>}
         </span>
       </div>
-      {needsDescription(c) ? <div className="wm-mkt-desc wm-mkt-desc-none">{NO_DESCRIPTION}</div> : <div className="wm-mkt-desc">{c.description}</div>}
+      {needsDescription(c)
+        ? <div className="wm-mkt-desc wm-mkt-desc-none" data-testid="mkt-desc-missing"><span className="wm-mkt-desc-warn">{NO_DESCRIPTION}</span>　{MISSING_DESCRIPTION_HINT}</div>
+        : <div className="wm-mkt-desc">{c.description}</div>}
       {tags.length > 0 && <div className="wm-mkt-tags">{tags.map((t) => <span key={t} className="wm-mkt-tag">{t}</span>)}</div>}
       <div className="wm-mkt-foot">
         <span className="wm-mkt-usage">{c.usage}{c.checkedAt && <> · {c.checkedPrefix ?? ''}<RelTime value={c.checkedAt} /></>}</span>

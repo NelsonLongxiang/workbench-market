@@ -694,6 +694,8 @@ body { background: var(--wm-color-page); }
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .wm-mkt-desc-none { color: var(--wm-color-text-disabled); }
+/* #1288：缺台说明是提示不是错误（属主裁定不阻断新建），用警告色，跟「读不到」那种中性灰分开 */
+.wm-mkt-desc-warn { color: var(--wm-color-warning); font-weight: 500; }
 .wm-mkt-tags { display: flex; flex-wrap: wrap; gap: var(--wm-space-1); }
 .wm-mkt-tag {
   display: inline-flex; align-items: center; height: 22px; padding: 0 var(--wm-space-2); border-radius: var(--wm-radius-sm);
