@@ -329,6 +329,20 @@ function decodeInput(input: unknown, maxBytes: number): unknown {
  * 逐行按列定义核对。full：每行都落全部列（没给的可空列记空）；partial：只落给了的列，但主键列和必填列必须给。
  * 不合格整批拒收，逐条说明（最多列 50 条）。
  */
+/**
+ * 取值说明（values）里的键与落库的值是不是同一个（#1860 账单详情）：
+ * 文本按原样比；整数、小数按数值相等比（键写 1.0、值落 1 也算同一个）；布尔列的键写 true/false 时对上 1/0。
+ */
+function valueKeyMatches(values: Record<string, string>, type: string, value: string | number | null): boolean {
+  if (value === null) return false
+  const text = String(value)
+  const keys = Object.keys(values)
+  if (keys.some((k) => k === text)) return true
+  if (type === 'integer' || type === 'decimal') return keys.some((k) => k.trim() !== '' && Number(k) === Number(text))
+  if (type === 'boolean') return keys.some((k) => (k === 'true' && text === '1') || (k === 'false' && text === '0'))
+  return false
+}
+
 function checkRows(ds: DatasetDef, rows: unknown, mode: 'full' | 'partial', max: number, maxBytes: number, opts: { readonly enforceValues?: boolean } = {}): CheckedRow[] {
   if (!Array.isArray(rows)) throw new BenchError('invalid', 'rows 须为数组');
   if (rows.length > max) throw new BenchError('limit', `一次最多 ${max} 行（收到 ${rows.length} 行）`);
@@ -348,7 +362,7 @@ function checkRows(ds: DatasetDef, rows: unknown, mode: 'full' | 'partial', max:
       if ('error' in r) { push(`${at} 列 ${c.name}：${r.error}`); continue; }
       if (r.value === null && c.required) { push(`${at} 列 ${c.name}：必填`); continue; }
       // 表单提交限定取值（列定义带 values 时）：写错一个键，按取值汇总的块就会漏掉这一行
-      if (opts.enforceValues === true && r.value !== null && c.values !== undefined && !Object.prototype.hasOwnProperty.call(c.values, String(r.value))) { push(`${at} 列 ${c.name}：只能是 ${Object.keys(c.values).join('、')} 之一`); continue; }
+      if (opts.enforceValues === true && r.value !== null && c.values !== undefined && !valueKeyMatches(c.values, c.type, r.value)) { push(`${at} 列 ${c.name}：只能是 ${Object.keys(c.values).join('、')} 之一`); continue; }
       cols.push(c.name); vals.push(r.value);
       bytes += cellBytes(r.value);
     }
