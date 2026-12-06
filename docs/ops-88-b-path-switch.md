@@ -20,7 +20,7 @@
 - **只改配置、加服务、不换镜像**：仍用现有 compose 入口；只把 workbench 当普通服务看时先 `--dry-run` 确认计划里只有 workbench。
 - **容器内访问宿主发布端口超时**：见 [ops-88-redis-same-bridge-nat.md](ops-88-redis-same-bridge-nat.md)；B 路验收里的 `/api/health` 状态层（Redis）项依赖容器内用服务名访问，两条互为关联。
 
-## 前置（缺一不首停）
+## 前置（任一项不满足就不执行首次 stop）
 
 1. 三个 CID 从当窗实值取（`docker inspect`）；只换 workbench 时 lifecycle/web 可以不停，但回滚仍需它们的 CID。
 2. 候选镜像已可见：`docker image inspect <候选镜像>` 成功。
@@ -40,7 +40,7 @@ b-path-switch.sh rollback  --workbench-cid <workbench CID> [--lc-cid <CID> --web
 ```
 
 1. T0 落盘 → `docker stop` 目标 → 轮询 `inspect` 至 `exited` → `POST-STOP-PASS`。
-2. 入口链 `preflight --originals <实际停的 CID>`（只停 workbench 就只传它；对未停容器传与会 die 3）。
+2. 入口链 `preflight --originals <实际停的 CID>`（只停 workbench 就只传它；对未停容器传与会 die 3——这是入口链的退出码，不是 `b-path-switch.sh` 的 rc2）。
 3. workbench 改名为 `<workbench 容器>-old-<UTC>`，三网 disconnect（停态保留原 CID）。
 4. 派生 `docker create` 参数：从原容器 `docker inspect` 复刻 Config/HostConfig，只换镜像；旧 `WM_GITHUB_TOKEN` 剔除，新值只经 `--env-file` 交给 `docker create`（不进 argv、不进日志）。
 5. `entry-chain.sh compare --original <CID> --candidate <新 CID> --candidate-image <候选镜像>`；非 0 即停，候选保持未启动。
@@ -51,14 +51,14 @@ b-path-switch.sh rollback  --workbench-cid <workbench CID> [--lc-cid <CID> --web
 
 | 分支 | 表现 | 处置 |
 | --- | --- | --- |
-| preflight 拒 | 目标容器仍 running / 令牌文件缺行 / 镜像不可见 | 先修前置；工具不停未授权的容器（rc2） |
-| compare 失败 | rc1，候选未启动 | 整改候选参数或镜像；重跑或直接 rollback |
-| start 超时 | rc124，不重发 | 直接 rollback，别反复 start |
+| preflight 拒（`b-path-switch.sh`） | 目标容器仍 running / 令牌文件缺行或为空 / 镜像不可见 / 入口链不可执行 | 先修前置，工具不停未授权的容器；`b-path-switch.sh` 退出 2；入口链自己拒绝时退出 3（如对未停容器传 `--originals`） |
+| compare 失败（入口链退出码） | rc1，候选未启动 | 整改候选参数或镜像；重跑或直接 rollback |
+| start 超时（入口链退出码） | rc124，不重发 | 直接 rollback，别反复 start |
 | 验收失败 | rc1 | 先取证（health/日志/令牌长度），再 rollback |
 
 ## 回滚
 
-`b-path-switch.sh rollback`：停新容器 → workbench 原名改回 → 三网 connect 回原 CID → 按 workbench、lifecycle、web 顺序 start 原 CID。不删任何容器或镜像，不动其它容器。
+`b-path-switch.sh rollback`：停新容器 → workbench 原名改回 → 三网 connect 回原 CID → 按 workbench、lifecycle、web 顺序 start 原 CID。**没停的容器跳过**（`--replace workbench` 时 lifecycle/web 一直 running，不要对它们再执行 start）。不删任何容器或镜像，不动其它容器。
 
 ## 验收
 
