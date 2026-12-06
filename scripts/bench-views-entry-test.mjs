@@ -475,6 +475,62 @@ try {
   const raced = await raceSrv.call('GET', '/api/bench-views/binding-race/render', raceWho);
   check(raced.status === 403 && !raced.text.includes('984321') && !raced.text.includes('var_revisions'), '真实 HTTP：adapter返回后、路由发布前微任务改绑，整份响应拒绝无数据残留', { status: raced.status, body: raced.text.slice(0, 160) });
 
+  console.log('八、表单：自增主键可以留空、带 values 的列按取值校验（#1860 账单详情）');
+  {
+    let e = await srv.call('POST', '/api/bench-views', { ...mgr, body: { slug: 'forms', title: '合成·账单详情', department: 'sales' } });
+    check(e.status === 201, '登记台 forms', e.text.slice(0, 120));
+    const FB = '/api/bench-views/forms';
+    const CATEGORY = { purchase: '采购', subscription: '订阅' };
+    const STATUS = { pending_supplement: '待补充', unpaid: '未付', partial: '部分付款', paid: '已付' };
+    e = await srv.call('PUT', FB + '/datasets/bill', { ...mgr, body: { title: '账单详情', key: ['id'], columns: [
+      { name: 'id', type: 'integer', label: '编号', auto: true },
+      { name: 'amount', type: 'decimal', label: '金额', required: true },
+      { name: 'category', type: 'text', label: '类别', values: CATEGORY },
+      { name: 'status', type: 'text', label: '状态', values: STATUS },
+    ] } });
+    check(e.status === 200, '数据集：自增主键 + 两列带取值', e.text.slice(0, 120));
+    const formDoc = (fields) => ({ base: 0, note: '合成', doc: { title: '账单详情', views: [{ key: 'detail', title: '账单详情', blocks: [{ type: 'form', dataset: 'bill', fields, submit_label: '登记' }] }] } });
+    e = await srv.call('PUT', FB + '/view', { ...mgr, body: formDoc(['amount', 'category', 'status']) });
+    check(e.status === 200, '表单不含自增主键：视图保存通过', e.text.slice(0, 160));
+    const fv = e.json?.version ?? 1;
+    e = await srv.call('PUT', FB + '/view', { ...mgr, body: { ...formDoc(['category', 'status']), base: fv } });
+    const d8 = [e.json?.message, ...(e.json?.details ?? [])].join(' | ');
+    check(e.status === 400 && d8.includes('必填列') && d8.includes('amount'), '漏了真正的必填列：仍在保存时指出', d8);
+    const submit = (k, values) => srv.call('POST', FB + '/form', { ...key(k), body: { view: 'detail', block: 0, version: fv, values } });
+    e = await submit('fv-000001', { amount: 100, category: 'purchase', status: 'unpaid' });
+    check(e.status === 200 && Array.isArray(e.json?.ids) && e.json.ids.length === 1, '留空主键提交：服务端补号并在应答里回到', e.text.slice(0, 160));
+    e = await submit('fv-000002', { amount: 99, category: 'purchase' });
+    check(e.status === 200, '可空的取值列留空：通过', e.text.slice(0, 120));
+    e = await submit('fv-000003', { amount: 101, category: 'purchase', status: 'paidX' });
+    const d9 = [e.json?.message, ...(e.json?.details ?? [])].join(' | ');
+    check(e.status === 400 && d9.includes('只能是') && d9.includes('paid'), '取值写错：拒收并列出可选值', d9);
+    e = await submit('fv-000004', { amount: 102, category: 'lease', status: 'paid' });
+    check(e.status === 400 && [e.json?.message, ...(e.json?.details ?? [])].join(' | ').includes('subscription'), '文本列写取值外：同样拒收', e.text.slice(0, 120));
+    e = await submit('fv-000005', { amount: 103, category: 'subscription', status: 'partial' });
+    check(e.status === 200, '限定值内的提交通过', e.text.slice(0, 120));
+    e = await srv.call('POST', '/api/bench-views', { ...mgr, body: { slug: 'forms2', title: '合成·非文本取值', department: 'sales' } });
+    const F2 = '/api/bench-views/forms2';
+    check(e.status === 201, '登记台 forms2', e.text.slice(0, 120));
+    e = await srv.call('PUT', F2 + '/datasets/mixed', { ...mgr, body: { title: '非文本取值', key: ['id'], columns: [
+      { name: 'id', type: 'integer', label: '编号', auto: true },
+      { name: 'lvl', type: 'integer', label: '档位', values: { 1: '低', 2: '高' } },
+      { name: 'flag', type: 'boolean', label: '标记', values: { true: '是', false: '否' } },
+      { name: 'rate', type: 'decimal', label: '比例', values: { '0.5': '半', '1.0': '全' } },
+    ] } });
+    check(e.status === 200, '整数/布尔/小数列都带 values', e.text.slice(0, 120));
+    e = await srv.call('PUT', F2 + '/view', { ...mgr, body: { base: 0, note: '合成', doc: { title: '非文本取值', views: [{ key: 'detail', title: '非文本取值', blocks: [{ type: 'form', dataset: 'mixed', fields: ['lvl', 'flag', 'rate'], submit_label: '登记' }] }] } } });
+    check(e.status === 200, '视图含三列', e.text.slice(0, 120));
+    const fv3 = e.json?.version ?? 1;
+    const submit3 = (k, values) => srv.call('POST', F2 + '/form', { ...key(k), body: { view: 'detail', block: 0, version: fv3, values } });
+    e = await submit3('fv-100001', { lvl: 1, flag: true, rate: 0.5 });
+    check(e.status === 200, '整数 1 / 布尔 true / 小数 0.5：各取一个限定值都通过', e.text.slice(0, 160));
+    e = await submit3('fv-100002', { rate: 1 });
+    check(e.status === 200, '小数键写 1.0、值落 1：按数值相等收下', e.text.slice(0, 120));
+    e = await submit3('fv-100003', { lvl: 9 });
+    check(e.status === 400 && [e.json?.message, ...(e.json?.details ?? [])].join(' | ').includes('只能是'), '整数列写 9：仍按取值拒收', e.text.slice(0, 120));
+    e = await srv.call('POST', F2 + '/datasets/mixed/rows?op=append', { ...key('fv-200001'), raw: JSON.stringify([{ lvl: 7 }]) });
+    check(e.status === 200, '直接 append 写取值外的值：照旧收下（只有表单受校验）', e.text.slice(0, 160));
+  }
   console.log('七、停用');
   await srv.call('POST', '/api/principals/disable', { body: { id: 'user:alpha', reason: '合成' } });
   r = await srv.call('GET', '/api/bench-views', mgr);
