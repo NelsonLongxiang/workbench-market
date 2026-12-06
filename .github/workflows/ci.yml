@@ -770,6 +770,8 @@ jobs:
         run: node scripts/dataset-retire-routes-test.mjs
       - name: 表格行内编辑的服务端片（#1285：按主键改单格、列类型与 values 服务端判、失败整笔回滚、权限沿用 can_submit）
         run: node scripts/bench-cell-update-test.mjs
+      - name: 表格行内编辑的前端片（#1285：声明了 editable 的表格块在取数应答的列上带主键／自增／必填／取值，别的块不变，权限沿用 can_submit）
+        run: node scripts/bench-cell-edit-test.mjs
       - name: 远程写总门大小写一致性（/API/… 不能绕过口令）
         run: node scripts/api-gate-case-smoke.mjs
       - name: 安全对抗例组（PASS / SKIP / NEEDS-MATERIAL 分列）

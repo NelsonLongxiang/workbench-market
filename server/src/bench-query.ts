@@ -91,7 +91,11 @@ export const REPORT_LIST_DATASET = '_reports';
 /** 报告清单的表格操作缺报告读权限时 BenchError 带的细目：路由据此回 403（不当成写法错误） */
 export const REPORT_READ_REQUIRED = 'report_read_required';
 /** labeled：这一列有人起过说明名（数据集列定义的 label、聚合的 label）；没有时 label 退回列名。只在服务端内部用，不进应答 */
-export type OutColumn = { name: string; type: BenchColumnType; label: string; role: 'dimension' | 'measure'; labeled?: boolean; format?: ColumnFormat; scale?: number; detail_only?: true };
+/**
+ * #1285 行内编辑：声明了 editable 的表格块，取数应答的列上多带四个可选项，页面据此按主键定位这一格、在本地先拦必填与取值。
+ * 只在那一种块上出现；服务端 updateCell 仍逐项再判。labeled 是内部用的，应答里由 publicColumn 去掉。
+ */
+export type OutColumn = { name: string; type: BenchColumnType; label: string; role: 'dimension' | 'measure'; labeled?: boolean; format?: ColumnFormat; scale?: number; detail_only?: true; key?: true; auto?: true; required?: true; values?: Record<string, string> };
 /** #1095 原样选出、按它分组的列带上列定义里的格式和「只在行详情」 */
 const carry = (c: ColumnDef): Pick<OutColumn, 'format' | 'scale' | 'detail_only'> => ({ ...(c.format ? { format: c.format } : {}), ...(c.scale !== undefined ? { scale: c.scale } : {}), ...(c.detail_only ? { detail_only: true as const } : {}) });
 /** 应答里的列：去掉内部用的 labeled */

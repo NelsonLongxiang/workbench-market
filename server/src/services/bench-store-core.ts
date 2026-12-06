@@ -1306,6 +1306,16 @@ export class BenchStoreCore {
         b.table_context = { view: view.key, block: index, version, params, revision: tableDigest([revision, version, view.key, index, params, q]) };
         // #1285 行内编辑：可编辑列放在块上（不进 table_context，那份上下文要原样回传，多一个键会被 tableTarget 拒）
         if (Array.isArray(b.editable) && b.editable.length) b.editable = b.editable.slice();
+        // #1285 行内编辑：页面要按主键定位这一格，还要在本地先拦必填与取值；这些只在数据集定义上，输出列（OutColumn）不带。
+        // 只给声明了 editable 的表格块补上，别的块与别的调用方的应答不变。服务端 updateCell 仍逐项再判，这里不替代它。
+        if (Array.isArray(b.editable) && b.editable.length) {
+          const ds = defs.get(String(planQuery(q, defs, { params }).dataset));
+          if (ds && b.data.columns.length) b.data.columns = (b.data.columns as OutColumn[]).map((c) => {
+            const def = ds.columns.find((x) => x.name === c.name);
+            if (!def) return c;
+            return { ...c, ...(ds.key.includes(c.name) ? { key: true } : {}), ...(def.auto ? { auto: true } : {}), ...(def.required ? { required: true } : {}), ...(def.values !== undefined ? { values: def.values } : {}) };
+          });
+        }
       }
       const allViewItems = doc.views.map((x) => ({ key: x.key, title: x.title, ...(x.report_only === true ? { report_only: true } : {}) }));
       const publicViewItems = allViewItems.filter((x) => !x.report_only);
