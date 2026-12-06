@@ -61,3 +61,19 @@
 - 本条的根因不是 `depends_on` 一处，而是「同项目 + 硬依赖 + 带标签的历史副本 + 手工创建的名字占位」四者叠加；缺一个都不一定会连带。
 - `--no-deps` 只能挡掉 layerfs，挡不住对回滚副本的 Recreate，也不能解决名字冲突，不能当作「安全的小改」。
 
+
+## 补充：为什么 `compose stop workbench` 报成功但容器还在跑
+
+同一个「标签与名字错配」也会让 `stop` 打偏：`--dry-run stop workbench` 的计划是**停两个带 `service=workbench` 标签的历史回滚副本**，不是现役的 `<workbench 容器>`（它手工创建、没有 `config-hash`，名字又被自己占着）。所以 stop 返回 0、计划里也确实「停了容器」，现役 workbench 却仍在 running——报成功不等于停到了目标。
+
+复核方法（只读）：
+
+```bash
+docker compose --project-directory . --env-file .env \
+  --env-file ~/.config/yuanguang-lifecycle-os/workbench-github.env \
+  --env-file ~/.config/yuanguang-lifecycle-os/workbench-ai-gateway.env \
+  -f docker-compose.yml -f docker-compose.workbench.yml \
+  --dry-run stop workbench
+```
+
+计划里出现回滚副本而不是现役容器，即命中；此时「停了没有」只能以 `docker inspect <workbench 容器>` 的状态为准。
