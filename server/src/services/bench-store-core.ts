@@ -104,7 +104,7 @@ export type WriteCtx = { actor: string; at: number; idemKey?: string; idemActor?
 export type Provenance = { area: string; task: string; batch: string; grant: string; upstream?: string[]; supersedes?: (number | null)[] };
 const PROV_TEXT_RE = /^[\x21-\x7e]{1,128}$/;
 export type WriteResult = { dataset: string; op: string; rows: number; row_count: number; data_bytes?: number; snapshot_id?: number; inserted?: number; updated?: number; deleted?: number; duplicate?: boolean; ids?: number[] };
-export type DatasetInput = { name: string; title?: string; columns: { name: string; type: string; label?: string; required?: boolean; values?: Record<string, string>; auto?: boolean; format?: unknown; scale?: unknown; detail_only?: unknown}[]; key?: string[] };
+export type DatasetInput = { name: string; title?: string; description?: string; columns: { name: string; type: string; label?: string; required?: boolean; values?: Record<string, string>; auto?: boolean; format?: unknown; scale?: unknown; detail_only?: unknown}[]; key?: string[] };
 export type ViewVersion = { version: number; sha256: string; author: string; note: string; at: number; active: boolean };
 export type BenchChange = { kind: string; bench: string; target: string; from: number; to: number; actor: string; at: number };
 
@@ -227,13 +227,17 @@ function checkProvenance(p: Provenance): void {
 }
 
 /** 把一份数据集定义核对并规范化（列名、类型、主键）；主键列一律必填 */
-function normalizeDataset(input: DatasetInput): { name: string; title: string; columns: ColumnDef[]; key: string[] } {
+function normalizeDataset(input: DatasetInput): { name: string; title: string; description: string; columns: ColumnDef[]; key: string[] } {
   if (!isObj(input)) throw new BenchError('invalid', '数据集定义须为对象');
-  const extra = Object.keys(input).filter((k) => !['name', 'title', 'columns', 'key'].includes(k));
+  const extra = Object.keys(input).filter((k) => !['name', 'title', 'description', 'columns', 'key'].includes(k));
   if (extra.length) throw new BenchError('invalid', `数据集定义有不认识的键：${extra.join('、')}`);
   if (typeof input.name !== 'string' || !NAME_RE.test(input.name)) throw new BenchError('invalid', '数据集名须为小写字母开头，只含小写字母、数字、下划线，最多 48 个字符');
   const title = input.title === undefined ? input.name : input.title;
   if (typeof title !== 'string' || !title.trim() || title.length > 64) throw new BenchError('invalid', '标题须为 1～64 个字符');
+  // #1287 数据集说明：用途/来源/口径/维护方，一段话（≤1000 字符），可以不写（旧定义照旧能建）。
+  if (input.description !== undefined && typeof input.description !== 'string') throw new BenchError('invalid', '数据集说明须为文本');
+  const description = typeof input.description === 'string' ? input.description.trim() : '';
+  if (description.length > 1000) throw new BenchError('invalid', '数据集说明最多 1000 个字符');
   if (!Array.isArray(input.columns) || !input.columns.length) throw new BenchError('invalid', '至少要有一列');
   if (input.columns.length > BENCH_LIMITS.columns) throw new BenchError('limit', `列数超过上限 ${BENCH_LIMITS.columns}`);
   const key = input.key ?? [];
@@ -278,7 +282,7 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; c
     if (!c) throw new BenchError('invalid', `主键里的列 ${k} 不在列定义里`);
     if (c.type === 'decimal' || c.type === 'boolean') throw new BenchError('invalid', `主键列 ${k} 不能是小数或布尔`);
   }
-  return { name: input.name, title: title.trim(), columns, key: [...key] };
+  return { name: input.name, title: title.trim(), description, columns, key: [...key] };
 }
 
 type CheckedRow = { cols: string[]; vals: (string | number | null)[] };
@@ -526,6 +530,13 @@ export class BenchStoreCore {
           // 发布事务必须从升级提交的瞬间即受保护，包括还没生成过报告的台。
           await this.ensureReports();
           await this.setMeta('schema_version', String(mine));
+        } else if (Number(v) === 2) {
+          // #1287 第 2 版 → 第 3 版：只加 description 列（NOT NULL DEFAULT ''），旧行内容一个字节不改。
+          for (const sql of this.kit.datasetDescriptionSchema) await this.conn.run(sql);
+          if (!(await this.meta('dataset_generation')) || await this.meta('bench_slug') !== this.slug) {
+            throw new BenchError('unsupported', '台库结构或数据集恢复代次不受支持');
+          }
+          await this.setMeta('schema_version', String(mine));
         } else if (Number(v) !== mine || !(await this.meta('dataset_generation')) || await this.meta('bench_slug') !== this.slug) {
           throw new BenchError('unsupported', '台库结构或数据集恢复代次不受支持');
         }
@@ -557,7 +568,7 @@ export class BenchStoreCore {
   private async load(): Promise<Map<string, DatasetDef>> {
     const rows = await this.conn.all("SELECT d.* FROM bs_dataset_catalog d JOIN bs_dataset_lifecycle l ON l.name = d.name WHERE l.state = 'active' ORDER BY d.name");
     return new Map(rows.map((r) => [String(r.name), {
-      name: String(r.name), title: String(r.title), version: Number(r.version), columns: JSON.parse(String(r.columns)), key: JSON.parse(String(r.key_cols)),
+      name: String(r.name), title: String(r.title), description: String(r.description ?? ''), version: Number(r.version), columns: JSON.parse(String(r.columns)), key: JSON.parse(String(r.key_cols)),
       row_count: Number(r.row_count), data_bytes: Number(r.data_bytes), created_at: Number(r.created_at), updated_at: Number(r.updated_at), updated_by: String(r.updated_by),
     } as DatasetDef]));
   }
@@ -682,8 +693,8 @@ export class BenchStoreCore {
         if (Number((await this.conn.all('SELECT COUNT(*) AS n FROM bs_dataset_catalog'))[0].n) >= BENCH_LIMITS.datasets) throw new BenchError('limit', `数据集个数已到上限 ${BENCH_LIMITS.datasets}`);
         await this.conn.run(fill(this.kit.createTable, { table: tbl, columns: def.columns.map((x) => `, ${physCol(x.name)} ${this.sqlType(x.type)}`).join('') }));
         if (def.key.length) await this.conn.run(fill(this.kit.keyIndex, { index: idx, table: tbl, cols: def.key.map(physCol).join(', ') }));
-        await this.conn.run('INSERT INTO bs_dataset_catalog (name, title, version, columns, key_cols, row_count, data_bytes, created_at, updated_at, updated_by) VALUES (?, ?, 1, ?, ?, 0, 0, ?, ?, ?)',
-          [def.name, def.title, JSON.stringify(def.columns), JSON.stringify(def.key), c.at, c.at, c.actor]);
+        await this.conn.run('INSERT INTO bs_dataset_catalog (name, title, description, version, columns, key_cols, row_count, data_bytes, created_at, updated_at, updated_by) VALUES (?, ?, ?, 1, ?, ?, 0, 0, ?, ?, ?)',
+          [def.name, def.title, def.description, JSON.stringify(def.columns), JSON.stringify(def.key), c.at, c.at, c.actor]);
         await this.conn.run("INSERT INTO bs_dataset_lifecycle (name, dataset_id, revision, state) VALUES (?, ?, 1, 'active')", [def.name, randomUUID()]);
         await this.conn.run('INSERT INTO bs_dataset_versions (dataset, version, title, columns, key_cols, author, note, at) VALUES (?, 1, ?, ?, ?, ?, ?, ?)',
           [def.name, def.title, JSON.stringify(def.columns), JSON.stringify(def.key), c.actor, c.note, c.at]);
@@ -694,7 +705,7 @@ export class BenchStoreCore {
       for (const x of def.columns) { const o = oldBy.get(x.name); if (o && o.type !== x.type) throw new BenchError('unsupported', `列 ${x.name} 的类型不能从 ${o.type} 改成 ${x.type}：新建一列，由写入方重写数据`); }
       const added = def.columns.filter((x) => !oldBy.has(x.name)), removed = old.columns.filter((x) => !newBy.has(x.name));
       const keyChanged = JSON.stringify(old.key) !== JSON.stringify(def.key);
-      if (!added.length && !removed.length && !keyChanged && old.title === def.title && JSON.stringify(old.columns) === JSON.stringify(def.columns)) {
+      if (!added.length && !removed.length && !keyChanged && old.title === def.title && (old.description ?? '') === def.description && JSON.stringify(old.columns) === JSON.stringify(def.columns)) {
         return { name: def.name, version: old.version, created: false, unchanged: true, added: [], removed: [], snapshot_id: undefined };
       }
       if (old.row_count > 0) {
@@ -719,8 +730,8 @@ export class BenchStoreCore {
         await this.conn.run(fill(this.kit.keyIndex, { index: idx, table: tbl, cols: def.key.map(physCol).join(', ') }));
       }
       const version = old.version + 1;
-      await this.conn.run('UPDATE bs_dataset_catalog SET title = ?, version = ?, columns = ?, key_cols = ?, updated_at = ?, updated_by = ? WHERE name = ?',
-        [def.title, version, JSON.stringify(def.columns), JSON.stringify(def.key), c.at, c.actor, def.name]);
+      await this.conn.run('UPDATE bs_dataset_catalog SET title = ?, description = ?, version = ?, columns = ?, key_cols = ?, updated_at = ?, updated_by = ? WHERE name = ?',
+        [def.title, def.description, version, JSON.stringify(def.columns), JSON.stringify(def.key), c.at, c.actor, def.name]);
       await this.conn.run('INSERT INTO bs_dataset_versions (dataset, version, title, columns, key_cols, author, note, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         [def.name, version, def.title, JSON.stringify(def.columns), JSON.stringify(def.key), c.actor, c.note, c.at]);
       // 列定义的历史只留最近若干版

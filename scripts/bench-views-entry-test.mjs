@@ -222,6 +222,18 @@ try {
 
   console.log('五、整条流程');
   const B = '/api/bench-views/demo';
+  // #1287：数据集说明走 REST 也照样可写可读（管理层的会话，不是管理口令）
+  r = await srv.call('PUT', `${B}/datasets/notes`, { ...mgr, body: { title: '说明验收', description: '用途：REST 写入验收；来源：合成；口径：无；维护：本单', key: ['id'], columns: [{ name: 'id', type: 'integer', label: '编号' }] } });
+  check(r.status === 200 && r.json?.created === true, '#1287 REST 建数据集带说明', r.text.slice(0, 160));
+  let listed = await srv.call('GET', `${B}/datasets`, mgr);
+  let notesRow = (listed.json?.datasets ?? []).find((d) => d.name === 'notes');
+  check(notesRow?.description === '用途：REST 写入验收；来源：合成；口径：无；维护：本单', '#1287 REST 读回说明与写的一致', notesRow?.description);
+  r = await srv.call('PUT', `${B}/datasets/notes_plain`, { ...mgr, body: { title: '无说明', key: ['id'], columns: [{ name: 'id', type: 'integer', label: '编号' }] } });
+  listed = await srv.call('GET', `${B}/datasets`, mgr);
+  const plainRow = (listed.json?.datasets ?? []).find((d) => d.name === 'notes_plain');
+  check(r.status === 200 && plainRow?.description === '', '#1287 REST 不带说明仍可建，读回空串', plainRow?.description);
+  r = await srv.call('PUT', `${B}/datasets/notes_bad`, { ...mgr, body: { title: 'x', description: 42, columns: [{ name: 'a', type: 'text' }] } });
+  check(r.status === 400, '#1287 REST 非法说明被拒', r.status);
   r = await srv.call('PUT', `${B}/datasets/orders`, { ...mgr, body: { title: '订单', key: ['id'], columns: [{ name: 'id', type: 'integer', label: '编号' }, { name: 'day', type: 'date', label: '日期' }, { name: 'region', type: 'text', label: '地区' }, { name: 'amount', type: 'decimal', label: '金额' }] } });
   check(r.status === 200 && r.json?.created === true, '建数据集', r.text.slice(0, 160));
   const rows = [{ id: 1, day: '2026-01-05', region: '东区', amount: 1200.5 }, { id: 2, day: '2026-01-20', region: '南区', amount: 860 }];

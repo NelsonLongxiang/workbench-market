@@ -821,7 +821,8 @@ try {
     const legacy = new DatabaseSync(ledger);
     for (const sql of kit.schema) legacy.exec(sql);
     legacy.exec("INSERT INTO bs_meta VALUES ('schema_version','1'); CREATE TABLE ds_alpha (rid INTEGER PRIMARY KEY AUTOINCREMENT, c_n INTEGER); INSERT INTO ds_alpha(c_n) VALUES (1)");
-    legacy.prepare('INSERT INTO bs_datasets VALUES (?, ?, 1, ?, ?, 1, 8, 1, 1, ?)')
+    // #1287：bs_datasets 多了 description（第 3 列，默认空串），v1 夹具按完整列序补一个空串
+    legacy.prepare("INSERT INTO bs_datasets VALUES (?, ?, '', 1, ?, ?, 1, 8, 1, 1, ?)")
       .run('alpha', 'Alpha', JSON.stringify([{ name: 'n', type: 'integer', label: 'n', required: false }]), '[]', 'tester');
     const oldSelect = legacy.prepare('SELECT name FROM bs_datasets');
     ok('F1 v1 句柄确实能读原目录', oldSelect.get()?.name === 'alpha');

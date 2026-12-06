@@ -80,6 +80,8 @@ export const ROW_COLUMN: ColumnDef = { name: '_row', type: 'integer', label: '�
 export const hasProvenance = (ds: Pick<DatasetDef, 'columns'>): boolean => ds.columns.some((c) => c.system === true);
 export type DatasetDef = {
   name: string; title: string; version: number; columns: ColumnDef[]; key: string[];
+  /** #1287：数据集说明（用途/来源/口径/维护方）。旧行没有时为空串——这是新增列的默认值，不改存量。 */
+  description: string;
   row_count: number; data_bytes: number; created_at: number; updated_at: number; updated_by: string;
   /** 系统数据集（#1118 第 2 项）：服务端由别的表现算出来的只读数据集，名字以 _ 开头；source 是它的取数子查询（列名照 c_<列>、行号 rid）。写入口、表单都不收 */
   source?: string;
