@@ -528,6 +528,22 @@ try {
     check(e.status === 200, '小数键写 1.0、值落 1：按数值相等收下', e.text.slice(0, 120));
     e = await submit3('fv-100003', { lvl: 9 });
     check(e.status === 400 && [e.json?.message, ...(e.json?.details ?? [])].join(' | ').includes('只能是'), '整数列写 9：仍按取值拒收', e.text.slice(0, 120));
+    e = await submit3('fv-100004', { flag: false });
+    check(e.status === 200, '布尔 false（键 false 对落库 0）：通过（V3 变异守住）', e.text.slice(0, 160));
+    // 空键保护（V5）：列定义里真有空键 "" 时，值 0 不能被当成对上
+    e = await srv.call('POST', '/api/bench-views', { ...mgr, body: { slug: 'forms3', title: '合成·空键', department: 'sales' } });
+    const F3 = '/api/bench-views/forms3';
+    check(e.status === 201, '登记台 forms3', e.text.slice(0, 120));
+    e = await srv.call('PUT', F3 + '/datasets/emptykey', { ...mgr, body: { title: '空键', key: ['id'], columns: [
+      { name: 'id', type: 'integer', label: '编号', auto: true },
+      { name: 'amt', type: 'decimal', label: '金额', values: { '': '空', '1': '一' } },
+    ] } });
+    check(e.status === 200, '小数列带一个空键', e.text.slice(0, 120));
+    e = await srv.call('PUT', F3 + '/view', { ...mgr, body: { base: 0, note: '合成', doc: { title: '空键', views: [{ key: 'detail', title: '空键', blocks: [{ type: 'form', dataset: 'emptykey', fields: ['amt'], submit_label: '登记' }] }] } } });
+    check(e.status === 200, '视图含一列', e.text.slice(0, 120));
+    const fv4 = e.json?.version ?? 1;
+    e = await srv.call('POST', F3 + '/form', { ...key('fv-300001'), body: { view: 'detail', block: 0, version: fv4, values: { amt: 0 } } });
+    check(e.status === 400, '空键配数值 0：不被当成对上（V5 变异守住）', e.text.slice(0, 160));
     e = await srv.call('POST', F2 + '/datasets/mixed/rows?op=append', { ...key('fv-200001'), raw: JSON.stringify([{ lvl: 7 }]) });
     check(e.status === 200, '直接 append 写取值外的值：照旧收下（只有表单受校验）', e.text.slice(0, 160));
   }
