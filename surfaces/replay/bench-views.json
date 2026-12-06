@@ -5792,7 +5792,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "755", "etag": "W/\"2f3-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "782", "etag": "W/\"30e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "title": "合成表格",
               "version": 2,
@@ -5807,7 +5807,7 @@
                   "query": { "dataset": "items", "limit": 1, "select": ["id", "result"], "sort": [{ "col": "id" }] },
                   "type": "table",
                   "data": {
-                    "columns": [{ "name": "id", "type": "integer", "label": "编号", "role": "dimension" }, { "name": "result", "type": "text", "label": "结果", "role": "dimension" }],
+                    "columns": [{ "name": "id", "type": "integer", "label": "编号", "role": "dimension", "key": true, "required": true }, { "name": "result", "type": "text", "label": "结果", "role": "dimension" }],
                     "truncated": true,
                     "rows": [{ "id": 1, "result": "=literal-synthetic" }]
                   },
