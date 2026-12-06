@@ -622,7 +622,8 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
       const out = await renderBenchView(bench, await benchStore(bench.slug), { view: str(req.query.view), params, version: qint(req.query.version, 'version'), reports: may(actor, 'bench-store.report-read', bench), includeReportOnly: may(actor, 'bench-store.view-put', bench) }, invalidSelectors);
       const canSubmit = may(actor, 'bench-store.form-submit', bench);
       assertBenchBinding(bench); // Last synchronous gate: nothing may await between this and res.json.
-      res.json({ ...out, blocks: (out.blocks ?? []).map((b) => (b?.type === 'form' ? { ...b, can_submit: canSubmit } : b)) });
+      // #1285 行内编辑：表格块声明了 editable 就一并给 can_submit，和表单块同一个判据（bench-store.form-submit）
+      res.json({ ...out, blocks: (out.blocks ?? []).map((b) => (b?.type === 'form' || (b?.type === 'table' && Array.isArray(b?.editable)) ? { ...b, can_submit: canSubmit } : b)) });
     } catch (e) { fail(res, e); }
   }));
   // 变更游标（docs/task-graph-step1.md 第五节之六）：页面可见时轮询它，变了才重新取数。几十字节，不带任何数据。
@@ -715,6 +716,15 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
       res.send(csv);
     } catch (e) { if (e instanceof BenchError && e.details[0] === REPORT_READ_REQUIRED) return void forbid(res); fail(res, e); }
   }));
+  // #1285 按主键更新单格：表格块的行内编辑。权限只沿用 form 块的 can_submit（bench-store.form-submit），不新增权限面；
+  // 列类型与 values 在服务层判（updateCell），这里只做请求体形状校验。
+  app.post('/api/bench-views/:bench/table/cell', { action: 'bench-store.form-submit', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.form-submit', (req, _res, s, actor) => {
+    const b = (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}) as Record<string, unknown>;
+    const extra = Object.keys(b).filter((k) => k !== 'table' && k !== 'cell');
+    if (extra.length) throw new BenchError('invalid', '改格要给表格上下文（table）和这一格（cell）');
+    return s.updateCell(tableTarget(b.table), b.cell, ctxOf(req, actor));
+  }));
+
   app.post('/api/bench-views/:bench/table/row', { action: 'bench-store.render', kind: 'read', statusNotVerdict: NOT_VERDICT }, wrap(async (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.vary('Cookie');

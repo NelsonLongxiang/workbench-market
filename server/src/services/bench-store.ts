@@ -319,6 +319,7 @@ export class BenchStore {
   tableExport(...a: Parameters<Core['tableExport']>): ReturnType<Core['tableExport']> { return this.rpc('tableExport', a); }
   tableRow(...a: Parameters<Core['tableRow']>): ReturnType<Core['tableRow']> { return this.rpc('tableRow', a); }
   submitForm(...a: Parameters<Core['submitForm']>): ReturnType<Core['submitForm']> { return this.rpc('submitForm', a); }
+  updateCell(...a: Parameters<Core['updateCell']>): ReturnType<Core['updateCell']> { return this.rpc('updateCell', a); }
   varsList(...a: Parameters<Core['varsList']>): ReturnType<Core['varsList']> { return this.rpc('varsList', a); }
   varGet(...a: Parameters<Core['varGet']>): ReturnType<Core['varGet']> { return this.rpc('varGet', a); }
   varCount(): ReturnType<Core['varCount']> { return this.rpc('varCount', []); }
