@@ -97,7 +97,7 @@ with sync_playwright() as p:
         for tag, desc in SAMPLES:
             try:
                 md[tag] = adm('POST', '/api/workbenches', {'name': '缺说明详情合成台-' + tag, 'url': M + '/api/health?md=' + str(len(md) + 1),
-                                                           'type': 'web', 'category': '合成', 'description': desc})
+                                                           'type': 'web', 'category': '合成', 'description': desc, **({'name': None} if tag == '空串' else {})})
             except Exception as e:
                 check('另建一个没写说明的台（' + tag + '）', False, str(e)[:200])
         for tag, desc in SAMPLES:
