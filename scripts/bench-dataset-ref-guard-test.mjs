@@ -110,6 +110,14 @@ try {
   const e15 = await refused(() => s.append('quotes', [{ quote_id: 'X1', spec_id: 'S2', approval_ref: 'A1' }], ctx()))
   ok('15 用别的规格的发送许可 → 409（同组引用必须同一行）', e15?.code === 'conflict', e15)
   ok('15b details 里带行号', Array.isArray(e15?.details) && e15.details.some((x) => /^第 \d+ 行/.test(x)), e15?.details)
+  // 15c 逐列都合规、只有「同组必须同一行」能拦住的那种（评审 37f9f49d 指出 set>1 这行原本没被 pin）
+  // 造法：S3 已签认（send_approval_ref=A3），S2 此时是 draft（上面用例 14 系列把它改回去了）。
+  // 于是 spec_id=S3 单看合规（S3 已签认）、approval_ref=A2 单看也合规（A2 确是某行规格的许可），
+  // 但两者指向的是不同行——只有同组比对能拦。逐列核先拦不住它。
+  await s.append('specs', [{ spec_id: 'S3', version: 1, status: 'signed', send_approval_ref: 'A3' }], ctx())
+  const e15c = await refused(() => s.append('quotes', [{ quote_id: 'X2', spec_id: 'S3', approval_ref: 'A2' }], ctx()))
+  ok('15c 两列各自合规但指向不同行 → 409（只有同组比对能拦）', e15c?.code === 'conflict', e15c)
+  ok('15d 这条 details 里点名「引用组」', Array.isArray(e15c?.details) && e15c.details.some((x) => /引用组/.test(x)), e15c?.details)
   // 16 目标数据集不存在、但这批根本没给引用值 → 照常写入
   await s.defineDataset({ name: 'orphan', title: '引用已退役目标', columns: [
     { name: 'id', type: 'text' },

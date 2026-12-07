@@ -160,6 +160,8 @@ try {
         const c = JSON.parse(J(t));
         c.description = c.description.replace('；数据集说明写 description（用途/来源/口径/维护方），可以不写', '');
         delete c.input_schema.properties.definition.properties.description;
+        // #1247：列定义多了 ref（写前引用守卫）。放回基准时把这一项从列的 properties 里去掉。
+        delete c.input_schema.properties.definition.properties.columns.items.properties.ref;
         return c;
       },
       view_put: (t) => {
