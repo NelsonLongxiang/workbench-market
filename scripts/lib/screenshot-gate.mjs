@@ -9,23 +9,26 @@ import { comparePixels, decodePng, encodePng } from './png-pixels.mjs';
  *  #1108 U2（视觉与数据基线补全）在片 D 的 9 页上补了无侧栏入口页 `/use/{card}`（frameless-use 布局的入口，渲染该卡片的数据视图），
  *  并给合成实例种了管理层身份、一条台库与一份数据集行，让 market / work-items / use-entry 这三页有真实数据可截（见 screenshot-gate-browser.mjs 的 seedData）。 */
 export const PAGES = Object.freeze([
-  { id: 'home', url: '/' },
-  { id: 'team', url: '/team' },
-  { id: 'access', url: '/access' },
-  { id: 'market', url: '/market' },
-  { id: 'work-items', url: '/work-items' },
-  { id: 'lifecycle', url: '/lifecycle' },
-  { id: 'settings', url: '/settings' },
-  { id: 'use-reports', url: '/use/{card}/reports' },
-  { id: 'use-entry', url: '/use/{card}' },
-  { id: 'not-found', url: '/synthetic-unknown-page' },
+  { id: 'home', url: '/', layout: 'shell' },
+  { id: 'team', url: '/team', layout: 'shell' },
+  { id: 'access', url: '/access', layout: 'shell' },
+  { id: 'market', url: '/market', layout: 'shell' },
+  { id: 'work-items', url: '/work-items', layout: 'shell' },
+  { id: 'lifecycle', url: '/lifecycle', layout: 'shell' },
+  { id: 'settings', url: '/settings', layout: 'shell' },
+  { id: 'use-reports', url: '/use/{card}/reports', layout: 'frameless-use' },
+  { id: 'use-entry', url: '/use/{card}', layout: 'frameless-use' },
+  { id: 'not-found', url: '/synthetic-unknown-page', layout: 'shell' },
 ].map((p) => Object.freeze(p)));
 
-/** 布局轴（#1108 第一步片 C 起）：现在只有一种布局，片 C(#1352) 合入后这里加 `{ id: 'frameless-use' }` 之外的第二项（`shell` 与
- *  `frameless-use` 两种挂法各截一套）。加项后 imageNames() 会多出一组名字，**基线要在片 C 合入的那个头重生成一次**，
- *  旧基线不跨布局复用（同一页在两种布局下的排版本就该不同，跨布局比只会误报）。 */
+/** 布局轴（#1108 第一步片 C 合入后，#1352 `25bf11ca`）：两个布局插件 `wm.layout.shell`（带侧栏）与 `wm.layout.frameless-use`（无侧栏）。
+ *  布局是**路由**的属性（route-manifest 的 `layout`，由 layoutOfPath 选），同一页只会挂在一种布局下，强行换布局截出的不是真实画面——
+ *  所以不是「每页 × 每种布局」的乘积，而是每页标明自己的布局（PAGES[].layout，单测核它与路由清单一致），矩阵须两种都覆盖。
+ *  命名：`shell` 页保持片 D 的 `<页>@<视口>.png` 不变；其余布局写成 `<页>@<布局>@<视口>.png`，与片 D 的图不混。
+ *  改名那一次基线在本片合入的头现生成（门本就每次从 main 头现生成基线，不入库）。 */
 export const LAYOUTS = Object.freeze([
-  Object.freeze({ id: 'default' }),
+  Object.freeze({ id: 'shell', plugin: 'wm.layout.shell' }),
+  Object.freeze({ id: 'frameless-use', plugin: 'wm.layout.frameless-use' }),
 ]);
 
 /** 两档：宽屏，和窄屏（侧栏收起、折行）。 */
@@ -82,9 +85,12 @@ export function validateMasks(masks = MASKS) {
   return bad;
 }
 
+/** 一页一个视口的图名：shell 页 `<页>@<视口>.png`（片 D 原名），其余 `<页>@<布局>@<视口>.png`。浏览器一侧按 config 里每页的 names 存图，不自己拼。 */
+export function imageName(page, viewport) {
+  return page.layout === 'shell' ? `${page.id}@${viewport.id}.png` : `${page.id}@${page.layout}@${viewport.id}.png`;
+}
 export function imageNames() {
-  // 布局轴的命名：`default` 保持片 D 的名字不变（旧基线还能用）；将来第二种布局用 `<页>@<布局>@<视口>.png`，与片 D 的图不混。
-  return LAYOUTS.flatMap((l) => PAGES.flatMap((p) => VIEWPORTS.map((v) => (l.id === 'default' ? `${p.id}@${v.id}.png` : `${p.id}@${l.id}@${v.id}.png`))));
+  return PAGES.flatMap((p) => VIEWPORTS.map((v) => imageName(p, v)));
 }
 
 /** 比两个目录里同一组截图。缺任何一张都算败（不能因为没截到就当没差异）。

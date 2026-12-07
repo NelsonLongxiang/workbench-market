@@ -94,8 +94,11 @@ export const isMine = (x: { mine?: unknown }): boolean => x.mine !== false;
  *  地址只认 http、https 的绝对地址；空串、javascript: 之类的协议、写不成地址的，一律当没给（归「要到别处处理」，不计数）。
  *  服务端只列还没定的卡、只列给属主，前端不另判状态。 */
 export const HOST_DECISION_SOURCE = 'a2a-decisions';
+/** 宿主上的决策卡的两个来源：属主看的「团队的决策卡」，和席位分给谁谁看的「投给我的决策卡」（#1107 B-2）。
+ *  两个都带宿主上拍板的地址（detail.decide_at）；收卡人页面同样要有「去宿主拍板」，否则这张卡在页面上没人能办（评审 7493510841 M2）。 */
+export const HOST_DECISION_SOURCES: readonly string[] = [HOST_DECISION_SOURCE, 'a2a-decisions-mine'];
 export function hostDecideAt(item: { source: string; detail?: unknown }): string | null {
-  if (item.source !== HOST_DECISION_SOURCE || !item.detail || typeof item.detail !== 'object') return null;
+  if (!HOST_DECISION_SOURCES.includes(item.source) || !item.detail || typeof item.detail !== 'object') return null;
   const v = (item.detail as Record<string, unknown>).decide_at;
   if (typeof v !== 'string' || !v.trim()) return null;
   try {
