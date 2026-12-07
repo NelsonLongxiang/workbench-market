@@ -99,9 +99,9 @@ export default function WorkbenchDetail() {
                 </Space>
               </div>
             </div>
-            {w.description?.trim()
-              ? <MissingDescriptionAlert />
-              : <Typography.Paragraph className="wm-wbd-desc wm-m-0" data-testid="wbd-desc">{String(w.description).trim()}</Typography.Paragraph>}
+            {(w.description ?? '').trim()
+              ? <Typography.Paragraph className="wm-wbd-desc wm-m-0" data-testid="wbd-desc">{String(w.description).trim()}</Typography.Paragraph>
+              : <Typography.Text type="secondary" className="wm-wbd-desc wm-m-0" data-testid="wbd-desc">待补说明</Typography.Text>}
             {Array.isArray(w.tags) && w.tags.length > 0 && <div className="wm-mkt-tags" data-testid="wbd-tags">{w.tags.map((t) => <span key={t} className="wm-mkt-tag">{t}</span>)}</div>}
           </Flex>
         </Card>
