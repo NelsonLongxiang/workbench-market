@@ -8,8 +8,8 @@ COPY deploy/no-extensions/ /
 # 版本和依赖图用 deploy/ygl-trees 那份锁文件（和独立的 ygl 镜像同一份，版本、integrity 先核对），登记在 tech-route.json 的 deps.image。
 # 装完当场加载一次原生模块、跑一次 --version：新版 npm 可能不跑 better-sqlite3 的安装脚本，宁可构建失败也不出一个调不起来的镜像
 FROM node:24-bookworm AS ygl
-ARG YGL_TREES_VERSION=0.126.0
-ARG YGL_TREES_INTEGRITY=sha512-5PsRg2FtFuJf6njSNHP2V80krrw3v7aZHImh11L7buw4r8AYxZTxrwusuEl/VucNzAbbWuvv3oKnBdrR50jSjw==
+ARG YGL_TREES_VERSION=0.130.0
+ARG YGL_TREES_INTEGRITY=sha512-dv1lUm0KZ0xAy8LTqbUmJZlS3KVIBcXc+Yc57BKStDrlpYS+Y3smvep6P83hQEMY/2iWmvjxRDUfGd53ZD4MlQ==
 ARG NPM_REGISTRY=https://registry.npmjs.org/
 ENV npm_config_update_notifier=false
 WORKDIR /opt/ygl
