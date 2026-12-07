@@ -3,7 +3,7 @@
  *  卡上写「手上在办 N 件」——那是这个成员一共多忙（active_items 按席位数），不叫「你的」；
  *  点进去是事项列表「我的 AI 员工手上的」视角按这个席位筛，那里只算你交给它的（协调裁定 2026-11-12）。 */
 
-export type StaffCard = { key: string; seat: string; seat_id: string; name: string; team: string; online: boolean; active: number | null; queued: number; initial: string };
+export type StaffCard = { key: string; seat: string; seat_id: string; name: string; team: string; online: boolean; active: number | null; queued: number; initial: string; assistant: boolean };
 export type LedTeam = { key: string; name: string; members: StaffCard[] };
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
@@ -23,15 +23,18 @@ export function staffCard(m: unknown, team = '', given = ''): StaffCard | null {
   const name = clean(str(o.name)) || seat;
   const active = rosterCount(o.active_items);
   const queued = rosterCount(o.queued) ?? 0;
-  return { key: `${seat}#${str(o.seat_id)}`, seat, seat_id: str(o.seat_id), name, team: teamName(str(o.team) || team, str(o.team_name) || given), online: o.online === true, active, queued, initial: Array.from(name)[0] ?? '?' };
+  return { key: `${seat}#${str(o.seat_id)}`, seat, seat_id: str(o.seat_id), name, team: teamName(str(o.team) || team, str(o.team_name) || given), online: o.online === true, active, queued, initial: Array.from(name)[0] ?? '?', assistant: o.assistant === true };
 }
 
-/** 分给我的成员（/api/teams/mine 的 members） */
+/** 分给我的成员（/api/teams/mine 的 members）；已标为本人助理的排前面，其余保持原顺序 */
 export function myStaff(mine: unknown): StaffCard[] {
-  return list(obj(mine)?.members).map((m) => staffCard(m)).filter((c): c is StaffCard => !!c);
+  return list(obj(mine)?.members)
+    .map((m) => staffCard(m))
+    .filter((c): c is StaffCard => !!c)
+    .sort((a, b) => Number(b.assistant) - Number(a.assistant));
 }
 
-/** 我负责的团队和它们的成员：/api/teams 里 leads 有我（principal）的团队；分给我的成员在上面那组已经有了，这里不再重复 */
+/** 我负责的团队和它们的成员：/api/teams 里 leads 有我（principal）的团队；分给我的成员在上面那组已经有了，这里不再重复；不显示他人的助理标记 */
 export function ledTeams(teams: unknown, me: string, mineKeys: Set<string> = new Set()): LedTeam[] {
   if (!me) return [];
   const out: LedTeam[] = [];
@@ -40,7 +43,10 @@ export function ledTeams(teams: unknown, me: string, mineKeys: Set<string> = new
       const o = obj(t);
       if (!o || !list(o.leads).some((l) => str(obj(l)?.principal) === me)) continue;
       const team = str(o.team);
-      const members = list(o.members).map((m) => staffCard(m, team, str(o.name))).filter((c): c is StaffCard => !!c && !mineKeys.has(c.key));
+      const members = list(o.members)
+        .map((m) => staffCard(m, team, str(o.name)))
+        .filter((c): c is StaffCard => !!c && !mineKeys.has(c.key))
+        .map((c) => (c.assistant ? { ...c, assistant: false } : c));
       out.push({ key: `${str(o.host)}/${team}`, name: teamName(team, str(o.name)), members });
     }
   }

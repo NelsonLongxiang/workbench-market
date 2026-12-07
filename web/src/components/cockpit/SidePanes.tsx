@@ -157,7 +157,7 @@ export function StaffPane() {
   const card = (c: StaffCard) => <li key={c.key} data-testid="ck-staff">
     <Link to={staffLink(c)} className="wm-ck-staff">
       <span className="wm-avatar" aria-hidden>{c.initial}</span>
-      <span className="wm-ck-staff-main"><b>{c.name}</b><Typography.Text type="secondary" className="wm-caption">{[c.team, sessionLoadedText(c.online)].filter(Boolean).join(' · ')}</Typography.Text></span>
+      <span className="wm-ck-staff-main"><span><b>{c.name}</b>{c.assistant && <Tag color="blue" className="wm-ml-1" data-testid="ck-staff-assistant">我的助理</Tag>}</span><Typography.Text type="secondary" className="wm-caption">{[c.team, sessionLoadedText(c.online)].filter(Boolean).join(' · ')}</Typography.Text></span>
       <Typography.Text type="secondary" className="wm-caption wm-ck-staff-busy">{busyText(c.active)} · 排队 {c.queued} 件</Typography.Text>
     </Link>
   </li>;
