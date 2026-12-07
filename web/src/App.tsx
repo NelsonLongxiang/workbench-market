@@ -4,8 +4,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { retiredRedirect } from './page-paths';
 import type { BuiltInRoutePluginId } from './cordis-shell/route-manifest';
 import { ShellHostProvider, useShellRoutes } from './cordis-shell/ShellContext';
-import { acceptedExtensionRoutes, framelessUseRoutes, registerExtensions, shellRoutesAfterExtensions, shellRoutesBeforeExtensions } from './cordis-shell/route-plan';
-import { extensionRouteId, type ShellHost } from './cordis-shell/shell-registry';
+import { extensionRouteOverlaps, framelessUseRoutes, shellRoutesAfterExtensions, shellRoutesBeforeExtensions } from './cordis-shell/route-plan';
 import Shell from './components/Shell';
 import { KeyOutlined } from '@ant-design/icons';
 import { api } from './api';
@@ -46,7 +45,7 @@ import ViewerChip from './components/ViewerChip';
 import LoginChip from './components/LoginChip';
 import PasswordChip from './components/PasswordChip';
 // import.meta.hot 只在 vite dev 时有；正式构建里它是 undefined，这一行连同演示页整个被摇掉
-const extensionRoutes = WEB_EXTENSIONS.flatMap((extension) => (extension.routes ?? []).map((route) => ({ ...route, key: extension.name + ':' + route.path, hostId: extensionRouteId(extension.name, route.path) })));
+const extensionRoutes = WEB_EXTENSIONS.flatMap((extension) => (extension.routes ?? []).map((route) => ({ ...route, key: extension.name + ':' + route.path })));
 const lifecycleExtension = extensionRoutes.find((route) => route.path.replace(/^\/+|\/+$/g, '') === 'lifecycle');
 const BenchBlocksDemo = import.meta.hot ? React.lazy(() => import('./pages/dev/BenchBlocksDemo')) : null;
 
@@ -152,8 +151,8 @@ const BUILT_IN_ROUTE_ELEMENTS: Readonly<Record<RenderableBuiltInPluginId, () => 
   'wm.page.dev-bench-blocks': () => (BenchBlocksDemo ? <React.Suspense fallback={null}><BenchBlocksDemo /></React.Suspense> : null),
 };
 
-function registerWebExtensions(host: ShellHost) {
-  for (const { name, reason } of registerExtensions(host, WEB_EXTENSIONS)) console.error(`扩展 ${name} 的页面路由没有登记：${reason}`);
+for (const { name, path, winner } of extensionRouteOverlaps(WEB_EXTENSIONS)) {
+  console.warn(`扩展 ${name} 的路由 ${path} 和内置页同名，生效的是${winner === 'extension' ? '扩展页' : '内置页'}`);
 }
 
 /** #1108：路由表由外壳宿主产出，这里只做组件绑定和先后顺序。写法被 scripts/route-baseline-browser.mjs 钉住，改这里要一起改守卫。 */
@@ -162,7 +161,6 @@ function MarketRoutes({ frameless }: { frameless: boolean }) {
   const HOST_ROUTES = useShellRoutes();
   const FRAMELESS_USE_ROUTES = framelessUseRoutes(HOST_ROUTES);
   const SHELL_ROUTES_BEFORE_EXT = shellRoutesBeforeExtensions(HOST_ROUTES);
-  const ACCEPTED_EXTENSION_ROUTES = acceptedExtensionRoutes(extensionRoutes, HOST_ROUTES);
   const SHELL_ROUTES_AFTER_EXT = shellRoutesAfterExtensions(HOST_ROUTES);
 
   if (frameless) {
@@ -179,7 +177,7 @@ function MarketRoutes({ frameless }: { frameless: boolean }) {
       {SHELL_ROUTES_BEFORE_EXT.map((entry) => (
         <Route key={entry.id} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.id as RenderableBuiltInPluginId]()} />
       ))}
-      {ACCEPTED_EXTENSION_ROUTES.map((route) => (
+      {extensionRoutes.filter((route) => route !== lifecycleExtension).map((route) => (
         <Route key={route.key} path={route.path} element={route.element} />
       ))}
       {SHELL_ROUTES_AFTER_EXT.filter((entry) => !entry.devOnly || BenchBlocksDemo !== null).map((entry) => (
@@ -202,7 +200,7 @@ export default function App() {
   // 嵌入使用页占满整屏，脱离侧边栏壳
   if (location.pathname.startsWith('/use/')) {
     return (
-      <ShellHostProvider generation={gen} onCreate={registerWebExtensions}>
+      <ShellHostProvider generation={gen}>
         <React.Fragment key={gen}>
           <OutboundBanner />
           <MarketRoutes frameless />
@@ -212,7 +210,7 @@ export default function App() {
   }
 
   return (
-    <ShellHostProvider generation={gen} onCreate={registerWebExtensions}>
+    <ShellHostProvider generation={gen}>
       <Shell key={gen} admin={admin} footer={<><LoginChip />{surface !== 'control' && <ViewerChip />}{surface !== 'control' && <PasswordChip />}<AdminTokenBadge /></>}>
         <OutboundBanner />
         <MarketRoutes frameless={false} />

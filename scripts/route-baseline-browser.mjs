@@ -380,14 +380,13 @@ const PINNED_HOST_BINDINGS = new Map([
   ['HOST_ROUTES', 'useShellRoutes()'],
   ['FRAMELESS_USE_ROUTES', 'framelessUseRoutes(HOST_ROUTES)'],
   ['SHELL_ROUTES_BEFORE_EXT', 'shellRoutesBeforeExtensions(HOST_ROUTES)'],
-  ['ACCEPTED_EXTENSION_ROUTES', 'acceptedExtensionRoutes(extensionRoutes, HOST_ROUTES)'],
   ['SHELL_ROUTES_AFTER_EXT', 'shellRoutesAfterExtensions(HOST_ROUTES)'],
 ]);
 
 /** 上面声明里调用的函数只能从这里原名导入。 */
 const PINNED_HOST_IMPORTS = new Map([
   ['./cordis-shell/ShellContext', ['useShellRoutes']],
-  ['./cordis-shell/route-plan', ['framelessUseRoutes', 'shellRoutesBeforeExtensions', 'acceptedExtensionRoutes', 'shellRoutesAfterExtensions']],
+  ['./cordis-shell/route-plan', ['framelessUseRoutes', 'shellRoutesBeforeExtensions', 'shellRoutesAfterExtensions']],
 ]);
 
 const PINNED_RENDER_BINDINGS = new Set([
@@ -460,12 +459,6 @@ function collectHostDerivedVars(src, entrySiteStarts = []) {
   for (const site of entrySiteStarts) {
     if (declRanges.has(site.ident)) allowedSpans.get(site.ident).push([site.start, site.end]);
   }
-  // ACCEPTED_EXTENSION_ROUTES 渲染的是 route.path（已登记的动态来源），它唯一允许的另一处是紧跟 .map 的渲染点
-  for (const m of masked.matchAll(/\{\s*(ACCEPTED_EXTENSION_ROUTES)\s*\.\s*map\s*\(/g)) {
-    const at = m.index + m[0].indexOf('ACCEPTED_EXTENSION_ROUTES');
-    allowedSpans.get('ACCEPTED_EXTENSION_ROUTES').push([at, at + 'ACCEPTED_EXTENSION_ROUTES'.length]);
-  }
-
   for (const [name, ranges] of allowedSpans) {
     if (findIdentifierSpans(masked, name).some((sp) => !spanInsideAny(sp, ranges))) return new Set();
   }
@@ -651,16 +644,15 @@ const SELF_TEST_BASELINE = { routes: [{ route: '/' }, { route: '/items/:id' }, {
 
 const SELF_TEST_MANIFEST_SRC = [
   "import { useShellRoutes } from './cordis-shell/ShellContext';",
-  "import { acceptedExtensionRoutes, framelessUseRoutes, shellRoutesAfterExtensions, shellRoutesBeforeExtensions } from './cordis-shell/route-plan';",
+  "import { framelessUseRoutes, shellRoutesAfterExtensions, shellRoutesBeforeExtensions } from './cordis-shell/route-plan';",
   'const HOST_ROUTES = useShellRoutes();',
   'const FRAMELESS_USE_ROUTES = framelessUseRoutes(HOST_ROUTES);',
   'const SHELL_ROUTES_BEFORE_EXT = shellRoutesBeforeExtensions(HOST_ROUTES);',
-  'const ACCEPTED_EXTENSION_ROUTES = acceptedExtensionRoutes(extensionRoutes, HOST_ROUTES);',
   'const SHELL_ROUTES_AFTER_EXT = shellRoutesAfterExtensions(HOST_ROUTES);',
   '<Routes>',
   '  {FRAMELESS_USE_ROUTES.map((entry) => <Route key={entry.pluginId} path={entry.path} element={render(entry.pluginId)} />)}',
   '  {SHELL_ROUTES_BEFORE_EXT.map((entry) => <Route key={entry.pluginId} path={entry.path} element={render(entry.pluginId)} />)}',
-  '  {ACCEPTED_EXTENSION_ROUTES.map((route) => <Route key={route.key} path={route.path} element={route.element} />)}',
+  '  {extensionRoutes.map((route) => <Route key={route.key} path={route.path} element={route.element} />)}',
   '  {SHELL_ROUTES_AFTER_EXT.filter((entry) => !entry.devOnly || BenchBlocksDemo !== null).map((entry) => <Route key={entry.pluginId} path={entry.path} element={render(entry.pluginId)} />)}',
   '  <Route path="*" element={<Navigate to="/" replace />} />',
   '</Routes>',
@@ -727,7 +719,6 @@ export function guardSelfTest() {
     ['H6: useShellRoutes 改从别的模块导入', SELF_TEST_MANIFEST_SRC.replace("'./cordis-shell/ShellContext'", "'./fake-context'"), SELF_TEST_MANIFEST, '没登记的动态路由'],
     ['H7: 原地改写宿主路由数组', SELF_TEST_MANIFEST_SRC.replace('<Routes>', "Object.assign(HOST_ROUTES, { 0: { path: '/sneaky' } });\n<Routes>"), SELF_TEST_MANIFEST, '没登记的动态路由'],
     ['H8: 绕过宿主直接渲染清单', SELF_TEST_MANIFEST_SRC.replace('<Route path="*"', '{BUILT_IN_ROUTE_MANIFEST.map((entry) => <Route key="m" path={entry.path} element={null} />)}\n  <Route path="*"'), SELF_TEST_MANIFEST, '没登记的动态路由'],
-    ['H9: 往收下的扩展路由里塞私货', SELF_TEST_MANIFEST_SRC.replace('<Routes>', "ACCEPTED_EXTENSION_ROUTES.push({ path: '/sneaky' });\n<Routes>"), SELF_TEST_MANIFEST, '没登记的动态路由'],
     ['B3: Object.assign 篡改派生数组绕过守卫', SELF_TEST_MANIFEST_SRC.replace('<Routes>', "Object.assign(SHELL_ROUTES_AFTER_EXT, { 0: { ...SHELL_ROUTES_AFTER_EXT[0], path: '/sneaky' } });\n<Routes>"), SELF_TEST_MANIFEST, '没登记的动态路由'],
     ['B4: Reflect.set 篡改派生数组绕过守卫', SELF_TEST_MANIFEST_SRC.replace('<Routes>', "Reflect.set(SHELL_ROUTES_AFTER_EXT, 0, { ...SHELL_ROUTES_AFTER_EXT[0], path: '/sneaky' });\n<Routes>"), SELF_TEST_MANIFEST, '没登记的动态路由'],
     ['B5: Object.defineProperty 篡改派生数组绕过守卫', SELF_TEST_MANIFEST_SRC.replace('<Routes>', "Object.defineProperty(SHELL_ROUTES_AFTER_EXT, 0, { value: { pluginId: 'x', path: '/sneaky', layout: 'shell' } });\n<Routes>"), SELF_TEST_MANIFEST, '没登记的动态路由'],

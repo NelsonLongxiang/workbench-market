@@ -28,12 +28,10 @@ import {
 import {
   createPresentationStore,
   createShellHost,
-  extensionRouteId,
 } from '../web/src/cordis-shell/shell-registry.ts';
 import {
-  acceptedExtensionRoutes,
+  extensionRouteOverlaps,
   framelessUseRoutes,
-  registerExtensions,
   shellRoutesAfterExtensions,
   shellRoutesBeforeExtensions,
 } from '../web/src/cordis-shell/route-plan.ts';
@@ -616,7 +614,7 @@ try {
   );
 }
 
-// 5h. 路由整理（route-plan.ts）：顺序和原写法一致、清单外的内置贡献长不出路由、扩展按整个登记或整个撤掉
+// 5h. 路由整理（route-plan.ts）：顺序和原写法一致、清单外的内置贡献长不出路由、扩展和内置页同名时指出谁生效
 {
   const ids = (routes) => routes.map((r) => r.id);
   const shellIds = BUILT_IN_ROUTE_MANIFEST.filter((r) => r.layout === 'shell' && !r.fallback).map((r) => r.pluginId);
@@ -646,25 +644,20 @@ try {
       && shellRoutesBeforeExtensions(missing.getRoutes()).length === 0 && shellRoutesAfterExtensions(missing.getRoutes()).length === 0 && framelessUseRoutes(missing.getRoutes()).length === 0,
   );
 
-  const extHost = createShellHost(0);
-  extHost.registerBuiltInRoutes();
-  const extensions = [
-    { name: 'good', routes: [{ path: 'good-page' }, { path: '/lifecycle' }] },
-    { name: 'clash', routes: [{ path: '/clash-other' }, { path: '/settings' }] },
-    { name: 'outside', routes: [{ path: '/apps/x' }] },
-    { name: 'late', routes: [{ path: '/good-page' }] },
+  const overlaps = extensionRouteOverlaps([
+    { name: 'after', routes: [{ path: 'settings/' }, { path: '/work-items/:other' }, { path: '/Vault' }] },
+    { name: 'before', routes: [{ path: '/team' }, { path: '/use/:card/reports' }] },
+    { name: 'catch-all', routes: [{ path: '*' }] },
+    { name: 'clean', routes: [{ path: '/lifecycle' }, { path: '/settings-extra' }, { path: '/own/:id' }] },
     { name: 'plain' },
-  ];
-  const rejected = registerExtensions(extHost, extensions);
-  const candidates = extensions.flatMap((e) => (e.routes ?? []).map((r) => ({ name: e.name, path: r.path, hostId: extensionRouteId(e.name, r.path) })));
-  const accepted = acceptedExtensionRoutes(candidates, extHost.getRoutes()).map((r) => `${r.name}:${r.path}`);
+  ]).map((o) => `${o.name}:${o.path}:${o.winner}`);
   ok(
-    '扩展登记：和内置页同名、越界路径、和别的扩展同名的整个扩展撤掉并给原因，不抛错；其余照常',
-    JSON.stringify(rejected.map((r) => r.name)) === JSON.stringify(['clash', 'outside', 'late'])
-      && rejected.every((r) => r.reason.startsWith('shell-registry:'))
-      && JSON.stringify(accepted) === JSON.stringify(['good:good-page'])
-      && extHost.getRoutes().length === BUILT_IN_ROUTE_MANIFEST.length + 1,
-    JSON.stringify({ rejected, accepted }),
+    '扩展同名提示：排在生命周期页之后的内置页和 `*` 由扩展生效，之前的和无侧栏页仍是内置页；特例与不同名的不提',
+    JSON.stringify(overlaps) === JSON.stringify([
+      'after:settings/:extension', 'after:/work-items/:other:built-in', 'after:/Vault:extension',
+      'before:/team:built-in', 'before:/use/:card/reports:built-in', 'catch-all:*:extension',
+    ]),
+    JSON.stringify(overlaps),
   );
 }
 
@@ -686,10 +679,6 @@ try {
     const firstRender = [];
     const Probe = () => { firstRender.push(useShellRoutes().map((r) => r.id)); return null; };
     renderToStaticMarkup(React.createElement(ShellHostProvider, { generation: 0 }, React.createElement(Probe)));
-    const withExtension = [];
-    const ExtProbe = () => { withExtension.push(useShellRoutes().filter((r) => r.source === 'extension').map((r) => r.id)); return null; };
-    renderToStaticMarkup(React.createElement(ShellHostProvider, { generation: 0, onCreate: (h) => { registerExtensions(h, [{ name: 'good', routes: [{ path: 'good-page' }] }]); } }, React.createElement(ExtProbe)));
-    ok('ShellHostProvider 的 onCreate 登记的扩展路由首屏就在', JSON.stringify(withExtension) === JSON.stringify([['ext:good:/good-page']]), JSON.stringify(withExtension));
     ok(
       'ShellHostProvider 首次渲染就取到全部内置路由（顺序同清单）',
       firstRender.length === 1 && JSON.stringify(firstRender[0]) === JSON.stringify(BUILT_IN_ROUTE_MANIFEST.map((r) => r.pluginId)),

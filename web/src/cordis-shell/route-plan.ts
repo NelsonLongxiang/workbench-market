@@ -3,10 +3,10 @@
  *
  * - 内置页只放行清单里登记过的（插件 ID、路径、布局都对得上）：运行时往宿主里多登记什么，也长不出内置路由；
  * - 顺序沿用原写法：生命周期页及之前的内置页 → 扩展页 → 其余内置页，`*` 兜底由 App.tsx 自己写在最后；
- * - 扩展按「一个扩展就是一个插件」登记：有一条登不进去（和内置页或别的扩展同名、越界路径），这个扩展的路由整批撤掉，别的照常。
+ * - 扩展页这一片还不进宿主：渲染照原样，和内置页同名时谁生效仍由上面的先后顺序决定，这里只负责把它指出来。
  */
 import { BUILT_IN_ROUTE_MANIFEST, type ShellRouteLayout } from './route-manifest.ts';
-import type { ShellHost, ShellRouteContribution } from './shell-registry.ts';
+import type { ShellRouteContribution } from './shell-registry.ts';
 
 const LIFECYCLE_PLUGIN_ID = 'wm.page.lifecycle';
 
@@ -31,30 +31,32 @@ export function shellRoutesAfterExtensions(routes: readonly ShellRouteContributi
   return Object.freeze(lifecycle >= 0 ? shell.slice(lifecycle + 1) : []);
 }
 
-export interface ExtensionWithRoutes {
+export interface ExtensionRouteOverlap {
   readonly name: string;
-  readonly routes?: readonly { readonly path: string }[];
+  readonly path: string;
+  /** 实际生效的一方：react-router 对同名路径取先声明的 */
+  readonly winner: 'extension' | 'built-in';
 }
 
-export interface RejectedExtension {
-  readonly name: string;
-  readonly reason: string;
+/** 参数名不影响匹配，`/work-items/:x` 和 `/work-items/:id` 算同名；相对写法补上开头的斜杠。 */
+function matchKey(path: string): string {
+  const absolute = path === '*' || path.startsWith('/') ? path : `/${path}`;
+  return absolute.replace(/:[A-Za-z0-9_]+/g, ':').replace(/(.)\/+$/, '$1').toLowerCase();
 }
 
-/** 把构建期扩展的路由登记进宿主；返回没登进去的扩展和原因，不抛错（一个扩展写错不能让整个市场白屏）。 */
-export function registerExtensions(host: ShellHost, extensions: readonly ExtensionWithRoutes[]): readonly RejectedExtension[] {
-  const rejected: RejectedExtension[] = [];
+/** 找出和内置页同名的扩展路由。只为打警告，不改变渲染；`lifecycle` 是登记在案的特例，不算。 */
+export function extensionRouteOverlaps(extensions: readonly { readonly name: string; readonly routes?: readonly { readonly path: string }[] }[]): readonly ExtensionRouteOverlap[] {
+  const lifecycle = BUILT_IN_ROUTE_MANIFEST.findIndex((entry) => entry.pluginId === LIFECYCLE_PLUGIN_ID);
+  const overlaps: ExtensionRouteOverlap[] = [];
   for (const extension of extensions) {
-    try {
-      host.registerExtensionRoutes((extension.routes ?? []).map((route) => ({ extensionName: extension.name, path: route.path })));
-    } catch (error) {
-      rejected.push({ name: extension.name, reason: error instanceof Error ? error.message : String(error) });
+    for (const route of extension.routes ?? []) {
+      const key = matchKey(route.path);
+      const index = BUILT_IN_ROUTE_MANIFEST.findIndex((entry) => matchKey(entry.path) === key);
+      if (index < 0 || index === lifecycle) continue;
+      // 无侧栏分支只渲染内置页；其余内置页里，排在生命周期页之后的（含 `*`）声明在扩展之后，被扩展盖住
+      const winner = BUILT_IN_ROUTE_MANIFEST[index].layout === 'shell' && index > lifecycle ? 'extension' : 'built-in';
+      overlaps.push({ name: extension.name, path: route.path, winner });
     }
   }
-  return rejected;
-}
-
-/** 渲染侧的扩展路由只留宿主收下的那些（元素仍由 App.tsx 按原对象绑定）。 */
-export function acceptedExtensionRoutes<T extends { readonly hostId: string }>(candidates: readonly T[], routes: readonly ShellRouteContribution[]): readonly T[] {
-  return candidates.filter((candidate) => routes.some((route) => route.source === 'extension' && route.id === candidate.hostId));
+  return overlaps;
 }
