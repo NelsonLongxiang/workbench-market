@@ -189,9 +189,20 @@ ok('F1 未知或无权时不渲染任何之前的历史', ['unknown', 'login', '
       && lifecycleFailureCode({ error: { code: 'lc_timeout' } }) === 'lc_timeout'
       && lifecycleFailureCode({ code: 'lc_unavailable', reason: 'denied: NOT_REGISTERED' }) === 'lc_unavailable（NOT_REGISTERED）'
       && lifecycleFailureCode({ error: 'NOT_REGISTERED', reason: 'lc stages denied：NOT_REGISTERED' }) === 'NOT_REGISTERED'
-      && lifecycleFailureCode({ reason: 'lc stages denied：TIMEOUT_UPSTREAM' }) === 'TIMEOUT_UPSTREAM'
+      && lifecycleFailureCode({ reason: 'lc stages denied：NOT_REGISTERED' }) === 'NOT_REGISTERED'
+      && lifecycleFailureCode({ reason: 'lc stages denied：TIMEOUT_UPSTREAM' }) === undefined
       && lifecycleFailureCode({ error: 'has space <script>', reason: 'no code here /srv/secret' }) === undefined
-      && lifecycleFailureCode({ error: 'PRIVATE-CANARY' }) === undefined && lifecycleFailureCode({ error: 'MixedCase_x' }) === undefined
+      && lifecycleFailureCode({ error: 'PRIVATE-CANARY' }) === undefined && lifecycleFailureCode({ error: 'MixedCase_x' }) === undefined);
+  // #1337 评审 F1：reason 里的内层码不能截取任意文字的前缀，也不能整段照出令牌样的大写文字
+  ok('#1088 错误码（F1）：内层码要紧跟结尾或分隔符，且只认已知拒绝码；连字符、句点、令牌样文字都只留外层码',
+    lifecycleFailureCode({ error: 'lc_unavailable', reason: 'denied: PRIVATE-CANARY' }) === 'lc_unavailable'
+      && lifecycleFailureCode({ error: 'lc_unavailable', reason: 'denied: SECRETTOKEN.abc' }) === 'lc_unavailable'
+      && lifecycleFailureCode({ error: 'lc_unavailable', reason: 'denied: SK_LIVE_51HXYZABCDEFG' }) === 'lc_unavailable'
+      && lifecycleFailureCode({ error: 'lc_unavailable', reason: 'denied: NOT_REGISTERED-extra' }) === 'lc_unavailable'
+      && lifecycleFailureCode({ error: 'lc_unavailable', reason: 'registry denied: NOT_REGISTERED' }) === 'lc_unavailable（NOT_REGISTERED）'
+      && lifecycleFailureCode({ error: 'lc_unavailable', reason: '（lc stages denied：NOT_REGISTERED）' }) === 'lc_unavailable（NOT_REGISTERED）'
+      && lifecycleFailureCode({ error: 'lc_unavailable', reason: 'denied：NOT_REGISTERED，树里没有码表' }) === 'lc_unavailable（NOT_REGISTERED）'
+      && lifecycleFailureCode({ reason: 'denied: SECRET_TOKEN_ABC' }) === undefined
       && lifecycleFailureCode({ error: 'x'.repeat(41) }) === undefined
       && lifecycleFailureCode('lc_unavailable') === undefined && lifecycleFailureCode(null) === undefined);
   const lines503 = await readHomepageLines(async () => ({ status: 503, body: { error: 'lc_unavailable', reason: 'lc stages denied：NOT_REGISTERED PRIVATE-CANARY' }, requestId: 'trace-1088' }));

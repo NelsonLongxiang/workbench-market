@@ -69,6 +69,9 @@ function freshness(payload: Record<string, unknown>, data = payload): LifecycleT
   };
 }
 
+/** reason 里「denied：」后面只认这些已知的生命周期拒绝码；表外的大写文字（可能是令牌样内容）一律不显示，只留外层码（#1337 评审 F1）。
+ *  扩展新增拒绝码时在这里加 */
+export const LIFECYCLE_DENIAL_CODES: ReadonlySet<string> = new Set(['NOT_REGISTERED']);
 /** 只认单一大小写的标识符（lc_unavailable、NOT_REGISTERED），不带连字符、空格和混写，任意文字进不来 */
 const CODE_TOKEN = /^(?:[a-z][a-z0-9_]{2,39}|[A-Z][A-Z0-9_]{2,39})$/;
 /** #1088 给管理员看的错误码：只取应答里的码（code / error.code / error）和 reason 里「denied：」后面的内层码，
@@ -77,7 +80,8 @@ export function lifecycleFailureCode(body: unknown): string | undefined {
   const b = record(body);
   if (!b) return undefined;
   const outer = [b.code, record(b.error)?.code, b.error].find((v): v is string => typeof v === 'string' && CODE_TOKEN.test(v));
-  const inner = typeof b.reason === 'string' ? /denied[：:]\s*([A-Z][A-Z0-9_]{2,39})\b/.exec(b.reason)?.[1] : undefined;
+  const match = typeof b.reason === 'string' ? /denied[：:]\s*([A-Z][A-Z0-9_]{2,39})(?=$|[\s,;)，；。）])/.exec(b.reason)?.[1] : undefined;
+  const inner = match && LIFECYCLE_DENIAL_CODES.has(match) ? match : undefined;
   if (outer && inner && inner !== outer) return outer + '（' + inner + '）';
   return outer ?? inner;
 }
