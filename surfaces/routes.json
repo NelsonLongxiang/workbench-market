@@ -221,6 +221,8 @@
       "POST /api/work-items  <- <anonymous>",
       "GET /api/work-items/:id  <- <anonymous>",
       "GET /api/work-items/:id/verify  <- <anonymous>",
+      "POST /api/work-items/:id/verify/spec  <- <anonymous>",
+      "POST /api/work-items/:id/verify/spec/:bindingId/confirm  <- <anonymous>",
       "POST /api/work-items/:id/asks/:qid/answer  <- <anonymous>",
       "POST /api/work-items/:id/messages/read  <- <anonymous>",
       "POST /api/work-items/:id/messages/:mid/reply  <- <anonymous>",
