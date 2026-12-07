@@ -2,8 +2,10 @@ import { sessionGeneration, subscribeSession } from './session-watch';
 import React from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { retiredRedirect } from './page-paths';
-import { BUILT_IN_ROUTE_MANIFEST, type BuiltInRoutePluginId } from './cordis-shell/route-manifest';
-import { ShellHostProvider } from './cordis-shell/ShellContext';
+import type { BuiltInRoutePluginId } from './cordis-shell/route-manifest';
+import { ShellHostProvider, useShellRoutes } from './cordis-shell/ShellContext';
+import { acceptedExtensionRoutes, framelessUseRoutes, registerExtensions, shellRoutesAfterExtensions, shellRoutesBeforeExtensions } from './cordis-shell/route-plan';
+import { extensionRouteId, type ShellHost } from './cordis-shell/shell-registry';
 import Shell from './components/Shell';
 import { KeyOutlined } from '@ant-design/icons';
 import { api } from './api';
@@ -44,7 +46,7 @@ import ViewerChip from './components/ViewerChip';
 import LoginChip from './components/LoginChip';
 import PasswordChip from './components/PasswordChip';
 // import.meta.hot 只在 vite dev 时有；正式构建里它是 undefined，这一行连同演示页整个被摇掉
-const extensionRoutes = WEB_EXTENSIONS.flatMap((extension) => (extension.routes ?? []).map((route) => ({ ...route, key: extension.name + ':' + route.path })));
+const extensionRoutes = WEB_EXTENSIONS.flatMap((extension) => (extension.routes ?? []).map((route) => ({ ...route, key: extension.name + ':' + route.path, hostId: extensionRouteId(extension.name, route.path) })));
 const lifecycleExtension = extensionRoutes.find((route) => route.path.replace(/^\/+|\/+$/g, '') === 'lifecycle');
 const BenchBlocksDemo = import.meta.hot ? React.lazy(() => import('./pages/dev/BenchBlocksDemo')) : null;
 
@@ -115,12 +117,6 @@ function OutboundBanner() {
   return <Alert type="error" banner showIcon message="预发实例：对外已断开（WM_OUTBOUND=off）" description="这个实例的所有出站都在发出前被拦下：投递、回执、通知都不会发出，探活和外部登录也不可用。不要把它当成正式环境使用。" />;
 }
 
-const FRAMELESS_USE_ROUTES = Object.freeze(BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'frameless-use' && !entry.fallback));
-const SHELL_ROUTES = Object.freeze(BUILT_IN_ROUTE_MANIFEST.filter((entry) => entry.layout === 'shell' && !entry.fallback));
-const LIFECYCLE_ROUTE_INDEX = SHELL_ROUTES.findIndex((entry) => entry.pluginId === 'wm.page.lifecycle');
-const SHELL_ROUTES_BEFORE_EXT = Object.freeze(LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(0, LIFECYCLE_ROUTE_INDEX + 1) : SHELL_ROUTES);
-const SHELL_ROUTES_AFTER_EXT = Object.freeze(LIFECYCLE_ROUTE_INDEX >= 0 ? SHELL_ROUTES.slice(LIFECYCLE_ROUTE_INDEX + 1) : []);
-
 type RenderableBuiltInPluginId = Exclude<BuiltInRoutePluginId, 'wm.page.fallback'>;
 
 /** #1108 第一步薄适配：运行侧组件绑定表，严格穷举 BUILT_IN_ROUTE_MANIFEST 的每个内置页面插件 ID。 */
@@ -156,6 +152,44 @@ const BUILT_IN_ROUTE_ELEMENTS: Readonly<Record<RenderableBuiltInPluginId, () => 
   'wm.page.dev-bench-blocks': () => (BenchBlocksDemo ? <React.Suspense fallback={null}><BenchBlocksDemo /></React.Suspense> : null),
 };
 
+function registerWebExtensions(host: ShellHost) {
+  for (const { name, reason } of registerExtensions(host, WEB_EXTENSIONS)) console.error(`扩展 ${name} 的页面路由没有登记：${reason}`);
+}
+
+/** #1108：路由表由外壳宿主产出，这里只做组件绑定和先后顺序。写法被 scripts/route-baseline-browser.mjs 钉住，改这里要一起改守卫。 */
+function MarketRoutes({ frameless }: { frameless: boolean }) {
+  const location = useLocation();
+  const HOST_ROUTES = useShellRoutes();
+  const FRAMELESS_USE_ROUTES = framelessUseRoutes(HOST_ROUTES);
+  const SHELL_ROUTES_BEFORE_EXT = shellRoutesBeforeExtensions(HOST_ROUTES);
+  const ACCEPTED_EXTENSION_ROUTES = acceptedExtensionRoutes(extensionRoutes, HOST_ROUTES);
+  const SHELL_ROUTES_AFTER_EXT = shellRoutesAfterExtensions(HOST_ROUTES);
+
+  if (frameless) {
+    return (
+      <Routes>
+        {FRAMELESS_USE_ROUTES.map((entry) => (
+          <Route key={entry.id} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.id as RenderableBuiltInPluginId]()} />
+        ))}
+      </Routes>
+    );
+  }
+  return (
+    <Routes>
+      {SHELL_ROUTES_BEFORE_EXT.map((entry) => (
+        <Route key={entry.id} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.id as RenderableBuiltInPluginId]()} />
+      ))}
+      {ACCEPTED_EXTENSION_ROUTES.map((route) => (
+        <Route key={route.key} path={route.path} element={route.element} />
+      ))}
+      {SHELL_ROUTES_AFTER_EXT.filter((entry) => !entry.devOnly || BenchBlocksDemo !== null).map((entry) => (
+        <Route key={entry.id} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.id as RenderableBuiltInPluginId]()} />
+      ))}
+      <Route path="*" element={<Navigate to={retiredRedirect(location.pathname) ?? '/'} replace />} />
+    </Routes>
+  );
+}
+
 export default function App() {
   const location = useLocation();
   const admin = React.useSyncExternalStore(subscribeAdminToken, adminActive);
@@ -168,35 +202,20 @@ export default function App() {
   // 嵌入使用页占满整屏，脱离侧边栏壳
   if (location.pathname.startsWith('/use/')) {
     return (
-      <ShellHostProvider generation={gen}>
+      <ShellHostProvider generation={gen} onCreate={registerWebExtensions}>
         <React.Fragment key={gen}>
           <OutboundBanner />
-          <Routes>
-            {FRAMELESS_USE_ROUTES.map((entry) => (
-              <Route key={entry.pluginId} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.pluginId as RenderableBuiltInPluginId]()} />
-            ))}
-          </Routes>
+          <MarketRoutes frameless />
         </React.Fragment>
       </ShellHostProvider>
     );
   }
 
   return (
-    <ShellHostProvider generation={gen}>
+    <ShellHostProvider generation={gen} onCreate={registerWebExtensions}>
       <Shell key={gen} admin={admin} footer={<><LoginChip />{surface !== 'control' && <ViewerChip />}{surface !== 'control' && <PasswordChip />}<AdminTokenBadge /></>}>
         <OutboundBanner />
-        <Routes>
-          {SHELL_ROUTES_BEFORE_EXT.map((entry) => (
-            <Route key={entry.pluginId} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.pluginId as RenderableBuiltInPluginId]()} />
-          ))}
-          {extensionRoutes.filter((route) => route !== lifecycleExtension).map((route) => (
-            <Route key={route.key} path={route.path} element={route.element} />
-          ))}
-          {SHELL_ROUTES_AFTER_EXT.filter((entry) => !entry.devOnly || BenchBlocksDemo !== null).map((entry) => (
-            <Route key={entry.pluginId} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.pluginId as RenderableBuiltInPluginId]()} />
-          ))}
-          <Route path="*" element={<Navigate to={retiredRedirect(location.pathname) ?? '/'} replace />} />
-        </Routes>
+        <MarketRoutes frameless={false} />
       </Shell>
     </ShellHostProvider>
   );

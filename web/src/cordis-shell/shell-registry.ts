@@ -80,6 +80,11 @@ function normalizeRoutePath(raw: string): string {
   return path.startsWith('/') ? path : `/${path}`;
 }
 
+/** 扩展路由在宿主里的 ID；渲染侧按它认宿主收下了哪些。 */
+export function extensionRouteId(extensionName: string, path: string): string {
+  return `ext:${extensionName.trim()}:${normalizeRoutePath(path)}`;
+}
+
 function firstSegmentOf(path: string): string {
   if (path === '*') return '*';
   const seg = path.slice(1).split(/[/?#]/)[0]?.toLowerCase() ?? '';
@@ -266,7 +271,7 @@ export function createShellHost(initialGeneration = 0): ShellHost {
         // lifecycle 特例由内置页 wm.page.lifecycle 承载（与 App.tsx / #1170 同口径）
         if (normalized.replace(/^\/+|\/+$/g, '') === 'lifecycle') continue;
         disposers.push(registerRoute({
-          id: `ext:${name}:${normalized}`,
+          id: extensionRouteId(name, rawPath),
           path: normalized,
           layout: normalized.startsWith('/use/') ? 'frameless-use' : 'shell',
           source: 'extension',

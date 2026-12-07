@@ -28,7 +28,15 @@ import {
 import {
   createPresentationStore,
   createShellHost,
+  extensionRouteId,
 } from '../web/src/cordis-shell/shell-registry.ts';
+import {
+  acceptedExtensionRoutes,
+  framelessUseRoutes,
+  registerExtensions,
+  shellRoutesAfterExtensions,
+  shellRoutesBeforeExtensions,
+} from '../web/src/cordis-shell/route-plan.ts';
 
 let pass = 0;
 let fail = 0;
@@ -608,6 +616,58 @@ try {
   );
 }
 
+// 5h. 路由整理（route-plan.ts）：顺序和原写法一致、清单外的内置贡献长不出路由、扩展按整个登记或整个撤掉
+{
+  const ids = (routes) => routes.map((r) => r.id);
+  const shellIds = BUILT_IN_ROUTE_MANIFEST.filter((r) => r.layout === 'shell' && !r.fallback).map((r) => r.pluginId);
+  const cut = shellIds.indexOf('wm.page.lifecycle') + 1;
+  const host = createShellHost(0);
+  host.registerBuiltInRoutes();
+  const plan = () => ({
+    frameless: ids(framelessUseRoutes(host.getRoutes())),
+    before: ids(shellRoutesBeforeExtensions(host.getRoutes())),
+    after: ids(shellRoutesAfterExtensions(host.getRoutes())),
+  });
+  const clean = plan();
+  ok(
+    '路由整理：无侧栏页、生命周期页及之前、其余内置页三段与清单顺序一致，不含兜底',
+    JSON.stringify(clean.frameless) === JSON.stringify(BUILT_IN_ROUTE_MANIFEST.filter((r) => r.layout === 'frameless-use').map((r) => r.pluginId))
+      && cut > 0 && JSON.stringify(clean.before) === JSON.stringify(shellIds.slice(0, cut)) && JSON.stringify(clean.after) === JSON.stringify(shellIds.slice(cut)),
+    JSON.stringify(clean),
+  );
+
+  host.registerRoute({ id: 'wm.page.sneaky', path: '/sneaky', layout: 'shell', source: 'built-in' });
+  const missing = createShellHost(0);
+  missing.registerRoute({ id: 'wm.page.settings', path: '/sneaky-settings', layout: 'shell', source: 'built-in' });
+  missing.registerRoute({ id: 'wm.page.use-entry', path: '/use/:other', layout: 'frameless-use', source: 'built-in' });
+  ok(
+    '路由整理：宿主里多登记的页面、清单页换了路径，都不放行',
+    JSON.stringify(plan()) === JSON.stringify(clean)
+      && shellRoutesBeforeExtensions(missing.getRoutes()).length === 0 && shellRoutesAfterExtensions(missing.getRoutes()).length === 0 && framelessUseRoutes(missing.getRoutes()).length === 0,
+  );
+
+  const extHost = createShellHost(0);
+  extHost.registerBuiltInRoutes();
+  const extensions = [
+    { name: 'good', routes: [{ path: 'good-page' }, { path: '/lifecycle' }] },
+    { name: 'clash', routes: [{ path: '/clash-other' }, { path: '/settings' }] },
+    { name: 'outside', routes: [{ path: '/apps/x' }] },
+    { name: 'late', routes: [{ path: '/good-page' }] },
+    { name: 'plain' },
+  ];
+  const rejected = registerExtensions(extHost, extensions);
+  const candidates = extensions.flatMap((e) => (e.routes ?? []).map((r) => ({ name: e.name, path: r.path, hostId: extensionRouteId(e.name, r.path) })));
+  const accepted = acceptedExtensionRoutes(candidates, extHost.getRoutes()).map((r) => `${r.name}:${r.path}`);
+  ok(
+    '扩展登记：和内置页同名、越界路径、和别的扩展同名的整个扩展撤掉并给原因，不抛错；其余照常',
+    JSON.stringify(rejected.map((r) => r.name)) === JSON.stringify(['clash', 'outside', 'late'])
+      && rejected.every((r) => r.reason.startsWith('shell-registry:'))
+      && JSON.stringify(accepted) === JSON.stringify(['good:good-page'])
+      && extHost.getRoutes().length === BUILT_IN_ROUTE_MANIFEST.length + 1,
+    JSON.stringify({ rejected, accepted }),
+  );
+}
+
 // 6. ShellHostProvider 首屏：用真组件渲一次（服务端渲染不跑 effect，看到的就是浏览器第一次渲染时宿主里的路由）
 {
   const webReq = createRequire(resolve('web/package.json'));
@@ -626,6 +686,10 @@ try {
     const firstRender = [];
     const Probe = () => { firstRender.push(useShellRoutes().map((r) => r.id)); return null; };
     renderToStaticMarkup(React.createElement(ShellHostProvider, { generation: 0 }, React.createElement(Probe)));
+    const withExtension = [];
+    const ExtProbe = () => { withExtension.push(useShellRoutes().filter((r) => r.source === 'extension').map((r) => r.id)); return null; };
+    renderToStaticMarkup(React.createElement(ShellHostProvider, { generation: 0, onCreate: (h) => { registerExtensions(h, [{ name: 'good', routes: [{ path: 'good-page' }] }]); } }, React.createElement(ExtProbe)));
+    ok('ShellHostProvider 的 onCreate 登记的扩展路由首屏就在', JSON.stringify(withExtension) === JSON.stringify([['ext:good:/good-page']]), JSON.stringify(withExtension));
     ok(
       'ShellHostProvider 首次渲染就取到全部内置路由（顺序同清单）',
       firstRender.length === 1 && JSON.stringify(firstRender[0]) === JSON.stringify(BUILT_IN_ROUTE_MANIFEST.map((r) => r.pluginId)),

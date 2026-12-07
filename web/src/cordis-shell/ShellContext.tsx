@@ -12,18 +12,21 @@ const ShellHostContext = React.createContext<ShellHost | null>(null);
 export interface ShellHostProviderProps {
   /** 可选外部注入宿主实例（测试或后续真实 Cordis 根桥接用），路由由注入方在传入前登记好；缺省按组件生命周期持有单实例 */
   readonly host?: ShellHost;
+  /** 内部宿主建出来、内置路由登记完后调一次（首屏渲染之前）；用来登记扩展路由，不能抛错 */
+  readonly onCreate?: (host: ShellHost) => void;
   /** 市场身份世代（sessionGeneration），变化时自动清空所有已登记的非持久化呈现 store */
   readonly generation: number;
   readonly children: React.ReactNode;
 }
 
-export function ShellHostProvider({ host: externalHost, generation, children }: ShellHostProviderProps) {
+export function ShellHostProvider({ host: externalHost, onCreate, generation, children }: ShellHostProviderProps) {
   const internalRef = React.useRef<ShellHost | null>(null);
   if (!externalHost && !internalRef.current) {
     const created = createShellHost(generation);
     // 建出来时就登记，不能等 effect：按宿主渲染的 <Routes> 首屏若取到空表，深链会落进 `*` 兜底被带回首页。
     // 宿主归本组件实例所有，只存路由数据、没有外部监听或定时器，随实例一起回收。
     created.registerBuiltInRoutes();
+    onCreate?.(created);
     internalRef.current = created;
   }
   const activeHost = externalHost ?? internalRef.current!;
