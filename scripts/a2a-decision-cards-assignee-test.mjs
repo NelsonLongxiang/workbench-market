@@ -12,6 +12,9 @@
  *   七 归属人停用后回落属主（M3）：把收卡人停用 → 这张卡回到属主清单，不再对谁都不可见。
  *   八 只认提卡那个角色的席位（评审 7494585308 必改 2）：同队里成员席分给了人、观察者席没分 → 观察者卡不投（归属为空）；
  *      观察者席也分给人 → 观察者卡投他（同角色才投，两个方向都钉）。
+ *   九 节点换了不算；归属主本人的卡仍在属主清单。
+ *   十 属主清单的条数上限在按归属过滤之后生效。
+ *   十一 启动自检那一行接着、且不是恒过。
  *   node scripts/a2a-decision-cards-assignee-test.mjs              测本仓库
  *   node scripts/a2a-decision-cards-assignee-test.mjs --root DIR   测另一棵目录树（旧代码应变红）
  */
@@ -228,6 +231,45 @@ try {
   const c8b = await send(card({ id: 'c-role-same', team: 'lab/canvas/Ops' }));
   ok('同角色要投：观察者卡投给观察者席位上的人', c8b.json?.status === 'stored' && cardRow('c-role-same')?.assignee_principal === 'user:beta', cardRow('c-role-same'));
   ok('这张卡在 beta 的「投给我的」清单里', (await mineOf(SESSIONS.beta)).some((s) => s.endsWith(':c-role-same')));
+  console.log('九、节点换了不算：生效分配记下的节点和现在认得出的不一致，不按它投');
+  const rebind = (fp) => { const d = db(); try { return d.prepare("UPDATE seat_assignments SET key_fingerprint = ? WHERE team = 'lab/canvas/Ops' AND seat = 'lab/00000001' AND ended_at IS NULL").run(fp).changes; } finally { d.close(); } };
+  ok('前置：观察者席的生效分配改记成另一把节点键', rebind('synthetic-other-key') === 1);
+  const c9 = await send(card({ id: 'c-moved' }));
+  ok('观察者卡归属为空，留给属主', c9.json?.status === 'stored' && (cardRow('c-moved')?.assignee_principal ?? '') === '', cardRow('c-moved'));
+  rebind(lab.fp);
+  // 分给属主本人的卡照旧在属主清单里
+  const off = await call('POST', '/api/teams/unassign', { host: lab.host, team: 'lab/canvas/Ops', seat: 'lab/00000001', seat_id: '' });
+  const toOwner = await call('POST', '/api/teams/assign', { host: lab.host, team: 'lab/canvas/Ops', seat: 'lab/00000001', seat_id: '', principal: 'user:alpha' });
+  const c9b = await send(card({ id: 'c-for-owner' }));
+  ok('前置：观察者席改分给属主本人，新卡归属主', off.status === 200 && toOwner.status === 201 && c9b.json?.status === 'stored' && cardRow('c-for-owner')?.assignee_principal === 'user:alpha', { off: off.text, toOwner: toOwner.text, row: cardRow('c-for-owner') });
+  ok('归属主本人的卡在属主清单里', (await ownIds(web(SESSIONS.alpha))).some((s) => s.endsWith(':c-for-owner')));
+  console.log('十、属主清单的条数上限在按归属过滤之后生效');
+  {
+    const d = db();
+    try {
+      const cols = d.prepare("SELECT name FROM pragma_table_info('a2a_decision_cards')").all().map((r) => r.name);
+      const pick = cols.map((c) => c === 'card_id' ? '?' : c === 'created_at' ? "'2000-01-01T00:00:00.000Z'" : c);
+      const copy = d.prepare(`INSERT INTO a2a_decision_cards (${cols.join(', ')}) SELECT ${pick.join(', ')} FROM a2a_decision_cards WHERE card_id = 'c-ops'`);
+      for (let i = 0; i < 200; i++) copy.run('c-many-' + i);
+    } finally { d.close(); }
+  }
+  const c10 = await send(card({ id: 'c-after-many', team: 'lab/canvas/Flood' }));
+  ok('前置：200 张更早的卡归别人，之后来一张没人领的', c10.json?.status === 'stored' && cardRow('c-many-199')?.assignee_principal === 'user:beta' && (cardRow('c-after-many')?.assignee_principal ?? '') === '', cardRow('c-after-many'));
+  const own10 = await ownIds(web(SESSIONS.alpha));
+  ok('属主清单看得到这张没人领的卡', own10.some((s) => s.endsWith(':c-after-many')), own10.length);
+  ok('归别人的卡仍不进属主清单', !own10.some((s) => s.includes(':c-many-')), own10.filter((s) => s.includes(':c-many-')).length);
+  console.log('十一、启动自检那一行接着、且不是恒过');
+  const health = await (await fetch(BASE + '/api/health')).text();
+  ok('健康应答里有 market.decision-cards.by-person 且通过', /"id":"market\.decision-cards\.by-person"[^}]*"verdict":"pass"/.test(health), health.slice(0, 200));
+  {
+    const { spawnSync } = await import('node:child_process');
+    const url = pathToFileURL(join(ROOT, 'server', 'src', 'attention-providers.ts')).href;
+    const probe = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `const m = await import(${JSON.stringify(url)}); console.log('SELFCHECK ' + JSON.stringify(m.decisionCardsByPersonSelfCheck())); process.exit(0);`],
+      { cwd: join(ROOT, 'server'), env: { ...process.env, DATA_DIR: join(DATA, 'probe'), HOME: DATA, NODE_ENV: 'test' }, encoding: 'utf8', timeout: 60000 });
+    const line = String(probe.stdout).split('\n').find((l) => l.startsWith('SELFCHECK '));
+    const said = line ? JSON.parse(line.slice(10)) : null;
+    ok('提供方没登记时自检不通过并给出代号', said?.ok === false && said?.reason === 'decision-card-providers-missing', { said, err: String(probe.stderr).slice(-300) });
+  }
 } catch (e) {
   fail++; console.log('  FAIL 中途抛错：' + (e?.stack ?? e));
 } finally {
