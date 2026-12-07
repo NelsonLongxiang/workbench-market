@@ -616,6 +616,9 @@ export class BenchStoreCore {
           throw new BenchError('unsupported', '台库结构或数据集恢复代次不受支持');
         }
         await this.conn.run(this.kit.bindingOperationSchema);
+        // #994 路线 B：清旧表的窄规则守卫每次开库都跑一遍（CREATE IF NOT EXISTS / CREATE OR REPLACE），
+        // 这样第 3 版及更早的存量台库打开后也带守卫；只加守卫，不动清旧的 DELETE。
+        for (const sql of this.kit.retentionGuards) await this.conn.run(sql);
         // bs_vars 是附加的表：开库不建，有没有由 hasVars 现查，第一次写由 ensureVars 建
         // 版本号对得上，结构也要对得上：固定的几张表各试读一遍该有的列
         for (const probe of this.kit.probes) {
