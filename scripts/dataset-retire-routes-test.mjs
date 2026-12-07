@@ -10,6 +10,7 @@
  *   六、数据集变了旧票作废
  *   八、预检的阻断：现行报告绑定引用、读不出的报告槽、公共区数据集；未用票过多回 429
  *   九、确认票模块：到期、只用一次、绑定、每账号上限
+ *   十、删台与按台授权（#452 G2）：删台被拒（本机不带确认、远端只带口令）时授权原样；删成功才剔，只剔这张台（不按号前缀）；剔除失败不影响删台
  */
 import { createServer } from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
@@ -284,6 +285,44 @@ try {
   const rc = await pre('old_orders', mgr);
   check(rc.status === 200 && rc.json?.ticket === undefined && rc.json?.blockers?.some((x) => x.kind === 'report' && x.dimension === 'broken' && x.reason === 'unresolvable'), '现行报告槽读不出来：预检以 unresolvable 阻断，不发票', rc.text.slice(0, 260));
   bdb.close();
+
+  console.log('十、删台与按台授权（#452 G2）：删台被拒时授权原样，删成功才当场剔、只剔这张台');
+  {
+    const AT = { headers: { 'x-admin-token': ADMIN_TOKEN } };
+    const grantsOf = async (id) => ((await srv.call('GET', '/api/mcp/sessions', AT)).json ?? []).find((x) => x.id === id)?.grants ?? null;
+    const card = await srv.call('POST', '/api/workbenches', { ...AT, body: { name: 'g2-card', url: 'http://127.0.0.1:9/g2/', type: 'web' } });
+    const cid = card.json?.id;
+    const bv = await srv.call('POST', '/api/bench-views', { ...mgr, body: { slug: 'g2gated', title: 'g2', workbench_id: cid } });
+    const ds = await srv.call('PUT', '/api/bench-views/g2gated/datasets/t', { ...mgr, body: def });
+    check(Number.isInteger(cid) && bv.status === 201 && ds.status === 200, '（准备）卡片挂着有数据定义的台', [card.status, bv.status, ds.status]);
+    const ses = await srv.call('POST', '/api/mcp/sessions', { ...AT, body: { name: 'g2-holder' } });
+    const sid = ses.json?.id;
+    const put = await srv.call('PUT', `/api/mcp/sessions/${sid}/grants`, { ...AT, body: { grants: ['workbench_list', `workbench_vars_get@${cid}`] } });
+    // 号的前缀相同的陈旧授权（@<cid>0 指向不存在的台）：直接写库造，剔除只认解析出的台号，不能按前缀连带剔掉
+    const prefixTwin = `workbench_vars_get@${cid}0`;
+    db.prepare('UPDATE mcp_sessions SET grants = ? WHERE id = ?').run(JSON.stringify(['workbench_list', `workbench_vars_get@${cid}`, prefixTwin]), sid);
+    const held = ['workbench_list', `workbench_vars_get@${cid}`, prefixTwin];
+    check(put.status === 200 && JSON.stringify(await grantsOf(sid)) === JSON.stringify(held), '（准备）会话持有全局授权、这张台、号前缀相同的另一张台', [put.status, await grantsOf(sid)]);
+    const auditN = () => Number(db.prepare("SELECT COUNT(*) AS n FROM mcp_grant_audit WHERE actor = 'system:workbench-delete'").get().n);
+    const n0 = auditN();
+    const noConfirm = await srv.call('DELETE', `/api/workbenches/${cid}`, AT);
+    check(noConfirm.status === 409 && JSON.stringify(await grantsOf(sid)) === JSON.stringify(held) && auditN() === n0, '本机不带确认删有数据的台：409，授权原样、不写审计', [noConfirm.status, noConfirm.text.slice(0, 100)]);
+    const remoteToken = await srv.call('DELETE', `/api/workbenches/${cid}`, { headers: { ...REMOTE, 'x-admin-token': ADMIN_TOKEN }, body: { confirm_bench_data: true } });
+    check(remoteToken.status === 409 && JSON.stringify(await grantsOf(sid)) === JSON.stringify(held) && auditN() === n0, '远端只带管理口令删（无权删有数据的台）：409，授权原样、不写审计', [remoteToken.status, remoteToken.text.slice(0, 100)]);
+    const okDel = await srv.call('DELETE', `/api/workbenches/${cid}`, { ...AT, body: { confirm_bench_data: true } });
+    check(okDel.status === 200 && JSON.stringify(await grantsOf(sid)) === JSON.stringify(['workbench_list', prefixTwin]) && auditN() === n0 + 1,
+      '带确认删成功：只剔 @这张台，全局授权和号前缀相同的另一张台原样；写一行审计', [okDel.status, await grantsOf(sid), auditN() - n0]);
+    // 剔除失败不让删台失败：审计写不进去 → 剔除整段回滚，删台照样 200，授权原样
+    const plain = await srv.call('POST', '/api/workbenches', { ...AT, body: { name: 'g2-plain', url: 'http://127.0.0.1:9/g2p/', type: 'web' } });
+    const pid = plain.json?.id;
+    const ses2 = await srv.call('POST', '/api/mcp/sessions', { ...AT, body: { name: 'g2-holder-2' } });
+    await srv.call('PUT', `/api/mcp/sessions/${ses2.json?.id}/grants`, { ...AT, body: { grants: [`workbench_vars_get@${pid}`] } });
+    db.exec("CREATE TRIGGER g2_prune_fail BEFORE INSERT ON mcp_grant_audit WHEN NEW.actor = 'system:workbench-delete' BEGIN SELECT RAISE(ABORT, 'g2 prune fail'); END;");
+    let failDel;
+    try { failDel = await srv.call('DELETE', `/api/workbenches/${pid}`, AT); } finally { db.exec('DROP TRIGGER g2_prune_fail'); }
+    check(failDel.status === 200 && JSON.stringify(await grantsOf(ses2.json?.id)) === JSON.stringify([`workbench_vars_get@${pid}`]),
+      '剔除失败（审计写不进去）：删台照样 200，剔除整段回滚、授权原样（下次保存时再剔）', [failDel.status, await grantsOf(ses2.json?.id)]);
+  }
 
   console.log('九、确认票模块（到期、只用一次、绑定、数量上限）');
   const { issueRetireTicket, takeRetireTicket, RETIRE_TICKET_TTL_MS } = await import('../server/src/dataset-retire-tickets.ts');
