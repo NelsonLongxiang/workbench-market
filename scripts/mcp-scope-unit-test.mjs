@@ -382,7 +382,7 @@ for (const t of MCP_TOOLS) {
 }
 ok(
   `every local MCP tool (${MCP_TOOLS.length}) belongs to exactly one scope bucket (scoped=${counts.scoped}, bench=${counts.bench}, exempt=${counts.exempt}, global=${counts.global})`,
-  bucketIssues.length === 0 && counts.scoped === 19 && counts.bench === 24 && counts.exempt === 7 && counts.global === 10,
+  bucketIssues.length === 0 && counts.scoped === 19 && counts.bench === 25 && counts.exempt === 7 && counts.global === 10,
   bucketIssues.join('; '),
 );
 const forbiddenTargetParams = ['id', 'run_id', 'bench'];

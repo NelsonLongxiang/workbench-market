@@ -8,6 +8,7 @@
     "PUT /api/bench-views/:bench/datasets/:name",
     "PUT /api/bench-views/:bench/datasets/:name/description",
     "DELETE /api/bench-views/:bench/datasets/:name",
+    "DELETE /api/bench-views/:bench/datasets/:name/retired",
     "POST /api/bench-views/:bench/datasets/:name/rows",
     "POST /api/bench-views/:bench/query",
     "GET /api/bench-views/:bench/datasets/:name/snapshots",
@@ -6063,7 +6064,7 @@
     {
       "name": "retire",
       "what": "数据集退役与恢复（#1015 首版）：alpha 有管理层授予（范围全部）能预检、确认、恢复；beta 只有普通员工授予，预检和确认都被拒。预检发的短期确认票每次都不一样（vary），确认用 save 带过去。",
-      "env": { "WM_BENCH_VIEWS": "on", "ADMIN_TOKEN": "replay-synthetic-admin", "MCP_GATEWAY": "on" },
+      "env": { "WM_BENCH_VIEWS": "on", "ADMIN_TOKEN": "replay-synthetic-admin", "MCP_GATEWAY": "on", "WM_RETIRE_PURGE_AFTER_MS": "1" },
       "clock": "2030-01-01T00:00:00Z",
       "fixtures": ["identity-fake"],
       "steps": [
@@ -6618,6 +6619,136 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "213", "etag": "W/\"d5-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": { "bench": "demo", "operation_id": "op-replay-0002", "dataset": "old_orders", "action": "restore", "actor": "user:alpha", "reason": "合成：回放", "at": 1893456000000, "state": "active", "revision": 3, "current_generation": true }
+          }
+        },
+        {
+          "id": "pdef-gone",
+          "what": "（准备）定义 gone_orders，等着被清理",
+          "compare": "status",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/datasets/gone_orders",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "title": "订单", "key": ["id"], "columns": [{ "name": "id", "type": "integer", "label": "编号" }, { "name": "region", "type": "text", "label": "地区" }] }
+          },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "ppre-gone",
+          "what": "（准备）预检 gone_orders",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/datasets/gone_orders/retire/precheck", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "save": { "tk3": "ticket" },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "pret-gone",
+          "what": "（准备）退役 gone_orders",
+          "compare": "status",
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/demo/datasets/gone_orders/retire",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "ticket": "{{tk3}}", "confirm_name": "gone_orders", "reason": "合成：回放待清理", "operation_id": "op-replay-0003" }
+          },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "purge-anon",
+          "route": "DELETE /api/bench-views/:bench/datasets/:name/retired",
+          "class": "unauthorized",
+          "what": "没登录清理退役数据集",
+          "request": { "method": "DELETE", "path": "/api/bench-views/demo/datasets/gone_orders/retired", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": { "confirm_name": "gone_orders", "reason": "合成：回放清理" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required" }
+          }
+        },
+        {
+          "id": "purge-staff",
+          "route": "DELETE /api/bench-views/:bench/datasets/:name/retired",
+          "class": "unauthorized",
+          "what": "员工清理退役数据集",
+          "request": {
+            "method": "DELETE",
+            "path": "/api/bench-views/demo/datasets/gone_orders/retired",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" },
+            "json": { "confirm_name": "gone_orders", "reason": "合成：回放清理" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "33", "etag": "W/\"21-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "bench_views_forbidden" }
+          }
+        },
+        {
+          "id": "purge-noname",
+          "route": "DELETE /api/bench-views/:bench/datasets/:name/retired",
+          "class": "invalid",
+          "what": "没复述数据集名",
+          "request": {
+            "method": "DELETE",
+            "path": "/api/bench-views/demo/datasets/gone_orders/retired",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "confirm_name": "other", "reason": "合成：回放清理" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "102", "etag": "W/\"66-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "要复述数据集名（confirm_name 与要清理的数据集同名）" }
+          }
+        },
+        {
+          "id": "purge-active",
+          "route": "DELETE /api/bench-views/:bench/datasets/:name/retired",
+          "class": "invalid",
+          "what": "还没退役的（active）不能清理",
+          "request": {
+            "method": "DELETE",
+            "path": "/api/bench-views/demo/datasets/used_orders/retired",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "confirm_name": "used_orders", "reason": "合成：回放清理" }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "124", "etag": "W/\"7c-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "conflict", "message": "只有退役中的数据集能走清理通道（active 的先退役，或走删除入口）" }
+          }
+        },
+        {
+          "id": "purge-ok",
+          "route": "DELETE /api/bench-views/:bench/datasets/:name/retired",
+          "class": "normal",
+          "what": "退役中、保留期已满：清理，带删前快照号与原定义",
+          "request": {
+            "method": "DELETE",
+            "path": "/api/bench-views/demo/datasets/gone_orders/retired",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "confirm_name": "gone_orders", "reason": "合成：回放清理" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "312", "etag": "W/\"138-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "dataset": "gone_orders",
+              "purged": true,
+              "row_count": 0,
+              "snapshot_id": 1,
+              "definition": {
+                "name": "gone_orders",
+                "title": "订单",
+                "description": "",
+                "columns": [{ "name": "id", "type": "integer", "label": "编号", "required": true }, { "name": "region", "type": "text", "label": "地区", "required": false }],
+                "key": ["id"]
+              },
+              "datasets_left": 2
+            }
           }
         }
       ]

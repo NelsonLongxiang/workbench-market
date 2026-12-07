@@ -1459,7 +1459,7 @@ export class BenchStoreCore {
       if (afterMs === null) throw new BenchError('conflict', '物理清理未配置保留期（WM_RETIRE_PURGE_AFTER_MS 未设置）：通道停用，待属主定口径');
       const lastRetire = (await this.conn.all("SELECT o.at FROM bs_dataset_operations o JOIN bs_dataset_lifecycle l ON l.dataset_id = o.dataset_id WHERE l.name = ? AND o.action = 'retire' ORDER BY o.at DESC LIMIT 1", [name]))[0];
       if (!lastRetire) throw new BenchError('conflict', '没有退役回执可核（清单与生命周期不一致），拒绝清理');
-      const since = Date.now() - Number(lastRetire.at);
+      const since = c.at - Number(lastRetire.at); // 用本次写入带来的时间（c.at），与退役回执的 at 同一个钟；不读工作线程自己的 Date.now
       const notYet = since < afterMs;
       const row = (await this.conn.all('SELECT * FROM bs_dataset_catalog WHERE name = ?', [name]))[0];
       if (!row) throw new BenchError('not_found', '没有数据集 ' + name);
