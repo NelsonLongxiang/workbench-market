@@ -97,6 +97,69 @@ try {
     const shaNoKind = await tryIt(() => s.defineDataset({ name: 'lineage_sk', columns: [idCol, { name: 'o', type: 'text', lineage: 'origin' }, { name: 'h', type: 'text', lineage: 'sha256' }], key: ['id'] }, ctx()));
     ok('谱系：只声明 sha256 不声明 kind 被拒', shaNoKind.error?.code === 'invalid' && /kind/.test(shaNoKind.error.message), shaNoKind.error ?? shaNoKind.value);
   }
+  // 引用守卫（references/datasets.md「引用另一份数据集的行」）：文字里写的拒收规则、空值、不回头、删除限制、定义期规则，逐条用真实现核
+  {
+    const Q = 'quote_lines', P = 'quote_specs';
+    const count = async (n) => (await s.query({ dataset: n, measures: [{ as: 'n', fn: 'count' }] }, {})).rows[0].n;
+    const before = await count(Q);
+    const L = (id, over = {}) => ({ line_id: id, spec_id: 'S2', approval_ref: 'A2', supplier: '供方乙', part: '内托', ...over });
+    const rejectRef = async (what, fn, hint) => { const r = await tryIt(fn); ok(`引用：${what} → 409 整批拒收，点名${hint}`, r.error?.code === 'conflict' && (r.error.details ?? []).some((d) => d.includes(hint)), r.error ?? r.value); };
+    const good = await tryIt(() => s.append(Q, [L('L2')], ctx()));
+    ok('引用：合规的询价照常写入（对照：后面的拒收不是因为别的原因）', !good.error && good.value.inserted === 1, good.error ?? good.value);
+    await rejectRef('询价指向草稿规格', () => s.append(Q, [L('X1', { spec_id: 'S1' })], ctx()), '列 spec_id');
+    await rejectRef('询价指向不存在的规格', () => s.append(Q, [L('X2', { spec_id: 'S9' })], ctx()), '列 spec_id');
+    await rejectRef('规格挂在草稿定义上', () => s.append(P, [{ spec_id: 'S8', version: 1, status: 'signed', definition_id: 'D2' }], ctx()), '列 definition_id');
+    await rejectRef('回件指向不存在的询价', () => s.append('supplier_replies', [{ reply_id: 'RX', line_id: 'NOPE' }], ctx()), '列 line_id');
+    await rejectRef('S3 的发送许可配 S2 的规格（两列各自都对）', () => s.append(Q, [L('X3', { approval_ref: 'A3' })], ctx()), '引用组 send');
+    await rejectRef('details 写第几行', () => s.append(Q, [L('X4'), L('X5', { spec_id: 'S9' })], ctx()), '第 2 行');
+    ok('引用：整批里有一行不合规，合规的那行也没落', (await count(Q)) === before + 1, [before, await count(Q)]);
+    await rejectRef('整份替换里有不合规的行', () => s.replace(Q, [L('R1', { spec_id: 'S1' })], ctx()), '列 spec_id');
+    await rejectRef('按主键更新把引用改成草稿规格', () => s.upsert(Q, [L('L1', { spec_id: 'S1' })], ctx()), '列 spec_id');
+    const many = await tryIt(() => s.append(Q, Array.from({ length: 60 }, (_, i) => L('M' + i, { spec_id: 'S9' + i })), ctx()));
+    ok('引用：details 最多 50 条', many.error?.code === 'conflict' && many.error.details?.length === 50, many.error?.details?.length ?? many.value);
+    const same = await tryIt(() => s.append(Q, Array.from({ length: 5 }, (_, i) => L('K' + i, { spec_id: 'S9' })), ctx()));
+    ok('引用：同一个找不到的值写在几行里，只点名第一行', same.error?.code === 'conflict' && same.error.details?.length === 1 && same.error.details[0].startsWith('第 1 行'), same.error?.details ?? same.value);
+    // 不回头：规格改回草稿，已写进去的询价不报错也不被改；再写那一行才按当时的状态核
+    const down = await tryIt(() => s.upsert(P, [{ spec_id: 'S2', version: 1, status: 'draft', send_approval_ref: 'A2', definition_id: 'D1' }], ctx()));
+    const kept = (await s.query({ dataset: Q, filter: [{ col: 'line_id', op: '=', value: 'L1' }], select: ['line_id', 'spec_id'] }, {})).rows;
+    ok('引用：规格改回草稿后，已写的询价还在、没被改', !down.error && kept.length === 1 && kept[0].spec_id === 'S2', down.error ?? kept);
+    await rejectRef('规格改回草稿后再写那条询价', () => s.upsert(Q, [L('L1', { supplier: '供方丙' })], ctx()), '列 spec_id');
+    const up = await tryIt(() => s.upsert(P, [{ spec_id: 'S2', version: 1, status: 'signed', send_approval_ref: 'A2', definition_id: 'D1' }], ctx()));
+    ok('引用：把规格改回已签认（还原）', !up.error, up.error);
+    // 同组比对的边界（文字里写了：改单格不比同组，同组列声明 required 后按主键更新一定比对）
+    const base = (await s.getView())?.version ?? 0;
+    await s.putView({ title: 'ref-edit', views: [{ key: 'v', title: 'v', blocks: [{ type: 'table', query: { dataset: Q, sort: [{ col: 'line_id' }] }, column_labels: { line_id: '询价', spec_id: '规格', approval_ref: '发送许可' }, editable: ['spec_id', 'approval_ref'] }] }] }, ctx({ base, note: '引用例子：可编辑的同组列' }));
+    const cell = async (c) => { const tc = (await s.renderView({ view: 'v' })).blocks[0].table_context; return tryIt(() => s.updateCell(tc, c, ctx())); };
+    const one = await cell({ key: { line_id: 'L2' }, column: 'approval_ref', value: 'A3' });
+    const l2 = (await s.query({ dataset: Q, filter: [{ col: 'line_id', op: '=', value: 'L2' }], select: ['spec_id', 'approval_ref'] }, {})).rows[0];
+    ok('引用：改单格不比同组——把发送许可改成另一份规格的，写得进，这一行两列指到了不同的行（文字里写了这个例外）', !one.error && l2?.spec_id === 'S2' && l2?.approval_ref === 'A3', one.error ?? l2);
+    await cell({ key: { line_id: 'L2' }, column: 'approval_ref', value: 'A2' });
+    const only = await tryIt(() => s.upsert(Q, [{ line_id: 'L2', approval_ref: 'A3' }], ctx()));
+    ok('引用：同组的列声明了 required，按主键更新只给一列被拒（不会绕过同组比对）', only.error?.code === 'invalid', only.error ?? only.value);
+    await rejectRef('按主键更新同时给出同组两列但指到不同行', () => s.upsert(Q, [{ line_id: 'L2', spec_id: 'S2', approval_ref: 'A3' }], ctx()), '引用组 send');
+    // 空值不核：引用列没给值，被指向的数据集不存在也不拦
+    await s.defineDataset({ name: 'ref_opt', columns: [{ name: 'id', type: 'text' }, { name: 'spec_id', type: 'text', ref: { dataset: 'no_such_dataset', column: 'x' } }], key: ['id'] }, ctx());
+    const nul = await tryIt(() => s.append('ref_opt', [{ id: 'N1' }], ctx()));
+    ok('引用：引用列不给值就不核（目标数据集不存在也不拦）', !nul.error && nul.value.inserted === 1, nul.error ?? nul.value);
+    // 被别的数据集的 ref 指着的数据集删不掉
+    const drop = await tryIt(() => s.dropDataset(P, ctx()));
+    ok('引用：被别的数据集的 ref 指着的数据集删不掉（409，错误里列出引用的列）', drop.error?.code === 'conflict' && /quote_lines\.spec_id/.test(drop.error.message), drop.error ?? drop.value);
+    // 定义期只核写法
+    const badDef = async (what, ref, extra = []) => {
+      const r = await tryIt(() => s.defineDataset({ name: 'ref_bad', columns: [{ name: 'id', type: 'text' }, { name: 'a', type: 'text', ref }, ...extra], key: ['id'] }, ctx()));
+      ok(`引用：定义时 ${what} → invalid`, r.error?.code === 'invalid', r.error ?? r.value);
+    };
+    await badDef('ref 不是对象', 'quote_specs.spec_id');
+    await badDef('ref 有不认识的键', { dataset: 'quote_specs', column: 'spec_id', where: 'x' });
+    await badDef('ref 缺 column', { dataset: 'quote_specs' });
+    const tooMany = await tryIt(() => s.defineDataset({ name: 'ref_bad', columns: [{ name: 'id', type: 'text' }, { name: 'a', type: 'text', ref: { dataset: 'quote_specs', column: 'spec_id', require: Object.fromEntries(Array.from({ length: 9 }, (_, i) => ['c' + i, 'v'])) } }], key: ['id'] }, ctx()));
+    ok('引用：定义时 require 超过 8 项 → limit', tooMany.error?.code === 'limit', tooMany.error ?? tooMany.value);
+    await badDef('require 的值不是文本', { dataset: 'quote_specs', column: 'spec_id', require: { status: 1 } });
+    await badDef('组里只有一列', { dataset: 'quote_specs', column: 'spec_id', group: 'g' });
+    await badDef('同组指向不同数据集', { dataset: 'quote_specs', column: 'spec_id', group: 'g' }, [{ name: 'b', type: 'text', ref: { dataset: 'quote_lines', column: 'line_id', group: 'g' } }]);
+    const early = await tryIt(() => s.defineDataset({ name: 'ref_early', columns: [{ name: 'id', type: 'text' }, { name: 'z', type: 'text', ref: { dataset: 'defined_later', column: 'k' } }], key: ['id'] }, ctx()));
+    ok('引用：定义时不核被指向的数据集在不在（可以先建引用方）', !early.error, early.error);
+  }
   const sk = readFileSync(join(DIR, 'SKILL.md'), 'utf8');
   ok('技能里写了入口开之前怎么先验：脚本名和七种标记', sk.includes('scripts/skill-data-views-examples-test.mjs') && ['json dataset', 'json rows:', 'json upsert:', 'json append:', 'json delete:', 'json query', 'json view-doc'].every((m) => sk.includes('`' + m)));
   // 完整例子（references/example-inspection.md）第 5 步写的数，和真取到的一样（文字里写了几次、几个区，代码改了要跟着改）
