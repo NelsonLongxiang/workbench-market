@@ -5,6 +5,12 @@
  * 锁定每步退出码（rc）、JSON 形状、四态 overall 折叠顺序（FAIL > NEEDS-MATERIAL > ERROR > PASS）
  * 与归档校验（archive_verified 正反例）。纯增量脚本，不改产品代码、不读业务数据、不碰 ~/.ygl-trees。
  *
+ * 分片 0b（后续「只存证据的机器预检」依赖的事实）：
+ *   · file 型 + --submission 的四种结果；
+ *   · agent / command 型：prepare 不收进 spec（和别的条款一起交时静默剔除，run 照样可以 PASS，
+ *     只有 prepare 回执与 trace 的 rejected 里看得到，export 里没有）；带这两型的便携件经 import 进来后 run 判 ERROR；
+ *   · export 不认 --spec-version；只含 file 型的 spec，run 仍要 --db。
+ *
  * 入口解析：优先 WM_YGL_CLI（绝对路径，经当前 node 执行，与 server/src/ygl-cli.ts 同口径）；
  * 否则直接调用 PATH 上的 ygl-trees。
  */
@@ -79,10 +85,26 @@ const reviewFor = (clause, locator, reason) => ({
   ],
 });
 
+/** 便携件里把指定判据换成另一型检查器，清单与总摘要照格式重算（ygl 的 import 只核身份与摘要，不核检查器型别） */
+function retype(bundlePath, outPath, checkers) {
+  const bundle = JSON.parse(readFileSync(bundlePath, 'utf8'));
+  const spec = JSON.parse(Buffer.from(bundle.payload['spec.json'], 'base64').toString('utf8'));
+  for (const [i, checker] of Object.entries(checkers)) spec.vu[Number(i)].checker = checker;
+  const bytes = Buffer.from(JSON.stringify(spec, null, 2) + '\n', 'utf8');
+  bundle.payload['spec.json'] = bytes.toString('base64');
+  const entry = bundle.entries.find((e) => e.path === 'spec.json');
+  entry.size = bytes.length;
+  entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+  const canonical = [...bundle.entries].sort((a, b) => a.path.localeCompare(b.path))
+    .map((e) => Object.fromEntries(Object.keys(e).sort().map((k) => [k, e[k]])));
+  bundle.digest = sha256(JSON.stringify(canonical));
+  writeFileSync(outPath, JSON.stringify(bundle, null, 2) + '\n');
+}
+
 /** 构造一份含指定检查器列表的材料、候选与盲审，完成 submit → prepare 并返回 { materialId, specId, specVersion, prepare } */
-function prepareSpec(tag, items, dbPath, { draft = false, runDraft = false, reviewsOverride } = {}) {
+function prepareSpec(tag, items, dbPath, { draft = false, runDraft = false, reviewsOverride, attach = [] } = {}) {
   const matText = items.map((x) => x.clause).join('\n');
-  const sub = runYgl(['verify', 'submit', '--title', `合成目标 ${tag}`, '--text', '-', '--json'], { stdin: matText });
+  const sub = runYgl(['verify', 'submit', '--title', `合成目标 ${tag}`, '--text', '-', ...attach.flatMap((f) => ['--attach', f]), '--json'], { stdin: matText });
   const candPath = join(WORK, `cand-${tag}.json`);
   const revPath = join(WORK, `rev-${tag}.json`);
   writeFileSync(candPath, JSON.stringify(items.map((x) => ({
@@ -104,8 +126,12 @@ function prepareSpec(tag, items, dbPath, { draft = false, runDraft = false, revi
   return { matText, sub, prep };
 }
 
+/** 市场镜像钉的版本（只用来提示读数是在哪个版本上取的） */
+const PINNED = JSON.parse(readFileSync(join(ROOT, 'deploy', 'ygl-trees', 'package.json'), 'utf8')).dependencies?.['ygl-trees'] ?? null;
+
 const observed = {
   ygl_version: null,
+  pinned_version: PINNED,
   steps: {},
   folding_matrix: [],
   archive_verified: {},
@@ -115,6 +141,8 @@ try {
   const ver = runYgl(['--version']);
   observed.ygl_version = ver.stdout;
   check(ver.rc === 0 && /^\d+\.\d+\.\d+/.test(ver.stdout), '（准备）ygl-trees CLI 可执行并输出语义版本', { rc: ver.rc, stdout: ver.stdout, stderr: ver.stderr });
+
+  if (ver.stdout !== PINNED) console.log(`  （注意）本次跑的是 ${ver.stdout}，市场镜像钉的是 ${PINNED}：结论只对跑到的版本成立`);
 
   const init = runYgl(['db', 'init', '--json']);
   check(init.rc === 0 && init.json?.created === true, '（准备）临时 YGL_HOME 初始化成功', { rc: init.rc, json: init.json, stderr: init.stderr });
@@ -307,6 +335,91 @@ try {
   const avMissing = runYgl(['verify', 'archive', 'verify', join(WORK, 'no-such.zip'), '--json']);
   observed.archive_verified.missing = { rc: avMissing.rc };
   check(avMissing.rc !== 0, 'archive verify 缺失文件：非零退出码', { rc: avMissing.rc });
+
+  console.log('六、file 型检查器与 --submission（分片 0b）');
+  const fileItem = {
+    clause: 'D1 交付目录里要有一份名为 report.md 的报告。',
+    locator: 'material.md#D1',
+    checker: { type: 'file', glob: '*.md', min: 1, require: ['report.md'] },
+    notVacuousReason: '目录里没有 report.md 必判 FAIL',
+  };
+  const attachDir = join(WORK, 'attach');
+  mkdirSync(attachDir);
+  writeFileSync(join(attachDir, 'report.md'), '合成附件\n');
+  const fileNoAttach = prepareSpec('file-no-attach', [fileItem], snapDb);
+  const fileSpec = prepareSpec('file-attach', [fileItem], snapDb, { attach: [join(attachDir, 'report.md')] });
+  const fileSpecId = fileSpec.prep.json?.spec_id;
+  check(fileNoAttach.prep.rc === 1 && fileNoAttach.prep.json?.verdict !== 'ready' && fileSpec.prep.rc === 0 && fileSpec.prep.json?.verdict === 'ready' && fileSpec.prep.json?.rejected === 0,
+    'file 型：材料不带附件 prepare 过不了（rc=1），带 --attach 才冻结', { without: fileNoAttach.prep.json?.verdict, with: fileSpec.prep.json?.verdict });
+  const dirOf = (name, files) => {
+    const d = join(WORK, `submission-${name}`);
+    mkdirSync(d);
+    for (const f of files) writeFileSync(join(d, f), 'x\n');
+    return d;
+  };
+  const runFile = (extra) => runYgl(['verify', 'run', fileSpecId, '--db', snapDb, ...extra, '--no-archive', '--json']);
+  const fileRuns = {
+    pass: runFile(['--submission', dirOf('good', ['report.md'])]),
+    fail: runFile(['--submission', dirOf('wrong', ['other.txt'])]),
+    empty: runFile(['--submission', dirOf('empty', [])]),
+    none: runFile([]),
+  };
+  observed.steps.file = Object.fromEntries(Object.entries(fileRuns).map(([k, r]) => [k, { rc: r.rc, overall: r.json?.overall }]));
+  check(fileRuns.pass.rc === 0 && fileRuns.pass.json?.overall === 'PASS', 'file 型：目录里有 report.md → rc=0、PASS', fileRuns.pass.json);
+  check(fileRuns.fail.rc === 0 && fileRuns.fail.json?.overall === 'FAIL', 'file 型：目录里缺 report.md → rc=0、FAIL', fileRuns.fail.json);
+  check(fileRuns.empty.rc === 0 && fileRuns.empty.json?.overall === 'NEEDS-MATERIAL', 'file 型：交付目录是空的 → NEEDS-MATERIAL', fileRuns.empty.json);
+  check(fileRuns.none.rc === 0 && fileRuns.none.json?.overall === 'ERROR', 'file 型：没给 --submission → ERROR（不落 PASS）', fileRuns.none.json);
+  const noDb = runYgl(['verify', 'run', fileSpecId, '--submission', dirOf('nodb', ['report.md']), '--no-archive', '--json']);
+  observed.steps.file.no_db = { rc: noDb.rc };
+  check(noDb.rc === 2 && /--db/.test(String(noDb.json?.error ?? noDb.stderr)), '只含 file 型的 spec：run 仍要 --db（rc=2 用法错误）', { rc: noDb.rc, json: noDb.json });
+
+  console.log('七、agent / command 型（分片 0b）');
+  const outOfScope = {
+    agent: { type: 'agent' },
+    command: { type: 'command', argv: [process.execPath, '-e', 'process.exit(0)'] },
+  };
+  for (const [kind, checker] of Object.entries(outOfScope)) {
+    const clause = `X1 这一条只能由 ${kind} 型判。`;
+    const odd = { clause, locator: 'material.md#X1', checker, notVacuousReason: '合成' };
+    const alone = prepareSpec(`${kind}-alone`, [odd], snapDb);
+    check(alone.prep.rc === 1 && alone.prep.json?.verdict !== 'ready' && alone.prep.json?.rejected === 1,
+      `${kind} 单独一条：prepare rc=1、不冻结`, { rc: alone.prep.rc, verdict: alone.prep.json?.verdict });
+
+    const mixed = prepareSpec(`${kind}-mixed`, [passItem, odd], snapDb);
+    const mixedId = mixed.prep.json?.spec_id;
+    const mixedRun = runYgl(['verify', 'run', mixedId, '--db', snapDb, '--no-archive', '--json']);
+    check(mixed.prep.rc === 0 && mixed.prep.json?.verdict === 'ready' && mixed.prep.json?.rejected === 1 && mixedRun.rc === 0 && mixedRun.json?.overall === 'PASS' && mixedRun.json?.summary?.pass === 1 && mixedRun.json?.summary?.error === 0,
+      `${kind} 和可判条款一起交：prepare 仍 ready（rejected=1），run 只判留下的那条、overall=PASS`, { verdict: mixed.prep.json?.verdict, rejected: mixed.prep.json?.rejected, run: mixedRun.json?.overall });
+    const mixedTrace = runYgl(['verify', 'trace', mixedId, '--spec-version', '1', '--json']);
+    const exportPath = join(WORK, `${kind}-export.json`);
+    const mixedExport = runYgl(['verify', 'export', mixedId, '--out', exportPath, '--json']);
+    check(mixedTrace.rc === 0 && mixedTrace.json?.units?.length === 1 && mixedTrace.json?.rejected?.length === 1 && mixedTrace.json.rejected[0].source_clause === clause
+      && mixedExport.rc === 0 && !readFileSync(exportPath, 'utf8').includes(clause),
+      `${kind} 被剔掉的条款：trace.rejected 里看得到，export 的判据全文里没有`, { rejected: mixedTrace.json?.rejected, exportRc: mixedExport.rc });
+
+    // 绕过 prepare 进来的这两型（便携件 import）：run 判 ERROR，不会当 PASS
+    const src = prepareSpec(`${kind}-import`, [passItem, { ...passItem, clause: `P2 ${kind} 换型位。`, locator: 'material.md#P2' }], snapDb);
+    const bundle = join(WORK, `${kind}-portable.json`), changed = join(WORK, `${kind}-portable-changed.json`);
+    runYgl(['verify', 'export', src.prep.json?.spec_id, '--portable', '--out', bundle, '--json']);
+    retype(bundle, changed, { 1: checker });
+    const home2 = join(WORK, `home-${kind}`);
+    const other = { extraEnv: { YGL_HOME: home2 } };
+    runYgl(['db', 'init', '--json'], other);
+    const imported = runYgl(['verify', 'import', changed, '--json'], other);
+    const ran = runYgl(['verify', 'run', src.prep.json?.spec_id, '--db', snapDb, '--no-archive', '--json'], other);
+    observed.steps[`import_${kind}`] = { import_rc: imported.rc, run_rc: ran.rc, overall: ran.json?.overall, summary: ran.json?.summary };
+    check(imported.rc === 0 && ran.rc === 0 && ran.json?.overall === 'ERROR' && ran.json?.summary?.pass === 1 && ran.json?.summary?.error === 1,
+      `${kind} 经 import 进来后 run：那一条 ERROR，overall=ERROR 而不是 PASS`, { importRc: imported.rc, importErr: imported.json?.error ?? imported.stderr, runRc: ran.rc, overall: ran.json?.overall, summary: ran.json?.summary });
+  }
+
+  console.log('八、export 只导最新版（分片 0b）');
+  // 带上 --out：上游哪天认了这个旗标，导出件也只落在临时目录里
+  const expVer = runYgl(['verify', 'export', passSpecId, '--spec-version', '1', '--out', join(WORK, 'versioned-export.json'), '--json']);
+  const expPath = join(WORK, 'latest-export.json');
+  const expLatest = runYgl(['verify', 'export', passSpecId, '--out', expPath, '--json']);
+  observed.steps.export = { spec_version_rc: expVer.rc, rc: expLatest.rc };
+  check(expVer.rc === 2 && /--spec-version/.test(String(expVer.json?.error ?? expVer.stderr)), 'export 带 --spec-version：rc=2，报不认识的旗标', { rc: expVer.rc, json: expVer.json });
+  check(expLatest.rc === 0 && JSON.parse(readFileSync(expPath, 'utf8')).spec_id === passSpecId, 'export 不带版本：rc=0，导出这份 spec', expLatest.json);
 
   console.log('\nCONTRACT_SNAPSHOT=' + JSON.stringify(observed));
   console.log(`ygl-verify-contract-lock-test: ${pass} passed / ${fail} failed`);
