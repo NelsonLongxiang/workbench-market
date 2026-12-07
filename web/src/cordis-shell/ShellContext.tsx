@@ -10,7 +10,7 @@ import { createShellHost, type ShellHost, type ShellRouteContribution, type Shel
 const ShellHostContext = React.createContext<ShellHost | null>(null);
 
 export interface ShellHostProviderProps {
-  /** 可选外部注入宿主实例（测试或后续真实 Cordis 根桥接用）；缺省按组件生命周期持有单实例 */
+  /** 可选外部注入宿主实例（测试或后续真实 Cordis 根桥接用），路由由注入方在传入前登记好；缺省按组件生命周期持有单实例 */
   readonly host?: ShellHost;
   /** 市场身份世代（sessionGeneration），变化时自动清空所有已登记的非持久化呈现 store */
   readonly generation: number;
@@ -20,20 +20,17 @@ export interface ShellHostProviderProps {
 export function ShellHostProvider({ host: externalHost, generation, children }: ShellHostProviderProps) {
   const internalRef = React.useRef<ShellHost | null>(null);
   if (!externalHost && !internalRef.current) {
-    internalRef.current = createShellHost(generation);
+    const created = createShellHost(generation);
+    // 建出来时就登记，不能等 effect：按宿主渲染的 <Routes> 首屏若取到空表，深链会落进 `*` 兜底被带回首页。
+    // 宿主归本组件实例所有，只存路由数据、没有外部监听或定时器，随实例一起回收。
+    created.registerBuiltInRoutes();
+    internalRef.current = created;
   }
   const activeHost = externalHost ?? internalRef.current!;
 
   React.useEffect(() => {
     activeHost.setGeneration(generation);
   }, [activeHost, generation]);
-
-  React.useEffect(() => {
-    const disposeBuiltIn = activeHost.registerBuiltInRoutes();
-    return () => {
-      disposeBuiltIn();
-    };
-  }, [activeHost]);
 
   return <ShellHostContext.Provider value={activeHost}>{children}</ShellHostContext.Provider>;
 }
