@@ -1777,9 +1777,19 @@ try {
         'B20a（#1250 真实库）60 份报告中旧 5 份归档、新 55 份现行：archived=archived&limit=50 完整返回旧 5 份，不因先截断而假空',
         { winArch: (winArch.json?.reports ?? []).map(r => r.id), activeLen: winActive.json?.reports?.length });
       // (b) 200+ 上限跨页回归：真实生成到 215 份，验证 active 被前 205 份归档挤出和 archived 横跨 200 页两端
-      for (let id = 61; id <= 215; id++) {
-        await bv(boss, 'POST', '/synth-arch-win/reports', G({ subject: `item:win-${id}`, claims: [{ kind: 'conclusion', text: `第${id}份` }] }));
+      // B20b 间歇少一份的诊断（属主裁定，调研 7484938160：srv.call 出错返回 status 0 不抛、服务端日志也不打印，候选根因是某一次 POST 静默失败）：
+      // 逐份断言 2xx 且编号依次递增；不对就记下是哪一份、什么状态；失败时把服务端日志末尾一并打出，不再只看到「少一份」
+      const WIN_TOTAL = 215, loopMade = [], loopBad = [];
+      const logTail = () => srv.log().trim().split('\n').slice(-40).join('\n');
+      for (let id = 61; id <= WIN_TOTAL; id++) {
+        const rr = await bv(boss, 'POST', '/synth-arch-win/reports', G({ subject: `item:win-${id}`, claims: [{ kind: 'conclusion', text: `第${id}份` }] }));
+        const gotId = rr.json?.report?.id;
+        if (rr.status >= 200 && rr.status < 300 && gotId === id) loopMade.push(gotId);
+        else loopBad.push({ want: id, status: rr.status, got: gotId, text: String(rr.text ?? '').slice(0, 120) });
       }
+      check(loopBad.length === 0 && loopMade.length === WIN_TOTAL - 60,
+        'B20b-0（#1250 真实库）61..215 共 155 份逐份生成：每次都是 2xx 且编号恰好是预期的那一号（少造或静默失败会点名是哪一份）',
+        { made: loopMade.length, bad: loopBad.slice(0, 5), badCount: loopBad.length, serverLogTail: logTail() });
       // 归档最新 205 份（id 11..215），留下 id 6..10 现行（共 5 份现行落在前 200 之外），同时 id 1..5 仍是旧归档
       const insArch = db.prepare("INSERT OR REPLACE INTO bench_report_archives (bench, report_id, archived_by, archived_at, reason) VALUES ('synth-arch-win', ?, 'user:alpha', ?, '批量归档')");
       db.exec('BEGIN');
@@ -1790,11 +1800,16 @@ try {
       // 清除 11..210 归档，只留旧 1..5 和新 211..215 归档（横跨 200 窗口两端）
       db.prepare("DELETE FROM bench_report_archives WHERE bench = 'synth-arch-win' AND report_id BETWEEN 11 AND 210").run();
       const splitArch = await bv(boss, 'GET', '/synth-arch-win/reports?archived=archived&limit=50');
-      check(deepActive.status === 200 && JSON.stringify((deepActive.json?.reports ?? []).map(r => r.id)) === JSON.stringify([10, 9, 8, 7, 6])
-          && deepArch.status === 200 && deepArch.json?.reports?.length === 50 && deepArch.json.reports[0].id === 215
-          && splitArch.status === 200 && JSON.stringify((splitArch.json?.reports ?? []).map(r => r.id)) === JSON.stringify([215, 214, 213, 212, 211, 5, 4, 3, 2, 1]),
-        'B20b（#1250 真实库跨200页）最新 205 份全归档时 active 模式跨页取回更早的 6..10；横跨两端的归档（211..215 + 1..5）一次取齐',
-        { deepActive: (deepActive.json?.reports ?? []).map(r => r.id), deepArchLen: deepArch.json?.reports?.length, splitArch: (splitArch.json?.reports ?? []).map(r => r.id) });
+      // B20b 拆成三条断言：哪一条红一眼看出是哪个读法错了；每条失败都带服务端日志末尾
+      check(deepActive.status === 200 && JSON.stringify((deepActive.json?.reports ?? []).map(r => r.id)) === JSON.stringify([10, 9, 8, 7, 6]),
+        'B20b-1（#1250 真实库跨200页）最新 205 份全归档时 active 模式跨页取回更早的 6..10',
+        { status: deepActive.status, deepActive: (deepActive.json?.reports ?? []).map(r => r.id), serverLogTail: logTail() });
+      check(deepArch.status === 200 && deepArch.json?.reports?.length === 50 && deepArch.json.reports[0].id === 215,
+        'B20b-2（#1250 真实库跨200页）archived 模式 limit=50 取满 50 份，最新一份是 215',
+        { status: deepArch.status, len: deepArch.json?.reports?.length, first: deepArch.json?.reports?.[0]?.id, serverLogTail: logTail() });
+      check(splitArch.status === 200 && JSON.stringify((splitArch.json?.reports ?? []).map(r => r.id)) === JSON.stringify([215, 214, 213, 212, 211, 5, 4, 3, 2, 1]),
+        'B20b-3（#1250 真实库跨200页）横跨两端的归档（211..215 + 1..5）一次取齐',
+        { status: splitArch.status, splitArch: (splitArch.json?.reports ?? []).map(r => r.id), serverLogTail: logTail() });
     }
     // B21：只读权限拒归档/写显示名、跨台视图归档筛选与输入校验边界（杀变异 N6–N11）
     {
