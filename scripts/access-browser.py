@@ -185,6 +185,7 @@ with sync_playwright() as p:
     owner_detail = pg.get_by_test_id('acc-grant-detail')
     expect(owner_detail.locator('tr[data-row-key]')).to_have_count(4)
     check('展开后保留原四条记录，已收回的记录不标已覆盖', owner_detail.get_by_test_id('acc-covered').count() == 2 and '已收回' in owner_detail.inner_text() and owner_detail.locator('tr[data-row-key="6"]').get_by_test_id('acc-covered').count() == 0, owner_detail.inner_text())
+    check('#1093 旧授予标待收口：只有迁移补的 10 号标「待收口：迁移补的」，折叠行写 1 条旧授予待收口', owner_detail.get_by_test_id('acc-closure-pending').count() == 1 and owner_detail.locator('tr[data-row-key="10"]').get_by_test_id('acc-closure-pending').inner_text().strip() == '待收口：迁移补的' and owner_row.get_by_test_id('acc-closure-count').inner_text().strip() == '1 条旧授予待收口', owner_detail.inner_text())
     check('授予来源区分系统迁移与持久核准主体，不随旧登录换绑', '系统（迁移）' in owner_detail.locator('tr[data-row-key="10"]').inner_text() and '甲经理（历史登录）' in owner_detail.locator('tr[data-row-key="6"]').inner_text())
     if os.environ.get('ACCESS_SHOTS'):
         pg.screenshot(path=os.path.join(os.environ['ACCESS_SHOTS'], 'expanded-1440.png'), full_page=True, animations='disabled')
