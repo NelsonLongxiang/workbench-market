@@ -14,6 +14,7 @@
  */
 import { createHash } from 'node:crypto';
 import { db } from '../db.ts';
+import { boundSql } from './team-binding-sql.ts';
 
 export const DECISION_CARD_HEAD = '[A2A decision-card] v1';
 /** 整条信封文本的上限：问题 2000 字、选项 6×300、理由、16 个文件名，再留余量 */
@@ -107,15 +108,38 @@ export function teamInSignerRoster(team: string, peerRoot: string, keyFingerprin
     WHERE s.team = ? AND s.peer_root = ? AND s.key_fingerprint = ? AND s.peer_root <> '' AND s.key_fingerprint <> '' LIMIT 1`).get(team, peerRoot, keyFingerprint));
 }
 
-/** #1107 B-2：按「卡上团队 + 签名宿主」找当前生效分配里的人。
- *  口径与团队页一致：取这个 (team, peer_root, key_fingerprint) 下此刻仍生效（ended_at IS NULL）的分配；
- *  多个席位都分给人时取最早分配的那位（同一人多个席位自然落到同一个值）。没有分配返回空串（= 属主）。
- *  只查表、不抛：本仓的席位分配写在 seat_assignments（由团队页 /api/teams/assign 落库），测试与旧库可能没有这张表。 */
-export function resolveCardAssignee(team: string, peerRoot: string, keyFingerprint: string): string {
+/** #1107 B-2：这张卡来自哪个席位的角色，就找「这个团队在签名宿主上、同一角色的席位」当前生效分配里的人。
+ *  卡只带 proposer_kind（router / observer），不带席位号：按名册里这个 (team, peer_root, key_fingerprint) 下角色相同的席位去认分配
+ *  （设计 7487788550：「这张卡来自哪个席位 → 这个席位分配给谁」；评审 7493510841 M1：不能按团队任意席位取，否则总工卡会投给普通成员）。
+ *  · 总工（router）不分配给员工（团队页 router_not_assignable）：总工提的卡一律留给属主，返回空串。
+ *  · 多个同角色席位都分给人时取最早分配的那位；认不出席位、没有分配返回空串（= 属主）。
+ *  只查表、不抛：席位分配写在 seat_assignments（团队页 /api/teams/assign 落库），测试与旧库可能没有这张表。 */
+export function resolveCardAssignee(team: string, peerRoot: string, keyFingerprint: string, proposerKind: string): string {
+  if (proposerKind === 'router') return '';
   try {
-    const row = db.prepare("SELECT principal_id FROM seat_assignments WHERE team = ? AND peer_root = ? AND key_fingerprint = ? AND ended_at IS NULL ORDER BY assigned_at, id LIMIT 1").get(team, peerRoot, keyFingerprint) as { principal_id: string } | undefined;
+    // 与团队页 activeAssignment 同口径：按 (host, team, seat, seat_id) 找生效分配，并要求记下的节点就是现在认得出的那个（节点换了不算）
+    const row = db.prepare(`SELECT a.principal_id AS principal_id FROM a2a_roster_node_seats s
+      JOIN seat_assignments a ON a.host = s.host AND a.team = s.team AND a.seat = s.seat AND a.seat_id = s.seat_id AND a.ended_at IS NULL
+      WHERE s.team = ? AND s.peer_root = ? AND s.key_fingerprint = ? AND s.role = ? AND ${boundSql('a')}
+      ORDER BY a.assigned_at, a.id LIMIT 1`).get(team, peerRoot, keyFingerprint, proposerKind) as { principal_id: string } | undefined;
     return row?.principal_id ?? '';
   } catch { return ''; }
+}
+
+/** 卡表上的归属列在不在（#1107 B-2 的迁移成功没有）。启动自检用；表缺失、查询抛错都当不在 */
+export function assigneeColumnPresent(): boolean {
+  try {
+    return Boolean(db.prepare("SELECT 1 FROM pragma_table_info('a2a_decision_cards') WHERE name = 'assignee_principal'").get());
+  } catch { return false; }
+}
+
+/** 归属人此刻是不是在用的人（与团队页分配时的 personActive 同一判据：kind='person' 且 status='active'）。
+ *  空串（= 属主）、查不到、表缺失都算「不是在用的人」——调用方据此把卡回落列给属主（评审 7493510841 M3）。 */
+export function assigneeIsActive(assignee: string): boolean {
+  if (!assignee) return false;
+  try {
+    return Boolean(db.prepare("SELECT 1 FROM principals WHERE id = ? AND kind = 'person' AND status = 'active'").get(assignee));
+  } catch { return false; }
 }
 
 /** #1107 B-2：投给某个人的还在等的卡（「等你拍板」里「投给我的」那类）。assignee_principal 精确等于该人。 */
@@ -154,11 +178,11 @@ export function applyDecisionCard(signer: { peerRoot: string; keyFingerprint: st
     else if (!cur && doc.state === 'waiting' && Number((db.prepare("SELECT COUNT(*) AS n FROM a2a_decision_cards WHERE peer_root = ? AND key_fingerprint = ? AND team = ? AND state = 'waiting'").get(signer.peerRoot, signer.keyFingerprint, c.team) as { n: number }).n) >= WAITING_PER_TEAM_MAX) out = 'limited';
     else {
       // #1107 B-2：入卡时按「这张卡来自哪个团队的席位 → 该席位此刻分配给谁」落一个 assignee_principal；空串 = 投属主。
-      // 只在「新卡落库 / 版本前进」这一次解析；之后分配变化不迁移旧卡（语义见 README 与 attention 提供方）。
+      // 归属在卡**首次落库**那一次定（INSERT 带值；下面 ON CONFLICT 的 DO UPDATE 不含 assignee_principal，版本前进不改归属）；之后分配变化不迁移旧卡（语义见 attention 提供方 a2a-decisions-mine 与「投给谁谁看」）。
       // 解析失败（表缺失、查询抛错）一律回落空串，不影响收卡。
       let assignee = '';
       try {
-        assignee = resolveCardAssignee(c.team, signer.peerRoot, signer.keyFingerprint);
+        assignee = resolveCardAssignee(c.team, signer.peerRoot, signer.keyFingerprint, c.proposer_kind);
       } catch { assignee = ''; }
       db.prepare(`INSERT INTO a2a_decision_cards (peer_root, key_fingerprint, team, card_id, rev, state, doc_sha256, proposer_kind, level, question, options, recommended, reason, files, decide_at, created_at, decided_at, decided_option, received_at, assignee_principal)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

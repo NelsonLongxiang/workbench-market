@@ -6,6 +6,10 @@
  *   二 未分配→投属主（回归）：Flood 无分配，推 c-flood → assignee=''，属主清单里有，beta 的没有。
  *   三 撤销分配后：收回 Ops，推 c-ops2 → 新卡 assignee=''（投属主）；老卡 c-ops 仍归 user:beta、仍在 beta 清单。
  *   四 改分配只影响新卡：Ops 改分给 user:no-flag，推 c-ops3 → 新卡归 user:no-flag；老卡不动（语义：落库那一次解析，不迁移）。
+ *   五 总工的卡留给属主（评审 7493510841 M1）：团队里普通成员席位分给了人，推 proposer_kind=router 的卡 → assignee=''、在属主清单；
+ *      且解析只认提卡那个角色的席位（观察者卡不看成员席位的分配）。
+ *   六 收卡人在页面上办得了（M2）：「投给我的」条目经前端函数取得到宿主拍板地址（hostDecideAt / hostDecisionOf）。
+ *   七 归属人停用后回落属主（M3）：把收卡人停用 → 这张卡回到属主清单，不再对谁都不可见。
  *   node scripts/a2a-decision-cards-assignee-test.mjs              测本仓库
  *   node scripts/a2a-decision-cards-assignee-test.mjs --root DIR   测另一棵目录树（旧代码应变红）
  */
@@ -24,6 +28,10 @@ import { legacySeed } from './lib/legacy-dept-seed.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
 const ROOT = resolve(arg >= 0 ? process.argv[arg + 1] : join(HERE, '..'));
+
+// 前端纯函数直接测（评审 7493510841 M2：「投给我的」条目在页面上要办得了）；旧代码没有 HOST_DECISION_SOURCES 时用原函数
+const { hostDecideAt, HOST_DECISION_SOURCES = ['a2a-decisions'] } = await import(pathToFileURL(join(ROOT, 'web/src/attention-view.ts')).href).catch(() => ({ hostDecideAt: () => null, HOST_DECISION_SOURCES: [] }));
+const { hostDecisionOf } = await import(pathToFileURL(join(ROOT, 'web/src/review-view.ts')).href).catch(() => ({ hostDecisionOf: () => null }));
 const PRELOAD = pathToFileURL(join(HERE, 'identity-fake-preload.mjs')).href;
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log('  OK ' + name); } else { fail++; console.log('  FAIL ' + name + ' ' + (typeof extra === 'string' ? extra : JSON.stringify(extra))); } };
@@ -108,6 +116,9 @@ try {
       for (const [team, seat] of [['lab/canvas/Ops', 'lab/00000001'], ['lab/canvas/Flood', 'lab/00000002']]) {
         d.prepare("INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, role, first_seen_at) VALUES (?, ?, ?, ?, ?, 'observer', ?)").run(lab.url, lab.fp, lab.host, team, seat, now);
       }
+      // Ops 再报一个普通成员席位和一个总工席位（五用：总工的卡不能投给成员席位上的人；观察者的卡不看成员席位的分配）
+      d.prepare("INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, role, first_seen_at) VALUES (?, ?, ?, 'lab/canvas/Ops', 'lab/00000003', 'member', ?)").run(lab.url, lab.fp, lab.host, now);
+      d.prepare("INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, role, first_seen_at) VALUES (?, ?, ?, 'lab/canvas/Ops', 'lab/00000004', 'router', ?)").run(lab.url, lab.fp, lab.host, now);
     } finally { d.close(); }
   }
   // 种两个启用的「人」（assign 要求 personActive）：beta（要收卡的）、no-flag（改派对象）。identity-fake 只种 root-admin
@@ -168,6 +179,38 @@ try {
   const betaMine4 = await mineOf(SESSIONS.beta);
   ok('no-flag 的清单有 c-ops3', nfMine.some((s) => s.endsWith(':c-ops3')), nfMine);
   ok('beta 的清单没有 c-ops3（改派不迁移老持有人清单）', !betaMine4.some((s) => s.endsWith(':c-ops3')), betaMine4);
+  console.log('五、总工的卡留给属主；解析只认提卡那个角色的席位');
+  const am = await call('POST', '/api/teams/assign', { host: lab.host, team: 'lab/canvas/Ops', seat: 'lab/00000003', seat_id: '', principal: 'user:beta' });
+  ok('前置：成员席位分给 user:beta 成功', am.status === 201, am.text);
+  ok('给总工席位分配会被拒（router_not_assignable）', (await call('POST', '/api/teams/assign', { host: lab.host, team: 'lab/canvas/Ops', seat: 'lab/00000004', seat_id: '', principal: 'user:beta' })).status === 422);
+  const c5 = await send(card({ id: 'c-router', proposer_kind: 'router' }));
+  ok('总工的卡收下且 assignee 为空（留给属主，不投给成员席位上的人）', c5.json?.status === 'stored' && (cardRow('c-router')?.assignee_principal ?? '') === '', cardRow('c-router'));
+  ok('总工的卡在属主清单', (await ownIds(web(SESSIONS.alpha))).some((s) => s.endsWith(':c-router')));
+  ok('成员席位上的人（beta）的清单里没有总工的卡', !(await mineOf(SESSIONS.beta)).some((s) => s.endsWith(':c-router')));
+  // Flood 的观察者席位没有分配、Ops 的成员席位有分配：观察者的卡不看成员席位 → 仍投属主（用一张新 Flood 卡复核，免受上面撤销/改派的影响）
+  const c6 = await send(card({ id: 'c-flood2', team: 'lab/canvas/Flood' }));
+  ok('观察者的卡不因别的团队/别的角色的分配而改投（c-flood2 仍投属主）', c6.json?.status === 'stored' && (cardRow('c-flood2')?.assignee_principal ?? '') === '', cardRow('c-flood2'));
+  console.log('六、收卡人在页面上办得了（前端识别「投给我的决策卡」）');
+  const betaItems = items(await attention(web(SESSIONS.beta)), 'a2a-decisions-mine');
+  const mineItem = betaItems.find((x) => String(x.source_id).endsWith(':c-ops3') || String(x.source_id).endsWith(':c-ops'));
+  ok('beta 的「投给我的」里有条目可测', Boolean(mineItem), betaItems.map((x) => x.source_id));
+  const decideAt = mineItem ? hostDecideAt(mineItem) : null;
+  ok('hostDecideAt 取得到宿主拍板地址（不是 null）', typeof decideAt === 'string' && /^https?:\/\//.test(decideAt), decideAt);
+  const decision = mineItem ? hostDecisionOf(mineItem) : null;
+  ok('hostDecisionOf 认得出这张卡（问句、选项在）', Boolean(decision) && typeof decision.question === 'string' && Array.isArray(decision.options), decision);
+  ok('收卡人的条目不带市场页内确认（confirm 为 null，只能去宿主拍板）', Boolean(decision) && decision.confirm === null, decision);
+  ok('来源常量含 a2a-decisions-mine', Array.isArray(HOST_DECISION_SOURCES) && HOST_DECISION_SOURCES.includes('a2a-decisions-mine'), HOST_DECISION_SOURCES);
+  console.log('七、归属人停用后回落属主');
+  const unassignFirst = await call('POST', '/api/teams/unassign', { host: lab.host, team: 'lab/canvas/Ops', seat: 'lab/00000001', seat_id: '' });
+  ok('前置：先收回观察者席位的分配（让老卡只靠 assignee 归属）', unassignFirst.status === 200 || unassignFirst.status === 404, unassignFirst.text);
+  {
+    const d = db();
+    try { d.prepare("UPDATE principals SET status = 'disabled' WHERE id = 'user:no-flag'").run(); } finally { d.close();
+    }
+  }
+  ok('老卡 c-ops3 在库里的归属仍是 user:no-flag（停用不改库）', cardRow('c-ops3')?.assignee_principal === 'user:no-flag', cardRow('c-ops3'));
+  ok('归属人停用后，这张卡回到属主清单（不再对谁都不可见）', (await ownIds(web(SESSIONS.alpha))).some((s) => s.endsWith(':c-ops3')));
+  ok('归属人在用的老卡（c-ops 归 user:beta）不进属主清单', !(await ownIds(web(SESSIONS.alpha))).some((s) => s.endsWith(':c-ops')));
 } catch (e) {
   fail++; console.log('  FAIL 中途抛错：' + (e?.stack ?? e));
 } finally {

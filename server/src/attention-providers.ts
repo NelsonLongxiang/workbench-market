@@ -57,7 +57,7 @@ import type { RelationProposalService } from './services/relation-proposal.ts';
 import type { AreaService } from './services/area.ts';
 import { browserMarked, rawLoopback } from './surfaces.ts';
 import { teamName } from './team-relation.ts';
-import { waitingCardsForPrincipal, waitingDecisionCards } from './services/a2a-decision-cards.ts';
+import { assigneeColumnPresent, assigneeIsActive, waitingCardsForPrincipal, waitingDecisionCards } from './services/a2a-decision-cards.ts';
 import type { NodeDecisionService } from './services/node-decisions.ts';
 import { canRelease, canSee, creatorOf, holdsManagementGrant, isManagement, itemDecisionVerdict, requestViewer, stuckGoesTo, TERMINAL_STATES, turnOf, type WorkItemViewer } from './work-item-access.ts';
 import { pendingAsksOfEvent } from './services/attention-sources.ts';
@@ -99,7 +99,20 @@ function taskKind(t: { id: string; source: string }): (typeof TASK_KINDS)[number
 /** 统一待办里，别的提供方已经单独列出的那几类（按「来源:id」前缀剔掉，同一条不出现两次） */
 export const TASKS_DEDUPED_PREFIXES = ['change-request:'] as const;
 
+/** #1107 B-2 的安全行为「投给别人的卡不进属主清单」靠两样撑着：卡表上有 assignee_principal 这一列（迁移成功）、
+ *  「投给我的决策卡」这个提供方登记在册（收卡人有地方看）。启动自检核这两样，缺一样就拒绝启动——缺了就是「卡投出去了却没人能看到」。 */
+let attentionSources: (() => string[]) | null = null;
+export function decisionCardsByPersonSelfCheck(): { ok: boolean; reason: string | null } {
+  try {
+    if (!assigneeColumnPresent()) return { ok: false, reason: 'a2a_decision_cards.assignee_principal-missing' };
+    const sources = attentionSources ? attentionSources() : [];
+    if (!sources.includes('a2a-decisions-mine') || !sources.includes('a2a-decisions')) return { ok: false, reason: 'decision-card-providers-missing' };
+    return { ok: true, reason: null };
+  } catch (e) { return { ok: false, reason: (e as Error)?.message?.slice(0, 120) || 'error' }; }
+}
+
 export function installAttentionProviders(attention: AttentionService, deps: AttentionDeps): Array<() => void> {
+  attentionSources = () => attention.sources();
   const sop = () => svc<SopService>('sop');
   // 8d：答法和「看不到时怎么拒」挂在提供方上（attention-answers.ts），这里只多包一层
   const provide = (p: AttentionProvider<express.Request>) => attention.provide(withAnswers(p, deps));
@@ -521,8 +534,9 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
         if (cookie) { const who = await identity().resolveViewer(cookie); if (who.ok) principal = svc<PrincipalService>('principals').principalOf(identity().providerName() ?? '', who.viewer.login) ?? who.viewer.sub; }
         const owner = Boolean(principal && svc<GrantService>('grants').isOwner(principal));
         if (!cli && !owner) return null;
-        // #1107 B-2：分配给具体人的卡不再进属主清单（投给谁谁看）；分配给属主本人或未分配的照旧。命令行是管理视角，看全部
-        const cards = waitingDecisionCards().filter((c) => cli || c.assignee_principal === '' || c.assignee_principal === principal);
+        // #1107 B-2：分配给具体人的卡不再进属主清单（投给谁谁看）；分配给属主本人或未分配的照旧。命令行是管理视角，看全部。
+        // 评审 7493510841 M3：归属人已不是在用的人（停用、删掉），这张卡对谁都不可见——读取时回落，仍列给属主
+        const cards = waitingDecisionCards().filter((c) => cli || c.assignee_principal === '' || c.assignee_principal === principal || !assigneeIsActive(c.assignee_principal));
         // #1107 A：属主本人登录、这个节点配了决卡委托的，条目带上确认要指认的那张卡和版本；命令行和没配的只给宿主链接
         const paired = new Map<string, boolean>();
         if (owner) {
