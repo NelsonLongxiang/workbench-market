@@ -3,6 +3,7 @@ import React from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { retiredRedirect } from './page-paths';
 import { BUILT_IN_ROUTE_MANIFEST, type BuiltInRoutePluginId } from './cordis-shell/route-manifest';
+import { ShellHostProvider } from './cordis-shell/ShellContext';
 import Shell from './components/Shell';
 import { KeyOutlined } from '@ant-design/icons';
 import { api } from './api';
@@ -167,32 +168,36 @@ export default function App() {
   // 嵌入使用页占满整屏，脱离侧边栏壳
   if (location.pathname.startsWith('/use/')) {
     return (
-      <React.Fragment key={gen}>
-        <OutboundBanner />
-        <Routes>
-          {FRAMELESS_USE_ROUTES.map((entry) => (
-            <Route key={entry.pluginId} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.pluginId as RenderableBuiltInPluginId]()} />
-          ))}
-        </Routes>
-      </React.Fragment>
+      <ShellHostProvider generation={gen}>
+        <React.Fragment key={gen}>
+          <OutboundBanner />
+          <Routes>
+            {FRAMELESS_USE_ROUTES.map((entry) => (
+              <Route key={entry.pluginId} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.pluginId as RenderableBuiltInPluginId]()} />
+            ))}
+          </Routes>
+        </React.Fragment>
+      </ShellHostProvider>
     );
   }
 
   return (
-    <Shell key={gen} admin={admin} footer={<><LoginChip />{surface !== 'control' && <ViewerChip />}{surface !== 'control' && <PasswordChip />}<AdminTokenBadge /></>}>
-      <OutboundBanner />
-      <Routes>
-        {SHELL_ROUTES_BEFORE_EXT.map((entry) => (
-          <Route key={entry.pluginId} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.pluginId as RenderableBuiltInPluginId]()} />
-        ))}
-        {extensionRoutes.filter((route) => route !== lifecycleExtension).map((route) => (
-          <Route key={route.key} path={route.path} element={route.element} />
-        ))}
-        {SHELL_ROUTES_AFTER_EXT.filter((entry) => !entry.devOnly || BenchBlocksDemo !== null).map((entry) => (
-          <Route key={entry.pluginId} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.pluginId as RenderableBuiltInPluginId]()} />
-        ))}
-        <Route path="*" element={<Navigate to={retiredRedirect(location.pathname) ?? '/'} replace />} />
-      </Routes>
-    </Shell>
+    <ShellHostProvider generation={gen}>
+      <Shell key={gen} admin={admin} footer={<><LoginChip />{surface !== 'control' && <ViewerChip />}{surface !== 'control' && <PasswordChip />}<AdminTokenBadge /></>}>
+        <OutboundBanner />
+        <Routes>
+          {SHELL_ROUTES_BEFORE_EXT.map((entry) => (
+            <Route key={entry.pluginId} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.pluginId as RenderableBuiltInPluginId]()} />
+          ))}
+          {extensionRoutes.filter((route) => route !== lifecycleExtension).map((route) => (
+            <Route key={route.key} path={route.path} element={route.element} />
+          ))}
+          {SHELL_ROUTES_AFTER_EXT.filter((entry) => !entry.devOnly || BenchBlocksDemo !== null).map((entry) => (
+            <Route key={entry.pluginId} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.pluginId as RenderableBuiltInPluginId]()} />
+          ))}
+          <Route path="*" element={<Navigate to={retiredRedirect(location.pathname) ?? '/'} replace />} />
+        </Routes>
+      </Shell>
+    </ShellHostProvider>
   );
 }
