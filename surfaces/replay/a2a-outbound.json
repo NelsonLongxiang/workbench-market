@@ -63,8 +63,14 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "165", "etag": "W/\"a5-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "team": "market", "key": "present", "card": { "name": "workbench-market", "session": "market", "team": "market", "expiresAt": 1893618000000, "sessionTeams": [] }, "binding": { "n": 0 } }
+            "headers": { "cache-control": "private, no-store", "content-length": "209", "etag": "W/\"d1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "team": "market",
+              "key": "present",
+              "card": { "name": "workbench-market", "session": "market", "team": "market", "expiresAt": 1893618000000, "sessionTeams": [] },
+              "binding": { "n": 0 },
+              "decision_card_inbound": { "not_in_roster": 1 }
+            }
           }
         },
         {

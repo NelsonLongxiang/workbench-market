@@ -26,7 +26,24 @@ const counts: Record<string, number> = {};
 export const decisionCardCounts = (): Readonly<Record<string, number>> => ({ ...counts });
 const note = (k: string): void => { counts[k] = (counts[k] ?? 0) + 1; };
 
-const refuse = (status: number, code: string, why: string): Out => { note(why); return { status, body: { ok: false, error: code } }; };
+/** 每次拒收落一行结构化日志（可观测性改动，不改验签与任何判定）：只放诊断字段——原因代号、来源根地址、团队、卡号、时点。
+ *  不放令牌、签名原文、载荷内容；对外应答形状照旧（{ ok:false, error:<代号> }）。 */
+const refuseLine = (why: string, detail: { root?: string; team?: string; card?: string }): void => {
+  try {
+    console.error(JSON.stringify({
+      source: 'a2a-decision-card', event: 'refused', reason: why, at: new Date().toISOString(),
+      ...(detail.root ? { root: detail.root } : {}),
+      ...(detail.team ? { team: detail.team } : {}),
+      ...(detail.card ? { card: detail.card } : {}),
+    }));
+  } catch { /* 记日志失败不影响判定 */ }
+};
+
+const refuse = (status: number, code: string, why: string, detail: { root?: string; team?: string; card?: string } = {}): Out => {
+  note(why);
+  refuseLine(why, detail);
+  return { status, body: { ok: false, error: code } };
+};
 
 export async function handleInboundDecisionCard(req: Req, deps: { audiences: () => string[]; now?: () => number }): Promise<Out | null> {
   const body = (req.body ?? {}) as Record<string, unknown>;
@@ -37,16 +54,16 @@ export async function handleInboundDecisionCard(req: Req, deps: { audiences: () 
   const now = deps.now?.() ?? Date.now();
   const root = originOf(String(req.headers['x-a2a-caller-url'] ?? ''));
   const zone = liveRosterZone(root);
-  if (!zone) return refuse(401, 'untrusted-origin', 'not_in_roster');
+  if (!zone) return refuse(401, 'untrusted-origin', 'not_in_roster', { root });
   const verdict = await verifyReceiptSigner(req, req.rawBody ?? Buffer.alloc(0), { task_id: '', kind: 'delivery', event_id: '', delivery_id: 0, peer_root: root, peer_zone: zone }, deps.audiences(), now);
-  if (!verdict.ok) return refuse(401, 'untrusted-origin', `sig_${verdict.reason}`);
-  if (pinnedVerdict(root, verdict.publicKey) !== 'ok') return refuse(401, 'untrusted-origin', 'not_pinned');
+  if (!verdict.ok) return refuse(401, 'untrusted-origin', `sig_${verdict.reason}`, { root });
+  if (pinnedVerdict(root, verdict.publicKey) !== 'ok') return refuse(401, 'untrusted-origin', 'not_pinned', { root });
   let raw: unknown = null;
   try { raw = JSON.parse(nl < 0 ? '' : message.slice(nl + 1)); } catch { raw = null; }
   const parsed = parseDecisionCardDoc(raw);
-  if (!parsed.ok) return refuse(400, 'decision-card-invalid', `bad_${parsed.reason}`);
+  if (!parsed.ok) return refuse(400, 'decision-card-invalid', `bad_${parsed.reason}`, { root });
   const fp = keyFingerprint(verdict.publicKey);
-  if (!teamInSignerRoster(parsed.doc.card.team, root, fp)) return refuse(403, 'team-not-bound', 'team_not_bound');
+  if (!teamInSignerRoster(parsed.doc.card.team, root, fp)) return refuse(403, 'team-not-bound', 'team_not_bound', { root, team: parsed.doc.card.team, card: parsed.doc.card.id });
   const status = applyDecisionCard({ peerRoot: root, keyFingerprint: fp }, parsed.doc, now);
   note(status);
   // 这个团队在等的卡已经到上限：新卡不收（已有的卡照常改状态）
