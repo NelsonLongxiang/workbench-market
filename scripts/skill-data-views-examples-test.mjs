@@ -60,6 +60,34 @@ try {
     } else ok(`${say(b)}：标记认得`, false, `不认识的标记 ${b.kind}`);
   }
   ok('七种标记技能里都有例子', ['dataset', 'rows', 'upsert', 'append', 'delete', 'query', 'view-doc'].every((k) => seen.has(k)), [...seen]);
+  // 谱系列（references/datasets.md「原件、派生与同源副本」）：文字里写的拒收规则，逐条用真实现核——例子只证明「写得进」，这里证明「该拒的拒」，文字和代码对不上会红
+  {
+    const E = 'evidence_index', SHA_A = 'a'.repeat(64), SHA_B = 'b'.repeat(64);
+    const count = async () => (await s.query({ dataset: E, measures: [{ as: 'n', fn: 'count' }] }, {})).rows[0].n;
+    const before = await count();
+    const reject = async (what, fn, hint) => { const r = await tryIt(fn); ok(`谱系：${what} → 409 整批拒收，点名哪一行`, r.error?.code === 'conflict' && (r.error.details ?? []).some((d) => d.includes(hint)), r.error ?? r.value); };
+    const good = await tryIt(() => s.append(E, [{ id: 'E9', category: '合同', site: '东区', day: '2026-02-01', status: '有效', kind: 'derived', origin: 'E1', sha256: SHA_A }], ctx()));
+    ok('谱系：合规的派生件照常写入（对照：后面的拒收不是因为别的原因）', !good.error && good.value.inserted === 1, good.error ?? good.value);
+    const row = (id, over) => ({ id, category: '合同', site: '东区', day: '2026-02-02', status: '有效', kind: 'derived', origin: 'E1', sha256: SHA_A, ...over });
+    await reject('派生件不给 origin', () => s.append(E, [row('X1', { origin: null })], ctx()), 'X1');
+    await reject('origin 指向不存在的行', () => s.append(E, [row('X2', { origin: 'NOPE' })], ctx()), 'NOPE');
+    await reject('origin 指向自己', () => s.append(E, [row('X3', { origin: 'X3' })], ctx()), 'X3');
+    await reject('派生件指向派生件（不接力）', () => s.append(E, [row('X4', { origin: 'E2' })], ctx()), 'X4');
+    await reject('kind 不是三个值之一', () => s.append(E, [row('X5', { kind: 'other' })], ctx()), 'X5');
+    await reject('副本摘要与原件不一致', () => s.append(E, [row('X6', { kind: 'copy', sha256: SHA_B })], ctx()), 'X6');
+    await reject('副本不写摘要', () => s.append(E, [row('X7', { kind: 'copy', sha256: null })], ctx()), 'X7');
+    await reject('摘要大小写不同算不一致（文字里写了区分大小写）', () => s.append(E, [row('X8', { kind: 'copy', sha256: 'A'.repeat(64) })], ctx()), 'X8');
+    const noSha = await tryIt(() => s.append(E, [row('E10', { kind: 'original', origin: null, sha256: null })], ctx()));
+    ok('谱系：原件可以不写 origin、不写摘要', !noSha.error && noSha.value.inserted === 1, noSha.error ?? noSha.value);
+    await reject('原件没有摘要时副本无从比对', () => s.append(E, [row('X10', { kind: 'copy', origin: 'E10', sha256: SHA_A })], ctx()), 'X10');
+    await reject('摘要不是 64 位十六进制', () => s.append(E, [row('X9', { kind: 'copy', sha256: 'zz' })], ctx()), 'X9');
+    ok('谱系：被拒的写入一行都没落（整批拒收）', (await count()) === before + 2, [before, await count()]);
+    await reject('删掉还有派生或副本指向的原件', () => s.deleteRows(E, [{ id: 'E1' }], ctx()), 'E1');
+    const delCopy = await tryIt(() => s.deleteRows(E, [{ id: 'E3' }], ctx()));
+    ok('谱系：只删副本（没人指向它）可以', !delCopy.error && delCopy.value.deleted === 1, delCopy.error ?? delCopy.value);
+    const twice = await tryIt(() => s.defineDataset({ name: 'lineage_dup', columns: [{ name: 'id', type: 'text' }, { name: 'a', type: 'text', lineage: 'kind' }, { name: 'b', type: 'text', lineage: 'kind' }, { name: 'o', type: 'text', lineage: 'origin' }], key: ['id'] }, ctx()));
+    ok('谱系：同一个角色在一个数据集里声明两列被拒（文字里写了每个角色最多一列）', twice.error?.code === 'invalid', twice.error ?? twice.value);
+  }
   const sk = readFileSync(join(DIR, 'SKILL.md'), 'utf8');
   ok('技能里写了入口开之前怎么先验：脚本名和七种标记', sk.includes('scripts/skill-data-views-examples-test.mjs') && ['json dataset', 'json rows:', 'json upsert:', 'json append:', 'json delete:', 'json query', 'json view-doc'].every((m) => sk.includes('`' + m)));
   // 完整例子（references/example-inspection.md）第 5 步写的数，和真取到的一样（文字里写了几次、几个区，代码改了要跟着改）
