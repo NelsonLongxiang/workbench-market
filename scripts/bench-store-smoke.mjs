@@ -1085,6 +1085,15 @@ try {
     const nf = await refused(() => dd.dropDataset('nope', ctx()));
     const bad = await refused(() => dd.dropDataset('../x', ctx()));
     ok('DR7 不存在的数据集 not_found，名字写法不对 invalid', nf?.code === 'not_found' && bad?.code === 'invalid', { nf, bad });
+    // #1247 写前引用：别的数据集有列 ref 指向它时拒；先删引用方再删被引用的，放行
+    await dd.defineDataset({ name: 'specs', title: '规格', columns: [{ name: 'id', type: 'integer' }], key: ['id'] }, ctx());
+    await dd.defineDataset({ name: 'quotes', title: '询价', columns: [{ name: 'id', type: 'integer' }, { name: 'spec_id', type: 'integer', ref: { dataset: 'specs', column: 'id' } }], key: ['id'] }, ctx());
+    const refBlocked = await refused(() => dd.dropDataset('specs', ctx()));
+    const stillThere = (await dd.datasets()).some((d) => d.name === 'specs');
+    await dd.dropDataset('quotes', ctx());
+    const refFreed = await refused(() => dd.dropDataset('specs', ctx()));
+    ok('DR9 别的数据集有列 ref 指向它：拒（conflict）并点名引用方，数据集还在；先删引用方再删它，放行',
+      refBlocked?.code === 'conflict' && /quotes\.spec_id/.test(refBlocked.message) && stillThere && refFreed === null, { refBlocked, stillThere, refFreed });
     // 到上限的台：删一个就能再建一个
     const lim = await benchStore('droplimit');
     for (let i = 0; i < BENCH_LIMITS.datasets; i++) await lim.defineDataset({ name: 'd' + i, title: 'd' + i, columns: [{ name: 'id', type: 'integer' }], key: ['id'] }, ctx());

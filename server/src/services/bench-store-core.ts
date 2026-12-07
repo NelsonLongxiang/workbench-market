@@ -1322,7 +1322,7 @@ export class BenchStoreCore {
   }
   /**
    * #1358 删除一个数据集：腾出数据集名额（上限按 bs_dataset_catalog 的条数算，退役的也占名额，所以只有删才会让计数减少）。
-   * 同一个事务里：现行视图或报告绑定还引用它就拒（和退役同一道）；公共区的不删；先留一份快照（reason drop，快照里有列定义和全部行），
+   * 同一个事务里：现行视图或报告绑定还引用它就拒（和退役同一道），别的数据集有列 ref 指向它也拒（#1247）；公共区的不删；先留一份快照（reason drop，快照里有列定义和全部行），
    * 再删物理表、生命周期行、目录行和列定义历史，记一条 dataset.drop 变更（谁、何时、哪个集、快照号）。快照与快照行保留：
    * 按快照里的列定义重新 define 同名数据集后，用现有 restore 退回这份快照即可恢复。退役中的数据集不在这里删（先恢复再删）。
    */
@@ -1330,6 +1330,12 @@ export class BenchStoreCore {
     return this.tx(async () => {
       const c = checkCtx(ctx), ds = await this.needOpen(name, '删除数据集');
       await this.assertNoDatasetReferences(ds.name);
+      // #1247 的写前引用守卫：别的数据集（含退役中的，恢复后照样要指得到）有列 ref 指向它时拒，否则那些列从此写不进去
+      const referrers: string[] = [];
+      for (const r of await this.conn.all('SELECT name, columns FROM bs_dataset_catalog WHERE name <> ?', [ds.name])) {
+        for (const col of JSON.parse(String(r.columns)) as ColumnDef[]) if (col.ref?.dataset === ds.name) referrers.push(`${String(r.name)}.${col.name}`);
+      }
+      if (referrers.length) throw new BenchError('conflict', `别的数据集的列还引用它（${referrers.slice(0, 20).join('、')}），先改掉这些引用再删`);
       const { id: snapshotId } = await this.takeSnapshot(ds, 'drop', c);
       const definition = { name: ds.name, title: ds.title, description: ds.description, columns: ds.columns.filter((x) => !x.system), key: ds.key };
       await this.conn.run('DROP TABLE ' + physTable(ds.name));
