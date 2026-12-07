@@ -214,7 +214,22 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
         // 系统管理员只能收窄、不能加：MCP 工具都在业务域（mcp-tool），给会话授工具要完整的管理员（admin-tier.ts）
         const added = saved.filter((t: string) => !held.includes(t));
         if (added.length && isSystemAdminOnly(req)) return void res.status(403).json({ error: 'system_admin_business_tools', message: 'MCP 工具都碰业务：系统管理员不能给会话加工具（能收回），要属主或完整的管理员', tools: added });
-        svc<McpService>('mcp').sessionGrants(id, JSON.stringify(saved));
+        // #452 G1：直接保存也写授权审计，与批准申请同一张表、同一事务（审计行写不进去就整次不保存）。
+        // 授予时间的只读检查（scripts/mcp-scoped-grants-check.mjs）靠这张表认「这个 token 什么时候加进来的」；
+        // before 在事务里重读当前存的授权，不用请求开始时读到的那份，免得并发保存之间记错。
+        const mcp = svc<McpService>('mcp');
+        mcp.accessTxBegin();
+        try {
+          const current = mcp.sessionById(id) as { grants?: string } | undefined;
+          if (!current) throw new HttpError(404, `session not found: ${id}`);
+          const before = String(current.grants || '[]');
+          mcp.sessionGrants(id, JSON.stringify(saved));
+          mcp.grantAuditInsert(id, null, 'grants_update', adminActor(req), before, JSON.stringify(saved), '');
+          mcp.accessTxCommit();
+        } catch (e) {
+          mcp.accessTxRollback();
+          throw e;
+        }
         res.json({ ok: true, id, grants: saved, dropped, kept_unavailable: keptUnavailable });
       } catch (e) {
         next(e);

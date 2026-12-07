@@ -188,12 +188,49 @@ try {
   r = await call('POST', `/api/mcp/access-requests/${gr.payload?.request?.id}/reject`, {}, AT);
   ok('已吊销会话的申请可驳回', r.status === 200);
 
+  // ============ 直接保存授权也写审计（#452 G1）============
+  {
+    const auditOf = (sessionId) => {
+      const db = new DatabaseSync(`${DATA}/workbench-market.db`, { readOnly: true });
+      try { return db.prepare('SELECT request_id, action, actor, grants_before, grants_after FROM mcp_grant_audit WHERE session_id = ? ORDER BY id').all(sessionId); } finally { db.close(); }
+    };
+    const direct = await newSession('agent-direct');
+    ok('直接保存：新会话还没有审计行', auditOf(direct.id).length === 0);
+    r = await call('PUT', `/api/mcp/sessions/${direct.id}/grants`, { grants: ['workbench_summary', 'app_data_list'] }, AT);
+    let rows = auditOf(direct.id);
+    ok('直接保存 200，应答形状不变', r.status === 200 && JSON.stringify(r.body?.grants) === '["workbench_summary","app_data_list"]' && Array.isArray(r.body?.dropped), JSON.stringify(r.body).slice(0, 160));
+    ok('直接保存：写一行 grants_update，request_id 空、记前后 grants 与保存人', rows.length === 1 && rows[0].action === 'grants_update' && rows[0].request_id === null && rows[0].actor === 'admin-token'
+      && rows[0].grants_before === '[]' && rows[0].grants_after === '["workbench_summary","app_data_list"]', JSON.stringify(rows));
+    r = await call('PUT', `/api/mcp/sessions/${direct.id}/grants`, { grants: ['no_such_tool'] }, AT);
+    ok('保存被拒（未知工具 400）不写审计', r.status === 400 && auditOf(direct.id).length === 1, `status=${r.status} rows=${auditOf(direct.id).length}`);
+    r = await call('PUT', '/api/mcp/sessions/999999/grants', { grants: [] }, AT);
+    ok('会话不存在 404 不写审计', r.status === 404 && auditOf(999999).length === 0, `status=${r.status}`);
+    // 收回再加回：每次保存各一行，加回那一行的 before 不含、after 含——只读检查据此认「最近一次加入」
+    await call('PUT', `/api/mcp/sessions/${direct.id}/grants`, { grants: ['workbench_summary'] }, AT);
+    await call('PUT', `/api/mcp/sessions/${direct.id}/grants`, { grants: ['workbench_summary', 'app_data_list'] }, AT);
+    rows = auditOf(direct.id);
+    ok('收回再加回：各写一行，before/after 接得上', rows.length === 3 && rows[1].grants_after === '["workbench_summary"]' && rows[2].grants_before === '["workbench_summary"]' && rows[2].grants_after.includes('app_data_list'), JSON.stringify(rows.map((x) => [x.grants_before, x.grants_after])));
+    // 同一事务：审计行写不进去，授权也不保存
+    const w = new DatabaseSync(`${DATA}/workbench-market.db`);
+    w.exec(`CREATE TRIGGER g1_audit_fail BEFORE INSERT ON mcp_grant_audit WHEN NEW.session_id = ${Number(direct.id)} AND NEW.action = 'grants_update' BEGIN SELECT RAISE(ABORT, 'g1 audit fail'); END;`);
+    try {
+      r = await call('PUT', `/api/mcp/sessions/${direct.id}/grants`, { grants: ['workbench_summary'] }, AT);
+      ok('审计写不进去：保存失败（5xx），授权保持原样', r.status >= 500 && JSON.stringify(await grantsOf(direct.id)) === '["workbench_summary","app_data_list"]' && auditOf(direct.id).length === 3, `status=${r.status} grants=${JSON.stringify(await grantsOf(direct.id))}`);
+    } finally {
+      w.exec('DROP TRIGGER g1_audit_fail'); w.close();
+    }
+    r = await call('PUT', `/api/mcp/sessions/${direct.id}/grants`, { grants: [] }, AT);
+    ok('去掉故障后照常保存并记审计', r.status === 200 && auditOf(direct.id).length === 4 && auditOf(direct.id)[3].grants_after === '[]');
+  }
+
   // ============ 审计 ============
   {
     const db = new DatabaseSync(`${DATA}/workbench-market.db`, { readOnly: true });
     const rows = db.prepare('SELECT session_id, request_id, action, actor, grants_before, grants_after FROM mcp_grant_audit ORDER BY id').all();
     db.close();
-    ok('审计：批准 1 + 驳回 2，审批人记录为 admin-token', rows.length === 3 && rows.every((x) => x.actor === 'admin-token') && rows.filter((x) => x.action === 'access_request_approve').length === 1, JSON.stringify(rows.map((x) => x.action)));
+    const decided = rows.filter((x) => x.action !== 'grants_update');
+    ok('审计：批准 1 + 驳回 2，审批人记录为 admin-token', decided.length === 3 && decided.every((x) => x.actor === 'admin-token') && decided.filter((x) => x.action === 'access_request_approve').length === 1, JSON.stringify(rows.map((x) => x.action)));
+    ok('审计：其余都是直接保存（grants_update，request_id 空）', rows.filter((x) => x.action === 'grants_update').every((x) => x.request_id === null && x.actor === 'admin-token') && rows.every((x) => ['grants_update', 'access_request_approve', 'access_request_reject'].includes(x.action)), JSON.stringify(rows.map((x) => x.action)));
     const ap = rows.find((x) => x.action === 'access_request_approve');
     ok('审计：批准行记前后 grants', ap?.grants_before === '["workbench_summary"]' && ap.grants_after.includes('app_data_submit'));
     ok('审计：驳回行前后 grants 相同', rows.filter((x) => x.action === 'access_request_reject').every((x) => x.grants_before === x.grants_after));
