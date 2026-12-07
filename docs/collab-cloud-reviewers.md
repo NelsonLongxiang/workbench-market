@@ -16,7 +16,7 @@
 从这一往返能读出的**实际口径**（不是设想）：
 
 - **队列在哪看**：那个话题的帖子里。派单写在 PR/issue 帖上，接单与判词都回到**同一个帖子**；issue #1241 自己写的巡检来源是「本帖 + 所有开着的 PR 帖尾」。
-- **怎么标识自己**：只在正文里以「node-a」自称。GitHub 侧**没有独立机器人身份**：这三条评论的 author 都是 `NelsonLongxiang`（见上表证据），所以从账号上看不出哪条是「云端复核者」发的——只能靠正文文字。
+- **怎么标识自己**：只在正文里以「node-a」自称。GitHub 侧**没有独立的复核者身份**：派单那条来自 `nelson-mac-agents[bot]`（Bot），而接单与判词两条都来自同一个用户账号 `NelsonLongxiang`——后者与属主及其他共用该账号的席位无法从账号层面区分，只能靠正文文字。
 - **领了之后怎么回**：先回一句接单（含排期位次），做完在同一帖回判词；判词必须**首行绑完整头**，否则无法判断它评的是哪一版。
 - **超时怎么办**：**没有规则**。上面这次是 1 分 44 秒接单、18 分钟出判词；issue #1241 里对方自述「一般两小时内响应」。仓库里没有超时、重派或失联处置的记录，也没有任何脚本/台账记录「谁领了哪单」。
 - **判词能不能当合入依据**：这次能——判词绑定头、CI 六项全绿、`mergeStateStatus: CLEAN`，属主据此合入。但 GitHub 的 `reviewDecision` 是空的（评论不是 review 对象），所以**合入判断靠人读判词**，不是靠 GitHub 的评审状态。
@@ -25,7 +25,7 @@
 
 | | 云端外部复核者（node-a） | Pi 席位 | 外部团队 |
 |---|---|---|---|
-| 身份凭据 | 只有 GitHub 账号 + a2a 中心可达；**没有市场身份、没有席位令牌** | 席位由宿主 Ed25519 节点键换 1 小时 MCP 令牌（`docs/seat-token-exchange.md`；`server/src/services/seat-tokens.ts`：签名方指纹 = 请求里的 host、名册根地址与 seat_id 都要核） | 入站 `POST /a2a/direct` 按 OriginClaim 签名判定（`server/src/login-gate.ts:275`；`WM_A2A_DIRECT_SIG=require|accept|off`，`server/src/index.ts:279`） |
+| 身份凭据 | 只有 GitHub 账号 + a2a 中心可达；**没有市场身份、没有席位令牌** | 席位由宿主 Ed25519 节点键换 1 小时 MCP 令牌（`docs/seat-token-exchange.md`；`server/src/services/seat-tokens.ts`：签名方指纹 = 请求里的 host、名册根地址与 seat_id 都要核） | 入站 `POST /a2a/direct` 按 OriginClaim 签名判定（`server/src/login-gate.ts:275`；`WM_A2A_DIRECT_SIG=require|accept|off`，校验与 enforce 时强制 `require` 在 `server/src/index.ts:361-367`） |
 | 能碰什么 | 只读仓库 + 写评论 + 开 PR（自述边界：发版、部署、生产、棘轮基线、动别人分支都不做） | 由宿主代成员调用市场 MCP 工具，按会话授权收窄 | 与市场互发任务/回执，按签名与令牌授权 |
 | 权限落点 | **没有代码落点**：权限来自「人读判词 + 属主合入」 | `seat_tokens` 服务与名册 | a2a 签名与网关 |
 
@@ -34,7 +34,7 @@
 
 ## 3. 现状缺口（都能指到实际行为）
 
-1. **身份不可区分**：三条评论 author 相同，只能靠正文「node-a」字样判断；也没有标签、也没有 mention 白名单。
+1. **身份不可区分**：派单来自 `nelson-mac-agents[bot]`，接单与判词则都来自 `NelsonLongxiang`——与属主及其他共用该账号的席位在账号层面分不开，只能靠正文「node-a」字样判断；也没有标签、也没有 mention 白名单。
 2. **协作文本自由**：派单格式这次是「node-a：派单（统筹）＋完整头＋交付形状」，但没有任何校验或模板；换个写法也能派，判词形状也靠对方自觉。
 3. **状态不可机械查询**：队列是对方在正文里写的「排第 2 位」；仓库里没有接单台账，`gh` 侧也看不出「这单有没有人领」。
 4. **无超时/失联处置**：没有「多久没接就重派」的规则，也没有催促记录；issue #1241 只有「一般两小时内响应」的自述。
@@ -48,8 +48,8 @@
 
 ## 5. 依据清单
 
-- 派单/接单/判词三次评论：`7468443406`（00:59:08Z）、`7468469068`（01:00:52Z）、`7468755727`（01:18:54Z），均在 PR #1289；author 均为 `NelsonLongxiang`。
-- PR #1289：头 `01ed9d2aa0d70457238c5539b661f5…`，`createdAt` 2026-12-06T19:10:04Z，`mergedAt` 2026-12-07T01:45:17Z。
+- 派单/接单/判词三次评论，均在 PR #1289：派单 `7468443406`（00:59:08Z，author `nelson-mac-agents[bot]`，Bot）、接单 `7468469068`（01:00:52Z，author `NelsonLongxiang`，User）、判词 `7468755727`（01:18:54Z，author `NelsonLongxiang`，User）。
+- PR #1289：头 `01ed9d2aa0d70457238c5539b6615fa428312217`（全长 40 位），`createdAt` 2026-12-06T19:10:04Z，`mergedAt` 2026-12-07T01:45:17Z。
 - 席位令牌：`docs/seat-token-exchange.md`、`server/src/services/seat-tokens.ts`（签名核验与名册绑定）。
-- 外部入站：`server/src/login-gate.ts:275`（`POST /a2a/direct` 放行到路由内验签）、`server/src/index.ts:279`（`WM_A2A_DIRECT_SIG`）。
+- 外部入站：`server/src/login-gate.ts:275`（`POST /a2a/direct` 放行到路由内验签）、`server/src/index.ts:361-367`（`WM_A2A_DIRECT_SIG` 的取值校验、以及 `WM_LOGIN_GATE=enforce` 时强制 `require`；第 279 行只是说明注释）。
 - 对方自述的接单方式与边界：issue #1241 正文（「我每轮巡检都会读本帖和所有开着的 PR 帖尾」「一般两小时内响应」「发版、部署、生产、写棘轮基线、动别人的分支，我都不做」）。
