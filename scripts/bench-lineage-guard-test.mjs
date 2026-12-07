@@ -212,6 +212,22 @@ try {
   ok('P17 给已有数据加谱系声明 → 放行（不核存量，本片有意如此）', wLegacy != null, wLegacy && wLegacy.name)
   const legacyRows = (await s.query({ dataset: 'legacy', select: ['id'], limit: 50 })).rows.length
   ok('P17b 存量两行还在（只是 kind 为空，下次写入才核）', legacyRows === 2, legacyRows)
+  // P18/P18b/P18c restore 自己的红点：造一份「快照内容本身不合规」的场面
+  // 不能靠删原件（deleteRows 现在会拦）。用合法路径造：先在**未声明谱系**的数据集里写不合规的行
+  // （kind='junk'、origin 指向不存在的行），留快照；再给这个数据集补上谱系声明（P17 证明补声明不核存量）；
+  // 此时表里已有不合规行，退回那份快照会把它们原样放回来——必须由 restore 的守卫拦住。
+  await s.defineDataset({ name: 'leg2', columns: [{ name: 'id', type: 'text' }, { name: 'kind', type: 'text' }, { name: 'origin_id', type: 'text' }], key: ['id'] }, ctx())
+  await s.append('leg2', [{ id: 'X1', kind: 'junk', origin_id: 'NOPE' }], ctx())
+  const lsnap = await s.snapshot('leg2', ctx('不合规内容的快照'))
+  const lsnapId = lsnap?.id ?? lsnap?.snapshot_id
+  ok('P18a 留一份含不合规行的快照', Number.isSafeInteger(lsnapId), lsnap)
+  await s.defineDataset({ name: 'leg2', columns: [
+    { name: 'id', type: 'text' }, { name: 'kind', type: 'text', lineage: 'kind' }, { name: 'origin_id', type: 'text', lineage: 'origin' }
+  ], key: ['id'] }, ctx())
+  const eP18 = await refused(() => s.restore(lsnapId, ctx()))
+  ok('P18b 退回这份不合规快照 → 409（restore 自己的守卫）', eP18?.code === 'conflict', eP18)
+  const leg2Rows = (await s.query({ dataset: 'leg2', select: ['id'], limit: 50 })).rows.length
+  ok('P18c 退回被拒后整笔回滚', leg2Rows >= 1, leg2Rows)
   // 21/21b replace 整份替换也要过守卫（同 #1247 评审 R1 第 2 条：接了不等于有用例看守）
   const eR1 = await refused(() => s.replace('docs', [{ doc_id: 'Z1', kind: 'copy', origin_id: 'NOPE', sha256: SHA }], ctx()))
   ok('21 replace 整份替换里副本指向不存在的行 → 409（第四处入口没漏）', eR1?.code === 'conflict', eR1)
