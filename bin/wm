@@ -10,6 +10,8 @@ const help = [
   'wm user datasets put <台> <数据集> @file',
   'wm user rows <台> <数据集> --op <upsert|append|delete|replace> @file',
   'wm user view put <台> @file',
+  'wm user view get <台> [--version N]',
+  'wm user datasets list <台>',
   'wm user grants <台> [approve <编号>]',
   'wm user dims publish <维度> @file',
   'wm user dims activate <维度> <版本>',
@@ -78,6 +80,8 @@ function requestOf(args) {
   if (command === 'datasets' && a === 'put' && args.length === 5) return ['PUT', bench(b) + '/datasets/' + segment(c), jsonArg(e)];
   if (command === 'rows' && c === '--op' && args.length === 6 && ['upsert', 'append', 'delete', 'replace'].includes(e)) return ['POST', bench(a) + '/datasets/' + segment(b) + '/rows?op=' + e, jsonArg(f)];
   if (command === 'view' && a === 'put' && args.length === 4) return ['PUT', bench(b) + '/view', jsonArg(c)];
+  if (command === 'view' && a === 'get' && (args.length === 3 || (args.length === 5 && c === '--version'))) return ['GET', bench(b) + '/view' + (args.length === 5 ? '?version=' + positive(e) : '')];
+  if (command === 'datasets' && a === 'list' && args.length === 3) return ['GET', bench(b) + '/datasets'];
   if (command === 'grants' && args.length === 2) return ['GET', bench(a) + '/mcp-grants'];
   if (command === 'grants' && b === 'approve' && args.length === 4) return ['POST', bench(a) + '/mcp-requests/' + positive(c), '{"approve":true}'];
   if (command === 'dims' && a === 'publish' && args.length === 4) return ['POST', '/api/report-dimensions/' + segment(b) + '/templates', jsonArg(c)];
