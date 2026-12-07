@@ -847,24 +847,38 @@ try {
       'G11 绑定的筛选参数不在视图筛选栏里：生成 400（说清是哪个参数），不出报告；再绑回好的', { badBind: badBind.status, badGen: `${badGen.status} ${badGen.text?.slice(0, 100)}`, n: [nBefore, nAfter], goodBind: goodBind.status });
     // 冻结：台库里直接 UPDATE、DELETE、INSERT OR REPLACE（同键覆盖）三张表都拒，行原样
     const store = new DatabaseSync(join(srv.data, 'bench-stores', 'synth-orders.sqlite'));
-    const tr = (sql, ...a) => { try { store.prepare(sql).run(...a); return false; } catch { return true; } };
+    // 当成现行协议的写入方（服务端每个连接都注册它，返回 1）：不然报告绑定、报告的协议栅栏先拦，同键覆盖碰不到守护本身
+    store.function('bench_protocol_v2', { deterministic: true }, () => 1);
+    // 拒绝原因要对得上对应的守护（#994）：只看「被拒」时，同键覆盖可能被别的约束顺手拦下，守护本身被删也测不出
+    const why = (sql, ...a) => { try { store.prepare(sql).run(...a); return 'accepted'; } catch (e) { return String(e?.message ?? e); } };
+    const tr = (sql, ...a) => why(sql, ...a) !== 'accepted';
     const snap = () => JSON.stringify(['bs_report_bindings', 'bs_reports', 'bs_report_claims'].map((t) => store.prepare(`SELECT * FROM ${t} ORDER BY 1, 2`).all()));
     const before = snap();
     const rows0 = { b: store.prepare('SELECT COUNT(*) AS n FROM bs_report_bindings').get().n, r: store.prepare('SELECT COUNT(*) AS n FROM bs_reports').get().n, c: store.prepare('SELECT COUNT(*) AS n FROM bs_report_claims').get().n };
     const r = {
       updB: tr("UPDATE bs_report_bindings SET slots = '{}'"), delB: tr('DELETE FROM bs_report_bindings'),
-      repB: tr("INSERT OR REPLACE INTO bs_report_bindings (dimension_id, version, template_version, slots, created_by, created_at) VALUES ('monthly', 1, 1, '{}', 'x', 1)"),
+      repB: why("INSERT OR REPLACE INTO bs_report_bindings (dimension_id, version, template_version, slots, created_by, created_at) VALUES ('monthly', 1, 1, '{}', 'x', 1)"),
       updR: tr("UPDATE bs_reports SET body = '[]'"), delR: tr('DELETE FROM bs_reports'),
-      repR: tr("INSERT OR REPLACE INTO bs_reports (id, dimension_id, template_version, template_sha256, binding_version, subject, inputs, body, sources, content_sha256, producer, producer_kind, supersedes, created_at, claim_count) VALUES (?, 'monthly', 1, 'x', 1, 'card:x', '{}', '[]', '[]', 'x', 'x', 'human', NULL, 1, 1)", rid0),
+      repR: why("INSERT OR REPLACE INTO bs_reports (id, dimension_id, template_version, template_sha256, binding_version, subject, inputs, body, sources, content_sha256, producer, producer_kind, supersedes, created_at, claim_count) VALUES (?, 'monthly', 1, 'x', 1, 'card:x', '{}', '[]', '[]', 'x', 'x', 'human', NULL, 1, 1)", rid0),
       updC: tr("UPDATE bs_report_claims SET text = 'x'"), delC: tr('DELETE FROM bs_report_claims'),
-      repC: tr("INSERT OR REPLACE INTO bs_report_claims (report_id, claim_key, kind, text, basis) VALUES (?, 'conclusion-1', 'conclusion', '偷换的结论', '[]')", rid0),
+      repC: why("INSERT OR REPLACE INTO bs_report_claims (report_id, claim_key, kind, text, basis) VALUES (?, 'conclusion-1', 'conclusion', '偷换的结论', '[]')", rid0),
       // 冻结以后补一条新论断、把论断挂到不存在的报告上（#930 统筹验收：论断要随报告一起冻结）
       addClaim: tr("INSERT INTO bs_report_claims (report_id, claim_key, kind, text, basis) VALUES (?, 'risk-1', 'risk', '事后补的风险', '[]')", rid0),
       orphanClaim: tr("INSERT INTO bs_report_claims (report_id, claim_key, kind, text, basis) VALUES (99999, 'conclusion-1', 'conclusion', '没有报告的论断', '[]')"),
     };
+    // 论断的同键覆盖：报告写满以后先被「论断冻结」拦下，碰不到 no_replace。在回滚的事务里造一份还没写满的报告（claim_count 2、只有 1 条），
+    // 让冻结放行，再看同键覆盖是不是被 no_replace 本身拒；事务回滚，库里不留东西
+    store.exec('BEGIN');
+    try {
+      const half = Number(store.prepare("INSERT INTO bs_reports (dimension_id, template_version, template_sha256, binding_version, subject, inputs, body, sources, content_sha256, producer, producer_kind, supersedes, created_at, claim_count) VALUES ('monthly', 1, 'x', 1, 'card:half', '{}', '[]', '[]', 'x', 'x', 'human', NULL, 1, 2) RETURNING id").get().id);
+      store.prepare("INSERT INTO bs_report_claims (report_id, claim_key, kind, text, basis) VALUES (?, 'conclusion-1', 'conclusion', '第一条', '[]')").run(half);
+      r.repCHalf = why("INSERT OR REPLACE INTO bs_report_claims (report_id, claim_key, kind, text, basis) VALUES (?, 'conclusion-1', 'conclusion', '偷换', '[]')", half);
+    } finally { store.exec('ROLLBACK'); }
     const same = snap() === before;
     store.close();
-    check(rows0.b > 0 && rows0.r > 0 && rows0.c > 0 && Object.values(r).every(Boolean) && same,
+    const byGuard = { repB: /bs_report_bindings 不能用同一个键覆盖/, repR: /bs_reports 不能用同一个键覆盖/, repC: /论断随报告一起冻结/, repCHalf: /bs_report_claims 不能用同一个键覆盖/ };
+    const guarded = Object.entries(byGuard).every(([k, re]) => re.test(String(r[k])));
+    check(rows0.b > 0 && rows0.r > 0 && rows0.c > 0 && Object.values(r).every(Boolean) && guarded && same,
       'G11 台库里直接 UPDATE、DELETE、INSERT OR REPLACE（同键覆盖）报告绑定、报告、论断，冻结后补论断、论断挂到不存在的报告：触发器都拒，三张表一行没变', { rows0, r, same });
   }
 
