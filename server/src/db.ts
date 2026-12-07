@@ -1963,8 +1963,6 @@ CREATE TABLE IF NOT EXISTS area_events (
 CREATE INDEX IF NOT EXISTS idx_area_events_area ON area_events (area_id, seq);
 CREATE TRIGGER IF NOT EXISTS areas_no_delete BEFORE DELETE ON areas
   BEGIN SELECT RAISE(ABORT, '领域不删除，撤了只读'); END;
-CREATE TRIGGER IF NOT EXISTS areas_no_replace BEFORE INSERT ON areas WHEN EXISTS (SELECT 1 FROM areas WHERE id = NEW.id)
-  BEGIN SELECT RAISE(ABORT, '领域不删除，也不能用同一个标识覆盖'); END;
 CREATE TRIGGER IF NOT EXISTS areas_no_rekey BEFORE UPDATE OF id ON areas WHEN NEW.id IS NOT OLD.id
   BEGIN SELECT RAISE(ABORT, '领域标识建好不改'); END;
 CREATE TRIGGER IF NOT EXISTS areas_spec_exists BEFORE UPDATE OF spec_version ON areas
@@ -1978,8 +1976,6 @@ CREATE TRIGGER IF NOT EXISTS area_specs_no_update BEFORE UPDATE ON area_specs
   BEGIN SELECT RAISE(ABORT, '规范版本建好不能改'); END;
 CREATE TRIGGER IF NOT EXISTS area_specs_no_delete BEFORE DELETE ON area_specs
   BEGIN SELECT RAISE(ABORT, '规范版本不能删'); END;
-CREATE TRIGGER IF NOT EXISTS area_specs_no_replace BEFORE INSERT ON area_specs WHEN EXISTS (SELECT 1 FROM area_specs WHERE area_id = NEW.area_id AND version = NEW.version)
-  BEGIN SELECT RAISE(ABORT, '规范版本不能覆盖'); END;
 CREATE TRIGGER IF NOT EXISTS area_events_no_update BEFORE UPDATE ON area_events
   BEGIN SELECT RAISE(ABORT, 'area_events 只增不改'); END;
 CREATE TRIGGER IF NOT EXISTS area_events_no_delete BEFORE DELETE ON area_events
@@ -1987,6 +1983,8 @@ CREATE TRIGGER IF NOT EXISTS area_events_no_delete BEFORE DELETE ON area_events
 CREATE TRIGGER IF NOT EXISTS area_events_no_replace BEFORE INSERT ON area_events WHEN EXISTS (SELECT 1 FROM area_events WHERE seq = NEW.seq)
   BEGIN SELECT RAISE(ABORT, 'area_events 只增不改'); END;
 `);
+ensureOwnKeyNoReplace('areas', 'id = NEW.id', '领域不删除，也不能用同一个标识覆盖');
+ensureOwnKeyNoReplace('area_specs', 'area_id = NEW.area_id AND version = NEW.version', '规范版本不能覆盖');
 // 上面拆出来的旧留痕表：原样搬回新表（编号不变），再删掉
 // 同样在事务里再核一次：别的进程已经搬完、把旧表删了，就跳过
 if (hasTable('area_events_pr1')) {
@@ -2951,6 +2949,7 @@ export const APPEND_ONLY_TRIGGERS: readonly string[] = [
 /** 这几条的定义里要有行号比较（#1381）：名字在、定义还是旧的，等于没守住 */
 const ROWID_GUARDED_TRIGGERS: readonly string[] = [
   'work_items_no_replace', 'work_item_requests_no_replace', 'work_item_closure_batches_no_replace', 'sop_run_closure_batches_no_replace',
+  'areas_no_replace', 'area_specs_no_replace',
 ];
 /**
  * 启动自检用（market.db.append-only-guarded）。理由只给代号，不带库里的内容。判断都按 SQLite 的错误码（errcode），不看报错的文字。
