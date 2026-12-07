@@ -191,10 +191,35 @@ export function searchEmptyText(query: string, tab: MarketTab): string {
 /** 没有说明的卡片在说明区写这一句（卡片等高、同一排底部对齐） */
 export const NO_DESCRIPTION = '待补说明';
 
-/** #1287：建台的「用途」要写点内容——至少一个文字或数字；只有空白、标点、符号、表情都不算。 */
+/** #1287：建台的「用途」要写点内容——至少一个文字或数字；只有空白、标点、符号、表情或占位提示语都不算。 */
 export const PURPOSE_REQUIRED = '请写用途：给谁、解决什么问题（建台必填）';
+export const PURPOSE_PLACEHOLDER = '请写实际用途，不要直接用提示语';
+export const COPY_PURPOSE_EXTRA = '复制来的台需要写自己的用途';
 export function purposeProblem(value: unknown): string | null {
-  return typeof value === 'string' && /[\p{L}\p{N}]/u.test(value) ? null : PURPOSE_REQUIRED;
+  if (typeof value !== 'string' || !/[\p{L}\p{N}]/u.test(value)) return PURPOSE_REQUIRED;
+  const trimmed = value.trim();
+  if (trimmed === NO_DESCRIPTION || trimmed === '待补用途') return PURPOSE_PLACEHOLDER;
+  return null;
+}
+
+/** #1287：复制工作台时的表单初值——不照抄原台用途（留空由复制者填写自己的用途），其余配置照旧复制。 */
+export function copyWorkbenchInitial(copySource: Workbench) {
+  return {
+    name: `${copySource.name} (副本)`,
+    url: copySource.url,
+    type: copySource.type,
+    icon: copySource.icon || '',
+    category: copySource.category || '',
+    tags: copySource.tags ?? [],
+    health_path: copySource.health_path || '',
+    enabled: copySource.enabled,
+    sort: copySource.sort ?? 0,
+    description: '',
+    authType: copySource.auth?.type ?? 'none',
+    authValue: copySource.auth?.value ?? '',
+    access: 'auto',
+    access_logins: [] as string[],
+  };
 }
 
 /** 用途字段的表单规则：新建（含复制）必填；编辑沿用原值，不强制回填。 */
