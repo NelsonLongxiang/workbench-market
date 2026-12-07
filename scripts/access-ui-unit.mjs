@@ -23,7 +23,12 @@ ok('账号：形状不对的跳过；没有主体的一律算待核准；待核�
 const tags = (u) => accountTags(accounts.find((a) => a.username === u)).map((t) => t.text).join('、');
 ok('账号状态：待核准只标待核准；停用、锁定、要改密码可以同时标；都没有是正常', tags('amy') === '待核准' && tags('cat') === '已停用' && tags('bob') === '已锁定、要改密码' && tags('zed') === '正常');
 ok('账号状态的颜色：待核准、锁定是提醒，停用是危险，正常是成功', accountTags(accounts[0])[0].tone === 'warning' && accountTags(accounts.find((a) => a.username === 'cat'))[0].tone === 'danger' && accountTags(accounts.find((a) => a.username === 'zed'))[0].tone === 'success');
-ok('谁建的：自己注册、本机命令行、口令、管理员登录（Odoo 或站内）', J(['signup', 'cli', 'admin-token', 'odoo:jia', 'user:bob', ''].map(accountOrigin)) === '["自己注册","本机命令行","管理员（口令）","管理员 jia","管理员 bob","—"]');
+ok('谁建的：和「谁给的」同一种写法，名字在前、渠道另列；对不到账号写登录名', J(['signup', 'cli', 'admin-token', 'odoo:jia', 'user:bob', ''].map((c) => accountOrigin(c))) === J([{ name: '自己注册', channel: '' }, { name: '本机命令行', channel: '' }, { name: '管理员', channel: '管理口令' }, { name: 'jia', channel: '历史登录' }, { name: 'bob', channel: '账号' }, { name: '—', channel: '' }]));
+ok('谁建的：口令管理员与授予表「谁给的」写法一致', J(accountOrigin('admin-token')) === J(grantOrigin('admin-token', new Map())));
+{
+  const named = accountsOf({ accounts: [acc('bob', { display_name: '鲍勃' }), acc('jia', { display_name: '  ' })] });
+  ok('谁建的：站内账号登录能在账号清单里对到就写显示名，显示名为空仍写登录名', J(accountOrigin('user:bob', named)) === J({ name: '鲍勃', channel: '账号' }) && J(accountOrigin('odoo:jia', named)) === J({ name: 'jia', channel: '历史登录' }) && J(accountOrigin('user:zed', named)) === J({ name: 'zed', channel: '账号' }));
+}
 ok('最近登录：没登录过、有日期', lastLoginLabel(null) === '还没登录过' && /^\d{4}-\d{2}-\d{2}$/.test(lastLoginLabel(NOW)));
 ok('用户名写法和服务端一致', usernameOk('alice') && usernameOk('a.b_c-1') && !usernameOk('A') && !usernameOk('_x') && !usernameOk('a') && !usernameOk('a'.repeat(33)) && !usernameOk('中文'));
 ok('账号读不到：401 请先登录、403 只有管理员、404 还没上线、别的稍后再试；读到了没有问题', accountsProblem({ status: 401, body: null }).text.includes('请先登录') && accountsProblem({ status: 403, body: null }).text.includes('只有管理员') && accountsProblem({ status: 404, body: null }).type === 'info' && accountsProblem({ status: 0, body: null }).text.includes('稍后再试') && accountsProblem({ status: 200, body: {} }) === null);

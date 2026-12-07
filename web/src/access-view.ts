@@ -443,14 +443,16 @@ export function accountTags(a: LocalAccount): { text: string; tone: Tone }[] {
   if (a.must_change) out.push({ text: '要改密码', tone: 'default' });
   return out.length ? out : [{ text: '正常', tone: 'success' }];
 }
-/** 谁建的：自己注册、本机命令行、口令管理员、管理员登录 */
-export function accountOrigin(createdBy: string): string {
-  if (createdBy === 'signup') return '自己注册';
-  if (createdBy === 'cli') return '本机命令行';
-  if (createdBy === 'admin-token') return '管理员（口令）';
-  if (createdBy.startsWith('odoo:')) return `管理员 ${createdBy.slice(5)}`;
-  if (createdBy.startsWith('user:')) return `管理员 ${createdBy.slice(5)}`;
-  return createdBy || '—';
+/** 谁建的：和授予表「谁给的」同一种写法——名字在前，渠道作小字（管理口令、历史登录、账号）。
+ *  站内账号登录（user:<用户名>）和 Odoo 下线前的登录（odoo:<登录名>）能在账号清单里对到就写显示名，对不到写登录名。 */
+export function accountOrigin(createdBy: string, accounts: readonly LocalAccount[] = []): { name: string; channel: string } {
+  const nameOf = (login: string) => accounts.find((a) => a.username === login)?.display_name?.trim() || login;
+  if (createdBy === 'signup') return { name: '自己注册', channel: '' };
+  if (createdBy === 'cli') return { name: '本机命令行', channel: '' };
+  if (createdBy === 'admin-token') return { name: '管理员', channel: '管理口令' };
+  if (createdBy.startsWith('odoo:')) return { name: nameOf(createdBy.slice(5)), channel: '历史登录' };
+  if (createdBy.startsWith('user:')) return { name: nameOf(createdBy.slice(5)), channel: '账号' };
+  return { name: createdBy || '—', channel: '' };
 }
 /** 最近登录：没登录过写「还没登录过」，否则写日期 */
 export function lastLoginLabel(ms: number | null): string {

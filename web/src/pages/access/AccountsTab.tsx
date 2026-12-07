@@ -80,7 +80,7 @@ export default function AccountsTab() {
   const columns: ColumnsType<LocalAccount> = [
     { title: '状态', key: 'st', width: 160, render: (_v, a) => <span className="wm-acc-st">{accountTags(a).map((t) => <Tag key={t.text} color={TAG[t.tone]}>{t.text}</Tag>)}</span> },
     { title: '账号', key: 'who', render: (_v, a) => <span className="wm-acc-who"><b>{a.display_name || a.username}</b>{a.display_name && <span className="wm-acc-kind">{a.username}</span>}</span> },
-    { title: '谁建的', key: 'by', render: (_v, a) => accountOrigin(a.created_by) },
+    { title: '谁建的', key: 'by', render: (_v, a) => { const origin = accountOrigin(a.created_by, all); return <span data-testid="acct-origin">{origin.name}{origin.channel && <small className="wm-acc-muted">（{origin.channel}）</small>}</span>; } },
     { title: '最近登录', key: 'last', render: (_v, a) => lastLoginLabel(a.last_login_at) },
     { title: '', key: 'ops', render: (_v, a) => (
       <span className="wm-acct-ops" data-testid="acct-ops" data-user={a.username}>
