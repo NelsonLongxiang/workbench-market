@@ -19,6 +19,7 @@ import { audiencesOf, originOf } from '../a2a-direct-sig.ts';
 import { clientIp } from '../login-gate.ts';
 import { useMarketTokenCheck } from '../portal-forward-headers.ts';
 import { isStartupProbeRequest } from '../startup-security-self-probe.ts';
+import { recordSeatTokenIssuance, type IssuanceScopeObserver } from '../issuance-read-scope.ts';
 import { exchangeSeatToken, isSeatToken, logSeatTokenExchange, parseSeatTokenRequest, seatTokenLog, SEAT_TOKEN_TTL_MS, type SeatTokenRefusal } from '../services/seat-tokens.ts';
 
 /** 每个来源地址 10 分钟最多来这么多次（不管成不成）；每个席位 1 小时最多发这么多张令牌 */
@@ -50,6 +51,8 @@ export type SeatTokenRouteDeps = {
   /** 管理门（口令或身份来源的管理员）：换令牌的记录只给管理员看 */
   adminGuard: (req: express.Request, res: express.Response) => boolean;
   now?: () => number;
+  /** 可选内部观测钩子（#266 D1b 只读归属记录；不改变权限或外部响应） */
+  onIssuanceScope?: IssuanceScopeObserver;
 };
 
 const refusals = new Map<SeatTokenRefusal, number>();
@@ -70,21 +73,39 @@ export function registerSeatTokenRoutes(app: HttpService, deps: SeatTokenRouteDe
     // 启动自检编的那次请求由服务端认（进程内登记，外部伪造不了）：不写换令牌记录、不占来源额度，重启也不让记录越来越多
     const probe = isStartupProbeRequest(req);
     const log = (e: Omit<Parameters<typeof logSeatTokenExchange>[0], 'at' | 'source' | 'body'>) => { if (!probe) logSeatTokenExchange({ at: t, source, body: req.body, ...e }); };
+    const observeScope = (input: Parameters<typeof recordSeatTokenIssuance>[0]) => { if (!probe) recordSeatTokenIssuance(input, deps.onIssuanceScope); };
     const wait = probe ? 0 : perSource.take(source, t);
-    if (wait > 0) { log({ outcome: 'rate-limited', reason: 'per-source' }); res.set('Retry-After', String(wait)); return void res.status(429).json({ error: 'seat_token_rate_limited' }); }
+    if (wait > 0) {
+      log({ outcome: 'rate-limited', reason: 'per-source' });
+      observeScope({ allowed: false, outcome: 'deny', reason: 'per-source', statusCode: 429 });
+      res.set('Retry-After', String(wait));
+      return void res.status(429).json({ error: 'seat_token_rate_limited' });
+    }
     const r = parseSeatTokenRequest(req.body);
-    if (!r) { log({ outcome: 'bad-request' }); return void res.status(400).json({ error: 'seat_token_bad_request' }); }
+    if (!r) {
+      log({ outcome: 'bad-request' });
+      observeScope({ allowed: false, outcome: 'deny', reason: 'bad-request', statusCode: 400 });
+      return void res.status(400).json({ error: 'seat_token_bad_request' });
+    }
+    const seatTarget = { host: r.host, seatId: r.seat_id };
     const audOk = originOf(r.aud) !== '' && audiencesOf(req, deps.audiences()).has(originOf(r.aud));
     // 席位的限额在验过签、认过签名之后、发令牌之前计：只有真能换到的才占这个席位的额度，别人冒名、重放都占不了
     const out = exchangeSeatToken(r, audOk, t, () => perSeat.take(`${r.host}\u0000${r.seat_id}`, t));
     if (!out.ok) {
-      if (out.reason === 'rate-limited') { log({ outcome: 'rate-limited', reason: 'rate-limited' }); res.set('Retry-After', String(out.retryAfter)); return void res.status(429).json({ error: 'seat_token_rate_limited' }); }
+      if (out.reason === 'rate-limited') {
+        log({ outcome: 'rate-limited', reason: 'rate-limited' });
+        observeScope({ seatTarget, allowed: false, outcome: 'deny', reason: 'rate-limited', statusCode: 429 });
+        res.set('Retry-After', String(out.retryAfter));
+        return void res.status(429).json({ error: 'seat_token_rate_limited' });
+      }
       refusals.set(out.reason, (refusals.get(out.reason) ?? 0) + 1);
       log({ outcome: 'refused', reason: out.reason });
+      observeScope({ seatTarget, allowed: false, outcome: 'deny', reason: out.reason, statusCode: 401 });
       if (out.reason === 'subject-name-taken') console.error('[seat-token] 席位授权主体的名字被一个普通会话占了，换不出令牌（改掉那个会话的名字）');
       return void res.status(401).json({ error: 'seat_token_refused' });
     }
     log({ outcome: 'issued', session_id: out.session_id, token_ref: out.token_ref, expires_at: out.expires_at });
+    observeScope({ seatTarget, sessionId: out.session_id, tokenRef: out.token_ref, allowed: true, outcome: 'allow', reason: null, statusCode: 200 });
     res.json({ token: out.token, token_type: 'Bearer', expires_at: new Date(out.expires_at).toISOString(), expires_in: Math.round(SEAT_TOKEN_TTL_MS / 1000), seat: { host: r.host, seat_id: r.seat_id } });
   });
   app.get('/api/a2a/seat-token/log', { action: 'a2a.seat-token-log', kind: 'admin' }, (req, res) => {
