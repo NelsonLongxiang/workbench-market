@@ -6,10 +6,12 @@ export function asTableContext(value: unknown): TableContext | null {
   return typeof v.view === 'string' && Number.isSafeInteger(v.block) && Number(v.block) >= 0 && Number.isSafeInteger(v.version) && Number(v.version) > 0 && typeof v.revision === 'string' && /^[a-f0-9]{64}$/.test(v.revision) && !!v.params && typeof v.params === 'object' && !Array.isArray(v.params) ? v as TableContext : null;
 }
 /** #1287：来源抽屉里数据集名称旁的说明。只认字符串、去首尾空白；空或缺省返回 null（不出图标） */
+const ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g;
 export function datasetDescriptionOf(detail: unknown): string | null {
   const d = detail && typeof detail === 'object' && !Array.isArray(detail) ? (detail as { dataset_description?: unknown }).dataset_description : undefined;
   const text = typeof d === 'string' ? d.trim() : '';
-  return text ? text : null;
+  // 只有零宽字符（U+200B–U+200D、U+2060、U+FEFF）时看不见内容，图标出来悬停也是空的：判空前先去掉（#1356 评审非阻断）。有可见内容时原样给
+  return text.replace(ZERO_WIDTH, '').trim() ? text : null;
 }
 export function tableReadError(status: number, body?: unknown): string {
   if (status === 401) return '请先登录后再查看或导出。';
