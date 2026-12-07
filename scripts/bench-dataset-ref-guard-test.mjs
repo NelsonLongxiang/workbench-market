@@ -56,6 +56,26 @@ try {
   ok('8 ref 缺 column 被拒', e8?.code === 'invalid', e8)
   const e9 = await refused(() => s.defineDataset({ name: 'bad9', columns: [{ name: 'a', type: 'text', ref: { dataset: 'specs', column: 'spec_id', extra: 1 } }] }, ctx()))
   ok('9 ref 有不认识的键被拒', e9?.code === 'invalid', e9)
+
+  // ---- 10/11：按主键改单格（updateCell）也要过同一条判定 ----
+  // 先存一份视图：一个 table 块，editable 声明 spec_id 与 approval_ref 这两列
+  await s.putView({ title: 'refdemo', views: [{ key: 'v', title: 'v', blocks: [{ type: 'table',
+    query: { dataset: 'quotes', sort: [{ col: 'quote_id' }] },
+    column_labels: { quote_id: 'quote_id', spec_id: 'spec_id', approval_ref: 'approval_ref' },
+    editable: ['spec_id', 'approval_ref'] }] }] }, { ...ctx(), base: 0 })
+  const rv = await s.renderView({ view: 'v' })
+  const tb = (rv.blocks ?? [])[0]
+  ok('10a 视图渲染带 table_context', typeof tb?.table_context?.revision === 'string', tb?.table_context)
+  const cellAt = async (c) => {
+    const fresh = (await s.renderView({ view: 'v' })).blocks[0].table_context
+    return refused(() => s.updateCell(fresh, c, ctx()))
+  }
+  const e10 = await cellAt({ key: { quote_id: 'Q4' }, column: 'spec_id', value: 'S1' })
+  ok('10b updateCell 把引用改成未签认 → 409（第三个入口没漏）', e10?.code === 'conflict', e10)
+  const e11 = await cellAt({ key: { quote_id: 'Q4' }, column: 'spec_id', value: 'S2' })
+  ok('11 updateCell 改成合规引用 → 放行', e11 === null, e11)
+  const after11 = (await s.query({ dataset: 'quotes', select: ['quote_id', 'spec_id'] })).rows.find((x) => x.quote_id === 'Q4')
+  ok('12 updateCell 真把值改了（不是被别的原因挡住的假绿）', after11?.spec_id === 'S2', after11)
 } finally {
   await closeBenchStores()
   rmSync(DATA, { recursive: true, force: true })
