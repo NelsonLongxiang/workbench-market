@@ -126,6 +126,17 @@ try {
     await rejectRef('规格改回草稿后再写那条询价', () => s.upsert(Q, [L('L1', { supplier: '供方丙' })], ctx()), '列 spec_id');
     const up = await tryIt(() => s.upsert(P, [{ spec_id: 'S2', version: 1, status: 'signed', send_approval_ref: 'A2', definition_id: 'D1' }], ctx()));
     ok('引用：把规格改回已签认（还原）', !up.error, up.error);
+    // 同组比对的边界（文字里写了：改单格不比同组，同组列声明 required 后按主键更新一定比对）
+    const base = (await s.getView())?.version ?? 0;
+    await s.putView({ title: 'ref-edit', views: [{ key: 'v', title: 'v', blocks: [{ type: 'table', query: { dataset: Q, sort: [{ col: 'line_id' }] }, column_labels: { line_id: '询价', spec_id: '规格', approval_ref: '发送许可' }, editable: ['spec_id', 'approval_ref'] }] }] }, ctx({ base, note: '引用例子：可编辑的同组列' }));
+    const cell = async (c) => { const tc = (await s.renderView({ view: 'v' })).blocks[0].table_context; return tryIt(() => s.updateCell(tc, c, ctx())); };
+    const one = await cell({ key: { line_id: 'L2' }, column: 'approval_ref', value: 'A3' });
+    const l2 = (await s.query({ dataset: Q, filter: [{ col: 'line_id', op: '=', value: 'L2' }], select: ['spec_id', 'approval_ref'] }, {})).rows[0];
+    ok('引用：改单格不比同组——把发送许可改成另一份规格的，写得进，这一行两列指到了不同的行（文字里写了这个例外）', !one.error && l2?.spec_id === 'S2' && l2?.approval_ref === 'A3', one.error ?? l2);
+    await cell({ key: { line_id: 'L2' }, column: 'approval_ref', value: 'A2' });
+    const only = await tryIt(() => s.upsert(Q, [{ line_id: 'L2', approval_ref: 'A3' }], ctx()));
+    ok('引用：同组的列声明了 required，按主键更新只给一列被拒（不会绕过同组比对）', only.error?.code === 'invalid', only.error ?? only.value);
+    await rejectRef('按主键更新同时给出同组两列但指到不同行', () => s.upsert(Q, [{ line_id: 'L2', spec_id: 'S2', approval_ref: 'A3' }], ctx()), '引用组 send');
     // 空值不核：引用列没给值，被指向的数据集不存在也不拦
     await s.defineDataset({ name: 'ref_opt', columns: [{ name: 'id', type: 'text' }, { name: 'spec_id', type: 'text', ref: { dataset: 'no_such_dataset', column: 'x' } }], key: ['id'] }, ctx());
     const nul = await tryIt(() => s.append('ref_opt', [{ id: 'N1' }], ctx()));
