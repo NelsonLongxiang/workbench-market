@@ -717,10 +717,10 @@ try {
   disposeLayouts(); disposeLayouts();
   ok('撤销后槽里没有残留，重复撤销无害', host.getSlots(LAYOUT_SLOT_ID).length === 0);
   const half = createShellHost(0);
-  half.registerSlot(LAYOUT_SLOT_ID, { id: 'wm.layout.shell', payload: { layout: 'shell' } });
+  half.registerSlot(LAYOUT_SLOT_ID, { id: 'wm.layout.frameless-use', payload: { layout: 'frameless-use' } });
   threw = false;
   try { registerBuiltInLayouts(half); } catch { threw = true; }
-  ok('登记到一半失败：已登记的那一个被撤掉，不留半截（只剩手工登记的）', threw && JSON.stringify(ids(half)) === JSON.stringify(['wm.layout.shell']), JSON.stringify(ids(half)));
+  ok('登记到一半失败（第一个登记成功、第二个撞上已有的）：第一个被撤掉，不留半截，只剩手工登记的', threw && JSON.stringify(ids(half)) === JSON.stringify(['wm.layout.frameless-use']), JSON.stringify(ids(half)));
   host.dispose();
 
   // 路径匹配：和真正的 react-router matchPath（大小写敏感、end）逐对核
@@ -801,11 +801,22 @@ try {
     await esbuild7.build({ entryPoints: [resolve('web/src/cordis-shell/ShellContext.tsx')], bundle: true, format: 'cjs', platform: 'node', jsx: 'automatic', external: ['react', 'react/jsx-runtime'], outfile: outfile7, logLevel: 'error' });
     const React7 = webReq7('react');
     const { renderToStaticMarkup } = webReq7('react-dom/server');
-    const { ShellHostProvider, useShellSlots } = webReq7(outfile7);
+    const { ShellHostProvider, useShellSlots, useShellLayout } = webReq7(outfile7);
     const seen = [];
     const Probe = () => { seen.push(useShellSlots(LAYOUT_SLOT_ID).map((s) => s.id).sort()); return null; };
     renderToStaticMarkup(React7.createElement(ShellHostProvider, { generation: 0 }, React7.createElement(Probe)));
     ok('ShellHostProvider 首次渲染就取到两个布局插件', seen.length === 1 && JSON.stringify(seen[0]) === JSON.stringify(both), JSON.stringify(seen));
+    // useShellLayout 把宿主里登记的路由和布局插件一起交给选择函数：用桩宿主（路由里放合成的，真宿主的注册表不允许这种组合）钉住
+    const stubRoutes = [{ id: 'x.odd', path: '/odd/:k', layout: 'frameless-use', source: 'built-in' }];
+    const stubSlots = both.map((id) => ({ id, slotId: LAYOUT_SLOT_ID, order: 0, payload: { layout: id === 'wm.layout.shell' ? 'shell' : 'frameless-use' } }));
+    const stub = (slots) => ({ getRoutes: () => stubRoutes, getSlots: () => slots, subscribe: () => () => {}, setGeneration: () => {}, generation: () => 0 });
+    const picked = [];
+    const Pick = () => { picked.push([useShellLayout('/odd/1'), useShellLayout('/team')]); return null; };
+    renderToStaticMarkup(React7.createElement(ShellHostProvider, { generation: 0, host: stub(stubSlots) }, React7.createElement(Pick)));
+    renderToStaticMarkup(React7.createElement(ShellHostProvider, { generation: 0, host: stub([]) }, React7.createElement(Pick)));
+    ok('useShellLayout：用的是宿主里登记的路由和布局插件（登记成无侧栏的 /odd 就是无侧栏；槽是空的就 registered 为 false）',
+      picked.length === 2 && picked[0][0].layout === 'frameless-use' && picked[0][0].registered === true && picked[0][1].layout === 'shell' && picked[1][0].registered === false && picked[1][0].pluginId === 'wm.layout.frameless-use',
+      JSON.stringify(picked));
   } finally {
     rmSync(outDir7, { recursive: true, force: true });
   }
