@@ -2080,8 +2080,6 @@ CREATE TABLE IF NOT EXISTS report_dimension_events (
 CREATE INDEX IF NOT EXISTS idx_report_dimension_events_dim ON report_dimension_events (dimension_id, seq);
 CREATE TRIGGER IF NOT EXISTS report_dimensions_no_delete BEFORE DELETE ON report_dimensions
   BEGIN SELECT RAISE(ABORT, '报告维度不删除，撤了只读'); END;
-CREATE TRIGGER IF NOT EXISTS report_dimensions_no_replace BEFORE INSERT ON report_dimensions WHEN EXISTS (SELECT 1 FROM report_dimensions WHERE id = NEW.id)
-  BEGIN SELECT RAISE(ABORT, '报告维度不删除，也不能用同一个标识覆盖'); END;
 CREATE TRIGGER IF NOT EXISTS report_dimensions_fixed BEFORE UPDATE ON report_dimensions WHEN NEW.id IS NOT OLD.id OR NEW.area_id IS NOT OLD.area_id
   BEGIN SELECT RAISE(ABORT, '报告维度的标识和所属领域建好不改'); END;
 CREATE TRIGGER IF NOT EXISTS report_dimensions_active_insert BEFORE INSERT ON report_dimensions WHEN NEW.active_version IS NOT NULL
@@ -2105,8 +2103,6 @@ CREATE TRIGGER IF NOT EXISTS report_templates_no_update BEFORE UPDATE ON report_
   BEGIN SELECT RAISE(ABORT, '模板版本建好不能改'); END;
 CREATE TRIGGER IF NOT EXISTS report_templates_no_delete BEFORE DELETE ON report_templates
   BEGIN SELECT RAISE(ABORT, '模板版本不能删'); END;
-CREATE TRIGGER IF NOT EXISTS report_templates_no_replace BEFORE INSERT ON report_templates WHEN EXISTS (SELECT 1 FROM report_templates WHERE dimension_id = NEW.dimension_id AND version = NEW.version)
-  BEGIN SELECT RAISE(ABORT, '模板版本不能覆盖'); END;
 CREATE TRIGGER IF NOT EXISTS report_template_reviews_exists BEFORE INSERT ON report_template_reviews
   WHEN NOT EXISTS (SELECT 1 FROM report_templates WHERE dimension_id = NEW.dimension_id AND version = NEW.version)
   BEGIN SELECT RAISE(ABORT, '只能复核已有的模板版本'); END;
@@ -2121,9 +2117,6 @@ CREATE TRIGGER IF NOT EXISTS report_template_reviews_identified BEFORE INSERT ON
 CREATE TRIGGER IF NOT EXISTS report_templates_criteria_author_identified BEFORE INSERT ON report_templates
   WHEN NEW.kind = 'criteria' AND (NEW.created_by_principal IS NULL OR NEW.created_by_principal = '')
   BEGIN SELECT RAISE(ABORT, '判据类版本的作者要认得出是谁（主体不能为空）'); END;
-CREATE TRIGGER IF NOT EXISTS report_template_reviews_no_replace BEFORE INSERT ON report_template_reviews
-  WHEN EXISTS (SELECT 1 FROM report_template_reviews WHERE dimension_id = NEW.dimension_id AND version = NEW.version)
-  BEGIN SELECT RAISE(ABORT, '一版只复核一次'); END;
 CREATE TRIGGER IF NOT EXISTS report_template_reviews_no_update BEFORE UPDATE ON report_template_reviews
   BEGIN SELECT RAISE(ABORT, '复核记录建好不能改'); END;
 CREATE TRIGGER IF NOT EXISTS report_template_reviews_no_delete BEFORE DELETE ON report_template_reviews
@@ -2135,6 +2128,9 @@ CREATE TRIGGER IF NOT EXISTS report_dimension_events_no_delete BEFORE DELETE ON 
 CREATE TRIGGER IF NOT EXISTS report_dimension_events_no_replace BEFORE INSERT ON report_dimension_events WHEN EXISTS (SELECT 1 FROM report_dimension_events WHERE seq = NEW.seq)
   BEGIN SELECT RAISE(ABORT, 'report_dimension_events 只增不改'); END;
 `);
+ensureOwnKeyNoReplace('report_dimensions', 'id = NEW.id', '报告维度不删除，也不能用同一个标识覆盖');
+ensureOwnKeyNoReplace('report_templates', 'dimension_id = NEW.dimension_id AND version = NEW.version', '模板版本不能覆盖');
+ensureOwnKeyNoReplace('report_template_reviews', 'dimension_id = NEW.dimension_id AND version = NEW.version', '一版只复核一次');
 // 起草责任人的共同作者身份和不可变模板版本一起提交。
 addColumnIfMissing('report_templates', 'draft_author_principal TEXT REFERENCES principals (id)');
 db.exec(`CREATE TRIGGER IF NOT EXISTS report_template_reviews_not_draft_author BEFORE INSERT ON report_template_reviews
@@ -2164,9 +2160,6 @@ CREATE TRIGGER IF NOT EXISTS report_template_owner_exemptions_no_update BEFORE U
   BEGIN SELECT RAISE(ABORT, '属主豁免记录建好不能改'); END;
 CREATE TRIGGER IF NOT EXISTS report_template_owner_exemptions_no_delete BEFORE DELETE ON report_template_owner_exemptions
   BEGIN SELECT RAISE(ABORT, '属主豁免记录不能删'); END;
-CREATE TRIGGER IF NOT EXISTS report_template_owner_exemptions_no_replace BEFORE INSERT ON report_template_owner_exemptions
-  WHEN EXISTS (SELECT 1 FROM report_template_owner_exemptions WHERE dimension_id = NEW.dimension_id AND version = NEW.version)
-  BEGIN SELECT RAISE(ABORT, '属主豁免记录不能覆盖'); END;
 -- 台级报告对象显示名映射（#1245）：不重生成、不改冻结报告正文，报告无 inputs.fields.subject_name 时兜底显示中文名
 CREATE TABLE IF NOT EXISTS bench_report_subject_names (
   bench TEXT NOT NULL CHECK (bench <> ''),
@@ -2187,6 +2180,7 @@ CREATE TABLE IF NOT EXISTS bench_report_archives (
 );
 CREATE INDEX IF NOT EXISTS idx_bench_report_archives_bench ON bench_report_archives (bench, archived_at);
 `);
+ensureOwnKeyNoReplace('report_template_owner_exemptions', 'dimension_id = NEW.dimension_id AND version = NEW.version', '属主豁免记录不能覆盖');
 /** 生效指针的守卫按版本认属主豁免（#1057）。旧库上要把 #1046 建的旧定义换掉：经 ensureTrigger 在事务里比了再换，多个进程同时启动也不撞 */
 export const REPORT_DIMENSIONS_ACTIVE_REVIEWED_SQL = `CREATE TRIGGER report_dimensions_active_reviewed BEFORE UPDATE OF active_version ON report_dimensions
   WHEN NEW.active_version IS NOT NULL
@@ -2950,6 +2944,7 @@ export const APPEND_ONLY_TRIGGERS: readonly string[] = [
 const ROWID_GUARDED_TRIGGERS: readonly string[] = [
   'work_items_no_replace', 'work_item_requests_no_replace', 'work_item_closure_batches_no_replace', 'sop_run_closure_batches_no_replace',
   'areas_no_replace', 'area_specs_no_replace',
+  'report_dimensions_no_replace', 'report_templates_no_replace', 'report_template_reviews_no_replace', 'report_template_owner_exemptions_no_replace',
 ];
 /**
  * 启动自检用（market.db.append-only-guarded）。理由只给代号，不带库里的内容。判断都按 SQLite 的错误码（errcode），不看报错的文字。
