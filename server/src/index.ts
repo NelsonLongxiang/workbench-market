@@ -3122,7 +3122,7 @@ const wbById = (id: number): ReturnType<typeof rowToWorkbench> | null => {
 };
 
 import { MCP_RESULT_LIMITS } from './mcp-result-limits.ts';
-import { MCP_SCOPED_TOOLS, YGL_UPSTREAM_TOOLS, isYglReadTool, parseGrant, parseScopedGrantSlug, resolveScopedGrantSlug, resolveScopedTarget, type YglUpstreamTool } from './mcp-scope.ts';
+import { MCP_SCOPED_TOOLS, YGL_UPSTREAM_TOOLS, isYglReadTool, yglTreesReadRoutes, yglTreesCallAllowed, parseGrant, parseScopedGrantSlug, resolveScopedGrantSlug, resolveScopedTarget, type YglUpstreamTool } from './mcp-scope.ts';
 import { MCP_TOOLS, catalogSummary, type McpToolDef, type McpToolCategory } from './mcp-tools.ts';
 import { evalCandidates, evalConfigured } from './eval.ts'; // #178 评估模型客户端
 
@@ -3499,6 +3499,8 @@ interface McpUpstream { prefix: string; url: string; headers?: Record<string, st
 const MCP_UPSTREAM_PREFIX_RE = /^[a-z][a-z0-9]{0,15}$/;
 const YGL_UPSTREAM_TOOL_SET: ReadonlySet<string> = new Set(YGL_UPSTREAM_TOOLS);
 const upstreamToolCache = new Map<string, { at: number; tools: McpToolDef[] }>();
+/** #474：各 ygl-trees 上游 trees 工具的只读路由（取自子进程 tools/list 的 dispatch 元数据）；没有就不暴露 trees */
+const yglTreesRoutes = new Map<string, ReadonlySet<string>>();
 const UPSTREAM_CACHE_MS = 30_000;
 /** 上游健康（#379）：tools/list 成败都记下来，授权面缩水时管理端看得到原因 */
 const upstreamHealth = new Map<string, { reachable: boolean; tools: number; last_error: string; last_ok_at: string; last_checked_at: string }>();
@@ -3585,12 +3587,15 @@ async function mcpAggregatedTools(): Promise<McpToolDef[]> {
     }
     try {
       const res = await upstreamRpc(u, 'tools/list', {}, 1);
-      const rawTools = (res?.tools ?? []) as { name: string; description?: string; inputSchema?: Record<string, unknown>; annotations?: { readOnlyHint?: unknown } }[];
-      const tools = rawTools.filter((t) => typeof t.name === 'string' && yglToolAllowed(u, t.name));
+      const rawTools = (res?.tools ?? []) as { name: string; description?: string; inputSchema?: Record<string, unknown>; annotations?: { readOnlyHint?: unknown }; _meta?: unknown }[];
+      // #474 trees：读写混在一个工具名下，只在认得它的分发元数据时暴露，且只放行它路由到旧 read 的动作
+      const treesRoutes = u.kind === 'ygl-trees' ? yglTreesReadRoutes(rawTools.find((t) => t?.name === 'trees')?._meta) : null;
+      if (treesRoutes) yglTreesRoutes.set(u.prefix, treesRoutes); else yglTreesRoutes.delete(u.prefix);
+      const tools = rawTools.filter((t) => typeof t.name === 'string' && yglToolAllowed(u, t.name) && !(u.kind === 'ygl-trees' && t.name === 'trees' && !treesRoutes));
       upstreamHealth.set(u.prefix, { reachable: true, tools: tools.length, last_error: '', last_ok_at: new Date().toISOString(), last_checked_at: new Date().toISOString() });
       const clean = tools.map((t) => ({
         // ygl-trees 的工具没有 readOnlyHint；它的 read 工具只读（只路由到 CLI 的读动作），按 read 归类，其余仍按 write
-        name: t.name, description: t.description ?? '', category: (t.annotations?.readOnlyHint === true || (u.kind === 'ygl-trees' && t.name === 'read') ? 'read' : 'write') as McpToolCategory,
+        name: t.name, description: t.description ?? '', category: (t.annotations?.readOnlyHint === true || (u.kind === 'ygl-trees' && (t.name === 'read' || t.name === 'trees')) ? 'read' : 'write') as McpToolCategory,
         inputSchema: t.inputSchema ?? { type: 'object', properties: {} },
       }));
       upstreamToolCache.set(u.prefix, { at: Date.now(), tools: clean });
@@ -4178,6 +4183,16 @@ async function mcpInvokeTool(sess: McpSess | null, toolName: string, args: any, 
   if (!MCP_EXEMPT_TOOLS.has(toolName) && toolName.includes('__') && !up) {
     mcpAudit(sess, channel, 'tools/call', toolName, false, 'not granted: upstream tool unavailable', Date.now() - t0, args);
     return { kind: 'not_granted' };
+  }
+  // #474 trees 只读：市场按 ygl-trees 自己的分发表核动作，只放行 help 和路由到旧 read 的动作；元数据还没取到就先取一次工具目录
+  if (up && up.upstream.kind === 'ygl-trees' && up.remoteTool === 'trees') {
+    // 改配置会清工具缓存（routes/mcp.ts）：缓存里没有这个前缀就重取，免得沿用换工作区之前的分发表
+    if (!yglTreesRoutes.has(up.upstream.prefix) || !upstreamToolCache.has(up.upstream.prefix)) await mcpAggregatedTools();
+    const routes = yglTreesRoutes.get(up.upstream.prefix);
+    if (!routes || !yglTreesCallAllowed(args, routes)) {
+      mcpAudit(sess, channel, 'tools/call', toolName, false, 'not granted: trees action is not read-only', Date.now() - t0, args);
+      return { kind: 'not_granted' };
+    }
   }
   try {
     const out = MCP_ACCESS_TOOLS.has(toolName)

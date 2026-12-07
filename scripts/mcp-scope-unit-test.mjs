@@ -12,6 +12,8 @@ import {
   collectScopedWorkbenchIds,
   isYglBenchScopedReadRoute,
   isYglReadTool,
+  yglTreesCallAllowed,
+  yglTreesReadRoutes,
   parseBenchScopeWid,
   parseGrant,
   parseScopedGrantSlug,
@@ -211,8 +213,8 @@ ok('unscoped tools return null fail-closed',
 );
 
 // 6. #474 ygl-trees read tool scoped grant helpers
-ok('YGL_UPSTREAM_TOOLS contains read/write/verify/doctor',
-  YGL_UPSTREAM_TOOLS.join(',') === 'read,write,verify,doctor',
+ok('YGL_UPSTREAM_TOOLS contains read/write/verify/doctor/trees (#474 trees opt-in, read-only)',
+  YGL_UPSTREAM_TOOLS.join(',') === 'read,write,verify,doctor,trees',
   YGL_UPSTREAM_TOOLS.join(','),
 );
 ok('parseBenchScopeWid accepts strict bench:<positive-int>',
@@ -390,6 +392,33 @@ ok(
   ]),
   JSON.stringify(builtView),
 );
+
+// #474 trees：只认 ygl-trees/1 分发表，且只取路由到旧 read 的动作
+{
+  const disp = (over = {}, routes = [
+    { domain: 'kb', action: 'list', access: 'read', legacy_tool: 'read' },
+    { domain: 'kb', action: 'search', access: 'write', legacy_tool: 'read' },
+    { domain: 'kb', action: 'add', access: 'write', legacy_tool: 'write' },
+    { domain: 'verify', action: 'report', access: 'read', legacy_tool: 'verify' },
+    { domain: 'doctor', action: 'check', access: 'read', legacy_tool: 'doctor' },
+    { domain: 'a/b', action: 'x', access: 'read', legacy_tool: 'read' },
+    { domain: 'kb', action: 'help', access: 'read', legacy_tool: 'read' },
+  ]) => ({ 'ygl-trees/dispatch': { contract: 'ygl-trees/1', domain_key: 'domain', action_key: 'action', params_key: 'params', unknown: 'deny', help_access: 'read', routes, ...over } });
+  const rr = yglTreesReadRoutes(disp());
+  ok('trees 只读路由：只取 legacy_tool=read，跳过带斜杠的领域和 help', JSON.stringify([...(rr ?? [])].sort()) === JSON.stringify(['kb/list', 'kb/search']), JSON.stringify(rr && [...rr]));
+  ok('trees 元数据缺失、换契约、未知不拒、help 不是只读、routes 不是数组：一律不认（null）',
+    yglTreesReadRoutes(undefined) === null && yglTreesReadRoutes({}) === null
+    && yglTreesReadRoutes(disp({ contract: 'ygl-trees/2' })) === null && yglTreesReadRoutes(disp({ unknown: 'allow' })) === null
+    && yglTreesReadRoutes(disp({ help_access: 'write' })) === null && yglTreesReadRoutes(disp({ routes: 'kb/list' })) === null
+    && yglTreesReadRoutes(disp({ domain_key: 'd' })) === null);
+  ok('trees 调用：help 与只读路由放行，写、旧 verify/doctor、缺字段、非字符串拒绝',
+    yglTreesCallAllowed({ action: 'help' }, rr) && yglTreesCallAllowed({ domain: 'kb', action: 'help' }, rr)
+    && yglTreesCallAllowed({ domain: 'kb', action: 'list' }, rr)
+    && !yglTreesCallAllowed({ domain: 'kb', action: 'add' }, rr) && !yglTreesCallAllowed({ domain: 'verify', action: 'report' }, rr)
+    && !yglTreesCallAllowed({ domain: 'doctor', action: 'check' }, rr) && !yglTreesCallAllowed({ action: 'list' }, rr)
+    && !yglTreesCallAllowed({ domain: 1, action: 'help' }, rr) && !yglTreesCallAllowed(undefined, rr)
+    && !yglTreesCallAllowed({ domain: 'kb', action: ['list'] }, rr));
+}
 
 console.log(`\nmcp-scope-unit-test: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

@@ -27,7 +27,16 @@ rl.on('line', (line) => {
   const m = JSON.parse(line);
   if (m.id === undefined) return;
   if (m.method === 'initialize') return out({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'fake-ygl', version: '0' } } });
-  if (m.method === 'tools/list') return out({ jsonrpc: '2.0', id: m.id, result: { tools: ['read', 'write', 'verify', 'doctor', 'trees'].map((name) => ({ name, description: name + ' tool', inputSchema: { type: 'object', properties: { domain: { type: 'string' }, action: { type: 'string' }, scope: { type: 'string' } } } })) } });
+  // trees 的分发元数据照 ygl-trees 的 _meta["ygl-trees/dispatch"] 写；工作区 team-b 故意不带，验证市场不认就不暴露
+  const treesMeta = process.env.YGL_HOME === ${JSON.stringify(teamB)} ? undefined : { 'ygl-trees/dispatch': { contract: 'ygl-trees/1', domain_key: 'domain', action_key: 'action', params_key: 'params', unknown: 'deny', help_access: 'read', routes: [
+    { domain: 'kb', action: 'list', access: 'read', legacy_tool: 'read' },
+    { domain: 'kb', action: 'search', access: 'write', legacy_tool: 'read' },
+    { domain: 'kb', action: 'add', access: 'write', legacy_tool: 'write' },
+    { domain: 'verify', action: 'report', access: 'read', legacy_tool: 'verify' },
+    { domain: 'doctor', action: 'check', access: 'read', legacy_tool: 'doctor' },
+    { domain: 'doctor', action: 'fix', access: 'write', legacy_tool: 'doctor' },
+  ] } };
+  if (m.method === 'tools/list') return out({ jsonrpc: '2.0', id: m.id, result: { tools: ['read', 'write', 'verify', 'doctor', 'trees'].map((name) => ({ name, description: name + ' tool', inputSchema: { type: 'object', properties: { domain: { type: 'string' }, action: { type: 'string' }, scope: { type: 'string' } } }, ...(name === 'trees' && treesMeta ? { _meta: treesMeta } : {}) })) } });
   if (m.method === 'tools/call') {
     const a = m.params.arguments || {};
     if (a.sleep) return setTimeout(() => out({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'late' }] } }), a.sleep);
@@ -256,6 +265,36 @@ try {
   ok('Y9b 收窄回默认只读后旧授权调 write 被拒（-32601）', j.error?.code === -32601, JSON.stringify(j).slice(0, 160));
   r = await call('GET', '/api/mcp/upstreams', null, AT);
   ok('Y7 管理端列表带 kind 与可达状态', r.body?.[0]?.kind === 'ygl-trees' && r.body[0].reachable === true && JSON.stringify(r.body[0].allowed_tools) === JSON.stringify(['read']), JSON.stringify(r.body));
+
+  // Y13（#474 trees）：trees 要显式放进 allowed_tools；读写混在一个工具里，市场按 ygl-trees 的分发表只放行 help 和路由到旧 read 的动作
+  r = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, enabled: true, allowed_tools: ['read', 'trees'], toolCallTimeoutMs: 1500 }]);
+  ok('Y13 allowed_tools 可写 trees', r.status === 200 && JSON.stringify(r.body?.upstreams?.[0]?.allowed_tools) === JSON.stringify(['read', 'trees']), JSON.stringify(r.body));
+  r = await call('GET', '/api/mcp/tools', null, AT);
+  const treesTool = (r.body ?? []).find((t) => t.name === 'ygla__trees');
+  ok('Y13 trees 进目录、归为 read、不能按台授权', treesTool?.category === 'read' && treesTool?.scopable !== true
+    && !(r.body ?? []).some((t) => ['ygla__write', 'ygla__verify', 'ygla__doctor'].includes(t.name)), JSON.stringify(treesTool));
+  const treesSess = await mkSess('trees-reader', ['ygla__trees']);
+  ok('Y13 可授 ygla__trees', treesSess.grantRes.status === 200, JSON.stringify(treesSess.grantRes.body));
+  const treesScoped = await call('PUT', `/api/mcp/sessions/${treesSess.id}/grants`, { grants: [`ygla__trees@${wb1}`] }, AT);
+  ok('Y13 ygla__trees 不支持按台授权（400）', treesScoped.status === 400, JSON.stringify(treesScoped.body));
+  for (const [label, args] of [['help 目录', { action: 'help' }], ['领域 help', { domain: 'kb', action: 'help', params: { action: 'add' } }], ['kb/list', { domain: 'kb', action: 'list', params: {} }], ['kb/search（旧 read 里的计数读）', { domain: 'kb', action: 'search', params: { query: 'x' } }]]) {
+    j = await rpc(treesSess.token, 'tools/call', { name: 'ygla__trees', arguments: args });
+    ok(`Y13 放行 ${label}，原样转给 trees`, text(j)?.tool === 'trees' && text(j)?.action === args.action, JSON.stringify(j).slice(0, 180));
+  }
+  for (const [label, args] of [['写动作 kb/add', { domain: 'kb', action: 'add', params: { name: 'n', body: 'b' } }], ['verify/report（旧 verify）', { domain: 'verify', action: 'report', params: { a: 'r1' } }],
+    ['doctor/check（旧 doctor）', { domain: 'doctor', action: 'check' }], ['doctor/fix', { domain: 'doctor', action: 'fix' }], ['未知动作', { domain: 'kb', action: 'drop' }],
+    ['缺 domain', { action: 'list' }], ['非字符串 action', { domain: 'kb', action: ['list'] }], ['help 的 domain 不是字符串', { domain: 1, action: 'help' }]]) {
+    j = await rpc(treesSess.token, 'tools/call', { name: 'ygla__trees', arguments: args });
+    ok(`Y13 拒绝 ${label}（-32601）`, j.error?.code === -32601, JSON.stringify(j).slice(0, 160));
+  }
+  j = await rpc(reader, 'tools/call', { name: 'ygla__trees', arguments: { action: 'help' } });
+  ok('Y13 只持 ygla__read 的会话调 trees 被拒', j.error?.code === -32601, JSON.stringify(j).slice(0, 160));
+  // 子进程没给认得的分发元数据（team-b 的假入口不带 _meta）：trees 不进目录，持旧授权也调不了
+  r = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamB, enabled: true, allowed_tools: ['read', 'trees'], toolCallTimeoutMs: 1500 }]);
+  r = await call('GET', '/api/mcp/tools', null, AT);
+  ok('Y13 没有分发元数据时不暴露 trees', !(r.body ?? []).some((t) => t.name === 'ygla__trees') && (r.body ?? []).some((t) => t.name === 'ygla__read'), JSON.stringify((r.body ?? []).filter((t) => String(t.name).startsWith('ygla__')).map((t) => t.name)));
+  j = await rpc(treesSess.token, 'tools/call', { name: 'ygla__trees', arguments: { action: 'help' } });
+  ok('Y13 没有分发元数据时旧 trees 授权调用被拒', j.error?.code === -32601, JSON.stringify(j).slice(0, 160));
 
   // Y12（非阻断收紧）：库里历史未带 allowed_tools 的旧 ygl-trees 行，读侧默认按 ['read'] 兜底（write/verify/doctor/trees 均不暴露且拒调）
   {
