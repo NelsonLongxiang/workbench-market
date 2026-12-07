@@ -444,14 +444,18 @@ export function accountTags(a: LocalAccount): { text: string; tone: Tone }[] {
   return out.length ? out : [{ text: '正常', tone: 'success' }];
 }
 /** 谁建的：和授予表「谁给的」同一种写法——名字在前，渠道作小字（管理口令、历史登录、账号）。
- *  站内账号登录（user:<用户名>）和 Odoo 下线前的登录（odoo:<登录名>）能在账号清单里对到就写显示名，对不到写登录名。 */
+ *  不按用户名字符串对人（同 grantOrigin：不据当前登录关联推定历史操作人）：
+ *  · 站内账号（user:<主体>）只在清单里有主体正好是它的账号时写那个账号的显示名，否则写登录名；
+ *  · Odoo 下线前的登录（odoo:<登录名>）和站内账号不是同一个命名空间，一律原样写登录名。 */
 export function accountOrigin(createdBy: string, accounts: readonly LocalAccount[] = []): { name: string; channel: string } {
-  const nameOf = (login: string) => accounts.find((a) => a.username === login)?.display_name?.trim() || login;
   if (createdBy === 'signup') return { name: '自己注册', channel: '' };
   if (createdBy === 'cli') return { name: '本机命令行', channel: '' };
   if (createdBy === 'admin-token') return { name: '管理员', channel: '管理口令' };
-  if (createdBy.startsWith('odoo:')) return { name: nameOf(createdBy.slice(5)), channel: '历史登录' };
-  if (createdBy.startsWith('user:')) return { name: nameOf(createdBy.slice(5)), channel: '账号' };
+  if (createdBy.startsWith('odoo:')) return { name: createdBy.slice(5), channel: '历史登录' };
+  if (createdBy.startsWith('user:')) {
+    const by = accounts.find((a) => a.principal === createdBy);
+    return { name: by?.display_name?.trim() || createdBy.slice(5), channel: '账号' };
+  }
   return { name: createdBy || '—', channel: '' };
 }
 /** 最近登录：没登录过写「还没登录过」，否则写日期 */
