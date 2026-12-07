@@ -30,6 +30,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, linkSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BenchDialect, BenchSqlKit } from '../db.ts';
+import { normalizeDefinition } from './bench-report-guards.ts';
 import { isInsideRoot } from '../path-inside.ts';
 import { isVarRef } from '../bench-bindings.ts';
 import {
@@ -619,6 +620,7 @@ export class BenchStoreCore {
         // #994 路线 B：清旧表的窄规则守卫每次开库都跑一遍（CREATE IF NOT EXISTS / CREATE OR REPLACE），
         // 这样第 3 版及更早的存量台库打开后也带守卫；只加守卫，不动清旧的 DELETE。
         for (const sql of this.kit.retentionGuards) await this.conn.run(sql);
+        await this.upgradeReportGuards();
         // bs_vars 是附加的表：开库不建，有没有由 hasVars 现查，第一次写由 ensureVars 建
         // 版本号对得上，结构也要对得上：固定的几张表各试读一遍该有的列
         for (const probe of this.kit.probes) {
@@ -627,6 +629,15 @@ export class BenchStoreCore {
         await this.conn.commit();
       } catch (e) { await this.conn.rollback(); throw e; }
     });
+  }
+  /** 存量台库上装着上一版报告守护的，换成现在的（和开库在同一个事务里）；没装、已是新版、认不出的都不动——认不出的由只读核账报出来 */
+  private async upgradeReportGuards(): Promise<void> {
+    for (const g of this.kit.reportGuardUpgrades) {
+      const have = (await this.conn.all(this.kit.reportGuardInstalled, [g.name]))[0];
+      if (!have || normalizeDefinition(String(have.sql)) !== normalizeDefinition(g.from)) continue;
+      await this.conn.run(`DROP TRIGGER ${g.name}`);
+      await this.conn.run(g.to);
+    }
   }
   /** #1287：bs_dataset_catalog 上没有 description 列就补上（新建库建表就带，这里只对旧库生效） */
   private async ensureDatasetDescriptionColumn(): Promise<void> {
