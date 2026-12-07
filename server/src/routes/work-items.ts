@@ -294,7 +294,7 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       const who = viewer.principal;
       res.json(verify.read(item, {
         submit_spec: verifySpecSubmitter(item, viewer) && verify.frozenGoal(id) !== null,
-        confirm_spec: !!who && verifySpecConfirmer(item, viewer, verify.confirmers()) !== null && verify.confirmable(id, who),
+        confirm_spec: !!who && verifySpecConfirmer(item, viewer, verify.confirmers()) !== null && verify.confirmable(id, who, confirmerCurrent(verify)),
       }, confirmerCurrent(verify)));
     })().catch(next);
   });

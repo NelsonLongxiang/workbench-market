@@ -345,10 +345,27 @@ try {
     d.close();
   }
   const cLegacy = confirmations();
+  const canLegacy = (await call('GET', `/api/work-items/${second}/verify`, { ...SAME, ...cookie(alpha) })).body;
+  check(canLegacy.actions?.confirm_spec === true, '读面和写入口同一判定：旧确认的确认人仍作数，can.confirm_spec 为真', canLegacy.actions);
   const lc = await call('POST', cpath(r3.id, second), browser(alpha), { revision: r3.revision, goal_payload_sha256: g2.payload_sha256, spec_digest: r3.spec_digest });
   check(lc.status === 202 && statusOf(r3.id) === 'active' && statusOf(r2.id) === 'superseded' && confirmations() === cLegacy && activeCount(second) === 1,
     '2c-1 时代已确认、仍待确认的记录：再确认补上采用，不多记确认，原来的 active 转 superseded', [lc.status, statusOf(r3.id), confirmations() - cLegacy]);
-  await stop();
+
+  // 旧确认的确认人已不在名单里（名单只有 alpha，旧确认是属主下的）：不得补采用，候选仍待确认，原 active 不动；读面也点不了
+  const b4 = await call('POST', path(second), browser(beta), { spec_id: SPEC_ID(7), spec_version: 1, goal_payload_sha256: g2.payload_sha256, idempotency_key: 'legacy-stale' });
+  const r4 = await settled(b4.body.binding.id);
+  {
+    const d = new DatabaseSync(DB);
+    d.prepare("INSERT INTO work_item_verify_spec_confirmations (binding_id, item_id, revision, goal_payload_sha256, spec_digest, confirmed_by, author_principal, auth_basis, confirmed_at) VALUES (?, ?, ?, ?, ?, 'user:root-admin', ?, 'owner', ?)")
+      .run(r4.id, second, r4.revision, g2.payload_sha256, r4.spec_digest, r4.author_principal, '2026-12-07T00:00:00.000Z');
+    d.close();
+  }
+  const cStale = confirmations();
+  const canStale = (await call('GET', `/api/work-items/${second}/verify`, { ...SAME, ...cookie(alpha) })).body;
+  const stale4 = await call('POST', cpath(r4.id, second), browser(alpha), { revision: r4.revision, goal_payload_sha256: g2.payload_sha256, spec_digest: r4.spec_digest });
+  check(stale4.status === 409 && stale4.body.error === 'confirmation_not_current' && statusOf(r4.id) === 'pending_confirm' && statusOf(r3.id) === 'active' && activeCount(second) === 1 && confirmations() === cStale,
+    '2c-1 时代旧确认的确认人已不在名单：不补采用（409），候选仍待确认，原 active 不动', [stale4.status, stale4.body, statusOf(r4.id), statusOf(r3.id)]);
+  check(canStale.actions?.confirm_spec === false, '同一情形读面 can.confirm_spec 为假，和写入口一致', canStale.actions);  await stop();
 
   for (const [label, over] of [['没配验收专用工作区', { WM_WORK_ITEM_VERIFY_HOME: '' }], ['验收工作区配成服务端自己的那份', { WM_WORK_ITEM_VERIFY_HOME: serverYgl }]]) {
     const n0 = readFileSync(callsFile, 'utf8').split('\n').length;
