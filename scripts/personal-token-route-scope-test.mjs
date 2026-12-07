@@ -40,6 +40,19 @@ try {
   ok('未知路由仍是 null（不误放行）', target('GET', VIEWS + '/unknown') === null)
   ok('log/changes/snapshots 仍是 null（相邻路由不被误放行）', target('GET', VIEWS + '/log') === null && target('GET', VIEWS + '/changes') === null && target('GET', VIEWS + '/datasets/seed/snapshots') === null)
   ok('回滚归 view，不属于 bench:write', target('POST', VIEWS + '/view/rollback')?.scope === 'view' && !allows(['bench:write'], 'POST', VIEWS + '/view/rollback'))
+
+  // #1325 S3 返修：比差异这条路由的**准入三步**（照 personalTokenAdmission 的顺序：先认路由、再比 scope、最后比台）
+  const admission = (scopes, benches, method, path) => {
+    const t = target(method, path)
+    if (t === null) return 403  // 这个接口不接受个人令牌
+    if (!scopes.includes(t.scope)) return 403  // 缺少作用域
+    if (t.bench && !benches.includes(t.bench)) return 403  // 令牌没有这个台
+    return 200
+  }
+  ok('bench:read 令牌比差异：准入放行（200 类）', admission(['bench:read'], ['demo'], 'GET', VIEWS + '/view/diff') === 200)
+  ok('只有 view 的令牌比差异：缺 bench:read → 403 类', admission(['view'], ['demo'], 'GET', VIEWS + '/view/diff') === 403)
+  ok('bench:read 但没勾这个台：403 类', admission(['bench:read'], ['other'], 'GET', VIEWS + '/view/diff') === 403)
+  ok('view 令牌回滚放行、比差异拒绝（同一令牌正反两面）', admission(['view'], ['demo'], 'POST', VIEWS + '/view/rollback') === 200 && admission(['view'], ['demo'], 'GET', VIEWS + '/view/diff') === 403)
 } finally {
   console.log('personal-token-route-scope-test: ' + pass + ' 过 / ' + fail + ' 败')
   rmSync(DATA, { recursive: true, force: true })
