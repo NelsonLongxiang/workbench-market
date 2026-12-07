@@ -1094,6 +1094,16 @@ try {
     const refFreed = await refused(() => dd.dropDataset('specs', ctx()));
     ok('DR9 别的数据集有列 ref 指向它：拒（conflict）并点名引用方，数据集还在；先删引用方再删它，放行',
       refBlocked?.code === 'conflict' && /quotes\.spec_id/.test(refBlocked.message) && stillThere && refFreed === null, { refBlocked, stillThere, refFreed });
+    // 公共区（带来源列）的数据集不删：按写授权对账（grantRows）靠它，删了对账就断
+    await dd.defineDataset({ name: 'pubds', title: '公共区', columns: [{ name: 'sku', type: 'text', required: true }] }, ctx(), { provenance: true });
+    const pubDrop = await refused(() => dd.dropDataset('pubds', ctx()));
+    ok('DR10 公共区（带来源列）的数据集删除被拒（unsupported），数据集还在', pubDrop?.code === 'unsupported' && (await dd.datasets()).some((d) => d.name === 'pubds'), pubDrop);
+    // 自引用：列 ref 指向本数据集自己，随表一起删，不算「别的数据集引用它」
+    const selfDef = await refused(() => dd.defineDataset({ name: 'tree', title: '树', columns: [{ name: 'id', type: 'integer' }, { name: 'parent', type: 'integer', ref: { dataset: 'tree', column: 'id' } }], key: ['id'] }, ctx()));
+    if (selfDef === null) {
+      const selfDrop = await refused(() => dd.dropDataset('tree', ctx()));
+      ok('DR11 列 ref 指向自己的数据集：能删（不把自己算成引用方）', selfDrop === null && !(await dd.datasets()).some((d) => d.name === 'tree'), selfDrop);
+    } else ok('DR11 列 ref 指向自己的数据集：#1247 定义期就不收（不会走到删除）', selfDef.code === 'invalid', selfDef);
     // 到上限的台：删一个就能再建一个
     const lim = await benchStore('droplimit');
     for (let i = 0; i < BENCH_LIMITS.datasets; i++) await lim.defineDataset({ name: 'd' + i, title: 'd' + i, columns: [{ name: 'id', type: 'integer' }], key: ['id'] }, ctx());

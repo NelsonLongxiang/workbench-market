@@ -1330,13 +1330,15 @@ export class BenchStoreCore {
     return this.tx(async () => {
       const c = checkCtx(ctx), ds = await this.needOpen(name, '删除数据集');
       await this.assertNoDatasetReferences(ds.name);
-      // #1247 的写前引用守卫：别的数据集（含退役中的，恢复后照样要指得到）有列 ref 指向它时拒，否则那些列从此写不进去
+      // #1247 的写前引用守卫：别的数据集（含退役中的，恢复后照样要指得到）有列 ref 指向它时拒，否则那些列从此写不进去。
+      // 只查别的数据集（name <> ?）：本数据集自己的列指向自己，随表一起删，不留悬空
       const referrers: string[] = [];
       for (const r of await this.conn.all('SELECT name, columns FROM bs_dataset_catalog WHERE name <> ?', [ds.name])) {
         for (const col of JSON.parse(String(r.columns)) as ColumnDef[]) if (col.ref?.dataset === ds.name) referrers.push(`${String(r.name)}.${col.name}`);
       }
       if (referrers.length) throw new BenchError('conflict', `别的数据集的列还引用它（${referrers.slice(0, 20).join('、')}），先改掉这些引用再删`);
       const { id: snapshotId } = await this.takeSnapshot(ds, 'drop', c);
+      // 系统列只出现在公共区（带来源列）的数据集上，那种上面 needOpen 已经拒了；这里的过滤是兜底，原定义只给写入方自己定义的列
       const definition = { name: ds.name, title: ds.title, description: ds.description, columns: ds.columns.filter((x) => !x.system), key: ds.key };
       await this.conn.run('DROP TABLE ' + physTable(ds.name));
       await this.conn.run('DELETE FROM bs_dataset_lifecycle WHERE name = ?', [ds.name]);

@@ -40,6 +40,7 @@
 | 列出快照 | `GET /api/bench-views/<台>/datasets/<集>/snapshots` | `dataset_snapshots` |
 | 手工留快照 | `POST /api/bench-views/<台>/datasets/<集>/snapshots`，`{ note }` | `dataset_snapshot` |
 | 退回快照 | `POST /api/bench-views/<台>/restore`，`{ snapshot_id, note }` | `dataset_restore` |
+| 删除数据集 | `DELETE /api/bench-views/<台>/datasets/<集>`（`?note=` 可选；要管理层授予，和退役同一档）。删前自动留快照，应答带 `snapshot_id` 和原定义 `definition`；被视图、报告绑定或别的数据集的列 `ref` 引用时 409，公共区的不删 | `dataset_drop` |
 | 读视图描述 | `GET /api/bench-views/<台>/view`（`?version=<n>` 读指定的一版） | `view_get` |
 | 存视图描述 | `PUT /api/bench-views/<台>/view`，`{ doc, base, note }` | `view_put` |
 | 版本清单 | `GET /api/bench-views/<台>/view/versions` | `view_versions` |
