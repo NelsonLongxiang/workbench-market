@@ -175,8 +175,9 @@ export function resolveScopedGrantSlug(
   return lookupCardByUrl(`/apps/${slug}/`) ?? lookupCardByUrl(`/sop/${slug}/`);
 }
 
-/** Tools allowed in `kind: 'ygl-trees'` MCP upstreams (#474). Default is read-only (`['read']`). */
-export const YGL_UPSTREAM_TOOLS = ['read', 'write', 'verify', 'doctor'] as const;
+/** Tools allowed in `kind: 'ygl-trees'` MCP upstreams (#474). Default is read-only (`['read']`).
+ *  `trees` is ygl-trees' single progressive entry point; through the market it is opt-in and read-only (see `yglTreesReadRoutes`). */
+export const YGL_UPSTREAM_TOOLS = ['read', 'write', 'verify', 'doctor', 'trees'] as const;
 export type YglUpstreamTool = (typeof YGL_UPSTREAM_TOOLS)[number];
 const BENCH_SCOPE_WID_RE = /^bench:([1-9]\d{0,9})$/;
 
@@ -205,6 +206,38 @@ export const YGL_BENCH_SCOPED_READ_ROUTES: Readonly<Record<string, ReadonlySet<s
   library: new Set(['list']),
   skill: new Set(['list']),
 });
+
+/** ygl-trees `trees` dispatch contract the market understands. Anything else is not exposed (fail closed). */
+export const YGL_TREES_CONTRACT = 'ygl-trees/1';
+
+/** Read-only routes of an upstream `trees` tool (#474), taken from its `_meta["ygl-trees/dispatch"]`.
+ *  `trees` mixes read and write actions behind one tool name and tells the host to enforce authorization itself,
+ *  so the market only lets through the `(domain, action)` pairs that ygl-trees routes to its legacy `read` tool —
+ *  exactly what `<prefix>__read` already allows — plus `help`. Returns null (do not expose `trees`) when the
+ *  metadata is missing, uses another contract, or does not declare deny-by-default for unknown actions. */
+export function yglTreesReadRoutes(meta: unknown): ReadonlySet<string> | null {
+  if (!meta || typeof meta !== 'object') return null;
+  const d = (meta as Record<string, unknown>)['ygl-trees/dispatch'];
+  if (!d || typeof d !== 'object') return null;
+  const disp = d as Record<string, unknown>;
+  if (disp.contract !== YGL_TREES_CONTRACT || disp.domain_key !== 'domain' || disp.action_key !== 'action' || disp.unknown !== 'deny' || disp.help_access !== 'read' || !Array.isArray(disp.routes)) return null;
+  const out = new Set<string>();
+  for (const r of disp.routes) {
+    if (!r || typeof r !== 'object') continue;
+    const { domain, action, legacy_tool: legacy } = r as Record<string, unknown>;
+    if (typeof domain !== 'string' || typeof action !== 'string' || legacy !== 'read' || !domain || !action || domain.includes('/') || action === 'help') continue;
+    out.add(domain + '/' + action);
+  }
+  return out;
+}
+
+/** Whether a `<prefix>__trees` call stays within the read-only routes (help is read by contract). Unknown keys are left to ygl-trees to reject. */
+export function yglTreesCallAllowed(args: Record<string, unknown> | undefined, readRoutes: ReadonlySet<string>): boolean {
+  const a = args ?? {};
+  if (a.action === 'help') return a.domain === undefined || typeof a.domain === 'string';
+  if (typeof a.domain !== 'string' || typeof a.action !== 'string') return false;
+  return readRoutes.has(a.domain + '/' + a.action);
+}
 
 /** Whether `(domain, action)` on `<prefix>__read` enforces `scope` filtering for `@<wid>` grants. */
 export function isYglBenchScopedReadRoute(domain: unknown, action: unknown): boolean {
