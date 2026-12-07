@@ -34,7 +34,7 @@ import { isInsideRoot } from '../path-inside.ts';
 import { isVarRef } from '../bench-bindings.ts';
 import {
   BENCH_LIMITS, BenchError, COLUMN_TYPES, NAME_RE, REPORT_LIST_DATASET, REPORT_READ_REQUIRED, SYSTEM_COLUMNS, coerceValue, decodeValue, hasProvenance, physCol, physTable, planQuery, publicColumn,
-  type ColumnDef, type DatasetDef, type OutColumn,
+  type ColumnDef, type ColumnRef, type DatasetDef, type OutColumn,
 } from '../bench-query.ts';
 import { DAG_LIMITS, dagGraphMeta, diffJson, safeLink, validateViewDoc, type JsonDiff, type ViewDoc, type ViewBlock } from '../bench-views.ts';
 import { tableTarget, tableDigest, type TableTarget } from '../bench-table.ts';
@@ -105,7 +105,7 @@ export type WriteCtx = { actor: string; at: number; idemKey?: string; idemActor?
 export type Provenance = { area: string; task: string; batch: string; grant: string; upstream?: string[]; supersedes?: (number | null)[] };
 const PROV_TEXT_RE = /^[\x21-\x7e]{1,128}$/;
 export type WriteResult = { dataset: string; op: string; rows: number; row_count: number; data_bytes?: number; snapshot_id?: number; inserted?: number; updated?: number; deleted?: number; duplicate?: boolean; ids?: number[] };
-export type DatasetInput = { name: string; title?: string; description?: string; columns: { name: string; type: string; label?: string; required?: boolean; values?: Record<string, string>; auto?: boolean; format?: unknown; scale?: unknown; detail_only?: unknown}[]; key?: string[] };
+export type DatasetInput = { name: string; title?: string; description?: string; columns: { name: string; type: string; label?: string; required?: boolean; values?: Record<string, string>; auto?: boolean; format?: unknown; scale?: unknown; detail_only?: unknown; ref?: unknown }[]; key?: string[] };
 export type ViewVersion = { version: number; sha256: string; author: string; note: string; at: number; active: boolean };
 export type BenchChange = { kind: string; bench: string; target: string; from: number; to: number; actor: string; at: number };
 
@@ -227,6 +227,38 @@ function checkProvenance(p: Provenance): void {
   if (p.supersedes !== undefined && (!Array.isArray(p.supersedes) || p.supersedes.some((x) => x !== null && (!Number.isSafeInteger(x) || x <= 0)))) throw new BenchError('invalid', '来源的 supersedes 须为行号（正整数）或 null 的数组');
 }
 
+/**
+ * #1247 S1：列定义里的引用声明（ref）的核对与规范化。
+ * ref.dataset / ref.column 与列名、数据集名同一条写法规则；require 是「那一行还得满足的等值条件」，最多 8 项、值必须是文本。
+ * 这里只核形状：目标数据集在不在、列在不在，要到真正写入时再核（数据集可能后建）。
+ */
+function normalizeColumnRef(col: string, raw: unknown, at: string): ColumnRef | undefined {
+  if (raw === undefined) return undefined;
+  const where = `${at}（${col}）`;
+  if (!isObj(raw)) throw new BenchError('invalid', `${where}：ref 须为对象，写 { dataset, column, require? }`);
+  const ex = Object.keys(raw).filter((k) => !['dataset', 'column', 'require', 'group'].includes(k));
+  if (ex.length) throw new BenchError('invalid', `${where}：ref 有不认识的键：${ex.join('、')}`);
+  if (typeof raw.dataset !== 'string' || !NAME_RE.test(raw.dataset)) throw new BenchError('invalid', `${where}：ref.dataset 须为数据集名（小写字母开头，只含小写字母、数字、下划线，最多 48 个字符）`);
+  if (typeof raw.column !== 'string' || !NAME_RE.test(raw.column)) throw new BenchError('invalid', `${where}：ref.column 须为列名（小写字母开头，只含小写字母、数字、下划线，最多 48 个字符）`);
+  let require: Record<string, string> | undefined;
+  if (raw.require !== undefined) {
+    if (!isObj(raw.require)) throw new BenchError('invalid', `${where}：ref.require 须为对象，写「列名: 必须等于的值」`);
+    const ents = Object.entries(raw.require as Record<string, unknown>);
+    if (ents.length > 8) throw new BenchError('limit', `${where}：ref.require 最多 8 项`);
+    for (const [k, v] of ents) {
+      if (!NAME_RE.test(k)) throw new BenchError('invalid', `${where}：ref.require 的键 ${k.slice(0, 48)} 须为列名`);
+      if (typeof v !== 'string' || v.length > 200) throw new BenchError('invalid', `${where}：ref.require 的 ${k} 须为 200 个字符以内的文本`);
+    }
+    require = Object.fromEntries(ents.map(([k, v]) => [k, v as string]));
+  }
+  let group: string | undefined;
+  if (raw.group !== undefined) {
+    if (typeof raw.group !== 'string' || !NAME_RE.test(raw.group)) throw new BenchError('invalid', `${where}：ref.group 须为 1～48 个字符的标识（小写字母开头，只含小写字母、数字、下划线）`);
+    group = raw.group;
+  }
+  return { dataset: raw.dataset, column: raw.column, ...(require ? { require } : {}), ...(group ? { group } : {}) };
+}
+
 /** 把一份数据集定义核对并规范化（列名、类型、主键）；主键列一律必填 */
 function normalizeDataset(input: DatasetInput): { name: string; title: string; description: string | undefined; columns: ColumnDef[]; key: string[] } {
   if (!isObj(input)) throw new BenchError('invalid', '数据集定义须为对象');
@@ -249,7 +281,7 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; d
   const columns = input.columns.map((c, i) => {
     const at = `第 ${i + 1} 列`;
     if (!isObj(c)) throw new BenchError('invalid', `${at} 须为对象`);
-    const ex = Object.keys(c).filter((k) => !['name', 'type', 'label', 'required', 'values', 'auto', 'format', 'scale', 'detail_only'].includes(k));
+    const ex = Object.keys(c).filter((k) => !['name', 'type', 'label', 'required', 'values', 'auto', 'format', 'scale', 'detail_only', 'ref'].includes(k));
     if (ex.length) throw new BenchError('invalid', `${at} 有不认识的键：${ex.join('、')}`);
     if (typeof c.name !== 'string' || !NAME_RE.test(c.name)) throw new BenchError('invalid', `${at}：列名须为小写字母开头，只含小写字母、数字、下划线，最多 48 个字符`);
     if (seen.has(c.name)) throw new BenchError('invalid', `列名重复：${c.name}`);
@@ -277,9 +309,25 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; d
       throw new BenchError('invalid', `${at}（${c.name}）：scale 只用于小数列，须为 0～${MAX_FRACTION_DIGITS} 的整数`);
     }
     if (c.detail_only !== undefined && typeof c.detail_only !== 'boolean') throw new BenchError('invalid', `${at}（${c.name}）：detail_only 须为 true 或 false`);
+    // #1247 S1 写前引用守卫：ref 声明「这一列的值必须指向同一台另一份数据集里的一行」。只加在列定义上，不新增表、不新增路由；旧数据集不声明时整条路径不变。
+    const ref = normalizeColumnRef(c.name, c.ref, at);
     if (c.auto === true && !(c.type === 'integer' && key.length === 1 && key[0] === c.name)) throw new BenchError('invalid', `${at}（${c.name}）：auto 只用于唯一的整数主键列`);
-    return { name: c.name, type: c.type as ColumnDef['type'], label: c.label ?? '', required: c.required === true || key.includes(c.name), ...(values ? { values } : {}), ...(c.auto === true ? { auto: true as const } : {}), ...(c.format !== undefined ? { format: c.format as Record<string, unknown> } : {}), ...(typeof c.scale === 'number' ? { scale: c.scale } : {}), ...(c.detail_only === true ? { detail_only: true as const } : {}) };
+    return { name: c.name, type: c.type as ColumnDef['type'], label: c.label ?? '', required: c.required === true || key.includes(c.name), ...(values ? { values } : {}), ...(c.auto === true ? { auto: true as const } : {}), ...(c.format !== undefined ? { format: c.format as Record<string, unknown> } : {}), ...(typeof c.scale === 'number' ? { scale: c.scale } : {}), ...(c.detail_only === true ? { detail_only: true as const } : {}), ...(ref ? { ref } : {}) };
   });
+  // #1247 评审必改 1：同组引用必须指同一个数据集、同一组附加条件——否则「两列各核各的」会放过「用别的规格的发送许可」
+  {
+    const groups = new Map<string, typeof columns>();
+    for (const c of columns) if (c.ref?.group) {
+      const g = groups.get(c.ref.group) ?? [];
+      g.push(c);
+      groups.set(c.ref.group, g);
+    }
+    for (const [g, cs] of groups) {
+      if (cs.length < 2) throw new BenchError('invalid', `引用组 ${g} 只有一列（${cs[0].name}）；分组是为了要求几列落到同一行，一列不必分组`);
+      const ds0 = cs[0].ref!.dataset;
+      for (const c of cs) if (c.ref!.dataset !== ds0) throw new BenchError('invalid', `引用组 ${g} 里的 ${c.name} 指向 ${c.ref!.dataset}，同组其他列指向 ${ds0}；同组必须指同一个数据集（各列可以各自附加 require）`);
+    }
+  }
   for (const k of key) {
     const c = columns.find((x) => x.name === k);
     if (!c) throw new BenchError('invalid', `主键里的列 ${k} 不在列定义里`);
@@ -612,6 +660,83 @@ export class BenchStoreCore {
     return out;
   }
   /** 要改已有行的操作（替换、按主键改、删、退回快照、表单）：带来源列的数据集一律不收，只能经公共区的写入口追加 */
+  /**
+   * #1247 S1 写前引用守卫：把这一批要写的行里、带 ref 声明的列逐个核一遍——
+   * 目标数据集必须在、目标列必须在、每个值都必须在目标列里找得到一行，且那一行满足 ref.require 的等值条件。
+   * 在写入事务内、真正 INSERT/UPDATE 之前调；不合规整批拒绝（409 conflict），details 里逐条点名第几行第几列缺了什么，不落半条。
+   * 没有声明 ref 的数据集在这里一行 SQL 都不会跑，行为与改动前完全一致。
+   */
+  private async checkRefs(ds: DatasetDef, rows: { cols: string[]; vals: (string | number | null)[] }[], keyVals?: { column: string; value: string | number | null }[]): Promise<void> {
+    const refs = ds.columns.filter((c): c is ColumnDef & { ref: ColumnRef } => c.ref !== undefined);
+    if (!refs.length) return;
+    const defs = await this.load(), errs: string[] = [];
+    // 每一行单独记「这一行为什么不行」：details 里要带行号，收尾才拼得出来（评审必改 4）
+    const rowMiss = new Map<number, string[]>();
+    const note = (row: number | null, msg: string) => {
+      if (row === null) { errs.push(msg); return; }
+      const a = rowMiss.get(row) ?? [];
+      a.push(msg);
+      rowMiss.set(row, a);
+    };
+    for (const col of refs) {
+      // 这一批要写的值：append/replace/upsert/restore 整批都在 rows 里；按主键改单格时只有 keyVals 给的那一格
+      const want: { v: string | number | null; row: number | null }[] = [];
+      rows.forEach((r, i) => { const at = r.cols.indexOf(col.name); if (at >= 0) want.push({ v: r.vals[at], row: i }); });
+      if (keyVals) for (const kv of keyVals) if (kv.column === col.name) want.push({ v: kv.value, row: null });
+      // #1247 评审 R1 第③条：这一批根本没给这一列的值（全空），就不构成引用关系，不必要求目标存在——
+      // 否则目标一退役，引用它的数据集连「只写别的列」都写不了。
+      if (!want.some((w) => w.v !== null)) continue;
+      const target = defs.get(col.ref.dataset);
+      const describe = `列 ${col.name} 引用 ${col.ref.dataset}.${col.ref.column}`;
+      if (!target) { errs.push(`${describe}：目标数据集不存在`); continue; }
+      if (!target.columns.some((x) => x.name === col.ref.column)) { errs.push(`${describe}：目标数据集里没有列 ${col.ref.column}`); continue; }
+      const req = Object.entries(col.ref.require ?? {});
+      const missing = req.map(([n]) => n).filter((n) => !target.columns.some((x) => x.name === n));
+      if (missing.length) { errs.push(`${describe}：要求列 ${missing.join('、')} 不在目标数据集里`); continue; }
+      const seen = new Set<string>();
+      const tbl = physTable(target.name);
+      let n = 0;
+      for (const { v, row } of want) {
+        if (v === null) continue; // 可空列写空值不算引用
+        if (seen.has(String(v))) continue;
+        seen.add(String(v));
+        if ((n++ & 63) === 0) this.conn.check('核对引用的目标行');
+        const cond = [`${physCol(col.ref.column)} = ?`, ...req.map(([k]) => `${physCol(k)} = ?`)].join(' AND ');
+        const hit = await this.conn.all(`SELECT 1 AS x FROM ${tbl} WHERE ${cond} LIMIT 1`, [v, ...req.map(([, x]) => x)]);
+        if (!hit.length) note(row, `${describe}：找不到 ${col.ref.column} = ${String(v).slice(0, 60)}${req.length ? ` 且 ${req.map(([k, x]) => `${k} = ${x}`).join('、')}` : ''} 的那一行`);
+      }
+    }
+    // 同组引用要落到**同一条记录**上：几列各自在目标表里查到的那一行，行标识必须一致。
+    // 不能比「值相同」——不同列指向目标表的列不同，值本来就不会一样。
+    const groups = new Map<string, (ColumnDef & { ref: ColumnRef })[]>();
+    for (const c of refs) if (c.ref.group) { const g = groups.get(c.ref.group) ?? []; g.push(c); groups.set(c.ref.group, g); }
+    for (const [g, cs] of groups) {
+      const target = defs.get(cs[0].ref.dataset);
+      if (!target) continue; // 目标不存在上面已经报过
+      const tgtTbl = physTable(target.name);
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const rids: string[] = [], shown: string[] = [];
+        for (const c of cs) {
+          const at = r.cols.indexOf(c.name);
+          if (at < 0) continue;
+          const v = r.vals[at];
+          if (v === null) { rids.push(''); continue; } // 可空列写空值：不参与
+          const req = Object.entries(c.ref.require ?? {});
+          const cond = [`${physCol(c.ref.column)} = ?`, ...req.map(([k]) => `${physCol(k)} = ?`)].join(' AND ');
+          const hit = await this.conn.all(`SELECT rid FROM ${tgtTbl} WHERE ${cond} LIMIT 1`, [v, ...req.map(([, x]) => x)]);
+          rids.push(hit.length ? String(hit[0].rid) : '');
+          shown.push(`${c.name} = ${String(v).slice(0, 40)}`);
+        }
+        const real = rids.filter((x) => x !== '');
+        if (real.length < 2) continue; // 这一批这一行没同时给出两列，不判
+        if (new Set(real).size > 1) note(i, `引用组 ${g}：${shown.join('、')} 必须指同一行，现在指的不是同一行`);
+      }
+    }
+    // 行号拼进 details（评审必改 4：注释说要点名第几行，details 里就得有）
+    for (const [row, msgs] of [...rowMiss].sort((a, b) => a[0] - b[0])) errs.push(`第 ${row + 1} 行：${msgs.join('；')}`);
+    if (errs.length) throw new BenchError('conflict', `有 ${errs.length} 处引用不合格，整批未写入`, errs.slice(0, 50));
+  }
   private async needOpen(name: string, what: string): Promise<DatasetDef> {
     const ds = await this.need(name);
     if (hasProvenance(ds)) throw new BenchError('unsupported', `数据集 ${ds.name} 是公共区的，只能追加（${what}不收）`);
@@ -1066,6 +1191,7 @@ export class BenchStoreCore {
     return this.tx(async () => {
       const ds = await this.needOpen(name, '整份替换'), rows = decodeInput(input, this.caps.datasetBytes), checked = checkRows(ds, rows, 'full', BENCH_LIMITS.rows, this.caps.datasetBytes);
       return this.logged(ds, 'replace', rows, ctx, async (c) => {
+        await this.checkRefs(ds, checked);
         const snapshot_id = ds.row_count > 0 ? (await this.takeSnapshot(ds, 'replace', c)).id : undefined;
         await this.conn.run(`DELETE FROM ${physTable(ds.name)}`);
         await this.insert(ds, checked);
@@ -1122,6 +1248,7 @@ export class BenchStoreCore {
     }
     const checked = checkRows(ds, filled, 'full', BENCH_LIMITS.rowsPerWrite, this.caps.writeBytes, { enforceValues: op === 'form' });
     return this.logged(ds, op, rows, ctx, async () => {
+      await this.checkRefs(ds, checked);
       await this.insert(ds, checked);
       return { dataset: ds.name, op, rows: checked.length, row_count: 0, inserted: checked.length, ...(ids && ids.length ? { ids } : {}) };
     });
@@ -1133,6 +1260,7 @@ export class BenchStoreCore {
       if (!ds.key.length) throw new BenchError('invalid', `数据集 ${ds.name} 没有主键，不能按主键更新`);
       const rows = decodeInput(input, this.caps.writeBytes), checked = checkRows(ds, rows, 'partial', BENCH_LIMITS.rowsPerWrite, this.caps.writeBytes);
       return this.logged(ds, 'upsert', rows, ctx, async () => {
+        await this.checkRefs(ds, checked);
         const tbl = physTable(ds.name), keyCols = ds.key.map(physCol).join(', ');
         const before = Number((await this.conn.all(`SELECT COUNT(*) AS n FROM ${tbl}`))[0].n);
         let n = 0;
@@ -1220,7 +1348,10 @@ export class BenchStoreCore {
         if (!page.length) break;
         after = Number(page[page.length - 1].seq);
         const rows = page.map((p) => { const arr = JSON.parse(String(p.row)) as unknown[]; return Object.fromEntries(usable.map((u) => [u.name, decodeValue(u.type, arr[u.i])])); });
-        await this.insert(ds, checkRows(ds, rows, 'full', 500, Infinity));
+        const checkedRows = checkRows(ds, rows, 'full', 500, Infinity);
+        // #1247 评审必改 1：退回快照也是往表里放行，引用同样要过守卫——否则「先撤回签认、再删行、再退回」就绕过去了
+        await this.checkRefs(ds, checkedRows);
+        await this.insert(ds, checkedRows);
         restored += rows.length;
       }
       const checked = { length: restored };
@@ -1580,6 +1711,7 @@ export class BenchStoreCore {
       if (norm(before) === norm(typed.value)) {
         return { dataset: ds.name, column, value: typed.value, updated: 0, revision: x.revision, unchanged: true };
       }
+      await this.checkRefs(ds, [], [{ column, value: typed.value }]);
       const res = await this.logged(ds, 'cell-update', { key: keyVals, column, value: typed.value }, ctx, async () => {
         const n = await this.conn.run('UPDATE ' + tbl + ' SET ' + physCol(column) + ' = ? WHERE ' + where, [typed.value, ...keyVals]);
         // 主键定位到的行必须在，且只能是一行：0 行说明这一行刚被删，多于 1 行说明主键没有唯一约束——一律整笔回滚
