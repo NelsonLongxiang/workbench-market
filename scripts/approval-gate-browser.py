@@ -253,8 +253,9 @@ with sync_playwright() as p:
     def confirm_once():
         submit.click()
         pop = pg.locator('.ant-popover:visible')
-        soft(lambda: pop.wait_for(timeout=5000))
-        said = pop.inner_text() if pop.count() else ''
+        # 弹层可见的那一刻文字不一定读得到：等带着提示语的那一层，再按节点文字读（不依赖排版时机）
+        soft(lambda: pop.filter(has_text='不能撤回').wait_for(timeout=5000))
+        said = (pop.first.text_content() or '') if pop.count() else ''
         pop.get_by_role('button', name=re.compile(r'^确\s*认$')).click()
         return said
     c1.locator('[data-testid=decision-host-options]').get_by_text('甲方案').click()
