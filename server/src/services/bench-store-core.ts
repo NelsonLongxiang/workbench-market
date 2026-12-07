@@ -1435,7 +1435,7 @@ export class BenchStoreCore {
         const checkedRows = checkRows(ds, rows, 'full', 500, Infinity);
         // #1247 评审必改 1：退回快照也是往表里放行，引用同样要过守卫——否则「先撤回签认、再删行、再退回」就绕过去了
         await this.checkRefs(ds, checkedRows);
-        await this.insert(ds, checkRows(ds, rows, 'full', 500, Infinity));
+        await this.insert(ds, checkedRows);
         restored += rows.length;
       }
       // 整轮回填完再核一次：按页核会漏掉「原件在后面页」的情形（评审 R2 的 P12）
