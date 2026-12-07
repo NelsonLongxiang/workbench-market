@@ -146,5 +146,22 @@ ok('历史回执归属台校验：传 expectedBench 时跨台回执一律回 nul
   );
 }
 
+// #1287 走查：窄屏下「名称」不能被定宽列挤成 0 宽。读页面源码里两张表的定宽，核最小宽度 = 定宽之和 + 名称留宽，且页面确实把它接到 scroll.x
+{
+  const { DATASET_TABLE_MIN_WIDTH, DATASET_NAME_MIN_WIDTH } = await import('../web/src/dataset-lifecycle-view.ts');
+  const { readFileSync } = await import('node:fs');
+  const page = readFileSync(new URL('../web/src/pages/BenchDatasets.tsx', import.meta.url), 'utf8');
+  const tableOf = (source) => { const at = page.indexOf('dataSource={' + source + '}'); const end = page.indexOf(']} />', at); return at < 0 || end < 0 ? '' : page.slice(at, end); };
+  const fixed = (block) => [...block.matchAll(/width: (\d+)/g)].reduce((s, m) => s + Number(m[1]), 0);
+  const nameUnsized = (block) => /title: '名称', dataIndex: 'title', render/.test(block);
+  const act = tableOf('active'), ret = tableOf('retired');
+  ok('#1287 窄屏：在用表最小宽度 = 定宽列之和 + 名称留宽，并接到 scroll.x',
+    act.includes('scroll={{ x: DATASET_TABLE_MIN_WIDTH.active }}') && nameUnsized(act) && DATASET_NAME_MIN_WIDTH >= 160
+      && DATASET_TABLE_MIN_WIDTH.active === fixed(act) + DATASET_NAME_MIN_WIDTH, J({ fixed: fixed(act), min: DATASET_TABLE_MIN_WIDTH.active }));
+  ok('#1287 窄屏：已退役表同样处理',
+    ret.includes('scroll={{ x: DATASET_TABLE_MIN_WIDTH.retired }}') && nameUnsized(ret)
+      && DATASET_TABLE_MIN_WIDTH.retired === fixed(ret) + DATASET_NAME_MIN_WIDTH, J({ fixed: fixed(ret), min: DATASET_TABLE_MIN_WIDTH.retired }));
+}
+
 console.log(`dataset-lifecycle-page-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

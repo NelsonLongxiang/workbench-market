@@ -8,7 +8,7 @@ import { Alert, App, Button, Descriptions, Empty, Input, Modal, Skeleton, Table,
 import WmPage from '../components/WmPage';
 import { datasetLifecyclePost, getBenchDatasets, getDatasetOperationReceipt, getRetiredDatasets } from '../api';
 import {
-  ACTION_TEXT, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
+  ACTION_TEXT, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
   type ActiveDataset, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset, type SubmittedOperation,
 } from '../dataset-lifecycle-view';
 
@@ -192,7 +192,7 @@ export default function BenchDatasets() {
       ) : null}
       <section className="wm-ds-section" data-testid="datasets-active">
         <Typography.Title level={5}>在用的数据集 <span className="wm-ds-n">{active.length}</span></Typography.Title>
-        <Table rowKey="name" size="middle" pagination={false} dataSource={active} locale={{ emptyText: <Empty description="这个台没有在用的数据集" /> }} columns={[
+        <Table rowKey="name" size="middle" pagination={false} dataSource={active} scroll={{ x: DATASET_TABLE_MIN_WIDTH.active }} locale={{ emptyText: <Empty description="这个台没有在用的数据集" /> }} columns={[
           { title: '数据集', dataIndex: 'name', width: 260, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
           { title: '名称', dataIndex: 'title', render: (v: string) => v || '—' },
           { title: '说明', dataIndex: 'description', width: 320, ellipsis: { showTitle: false }, render: (v: string, d: ActiveDataset) => v
@@ -204,7 +204,7 @@ export default function BenchDatasets() {
       </section>
       <section className="wm-ds-section" data-testid="datasets-retired">
         <Typography.Title level={5}>已退役的数据集 <span className="wm-ds-n">{retired.length}</span></Typography.Title>
-        <Table rowKey="name" size="middle" pagination={false} dataSource={retired} locale={{ emptyText: <Empty description="没有已退役的数据集" /> }} columns={[
+        <Table rowKey="name" size="middle" pagination={false} dataSource={retired} scroll={{ x: DATASET_TABLE_MIN_WIDTH.retired }} locale={{ emptyText: <Empty description="没有已退役的数据集" /> }} columns={[
           { title: '数据集', dataIndex: 'name', width: 260, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
           { title: '名称', dataIndex: 'title', render: (v: string) => v || '—' },
           { title: '状态', key: 'state', width: 100, render: () => <Tag color="default">已退役</Tag> },
