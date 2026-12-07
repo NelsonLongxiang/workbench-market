@@ -63,6 +63,7 @@ import { settingsViewsLeak } from './settings-view.ts';
 import { registerAdminTokenRoutes } from './routes/admin-token.ts';
 import { registerBindingRoutes } from './routes/bindings.ts';
 import { registerA2aPeerRoutes } from './routes/a2a-peers.ts';
+import { decisionCardCounts } from './a2a/decision-card-inbound.ts';
 import { registerA2aDirectRoutes } from './routes/a2a-direct.ts';
 import { registerSeatTokenRoutes } from './routes/seat-token.ts';
 import { recordMcpDownloadTicketIssuance } from './issuance-read-scope.ts';
@@ -3097,6 +3098,8 @@ registerA2aOutboundRoutes(http, {
       key: existsSync(a2aKeyPath()) ? 'present' : 'missing',
       card: { name: card.name, session: card.session, team: card.team, expiresAt: card.expiresAt, sessionTeams: (card as any).sessionTeams ?? [] },
       binding: svc<SopService>('sop').activeBindingCount(),
+      // 决策卡入站：每种结局的计数（含各类拒收），只读；用来判断一次 401 是哪一步没过
+      decision_card_inbound: decisionCardCounts(),
     };
   },
   send: (target, message, contextId) => a2aSendOutbound(a2aKeyPath(), target, message, contextId),

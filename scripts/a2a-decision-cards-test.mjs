@@ -118,6 +118,11 @@ const db = () => new DatabaseSync(join(DATA, 'workbench-market.db'), { timeout: 
 const rows = () => { const d = db(); try { return d.prepare('SELECT team, card_id, rev, state FROM a2a_decision_cards ORDER BY team, card_id').all(); } finally { d.close(); } };
 const attention = async (headers = {}) => (await fetch(BASE + '/api/attention', { headers })).json();
 const cards = (v) => (v?.items ?? []).filter((x) => x.source === 'a2a-decisions');
+// #决策卡可诊断：服务端每次拒收落一行结构化日志（只含原因代号/来源根/团队/卡号/时点），计数从 /api/a2a/state 回读
+const refusalLines = () => out.split('\n').filter((l) => l.includes('"source":"a2a-decision-card"') && l.includes('"event":"refused"'))
+  .map((l) => { try { return JSON.parse(l.slice(l.indexOf('{'))); } catch { return null; } }).filter(Boolean);
+const refusalReasons = () => refusalLines().map((x) => x.reason);
+const a2aState = async () => (await fetch(BASE + '/api/a2a/state', { headers: { 'X-Admin-Token': ADMIN_TOKEN } })).json();
 
 try {
   let ready = false;
@@ -143,6 +148,9 @@ try {
     } finally { d.close(); }
   }
 
+  // 启动自检（startup-security-self-probe）会先打一条未签名的决策卡，预期 401：现在它会在日志里留下 1 行（无 root）
+  const baseline = refusalLines();
+  ok('启动自检的未签名决策卡留下 1 行、无来源根（此前完全不可见）', baseline.length === 1 && baseline[0].reason === 'not_in_roster' && baseline[0].root === undefined, baseline);
   console.log('一、正例');
   let s = await send(env());
   ok('lab 签名、团队在 lab 的名册里 → 200 stored', s.r.status === 200 && s.r.json?.status === 'stored', s.r.text);
@@ -152,6 +160,13 @@ try {
   ok('……detail：等级、选项、推荐项、理由、文件只有名字和大小、去宿主拍板的完整地址', c?.detail?.level === 'P1' && c.detail.options.join('|') === '改到夜里|保持白天' && c.detail.recommended === '改到夜里' && c.detail.reason === '白天跑会和高峰撞'
     && JSON.stringify(c.detail.files) === JSON.stringify([{ name: '巡检记录.csv', size: 120 }]) && c.detail.decide_at === `${lab.url}/__dsh_a2a_nexus/?decisions=card-1` && c.detail.proposer_kind === 'observer' && c.detail.team === 'lab/canvas/Ops', c?.detail);
   ok('……标题带等级和提的人', /^\[P1\] 观察者（/.test(c?.title ?? ''), c?.title);
+  // 正常收卡不产生拒收行（反向断言：只有拒收才落行）
+  ok('正常收卡不产生拒收行（与启动基线相比不增）', refusalLines().length === baseline.length, refusalLines().slice(baseline.length));
+  {
+    const st = await a2aState();
+    const cnt = st?.decision_card_inbound ?? {};
+    ok('状态接口回读：收卡的结局计数在，拒收计数只有启动自检那 1 条', cnt.stored === 1 && cnt.not_in_roster === baseline.length && !cnt.not_pinned, cnt);
+  }
 
   console.log('二、对抗组');
   const before = JSON.stringify(rows());
@@ -193,6 +208,27 @@ try {
   ok('整条信封超过 32KB → 400，不落库', huge.r.status === 400 && huge.r.json?.error === 'decision-card-too-large' && !rows().some((x) => x.card_id === 'c-huge'), huge.r.text);
   ok('同一个已签名请求原样重放 → 401（签名已用），不重复落库', fresh.r.json?.status === 'stored' && replay.status === 401 && rows().filter((x) => x.card_id === 'c-replay').length === 1, replay.text);
 
+  // ===== 决策卡入站拒收可诊断（本轮新增）：每类拒收各一行结构化日志，计数从 /api/a2a/state 回读 =====
+  {
+    const rs = refusalReasons();
+    for (const reason of ['not_in_roster', 'not_pinned', 'team_not_bound', 'too_large']) {
+      ok(`拒收留行并标对原因：${reason}`, rs.includes(reason), [...new Set(rs)]);
+    }
+    const sigReasons = [...new Set(rs.filter((r) => r.startsWith('sig_')))];
+    ok('签名类拒收各自留行（sig_* 至少两种）', sigReasons.length >= 2, sigReasons);
+    const badReasons = [...new Set(rs.filter((r) => r.startsWith('bad_')))];
+    ok('形状类拒收各自留行（bad_* 至少五种）', badReasons.length >= 5, badReasons);
+    const strangerLine = refusalLines().find((x) => x.reason === 'not_in_roster' && x.root === stranger.url);
+    ok('拒收行带来源根地址（诊断「来源未受信」与「一次性验签失败」的分界）', strangerLine?.root === stranger.url, refusalLines().filter((x) => x.reason === 'not_in_roster'));
+    const teamLine = refusalLines().find((x) => x.reason === 'team_not_bound');
+    ok('团队绑定类拒收行带团队与卡号', teamLine?.team === 'lab/canvas/Ghost' && teamLine?.card === 'c-noteam', teamLine);
+    const st = await a2aState();
+    const cnt = st?.decision_card_inbound ?? {};
+    ok('状态接口的分类计数与日志行逐类相等', ['not_in_roster', 'not_pinned', 'team_not_bound', 'too_large'].every((k) => cnt[k] === rs.filter((r) => r === k).length), cnt);
+    ok('拒收行只含诊断字段：不含令牌、签名原文、载荷内容',
+      refusalLines().every((x) => Object.keys(x).every((k) => ['source', 'event', 'reason', 'at', 'root', 'team', 'card'].includes(k)) && !/x-a2a|sig2|sig3|authorization|bearer|token=/i.test(JSON.stringify(x))),
+      refusalLines().slice(0, 2));
+  }
   // 方向控制符去掉（会把页面上的文字倒过来显示）
   await send(env({ card: { id: 'c-bidi', question: '合成：\u202e批准\u202c还是不批？', options: ['批\u2066准', '不批'], recommended: '批\u2066准' } }));
   const bd = cards(await attention()).find((x) => x.source_id.endsWith(':c-bidi'));
