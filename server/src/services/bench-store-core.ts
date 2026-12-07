@@ -340,20 +340,29 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; d
       for (const c of cs) if (c.ref!.dataset !== ds0) throw new BenchError('invalid', `引用组 ${g} 里的 ${c.name} 指向 ${c.ref!.dataset}，同组其他列指向 ${ds0}；同组必须指同一个数据集（各列可以各自附加 require）`);
     }
   }
-  // #1248 S1：三个谱系角色各最多一列；声明了 kind 就必须有 origin（不然「派生/副本指向谁」无从判断）；sha256 只能跟 kind 一起出现
+  // #1248 S1：三个谱系角色各最多一列；kind 与 origin 必须成对出现（单列 origin 会让 verifyLineage 静默跳过）；sha256 只能跟 kind 一起出现
   for (const role of ['kind', 'origin', 'sha256'] as const) {
     const hits = columns.filter((x) => x.lineage === role);
     if (hits.length > 1) throw new BenchError('invalid', `谱系角色 ${role} 只能声明一列，现在是 ${hits.map((x) => x.name).join('、')}`);
   }
-  // #1248 评审 R2：谱系靠主键指向原件。复合主键下只按第一列找原件会认错行（同一个 doc_id 的第二版会被判成「指向自己」），
-  // 所以声明谱系时只准单列主键——这是 fail-loud：定义时就拒，不留到写入时才出现莫名其妙的拒绝
-  if (columns.some((x) => x.lineage !== undefined) && (key ?? []).length > 1) throw new BenchError('invalid', `声明了谱系的数据集只能用单列主键（现在是 ${(key ?? []).join('、')}）：跨行谱系要靠主键指向原件那一行`);
+  const hasLineage = columns.some((x) => x.lineage !== undefined);
   if (columns.some((x) => x.lineage === 'kind') && !columns.some((x) => x.lineage === 'origin')) throw new BenchError('invalid', '声明了 kind 列就要同时声明 origin 列（派生/副本指向哪一行）');
   if (columns.some((x) => x.lineage === 'sha256') && !columns.some((x) => x.lineage === 'kind')) throw new BenchError('invalid', '声明了 sha256 列就要同时声明 kind 列（只有副本才比对摘要）');
+  if (columns.some((x) => x.lineage === 'origin') && !columns.some((x) => x.lineage === 'kind')) throw new BenchError('invalid', '声明了 origin 列就要同时声明 kind 列（缺少 kind 会跳过整套谱系校验）');
+  // #1248 评审 R2 / 定义期补全：谱系靠单列主键指向原件，无主键或复合主键一律定义期拒收（fail-loud）
+  if (hasLineage && (key ?? []).length !== 1) throw new BenchError('invalid', `声明了谱系的数据集须用单列主键（现在是 ${(key ?? []).length ? (key ?? []).join('、') : '无主键'}）：跨行谱系要靠主键指向原件那一行`);
   for (const k of key) {
     const c = columns.find((x) => x.name === k);
     if (!c) throw new BenchError('invalid', `主键里的列 ${k} 不在列定义里`);
     if (c.type === 'decimal' || c.type === 'boolean') throw new BenchError('invalid', `主键列 ${k} 不能是小数或布尔`);
+  }
+  if (hasLineage) {
+    for (const c of columns) {
+      if (c.lineage === undefined) continue;
+      if (key.includes(c.name)) throw new BenchError('invalid', `谱系列 ${c.name}（${c.lineage}）不能同时作主键列`);
+      if ((c.lineage === 'kind' || c.lineage === 'sha256') && c.type !== 'text') throw new BenchError('invalid', `谱系列 ${c.name}（${c.lineage}）类型须为 text，现在是 ${c.type}`);
+      if (c.lineage === 'origin' && (c.type === 'decimal' || c.type === 'boolean')) throw new BenchError('invalid', `谱系列 ${c.name}（origin）不能是小数或布尔`);
+    }
   }
   return { name: input.name, title: title.trim(), description, columns, key: [...key] };
 }
