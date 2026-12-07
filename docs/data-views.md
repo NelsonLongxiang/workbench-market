@@ -528,7 +528,7 @@
 | `bs_changes` | 每写一批后按条数清旧：保留最近 `BENCH_LIMITS.changeLog` 条（2,000） | `DELETE … WHERE id <= max-id - changeLog`（`server/src/services/bench-store-core.ts:645`） | 建好即不改（行是变更日志，追加语义） | 变更本身即审计（`bs_changes` 就是留痕） | PG：不加 `no_delete`；如要守，只守「已有行不许 UPDATE」 |
 | `bs_writes` | 同上，保留最近 `BENCH_LIMITS.writeLog` 条（5,000） | `DELETE … WHERE id <= max-id - writeLog`（`bench-store-core.ts:1197`） | 同上，追加语义 | 写入日志即审计 | PG：同上 |
 | `bs_dataset_versions` | 每新建版本后每个数据集保留最近 `BENCH_LIMITS.datasetVersions` 个（100） | `DELETE … WHERE dataset = ? AND version <= ?`（`bench-store-core.ts:957`；恢复路径 `:992`） | **整行建好即不改**（版本是历史事实；该表没有 `sha256` 列——带 `sha256` 的是 `bs_view_versions`，2026-12-07 按实际列修正） | 版本行本身即审计；恢复会新写版本，不改旧行 | PG：`BEFORE UPDATE`（整行）可守（路线 B） |
-| `bs_view_versions` | 每保存视图后保留最近 `BENCH_LIMITS.viewVersions` 个（100），**当前生效版必留** | `DELETE … WHERE version <= ? AND version <> ?`（`bench-store-core.ts:1855`） | 版本内容与 `sha256` 不改 | 版本行本身即审计 | PG：同 `bs_dataset_versions` |
+| `bs_view_versions` | 每保存视图后保留最近 `BENCH_LIMITS.viewVersions` 个（100），**当前生效版必留** | `DELETE … WHERE version <= ? AND version <> ?`（`bench-store-core.ts:1888`） | **整行建好即不改**（原写「版本内容与 `sha256` 不改」；保存视图只新增版本行，没有任何改旧行的路径，2026-12-07 收成整行） | 版本行本身即审计 | PG：同 `bs_dataset_versions`（路线 B） |
 | `bs_snapshots` | 每个数据集最多留 `BENCH_LIMITS.snapshots` 份（5），删最旧 | `DELETE FROM bs_snapshots WHERE id = ?`（`bench-store-core.ts:1263`）；**`reason` 允许改一次**（`replace` 归因，`:1251`） | 只允许改 `reason`；`id`/`dataset`/`dataset_version`/`row_count`/`content`/`content_sha256`/`author`/`at` 建好不改（表里没有 `why` 列，2026-12-07 按实际列修正） | 快照行即留痕；`reason` 的改动也留痕 | PG：`BEFORE UPDATE` 逐列比较（`IS DISTINCT FROM`）可守（路线 B） |
 | `bs_snapshot_rows` | 随所属快照一起删 | `DELETE … WHERE snapshot_id = ?`（`bench-store-core.ts:1262`） | 行内容建好即不改 | 随快照 | PG：可守「行内容不改」 |
 
