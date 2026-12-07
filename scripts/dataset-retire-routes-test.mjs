@@ -217,6 +217,33 @@ try {
   const staleCtx = await conf({ ...ok0, ticket: p7.json.ticket, operation_id: 'op-retire-0002' });
   check(staleCtx.status === 409, '预检之后视图改了（修订推进）：旧票 409，要重新预检', staleCtx.status);
 
+  console.log('七、旧视图回滚引用已退役数据集（冻结契约回归）');
+  const docOldRef = {
+    ...doc,
+    title: '台旧版引用 old_orders',
+    views: [{ ...doc.views[0], blocks: [{ type: 'table', title: '旧订单', query: { dataset: 'old_orders', sort: [{ col: 'id' }] } }] }],
+  };
+  const pvOld = await srv.call('PUT', `${B}/view`, { ...mgr, body: { doc: docOldRef, base: 2, note: '保存引用 old_orders 的版本' } });
+  const vWithOld = pvOld.json?.active_version;
+  const pvBack = await srv.call('PUT', `${B}/view`, { ...mgr, body: { doc: { ...doc, title: '台回切 used_orders' }, base: vWithOld, note: '改回引用 used_orders' } });
+  const vWithUsed = pvBack.json?.active_version;
+  check(pvOld.status === 200 && pvBack.status === 200 && Number.isSafeInteger(vWithOld) && vWithUsed === vWithOld + 1,
+    '（准备）已存引用 old_orders 的旧版视图并切到不引用它的新版', { pvOld: pvOld.status, vWithOld, pvBack: pvBack.status, vWithUsed });
+  const pRet7 = await pre('old_orders', mgr);
+  const cRet7 = await conf({ ticket: pRet7.json?.ticket, confirm_name: 'old_orders', reason: '合成：验证旧视图回滚门禁', operation_id: 'op-retire-0003' });
+  check(pRet7.status === 200 && cRet7.status === 200 && cRet7.json?.state === 'retired',
+    '现行视图改指后可退役 old_orders', { pre: pRet7.status, conf: cRet7.status, state: cRet7.json?.state });
+  const rbRefused = await srv.call('POST', `${B}/view/rollback`, { ...mgr, body: { to: vWithOld, base: vWithUsed, note: '尝试回滚到引用已退役数据集的旧版' } });
+  const afterRefused = await srv.call('GET', `${B}/view`, mgr);
+  check(rbRefused.status === 400 && /引用的数据集或列现在已经不在了/.test(rbRefused.text) && afterRefused.json?.view?.active_version === vWithUsed,
+    '回滚到引用已退役数据集的旧视图版本被拒（400），现行生效版本保持不变', { status: rbRefused.status, text: rbRefused.text.slice(0, 180), active: afterRefused.json?.view?.active_version });
+  const pRes7 = await srv.call('POST', `${B}/datasets/old_orders/restore/precheck`, mgr);
+  const cRes7 = await srv.call('POST', `${B}/datasets/old_orders/restore`, { ...mgr, body: { ticket: pRes7.json?.ticket, confirm_name: 'old_orders', reason: '合成：恢复后验证回滚放行', operation_id: 'op-restore-0003' } });
+  const rbAllowed = await srv.call('POST', `${B}/view/rollback`, { ...mgr, body: { to: vWithOld, base: vWithUsed, note: '恢复后回滚到旧版' } });
+  const rbReset = await srv.call('POST', `${B}/view/rollback`, { ...mgr, body: { to: vWithUsed, base: vWithOld, note: '切回新版继续后续测试' } });
+  check(cRes7.status === 200 && rbAllowed.status === 200 && rbAllowed.json?.active_version === vWithOld && rbReset.status === 200 && rbReset.json?.active_version === vWithUsed,
+    '（对照）恢复 old_orders 后回滚到该旧版视图放行', { restore: cRes7.status, rbAllowed: rbAllowed.status, active: rbAllowed.json?.active_version, rbReset: rbReset.status });
+
   console.log('八、预检的阻断（直接往台库里造夹具：报告绑定、公共区列）');
   const benchDbPath = (() => {
     const walk = (dir) => readdirSync(dir).flatMap((n) => { const f = join(dir, n); return statSync(f).isDirectory() ? walk(f) : [f]; });
