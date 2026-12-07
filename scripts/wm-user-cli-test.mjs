@@ -15,6 +15,7 @@ const TOKEN = 'wmu_' + 'A'.repeat(43)
 let pass = 0, fail = 0
 const ok = (name, cond, detail) => { if (cond) { pass++; console.log('  ✓ ' + name) } else { fail++; console.log('  ✗ ' + name + ' ' + (typeof detail === 'string' ? detail : JSON.stringify(detail))) } }
 const seen = []
+const rollbackBodies = []
 const server = http.createServer((req, res) => {
   seen.push({ method: req.method, url: req.url, auth: req.headers.authorization ?? '' })
   const url = new URL(req.url ?? '/', 'http://x')
@@ -28,6 +29,16 @@ const server = http.createServer((req, res) => {
 
   if (url.pathname === '/api/bench-views/demo/view/diff') return send(200, { diff: [{ path: 'views[0].blocks[0].query.dataset', change: 'changed' }] })
   if (url.pathname === '/api/bench-views/echo/view') return send(200, { echo: req.headers.authorization ?? '' })
+  if (url.pathname === '/api/bench-views/retired/view') return send(200, { view: { version: 1, active_version: 1 } })
+  if (url.pathname === '/api/bench-views/stale/view') return send(200, { view: { version: 3, active_version: 3 } })
+  if (req.method === 'POST' && url.pathname === '/api/bench-views/demo/view/rollback') {
+    let raw = ''
+    req.on('data', (d) => { raw += d })
+    req.on('end', () => { try { const j = JSON.parse(raw); rollbackBodies.push(j); send(200, { active_version: j.to, unchanged: j.to === 3 }) } catch { send(400, { error: 'bad json' }) } })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/bench-views/retired/view/rollback') return send(400, { error: '第 2 版引用的数据集或列现在已经不在了，不能生效' })
+  if (req.method === 'POST' && url.pathname === '/api/bench-views/stale/view/rollback') return send(409, { error: '你看到的生效版本是第 1 版，现在是第 3 版' })
   return send(404, { error: 'bench_not_found' })
 })
 const port = await new Promise((r) => server.listen(0, '127.0.0.1', () => r(server.address().port)))
@@ -78,6 +89,16 @@ try {
   const j4b = parse(r4b.stdout)
   const q4b = seen.at(-1)
   ok('A10 view versions：GET /view/versions，降序且恰一条 active:true', q4b?.url === '/api/bench-views/demo/view/versions' && r4b.status === 0 && j4b?.versions?.length === 2 && j4b.versions[0].active === true && j4b.versions[1].active === false, q4b)
+
+  const r4d = await run(['view', 'rollback', 'demo', '2'], xdg)
+  const j4d = parse(r4d.stdout)
+  ok('A12 view rollback：自动读 active 作 base（3），POST body {to:2,base:3}，退出 0', r4d.status === 0 && rollbackBodies.at(-1)?.to === 2 && rollbackBodies.at(-1)?.base === 3 && j4d?.active_version === 2, { body: rollbackBodies.at(-1), out: r4d.stdout, err: r4d.stderr })
+
+  const r4e = await run(['view', 'rollback', 'retired', '2'], xdg)
+  ok('A13 回滚被拒：400 且 stderr 含「引用的数据集或列现在已经不在了」', r4e.status === 1 && /HTTP 400/.test(r4e.stderr) && /引用的数据集或列现在已经不在了/.test(r4e.stderr), r4e.stderr)
+
+  const r4f = await run(['view', 'rollback', 'stale', '1', '--base', '1'], xdg)
+  ok('A14 base 过期：409 且 stderr 含「你看到的生效版本是第 1 版，现在是第 3 版」', r4f.status === 1 && /HTTP 409/.test(r4f.stderr) && /你看到的生效版本是第 1 版，现在是第 3 版/.test(r4f.stderr), r4f.stderr)
 
   const r4 = await run(['view', 'get', 'missing'], xdg)
   ok('A5 拒绝路径：404 退出 1，stderr 带 HTTP 404 与 bench_not_found', r4.status === 1 && /HTTP 404/.test(r4.stderr) && /bench_not_found/.test(r4.stderr), r4.stderr)
