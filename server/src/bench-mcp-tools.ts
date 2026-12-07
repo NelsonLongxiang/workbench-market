@@ -112,6 +112,16 @@ const DEFINITION: Schema = {
           name: { type: 'string' }, type: { type: 'string', enum: ['text', 'integer', 'decimal', 'date', 'datetime', 'boolean'] }, label: { type: 'string', description: '显示名' }, required: { type: 'boolean' },
           values: { type: 'object', additionalProperties: { type: 'string' }, description: '取值说明：「取值: 意思」，比如 { "ok": "正常", "bad": "异常" }。看数的人和席位靠它知道每个取值的业务意思' },
           auto: { type: 'boolean', description: '主键由服务端分配：只用于唯一的整数主键列。追加时不给这一列，按现有最大值往上数，应答的 ids 是分配到的号' },
+          ref: {
+            type: 'object', additionalProperties: false, required: ['dataset', 'column'],
+            description: '#1247 写前引用守卫：这一列的值必须指到同一台另一份数据集里的一行，并可要求那一行满足若干等值条件。不合规整批拒绝（409），details 点名第几行哪一列。不写就不核',
+            properties: {
+              dataset: { type: 'string', description: '目标数据集名' },
+              column: { type: 'string', description: '目标列名（要在目标数据集的列定义里存在）' },
+              require: { type: 'object', additionalProperties: { type: 'string' }, description: '那一行还得满足的等值条件：「列名: 值」，最多 8 项' },
+              group: { type: 'string', description: '同组标识：同一组里的几个引用列必须落到同一行（比如「规格」与「发送许可」都指同一份规格那一行）。同组必须指同一个数据集、用同一组 require' },
+            },
+          },
         },
       },
     },

@@ -23,8 +23,8 @@ try {
   ], key: ['spec_id'] }, ctx())
   await s.defineDataset({ name: 'quotes', title: '询价', columns: [
     { name: 'quote_id', type: 'text' },
-    { name: 'spec_id', type: 'text', ref: { dataset: 'specs', column: 'spec_id', require: { status: 'signed' } } },
-    { name: 'approval_ref', type: 'text', ref: { dataset: 'specs', column: 'send_approval_ref' } }
+    { name: 'spec_id', type: 'text', ref: { dataset: 'specs', column: 'spec_id', require: { status: 'signed' }, group: 'send' } },
+    { name: 'approval_ref', type: 'text', ref: { dataset: 'specs', column: 'send_approval_ref', group: 'send' } }
   ], key: ['quote_id'] }, ctx())
   await s.append('specs', [{ spec_id: 'S1', version: 1, status: 'draft', send_approval_ref: 'A1' }, { spec_id: 'S2', version: 1, status: 'signed', send_approval_ref: 'A2' }], ctx())
 
@@ -76,6 +76,35 @@ try {
   ok('11 updateCell 改成合规引用 → 放行', e11 === null, e11)
   const after11 = (await s.query({ dataset: 'quotes', select: ['quote_id', 'spec_id'] })).rows.find((x) => x.quote_id === 'Q4')
   ok('12 updateCell 真把值改了（不是被别的原因挡住的假绿）', after11?.spec_id === 'S2', after11)
+  // ---- 13/14：评审必改 2 的两条「守卫没有用例看守」 ----
+  // 13 整份替换（replace）也要过守卫
+  const e13 = await refused(() => s.replace('quotes', [{ quote_id: 'R1', spec_id: 'S9' }], ctx()))
+  ok('13 replace 整份替换里引用不存在的规格 → 409（第二处入口没漏）', e13?.code === 'conflict', e13)
+  const w13 = await s.replace('quotes', [{ quote_id: 'R2', spec_id: 'S2', approval_ref: 'A2' }], ctx())
+  ok('13b replace 合规整份替换 → 放行', w13?.op === 'replace', w13)
+  // 14 退回快照（第五条写行路径）也要过守卫
+  await s.append('quotes', [{ quote_id: 'K1', spec_id: 'S2', approval_ref: 'A2' }], ctx())
+  await s.putView({ title: 'refdemo', views: [{ key: 'v2', title: 'v2', blocks: [{ type: 'table',
+    query: { dataset: 'quotes', sort: [{ col: 'quote_id' }] },
+    column_labels: { quote_id: 'quote_id', spec_id: 'spec_id', approval_ref: 'approval_ref' },
+    editable: ['spec_id', 'approval_ref'] }] }] }, { ...ctx(), base: 1 })
+  const rv2 = await s.renderView({ view: 'v2' })
+  const tb2 = (rv2.blocks ?? [])[0]
+  ok('14a 视图 v2 渲染出 table_context', typeof tb2?.table_context?.revision === 'string', tb2?.table_context && 'ok')
+  // 14c–14e 退回快照这条路径：先留快照，再把规格撤回 draft、删掉那一行（直接重写会被 409 拦住），
+  //        然后退回快照——放回的行必须同样过守卫，整笔回滚并说明是哪几处
+  const snap = await s.snapshot('quotes', ctx('评审必改 1 的快照'))
+  ok('14c 留快照成功', Number.isSafeInteger(snap?.id) || Number.isSafeInteger(snap?.snapshot_id), snap)
+  const snapId = snap?.id ?? snap?.snapshot_id
+  await s.upsert('specs', [{ spec_id: 'S2', version: 1, status: 'draft', send_approval_ref: 'A2' }], ctx())
+  const del = await s.deleteRows('quotes', [{ quote_id: 'K1' }], ctx())
+  ok('14d 撤回签认后删掉那一行', Number(del?.deleted) === 1, del)
+  const rewrite = await refused(() => s.append('quotes', [{ quote_id: 'K1', spec_id: 'S2', approval_ref: 'A2' }], ctx()))
+  ok('14e 直接重写被 409 拦住（对照）', rewrite?.code === 'conflict', rewrite)
+  const eRestore = await refused(() => s.restore(snapId, ctx()))
+  ok('14f 退回快照也要过守卫 → 409（第五条写行路径）', eRestore?.code === 'conflict', eRestore)
+  const afterRestore = (await s.query({ dataset: 'quotes', select: ['quote_id'] })).rows.filter((x) => x.quote_id === 'K1')
+  ok('14g 退回被拒后整笔回滚，那一行没回来', afterRestore.length === 0, afterRestore)
 } finally {
   await closeBenchStores()
   rmSync(DATA, { recursive: true, force: true })

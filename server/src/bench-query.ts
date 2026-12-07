@@ -60,7 +60,11 @@ export function galleryPathOk(p: string): boolean {
 /** #1095 列的显示格式（写法见 server/src/value-format.ts 的 columnNumberSpec，只用于整数列、小数列）；detail_only：只在行详情里显示 */
 export type ColumnFormat = Record<string, unknown>;
 /** #1247 S1 写前引用守卫：这一列的值必须指向同一台另一份数据集里的一行，并可要求那行满足若干等值条件（比如规格已签认） */
-export type ColumnRef = { dataset: string; column: string; require?: Record<string, string> };
+/**
+ * #1247 S1 写前引用守卫。group：同一组里的几个引用列必须落到**同一行**（比如「规格」与「发送许可」都指同一份规格那一行），
+ * 不给就各自独立核。这是「用别的规格的发送许可也能过」那个口子的堵法。
+ */
+export type ColumnRef = { dataset: string; column: string; require?: Record<string, string>; group?: string };
 export type ColumnDef = { name: string; type: BenchColumnType; label: string; required: boolean; values?: Record<string, string>; auto?: true; system?: true; format?: ColumnFormat; scale?: number; detail_only?: true; ref?: ColumnRef };
 
 /**
