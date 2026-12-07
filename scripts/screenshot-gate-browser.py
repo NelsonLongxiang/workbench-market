@@ -1,7 +1,7 @@
 """#1108 片 D 截图零差异门的浏览器一侧：由 scripts/screenshot-gate-browser.mjs 起合成实例后调用，参数为配置 JSON 路径。
 口径和 #1199 的 route-baseline-browser.py 一致：管理员口令在每个文档加载前写进 sessionStorage，浏览器时钟钉在 2026-11-30 10:00（上海），zh-CN，
 只放行本实例的请求，等转圈和骨架屏退掉再截。另外固定：简体浅色主题、减少动效、设备像素比 1、关动画、藏光标、等字体就绪。
-每页每个视口一张整页截图，存成 <页>@<视口>.png。遮罩只认配置里逐条写明原因的那几条。没画完的页点名并退出码 1：不裁决不确定的画面。"""
+每页每个视口一张整页截图，图名用 config 里给的（shell 页 <页>@<视口>.png，其余 <页>@<布局>@<视口>.png）。遮罩只认配置里逐条写明原因的那几条。没画完的页点名并退出码 1：不裁决不确定的画面。"""
 import json, os, sys
 from playwright.sync_api import sync_playwright
 
@@ -39,7 +39,7 @@ with sync_playwright() as p:
             except Exception: pass
             pg.wait_for_timeout(700)
             masks = [pg.locator(m['selector']) for m in cfg.get('masks', []) if m['page'] == page['id']]
-            name = '%s@%s.png' % (page['id'], vp['id'])
+            name = page['names'][vp['id']]  # 图名由 scripts/lib/screenshot-gate.mjs 的 imageName 定（带布局），这里不自己拼
             pg.screenshot(path=os.path.join(OUT, name), full_page=True, animations='disabled', caret='hide', scale='css', mask=masks)
             if errs: errors_seen.append((name, errs[:2]))
             index.append({'name': name, 'finalPath': pg.url.replace(BASE, '').split('?')[0].replace('/' + CARD, '/{card}')})

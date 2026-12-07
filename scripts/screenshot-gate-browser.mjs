@@ -21,7 +21,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { freePort } from './lib/free-port.mjs';
 import { pythonBin } from './python-bin.mjs';
-import { GATE_SUNSET, MASKS, PAGES, VIEWPORTS, compareDirs, decideGate, validateMasks } from './lib/screenshot-gate.mjs';
+import { GATE_SUNSET, MASKS, PAGES, VIEWPORTS, compareDirs, decideGate, imageName, validateMasks } from './lib/screenshot-gate.mjs';
 
 const HERE = resolve(fileURLToPath(new URL('.', import.meta.url)));
 const flag = (name) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : undefined; };
@@ -92,7 +92,7 @@ export async function capture(root, out) {
     await seedData(base, token, card);
     mkdirSync(out, { recursive: true });
     const cfg = join(tmp, 'config.json');
-    writeFileSync(cfg, JSON.stringify({ base, card, admin_token: token, out: resolve(out), pages: PAGES, viewports: VIEWPORTS, masks: MASKS }));
+    writeFileSync(cfg, JSON.stringify({ base, card, admin_token: token, out: resolve(out), pages: PAGES.map((p) => ({ ...p, names: Object.fromEntries(VIEWPORTS.map((v) => [v.id, imageName(p, v)])) })), viewports: VIEWPORTS, masks: MASKS }));
     const py = spawn(pythonBin(), [join(HERE, 'screenshot-gate-browser.py'), cfg], { stdio: 'inherit' });
     code = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
   } finally {
