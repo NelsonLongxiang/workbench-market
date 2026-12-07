@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+/**
+ * #1108 片 D 截图零差异门的单测（纯函数，不起浏览器、不起实例）：
+ * 1. PNG 读写往返：RGB/RGBA、五种行滤波、校验和不对、不是 PNG、不收的格式；
+ * 2. 逐像素比对：阈值 0（一个通道差 1 也算不同）、尺寸不同、差异数与外框、差异图；
+ * 3. 两个目录的比对：缺图判败、差异图落盘、全同判过；
+ * 4. 「换外壳」判定：哪些文件算；遮罩清单的校验；9 页 × 2 视口的清单没被悄悄改。
+ * 全部用合成数据，不连网络。
+ */
+import { deflateSync } from 'node:zlib';
+import { crc32 } from 'node:zlib';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { comparePixels, decodePng, encodePng } from './lib/png-pixels.mjs';
+import { gate, selfcheck } from './screenshot-gate-browser.mjs';
+import { MASKS, PAGES, SHELL_PATHS, VIEWPORTS, compareDirs, imageNames, isShellFile, shellChanged, validateMasks } from './lib/screenshot-gate.mjs';
+
+let pass = 0, fail = 0;
+const ok = (cond, name) => { if (cond) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ ' + name); } };
+const throws = (fn, re, name) => { try { fn(); ok(false, name); } catch (e) { ok(re.test(String(e?.message ?? e)), name + '（' + String(e?.message ?? e).slice(0, 40) + '）'); } };
+
+const img = (w, h, f) => { const rgba = new Uint8Array(w * h * 4); for (let i = 0; i < w * h; i++) { const [r, g, b, a] = f(i % w, Math.floor(i / w)); rgba.set([r, g, b, a], i * 4); } return { width: w, height: h, rgba }; };
+const gradient = (w, h) => img(w, h, (x, y) => [(x * 7) & 255, (y * 13) & 255, ((x + y) * 5) & 255, 255]);
+
+/** 手工拼一个指定颜色类型和行滤波的 PNG（编码器只会写滤波 0，别的滤波要自己做）。 */
+function rawPng(w, h, color, filterOf, pixel, depth = 8, interlace = 0) {
+  const bpp = color === 6 ? 4 : 3, stride = w * bpp, rows = [];
+  const cur = Buffer.alloc(stride), prev = Buffer.alloc(stride);
+  const px = Array.from({ length: h }, (_, y) => { const r = Buffer.alloc(stride); for (let x = 0; x < w; x++) { const p = pixel(x, y); for (let k = 0; k < bpp; k++) r[x * bpp + k] = p[k]; } return r; });
+  for (let y = 0; y < h; y++) {
+    const f = filterOf(y), line = Buffer.alloc(stride + 1); line[0] = f;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? px[y][x - bpp] : 0, b = y > 0 ? px[y - 1][x] : 0, c = x >= bpp && y > 0 ? px[y - 1][x - bpp] : 0;
+      let pred = 0;
+      if (f === 1) pred = a; else if (f === 2) pred = b; else if (f === 3) pred = (a + b) >> 1;
+      else if (f === 4) { const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c); pred = pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+      line[x + 1] = (px[y][x] - pred) & 255;
+    }
+    rows.push(line);
+  }
+  void cur; void prev;
+  const ch = (type, data) => { const body = Buffer.concat([Buffer.from(type, 'latin1'), data]); const out = Buffer.alloc(12 + data.length); out.writeUInt32BE(data.length, 0); body.copy(out, 4); out.writeUInt32BE(crc32(body), 8 + data.length); return out; };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = depth; ihdr[9] = color; ihdr[12] = interlace;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), ch('IHDR', ihdr), ch('IDAT', deflateSync(Buffer.concat(rows))), ch('IEND', Buffer.alloc(0))]);
+}
+
+console.log('PNG 读写');
+{
+  const a = gradient(17, 9);
+  const back = decodePng(encodePng(a));
+  ok(back.width === 17 && back.height === 9 && Buffer.compare(Buffer.from(back.rgba), Buffer.from(a.rgba)) === 0, '编码再解码，像素不变');
+  const pix = (x, y) => [(x * 31 + y * 7) & 255, (x * 3 + y * 11) & 255, (x ^ y) & 255, 200 + ((x + y) & 31)];
+  for (const f of [0, 1, 2, 3, 4]) {
+    const d = decodePng(rawPng(11, 8, 6, () => f, pix));
+    let same = true; for (let y = 0; y < 8; y++) for (let x = 0; x < 11; x++) { const p = pix(x, y); for (let k = 0; k < 4; k++) if (d.rgba[(y * 11 + x) * 4 + k] !== p[k]) same = false; }
+    ok(same, '行滤波 ' + f + '（RGBA）还原对');
+  }
+  const mixed = decodePng(rawPng(11, 8, 6, (y) => y % 5, pix));
+  ok(mixed.rgba[0] === pix(0, 0)[0], '每行换一种滤波也对');
+  const rgb = decodePng(rawPng(6, 5, 2, (y) => (y % 4) + 1, (x, y) => [x * 40, y * 50, 7]));
+  ok(rgb.rgba[3] === 255 && rgb.rgba[0] === 0 && rgb.rgba[4] === 40, 'RGB 补满不透明通道');
+  throws(() => decodePng(Buffer.from('not a png at all, just text .............')), /不是 PNG/, '不是 PNG 直接抛');
+  const good = encodePng(a); const broken = Buffer.from(good); broken[broken.length - 20] ^= 1;
+  throws(() => decodePng(broken), /校验和|长度|IDAT|滤波/, '数据被改动（校验和不对）抛');
+  throws(() => decodePng(rawPng(4, 4, 6, () => 0, () => [1, 2, 3, 4], 16)), /只收 8 位.*depth=16/, '16 位 PNG 不收（校验和是对的，是格式被拒）');
+  throws(() => decodePng(rawPng(4, 4, 6, () => 0, () => [1, 2, 3, 4], 8, 1)), /interlace=1/, '隔行 PNG 不收');
+  throws(() => decodePng(rawPng(4, 4, 0, () => 0, () => [1, 2, 3, 4])), /color=0/, '灰度 PNG 不收');
+}
+
+console.log('逐像素比对');
+{
+  const a = gradient(40, 30);
+  ok(comparePixels(a, a).same && comparePixels(a, a).diffCount === 0, '同一张图：相同');
+  const one = { ...a, rgba: new Uint8Array(a.rgba) }; one.rgba[(10 * 40 + 20) * 4 + 1] ^= 1; // 一个通道差 1
+  const c1 = comparePixels(a, one);
+  ok(!c1.same && c1.diffCount === 1 && c1.bbox.x0 === 20 && c1.bbox.y0 === 10 && c1.bbox.x1 === 20 && c1.bbox.y1 === 10, '一个像素的一个通道差 1：判不同，数得出，外框是那一点（阈值 0）');
+  const alpha = { ...a, rgba: new Uint8Array(a.rgba) }; alpha.rgba[3] = 254;
+  ok(!comparePixels(a, alpha).same, '透明度差 1 也算不同');
+  const box = { ...a, rgba: new Uint8Array(a.rgba) }; for (const [x, y] of [[3, 4], [30, 25]]) box.rgba[(y * 40 + x) * 4] ^= 255;
+  const c2 = comparePixels(a, box);
+  ok(c2.diffCount === 2 && c2.bbox.x0 === 3 && c2.bbox.y0 === 4 && c2.bbox.x1 === 30 && c2.bbox.y1 === 25, '两处不同：数 2，外框框住两处');
+  ok(c2.diff.rgba[(4 * 40 + 3) * 4] === 255 && c2.diff.rgba[(4 * 40 + 3) * 4 + 1] === 0 && c2.diff.rgba[(0 * 40 + 0) * 4 + 3] === 255, '差异图：不同处标红，别处压暗且不透明');
+  const bigger = gradient(40, 31);
+  const c3 = comparePixels(a, bigger);
+  ok(!c3.same && /尺寸不同/.test(c3.reason) && c3.diffCount === -1, '高度差 1：尺寸不同，直接判不同');
+  ok(!comparePixels(a, gradient(41, 30)).same, '宽度差 1：判不同');
+}
+
+console.log('两个目录的比对');
+{
+  const dir = mkdtempSync(join(tmpdir(), 'shot-gate-unit-'));
+  try {
+    const mk = (name, tweak) => { const d = join(dir, name); mkdirSync(d, { recursive: true }); for (const f of imageNames()) { const im = gradient(24, 18); if (tweak) tweak(f, im); writeFileSync(join(d, f), encodePng(im)); } return d; };
+    const base = mk('base'), same = mk('same');
+    ok(compareDirs(base, same).every((r) => r.ok) && compareDirs(base, same).length === 18, '18 张全同：全过');
+    const diff = mk('diff', (f, im) => { if (f === 'market@390.png') im.rgba[5 * 4] ^= 1; });
+    const out = join(dir, 'diffs'), rows = compareDirs(base, diff, out);
+    const bad = rows.filter((r) => !r.ok);
+    ok(bad.length === 1 && bad[0].name === 'market@390.png' && /1 \/ 432 个像素不同/.test(bad[0].why), '只有被动过的那一张判败，说得出差异像素数');
+    ok(bad[0].diffFile && existsSync(bad[0].diffFile) && decodePng(readFileSync(bad[0].diffFile)).width === 24, '差异图落了盘，是一张能读的 PNG');
+    const missing = mk('missing'); rmSync(join(missing, 'team@1440.png'));
+    const m = compareDirs(base, missing).filter((r) => !r.ok);
+    ok(m.length === 1 && /缺图：候选/.test(m[0].why), '候选少一张：判败，不当成没差异');
+    const emptyBase = join(dir, 'empty'); mkdirSync(emptyBase);
+    ok(compareDirs(emptyBase, same).every((r) => !r.ok && /缺图：基线/.test(r.why)), '基线一张都没有：全部判败（不会因为没截到而通过）');
+    const resized = mk('resized', (f) => {}); writeFileSync(join(resized, 'home@1440.png'), encodePng(gradient(24, 19)));
+    ok(compareDirs(base, resized).filter((r) => !r.ok).some((r) => r.name === 'home@1440.png' && /尺寸不同/.test(r.why)), '页面变高 1 像素：判败并说尺寸不同');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+console.log('清单与「换外壳」判定');
+{
+  ok(PAGES.length === 9 && VIEWPORTS.length === 2 && imageNames().length === 18, '9 页 × 2 视口 = 18 张');
+  ok(PAGES.map((p) => p.url).join(' ') === '/ /team /access /market /work-items /lifecycle /settings /use/{card}/reports /synthetic-unknown-page', '9 页的地址与认领时写明的一致');
+  ok(VIEWPORTS.map((v) => v.width + 'x' + v.height).join(' ') === '1440x900 390x844', '视口是 1440×900 与 390×844');
+  ok(new Set(imageNames()).size === 18, '图名不重复');
+  ok(Object.isFrozen(PAGES) && Object.isFrozen(VIEWPORTS) && Object.isFrozen(MASKS), '清单是冻结的');
+  ok(MASKS.length === 0 && validateMasks().length === 0, '遮罩清单：现在为空，且合格');
+  ok(validateMasks([{ page: 'home', selector: '.x', reason: '相对时间随运行时刻变化' }]).length === 0, '写明原因的遮罩合格');
+  ok(validateMasks([{ page: 'home', selector: '.x', reason: '' }]).length === 1, '没写原因的遮罩不收');
+  ok(validateMasks([{ page: 'nope', selector: '.x', reason: '这个页面不在清单里的遮罩' }]).length === 1, '遮罩指向清单外的页：不收');
+  ok(validateMasks([{ page: 'home', selector: '  ', reason: '选择器是空的所以不收这一条' }]).length === 1, '选择器为空：不收');
+  for (const f of ['web/src/App.tsx', 'web/src/main.tsx', 'web/index.html', 'web/src/cordis-shell/ShellContext.tsx', 'web/src/cordis-shell/sub/x.ts', './web/src/App.tsx', 'web\\src\\App.tsx']) ok(isShellFile(f), '算换外壳：' + f);
+  for (const f of ['web/src/pages/Home.tsx', 'web/src/App.css', 'web/src/cordis-shell-notes.md', 'server/src/index.ts', 'docs/cordis-client-shell-step1.md', 'scripts/screenshot-gate-browser.mjs', 'web/src/AppShell.tsx']) ok(!isShellFile(f), '不算换外壳：' + f);
+  ok(shellChanged(['docs/a.md', 'web/src/App.tsx', 'web/src/pages/Home.tsx']).join() === 'web/src/App.tsx', '一批文件里挑出换外壳的那几个');
+  ok(shellChanged([]).length === 0, '空清单：没有');
+  ok(SHELL_PATHS.length === 4, '换外壳的路径清单是 4 项');
+}
+
+console.log('门的编排（截图一步换成合成的，不起浏览器）');
+{
+  const dir = mkdtempSync(join(tmpdir(), 'shot-gate-flow-'));
+  const log = console.log; const quiet = async (fn) => { console.log = () => {}; try { return await fn(); } finally { console.log = log; } };
+  /** 每个「树」对应一套图：tweak(树名, 第几次, 图名, 图) 可以让某一次截出的图不同。 */
+  const maker = (tweak) => { const calls = []; const counts = new Map();
+    return { calls, shoot: async (root, out) => { const n = (counts.get(root) ?? 0) + 1; counts.set(root, n); calls.push(root); mkdirSync(out, { recursive: true });
+      for (const f of imageNames()) { const im = gradient(20, 12); if (tweak) tweak(root, n, f, im); writeFileSync(join(out, f), encodePng(im)); } } }; };
+  const shell = ['web/src/App.tsx'], other = ['docs/a.md', 'web/src/pages/Home.tsx'];
+  try {
+    let t = maker();
+    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'skip'), files: other, shoot: t.shoot })) === 0 && t.calls.length === 0, '没动换外壳的文件：通过，而且一次图都没截（也不要求有基线树）');
+    t = maker();
+    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'same'), files: shell, shoot: t.shoot })) === 0, '换外壳、前后一样：通过');
+    ok(t.calls.join() === 'base,base,cand', '先在基线树截两遍，再在候选树截一遍');
+    t = maker((root, n, f, im) => { if (root === 'cand' && f === 'settings@390.png') im.rgba[7 * 4 + 2] ^= 1; });
+    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'diff'), files: shell, shoot: t.shoot })) === 1, '换外壳、候选有一个像素差 1：红');
+    ok(existsSync(join(dir, 'diff', 'diff', 'diff-settings@390.png')), '红的时候差异图落在 <out>/diff/（CI 作附件上传的就是这里）');
+    t = maker((root, n, f, im) => { if (root === 'base' && n === 2 && f === 'home@1440.png') im.rgba[0] ^= 255; });
+    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'unstable'), files: shell, shoot: t.shoot })) === 3, '基线自己两遍就不同：拒绝裁决（退出码 3），不当成通过也不当成差异');
+    ok(t.calls.join() === 'base,base', '拒绝裁决时没去截候选');
+    t = maker((root, n, f, im) => { if (root === 'cand') for (let i = 0; i < im.rgba.length; i += 4) im.rgba[i] ^= 1; });
+    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'all'), files: shell, shoot: t.shoot })) === 1, '候选每个像素都差一点：红（没有「差得少就算过」）');
+    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'force'), files: other, force: true, shoot: maker().shoot })) === 0, '--force：不是换外壳的清单也照样比');
+    let threw = false; try { await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'boom'), files: shell, shoot: async () => { throw new Error('浏览器起不来'); } })); } catch { threw = true; }
+    ok(threw, '截图这一步失败：向上抛，不当成通过');
+    t = maker((root, n, f, im) => { if (n === 2) im.rgba[0] ^= 1; });
+    ok(await quiet(() => selfcheck('base', join(dir, 'sc'), t.shoot)) === 3, '确定性自检：两遍不同返回 3');
+    ok(await quiet(() => selfcheck('base', join(dir, 'sc2'), maker().shoot)) === 0, '确定性自检：两遍相同返回 0');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+console.log(`\nscreenshot-gate-unit: ${pass} 过 / ${fail} 败`);
+process.exit(fail ? 1 : 0);

@@ -1,0 +1,51 @@
+"""#1108 片 D 截图零差异门的浏览器一侧：由 scripts/screenshot-gate-browser.mjs 起合成实例后调用，参数为配置 JSON 路径。
+口径和 #1199 的 route-baseline-browser.py 一致：管理员口令在每个文档加载前写进 sessionStorage，浏览器时钟钉在 2026-11-30 10:00（上海），zh-CN，
+只放行本实例的请求，等转圈和骨架屏退掉再截。另外固定：简体浅色主题、减少动效、设备像素比 1、关动画、藏光标、等字体就绪。
+每页每个视口一张整页截图，存成 <页>@<视口>.png。遮罩只认配置里逐条写明原因的那几条。没画完的页点名并退出码 1：不裁决不确定的画面。"""
+import json, os, sys
+from playwright.sync_api import sync_playwright
+
+cfg = json.load(open(sys.argv[1]))
+BASE, CARD, OUT = cfg['base'], cfg['card'], cfg['out']
+SETTLED = os.environ.get('SHOT_GATE_SETTLED_JS') or "() => !document.querySelector('.ant-spin-spinning, .ant-skeleton-active, [data-testid=use-entry-loading]')"
+SETTLE_MS = int(os.environ.get('SHOT_GATE_SETTLE_MS') or '10000')
+os.makedirs(OUT, exist_ok=True)
+
+def only_self(route):
+    if route.request.url.startswith(BASE + '/') or route.request.url == BASE: return route.continue_()
+    return route.abort()
+
+unsettled, errors_seen, index = [], [], []
+with sync_playwright() as p:
+    # 渲染噪声开关：圆角抗锯齿、字体亚像素定位、LCD 文字、GPU 光栅化在两次运行之间会差几个像素。两边（基线与候选）用同一组开关，所以不影响「有没有变」的判断。
+    b = p.chromium.launch(args=['--disable-gpu', '--disable-lcd-text', '--font-render-hinting=none', '--disable-font-subpixel-positioning', '--disable-skia-runtime-opts', '--force-color-profile=srgb', '--disable-partial-raster', '--disable-threaded-animation', '--run-all-compositor-stages-before-draw'])
+    for vp in cfg['viewports']:
+        ctx = b.new_context(viewport={'width': vp['width'], 'height': vp['height']}, device_scale_factor=1, locale='zh-CN', timezone_id='Asia/Shanghai',
+                            color_scheme='light', reduced_motion='reduce')
+        ctx.clock.set_fixed_time('2026-11-30T10:00:00+08:00')
+        ctx.add_init_script('try { sessionStorage.setItem("wm-admin-token", %s) } catch (e) {}' % json.dumps(cfg['admin_token']))
+        ctx.route('**/*', only_self)
+        for page in cfg['pages']:
+            pg = ctx.new_page()
+            errs = []
+            pg.on('pageerror', lambda e: errs.append(str(e)))
+            pg.goto(BASE + page['url'].replace('{card}', CARD), wait_until='load')
+            pg.wait_for_timeout(500)
+            try: pg.wait_for_function(SETTLED, timeout=SETTLE_MS)
+            except Exception:
+                unsettled.append('%s@%s' % (page['id'], vp['id']))
+                print('  ! 没画完（%d 毫秒内转圈或骨架屏未退）：%s@%s' % (SETTLE_MS, page['id'], vp['id']))
+            try: pg.evaluate('() => document.fonts.ready')
+            except Exception: pass
+            pg.wait_for_timeout(700)
+            masks = [pg.locator(m['selector']) for m in cfg.get('masks', []) if m['page'] == page['id']]
+            name = '%s@%s.png' % (page['id'], vp['id'])
+            pg.screenshot(path=os.path.join(OUT, name), full_page=True, animations='disabled', caret='hide', scale='css', mask=masks)
+            if errs: errors_seen.append((name, errs[:2]))
+            index.append({'name': name, 'finalPath': pg.url.replace(BASE, '').split('?')[0].replace('/' + CARD, '/{card}')})
+            pg.close()
+        ctx.close()
+    b.close()
+json.dump(index, open(os.path.join(OUT, 'index.json'), 'w'), ensure_ascii=False, indent=2)
+for name, errs in errors_seen: print('  ! 未捕获的脚本错误', name, errs)
+sys.exit(1 if unsettled else 0)
