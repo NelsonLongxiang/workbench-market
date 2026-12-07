@@ -35,6 +35,14 @@ import {
   shellRoutesAfterExtensions,
   shellRoutesBeforeExtensions,
 } from '../web/src/cordis-shell/route-plan.ts';
+import {
+  LAYOUT_PLUGIN_IDS,
+  LAYOUT_SLOT_ID,
+  layoutOfPath,
+  pathMatchesPattern,
+  registerBuiltInLayouts,
+  selectLayoutPlugin,
+} from '../web/src/cordis-shell/layout-plan.ts';
 
 let pass = 0;
 let fail = 0;
@@ -686,6 +694,131 @@ try {
     );
   } finally {
     rmSync(outDir, { recursive: true, force: true });
+  }
+}
+
+// 7. 片 C 布局插件（web/src/cordis-shell/layout-plan.ts）：两个布局插件登记进宿主，由宿主按路由的 layout 选；
+//    换成宿主选之后，每个路径选到的布局必须和原规则（pathname.startsWith('/use/')）一样。
+{
+  console.log('\n布局插件');
+  const ids = (h) => h.getSlots(LAYOUT_SLOT_ID).map((s) => s.id).sort();
+  const both = ['wm.layout.frameless-use', 'wm.layout.shell'];
+  const host = createShellHost(0);
+  host.registerBuiltInRoutes();
+  const disposeLayouts = registerBuiltInLayouts(host);
+  ok('两个布局插件登记在槽 wm.layout 里', JSON.stringify(ids(host)) === JSON.stringify(both) && host.getSlots(LAYOUT_SLOT_ID).every((s) => s.slotId === 'wm.layout'), JSON.stringify(ids(host)));
+  ok('每条贡献说明它承载的布局，数据不可变',
+    host.getSlots(LAYOUT_SLOT_ID).every((s) => s.payload.layout === (s.id === 'wm.layout.shell' ? 'shell' : 'frameless-use') && Object.isFrozen(s.payload)));
+  ok('LAYOUT_PLUGIN_IDS 冻结、只有两项、和清单里的 layout 取值一一对应',
+    Object.isFrozen(LAYOUT_PLUGIN_IDS) && Object.keys(LAYOUT_PLUGIN_IDS).sort().join() === [...new Set(BUILT_IN_ROUTE_MANIFEST.map((e) => e.layout))].sort().join());
+  let threw = false;
+  try { registerBuiltInLayouts(host); } catch { threw = true; }
+  ok('重复登记抛错，已登记的两条原样不动', threw && JSON.stringify(ids(host)) === JSON.stringify(both));
+  disposeLayouts(); disposeLayouts();
+  ok('撤销后槽里没有残留，重复撤销无害', host.getSlots(LAYOUT_SLOT_ID).length === 0);
+  const half = createShellHost(0);
+  half.registerSlot(LAYOUT_SLOT_ID, { id: 'wm.layout.frameless-use', payload: { layout: 'frameless-use' } });
+  threw = false;
+  try { registerBuiltInLayouts(half); } catch { threw = true; }
+  ok('登记到一半失败（第一个登记成功、第二个撞上已有的）：第一个被撤掉，不留半截，只剩手工登记的', threw && JSON.stringify(ids(half)) === JSON.stringify(['wm.layout.frameless-use']), JSON.stringify(ids(half)));
+  host.dispose();
+
+  // 路径匹配：和真正的 react-router matchPath（大小写敏感、end）逐对核
+  const webReq7 = createRequire(resolve('web/package.json'));
+  const { matchPath } = webReq7('react-router-dom');
+  const routerMatches = (pattern, path) => matchPath({ path: pattern, end: true, caseSensitive: true }, path) !== null;
+  const plainRoutes = () => { const h = createShellHost(0); h.registerBuiltInRoutes(); const r = h.getRoutes(); h.dispose(); return r; };
+  const patterns = BUILT_IN_ROUTE_MANIFEST.map((e) => e.path);
+  const samples = new Set(['/', '/use', '/use/', '/use/x', '/use/x/', '/use/x/reports', '/use/x/reports/', '/use/x/y', '/use/x/y/z', '/USE/x', '/Team', '/team/', '/team/extra', '/market/wb', '/market/wb/1', '/knowledge/projects', '/knowledge/projects/x', '/nope']);
+  for (const p of patterns) {
+    if (p === '*') continue;
+    const full = p.replace(/:[A-Za-z]+\??/g, 'v1');
+    const short = p.replace(/\/:[A-Za-z]+\?/g, '');
+    for (const s of [full, short, full + '/', full + '/extra', full.toUpperCase(), full.split('/').slice(0, -1).join('/') || '/', '/zz' + full]) samples.add(s);
+  }
+  const differs = [];
+  // 含 // 的路径不在逐对核对里：react-router 把多个斜杠当一个，我们按设计判「不匹配」再落到原规则（下面零差异核对里有 //、///use 等路径），所以单独说明。
+  const normal = [...samples].filter((s) => !s.includes('//'));
+  for (const pattern of patterns) for (const s of normal) if (pathMatchesPattern(pattern, s) !== routerMatches(pattern, s)) differs.push(pattern + ' ~ ' + s);
+  ok(`路径匹配与 react-router matchPath 逐对一致（${patterns.length} 条写法 × ${normal.length} 个不含 // 的路径）`, differs.length === 0, JSON.stringify(differs.slice(0, 6)));
+  ok('清单里可选参数只出现在结尾（结尾贪心取一段才是准的）',
+    patterns.every((p) => p.split('/').filter(Boolean).every((seg, i, all) => !seg.endsWith('?') || i === all.length - 1)));
+  ok('含 // 的路径按设计不匹配（react-router 会匹配 / 对 //），选布局时落到原规则',
+    !pathMatchesPattern('/', '//') && routerMatches('/', '//') && layoutOfPath('//', plainRoutes()) === 'shell' && layoutOfPath('/use//x', plainRoutes()) === 'frameless-use');
+  ok('结尾的 * 匹配任何路径，//、开头不是 / 的路径不匹配带名字的写法',
+    pathMatchesPattern('*', '/x/y') && pathMatchesPattern('*', '//x') && !pathMatchesPattern('/use/:id', '//use/x') && !pathMatchesPattern('/use/:id', 'use/x') && !pathMatchesPattern('/use/:id', '/use//x'));
+
+  // 零差异：宿主选的布局 == 原规则。带扩展路由和不带各核一遍。
+  const oldRule = (p) => (p.startsWith('/use/') ? 'frameless-use' : 'shell');
+  const rng = (() => { let s = 20261207; return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32; })();
+  const alphabet = ['use', 'USE', 'Use', 'x', 'reports', 'team', 'knowledge', 'projects', '', '', '%20', 'a b', 'lifecycle', 'market', 'wb', 'skill', 'sops', 'runs', '1', '999999', 'synthetic-missing', '*', '.', '..', 'apps', 'api'];
+  const paths = new Set(['', '/', '//', '/use', '/use/', '/use//', '/use/x', '/USE/x', '/use/x/', '/use/x/reports', '/use/x/y/z', '//use/x', '/use//x', 'use/x', '/usex', '/team/use/x', '/apps/x', '/api/x', ' /use/x', '/use/x?q=1', '/use/x#h', ...samples]);
+  for (let i = 0; i < 20000; i += 1) {
+    const n = Math.floor(rng() * 6);
+    let p = rng() < 0.9 ? '/' : '';
+    p += Array.from({ length: n }, () => alphabet[Math.floor(rng() * alphabet.length)]).join('/');
+    if (rng() < 0.2) p += '/';
+    paths.add(p);
+  }
+  const plain = createShellHost(0);
+  plain.registerBuiltInRoutes();
+  const withExt = createShellHost(0);
+  withExt.registerBuiltInRoutes();
+  withExt.registerExtensionRoutes([{ extensionName: 'e1', path: '/ext/page' }, { extensionName: 'e2', path: '/use/ext/:k' }, { extensionName: 'e3', path: 'rel/page' }]);
+  for (const [name, h] of [['只有内置路由', plain], ['再加扩展路由', withExt]]) {
+    const routes = h.getRoutes();
+    const wrong = [...paths].filter((p) => layoutOfPath(p, routes) !== oldRule(p));
+    ok(`${name}：宿主选的布局和原规则一致（${paths.size} 个路径，含 //、大小写、无斜杠开头、/use 与 /use/ 边界）`, wrong.length === 0, JSON.stringify(wrong.slice(0, 6)));
+  }
+  ok('没有任何路由时也沿用原规则', layoutOfPath('/use/x', []) === 'frameless-use' && layoutOfPath('/team', []) === 'shell');
+  const synthetic = [
+    { id: 'x.odd', path: '/odd/:k', layout: 'frameless-use', source: 'built-in' },
+    { id: 'x.special', path: '/use/special', layout: 'shell', source: 'built-in' },
+  ];
+  ok('宿主登记的路由说了算，不是只看前缀：登记成无侧栏的就是无侧栏，登记成带侧栏的就是带侧栏',
+    layoutOfPath('/odd/1', synthetic) === 'frameless-use' && layoutOfPath('/use/special', synthetic) === 'shell' && layoutOfPath('/use/other', synthetic) === 'frameless-use' && layoutOfPath('/other', synthetic) === 'shell');
+  ok('同一路径多条都匹配时取先登记的那条', layoutOfPath('/use/special', [synthetic[1], { id: 'y', path: '/use/:id', layout: 'frameless-use', source: 'built-in' }]) === 'shell');
+  ok('兜底路由不参与匹配', layoutOfPath('/use/x', [{ id: 'wm.page.fallback', path: '*', layout: 'shell', source: 'built-in', fallback: true }]) === 'frameless-use');
+
+  // 选插件：宿主里登记了就 registered，没登记还是选出同一个插件 id（App.tsx 会报错并用内置的）
+  const full = createShellHost(0);
+  full.registerBuiltInRoutes();
+  registerBuiltInLayouts(full);
+  const sel = (h, p) => selectLayoutPlugin(p, h.getRoutes(), h.getSlots(LAYOUT_SLOT_ID));
+  ok('选插件：带侧栏页', JSON.stringify(sel(full, '/team')) === JSON.stringify({ layout: 'shell', pluginId: 'wm.layout.shell', registered: true }), JSON.stringify(sel(full, '/team')));
+  ok('选插件：无侧栏页（含 /use/:id/reports）', ['/use/x', '/use/x/reports', '/use/x/v'].every((p) => sel(full, p).pluginId === 'wm.layout.frameless-use' && sel(full, p).registered));
+  ok('选插件：没匹配的路径走原规则', sel(full, '/nope').pluginId === 'wm.layout.shell' && sel(full, '/use/a/b/c').pluginId === 'wm.layout.frameless-use');
+  ok('选插件：宿主里没登记布局插件时 registered 为 false，插件 id 不变', sel(plain, '/team').registered === false && sel(plain, '/team').pluginId === 'wm.layout.shell' && sel(plain, '/use/x').registered === false);
+  const wrongPayload = createShellHost(0);
+  wrongPayload.registerSlot(LAYOUT_SLOT_ID, { id: 'wm.layout.shell', payload: { layout: 'frameless-use' } });
+  ok('选插件：登记的数据对不上（id 是 shell、承载的却是 frameless-use）不算登记', sel(wrongPayload, '/team').registered === false);
+
+  // ShellHostProvider 首屏就带两个布局插件（和内置路由一样，不能等 effect）
+  const outDir7 = mkdtempSync(resolve('web/.tmp-1108-layout-'));
+  try {
+    const esbuild7 = createRequire(webReq7.resolve('vite'))('esbuild');
+    const outfile7 = join(outDir7, 'provider.cjs');
+    await esbuild7.build({ entryPoints: [resolve('web/src/cordis-shell/ShellContext.tsx')], bundle: true, format: 'cjs', platform: 'node', jsx: 'automatic', external: ['react', 'react/jsx-runtime'], outfile: outfile7, logLevel: 'error' });
+    const React7 = webReq7('react');
+    const { renderToStaticMarkup } = webReq7('react-dom/server');
+    const { ShellHostProvider, useShellSlots, useShellLayout } = webReq7(outfile7);
+    const seen = [];
+    const Probe = () => { seen.push(useShellSlots(LAYOUT_SLOT_ID).map((s) => s.id).sort()); return null; };
+    renderToStaticMarkup(React7.createElement(ShellHostProvider, { generation: 0 }, React7.createElement(Probe)));
+    ok('ShellHostProvider 首次渲染就取到两个布局插件', seen.length === 1 && JSON.stringify(seen[0]) === JSON.stringify(both), JSON.stringify(seen));
+    // useShellLayout 把宿主里登记的路由和布局插件一起交给选择函数：用桩宿主（路由里放合成的，真宿主的注册表不允许这种组合）钉住
+    const stubRoutes = [{ id: 'x.odd', path: '/odd/:k', layout: 'frameless-use', source: 'built-in' }];
+    const stubSlots = both.map((id) => ({ id, slotId: LAYOUT_SLOT_ID, order: 0, payload: { layout: id === 'wm.layout.shell' ? 'shell' : 'frameless-use' } }));
+    const stub = (slots) => ({ getRoutes: () => stubRoutes, getSlots: () => slots, subscribe: () => () => {}, setGeneration: () => {}, generation: () => 0 });
+    const picked = [];
+    const Pick = () => { picked.push([useShellLayout('/odd/1'), useShellLayout('/team')]); return null; };
+    renderToStaticMarkup(React7.createElement(ShellHostProvider, { generation: 0, host: stub(stubSlots) }, React7.createElement(Pick)));
+    renderToStaticMarkup(React7.createElement(ShellHostProvider, { generation: 0, host: stub([]) }, React7.createElement(Pick)));
+    ok('useShellLayout：用的是宿主里登记的路由和布局插件（登记成无侧栏的 /odd 就是无侧栏；槽是空的就 registered 为 false）',
+      picked.length === 2 && picked[0][0].layout === 'frameless-use' && picked[0][0].registered === true && picked[0][1].layout === 'shell' && picked[1][0].registered === false && picked[1][0].pluginId === 'wm.layout.frameless-use',
+      JSON.stringify(picked));
+  } finally {
+    rmSync(outDir7, { recursive: true, force: true });
   }
 }
 

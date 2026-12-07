@@ -6,6 +6,7 @@
  */
 import React from 'react';
 import { createShellHost, type ShellHost, type ShellRouteContribution, type ShellSlotContribution } from './shell-registry';
+import { LAYOUT_SLOT_ID, registerBuiltInLayouts, selectLayoutPlugin, type LayoutPayload, type LayoutSelection } from './layout-plan';
 
 const ShellHostContext = React.createContext<ShellHost | null>(null);
 
@@ -24,6 +25,8 @@ export function ShellHostProvider({ host: externalHost, generation, children }: 
     // 建出来时就登记，不能等 effect：按宿主渲染的 <Routes> 首屏若取到空表，深链会落进 `*` 兜底被带回首页。
     // 宿主归本组件实例所有，只存路由数据、没有外部监听或定时器，随实例一起回收。
     created.registerBuiltInRoutes();
+    // 两个布局插件和内置路由一起登记：App.tsx 按路由的 layout 选布局，首屏就要取得到。
+    registerBuiltInLayouts(created);
     internalRef.current = created;
   }
   const activeHost = externalHost ?? internalRef.current!;
@@ -44,6 +47,13 @@ export function useShellHost(): ShellHost {
 export function useShellRoutes(): readonly ShellRouteContribution[] {
   const host = useShellHost();
   return React.useSyncExternalStore(host.subscribe, host.getRoutes, host.getRoutes);
+}
+
+/** 这个路径该用哪个布局插件：按宿主里登记的路由和布局插件选（layout-plan.ts）。App.tsx 只经这个钩子取，不再自己订阅路由。 */
+export function useShellLayout(pathname: string): LayoutSelection {
+  const routes = useShellRoutes();
+  const slots = useShellSlots<LayoutPayload>(LAYOUT_SLOT_ID);
+  return selectLayoutPlugin(pathname, routes, slots);
 }
 
 export function useShellSlots<T = unknown>(slotId: string): readonly ShellSlotContribution<T>[] {
