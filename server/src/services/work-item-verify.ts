@@ -187,6 +187,8 @@ export interface ConfirmSpecInput {
   /** 按会话认出来的确认人 */
   confirmedBy: string;
   authBasis: 'owner' | 'listed';
+  /** 这个主体现在还算确认人吗（启用、在名单或持属主授予）：重复确认已采用的候选时，用它核原确认人 */
+  confirmerCurrent: (principal: string) => boolean;
 }
 
 export type ConfirmSpecResult =
@@ -201,7 +203,8 @@ export type ConfirmSpecResult =
         | 'binding_superseded'
         | 'goal_digest_mismatch'
         | 'spec_digest_mismatch'
-        | 'confirmation_revoked';
+        | 'confirmation_revoked'
+        | 'confirmation_not_current';
     };
 
 export class WorkItemVerifyService extends Service {
@@ -232,7 +235,12 @@ export class WorkItemVerifyService extends Service {
   }
 
   /** 只读查询单件事项的目标验收绑定视图；不触发 CLI，不写任何表。actions 由调用方按看的人给。 */
-  read(item: Pick<WorkItemRow, 'id' | 'priority'>, can: { submit_spec: boolean; confirm_spec: boolean } = { submit_spec: false, confirm_spec: false }): WorkItemVerifyView {
+  read(
+    item: Pick<WorkItemRow, 'id' | 'priority'>,
+    can: { submit_spec: boolean; confirm_spec: boolean } = { submit_spec: false, confirm_spec: false },
+    // 记下的确认人现在还算确认人吗；缺省不算（认不出就不采用）。名单撤销、人停用后，已有确认保留在库里，但不再被采用
+    confirmerCurrent: (principal: string) => boolean = () => false,
+  ): WorkItemVerifyView {
     const sub = db.prepare(
       'SELECT item_id, payload_sha256, material_id, attempts, next_at FROM work_item_verify_submissions WHERE item_id = ?'
     ).get(item.id) as SubmissionRow | undefined;
@@ -286,6 +294,7 @@ export class WorkItemVerifyService extends Service {
       ? (latestRow && activeRow.id === latestRow.id ? latestBinding : toBindingView(activeRow, readConfirm(activeRow)))
       : null;
     const activeBinding = rawActiveBinding && isConfirmationValidForBinding(rawActiveBinding, rawActiveBinding.confirmation)
+      && !!rawActiveBinding.confirmation && confirmerCurrent(rawActiveBinding.confirmation.confirmed_by)
       ? rawActiveBinding
       : null;
 
@@ -298,11 +307,10 @@ export class WorkItemVerifyService extends Service {
       LIMIT ?
     `).all(item.id, MAX_VERIFY_RUN_REFS) as RunRefRow[];
 
-    const machineState = deriveVerifyMachineState({
-      goalStatus,
-      activeBinding: rawActiveBinding,
-      latestBinding,
-    });
+    // 有 active 行但确认人已不作数：停止采用（unverified），要重新挂、重新确认；确认记录和历史保留
+    const machineState = rawActiveBinding && !activeBinding
+      ? 'unverified'
+      : deriveVerifyMachineState({ goalStatus, activeBinding: rawActiveBinding, latestBinding });
 
     return {
       item_id: item.id,
@@ -376,10 +384,13 @@ export class WorkItemVerifyService extends Service {
   }
 
   /**
-   * 确认一份来源已核的候选（设计 §七.3 `POST .../verify/spec/:bindingId/confirm`）。谁能确认由路由按会话判。
+   * 确认一份来源已核的候选（设计 §七.3 `POST .../verify/spec/:bindingId/confirm`），确认即采用（2c-2，统筹按 10:56 帖放行）。
+   * 谁能确认由路由按会话判（认得出、启用、在确认人名单、看得到事项）。
    *
-   * 拒：挂的人确认自己的、来源没核过、已经有更新的修订、目标或判据摘要对不上。只落确认记录，
-   * 不改候选状态（转 active 在下一片，连同给确认人看判据全文的页面）。重复确认返回原记录。
+   * 拒：挂的人确认自己的、来源没核过、已经有更新的修订、目标或判据摘要对不上。通过后在同一个事务里：落确认记录、
+   * 这件事项原有的 active 置 superseded、这份候选 pending_confirm → active（表上「每事项至多一条 active」「active 必须来源已核」兜底）。
+   * 已采用的候选再确认：返回原记录，不二次改状态；原确认人现在已不作数则拒（confirmation_not_current），要重新挂、重新确认。
+   * 不调用 run/archive，不产生事项 verify/return 事实，不改事项状态。
    */
   confirmSpec(item: Pick<WorkItemRow, 'id'>, input: ConfirmSpecInput): ConfirmSpecResult {
     const row = db.prepare(
@@ -388,36 +399,60 @@ export class WorkItemVerifyService extends Service {
     if (!row) return { ok: false, code: 'binding_not_found' };
     if (input.confirmedBy === row.submitted_by) return { ok: false, code: 'self_confirm_denied' };
     if (row.provenance_verified !== 1) return { ok: false, code: 'binding_not_verified' };
+    const existing = readConfirmation(row.id, row.revision);
+    const digestProblem = (): 'goal_digest_mismatch' | 'spec_digest_mismatch' | null => {
+      if (input.goalPayloadSha256 !== row.goal_payload_sha256 || this.frozenGoal(item.id)?.payload_sha256 !== row.goal_payload_sha256) return 'goal_digest_mismatch';
+      if (input.specDigest !== row.spec_digest) return 'spec_digest_mismatch';
+      return null;
+    };
+    const done = (r: SpecBindingRow, c: SpecConfirmationRow | undefined): ConfirmSpecResult => {
+      const view = toConfirmationView(c);
+      const binding = toBindingView(r, c);
+      return view ? { ok: true, binding, confirmation: view } : { ok: true, binding };
+    };
+
+    if (row.status === 'active' && existing) {
+      const bad = digestProblem();
+      if (bad) return { ok: false, code: bad };
+      if (existing.revoked_at !== '') return { ok: false, code: 'confirmation_revoked' };
+      if (!input.confirmerCurrent(existing.confirmed_by)) return { ok: false, code: 'confirmation_not_current' };
+      return done(row, existing);
+    }
     if (row.status !== 'pending_confirm') return { ok: false, code: 'binding_not_pending' };
     const newer = db.prepare('SELECT 1 AS x FROM work_item_verify_spec_bindings WHERE item_id = ? AND revision > ? LIMIT 1').get(item.id, row.revision);
     if (newer) return { ok: false, code: 'binding_superseded' };
-    if (input.goalPayloadSha256 !== row.goal_payload_sha256 || this.frozenGoal(item.id)?.payload_sha256 !== row.goal_payload_sha256) {
-      return { ok: false, code: 'goal_digest_mismatch' };
+    const bad = digestProblem();
+    if (bad) return { ok: false, code: bad };
+    if (existing && existing.revoked_at !== '') return { ok: false, code: 'confirmation_revoked' };
+
+    const at = nowIso();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      // 2c-1 时代落下的「已确认、仍待确认」记录：沿用原确认记录，只补上采用这一步
+      if (!existing) {
+        db.prepare(`
+          INSERT INTO work_item_verify_spec_confirmations (
+            binding_id, item_id, revision, goal_payload_sha256, spec_digest,
+            confirmed_by, author_principal, auth_basis, confirmed_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          row.id, item.id, row.revision, row.goal_payload_sha256, row.spec_digest,
+          input.confirmedBy, row.author_principal, input.authBasis, at,
+        );
+      }
+      db.prepare("UPDATE work_item_verify_spec_bindings SET status = 'superseded', updated_at = ? WHERE item_id = ? AND status = 'active' AND id <> ?")
+        .run(at, item.id, row.id);
+      const adopted = db.prepare("UPDATE work_item_verify_spec_bindings SET status = 'active', updated_at = ? WHERE id = ? AND status = 'pending_confirm' AND provenance_verified = 1")
+        .run(at, row.id);
+      if (adopted.changes !== 1) throw new Error('adopt_conflict');
+      db.exec('COMMIT');
+    } catch (error) {
+      try { db.exec('ROLLBACK'); } catch { /* 事务已经不在了 */ }
+      if (String(error).includes('adopt_conflict') || String(error).includes('UNIQUE')) return { ok: false, code: 'binding_not_pending' };
+      throw error;
     }
-    if (input.specDigest !== row.spec_digest) return { ok: false, code: 'spec_digest_mismatch' };
 
-    const existing = readConfirmation(row.id, row.revision);
-    if (existing) {
-      if (existing.revoked_at !== '') return { ok: false, code: 'confirmation_revoked' };
-      const view = toConfirmationView(existing);
-      const binding = toBindingView(row, existing);
-      return view ? { ok: true, binding, confirmation: view } : { ok: true, binding };
-    }
-
-    db.prepare(`
-      INSERT INTO work_item_verify_spec_confirmations (
-        binding_id, item_id, revision, goal_payload_sha256, spec_digest,
-        confirmed_by, author_principal, auth_basis, confirmed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      row.id, item.id, row.revision, row.goal_payload_sha256, row.spec_digest,
-      input.confirmedBy, row.author_principal, input.authBasis, nowIso(),
-    );
-
-    const confirmation = readConfirmation(row.id, row.revision);
-    const view = toConfirmationView(confirmation);
-    return view
-      ? { ok: true, binding: toBindingView(row, confirmation), confirmation: view }
-      : { ok: true, binding: toBindingView(row, confirmation) };
+    const now = db.prepare('SELECT * FROM work_item_verify_spec_bindings WHERE id = ?').get(row.id) as SpecBindingRow;
+    return done(now, readConfirmation(row.id, row.revision));
   }
 }
