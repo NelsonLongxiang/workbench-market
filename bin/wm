@@ -12,6 +12,7 @@ const help = [
   'wm user view put <台> @file',
   'wm user view get <台> [--version N]',
   'wm user view versions <台>',
+  'wm user view diff <台> <a> <b>',
   'wm user datasets list <台>',
   'wm user grants <台> [approve <编号>]',
   'wm user dims publish <维度> @file',
@@ -83,6 +84,7 @@ function requestOf(args) {
   if (command === 'view' && a === 'put' && args.length === 4) return ['PUT', bench(b) + '/view', jsonArg(c)];
   if (command === 'view' && a === 'get' && (args.length === 3 || (args.length === 5 && c === '--version'))) return ['GET', bench(b) + '/view' + (args.length === 5 ? '?version=' + positive(e) : '')];
   if (command === 'view' && a === 'versions' && args.length === 3) return ['GET', bench(b) + '/view/versions'];
+  if (command === 'view' && a === 'diff' && args.length === 5) return ['GET', bench(b) + '/view/diff?a=' + positive(c) + '&b=' + positive(e)];
   if (command === 'datasets' && a === 'list' && args.length === 3) return ['GET', bench(b) + '/datasets'];
   if (command === 'grants' && args.length === 2) return ['GET', bench(a) + '/mcp-grants'];
   if (command === 'grants' && b === 'approve' && args.length === 4) return ['POST', bench(a) + '/mcp-requests/' + positive(c), '{"approve":true}'];
