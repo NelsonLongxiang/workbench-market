@@ -221,11 +221,20 @@ with sync_playwright() as p:
     expect(pg.locator('.wm-acc-detail-table tr[data-row-key="10"]')).to_be_visible()
     check('键盘可展开授予记录，不发送新的写请求', len(posted) == 0)
     # 只收回指定记录，服务端拒绝时显示原因；成功后重新读，其他授予不动。
-    pg.locator('.wm-acc-detail-table tr[data-row-key="10"]').get_by_test_id('acc-revoke').click()
+    # #1093：迁移补的待收口授予给「一键收口」，理由预设为被哪条属主授予覆盖；其余记录仍是普通「收回」。
+    mig_row = pg.locator('.wm-acc-detail-table tr[data-row-key="10"]')
+    check('#1093 迁移补的待收口授予给一键收口按钮，不再只有普通收回；其他记录仍是普通收回',
+          mig_row.get_by_test_id('acc-close-migration').inner_text().replace(' ', '') == '一键收口' and mig_row.get_by_test_id('acc-revoke').count() == 0
+          and pg.locator('.wm-acc-detail-table tr[data-row-key="9"]').get_by_test_id('acc-revoke').count() == 1)
+    mig_row.get_by_test_id('acc-close-migration').click()
     dialog = pg.get_by_role('dialog')
     confirm_revoke = dialog.get_by_role('button', name='确认收回')
+    reason_box = dialog.get_by_role('textbox', name='收回理由')
+    MIG_REASON = '迁移补的授予已由属主 · 全部（#1）覆盖，收口'
+    check('#1093 一键收口：标题写收口迁移补的授予，理由预设带覆盖它的属主授予编号', '收口迁移补的授予 #10' in dialog.inner_text() and reason_box.input_value() == MIG_REASON, dialog.inner_text())
+    reason_box.fill('')
     expect(confirm_revoke).to_be_disabled()
-    dialog.get_by_role('textbox', name='收回理由').fill('合成：该记录已经被属主覆盖')
+    reason_box.fill(MIG_REASON)
     confirm_revoke.click()
     expect(dialog.get_by_test_id('acc-revoke-error')).to_be_visible()
     check('收回被拒：展示服务端原因，仍可核对原授予，不假报成功', '这一项暂时不能收回' in dialog.inner_text())
@@ -235,7 +244,7 @@ with sync_playwright() as p:
     owner_row = people_table.locator('tr[data-row-key="user:jia"]')
     owner_row.locator('.ant-table-row-expand-icon').click()
     expect(pg.locator('.wm-acc-detail-table tr[data-row-key="10"]')).to_contain_text('已收回')
-    check('逐条收回：发原编号和理由，刷新后记录保留且属主概览不变', json.loads(posted[-1][2]) == {'reason': '合成：该记录已经被属主覆盖'} and posted[-1][1] == '10/revoke' and '属主' in owner_row.inner_text())
+    check('逐条收回：发原编号和理由，刷新后记录保留且属主概览不变', json.loads(posted[-1][2]) == {'reason': MIG_REASON} and posted[-1][1] == '10/revoke' and '属主' in owner_row.inner_text())
     owner_row.locator('.ant-table-row-expand-icon').click()
 
 

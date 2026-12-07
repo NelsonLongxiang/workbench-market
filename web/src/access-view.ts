@@ -197,6 +197,10 @@ export function closurePendingOf(group: Pick<AccessGroup, 'grants' | 'covered' |
 export function supersededCloseReason(areaGrantId: number): string {
   return `已由领域负责人（#${areaGrantId}）接替，收口旧部门负责人授予`;
 }
+/** 迁移补的、已被「属主 · 全部」覆盖的授予：一键收口时预设的理由，带覆盖它的属主授予编号（#1093） */
+export function migrationCloseReason(ownerGrantId: number): string {
+  return `迁移补的授予已由属主 · 全部（#${ownerGrantId}）覆盖，收口`;
+}
 export function groupAccessGrants(grants: Grant[], people: Map<string, Principal>, now: number): AccessGroup[] {
   const grouped = new Map<string, Grant[]>();
   for (const g of grantRows(grants, people)) {
