@@ -3132,6 +3132,9 @@ function benchStoreSchema(d: BenchDialect): string[] {
     `CREATE INDEX IF NOT EXISTS idx_bs_snapshots_dataset ON bs_snapshots (dataset, id)`,
     // 快照的行：一行数据一条，row 是按留快照时的列次序排的 JSON 数组。bs_snapshots.content 只放列定义和主键
     `CREATE TABLE IF NOT EXISTS bs_snapshot_rows (snapshot_id ${big} NOT NULL, seq ${big} NOT NULL, row TEXT NOT NULL, PRIMARY KEY (snapshot_id, seq))`,
+    // #994 路线 B 首片：窄列守（口径 docs/data-views.md §14）：两列组不许 UPDATE（reason 例外见 bench-store-core.ts:1251）；不加 no_delete（清旧靠 DELETE）。PG 成对语句见 server/src/bench-retention-triggers.ts
+    `CREATE TRIGGER IF NOT EXISTS bs_dataset_versions_sha256_immutable BEFORE UPDATE OF sha256 ON bs_dataset_versions BEGIN SELECT RAISE(ABORT, 'bs_dataset_versions.sha256 建好即不改（#994 路线 B，docs/data-views.md §14）'); END`,
+    `CREATE TRIGGER IF NOT EXISTS bs_snapshots_identity_immutable BEFORE UPDATE OF dataset, dataset_version, at ON bs_snapshots BEGIN SELECT RAISE(ABORT, 'bs_snapshots 只有 reason 允许改；dataset/dataset_version/at 建好即不改（#994 路线 B，docs/data-views.md §14）'); END`,
   ];
 }
 /** 第 2 版：封住旧目录名。旧连接不认识 bench_protocol_v2；已有写事务先于结构迁移提交。 */
