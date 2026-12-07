@@ -20,6 +20,8 @@ export interface DeptLead extends Person { pending: boolean }
 export interface Member {
   seat: string; seat_id: string; name: string; role: string; online: boolean; router: boolean;
   assigned_to: Person | null; active_items: number | null; queued: number;
+  /** #1107 B：服务端只在有分配权的人看的团队上带，表示当前分配标了个人助理 */
+  assistant?: boolean;
 }
 export interface TeamArea { id: string; name: string; primary: boolean; status?: string }
 export interface AreaOption { id: string; name: string; status: string }
@@ -71,6 +73,7 @@ function memberOf(v: unknown): Member | null {
     online: m.online === true, router: m.router === true,
     assigned_to: a && typeof a.principal === 'string' ? { principal: a.principal, display_name: typeof a.display_name === 'string' ? a.display_name : '' } : null,
     active_items: rosterCount(m.active_items), queued: rosterCount(m.queued) ?? 0,
+    ...(m.assistant === true ? { assistant: true } : {}),
   };
 }
 /** 名册收到的时刻：ISO 时刻，或者毫秒数（数字或数字串）；都不是返回 null。
@@ -296,10 +299,11 @@ export function myAssistantOnHost(mine: unknown, host: string): MyAssistantSeat 
   return null;
 }
 
-/** 团队页助理标记按钮判定：仅对本人名下已分配席位且当前团队可分配（can_assign）时展示；不猜测或暴露他人的助理标记 */
+/** 团队页助理标记按钮判定：只在当前团队可分配（can_assign）时展示。
+ *  本人名下的席位按 GET /api/teams/mine 判；分给别人的席位（#1107 B，负责人、管理层）按服务端在成员上带的 assistant 判，不自己猜 */
 export function assistantOps(
-  t: Pick<Team, 'host' | 'team' | 'status' | 'can_assign'>,
-  m: Pick<Member, 'seat' | 'seat_id' | 'router' | 'assigned_to'>,
+  t: Pick<Team, 'host' | 'team' | 'status' | 'can_assign'> & { members?: Pick<Member, 'seat' | 'seat_id' | 'name' | 'assigned_to' | 'assistant'>[] },
+  m: Pick<Member, 'seat' | 'seat_id' | 'router' | 'assigned_to' | 'assistant'>,
   mine: unknown,
   chief = false,
   featureDisabled = false,
@@ -309,7 +313,18 @@ export function assistantOps(
     return hidden;
   }
   const me = txt(obj(mine)?.principal);
-  if (!me || m.assigned_to.principal !== me) return hidden;
+  if (!me || m.assigned_to.principal !== me) {
+    const holder = m.assigned_to;
+    if (m.assistant === true) return { show: true, action: 'unmark', disabled: false, disabledReason: null };
+    const twin = (t.members ?? []).find((x) => x.assistant === true && x.assigned_to?.principal === holder.principal && (x.seat !== m.seat || x.seat_id !== m.seat_id));
+    if (twin) {
+      return {
+        show: true, action: 'mark', disabled: true,
+        disabledReason: `${personName(holder)}在这个节点上已有助理席位（${memberLabel(twin)}），每人每节点最多一个；先取消原标记再设`,
+      };
+    }
+    return { show: true, action: 'mark', disabled: false, disabledReason: null };
+  }
   if (isMyAssistant(mine, t, m)) return { show: true, action: 'unmark', disabled: false, disabledReason: null };
   const other = myAssistantOnHost(mine, t.host);
   if (other) {
@@ -329,12 +344,19 @@ export function isAssistantMarkDisabled(r: SourceResult): boolean {
   return r.status === 404 && (b?.error === 'assistant_mark_disabled' || b?.code === 'assistant_mark_disabled');
 }
 
-/** 标记/取消助理成功提示 */
-export function assistantDoneText(assistant: boolean, memberName: string, r: SourceResult): { kind: 'success' | 'info'; text: string } {
+/** 「设为…的助理」按钮的字：本人名下写「我的助理」，分给别人的写「〈那个人〉的助理」 */
+export function assistantMarkLabel(m: Pick<Member, 'assigned_to'>, mine: unknown): string {
+  const me = txt(obj(mine)?.principal);
+  return !m.assigned_to || (me && m.assigned_to.principal === me) ? '设为我的助理' : `设为${personName(m.assigned_to)}的助理`;
+}
+
+/** 标记/取消助理成功提示；holder 是分给别人时那个人的名字，本人名下不传 */
+export function assistantDoneText(assistant: boolean, memberName: string, r: SourceResult, holder?: string): { kind: 'success' | 'info'; text: string } {
+  const whose = holder ? `${holder}的助理` : '你的助理';
   if (obj(r.body)?.changed === false) {
-    return { kind: 'info', text: assistant ? `「${memberName}」已经是你的助理` : `「${memberName}」本来就没有标为助理` };
+    return { kind: 'info', text: assistant ? `「${memberName}」已经是${whose}` : `「${memberName}」本来就没有标为助理` };
   }
-  return { kind: 'success', text: assistant ? `已将「${memberName}」标为我的助理` : `已取消「${memberName}」的助理标记` };
+  return { kind: 'success', text: assistant ? `已将「${memberName}」标为${holder ? whose : '我的助理'}` : `已取消「${memberName}」的助理标记` };
 }
 
 /** 标记/取消助理失败提示：404 开关关闭与 409 同节点已有助理给明确中文说明，其余沿用 actionProblem */
