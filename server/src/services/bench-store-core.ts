@@ -679,6 +679,13 @@ export class BenchStoreCore {
       rowMiss.set(row, a);
     };
     for (const col of refs) {
+      // 这一批要写的值：append/replace/upsert/restore 整批都在 rows 里；按主键改单格时只有 keyVals 给的那一格
+      const want: { v: string | number | null; row: number | null }[] = [];
+      rows.forEach((r, i) => { const at = r.cols.indexOf(col.name); if (at >= 0) want.push({ v: r.vals[at], row: i }); });
+      if (keyVals) for (const kv of keyVals) if (kv.column === col.name) want.push({ v: kv.value, row: null });
+      // #1247 评审 R1 第③条：这一批根本没给这一列的值（全空），就不构成引用关系，不必要求目标存在——
+      // 否则目标一退役，引用它的数据集连「只写别的列」都写不了。
+      if (!want.some((w) => w.v !== null)) continue;
       const target = defs.get(col.ref.dataset);
       const describe = `列 ${col.name} 引用 ${col.ref.dataset}.${col.ref.column}`;
       if (!target) { errs.push(`${describe}：目标数据集不存在`); continue; }
@@ -686,10 +693,6 @@ export class BenchStoreCore {
       const req = Object.entries(col.ref.require ?? {});
       const missing = req.map(([n]) => n).filter((n) => !target.columns.some((x) => x.name === n));
       if (missing.length) { errs.push(`${describe}：要求列 ${missing.join('、')} 不在目标数据集里`); continue; }
-      // 这一批要写的值：append/replace/upsert/restore 整批都在 rows 里；按主键改单格时只有 keyVals 给的那一格
-      const want: { v: string | number | null; row: number | null }[] = [];
-      rows.forEach((r, i) => { const at = r.cols.indexOf(col.name); if (at >= 0) want.push({ v: r.vals[at], row: i }); });
-      if (keyVals) for (const kv of keyVals) if (kv.column === col.name) want.push({ v: kv.value, row: null });
       const seen = new Set<string>();
       const tbl = physTable(target.name);
       let n = 0;

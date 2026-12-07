@@ -105,6 +105,20 @@ try {
   ok('14f 退回快照也要过守卫 → 409（第五条写行路径）', eRestore?.code === 'conflict', eRestore)
   const afterRestore = (await s.query({ dataset: 'quotes', select: ['quote_id'] })).rows.filter((x) => x.quote_id === 'K1')
   ok('14g 退回被拒后整笔回滚，那一行没回来', afterRestore.length === 0, afterRestore)
+  // ---- 15/16：评审 R1 的两条「和 issue 验收对不上」的堵法 ----
+  // 15 别的规格的发送许可不能过（同组引用必须落到同一条记录）
+  const e15 = await refused(() => s.append('quotes', [{ quote_id: 'X1', spec_id: 'S2', approval_ref: 'A1' }], ctx()))
+  ok('15 用别的规格的发送许可 → 409（同组引用必须同一行）', e15?.code === 'conflict', e15)
+  ok('15b details 里带行号', Array.isArray(e15?.details) && e15.details.some((x) => /^第 \d+ 行/.test(x)), e15?.details)
+  // 16 目标数据集不存在、但这批根本没给引用值 → 照常写入
+  await s.defineDataset({ name: 'orphan', title: '引用已退役目标', columns: [
+    { name: 'id', type: 'text' },
+    { name: 'gone_id', type: 'text', ref: { dataset: 'no_such_dataset', column: 'x' } }
+  ], key: ['id'] }, ctx())
+  const w16 = await refused(() => s.append('orphan', [{ id: 'O1' }], ctx()))
+  ok('16 不给引用值 → 照常写入（目标数据集不存在也不拦）', w16 === null, w16)
+  const e16 = await refused(() => s.append('orphan', [{ id: 'O2', gone_id: 'G1' }], ctx()))
+  ok('16b 给了引用值但目标数据集不存在 → 409', e16?.code === 'conflict', e16)
 } finally {
   await closeBenchStores()
   rmSync(DATA, { recursive: true, force: true })
