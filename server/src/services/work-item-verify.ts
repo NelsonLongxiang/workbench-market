@@ -9,7 +9,7 @@ import { Service } from '@deepseek-ai/cordis';
 import { db } from '../db.ts';
 import { defineConfig, str } from '../config.ts';
 import type { WorkItemRow } from './work-item.ts';
-import {
+import { type WorkItemVerifyUnjudged,
   MAX_VERIFY_RUN_REFS,
   deriveGoalStatus,
   deriveVerifyMachineState,
@@ -63,6 +63,7 @@ type SpecBindingRow = {
   created_at: string;
   updated_at: string;
   check_reason?: string;
+  unjudged_json?: string;
 };
 
 type SpecConfirmationRow = {
@@ -113,6 +114,17 @@ function toConfirmationView(row: SpecConfirmationRow | undefined): WorkItemVerif
   };
 }
 
+/** 只认本服务自己写下的形状；读不懂按没记到算 */
+function readUnjudged(json: string | undefined): WorkItemVerifyUnjudged | null {
+  if (!json) return null;
+  try {
+    const v = JSON.parse(json) as WorkItemVerifyUnjudged;
+    return Number.isInteger(v?.total) && Array.isArray(v.items) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 function toBindingView(row: SpecBindingRow, confirmation: SpecConfirmationRow | undefined): WorkItemVerifyBindingView {
   return {
     id: row.id,
@@ -133,6 +145,7 @@ function toBindingView(row: SpecBindingRow, confirmation: SpecConfirmationRow | 
     created_at: row.created_at,
     updated_at: row.updated_at,
     check_reason: row.check_reason ? row.check_reason : null,
+    unjudged: readUnjudged(row.unjudged_json),
     confirmation: toConfirmationView(confirmation),
   };
 }
@@ -270,7 +283,7 @@ export class WorkItemVerifyService extends Service {
     const latestRow = db.prepare(`
       SELECT id, item_id, revision, status, provenance_verified, goal_payload_sha256, goal_text_sha256,
              material_id, namespace_ref, spec_id, spec_version, spec_digest, trace_digest,
-             submitted_by, author_principal, author_team, created_at, updated_at, check_reason
+             submitted_by, author_principal, author_team, created_at, updated_at, check_reason, unjudged_json
       FROM work_item_verify_spec_bindings
       WHERE item_id = ?
       ORDER BY revision DESC
@@ -280,7 +293,7 @@ export class WorkItemVerifyService extends Service {
     const activeRow = db.prepare(`
       SELECT id, item_id, revision, status, provenance_verified, goal_payload_sha256, goal_text_sha256,
              material_id, namespace_ref, spec_id, spec_version, spec_digest, trace_digest,
-             submitted_by, author_principal, author_team, created_at, updated_at, check_reason
+             submitted_by, author_principal, author_team, created_at, updated_at, check_reason, unjudged_json
       FROM work_item_verify_spec_bindings
       WHERE item_id = ? AND status = 'active'
       ORDER BY revision DESC

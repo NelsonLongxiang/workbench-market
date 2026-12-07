@@ -113,9 +113,9 @@ const canonical = (v) => Array.isArray(v) ? '[' + v.map(canonical).join(',') + '
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
 const specs = {};
-function makeSpec(id, materialId, { version = 1, exportVersion = version, source = 'flag', threshold = 1 } = {}) {
+function makeSpec(id, materialId, { version = 1, exportVersion = version, source = 'flag', threshold = 1, traceExtra = {} } = {}) {
   specs[id] = {
-    trace: { material_id: materialId, spec_id: id, spec_version: version, authors: { candidates: { id: source === 'default' ? 'cli' : 'seat-a', source }, reviews: { id: source === 'default' ? 'cli' : 'seat-b', source } }, units: [{ id: 'V1', title: '合成判据', checker: 'count' }] },
+    trace: { material_id: materialId, spec_id: id, spec_version: version, authors: { candidates: { id: source === 'default' ? 'cli' : 'seat-a', source }, reviews: { id: source === 'default' ? 'cli' : 'seat-b', source } }, units: [{ id: 'V1', title: '合成判据', checker: 'count' }], ...traceExtra },
     spec: { spec_id: id, spec_version: exportVersion, vu: [{ id: 'V1', checker: { type: 'count', op: '>=', value: threshold } }] },
   };
   writeFileSync(specsFile, JSON.stringify(specs));
@@ -219,6 +219,41 @@ try {
   const missing = await call('POST', path(), browser(beta), body(SPEC_ID(404)));
   const miss = missing.body.binding ? await until(() => { const r = q('SELECT * FROM work_item_verify_spec_bindings WHERE id = ?', missing.body.binding.id)[0]; return r.check_attempts > 0 ? r : null; }, 'attempt') : null;
   check(miss?.status === 'checking' && miss.provenance_verified === 0 && miss.check_reason === 'trace_failed', '查不到的判据：记一次失败、待重试，不算已核', miss ?? missing);
+
+  console.log('二之二、构造里没进判据的条款随读视图给确认人');
+  {
+    // 用主事项挂（建事项有每分钟限量，不另建）；后面「三、确认」会再挂一个更新的修订
+    const bindWith = async (n, traceExtra) => {
+      makeSpec(SPEC_ID(n), goal.material_id, { traceExtra });
+      const r = await call('POST', path(), browser(beta), body(SPEC_ID(n)));
+      const row = r.body.binding ? await settled(r.body.binding.id) : null;
+      const v = await view();
+      return { row, seen: v.latest_binding?.id === row?.id ? v.latest_binding.unjudged : 'not-latest', machine: v.machine_state };
+    };
+    const none = await bindWith(11, {});
+    check(none.row?.status === 'pending_confirm' && none.row.unjudged_json === '' && none.seen === null, 'trace 没给清单：记成没记到（null），不当作没有', none);
+    const empty = await bindWith(12, { rejected: [], coverage_exempt: [] });
+    check(empty.row?.status === 'pending_confirm' && empty.seen?.total === 0 && empty.seen.items.length === 0, '清单是空的：记 0 条，和没记到分得开', empty);
+    const dropped = { source_clause: 'C2 交付说明要读得懂', stage: 'P2', reason: 'agent checkers are out of scope (internal wording)' };
+    const some = await bindWith(13, {
+      units: [{ id: 'V1', title: '合成判据', checker: 'count', source_clause: 'C1 至少一行' }],
+      rejected: [{ source_clause: 'C1 至少一行', stage: 'P3', reason: 'review said no' }, dropped, dropped],
+      coverage_exempt: [{ id: 'C3', clause_text: 'C3 包装要结实', reason: '到货人工看', clause_id: 'C3' }],
+    });
+    check(some.machine === 'pending_confirm' && some.seen?.total === 3 && JSON.stringify(some.seen.items) === JSON.stringify([
+      { clause: 'C3 包装要结实', kind: 'exempt', stage: '', note: '到货人工看', also_judged: false },
+      { clause: 'C2 交付说明要读得懂', kind: 'rejected', stage: 'P2', note: '', also_judged: false },
+      { clause: 'C1 至少一行', kind: 'rejected', stage: 'P3', note: '', also_judged: true },
+    ]), '待确认：豁免的、被剔的都带上；重复的算一条；另有判据在判的标出来并排后面；引擎的原因原文不带', some);
+    const many = await bindWith(14, {
+      units: [{ id: 'V1', source_clause: 'D0' }],
+      rejected: [{ source_clause: 'D0', stage: 'P3' }, ...Array.from({ length: 59 }, (_, i) => ({ source_clause: `D${i + 1} ` + '长'.repeat(600), stage: 'P2' })), 'garbled'],
+    });
+    check(many.seen?.total === 61 && many.seen.items.length === 50 && many.seen.items.every((x) => !x.also_judged) && many.seen.items[0].clause.length === 501
+      && many.row.unjudged_json.length < 40_000, '条数和长度有上限，总数照实；截掉的先是另有判据在判的', { total: many.seen?.total, n: many.seen?.items.length, bytes: many.row?.unjudged_json.length });
+    const odd = await bindWith(15, { rejected: ['garbled', { source_clause: 'E1', stage: 'P9' }] });
+    check(odd.seen?.total === 2 && odd.seen.items.some((x) => x.clause === '' && x.stage === '') && odd.seen.items.some((x) => x.clause === 'E1' && x.stage === ''), '认不出的条目照样计数，不悄悄丢', odd);
+  }
 
   console.log('三、确认');
   const latest = await call('POST', path(), browser(beta), body(SPEC_ID(1), { idempotency_key: 'final' }));
