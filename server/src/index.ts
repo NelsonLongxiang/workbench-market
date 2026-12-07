@@ -9,6 +9,7 @@ import { SENSITIVE_QUERY_KEYS, createPortalAccess, isCredentialed, isInternalTar
 import { skillSnapRel } from './skill-snap-path.ts'; // #183/#810：写快照与导入脚本同一个函数
 import type { PrincipalService } from './services/principal.ts';
 import { createStartupSecurityProbe, isStartupProbeRequest, TEST_ENV_WAITS } from './startup-security-self-probe.ts';
+import { decisionCardsByPersonSelfCheck } from './attention-providers.ts';
 import { createLoginGate, loginGateMode, trustedProxies, trustedProxyCheck } from './login-gate.ts';
 import { identity, sourceDown } from './identity.ts';
 import { warnOffboardedOdoo } from './retired-env.ts';
@@ -4628,7 +4629,7 @@ const goServer = registerSurface(app, 'market', PORT, () => {
 
 const controlServer = SURFACE_PORTS.control ? registerSurface(app, 'control', SURFACE_PORTS.control) : undefined;
 
-void startupSecurity.run({ market: goServer, control: controlServer, gatewayOn: MCP_GATEWAY_ON, nodeEnv: process.env.NODE_ENV, loginGate: loginGate.mode, appDataRead: APP_DATA_READ, sopRunWrite: SOP_RUN_WRITE, benchViews: BENCH_VIEWS.on, outbound: outboundOff() ? verifyOutboundGate : undefined, sessionSeal: sealSelfCheck, sessionRenewal: () => renewalSelfCheck(SESSION_LIFE), appendOnly: appendOnlySelfCheck, sessionLegacyTtl: SESSION_LEGACY_ONLY, portalForward: verifyPortalForwardStrip, portalSessionStrip: verifyPortalSessionStrip }).then((result) => {
+void startupSecurity.run({ market: goServer, control: controlServer, gatewayOn: MCP_GATEWAY_ON, nodeEnv: process.env.NODE_ENV, loginGate: loginGate.mode, appDataRead: APP_DATA_READ, sopRunWrite: SOP_RUN_WRITE, benchViews: BENCH_VIEWS.on, outbound: outboundOff() ? verifyOutboundGate : undefined, sessionSeal: sealSelfCheck, sessionRenewal: () => renewalSelfCheck(SESSION_LIFE), appendOnly: appendOnlySelfCheck, sessionLegacyTtl: SESSION_LEGACY_ONLY, portalForward: verifyPortalForwardStrip, portalSessionStrip: verifyPortalSessionStrip, decisionCardsByPerson: decisionCardsByPersonSelfCheck }).then((result) => {
   if (!result.passed) return refuseUnsafeStartup();
   startupPassed(); // 放开启动闸：事项回填这类后台任务从这里开始（自检没过不开始）
   startRedis();

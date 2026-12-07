@@ -14,7 +14,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { comparePixels, decodePng, encodePng } from './lib/png-pixels.mjs';
 import { gate, selfcheck } from './screenshot-gate-browser.mjs';
-import { GATE_SUNSET, LAYOUTS, MASKS, PAGES, SHELL_PATHS, SHELL_SWAP_MARKERS, VIEWPORTS, compareDirs, decideGate, imageNames, isShellFile, isShellSwapPr, shellChanged, validateMasks } from './lib/screenshot-gate.mjs';
+import { BUILT_IN_ROUTE_MANIFEST } from '../web/src/cordis-shell/route-manifest.ts';
+import { layoutOfPath } from '../web/src/cordis-shell/layout-plan.ts';
+import { GATE_SUNSET, LAYOUTS, MASKS, PAGES, imageName, SHELL_PATHS, SHELL_SWAP_MARKERS, VIEWPORTS, compareDirs, decideGate, imageNames, isShellFile, isShellSwapPr, shellChanged, validateMasks } from './lib/screenshot-gate.mjs';
 
 let pass = 0, fail = 0;
 const ok = (cond, name) => { if (cond) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ ' + name); } };
@@ -115,7 +117,11 @@ console.log('清单与「换外壳」判定');
   ok(PAGES.map((p) => p.url).join(' ') === '/ /team /access /market /work-items /lifecycle /settings /use/{card}/reports /use/{card} /synthetic-unknown-page', '10 页的地址与认领时写明的一致');
   ok(VIEWPORTS.map((v) => v.width + 'x' + v.height).join(' ') === '1440x900 390x844', '视口是 1440×900 与 390×844');
   ok(new Set(imageNames()).size === 20, '图名不重复');
-  ok(LAYOUTS.length === 1 && LAYOUTS[0].id === 'default', '布局轴现在只有 default 一种；片 C(#1352) 合入后再加第二种并重生成基线');
+  ok(LAYOUTS.map((l) => l.id + '=' + l.plugin).join(' ') === 'shell=wm.layout.shell frameless-use=wm.layout.frameless-use', '#1108 布局轴：片 C 的两个布局插件 shell 与 frameless-use');
+  ok(PAGES.every((p) => p.layout === layoutOfPath(p.url.replace('{card}', '42'), BUILT_IN_ROUTE_MANIFEST)), '#1108 每页标的布局与路由清单选出的一致（layoutOfPath）', PAGES.map((p) => p.id + ':' + p.layout + '/' + layoutOfPath(p.url.replace('{card}', '42'), BUILT_IN_ROUTE_MANIFEST)).join(' '));
+  ok(LAYOUTS.every((l) => PAGES.some((p) => p.layout === l.id)), '#1108 矩阵两种布局都覆盖（至少一页挂在每种布局下）');
+  ok(imageName(PAGES.find((p) => p.id === 'home'), VIEWPORTS[0]) === 'home@1440.png' && imageName(PAGES.find((p) => p.id === 'use-entry'), VIEWPORTS[1]) === 'use-entry@frameless-use@390.png'
+    && imageNames().filter((n) => n.includes('@frameless-use@')).length === 4, '#1108 图名：shell 页保持片 D 原名；/use/{card} 与 /use/{card}/reports 写成 <页>@frameless-use@<视口>.png，共 4 张');
   ok(Object.isFrozen(PAGES) && Object.isFrozen(VIEWPORTS) && Object.isFrozen(MASKS), '清单是冻结的');
   ok(MASKS.length === 0 && validateMasks().length === 0, '遮罩清单：现在为空，且合格');
   ok(validateMasks([{ page: 'home', selector: '.x', reason: '相对时间随运行时刻变化' }]).length === 0, '写明原因的遮罩合格');

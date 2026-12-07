@@ -72,6 +72,7 @@ b-path-switch.sh rollback  --workbench-cid <workbench CID> [--lc-cid <CID> --web
    先 `--dry-run` 拿 state 指纹，正式导入带 `--expect-state <指纹>`（前态不符自动拒导，退出 4）；
    dry-run 报 `same` 的 = 内容已在库，不导、不加版本，检查点记「已在库」而非「+1」；
    **检查点：读回版本号**——报 `changed` 的技能 `skill_versions` 最新行应比导入前 +1，且市场面 `skills_list` 的 `active_version` 与之一致；
+   报 `missing` 的技能（首次导入）读回应是第 1 版，同样与 `active_version` 一致；
    读回不符就停手报，不重试不覆盖——例外：该技能做过回滚（`active_version` 被钉在旧版）时市场面不会跟到新版，是否重钉由属主裁定，导入本身已完成；
    改动面里没有技能时记 NOT_RUN。
 

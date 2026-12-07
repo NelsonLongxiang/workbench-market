@@ -14,6 +14,7 @@
  */
 import { createHash } from 'node:crypto';
 import { db } from '../db.ts';
+import { boundSql } from './team-binding-sql.ts';
 
 export const DECISION_CARD_HEAD = '[A2A decision-card] v1';
 /** 整条信封文本的上限：问题 2000 字、选项 6×300、理由、16 个文件名，再留余量 */
@@ -107,6 +108,61 @@ export function teamInSignerRoster(team: string, peerRoot: string, keyFingerprin
     WHERE s.team = ? AND s.peer_root = ? AND s.key_fingerprint = ? AND s.peer_root <> '' AND s.key_fingerprint <> '' LIMIT 1`).get(team, peerRoot, keyFingerprint));
 }
 
+/** #1107 B-2：这张卡来自哪个席位的角色，就找「这个团队在签名宿主上、同一角色的席位」当前生效分配里的人。
+ *  卡只带 proposer_kind（router / observer），不带席位号：按名册里这个 (team, peer_root, key_fingerprint) 下角色相同的席位去认分配
+ *  （设计 7487788550：「这张卡来自哪个席位 → 这个席位分配给谁」；评审 7493510841 M1：不能按团队任意席位取，否则总工卡会投给普通成员）。
+ *  · 总工（router）不分配给员工（团队页 router_not_assignable）：总工提的卡一律留给属主，返回空串。
+ *  · 多个同角色席位都分给人时取最早分配的那位；认不出席位、没有分配返回空串（= 属主）。
+ *  只查表、不抛：席位分配写在 seat_assignments（团队页 /api/teams/assign 落库），测试与旧库可能没有这张表。 */
+export function resolveCardAssignee(team: string, peerRoot: string, keyFingerprint: string, proposerKind: string): string {
+  if (proposerKind === 'router') return '';
+  try {
+    // 与团队页 activeAssignment 同口径：按 (host, team, seat, seat_id) 找生效分配，并要求记下的节点就是现在认得出的那个（节点换了不算）
+    const row = db.prepare(`SELECT a.principal_id AS principal_id FROM a2a_roster_node_seats s
+      JOIN seat_assignments a ON a.host = s.host AND a.team = s.team AND a.seat = s.seat AND a.seat_id = s.seat_id AND a.ended_at IS NULL
+      WHERE s.team = ? AND s.peer_root = ? AND s.key_fingerprint = ? AND s.role = ? AND ${boundSql('a')}
+      ORDER BY a.assigned_at, a.id LIMIT 1`).get(team, peerRoot, keyFingerprint, proposerKind) as { principal_id: string } | undefined;
+    return row?.principal_id ?? '';
+  } catch { return ''; }
+}
+
+/** 卡表上的归属列在不在（#1107 B-2 的迁移成功没有）。启动自检用；表缺失、查询抛错都当不在 */
+export function assigneeColumnPresent(): boolean {
+  try {
+    return Boolean(db.prepare("SELECT 1 FROM pragma_table_info('a2a_decision_cards') WHERE name = 'assignee_principal'").get());
+  } catch { return false; }
+}
+
+/** 归属人此刻是不是在用的人（与团队页分配时的 personActive 同一判据：kind='person' 且 status='active'）。
+ *  空串（= 属主）、查不到、表缺失都算「不是在用的人」——调用方据此把卡回落列给属主（评审 7493510841 M3）。 */
+export function assigneeIsActive(assignee: string): boolean {
+  if (!assignee) return false;
+  try {
+    return Boolean(db.prepare("SELECT 1 FROM principals WHERE id = ? AND kind = 'person' AND status = 'active'").get(assignee));
+  } catch { return false; }
+}
+
+/** #1107 B-2：投给某个人的还在等的卡（「等你拍板」里「投给我的」那类）。assignee_principal 精确等于该人。 */
+export function waitingCardsForPrincipal(principal: string, limit = 200): WaitingCard[] {
+  const rows = db.prepare(`SELECT c.*, p.name AS host_name FROM a2a_decision_cards c LEFT JOIN a2a_peers p ON p.root_url = c.peer_root
+    WHERE c.state = 'waiting' AND c.assignee_principal = ? AND EXISTS (SELECT 1 FROM a2a_roster_node_seats s JOIN a2a_rosters_live r ON r.peer_root = s.peer_root AND r.key_fingerprint = s.key_fingerprint
+      WHERE s.team = c.team AND s.peer_root = c.peer_root AND s.key_fingerprint = c.key_fingerprint)
+    ORDER BY c.level, c.created_at LIMIT ?`).all(principal, limit) as Record<string, unknown>[];
+  return rows.map(cardRowToWaiting);
+}
+
+/** 行 → WaitingCard（waitingDecisionCards 与 waitingCardsForPrincipal 共用）；assignee_principal 空串 = 投属主 */
+function cardRowToWaiting(r: Record<string, unknown>): WaitingCard {
+  return {
+    peer_root: String(r.peer_root), key_fingerprint: String(r.key_fingerprint), team: String(r.team), card_id: String(r.card_id),
+    proposer_kind: String(r.proposer_kind), level: String(r.level), question: String(r.question), options: parseJson<string[]>(String(r.options), []),
+    // 文件对外只给名字和大小（摘要留在库里，不进「关注」的应答——与原 waitingDecisionCards 同一口径）
+    recommended: String(r.recommended), reason: String(r.reason), files: parseJson<{ name: string; size: number; sha256?: string }[]>(String(r.files), []).map((f) => ({ name: f.name, size: f.size })),
+    decide_at: String(r.decide_at), created_at: String(r.created_at), host_name: r.host_name == null ? '' : String(r.host_name), rev: Number(r.rev),
+    assignee_principal: String(r.assignee_principal ?? ''),
+  };
+}
+
 const TERMINAL: readonly CardState[] = ['decided', 'dropped'];
 /** 落库：stored 改了库；duplicate 同一版重复；stale 过时或想复活终态，都不改库 */
 export function applyDecisionCard(signer: { peerRoot: string; keyFingerprint: string }, doc: DecisionCardDoc, now: number): 'stored' | 'duplicate' | 'stale' | 'limited' {
@@ -121,13 +177,20 @@ export function applyDecisionCard(signer: { peerRoot: string; keyFingerprint: st
     else if (cur && (doc.rev < cur.rev || (TERMINAL.includes(cur.state) && doc.state === 'waiting'))) out = 'stale';
     else if (!cur && doc.state === 'waiting' && Number((db.prepare("SELECT COUNT(*) AS n FROM a2a_decision_cards WHERE peer_root = ? AND key_fingerprint = ? AND team = ? AND state = 'waiting'").get(signer.peerRoot, signer.keyFingerprint, c.team) as { n: number }).n) >= WAITING_PER_TEAM_MAX) out = 'limited';
     else {
-      db.prepare(`INSERT INTO a2a_decision_cards (peer_root, key_fingerprint, team, card_id, rev, state, doc_sha256, proposer_kind, level, question, options, recommended, reason, files, decide_at, created_at, decided_at, decided_option, received_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      // #1107 B-2：入卡时按「这张卡来自哪个团队的席位 → 该席位此刻分配给谁」落一个 assignee_principal；空串 = 投属主。
+      // 归属在卡**首次落库**那一次定（INSERT 带值；下面 ON CONFLICT 的 DO UPDATE 不含 assignee_principal，版本前进不改归属）；之后分配变化不迁移旧卡（语义见 attention 提供方 a2a-decisions-mine 与「投给谁谁看」）。
+      // 解析失败（表缺失、查询抛错）一律回落空串，不影响收卡。
+      let assignee = '';
+      try {
+        assignee = resolveCardAssignee(c.team, signer.peerRoot, signer.keyFingerprint, c.proposer_kind);
+      } catch { assignee = ''; }
+      db.prepare(`INSERT INTO a2a_decision_cards (peer_root, key_fingerprint, team, card_id, rev, state, doc_sha256, proposer_kind, level, question, options, recommended, reason, files, decide_at, created_at, decided_at, decided_option, received_at, assignee_principal)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (peer_root, key_fingerprint, team, card_id) DO UPDATE SET rev = excluded.rev, state = excluded.state, doc_sha256 = excluded.doc_sha256,
           proposer_kind = excluded.proposer_kind, level = excluded.level, question = excluded.question, options = excluded.options, recommended = excluded.recommended,
           reason = excluded.reason, files = excluded.files, decide_at = excluded.decide_at, created_at = excluded.created_at, decided_at = excluded.decided_at,
           decided_option = excluded.decided_option, received_at = excluded.received_at`)
-        .run(...key, doc.rev, doc.state, sha, c.proposer_kind, c.level, c.question, JSON.stringify(c.options), c.recommended, c.reason, JSON.stringify(c.files), doc.decide_at, c.created_at, c.decided_at, c.decided_option, now);
+        .run(...key, doc.rev, doc.state, sha, c.proposer_kind, c.level, c.question, JSON.stringify(c.options), c.recommended, c.reason, JSON.stringify(c.files), doc.decide_at, c.created_at, c.decided_at, c.decided_option, now, assignee);
       out = 'stored';
     }
     db.exec('COMMIT');
@@ -138,7 +201,7 @@ export function applyDecisionCard(signer: { peerRoot: string; keyFingerprint: st
 export type WaitingCard = {
   peer_root: string; key_fingerprint: string; team: string; card_id: string; proposer_kind: string; level: string;
   question: string; options: string[]; recommended: string; reason: string; files: { name: string; size: number }[];
-  decide_at: string; created_at: string; host_name: string; rev: number;
+  decide_at: string; created_at: string; host_name: string; rev: number; assignee_principal: string;
 };
 const parseJson = <T>(s: string, d: T): T => { try { return JSON.parse(s) as T; } catch { return d; } };
 /** 还在等属主的卡（「关注」用），按等级再按建立时间。只列团队此刻还在签名宿主名册里的：宿主停用、换钥匙之后，它的卡不再显示 */
@@ -148,14 +211,7 @@ export function waitingDecisionCards(limit = 200): WaitingCard[] {
     WHERE c.state = 'waiting' AND EXISTS (SELECT 1 FROM a2a_roster_node_seats s JOIN a2a_rosters_live r ON r.peer_root = s.peer_root AND r.key_fingerprint = s.key_fingerprint
       WHERE s.team = c.team AND s.peer_root = c.peer_root AND s.key_fingerprint = c.key_fingerprint)
     ORDER BY c.level, c.created_at LIMIT ?`).all(limit) as Record<string, unknown>[];
-  return rows.map((r) => ({
-    peer_root: String(r.peer_root), key_fingerprint: String(r.key_fingerprint), team: String(r.team), card_id: String(r.card_id),
-    proposer_kind: String(r.proposer_kind), level: String(r.level), question: String(r.question), options: parseJson<string[]>(String(r.options), []),
-    recommended: String(r.recommended), reason: String(r.reason),
-    files: parseJson<{ name: string; size: number }[]>(String(r.files), []).map((f) => ({ name: f.name, size: f.size })),
-    decide_at: String(r.decide_at), created_at: String(r.created_at), host_name: r.host_name === null || r.host_name === undefined ? '' : String(r.host_name),
-    rev: Number(r.rev),
-  }));
+  return rows.map(cardRowToWaiting);
 }
 
 /** 市场页确认要用的那一张（#1107 A 片）：还在等、团队还在签名宿主名册里。同一把钥匙、团队、卡号对出不止一行时当没有 */
