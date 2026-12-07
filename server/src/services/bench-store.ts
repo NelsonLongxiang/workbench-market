@@ -298,6 +298,7 @@ export class BenchStore {
   defineDataset(...a: Parameters<Core['defineDataset']>): ReturnType<Core['defineDataset']> { return this.rpc('defineDataset', a); }
   describeDataset(...a: Parameters<Core['describeDataset']>): ReturnType<Core['describeDataset']> { return this.rpc('describeDataset', a); }
   dropDataset(...a: Parameters<Core['dropDataset']>): ReturnType<Core['dropDataset']> { return this.rpc('dropDataset', a); }
+  retirePurge(...a: Parameters<Core['retirePurge']>): ReturnType<Core['retirePurge']> { return this.rpc('retirePurge', a); }
   datasetVersions(...a: Parameters<Core['datasetVersions']>): ReturnType<Core['datasetVersions']> { return this.rpc('datasetVersions', a); }
   replace(...a: Parameters<Core['replace']>): ReturnType<Core['replace']> { return this.rpc('replace', a); }
   append(...a: Parameters<Core['append']>): ReturnType<Core['append']> { return this.rpc('append', a); }

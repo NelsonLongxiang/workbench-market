@@ -391,6 +391,7 @@ export async function runBenchTool(s: BenchStore, toolName: string, input: unkno
     case 'dataset_append': return s.append(dataset(), a.rows as never, ctx);
     case 'dataset_delete_rows': return s.deleteRows(dataset(), a.keys as never, ctx);
     case 'dataset_drop': return s.dropDataset(dataset(), ctx);
+    case 'dataset_purge': return s.retirePurge(dataset(), ctx);
     case 'dataset_snapshot': return s.snapshot(dataset(), ctx);
     case 'dataset_restore': return s.restore(need(int(a.snapshot_id), 'snapshot_id（快照编号）'), ctx);
     case 'view_put': return s.putView(a.doc, { ...ctx, base: need(int(a.base), 'base（你是基于第几版改的）') }, fence);
