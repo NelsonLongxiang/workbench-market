@@ -17,7 +17,9 @@ untrusted、人工或被拒的事实、派发事件、无可核来源以及其�
 - 日志恰好一条建立事实，其余全是 workbench-events 的备注，undispatched 与 untrusted 两种都在，没有别的；
 - 来源事件仍是 app-data，`submitter_kind = unverified`，dispatch 为实际数值 0；
 - 没有附件、安排请求；投递只允许全部为 dead（到过对方或还在重试的不算）；
-- 回执结论为空、没有进展。记一条备注时 `receipt_at` 也会被写上时间而结论仍为空，这种只有时间戳的不算活动，因为上面的日志形态已经排除了任何回执事实。
+- 回执结论为空、没有进展。记一条备注时 `receipt_at` 也会被写上时间而结论仍为空，这种只有时间戳的不算活动。
+
+注意这句话的适用范围：对**未验证**提交方（`submitter_kind = unverified`）的事件，`server/src/services/work-item.ts` L541 会把送达、决定、回执等**所有**事实都折成一条 `note: untrusted`，日志里不再留下分门别类的事实。所以「日志形态已经排除了任何回执事实」只对**已验证**的提交方成立；在 `notify-unverified` 这一档，真正起作用的门是**投递状态**（全部 dead 才算从未送达，任何 sent/pending/held/cancelled 的投递、以及带 `sent_at` 或 `decision` 的投递都算活投递），日志形态只起补充作用。#1087 收口所依据的 A 类判据用的正是投递状态，不依赖这句日志形态，所以这条口径更正不影响收口结论。
 
 两类的跳过原因分开计数：`untrusted_note`、`no_untrusted_note`、`verified_submitter`、`unknown_submitter`、`live_delivery`。dry-run 的输出带 `scope`，清单也带 `scope`；带清单 close 时以清单的口径为准，命令行另给 `--scope` 则两者必须一致。两类的原因文字不同（“只通知且提交方未验证的事件，按 #1087 收口”），`show` 能看出来。撤销不分口径，机制相同。
 
@@ -93,3 +95,5 @@ close 追加 batch-close 系统事实，从 draft 迁到 dropped，原因固定�
 ## 开发验证
 
 合成库测试入口为 node scripts/work-item-app-data-closure-test.mjs，包含正常选集、只读 DB/WAL/SHM 字节不变、内容不外露、普通事实拒绝维护、空批幂等、整批撤销冲突和账本守卫；已登记到 CI 与秒级快基线。生产执行不属于这份测试。
+
+评审的非阻断变异里，两条不再单独补测并在此注明理由：`close_seq` 比较（M15）与后面「最后一条日志恰为本次 batch-close」的事实名检查基本等价，去掉前者仍会被后者挡下；`undo` 拒绝 `scope` 参数（M21）只有库函数层面才有意义，CLI 的 undo 本来就不接受 `--scope`。其余存活变异（默认口径的 `receipt_at`、清单口径与原因的一致性、undo-check 的账本就绪）都已在这份测试里补了对应断言。

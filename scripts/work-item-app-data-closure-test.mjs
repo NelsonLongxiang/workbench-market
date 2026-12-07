@@ -36,7 +36,7 @@ function testDryRun() {
     CREATE TABLE workbench_event_log(id INTEGER, event_id TEXT);
     CREATE TABLE work_item_attachments(event_id TEXT);
     CREATE TABLE work_item_requests(event_id TEXT);
-    CREATE TABLE workbench_event_deliveries(event_id TEXT, status TEXT);`;
+    CREATE TABLE workbench_event_deliveries(event_id TEXT, status TEXT, sent_at TEXT DEFAULT '', decision TEXT DEFAULT '');`;
   function fixture(name, sql) {
     const file = join(dir, name + '.db');
     const db = new DatabaseSync(file);
@@ -67,7 +67,8 @@ function testDryRun() {
   run(fixture('missing table', ddl + 'DROP TABLE workbench_event_deliveries;'), 'workbench_event_deliveries');
   run(fixture('missing field', ddl.replace(', rejected TEXT', '')), 'work_item_log.rejected');
   run(fixture('missing submitter field', ddl.replace(', submitter_kind TEXT', '')), 'workbench_events.submitter_kind');
-  run(fixture('missing delivery status', ddl.replace('event_id TEXT, status TEXT);', 'event_id TEXT);')), 'workbench_event_deliveries.status');
+  run(fixture('missing delivery status', ddl.replace('status TEXT, sent_at TEXT', 'sent_at TEXT')), 'workbench_event_deliveries.status');
+  run(fixture('missing delivery sent_at', ddl.replace(', sent_at TEXT DEFAULT \'\', decision TEXT DEFAULT \'\')', ', decision TEXT DEFAULT \'\')')), 'workbench_event_deliveries.sent_at');
   run(fixture('wrong type', ddl.replace('dispatch INTEGER', 'dispatch TEXT')), 'workbench_events.dispatch');
   run(fixture('wrong relation', ddl.replace('CREATE TABLE work_item_requests(event_id TEXT);',
     'CREATE VIEW work_item_requests AS SELECT CAST(NULL AS TEXT) AS event_id;')), 'work_item_requests');
@@ -675,6 +676,84 @@ check('a second-member write failure rolls back the entire close and receipt', (
       assert.throws(() => updateAppDataClosure(idb, 'close', 'compat-log-digest', Date.now(), { manifest: compatManifest }), /批次账本内容不可核验/);
     } finally { idb.close(); }
     assert.equal(run('undo', 'compat-log-digest').changed, compatItems.length);
+  });
+}
+// Follow-up to the #1284 non-author review: pin the four gaps it named plus the two hardening paths.
+{
+  // (M6) Default scope must stay narrow: a bare receipt_at stamp is still activity under notify-only.
+  const stampOnly = edit(conn => seed(conn));
+  edit(conn => conn.prepare("UPDATE work_items SET receipt_at = '2026-01-01 00:00:00' WHERE id = ?").run(stampOnly.id));
+  check('notify-only still skips a draft whose only extra mark is a receipt_at stamp', () => {
+    const out = run('dry-run');
+    assert.equal(out.scope, 'notify-only');
+    assert.ok(!out.sample_ids.includes(stampOnly.id), 'a stamped draft must not be a notify-only candidate');
+    assert.ok((out.skipped_by_reason.activity_metadata ?? 0) >= 1);
+    assert.equal(item(stampOnly.id).state, 'draft');
+  });
+
+  // (M13) undo-check must fail closed when the batch-ledger guard is missing; run it on an isolated copy so the real ledger keeps its triggers.
+  check('undo-check reports ok=false and ledger_ready=false when the ledger guard is missing', () => {
+    const closedBatch = 'ledger-gap';
+    edit(conn => [seed(conn, uvBoth), seed(conn, uvBoth)]);
+    const closedOut = run('close', closedBatch, file, UV);
+    assert.equal(closedOut.changed, 2);
+    assert.equal(run('undo-check', closedBatch).ok, true);
+    const copy = join(fixture, 'ledger-gap.db');
+    checkpointCopy(copy);
+    const copyDb = new DatabaseSync(copy);
+    try { copyDb.exec('DROP TRIGGER work_item_closure_batches_no_delete'); } finally { copyDb.close(); }
+    const out = operate('undo-check', closedBatch, copy);
+    assert.notEqual(out.status, 0, 'a missing ledger guard must not report ok');
+    const body = JSON.parse(out.stdout);
+    assert.equal(body.mode, 'undo-check');
+    assert.equal(body.ledger_ready, false);
+    assert.equal(body.ok, false);
+    assert.equal(run('undo-check', closedBatch).ledger_ready, true);
+    assert.equal(run('undo', closedBatch).changed, closedOut.changed);
+  });
+
+  // (M11) A manifest whose reason does not belong to its scope must be rejected, not trusted.
+  check('a manifest whose reason contradicts its scope is refused before any write', () => {
+    const pending = edit(conn => [seed(conn), seed(conn)]);
+    const snap = join(fixture, 'reason-scope-snapshot.db');
+    checkpointCopy(snap);
+    const goodPath = join(fixture, 'reason-scope-good.json'), badPath = join(fixture, 'reason-scope-bad.json');
+    assert.equal(run('manifest', undefined, snap, ['--out', goodPath, ...UV]).scope, 'notify-unverified');
+    const good = JSON.parse(readFileSync(goodPath, 'utf8'));
+    assert.equal(good.reason, APP_DATA_CLOSE_REASON_UNVERIFIED);
+    writeFileSync(badPath, JSON.stringify({ ...good, reason: APP_DATA_CLOSE_REASON }, null, 2) + '\n', 'utf8');
+    const verify = operate('verify-manifest', undefined, snap, ['--manifest', badPath]);
+    assert.notEqual(verify.status, 0);
+    assert.match(verify.stderr, /口径|不匹配/);
+    const close = operate('close', 'reason-mismatch', file, ['--manifest', badPath]);
+    assert.notEqual(close.status, 0);
+    assert.ok(pending.every(({ id }) => item(id).state === 'draft'));
+    assert.equal(rows('work_item_closure_batches').filter(row => row.batch === 'reason-mismatch').length, 0);
+  });
+
+  // (review note) A repeat without a manifest must not echo a different --scope as if it were this batch's class.
+  check('repeated close with another --scope and no manifest is refused instead of misreported', () => {
+    const closedOut = run('close', 'scope-repeat', file, UV);
+    assert.equal(closedOut.scope, 'notify-unverified');
+    const before = rows('work_item_log').length;
+    const repeated = operate('close', 'scope-repeat', file, []);
+    assert.notEqual(repeated.status, 0);
+    assert.match(repeated.stderr, /另一口径/);
+    assert.equal(rows('work_item_log').length, before);
+    assert.equal(run('show', 'scope-repeat').reason, APP_DATA_CLOSE_REASON_UNVERIFIED);
+    assert.equal(run('undo', 'scope-repeat').changed, closedOut.changed);
+  });
+
+  // (hardening) A dead row that nevertheless recorded a send or a decision must count as live.
+  check('a delivery marked dead but carrying sent_at still counts as live under notify-unverified', () => {
+    const [stale] = edit(conn => [seed(conn, uvBoth)]);
+    edit(conn => conn.prepare("INSERT INTO workbench_event_deliveries(event_id,target_team,target_url,caller_session,status,sent_at) VALUES (?,'synthetic','http://127.0.0.1:1','market/synthetic','dead','2026-01-01 00:00:00')").run(stale.event));
+    const snap = join(fixture, 'stale-dead-snapshot.db');
+    checkpointCopy(snap);
+    const out = run('dry-run', undefined, snap, UV);
+    assert.ok(!out.sample_ids.includes(stale.id), 'a dead row with sent_at is not a never-delivered event');
+    assert.ok((out.skipped_by_reason.live_delivery ?? 0) >= 1);
+    assert.equal(item(stale.id).state, 'draft');
   });
 }
 console.log('work-item-app-data-closure-test: ' + checks + ' PASS');
