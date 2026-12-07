@@ -40,6 +40,13 @@ export function asActive(body: unknown): ActiveDataset[] | null {
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** 两张表的最小宽度：定宽列之和再给「名称」留 180。窄屏下表格横向滚动，不把没定宽的「名称」挤成 0 宽、逐字竖排压到说明上（#1287 走查） */
+export const DATASET_NAME_MIN_WIDTH = 180;
+export const DATASET_TABLE_MIN_WIDTH = {
+  active: 260 + 320 + 100 + 140 + DATASET_NAME_MIN_WIDTH,
+  retired: 260 + 100 + 100 + 120 + 140 + DATASET_NAME_MIN_WIDTH,
+} as const;
+
 /** 说明列只显示第一行；还有没显示出来的行时末尾加省略号（全文在悬停里）。没写说明回空串 */
 export function descriptionFirstLine(text: string): string {
   const [first = '', ...rest] = text.trim().split(/\r?\n/);
