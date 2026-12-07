@@ -56,10 +56,13 @@ access_request { "tools": ["dataset_list@bench:12", "dataset_query@bench:12"], "
 > 写在哪：台的 `description`（`workbench_update { id, description }`，建台时也可直接带上）。**当前平台不会因为说明为空而拒绝建台**（实测：`POST /api/workbenches` 不带 `description` 仍回 201、存空串），但**界面会标黄提示**：缺说明的台（空串、只有空格都算）在市场列表和详情页显示「待补说明：用途 · 数据来源 · 谁维护 · 更新方式」，不阻断任何操作。**新建必填将在 #1287 带过渡期落地**（存量台不追溯）。所以今天这一条是**作业要求 + 一个可见的提醒**。自检：建完台读回来，`description` 里那四件事都在；列表/详情没黄标就说明写进去了。
 
 
-**① 建数据集**（`dataset_define`，要给 `bench` 和 `definition`——下面这一块就是 `definition`）：起名、列出列和类型、定主键。
+**① 建数据集**（`dataset_define`，要给 `bench` 和 `definition`——下面这一块就是 `definition`）：起名、写这张表的说明、列出列和类型、定主键。
+
+每个数据集都带 `description`，一段话写四项：**用途**、**来源**、**口径**、**维护方**（最多 1000 字；写法见 [数据集参考](references/datasets.md) 的「数据集怎么设计」）。第 0 步的台说明讲整个台，这里讲这一张表，两处都要写。
 
 ```json dataset
 { "name": "orders", "title": "订单", "key": ["id"],
+  "description": "用途：周会看各区金额和超期单。来源：业务系统每日导出。口径：一行一张订单，金额含税，超期按约定交期算。维护方：订单席每天更新。",
   "columns": [
     { "name": "id", "type": "integer", "label": "单号" },
     { "name": "day", "type": "date", "label": "日期" },
