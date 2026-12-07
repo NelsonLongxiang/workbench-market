@@ -34,6 +34,7 @@
 | 视图台页面的入口（页面菜单用） | `GET /api/bench-views/<台>/entry`（`<台>` 也可以写卡片编号）：回 `{ bench, version, title, default_view, views:[{key, title}] }`；读不到、不存在、没有视图描述的一律同一个 404 | — |
 | 列出数据集 | `GET /api/bench-views/<台>/datasets` | `dataset_list` |
 | 建、改数据集 | `PUT /api/bench-views/<台>/datasets/<集>`，请求体是定义（不用再写 `name`） | `dataset_define` |
+| 只改数据集说明 | `PUT /api/bench-views/<台>/datasets/<集>/description`，`{ description, base }`（`base` 是你读到的定义版本号，版本变了回 409、不覆盖；列、主键和数据不动；和改定义同一个权限；个人令牌不能用） | — |
 | 写行 | `POST /api/bench-views/<台>/datasets/<集>/rows?op=replace`（或 `upsert`、`append`、`delete`），**请求体就是行的数组**（`delete` 时是主键的数组） | `dataset_replace` 等四个 |
 | 查询 | `POST /api/bench-views/<台>/query`，`{ query, params }` | `dataset_query` |
 | 列出快照 | `GET /api/bench-views/<台>/datasets/<集>/snapshots` | `dataset_snapshots` |
