@@ -850,7 +850,7 @@
       {
         "action": "bench-store.dataset-drop",
         "global": "decide",
-        "scoped": "decide"
+        "scoped": null
       },
       {
         "action": "bench-store.dataset-lifecycle-precheck",
