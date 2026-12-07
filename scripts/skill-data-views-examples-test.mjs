@@ -80,13 +80,22 @@ try {
     const noSha = await tryIt(() => s.append(E, [row('E10', { kind: 'original', origin: null, sha256: null })], ctx()));
     ok('谱系：原件可以不写 origin、不写摘要', !noSha.error && noSha.value.inserted === 1, noSha.error ?? noSha.value);
     await reject('原件没有摘要时副本无从比对', () => s.append(E, [row('X10', { kind: 'copy', origin: 'E10', sha256: SHA_A })], ctx()), 'X10');
-    await reject('摘要不是 64 位十六进制', () => s.append(E, [row('X9', { kind: 'copy', sha256: 'zz' })], ctx()), 'X9');
+    // 用原件来测格式：原件没有比对的对象，只有格式检查能拒它（用副本时，没有格式检查也会因和原件对不上而被拒，钉不住格式规则）
+    await reject('原件的摘要不是 64 位十六进制', () => s.append(E, [row('X9', { kind: 'original', origin: null, sha256: 'zz' })], ctx()), 'X9');
     ok('谱系：被拒的写入一行都没落（整批拒收）', (await count()) === before + 2, [before, await count()]);
     await reject('删掉还有派生或副本指向的原件', () => s.deleteRows(E, [{ id: 'E1' }], ctx()), 'E1');
     const delCopy = await tryIt(() => s.deleteRows(E, [{ id: 'E3' }], ctx()));
     ok('谱系：只删副本（没人指向它）可以', !delCopy.error && delCopy.value.deleted === 1, delCopy.error ?? delCopy.value);
     const twice = await tryIt(() => s.defineDataset({ name: 'lineage_dup', columns: [{ name: 'id', type: 'text' }, { name: 'a', type: 'text', lineage: 'kind' }, { name: 'b', type: 'text', lineage: 'kind' }, { name: 'o', type: 'text', lineage: 'origin' }], key: ['id'] }, ctx()));
     ok('谱系：同一个角色在一个数据集里声明两列被拒（文字里写了每个角色最多一列）', twice.error?.code === 'invalid', twice.error ?? twice.value);
+    // 文字里写的三条定义期规则：单列主键、kind 要有 origin、sha256 要有 kind——定义时就拒，不留到写入时
+    const idCol = { name: 'id', type: 'text' };
+    const multiKey = await tryIt(() => s.defineDataset({ name: 'lineage_mk', columns: [idCol, { name: 'v', type: 'text' }, { name: 'k', type: 'text', lineage: 'kind' }, { name: 'o', type: 'text', lineage: 'origin' }], key: ['id', 'v'] }, ctx()));
+    ok('谱系：声明了谱系的数据集用复合主键被拒（文字里写了只能单列主键）', multiKey.error?.code === 'invalid' && /单列主键/.test(multiKey.error.message), multiKey.error ?? multiKey.value);
+    const kindNoOrigin = await tryIt(() => s.defineDataset({ name: 'lineage_ko', columns: [idCol, { name: 'k', type: 'text', lineage: 'kind' }], key: ['id'] }, ctx()));
+    ok('谱系：只声明 kind 不声明 origin 被拒', kindNoOrigin.error?.code === 'invalid' && /origin/.test(kindNoOrigin.error.message), kindNoOrigin.error ?? kindNoOrigin.value);
+    const shaNoKind = await tryIt(() => s.defineDataset({ name: 'lineage_sk', columns: [idCol, { name: 'o', type: 'text', lineage: 'origin' }, { name: 'h', type: 'text', lineage: 'sha256' }], key: ['id'] }, ctx()));
+    ok('谱系：只声明 sha256 不声明 kind 被拒', shaNoKind.error?.code === 'invalid' && /kind/.test(shaNoKind.error.message), shaNoKind.error ?? shaNoKind.value);
   }
   const sk = readFileSync(join(DIR, 'SKILL.md'), 'utf8');
   ok('技能里写了入口开之前怎么先验：脚本名和七种标记', sk.includes('scripts/skill-data-views-examples-test.mjs') && ['json dataset', 'json rows:', 'json upsert:', 'json append:', 'json delete:', 'json query', 'json view-doc'].every((m) => sk.includes('`' + m)));
