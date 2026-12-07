@@ -1,6 +1,8 @@
 import type express from 'express';
 import type { HttpService } from '../http.ts';
 import { svc } from '../context.ts';
+import { HttpError } from '../errors.ts';
+import { recordOwnerPersonalTokenIssuance, type IssuanceScopeObserver } from '../issuance-read-scope.ts';
 import { addressesPublicMarketHttps, browserMarked, forwarded, originIsThisSurface, rawLoopback, surfaceOf } from '../surfaces.ts';
 import { trustedPeer } from '../login-gate.ts';
 import { requestPerson } from '../request-person.ts';
@@ -64,27 +66,135 @@ export function personalTokenAdmission(isVaultHost: (req: express.Request) => bo
   };
 }
 
-export function registerPersonalTokenRoutes(app: HttpService, isVaultHost: (req: express.Request) => boolean): void {
-  const guard = (fn: (req: express.Request, res: express.Response, principal: string) => unknown): express.RequestHandler =>
+export interface PersonalTokenRouteOptions {
+  /** 可选内部观测钩子（#266 D1b 只读归属记录；不改变权限或外部响应） */
+  onIssuanceScope?: IssuanceScopeObserver;
+}
+
+export function registerPersonalTokenRoutes(
+  app: HttpService,
+  isVaultHost: (req: express.Request) => boolean,
+  options?: PersonalTokenRouteOptions,
+): void {
+  const observe = options?.onIssuanceScope;
+  type MutatingAction = 'personal-token.issue' | 'personal-token.revoke' | null;
+  const guard = (
+    mutating: MutatingAction,
+    route: string,
+    fn: (req: express.Request, res: express.Response, principal: string) => unknown,
+  ): express.RequestHandler =>
     (req, res, next) => { void (async () => {
       res.set('Cache-Control', 'private, no-store').vary('Cookie');
+      const emit = (
+        verifiedPrincipal: string | null,
+        allowed: boolean,
+        outcome: 'allow' | 'deny' | 'error',
+        reason: string | null,
+        statusCode: number,
+        tokenId?: string | null,
+      ) => {
+        if (!mutating) return;
+        recordOwnerPersonalTokenIssuance({
+          action: mutating,
+          route,
+          verifiedPrincipal,
+          requestedScopes: req.body?.scopes,
+          requestedBenches: req.body?.benches,
+          tokenId: tokenId ?? (mutating === 'personal-token.revoke' ? String(req.params.id ?? '') : null),
+          allowed,
+          outcome,
+          reason,
+          statusCode,
+        }, observe);
+      };
       const validSurface = surfaceOf(req) === 'market' && !isVaultHost(req);
       const sameOrigin = req.headers['sec-fetch-site'] !== 'cross-site' && (req.headers.origin ? originIsThisSurface(req, true)
         : req.method === 'GET' || req.method === 'HEAD' || (rawLoopback(req) && req.headers['sec-fetch-site'] === 'same-origin'));
       if (!validSurface || !sameOrigin || req.headers.authorization !== undefined || req.headers['x-admin-token'] !== undefined) {
+        emit(null, false, 'deny', 'owner-session-required', 403);
         return res.status(403).json({ error: 'personal_token_owner_session_required', message: '请在市场同源页面用属主账号登录后操作。' });
       }
-      const { principal } = await requestPerson(req);
-      if (!principal) return res.status(401).json({ error: 'personal_token_login_required', message: '请先登录属主账号。' });
-      if (!tokenTransport(req)) return res.status(403).json({ error: 'personal_token_surface_denied', message: '请从市场的正式地址打开个人令牌设置。' });
-      if (!svc<GrantService>('grants').isOwner(principal)) return res.status(403).json({ error: 'personal_token_owner_required', message: '只有属主能管理个人令牌。' });
+      let principal: string | null;
+      try {
+        ({ principal } = await requestPerson(req));
+      } catch (err) {
+        const status = err instanceof HttpError ? err.status : 500;
+        emit(null, false, 'error', 'identity-error', status);
+        throw err;
+      }
+      if (!principal) {
+        emit(null, false, 'deny', 'login-required', 401);
+        return res.status(401).json({ error: 'personal_token_login_required', message: '请先登录属主账号。' });
+      }
+      if (!tokenTransport(req)) {
+        emit(principal, false, 'deny', 'surface-denied', 403);
+        return res.status(403).json({ error: 'personal_token_surface_denied', message: '请从市场的正式地址打开个人令牌设置。' });
+      }
+      if (!svc<GrantService>('grants').isOwner(principal)) {
+        emit(principal, false, 'deny', 'owner-required', 403);
+        return res.status(403).json({ error: 'personal_token_owner_required', message: '只有属主能管理个人令牌。' });
+      }
       return fn(req, res, principal);
     })().catch(next); };
-  app.get('/api/owner/personal-tokens', { action: 'auth.personal-token-list', kind: 'read', statusNotVerdict: '只认属主本人登录' }, guard((_req, res, principal) => res.json({ personal_tokens: listPersonalTokens(principal), available_scopes: PERSONAL_TOKEN_SCOPES, available_delegates: PERSONAL_TOKEN_DELEGATES, limits: PERSONAL_TOKEN_LIMITS })));
-  app.post('/api/owner/personal-tokens', { action: 'auth.personal-token-issue', kind: 'decide', statusNotVerdict: '只认同源属主本人登录' }, guard((req, res, principal) => res.status(201).json(issuePersonalToken(principal, req.body))));
-  app.delete('/api/owner/personal-tokens/:id', { action: 'auth.personal-token-revoke', kind: 'decide', statusNotVerdict: '只认同源属主本人登录' }, guard((req, res, principal) => {
+  app.get('/api/owner/personal-tokens', { action: 'auth.personal-token-list', kind: 'read', statusNotVerdict: '只认属主本人登录' }, guard(null, 'GET /api/owner/personal-tokens', (_req, res, principal) => res.json({ personal_tokens: listPersonalTokens(principal), available_scopes: PERSONAL_TOKEN_SCOPES, available_delegates: PERSONAL_TOKEN_DELEGATES, limits: PERSONAL_TOKEN_LIMITS })));
+  app.post('/api/owner/personal-tokens', { action: 'auth.personal-token-issue', kind: 'decide', statusNotVerdict: '只认同源属主本人登录' }, guard('personal-token.issue', 'POST /api/owner/personal-tokens', (req, res, principal) => {
+    try {
+      const issued = issuePersonalToken(principal, req.body);
+      recordOwnerPersonalTokenIssuance({
+        action: 'personal-token.issue',
+        route: 'POST /api/owner/personal-tokens',
+        verifiedPrincipal: principal,
+        requestedScopes: req.body?.scopes,
+        requestedBenches: req.body?.benches,
+        tokenId: issued.personal_token.id,
+        allowed: true,
+        outcome: 'allow',
+        reason: null,
+        statusCode: 201,
+      }, observe);
+      return res.status(201).json(issued);
+    } catch (err) {
+      const status = err instanceof HttpError ? err.status : 500;
+      const reason = err instanceof HttpError ? String(err.extra?.error ?? `http-${status}`) : 'internal-error';
+      recordOwnerPersonalTokenIssuance({
+        action: 'personal-token.issue',
+        route: 'POST /api/owner/personal-tokens',
+        verifiedPrincipal: principal,
+        requestedScopes: req.body?.scopes,
+        requestedBenches: req.body?.benches,
+        allowed: false,
+        outcome: status >= 500 ? 'error' : 'deny',
+        reason,
+        statusCode: status,
+      }, observe);
+      throw err;
+    }
+  }));
+  app.delete('/api/owner/personal-tokens/:id', { action: 'auth.personal-token-revoke', kind: 'decide', statusNotVerdict: '只认同源属主本人登录' }, guard('personal-token.revoke', 'DELETE /api/owner/personal-tokens/:id', (req, res, principal) => {
     const id = String(req.params.id ?? '');
-    if (!/^[0-9a-f-]{36}$/.test(id) || !revokePersonalToken(principal, id)) return res.status(404).json({ error: 'personal_token_missing', message: '找不到此令牌。' });
+    if (!/^[0-9a-f-]{36}$/.test(id) || !revokePersonalToken(principal, id)) {
+      recordOwnerPersonalTokenIssuance({
+        action: 'personal-token.revoke',
+        route: 'DELETE /api/owner/personal-tokens/:id',
+        verifiedPrincipal: principal,
+        tokenId: id,
+        allowed: false,
+        outcome: 'deny',
+        reason: 'token-missing',
+        statusCode: 404,
+      }, observe);
+      return res.status(404).json({ error: 'personal_token_missing', message: '找不到此令牌。' });
+    }
+    recordOwnerPersonalTokenIssuance({
+      action: 'personal-token.revoke',
+      route: 'DELETE /api/owner/personal-tokens/:id',
+      verifiedPrincipal: principal,
+      tokenId: id,
+      allowed: true,
+      outcome: 'allow',
+      reason: null,
+      statusCode: 204,
+    }, observe);
     res.status(204).end();
   }));
 }

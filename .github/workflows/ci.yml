@@ -470,6 +470,8 @@ jobs:
         run: node --disable-warning=ExperimentalWarning scripts/app-html-unit.mjs
       - name: 自产台读面只读内部 actor-scope 适配层单测（#266 D1：分离主体证据、请求目标与既有守卫裁决·保持检查顺序/结果/错误传播/warn 计数与既有等价·拒绝或对象未确认不关联实例·归属记录不授权）
         run: node --disable-warning=ExperimentalWarning scripts/app-data-read-scope-unit.mjs
+      - name: 发行面只读内部归属层单测（#266 D1b：个人令牌/席位换票/MCP 下载票三条入口分离主体证据、目标与既有裁决·全量 attributionOnly 冻结·零凭据与路径泄露·计数可见·行为等价）
+        run: node --disable-warning=ExperimentalWarning scripts/issuance-read-scope-unit.mjs
       - name: 表结构探查函数（数据库规划第 0 步：迁移里查表、列、索引在不在只经 db.ts 的几个函数；名字不是小写标识符一律抛错不碰库；列名与直接查表结构逐个相同）
         run: node --disable-warning=ExperimentalWarning scripts/db-schema-probe-test.mjs
       - name: 多个进程同时打开主库（启动迁移不互相撞·视图在事务里比定义、一样就跳过、变了照样更新·旧库缺列补回来和新建的一样·补列和补列加回填只做一次·去掉事务里的再核一次必红·每个子进程有超时不挂住）

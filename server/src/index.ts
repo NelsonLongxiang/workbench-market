@@ -65,6 +65,7 @@ import { registerBindingRoutes } from './routes/bindings.ts';
 import { registerA2aPeerRoutes } from './routes/a2a-peers.ts';
 import { registerA2aDirectRoutes } from './routes/a2a-direct.ts';
 import { registerSeatTokenRoutes } from './routes/seat-token.ts';
+import { recordMcpDownloadTicketIssuance } from './issuance-read-scope.ts';
 import { seatTokenSession } from './services/seat-tokens.ts';
 import { registerA2aOutboundRoutes } from './routes/a2a-outbound.ts';
 import { registerExportImportRoutes } from './routes/export-import.ts';
@@ -2290,17 +2291,34 @@ function downloadTicketOwner(subject: string): { sessionId: number | null; sessi
  * 并把台、文件的当前样子（编号、建台时刻、大小、sha256、落盘位置）绑进票。
  */
 async function issueDownloadTicket(a: AppRow, args: any, subject: string, origin: string): Promise<Record<string, unknown>> {
-  const owner = downloadTicketOwner(subject);
+  let owner: { sessionId: number | null; session: string | null };
+  try {
+    owner = downloadTicketOwner(subject);
+  } catch (err) {
+    const status = err instanceof HttpError ? err.status : 500;
+    recordMcpDownloadTicketIssuance({ action: 'download-ticket.issue', appSlug: a.slug, allowed: false, outcome: status >= 500 ? 'error' : 'deny', reason: 'invalid-owner', statusCode: status });
+    throw err;
+  }
   const fileId = Number(args?.ticket_for_id);
-  if (!Number.isSafeInteger(fileId) || fileId <= 0) throw new HttpError(400, 'ticket_for_id 是文件 id（正整数，来自 app_files_list 的 items[].id）');
+  if (!Number.isSafeInteger(fileId) || fileId <= 0) {
+    recordMcpDownloadTicketIssuance({ action: 'download-ticket.issue', owner, appSlug: a.slug, app: a, allowed: false, outcome: 'deny', reason: 'invalid-file-id', statusCode: 400 });
+    throw new HttpError(400, 'ticket_for_id 是文件 id（正整数，来自 app_files_list 的 items[].id）');
+  }
   const maxUses = args?.max_uses === undefined || args.max_uses === null || args.max_uses === '' ? DOWNLOAD_TICKET_USES_DEFAULT : Number(args.max_uses);
-  if (!Number.isSafeInteger(maxUses) || maxUses < 1 || maxUses > DOWNLOAD_TICKET_USES_MAX) throw new HttpError(400, `max_uses 是 1 到 ${DOWNLOAD_TICKET_USES_MAX} 的整数（默认 ${DOWNLOAD_TICKET_USES_DEFAULT}）`);
+  if (!Number.isSafeInteger(maxUses) || maxUses < 1 || maxUses > DOWNLOAD_TICKET_USES_MAX) {
+    recordMcpDownloadTicketIssuance({ action: 'download-ticket.issue', owner, appSlug: a.slug, app: a, fileId, allowed: false, outcome: 'deny', reason: 'invalid-max-uses', statusCode: 400 });
+    throw new HttpError(400, `max_uses 是 1 到 ${DOWNLOAD_TICKET_USES_MAX} 的整数（默认 ${DOWNLOAD_TICKET_USES_DEFAULT}）`);
+  }
   // 别的台的文件、不存在的、已删的：同一句 404，不说是哪一种
   const f = await svc<AppDataService>('appData').fileById(fileId, a.slug);
   const abs = f ? join(dataDir, f.storage_path) : '';
-  if (!f || !existsSync(abs) || statSync(abs).size !== f.size) throw new HttpError(404, `file not found: ${fileId}`);
+  if (!f || !existsSync(abs) || statSync(abs).size !== f.size) {
+    recordMcpDownloadTicketIssuance({ action: 'download-ticket.issue', owner, appSlug: a.slug, app: a, fileId, allowed: false, outcome: 'deny', reason: 'file-not-found', statusCode: 404 });
+    throw new HttpError(404, `file not found: ${fileId}`);
+  }
   const sha256 = String(f.sha256 || '') || await fileSha256(abs);
   const { token, ref, expiresAt } = downloadTickets.issue({ ...owner, slug: a.slug, appId: a.id, appCreatedAt: a.created_at, fileId: f.id, size: f.size, sha256, storagePath: String(f.storage_path), maxUses });
+  recordMcpDownloadTicketIssuance({ action: 'download-ticket.issue', owner, appSlug: a.slug, app: a, fileId: f.id, ticketRef: ref, allowed: true, outcome: 'allow', reason: null, statusCode: 200 });
   const path = `/api/mcp-rest/downloads/${token}`;
   const url = `${origin.replace(/\/+$/, '')}${path}`;
   return {
@@ -2318,10 +2336,19 @@ async function issueDownloadTicket(a: AppRow, args: any, subject: string, origin
   };
 }
 /** 撤票：只有发票的会话能撤，别人的、不存在的、已用完的都是 revoked:false（不说是哪一种） */
-function revokeDownloadTicket(args: any, subject: string): Record<string, unknown> {
-  const owner = downloadTicketOwner(subject);
+function revokeDownloadTicket(a: AppRow, args: any, subject: string): Record<string, unknown> {
+  let owner: { sessionId: number | null; session: string | null };
+  try {
+    owner = downloadTicketOwner(subject);
+  } catch (err) {
+    const status = err instanceof HttpError ? err.status : 500;
+    recordMcpDownloadTicketIssuance({ action: 'download-ticket.revoke', appSlug: a.slug, allowed: false, outcome: status >= 500 ? 'error' : 'deny', reason: 'invalid-owner', statusCode: status });
+    throw err;
+  }
   const ref = typeof args?.revoke_ticket === 'string' ? args.revoke_ticket.trim() : '';
-  return { ticket_ref: ref.slice(0, 16), revoked: downloadTickets.revoke(ref, owner.sessionId, owner.session) };
+  const revoked = downloadTickets.revoke(ref, owner.sessionId, owner.session);
+  recordMcpDownloadTicketIssuance({ action: 'download-ticket.revoke', owner, appSlug: a.slug, app: a, ticketRef: ref.slice(0, 16) || null, allowed: revoked, outcome: revoked ? 'allow' : 'deny', reason: revoked ? null : 'ticket-not-revoked', statusCode: 200 });
+  return { ticket_ref: ref.slice(0, 16), revoked };
 }
 type DownloadOpen = { ok: true; sess: McpSess | null; abs: string; file: { name: string; mime: string; size: number } } | { ok: false; sess: McpSess | null; why: string };
 /** 用票时再问一次：发票的会话还在不在（同一个编号、没被吊销）、对这个台的 app_files_list 授权还在不在、台和文件还是不是发票时的那一个 */
@@ -3386,7 +3413,7 @@ async function callTool(name: string, args: any, subject = 'anonymous', origin =
         if (asksTicket && asksRevoke) throw new HttpError(400, 'ticket_for_id 和 revoke_ticket 一次只能给一个');
         if (args?.limit !== undefined || args?.before_id !== undefined) throw new HttpError(400, '申请或撤销下载票时不翻页：不要带 limit / before_id');
         if (asksRevoke && args?.max_uses !== undefined) throw new HttpError(400, 'max_uses 只在申请下载票时用');
-        return asksTicket ? await issueDownloadTicket(a, args, subject, origin) : revokeDownloadTicket(args, subject);
+        return asksTicket ? await issueDownloadTicket(a, args, subject, origin) : revokeDownloadTicket(a, args, subject);
       }
       if (args?.max_uses !== undefined) throw new HttpError(400, 'max_uses 只在申请下载票（ticket_for_id）时用');
       const limit = pageLimit(args?.limit);
