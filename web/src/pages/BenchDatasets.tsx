@@ -1,18 +1,20 @@
 /** 数据集退役与恢复页（/bench-datasets/<台标识>，#1015 首版）：在用的数据集可以退役，已退役的可以恢复。
  *  每次都先预检：有阻断就列出在哪、怎么解，不给确认；没有阻断时服务端发 5 分钟、只能用一次的确认凭据，
  *  确认时要一字不差复述数据集名、写理由。谁能做由服务端判（GET retired-datasets 的门；预检、退役、恢复各自再判），页面只照应答显示。
- *  确认没收到应答时不自动重发（凭据可能已用掉），先刷新清单让人核对。 */
+ *  确认没收到应答时不自动重发（凭据可能已用掉），先刷新清单让人核对。
+ *  「编辑说明」（#1287）只改说明、带上看到的定义版本；版本变了不覆盖，让人刷新后再改。 */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Alert, App, Button, Descriptions, Empty, Input, Modal, Skeleton, Table, Tag, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Descriptions, Empty, Input, Modal, Skeleton, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import type { TextAreaRef } from 'antd/es/input/TextArea';
 import WmPage from '../components/WmPage';
-import { datasetLifecyclePost, getBenchDatasets, getDatasetOperationReceipt, getRetiredDatasets } from '../api';
+import { datasetLifecyclePost, getBenchDatasets, getDatasetOperationReceipt, getRetiredDatasets, putDatasetDescription } from '../api';
 import {
-  ACTION_TEXT, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
+  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, insertHint, lifecycleError, mayDescribe, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
   type ActiveDataset, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset, type SubmittedOperation,
 } from '../dataset-lifecycle-view';
 
-type Lists = { active: ActiveDataset[]; retired: RetiredDataset[] };
+type Lists = { active: ActiveDataset[]; retired: RetiredDataset[]; canDescribe: boolean };
 type Load = { phase: 'loading' } | { phase: 'ok'; data: Lists } | { phase: 'error'; text: string };
 type Target = { action: LifecycleAction; name: string; title: string };
 type ReceiptLoad = { phase: 'idle' } | { phase: 'loading' } | { phase: 'ok'; receipt: OperationReceipt } | { phase: 'error'; text: string };
@@ -111,10 +113,56 @@ function LifecycleDialog({ bench, target, onClose, onChanged, onSubmitted }: { b
   );
 }
 
+function DescribeDialog({ bench, dataset, onClose, onChanged }: { bench: string; dataset: ActiveDataset; onClose: () => void; onChanged: () => Promise<void> }) {
+  const { message } = App.useApp();
+  const [text, setText] = useState(dataset.description);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<{ text: string; stale: boolean } | null>(null);
+  const area = useRef<TextAreaRef>(null);
+  const problem = descriptionProblem(text);
+  const addHint = (hint: string) => {
+    const el = area.current?.resizableTextArea?.textArea;
+    const next = insertHint(text, el?.selectionStart ?? text.length, el?.selectionEnd ?? text.length, hint);
+    setText(next.text); setFailed(null);
+    window.setTimeout(() => { el?.focus(); el?.setSelectionRange(next.cursor, next.cursor); }, 0);
+  };
+  const save = async () => {
+    if (busy || problem) return;
+    if (text.trim() === dataset.description) return onClose();
+    setBusy(true); setFailed(null);
+    const r = await putDatasetDescription(bench, dataset.name, { description: text.trim(), base: dataset.version });
+    setBusy(false);
+    if (r.status !== 200) return setFailed(describeError(r.status, r.body));
+    onClose();
+    void message.success('说明已保存');
+    await onChanged();
+  };
+  const refresh = async () => { onClose(); await onChanged(); };
+  return (
+    <Modal open title={`数据集「${dataset.title || dataset.name}」的说明`} onCancel={busy ? undefined : onClose} maskClosable={false} width={640} destroyOnHidden data-testid="describe-dialog"
+      footer={[
+        <Button key="cancel" onClick={onClose} disabled={busy}>取消</Button>,
+        ...(failed?.stale ? [<Button key="refresh" type="primary" onClick={() => void refresh()} data-testid="describe-refresh">刷新</Button>]
+          : [<Button key="ok" type="primary" loading={busy} disabled={!!problem} onClick={() => void save()} data-testid="describe-save">保存</Button>]),
+      ]}>
+      <div className="wm-ds-confirm">
+        <div className="wm-ds-hints">{DESCRIPTION_HINTS.map((h) => <Button key={h} type="link" size="small" disabled={busy} onClick={() => addHint(h)} data-testid="describe-hint">{h}</Button>)}</div>
+        <div className="wm-ds-counted"><Input.TextArea ref={area} value={text} onChange={(e) => { setText(e.target.value); setFailed((f) => (f?.stale ? f : null)); }} aria-label="数据集说明" disabled={busy}
+          count={{ show: true, max: DESCRIPTION_MAX, strategy: (v) => v.trim().length }} autoSize={{ minRows: 5, maxRows: 12 }} data-testid="describe-text" /></div>
+        <Typography.Text type="secondary">从别的台复制来的数据，请写明来源台和复制时间，并注明是一次性快照还是跟随更新。</Typography.Text>
+        {!text.trim() && dataset.description ? <Typography.Text type="warning" data-testid="describe-clearing">保存后这个数据集将显示为待补说明</Typography.Text> : null}
+        {problem ? <Typography.Text type="danger" data-testid="describe-problem">{problem}</Typography.Text> : null}
+        {failed ? <Alert type="error" showIcon message={failed.text} data-testid="describe-error" /> : null}
+      </div>
+    </Modal>
+  );
+}
+
 export default function BenchDatasets() {
   const { bench = '' } = useParams();
   const [s, setS] = useState<Load>({ phase: 'loading' });
   const [target, setTarget] = useState<Target | null>(null);
+  const [editing, setEditing] = useState<ActiveDataset | null>(null);
   const [lastOp, setLastOp] = useState<SubmittedOperation | null>(null);
   const [opInput, setOpInput] = useState('');
   const [receiptState, setReceiptState] = useState<ReceiptLoad>({ phase: 'idle' });
@@ -127,13 +175,14 @@ export default function BenchDatasets() {
     const a = active.status === 200 ? asActive(active.body) : null, r = asRetired(retired.body);
     if (!r) return setS({ phase: 'error', text: '读到的内容不完整，稍后再试' });
     if (!a) return setS({ phase: 'error', text: active.status === 200 ? '读到的内容不完整，稍后再试' : lifecycleError(active.status, active.body) });
-    setS({ phase: 'ok', data: { active: a, retired: r } });
+    setS({ phase: 'ok', data: { active: a, retired: r, canDescribe: mayDescribe(retired.body) } });
   }, [bench]);
   useEffect(() => {
     const guard = receiptGuard.current;
     guard.cancel();
     const saved = readLastOperation(bench, typeof window !== 'undefined' ? window.sessionStorage : null);
     setS({ phase: 'loading' });
+    setEditing(null);
     setLastOp(saved);
     setOpInput(saved?.operationId ?? '');
     setReceiptState({ phase: 'idle' });
@@ -171,7 +220,7 @@ export default function BenchDatasets() {
   const header = { title: TITLE, detail: bench, wide: true as const };
   if (s.phase === 'loading') return <WmPage {...header}><Skeleton active /></WmPage>;
   if (s.phase === 'error') return <WmPage {...header}><Alert type="error" showIcon message={s.text} data-testid="datasets-error" /></WmPage>;
-  const { active, retired } = s.data;
+  const { active, retired, canDescribe } = s.data;
   const open = (action: LifecycleAction, d: { name: string; title: string }) => setTarget({ action, name: d.name, title: d.title });
   const opProblem = operationIdProblem(opInput);
   const receiptLoading = receiptState.phase === 'loading';
@@ -192,14 +241,17 @@ export default function BenchDatasets() {
       ) : null}
       <section className="wm-ds-section" data-testid="datasets-active">
         <Typography.Title level={5}>在用的数据集 <span className="wm-ds-n">{active.length}</span></Typography.Title>
-        <Table rowKey="name" size="middle" pagination={false} dataSource={active} scroll={{ x: DATASET_TABLE_MIN_WIDTH.active }} locale={{ emptyText: <Empty description="这个台没有在用的数据集" /> }} columns={[
+        <Table rowKey="name" size="middle" pagination={false} dataSource={active} scroll={{ x: canDescribe ? DATASET_TABLE_MIN_WIDTH.activeDescribe : DATASET_TABLE_MIN_WIDTH.active }} locale={{ emptyText: <Empty description="这个台没有在用的数据集" /> }} columns={[
           { title: '数据集', dataIndex: 'name', width: 260, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
           { title: '名称', dataIndex: 'title', render: (v: string) => v || '—' },
           { title: '说明', dataIndex: 'description', width: 320, ellipsis: { showTitle: false }, render: (v: string, d: ActiveDataset) => v
             ? <Tooltip title={<span className="wm-ds-desc-full">{v}</span>}><span tabIndex={0} data-testid="dataset-desc" data-name={d.name}>{descriptionFirstLine(v)}</span></Tooltip>
             : <Tag color="warning" data-testid="dataset-desc-missing" data-name={d.name}>待补说明</Tag> },
           { title: '列数', dataIndex: 'columns', width: 100, align: 'right' as const },
-          { title: '', key: 'op', width: 140, align: 'right' as const, render: (_: unknown, d: ActiveDataset) => <Button size="small" danger onClick={() => open('retire', d)} data-testid="dataset-retire" data-name={d.name}>退役…</Button> },
+          { title: '', key: 'op', width: canDescribe ? 200 : 140, align: 'right' as const, render: (_: unknown, d: ActiveDataset) => <Space>
+            {canDescribe && d.version >= 1 ? <Button size="small" onClick={() => setEditing(d)} data-testid="dataset-describe" data-name={d.name}>编辑说明</Button> : null}
+            <Button size="small" danger onClick={() => open('retire', d)} data-testid="dataset-retire" data-name={d.name}>退役…</Button>
+          </Space> },
         ]} />
       </section>
       <section className="wm-ds-section" data-testid="datasets-retired">
@@ -235,6 +287,7 @@ export default function BenchDatasets() {
           ]} />
         ) : null}
       </section>
+      {editing ? <DescribeDialog key={`${editing.name}:${editing.version}`} bench={bench} dataset={editing} onClose={() => setEditing(null)} onChanged={load} /> : null}
       {target ? <LifecycleDialog key={`${target.action}:${target.name}`} bench={bench} target={target} onClose={() => setTarget(null)} onChanged={load} onSubmitted={onSubmitted} /> : null}
     </WmPage>
   );

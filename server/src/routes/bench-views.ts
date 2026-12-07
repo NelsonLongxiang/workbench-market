@@ -281,6 +281,9 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   app.get('/api/bench-views/:bench/datasets', { action: 'bench-store.dataset-list', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.dataset-list', async (_req, _res, s) => ({ datasets: await s.datasets() })));
   app.put('/api/bench-views/:bench/datasets/:name', { action: 'bench-store.dataset-define', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.dataset-define',
     (req, _res, s, actor) => s.defineDataset({ ...(req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}), name: req.params.name }, ctxOf(req, actor, req.query.note))));
+  // 只改说明（#1287）：同一个定义权限；请求体 { description, base }，base 对不上 409
+  app.put('/api/bench-views/:bench/datasets/:name/description', { action: 'bench-store.dataset-define', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.dataset-define',
+    (req, _res, s, actor) => s.describeDataset(req.params.name, req.body, ctxOf(req, actor, req.query.note))));
   // 行的写入：请求体是行的数组（JSON 文本），原样递给工作线程解析。op=replace / upsert / append / delete（delete 时给的是主键的数组）
   app.post('/api/bench-views/:bench/datasets/:name/rows', { action: 'bench-store.rows-write', kind: 'write', statusNotVerdict: NOT_VERDICT },
     // 请求体最后才收：开关、认人、判定、台的登记、op 都过了才读。没过的请求一个字节都不进内存
@@ -440,11 +443,11 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   const LIFECYCLE_NAME_RE = /^[a-z][a-z0-9_]{0,47}$/;
   const LIFECYCLE_OP_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
   const lifecycleDigest = (c: unknown): string => createHash('sha256').update(JSON.stringify(c)).digest('hex');
-  const lifecycleActor = async (req: express.Request, res: express.Response, action: string): Promise<{ id: string } | null> => {
+  const lifecycleActor = async (req: express.Request, res: express.Response, action: string): Promise<{ id: string; judged: JudgedActor } | null> => {
     const actor = await who(req, res);
     if (!actor) return null;
     if (actor.type !== 'principal' || !mayUseLifecycle(actor, action)) return forbid(res);
-    return { id: actor.id };
+    return { id: actor.id, judged: actor };
   };
   const lifecyclePrecheck = (lifecycle: 'retire' | 'restore') => wrap(async (req, res) => {
     if (!deps.on) return res.status(404).json({ error: 'bench_views_off' });
@@ -495,7 +498,8 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     if (!who1) return;
     const bench = getBench(req.params.bench);
     if (!bench) return res.status(404).json({ error: 'bench_not_found' });
-    try { return res.json({ bench: bench.slug, datasets: await (await benchStore(bench.slug)).retiredDatasets() }); } catch (err) { fail(res, err); }
+    // can.describe：页面出不出「编辑说明」，和 PUT …/description 是同一个判法
+    try { return res.json({ bench: bench.slug, can: { describe: may(who1.judged, 'bench-store.dataset-define', bench) }, datasets: await (await benchStore(bench.slug)).retiredDatasets() }); } catch (err) { fail(res, err); }
   }));
   // #1015 应答丢失兜底：按操作号只读查 bs_dataset_operations 历史回执；与 retire/restore 同级鉴权，不烧确认票、不改 POST 一票一次 409 契约
   app.get('/api/bench-views/:bench/dataset-operations/:operationId', { action: 'bench-store.dataset-lifecycle-precheck', kind: 'decide', statusNotVerdict: NOT_VERDICT }, wrap(async (req, res) => {

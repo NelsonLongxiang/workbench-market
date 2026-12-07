@@ -11,6 +11,7 @@
  *   八、预检的阻断：现行报告绑定引用、读不出的报告槽、公共区数据集；未用票过多回 429
  *   九、确认票模块：到期、只用一次、绑定、每账号上限
  *   十、删台与按台授权（#452 G2）：删台被拒（本机不带确认、远端只带口令）时授权原样；删成功才剔，只剔这张台（不按号前缀）；剔除失败不影响删台
+ *   十一、只改说明（#1287）：身份对抗、写法不对、版本对不上不覆盖、只动说明；执行顺序排在八之前（八的夹具会挡住退役）
  */
 import { createServer } from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
@@ -244,6 +245,75 @@ try {
   const rbReset = await srv.call('POST', `${B}/view/rollback`, { ...mgr, body: { to: vWithUsed, base: vWithOld, note: '切回新版继续后续测试' } });
   check(cRes7.status === 200 && rbAllowed.status === 200 && rbAllowed.json?.active_version === vWithOld && rbReset.status === 200 && rbReset.json?.active_version === vWithUsed,
     '（对照）恢复 old_orders 后回滚到该旧版视图放行', { restore: cRes7.status, rbAllowed: rbAllowed.status, active: rbAllowed.json?.active_version, rbReset: rbReset.status });
+
+  console.log('十一、只改说明（#1287）');
+  {
+    const nd = await srv.call('PUT', `${B}/datasets/note_orders`, { ...mgr, body: { ...def, description: '原来的说明' } });
+    const ndRows = await fetch(srv.base + `${B}/datasets/note_orders/rows?op=append`, { method: 'POST', headers: { ...REMOTE, ...same, cookie: `session_id=${SESSIONS.alpha}`, 'content-type': 'application/json' }, body: JSON.stringify([{ id: 1, region: '东' }]) });
+    const nameOf = async (n) => (await srv.call('GET', `${B}/datasets`, mgr)).json?.datasets?.find((x) => x.name === n);
+    const before = await nameOf('note_orders');
+    check(nd.status === 200 && ndRows.status === 200 && before?.description === '原来的说明' && before?.version >= 1, '（准备）带说明的数据集和一行数据', [nd.status, ndRows.status, before]);
+    const put = (body, who = mgr, n = 'note_orders', bench = 'demo') => srv.call('PUT', `/api/bench-views/${bench}/datasets/${n}/description`, { ...who, body });
+    const want = { description: '别人想改的说明', base: before.version };
+    // 前面授予过的那个角色，再加上读清单、读视图：能看不能定义，用来抓「改说明误挂在读动作上」
+    const readMore = await srv.call('PUT', '/api/roles/op-restore-only', { body: { permissions: [{ actions: ['bench-store.dataset-lifecycle-precheck', 'bench-store.dataset-restore', 'bench-store.dataset-list', 'bench-store.view-get'] }] } });
+    const noDefine = as(SESSIONS.truthyAdmin);
+    const reads = await srv.call('GET', `${B}/datasets`, noDefine);
+    check(readMore.status === 200 && reads.status === 200, '（准备）只能看、不能定义的角色', [readMore.status, reads.status]);
+    const dd = {
+      anonymous: await put(want, { headers: { ...REMOTE, ...same } }),
+      token: await put(want, { headers: { ...REMOTE, ...same, 'x-admin-token': ADMIN_TOKEN } }),
+      cross: await put(want, { headers: { ...REMOTE, ...cross }, session: SESSIONS.alpha }),
+      staff: await put(want, nobody),
+      noDefine: await put(want, noDefine),
+      ghost: await put(want, nobody, 'note_orders', 'ghost'),
+    };
+    check(dd.anonymous.status === 401, '改说明：没登录 401', dd.anonymous.status);
+    check(dd.token.status === 403, '改说明：只带管理口令 403', dd.token.status);
+    check(dd.cross.status === 403, '改说明：跨站带着登录 403', dd.cross.status);
+    check(dd.staff.status === 403 && dd.noDefine.status === 403, '改说明：没授予的员工、没有定义权的角色 403', [dd.staff.status, dd.noDefine.status]);
+    check(dd.ghost.status === 403 && dd.ghost.text === dd.staff.text, '改说明：没权限的人问不存在的台和存在的台应答一样', [dd.ghost.text, dd.staff.text]);
+    const ownerPage = { headers: { ...same }, session: SESSIONS.admin };
+    const issued = await srv.call('POST', '/api/owner/personal-tokens', { ...ownerPage, body: { name: '合成令牌', scopes: ['bench:read', 'bench:write', 'view'], benches: ['demo'] } });
+    const bearer = issued.json?.token ?? issued.json?.secret;
+    const viaToken = await put(want, { headers: { authorization: `Bearer ${bearer}` } });
+    check(issued.status === 201 && typeof bearer === 'string' && viaToken.status === 403 && viaToken.json?.error === 'personal_token_route_denied', '改说明：个人令牌不在准入清单里 403', [issued.status, viaToken.status, viaToken.text.slice(0, 120)]);
+    const v = before.version;
+    const shapes = [
+      ['没带版本号', { description: 'x' }], ['版本号是字符串', { description: 'x', base: String(v) }], ['版本号是 0', { description: 'x', base: 0 }],
+      ['说明不是字符串', { description: 5, base: v }], ['没带说明', { base: v }], ['超过 1000 字', { description: 'x'.repeat(1001), base: v }],
+      ['顺手带列定义', { description: 'x', base: v, columns: [{ name: 'id', type: 'integer', label: '编号' }] }], ['整个是数组', [{ description: 'x', base: v }]],
+    ];
+    const shapeBad = [];
+    for (const [label, body] of shapes) { const x = await put(body); if (x.status !== 400) shapeBad.push([label, x.status]); }
+    check(shapeBad.length === 0, '改说明：写法不对的请求一律 400', shapeBad);
+    const missing = await put({ description: 'x', base: 1 }, mgr, 'ghost_ds');
+    const badName = await put({ description: 'x', base: 1 }, mgr, 'Bad-Name');
+    check(missing.status === 404 && badName.status === 400, '改说明：没有这个数据集 404，名字写法不对 400', [missing.status, badName.status]);
+    const oldBase = await put({ description: '照着旧版改的', base: v + 1 });
+    check(oldBase.status === 409 && /请刷新后再改/.test(oldBase.text), '改说明：版本对不上 409', [oldBase.status, oldBase.text.slice(0, 120)]);
+    const untouched = await nameOf('note_orders');
+    check(JSON.stringify(untouched) === JSON.stringify(before), '改说明：上面每一条被拒之后定义原样', untouched);
+    const done = await put({ description: '  用途：对账\n维护方：数据组  ', base: v });
+    const after = await nameOf('note_orders');
+    check(done.status === 200 && done.json?.version === v + 1 && done.json?.unchanged !== true && after?.description === '用途：对账\n维护方：数据组' && after?.version === v + 1, '改说明：成功，去掉首尾空白，版本加一', [done.status, done.json, after]);
+    check(JSON.stringify([after?.title, after?.columns, after?.key]) === JSON.stringify([before.title, before.columns, before.key]), '改说明：标题、列、主键一字不动', after);
+    const qn = await srv.call('POST', `${B}/query`, { ...mgr, body: { query: { dataset: 'note_orders', sort: [{ col: 'id' }] } } });
+    check(qn.status === 200 && JSON.stringify(qn.json).includes('东'), '改说明：数据还在', qn.text.slice(0, 160));
+    const again = await put({ description: '用途：对账\n维护方：数据组', base: v + 1 });
+    check(again.status === 200 && again.json?.unchanged === true && again.json?.version === v + 1, '改说明：内容没变不记新版本', [again.status, again.json]);
+    const replay = await put({ description: '第二个人照着旧页面改', base: v });
+    check(replay.status === 409 && (await nameOf('note_orders'))?.description === '用途：对账\n维护方：数据组', '改说明：后到的人拿着旧版本，不覆盖', replay.status);
+    const cleared = await put({ description: '', base: v + 1 });
+    check(cleared.status === 200 && cleared.json?.version === v + 2 && (await nameOf('note_orders'))?.description === '', '改说明：允许清空', [cleared.status, cleared.json]);
+    const canMgr = await srv.call('GET', `${B}/retired-datasets`, mgr);
+    const canNot = await srv.call('GET', `${B}/retired-datasets`, noDefine);
+    check(canMgr.json?.can?.describe === true && canNot.status === 200 && canNot.json?.can?.describe === false, '页面拿到「能不能改说明」，和路由判权一致', [canMgr.json?.can, canNot.status, canNot.json?.can]);
+    const pn = await pre('note_orders', mgr);
+    const cn = await conf({ ticket: pn.json?.ticket, confirm_name: 'note_orders', reason: '合成：退役后不能改说明', operation_id: 'op-retire-note-0001' }, mgr, 'note_orders');
+    const onRetired = await put({ description: '给退役的改说明', base: v + 2 });
+    check(cn.status === 200 && onRetired.status === 409, '改说明：已退役的数据集 409', [pn.status, cn.status, onRetired.status, onRetired.text.slice(0, 120)]);
+  }
 
   console.log('八、预检的阻断（直接往台库里造夹具：报告绑定、公共区列）');
   const benchDbPath = (() => {

@@ -53,7 +53,7 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['datasets', 'read'], ['datasetVersions', 'read'], ['snapshots', 'read'], ['query', 'read'], ['getView', 'read'],
   ['viewVersions', 'read'], ['diffViews', 'read'], ['changes', 'read'], ['writes', 'read'], ['renderView', 'read'], ['changeCursor', 'read'], ['tableExport', 'read'], ['tableRow', 'read'],
   ['grantRows', 'read'],
-  ['defineDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'],
+  ['defineDataset', 'write'], ['describeDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'],
   ['snapshot', 'write'], ['restore', 'write'], ['putView', 'write'], ['rollbackView', 'write'], ['backupTo', 'write'], ['submitForm', 'write'],
   ['updateCell', 'write'],
   ['varsList', 'read'], ['varGet', 'read'], ['varCount', 'read'], ['varsDigest', 'read'],
@@ -758,6 +758,36 @@ export class BenchStoreCore {
       }
       await this.change('dataset.define', def.name, old.version, version, c);
       return { name: def.name, version, created: false, unchanged: false, added: added.map((x) => x.name), removed: removed.map((x) => x.name), snapshot_id: snapshotId };
+    });
+  }
+  /**
+   * 只改数据集说明（#1287「编辑说明」）：页面不重发列定义，免得两个人先后保存时后到的把别人加的列删掉。
+   * 一定要带自己看到的定义版本 base；版本变了就拒，不覆盖。内容没变不记新版本。
+   */
+  describeDataset(name: string, input: unknown, ctx: WriteCtx) {
+    return this.tx(async () => {
+      const c = checkCtx(ctx);
+      if (typeof name !== 'string' || !NAME_RE.test(name)) throw new BenchError('invalid', '数据集名写法不对');
+      if (!isObj(input) || Object.keys(input).some((k) => k !== 'description' && k !== 'base')) throw new BenchError('invalid', '只收 description 和 base 两项');
+      const { description, base } = input as { description?: unknown; base?: unknown };
+      if (typeof description !== 'string') throw new BenchError('invalid', '数据集说明须为文本');
+      const next = description.trim();
+      if (next.length > 1000) throw new BenchError('invalid', '数据集说明最多 1000 个字符');
+      if (typeof base !== 'number' || !Number.isSafeInteger(base) || base < 1) throw new BenchError('invalid', 'base 须为你看到的定义版本号');
+      const old = (await this.load()).get(name);
+      if (!old) {
+        if ((await this.conn.all('SELECT name FROM bs_dataset_lifecycle WHERE name = ?', [name])).length) throw new BenchError('conflict', '这个数据集已退役，不能改说明');
+        throw new BenchError('not_found', '没有这个数据集');
+      }
+      if (old.version !== base) throw new BenchError('conflict', `数据集定义已经变了（现在是第 ${old.version} 版），请刷新后再改`);
+      if ((old.description ?? '') === next) return { name, version: old.version, unchanged: true };
+      const version = old.version + 1;
+      await this.conn.run('UPDATE bs_dataset_catalog SET description = ?, version = ?, updated_at = ?, updated_by = ? WHERE name = ?', [next, version, c.at, c.actor, name]);
+      await this.conn.run('INSERT INTO bs_dataset_versions (dataset, version, title, columns, key_cols, author, note, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [name, version, old.title, JSON.stringify(old.columns), JSON.stringify(old.key), c.actor, c.note, c.at]);
+      await this.conn.run('DELETE FROM bs_dataset_versions WHERE dataset = ? AND version <= ?', [name, version - BENCH_LIMITS.datasetVersions]);
+      await this.change('dataset.define', name, old.version, version, c);
+      return { name, version, unchanged: false };
     });
   }
   private async datasetStamp(name: string): Promise<DatasetFence> {

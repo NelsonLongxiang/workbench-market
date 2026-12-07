@@ -6,6 +6,7 @@
     "POST /api/bench-views",
     "GET /api/bench-views/:bench/datasets",
     "PUT /api/bench-views/:bench/datasets/:name",
+    "PUT /api/bench-views/:bench/datasets/:name/description",
     "POST /api/bench-views/:bench/datasets/:name/rows",
     "POST /api/bench-views/:bench/query",
     "GET /api/bench-views/:bench/datasets/:name/snapshots",
@@ -92,6 +93,14 @@
           "class": "invalid",
           "what": "开关关着：这条路由回 404，登录的管理层也一样",
           "request": { "method": "PUT", "path": "/api/bench-views/demo/datasets/orders", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "27", "etag": "W/\"1b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "bench_views_off" } }
+        },
+        {
+          "id": "off-put-bench-datasets-name-description",
+          "route": "PUT /api/bench-views/:bench/datasets/:name/description",
+          "class": "invalid",
+          "what": "开关关着：这条路由回 404，登录的管理层也一样",
+          "request": { "method": "PUT", "path": "/api/bench-views/demo/datasets/orders/description", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
           "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "27", "etag": "W/\"1b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "bench_views_off" } }
         },
         {
@@ -423,6 +432,19 @@
           "class": "unauthorized",
           "what": "没登录：401",
           "request": { "method": "PUT", "path": "/api/bench-views/demo/datasets/orders", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": {} },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required" }
+          }
+        },
+        {
+          "id": "anon-put-bench-datasets-name-description",
+          "route": "PUT /api/bench-views/:bench/datasets/:name/description",
+          "class": "unauthorized",
+          "what": "没登录：401",
+          "request": { "method": "PUT", "path": "/api/bench-views/demo/datasets/orders/description", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": {} },
           "response": {
             "status": 401,
             "type": "application/json; charset=utf-8",
@@ -1014,6 +1036,78 @@
                 }
               ]
             }
+          }
+        },
+        {
+          "id": "describe-unchanged",
+          "route": "PUT /api/bench-views/:bench/datasets/:name/description",
+          "class": "normal",
+          "what": "只改说明，内容没变：不记新版本",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/datasets/orders/description",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "description": "", "base": 1 }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "46", "etag": "W/\"2e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "name": "orders", "version": 1, "unchanged": true }
+          }
+        },
+        {
+          "id": "describe-stale",
+          "route": "PUT /api/bench-views/:bench/datasets/:name/description",
+          "class": "invalid",
+          "what": "拿着对不上的版本改说明：409，不覆盖",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/datasets/orders/description",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "description": "x", "base": 9 }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "105", "etag": "W/\"69-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "conflict", "message": "数据集定义已经变了（现在是第 1 版），请刷新后再改" }
+          }
+        },
+        {
+          "id": "describe-extra-key",
+          "route": "PUT /api/bench-views/:bench/datasets/:name/description",
+          "class": "invalid",
+          "what": "顺手带别的键：400",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/datasets/orders/description",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "description": "x", "base": 1, "columns": [] }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "66", "etag": "W/\"42-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "只收 description 和 base 两项" }
+          }
+        },
+        {
+          "id": "describe-no-dataset",
+          "route": "PUT /api/bench-views/:bench/datasets/:name/description",
+          "class": "invalid",
+          "what": "没有这个数据集：404",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/datasets/ghost/description",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "description": "x", "base": 1 }
+          },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "55", "etag": "W/\"37-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "not_found", "message": "没有这个数据集" }
           }
         },
         {
@@ -5975,8 +6069,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "30", "etag": "W/\"1e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "bench": "demo", "datasets": [] }
+            "headers": { "cache-control": "private, no-store", "content-length": "54", "etag": "W/\"36-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "bench": "demo", "can": { "describe": true }, "datasets": [] }
           }
         },
         {
@@ -6177,8 +6271,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "110", "etag": "W/\"6e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "bench": "demo", "datasets": [{ "name": "old_orders", "title": "订单", "row_count": 0, "data_bytes": 0, "revision": 2 }] }
+            "headers": { "cache-control": "private, no-store", "content-length": "134", "etag": "W/\"86-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "bench": "demo", "can": { "describe": true }, "datasets": [{ "name": "old_orders", "title": "订单", "row_count": 0, "data_bytes": 0, "revision": 2 }] }
           }
         },
         {

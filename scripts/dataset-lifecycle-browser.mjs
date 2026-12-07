@@ -72,8 +72,15 @@ try {
   const scoped = await call('GET', path + '?include=dataset_lifecycle', { ...mgr, session: SESSIONS.beta });
   check(ordinary.status === 200 && !Object.hasOwn(ordinary.json.can, 'dataset_lifecycle') && enabled.status === 200 && enabled.json?.can?.dataset_lifecycle === true && scoped.status === 200 && scoped.json?.can?.dataset_lifecycle === false,
     '入口按需返回现有生命周期许可，普通应答不变、部门范围不获许可');
+  // #1287：能进这页但没有定义权的人（只有预检、恢复、看清单三个动作）
+  await call('GET', '/api/auth/viewer', { session: SESSIONS.truthyAdmin });
+  const role = await call('POST', '/api/roles/guest/copy', { body: { id: 'op-no-define', name: '合成·能进数据集页但不能定义' } });
+  const perms = await call('PUT', '/api/roles/op-no-define', { body: { permissions: [{ actions: ['bench-store.dataset-lifecycle-precheck', 'bench-store.dataset-restore', 'bench-store.dataset-list'] }] } });
+  const g3 = await call('POST', '/api/grants', { body: { principal: 'user:truthy-flag', role: 'op-no-define', scope: '*', reason: '合成：#1287 页面' } });
+  await call('POST', `/api/grants/${g3.json?.grant?.id}/submit`); const g3a = await call('POST', `/api/grants/${g3.json?.grant?.id}/approve`);
+  check(role.status === 201 && perms.status === 200 && g3a.status === 200, '（准备）没有定义权的角色', [role.status, perms.status, g3a.status, perms.text.slice(0, 160)]);
   const cfg = join(TMP, 'browser.json');
-  writeFileSync(cfg, JSON.stringify({ base, bench: 'demo', card_id: cardId, session_alpha: SESSIONS.alpha, session_beta: SESSIONS.beta, shots: process.env.DATASET_SHOTS ?? '' }));
+  writeFileSync(cfg, JSON.stringify({ base, bench: 'demo', card_id: cardId, session_alpha: SESSIONS.alpha, session_beta: SESSIONS.beta, session_no_define: SESSIONS.truthyAdmin, shots: process.env.DATASET_SHOTS ?? '' }));
   const py = spawn(pythonBin(), ['scripts/dataset-lifecycle-browser.py', cfg], { stdio: 'inherit' });
   const pyCode = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
 

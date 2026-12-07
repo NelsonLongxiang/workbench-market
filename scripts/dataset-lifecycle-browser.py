@@ -1,5 +1,6 @@
 """#1015 数据集退役与恢复页的浏览器回归；由 scripts/dataset-lifecycle-browser.mjs 起真实后端后调用，参数为配置 JSON 路径。业务接口不截。
   · 没授予的 beta：只看到要什么授予的说法，没有清单、没有按钮；
+  · 编辑说明（#1287）：没定义权没有按钮；内容没变不发请求；超长本地拦；保存成功；别处先改过不覆盖；清空标待补；
   · alpha（管理层·全部）：在用、已退役两张表；被视图引用的 used_orders 退役预检列出视图和块，不出确认；
   · 退役 old_orders：名字复述错或没理由时确认不可点；对了才能点；成功后移到已退役，行数照旧；
   · 恢复预检拿到票之后视图被改（修订推进）：确认 409、说要重新预检、旧票不再出确认；重新预检后恢复成功，回到在用清单。
@@ -41,6 +42,13 @@ with sync_playwright() as p:
           and pg.get_by_test_id('datasets-receipt').count() == 0, err.inner_text())
     ctx.close()
 
+    print('一（续）、能进这页但没有定义权的人')
+    ctx, pg = page_as(cfg['session_no_define'])
+    pg.goto(URL)
+    expect(pg.get_by_test_id('datasets-active').get_by_test_id('dataset-retire')).to_have_count(2)
+    check('没有定义权：看得到清单，没有「编辑说明」', pg.get_by_test_id('dataset-describe').count() == 0 and '编辑说明' not in pg.inner_text('body'))
+    ctx.close()
+
     print('二、管理层看清单、被引用的阻断')
     ctx, pg = page_as(cfg['session_alpha'])
     pg.goto(bench_url)
@@ -74,6 +82,71 @@ with sync_playwright() as p:
     check('1024 宽：两张表「名称」列至少 170 宽，在用表行高不被竖排撑高', all(w['name'] >= 170 for w in widths) and 0 < widths[0]['row'] <= 80, widths)
     shot(pg, 'list-1024')
     pg.set_viewport_size({'width': 1440, 'height': 900})
+    print('二（续）、编辑说明（#1287）')
+    puts = []
+    pg.on('request', lambda r: puts.append(r.url) if r.method == 'PUT' and r.url.endswith('/description') else None)
+    def edit(name):
+        active.locator(f'[data-testid=dataset-describe][data-name={name}]').click()
+        d = pg.get_by_role('dialog')
+        expect(d.get_by_test_id('describe-text')).to_be_visible()
+        return d
+    def closed():
+        expect(pg.get_by_role('dialog')).to_have_count(0)
+    dlg = edit('used_orders')
+    area = dlg.get_by_test_id('describe-text')
+    check('弹窗：标题带数据集名称，原说明填好，四条提示和复制来源的提醒', '数据集「在用订单」的说明' in dlg.inner_text()
+          and area.input_value() == '用途：合成对账\n维护方：合成组' and dlg.get_by_test_id('describe-hint').count() == 4 and '一次性快照还是跟随更新' in dlg.inner_text(), dlg.inner_text()[:300])
+    dlg.get_by_test_id('describe-save').click()
+    closed()
+    check('内容没变就保存：弹窗关掉，不发请求', puts == [], puts)
+    dlg = edit('old_orders')
+    area = dlg.get_by_test_id('describe-text')
+    dlg.get_by_test_id('describe-hint').nth(0).click()
+    expect(area).to_have_value('用途：')
+    expect(area).to_be_focused()
+    pg.keyboard.type('合成归档')
+    dlg.get_by_test_id('describe-hint').nth(3).click()
+    expect(area).to_have_value('用途：合成归档\n维护方：')
+    check('点提示：插在光标处，另起一行，焦点留在输入框', True)
+    area.fill('长' * 1001)
+    check('超过 1000 字：本地拦下，保存不可点，不发请求', dlg.get_by_test_id('describe-save').is_disabled() and '最多 1000' in dlg.get_by_test_id('describe-problem').inner_text() and puts == [], puts)
+    area.fill('用途：合成归档\n维护方：合成组')
+    shot(pg, 'describe-1440')
+    dlg.get_by_test_id('describe-save').click()
+    closed()
+    expect(pg.get_by_text('说明已保存')).to_be_visible()
+    saved = active.locator('[data-testid=dataset-desc][data-name=old_orders]')
+    expect(saved).to_have_text('用途：合成归档…')
+    check('保存成功：提示「说明已保存」，这一行跟着变，只发了一次请求', len(puts) == 1, puts)
+    dlg = edit('old_orders')
+    area = dlg.get_by_test_id('describe-text')
+    area.fill('用途：我这边写的')
+    other = pg.evaluate("""async () => {
+      const list = await (await fetch('/api/bench-views/%s/datasets', { credentials: 'same-origin' })).json();
+      const d = list.datasets.find((x) => x.name === 'old_orders');
+      const r = await fetch('/api/bench-views/%s/datasets/old_orders/description', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ base: d.version, description: '用途：别人先改的' }) });
+      return r.status; }""" % (BENCH, BENCH))
+    dlg.get_by_test_id('describe-save').click()
+    expect(dlg.get_by_test_id('describe-error')).to_be_visible()
+    check('别处先改过：说定义变了请刷新，只给刷新不给保存，自己写的字还在', other == 200 and '数据集定义已经变了，请刷新后再改' in dlg.get_by_test_id('describe-error').inner_text()
+          and dlg.get_by_test_id('describe-refresh').count() == 1 and dlg.get_by_test_id('describe-save').count() == 0 and area.input_value() == '用途：我这边写的', [other, dlg.inner_text()[:300]])
+    area.fill('用途：我这边又改了几个字')
+    check('版本已经对不上：接着打字也不会把保存按钮放回来', dlg.get_by_test_id('describe-refresh').count() == 1 and dlg.get_by_test_id('describe-save').count() == 0)
+    shot(pg, 'describe-stale-1440')
+    dlg.get_by_test_id('describe-refresh').click()
+    closed()
+    expect(saved).to_have_text('用途：别人先改的')
+    check('刷新后看到别人改的内容，没有被覆盖', True)
+    dlg = edit('old_orders')
+    dlg.get_by_test_id('describe-text').fill('')
+    check('清空：提示会显示为待补说明', '待补说明' in dlg.get_by_test_id('describe-clearing').inner_text())
+    dlg.get_by_test_id('describe-save').click()
+    closed()
+    expect(active.locator('[data-testid=dataset-desc-missing][data-name=old_orders]')).to_be_visible()
+    check('清空保存后这一行标「待补说明」', True)
+    check('编辑说明期间页面不横向溢出', pg.evaluate('() => document.documentElement.scrollWidth <= window.innerWidth'))
+
     active.locator('[data-testid=dataset-retire][data-name=used_orders]').click()
     dlg = pg.get_by_role('dialog')
     expect(dlg.get_by_test_id('lifecycle-blockers')).to_be_visible()
