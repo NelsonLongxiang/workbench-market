@@ -37,6 +37,40 @@ ok('点进去：事项列表「我的 AI 员工手上的」视角，按席位筛
     && led[1].name === 'team-d' && led[1].members.length === 0, JSON.stringify(led));
   ok('不知道我是谁、读坏了：没有这一组', ledTeams(teams, '').length === 0 && ledTeams(null, 'person:pm-a').length === 0);
 }
+{
+  const mineWithAssistant = {
+    principal: 'person:pm-a',
+    teams: [],
+    members: [
+      { host: '0a1b2c3d', team: 'zone/canvas/team-a', team_name: '合成一组', ...m('zone/11111111', '普通甲', { seat_id: 's-1' }) },
+      { host: '0a1b2c3d', team: 'zone/canvas/team-b', team_name: '合成二组', assistant: true, ...m('zone/22222222', '我的小助', { seat_id: 's-2' }) },
+      { host: '0b2c3d4e', team: 'zone/canvas/team-c', team_name: '合成三组', ...m('zone/33333333', '普通乙', { seat_id: 's-3' }) },
+    ],
+  };
+  const ordered = myStaff(mineWithAssistant);
+  ok('#1107 助理席位排首位且仅真实 assistant===true 标为助理，其余保持原顺序',
+    ordered.length === 3
+      && ordered[0].name === '我的小助' && ordered[0].assistant === true
+      && ordered[1].name === '普通甲' && ordered[1].assistant === false
+      && ordered[2].name === '普通乙' && ordered[2].assistant === false,
+    JSON.stringify(ordered));
+  ok('#1107 非布尔真值（字符串/数字）不当成助理',
+    staffCard({ seat: 'a/1', assistant: 'true' })?.assistant === false
+      && staffCard({ seat: 'a/2', assistant: 1 })?.assistant === false
+      && staffCard({ seat: 'a/3' })?.assistant === false);
+  const forgedTeams = {
+    departments: [{
+      id: 'd1',
+      teams: [{
+        host: '0a1b2c3d', team: 'zone/canvas/team-a', name: '合成一组',
+        leads: [{ principal: 'person:pm-a' }],
+        members: [m('zone/99999999', '别人席位', { seat_id: 's-9', assistant: true })],
+      }],
+    }],
+  };
+  const led = ledTeams(forgedTeams, 'person:pm-a', new Set());
+  ok('#1107 我负责的团队卡绝不显示他人的助理标记', led.length === 1 && led[0].members.length === 1 && led[0].members[0].assistant === false, JSON.stringify(led));
+}
 
 console.log(`\nai-staff-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

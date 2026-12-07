@@ -19,17 +19,17 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, App, Button, Empty, Input, Modal, Select, Skeleton, Tag } from 'antd';
+import { Alert, App, Button, Empty, Input, Modal, Select, Skeleton, Tag, Tooltip } from 'antd';
 import type { ButtonProps } from 'antd';
 import WmPage from '../../components/WmPage';
-import { addTeamArea, addTeamLead, approveRelationProposal, assignTeamSeat, attentionChanged, claimTeam, getRelationProposals, getTeamAreas, getTeamDepartments, getTeamPeople, getTeams, reassignTeamSeat, rejectRelationProposal, removeTeamArea, removeTeamLead, setTeamPrimaryArea, unassignTeamSeat } from '../../api';
+import { addTeamArea, addTeamLead, approveRelationProposal, assignTeamSeat, attentionChanged, claimTeam, getRelationProposals, getTeamAreas, getTeamDepartments, getTeamPeople, getTeams, reassignTeamSeat, rejectRelationProposal, removeTeamArea, removeTeamLead, setTeamPrimaryArea, setTeamSeatAssistant, unassignTeamSeat } from '../../api';
 import RelTime from '../../components/RelTime';
 import SeatSessionDrawer from './SeatSessionDrawer';
 import { canOpenSeatSession, getSeatSessionRelations, type SeatTarget } from '../../seat-session';
 import { subscribeAdminToken } from '../../admin-token';
 import { busyText, sessionLoadedText } from '../../ai-staff-view';
 import {
-  actionProblem, approvedNotice, areasOf, claimedAreaGroups, needsMigration, ASSIGN_BY_TEXT, assignDoneText, assigneeOptions, assignOps, claimedTeams, leadPendingGrantText, reassignHintText, unassignConfirmText, pendingText, proposedText, claimButtonText, LEAD_SKIPPED_TEXT, proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, outcomeLabel, outcomeReasonText, assignedText, memberlessText, departmentsOf, emptyText, isAdminView, leadsOf, personName, memberLabel, nodeLabel, rosterStaleText, sourceProblem,
+  actionProblem, approvedNotice, areasOf, assistantDoneText, assistantOps, assistantProblem, claimedAreaGroups, isAssistantMarkDisabled, isMyAssistant, needsMigration, ASSIGN_BY_TEXT, assignDoneText, assigneeOptions, assignOps, claimedTeams, leadPendingGrantText, reassignHintText, unassignConfirmText, pendingText, proposedText, claimButtonText, LEAD_SKIPPED_TEXT, proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, outcomeLabel, outcomeReasonText, assignedText, memberlessText, departmentsOf, emptyText, isAdminView, leadsOf, personName, memberLabel, nodeLabel, rosterStaleText, sourceProblem,
   teamCounts, teamStatusLabel, teamTitle, teamsOf,
 } from '../../team-view';
 import type { AreaOption, Department, KnownNames, Member, Proposal, SourceResult, Team as TeamT, TeamsCan, Tone } from '../../team-view';
@@ -59,13 +59,18 @@ function SeatSessionEntry({ target, name }: { target: SeatTarget; name: string }
 }
 
 /** 成员卡：名字、在不在线、在办几件、归谁用；看的人能分配时，带「分配给…」或「改派」「收回」，选人和确认在弹窗里 */
-function MemberCard({ m, chief, t, onDone, mine }: { m: Member; chief?: boolean; t: TeamT; onDone?: () => void; mine: unknown }) {
+function MemberCard({ m, chief, t, onDone, mine, assistantDisabled, onAssistantDisabled }: {
+  m: Member; chief?: boolean; t: TeamT; onDone?: () => void; mine: unknown; assistantDisabled?: boolean; onAssistantDisabled?: () => void;
+}) {
   const { message } = App.useApp();
   const ops = assignOps(t, m, chief);
   const canOpen = canOpenSeatSession(mine, t, m);
+  const myAssistant = !chief && isMyAssistant(mine, t, m);
+  const asstOps = assistantOps(t, m, mine, chief, assistantDisabled);
   const [mode, setMode] = useState<AssignMode | null>(null);
   const [to, setTo] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
+  const [asstBusy, setAsstBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const name = memberLabel(m);
   const holder = m.assigned_to ? personName(m.assigned_to) : '';
@@ -73,6 +78,24 @@ function MemberCard({ m, chief, t, onDone, mine }: { m: Member; chief?: boolean;
   const toName = options.find((o) => o.value === to)?.label ?? '';
   const close = () => { setMode(null); setTo(undefined); setErr(null); };
   const finish = (kind: 'success' | 'info', text: string) => { close(); void message.open({ type: kind, content: text, duration: 3 }); onDone?.(); };
+  const toggleAssistant = async (next: boolean) => {
+    setAsstBusy(true);
+    const r = await setTeamSeatAssistant(t.host, t.team, m.seat, m.seat_id, next);
+    setAsstBusy(false);
+    if (isAssistantMarkDisabled(r)) {
+      onAssistantDisabled?.();
+      void message.open({ type: 'info', content: assistantProblem(r) ?? '助理席位标记未启用。', duration: 3 });
+      return;
+    }
+    const p = assistantProblem(r);
+    if (p) {
+      void message.open({ type: 'warning', content: p, duration: 4 });
+      return;
+    }
+    const d = assistantDoneText(next, name, r);
+    void message.open({ type: d.kind, content: d.text, duration: 3 });
+    onDone?.();
+  };
   const submit = async () => {
     if (!t || !mode) return;
     setBusy(true); setErr(null);
@@ -96,15 +119,28 @@ function MemberCard({ m, chief, t, onDone, mine }: { m: Member; chief?: boolean;
         <span className={m.online ? 'wm-team-dot on' : 'wm-team-dot'} title={sessionLoadedText(m.online)} />
         <b className="wm-team-member-name">{name}</b>
         {chief && <span className="wm-team-kind">总工</span>}
+        {myAssistant && <Tag color="blue" className="wm-ml-1" data-testid="team-assistant-tag">我的助理</Tag>}
       </div>
       <div className="wm-team-member-meta">
         <span>{busyText(m.active_items)}</span>
         <span>排队 {m.queued} 件</span>
         <span className={m.assigned_to ? 'wm-team-assigned' : 'wm-team-shared'} data-testid="team-assigned">{chief ? '只对负责人' : assignedText(m)}</span>
       </div>
-      {(canOpen || ops.assign || ops.reassign || ops.unassign) && (
+      {(canOpen || asstOps.show || ops.assign || ops.reassign || ops.unassign) && (
         <div className="wm-team-member-ops">
           {canOpen && <SeatSessionEntry name={name} target={{ host: t.host, team: t.team, seat: m.seat, seat_id: m.seat_id }} />}
+          {asstOps.show && asstOps.action === 'unmark' && (
+            <Button size="small" loading={asstBusy} onClick={() => { void toggleAssistant(false); }} data-testid="team-assistant-unmark" {...NO_SPACE}>取消助理</Button>
+          )}
+          {asstOps.show && asstOps.action === 'mark' && (
+            asstOps.disabled && asstOps.disabledReason ? (
+              <Tooltip title={asstOps.disabledReason}>
+                <Button size="small" disabled data-testid="team-assistant-mark" {...NO_SPACE}>设为我的助理</Button>
+              </Tooltip>
+            ) : (
+              <Button size="small" loading={asstBusy} onClick={() => { void toggleAssistant(true); }} data-testid="team-assistant-mark" {...NO_SPACE}>设为我的助理</Button>
+            )
+          )}
           {ops.assign && <Button size="small" onClick={() => setMode('assign')} data-testid="team-assign-open" {...NO_SPACE}>分配给…</Button>}
           {ops.reassign && <Button size="small" onClick={() => setMode('reassign')} data-testid="team-reassign-open" {...NO_SPACE}>改派</Button>}
           {ops.unassign && <Button size="small" danger onClick={() => setMode('unassign')} data-testid="team-unassign-open" {...NO_SPACE}>收回</Button>}
@@ -211,8 +247,8 @@ function TeamManageModal({ t, areas, people, open, onClose, onDone, onNotice }: 
   );
 }
 
-function TeamBlock({ t, nameOf, areas, people, onDone, onNotice, admin, mine }: {
-  t: TeamT; nameOf: (id: string) => string; areas: AreaOption[]; people: Person[]; onDone: () => void; onNotice: (text: string) => void; admin: boolean; mine: unknown;
+function TeamBlock({ t, nameOf, areas, people, onDone, onNotice, admin, mine, assistantDisabled, onAssistantDisabled }: {
+  t: TeamT; nameOf: (id: string) => string; areas: AreaOption[]; people: Person[]; onDone: () => void; onNotice: (text: string) => void; admin: boolean; mine: unknown; assistantDisabled: boolean; onAssistantDisabled: () => void;
 }) {
   const [manageOpen, setManageOpen] = useState(false);
   const leads = leadsOf(t);
@@ -249,7 +285,7 @@ function TeamBlock({ t, nameOf, areas, people, onDone, onNotice, admin, mine }: 
       </div>
       {manageOpen && <TeamManageModal t={t} areas={areas} people={people} open={manageOpen} onClose={() => setManageOpen(false)} onDone={onDone} onNotice={onNotice} />}
       {t.router && <MemberCard key={JSON.stringify([t.router.seat, t.router.seat_id])} m={t.router} t={t} mine={mine} chief />}
-      {t.members.map(m => <MemberCard key={JSON.stringify([m.seat, m.seat_id])} m={m} t={t} mine={mine} onDone={onDone} />)}
+      {t.members.map(m => <MemberCard key={JSON.stringify([m.seat, m.seat_id])} m={m} t={t} mine={mine} onDone={onDone} assistantDisabled={assistantDisabled} onAssistantDisabled={onAssistantDisabled} />)}
       {t.members.length === 0 && <div className="wm-team-none">{memberlessText(t)}</div>}
     </div>
   );
@@ -418,6 +454,7 @@ export default function Team() {
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [assistantDisabled, setAssistantDisabled] = useState(false);
   const [relations, setRelations] = useState<{ tick: number; body: unknown } | null>(null);
   useEffect(() => {
     const read = new AbortController();
@@ -476,13 +513,13 @@ export default function Team() {
               <div key={g.id} data-testid="team-area-group" data-area={g.id} className="wm-team-area-group">
                 <div className="wm-team-sec"><h4>{g.name}</h4></div>
                 <div className="wm-team-grid">
-                  {g.teams.map((x) => <TeamBlock key={JSON.stringify([g.id, x.host, x.team])} t={x} nameOf={nameOf} areas={areas} people={people} onDone={reload} onNotice={setNotice} admin={admin} mine={mine} />)}
+                  {g.teams.map((x) => <TeamBlock key={JSON.stringify([g.id, x.host, x.team])} t={x} nameOf={nameOf} areas={areas} people={people} onDone={reload} onNotice={setNotice} admin={admin} mine={mine} assistantDisabled={assistantDisabled} onAssistantDisabled={() => setAssistantDisabled(true)} />)}
                 </div>
               </div>
             ))
           ) : (
             <div className="wm-team-grid">
-              {teams.map((x) => <TeamBlock key={JSON.stringify([x.host, x.team])} t={x} nameOf={nameOf} areas={areas} people={people} onDone={reload} onNotice={setNotice} admin={admin} mine={mine} />)}
+              {teams.map((x) => <TeamBlock key={JSON.stringify([x.host, x.team])} t={x} nameOf={nameOf} areas={areas} people={people} onDone={reload} onNotice={setNotice} admin={admin} mine={mine} assistantDisabled={assistantDisabled} onAssistantDisabled={() => setAssistantDisabled(true)} />)}
             </div>
           )}
         </section>
