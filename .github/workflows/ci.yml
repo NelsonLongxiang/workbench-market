@@ -31,6 +31,9 @@ jobs:
       PLAYWRIGHT_VERSION: '1.57.0'
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 截图零差异门要拿 PR 合并提交的第一个父提交（当时的 main 头）当「换外壳前」的树
+          fetch-depth: 2
       - uses: pnpm/action-setup@v4
         with:
           version: 11.28.5
@@ -206,6 +209,36 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/route-baseline-browser.mjs
+      # 截图零差异门是**临时的**：只为 #1108 第一步换外壳，第一步各片合入后撤掉这三步和下面的单测一步（由 E4 同头完整验收那一片的作者删，统筹收口时核；见 scripts/lib/screenshot-gate.mjs 的 GATE_SUNSET）。
+      # 只对 PR 标题标明 [换外壳] 或 [shell-swap] 的 PR 比；普通界面改动（含动了 App.tsx 的加页、下线页）不比，只打印提示。标题经 env 传，不在 run 里内联展开。
+      - name: 截图零差异门（临时）·判这个 PR 是不是标明了换外壳（#1108 片 D·标题带 [换外壳] 或 [shell-swap] 才比）
+        id: shot-needed
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          needed=$(node scripts/screenshot-gate-browser.mjs needed)
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+      - name: 截图零差异门（临时）·准备换外壳前的树（合并提交的第一个父提交·装依赖并构建 web·不入库）
+        if: steps.shot-needed.outputs.needed == 'yes'
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/shot-base" HEAD^1
+          cd "$RUNNER_TEMP/shot-base"
+          pnpm install --frozen-lockfile
+          pnpm --filter web build
+      - name: 截图零差异门（临时·只比标明换外壳的 PR·#1108 片 D，9 页 × 1440 与 390 两个视口·换外壳前后逐像素一致·阈值 0·基线现生成·同一构建先截两遍自检·差了就红）
+        env:
+          PYTHON: python
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node scripts/screenshot-gate-browser.mjs gate --base-root "$RUNNER_TEMP/shot-base" --out tmp/shot-gate
+      - name: 截图零差异门·差异图作附件（只在失败时传）
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshot-gate-diff
+          path: tmp/shot-gate/
+          retention-days: 7
+          if-no-files-found: ignore
       - name: 安排一件事端到端（真接口，不截请求·首页打开抽屉→选团队填表→进新事项详情→列表里有它·缺标题不发请求·打开后团队被撤时照服务端说、不跳走）
         env:
           PYTHON: python
@@ -708,6 +741,8 @@ jobs:
         run: node scripts/page-paths-unit.mjs
       - name: #1108 第一步 Cordis 客户端外壳前置单测（纯数据路由清单、/apps 隔离、client-cordis-compatibility 版本/peer/混装自检；单列一步）
         run: node scripts/cordis-shell-step1-unit.mjs
+      - name: #1108 片 D 截图零差异门单测（纯函数，PNG 读写、阈值 0 的逐像素比对、缺图判败、换外壳判定、遮罩清单校验；单列一步）
+        run: node scripts/screenshot-gate-unit.mjs
       - name: 驾驶舱骨架单测（纯函数——三栏尺寸、放大还原、数据视图引用、页签；单列一步）
         run: node scripts/cockpit-frame-unit.mjs
       - name: 驾驶舱「AI 员工」单测（纯函数——分给我的成员·我负责的团队不重复·忙闲说法·点进去的地址；单列一步）
