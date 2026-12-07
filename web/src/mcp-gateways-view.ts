@@ -167,3 +167,105 @@ export function upstreamPutEntry(
     ...(u.toolCallTimeoutMs && u.toolCallTimeoutMs > 0 ? { toolCallTimeoutMs: u.toolCallTimeoutMs } : {}),
   };
 }
+
+/** #452 单台授权（工具@台）的只读展示项（对应服务端 GET /api/mcp/sessions 与 /api/mcp/access-requests 派生字段） */
+export interface GrantViewItem {
+  token: string;
+  tool: string;
+  wid: number | null;
+  workbench_name: string | null;
+  status: 'ok' | 'deleted';
+}
+
+export interface SessionGrantSummary {
+  total: number;
+  scoped: number;
+  deleted: number;
+  label: string;
+}
+
+/** 与服务端 parseGrant 同口径：只把正整数后缀（1..9999999999）识别为按台授权 */
+export function parseGrantToken(token: string): { tool: string; wid: number | null } {
+  const m = /^(.+)@([1-9]\d{0,9})$/.exec(token);
+  return m ? { tool: m[1], wid: Number(m[2]) } : { tool: token, wid: null };
+}
+
+/** 优先使用服务端返回的 grants_view / tools_view；缺失时按同口径回退到前端已知台清单 */
+export function resolveGrantViewItems(
+  tokens: readonly string[],
+  serverView?: readonly GrantViewItem[] | null,
+  wbNames?: readonly { id: number; name: string }[],
+): GrantViewItem[] {
+  if (
+    Array.isArray(serverView)
+    && serverView.length === tokens.length
+    && serverView.every((item, i) => item && item.token === tokens[i])
+  ) {
+    return [...serverView];
+  }
+  const map = new Map<number, string>();
+  for (const w of wbNames ?? []) map.set(w.id, w.name);
+  return tokens.map((token) => {
+    const { tool, wid } = parseGrantToken(token);
+    if (wid === null) return { token, tool, wid: null, workbench_name: null, status: 'ok' };
+    if (map.has(wid)) return { token, tool, wid, workbench_name: map.get(wid) ?? '', status: 'ok' };
+    return { token, tool, wid, workbench_name: null, status: 'deleted' };
+  });
+}
+
+/** 将单条授权/申请项格式化为人类可读标签：
+ *  - 全局授权：原样工具名
+ *  - 有效按台授权：工具 @ 台名（#台号）（台名为空时回退为 工具 @ 台 #台号）
+ *  - 已删除或未登记台：工具 @ 台 #台号（已删除或未登记） */
+export function formatGrantViewLabel(item: GrantViewItem): string {
+  if (item.wid === null) return item.tool;
+  if (item.status === 'deleted') return `${item.tool} @ 台 #${item.wid}（已删除或未登记）`;
+  const name = (item.workbench_name ?? '').trim();
+  return name ? `${item.tool} @ ${name}（#${item.wid}）` : `${item.tool} @ 台 #${item.wid}`;
+}
+
+/** 单条按台授权的悬停提示（全局授权返回 undefined） */
+export function formatGrantViewTooltip(item: GrantViewItem): string | undefined {
+  if (item.wid === null) return undefined;
+  if (item.status === 'deleted') {
+    return `原授权项 ${item.token} 指向的台 #${item.wid} 已删除或未登记；保存该会话授权时会自动剔除`;
+  }
+  const name = (item.workbench_name ?? '').trim();
+  return name
+    ? `仅限台「${name}」（#${item.wid}），原授权项 ${item.token}`
+    : `仅限台 #${item.wid}，原授权项 ${item.token}`;
+}
+
+/** 汇总会话「授权工具」列文案：默认拒绝 / N 个 / N 个（其中按台 M 个），并统计失效台条数 */
+export function summarizeSessionGrants(
+  grants: readonly string[],
+  grantsView?: readonly GrantViewItem[] | null,
+  wbNames?: readonly { id: number; name: string }[],
+): SessionGrantSummary {
+  const items = resolveGrantViewItems(grants, grantsView, wbNames);
+  const total = items.length;
+  const scoped = items.filter((g) => g.wid !== null).length;
+  const deleted = items.filter((g) => g.wid !== null && g.status === 'deleted').length;
+  const label = total === 0
+    ? '默认拒绝'
+    : scoped > 0
+      ? `${total} 个（其中按台 ${scoped} 个）`
+      : `${total} 个`;
+  return { total, scoped, deleted, label };
+}
+
+/** 授权编辑器里不在当前下拉项中的遗留授权文案 */
+export function formatUnavailableGrantLabel(
+  token: string,
+  grantsView?: readonly GrantViewItem[] | null,
+): string {
+  const matched = grantsView?.find((v) => v.token === token);
+  if (matched && matched.wid !== null && matched.status === 'deleted') {
+    return `${formatGrantViewLabel(matched)}，保存时将剔除`;
+  }
+  const parsed = parseGrantToken(token);
+  if (parsed.wid !== null && (!matched || matched.status === 'deleted')) {
+    return `${parsed.tool} @ 台 #${parsed.wid}（已删除或未登记），保存时将剔除`;
+  }
+  return `${token}（当前不可用）`;
+}

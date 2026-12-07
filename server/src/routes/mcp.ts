@@ -14,10 +14,11 @@ import type { HttpService } from '../http.ts';
 import { svc } from '../context.ts';
 import type { McpService } from '../services/mcp.ts';
 import type { SettingService } from '../services/setting.ts';
+import type { WorkbenchService } from '../services/workbench.ts';
 import { HttpError } from '../errors.ts';
 import { closeYglUpstreams, yglHomeProblem } from '../mcp-stdio-upstream.ts';
 import type { McpToolDef } from '../mcp-tools.ts';
-import type { YglUpstreamTool } from '../mcp-scope.ts';
+import { buildGrantView, collectScopedWorkbenchIds, type YglUpstreamTool } from '../mcp-scope.ts';
 import { SEAT_SUBJECT_PREFIX } from '../services/seat-tokens.ts';
 import { isSystemAdminOnly } from '../admin-tier.ts';
 import { actorPrincipal, requestPerson } from '../request-person.ts';
@@ -151,8 +152,11 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
 
   app.get('/api/mcp/sessions', { action: 'mcp.sessions', kind: 'admin' }, (req, res) => {
     if (!adminGuard(req, res)) return;
-    const rows = svc<McpService>('mcp').sessions();
-    res.json(rows.map((r: any) => ({ ...r, grants: JSON.parse(r.grants || '[]') })));
+    const rows = svc<McpService>('mcp').sessions() as Array<Record<string, any>>;
+    const parsed = rows.map((r) => ({ row: r, grants: JSON.parse(r.grants || '[]') as string[] }));
+    const wids = collectScopedWorkbenchIds(parsed.map((x) => x.grants));
+    const wbNames = wids.length ? svc<WorkbenchService>('workbench').namesByIds(wids) : new Map<number, string>();
+    res.json(parsed.map(({ row, grants }) => ({ ...row, grants, grants_view: buildGrantView(grants, wbNames) })));
   });
 
   app.post('/api/mcp/sessions/:id/responsibility-proposals', { action: 'mcp.responsibility-propose', kind: 'admin' }, (req, res) => {
@@ -234,7 +238,15 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
     if (status && !ACCESS_STATUSES.includes(status)) bad('status 只能是 pending / approved / rejected');
     const limit = pageLimit(req.query.limit, 200, 1000);
     const rows = svc<McpService>('mcp').accessRequests(status, limit) as (AccessRequestRow & { session_name: string | null; session_revoked_at: string | null })[];
-    res.json(rows.map((r) => ({ ...r, tools: parseToolList(r.tools), session_revoked: !!r.session_revoked_at || r.session_name === null })));
+    const parsed = rows.map((r) => ({ row: r, tools: parseToolList(r.tools) }));
+    const wids = collectScopedWorkbenchIds(parsed.map((x) => x.tools));
+    const wbNames = wids.length ? svc<WorkbenchService>('workbench').namesByIds(wids) : new Map<number, string>();
+    res.json(parsed.map(({ row, tools }) => ({
+      ...row,
+      tools,
+      tools_view: buildGrantView(tools, wbNames),
+      session_revoked: !!row.session_revoked_at || row.session_name === null,
+    })));
   });
 
   // 批准 = 申请的工具并入会话 grants（并集）+ 改申请状态 + 审计行，同一事务；已吊销会话不能批

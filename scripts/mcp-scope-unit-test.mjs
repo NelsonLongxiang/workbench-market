@@ -8,6 +8,8 @@ import {
   MCP_SOP_RUN_SCOPED_TOOLS,
   YGL_BENCH_SCOPED_READ_ROUTES,
   YGL_UPSTREAM_TOOLS,
+  buildGrantView,
+  collectScopedWorkbenchIds,
   isYglBenchScopedReadRoute,
   isYglReadTool,
   parseBenchScopeWid,
@@ -357,6 +359,36 @@ ok(
   'no intentionally-unscoped global tool accepts workbench target params (id / run_id / bench)',
   globalWithTargetParam.length === 0,
   globalWithTargetParam.join(','),
+);
+
+// 9. #452 read-only derived grant view helpers (collectScopedWorkbenchIds + buildGrantView)
+ok(
+  'collectScopedWorkbenchIds extracts distinct positive workbench ids and ignores global / malformed tokens',
+  JSON.stringify(
+    collectScopedWorkbenchIds([
+      ['workbench_list', 'app_sync@12', 'app_data_submit@7', 'app_sync@12'],
+      ['app_sync@0', 'app_sync@01', 'app_sync@slug', 'workbench_vars_get@7', 'workbench_vars_set@99'],
+    ]).sort((a, b) => a - b),
+  ) === JSON.stringify([7, 12, 99]),
+);
+const viewWbNames = new Map([
+  [7, 'Alpha Bench'],
+  [12, ''],
+]);
+const builtView = buildGrantView(
+  ['workbench_list', 'app_data_submit@7', 'app_sync@12', 'workbench_vars_get@99', 'app_sync@0'],
+  viewWbNames,
+);
+ok(
+  'buildGrantView resolves global, existing named, existing empty-name, deleted, and malformed tokens without altering token strings',
+  JSON.stringify(builtView) === JSON.stringify([
+    { token: 'workbench_list', tool: 'workbench_list', wid: null, workbench_name: null, status: 'ok' },
+    { token: 'app_data_submit@7', tool: 'app_data_submit', wid: 7, workbench_name: 'Alpha Bench', status: 'ok' },
+    { token: 'app_sync@12', tool: 'app_sync', wid: 12, workbench_name: '', status: 'ok' },
+    { token: 'workbench_vars_get@99', tool: 'workbench_vars_get', wid: 99, workbench_name: null, status: 'deleted' },
+    { token: 'app_sync@0', tool: 'app_sync@0', wid: null, workbench_name: null, status: 'ok' },
+  ]),
+  JSON.stringify(builtView),
 );
 
 console.log(`\nmcp-scope-unit-test: ${pass} 过 / ${fail} 败`);

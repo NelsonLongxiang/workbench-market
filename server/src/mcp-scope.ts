@@ -74,6 +74,47 @@ export function parseGrant(g: string): { tool: string; wid: number | null } {
   return m ? { tool: m[1], wid: Number(m[2]) } : { tool: g, wid: null };
 }
 
+/** #452 read-only derived display entry for a single grant / requested tool token.
+ *  Pure presentation metadata; never alters authorization semantics or persisted `grants` format. */
+export interface GrantViewItem {
+  token: string;
+  tool: string;
+  wid: number | null;
+  workbench_name: string | null;
+  status: 'ok' | 'deleted';
+}
+
+/** Collect distinct positive workbench ids referenced by scoped `tool@<wid>` tokens across token lists. */
+export function collectScopedWorkbenchIds(tokenLists: readonly (readonly string[])[]): number[] {
+  const ids = new Set<number>();
+  for (const list of tokenLists) {
+    for (const token of list) {
+      const { wid } = parseGrant(token);
+      if (wid !== null) ids.add(wid);
+    }
+  }
+  return [...ids];
+}
+
+/** Build read-only human-readable view entries for a session's grants or an access request's tools.
+ *  Global tokens (`wid === null`) stay `status: 'ok'`; scoped tokens (`tool@<wid>`) resolve against
+ *  `wbNames` and mark missing/unregistered workbenches as `status: 'deleted'`. */
+export function buildGrantView(
+  tokens: readonly string[],
+  wbNames: ReadonlyMap<number, string>,
+): GrantViewItem[] {
+  return tokens.map((token) => {
+    const { tool, wid } = parseGrant(token);
+    if (wid === null) {
+      return { token, tool, wid: null, workbench_name: null, status: 'ok' };
+    }
+    if (wbNames.has(wid)) {
+      return { token, tool, wid, workbench_name: wbNames.get(wid) ?? '', status: 'ok' };
+    }
+    return { token, tool, wid, workbench_name: null, status: 'deleted' };
+  });
+}
+
 /** Parse a slug-form single-workbench grant request `'tool@<canonical_slug>'` (excluding pure-decimal suffixes,
  *  which are always numeric workbench ids handled by `parseGrant`). Returns `null` for non-matching syntax. */
 export function parseScopedGrantSlug(g: string): { tool: string; slug: string } | null {

@@ -2,16 +2,22 @@
 /** #1221 MCP 网关页纯函数单测（web/src/mcp-gateways-view.ts）：
  *  无责任人判定、长期未用/从未用过判定、页头提醒计数、通俗页头与折叠技术说明。数据都是合成的。 */
 import {
+  formatGrantViewLabel,
+  formatGrantViewTooltip,
+  formatUnavailableGrantLabel,
   IDLE_SESSION_DAYS,
   MCP_HEADER_PLAIN,
   MCP_HEADER_SUBTITLE,
   MCP_TECH_NOTES,
+  parseGrantToken,
   parseSessionTimeMs,
+  resolveGrantViewItems,
   sessionAttentionMessage,
   sessionIdleState,
   sessionNeedsAttention,
   sessionNeedsOwner,
   summarizeMcpSessions,
+  summarizeSessionGrants,
   upstreamPutEntry,
   upstreamReachabilityState,
 } from '../web/src/mcp-gateways-view.ts';
@@ -151,6 +157,67 @@ ok('upstreamPutEntry 对 http 上游保留 url / headers / enabled',
   && !Object.hasOwn(httpPut, 'kind')
   && JSON.stringify(httpPut.headers) === JSON.stringify({ 'X-Market-Client': 'mcp/gateway' }),
   JSON.stringify(httpPut));
+
+// #452 按台授权（工具@台）人类可读展示与失效台标记
+ok('parseGrantToken 与服务端 parseGrant 同口径：只认正整数台号',
+  JSON.stringify(parseGrantToken('app_sync@12')) === JSON.stringify({ tool: 'app_sync', wid: 12 })
+  && JSON.stringify(parseGrantToken('workbench_list')) === JSON.stringify({ tool: 'workbench_list', wid: null })
+  && ['app_sync@0', 'app_sync@01', 'app_sync@-1', 'app_sync@slug', 'app_sync@10000000000'].every((t) => {
+    const p = parseGrantToken(t);
+    return p.wid === null && p.tool === t;
+  }));
+
+const serverViewSample = [
+  { token: 'workbench_list', tool: 'workbench_list', wid: null, workbench_name: null, status: 'ok' },
+  { token: 'app_sync@12', tool: 'app_sync', wid: 12, workbench_name: '台甲', status: 'ok' },
+  { token: 'workbench_vars_get@99', tool: 'workbench_vars_get', wid: 99, workbench_name: null, status: 'deleted' },
+];
+const resolvedFromServer = resolveGrantViewItems(
+  ['workbench_list', 'app_sync@12', 'workbench_vars_get@99'],
+  serverViewSample,
+  [{ id: 12, name: '旧前端名' }],
+);
+ok('resolveGrantViewItems 优先使用服务端 grants_view / tools_view（不被前端缓存名覆盖）',
+  resolvedFromServer[1]?.workbench_name === '台甲' && resolvedFromServer[2]?.status === 'deleted',
+  JSON.stringify(resolvedFromServer));
+
+const resolvedFallback = resolveGrantViewItems(
+  ['workbench_list', 'app_sync@12', 'workbench_vars_get@99'],
+  undefined,
+  [{ id: 12, name: '前端台甲' }],
+);
+ok('resolveGrantViewItems 缺失服务端视图时回退到前端台清单并标记失效台',
+  JSON.stringify(resolvedFallback) === JSON.stringify([
+    { token: 'workbench_list', tool: 'workbench_list', wid: null, workbench_name: null, status: 'ok' },
+    { token: 'app_sync@12', tool: 'app_sync', wid: 12, workbench_name: '前端台甲', status: 'ok' },
+    { token: 'workbench_vars_get@99', tool: 'workbench_vars_get', wid: 99, workbench_name: null, status: 'deleted' },
+  ]),
+  JSON.stringify(resolvedFallback));
+
+ok('formatGrantViewLabel：全局保持工具名、按台显示 工具 @ 台名（#id）、空名回退、失效台显式标记',
+  formatGrantViewLabel({ token: 'workbench_list', tool: 'workbench_list', wid: null, workbench_name: null, status: 'ok' }) === 'workbench_list'
+  && formatGrantViewLabel({ token: 'app_sync@12', tool: 'app_sync', wid: 12, workbench_name: '台甲', status: 'ok' }) === 'app_sync @ 台甲（#12）'
+  && formatGrantViewLabel({ token: 'app_sync@12', tool: 'app_sync', wid: 12, workbench_name: '', status: 'ok' }) === 'app_sync @ 台 #12'
+  && formatGrantViewLabel({ token: 'workbench_vars_get@99', tool: 'workbench_vars_get', wid: 99, workbench_name: null, status: 'deleted' }) === 'workbench_vars_get @ 台 #99（已删除或未登记）');
+
+ok('formatGrantViewTooltip：全局返回 undefined，按台和失效台携带原授权项与说明',
+  formatGrantViewTooltip({ token: 'workbench_list', tool: 'workbench_list', wid: null, workbench_name: null, status: 'ok' }) === undefined
+  && String(formatGrantViewTooltip({ token: 'app_sync@12', tool: 'app_sync', wid: 12, workbench_name: '台甲', status: 'ok' })).includes('app_sync@12')
+  && String(formatGrantViewTooltip({ token: 'app_sync@12', tool: 'app_sync', wid: 12, workbench_name: '台甲', status: 'ok' })).includes('台甲')
+  && String(formatGrantViewTooltip({ token: 'workbench_vars_get@99', tool: 'workbench_vars_get', wid: 99, workbench_name: null, status: 'deleted' })).includes('已删除或未登记'));
+
+const sumEmpty = summarizeSessionGrants([]);
+const sumGlobal = summarizeSessionGrants(['workbench_list', 'workbench_summary']);
+const sumMixed = summarizeSessionGrants(['workbench_list', 'app_sync@12', 'workbench_vars_get@99'], serverViewSample);
+ok('summarizeSessionGrants：空=默认拒绝，全全局=N 个，含按台=N 个（其中按台 M 个）且准确计入失效台数',
+  sumEmpty.label === '默认拒绝' && sumEmpty.total === 0 && sumEmpty.scoped === 0 && sumEmpty.deleted === 0
+  && sumGlobal.label === '2 个' && sumGlobal.total === 2 && sumGlobal.scoped === 0 && sumGlobal.deleted === 0
+  && sumMixed.label === '3 个（其中按台 2 个）' && sumMixed.total === 3 && sumMixed.scoped === 2 && sumMixed.deleted === 1,
+  JSON.stringify({ sumEmpty, sumGlobal, sumMixed }));
+
+ok('formatUnavailableGrantLabel：失效按台项标明已删除及保存时剔除，普通不可用工具保持原措辞',
+  formatUnavailableGrantLabel('workbench_vars_get@99', serverViewSample) === 'workbench_vars_get @ 台 #99（已删除或未登记），保存时将剔除'
+  && formatUnavailableGrantLabel('up__x', serverViewSample) === 'up__x（当前不可用）');
 
 console.log(`\nmcp-gateways-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
