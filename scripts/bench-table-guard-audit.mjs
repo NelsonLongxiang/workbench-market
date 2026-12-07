@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * #994 路线 A 的只读核账：锁「六张清旧表没有 no_delete 触发器、报告族四条表的三条守护都在」。
+ * #994 的只读核账：锁「六张清旧表没有 no_delete 触发器、覆盖守卫只在已守的三张上、报告族四条表的三条守护都在」。
  *
  * 口径见 docs/data-views.md 第十四节。这条测试**不加任何触发器、不改任何行为**，只读建出来的库：
  * 六张清旧表（bs_writes、bs_changes、bs_dataset_versions、bs_view_versions、bs_snapshots、bs_snapshot_rows）
@@ -50,10 +50,18 @@ try {
   const have = new Set(triggers.map((g) => g.name));
   ok('bs_report_responses 的三条守护都在（不能改 / 不能删 / 不能用同一个键覆盖）', trioNames.every((n) => have.has(n)), trioNames.filter((n) => !have.has(n)));
 
-  // 3) 六张表也不该被误加 no_update / no_replace（bs_snapshots 只允许改 reason，所以整行 update 也不能锁死；replace 同理）
+  // 3) 六张表也不该被误加整表的 no_update（bs_snapshots 只允许改 reason；改写守卫走 *_immutable 窄规则）
   for (const t of RETENTION) {
-    const forbidden = triggers.filter((g) => g.table === t && /_(no_update|no_replace)$/.test(g.name));
-    ok(`${t}：也没有 no_update / no_replace（只允许窄规则，见第十四节）`, forbidden.length === 0, forbidden.map((g) => g.name));
+    const forbidden = triggers.filter((g) => g.table === t && /_no_update$/.test(g.name));
+    ok(`${t}：没有 no_update（只允许窄规则，见第十四节）`, forbidden.length === 0, forbidden.map((g) => g.name));
+  }
+  // 3a) 覆盖守卫（不能用同一个键覆盖）：已守的三张表要有，另三张还没做。开台库时执行的是 retentionGuards
+  for (const s of kit.retentionGuards) db.exec(s);
+  const guarded = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all().map((r) => String(r.name)));
+  for (const t of RETENTION) {
+    const want = ['bs_dataset_versions', 'bs_snapshots', 'bs_view_versions'].includes(t);
+    ok(`${t}：覆盖守卫${want ? '在' : '还没有'}（见第十四节）`, guarded.has(`${t}_no_replace`) === want, [...guarded].filter((n) => n.startsWith(t)));
+    ok(`${t}：开库守卫跑完也没有 no_delete`, !guarded.has(`${t}_no_delete`));
   }
 
   // 4) 现状读数：报告族四表共 13 条触发器（4 表 × 3 + 论断冻结 1），不因本片而增减
