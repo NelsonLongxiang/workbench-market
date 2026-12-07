@@ -42,6 +42,8 @@ const env = {
   IDENTITY_SEAM_ROOT: root,
   WM_KNOWLEDGE_SYNC_MINUTES: '0',
   WM_YGL_CLI: cliSentinel,
+  // 分片 2c-2：采用要看记下的确认人现在还算确认人（启用的人 + 在名单里）；名单里只有 alpha
+  WM_WORK_ITEM_VERIFY_CONFIRMERS: 'user:alpha',
 };
 
 const headers = (session) => ({ 'sec-fetch-site': 'same-origin', cookie: 'session_id=' + session });
@@ -233,11 +235,19 @@ try {
         .run(`rr_${idx}`, id, '4'.repeat(64), `run_${idx}`, i === 12 ? 'PASS' : 'FAIL', i === 12 ? 0 : 1, '5'.repeat(64), `2026-12-04T02:${idx}:00Z`);
     }
 
+    // 2e-1. 确认人 reviewer-2 不是启用的人、也不在确认人名单里：确认记录再完整，读面也不采用（停止采用，记录保留）
+    const notCurrent = await call(`/api/work-items/${id}/verify`, SESSIONS.alpha);
+    assert.equal(notCurrent.status, 200);
+    assert.equal(notCurrent.body.active_binding, null, '确认人已不作数：不得采用');
+    assert.equal(notCurrent.body.machine_state, 'unverified');
+    assert.equal(db.prepare('SELECT confirmed_by FROM work_item_verify_spec_confirmations WHERE binding_id = ?').get('bind_r1').confirmed_by, 'user:reviewer-2', '确认记录保留');
+    // 2e-2. 换成名单里、启用的 alpha 确认（alpha 不是作者）：采用
+    db.prepare('UPDATE work_item_verify_spec_confirmations SET confirmed_by = ? WHERE binding_id = ? AND revision = 1').run('user:alpha', 'bind_r1');
     const active = await call(`/api/work-items/${id}/verify`, SESSIONS.alpha);
     assert.equal(active.status, 200);
     assert.equal(active.body.machine_state, 'active');
     assert.equal(active.body.active_binding?.id, 'bind_r1');
-    assert.equal(active.body.active_binding?.confirmation?.confirmed_by, 'user:reviewer-2');
+    assert.equal(active.body.active_binding?.confirmation?.confirmed_by, 'user:alpha');
     assert.equal(active.body.binding_count, 1);
     assert.equal(active.body.runs.length, 10, 'run 引用应限制在 10 条以内');
     assert.equal(active.body.runs[0].run_id, 'run_12', '最新 run 排最前');
