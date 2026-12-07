@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * #994 的只读核账：锁「六张清旧表没有 no_delete 触发器、覆盖守卫只在已守的三张上、报告族四条表的三条守护都在」。
+ * #994 的只读核账：锁「六张清旧表没有 no_delete 触发器、覆盖守卫只在已守的四张上、报告族四条表的三条守护都在」。
  *
  * 口径见 docs/data-views.md 第十四节。这条测试**不加任何触发器、不改任何行为**，只读建出来的库：
  * 六张清旧表（bs_writes、bs_changes、bs_dataset_versions、bs_view_versions、bs_snapshots、bs_snapshot_rows）
@@ -55,11 +55,11 @@ try {
     const forbidden = triggers.filter((g) => g.table === t && /_no_update$/.test(g.name));
     ok(`${t}：没有 no_update（只允许窄规则，见第十四节）`, forbidden.length === 0, forbidden.map((g) => g.name));
   }
-  // 3a) 覆盖守卫（不能用同一个键覆盖）：已守的三张表要有，另三张还没做。开台库时执行的是 retentionGuards
+  // 3a) 覆盖守卫（不能用同一个键覆盖）：已守的四张表要有，另两张还没做。开台库时执行的是 retentionGuards
   for (const s of kit.retentionGuards) db.exec(s);
   const guarded = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all().map((r) => String(r.name)));
   for (const t of RETENTION) {
-    const want = ['bs_dataset_versions', 'bs_snapshots', 'bs_view_versions'].includes(t);
+    const want = ['bs_dataset_versions', 'bs_snapshots', 'bs_view_versions', 'bs_snapshot_rows'].includes(t);
     ok(`${t}：覆盖守卫${want ? '在' : '还没有'}（见第十四节）`, guarded.has(`${t}_no_replace`) === want, [...guarded].filter((n) => n.startsWith(t)));
     ok(`${t}：开库守卫跑完也没有 no_delete`, !guarded.has(`${t}_no_delete`));
   }

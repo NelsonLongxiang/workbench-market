@@ -530,11 +530,11 @@
 | `bs_dataset_versions` | 每新建版本后每个数据集保留最近 `BENCH_LIMITS.datasetVersions` 个（100） | `DELETE … WHERE dataset = ? AND version <= ?`（`bench-store-core.ts:957`；恢复路径 `:992`） | **整行建好即不改**（版本是历史事实；该表没有 `sha256` 列——带 `sha256` 的是 `bs_view_versions`，2026-12-07 按实际列修正） | 版本行本身即审计；恢复会新写版本，不改旧行 | PG：`BEFORE UPDATE`（整行）可守（路线 B） |
 | `bs_view_versions` | 每保存视图后保留最近 `BENCH_LIMITS.viewVersions` 个（100），**当前生效版必留** | `DELETE … WHERE version <= ? AND version <> ?`（`bench-store-core.ts:1888`） | **整行建好即不改**（原写「版本内容与 `sha256` 不改」；保存视图只新增版本行，没有任何改旧行的路径，2026-12-07 收成整行） | 版本行本身即审计 | PG：同 `bs_dataset_versions`（路线 B） |
 | `bs_snapshots` | 每个数据集最多留 `BENCH_LIMITS.snapshots` 份（5），删最旧 | `DELETE FROM bs_snapshots WHERE id = ?`（`bench-store-core.ts:1263`）；**`reason` 允许改一次**（`replace` 归因，`:1251`） | 只允许改 `reason`；`id`/`dataset`/`dataset_version`/`row_count`/`content`/`content_sha256`/`author`/`at` 建好不改（表里没有 `why` 列，2026-12-07 按实际列修正） | 快照行即留痕；`reason` 的改动也留痕 | PG：`BEFORE UPDATE` 逐列比较（`IS DISTINCT FROM`）可守（路线 B） |
-| `bs_snapshot_rows` | 随所属快照一起删 | `DELETE … WHERE snapshot_id = ?`（`bench-store-core.ts:1262`） | 行内容建好即不改 | 随快照 | PG：可守「行内容不改」 |
+| `bs_snapshot_rows` | 随所属快照一起删 | `DELETE … WHERE snapshot_id = ?`（`bench-store-core.ts:1262`） | **整行建好即不改**（行只在建快照时整批写入，没有任何改旧行的路径） | 随快照 | PG：`BEFORE UPDATE`（整行）可守（路线 B） |
 
-**不能用同一个键覆盖（路线 B）**：`bs_dataset_versions`、`bs_snapshots`、`bs_view_versions` 另有 `BEFORE INSERT` 守卫 `<表名>_no_replace`，SQLite 与 PostgreSQL 成对。原因：SQLite 的 `REPLACE` 冲突处理先删旧行再插新行，上表的 `BEFORE UPDATE` 看不到。键已存在的插入一律拒（`ON CONFLICT … DO UPDATE / DO NOTHING` 撞上已有键也拒；快照改 `reason` 走 `UPDATE`），复合主键的 `bs_dataset_versions` 在 SQLite 里撞隐含行号同样拒；删掉之后用同一个键重新插入照常。另三张表还没有这条。
+**不能用同一个键覆盖（路线 B）**：`bs_dataset_versions`、`bs_snapshots`、`bs_view_versions`、`bs_snapshot_rows` 另有 `BEFORE INSERT` 守卫 `<表名>_no_replace`，SQLite 与 PostgreSQL 成对。原因：SQLite 的 `REPLACE` 冲突处理先删旧行再插新行，上表的 `BEFORE UPDATE` 看不到。键已存在的插入一律拒（`ON CONFLICT … DO UPDATE / DO NOTHING` 撞上已有键也拒；快照改 `reason` 走 `UPDATE`），复合主键的 `bs_dataset_versions`、`bs_snapshot_rows` 在 SQLite 里撞隐含行号同样拒；删掉之后用同一个键重新插入照常。`bs_changes`、`bs_writes` 还没有这条。
 
 **与报告族四表的区别**：`bs_report_bindings`/`bs_reports`/`bs_report_claims`/`bs_report_responses` 是**纯追加**，三条守护（不能改/不能删/不能用同一个键覆盖）已由 `server/src/db.ts:3217-3225` 生成、`server/src/services/bench-report-guards.ts` 出合同清单与只读核账（#1313 / #1324）。本节六表**不套那三条**（不加 `no_delete`、不加整表 `no_update`），只锁上述口径与上一段的覆盖守卫。
 
-**已核账（只读，锁现状）**：`scripts/bench-table-guard-audit.mjs` 断言「六表没有 `no_delete` 触发器、覆盖守卫只在已守的三张上、`bs_report_responses` 三条都在」——任何人以后误加/误删都会被这条测试拦下。
+**已核账（只读，锁现状）**：`scripts/bench-table-guard-audit.mjs` 断言「六表没有 `no_delete` 触发器、覆盖守卫只在已守的四张上、`bs_report_responses` 三条都在」——任何人以后误加/误删都会被这条测试拦下。
 
