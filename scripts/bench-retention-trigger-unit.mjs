@@ -4,6 +4,7 @@
  * 首片守 bs_dataset_versions、bs_snapshots；第二片守 bs_view_versions（整行建好即不改，清旧 DELETE 仍通）。
  * 第三片守这三张表的覆盖式插入（SQLite 的 REPLACE 冲突处理先删后插，BEFORE UPDATE 看不到）。
  * 第四片守 bs_snapshot_rows：整行建好即不改、拒覆盖；整批插入与随快照删照常。
+ * 末片守 bs_changes、bs_writes 两张日志表：整行建好即不改、拒覆盖（bs_writes 的键还有 idem_key）；按编号清旧照常。
  *
  * 三面都要测到（评审 7491128844 的教训）：
  *  1. 拦：改受守列 -> 必须报**触发器自己**的消息（不是「no such column」这类语句错误），否则算没拦住；
@@ -143,6 +144,44 @@ ok('快照行普通插入撞键的报错带 duplicate key', dupRow.blocked, dupR
 ok('清旧路径仍通：按快照整份删行', db.prepare('DELETE FROM bs_snapshot_rows WHERE snapshot_id = ?').run(1).changes === 3 && db.prepare('SELECT COUNT(*) AS n FROM bs_snapshot_rows').get().n === 2);
 ok('放：删掉之后同一个键可以重新写', addRows.run(1, '[1]').changes === 1);
 
+// 3e) 两张日志表：整行建好即不改、拒覆盖；按编号清旧照常
+const addChange = db.prepare("INSERT INTO bs_changes (kind, target, from_version, to_version, actor, note, at) VALUES (?, 'd1', 0, 1, 'a', 'n', 1)");
+const addWrite = db.prepare("INSERT INTO bs_writes (dataset, op, idem_key, body_sha256, row_count, actor, at, result) VALUES ('d1', 'upsert', ?, 'h', 1, 'a', 1, '{}')");
+ok('放：两张日志表照常用自增 id 追加', addChange.run('create').changes === 1 && addChange.run('alter').changes === 1 && addWrite.run('a\nk1').changes === 1 && addWrite.run(null).changes === 1 && addWrite.run(null).changes === 1);
+const LOG_COLS = {
+  bs_changes: ['id', 'kind', 'target', 'from_version', 'to_version', 'actor', 'note', 'at'],
+  bs_writes: ['id', 'dataset', 'op', 'idem_key', 'body_sha256', 'row_count', 'actor', 'at', 'result'],
+};
+const LOG_MSG = { bs_changes: '变更记录建好即不改', bs_writes: '写入记录建好即不改' };
+for (const [table, list] of Object.entries(LOG_COLS)) {
+  const before = dump(table);
+  ok('期望列清单就是 ' + table + ' 的全部列', JSON.stringify(cols(table)) === JSON.stringify(list), cols(table));
+  for (const col of list) {
+    const val = ['id', 'from_version', 'to_version', 'row_count', 'at'].includes(col) ? '99' : "'zz'";
+    const r = blockedBy(() => db.prepare('UPDATE ' + table + ' SET ' + col + ' = ' + val + ' WHERE id = 1').run(), LOG_MSG[table]);
+    ok('拦：' + table + ' 改 ' + col + ' 被触发器拒（消息来自触发器）', r.blocked, r.why);
+  }
+  ok('被拒之后 ' + table + ' 一字未变', dump(table) === before, dump(table));
+}
+const CHANGE_VALUES = "(id, kind, target, from_version, to_version, actor, note, at) VALUES (1, 'forged', 'd1', 0, 1, 'a', 'n', 1)";
+const WRITE_COLS = '(dataset, op, idem_key, body_sha256, row_count, actor, at, result)';
+for (const [table, how, sql] of [
+  ['bs_changes', 'OR REPLACE 同 id', 'INSERT OR REPLACE INTO bs_changes ' + CHANGE_VALUES],
+  ['bs_changes', 'upsert 改写', 'INSERT INTO bs_changes ' + CHANGE_VALUES + ' ON CONFLICT (id) DO UPDATE SET kind = excluded.kind'],
+  ['bs_writes', 'OR REPLACE 同 id', "INSERT OR REPLACE INTO bs_writes (id, dataset, op, idem_key, body_sha256, row_count, actor, at, result) VALUES (1, 'd1', 'forged', 'other', 'h', 1, 'a', 1, '{}')"],
+  ['bs_writes', 'OR REPLACE 换 id、撞 idem_key', "INSERT OR REPLACE INTO bs_writes " + WRITE_COLS + " VALUES ('d1', 'forged', 'a' || char(10) || 'k1', 'h2', 9, 'a', 2, '{\"forged\":true}')"],
+  ['bs_writes', 'upsert 撞 idem_key', "INSERT INTO bs_writes " + WRITE_COLS + " VALUES ('d1', 'forged', 'a' || char(10) || 'k1', 'h2', 9, 'a', 2, '{}') ON CONFLICT (idem_key) DO UPDATE SET result = excluded.result"],
+]) {
+  const before = dump(table);
+  const r = blockedBy(() => db.prepare(sql).run(), table + ' ' + OVERWRITE);
+  ok('拦：' + table + ' ' + how + '（消息来自覆盖守卫，行一字不变）', r.blocked && dump(table) === before, r.blocked ? dump(table) : r.why);
+}
+const dupKey = blockedBy(() => addWrite.run('a\nk1'), 'duplicate key');
+ok('同一个幂等键普通插入的报错带 duplicate key（事务层照旧译成冲突）', dupKey.blocked, dupKey.why);
+// 清旧的原语句：按编号删旧行
+ok('清旧路径仍通：两张日志表按编号删旧行', db.prepare('DELETE FROM bs_changes WHERE id <= ?').run(1).changes === 1 && db.prepare('DELETE FROM bs_writes WHERE id <= ?').run(1).changes === 1);
+ok('放：清掉之后同一个幂等键可以重新记', addWrite.run('a\nk1').changes === 1);
+
 ok('放：往后加新版本照常', addView.run(3, '{"v":3}', 's3', 'a', 'n', 3).changes === 1);
 // 清旧的原语句（bench-store-core.ts 保存视图之后那一句）：删旧版本、留下生效版
 const cleared = db.prepare('DELETE FROM bs_view_versions WHERE version <= ? AND version <> ?').run(2, 2);
@@ -156,7 +195,13 @@ ok('PG 语句成对：bs_view_versions 先建函数、后建触发器', fnAt >= 
 const rowsFn = pg.findIndex((s) => s.startsWith('CREATE OR REPLACE FUNCTION bs_snapshot_rows_immutable_fn() RETURNS trigger') && s.includes('RAISE EXCEPTION') && s.includes(ROWS_MSG));
 const rowsTr = pg.indexOf('CREATE OR REPLACE TRIGGER bs_snapshot_rows_immutable BEFORE UPDATE ON bs_snapshot_rows FOR EACH ROW EXECUTE FUNCTION bs_snapshot_rows_immutable_fn()');
 ok('PG 语句成对：bs_snapshot_rows 先建函数、后建触发器', rowsFn >= 0 && rowsTr > rowsFn, { rowsFn, rowsTr });
-for (const t of ['bs_dataset_versions', 'bs_snapshots', 'bs_view_versions', 'bs_snapshot_rows']) {
+for (const t of ['bs_changes', 'bs_writes']) {
+  const f = pg.findIndex((s) => s.startsWith('CREATE OR REPLACE FUNCTION ' + t + '_immutable_fn() RETURNS trigger') && s.includes('RAISE EXCEPTION') && s.includes(LOG_MSG[t]));
+  const g = pg.indexOf('CREATE OR REPLACE TRIGGER ' + t + '_immutable BEFORE UPDATE ON ' + t + ' FOR EACH ROW EXECUTE FUNCTION ' + t + '_immutable_fn()');
+  ok('PG 语句成对：' + t + ' 先建函数、后建触发器', f >= 0 && g > f, { f, g });
+}
+ok('PG 语句：bs_writes 覆盖守卫连 idem_key 一起比', pg.some((s) => s.includes('bs_writes_no_replace_fn') && s.includes('idem_key = NEW.idem_key') && s.includes('id = NEW.id')));
+for (const t of ['bs_dataset_versions', 'bs_snapshots', 'bs_view_versions', 'bs_snapshot_rows', 'bs_changes', 'bs_writes']) {
   const f = pg.findIndex((s) => s.startsWith('CREATE OR REPLACE FUNCTION ' + t + '_no_replace_fn() RETURNS trigger') && s.includes('IF EXISTS (SELECT 1 FROM ' + t + ' WHERE ') && s.includes('RAISE EXCEPTION') && s.includes('RETURN NEW') && !s.includes('rowid'));
   const g = pg.indexOf('CREATE OR REPLACE TRIGGER ' + t + '_no_replace BEFORE INSERT ON ' + t + ' FOR EACH ROW EXECUTE FUNCTION ' + t + '_no_replace_fn()');
   ok('PG 语句成对：' + t + ' 覆盖守卫先建函数、后建触发器（不带行号写法）', f >= 0 && g > f, { f, g });
@@ -185,7 +230,9 @@ between.exec('DROP TRIGGER IF EXISTS bs_dataset_versions_immutable');
 between.exec('DROP TRIGGER IF EXISTS bs_snapshots_identity_immutable');
 between.exec('DROP TRIGGER IF EXISTS bs_view_versions_immutable');
 between.exec('DROP TRIGGER IF EXISTS bs_snapshot_rows_immutable');
-const NO_REPLACE_NAMES = ['bs_dataset_versions_no_replace', 'bs_snapshots_no_replace', 'bs_view_versions_no_replace', 'bs_snapshot_rows_no_replace'];
+between.exec('DROP TRIGGER IF EXISTS bs_changes_immutable');
+between.exec('DROP TRIGGER IF EXISTS bs_writes_immutable');
+const NO_REPLACE_NAMES = ['bs_dataset_versions_no_replace', 'bs_snapshots_no_replace', 'bs_view_versions_no_replace', 'bs_snapshot_rows_no_replace', 'bs_changes_no_replace', 'bs_writes_no_replace'];
 for (const n of NO_REPLACE_NAMES) between.exec('DROP TRIGGER IF EXISTS ' + n);
 const beforeTriggers = between.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all().map((r) => String(r.name));
 ok('前置：删掉后存量库确实没有守卫', !beforeTriggers.includes('bs_dataset_versions_immutable') && !beforeTriggers.includes('bs_snapshots_identity_immutable') && !beforeTriggers.includes('bs_view_versions_immutable'), beforeTriggers);
@@ -205,7 +252,11 @@ ok('存量第 3 版库打开后带 bs_snapshot_rows_immutable', afterTriggers.in
 after.prepare("INSERT INTO bs_snapshot_rows (snapshot_id, seq, row) VALUES (70, 1, '{}')").run();
 const r5 = blockedBy(() => after.prepare("UPDATE bs_snapshot_rows SET row = 'zz' WHERE snapshot_id = 70").run(), ROWS_MSG);
 ok('存量库补上的守卫真的拦住改快照行', r5.blocked, r5.why);
-ok('存量第 3 版库打开后带四张表的覆盖守卫', NO_REPLACE_NAMES.every((n) => afterTriggers.includes(n)), afterTriggers);
+ok('存量第 3 版库打开后带两张日志表的整行守卫', afterTriggers.includes('bs_changes_immutable') && afterTriggers.includes('bs_writes_immutable'), afterTriggers);
+after.prepare("INSERT INTO bs_writes (dataset, op, idem_key, body_sha256, row_count, actor, at, result) VALUES ('d9', 'upsert', 'legacy-k', 'h', 1, 'a', 1, '{}')").run();
+const r6 = blockedBy(() => after.prepare("UPDATE bs_writes SET result = 'zz' WHERE idem_key = 'legacy-k'").run(), LOG_MSG.bs_writes);
+ok('存量库补上的守卫真的拦住改写入记录', r6.blocked, r6.why);
+ok('存量第 3 版库打开后带六张表的覆盖守卫', NO_REPLACE_NAMES.every((n) => afterTriggers.includes(n)), afterTriggers);
 const r4 = blockedBy(() => after.prepare("INSERT OR REPLACE INTO bs_view_versions (version, content, sha256, author, note, at) VALUES (7, 'zz', 'y', 'a', 'n', 1)").run(), '不能用同一个键覆盖');
 ok('存量库补上的覆盖守卫真的生效', r4.blocked, r4.why);
 // 6) 存量库补上的守卫真的生效（不是只有名字）
