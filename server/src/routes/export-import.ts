@@ -1,5 +1,5 @@
 /**
- * 导出与导入的路由（/api/export、/api/import），连同只有导入用的 importErr。原样搬自 index.ts，一个字没改，只多了两格缩进。
+ * 导出与导入的路由（/api/export、/api/import），连同只有导入用的 importErr。原样搬自 index.ts；之后的改动：#452 G2 整库替换后剔除指向被删台的按台授权。
  * 导出缺省脱敏；?reveal=1 取真值要求完整管理员（口令、管理员登录、owner 授予，浏览器来的要同源），不满足 403，不降级成掩码；
  * 只持 admin 授予的系统管理员也是 403（工作台配置的真值里有业务系统的凭据，2026-11-16 属主定）。
  * 导入整批预检全过才进事务（事务语句在 WorkbenchService 里），任一失败整体回滚零写。
@@ -34,10 +34,12 @@ export interface ExportImportDeps {
   adminGuard: (req: express.Request, res: express.Response) => boolean;
   /** 设置读的分级（同 GET /api/settings）：管理员（同源）与本机命令行为真，别人为假 */
   settingsAdminRead: (req: express.Request) => Promise<boolean>;
+  /** #452 G2：整库导入替换删掉的那些台，把会话里指向它们的 工具@台 剔掉（写审计）；返回改到的会话数 */
+  pruneGrantsOfReplacedBenches: (wids: ReadonlySet<number>) => number;
 }
 
 export function registerExportImportRoutes(app: HttpService, deps: ExportImportDeps): void {
-  const { listWorkbenches, maskForApi, URL_POLICY, admitOrDeny, restSubject, markAdmin, adminGuard, settingsAdminRead } = deps;
+  const { listWorkbenches, maskForApi, URL_POLICY, admitOrDeny, restSubject, markAdmin, adminGuard, settingsAdminRead, pruneGrantsOfReplacedBenches } = deps;
   app.get('/api/export', { action: 'market.export', kind: 'read', refine: [{ action: 'market.export-reveal', kind: 'admin', why: '带 reveal=1 取真值要管理员', when: (req) => req.query.reveal === '1' }] }, (req, res, next) => { exportHandler(req, res).catch(next); });
   async function exportHandler(req: express.Request, res: express.Response): Promise<void> {
     // compliance 二期首项：导出默认脱敏（compliance 范围 kb ab3279b84a 的「导出面」——
@@ -110,6 +112,8 @@ export function registerExportImportRoutes(app: HttpService, deps: ExportImportD
     });
     const svcWb = svc<WorkbenchService>('workbench');
     const inserted: { id: number; key: string | null; allowlisted: boolean }[] = [];
+    // #452 G2：替换前记下现有台号；导入提交后，不在了的台的按台授权从会话里剔掉（台号是 AUTOINCREMENT，旧号不会被新卡片复用）
+    const replacedIds = mode === 'replace' ? new Set((svcWb.all() as unknown as { id: number }[]).map((r) => Number(r.id))) : null;
     svcWb.importBegin();
     try {
       if (mode === 'replace') {
@@ -147,6 +151,11 @@ export function registerExportImportRoutes(app: HttpService, deps: ExportImportD
       svcWb.importRollback();
       console.error('[import] 事务回滚：', (e as Error)?.message ?? e);
       throw new HttpError(500, 'import_failed', { message: '导入写入失败，已整体回滚（原数据未变）' });
+    }
+    // #452 G2：剔除放在导入事务之外（会话授权走自己的事务）；失败只记警告，不让已提交的导入报错——调用侧对已删台本就 fail-closed，保存授权时也会剔
+    if (replacedIds) {
+      const gone = new Set([...replacedIds].filter((id) => !svcWb.exists(id)));
+      try { pruneGrantsOfReplacedBenches(gone); } catch (err) { console.warn(`[mcp] 整库导入替换后剔除按台授权失败（下次保存授权时仍会剔除）：${(err as Error)?.message ?? err}`); }
     }
     // commit 之后才写 allow：每个命中许可的行恰一条
     let auditOk = true;
