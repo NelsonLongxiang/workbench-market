@@ -34,7 +34,7 @@ import { isInsideRoot } from '../path-inside.ts';
 import { isVarRef } from '../bench-bindings.ts';
 import {
   BENCH_LIMITS, BenchError, COLUMN_TYPES, NAME_RE, REPORT_LIST_DATASET, REPORT_READ_REQUIRED, SYSTEM_COLUMNS, coerceValue, decodeValue, hasProvenance, physCol, physTable, planQuery, publicColumn,
-  type ColumnDef, type ColumnRef, type DatasetDef, type OutColumn,
+  type ColumnDef, type ColumnRef, type DatasetDef, type LineageKind, type LineageRole, type OutColumn,
 } from '../bench-query.ts';
 import { DAG_LIMITS, dagGraphMeta, diffJson, safeLink, validateViewDoc, type JsonDiff, type ViewDoc, type ViewBlock } from '../bench-views.ts';
 import { tableTarget, tableDigest, type TableTarget } from '../bench-table.ts';
@@ -105,7 +105,7 @@ export type WriteCtx = { actor: string; at: number; idemKey?: string; idemActor?
 export type Provenance = { area: string; task: string; batch: string; grant: string; upstream?: string[]; supersedes?: (number | null)[] };
 const PROV_TEXT_RE = /^[\x21-\x7e]{1,128}$/;
 export type WriteResult = { dataset: string; op: string; rows: number; row_count: number; data_bytes?: number; snapshot_id?: number; inserted?: number; updated?: number; deleted?: number; duplicate?: boolean; ids?: number[] };
-export type DatasetInput = { name: string; title?: string; description?: string; columns: { name: string; type: string; label?: string; required?: boolean; values?: Record<string, string>; auto?: boolean; format?: unknown; scale?: unknown; detail_only?: unknown; ref?: unknown }[]; key?: string[] };
+export type DatasetInput = { name: string; title?: string; description?: string; columns: { name: string; type: string; label?: string; required?: boolean; values?: Record<string, string>; auto?: boolean; format?: unknown; scale?: unknown; detail_only?: unknown; ref?: unknown; lineage?: unknown }[]; key?: string[] };
 export type ViewVersion = { version: number; sha256: string; author: string; note: string; at: number; active: boolean };
 export type BenchChange = { kind: string; bench: string; target: string; from: number; to: number; actor: string; at: number };
 
@@ -259,6 +259,16 @@ function normalizeColumnRef(col: string, raw: unknown, at: string): ColumnRef | 
   return { dataset: raw.dataset, column: raw.column, ...(require ? { require } : {}), ...(group ? { group } : {}) };
 }
 
+/**
+ * #1248 S1：列上的谱系声明的核对。lineage 只能是 'kind' | 'origin' | 'sha256'（三个角色各管一件事）；
+ * 同一个数据集里每个角色最多声明一列——两列都自称 kind，写入时无法判断听谁的。
+ */
+function normalizeColumnLineage(col: string, raw: unknown, at: string): LineageRole | undefined {
+  if (raw === undefined) return undefined;
+  if (raw !== 'kind' && raw !== 'origin' && raw !== 'sha256') throw new BenchError('invalid', `${at}（${col}）：lineage 只能是 kind、origin、sha256 之一`);
+  return raw;
+}
+
 /** 把一份数据集定义核对并规范化（列名、类型、主键）；主键列一律必填 */
 function normalizeDataset(input: DatasetInput): { name: string; title: string; description: string | undefined; columns: ColumnDef[]; key: string[] } {
   if (!isObj(input)) throw new BenchError('invalid', '数据集定义须为对象');
@@ -281,7 +291,7 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; d
   const columns = input.columns.map((c, i) => {
     const at = `第 ${i + 1} 列`;
     if (!isObj(c)) throw new BenchError('invalid', `${at} 须为对象`);
-    const ex = Object.keys(c).filter((k) => !['name', 'type', 'label', 'required', 'values', 'auto', 'format', 'scale', 'detail_only', 'ref'].includes(k));
+    const ex = Object.keys(c).filter((k) => !['name', 'type', 'label', 'required', 'values', 'auto', 'format', 'scale', 'detail_only', 'ref', 'lineage'].includes(k));
     if (ex.length) throw new BenchError('invalid', `${at} 有不认识的键：${ex.join('、')}`);
     if (typeof c.name !== 'string' || !NAME_RE.test(c.name)) throw new BenchError('invalid', `${at}：列名须为小写字母开头，只含小写字母、数字、下划线，最多 48 个字符`);
     if (seen.has(c.name)) throw new BenchError('invalid', `列名重复：${c.name}`);
@@ -312,8 +322,9 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; d
     // #1247 S1 写前引用守卫：ref 声明「这一列的值必须指向同一台另一份数据集里的一行」。只加在列定义上，不新增表、不新增路由；旧数据集不声明时整条路径不变。
     const ref = normalizeColumnRef(c.name, c.ref, at);
     if (c.auto === true && !(c.type === 'integer' && key.length === 1 && key[0] === c.name)) throw new BenchError('invalid', `${at}（${c.name}）：auto 只用于唯一的整数主键列`);
-    return { name: c.name, type: c.type as ColumnDef['type'], label: c.label ?? '', required: c.required === true || key.includes(c.name), ...(values ? { values } : {}), ...(c.auto === true ? { auto: true as const } : {}), ...(c.format !== undefined ? { format: c.format as Record<string, unknown> } : {}), ...(typeof c.scale === 'number' ? { scale: c.scale } : {}), ...(c.detail_only === true ? { detail_only: true as const } : {}), ...(ref ? { ref } : {}) };
-  });
+    const lineage = normalizeColumnLineage(c.name, c.lineage, at);
+    return { name: c.name, type: c.type as ColumnDef['type'], label: c.label ?? '', required: c.required === true || key.includes(c.name), ...(values ? { values } : {}), ...(c.auto === true ? { auto: true as const } : {}), ...(c.format !== undefined ? { format: c.format as Record<string, unknown> } : {}), ...(typeof c.scale === 'number' ? { scale: c.scale } : {}), ...(c.detail_only === true ? { detail_only: true as const } : {}), ...(ref ? { ref } : {}), ...(lineage ? { lineage } : {}) };
+});
   // #1247 评审必改 1：同组引用必须指同一个数据集、同一组附加条件——否则「两列各核各的」会放过「用别的规格的发送许可」
   {
     const groups = new Map<string, typeof columns>();
@@ -328,6 +339,13 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; d
       for (const c of cs) if (c.ref!.dataset !== ds0) throw new BenchError('invalid', `引用组 ${g} 里的 ${c.name} 指向 ${c.ref!.dataset}，同组其他列指向 ${ds0}；同组必须指同一个数据集（各列可以各自附加 require）`);
     }
   }
+  // #1248 S1：三个谱系角色各最多一列；声明了 kind 就必须有 origin（不然「派生/副本指向谁」无从判断）；sha256 只能跟 kind 一起出现
+  for (const role of ['kind', 'origin', 'sha256'] as const) {
+    const hits = columns.filter((x) => x.lineage === role);
+    if (hits.length > 1) throw new BenchError('invalid', `谱系角色 ${role} 只能声明一列，现在是 ${hits.map((x) => x.name).join('、')}`);
+  }
+  if (columns.some((x) => x.lineage === 'kind') && !columns.some((x) => x.lineage === 'origin')) throw new BenchError('invalid', '声明了 kind 列就要同时声明 origin 列（派生/副本指向哪一行）');
+  if (columns.some((x) => x.lineage === 'sha256') && !columns.some((x) => x.lineage === 'kind')) throw new BenchError('invalid', '声明了 sha256 列就要同时声明 kind 列（只有副本才比对摘要）');
   for (const k of key) {
     const c = columns.find((x) => x.name === k);
     if (!c) throw new BenchError('invalid', `主键里的列 ${k} 不在列定义里`);
@@ -736,6 +754,76 @@ export class BenchStoreCore {
     // 行号拼进 details（评审必改 4：注释说要点名第几行，details 里就得有）
     for (const [row, msgs] of [...rowMiss].sort((a, b) => a[0] - b[0])) errs.push(`第 ${row + 1} 行：${msgs.join('；')}`);
     if (errs.length) throw new BenchError('conflict', `有 ${errs.length} 处引用不合格，整批未写入`, errs.slice(0, 50));
+  }
+
+/**
+   * #1248 S1：按主键改单格时，把这一行改完之后的样子拼出来交给 checkLineage——
+   * 只给改动的那一格看不出「这一行是什么角色、指向谁」，必须合成整行。
+   */
+  private async lineageRowAfter(ds: DatasetDef, keyVals: (string | number | null)[], column: string, value: string | number | null): Promise<CheckedRow[]> {
+    if (!ds.columns.some((c) => c.lineage !== undefined)) return [];
+    const where = ds.key.map((k) => `${physCol(k)} = ?`).join(' AND ');
+    const cur = await this.conn.all(`SELECT ${ds.columns.map((c) => physCol(c.name)).join(', ')} FROM ${physTable(ds.name)} WHERE ${where} LIMIT 1`, keyVals);
+    if (!cur.length) return [];
+    const cols: string[] = [], vals: (string | number | null)[] = [];
+    for (const c of ds.columns) {
+      cols.push(c.name);
+      vals.push(c.name === column ? value : (cur[0][physCol(c.name)] as string | number | null));
+    }
+    return [{ cols, vals }];
+  }
+  /**
+   * #1248 S1 跨行谱系守卫：在写入事务内、真正 INSERT/UPDATE 之前核这一批行——
+   * ① kind 必须是 original / derived / copy 之一；② 非 original 行必须给 origin，且指向本数据集里已存在的一行；
+   * ③ 声明了 sha256 列时，copy 行给的摘要必须与它那张原件一致（原件那一行自己的摘要）。
+   * 不合规整批拒绝（409 conflict），details 逐条点名第几行哪一列；不落半条。没有声明 lineage 的数据集在这里一行 SQL 都不跑。
+   */
+  private async checkLineage(ds: DatasetDef, rows: CheckedRow[]): Promise<void> {
+    const kindCol = ds.columns.find((c) => c.lineage === 'kind'), originCol = ds.columns.find((c) => c.lineage === 'origin'), shaCol = ds.columns.find((c) => c.lineage === 'sha256');
+    if (!kindCol || !originCol) return;
+    if (!ds.key.length) throw new BenchError('unsupported', `数据集 ${ds.name} 声明了谱系但没有主键，无法指向原件那一行`);
+    const errs: string[] = [], tbl = physTable(ds.name), keyCol = ds.key[0], kindTable = physCol(kindCol.name), originTable = physCol(originCol.name);
+    const KINDS: LineageKind[] = ['original', 'derived', 'copy'];
+    // 先记下这一批自己给的 kind/摘要：同一批里「原件 + 副本一起写」是正常写法，不能只认库里已有的行
+    const inBatch = new Map<string, { kind: unknown; sha: unknown }>();
+    for (const r of rows) {
+      const j = r.cols.indexOf(kindCol.name);
+      if (j < 0) continue;
+      const k = r.cols.indexOf(ds.key[0]);
+      if (k < 0 || r.vals[k] === null) continue;
+      const s = shaCol ? r.cols.indexOf(shaCol.name) : -1;
+      inBatch.set(String(r.vals[k]), { kind: r.vals[j], sha: s < 0 ? undefined : r.vals[s] });
+    }
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i], at = `第 ${i + 1} 行`;
+      const pick = (name: string) => { const j = r.cols.indexOf(name); return j < 0 ? undefined : r.vals[j]; };
+      const kindAt = pick(kindCol.name), originAt = pick(originCol.name), shaAt = shaCol ? pick(shaCol.name) : undefined;
+      if (kindAt === undefined) continue; // 这一批没动 kind 列（按主键改别的列）
+      if ((i & 63) === 0) this.conn.check('核对谱系');
+      if (typeof kindAt !== 'string' || !KINDS.includes(kindAt as LineageKind)) { errs.push(`${at}（${kindCol.name}）：须为 ${KINDS.join(' / ')} 之一，收到 ${JSON.stringify(kindAt).slice(0, 40)}`); continue; }
+      const hasOrigin = originAt !== undefined && originAt !== null && originAt !== '';
+      // 原件可以不写 origin；写了就要核——留着一条指向不存在行的 origin，比空着更容易误导后面读的人
+      if (!hasOrigin) {
+        if (kindAt !== 'original') errs.push(`${at}（${originCol.name}）：${kindAt} 行必须指向原件那一行的 ${keyCol}`);
+        continue;
+      }
+      const self = pick(keyCol);
+      if (self !== undefined && self !== null && String(self) === String(originAt)) { errs.push(`${at}（${originCol.name}）：不能指向自己`); continue; }
+      // 原件可能就在这一批里（还没入库），也可能已经在库里；两处都要看
+      const own = inBatch.get(String(originAt));
+      let parentKind: unknown, parentSha: unknown;
+      if (own) { parentKind = own.kind; parentSha = own.sha; } else {
+        const hit = await this.conn.all(`SELECT ${kindTable} AS k${shaCol ? ', ' + physCol(shaCol.name) + ' AS s' : ''} FROM ${tbl} WHERE ${physCol(keyCol)} = ? LIMIT 1`, [originAt]);
+        if (!hit.length) { errs.push(`${at}（${originCol.name}）：本数据集里（这一批和库里）都没有 ${keyCol} = ${String(originAt).slice(0, 60)} 的那一行`); continue; }
+        parentKind = hit[0].k; parentSha = shaCol ? hit[0].s : undefined;
+      }
+      if (parentKind !== 'original') { errs.push(`${at}（${originCol.name}）：只能指向原件（original）行，${String(originAt).slice(0, 60)} 是 ${JSON.stringify(parentKind).slice(0, 20)}`); continue; }
+      if (kindAt === 'copy' && shaCol) {
+        if (shaAt === undefined || shaAt === null || shaAt === '') { errs.push(`${at}（${shaCol.name}）：副本必须写内容摘要，用来和原件比对`); continue; }
+        if (String(shaAt) !== String(parentSha)) errs.push(`${at}（${shaCol.name}）：副本的摘要与原件 ${String(originAt).slice(0, 60)} 不一致`);
+      }
+    }
+    if (errs.length) throw new BenchError('conflict', `有 ${errs.length} 处谱系不合格，整批未写入`, errs.slice(0, 50));
   }
   private async needOpen(name: string, what: string): Promise<DatasetDef> {
     const ds = await this.need(name);
@@ -1192,6 +1280,7 @@ export class BenchStoreCore {
       const ds = await this.needOpen(name, '整份替换'), rows = decodeInput(input, this.caps.datasetBytes), checked = checkRows(ds, rows, 'full', BENCH_LIMITS.rows, this.caps.datasetBytes);
       return this.logged(ds, 'replace', rows, ctx, async (c) => {
         await this.checkRefs(ds, checked);
+        await this.checkLineage(ds, checked);
         const snapshot_id = ds.row_count > 0 ? (await this.takeSnapshot(ds, 'replace', c)).id : undefined;
         await this.conn.run(`DELETE FROM ${physTable(ds.name)}`);
         await this.insert(ds, checked);
@@ -1249,6 +1338,7 @@ export class BenchStoreCore {
     const checked = checkRows(ds, filled, 'full', BENCH_LIMITS.rowsPerWrite, this.caps.writeBytes, { enforceValues: op === 'form' });
     return this.logged(ds, op, rows, ctx, async () => {
       await this.checkRefs(ds, checked);
+      await this.checkLineage(ds, checked);
       await this.insert(ds, checked);
       return { dataset: ds.name, op, rows: checked.length, row_count: 0, inserted: checked.length, ...(ids && ids.length ? { ids } : {}) };
     });
@@ -1261,6 +1351,7 @@ export class BenchStoreCore {
       const rows = decodeInput(input, this.caps.writeBytes), checked = checkRows(ds, rows, 'partial', BENCH_LIMITS.rowsPerWrite, this.caps.writeBytes);
       return this.logged(ds, 'upsert', rows, ctx, async () => {
         await this.checkRefs(ds, checked);
+        await this.checkLineage(ds, checked);
         const tbl = physTable(ds.name), keyCols = ds.key.map(physCol).join(', ');
         const before = Number((await this.conn.all(`SELECT COUNT(*) AS n FROM ${tbl}`))[0].n);
         let n = 0;
@@ -1714,6 +1805,7 @@ export class BenchStoreCore {
         return { dataset: ds.name, column, value: typed.value, updated: 0, revision: x.revision, unchanged: true };
       }
       await this.checkRefs(ds, [], [{ column, value: typed.value }]);
+      await this.checkLineage(ds, await this.lineageRowAfter(ds, keyVals, column, typed.value));
       const res = await this.logged(ds, 'cell-update', { key: keyVals, column, value: typed.value }, ctx, async () => {
         const n = await this.conn.run('UPDATE ' + tbl + ' SET ' + physCol(column) + ' = ? WHERE ' + where, [typed.value, ...keyVals]);
         // 主键定位到的行必须在，且只能是一行：0 行说明这一行刚被删，多于 1 行说明主键没有唯一约束——一律整笔回滚

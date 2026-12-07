@@ -65,7 +65,14 @@ export type ColumnFormat = Record<string, unknown>;
  * 不给就各自独立核。这是「用别的规格的发送许可也能过」那个口子的堵法。
  */
 export type ColumnRef = { dataset: string; column: string; require?: Record<string, string>; group?: string };
-export type ColumnDef = { name: string; type: BenchColumnType; label: string; required: boolean; values?: Record<string, string>; auto?: true; system?: true; format?: ColumnFormat; scale?: number; detail_only?: true; ref?: ColumnRef };
+/** #1248 S1 跨行谱系：「这一列是本数据集里的原件、派生还是同源副本」 */
+export type LineageKind = 'original' | 'derived' | 'copy';
+/**
+ * #1248 S1：谱系按列声明（和 #1247 的 ref 同一形态，不加表、零迁移）。一个数据集里每个角色最多一列：
+ * kind 列的值取自 LineageKind；origin 列指向本数据集里原件那一行的主键值；sha256 列是内容摘要（副本要与原件一致）。
+ */
+export type LineageRole = 'kind' | 'origin' | 'sha256';
+export type ColumnDef = { name: string; type: BenchColumnType; label: string; required: boolean; values?: Record<string, string>; auto?: true; system?: true; format?: ColumnFormat; scale?: number; detail_only?: true; ref?: ColumnRef; lineage?: LineageRole };
 
 /**
  * 来源列（公共区：领域之间的产出物）。只在建数据集时由服务端带 provenance 开关加上，普通的定义建不出来（列名必须小写字母开头）；
