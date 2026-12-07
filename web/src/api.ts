@@ -484,7 +484,7 @@ async function benchViewsGet(path: string, signal?: AbortSignal): Promise<{ stat
     return { status: r.status, body: await r.json().catch(() => null) };
   } catch { return { status: 0, body: null }; }
 }
-export type BenchTableDetail = { version: number; view: string; params: Record<string, string>; filter_labels: Record<string, string>; revision: string; dataset_title: string; row: Record<string, unknown>; columns: {name: string; label?: string; type?: string}[]; source_row: Record<string, unknown> | null; source_rows: Record<string, unknown>[]; source_truncated: boolean; source_columns: {name: string; label?: string; type?: string}[]; source_status: string; source_message: string };
+export type BenchTableDetail = { version: number; view: string; params: Record<string, string>; filter_labels: Record<string, string>; revision: string; dataset_title: string; dataset_description?: string; row: Record<string, unknown>; columns: {name: string; label?: string; type?: string}[]; source_row: Record<string, unknown> | null; source_rows: Record<string, unknown>[]; source_truncated: boolean; source_columns: {name: string; label?: string; type?: string}[]; source_status: string; source_message: string };
 export async function readBenchTableRow(bench: string, target: TableContext, index: number, row: Record<string, unknown>): Promise<{ status: number; body: BenchTableDetail | null }> {
   try {
     const response = await fetch('/api/bench-views/' + encodeURIComponent(bench) + '/table/row', { method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', Accept: 'application/json'}, body: JSON.stringify({target,index,row}) });

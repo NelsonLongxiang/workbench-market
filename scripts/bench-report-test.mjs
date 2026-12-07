@@ -1436,6 +1436,26 @@ try {
     check(gv && listDenied === 403 && rm?.blocks?.[0]?.error?.code === 'forbidden' && rm?.blocks?.[0]?.data === undefined && rm?.blocks?.[1]?.error?.code === 'forbidden' && rm?.blocks?.[1]?.data === undefined
         && Array.isArray(rm?.blocks?.[2]?.data?.rows) && !JSON.stringify(rm).includes('本月合成结论') && rvk.status === 200,
       'L1 只能看台、不能读报告的人：报告清单的组件不给行也不给条数（forbidden），同一页的别的组件照常；应答里不出现任何结论', { gv, listDenied, blocks: rm?.blocks?.map((b) => [b.type, b.error?.code ?? 'ok']) });
+    // #1287：行详情带上数据集说明（只读，同一份定义里的字段）；没写说明给空串，写了原样给
+    {
+      const dsList = (await bv(boss, 'GET', '/synth-orders/datasets')).json?.datasets ?? [];
+      const before0Cols = dsList.find((d) => d.name === 'orders')?.columns;
+      const ordersVer = dsList.find((d) => d.name === 'orders')?.version;
+      // 订单表此时为空：临时追加一行合成数据，测完按主键删掉，后面各节看到的数据不变
+      const probeRow = Object.fromEntries((before0Cols ?? []).map((c) => [c.name, c.type === 'integer' ? 990001 : c.type === 'date' ? '2026-01-01' : c.type === 'decimal' ? 1 : '合成']));
+      const added = await rows([probeRow], 'append');
+      const before = await render(boss), octx = before?.blocks?.[2]?.table_context, orows = before?.blocks?.[2]?.data?.rows ?? [];
+      const rowNoDesc = octx && orows.length ? await bv(boss, 'POST', '/synth-orders/table/row', { target: octx, index: 0, row: orows[0] }) : null;
+      const setDesc = await bv(boss, 'PUT', '/synth-orders/datasets/orders/description', { description: '用途：合成订单\n维护方：合成组', base: ordersVer });
+      const after = await render(boss), actx = after?.blocks?.[2]?.table_context, arows = after?.blocks?.[2]?.data?.rows ?? [];
+      const rowDesc = actx && arows.length ? await bv(boss, 'POST', '/synth-orders/table/row', { target: actx, index: 0, row: arows[0] }) : null;
+      const removed = await rows([{ id: 990001 }], 'delete');
+      const left = (await render(boss))?.blocks?.[2]?.data?.rows ?? [];
+      check(added.status === 200 && removed.status === 200 && left.length === 0 && rowBoss.json?.dataset_description === '' && rowNoDesc?.status === 200 && rowNoDesc.json?.dataset === 'orders' && rowNoDesc.json?.dataset_description === ''
+          && setDesc.status === 200 && rowDesc?.status === 200 && rowDesc.json?.dataset_description === '用途：合成订单\n维护方：合成组',
+        '#1287 行详情带数据集说明：系统清单与没写说明的给空串，写了说明原样给（只读字段，不改判权）',
+        { ordersVer, added: added.status, removed: removed.status, left: left.length, rowNoDesc: rowNoDesc && `${rowNoDesc.status} ${rowNoDesc.json?.dataset_description}`, setDesc: `${setDesc.status} ${setDesc.text?.slice(0, 120)}`, rowDesc: rowDesc && `${rowDesc.status} ${rowDesc.text?.slice(0, 160)}` });
+    }
     // 只读：表单不能指向它；报告绑定也不能取它的块
     const cur = (await bv(boss, 'GET', '/synth-orders/view')).json, curDoc = cur?.view?.content ?? cur?.content, curBase = cur?.view?.version ?? cur?.version ?? cur?.active_version;
     const formPut = await bv(boss, 'PUT', '/synth-orders/view', { doc: { ...curDoc, views: [...curDoc.views.filter((v) => v.key !== 'rform'), { key: 'rform', title: '表单', blocks: [{ type: 'form', dataset: '_reports', fields: ['subject'] }] }] }, base: curBase, note: '合成：表单写系统数据集' });
