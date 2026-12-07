@@ -8,11 +8,13 @@
  *   四、回退：按记录还原后，**生效授予集合**与执行前一致（库层只允许状态往前走、revoked 是终态，
  *      所以回退按前态重新授予，撤销行作为历史保留；不是全表逐字节相等）；回退后可以再执行（可重放）；
  *   五、评审两条必改的回归：记录文件已存在时库一行不改且退出码非 0；同一份记录回退两次，第二次改动 0。
+ *   六、按期限判：覆盖授予已到期或先到期、被收口的那条自己已到期时不动；期限盖得住时照收；
+ *      执行后原授予过了期限再回退，只略过那一条、其余照常恢复。
  *
  * 夹具直接建在临时库上（server/src/db.ts 启动建表），跑完删目录；不碰生产库。
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -129,6 +131,67 @@ try {
     assert.ok(second.skipped.length >= 3)
     assert.deepEqual(effOf(), before2, '第二次回退不得改变生效授予集合')
     ok('B2：同一份记录回退两次 → 第二次改动 0，生效集合不变')
+  }
+  console.log('六、按期限判覆盖')
+  {
+    // 库层不许让已过期限的授予生效，所以「已到期」用很短的期限造出来再等它过去（每条按写入时刻算，慢机器也不会写到一半就过期）
+    const LATER = Date.now() + 86_400_000, LATEST = LATER + 86_400_000
+    const SOON = 'soon'
+    let lapseAt = 0
+    const put = (principal, role, scope, source, term) => {
+      const expires = term === SOON ? (lapseAt = Date.now() + 3000) : term
+      const id = Number(db.prepare(
+        "INSERT INTO grants (principal_id, role, scope, expires_at, reason, status, created_by, created_at, updated_at, source) VALUES (?,?,?,?,'合成夹具', 'draft', 'cli', ?, ?, ?)")
+        .run(principal, role, scope, expires, T, T, source).lastInsertRowid)
+      db.prepare("UPDATE grants SET status = 'pending' WHERE id = ?").run(id)
+      db.prepare("UPDATE grants SET status = 'active', approved_by = 'user:fixture', approved_by_principal = 'person:fixture' WHERE id = ?").run(id)
+      return id
+    }
+    const keep = {}, close = {}
+    // 两条规则各四种不许动的形状
+    for (const [tag, upper, upperScope, role, scope, source] of [
+      ['m', 'owner', '*', 'member', '*', 'migration'],
+      ['d', 'area-lead', 'area:delta', 'dept-lead', 'dept:delta', 'manual'],
+    ]) {
+      const pair = (name, upperExp, lowerExp, into) => {
+        const p = 'user:' + tag + '-' + name
+        put(p, upper, upperScope, 'manual', upperExp)
+        into[tag + ':' + name] = put(p, role, scope, source, lowerExp)
+      }
+      pair('cover-lapsed', SOON, null, keep)       // 覆盖授予已到期
+      pair('cover-temporary', LATER, null, keep)   // 覆盖授予有期限、被收口的是长期
+      pair('cover-shorter', LATER, LATEST, keep)   // 覆盖授予比它先到期
+      pair('self-lapsed', null, SOON, keep)        // 被收口的那条自己已到期
+      pair('cover-forever', null, LATER, close)    // 覆盖授予长期
+      pair('cover-longer', LATEST, LATER, close)   // 覆盖授予到期更晚
+      pair('cover-same', LATER, LATER, close)      // 到期时刻相同
+    }
+    await new Promise((r) => setTimeout(r, Math.max(0, lapseAt - Date.now() + 200)))
+
+    const dry6 = run(['--db', DBF, '--json'])
+    const hit = new Set(dry6.changes.map((c) => c.id))
+    for (const [k, id] of Object.entries(keep)) assert.equal(hit.has(id), false, '不许收口：' + k)
+    for (const [k, id] of Object.entries(close)) assert.equal(hit.has(id), true, '应当收口：' + k)
+    ok('覆盖授予已到期 / 先到期、或自己已到期：不动；期限盖得住：照收（两条规则各七种）')
+
+    const rec6 = join(OUT, 'rec6.json')
+    run(['--db', DBF, '--apply', '--record', rec6, '--json'])
+    for (const [k, id] of Object.entries(keep)) assert.equal(statusOf(id), 'active', '执行后仍在：' + k)
+    for (const [k, id] of Object.entries(close)) assert.equal(statusOf(id), 'revoked', '执行后已撤：' + k)
+    ok('执行结果与预检一致')
+
+    // 「执行时还没到期、回退时已经过期」：不靠等，把记录里一条前态的期限改成过去
+    const record = JSON.parse(readFileSync(rec6, 'utf8'))
+    const brief = close['m:cover-longer']
+    record.changes.find((c) => c.id === brief).before.expires_at = Date.now() - 1
+    const rec6b = join(OUT, 'rec6b.json')
+    writeFileSync(rec6b, JSON.stringify(record) + '\n')
+    const back = run(['--db', DBF, '--rollback', '--record', rec6b, '--json'])
+    assert.equal(back.ok, true)
+    assert.equal(back.restored.some((x) => x.revoked_id === brief), false)
+    assert.equal(back.skipped.some((x) => x.id === brief), true)
+    for (const [k, id] of Object.entries(close)) if (id !== brief) assert.equal(back.restored.some((x) => x.revoked_id === id), true, '应当恢复：' + k)
+    ok('回退时原授予已过期限：只略过那一条，其余照常恢复')
   }
 } finally {
   rmSync(OUT, { recursive: true, force: true })
