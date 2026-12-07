@@ -167,7 +167,20 @@ try {
   assert.equal(after.body.latest_binding.status, "pending_confirm");
   assert.equal(after.body.active_binding, null, "本片刻意没有把候选置 active 的路径");
 
-  console.log("work-item-verify-spec-test: PASS（跨站403、非法400、pending_confirm、幂等冲突、摘要失配、自审拒绝）");
+  // 7 【对照】确认这条路径本身必须是活的——证明上面 6/6b 不是把功能整个关死（过修）。
+  //   一条合法确认要真的落账：确认记录在库里可读、confirmed_by 是非挂者、确认时间有值。
+  //   注意：本片的「成功」就是停在 pending_confirm 并留下确认痕迹；把候选转 active 不在本片的合法面内
+  //   （服务端没有任何独立于请求体的来源核验痕迹，这一位留给真正能核的那一片），所以对照探的是落账，不是 status。
+  const okBody = claimed.body.confirmation;
+  assert.ok(okBody && typeof okBody === "object", "确认必须真的落账并回读得到");
+  assert.equal(okBody.binding_id, fresh2.body.binding.id, "确认记录的 binding_id 指向被确认的候选");
+  assert.equal(okBody.revision, fresh2.body.revision, "确认记录的 revision 与被确认的修订一致");
+  assert.equal(okBody.confirmed_by, "cli", "确认人是非挂者（挂者是 alpha；本机回环无浏览器标记时记 cli）");
+  assert.ok(okBody.confirmed_at, "确认时间必须落库");
+  const reRead = await call(`/api/work-items/${id}/verify`, SESSIONS.alpha);
+  assert.equal(reRead.body.latest_binding.confirmation.confirmed_by, "cli", "确认记录经读面可见");
+
+  console.log("work-item-verify-spec-test: PASS（跨站403、非法400、pending_confirm、幂等冲突、摘要失配、自审拒绝、provenance 自报不采信、确认落账对照）");
 } finally {
   await stop();
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
