@@ -695,6 +695,26 @@ try {
       && fixtureList.json.available_scopes.every(scope => scope.label && scope.description)
       && fixtureList.json.limits?.default_expires_in_days === 30 && fixtureList.json.limits?.max_expires_in_days === 90,
     '设置页读到服务端作用域文案与签发期限边界');
+
+    // #1325：数据视图终端命令的令牌作用域矩阵（CI 守护）。bench:read 放行四条读；回滚 403；
+    // 相邻未放行路由（entry）仍须 403——防「多放行一条」不被发现。
+    const curView = await srv.call('GET', '/api/bench-views/demo/view', tokenOwner);
+    const curBase = curView.json?.view?.active_version ?? 0;
+    const publishForMatrix = await srv.call('PUT', '/api/bench-views/demo/view', { ...tokenOwner, body: { base: curBase, note: '权限矩阵合成', doc: { title: '权限矩阵', views: [{ key: 'main', title: '总览', blocks: [] }] } } });
+    const readOnlyIssue = await srv.call('POST', api, { ...tokenOwner, body: { name: '只读视图', scopes: ['bench:read'], benches: ['demo'] } });
+    const readOnly = { headers: { authorization: 'Bearer ' + readOnlyIssue.json?.token } };
+    const roView = await srv.call('GET', '/api/bench-views/demo/view', readOnly);
+    const roVersions = await srv.call('GET', '/api/bench-views/demo/view/versions', readOnly);
+    const roDiff = await srv.call('GET', '/api/bench-views/demo/view/diff?a=1&b=1', readOnly);
+    const roDatasets = await srv.call('GET', '/api/bench-views/demo/datasets', readOnly);
+    const roRollback = await srv.call('POST', '/api/bench-views/demo/view/rollback', { ...readOnly, body: { to: 1, base: 0 } });
+    const roEntry = await srv.call('GET', '/api/bench-views/demo/entry', readOnly);
+    check(readOnlyIssue.status === 201 && publishForMatrix.status === 200 && roView.status === 200 && roVersions.status === 200
+      && roDiff.status === 200 && roDatasets.status === 200
+      && roRollback.status === 403 && roRollback.json?.error === 'personal_token_scope_denied'
+      && roEntry.status === 403 && roEntry.json?.error === 'personal_token_route_denied',
+      '#1325 令牌作用域矩阵：bench:read 读视图/版本/差异/数据集 200；回滚 403；相邻未放行路由 entry 仍 403',
+      { issue: readOnlyIssue.status, publish: publishForMatrix.status, view: roView.status, versions: roVersions.status, diff: roDiff.status, datasets: roDatasets.status, rollback: roRollback.status, entry: roEntry.status });
     const invalidForm = await srv.call('POST', api, { ...tokenOwner, body: { ...input, expires_in_days: 0 } });
     const noSession = await srv.call('GET', api);
     const foreignSession = await srv.call('GET', api, { ...tokenOwner, session: SESSIONS.alpha });

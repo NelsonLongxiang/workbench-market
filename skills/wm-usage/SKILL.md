@@ -30,7 +30,7 @@ wm user login --token-file ./private-token --url https://market.example
 wm user reports demo --subject item:123
 ```
 
-导入会保存一份权限为 0600、绑定该市场来源的本机配置。用 `wm user --help` 查完整参数。按用途选作用域：`bench:read`（查询、读报告）、`bench:write`（建数据集、写行）、`view`（保存视图）、`grants`（MCP 授予）、`report-dimensions`（报告维度治理）。按台操作必须选台；仅使用报告维度治理时可不选台，绑定到台仍须选目标台。市场继续按当前属主身份和业务规则判权。
+导入会保存一份权限为 0600、绑定该市场来源的本机配置。用 `wm user --help` 查完整参数。按用途选作用域：`bench:read`（查询、读视图/版本/差异、读报告）、`bench:write`（建数据集、写行）、`view`（保存/回滚视图）、`grants`（MCP 授予）、`report-dimensions`（报告维度治理）。按台操作必须选台；仅使用报告维度治理时可不选台，绑定到台仍须选目标台。市场继续按当前属主身份和业务规则判权。
 
 - 返回 403 时，核对命令、作用域、可用台与业务权限。
 - 返回 401 时，检查令牌是否到期或已撤销，以及配置是否对应当前市场。需要继续使用时按授权重新签发。
