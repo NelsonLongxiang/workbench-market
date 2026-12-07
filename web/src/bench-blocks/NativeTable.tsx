@@ -1,11 +1,11 @@
 /** Page-owned table actions; the shared renderer still owns columns, pagination and cell formatting. */
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Collapse, Descriptions, Drawer, Spin, Typography } from 'antd';
-import { DownloadOutlined } from '@ant-design/icons';
+import { Alert, Button, Collapse, Descriptions, Drawer, Spin, Tooltip, Typography } from 'antd';
+import { DownloadOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import { TableBlock, type TableBlockProps } from './Table';
 import { EditableCell } from './EditableCell';
 import { exportBenchTable, readBenchTableRow, updateBenchTableCell, type BenchTableDetail } from '../api';
-import { tableReadError, type TableContext } from '../bench-table-view';
+import { datasetDescriptionOf, tableReadError, type TableContext } from '../bench-table-view';
 import { cellEditable, cellKey as cellKeyOf, cellSaveFailure, editableColumn, editableNames, tableEditable, tableGoesReadOnly } from '../bench-cell-edit';
 import { cellKind, cellText, type BlockColumn } from './blocks-view';
 
@@ -103,7 +103,7 @@ export function NativeTable({ bench, context, disabled, editable, can_submit, ..
     {notice && <div role="status" className="wm-grid-full">{notice}</div>}
     <Drawer title="原行／来源详情" open={open} width={640} onClose={() => {seq.current++;setOpen(false);}}>
       {reading ? <Spin /> : error ? <Alert type="warning" showIcon message={error} /> : detail ? <>
-        <Typography.Paragraph>视图第 {detail.version} 版 · {detail.dataset_title} · 当前筛选：{Object.keys(detail.params).length ? Object.entries(detail.params).map(([k,v]) => `${detail.filter_labels[k] ?? "筛选项"}=${v}`).join('；') : '全部'}</Typography.Paragraph>
+        <Typography.Paragraph>视图第 {detail.version} 版 · {detail.dataset_title}{datasetDescriptionOf(detail) && <Tooltip title={<span className="wm-ds-desc-full">{datasetDescriptionOf(detail)}</span>}><InfoCircleOutlined className="wm-ml-1" tabIndex={0} aria-label="数据集说明" data-testid="bench-row-dataset-desc" /></Tooltip>} · 当前筛选：{Object.keys(detail.params).length ? Object.entries(detail.params).map(([k,v]) => `${detail.filter_labels[k] ?? "筛选项"}=${v}`).join('；') : '全部'}</Typography.Paragraph>
         <Alert type={detail.source_status === 'original-row' ? 'info' : 'warning'} showIcon message={detail.source_message} />
         <Typography.Title level={5}>当前结果行（同一上下文）</Typography.Title>
         <Descriptions column={1} bordered size="small" items={fields(detail.row, detail.columns)} />

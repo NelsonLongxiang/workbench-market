@@ -5591,7 +5591,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "907", "etag": "W/\"38b-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "932", "etag": "W/\"3a4-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "version": 1,
               "view": "rows",
@@ -5600,6 +5600,7 @@
               "revision": "<每个实例随机·string·64>",
               "dataset": "items",
               "dataset_title": "合成行",
+              "dataset_description": "",
               "row": { "id": 1, "result": "=literal-synthetic" },
               "columns": [{ "name": "id", "type": "integer", "label": "编号", "role": "dimension" }, { "name": "result", "type": "text", "label": "结果", "role": "dimension" }],
               "source_row": { "id": 1, "result": "=literal-synthetic", "raw": "original-synthetic-1" },
@@ -5729,7 +5730,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "565", "etag": "W/\"235-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "590", "etag": "W/\"24e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "version": 1,
               "view": "rows",
@@ -5738,6 +5739,7 @@
               "revision": "<每个实例随机·string·64>",
               "dataset": "items",
               "dataset_title": "合成行",
+              "dataset_description": "",
               "row": { "id": 1, "result": "=literal-synthetic" },
               "columns": [{ "name": "id", "type": "integer", "label": "编号", "role": "dimension" }, { "name": "result", "type": "text", "label": "结果", "role": "dimension" }],
               "source_row": null,

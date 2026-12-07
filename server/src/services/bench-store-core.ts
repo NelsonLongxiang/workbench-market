@@ -1612,6 +1612,8 @@ export class BenchStoreCore {
       await this.tableRead(target, reports);
       const filterLabels = Object.fromEntries(x.view.blocks.filter(b => b.type === 'filter-bar').flatMap(b => (b.fields as FilterField[]).map(f => [f.name, f.label ?? '筛选项'])));
       return { version: x.version, view: x.view.key, params: x.params, filter_labels: filterLabels, revision: x.revision, dataset: ds.name, dataset_title: ds.title,
+        // #1287：数据集说明（同一份定义里已有的字段，只读）；抽屉在名称旁给图标、悬停看全文
+        dataset_description: ds.description ?? '',
         row, columns: result.columns.map(publicColumn), source_row: !grouped ? sourceRows[0] ?? null : null, source_rows: sourceRows, source_truncated: sourceTruncated,
         source_columns: sourceRows.length ? ds.columns.map(c => ({ name: c.name, label: c.label, type: c.type })) : [],
         source_status: sourceRows.length ? grouped ? 'group-rows' : 'original-row' : 'result-only',

@@ -170,6 +170,16 @@ ok('写入用服务端回的 revision 接着改下一格（不整表刷新、不
   && !/\/\/[^\n]*rev\.current = r\.body\.revision/.test(nativeSrc));
 ok('403／401 整表退回只读，别的失败只影响这一格（判据在纯逻辑里）', /tableGoesReadOnly\(r\.status\)/.test(nativeSrc));
 ok('保存失败的说法摆在表上方、带 role=status（读屏能听到）', /editNotice && <div role="status"/.test(nativeSrc));
+// #1287 来源抽屉里数据集说明：判据在纯函数里，组件只照它出图标
+{
+  const { datasetDescriptionOf } = await import('../web/src/bench-table-view.ts');
+  ok('#1287 数据集说明：去首尾空白；空、只有空白、缺省、不是文本都不出', datasetDescriptionOf({ dataset_description: '  用途：对账\n维护方：甲  ' }) === '用途：对账\n维护方：甲'
+    && datasetDescriptionOf({ dataset_description: '' }) === null && datasetDescriptionOf({ dataset_description: '  \n ' }) === null
+    && datasetDescriptionOf({}) === null && datasetDescriptionOf({ dataset_description: 3 }) === null && datasetDescriptionOf(null) === null && datasetDescriptionOf([]) === null);
+  ok('#1287 抽屉在数据集名称旁按 datasetDescriptionOf 出说明图标，悬停全文保留换行',
+    /\{detail\.dataset_title\}\{datasetDescriptionOf\(detail\) && <Tooltip title=\{<span className="wm-ds-desc-full">\{datasetDescriptionOf\(detail\)\}<\/span>\}>/.test(nativeSrc)
+    && /data-testid="bench-row-dataset-desc"/.test(nativeSrc) && /aria-label="数据集说明"/.test(nativeSrc) && /tabIndex=\{0\}/.test(nativeSrc));
+}
 const cellSrc = (await import('node:fs')).readFileSync(new URL('../web/src/bench-blocks/EditableCell.tsx', import.meta.url), 'utf8');
 ok('失败先恢复原值再提示：失败分支清掉本地暂存值', /committed\.current = undefined;[\s\S]{0,120}setState\('failed'\)/.test(cellSrc));
 ok('Esc 取消不发请求、也不留下新值', /e\.key === 'Escape'[\s\S]{0,200}setState\('idle'\)/.test(cellSrc) && !/Escape[\s\S]{0,200}save\(\)/.test(cellSrc));
