@@ -163,6 +163,14 @@ export async function postCreatorDecision(id: string, answer: string, reason: st
   return { status: res.status, body: await res.json().catch(() => ({})) };
 }
 
+/** 市场页确认节点决策卡（#1107 A）。只认属主本人的登录，不带管理口令；401、403 原样回给调用方按服务端的说法写。status 0 = 没拿到应答 */
+export async function postHostDecision(path: string, payload: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
+  const res = await fetch(path, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => null);
+  if (!res) return { status: 0, body: null };
+  if (loginRequired(res)) redirectToLogin();
+  return { status: res.status, body: await res.json().catch(() => null) };
+}
+
 /** 同一份只读请求在短时间内只发一次：外壳和页面同时要（「关注」、当前身份、驾驶舱列表），首屏不重复打。
  *  键带上管理员口令（口令不同结果不同）；读失败不留缓存。办完一件事用 attentionChanged() 清掉「关注」再广播 */
 const SHARED_TTL = 2000;

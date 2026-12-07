@@ -20,7 +20,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "2121", "etag": "W/\"849-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "2166", "etag": "W/\"876-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "added": [],
               "removed": [],
@@ -46,6 +46,7 @@
                 "/^\\/api\\/work-items\\/wi_[A-Za-z0-9_-]{1,96}\\/priority$/",
                 "/^\\/api\\/teams\\/(assign|unassign|reassign|assistant)$/",
                 "/^[/]api[/]teams[/]seat-session$/",
+                "/^[/]api[/]a2a[/]decision-cards[/]decide$/",
                 "/^\\/api\\/grants\\/[1-9]\\d{0,15}\\/approve$/",
                 "/^\\/api\\/cockpits(\\/[^/]+)?$/",
                 "/^\\/api\\/relations\\/proposals\\/[1-9]\\d{0,15}\\/(approve|reject)$/",
@@ -74,7 +75,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "2121", "etag": "W/\"849-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "2166", "etag": "W/\"876-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "added": [],
               "removed": [],
@@ -100,6 +101,7 @@
                 "/^\\/api\\/work-items\\/wi_[A-Za-z0-9_-]{1,96}\\/priority$/",
                 "/^\\/api\\/teams\\/(assign|unassign|reassign|assistant)$/",
                 "/^[/]api[/]teams[/]seat-session$/",
+                "/^[/]api[/]a2a[/]decision-cards[/]decide$/",
                 "/^\\/api\\/grants\\/[1-9]\\d{0,15}\\/approve$/",
                 "/^\\/api\\/cockpits(\\/[^/]+)?$/",
                 "/^\\/api\\/relations\\/proposals\\/[1-9]\\d{0,15}\\/(approve|reject)$/",
@@ -196,7 +198,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "2121", "etag": "W/\"849-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "2166", "etag": "W/\"876-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "added": [],
               "removed": [],
@@ -222,6 +224,7 @@
                 "/^\\/api\\/work-items\\/wi_[A-Za-z0-9_-]{1,96}\\/priority$/",
                 "/^\\/api\\/teams\\/(assign|unassign|reassign|assistant)$/",
                 "/^[/]api[/]teams[/]seat-session$/",
+                "/^[/]api[/]a2a[/]decision-cards[/]decide$/",
                 "/^\\/api\\/grants\\/[1-9]\\d{0,15}\\/approve$/",
                 "/^\\/api\\/cockpits(\\/[^/]+)?$/",
                 "/^\\/api\\/relations\\/proposals\\/[1-9]\\d{0,15}\\/(approve|reject)$/",

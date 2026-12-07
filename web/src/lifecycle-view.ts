@@ -36,6 +36,20 @@ export function lifecycleRetryAt(header: string | null, now = Date.now()): numbe
   return Number.isSafeInteger(deadline) && deadline > now ? deadline : undefined;
 }
 
+/** #1088 重试按钮的字：没有 Retry-After 或已到时写「重试」；还没到时倒数，90 秒以内按秒、以上按分钟（向上取整） */
+export function lifecycleRetryLabel(retryAt: number | undefined, now = Date.now()): string {
+  if (!retryAt || now >= retryAt) return '重试';
+  const seconds = Math.ceil((retryAt - now) / 1000);
+  return seconds <= 90 ? seconds + ' 秒后可重试' : Math.ceil(seconds / 60) + ' 分钟后可重试';
+}
+
+/** #1088 最近一次读完（不论成败）的本地时刻，让人看得出点了重试确实又试了一次 */
+export function lifecycleAttemptText(ms: number | undefined): string | null {
+  if (ms === undefined || !Number.isFinite(ms)) return null;
+  const at = new Date(ms);
+  return '最后尝试 ' + String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0');
+}
+
 function knownTime(value: unknown): string | undefined {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(value)) return undefined;
   const ms = Date.parse(value);

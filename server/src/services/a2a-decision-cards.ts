@@ -138,7 +138,7 @@ export function applyDecisionCard(signer: { peerRoot: string; keyFingerprint: st
 export type WaitingCard = {
   peer_root: string; key_fingerprint: string; team: string; card_id: string; proposer_kind: string; level: string;
   question: string; options: string[]; recommended: string; reason: string; files: { name: string; size: number }[];
-  decide_at: string; created_at: string; host_name: string;
+  decide_at: string; created_at: string; host_name: string; rev: number;
 };
 const parseJson = <T>(s: string, d: T): T => { try { return JSON.parse(s) as T; } catch { return d; } };
 /** 还在等属主的卡（「关注」用），按等级再按建立时间。只列团队此刻还在签名宿主名册里的：宿主停用、换钥匙之后，它的卡不再显示 */
@@ -154,5 +154,50 @@ export function waitingDecisionCards(limit = 200): WaitingCard[] {
     recommended: String(r.recommended), reason: String(r.reason),
     files: parseJson<{ name: string; size: number }[]>(String(r.files), []).map((f) => ({ name: f.name, size: f.size })),
     decide_at: String(r.decide_at), created_at: String(r.created_at), host_name: r.host_name === null || r.host_name === undefined ? '' : String(r.host_name),
+    rev: Number(r.rev),
   }));
+}
+
+/** 市场页确认要用的那一张（#1107 A 片）：还在等、团队还在签名宿主名册里。同一把钥匙、团队、卡号对出不止一行时当没有 */
+export type DecidableCard = {
+  peer_root: string; key_fingerprint: string; team: string; card_id: string; rev: number; proposer_kind: string;
+  question: string; options: string[]; recommended: string; reason: string; file_digests: string[];
+};
+export function waitingDecisionCard(keyFingerprint: string, team: string, cardId: string): DecidableCard | null {
+  const rows = db.prepare(`SELECT c.* FROM a2a_decision_cards c WHERE c.state = 'waiting' AND c.key_fingerprint = ? AND c.team = ? AND c.card_id = ?
+    AND EXISTS (SELECT 1 FROM a2a_roster_node_seats s JOIN a2a_rosters_live r ON r.peer_root = s.peer_root AND r.key_fingerprint = s.key_fingerprint
+      WHERE s.team = c.team AND s.peer_root = c.peer_root AND s.key_fingerprint = c.key_fingerprint) LIMIT 2`).all(keyFingerprint, team, cardId) as Record<string, unknown>[];
+  if (rows.length !== 1) return null;
+  const r = rows[0];
+  return {
+    peer_root: String(r.peer_root), key_fingerprint: String(r.key_fingerprint), team: String(r.team), card_id: String(r.card_id), rev: Number(r.rev),
+    proposer_kind: String(r.proposer_kind), question: String(r.question), options: parseJson<string[]>(String(r.options), []),
+    recommended: String(r.recommended), reason: String(r.reason),
+    file_digests: parseJson<{ sha256: string }[]>(String(r.files), []).map((f) => f.sha256),
+  };
+}
+
+// 和节点推送时同一种截法（dsh-open-a2a-net 的 decision-push cut）：超长的在上限处截断、末尾加省略号，不劈开代理对
+const cutLikeNode = (text: string, max: number): string => {
+  if (text.length <= max) return text;
+  let end = max - 1;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end--;
+  return `${text.slice(0, end)}…`;
+};
+const shown = (v: unknown, max: number): string | null => (typeof v === 'string' ? clean(cutLikeNode(v, max)) : null);
+
+/**
+ * 节点此刻的这张卡，和市场给属主看过的是不是同一道题：提的人、问题、选项（含顺序）、推荐项、理由、附件摘要全对得上。
+ * 对不上就不能拿市场页上的点击当成对节点现卡的答复。
+ */
+export function sameAsShown(card: DecidableCard, live: Record<string, unknown>): boolean {
+  const options = Array.isArray(live.options) ? live.options : [];
+  const files = Array.isArray(live.files) ? live.files : [];
+  return live.source === card.proposer_kind
+    && shown(live.question, QUESTION_MAX) === card.question
+    && options.length === card.options.length && options.every((o, i) => shown(o, OPTION_MAX) === card.options[i])
+    && shown(live.recommended, OPTION_MAX) === card.recommended
+    && shown(live.reason ?? '', REASON_MAX) === card.reason
+    && files.length === card.file_digests.length && files.every((f, i) => (f as { sha256?: unknown } | null)?.sha256 === card.file_digests[i]);
 }

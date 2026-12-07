@@ -26,7 +26,8 @@
  *
  * 页面只渲染、不自己判：GET /api/teams 顶层带 can（认领、退回、增减负责人、管部门，都是管理面），
  * 每个团队带 can_assign / assign_denied_text（和分配、收回接口用同一处判断 assignRefusal），
- * can_assign 为真的团队带 assignable：可以分给谁（所挂部门的成员和负责人、这个团队的负责人，启用的人）。
+ * can_assign 为真的团队带 assignable：可以分给谁（所挂部门的成员和负责人、这个团队的负责人，启用的人）；
+ * 成员上另带 assistant: true（#1107 B：当前分配标了个人助理；WM_ASSISTANT_SEAT_MARK 关闭时不带）。
  * 每个团队（含待认领的）带 node_name：节点在对端登记表里的名字，没有为 null；roster_received_at：最近一次收下这个节点名册的时间。
  * 顶层 roster_stale_minutes 是名册停推的阈值；每个团队带 roster_stale（这个节点的名册停推了没有）、roster_stale_for_minutes（停推时离最近一次收到多少分钟），
  * 和「等你拍板」的名册停推同一个判断（TeamService 的 staleBy）。
@@ -248,8 +249,13 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
       const leads = pending.filter((p) => p.kind === 'team-lead' && p.host === t.host && p.team === t.team);
       const pendingAreas = pending.filter((p) => p.kind === 'team-area-add' && p.host === t.host && p.team === t.team);
       const { name, ...view } = t;
+      // #1107 B：有分配权的人（该团队负责人、管理层）在成员上读到助理标记；没有分配权、开关关闭时不带这个字段
+      const marks = !no && teams().assistantMarkEnabled() ? teams().assistantSeats(t) : [];
+      const members = marks.length
+        ? view.members.map((m) => (marks.some((x) => x.seat === m.seat && x.seat_id === m.seat_id) ? { ...m, assistant: true as const } : m))
+        : view.members;
       return {
-        ...view, name, ...nodeOf(t.host), ...(collaborative ? { collaborative: true } : {}),
+        ...view, members, name, ...nodeOf(t.host), ...(collaborative ? { collaborative: true } : {}),
         can_assign: !no, assign_denied_text: no?.message ?? null, ...(no ? {} : { assignable: assignableOf(t) }),
         ...(isAdmin ? { pending_claim: claim ? pendingOf(claim) : null, pending_leads: leads.map(pendingOf), ...(pendingAreas.length ? { pending_areas: pendingAreas.map(pendingOf) } : {}) } : {}),
       };

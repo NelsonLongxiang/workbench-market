@@ -234,6 +234,8 @@
       "GET /api/work-items/:id/attachments/:aid  <- <anonymous>",
       "GET /api/workbench-events/:id/attachments/:aid  <- <anonymous>",
       "GET /api/a2a/teams  <- <anonymous>",
+      "POST /api/a2a/decision-cards/decide  <- <anonymous>",
+      "POST /api/a2a/decision-cards/pair  <- <anonymous>",
       "POST /api/skills/:slug/install  <- <anonymous>",
       "GET /api/skills/:slug/verify  <- <anonymous>",
       "POST /api/skills/:slug/install/:ledgerId/revoke  <- <anonymous>",

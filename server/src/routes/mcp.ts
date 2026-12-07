@@ -206,17 +206,27 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
     // #379：会话已持有、但当前注册表里没有的名字不再让整次保存 400——
     //   所属上游已配置但暂不可达 → 保留（上游恢复后照常生效，不被无声挤掉）；其余（工具已下线/改名）→ 剔除并在 dropped 里列明。
     //   新加的未知名字仍然 400（防拼写错误）。
-    let held: string[] = [];
-    try { held = JSON.parse(String((sess as { grants?: string }).grants || '[]')); } catch { held = []; }
+    const actor = adminActor(req);
     void mcpRegisteredNames().then((registered) => {
+      const mcp = svc<McpService>('mcp');
+      // 和批准申请同一口径：现读授权、改授权、写审计在同一事务里；审计写不进去，授权也不改
+      mcp.accessTxBegin();
       try {
+        const held = parseToolList((mcp.sessionById(id) as { grants: string }).grants);
         const { saved, dropped, keptUnavailable } = resolveGrants(raw, held, registered);
         // 系统管理员只能收窄、不能加：MCP 工具都在业务域（mcp-tool），给会话授工具要完整的管理员（admin-tier.ts）
         const added = saved.filter((t: string) => !held.includes(t));
-        if (added.length && isSystemAdminOnly(req)) return void res.status(403).json({ error: 'system_admin_business_tools', message: 'MCP 工具都碰业务：系统管理员不能给会话加工具（能收回），要属主或完整的管理员', tools: added });
-        svc<McpService>('mcp').sessionGrants(id, JSON.stringify(saved));
+        if (added.length && isSystemAdminOnly(req)) {
+          mcp.accessTxRollback();
+          return void res.status(403).json({ error: 'system_admin_business_tools', message: 'MCP 工具都碰业务：系统管理员不能给会话加工具（能收回），要属主或完整的管理员', tools: added });
+        }
+        mcp.sessionGrants(id, JSON.stringify(saved));
+        // #452：直接授出、收回都留审计（谁在什么时候把哪一项加进来或拿掉）；授权集合没变不记
+        if (added.length || held.some((t) => !saved.includes(t))) mcp.grantAuditInsert(id, null, 'grants_update', actor, JSON.stringify(held), JSON.stringify(saved), '');
+        mcp.accessTxCommit();
         res.json({ ok: true, id, grants: saved, dropped, kept_unavailable: keptUnavailable });
       } catch (e) {
+        mcp.accessTxRollback();
         next(e);
       }
     }).catch(next);

@@ -23,7 +23,46 @@ ok('账号：形状不对的跳过；没有主体的一律算待核准；待核�
 const tags = (u) => accountTags(accounts.find((a) => a.username === u)).map((t) => t.text).join('、');
 ok('账号状态：待核准只标待核准；停用、锁定、要改密码可以同时标；都没有是正常', tags('amy') === '待核准' && tags('cat') === '已停用' && tags('bob') === '已锁定、要改密码' && tags('zed') === '正常');
 ok('账号状态的颜色：待核准、锁定是提醒，停用是危险，正常是成功', accountTags(accounts[0])[0].tone === 'warning' && accountTags(accounts.find((a) => a.username === 'cat'))[0].tone === 'danger' && accountTags(accounts.find((a) => a.username === 'zed'))[0].tone === 'success');
-ok('谁建的：自己注册、本机命令行、口令、管理员登录（Odoo 或站内）', J(['signup', 'cli', 'admin-token', 'odoo:jia', 'user:bob', ''].map(accountOrigin)) === '["自己注册","本机命令行","管理员（口令）","管理员 jia","管理员 bob","—"]');
+ok('谁建的：和「谁给的」同一种写法，名字在前、渠道另列；对不到账号写登录名', J(['signup', 'cli', 'admin-token', 'odoo:jia', 'user:bob', ''].map((c) => accountOrigin(c))) === J([{ name: '自己注册', channel: '' }, { name: '本机命令行', channel: '' }, { name: '管理员', channel: '管理口令' }, { name: 'jia', channel: '历史登录' }, { name: 'bob', channel: '账号' }, { name: '—', channel: '' }]));
+ok('谁建的：口令管理员与授予表「谁给的」写法一致', J(accountOrigin('admin-token')) === J(grantOrigin('admin-token', new Map())));
+{
+  const named = accountsOf({ accounts: [acc('bob', { display_name: '鲍勃', principal: 'user:bob' }), acc('cat', { display_name: '  ', principal: 'user:cat' })] });
+  ok('谁建的：站内账号只按主体对到账号才写显示名，显示名为空或对不到写登录名', J(accountOrigin('user:bob', named)) === J({ name: '鲍勃', channel: '账号' }) && J(accountOrigin('user:cat', named)) === J({ name: 'cat', channel: '账号' }) && J(accountOrigin('user:zed', named)) === J({ name: 'zed', channel: '账号' }));
+  // 反例：同名的待核准自注册账号自填显示名，不能被安成「谁建的」
+  const squat = accountsOf({ accounts: [
+    acc('jia', { display_name: '系统管理员', created_by: 'signup', pending: true, principal: null, principal_status: null }),
+    acc('zed', { display_name: '冒名', principal: 'user:other' }),
+    acc('someone', { created_by: 'odoo:jia' }),
+  ] });
+  ok('谁建的：历史登录不按用户名对人，同名待核准账号的显示名不进来', J(accountOrigin('odoo:jia', squat)) === J({ name: 'jia', channel: '历史登录' }));
+  ok('谁建的：站内账号不按用户名对人，用户名同名但主体不是它的账号不认', J(accountOrigin('user:jia', squat)) === J({ name: 'jia', channel: '账号' }) && J(accountOrigin('user:zed', squat)) === J({ name: 'zed', channel: '账号' }));
+}
+// 执行真实 AccountsTab JSX 的「谁建的」列回调：守住页面把账号清单传进去、渠道作小字
+{
+  const ts = createRequire(new URL('../web/package.json', import.meta.url))('typescript');
+  const source = readFileSync(new URL('../web/src/pages/access/AccountsTab.tsx', import.meta.url), 'utf8');
+  const body = { accounts: [acc('bob', { display_name: '鲍勃', principal: 'user:bob' }), acc('dan', { created_by: 'user:bob', principal: 'user:dan' }), acc('eve', { created_by: 'admin-token', principal: 'user:eve' })] };
+  let hook = 0;
+  const jsx = (type, props) => ({ type, props: props ?? {} });
+  const modules = {
+    react: { useState: (initial) => [hook++ === 0 ? { status: 200, body } : initial, () => {}], useEffect() {}, useCallback: (fn) => fn },
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    antd: Object.fromEntries(['Alert', 'Button', 'Empty', 'Input', 'Popconfirm', 'Skeleton', 'Table', 'Tag', 'Typography'].map((n) => [n, n === 'Typography' ? { Text: 'Text', Paragraph: 'Paragraph' } : n])),
+    '../../api': new Proxy({}, { get: () => () => { throw Error('HTTP is outside this fixture'); } }),
+    '../../access-view': accessView,
+  };
+  const exports = {};
+  vm.runInNewContext(ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }), {
+    exports, require: (name) => { if (!(name in modules)) throw Error('unexpected import: ' + name); return modules[name]; },
+  });
+  const walk = (r) => Array.isArray(r) ? r.flatMap(walk) : r && typeof r === 'object' ? [r, ...walk(r.props?.children)] : [];
+  const say = (r) => Array.isArray(r) ? r.map(say).join('') : r && typeof r === 'object' ? say(r.props?.children) : typeof r === 'string' || typeof r === 'number' ? String(r) : '';
+  const table = walk(exports.default()).find((n) => n.type === 'Table' && n.props.columns?.some((c) => c.title === '谁建的'));
+  const col = table?.props.columns.find((c) => c.title === '谁建的');
+  const cell = (u) => col.render(undefined, table.props.dataSource.find((a) => a.username === u));
+  ok('账号页实际回调：「谁建的」按主体对到建账号的人写显示名（页面传了账号清单）', say(cell('dan')) === '鲍勃（账号）' && cell('dan').props['data-testid'] === 'acct-origin');
+  ok('账号页实际回调：渠道作小字，口令管理员写「管理员（管理口令）」', say(cell('eve')) === '管理员（管理口令）' && walk(cell('eve')).some((n) => n.type === 'small' && n.props.className === 'wm-acc-muted' && say(n) === '（管理口令）'));
+}
 ok('最近登录：没登录过、有日期', lastLoginLabel(null) === '还没登录过' && /^\d{4}-\d{2}-\d{2}$/.test(lastLoginLabel(NOW)));
 ok('用户名写法和服务端一致', usernameOk('alice') && usernameOk('a.b_c-1') && !usernameOk('A') && !usernameOk('_x') && !usernameOk('a') && !usernameOk('a'.repeat(33)) && !usernameOk('中文'));
 ok('账号读不到：401 请先登录、403 只有管理员、404 还没上线、别的稍后再试；读到了没有问题', accountsProblem({ status: 401, body: null }).text.includes('请先登录') && accountsProblem({ status: 403, body: null }).text.includes('只有管理员') && accountsProblem({ status: 404, body: null }).type === 'info' && accountsProblem({ status: 0, body: null }).text.includes('稍后再试') && accountsProblem({ status: 200, body: {} }) === null);

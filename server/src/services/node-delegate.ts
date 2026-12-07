@@ -1,0 +1,193 @@
+/**
+ * 市场向节点配对、取用「限定动作范围的属主委托」的公用部分（从 seat-sessions.ts 抽出，#1107 A 片）。
+ * 每种用途一份范围、一条凭据库条目：席位会话（session.*）和决策卡确认（team.read、decision.decide）互不替代，
+ * 改一种的范围不影响另一种已经配好的凭据。凭据只进市场凭据库；配对中的状态只在内存里。
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { Service } from '@deepseek-ai/cordis';
+import {
+  acceptScopedUserDelegate, checkUserScopeEcho, createUserClient,
+  type OwnerAction, type UserFailure, type UserResult,
+} from 'market-a2a-user-sdk/sdk/user';
+import { noteBlocked, outboundOff } from '../outbound-gate.ts';
+import { putVaultCredential, vaultCredential, vaultAvailable } from '../vault-api.ts';
+import { keyFingerprint, type A2aPeerService, type PeerRow } from './a2a-peers.ts';
+import type { NodeBinding } from './team.ts';
+
+const PAIR_PATH = '/__dsh_a2a/owner-delegates/pair';
+const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const PAIR_TTL_MS = 10 * 60_000;
+
+type Pairing = { node: PeerRow; by: string; id: string; secret: string; expires: number; polling: boolean };
+export type PinnedPeer = Pick<PeerRow, 'id' | 'root_url' | 'key_fingerprint' | 'public_key' | 'status'>;
+export type JsonObject = Record<string, unknown>;
+export const fail = (status: number, code: string, error: string): UserFailure => ({ ok: false, status, code, error });
+export const object = (x: unknown): x is JsonObject => !!x && typeof x === 'object' && !Array.isArray(x);
+
+/** 一种用途的委托：范围、节点上显示的名字、凭据条目标题、错误代号前缀和说法 */
+export type DelegateSpec = {
+  scope: readonly OwnerAction[];
+  pairName: string;
+  titlePrefix: string;
+  code: string;
+  blocked: string;
+  nodeChangedText: string;
+  notFoundText: string;
+};
+
+function validPin(peer: PinnedPeer | undefined): peer is PinnedPeer {
+  return !!peer && peer.status === 'active' && peer.public_key !== '' && peer.key_fingerprint === keyFingerprint(peer.public_key);
+}
+
+// Bound the node response before giving it to sdk/user's JSON reader.
+const boundedFetch: typeof fetch = async (input, init) => {
+  const reply = await fetch(input, { ...init, redirect: 'error', signal: AbortSignal.timeout(8_000) });
+  const reader = reply.body?.getReader();
+  if (!reader) return reply;
+  const parts: Uint8Array[] = [];
+  let bytes = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > MAX_RESPONSE_BYTES) { await reader.cancel(); throw new Error('node response too large'); }
+    parts.push(value);
+  }
+  return new Response(Buffer.concat(parts), { status: reply.status, headers: reply.headers });
+};
+
+export function nodeFailure(result: UserFailure, token?: string): UserFailure {
+  const validStatus = Number.isInteger(result.status) && result.status >= 400 && result.status < 600;
+  const sanitize = (text: string) => (token ? text.replaceAll(token, '[redacted]') : text).slice(0, 512);
+  return fail(validStatus ? result.status : 502, sanitize(result.code), sanitize(result.error));
+}
+
+export abstract class NodeDelegateService extends Service {
+  private readonly pairings = new Map<string, Pairing>();
+  protected readonly spec: DelegateSpec;
+
+  constructor(ctx: any, name: string, spec: DelegateSpec) {
+    super(ctx, name);
+    this.spec = spec;
+  }
+
+  private get peers(): A2aPeerService { return this.ctx.get('a2aPeers') as A2aPeerService; }
+
+  protected nodeChanged(): UserFailure { return fail(409, this.spec.code + '_node_changed', this.spec.nodeChangedText); }
+  protected vaultLocked(): UserFailure { return fail(503, this.spec.code + '_vault_unavailable', '无法读取节点委托凭据，请检查市场凭据库和配对状态'); }
+  protected missing(): UserFailure { return fail(404, this.spec.code + '_not_found', this.spec.notFoundText); }
+  private scopeMissing(): UserFailure { return fail(409, this.spec.code + '_node_version', '节点未返回完整动作范围，节点版本过低或配对应答不一致'); }
+
+  protected credentialTitle(node: PinnedPeer): string {
+    return this.spec.titlePrefix + ' ' + node.id + ' ' + node.key_fingerprint;
+  }
+
+  protected pin(node: NodeBinding): PinnedPeer | undefined {
+    const peer = this.peers.byRoot(node.peer_root);
+    return validPin(peer) && peer.root_url === node.peer_root && peer.key_fingerprint === node.key_fingerprint ? peer : undefined;
+  }
+
+  protected current(peer: PinnedPeer): boolean {
+    return this.pin({ peer_root: peer.root_url, key_fingerprint: peer.key_fingerprint })?.id === peer.id;
+  }
+
+  protected async checkCard(peer: PinnedPeer): Promise<boolean> {
+    try {
+      const card = await this.peers.fetchVerifiedCard(peer.root_url);
+      return keyFingerprint(card.publicKey) === peer.key_fingerprint && this.current(peer);
+    } catch { return false; }
+  }
+
+  /** 取这个节点上本用途的委托。条目缺、钥匙指纹或范围对不上，都当没有 */
+  protected async storedDelegate(node: PinnedPeer) {
+    const stored = await vaultCredential(this.credentialTitle(node));
+    if (!stored || stored.id !== node.key_fingerprint || stored.fields.scope !== JSON.stringify(this.spec.scope)) return null;
+    const issued = acceptScopedUserDelegate(this.spec.scope, { state: 'approved', scope: this.spec.scope, token: stored.secret });
+    return issued.ok ? { delegate: issued.delegate, secret: stored.secret } : null;
+  }
+
+  /** 节点客户端。代办人只用于节点留痕，不参与授权 */
+  protected clientFor(node: PinnedPeer, delegate: NonNullable<Awaited<ReturnType<NodeDelegateService['storedDelegate']>>>['delegate'],
+    actor: { principal: string; display_name: string }) {
+    return createUserClient({
+      baseUrl: node.root_url, delegate,
+      onBehalfOf: {
+        id: actor.principal.length <= 64 ? actor.principal : 'wm:' + createHash('sha256').update(actor.principal).digest('base64url'),
+        name: [...actor.display_name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\[\]]/gu, '').trim()].slice(0, 32).join('') || '市场用户',
+      },
+      fetch: boundedFetch,
+    });
+  }
+
+  private async pairingRequest(peer: PinnedPeer, fields: JsonObject): Promise<UserResult<{ body: JsonObject }>> {
+    const failed = (status: number) => fail(status, this.spec.code + '_pairing_failed', '节点未能完成配对请求');
+    try {
+      const reply = await boundedFetch(peer.root_url + PAIR_PATH, {
+        method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify(fields),
+      });
+      const body: unknown = await reply.json();
+      if (!reply.ok || !object(body)) return failed(reply.status === 429 ? 429 : 502);
+      return { ok: true, body };
+    } catch { return failed(502); }
+  }
+
+  protected off(): UserFailure | undefined {
+    if (!outboundOff()) return undefined;
+    noteBlocked(this.spec.blocked);
+    return fail(503, 'outbound_off', '对外已断开（WM_OUTBOUND=off）');
+  }
+
+  async startPairing(peerId: string, by: string) {
+    const off = this.off();
+    if (off) return off;
+    const peer = this.peers.byId(peerId);
+    if (!validPin(peer) || !await this.checkCard(peer)) return this.nodeChanged();
+    for (const [handle, pairing] of this.pairings) if (pairing.expires <= Date.now() && !pairing.polling) this.pairings.delete(handle);
+    const busy = () => fail(429, this.spec.code + '_pairing_busy', '市场当前等待中的配对过多');
+    if (this.pairings.size >= 128) return busy();
+    const result = await this.pairingRequest(peer, { action: 'start', name: this.spec.pairName, scope: this.spec.scope });
+    if (!result.ok) return result;
+    const { body } = result;
+    if (!checkUserScopeEcho(this.spec.scope, body.scope).ok) return this.scopeMissing();
+    const expiry = typeof body.expiresAt === 'string' ? Date.parse(body.expiresAt) : NaN;
+    if (body.ok !== true || typeof body.id !== 'string' || !body.id || body.id.length > 200 ||
+        typeof body.code !== 'string' || !body.code || body.code.length > 32 ||
+        typeof body.secret !== 'string' || !body.secret || body.secret.length > 200 || !Number.isFinite(expiry) || expiry <= Date.now()) {
+      return fail(502, this.spec.code + '_pairing_invalid', '节点返回了无效配对应答');
+    }
+    if (!this.current(peer)) return this.nodeChanged();
+    if (this.pairings.size >= 128) return busy();
+    const handle = randomUUID();
+    const expires = Math.min(expiry, Date.now() + PAIR_TTL_MS);
+    this.pairings.set(handle, { node: peer, by, id: body.id, secret: body.secret, expires, polling: false });
+    return { ok: true as const, handle, code: body.code, expires_at: new Date(expires).toISOString() };
+  }
+
+  async pollPairing(handle: string, by: string) {
+    const off = this.off();
+    if (off) return off;
+    const pending = this.pairings.get(handle);
+    if (!pending || pending.by !== by || pending.expires <= Date.now()) return this.missing();
+    if (pending.polling) return fail(409, this.spec.code + '_pairing_busy', '此配对已有领取请求');
+    pending.polling = true;
+    try {
+      if (!await this.checkCard(pending.node)) return this.nodeChanged();
+      if (!await vaultAvailable()) return this.vaultLocked();
+      if (pending.expires <= Date.now() || !this.current(pending.node)) return this.nodeChanged();
+      const result = await this.pairingRequest(pending.node, { action: 'poll', id: pending.id, secret: pending.secret });
+      if (!result.ok) return result;
+      const state = result.body.state;
+      if (state === 'waiting') return { ok: true as const, state };
+      this.pairings.delete(handle);
+      if (state === 'denied' || state === 'expired' || state === 'not-found') return { ok: true as const, state };
+      const verified = acceptScopedUserDelegate(this.spec.scope, result.body);
+      if (!verified.ok) return this.scopeMissing();
+      if (!this.current(pending.node)) return this.nodeChanged();
+      await putVaultCredential(this.credentialTitle(pending.node), pending.node.key_fingerprint, verified.delegate.token, {
+        scope: JSON.stringify(this.spec.scope),
+      });
+      return { ok: true as const, state: 'approved' as const };
+    } catch { return this.vaultLocked(); }
+    finally { pending.polling = false; }
+  }
+}

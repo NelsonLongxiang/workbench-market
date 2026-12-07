@@ -1,0 +1,161 @@
+{
+  "domain": "node-decisions",
+  "what": "市场页确认节点决策卡与决卡委托配对（#1107 A）。response 由 scripts/route-replay-test.mjs --record 写入，不手改。主体、卡、节点都是合成的；这里不连节点，配对与决卡的节点往返在 scripts/node-decisions-smoke.mjs。",
+  "routes": ["POST /api/a2a/decision-cards/decide", "POST /api/a2a/decision-cards/pair"],
+  "exempt": [
+    { "route": "POST /api/a2a/decision-cards/pair", "class": "normal", "why": "配对成功要连节点（名片签名、短码确认），这里没有节点；成功路径在 scripts/node-decisions-smoke.mjs", "shown_by": "owner-and-others/pair-poll-unknown" },
+    { "route": "POST /api/a2a/decision-cards/decide", "class": "normal", "why": "决成要连节点并读凭据库，这里没有节点；成功路径在 scripts/node-decisions-smoke.mjs", "shown_by": "owner-and-others/no-such-card" }
+  ],
+  "scenarios": [
+    {
+      "name": "owner-and-others",
+      "what": "假登录提供方：root-admin 持属主授予，alpha 是普通员工；对端登记表是空的。",
+      "env": {},
+      "fixtures": ["identity-fake"],
+      "steps": [
+        {
+          "id": "anonymous",
+          "route": "POST /api/a2a/decision-cards/decide",
+          "class": "unauthorized",
+          "what": "没登录：401",
+          "request": {
+            "method": "POST",
+            "path": "/api/a2a/decision-cards/decide",
+            "headers": { "content-type": "application/json", "x-forwarded-for": "198.51.100.7" },
+            "json": { "key_fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "team": "synthetic/canvas/main", "card_id": "card-synthetic", "rev": 1, "option": "甲" }
+          },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "40", "etag": "W/\"28-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_decision_login_required" }
+          }
+        },
+        {
+          "id": "staff",
+          "route": "POST /api/a2a/decision-cards/decide",
+          "class": "unauthorized",
+          "what": "普通员工：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/a2a/decision-cards/decide",
+            "headers": { "content-type": "application/json", "cookie": "session_id=fake-internal-alpha-0001", "x-forwarded-for": "198.51.100.7" },
+            "json": { "key_fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "team": "synthetic/canvas/main", "card_id": "card-synthetic", "rev": 1, "option": "甲" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "128", "etag": "W/\"80-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 403, "code": "node_decision_owner_required", "error": "只有市场属主本人能在市场里确认决策卡" }
+          }
+        },
+        {
+          "id": "bad-rev",
+          "route": "POST /api/a2a/decision-cards/decide",
+          "class": "invalid",
+          "what": "版本不是正整数：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/a2a/decision-cards/decide",
+            "headers": { "content-type": "application/json", "cookie": "session_id=fake-internal-admin-0001", "x-forwarded-for": "198.51.100.7" },
+            "json": { "key_fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "team": "synthetic/canvas/main", "card_id": "card-synthetic", "rev": 0, "option": "甲" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "49", "etag": "W/\"31-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "rev 写法不对", "code": "rev_invalid" }
+          }
+        },
+        {
+          "id": "bad-fingerprint",
+          "route": "POST /api/a2a/decision-cards/decide",
+          "class": "invalid",
+          "what": "指纹写法不对：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/a2a/decision-cards/decide",
+            "headers": { "content-type": "application/json", "cookie": "session_id=fake-internal-admin-0001", "x-forwarded-for": "198.51.100.7" },
+            "json": { "key_fingerprint": "x", "team": "synthetic/canvas/main", "card_id": "card-synthetic", "rev": 1, "option": "甲" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "73", "etag": "W/\"49-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "key_fingerprint 写法不对", "code": "key_fingerprint_invalid" }
+          }
+        },
+        {
+          "id": "no-such-card",
+          "route": "POST /api/a2a/decision-cards/decide",
+          "class": "invalid",
+          "what": "没有这张在等的卡：409",
+          "request": {
+            "method": "POST",
+            "path": "/api/a2a/decision-cards/decide",
+            "headers": { "content-type": "application/json", "cookie": "session_id=fake-internal-admin-0001", "x-forwarded-for": "198.51.100.7" },
+            "json": { "key_fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "team": "synthetic/canvas/main", "card_id": "card-synthetic", "rev": 1, "option": "甲" }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "140", "etag": "W/\"8c-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 409, "code": "node_decision_not_waiting", "error": "这张卡已经不在等了（可能已经定了），请刷新看看" }
+          }
+        },
+        {
+          "id": "pair-remote-anonymous",
+          "route": "POST /api/a2a/decision-cards/pair",
+          "class": "unauthorized",
+          "what": "远端没带管理员身份：被管理员门拒",
+          "request": { "method": "POST", "path": "/api/a2a/decision-cards/pair", "headers": { "content-type": "application/json", "x-forwarded-for": "198.51.100.7" }, "json": { "action": "start", "peer_id": "peer_0000" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" }
+          }
+        },
+        {
+          "id": "pair-bad-action",
+          "route": "POST /api/a2a/decision-cards/pair",
+          "class": "invalid",
+          "what": "本机命令行，未知操作：400",
+          "request": { "method": "POST", "path": "/api/a2a/decision-cards/pair", "headers": { "content-type": "application/json" }, "json": { "action": "nope" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "73", "etag": "W/\"49-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "未知配对操作", "code": "node_decision_pair_action_invalid" }
+          }
+        },
+        {
+          "id": "pair-poll-unknown",
+          "route": "POST /api/a2a/decision-cards/pair",
+          "class": "invalid",
+          "what": "本机命令行，领一个不存在的配对：404",
+          "request": { "method": "POST", "path": "/api/a2a/decision-cards/pair", "headers": { "content-type": "application/json" }, "json": { "action": "poll", "handle": "00000000-0000-0000-0000-000000000000" } },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "93", "etag": "W/\"5d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 404, "code": "node_decision_not_found", "error": "没有这个配对请求" }
+          }
+        },
+        {
+          "id": "pair-start-unknown-peer",
+          "route": "POST /api/a2a/decision-cards/pair",
+          "class": "invalid",
+          "what": "本机命令行，对端没登记：409",
+          "request": { "method": "POST", "path": "/api/a2a/decision-cards/pair", "headers": { "content-type": "application/json" }, "json": { "action": "start", "peer_id": "peer_0000" } },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "114", "etag": "W/\"72-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 409, "code": "node_decision_node_changed", "error": "节点绑定已变化，请刷新后重试" }
+          }
+        }
+      ]
+    }
+  ]
+}

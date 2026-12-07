@@ -58,6 +58,7 @@ import { registerAttentionRoutes } from './routes/attention.ts';
 import { registerWorkItemRoutes } from './routes/work-items.ts';
 import { registerWorkItemAttachmentRoutes } from './routes/work-item-attachments.ts';
 import { registerRosterRoutes } from './routes/a2a-roster.ts';
+import { registerNodeDecisionRoutes } from './routes/node-decisions.ts';
 import { registerSettingsRoutes } from './routes/settings.ts';
 import { settingsViewsLeak } from './settings-view.ts';
 import { registerAdminTokenRoutes } from './routes/admin-token.ts';
@@ -554,6 +555,8 @@ const REMOTE_ALLOW_PREFIX = [
   /^\/api\/teams\/(assign|unassign|reassign|assistant)$/,
   // 会话写回只放精确业务路径；路由核登录人和当前席位。配对仍经管理员面。
   /^[/]api[/]teams[/]seat-session$/,
+  // #1107 A：市场属主确认节点决策卡（路由内认人、核同源、判属主；只此一条路径，配对仍经管理员面）
+  /^[/]api[/]a2a[/]decision-cards[/]decide$/,
   // 授予的放行（L19）：管理层、属主多半不是管理员。路由内认人、核同源，三档规则判能不能放行；只此一条子路径
   /^\/api\/grants\/[1-9]\d{0,15}\/approve$/,
   // 驾驶舱的建、改、删：路由在处理之前自己判（cockpit-access.ts：管理员照旧；登录的人交给判定，管理层预设点名了这三个动作）
@@ -2179,6 +2182,7 @@ registerAttentionRoutes(http, { markAdmin, adminGuard, adminHeaderOk, adminToken
 registerWorkItemRoutes(http, { markAdmin, adminGuard, adminTokenOk: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined), crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 阶段八 8d：事项页的时间线
 registerWorkItemAttachmentRoutes(http, { markAdmin, adminGuard, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 「安排一件事」的附件：上传、人读（跟事项走）、接单节点凭回执令牌取
 registerRosterRoutes(http, { markAdmin, adminGuard, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 阶段七：团队名册的读（登录即可读，只有席位信息）
+registerNodeDecisionRoutes(http, { markAdmin, adminGuard, adminActor, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // #1107 A：市场页确认节点决策卡
 
 // ---------- 扩展（WM_EXTENSIONS_DIR）：挂在身份/写门之后、SPA 回落之前；加载失败拒绝启动 ----------
 try {
@@ -3122,7 +3126,7 @@ const wbById = (id: number): ReturnType<typeof rowToWorkbench> | null => {
 };
 
 import { MCP_RESULT_LIMITS } from './mcp-result-limits.ts';
-import { MCP_SCOPED_TOOLS, YGL_UPSTREAM_TOOLS, isYglReadTool, yglTreesReadRoutes, yglTreesCallAllowed, parseGrant, parseScopedGrantSlug, resolveScopedGrantSlug, resolveScopedTarget, type YglUpstreamTool } from './mcp-scope.ts';
+import { MCP_SCOPED_TOOLS, YGL_UPSTREAM_TOOLS, isYglReadTool, isYglTreesTool, yglTreesReadRoutes, yglTreesCallAllowed, parseGrant, parseScopedGrantSlug, resolveScopedGrantSlug, resolveScopedTarget, type YglUpstreamTool } from './mcp-scope.ts';
 import { MCP_TOOLS, catalogSummary, type McpToolDef, type McpToolCategory } from './mcp-tools.ts';
 import { evalCandidates, evalConfigured } from './eval.ts'; // #178 评估模型客户端
 
@@ -3547,8 +3551,12 @@ function yglUpstreamPrefixes(): Set<string> {
   return new Set(mcpUpstreams().filter((u) => u.kind === 'ygl-trees' && yglToolAllowed(u, 'read')).map((u) => u.prefix));
 }
 
+function yglTreesUpstreamPrefixes(): Set<string> {
+  return new Set(mcpUpstreams().filter((u) => u.kind === 'ygl-trees' && yglToolAllowed(u, 'trees')).map((u) => u.prefix));
+}
+
 function isScopableTool(toolName: string): boolean {
-  return MCP_SCOPED_TOOLS.has(toolName) || isYglReadTool(toolName, yglUpstreamPrefixes());
+  return MCP_SCOPED_TOOLS.has(toolName) || isYglReadTool(toolName, yglUpstreamPrefixes()) || isYglTreesTool(toolName, yglTreesUpstreamPrefixes());
 }
 
 async function upstreamRpc(u: McpUpstream, method: string, params: unknown, id = 1, clientIdent?: string): Promise<any> {
@@ -3659,7 +3667,8 @@ function mcpSessionByToken(token: string): { id: number; name: string; grants: s
 
 function scopableToolsListLabel(): string {
   const yglRead = [...yglUpstreamPrefixes()].map((p) => `${p}__read`);
-  return [...MCP_SCOPED_TOOLS, ...yglRead].join(' / ');
+  const yglTrees = [...yglTreesUpstreamPrefixes()].map((p) => `${p}__trees`);
+  return [...MCP_SCOPED_TOOLS, ...yglRead, ...yglTrees].join(' / ');
 }
 
 /** grants 校验口径（#379，整体替换与批准申请共用）：注册表里有的保留；不在注册表的，只有 held 里已有的才不报错——
@@ -3668,6 +3677,7 @@ function resolveGrants(raw: unknown[], held: string[], registered: Set<string>):
   const configured = mcpConfiguredUpstreams();
   const upByPrefix = new Map(configured.map((u) => [u.prefix, u]));
   const configuredYglReadPrefixes = new Set(configured.filter((u) => u.kind === 'ygl-trees' && yglToolAllowed(u, 'read')).map((u) => u.prefix));
+  const configuredYglTreesPrefixes = new Set(configured.filter((u) => u.kind === 'ygl-trees' && yglToolAllowed(u, 'trees')).map((u) => u.prefix));
   const isUpstreamUnavailable = (toolName: string): boolean => {
     const i = toolName.indexOf('__');
     if (i <= 0) return false;
@@ -3687,7 +3697,7 @@ function resolveGrants(raw: unknown[], held: string[], registered: Set<string>):
     if (scoped.wid !== null) { // #452 / #474 工具@台：工具须支持按台授权、台须存在；已持有但台已删除的剔除，上游暂不可用时保留
       if (!registered.has(scoped.tool)) {
         if (!held.includes(name)) bad(`未知工具名: ${JSON.stringify(scoped.tool)}（合法面见 GET /api/mcp/tools）`);
-        if (isYglReadTool(scoped.tool, configuredYglReadPrefixes) && isUpstreamUnavailable(scoped.tool) && svc<WorkbenchService>('workbench').exists(scoped.wid)) {
+        if ((isYglReadTool(scoped.tool, configuredYglReadPrefixes) || isYglTreesTool(scoped.tool, configuredYglTreesPrefixes)) && isUpstreamUnavailable(scoped.tool) && svc<WorkbenchService>('workbench').exists(scoped.wid)) {
           if (!saved.includes(name)) { saved.push(name); keptUnavailable.push(name); }
         } else {
           dropped.push(name);
@@ -3796,6 +3806,7 @@ function mcpScopeTarget(toolName: string, args: any): number | null {
       return row ? row.sop_slug : null;
     },
     yglPrefixes: yglUpstreamPrefixes(),
+    yglTreesPrefixes: yglTreesUpstreamPrefixes(),
   });
 }
 /** 会话能不能对这个台用这个工具（MCP 内嵌 REST 上传/下载与上传票/下载票不走工具分发，在这里核） */

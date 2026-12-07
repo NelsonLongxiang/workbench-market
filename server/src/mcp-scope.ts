@@ -158,7 +158,7 @@ export function resolveScopedAppCardId(
  *  - SOP-only and SOP-run tools (`sop_publish`, `sop_run_*`) resolve `/sop/<slug>/` ONLY;
  *  - App-only tools (`app_data_*`, `app_files_*`) resolve `/apps/<slug>/` ONLY;
  *  - App+SOP compat (`app_sync`, `change_request_create`), numeric-id workbench tools (`workbench_*`, `use_url`),
- *    and ygl-trees `<prefix>__read` resolve `/apps/<slug>/` then `/sop/<slug>/`. */
+ *    and ygl-trees `<prefix>__read` / `<prefix>__trees` resolve `/apps/<slug>/` then `/sop/<slug>/`. */
 export function resolveScopedGrantSlug(
   toolName: string,
   rawSlug: unknown,
@@ -181,7 +181,7 @@ export const YGL_UPSTREAM_TOOLS = ['read', 'write', 'verify', 'doctor', 'trees']
 export type YglUpstreamTool = (typeof YGL_UPSTREAM_TOOLS)[number];
 const BENCH_SCOPE_WID_RE = /^bench:([1-9]\d{0,9})$/;
 
-/** Parse a strict `bench:<positive_int>` scope argument for single-workbench ygl-trees read grants (`<prefix>__read@<wid>`).
+/** Parse a strict `bench:<positive_int>` scope argument for single-workbench ygl-trees read grants (`<prefix>__read@<wid>` / `<prefix>__trees@<wid>`).
  *  Fail closed (null) for missing, non-string, whitespace, `dept:...`, leading zero, or non-canonical values. */
 export function parseBenchScopeWid(rawScope: unknown): number | null {
   if (typeof rawScope !== 'string') return null;
@@ -194,6 +194,13 @@ export function isYglReadTool(toolName: string, yglPrefixes: ReadonlySet<string>
   const i = toolName.indexOf('__');
   if (i <= 0) return false;
   return toolName.slice(i + 2) === 'read' && yglPrefixes.has(toolName.slice(0, i));
+}
+
+/** Whether a tool name is a ygl-trees upstream unified `trees` tool (`<prefix>__trees`) eligible for single-workbench `@<wid>` read grants. */
+export function isYglTreesTool(toolName: string, yglTreesPrefixes: ReadonlySet<string>): boolean {
+  const i = toolName.indexOf('__');
+  if (i <= 0) return false;
+  return toolName.slice(i + 2) === 'trees' && yglTreesPrefixes.has(toolName.slice(0, i));
 }
 
 /** Closed allowlist of `ygl-trees` `read` `(domain, action)` pairs that actually enforce `scope` filtering
@@ -220,7 +227,7 @@ export function yglTreesReadRoutes(meta: unknown): ReadonlySet<string> | null {
   const d = (meta as Record<string, unknown>)['ygl-trees/dispatch'];
   if (!d || typeof d !== 'object') return null;
   const disp = d as Record<string, unknown>;
-  if (disp.contract !== YGL_TREES_CONTRACT || disp.domain_key !== 'domain' || disp.action_key !== 'action' || disp.unknown !== 'deny' || disp.help_access !== 'read' || !Array.isArray(disp.routes)) return null;
+  if (disp.contract !== YGL_TREES_CONTRACT || disp.domain_key !== 'domain' || disp.action_key !== 'action' || disp.params_key !== 'params' || disp.unknown !== 'deny' || disp.help_access !== 'read' || !Array.isArray(disp.routes)) return null;
   const out = new Set<string>();
   for (const r of disp.routes) {
     if (!r || typeof r !== 'object') continue;
@@ -255,11 +262,19 @@ export function resolveScopedTarget(
     parseWorkbenchId: (raw: unknown) => number;
     lookupSopRunSlug?: (runId: number) => string | null;
     yglPrefixes?: ReadonlySet<string>;
+    yglTreesPrefixes?: ReadonlySet<string>;
   },
 ): number | null {
   if (deps.yglPrefixes && isYglReadTool(toolName, deps.yglPrefixes)) {
     if (!isYglBenchScopedReadRoute(args?.domain, args?.action)) return null;
     return parseBenchScopeWid(args?.scope);
+  }
+  if (deps.yglTreesPrefixes && isYglTreesTool(toolName, deps.yglTreesPrefixes)) {
+    if (!isYglBenchScopedReadRoute(args?.domain, args?.action)) return null;
+    const params = args?.params;
+    if (!params || typeof params !== 'object' || Array.isArray(params)) return null;
+    if (!Object.prototype.hasOwnProperty.call(params, 'scope')) return null;
+    return parseBenchScopeWid((params as Record<string, unknown>).scope);
   }
   if (!MCP_SCOPED_TOOLS.has(toolName)) return null;
   if (toolName === 'change_request_create') {

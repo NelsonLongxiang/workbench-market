@@ -11,6 +11,7 @@
  *   三、标记与本人读回：标记后被分配本人在 GET /api/teams/mine 读回 assistant: true；他人无新增可见性；本人不获得任何新权限；幂等不重复写事件
  *   四、每人每节点至多一个：同节点同队/跨队第二个席位拒 409 assistant_already_marked；另一节点可独立标记；取消原标记后可改标；数据库部分唯一索引兜底
  *   五、生命周期即刻失效且不继承：unassign 收回、reassign 改派给他人、release 退回、node-changed 节点换钥后旧标记立即失效，新分配默认未标记
+ *   三b、#1107 B：有分配权的负责人在 GET /api/teams 读到他人席位 assistant:true；本人（普通成员）、别队负责人、系统管理员读不到
  *   六、回滚开关 WM_ASSISTANT_SEAT_MARK=off：写入口回 404 assistant_mark_disabled，「我的 AI 员工」隐藏标记但既有分配与在途事项完好；非法值启动即拒
  *
  *   node scripts/team-assistant-mark-test.mjs
@@ -263,6 +264,8 @@ try {
   const mineOther1 = await srv.call('GET', '/api/teams/mine', mkAs(SESSIONS.noAdminFlag));
   const teamsAfter = await srv.call('GET', '/api/teams', mkAs(SESSIONS.beta));
   const teamsOther = await srv.call('GET', '/api/teams', mkAs(SESSIONS.noAdminFlag));
+  const teamsAlpha = await srv.call('GET', '/api/teams', mkAs(SESSIONS.alpha));
+  const teamsSysAdmin = await srv.call('GET', '/api/teams', mkAs(SESSIONS.admin));
   const alphaStillNoAssign = await srv.call('POST', '/api/teams/assign', { ...mkAs(SESSIONS.alpha), body: { host: HOST1, team: TEAM1, ...M1, principal: 'user:beta' } });
   const evAfterMark = await srv.call('GET', `/api/teams/events?host=${HOST1}&team=${encodeURIComponent(TEAM1)}`, mkAs(SESSIONS.beta));
 
@@ -273,11 +276,27 @@ try {
       && mark1Again.status === 200 && mark1Again.json?.changed === false && markEvents.length === 1
       && m1Mine?.assistant === true && !('assistant' in (m2Mine ?? {}))
       && mineBeta1.json?.members?.length === 0 && mineOther1.json?.members?.length === 0
-      && show(teamsAfter.json) === show(teamsBefore.json)
       && (teamsOther.json?.departments ?? []).every((d) => d.id !== 'sales')
       && alphaStillNoAssign.status === 403,
-    '标记与本人读回：alpha 在 mine 读到 assistant:true，普通席位无该字段，GET /api/teams 零变化，他人无新增可见性，本人无新增权限，幂等不重记',
-    show({ mark1: mark1.json, mark1Again: mark1Again.json, m1Mine, m2Mine, markEventsLen: markEvents.length, teamsSame: show(teamsAfter.json) === show(teamsBefore.json), alphaStillNoAssign: alphaStillNoAssign.status }));
+    '标记与本人读回：alpha 在 mine 读到 assistant:true，普通席位无该字段，他人无新增可见性，本人无新增权限，幂等不重记',
+    show({ mark1: mark1.json, mark1Again: mark1Again.json, m1Mine, m2Mine, markEventsLen: markEvents.length, alphaStillNoAssign: alphaStillNoAssign.status }));
+
+  // 三b、#1107 B：有分配权的负责人在 GET /api/teams 读到他人助理标记；只多这一个字段；普通成员、别队负责人、系统管理员读不到
+  const teamOf = (json, host, team) => (json?.departments ?? []).flatMap((d) => d.teams ?? []).find((x) => x.host === host && x.team === team);
+  const membersWithAssistant = (json) => JSON.stringify(json ?? {}).includes('"assistant"');
+  const stripAssistant = (json) => JSON.parse(JSON.stringify(json), (k, v) => (k === 'assistant' ? undefined : v));
+  const leadT1 = teamOf(teamsAfter.json, HOST1, TEAM1);
+  const leadM1 = leadT1?.members?.find((m) => m.seat_id === M1.seat_id);
+  const leadM2 = leadT1?.members?.find((m) => m.seat_id === M2.seat_id);
+  const alphaT1 = teamOf(teamsAlpha.json, HOST1, TEAM1);
+  check(!membersWithAssistant(teamsBefore.json)
+      && leadT1?.can_assign === true && leadM1?.assistant === true && !('assistant' in (leadM2 ?? {}))
+      && show(stripAssistant(teamsAfter.json)) === show(teamsBefore.json)
+      && teamsAlpha.status === 200 && !membersWithAssistant(teamsAlpha.json) && (!alphaT1 || alphaT1.can_assign !== true)
+      && teamsOther.status === 200 && !membersWithAssistant(teamsOther.json)
+      && teamsSysAdmin.status === 200 && !membersWithAssistant(teamsSysAdmin.json),
+    '#1107 B 读面：负责人在 GET /api/teams 读到他人席位 assistant:true，除此之外零变化；普通成员（本人）、别队负责人、系统管理员读不到',
+    show({ leadM1, leadM2, alphaT1CanAssign: alphaT1?.can_assign, alphaHas: membersWithAssistant(teamsAlpha.json), otherHas: membersWithAssistant(teamsOther.json), sysAdminHas: membersWithAssistant(teamsSysAdmin.json) }));
 
   // 四、每人每节点至多一个（同队第二个、跨队同节点第二个都拒 409；另一节点允许；取消原标记后可改标；DB 唯一索引兜底）
   const dupSameTeam = await srv.call('POST', '/api/teams/assistant', { ...mkAs(SESSIONS.beta), body: { host: HOST1, team: TEAM1, ...M2, assistant: true } });
@@ -368,6 +387,7 @@ try {
     body: { host: HOST1, team: TEAM1, ...M2, assistant: true },
   });
   const mineWhenOff = await srv.call('GET', '/api/teams/mine', mkAs(SESSIONS.alpha, srv.host));
+  const teamsLeadWhenOff = await srv.call('GET', '/api/teams', mkAs(SESSIONS.beta, srv.host));
   const dbVerify = new DatabaseSync(dbPath, { timeout: 5000 });
   const canaryItem = dbVerify.prepare("SELECT id, title FROM work_items WHERE id = 'wi_assistant_canary'").get();
   dbVerify.close();
@@ -375,8 +395,9 @@ try {
       && anonWhenOff.status === 404 && anonWhenOff.json?.error === 'assistant_mark_disabled'
       && mineWhenOff.status === 200 && (mineWhenOff.json?.members ?? []).length === 2
       && mineWhenOff.json.members.every((m) => !('assistant' in m))
+      && teamsLeadWhenOff.status === 200 && !JSON.stringify(teamsLeadWhenOff.json ?? {}).includes('"assistant"')
       && canaryItem?.title === 'SYNTHETIC-CANARY-ITEM',
-    '回滚开关 WM_ASSISTANT_SEAT_MARK=off：写入口 404，mine 隐藏标记，既有分配与在途事项完好无需迁移',
+    '回滚开关 WM_ASSISTANT_SEAT_MARK=off：写入口 404，mine 与负责人的 GET /api/teams 都隐藏标记，既有分配与在途事项完好无需迁移',
     show({ writeWhenOff, anonWhenOff, mineWhenOff: mineWhenOff.json?.members, canaryItem }));
 
   // 6b. 开关恢复 on 后，原有效标记重新可见（off 仅停用读写，不删除存量有效标记）
@@ -384,6 +405,9 @@ try {
   const mineWhenReenabled = await srv.call('GET', '/api/teams/mine', mkAs(SESSIONS.alpha, srv.host));
   const reenabledM2 = mineWhenReenabled.json?.members?.find((m) => m.seat_id === M2.seat_id);
   const reenabledN2 = mineWhenReenabled.json?.members?.find((m) => m.seat_id === N2_M1.seat_id);
+  const teamsLeadReenabled = await srv.call('GET', '/api/teams', mkAs(SESSIONS.beta, srv.host));
+  const leadN2 = (teamsLeadReenabled.json?.departments ?? []).flatMap((d) => d.teams ?? []).find((x) => x.host === HOST2 && x.team === TEAM_OTHER_NODE)?.members?.find((m) => m.seat_id === N2_M1.seat_id);
+  check(leadN2?.assistant === true, '#1107 B 开关恢复 on：负责人在 GET /api/teams 重新读到他人助理标记', show({ leadN2 }));
   check(mineWhenReenabled.status === 200 && reenabledM2?.assistant === true && reenabledN2?.assistant === true,
     '回滚开关 off -> on 恢复：原有效标记重新可见，既有分配零损失',
     show({ reenabledM2, reenabledN2 }));

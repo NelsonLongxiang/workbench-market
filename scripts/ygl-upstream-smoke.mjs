@@ -31,6 +31,9 @@ rl.on('line', (line) => {
   const treesMeta = process.env.YGL_HOME === ${JSON.stringify(teamB)} ? undefined : { 'ygl-trees/dispatch': { contract: 'ygl-trees/1', domain_key: 'domain', action_key: 'action', params_key: 'params', unknown: 'deny', help_access: 'read', routes: [
     { domain: 'kb', action: 'list', access: 'read', legacy_tool: 'read' },
     { domain: 'kb', action: 'search', access: 'write', legacy_tool: 'read' },
+    { domain: 'kb', action: 'show', access: 'read', legacy_tool: 'read' },
+    { domain: 'library', action: 'list', access: 'read', legacy_tool: 'read' },
+    { domain: 'skill', action: 'list', access: 'read', legacy_tool: 'read' },
     { domain: 'kb', action: 'add', access: 'write', legacy_tool: 'write' },
     { domain: 'verify', action: 'report', access: 'read', legacy_tool: 'verify' },
     { domain: 'doctor', action: 'check', access: 'read', legacy_tool: 'doctor' },
@@ -44,7 +47,8 @@ rl.on('line', (line) => {
     if (a.sleep) return setTimeout(() => out({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'late' }] } }), a.sleep);
     const info = { fake: true, tool: m.params.name, pid: process.pid, home: process.env.YGL_HOME, cwd: process.cwd(), HOME: process.env.HOME,
       domain: a.domain ?? null, action: a.action ?? null, scope: a.scope ?? null,
-      ...(a.big ? { padding: 'x'.repeat(70_000) } : {}),
+      paramsScope: a.params && typeof a.params === 'object' ? (a.params.scope ?? null) : null,
+      ...(a.big || a.params?.big ? { padding: 'x'.repeat(70_000) } : {}),
       verifyAllowCmdSet: Object.prototype.hasOwnProperty.call(process.env, 'YGL_VERIFY_ALLOW_CMD'), verifyAllowCmd: process.env.YGL_VERIFY_ALLOW_CMD,
       // #474：项目固定方式——上游配了 ygl_project 就必须落到子进程的 YGL_PROJECT；没配就不该有这个变量
       projectSet: Object.prototype.hasOwnProperty.call(process.env, 'YGL_PROJECT'), project: process.env.YGL_PROJECT ?? null,
@@ -268,17 +272,17 @@ try {
   r = await call('GET', '/api/mcp/upstreams', null, AT);
   ok('Y7 管理端列表带 kind 与可达状态', r.body?.[0]?.kind === 'ygl-trees' && r.body[0].reachable === true && JSON.stringify(r.body[0].allowed_tools) === JSON.stringify(['read']), JSON.stringify(r.body));
 
-  // Y13（#474 trees）：trees 要显式放进 allowed_tools；读写混在一个工具里，市场按 ygl-trees 的分发表只放行 help 和路由到旧 read 的动作
+  // Y13（#474 trees）：trees 要显式放进 allowed_tools；读写混在一个工具里，市场按 ygl-trees 的分发表只放行 help 和路由到旧 read 的动作，并支持按台授权
+  const treesBeforeEnable = await call('PUT', `/api/mcp/sessions/${scopedReader.id}/grants`, { grants: [`ygla__trees@${wb1}`] }, AT);
+  ok('Y13 未开启 trees 时不能授 ygla__trees@<wb1>（400）', treesBeforeEnable.status === 400, JSON.stringify(treesBeforeEnable.body));
   r = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, enabled: true, allowed_tools: ['read', 'trees'], toolCallTimeoutMs: 1500 }]);
   ok('Y13 allowed_tools 可写 trees', r.status === 200 && JSON.stringify(r.body?.upstreams?.[0]?.allowed_tools) === JSON.stringify(['read', 'trees']), JSON.stringify(r.body));
   r = await call('GET', '/api/mcp/tools', null, AT);
   const treesTool = (r.body ?? []).find((t) => t.name === 'ygla__trees');
-  ok('Y13 trees 进目录、归为 read、不能按台授权', treesTool?.category === 'read' && treesTool?.scopable !== true
+  ok('Y13 trees 进目录、归为 read、支持按台授权', treesTool?.category === 'read' && treesTool?.scopable === true
     && !(r.body ?? []).some((t) => ['ygla__write', 'ygla__verify', 'ygla__doctor'].includes(t.name)), JSON.stringify(treesTool));
   const treesSess = await mkSess('trees-reader', ['ygla__trees']);
   ok('Y13 可授 ygla__trees', treesSess.grantRes.status === 200, JSON.stringify(treesSess.grantRes.body));
-  const treesScoped = await call('PUT', `/api/mcp/sessions/${treesSess.id}/grants`, { grants: [`ygla__trees@${wb1}`] }, AT);
-  ok('Y13 ygla__trees 不支持按台授权（400）', treesScoped.status === 400, JSON.stringify(treesScoped.body));
   for (const [label, args] of [['help 目录', { action: 'help' }], ['领域 help', { domain: 'kb', action: 'help', params: { action: 'add' } }], ['kb/list', { domain: 'kb', action: 'list', params: {} }], ['kb/search（旧 read 里的计数读）', { domain: 'kb', action: 'search', params: { query: 'x' } }]]) {
     j = await rpc(treesSess.token, 'tools/call', { name: 'ygla__trees', arguments: args });
     ok(`Y13 放行 ${label}，原样转给 trees`, text(j)?.tool === 'trees' && text(j)?.action === args.action, JSON.stringify(j).slice(0, 180));
@@ -314,6 +318,80 @@ try {
   ok('Y13b 改配置后重取目录失败时直接调 trees：被拒（丢掉旧表）', j.error?.code === -32601, JSON.stringify(j).slice(0, 160));
   r = await call('GET', '/api/mcp/upstreams', null, AT);
   ok('Y13b 取目录失败记为不可达', r.body?.[0]?.reachable === false, JSON.stringify(r.body).slice(0, 200));
+
+  // Y13c（#474 trees 按台授权 <prefix>__trees@<wid>）：即使仅配 allowed_tools=['trees']（不含旧 read），也支持按台只读隔离
+  r = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, enabled: true, allowed_tools: ['trees'], toolCallTimeoutMs: 1500 }]);
+  ok('Y13c 仅配 allowed_tools=[trees] 保存 200', r.status === 200 && JSON.stringify(r.body?.upstreams?.[0]?.allowed_tools) === JSON.stringify(['trees']), JSON.stringify(r.body));
+  r = await call('GET', '/api/mcp/tools', null, AT);
+  const treesOnlyTools = (r.body ?? []).filter((t) => String(t.name).startsWith('ygla__'));
+  ok('Y13c 仅暴露 ygla__trees 且标 scopable=true / category=read',
+    treesOnlyTools.length === 1 && treesOnlyTools[0].name === 'ygla__trees' && treesOnlyTools[0].category === 'read' && treesOnlyTools[0].scopable === true,
+    JSON.stringify(treesOnlyTools));
+  const treesScopedSess = await mkSess('trees-scoped', [`ygla__trees@${wb1}`]);
+  ok('Y13c 授 ygla__trees@<wb1> 成功 200', treesScopedSess.grantRes.status === 200, JSON.stringify(treesScopedSess.grantRes.body));
+  j = await rpc(treesScopedSess.token, 'tools/call', { name: 'access_info', arguments: {} });
+  const treesInfoEntry = (text(j)?.catalog ?? []).find((t) => t.name === 'ygla__trees');
+  ok('Y13c access_info 展示 ygla__trees 的 scopable 与 granted_workbenches',
+    treesInfoEntry?.scopable === true && JSON.stringify(treesInfoEntry?.granted_workbenches) === JSON.stringify([wb1]),
+    JSON.stringify(treesInfoEntry));
+  // 改配置清缓存后不先调 tools/list 直接调 ygla__trees@<wb1>：自动重取分发表并放行本台
+  await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, enabled: true, allowed_tools: ['trees'], toolCallTimeoutMs: 1500 }]);
+  j = await rpc(treesScopedSess.token, 'tools/call', { name: 'ygla__trees', arguments: { domain: 'kb', action: 'list', params: { scope: `bench:${wb1}` } } });
+  ok('Y13c 改配置后不先取目录直接按台调 kb/list 放行', text(j)?.tool === 'trees' && text(j)?.paramsScope === `bench:${wb1}`, JSON.stringify(j).slice(0, 180));
+  for (const [domain, action] of [['kb', 'search'], ['kb', 'list'], ['skill', 'list'], ['library', 'list']]) {
+    j = await rpc(treesScopedSess.token, 'tools/call', { name: 'ygla__trees', arguments: { domain, action, params: { scope: `bench:${wb1}`, ...(action === 'search' ? { query: 'q' } : {}) } } });
+    ok(`Y13c 本台 params.scope=bench:<wb1> 放行 ${domain}/${action}`, text(j)?.tool === 'trees' && text(j)?.domain === domain && text(j)?.action === action && text(j)?.paramsScope === `bench:${wb1}`, JSON.stringify(j).slice(0, 180));
+  }
+  for (const [label, args] of [
+    ['help 目录', { action: 'help' }],
+    ['领域 help 带本台 params.scope', { domain: 'kb', action: 'help', params: { scope: `bench:${wb1}` } }],
+    ['未按 scope 过滤：kb/show', { domain: 'kb', action: 'show', params: { id: 'n1', scope: `bench:${wb1}` } }],
+    ['写动作 kb/add 带本台 params.scope', { domain: 'kb', action: 'add', params: { name: 'n', body: 'b', scope: `bench:${wb1}` } }],
+    ['跨台 params.scope', { domain: 'kb', action: 'list', params: { scope: `bench:${wb2}` } }],
+    ['顶层 scope 而缺 params.scope', { domain: 'kb', action: 'list', scope: `bench:${wb1}` }],
+    ['缺 params', { domain: 'kb', action: 'list' }],
+    ['数组 params', { domain: 'kb', action: 'list', params: [`bench:${wb1}`] }],
+    ['非 bench 前缀 dept', { domain: 'kb', action: 'list', params: { scope: `dept:${wb1}` } }],
+    ['前导零 scope', { domain: 'kb', action: 'list', params: { scope: `bench:0${wb1}` } }],
+  ]) {
+    j = await rpc(treesScopedSess.token, 'tools/call', { name: 'ygla__trees', arguments: args });
+    ok(`Y13c 按台 ygla__trees@<wb1> 拒绝 ${label}（-32601）`, j.error?.code === -32601, JSON.stringify(j).slice(0, 160));
+  }
+  j = await rpc(treesScopedSess.token, 'tools/call', { name: 'ygla__trees', arguments: { domain: 'kb', action: 'search', params: { scope: `bench:${wb1}`, big: true } } });
+  const treesBigRef = text(j)?.result_ref;
+  ok('Y13c 按台 ygla__trees@<wb1> 大结果落为 result_ref', typeof treesBigRef?.id === 'string' && treesBigRef.id.length > 0, JSON.stringify(j).slice(0, 220));
+  j = await rpc(treesScopedSess.token, 'tools/call', { name: 'result_read', arguments: { id: treesBigRef?.id, offset: 0, length: 128 } });
+  ok('Y13c 启用期间 result_read 可读取 ygla__trees@<wb1> 引用', typeof text(j)?.text === 'string' && text(j).text.length > 0, JSON.stringify(j).slice(0, 200));
+  j = await rpc(treesScopedSess.token, 'tools/call', { name: 'access_request', arguments: { tools: [`ygla__trees@${wb2}`], reason: '申请第二张台 trees 只读' } });
+  ok('Y13c access_request 申请 ygla__trees@<wb2> 成功', text(j)?.ok === true && text(j)?.request?.tools?.includes(`ygla__trees@${wb2}`), JSON.stringify(text(j)));
+  // 停用上游后：重存 grants 保留 ygla__trees@<wb1> 于 kept_unavailable，调用与既有大结果取回均拒
+  r = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, enabled: false, allowed_tools: ['trees'], toolCallTimeoutMs: 1500 }]);
+  r = await call('PUT', `/api/mcp/sessions/${treesScopedSess.id}/grants`, { grants: [`ygla__trees@${wb1}`, 'workbench_list'] }, AT);
+  ok('Y13c 停用期间重存 grants 保留 ygla__trees@<wb1> 于 kept_unavailable',
+    r.status === 200 && r.body?.kept_unavailable?.includes(`ygla__trees@${wb1}`) && (r.body?.dropped ?? []).length === 0,
+    JSON.stringify(r.body));
+  j = await rpc(treesScopedSess.token, 'tools/call', { name: 'ygla__trees', arguments: { domain: 'kb', action: 'list', params: { scope: `bench:${wb1}` } } });
+  ok('Y13c 停用期间按台调用 ygla__trees 被拒（-32601）', j.error?.code === -32601, JSON.stringify(j).slice(0, 160));
+  j = await rpc(treesScopedSess.token, 'tools/call', { name: 'result_read', arguments: { id: treesBigRef?.id, offset: 0, length: 128 } });
+  ok('Y13c 停用后按台 ygla__trees@<wb1> MCP result_read 被拒', j.result?.isError === true || !!j.error, JSON.stringify(j).slice(0, 200));
+  const treesRestDenied = await fetch(`${BASE}/api/mcp-rest/results/${treesBigRef?.id}`, { headers: { Authorization: `Bearer ${treesScopedSess.token}` } });
+  ok('Y13c 停用后按台 ygla__trees@<wb1> REST 取回被拒 403', treesRestDenied.status === 403, `status=${treesRestDenied.status}`);
+  // 上游可达但无分发元数据（teamB）：按台调用被拒，且重存 grants 剔除 ygla__trees@<wb1>
+  await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamB, enabled: true, allowed_tools: ['trees'], toolCallTimeoutMs: 1500 }]);
+  j = await rpc(treesScopedSess.token, 'tools/call', { name: 'ygla__trees', arguments: { domain: 'kb', action: 'list', params: { scope: `bench:${wb1}` } } });
+  ok('Y13c 无分发元数据的工作区上按台 ygla__trees@<wb1> 被拒（-32601）', j.error?.code === -32601, JSON.stringify(j).slice(0, 160));
+  r = await call('PUT', `/api/mcp/sessions/${treesScopedSess.id}/grants`, { grants: [`ygla__trees@${wb1}`, 'workbench_list'] }, AT);
+  ok('Y13c 无分发元数据且上游可达时重存 grants 剔除 ygla__trees@<wb1>',
+    r.status === 200 && r.body?.dropped?.includes(`ygla__trees@${wb1}`) && !(r.body?.kept_unavailable ?? []).includes(`ygla__trees@${wb1}`),
+    JSON.stringify(r.body));
+  // 从 allowed_tools 移出 trees 时也必须剔除已持有的 ygla__trees@<wb1>
+  await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, enabled: true, allowed_tools: ['read', 'trees'], toolCallTimeoutMs: 1500 }]);
+  await call('PUT', `/api/mcp/sessions/${treesScopedSess.id}/grants`, { grants: [`ygla__trees@${wb1}`, 'workbench_list'] }, AT);
+  await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, enabled: true, allowed_tools: ['read'], toolCallTimeoutMs: 1500 }]);
+  r = await call('PUT', `/api/mcp/sessions/${treesScopedSess.id}/grants`, { grants: [`ygla__trees@${wb1}`, 'workbench_list'] }, AT);
+  ok('Y13c 移出 allowed_tools 后重存 grants 剔除 ygla__trees@<wb1>',
+    r.status === 200 && r.body?.dropped?.includes(`ygla__trees@${wb1}`) && !(r.body?.kept_unavailable ?? []).includes(`ygla__trees@${wb1}`),
+    JSON.stringify(r.body));
 
   // Y12（非阻断收紧）：库里历史未带 allowed_tools 的旧 ygl-trees 行，读侧默认按 ['read'] 兜底（write/verify/doctor/trees 均不暴露且拒调）
   {

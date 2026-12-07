@@ -237,6 +237,21 @@ export async function vaultCredential(title: string): Promise<{ id: string; secr
   }
 }
 
+/** 只问有没有这样一条服务凭据（标题唯一、账号名和附带字段对得上、有密文）：不交出密钥，不记读取审计 */
+export async function vaultHasCredential(title: string, id: string, expected: Record<string, string>): Promise<boolean> {
+  try {
+    const o = await unlocked(false);
+    const hits = o.store.list().filter((e) => e.title === title && !e.deletedAt);
+    if (hits.length !== 1) return false;
+    const e = hits[0] as { username?: unknown; password?: unknown; secret?: unknown; apiKey?: unknown; fields?: Record<string, unknown> };
+    return (typeof e.username === 'string' ? e.username.trim() : '') === id
+      && [e.password, e.secret, e.apiKey].some((v) => typeof v === 'string' && v.length > 0)
+      && Object.entries(expected).every(([k, v]) => e.fields?.[k] === v);
+  } catch {
+    return false;
+  }
+}
+
 /** Service-side credential access uses the same serialized vault writes as its admin routes. */
 export async function vaultAvailable(): Promise<boolean> {
   try { await unlocked(false); return true; } catch { return false; }
