@@ -57,7 +57,7 @@ import type { RelationProposalService } from './services/relation-proposal.ts';
 import type { AreaService } from './services/area.ts';
 import { browserMarked, rawLoopback } from './surfaces.ts';
 import { teamName } from './team-relation.ts';
-import { assigneeColumnPresent, assigneeIsActive, waitingCardsForPrincipal, waitingDecisionCards } from './services/a2a-decision-cards.ts';
+import { assigneeColumnPresent, waitingCardsForPrincipal, waitingDecisionCards } from './services/a2a-decision-cards.ts';
 import type { NodeDecisionService } from './services/node-decisions.ts';
 import { canRelease, canSee, creatorOf, holdsManagementGrant, isManagement, itemDecisionVerdict, requestViewer, stuckGoesTo, TERMINAL_STATES, turnOf, type WorkItemViewer } from './work-item-access.ts';
 import { pendingAsksOfEvent } from './services/attention-sources.ts';
@@ -536,7 +536,7 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
         if (!cli && !owner) return null;
         // #1107 B-2：分配给具体人的卡不再进属主清单（投给谁谁看）；分配给属主本人或未分配的照旧。命令行是管理视角，看全部。
         // 评审 7493510841 M3：归属人已不是在用的人（停用、删掉），这张卡对谁都不可见——读取时回落，仍列给属主
-        const cards = waitingDecisionCards().filter((c) => cli || c.assignee_principal === '' || c.assignee_principal === principal || !assigneeIsActive(c.assignee_principal));
+        const cards = waitingDecisionCards(cli ? undefined : { principal });
         // #1107 A：属主本人登录、这个节点配了决卡委托的，条目带上确认要指认的那张卡和版本；命令行和没配的只给宿主链接
         const paired = new Map<string, boolean>();
         if (owner) {
