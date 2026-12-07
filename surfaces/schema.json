@@ -19,7 +19,8 @@
       "created_at TEXT NOT NULL",
       "decided_at TEXT NOT NULL DEFAULT ''",
       "decided_option TEXT",
-      "received_at INTEGER NOT NULL"
+      "received_at INTEGER NOT NULL",
+      "assignee_principal TEXT NOT NULL DEFAULT ''"
     ],
     "a2a_idempotency": [
       "task_id TEXT PK",
@@ -1483,6 +1484,7 @@
     ]
   },
   "indexes": [
+    "idx_a2a_decision_cards_assignee ON a2a_decision_cards: CREATE INDEX idx_a2a_decision_cards_assignee ON a2a_decision_cards (assignee_principal, state)",
     "idx_a2a_decision_cards_state ON a2a_decision_cards: CREATE INDEX idx_a2a_decision_cards_state ON a2a_decision_cards (state, received_at)",
     "idx_a2a_idempotency_at ON a2a_idempotency: CREATE INDEX idx_a2a_idempotency_at ON a2a_idempotency (created_at)",
     "idx_a2a_outbox_due ON a2a_outbox: CREATE INDEX idx_a2a_outbox_due ON a2a_outbox(status, next_at)",
