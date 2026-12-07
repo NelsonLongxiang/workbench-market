@@ -31,7 +31,7 @@
 import { Service } from '@deepseek-ai/cordis';
 import { db } from '../db.ts';
 import { rosters, LISTED_ROSTERS_SQL, rosterTeamLabels, teamName, type RosterSeat } from './a2a-roster.ts';
-import { leadGrantActive } from './dept-lead-grant.ts';
+import { leadGrantActive, leadSupersededByArea } from './dept-lead-grant.ts';
 import { svc } from '../context.ts';
 import type { GrantService } from './grant.ts';
 import { boundSql } from './team-binding-sql.ts';
@@ -280,7 +280,7 @@ export class TeamService extends Service {
     if (!claimedNow(reg) || !reg.department_id) return null;
     const d = db.prepare('SELECT lead_principal FROM departments WHERE id = ?').get(reg.department_id) as { lead_principal: string } | undefined;
     const p = d?.lead_principal ? this.personActive(d.lead_principal) : null;
-    if (!d?.lead_principal || !p || leadGrantActive(d.lead_principal, reg.department_id)) return null;
+    if (!d?.lead_principal || !p || leadGrantActive(d.lead_principal, reg.department_id) || leadSupersededByArea(d.lead_principal, reg.department_id)) return null;
     if (this.leads(k).some((l) => l.principal === d.lead_principal)) return null; // 另外被指定为这个团队的负责人
     return { principal: d.lead_principal, display_name: p.display_name };
   }
@@ -784,7 +784,7 @@ export class TeamService extends Service {
     if (!d) return { member: false, lead: false, leadPending: false };
     const field = d.lead_principal === principal;
     const granted = field && leadGrantActive(principal, departmentId);
-    return { member: !!db.prepare('SELECT 1 FROM department_members WHERE department_id = ? AND principal_id = ?').get(departmentId, principal), lead: granted, leadPending: field && !granted };
+    return { member: !!db.prepare('SELECT 1 FROM department_members WHERE department_id = ? AND principal_id = ?').get(departmentId, principal), lead: granted, leadPending: field && !granted && !leadSupersededByArea(principal, departmentId) };
   }
   /** 主体的显示名（没有为空串） */
   nameOf(principal: string): string {

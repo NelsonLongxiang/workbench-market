@@ -166,6 +166,8 @@ ok('改派前的说明：一步办完，事项归属和收回同一个口径', r
     { id: 'rd', name: '研发部', lead: { principal: 'user:li', display_name: '', grant: 'active' }, teams: [team({ lead_pending_grant: 'x' })] }, { id: 'qa', name: '质检部', lead: { principal: 'user:qian', display_name: '钱' }, teams: [] }] });
   ok('部门负责人待属主放行（grant=missing）：写「（待属主放行权限）」，不当成负责人；已放行、没给 grant（旧应答）照常写', deptLeadText(pg.departments[0].lead) === '负责人 张经理（待属主放行权限）' && deptLeadText(pg.departments[1].lead) === '负责人 li' && deptLeadText(pg.departments[2].lead) === '负责人 钱' && deptLeadText(null) === '部门还没有负责人'
     && departmentsOf({ departments: [{ id: 'ops', name: '运营部', lead: { principal: 'user:zhang', display_name: '张经理', grant: 'missing' } }] })[0].lead.pending === true);
+  const taken = departmentsOf({ departments: [{ id: 'ops', name: '运营部', lead: { principal: 'user:zhang', display_name: '张经理', grant: 'superseded' } }] })[0].lead;
+  ok('部门授予已收口、他是同标识领域负责人（grant=superseded）：写「（权限按领域负责人）」，不写待放行', taken.pending === false && taken.superseded === true && deptLeadText(taken) === '负责人 张经理（权限按领域负责人）');
   ok('团队上的 lead_pending_grant：头卡补一句「部门负责人 X（待属主放行权限）」；不是人（形状不对）、没给的不写', leadPendingGrantText(pg.departments[0].teams[0]) === '部门负责人 张经理（待属主放行权限）' && leadPendingGrantText(pg.departments[1].teams[0]) === null && leadPendingGrantText(teamsOf({ departments: [{ id: 'd', teams: [team()] }] }).departments[0].teams[0]) === null);
 }
 ok('分配被拒：服务端的说法原样给（409 已分给别人、422 不是启用的人、403 不是负责人）', actionProblem({ status: 409, body: { error: 'seat_assigned', message: '这个成员已经分给 user:wang，先收回再分' } }) === '这个成员已经分给 user:wang，先收回再分' && actionProblem({ status: 403, body: { error: 'not_team_lead' } }) === '你的账号现在不能做这一步。');

@@ -73,6 +73,13 @@ GRANTS['grants'][4].pop('created_by_principal')
 # 服务端（身份线 #618）在授予上给出当前的人能不能放行：3 号说不能；4 号不带这个字段（服务端还没给时的样子）
 GRANTS['grants'][2].update({'can_approve': False, 'approve_denied': 'drafter_cannot_approve', 'approve_denied_text': '起草的人不能自己放行，要另一位放行'})
 posted = []
+# #1093 验收：「AI 员工」栏要能列出至少一个 MCP 会话和它的台授权。形状照 GET /api/access/non-human，数据全是合成的
+NON_HUMAN = {'ai_staff': [
+    {'id': 'mcp:1', 'session_id': 1, 'name': '合成会话甲', 'kind': 'seat', 'responsibility_kind': 'named', 'status': 'active', 'responsible_principal': 'user:jia', 'responsible_name': '甲经理', 'responsible_active': True, 'unassigned': False,
+     'market_tools': ['skill_search'], 'bench_grants': [{'bench': '3', 'bench_title': '合成台三', 'tools': ['dataset_query']}], 'pending_requests': 1, 'last_used_at': ''},
+    {'id': 'mcp:2', 'session_id': 2, 'name': '合成会话乙', 'kind': 'seat', 'responsibility_kind': 'legacy', 'status': 'active', 'responsible_principal': None, 'responsible_name': None, 'responsible_active': None, 'unassigned': True,
+     'market_tools': [], 'bench_grants': [], 'pending_requests': 0, 'last_used_at': ''},
+], 'external_nodes': [], 'counts': {'ai_staff': 2, 'active_ai_staff': 2, 'external_nodes': 0, 'other_principals': 0, 'unassigned': 1}}
 def fake(route, body, status=200):
     route.fulfill(status=status, content_type='application/json', body=json.dumps(body))
 
@@ -148,6 +155,7 @@ with sync_playwright() as p:
         fake(r, body)
     pg.route('**/api/roles', on_roles)
     pg.route('**/api/principals', lambda r: fake(r, PRINCIPALS))
+    pg.route('**/api/access/non-human', lambda r: fake(r, NON_HUMAN))
     def on_approve(r):
         posted.append(('approve', r.request.url.split('/api/grants/')[1], r.request.post_data))
         if '/api/grants/4/' in r.request.url: fake(r, {'error': 'owner_required', 'message': '角色 management 是管理员级的，只有属主能放行'}, 403)
@@ -174,6 +182,11 @@ with sync_playwright() as p:
     staff_table = pg.get_by_test_id('acc-other-table')
     heads = [t.strip() for t in people_table.locator('thead th').all_inner_texts() if t.strip()]
     check('人员概览：一人一行，主表无空的负责人列', heads == ['谁', '当前权限', '授予记录'] and people_table.locator('tr[data-row-key]').count() == 2, heads)
+    ai_table = pg.get_by_test_id('acc-ai-staff-table')
+    expect(ai_table).to_be_visible()
+    first, second = ai_table.locator('tr[data-row-key="mcp:1"]').inner_text(), ai_table.locator('tr[data-row-key="mcp:2"]')
+    check('#1093 AI 员工栏：列出会话、挂在谁名下、市场工具、各台工具授权和待审数', all(t in first for t in ('合成会话甲', '甲经理', 'skill_search', '合成台三', 'dataset_query', '另有 1 条待审申请')), first)
+    check('#1093 AI 员工栏：没挂人的标「未挂人」；页头写人数和 AI 员工数', second.get_by_test_id('acc-unassigned').inner_text().strip() == '未挂人' and pg.get_by_test_id('acc-header-count').inner_text().strip() == '2 人 · 2 个 AI 员工', pg.get_by_test_id('acc-header-count').inner_text())
     owner_row = people_table.locator('tr[data-row-key="user:jia"]')
     check('属主概览收起下位角色，普通员工和历史记录不另占人员行', owner_row.get_by_test_id('acc-summary-grant').count() == 1 and '属主' in owner_row.inner_text() and '普通员工' not in owner_row.inner_text() and '4 条' in owner_row.inner_text() and '另有 2 条授予' in owner_row.inner_text(), owner_row.inner_text())
     check('AI 主体单独显示负责人，未冒充完整节点名册或工具授权', '小算' in staff_table.inner_text() and '甲经理' in staff_table.inner_text() and '不代表节点名册或全部工具授权' in pg.locator('.wm-acc-cap').all_text_contents()[-1])

@@ -14,11 +14,11 @@
  */
 import { Service } from '@deepseek-ai/cordis';
 import { db } from '../db.ts';
-import { leadGrantActive } from './dept-lead-grant.ts';
+import { leadGrantActive, leadSupersededByArea } from './dept-lead-grant.ts';
 
 export type DepartmentSource = 'manual' | 'odoo';
-/** 负责人：grant 是他有没有这个部门的拍板授予（missing 是只有字段，待属主放行，不带任何权力） */
-export type DepartmentLead = { principal: string; display_name: string; grant: 'active' | 'missing' } | null;
+/** 负责人：grant 是他有没有这个部门的拍板授予。superseded：没有，但已是同标识领域的负责人；missing：只有字段，待属主放行。后两种在部门这一侧都不带权力 */
+export type DepartmentLead = { principal: string; display_name: string; grant: 'active' | 'superseded' | 'missing' } | null;
 export type DepartmentView = {
   id: string; name: string; function_code: string | null; lead: DepartmentLead; member_count: number; source: DepartmentSource;
 };
@@ -33,9 +33,11 @@ const MEMBER_KINDS = ['person', 'seat'];
 const refuse = (http: DepartmentRefusal['http'], code: string, message: string): DepartmentRefusal => ({ ok: false, http, code, message });
 
 type Row = { id: string; name: string; function_code: string; lead_principal: string; lead_name: string | null; member_count: number; source: DepartmentSource };
+const leadState = (principal: string, id: string): 'active' | 'superseded' | 'missing' =>
+  leadGrantActive(principal, id) ? 'active' : leadSupersededByArea(principal, id) ? 'superseded' : 'missing';
 const view = (r: Row): DepartmentView => ({
   id: r.id, name: r.name, function_code: r.function_code || null,
-  lead: r.lead_principal ? { principal: r.lead_principal, display_name: r.lead_name ?? '', grant: leadGrantActive(r.lead_principal, r.id) ? 'active' : 'missing' } : null,
+  lead: r.lead_principal ? { principal: r.lead_principal, display_name: r.lead_name ?? '', grant: leadState(r.lead_principal, r.id) } : null,
   member_count: Number(r.member_count), source: r.source,
 });
 const SELECT = `SELECT d.id, d.name, d.function_code, d.lead_principal, p.display_name AS lead_name, d.source,
@@ -72,7 +74,7 @@ export class DepartmentService extends Service {
     return (db.prepare(`SELECT m.principal_id AS principal, COALESCE(p.display_name, '') AS display_name, COALESCE(p.kind, '') AS kind, COALESCE(p.status, '') AS status
       FROM department_members m LEFT JOIN principals p ON p.id = m.principal_id WHERE m.department_id = ? ORDER BY m.principal_id`).all(id) as Omit<DepartmentMember, 'is_lead' | 'lead_pending'>[])
       // 负责人要字段写着他、并且持有这个部门的拍板授予；只有字段的报 lead_pending（待属主放行），不算负责人
-      .map((m) => { const field = m.principal === lead; const granted = field && leadGrantActive(m.principal, id); return { ...m, is_lead: granted, lead_pending: field && !granted }; });
+      .map((m) => { const state = m.principal === lead ? leadState(m.principal, id) : null; return { ...m, is_lead: state === 'active', lead_pending: state === 'missing' }; });
   }
 
   /**
@@ -86,9 +88,9 @@ export class DepartmentService extends Service {
       FROM departments d WHERE d.lead_principal = ? OR EXISTS (SELECT 1 FROM department_members m WHERE m.department_id = d.id AND m.principal_id = ?) ORDER BY d.id`)
       .all(principal, principal, principal) as { id: string; name: string; function_code: string; lead_principal: string; member: number }[];
     return rows.flatMap((r) => {
-      const member = Number(r.member) > 0, field = r.lead_principal === principal, lead = field && leadGrantActive(principal, r.id);
+      const member = Number(r.member) > 0, state = r.lead_principal === principal ? leadState(principal, r.id) : null, lead = state === 'active';
       if (!member && !lead) return [];
-      return [{ id: r.id, name: r.name, function_code: r.function_code || null, is_lead: lead, is_member: member, lead_pending: field && !lead }];
+      return [{ id: r.id, name: r.name, function_code: r.function_code || null, is_lead: lead, is_member: member, lead_pending: state === 'missing' }];
     });
   }
 
