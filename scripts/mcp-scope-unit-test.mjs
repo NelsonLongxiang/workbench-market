@@ -12,6 +12,7 @@ import {
   collectScopedWorkbenchIds,
   isYglBenchScopedReadRoute,
   isYglReadTool,
+  isYglTreesTool,
   yglTreesCallAllowed,
   yglTreesReadRoutes,
   parseBenchScopeWid,
@@ -229,13 +230,25 @@ const yglPrefixes = new Set(['ygla', 'team1']);
 ok('isYglReadTool matches only <ygl-prefix>__read',
   isYglReadTool('ygla__read', yglPrefixes) &&
   isYglReadTool('team1__read', yglPrefixes) &&
+  !isYglReadTool('ygla__trees', yglPrefixes) &&
   !isYglReadTool('ygla__write', yglPrefixes) &&
   !isYglReadTool('ygla__verify', yglPrefixes) &&
   !isYglReadTool('ygla__doctor', yglPrefixes) &&
   !isYglReadTool('other__read', yglPrefixes) &&
   !isYglReadTool('read', yglPrefixes),
 );
-const yglDeps = { ...deps, yglPrefixes };
+const yglTreesPrefixes = new Set(['ygla', 'team1']);
+ok('isYglTreesTool matches only <ygl-prefix>__trees',
+  isYglTreesTool('ygla__trees', yglTreesPrefixes) &&
+  isYglTreesTool('team1__trees', yglTreesPrefixes) &&
+  !isYglTreesTool('ygla__read', yglTreesPrefixes) &&
+  !isYglTreesTool('ygla__write', yglTreesPrefixes) &&
+  !isYglTreesTool('ygla__verify', yglTreesPrefixes) &&
+  !isYglTreesTool('ygla__doctor', yglTreesPrefixes) &&
+  !isYglTreesTool('other__trees', yglTreesPrefixes) &&
+  !isYglTreesTool('trees', yglTreesPrefixes),
+);
+const yglDeps = { ...deps, yglPrefixes, yglTreesPrefixes };
 ok('YGL_BENCH_SCOPED_READ_ROUTES allows ONLY kb/(search|list), library/list, skill/list',
   isYglBenchScopedReadRoute('kb', 'search') &&
   isYglBenchScopedReadRoute('kb', 'list') &&
@@ -275,11 +288,34 @@ ok('resolveScopedTarget resolves ygl read scope bench:<wid> ONLY on scope-filter
   resolveScopedTarget('ygla__write', { domain: 'kb', action: 'add', scope: 'bench:42' }, yglDeps) === null &&
   resolveScopedTarget('other__read', { domain: 'kb', action: 'search', scope: 'bench:42' }, yglDeps) === null,
 );
+const protoScopeParams = Object.create({ scope: 'bench:42' });
+ok('resolveScopedTarget resolves ygl trees params.scope bench:<wid> ONLY on scope-filtered routes and rejects help/show/write/top-level-scope/proto/missing-prefix',
+  resolveScopedTarget('ygla__trees', { domain: 'kb', action: 'search', params: { query: 'q', scope: 'bench:42' } }, yglDeps) === 42 &&
+  resolveScopedTarget('ygla__trees', { domain: 'kb', action: 'list', params: { scope: 'bench:42' } }, yglDeps) === 42 &&
+  resolveScopedTarget('ygla__trees', { domain: 'library', action: 'list', params: { scope: 'bench:42' } }, yglDeps) === 42 &&
+  resolveScopedTarget('ygla__trees', { domain: 'skill', action: 'list', params: { scope: 'bench:42' } }, yglDeps) === 42 &&
+  resolveScopedTarget('ygla__trees', { action: 'help' }, yglDeps) === null &&
+  resolveScopedTarget('ygla__trees', { domain: 'kb', action: 'help', params: { scope: 'bench:42' } }, yglDeps) === null &&
+  resolveScopedTarget('ygla__trees', { domain: 'kb', action: 'show', params: { id: 'n1', scope: 'bench:42' } }, yglDeps) === null &&
+  resolveScopedTarget('ygla__trees', { domain: 'library', action: 'show', params: { kind: 'note', id: 'n1', scope: 'bench:42' } }, yglDeps) === null &&
+  resolveScopedTarget('ygla__trees', { domain: 'db', action: 'timeline', params: { scope: 'bench:42' } }, yglDeps) === null &&
+  resolveScopedTarget('ygla__trees', { domain: 'kb', action: 'add', params: { scope: 'bench:42' } }, yglDeps) === null &&
+  resolveScopedTarget('ygla__trees', { domain: 'kb', action: 'list', scope: 'bench:42' }, yglDeps) === null &&
+  resolveScopedTarget('ygla__trees', { domain: 'kb', action: 'list' }, yglDeps) === null &&
+  resolveScopedTarget('ygla__trees', { domain: 'kb', action: 'list', params: null }, yglDeps) === null &&
+  resolveScopedTarget('ygla__trees', { domain: 'kb', action: 'list', params: ['bench:42'] }, yglDeps) === null &&
+  resolveScopedTarget('ygla__trees', { domain: 'kb', action: 'list', params: protoScopeParams }, yglDeps) === null &&
+  resolveScopedTarget('ygla__trees', { domain: 'kb', action: 'list', params: { scope: 'dept:42' } }, yglDeps) === null &&
+  resolveScopedTarget('ygla__trees', { domain: 'kb', action: 'list', params: { scope: 'bench:042' } }, yglDeps) === null &&
+  resolveScopedTarget('other__trees', { domain: 'kb', action: 'list', params: { scope: 'bench:42' } }, yglDeps) === null &&
+  resolveScopedTarget('ygla__trees', { domain: 'kb', action: 'list', params: { scope: 'bench:42' } }, { ...deps, yglPrefixes }) === null,
+);
 
 // 7. #452 N2 unified slug-form grant request parsing & card-kind boundary
 ok('parseScopedGrantSlug accepts canonical non-numeric slug suffix and rejects numeric/leading-zero/malformed suffixes',
   JSON.stringify(parseScopedGrantSlug('app_sync@app-a')) === JSON.stringify({ tool: 'app_sync', slug: 'app-a' }) &&
   JSON.stringify(parseScopedGrantSlug('ygla__read@sop-a')) === JSON.stringify({ tool: 'ygla__read', slug: 'sop-a' }) &&
+  JSON.stringify(parseScopedGrantSlug('ygla__trees@sop-a')) === JSON.stringify({ tool: 'ygla__trees', slug: 'sop-a' }) &&
   JSON.stringify(parseScopedGrantSlug('app_data_list@0-start')) === JSON.stringify({ tool: 'app_data_list', slug: '0-start' }) &&
   ['app_sync@123', 'app_sync@01', 'app_sync@0', 'app_sync@APP-A', 'app_sync@ app-a', 'app_sync@app-a/', 'app_sync@', '@app-a', 'app_sync'].every(
     (g) => parseScopedGrantSlug(g) === null,
@@ -407,11 +443,12 @@ ok(
   ]) => ({ 'ygl-trees/dispatch': { contract: 'ygl-trees/1', domain_key: 'domain', action_key: 'action', params_key: 'params', unknown: 'deny', help_access: 'read', routes, ...over } });
   const rr = yglTreesReadRoutes(disp());
   ok('trees 只读路由：只取 legacy_tool=read，跳过领域或动作带斜杠的和 help', JSON.stringify([...(rr ?? [])].sort()) === JSON.stringify(['kb/list', 'kb/search']), JSON.stringify(rr && [...rr]));
-  ok('trees 元数据缺失、换契约、未知不拒、help 不是只读、routes 不是数组：一律不认（null）',
+  ok('trees 元数据缺失、换契约、未知不拒、help 不是只读、routes 不是数组、params_key 不对：一律不认（null）',
     yglTreesReadRoutes(undefined) === null && yglTreesReadRoutes({}) === null
     && yglTreesReadRoutes(disp({ contract: 'ygl-trees/2' })) === null && yglTreesReadRoutes(disp({ unknown: 'allow' })) === null
     && yglTreesReadRoutes(disp({ help_access: 'write' })) === null && yglTreesReadRoutes(disp({ routes: 'kb/list' })) === null
-    && yglTreesReadRoutes(disp({ domain_key: 'd' })) === null);
+    && yglTreesReadRoutes(disp({ domain_key: 'd' })) === null && yglTreesReadRoutes(disp({ params_key: 'args' })) === null
+    && yglTreesReadRoutes(disp({ params_key: undefined })) === null);
   ok('trees 调用：help 与只读路由放行，写、旧 verify/doctor、缺字段、非字符串拒绝',
     yglTreesCallAllowed({ action: 'help' }, rr) && yglTreesCallAllowed({ domain: 'kb', action: 'help' }, rr)
     && yglTreesCallAllowed({ domain: 'kb', action: 'list' }, rr)
