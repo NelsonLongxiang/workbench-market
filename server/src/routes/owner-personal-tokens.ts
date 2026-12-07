@@ -23,11 +23,16 @@ const benchRoutes: [string, RegExp, Scope][] = [
   ['GET', /^mcp-grants$/, 'grants'],
   ['POST', /^mcp-requests[/][1-9][0-9]{0,8}$/, 'grants'],
   ['GET', /^reports(?:[/][1-9][0-9]{0,8})?$/, 'bench:read'],
+  ['GET', /^view$/, 'bench:read'],
+  ['GET', /^view[/]versions$/, 'bench:read'],
+  ['GET', /^view[/]diff$/, 'bench:read'],
+  ['GET', /^datasets$/, 'bench:read'],
+  ['POST', /^view[/]rollback$/, 'view'],
   ['PUT', /^reports[/][a-z][a-z0-9-]{0,47}[/]binding$/, 'report-dimensions'],
 ];
 const benchRoute = /^[/]api[/]bench-views[/]([a-z0-9][a-z0-9-]{0,63})[/](.+)$/;
 const dimensionRoute = /^[/]api[/]report-dimensions[/][a-z][a-z0-9-]{0,47}[/](?:activate|templates(?:[/][1-9][0-9]{0,8}[/]review)?)$/;
-function targetOf(method: string, path: string): { scope: Scope; bench?: string } | null {
+export function personalTokenTargetOf(method: string, path: string): { scope: Scope; bench?: string } | null {
   const m = benchRoute.exec(path);
   if (m) {
     const route = benchRoutes.find(([verb, endpoint]) => verb === method && endpoint.test(m[2]));
@@ -56,7 +61,7 @@ export function personalTokenAdmission(isVaultHost: (req: express.Request) => bo
     }
     const current = authenticatePersonalToken(token);
     if (!current) return invalid();
-    const target = targetOf(req.method, req.path);
+    const target = personalTokenTargetOf(req.method, req.path);
     if (!target) return send(403, 'personal_token_route_denied', '这个接口不接受个人令牌');
     if (!current.scopes.includes(target.scope)) return send(403, 'personal_token_scope_denied', '缺少作用域 ' + target.scope + '（' + (PERSONAL_TOKEN_SCOPES.find(s => s.id === target.scope)?.label ?? target.scope) + '），请属主在设置页重新签发并勾选');
     if (target.bench && !current.benches.includes(target.bench)) return send(403, 'personal_token_bench_denied', '令牌没有这个台的 ' + target.scope + ' 作用域');
