@@ -675,7 +675,8 @@
   "tests": {
     "bench-dataset-description-test.mjs": "台库层的数据集说明验收（#1287）：只碰 bench-stores 临时目录、不连业务库；先在本地与评审跑，CI 归属待并入 bench 步骤（新增脚本不该悄悄出 CI，这里先登记理由）",
     "ygl-verify-contract-lock-test.mjs": "#941 分片 0（锁 ygl verify 契约，设计 §七.1 / §七.6）：在临时 YGL_HOME 跑真实 ygl-trees CLI 的 submit→prepare(draft/freeze)→trace→run/report→archive verify 链路与 overall 折叠顺序；依赖本机或镜像内的 ygl-trees CLI，先在本地与评审跑，CI 接入待分片 3 钉定镜像步骤",
-    "wm-user-cli-test.mjs": "#1325 S1 终端命令验收（view get / datasets list，S5 并入）：回环假市场 + 临时 XDG_CONFIG_HOME 跑真 bin/wm，核方法/路径/令牌头/404 拒绝/脱敏/help/参数校验；不连生产，CI 归属待终端命令线一并登记"
+    "wm-user-cli-test.mjs": "#1325 S1 终端命令验收（view get / datasets list，S5 并入）：回环假市场 + 临时 XDG_CONFIG_HOME 跑真 bin/wm，核方法/路径/令牌头/404 拒绝/脱敏/help/参数校验；不连生产，CI 归属待终端命令线一并登记",
+    "personal-token-route-scope-test.mjs": "#1325 返修：个人令牌五条数据视图路由的 scope 映射（读四条 bench:read、回滚 view）与 bench:read/view 两种令牌的准入模拟；不连生产，CI 归属待终端命令线一并登记"
   },
   "waivers": []
 }

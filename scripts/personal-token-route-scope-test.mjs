@@ -1,0 +1,36 @@
+#!/usr/bin/env node
+/** #1325 返修：个人令牌按 scope 放行五条数据视图路由（S1–S4 共用）。
+ *  核定：数据集清单/读视图/看版本/比差异 → bench:read；回滚 → view（视图写类）。
+ *  再按令牌实际 scopes 模拟准入：bench:read 令牌放行四条读、拒绝回滚；view 令牌相反。 */
+import { personalTokenTargetOf } from '../server/src/routes/owner-personal-tokens.ts'
+
+let pass = 0, fail = 0
+const ok = (name, cond, detail) => { if (cond) { pass++; console.log('  ✓ ' + name) } else { fail++; console.log('  ✗ ' + name + ' ' + JSON.stringify(detail)) } }
+const target = (method, path) => personalTokenTargetOf(method, path)
+const allows = (scopes, method, path) => {
+  const t = target(method, path)
+  return t !== null && scopes.includes(t.scope)
+}
+const VIEWS = '/api/bench-views/demo'
+
+try {
+  ok('GET view → bench:read', target('GET', VIEWS + '/view')?.scope === 'bench:read', target('GET', VIEWS + '/view'))
+  ok('GET view/versions → bench:read', target('GET', VIEWS + '/view/versions')?.scope === 'bench:read', target('GET', VIEWS + '/view/versions'))
+  ok('GET view/diff → bench:read', target('GET', VIEWS + '/view/diff')?.scope === 'bench:read', target('GET', VIEWS + '/view/diff'))
+  ok('GET datasets → bench:read', target('GET', VIEWS + '/datasets')?.scope === 'bench:read', target('GET', VIEWS + '/datasets'))
+  ok('POST view/rollback → view（视图写类）', target('POST', VIEWS + '/view/rollback')?.scope === 'view', target('POST', VIEWS + '/view/rollback'))
+  ok('五条路由都绑定到具体台（bench=demo）', ['GET', 'GET', 'GET', 'GET', 'POST'].every((m, i) => target(m, [VIEWS + '/view', VIEWS + '/view/versions', VIEWS + '/view/diff', VIEWS + '/datasets', VIEWS + '/view/rollback'][i])?.bench === 'demo'))
+
+  const readScopes = ['bench:read']
+  ok('bench:read 令牌：读视图放行', allows(readScopes, 'GET', VIEWS + '/view'))
+  ok('bench:read 令牌：看版本放行', allows(readScopes, 'GET', VIEWS + '/view/versions'))
+  ok('bench:read 令牌：比差异放行', allows(readScopes, 'GET', VIEWS + '/view/diff'))
+  ok('bench:read 令牌：数据集清单放行', allows(readScopes, 'GET', VIEWS + '/datasets'))
+  ok('bench:read 令牌：回滚仍拒绝（view 不在 scopes）', !allows(readScopes, 'POST', VIEWS + '/view/rollback'))
+  ok('view 令牌：回滚放行', allows(['view'], 'POST', VIEWS + '/view/rollback'))
+  ok('view 令牌：读视图拒绝（bench:read 不在 scopes）', !allows(['view'], 'GET', VIEWS + '/view'))
+  ok('未知路由仍是 null（不误放行）', target('GET', VIEWS + '/unknown') === null)
+} finally {
+  console.log('personal-token-route-scope-test: ' + pass + ' 过 / ' + fail + ' 败')
+  if (fail) process.exitCode = 1
+}
