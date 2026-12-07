@@ -148,6 +148,10 @@ try {
       // dataset_query：查询描述加了 current_only、分段对象、条件 where 和度量 format
       dataset_query: (t) => {
         const c = JSON.parse(J(t)), q = c.input_schema.properties.query.properties;
+        // #1401：筛选的比较符多了 is_blank（enum 一项、说明一句）
+        const op = q.filter.items.properties.op;
+        op.enum = op.enum.filter((x) => x !== 'is_blank');
+        op.description = op.description.replace('is_blank 没填（不用 value：NULL，或文本列里只有空白；查缺用它）；', '');
         delete q.current_only;
         q.group = { type: 'array', items: { type: 'string' }, description: '按哪些列分组' };
         delete q.measures.items.properties.where;
