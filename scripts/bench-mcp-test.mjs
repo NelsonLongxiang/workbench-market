@@ -708,13 +708,26 @@ try {
     const roDiff = await srv.call('GET', '/api/bench-views/demo/view/diff?a=1&b=1', readOnly);
     const roDatasets = await srv.call('GET', '/api/bench-views/demo/datasets', readOnly);
     const roRollback = await srv.call('POST', '/api/bench-views/demo/view/rollback', { ...readOnly, body: { to: 1, base: 0 } });
+    const roLog = await srv.call('GET', '/api/bench-views/demo/log', readOnly);
+    const roChanges = await srv.call('GET', '/api/bench-views/demo/changes', readOnly);
+    const roSnapshots = await srv.call('GET', '/api/bench-views/demo/datasets/seed/snapshots', readOnly);
+    const viewIssue = await srv.call('POST', api, { ...tokenOwner, body: { name: '视图回滚', scopes: ['view'], benches: ['demo'] } });
+    const viewTok = { headers: { authorization: 'Bearer ' + viewIssue.json?.token } };
+    const activeNow = (await srv.call('GET', '/api/bench-views/demo/view', tokenOwner)).json?.view?.active_version ?? 1;
+    const viewRollback = await srv.call('POST', '/api/bench-views/demo/view/rollback', { ...viewTok, body: { to: activeNow, base: activeNow, note: '矩阵回滚' } });
+    const writeIssue = await srv.call('POST', api, { ...tokenOwner, body: { name: '写回滚', scopes: ['bench:write'], benches: ['demo'] } });
+    const writeRollback = await srv.call('POST', '/api/bench-views/demo/view/rollback', { headers: { authorization: 'Bearer ' + writeIssue.json?.token }, body: { to: 1, base: 1 } });
     const roEntry = await srv.call('GET', '/api/bench-views/demo/entry', readOnly);
     check(readOnlyIssue.status === 201 && publishForMatrix.status === 200 && roView.status === 200 && roVersions.status === 200
       && roDiff.status === 200 && roDatasets.status === 200
       && roRollback.status === 403 && roRollback.json?.error === 'personal_token_scope_denied'
-      && roEntry.status === 403 && roEntry.json?.error === 'personal_token_route_denied',
+      && roEntry.status === 403 && roEntry.json?.error === 'personal_token_route_denied'
+      && roLog.status === 403 && roLog.json?.error === 'personal_token_route_denied'
+      && roChanges.status === 403 && roChanges.json?.error === 'personal_token_route_denied'
+      && roSnapshots.status === 403 && roSnapshots.json?.error === 'personal_token_route_denied'
+      && viewRollback.status === 200 && writeRollback.status === 403 && writeRollback.json?.error === 'personal_token_scope_denied',
       '#1325 令牌作用域矩阵：bench:read 读视图/版本/差异/数据集 200；回滚 403；相邻未放行路由 entry 仍 403',
-      { issue: readOnlyIssue.status, publish: publishForMatrix.status, view: roView.status, versions: roVersions.status, diff: roDiff.status, datasets: roDatasets.status, rollback: roRollback.status, entry: roEntry.status });
+      { issue: readOnlyIssue.status, publish: publishForMatrix.status, view: roView.status, versions: roVersions.status, diff: roDiff.status, datasets: roDatasets.status, rollback: roRollback.status, entry: roEntry.status, log: roLog.status, changes: roChanges.status, snapshots: roSnapshots.status, viewRollback: viewRollback.status, writeRollback: writeRollback.status });
     const invalidForm = await srv.call('POST', api, { ...tokenOwner, body: { ...input, expires_in_days: 0 } });
     const noSession = await srv.call('GET', api);
     const foreignSession = await srv.call('GET', api, { ...tokenOwner, session: SESSIONS.alpha });
