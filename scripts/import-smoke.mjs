@@ -70,6 +70,20 @@ try {
   const rm2 = await call('POST', '/api/import', { mode: 'merge', workbenches: [{ name: 'B2', url: 'http://127.0.0.1:9990/b2', type: 'web' }], types: [] });
   const after = (await call('GET', '/api/workbenches')).body.length;
   ok('body mode=merge 增量不清表', rm2.body.mode === 'merge' && after === before + 1, `before=${before} after=${after}`);
+  // ⑤ #1287 终点 3：no_purpose=1 只列没写用途（空或只有空白）的台，别的参数照旧
+  {
+    const mk = async (name, description) => (await call('POST', '/api/workbenches', { name, url: `http://127.0.0.1:9990/${name}`, type: 'web', category: 'P', description })).body;
+    const pEmpty = await mk('np-empty', ''), pBlank = await mk('np-blank', '   '), pFull = await mk('np-full', '用途：对内；来源：人工；维护：运营；更新：每周');
+    const names = async (qs) => (await call('GET', '/api/workbenches' + qs)).body.map((w) => w.name);
+    const all = await names('');
+    const bare = await names('?no_purpose=1');
+    const withQ = await names('?no_purpose=1&q=np-');
+    const notOne = await names('?no_purpose=0');
+    ok('no_purpose=1：只列没写用途的台（空、只有空白），写了用途的不在', bare.includes('np-empty') && bare.includes('np-blank') && !bare.includes('np-full'), JSON.stringify(bare));
+    ok('不带参数、no_purpose 不是 1：照旧列全部', all.includes('np-full') && all.includes('np-empty') && notOne.length === all.length, `${all.length} vs ${notOne.length}`);
+    ok('no_purpose=1 与 q 一起：两个条件都要满足', JSON.stringify(withQ.sort()) === JSON.stringify(['np-blank', 'np-empty']), JSON.stringify(withQ));
+    ok('（准备）三个台建成了', !!pEmpty?.id && !!pBlank?.id && !!pFull?.id);
+  }
 } finally {
   child.kill();
   await new Promise((r) => setTimeout(r, 500));

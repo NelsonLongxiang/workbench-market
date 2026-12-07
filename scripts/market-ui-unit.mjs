@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** 工作台市场页的纯函数单测（web/src/market-view.ts）：三个来源合成卡片、分类计数、读不到和空着时怎么说。数据都是合成的。 */
 import { readFileSync } from 'node:fs'
-import { PURPOSE_REQUIRED, purposeProblem, purposeRules, cockpitDirectory, directoryCards, isTestOrDemo, needsDescription, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillHref, skillOf, skillProblem, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, cardTags, connectorCards, detailProblem, filterCards, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
+import { PURPOSE_REQUIRED, purposeProblem, purposeRules, cockpitDirectory, directoryCards, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillHref, skillOf, skillProblem, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, cardTags, connectorCards, detailProblem, filterCards, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -137,5 +137,9 @@ ok('用途：有一个文字或数字就算（中文、英文、数字、带 Mar
 // 接线：表单上的用途字段挂的是这套规则（页面上的实际拦截由 evidence/e2e_test.py 验）
 ok('建台表单：用途字段挂了 purposeRules，编辑时按有没有原记录区分', /<ProFormTextArea\s+name="description"[^>]*?rules=\{purposeRules\(Boolean\(initial\)\)\}/.test(readFileSync(new URL('../web/src/components/WorkbenchForm.tsx', import.meta.url), 'utf8')));
 
+// #1287 终点 3：管理页只看没写用途的 → 拉清单带 no_purpose=1；不勾就不带任何参数（别的筛选在页面里照旧）
+ok('管理页清单参数：勾「只看没写用途的」带 no_purpose=1，不勾什么都不带', J(workbenchListParams(true)) === J({ no_purpose: '1' }) && J(workbenchListParams(false)) === J({}));
+
+ok('管理页接线：复选框改 filters.noPurpose，拉清单时把它交给 workbenchListParams（页面上的实际筛选由 import-smoke 的服务端用例加上这条接线守）', (() => { const src = readFileSync(new URL('../web/src/pages/Market.tsx', import.meta.url), 'utf8'); return /checked=\{filters\.noPurpose\}/.test(src) && /api\.listWorkbenches\(workbenchListParams\(params\.noPurpose === true\)\)/.test(src); })());
 console.log(`\nmarket-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

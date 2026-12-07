@@ -285,6 +285,7 @@
       "title": "工作台市场 · workbench-market",
       "heading": "工作台市场/管理工作台",
       "testids": [
+        "filter-no-purpose",
         "nav-/",
         "nav-/access",
         "nav-/areas",
