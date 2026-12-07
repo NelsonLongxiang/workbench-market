@@ -46,7 +46,7 @@ import { viaBegin, viaSettle } from '../attention-via.ts';
 import { actorResolver } from '../judgment-compare.ts';
 import { markSeatMessagesRead, replySeatMessage, seatAsksOf, seatMessagesOf, seatProgressOf, seatSubitemsOf, SEAT_REPLY_MAX } from '../seat-messages.ts';
 import { principalsAdmin } from './principals.ts';
-import { canOf, canSee, creatorOf, dueWriterOk, holdsManagementGrant, verifySpecConfirmer, verifySpecSubmitter, decidesNow, priorityWriter, itemDecisionVerdict, itemRoles, releaseBy, turnOf, VIEW_ALL_ACTION, VIEW_ALL_KIND, VIEWS, viewScopes, workItemViewer, writerVerdict, type ItemRole, type ViewName } from '../work-item-access.ts';
+import { canOf, canSee, creatorOf, dueWriterOk, holdsManagementGrant, verifyConfirmerCurrent, verifySpecConfirmer, verifySpecSubmitter, decidesNow, priorityWriter, itemDecisionVerdict, itemRoles, releaseBy, turnOf, VIEW_ALL_ACTION, VIEW_ALL_KIND, VIEWS, viewScopes, workItemViewer, writerVerdict, type ItemRole, type ViewName } from '../work-item-access.ts';
 import { arrangeTask } from '../task-center.ts';
 import type { WorkItemMaterialService } from '../services/work-item-material.ts';
 import type { WorkItemVerifyService } from '../services/work-item-verify.ts';
@@ -294,10 +294,13 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       const who = viewer.principal;
       res.json(verify.read(item, {
         submit_spec: verifySpecSubmitter(item, viewer) && verify.frozenGoal(id) !== null,
-        confirm_spec: !!who && verifySpecConfirmer(item, viewer, verify.confirmers()) !== null && verify.confirmable(id, who),
-      }));
+        confirm_spec: !!who && verifySpecConfirmer(item, viewer, verify.confirmers()) !== null && verify.confirmable(id, who, confirmerCurrent(verify)),
+      }, confirmerCurrent(verify)));
     })().catch(next);
   });
+
+  /** 已有确认的确认人现在还算确认人吗（和确认入口同一处判法）：读面用它判要不要采用，确认入口用它核重复确认 */
+  const confirmerCurrent = (verify: WorkItemVerifyService) => (principal: string): boolean => verifyConfirmerCurrent(principal, verify.confirmers()) !== null;
 
   /**
    * #941 判据写入口认人（设计 §七.3）：只认按会话认出来的人。管理口令、本机命令行认不出是谁，不能挂也不能确认。
@@ -350,8 +353,8 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
   });
 
   /**
-   * #941：确认一份**来源已核的同一候选**。确认人按会话认，要在确认人名单里（缺省持属主授予的人）且不是挂者。
-   * 只落确认记录，不调用 run/archive，不改事项状态。
+   * #941：确认一份**来源已核的同一候选**，确认即采用（2c-2）：候选转 active，原来的 active 转 superseded。确认人按会话认，
+   * 要在确认人名单里（缺省持属主授予的人）且不是挂者。不调用 run/archive，不改事项状态，不写事项事实。
    */
   app.post('/api/work-items/:id/verify/spec/:bindingId/confirm', { action: 'work-item.verify-spec-confirm', kind: 'write', statusNotVerdict: VERIFY_SPEC_DECIDES, unauthenticated: 401 }, (req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
@@ -373,10 +376,10 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       const verify = svc<WorkItemVerifyService>('workItemVerify');
       const basis = verifySpecConfirmer(who.item, who.viewer, verify.confirmers());
       if (!basis) return void res.status(403).json({ error: 'work_item_verify_not_confirmer' });
-      const result = verify.confirmSpec(who.item, { bindingId, revision, goalPayloadSha256: goalSha, specDigest, confirmedBy: who.principal, authBasis: basis });
+      const result = verify.confirmSpec(who.item, { bindingId, revision, goalPayloadSha256: goalSha, specDigest, confirmedBy: who.principal, authBasis: basis, confirmerCurrent: confirmerCurrent(verify) });
       if (!result.ok) {
         const status = result.code === 'binding_not_found' ? 404
-          : ['binding_not_verified', 'binding_not_pending', 'binding_superseded', 'confirmation_revoked'].includes(result.code) ? 409
+          : ['binding_not_verified', 'binding_not_pending', 'binding_superseded', 'confirmation_revoked', 'confirmation_not_current'].includes(result.code) ? 409
           : 400;
         return void res.status(status).json({ error: result.code });
       }

@@ -3204,6 +3204,20 @@ function benchStoreAppSchema(): string[] {
   ];
 }
 
+/** 报告族四张表的键（「不能用同一个键覆盖」按它比） */
+const REPORT_GUARD_KEYS: [string, string][] = [['bs_report_bindings', 'dimension_id = NEW.dimension_id AND version = NEW.version'], ['bs_reports', 'id = NEW.id'], ['bs_report_claims', 'report_id = NEW.report_id AND claim_key = NEW.claim_key'], ['bs_report_responses', 'id = NEW.id']];
+/** 主键是复合键的两张表：SQLite 里另有一个隐含行号，它也是键（另两张的 id 就是行号本身）。PostgreSQL 没有这一层 */
+const REPORT_ROW_ID_APART = ['bs_report_bindings', 'bs_report_claims'];
+const sqliteReportNoReplace = (t: string, taken: string): string => `CREATE TRIGGER IF NOT EXISTS ${t}_no_replace BEFORE INSERT ON ${t} WHEN EXISTS (SELECT 1 FROM ${t} WHERE ${taken}) BEGIN SELECT RAISE(ABORT, '${t} 不能用同一个键覆盖'); END`;
+const sqliteReportTaken = (t: string, key: string): string => (REPORT_ROW_ID_APART.includes(t) ? `(${key}) OR rowid = NEW.rowid` : key);
+
+/** 存量台库上装着的上一版定义 → 现在的定义。开库时只换认得出的这几条；触发器是「不存在才建」，光改上面的语句存量库不会跟上 */
+function benchReportGuardUpgrades(d: BenchDialect): { name: string; from: string; to: string }[] {
+  if (d !== 'sqlite') return [];
+  return REPORT_GUARD_KEYS.filter(([t]) => REPORT_ROW_ID_APART.includes(t))
+    .map(([t, key]) => ({ name: `${t}_no_replace`, from: sqliteReportNoReplace(t, key), to: sqliteReportNoReplace(t, sqliteReportTaken(t, key)) }));
+}
+
 /**
  * 附加的表（开库不建，第一次绑模板、生成报告时才建；不升版本号）：报告（docs/report-step1.md 第二节第 2 小节，报告第 1 步 PR B）。
  *   bs_report_bindings：这个台对一个维度的绑定（每个数据槽对应本台哪份视图的哪个块、参数和列怎么对应），改了就加一版，旧版留着（报告引用）；
@@ -3233,12 +3247,12 @@ function benchStoreReportSchema(d: BenchDialect): string[] {
     `CREATE INDEX IF NOT EXISTS idx_bs_report_responses_report ON bs_report_responses (report_id, claim_key, id)`,
   ];
   // 主键：INSERT OR REPLACE 删旧行时不触发 DELETE 触发器（除非开了 recursive_triggers），所以键已存在的插入一律拦下（#930 独立验收；同 work_item_log_no_replace）
-  const keys: [string, string][] = [['bs_report_bindings', 'dimension_id = NEW.dimension_id AND version = NEW.version'], ['bs_reports', 'id = NEW.id'], ['bs_report_claims', 'report_id = NEW.report_id AND claim_key = NEW.claim_key'], ['bs_report_responses', 'id = NEW.id']];
+  const keys = REPORT_GUARD_KEYS;
   if (d === 'sqlite') {
     for (const [t, key] of keys) {
       out.push(`CREATE TRIGGER IF NOT EXISTS ${t}_no_update BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT, '${t} 建好不能改'); END`);
       out.push(`CREATE TRIGGER IF NOT EXISTS ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT, '${t} 不能删'); END`);
-      out.push(`CREATE TRIGGER IF NOT EXISTS ${t}_no_replace BEFORE INSERT ON ${t} WHEN EXISTS (SELECT 1 FROM ${t} WHERE ${key}) BEGIN SELECT RAISE(ABORT, '${t} 不能用同一个键覆盖'); END`);
+      out.push(sqliteReportNoReplace(t, sqliteReportTaken(t, key)));
     }
     // 论断随报告一起冻结（#930 独立验收）：报告写下时记着有几条论断（claim_count，建好不改）；
     // 挂到不存在的报告上、或者报告的论断已经写满了还要再加，一律拒——冻结以后不能补论断
@@ -3354,6 +3368,9 @@ export type BenchSqlKit = {
   reportExists: string;
   /** 报告族只增守护的合同清单（#994 P1/P2）：从 reportSchema 同一份语句取出，SQLite 与 PostgreSQL 各 15 条，供只读核账使用（services/bench-report-guards.ts） */
   reportGuards: ReportGuardSpec[];
+  /** 开库时要替换的旧版守护定义（只有 SQLite 有）与「现在装着的定义」怎么查 */
+  reportGuardUpgrades: { name: string; from: string; to: string }[];
+  reportGuardInstalled: string;
   /** #994 路线 B：清旧表的窄规则守卫（SQLite 触发器 / PG 函数+触发器），每次开库无条件执行一遍，存量台库也补上 */
   retentionGuards: string[];
   /** 固定的几张表 */
@@ -3408,6 +3425,8 @@ export function benchSqlKit(d: BenchDialect): BenchSqlKit {
     reportReviewSchema: benchReportReviewSchema(d),
     reportSchema: benchStoreReportSchema(d),
     reportGuards: reportGuardContract(benchStoreReportSchema(d)),
+    reportGuardUpgrades: benchReportGuardUpgrades(d),
+    reportGuardInstalled: d === 'postgres' ? '' : "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?",
     retentionGuards: benchRetentionGuardSql(d),
     reportProbes: [
       'SELECT dimension_id, version, template_version, slots, created_by, created_at FROM bs_report_bindings WHERE 1 = 0',

@@ -253,12 +253,20 @@ const asPerson = (viewer: WorkItemViewer): WorkItemViewer => ({ ...viewer, admin
 export function verifySpecSubmitter(item: WorkItemRow, viewer: WorkItemViewer): boolean {
   return viewer.person && itemRoles(item, asPerson(viewer)).includes('lead');
 }
-/** 确认判据：看得到事项，且在确认人名单里；名单没配时是持全局属主授予的人。不看是不是挂的人本人（那一条由服务判） */
+/**
+ * 这个主体现在还算确认人：启用的人，且在确认人名单里；名单没配时是持全局属主授予的人。
+ * 确认时（verifySpecConfirmer）和读面判「已有确认还能不能采用」共用这一处，名单撤销、人被停用、属主授予撤回，两头同时变。
+ */
+export function verifyConfirmerCurrent(principal: string | null, listed: readonly string[]): 'owner' | 'listed' | null {
+  if (!principal || !isActivePerson(principal)) return null;
+  if (listed.length) return listed.includes(principal) ? 'listed' : null;
+  return svc<GrantService>('grants').heldAdmin(principal) === 'owner' ? 'owner' : null;
+}
+/** 确认判据：看得到事项，且现在还算确认人（verifyConfirmerCurrent）。不看是不是挂的人本人（那一条由服务判） */
 export function verifySpecConfirmer(item: WorkItemRow, viewer: WorkItemViewer, listed: readonly string[]): 'owner' | 'listed' | null {
   const p = viewer.principal;
   if (!p || !viewer.person || !canSee(item, asPerson(viewer))) return null;
-  if (listed.length) return listed.includes(p) ? 'listed' : null;
-  return svc<GrantService>('grants').heldAdmin(p) === 'owner' ? 'owner' : null;
+  return verifyConfirmerCurrent(p, listed);
 }
 
 export type Turn = { release: boolean; answer: boolean; verify: boolean };
