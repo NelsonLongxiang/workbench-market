@@ -29,7 +29,7 @@ import { canOpenSeatSession, getSeatSessionRelations, type SeatTarget } from '..
 import { subscribeAdminToken } from '../../admin-token';
 import { busyText, sessionLoadedText } from '../../ai-staff-view';
 import {
-  actionProblem, approvedNotice, areasOf, assistantDoneText, assistantOps, assistantProblem, claimedAreaGroups, isAssistantMarkDisabled, isMyAssistant, needsMigration, ASSIGN_BY_TEXT, assignDoneText, assigneeOptions, assignOps, claimedTeams, leadPendingGrantText, reassignHintText, unassignConfirmText, pendingText, proposedText, claimButtonText, LEAD_SKIPPED_TEXT, proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, outcomeLabel, outcomeReasonText, assignedText, memberlessText, departmentsOf, emptyText, isAdminView, leadsOf, personName, memberLabel, nodeLabel, rosterStaleText, sourceProblem,
+  actionProblem, approvedNotice, areasOf, assistantDoneText, assistantMarkLabel, assistantOps, assistantProblem, claimedAreaGroups, isAssistantMarkDisabled, isMyAssistant, needsMigration, ASSIGN_BY_TEXT, assignDoneText, assigneeOptions, assignOps, claimedTeams, leadPendingGrantText, reassignHintText, unassignConfirmText, pendingText, proposedText, claimButtonText, LEAD_SKIPPED_TEXT, proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, outcomeLabel, outcomeReasonText, assignedText, memberlessText, departmentsOf, emptyText, isAdminView, leadsOf, personName, memberLabel, nodeLabel, rosterStaleText, sourceProblem,
   teamCounts, teamStatusLabel, teamTitle, teamsOf,
 } from '../../team-view';
 import type { AreaOption, Department, KnownNames, Member, Proposal, SourceResult, Team as TeamT, TeamsCan, Tone } from '../../team-view';
@@ -66,7 +66,11 @@ function MemberCard({ m, chief, t, onDone, mine, assistantDisabled, onAssistantD
   const ops = assignOps(t, m, chief);
   const canOpen = canOpenSeatSession(mine, t, m);
   const myAssistant = !chief && isMyAssistant(mine, t, m);
+  // #1107 B：分给别人的席位，服务端只对有分配权的人带 assistant
+  const othersAssistant = !chief && !myAssistant && m.assistant === true && !!m.assigned_to;
   const asstOps = assistantOps(t, m, mine, chief, assistantDisabled);
+  const markLabel = assistantMarkLabel(m, mine);
+  const forOther = markLabel !== '设为我的助理';
   const [mode, setMode] = useState<AssignMode | null>(null);
   const [to, setTo] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -92,7 +96,7 @@ function MemberCard({ m, chief, t, onDone, mine, assistantDisabled, onAssistantD
       void message.open({ type: 'warning', content: p, duration: 4 });
       return;
     }
-    const d = assistantDoneText(next, name, r);
+    const d = assistantDoneText(next, name, r, forOther && m.assigned_to ? personName(m.assigned_to) : undefined);
     void message.open({ type: d.kind, content: d.text, duration: 3 });
     onDone?.();
   };
@@ -120,6 +124,7 @@ function MemberCard({ m, chief, t, onDone, mine, assistantDisabled, onAssistantD
         <b className="wm-team-member-name">{name}</b>
         {chief && <span className="wm-team-kind">总工</span>}
         {myAssistant && <Tag color="blue" className="wm-ml-1" data-testid="team-assistant-tag">我的助理</Tag>}
+        {othersAssistant && <Tag color="blue" className="wm-ml-1" data-testid="team-assistant-other-tag">{holder}的助理</Tag>}
       </div>
       <div className="wm-team-member-meta">
         <span>{busyText(m.active_items)}</span>
@@ -135,10 +140,10 @@ function MemberCard({ m, chief, t, onDone, mine, assistantDisabled, onAssistantD
           {asstOps.show && asstOps.action === 'mark' && (
             asstOps.disabled && asstOps.disabledReason ? (
               <Tooltip title={asstOps.disabledReason}>
-                <Button size="small" disabled data-testid="team-assistant-mark" {...NO_SPACE}>设为我的助理</Button>
+                <Button size="small" disabled data-testid="team-assistant-mark" {...NO_SPACE}>{markLabel}</Button>
               </Tooltip>
             ) : (
-              <Button size="small" loading={asstBusy} onClick={() => { void toggleAssistant(true); }} data-testid="team-assistant-mark" {...NO_SPACE}>设为我的助理</Button>
+              <Button size="small" loading={asstBusy} onClick={() => { void toggleAssistant(true); }} data-testid="team-assistant-mark" {...NO_SPACE}>{markLabel}</Button>
             )
           )}
           {ops.assign && <Button size="small" onClick={() => setMode('assign')} data-testid="team-assign-open" {...NO_SPACE}>分配给…</Button>}

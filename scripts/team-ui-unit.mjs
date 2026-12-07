@@ -243,9 +243,8 @@ ok('分配被拒：服务端的说法原样给（409 已分给别人、422 不�
       && String(assistantOps(tA, m2, mineMarked).disabledReason).includes('小算')
       && assistantOps(tB, m2, mineMarked).disabled === false);
 
-  ok('#1107 assistantOps 守卫：他人席位、未分配、总工、无 can_assign、待认领/换节点、功能关闭一律隐藏',
-    !assistantOps(tA, mOther, mineMarked).show
-      && !assistantOps(tA, mUnassigned, mineMarked).show
+  ok('#1107 assistantOps 守卫：未分配、总工、无 can_assign、待认领/换节点、功能关闭一律隐藏（分给别人的席位见 B 片）',
+    !assistantOps(tA, mUnassigned, mineMarked).show
       && !assistantOps(tA, mRouter, mineMarked).show
       && !assistantOps(tA, m1, mineMarked, true).show
       && !assistantOps({ ...tA, can_assign: false }, m1, mineMarked).show
@@ -266,6 +265,89 @@ ok('分配被拒：服务端的说法原样给（409 已分给别人、422 不�
       && assistantDoneText(false, '小算', { status: 200, body: { ok: true, changed: true } }).text.includes('取消')
       && assistantDoneText(true, '小算', { status: 200, body: { ok: true, changed: false } }).kind === 'info'
       && assistantDoneText(false, '小算', { status: 200, body: { ok: true, changed: false } }).kind === 'info');
+}
+
+// ---------- #1107 B：负责人、管理层看见并标记分配给别人的助理 ----------
+{
+  const { assistantMarkLabel, teamsOf: shapeTeams } = await import('../web/src/team-view.ts');
+  const hostA = 'a1b2c3d4';
+  const zhang = { principal: 'user:zhang', display_name: '张' };
+  const leadMine = { principal: 'user:lead', teams: [], members: [] };
+  const z1 = member('ops/00000011', { seat_id: 's-11', name: '小甲', assigned_to: zhang });
+  const z2 = member('ops/00000012', { seat_id: 's-12', name: '小乙', assigned_to: zhang });
+  const z1m = { ...z1, assistant: true };
+  const tLead = team({ host: hostA, can_assign: true, members: [z1, z2] });
+  const tLeadMarked = team({ host: hostA, can_assign: true, members: [z1m, z2] });
+
+  const parsed = shapeTeams({ departments: [{ id: 'ops', name: '运营部', teams: [team({ members: [{ ...z1, assistant: true }, { ...z2, assistant: 'true' }, { ...member('ops/13', { seat_id: 's-13' }), assistant: 1 }] })] }] });
+  const pm = parsed.departments[0].teams[0].members;
+  ok('#1107 B 整形：只认 assistant === true，其余写法不带这个字段', pm[0].assistant === true && !('assistant' in pm[1]) && !('assistant' in pm[2]));
+
+  ok('#1107 B assistantOps：负责人看分给别人的席位，没标时可设、已标时可取消',
+    J(assistantOps(tLead, z1, leadMine)) === J({ show: true, action: 'mark', disabled: false, disabledReason: null })
+      && J(assistantOps(tLeadMarked, z1m, leadMine)) === J({ show: true, action: 'unmark', disabled: false, disabledReason: null }));
+  const twin = assistantOps(tLeadMarked, z2, leadMine);
+  ok('#1107 B assistantOps：同一个人在本团队已有助理席位时，另一个席位置灰并写明原助理',
+    twin.show && twin.action === 'mark' && twin.disabled && String(twin.disabledReason).includes('张') && String(twin.disabledReason).includes('小甲'));
+  ok('#1107 B assistantOps 守卫：没有分配权、待认领、换节点、功能关闭、总工、未分配仍隐藏',
+    !assistantOps({ ...tLeadMarked, can_assign: false }, z1m, leadMine).show
+      && !assistantOps({ ...tLeadMarked, status: 'unclaimed' }, z1m, leadMine).show
+      && !assistantOps({ ...tLeadMarked, status: 'node-changed' }, z1m, leadMine).show
+      && !assistantOps(tLeadMarked, z1m, leadMine, false, true).show
+      && !assistantOps(tLeadMarked, z1m, leadMine, true).show
+      && !assistantOps(tLeadMarked, member('ops/14', { seat_id: 's-14' }), leadMine).show);
+  ok('#1107 B 按钮字与提示：分给别人写「设为张的助理」「已将…标为张的助理」；本人名下仍是「我的助理」',
+    assistantMarkLabel(z1, leadMine) === '设为张的助理'
+      && assistantMarkLabel(z1, { principal: 'user:zhang' }) === '设为我的助理'
+      && assistantDoneText(true, '小甲', { status: 200, body: { changed: true } }, '张').text === '已将「小甲」标为张的助理'
+      && assistantDoneText(true, '小甲', { status: 200, body: { changed: false } }, '张').text === '「小甲」已经是张的助理'
+      && assistantDoneText(true, '小甲', { status: 200, body: { changed: true } }).text === '已将「小甲」标为我的助理');
+
+  // 执行真实 Team.tsx 的 MemberCard：守住标签、按钮字和提交后的提示是否接上
+  const { createRequire } = await import('node:module');
+  const { readFileSync } = await import('node:fs');
+  const vm = (await import('node:vm')).default;
+  const teamView = await import('../web/src/team-view.ts');
+  const aiStaff = await import('../web/src/ai-staff-view.ts');
+  const ts = createRequire(new URL('../web/package.json', import.meta.url))('typescript');
+  const src = readFileSync(new URL('../web/src/pages/team/Team.tsx', import.meta.url), 'utf8') + '\nexports.__MemberCard = MemberCard;\n';
+  const jsx = (type, props) => ({ type, props: props ?? {} });
+  const said = [];
+  const posted = [];
+  const modules = {
+    react: { useState: (i) => [typeof i === 'function' ? i() : i, () => {}], useEffect() {}, useMemo: (fn) => fn(), useCallback: (fn) => fn },
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    'react-router-dom': { Link: 'Link' },
+    antd: { ...Object.fromEntries(['Alert', 'Button', 'Empty', 'Input', 'Modal', 'Select', 'Skeleton', 'Tag', 'Tooltip'].map((n) => [n, n])), App: { useApp: () => ({ message: { open: (o) => said.push(o.content) } }) } },
+    '../../components/WmPage': { default: 'WmPage' }, '../../components/RelTime': { default: 'RelTime' }, './SeatSessionDrawer': { default: 'SeatSessionDrawer' },
+    '../../api': new Proxy({}, { get: (_t, k) => k === 'setTeamSeatAssistant' ? async (...a) => { posted.push(a); return { status: 200, body: { ok: true, changed: true } }; } : () => { throw Error('HTTP is outside this fixture'); } }),
+    '../../seat-session': { canOpenSeatSession: () => false, getSeatSessionRelations: async () => null },
+    '../../admin-token': { subscribeAdminToken: () => () => {} },
+    '../../ai-staff-view': aiStaff,
+    '../../team-view': teamView,
+  };
+  const exp = {};
+  vm.runInNewContext(ts.transpile(src, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }), {
+    exports: exp, URLSearchParams, Date, require: (n) => { if (!(n in modules)) throw Error('unexpected import: ' + n); return modules[n]; },
+  });
+  const walk = (r) => Array.isArray(r) ? r.flatMap(walk) : r && typeof r === 'object' ? [r, ...walk(r.props?.children)] : [];
+  const say = (r) => Array.isArray(r) ? r.map(say).join('') : r && typeof r === 'object' ? say(r.props?.children) : typeof r === 'string' || typeof r === 'number' ? String(r) : '';
+  const card = (t, m) => walk(exp.__MemberCard({ m, t, mine: leadMine, onDone: () => {} }));
+  const marked = card(tLeadMarked, z1m);
+  const otherTag = marked.find((n) => n.props?.['data-testid'] === 'team-assistant-other-tag');
+  ok('#1107 B 页面实际渲染：已标的席位写「张的助理」并给取消按钮，不写「我的助理」',
+    say(otherTag) === '张的助理' && marked.some((n) => n.props?.['data-testid'] === 'team-assistant-unmark')
+      && !marked.some((n) => n.props?.['data-testid'] === 'team-assistant-tag'));
+  const plain = card(tLead, z1);
+  const markBtn = plain.find((n) => n.props?.['data-testid'] === 'team-assistant-mark');
+  ok('#1107 B 页面实际渲染：没标的席位不出标签，按钮写「设为张的助理」',
+    say(markBtn) === '设为张的助理' && !plain.some((n) => n.props?.['data-testid'] === 'team-assistant-other-tag'));
+  markBtn.props.onClick();
+  await new Promise((r) => setTimeout(r, 0));
+  ok('#1107 B 页面实际回调：提交原席位与 true，提示写「标为张的助理」',
+    J(posted.at(-1)) === J([hostA, tLead.team, z1.seat, z1.seat_id, true]) && said.at(-1) === '已将「小甲」标为张的助理');
+  const twinCard = card(tLeadMarked, z2);
+  ok('#1107 B 页面实际渲染：同一人第二个席位按钮置灰', twinCard.find((n) => n.props?.['data-testid'] === 'team-assistant-mark')?.props.disabled === true);
 }
 
 console.log(`\nteam-ui-unit: ${pass} 过 / ${fail} 败`);

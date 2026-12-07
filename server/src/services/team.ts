@@ -761,6 +761,12 @@ export class TeamService extends Service {
     return db.prepare(`SELECT * FROM seat_assignments a WHERE principal_id = ? AND ended_at IS NULL AND ${boundSql('a')} ORDER BY assigned_at, id`).all(principal) as AssignRow[];
   }
 
+  /** #1107 B：这个团队当前生效分配里标了助理的席位（团队页只给有分配权的人带出，见 GET /api/teams） */
+  assistantSeats(k: TeamKey): { seat: string; seat_id: string }[] {
+    return db.prepare(`SELECT seat, seat_id FROM seat_assignments a WHERE host = ? AND team = ? AND ended_at IS NULL AND assistant = 1 AND ${boundSql('a')}`)
+      .all(k.host, k.team) as { seat: string; seat_id: string }[];
+  }
+
   /** 这个人另外被指定为负责人的团队（不含经部门推出来的） */
   explicitLeadOf(principal: string): TeamKey[] {
     return db.prepare(`SELECT DISTINCT host, team FROM team_leads l WHERE principal_id = ? AND ended_at IS NULL AND ${boundSql('l')}`).all(principal) as TeamKey[];
