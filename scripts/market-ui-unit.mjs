@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** 工作台市场页的纯函数单测（web/src/market-view.ts）：三个来源合成卡片、分类计数、读不到和空着时怎么说。数据都是合成的。 */
+import { readFileSync } from 'node:fs'
 import { cockpitDirectory, directoryCards, isTestOrDemo, needsDescription, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillHref, skillOf, skillProblem, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, cardTags, connectorCards, detailProblem, filterCards, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
 
 let pass = 0, fail = 0;
@@ -126,3 +127,7 @@ ok('大小：KB / MB 一位小数；0 不写', sizeLabel(2048) === '2.0 KB' && s
 ok('技能页读不到：404 没有这个技能、401、403、别的读不到；不露代号', skillProblem(404).text.includes('没有这个技能') && skillProblem(401).kind === 'login' && skillProblem(403).kind === 'denied' && skillProblem(500).kind === 'error' && skillProblem(200) === null);
 console.log(`\nmarket-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
+
+// #1287：建台表单新建必填用途（空串/纯空格都拦），编辑不强制回填（沿用原值）
+const formSrc = readFileSync(new URL('../web/src/components/WorkbenchForm.tsx', import.meta.url), 'utf8')
+ok('建台表单：新建时用途必填、空白也拦，编辑不强制', /<ProFormTextArea[\s\S]*?name="description"[\s\S]*?rules=\{initial \? \[\] : \[\{ required: true, whitespace: true, message: '[^']*' \}\]\}/.test(formSrc))

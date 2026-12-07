@@ -259,7 +259,13 @@ export default function WorkbenchForm({
           ) : null
         }
       </ProFormDependency>
-      <ProFormTextArea name="description" label="描述" placeholder="支持 Markdown；在工作台详情中渲染（可空）" />
+      {/* #1287：建台必须写用途（新建必填；编辑沿用原值、不强制回填）；支持 Markdown，详情页渲染 */}
+      <ProFormTextArea
+        name="description"
+        label="用途（说明）"
+        placeholder="写用途：给谁、解决什么问题；数据来源；谁维护、多久更新一次（建台必填，支持 Markdown）"
+        rules={initial ? [] : [{ required: true, whitespace: true, message: '请写用途：给谁、解决什么问题（建台必填）' }]}
+      />
     </ModalForm>
   );
 }
