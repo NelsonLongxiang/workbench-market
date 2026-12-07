@@ -844,7 +844,34 @@ try {
     check(back.dept === 'missing' && back.mem?.lead_pending === true && back.of?.lead_pending === true && back.access?.lead_pending === true
       && memberOnly.dept === 'missing' && memberOnly.mem?.lead_pending === true,
       '#1093 领域负责人撤掉就回到待放行；只是领域成员不算接替', show({ back, memberOnly }));
+    // 反例：接替要「同一人」且领域没撤。别人当这个领域的负责人、或领域已撤，只挂字段的人照旧是待放行
+    const stillPending = (f) => f.dept === 'missing' && f.mem?.lead_pending === true && f.of?.lead_pending === true && f.access?.lead_pending === true
+      && f.rel.includes('dept-lead-pending');
+    const otherLead = seed.grant('user:beta', 'area-lead', 'area:eng', { reason: '合成：别人当领域负责人' });
+    const bySomeoneElse = await pendingFlags();
+    check(stillPending(bySomeoneElse), '#1093 别人是同标识领域负责人：只挂字段的人仍写待放行', show({ bySomeoneElse }));
+    seed.run((d) => d.prepare("UPDATE grants SET status = 'revoked' WHERE id = ?").run(otherLead));
+    // 撤了的领域在库里改不回来：另起一个合成部门和同标识领域，后面的步骤不依赖它
+    seed.department('gone', '合成撤销部', { lead: 'user:alpha' });
+    seed.member('gone', 'user:alpha');
+    await srv.call('POST', '/api/areas', { body: { id: 'gone', name: '合成撤销部' } });
+    seed.grant('user:alpha', 'area-lead', 'area:gone', { reason: '合成：领域撤掉前的负责人' });
+    const goneFlags = async () => ({
+      dept: (await srv.call('GET', '/api/departments/gone', { headers: token })).json?.department?.lead?.grant,
+      mem: (await srv.call('GET', '/api/departments/gone', { headers: token })).json?.members?.find((m) => m.principal === 'user:alpha'),
+      of: (await srv.call('GET', '/api/departments/of/user:alpha', as(SESSIONS.alpha))).json?.departments?.find((d) => d.id === 'gone'),
+      access: (await srv.call('GET', '/api/principals/user:alpha/access', as(SESSIONS.alpha))).json?.relations?.departments?.find((d) => d.id === 'gone'),
+      rel: relAlpha(),
+    });
+    const beforeRetire = await goneFlags();
+    seed.run((d) => d.prepare("UPDATE areas SET status = 'retired' WHERE id = 'gone'").run());
+    const retiredArea = await goneFlags();
+    check(beforeRetire.dept === 'superseded' && beforeRetire.mem?.lead_pending === false && stillPending(retiredArea),
+      '#1093 同标识领域撤掉：他在上面的负责人授予不再算接替，回到待放行', show({ beforeRetire, retiredArea }));
     seed.run((d) => {
+      d.prepare("DELETE FROM department_members WHERE department_id = 'gone' AND principal_id = 'user:alpha'").run();
+      d.prepare("UPDATE departments SET lead_principal = '' WHERE id = 'gone'").run();
+      d.prepare("UPDATE grants SET status = 'revoked' WHERE principal_id = 'user:alpha' AND scope = 'area:gone'").run();
       d.prepare("UPDATE grants SET status = 'revoked' WHERE principal_id = 'user:alpha' AND role = 'area-member' AND scope = 'area:eng' AND status = 'active'").run();
       d.prepare("DELETE FROM department_members WHERE department_id = 'eng' AND principal_id = 'user:alpha'").run();
     });
