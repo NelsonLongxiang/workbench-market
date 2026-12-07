@@ -15,8 +15,9 @@ export type TeamStatus = 'unclaimed' | 'off-roster' | 'node-changed' | 'lead-vac
 export interface Person { principal: string; display_name: string }
 /** area：这个人同时是团队所挂领域的生效负责人（#1101 S1，服务端推出来的；source 为 area 时只因为领域才是负责人） */
 export interface Lead extends Person { source: 'explicit' | 'department' | 'area' | string; area?: { id: string; name: string } }
-/** 部门上写着的负责人。pending：只有字段、没有这个部门的拍板授予（服务端 grant='missing'，待属主放行）——他不算负责人，不带任何权力 */
-export interface DeptLead extends Person { pending: boolean }
+/** 部门上写着的负责人。pending：只有字段、没有这个部门的拍板授予（服务端 grant='missing'，待属主放行）——他不算负责人，不带任何权力。
+ *  superseded：部门授予没有了，但他已是同标识领域的负责人（grant='superseded'） */
+export interface DeptLead extends Person { pending: boolean; superseded: boolean }
 export interface Member {
   seat: string; seat_id: string; name: string; role: string; online: boolean; router: boolean;
   assigned_to: Person | null; active_items: number | null; queued: number;
@@ -157,11 +158,12 @@ function personOf(v: unknown): Person | null {
 /** 部门的负责人：grant 是 'missing' 的标 pending（待属主放行）；没给 grant 的按已放行（旧应答） */
 function deptLeadOf(v: unknown): DeptLead | null {
   const p = personOf(v);
-  return p ? { ...p, pending: obj(v)?.grant === 'missing' } : null;
+  return p ? { ...p, pending: obj(v)?.grant === 'missing', superseded: obj(v)?.grant === 'superseded' } : null;
 }
 /** 部门负责人怎么写：待属主放行的写明，不当成负责人 */
 export function deptLeadText(lead: DeptLead | null): string {
   if (!lead) return '部门还没有负责人';
+  if (lead.superseded) return `负责人 ${personName(lead)}（权限按领域负责人）`;
   return lead.pending ? `负责人 ${personName(lead)}（待属主放行权限）` : `负责人 ${personName(lead)}`;
 }
 /** 团队头卡上，所挂部门的负责人还在等属主放行时补的一句；没有返回 null */
