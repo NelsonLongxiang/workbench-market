@@ -65,6 +65,19 @@ with sync_playwright() as p:
     d = api.get(M + f'/api/work-items/{item_id}', headers=SAME)
     it = (d.json() if d.ok else {}).get('item') or {}
     check('接口里：建立人是本人，派给选中的合成甲队，标题照填的', d.status == 200 and it.get('creator_principal') == 'user:alpha' and it.get('target_team') == 'syn/canvas/合成甲队' and it.get('title') == '合成：对一下上周的出货', {'status': d.status, 'item': {k: it.get(k) for k in ('creator_principal', 'target_team', 'title', 'state')}})
+    # #1407：详情页两栏——768 起并排，更窄折成一栏（主栏在上），整页不出横向滚动条
+    def columns(width):
+        pg.set_viewport_size({'width': width, 'height': 900})
+        pg.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        a, s = (pg.locator(f'[data-testid=work-item-{k}]').bounding_box() for k in ('main', 'side'))
+        return a, s, pg.evaluate('() => document.documentElement.scrollWidth')
+    for width in (1440, 768):
+        a, s, sw = columns(width)
+        check(f'#1407 宽 {width}：两栏并排，主栏在左、比侧栏宽', s['x'] >= a['x'] + a['width'] - 1 and abs(s['y'] - a['y']) < 2 and a['width'] > s['width'] and sw <= width, {'main': a, 'side': s, 'scrollWidth': sw})
+    for width in (767, 390):
+        a, s, sw = columns(width)
+        check(f'#1407 宽 {width}：折成一栏，侧栏接在主栏下面、两栏同宽，不横向滚动', s['y'] >= a['y'] + a['height'] and abs(s['x'] - a['x']) < 2 and abs(s['width'] - a['width']) < 2 and a['width'] >= width * 0.8 and sw <= width, {'main': a, 'side': s, 'scrollWidth': sw})
+    pg.set_viewport_size({'width': 1440, 'height': 900})
     pg.goto(M + '/work-items')
     row = pg.locator('[data-testid=work-item-row]', has=pg.locator(f'a[href="/work-items/{item_id}"]'))
     row.wait_for()

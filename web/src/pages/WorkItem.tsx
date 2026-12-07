@@ -314,8 +314,9 @@ export default function WorkItem() {
   return <WmPage title={item?.title ?? '事项'} detail={item?.title} onBack={() => navigate('/work-items')}
     extra={<Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>刷新</Button>}>
     {error && <Alert type="error" showIcon message={error} data-testid="work-item-error" />}
-    {item && <Row gutter={16}>
-      <Col span={16}>
+    {/* 窄屏（< 768）两栏折成一栏，侧栏接在主栏下面（#1407） */}
+    {item && <Row gutter={[16, 16]}>
+      <Col xs={24} sm={24} md={16} data-testid="work-item-main">
         <Flex vertical gap="middle">
           <SectionBoundary name="摘要">
           <Card title={<Space size={8} wrap>{stateTag(item.state, viewer)}{endedLine(item.state, item.updated_at, Date.now()) && <Typography.Text type="secondary" className="wm-caption" data-testid="work-item-ended">{endedLine(item.state, item.updated_at, Date.now())}</Typography.Text>}</Space>} data-testid="work-item-summary">
@@ -376,7 +377,7 @@ export default function WorkItem() {
           </SectionBoundary>
         </Flex>
       </Col>
-      <Col span={8}>
+      <Col xs={24} sm={24} md={8} data-testid="work-item-side">
         <Flex vertical gap="middle">
           <SectionBoundary name="结果">
           <Card size="small" title={`结果${outputs.length ? ` ${outputs.length}` : ''}`} data-testid="work-item-outputs">
