@@ -29,6 +29,12 @@ import {
   createPresentationStore,
   createShellHost,
 } from '../web/src/cordis-shell/shell-registry.ts';
+import {
+  extensionRouteOverlaps,
+  framelessUseRoutes,
+  shellRoutesAfterExtensions,
+  shellRoutesBeforeExtensions,
+} from '../web/src/cordis-shell/route-plan.ts';
 
 let pass = 0;
 let fail = 0;
@@ -605,6 +611,53 @@ try {
   ok(
     'shell-registry.ts 零 localStorage/sessionStorage/document/window 写入与零 React 依赖',
     !/\blocalStorage\b|\bsessionStorage\b|\bdocument\.|\bwindow\.|from ['"]react['"]/.test(registryCode),
+  );
+}
+
+// 5h. 路由整理（route-plan.ts）：顺序和原写法一致、清单外的内置贡献长不出路由、扩展和内置页同名时指出谁生效
+{
+  const ids = (routes) => routes.map((r) => r.id);
+  const shellIds = BUILT_IN_ROUTE_MANIFEST.filter((r) => r.layout === 'shell' && !r.fallback).map((r) => r.pluginId);
+  const cut = shellIds.indexOf('wm.page.lifecycle') + 1;
+  const host = createShellHost(0);
+  host.registerBuiltInRoutes();
+  const plan = () => ({
+    frameless: ids(framelessUseRoutes(host.getRoutes())),
+    before: ids(shellRoutesBeforeExtensions(host.getRoutes())),
+    after: ids(shellRoutesAfterExtensions(host.getRoutes())),
+  });
+  const clean = plan();
+  ok(
+    '路由整理：无侧栏页、生命周期页及之前、其余内置页三段与清单顺序一致，不含兜底',
+    JSON.stringify(clean.frameless) === JSON.stringify(BUILT_IN_ROUTE_MANIFEST.filter((r) => r.layout === 'frameless-use').map((r) => r.pluginId))
+      && cut > 0 && JSON.stringify(clean.before) === JSON.stringify(shellIds.slice(0, cut)) && JSON.stringify(clean.after) === JSON.stringify(shellIds.slice(cut)),
+    JSON.stringify(clean),
+  );
+
+  host.registerRoute({ id: 'wm.page.sneaky', path: '/sneaky', layout: 'shell', source: 'built-in' });
+  const missing = createShellHost(0);
+  missing.registerRoute({ id: 'wm.page.settings', path: '/sneaky-settings', layout: 'shell', source: 'built-in' });
+  missing.registerRoute({ id: 'wm.page.use-entry', path: '/use/:other', layout: 'frameless-use', source: 'built-in' });
+  ok(
+    '路由整理：宿主里多登记的页面、清单页换了路径，都不放行',
+    JSON.stringify(plan()) === JSON.stringify(clean)
+      && shellRoutesBeforeExtensions(missing.getRoutes()).length === 0 && shellRoutesAfterExtensions(missing.getRoutes()).length === 0 && framelessUseRoutes(missing.getRoutes()).length === 0,
+  );
+
+  const overlaps = extensionRouteOverlaps([
+    { name: 'after', routes: [{ path: 'settings/' }, { path: '/work-items/:other' }, { path: '/Vault' }] },
+    { name: 'before', routes: [{ path: '/team' }, { path: '/use/:card/reports' }] },
+    { name: 'catch-all', routes: [{ path: '*' }] },
+    { name: 'clean', routes: [{ path: '/lifecycle' }, { path: '/settings-extra' }, { path: '/own/:id' }] },
+    { name: 'plain' },
+  ]).map((o) => `${o.name}:${o.path}:${o.winner}`);
+  ok(
+    '扩展同名提示：排在生命周期页之后的内置页和 `*` 由扩展生效，之前的和无侧栏页仍是内置页；特例与不同名的不提',
+    JSON.stringify(overlaps) === JSON.stringify([
+      'after:settings/:extension', 'after:/work-items/:other:built-in', 'after:/Vault:extension',
+      'before:/team:built-in', 'before:/use/:card/reports:built-in', 'catch-all:*:extension',
+    ]),
+    JSON.stringify(overlaps),
   );
 }
 
