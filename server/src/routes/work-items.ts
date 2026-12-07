@@ -46,7 +46,7 @@ import { viaBegin, viaSettle } from '../attention-via.ts';
 import { actorResolver } from '../judgment-compare.ts';
 import { markSeatMessagesRead, replySeatMessage, seatAsksOf, seatMessagesOf, seatProgressOf, seatSubitemsOf, SEAT_REPLY_MAX } from '../seat-messages.ts';
 import { principalsAdmin } from './principals.ts';
-import { canOf, canSee, creatorOf, dueWriterOk, decidesNow, priorityWriter, itemDecisionVerdict, itemRoles, releaseBy, turnOf, VIEW_ALL_ACTION, VIEW_ALL_KIND, VIEWS, viewScopes, workItemViewer, writerVerdict, type ItemRole, type ViewName } from '../work-item-access.ts';
+import { canOf, canSee, creatorOf, dueWriterOk, holdsManagementGrant, verifySpecConfirmer, verifySpecSubmitter, decidesNow, priorityWriter, itemDecisionVerdict, itemRoles, releaseBy, turnOf, VIEW_ALL_ACTION, VIEW_ALL_KIND, VIEWS, viewScopes, workItemViewer, writerVerdict, type ItemRole, type ViewName } from '../work-item-access.ts';
 import { arrangeTask } from '../task-center.ts';
 import type { WorkItemMaterialService } from '../services/work-item-material.ts';
 import type { WorkItemVerifyService } from '../services/work-item-verify.ts';
@@ -78,6 +78,8 @@ function silentRes(): express.Response {
 
 /** 席位消息的已读与回复：建立人本人或管理员能做，是事项上的规则（判定这一步还不知道落在哪件事项上），401、403、404 不拿来和统一判定比 */
 const SEAT_WRITER_DECIDES = '按事项的建立人判：建立人本人或管理员，是事项上的规则不是角色授权';
+/** #941 判据候选、确认：按事项上的团队负责人和确认人名单判，判定这一步还不知道落在哪件事项上 */
+const VERIFY_SPEC_DECIDES = '按事项判：挂候选是承接团队的负责人，确认是确认人名单（缺省属主）且不是挂者；只认会话认出的人';
 /** 建立人验收、退回自己的事项：只有这件事项的建立人本人能答，是事项上的规则；判定这一步还不知道落在哪件事项上 */
 /** 建事项：认人和规则都在路由里（登录的启用的人；带了领域时按 AreaService.decide 判 area.trigger，对象是那个领域），不交给判定切换开关 */
 const AREA_TRIGGER_DECIDES = '按请求判：登录的人建事项；带了领域时按这个领域的授予判（属主、管理层、领域成员），是对象范围的规则';
@@ -288,19 +290,38 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       if (!viewer.admin && !viewer.principal) return void (viewer.sourceDown ? res.status(502).json({ error: IDENTITY_UNAVAILABLE }) : res.status(401).json({ error: 'work_items_auth_required' }));
       const item = items.get(id);
       if (!item || !canSee(item, viewer)) return void res.status(404).json({ error: 'work_item_not_found' });
-      res.json(svc<WorkItemVerifyService>('workItemVerify').read(item));
+      const verify = svc<WorkItemVerifyService>('workItemVerify');
+      const who = viewer.principal;
+      res.json(verify.read(item, {
+        submit_spec: verifySpecSubmitter(item, viewer) && verify.frozenGoal(id) !== null,
+        confirm_spec: !!who && verifySpecConfirmer(item, viewer, verify.confirmers()) !== null && verify.confirmable(id, who),
+      }));
     })().catch(next);
   });
 
   /**
-   * #941 分片 2b（设计 §七.3）：挂一份判据候选。
-   *
-   * 只收 spec_id / spec_version / 预期目标摘要 / 幂等键，**不代跑 prepare、不读报告正文、不产生事项
-   * verify/return 事实**。新修订一律停在 pending_confirm，active 由确认入口经 provenance 触发器转。
+   * #941 判据写入口认人（设计 §七.3）：只认按会话认出来的人。管理口令、本机命令行认不出是谁，不能挂也不能确认。
+   * 判不过就已经写好应答并返回 null。
    */
-  // kind 用 write 而不是 decide：这两个入口是"席位在自己事项上的配置动作"，与上面的 messages-read 同性质；
-  // decide 对非 person 主体一律 deny/ask（judgment.ts），也不该为此去动进快照的 SELF_DECIDED 清单。
-  app.post('/api/work-items/:id/verify/spec', { action: 'work-item.verify-spec-submit', kind: 'write', statusNotVerdict: SEAT_WRITER_DECIDES, unauthenticated: 401 }, (req, res, next) => {
+  async function verifyWriter(req: express.Request, res: express.Response, id: string) {
+    const viewer = await workItemViewer(req, deps);
+    if (!viewer.principal) {
+      if (viewer.sourceDown) res.status(502).json({ error: IDENTITY_UNAVAILABLE });
+      else if (viewer.admin) res.status(403).json({ error: 'work_item_verify_identity_required' });
+      else res.status(401).json({ error: 'work_items_auth_required' });
+      return null;
+    }
+    const item = svc<WorkItemService>('workItems').get(id);
+    if (!item || !canSee(item, { ...viewer, admin: false, management: holdsManagementGrant(viewer.principal) })) { res.status(404).json({ error: 'work_item_not_found' }); return null; }
+    return { viewer, principal: viewer.principal, item };
+  }
+
+  /**
+   * #941（设计 §七.3）：挂一份判据候选。请求体只读 spec_id、spec_version、goal_payload_sha256、idempotency_key；
+   * 挂者是事项交给的团队的负责人本人。新修订停在 checking，来源由后台核。不产生事项 verify/return 事实。
+   */
+  // kind 用 write 而不是 decide：这两个入口不改事项状态；能不能做由下面按事项上的团队负责人、确认人名单判
+  app.post('/api/work-items/:id/verify/spec', { action: 'work-item.verify-spec-submit', kind: 'write', statusNotVerdict: VERIFY_SPEC_DECIDES, unauthenticated: 401 }, (req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     if (deps.crossOriginDenied(req)) return void res.status(403).json({ error: 'work_items_cross_origin_denied' });
     const id = String(req.params.id ?? '');
@@ -309,39 +330,30 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
     const specId = typeof body.spec_id === 'string' ? body.spec_id : '';
     const specVersion = Number(body.spec_version);
     const goalSha = typeof body.goal_payload_sha256 === 'string' ? body.goal_payload_sha256 : '';
+    const key = typeof body.idempotency_key === 'string' ? body.idempotency_key : '';
     if (specId === '') return void res.status(400).json({ error: 'spec_id_required' });
+    // spec_id 会进命令行参数：只收 ygl 的编号写法，挡掉以 - 开头的
+    if (!/^spec_[0-9a-f]{12}$/.test(specId)) return void res.status(400).json({ error: 'spec_id_invalid' });
     if (!Number.isInteger(specVersion) || specVersion < 1) return void res.status(400).json({ error: 'spec_version_invalid' });
     if (!/^[0-9a-f]{64}$/.test(goalSha)) return void res.status(400).json({ error: 'goal_payload_sha256_invalid' });
+    if (key.length > 128) return void res.status(400).json({ error: 'idempotency_key_invalid' });
     (async () => {
-      const seat = await seatWriter(req, res, id);
-      if (!seat) return;
-      const item = seat.item as Pick<WorkItemRow, 'id'>;
-      const result = svc<WorkItemVerifyService>('workItemVerify').bindSpec(item, {
-        specId,
-        specVersion,
-        goalPayloadSha256: goalSha,
-        goalTextSha256: typeof body.goal_text_sha256 === 'string' ? body.goal_text_sha256 : undefined,
-        materialId: typeof body.material_id === 'string' ? body.material_id : undefined,
-        namespaceRef: typeof body.namespace_ref === 'string' ? body.namespace_ref : undefined,
-        specDigest: typeof body.spec_digest === 'string' ? body.spec_digest : undefined,
-        // 挂者取实际认证主体，不采信请求体自报的身份。
-        submittedBy: seat.actor,
-        authorPrincipal: typeof body.author_principal === 'string' ? body.author_principal : undefined,
-        authorTeam: typeof body.author_team === 'string' ? body.author_team : undefined,
-        idempotencyKey: typeof body.idempotency_key === 'string' ? body.idempotency_key : undefined,
+      const who = await verifyWriter(req, res, id);
+      if (!who) return;
+      if (!verifySpecSubmitter(who.item, who.viewer)) return void res.status(403).json({ error: 'work_item_verify_not_submitter' });
+      const result = svc<WorkItemVerifyService>('workItemVerify').bindSpec(who.item, {
+        specId, specVersion, goalPayloadSha256: goalSha, submittedBy: who.principal, idempotencyKey: key,
       });
-      if (!result.ok) {
-        return void res.status(result.code === 'idempotency_conflict' ? 409 : 409).json({ error: result.code });
-      }
+      if (!result.ok) return void res.status(409).json({ error: result.code });
       res.status(202).json({ binding: result.binding, revision: result.binding.revision });
     })().catch(next);
   });
 
   /**
-   * #941 分片 2b：确认一份**已回读的同一候选**。确认人取实际认证主体；自审在服务层拒绝。
-   * 本入口只落确认与状态，不调用 run/archive，不改事项状态。
+   * #941：确认一份**来源已核的同一候选**。确认人按会话认，要在确认人名单里（缺省持属主授予的人）且不是挂者。
+   * 只落确认记录，不调用 run/archive，不改事项状态。
    */
-  app.post('/api/work-items/:id/verify/spec/:bindingId/confirm', { action: 'work-item.verify-spec-confirm', kind: 'write', statusNotVerdict: SEAT_WRITER_DECIDES, unauthenticated: 401 }, (req, res, next) => {
+  app.post('/api/work-items/:id/verify/spec/:bindingId/confirm', { action: 'work-item.verify-spec-confirm', kind: 'write', statusNotVerdict: VERIFY_SPEC_DECIDES, unauthenticated: 401 }, (req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     if (deps.crossOriginDenied(req)) return void res.status(403).json({ error: 'work_items_cross_origin_denied' });
     const id = String(req.params.id ?? '');
@@ -351,26 +363,20 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
     const body = (req.body ?? {}) as Record<string, unknown>;
     const revision = Number(body.revision);
     const goalSha = typeof body.goal_payload_sha256 === 'string' ? body.goal_payload_sha256 : '';
+    const specDigest = typeof body.spec_digest === 'string' ? body.spec_digest : '';
     if (!Number.isInteger(revision) || revision < 1) return void res.status(400).json({ error: 'revision_invalid' });
     if (!/^[0-9a-f]{64}$/.test(goalSha)) return void res.status(400).json({ error: 'goal_payload_sha256_invalid' });
+    if (!/^[0-9a-f]{64}$/.test(specDigest)) return void res.status(400).json({ error: 'spec_digest_required' });
     (async () => {
-      const seat = await seatWriter(req, res, id);
-      if (!seat) return;
-      const item = seat.item as Pick<WorkItemRow, 'id'>;
-      const result = svc<WorkItemVerifyService>('workItemVerify').confirmSpec(item, {
-        bindingId,
-        revision,
-        goalPayloadSha256: goalSha,
-        specDigest: typeof body.spec_digest === 'string' ? body.spec_digest : undefined,
-        confirmedBy: seat.actor,
-        authBasis: seat.actor === 'admin' ? 'admin' : 'principal',
-        // 不读请求体里的 provenance_verified：来源核验不属本片，确认后一律停在 pending_confirm。
-        // 调用方自报就能让判据生效，等于绕过库里「active 必须来源真核」那条。
-      });
+      const who = await verifyWriter(req, res, id);
+      if (!who) return;
+      const verify = svc<WorkItemVerifyService>('workItemVerify');
+      const basis = verifySpecConfirmer(who.item, who.viewer, verify.confirmers());
+      if (!basis) return void res.status(403).json({ error: 'work_item_verify_not_confirmer' });
+      const result = verify.confirmSpec(who.item, { bindingId, revision, goalPayloadSha256: goalSha, specDigest, confirmedBy: who.principal, authBasis: basis });
       if (!result.ok) {
         const status = result.code === 'binding_not_found' ? 404
-          : result.code === 'binding_not_pending' ? 409
-          : result.code === 'confirmation_revoked' ? 409
+          : ['binding_not_verified', 'binding_not_pending', 'binding_superseded', 'confirmation_revoked'].includes(result.code) ? 409
           : 400;
         return void res.status(status).json({ error: result.code });
       }

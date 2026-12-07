@@ -1285,7 +1285,11 @@
       "author_team TEXT NOT NULL DEFAULT ''",
       "idempotency_key TEXT NOT NULL DEFAULT ''",
       "created_at TEXT NOT NULL",
-      "updated_at TEXT NOT NULL"
+      "updated_at TEXT NOT NULL",
+      "check_attempts INTEGER NOT NULL DEFAULT 0",
+      "check_next_at INTEGER",
+      "check_reason TEXT NOT NULL DEFAULT ''",
+      "check_version INTEGER NOT NULL DEFAULT 0"
     ],
     "work_item_verify_spec_confirmations": [
       "id INTEGER PK",
@@ -1307,7 +1311,8 @@
       "payload_sha256 TEXT NOT NULL",
       "material_id TEXT",
       "attempts INTEGER NOT NULL DEFAULT 0",
-      "next_at INTEGER"
+      "next_at INTEGER",
+      "workspace TEXT NOT NULL DEFAULT ''"
     ],
     "work_items": [
       "id TEXT PK",

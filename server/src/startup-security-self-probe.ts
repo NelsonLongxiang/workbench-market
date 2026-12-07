@@ -133,6 +133,9 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       { id: 'market.work-items.priority-set-anonymous', target: m, surface: 'market', method: 'POST', path: '/api/work-items/wi_selfprobe/priority', body: '{"priority":"P3"}', origin: true, headers: REMOTE_ANON, status: 401 },
       // #941 第 2a 步：目标验收绑定只读视图没登录 401
       { id: 'market.work-items.verify-anonymous-read', target: m, surface: 'market', method: 'GET', path: '/api/work-items/wi_selfprobe/verify', headers: REMOTE_ANON, status: 401 },
+      // #941 分片 2c-1：挂判据候选和确认只认会话认出的人。本机回环不带会话（原先按命令行放行）也要 401
+      { id: 'market.work-items.verify-spec-no-session', target: m, surface: 'market', method: 'POST', path: '/api/work-items/wi_selfprobe/verify/spec', body: '{"spec_id":"spec_000000000000","spec_version":1,"goal_payload_sha256":"0000000000000000000000000000000000000000000000000000000000000000"}', status: 401 },
+      { id: 'market.work-items.verify-confirm-no-session', target: m, surface: 'market', method: 'POST', path: '/api/work-items/wi_selfprobe/verify/spec/wivb_000000000000000000/confirm', body: '{"revision":1,"goal_payload_sha256":"0000000000000000000000000000000000000000000000000000000000000000","spec_digest":"0000000000000000000000000000000000000000000000000000000000000000"}', status: 401 },
       { id: 'market.export.reveal-anonymous', target: m, surface: 'market', method: 'GET', path: '/api/export?reveal=1', headers: REMOTE_ANON, status: loginGate === 'enforce' ? 401 : 403 },
       // 领域（docs/domains-step1.md）：远程匿名建不了领域、定不了规范（写请求总门先拦；登录门开着时登录门先拦 401），也列不出领域（路由自己认人，401）
       { id: 'market.areas.anonymous-create', target: m, surface: 'market', method: 'POST', path: '/api/areas', body: '{"id":"wm-self-probe","name":"x"}', origin: true, headers: REMOTE_ANON, status: loginGate === 'enforce' ? 401 : 403 },

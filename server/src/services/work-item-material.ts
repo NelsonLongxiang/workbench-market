@@ -1,17 +1,20 @@
 /** #941 第 1b 步：冻结新事项的建单目标，后台调用本机 ygl，只在市场保存材料编号。 */
 import { Service } from '@deepseek-ai/cordis';
 import { createHash } from 'node:crypto';
+import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { defineConfig, passEnv, str } from '../config.ts';
 import { db } from '../db.ts';
-import { knowledgeStartupState } from '../knowledge-startup.ts';
 import { outboundOff } from '../outbound-gate.ts';
 import { afterStartup } from '../startup-gate.ts';
-import { execYgl } from '../ygl-cli.ts';
+import { execYgl, yglCliEntry, yglHomeRaw } from '../ygl-cli.ts';
 
 const Config = defineConfig(env => {
   const raw = str(env.WM_WORK_ITEM_VERIFY_MATERIAL);
   if (raw !== '' && raw !== 'off' && raw !== 'on') throw new Error('WM_WORK_ITEM_VERIFY_MATERIAL 只能是 on 或 off');
-  return { enabled: raw === 'on' };
+  const home = str(env.WM_WORK_ITEM_VERIFY_HOME);
+  if (home && !isAbsolute(home)) throw new Error('WM_WORK_ITEM_VERIFY_HOME 要是绝对路径');
+  return { enabled: raw === 'on', home };
 });
 
 const CALL_MS = 10_000;
@@ -25,18 +28,21 @@ export class WorkItemMaterialService extends Service {
   static Config = Config;
   private running = false;
   private readonly enabled: boolean;
+  private readonly configuredHome: string;
 
   constructor(ctx: any, options: ReturnType<typeof Config.read>) {
     super(ctx, 'workItemMaterial');
     this.enabled = options.enabled;
+    this.configuredHome = options.home;
     ctx.effect(() => {
       const stop = new AbortController();
       let timer: ReturnType<typeof setInterval> | undefined;
       const cancel = afterStartup(() => {
         if (!options.enabled) return;
-        const unavailable = outboundOff() ? '对外断开' : this.home() ? '' : '缺可写的 ygl 工作区或 CLI';
+        // 启动自检：验收专用工作区不能和服务端自己的 YGL_HOME 是同一个目录
+        const unavailable = outboundOff() ? '对外断开' : this.homeProblem();
         if (unavailable) console.warn('[work-item-material] 已启用，等待：' + unavailable);
-        else console.log('[work-item-material] 已启用，后台交冻结材料');
+        else console.log('[work-item-material] 已启用，后台交冻结材料到验收专用工作区');
         const tick = () => { void this.submitNext(stop.signal); };
         tick();
         timer = setInterval(tick, POLL_MS);
@@ -58,18 +64,35 @@ export class WorkItemMaterialService extends Service {
     return row?.material_id ?? null;
   }
 
-  private home(): string | null {
-    const state = knowledgeStartupState(0);
-    return state.cli && state.dbPresent && state.writable && state.dbWritable ? state.home : null;
+  /** 验收专用工作区为什么还不能用；能用返回空串 */
+  private homeProblem(): string {
+    const home = this.configuredHome;
+    if (!yglCliEntry()) return '缺 ygl 命令行';
+    if (!home) return '没配验收专用工作区（WM_WORK_ITEM_VERIFY_HOME）';
+    try {
+      if (!statSync(home).isDirectory()) return '验收专用工作区不是目录';
+      const own = yglHomeRaw();
+      if (own && existsSync(own) && realpathSync(own) === realpathSync(home)) return '验收专用工作区不能是服务端自己的 YGL_HOME';
+      accessSync(home, constants.W_OK);
+      accessSync(join(home, 'ygl-trees.db'), constants.W_OK);
+    } catch { return '验收专用工作区不存在、不可写或还没有库（先 ygl-trees db init）'; }
+    return '';
+  }
+
+  /** 验收专用工作区；不可用返回 null。判据来源核对（work-item-spec-check）和材料提交用同一个 */
+  verifyHome(): string | null {
+    return this.enabled && this.homeProblem() === '' ? this.configuredHome : null;
   }
 
   private async submitNext(signal: AbortSignal): Promise<void> {
     if (signal.aborted || this.running || outboundOff()) return;
-    const home = this.home();
+    const home = this.verifyHome();
     if (!home) return;
     this.running = true;
     try {
       const now = Date.now();
+      // 以前交进别的工作区的材料，在验收工作区里重交一次（同一份正文）；只排一次
+      db.prepare("UPDATE work_item_verify_submissions SET workspace = 'requeue', attempts = 0, next_at = ? WHERE workspace = '' AND material_id IS NOT NULL AND next_at IS NULL").run(now);
       const lease = now + LEASE_MS;
       // SQLite 中一个语句拿到排他的短租约。崩溃后可重交同一份内容；旧租约无权写回。
       const row = db.prepare(`UPDATE work_item_verify_submissions SET next_at = ?
@@ -79,7 +102,7 @@ export class WorkItemMaterialService extends Service {
       const submitted = await this.submit(row, home, signal);
       if (signal.aborted) return;
       if ('id' in submitted) {
-        db.prepare('UPDATE work_item_verify_submissions SET material_id = ?, next_at = NULL WHERE item_id = ? AND next_at = ?')
+        db.prepare("UPDATE work_item_verify_submissions SET material_id = ?, workspace = 'verify', next_at = NULL WHERE item_id = ? AND next_at = ?")
           .run(submitted.id, row.item_id, lease);
       } else {
         const attempts = row.attempts + 1;

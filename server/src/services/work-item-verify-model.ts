@@ -60,6 +60,8 @@ export interface WorkItemVerifyBindingView {
   author_team: string | null;
   created_at: string;
   updated_at: string;
+  /** 来源核对没通过或还在重试的原因码；通过或还没核是 null */
+  check_reason?: string | null;
   confirmation: WorkItemVerifyConfirmationView | null;
 }
 

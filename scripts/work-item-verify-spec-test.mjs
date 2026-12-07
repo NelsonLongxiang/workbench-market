@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 /**
- * #941 分片 2b（设计 §七.6「候选/确认/读权」、§七.3 拟议接口）：
- *   POST /api/work-items/:id/verify/spec  与  POST .../spec/:bindingId/confirm
+ * #941 分片 2c-1（设计 docs/task-goal-verify-design.md §七.3）：判据候选的来源由服务端核，两个写入口只认按会话认出的人。
  *
- * 验证：400/404 边界；挂候选只停在 pending_confirm（不能直达 active）；
- * 确认只认已回读的同一候选（摘要失配拒绝）；自审拒绝；幂等键同内容原样返回、异内容冲突；
- * 事项状态零写回；不调用任何 CLI。
+ * 攻击组（每条回退修法都要红）：事项没冻结材料就挂；目标摘要不是本事项那份；只带管理口令（两种通道）挂或确认；
+ * 不是团队负责人挂；请求体自带材料号、作者归属、判据摘要；spec 编号写成命令行参数；别的材料的判据、版本已被替换、
+ * 作者未登记的判据进不了「已核」；未核就确认；确认不带 spec_digest；同一个人换通道自审；名单外、停用的人确认。
+ * 对照：负责人挂 → 服务端核过 → 属主确认，一路走通，事项状态不变。
  *
- * 写门说明：带 cookie + sec-fetch-site 的请求按"浏览器来的"处理，不吃回环免口令（server/src/index.ts:676），
- * 所以写请求额外带管理员口令——就是真实管理员在顶栏填口令那条路。
+ * 隔离实例（假登录提供方、NODE_ENV=test）、合成名册与团队、只认约定参数的假 ygl 命令行。
  */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
@@ -20,168 +20,294 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from './owned-script-fixture.mjs';
 import { freePort } from './lib/free-port.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
+import { seedDepartmentAsOwnerDid } from './lib/legacy-dept-seed.mjs';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const tmpRoot = resolve(root, "tmp");
+const arg = process.argv.indexOf('--root');
+const root = resolve(arg >= 0 ? process.argv[arg + 1] : join(dirname(fileURLToPath(import.meta.url)), '..'));
+const tmpRoot = resolve(root, 'tmp');
 mkdirSync(tmpRoot, { recursive: true });
-const tmp = mkdtempSync(join(tmpRoot, "work-item-verify-spec-"));
-const data = join(tmp, "data");
-const ext = join(tmp, "ext");
-mkdirSync(data, { recursive: true });
-mkdirSync(ext, { recursive: true });
+const tmp = mkdtempSync(join(tmpRoot, 'work-item-verify-spec-'));
+const data = join(tmp, 'data'), serverYgl = join(tmp, 'server-ygl'), verifyYgl = join(tmp, 'verify-ygl'), ext = join(tmp, 'ext');
+for (const d of [data, serverYgl, verifyYgl, ext]) mkdirSync(d);
+for (const d of [serverYgl, verifyYgl]) writeFileSync(join(d, 'ygl-trees.db'), 'synthetic CLI marker');
+const DB = join(data, 'workbench-market.db');
 
-// 本片不接 run/archive，任何 CLI 调用都算越界：放哨兵，被动到即失败。
-const cliSentinel = join(tmp, "must-not-be-invoked-cli.cjs");
-const cliMarker = join(tmp, "cli-was-invoked.marker");
-writeFileSync(cliSentinel, `#!/usr/bin/env node\nrequire("node:fs").writeFileSync(${JSON.stringify(cliMarker)}, "invoked");\nprocess.exit(0);\n`, "utf8");
-chmodSync(cliSentinel, 0o755);
+// 假命令行：submit 回正文摘要；trace、export 读测试写进工作区的 specs.json；每次调用记下参数和工作区
+const callsFile = join(tmp, 'calls.jsonl'), specsFile = join(verifyYgl, 'specs.json'), cli = join(tmp, 'fake-cli.cjs');
+writeFileSync(cli, `
+const fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto');
+const a=process.argv.slice(2),home=process.env.YGL_HOME;
+fs.appendFileSync(${JSON.stringify(callsFile)},JSON.stringify({a,home,allow:process.env.YGL_VERIFY_ALLOW_CMD,token:process.env.ADMIN_TOKEN??null})+'\\n');
+const out=(v,rc=0)=>{process.stdout.write(JSON.stringify(v));process.exitCode=rc;};
+if(a[0]!=='verify')process.exit(2);
+if(a[1]==='submit'){const raw=fs.readFileSync(0,'utf8'),d=createHash('sha256').update(raw).digest('hex');out({material_id:'mat_'+d.slice(0,12),text_sha256:d});}
+else{
+  const f=path.join(home,'specs.json'),all=fs.existsSync(f)?JSON.parse(fs.readFileSync(f,'utf8')):{},s=all[a[2]];
+  if(!s)out({error:'not found'},1);
+  else if(a[1]==='trace')out(s.trace);
+  else if(a[1]==='export'){fs.writeFileSync(a[a.indexOf('--out')+1],JSON.stringify(s.spec));out({spec_id:a[2],version:s.spec.spec_version});}
+  else process.exit(2);
+}
+`);
+chmodSync(cli, 0o755);
 
+const HOST = 'a1b2c3d4', PEER = 'http://peer.synthetic.invalid', TEAM = 'zone1/canvas/Team A';
 const env = {
-  PATH: process.env.PATH, DATA_DIR: data, NODE_ENV: "test", MCP_GATEWAY: "on",
-  ADMIN_TOKEN: "verify-spec-synthetic-admin", WM_CONTROL_PORT: "0", WM_EXTENSIONS_DIR: ext,
-  IDENTITY_FAKE_ADMIN_GRANT: "admin", IDENTITY_SEAM_ROOT: root, WM_KNOWLEDGE_SYNC_MINUTES: "0",
-  WM_YGL_CLI: cliSentinel,
+  PATH: process.env.PATH, DATA_DIR: data, NODE_ENV: 'test', MCP_GATEWAY: 'on', REDIS_URL: '',
+  ADMIN_TOKEN: 'verify-spec-synthetic-admin', WM_CONTROL_PORT: '0', WM_EXTENSIONS_DIR: ext,
+  IDENTITY_FAKE_ADMIN_GRANT: 'admin', IDENTITY_SEAM_ROOT: root, WM_KNOWLEDGE_SYNC_MINUTES: '0',
+  MARKET_PUBLIC_URL: 'http://market.synthetic.invalid', YGL_HOME: serverYgl, WM_YGL_CLI: cli,
+  WM_WORK_ITEM_VERIFY_MATERIAL: 'on', WM_WORK_ITEM_VERIFY_HOME: verifyYgl,
 };
 
-const headers = (session) => ({ "sec-fetch-site": "same-origin", cookie: "session_id=" + session });
-const until = async (fn, message, ms = 20000) => {
+let pass = 0, fail = 0;
+const check = (ok, label, detail) => { if (ok) pass++; else fail++; console.log(`  ${ok ? '✓' : '✗'} ${label}${ok || detail === undefined ? '' : ' :: ' + JSON.stringify(detail).slice(0, 300)}`); };
+const until = async (fn, message, ms = 15000) => {
   const end = Date.now() + ms;
-  do { const r = await fn(); if (r) return r; await delay(50); } while (Date.now() < end);
-  assert.fail(message);
+  do { const r = await fn(); if (r) return r; await delay(100); } while (Date.now() < end);
+  return null;
 };
 
-let child; let base; let log = "";
+let child, base, log = '';
 async function stop() {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  const ended = once(child, "exit");
-  const timer = setTimeout(() => child.kill("SIGKILL"), 3000);
-  child.kill("SIGTERM");
+  const ended = once(child, 'exit');
+  const timer = setTimeout(() => child.kill('SIGKILL'), 3000);
+  child.kill('SIGTERM');
   try { await ended; } finally { clearTimeout(timer); }
 }
-async function boot() {
+async function boot(over = {}) {
   const port = await freePort();
-  base = "http://127.0.0.1:" + port;
-  const preload = pathToFileURL(join(root, "scripts/identity-fake-preload.mjs")).href;
-  child = spawn(process.execPath, ["--import", preload, "src/index.ts"], {
-    cwd: join(root, "server"), env: { ...env, PORT: String(port) }, stdio: ["ignore", "pipe", "pipe"],
+  base = 'http://127.0.0.1:' + port;
+  log = '';
+  child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(join(root, 'scripts/identity-fake-preload.mjs')).href, 'src/index.ts'], {
+    cwd: join(root, 'server'), env: { ...env, PORT: String(port), ...over }, stdio: ['ignore', 'pipe', 'pipe'],
   });
-  for (const s of [child.stdout, child.stderr]) s.on("data", (c) => { log += c; });
-  await until(async () => {
-    if (child.exitCode !== null || child.signalCode !== null) throw Error("fixture exited before health: " + log.slice(-800));
-    try { return (await fetch(base + "/api/health", { signal: AbortSignal.timeout(1000) })).ok; } catch { return false; }
-  }, "fixture health timeout");
+  for (const s of [child.stdout, child.stderr]) s.on('data', (c) => { log += c; });
+  const up = await until(async () => {
+    if (child.exitCode !== null || child.signalCode !== null) throw Error('实例退出：' + log.slice(-800));
+    try { return (await fetch(base + '/api/health', { signal: AbortSignal.timeout(1000) })).ok; } catch { return false; }
+  }, 'health', 20000);
+  if (!up) throw Error('实例没起来：' + log.slice(-800));
 }
-async function call(path, session, body, extra = {}) {
-  const h = { ...(session ? headers(session) : {}), ...extra, ...(body ? { "content-type": "application/json" } : {}) };
-  const r = await fetch(base + path, { method: body ? "POST" : "GET", headers: h, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(4000) });
-  return { status: r.status, headers: r.headers, body: await r.json().catch(() => ({})) };
+async function call(method, path, headers, body) {
+  const r = await fetch(base + path, { method, headers: { ...headers, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(5000) });
+  return { status: r.status, body: await r.json().catch(() => ({})) };
 }
+const q = (sql, ...a) => { const d = new DatabaseSync(DB); try { return d.prepare(sql).all(...a).map((r) => ({ ...r })); } finally { d.close(); } };
 
-const GOAL = "1".repeat(64);
-const SPEC = "2".repeat(64);
+const SAME = { 'sec-fetch-site': 'same-origin' };
+const TOKEN = { 'x-admin-token': env.ADMIN_TOKEN };
+const cookie = (s) => ({ cookie: 'session_id=' + s });
+// 浏览器里登录的人（远程写总门要口令，所以带上；认人只看会话）
+const browser = (s) => ({ ...SAME, ...TOKEN, ...cookie(s) });
+// 同一个人从本机回环直接调（不带浏览器标记、不带口令）
+const loopback = (s) => cookie(s);
+const alpha = SESSIONS.alpha, beta = SESSIONS.beta, admin = SESSIONS.admin;
+
+const canonical = (v) => Array.isArray(v) ? '[' + v.map(canonical).join(',') + ']'
+  : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + canonical(v[k])).join(',') + '}' : JSON.stringify(v);
+const sha = (s) => createHash('sha256').update(s).digest('hex');
+
+const specs = {};
+function makeSpec(id, materialId, { version = 1, exportVersion = version, source = 'flag', threshold = 1 } = {}) {
+  specs[id] = {
+    trace: { material_id: materialId, spec_id: id, spec_version: version, authors: { candidates: { id: source === 'default' ? 'cli' : 'seat-a', source }, reviews: { id: source === 'default' ? 'cli' : 'seat-b', source } }, units: [{ id: 'V1', title: '合成判据', checker: 'count' }] },
+    spec: { spec_id: id, spec_version: exportVersion, vu: [{ id: 'V1', checker: { type: 'count', op: '>=', value: threshold } }] },
+  };
+  writeFileSync(specsFile, JSON.stringify(specs));
+}
+const SPEC_ID = (n) => 'spec_' + String(n).padStart(12, '0');
 
 try {
   await boot();
-  const ADMIN = { "x-admin-token": env.ADMIN_TOKEN };
-  await call("/api/bindings", SESSIONS.alpha, { target_type: "sop", target_slug: "task-center", agent_node: "dsh/canvas/team-a", direction: "notify", mode: "read", notify_url: "http://127.0.0.1:1" }, ADMIN);
-  const arranged = await call("/api/work-items", SESSIONS.alpha, { title: "合成判据绑定事项", intent: "验证 spec 绑定与确认入口", deliverable: "一份已确认的判据绑定", team: "dsh/canvas/team-a", idempotency_key: "verify-spec-item-1" }, ADMIN);
-  assert.equal(arranged.status, 201, JSON.stringify(arranged.body));
-  const id = arranged.body.item_id;
-  const specPath = `/api/work-items/${id}/verify/spec`;
-  const confirmPath = (bid) => `/api/work-items/${id}/verify/spec/${bid}/confirm`;
+  // ---------- 合成团队：beta 是团队 A 的负责人；root-admin 和 beta 持属主授予 ----------
+  for (const s of [alpha, beta, admin]) await call('GET', '/api/auth/me', { ...SAME, ...cookie(s) });
+  {
+    const d = new DatabaseSync(DB), now = Date.now(), iso = new Date(now).toISOString();
+    d.prepare('INSERT INTO a2a_roster_nodes (host, peer_root, peer_zone, reported_at, received_at, key_fingerprint) VALUES (?1, ?2, ?3, ?4, ?5, char(115, 104, 97, 50, 53, 54, 58) || substr(?1 || hex(zeroblob(32)), 1, 64))').run(HOST, PEER, 'zone1', iso, iso);
+    d.prepare("INSERT INTO a2a_peers (id, root_url, zone, name, status, key_fingerprint, registered_by, registered_at, updated_at) VALUES (?, ?, 'zone1', '', 'active', ?, 'seed', '0', '0') ON CONFLICT(root_url) DO UPDATE SET status = 'active', key_fingerprint = CASE WHEN a2a_peers.key_fingerprint = '' THEN excluded.key_fingerprint ELSE a2a_peers.key_fingerprint END").run(`peer-${HOST}`, PEER, `sha256:${HOST.padEnd(64, '0')}`);
+    d.prepare('INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, seat_id, name, role, online, queued, last_active_at, first_seen_at) VALUES ((SELECT peer_root FROM a2a_roster_nodes WHERE host = ?1 ORDER BY rowid LIMIT 1), (SELECT key_fingerprint FROM a2a_roster_nodes WHERE host = ?1 ORDER BY rowid LIMIT 1), ?1, ?2, ?3, ?4, ?5, ?6, 1, 0, ?7, ?8)').run(HOST, TEAM, 'zone1/0000000a', 'seat-0000000a', '合成总工', 'router', now, now);
+    d.close();
+  }
+  const dept = seedDepartmentAsOwnerDid(DB, 'sales', '合成部门', 'user:beta');
+  const claim = await call('POST', '/api/teams/claim', {}, { host: HOST, team: TEAM, department: 'sales' });
+  assert.ok(dept.status < 300 && claim.status < 300, '团队搭不起来 ' + JSON.stringify({ dept, claim }));
+  for (const principal of ['user:root-admin', 'user:beta']) {
+    const g = await call('POST', '/api/grants', {}, { principal, role: 'owner', scope: '*', reason: '合成属主' });
+    await call('POST', `/api/grants/${g.body?.grant?.id}/submit`, {}, {});
+    const a = await call('POST', `/api/grants/${g.body?.grant?.id}/approve`, {}, {});
+    assert.equal(a.status, 200, '合成属主授予失败 ' + JSON.stringify(a.body));
+  }
+  const seeded = await call('POST', '/api/bindings', { ...SAME, 'x-admin-token': env.ADMIN_TOKEN, cookie: 'session_id=' + admin }, { target_type: 'sop', target_slug: 'task-center', agent_node: TEAM, direction: 'notify', mode: 'read', notify_url: PEER });
+  assert.equal(seeded.status, 201, '派单绑定建不起来 ' + JSON.stringify(seeded.body));
 
-  // 1 边界：跨站、非法 id、越权 404、入参校验
-  assert.equal((await call(specPath, SESSIONS.alpha, { spec_id: "s", spec_version: 1, goal_payload_sha256: GOAL }, { ...ADMIN, "sec-fetch-site": "cross-site" })).status, 403, "跨站应 403");
-  assert.equal((await call("/api/work-items/bad!id/verify/spec", SESSIONS.alpha, { spec_id: "s", spec_version: 1, goal_payload_sha256: GOAL }, ADMIN)).status, 400, "非法 id 应 400");
-  assert.equal((await call(specPath, SESSIONS.alpha, { spec_id: "", spec_version: 1, goal_payload_sha256: GOAL }, ADMIN)).status, 400, "缺 spec_id 应 400");
-  assert.equal((await call(specPath, SESSIONS.alpha, { spec_id: "s", spec_version: 0, goal_payload_sha256: GOAL }, ADMIN)).status, 400, "非法 version 应 400");
-  assert.equal((await call(specPath, SESSIONS.alpha, { spec_id: "s", spec_version: 1, goal_payload_sha256: "nothex" }, ADMIN)).status, 400, "非法摘要应 400");
+  const arrange = async (key) => {
+    const r = await call('POST', '/api/work-items', { ...SAME, ...cookie(alpha) }, { title: '合成事项 ' + key, intent: '合成目标 ' + key, deliverable: '合成交付', team: TEAM, idempotency_key: 'verify-spec-' + key });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    return r.body.item_id;
+  };
+  const goalOf = async (id) => (await call('GET', `/api/work-items/${id}/verify`, { ...SAME, ...cookie(beta) })).body.goal;
+  const frozen = async (id) => until(async () => { const g = await goalOf(id); return g?.status === 'frozen' ? g : null; }, 'frozen');
 
-  // 2 挂候选：必须停在 pending_confirm，不能直达 active
-  const bind1 = await call(specPath, SESSIONS.alpha, { spec_id: "spec_demo", spec_version: 1, goal_payload_sha256: GOAL, spec_digest: SPEC, material_id: "mat_aabbccddeeff" }, ADMIN);
-  assert.equal(bind1.status, 202, JSON.stringify(bind1.body));
-  assert.equal(bind1.body.revision, 1);
-  const bindingId = bind1.body.binding.id;
-  assert.match(bindingId, /^wivb_[0-9a-f]{18}$/, "binding id 形状");
-  assert.equal(bind1.body.binding.status, "pending_confirm", "新候选只能是 pending_confirm");
-  assert.equal(bind1.body.binding.provenance_verified, false);
+  const id = await arrange('main');
+  const goal = await frozen(id);
+  assert.ok(goal, '材料没有冻结 ' + log.slice(-600));
+  const path = (i = id) => `/api/work-items/${i}/verify/spec`;
+  const cpath = (bid, i = id) => `${path(i)}/${bid}/confirm`;
+  const body = (spec, extra = {}) => ({ spec_id: spec, spec_version: 1, goal_payload_sha256: goal.payload_sha256, ...extra });
+  const count = () => q('SELECT COUNT(*) AS n FROM work_item_verify_spec_bindings')[0].n;
+  const view = async (i = id) => (await call('GET', `/api/work-items/${i}/verify`, { ...SAME, ...cookie(beta) })).body;
+  const settled = async (bid) => until(() => { const r = q('SELECT * FROM work_item_verify_spec_bindings WHERE id = ?', bid)[0]; return r && r.status !== 'checking' ? r : null; }, 'settled');
+  const stateOf = () => q('SELECT state FROM work_items WHERE id = ?', id)[0].state;
+  const state0 = stateOf(), facts0 = q('SELECT COUNT(*) AS n FROM work_item_log WHERE item_id = ?', id)[0].n;
+  makeSpec(SPEC_ID(1), goal.material_id);
 
-  // 3 幂等：同键同内容返回原记录；同键异内容冲突
-  const again = await call(specPath, SESSIONS.alpha, { spec_id: "spec_demo", spec_version: 1, goal_payload_sha256: GOAL, spec_digest: SPEC, idempotency_key: "k1" }, ADMIN);
-  assert.equal(again.status, 202, JSON.stringify(again.body));
-  const dup = await call(specPath, SESSIONS.alpha, { spec_id: "spec_demo", spec_version: 1, goal_payload_sha256: GOAL, spec_digest: SPEC, idempotency_key: "k1" }, ADMIN);
-  assert.equal(dup.status, 202, "同键同内容应原样返回");
-  assert.equal(dup.body.binding.id, again.body.binding.id, "同键同内容命中同一记录");
-  const clash = await call(specPath, SESSIONS.alpha, { spec_id: "spec_other", spec_version: 1, goal_payload_sha256: GOAL, spec_digest: SPEC, idempotency_key: "k1" }, ADMIN);
-  assert.equal(clash.status, 409, "同键异内容应冲突");
-  assert.equal(clash.body.error, "idempotency_conflict");
+  console.log('一、谁能挂、挂什么');
+  let before = count();
+  const tokenBrowser = await call('POST', path(), { ...SAME, ...TOKEN }, body(SPEC_ID(1)));
+  const tokenLoop = await call('POST', path(), TOKEN, body(SPEC_ID(1)));
+  const cliOnly = await call('POST', path(), {}, body(SPEC_ID(1)));
+  check([tokenBrowser, tokenLoop].every((r) => r.status === 403 && r.body.error === 'work_item_verify_identity_required') && cliOnly.status === 401 && count() === before,
+    '只带管理口令（浏览器、本机回环两种通道）或本机命令行：认不出是谁，挂不了', [tokenBrowser.status, tokenLoop.status, cliOnly.status, tokenBrowser.body.error]);
+  const creator = await call('POST', path(), browser(alpha), body(SPEC_ID(1)));
+  const mgmt = await call('POST', path(), browser(admin), body(SPEC_ID(1)));
+  check(creator.status === 403 && mgmt.status === 403 && count() === before, '建立人、管理层（不是这支团队的负责人）挂不了', [creator.status, mgmt.status]);
+  const cross = await call('POST', path(), { ...browser(beta), 'sec-fetch-site': 'cross-site' }, body(SPEC_ID(1)));
+  check(cross.status === 403 && count() === before, '跨站来的拒', cross.status);
+  const flag = await call('POST', path(), browser(beta), body('--help'));
+  check(flag.status === 400 && flag.body.error === 'spec_id_invalid' && count() === before, 'spec 编号写成命令行参数的拒', flag);
+  const wrongGoal = await call('POST', path(), browser(beta), body(SPEC_ID(1), { goal_payload_sha256: 'f'.repeat(64) }));
+  check(wrongGoal.status === 409 && wrongGoal.body.error === 'goal_digest_mismatch' && count() === before, '目标摘要不是本事项冻结的那份：拒', wrongGoal);
+  await stop();
+  await boot({ WM_WORK_ITEM_VERIFY_MATERIAL: 'off' });
+  const bare = await arrange('not-frozen');
+  const unfrozen = await call('POST', path(bare), browser(beta), body(SPEC_ID(1), { goal_payload_sha256: 'f'.repeat(64) }));
+  check(unfrozen.status === 409 && unfrozen.body.error === 'goal_not_frozen' && count() === before, '事项还没冻结材料：挂不了', unfrozen);
+  await stop();
+  await boot();
 
-  // 4 确认的服务端拒绝
-  assert.equal((await call(confirmPath("wivb_000000000000000000"), SESSIONS.alpha, { revision: 1, goal_payload_sha256: GOAL }, ADMIN)).status, 404, "不存在候选应 404");
+  console.log('二、来源由服务端核');
+  const bound = await call('POST', path(), browser(beta), body(SPEC_ID(1), {
+    material_id: 'mat_000000000000', namespace_ref: 'caller', spec_digest: 'd'.repeat(64), author_principal: 'user:someone', author_team: 'caller-team', goal_text_sha256: 'e'.repeat(64), provenance_verified: true,
+  }));
+  check(bound.status === 202 && bound.body.binding?.status === 'checking' && bound.body.binding?.provenance_verified === false, '负责人挂：202，先是 checking', bound);
+  const ok = bound.body.binding ? await settled(bound.body.binding.id) : null;
+  check(ok?.status === 'pending_confirm' && ok.provenance_verified === 1, '服务端核过：待确认且来源已核', ok);
+  check(ok?.material_id === goal.material_id && ok?.spec_digest === sha(canonical(specs[SPEC_ID(1)].spec)) && ok?.author_principal === 'user:beta' && ok?.submitted_by === 'user:beta'
+    && ok?.namespace_ref === 'work-item-verify' && ok?.author_team === TEAM && ok?.goal_text_sha256 === '',
+    '材料号、判据摘要、作者归属、命名空间都由服务端取，请求体里的同名字段不生效', ok);
+  const calls = readFileSync(callsFile, 'utf8').trim().split('\n').map(JSON.parse);
+  check(calls.length > 0 && calls.every((c) => c.home === verifyYgl && c.allow === '' && c.token === null),
+    '命令行只在验收专用工作区里跑，不带命令型检查开关和管理口令', calls.slice(-2));
 
-  // 4b 摘要失配必须单独用一条"确定还停在 pending_confirm"的新候选验：
-  // 若拿前面已被动过的 binding 来测，会先命中别的拒绝分支，把这一条断言盖成假通过（变异检验抓到过一次）。
-  const fresh = await call(specPath, SESSIONS.alpha, { spec_id: "spec_fresh", spec_version: 1, goal_payload_sha256: GOAL, spec_digest: SPEC }, ADMIN);
-  assert.equal(fresh.status, 202, JSON.stringify(fresh.body));
-  assert.equal(fresh.body.binding.status, "pending_confirm");
-  const wrongDigest = await call(confirmPath(fresh.body.binding.id), SESSIONS.alpha, { revision: fresh.body.revision, goal_payload_sha256: "9".repeat(64) }, ADMIN);
-  assert.equal(wrongDigest.status, 400, "目标摘要失配应拒");
-  assert.equal(wrongDigest.body.error, "goal_digest_mismatch", "必须命中摘要失配这一支，而不是别的拒绝分支");
+  const reject = async (n, opts, materialId, status, reason, label) => {
+    makeSpec(SPEC_ID(n), materialId ?? goal.material_id, opts);
+    const r = await call('POST', path(), browser(beta), body(SPEC_ID(n)));
+    const row = r.body.binding ? await settled(r.body.binding.id) : null;
+    check(row?.status === status && row.provenance_verified === 0 && row.check_reason === reason, label, row ?? r);
+    return row;
+  };
+  await reject(2, {}, 'mat_999999999999', 'rejected', 'material_mismatch', '别的材料构造的判据：拒收');
+  await reject(3, { exportVersion: 2 }, undefined, 'rejected', 'version_superseded', '所挂版本已经不是最新冻结版：拒收');
+  const noAuthor = await reject(4, { source: 'default' }, undefined, 'unverified', 'author_unregistered', '构造时没登记作者：停在 unverified');
+  const missing = await call('POST', path(), browser(beta), body(SPEC_ID(404)));
+  const miss = missing.body.binding ? await until(() => { const r = q('SELECT * FROM work_item_verify_spec_bindings WHERE id = ?', missing.body.binding.id)[0]; return r.check_attempts > 0 ? r : null; }, 'attempt') : null;
+  check(miss?.status === 'checking' && miss.provenance_verified === 0 && miss.check_reason === 'trace_failed', '查不到的判据：记一次失败、待重试，不算已核', miss ?? missing);
 
-  // 5 自审必须被拒：alpha 是挂者
-  const selfConfirm = await call(confirmPath(bindingId), SESSIONS.alpha, { revision: 1, goal_payload_sha256: GOAL, spec_digest: SPEC }, ADMIN);
-  assert.equal(selfConfirm.status, 400, "自审应被拒");
-  assert.equal(selfConfirm.body.error, "self_confirm_denied");
+  console.log('三、确认');
+  const latest = await call('POST', path(), browser(beta), body(SPEC_ID(1), { idempotency_key: 'final' }));
+  const row = await settled(latest.body.binding.id);
+  const bid = row.id;
+  const confirm = (headers, extra = {}, target = bid, revision = row.revision) => call('POST', cpath(target), headers, { revision, goal_payload_sha256: goal.payload_sha256, spec_digest: row.spec_digest, ...extra });
+  const confirmations = () => q('SELECT COUNT(*) AS n FROM work_item_verify_spec_confirmations')[0].n;
+  before = confirmations();
+  const t1 = await confirm(TOKEN), t2 = await confirm({ ...SAME, ...TOKEN }), t3 = await confirm({});
+  check([t1, t2].every((r) => r.status === 403 && r.body.error === 'work_item_verify_identity_required') && t3.status === 401 && confirmations() === before,
+    '挂完换通道、只拿同一个管理口令去确认（本机回环、浏览器、命令行）：认不出是谁，拒', [t1.status, t2.status, t3.status, t1.body.error]);
+  const s1 = await confirm(browser(beta)), s2 = await confirm(loopback(beta));
+  check([s1, s2].every((r) => r.status === 400 && r.body.error === 'self_confirm_denied') && confirmations() === before,
+    '挂的人换通道确认自己的（浏览器带口令、本机回环只带会话）：认成同一个人，自审拒', [s1.body, s2.body]);
+  const outsider = await confirm(browser(alpha)), plainAdmin = await confirm(browser(SESSIONS.noAdminFlag));
+  check(outsider.status === 403 && outsider.body.error === 'work_item_verify_not_confirmer' && plainAdmin.status === 404 && confirmations() === before,
+    '不在确认人里的（建立人）403；看不到事项的 404', [outsider.body, plainAdmin.status]);
+  const noDigest = await call('POST', cpath(bid), browser(admin), { revision: row.revision, goal_payload_sha256: goal.payload_sha256 });
+  check(noDigest.status === 400 && noDigest.body.error === 'spec_digest_required' && confirmations() === before, '不带 spec_digest 确认：拒', noDigest);
+  const badDigest = await confirm(browser(admin), { spec_digest: 'a'.repeat(64) });
+  check(badDigest.status === 400 && badDigest.body.error === 'spec_digest_mismatch' && confirmations() === before, 'spec_digest 对不上：拒', badDigest);
+  const unverified = noAuthor ? await call('POST', cpath(noAuthor.id), browser(admin), { revision: noAuthor.revision, goal_payload_sha256: goal.payload_sha256, spec_digest: 'a'.repeat(64) }) : null;
+  check(unverified?.status === 409 && unverified.body.error === 'binding_not_verified' && confirmations() === before, '来源没核过的候选：确认不了', unverified);
+  const older = await confirm(browser(admin), { spec_digest: ok.spec_digest }, ok.id, ok.revision);
+  check(older.status === 409 && older.body.error === 'binding_superseded' && confirmations() === before, '已经有更新的修订：旧候选确认不了', older);
+  {
+    const d = new DatabaseSync(DB); d.prepare("UPDATE principals SET status = 'disabled' WHERE id = 'user:root-admin'").run(); d.close();
+    const off = await confirm(browser(admin));
+    check((off.status === 403 || off.status === 404) && confirmations() === before, '停用的属主确认不了', off);
+    const e = new DatabaseSync(DB); e.prepare("UPDATE principals SET status = 'active' WHERE id = 'user:root-admin'").run(); e.close();
+  }
+  const actionsOf = async (s) => (await call('GET', `/api/work-items/${id}/verify`, { ...SAME, ...cookie(s) })).body.actions;
+  const acts = { lead: await actionsOf(beta), owner: await actionsOf(admin), creator: await actionsOf(alpha) };
+  check(acts.lead?.submit_spec === true && acts.lead.confirm_spec === false && acts.owner?.submit_spec === false && acts.owner.confirm_spec === true && acts.creator?.submit_spec === false && acts.creator.confirm_spec === false,
+    '读面的 actions 和写入口同一个判法', acts);
 
-  // 6 非挂者确认成功——但**只能停在 pending_confirm**
-  //   本片不做来源核验，所以 active 不可达：谁都不能靠请求体把一个判据变成生效。
-  //   身份构造说明：带管理口令的请求一律记 actor='admin'，所以经 HTTP 造不出一对「挂者≠确认人」。
-  //   这里直接 seed 一条 submitted_by 不是 admin 的候选（与回放里 seed 造前提同一手法），
-  //   再用管理员口令确认——这样确认人（admin）与挂者（someone-else）确实不同名。
-  const db = new DatabaseSync(join(data, 'workbench-market.db'));
-  const seeded = "wivb_" + "a".repeat(18);
-  db.prepare(`INSERT OR REPLACE INTO work_item_verify_spec_bindings
-    (id, item_id, revision, status, provenance_verified, goal_payload_sha256, material_id, spec_id, spec_version, spec_digest, submitted_by, author_principal, created_at, updated_at)
-    VALUES (?, ?, 1, 'pending_confirm', 0, ?, '', 'spec_seeded', 1, ?, 'someone-else', 'user:author', '2026-12-07T00:00:00Z', '2026-12-07T00:00:00Z')`)
-    .run(seeded, id, GOAL, SPEC);
-  db.close();
-  const CLI = ADMIN;
-  const ok = await call(confirmPath(seeded), null, { revision: 1, goal_payload_sha256: GOAL, spec_digest: SPEC }, CLI);
-  assert.equal(ok.status, 202, JSON.stringify(ok.body));
-  assert.equal(ok.body.binding.status, "pending_confirm", "非挂者确认成功后仍须停在 pending_confirm");
-  assert.equal(ok.body.binding.provenance_verified, false, "provenance 不由确认行动置真");
-  assert.notEqual(ok.body.confirmation.confirmed_by, "someone-else", "确认人必须不是挂者");
+  console.log('四、对照：正常授权路径走得通');
+  const done = await confirm(browser(admin));
+  check(done.status === 202 && done.body.confirmation?.confirmed_by === 'user:root-admin' && done.body.confirmation.auth_basis === 'owner' && done.body.binding.provenance_verified === true,
+    '属主确认：落账，记确认人和依据', done);
+  const again = await confirm(browser(admin));
+  check(again.status === 202 && confirmations() === before + 1, '重复确认不再多记', again.status);
+  const v = await view();
+  check(v.machine_state === 'pending_confirm' && v.active_binding === null && v.latest_binding.confirmation.confirmed_by === 'user:root-admin', '本片确认后仍停在待确认，不转 active', v.machine_state);
+  check(stateOf() === state0 && q('SELECT COUNT(*) AS n FROM work_item_log WHERE item_id = ?', id)[0].n === facts0, '事项状态和事实不变', [state0, stateOf()]);
+  await stop();
 
-  // 6b 请求体自带 provenance_verified:true 也不能把它推过去——这一位不由调用方声明
-  const fresh2 = await call(specPath, SESSIONS.alpha, { spec_id: "spec_selfclaim", spec_version: 1, goal_payload_sha256: GOAL, spec_digest: SPEC }, ADMIN);
-  assert.equal(fresh2.status, 202, JSON.stringify(fresh2.body));
-  assert.equal(fresh2.body.binding.status, "pending_confirm");
-  const claimed = await call(confirmPath(fresh2.body.binding.id), null, { revision: fresh2.body.revision, goal_payload_sha256: GOAL, spec_digest: SPEC, provenance_verified: true }, CLI);
-  assert.equal(claimed.status, 202, JSON.stringify(claimed.body));
-  assert.equal(claimed.body.binding.status, "pending_confirm", "自报 provenance_verified 不得使候选转 active");
-  assert.equal(claimed.body.binding.provenance_verified, false, "自报一概不采信");
+  console.log('五、旧记录作废；确认人名单；工作区');
+  {
+    const d = new DatabaseSync(DB), at = '2026-12-07T00:00:00.000Z', old = 'wivb_' + 'a'.repeat(18);
+    d.prepare("INSERT INTO work_item_verify_spec_bindings (id, item_id, revision, status, provenance_verified, goal_payload_sha256, spec_id, spec_version, spec_digest, submitted_by, created_at, updated_at) VALUES (?, ?, 90, 'pending_confirm', 0, ?, ?, 1, '', 'admin', ?, ?)").run(old, id, goal.payload_sha256, SPEC_ID(1), at, at);
+    d.prepare("INSERT INTO work_item_verify_spec_confirmations (binding_id, item_id, revision, goal_payload_sha256, spec_digest, confirmed_by, confirmed_at) VALUES (?, ?, 90, ?, '', 'cli', ?)").run(old, id, goal.payload_sha256, at);
+    d.close();
+    await boot({ WM_WORK_ITEM_VERIFY_CONFIRMERS: 'user:alpha' });
+    const o = q('SELECT status, provenance_verified, check_reason FROM work_item_verify_spec_bindings WHERE id = ?', old)[0];
+    const c = q('SELECT revoked_at, revoked_reason FROM work_item_verify_spec_confirmations WHERE binding_id = ?', old)[0];
+    const kept = q('SELECT status FROM work_item_verify_spec_bindings WHERE id = ?', bid)[0];
+    check(o.status === 'superseded' && o.provenance_verified === 0 && o.check_reason === 'pre_provenance_check' && c.revoked_at !== '' && c.revoked_reason === 'pre_provenance_check' && kept.status === 'pending_confirm',
+      '本片之前落下的候选和确认一律作废；本片的记录不受影响', { o, c, kept });
+  }
+  const second = await arrange('listed');
+  const g2 = await frozen(second);
+  makeSpec(SPEC_ID(7), g2.material_id);
+  const b2 = await call('POST', path(second), browser(beta), { spec_id: SPEC_ID(7), spec_version: 1, goal_payload_sha256: g2.payload_sha256 });
+  const r2 = await settled(b2.body.binding.id);
+  const c2 = (s) => call('POST', cpath(r2.id, second), browser(s), { revision: r2.revision, goal_payload_sha256: g2.payload_sha256, spec_digest: r2.spec_digest });
+  const setAlpha = (status) => { const d = new DatabaseSync(DB); d.prepare("UPDATE principals SET status = ? WHERE id = 'user:alpha'").run(status); d.close(); };
+  const before2 = confirmations();
+  setAlpha('disabled');
+  const offListed = await c2(alpha);
+  setAlpha('active');
+  check([401, 403, 404].includes(offListed.status) && confirmations() === before2, '名单里的人停用了：确认不了（建立人看得到事项，靠停用这一条挡）', offListed);
+  const ownerOff = await c2(admin), listed = await c2(alpha);
+  check(ownerOff.status === 403 && listed.status === 202 && listed.body.confirmation.auth_basis === 'listed', '配了确认人名单：只认名单里的人，属主不在名单里也不算', [ownerOff.body, listed.body.confirmation]);
+  await stop();
 
-  // 6c 确认落账之后候选字段没被改写（事务只写确认行与状态位）
-  const after = await call(`/api/work-items/${id}/verify`, SESSIONS.alpha);
-  assert.equal(after.status, 200);
-  assert.equal(after.body.latest_binding.status, "pending_confirm");
-  assert.equal(after.body.active_binding, null, "本片刻意没有把候选置 active 的路径");
-
-  // 7 【对照】确认这条路径本身必须是活的——证明上面 6/6b 不是把功能整个关死（过修）。
-  //   一条合法确认要真的落账：确认记录在库里可读、confirmed_by 是非挂者、确认时间有值。
-  //   注意：本片的「成功」就是停在 pending_confirm 并留下确认痕迹；把候选转 active 不在本片的合法面内
-  //   （服务端没有任何独立于请求体的来源核验痕迹，这一位留给真正能核的那一片），所以对照探的是落账，不是 status。
-  const okBody = claimed.body.confirmation;
-  assert.ok(okBody && typeof okBody === "object", "确认必须真的落账并回读得到");
-  assert.equal(okBody.binding_id, fresh2.body.binding.id, "确认记录的 binding_id 指向被确认的候选");
-  assert.equal(okBody.revision, fresh2.body.revision, "确认记录的 revision 与被确认的修订一致");
-  assert.equal(okBody.confirmed_by, "cli", "确认人是非挂者（挂者是 alpha；本机回环无浏览器标记时记 cli）");
-  assert.ok(okBody.confirmed_at, "确认时间必须落库");
-  const reRead = await call(`/api/work-items/${id}/verify`, SESSIONS.alpha);
-  assert.equal(reRead.body.latest_binding.confirmation.confirmed_by, "cli", "确认记录经读面可见");
-
-  console.log("work-item-verify-spec-test: PASS（跨站403、非法400、pending_confirm、幂等冲突、摘要失配、自审拒绝、provenance 自报不采信、确认落账对照）");
+  for (const [label, over] of [['没配验收专用工作区', { WM_WORK_ITEM_VERIFY_HOME: '' }], ['验收工作区配成服务端自己的那份', { WM_WORK_ITEM_VERIFY_HOME: serverYgl }]]) {
+    const n0 = readFileSync(callsFile, 'utf8').split('\n').length;
+    await boot(over);
+    const i = await arrange('home-' + sha(label).slice(0, 6));
+    await delay(2500);
+    const g = await goalOf(i);
+    const r = await call('POST', path(i), browser(beta), { spec_id: SPEC_ID(1), spec_version: 1, goal_payload_sha256: g.payload_sha256 });
+    check(g.status !== 'frozen' && r.status === 409 && r.body.error === 'goal_not_frozen' && readFileSync(callsFile, 'utf8').split('\n').length === n0 && log.includes('验收专用工作区'),
+      `${label}：不交材料、不调命令行、挂不了，启动时说明`, { g: g.status, r: r.body, said: log.includes('验收专用工作区') });
+    await stop();
+  }
+} catch (error) {
+  console.error(log.split('\n').slice(-25).join('\n'));
+  fail++;
+  console.error(error.stack || error);
 } finally {
   await stop();
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 }
+console.log(`\nwork-item-verify-spec-test: ${pass} passed / ${fail} failed`);
+if (fail) process.exit(1);
