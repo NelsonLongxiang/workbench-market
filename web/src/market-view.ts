@@ -218,6 +218,11 @@ export function needsDescription(card: Pick<MarketCard, 'description'>): boolean
   return !description || description === NO_DESCRIPTION;
 }
 
+/** #1287 终点 3：管理页拉台清单的查询参数。只看没写用途的 → { no_purpose: '1' }（服务端筛，口径同 needsDescription 对空和空白的判断）；否则不带参数 */
+export function workbenchListParams(onlyNoPurpose: boolean): Record<string, string> {
+  return onlyNoPurpose ? { no_purpose: '1' } : {};
+}
+
 /** #1288：只有工作台卡片缺说明时标黄。流程 / 技能 / 连接器的说明区保持中性占位——连接器的说明恒为空串，
  *  贴「这台还没写台说明」会指错对象（评审必改 2）。 */
 export function shouldWarnMissingDescription(card: Pick<MarketCard, 'kind' | 'description'>): boolean {

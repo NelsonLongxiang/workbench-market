@@ -39,12 +39,14 @@ export interface WorkbenchDeps {
 export function registerWorkbenchRoutes(app: HttpService, deps: WorkbenchDeps): void {
   const { wrap, listWorkbenches, maskForApi, restSubject, workbenchCreateCore, workbenchUpdateCore, workbenchDeleteCore, checkOne, downSince, lastProbeAt, EVICT_COOLDOWN_MS } = deps;
   app.get('/api/workbenches', { action: 'workbench.list', kind: 'read' }, (req, res) => {
-    const { q, category, type, status } = req.query;
+    const { q, category, type, status, no_purpose } = req.query;
     let list = listWorkbenches();
     if (q) { const s = String(q).toLowerCase(); list = list.filter((w) => w.name.toLowerCase().includes(s) || w.url.toLowerCase().includes(s) || (w.description || '').toLowerCase().includes(s)); }
     if (category) list = list.filter((w) => w.category === category);
     if (type) list = list.filter((w) => w.type === type);
     if (status) list = list.filter((w) => w.last_status === status);
+    // #1287 终点 3：no_purpose=1 只列没写用途（description 空或只有空白）的台，管理页用它筛出要补的；别的值不当筛选
+    if (no_purpose === '1') list = list.filter((w) => !String(w.description ?? '').trim());
     // 列表出队即掩码（q 过滤仍用原值——搜索语义不变，明文不落响应）
     res.json(list.map(maskForApi));
   });

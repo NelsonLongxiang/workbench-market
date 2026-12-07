@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { App, Button, Drawer, Descriptions, Empty, Flex, Input, Select, Space, Switch, Tag, Tooltip, Typography } from 'antd';
+import { App, Button, Checkbox, Drawer, Descriptions, Empty, Flex, Input, Select, Space, Switch, Tag, Tooltip, Typography } from 'antd';
 import { CopyOutlined, ExportOutlined, PlusOutlined, RightOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { ProTable } from '@ant-design/pro-components';
 import Markdown from 'react-markdown';
 import { api } from '../api';
 import { cardHealthKey, isPatrolOff } from '../bench-link-view';
-import { healthLabel } from '../market-view';
+import { healthLabel, workbenchListParams } from '../market-view';
 import type { Workbench, WorkbenchType } from '../types';
 import { loginLabel } from '../portal-logins';
 import StatusBadge, { fmtCheckedAt } from '../components/StatusBadge';
@@ -45,6 +45,8 @@ export default function Market() {
       type: 'all',
       category: 'all',
       status: sp === 'up' || sp === 'down' || sp === 'unknown' ? sp : 'all',
+      // #1287 终点 3：只看没写用途的台（服务端筛）；地址 ?no_purpose=1 直达
+      noPurpose: searchParams.get('no_purpose') === '1',
     };
   });
 
@@ -257,8 +259,9 @@ export default function Market() {
         columns={columns}
         params={filters}
         request={async (params) => {
-          const list = await api.listWorkbenches();
-          setAllItems(list);
+          const list = await api.listWorkbenches(workbenchListParams(params.noPurpose === true));
+          // 分类选项要从完整清单取；只看没写用途时清单被服务端筛窄了，不拿它覆盖
+          if (params.noPurpose !== true) setAllItems(list);
           const q = String(params.q ?? '').toLowerCase();
           const { type, category, status } = params;
           const data = list.filter((w) => {
@@ -313,6 +316,14 @@ export default function Market() {
               { value: 'unknown', label: '未探测' },
             ]}
           />,
+          <Checkbox
+            key="no-purpose"
+            data-testid="filter-no-purpose"
+            checked={filters.noPurpose}
+            onChange={(e) => setFilters((f) => ({ ...f, noPurpose: e.target.checked }))}
+          >
+            只看没写用途的
+          </Checkbox>,
           <Button
             key="check"
             icon={<ThunderboltOutlined />}
