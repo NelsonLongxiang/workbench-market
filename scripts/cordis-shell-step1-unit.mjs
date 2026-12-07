@@ -24,6 +24,10 @@ import {
   evaluateClientCordisCompatibility,
   satisfiesCordisPeer,
 } from '../web/src/cordis-shell/compatibility.ts';
+import {
+  createPresentationStore,
+  createShellHost,
+} from '../web/src/cordis-shell/shell-registry.ts';
 
 let pass = 0;
 let fail = 0;
@@ -392,6 +396,215 @@ try {
   );
 } finally {
   rmSync(rtTmpDir, { recursive: true, force: true });
+}
+
+// 5. 薄壳宿主注册表（web/src/cordis-shell/shell-registry.ts）：路由 / 插槽 / 非持久化 store / 世代屏障 / 门控原子回滚
+{
+  const host = createShellHost(1);
+  let notifyCount = 0;
+  const unsub = host.subscribe(() => { notifyCount += 1; });
+
+  // 5a. 内置路由清单注册 + StrictMode 双挂载释放零泄漏
+  const disposeBuiltIn1 = host.registerBuiltInRoutes();
+  ok(
+    'ShellHost.registerBuiltInRoutes 完整挂入 30 条冻结路由并触发订阅',
+    host.getRoutes().length === BUILT_IN_ROUTE_MANIFEST.length
+      && host.getRoutes().length === 30
+      && Object.isFrozen(host.getRoutes())
+      && host.getRoutes().every((r) => r.source === 'built-in' && Object.isFrozen(r))
+      && notifyCount > 0,
+    JSON.stringify({ count: host.getRoutes().length, notifyCount }),
+  );
+  disposeBuiltIn1();
+  disposeBuiltIn1(); // 幂等
+  ok('内置路由 dispose 幂等释放后归零', host.getRoutes().length === 0);
+
+  // StrictMode：mount -> unmount -> mount -> unmount
+  const dA = host.registerBuiltInRoutes();
+  dA();
+  const dB = host.registerBuiltInRoutes();
+  ok('StrictMode 重挂后路由数量精确为 30 且无重复', host.getRoutes().length === 30);
+  dB();
+  unsub();
+  ok('StrictMode 全释放后无孤儿路由与泄漏监听', host.getRoutes().length === 0 && host.listenerCount() === 0);
+
+  // 5b. 路由防线：禁止 /apps、/api、重复 ID/路径、错误布局
+  const mustThrow = (fn) => {
+    try { fn(); return false; } catch { return true; }
+  };
+  const dTeam = host.registerRoute({ id: 'wm.page.team', path: '/team', layout: 'shell', source: 'built-in' });
+  ok(
+    'ShellHost 拒绝重复路由 ID、重复路径、/apps 沙箱路径、/api 路径与错配布局',
+    mustThrow(() => host.registerRoute({ id: 'wm.page.team', path: '/other', layout: 'shell', source: 'built-in' }))
+      && mustThrow(() => host.registerRoute({ id: 'wm.page.team2', path: '/team', layout: 'shell', source: 'built-in' }))
+      && mustThrow(() => host.registerRoute({ id: 'wm.bad.apps', path: '/apps/demo', layout: 'shell', source: 'extension' }))
+      && mustThrow(() => host.registerRoute({ id: 'wm.bad.apps-root', path: '/apps', layout: 'shell', source: 'extension' }))
+      && mustThrow(() => host.registerRoute({ id: 'wm.bad.api', path: '/api/health', layout: 'shell', source: 'extension' }))
+      && mustThrow(() => host.registerRoute({ id: 'wm.bad.use', path: '/use/:id', layout: 'shell', source: 'built-in' }))
+      && mustThrow(() => host.registerRoute({ id: 'wm.bad.frameless', path: '/settings', layout: 'frameless-use', source: 'built-in' }))
+      && host.getRoutes().length === 1,
+  );
+
+  // 5c. 扩展路由：保留 lifecycle 给内置页，非法扩展路由原子回滚
+  const extRollbackThrew = mustThrow(() => host.registerExtensionRoutes([
+    { extensionName: 'acme', path: 'acme-ok' },
+    { extensionName: 'acme', path: '/apps/smuggle' },
+  ]));
+  ok(
+    'registerExtensionRoutes 中途遇到 /apps 越界路径时原子回滚前序扩展路由',
+    extRollbackThrew && host.getRoutes().length === 1 && !host.getRoutes().some((r) => r.path === '/acme-ok'),
+  );
+  const disposeExt = host.registerExtensionRoutes([
+    { extensionName: 'life-ext', path: '/lifecycle' },
+    { extensionName: 'life-ext', path: 'lifecycle/' },
+    { extensionName: 'acme', path: 'acme-board' },
+  ]);
+  ok(
+    'registerExtensionRoutes 跳过 lifecycle 特例并规范化普通扩展路径',
+    host.getRoutes().length === 2
+      && host.getRoutes().some((r) => r.id === 'ext:acme:/acme-board' && r.path === '/acme-board' && r.source === 'extension')
+      && !host.getRoutes().some((r) => r.path.includes('lifecycle')),
+  );
+  disposeExt();
+  dTeam();
+  ok('扩展路由与内置路由分别释放后归零', host.getRoutes().length === 0);
+
+  // 5d. 命名插槽：按 (order, seq) 稳定排序 + 拒绝重复 id + 旧 disposer 二次调用不误删同名新项
+  const s1 = host.registerSlot('shell.footer', { id: 'z-last', order: 20, payload: 'Z' });
+  const s2 = host.registerSlot('shell.footer', { id: 'a-first', order: 10, payload: 'A' });
+  const s3 = host.registerSlot('shell.footer', { id: 'b-second', order: 10, payload: 'B' });
+  ok(
+    'registerSlot 按 (order, 登记序号) 稳定排序并拒绝同槽位重名项',
+    JSON.stringify(host.getSlots('shell.footer').map((x) => x.id)) === JSON.stringify(['a-first', 'b-second', 'z-last'])
+      && mustThrow(() => host.registerSlot('shell.footer', { id: 'a-first', order: 5, payload: 'DUP' })),
+  );
+  s2();
+  const s2Reborn = host.registerSlot('shell.footer', { id: 'a-first', order: 1, payload: 'A2' });
+  s2(); // 旧 disposer 再次调用必须被 token 保护，绝不误删新项
+  ok(
+    '旧插槽 disposer 二次调用绝不误删同 ID 新注册项',
+    host.getSlots('shell.footer').some((x) => x.id === 'a-first' && x.payload === 'A2')
+      && host.getSlots('shell.footer')[0].id === 'a-first',
+  );
+  s1(); s3(); s2Reborn();
+  ok('所有插槽释放后返回空冻结数组', host.getSlots('shell.footer').length === 0 && Object.isFrozen(host.getSlots('shell.footer')));
+
+  // 5e. 非持久化纯呈现 store + 身份世代切换自动重置
+  const sidebarStore = createPresentationStore({ collapsed: false, tab: 'overview' });
+  let storeTicks = 0;
+  const unsubStore = sidebarStore.subscribe(() => { storeTicks += 1; });
+  const disposeStore = host.registerStore('shell.sidebar', sidebarStore);
+  sidebarStore.setState({ collapsed: true, tab: 'detail' });
+  ok(
+    '非持久化呈现 store 写入通知正常且身份世代初始化一致',
+    sidebarStore.getSnapshot().collapsed === true
+      && storeTicks === 1
+      && host.generation() === 1
+      && host.isGenerationCurrent(1)
+      && !host.isGenerationCurrent(0),
+  );
+  host.setGeneration(2);
+  ok(
+    'setGeneration 切换身份世代后自动重置已登记 store 并使旧世代失效',
+    host.generation() === 2
+      && host.isGenerationCurrent(2)
+      && !host.isGenerationCurrent(1)
+      && sidebarStore.getSnapshot().collapsed === false
+      && sidebarStore.getSnapshot().tab === 'overview'
+      && storeTicks === 2,
+  );
+  disposeStore();
+  unsubStore();
+  ok('store 取消订阅后 listenerCount 归零', sidebarStore.listenerCount() === 0);
+
+  // 5f. mountWithGate 联动 #1273 兼容前门：不匹配/不可核拒绝挂载、通过激活可释放、中途抛错原子回滚
+  const blockedHost = createShellHost(0);
+  let blockedRan = false;
+  const blockedRes = blockedHost.mountWithGate(
+    createCandidateShellActivationGate(expectedManifest, mismatchActual, matchingDigests),
+    (h) => {
+      blockedRan = true;
+      h.registerBuiltInRoutes();
+    },
+  );
+  ok(
+    'mountWithGate 在兼容自检 fail 时零执行回调、零注册路由',
+    blockedRes.activated === false
+      && blockedRes.report.status === 'fail'
+      && !blockedRan
+      && blockedHost.getRoutes().length === 0,
+  );
+
+  const unverifiedHost = createShellHost(0);
+  let unverifiedRan = false;
+  const unverifiedRes = unverifiedHost.mountWithGate(
+    createCandidateShellActivationGate(expectedManifest, { ...matchingActual, resolvedCordisVersion: null }, matchingDigests),
+    (h) => {
+      unverifiedRan = true;
+      h.registerBuiltInRoutes();
+    },
+  );
+  ok(
+    'mountWithGate 在兼容自检 unverified 时零执行回调、零注册路由',
+    unverifiedRes.activated === false
+      && unverifiedRes.report.status === 'unverified'
+      && !unverifiedRan
+      && unverifiedHost.getRoutes().length === 0,
+  );
+
+  const rollbackHost = createShellHost(0);
+  const rollbackGate = createCandidateShellActivationGate(expectedManifest, matchingActual, matchingDigests);
+  let rollbackThrew = false;
+  try {
+    rollbackHost.mountWithGate(rollbackGate, (h) => {
+      h.registerRoute({ id: 'wm.partial.route', path: '/partial', layout: 'shell', source: 'built-in' });
+      h.registerSlot('shell.nav', { id: 'partial-nav', payload: 'nav' });
+      h.registerStore('partial.store', createPresentationStore(1));
+      h.subscribe(() => {});
+      throw new Error('synthetic-mid-mount-boom');
+    });
+  } catch {
+    rollbackThrew = true;
+  }
+  ok(
+    'mountWithGate 中途抛错时按子作用域自动回滚已挂路由/插槽/store/监听且门控退回未激活态',
+    rollbackThrew
+      && !rollbackGate.activated()
+      && rollbackHost.getRoutes().length === 0
+      && rollbackHost.getSlots('shell.nav').length === 0
+      && rollbackHost.listenerCount() === 0,
+  );
+
+  const okHost = createShellHost(0);
+  const okGate = createCandidateShellActivationGate(expectedManifest, matchingActual, matchingDigests);
+  const okMount = okHost.mountWithGate(okGate, (h) => {
+    h.registerBuiltInRoutes();
+    h.registerSlot('shell.footer', { id: 'login-chip', order: 1, payload: 'chip' });
+  });
+  ok(
+    'mountWithGate 通过门控后完整挂入内置路由与插槽，释放后全部清零',
+    okMount.activated === true
+      && okGate.activated() === true
+      && okHost.getRoutes().length === 30
+      && okHost.getSlots('shell.footer').length === 1,
+  );
+  okMount.dispose();
+  okMount.dispose();
+  ok(
+    'mountWithGate.dispose 幂等释放门控、路由与插槽',
+    !okGate.activated()
+      && okHost.getRoutes().length === 0
+      && okHost.getSlots('shell.footer').length === 0,
+  );
+
+  // 5g. 确认 shell-registry.ts 可执行代码零持久化存储与零 React/DOM 依赖
+  const registryCode = readFileSync(resolve('web/src/cordis-shell/shell-registry.ts'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\n]*/g, '');
+  ok(
+    'shell-registry.ts 零 localStorage/sessionStorage/document/window 写入与零 React 依赖',
+    !/\blocalStorage\b|\bsessionStorage\b|\bdocument\.|\bwindow\.|from ['"]react['"]/.test(registryCode),
+  );
 }
 
 console.log(`\ncordis-shell-step1-unit: ${pass} 过 / ${fail} 败`);
