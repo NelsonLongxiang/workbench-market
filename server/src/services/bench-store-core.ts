@@ -1442,6 +1442,8 @@ export class BenchStoreCore {
         const checkedRows = checkRows(ds, rows, 'full', 500, Infinity);
         // #1247 评审必改 1：退回快照也是往表里放行，引用同样要过守卫——否则「先撤回签认、再删行、再退回」就绕过去了
         await this.checkRefs(ds, checkedRows);
+        // #1248 S1：退回快照也是往表里放行，谱系同样要过守卫——否则「先把原件删了、再退回快照」就绕过去了（同 #1247 评审 R1 第 1 条）
+        await this.checkLineage(ds, checkedRows);
         await this.insert(ds, checkedRows);
         restored += rows.length;
       }

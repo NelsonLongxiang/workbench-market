@@ -84,6 +84,26 @@ try {
   ok('16 updateCell 把原件改成副本但摘要与原件不符 → 409', e16?.code === 'conflict', e16)
   const e17 = await refused(async () => s.updateCell(await ctxOf(), { key: { doc_id: 'D3' }, column: 'kind', value: 'bogus' }, ctx()))
   ok('17 updateCell 把 kind 改成不认识的取值 → 拒绝', e17 !== null, e17)
+  // 18–20 退回快照这条路径也要过守卫（同 #1247 评审 R1 第 1 条）
+  // 造一个「快照里的内容本身就不合规」的局面：删行不过守卫，先删掉原件、留下一张指向它的副本，再留快照。
+  // 这样退回快照等于把一张悬空副本放回表里，放回时必须拦住。
+  const delOrigin = await s.deleteRows('docs', [{ doc_id: 'D1' }], ctx())
+  ok('18 删掉原件 D1（删行不核谱系，这是已知的读侧缺口）', Number(delOrigin?.deleted) === 1, delOrigin)
+  const snap = await s.snapshot('docs', ctx('含悬空副本的快照'))
+  const snapId = snap?.id ?? snap?.snapshot_id
+  ok('19 留快照成功（快照里 D7 指向已删的 D1）', Number.isSafeInteger(snapId), snap)
+  // 先把 D7 删掉，让「退回」成为唯一能把悬空副本放回来的路径
+  const delCopy = await s.deleteRows('docs', [{ doc_id: 'D7' }], ctx())
+  ok('19b 再删掉那张悬空副本', Number(delCopy?.deleted) === 1, delCopy)
+  const eR = await refused(() => s.restore(snapId, ctx()))
+  ok('20 退回快照要把悬空副本放回来 → 409（第五条写行路径）', eR?.code === 'conflict', eR)
+  const afterR = (await s.query({ dataset: 'docs', select: ['doc_id'] })).rows.map((x) => x.doc_id)
+  ok('20b 退回被拒后整笔回滚，那张副本没回来', !afterR.includes('D7'), afterR)
+  // 21/21b replace 整份替换也要过守卫（同 #1247 评审 R1 第 2 条：接了不等于有用例看守）
+  const eR1 = await refused(() => s.replace('docs', [{ doc_id: 'Z1', kind: 'copy', origin_id: 'NOPE', sha256: SHA }], ctx()))
+  ok('21 replace 整份替换里副本指向不存在的行 → 409（第四处入口没漏）', eR1?.code === 'conflict', eR1)
+  const wR2 = await s.replace('docs', [{ doc_id: 'Z2', kind: 'original', sha256: SHA }], ctx())
+  ok('21b replace 合规整份替换 → 放行', wR2?.op === 'replace', wR2)
 } finally {
   await closeBenchStores()
   rmSync(DATA, { recursive: true, force: true })
