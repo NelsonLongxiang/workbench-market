@@ -176,6 +176,13 @@ ok('保存失败的说法摆在表上方、带 role=status（读屏能听到）'
   ok('#1287 数据集说明：去首尾空白；空、只有空白、缺省、不是文本都不出', datasetDescriptionOf({ dataset_description: '  用途：对账\n维护方：甲  ' }) === '用途：对账\n维护方：甲'
     && datasetDescriptionOf({ dataset_description: '' }) === null && datasetDescriptionOf({ dataset_description: '  \n ' }) === null
     && datasetDescriptionOf({}) === null && datasetDescriptionOf({ dataset_description: 3 }) === null && datasetDescriptionOf(null) === null && datasetDescriptionOf([]) === null);
+  ok('#1356 跟进：只有零宽字符、NBSP、全角空格或它们混在一起都不出；有可见内容时原样给（内部零宽不删）',
+    datasetDescriptionOf({ dataset_description: '\u200B' }) === null && datasetDescriptionOf({ dataset_description: '\u200C\u200D' }) === null
+    && datasetDescriptionOf({ dataset_description: '\u2060' }) === null && datasetDescriptionOf({ dataset_description: '\uFEFF' }) === null
+    && datasetDescriptionOf({ dataset_description: '\u00A0\u00A0' }) === null && datasetDescriptionOf({ dataset_description: '\u3000\u3000' }) === null
+    && datasetDescriptionOf({ dataset_description: ' \u200B\u00A0\u3000\n\u2060 ' }) === null
+    && datasetDescriptionOf({ dataset_description: '0' }) === '0' && datasetDescriptionOf({ dataset_description: '用途\u200B：对账' }) === '用途\u200B：对账'
+    && datasetDescriptionOf({ dataset_description: '\u200B用途' }) === '\u200B用途');
   ok('#1287 抽屉在数据集名称旁按 datasetDescriptionOf 出说明图标，悬停全文保留换行',
     /\{detail\.dataset_title\}\{datasetDescriptionOf\(detail\) && <Tooltip title=\{<span className="wm-ds-desc-full">\{datasetDescriptionOf\(detail\)\}<\/span>\}>/.test(nativeSrc)
     && /data-testid="bench-row-dataset-desc"/.test(nativeSrc) && /aria-label="数据集说明"/.test(nativeSrc) && /tabIndex=\{0\}/.test(nativeSrc));
