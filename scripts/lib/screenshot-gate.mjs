@@ -5,7 +5,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { comparePixels, decodePng, encodePng } from './png-pixels.mjs';
 
-/** 10 页。{card} 在运行时换成合成卡片的编号。lifecycle 在合成实例上没装全景扩展，截到的是不可用态；最后一页是兜底 404。
+/** 11 页。{card} 在运行时换成合成卡片的编号。lifecycle 在合成实例上没装全景扩展，截到的是不可用态；最后一页是兜底 404。
+ *  #1108 F-JSON：种子存了一份两张视图（board、detail）的数据视图描述，`/use/{card}/detail` 按 viewKey 截第二张，走 json-render 渲染链。
+ *  `person: true` 的页带种子用的业务会话打开：视图台入口按业务身份判权，只带管理口令会被 403 退回嵌页面（截到的是「暂不内嵌」提示，
+ *  不是数据视图——U2 时 use-entry 就是这样）。`expect` 是截图前必须出现的选择器，没出现就当没画完、门失败，不截错画面。
  *  #1108 U2（视觉与数据基线补全）在片 D 的 9 页上补了无侧栏入口页 `/use/{card}`（frameless-use 布局的入口，渲染该卡片的数据视图），
  *  并给合成实例种了管理层身份、一条台库与一份数据集行，让 market / work-items / use-entry 这三页有真实数据可截（见 screenshot-gate-browser.mjs 的 seedData）。 */
 export const PAGES = Object.freeze([
@@ -17,7 +20,8 @@ export const PAGES = Object.freeze([
   { id: 'lifecycle', url: '/lifecycle', layout: 'shell' },
   { id: 'settings', url: '/settings', layout: 'shell' },
   { id: 'use-reports', url: '/use/{card}/reports', layout: 'frameless-use' },
-  { id: 'use-entry', url: '/use/{card}', layout: 'frameless-use' },
+  { id: 'use-entry', url: '/use/{card}', layout: 'frameless-use', person: true, expect: '[data-testid=bench-page]' },
+  { id: 'use-view', url: '/use/{card}/detail', layout: 'frameless-use', person: true, expect: '[data-testid=bench-page]' },
   { id: 'not-found', url: '/synthetic-unknown-page', layout: 'shell' },
 ].map((p) => Object.freeze(p)));
 
