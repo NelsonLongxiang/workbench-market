@@ -191,6 +191,24 @@ export function searchEmptyText(query: string, tab: MarketTab): string {
 /** 没有说明的卡片在说明区写这一句（卡片等高、同一排底部对齐） */
 export const NO_DESCRIPTION = '待补说明';
 
+/** #1287：建台的「用途」要写点内容——至少一个文字或数字；只有空白、标点、符号、表情都不算。 */
+export const PURPOSE_REQUIRED = '请写用途：给谁、解决什么问题（建台必填）';
+export function purposeProblem(value: unknown): string | null {
+  return typeof value === 'string' && /[\p{L}\p{N}]/u.test(value) ? null : PURPOSE_REQUIRED;
+}
+
+/** 用途字段的表单规则：新建（含复制）必填；编辑沿用原值，不强制回填。 */
+export function purposeRules(editing: boolean) {
+  if (editing) return [];
+  return [{
+    required: true,
+    validator: (_rule: unknown, value: unknown) => {
+      const problem = purposeProblem(value);
+      return problem ? Promise.reject(new Error(problem)) : Promise.resolve();
+    },
+  }];
+}
+
 /** 缺台说明时的标黄提示（属主 2026-12-06 裁定：新建仍放行、列表与详情标黄不阻断；新建必填随 #1287）。 */
 export const MISSING_DESCRIPTION_HINT = '这台还没写台说明：用途 · 数据来源 · 谁维护 · 更新方式';
 

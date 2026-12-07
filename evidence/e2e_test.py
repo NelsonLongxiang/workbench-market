@@ -244,7 +244,13 @@ with sync_playwright() as p:
             modal.get_by_label('标签').click()
             page.keyboard.type('e2e')
             page.keyboard.press('Enter')
-            modal.locator('.ant-form-item').filter(has_text='描述').locator('textarea').fill('**E2E** 自动化测试条目')
+            # 2d. 用途只填标点 → 拦住，弹窗还在
+            purpose = modal.locator('.ant-form-item').filter(has_text='用途（说明）').locator('textarea')
+            purpose.fill('...')
+            submit_modal(modal)
+            page.wait_for_timeout(500)
+            assert modal.is_visible() and '请写用途' in modal.inner_text(), '只填标点的用途没被拦'
+            purpose.fill('**E2E** 自动化测试条目')
             submit_modal(modal)
             page.wait_for_timeout(1200)
             expect(page.locator('.ant-table-row').filter(has_text='E2E 测试工作台')).to_be_visible()
