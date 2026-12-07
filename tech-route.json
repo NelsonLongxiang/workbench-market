@@ -674,7 +674,8 @@
   },
   "tests": {
     "work-item-verify-spec-test.mjs": "#941 分片 2b（判据绑定的候选/确认两个写入口）：隔离集成测试，临时 SQLite + 真实 server + 假身份，不连业务库、不调用任何 CLI（放了哨兵，被动到即失败）；先在本地与评审跑，CI 归属按登记留待分片 3 统一接入",
-    "ygl-verify-contract-lock-test.mjs": "#941 分片 0（锁 ygl verify 契约，设计 §七.1 / §七.6）：在临时 YGL_HOME 跑真实 ygl-trees CLI 的 submit→prepare(draft/freeze)→trace→run/report→archive verify 链路与 overall 折叠顺序；依赖本机或镜像内的 ygl-trees CLI，先在本地与评审跑，CI 接入待分片 3 钉定镜像步骤"
+    "ygl-verify-contract-lock-test.mjs": "#941 分片 0（锁 ygl verify 契约，设计 §七.1 / §七.6）：在临时 YGL_HOME 跑真实 ygl-trees CLI 的 submit→prepare(draft/freeze)→trace→run/report→archive verify 链路与 overall 折叠顺序；依赖本机或镜像内的 ygl-trees CLI，先在本地与评审跑，CI 接入待分片 3 钉定镜像步骤",
+    "bench-dataset-ref-guard-test.mjs": "#1247 S1（写前引用守卫）：临时 SQLite、不起服务、不连业务库；建 specs/quotes 两份数据集，逐条核「引用不存在/未签认/缺发送许可 → 409、合规 → 写入、同批一行不合规整批不写、按主键改单格、未声明 ref 的旧数据集零变化」。先在本地与评审跑，CI 归属随 #1247 下一片统一接入"
   },
   "waivers": []
 }
