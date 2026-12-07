@@ -157,7 +157,7 @@ try {
   db.prepare("INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, seat_id, name, role, online, queued, last_active_at, first_seen_at) VALUES (?, ?, ?, ?, 'fixture/11223344', 'seat-a', '合成席位', 'member', 1, 0, '', ?)")
     .run(peerRoot, fp, fp.slice(7, 15), team, now);
   // beta：系统管理员但不是属主
-  const grant = Number(db.prepare("INSERT INTO grants (principal_id, role, scope, expires_at, reason, created_by, created_at, updated_at) VALUES ('user:beta', 'admin', '*', NULL, '合成', 'cli', ?, ?)").run(Date.now(), Date.now()).lastInsertRowid);
+  const grant = db.prepare("INSERT INTO grants (principal_id, role, scope, expires_at, reason, created_by, created_at, updated_at) VALUES ('user:beta', 'admin', '*', NULL, '合成', 'cli', ?, ?) RETURNING id").get(Date.now(), Date.now()).id;
   db.prepare("UPDATE grants SET status = 'pending' WHERE id = ?").run(grant);
   db.prepare("UPDATE grants SET status = 'active', approved_by = 'cli' WHERE id = ?").run(grant);
 

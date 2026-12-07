@@ -291,6 +291,8 @@ GET              /api/health/ready              就绪：含 `redis` 只读 PING
 | 团队名册 `GET /api/a2a/teams` | `server/src/routes/a2a-roster.ts` |
 | 团队席位会话 `/api/teams/seat-session` | GET 带 `host, team, seat, seat_id` 和可选的 `before, limit, chars`，返回 `entries, total, from, to, stale`。向前翻页用 `before=from`。POST 带同样的席位键、每次操作的 `request_id` 和 `action` 取 `steer`、`queue` 或 `stop`，前两项另传 `text`。本人或团队负责人凭同源登录会话调用。 |
 | 对端会话配对 `POST /api/teams/seat-session/pair` | 市场属主传 `{action:"start", peer_id}` 取得短码和配对句柄。节点属主确认短码后，市场属主传 `{action:"poll", handle}`，市场领取并保存限定范围的委托。需要服务端凭据库已解锁。 |
+| 市场页确认节点决策卡 `POST /api/a2a/decision-cards/decide` | 只认市场属主本人的同源登录（管理口令、系统管理员、个人令牌、本机命令行都不行）。请求体 `{key_fingerprint, team, card_id, rev, option, note?}`，前四项取自「关注」条目的 `detail.confirm`（节点配了决卡委托、看的人是属主才有）。市场现读节点上的卡，版本和内容对得上才发「选这一项」；定没定以节点推回来的为准。没收到节点结果回 502 `node_decision_unconfirmed`，到节点上核对，不要直接重试。 |
+| 决卡委托配对 `POST /api/a2a/decision-cards/pair` | 用法同上面的会话配对（`start` 带 `peer_id`，节点属主确认短码后 `poll` 带 `handle`）。另一份委托，动作范围只有 `team.read`、`decision.decide`，和席位会话那份互不影响。没配的节点照旧到节点上拍板。 |
 
 名片上声明的能力（`canvasMemberProvenance`、`progressReceipts`、`teamRoster`、`directedSeats`）各有一个开关，见上方环境变量。
 要让 superagent 团队接市场派的工，节点侧怎么配（把市场加成团队画布的远端成员等）以上游的
@@ -542,6 +544,8 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   department.ts（部门：Cordis 服务 `departments`·部门清单、负责人、成员归属、职能代号·部门标识即授予范围 dept:<标识>·还有没结束的部门授予时不能删）
   team.ts（团队与分配：Cordis 服务 `teams`·团队登记（认领、挂部门）、负责人（另外指定的加所挂部门的负责人）、成员分配（起止时间、同一席位只有一条生效、按时间点查那时归谁）·键和节点名册一致·认领、负责人、分配记下节点的根地址和完整指纹（peer_root、key_fingerprint），用时和名册、对端登记核对，对不上的不算数（状态 node-changed，「等你拍板」的团队归属给管理层列出来）·状态读的时候推·每步留痕 team_events）
   seat-sessions.ts（团队席位会话：对端限有效节点和当前完整指纹，属主配对后将限范围委托交给服务端凭据库。登录人按分配和负责人关系核权，通过 sdk/user 翻页、插话、排队和停止，日志只留人、目标、动作及状态）
+  node-delegate.ts（市场向节点配对、取用限定范围属主委托的公用部分：钉住对端、名片复核、配对、凭据库条目、带代办人的节点客户端；每种用途一份范围和一条凭据）
+  node-decisions.ts（市场页确认节点决策卡：只认市场属主，发给节点前重判；市场的卡和节点现卡逐项对得上才发，只发选一个选项；同一张卡并发只放一个，没收到结果不重发）
   team-binding-sql.ts（团队归属绑节点的核对条件 boundSql：只有 SQL 文本、不引任何服务，team.ts 和 bench-registry.ts 共用）
   relation-proposal.ts（关系的提议：Cordis 服务 `relationProposals`·部门负责人、团队负责人只有属主能确认，团队认领到部门要管理层或接收部门的负责人确认·提议期间关系不存在、不带来权限·确认接口和页面的 can_approve 共用 confirmRefusal）
   dept-lead-grant.ts（部门负责人的字段和授予一起落：属主确认、属主直接指定时同一事务里写负责人字段、发这个部门范围的 dept-lead 授予并记进 dept_lead_grants；换人、移除只收回记着的那条；字段单独不带来权力，只有字段的是「待属主放行」，启动时补记一条负责人提议给属主）
@@ -617,11 +621,13 @@ server/src/routes/    按域分的路由模块，各带一个注册函数（一�
   relations.ts（关系的提议 /api/relations/proposals：列表（每条带 can_approve）、确认、驳回；确认人大多不是管理员，写请求总门放行这两条，路由内认人）
   seat-token.ts（席位换令牌 POST /api/a2a/seat-token：节点宿主用节点私钥签，换一张 1 小时的 MCP 令牌，只放宿主内存、代成员调用；拒的一律同一个 401，按来源和按席位限频；不往外发请求，不认 X-Team-Seat）
   a2a-roster.ts（团队名册的读 GET /api/a2a/teams：登录即可读，只有席位信息（团队、席位名、角色、在岗、在办和排队数来自节点名册，旧节点的在办数显示「未上报」），不含事项内容；名册只当信息，判定一律不看它）
+  node-decisions.ts（市场页确认节点决策卡 POST /api/a2a/decision-cards/decide 与决卡委托配对 …/pair：认人、核同源在这里，判属主和对卡在服务里）
   work-items.ts（「安排一件事」POST /api/work-items：会话登录的启用的人直接建一件事项，建立人是本人，可带 cockpit_id 记下是从哪个驾驶舱安排的（只在安排那一刻记，之后不改，只是标签不给权限；列表 ?cockpit=<id> 在视角里收窄，不存在的驾驶舱回空列表），派给绑在任务中心上的团队（GET /api/work-items/teams 列出），缺省先过目，幂等键按人，限流和员工直派开关在设置里（arrange_rate_per_minute、arrange_rate_per_day、staff_direct_dispatch），规则在 task-center.ts 的 arrangeTask。事项列表 /api/work-items：按 state、object、phase 筛，按更新时间倒序游标翻页，带可见范围里按状态的计数和每件的最后一条进展；可见范围和详情同一个判断，看不到的不出现也不计数。各视角 views.<视角> 带 available、count，可用的视角另带 decide：这个视角里轮到看的人、能当场办的件数（work-item-access.ts 的 decidesNow，和「关注」里事项来源的 mine、答法同一处判，侧栏角标数的就是这些）。事项的读 /api/work-items/:id：事项和它的日志，事项页的时间线照着渲染；管理员看全部、登录的人只看自己建立的。建立人验收、退回 POST /api/work-items/:id/decision：不经管理门（写请求总门只对这一条子路径放行），经身份服务认人、主体须是启用的人、同源，事项服务判是不是建立人和能不能由建立人答，只收验收、退回，只对等验收的事项；建立人只认事项上的建立人主体，空着的只有管理员能看、能处理。放行 POST /api/work-items/:id/release：同样不经管理门（写请求总门只对这一条子路径放行），由事项交给的团队的负责人放，团队没有负责人时管理层代办（事件日志、事项日志记 acting_for = team-lead），建立人勾了先过目的由建立人本人放；放过的再来一次回 duplicate，不再放；「关注」里过目条目的 answer_via 指向它。管理员的 POST /api/workbench-events/:id/release 不变）
   work-item-attachments.ts（「安排一件事」的附件：PUT /api/work-items/attachments/:name 登录的人传原始字节（X-Content-SHA256 核对、100MB 上限）；GET /api/work-items/:id/attachments/:aid 看得到这件事项的人才拿得到；GET /api/workbench-events/:id/attachments/:aid 接单节点凭回执令牌取件；读不到的一律 404）
   workbenches.ts（工作台 /api/workbenches、/api/check-all）
   workbench-vars.ts（工作台变量与常量的五条路由 /api/workbenches/:id/vars：列表、读、留痕、写、删；查台和判权的外壳、读写规则留在 server/src/workbench-vars.ts，经参数传进来）
 web/src/        pages/（Home/Market/Sops/Types/Settings/UseEntry/UseWorkbench/BenchPage/BenchReports/BenchMcp/BenchMcpRequests/BenchDatasets/Cockpit/McpGateways/Skills/SopSpace/SopRunDetail/Vault/Attention/WorkItem/WorkItems/NotYet，子目录 market/access/knowledge/team/dev） bench-mcp-view.ts（台的 MCP 授权页 /bench-mcp/<台> 和 MCP 网关页「台上的申请」的状态、读写、授予从哪来、驳回检查、错误说法，纯函数） dataset-lifecycle-view.ts（数据集退役与恢复页 /bench-datasets/<台> 的应答整形、阻断说法、复述确认、凭据剩余、错误说法，纯函数） report-page-view.ts（报告详情的地址、并排选择、回应链与显示，纯函数） report-review-view.ts（报告审阅状态应答、列名检查、统计与筛选，纯函数） components/ReportReviewList.tsx（报告清单按状态或事物分组、共享状态看板、移动与列设置） work-items-view.ts（事项列表的分组、计数、行说明，纯函数） home-view.ts（全景首页的行、格子、总结句，纯函数） work-item-view.ts（事项详情页的提示、进展、结果解析，纯函数） NotYet.tsx（还没有数据来源的入口：说清要显示什么、在等哪项接口） components/（Shell.tsx 外壳：侧栏与主区卡片；WmPage.tsx 页面骨架：顶栏与内容区） admin-token.ts（统一口令注入）
+                components/HostDecisionConfirm.tsx（团队决策卡在「等你拍板」卡片上的市场确认入口：选一项、可补一句、再确认一次）
 deploy/         Dockerfile.market（多阶段·非 root·HEALTHCHECK） docker-compose.yml（回环默认·LayerFS 必需·layerfs-p0 测试替身走 profile） docker-compose.control.yml（可选管理端口·回环） layerfs-svc.mjs
 docs/           layerfs-service-contract-v0/v1.md（LayerFS 服务契约） data-views.md（数据视图：模块化渲染组件、每台一份数据、经 MCP 更新；设计稿起步，各步进度见文内第十、十三节）
 data/           SQLite 数据文件（git 忽略）
