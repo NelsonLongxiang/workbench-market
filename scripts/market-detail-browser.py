@@ -1,6 +1,7 @@
 """单个台的详情（/market/wb/:id）浏览器回归；由 scripts/sider-menu-browser.mjs 起合成实例后调用，参数为配置 JSON 路径。
 合成实例里登记了两个工作台（读实例真的）；读不到、停用这几种用 page.route 截下的合成应答。
-  · 头部：名字、类别、在线状态；说明（未填时写「待补说明」）；「打开」去 /use/<id>；
+  · 头部：名字、类别、在线状态；「打开」去 /use/<id>；说明：写了显示原文，没写弹 warning Alert 并点名四件事（#1288；
+    没写的那一支另建两个台（说明是空串、说明是占位文案）真走一遍，用完解除注册并读回核对——挑出来走的那个台到这一步已经被前面的脚本写上了说明）；
   · 不是管理员：没有「管理」那一栏，写一句由管理员来；
   · 不在了（404、台号不对）/ 没权限（403）/ 读不到（500，能再试一次）各说各的；停用的台对不是管理员的人只说已停用、没有「打开」；
   · 管理员：立即检测发 POST /check；编辑回到管理页那一行（?q=台名，表里只剩这一行）；停用先确认，「再想想」不发请求，确认才发 PUT {enabled:false}。
@@ -80,6 +81,50 @@ with sync_playwright() as p:
     check('不是管理员：没有「管理」那一栏，写一句由管理员来', pg.locator('[data-testid=wbd-admin]').count() == 0 and pg.locator('[data-testid=wbd-readonly]').count() == 1)
     pg.locator('[data-testid=wbd-open]').click(); pg.wait_for_url(re.compile(rf'/use/{W["id"]}$'))
     check('「打开」去 /use/<id>', pg.url.endswith(f'/use/{W["id"]}'))
+    # #1289 跟进（评审必改）：上面挑的台走到这里已经被前面的脚本写上了说明，缺说明那一支在 CI 里一次都没真跑过——
+    # 当时把 WorkbenchDetail.tsx 的接线改回「看 description 原文」，没有任何在跑的断言会红。
+    # 所以另建两个「没写说明」的台（说明是空串；说明是占位文案「待补说明」——needsDescription 把它也算缺说明），真走一遍这一支。
+    # 四类落空都判失败，不悄悄跳过：建不成；从清单里取不到样本或说明不符；页面上不是 warning Alert；用完没解除注册（从清单读回核对）。
+    def adm(method, path, body=None):
+        q = urllib.request.Request(M + path, method=method, headers={'content-type': 'application/json', 'x-admin-token': TOK},
+                                   data=None if body is None else json.dumps(body).encode())
+        with urllib.request.urlopen(q) as r: return json.load(r)
+    def wb_list():
+        with urllib.request.urlopen(urllib.request.Request(M + '/api/workbenches')) as r: return json.load(r)
+    SAMPLES = (('空串', ''), ('占位文案', '待补说明'))
+    md = {}
+    try:
+        for tag, desc in SAMPLES:
+            try:
+                md[tag] = adm('POST', '/api/workbenches', {'name': '缺说明详情合成台-' + tag, 'url': M + '/api/health?md=' + str(len(md) + 1),
+                                                           'type': 'web', 'category': '合成', 'description': desc})
+            except Exception as e:
+                check('另建一个没写说明的台（' + tag + '）', False, str(e)[:200])
+        for tag, desc in SAMPLES:
+            if tag not in md: continue
+            # 样本从页面读的那份清单里取（同详情页用的接口），不看建的时候回的那一行；说明要恰好是这一种
+            md_row = next((w for w in wb_list() if w['id'] == md[tag]['id']), {})
+            check('没写说明的台（' + tag + '）：另建的台说明恰好是' + ('空串' if desc == '' else '占位文案「待补说明」') + '（取不到或不符都算失败）',
+                  md_row.get('id') == md[tag]['id'] and str(md_row.get('description') or '') == desc, md_row.get('description'))
+            pg.goto(M + f'/market/wb/{md[tag]["id"]}'); pg.wait_for_selector('[data-testid=wbd-main]')
+            md_desc = pg.locator('[data-testid=wbd-desc]').inner_text().strip()
+            check('没写说明的台（' + tag + '）：说明处弹 warning Alert（不是一段灰字），点名四件事',
+                  pg.locator('[data-testid=wbd-desc].ant-alert-warning').count() == 1
+                  and pg.locator('.wm-wbd-desc[data-testid=wbd-desc]').count() == 0
+                  and all(k in md_desc for k in ('待补说明', '用途', '数据来源', '谁维护', '更新方式')), md_desc)
+            check('没写说明的台（' + tag + '）：头部照常有在线状态，「打开」还在',
+                  pg.locator('[data-testid=wbd-status]').count() == 1 and pg.locator('[data-testid=wbd-open]').count() == 1)
+    finally:
+        for tag in md:
+            try: adm('DELETE', f'/api/workbenches/{md[tag]["id"]}')
+            except Exception as e: check('没写说明的台（' + tag + '）：解除注册的请求没成功', False, str(e)[:200])
+        if md:
+            ids = [md[t]['id'] for t in md]
+            try:
+                left = [str(w['id']) for w in wb_list() if w['id'] in ids]
+                check('另建的台用完都解除了注册（从清单读回核对）', not left, ','.join(left))
+            except Exception as e:
+                check('另建的台用完都解除了注册（从清单读回核对）', False, str(e)[:200])
 
     # 这个台的数据视图（#674）：数据视图的台清单里有 workbench_id 正好是这个台号的，就列它的视图名；别的情况整块不出现
     BV = re.compile(r'/api/bench-views$'); DOC = re.compile(r'/api/bench-views/syn-bench/view$')
