@@ -8,7 +8,7 @@
  *   node scripts/ci-suite-test.mjs
  */
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectSuite, suiteOf, suitesRunIn } from './ci-suite.mjs';
@@ -102,6 +102,28 @@ const bad = run(['Bad_Name']);
 ok('套件名写法不对给用法并失败', bad.status === 2 && /用法/.test(bad.stderr), bad.status);
 const list = run(['identity', '--list']);
 ok('--list 只列出不跑', list.status === 0 && list.stdout.includes(`收集到 ${collected.length} 个脚本`) && !list.stdout.includes('==='), list.status);
+
+// 失败即停：在临时目录里放一份原样的 ci-suite.mjs 和三份夹具（按文件名先后：通过、process.exit(1)、其后一个），
+// 用临时套件名跑，不碰真实 scripts/ 下的套件。断言整套退出非 0、日志点名失败脚本、其后的脚本没跑。
+{
+  const FIX = join(ROOT, 'tmp', `ci-suite-test-${process.pid}`);
+  const AFTER_MARK = join(FIX, 'after-ran');
+  const tag = '// ci-suite: zz-fail-fast-probe\n';
+  try {
+    mkdirSync(join(FIX, 'scripts'), { recursive: true });
+    copyFileSync(join(ROOT, 'scripts/ci-suite.mjs'), join(FIX, 'scripts/ci-suite.mjs'));
+    writeFileSync(join(FIX, 'scripts/a-pass.mjs'), tag + "console.log('probe-a-ran');\n");
+    writeFileSync(join(FIX, 'scripts/b-fail.mjs'), tag + 'process.exit(1);\n');
+    writeFileSync(join(FIX, 'scripts/c-after.mjs'), tag + `import { writeFileSync } from 'node:fs';\nwriteFileSync(${J(AFTER_MARK)}, 'x');\n`);
+    const ff = spawnSync(process.execPath, ['scripts/ci-suite.mjs', 'zz-fail-fast-probe'], { cwd: FIX, encoding: 'utf8' });
+    ok('失败即停：某脚本 process.exit(1) 时整套退出非 0', typeof ff.status === 'number' && ff.status !== 0, J({ status: ff.status, signal: ff.signal }));
+    ok('失败即停：日志点名失败的脚本', /在 scripts\/b-fail\.mjs 失败/.test(ff.stderr), ff.stderr.slice(-300));
+    ok('失败即停：失败前的脚本照常跑过', ff.stdout.includes('probe-a-ran'), ff.stdout.slice(-300));
+    ok('失败即停：失败之后的脚本不再跑', !existsSync(AFTER_MARK) && !ff.stdout.includes('=== scripts/c-after.mjs'), ff.stdout.slice(-300));
+  } finally {
+    rmSync(FIX, { recursive: true, force: true });
+  }
+}
 
 function J(v) { return JSON.stringify(v); }
 function readCi() { return readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8'); }
