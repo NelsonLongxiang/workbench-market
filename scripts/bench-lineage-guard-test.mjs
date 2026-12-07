@@ -228,6 +228,13 @@ try {
   ok('P18b 退回这份不合规快照 → 409（restore 自己的守卫）', eP18?.code === 'conflict', eP18)
   const leg2Rows = (await s.query({ dataset: 'leg2', select: ['id'], limit: 50 })).rows.length
   ok('P18c 退回被拒后整笔回滚', leg2Rows >= 1, leg2Rows)
+  // P19 原件指向自己（评审 workbench-local 非阻断 1：去掉「不能指向自己」那一句时，套件原先仍全绿——守卫白接）
+  // 派生件、副本指向自己会被「只能指向原件」顺带拦住；只有原件写了等于自己主键的 origin 才专门靠那一句
+  const eP19 = await refused(() => s.append('docs', [{ doc_id: 'Z9', kind: 'original', origin_id: 'Z9', sha256: SHA }], ctx()))
+  ok('P19 原件的 origin 指向自己 → 409（只有「不能指向自己」那一句能拦）', eP19?.code === 'conflict', eP19)
+  ok('P19b 这条 details 里点名「不能指向自己」', Array.isArray(eP19?.details) && eP19.details.some((x) => /不能指向自己/.test(x)), eP19?.details)
+  const z9There = (await s.query({ dataset: 'docs', select: ['doc_id'] })).rows.some((r) => r.doc_id === 'Z9')
+  ok('P19c 被拒后 Z9 没落库', z9There === false, z9There)
   // 21/21b replace 整份替换也要过守卫（同 #1247 评审 R1 第 2 条：接了不等于有用例看守）
   const eR1 = await refused(() => s.replace('docs', [{ doc_id: 'Z1', kind: 'copy', origin_id: 'NOPE', sha256: SHA }], ctx()))
   ok('21 replace 整份替换里副本指向不存在的行 → 409（第四处入口没漏）', eR1?.code === 'conflict', eR1)
