@@ -5,6 +5,7 @@ import { api } from '../api';
 import { apiFetch } from '../admin-token';
 import type { Workbench, WorkbenchType } from '../types';
 import { loginShown } from '../portal-logins';
+import { purposeRules } from '../market-view';
 
 interface CookieSetInfo {
   id: number; label: string; cookie_count: number; active: number;
@@ -264,7 +265,7 @@ export default function WorkbenchForm({
         name="description"
         label="用途（说明）"
         placeholder="写用途：给谁、解决什么问题；数据来源；谁维护、多久更新一次（建台必填，支持 Markdown）"
-        rules={initial ? [] : [{ required: true, whitespace: true, message: '请写用途：给谁、解决什么问题（建台必填）' }]}
+        rules={purposeRules(Boolean(initial))}
       />
     </ModalForm>
   );

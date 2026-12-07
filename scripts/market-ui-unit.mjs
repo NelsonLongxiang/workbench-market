@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** 工作台市场页的纯函数单测（web/src/market-view.ts）：三个来源合成卡片、分类计数、读不到和空着时怎么说。数据都是合成的。 */
 import { readFileSync } from 'node:fs'
-import { cockpitDirectory, directoryCards, isTestOrDemo, needsDescription, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillHref, skillOf, skillProblem, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, cardTags, connectorCards, detailProblem, filterCards, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
+import { PURPOSE_REQUIRED, purposeProblem, purposeRules, cockpitDirectory, directoryCards, isTestOrDemo, needsDescription, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillHref, skillOf, skillProblem, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, cardTags, connectorCards, detailProblem, filterCards, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -125,9 +125,17 @@ ok('版本：新的在前；改了什么、是不是不兼容、现在用的、�
 ok('谁审的：写的是名字就写；像内部标识（user:… 这类）不写', VS[1].reviewer === '合成审阅人' && VS[0].reviewer === '' && reviewerLabel('cli:local') === '' && reviewerLabel('') === '');
 ok('大小：KB / MB 一位小数；0 不写', sizeLabel(2048) === '2.0 KB' && sizeLabel(3 * 1024 * 1024) === '3.0 MB' && sizeLabel(0) === '' && sizeLabel(10) === '0.1 KB');
 ok('技能页读不到：404 没有这个技能、401、403、别的读不到；不露代号', skillProblem(404).text.includes('没有这个技能') && skillProblem(401).kind === 'login' && skillProblem(403).kind === 'denied' && skillProblem(500).kind === 'error' && skillProblem(200) === null);
+// #1287：建台必填用途
+ok('用途：空串、纯空格、仅制表换行、只有标点、只有符号或表情、没填都不算', ['', '   ', '\t\n\t', '...', '。，、！？', '--- *** ___', '🧪🚀', undefined, null, 3].every((v) => purposeProblem(v) === PURPOSE_REQUIRED));
+ok('用途：有一个文字或数字就算（中文、英文、数字、带 Markdown 记号的）', ['给财务看月度成本', 'a', '2026', '**对账**', '— 给运营 —'].every((v) => purposeProblem(v) === null));
+{
+  const [rule, ...more] = purposeRules(false);
+  const verdict = (v) => rule.validator({}, v).then(() => '过', (e) => e.message);
+  ok('用途规则：新建带必填标记，校验器按上面的判断放行或报同一句话', more.length === 0 && rule.required === true && (await verdict('...')) === PURPOSE_REQUIRED && (await verdict(undefined)) === PURPOSE_REQUIRED && (await verdict('给财务看月度成本')) === '过');
+  ok('用途规则：编辑不强制回填', purposeRules(true).length === 0);
+}
+// 接线：表单上的用途字段挂的是这套规则（页面上的实际拦截由 evidence/e2e_test.py 验）
+ok('建台表单：用途字段挂了 purposeRules，编辑时按有没有原记录区分', /<ProFormTextArea\s+name="description"[^>]*?rules=\{purposeRules\(Boolean\(initial\)\)\}/.test(readFileSync(new URL('../web/src/components/WorkbenchForm.tsx', import.meta.url), 'utf8')));
+
 console.log(`\nmarket-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
-
-// #1287：建台表单新建必填用途（空串/纯空格都拦），编辑不强制回填（沿用原值）
-const formSrc = readFileSync(new URL('../web/src/components/WorkbenchForm.tsx', import.meta.url), 'utf8')
-ok('建台表单：新建时用途必填、空白也拦，编辑不强制', /<ProFormTextArea[\s\S]*?name="description"[\s\S]*?rules=\{initial \? \[\] : \[\{ required: true, whitespace: true, message: '[^']*' \}\]\}/.test(formSrc))
