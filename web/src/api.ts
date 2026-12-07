@@ -635,6 +635,13 @@ export async function datasetLifecyclePost(bench: string, name: string, action: 
     return { status: r.status, body: await r.json().catch(() => null) };
   } catch { return { status: 0, body: null }; }
 }
+/** #1287 只改数据集说明；base 是页面看到的定义版本，对不上服务端回 409。断网当状态码 0 */
+export async function putDatasetDescription(bench: string, name: string, body: { description: string; base: number }): Promise<{ status: number; body: unknown }> {
+  try {
+    const r = await fetch(`/api/bench-views/${encodeURIComponent(bench)}/datasets/${encodeURIComponent(name)}/description`, { method: 'PUT', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  } catch { return { status: 0, body: null }; }
+}
 export const getBenchEntry = (ref: string | number, includeDatasetLifecycle = false) => benchViewsGet(`/api/bench-views/${encodeURIComponent(String(ref))}/entry${includeDatasetLifecycle ? '?include=dataset_lifecycle' : ''}`) as Promise<{ status: number; body: BenchEntry | { error?: string } | null }>;
 /** 视图台页面上交表单：路径写卡片 id。返回状态码和应答体（出错时带 error、message），让表单说原因；断网当状态码 0 */
 export async function submitBenchForm(ref: string | number, req: { view: string; block: number; version: number; values: Record<string, unknown> }): Promise<{ status: number; body: unknown }> {

@@ -3,7 +3,7 @@
 import { crossOriginError } from './admin-token.ts';
 
 export type LifecycleAction = 'retire' | 'restore';
-export type ActiveDataset = { name: string; title: string; columns: number; description: string };
+export type ActiveDataset = { name: string; title: string; columns: number; description: string; version: number };
 export type RetiredDataset = { name: string; title: string; row_count: number; data_bytes: number; revision: number };
 export type Blocker = { kind: string; reason?: string; view?: string; block?: number; dimension?: string };
 export type Precheck = { dataset: string; title: string; rows: number; bytes: number; state: string; blockers: Blocker[]; ticket: string | null; ticket_ref: string | null; expires_at: number | null };
@@ -35,7 +35,7 @@ export function asActive(body: unknown): ActiveDataset[] | null {
   for (const d of list) {
     const o = obj(d);
     if (!o || !str(o.name)) return null;
-    out.push({ name: str(o.name), title: str(o.title), columns: Array.isArray(o.columns) ? o.columns.length : 0, description: str(o.description).trim() });
+    out.push({ name: str(o.name), title: str(o.title), columns: Array.isArray(o.columns) ? o.columns.length : 0, description: str(o.description).trim(), version: num(o.version) ?? 0 });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -44,6 +44,27 @@ export function asActive(body: unknown): ActiveDataset[] | null {
 export function descriptionFirstLine(text: string): string {
   const [first = '', ...rest] = text.trim().split(/\r?\n/);
   return rest.some((line) => line.trim()) ? `${first.trim()}…` : first.trim();
+}
+
+/** #1287「编辑说明」：服务端说能改才出按钮（GET /retired-datasets 的 can.describe，只认 true） */
+export const mayDescribe = (body: unknown): boolean => obj(obj(body)?.can)?.describe === true;
+export const DESCRIPTION_MAX = 1000;
+export const DESCRIPTION_HINTS = ['用途：', '来源：采集／分析／复制自 <台>/<数据集>', '口径：', '维护方：'] as const;
+/** 点一条提示：插在光标处，不在行首就先换行。回插完的全文和新的光标位置 */
+export function insertHint(text: string, start: number, end: number, hint: string): { text: string; cursor: number } {
+  const head = text.slice(0, start), piece = `${head && !head.endsWith('\n') ? '\n' : ''}${hint}`;
+  return { text: head + piece + text.slice(end), cursor: head.length + piece.length };
+}
+/** 保存前：超长就地拦下（按去掉首尾空白算，和服务端一个量法）。没问题回空串 */
+export function descriptionProblem(text: string): string {
+  return text.trim().length > DESCRIPTION_MAX ? `说明最多 ${DESCRIPTION_MAX} 个字` : '';
+}
+/** 保存没成怎么说；版本对不上单列（页面给「刷新」按钮，不覆盖别人的改动） */
+export function describeError(status: number, body: unknown): { text: string; stale: boolean } {
+  if (status === 409) return { text: str(obj(body)?.message).includes('退役') ? '这个数据集已退役，请刷新' : '数据集定义已经变了，请刷新后再改', stale: true };
+  if (status === 0) return { text: '没收到应答，不确定是否存上了；请刷新后核对', stale: true };
+  if (status === 403) return { text: crossOriginError(body) ?? '你不能改这个台的数据集说明', stale: false };
+  return { text: lifecycleError(status, body), stale: false };
 }
 
 /** GET /retired-datasets：已退役的数据集。应答不像样回 null */

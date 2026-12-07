@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /** 数据集退役与恢复页（web/src/dataset-lifecycle-view.ts，#1015）的纯函数单测：应答整形、阻断的说法、占用、确认检查、凭据剩余、没成的说法。数据都是合成的。 */
-import { asActive, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
+import { asActive, describeError, descriptionProblem, insertHint, mayDescribe, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
 const J = (x) => JSON.stringify(x);
 
 const active = asActive({ datasets: [{ name: 'zeta', title: 'Z', columns: [{}, {}] }, { name: 'alpha', title: 'A', columns: [{}] }] });
-ok('在用清单：按名字排序，列数取列定义个数', J(active) === J([{ name: 'alpha', title: 'A', columns: 1, description: '' }, { name: 'zeta', title: 'Z', columns: 2, description: '' }]));
+ok('在用清单：按名字排序，列数取列定义个数', J(active) === J([{ name: 'alpha', title: 'A', columns: 1, description: '', version: 0 }, { name: 'zeta', title: 'Z', columns: 2, description: '', version: 0 }]));
 const described = asActive({ datasets: [{ name: 'a', title: 'A', description: '  用途：对账\n来源：采集  ' }, { name: 'b', title: 'B', description: '   ' }, { name: 'c', title: 'C', description: 7 }] });
 ok('在用清单：带出说明并去掉首尾空白；只有空白、不是文本都当没写', J(described?.map((d) => d.description)) === J(['用途：对账\n来源：采集', '', '']));
 ok('说明列：只显示第一行，后面还有内容才加省略号', descriptionFirstLine('用途：对账\n来源：采集') === '用途：对账…' && descriptionFirstLine('用途：对账\r\n  \n') === '用途：对账' && descriptionFirstLine('一行') === '一行' && descriptionFirstLine('') === '');
@@ -145,6 +145,19 @@ ok('历史回执归属台校验：传 expectedBench 时跨台回执一律回 nul
     (() => { storage.setItem('wm:ds-last-op:bad', '{bad'); return readLastOperation('bad', storage) === null; })(),
   );
 }
+
+// #1287 编辑说明
+ok('编辑说明：服务端明说能改才出按钮', mayDescribe({ can: { describe: true } }) === true
+  && [null, {}, { can: {} }, { can: { describe: 'true' } }, { can: { describe: 1 } }, { can: { describe: false } }].every((b) => mayDescribe(b) === false));
+ok('编辑说明：定义版本带进清单，没有版本号记 0（不给编辑）', J(asActive({ datasets: [{ name: 'a', version: 4 }, { name: 'b' }, { name: 'c', version: '4' }] }).map((d) => d.version)) === '[4,0,0]');
+ok('编辑说明：提示插在光标处，不在行首先换行', J(insertHint('', 0, 0, '用途：')) === J({ text: '用途：', cursor: 3 })
+  && J(insertHint('甲乙', 1, 1, '口径：')) === J({ text: '甲\n口径：乙', cursor: 5 })
+  && J(insertHint('甲\n', 2, 2, '口径：')) === J({ text: '甲\n口径：', cursor: 5 })
+  && J(insertHint('甲乙丙', 1, 2, '维护方：')) === J({ text: '甲\n维护方：丙', cursor: 6 }));
+ok('编辑说明：超过 1000 字本地拦下，首尾空白不算', descriptionProblem('x'.repeat(1000)) === '' && descriptionProblem(`  ${'x'.repeat(1000)}\n`) === '' && descriptionProblem('x'.repeat(1001)) !== '' && descriptionProblem('') === '');
+ok('编辑说明：版本对不上和没收到应答都只给刷新，别的错误可以接着改', describeError(409, { message: '数据集定义已经变了（现在是第 3 版），请刷新后再改' }).text === '数据集定义已经变了，请刷新后再改'
+  && describeError(409, {}).stale === true && describeError(409, { message: '这个数据集已退役，不能改说明' }).text.includes('已退役') && describeError(0, null).stale === true
+  && describeError(403, {}).stale === false && describeError(403, {}).text.includes('说明') && describeError(400, { message: '数据集说明最多 1000 个字符' }).text === '数据集说明最多 1000 个字符' && describeError(500, null).stale === false);
 
 console.log(`dataset-lifecycle-page-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
