@@ -102,11 +102,11 @@ async function main() {
   check(r.status === 201, '（准备）第二个台', r.status);
   r = await srv.call('PUT', '/api/bench-views/demo2/datasets/live_ds', { ...mgr, body: def });
   check(r.status === 200, '（准备）active 数据集', r.status);
-const redActive = await srv.call('DELETE', '/api/bench-views/demo2/datasets/live_ds/retired?note=hecheng', { ...mgr, body: { confirm_name: 'live_ds', reason: '合成：active 拒' } });
-  check(redActive.status === 409, 'active 数据集调 purge：409', redActive.status + ' ' + redActive.text.slice(0, 130));
+const redActive = await srv.call('DELETE', '/api/bench-views/demo2/datasets/live_ds/retired', { ...mgr, body: { confirm_name: 'live_ds', reason: '合成：active 拒' } });
+  check(redActive.status === 409 && /只有退役中的/.test(redActive.text), 'active 数据集调 purge：409 且点名「只有退役中的」（不靠后面的回执检查兜底）', redActive.status + ' ' + redActive.text.slice(0, 130));
 
   console.log('二、未配置 WM_RETIRE_PURGE_AFTER_MS：退役态也拒（fail-closed）');
-const redNull = await srv.call('DELETE', `${B}/datasets/old_orders/retired?note=hecheng`, { ...mgr, body: { confirm_name: 'old_orders', reason: '合成：fail-closed' } });
+const redNull = await srv.call('DELETE', `${B}/datasets/old_orders/retired`, { ...mgr, body: { confirm_name: 'old_orders', reason: '合成：fail-closed' } });
   check(redNull.status === 409 && /未配置保留期/.test(redNull.text), '未配置时长：退役态 purge 被拒（fail-closed）', redNull.status + ' ' + redNull.text.slice(0, 130));
 
   await new Promise((r2) => { child.kill(); setTimeout(r2, 500); });
@@ -134,18 +134,38 @@ const redNull = await srv.call('DELETE', `${B}/datasets/old_orders/retired?note=
   const refDef = { title: '引用方', key: ['id'], columns: [{ name: 'id', type: 'integer', label: '编号' }, { name: 'old_ref', type: 'text', label: '引用', ref: { dataset: 'old_orders', column: 'region' } }] };
   const rd = await srv2.call('PUT', '/api/bench-views/demo/datasets/referrer', { ...mgr2, body: refDef });
   check(rd.status === 200, '（四）建 referrer（ref 指向 old_orders）', rd.text.slice(0, 160));
-const refPurge = await srv2.call('DELETE', '/api/bench-views/demo/datasets/old_orders/retired?note=hecheng', { ...mgr2, body: { confirm_name: 'old_orders', reason: '合成：有引用' } });
+const refPurge = await srv2.call('DELETE', '/api/bench-views/demo/datasets/old_orders/retired', { ...mgr2, body: { confirm_name: 'old_orders', reason: '合成：有引用' } });
   check(refPurge.status === 409 && /referrer/.test(refPurge.text), '（四）别的数据集 ref 指它：拒并点名', refPurge.status + ' ' + refPurge.text.slice(0, 140));
   const dropRef = await srv2.call('DELETE', '/api/bench-views/demo/datasets/referrer', mgr2);
   check(dropRef.status === 200, '（四）删掉 referrer，解除引用', dropRef.status);
 
   console.log('三、配了时长：退役未满拒');
-const early = await srv2.call('DELETE', '/api/bench-views/demo/datasets/old_orders/retired?note=hecheng', { ...mgr2, body: { confirm_name: 'old_orders', reason: '合成：未满' } });
-  const wrongName = await srv2.call('DELETE', '/api/bench-views/demo/datasets/old_orders/retired?note=hecheng', { ...mgr2, body: { confirm_name: 'other', reason: '合成：错名' } });
+const early = await srv2.call('DELETE', '/api/bench-views/demo/datasets/old_orders/retired', { ...mgr2, body: { confirm_name: 'old_orders', reason: '合成：未满' } });
+  const wrongName = await srv2.call('DELETE', '/api/bench-views/demo/datasets/old_orders/retired', { ...mgr2, body: { confirm_name: 'other', reason: '合成：错名' } });
   check(wrongName.status === 400 && /复述数据集名/.test(wrongName.text), '（二）错名 confirm：400 且点名复述', wrongName.status + ' ' + wrongName.text.slice(0, 120));
-  const noReason = await srv2.call('DELETE', '/api/bench-views/demo/datasets/old_orders/retired?note=hecheng', { ...mgr2, body: { confirm_name: 'old_orders' } });
-  check(noReason.status === 400 || noReason.status === 409, '（二）缺 reason：拒', noReason.status + ' ' + noReason.text.slice(0, 110));
+  const noReason = await srv2.call('DELETE', '/api/bench-views/demo/datasets/old_orders/retired', { ...mgr2, body: { confirm_name: 'old_orders' } });
+  check(noReason.status === 400 && /理由/.test(noReason.text), '（二）缺 reason：400 且点名理由（不是落在保留期的 409 上）', noReason.status + ' ' + noReason.text.slice(0, 110));
   check(early.status === 409 && /退役未满保留期/.test(early.text), '退役未满 1 小时：purge 被拒', early.status + ' ' + early.text.slice(0, 140));
+
+  console.log('（权限）只有台管理员能清：普通员工、有「做」没有「拍板」的、管理口令都 403，数据集原样');
+  for (const s2 of [SESSIONS.admin, SESSIONS.beta, SESSIONS.strasse]) await srv2.call('GET', '/api/auth/viewer', { session: s2 });
+  check((await grant2('user:beta', 'member')) === 200 && (await grant2('user:strasse', 'dept-member')) === 200, '（准备2）beta 是普通员工、strasse 是有「做」没有「拍板」的部门成员', '');
+  const purgeAs = (who) => srv2.call('DELETE', '/api/bench-views/demo/datasets/old_orders/retired', { ...who, body: { confirm_name: 'old_orders', reason: '合成：越权' } });
+  const pMember = await purgeAs(as2(SESSIONS.beta)), pStaff = await purgeAs(as2(SESSIONS.strasse)), pToken = await purgeAs({ headers: { ...REMOTE, 'x-admin-token': ADMIN_TOKEN } });
+  check(pMember.status === 403 && pStaff.status === 403 && pToken.status === 403, '（权限）普通员工、有「做」没有「拍板」的、管理口令清理：都 403', { member: pMember.status, staff: pStaff.status, token: pToken.status });
+  const noAuth = await srv2.call('DELETE', '/api/bench-views/demo/datasets/old_orders/retired', { headers: { ...REMOTE, ...same2 }, body: { confirm_name: 'old_orders', reason: '合成：未登录' } });
+  check(noAuth.status === 401 || noAuth.status === 403, '（权限）没登录清理：被拒', noAuth.status);
+
+  console.log('（只对退役态）退役后恢复、再调 purge：409 点名「只有退役中的」');
+  const cyc = async (action, name, opId) => {
+    const pre = await srv2.call('POST', `/api/bench-views/demo/datasets/${name}/${action}/precheck`, mgr2);
+    return srv2.call('POST', `/api/bench-views/demo/datasets/${name}/${action}`, { ...mgr2, body: { ticket: pre.json?.ticket, confirm_name: name, reason: '合成：来回', operation_id: opId } });
+  };
+  check((await srv2.call('PUT', '/api/bench-views/demo/datasets/flip_ds', { ...mgr2, body: defSpecs })).status === 200, '（准备2）flip_ds 定义', '');
+  const f1 = await cyc('retire', 'flip_ds', 'op-purge-2001'), f2 = await cyc('restore', 'flip_ds', 'op-purge-2002');
+  check(f1.status === 200 && f2.status === 200 && f2.json?.state === 'active', '（准备2）flip_ds 退役后恢复成 active', { retire: f1.status, restore: f2.status + ' ' + f2.text.slice(0, 100) });
+  const flipPurge = await srv2.call('DELETE', '/api/bench-views/demo/datasets/flip_ds/retired', { ...mgr2, body: { confirm_name: 'flip_ds', reason: '合成：恢复后清理' } });
+  check(flipPurge.status === 409 && /只有退役中的/.test(flipPurge.text), '退役后恢复成 active：purge 被拒，点名「只有退役中的」（它有旧退役回执，不能靠回执检查兜底）', flipPurge.status + ' ' + flipPurge.text.slice(0, 130));
 
   // 把退役回拨 2 小时（合成夹具：直接改台库里回执的 at），模拟「已满」
   await new Promise((r3) => { child.kill(); setTimeout(r3, 500); });
@@ -167,7 +187,7 @@ const early = await srv2.call('DELETE', '/api/bench-views/demo/datasets/old_orde
   const mgr3 = { headers: { ...REMOTE, ...sameFor(srv3) }, session: SESSIONS.alpha };
 
   console.log('三（续）、已满：放行');
-const ok3 = await srv3.call('DELETE', `${B3}/datasets/old_orders/retired?note=hecheng`, { ...mgr3, body: { confirm_name: 'old_orders', reason: '合成：已满，清理' } });
+const ok3 = await srv3.call('DELETE', `${B3}/datasets/old_orders/retired`, { ...mgr3, body: { confirm_name: 'old_orders', reason: '合成：已满，清理' } });
   check(ok3.status === 200 && ok3.json?.purged === true, '退役已满：purge 放行', ok3.status + ' ' + ok3.text.slice(0, 200));
 
   console.log('五、审计与计数');
@@ -190,6 +210,20 @@ const ok3 = await srv3.call('DELETE', `${B3}/datasets/old_orders/retired?note=he
   check(!!purgeSnap && purgeSnap.reason === 'purge', '（必改①）快照 reason=purge 在列', JSON.stringify(snapList.slice(-2)));
   const up2 = await srv3.call('POST', `/api/bench-views/demo/datasets/old_orders/rows?op=upsert`, { headers: { ...REMOTE, ...sameFor(srv3), cookie: `session_id=${SESSIONS.alpha}`, 'content-type': 'application/json' }, body: [{ id: 9, region: '北' }] });
   check(up2.status === 200, '（必改①）回滚后按主键 upsert 可用', up2.status + ' ' + up2.text.slice(0, 140));
+  // 必改（复核 7497843206）：reason 是必填的理由，要进持久回执和变更记录；note 可选（上面放行的调用没带 ?note=）
+  check(ok3.json?.row_count === 1, '（必改）清理应答 row_count 与退役时一致（权限用例没动到数据）', ok3.json?.row_count);
+  {
+    const { DatabaseSync: DB3 } = await import('node:sqlite');
+    const db3 = new DB3(join(srv3.data, 'bench-stores', 'demo.sqlite'), { readOnly: true });
+    const purgeRow = db3.prepare("SELECT dataset_id, reason, receipt FROM bs_dataset_operations WHERE action = 'purge' AND receipt LIKE '%old_orders%'").get();
+    const retireRow = db3.prepare("SELECT dataset_id FROM bs_dataset_operations WHERE operation_id = 'op-purge-1001'").get();
+    const chg = db3.prepare("SELECT note FROM bs_changes WHERE kind = 'dataset.purge' AND target = 'old_orders' ORDER BY id DESC LIMIT 1").get();
+    db3.close();
+    check(purgeRow?.reason === '合成：已满，清理', '（必改）持久回执 reason 就是传入的理由', purgeRow?.reason);
+    check(!!purgeRow && purgeRow.dataset_id === retireRow?.dataset_id && /^[0-9a-f-]{36}$/.test(String(purgeRow.dataset_id)), '（非阻断）purge 回执的 dataset_id 是生命周期 id，与退役回执同一个（按它联表对得上）', { purge: purgeRow?.dataset_id, retire: retireRow?.dataset_id });
+    check(JSON.parse(String(purgeRow?.receipt ?? '{}')).reason === '合成：已满，清理', '（必改）回执 JSON 里也带 reason', purgeRow?.receipt);
+    check(/理由：合成：已满，清理/.test(String(chg?.note)) && /删前快照 #\d+/.test(String(chg?.note)), '（必改）变更记录 dataset.purge 的说明里有理由和快照号', chg?.note);
+  }
 }
 
 main().then(() => finish()).catch((e) => { console.error('夹具失败：', e?.message ?? e); finish(2); });

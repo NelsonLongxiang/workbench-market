@@ -116,7 +116,7 @@ const listed = async (srv, token) => ((await srv.call('POST', '/mcp', { headers:
 const BENCH_TOOLS = ['dataset_list', 'dataset_query', 'dataset_snapshots', 'view_get', 'view_versions', 'view_diff', 'dataset_define', 'dataset_replace', 'dataset_upsert', 'dataset_append', 'dataset_delete_rows', 'dataset_snapshot', 'dataset_restore', 'dataset_drop', 'view_put', 'view_rollback'];
 
 try {
-  const srv = await boot('on', { WM_BENCH_VIEWS: 'on', MARKET_PUBLIC_URL: PUBLIC_ORIGIN });
+  const srv = await boot('on', { WM_BENCH_VIEWS: 'on', MARKET_PUBLIC_URL: PUBLIC_ORIGIN, WM_RETIRE_PURGE_AFTER_MS: '1' });
   const db = srv.db();
   const health = await srv.call('GET', '/api/health');
   const publicOriginRows = health.json?.self_probe?.rows?.filter(row => row.id === 'market.bench-mcp.public-origin-anonymous' || row.id === 'market.bench-mcp.other-origin-anonymous');
@@ -294,6 +294,30 @@ try {
     const back = await srv.call('PUT', '/api/bench-views/demo/mcp-grants', { ...mgr, body: { session: 'sess-a', tools: held, note: '收回删集' } });
     const revoked = db.prepare("SELECT tools FROM bench_mcp_audit WHERE action = 'revoke' AND bench = 'demo' ORDER BY rowid DESC LIMIT 1").get();
     check(back.status === 200 && back.json?.removed?.join() === 'dataset_drop' && String(revoked?.tools).includes('dataset_drop'), '#1358 收回 dataset_drop 也留痕', { removed: back.json?.removed, revoked });
+    // #1383（#1015 物理清理）：权限与 MCP 通道。保留期配成 1 毫秒，只为让「满期」立刻成立；未配置的 fail-closed 在 dataset-retire-purge-test 里测
+    const retireIt = async (name) => {
+      await mk(name);
+      const pre = await srv.call('POST', `/api/bench-views/demo/datasets/${name}/retire/precheck`, mgr);
+      return srv.call('POST', `/api/bench-views/demo/datasets/${name}/retire`, { ...mgr, body: { ticket: pre.json?.ticket, confirm_name: name, reason: '合成：待清理', operation_id: 'op-' + name } });
+    };
+    const rr1 = await retireIt('purgerest'), rr2 = await retireIt('purgemcp');
+    check(rr1.status === 200 && rr2.status === 200, '#1383 （准备）两个数据集先退役', { a: rr1.text.slice(0, 100), b: rr2.text.slice(0, 100) });
+    const purgeRest = (who, name = 'purgerest') => srv.call('DELETE', `/api/bench-views/demo/datasets/${name}/retired`, { ...who, body: { confirm_name: name, reason: '合成：权限' } });
+    const prMember = await purgeRest(member), prStaff = await purgeRest(staff), prToken = await purgeRest({ headers: { 'x-admin-token': ADMIN_TOKEN } });
+    check(prMember.status === 403 && prStaff.status === 403 && prToken.status === 403,
+      '#1383 REST 清理退役数据集：普通员工、有「做」没有「拍板」的、管理口令都 403', { member: prMember.status, staff: prStaff.status, token: prToken.status });
+    const prMgr = await purgeRest(mgr);
+    check(prMgr.status === 200 && prMgr.json?.purged === true && Number.isSafeInteger(prMgr.json?.snapshot_id),
+      '#1383 REST 管理层清理：200，带删前快照号（前面的 403 没动到它）', prMgr.text.slice(0, 200));
+    const mcpPurge = () => tool(srv, A.token, 'dataset_purge', { bench: 'demo', dataset: 'purgemcp', confirm_name: 'purgemcp', reason: '合成：MCP 清理' });
+    const pNoGrant = await mcpPurge();
+    check(pNoGrant.rpcError === -32601, '#1383 MCP 没批 dataset_purge：和没有这个工具一个样', pNoGrant.rpcError);
+    await srv.call('PUT', '/api/bench-views/demo/mcp-grants', { ...mgr, body: { session: 'sess-a', tools: [...held, 'dataset_purge'], note: '允许清理' } });
+    const pViaMcp = await mcpPurge();
+    check(!pViaMcp.isError && pViaMcp.json?.purged === true && Number.isSafeInteger(pViaMcp.json?.snapshot_id), '#1383 MCP 批了 dataset_purge 以后能清理，带删前快照号', pViaMcp.text.slice(0, 200));
+    const backP = await srv.call('PUT', '/api/bench-views/demo/mcp-grants', { ...mgr, body: { session: 'sess-a', tools: held, note: '收回清理' } });
+    const pRevoked = await mcpPurge();
+    check(backP.status === 200 && backP.json?.removed?.join() === 'dataset_purge' && pRevoked.rpcError === -32601, '#1383 收回 dataset_purge 以后失效', { removed: backP.json?.removed, rpc: pRevoked.rpcError });
   }
   {
     // #1287：数据集说明走 MCP 也写得进、读得回（REST 那一边在 bench-views-entry-test）
