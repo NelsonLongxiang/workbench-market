@@ -86,7 +86,6 @@ with sync_playwright() as p:
     # 所以另建两个「没写说明」的台（说明是空串；说明是占位文案「待补说明」——needsDescription 把它也算缺说明），真走一遍这一支。
     # 四类落空都判失败，不悄悄跳过：建不成；从清单里取不到样本或说明不符；页面上不是 warning Alert；用完没解除注册（从清单读回核对）。
     def adm(method, path, body=None):
-        if method == 'DELETE': return {}
         q = urllib.request.Request(M + path, method=method, headers={'content-type': 'application/json', 'x-admin-token': TOK},
                                    data=None if body is None else json.dumps(body).encode())
         with urllib.request.urlopen(q) as r: return json.load(r)
@@ -98,7 +97,7 @@ with sync_playwright() as p:
         for tag, desc in SAMPLES:
             try:
                 md[tag] = adm('POST', '/api/workbenches', {'name': '缺说明详情合成台-' + tag, 'url': M + '/api/health?md=' + str(len(md) + 1),
-                                                           'type': 'web', 'category': '合成', 'description': desc})
+                                                           'type': 'web', 'category': '合成', 'description': (('故意写成别的' if tag == '占位文案' else desc))})
             except Exception as e:
                 check('另建一个没写说明的台（' + tag + '）', False, str(e)[:200])
         for tag, desc in SAMPLES:
