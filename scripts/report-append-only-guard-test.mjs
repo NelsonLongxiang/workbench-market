@@ -130,7 +130,9 @@ try {
     [audId, 12, 1, 'propose', 'mcp', 1, 'person:actor', null, null, 'pending'])
   check(byTrigger(audRep), 'report_governance_audit：同键覆盖式插入被拒（1811）', why(audRep))
   const audDel = attempt(db, 'DELETE FROM report_governance_audit WHERE id = ?', [audId])
-  check(audDel === null, 'report_governance_audit：这张表没有 no_delete，删是放行的（照实锁这一侧，别当缺口藏起来）', why(audDel))
+  // 这一侧锁的是「当前没有 no_delete」的现状：将来若按保留策略给审计加 no_delete，这条会变红 ——
+  // 那是预期，**同一个 PR 里把它翻成「删被拒（1811）」**，别把它当测试坏了。
+  check(audDel === null, 'report_governance_audit：这张表现在没有 no_delete，删是放行的（照实锁现状；加 no_delete 的同一 PR 要把它翻成「被拒」）', why(audDel))
 
   // report_template_owner_exemptions：写入点只有 INSERT（report-dimension.ts:456）；三件套齐全 → 只增。
   // 豁免有个来源闸门：只能记在「属主本人发的那一版」上（判据摘要与作者都对得上），所以先造那一版。
@@ -195,7 +197,7 @@ try {
     'report_template_owner_exemptions_no_update', 'report_template_owner_exemptions_no_delete', 'report_template_owner_exemptions_no_replace',
     'report_governance_no_replace', 'report_governance_transition']
   const missing = need.filter((n) => !names.includes(n))
-  check(missing.length === 0, '十二个守护触发器都在库里（九条无条件 + 三张表各一组；report_dimensions 的 UPDATE 侧是条件触发器 fixed）', { missing, total: names.length })
+  check(missing.length === 0, '十九个守护触发器都在主库里（首片 12 个 + 本片 7 个；report_dimensions 的 UPDATE 侧是条件触发器 fixed；台库那 3 个不在主库，由上面的行为断言覆盖）', { missing, total: names.length })
 } finally {
   rmSync(OUT, { recursive: true, force: true })
 }
