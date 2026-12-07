@@ -122,7 +122,7 @@ def on_bv(route):
         if mode['render'] == 'off': return fake(route, {'error': 'bench_views_off'}, 404)
         return fake(route, view_result(q.get('view') or 'vk-board', params))
     if rest == 'table/row' and mode.get('format'):
-        return fake(route, {**FORMAT_CONTEXT, 'dataset_title': '合成明细', 'filter_labels': {},
+        return fake(route, {**FORMAT_CONTEXT, 'dataset_title': '合成明细', 'dataset_description': mode.get('dataset_description', ''), 'filter_labels': {},
                             'row': FORMAT_ROW, 'columns': FORMAT_COLUMNS, 'source_status': 'original-row',
                             'source_message': '已找到对应原行', 'source_rows': [], 'source_columns': []})
     if rest == 'form':
@@ -688,6 +688,18 @@ with sync_playwright() as p:
     drawer = pg.get_by_role('dialog', name='原行／来源详情')
     drawer.get_by_text(FORMAT_ROW['raw'], exact=True).wait_for()
     check('行详情显示仅详情列及其原始值', '来源校验' in drawer.inner_text() and FORMAT_ROW['raw'] in drawer.inner_text(), drawer.inner_text())
+    check('#1287 数据集没写说明：数据集名称旁不出说明图标', drawer.get_by_test_id('bench-row-dataset-desc').count() == 0)
+    pg.keyboard.press('Escape')
+    drawer.wait_for(state='hidden')
+    mode['dataset_description'] = '用途：合成明细\n维护方：合成组'
+    table.get_by_role('button', name='原行／来源详情').click()
+    drawer.get_by_text(FORMAT_ROW['raw'], exact=True).wait_for()
+    icon = drawer.get_by_test_id('bench-row-dataset-desc')
+    icon.hover()
+    tip = pg.locator('.wm-ds-desc-full')
+    tip.wait_for(state='visible')
+    check('#1287 数据集写了说明：名称旁出图标，悬停看到全文（保留换行）', icon.count() == 1 and tip.inner_text() == '用途：合成明细\n维护方：合成组', tip.inner_text())
+    mode.pop('dataset_description', None)
     mode['format'] = False
 
     print('取值说法与小数位（#1118 1b）')
