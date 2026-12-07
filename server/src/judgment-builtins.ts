@@ -338,6 +338,8 @@ export const ASKED: Readonly<Record<string, { global: Kind; scoped: Kind | null 
   'bench-store.dataset-lifecycle-precheck': { global: 'decide', scoped: null },
   'bench-store.dataset-retire': { global: 'decide', scoped: null },
   'bench-store.dataset-restore': { global: 'decide', scoped: null },
+  // #1358 删除数据集（删前自动快照）：台管理员——管理层，或台所绑领域上有拍板授予的人；不进过渡期 dept: 清单
+  'bench-store.dataset-drop': { global: 'decide', scoped: 'decide' },
   'bench-store.report-generate': { global: 'write', scoped: 'write' },
   'bench-store.report-read': { global: 'write', scoped: 'write' },
   'bench-store.report-respond': { global: 'write', scoped: 'write' },

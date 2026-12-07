@@ -284,6 +284,9 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   // 只改说明（#1287）：同一个定义权限；请求体 { description, base }，base 对不上 409
   app.put('/api/bench-views/:bench/datasets/:name/description', { action: 'bench-store.dataset-define', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.dataset-define',
     (req, _res, s, actor) => s.describeDataset(req.params.name, req.body, ctxOf(req, actor, req.query.note))));
+  // 删除数据集（#1358）：台管理员；删前自动快照，应答带快照号和原定义（按它重新定义同名数据集后可用 restore 恢复）
+  app.delete('/api/bench-views/:bench/datasets/:name', { action: 'bench-store.dataset-drop', kind: 'decide', statusNotVerdict: NOT_VERDICT }, on('bench-store.dataset-drop',
+    (req, _res, s, actor) => s.dropDataset(req.params.name, ctxOf(req, actor, req.query.note))));
   // 行的写入：请求体是行的数组（JSON 文本），原样递给工作线程解析。op=replace / upsert / append / delete（delete 时给的是主键的数组）
   app.post('/api/bench-views/:bench/datasets/:name/rows', { action: 'bench-store.rows-write', kind: 'write', statusNotVerdict: NOT_VERDICT },
     // 请求体最后才收：开关、认人、判定、台的登记、op 都过了才读。没过的请求一个字节都不进内存

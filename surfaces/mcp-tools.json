@@ -11,6 +11,7 @@
   "dataset_append  write",
   "dataset_define  write",
   "dataset_delete_rows  write",
+  "dataset_drop  write",
   "dataset_list  read",
   "dataset_query  read",
   "dataset_replace  write",

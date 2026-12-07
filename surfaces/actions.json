@@ -59,6 +59,7 @@
       "GET /api/bench-views/:bench/datasets  -> bench-store.dataset-list  read  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "PUT /api/bench-views/:bench/datasets/:name  -> bench-store.dataset-define  write  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "PUT /api/bench-views/:bench/datasets/:name/description  -> bench-store.dataset-define  write  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
+      "DELETE /api/bench-views/:bench/datasets/:name  -> bench-store.dataset-drop  decide  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "POST /api/bench-views/:bench/datasets/:name/rows  -> bench-store.rows-write  write  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "POST /api/bench-views/:bench/query  -> bench-store.query  read  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "GET /api/bench-views/:bench/datasets/:name/snapshots  -> bench-store.snapshot-list  read  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
@@ -383,6 +384,7 @@
     "dataset_append  write",
     "dataset_define  write",
     "dataset_delete_rows  write",
+    "dataset_drop  write",
     "dataset_list  read",
     "dataset_query  read",
     "dataset_replace  write",
@@ -844,6 +846,11 @@
         "action": "bench-store.dataset-define",
         "global": "write",
         "scoped": "write"
+      },
+      {
+        "action": "bench-store.dataset-drop",
+        "global": "decide",
+        "scoped": "decide"
       },
       {
         "action": "bench-store.dataset-lifecycle-precheck",
