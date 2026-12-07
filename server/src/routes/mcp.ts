@@ -16,7 +16,7 @@ import type { McpService } from '../services/mcp.ts';
 import type { SettingService } from '../services/setting.ts';
 import type { WorkbenchService } from '../services/workbench.ts';
 import { HttpError } from '../errors.ts';
-import { closeYglUpstreams, yglHomeProblem } from '../mcp-stdio-upstream.ts';
+import { closeYglUpstreams, yglHomeProblem, yglProjectProblem } from '../mcp-stdio-upstream.ts';
 import type { McpToolDef } from '../mcp-tools.ts';
 import { buildGrantView, collectScopedWorkbenchIds, type YglUpstreamTool } from '../mcp-scope.ts';
 import { SEAT_SUBJECT_PREFIX } from '../services/seat-tokens.ts';
@@ -24,7 +24,7 @@ import { isSystemAdminOnly } from '../admin-tier.ts';
 import { actorPrincipal, requestPerson } from '../request-person.ts';
 
 /** 上游配置（和 index.ts 里的 McpUpstream 同形） */
-type McpUpstream = { prefix: string; url: string; headers?: Record<string, string>; enabled?: boolean; toolCallTimeoutMs?: number; kind?: 'ygl-trees'; ygl_home?: string; allowed_tools?: YglUpstreamTool[] };
+type McpUpstream = { prefix: string; url: string; headers?: Record<string, string>; enabled?: boolean; toolCallTimeoutMs?: number; kind?: 'ygl-trees'; ygl_home?: string; ygl_project?: string; allowed_tools?: YglUpstreamTool[] };
 /** 权限申请的一行（和 index.ts 里的 AccessRequestRow 同形） */
 type AccessRequestRow = { id: number; session_id: number; tools: string; reason: string; status: string; decided_by: string; decided_at: string; note: string; created_at: string };
 type UpstreamHealth = { reachable: boolean; tools: number; last_error: string; last_ok_at: string; last_checked_at: string };
@@ -70,6 +70,7 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
           kind: u.kind ?? 'http',
           url: u.url ?? '',
           ygl_home: u.ygl_home,
+          ...(u.kind === 'ygl-trees' && u.ygl_project !== undefined ? { ygl_project: u.ygl_project } : {}),
           ...(u.kind === 'ygl-trees' && u.allowed_tools !== undefined ? { allowed_tools: u.allowed_tools } : {}),
           enabled,
           headers: Object.keys(u.headers ?? {}),
@@ -95,7 +96,7 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
       if (u.kind !== undefined && u.kind !== 'ygl-trees') bad(`上游 ${u.prefix} 的 kind 只能是 ygl-trees 或不写`);
       if (u.kind === 'ygl-trees') {
         // 只认服务端自己解析的 ygl-trees 入口，配置里不能写命令、参数或环境变量；#474 默认关闭（enabled=false）且默认只暴露 read
-        if (u.url !== undefined || u.headers !== undefined || u.command !== undefined || u.args !== undefined || u.env !== undefined) bad(`上游 ${u.prefix}（ygl-trees）只接受 prefix、ygl_home、enabled、allowed_tools、toolCallTimeoutMs`);
+        if (u.url !== undefined || u.headers !== undefined || u.command !== undefined || u.args !== undefined || u.env !== undefined) bad(`上游 ${u.prefix}（ygl-trees）只接受 prefix、ygl_home、ygl_project、enabled、allowed_tools、toolCallTimeoutMs`);
         if (u.enabled !== undefined && typeof u.enabled !== 'boolean') bad(`上游 ${u.prefix} 的 enabled 必须是布尔值`);
         let allowedTools: YglUpstreamTool[] = ['read'];
         if (u.allowed_tools !== undefined) {
@@ -106,7 +107,11 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
         }
         const why = yglHomeProblem(u.ygl_home);
         if (why) bad(`上游 ${u.prefix}：${why}`);
-        clean.push({ prefix: u.prefix, kind: 'ygl-trees', ygl_home: u.ygl_home, url: '', enabled: u.enabled === true, allowed_tools: allowedTools, toolCallTimeoutMs: Number(u.toolCallTimeoutMs) || 30000 });
+        if (u.ygl_project !== undefined) {
+          const whyProject = yglProjectProblem(u.ygl_project);
+          if (whyProject) bad(`上游 ${u.prefix}：${whyProject}`);
+        }
+        clean.push({ prefix: u.prefix, kind: 'ygl-trees', ygl_home: u.ygl_home, ...(u.ygl_project !== undefined ? { ygl_project: String(u.ygl_project).trim() } : {}), url: '', enabled: u.enabled === true, allowed_tools: allowedTools, toolCallTimeoutMs: Number(u.toolCallTimeoutMs) || 30000 });
         continue;
       }
       if (typeof u.url !== 'string' || !/^https?:\/\//.test(u.url)) bad(`上游 ${u.prefix} 的 url 必须是 http(s)://`);

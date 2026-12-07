@@ -3492,7 +3492,7 @@ async function callTool(name: string, args: any, subject = 'anonymous', origin =
 // 工具列表 30s 缓存（每请求不直打上游）；上游不可达时跳过其工具、不影响本地工具面。
 // #474 kind='ygl-trees'：不走 HTTP，由服务端启动 `ygl-trees mcp`（stdio），工作区为 ygl_home（见 mcp-stdio-upstream.ts）；
 // 默认关闭（enabled=false）且默认只暴露只读工具（allowed_tools=['read']），<prefix>__read 支持按台授权（@<id>）。
-interface McpUpstream { prefix: string; url: string; headers?: Record<string, string>; enabled?: boolean; toolCallTimeoutMs?: number; kind?: 'ygl-trees'; ygl_home?: string; allowed_tools?: YglUpstreamTool[] }
+interface McpUpstream { prefix: string; url: string; headers?: Record<string, string>; enabled?: boolean; toolCallTimeoutMs?: number; kind?: 'ygl-trees'; ygl_home?: string; ygl_project?: string; allowed_tools?: YglUpstreamTool[] }
 const MCP_UPSTREAM_PREFIX_RE = /^[a-z][a-z0-9]{0,15}$/;
 const YGL_UPSTREAM_TOOL_SET: ReadonlySet<string> = new Set(YGL_UPSTREAM_TOOLS);
 const upstreamToolCache = new Map<string, { at: number; tools: McpToolDef[] }>();
@@ -3517,7 +3517,7 @@ function mcpConfiguredUpstreams(): McpUpstream[] {
         const allowed: YglUpstreamTool[] = Array.isArray(u.allowed_tools)
           ? [...new Set((u.allowed_tools as unknown[]).filter((t): t is YglUpstreamTool => typeof t === 'string' && YGL_UPSTREAM_TOOL_SET.has(t)))]
           : ['read'];
-        out.push({ prefix: u.prefix, kind: 'ygl-trees', ygl_home: u.ygl_home, url: '', enabled: u.enabled !== false, toolCallTimeoutMs: u.toolCallTimeoutMs, allowed_tools: allowed });
+        out.push({ prefix: u.prefix, kind: 'ygl-trees', ygl_home: u.ygl_home, ...(typeof u.ygl_project === 'string' ? { ygl_project: u.ygl_project } : {}), url: '', enabled: u.enabled !== false, toolCallTimeoutMs: u.toolCallTimeoutMs, allowed_tools: allowed });
       } else if (u.kind === undefined && typeof u.url === 'string' && /^https?:\/\//.test(u.url)) {
         out.push({ prefix: u.prefix, url: u.url, headers: u.headers, enabled: u.enabled !== false, toolCallTimeoutMs: u.toolCallTimeoutMs });
       }
@@ -3548,7 +3548,7 @@ function isScopableTool(toolName: string): boolean {
 
 async function upstreamRpc(u: McpUpstream, method: string, params: unknown, id = 1, clientIdent?: string): Promise<any> {
   const timeout = u.toolCallTimeoutMs && u.toolCallTimeoutMs > 0 ? u.toolCallTimeoutMs : 15_000;
-  if (u.kind === 'ygl-trees') return yglUpstreamRpc({ prefix: u.prefix, yglHome: String(u.ygl_home) }, method, params, timeout);
+  if (u.kind === 'ygl-trees') return yglUpstreamRpc({ prefix: u.prefix, yglHome: String(u.ygl_home), ...(u.ygl_project !== undefined ? { project: String(u.ygl_project) } : {}) }, method, params, timeout);
   // 身份透传（#20 P2）：网关会话存在时以 mcp/<会话名> 覆盖静态头——
   // 上游（如 taste-mcp）以此判 judge 身份：agent:<X-Market-Client>@<model>。
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(u.headers ?? {}) };

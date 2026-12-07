@@ -16,7 +16,9 @@ import { defineConfig, loadConfig, passEnv, str } from './config.ts';
 export const Config = defineConfig((env) => ({ yglHome: str(env.YGL_HOME) }));
 const config = loadConfig(Config);
 
-export interface YglUpstreamCfg { prefix: string; yglHome: string }
+/** 一个上游：前缀 + 工作区 + 可选的项目。项目写死在这里，子进程用 YGL_PROJECT 固定，
+ *  这样同一前缀下的所有来客都落在同一个项目里，不会拿进程内的「当前项目」当别人的上下文（#474 遗留口径）。 */
+export interface YglUpstreamCfg { prefix: string; yglHome: string; project?: string }
 
 const MAX_LINE = 8 * 1024 * 1024;
 
@@ -35,6 +37,18 @@ export function yglHomeProblem(home: unknown): string | null {
   return null;
 }
 
+/** 项目名不合格时返回原因（中文），合格返回 null。只做形状校验：去空白后非空、无控制字符、不超过 100 字。
+ *  ygl-trees 的项目名本身允许中文与 `--`（如 team-SuperAgent--生产服务组），这里不额外收紧字符集。 */
+export function yglProjectProblem(project: unknown): string | null {
+  if (typeof project !== 'string') return 'ygl_project 必须是字符串'
+  const name = project.trim()
+  if (!name) return 'ygl_project 不能为空（不写就按工作区的当前项目走）'
+  if (name.length > 100) return 'ygl_project 最多 100 字'
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(name)) return 'ygl_project 不能含控制字符'
+  return null
+}
+
 /** 子进程环境：只放运行必需的系统变量 + 工作区，市场自己的环境变量一个不带 */
 export function yglChildEnv(cfg: YglUpstreamCfg): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = passEnv(['PATH', 'SystemRoot', 'WINDIR', 'PATHEXT', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'TZ']);
@@ -42,7 +56,9 @@ export function yglChildEnv(cfg: YglUpstreamCfg): NodeJS.ProcessEnv {
   env.USERPROFILE = cfg.yglHome;
   env.YGL_HOME = cfg.yglHome;
   env.YGL_VERIFY_ALLOW_CMD = '';
-  env.YGL_SESSION = `market-${cfg.prefix}`;
+  env.YGL_SESSION = `market-${cfg.prefix}`
+  // #474：项目固定在这个上游上；不写就保持原样（由工作区的当前项目决定），不替调用方猜
+  if (cfg.project !== undefined) env.YGL_PROJECT = cfg.project;
   return env;
 }
 

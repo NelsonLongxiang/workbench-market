@@ -113,6 +113,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install playwright==1.57.0
 - `WM_YGL_CLI`（ygl-trees 入口文件 `dist/bundle/bin.cjs` 的绝对路径·可选·不设时照旧在 node 同目录、PNPM_HOME、APPDATA/npm 下找·相对路径拒绝启动·统一待办、经验库、MCP 上游都经它找入口。市场镜像（`deploy/Dockerfile.market`）已装好 ygl-trees（版本按 `deploy/ygl-trees` 的锁文件），并把它设成 `/opt/ygl/node_modules/ygl-trees/dist/bundle/bin.cjs`；部署方要用别处的就照旧设这个变量改指）
 - `WM_KNOWLEDGE_SYNC_MINUTES`（经验库从 ygl-trees 同步目录的间隔·分钟·缺省 10·`0` 不同步·不是 0～1440 的整数拒绝启动·同步等启动自检通过才开始。上线后要确认它不是 `0`，否则经验库只显示已经同步过的；也要确认挂上的库源不是空卷，否则同样不会同步）
 - `YGL_HOME`（ygl-trees 工作区目录·绝对路径·可选·经验库（`library list` 四类：claim 依据、note 经验、skill 方法、check 检查）和统一待办从这里读；不设或目录不在时，经验库显示「未接入」、统一待办不读 ygl。市场镜像里缺省 `/var/lib/ygl`（挂载点；镜像不带工作区）：部署方把正式工作区挂到这里（卷来源在 `deploy/docker-compose.yml` 的 market 服务里改），目录里要有 `ygl-trees.db`、要可写。启动时有一行 `[knowledge] 经验库接入：…` 报入口、库源（有没有库文件、能不能写）和同步周期，缺哪样 warn 点名。MCP 上游的 `ygl_home` 不能和它是同一个目录）
+- `YGL_PROJECT`（ygl-trees 上游子进程的项目上下文·可选·仅当某项 MCP 上游配了 `ygl_project` 时由市场设成子进程的环境变量，值是上游配置里的项目名；不设或上游没配时，子进程不带这个变量）。ygl-trees 的项目解析顺序是**显式参数 > `YGL_PROJECT` > 会话键 > 全局键**：钉住之后，同一前缀下某个来客 `project use` 改的会话当前项目不会再影响别的来客；单次调用显式带的项目参数照样优先（那是这次调用自己的，不是共享状态）。格式按实现校验：去首尾空白后非空、≤100 字、不含控制字符（中文与 `--` 照常允许）。
 - `WM_KNOWLEDGE_WRITE_RETRY_SECONDS`（「记成经验」写 ygl-trees 没写上时的重试间隔·秒·缺省 60·按次数翻倍、封顶 6 小时·`0` 不自动重试·不是 0～3600 的整数拒绝启动）
 - `YGL_TOTAL_BUDGET_MS`（ygl-trees 源总预算·缺省 8000·超预算未读的报 budget-exhausted；两项非整数或越界都回落缺省）。
 - `WM_PORTAL_OBSERVE`（显式1才记录被动聚合，管理员读`/api/content/observation`；coverageVerified仍false），见[装配说明（已归档）](docs/archive/content-foundations-integration-296.md)。设置键：`run_upload_require_token`（`1`=SOP run 文件上传要令牌·缺省关=旧直传语义）。。凭据库：`WM_VAULT_PATH`（库文件·缺省 `DATA_DIR/vault/default.json`；指向 `$DSH_HOME/vault/default.json` 即与 DSH 插件共用——插件开着时同时写会丢更新）
@@ -626,7 +627,7 @@ docs/           layerfs-service-contract-v0/v1.md（LayerFS 服务契约） data
 data/           SQLite 数据文件（git 忽略）
 ```
 
-`server/src/mcp-stdio-upstream.ts`（#474）：`settings.mcp_upstreams` 里 `kind` 为 `ygl-trees` 的上游不走 HTTP，由市场启动 `ygl-trees mcp`（stdio）子进程，工作区取该项的 `ygl_home`。子进程只拿运行必需的系统变量，不继承市场的口令和令牌；它的 `YGL_SESSION` 由市场设成 `market-<前缀>`。
+`server/src/mcp-stdio-upstream.ts`（#474）：`settings.mcp_upstreams` 里 `kind` 为 `ygl-trees` 的上游不走 HTTP，由市场启动 `ygl-trees mcp`（stdio）子进程，工作区取该项的 `ygl_home`。子进程只拿运行必需的系统变量，不继承市场的口令和令牌；它的 `YGL_SESSION` 由市场设成 `market-<前缀>`；上游若配了 `ygl_project`，市场把它设成子进程的 `YGL_PROJECT`（`ygl_project?` 是该类上游的可选字段，形状 `{prefix, kind: "ygl-trees", ygl_home, ygl_project?, enabled?, allowed_tools?, toolCallTimeoutMs?}`），不配则不设。
 
 结构上的约定（新东西该写在哪）见仓库根的 `CONTRIBUTING.md`。`node scripts/tech-route-check.mjs` 把这些约定量成数字，对照 `tech-route.json` 里的基线；CI 每次把体检表写进摘要页。预算档的检查比基线多了、红线档的检查高于目标，CI 就失败；清单相对 main 放宽了预算档、红线档（基线调大、红线目标放宽、档位调低）而那条规则没写 `loosen_reason`（一句话、带 PR 号），CI 也失败；其余只报告。每项现在是哪一档，以 `tech-route.json` 为准。
 

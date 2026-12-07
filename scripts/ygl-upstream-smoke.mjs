@@ -35,6 +35,8 @@ rl.on('line', (line) => {
       domain: a.domain ?? null, action: a.action ?? null, scope: a.scope ?? null,
       ...(a.big ? { padding: 'x'.repeat(70_000) } : {}),
       verifyAllowCmdSet: Object.prototype.hasOwnProperty.call(process.env, 'YGL_VERIFY_ALLOW_CMD'), verifyAllowCmd: process.env.YGL_VERIFY_ALLOW_CMD,
+      // #474：项目固定方式——上游配了 ygl_project 就必须落到子进程的 YGL_PROJECT；没配就不该有这个变量
+      projectSet: Object.prototype.hasOwnProperty.call(process.env, 'YGL_PROJECT'), project: process.env.YGL_PROJECT ?? null,
       leaked: Object.keys(process.env).filter((k) => /ADMIN|TOKEN|KEY|SECRET|PASSWORD|REDIS|ODOO|MCP_|WM_/i.test(k)) };
     return out({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(info) }] } });
   }
@@ -217,6 +219,22 @@ try {
   ok('Y4 YGL_VERIFY_ALLOW_CMD 显式为空（command 型检查一律 ERROR）', info?.verifyAllowCmdSet === true && info.verifyAllowCmd === '', JSON.stringify(info));
   ok('Y4 子进程环境里没有市场的口令、令牌、网关密钥', Array.isArray(info?.leaked) && info.leaked.length === 0, JSON.stringify(info?.leaked));
 
+  // #474 遗留口径：同一前缀的子进程共用一个 YGL_SESSION，项目必须由上游配置钉住，不能靠进程内的「当前项目」
+  let badProject = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, ygl_project: '   ' }]);
+  ok('Y10 ygl_project 不能是空白', badProject.status === 400 && String(badProject.body?.error ?? '').includes('ygl_project'), JSON.stringify(badProject.body));
+  badProject = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, ygl_project: 'x'.repeat(101) }]);
+  ok('Y10 ygl_project 最多 100 字', badProject.status === 400 && String(badProject.body?.error ?? '').includes('100'), JSON.stringify(badProject.body));
+  badProject = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, ygl_project: 'a\u0001b' }]);
+  ok('Y10 ygl_project 不能含控制字符', badProject.status === 400 && String(badProject.body?.error ?? '').includes('控制字符'), JSON.stringify(badProject.body));
+  ok('Y10 只配工作区时子进程没有 YGL_PROJECT（保持原样：按工作区当前项目）', info?.projectSet === false, JSON.stringify({ projectSet: info?.projectSet, project: info?.project }));
+  let pinned = await put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: teamA, enabled: true, allowed_tools: ['read', 'write', 'verify', 'doctor'], toolCallTimeoutMs: 1500, ygl_project: 'team-SuperAgent--生产服务组' }]);
+  ok('Y10 配了 ygl_project 能保存', pinned.status === 200, JSON.stringify(pinned.body).slice(0, 200));
+  const listed = await call('GET', '/api/mcp/upstreams', undefined, AT);
+  const yglaRow = (listed.body?.upstreams ?? listed.body ?? []).find?.((u) => u?.prefix === 'ygla');
+  ok('Y10 列表回显 ygl_project', yglaRow?.ygl_project === 'team-SuperAgent--生产服务组', JSON.stringify(yglaRow ?? listed.body).slice(0, 240));
+  j = await rpc(member, 'tools/call', { name: 'ygla__read', arguments: { domain: 'agent', action: 'brief' } });
+  const pinnedInfo = text(j);
+  ok('Y10 配了 ygl_project 后子进程拿到 YGL_PROJECT（改配置换进程）', pinnedInfo?.projectSet === true && pinnedInfo.project === 'team-SuperAgent--生产服务组', JSON.stringify({ projectSet: pinnedInfo?.projectSet, project: pinnedInfo?.project, pid: pinnedInfo?.pid }));
   j = await rpc(reader, 'tools/call', { name: 'ygla__write', arguments: {} });
   ok('Y5 只读会话调 write 被拒（同不存在）', j.error?.code === -32601, JSON.stringify(j).slice(0, 160));
   j = await rpc(reader, 'tools/call', { name: 'ygla__read', arguments: { domain: 'kb', action: 'show', id: 'n1' } });
