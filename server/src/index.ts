@@ -925,11 +925,12 @@ async function workbenchDeleteCore(id: number, deleter: CardDeleter = { kind: 'a
 }
 
 /**
- * #452 G2：一张台删掉后，把未撤销会话 grants 里指向它的 `工具@台` 剔掉。每个改到的会话写一行 grants_update 审计
- * （actor system:workbench-delete，before/after 如实，与 #1317 直接保存同一张表、同一事务）；全局授权、别的台、已撤销会话不动；
- * 未结申请不动（批准时已对已删台整单 409）。返回改到的会话数。
+ * #452 G2：一批台删掉后，把未撤销会话 grants 里指向它们的 `工具@台` 剔掉。每个改到的会话写一行 grants_update 审计
+ * （actor 写明来源：删台 system:workbench-delete、整库导入替换 system:import-replace；before/after 如实，与 #1317 直接保存
+ * 同一张表、同一事务）；全局授权、别的台、已撤销会话不动；未结申请不动（批准时已对已删台整单 409）。返回改到的会话数。
  */
-function pruneGrantsOfDeletedBench(wid: number): number {
+function pruneGrantsOfDeletedBenches(wids: ReadonlySet<number>, actor: string, note: string): number {
+  if (wids.size === 0) return 0;
   const mcp = svc<McpService>('mcp');
   const live = (mcp.sessions() as Array<{ id: number; grants: string; revoked_at: string | null }>).filter((s) => !s.revoked_at);
   let changed = 0;
@@ -937,10 +938,10 @@ function pruneGrantsOfDeletedBench(wid: number): number {
   try {
     for (const s of live) {
       const before = parseToolList(s.grants);
-      const after = before.filter((t) => parseGrant(t).wid !== wid);
+      const after = before.filter((t) => { const w = parseGrant(t).wid; return w === null || !wids.has(w); });
       if (after.length === before.length) continue;
       mcp.sessionGrants(s.id, JSON.stringify(after));
-      mcp.grantAuditInsert(s.id, null, 'grants_update', 'system:workbench-delete', JSON.stringify(before), JSON.stringify(after), `台 ${wid} 已删除，剔除指向它的按台授权`);
+      mcp.grantAuditInsert(s.id, null, 'grants_update', actor, JSON.stringify(before), JSON.stringify(after), note);
       changed++;
     }
     mcp.accessTxCommit();
@@ -949,6 +950,9 @@ function pruneGrantsOfDeletedBench(wid: number): number {
     throw e;
   }
   return changed;
+}
+function pruneGrantsOfDeletedBench(wid: number): number {
+  return pruneGrantsOfDeletedBenches(new Set([wid]), 'system:workbench-delete', `台 ${wid} 已删除，剔除指向它的按台授权`);
 }
 
 /** 审计主体：只认已核的管理口令；X-Market-Client 等自报头不算身份 */
@@ -2929,7 +2933,8 @@ registerAdminTokenRoutes(http, { adminTokenCheck, adminReqs, dbAdminTokenSet, db
 const settingsAdminRead = async (req: express.Request): Promise<boolean> => { if (!browserMarked(req) && rawLoopback(req)) return true; await markAdmin(req); return adminHeaderOk(req); };
 registerSettingsRoutes(http, { armPatrol, adminRead: settingsAdminRead }); // 本机命令行也看全部（写设置它本来就能过写请求总门）
 
-registerExportImportRoutes(http, { listWorkbenches, maskForApi, URL_POLICY, admitOrDeny, restSubject, markAdmin: markAdmin, adminGuard, settingsAdminRead });
+registerExportImportRoutes(http, { listWorkbenches, maskForApi, URL_POLICY, admitOrDeny, restSubject, markAdmin: markAdmin, adminGuard, settingsAdminRead,
+  pruneGrantsOfReplacedBenches: (wids) => pruneGrantsOfDeletedBenches(wids, 'system:import-replace', `整库导入替换删掉了 ${wids.size} 张台，剔除指向它们的按台授权`) });
 
 // ---------- 凭据库（融合 dsh-vault）：读写全部过 vaultGuard ----------
 // 与 adminGuard 同口径，只多认一种浏览器形态：同源 GET 不带 Origin（只有 Sec-Fetch-Site: same-origin），

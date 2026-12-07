@@ -686,6 +686,31 @@ try {
   }
   r = await call('PUT', `/api/mcp/sessions/${s.id}/grants`, { grants: [`workbench_vars_set@${B}`, `workbench_vars_set@${A}`] }, AT);
   ok('台已删除：新加它的 工具@台 400', r.status === 400 && String(r.body?.error).includes('台不存在'), JSON.stringify(r.body));
+  // ============ #452 G2：整库导入替换也剔除指向被删台的 工具@台 ============
+  {
+    const E = await wbCreate('imp-e'), F2 = await wbCreate('imp-f');
+    const held = await newSession('imp-holder', ['workbench_list', `workbench_vars_set@${E}`, `workbench_vars_get@${F2}`]);
+    const gone = await newSession('imp-revoked', [`workbench_vars_set@${E}`]);
+    ok('（准备）撤销一个持有台 E 的会话', [200, 204].includes((await call('DELETE', `/api/mcp/sessions/${gone.id}`, null, AT)).status));
+    const auditRows = () => { const d = dbw(); try { return d.prepare("SELECT session_id, request_id, action, grants_before, grants_after, note FROM mcp_grant_audit WHERE actor = 'system:import-replace' ORDER BY id").all(); } finally { d.close(); } };
+    const revokedGrants = () => { const d = dbw(); try { return JSON.parse(d.prepare('SELECT grants FROM mcp_sessions WHERE id = ?').get(gone.id).grants); } finally { d.close(); } };
+    // merge 不删台：授权原样、不写审计
+    r = await call('POST', '/api/import?mode=merge', { workbenches: [{ name: 'imp-m', url: 'http://127.0.0.1:9/imp-m/' }] }, AT);
+    ok('merge 导入不删台：授权原样、不写导入剔除审计', r.status === 200 && JSON.stringify(await grantsOf(held.id)) === JSON.stringify(['workbench_list', `workbench_vars_set@${E}`, `workbench_vars_get@${F2}`]) && auditRows().length === 0, JSON.stringify(r.body));
+    // replace 删掉全部旧台：指向它们的 工具@台 都剔掉，全局授权原样
+    r = await call('POST', '/api/import?mode=replace', { workbenches: [{ name: 'imp-new', url: 'http://127.0.0.1:9/imp-new/' }] }, AT);
+    const after = await grantsOf(held.id);
+    ok('replace 导入：指向被替换掉的台的 工具@台 当场剔除，全局授权原样', r.status === 200 && JSON.stringify(after) === JSON.stringify(['workbench_list']), JSON.stringify({ status: r.status, after }));
+    const rows = auditRows();
+    const mine = rows.filter((x) => x.session_id === held.id);
+    ok('replace 剔除写审计：改到的会话各一行 grants_update，request_id 空，actor system:import-replace，before/after 如实',
+      mine.length === 1 && mine[0].action === 'grants_update' && mine[0].request_id === null
+      && JSON.parse(mine[0].grants_before).includes(`workbench_vars_set@${E}`) && JSON.stringify(JSON.parse(mine[0].grants_after)) === '["workbench_list"]'
+      && mine[0].note.includes('导入'), JSON.stringify(rows));
+    ok('replace 导入：已撤销会话的授权不动、不写审计', JSON.stringify(revokedGrants()) === JSON.stringify([`workbench_vars_set@${E}`]) && !rows.some((x) => x.session_id === gone.id), JSON.stringify(revokedGrants()));
+    const newId = ((await call('GET', '/api/workbenches', null, AT)).body ?? []).find((w) => w.name === 'imp-new')?.id;
+    ok('replace 导入后新卡片的台号不是旧号（AUTOINCREMENT，不会把旧授权接到新台上）', Number.isInteger(newId) && newId !== E && newId !== F2, String(newId));
+  }
 } catch (e) {
   fail++;
   console.log(`  ✗ 异常 ${e?.stack ?? e}`);
