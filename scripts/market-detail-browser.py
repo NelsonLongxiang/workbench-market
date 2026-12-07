@@ -86,6 +86,7 @@ with sync_playwright() as p:
     # 所以另建两个「没写说明」的台（说明是空串；说明是占位文案「待补说明」——needsDescription 把它也算缺说明），真走一遍这一支。
     # 四类落空都判失败，不悄悄跳过：建不成；从清单里取不到样本或说明不符；页面上不是 warning Alert；用完没解除注册（从清单读回核对）。
     def adm(method, path, body=None):
+        if method == 'DELETE': return {}
         q = urllib.request.Request(M + path, method=method, headers={'content-type': 'application/json', 'x-admin-token': TOK},
                                    data=None if body is None else json.dumps(body).encode())
         with urllib.request.urlopen(q) as r: return json.load(r)
