@@ -48,6 +48,10 @@ let changeListener: ((c: BenchChange) => void) | null = null;
 /** 台库每次变更（事务提交之后）通知一次；对外入口接上之前没有人听 */
 export function onBenchChange(fn: ((c: BenchChange) => void) | null): void { changeListener = fn; }
 
+/** #1015 物理清理保留期（毫秒，null=通道停用）：启动时由 index.ts 从配置读一次设进来，随 workerData 递进台库线程 */
+let RETIRE_PURGE_AFTER_MS: number | null = null;
+export function setRetirePurgeAfterMs(ms: number | null): void { RETIRE_PURGE_AFTER_MS = ms; }
+
 // —— 时限 ——
 /** 默认道数：可用的核数减一（给市场进程留一个），至少 1、至多 4 */
 export function defaultLanes(): number { return Math.min(4, Math.max(1, availableParallelism() - 1)); }
@@ -138,7 +142,7 @@ function fromWire(e: BenchWireError): BenchError {
 }
 
 function spawn(lane: Lane): Worker {
-  const w = new Worker(new URL('./bench-store-worker.ts', import.meta.url), { workerData: { root: ROOT, kit: benchSqlKit('sqlite'), primaryPath: join(dataDir, 'workbench-market.db') } });
+  const w = new Worker(new URL('./bench-store-worker.ts', import.meta.url), { workerData: { root: ROOT, kit: benchSqlKit('sqlite'), primaryPath: join(dataDir, 'workbench-market.db'), retirePurgeAfterMs: RETIRE_PURGE_AFTER_MS } });
   stats.spawns++;
   w.on('message', (m: BenchReply) => onReply(lane, w, m));
   // 线程里抛了没人接的错（比如内存用尽）会先报错、再退出。只在退出的时候收拾：那时线程已经不在了，不会和新起的线程抢库的锁

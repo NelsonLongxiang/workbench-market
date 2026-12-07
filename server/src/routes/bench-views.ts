@@ -46,11 +46,17 @@ export type BenchViewsConfig = {
   imageGalleryUploadBase: string | null;
   imageGalleryUploadToken: string | null;
   imageIngestHourlyMax: number;
+  /** #1015 退役态数据集物理清理的保留期（毫秒）：null = 通道永远拒绝（待属主裁定，见 README） */
+  retirePurgeAfterMs: number | null;
 };
 /** 启动时读一次：WM_BENCH_VIEWS（on / off，缺省 on）；WM_IMAGE_GALLERY_BASE（图库前缀）；WM_IMAGE_GALLERY_UPLOAD_BASE（图库上传前缀，缺省同读前缀）；WM_IMAGE_GALLERY_UPLOAD_TOKEN（图库上传凭据，仅服务端持用）；WM_IMAGE_INGEST_HOURLY_MAX（按台每小时入库上限，缺省 120）。不合法拒绝启动 */
 export function benchViewsConfig(env: NodeJS.ProcessEnv = process.env): BenchViewsConfig {
   const raw = String(env.WM_BENCH_VIEWS ?? '').trim();
   if (raw !== '' && raw !== 'on' && raw !== 'off') throw new Error(`WM_BENCH_VIEWS 只接受 on 或 off，现在是 ${JSON.stringify(raw)}`);
+  // #1015 物理清理保留期（待属主裁定）：未设置/非正整数 = null = 通道永远拒绝。在这里读一次，随 workerData 递进台库线程
+  const purgeRaw = String(env.WM_RETIRE_PURGE_AFTER_MS ?? '').trim();
+  const purgeN = Number(purgeRaw);
+  const retirePurgeAfterMs = purgeRaw !== '' && /^\d+$/.test(purgeRaw) && Number.isSafeInteger(purgeN) && purgeN > 0 ? purgeN : null;
   const imageGalleryBase = galleryBaseOf(String(env.WM_IMAGE_GALLERY_BASE ?? '').trim(), 'WM_IMAGE_GALLERY_BASE');
   const uploadRaw = String(env.WM_IMAGE_GALLERY_UPLOAD_BASE ?? '').trim();
   const imageGalleryUploadBase = uploadRaw ? galleryBaseOf(uploadRaw, 'WM_IMAGE_GALLERY_UPLOAD_BASE') : imageGalleryBase;
@@ -64,7 +70,7 @@ export function benchViewsConfig(env: NodeJS.ProcessEnv = process.env): BenchVie
     }
     imageIngestHourlyMax = n;
   }
-  return { on: raw !== 'off', imageGalleryBase, imageGalleryUploadBase, imageGalleryUploadToken: tokenRaw || null, imageIngestHourlyMax };
+  return { on: raw !== 'off', imageGalleryBase, imageGalleryUploadBase, imageGalleryUploadToken: tokenRaw || null, imageIngestHourlyMax, retirePurgeAfterMs };
 }
 /** 图库前缀：http(s)，以 / 结尾，不带账号口令、查询串和片段（docs/image-step1.md 第三节）；空就是没配 */
 function galleryBaseOf(raw: string, envName: string): string | null {
@@ -289,7 +295,7 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     (req, _res, s, actor) => s.dropDataset(req.params.name, ctxOf(req, actor, req.query.note))));
   // 物理清理退役数据集（#1015 工程件）：只对退役态放行；保留期 WM_RETIRE_PURGE_AFTER_MS 未配置时通道 fail-closed（口径待属主）
   app.delete('/api/bench-views/:bench/datasets/:name/retired', { action: 'bench-store.dataset-retire-purge', kind: 'decide', statusNotVerdict: NOT_VERDICT }, on('bench-store.dataset-retire-purge',
-    (req, _res, s, actor) => s.retirePurge(req.params.name, ctxOf(req, actor, req.query.note))));
+    (req, _res, s, actor) => s.retirePurge(req.params.name, req.body?.confirm_name, req.body?.reason, ctxOf(req, actor, req.query.note))));
   // 行的写入：请求体是行的数组（JSON 文本），原样递给工作线程解析。op=replace / upsert / append / delete（delete 时给的是主键的数组）
   app.post('/api/bench-views/:bench/datasets/:name/rows', { action: 'bench-store.rows-write', kind: 'write', statusNotVerdict: NOT_VERDICT },
     // 请求体最后才收：开关、认人、判定、台的登记、op 都过了才读。没过的请求一个字节都不进内存
