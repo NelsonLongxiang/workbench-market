@@ -157,6 +157,15 @@ function toRunRefView(row: RunRefRow): WorkItemVerifyRunRefView {
 
 const nowIso = (): string => new Date().toISOString();
 
+/**
+ * 候选上没有确认记录，或有一条（2c-1 时代落下的）：没撤销、对得上这条候选（摘要、非作者）、原确认人现在仍作数，再确认才补得上采用。
+ * 读面 confirmable() 和写入口 confirmSpec 共用这一处，两头同一判定。
+ */
+function adoptableConfirmation(row: SpecBindingRow, c: SpecConfirmationRow | undefined, confirmerCurrent: (principal: string) => boolean): boolean {
+  if (!c) return true;
+  return isConfirmationValidForBinding(toBindingView(row, c), toConfirmationView(c)) && confirmerCurrent(c.confirmed_by);
+}
+
 /** 回读一条已落账的确认（§7.2：确认独立落账，按 binding_id + revision 唯一）。 */
 function readConfirmation(bindingId: string, revision: number): SpecConfirmationRow | undefined {
   return db.prepare(
@@ -229,15 +238,9 @@ export class WorkItemVerifyService extends Service {
 
   /** 这个人现在能不能确认最新候选（不含「他在不在确认人里」，那一条由调用方判） */
   confirmable(itemId: string, principal: string, confirmerCurrent: (principal: string) => boolean = () => false): boolean {
-    const row = db.prepare('SELECT id, revision, status, provenance_verified, submitted_by FROM work_item_verify_spec_bindings WHERE item_id = ? ORDER BY revision DESC LIMIT 1')
-      .get(itemId) as Pick<SpecBindingRow, 'id' | 'revision' | 'status' | 'provenance_verified' | 'submitted_by'> | undefined;
-    return !!row && row.status === 'pending_confirm' && row.provenance_verified === 1 && row.submitted_by !== principal && this.adoptableConfirmation(row.id, row.revision, confirmerCurrent);
-  }
-
-  /** 候选上没有确认记录，或有一条（2c-1 时代落下的）没撤销、原确认人现在仍作数：再确认才补得上采用。和 confirmSpec 同一判法 */
-  private adoptableConfirmation(bindingId: string, revision: number, confirmerCurrent: (principal: string) => boolean): boolean {
-    const c = readConfirmation(bindingId, revision);
-    return !c || (c.revoked_at === '' && confirmerCurrent(c.confirmed_by));
+    const row = db.prepare('SELECT * FROM work_item_verify_spec_bindings WHERE item_id = ? ORDER BY revision DESC LIMIT 1')
+      .get(itemId) as SpecBindingRow | undefined;
+    return !!row && row.status === 'pending_confirm' && row.provenance_verified === 1 && row.submitted_by !== principal && adoptableConfirmation(row, readConfirmation(row.id, row.revision), confirmerCurrent);
   }
 
   /** 只读查询单件事项的目标验收绑定视图；不触发 CLI，不写任何表。actions 由调用方按看的人给。 */
@@ -314,9 +317,11 @@ export class WorkItemVerifyService extends Service {
     `).all(item.id, MAX_VERIFY_RUN_REFS) as RunRefRow[];
 
     // 有 active 行但确认人已不作数：停止采用（unverified），要重新挂、重新确认；确认记录和历史保留
-    const machineState = rawActiveBinding && !activeBinding
+    // 确认人不作数之后重挂了新修订：新修订在核对或待确认时，如实显示它的状态（checking_spec / pending_confirm），不再停在 unverified
+    const retrying = !activeBinding && (latestBinding?.status === 'checking' || latestBinding?.status === 'pending_confirm');
+    const machineState = rawActiveBinding && !activeBinding && !retrying
       ? 'unverified'
-      : deriveVerifyMachineState({ goalStatus, activeBinding: rawActiveBinding, latestBinding });
+      : deriveVerifyMachineState({ goalStatus, activeBinding: retrying ? null : rawActiveBinding, latestBinding });
 
     return {
       item_id: item.id,
@@ -430,8 +435,8 @@ export class WorkItemVerifyService extends Service {
     const bad = digestProblem();
     if (bad) return { ok: false, code: bad };
     if (existing && existing.revoked_at !== '') return { ok: false, code: 'confirmation_revoked' };
-    // 2c-1 时代的旧确认补采用：原确认人现在要仍作数（统筹 17:35Z 裁定第 4 条：名单撤销后，已有确认不再可采用）
-    if (existing && !input.confirmerCurrent(existing.confirmed_by)) return { ok: false, code: 'confirmation_not_current' };
+    // 2c-1 时代的旧确认补采用：旧确认要对得上这条候选（摘要、非作者），原确认人现在要仍作数（统筹 17:35Z 裁定第 4 条：名单撤销后，已有确认不再可采用）
+    if (!adoptableConfirmation(row, existing, input.confirmerCurrent)) return { ok: false, code: 'confirmation_not_current' };
 
     const at = nowIso();
     db.exec('BEGIN IMMEDIATE');
