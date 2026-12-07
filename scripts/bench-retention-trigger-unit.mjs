@@ -1,70 +1,111 @@
 #!/usr/bin/env node
 /**
- * #994 路线 B 首片的红点用例：口径 docs/data-views.md §14。
- *  - bs_dataset_versions：改 sha256 必须被触发器拦（旧代码上红点）；改 author/note 照常通过。
- *  - bs_snapshots：改 reason 照常通过（replace 归因路径，bench-store-core.ts:1251）；改 dataset/dataset_version/at 必须被拦。
- *  - 清旧路径仍通：六表的清旧 DELETE 不受影响（audit 脚本锁 no_delete 不存在；这里直接跑清旧语义的 DELETE）。
+ * #994 路线 B 首片的红点用例：口径 docs/data-views.md §14（2026-12-07 按实际列修正）。
+ *
+ * 三面都要测到（评审 7491128844 的教训）：
+ *  1. 拦：改受守列 -> 必须报**触发器自己**的消息（不是「no such column」这类语句错误），否则算没拦住；
+ *  2. 放：改 reason（replace 归因路径 bench-store-core.ts:1251）必须通过；
+ *  3. 清旧 DELETE 必须仍然能跑；且六张清旧表没有 no_delete。
+ * 另外测两件评审点出的结构性事实：
+ *  4. bs_dataset_versions 没有 sha256 列（触发器不能写成 UPDATE OF sha256——那会静默失效）；
+ *  5. 存量第 3 版台库打开后也带守卫（init 每次开库执行 retentionGuards）。
+ *
  * 用法：node scripts/bench-retention-trigger-unit.mjs
  */
-import { mkdirSync, rmSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { resolve, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = join(HERE, '..');
-const OUT = join(ROOT, 'tmp', 'bench-retention-trigger-unit');
-rmSync(OUT, { recursive: true, force: true });
-mkdirSync(join(OUT, 'main'), { recursive: true });
-process.env.DATA_DIR = join(OUT, 'main');
-const { benchSqlKit } = await import(pathToFileURL(join(ROOT, 'server', 'src', 'db.ts')).href);
+const HERE = fileURLToPath(new URL('.', import.meta.url));
+const ROOT = resolve(HERE, '..');
+mkdirSync(join(ROOT, 'tmp'), { recursive: true });
+const DATA = mkdtempSync(join(ROOT, 'tmp', 'bench-retention-trigger-'));
+process.env.DATA_DIR = DATA;
+
+const { benchSqlKit } = await import('../server/src/db.ts');
+const { benchStore, closeBenchStores } = await import('../server/src/services/bench-store.ts');
+const { RETENTION_GUARDS } = await import('../server/src/bench-retention-triggers.ts');
 
 let pass = 0, fail = 0;
-const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ ' + name + ' ' + (typeof extra === 'string' ? extra : JSON.stringify(extra))); } };
+const ok = (n, c, x = '') => { if (c) { pass++; console.log('  ✓ ' + n); } else { fail++; console.log('  ✗ ' + n + ' ' + (typeof x === 'string' ? x : JSON.stringify(x))); } };
+/** 期待被触发器拦：只认消息里带指定片段的错误，别的异常（语法、缺列）不算拦住 */
+const blockedBy = (fn, needle) => { try { fn(); return { blocked: false, why: 'no error' }; } catch (e) { const m = String(e.message ?? e); return { blocked: m.includes(needle), why: m }; } };
 
 const kit = benchSqlKit('sqlite');
-const db = new DatabaseSync(join(OUT, 't.sqlite'));
+const db = new DatabaseSync(join(DATA, 'unit.sqlite'));
 for (const s of kit.schema) db.exec(s);
+for (const s of kit.retentionGuards) db.exec(s);
 
-const ins = db.prepare("INSERT INTO bs_dataset_versions (dataset, version, title, columns, key_cols, author, note, at) VALUES ('d1', 1, 't', '[]', '[]', 'a', 'n', 1)");
-ins.run();
-const insSnap = db.prepare("INSERT INTO bs_snapshots (dataset, dataset_version, reason, row_count, content, content_sha256, author, at) VALUES ('d1', 1, 'create', 0, '[]', 'x', 'a', 1)");
-insSnap.run();
+// 4) 结构事实：bs_dataset_versions 没有 sha256 列（带 sha256 的是 bs_view_versions）
+const cols = (t) => db.prepare('SELECT name FROM pragma_table_info(?)').all(t).map((r) => String(r.name));
+ok('bs_dataset_versions 没有 sha256 列（口径表 2026-12-07 已按实际列修正）', !cols('bs_dataset_versions').includes('sha256'), cols('bs_dataset_versions'));
+ok('bs_view_versions 才有 sha256', cols('bs_view_versions').includes('sha256'));
 
-// 红点 1：改 sha256 被拦
-let blocked = false;
-try { db.prepare("UPDATE bs_dataset_versions SET sha256 = 'deadbeef' WHERE dataset = 'd1' AND version = 1").run(); } catch { blocked = true; }
-ok('红点：bs_dataset_versions 改 sha256 被触发器拦', blocked);
+db.prepare("INSERT INTO bs_dataset_versions (dataset, version, title, columns, key_cols, author, note, at) VALUES ('d1', 1, 't', '[]', '[]', 'a', 'n', 1)").run();
+db.prepare("INSERT INTO bs_snapshots (dataset, dataset_version, reason, row_count, content, content_sha256, author, at) VALUES ('d1', 1, 'create', 0, '[]', 'x', 'a', 1)").run();
 
-// 放行：改 note 不碰 sha256
-let noteOk = false;
-try { db.prepare("UPDATE bs_dataset_versions SET note = 'n2' WHERE dataset = 'd1' AND version = 1").run(); noteOk = true; } catch {}
-ok('放行：bs_dataset_versions 改 note 不受影响', noteOk);
-
-// 红点 2：改 snapshot 身份列被拦（dataset/dataset_version/at）
-for (const [col, val] of [['dataset', "'d2'"], ['dataset_version', '9'], ['at', '99']]) {
-  let b = false;
-  try { db.prepare('UPDATE bs_snapshots SET ' + col + ' = ' + val + ' WHERE id = 1').run(); } catch { b = true; }
-  ok('红点：bs_snapshots 改 ' + col + ' 被触发器拦', b);
+// 1) 拦：版本行整行不改（逐个可写列都试，消息必须是触发器的）
+const VERSION_SETTABLE = ['title', 'columns', 'key_cols', 'author', 'note', 'at', 'version'];
+const VERSION_MSG = '版本行建好即不改';
+for (const col of VERSION_SETTABLE) {
+  const r = blockedBy(() => db.prepare('UPDATE bs_dataset_versions SET ' + col + " = 'zz' WHERE dataset = 'd1'").run(), VERSION_MSG);
+  ok('拦：bs_dataset_versions 改 ' + col + ' 被触发器拒（消息来自触发器）', r.blocked, r.why);
 }
 
-// 放行：改 reason（replace 归因路径）
-let reasonOk = false;
-try { db.prepare("UPDATE bs_snapshots SET reason = 'replace' WHERE id = 1").run(); reasonOk = true; } catch {}
-ok('放行：bs_snapshots 改 reason 不受影响（replace 归因路径）', reasonOk);
+// 2) 拦：快照除 reason 外逐列都拦
+for (const col of RETENTION_GUARDS.snapshots.columns) {
+  const val = (col === 'row_count' || col === 'id' || col === 'dataset_version' || col === 'at') ? '99' : "'zz'";
+  const r = blockedBy(() => db.prepare('UPDATE bs_snapshots SET ' + col + ' = ' + val + ' WHERE id = 1').run(), '只有 reason 允许改');
+  ok('拦：bs_snapshots 改 ' + col + ' 被触发器拒（消息来自触发器）', r.blocked, r.why);
+}
 
-// 清旧路径仍通：按口径的 DELETE 语义照常执行
+// 3) 放：reason（replace 归因）
+let reasonOk = false;
+try { db.prepare("UPDATE bs_snapshots SET reason = 'replace' WHERE id = 1").run(); reasonOk = true; } catch (e) { reasonOk = false; }
+ok('放：bs_snapshots 改 reason 通过（replace 归因路径）', reasonOk);
+const reasonVal = db.prepare('SELECT reason FROM bs_snapshots WHERE id = 1').get().reason;
+ok('放：reason 的新值写进去了', reasonVal === 'replace', reasonVal);
+
+// 3b) 清旧路径仍通
 const del1 = db.prepare("DELETE FROM bs_dataset_versions WHERE dataset = 'd1' AND version <= 1").run();
 const del2 = db.prepare("DELETE FROM bs_snapshots WHERE id = 1").run();
 ok('清旧路径仍通：bs_dataset_versions 口径 DELETE 可执行', del1.changes >= 0);
 ok('清旧路径仍通：bs_snapshots 口径 DELETE 可执行', del2.changes >= 0);
-
-// 六表无 no_delete（与 bench-table-guard-audit 同口径，双保险）
 const trig = db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all().map((x) => String(x.name));
 const RETENTION = ['bs_writes', 'bs_changes', 'bs_dataset_versions', 'bs_view_versions', 'bs_snapshots', 'bs_snapshot_rows'];
-ok('六表仍无 no_delete 触发器', RETENTION.every((t) => !trig.some((n) => n === t + '_no_delete')));
-
+ok('六表仍无 no_delete 触发器', RETENTION.every((t) => !trig.some((n) => n === t + '_no_delete')), trig.filter((n) => n.endsWith('_no_delete')));
 db.close();
-rmSync(OUT, { recursive: true, force: true });
+
+// 5) 存量第 3 版台库：先真开一个库，关掉后把守卫删掉（模拟本片之前建的库），再打开必须补上
+const SLUG = 'legacy';
+const first = await benchStore(SLUG);
+await first.datasets();
+await closeBenchStores?.();
+const legacyPath = join(DATA, 'bench-stores', SLUG + '.sqlite');
+const between = new DatabaseSync(legacyPath);
+const ver = between.prepare("SELECT v FROM bs_meta WHERE k = 'schema_version'").get()?.v;
+ok('前置：真库的 schema_version 是 3', String(ver) === '3', ver);
+between.exec('DROP TRIGGER IF EXISTS bs_dataset_versions_immutable');
+between.exec('DROP TRIGGER IF EXISTS bs_snapshots_identity_immutable');
+const beforeTriggers = between.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all().map((r) => String(r.name));
+ok('前置：删掉后存量库确实没有守卫', !beforeTriggers.includes('bs_dataset_versions_immutable') && !beforeTriggers.includes('bs_snapshots_identity_immutable'), beforeTriggers);
+between.close();
+let reopenErr = '';
+try { const again = await benchStore(SLUG); await again.datasets(); } catch (e) { reopenErr = String(e.message ?? e); }
+ok('存量第 3 版库能重新打开', reopenErr === '', reopenErr);
+const after = new DatabaseSync(legacyPath);
+const afterTriggers = after.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all().map((r) => String(r.name));
+ok('存量第 3 版库打开后带 bs_dataset_versions_immutable', afterTriggers.includes('bs_dataset_versions_immutable'), afterTriggers);
+ok('存量第 3 版库打开后带 bs_snapshots_identity_immutable', afterTriggers.includes('bs_snapshots_identity_immutable'), afterTriggers);
+// 6) 存量库补上的守卫真的生效（不是只有名字）
+after.prepare("INSERT INTO bs_snapshots (dataset, dataset_version, reason, row_count, content, content_sha256, author, at) VALUES ('d9', 1, 'create', 0, '[]', 'x', 'a', 1)").run();
+const sid = after.prepare("SELECT id FROM bs_snapshots WHERE dataset = 'd9'").get().id;
+const r2 = blockedBy(() => after.prepare("UPDATE bs_snapshots SET author = 'zz' WHERE id = ?").run(sid), '只有 reason 允许改');
+ok('存量库补上的守卫真的拦住改 author', r2.blocked, r2.why);
+after.close();
+await closeBenchStores?.();
+
+rmSync(DATA, { recursive: true, force: true });
 console.log('bench-retention-trigger-unit: ' + pass + ' passed / ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

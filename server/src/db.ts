@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { DB_BUSY_TIMEOUT_MS } from './db-busy.ts';
 import { auditTriggerNames } from './services/db-audit-metadata.ts';
 import { reportGuardContract, type ReportGuardSpec } from './services/bench-report-guards.ts';
+import { benchRetentionGuardSql } from './bench-retention-triggers.ts';
 import { defineConfig, loadConfig } from './config.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -3132,9 +3133,6 @@ function benchStoreSchema(d: BenchDialect): string[] {
     `CREATE INDEX IF NOT EXISTS idx_bs_snapshots_dataset ON bs_snapshots (dataset, id)`,
     // 快照的行：一行数据一条，row 是按留快照时的列次序排的 JSON 数组。bs_snapshots.content 只放列定义和主键
     `CREATE TABLE IF NOT EXISTS bs_snapshot_rows (snapshot_id ${big} NOT NULL, seq ${big} NOT NULL, row TEXT NOT NULL, PRIMARY KEY (snapshot_id, seq))`,
-    // #994 路线 B 首片：窄列守（口径 docs/data-views.md §14）：两列组不许 UPDATE（reason 例外见 bench-store-core.ts:1251）；不加 no_delete（清旧靠 DELETE）。PG 成对语句见 server/src/bench-retention-triggers.ts
-    `CREATE TRIGGER IF NOT EXISTS bs_dataset_versions_sha256_immutable BEFORE UPDATE OF sha256 ON bs_dataset_versions BEGIN SELECT RAISE(ABORT, 'bs_dataset_versions.sha256 建好即不改（#994 路线 B，docs/data-views.md §14）'); END`,
-    `CREATE TRIGGER IF NOT EXISTS bs_snapshots_identity_immutable BEFORE UPDATE OF dataset, dataset_version, at ON bs_snapshots BEGIN SELECT RAISE(ABORT, 'bs_snapshots 只有 reason 允许改；dataset/dataset_version/at 建好即不改（#994 路线 B，docs/data-views.md §14）'); END`,
   ];
 }
 /** 第 2 版：封住旧目录名。旧连接不认识 bench_protocol_v2；已有写事务先于结构迁移提交。 */
@@ -3345,6 +3343,8 @@ export type BenchSqlKit = {
   reportExists: string;
   /** 报告族只增守护的合同清单（#994 P1/P2）：从 reportSchema 同一份语句取出，SQLite 与 PostgreSQL 各 15 条，供只读核账使用（services/bench-report-guards.ts） */
   reportGuards: ReportGuardSpec[];
+  /** #994 路线 B：清旧表的窄规则守卫（SQLite 触发器 / PG 函数+触发器），每次开库无条件执行一遍，存量台库也补上 */
+  retentionGuards: string[];
   /** 固定的几张表 */
   schema: string[];
   /** 打开库时逐条试一遍：哪条跑不通，就是库文件的结构和这份代码对不上（比如还没定稿时旧代码建的文件），明确拒绝，不静默照用 */
@@ -3397,6 +3397,7 @@ export function benchSqlKit(d: BenchDialect): BenchSqlKit {
     reportReviewSchema: benchReportReviewSchema(d),
     reportSchema: benchStoreReportSchema(d),
     reportGuards: reportGuardContract(benchStoreReportSchema(d)),
+    retentionGuards: benchRetentionGuardSql(d),
     reportProbes: [
       'SELECT dimension_id, version, template_version, slots, created_by, created_at FROM bs_report_bindings WHERE 1 = 0',
       'SELECT id, dimension_id, template_version, template_sha256, binding_version, subject, inputs, body, sources, content_sha256, producer, producer_kind, supersedes, created_at, claim_count FROM bs_reports WHERE 1 = 0',
