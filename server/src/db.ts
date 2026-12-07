@@ -3178,6 +3178,38 @@ function benchDatasetLifecycleSchema(d: BenchDialect): string[] {
   ];
 }
 
+/**
+ * #994：台库里只插入、从不改也不清旧的三张记录表——数据集停用/恢复的回执、报告绑定的停用记录、绑定操作号回执。
+ * 改掉或删掉一行会让回执变样、停用的绑定重新生效，所以库层守三样：不能改、不能删、不能用同一个键覆盖。
+ * 覆盖要单独守（SQLite 的 REPLACE 是先删后插，BEFORE UPDATE / DELETE 看不到）；这三张的主键都不是行号，SQLite 里撞行号同样是覆盖。
+ * 覆盖那句话里带 duplicate key：守卫抢在唯一约束前面报错，台库事务层靠这个记号译成「冲突」。
+ */
+const BENCH_LEDGER_TABLES = [
+  { table: 'bs_dataset_operations', key: 'operation_id = NEW.operation_id' },
+  { table: 'bs_report_binding_stops', key: 'dimension_id = NEW.dimension_id AND version = NEW.version' },
+  { table: 'bs_report_binding_operations', key: 'operation_id = NEW.operation_id' },
+] as const;
+function benchLedgerGuards(d: BenchDialect): string[] {
+  return BENCH_LEDGER_TABLES.flatMap(({ table, key }) => {
+    const guards = [
+      { name: `${table}_no_update`, on: 'UPDATE', when: '', msg: `${table} 的记录写下后不能改（#994）` },
+      { name: `${table}_no_delete`, on: 'DELETE', when: '', msg: `${table} 的记录不能删（#994）` },
+      { name: `${table}_no_replace`, on: 'INSERT', when: d === 'sqlite' ? `(${key}) OR rowid = NEW.rowid` : key, msg: `${table} 不能用同一个键覆盖（duplicate key；#994）` },
+    ];
+    return guards.flatMap(({ name, on, when, msg }) => d === 'sqlite'
+      ? [`CREATE TRIGGER IF NOT EXISTS ${name} BEFORE ${on} ON ${table}
+${when ? `WHEN EXISTS (SELECT 1 FROM ${table} WHERE ${when})\n` : ''}BEGIN SELECT RAISE(ABORT, '${msg}'); END`]
+      : [
+        `CREATE OR REPLACE FUNCTION ${name}_fn() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+${when ? `  IF EXISTS (SELECT 1 FROM ${table} WHERE ${when}) THEN\n    RAISE EXCEPTION '${msg}';\n  END IF;\n  RETURN NEW;` : `  RAISE EXCEPTION '${msg}';`}
+END;
+$$`,
+        `CREATE OR REPLACE TRIGGER ${name} BEFORE ${on} ON ${table} FOR EACH ROW EXECUTE FUNCTION ${name}_fn()`,
+      ]);
+  });
+}
+
 function benchReportWriteFence(d: BenchDialect): string[] {
   return d === 'sqlite' ? ['bs_report_bindings', 'bs_reports'].map(table =>
     `CREATE TRIGGER IF NOT EXISTS ${table}_protocol_insert BEFORE INSERT ON ${table}
@@ -3357,6 +3389,8 @@ export type BenchSqlKit = {
   datasetDescriptionExists: string;
   bindingWriteFence: string[];
   bindingOperationSchema: string;
+  /** #994：三张只插入的记录表的守护（开库时在 bindingOperationSchema 之后执行） */
+  ledgerGuards: string[];
   schemaVersion: number;
   /** 附加的表 bs_vars 和它的试读（开库不建、不试；第一次写常量、变量时才建，见 BENCH_STORE_SCHEMA_VERSION） */
   varsSchema: string[];
@@ -3414,6 +3448,7 @@ export function benchSqlKit(d: BenchDialect): BenchSqlKit {
       : "SELECT 1 AS x FROM pragma_table_info('bs_dataset_catalog') WHERE name = 'description'",
     bindingWriteFence: benchReportWriteFence(d),
     bindingOperationSchema: 'CREATE TABLE IF NOT EXISTS bs_report_binding_operations (operation_id TEXT PRIMARY KEY, snapshot_sha256 TEXT NOT NULL, dimension_id TEXT NOT NULL, version INTEGER NOT NULL, FOREIGN KEY (dimension_id, version) REFERENCES bs_report_bindings (dimension_id, version))',
+    ledgerGuards: benchLedgerGuards(d),
     varsSchema: benchStoreVarsSchema(),
     varsProbes: ['SELECT key, kind, value, revision, updated_by, owner, created_at, updated_at FROM bs_vars WHERE 1 = 0'],
     varsExists: d === 'postgres'

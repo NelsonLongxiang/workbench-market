@@ -433,6 +433,8 @@ jobs:
           node scripts/privacy-gate.mjs --selftest
       - name: 台库清旧表的窄规则守卫（#994 路线 B：版本行整行不改·快照只有 reason 可改·清旧 DELETE 仍通·存量第 3 版库打开后补上守卫·六表无 no_delete）
         run: node scripts/bench-retention-trigger-unit.mjs
+      - name: 台库三张只插入记录表的守护（#994：不能改、删、同键覆盖·换键照常追加·旧库打开后补上·PostgreSQL 语句成对）
+        run: node scripts/bench-ledger-guard-test.mjs
       - name: 台库冒烟（数据视图：数据集与改列·四种写入的校验、幂等、上限·快照与退回·查询描述与注入形态·视图描述的核对、版本、并发保存、回退·排队、隔离、标识不逃出目录）
         run: node scripts/bench-store-smoke.mjs && node --disable-warning=ExperimentalWarning scripts/skill-data-views-examples-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-provenance-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-description-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-lineage-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-ref-guard-test.mjs
       - name: 技能 wm-capability-access 里的例子都是真的（隔离实例上逐个调用·点名的字段和常量对得上）
