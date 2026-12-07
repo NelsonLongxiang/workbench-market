@@ -124,6 +124,9 @@
 | `dataset_snapshots` | 列出一个数据集现有的快照：编号、为什么留的（整份替换 / 删行之前 / 删列之前 / 退回之前 / 手工）、多少行、谁、什么时候 | `bench`、`dataset` |
 | `dataset_snapshot` | 手工留一份 | `bench`、`dataset`、`note` |
 | `dataset_restore` | 退回到某一份 | `bench`、`snapshot_id`（从 `dataset_snapshots` 拿）、`note` |
+| `dataset_drop` | 删掉整个数据集，腾出名额；删前自动留一份快照 | `bench`、`dataset`、`note` |
+
+删掉的数据集怎么恢复：`dataset_drop` 的结果里有 `snapshot_id` 和原定义 `definition`。先用 `definition` 重新 `dataset_define` 同名数据集，再 `dataset_restore` 这份快照。同名重建后再留满 5 份新快照，删前那份会被挤掉，要恢复趁早。
 
 每次写入的结果里也带着这次自动留的快照编号（`snapshot_id`），记下来最省事。
 - `append` 和 `upsert` 不自动留快照。要保险，写之前手工留一份。

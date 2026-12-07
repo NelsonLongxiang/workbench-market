@@ -801,6 +801,36 @@ try {
       'R6e MCP：会话只在本台有 report_list，列本台成、列别的台调不到（不回清单）', { g: g.status, own: own.text.slice(0, 60), cross: cross.text.slice(0, 80) });
   }
 
+  console.log('#1358 删除数据集只认范围「全部」的拍板（和退役同一档）：领域上的拍板、只有「做」、别的领域都删不了');
+  {
+    const mkd = await bv(boss, 'POST', '', { slug: 'synth-drop', title: '合成删集台' });
+    const bz = await bv(boss, 'PUT', '/synth-drop/binding', { department: 'zeta' });
+    const def = await bv(boss, 'PUT', '/synth-drop/datasets/tmpx', { key: ['id'], columns: [{ name: 'id', type: 'integer', label: '编号' }] });
+    const has = async () => ((await bv(boss, 'GET', '/synth-drop/datasets')).json?.datasets ?? []).some((d) => d.name === 'tmpx');
+    const tryAs = async (role, scope) => {
+      const ok1 = await activate({ principal: 'user:beta', role, scope });
+      const r = await bv(member, 'DELETE', '/synth-drop/datasets/tmpx');
+      const gid = db.prepare('SELECT id FROM grants WHERE principal_id = ? AND role = ? AND scope = ? AND status = ?').get('user:beta', role, scope, 'active')?.id;
+      const rv = await cli('POST', `/api/grants/${gid}/revoke`, { reason: '合成：#1358 用完收回' });
+      return { granted: ok1, status: r.status, revoked: rv.status, ...(rv.status === 200 ? {} : { why: rv.text?.slice(0, 160) }) };
+    };
+    // area-lead、area-member 只按动作清单给权限（不含 dataset-drop），测不出档位；用按类别给权限的 dept-lead（读写拍板）、dept-member（读写），范围写成 area:<领域>
+    const writer = await tryAs('dept-member', 'area:zeta');
+    // 别的领域用新建的 theta（上面没有绑任何台）。先让 alpha 当它的负责人：领域至少要有一位负责人（dept-lead 也算），否则收回 beta 那条会 409
+    await cli('POST', '/api/areas', { id: 'theta', name: '合成辛领域' });
+    const thetaLead = await activate({ principal: 'user:alpha', role: 'area-lead', scope: 'area:theta' });
+    const otherLead = await tryAs('dept-lead', 'area:theta');
+    const zetaLead = await tryAs('dept-lead', 'area:zeta');
+    const still = await has();
+    check(mkd.status === 201 && bz.status === 200 && def.status === 200 && thetaLead && writer.granted && otherLead.granted && zetaLead.granted
+        && writer.status === 403 && otherLead.status === 403 && zetaLead.status === 403 && still
+        && [writer, otherLead, zetaLead].every((x) => x.revoked === 200),
+      '#1358 台绑在 zeta：zeta 只有「做」的、别的领域（theta）的拍板人、zeta 的拍板人删数据集都 403，数据集还在（用完收回）', { writer, otherLead, zetaLead, still });
+    const byBoss = await bv(boss, 'DELETE', '/synth-drop/datasets/tmpx');
+    check(byBoss.status === 200 && byBoss.json?.dropped === true && !(await has()), '#1358 范围「全部」的管理层删：200', byBoss.text?.slice(0, 160));
+    await bv(boss, 'PUT', '/synth-drop/binding', { department: '' });
+  }
+
   console.log('R5 回应不能改不能删');
   {
     // 台库是单独的文件，经主库查不到：直接开台库

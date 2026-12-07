@@ -120,6 +120,8 @@ access_request { "tools": ["dataset_list@bench:12", "dataset_query@bench:12"], "
 | `dataset_append` | 流水：只加不改 | 主键和已有的行撞了，整批拒收。主键设了 `auto` 的数据集不用给主键，服务端分配，应答的 `ids` 是分配到的号（不要自己查最大值再加一） |
 | `dataset_delete_rows` | 按主键删 | 只给主键；一行也没对上就什么都不做 |
 
+删**整个数据集**（腾出数据集名额）用 `dataset_drop`（`bench`、`dataset`、`note`）：要管理层授予，会话也要单独批这个工具。删前自动留快照，应答给 `snapshot_id` 和原定义 `definition`；现行视图、报告绑定或别的数据集的列 `ref` 还引用它时拒，公共区的不删。要恢复：按 `definition` 重新 `dataset_define` 同名数据集，再 `dataset_restore` 那份快照。
+
 每种要给的东西（`bench` 是台的标识）：
 
 | 工具 | 要给的 |

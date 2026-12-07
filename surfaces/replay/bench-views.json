@@ -7,6 +7,7 @@
     "GET /api/bench-views/:bench/datasets",
     "PUT /api/bench-views/:bench/datasets/:name",
     "PUT /api/bench-views/:bench/datasets/:name/description",
+    "DELETE /api/bench-views/:bench/datasets/:name",
     "POST /api/bench-views/:bench/datasets/:name/rows",
     "POST /api/bench-views/:bench/query",
     "GET /api/bench-views/:bench/datasets/:name/snapshots",
@@ -101,6 +102,14 @@
           "class": "invalid",
           "what": "开关关着：这条路由回 404，登录的管理层也一样",
           "request": { "method": "PUT", "path": "/api/bench-views/demo/datasets/orders/description", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "27", "etag": "W/\"1b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "bench_views_off" } }
+        },
+        {
+          "id": "off-delete-bench-datasets-name",
+          "route": "DELETE /api/bench-views/:bench/datasets/:name",
+          "class": "invalid",
+          "what": "开关关着：删除数据集也回 404",
+          "request": { "method": "DELETE", "path": "/api/bench-views/demo/datasets/orders", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
           "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "27", "etag": "W/\"1b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "bench_views_off" } }
         },
         {
@@ -445,6 +454,19 @@
           "class": "unauthorized",
           "what": "没登录：401",
           "request": { "method": "PUT", "path": "/api/bench-views/demo/datasets/orders/description", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": {} },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required" }
+          }
+        },
+        {
+          "id": "anon-delete-bench-datasets-name",
+          "route": "DELETE /api/bench-views/:bench/datasets/:name",
+          "class": "unauthorized",
+          "what": "没登录删除数据集：401",
+          "request": { "method": "DELETE", "path": "/api/bench-views/demo/datasets/orders", "headers": { "x-forwarded-for": "198.51.100.7" } },
           "response": {
             "status": 401,
             "type": "application/json; charset=utf-8",
@@ -911,6 +933,19 @@
             "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" },
             "json": { "columns": [{ "name": "a", "type": "text" }] }
           },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "33", "etag": "W/\"21-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "bench_views_forbidden" }
+          }
+        },
+        {
+          "id": "member-drop",
+          "route": "DELETE /api/bench-views/:bench/datasets/:name",
+          "class": "unauthorized",
+          "what": "#1358 普通员工删数据集：403（要台管理员的拍板权限）",
+          "request": { "method": "DELETE", "path": "/api/bench-views/demo/datasets/x", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" } },
           "response": {
             "status": 403,
             "type": "application/json; charset=utf-8",
@@ -5253,6 +5288,94 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "27", "etag": "W/\"1b-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": { "error": "bench_not_found" }
+          }
+        },
+        {
+          "id": "drop-prepare",
+          "route": "PUT /api/bench-views/:bench/datasets/:name",
+          "class": "normal",
+          "what": "#1358 准备：建一个只给删除用的数据集",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/datasets/dropme",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "title": "订单", "key": ["id"], "columns": [{ "name": "id", "type": "integer" }, { "name": "day", "type": "date" }, { "name": "region", "type": "text" }, { "name": "amount", "type": "decimal" }] }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "114", "etag": "W/\"72-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "name": "dropme", "version": 1, "created": true, "unchanged": false, "added": ["id", "day", "region", "amount"], "removed": [] }
+          }
+        },
+        {
+          "id": "no-grant-drop",
+          "route": "DELETE /api/bench-views/:bench/datasets/:name",
+          "class": "unauthorized",
+          "what": "#1358 没有任何授予的账号删数据集：403，数据集还在（下一步管理层还能删）",
+          "request": { "method": "DELETE", "path": "/api/bench-views/demo/datasets/dropme", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-claims-admin-000001" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "33", "etag": "W/\"21-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "bench_views_forbidden" }
+          }
+        },
+        {
+          "id": "drop-no-dataset",
+          "route": "DELETE /api/bench-views/:bench/datasets/:name",
+          "class": "invalid",
+          "what": "#1358 删不存在的数据集：404",
+          "request": { "method": "DELETE", "path": "/api/bench-views/demo/datasets/ghostds", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "57", "etag": "W/\"39-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "not_found", "message": "没有数据集 ghostds" }
+          }
+        },
+        {
+          "id": "drop-bad-name",
+          "route": "DELETE /api/bench-views/:bench/datasets/:name",
+          "class": "invalid",
+          "what": "#1358 数据集名写法不对：400",
+          "request": { "method": "DELETE", "path": "/api/bench-views/demo/datasets/Orders", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "56", "etag": "W/\"38-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "数据集名写法不对" }
+          }
+        },
+        {
+          "id": "drop",
+          "route": "DELETE /api/bench-views/:bench/datasets/:name",
+          "class": "normal",
+          "what": "#1358 管理层删数据集：200，应答带删前快照号与原定义",
+          "request": { "method": "DELETE", "path": "/api/bench-views/demo/datasets/dropme", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "411", "etag": "W/\"19b-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "dataset": "dropme",
+              "dropped": true,
+              "row_count": 0,
+              "snapshot_id": 3,
+              "definition": {
+                "name": "dropme",
+                "title": "订单",
+                "description": "",
+                "columns": [
+                  { "name": "id", "type": "integer", "label": "", "required": true },
+                  { "name": "day", "type": "date", "label": "", "required": false },
+                  { "name": "region", "type": "text", "label": "", "required": false },
+                  { "name": "amount", "type": "decimal", "label": "", "required": false }
+                ],
+                "key": ["id"]
+              },
+              "datasets_left": 1
+            }
           }
         }
       ]

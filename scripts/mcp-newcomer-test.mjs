@@ -100,7 +100,7 @@ try {
   {
     const { readFileSync } = await import('node:fs');
     // 有意新增的报告与图片入库工具（#1114），按目录里的位置放回历史基准再比。
-    const ADDED = ['invoke', 'result_read', 'report_list', 'report_get', 'report_generate', 'report_dimension_get', 'report_template_get', 'report_binding_get', 'report_respond', 'image_ingest'];
+    const ADDED = ['invoke', 'result_read', 'dataset_drop', 'report_list', 'report_get', 'report_generate', 'report_dimension_get', 'report_template_get', 'report_binding_get', 'report_respond', 'image_ingest'];
     // 有意改了参数表的工具：去掉这次加的那一处，应当和基准一字不差；放回基准时用现在的那一项
     // dataset_query：查询描述加了 current_only（公共区的数据集只取每条更正链最新那行）
     // view_put：从历史基准到当下已新增 records、dag、gantt 和 flow（若流程图已合入）。

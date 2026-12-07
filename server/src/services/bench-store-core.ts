@@ -55,7 +55,7 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['grantRows', 'read'],
   ['defineDataset', 'write'], ['describeDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'],
   ['snapshot', 'write'], ['restore', 'write'], ['putView', 'write'], ['rollbackView', 'write'], ['backupTo', 'write'], ['submitForm', 'write'],
-  ['updateCell', 'write'],
+  ['updateCell', 'write'], ['dropDataset', 'write'],
   ['varsList', 'read'], ['varGet', 'read'], ['varCount', 'read'], ['varsDigest', 'read'],
   ['varsSyncGet', 'read'],
   ['varInsert', 'write'], ['varUpdate', 'write'], ['varDelete', 'write'], ['varsImport', 'write'], ['varForce', 'write'], ['varsSynced', 'write'], ['varsReplace', 'write'], ['varsHotPending', 'write'], ['varsApplyHot', 'write'],
@@ -1402,6 +1402,36 @@ export class BenchStoreCore {
       const { id, reused } = await this.takeSnapshot(ds, 'manual', c);
       if (!reused) await this.change('dataset.snapshot', ds.name, ds.version, ds.version, { ...c, note: c.note || `快照 #${id}` });
       return { id, dataset: ds.name, row_count: ds.row_count, unchanged: reused };
+    });
+  }
+  /**
+   * #1358 删除一个数据集：腾出数据集名额（上限按 bs_dataset_catalog 的条数算，退役的也占名额，所以只有删才会让计数减少）。
+   * 同一个事务里：现行视图或报告绑定还引用它就拒（和退役同一道），别的数据集有列 ref 指向它也拒（#1247）；公共区的不删；先留一份快照（reason drop，快照里有列定义和全部行），
+   * 再删物理表、生命周期行、目录行和列定义历史，记一条 dataset.drop 变更（谁、何时、哪个集、快照号）。快照与快照行保留：
+   * 按快照里的列定义重新 define 同名数据集后，用现有 restore 退回这份快照即可恢复。退役中的数据集不在这里删（先恢复再删）。
+   */
+  dropDataset(name: string, ctx: WriteCtx) {
+    return this.tx(async () => {
+      const c = checkCtx(ctx), ds = await this.needOpen(name, '删除数据集');
+      await this.assertNoDatasetReferences(ds.name);
+      // #1247 的写前引用守卫：别的数据集（含退役中的，恢复后照样要指得到）有列 ref 指向它时拒，否则那些列从此写不进去。
+      // 只查别的数据集（name <> ?）：本数据集自己的列指向自己，随表一起删，不留悬空
+      const referrers: string[] = [];
+      for (const r of await this.conn.all('SELECT name, columns FROM bs_dataset_catalog WHERE name <> ?', [ds.name])) {
+        for (const col of JSON.parse(String(r.columns)) as ColumnDef[]) if (col.ref?.dataset === ds.name) referrers.push(`${String(r.name)}.${col.name}`);
+      }
+      if (referrers.length) throw new BenchError('conflict', `别的数据集的列还引用它（${referrers.slice(0, 20).join('、')}），先改掉这些引用再删`);
+      const { id: snapshotId } = await this.takeSnapshot(ds, 'drop', c);
+      // 系统列只出现在公共区（带来源列）的数据集上，那种上面 needOpen 已经拒了；这里的过滤是兜底，原定义只给写入方自己定义的列
+      const definition = { name: ds.name, title: ds.title, description: ds.description, columns: ds.columns.filter((x) => !x.system), key: ds.key };
+      await this.conn.run('DROP TABLE ' + physTable(ds.name));
+      await this.conn.run('DELETE FROM bs_dataset_lifecycle WHERE name = ?', [ds.name]);
+      await this.conn.run('DELETE FROM bs_dataset_catalog WHERE name = ?', [ds.name]);
+      // 列定义历史以 (dataset, version) 为主键：不清掉，之后同名重建从第 1 版起会撞主键。定义本身留在快照里
+      await this.conn.run('DELETE FROM bs_dataset_versions WHERE dataset = ?', [ds.name]);
+      await this.change('dataset.drop', ds.name, ds.version, 0, { ...c, note: `删除数据集，删前快照 #${snapshotId}${c.note ? '：' + c.note : ''}` });
+      const left = Number((await this.conn.all('SELECT COUNT(*) AS n FROM bs_dataset_catalog'))[0].n);
+      return { dataset: ds.name, dropped: true, row_count: ds.row_count, snapshot_id: snapshotId, definition, datasets_left: left };
     });
   }
   snapshots(name: string) {

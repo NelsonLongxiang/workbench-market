@@ -13,6 +13,8 @@
 
 替换错了：`dataset_snapshots` 看这个数据集的快照（或者用替换那次结果里带的 `snapshot_id`），`dataset_restore` 退回到替换前的那一份。
 
+误删了整个数据集（`dataset_drop`）：用删除结果里的 `definition` 重新 `dataset_define` 同名数据集，再 `dataset_restore` 结果里的 `snapshot_id`。
+
 ## 一张看板：筛选栏 + 四个数 + 一张图 + 明细
 
 ```json view-doc

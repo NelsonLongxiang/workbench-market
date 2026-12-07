@@ -338,6 +338,9 @@ export const ASKED: Readonly<Record<string, { global: Kind; scoped: Kind | null 
   'bench-store.dataset-lifecycle-precheck': { global: 'decide', scoped: null },
   'bench-store.dataset-retire': { global: 'decide', scoped: null },
   'bench-store.dataset-restore': { global: 'decide', scoped: null },
+  // #1358 删除数据集（删前自动快照）：和退役、恢复同一档，只认范围「全部」的拍板授予（管理层）。删比退役更重（删表），
+  // 不能比退役放得更宽；issue 里的「台管理员」先由管理层担任，要放给领域拍板人另由统筹或属主定（#1359 评审 7484248072 必改 1）
+  'bench-store.dataset-drop': { global: 'decide', scoped: null },
   'bench-store.report-generate': { global: 'write', scoped: 'write' },
   'bench-store.report-read': { global: 'write', scoped: 'write' },
   'bench-store.report-respond': { global: 'write', scoped: 'write' },

@@ -113,7 +113,7 @@ async function tool(srv, token, name, args) {
   return { status: r.status, rpcError: r.json?.error?.code ?? null, isError: res?.isError === true, json, text };
 }
 const listed = async (srv, token) => ((await srv.call('POST', '/mcp', { headers: { authorization: `Bearer ${token}` }, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } })).json?.result?.tools ?? []).map((t) => t.name);
-const BENCH_TOOLS = ['dataset_list', 'dataset_query', 'dataset_snapshots', 'view_get', 'view_versions', 'view_diff', 'dataset_define', 'dataset_replace', 'dataset_upsert', 'dataset_append', 'dataset_delete_rows', 'dataset_snapshot', 'dataset_restore', 'view_put', 'view_rollback'];
+const BENCH_TOOLS = ['dataset_list', 'dataset_query', 'dataset_snapshots', 'view_get', 'view_versions', 'view_diff', 'dataset_define', 'dataset_replace', 'dataset_upsert', 'dataset_append', 'dataset_delete_rows', 'dataset_snapshot', 'dataset_restore', 'dataset_drop', 'view_put', 'view_rollback'];
 
 try {
   const srv = await boot('on', { WM_BENCH_VIEWS: 'on', MARKET_PUBLIC_URL: PUBLIC_ORIGIN });
@@ -273,6 +273,29 @@ try {
   r = await tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { name: 'daily', key: ['day'], columns: [{ name: 'day', type: 'date', label: '日期' }, { name: 'n', type: 'integer', label: '件数' }] } });
   check(!r.isError && r.json?.created === true, '会话建数据集', r.text.slice(0, 120));
   {
+    // #1358 删除数据集：REST 只有台管理员（拍板）能删；MCP 的 dataset_drop 是写类工具，没批不能用
+    const mk = (name) => tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { name, key: ['k'], columns: [{ name: 'k', type: 'integer' }] } });
+    await mk('droprest'); await mk('dropmcp');
+    const has = async (name) => (await tool(srv, A.token, 'dataset_list', { bench: 'demo' })).json?.datasets?.some((d) => d.name === name);
+    const asMember = await srv.call('DELETE', '/api/bench-views/demo/datasets/droprest', member);
+    const asStaff = await srv.call('DELETE', '/api/bench-views/demo/datasets/droprest', staff);
+    const asToken = await srv.call('DELETE', '/api/bench-views/demo/datasets/droprest', { headers: { 'x-admin-token': ADMIN_TOKEN } });
+    check(asMember.status === 403 && asStaff.status === 403 && asToken.status === 403 && await has('droprest'),
+      '#1358 REST 删数据集：普通员工、有「做」没有「拍板」的、管理口令都 403，数据集还在', { member: asMember.status, staff: asStaff.status, token: asToken.status });
+    const asMgr = await srv.call('DELETE', '/api/bench-views/demo/datasets/droprest?note=' + encodeURIComponent('腾名额'), mgr);
+    check(asMgr.status === 200 && asMgr.json?.dropped === true && Number.isSafeInteger(asMgr.json?.snapshot_id) && !(await has('droprest')),
+      '#1358 REST 管理层删数据集：200，带删前快照号，清单里没了', asMgr.text.slice(0, 200));
+    const noGrant = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropmcp' });
+    check(noGrant.rpcError === -32601 && await has('dropmcp'), '#1358 MCP 没批 dataset_drop：和没有这个工具一个样，数据集还在', noGrant.rpcError);
+    const held = ['dataset_list', 'dataset_query', 'dataset_define', 'dataset_replace', 'view_put', 'view_get'];
+    await srv.call('PUT', '/api/bench-views/demo/mcp-grants', { ...mgr, body: { session: 'sess-a', tools: [...held, 'dataset_drop'], note: '允许删集' } });
+    const viaMcp = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropmcp' });
+    check(!viaMcp.isError && viaMcp.json?.dropped === true && Number.isSafeInteger(viaMcp.json?.snapshot_id) && !(await has('dropmcp')), '#1358 MCP 批了 dataset_drop 以后能删，带删前快照号', viaMcp.text.slice(0, 200));
+    const back = await srv.call('PUT', '/api/bench-views/demo/mcp-grants', { ...mgr, body: { session: 'sess-a', tools: held, note: '收回删集' } });
+    const revoked = db.prepare("SELECT tools FROM bench_mcp_audit WHERE action = 'revoke' AND bench = 'demo' ORDER BY rowid DESC LIMIT 1").get();
+    check(back.status === 200 && back.json?.removed?.join() === 'dataset_drop' && String(revoked?.tools).includes('dataset_drop'), '#1358 收回 dataset_drop 也留痕', { removed: back.json?.removed, revoked });
+  }
+  {
     // #1287：数据集说明走 MCP 也写得进、读得回（REST 那一边在 bench-views-entry-test）
     const text = '用途：合成日报\n来源：合成\n口径：按天\n维护方：本测试';
     const def = { name: 'described', columns: [{ name: 'a', type: 'text' }] };
@@ -325,10 +348,11 @@ try {
   check(r.isError && /base/.test(r.text), '编号写成文字：拒', r.text.slice(0, 100));
 
   console.log('七、收回');
+  const revokesBefore = db.prepare("SELECT COUNT(*) AS n FROM bench_mcp_audit WHERE action = 'revoke' AND actor = 'user:alpha' AND bench = 'demo'").get().n;
   r = await srv.call('PUT', '/api/bench-views/demo/mcp-grants', { ...mgr, body: { session: 'sess-a', tools: [] } });
   const after = await tool(srv, A.token, 'dataset_list', { bench: 'demo' });
   check(r.status === 200 && r.json?.removed?.length === 6 && after.rpcError === -32601, '管理层全收回：下一次调用就不行了', { removed: r.json?.removed?.length, after: after.rpcError });
-  check(db.prepare("SELECT COUNT(*) AS n FROM bench_mcp_audit WHERE action = 'revoke' AND actor = 'user:alpha' AND bench = 'demo'").get().n === 1, '收回也留痕');
+  check(db.prepare("SELECT COUNT(*) AS n FROM bench_mcp_audit WHERE action = 'revoke' AND actor = 'user:alpha' AND bench = 'demo'").get().n === revokesBefore + 1, '收回也留痕');
   r = await tool(srv, B.token, 'access_request', { tools: ['dataset_list@bench:demo'], reason: '吊销之前提的' });
   const bReq = r.json?.request?.id;
   await srv.call('DELETE', `/api/mcp/sessions/${B.id}`, admin);

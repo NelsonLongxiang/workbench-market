@@ -1056,6 +1056,62 @@ try {
     const drilled = await rl.renderView({ view: 'by-state', params: { st: 'done' } });
     ok('RC8 按下钻带过去的筛选取目标视图：只剩这一状态的行', drilled.blocks.find((b) => b.type === 'records')?.data?.rows?.map((r) => r.t).join() === '合成事项二', drilled.blocks.map((b) => b.data?.rows));
   }
+  // ============ #1358 删除数据集：删前自动快照、写变更记录、计数减少、能恢复、被引用时拒 ============
+  {
+    const dd = await benchStore('dropdemo');
+    const DEF = { name: 'docs', title: '合成文档', description: '删除用例', columns: [{ name: 'id', type: 'integer' }, { name: 't', type: 'text' }], key: ['id'] };
+    await dd.defineDataset(DEF, ctx());
+    await dd.replace('docs', [{ id: 1, t: '合成一' }, { id: 2, t: '合成二' }], ctx());
+    await dd.defineDataset({ name: 'keep', title: '留着的', columns: [{ name: 'id', type: 'integer' }], key: ['id'] }, ctx());
+    const before = (await dd.datasets()).length;
+    const dr = await dd.dropDataset('docs', ctx({ actor: 'drop-admin', note: '腾名额' }));
+    const names = (await dd.datasets()).map((d) => d.name);
+    ok('DR1 删除成功：应答带快照号、原行数和剩余计数，清单里没了、别的数据集还在、计数减一',
+      dr.dropped === true && Number.isSafeInteger(dr.snapshot_id) && dr.row_count === 2 && dr.datasets_left === before - 1 && !names.includes('docs') && names.includes('keep') && names.length === before - 1, { dr, names });
+    const gone = await refused(() => dd.query({ dataset: 'docs' }));
+    const gone2 = await refused(() => dd.append('docs', [{ id: 3, t: 'x' }], ctx()));
+    ok('DR2 删后查、写都是「没有数据集」', gone?.code === 'not_found' && gone2?.code === 'not_found', { gone, gone2 });
+    const ch = (await dd.changes(5)).find((c) => c.kind === 'dataset.drop');
+    ok('DR3 写变更记录：谁、何时、哪个集、删前快照号、附言', ch && ch.target === 'docs' && ch.actor === 'drop-admin' && Number.isSafeInteger(ch.at) && ch.note.includes('#' + dr.snapshot_id) && ch.note.includes('腾名额'), ch);
+    ok('DR4 应答里的原定义就是原来的列和主键（不含系统列）', JSON.stringify(dr.definition.columns.map((x) => [x.name, x.type])) === JSON.stringify([['id', 'integer'], ['t', 'text']]) && JSON.stringify(dr.definition.key) === '["id"]', dr.definition);
+    await dd.defineDataset({ name: dr.definition.name, title: dr.definition.title, columns: dr.definition.columns, key: dr.definition.key }, ctx());
+    const back = await dd.restore(dr.snapshot_id, ctx());
+    const rows = (await dd.query({ dataset: 'docs', sort: [{ col: 'id' }] })).rows.map((r) => r.t).join();
+    ok('DR5 按原定义重建同名数据集后，用现有 restore 退回删前快照：两行都回来', back.row_count === 2 && rows === '合成一,合成二', { back, rows });
+    // 被现行视图引用时拒，数据原样
+    await dd.putView({ title: '引用', views: [{ key: 'v', title: 'v', blocks: [{ type: 'table', query: { dataset: 'docs', limit: 50 }, columns: ['id', 't'], column_labels: { id: '编号', t: '标题' } }] }] }, ctx({ base: (await dd.getView())?.version ?? 0, note: '引用 docs' }));
+    const refd = await refused(() => dd.dropDataset('docs', ctx()));
+    ok('DR6 现行视图还引用它：拒（conflict），数据集和行原样', refd?.code === 'conflict' && (await dd.datasets()).some((d) => d.name === 'docs' && d.row_count === 2), refd);
+    const nf = await refused(() => dd.dropDataset('nope', ctx()));
+    const bad = await refused(() => dd.dropDataset('../x', ctx()));
+    ok('DR7 不存在的数据集 not_found，名字写法不对 invalid', nf?.code === 'not_found' && bad?.code === 'invalid', { nf, bad });
+    // #1247 写前引用：别的数据集有列 ref 指向它时拒；先删引用方再删被引用的，放行
+    await dd.defineDataset({ name: 'specs', title: '规格', columns: [{ name: 'id', type: 'integer' }], key: ['id'] }, ctx());
+    await dd.defineDataset({ name: 'quotes', title: '询价', columns: [{ name: 'id', type: 'integer' }, { name: 'spec_id', type: 'integer', ref: { dataset: 'specs', column: 'id' } }], key: ['id'] }, ctx());
+    const refBlocked = await refused(() => dd.dropDataset('specs', ctx()));
+    const stillThere = (await dd.datasets()).some((d) => d.name === 'specs');
+    await dd.dropDataset('quotes', ctx());
+    const refFreed = await refused(() => dd.dropDataset('specs', ctx()));
+    ok('DR9 别的数据集有列 ref 指向它：拒（conflict）并点名引用方，数据集还在；先删引用方再删它，放行',
+      refBlocked?.code === 'conflict' && /quotes\.spec_id/.test(refBlocked.message) && stillThere && refFreed === null, { refBlocked, stillThere, refFreed });
+    // 公共区（带来源列）的数据集不删：按写授权对账（grantRows）靠它，删了对账就断
+    await dd.defineDataset({ name: 'pubds', title: '公共区', columns: [{ name: 'sku', type: 'text', required: true }] }, ctx(), { provenance: true });
+    const pubDrop = await refused(() => dd.dropDataset('pubds', ctx()));
+    ok('DR10 公共区（带来源列）的数据集删除被拒（unsupported），数据集还在', pubDrop?.code === 'unsupported' && (await dd.datasets()).some((d) => d.name === 'pubds'), pubDrop);
+    // 自引用：列 ref 指向本数据集自己，随表一起删，不算「别的数据集引用它」
+    const selfDef = await refused(() => dd.defineDataset({ name: 'tree', title: '树', columns: [{ name: 'id', type: 'integer' }, { name: 'parent', type: 'integer', ref: { dataset: 'tree', column: 'id' } }], key: ['id'] }, ctx()));
+    if (selfDef === null) {
+      const selfDrop = await refused(() => dd.dropDataset('tree', ctx()));
+      ok('DR11 列 ref 指向自己的数据集：能删（不把自己算成引用方）', selfDrop === null && !(await dd.datasets()).some((d) => d.name === 'tree'), selfDrop);
+    } else ok('DR11 列 ref 指向自己的数据集：#1247 定义期就不收（不会走到删除）', selfDef.code === 'invalid', selfDef);
+    // 到上限的台：删一个就能再建一个
+    const lim = await benchStore('droplimit');
+    for (let i = 0; i < BENCH_LIMITS.datasets; i++) await lim.defineDataset({ name: 'd' + i, title: 'd' + i, columns: [{ name: 'id', type: 'integer' }], key: ['id'] }, ctx());
+    const full = await refused(() => lim.defineDataset({ name: 'extra', title: 'extra', columns: [{ name: 'id', type: 'integer' }], key: ['id'] }, ctx()));
+    await lim.dropDataset('d0', ctx());
+    const again = await refused(() => lim.defineDataset({ name: 'extra', title: 'extra', columns: [{ name: 'id', type: 'integer' }], key: ['id'] }, ctx()));
+    ok('DR8 到上限时新建被拒；删掉一个后上限按新计数算，能再建一个', full?.code === 'limit' && again === null && (await lim.datasets()).length === BENCH_LIMITS.datasets, { full, again });
+  }
 } finally {
   onBenchChange(null);
   await closeBenchStores();
