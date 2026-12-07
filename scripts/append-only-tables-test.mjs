@@ -225,6 +225,28 @@ try {
   const w2 = refused(db, wir, ['person:syn-a', 'syn-key-000000000002', 'cc', 3, 'wbe-0000000000000003', '2026-11-22 00:00:02']);
   check(w1 === null && [wDup, wRep, wOn, wUpd, wDel].every((m) => m && GUARD.test(m)) && wSnap() === wBefore && w2 === null,
     'work_item_requests：同一个键再写（普通插入、覆盖、ON CONFLICT）、改、删都被拒，原来那行没变；换一个键照常写进去', { w1, wDup, wRep, wOn, wUpd, wDel, w2 });
+  // 主键不是行号本身的表（复合键、文本键）：库另有隐含行号，换一个键、撞上已有行号的覆盖式插入也要拒（#1381）
+  const OWN_KEY_TABLES = [
+    { table: 'work_items', cols: ['id', 'created_by', 'source_kind'], row: ['wi-rowid-a', 'user:syn-a', 'agent'], other: ['wi-rowid-b', 'user:syn-b', 'agent'], next: ['wi-rowid-c', 'user:syn-a', 'agent'], message: '事项不删除，也不能用同一个 id 覆盖' },
+    { table: 'work_item_requests', cols: ['requester', 'idem_key', 'body_sha256', 'task_id', 'event_id', 'created_at'], row: ['person:syn-r', 'rowid-key-a', 'aa', 1, 'wbe-000000000000000a', '2026-12-07 00:00:00'], other: ['person:syn-x', 'rowid-key-b', 'bb', 2, 'wbe-000000000000000b', '2026-12-07 00:00:01'], next: ['person:syn-r', 'rowid-key-c', 'cc', 3, 'wbe-000000000000000c', '2026-12-07 00:00:02'], message: 'work_item_requests 只增不改' },
+    { table: 'work_item_closure_batches', cols: ['batch', 'action', 'entries_json', 'item_count', 'reason', 'at'], row: ['rowid-batch-a', 'close', '[]', 0, '合成', '2026-12-07T00:00:00.000Z'], other: ['rowid-batch-b', 'close', '[1]', 1, '换掉', '2026-12-07T00:00:01.000Z'], next: ['rowid-batch-a', 'undo', '[]', 0, '合成', '2026-12-07T00:00:02.000Z'], message: 'work_item_closure_batches 只增不改' },
+    { table: 'sop_run_closure_batches', cols: ['batch', 'action', 'at'], row: ['rowid-batch-a', 'close', '2026-12-07T00:00:00.000Z'], other: ['rowid-batch-b', 'close', '2026-12-07T00:00:01.000Z'], next: ['rowid-batch-a', 'undo', '2026-12-07T00:00:02.000Z'], message: 'sop_run_closure_batches 只增不改' },
+  ];
+  for (const t of OWN_KEY_TABLES) {
+    const insert = (verb, extra = []) => `${verb} INTO ${t.table} (${[...extra, ...t.cols].join(', ')}) VALUES (${[...extra, ...t.cols].map(() => '?').join(', ')})`;
+    const first = refused(db, insert('INSERT'), t.row);
+    const rid = db.prepare(`SELECT rowid AS r FROM ${t.table} WHERE ${t.cols[0]} = ? ORDER BY rowid LIMIT 1`).get(t.row[0])?.r;
+    const snap = () => JSON.stringify(db.prepare(`SELECT * FROM ${t.table} WHERE rowid = ?`).get(rid) ?? null);
+    const before = snap(), n0 = db.prepare(`SELECT COUNT(*) AS n FROM ${t.table}`).get().n;
+    const tries = {
+      'INSERT OR REPLACE': refused(db, insert('INSERT OR REPLACE', ['rowid']), [rid, ...t.other]),
+      'REPLACE INTO': refused(db, insert('REPLACE', ['rowid']), [rid, ...t.other]),
+    };
+    check(first === null && Object.values(tries).every((m) => m === t.message) && snap() === before && db.prepare(`SELECT COUNT(*) AS n FROM ${t.table}`).get().n === n0,
+      `${t.table}：换一个键、撞已有行号的覆盖式插入被拒，原来那行没变`, { first, tries });
+    const more = refused(db, insert('INSERT'), t.next);
+    check(more === null && db.prepare(`SELECT COUNT(*) AS n FROM ${t.table}`).get().n === n0 + 1, `${t.table}：不给行号、换一个键照常写进去`, more);
+  }
   console.log('五、启动自检用的检查（appendOnlySelfCheck，启动自检那一行 market.db.append-only-guarded 调的就是它）');
   const logRows = () => db.prepare('SELECT COUNT(*) AS n FROM workbench_event_log').get().n;
   const seqOf = () => db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'workbench_event_log'").get()?.seq ?? null;
@@ -255,6 +277,19 @@ try {
     const restored = dbm.appendOnlySelfCheck();
     check(!missing.ok && missing.reason === 'missing:' + name && restored.ok && !restored.warn && logRows() === n0 && seqOf() === s0,
       name + '：启动自检精确点名，恢复后通过且不留痕', { missing, restored });
+  }
+  // 同名但还是旧定义（只比键、不比行号）：启动自检要点名，换回新定义后通过
+  for (const name of ['work_items_no_replace', 'work_item_requests_no_replace', 'work_item_closure_batches_no_replace', 'sop_run_closure_batches_no_replace']) {
+    const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(name).sql;
+    const table = name.replace(/_no_replace$/, '');
+    db.exec(`DROP TRIGGER ${name}`);
+    db.exec(`CREATE TRIGGER ${name} BEFORE INSERT ON ${table} WHEN 0 BEGIN SELECT RAISE(ABORT, 'x'); END`);
+    const stale = dbm.appendOnlySelfCheck();
+    db.exec(`DROP TRIGGER ${name}`);
+    db.exec(sql);
+    const restored = dbm.appendOnlySelfCheck();
+    check(!stale.ok && stale.reason === 'stale:' + name && restored.ok && !restored.warn && logRows() === n0 && seqOf() === s0,
+      name + '：定义里没有行号比较时启动自检点名，换回后通过且不留痕', { stale, restored });
   }
   // 拿掉一条：点名缺的是哪条
   const rsql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'wbe_log_no_replace'").get().sql;

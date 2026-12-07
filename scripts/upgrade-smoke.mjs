@@ -83,6 +83,23 @@ function rowsChangedOf(digestBase, digestAfter, volatileTables, volatileCols) {
   return out;
 }
 
+/**
+ * 基线之后有意换过定义的触发器（#1381：主键不是行号本身的表，防覆盖连隐含行号一起比）。只有这一处，写死、与实现独立列出：
+ * 只放行换成下面这一版原文，换成别的样子、或者没了，照样算改了。
+ */
+const ownKeyNoReplace = (table, key, message) => `trigger|${table}|CREATE TRIGGER ${table}_no_replace BEFORE INSERT ON ${table} WHEN EXISTS (SELECT 1 FROM ${table} WHERE (${key}) OR rowid = NEW.rowid)
+  BEGIN SELECT RAISE(ABORT, '${message}'); END`;
+const UPGRADE_REDEFINED = {
+  work_items_no_replace: ownKeyNoReplace('work_items', 'id = NEW.id', '事项不删除，也不能用同一个 id 覆盖'),
+  work_item_requests_no_replace: ownKeyNoReplace('work_item_requests', 'requester = NEW.requester AND idem_key = NEW.idem_key', 'work_item_requests 只增不改'),
+  work_item_closure_batches_no_replace: ownKeyNoReplace('work_item_closure_batches', 'batch = NEW.batch AND action = NEW.action', 'work_item_closure_batches 只增不改'),
+  sop_run_closure_batches_no_replace: ownKeyNoReplace('sop_run_closure_batches', 'batch = NEW.batch AND action = NEW.action', 'sop_run_closure_batches 只增不改'),
+};
+/** 基线里的索引、触发器、视图哪些变了（没了，或者定义变了且不是上面写死的那一版） */
+function objectsChanged(beforeNamed, afterNamed) {
+  return Object.keys(beforeNamed).filter((n) => afterNamed[n] !== beforeNamed[n] && !(Object.hasOwn(UPGRADE_REDEFINED, n) && afterNamed[n] === UPGRADE_REDEFINED[n]));
+}
+
 // 台库匿名守卫按具名契约核对；与实现独立列出，不能用实现自己的清单证明自己没有漏项。
 const expectedBenchProbes = [
   'market.bench-views.anonymous-read',
@@ -136,6 +153,14 @@ if (argv.includes('--selftest')) {
   probes('多一条台库守卫不静默放行', [...goodRows, { id: 'market.bench-views.unexpected', verdict: 'pass', status: 401 }], false);
   probes('空答复拒绝', [], false);
   t('probe列表不是数组拒绝', benchProbesPassed({ rows: 'not-an-array' }) ? [] : ['bad probe rows'], true);
+  {
+    const name = 'work_items_no_replace', next = UPGRADE_REDEFINED[name], old = 'trigger|work_items|CREATE TRIGGER work_items_no_replace OLD';
+    t('写死的那条换成写死的新定义：放行', objectsChanged({ [name]: old }, { [name]: next }), false);
+    t('写死的那条换成别的定义：算改了', objectsChanged({ [name]: old }, { [name]: old + ' x' }), true);
+    t('写死的那条没了：算改了', objectsChanged({ [name]: old }, {}), true);
+    t('别的触发器换成同一段文字：算改了', objectsChanged({ other: old }, { other: next }), true);
+    t('没写死的对象定义变了：算改了', objectsChanged({ idx: 'index|t|a' }, { idx: 'index|t|b' }), true);
+  }
   for (const { label, passed } of baseResolutionChecks()) t(label, passed ? [] : ['baseline lookup mismatch'], false);
   console.log(`\nupgrade-smoke 自检：${ok} 过，${bad} 没过`);
   process.exit(bad ? 1 : 0);
@@ -478,8 +503,10 @@ try {
   const changedCols = [];
   for (const t of before.tables) for (const c of before.cols[t]) { const now = after1.cols[t]?.find((x) => x.name === c.name); if (!now) changedCols.push(`${t}.${c.name} 被删`); else if (now.decl !== c.decl) changedCols.push(`${t}.${c.name}：${c.decl} → ${now.decl}`); }
   check(droppedTables.length === 0 && changedCols.length === 0, `表结构只加不改（新增 ${after1.tables.length - before.tables.length} 张表）`, [...droppedTables.map((t) => `删了表 ${t}`), ...changedCols].join('；'));
-  const objChanged = Object.keys(before.named).filter((n) => after1.named[n] !== before.named[n]);
-  check(objChanged.length === 0, `基线的索引、触发器、视图都还在、定义逐字相同（${Object.keys(before.named).length} 个）`, objChanged.map((n) => `${n}：${after1.named[n] ? '定义变了' : '没了'}`).join('；'));
+  const objChanged = objectsChanged(before.named, after1.named);
+  check(objChanged.length === 0, `基线的索引、触发器、视图都还在、定义逐字相同（${Object.keys(before.named).length} 个；写死要换的几条换成了写死的那一版）`, objChanged.map((n) => `${n}：${after1.named[n] ? '定义变了' : '没了'}`).join('；'));
+  const notRedefined = Object.keys(UPGRADE_REDEFINED).filter((n) => after1.named[n] !== UPGRADE_REDEFINED[n]);
+  check(notRedefined.length === 0, `主库防覆盖那几条升级后是带行号比较的定义（${Object.keys(UPGRADE_REDEFINED).length} 条，#1381）`, notRedefined.join('、'));
   const digestAfter = rowDigests(DB, before.cols, before.counts);
   const rowsChanged = rowsChangedOf(digestBase, digestAfter, volatileTables, volatileCols);
   const bfBase = digestBase.work_item_backfill?.[0], bfAfter = digestAfter.work_item_backfill?.[0];
@@ -550,7 +577,7 @@ try {
   for (const s of servers) await stopServer(s);
 }
 // 每条检查都无条件执行；条数对不上，说明有一段没跑到（上面已经记过 ✗ 的「跑不下去」除外）
-const EXPECTED = 28;
+const EXPECTED = 29;
 const ran = pass + fail;
 if (ran !== EXPECTED) { fail++; console.log(`  ✗ 检查条数对不上：记了 ${ran} 条，应为 ${EXPECTED} 条`); }
 const line = `${pass} 通过 / ${fail} 失败`;
