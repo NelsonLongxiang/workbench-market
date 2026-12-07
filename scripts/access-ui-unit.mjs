@@ -184,7 +184,7 @@ const ts = createRequire(new URL('../web/package.json', import.meta.url))('types
 const accessPageSource = readFileSync(new URL('../web/src/pages/access/Access.tsx', import.meta.url), 'utf8');
 function accessPageFixture(limited, grant, source = accessPageSource, extraPrincipals = []) {
   const state = {
-    grants: { status: 200, body: { grants: [grant] } },
+    grants: { status: 200, body: { grants: Array.isArray(grant) ? grant : [grant] } },
     principals: { status: 200, body: { principals: [...originPeople.values(), ...extraPrincipals] } },
     roles: { status: 200, body: { roles: [] } }, matrix: { status: 200, body: { blocks: [], kinds: [], roles: [] } },
     limited, me: { authenticated: true, principal: 'user:viewer', roles: [] },
@@ -250,6 +250,56 @@ ok('其他主体表：没挂人的 AI 员工写未挂人并用提醒标签，不
 ok('其他主体表：名册里查不到的主体同样写未挂人', text(ownerCell('seat:ghost')) === '未挂人');
 ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
   ownerCell('seat:bot', [{ id: 'seat:bot', kind: 'seat', display_name: '机器人', owner: 'user:operator-a', status: 'active' }]) === '操作甲');
+
+// ---------- #1093：旧授予标「待收口」（迁移补的且被属主覆盖；旧部门负责人已被接替）----------
+{
+  const { closurePendingOf, isMigrationGrant } = accessView;
+  const nowTs = 2_000_000_000_000;
+  const rows = [
+    g(501, 'user:recipient', 'active', { role: 'owner', scope: '*', scope_effect: 'all', expires_at: null }),
+    g(502, 'user:recipient', 'active', { role: 'member', scope: '*', scope_effect: 'all', expires_at: null, created_by: 'system:migration' }),
+    g(503, 'user:recipient', 'active', { role: 'member', scope: '*', scope_effect: 'all', expires_at: null, source: 'migration', created_by: 'user:x' }),
+    g(504, 'user:recipient', 'active', { role: 'management', scope: '*', scope_effect: 'all', expires_at: null, created_by: 'user:operator-a' }),
+    g(505, 'user:recipient', 'revoked', { role: 'member', scope: '*', scope_effect: 'all', expires_at: null, created_by: 'system:migration' }),
+    g(506, 'user:recipient', 'active', { role: 'dept-lead', scope: 'dept:s', scope_effect: 'dept', expires_at: null }),
+  ];
+  ok('#1093 待收口：迁移补的按 source 或 system:migration 认，其余不算', isMigrationGrant(rows[1]) && isMigrationGrant(rows[2]) && !isMigrationGrant(rows[3]));
+  const [own] = groupAccessGrants(rows, originPeople, nowTs);
+  const closing = closurePendingOf(own);
+  ok('#1093 待收口：被属主覆盖的迁移授予标待收口；属主覆盖的正当授予、已收回的迁移授予不标',
+    closing.get(502) === 'migration' && closing.get(503) === 'migration' && !closing.has(504) && !closing.has(505) && !closing.has(501) && own.covered.has(504));
+  const lead = groupAccessGrants([
+    g(601, 'user:recipient', 'active', { role: 'area-lead', scope: 'area:s', scope_effect: 'area', expires_at: null }),
+    g(602, 'user:recipient', 'active', { role: 'dept-lead', scope: 'dept:s', scope_effect: 'dept', expires_at: null }),
+    g(603, 'user:recipient', 'active', { role: 'member', scope: '*', scope_effect: 'all', expires_at: null, created_by: 'system:migration' }),
+  ], originPeople, nowTs)[0];
+  const leadClosing = closurePendingOf(lead);
+  ok('#1093 待收口：旧部门负责人被接替标待收口；没有属主覆盖的迁移授予照常生效、不标',
+    leadClosing.get(602) === 'superseded' && !leadClosing.has(603) && leadClosing.size === 1);
+
+  // 执行真实 Access JSX：折叠行计数与展开后的标签
+  const page = accessPageFixture(false, rows);
+  const table = nodes(page).find(n => n.props?.['data-testid'] === 'acc-people-table');
+  const group = table.props.dataSource.find(x => x.principal_id === 'user:recipient');
+  const summaryCell = table.props.columns.find(c => c.key === 'summary').render(undefined, group);
+  const count = nodes(summaryCell).find(n => n.props?.['data-testid'] === 'acc-closure-count');
+  ok('#1093 折叠行：标出几条旧授予待收口', count?.type === 'Tag' && text(count) === '2 条旧授予待收口');
+  const detail = table.props.expandable.expandedRowRender(group);
+  const hist = nodes(detail).find(n => n.type === 'Table');
+  const note = hist.props.columns.find(c => c.key === 'covered');
+  const tagOf = id => nodes(note.render(undefined, hist.props.dataSource.find(x => x.id === id))).filter(n => n.props?.['data-testid'] === 'acc-closure-pending').map(text);
+  ok('#1093 展开后：迁移补的写「待收口：迁移补的」，覆盖标签保留；正当授予、已收回不标',
+    J(tagOf(502)) === '["待收口：迁移补的"]' && J(tagOf(504)) === '[]' && J(tagOf(505)) === '[]'
+    && nodes(note.render(undefined, hist.props.dataSource.find(x => x.id === 502))).some(n => n.props?.['data-testid'] === 'acc-covered'));
+  const leadPage = accessPageFixture(false, [
+    g(601, 'user:recipient', 'active', { role: 'area-lead', scope: 'area:s', scope_effect: 'area', expires_at: null }),
+    g(602, 'user:recipient', 'active', { role: 'dept-lead', scope: 'dept:s', scope_effect: 'dept', expires_at: null }),
+  ]);
+  const leadTable = nodes(leadPage).find(n => n.props?.['data-testid'] === 'acc-people-table');
+  const leadHist = nodes(leadTable.props.expandable.expandedRowRender(leadTable.props.dataSource[0])).find(n => n.type === 'Table');
+  const leadNote = leadHist.props.columns.find(c => c.key === 'covered').render(undefined, leadHist.props.dataSource.find(x => x.id === 602));
+  ok('#1093 展开后：被接替的旧部门负责人同时有接替标签和「待收口」', nodes(leadNote).some(n => n.props?.['data-testid'] === 'acc-superseded') && J(nodes(leadNote).filter(n => n.props?.['data-testid'] === 'acc-closure-pending').map(text)) === '["待收口"]');
+}
 
 // ---------- #1093：旧部门负责人被同人同范围领域负责人接替 + 非人主体清单与页头双计数 ----------
 {
@@ -335,8 +385,8 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
   const noteCol = detailTable.props.columns.find(c => c.key === 'covered');
   const opCol = detailTable.props.columns.find(c => c.key === 'revoke');
   const deptRow = detailTable.props.dataSource.find(x => x.id === 302);
-  ok('#1093 Access.tsx 展开行对被接替的旧部门负责人展示接替标签与一键收口按钮',
-    text(noteCol.render(undefined, deptRow)) === '已由领域负责人接替（#301）'
+  ok('#1093 Access.tsx 展开行对被接替的旧部门负责人展示接替标签、待收口与一键收口按钮',
+    text(noteCol.render(undefined, deptRow)) === '已由领域负责人接替（#301）待收口'
     && text(opCol.render(undefined, deptRow)) === '一键收口');
   const aiTable = allNodes.find(n => n.props?.['data-testid'] === 'acc-ai-staff-table');
   const nodeTable = allNodes.find(n => n.props?.['data-testid'] === 'acc-external-nodes-table');

@@ -20,7 +20,7 @@ import {
   ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf,
   pendingGrants, principalName, responsibleOf, UNOWNED, roleName, roleUsage, rolesOf, SCOPED_CELL, scopeEffectNote, scopeLabel, scopeNotYetEffective, sourceProblem, statusLabel, tabFromQuery, termLabel, SCOPE_PENDING,
   OTHERS_ONLY_ADMINS, myRolesOf, mayReadAccessAdmin, summaryDo, approvalText, approveState, groupAccessGrants, grantOrigin, grantGiverOrigin, grantCurrentlyActive,
-  supersededCloseReason, nonHumanAccessOf, accessHeaderCount,
+  supersededCloseReason, closurePendingOf, nonHumanAccessOf, accessHeaderCount,
 } from '../../access-view';
 import type { AccessGroup, AccessTab, Grant, NonHumanAiStaffView, NonHumanNodeView, Principal, RoleInfo, SourceResult, Tone } from '../../access-view';
 
@@ -169,36 +169,38 @@ export default function Access() {
 
   const summary = (group: AccessGroup) => {
     const visible = group.effective.filter(g => !scopeNotYetEffective(g));
+    const closing = closurePendingOf(group);
     if (people.get(group.principal_id)?.status === 'disabled') return <span className="wm-acc-muted">账号已停用</span>;
     if (!visible.length) return <span className="wm-acc-muted">暂无生效权限</span>;
     return <div className="wm-acc-summary">{visible.map(g => <span key={g.id} data-testid="acc-summary-grant">
       <b>{roleName(g.role, roles)}</b><span>{scopeText(g.scope, g.scope_name)}</span>
       {scopeEffectNote(g) && <span className="wm-acc-note">{scopeEffectNote(g)}</span>}
     </span>)}{group.covered.size > 0 && <small className="wm-acc-muted" data-testid="acc-covered-count">另有 {group.covered.size} 条授予被「属主 · 全部」覆盖</small>}
-      {group.superseded.size > 0 && <small className="wm-acc-muted" data-testid="acc-superseded-count">另有 {group.superseded.size} 条旧「部门负责人」已由领域负责人接替</small>}</div>;
+      {group.superseded.size > 0 && <small className="wm-acc-muted" data-testid="acc-superseded-count">另有 {group.superseded.size} 条旧「部门负责人」已由领域负责人接替</small>}
+      {closing.size > 0 && <Tag color="warning" data-testid="acc-closure-count">{closing.size} 条旧授予待收口</Tag>}</div>;
   };
   const columns: ColumnsType<AccessGroup> = [
     { title: '谁', key: 'who', width: 200, render: (_v, group) => <span className="wm-acc-who"><b>{principalName(group.principal_id, people)}</b>{group.kind !== 'person' && <span className="wm-acc-kind">{kindLabel(group.kind as Principal['kind']) || '主体未识别'}</span>}</span> },
     { title: '当前权限', key: 'summary', render: (_v, group) => summary(group) },
     { title: '授予记录', key: 'total', width: 125, render: (_v, group) => group.grants.length + ' 条' },
   ];
-  const details = (group: AccessGroup) => <div className="wm-acc-grant-detail" data-testid="acc-grant-detail">
-    <p className="wm-acc-cap">全部 {group.grants.length} 条授予保留。覆盖与接替提示只作概览，不自动收回任何授予，也不改变服务端判权。</p>
+  const details = (group: AccessGroup) => { const closing = closurePendingOf(group); return <div className="wm-acc-grant-detail" data-testid="acc-grant-detail">
+    <p className="wm-acc-cap">全部 {group.grants.length} 条授予保留。覆盖与接替提示只作概览，不自动收回任何授予，也不改变服务端判权。标「待收口」的是迁移补的、或已由领域负责人接替的旧授予，由管理员逐条收口。</p>
     <Table<Grant> size="small" rowKey="id" className="wm-acc-detail-table" rowClassName={g => group.covered.has(g.id) || group.superseded.has(g.id) ? 'wm-acc-covered' : ''} dataSource={group.grants} pagination={false} scroll={{ x: 880 }} columns={[
       { title: '编号', dataIndex: 'id', width: 65, render: (id: number) => '#' + id },
       ...grantColumns,
-      { title: '概览说明', key: 'covered', render: (_v, g) => group.covered.has(g.id)
+      { title: '概览说明', key: 'covered', render: (_v, g) => <>{group.covered.has(g.id)
         ? <Tag data-testid="acc-covered">已由属主 · 全部覆盖（#{group.covered.get(g.id)}）</Tag>
         : group.superseded.has(g.id)
           ? <Tag color="blue" data-testid="acc-superseded">已由领域负责人接替（#{group.superseded.get(g.id)}）</Tag>
-          : null },
+          : null}{closing.has(g.id) && <Tag color="warning" data-testid="acc-closure-pending">{closing.get(g.id) === 'migration' ? '待收口：迁移补的' : '待收口'}</Tag>}</> },
       { title: '操作', key: 'revoke', width: 96, render: (_v, g) => group.superseded.has(g.id)
         ? <Button size="small" danger onClick={() => setRevoking({ grant: g, defaultReason: supersededCloseReason(group.superseded.get(g.id)!), titlePrefix: '收口旧部门负责人授予' })} data-testid="acc-close-dept-lead">一键收口</Button>
         : ['active', 'draft', 'pending'].includes(g.status)
           ? <Button size="small" danger onClick={() => setRevoking({ grant: g })} data-testid="acc-revoke">收回</Button>
           : null },
     ]} />
-  </div>;
+  </div>; };
 
   const peopleTab = (() => {
     const p = sourceProblem('给出去的权限', src.grants);
