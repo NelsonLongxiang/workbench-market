@@ -4,12 +4,19 @@
  *
  * 对齐 `docs/archive/app-read-scope-266.md` §10 契约：
  * 1. 唯一授权四元组精确绑定 `(principal_id, app_instance(app_id, app_created_at, slug), action, validity)`；
- *    slug 仅表示请求目标，绝不构成授权依据；台删除或同名重建后旧实例授权对新实例恒返回 false。
+ *    `app_created_at` 原串精确比对（对齐 `apps.created_at` 与下载短票校验，不做本机时区归一化）；
+ *    `slug` 仅表示请求目标，绝不构成授权依据；实例须显式 `status === 'active'`（白名单 fail-closed）；
+ *    台删除后墓碑封禁旧实例键，同名重建新台（新 `appId` 或新 `appCreatedAt`）不继承任何旧授权。
  * 2. 严格主体验证：仅接受 `canonicalVerifiedPrincipal` 且 `kind === 'person'`、`status === 'active'` 的规范主体；
  *    拒绝通配符、非人主体、停用/未对接主体及自报字段。
- * 3. 显式红线（§10.2.2）：D1/D1b `attributionOnly: true` 归属记录绝不可作为 `canRead` 或 `canIssue` 授权依据；
- *    `canRead` 与 `canIssue` 决策严格分离，读权绝不自动推导发行权，发行派生凭据也不可超出主体持有的读动作集合。
- * 4. 单向状态机 `draft → pending → active → revoked | expired`（禁止原地删除或篡改四元组），业务放行与系统管理员隔离；
+ * 3. 显式红线（§10.2.1–§10.2.3）：D1/D1b `attributionOnly: true` 归属记录绝不可作为 `canRead` 或 `canIssue` 授权依据；
+ *    `canRead` 与 `canIssue` 决策严格分离——读权绝不自动推导发行权，发行也必须同时持有独立发行许可与对应底层读权；
+ *    `targetReadActions` 必填非空且按发行动作分类限定：
+ *      - `app-read-ticket.issue` 仅限 `app-data.list` / `app-data.files`（禁止签发单文件下载）；
+ *      - `app-dl-ticket.issue` 仅限 `app-data.download`（禁止签发数据或文件列表）。
+ * 4. 单向状态机 `draft → pending → active → revoked | expired`（禁止原地删除或篡改四元组），
+ *    职责隔离（系统管理员禁批；两人制同时覆盖起草人 `createdByPrincipal` 与提交人 `submittedByPrincipal`；
+ *    被授权人本人亦不可放行自己的授权，属主显式开启单人窄例外除外）；
  *    撤回、到期、停用、实例纪元递增（`read_epoch`）均 0 宽限窗立即生效。
  * 5. 只增审计事件记录授权生命周期与运行期允许/拒绝/发行事件，绝不存储凭据原文或业务内容。
  */
@@ -38,15 +45,29 @@ const MS_PER_DAY = 86_400_000;
 const READ_ACTION_SET: ReadonlySet<string> = new Set<AppDataReadAction>(APP_READ_ACTIONS);
 const ISSUE_ACTION_SET: ReadonlySet<string> = new Set<string>(APP_ISSUE_ACTIONS);
 
+/** §10.2.3 派生凭据动作域隔离：读票仅允许列表动作，下载票仅允许单文件下载动作 */
+const ALLOWED_TARGET_READS_BY_ISSUE_ACTION: Readonly<Record<AppIssueAction, ReadonlySet<string>>> = Object.freeze({
+  'app-read-ticket.issue': new Set<AppReadAction>(['app-data.list', 'app-data.files']),
+  'app-dl-ticket.issue': new Set<AppReadAction>(['app-data.download']),
+});
+
 export type AppReadGrantStatus = 'draft' | 'pending' | 'active' | 'revoked' | 'expired';
 export type GrantApproverRole = 'owner' | 'business_approver' | 'system_admin' | 'member' | 'unknown';
 
 export interface AppInstanceAnchor {
   readonly appId: number;
+  /** 与 `apps.created_at` 一致的非空原串（不做时区解析归一化，按精确原串锚定物理实例） */
   readonly appCreatedAt: string;
   readonly slug: string;
-  /** 可选实例运行态；若显式传入非活跃态（如 deleting / archived / disabled）则 fail-closed 拒绝 */
-  readonly status?: string;
+  /** 白名单必填：仅 `'active'` 允许起草/读/发行，缺省或任何其他值（`deleting`/`publishing`/`failed`/未知）一律 fail-closed */
+  readonly status: string;
+}
+
+/** 仅用于管理态墓碑/纪元定位（如删台级联撤回或纪元递增，实例此时可能已非 active） */
+export interface AppInstanceIdentity {
+  readonly appId: number;
+  readonly appCreatedAt: string;
+  readonly slug: string;
 }
 
 export interface VerifiedPrincipalSnapshot {
@@ -72,6 +93,7 @@ export interface AppReadGrantRecord {
   readonly createdAt: string;
   readonly createdByPrincipal: string;
   readonly submittedAt: string | null;
+  readonly submittedByPrincipal: string | null;
   readonly approvedAt: string | null;
   readonly approvedByPrincipal: string | null;
   readonly revokedAt: string | null;
@@ -131,7 +153,7 @@ export interface ApproveAppReadGrantInput {
   readonly grantId: string;
   readonly approverPrincipal: string;
   readonly approverRole: GrantApproverRole;
-  /** 仅限属主显式开启单人审批规则时放开同人放行，默认 false（两人制） */
+  /** 仅限属主显式开启单人审批规则时放开同人/本人放行，默认 false（严格两人制且禁止自批） */
   readonly ownerSingleApprove?: boolean;
   /** 若目标主体凭据系系统管理员设置/7 天内重置，须业务侧显式确认 confirmCredentials=true */
   readonly credentialsSetBySystemAdmin?: boolean;
@@ -158,8 +180,13 @@ export interface EvaluateCanIssueInput {
   readonly principal: VerifiedPrincipalSnapshot | null | undefined;
   readonly instance: AppInstanceAnchor | null | undefined;
   readonly issueAction: string;
-  /** 可选：待签发派生凭据所携带的读动作集合；若传入，主体必须同时对其中每一项持有有效 canRead */
-  readonly targetReadActions?: readonly string[];
+  /**
+   * 必填非空（§10.2.1 & §10.2.3）：待签发派生凭据所携带的读动作集合。
+   * - `app-read-ticket.issue` 仅接受 `app-data.list` / `app-data.files` 的非空子集；
+   * - `app-dl-ticket.issue` 仅接受 `['app-data.download']`；
+   * 且主体必须同时对其中每一项持有当前有效的 `canRead`。
+   */
+  readonly targetReadActions: readonly string[];
   /** 可选传入的额外证据：显式拒绝把 D1/D1b `attributionOnly: true` 或普通读结果当作发行授权依据 */
   readonly evidence?: unknown;
   readonly now?: Date;
@@ -175,19 +202,11 @@ export interface AccessDecision {
   readonly auditEvent: AppReadGrantAuditEvent | null;
 }
 
-const INACTIVE_INSTANCE_STATUSES: ReadonlySet<string> = new Set([
-  'deleting',
-  'deleted',
-  'disabled',
-  'archived',
-  'suspended',
-]);
-
 function instanceKey(instance: { readonly appId: number; readonly appCreatedAt: string; readonly slug: string }): string {
   return `${String(instance.appId)}\0${instance.appCreatedAt}\0${instance.slug}`;
 }
 
-function normalizeIso(raw: unknown): { readonly iso: string; readonly ms: number } | null {
+function normalizeUtcExpiry(raw: unknown): { readonly iso: string; readonly ms: number } | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -196,7 +215,14 @@ function normalizeIso(raw: unknown): { readonly iso: string; readonly ms: number
   return { iso: new Date(ms).toISOString(), ms };
 }
 
-function normalizeInstance(raw: AppInstanceAnchor | null | undefined): {
+function normalizeRawCreatedAt(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 64 || /[\r\n\0]/.test(trimmed)) return null;
+  return trimmed;
+}
+
+function normalizeInstanceIdentity(raw: AppInstanceIdentity | null | undefined): {
   readonly ok: true;
   readonly instance: Readonly<{ readonly appId: number; readonly appCreatedAt: string; readonly slug: string }>;
 } | { readonly ok: false; readonly code: string } {
@@ -204,21 +230,27 @@ function normalizeInstance(raw: AppInstanceAnchor | null | undefined): {
   if (typeof raw.appId !== 'number' || !Number.isSafeInteger(raw.appId) || raw.appId <= 0) {
     return { ok: false, code: 'instance_invalid_id' };
   }
-  const created = normalizeIso(raw.appCreatedAt);
-  if (!created) return { ok: false, code: 'instance_invalid_created_at' };
+  const createdAt = normalizeRawCreatedAt(raw.appCreatedAt);
+  if (!createdAt) return { ok: false, code: 'instance_invalid_created_at' };
   if (typeof raw.slug !== 'string') return { ok: false, code: 'instance_invalid_slug' };
   const slug = raw.slug.trim();
   if (!slug || slug.length > 120 || /\s/.test(slug)) return { ok: false, code: 'instance_invalid_slug' };
-  if (raw.status !== undefined) {
-    const status = String(raw.status).trim().toLowerCase();
-    if (!status || INACTIVE_INSTANCE_STATUSES.has(status)) {
-      return { ok: false, code: 'instance_unavailable' };
-    }
-  }
   return {
     ok: true,
-    instance: Object.freeze({ appId: raw.appId, appCreatedAt: created.iso, slug }),
+    instance: Object.freeze({ appId: raw.appId, appCreatedAt: createdAt, slug }),
   };
+}
+
+/** 白名单校验（§10.1.3）：仅 `status === 'active'` 允许作为可授权/可读/可发行实例，缺省或任何未知状态一律 fail-closed */
+function normalizeActiveInstance(raw: AppInstanceAnchor | null | undefined): {
+  readonly ok: true;
+  readonly instance: Readonly<{ readonly appId: number; readonly appCreatedAt: string; readonly slug: string }>;
+} | { readonly ok: false; readonly code: string } {
+  const base = normalizeInstanceIdentity(raw);
+  if (!base.ok) return base;
+  const status = typeof raw?.status === 'string' ? raw.status.trim().toLowerCase() : '';
+  if (status !== 'active') return { ok: false, code: 'instance_not_active' };
+  return base;
 }
 
 function validateActivePersonPrincipal(raw: VerifiedPrincipalSnapshot | null | undefined): {
@@ -278,13 +310,21 @@ export function isAppIssueAction(action: string): action is AppIssueAction {
 export class AppReadGrantLedger {
   private readonly grants = new Map<string, AppReadGrantRecord>();
   private readonly epochs = new Map<string, number>();
+  private readonly deletedInstances = new Set<string>();
   private readonly audit: AppReadGrantAuditEvent[] = [];
 
   /** 读取实例当前读纪元（未递增过的实例默认为 1） */
-  currentEpoch(instance: AppInstanceAnchor | null | undefined): number | null {
-    const parsed = normalizeInstance(instance);
+  currentEpoch(instance: AppInstanceIdentity | null | undefined): number | null {
+    const parsed = normalizeInstanceIdentity(instance);
     if (!parsed.ok) return null;
     return this.epochs.get(instanceKey(parsed.instance)) ?? 1;
+  }
+
+  /** 是否已被删台级联撤回并写入墓碑（§10.1.4） */
+  isInstanceDeleted(instance: AppInstanceIdentity | null | undefined): boolean {
+    const parsed = normalizeInstanceIdentity(instance);
+    if (!parsed.ok) return false;
+    return this.deletedInstances.has(instanceKey(parsed.instance));
   }
 
   /** 只读获取单条授权（深冻结） */
@@ -337,14 +377,17 @@ export class AppReadGrantLedger {
       return Object.freeze({ ok: false, code: 'self_grant_forbidden', error: 'self-granting is forbidden without an explicit owner narrow exception' });
     }
 
-    const inst = normalizeInstance(input.instance);
-    if (!inst.ok) return Object.freeze({ ok: false, code: inst.code, error: 'app instance anchor (appId, appCreatedAt, slug) is invalid or unavailable' });
+    const inst = normalizeActiveInstance(input.instance);
+    if (!inst.ok) return Object.freeze({ ok: false, code: inst.code, error: 'app instance anchor (appId, appCreatedAt, slug, status=active) is invalid or unavailable' });
+    if (this.deletedInstances.has(instanceKey(inst.instance))) {
+      return Object.freeze({ ok: false, code: 'instance_deleted', error: 'cannot draft grant for a deleted app instance' });
+    }
 
     if (!isValidGrantAction(input.action)) {
       return Object.freeze({ ok: false, code: 'invalid_action', error: 'action must be an explicit read or issue action (wildcards and write actions forbidden)' });
     }
 
-    const expires = normalizeIso(input.expiresAt);
+    const expires = normalizeUtcExpiry(input.expiresAt);
     if (!expires || expires.ms <= nowMs) {
       return Object.freeze({ ok: false, code: 'invalid_expires_at', error: 'expiresAt must be a valid future UTC ISO timestamp' });
     }
@@ -367,6 +410,7 @@ export class AppReadGrantLedger {
       createdAt: nowIso,
       createdByPrincipal: creator,
       submittedAt: null,
+      submittedByPrincipal: null,
       approvedAt: null,
       approvedByPrincipal: null,
       revokedAt: null,
@@ -389,7 +433,7 @@ export class AppReadGrantLedger {
     return Object.freeze({ ok: true, value: grant, auditEvent });
   }
 
-  /** 提交审批：`draft → pending`（提交本身不生效） */
+  /** 提交审批：`draft → pending`（记录提交人 `submittedByPrincipal`，提交本身不生效） */
   submit(grantId: string, actorPrincipal: string, now: Date = new Date(), requestId: string | null = null): LedgerMutationResult<AppReadGrantRecord> {
     const actor = canonicalVerifiedPrincipal(actorPrincipal);
     if (!actor) return Object.freeze({ ok: false, code: 'actor_not_canonical', error: 'actorPrincipal must be canonical' });
@@ -398,11 +442,15 @@ export class AppReadGrantLedger {
     if (existing.status !== 'draft') {
       return Object.freeze({ ok: false, code: 'invalid_transition', error: `cannot submit grant in status ${existing.status}` });
     }
+    if (this.deletedInstances.has(instanceKey(existing.instance))) {
+      return Object.freeze({ ok: false, code: 'instance_deleted', error: 'cannot submit grant for a deleted app instance' });
+    }
     const nowIso = now.toISOString();
     const updated = freezeGrant({
       ...existing,
       status: 'pending',
       submittedAt: nowIso,
+      submittedByPrincipal: actor,
     });
     this.grants.set(updated.id, updated);
     const auditEvent = this.appendAudit({
@@ -421,7 +469,8 @@ export class AppReadGrantLedger {
   }
 
   /**
-   * 放行生效：`pending → active`（§10.1.2 职责隔离：系统管理员严禁放行、默认两人制、凭据二次确认）。
+   * 放行生效：`pending → active`（§10.1.2 职责隔离：系统管理员严禁放行、起草人与提交人均受两人制约束、
+   * 被授权人本人亦不可自批（属主显式开启单人窄例外除外）、凭据二次确认、已删实例拒绝放行）。
    */
   approve(input: ApproveAppReadGrantInput): LedgerMutationResult<AppReadGrantRecord> {
     const now = input.now ?? new Date();
@@ -443,8 +492,16 @@ export class AppReadGrantLedger {
     if (existing.status !== 'pending') {
       return Object.freeze({ ok: false, code: 'invalid_transition', error: `cannot approve grant in status ${existing.status}` });
     }
-    if (approver === existing.createdByPrincipal && !(input.approverRole === 'owner' && input.ownerSingleApprove === true)) {
-      return Object.freeze({ ok: false, code: 'two_person_rule', error: 'creator cannot approve their own grant under two-person rule' });
+    const key = instanceKey(existing.instance);
+    if (this.deletedInstances.has(key)) {
+      return Object.freeze({ ok: false, code: 'instance_deleted', error: 'cannot approve grant for a deleted app instance' });
+    }
+    const ownerSingle = input.approverRole === 'owner' && input.ownerSingleApprove === true;
+    if (!ownerSingle && (approver === existing.createdByPrincipal || approver === existing.submittedByPrincipal)) {
+      return Object.freeze({ ok: false, code: 'two_person_rule', error: 'creator or submitter cannot approve their own grant under two-person rule' });
+    }
+    if (!ownerSingle && approver === existing.principalId) {
+      return Object.freeze({ ok: false, code: 'self_approve_forbidden', error: 'grantee cannot approve a grant for themselves without an explicit owner narrow exception' });
     }
     if (input.credentialsSetBySystemAdmin === true && input.confirmCredentials !== true) {
       return Object.freeze({ ok: false, code: 'credentials_set_by_system_admin', error: 'explicit confirmCredentials=true is required when target credentials were set/reset by system_admin' });
@@ -467,7 +524,6 @@ export class AppReadGrantLedger {
       return Object.freeze({ ok: false, code: 'grant_expired', error: 'grant is already expired' });
     }
 
-    const key = instanceKey(existing.instance);
     const epoch = this.epochs.get(key) ?? 1;
     this.epochs.set(key, epoch);
 
@@ -537,7 +593,7 @@ export class AppReadGrantLedger {
 
   /** 递增实例 `read_epoch`：立刻作废该实例在旧纪元下审批或签发的全部权限与派生凭据 */
   bumpEpoch(
-    instance: AppInstanceAnchor,
+    instance: AppInstanceIdentity,
     actorPrincipal: string,
     reason: string,
     now: Date = new Date(),
@@ -545,7 +601,7 @@ export class AppReadGrantLedger {
   ): LedgerMutationResult<number> {
     const actor = canonicalVerifiedPrincipal(actorPrincipal);
     if (!actor) return Object.freeze({ ok: false, code: 'actor_not_canonical', error: 'actorPrincipal must be canonical' });
-    const inst = normalizeInstance({ ...instance, status: undefined });
+    const inst = normalizeInstanceIdentity(instance);
     if (!inst.ok) return Object.freeze({ ok: false, code: inst.code, error: 'invalid app instance' });
     const why = sanitizeText(reason, 200);
     if (!why) return Object.freeze({ ok: false, code: 'reason_required', error: 'reason is required' });
@@ -567,16 +623,16 @@ export class AppReadGrantLedger {
     return Object.freeze({ ok: true, value: next, auditEvent });
   }
 
-  /** §10.1.4：台删除级联撤回旧实例全部未终结授权并递增其读纪元（同名新台不继承任何旧授权） */
+  /** §10.1.4：台删除级联撤回旧实例全部未终结授权、递增其读纪元并写入墓碑（禁止对同一旧实例再起草/放行/读/发行） */
   cascadeRevokeAppDelete(
-    instance: AppInstanceAnchor,
+    instance: AppInstanceIdentity,
     actorPrincipal: string,
     now: Date = new Date(),
     requestId: string | null = null,
   ): LedgerMutationResult<{ readonly revokedGrantIds: readonly string[]; readonly nextEpoch: number }> {
     const actor = canonicalVerifiedPrincipal(actorPrincipal);
     if (!actor) return Object.freeze({ ok: false, code: 'actor_not_canonical', error: 'actorPrincipal must be canonical' });
-    const inst = normalizeInstance({ ...instance, status: undefined });
+    const inst = normalizeInstanceIdentity(instance);
     if (!inst.ok) return Object.freeze({ ok: false, code: inst.code, error: 'invalid app instance' });
     const targetKey = instanceKey(inst.instance);
     const nowIso = now.toISOString();
@@ -594,6 +650,7 @@ export class AppReadGrantLedger {
       this.grants.set(id, revoked);
       revokedGrantIds.push(id);
     }
+    this.deletedInstances.add(targetKey);
     const nextEpoch = (this.epochs.get(targetKey) ?? 1) + 1;
     this.epochs.set(targetKey, nextEpoch);
     const auditEvent = this.appendAudit({
@@ -624,6 +681,9 @@ export class AppReadGrantLedger {
   ): { readonly grant: AppReadGrantRecord | null; readonly reason: string; readonly currentEpoch: number } {
     const key = instanceKey(instance);
     const epoch = this.epochs.get(key) ?? 1;
+    if (this.deletedInstances.has(key)) {
+      return { grant: null, reason: 'instance_deleted', currentEpoch: epoch };
+    }
     let sawRevoked = false;
     let sawExpired = false;
     let sawEpochMismatch = false;
@@ -650,8 +710,8 @@ export class AppReadGrantLedger {
 
 /**
  * #266 D2a 纯函数 `canRead`（fail-closed）：
- * 仅当规范活跃人主体对精确物理台实例 `(appId, appCreatedAt, slug)` 与精确读动作持有有效 `active` 授权、
- * 未过期（0 宽限窗）且匹配当前 `read_epoch` 时返回 `allowed: true`。
+ * 仅当规范活跃人主体对精确物理台实例 `(appId, appCreatedAt, slug, status='active')` 与精确读动作持有有效 `active` 授权、
+ * 实例未入删台墓碑、未过期（0 宽限窗）且匹配当前 `read_epoch` 时返回 `allowed: true`。
  * 显式拒绝把任何 D1/D1b `attributionOnly: true` 归属记录作为授权依据。
  */
 export function evaluateCanRead(input: EvaluateCanReadInput): AccessDecision {
@@ -659,7 +719,7 @@ export function evaluateCanRead(input: EvaluateCanReadInput): AccessDecision {
   const nowMs = now.getTime();
   const nowIso = Number.isFinite(nowMs) ? new Date(nowMs).toISOString() : new Date().toISOString();
   const shouldAudit = input.recordAudit !== false;
-  const parsedInst = normalizeInstance(input.instance);
+  const parsedInst = normalizeActiveInstance(input.instance);
   const safeInst = parsedInst.ok ? parsedInst.instance : null;
   const safePrincipal = canonicalVerifiedPrincipal(input.principal?.id);
 
@@ -709,14 +769,15 @@ export function evaluateCanRead(input: EvaluateCanReadInput): AccessDecision {
  * #266 D2a 纯函数 `canIssue`（fail-closed，与 `canRead` 严格分离）：
  * - 绝不从 `canRead` 成功或 D1/D1b `attributionOnly: true` 归属记录自动推导发行权；
  * - 必须存在对应 `app-read-ticket.issue` / `app-dl-ticket.issue` 的独立有效 `active` 授权；
- * - 若指定了派生凭据目标读动作集合 `targetReadActions`，主体还必须同时对其中每一项持有有效 `canRead`（§10.2.3 最小范围）。
+ * - `targetReadActions` 必填非空且按发行动作分类限定（读票 ⊆ `{list, files}`，下载票 = `{download}`），
+ *   且主体必须同时对其中每一项持有当前有效的 `canRead`（§10.2.1 & §10.2.3）。
  */
 export function evaluateCanIssue(input: EvaluateCanIssueInput): AccessDecision {
   const now = input.now ?? new Date();
   const nowMs = now.getTime();
   const nowIso = Number.isFinite(nowMs) ? new Date(nowMs).toISOString() : new Date().toISOString();
   const shouldAudit = input.recordAudit !== false;
-  const parsedInst = normalizeInstance(input.instance);
+  const parsedInst = normalizeActiveInstance(input.instance);
   const safeInst = parsedInst.ok ? parsedInst.instance : null;
   const safePrincipal = canonicalVerifiedPrincipal(input.principal?.id);
 
@@ -760,18 +821,20 @@ export function evaluateCanIssue(input: EvaluateCanIssueInput): AccessDecision {
     return finish(false, matched.reason, null, matched.currentEpoch);
   }
 
-  if (input.targetReadActions !== undefined) {
-    if (!Array.isArray(input.targetReadActions) || input.targetReadActions.length === 0) {
-      return finish(false, 'target_read_actions_empty', null, matched.currentEpoch);
+  if (!Array.isArray(input.targetReadActions) || input.targetReadActions.length === 0) {
+    return finish(false, 'target_read_actions_required', null, matched.currentEpoch);
+  }
+  const allowedTargets = ALLOWED_TARGET_READS_BY_ISSUE_ACTION[input.issueAction];
+  for (const readAction of input.targetReadActions) {
+    if (!isAppReadAction(readAction)) {
+      return finish(false, 'target_read_action_invalid', null, matched.currentEpoch);
     }
-    for (const readAction of input.targetReadActions) {
-      if (!isAppReadAction(readAction)) {
-        return finish(false, 'target_read_action_invalid', null, matched.currentEpoch);
-      }
-      const readCheck = input.ledger.findMatchingActiveGrant(principal.principalId, parsedInst.instance, readAction, nowMs);
-      if (!readCheck.grant) {
-        return finish(false, `missing_target_read_grant:${readAction}`, null, matched.currentEpoch);
-      }
+    if (!allowedTargets.has(readAction)) {
+      return finish(false, `target_read_action_incompatible:${readAction}`, null, matched.currentEpoch);
+    }
+    const readCheck = input.ledger.findMatchingActiveGrant(principal.principalId, parsedInst.instance, readAction, nowMs);
+    if (!readCheck.grant) {
+      return finish(false, `missing_target_read_grant:${readAction}`, null, matched.currentEpoch);
     }
   }
 
