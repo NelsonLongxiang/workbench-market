@@ -675,7 +675,6 @@
   "tests": {
     "ygl-verify-contract-lock-test.mjs": "#941 分片 0（锁 ygl verify 契约，设计 §七.1 / §七.6）：在临时 YGL_HOME 跑真实 ygl-trees CLI 的 submit→prepare(draft/freeze)→trace→run/report→archive verify 链路与 overall 折叠顺序；依赖本机或镜像内的 ygl-trees CLI，先在本地与评审跑，CI 接入待分片 3 钉定镜像步骤",
     "wm-user-cli-test.mjs": "#1325 S1 终端命令验收（view get / datasets list，S5 并入）：回环假市场 + 临时 XDG_CONFIG_HOME 跑真 bin/wm，核方法/路径/令牌头/404 拒绝/脱敏/help/参数校验；不连生产，CI 归属待终端命令线一并登记",
-    "personal-token-view-versions-http-test.mjs": "#1331：view/versions 在个人令牌下的真实准入——真服务器 + 隔离 DATA_DIR（bench:read 令牌 200、无令牌 401、回环 403、读类令牌打写类 403）；先在本地与评审跑，CI 接入待终端命令线钉定",
     "personal-token-route-scope-test.mjs": "#1325 返修：个人令牌五条数据视图路由的 scope 映射（读四条 bench:read、回滚 view）与 bench:read/view 两种令牌的准入模拟；不连生产，CI 归属待终端命令线一并登记"
   },
   "waivers": []
