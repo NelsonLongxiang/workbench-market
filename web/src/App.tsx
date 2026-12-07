@@ -3,7 +3,8 @@ import React from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { retiredRedirect } from './page-paths';
 import type { BuiltInRoutePluginId } from './cordis-shell/route-manifest';
-import { ShellHostProvider, useShellRoutes } from './cordis-shell/ShellContext';
+import { ShellHostProvider, useShellLayout, useShellRoutes } from './cordis-shell/ShellContext';
+import type { LayoutPluginId } from './cordis-shell/layout-plan';
 import { extensionRouteOverlaps, framelessUseRoutes, shellRoutesAfterExtensions, shellRoutesBeforeExtensions } from './cordis-shell/route-plan';
 import Shell from './components/Shell';
 import { KeyOutlined } from '@ant-design/icons';
@@ -188,6 +189,44 @@ function MarketRoutes({ frameless }: { frameless: boolean }) {
   );
 }
 
+/** #1108 第一步片 C：布局插件的运行侧组件绑定。布局由宿主按路由的 layout 选（layout-plan.ts），这里只做组件绑定，严格穷举 LayoutPluginId。 */
+interface LayoutProps { readonly gen: number; readonly admin: boolean; readonly children: React.ReactNode }
+
+/** wm.layout.shell：带侧栏的外壳（原样：Shell 按身份世代做 key，页脚放进用户卡弹出层里的身份工具） */
+function SidebarLayout({ gen, admin, children }: LayoutProps) {
+  return (
+    <Shell key={gen} admin={admin} footer={<><LoginChip />{surface !== 'control' && <ViewerChip />}{surface !== 'control' && <PasswordChip />}<AdminTokenBadge /></>}>
+      {children}
+    </Shell>
+  );
+}
+
+/** wm.layout.frameless-use：嵌入使用页占满整屏，脱离侧边栏壳（原样：Fragment 按身份世代做 key） */
+function FramelessLayout({ gen, children }: LayoutProps) {
+  return <React.Fragment key={gen}>{children}</React.Fragment>;
+}
+
+const BUILT_IN_LAYOUT_ELEMENTS: Readonly<Record<LayoutPluginId, React.ComponentType<LayoutProps>>> = {
+  'wm.layout.shell': SidebarLayout,
+  'wm.layout.frameless-use': FramelessLayout,
+};
+
+/** 按宿主登记的路由选布局插件，再包住横幅和路由。宿主里缺这个布局插件时照样用内置的，但报一条错，不静默。 */
+function AppLayout({ gen, admin }: { gen: number; admin: boolean }) {
+  const location = useLocation();
+  const selection = useShellLayout(location.pathname);
+  React.useEffect(() => {
+    if (!selection.registered) console.error(`外壳宿主里没有登记布局插件 ${selection.pluginId}，用内置的`);
+  }, [selection.registered, selection.pluginId]);
+  const Layout = BUILT_IN_LAYOUT_ELEMENTS[selection.pluginId];
+  return (
+    <Layout gen={gen} admin={admin}>
+      <OutboundBanner />
+      <MarketRoutes frameless={selection.layout === 'frameless-use'} />
+    </Layout>
+  );
+}
+
 export default function App() {
   const location = useLocation();
   const admin = React.useSyncExternalStore(subscribeAdminToken, adminActive);
@@ -197,24 +236,9 @@ export default function App() {
 
   if (surface === 'control' && marketOnly(location.pathname)) return <MarketOnlyRedirect />;
 
-  // 嵌入使用页占满整屏，脱离侧边栏壳
-  if (location.pathname.startsWith('/use/')) {
-    return (
-      <ShellHostProvider generation={gen}>
-        <React.Fragment key={gen}>
-          <OutboundBanner />
-          <MarketRoutes frameless />
-        </React.Fragment>
-      </ShellHostProvider>
-    );
-  }
-
   return (
     <ShellHostProvider generation={gen}>
-      <Shell key={gen} admin={admin} footer={<><LoginChip />{surface !== 'control' && <ViewerChip />}{surface !== 'control' && <PasswordChip />}<AdminTokenBadge /></>}>
-        <OutboundBanner />
-        <MarketRoutes frameless={false} />
-      </Shell>
+      <AppLayout gen={gen} admin={admin} />
     </ShellHostProvider>
   );
 }
