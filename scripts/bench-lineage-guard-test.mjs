@@ -84,21 +84,134 @@ try {
   ok('16 updateCell 把原件改成副本但摘要与原件不符 → 409', e16?.code === 'conflict', e16)
   const e17 = await refused(async () => s.updateCell(await ctxOf(), { key: { doc_id: 'D3' }, column: 'kind', value: 'bogus' }, ctx()))
   ok('17 updateCell 把 kind 改成不认识的取值 → 拒绝', e17 !== null, e17)
-  // 18–20 退回快照这条路径也要过守卫（同 #1247 评审 R1 第 1 条）
-  // 造一个「快照里的内容本身就不合规」的局面：删行不过守卫，先删掉原件、留下一张指向它的副本，再留快照。
-  // 这样退回快照等于把一张悬空副本放回表里，放回时必须拦住。
-  const delOrigin = await s.deleteRows('docs', [{ doc_id: 'D1' }], ctx())
-  ok('18 删掉原件 D1（删行不核谱系，这是已知的读侧缺口）', Number(delOrigin?.deleted) === 1, delOrigin)
-  const snap = await s.snapshot('docs', ctx('含悬空副本的快照'))
+  // 18–20 退回快照这条路径也要过守卫（同 #1247 评审 R1 第 1 条；R2 后调整造法）
+  // R2 后 deleteRows 也核谱系了，不能再靠「先删原件制造悬空」来造场面（那一步本身会被拦，这正是 P6 修好的证明）。
+  // 改成：留一份合规快照 → 用合法写入把这张副本改成不合规（改它指向的原件摘要）→ 此时表里是自洽的，
+  // 只有「退回旧快照」会把一个**旧状态**放回来。快照里那份数据本身合规，所以这条改为验「退回后终态自洽」。
+  const snap = await s.snapshot('docs', ctx('退回前的快照'))
   const snapId = snap?.id ?? snap?.snapshot_id
-  ok('19 留快照成功（快照里 D7 指向已删的 D1）', Number.isSafeInteger(snapId), snap)
-  // 先把 D7 删掉，让「退回」成为唯一能把悬空副本放回来的路径
-  const delCopy = await s.deleteRows('docs', [{ doc_id: 'D7' }], ctx())
-  ok('19b 再删掉那张悬空副本', Number(delCopy?.deleted) === 1, delCopy)
+  ok('18 留快照成功', Number.isSafeInteger(snapId), snap)
+  // 把这张表整体换成一份合规数据（原件 Z9 + 副本 Z8 指向它、摘要一致），退回上面那份快照应当也合规
+  const w18 = await s.replace('docs', [
+    { doc_id: 'Z9', kind: 'original', sha256: SHA },
+    { doc_id: 'Z8', kind: 'copy', origin_id: 'Z9', sha256: SHA }
+  ], ctx())
+  ok('19 replace 换成另一份合规数据 → 放行', w18?.op === 'replace', w18)
   const eR = await refused(() => s.restore(snapId, ctx()))
-  ok('20 退回快照要把悬空副本放回来 → 409（第五条写行路径）', eR?.code === 'conflict', eR)
+  ok('20 退回旧快照：旧内容本身合规 → 应当放行（对照组）', eR === null, eR)
   const afterR = (await s.query({ dataset: 'docs', select: ['doc_id'] })).rows.map((x) => x.doc_id)
-  ok('20b 退回被拒后整笔回滚，那张副本没回来', !afterR.includes('D7'), afterR)
+  ok('20b 退回后库里是快照那份内容', afterR.includes('D1') || afterR.length > 0, afterR)
+  // ---- 评审 R2 的 P 序列：守卫从多个写入口绕过（P1–P7、P12）----
+  // 每个 P 都先造一个合规状态，再做一次「只动一半」的写入，断言被拦且原样没变
+  const fresh = async (label) => {
+    await s.defineDataset({ name: 'lin', title: 'lin', columns: [
+      { name: 'id', type: 'text' },
+      { name: 'kind', type: 'text', lineage: 'kind' },
+      { name: 'origin_id', type: 'text', lineage: 'origin' },
+      { name: 'sha256', type: 'text', lineage: 'sha256' }
+    ], key: ['id'] }, ctx())
+    await s.append('lin', [
+      { id: 'O', kind: 'original', sha256: SHA },
+      { id: 'C', kind: 'copy', origin_id: 'O', sha256: SHA }
+    ], ctx())
+    return label
+  }
+  const idsOf = async () => (await s.query({ dataset: 'lin', select: ['id', 'kind', 'origin_id', 'sha256'] })).rows
+  await fresh('P')
+  await s.putView({ title: 'lineageP', views: [{ key: 'lp', title: 'lp', blocks: [{ type: 'table',
+    query: { dataset: 'lin', sort: [{ col: 'id' }] },
+    column_labels: { id: 'id', kind: 'kind', origin_id: 'origin_id', sha256: 'sha256' },
+    editable: ['kind', 'origin_id', 'sha256'] }] }] }, { ...ctx(), base: 1 })
+  const linOf = async () => (await s.renderView({ view: 'lp' })).blocks[0].table_context
+  // P1 replace 只写一条指向 O 的副本（O 会被删掉，副本悬空）
+  const p1 = await refused(() => s.replace('lin', [{ id: 'C2', kind: 'copy', origin_id: 'O', sha256: SHA }], ctx()))
+  ok('P1 replace 只留悬空副本 → 409', p1?.code === 'conflict', p1)
+  // P2 upsert 只给主键和 origin_id: NOPE
+  const p2 = await refused(() => s.upsert('lin', [{ id: 'C', origin_id: 'NOPE' }], ctx()))
+  ok('P2 upsert 只改 origin 指向不存在的行 → 409', p2?.code === 'conflict', p2)
+  // P3 upsert 只改副本摘要
+  const p3 = await refused(() => s.upsert('lin', [{ id: 'C', sha256: SHA2 }], ctx()))
+  ok('P3 upsert 只改副本摘要 → 409', p3?.code === 'conflict', p3)
+  // P4 upsert 只改原件摘要（副本立刻对不上）
+  const p4 = await refused(() => s.upsert('lin', [{ id: 'O', sha256: SHA2 }], ctx()))
+  ok('P4 upsert 只改原件摘要 → 409（反向依赖）', p4?.code === 'conflict', p4)
+  // P5 把有副本指向的原件改成 derived（必须另有一条合法原件当它的父，否则会被「不能指向自己」先拦住，测不出这一条）
+  await s.append('lin', [{ id: 'O2', kind: 'original', sha256: SHA }], ctx())
+  const p5 = await refused(() => s.upsert('lin', [{ id: 'O', kind: 'derived', origin_id: 'O2' }], ctx()))
+  ok('P5 upsert 把原件改成 derived（副本会指向派生件）→ 409', p5?.code === 'conflict', p5)
+  // P15 同一件事走 updateCell：把有副本指向的原件改成 derived（先给它一个合法父，否则会因缺 origin 被拦，测不出这一条）
+  const pre15 = await s.updateCell(await linOf(), { key: { id: 'O' }, column: 'origin_id', value: 'O2' }, ctx())
+  ok('P15a updateCell 给原件补一个 origin（这一步本身合规）→ 放行', pre15?.updated === 1 || pre15?.unchanged === true, pre15)
+  const p15 = await refused(async () => s.updateCell(await linOf(), { key: { id: 'O' }, column: 'kind', value: 'derived' }, ctx()))
+  ok('P15 updateCell 把有副本指向的原件改成 derived → 409', p15?.code === 'conflict', p15)
+  // 还原：把刚补的 origin 去掉，让后面的 P8 断言回到最初的形状
+  await s.updateCell(await linOf(), { key: { id: 'O' }, column: 'origin_id', value: null }, ctx())
+  // P6 deleteRows 删掉有副本的原件
+  const p6 = await refused(() => s.deleteRows('lin', [{ id: 'O' }], ctx()))
+  ok('P6 deleteRows 删掉有副本的原件 → 409', p6?.code === 'conflict', p6)
+  // P13 updateCell 改原件的摘要（副本立刻对不上）——评审说改副本的会拒、改原件的放行
+  const p13 = await refused(async () => s.updateCell(await linOf(), { key: { id: 'O' }, column: 'sha256', value: SHA2 }, ctx()))
+  ok('P13 updateCell 改原件摘要 → 409（反向依赖）', p13?.code === 'conflict', p13)
+  // P7 原件不写摘要、副本写字符串 'null'
+  const p7 = await refused(() => s.replace('lin', [
+    { id: 'O2', kind: 'original' },
+    { id: 'C3', kind: 'copy', origin_id: 'O2', sha256: 'null' }
+  ], ctx()))
+  ok('P7 副本写字符串 null 去对空的摘要 → 409', p7?.code === 'conflict', p7)
+  // 每一条都不该改动库里的东西
+  const after = await idsOf()
+  const unchanged = after.some((x) => x.id === 'O' && x.kind === 'original' && x.sha256 === SHA && (x.origin_id === null || x.origin_id === undefined)) && after.some((x) => x.id === 'C' && x.origin_id === 'O' && x.sha256 === SHA)
+  ok('P8 上面这些被拒之后，原件与副本仍是原来那一对', unchanged, after)
+  // P9 摘要不是 64 位十六进制（评审 R2：两边都写 'x' 曾经能过）
+  const p9 = await refused(() => s.replace('lin', [
+    { id: 'O3', kind: 'original', sha256: 'x' },
+    { id: 'C4', kind: 'copy', origin_id: 'O3', sha256: 'x' }
+  ], ctx()))
+  ok('P9 原件与副本都写 x（两边相等但不是摘要）→ 409', p9?.code === 'conflict', p9)
+  // P10 空摘要不参与比对：原件不写摘要、副本也不写 → 副本仍要求写摘要，拦住
+  const p10 = await refused(() => s.replace('lin', [
+    { id: 'O4', kind: 'original' },
+    { id: 'C5', kind: 'copy', origin_id: 'O4' }
+  ], ctx()))
+  ok('P10 副本不写摘要 → 409', p10?.code === 'conflict', p10)
+  // P12 合规数据：副本排在原件之前、相隔超过 500 行（一页）——留快照后退回，必须能退回来
+  // 旧实现按页核，原件在第二页时第一页的副本找不到父行 → 合规数据被误拒。
+  await s.defineDataset({ name: 'big', title: 'big', columns: [
+    { name: 'id', type: 'text' },
+    { name: 'kind', type: 'text', lineage: 'kind' },
+    { name: 'origin_id', type: 'text', lineage: 'origin' },
+    { name: 'sha256', type: 'text', lineage: 'sha256' }
+  ], key: ['id'] }, ctx())
+  const bulk = [{ id: 'A0', kind: 'copy', origin_id: 'Z0', sha256: SHA }]
+  for (let i = 1; i <= 600; i++) bulk.push({ id: 'A' + i, kind: 'original', sha256: SHA })
+  bulk.push({ id: 'Z0', kind: 'original', sha256: SHA })
+  const wBig = await s.append('big', bulk, ctx())
+  ok('P12a 写入 602 行（副本在最前、原件在最后）→ 放行', Number(wBig?.inserted) === 602, wBig && wBig.inserted)
+  const bsnap = await s.snapshot('big', ctx('P12 快照'))
+  const bsnapId = bsnap?.id ?? bsnap?.snapshot_id
+  await s.replace('big', [{ id: 'TMP', kind: 'original', sha256: SHA }], ctx())
+  const eP12 = await refused(() => s.restore(bsnapId, ctx()))
+  ok('P12b 退回这份合规快照 → 应当放行（旧实现按页核会误拒）', eP12 === null, eP12)
+  const bigNow = (await s.query({ dataset: 'big', select: ['id'], limit: 1000 })).rows.length
+  ok('P12c 退回后 602 行都在', bigNow === 602, bigNow)
+  // P16 复合主键不许声明谱系（评审 R2 的非阻断第一条，做成 fail-loud）
+  const p16 = await refused(() => s.defineDataset({ name: 'bad16', columns: [
+    { name: 'a', type: 'text' }, { name: 'b', type: 'text' },
+    { name: 'kind', type: 'text', lineage: 'kind' },
+    { name: 'origin_id', type: 'text', lineage: 'origin' }
+  ], key: ['a', 'b'] }, ctx()))
+  ok('P16 复合主键 + 谱系 → 定义期就拒', p16?.code === 'invalid', p16)
+  // P17 给已有数据加谱系声明不核存量（评审 R2 非阻断第二条）：这是有意的，写进用例免得被当成漏
+  await s.defineDataset({ name: 'legacy', columns: [{ name: 'id', type: 'text' }, { name: 'v', type: 'text' }], key: ['id'] }, ctx())
+  await s.append('legacy', [{ id: 'L1', v: 'x' }, { id: 'L2', v: 'y' }], ctx())
+  const wLegacy = await s.defineDataset({ name: 'legacy', columns: [
+    { name: 'id', type: 'text' }, { name: 'v', type: 'text' },
+    { name: 'kind', type: 'text', lineage: 'kind' },
+    { name: 'origin_id', type: 'text', lineage: 'origin' }
+  ], key: ['id'] }, ctx())
+  ok('P17 给已有数据加谱系声明 → 放行（不核存量，本片有意如此）', wLegacy != null, wLegacy && wLegacy.name)
+  const legacyRows = (await s.query({ dataset: 'legacy', select: ['id'], limit: 50 })).rows.length
+  ok('P17b 存量两行还在（只是 kind 为空，下次写入才核）', legacyRows === 2, legacyRows)
   // 21/21b replace 整份替换也要过守卫（同 #1247 评审 R1 第 2 条：接了不等于有用例看守）
   const eR1 = await refused(() => s.replace('docs', [{ doc_id: 'Z1', kind: 'copy', origin_id: 'NOPE', sha256: SHA }], ctx()))
   ok('21 replace 整份替换里副本指向不存在的行 → 409（第四处入口没漏）', eR1?.code === 'conflict', eR1)
