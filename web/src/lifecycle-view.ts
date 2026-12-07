@@ -8,7 +8,7 @@ export type LifecycleReply = {
   requestId?: string;
 };
 type FailureKind = 'not-installed' | 'unavailable' | 'unknown' | 'login' | 'forbidden' | 'identity-down';
-export type LifecycleFailure = { kind: FailureKind; retryAt?: number; requestId?: string };
+export type LifecycleFailure = { kind: FailureKind; retryAt?: number; requestId?: string; code?: string };
 export type LifecycleTime = { asOf?: string; lastOk?: string; stale: boolean };
 type LifecycleSnapshot<T> = { value: T; time: LifecycleTime };
 export type LifecycleResult<T> = LifecycleFailure | (LifecycleSnapshot<T> & { kind: 'ok' | 'stale' });
@@ -69,11 +69,26 @@ function freshness(payload: Record<string, unknown>, data = payload): LifecycleT
   };
 }
 
+/** 只认单一大小写的标识符（lc_unavailable、NOT_REGISTERED），不带连字符、空格和混写，任意文字进不来 */
+const CODE_TOKEN = /^(?:[a-z][a-z0-9_]{2,39}|[A-Z][A-Z0-9_]{2,39})$/;
+/** #1088 给管理员看的错误码：只取应答里的码（code / error.code / error）和 reason 里「denied：」后面的内层码，
+ *  两者都按标识符格式过滤，不带 reason 原文和上游正文；取不到返回 undefined。只在「不可用」态带上（见 response） */
+export function lifecycleFailureCode(body: unknown): string | undefined {
+  const b = record(body);
+  if (!b) return undefined;
+  const outer = [b.code, record(b.error)?.code, b.error].find((v): v is string => typeof v === 'string' && CODE_TOKEN.test(v));
+  const inner = typeof b.reason === 'string' ? /denied[：:]\s*([A-Z][A-Z0-9_]{2,39})\b/.exec(b.reason)?.[1] : undefined;
+  if (outer && inner && inner !== outer) return outer + '（' + inner + '）';
+  return outer ?? inner;
+}
+
 function response(reply: LifecycleReply, legacyStages = false): LifecycleFailure | { kind: 'json'; value: Record<string, unknown> } {
   const { status, identityDown, retryAt, requestId } = reply;
   const body = record(reply.body);
   const code = body?.code ?? record(body?.error)?.code ?? body?.error;
-  const fail = (kind: FailureKind): LifecycleFailure => ({ kind, retryAt, requestId });
+  const failureCode = lifecycleFailureCode(body);
+  // 码只跟「不可用」走：它已由 503 或已知生命周期码判定；未知态的 error 可能是任意文字，不带
+  const fail = (kind: FailureKind): LifecycleFailure => ({ kind, retryAt, requestId, ...(kind === 'unavailable' && failureCode ? { code: failureCode } : {}) });
   if (status === 401) return fail('login');
   if (status === 403) return fail('forbidden');
   if (identityDown) return fail('identity-down');

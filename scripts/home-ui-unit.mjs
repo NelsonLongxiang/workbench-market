@@ -180,6 +180,32 @@ ok('F1 未知或无权时不渲染任何之前的历史', ['unknown', 'login', '
   ok('#1088 组件实际渲染：没有 Retry-After 时按钮写「重试」可点，仍写最后尝试', by(ready, 'lifecycle-retry')?.props.disabled === false && say(by(ready, 'lifecycle-retry')) === '重试' && !!by(ready, 'lifecycle-attempted'));
   const okView = view({ kind: 'ok', value: {}, time: { stale: false } }, local);
   ok('#1088 组件实际渲染：正常（空）与登录态不出重试与最后尝试', !by(okView, 'lifecycle-retry') && !by(okView, 'lifecycle-attempted') && !by(view({ kind: 'login' }, local), 'lifecycle-attempted'));
+
+  // #1088 管理员看到错误码：只取码，不带 reason 原文
+  const { lifecycleFailureCode } = lifecycleView;
+  ok('#1088 错误码：外层 error 与 reason 里 denied 后的内层码合写；只有一个就写一个；坏格式和原文不进来',
+    lifecycleFailureCode({ error: 'lc_unavailable', reason: 'lc stages denied：NOT_REGISTERED 树里没有 reg-api-codes-v3 /srv/x' }) === 'lc_unavailable（NOT_REGISTERED）'
+      && lifecycleFailureCode({ error: 'NOT_REGISTERED' }) === 'NOT_REGISTERED'
+      && lifecycleFailureCode({ error: { code: 'lc_timeout' } }) === 'lc_timeout'
+      && lifecycleFailureCode({ code: 'lc_unavailable', reason: 'denied: NOT_REGISTERED' }) === 'lc_unavailable（NOT_REGISTERED）'
+      && lifecycleFailureCode({ error: 'NOT_REGISTERED', reason: 'lc stages denied：NOT_REGISTERED' }) === 'NOT_REGISTERED'
+      && lifecycleFailureCode({ reason: 'lc stages denied：TIMEOUT_UPSTREAM' }) === 'TIMEOUT_UPSTREAM'
+      && lifecycleFailureCode({ error: 'has space <script>', reason: 'no code here /srv/secret' }) === undefined
+      && lifecycleFailureCode({ error: 'PRIVATE-CANARY' }) === undefined && lifecycleFailureCode({ error: 'MixedCase_x' }) === undefined
+      && lifecycleFailureCode({ error: 'x'.repeat(41) }) === undefined
+      && lifecycleFailureCode('lc_unavailable') === undefined && lifecycleFailureCode(null) === undefined);
+  const lines503 = await readHomepageLines(async () => ({ status: 503, body: { error: 'lc_unavailable', reason: 'lc stages denied：NOT_REGISTERED PRIVATE-CANARY' }, requestId: 'trace-1088' }));
+  ok('#1088 错误码：503 读线路时失败结果带上码，原文不进结果', lines503.kind === 'unavailable' && lines503.code === 'lc_unavailable（NOT_REGISTERED）' && !JSON.stringify(lines503).includes('PRIVATE-CANARY'), JSON.stringify(lines503));
+  const viewAs = (result, admin) => walk(exp.LifecycleStatus({ result, loading: false, admin, retry: () => {}, label: '在走的线' }));
+  const failed = { kind: 'unavailable', requestId: 'trace-1088', code: 'lc_unavailable（NOT_REGISTERED）' };
+  const unknownLeak = await readHomepageLines(async () => ({ status: 200, body: { ok: false, error: 'lc_internal_detail' } }));
+  ok('#1088 错误码只跟不可用态：200 但 ok:false 的未知态不带码', unknownLeak.kind === 'unknown' && !('code' in unknownLeak), JSON.stringify(unknownLeak));
+  ok('#1088 组件实际渲染：管理员在不可用态看到「错误码：…」；普通人、未知态、登录态与无码时都不出',
+    say(by(viewAs(failed, true), 'lifecycle-code')) === '错误码：lc_unavailable（NOT_REGISTERED）'
+      && !by(viewAs({ ...failed, kind: 'unknown' }, true), 'lifecycle-code')
+      && !by(viewAs(failed, false), 'lifecycle-code')
+      && !by(viewAs({ ...failed, kind: 'login' }, true), 'lifecycle-code')
+      && !by(viewAs({ kind: 'unavailable', requestId: 'x' }, true), 'lifecycle-code'));
 }
 
 console.log(`\nhome-ui-unit: ${pass} 过 / ${fail} 败`);
