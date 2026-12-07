@@ -7,13 +7,13 @@
  *   · suspicious_reuse：授予时间早于这张台的 created_at——授予时这个号还不是这张台，可能是恢复库或 sqlite_sequence 重置后号被复用（#452 G1）；
  *   · undetermined：判不了的，不当作通过。
  *
- * 授予时间从哪来，以及它的缺口（#1314 评审 7473741522）：
+ * 授予时间从哪来，以及它的缺口（#1314 评审 7473741522、7474456745）：
  *   · 权限申请：申请的 created_at（申请里的 tools 建了就不变），可靠。
- *   · 会话授权：mcp_grant_audit 里最近一次把这个 token 加进去的那一行。但**只有「批准权限申请」写这张审计表**；管理员在
- *     网关页直接保存授权（PUT /api/mcp/sessions/:id/grants）不写审计。所以：
+ *   · 会话授权：mcp_grant_audit 里最近一次把这个 token 加进去的那一行——批准申请（access_request_approve）和直接保存
+ *     （grants_update，#1317 起）都算。**#1317 部署之前**，管理员在网关页直接保存授权（PUT /api/mcp/sessions/:id/grants）
+ *     不写审计，所以存量里可能缺记录：
  *       - 审计里找不到加入记录时，若会话本身建于这张台之后，授予必然更晚，判为干净；否则列进 undetermined（reason: no-audit）。
- *       - 按审计时间判出的可疑复用标 needs_review：之后可能又被直接收回、再直接加回过，审计看不到，须人工核。
- *     要让这条判据可靠，得让直接保存也写审计——那是服务端改动，不在本脚本。
+ *       - 按审计时间判出的可疑复用标 needs_review：#1317 之前可能又被直接收回、再直接加回过，那几次没有记录，须人工核。
  *   · 授予与建台在同一秒（datetime 只到秒），先后分不出，列进 undetermined（reason: same-second）。
  *
  * 退出码：有 deleted 或 suspicious_reuse 命中退出 1；没有命中但有 undetermined 退出 3（判不了不算通过）；全干净退出 0；
@@ -152,8 +152,8 @@ function main() {
     const line = (e) => `  ${e.source === 'session' ? `会话 #${e.session_id}（${e.session}）` : `申请 #${e.request_id}（会话 #${e.session_id}）`} ${e.token}`;
     console.log(`检查了 ${result.checked.sessions} 个未撤销会话、${result.checked.requests} 条未结申请，共 ${result.checked.scoped_tokens} 个按台授权。`);
     console.log(`指向已删台：${result.deleted.length}`); for (const e of result.deleted) console.log(line(e));
-    console.log(`授予早于台建立（可疑号复用）：${result.suspicious_reuse.length}`); for (const e of result.suspicious_reuse) console.log(`${line(e)}  授予 ${e.granted_at} < 建台 ${e.workbench_created_at}${e.needs_review ? '（按审计时间判，须人工核：直接保存不写审计）' : ''}`);
-    console.log(`无法判定：${result.undetermined.length}`); for (const e of result.undetermined) console.log(`${line(e)}  ${e.reason === 'same-second' ? '授予与建台同一秒' : '审计里没有加入记录（直接保存不写审计），会话也不晚于建台'}`);
+    console.log(`授予早于台建立（可疑号复用）：${result.suspicious_reuse.length}`); for (const e of result.suspicious_reuse) console.log(`${line(e)}  授予 ${e.granted_at} < 建台 ${e.workbench_created_at}${e.needs_review ? '（按审计时间判，须人工核：#1317 之前的直接保存没有记录）' : ''}`);
+    console.log(`无法判定：${result.undetermined.length}`); for (const e of result.undetermined) console.log(`${line(e)}  ${e.reason === 'same-second' ? '授予与建台同一秒' : '审计里没有加入记录（#1317 之前的直接保存没有记录），会话也不晚于建台'}`);
     if (result.undetermined.length && !hits) console.log('有无法判定的项：不算通过（退出 3）。');
   }
   process.exit(exit);

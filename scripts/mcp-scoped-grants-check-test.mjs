@@ -7,9 +7,9 @@
  *     另钉住 #1314 评审 7473741522 指出的语义：同一 token 加入两次取最近一次、授予与建台同一秒判不了、
  *     会话授权没有审计记录时用会话建立时间缩小范围、判不了的单独退出 3（不当作通过）、按审计判的可疑项标 needs_review；
  *     以及只读（库文件前后逐字节不变）。
- * 二、真实写入路径：起一个隔离实例，经真实接口建台、直接保存授权（不写审计）、申请并批准（写审计）、直接收回再加回；
+ * 二、真实写入路径：起一个隔离实例，经真实接口建台、直接保存授权、申请并批准、直接收回再加回（#1317 起这些都写审计）；
  *     停实例后 VACUUM INTO 出离线副本，只改副本里台的 created_at / 会话的 revoked_at 造情形。夹具里的审计行
- *     因此与服务端实际写的一致，不是手工造的。
+ *     因此与服务端实际写的一致，不是手工造的。#1317 部署之前的存量（直接保存没有审计行）在副本里删掉 grants_update 行来造。
  *
  *   node scripts/mcp-scoped-grants-check-test.mjs
  */
@@ -177,23 +177,39 @@ try {
   const liveDb = new DatabaseSync(join(DATA, 'workbench-market.db'));
   const audits = liveDb.prepare('SELECT session_id, action FROM mcp_grant_audit ORDER BY id').all();
   const copyOf = (name, edit) => { const p = join(TMP, name); liveDb.exec(`VACUUM INTO '${p.replace(/'/g, "''")}'`); const d = new DatabaseSync(p); edit(d); d.close(); return p; };
-  ok('真实审计表只有会话乙的批准一行（直接保存、收回、加回都不写）', audits.length === 1 && audits[0].session_id === sb.id && audits[0].action === 'access_request_approve', JSON.stringify(audits));
-  const later = copyOf('real-later.db', (d) => d.prepare("UPDATE workbenches SET created_at = '2099-01-01 00:00:00' WHERE id = ?").run(wb));
-  const onlyDirect = copyOf('real-only-direct.db', (d) => {
-    d.prepare("UPDATE workbenches SET created_at = '2099-01-01 00:00:00' WHERE id = ?").run(wb);
+  const benchAt = (at) => (d) => d.prepare('UPDATE workbenches SET created_at = ? WHERE id = ?').run(at, wb);
+  // #1317 部署之前的存量：直接保存没有审计行。副本里先去掉只增触发器，再删 grants_update 行来造
+  const preAudit = (d) => { d.exec('DROP TRIGGER IF EXISTS mcp_grant_audit_no_delete'); d.prepare("DELETE FROM mcp_grant_audit WHERE action = 'grants_update'").run(); };
+  const byAction = (sid) => audits.filter((a) => a.session_id === sid).map((a) => a.action);
+  ok('真实审计表（#1317 起）：甲直接保存一行；乙批准一行、直接收回一行、直接加回一行', JSON.stringify(byAction(sa.id)) === '["grants_update"]'
+    && JSON.stringify(byAction(sb.id)) === '["access_request_approve","grants_update","grants_update"]', JSON.stringify(audits));
+  const later = copyOf('real-later.db', benchAt('2099-01-01 00:00:00'));
+  const earlier = copyOf('real-earlier.db', benchAt('2000-01-01 00:00:00'));
+  const preLater = copyOf('pre-later.db', (d) => { benchAt('2099-01-01 00:00:00')(d); preAudit(d); });
+  const preOnlyDirect = copyOf('pre-only-direct.db', (d) => {
+    benchAt('2099-01-01 00:00:00')(d); preAudit(d);
     d.prepare("UPDATE mcp_sessions SET revoked_at = '2099-01-02 00:00:00' WHERE id = ?").run(sb.id);
   });
-  const earlier = copyOf('real-earlier.db', (d) => d.prepare("UPDATE workbenches SET created_at = '2000-01-01 00:00:00' WHERE id = ?").run(wb));
+  const preEarlier = copyOf('pre-earlier.db', (d) => { benchAt('2000-01-01 00:00:00')(d); preAudit(d); });
   liveDb.close();
 
+  // 现行行为：直接保存也有审计，两个会话都按审计时间判
   r = run(['--db', later, '--json']); j = json(r);
-  ok('台建于两个会话之后：乙按审计判可疑复用（needs_review），甲没有审计判不了，退出 1', r.status === 1
+  const sus = (name) => (j?.suspicious_reuse ?? []).find((e) => e.session === name);
+  ok('现行：台建于两个会话之后，甲、乙都按审计判可疑复用，没有判不了的，退出 1', r.status === 1
+    && sus('g4-direct')?.basis === 'audit' && sus('g4-approved')?.basis === 'audit' && j?.undetermined.length === 0, `status=${r.status} ${JSON.stringify({ s: j?.suspicious_reuse, u: j?.undetermined })}`);
+  r = run(['--db', earlier, '--json']); j = json(r);
+  ok('现行：台建于两个会话之前，两条都干净，退出 0', r.status === 0 && j?.suspicious_reuse.length === 0 && j?.undetermined.length === 0 && j?.checked.scoped_tokens === 2, `status=${r.status} ${JSON.stringify(j)}`);
+
+  // #1317 之前的存量：直接保存没有记录
+  r = run(['--db', preLater, '--json']); j = json(r);
+  ok('#1317 之前：乙按批准时间判可疑复用（needs_review），甲没有审计判不了，退出 1', r.status === 1
     && j?.suspicious_reuse.length === 1 && j.suspicious_reuse[0].session === 'g4-approved' && j.suspicious_reuse[0].needs_review === true
     && j?.undetermined.length === 1 && j.undetermined[0].session === 'g4-direct' && j.undetermined[0].reason === 'no-audit', `status=${r.status} ${JSON.stringify({ s: j?.suspicious_reuse, u: j?.undetermined })}`);
-  r = run(['--db', onlyDirect, '--json']); j = json(r);
-  ok('只剩直接授权的甲：不再以「通过」收场，退出 3', r.status === 3 && j?.suspicious_reuse.length === 0 && j?.undetermined.length === 1, `status=${r.status} ${JSON.stringify(j?.undetermined)}`);
-  r = run(['--db', earlier, '--json']); j = json(r);
-  ok('台建于两个会话之前：两条都判干净（甲靠会话建立时间缩小范围），退出 0', r.status === 0 && j?.suspicious_reuse.length === 0 && j?.undetermined.length === 0 && j?.checked.scoped_tokens === 2, `status=${r.status} ${JSON.stringify(j)}`);
+  r = run(['--db', preOnlyDirect, '--json']); j = json(r);
+  ok('#1317 之前：只剩直接授权的甲，不以「通过」收场，退出 3', r.status === 3 && j?.suspicious_reuse.length === 0 && j?.undetermined.length === 1, `status=${r.status} ${JSON.stringify(j?.undetermined)}`);
+  r = run(['--db', preEarlier, '--json']); j = json(r);
+  ok('#1317 之前：台建于两个会话之前，两条都干净（甲靠会话建立时间缩小范围），退出 0', r.status === 0 && j?.suspicious_reuse.length === 0 && j?.undetermined.length === 0, `status=${r.status} ${JSON.stringify(j)}`);
 } finally {
   if (server) server.kill();
   rmSync(TMP, { recursive: true, force: true });
