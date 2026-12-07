@@ -10,6 +10,8 @@
  *      且解析只认提卡那个角色的席位（观察者卡不看成员席位的分配）。
  *   六 收卡人在页面上办得了（M2）：「投给我的」条目经前端函数取得到宿主拍板地址（hostDecideAt / hostDecisionOf）。
  *   七 归属人停用后回落属主（M3）：把收卡人停用 → 这张卡回到属主清单，不再对谁都不可见。
+ *   八 只认提卡那个角色的席位（评审 7494585308 必改 2）：同队里成员席分给了人、观察者席没分 → 观察者卡不投（归属为空）；
+ *      观察者席也分给人 → 观察者卡投他（同角色才投，两个方向都钉）。
  *   node scripts/a2a-decision-cards-assignee-test.mjs              测本仓库
  *   node scripts/a2a-decision-cards-assignee-test.mjs --root DIR   测另一棵目录树（旧代码应变红）
  */
@@ -88,6 +90,7 @@ child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--imp
 });
 child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { out += d; });
 const db = () => new DatabaseSync(join(DATA, 'workbench-market.db'), { timeout: 5000 });
+const activeAssign = (seat) => { const d = db(); try { const r = d.prepare("SELECT principal_id FROM seat_assignments WHERE team = 'lab/canvas/Ops' AND seat = ? AND ended_at IS NULL ORDER BY assigned_at DESC, id DESC LIMIT 1").get(seat); return r?.principal_id ?? null; } finally { d.close(); } };
 const cardRow = (id) => {
   const d = db();
   try {
@@ -211,6 +214,20 @@ try {
   ok('老卡 c-ops3 在库里的归属仍是 user:no-flag（停用不改库）', cardRow('c-ops3')?.assignee_principal === 'user:no-flag', cardRow('c-ops3'));
   ok('归属人停用后，这张卡回到属主清单（不再对谁都不可见）', (await ownIds(web(SESSIONS.alpha))).some((s) => s.endsWith(':c-ops3')));
   ok('归属人在用的老卡（c-ops 归 user:beta）不进属主清单', !(await ownIds(web(SESSIONS.alpha))).some((s) => s.endsWith(':c-ops')));
+  console.log('八、只认提卡那个角色的席位分配（评审 7494585308 必改 2：同队不同角色钉得住）');
+  // 此刻 Ops：观察者席（…01）无分配（七里收回）、成员席（…03）分给 user:beta——同一团队里「别的角色有分配、提卡角色没有」
+  ok('前置：成员席位仍分给 user:beta、观察者席位无分配', cardRow('c-ops')?.assignee_principal === 'user:beta' && activeAssign('lab/00000001') === null && activeAssign('lab/00000003') === 'user:beta',
+    { obs: activeAssign('lab/00000001'), mem: activeAssign('lab/00000003') });
+  const c8a = await send(card({ id: 'c-role-x', team: 'lab/canvas/Ops' }));
+  ok('不同角色不投：观察者卡不因同队成员席位的分配改投（归属为空）', c8a.json?.status === 'stored' && (cardRow('c-role-x')?.assignee_principal ?? '') === '', cardRow('c-role-x'));
+  ok('这张卡留在属主清单', (await ownIds(web(SESSIONS.alpha))).some((s) => s.endsWith(':c-role-x')));
+  ok('成员席位上的人（beta）的清单里没有它', !(await mineOf(SESSIONS.beta)).some((s) => s.endsWith(':c-role-x')));
+  // 同角色要投：把观察者席也分给 user:beta，再推观察者卡 → 归 user:beta（防把角色条件写成恒空）
+  const a8 = await call('POST', '/api/teams/assign', { host: lab.host, team: 'lab/canvas/Ops', seat: 'lab/00000001', seat_id: '', principal: 'user:beta' });
+  ok('前置：观察者席位分给 user:beta 成功', a8.status === 201, a8.text);
+  const c8b = await send(card({ id: 'c-role-same', team: 'lab/canvas/Ops' }));
+  ok('同角色要投：观察者卡投给观察者席位上的人', c8b.json?.status === 'stored' && cardRow('c-role-same')?.assignee_principal === 'user:beta', cardRow('c-role-same'));
+  ok('这张卡在 beta 的「投给我的」清单里', (await mineOf(SESSIONS.beta)).some((s) => s.endsWith(':c-role-same')));
 } catch (e) {
   fail++; console.log('  FAIL 中途抛错：' + (e?.stack ?? e));
 } finally {
