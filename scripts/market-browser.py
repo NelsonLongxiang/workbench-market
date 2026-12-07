@@ -80,7 +80,15 @@ with sync_playwright() as p:
     check('工作台卡片右上角有「详情」入口去 /market/wb/<id>，流程卡片没有；卡片本身照旧去打开', sorted(h for k, h in details if k == '工作台') == sorted(f'/market/wb/{w["id"]}' for w in wbs) and all(h == '' for k, h in details if k != '工作台'), details)
     descs = pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-card]')].map(e=>e.querySelector('.wm-mkt-desc')?.innerText.trim()||'')")
     missing_descs = pg.locator('.wm-mkt-desc-none').all_inner_texts()
-    check('每张卡片都有说明区：未填的明确写「待补说明」', all(d for d in descs) and len(missing_descs) >= 2 and all(d.strip() == '待补说明' for d in missing_descs), descs)
+    # #1288：缺说明的提示分两种——工作台卡标黄并点名四件事（文案以「待补说明」开头），流程/技能/连接器保持中性占位「待补说明」
+    check('每张卡片都有说明区：未填的明确写「待补说明」', all(d for d in descs) and len(missing_descs) >= 2 and all(d.strip().startswith('待补说明') for d in missing_descs), descs)
+    # 缺说明的卡片才带 .wm-mkt-desc-none（工作台是标黄那行，其余是中性占位）；按这个类取样本，
+    # 并用 len(...) >= 1 兜住「样本为空时 all([]) 恒真」——否则选不到卡片也会算通过。
+    warn = pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-card]')].map(e=>({kind:e.dataset.kind, warn:!!e.querySelector('.wm-mkt-desc-warn'), tag:!!e.querySelector('[data-testid=mkt-desc-missing]'), none:!!e.querySelector('.wm-mkt-desc-none'), text:(e.querySelector('.wm-mkt-desc')?.innerText||'')}))")
+    wb_missing = [x for x in warn if x['kind'] == '工作台' and x['none']]
+    others_missing = [x for x in warn if x['kind'] != '工作台' and x['none']]
+    check('#1288 缺说明的工作台卡标黄，并点名用途/来源/维护/更新', len(wb_missing) >= 1 and all(x['warn'] and x['tag'] and all(k in x['text'] for k in ('用途', '数据来源', '谁维护', '更新方式')) for x in wb_missing), wb_missing)
+    check('#1288 流程/技能/连接器缺说明时不贴「这台」、保持中性占位', len(others_missing) >= 1 and all(not x['warn'] and not x['tag'] and x['text'].strip() == '待补说明' for x in others_missing), others_missing)
     bottoms = pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-card]')].slice(0,3).map(e=>Math.round(e.getBoundingClientRect().bottom))")
     check('同一排卡片底部对齐', len(set(bottoms)) == 1, bottoms)
 

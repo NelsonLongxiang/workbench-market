@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { App, Button, Card, Empty, Flex, Popconfirm, Skeleton, Space, Tag, Typography } from 'antd';
+import { MissingDescriptionAlert } from './MissingDescription';
 import { ExportOutlined, ReloadOutlined } from '@ant-design/icons';
 import './market.css';
 import WmPage from '../../components/WmPage';
@@ -13,7 +14,7 @@ import RelTime from '../../components/RelTime';
 import { api, getBenchViewDoc, getMarketSettings, getMarketWorkbench, listBenchViews } from '../../api';
 import { adminActive, subscribeAdminToken } from '../../admin-token';
 import { cardHealthKey, isPatrolOff } from '../../bench-link-view';
-import { benchSlugFor, detailProblem, healthLabel, initialOf, manageHref, usableIcon, viewTitles, workbenchIdOf, NO_DESCRIPTION } from '../../market-view';
+import { benchSlugFor, detailProblem, healthLabel, initialOf, manageHref, needsDescription, usableIcon, viewTitles, workbenchIdOf } from '../../market-view';
 import type { Workbench } from '../../types';
 
 type State = { phase: 'loading' } | { phase: 'ok'; w: Workbench } | { phase: 'problem'; kind: 'gone' | 'login' | 'denied' | 'error'; text: string };
@@ -98,9 +99,9 @@ export default function WorkbenchDetail() {
                 </Space>
               </div>
             </div>
-            {w.description?.trim()
-              ? <Typography.Paragraph className="wm-wbd-desc wm-m-0" data-testid="wbd-desc">{w.description.trim()}</Typography.Paragraph>
-              : <Typography.Text type="secondary" data-testid="wbd-desc">{NO_DESCRIPTION}</Typography.Text>}
+            {needsDescription({ description: w.description ?? '' })
+              ? <MissingDescriptionAlert />
+              : <Typography.Paragraph className="wm-wbd-desc wm-m-0" data-testid="wbd-desc">{String(w.description).trim()}</Typography.Paragraph>}
             {Array.isArray(w.tags) && w.tags.length > 0 && <div className="wm-mkt-tags" data-testid="wbd-tags">{w.tags.map((t) => <span key={t} className="wm-mkt-tag">{t}</span>)}</div>}
           </Flex>
         </Card>

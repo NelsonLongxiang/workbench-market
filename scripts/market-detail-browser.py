@@ -66,8 +66,17 @@ with sync_playwright() as p:
     check('从卡片右下角的「详情」进来：地址是 /market/wb/<id>，名字对', pg.url.endswith(f'/market/wb/{W["id"]}') and pg.locator('[data-testid=wbd-name]').inner_text().strip() == W['name'], pg.url)
     crumb = pg.locator('.wm-top-crumb').inner_text().replace('\n', ' ')
     check('顶栏「工作台市场 / 台名」', '工作台市场' in crumb and W['name'] in crumb, crumb)
-    expected_desc = str(W.get('description') or '').strip() or '待补说明'
-    check('头部有在线状态；有说明显示原文，未填时写待补说明', pg.locator('[data-testid=wbd-status]').count() == 1 and pg.locator('[data-testid=wbd-desc]').inner_text().strip() == expected_desc)
+    # #1288：有说明显示原文；缺说明（空串 / 只有空格 / 占位文案「待补说明」）改弹 warning Alert，不再用一段灰字
+    desc_now = str(W.get('description') or '').strip()
+    desc_missing = not desc_now or desc_now == '待补说明'
+    desc_text = pg.locator('[data-testid=wbd-desc]').inner_text().strip()
+    if desc_missing:
+        check('头部有在线状态；未填说明时弹 warning Alert 并点名四件事',
+              pg.locator('[data-testid=wbd-status]').count() == 1
+              and pg.locator('[data-testid=wbd-desc].ant-alert-warning').count() == 1
+              and all(k in desc_text for k in ('待补说明', '用途', '数据来源', '谁维护', '更新方式')), desc_text)
+    else:
+        check('头部有在线状态；有说明显示原文', pg.locator('[data-testid=wbd-status]').count() == 1 and desc_text == desc_now, desc_text)
     check('不是管理员：没有「管理」那一栏，写一句由管理员来', pg.locator('[data-testid=wbd-admin]').count() == 0 and pg.locator('[data-testid=wbd-readonly]').count() == 1)
     pg.locator('[data-testid=wbd-open]').click(); pg.wait_for_url(re.compile(rf'/use/{W["id"]}$'))
     check('「打开」去 /use/<id>', pg.url.endswith(f'/use/{W["id"]}'))

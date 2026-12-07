@@ -191,10 +191,19 @@ export function searchEmptyText(query: string, tab: MarketTab): string {
 /** 没有说明的卡片在说明区写这一句（卡片等高、同一排底部对齐） */
 export const NO_DESCRIPTION = '待补说明';
 
+/** 缺台说明时的标黄提示（属主 2026-12-06 裁定：新建仍放行、列表与详情标黄不阻断；新建必填随 #1287）。 */
+export const MISSING_DESCRIPTION_HINT = '这台还没写台说明：用途 · 数据来源 · 谁维护 · 更新方式';
+
 /** 说明标记和筛选用同一个判断。 */
 export function needsDescription(card: Pick<MarketCard, 'description'>): boolean {
   const description = card.description.trim();
   return !description || description === NO_DESCRIPTION;
+}
+
+/** #1288：只有工作台卡片缺说明时标黄。流程 / 技能 / 连接器的说明区保持中性占位——连接器的说明恒为空串，
+ *  贴「这台还没写台说明」会指错对象（评审必改 2）。 */
+export function shouldWarnMissingDescription(card: Pick<MarketCard, 'kind' | 'description'>): boolean {
+  return card.kind === '工作台' && needsDescription(card);
 }
 
 export function directoryCards(cards: MarketCard[], showTestDemo: boolean, onlyNeedsDescription: boolean): MarketCard[] {
