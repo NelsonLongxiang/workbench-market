@@ -5,7 +5,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { comparePixels, decodePng, encodePng } from './png-pixels.mjs';
 
-/** 9 页。{card} 在运行时换成合成卡片的编号。lifecycle 在合成实例上没装全景扩展，截到的是不可用态；最后一页是兜底 404。 */
+/** 10 页。{card} 在运行时换成合成卡片的编号。lifecycle 在合成实例上没装全景扩展，截到的是不可用态；最后一页是兜底 404。
+ *  #1108 U2（视觉与数据基线补全）在片 D 的 9 页上补了无侧栏入口页 `/use/{card}`（frameless-use 布局的入口，渲染该卡片的数据视图），
+ *  并给合成实例种了管理层身份、一条台库与一份数据集行，让 market / work-items / use-entry 这三页有真实数据可截（见 screenshot-gate-browser.mjs 的 seedData）。 */
 export const PAGES = Object.freeze([
   { id: 'home', url: '/' },
   { id: 'team', url: '/team' },
@@ -15,8 +17,16 @@ export const PAGES = Object.freeze([
   { id: 'lifecycle', url: '/lifecycle' },
   { id: 'settings', url: '/settings' },
   { id: 'use-reports', url: '/use/{card}/reports' },
+  { id: 'use-entry', url: '/use/{card}' },
   { id: 'not-found', url: '/synthetic-unknown-page' },
 ].map((p) => Object.freeze(p)));
+
+/** 布局轴（#1108 第一步片 C 起）：现在只有一种布局，片 C(#1352) 合入后这里加 `{ id: 'frameless-use' }` 之外的第二项（`shell` 与
+ *  `frameless-use` 两种挂法各截一套）。加项后 imageNames() 会多出一组名字，**基线要在片 C 合入的那个头重生成一次**，
+ *  旧基线不跨布局复用（同一页在两种布局下的排版本就该不同，跨布局比只会误报）。 */
+export const LAYOUTS = Object.freeze([
+  Object.freeze({ id: 'default' }),
+]);
 
 /** 两档：宽屏，和窄屏（侧栏收起、折行）。 */
 export const VIEWPORTS = Object.freeze([
@@ -65,7 +75,7 @@ export function decideGate({ title, files = [], force = false }) {
 export function validateMasks(masks = MASKS) {
   const bad = [];
   for (const [i, m] of masks.entries()) {
-    if (!PAGES.some((p) => p.id === m?.page)) bad.push(`遮罩 ${i}：page 不是这 9 页之一`);
+    if (!PAGES.some((p) => p.id === m?.page)) bad.push(`遮罩 ${i}：page 不是这组页之一`);
     if (typeof m?.selector !== 'string' || !m.selector.trim()) bad.push(`遮罩 ${i}：缺 selector`);
     if (typeof m?.reason !== 'string' || m.reason.trim().length < 8) bad.push(`遮罩 ${i}：没写明原因（至少 8 个字）`);
   }
@@ -73,7 +83,8 @@ export function validateMasks(masks = MASKS) {
 }
 
 export function imageNames() {
-  return PAGES.flatMap((p) => VIEWPORTS.map((v) => `${p.id}@${v.id}.png`));
+  // 布局轴的命名：`default` 保持片 D 的名字不变（旧基线还能用）；将来第二种布局用 `<页>@<布局>@<视口>.png`，与片 D 的图不混。
+  return LAYOUTS.flatMap((l) => PAGES.flatMap((p) => VIEWPORTS.map((v) => (l.id === 'default' ? `${p.id}@${v.id}.png` : `${p.id}@${l.id}@${v.id}.png`))));
 }
 
 /** 比两个目录里同一组截图。缺任何一张都算败（不能因为没截到就当没差异）。

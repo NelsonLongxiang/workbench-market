@@ -31,6 +31,27 @@ const prTitle = () => flag('--title') ?? process.env.PR_TITLE ?? '';
 const changedFiles = (root) => (flag('--files') ? readFileSync(flag('--files'), 'utf8').split('\n').map((s) => s.trim()).filter(Boolean) : execFileSync('git', ['-C', root, 'diff', '--name-only', 'HEAD^1', 'HEAD'], { encoding: 'utf8' }).split('\n').filter(Boolean));
 
 /** 起一个全新的合成实例，在 root 的 web/dist 上截一套到 out。实例和数据目录用完即删。 */
+/** #1108 U2：给合成实例种一层「业务数据」，让 market / work-items / use-entry 这三页截到的不是空态。
+ *  台库读的是业务身份而不是管理口令（会答 bench_views_admin_token_denied），所以先用管理口令给合成管理员本身一份属主授予，
+ *  再以 `session_id=`（假登录提供方的固定会话）调台库：一条台、一份数据集、三行。种子失败就让门失败，不静默截空页。 */
+async function seedData(base, token, card) {
+  const adminJson = { 'content-type': 'application/json', 'x-admin-token': token, 'sec-fetch-site': 'same-origin' };
+  const personJson = { 'content-type': 'application/json', cookie: 'session_id=fake-internal-admin-0001', 'sec-fetch-site': 'same-origin' };
+  const call = async (url, init, what) => { const res = await fetch(url, init); if (!res.ok) throw new Error(`seed ${what} → ${res.status} ${(await res.text()).slice(0, 200)}`); return res.json().catch(() => null); };
+  await call(base + '/api/grants', { method: 'POST', headers: adminJson, body: JSON.stringify({ principal: 'user:root-admin', role: 'owner', scope: '*', reason: 'screenshot gate synthetic seed' }) }, 'owner grant');
+  const made = await call(base + '/api/bench-views', { method: 'POST', headers: personJson, body: JSON.stringify({ workbench_id: Number(card) }) }, 'bench');
+  const bench = made?.bench?.slug;
+  if (!bench) throw new Error('seed bench → 应答里没有 bench.slug');
+  await call(base + '/api/bench-views/' + bench + '/datasets/runs', {
+    method: 'PUT', headers: personJson,
+    body: JSON.stringify({ title: '合成运行', columns: [{ name: 'id', type: 'integer' }, { name: 'label', type: 'text' }], key: ['id'] }),
+  }, 'dataset');
+  await call(base + '/api/bench-views/' + bench + '/datasets/runs/rows?op=append', {
+    method: 'POST', headers: personJson,
+    body: JSON.stringify([{ id: 1, label: '通过' }, { id: 2, label: '未通过' }, { id: 3, label: '待核' }]),
+  }, 'rows');
+}
+
 export async function capture(root, out) {
   if (!existsSync(join(root, 'web/dist/index.html'))) throw new Error('缺 ' + join(root, 'web/dist') + '：先在那棵树里构建 web（pnpm --filter web build）');
   const bad = validateMasks(); if (bad.length) throw new Error('遮罩清单不合格：' + bad.join('；'));
@@ -49,6 +70,7 @@ export async function capture(root, out) {
     const r = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': token, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ name: '合成·截图卡片', url: 'http://127.0.0.1:9/', type: 'web' }) });
     if (!r.ok) throw new Error(`seed workbench → ${r.status} ${await r.text()}`);
     const card = String((await r.json()).id);
+    await seedData(base, token, card);
     mkdirSync(out, { recursive: true });
     const cfg = join(tmp, 'config.json');
     writeFileSync(cfg, JSON.stringify({ base, card, admin_token: token, out: resolve(out), pages: PAGES, viewports: VIEWPORTS, masks: MASKS }));

@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { comparePixels, decodePng, encodePng } from './lib/png-pixels.mjs';
 import { gate, selfcheck } from './screenshot-gate-browser.mjs';
-import { GATE_SUNSET, MASKS, PAGES, SHELL_PATHS, SHELL_SWAP_MARKERS, VIEWPORTS, compareDirs, decideGate, imageNames, isShellFile, isShellSwapPr, shellChanged, validateMasks } from './lib/screenshot-gate.mjs';
+import { GATE_SUNSET, LAYOUTS, MASKS, PAGES, SHELL_PATHS, SHELL_SWAP_MARKERS, VIEWPORTS, compareDirs, decideGate, imageNames, isShellFile, isShellSwapPr, shellChanged, validateMasks } from './lib/screenshot-gate.mjs';
 
 let pass = 0, fail = 0;
 const ok = (cond, name) => { if (cond) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ ' + name); } };
@@ -93,7 +93,7 @@ console.log('两个目录的比对');
   try {
     const mk = (name, tweak) => { const d = join(dir, name); mkdirSync(d, { recursive: true }); for (const f of imageNames()) { const im = gradient(24, 18); if (tweak) tweak(f, im); writeFileSync(join(d, f), encodePng(im)); } return d; };
     const base = mk('base'), same = mk('same');
-    ok(compareDirs(base, same).every((r) => r.ok) && compareDirs(base, same).length === 18, '18 张全同：全过');
+    ok(compareDirs(base, same).every((r) => r.ok) && compareDirs(base, same).length === 20, '20 张全同：全过');
     const diff = mk('diff', (f, im) => { if (f === 'market@390.png') im.rgba[5 * 4] ^= 1; });
     const out = join(dir, 'diffs'), rows = compareDirs(base, diff, out);
     const bad = rows.filter((r) => !r.ok);
@@ -111,10 +111,11 @@ console.log('两个目录的比对');
 
 console.log('清单与「换外壳」判定');
 {
-  ok(PAGES.length === 9 && VIEWPORTS.length === 2 && imageNames().length === 18, '9 页 × 2 视口 = 18 张');
-  ok(PAGES.map((p) => p.url).join(' ') === '/ /team /access /market /work-items /lifecycle /settings /use/{card}/reports /synthetic-unknown-page', '9 页的地址与认领时写明的一致');
+  ok(PAGES.length === 10 && VIEWPORTS.length === 2 && imageNames().length === 20, '10 页 × 2 视口 = 20 张（U2 在片 D 的 9 页上加了 /use/{card} 入口页）');
+  ok(PAGES.map((p) => p.url).join(' ') === '/ /team /access /market /work-items /lifecycle /settings /use/{card}/reports /use/{card} /synthetic-unknown-page', '10 页的地址与认领时写明的一致');
   ok(VIEWPORTS.map((v) => v.width + 'x' + v.height).join(' ') === '1440x900 390x844', '视口是 1440×900 与 390×844');
-  ok(new Set(imageNames()).size === 18, '图名不重复');
+  ok(new Set(imageNames()).size === 20, '图名不重复');
+  ok(LAYOUTS.length === 1 && LAYOUTS[0].id === 'default', '布局轴现在只有 default 一种；片 C(#1352) 合入后再加第二种并重生成基线');
   ok(Object.isFrozen(PAGES) && Object.isFrozen(VIEWPORTS) && Object.isFrozen(MASKS), '清单是冻结的');
   ok(MASKS.length === 0 && validateMasks().length === 0, '遮罩清单：现在为空，且合格');
   ok(validateMasks([{ page: 'home', selector: '.x', reason: '相对时间随运行时刻变化' }]).length === 0, '写明原因的遮罩合格');
