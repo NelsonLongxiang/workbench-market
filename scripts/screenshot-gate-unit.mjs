@@ -130,6 +130,12 @@ console.log('清单与「换外壳」判定');
     const dataPages = PAGES.filter((p) => p.person);
     ok(dataPages.map((p) => p.id).join(' ') === 'use-entry use-view' && dataPages.every((p) => p.expect === '[data-testid=bench-page]')
       && src.includes('person_cookie: PERSON_COOKIE'), '#1108 F-JSON：两张数据视图页带业务会话打开、截前要求出现 bench-page（只带管理口令会被退回嵌页面）');
+    // #1391 评审：Python 侧不执行 expect 时 selfcheck 照样 22 同（静默截到「暂不内嵌」），所以钉住截图脚本里的两道画面检查
+    const py = readFileSync(new URL('./screenshot-gate-browser.py', import.meta.url), 'utf8');
+    ok(/if page\.get\('expect'\) and pg\.locator\(page\['expect'\]\)\.count\(\) == 0:\n\s+unsettled\.append/.test(py),
+      '#1391 评审：截图脚本截前执行 expect，缺了就记为失败（不只是 mjs 里写了 expect）');
+    ok(/page_w = pg\.evaluate\('\(\) => document\.documentElement\.scrollWidth'\)\n\s+if page_w > vp\['width'\]:[^\n]*\n\s+unsettled\.append/.test(py),
+      '#1391 评审：截图脚本核整页不比视口宽，溢出记为失败（390 下 /use 顶栏撑宽不进基线）');
   }
   ok(Object.isFrozen(PAGES) && Object.isFrozen(VIEWPORTS) && Object.isFrozen(MASKS), '清单是冻结的');
   ok(MASKS.length === 0 && validateMasks().length === 0, '遮罩清单：现在为空，且合格');
