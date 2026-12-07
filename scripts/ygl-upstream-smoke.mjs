@@ -13,9 +13,9 @@ const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ 
 async function reservePort() { const s = createServer(); await new Promise((r) => s.listen(0, '127.0.0.1', r)); const p = s.address().port; await new Promise((r) => s.close(r)); return p; }
 
 const tmp = resolve('tmp/ygl-upstream-' + Date.now().toString(36));
-const data = join(tmp, 'data'), pnpm = join(tmp, 'pnpm'), teamA = join(tmp, 'team-a'), teamB = join(tmp, 'team-b'), ownHome = join(tmp, 'own-home');
+const data = join(tmp, 'data'), pnpm = join(tmp, 'pnpm'), teamA = join(tmp, 'team-a'), teamB = join(tmp, 'team-b'), teamC = join(tmp, 'team-c'), ownHome = join(tmp, 'own-home');
 const spawnLog = join(tmp, 'spawns.log');
-for (const d of [data, teamA, teamB, ownHome, join(pnpm, 'node_modules', 'ygl-trees', 'dist', 'bundle')]) mkdirSync(d, { recursive: true });
+for (const d of [data, teamA, teamB, teamC, ownHome, join(pnpm, 'node_modules', 'ygl-trees', 'dist', 'bundle')]) mkdirSync(d, { recursive: true });
 const spawnCount = () => (existsSync(spawnLog) ? readFileSync(spawnLog, 'utf8').trim().split('\n').filter(Boolean).length : 0);
 // 假 ygl-trees：按行读 JSON-RPC，回 initialize / tools/list / tools/call，并仅记录 mcp 子进程启动次数
 writeFileSync(join(pnpm, 'node_modules', 'ygl-trees', 'dist', 'bundle', 'bin.cjs'), `
@@ -36,6 +36,8 @@ rl.on('line', (line) => {
     { domain: 'doctor', action: 'check', access: 'read', legacy_tool: 'doctor' },
     { domain: 'doctor', action: 'fix', access: 'write', legacy_tool: 'doctor' },
   ] } };
+  // 工作区 team-c 的假入口取目录必失败（调用照常），验证取目录失败时市场丢掉旧分发表
+  if (m.method === 'tools/list' && process.env.YGL_HOME === ${JSON.stringify(teamC)}) return out({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'list broken' } });
   if (m.method === 'tools/list') return out({ jsonrpc: '2.0', id: m.id, result: { tools: ['read', 'write', 'verify', 'doctor', 'trees'].map((name) => ({ name, description: name + ' tool', inputSchema: { type: 'object', properties: { domain: { type: 'string' }, action: { type: 'string' }, scope: { type: 'string' } } }, ...(name === 'trees' && treesMeta ? { _meta: treesMeta } : {}) })) } });
   if (m.method === 'tools/call') {
     const a = m.params.arguments || {};
@@ -295,6 +297,23 @@ try {
   ok('Y13 没有分发元数据时不暴露 trees', !(r.body ?? []).some((t) => t.name === 'ygla__trees') && (r.body ?? []).some((t) => t.name === 'ygla__read'), JSON.stringify((r.body ?? []).filter((t) => String(t.name).startsWith('ygla__')).map((t) => t.name)));
   j = await rpc(treesSess.token, 'tools/call', { name: 'ygla__trees', arguments: { action: 'help' } });
   ok('Y13 没有分发元数据时旧 trees 授权调用被拒', j.error?.code === -32601, JSON.stringify(j).slice(0, 160));
+  // Y13b（评审 7471837326）：改配置后不先调工具目录，直接调 trees——不能沿用改配置之前那张分发表
+  const treesOn = (home) => put([{ prefix: 'ygla', kind: 'ygl-trees', ygl_home: home, enabled: true, allowed_tools: ['read', 'trees'], toolCallTimeoutMs: 1500 }]);
+  await treesOn(teamA);
+  r = await call('GET', '/api/mcp/tools', null, AT);
+  ok('Y13b 前置：team-a 上 trees 在目录里', (r.body ?? []).some((t) => t.name === 'ygla__trees'));
+  j = await rpc(treesSess.token, 'tools/call', { name: 'ygla__trees', arguments: { action: 'help' } });
+  ok('Y13b 前置：team-a 上 trees help 放行', text(j)?.tool === 'trees', JSON.stringify(j).slice(0, 160));
+  await treesOn(teamB);
+  j = await rpc(treesSess.token, 'tools/call', { name: 'ygla__trees', arguments: { action: 'help' } });
+  ok('Y13b 改到没有分发元数据的工作区后直接调 trees：被拒（不沿用旧表）', j.error?.code === -32601, JSON.stringify(j).slice(0, 160));
+  await treesOn(teamA);
+  r = await call('GET', '/api/mcp/tools', null, AT);
+  await treesOn(teamC);
+  j = await rpc(treesSess.token, 'tools/call', { name: 'ygla__trees', arguments: { action: 'help' } });
+  ok('Y13b 改配置后重取目录失败时直接调 trees：被拒（丢掉旧表）', j.error?.code === -32601, JSON.stringify(j).slice(0, 160));
+  r = await call('GET', '/api/mcp/upstreams', null, AT);
+  ok('Y13b 取目录失败记为不可达', r.body?.[0]?.reachable === false, JSON.stringify(r.body).slice(0, 200));
 
   // Y12（非阻断收紧）：库里历史未带 allowed_tools 的旧 ygl-trees 行，读侧默认按 ['read'] 兜底（write/verify/doctor/trees 均不暴露且拒调）
   {

@@ -402,10 +402,11 @@ ok(
     { domain: 'verify', action: 'report', access: 'read', legacy_tool: 'verify' },
     { domain: 'doctor', action: 'check', access: 'read', legacy_tool: 'doctor' },
     { domain: 'a/b', action: 'x', access: 'read', legacy_tool: 'read' },
+    { domain: 'kb', action: 'x/y', access: 'read', legacy_tool: 'read' },
     { domain: 'kb', action: 'help', access: 'read', legacy_tool: 'read' },
   ]) => ({ 'ygl-trees/dispatch': { contract: 'ygl-trees/1', domain_key: 'domain', action_key: 'action', params_key: 'params', unknown: 'deny', help_access: 'read', routes, ...over } });
   const rr = yglTreesReadRoutes(disp());
-  ok('trees 只读路由：只取 legacy_tool=read，跳过带斜杠的领域和 help', JSON.stringify([...(rr ?? [])].sort()) === JSON.stringify(['kb/list', 'kb/search']), JSON.stringify(rr && [...rr]));
+  ok('trees 只读路由：只取 legacy_tool=read，跳过领域或动作带斜杠的和 help', JSON.stringify([...(rr ?? [])].sort()) === JSON.stringify(['kb/list', 'kb/search']), JSON.stringify(rr && [...rr]));
   ok('trees 元数据缺失、换契约、未知不拒、help 不是只读、routes 不是数组：一律不认（null）',
     yglTreesReadRoutes(undefined) === null && yglTreesReadRoutes({}) === null
     && yglTreesReadRoutes(disp({ contract: 'ygl-trees/2' })) === null && yglTreesReadRoutes(disp({ unknown: 'allow' })) === null
