@@ -10,6 +10,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
@@ -605,6 +606,34 @@ try {
     'shell-registry.ts 零 localStorage/sessionStorage/document/window 写入与零 React 依赖',
     !/\blocalStorage\b|\bsessionStorage\b|\bdocument\.|\bwindow\.|from ['"]react['"]/.test(registryCode),
   );
+}
+
+// 6. ShellHostProvider 首屏：用真组件渲一次（服务端渲染不跑 effect，看到的就是浏览器第一次渲染时宿主里的路由）
+{
+  const webReq = createRequire(resolve('web/package.json'));
+  const esbuild = createRequire(webReq.resolve('vite'))('esbuild');
+  // 产物放在 web/ 下，里面的 require('react') 才和 renderToStaticMarkup 用的是同一份
+  const outDir = mkdtempSync(resolve('web/.tmp-1108-provider-'));
+  try {
+    const outfile = join(outDir, 'provider.cjs');
+    await esbuild.build({
+      entryPoints: [resolve('web/src/cordis-shell/ShellContext.tsx')],
+      bundle: true, format: 'cjs', platform: 'node', jsx: 'automatic', external: ['react', 'react/jsx-runtime'], outfile, logLevel: 'error',
+    });
+    const React = webReq('react');
+    const { renderToStaticMarkup } = webReq('react-dom/server');
+    const { ShellHostProvider, useShellRoutes } = webReq(outfile);
+    const firstRender = [];
+    const Probe = () => { firstRender.push(useShellRoutes().map((r) => r.id)); return null; };
+    renderToStaticMarkup(React.createElement(ShellHostProvider, { generation: 0 }, React.createElement(Probe)));
+    ok(
+      'ShellHostProvider 首次渲染就取到全部内置路由（顺序同清单）',
+      firstRender.length === 1 && JSON.stringify(firstRender[0]) === JSON.stringify(BUILT_IN_ROUTE_MANIFEST.map((r) => r.pluginId)),
+      JSON.stringify({ renders: firstRender.length, count: firstRender[0]?.length }),
+    );
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
 }
 
 console.log(`\ncordis-shell-step1-unit: ${pass} 过 / ${fail} 败`);
