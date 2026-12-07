@@ -912,6 +912,8 @@ async function workbenchDeleteCore(id: number, deleter: CardDeleter = { kind: 'a
       }
     },
   });
+  // #452 G2：台已删掉，未撤销会话里指向它的 工具@台 当场剔除（不再等下次保存）。剔除失败不影响删台：调用侧对已删台本就 fail-closed，保存时也会剔
+  try { pruneGrantsOfDeletedBench(id); } catch (e) { console.warn(`[mcp] 台 ${id} 已删除，剔除指向它的按台授权失败（下次保存授权时仍会剔除）：${(e as Error)?.message ?? e}`); }
   if (appSlug) {
     // 门过了、卡片删了（台库删前留了备份）：主库那份和附件字节一起删，不然以后再登记卡片时会按主库重抄回来
     const files = await svc<AppDataService>('appData').filePaths(appSlug);
@@ -920,6 +922,33 @@ async function workbenchDeleteCore(id: number, deleter: CardDeleter = { kind: 'a
     await svc<AppDataService>('appData').filesDelete(appSlug);
   }
   return out;
+}
+
+/**
+ * #452 G2：一张台删掉后，把未撤销会话 grants 里指向它的 `工具@台` 剔掉。每个改到的会话写一行 grants_update 审计
+ * （actor system:workbench-delete，before/after 如实，与 #1317 直接保存同一张表、同一事务）；全局授权、别的台、已撤销会话不动；
+ * 未结申请不动（批准时已对已删台整单 409）。返回改到的会话数。
+ */
+function pruneGrantsOfDeletedBench(wid: number): number {
+  const mcp = svc<McpService>('mcp');
+  const live = (mcp.sessions() as Array<{ id: number; grants: string; revoked_at: string | null }>).filter((s) => !s.revoked_at);
+  let changed = 0;
+  mcp.accessTxBegin();
+  try {
+    for (const s of live) {
+      const before = parseToolList(s.grants);
+      const after = before.filter((t) => parseGrant(t).wid !== wid);
+      if (after.length === before.length) continue;
+      mcp.sessionGrants(s.id, JSON.stringify(after));
+      mcp.grantAuditInsert(s.id, null, 'grants_update', 'system:workbench-delete', JSON.stringify(before), JSON.stringify(after), `台 ${wid} 已删除，剔除指向它的按台授权`);
+      changed++;
+    }
+    mcp.accessTxCommit();
+  } catch (e) {
+    mcp.accessTxRollback();
+    throw e;
+  }
+  return changed;
 }
 
 /** 审计主体：只认已核的管理口令；X-Market-Client 等自报头不算身份 */
