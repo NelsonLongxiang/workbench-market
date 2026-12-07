@@ -70,7 +70,9 @@ python3 -m venv .venv && .venv/bin/python -m pip install playwright==1.57.0
 - `WM_ROSTER_STALE_MINUTES`（缺省 `60`：某个节点的团队名册超过这么多分钟没更新，就在管理员的「等你拍板」里列出来；1～10080 的整数，别的值拒绝启动）
 - `WM_ASSISTANT_SEAT_MARK`（缺省 `on`：#1107 首片个人助理席位标记回滚开关；设为 `off` 时 `POST /api/teams/assistant` 直接回 404、`GET /api/teams/mine` 不返回 `assistant` 标记，既有分配与在途事项不受影响；仅接受 `on` 或 `off`，别的值拒绝启动）
 - `WM_WORK_ITEM_STUCK_HOURS`（缺省 `24`：一件事项在已转交、已接单、在做、在等、卡住这几步里，最后一次变动超过这么多小时，就冒给事项交给的团队的负责人，团队没有负责人时冒给管理层，进「等你拍板」的「停太久的事项」；只按自然时间算；不算进角标，`/api/attention` 的 `counts.stuck_count` 单独数；1～720 的整数，别的值拒绝启动）
-- `WM_WORK_ITEM_VERIFY_MATERIAL`（缺省 `off`，只认 `on` / `off`。打开后只为新安排的事项在后台把目标与交付要求冻结到配置的可写 `YGL_HOME`，事项详情在原有读权限下返回 `item.material_id`。缺 CLI 或库时等接入，失败有上限地重交；事项照常建立和人工验收。请把 `YGL_HOME` 配到获准存放这些材料的工作区）
+- `WM_WORK_ITEM_VERIFY_MATERIAL`（缺省 `off`，只认 `on` / `off`。打开后只为新安排的事项在后台把目标与交付要求冻结到 `WM_WORK_ITEM_VERIFY_HOME` 指的验收专用工作区，事项详情在原有读权限下返回 `item.material_id`。缺 CLI、没配工作区或库时等接入，失败有上限地重交；事项照常建立和人工验收）
+- `WM_WORK_ITEM_VERIFY_HOME`（目标验收专用的 ygl 工作区，绝对路径，先在里面 `ygl-trees db init`；不能和服务端自己的 `YGL_HOME` 是同一个目录。冻结材料交到这里，判据来源也在这里核。里面有各事项的目标原文，谁能读这个目录或挂到它上面的 ygl 服务由部署方决定。以前交进别处的材料在这里重交一次）
+- `WM_WORK_ITEM_VERIFY_CONFIRMERS`（能确认事项判据的人，逗号分隔的 `user:…`；缺省只认持有属主授予的人。挂候选的是事项交给的团队的负责人，不能确认自己挂的。两个入口只认按会话认出的人，管理口令、本机命令行不算；远程浏览器的写请求仍要过写总门）
 - `LAYERFS_SERVICE_URL`/`LAYERFS_SERVICE_TOKEN`（LayerFS·缺一即禁用）
 - `LAYERFS_SERVICE_TOKEN_FILE`（LayerFS 令牌文件·设了就以文件为准，不回落到库里或环境变量里的令牌；内容不足 32 字节拒绝启动）
 - `AI_GATEWAY_API_KEY`（`skill_search` 评估模型令牌·缺=工具报错不降级）
@@ -563,9 +565,10 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   submission-counts.ts（「人提需求」的提交计数：只记通道、有没有登录凭据、认没认出人，按天累计次数，不存内容；提交人票据验得过、验不过的次数）
   task-center.ts（任务中心：任务、事件、总开关、状态迁移）
   work-item.ts（事项与事项日志：Cordis 服务 `workItems`·按迁移表推进状态的唯一入口 `apply`·日志只增不改；听 workbench-events 每写一行事件日志发的 `workbench-event/logged`，在来源的事务里用保存点推进事项，出错不影响来源、按事实种类计数；`backfill()` 从事件表和事件日志补建存量事项，可重跑；只通知（dispatch:false）或未验证来源不新建事项，事件与来源日志保留；已有事项继续按事实追踪，不删除或重置；建事项时记下交给方式（handoff：team / own-seat / lead-directed，存量是 team）、等谁过目（review_by）和指名的席位（directed_seat_id，只认 seatId），都从事件层 recorded 那一行取；建事项时标题取任务中心的任务标题（取不到退到来源坐标）、派给取投递的目标团队，存量里还是自动缺省值的启动时补上；建立人主体 `creator_principal` 只取发布时经身份服务认出、来源已验证的人，认不出就空着，「是不是他的」只认它（`isCreator`），`created_by` 只用于显示（认出提需求人时就是他的主体，认不出才用事件上自填的名字；不拿发布人顶替））
-  work-item-material.ts（新事项目标冻结：开关缺省关，建事项事务登记待办，异步 ygl verify submit；核正文摘要后只存材料编号）
+  work-item-material.ts（新事项目标冻结：开关缺省关，建事项事务登记待办，异步 ygl verify submit 到验收专用工作区；核正文摘要后只存材料编号）
+  work-item-spec-check.ts（#941 分片 2c-1：Cordis 服务 `workItemSpecCheck`，在验收专用工作区用 ygl verify trace / export 核判据候选的来源，核过才待确认）
   work-item-verify-model.ts（#941 第 2a 步：目标验收绑定的纯类型定义与只读状态归约、非作者确认校验）
-  work-item-verify.ts（#941 第 2a 步：Cordis 服务 `workItemVerify`，只读聚合目标材料、判据绑定/确认与有界 run 引用，不触发 CLI 执行或写回事项状态）
+  work-item-verify.ts（#941：Cordis 服务 `workItemVerify`，聚合目标材料、判据绑定/确认与有界 run 引用；登记候选和非作者确认，不改事项状态）
   work-item-attachments.ts（「安排一件事」的附件：只存引用（名字、类型、大小、sha256、落盘路径）；上传、挂到那一次的事件上（只能挂本人上传、还没挂出去的，每件最多 5 个）、按事件列出）
 server/src/routes/    按域分的路由模块，各带一个注册函数（一个文件一行，按文件名排序）：
   a2a-direct.ts（A2A 入站 /a2a/direct：POST 收对端投递（回执分流、入站签名、绑定准入），GET 一律 404）

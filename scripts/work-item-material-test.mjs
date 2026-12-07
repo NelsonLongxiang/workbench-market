@@ -15,15 +15,16 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const tmpRoot = resolve(root, 'tmp');
 mkdirSync(tmpRoot, { recursive: true });
 const tmp = mkdtempSync(join(tmpRoot, 'work-item-material-'));
-const data = join(tmp, 'data'), ygl = join(tmp, 'ygl'), cli = join(tmp, 'fake-cli.cjs');
-for (const dir of [data, ygl, join(tmp, 'ext')]) mkdirSync(dir);
-const callsFile = join(ygl, 'calls.jsonl'), release = join(ygl, 'release');
+const data = join(tmp, 'data'), ygl = join(tmp, 'ygl'), verifyYgl = join(tmp, 'verify-ygl'), cli = join(tmp, 'fake-cli.cjs');
+for (const dir of [data, ygl, verifyYgl, join(tmp, 'ext')]) mkdirSync(dir);
+// 假 CLI 把调用记在它拿到的 YGL_HOME 里：这里读得到，就说明交进的是验收专用工作区
+const callsFile = join(verifyYgl, 'calls.jsonl'), release = join(verifyYgl, 'release');
 const env = { PATH: process.env.PATH, DATA_DIR: data, NODE_ENV: 'test', MCP_GATEWAY: 'on',
   ADMIN_TOKEN: 'material-synthetic-admin', WM_CONTROL_PORT: '0', WM_EXTENSIONS_DIR: join(tmp, 'ext'),
   IDENTITY_FAKE_ADMIN_GRANT: 'admin', IDENTITY_SEAM_ROOT: root, WM_KNOWLEDGE_SYNC_MINUTES: '0',
-  YGL_HOME: ygl, WM_YGL_CLI: cli };
+  YGL_HOME: ygl, WM_WORK_ITEM_VERIFY_HOME: verifyYgl, WM_YGL_CLI: cli };
 const headers = (session) => ({ 'sec-fetch-site': 'same-origin', cookie: 'session_id=' + session });
-writeFileSync(join(ygl, 'ygl-trees.db'), 'synthetic CLI marker');
+for (const dir of [ygl, verifyYgl]) writeFileSync(join(dir, 'ygl-trees.db'), 'synthetic CLI marker');
 writeFileSync(cli,
   "const fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto');\n" +
   "const a=process.argv.slice(2),home=process.env.YGL_HOME;\n" +
@@ -120,7 +121,7 @@ try {
   assert.equal(manual.status, 201, '缺CLI不挡建事项');
   assert.equal((await item(manual.body.item_id)).body.item.state, 'held');
   assert.equal((await item(manual.body.item_id)).body.item.material_id, undefined);
-  await until(() => log.includes('缺可写的 ygl 工作区或 CLI'), '启用但缺依赖时须明确启动提示');
+  await until(() => log.includes('缺 ygl 命令行'), '启用但缺依赖时须明确启动提示');
   assert.equal(readCalls().length, 2);
   console.log('work-item-material-test: PASS（默认关闭、异步冻结、失败重交、幂等、访问边界与状态不变）');
 } catch (error) {

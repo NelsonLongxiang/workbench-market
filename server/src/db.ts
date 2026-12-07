@@ -1589,6 +1589,21 @@ CREATE TABLE IF NOT EXISTS work_item_verify_run_refs (
 );
 CREATE INDEX IF NOT EXISTS idx_wi_verify_runs_item ON work_item_verify_run_refs (item_id, created_at DESC);
 `);
+// #941 分片 2c-1：来源由服务端核。候选行记核对的次数、下次时间和结论原因；check_version 区分本片之后落下的行。
+//   材料队列行记它交进了哪个工作区（workspace = 'verify' 是验收专用工作区）。
+addColumnIfMissing('work_item_verify_spec_bindings', 'check_attempts INTEGER NOT NULL DEFAULT 0');
+addColumnIfMissing('work_item_verify_spec_bindings', 'check_next_at INTEGER');
+addColumnIfMissing('work_item_verify_spec_bindings', "check_reason TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('work_item_verify_spec_bindings', 'check_version INTEGER NOT NULL DEFAULT 0');
+addColumnIfMissing('work_item_verify_submissions', "workspace TEXT NOT NULL DEFAULT ''");
+// 本片之前落下的候选和确认没有经过来源核验、认人也松，一律作废（幂等：本片之后的行 check_version = 1，不受影响）
+{
+  const at = new Date().toISOString();
+  db.prepare(`UPDATE work_item_verify_spec_confirmations SET revoked_at = ?, revoked_reason = 'pre_provenance_check'
+    WHERE revoked_at = '' AND binding_id IN (SELECT id FROM work_item_verify_spec_bindings WHERE check_version = 0)`).run(at);
+  db.prepare(`UPDATE work_item_verify_spec_bindings SET status = 'superseded', provenance_verified = 0, check_reason = 'pre_provenance_check', updated_at = ?
+    WHERE check_version = 0 AND status <> 'superseded'`).run(at);
+}
 // 「安排一件事」的附件：先由登录的人上传（只存引用：落盘路径、名字、类型、大小、sha256），安排时挂到那一次的事件上。
 //   uploaded_by 是上传的人（主体）；event_id 空 = 还没挂到哪件事上（只有上传的人自己能挂）；挂上之后不再改。
 //   读：看得到这件事项的人经事项读（work-item-access 的 canSee）；接单节点凭那次投递的回执令牌取。时间由代码给。

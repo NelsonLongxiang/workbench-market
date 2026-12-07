@@ -24,7 +24,8 @@
     { "route": "POST /api/work-items/:id/asks/:qid/answer", "class": "normal", "why": "正常回答要一件从工作台事件来、席位在问、建立人是登录者的事项：seed 造不出签名回执带来的提问。正常回答、两人同时答、改绑后答不了由 scripts/work-item-creator-test.mjs 起实例、经事项服务回填造事项来测", "shown_by": "creator/ask-no-ask" },
     { "route": "POST /api/work-items/:id/release", "class": "normal", "why": "正常放行要一件从工作台事件来、还在等过目（held）的事项，以及名册、团队、负责人：seed 造不出经事件建的事项。负责人放行、管理层代办、建立人自己过目、幂等由 scripts/work-item-lead-release-test.mjs 起实例来测", "shown_by": "admin/release-not-held" },
     { "route": "POST /api/work-items/:id/priority", "class": "normal", "why": "正常改优先级要一件从工作台事件来的事项（改了要在事件日志留痕）：seed 只能插没有事件的草稿。建立人改、管理层改、别人改不了、终态不改、重建后不退回由 scripts/work-item-priority-test.mjs 起实例、经「安排一件事」建事项来测", "shown_by": "creator/priority-no-event" },
-    { "route": "POST /api/work-items/:id/verify/spec/:bindingId/confirm", "class": "normal", "why": "正常确认要一个与挂者不同的确认人：带 x-admin-token 代办时 seatWriter 一律返回 actor=admin（routes/work-items.ts 的管理员分支），挂与确认于是同主体、撞自审拒绝。回放的固定身份里没有第二个既能写又不是作者的席位。正常确认（非作者 202）、自审拒绝、摘要失配由 scripts/work-item-verify-spec-test.mjs 起实例、按两条不同会话来测", "shown_by": "creator/confirm-self-denied" }
+    { "route": "POST /api/work-items/:id/verify/spec", "class": "normal", "why": "正常挂候选要事项交给的团队有名册和负责人、材料已在验收专用工作区冻结（挂候选），确认还要来源已核和确认人授予：回放的固定身份和 seed 造不出这些。正常路径、自审拒绝、摘要失配由 scripts/work-item-verify-spec-test.mjs 起实例测", "shown_by": "creator/spec-creator" },
+    { "route": "POST /api/work-items/:id/verify/spec/:bindingId/confirm", "class": "normal", "why": "正常确认要事项交给的团队有名册和负责人、材料已在验收专用工作区冻结（挂候选），确认还要来源已核和确认人授予：回放的固定身份和 seed 造不出这些。正常路径、自审拒绝、摘要失配由 scripts/work-item-verify-spec-test.mjs 起实例测", "shown_by": "creator/confirm-token-only" }
   ],
   "scenarios": [
     {
@@ -374,7 +375,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "334", "etag": "W/\"14e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "336", "etag": "W/\"150-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "item_id": "wi_replay_alpha",
               "execution_enabled": false,
@@ -384,7 +385,7 @@
               "latest_binding": null,
               "binding_count": 0,
               "runs": [],
-              "actions": { "submit_spec": true, "confirm_spec": true, "run_verify": false }
+              "actions": { "submit_spec": false, "confirm_spec": false, "run_verify": false }
             }
           }
         },
@@ -531,7 +532,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "334", "etag": "W/\"14e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "336", "etag": "W/\"150-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "item_id": "wi_replay_alpha",
               "execution_enabled": false,
@@ -541,7 +542,7 @@
               "latest_binding": null,
               "binding_count": 0,
               "runs": [],
-              "actions": { "submit_spec": true, "confirm_spec": true, "run_verify": false }
+              "actions": { "submit_spec": false, "confirm_spec": false, "run_verify": false }
             }
           }
         },
@@ -931,7 +932,7 @@
             "method": "POST",
             "path": "/api/work-items/wi_replay_alpha/verify/spec",
             "headers": { "x-forwarded-for": "198.51.100.7" },
-            "json": { "spec_id": "spec_x", "spec_version": 1, "goal_payload_sha256": "1111111111111111111111111111111111111111111111111111111111111111" }
+            "json": { "spec_id": "spec_000000000000", "spec_version": 1, "goal_payload_sha256": "1111111111111111111111111111111111111111111111111111111111111111" }
           },
           "response": {
             "status": 403,
@@ -949,7 +950,7 @@
             "method": "POST",
             "path": "/api/work-items/wi_replay_alpha/verify/spec",
             "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
-            "json": { "spec_id": "spec_x", "spec_version": 1, "goal_payload_sha256": "nothex" }
+            "json": { "spec_id": "spec_000000000000", "spec_version": 1, "goal_payload_sha256": "nothex" }
           },
           "response": {
             "status": 400,
@@ -961,46 +962,55 @@
         {
           "id": "spec-other-hidden",
           "route": "POST /api/work-items/:id/verify/spec",
-          "class": "normal",
-          "what": "别人 beta 挂候选：管理员口令代办下不按越权隐藏（actor 记为管理员），202",
-          "vary": { "binding.id": "random" },
+          "class": "invalid",
+          "what": "别人 beta 带口令挂候选：口令不代人看事项，看不到就 404",
           "request": {
             "method": "POST",
             "path": "/api/work-items/wi_replay_alpha/verify/spec",
             "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" },
-            "json": { "spec_id": "spec_x", "spec_version": 1, "goal_payload_sha256": "1111111111111111111111111111111111111111111111111111111111111111" }
+            "json": { "spec_id": "spec_000000000000", "spec_version": 1, "goal_payload_sha256": "1111111111111111111111111111111111111111111111111111111111111111" }
           },
           "response": {
-            "status": 202,
+            "status": 404,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "519", "etag": "W/\"207-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": {
-              "binding": { "id": "<每个实例随机·string·23>", "revision": 1, "status": "pending_confirm", "provenance_verified": false, "goal_payload_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "goal_text_sha256": "", "material_id": null, "namespace_ref": null, "spec_id": "spec_x", "spec_version": 1, "spec_digest": "", "trace_digest": "", "submitted_by": "admin-token", "author_principal": null, "author_team": null, "created_at": "YYYY-MM-DDThh:mm:ss.fffZ", "updated_at": "YYYY-MM-DDThh:mm:ss.fffZ", "confirmation": null },
-              "revision": 1
-            }
+            "headers": { "cache-control": "private, no-store", "content-length": "31", "etag": "W/\"1f-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "work_item_not_found" }
           }
         },
         {
           "id": "spec-creator",
           "route": "POST /api/work-items/:id/verify/spec",
-          "class": "normal",
-          "what": "建立人 alpha：挂一份判据候选，202，停在 pending_confirm",
-          "vary": { "binding.id": "random" },
+          "class": "unauthorized",
+          "what": "建立人 alpha 不是承接团队的负责人：403",
           "request": {
             "method": "POST",
             "path": "/api/work-items/wi_replay_alpha/verify/spec",
             "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
-            "json": { "spec_id": "spec_x", "spec_version": 1, "goal_payload_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "spec_digest": "2222222222222222222222222222222222222222222222222222222222222222" }
+            "json": { "spec_id": "spec_000000000000", "spec_version": 1, "goal_payload_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "spec_digest": "2222222222222222222222222222222222222222222222222222222222222222" }
           },
-          "save": { "spec_id": "binding.id", "spec_rev": "revision" },
           "response": {
-            "status": 202,
+            "status": 403,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "583", "etag": "W/\"247-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": {
-              "binding": { "id": "<每个实例随机·string·23>", "revision": 2, "status": "pending_confirm", "provenance_verified": false, "goal_payload_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "goal_text_sha256": "", "material_id": null, "namespace_ref": null, "spec_id": "spec_x", "spec_version": 1, "spec_digest": "2222222222222222222222222222222222222222222222222222222222222222", "trace_digest": "", "submitted_by": "admin-token", "author_principal": null, "author_team": null, "created_at": "YYYY-MM-DDThh:mm:ss.fffZ", "updated_at": "YYYY-MM-DDThh:mm:ss.fffZ", "confirmation": null },
-              "revision": 2
-            }
+            "headers": { "cache-control": "private, no-store", "content-length": "42", "etag": "W/\"2a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "work_item_verify_not_submitter" }
+          }
+        },
+        {
+          "id": "spec-token-only",
+          "route": "POST /api/work-items/:id/verify/spec",
+          "class": "unauthorized",
+          "what": "只带管理口令挂候选、认不出是谁：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/work-items/wi_replay_alpha/verify/spec",
+            "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin" },
+            "json": { "spec_id": "spec_000000000000", "spec_version": 1, "goal_payload_sha256": "1111111111111111111111111111111111111111111111111111111111111111" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "46", "etag": "W/\"2e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "work_item_verify_identity_required" }
           }
         },
         {
@@ -1040,10 +1050,28 @@
           }
         },
         {
-          "id": "confirm-missing",
+          "id": "confirm-not-confirmer",
+          "route": "POST /api/work-items/:id/verify/spec/:bindingId/confirm",
+          "class": "unauthorized",
+          "what": "alpha 不在确认人里（缺省只认属主）：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/work-items/wi_replay_alpha/verify/spec/wivb_000000000000000000/confirm",
+            "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "revision": 1, "goal_payload_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "spec_digest": "2222222222222222222222222222222222222222222222222222222222222222" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "42", "etag": "W/\"2a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "work_item_verify_not_confirmer" }
+          }
+        },
+        {
+          "id": "confirm-no-spec-digest",
           "route": "POST /api/work-items/:id/verify/spec/:bindingId/confirm",
           "class": "invalid",
-          "what": "候选不存在，404",
+          "what": "不带 spec_digest：400",
           "request": {
             "method": "POST",
             "path": "/api/work-items/wi_replay_alpha/verify/spec/wivb_000000000000000000/confirm",
@@ -1051,46 +1079,28 @@
             "json": { "revision": 1, "goal_payload_sha256": "1111111111111111111111111111111111111111111111111111111111111111" }
           },
           "response": {
-            "status": 404,
-            "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "29", "etag": "W/\"1d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "binding_not_found" }
-          }
-        },
-        {
-          "id": "confirm-digest-mismatch",
-          "route": "POST /api/work-items/:id/verify/spec/:bindingId/confirm",
-          "class": "invalid",
-          "what": "摘要对不上刚挂的候选，400",
-          "request": {
-            "method": "POST",
-            "path": "/api/work-items/wi_replay_alpha/verify/spec/{{spec_id}}/confirm",
-            "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
-            "json": { "revision": "{{spec_rev}}", "goal_payload_sha256": "9999999999999999999999999999999999999999999999999999999999999999" }
-          },
-          "response": {
             "status": 400,
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "32", "etag": "W/\"20-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "goal_digest_mismatch" }
+            "body": { "error": "spec_digest_required" }
           }
         },
         {
-          "id": "confirm-self-denied",
+          "id": "confirm-token-only",
           "route": "POST /api/work-items/:id/verify/spec/:bindingId/confirm",
-          "class": "invalid",
-          "what": "挂者本人确认：自审被拒，400（确认人必须非作者）",
+          "class": "unauthorized",
+          "what": "只带管理口令、认不出是谁：403",
           "request": {
             "method": "POST",
-            "path": "/api/work-items/wi_replay_alpha/verify/spec/{{spec_id}}/confirm",
-            "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
-            "json": { "revision": "{{spec_rev}}", "goal_payload_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "spec_digest": "2222222222222222222222222222222222222222222222222222222222222222" }
+            "path": "/api/work-items/wi_replay_alpha/verify/spec/wivb_000000000000000000/confirm",
+            "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin" },
+            "json": { "revision": 1, "goal_payload_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "spec_digest": "2222222222222222222222222222222222222222222222222222222222222222" }
           },
           "response": {
-            "status": 400,
+            "status": 403,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "31", "etag": "W/\"1f-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "self_confirm_denied" }
+            "headers": { "cache-control": "private, no-store", "content-length": "46", "etag": "W/\"2e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "work_item_verify_identity_required" }
           }
         }
       ]

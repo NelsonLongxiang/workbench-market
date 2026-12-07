@@ -244,6 +244,23 @@ export function priorityWriter(item: WorkItemRow, viewer: WorkItemViewer): 'crea
   if (holdsManagementGrant(p)) return 'management';
   return null;
 }
+/**
+ * #941 判据绑定认人（只有这一处；写入口和读面的 actions 都用它；docs/task-goal-verify-design.md §七.3）。
+ * 只看按会话认出来的启用的人：管理口令、本机命令行认不出是谁，不算；同一个人从哪条通道来结果一样，所以先把管理门的结果摘掉。
+ */
+const asPerson = (viewer: WorkItemViewer): WorkItemViewer => ({ ...viewer, admin: false, management: holdsManagementGrant(viewer.principal) });
+/** 挂判据候选：事项交给的团队的负责人本人 */
+export function verifySpecSubmitter(item: WorkItemRow, viewer: WorkItemViewer): boolean {
+  return viewer.person && itemRoles(item, asPerson(viewer)).includes('lead');
+}
+/** 确认判据：看得到事项，且在确认人名单里；名单没配时是持全局属主授予的人。不看是不是挂的人本人（那一条由服务判） */
+export function verifySpecConfirmer(item: WorkItemRow, viewer: WorkItemViewer, listed: readonly string[]): 'owner' | 'listed' | null {
+  const p = viewer.principal;
+  if (!p || !viewer.person || !canSee(item, asPerson(viewer))) return null;
+  if (listed.length) return listed.includes(p) ? 'listed' : null;
+  return svc<GrantService>('grants').heldAdmin(p) === 'owner' ? 'owner' : null;
+}
+
 export type Turn = { release: boolean; answer: boolean; verify: boolean };
 
 const pendingAsks = (item: WorkItemRow): number => { const ev = eventOfItem(item); return ev ? pendingAsksOfEvent(ev).length : 0; };
