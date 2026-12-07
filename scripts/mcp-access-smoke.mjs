@@ -191,12 +191,54 @@ try {
   // ============ 审计 ============
   {
     const db = new DatabaseSync(`${DATA}/workbench-market.db`, { readOnly: true });
-    const rows = db.prepare('SELECT session_id, request_id, action, actor, grants_before, grants_after FROM mcp_grant_audit ORDER BY id').all();
+    // 这一段只看申请类的行；管理员直接改授权也记审计（action=grants_update），在下一段核
+    const rows = db.prepare('SELECT session_id, request_id, action, actor, grants_before, grants_after FROM mcp_grant_audit WHERE request_id IS NOT NULL ORDER BY id').all();
     db.close();
     ok('审计：批准 1 + 驳回 2，审批人记录为 admin-token', rows.length === 3 && rows.every((x) => x.actor === 'admin-token') && rows.filter((x) => x.action === 'access_request_approve').length === 1, JSON.stringify(rows.map((x) => x.action)));
     const ap = rows.find((x) => x.action === 'access_request_approve');
     ok('审计：批准行记前后 grants', ap?.grants_before === '["workbench_summary"]' && ap.grants_after.includes('app_data_submit'));
     ok('审计：驳回行前后 grants 相同', rows.filter((x) => x.action === 'access_request_reject').every((x) => x.grants_before === x.grants_after));
+  }
+
+  // ============ 管理员直接改授权也记审计（#452）：授出、收回、再加回 ============
+  {
+    const direct = await newSession('agent-direct');
+    const put = (grants, headers = AT) => call('PUT', `/api/mcp/sessions/${direct.id}/grants`, { grants }, headers);
+    const auditOf = () => {
+      const db = new DatabaseSync(`${DATA}/workbench-market.db`, { readOnly: true });
+      const out = db.prepare('SELECT request_id, action, actor, grants_before, grants_after, at FROM mcp_grant_audit WHERE session_id = ? ORDER BY id').all(direct.id);
+      db.close();
+      return out;
+    };
+    const moves = () => auditOf().map((x) => `${x.grants_before}>${x.grants_after}`);
+    const both = '["workbench_summary","app_data_list"]', one = '["workbench_summary"]';
+    await put(['workbench_summary', 'app_data_list']);
+    ok('直接授权：写一行审计，前后授权如实', JSON.stringify(moves()) === JSON.stringify([`[]>${both}`]), JSON.stringify(moves()));
+    await put(['workbench_summary']);
+    ok('直接收回：同样写一行', JSON.stringify(moves().slice(1)) === JSON.stringify([`${both}>${one}`]), JSON.stringify(moves()));
+    await put(['workbench_summary', 'app_data_list']);
+    ok('再加回：又一行，这一行里能看出是这次才加进来的', JSON.stringify(moves().slice(2)) === JSON.stringify([`${one}>${both}`]), JSON.stringify(moves()));
+    const rows = auditOf();
+    ok('直接改授权的行：grants_update、没有申请号、记操作人和时间', rows.length === 3 && rows.every((x) => x.action === 'grants_update' && x.request_id === null && x.actor === 'admin-token' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(x.at)), JSON.stringify(rows));
+    r = await put(['app_data_list', 'workbench_summary', 'app_data_list']);
+    ok('授权集合没变（换顺序、带重复）：不写审计', r.status === 200 && auditOf().length === 3, JSON.stringify(moves()));
+    const kept = JSON.stringify(await grantsOf(direct.id));
+    r = await put(['no_such_tool']);
+    ok('保存被拒（未知工具名 400）：授权和审计都不动', r.status === 400 && auditOf().length === 3 && JSON.stringify(await grantsOf(direct.id)) === kept, `${r.status}`);
+    r = await put([], {});
+    ok('无口令改授权 403：授权和审计都不动', r.status === 403 && auditOf().length === 3 && JSON.stringify(await grantsOf(direct.id)) === kept, `${r.status}`);
+    // 审计写不进去时授权也不能改：临时挂一个拒绝插入的触发器（另开连接，核完即删）
+    const guard = new DatabaseSync(`${DATA}/workbench-market.db`);
+    guard.exec("CREATE TRIGGER smoke_block_audit BEFORE INSERT ON mcp_grant_audit BEGIN SELECT RAISE(ABORT, 'smoke'); END");
+    guard.close();
+    r = await put([]);
+    const after = JSON.stringify(await grantsOf(direct.id));
+    const unguard = new DatabaseSync(`${DATA}/workbench-market.db`);
+    unguard.exec('DROP TRIGGER smoke_block_audit');
+    unguard.close();
+    ok('审计写不进去：保存失败，授权原样不动', r.status >= 500 && after === kept && auditOf().length === 3, `${r.status} ${after}`);
+    r = await put([]);
+    ok('撤掉拦截后照常收回并记审计', r.status === 200 && auditOf().length === 4 && auditOf()[3].grants_after === '[]', JSON.stringify(moves()));
   }
 
   // ============ app_data_submit：与 REST 同核 ============
