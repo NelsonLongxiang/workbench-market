@@ -209,19 +209,26 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/route-baseline-browser.mjs
-      - name: 截图零差异门·判这个 PR 是不是换外壳的改动（#1108 片 D·改了 cordis-shell、App.tsx、main.tsx、index.html 之一才比）
+      # 截图零差异门是**临时的**：只为 #1108 第一步换外壳，第一步各片合入后撤掉这三步和下面的单测一步（由 E4 同头完整验收那一片的作者删，统筹收口时核；见 scripts/lib/screenshot-gate.mjs 的 GATE_SUNSET）。
+      # 只对 PR 标题标明 [换外壳] 或 [shell-swap] 的 PR 比；普通界面改动（含动了 App.tsx 的加页、下线页）不比，只打印提示。标题经 env 传，不在 run 里内联展开。
+      - name: 截图零差异门（临时）·判这个 PR 是不是标明了换外壳（#1108 片 D·标题带 [换外壳] 或 [shell-swap] 才比）
         id: shot-needed
-        run: echo "needed=$(node scripts/screenshot-gate-browser.mjs needed)" >> "$GITHUB_OUTPUT"
-      - name: 截图零差异门·准备换外壳前的树（合并提交的第一个父提交·装依赖并构建 web·不入库）
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          needed=$(node scripts/screenshot-gate-browser.mjs needed)
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+      - name: 截图零差异门（临时）·准备换外壳前的树（合并提交的第一个父提交·装依赖并构建 web·不入库）
         if: steps.shot-needed.outputs.needed == 'yes'
         run: |
           git worktree add --detach "$RUNNER_TEMP/shot-base" HEAD^1
           cd "$RUNNER_TEMP/shot-base"
           pnpm install --frozen-lockfile
           pnpm --filter web build
-      - name: 截图零差异门（#1108 片 D，9 页 × 1440 与 390 两个视口·换外壳前后逐像素一致·阈值 0·基线现生成·同一构建先截两遍自检·差了就红）
+      - name: 截图零差异门（临时·只比标明换外壳的 PR·#1108 片 D，9 页 × 1440 与 390 两个视口·换外壳前后逐像素一致·阈值 0·基线现生成·同一构建先截两遍自检·差了就红）
         env:
           PYTHON: python
+          PR_TITLE: ${{ github.event.pull_request.title }}
         run: node scripts/screenshot-gate-browser.mjs gate --base-root "$RUNNER_TEMP/shot-base" --out tmp/shot-gate
       - name: 截图零差异门·差异图作附件（只在失败时传）
         if: failure()

@@ -28,7 +28,21 @@ export const VIEWPORTS = Object.freeze([
  *  需要时在这里加一条并写清原因，不在别处放宽。 */
 export const MASKS = Object.freeze([]);
 
-/** 改了这些路径之一，才算「换外壳」的 PR，门才做完整比对。设计 §5：零未解释变化只对换外壳这一步成立；对所有 PR 生效的话，任何正常的界面改动都会变红。 */
+/** **临时的门**（统筹裁定 #1347 评论 7481029086）：只为 #1108 第一步「换外壳」存在。第一步各片合入后撤掉——
+ *  删 .github/workflows/ci.yml 里「截图零差异门」三步与单测一步、本文件、scripts/screenshot-gate-browser.{mjs,py}、
+ *  scripts/screenshot-gate-unit.mjs、scripts/lib/png-pixels.mjs（若别处没用），并改设计 §5 那一段；
+ *  由第一步最后一片（设计 §4 的 E4「同头完整验收」）的作者在同一个 PR 里删，统筹在 #1108 第一步收口时核。 */
+export const GATE_SUNSET = '#1108 第一步各片合入后撤掉（由 E4 同头完整验收那一片的作者删，统筹收口时核）';
+
+/** 只对**标明**换外壳的 PR 做完整比对：PR 标题里带下面任一个标记。改了外壳文件但没标明的 PR 不比、只提示——
+ *  App.tsx 是路由表，加页、下线页的普通界面改动都会碰它，不能被这道门挡住（#1347 评审 7480945989）。 */
+export const SHELL_SWAP_MARKERS = Object.freeze(['[换外壳]', '[shell-swap]']);
+export function isShellSwapPr(title) {
+  const t = typeof title === 'string' ? title : '';
+  return SHELL_SWAP_MARKERS.some((m) => t.includes(m));
+}
+
+/** 这几个路径只用来在没标明时给提示（「改了外壳文件、但没标明换外壳，所以没比」），不再决定比不比。 */
 export const SHELL_PATHS = Object.freeze(['web/src/cordis-shell/', 'web/src/App.tsx', 'web/src/main.tsx', 'web/index.html']);
 
 export function isShellFile(file) {
@@ -36,6 +50,17 @@ export function isShellFile(file) {
   return SHELL_PATHS.some((p) => (p.endsWith('/') ? f.startsWith(p) : f === p));
 }
 export function shellChanged(files) { return files.filter(isShellFile); }
+
+/** 比不比：--force 或 PR 标题标明换外壳才比；否则跳过，改了外壳文件时在说明里点出来。 */
+export function decideGate({ title, files = [], force = false }) {
+  const touched = shellChanged(files);
+  if (force) return { run: true, why: '强制运行' };
+  if (isShellSwapPr(title)) return { run: true, why: 'PR 标题标明了换外壳' + (touched.length ? '，改了：' + touched.slice(0, 8).join('、') + (touched.length > 8 ? ' 等' + touched.length + ' 个' : '') : '') };
+  const hint = touched.length
+    ? '改了外壳相关文件（' + touched.slice(0, 8).join('、') + '），但 PR 标题没标明换外壳（' + SHELL_SWAP_MARKERS.join(' 或 ') + '），按普通界面改动处理、不比。若这就是换外壳，请在标题加标记后再推一次或重跑 CI。'
+    : '这个 PR 没标明换外壳（' + SHELL_SWAP_MARKERS.join(' 或 ') + '），不比。';
+  return { run: false, why: hint };
+}
 
 export function validateMasks(masks = MASKS) {
   const bad = [];

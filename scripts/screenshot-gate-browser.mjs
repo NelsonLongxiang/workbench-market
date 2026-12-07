@@ -3,14 +3,16 @@
  *
  *  9 页 × 1440×900 与 390×844 两个视口，逐像素、阈值 0。基线不入库：每次在 CI 里从「换外壳前」的树上现生成，再和候选比。
  *  起实例的办法照 #1199 的 route-baseline-browser（全新合成实例、管理员身份、一张合成卡片、浏览器时钟钉住）。
- *  只在换外壳的 PR 上做完整比对（改了 web/src/cordis-shell/、App.tsx、main.tsx、index.html 之一），其它 PR 这一步只打印跳过。
+ *  **临时**：只为 #1108 第一步换外壳存在，第一步各片合入后撤掉（见 lib/screenshot-gate.mjs 的 GATE_SUNSET）。
+ *  只对**标明**换外壳的 PR 做完整比对：PR 标题带 [换外壳] 或 [shell-swap]（CI 经环境变量 PR_TITLE 传入，或 --title）；
+ *  其它 PR 一律跳过，改了外壳相关文件时只打印提示，普通界面改动不受它挡。
  *
  *  用法：
  *    node scripts/screenshot-gate-browser.mjs capture --out <目录> [--root <仓库目录>]   在 <仓库目录>（默认当前）的 web/dist 上截一套
  *    node scripts/screenshot-gate-browser.mjs compare <基线目录> <候选目录> [--diff <目录>]   两套逐像素比，有差异退出码 1
  *    node scripts/screenshot-gate-browser.mjs selfcheck [--root <目录>] [--out <目录>]   同一构建连截两遍，必须逐像素相同，否则门不可靠
- *    node scripts/screenshot-gate-browser.mjs needed [--files <文件>]   这个 PR 是不是换外壳的改动：打印 yes 或 no（CI 用它决定要不要准备基线树）
- *    node scripts/screenshot-gate-browser.mjs gate --base-root <换外壳前的树> --out <目录> [--files <文件>] [--force]
+ *    node scripts/screenshot-gate-browser.mjs needed [--title <PR 标题>] [--files <文件>]   要不要比：打印 yes 或 no（CI 用它决定要不要准备基线树）
+ *    node scripts/screenshot-gate-browser.mjs gate --base-root <换外壳前的树> --out <目录> [--title <PR 标题>] [--files <文件>] [--force]
  *        基线树连截两遍（确定性自检），候选截一遍，比；改动文件清单默认取 git diff --name-only HEAD^1 HEAD。需先在两棵树里 pnpm --filter web build。 */
 import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -19,11 +21,13 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { freePort } from './lib/free-port.mjs';
 import { pythonBin } from './python-bin.mjs';
-import { MASKS, PAGES, VIEWPORTS, compareDirs, shellChanged, validateMasks } from './lib/screenshot-gate.mjs';
+import { GATE_SUNSET, MASKS, PAGES, VIEWPORTS, compareDirs, decideGate, validateMasks } from './lib/screenshot-gate.mjs';
 
 const HERE = resolve(fileURLToPath(new URL('.', import.meta.url)));
 const flag = (name) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : undefined; };
 /** 这个 PR 动了哪些文件：--files 给的清单，否则 CI 里合并提交相对第一个父提交（当时的 main 头）的差。 */
+/** PR 标题：--title 优先，否则 CI 的环境变量 PR_TITLE（经 env 传，不在 run 里内联展开，免得标题里的字符被当成命令）。 */
+const prTitle = () => flag('--title') ?? process.env.PR_TITLE ?? '';
 const changedFiles = (root) => (flag('--files') ? readFileSync(flag('--files'), 'utf8').split('\n').map((s) => s.trim()).filter(Boolean) : execFileSync('git', ['-C', root, 'diff', '--name-only', 'HEAD^1', 'HEAD'], { encoding: 'utf8' }).split('\n').filter(Boolean));
 
 /** 起一个全新的合成实例，在 root 的 web/dist 上截一套到 out。实例和数据目录用完即删。 */
@@ -77,10 +81,10 @@ export async function selfcheck(root, outBase, shoot = capture) {
 }
 
 /** shoot 只给单测换掉截图这一步（不起浏览器）；真跑时就是 capture。 */
-export async function gate({ root, baseRoot, out, files, force, shoot = capture }) {
-  const touched = shellChanged(files);
-  if (!force && touched.length === 0) { console.log('screenshot-gate: 这个 PR 没动换外壳的文件（' + ['web/src/cordis-shell/', 'web/src/App.tsx', 'web/src/main.tsx', 'web/index.html'].join('、') + '），跳过完整比对。'); return 0; }
-  console.log('screenshot-gate: ' + (touched.length ? '改了换外壳的文件：' + touched.slice(0, 8).join('、') + (touched.length > 8 ? ' 等' + touched.length + ' 个' : '') : '强制运行') + '，做完整比对');
+export async function gate({ root, baseRoot, out, files, title = '', force, shoot = capture }) {
+  const d = decideGate({ title, files, force });
+  if (!d.run) { console.log('screenshot-gate（临时门：' + GATE_SUNSET + '）：' + d.why); return 0; }
+  console.log('screenshot-gate（临时门：' + GATE_SUNSET + '）：' + d.why + '，做完整比对');
   const st = await selfcheck(baseRoot, join(out, 'baseline-selfcheck'), shoot);
   if (st) return st;
   const cand = join(out, 'candidate');
@@ -99,8 +103,8 @@ if (IS_MAIN) {
     else if (cmd === 'selfcheck') code = await selfcheck(root, resolve(flag('--out') ?? 'tmp/shot-gate/selfcheck'));
     else if (cmd === 'gate') {
       const baseRoot = flag('--base-root'); if (!baseRoot) throw new Error('gate 要 --base-root（换外壳前的树）');
-      code = await gate({ root, baseRoot: resolve(baseRoot), out: resolve(flag('--out') ?? 'tmp/shot-gate/out'), files: changedFiles(root), force: process.argv.includes('--force') });
-    } else if (cmd === 'needed') { console.log(shellChanged(changedFiles(root)).length ? 'yes' : 'no'); code = 0; }
+      code = await gate({ root, baseRoot: resolve(baseRoot), out: resolve(flag('--out') ?? 'tmp/shot-gate/out'), files: changedFiles(root), title: prTitle(), force: process.argv.includes('--force') });
+    } else if (cmd === 'needed') { console.log(decideGate({ title: prTitle(), files: changedFiles(root) }).run ? 'yes' : 'no'); code = 0; }
     else { console.error('用法：见文件头注释（capture | compare | selfcheck | needed | gate）'); code = 2; }
   } catch (e) { console.error(String(e?.stack ?? e)); }
   process.exit(code);

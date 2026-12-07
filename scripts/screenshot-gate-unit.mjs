@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { comparePixels, decodePng, encodePng } from './lib/png-pixels.mjs';
 import { gate, selfcheck } from './screenshot-gate-browser.mjs';
-import { MASKS, PAGES, SHELL_PATHS, VIEWPORTS, compareDirs, imageNames, isShellFile, shellChanged, validateMasks } from './lib/screenshot-gate.mjs';
+import { GATE_SUNSET, MASKS, PAGES, SHELL_PATHS, SHELL_SWAP_MARKERS, VIEWPORTS, compareDirs, decideGate, imageNames, isShellFile, isShellSwapPr, shellChanged, validateMasks } from './lib/screenshot-gate.mjs';
 
 let pass = 0, fail = 0;
 const ok = (cond, name) => { if (cond) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ ' + name); } };
@@ -126,6 +126,29 @@ console.log('清单与「换外壳」判定');
   ok(shellChanged(['docs/a.md', 'web/src/App.tsx', 'web/src/pages/Home.tsx']).join() === 'web/src/App.tsx', '一批文件里挑出换外壳的那几个');
   ok(shellChanged([]).length === 0, '空清单：没有');
   ok(SHELL_PATHS.length === 4, '换外壳的路径清单是 4 项');
+  // 统筹裁定 7481029086：只对标明换外壳的 PR 比；写明临时与撤除时点
+  ok(SHELL_SWAP_MARKERS.join() === '[换外壳],[shell-swap]', '换外壳的标记是 [换外壳] 与 [shell-swap] 两个');
+  ok(isShellSwapPr('[换外壳] 根改 Cordis') && isShellSwapPr('feat(web): [shell-swap] layout') && isShellSwapPr('x [换外壳]'), '标题里任意位置带标记都算标明');
+  ok(!isShellSwapPr('feat(web): #1108 换外壳 准备') && !isShellSwapPr('[换 外壳]') && !isShellSwapPr('shell-swap') && !isShellSwapPr('') && !isShellSwapPr(undefined) && !isShellSwapPr(42), '没带方括号的字样、空标题、不是字符串都不算标明');
+  {
+    const a = decideGate({ title: 'fix: 下线页', files: ['web/src/App.tsx', 'web/src/nav.tsx'] });
+    ok(a.run === false && a.why.includes('web/src/App.tsx') && a.why.includes('[换外壳]'), '没标明但改了外壳文件：不比，提示点名文件并告诉怎么标明');
+    const b = decideGate({ title: 'fix: 页面文案', files: ['web/src/pages/Home.tsx'] });
+    ok(b.run === false && !b.why.includes('web/src/'), '没标明也没改外壳文件：不比，提示不点名文件');
+    ok(decideGate({ title: '[换外壳] x', files: [] }).run === true && decideGate({ title: '', files: ['web/src/App.tsx'], force: true }).run === true, '标明或 --force：比');
+  }
+  ok(/E4/.test(GATE_SUNSET) && /撤/.test(GATE_SUNSET), '门写明了临时性质与撤除时点（E4 那一片撤）');
+  {
+    const { readFileSync: rf } = await import('node:fs');
+    const ci = rf(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+    const steps = ci.split('\n      - name: ').filter((s) => s.startsWith('截图零差异门'));
+    const titleLines = steps.flatMap((s) => s.split('\n').filter((l) => l.includes('github.event.pull_request.title')));
+    ok(steps.length === 4 && steps.every((s) => s.startsWith('截图零差异门（临时）') || s.startsWith('截图零差异门（临时·') || s.startsWith('截图零差异门·差异图')), 'CI 里门的各步都写明临时');
+    ok(steps.filter((s) => s.includes('PR_TITLE: ${{ github.event.pull_request.title }}')).length === 2, '判要不要比、门本身两步都经 env 拿 PR 标题');
+    ok(titleLines.length === 2 && titleLines.every((l) => /^\s+PR_TITLE: \$\{\{ github\.event\.pull_request\.title \}\}$/.test(l)), 'PR 标题只出现在 env 的 PR_TITLE 里，不在 run 里内联展开（免得标题里的字符被当成命令）');
+    const doc = rf(new URL('../docs/cordis-client-shell-step1.md', import.meta.url), 'utf8');
+    ok(doc.includes('截图零差异门（#1108 片 D，临时）') && doc.includes('临时性质与撤除时点') && doc.includes('只对标明换外壳的 PR 比'), '设计 §5 写明临时、撤除时点与只比标明的 PR');
+  }
 }
 
 console.log('门的编排（截图一步换成合成的，不起浏览器）');
@@ -137,22 +160,30 @@ console.log('门的编排（截图一步换成合成的，不起浏览器）');
     return { calls, shoot: async (root, out) => { const n = (counts.get(root) ?? 0) + 1; counts.set(root, n); calls.push(root); mkdirSync(out, { recursive: true });
       for (const f of imageNames()) { const im = gradient(20, 12); if (tweak) tweak(root, n, f, im); writeFileSync(join(out, f), encodePng(im)); } } }; };
   const shell = ['web/src/App.tsx'], other = ['docs/a.md', 'web/src/pages/Home.tsx'];
+  const SWAP = '[换外壳] 根改为 Cordis 客户端上下文';
   try {
     let t = maker();
-    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'skip'), files: other, shoot: t.shoot })) === 0 && t.calls.length === 0, '没动换外壳的文件：通过，而且一次图都没截（也不要求有基线树）');
+    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'skip'), files: other, shoot: t.shoot })) === 0 && t.calls.length === 0, '没标明换外壳、也没动外壳文件：通过，而且一次图都没截（也不要求有基线树）');
+    // #1347 评审 7480945989 的场景：下线页同时改 App.tsx 与 nav.tsx，侧栏变了；没标明换外壳就不比、不挡
+    t = maker((root, n, f, im) => { if (root === 'cand') im.rgba[0] ^= 1; });
+    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'route-change'), files: ['web/src/App.tsx', 'web/src/nav.tsx', 'web/src/pages/OwnerPending.tsx'], title: 'fix(web): 下线 /owner-pending', shoot: t.shoot })) === 0 && t.calls.length === 0,
+      '改了 App.tsx 的普通界面改动（加页、下线页）、标题没标明：不比、通过，一次图都没截');
     t = maker();
-    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'same'), files: shell, shoot: t.shoot })) === 0, '换外壳、前后一样：通过');
+    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'marked-other'), files: other, title: '[shell-swap] layout plugins', shoot: t.shoot })) === 0 && t.calls.join() === 'base,base,cand',
+      '标题标明换外壳（英文标记）：即使没动外壳文件也照样比');
+    t = maker();
+    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'same'), files: shell, title: SWAP, shoot: t.shoot })) === 0, '换外壳、前后一样：通过');
     ok(t.calls.join() === 'base,base,cand', '先在基线树截两遍，再在候选树截一遍');
     t = maker((root, n, f, im) => { if (root === 'cand' && f === 'settings@390.png') im.rgba[7 * 4 + 2] ^= 1; });
-    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'diff'), files: shell, shoot: t.shoot })) === 1, '换外壳、候选有一个像素差 1：红');
+    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'diff'), files: shell, title: SWAP, shoot: t.shoot })) === 1, '换外壳、候选有一个像素差 1：红');
     ok(existsSync(join(dir, 'diff', 'diff', 'diff-settings@390.png')), '红的时候差异图落在 <out>/diff/（CI 作附件上传的就是这里）');
     t = maker((root, n, f, im) => { if (root === 'base' && n === 2 && f === 'home@1440.png') im.rgba[0] ^= 255; });
-    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'unstable'), files: shell, shoot: t.shoot })) === 3, '基线自己两遍就不同：拒绝裁决（退出码 3），不当成通过也不当成差异');
+    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'unstable'), files: shell, title: SWAP, shoot: t.shoot })) === 3, '基线自己两遍就不同：拒绝裁决（退出码 3），不当成通过也不当成差异');
     ok(t.calls.join() === 'base,base', '拒绝裁决时没去截候选');
     t = maker((root, n, f, im) => { if (root === 'cand') for (let i = 0; i < im.rgba.length; i += 4) im.rgba[i] ^= 1; });
-    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'all'), files: shell, shoot: t.shoot })) === 1, '候选每个像素都差一点：红（没有「差得少就算过」）');
+    ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'all'), files: shell, title: SWAP, shoot: t.shoot })) === 1, '候选每个像素都差一点：红（没有「差得少就算过」）');
     ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'force'), files: other, force: true, shoot: maker().shoot })) === 0, '--force：不是换外壳的清单也照样比');
-    let threw = false; try { await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'boom'), files: shell, shoot: async () => { throw new Error('浏览器起不来'); } })); } catch { threw = true; }
+    let threw = false; try { await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'boom'), files: shell, title: SWAP, shoot: async () => { throw new Error('浏览器起不来'); } })); } catch { threw = true; }
     ok(threw, '截图这一步失败：向上抛，不当成通过');
     t = maker((root, n, f, im) => { if (n === 2) im.rgba[0] ^= 1; });
     ok(await quiet(() => selfcheck('base', join(dir, 'sc'), t.shoot)) === 3, '确定性自检：两遍不同返回 3');
