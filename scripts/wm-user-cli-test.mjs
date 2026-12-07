@@ -25,6 +25,8 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/api/bench-views/demo/datasets') return send(200, { datasets: [{ name: 'orders', title: '订单', row_count: 2, data_bytes: 64 }] })
   if (url.pathname === '/api/bench-views/demo/view/versions') return send(200, { versions: [{ version: 2, sha256: 'b'.repeat(64), author: 'owner', note: 'second', at: 2, active: true }, { version: 1, sha256: 'a'.repeat(64), author: 'owner', note: 'first', at: 1, active: false }] })
+
+  if (url.pathname === '/api/bench-views/demo/view/diff') return send(200, { diff: [{ path: 'views[0].blocks[0].query.dataset', change: 'changed' }] })
   if (url.pathname === '/api/bench-views/echo/view') return send(200, { echo: req.headers.authorization ?? '' })
   return send(404, { error: 'bench_not_found' })
 })
@@ -66,6 +68,11 @@ try {
   const j3 = parse(r3.stdout)
   const q3 = seen.at(-1)
   ok('A4 datasets list：GET /datasets，返回 datasets[0].name=orders', q3?.method === 'GET' && q3?.url === '/api/bench-views/demo/datasets' && r3.status === 0 && j3?.datasets?.[0]?.name === 'orders', q3)
+
+  const r4c = await run(['view', 'diff', 'demo', '1', '2'], xdg)
+  const j4c = parse(r4c.stdout)
+  const q4c = seen.at(-1)
+  ok('A11 view diff：GET /view/diff?a=1&b=2，返回 {path,change} 且 change 合法', q4c?.url === '/api/bench-views/demo/view/diff?a=1&b=2' && r4c.status === 0 && j4c?.diff?.[0]?.change === 'changed' && typeof j4c.diff[0].path === 'string', q4c)
 
   const r4b = await run(['view', 'versions', 'demo'], xdg)
   const j4b = parse(r4b.stdout)

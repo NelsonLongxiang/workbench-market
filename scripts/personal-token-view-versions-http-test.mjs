@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** #1331：`GET /api/bench-views/<台>/view/versions` 在个人令牌下的真实准入。
- *  断言三条：bench:read 令牌 → 200；无令牌 → 401；读类令牌打写类路由（view/rollback）→ 403。
+ *  断言四条：bench:read 令牌 GET view/versions 与 view/diff → 200；无令牌 → 401/403；读类令牌打写类路由（view/rollback）→ 403。
  *  真服务器（隔离 DATA_DIR + 随机端口 + 合成身份 + 合成属主授权），不连外网。 */
 import { freePort } from './lib/free-port.mjs';
 import { spawn } from 'node:child_process';
@@ -48,6 +48,8 @@ try {
   const own = (method2, path2, extra = {}) => call(method2, path2, { ...extra, session: SESSIONS.admin, headers: same });
   const bench = await own("POST", "/api/bench-views", { body: { slug: "demo", title: "demo" } });
   ok("建台 demo（属主）", bench.status === 201 || bench.status === 200, String(bench.status) + " " + bench.text.slice(0, 140));
+  const published = await own("PUT", "/api/bench-views/demo/view", { body: { base: 0, note: "合成：夹具建第 1 版", doc: { title: "合成", views: [{ key: "main", title: "总览", blocks: [] }] } } });
+  ok("属主发布视图第 1 版", published.status === 200 || published.status === 201, String(published.status) + " " + published.text.slice(0, 180));
   const issued = await own("POST", "/api/owner/personal-tokens", { body: { name: "read-only", scopes: ["bench:read"], benches: ["demo"] } });
   const token = issued.json?.token ?? issued.json?.personal_token?.token ?? null;
   ok("签发 bench:read 个人令牌", issued.status === 201 && typeof token === "string" && token.length > 0, String(issued.status) + " " + issued.text.slice(0, 180));
@@ -59,6 +61,8 @@ try {
   ok("无令牌（远端匿名）GET view/versions → 401", noToken.status === 401, String(noToken.status));
   const localAnon = await call("GET", "/api/bench-views/demo/view/versions");
   ok("无令牌（本机回环匿名）→ 403（路由默认关闭）", localAnon.status === 403, String(localAnon.status));
+  const diff = await call("GET", "/api/bench-views/demo/view/diff?a=1&b=1", { token });
+  ok("bench:read 令牌 GET view/diff → 200", diff.status === 200, String(diff.status) + " " + diff.text.slice(0, 180));
   const crossScope = await call("POST", "/api/bench-views/demo/view/rollback", { token, body: { version: 1 } });
   ok("bench:read 令牌 POST view/rollback → 403", crossScope.status === 403, String(crossScope.status) + " " + crossScope.text.slice(0, 140));
 } catch (e) {
