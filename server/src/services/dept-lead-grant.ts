@@ -29,6 +29,15 @@ export function leadGrantActive(principal: string, departmentId: string, now = D
   return grants().decidesBusinessIn(principal, `dept:${departmentId}`, now);
 }
 
+/**
+ * 部门已停写：这个人已是同标识领域（没撤的）的生效负责人时，旧部门这一侧不再算「待属主放行」——dept: 授予不会再发，等不来。
+ * 只决定怎么写，不带任何权力；他算不算部门负责人仍只看 leadGrantActive。
+ */
+export function leadSupersededByArea(principal: string, departmentId: string, now = Date.now()): boolean {
+  return !!db.prepare("SELECT 1 FROM areas WHERE id = ? AND status <> 'retired'").get(departmentId)
+    && grants().leadsOf(departmentId, now).some((l) => l.status === 'active' && l.principal === principal);
+}
+
 /** 保存点：外面开着事务就嵌进去，没有就自己开一个 */
 function tx<T>(fn: () => T): T {
   const nested = db.isTransaction;

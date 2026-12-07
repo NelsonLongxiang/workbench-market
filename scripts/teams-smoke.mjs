@@ -821,6 +821,33 @@ try {
     check(mem?.is_lead === false && mem?.lead_pending === true && ofAlpha?.is_lead === false && ofAlpha?.is_member === true && ofAlpha?.lead_pending === true
       && relAccess?.lead === false && relAccess?.member === true && relAccess?.lead_pending === true,
       '只有字段的负责人又是成员：成员列表、部门归属、「谁能做什么」的关系摘要里都不算负责人（lead 假），标 lead_pending', show({ mem, ofAlpha, relAccess }));
+    // 5b) #1093 收口之后：他已是同标识领域的生效负责人，部门这一侧不再写「待放行」；部门负责人的身份和权力仍然没有
+    seed.member('eng', 'user:alpha');
+    const areaLead = seed.grant('user:alpha', 'area-lead', 'area:eng', { reason: '合成：领域负责人' });
+    const pendingFlags = async () => ({
+      dept: (await srv.call('GET', '/api/departments/eng', { headers: token })).json?.department?.lead?.grant,
+      mem: (await srv.call('GET', '/api/departments/eng', { headers: token })).json?.members?.find((m) => m.principal === 'user:alpha'),
+      of: (await srv.call('GET', '/api/departments/of/user:alpha', as(SESSIONS.alpha))).json?.departments?.find((d) => d.id === 'eng'),
+      access: (await srv.call('GET', '/api/principals/user:alpha/access', as(SESSIONS.alpha))).json?.relations?.departments?.find((d) => d.id === 'eng'),
+      view: (await otherView(null))?.lead_pending_grant?.principal ?? null,
+      rel: relAlpha(),
+    });
+    const taken = await pendingFlags();
+    check(taken.dept === 'superseded' && taken.mem?.is_lead === false && taken.mem?.lead_pending === false && taken.of?.is_lead === false && taken.of?.lead_pending === false
+      && taken.access?.lead === false && taken.access?.lead_pending === false && taken.view === null && !taken.rel.includes('dept-lead') && !taken.rel.includes('dept-lead-pending'),
+      '#1093 已是同标识领域负责人：部门标 superseded，成员、归属、关系摘要和团队头卡都不写待放行，也不因此成为部门负责人', show({ taken }));
+    // 撤掉它：接口不让撤最后一个领域负责人（409 area_last_lead），这里直接写库造「没有了」的情形
+    seed.run((d) => d.prepare("UPDATE grants SET status = 'revoked' WHERE id = ?").run(areaLead));
+    const back = await pendingFlags();
+    seed.grant('user:alpha', 'area-member', 'area:eng', { reason: '合成：只是领域成员' });
+    const memberOnly = await pendingFlags();
+    check(back.dept === 'missing' && back.mem?.lead_pending === true && back.of?.lead_pending === true && back.access?.lead_pending === true
+      && memberOnly.dept === 'missing' && memberOnly.mem?.lead_pending === true,
+      '#1093 领域负责人撤掉就回到待放行；只是领域成员不算接替', show({ back, memberOnly }));
+    seed.run((d) => {
+      d.prepare("UPDATE grants SET status = 'revoked' WHERE principal_id = 'user:alpha' AND role = 'area-member' AND scope = 'area:eng' AND status = 'active'").run();
+      d.prepare("DELETE FROM department_members WHERE department_id = 'eng' AND principal_id = 'user:alpha'").run();
+    });
     // 6) 属主驳回停写前补记的提议：清掉只有字段的负责人（收紧，只收不发）
     const again = seed.deptLeadProposal('eng', 'user:alpha', { by: 'system:migration' });
     const rj = await srv.call('POST', `/api/relations/proposals/${again}/reject`, { body: { reason: '合成：不认这个字段' } });

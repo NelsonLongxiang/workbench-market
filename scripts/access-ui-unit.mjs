@@ -362,6 +362,13 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
   ok('#1093 旧部门负责人：不同范围、领域期限更短或已收回的不误标接替',
     !grp.superseded.has(303) && !grp.superseded.has(305) && !grp.superseded.has(306)
     && grp.effective.some(x => x.id === 303) && grp.effective.some(x => x.id === 305));
+  // 只有领域成员（不带领域负责人的动作）不算接替：误折叠会让人收口后丢权（#1259 评审存活变异 S5）
+  const [memberOnly] = groupAccessGrants([
+    g(310, 'user:lead-a', 'active', { role: 'area-member', scope: 'area:sales', scope_effect: 'area', expires_at: null }),
+    g(311, 'user:lead-a', 'active', { role: 'dept-lead', scope: 'dept:sales', scope_effect: 'dept', expires_at: null }),
+  ], leadPeople, nowTs);
+  ok('#1093 旧部门负责人：同范围只有领域成员授予时不算接替、不标待收口',
+    memberOnly.superseded.size === 0 && accessView.closurePendingOf(memberOnly).size === 0 && memberOnly.effective.some(x => x.id === 311));
   ok('#1093 一键收口预设理由带接替领域授予编号', supersededCloseReason(301) === '已由领域负责人（#301）接替，收口旧部门负责人授予');
 
   // 同时持有 owner · * 时优先归入 covered，不重复计入 superseded
