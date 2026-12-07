@@ -342,7 +342,7 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
 
 // ---------- #1093：旧部门负责人被同人同范围领域负责人接替 + 非人主体清单与页头双计数 ----------
 {
-  const { groupAccessGrants, supersededCloseReason, nonHumanAccessOf, accessHeaderCount } = accessView;
+  const { groupAccessGrants, supersededCloseReason, migrationCloseReason, nonHumanAccessOf, accessHeaderCount } = accessView;
   const leadPeople = indexPrincipals({ principals: [{ id: 'user:lead-a', kind: 'person', display_name: '负责人甲', status: 'active' }] });
   const nowTs = 2_000_000_000_000;
   const supGrants = [
@@ -370,6 +370,7 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
   ok('#1093 旧部门负责人：同范围只有领域成员授予时不算接替、不标待收口',
     memberOnly.superseded.size === 0 && accessView.closurePendingOf(memberOnly).size === 0 && memberOnly.effective.some(x => x.id === 311));
   ok('#1093 一键收口预设理由带接替领域授予编号', supersededCloseReason(301) === '已由领域负责人（#301）接替，收口旧部门负责人授予');
+  ok('#1093 迁移补的一键收口预设理由带覆盖它的属主授予编号', migrationCloseReason(701) === '迁移补的授予已由属主 · 全部（#701）覆盖，收口');
 
   // 同时持有 owner · * 时优先归入 covered，不重复计入 superseded
   const withOwner = groupAccessGrants([
@@ -434,6 +435,20 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
   ok('#1093 Access.tsx 展开行对被接替的旧部门负责人展示接替标签、待收口与一键收口按钮',
     text(noteCol.render(undefined, deptRow)) === '已由领域负责人接替（#301）待收口'
     && text(opCol.render(undefined, deptRow)) === '一键收口');
+  {
+    const migPage = accessPageFull([
+      g(701, 'user:lead-a', 'active', { role: 'owner', scope: '*', scope_effect: 'all', expires_at: null }),
+      g(702, 'user:lead-a', 'active', { role: 'member', scope: '*', scope_effect: 'all', expires_at: null, created_by: 'system:migration' }),
+      g(703, 'user:lead-a', 'active', { role: 'management', scope: '*', scope_effect: 'all', expires_at: null, created_by: 'user:operator-a' }),
+    ]);
+    const mTable = nodes(migPage).find(n => n.props?.['data-testid'] === 'acc-people-table');
+    const mDetail = nodes(mTable.props.expandable.expandedRowRender(mTable.props.dataSource[0])).find(n => n.type === 'Table');
+    const mOp = mDetail.props.columns.find(c => c.key === 'revoke');
+    const opOf = id => mOp.render(undefined, mDetail.props.dataSource.find(x => x.id === id));
+    ok('#1093 Access.tsx 迁移补的待收口授予给一键收口按钮；同被属主覆盖的正当授予仍是普通收回',
+      text(opOf(702)) === '一键收口' && opOf(702).props['data-testid'] === 'acc-close-migration'
+      && text(opOf(703)) === '收回' && opOf(703).props['data-testid'] === 'acc-revoke');
+  }
   const aiTable = allNodes.find(n => n.props?.['data-testid'] === 'acc-ai-staff-table');
   const nodeTable = allNodes.find(n => n.props?.['data-testid'] === 'acc-external-nodes-table');
   ok('#1093 Access.tsx 渲染 AI 员工与外部节点两张表且列名为挂在谁名下',

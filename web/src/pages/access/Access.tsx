@@ -20,7 +20,7 @@ import {
   ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf,
   pendingGrants, principalName, responsibleOf, UNOWNED, roleName, roleUsage, rolesOf, SCOPED_CELL, scopeEffectNote, scopeLabel, scopeNotYetEffective, sourceProblem, statusLabel, tabFromQuery, termLabel, SCOPE_PENDING,
   OTHERS_ONLY_ADMINS, myRolesOf, mayReadAccessAdmin, summaryDo, approvalText, approveState, groupAccessGrants, grantOrigin, grantGiverOrigin, grantCurrentlyActive,
-  supersededCloseReason, closurePendingOf, nonHumanAccessOf, accessHeaderCount,
+  supersededCloseReason, migrationCloseReason, closurePendingOf, nonHumanAccessOf, accessHeaderCount,
 } from '../../access-view';
 import type { AccessGroup, AccessTab, Grant, NonHumanAiStaffView, NonHumanNodeView, Principal, RoleInfo, SourceResult, Tone } from '../../access-view';
 
@@ -196,6 +196,8 @@ export default function Access() {
           : null}{closing.has(g.id) && <Tag color="warning" data-testid="acc-closure-pending">{closing.get(g.id) === 'migration' ? '待收口：迁移补的' : '待收口'}</Tag>}</> },
       { title: '操作', key: 'revoke', width: 96, render: (_v, g) => group.superseded.has(g.id)
         ? <Button size="small" danger onClick={() => setRevoking({ grant: g, defaultReason: supersededCloseReason(group.superseded.get(g.id)!), titlePrefix: '收口旧部门负责人授予' })} data-testid="acc-close-dept-lead">一键收口</Button>
+        : closing.get(g.id) === 'migration'
+          ? <Button size="small" danger onClick={() => setRevoking({ grant: g, defaultReason: migrationCloseReason(group.covered.get(g.id)!), titlePrefix: '收口迁移补的授予' })} data-testid="acc-close-migration">一键收口</Button>
         : ['active', 'draft', 'pending'].includes(g.status)
           ? <Button size="small" danger onClick={() => setRevoking({ grant: g })} data-testid="acc-revoke">收回</Button>
           : null },
