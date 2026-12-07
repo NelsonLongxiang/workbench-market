@@ -18,6 +18,9 @@
  *   C12 PostgreSQL 缺一条触发器和一条唯一索引：仅这两条 missing，其余 13 条 present
  *   C13 PostgreSQL 篡改反例（加 WHEN、禁用 tgenabled=D/R、改空或改错函数体、跨 schema 绑定函数、索引 indisvalid=false、换 USING hash / 去 WHERE / 加额外谓词、挂错表）全部抓出，不误判 present
  *   C14 跨方言防呆：拿 SQLite 合同喂给 inspectPostgresReportGuards，13 条触发器绝不当 present
+ *   C16 复合主键的两张表：已有的行不能被后来的插入顶掉；正常追加照常
+ *   C17 存量台库打开时只把已知的旧定义换成现在的，认不出的不动
+ *   C18 PostgreSQL 侧不受这次改动影响
  *   C15 PostgreSQL DDL 卫生：不含 SQLite 专有写法（RAISE(ABORT / AUTOINCREMENT / INSERT OR REPLACE / CREATE TRIGGER IF NOT EXISTS），所有插入前守护均含 RAISE EXCEPTION 与 RETURN NEW
  *
  *   node scripts/bench-report-guards-test.mjs
@@ -340,6 +343,60 @@ try {
     ok('C15 PostgreSQL DDL 不含 SQLite 专有语法，全部语句幂等（IF NOT EXISTS / OR REPLACE），守护函数均含 RAISE EXCEPTION 且插入前守护正常路径返回 NEW',
       noSqliteSyntax && allPgIdempotent && pgUpdateDeleteOk && pgInsertGuardsOk,
       { noSqliteSyntax, allPgIdempotent, pgUpdateDeleteOk, pgInsertGuardsOk });
+  }
+
+  // C16 / C17：不能用同一个键覆盖这一条，复合主键的两张表还要把库自带的行号算进去
+  {
+    const file = makeStore('overwrite');
+    const db = new DatabaseSync(file);
+    const run = (sql) => { try { db.exec(sql); return ''; } catch (e) { return String(e.message); } };
+    const dump = (t) => JSON.stringify(db.prepare(`SELECT * FROM ${t}`).all());
+    db.exec("INSERT INTO bs_report_bindings (dimension_id, version, template_version, slots, created_by, created_at) VALUES ('d', 1, 1, 'original', 'a', 1)");
+    db.exec("INSERT INTO bs_reports (id, dimension_id, template_version, template_sha256, binding_version, subject, inputs, body, sources, content_sha256, producer, producer_kind, created_at, claim_count) VALUES (1, 'd', 1, 'x', 1, 's', '{}', '{}', '[]', 'x', 'a', 'person', 1, 3)");
+    db.exec("INSERT INTO bs_report_claims (report_id, claim_key, kind, text, basis) VALUES (1, 'k1', 'fact', 'original', '[]')");
+    const rid = (t) => Number(db.prepare(`SELECT rowid AS r FROM ${t} LIMIT 1`).get().r);
+    const cases = [
+      ['bs_report_bindings', `INSERT OR REPLACE INTO bs_report_bindings (rowid, dimension_id, version, template_version, slots, created_by, created_at) VALUES (${rid('bs_report_bindings')}, 'other', 9, 1, 'changed', 'a', 1)`],
+      ['bs_report_claims', `INSERT OR REPLACE INTO bs_report_claims (rowid, report_id, claim_key, kind, text, basis) VALUES (${rid('bs_report_claims')}, 1, 'k9', 'fact', 'changed', '[]')`],
+    ];
+    for (const [t, sql] of cases) {
+      const before = dump(t);
+      const msg = run(sql);
+      ok(`C16 ${t}：已有的行不能被后来的插入顶掉（复合主键之外的行号也算键）`, msg.includes(`${t} 不能用同一个键覆盖`) && dump(t) === before, msg || dump(t));
+    }
+    ok('C16 正常追加照常：新版绑定、同一报告的下一条论断',
+      run("INSERT INTO bs_report_bindings (dimension_id, version, template_version, slots, created_by, created_at) VALUES ('d', 2, 1, 's', 'a', 2)") === ''
+        && run("INSERT INTO bs_report_claims (report_id, claim_key, kind, text, basis) VALUES (1, 'k2', 'fact', 't', '[]')") === '');
+    db.close();
+  }
+  {
+    // C17 存量台库：装着旧定义的，打开时换成现在的；认不出的定义（被人改过的）不动，留给核账报出来
+    const { benchStore, closeBenchStores } = await import(pathToFileURL(join(ROOT, 'server', 'src', 'services', 'bench-store.ts')).href);
+    const legacy = (t, key) => `CREATE TRIGGER ${t}_no_replace BEFORE INSERT ON ${t} WHEN EXISTS (SELECT 1 FROM ${t} WHERE ${key}) BEGIN SELECT RAISE(ABORT, '${t} 不能用同一个键覆盖'); END`;
+    const OLD = {
+      bs_report_bindings: legacy('bs_report_bindings', 'dimension_id = NEW.dimension_id AND version = NEW.version'),
+      bs_report_claims: legacy('bs_report_claims', 'report_id = NEW.report_id AND claim_key = NEW.claim_key'),
+    };
+    const open = async (slug) => { const s = await benchStore(slug); await s.datasets(); await closeBenchStores(); };
+    const prepare = async (slug, defs) => {
+      await open(slug);
+      const file = join(OUT, 'main', 'bench-stores', `${slug}.sqlite`);
+      const db = new DatabaseSync(file);
+      for (const s of kit.reportSchema) db.exec(s);
+      for (const [t, sql] of Object.entries(defs)) { db.exec(`DROP TRIGGER ${t}_no_replace`); db.exec(sql); }
+      db.close();
+      return file;
+    };
+    const old = await prepare('legacy-report', OLD);
+    ok('C17 前置：旧定义在核账里是 definition-mismatch', statusOf(inspectFile(old)).bs_report_bindings_no_replace === 'definition-mismatch' && statusOf(inspectFile(old)).bs_report_claims_no_replace === 'definition-mismatch', inspectFile(old).counts);
+    await open('legacy-report');
+    ok('C17 存量台库打开后两条换成现在的定义，15 条全部 present', inspectFile(old).counts.present === 15, statusOf(inspectFile(old)));
+    const tampered = "CREATE TRIGGER bs_report_bindings_no_replace BEFORE INSERT ON bs_report_bindings WHEN NEW.version < 0 BEGIN SELECT RAISE(ABORT, 'changed'); END";
+    const odd = await prepare('tampered-report', { bs_report_bindings: tampered });
+    await open('tampered-report');
+    ok('C17 认不出的定义不替换：仍报 definition-mismatch', statusOf(inspectFile(odd)).bs_report_bindings_no_replace === 'definition-mismatch', statusOf(inspectFile(odd)).bs_report_bindings_no_replace);
+    ok('C18 PostgreSQL 没有行号这一层：两张表的守护语句不带它，也没有要换的旧定义',
+      !pgKit.reportSchema.some((s) => /rowid/i.test(s)) && Array.isArray(pgKit.reportGuardUpgrades) && pgKit.reportGuardUpgrades.length === 0, pgKit.reportGuardUpgrades);
   }
 } catch (e) {
   fail++;
