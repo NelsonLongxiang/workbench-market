@@ -417,12 +417,26 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "734", "etag": "W/\"2de-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "1067", "etag": "W/\"42b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
-              { "id": 4, "name": "replay-b", "grants": [], "revoked_at": "", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "system" },
-              { "id": 3, "name": "replay-a", "grants": [], "revoked_at": "", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "system" },
-              { "id": 2, "name": "seed-revoked", "grants": [], "revoked_at": "YYYY-MM-DD hh:mm:ss", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "legacy" },
-              { "id": 1, "name": "seed-agent", "grants": ["workbench_list", "gone_tool", "up__x"], "revoked_at": "", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "legacy" }
+              { "id": 4, "name": "replay-b", "grants": [], "revoked_at": "", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "system", "grants_view": [] },
+              { "id": 3, "name": "replay-a", "grants": [], "revoked_at": "", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "system", "grants_view": [] },
+              { "id": 2, "name": "seed-revoked", "grants": [], "revoked_at": "YYYY-MM-DD hh:mm:ss", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "legacy", "grants_view": [] },
+              {
+                "id": 1,
+                "name": "seed-agent",
+                "grants": ["workbench_list", "gone_tool", "up__x"],
+                "revoked_at": "",
+                "last_used_at": "",
+                "created_at": "YYYY-MM-DD hh:mm:ss",
+                "responsible_principal": null,
+                "responsibility_kind": "legacy",
+                "grants_view": [
+                  { "token": "workbench_list", "tool": "workbench_list", "wid": null, "workbench_name": null, "status": "ok" },
+                  { "token": "gone_tool", "tool": "gone_tool", "wid": null, "workbench_name": null, "status": "ok" },
+                  { "token": "up__x", "tool": "up__x", "wid": null, "workbench_name": null, "status": "ok" }
+                ]
+              }
             ]
           }
         },
@@ -480,12 +494,26 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "753", "etag": "W/\"2f1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "1086", "etag": "W/\"43e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
-              { "id": 4, "name": "replay-b", "grants": [], "revoked_at": "YYYY-MM-DD hh:mm:ss", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "system" },
-              { "id": 3, "name": "replay-a", "grants": [], "revoked_at": "", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "system" },
-              { "id": 2, "name": "seed-revoked", "grants": [], "revoked_at": "YYYY-MM-DD hh:mm:ss", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "legacy" },
-              { "id": 1, "name": "seed-agent", "grants": ["workbench_list", "gone_tool", "up__x"], "revoked_at": "", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "legacy" }
+              { "id": 4, "name": "replay-b", "grants": [], "revoked_at": "YYYY-MM-DD hh:mm:ss", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "system", "grants_view": [] },
+              { "id": 3, "name": "replay-a", "grants": [], "revoked_at": "", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "system", "grants_view": [] },
+              { "id": 2, "name": "seed-revoked", "grants": [], "revoked_at": "YYYY-MM-DD hh:mm:ss", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "legacy", "grants_view": [] },
+              {
+                "id": 1,
+                "name": "seed-agent",
+                "grants": ["workbench_list", "gone_tool", "up__x"],
+                "revoked_at": "",
+                "last_used_at": "",
+                "created_at": "YYYY-MM-DD hh:mm:ss",
+                "responsible_principal": null,
+                "responsibility_kind": "legacy",
+                "grants_view": [
+                  { "token": "workbench_list", "tool": "workbench_list", "wid": null, "workbench_name": null, "status": "ok" },
+                  { "token": "gone_tool", "tool": "gone_tool", "wid": null, "workbench_name": null, "status": "ok" },
+                  { "token": "up__x", "tool": "up__x", "wid": null, "workbench_name": null, "status": "ok" }
+                ]
+              }
             ]
           }
         },
@@ -569,11 +597,11 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "764", "etag": "W/\"2fc-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "1124", "etag": "W/\"464-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
-              { "id": 4, "name": "replay-b", "grants": [], "revoked_at": "YYYY-MM-DD hh:mm:ss", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "system" },
-              { "id": 3, "name": "replay-a", "grants": [], "revoked_at": "", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "system" },
-              { "id": 2, "name": "seed-revoked", "grants": [], "revoked_at": "YYYY-MM-DD hh:mm:ss", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "legacy" },
+              { "id": 4, "name": "replay-b", "grants": [], "revoked_at": "YYYY-MM-DD hh:mm:ss", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "system", "grants_view": [] },
+              { "id": 3, "name": "replay-a", "grants": [], "revoked_at": "", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "system", "grants_view": [] },
+              { "id": 2, "name": "seed-revoked", "grants": [], "revoked_at": "YYYY-MM-DD hh:mm:ss", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "legacy", "grants_view": [] },
               {
                 "id": 1,
                 "name": "seed-agent",
@@ -582,7 +610,12 @@
                 "last_used_at": "",
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "responsible_principal": null,
-                "responsibility_kind": "legacy"
+                "responsibility_kind": "legacy",
+                "grants_view": [
+                  { "token": "workbench_list", "tool": "workbench_list", "wid": null, "workbench_name": null, "status": "ok" },
+                  { "token": "up__x", "tool": "up__x", "wid": null, "workbench_name": null, "status": "ok" },
+                  { "token": "workbench_vars_get@1", "tool": "workbench_vars_get", "wid": 1, "workbench_name": "任务中心", "status": "ok" }
+                ]
               }
             ]
           }
@@ -662,7 +695,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "1538", "etag": "W/\"602-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "2219", "etag": "W/\"8ab-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
               {
                 "id": 6,
@@ -676,6 +709,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-agent",
                 "session_revoked_at": "",
+                "tools_view": [{ "token": "sop_publish", "tool": "sop_publish", "wid": null, "workbench_name": null, "status": "ok" }],
                 "session_revoked": false
               },
               {
@@ -690,6 +724,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-agent",
                 "session_revoked_at": "",
+                "tools_view": [{ "token": "workbench_vars_get@1", "tool": "workbench_vars_get", "wid": 1, "workbench_name": "任务中心", "status": "ok" }],
                 "session_revoked": false
               },
               {
@@ -704,6 +739,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-agent",
                 "session_revoked_at": "",
+                "tools_view": [{ "token": "workbench_list", "tool": "workbench_list", "wid": null, "workbench_name": null, "status": "ok" }],
                 "session_revoked": false
               },
               {
@@ -718,6 +754,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-revoked",
                 "session_revoked_at": "YYYY-MM-DD hh:mm:ss",
+                "tools_view": [{ "token": "skill_publish", "tool": "skill_publish", "wid": null, "workbench_name": null, "status": "ok" }],
                 "session_revoked": true
               },
               {
@@ -732,6 +769,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-agent",
                 "session_revoked_at": "",
+                "tools_view": [{ "token": "no_such_tool", "tool": "no_such_tool", "wid": null, "workbench_name": null, "status": "ok" }],
                 "session_revoked": false
               },
               {
@@ -746,6 +784,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-agent",
                 "session_revoked_at": "",
+                "tools_view": [{ "token": "skill_publish", "tool": "skill_publish", "wid": null, "workbench_name": null, "status": "ok" }],
                 "session_revoked": false
               }
             ]
@@ -760,7 +799,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "1264", "etag": "W/\"4f0-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "1832", "etag": "W/\"728-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
               {
                 "id": 6,
@@ -774,6 +813,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-agent",
                 "session_revoked_at": "",
+                "tools_view": [{ "token": "sop_publish", "tool": "sop_publish", "wid": null, "workbench_name": null, "status": "ok" }],
                 "session_revoked": false
               },
               {
@@ -788,6 +828,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-agent",
                 "session_revoked_at": "",
+                "tools_view": [{ "token": "workbench_vars_get@1", "tool": "workbench_vars_get", "wid": 1, "workbench_name": "任务中心", "status": "ok" }],
                 "session_revoked": false
               },
               {
@@ -802,6 +843,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-revoked",
                 "session_revoked_at": "YYYY-MM-DD hh:mm:ss",
+                "tools_view": [{ "token": "skill_publish", "tool": "skill_publish", "wid": null, "workbench_name": null, "status": "ok" }],
                 "session_revoked": true
               },
               {
@@ -816,6 +858,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-agent",
                 "session_revoked_at": "",
+                "tools_view": [{ "token": "no_such_tool", "tool": "no_such_tool", "wid": null, "workbench_name": null, "status": "ok" }],
                 "session_revoked": false
               },
               {
@@ -830,6 +873,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-agent",
                 "session_revoked_at": "",
+                "tools_view": [{ "token": "skill_publish", "tool": "skill_publish", "wid": null, "workbench_name": null, "status": "ok" }],
                 "session_revoked": false
               }
             ]
@@ -857,7 +901,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "498", "etag": "W/\"1f2-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "735", "etag": "W/\"2df-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
               {
                 "id": 6,
@@ -871,6 +915,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-agent",
                 "session_revoked_at": "",
+                "tools_view": [{ "token": "sop_publish", "tool": "sop_publish", "wid": null, "workbench_name": null, "status": "ok" }],
                 "session_revoked": false
               },
               {
@@ -885,6 +930,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-agent",
                 "session_revoked_at": "",
+                "tools_view": [{ "token": "workbench_vars_get@1", "tool": "workbench_vars_get", "wid": 1, "workbench_name": "任务中心", "status": "ok" }],
                 "session_revoked": false
               }
             ]
@@ -986,11 +1032,11 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "780", "etag": "W/\"30c-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "1236", "etag": "W/\"4d4-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
-              { "id": 4, "name": "replay-b", "grants": [], "revoked_at": "YYYY-MM-DD hh:mm:ss", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "system" },
-              { "id": 3, "name": "replay-a", "grants": [], "revoked_at": "", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "system" },
-              { "id": 2, "name": "seed-revoked", "grants": [], "revoked_at": "YYYY-MM-DD hh:mm:ss", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "legacy" },
+              { "id": 4, "name": "replay-b", "grants": [], "revoked_at": "YYYY-MM-DD hh:mm:ss", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "system", "grants_view": [] },
+              { "id": 3, "name": "replay-a", "grants": [], "revoked_at": "", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "system", "grants_view": [] },
+              { "id": 2, "name": "seed-revoked", "grants": [], "revoked_at": "YYYY-MM-DD hh:mm:ss", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "legacy", "grants_view": [] },
               {
                 "id": 1,
                 "name": "seed-agent",
@@ -999,7 +1045,13 @@
                 "last_used_at": "",
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "responsible_principal": null,
-                "responsibility_kind": "legacy"
+                "responsibility_kind": "legacy",
+                "grants_view": [
+                  { "token": "workbench_list", "tool": "workbench_list", "wid": null, "workbench_name": null, "status": "ok" },
+                  { "token": "up__x", "tool": "up__x", "wid": null, "workbench_name": null, "status": "ok" },
+                  { "token": "workbench_vars_get@1", "tool": "workbench_vars_get", "wid": 1, "workbench_name": "任务中心", "status": "ok" },
+                  { "token": "skill_publish", "tool": "skill_publish", "wid": null, "workbench_name": null, "status": "ok" }
+                ]
               }
             ]
           }
@@ -1045,7 +1097,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "1646", "etag": "W/\"66e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "2327", "etag": "W/\"917-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
               {
                 "id": 6,
@@ -1059,6 +1111,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-agent",
                 "session_revoked_at": "",
+                "tools_view": [{ "token": "sop_publish", "tool": "sop_publish", "wid": null, "workbench_name": null, "status": "ok" }],
                 "session_revoked": false
               },
               {
@@ -1073,6 +1126,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-agent",
                 "session_revoked_at": "",
+                "tools_view": [{ "token": "workbench_vars_get@1", "tool": "workbench_vars_get", "wid": 1, "workbench_name": "任务中心", "status": "ok" }],
                 "session_revoked": false
               },
               {
@@ -1087,6 +1141,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-agent",
                 "session_revoked_at": "",
+                "tools_view": [{ "token": "workbench_list", "tool": "workbench_list", "wid": null, "workbench_name": null, "status": "ok" }],
                 "session_revoked": false
               },
               {
@@ -1101,6 +1156,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-revoked",
                 "session_revoked_at": "YYYY-MM-DD hh:mm:ss",
+                "tools_view": [{ "token": "skill_publish", "tool": "skill_publish", "wid": null, "workbench_name": null, "status": "ok" }],
                 "session_revoked": true
               },
               {
@@ -1115,6 +1171,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-agent",
                 "session_revoked_at": "",
+                "tools_view": [{ "token": "no_such_tool", "tool": "no_such_tool", "wid": null, "workbench_name": null, "status": "ok" }],
                 "session_revoked": false
               },
               {
@@ -1129,6 +1186,7 @@
                 "created_at": "YYYY-MM-DD hh:mm:ss",
                 "session_name": "seed-agent",
                 "session_revoked_at": "",
+                "tools_view": [{ "token": "skill_publish", "tool": "skill_publish", "wid": null, "workbench_name": null, "status": "ok" }],
                 "session_revoked": false
               }
             ]
@@ -1378,10 +1436,24 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "398", "etag": "W/\"18e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "697", "etag": "W/\"2b9-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
-              { "id": 2, "name": "seed-revoked", "grants": [], "revoked_at": "YYYY-MM-DD hh:mm:ss", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "legacy" },
-              { "id": 1, "name": "seed-agent", "grants": ["workbench_list", "gone_tool", "up__x"], "revoked_at": "", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "legacy" }
+              { "id": 2, "name": "seed-revoked", "grants": [], "revoked_at": "YYYY-MM-DD hh:mm:ss", "last_used_at": "", "created_at": "YYYY-MM-DD hh:mm:ss", "responsible_principal": null, "responsibility_kind": "legacy", "grants_view": [] },
+              {
+                "id": 1,
+                "name": "seed-agent",
+                "grants": ["workbench_list", "gone_tool", "up__x"],
+                "revoked_at": "",
+                "last_used_at": "",
+                "created_at": "YYYY-MM-DD hh:mm:ss",
+                "responsible_principal": null,
+                "responsibility_kind": "legacy",
+                "grants_view": [
+                  { "token": "workbench_list", "tool": "workbench_list", "wid": null, "workbench_name": null, "status": "ok" },
+                  { "token": "gone_tool", "tool": "gone_tool", "wid": null, "workbench_name": null, "status": "ok" },
+                  { "token": "up__x", "tool": "up__x", "wid": null, "workbench_name": null, "status": "ok" }
+                ]
+              }
             ]
           }
         },

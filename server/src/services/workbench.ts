@@ -89,6 +89,18 @@ export class WorkbenchService extends Service {
   exists(id: number) {
     return db.prepare('SELECT 1 AS x FROM workbenches WHERE id = ?').get(id);
   }
+  /** Batch-lookup workbench display names by numeric id (standard SQL, chunked for parameter-limit safety). */
+  namesByIds(ids: readonly number[]): Map<number, string> {
+    const unique = [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))];
+    const out = new Map<number, string>();
+    for (let i = 0; i < unique.length; i += 500) {
+      const chunk = unique.slice(i, i + 500);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = db.prepare(`SELECT id, name FROM workbenches WHERE id IN (${placeholders})`).all(...chunk) as Array<{ id: number; name: string }>;
+      for (const r of rows) out.set(Number(r.id), String(r.name ?? ''));
+    }
+    return out;
+  }
   typeInsertIgnoreStmt() {
     return db.prepare(
       `INSERT OR IGNORE INTO types (key, name, icon, default_port, health_method, health_path, expect_status, description)

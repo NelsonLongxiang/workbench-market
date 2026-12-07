@@ -84,6 +84,8 @@ body {
 .wm-ck-loading { display: flex; justify-content: center; padding: var(--wm-space-12); }
 .wm-ck-add-sel { min-width: 260px; }
 .wm-appdata-cell { max-height: 160px; overflow: auto; }
+.wm-grants-popover { max-width: 440px; max-height: 260px; overflow: auto; }
+.wm-clickable { cursor: pointer; }
 .wm-login-chip { display: inline-flex; align-items: center; gap: var(--wm-space-1); margin-inline-end: var(--wm-space-2); }
 .wm-cookie-textarea { min-height: 44px; resize: vertical; }
 .wm-run-body { display: flex; flex-direction: column; gap: var(--wm-space-4); }

@@ -604,18 +604,53 @@ try {
   r = await tool(sopSess.token, 'sop_run_finish', { run_id: runA });
   ok('sop_run_finish@SOP台A：归档本台 runA 成功', !r.rpcError && !r.isError && r.payload?.status === 'finished', JSON.stringify(r.rpcError ?? r.text).slice(0, 160));
 
-  // ============ 台删除后 ============
+  // ============ 台删除后 + #452 grants_view / tools_view 只读派生视图 ============
   const C = await wbCreate('scope-c');
   r = await tool(s.token, 'access_request', { tools: [`workbench_vars_set@${C}`], reason: '要写台 C' });
   const reqC = r.payload?.request?.id;
   ok('申请台 C 建 pending', !r.isError && Number.isInteger(reqC), r.text.slice(0, 120));
+  const reqCBefore = ((await call('GET', '/api/mcp/access-requests?status=pending', null, AT)).body ?? []).find((q) => q.id === reqC);
+  ok('access-requests tools_view：台存在时附 workbench_name 且 status=ok（tools 原数组不变）',
+    JSON.stringify(reqCBefore?.tools) === JSON.stringify([`workbench_vars_set@${C}`])
+    && JSON.stringify(reqCBefore?.tools_view) === JSON.stringify([
+      { token: `workbench_vars_set@${C}`, tool: 'workbench_vars_set', wid: C, workbench_name: 'scope-c', status: 'ok' },
+    ]),
+    JSON.stringify(reqCBefore));
   ok('删除台 C（申请还没批）', [200, 204].includes((await call('DELETE', `/api/workbenches/${C}`, null, AT)).status));
+  const reqCAfter = ((await call('GET', '/api/mcp/access-requests?status=pending', null, AT)).body ?? []).find((q) => q.id === reqC);
+  ok('access-requests tools_view：台删除后 status=deleted、workbench_name=null（tools 原数组不变）',
+    JSON.stringify(reqCAfter?.tools) === JSON.stringify([`workbench_vars_set@${C}`])
+    && JSON.stringify(reqCAfter?.tools_view) === JSON.stringify([
+      { token: `workbench_vars_set@${C}`, tool: 'workbench_vars_set', wid: C, workbench_name: null, status: 'deleted' },
+    ]),
+    JSON.stringify(reqCAfter));
   const beforeC = await grantsOf(s.id);
   r = await call('POST', `/api/mcp/access-requests/${reqC}/approve`, {}, AT);
   ok('批准前台已删除：整单 409，点名该 工具@台', r.status === 409 && String(r.body?.error).includes(`workbench_vars_set@${C}`) && String(r.body?.error).includes('台已删除'), JSON.stringify(r.body));
   ok('批准失败不改授权、申请仍 pending', JSON.stringify(await grantsOf(s.id)) === JSON.stringify(beforeC) && ((await call('GET', '/api/mcp/access-requests?status=pending', null, AT)).body ?? []).some((q) => q.id === reqC));
+
+  const viewSess = await newSession('scope-view-agent', ['workbench_list', `workbench_vars_set@${A}`, `workbench_vars_get@${B}`]);
+  const sessViewBefore = ((await call('GET', '/api/mcp/sessions', null, AT)).body ?? []).find((x) => x.id === viewSess.id);
+  ok('sessions grants_view：全局与在册台均 status=ok 且带出真实台名（grants 原数组不变）',
+    JSON.stringify(sessViewBefore?.grants) === JSON.stringify(['workbench_list', `workbench_vars_set@${A}`, `workbench_vars_get@${B}`])
+    && JSON.stringify(sessViewBefore?.grants_view) === JSON.stringify([
+      { token: 'workbench_list', tool: 'workbench_list', wid: null, workbench_name: null, status: 'ok' },
+      { token: `workbench_vars_set@${A}`, tool: 'workbench_vars_set', wid: A, workbench_name: 'scope-a', status: 'ok' },
+      { token: `workbench_vars_get@${B}`, tool: 'workbench_vars_get', wid: B, workbench_name: 'scope-b', status: 'ok' },
+    ]),
+    JSON.stringify(sessViewBefore));
+
   r = await call('DELETE', `/api/workbenches/${A}`, null, AT);
   ok('删除台 A', r.status === 200 || r.status === 204, JSON.stringify(r.body));
+  const sessViewAfter = ((await call('GET', '/api/mcp/sessions', null, AT)).body ?? []).find((x) => x.id === viewSess.id);
+  ok('sessions grants_view：台 A 删除后仅 A 标 deleted，全局与台 B 仍 ok，grants 存库不变',
+    JSON.stringify(sessViewAfter?.grants) === JSON.stringify(['workbench_list', `workbench_vars_set@${A}`, `workbench_vars_get@${B}`])
+    && JSON.stringify(sessViewAfter?.grants_view) === JSON.stringify([
+      { token: 'workbench_list', tool: 'workbench_list', wid: null, workbench_name: null, status: 'ok' },
+      { token: `workbench_vars_set@${A}`, tool: 'workbench_vars_set', wid: A, workbench_name: null, status: 'deleted' },
+      { token: `workbench_vars_get@${B}`, tool: 'workbench_vars_get', wid: B, workbench_name: 'scope-b', status: 'ok' },
+    ]),
+    JSON.stringify(sessViewAfter));
   r = await call('PUT', `/api/mcp/sessions/${s.id}/grants`, { grants: [`workbench_vars_set@${A}`, `workbench_vars_set@${B}`] }, AT);
   ok('台已删除：已持有的 工具@台 保存时剔除并列明', r.status === 200 && JSON.stringify(r.body?.grants) === JSON.stringify([`workbench_vars_set@${B}`]) && JSON.stringify(r.body?.dropped) === JSON.stringify([`workbench_vars_set@${A}`]), JSON.stringify(r.body));
   r = await call('PUT', `/api/mcp/sessions/${s.id}/grants`, { grants: [`workbench_vars_set@${B}`, `workbench_vars_set@${A}`] }, AT);

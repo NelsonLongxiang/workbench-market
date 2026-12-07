@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import BenchMcpRequests from './BenchMcpRequests';
 import { Link } from 'react-router-dom';
-import { Alert, App, Button, Collapse, Empty, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag, Typography } from 'antd';
+import { Alert, App, Button, Collapse, Empty, Input, Modal, Popconfirm, Popover, Select, Space, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { KeyOutlined, PlusOutlined } from '@ant-design/icons';
 import { ProTable } from '@ant-design/pro-components';
 import type { ProColumns } from '@ant-design/pro-components';
@@ -11,16 +11,22 @@ import RelTime from '../components/RelTime';
 import { adminActive, adminLogin, apiFetch, checkAdminToken, setAdminToken, subscribeAdminToken } from '../admin-token';
 import { api } from '../api';
 import {
+  formatGrantViewLabel,
+  formatGrantViewTooltip,
+  formatUnavailableGrantLabel,
+  type GrantViewItem,
   IDLE_SESSION_DAYS,
   MCP_HEADER_PLAIN,
   MCP_HEADER_SUBTITLE,
   MCP_TECH_NOTES,
   type McpUpstreamViewRow,
+  resolveGrantViewItems,
   sessionAttentionMessage,
   sessionIdleState,
   sessionNeedsAttention,
   sessionNeedsOwner,
   summarizeMcpSessions,
+  summarizeSessionGrants,
   upstreamPutEntry,
   upstreamReachabilityState,
 } from '../mcp-gateways-view';
@@ -28,13 +34,13 @@ import {
 /** #379 / #474：上游带可达状态（reachable=null 表示未探测或已停用） */
 type McpUpstreamRow = McpUpstreamViewRow;
 interface McpSession {
-  id: number; name: string; grants: string[]; revoked_at: string; last_used_at: string; created_at: string;
+  id: number; name: string; grants: string[]; grants_view?: GrantViewItem[]; revoked_at: string; last_used_at: string; created_at: string;
   responsible_principal: string | null;
   responsibility_kind: 'named' | 'legacy' | 'seat' | 'system';
 }
 interface ResponsibilityProposal { id: number; session: string; proposed_by: string }
 interface AccessRequest {
-  id: number; session_id: number; session_name: string | null; session_revoked: boolean; tools: string[]; reason: string;
+  id: number; session_id: number; session_name: string | null; session_revoked: boolean; tools: string[]; tools_view?: GrantViewItem[]; reason: string;
   status: 'pending' | 'approved' | 'rejected'; decided_by: string; decided_at: string; note: string; created_at: string;
 }
 type ReqStatus = AccessRequest['status'] | 'all';
@@ -323,6 +329,21 @@ export default function McpGateways() {
   const sessionSummary = useMemo(() => summarizeMcpSessions(sessions), [sessions]);
   const sessionAlertText = sessionAttentionMessage(sessionSummary, IDLE_SESSION_DAYS);
 
+  const grantViewTag = (item: GrantViewItem) => {
+    const label = formatGrantViewLabel(item);
+    const tip = formatGrantViewTooltip(item);
+    if (item.wid !== null && item.status === 'deleted') {
+      return (
+        <Tooltip key={item.token} title={tip}>
+          <Tag color="error" className="wm-mono">{label}</Tag>
+        </Tooltip>
+      );
+    }
+    const c = CATEGORY[toolCat[item.tool] ?? ''];
+    const tag = <Tag key={item.token} color={c?.color} className="wm-mono">{label}{c ? ` · ${c.label}` : ''}</Tag>;
+    return tip ? <Tooltip key={item.token} title={tip}>{tag}</Tooltip> : tag;
+  };
+
   // 列序按 PATTERNS.md §5：状态（最左）→ 名称 → 关键属性 → 时间 → 操作
   const sessCols: ProColumns<McpSession>[] = [
     { title: '状态', dataIndex: 'revoked_at', width: 90, fixed: 'left', render: (_, s) => (s.revoked_at ? <Tag color="error">已吊销</Tag> : <Tag color="success">有效</Tag>) },
@@ -335,7 +356,32 @@ export default function McpGateways() {
         return ({ legacy: '待绑定', seat: '按当前席位分配', system: '系统会话', named: '—' }[s.responsibility_kind]);
       },
     },
-    { title: '授权工具', dataIndex: 'grants', width: 110, render: (_, s) => (s.grants.length ? <Tag color="success">{s.grants.length} 个</Tag> : <Tag color="error">默认拒绝</Tag>) },
+    {
+      title: '授权工具', dataIndex: 'grants', width: 230,
+      render: (_, s) => {
+        const items = resolveGrantViewItems(s.grants, s.grants_view, wbNames);
+        const summary = summarizeSessionGrants(s.grants, items, wbNames);
+        if (summary.total === 0) return <Tag color="error">{summary.label}</Tag>;
+        const content = (
+          <div className="wm-grants-popover">
+            <Space size={[4, 4]} wrap>{items.map(grantViewTag)}</Space>
+            {summary.deleted > 0 && (
+              <Typography.Paragraph type="danger" className="wm-caption wm-mt-2 wm-mb-0">
+                标红项指向的台已删除或未登记，打开 grants 并保存时会自动剔除。
+              </Typography.Paragraph>
+            )}
+          </div>
+        );
+        return (
+          <Popover trigger="click" title={`授权明细：${s.name}`} content={content}>
+            <Space size={4} wrap className="wm-clickable">
+              <Tag color={summary.deleted > 0 ? 'warning' : 'success'} className="wm-clickable">{summary.label}</Tag>
+              {summary.deleted > 0 && <Tag color="error" className="wm-clickable">含失效台 {summary.deleted}</Tag>}
+            </Space>
+          </Popover>
+        );
+      },
+    },
     {
       title: '最近使用', dataIndex: 'last_used_at', width: 170,
       render: (_, s) => {
@@ -365,10 +411,6 @@ export default function McpGateways() {
       ),
     },
   ];
-  const toolTag = (t: string) => {
-    const c = CATEGORY[toolCat[t] ?? ''];
-    return <Tag key={t} color={c?.color} className="wm-mono">{t}{c ? ` · ${c.label}` : ''}</Tag>;
-  };
   const reqCols: ProColumns<AccessRequest>[] = [
     { title: '状态', dataIndex: 'status', width: 90, fixed: 'left', render: (_, q) => <Tag color={REQ_STATUS[q.status].color}>{REQ_STATUS[q.status].label}</Tag> },
     {
@@ -380,7 +422,10 @@ export default function McpGateways() {
         </Space>
       ),
     },
-    { title: '申请工具', dataIndex: 'tools', width: 280, render: (_, q) => <Space size={[4, 4]} wrap>{q.tools.map(toolTag)}</Space> },
+    {
+      title: '申请工具', dataIndex: 'tools', width: 320,
+      render: (_, q) => <Space size={[4, 4]} wrap>{resolveGrantViewItems(q.tools, q.tools_view, wbNames).map(grantViewTag)}</Space>,
+    },
     { title: '用途', dataIndex: 'reason', ellipsis: true, render: (_, q) => <Typography.Text title={q.reason}>{q.reason}</Typography.Text> },
     {
       title: '处理', dataIndex: 'decided_at', width: 150,
@@ -643,7 +688,7 @@ export default function McpGateways() {
             return [
               ...regTools.map((t) => ({ value: t, label: CATEGORY[toolCat[t] ?? ''] ? `${t} · ${CATEGORY[toolCat[t]].label}` : t })),
               ...scoped,
-              ...grantSel.filter((g) => !known.has(g)).map((g) => ({ value: g, label: `${g}（当前不可用）` })),
+              ...grantSel.filter((g) => !known.has(g)).map((g) => ({ value: g, label: formatUnavailableGrantLabel(g, grantsOf?.grants_view) })),
             ];
           })()}
         />
@@ -663,7 +708,9 @@ export default function McpGateways() {
             <Typography.Paragraph className="wm-caption">
               {deciding.action === 'approve' ? '以下工具将并入该会话的现有授权：' : '驳回后授权不变：'}
             </Typography.Paragraph>
-            <Space size={[4, 4]} wrap className="wm-mb-3">{deciding.req.tools.map(toolTag)}</Space>
+            <Space size={[4, 4]} wrap className="wm-mb-3">
+              {resolveGrantViewItems(deciding.req.tools, deciding.req.tools_view, wbNames).map(grantViewTag)}
+            </Space>
             <Typography.Paragraph type="secondary" className="wm-caption">用途：{deciding.req.reason}</Typography.Paragraph>
             <Input.TextArea rows={2} maxLength={500} value={decideNote} onChange={(e) => setDecideNote(e.target.value)}
               placeholder="备注（可选，会话在 access_info 里能看到）" className="wm-text-body" />
