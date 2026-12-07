@@ -61,7 +61,7 @@ try {
   const reg = await call('POST', '/api/bench-views', { ...mgr, body: { slug: 'demo', title: '合成·示例台', department: 'sales', workbench_id: cardId } });
   const def = { title: '订单', key: ['id'], columns: [{ name: 'id', type: 'integer', label: '编号' }, { name: 'region', type: 'text', label: '地区' }] };
   const d1 = await call('PUT', '/api/bench-views/demo/datasets/old_orders', { ...mgr, body: { ...def, title: '旧订单' } });
-  const d2 = await call('PUT', '/api/bench-views/demo/datasets/used_orders', { ...mgr, body: { ...def, title: '在用订单' } });
+  const d2 = await call('PUT', '/api/bench-views/demo/datasets/used_orders', { ...mgr, body: { ...def, title: '在用订单', description: '用途：合成对账\n维护方：合成组' } });
   const rows = await call('POST', '/api/bench-views/demo/datasets/old_orders/rows?op=append', { ...mgr, raw: JSON.stringify([{ id: 1, region: '东' }, { id: 2, region: '西' }]) });
   const view = await call('PUT', '/api/bench-views/demo/view', { ...mgr, body: { base: 0, note: '合成：引用 used_orders', doc: { title: '台', views: [{ key: 'v', title: '总览', blocks: [{ type: 'table', query: { dataset: 'used_orders', sort: [{ col: 'id' }] } }] }] } } });
   check(ga.status === 200 && reg.status === 201 && d1.status === 200 && d2.status === 200 && rows.status === 200 && view.status === 200,

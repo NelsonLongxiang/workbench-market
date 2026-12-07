@@ -4,11 +4,11 @@
  *  确认没收到应答时不自动重发（凭据可能已用掉），先刷新清单让人核对。 */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Alert, App, Button, Descriptions, Empty, Input, Modal, Skeleton, Table, Tag, Typography } from 'antd';
+import { Alert, App, Button, Descriptions, Empty, Input, Modal, Skeleton, Table, Tag, Tooltip, Typography } from 'antd';
 import WmPage from '../components/WmPage';
 import { datasetLifecyclePost, getBenchDatasets, getDatasetOperationReceipt, getRetiredDatasets } from '../api';
 import {
-  ACTION_TEXT, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
+  ACTION_TEXT, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
   type ActiveDataset, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset, type SubmittedOperation,
 } from '../dataset-lifecycle-view';
 
@@ -195,6 +195,9 @@ export default function BenchDatasets() {
         <Table rowKey="name" size="middle" pagination={false} dataSource={active} locale={{ emptyText: <Empty description="这个台没有在用的数据集" /> }} columns={[
           { title: '数据集', dataIndex: 'name', width: 260, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
           { title: '名称', dataIndex: 'title', render: (v: string) => v || '—' },
+          { title: '说明', dataIndex: 'description', width: 320, ellipsis: { showTitle: false }, render: (v: string, d: ActiveDataset) => v
+            ? <Tooltip title={<span className="wm-ds-desc-full">{v}</span>}><span tabIndex={0} data-testid="dataset-desc" data-name={d.name}>{descriptionFirstLine(v)}</span></Tooltip>
+            : <Tag color="warning" data-testid="dataset-desc-missing" data-name={d.name}>待补说明</Tag> },
           { title: '列数', dataIndex: 'columns', width: 100, align: 'right' as const },
           { title: '', key: 'op', width: 140, align: 'right' as const, render: (_: unknown, d: ActiveDataset) => <Button size="small" danger onClick={() => open('retire', d)} data-testid="dataset-retire" data-name={d.name}>退役…</Button> },
         ]} />
