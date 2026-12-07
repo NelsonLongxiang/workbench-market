@@ -136,7 +136,8 @@ try {
   assert.equal(empty.body.active_binding, null);
   assert.equal(empty.body.latest_binding, null);
   assert.deepEqual(empty.body.runs, []);
-  assert.deepEqual(empty.body.actions, { submit_spec: false, confirm_spec: false, run_verify: false });
+  // 分片 2b 接通了 spec 绑定与确认两个写入口，读模型如实报出去；run 仍属分片 3，保持 false。
+  assert.deepEqual(empty.body.actions, { submit_spec: true, confirm_spec: true, run_verify: false });
 
   // 管理层可读同一事项
   const adminRead = await call(`/api/work-items/${id}/verify`, null, null, { 'x-admin-token': env.ADMIN_TOKEN });

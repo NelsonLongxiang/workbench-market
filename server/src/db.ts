@@ -3265,7 +3265,8 @@ function benchStoreReportSchema(d: BenchDialect): string[] {
  * 模板里的 {名字} 由台库的数据访问服务填；填进去的表名、列名都先过白名单并加了固定前缀，值一律走参数。
  */
 /** 审阅看板附加表：留在台库，与报告当前版核对/移动同事务；不改报告族四表。时间均由调用方传入。 */
-function benchReportReviewSchema(d: BenchDialect): string[] {
+/** 台库审阅面（report_review_columns/states/events）的建表与守护；导出只为让 #994 的只增守护回归能直接建到临时库里验。 */
+export function benchReportReviewSchema(d: BenchDialect): string[] {
   const big = d === 'postgres' ? 'BIGINT' : 'INTEGER';
   const out = [
     `CREATE TABLE IF NOT EXISTS report_review_columns (

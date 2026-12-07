@@ -100,6 +100,7 @@ export function LifecycleStatus({ result, loading, admin, retry, last, filter, l
       {lifecycleRetryLabel(retryAt, current)}
     </Button>}
     {attempted && <p className="wm-caption" data-testid="lifecycle-attempted">{attempted}</p>}
+    {admin && failure?.code && kind === 'unavailable' && <p className="wm-caption" data-testid="lifecycle-code">错误码：{failure.code}</p>}
     {failure?.requestId && <p className="wm-caption">请求编号：{failure.requestId}</p>}
   </section>;
 }

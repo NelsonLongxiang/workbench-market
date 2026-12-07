@@ -71,6 +71,17 @@ with sync_playwright() as p:
     expect(tip).to_be_hidden()
     check('两张表：在用有两个，已退役为空', retired.get_by_test_id('dataset-restore').count() == 0 and '没有已退役的数据集' in retired.inner_text())
     shot(pg, 'list-1440')
+    # #1287 走查：1024 宽时「名称」不被定宽列挤成 0 宽、逐字竖排压到说明上；表格改为横向滚动
+    pg.set_viewport_size({'width': 1024, 'height': 768})
+    widths = pg.evaluate("""() => ['datasets-active', 'datasets-retired'].map((id) => {
+      const t = document.querySelector('[data-testid=' + id + ']');
+      const th = [...t.querySelectorAll('thead th')].find((x) => x.innerText.trim() === '名称');
+      const row = t.querySelector('tbody tr.ant-table-row');
+      return { name: Math.round(th.getBoundingClientRect().width), row: row ? Math.round(row.getBoundingClientRect().height) : 0 };
+    })""")
+    check('1024 宽：两张表「名称」列至少 170 宽，在用表行高不被竖排撑高', all(w['name'] >= 170 for w in widths) and 0 < widths[0]['row'] <= 80, widths)
+    shot(pg, 'list-1024')
+    pg.set_viewport_size({'width': 1440, 'height': 900})
     print('二（续）、编辑说明（#1287）')
     puts = []
     pg.on('request', lambda r: puts.append(r.url) if r.method == 'PUT' and r.url.endswith('/description') else None)

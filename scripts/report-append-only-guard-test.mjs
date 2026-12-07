@@ -19,6 +19,7 @@
 import { mkdirSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { DatabaseSync } from 'node:sqlite'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const arg = process.argv.indexOf('--root')
@@ -41,7 +42,7 @@ try {
   mkdirSync(join(OUT, 'data'), { recursive: true })
   process.env.DATA_DIR = join(OUT, 'data')
   process.env.NODE_ENV = 'test'
-  const { db } = await import(pathToFileURL(join(ROOT, 'server', 'src', 'db.ts')).href)
+  const { db, benchReportReviewSchema } = await import(pathToFileURL(join(ROOT, 'server', 'src', 'db.ts')).href)
 
   console.log('一、准备夹具（都走正常插入，先证明这几张表写得进去）')
   const dim = attempt(db, "INSERT INTO report_dimensions (id, title, created_at, created_by, updated_at, updated_by) VALUES (?,?,?,?,?,?)",
@@ -116,14 +117,87 @@ try {
   const dim2 = attempt(db, 'INSERT INTO report_dimensions (id, title, created_at, created_by, updated_at, updated_by) VALUES (?,?,?,?,?,?)', ['dim-2', '另一维度', 8, 'synthetic:author', 8, 'synthetic:author'])
   check(dim2 === null && count('report_dimensions') === 2, 'report_dimensions：新维度照常插入', why(dim2))
 
+  console.log('三之二、下一片四张表（#994 评审留的 4 张；先看写入点再决定锁哪一侧）')
+  // report_governance_audit：写入点只有 INSERT（report-governance-proposal.ts:99、report-governance.ts:278）；
+  // 有 no_update / no_replace，但**没有 no_delete**（保留策略另论）——删这一侧照实锁「可以删」，不假装被拒。
+  const aud = attempt(db, 'INSERT INTO report_governance_audit (at, proposal_id, action, channel, session_id, principal_id, actor_id, op, status) VALUES (?,?,?,?,?,?,?,?,?)',
+    [11, 1, 'propose', 'mcp', 1, 'person:actor', 'synthetic:actor', 'dimension-create', 'pending'])
+  check(aud === null, 'report_governance_audit：新审计行照常插入', why(aud))
+  const audId = db.prepare('SELECT MAX(id) AS id FROM report_governance_audit').get().id
+  const audUpd = attempt(db, 'UPDATE report_governance_audit SET status = ? WHERE id = ?', ['changed', audId])
+  check(byTrigger(audUpd), 'report_governance_audit：改一条审计被拒（1811）', why(audUpd))
+  const audRep = attempt(db, 'INSERT OR REPLACE INTO report_governance_audit (id, at, proposal_id, action, channel, session_id, principal_id, actor_id, op, status) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    [audId, 12, 1, 'propose', 'mcp', 1, 'person:actor', null, null, 'pending'])
+  check(byTrigger(audRep), 'report_governance_audit：同键覆盖式插入被拒（1811）', why(audRep))
+  const audDel = attempt(db, 'DELETE FROM report_governance_audit WHERE id = ?', [audId])
+  // 这一侧锁的是「当前没有 no_delete」的现状：将来若按保留策略给审计加 no_delete，这条会变红 ——
+  // 那是预期，**同一个 PR 里把它翻成「删被拒（1811）」**，别把它当测试坏了。
+  check(audDel === null, 'report_governance_audit：这张表现在没有 no_delete，删是放行的（照实锁现状；加 no_delete 的同一 PR 要把它翻成「被拒」）', why(audDel))
+
+  // report_template_owner_exemptions：写入点只有 INSERT（report-dimension.ts:456）；三件套齐全 → 只增。
+  // 豁免有个来源闸门：只能记在「属主本人发的那一版」上（判据摘要与作者都对得上），所以先造那一版。
+  const ownerTpl = attempt(db, 'INSERT INTO report_templates (dimension_id, version, body, sha256, criteria_sha256, kind, created_at, created_by, created_by_principal) VALUES (?,?,?,?,?,?,?,?,?)',
+    ['dim-1', 9, '{\n}', SHA_A, SHA_A, 'criteria', 12, 'synthetic:owner', 'person:owner'])
+  check(ownerTpl === null, '（准备）属主本人发的判据版本（豁免要挂在它上面）', why(ownerTpl))
+  const ex = attempt(db, 'INSERT INTO report_template_owner_exemptions (dimension_id, version, criteria_sha256, owner_principal, at, ruling) VALUES (?,?,?,?,?,?)',
+    ['dim-1', 9, SHA_A, 'person:owner', 13, '属主豁免'])
+  check(ex === null, 'report_template_owner_exemptions：新豁免照常插入', why(ex))
+  const exUpd = attempt(db, "UPDATE report_template_owner_exemptions SET ruling = 'x' WHERE dimension_id = 'dim-1' AND version = 9")
+  check(byTrigger(exUpd), 'report_template_owner_exemptions：改豁免被拒（1811）', why(exUpd))
+  const exDel = attempt(db, "DELETE FROM report_template_owner_exemptions WHERE dimension_id = 'dim-1'")
+  check(byTrigger(exDel), 'report_template_owner_exemptions：删豁免被拒（1811）', why(exDel))
+  const exRep = attempt(db, "INSERT OR REPLACE INTO report_template_owner_exemptions (dimension_id, version, criteria_sha256, owner_principal, at, ruling) VALUES ('dim-1', 9, ?, 'person:owner', 14, '覆盖')", [SHA_A])
+  check(byTrigger(exRep), 'report_template_owner_exemptions：同键覆盖式插入被拒（1811）', why(exRep))
+
+  // report_governance_proposals：**会 UPDATE**（pending→confirming→confirmed 与四个终止态），所以锁的是
+  // 「冻结值不可改 + 状态只能按图走」，不是无条件 no_update —— 这一条是本片最容易被写错的地方。
+  const ses = attempt(db, "INSERT INTO mcp_sessions (id, name, token_sha256, created_at) VALUES (1, 'synthetic-session', ?, datetime('now'))", ['c'.repeat(64)])
+  check(ses === null, '（准备）mcp_sessions 一行（提案有外键）', why(ses))
+  const prin = attempt(db, "INSERT INTO principals (id, id_key, kind, display_name) VALUES ('user:synthetic-actor', 'synthetic:user:synthetic-actor', 'person', '合成主体')")
+  check(prin === null, '（准备）principals 一行（提案的 principal_id 有外键）', why(prin))
+  const prop = attempt(db, 'INSERT INTO report_governance_proposals (session_id, principal_id, op, target_key, idempotency_key, request_sha256, snapshot_sha256, frozen, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    [1, 'user:synthetic-actor', 'dimension-create', 'dim-x', 'idem-1', SHA_A, SHA_B, '{}', 20, 200])
+  check(prop === null, 'report_governance_proposals：新提案照常插入', why(prop))
+  const propId = db.prepare('SELECT MAX(id) AS id FROM report_governance_proposals').get().id
+  const propFrozen = attempt(db, 'UPDATE report_governance_proposals SET frozen = ? WHERE id = ?', ['{"x":1}', propId])
+  check(byTrigger(propFrozen), 'report_governance_proposals：改冻结值被拒（1811）', why(propFrozen))
+  const propJump = attempt(db, "UPDATE report_governance_proposals SET status = 'confirmed' WHERE id = ?", [propId])
+  check(byTrigger(propJump), 'report_governance_proposals：跳步确认（pending→confirmed）被拒（1811）', why(propJump))
+  // 表上还有 CHECK：状态进 confirming/confirmed 时必须同时有 operation_id（status NOT IN ('confirming','confirmed') OR operation_id IS NOT NULL），
+  // 所以「合法前进」这一侧要把那几列一起写进去，否则被的是 CHECK（275）而不是触发器 —— 那就不算证明放行了。
+  const propOk = attempt(db, "UPDATE report_governance_proposals SET status = 'confirming', operation_id = 'op-1', confirmed_by = 'user:synthetic-actor', confirming_at = 21 WHERE id = ?", [propId])
+  check(propOk === null, 'report_governance_proposals：合法前进（pending→confirming，连同必填列）照常放行', why(propOk))
+  const propRep = attempt(db, 'INSERT OR REPLACE INTO report_governance_proposals (id, session_id, principal_id, op, target_key, idempotency_key, request_sha256, snapshot_sha256, frozen, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+    [propId, 1, 'user:synthetic-actor', 'dimension-create', 'dim-x', 'idem-1', SHA_A, SHA_B, '{}', 20, 200])
+  check(byTrigger(propRep), 'report_governance_proposals：同键覆盖式插入被拒（1811）', why(propRep))
+
+  // report_review_events 在**台库**（每台一个 sqlite 文件）里，主库没有这张表 —— 直接按建库那套 DDL
+  // 建到临时文件上验，免得为了一个断言去起服务。
+  const benchDb = new DatabaseSync(join(OUT, 'bench-guard.sqlite'))
+  for (const sql of benchReportReviewSchema('sqlite')) benchDb.exec(sql)
+  const evOk = attempt(benchDb, 'INSERT INTO report_review_events (bench, dimension_id, subject, from_column, to_column, report_id, actor, at, cause) VALUES (?,?,?,?,?,?,?,?,?)',
+    ['b1', 'dim-1', 's1', 'c1', 'c2', 1, 'synthetic:actor', 30, 'move'])
+  check(evOk === null, 'report_review_events（台库）：新审阅事件照常插入', why(evOk))
+  const evUpd = attempt(benchDb, 'UPDATE report_review_events SET actor = ? WHERE bench = ?', ['x', 'b1'])
+  check(byTrigger(evUpd), 'report_review_events（台库）：改事件被拒（1811）', why(evUpd))
+  const evDel = attempt(benchDb, "DELETE FROM report_review_events WHERE bench = 'b1'")
+  check(byTrigger(evDel), 'report_review_events（台库）：删事件被拒（1811）', why(evDel))
+  const evRep = attempt(benchDb, 'INSERT OR REPLACE INTO report_review_events (id, bench, dimension_id, subject, from_column, to_column, report_id, actor, at, cause) VALUES ((SELECT MAX(id) FROM report_review_events), ?,?,?,?,?,?,?,?,?)',
+    ['b1', 'dim-1', 's1', 'c1', 'c2', 1, 'x', 31, 'move'])
+  check(byTrigger(evRep), 'report_review_events（台库）：同键覆盖式插入被拒（1811）', why(evRep))
+  benchDb.close()
+
   console.log('四、守护是触发器给的，不是「表上碰巧没有路径」')
   const names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'report_%'").all().map((r) => r.name)
   const need = ['report_templates_no_update', 'report_templates_no_delete', 'report_templates_no_replace',
     'report_template_reviews_no_update', 'report_template_reviews_no_delete', 'report_template_reviews_no_replace',
     'report_dimension_events_no_update', 'report_dimension_events_no_delete', 'report_dimension_events_no_replace',
-    'report_dimensions_no_delete', 'report_dimensions_no_replace', 'report_dimensions_fixed']
+    'report_dimensions_no_delete', 'report_dimensions_no_replace', 'report_dimensions_fixed',
+    'report_governance_audit_no_update', 'report_governance_audit_no_replace',
+    'report_template_owner_exemptions_no_update', 'report_template_owner_exemptions_no_delete', 'report_template_owner_exemptions_no_replace',
+    'report_governance_no_replace', 'report_governance_transition']
   const missing = need.filter((n) => !names.includes(n))
-  check(missing.length === 0, '十二个守护触发器都在库里（九条无条件 + 三张表各一组；report_dimensions 的 UPDATE 侧是条件触发器 fixed）', { missing, total: names.length })
+  check(missing.length === 0, '十九个守护触发器都在主库里（首片 12 个 + 本片 7 个；report_dimensions 的 UPDATE 侧是条件触发器 fixed；台库那 3 个不在主库，由上面的行为断言覆盖）', { missing, total: names.length })
 } finally {
   rmSync(OUT, { recursive: true, force: true })
 }
