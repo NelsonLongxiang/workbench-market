@@ -186,7 +186,7 @@ ok('F1 未知或无权时不渲染任何之前的历史', ['unknown', 'login', '
   ok('#1088 错误码：外层 error 与 reason 里 denied 后的内层码合写；只有一个就写一个；坏格式和原文不进来',
     lifecycleFailureCode({ error: 'lc_unavailable', reason: 'lc stages denied：NOT_REGISTERED 树里没有 reg-api-codes-v3 /srv/x' }) === 'lc_unavailable（NOT_REGISTERED）'
       && lifecycleFailureCode({ error: 'NOT_REGISTERED' }) === 'NOT_REGISTERED'
-      && lifecycleFailureCode({ error: { code: 'lc_timeout' } }) === 'lc_timeout'
+      && lifecycleFailureCode({ error: { code: 'lc_timeout' } }) === '（未登记的错误码）'
       && lifecycleFailureCode({ code: 'lc_unavailable', reason: 'denied: NOT_REGISTERED' }) === 'lc_unavailable（NOT_REGISTERED）'
       && lifecycleFailureCode({ error: 'NOT_REGISTERED', reason: 'lc stages denied：NOT_REGISTERED' }) === 'NOT_REGISTERED'
       && lifecycleFailureCode({ reason: 'lc stages denied：NOT_REGISTERED' }) === 'NOT_REGISTERED'
@@ -205,6 +205,19 @@ ok('F1 未知或无权时不渲染任何之前的历史', ['unknown', 'login', '
       && lifecycleFailureCode({ reason: 'denied: SECRET_TOKEN_ABC' }) === undefined
       && lifecycleFailureCode({ error: 'x'.repeat(41) }) === undefined
       && lifecycleFailureCode('lc_unavailable') === undefined && lifecycleFailureCode(null) === undefined);
+  // #1337 复审 7478461858 非阻断：外层码也只照出允许表里的已知码
+  const { LIFECYCLE_OUTER_CODES, UNLISTED_CODE_TEXT } = lifecycleView;
+  ok('#1088 错误码（外层允许表）：表里只有 lc_unavailable 与 NOT_REGISTERED；表外格式像码的写「（未登记的错误码）」，不照出原值',
+    JSON.stringify([...LIFECYCLE_OUTER_CODES].sort()) === JSON.stringify(['NOT_REGISTERED', 'lc_unavailable']) && UNLISTED_CODE_TEXT === '（未登记的错误码）'
+      && lifecycleFailureCode({ error: 'deadbeefcafe0123456789abcdef0123' }) === '（未登记的错误码）'
+      && lifecycleFailureCode({ code: 'sk_live_abcdef123456' }) === '（未登记的错误码）'
+      && lifecycleFailureCode({ error: { code: 'session_token_x9y8z7' } }) === '（未登记的错误码）'
+      && lifecycleFailureCode({ error: 'SECRETTOKENVALUE' }) === '（未登记的错误码）'
+      && lifecycleFailureCode({ error: 'NOT_REGISTERED' }) === 'NOT_REGISTERED' && lifecycleFailureCode({ code: 'lc_unavailable' }) === 'lc_unavailable');
+  ok('#1088 错误码（外层允许表）：外层表外、内层是已知拒绝码时只写内层码；格式都不像码时仍不出',
+    lifecycleFailureCode({ error: 'lc_internal_detail', reason: 'denied: NOT_REGISTERED' }) === 'NOT_REGISTERED'
+      && lifecycleFailureCode({ error: 'deadbeefcafe0123456789abcdef0123', reason: 'denied: SECRET_TOKEN_ABC' }) === '（未登记的错误码）'
+      && lifecycleFailureCode({ error: '0123456789abcdef' }) === undefined && lifecycleFailureCode({ error: 'has space' }) === undefined);
   const lines503 = await readHomepageLines(async () => ({ status: 503, body: { error: 'lc_unavailable', reason: 'lc stages denied：NOT_REGISTERED PRIVATE-CANARY' }, requestId: 'trace-1088' }));
   ok('#1088 错误码：503 读线路时失败结果带上码，原文不进结果', lines503.kind === 'unavailable' && lines503.code === 'lc_unavailable（NOT_REGISTERED）' && !JSON.stringify(lines503).includes('PRIVATE-CANARY'), JSON.stringify(lines503));
   const viewAs = (result, admin) => walk(exp.LifecycleStatus({ result, loading: false, admin, retry: () => {}, label: '在走的线' }));
