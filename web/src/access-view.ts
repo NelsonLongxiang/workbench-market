@@ -180,6 +180,20 @@ export interface AccessGroup {
 export function grantCurrentlyActive(g: Grant, now: number): boolean {
   return g.status === 'active' && (g.expires_at === null || Number.isFinite(g.expires_at) && g.expires_at > now);
 }
+/** 迁移补的授予（首次见到的人默认成员）：新记录带 source，旧记录只能从操作人 system:migration 认 */
+export function isMigrationGrant(g: Pick<Grant, 'source' | 'created_by'>): boolean {
+  return g.source === 'migration' || g.created_by === 'system:migration';
+}
+/** 待收口：还开着、但已不作数的旧授予，只作展示，不自动收回、不改判权。
+ *  两种：迁移补的、已被「属主 · 全部」覆盖（migration）；旧部门负责人、已由同人同范围领域负责人接替（superseded）。 */
+export function closurePendingOf(group: Pick<AccessGroup, 'grants' | 'covered' | 'superseded'>): Map<number, 'migration' | 'superseded'> {
+  const out = new Map<number, 'migration' | 'superseded'>();
+  for (const g of group.grants) {
+    if (group.superseded.has(g.id)) out.set(g.id, 'superseded');
+    else if (group.covered.has(g.id) && isMigrationGrant(g)) out.set(g.id, 'migration');
+  }
+  return out;
+}
 export function supersededCloseReason(areaGrantId: number): string {
   return `已由领域负责人（#${areaGrantId}）接替，收口旧部门负责人授予`;
 }
