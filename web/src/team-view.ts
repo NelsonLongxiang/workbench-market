@@ -251,6 +251,104 @@ export function assignOps(t: Pick<Team, 'can_assign' | 'status'>, m: Pick<Member
   return { assign: can && !m.assigned_to, reassign: can && !!m.assigned_to, unassign: can && !!m.assigned_to };
 }
 
+export type MyAssistantSeat = { team: string; seat: string; seat_id: string; name: string };
+export type AssistantOps = {
+  show: boolean;
+  action: 'mark' | 'unmark' | null;
+  disabled: boolean;
+  disabledReason: string | null;
+};
+
+const txt = (v: unknown): string => (typeof v === 'string' ? v : '');
+
+/** #1107 页面读本人的助理标记：严格只认 GET /api/teams/mine 中属于当前登录人的 assistant=true，且与当前分配人一致，不扩大他人可见范围 */
+export function isMyAssistant(
+  mine: unknown,
+  t: Pick<Team, 'host' | 'team'>,
+  m: Pick<Member, 'seat' | 'seat_id' | 'assigned_to'>,
+): boolean {
+  const r = obj(mine);
+  const me = txt(r?.principal);
+  if (!me || !t.host || !t.team || !m.seat || m.assigned_to?.principal !== me) return false;
+  return arr<unknown>(r?.members).some((v) => {
+    const row = obj(v);
+    if (!row || row.assistant !== true) return false;
+    return txt(row.host) === t.host
+      && txt(row.team) === t.team
+      && txt(row.seat) === m.seat
+      && txt(row.seat_id) === m.seat_id;
+  });
+}
+
+/** 查询当前登录人在指定节点上已标记为助理的席位（每人每节点最多一个） */
+export function myAssistantOnHost(mine: unknown, host: string): MyAssistantSeat | null {
+  const r = obj(mine);
+  const me = txt(r?.principal);
+  if (!me || !host) return null;
+  for (const v of arr<unknown>(r?.members)) {
+    const row = obj(v);
+    if (!row || row.assistant !== true || txt(row.host) !== host) continue;
+    const seat = txt(row.seat);
+    if (!seat) continue;
+    const rawName = txt(row.name).replace(/\s*[（(][0-9a-f]{6,}[)）]\s*$/i, '').trim();
+    return { team: txt(row.team), seat, seat_id: txt(row.seat_id), name: rawName || seat };
+  }
+  return null;
+}
+
+/** 团队页助理标记按钮判定：仅对本人名下已分配席位且当前团队可分配（can_assign）时展示；不猜测或暴露他人的助理标记 */
+export function assistantOps(
+  t: Pick<Team, 'host' | 'team' | 'status' | 'can_assign'>,
+  m: Pick<Member, 'seat' | 'seat_id' | 'router' | 'assigned_to'>,
+  mine: unknown,
+  chief = false,
+  featureDisabled = false,
+): AssistantOps {
+  const hidden: AssistantOps = { show: false, action: null, disabled: false, disabledReason: null };
+  if (featureDisabled || chief || m.router || t.can_assign !== true || t.status === 'unclaimed' || t.status === 'node-changed' || !m.assigned_to) {
+    return hidden;
+  }
+  const me = txt(obj(mine)?.principal);
+  if (!me || m.assigned_to.principal !== me) return hidden;
+  if (isMyAssistant(mine, t, m)) return { show: true, action: 'unmark', disabled: false, disabledReason: null };
+  const other = myAssistantOnHost(mine, t.host);
+  if (other) {
+    return {
+      show: true,
+      action: 'mark',
+      disabled: true,
+      disabledReason: `你在这个节点上已有助理席位（${other.name}），每人每节点最多一个；先取消原标记再设`,
+    };
+  }
+  return { show: true, action: 'mark', disabled: false, disabledReason: null };
+}
+
+/** 服务端开关 WM_ASSISTANT_SEAT_MARK=off 时回 404 assistant_mark_disabled */
+export function isAssistantMarkDisabled(r: SourceResult): boolean {
+  const b = obj(r.body);
+  return r.status === 404 && (b?.error === 'assistant_mark_disabled' || b?.code === 'assistant_mark_disabled');
+}
+
+/** 标记/取消助理成功提示 */
+export function assistantDoneText(assistant: boolean, memberName: string, r: SourceResult): { kind: 'success' | 'info'; text: string } {
+  if (obj(r.body)?.changed === false) {
+    return { kind: 'info', text: assistant ? `「${memberName}」已经是你的助理` : `「${memberName}」本来就没有标为助理` };
+  }
+  return { kind: 'success', text: assistant ? `已将「${memberName}」标为我的助理` : `已取消「${memberName}」的助理标记` };
+}
+
+/** 标记/取消助理失败提示：404 开关关闭与 409 同节点已有助理给明确中文说明，其余沿用 actionProblem */
+export function assistantProblem(r: SourceResult): string | null {
+  if (r.status >= 200 && r.status < 300) return null;
+  if (isAssistantMarkDisabled(r)) return '助理席位标记未启用，入口已隐藏。';
+  const b = obj(r.body);
+  if (r.status === 409 && (b?.code === 'assistant_already_marked' || b?.error === 'assistant_already_marked')) {
+    const msg = txt(b?.message).trim();
+    return msg || '你在这个节点上已有助理席位，每人每节点最多一个；先取消原标记再设。';
+  }
+  return actionProblem(r);
+}
+
 /** 分给谁的选项：服务端给的 assignable（去重），改派时去掉现在归的那个人；按名字排 */
 export function assigneeOptions(t: Pick<Team, 'assignable'>, m: Pick<Member, 'assigned_to'>): { value: string; label: string }[] {
   const seen = new Set<string>();

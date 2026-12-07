@@ -2,7 +2,7 @@
 /** 「团队」页的纯函数单测（web/src/team-view.ts）：应答整形、管理员视图、团队状态、负责人、成员归谁用、计数、空的说法、读不到和被拒的说法、建部门的校验。数据都是合成的。 */
 // 在非 UTC 的时区里跑（东八区）：不带时区的时间写法要按 UTC 解析，在这里才看得出来
 process.env.TZ = 'Asia/Shanghai';
-import { actionProblem, approvedNotice, areasOf, claimedAreaGroups, needsMigration, DEPT_LEAD_DRAFTED, assignedText, memberlessText, departmentsOf, claimedTeams, emptyText, isAdminView, leadsOf, newDeptProblem, personName, memberLabel, nodeLabel, rosterAt, rosterStaleText, deptLeadText, leadPendingGrantText, reassignHintText, sourceProblem, teamCounts, teamStatusLabel, teamTitle, teamsOf, pendingText, proposedText , proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, claimButtonText, LEAD_SKIPPED_TEXT, teamKey, outcomeLabel, outcomeReasonText, assignOps, assigneeOptions, assignDoneText, unassignConfirmText, ASSIGN_BY_TEXT } from '../web/src/team-view.ts';
+import { actionProblem, approvedNotice, areasOf, assistantDoneText, assistantOps, assistantProblem, claimedAreaGroups, isAssistantMarkDisabled, isMyAssistant, myAssistantOnHost, needsMigration, DEPT_LEAD_DRAFTED, assignedText, memberlessText, departmentsOf, claimedTeams, emptyText, isAdminView, leadsOf, newDeptProblem, personName, memberLabel, nodeLabel, rosterAt, rosterStaleText, deptLeadText, leadPendingGrantText, reassignHintText, sourceProblem, teamCounts, teamStatusLabel, teamTitle, teamsOf, pendingText, proposedText , proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, claimButtonText, LEAD_SKIPPED_TEXT, teamKey, outcomeLabel, outcomeReasonText, assignOps, assigneeOptions, assignDoneText, unassignConfirmText, ASSIGN_BY_TEXT } from '../web/src/team-view.ts';
 
 import { canOpenSeatSession } from '../web/src/seat-session.ts';
 
@@ -193,6 +193,79 @@ ok('分配被拒：服务端的说法原样给（409 已分给别人、422 不�
   ok('#1101 提议标题：整包认领列出主/协作领域与多位负责人，协作领域添加单列标题',
     proposalTitle(bundled[0], kn) === '把「合成运营」挂到「运营（主）、财务（协作）」并指定负责人 甲、乙'
     && proposalTitle(bundled[1], kn) === '把「合成运营」协作挂到「财务」');
+}
+{
+  const hostA = 'a1b2c3d4';
+  const hostB = 'b2c3d4e5';
+  const tA = team({ host: hostA, team: 'ops/canvas/合成运营', status: 'active', can_assign: true });
+  const tB = team({ host: hostB, team: 'ops/canvas/合成二组', status: 'active', can_assign: true });
+  const m1 = member('ops/00000001', { seat_id: 's-1', name: '小算', assigned_to: { principal: 'user:wang', display_name: '王' } });
+  const m2 = member('ops/00000002', { seat_id: 's-2', name: '小核', assigned_to: { principal: 'user:wang', display_name: '王' } });
+  const mOther = member('ops/00000003', { seat_id: 's-3', name: '小张', assigned_to: { principal: 'user:zhang', display_name: '张' } });
+  const mUnassigned = member('ops/00000004', { seat_id: 's-4', name: '公用' });
+  const mRouter = member('ops/00000005', { seat_id: 's-5', name: '总工', router: true, assigned_to: { principal: 'user:wang', display_name: '王' } });
+  const mineNone = {
+    principal: 'user:wang',
+    teams: [],
+    members: [
+      { host: hostA, team: tA.team, seat: m1.seat, seat_id: m1.seat_id, name: '小算 (00000001)' },
+      { host: hostA, team: tA.team, seat: m2.seat, seat_id: m2.seat_id, name: '小核' },
+    ],
+  };
+  const mineMarked = {
+    principal: 'user:wang',
+    teams: [],
+    members: [
+      { host: hostA, team: tA.team, seat: m1.seat, seat_id: m1.seat_id, name: '小算 (00000001)', assistant: true },
+      { host: hostA, team: tA.team, seat: m2.seat, seat_id: m2.seat_id, name: '小核' },
+    ],
+  };
+
+  ok('#1107 isMyAssistant：仅对本人已分配且 mine 中 assistant=true 的精确席位为真；改派给别人或 seat_id 不符为假',
+    isMyAssistant(mineMarked, tA, m1) === true
+      && isMyAssistant(mineMarked, tA, m2) === false
+      && isMyAssistant(mineMarked, tA, { ...m1, seat_id: 'other-id' }) === false
+      && isMyAssistant(mineMarked, tA, { ...m1, assigned_to: { principal: 'user:zhang', display_name: '张' } }) === false
+      && isMyAssistant(mineNone, tA, m1) === false);
+
+  ok('#1107 myAssistantOnHost：按节点返回已标助理并去掉句柄后缀；其它节点返回 null',
+    myAssistantOnHost(mineMarked, hostA)?.name === '小算'
+      && myAssistantOnHost(mineMarked, hostA)?.seat_id === 's-1'
+      && myAssistantOnHost(mineMarked, hostB) === null
+      && myAssistantOnHost(mineNone, hostA) === null);
+
+  ok('#1107 assistantOps：本人无助理时可点设为我的助理；已标出取消助理；同节点第二席位置灰并写明原助理',
+    J(assistantOps(tA, m1, mineNone)) === J({ show: true, action: 'mark', disabled: false, disabledReason: null })
+      && J(assistantOps(tA, m1, mineMarked)) === J({ show: true, action: 'unmark', disabled: false, disabledReason: null })
+      && assistantOps(tA, m2, mineMarked).show === true
+      && assistantOps(tA, m2, mineMarked).action === 'mark'
+      && assistantOps(tA, m2, mineMarked).disabled === true
+      && String(assistantOps(tA, m2, mineMarked).disabledReason).includes('小算')
+      && assistantOps(tB, m2, mineMarked).disabled === false);
+
+  ok('#1107 assistantOps 守卫：他人席位、未分配、总工、无 can_assign、待认领/换节点、功能关闭一律隐藏',
+    !assistantOps(tA, mOther, mineMarked).show
+      && !assistantOps(tA, mUnassigned, mineMarked).show
+      && !assistantOps(tA, mRouter, mineMarked).show
+      && !assistantOps(tA, m1, mineMarked, true).show
+      && !assistantOps({ ...tA, can_assign: false }, m1, mineMarked).show
+      && !assistantOps({ ...tA, status: 'unclaimed' }, m1, mineMarked).show
+      && !assistantOps({ ...tA, status: 'node-changed' }, m1, mineMarked).show
+      && !assistantOps(tA, m1, mineMarked, false, true).show);
+
+  ok('#1107 isAssistantMarkDisabled 与 assistantProblem：404 开关关闭与 409 同节点已有助理给中文说明',
+    isAssistantMarkDisabled({ status: 404, body: { error: 'assistant_mark_disabled' } }) === true
+      && isAssistantMarkDisabled({ status: 404, body: { error: 'not_found' } }) === false
+      && String(assistantProblem({ status: 404, body: { error: 'assistant_mark_disabled' } })).includes('未启用')
+      && String(assistantProblem({ status: 409, body: { code: 'assistant_already_marked', message: '这位员工在这个节点上已有标记为助理的席位' } })).includes('已有标记为助理')
+      && String(assistantProblem({ status: 409, body: { code: 'assistant_already_marked' } })).includes('每人每节点最多一个')
+      && assistantProblem({ status: 200, body: { ok: true } }) === null);
+
+  ok('#1107 assistantDoneText：生效为 success，幂等未变化为 info',
+    assistantDoneText(true, '小算', { status: 200, body: { ok: true, changed: true } }).kind === 'success'
+      && assistantDoneText(false, '小算', { status: 200, body: { ok: true, changed: true } }).text.includes('取消')
+      && assistantDoneText(true, '小算', { status: 200, body: { ok: true, changed: false } }).kind === 'info'
+      && assistantDoneText(false, '小算', { status: 200, body: { ok: true, changed: false } }).kind === 'info');
 }
 
 console.log(`\nteam-ui-unit: ${pass} 过 / ${fail} 败`);
