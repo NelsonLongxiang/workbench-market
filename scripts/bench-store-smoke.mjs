@@ -838,6 +838,7 @@ try {
       start.revision === 1 && (await life.query({ dataset: 'alpha' })).rows[0]?.n === 1 && oldDenied && oldPublishDenied);
     const context = (expected, operationId, action = 'retire') => ({ expected, operationId, action, reason: '合成退役操作', ...ctx() });
     const doTransition = (input, fence = captureBenchStorageFence()) => life.datasetLifecycle(input, fence);
+    const keptSnapshot = await life.snapshot('alpha', ctx());
     await life.append('alpha', [{ n: 2 }], ctx());
     const changed = await life.datasetFence('alpha');
     const staleData = await refused(() => doTransition(context(start, 'stale-data-1')));
@@ -846,6 +847,7 @@ try {
     db.prepare("UPDATE bench_views SET title = '新名称' WHERE slug = 'lifecycle'").run();
     const staleMain = await refused(() => doTransition(context(changed, 'stale-main-1'), oldMain));
     ok('F3 主库变更在写事务内复核，旧权限快照拒绝', staleMain?.code === 'conflict' && /主库授权已改变/.test(staleMain.message), staleMain);
+    const totalsBefore = await life.datasetStorageTotals();
     const first = context(changed, 'retire-alpha-1');
     const other = new Worker(new URL('../server/src/services/bench-store-worker.ts', import.meta.url), { workerData: { root: lifecycleRoot, kit, primaryPath: authorityFile } });
     let raceRetire;
@@ -865,6 +867,26 @@ try {
     ok('F4 同号并发只提交一次，异上下文冲突，退役不删行也不放出原名称', JSON.stringify(raceRetire[0]) === JSON.stringify(raceRetire[1]) &&
       legacy.prepare('SELECT COUNT(*) AS n FROM bs_dataset_operations').get().n === 1 && reuse?.code === 'conflict' && parked === 2 && !listed &&
       badDefine?.code === 'conflict' && badRead !== null, { reuse, badDefine, badRead });
+    // #1015 验收：退役后所有写入口都拒，快照也不能当旁路把它写回来
+    const retiredWrites = {
+      append: () => life.append('alpha', [{ n: 3 }], ctx()),
+      replace: () => life.replace('alpha', [{ n: 3 }], ctx()),
+      upsert: () => life.upsert('alpha', [{ n: 3 }], ctx()),
+      deleteRows: () => life.deleteRows('alpha', [{ n: 1 }], ctx()),
+      snapshot: () => life.snapshot('alpha', ctx()),
+      snapshots: () => life.snapshots('alpha'),
+      restore: () => life.restore(keptSnapshot.id, ctx()),
+    };
+    const notRefused = [];
+    for (const [entry, call] of Object.entries(retiredWrites)) {
+      const refusal = await refused(call);
+      if (refusal?.code !== 'conflict' || !/已退役/.test(refusal.message)) notRefused.push([entry, refusal]);
+    }
+    ok('F4b 退役后追加、替换、按主键改、删行、留快照、列快照、退回快照都回「已退役」，原行不动', notRefused.length === 0 &&
+      legacy.prepare('SELECT COUNT(*) AS n FROM retired_ds_alpha').get().n === 2, notRefused);
+    const totalsRetired = await life.datasetStorageTotals();
+    ok('F4c 退役不释放容量：数据集数、行数、占用和退役前一样', JSON.stringify(totalsRetired) === JSON.stringify(totalsBefore) &&
+      totalsBefore.rows === 2, { totalsBefore, totalsRetired });
     const secondary = await life.defineDataset({ name: 'beta', columns: [{ name: 'n', type: 'integer' }] }, ctx());
     await life.append('beta', [{ n: 5 }], ctx());
     const betaView = dataset => ({ title: '视图', views: [{ key: 'source', title: '源', blocks: [{ type: 'table', query: { dataset }, column_labels: { n: '数字' } }] }] });
@@ -913,6 +935,8 @@ try {
     ok('F5 恢复保留同一数据集身份，旧回执不冒充当前状态，旧上下文不能 ABA 重放', revived.id === start.id && revived.state === 'active' &&
       oldReceipt.state === 'retired' && liveOpReceipt?.state === 'retired' && liveOpReceipt?.current_generation === true && fresh.state === 'active' && fresh.revision > retired.revision && badAba?.code === 'conflict' &&
       (await life.query({ dataset: 'alpha' })).rows.length === 2, { fresh, badAba, liveOpReceipt });
+    const historyBack = await life.snapshots('alpha');
+    ok('F5b 恢复后退役前的快照历史还在', historyBack.some(x => x.id === keptSnapshot.id && x.row_count === 1), historyBack);
     const staged = join(DATA, 'lifecycle-staged.sqlite'), stagedAgain = join(DATA, 'lifecycle-staged-again.sqlite');
     const target = { slug: 'lifecycle', identity: db.prepare("SELECT identity FROM bench_storage_identities WHERE slug = 'lifecycle'").get().identity };
     const wrongIdentity = await refused(() => stageBenchRecovery(backup, staged, { ...target, identity: '0'.repeat(32) }, kit));
