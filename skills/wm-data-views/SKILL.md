@@ -58,7 +58,7 @@ access_request { "tools": ["dataset_list@bench:12", "dataset_query@bench:12"], "
 
 **① 建数据集**（`dataset_define`，要给 `bench` 和 `definition`——下面这一块就是 `definition`）：起名、写这张表的说明、列出列和类型、定主键。
 
-每个数据集都带 `description`，一段话写四项：**用途**、**来源**、**口径**、**维护方**（最多 1000 字；写法见 [数据集参考](references/datasets.md) 的「数据集怎么设计」）。第 0 步的台说明讲整个台，这里讲这一张表，两处都要写。
+每个数据集都带 `description`，一段话写四项：**用途**、**来源**、**口径**、**维护方**（最多 1000 字；写法见 [数据集参考](references/datasets.md) 的「数据集怎么设计」）。第 0 步的台说明讲整个台，这里讲这一张表，两处都要写。数据集里放历史记录、证据资料、要区分原件／派生件／同源副本时，在列上声明 `lineage`（写法和拒收规则见数据集参考的「原件、派生与同源副本」）。
 
 ```json dataset
 { "name": "orders", "title": "订单", "key": ["id"],

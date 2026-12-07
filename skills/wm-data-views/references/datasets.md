@@ -85,6 +85,87 @@
 - 数据集层面同样在它的 `description`（数据集说明字段，见「数据集怎么设计」）里写「来源：从台 X 复制，复制于 …」，不要把来源信息只留在这次会话的对话里。
 
 为什么：复制过去的表和源台长得一样，但没有来源就没有边界——读者会以为它就是源台的口径，改一次源台就两边对不上。
+## 原件、派生与同源副本（谱系列，#1248）
+
+适用：数据集里放的是历史记录、证据资料，同一份东西会有**原件**、从它整理出来的**派生件**、内容相同的**同源副本**，读的人要能从任何一份追到同一个原件。没有这种需要的数据集什么都不用写，行为完全不变。
+
+在列定义里给 `lineage`，一共三个角色，**每个角色一个数据集里最多一列**：
+
+| `lineage` | 这一列放什么 | 必填 |
+|---|---|---|
+| `kind` | 这一行是什么：`original`（原件）、`derived`（派生）、`copy`（同源副本）三选一 | 声明了谱系就要有 |
+| `origin` | 指向原件那一行的主键值（本数据集内）。原件自己可以空着 | 声明了谱系就要有 |
+| `sha256` | 内容摘要，64 位十六进制 | 可选；声明它要同时声明 `kind`，给了就只对副本做比对 |
+
+**定义数据集时就核，不合格直接 `invalid`**：声明了谱系的数据集只能用**单列主键**（`origin` 指向的就是这一列，复合主键会被拒）；声明了 `kind` 就必须同时声明 `origin`；声明了 `sha256` 就必须同时声明 `kind`。只声明 `origin` 不会被拒，但没有 `kind` 就不会校验任何东西。`kind` 和 `origin` 都声明后，写入时才开始核行。
+
+写入时服务端在事务里核对，不合格**整批拒收（`conflict`，409）**，`details` 逐条写第几行、哪一列、缺什么，最多 50 条：
+
+- `kind` 必须是上面三个值之一；`derived` 和 `copy` 必须给 `origin`。
+- `origin` 必须是本数据集里**已存在**的一行，不能指向自己，而且**只能指向原件**（派生件之间不接力）。
+- 声明了 `sha256` 列时：副本必须写摘要，且与它那份原件的摘要一致；原件没写摘要就没法比，也拒。摘要有值就必须是 64 位十六进制。
+- **按写完之后整张表的状态核**，所以删行也受约束：删掉一份**还有派生或副本指向它**的原件，会 409、整笔回滚；只删派生件或副本没事。级联删除（删原件时连带删它们）不做，要删先删它们。
+
+**这套校验保证什么、不保证什么**：保证每个派生件、副本都指得到同一个存在的原件，同源的两份能归到同一个 `origin`；副本的摘要保证与原件那一行写的**字面相同**，不保证它等于文件真实内容的摘要（服务端手上没有文件字节），摘要比对区分大小写，约定写小写。**原件入口**目前只有一种：把原件的 http(s) 完整网址放在一列里，视图里用 `links` 打开（见下面的例子）；原件放在市场文件库里、用文件库的引用来指这条路没有开（要开须另做权限评审）。
+
+例子：证据索引。
+
+```json dataset
+{ "name": "evidence_index", "title": "证据索引",
+  "description": "用途：按品类、站点、日期查历史证据，区分原件、派生与同源副本。来源：每月从归档系统整理导入。口径：一行一份资料；副本的摘要与原件相同。维护方：资料室。",
+  "columns": [
+    { "name": "id", "type": "text", "label": "编号" },
+    { "name": "category", "type": "text", "label": "品类" },
+    { "name": "site", "type": "text", "label": "站点" },
+    { "name": "day", "type": "date", "label": "日期" },
+    { "name": "status", "type": "text", "label": "状态" },
+    { "name": "kind", "type": "text", "label": "类型", "lineage": "kind", "values": { "original": "原件", "derived": "派生", "copy": "同源副本" } },
+    { "name": "origin", "type": "text", "label": "原件编号", "lineage": "origin" },
+    { "name": "sha256", "type": "text", "label": "内容摘要", "lineage": "sha256" },
+    { "name": "source_url", "type": "text", "label": "原件地址" }
+  ],
+  "key": ["id"] }
+```
+
+```json rows:evidence_index
+[  {"id":"E1","category":"合同","site":"东区","day":"2026-01-05","status":"有效","kind":"original","sha256":"3f9a1c7e5b2d4a6081c3e5f79b1d3a5c7e9f1b3d5a7c9e1f3b5d7a9c1e3f5b7d","source_url":"https://example.com/archive/e1.pdf"},
+  {"id":"E2","category":"合同","site":"东区","day":"2026-01-12","status":"有效","kind":"derived","origin":"E1","sha256":"a1b2c3d4e5f60718293a4b5c6d7e8f9012a3b4c5d6e7f8091a2b3c4d5e6f7081","source_url":"https://example.com/archive/e2.pdf"},
+  {"id":"E3","category":"合同","site":"南区","day":"2026-01-20","status":"有效","kind":"copy","origin":"E1","sha256":"3f9a1c7e5b2d4a6081c3e5f79b1d3a5c7e9f1b3d5a7c9e1f3b5d7a9c1e3f5b7d","source_url":"https://example.com/archive/e3.pdf"}
+]
+```
+
+上面三行：E1 是原件，E2 是从它整理出来的派生件，E3 是和它同内容的副本（摘要相同）。把 E3 的摘要改成别的值再写，会被 409 拒收，点名「副本的摘要与原件 E1 不一致」。
+
+按品类、站点、日期、状态找，并从任何一份派生件或副本跳到同一个原件的页面（`links` 的第一项是原件网址，第二项是本台另一个页签，带着这一行的原件编号去看指向它的派生件与副本；原件那一行自己的编号就是它们的 `origin`）。**原件自己没有「看同源件」链接**：原件的 `origin` 是空的，链接的参数有一项为空就不显示；在原件上要看同源的，到「同源件」页签把它的编号输进搜索框。同源件页签列出的是指向它的派生件与副本，不含原件自己：
+
+```json view-doc
+{ "title": "证据索引台",
+  "views": [
+    { "key": "index", "title": "历史证据", "blocks": [
+      { "type": "filter-bar", "fields": [
+        { "name": "category", "kind": "select", "label": "品类", "options": { "dataset": "evidence_index", "col": "category" } },
+        { "name": "site", "kind": "select", "label": "站点", "options": { "dataset": "evidence_index", "col": "site" } },
+        { "name": "day", "kind": "date", "label": "日期" },
+        { "name": "status", "kind": "select", "label": "状态", "options": ["有效", "作废"] } ] },
+      { "type": "records", "title": "历史证据",
+        "query": { "dataset": "evidence_index",
+                   "filter": [ { "col": "category", "op": "=", "value": "$category" }, { "col": "site", "op": "=", "value": "$site" },
+                               { "col": "day", "op": "=", "value": "$day" }, { "col": "status", "op": "=", "value": "$status" } ],
+                   "sort": [ { "col": "day", "dir": "desc" } ] },
+        "title_col": "id", "badges": ["kind", "status"], "fields": ["category", "site"], "details": ["origin"], "date_col": "day",
+        "links": [ { "col": "source_url", "label": "打开原件" }, { "view": "same-origin", "params": { "origin": "origin" }, "label": "看同源件" } ],
+        "value_labels": { "kind": { "original": { "text": "原件", "tone": "success" }, "derived": "派生", "copy": { "text": "同源副本", "tone": "warning" } } },
+        "page_size": 20, "empty_text": "没有符合条件的资料" } ] },
+    { "key": "same-origin", "title": "同源件", "blocks": [
+      { "type": "filter-bar", "fields": [ { "name": "origin", "kind": "search", "label": "原件编号" } ] },
+      { "type": "table", "title": "指向这个原件的派生件与副本",
+        "query": { "dataset": "evidence_index", "filter": [ { "col": "origin", "op": "=", "value": "$origin" } ], "sort": [ { "col": "day" } ] },
+        "columns": ["id", "kind", "day", "status", "sha256"] } ] }
+  ] }
+```
+
+筛选栏的字段名在查询里写成 `$名字`；**没选的筛选不生效，相当于「全部」**。品类、站点下拉用 `{ dataset, col }` 取那一列出现过的值（最多 100 个）。
+
 ## 改列（再调一次 `dataset_define`，给完整的新定义）
 
 | 想做的事 | 行不行 |
