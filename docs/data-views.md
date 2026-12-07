@@ -517,3 +517,21 @@
 ### 8. 以后
 
 - **只有管理层的人删带数据的台**（统筹 11-13 定，现在不做）：删卡片要先过写入总门，所以现在要删带数据的台，得同时是管理员和管理层，或者用本机命令行。删台少见，先这样严一点。以后真要让只有管理层授予的人也能删，走规范 14 的提议确认模式：管理员发起删除，生成一条「等你拍板」，由管理层经 `answer_via` 确认之后才执行。不给管理层另开一个绕过写入总门的删除入口。
+
+## 十四、台库 `bs_*` 六张清旧表的守护口径（#994 路线 A）
+
+台库里有六张表**按条数/版本数清旧**，所以它们不能照「只增表」那样加 `no_delete` 触发器——加了等于把清旧打死。这一节把每张表的口径写死，路线 B（换库时的成对触发器）以本表为准；**本节目的是锁口径，不是加行为**。
+
+| 表 | 谁在何时删（清旧代码） | 允许的删 | 哪些列不许改 | 审计 | 换库后落点 |
+|---|---|---|---|---|---|
+| `bs_changes` | 每写一批后按条数清旧：保留最近 `BENCH_LIMITS.changeLog` 条（2,000） | `DELETE … WHERE id <= max-id - changeLog`（`server/src/services/bench-store-core.ts:645`） | 建好即不改（行是变更日志，追加语义） | 变更本身即审计（`bs_changes` 就是留痕） | PG：不加 `no_delete`；如要守，只守「已有行不许 UPDATE」 |
+| `bs_writes` | 同上，保留最近 `BENCH_LIMITS.writeLog` 条（5,000） | `DELETE … WHERE id <= max-id - writeLog`（`bench-store-core.ts:1197`） | 同上，追加语义 | 写入日志即审计 | PG：同上 |
+| `bs_dataset_versions` | 每新建版本后每个数据集保留最近 `BENCH_LIMITS.datasetVersions` 个（100） | `DELETE … WHERE dataset = ? AND version <= ?`（`bench-store-core.ts:957`；恢复路径 `:992`） | **`sha256` 与快照内容建好即不改**（版本是历史事实） | 版本行本身即审计；恢复会新写版本，不改旧行 | PG：`BEFORE UPDATE OF sha256` 可守（路线 B） |
+| `bs_view_versions` | 每保存视图后保留最近 `BENCH_LIMITS.viewVersions` 个（100），**当前生效版必留** | `DELETE … WHERE version <= ? AND version <> ?`（`bench-store-core.ts:1855`） | 版本内容与 `sha256` 不改 | 版本行本身即审计 | PG：同 `bs_dataset_versions` |
+| `bs_snapshots` | 每个数据集最多留 `BENCH_LIMITS.snapshots` 份（5），删最旧 | `DELETE FROM bs_snapshots WHERE id = ?`（`bench-store-core.ts:1263`）；**`reason` 允许改一次**（`replace` 归因，`:1251`） | 只允许改 `reason`；`ds`/`version`/`at`/`why` 建好不改 | 快照行即留痕；`reason` 的改动也留痕 | PG：`BEFORE UPDATE OF ds, version, at, why` 可守（路线 B） |
+| `bs_snapshot_rows` | 随所属快照一起删 | `DELETE … WHERE snapshot_id = ?`（`bench-store-core.ts:1262`） | 行内容建好即不改 | 随快照 | PG：可守「行内容不改」 |
+
+**与报告族四表的区别**：`bs_report_bindings`/`bs_reports`/`bs_report_claims`/`bs_report_responses` 是**纯追加**，三条守护（不能改/不能删/不能用同一个键覆盖）已由 `server/src/db.ts:3217-3225` 生成、`server/src/services/bench-report-guards.ts` 出合同清单与只读核账（#1313 / #1324）。本节六表**不套那三条**，只锁上述口径。
+
+**已核账（只读，锁现状）**：`scripts/bench-table-guard-audit.mjs` 断言「六表没有 `no_delete` 触发器、`bs_report_responses` 三条都在」——任何人以后误加/误删都会被这条测试拦下。
+

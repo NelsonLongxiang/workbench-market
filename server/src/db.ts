@@ -3100,7 +3100,14 @@ function benchSqlType(d: BenchDialect, t: BenchColumnType): string {
   return 'TEXT';
 }
 
-/** 台库里固定的几张表（第 1 版）。数据集自己的表按列定义另建，模板见 benchSqlKit */
+/**
+ * 台库里固定的几张表（第 1 版）。数据集自己的表按列定义另建，模板见 benchSqlKit。
+ *
+ * #994 路线 A：其中六张表**按条数/版本数清旧**（bs_writes、bs_changes、bs_dataset_versions、bs_view_versions、
+ * bs_snapshots、bs_snapshot_rows），所以它们**不能加 no_delete 触发器**——加了等于把清旧打死。每张表的
+ * 「谁何时删 / 允许的删 / 哪些列不许改 / 审计 / 换库后落点」见 docs/data-views.md 第十四节；只读核账在
+ * scripts/bench-table-guard-audit.mjs（锁「六表无 no_delete、报告族四表三条守护都在」，路线 B 以该节口径为准）。
+ */
 function benchStoreSchema(d: BenchDialect): string[] {
   const big = d === 'sqlite' ? 'INTEGER' : 'BIGINT';
   return [
