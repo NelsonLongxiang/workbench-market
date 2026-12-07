@@ -172,6 +172,16 @@ export function ensureTrigger(trigger: string, createSql: string): 'created' | '
 }
 
 /**
+ * 主键不是行号本身的表（复合键、文本键）：库另有隐含行号，防覆盖要连行号一起比（#1381）。建完表经这里装；
+ * 走 ensureTrigger，存量库启动时把旧定义换成这一版。不给行号的正常插入对不上任何已有行，照常写入。
+ */
+function ensureOwnKeyNoReplace(table: string, key: string, message: string): void {
+  const name = `${schemaIdent(table)}_no_replace`;
+  ensureTrigger(name, `CREATE TRIGGER ${name} BEFORE INSERT ON ${table} WHEN EXISTS (SELECT 1 FROM ${table} WHERE (${key}) OR rowid = NEW.rowid)
+  BEGIN SELECT RAISE(ABORT, '${message}'); END`);
+}
+
+/**
  * 缺这一列才补，多个进程同时启动（升级一个旧库）也只补一次：先看一眼，有了直接返回、不开事务；没有才开 BEGIN IMMEDIATE，
  * 在事务里再核一次再补。原来的「查了没有就补」在事务外核，两个进程都看到缺列时，后补的那个报 duplicate column，进程起不来。
  * ddl 是整段列定义、以列名开头（例如 `peer_root TEXT NOT NULL DEFAULT ''`），原样拼进 ALTER TABLE … ADD COLUMN，列定义不在这里改写。
@@ -345,9 +355,6 @@ CREATE TABLE IF NOT EXISTS sop_run_closure_batches (
 );
 CREATE TRIGGER IF NOT EXISTS sop_run_closure_batches_no_update BEFORE UPDATE ON sop_run_closure_batches BEGIN SELECT RAISE(ABORT, 'sop_run_closure_batches 只增不改'); END;
 CREATE TRIGGER IF NOT EXISTS sop_run_closure_batches_no_delete BEFORE DELETE ON sop_run_closure_batches BEGIN SELECT RAISE(ABORT, 'sop_run_closure_batches 只增不改'); END;
-CREATE TRIGGER IF NOT EXISTS sop_run_closure_batches_no_replace BEFORE INSERT ON sop_run_closure_batches WHEN EXISTS (
-  SELECT 1 FROM sop_run_closure_batches WHERE batch = NEW.batch AND action = NEW.action
-) BEGIN SELECT RAISE(ABORT, 'sop_run_closure_batches 只增不改'); END;
 -- 每个批次、动作和 SOP 只记一条动态；entries_json 只存运行编号和撤销校验摘要。
 CREATE TABLE IF NOT EXISTS sop_run_closure_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -790,6 +797,7 @@ CREATE TABLE IF NOT EXISTS install_ledger (
 );
 
 `);
+ensureOwnKeyNoReplace('sop_run_closure_batches', 'batch = NEW.batch AND action = NEW.action', 'sop_run_closure_batches 只增不改');
 // 跟进按发来的根地址认：限频、找投递都按 peer_root，不按区（同一个区下可以有好几台宿主）。存量行是空串，只是不计进新的限频窗口
 addColumnIfMissing('workbench_event_followups', "peer_root TEXT NOT NULL DEFAULT ''");
 db.exec('CREATE INDEX IF NOT EXISTS idx_wbe_followups_root ON workbench_event_followups (peer_root, created_at)');
@@ -1445,13 +1453,12 @@ CREATE TRIGGER IF NOT EXISTS work_items_state_follows_log BEFORE UPDATE OF state
   BEGIN SELECT RAISE(ABORT, 'work_items.state 只能经事项服务推进'); END;
 CREATE TRIGGER IF NOT EXISTS work_items_no_delete BEFORE DELETE ON work_items
   BEGIN SELECT RAISE(ABORT, '事项不删除'); END;
-CREATE TRIGGER IF NOT EXISTS work_items_no_replace BEFORE INSERT ON work_items WHEN EXISTS (SELECT 1 FROM work_items WHERE id = NEW.id)
-  BEGIN SELECT RAISE(ABORT, '事项不删除，也不能用同一个 id 覆盖'); END;
 CREATE TRIGGER IF NOT EXISTS work_items_no_rekey BEFORE UPDATE OF id ON work_items WHEN NEW.id IS NOT OLD.id
   BEGIN SELECT RAISE(ABORT, '事项不删除，id 也不能改'); END;
 CREATE TRIGGER IF NOT EXISTS work_items_start_draft BEFORE INSERT ON work_items WHEN NEW.state <> 'draft'
   BEGIN SELECT RAISE(ABORT, '事项一律从 draft 开始'); END;
 `);
+ensureOwnKeyNoReplace('work_items', 'id = NEW.id', '事项不删除，也不能用同一个 id 覆盖');
 // 阶段八 8c 前：被拒的事实（f8d07a9）原因记在 work_item_log 单独的 rejected 列，不再放调用方能写的 detail 里。
 //   旧库补列，并把 8b 写在 detail.rejected 里的原因搬过来（那时只有事项服务自己写日志，detail.rejected 都是真的）。
 //   日志只增不改：搬的这一次在同一个事务里先拿掉改写触发器、改完立刻装回；补列之后不会再走这段。
@@ -1849,10 +1856,8 @@ CREATE TABLE IF NOT EXISTS work_item_closure_batches (
 );
 CREATE TRIGGER IF NOT EXISTS work_item_closure_batches_no_update BEFORE UPDATE ON work_item_closure_batches BEGIN SELECT RAISE(ABORT, 'work_item_closure_batches 只增不改'); END;
 CREATE TRIGGER IF NOT EXISTS work_item_closure_batches_no_delete BEFORE DELETE ON work_item_closure_batches BEGIN SELECT RAISE(ABORT, 'work_item_closure_batches 只增不改'); END;
-CREATE TRIGGER IF NOT EXISTS work_item_closure_batches_no_replace BEFORE INSERT ON work_item_closure_batches WHEN EXISTS (
-  SELECT 1 FROM work_item_closure_batches WHERE batch = NEW.batch AND action = NEW.action
-) BEGIN SELECT RAISE(ABORT, 'work_item_closure_batches 只增不改'); END;
 `);
+ensureOwnKeyNoReplace('work_item_closure_batches', 'batch = NEW.batch AND action = NEW.action', 'work_item_closure_batches 只增不改');
 // 阶段八 8d：「关注」的答复记账。每个（来源、来源里的 id）一行：第一次答成功就记下应答，同一条再答返回这一份；
 //   pending 表示正有人在答（并发的第二个人被告知正在处理）；答失败就删掉这一行，可以再答。原件的状态和留痕在来源自己那里。
 db.exec(`
@@ -2938,6 +2943,10 @@ export const APPEND_ONLY_TRIGGERS: readonly string[] = [
   'report_governance_audit_no_update',
   'report_governance_audit_no_replace',
 ];
+/** 这几条的定义里要有行号比较（#1381）：名字在、定义还是旧的，等于没守住 */
+const ROWID_GUARDED_TRIGGERS: readonly string[] = [
+  'work_items_no_replace', 'work_item_requests_no_replace', 'work_item_closure_batches_no_replace', 'sop_run_closure_batches_no_replace',
+];
 /**
  * 启动自检用（market.db.append-only-guarded）。理由只给代号，不带库里的内容。判断都按 SQLite 的错误码（errcode），不看报错的文字。
  *   名单里的触发器都在：缺一条就不通过（拒绝启动）。db.ts 每次启动都会补建，正常上线不会缺；缺了说明库被手工动过、或者建触发器那一步没走完。
@@ -2961,6 +2970,11 @@ export function appendOnlySelfCheck(conn: SelfCheckDb = db): { ok: boolean; reas
   catch { return { ok: false, reason: 'error' }; }
   const missing = APPEND_ONLY_TRIGGERS.filter((n) => !have.has(n));
   if (missing.length) return { ok: false, reason: `missing:${missing.join(',')}` };
+  let stale: string[];
+  try {
+    stale = ROWID_GUARDED_TRIGGERS.filter((n) => !/\browid = NEW\.rowid\b/.test(String(conn.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(n)?.sql ?? '')));
+  } catch { return { ok: false, reason: 'error' }; }
+  if (stale.length) return { ok: false, reason: `stale:${stale.join(',')}` };
   if (conn.isTransaction) return { ok: true, warn: true, reason: 'write-test-skipped:in-transaction' };
   const SP = 'wm_append_only_self_check';
   try { conn.exec(`SAVEPOINT ${SP}`); } catch (e) { return { ok: true, warn: true, reason: `write-test-skipped:${kind(e)}` }; }
@@ -3068,15 +3082,13 @@ CREATE TRIGGER IF NOT EXISTS a2a_roster_seats_frozen_update BEFORE UPDATE ON a2a
 CREATE TRIGGER IF NOT EXISTS a2a_roster_seats_frozen_delete BEFORE DELETE ON a2a_roster_seats BEGIN SELECT RAISE(ABORT, 'a2a_roster_seats 已冻结'); END;
 CREATE TRIGGER IF NOT EXISTS work_item_requests_no_update BEFORE UPDATE ON work_item_requests BEGIN SELECT RAISE(ABORT, 'work_item_requests 只增不改'); END;
 CREATE TRIGGER IF NOT EXISTS work_item_requests_no_delete BEFORE DELETE ON work_item_requests BEGIN SELECT RAISE(ABORT, 'work_item_requests 只增不改'); END;
-CREATE TRIGGER IF NOT EXISTS work_item_requests_no_replace BEFORE INSERT ON work_item_requests
-  WHEN EXISTS (SELECT 1 FROM work_item_requests WHERE requester = NEW.requester AND idem_key = NEW.idem_key)
-  BEGIN SELECT RAISE(ABORT, 'work_item_requests 只增不改'); END;
 CREATE TRIGGER IF NOT EXISTS login_events_seen_no_update BEFORE UPDATE ON login_events_seen BEGIN SELECT RAISE(ABORT, 'login_events_seen 只增不改'); END;
 CREATE TRIGGER IF NOT EXISTS attention_answers_done_fixed BEFORE UPDATE ON attention_answers WHEN OLD.state = 'done'
   BEGIN SELECT RAISE(ABORT, 'attention_answers 办完的那一行不改'); END;
 CREATE TRIGGER IF NOT EXISTS attention_answers_done_kept BEFORE DELETE ON attention_answers WHEN OLD.state = 'done'
   BEGIN SELECT RAISE(ABORT, 'attention_answers 办完的那一行不删'); END;
 `);
+ensureOwnKeyNoReplace('work_item_requests', 'requester = NEW.requester AND idem_key = NEW.idem_key', 'work_item_requests 只增不改');
 
 // ---------- 台库（数据视图，docs/data-views.md）----------
 // 每个视图台一份自己的库，和上面的主库分开。表结构照约定登记在这里；语句由 services/bench-store.ts 在台自己的库上执行，不在主库上跑。
@@ -3193,6 +3205,20 @@ function benchStoreAppSchema(): string[] {
   ];
 }
 
+/** 报告族四张表的键（「不能用同一个键覆盖」按它比） */
+const REPORT_GUARD_KEYS: [string, string][] = [['bs_report_bindings', 'dimension_id = NEW.dimension_id AND version = NEW.version'], ['bs_reports', 'id = NEW.id'], ['bs_report_claims', 'report_id = NEW.report_id AND claim_key = NEW.claim_key'], ['bs_report_responses', 'id = NEW.id']];
+/** 主键是复合键的两张表：SQLite 里另有一个隐含行号，它也是键（另两张的 id 就是行号本身）。PostgreSQL 没有这一层 */
+const REPORT_ROW_ID_APART = ['bs_report_bindings', 'bs_report_claims'];
+const sqliteReportNoReplace = (t: string, taken: string): string => `CREATE TRIGGER IF NOT EXISTS ${t}_no_replace BEFORE INSERT ON ${t} WHEN EXISTS (SELECT 1 FROM ${t} WHERE ${taken}) BEGIN SELECT RAISE(ABORT, '${t} 不能用同一个键覆盖'); END`;
+const sqliteReportTaken = (t: string, key: string): string => (REPORT_ROW_ID_APART.includes(t) ? `(${key}) OR rowid = NEW.rowid` : key);
+
+/** 存量台库上装着的上一版定义 → 现在的定义。开库时只换认得出的这几条；触发器是「不存在才建」，光改上面的语句存量库不会跟上 */
+function benchReportGuardUpgrades(d: BenchDialect): { name: string; from: string; to: string }[] {
+  if (d !== 'sqlite') return [];
+  return REPORT_GUARD_KEYS.filter(([t]) => REPORT_ROW_ID_APART.includes(t))
+    .map(([t, key]) => ({ name: `${t}_no_replace`, from: sqliteReportNoReplace(t, key), to: sqliteReportNoReplace(t, sqliteReportTaken(t, key)) }));
+}
+
 /**
  * 附加的表（开库不建，第一次绑模板、生成报告时才建；不升版本号）：报告（docs/report-step1.md 第二节第 2 小节，报告第 1 步 PR B）。
  *   bs_report_bindings：这个台对一个维度的绑定（每个数据槽对应本台哪份视图的哪个块、参数和列怎么对应），改了就加一版，旧版留着（报告引用）；
@@ -3222,12 +3248,12 @@ function benchStoreReportSchema(d: BenchDialect): string[] {
     `CREATE INDEX IF NOT EXISTS idx_bs_report_responses_report ON bs_report_responses (report_id, claim_key, id)`,
   ];
   // 主键：INSERT OR REPLACE 删旧行时不触发 DELETE 触发器（除非开了 recursive_triggers），所以键已存在的插入一律拦下（#930 独立验收；同 work_item_log_no_replace）
-  const keys: [string, string][] = [['bs_report_bindings', 'dimension_id = NEW.dimension_id AND version = NEW.version'], ['bs_reports', 'id = NEW.id'], ['bs_report_claims', 'report_id = NEW.report_id AND claim_key = NEW.claim_key'], ['bs_report_responses', 'id = NEW.id']];
+  const keys = REPORT_GUARD_KEYS;
   if (d === 'sqlite') {
     for (const [t, key] of keys) {
       out.push(`CREATE TRIGGER IF NOT EXISTS ${t}_no_update BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT, '${t} 建好不能改'); END`);
       out.push(`CREATE TRIGGER IF NOT EXISTS ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT, '${t} 不能删'); END`);
-      out.push(`CREATE TRIGGER IF NOT EXISTS ${t}_no_replace BEFORE INSERT ON ${t} WHEN EXISTS (SELECT 1 FROM ${t} WHERE ${key}) BEGIN SELECT RAISE(ABORT, '${t} 不能用同一个键覆盖'); END`);
+      out.push(sqliteReportNoReplace(t, sqliteReportTaken(t, key)));
     }
     // 论断随报告一起冻结（#930 独立验收）：报告写下时记着有几条论断（claim_count，建好不改）；
     // 挂到不存在的报告上、或者报告的论断已经写满了还要再加，一律拒——冻结以后不能补论断
@@ -3343,6 +3369,9 @@ export type BenchSqlKit = {
   reportExists: string;
   /** 报告族只增守护的合同清单（#994 P1/P2）：从 reportSchema 同一份语句取出，SQLite 与 PostgreSQL 各 15 条，供只读核账使用（services/bench-report-guards.ts） */
   reportGuards: ReportGuardSpec[];
+  /** 开库时要替换的旧版守护定义（只有 SQLite 有）与「现在装着的定义」怎么查 */
+  reportGuardUpgrades: { name: string; from: string; to: string }[];
+  reportGuardInstalled: string;
   /** #994 路线 B：清旧表的窄规则守卫（SQLite 触发器 / PG 函数+触发器），每次开库无条件执行一遍，存量台库也补上 */
   retentionGuards: string[];
   /** 固定的几张表 */
@@ -3397,6 +3426,8 @@ export function benchSqlKit(d: BenchDialect): BenchSqlKit {
     reportReviewSchema: benchReportReviewSchema(d),
     reportSchema: benchStoreReportSchema(d),
     reportGuards: reportGuardContract(benchStoreReportSchema(d)),
+    reportGuardUpgrades: benchReportGuardUpgrades(d),
+    reportGuardInstalled: d === 'postgres' ? '' : "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?",
     retentionGuards: benchRetentionGuardSql(d),
     reportProbes: [
       'SELECT dimension_id, version, template_version, slots, created_by, created_at FROM bs_report_bindings WHERE 1 = 0',

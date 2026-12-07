@@ -7,6 +7,9 @@
  * 作者未登记的判据进不了「已核」；未核就确认；确认不带 spec_digest；同一个人换通道自审；名单外、停用的人确认。
  * 对照：负责人挂 → 服务端核过 → 属主确认，一路走通，事项状态不变。
  *
+ * #941 分片 2c-2（统筹按 10:56 帖放行）：确认即采用——候选转 active、原来的 active 转 superseded；重复确认幂等；
+ * 确认人被停用或移出名单后，已有确认保留但不再采用，要重新挂、重新确认；2c-1 时代「已确认、仍待确认」的记录，再确认时补上采用。
+ *
  * 隔离实例（假登录提供方、NODE_ENV=test）、合成名册与团队、只认约定参数的假 ygl 命令行。
  */
 import assert from 'node:assert/strict';
@@ -160,6 +163,8 @@ try {
   const view = async (i = id) => (await call('GET', `/api/work-items/${i}/verify`, { ...SAME, ...cookie(beta) })).body;
   const settled = async (bid) => until(() => { const r = q('SELECT * FROM work_item_verify_spec_bindings WHERE id = ?', bid)[0]; return r && r.status !== 'checking' ? r : null; }, 'settled');
   const stateOf = () => q('SELECT state FROM work_items WHERE id = ?', id)[0].state;
+  const statusOf = (bindingId) => q('SELECT status FROM work_item_verify_spec_bindings WHERE id = ?', bindingId)[0].status;
+  const activeCount = (i = id) => q("SELECT COUNT(*) AS n FROM work_item_verify_spec_bindings WHERE item_id = ? AND status = 'active'", i)[0].n;
   const state0 = stateOf(), facts0 = q('SELECT COUNT(*) AS n FROM work_item_log WHERE item_id = ?', id)[0].n;
   makeSpec(SPEC_ID(1), goal.material_id);
 
@@ -252,13 +257,30 @@ try {
 
   console.log('四、对照：正常授权路径走得通');
   const done = await confirm(browser(admin));
-  check(done.status === 202 && done.body.confirmation?.confirmed_by === 'user:root-admin' && done.body.confirmation.auth_basis === 'owner' && done.body.binding.provenance_verified === true,
-    '属主确认：落账，记确认人和依据', done);
+  check(done.status === 202 && done.body.confirmation?.confirmed_by === 'user:root-admin' && done.body.confirmation.auth_basis === 'owner' && done.body.binding.provenance_verified === true
+    && done.body.binding.status === 'active',
+    '属主确认：落账，记确认人和依据，候选转 active', done);
+  const updated0 = q('SELECT updated_at FROM work_item_verify_spec_bindings WHERE id = ?', bid)[0].updated_at;
   const again = await confirm(browser(admin));
-  check(again.status === 202 && confirmations() === before + 1, '重复确认不再多记', again.status);
+  check(again.status === 202 && again.body.confirmation?.confirmed_by === 'user:root-admin' && confirmations() === before + 1 && statusOf(bid) === 'active' && activeCount() === 1
+    && q('SELECT updated_at FROM work_item_verify_spec_bindings WHERE id = ?', bid)[0].updated_at === updated0,
+    '重复确认：返回原记录，不再多记，也不二次改状态', [again.status, statusOf(bid), activeCount()]);
   const v = await view();
-  check(v.machine_state === 'pending_confirm' && v.active_binding === null && v.latest_binding.confirmation.confirmed_by === 'user:root-admin', '本片确认后仍停在待确认，不转 active', v.machine_state);
+  check(v.machine_state === 'active' && v.active_binding?.id === bid && v.active_binding.revision === row.revision && v.active_binding.status === 'active'
+    && v.active_binding.confirmation.confirmed_by === 'user:root-admin', '确认即采用：读面的 active_binding 是刚确认的那一修订', v);
   check(stateOf() === state0 && q('SELECT COUNT(*) AS n FROM work_item_log WHERE item_id = ?', id)[0].n === facts0, '事项状态和事实不变', [state0, stateOf()]);
+
+  const nextBound = await call('POST', path(), browser(beta), body(SPEC_ID(1), { idempotency_key: 'next' }));
+  const nrow = await settled(nextBound.body.binding.id);
+  const vNext = await view();
+  check(nrow.status === 'pending_confirm' && vNext.machine_state === 'active' && vNext.active_binding?.id === bid && vNext.latest_binding.id === nrow.id && activeCount() === 1,
+    '再挂一份新候选：新候选待确认，原来采用的那份仍有效', [nrow.status, vNext.machine_state]);
+  const confirmNew = await call('POST', cpath(nrow.id), browser(admin), { revision: nrow.revision, goal_payload_sha256: goal.payload_sha256, spec_digest: nrow.spec_digest });
+  const vNew = await view();
+  check(confirmNew.status === 202 && statusOf(bid) === 'superseded' && statusOf(nrow.id) === 'active' && activeCount() === 1 && vNew.active_binding?.id === nrow.id,
+    '确认新候选：原来的转 superseded，唯一的 active 是新的', [confirmNew.status, statusOf(bid), statusOf(nrow.id), activeCount()]);
+  const oldAgain = await confirm(browser(admin));
+  check(oldAgain.status === 409 && ['binding_not_pending', 'binding_superseded'].includes(oldAgain.body.error) && activeCount() === 1, '被取代的旧修订再确认：拒，不会把它再变回 active', oldAgain);
   await stop();
 
   console.log('五、旧记录作废；确认人名单；工作区');
@@ -270,9 +292,27 @@ try {
     await boot({ WM_WORK_ITEM_VERIFY_CONFIRMERS: 'user:alpha' });
     const o = q('SELECT status, provenance_verified, check_reason FROM work_item_verify_spec_bindings WHERE id = ?', old)[0];
     const c = q('SELECT revoked_at, revoked_reason FROM work_item_verify_spec_confirmations WHERE binding_id = ?', old)[0];
-    const kept = q('SELECT status FROM work_item_verify_spec_bindings WHERE id = ?', bid)[0];
-    check(o.status === 'superseded' && o.provenance_verified === 0 && o.check_reason === 'pre_provenance_check' && c.revoked_at !== '' && c.revoked_reason === 'pre_provenance_check' && kept.status === 'pending_confirm',
-      '本片之前落下的候选和确认一律作废；本片的记录不受影响', { o, c, kept });
+    const kept = q('SELECT status FROM work_item_verify_spec_bindings WHERE id = ?', nrow.id)[0];
+    check(o.status === 'superseded' && o.provenance_verified === 0 && o.check_reason === 'pre_provenance_check' && c.revoked_at !== '' && c.revoked_reason === 'pre_provenance_check' && kept.status === 'active',
+      '本片之前落下的候选和确认一律作废；本片的记录（含已采用的）不受影响', { o, c, kept });
+    // 名单改成只有 alpha：确认 nrow 的属主不在名单里了——已有确认保留，但不再采用
+    const cnt = confirmations();
+    const vOff = await view();
+    const keptConfirmation = q('SELECT confirmed_by, revoked_at FROM work_item_verify_spec_confirmations WHERE binding_id = ?', nrow.id)[0];
+    check(vOff.active_binding === null && vOff.machine_state === 'unverified' && keptConfirmation.confirmed_by === 'user:root-admin' && keptConfirmation.revoked_at === '' && statusOf(nrow.id) === 'active',
+      '确认人名单撤销了原确认人：已有确认不再采用（读面不当作有效判据），确认记录保留', { vOff: vOff.machine_state, keptConfirmation });
+    const stale = await call('POST', cpath(nrow.id), browser(alpha), { revision: nrow.revision, goal_payload_sha256: goal.payload_sha256, spec_digest: nrow.spec_digest });
+    check(stale.status === 409 && stale.body.error === 'confirmation_not_current' && confirmations() === cnt && activeCount() === 1,
+      '重复确认不能把已不作数的确认当成现在的', stale);
+    const reBound = await call('POST', path(), browser(beta), body(SPEC_ID(1), { idempotency_key: 're' }));
+    const rrow = await settled(reBound.body.binding.id);
+    const vMid = await view();
+    check(vMid.machine_state === 'pending_confirm' && vMid.active_binding === null && vMid.latest_binding.id === rrow.id && vMid.latest_binding.provenance_verified === true,
+      '确认人不作数后重挂、来源核过：machine_state 是 pending_confirm（不再停在 unverified），旧确认仍不采用', [vMid.machine_state, vMid.latest_binding?.status]);
+    const reConfirm = await call('POST', cpath(rrow.id), browser(alpha), { revision: rrow.revision, goal_payload_sha256: goal.payload_sha256, spec_digest: rrow.spec_digest });
+    const vRe = await view();
+    check(reConfirm.status === 202 && reConfirm.body.confirmation.auth_basis === 'listed' && statusOf(rrow.id) === 'active' && statusOf(nrow.id) === 'superseded' && activeCount() === 1
+      && vRe.machine_state === 'active' && vRe.active_binding?.id === rrow.id, '重新挂、重新确认：名单里的人确认后重新采用，旧的转 superseded', [reConfirm.status, vRe.machine_state]);
   }
   const second = await arrange('listed');
   const g2 = await frozen(second);
@@ -288,7 +328,61 @@ try {
   check([401, 403, 404].includes(offListed.status) && confirmations() === before2, '名单里的人停用了：确认不了（建立人看得到事项，靠停用这一条挡）', offListed);
   const ownerOff = await c2(admin), listed = await c2(alpha);
   check(ownerOff.status === 403 && listed.status === 202 && listed.body.confirmation.auth_basis === 'listed', '配了确认人名单：只认名单里的人，属主不在名单里也不算', [ownerOff.body, listed.body.confirmation]);
-  await stop();
+  const viewSecond = async () => (await call('GET', `/api/work-items/${second}/verify`, { ...SAME, ...cookie(beta) })).body;
+  const vOn1 = await viewSecond();
+  setAlpha('disabled');
+  const vDisabled = await viewSecond();
+  setAlpha('active');
+  const vOn2 = await viewSecond();
+  check(statusOf(r2.id) === 'active' && vOn1.active_binding?.id === r2.id && vDisabled.active_binding === null && vDisabled.machine_state === 'unverified'
+    && q('SELECT COUNT(*) AS n FROM work_item_verify_spec_confirmations WHERE binding_id = ?', r2.id)[0].n === 1 && vOn2.active_binding?.id === r2.id && vOn2.machine_state === 'active',
+    '确认人被停用：停止采用，确认记录一直在；恢复启用后又作数', [vOn1.machine_state, vDisabled.machine_state, vOn2.machine_state]);
+
+  // 2c-1 时代落下的「已确认、仍待确认」记录（来源已核）：再确认时沿用原记录，只补上采用，不多记一条（同一件事项上再挂一个修订来做，事项创建有每分钟限额）
+  const b3 = await call('POST', path(second), browser(beta), { spec_id: SPEC_ID(7), spec_version: 1, goal_payload_sha256: g2.payload_sha256, idempotency_key: 'legacy' });
+  const r3 = await settled(b3.body.binding.id);
+  {
+    const d = new DatabaseSync(DB);
+    d.prepare("INSERT INTO work_item_verify_spec_confirmations (binding_id, item_id, revision, goal_payload_sha256, spec_digest, confirmed_by, author_principal, auth_basis, confirmed_at) VALUES (?, ?, ?, ?, ?, 'user:alpha', ?, 'listed', ?)")
+      .run(r3.id, second, r3.revision, g2.payload_sha256, r3.spec_digest, r3.author_principal, '2026-12-07T00:00:00.000Z');
+    d.close();
+  }
+  const cLegacy = confirmations();
+  const canLegacy = (await call('GET', `/api/work-items/${second}/verify`, { ...SAME, ...cookie(alpha) })).body;
+  check(canLegacy.actions?.confirm_spec === true, '读面和写入口同一判定：旧确认的确认人仍作数，can.confirm_spec 为真', canLegacy.actions);
+  const lc = await call('POST', cpath(r3.id, second), browser(alpha), { revision: r3.revision, goal_payload_sha256: g2.payload_sha256, spec_digest: r3.spec_digest });
+  check(lc.status === 202 && statusOf(r3.id) === 'active' && statusOf(r2.id) === 'superseded' && confirmations() === cLegacy && activeCount(second) === 1,
+    '2c-1 时代已确认、仍待确认的记录：再确认补上采用，不多记确认，原来的 active 转 superseded', [lc.status, statusOf(r3.id), confirmations() - cLegacy]);
+
+  // 旧确认的确认人已不在名单里（名单只有 alpha，旧确认是属主下的）：不得补采用，候选仍待确认，原 active 不动；读面也点不了
+  const b4 = await call('POST', path(second), browser(beta), { spec_id: SPEC_ID(7), spec_version: 1, goal_payload_sha256: g2.payload_sha256, idempotency_key: 'legacy-stale' });
+  const r4 = await settled(b4.body.binding.id);
+  {
+    const d = new DatabaseSync(DB);
+    d.prepare("INSERT INTO work_item_verify_spec_confirmations (binding_id, item_id, revision, goal_payload_sha256, spec_digest, confirmed_by, author_principal, auth_basis, confirmed_at) VALUES (?, ?, ?, ?, ?, 'user:root-admin', ?, 'owner', ?)")
+      .run(r4.id, second, r4.revision, g2.payload_sha256, r4.spec_digest, r4.author_principal, '2026-12-07T00:00:00.000Z');
+    d.close();
+  }
+  const cStale = confirmations();
+  const canStale = (await call('GET', `/api/work-items/${second}/verify`, { ...SAME, ...cookie(alpha) })).body;
+  const stale4 = await call('POST', cpath(r4.id, second), browser(alpha), { revision: r4.revision, goal_payload_sha256: g2.payload_sha256, spec_digest: r4.spec_digest });
+  check(stale4.status === 409 && stale4.body.error === 'confirmation_not_current' && statusOf(r4.id) === 'pending_confirm' && statusOf(r3.id) === 'active' && activeCount(second) === 1 && confirmations() === cStale,
+    '2c-1 时代旧确认的确认人已不在名单：不补采用（409），候选仍待确认，原 active 不动', [stale4.status, stale4.body, statusOf(r4.id), statusOf(r3.id)]);
+  check(canStale.actions?.confirm_spec === false, '同一情形读面 can.confirm_spec 为假，和写入口一致', canStale.actions);
+
+  // 旧确认的摘要和候选对不上（确认人仍作数）：同样不补采用，读面也点不了
+  const b5 = await call('POST', path(second), browser(beta), { spec_id: SPEC_ID(7), spec_version: 1, goal_payload_sha256: g2.payload_sha256, idempotency_key: 'legacy-bad-digest' });
+  const r5 = await settled(b5.body.binding.id);
+  {
+    const d = new DatabaseSync(DB);
+    d.prepare("INSERT INTO work_item_verify_spec_confirmations (binding_id, item_id, revision, goal_payload_sha256, spec_digest, confirmed_by, author_principal, auth_basis, confirmed_at) VALUES (?, ?, ?, ?, ?, 'user:alpha', ?, 'listed', ?)")
+      .run(r5.id, second, r5.revision, g2.payload_sha256, '0'.repeat(64), r5.author_principal, '2026-12-07T00:00:00.000Z');
+    d.close();
+  }
+  const canBad = (await call('GET', `/api/work-items/${second}/verify`, { ...SAME, ...cookie(alpha) })).body;
+  const bad5 = await call('POST', cpath(r5.id, second), browser(alpha), { revision: r5.revision, goal_payload_sha256: g2.payload_sha256, spec_digest: r5.spec_digest });
+  check(bad5.status === 409 && bad5.body.error === 'confirmation_not_current' && statusOf(r5.id) === 'pending_confirm' && statusOf(r3.id) === 'active' && activeCount(second) === 1 && canBad.actions?.confirm_spec === false,
+    '旧确认和候选对不上（摘要不符）：不补采用（409），读面 can.confirm_spec 为假，原 active 不动', [bad5.status, bad5.body, canBad.actions]);  await stop();
 
   for (const [label, over] of [['没配验收专用工作区', { WM_WORK_ITEM_VERIFY_HOME: '' }], ['验收工作区配成服务端自己的那份', { WM_WORK_ITEM_VERIFY_HOME: serverYgl }]]) {
     const n0 = readFileSync(callsFile, 'utf8').split('\n').length;
