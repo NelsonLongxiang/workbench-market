@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 /** 数据集退役与恢复页（web/src/dataset-lifecycle-view.ts，#1015）的纯函数单测：应答整形、阻断的说法、占用、确认检查、凭据剩余、没成的说法。数据都是合成的。 */
-import { asActive, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
+import { asActive, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
 const J = (x) => JSON.stringify(x);
 
 const active = asActive({ datasets: [{ name: 'zeta', title: 'Z', columns: [{}, {}] }, { name: 'alpha', title: 'A', columns: [{}] }] });
-ok('在用清单：按名字排序，列数取列定义个数', J(active) === J([{ name: 'alpha', title: 'A', columns: 1 }, { name: 'zeta', title: 'Z', columns: 2 }]));
+ok('在用清单：按名字排序，列数取列定义个数', J(active) === J([{ name: 'alpha', title: 'A', columns: 1, description: '' }, { name: 'zeta', title: 'Z', columns: 2, description: '' }]));
+const described = asActive({ datasets: [{ name: 'a', title: 'A', description: '  用途：对账\n来源：采集  ' }, { name: 'b', title: 'B', description: '   ' }, { name: 'c', title: 'C', description: 7 }] });
+ok('在用清单：带出说明并去掉首尾空白；只有空白、不是文本都当没写', J(described?.map((d) => d.description)) === J(['用途：对账\n来源：采集', '', '']));
+ok('说明列：只显示第一行，后面还有内容才加省略号', descriptionFirstLine('用途：对账\n来源：采集') === '用途：对账…' && descriptionFirstLine('用途：对账\r\n  \n') === '用途：对账' && descriptionFirstLine('一行') === '一行' && descriptionFirstLine('') === '');
 ok('在用清单：应答不像样当读取出错，不显示成空', asActive(null) === null && asActive({ datasets: 'x' }) === null && asActive({ datasets: [{ title: '没名字' }] }) === null);
 ok('在用清单：空数组就是没有', J(asActive({ datasets: [] })) === '[]');
 const retired = asRetired({ datasets: [{ name: 'old', title: '旧', row_count: 2, data_bytes: 2048, revision: 3 }] });

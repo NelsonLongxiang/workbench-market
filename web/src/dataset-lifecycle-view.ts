@@ -3,7 +3,7 @@
 import { crossOriginError } from './admin-token.ts';
 
 export type LifecycleAction = 'retire' | 'restore';
-export type ActiveDataset = { name: string; title: string; columns: number };
+export type ActiveDataset = { name: string; title: string; columns: number; description: string };
 export type RetiredDataset = { name: string; title: string; row_count: number; data_bytes: number; revision: number };
 export type Blocker = { kind: string; reason?: string; view?: string; block?: number; dimension?: string };
 export type Precheck = { dataset: string; title: string; rows: number; bytes: number; state: string; blockers: Blocker[]; ticket: string | null; ticket_ref: string | null; expires_at: number | null };
@@ -35,9 +35,15 @@ export function asActive(body: unknown): ActiveDataset[] | null {
   for (const d of list) {
     const o = obj(d);
     if (!o || !str(o.name)) return null;
-    out.push({ name: str(o.name), title: str(o.title), columns: Array.isArray(o.columns) ? o.columns.length : 0 });
+    out.push({ name: str(o.name), title: str(o.title), columns: Array.isArray(o.columns) ? o.columns.length : 0, description: str(o.description).trim() });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** 说明列只显示第一行；还有没显示出来的行时末尾加省略号（全文在悬停里）。没写说明回空串 */
+export function descriptionFirstLine(text: string): string {
+  const [first = '', ...rest] = text.trim().split(/\r?\n/);
+  return rest.some((line) => line.trim()) ? `${first.trim()}…` : first.trim();
 }
 
 /** GET /retired-datasets：已退役的数据集。应答不像样回 null */
