@@ -4,13 +4,14 @@ import { Button, Skeleton, Typography } from 'antd';
 import { getLifecycle } from '../api';
 import { LINES_DOWN } from '../home-view';
 import { loginHref } from '../login-href';
-import { historicalLifecycleSnapshot, type LifecycleRead, type LifecycleResult, type LifecycleTime } from '../lifecycle-view';
+import { historicalLifecycleSnapshot, lifecycleAttemptText, lifecycleRetryLabel, type LifecycleRead, type LifecycleResult, type LifecycleTime } from '../lifecycle-view';
 
 export function useLifecycleData<T>(read: (get: LifecycleRead) => Promise<LifecycleResult<T>>) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<LifecycleResult<T> | null>(null);
   const [lastGood, setLastGood] = useState<{ value: T; time: LifecycleTime } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [attemptedAt, setAttemptedAt] = useState<number | undefined>(undefined);
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
@@ -28,11 +29,11 @@ export function useLifecycleData<T>(read: (get: LifecycleRead) => Promise<Lifecy
       if (active) setResult({ kind: 'unknown' });
     }).finally(() => {
       window.clearTimeout(timer);
-      if (active) setLoading(false);
+      if (active) { setLoading(false); setAttemptedAt(Date.now()); }
     });
     return () => { active = false; window.clearTimeout(timer); controller.abort(); };
   }, [read, attempt]);
-  return { result, history: historicalLifecycleSnapshot(result, lastGood), loading, retry: () => setAttempt((value) => value + 1) };
+  return { result, history: historicalLifecycleSnapshot(result, lastGood), loading, attemptedAt, retry: () => setAttempt((value) => value + 1) };
 }
 
 const WORDING = {
@@ -46,9 +47,11 @@ const WORDING = {
   stale: '数据已过期，以下为上次成功结果',
 };
 
-export function LifecycleStatus({ result, loading, admin, retry, last, filter, label }: {
+export function LifecycleStatus({ result, loading, admin, retry, last, filter, label, attemptedAt }: {
   result: LifecycleResult<unknown> | null;
   loading: boolean;
+  /** 最近一次读完的时刻（useLifecycleData 给），失败时显示「最后尝试 HH:MM」 */
+  attemptedAt?: number;
   admin: boolean;
   retry: () => void;
   last?: { count: number; time: LifecycleTime };
@@ -59,14 +62,16 @@ export function LifecycleStatus({ result, loading, admin, retry, last, filter, l
   const kind = result?.kind === 'ok' ? 'empty' : result?.kind;
   const failure = result && 'requestId' in result ? result : undefined;
   const retryAt = failure?.retryAt;
-  const [canRetry, setCanRetry] = useState(false);
+  // 等 Retry-After 时每秒刷新一次，按钮上倒数；到时停
+  const [tick, setTick] = useState(() => Date.now());
   useEffect(() => {
     if (!retryAt) return;
     let timer: number;
     function check() {
-      const remaining = (retryAt ?? 0) - Date.now();
-      setCanRetry(remaining <= 0);
-      if (remaining > 0) timer = window.setTimeout(check, Math.min(remaining, 2147483647));
+      const at = Date.now();
+      setTick(at);
+      const remaining = (retryAt ?? 0) - at;
+      if (remaining > 0) timer = window.setTimeout(check, Math.min(remaining, 1000));
     }
     check();
     return () => window.clearTimeout(timer);
@@ -75,7 +80,9 @@ export function LifecycleStatus({ result, loading, admin, retry, last, filter, l
   const historical = kind === 'stale' ? last : undefined;
   const actualTime = kind === 'stale' && 'time' in result ? result.time : undefined;
   const timestamp = historical?.time.lastOk ?? historical?.time.asOf ?? actualTime?.lastOk;
-  const retryDisabled = !!retryAt && (!canRetry || Date.now() < retryAt);
+  const current = Math.max(tick, Date.now());
+  const retryDisabled = !!retryAt && current < retryAt;
+  const attempted = kind === 'unavailable' || kind === 'unknown' || kind === 'stale' ? lifecycleAttemptText(attemptedAt) : null;
   return <section className="wm-home-box" data-testid="lifecycle-state" data-state={kind}
     aria-label={label} aria-busy={loading}>
     <Typography.Text strong>{label}　<span data-testid="lifecycle-kpi">{kind === 'empty' ? 0 : '—'}</span></Typography.Text>
@@ -89,9 +96,10 @@ export function LifecycleStatus({ result, loading, admin, retry, last, filter, l
     {filter && <Typography.Paragraph type="secondary">筛选：{filter}</Typography.Paragraph>}
     {kind === 'not-installed' && admin && <p>联系维护方核扩展交付</p>}
     {kind === 'login' && <Button href={loginHref(null, location.pathname + location.search)}>登录</Button>}
-    {(kind === 'unavailable' || kind === 'unknown' || kind === 'stale') && <Button onClick={retry} loading={loading} disabled={retryDisabled}>
-      {retryDisabled ? '暂不能重试' : '重试'}
+    {(kind === 'unavailable' || kind === 'unknown' || kind === 'stale') && <Button onClick={retry} loading={loading} disabled={retryDisabled} data-testid="lifecycle-retry">
+      {lifecycleRetryLabel(retryAt, current)}
     </Button>}
+    {attempted && <p className="wm-caption" data-testid="lifecycle-attempted">{attempted}</p>}
     {failure?.requestId && <p className="wm-caption">请求编号：{failure.requestId}</p>}
   </section>;
 }
