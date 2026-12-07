@@ -272,6 +272,18 @@ try {
   check(r.status === 200 && r.json?.added?.join() === 'dataset_define,dataset_replace,view_get,view_put' && r.json.removed.length === 0, '管理层直接改这个会话在台上的工具', r.text.slice(0, 200));
   r = await tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { name: 'daily', key: ['day'], columns: [{ name: 'day', type: 'date', label: '日期' }, { name: 'n', type: 'integer', label: '件数' }] } });
   check(!r.isError && r.json?.created === true, '会话建数据集', r.text.slice(0, 120));
+  {
+    // #1287：数据集说明走 MCP 也写得进、读得回（REST 那一边在 bench-views-entry-test）
+    const text = '用途：合成日报\n来源：合成\n口径：按天\n维护方：本测试';
+    const def = { name: 'described', columns: [{ name: 'a', type: 'text' }] };
+    const readBack = async () => (await tool(srv, A.token, 'dataset_list', { bench: 'demo' })).json?.datasets?.find((d) => d.name === 'described')?.description;
+    const made = await tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { ...def, description: text } });
+    check(!made.isError && made.json?.created === true && (await readBack()) === text, '#1287 MCP dataset_define 带说明（用途、来源、口径、维护方），dataset_list 原样读回', made.text.slice(0, 160));
+    const kept = await tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: def });
+    check(!kept.isError && (await readBack()) === text, '#1287 MCP 重定义时不带说明：原说明还在', kept.text.slice(0, 160));
+    const bad = await tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { ...def, description: 'x'.repeat(1001) } });
+    check(bad.isError && (await readBack()) === text, '#1287 MCP 说明超过 1000 字：拒，原说明不变', bad.text.slice(0, 160));
+  }
   const rows = [{ day: '2026-01-01', n: 3 }, { day: '2026-01-02', n: 5 }];
   r = await tool(srv, A.token, 'dataset_replace', { bench: 'demo', dataset: 'daily', rows, idempotency_key: 'mcp-replace-0001', note: '日报' });
   const again = await tool(srv, A.token, 'dataset_replace', { bench: 'demo', dataset: 'daily', rows, idempotency_key: 'mcp-replace-0001', note: '日报' });
