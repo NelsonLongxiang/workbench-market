@@ -4,7 +4,7 @@
 import { cleanWho, seatLabel, teamLabel, waitingLabel } from '../web/src/people.ts';
 import { SEAT_ASKS_MORE, answerChoices, decideCount, groupCards, isMine, isStuck, seatAsksMore, stuckLabel, stuckTotal } from '../web/src/attention-view.ts';
 import { cardWording, splitAskTitle, buildRows, splitRows, daysLabel, filterAttention, greeting, objectLabel, panoramaType, stageColumns, summaryLine, decideLine, toggleFocus } from '../web/src/home-view.ts';
-import { historicalLifecycleSnapshot, lifecycleRetryAt, readHomepageLines, readLifecycleBoard } from '../web/src/lifecycle-view.ts';
+import { historicalLifecycleSnapshot, lifecycleAttemptText, lifecycleRetryAt, lifecycleRetryLabel, readHomepageLines, readLifecycleBoard } from '../web/src/lifecycle-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -132,6 +132,55 @@ ok('F1 选更新的历史，时间相同时保留最近完整实时读取', hist
   && historicalLifecycleSnapshot(newer, cached) === newer
   && historicalLifecycleSnapshot(staleAt(0, cached.time.asOf), cached) === cached);
 ok('F1 未知或无权时不渲染任何之前的历史', ['unknown', 'login', 'forbidden'].every(kind => historicalLifecycleSnapshot({ kind }, cached) === null));
+
+// ---------- #1088 重试反馈：倒数与「最后尝试」 ----------
+{
+  const t0 = Date.UTC(2026, 11, 7, 9, 0, 0);
+  ok('#1088 重试按钮字：无 Retry-After 或已到时写「重试」；90 秒内按秒向上取整倒数；以上按分钟',
+    lifecycleRetryLabel(undefined, t0) === '重试' && lifecycleRetryLabel(t0, t0) === '重试' && lifecycleRetryLabel(t0 - 1, t0) === '重试'
+      && lifecycleRetryLabel(t0 + 1, t0) === '1 秒后可重试' && lifecycleRetryLabel(t0 + 2000, t0) === '2 秒后可重试'
+      && lifecycleRetryLabel(t0 + 90_000, t0) === '90 秒后可重试' && lifecycleRetryLabel(t0 + 90_001, t0) === '2 分钟后可重试'
+      && lifecycleRetryLabel(t0 + 600_000, t0) === '10 分钟后可重试');
+  const local = new Date(2026, 11, 7, 7, 5, 30).getTime();
+  ok('#1088 最后尝试：本地时刻 HH:MM 补零；没有或不是有限数不显示',
+    lifecycleAttemptText(local) === '最后尝试 07:05' && lifecycleAttemptText(undefined) === null && lifecycleAttemptText(NaN) === null);
+
+  // 执行真实 LifecycleStatus：守住按钮字、禁用和「最后尝试」接线
+  const { createRequire } = await import('node:module');
+  const { readFileSync } = await import('node:fs');
+  const vm = (await import('node:vm')).default;
+  const lifecycleView = await import('../web/src/lifecycle-view.ts');
+  const ts = createRequire(new URL('../web/package.json', import.meta.url))('typescript');
+  const src = readFileSync(new URL('../web/src/components/LifecycleStatus.tsx', import.meta.url), 'utf8');
+  const jsx = (type, props) => ({ type, props: props ?? {} });
+  const modules = {
+    react: { useState: (i) => [typeof i === 'function' ? i() : i, () => {}], useEffect() {} },
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    'react-router-dom': { useLocation: () => ({ pathname: '/', search: '' }) },
+    antd: { Button: 'Button', Skeleton: 'Skeleton', Typography: { Text: 'Text', Paragraph: 'Paragraph' } },
+    '../api': { getLifecycle: () => { throw Error('HTTP is outside this fixture'); } },
+    '../home-view': { LINES_DOWN: '线路数据暂不可用' },
+    '../login-href': { loginHref: () => '/login' },
+    '../lifecycle-view': lifecycleView,
+  };
+  const exp = {};
+  vm.runInNewContext(ts.transpile(src, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }), {
+    exports: exp, Date, Math, String, Number, window: { setTimeout, clearTimeout }, require: (n) => { if (!(n in modules)) throw Error('unexpected import: ' + n); return modules[n]; },
+  });
+  const walk = (r) => Array.isArray(r) ? r.flatMap(walk) : r && typeof r === 'object' ? [r, ...walk(r.props?.children)] : [];
+  const say = (r) => Array.isArray(r) ? r.map(say).join('') : r && typeof r === 'object' ? say(r.props?.children) : typeof r === 'string' || typeof r === 'number' ? String(r) : '';
+  const view = (result, attemptedAt) => walk(exp.LifecycleStatus({ result, loading: false, admin: false, retry: () => {}, label: '在走的线', attemptedAt }));
+  const by = (tree, id) => tree.find((n) => n.props?.['data-testid'] === id);
+  const waiting = view({ kind: 'unavailable', retryAt: Date.now() + 2500, requestId: 'trace-1088' }, local);
+  const btn = by(waiting, 'lifecycle-retry');
+  ok('#1088 组件实际渲染：503 带 Retry-After 时按钮倒数并禁用，写「最后尝试」，保留请求编号',
+    btn?.props.disabled === true && /^[23] 秒后可重试$/.test(say(btn)) && say(by(waiting, 'lifecycle-attempted')) === '最后尝试 07:05'
+      && waiting.some((n) => say(n) === '请求编号：trace-1088'), say(btn));
+  const ready = view({ kind: 'unknown' }, local);
+  ok('#1088 组件实际渲染：没有 Retry-After 时按钮写「重试」可点，仍写最后尝试', by(ready, 'lifecycle-retry')?.props.disabled === false && say(by(ready, 'lifecycle-retry')) === '重试' && !!by(ready, 'lifecycle-attempted'));
+  const okView = view({ kind: 'ok', value: {}, time: { stale: false } }, local);
+  ok('#1088 组件实际渲染：正常（空）与登录态不出重试与最后尝试', !by(okView, 'lifecycle-retry') && !by(okView, 'lifecycle-attempted') && !by(view({ kind: 'login' }, local), 'lifecycle-attempted'));
+}
 
 console.log(`\nhome-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
