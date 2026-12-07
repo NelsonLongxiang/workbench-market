@@ -231,6 +231,8 @@ try {
     { table: 'work_item_requests', cols: ['requester', 'idem_key', 'body_sha256', 'task_id', 'event_id', 'created_at'], row: ['person:syn-r', 'rowid-key-a', 'aa', 1, 'wbe-000000000000000a', '2026-12-07 00:00:00'], other: ['person:syn-x', 'rowid-key-b', 'bb', 2, 'wbe-000000000000000b', '2026-12-07 00:00:01'], next: ['person:syn-r', 'rowid-key-c', 'cc', 3, 'wbe-000000000000000c', '2026-12-07 00:00:02'], message: 'work_item_requests 只增不改' },
     { table: 'work_item_closure_batches', cols: ['batch', 'action', 'entries_json', 'item_count', 'reason', 'at'], row: ['rowid-batch-a', 'close', '[]', 0, '合成', '2026-12-07T00:00:00.000Z'], other: ['rowid-batch-b', 'close', '[1]', 1, '换掉', '2026-12-07T00:00:01.000Z'], next: ['rowid-batch-a', 'undo', '[]', 0, '合成', '2026-12-07T00:00:02.000Z'], message: 'work_item_closure_batches 只增不改' },
     { table: 'sop_run_closure_batches', cols: ['batch', 'action', 'at'], row: ['rowid-batch-a', 'close', '2026-12-07T00:00:00.000Z'], other: ['rowid-batch-b', 'close', '2026-12-07T00:00:01.000Z'], next: ['rowid-batch-a', 'undo', '2026-12-07T00:00:02.000Z'], message: 'sop_run_closure_batches 只增不改' },
+    { table: 'areas', cols: ['id', 'name', 'created_at', 'created_by', 'updated_at', 'updated_by'], row: ['rowid-area-a', '合成甲', 1, 'user:syn-a', 1, 'user:syn-a'], other: ['rowid-area-b', '合成乙', 2, 'user:syn-b', 2, 'user:syn-b'], next: ['rowid-area-c', '合成丙', 3, 'user:syn-a', 3, 'user:syn-a'], message: '领域不删除，也不能用同一个标识覆盖' },
+    { table: 'area_specs', cols: ['area_id', 'version', 'body', 'sha256', 'created_at', 'created_by'], row: ['rowid-area-c', 1, '合成规范甲', 'a'.repeat(64), 1, 'user:syn-a'], other: ['rowid-area-c', 2, '合成规范乙', 'b'.repeat(64), 2, 'user:syn-b'], next: ['rowid-area-c', 3, '合成规范丙', 'c'.repeat(64), 3, 'user:syn-a'], message: '规范版本不能覆盖' },
   ];
   for (const t of OWN_KEY_TABLES) {
     const insert = (verb, extra = []) => `${verb} INTO ${t.table} (${[...extra, ...t.cols].join(', ')}) VALUES (${[...extra, ...t.cols].map(() => '?').join(', ')})`;
@@ -279,7 +281,7 @@ try {
       name + '：启动自检精确点名，恢复后通过且不留痕', { missing, restored });
   }
   // 同名但还是旧定义（只比键、不比行号）：启动自检要点名，换回新定义后通过
-  for (const name of ['work_items_no_replace', 'work_item_requests_no_replace', 'work_item_closure_batches_no_replace', 'sop_run_closure_batches_no_replace']) {
+  for (const name of ['work_items_no_replace', 'work_item_requests_no_replace', 'work_item_closure_batches_no_replace', 'sop_run_closure_batches_no_replace', 'areas_no_replace', 'area_specs_no_replace']) {
     const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(name).sql;
     const table = name.replace(/_no_replace$/, '');
     db.exec(`DROP TRIGGER ${name}`);
@@ -357,6 +359,20 @@ try {
   const after = dbm.appendOnlySelfCheck();
   check(busy.ok === true && busy.warn === true && busy.reason === 'write-test-skipped:busy' && waited < 15000 && after.ok === true && !after.warn && logRows() === n0,
     `别的连接锁着写：等满上限（这次 ${waited} 毫秒）以后记 warn「write-test-skipped:busy」，不拦启动；锁放开以后照常通过；不留痕`, { busy, waited, after });
+  console.log('六、存量库启动时换成新定义');
+  // 升级冒烟的基线里不一定有这几条旧触发器：这里把同名的旧定义放进库，另起一个进程照启动那样装一遍库，要换成现在这一版
+  const guardNames = OWN_KEY_TABLES.map((t) => `${t.table}_no_replace`);
+  const sqlOf = (name) => db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(name)?.sql ?? null;
+  const current = Object.fromEntries(guardNames.map((n) => [n, sqlOf(n)]));
+  for (const name of guardNames) {
+    db.exec(`DROP TRIGGER ${name}`);
+    db.exec(`CREATE TRIGGER ${name} BEFORE INSERT ON ${name.replace(/_no_replace$/, '')} WHEN 0 BEGIN SELECT RAISE(ABORT, 'x'); END`);
+  }
+  const { spawnSync } = await import('node:child_process');
+  const boot = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(join(ROOT, 'server', 'src', 'db.ts')).href)}); process.exit(0);`],
+    { env: process.env, encoding: 'utf8', timeout: 120000 });
+  const left = guardNames.filter((n) => !current[n] || sqlOf(n) !== current[n]);
+  check(boot.status === 0 && left.length === 0, `同名旧定义的库再启动：${guardNames.length} 条都换成现在这一版`, { status: boot.status, left, err: String(boot.stderr).slice(-600) });
 } catch (e) {
   fail++; console.log(`  ✗ 中途抛错：${e?.stack ?? e}`);
 } finally {

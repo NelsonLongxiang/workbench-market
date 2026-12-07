@@ -36,6 +36,23 @@ wm user reports demo --subject item:123
 - 返回 401 时，检查令牌是否到期或已撤销，以及配置是否对应当前市场。需要继续使用时按授权重新签发。
 - 不再使用时，在市场设置撤销令牌，再移除不再需要的本机配置。撤销会立即使该令牌无法认证。
 
+### 看视图版本、比差异、回滚
+
+把 `demo` 换成签发时选定的台。
+
+```sh
+wm user datasets list demo        # 这个台的数据集清单
+wm user view get demo             # 当前生效版本；加 --version 3 读指定版本
+wm user view versions demo        # 版本清单
+wm user view diff demo 2 3        # 两版差异
+wm user view rollback demo 2 --note "撤回第 3 版"   # 让第 2 版重新生效
+```
+
+前四条要 `bench:read`。`view rollback` 要 `view`；不带 `--base` 时它先读当前生效版本，所以同时要 `bench:read`。只勾了 `view` 的令牌，自己写明看到的生效版本：`wm user view rollback demo 2 --base 3`。回滚前用 `view diff` 核对要撤掉的内容。
+
+- 返回 409：生效版本在你看过之后换过了。重新看版本清单，再决定回滚到哪版。
+- 返回 400 且说引用的数据集或列已经不在：那一版现在不能生效，改选别的版本或另存一版。
+
 ## 打不开时
 
 先确认登录身份有权访问这张卡片，并核对卡片是否在线。自产页白屏时把台标识和现象交给维护者，供其按 [wm-market-guide](../wm-market-guide/SKILL.md) 排查资源路径和 sandbox。

@@ -26,6 +26,9 @@ with sync_playwright() as p:
         ctx.add_init_script('try { sessionStorage.setItem("wm-admin-token", %s) } catch (e) {}' % json.dumps(cfg['admin_token']))
         ctx.route('**/*', only_self)
         for page in cfg['pages']:
+            if page.get('person'):  # 业务会话：视图台入口按业务身份判权（见 scripts/lib/screenshot-gate.mjs 的 PAGES）
+                ck_name, ck_value = cfg['person_cookie'].split('=', 1)
+                ctx.add_cookies([{'name': ck_name, 'value': ck_value, 'url': BASE}])
             pg = ctx.new_page()
             errs = []
             pg.on('pageerror', lambda e: errs.append(str(e)))
@@ -35,6 +38,9 @@ with sync_playwright() as p:
             except Exception:
                 unsettled.append('%s@%s' % (page['id'], vp['id']))
                 print('  ! 没画完（%d 毫秒内转圈或骨架屏未退）：%s@%s' % (SETTLE_MS, page['id'], vp['id']))
+            if page.get('expect') and pg.locator(page['expect']).count() == 0:
+                unsettled.append('%s@%s' % (page['id'], vp['id']))
+                print('  ! 没截到该截的画面（缺 %s）：%s@%s' % (page['expect'], page['id'], vp['id']))
             try: pg.evaluate('() => document.fonts.ready')
             except Exception: pass
             pg.wait_for_timeout(700)
@@ -44,6 +50,7 @@ with sync_playwright() as p:
             if errs: errors_seen.append((name, errs[:2]))
             index.append({'name': name, 'finalPath': pg.url.replace(BASE, '').split('?')[0].replace('/' + CARD, '/{card}')})
             pg.close()
+            if page.get('person'): ctx.clear_cookies()
         ctx.close()
     b.close()
 json.dump(index, open(os.path.join(OUT, 'index.json'), 'w'), ensure_ascii=False, indent=2)

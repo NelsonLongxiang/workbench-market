@@ -1824,10 +1824,15 @@ CREATE TABLE IF NOT EXISTS a2a_decision_cards (
   decided_at TEXT NOT NULL DEFAULT '',
   decided_option TEXT,
   received_at INTEGER NOT NULL,
+  assignee_principal TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (peer_root, key_fingerprint, team, card_id)
 );
 CREATE INDEX IF NOT EXISTS idx_a2a_decision_cards_state ON a2a_decision_cards (state, received_at);
+CREATE INDEX IF NOT EXISTS idx_a2a_decision_cards_assignee ON a2a_decision_cards (assignee_principal, state);
 `);
+// #1107 B-2：决策卡按人投递——卡在「新落库/版本前进」那一次解析出的席位归属（空串 = 投属主）；旧卡一律按投属主读。
+// 放在建表之后：新库先建表再补列；旧库 CREATE TABLE 是空操作、由这里补列。表刚建好时该列必不存在，只有并发双进程这种罕见竞态会「列已在」。
+try { addColumnIfMissing('a2a_decision_cards', "assignee_principal TEXT NOT NULL DEFAULT ''"); } catch { /* 列已在 */ }
 
 // 「安排一件事」（POST /api/work-items）的请求记账：一个人（requester）的一个幂等键一行。同一个人同一个键再发，回第一次的结果；
 //   键相同、请求体不同（body_sha256 对不上）拒。限流也按这张表数（每人最近一分钟、一天各几行）。时间、id 都由代码生成后传进来。
@@ -1958,8 +1963,6 @@ CREATE TABLE IF NOT EXISTS area_events (
 CREATE INDEX IF NOT EXISTS idx_area_events_area ON area_events (area_id, seq);
 CREATE TRIGGER IF NOT EXISTS areas_no_delete BEFORE DELETE ON areas
   BEGIN SELECT RAISE(ABORT, '领域不删除，撤了只读'); END;
-CREATE TRIGGER IF NOT EXISTS areas_no_replace BEFORE INSERT ON areas WHEN EXISTS (SELECT 1 FROM areas WHERE id = NEW.id)
-  BEGIN SELECT RAISE(ABORT, '领域不删除，也不能用同一个标识覆盖'); END;
 CREATE TRIGGER IF NOT EXISTS areas_no_rekey BEFORE UPDATE OF id ON areas WHEN NEW.id IS NOT OLD.id
   BEGIN SELECT RAISE(ABORT, '领域标识建好不改'); END;
 CREATE TRIGGER IF NOT EXISTS areas_spec_exists BEFORE UPDATE OF spec_version ON areas
@@ -1973,8 +1976,6 @@ CREATE TRIGGER IF NOT EXISTS area_specs_no_update BEFORE UPDATE ON area_specs
   BEGIN SELECT RAISE(ABORT, '规范版本建好不能改'); END;
 CREATE TRIGGER IF NOT EXISTS area_specs_no_delete BEFORE DELETE ON area_specs
   BEGIN SELECT RAISE(ABORT, '规范版本不能删'); END;
-CREATE TRIGGER IF NOT EXISTS area_specs_no_replace BEFORE INSERT ON area_specs WHEN EXISTS (SELECT 1 FROM area_specs WHERE area_id = NEW.area_id AND version = NEW.version)
-  BEGIN SELECT RAISE(ABORT, '规范版本不能覆盖'); END;
 CREATE TRIGGER IF NOT EXISTS area_events_no_update BEFORE UPDATE ON area_events
   BEGIN SELECT RAISE(ABORT, 'area_events 只增不改'); END;
 CREATE TRIGGER IF NOT EXISTS area_events_no_delete BEFORE DELETE ON area_events
@@ -1982,6 +1983,8 @@ CREATE TRIGGER IF NOT EXISTS area_events_no_delete BEFORE DELETE ON area_events
 CREATE TRIGGER IF NOT EXISTS area_events_no_replace BEFORE INSERT ON area_events WHEN EXISTS (SELECT 1 FROM area_events WHERE seq = NEW.seq)
   BEGIN SELECT RAISE(ABORT, 'area_events 只增不改'); END;
 `);
+ensureOwnKeyNoReplace('areas', 'id = NEW.id', '领域不删除，也不能用同一个标识覆盖');
+ensureOwnKeyNoReplace('area_specs', 'area_id = NEW.area_id AND version = NEW.version', '规范版本不能覆盖');
 // 上面拆出来的旧留痕表：原样搬回新表（编号不变），再删掉
 // 同样在事务里再核一次：别的进程已经搬完、把旧表删了，就跳过
 if (hasTable('area_events_pr1')) {
@@ -2946,6 +2949,7 @@ export const APPEND_ONLY_TRIGGERS: readonly string[] = [
 /** 这几条的定义里要有行号比较（#1381）：名字在、定义还是旧的，等于没守住 */
 const ROWID_GUARDED_TRIGGERS: readonly string[] = [
   'work_items_no_replace', 'work_item_requests_no_replace', 'work_item_closure_batches_no_replace', 'sop_run_closure_batches_no_replace',
+  'areas_no_replace', 'area_specs_no_replace',
 ];
 /**
  * 启动自检用（market.db.append-only-guarded）。理由只给代号，不带库里的内容。判断都按 SQLite 的错误码（errcode），不看报错的文字。

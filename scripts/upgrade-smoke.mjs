@@ -94,6 +94,8 @@ const UPGRADE_REDEFINED = {
   work_item_requests_no_replace: ownKeyNoReplace('work_item_requests', 'requester = NEW.requester AND idem_key = NEW.idem_key', 'work_item_requests 只增不改'),
   work_item_closure_batches_no_replace: ownKeyNoReplace('work_item_closure_batches', 'batch = NEW.batch AND action = NEW.action', 'work_item_closure_batches 只增不改'),
   sop_run_closure_batches_no_replace: ownKeyNoReplace('sop_run_closure_batches', 'batch = NEW.batch AND action = NEW.action', 'sop_run_closure_batches 只增不改'),
+  areas_no_replace: ownKeyNoReplace('areas', 'id = NEW.id', '领域不删除，也不能用同一个标识覆盖'),
+  area_specs_no_replace: ownKeyNoReplace('area_specs', 'area_id = NEW.area_id AND version = NEW.version', '规范版本不能覆盖'),
 };
 /** 基线里的索引、触发器、视图哪些变了（没了，或者定义变了且不是上面写死的那一版） */
 function objectsChanged(beforeNamed, afterNamed) {

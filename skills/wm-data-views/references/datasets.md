@@ -166,6 +166,120 @@
 
 筛选栏的字段名在查询里写成 `$名字`；**没选的筛选不生效，相当于「全部」**。品类、站点下拉用 `{ dataset, col }` 取那一列出现过的值（最多 100 个）。
 
+## 引用另一份数据集的行（写前引用守卫，`ref`，#1247）
+
+适用：这份数据集里的行要「挂」在另一份数据集的某一行上，而且**挂之前那一行得满足条件**。比如：询价只能指向**已签认**的规格、规格只能挂在**已通过**的定义上、回件必须对得上一条存在的询价。别靠人记得去核，在列定义里写一次，服务端每次写入都核。不需要这种约束的数据集什么都不用写，行为不变。
+
+在列定义里给 `ref`：
+
+| 键 | 必填 | 写什么 |
+|---|---|---|
+| `dataset` | 是 | 被指向的数据集名（同一个台里） |
+| `column` | 是 | 被指向的列名；这一列的值要在那一列里找得到 |
+| `require` | 否 | 那一行还得满足的等值条件，写成「列名: 值」，最多 8 项，值是 200 字以内的文本（所以像 `status` 这样放文本状态的列才好用） |
+| `group` | 否 | 同组标识：同组的几列必须指到**同一行**。同组至少两列，必须指同一个数据集，各列可以各自写 `require` |
+
+**定义数据集时只核写法**：`ref` 不是对象、有不认识的键、`dataset` 或 `column` 不是合法名字、`require` 的值不是文本、组里只有一列、同组指向不同数据集，都直接 `invalid`；`require` 超过 8 项报 `limit`。被指向的数据集和列存不存在，**定义时不核**（可以先建引用方、后建被引用方），到写进了引用值才核。
+
+**写入时在事务里核**（追加、整份替换、按主键更新、改单格、退回快照都核每个引用列自己的 `ref` 和 `require`；用例见 `scripts/bench-dataset-ref-guard-test.mjs`）：这一批里每个有值的引用列，都要在被指向的列里找到一行，并且那一行满足 `require`。有一处不合格就**整批拒收（`conflict`，409）**，一行都不落；`details` 逐条写「第几行、哪一列、找不到什么」，同组指到不同行时点名「引用组」，最多 50 条。同一个值在一列里只核一次，所以几行写了同一个找不到的值，只点名其中第一行，改掉后再写才会看到下一个。
+
+几件容易想错的事：
+
+- **空值不核。** 引用列写空，或这一批根本没给这一列，都不算引用，也不要求被指向的数据集存在。要「必须挂」就把这一列声明成必填（`required`）。
+- **同组只在同一次写入的同一行里同时给出两列以上时才比对。** 一行只给了组里的一列，就只按那一列自己的 `require` 核，不和同组的另一列比。**改单格**（在表格里直接改一格，一次只给一列）就是这种：把同组的一列改成指向另一行，写得进，这一行的几列从此指到了不同的行。按主键更新要给全部必填列，所以同组的列都声明 `required`，按主键更新就一定同时给出、一定比对。
+- **建台建议：同组的列都声明 `required`，并且不要把它们放进视图表格的可编辑列（`editable`）；要改就整行按主键更新。** 这样「引用组」的约束才在每个入口都成立。
+- **只在写进来的那一刻核，不回头。** 之后被指向的那一行改了状态（比如规格从已签认改回草稿）或被删掉，已经写进去的引用行不会因此报错，也不会被改；下次再写这一行才会按当时的状态核。需要「撤回签认就停掉下游」，要自己查下游行（用查询找出还指着它的行），不是服务端替你级联。
+- **被别的数据集的 `ref` 指着的数据集删不掉**（`dataset_drop` 返回 409，错误里列出是哪些列），不然那些列从此写不进去。要删先改掉这些引用。
+
+例子：询价追溯。定义通过 → 规格签认 → 询价挂规格并带发送许可 → 供方回件逐项记录。规格行里放着它的发送许可编号，询价的「规格」和「发送许可」同组，所以追加、整份替换、按主键更新时，拿别的规格的发送许可过不了（改单格例外，见上面「同组」那条）。
+
+```json dataset
+{ "name": "quote_definitions", "title": "报价定义",
+  "description": "用途：记哪些报价定义已通过，规格只能挂在已通过的定义上。来源：采购席按评审结果录入。口径：一行一份定义，status 为 approved 才算通过。维护方：采购席。",
+  "columns": [
+    { "name": "def_id", "type": "text", "label": "定义编号" },
+    { "name": "title", "type": "text", "label": "定义名称" },
+    { "name": "status", "type": "text", "label": "状态", "values": { "draft": "草稿", "approved": "已通过" } }
+  ],
+  "key": ["def_id"] }
+```
+
+```json dataset
+{ "name": "quote_specs", "title": "报价规格",
+  "description": "用途：签认过的报价规格和它的发送许可。来源：技术席签认后录入。口径：一行一个规格版本，status 为 signed 才能被询价引用；发送许可编号在批准发送后填。维护方：技术席。",
+  "columns": [
+    { "name": "spec_id", "type": "text", "label": "规格编号" },
+    { "name": "version", "type": "integer", "label": "版本" },
+    { "name": "status", "type": "text", "label": "状态", "values": { "draft": "草稿", "signed": "已签认" } },
+    { "name": "send_approval_ref", "type": "text", "label": "发送许可编号" },
+    { "name": "definition_id", "type": "text", "label": "所属定义", "required": true,
+      "ref": { "dataset": "quote_definitions", "column": "def_id", "require": { "status": "approved" } } }
+  ],
+  "key": ["spec_id"] }
+```
+
+```json dataset
+{ "name": "quote_lines", "title": "询价",
+  "description": "用途：逐家询价，每条询价指向签认过的规格和它的发送许可。来源：采购席发出询价时录入。口径：一行一家供方、一个部件。维护方：采购席。",
+  "columns": [
+    { "name": "line_id", "type": "text", "label": "询价编号" },
+    { "name": "spec_id", "type": "text", "label": "规格", "required": true,
+      "ref": { "dataset": "quote_specs", "column": "spec_id", "require": { "status": "signed" }, "group": "send" } },
+    { "name": "approval_ref", "type": "text", "label": "发送许可", "required": true,
+      "ref": { "dataset": "quote_specs", "column": "send_approval_ref", "group": "send" } },
+    { "name": "supplier", "type": "text", "label": "供方" },
+    { "name": "part", "type": "text", "label": "部件" }
+  ],
+  "key": ["line_id"] }
+```
+
+```json dataset
+{ "name": "supplier_replies", "title": "供方回件",
+  "description": "用途：记供方回件的原话和逐项数字，能看出哪一项没回。来源：采购席收到回件后录入。口径：一行一次回件；没回的项留空。维护方：采购席。",
+  "columns": [
+    { "name": "reply_id", "type": "text", "label": "回件编号" },
+    { "name": "line_id", "type": "text", "label": "询价", "required": true,
+      "ref": { "dataset": "quote_lines", "column": "line_id" } },
+    { "name": "verbatim", "type": "text", "label": "原话" },
+    { "name": "unit_price", "type": "decimal", "label": "单价" },
+    { "name": "currency", "type": "text", "label": "币种" },
+    { "name": "moq", "type": "integer", "label": "起订量" },
+    { "name": "lead_time", "type": "text", "label": "交期" },
+    { "name": "status", "type": "text", "label": "状态" }
+  ],
+  "key": ["reply_id"] }
+```
+
+```json rows:quote_definitions
+[ {"def_id":"D1","title":"外盒报价定义","status":"approved"},
+  {"def_id":"D2","title":"内托报价定义","status":"draft"} ]
+```
+
+```json rows:quote_specs
+[ {"spec_id":"S1","version":1,"status":"draft","definition_id":"D1"},
+  {"spec_id":"S2","version":1,"status":"signed","send_approval_ref":"A2","definition_id":"D1"},
+  {"spec_id":"S3","version":1,"status":"signed","send_approval_ref":"A3","definition_id":"D1"} ]
+```
+
+```json rows:quote_lines
+[ {"line_id":"L1","spec_id":"S2","approval_ref":"A2","supplier":"供方甲","part":"外盒"} ]
+```
+
+```json rows:supplier_replies
+[ {"reply_id":"R1","line_id":"L1","verbatim":"外盒 1.25 元，一万起订，三周交货","unit_price":1.25,"currency":"CNY","moq":10000,"lead_time":"3 周","status":"complete"},
+  {"reply_id":"R2","line_id":"L1","verbatim":"价格回头报","status":"partial"} ]
+```
+
+上面这几份，下面这些写法会被拒（409）：询价指向草稿规格 S1、指向不存在的规格；规格挂在还是草稿的定义 D2 上；回件指向不存在的询价；用 S3 的发送许可配 S2 的规格（两列各自都对，但不是同一行）。整批里只要有一行这样就一行都不落；拒收的 `details` 里会写第几行、哪一列。
+
+回件逐项查缺：找出单价没回的回件行。
+
+```json query
+{ "dataset": "supplier_replies",
+  "filter": [ { "col": "unit_price", "op": "is_null" } ],
+  "sort": [ { "col": "reply_id" } ] }
+```
+
 ## 改列（再调一次 `dataset_define`，给完整的新定义）
 
 | 想做的事 | 行不行 |
