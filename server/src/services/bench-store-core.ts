@@ -105,7 +105,7 @@ export type WriteCtx = { actor: string; at: number; idemKey?: string; idemActor?
 export type Provenance = { area: string; task: string; batch: string; grant: string; upstream?: string[]; supersedes?: (number | null)[] };
 const PROV_TEXT_RE = /^[\x21-\x7e]{1,128}$/;
 export type WriteResult = { dataset: string; op: string; rows: number; row_count: number; data_bytes?: number; snapshot_id?: number; inserted?: number; updated?: number; deleted?: number; duplicate?: boolean; ids?: number[] };
-export type DatasetInput = { name: string; title?: string; description?: string; columns: { name: string; type: string; label?: string; required?: boolean; values?: Record<string, string>; auto?: boolean; format?: unknown; scale?: unknown; detail_only?: unknown}[]; key?: string[] };
+export type DatasetInput = { name: string; title?: string; description?: string; columns: { name: string; type: string; label?: string; required?: boolean; values?: Record<string, string>; auto?: boolean; format?: unknown; scale?: unknown; detail_only?: unknown; ref?: unknown}[]; key?: string[] };
 export type ViewVersion = { version: number; sha256: string; author: string; note: string; at: number; active: boolean };
 export type BenchChange = { kind: string; bench: string; target: string; from: number; to: number; actor: string; at: number };
 
@@ -249,7 +249,7 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; d
   const columns = input.columns.map((c, i) => {
     const at = `第 ${i + 1} 列`;
     if (!isObj(c)) throw new BenchError('invalid', `${at} 须为对象`);
-    const ex = Object.keys(c).filter((k) => !['name', 'type', 'label', 'required', 'values', 'auto', 'format', 'scale', 'detail_only'].includes(k));
+    const ex = Object.keys(c).filter((k) => !['name', 'type', 'label', 'required', 'values', 'auto', 'format', 'scale', 'detail_only', 'ref'].includes(k));
     if (ex.length) throw new BenchError('invalid', `${at} 有不认识的键：${ex.join('、')}`);
     if (typeof c.name !== 'string' || !NAME_RE.test(c.name)) throw new BenchError('invalid', `${at}：列名须为小写字母开头，只含小写字母、数字、下划线，最多 48 个字符`);
     if (seen.has(c.name)) throw new BenchError('invalid', `列名重复：${c.name}`);
@@ -278,7 +278,26 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; d
     }
     if (c.detail_only !== undefined && typeof c.detail_only !== 'boolean') throw new BenchError('invalid', `${at}（${c.name}）：detail_only 须为 true 或 false`);
     if (c.auto === true && !(c.type === 'integer' && key.length === 1 && key[0] === c.name)) throw new BenchError('invalid', `${at}（${c.name}）：auto 只用于唯一的整数主键列`);
-    return { name: c.name, type: c.type as ColumnDef['type'], label: c.label ?? '', required: c.required === true || key.includes(c.name), ...(values ? { values } : {}), ...(c.auto === true ? { auto: true as const } : {}), ...(c.format !== undefined ? { format: c.format as Record<string, unknown> } : {}), ...(typeof c.scale === 'number' ? { scale: c.scale } : {}), ...(c.detail_only === true ? { detail_only: true as const } : {}) };
+    // #1247 引用守卫：这一列指同一台另一数据集的一行；require 是附加的等值条件（例如 { status: 'signed' }）
+    let ref: import('../bench-query.ts').ColumnRef | undefined;
+    if (c.ref !== undefined) {
+      const r = c.ref;
+      if (!isObj(r)) throw new BenchError('invalid', `${at}（${c.name}）：ref 须为对象 { dataset, column, require? }`);
+      const rk = Object.keys(r).filter((k) => !['dataset', 'column', 'require'].includes(k));
+      if (rk.length) throw new BenchError('invalid', `${at}（${c.name}）：ref 有不认识的键：${rk.join('、')}`);
+      const target = (r as Record<string, unknown>).dataset, tcol = (r as Record<string, unknown>).column;
+      if (typeof target !== 'string' || !NAME_RE.test(target)) throw new BenchError('invalid', `${at}（${c.name}）：ref.dataset 须为合法的数据集名`);
+      if (typeof tcol !== 'string' || !NAME_RE.test(tcol)) throw new BenchError('invalid', `${at}（${c.name}）：ref.column 须为合法的列名`);
+      const cond = (r as Record<string, unknown>).require;
+      if (cond !== undefined && !isObj(cond)) throw new BenchError('invalid', `${at}（${c.name}）：ref.require 须为对象（列名: 要求的值）`);
+      const require: Record<string, string | number> = {};
+      for (const [k, v] of Object.entries((cond ?? {}) as Record<string, unknown>)) {
+        if (typeof v === 'string' || typeof v === 'number') require[k] = v;
+        else throw new BenchError('invalid', `${at}（${c.name}）：ref.require.${k} 须为文本或数字`);
+      }
+      ref = { dataset: target, column: tcol, ...(Object.keys(require).length ? { require } : {}) };
+    }
+    return { name: c.name, type: c.type as ColumnDef['type'], label: c.label ?? '', required: c.required === true || key.includes(c.name), ...(values ? { values } : {}), ...(c.auto === true ? { auto: true as const } : {}), ...(c.format !== undefined ? { format: c.format as Record<string, unknown> } : {}), ...(typeof c.scale === 'number' ? { scale: c.scale } : {}), ...(c.detail_only === true ? { detail_only: true as const } : {}), ...(ref ? { ref } : {}) };
   });
   for (const k of key) {
     const c = columns.find((x) => x.name === k);
@@ -985,6 +1004,38 @@ export class BenchStoreCore {
     if (others + bytes > this.caps.storeBytes) throw new BenchError('limit', `这个台的数据写入后合计 ${mb(others + bytes)}，超过单台的上限 ${mb(this.caps.storeBytes)}，整批未写入`);
     return bytes;
   }
+  /**
+   * #1247 写前引用守卫：声明了 ref 的列，值必须在同一台的另一个数据集里指到一行，且满足 ref.require 的等值条件。
+   * 在写事务里跑（append/upsert/updateCell 都在事务内调它），不合规就抛 conflict，整批不落。
+   * 旧数据集没声明 ref 时一次都不查（零迁移、零额外开销）。
+   */
+  private async checkRefs(ds: DatasetDef, rows: CheckedRow[]): Promise<void> {
+    const refCols = ds.columns.filter((c) => c.ref);
+    if (!refCols.length) return;
+    const defs = await this.load();
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      for (const c of refCols) {
+        const at = r.cols.indexOf(c.name);
+        if (at < 0) continue;
+        const v = r.vals[at];
+        if (v === null || v === '') continue;
+        const ref = c.ref!;
+        const target = defs.get(ref.dataset);
+        if (!target) throw new BenchError('conflict', `第 ${i + 1} 行 ${c.name}：引用指向的数据集 ${ref.dataset} 不存在`);
+        if (!target.columns.some((x) => x.name === ref.column)) throw new BenchError('conflict', `第 ${i + 1} 行 ${c.name}：引用指向的列 ${ref.dataset}.${ref.column} 不存在`);
+        const conds = [`${physCol(ref.column)} = ?`], params: unknown[] = [v];
+        const wants = Object.entries(ref.require ?? {});
+        for (const [k, want] of wants) { conds.push(`${physCol(k)} = ?`); params.push(want); }
+        const hit = await this.conn.all(`SELECT 1 AS x FROM ${physTable(ref.dataset)} WHERE ${conds.join(' AND ')} LIMIT 1`, params);
+        if (!hit.length) {
+          const req = wants.length ? `（且 ${wants.map(([k, w]) => `${k}=${String(w)}`).join('、')}）` : '';
+          throw new BenchError('conflict', `第 ${i + 1} 行 ${c.name}：引用 ${ref.dataset}.${ref.column}=${String(v)}${req} 不存在`);
+        }
+      }
+    }
+  }
+
   private async insert(ds: DatasetDef, rows: CheckedRow[]): Promise<void> {
     const tbl = physTable(ds.name);
     let n = 0;
@@ -1091,6 +1142,7 @@ export class BenchStoreCore {
       });
     }
     const checked = checkRows(ds, filled, 'full', BENCH_LIMITS.rowsPerWrite, this.caps.writeBytes, { enforceValues: op === 'form' });
+    await this.checkRefs(ds, checked);
     return this.logged(ds, op, rows, ctx, async () => {
       await this.insert(ds, checked);
       return { dataset: ds.name, op, rows: checked.length, row_count: 0, inserted: checked.length, ...(ids && ids.length ? { ids } : {}) };
@@ -1102,6 +1154,7 @@ export class BenchStoreCore {
       const ds = await this.needOpen(name, '按主键改');
       if (!ds.key.length) throw new BenchError('invalid', `数据集 ${ds.name} 没有主键，不能按主键更新`);
       const rows = decodeInput(input, this.caps.writeBytes), checked = checkRows(ds, rows, 'partial', BENCH_LIMITS.rowsPerWrite, this.caps.writeBytes);
+      await this.checkRefs(ds, checked);
       return this.logged(ds, 'upsert', rows, ctx, async () => {
         const tbl = physTable(ds.name), keyCols = ds.key.map(physCol).join(', ');
         const before = Number((await this.conn.all(`SELECT COUNT(*) AS n FROM ${tbl}`))[0].n);

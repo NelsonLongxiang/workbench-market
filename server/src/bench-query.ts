@@ -59,7 +59,9 @@ export function galleryPathOk(p: string): boolean {
  */
 /** #1095 列的显示格式（写法见 server/src/value-format.ts 的 columnNumberSpec，只用于整数列、小数列）；detail_only：只在行详情里显示 */
 export type ColumnFormat = Record<string, unknown>;
-export type ColumnDef = { name: string; type: BenchColumnType; label: string; required: boolean; values?: Record<string, string>; auto?: true; system?: true; format?: ColumnFormat; scale?: number; detail_only?: true };
+/** #1247 引用守卫：这一列的值必须指向同一台内另一数据集的一行（可选带等值条件，例如 status=signed）。 */
+export type ColumnRef = { dataset: string; column: string; require?: Record<string, string | number> };
+export type ColumnDef = { name: string; type: BenchColumnType; label: string; required: boolean; values?: Record<string, string>; auto?: true; system?: true; format?: ColumnFormat; scale?: number; detail_only?: true; ref?: ColumnRef };
 
 /**
  * 来源列（公共区：领域之间的产出物）。只在建数据集时由服务端带 provenance 开关加上，普通的定义建不出来（列名必须小写字母开头）；
