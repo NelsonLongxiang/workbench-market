@@ -72,16 +72,24 @@ function freshness(payload: Record<string, unknown>, data = payload): LifecycleT
 /** reason 里「denied：」后面只认这些已知的生命周期拒绝码；表外的大写文字（可能是令牌样内容）一律不显示，只留外层码（#1337 评审 F1）。
  *  扩展新增拒绝码时在这里加 */
 export const LIFECYCLE_DENIAL_CODES: ReadonlySet<string> = new Set(['NOT_REGISTERED']);
-/** 只认单一大小写的标识符（lc_unavailable、NOT_REGISTERED），不带连字符、空格和混写，任意文字进不来 */
+/** 外层码（code / error.code / error）只照出这几个已知码：就是下面 response() 判「不可用」认的那两个。
+ *  表外但格式像码的，只写「（未登记的错误码）」，不照出原值——32 位十六进制、令牌样小写串都可能落在格式里（#1337 复审 7478461858 非阻断）。
+ *  扩展新增外层码时在这里加 */
+export const LIFECYCLE_OUTER_CODES: ReadonlySet<string> = new Set(['lc_unavailable', 'NOT_REGISTERED']);
+export const UNLISTED_CODE_TEXT = '（未登记的错误码）';
+/** 先按单一大小写标识符过滤（不带连字符、空格和混写）；再看允许表，表外的值不照出 */
 const CODE_TOKEN = /^(?:[a-z][a-z0-9_]{2,39}|[A-Z][A-Z0-9_]{2,39})$/;
-/** #1088 给管理员看的错误码：只取应答里的码（code / error.code / error）和 reason 里「denied：」后面的内层码，
- *  两者都按标识符格式过滤，不带 reason 原文和上游正文；取不到返回 undefined。只在「不可用」态带上（见 response） */
+/** #1088 给管理员看的错误码：只取应答里的码（code / error.code / error）和 reason 里「denied：」后面的内层码。
+ *  两者都只照出允许表里的已知码：外层表外写「（未登记的错误码）」，内层表外不显示；不带 reason 原文和上游正文。
+ *  取不到返回 undefined。只在「不可用」态带上（见 response） */
 export function lifecycleFailureCode(body: unknown): string | undefined {
   const b = record(body);
   if (!b) return undefined;
-  const outer = [b.code, record(b.error)?.code, b.error].find((v): v is string => typeof v === 'string' && CODE_TOKEN.test(v));
+  const raw = [b.code, record(b.error)?.code, b.error].find((v): v is string => typeof v === 'string' && CODE_TOKEN.test(v));
+  const outer = raw === undefined ? undefined : LIFECYCLE_OUTER_CODES.has(raw) ? raw : UNLISTED_CODE_TEXT;
   const match = typeof b.reason === 'string' ? /denied[：:]\s*([A-Z][A-Z0-9_]{2,39})(?=$|[\s,;)，；。）])/.exec(b.reason)?.[1] : undefined;
   const inner = match && LIFECYCLE_DENIAL_CODES.has(match) ? match : undefined;
+  if (outer === UNLISTED_CODE_TEXT && inner) return inner;
   if (outer && inner && inner !== outer) return outer + '（' + inner + '）';
   return outer ?? inner;
 }
