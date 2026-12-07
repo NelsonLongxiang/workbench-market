@@ -266,6 +266,11 @@ with sync_playwright() as p:
             check(f'F1 {path} {mode}：不会显示当前零或泄露先前历史', state.locator('[data-testid=lifecycle-kpi]').inner_text() == '—'
                 and '上次成功数量：7' not in state.inner_text() and '上次成功数量：2' not in state.inner_text()
                 and not pg.get_by_text('stage-review', exact=True).count() and not pg.locator('[data-testid=home-row]').count(), state.inner_text())
+            if mode == 'stale-zero' and path == '/lifecycle':
+                never_text = state.inner_text()
+                check('#1088 全景从未成功（stale、无 last_ok）：写还没有成功同步过，不写过期、上次成功数量 0 或任何时间',
+                    state.get_attribute('data-history') == 'never' and '还没有成功同步过' in never_text and '过期' not in never_text
+                    and '上次成功' not in never_text and '2026' not in never_text and not pg.get_by_role('region', name='上次成功的阶段数量').count(), never_text)
         response_mode = 'history'
     check('F1 历史和权限回归仅发 GET', bool(requests) and set(requests) == {'GET'}, requests)
     ctx.unroute('**/api/lifecycle/**', first_visit)

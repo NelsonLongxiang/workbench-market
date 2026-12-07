@@ -148,6 +148,10 @@ E2在获准隔离实例造下列合成材料，固定旧壳基线头和候选头
 - **确定性自检**：基线树先连截两遍，必须逐像素相同，不同就**拒绝裁决**（退出码 3）并点名页面，不降阈值、不洗基线。无头 Chromium 的圆角抗锯齿等噪声用一组固定的启动开关消除，两边用同一组。
 - **遮罩**：只认 `scripts/lib/screenshot-gate.mjs` 里 `MASKS` 逐条写明原因的动态区；现在为空，确定性自检实测不需要。
 - **失败时**：差异图（不同的像素标红）作为 CI 附件上传，保留 7 天。
+- **U2（视觉与数据基线补全，本轮）**：在片 D 的 9 页上补了无侧栏入口页 `/use/{card}`（frameless-use 的入口，渲染该卡的数据视图），矩阵变 10 页 × 2 视口 = 20 张；同时给合成实例种了一层业务数据——用管理口令给合成管理员一份属主授予，再以固定会话（`session_id=fake-internal-admin-0001`）建一条台、一份数据集与三行，让 `/market`、`/work-items`、`/use/{card}` 截到的不再是空态（台库读的是业务身份，管理口令会被 `bench_views_admin_token_denied` 拒）。
+- **布局轴的落地范围**：`LAYOUTS` 加第二项时，不只 `imageNames()` 变——浏览器一侧（`screenshot-gate-browser.py`）与传给它的 `config.json`（pages/viewports/masks）也要按布局各截一套，`capture` 要按 `LAYOUTS` 迭代，那一次才算矩阵真正含两种布局。
+- **种子与巡检竞态**（#1370 评审必改 1）：种子把台绑到卡片后，启动 +8s 的巡检会给卡片写 `last_checked_at`，`/market` 页脚随之多出「上次检测 …」前缀；`seedData` 末尾把卡片状态等到收敛（`last_checked_at` 非空且两次读值相同，或 15 秒内仍为空）再截图，等待期不裁决像素。
+- **U2 里仍留着的两件**：①**F-APPS**（`/apps/` 沙箱台页）——`POST /api/apps` 现在只允许 task-center 同步（`DIRECT_PUBLISH_CLOSED`），测试里造不出一条台页，需要一条扩展夹具（把 `WM_EXTENSIONS_DIR` 预置成一份静态台）才能截，留给下一片；②**两种布局的矩阵**——`scripts/lib/screenshot-gate.mjs` 已把布局轴（`LAYOUTS`）立出来，但第二项要等片 C（#1352，两个布局插件）合入后加，加完那一次要在片 C 的头重生成基线，旧基线不跨布局复用。
 
 ### 6. 发布与回退边界
 

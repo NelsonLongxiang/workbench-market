@@ -13,15 +13,22 @@ export type LifecycleTime = { asOf?: string; lastOk?: string; stale: boolean };
 type LifecycleSnapshot<T> = { value: T; time: LifecycleTime };
 export type LifecycleResult<T> = LifecycleFailure | (LifecycleSnapshot<T> & { kind: 'ok' | 'stale' });
 
-/** A complete stale reply is a historical snapshot even on the first request. */
+/** A complete stale reply is a historical snapshot even on the first request — but only when it says when it last
+ *  succeeded (last_ok). A stale reply without last_ok is a source that never succeeded: its zeros are not a
+ *  "last successful result" and its as_of is when the snapshot was built, not a success time (#1088). */
 export function historicalLifecycleSnapshot<T>(result: LifecycleResult<T> | null, lastGood: LifecycleSnapshot<T> | null): LifecycleSnapshot<T> | null {
   if (result?.kind !== 'stale') return null;
+  if (!result.time.lastOk) return lastGood;
   if (!lastGood) return result;
   // Compare the effective data times when both are known. On a tie, keep the
   // last complete live read, which may cover more than the degraded source.
   const asOf = result.time.asOf ?? result.time.lastOk;
   const lastAsOf = lastGood.time.asOf ?? lastGood.time.lastOk;
   return asOf && (!lastAsOf || Date.parse(asOf) > Date.parse(lastAsOf)) ? result : lastGood;
+}
+/** #1088 上次成功的时刻：过期快照只认 last_ok；本次会话里成功读过的（不 stale）才用它的数据时点 as_of */
+export function lifecycleSuccessTime(time: LifecycleTime): string | undefined {
+  return time.lastOk ?? (time.stale ? undefined : time.asOf);
 }
 export type LifecycleRead = (path: string) => Promise<LifecycleReply>;
 
