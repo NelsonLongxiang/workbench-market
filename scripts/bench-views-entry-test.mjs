@@ -281,7 +281,14 @@ try {
   r = await srv.call('GET', `${B}/view/versions`, mgr);
   check(r.status === 200 && r.json?.versions?.length === 2 && r.json.versions[0].author === 'user:alpha', '版本清单：记着是谁改的', r.text.slice(0, 200));
   r = await srv.call('GET', `${B}/view/diff?a=1&b=2`, mgr);
-  check(r.status === 200 && r.json?.diff?.some((d) => d.path === '/title'), '两版的差异', r.text.slice(0, 160));
+  check(r.status === 200 && r.json?.diff?.some((d) => d.path === '/title'), '两版的差异', r.text.slice(0, 160))
+  // #1325 S3 返修：差异行的形状（{path, change}，change 只有三种值）
+  check(r.status === 200 && r.json.diff.every((d) => typeof d.path === 'string' && ['added', 'removed', 'changed'].includes(d.change)), '两版差异的每一行都是 {path, change}，change 取 added|removed|changed', r.json?.diff)
+  // 版本不存在：404 且带「没有视图第 N 版」（不是空差异、不是 500）
+  r = await srv.call('GET', `${B}/view/diff?a=1&b=99`, mgr)
+  check(r.status === 404 && typeof r.json?.message === 'string' && r.json.message.includes('没有视图第 99 版'), 'diff 第 99 版：404 并说明没有这一版', { status: r.status, body: r.json })
+  r = await srv.call('GET', `${B}/view/diff?a=1&b=abc`, mgr)
+  check(r.status === 400, 'diff 版本号非整数：400（不当作第 0 版或空差异）', { status: r.status, body: r.json });
   r = await srv.call('POST', `${B}/view/rollback`, { ...mgr, body: { to: 1, base: 2, note: '回到首版' } });
   check(r.status === 200 && r.json?.active_version === 1, '回退：首版重新生效', r.text.slice(0, 120));
   r = await srv.call('GET', `${B}/render?view=overview&p.month=2026-01&p.nope=x`, mgr);
