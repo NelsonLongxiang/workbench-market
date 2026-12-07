@@ -62,7 +62,10 @@ const principals = indexPrincipals({ principals: [
 ok('主体：有显示名用显示名，没有就去掉前缀', principalName('user:alpha', principals) === '甲' && principalName('user:beta', principals) === 'beta' && principalName('user:gamma', principals) === 'gamma');
 ok('主体：形状不对的跳过；应答不是对象按空', principals.size === 3 && indexPrincipals(null).size === 0 && indexPrincipals({ principals: 'x' }).size === 0);
 ok('种类：人、AI 员工、工作台、系统、外部节点', J(['person', 'seat', 'app', 'system', 'node'].map(kindLabel)) === '["人","AI 员工","工作台","系统","外部节点"]' && kindLabel('toString') === '');
-ok('负责人：人是本人；AI 员工是它挂在谁名下', responsibleOf('user:alpha', principals) === '本人' && responsibleOf('seat:robot', principals) === '甲' && responsibleOf('nobody', principals) === '本人');
+ok('负责人：人是本人；AI 员工是它挂在谁名下', responsibleOf('user:alpha', principals) === '本人' && responsibleOf('seat:robot', principals) === '甲');
+ok('负责人：没挂人的非人主体、名册里查不到的主体写未挂人，不冒充本人；挂的人不在名册时用去前缀的标识',
+  responsibleOf('nobody', principals) === '未挂人' && responsibleOf('seat:orphan', indexPrincipals({ principals: [{ id: 'seat:orphan', kind: 'seat', display_name: '孤儿', owner: '', status: 'active' }] })) === '未挂人'
+  && responsibleOf('seat:x', indexPrincipals({ principals: [{ id: 'seat:x', kind: 'app', display_name: '台', owner: 'user:gone', status: 'active' }] })) === 'gone');
 
 const withIds = indexPrincipals({ principals: [{ id: 'user:alpha', kind: 'person', display_name: '甲', owner: '', status: 'active', identities: [{ provider: 'odoo', external_id: 'alpha' }] }] });
 ok('谁给的：本机命令行；管理员登录对得到人用名字，对不到用登录名；其余交给 people.ts', actorLabel(grantActorRaw('cli'), '') === '本机命令行' && actorLabel(grantActorRaw('odoo:alpha', withIds), '') === '甲' && actorLabel(grantActorRaw('odoo:zed', withIds), '') === 'zed' && actorLabel(grantActorRaw('odoo:alpha'), '') === 'alpha' && actorLabel(grantActorRaw('admin-token'), '') === '管理员');
@@ -179,10 +182,10 @@ ok('grantsOf 归一 canonical 字符串与空值，同时保留旧渠道和其�
 // no HTTP, authentication or permission decision is exercised here.
 const ts = createRequire(new URL('../web/package.json', import.meta.url))('typescript');
 const accessPageSource = readFileSync(new URL('../web/src/pages/access/Access.tsx', import.meta.url), 'utf8');
-function accessPageFixture(limited, grant, source = accessPageSource) {
+function accessPageFixture(limited, grant, source = accessPageSource, extraPrincipals = []) {
   const state = {
     grants: { status: 200, body: { grants: [grant] } },
-    principals: { status: 200, body: { principals: [...originPeople.values()] } },
+    principals: { status: 200, body: { principals: [...originPeople.values(), ...extraPrincipals] } },
     roles: { status: 200, body: { roles: [] } }, matrix: { status: 200, body: { blocks: [], kinds: [], roles: [] } },
     limited, me: { authenticated: true, principal: 'user:viewer', roles: [] },
   };
@@ -233,6 +236,20 @@ ok('谁给的列实际回调：只有核准 canonical、没有旧核准标记仍
 ok('谁给的列实际回调：没有核准记录时退回创建 canonical', givenBy(originGrant()) === '操作甲（历史登录）');
 ok('无 canonical 的旧记录明确未知操作人，不从当前旧登录关联认人',
   givenBy(originGrant({ created_by_principal: null, approved_by: 'odoo:reused' })) === '未记录操作人（历史登录）');
+
+// 「其他主体」表的「挂在谁名下」列：执行真实 Access JSX 的列回调
+function ownerCell(principalId, extra = []) {
+  const page = accessPageFixture(false, originGrant({ principal_id: principalId, status: 'active' }), accessPageSource, extra);
+  const table = nodes(page).find(n => n.props?.['data-testid'] === 'acc-other-table');
+  const col = table.props.columns.find(c => c.title === '挂在谁名下');
+  return col.render(undefined, table.props.dataSource[0]);
+}
+const orphanCell = ownerCell('seat:orphan', [{ id: 'seat:orphan', kind: 'seat', display_name: '孤儿', owner: '', status: 'active' }]);
+ok('其他主体表：没挂人的 AI 员工写未挂人并用提醒标签，不写成本人',
+  orphanCell.type === 'Tag' && text(orphanCell) === '未挂人' && orphanCell.props['data-testid'] === 'acc-other-unowned');
+ok('其他主体表：名册里查不到的主体同样写未挂人', text(ownerCell('seat:ghost')) === '未挂人');
+ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
+  ownerCell('seat:bot', [{ id: 'seat:bot', kind: 'seat', display_name: '机器人', owner: 'user:operator-a', status: 'active' }]) === '操作甲');
 
 // ---------- #1093：旧部门负责人被同人同范围领域负责人接替 + 非人主体清单与页头双计数 ----------
 {
