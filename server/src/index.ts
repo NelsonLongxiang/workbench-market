@@ -58,6 +58,7 @@ import { registerAttentionRoutes } from './routes/attention.ts';
 import { registerWorkItemRoutes } from './routes/work-items.ts';
 import { registerWorkItemAttachmentRoutes } from './routes/work-item-attachments.ts';
 import { registerRosterRoutes } from './routes/a2a-roster.ts';
+import { registerNodeDecisionRoutes } from './routes/node-decisions.ts';
 import { registerSettingsRoutes } from './routes/settings.ts';
 import { settingsViewsLeak } from './settings-view.ts';
 import { registerAdminTokenRoutes } from './routes/admin-token.ts';
@@ -554,6 +555,8 @@ const REMOTE_ALLOW_PREFIX = [
   /^\/api\/teams\/(assign|unassign|reassign|assistant)$/,
   // 会话写回只放精确业务路径；路由核登录人和当前席位。配对仍经管理员面。
   /^[/]api[/]teams[/]seat-session$/,
+  // #1107 A：市场属主确认节点决策卡（路由内认人、核同源、判属主；只此一条路径，配对仍经管理员面）
+  /^[/]api[/]a2a[/]decision-cards[/]decide$/,
   // 授予的放行（L19）：管理层、属主多半不是管理员。路由内认人、核同源，三档规则判能不能放行；只此一条子路径
   /^\/api\/grants\/[1-9]\d{0,15}\/approve$/,
   // 驾驶舱的建、改、删：路由在处理之前自己判（cockpit-access.ts：管理员照旧；登录的人交给判定，管理层预设点名了这三个动作）
@@ -2179,6 +2182,7 @@ registerAttentionRoutes(http, { markAdmin, adminGuard, adminHeaderOk, adminToken
 registerWorkItemRoutes(http, { markAdmin, adminGuard, adminTokenOk: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined), crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 阶段八 8d：事项页的时间线
 registerWorkItemAttachmentRoutes(http, { markAdmin, adminGuard, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 「安排一件事」的附件：上传、人读（跟事项走）、接单节点凭回执令牌取
 registerRosterRoutes(http, { markAdmin, adminGuard, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 阶段七：团队名册的读（登录即可读，只有席位信息）
+registerNodeDecisionRoutes(http, { markAdmin, adminGuard, adminActor, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // #1107 A：市场页确认节点决策卡
 
 // ---------- 扩展（WM_EXTENSIONS_DIR）：挂在身份/写门之后、SPA 回落之前；加载失败拒绝启动 ----------
 try {

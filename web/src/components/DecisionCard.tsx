@@ -12,6 +12,7 @@ import { App, Button, Checkbox, Input, Popconfirm, Radio, Space, Tag, Typography
 import { apiFetch } from '../admin-token';
 import { attentionChanged, canRememberKnowledge, getRememberDefaults, postCreatorDecision, postRememberLater } from '../api';
 import RememberFields from './RememberFields';
+import HostDecisionConfirm from './HostDecisionConfirm';
 import { REMEMBER_LABEL, answeredWithRemember, defaultsOf, rememberLaterResult, rememberPayload, rememberProblem, type RememberDefaults, type Visibility } from '../remember-view';
 import { answerChoices, answerLabel, confirmButtonText, answerRoute, answerViaOf, viaInputLabel, viaTakesRemember, workItemIdOf, viaBody, viaError, viaInput, viaPath, waited, type AttentionItem, isStuck, stuckLabel } from '../attention-view';
 import { cardWording, splitAskTitle } from '../home-view';
@@ -85,7 +86,7 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
   const grant = grantDetailOf(item);
   const gc = grant ? grantCard(grant) : null;
   const via = answerViaOf(item);
-  // 团队的决策卡（T8）：只展示，拍板到宿主上
+  // 团队的决策卡（T8）：缺省到宿主上拍板；能在市场确认的（#1107 A）另有确认入口
   const hd = hostDecisionOf(item);
   const hc = hd ? hostDecisionCard(hd, teamLabel) : null;
   /** 这个答法要先填的一项：条目自带答复入口的照它说的（可以是选填），其余按来源的表 */
@@ -196,9 +197,10 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
     {hc && <div className="wm-decision-lines" data-testid="decision-host">
       {hc.lines.map((l, i) => <Typography.Text key={i} type="secondary">{l}</Typography.Text>)}
     </div>}
+    {hd?.confirm && <HostDecisionConfirm decision={hd} confirm={hd.confirm} onDone={() => { attentionChanged(); onDone(); }} />}
     {hc && <Space wrap size={8} className="wm-decision-actions">
       {hd?.decideAt
-        ? <Button type="primary" href={hd.decideAt} target="_blank" rel="noopener noreferrer" data-testid="decision-host-go">去宿主拍板 →</Button>
+        ? <Button type={hd.confirm ? 'default' : 'primary'} href={hd.decideAt} target="_blank" rel="noopener noreferrer" data-testid="decision-host-go">去宿主拍板 →</Button>
         : <Typography.Text type="secondary" className="wm-caption" data-testid="decision-where">{hc.where}</Typography.Text>}
     </Space>}
     {rc && <div className="wm-decision-lines" data-testid="decision-run">

@@ -160,10 +160,30 @@ export function grantDoneText(body: unknown): string {
   return t ? `办好了：已为「${t}」开了台库，授予也写上了` : '办好了：顺带开了台库，授予也写上了';
 }
 
-/** 团队的决策卡（T8，来源 a2a-decisions）：宿主上的观察者或总工提给属主的一道选择题。第一期只展示，拍板到宿主上（卡片上的「去宿主拍板 →」）。
+/** 团队的决策卡（T8，来源 a2a-decisions）：宿主上的观察者或总工提给属主的一道选择题。缺省到宿主上拍板（卡片上的「去宿主拍板 →」）；
+ *  条目带了 detail.confirm 的（节点配了决卡委托、看的人是属主），可以在卡片上直接确认（#1107 A）。
  *  卡片写清：谁提的（观察者 / 总工、哪个宿主上的哪个团队）、多急（P0～P3）、问什么、有哪几个选项、建议选哪个和理由、带了哪些附件 */
 export type HostDecision = { host: string; team: string; proposer: string; level: string; question: string; options: string[]; recommended: string; reason: string;
-  files: { name: string; size: number }[]; decideAt: string | null };
+  files: { name: string; size: number }[]; decideAt: string | null; confirm: HostConfirm | null };
+/** 确认时指认哪张卡的哪一版：服务端只在能确认时给；缺一项就当没给 */
+export type HostConfirm = { key_fingerprint: string; team: string; card_id: string; rev: number };
+export const HOST_CONFIRM_PATH = '/api/a2a/decision-cards/decide';
+function hostConfirmOf(v: unknown): HostConfirm | null {
+  if (!v || typeof v !== 'object') return null;
+  const c = v as Record<string, unknown>;
+  return str(c.key_fingerprint) && str(c.team) && str(c.card_id) && typeof c.rev === 'number' && Number.isSafeInteger(c.rev) && c.rev > 0
+    ? { key_fingerprint: str(c.key_fingerprint), team: str(c.team), card_id: str(c.card_id), rev: c.rev } : null;
+}
+/** 确认前要说清的话：不能撤回；带附件的卡定了之后节点上可能取不到附件 */
+export const hostConfirmWarning = (d: Pick<HostDecision, 'files'>): string =>
+  d.files.length ? `确认后不能撤回。卡上有 ${d.files.length} 个附件，定了之后节点上可能取不到，要看请先到宿主上取。` : '确认后不能撤回。';
+/** 没办成时说什么：服务端给了说法就用它的；没连上的不让人直接重试 */
+export function hostConfirmError(status: number, body: unknown): string {
+  const b = body && typeof body === 'object' ? body as Record<string, unknown> : {};
+  if (status === 401) return '请用属主账号重新登录后再确认';
+  if (status === 0) return '没有收到结果，请到宿主上核对这张卡，不要直接重试';
+  return (str(b.message) || (str(b.code) ? str(b.error) : '') || '没办成，请到宿主上拍板').slice(0, 500);
+}
 export function hostDecisionOf(item: Pick<AttentionItem, 'source'> & { detail?: unknown }): HostDecision | null {
   if (item.source !== 'a2a-decisions' || !item.detail || typeof item.detail !== 'object') return null;
   const d = item.detail as Record<string, unknown>;
@@ -174,8 +194,8 @@ export function hostDecisionOf(item: Pick<AttentionItem, 'source'> & { detail?: 
   });
   return {
     host: str(d.host).trim(), team: str(d.team).trim(), proposer: str(d.proposer_kind), level: /^P[0-3]$/.test(str(d.level)) ? str(d.level) : '',
-    question: str(d.question).trim(), options: (Array.isArray(d.options) ? d.options : []).filter((o): o is string => typeof o === 'string' && !!o.trim()).map((o) => o.trim()),
-    recommended: str(d.recommended).trim(), reason: str(d.reason).trim(), files, decideAt: hostDecideAt(item),
+    question: str(d.question).trim(), options: (Array.isArray(d.options) ? d.options : []).filter((o): o is string => typeof o === 'string' && !!o.trim()).map((o) => o.trim()), // 服务端存的选项已经去过首尾空白，原样可以回传
+    recommended: str(d.recommended).trim(), reason: str(d.reason).trim(), files, decideAt: hostDecideAt(item), confirm: hostConfirmOf(d.confirm),
   };
 }
 /** 附件大小：B / KB / MB；认不出写「大小不明」 */

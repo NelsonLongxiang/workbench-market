@@ -8,7 +8,8 @@
 (d) 申请写的是还没开台库的卡片（detail.bench_registered=false，属主 11-18 踩到的那种）：卡片写明批准会顺带开台库、链到这张卡片；
     侧栏「全景」的计数算上它；批准后应答带 opened_bench，提示说开了哪个台库。MCP 网关的「权限申请」没有待批时指去「等你拍板」。
 (e) 团队的决策卡（T8，来源 a2a-decisions，只展示）：带宿主拍板地址的进全景「等你拍板」和侧栏计数，按钮「去宿主拍板 →」新标签打开、不带来源页；
-    地址是空串或 javascript: 的归「要到别处处理」、不计数、不给链接；没有这个来源（非属主）时什么也不显示、不计数。"""
+    地址是空串或 javascript: 的归「要到别处处理」、不计数、不给链接；没有这个来源（非属主）时什么也不显示、不计数。
+    带 detail.confirm 的卡（#1107 A）能在卡片上选一项确认：发给 POST /api/a2a/decision-cards/decide，拒了照服务端的说法提示。"""
 import json, re, sys
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 cfg = json.load(open(sys.argv[1])); M = cfg['base']
@@ -232,6 +233,47 @@ with sync_playwright() as p:
           and d2.locator('a').count() == 0 and d3.locator('a').count() == 0 and d3.locator('[data-testid=decision-host-go]').count() == 0, pg.locator('main').inner_text()[:400])
     check('页面上哪儿都没有 javascript: 链接', pg.locator('a[href^="javascript:" i]').count() == 0)
     check('决策卡这几页没有报错', not errs, errs)
+    ctx.close()
+    # #1107 A：条目带 detail.confirm 的（节点配了决卡委托）能在卡片上确认；不带的没有这个入口
+    REF = {'key_fingerprint': 'sha256:' + '0' * 64, 'team': 'synthetic/canvas/team-a', 'card_id': 'c-confirm', 'rev': 3}
+    conf = deccard('c1', HOST); conf['detail']['confirm'] = REF
+    posted, answer = [], {'status': 409, 'body': {'ok': False, 'code': 'node_decision_changed', 'error': '这张卡在节点上变过了'}}
+    def decide(r):
+        posted.append({'method': r.request.method, 'body': r.request.post_data_json, 'admin': bool(r.request.headers.get('x-admin-token'))})
+        r.fulfill(status=answer['status'], content_type='application/json', body=json.dumps(answer['body']))
+    ctx = ctx_for(b, cfg['admin_session'], [conf, deccard('c2', HOST)])
+    ctx.route('**/api/a2a/decision-cards/decide', decide)
+    pg = ctx.new_page(); pg.set_default_timeout(10000)
+    visit(pg, '/')
+    c1, c2 = card('下周先上哪个？c1'), card('下周先上哪个？c2')
+    submit = c1.locator('[data-testid=decision-host-submit]')
+    check('带 confirm 的卡有确认入口，宿主链接照留；不带的没有确认入口；没选之前确认按钮点不了，开页不发写请求',
+          c1.locator('[data-testid=decision-host-confirm]').count() == 1 and c1.locator('[data-testid=decision-host-go]').count() == 1
+          and c2.locator('[data-testid=decision-host-confirm]').count() == 0 and submit.is_disabled() and not posted)
+    def confirm_once():
+        submit.click()
+        pop = pg.locator('.ant-popover:visible')
+        # 弹层可见的那一刻文字不一定读得到：等带着提示语的那一层，再按节点文字读（不依赖排版时机）
+        soft(lambda: pop.filter(has_text='不能撤回').wait_for(timeout=5000))
+        said = (pop.first.text_content() or '') if pop.count() else ''
+        pop.get_by_role('button', name=re.compile(r'^确\s*认$')).click()
+        return said
+    c1.locator('[data-testid=decision-host-options]').get_by_text('甲方案').click()
+    said = confirm_once()
+    until(pg, lambda: len(posted) == 1)
+    soft(lambda: pg.locator('.ant-message', has_text='这张卡在节点上变过了').wait_for(timeout=5000))
+    check('确认前再问一次，说不能撤回和附件；服务端拒了照它的说法提示，入口还在',
+          '不能撤回' in said and '1 个附件' in said and pg.locator('.ant-message', has_text='这张卡在节点上变过了').count() >= 1
+          and c1.locator('[data-testid=decision-host-confirm]').count() == 1, said)
+    check('发出去的是这张卡的指认和选中的选项，不带管理员口令头', posted and posted[0] == {'method': 'POST', 'body': {**REF, 'option': '甲方案'}, 'admin': False}, posted)
+    answer.update(status=200, body={'ok': True, 'state': 'decided'})
+    c1.locator('[data-testid=decision-host-note]').fill('合成补充')
+    confirm_once()
+    until(pg, lambda: len(posted) == 2)
+    soft(lambda: c1.locator('[data-testid=decision-host-done]').wait_for(timeout=5000))
+    check('定成了：带上补充说明，入口收起、写「等节点回报」',
+          len(posted) == 2 and posted[1]['body'] == {**REF, 'option': '甲方案', 'note': '合成补充'}
+          and c1.locator('[data-testid=decision-host-done]').count() == 1 and c1.locator('[data-testid=decision-host-confirm]').count() == 0, posted)
     ctx.close()
     # 非属主：服务端不列这个来源（sources 里 visible 为假），页面上什么也没有、不计数
     ctx = b.new_context(viewport={'width': 1440, 'height': 900})
