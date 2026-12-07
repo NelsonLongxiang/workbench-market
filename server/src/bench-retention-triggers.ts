@@ -15,6 +15,8 @@
  */
 export type BenchDialectName = 'sqlite' | 'postgres';
 
+/** PG 侧语句用 CREATE OR REPLACE TRIGGER，需要 PostgreSQL 14+（与报告族守护 db.ts:3239 同一口径；实际行为仍须经真实 PG 角色验收——本仓未起 PG，NOT_RUN）。 */
+
 /** bs_dataset_versions：整行建好即不改（无 UPDATE 路径；清旧只是 DELETE） */
 const DATASET_VERSIONS_SQLITE = [
   `CREATE TRIGGER IF NOT EXISTS bs_dataset_versions_immutable BEFORE UPDATE ON bs_dataset_versions

@@ -54,7 +54,10 @@ for (const col of VERSION_SETTABLE) {
 }
 
 // 2) 拦：快照除 reason 外逐列都拦
-for (const col of RETENTION_GUARDS.snapshots.columns) {
+// 期望列清单硬编码（评审 7491471921 非阻断项）：测试核对模块清单，而不是测自己——模块清单少了列时这里仍会红
+const EXPECTED_SNAPSHOT_GUARDED = ['id', 'dataset', 'dataset_version', 'row_count', 'content', 'content_sha256', 'author', 'at'];
+ok('模块声明的快照守卫列与期望清单一致', JSON.stringify(RETENTION_GUARDS.snapshots.columns) === JSON.stringify(EXPECTED_SNAPSHOT_GUARDED), RETENTION_GUARDS.snapshots.columns);
+for (const col of EXPECTED_SNAPSHOT_GUARDED) {
   const val = (col === 'row_count' || col === 'id' || col === 'dataset_version' || col === 'at') ? '99' : "'zz'";
   const r = blockedBy(() => db.prepare('UPDATE bs_snapshots SET ' + col + ' = ' + val + ' WHERE id = 1').run(), '只有 reason 允许改');
   ok('拦：bs_snapshots 改 ' + col + ' 被触发器拒（消息来自触发器）', r.blocked, r.why);
