@@ -38,7 +38,7 @@ import type express from 'express';
 import type { HttpService } from '../http.ts';
 import { svc } from '../context.ts';
 import { identity, IDENTITY_UNAVAILABLE, sourceDown } from '../identity.ts';
-import { COCKPIT_ID_MAX, dueAtOf, isCreator, overdueOf, PRIORITIES, priorityOf, STATES, type WorkItemService, type WorkItemState } from '../services/work-item.ts';
+import { COCKPIT_ID_MAX, dueAtOf, isCreator, overdueOf, PRIORITIES, priorityOf, STATES, type WorkItemRow, type WorkItemService, type WorkItemState } from '../services/work-item.ts';
 import type { PrincipalService } from '../services/principal.ts';
 import type { TeamService } from '../services/team.ts';
 import { answerItemAsk, CREATOR_ANSWERS, decideItemAnswer } from '../attention-answers.ts';
@@ -364,8 +364,8 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
         specDigest: typeof body.spec_digest === 'string' ? body.spec_digest : undefined,
         confirmedBy: seat.actor,
         authBasis: seat.actor === 'admin' ? 'admin' : 'principal',
-        // provenance 只认显式真值；缺省一律留 0，触发器会挡住任何试图直接置 active 的路径。
-        provenanceVerified: body.provenance_verified === true,
+        // 不读请求体里的 provenance_verified：来源核验不属本片，确认后一律停在 pending_confirm。
+        // 调用方自报就能让判据生效，等于绕过库里「active 必须来源真核」那条。
       });
       if (!result.ok) {
         const status = result.code === 'binding_not_found' ? 404

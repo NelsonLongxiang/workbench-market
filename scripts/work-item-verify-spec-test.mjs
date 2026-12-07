@@ -15,6 +15,7 @@ import { once } from 'node:events';
 import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from './owned-script-fixture.mjs';
 import { freePort } from './lib/free-port.mjs';
@@ -131,6 +132,40 @@ try {
   const selfConfirm = await call(confirmPath(bindingId), SESSIONS.alpha, { revision: 1, goal_payload_sha256: GOAL, spec_digest: SPEC }, ADMIN);
   assert.equal(selfConfirm.status, 400, "自审应被拒");
   assert.equal(selfConfirm.body.error, "self_confirm_denied");
+
+  // 6 非挂者确认成功——但**只能停在 pending_confirm**
+  //   本片不做来源核验，所以 active 不可达：谁都不能靠请求体把一个判据变成生效。
+  //   身份构造说明：带管理口令的请求一律记 actor='admin'，所以经 HTTP 造不出一对「挂者≠确认人」。
+  //   这里直接 seed 一条 submitted_by 不是 admin 的候选（与回放里 seed 造前提同一手法），
+  //   再用管理员口令确认——这样确认人（admin）与挂者（someone-else）确实不同名。
+  const db = new DatabaseSync(join(data, 'workbench-market.db'));
+  const seeded = "wivb_" + "a".repeat(18);
+  db.prepare(`INSERT OR REPLACE INTO work_item_verify_spec_bindings
+    (id, item_id, revision, status, provenance_verified, goal_payload_sha256, material_id, spec_id, spec_version, spec_digest, submitted_by, author_principal, created_at, updated_at)
+    VALUES (?, ?, 1, 'pending_confirm', 0, ?, '', 'spec_seeded', 1, ?, 'someone-else', 'user:author', '2026-12-07T00:00:00Z', '2026-12-07T00:00:00Z')`)
+    .run(seeded, id, GOAL, SPEC);
+  db.close();
+  const CLI = ADMIN;
+  const ok = await call(confirmPath(seeded), null, { revision: 1, goal_payload_sha256: GOAL, spec_digest: SPEC }, CLI);
+  assert.equal(ok.status, 202, JSON.stringify(ok.body));
+  assert.equal(ok.body.binding.status, "pending_confirm", "非挂者确认成功后仍须停在 pending_confirm");
+  assert.equal(ok.body.binding.provenance_verified, false, "provenance 不由确认行动置真");
+  assert.notEqual(ok.body.confirmation.confirmed_by, "someone-else", "确认人必须不是挂者");
+
+  // 6b 请求体自带 provenance_verified:true 也不能把它推过去——这一位不由调用方声明
+  const fresh2 = await call(specPath, SESSIONS.alpha, { spec_id: "spec_selfclaim", spec_version: 1, goal_payload_sha256: GOAL, spec_digest: SPEC }, ADMIN);
+  assert.equal(fresh2.status, 202, JSON.stringify(fresh2.body));
+  assert.equal(fresh2.body.binding.status, "pending_confirm");
+  const claimed = await call(confirmPath(fresh2.body.binding.id), null, { revision: fresh2.body.revision, goal_payload_sha256: GOAL, spec_digest: SPEC, provenance_verified: true }, CLI);
+  assert.equal(claimed.status, 202, JSON.stringify(claimed.body));
+  assert.equal(claimed.body.binding.status, "pending_confirm", "自报 provenance_verified 不得使候选转 active");
+  assert.equal(claimed.body.binding.provenance_verified, false, "自报一概不采信");
+
+  // 6c 确认落账之后候选字段没被改写（事务只写确认行与状态位）
+  const after = await call(`/api/work-items/${id}/verify`, SESSIONS.alpha);
+  assert.equal(after.status, 200);
+  assert.equal(after.body.latest_binding.status, "pending_confirm");
+  assert.equal(after.body.active_binding, null, "本片刻意没有把候选置 active 的路径");
 
   console.log("work-item-verify-spec-test: PASS（跨站403、非法400、pending_confirm、幂等冲突、摘要失配、自审拒绝）");
 } finally {

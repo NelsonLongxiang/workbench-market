@@ -181,7 +181,6 @@ export interface ConfirmSpecInput {
   specDigest?: string;
   confirmedBy: string;
   authBasis?: string;
-  provenanceVerified?: boolean;
 }
 
 export type ConfirmSpecResult =
@@ -371,29 +370,48 @@ export class WorkItemVerifyService extends Service {
     ).get(row.id, row.revision) as SpecConfirmationRow | undefined;
 
     if (existing) {
-      if (existing.revoked_at === '') return { ok: true, confirmation: toConfirmationView(existing) };
+      // 读面视图用 null 表示「没有确认」；ConfirmSpecResult 的可选字段是「有这个键才有值」，
+      // 所以没有确认时整个键都不写，而不是写 undefined。
+      if (existing.revoked_at === '') {
+        // 重复确认：应答形状与首次确认保持一致，同样带 binding（判词非阻断项②）。
+        const view = toConfirmationView(existing);
+        const binding = toBindingView(row, existing);
+        return view ? { ok: true, binding, confirmation: view } : { ok: true, binding };
+      }
       return { ok: false, code: 'confirmation_revoked' };
     }
 
     const at = nowIso();
-    db.prepare(`
-      INSERT INTO work_item_verify_spec_confirmations (
-        binding_id, item_id, revision, goal_payload_sha256, spec_digest,
-        confirmed_by, author_principal, auth_basis, confirmed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      row.id, item.id, row.revision, row.goal_payload_sha256, row.spec_digest,
-      input.confirmedBy, row.author_principal, input.authBasis ?? '', at,
-    );
+    // 确认落账与候选状态更新放进同一事务：UPDATE 若被触发器挡下，不会留下一条「确认了、候选却没动」的记录。
+    db.exec('BEGIN');
+    try {
+      db.prepare(`
+        INSERT INTO work_item_verify_spec_confirmations (
+          binding_id, item_id, revision, goal_payload_sha256, spec_digest,
+          confirmed_by, author_principal, auth_basis, confirmed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        row.id, item.id, row.revision, row.goal_payload_sha256, row.spec_digest,
+        input.confirmedBy, row.author_principal, input.authBasis ?? '', at,
+      );
 
-    // 采用确认独立落账后，候选才转 active；触发器要求 provenance_verified=1，否则这里会抛。
-    const verified = input.provenanceVerified === true;
-    db.prepare(
-      'UPDATE work_item_verify_spec_bindings SET status = ?, provenance_verified = ?, updated_at = ? WHERE id = ?'
-    ).run(verified ? 'active' : 'pending_confirm', verified ? 1 : 0, at, row.id);
+      // #941 分片 2b 不做来源核验，所以这一位**不由调用方声明**：确认落账后候选一律停在
+      // pending_confirm。库里 active 必须 provenance_verified=1，而这一位要等真正能核来源的那一片
+      // 由服务端自己算出——本片不存在任何把它置 1 的路径。
+      db.prepare(
+        'UPDATE work_item_verify_spec_bindings SET status = ?, provenance_verified = ?, updated_at = ? WHERE id = ?'
+      ).run('pending_confirm', 0, at, row.id);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
 
     const fresh = db.prepare('SELECT * FROM work_item_verify_spec_bindings WHERE id = ?').get(row.id) as SpecBindingRow;
     const confirmation = readConfirmation(row.id, row.revision);
-    return { ok: true, binding: toBindingView(fresh, confirmation), confirmation: confirmation ? toConfirmationView(confirmation) : undefined };
+    const view = toConfirmationView(confirmation);
+    return view
+      ? { ok: true, binding: toBindingView(fresh, confirmation), confirmation: view }
+      : { ok: true, binding: toBindingView(fresh, confirmation) };
   }
 }
