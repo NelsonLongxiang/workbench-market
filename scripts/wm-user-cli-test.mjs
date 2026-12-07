@@ -24,6 +24,7 @@ const server = http.createServer((req, res) => {
     return send(200, { view: { version, active_version: 3, content: { views: [{ key: 'main' }] } } })
   }
   if (url.pathname === '/api/bench-views/demo/datasets') return send(200, { datasets: [{ name: 'orders', title: '订单', row_count: 2, data_bytes: 64 }] })
+  if (url.pathname === '/api/bench-views/demo/view/versions') return send(200, { versions: [{ version: 2, sha256: 'b'.repeat(64), author: 'owner', note: 'second', at: 2, active: true }, { version: 1, sha256: 'a'.repeat(64), author: 'owner', note: 'first', at: 1, active: false }] })
   if (url.pathname === '/api/bench-views/echo/view') return send(200, { echo: req.headers.authorization ?? '' })
   return send(404, { error: 'bench_not_found' })
 })
@@ -65,6 +66,11 @@ try {
   const j3 = parse(r3.stdout)
   const q3 = seen.at(-1)
   ok('A4 datasets list：GET /datasets，返回 datasets[0].name=orders', q3?.method === 'GET' && q3?.url === '/api/bench-views/demo/datasets' && r3.status === 0 && j3?.datasets?.[0]?.name === 'orders', q3)
+
+  const r4b = await run(['view', 'versions', 'demo'], xdg)
+  const j4b = parse(r4b.stdout)
+  const q4b = seen.at(-1)
+  ok('A10 view versions：GET /view/versions，降序且恰一条 active:true', q4b?.url === '/api/bench-views/demo/view/versions' && r4b.status === 0 && j4b?.versions?.length === 2 && j4b.versions[0].active === true && j4b.versions[1].active === false, q4b)
 
   const r4 = await run(['view', 'get', 'missing'], xdg)
   ok('A5 拒绝路径：404 退出 1，stderr 带 HTTP 404 与 bench_not_found', r4.status === 1 && /HTTP 404/.test(r4.stderr) && /bench_not_found/.test(r4.stderr), r4.stderr)
