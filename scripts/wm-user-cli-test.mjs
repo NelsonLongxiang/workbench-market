@@ -31,6 +31,8 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/bench-views/echo/view') return send(200, { echo: req.headers.authorization ?? '' })
   if (url.pathname === '/api/bench-views/retired/view') return send(200, { view: { version: 1, active_version: 1 } })
   if (url.pathname === '/api/bench-views/stale/view') return send(200, { view: { version: 3, active_version: 3 } })
+  if (url.pathname === '/api/bench-views/noversion/view') return send(200, { view: { version: 1, active_version: 1 } })
+  if (req.method === 'POST' && url.pathname === '/api/bench-views/noversion/view/rollback') return send(404, { error: '没有视图第 99 版' })
   if (req.method === 'POST' && url.pathname === '/api/bench-views/demo/view/rollback') {
     let raw = ''
     req.on('data', (d) => { raw += d })
@@ -92,7 +94,17 @@ try {
 
   const r4d = await run(['view', 'rollback', 'demo', '2'], xdg)
   const j4d = parse(r4d.stdout)
-  ok('A12 view rollback：自动读 active 作 base（3），POST body {to:2,base:3}，退出 0', r4d.status === 0 && rollbackBodies.at(-1)?.to === 2 && rollbackBodies.at(-1)?.base === 3 && j4d?.active_version === 2, { body: rollbackBodies.at(-1), out: r4d.stdout, err: r4d.stderr })
+  ok('A12 view rollback：自动读 active 作 base（3），POST body {to:2,base:3,note}，退出 0', r4d.status === 0 && rollbackBodies.at(-1)?.to === 2 && rollbackBodies.at(-1)?.base === 3 && typeof rollbackBodies.at(-1)?.note === 'string' && rollbackBodies.at(-1).note.length > 0 && j4d?.active_version === 2, { body: rollbackBodies.at(-1), out: r4d.stdout, err: r4d.stderr })
+
+  const beforeRollback = rollbackBodies.length
+  const r4d0 = await run(['view', 'rollback', 'demo'], xdg)
+  ok('A15 缺 --to：退出 1 且不发回滚请求（参数校验）', r4d0.status === 1 && rollbackBodies.length === beforeRollback, r4d0.stderr)
+
+  const r4e0 = await run(['view', 'rollback', 'noversion', '99'], xdg)
+  ok('A16 版本不存在：404 退出 1，stderr 带 HTTP 404 与「没有视图第 99 版」', r4e0.status === 1 && /HTTP 404/.test(r4e0.stderr) && /没有视图第 99 版/.test(r4e0.stderr), r4e0.stderr)
+
+  const r4g = await run(['view', 'rollback', 'demo', '2', '--note', '手工回滚'], xdg)
+  ok('A17 --note 透传：POST body note=手工回滚', r4g.status === 0 && rollbackBodies.at(-1)?.note === '手工回滚', rollbackBodies.at(-1))
 
   const r4e = await run(['view', 'rollback', 'retired', '2'], xdg)
   ok('A13 回滚被拒：400 且 stderr 含「引用的数据集或列现在已经不在了」', r4e.status === 1 && /HTTP 400/.test(r4e.stderr) && /引用的数据集或列现在已经不在了/.test(r4e.stderr), r4e.stderr)
