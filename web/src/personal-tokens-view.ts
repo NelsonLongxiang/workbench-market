@@ -18,9 +18,9 @@ const NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,47}$/u;
 export const NAME_HINT = '1～48 个字母、数字、空格、点、短横线或下划线，以字母或数字开头';
 /** 兜底的五项作用域（与后端 PERSONAL_TOKEN_SCOPES 同 id）；只有报告维度不按台 */
 export const SCOPES: ScopeDef[] = [
-  { key: 'bench:read', label: '读台数据', description: '查询数据、读报告', perBench: true },
+  { key: 'bench:read', label: '读台数据', description: '查询数据、读视图与报告', perBench: true },
   { key: 'bench:write', label: '写台数据', description: '定义数据集、写入行', perBench: true },
-  { key: 'view', label: '改视图', description: '保存台的视图描述', perBench: true },
+  { key: 'view', label: '改视图', description: '保存/回滚视图', perBench: true },
   { key: 'grants', label: '批授权', description: '看台上的 MCP 授予、批准或驳回申请', perBench: true },
   { key: 'report-dimensions', label: '报告维度', description: '维度模板发版、复核、激活；绑定到台时也要选那个台', perBench: false },
 ];

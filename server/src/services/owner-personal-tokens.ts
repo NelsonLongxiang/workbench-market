@@ -7,9 +7,9 @@ import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
 
 export const PERSONAL_TOKEN_SCOPES = [
-  { id: 'bench:read', label: '读取台数据', description: '查询指定台的数据集并读取报告。' },
+  { id: 'bench:read', label: '读取台数据', description: '查询指定台的数据集与数据集定义，读视图描述、历史版本和差异，并读取报告。' },
   { id: 'bench:write', label: '写入台数据', description: '定义指定台的数据集，以及新增、更新或删除行。' },
-  { id: 'view', label: '保存视图', description: '保存指定台的视图配置。' },
+  { id: 'view', label: '保存视图', description: '保存指定台的视图配置，并回滚生效版本。' },
   { id: 'grants', label: '处理 MCP 申请', description: '查看指定台的 MCP 授予并处理申请。' },
   { id: 'report-dimensions', label: '管理报告维度', description: '按既有权限发布、复核和激活维度模板，可绑定到已选的台。' },
 ] as const;
