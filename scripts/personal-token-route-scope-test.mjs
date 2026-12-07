@@ -2,7 +2,14 @@
 /** #1325 返修：个人令牌按 scope 放行五条数据视图路由（S1–S4 共用）。
  *  核定：数据集清单/读视图/看版本/比差异 → bench:read；回滚 → view（视图写类）。
  *  再按令牌实际 scopes 模拟准入：bench:read 令牌放行四条读、拒绝回滚；view 令牌相反。 */
-import { personalTokenTargetOf } from '../server/src/routes/owner-personal-tokens.ts'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+
+// 先隔离 DATA_DIR 再 import 路由模块：该模块 import 时会打开台库并跑后台回填，
+// 不隔离就会连默认的 server/data（部署机上即正式库）。
+const DATA = mkdtempSync(join(process.cwd(), 'tmp/personal-token-scope-'))
+process.env.DATA_DIR = DATA
+const { personalTokenTargetOf } = await import('../server/src/routes/owner-personal-tokens.ts')
 
 let pass = 0, fail = 0
 const ok = (name, cond, detail) => { if (cond) { pass++; console.log('  ✓ ' + name) } else { fail++; console.log('  ✗ ' + name + ' ' + JSON.stringify(detail)) } }
@@ -32,5 +39,6 @@ try {
   ok('未知路由仍是 null（不误放行）', target('GET', VIEWS + '/unknown') === null)
 } finally {
   console.log('personal-token-route-scope-test: ' + pass + ' 过 / ' + fail + ' 败')
+  rmSync(DATA, { recursive: true, force: true })
   if (fail) process.exitCode = 1
 }
