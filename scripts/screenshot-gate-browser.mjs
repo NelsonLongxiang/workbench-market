@@ -33,7 +33,8 @@ const changedFiles = (root) => (flag('--files') ? readFileSync(flag('--files'), 
 /** 起一个全新的合成实例，在 root 的 web/dist 上截一套到 out。实例和数据目录用完即删。 */
 /** #1108 U2：给合成实例种一层「业务数据」，让 market / work-items / use-entry 这三页截到的不是空态。
  *  台库读的是业务身份而不是管理口令（会答 bench_views_admin_token_denied），所以先用管理口令给合成管理员本身一份属主授予，
- *  再以 `session_id=`（假登录提供方的固定会话）调台库：一条台、一份数据集、三行。种子失败就让门失败，不静默截空页。 */
+ *  再以 `session_id=`（假登录提供方的固定会话）调台库：一条台、一份数据集、三行。种子失败就让门失败，不静默截空页。
+ *  **只对一次性合成实例**：下面的属主授予 scope 是 `*`，这段代码永远不许指着真实实例跑（它随 capture 起在临时目录的合成实例上）。 */
 async function seedData(base, token, card) {
   const adminJson = { 'content-type': 'application/json', 'x-admin-token': token, 'sec-fetch-site': 'same-origin' };
   const personJson = { 'content-type': 'application/json', cookie: 'session_id=fake-internal-admin-0001', 'sec-fetch-site': 'same-origin' };
@@ -50,6 +51,24 @@ async function seedData(base, token, card) {
     method: 'POST', headers: personJson,
     body: JSON.stringify([{ id: 1, label: '通过' }, { id: 2, label: '未通过' }, { id: 3, label: '待核' }]),
   }, 'rows');
+  // #1370 评审 7491205653（必改 1）：巡检竞态——种子把台绑到卡片后，后台巡检（启动 +8s 那一次）或 check-all 会对
+  // 「已绑台」的卡片 markSelfUp 写 last_checked_at；market 页脚在 checkedAt 出现时会多出「上次检测 …」前缀
+  // （web/src/market-view.ts:111），截图落在写入前后就 3 跑 1 红（selfcheck rc=3）。这里把状态等到收敛：轮询卡片
+  // 直到 last_checked_at 非空且连续两次读值相同（巡检一旦写过就不会再变——时钟已钉、巡检间隔缺省 0 不再巡），
+  // 或 15 秒仍为空（巡检被对外断开挡住、永远不写）也认收敛。等待期不裁决任何像素。
+  const settle = async () => {
+    const list = await call(base + '/api/workbenches', { headers: adminJson }, 'workbench list');
+    const row = (Array.isArray(list) ? list : []).find((w) => String(w.id) === String(card));
+    return row?.last_checked_at ?? '';
+  };
+  const deadline = Date.now() + 15_000;
+  let prev = await settle(), stable = 0;
+  while (Date.now() < deadline) {
+    if (prev !== '') { await new Promise((x) => setTimeout(x, 1200)); const now = await settle(); if (now === prev && now !== '') { stable = 2; break; } prev = now; }
+    else { await new Promise((x) => setTimeout(x, 500)); prev = await settle(); }
+  }
+  if (stable !== 2 && prev !== '') throw new Error('seed settle → 卡片巡检状态 15 秒内未稳定（last_checked_at=' + prev + '）');
+  console.log('  · 种子收敛：卡片 last_checked_at=' + (prev === '' ? '（空，巡检未写）' : prev));
 }
 
 export async function capture(root, out) {
