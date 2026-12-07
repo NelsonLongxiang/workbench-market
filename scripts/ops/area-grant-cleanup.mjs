@@ -17,7 +17,7 @@
  *
  * 只接受显式给的文件路径；本脚本不连网、不知道生产路径，生产执行另走授权。
  */
-import { existsSync, readFileSync, writeFileSync, chmodSync } from 'node:fs'
+import { closeSync, existsSync, fsyncSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 
 const argv = process.argv.slice(2)
@@ -76,6 +76,12 @@ if (ROLLBACK) {
       const cur = selectRow(c.id)
       const same = cur && cur.status === 'revoked' && cur.updated_at === c.after.updated_at
       if (!same) { skipped.push({ id: c.id, why: '当前不是本次收口后的状态' }); continue }
+      // 幂等（评审 B2）：回退不改被撤销那行（它一直是 revoked），所以「仍是收口后状态」对第二次重跑也成立。
+      // 这里按「是否已经有一条 reason 注明原 id 的 active 授予」判断回退过没有，有就跳过。
+      const already = db.prepare(
+        "SELECT id FROM grants WHERE principal_id = ? AND role = ? AND scope = ? AND status = 'active' AND reason = ?").get(
+        c.principal_id, c.role, c.scope, '回退：#1093 收口撤销的授予恢复（原 id ' + String(c.id) + '）')
+      if (already) { skipped.push({ id: c.id, why: '已经回退过（原 id ' + String(c.id) + ' 的恢复授予仍在）', restored_as: already.id }); continue }
       const b = c.before
       const id = Number(db.prepare(
         "INSERT INTO grants (principal_id, role, scope, expires_at, reason, status, created_by, created_by_principal, approved_by, approved_by_principal, created_at, updated_at, source) VALUES (?,?,?,?,?,'draft',?,?,NULL,NULL,?,?,?)")
@@ -84,10 +90,11 @@ if (ROLLBACK) {
       db.prepare("UPDATE grants SET status = 'active', approved_by = ?, approved_by_principal = ? WHERE id = ?").run(b.approved_by, b.approved_by_principal, id)
       done.push({ restored_as: id, revoked_id: c.id })
     }
-    if (skipped.length) { db.exec('ROLLBACK'); emit({ ok: false, mode: 'rollback', restored: [], skipped }); process.exit(1) }
+    const hard = skipped.filter((s) => !s.restored_as)
+    if (hard.length) { db.exec('ROLLBACK'); emit({ ok: false, mode: 'rollback', restored: [], skipped }); process.exit(1) }
     db.exec('COMMIT')
   } catch (e) { try { db.exec('ROLLBACK') } catch {} throw e }
-  emit({ ok: true, mode: 'rollback', restored: done, skipped: [], changes: [] })
+  emit({ ok: true, mode: 'rollback', restored: done, skipped: skipped.filter((s) => s.restored_as), changes: [] })
   process.exit(0)
 }
 
@@ -96,6 +103,11 @@ if (!APPLY) { emit({ ok: true, mode: 'dry-run', db: DB, candidates: found.length
 
 const now = Date.now()
 const changes = []
+// 记录文件先独占占位（'wx'：已存在即失败），**在动库之前**。否则一旦提交后写记录失败，
+// 撤销就发生了却没有前态可回退（评审 B1）。占位失败：库一行不改，退出码 2。
+let recFd = null
+try { recFd = openSync(RECORD, 'wx', 0o600) } catch { console.error('记录文件已存在或不可写，不覆盖：' + RECORD); process.exit(2) }
+const discardReserved = () => { try { if (recFd !== null) closeSync(recFd) } catch {} try { unlinkSync(RECORD) } catch {} }
 db.exec('BEGIN IMMEDIATE')
 try {
   for (const c of found) {
@@ -107,11 +119,12 @@ try {
     const after = { status: 'revoked', updated_at: now }
     changes.push({ id: c.id, rule: c.rule, principal_id: before.principal_id, role: before.role, scope: before.scope, before, after })
   }
+  // 记录先落盘再提交：写失败就回滚，库与记录要么都在、要么都不在
+  const record = { v: 1, at: new Date(now).toISOString(), db: DB, changes }
+  writeSync(recFd, JSON.stringify(record, null, 2) + '\n')
+  fsyncSync(recFd)
+  closeSync(recFd)
+  recFd = null
   db.exec('COMMIT')
-} catch (e) { try { db.exec('ROLLBACK') } catch {} throw e }
-
-if (existsSync(RECORD)) { console.error('记录文件已存在，不覆盖：' + RECORD); process.exit(2) }
-const record = { v: 1, at: new Date(now).toISOString(), db: DB, changes }
-writeFileSync(RECORD, JSON.stringify(record, null, 2) + '\n', { mode: 0o600 })
-try { chmodSync(RECORD, 0o600) } catch {}
+} catch (e) { try { db.exec('ROLLBACK') } catch {} discardReserved(); throw e }
 emit({ ok: true, mode: 'apply', db: DB, changed: changes.length, record: RECORD, changes })

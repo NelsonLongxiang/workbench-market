@@ -5,12 +5,14 @@
  *   二、执行后：迁移补的 member（本人已持 owner）与已被 area-lead 接替的 dept-lead 被置 revoked；
  *      人工授予的 member（#1093 的 #16 这类）、没有接替者的 dept-lead、没有 owner 兜底的迁移 member 都不动；
  *   三、重放幂等：再执行一次，改动 0，快照不变；
- *   四、回退：按记录还原后，全表快照与执行前逐字节一致；回退后可以再执行（可重放）。
+ *   四、回退：按记录还原后，**生效授予集合**与执行前一致（库层只允许状态往前走、revoked 是终态，
+ *      所以回退按前态重新授予，撤销行作为历史保留；不是全表逐字节相等）；回退后可以再执行（可重放）；
+ *   五、评审两条必改的回归：记录文件已存在时库一行不改且退出码非 0；同一份记录回退两次，第二次改动 0。
  *
  * 夹具直接建在临时库上（server/src/db.ts 启动建表），跑完删目录；不碰生产库。
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -101,6 +103,33 @@ try {
   const again = run(['--db', DBF, '--apply', '--record', join(OUT, 'rec3.json'), '--json'])
   assert.equal(again.changed, 3, '回退后可再执行（可重放）')
   ok('回退后可再执行（可重放）')
+
+  console.log('五、评审两条必改的回归：记录已存在不落库、回退幂等')
+  // B1：记录路径已存在时，库必须一行不改、退出码非 0（先占位再动库）
+  {
+    const snapBefore = canonical()
+    const taken = join(OUT, 'taken.json')
+    writeFileSync(taken, '{"v":1,"changes":[]}\n')
+    let code = 0, out = ''
+    try { execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--db', DBF, '--apply', '--record', taken, '--json'], { encoding: 'utf8' }) } catch (e) { code = e.status; out = String(e.stderr ?? '') }
+    assert.notEqual(code, 0)
+    assert.match(out, /记录文件已存在或不可写/)
+    assert.equal(canonical(), snapBefore, '记录文件已存在时不得改库')
+    ok('B1：记录路径已存在 → 库一行不改、退出码非 0')
+  }
+  // B2：同一份记录回退两次，第二次改动 0、生效授予集合不变（不重复授予）
+  {
+    const effOf = () => JSON.parse(canonical()).filter((r) => r.status === 'active').map((r) => r.principal_id + '|' + r.role + '|' + r.scope).sort()
+    const rec3 = again.record ?? join(OUT, 'rec3.json')
+    const firstRollback = run(['--db', DBF, '--rollback', '--record', rec3, '--json'])
+    assert.equal(firstRollback.restored.length, 3)
+    const before2 = effOf()
+    const second = run(['--db', DBF, '--rollback', '--record', rec3, '--json'])
+    assert.equal(second.restored.length, 0, '第二次回退不得再授予')
+    assert.ok(second.skipped.length >= 3)
+    assert.deepEqual(effOf(), before2, '第二次回退不得改变生效授予集合')
+    ok('B2：同一份记录回退两次 → 第二次改动 0，生效集合不变')
+  }
 } finally {
   rmSync(OUT, { recursive: true, force: true })
 }
