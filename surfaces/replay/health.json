@@ -106,7 +106,8 @@
                   { "id": "market.portal.session-id-stripped", "surface": "market", "method": "CHECK", "path": "/go/*", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.upstream-sealed", "surface": "market", "method": "LOCAL", "path": "market_sessions.upstream_sealed", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.renewal-bounded", "surface": "market", "method": "LOCAL", "path": "market_sessions.expires_at", "verdict": "pass", "status": null, "reason": null },
-                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null }
+                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
               "work_items_backfill": { "state": "done" },
@@ -217,7 +218,8 @@
                   { "id": "market.portal.session-id-stripped", "surface": "market", "method": "CHECK", "path": "/go/*", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.upstream-sealed", "surface": "market", "method": "LOCAL", "path": "market_sessions.upstream_sealed", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.renewal-bounded", "surface": "market", "method": "LOCAL", "path": "market_sessions.expires_at", "verdict": "pass", "status": null, "reason": null },
-                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null }
+                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
               "work_items_backfill": { "state": "done" },
@@ -317,7 +319,8 @@
                   { "id": "market.portal.session-id-stripped", "surface": "market", "method": "CHECK", "path": "/go/*", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.upstream-sealed", "surface": "market", "method": "LOCAL", "path": "market_sessions.upstream_sealed", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.renewal-bounded", "surface": "market", "method": "LOCAL", "path": "market_sessions.expires_at", "verdict": "pass", "status": null, "reason": null },
-                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null }
+                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
               "work_items_backfill": { "state": "done" },
@@ -429,7 +432,8 @@
                   { "id": "market.portal.session-id-stripped", "surface": "market", "method": "CHECK", "path": "/go/*", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.upstream-sealed", "surface": "market", "method": "LOCAL", "path": "market_sessions.upstream_sealed", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.renewal-bounded", "surface": "market", "method": "LOCAL", "path": "market_sessions.expires_at", "verdict": "pass", "status": null, "reason": null },
-                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null }
+                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
               "work_items_backfill": { "state": "done", "version": 11, "phase": "full", "cursor": 0, "batches": 1, "events": 0, "from": 0 },
@@ -543,7 +547,8 @@
                   { "id": "market.portal.session-id-stripped", "surface": "market", "method": "CHECK", "path": "/go/*", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.upstream-sealed", "surface": "market", "method": "LOCAL", "path": "market_sessions.upstream_sealed", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.renewal-bounded", "surface": "market", "method": "LOCAL", "path": "market_sessions.expires_at", "verdict": "pass", "status": null, "reason": null },
-                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null }
+                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
               "work_items_backfill": { "state": "done", "version": 11, "phase": "full", "cursor": 0, "batches": 1, "events": 0, "from": 0 },
@@ -651,7 +656,8 @@
                   { "id": "market.portal.session-id-stripped", "surface": "market", "method": "CHECK", "path": "/go/*", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.upstream-sealed", "surface": "market", "method": "LOCAL", "path": "market_sessions.upstream_sealed", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.renewal-bounded", "surface": "market", "method": "LOCAL", "path": "market_sessions.expires_at", "verdict": "pass", "status": null, "reason": null },
-                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null }
+                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
               "work_items_backfill": { "state": "done" },
@@ -760,7 +766,8 @@
                   { "id": "market.portal.session-id-stripped", "surface": "market", "method": "CHECK", "path": "/go/*", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.upstream-sealed", "surface": "market", "method": "LOCAL", "path": "market_sessions.upstream_sealed", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.renewal-bounded", "surface": "market", "method": "LOCAL", "path": "market_sessions.expires_at", "verdict": "pass", "status": null, "reason": null },
-                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null }
+                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
               "work_items_backfill": { "state": "done" },
@@ -861,7 +868,8 @@
                   { "id": "market.portal.session-id-stripped", "surface": "market", "method": "CHECK", "path": "/go/*", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.upstream-sealed", "surface": "market", "method": "LOCAL", "path": "market_sessions.upstream_sealed", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.renewal-bounded", "surface": "market", "method": "LOCAL", "path": "market_sessions.expires_at", "verdict": "pass", "status": null, "reason": null },
-                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null }
+                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
               "work_items_backfill": { "state": "done" },
@@ -988,7 +996,8 @@
                   { "id": "market.portal.session-id-stripped", "surface": "market", "method": "CHECK", "path": "/go/*", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.upstream-sealed", "surface": "market", "method": "LOCAL", "path": "market_sessions.upstream_sealed", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.renewal-bounded", "surface": "market", "method": "LOCAL", "path": "market_sessions.expires_at", "verdict": "pass", "status": null, "reason": null },
-                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null }
+                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
               "work_items_backfill": { "state": "done" },
@@ -1107,7 +1116,8 @@
                   { "id": "market.portal.session-id-stripped", "surface": "market", "method": "CHECK", "path": "/go/*", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.upstream-sealed", "surface": "market", "method": "LOCAL", "path": "market_sessions.upstream_sealed", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.login-session.renewal-bounded", "surface": "market", "method": "LOCAL", "path": "market_sessions.expires_at", "verdict": "pass", "status": null, "reason": null },
-                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null }
+                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
               "work_items_backfill": { "state": "done" },
