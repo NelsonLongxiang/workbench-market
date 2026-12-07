@@ -225,7 +225,7 @@ export function yglTreesReadRoutes(meta: unknown): ReadonlySet<string> | null {
   for (const r of disp.routes) {
     if (!r || typeof r !== 'object') continue;
     const { domain, action, legacy_tool: legacy } = r as Record<string, unknown>;
-    if (typeof domain !== 'string' || typeof action !== 'string' || legacy !== 'read' || !domain || !action || domain.includes('/') || action === 'help') continue;
+    if (typeof domain !== 'string' || typeof action !== 'string' || legacy !== 'read' || !domain || !action || domain.includes('/') || action.includes('/') || action === 'help') continue;
     out.add(domain + '/' + action);
   }
   return out;

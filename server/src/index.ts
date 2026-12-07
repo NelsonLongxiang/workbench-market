@@ -3602,6 +3602,8 @@ async function mcpAggregatedTools(): Promise<McpToolDef[]> {
       out.push(...clean.map((t) => ({ ...t, name: `${u.prefix}__${t.name}`, description: `[${u.prefix}] ${t.description}` })));
     } catch (e) {
       /* 上游不可达：跳过其工具，不影响本地工具面；原因记下来给管理端看 */
+      // #474 trees：取不到目录就不知道现在这个子进程的分发表，丢掉旧表（含改配置前那张），trees 调用一律拒
+      yglTreesRoutes.delete(u.prefix);
       const prev = upstreamHealth.get(u.prefix);
       upstreamHealth.set(u.prefix, { reachable: false, tools: 0, last_error: String((e as Error)?.message ?? e).slice(0, 200), last_ok_at: prev?.last_ok_at ?? '', last_checked_at: new Date().toISOString() });
     }
