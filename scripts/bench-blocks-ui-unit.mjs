@@ -149,7 +149,35 @@ ok('有说明名用说明名；没有（空、空白、没给）写「第 N 列�
 
 // 表格组件本身（React，这里不渲染）：表头和列宽都经 tableHead，源码里不再有拿列名兜底的写法（页面上的真实表头由前端的浏览器回归核）
 const tableSrc = (await import('node:fs')).readFileSync(new URL('../web/src/bench-blocks/Table.tsx', import.meta.url), 'utf8');
-ok('表格组件的表头经 tableHead，没有「label || name」的兜底', /title: head\b/.test(tableSrc) && /const head = tableHead\(c, i\)/.test(tableSrc) && !/label \|\| c\.name/.test(tableSrc));
+// 表头文字的唯一来源是 tableHead（#1285 起它可能被包一层铅笔，所以这里不再钉 title 的具体形式，只钉来源与不得拿列名兜底）
+ok('表格组件的表头经 tableHead，没有「label || name」的兜底', /const head = tableHead\(c, i\)/.test(tableSrc) && !/label \|\| c\.name/.test(tableSrc));
+// #1285：声明了可编辑的列，表头带一个铅笔提示。这条盯判定，不盯形式——铅笔那个 span 必须由 editableHead 的三元判定决定，
+// 真分支才是 spanned 的表头、假分支原样返回 head；两处都要在，改成恒真或恒假下面的变异就会红。
+ok('可编辑列的表头铅笔由 editableHead 判定决定（不是有就画、也不是恒不画）',
+  /const headWithPencil = editableHead\?\.\(c\) \? <span className="wm-bb-editable"[^>]*>\{head\}<EditOutlined[^/]*\/><\/span> : head;/.test(tableSrc)
+  && /title: headWithPencil\b/.test(tableSrc));
+// #1285 行内编辑的接线（React，这里不渲染，照上一条的做法核源码）：页面持有的表格要真的把编辑接上，而不是只多了参数
+const nativeSrc = (await import('node:fs')).readFileSync(new URL('../web/src/bench-blocks/NativeTable.tsx', import.meta.url), 'utf8');
+ok('页面持有的表格把 renderCell 与 editableHead 都接给了共用渲染器', /renderCell=\{mayEdit \?/.test(nativeSrc) && /editableHead=\{mayEdit \?/.test(nativeSrc));
+ok('只有整表可改时才给这两个钩子：判据经 bench-cell-edit 的 tableEditable，不自己写一套', /const mayEdit = .*tableEditable\(/.test(nativeSrc) && !/can_submit === true/.test(nativeSrc));
+// 不整表刷新、不重取数：写请求带的是手上这版 revision，成功后就地换成服务端回的那版（不是重新取一次数）
+ok('写入用服务端回的 revision 接着改下一格（不整表刷新、不重取数）',
+  /const rev = useRef\(context\.revision\)/.test(nativeSrc)
+  && /\.\.\.context, revision: rev\.current/.test(nativeSrc)
+  // 那条赋值是真语句（包在类型守卫里是正常写法），且不同时存在把它架空的恒假/恒真写法
+  && /rev\.current = r\.body\.revision;/.test(nativeSrc)
+  && !/if \(false\)[^\n]*rev\.current = r\.body\.revision/.test(nativeSrc)
+  && !/\/\/[^\n]*rev\.current = r\.body\.revision/.test(nativeSrc));
+ok('403／401 整表退回只读，别的失败只影响这一格（判据在纯逻辑里）', /tableGoesReadOnly\(r\.status\)/.test(nativeSrc));
+ok('保存失败的说法摆在表上方、带 role=status（读屏能听到）', /editNotice && <div role="status"/.test(nativeSrc));
+const cellSrc = (await import('node:fs')).readFileSync(new URL('../web/src/bench-blocks/EditableCell.tsx', import.meta.url), 'utf8');
+ok('失败先恢复原值再提示：失败分支清掉本地暂存值', /committed\.current = undefined;[\s\S]{0,120}setState\('failed'\)/.test(cellSrc));
+ok('Esc 取消不发请求、也不留下新值', /e\.key === 'Escape'[\s\S]{0,200}setState\('idle'\)/.test(cellSrc) && !/Escape[\s\S]{0,200}save\(\)/.test(cellSrc));
+ok('值没变不发请求：判据与纯逻辑同源（sameValue），不自己写字符串比较', /sameValue\(check\.value, value\)/.test(cellSrc));
+ok('本地先拦：不合规留在编辑里（不发请求）', /if \(!check\.ok\) \{ setLocalError\(check\.message\); return; \}/.test(cellSrc));
+ok('一次只写一格、装编辑在途应答按序号作废', /mine !== seq\.current/.test(cellSrc));
+ok('可编辑格带 aria-label 且能 Tab 聚焦', /label \+ '，可编辑'/.test(cellSrc) && /tabIndex=\{editable && state === 'idle' \? 0 : undefined\}/.test(cellSrc));
+ok('控件按列类型分（与表单块同一套）：values→下拉、integer→整数、boolean→开关、日期→日期选择', /if \(col\.values !== undefined\) \{[\s\S]{0,400}?<Select/.test(cellSrc) && /precision=\{0\}/.test(cellSrc) && /col\.type === 'integer'\) return <InputNumber/.test(cellSrc) && /col\.type === 'boolean'\) return <Switch/.test(cellSrc) && /col\.type === 'date'\) return <DatePicker/.test(cellSrc) && /col\.type === 'datetime'\) return <DatePicker[\s\S]{0,60}showTime/.test(cellSrc));
 
 // 筛选栏的值（连着改两个筛选，第一个不丢）
 {
