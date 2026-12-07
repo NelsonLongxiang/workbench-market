@@ -96,6 +96,14 @@ try {
     ok('谱系：只声明 kind 不声明 origin 被拒', kindNoOrigin.error?.code === 'invalid' && /origin/.test(kindNoOrigin.error.message), kindNoOrigin.error ?? kindNoOrigin.value);
     const shaNoKind = await tryIt(() => s.defineDataset({ name: 'lineage_sk', columns: [idCol, { name: 'o', type: 'text', lineage: 'origin' }, { name: 'h', type: 'text', lineage: 'sha256' }], key: ['id'] }, ctx()));
     ok('谱系：只声明 sha256 不声明 kind 被拒', shaNoKind.error?.code === 'invalid' && /kind/.test(shaNoKind.error.message), shaNoKind.error ?? shaNoKind.value);
+    const noKey = await tryIt(() => s.defineDataset({ name: 'lineage_nk', columns: [idCol, { name: 'k', type: 'text', lineage: 'kind' }, { name: 'o', type: 'text', lineage: 'origin' }], key: [] }, ctx()));
+    ok('谱系：声明了谱系但无主键被拒（文字里写了必须单列主键）', noKey.error?.code === 'invalid' && /单列主键/.test(noKey.error.message), noKey.error ?? noKey.value);
+    const originNoKind = await tryIt(() => s.defineDataset({ name: 'lineage_ok', columns: [idCol, { name: 'o', type: 'text', lineage: 'origin' }], key: ['id'] }, ctx()));
+    ok('谱系：只声明 origin 不声明 kind 被拒（文字里写了成对声明）', originNoKind.error?.code === 'invalid' && /kind/.test(originNoKind.error.message), originNoKind.error ?? originNoKind.value);
+    const lineageAsKey = await tryIt(() => s.defineDataset({ name: 'lineage_pk', columns: [{ name: 'k', type: 'text', lineage: 'kind' }, { name: 'o', type: 'text', lineage: 'origin' }], key: ['o'] }, ctx()));
+    ok('谱系：谱系列同时作主键列被拒', lineageAsKey.error?.code === 'invalid' && /不能同时作主键/.test(lineageAsKey.error.message), lineageAsKey.error ?? lineageAsKey.value);
+    const badKindType = await tryIt(() => s.defineDataset({ name: 'lineage_kt', columns: [idCol, { name: 'k', type: 'integer', lineage: 'kind' }, { name: 'o', type: 'text', lineage: 'origin' }], key: ['id'] }, ctx()));
+    ok('谱系：kind 列非 text 被拒', badKindType.error?.code === 'invalid' && /text/.test(badKindType.error.message), badKindType.error ?? badKindType.value);
   }
   const sk = readFileSync(join(DIR, 'SKILL.md'), 'utf8');
   ok('技能里写了入口开之前怎么先验：脚本名和七种标记', sk.includes('scripts/skill-data-views-examples-test.mjs') && ['json dataset', 'json rows:', 'json upsert:', 'json append:', 'json delete:', 'json query', 'json view-doc'].every((m) => sk.includes('`' + m)));
