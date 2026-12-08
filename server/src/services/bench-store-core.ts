@@ -56,7 +56,7 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['grantRows', 'read'],
   ['defineDataset', 'write'], ['describeDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'],
   ['snapshot', 'write'], ['restore', 'write'], ['putView', 'write'], ['rollbackView', 'write'], ['backupTo', 'write'], ['submitForm', 'write'],
-  ['updateCell', 'write'], ['dropDataset', 'write'],
+  ['updateCell', 'write'], ['dropDataset', 'write'], ['retirePurge', 'write'],
   ['varsList', 'read'], ['varGet', 'read'], ['varCount', 'read'], ['varsDigest', 'read'],
   ['varsSyncGet', 'read'],
   ['varInsert', 'write'], ['varUpdate', 'write'], ['varDelete', 'write'], ['varsImport', 'write'], ['varForce', 'write'], ['varsSynced', 'write'], ['varsReplace', 'write'], ['varsHotPending', 'write'], ['varsApplyHot', 'write'],
@@ -508,9 +508,11 @@ export class BenchStoreCore {
   private budgetMs = 0;
   private caps: BenchCaps;
   private primaryPath?: string;
+  /** #1015 物理清理保留期（毫秒；null=通道停用）：从 BenchHost 递进来，本文件不直接读环境变量 */
+  private retirePurgeAfterMs: number | null;
 
-  constructor(slug: string, conn: Conn, kit: BenchSqlKit, emit: (c: BenchChange) => void, caps: BenchCaps, primaryPath?: string) {
-    this.slug = slug; this.conn = conn; this.kit = kit; this.emit = emit; this.caps = caps; this.primaryPath = primaryPath;
+  constructor(slug: string, conn: Conn, kit: BenchSqlKit, emit: (c: BenchChange) => void, caps: BenchCaps, primaryPath?: string, retirePurgeAfterMs: number | null = null) {
+    this.slug = slug; this.conn = conn; this.kit = kit; this.emit = emit; this.caps = caps; this.primaryPath = primaryPath; this.retirePurgeAfterMs = retirePurgeAfterMs;
   }
 
   private sqlType(t: string): string {
@@ -1498,6 +1500,59 @@ export class BenchStoreCore {
       await this.change('dataset.drop', ds.name, ds.version, 0, { ...c, note: `删除数据集，删前快照 #${snapshotId}${c.note ? '：' + c.note : ''}` });
       const left = Number((await this.conn.all('SELECT COUNT(*) AS n FROM bs_dataset_catalog'))[0].n);
       return { dataset: ds.name, dropped: true, row_count: ds.row_count, snapshot_id: snapshotId, definition, datasets_left: left };
+    });
+  }
+  /**
+   * #1015 尾句「物理清理」的工程件（本片只备通道，口径待属主）：把**退役中的**数据集物理删掉。
+   * 与 dropDataset 同一个事务模式，三处不同：
+   *   ① 只对退役态放行（active 的先退役，或恢复后走 dropDataset）；
+   *   ② 受 WM_RETIRE_PURGE_AFTER_MS 约束：缺省 null = 通道永远拒绝（fail-closed）；配了要退役满这个毫秒数，
+   *      以 bs_dataset_operations 里该数据集最近一次 retire 回执的 at 为准；
+   *   ③ 变更记录是 dataset.purge（note 记快照号、必填的理由 reason 和可选的 note）；持久回执写进 bs_dataset_operations（dataset_id 与退役回执同一个生命周期 id，reason 就是传入的理由），权限档先沿用 dataset-drop 的 { global: "decide" }（judgment-builtins.ts，待属主定口径）。
+   * 退役中的数据集不在 load() 里（只取 active）、物理表停在 retired_<表>：定义直接读目录行，快照前先把表名改回来。
+   * 回滚通道与 drop 相同：按应答里的 definition 重新 define 同名数据集，再 restore 快照。
+   */
+  retirePurge(name: string, confirmName: unknown, reasonText: unknown, ctx: WriteCtx) {
+    return this.tx(async () => {
+      const c = checkCtx(ctx), afterMs = this.retirePurgeAfterMs ?? null; // null 与 undefined 都算「未配置」（fail-closed）
+      if (typeof name !== 'string' || !NAME_RE.test(name)) throw new BenchError('invalid', '数据集名写法不对');
+      const life = (await this.conn.all('SELECT state, dataset_id FROM bs_dataset_lifecycle WHERE name = ?', [name]))[0];
+      if (!life || life.state !== 'retired') throw new BenchError('conflict', '只有退役中的数据集能走清理通道（active 的先退役，或走删除入口）');
+      // 二次确认（评审 7495261006 必改 2）：不可逆的 DROP，与退役同一待遇——复述名字 + 必填理由；名字对不上拒收
+      if (confirmName !== name) throw new BenchError('invalid', '要复述数据集名（confirm_name 与要清理的数据集同名）');
+      const reason = typeof reasonText === 'string' ? reasonText.trim() : ''; // 理由是这一步的必填项，写进持久回执和变更记录；note 只是可选的补充说明（与 REST 文档、MCP 契约一致）
+      if (!reason || reason.length > 500) throw new BenchError('invalid', '要写一句清理理由（reason，500 字以内）');
+      if (afterMs === null) throw new BenchError('conflict', '物理清理未配置保留期（WM_RETIRE_PURGE_AFTER_MS 未设置）：通道停用，待属主定口径');
+      const lastRetire = (await this.conn.all("SELECT o.at FROM bs_dataset_operations o JOIN bs_dataset_lifecycle l ON l.dataset_id = o.dataset_id WHERE l.name = ? AND o.action = 'retire' ORDER BY o.at DESC LIMIT 1", [name]))[0];
+      if (!lastRetire) throw new BenchError('conflict', '没有退役回执可核（清单与生命周期不一致），拒绝清理');
+      const since = c.at - Number(lastRetire.at); // 用本次写入带来的时间（c.at），与退役回执的 at 同一个钟；不读工作线程自己的 Date.now
+      const notYet = since < afterMs;
+      const row = (await this.conn.all('SELECT * FROM bs_dataset_catalog WHERE name = ?', [name]))[0];
+      if (!row) throw new BenchError('not_found', '没有数据集 ' + name);
+      const ds = { name, title: String(row.title), description: String(row.description ?? ''), version: Number(row.version), columns: JSON.parse(String(row.columns)) as ColumnDef[], key: JSON.parse(String(row.key_cols ?? '[]')) as string[], row_count: Number(row.row_count), data_bytes: Number(row.data_bytes), created_at: Number(row.created_at), updated_at: Number(row.updated_at), updated_by: String(row.updated_by) } as unknown as DatasetDef;
+      if (hasProvenance(ds)) throw new BenchError('unsupported', '公共区（带来源列）的数据集不在这里清理');
+      await this.assertNoDatasetReferences(ds.name);
+      const referrers: string[] = [];
+      for (const r of await this.conn.all('SELECT name, columns FROM bs_dataset_catalog WHERE name <> ?', [ds.name])) {
+        for (const col of JSON.parse(String(r.columns)) as ColumnDef[]) if (col.ref?.dataset === ds.name) referrers.push(`${String(r.name)}.${col.name}`);
+      }
+      if (referrers.length) throw new BenchError('conflict', `别的数据集的列还引用它（${referrers.slice(0, 20).join('、')}），先改掉这些引用再清理`);
+      // 保留期检查放在引用检查之后：先解引用、再看时间，报给调用方的总是「先能解决的那个原因」
+      if (notYet) throw new BenchError('conflict', `退役未满保留期（${Math.ceil((afterMs - since) / 60000)} 分钟后才可清理）；保留期口径待属主定`);
+      const live = physTable(ds.name), parked = 'retired_' + live;
+      await this.conn.run('ALTER TABLE ' + parked + ' RENAME TO ' + live);
+      const { id: snapshotId } = await this.takeSnapshot(ds, 'purge', c);
+      const definition = { name: ds.name, title: ds.title, description: ds.description, columns: ds.columns.filter((x) => !x.system), key: ds.key };
+      await this.conn.run('DROP TABLE ' + live);
+      await this.conn.run('DELETE FROM bs_dataset_lifecycle WHERE name = ?', [ds.name]);
+      await this.conn.run('DELETE FROM bs_dataset_catalog WHERE name = ?', [ds.name]);
+      await this.conn.run('DELETE FROM bs_dataset_versions WHERE dataset = ?', [ds.name]);
+      await this.change('dataset.purge', ds.name, ds.version, 0, { ...c, note: `清理已退役数据集，删前快照 #${snapshotId}；理由：${reason}${c.note ? '；说明：' + c.note : ''}` });
+      // 耐久留痕（评审 7495261006 非阻断）：bs_changes 会按条数清旧，物理清理在 operations 表补一条持久回执（action 自由文本，'purge'）
+      await this.conn.run("INSERT INTO bs_dataset_operations (operation_id, generation, dataset_id, actor, action, context_sha256, reason, at, receipt) VALUES (?, ?, ?, ?, 'purge', ?, ?, ?, ?)",
+        ['purge-' + String(c.at) + '-' + ds.name, String(await this.meta('dataset_generation') ?? ''), String(life.dataset_id), c.actor, '0', reason, c.at, JSON.stringify({ dataset: ds.name, dataset_id: String(life.dataset_id), action: 'purge', reason, snapshot_id: snapshotId, row_count: ds.row_count, actor: c.actor, at: c.at })]);
+      const left = Number((await this.conn.all('SELECT COUNT(*) AS n FROM bs_dataset_catalog'))[0].n);
+      return { dataset: ds.name, purged: true, row_count: ds.row_count, snapshot_id: snapshotId, definition, datasets_left: left };
     });
   }
   snapshots(name: string) {
@@ -2665,9 +2720,10 @@ export class BenchHost {
   private caps: BenchCaps;
   private primaryPath?: string;
 
-  /** caps：三道数据量上限，不给的取默认（BENCH_LIMITS）；测试用小的 */
-  constructor(root: string, kit: BenchSqlKit, caps: Partial<BenchCaps> = {}, primaryPath?: string) {
-    this.root = root; this.kit = kit; this.primaryPath = primaryPath;
+  /** caps：三道数据量上限，不给的取默认（BENCH_LIMITS）；测试用小的。retirePurgeAfterMs：#1015 物理清理保留期（null=通道停用），由调用方从配置读来递进来——本文件不直接读环境变量 */
+  private retirePurgeAfterMs: number | null;
+  constructor(root: string, kit: BenchSqlKit, caps: Partial<BenchCaps> = {}, primaryPath?: string, retirePurgeAfterMs: number | null = null) {
+    this.root = root; this.kit = kit; this.primaryPath = primaryPath; this.retirePurgeAfterMs = retirePurgeAfterMs;
     this.caps = { datasetBytes: caps.datasetBytes ?? BENCH_LIMITS.datasetBytes, storeBytes: caps.storeBytes ?? BENCH_LIMITS.storeBytes, writeBytes: caps.writeBytes ?? BENCH_LIMITS.writeBytes };
   }
 
@@ -2685,7 +2741,7 @@ export class BenchHost {
         try {
           mkdirSync(this.root, { recursive: true });
           conn = new SqliteConn(file);
-          const s = new BenchStoreCore(slug, conn, this.kit, (c) => { this.fired.push(c); }, this.caps, this.primaryPath);
+          const s = new BenchStoreCore(slug, conn, this.kit, (c) => { this.fired.push(c); }, this.caps, this.primaryPath, this.retirePurgeAfterMs);
           await s.init();
           return s;
         } catch (e) {
