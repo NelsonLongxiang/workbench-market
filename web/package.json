@@ -11,6 +11,10 @@
   "dependencies": {
     "@ant-design/icons": "^5.5.2",
     "@ant-design/pro-components": "^2.8.0",
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-client-store": "file:./vendor/dsh-client/deepseek-ai-dsh-client-store-0.2.2-rc.5.tgz",
+    "@deepseek-ai/dsh-client-ui-renderer": "file:./vendor/dsh-client/deepseek-ai-dsh-client-ui-renderer-0.2.2-rc.5.tgz",
+    "@deepseek-ai/dsh-client-ui-slots": "file:./vendor/dsh-client/deepseek-ai-dsh-client-ui-slots-0.2.2-rc.5.tgz",
     "@json-render/core": "0.23.2",
     "@json-render/react": "0.23.2",
     "zod": "4.3.6",
@@ -18,12 +22,14 @@
     "antd": "^5.26.0",
     "dayjs": "^1.11.13",
     "echarts": "6.1.0",
+    "immer": "10.2.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-grid-layout": "^1.5.0",
     "react-markdown": "^9.0.3",
     "react-resizable": "^3.0.5",
-    "react-router-dom": "^6.30.0"
+    "react-router-dom": "^6.30.0",
+    "zustand": "4.5.7"
   },
   "devDependencies": {
     "@types/react": "^18.3.12",

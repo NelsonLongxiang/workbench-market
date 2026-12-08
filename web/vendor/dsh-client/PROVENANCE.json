@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "issue": 1108,
+  "slice": "E1",
+  "source": {
+    "repository": "https://github.com/deepseek-ai/deepseek-harness",
+    "tag": "dsh-v0.2.2-rc.5",
+    "commit": "9c2670d3bce5275e0d1610272958121af87787bb"
+  },
+  "buildCommands": [
+    "tsc -b vendor/cordis packages/client/store packages/client/ui-slots packages/client/ui-renderer",
+    "tsdown --config-loader native --cwd packages/client/store --env.DSH_BUILD_FACE client",
+    "tsdown --config-loader native --cwd packages/client/ui-slots --env.DSH_BUILD_FACE client",
+    "tsdown --config-loader native --cwd packages/client/ui-renderer --env.DSH_BUILD_FACE client",
+    "cp LICENSE packages/client/<pkg>/LICENSE && pnpm --dir packages/client/<pkg> pack"
+  ],
+  "browserCordis": {
+    "name": "@deepseek-ai/cordis",
+    "version": "4.1.0",
+    "license": "MIT",
+    "integrity": "sha512-CJrjNyBkKn1SfvBQUcgFYKFnLjS+uKrhdMsbHU60xabvi12d+xQ+IQSNlME5Z+B+4Zi6n4BDknKY94tEPeo47w=="
+  },
+  "serverCordisPolicy": {
+    "name": "@deepseek-ai/cordis",
+    "version": "4.0.5",
+    "unchangedInE1": true
+  },
+  "storeEngineClosure": [
+    {
+      "name": "immer",
+      "version": "10.2.0",
+      "license": "MIT",
+      "integrity": "sha512-d/+XTN3zfODyjr89gM3mPq1WNX2B8pYsu7eORitdwyA2sBubnTl3laYlBk4sXY5FUa5qTZGBDPJICVbvqzjlbw=="
+    },
+    {
+      "name": "zustand",
+      "version": "4.5.7",
+      "license": "MIT",
+      "integrity": "sha512-CHOUy7mu3lbD6o6LJLfllpjkzhHXSBlX8B9+qPddUsIfeF5S/UZ5q0kmCsnRqT1UHFQZchNFDDzMbQsuesHWlw=="
+    }
+  ],
+  "lockDigest": "sha256:c82410966e7dab3c2385d58d28bed1ccb7317cf42b90433cb3bad4747dede702",
+  "packages": [
+    {
+      "name": "@deepseek-ai/dsh-client-store",
+      "version": "0.2.2-rc.5",
+      "cordisPeer": "~4.1.0",
+      "license": "MIT",
+      "sourceDir": "packages/client/store",
+      "tarball": "deepseek-ai-dsh-client-store-0.2.2-rc.5.tgz",
+      "sha256": "bcaa0eb5630734dceba2fb5a074470daa6e1c9e7427f26ed9d6965e50969dfbe",
+      "integrity": "sha512-FMe5B/w+P5GMg0e+5a7dgERvPGK1tuuPio25ltN55vO/FyCJPsQ2wtTQXSfclmu3bcDFrry3Z2uumCyIUcFvQw=="
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-slots",
+      "version": "0.2.2-rc.5",
+      "cordisPeer": "~4.1.0",
+      "license": "MIT",
+      "sourceDir": "packages/client/ui-slots",
+      "tarball": "deepseek-ai-dsh-client-ui-slots-0.2.2-rc.5.tgz",
+      "sha256": "a734b277eea7bf58d26e6342e12981c9feac9d7f90b3af3089ece4b712053584",
+      "integrity": "sha512-0Gg0KVhB296K8z4EiQ7IPuyRPGDSMaPIgmdoLDtEZJECZyf1mOCEgM4owZnAgmA3n5lgBhDNsGvuDH4fVdp4sQ=="
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-renderer",
+      "version": "0.2.2-rc.5",
+      "cordisPeer": "~4.1.0",
+      "license": "MIT",
+      "sourceDir": "packages/client/ui-renderer",
+      "tarball": "deepseek-ai-dsh-client-ui-renderer-0.2.2-rc.5.tgz",
+      "sha256": "97d318ffa5e7f8b4528af792afb9127260ab959d79f0ce506a2607760094451e",
+      "integrity": "sha512-1HsGt0eA8grpchskTBoSX8S0JUrX6bLNu9pI46LTby00MhDf6/a9IaJKbFcd9xfnkSVFjzOAeYUTEfG8dyYShw=="
+    }
+  ]
+}
