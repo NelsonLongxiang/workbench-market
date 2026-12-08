@@ -8,13 +8,13 @@ import { useParams } from 'react-router-dom';
 import { Alert, App, Button, Descriptions, Empty, Input, Modal, Skeleton, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import WmPage from '../components/WmPage';
-import { datasetLifecyclePost, getBenchDatasets, getDatasetOperationReceipt, getRetiredDatasets, putDatasetDescription } from '../api';
+import { datasetDrop, datasetDropPrecheck, datasetLifecyclePost, getBenchDatasets, getDatasetOperationReceipt, getRetiredDatasets, putDatasetDescription } from '../api';
 import {
-  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, insertHint, lifecycleError, mayDescribe, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
+  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, dropError, insertHint, lifecycleError, mayDescribe, mayDrop, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
   type ActiveDataset, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset, type SubmittedOperation,
 } from '../dataset-lifecycle-view';
 
-type Lists = { active: ActiveDataset[]; retired: RetiredDataset[]; canDescribe: boolean };
+type Lists = { active: ActiveDataset[]; retired: RetiredDataset[]; canDescribe: boolean; canDrop: boolean };
 type Load = { phase: 'loading' } | { phase: 'ok'; data: Lists } | { phase: 'error'; text: string };
 type Target = { action: LifecycleAction; name: string; title: string };
 type ReceiptLoad = { phase: 'idle' } | { phase: 'loading' } | { phase: 'ok'; receipt: OperationReceipt } | { phase: 'error'; text: string };
@@ -113,6 +113,100 @@ function LifecycleDialog({ bench, target, onClose, onChanged, onSubmitted }: { b
   );
 }
 
+/**
+ * 删除数据集（#1439 §2）：属主在这里确认。空集没有阻断也不发票，直接删；非空集预检发一张绑行数的一次性票，
+ * 复述数据集名后带票删。删前服务端自动留快照——恢复方式写在说明里，因为这是本页唯一不可从页面撤销的操作。
+ */
+function DropDialog({ bench, name, onClose, onChanged }: { bench: string; name: string; onClose: () => void; onChanged: () => Promise<void> }) {
+  const { message } = App.useApp();
+  const [pre, setPre] = useState<Precheck | null>(null);
+  const [preErr, setPreErr] = useState('');
+  const [checking, setChecking] = useState(true);
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [now, setNow] = useState(() => Date.now());
+  const precheck = useCallback(async () => {
+    setChecking(true); setPre(null); setPreErr(''); setErr('');
+    const r = await datasetDropPrecheck(bench, name);
+    const p = r.status === 200 ? asPrecheck(r.body) : null;
+    setChecking(false);
+    if (p) { setPre(p); setNow(Date.now()); }
+    else setPreErr(r.status === 200 ? '预检应答不完整，稍后再试' : dropError(r.status, r.body));
+  }, [bench, name]);
+  useEffect(() => { void precheck(); }, [precheck]);
+  useEffect(() => {
+    if (!pre?.ticket) return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [pre]);
+  const left = pre?.ticket && pre.expires_at ? ticketLeft(pre.expires_at, now) : null;
+  // 非空集要票，并复述数据集名；空集没有票，但同样要复述（防点错行）
+  const needsTicket = !!pre && pre.rows > 0;
+  const problem = !pre ? '' : needsTicket && !left ? '确认票已失效，请重新预检' : typed !== name ? `请输入数据集名 ${name} 确认` : '';
+  const remove = async () => {
+    const p = pre;
+    if (!p || busy || problem || p.blockers.length) return;
+    // 非空集必须有没过期的票；空集不需要票
+    if (needsTicket && (!p.ticket || !left)) return;
+    setBusy(true); setErr('');
+    const r = await datasetDrop(bench, name, needsTicket ? p.ticket ?? undefined : undefined);
+    setBusy(false);
+    if (r.status === 200) {
+      const o = (r.body && typeof r.body === 'object' ? r.body : {}) as { snapshot_id?: number } | null;
+      onClose();
+      void message.success(`已删除数据集「${name}」${typeof o?.snapshot_id === 'number' ? `，删前快照 #${o.snapshot_id}` : ''}`);
+      await onChanged();
+      return;
+    }
+    if (r.status === 0) {
+      onClose();
+      await onChanged();
+      void message.warning('没收到删除结果，可能已经办成了。已刷新清单，请先核对', 8);
+      return;
+    }
+    // 票只能用一次：被拒后旧票不再可用，要重新预检
+    setPre((p) => (p ? { ...p, ticket: null, expires_at: null } : p));
+    setErr(dropError(r.status, r.body));
+  };
+  const footer = [
+    <Button key="cancel" onClick={onClose} disabled={busy}>取消</Button>,
+    ...(!checking && pre && !pre.blockers.length && (!needsTicket || (!pre.ticket || !left)) ? [<Button key="again" onClick={() => void precheck()} data-testid="drop-recheck">重新预检</Button>] : []),
+    ...(pre && !pre.blockers.length && (!needsTicket || (pre.ticket && left)) ? [<Button key="ok" type="primary" danger loading={busy} disabled={!!problem} onClick={() => void remove()} data-testid="drop-confirm">确认删除</Button>] : []),
+  ];
+  return (
+    <Modal open title={`删除数据集「${name}」`} onCancel={busy ? undefined : onClose} maskClosable={false} footer={footer} width={640} destroyOnHidden data-testid="drop-dialog">
+      {checking ? <Skeleton active paragraph={{ rows: 3 }} /> : null}
+      {preErr ? <Alert type="error" showIcon message={preErr} data-testid="drop-precheck-error" /> : null}
+      {pre ? (
+        <>
+          <Descriptions size="small" column={2} bordered className="wm-ds-summary" items={[
+            { key: 'name', label: '数据集', children: <Typography.Text code>{pre.dataset}</Typography.Text> },
+            { key: 'title', label: '名称', children: pre.title || '—' },
+            { key: 'rows', label: '行数', children: <span data-testid="drop-rows">{pre.rows}</span> },
+            { key: 'bytes', label: '占用', children: bytesText(pre.bytes) },
+          ]} />
+          <Typography.Paragraph type="secondary" className="wm-ds-note">删除后腾出一个数据集名额，页面和读写入口都不再有它。删前会自动留一份快照：要找回就按原定义重新定义同名数据集，再恢复那份快照。</Typography.Paragraph>
+          {pre.blockers.length ? (
+            <Alert type="warning" showIcon message={`有 ${pre.blockers.length} 项阻断，现在不能删除`} data-testid="drop-blockers"
+              description={<ul className="wm-ds-blockers">{pre.blockers.map((b, i) => <li key={i} data-testid="drop-blocker" data-kind={b.kind}>{blockerText(b)}</li>)}</ul>} />
+          ) : null}
+          {!pre.blockers.length ? (
+            <div className="wm-ds-confirm">
+              {needsTicket && left ? <Typography.Text type="secondary" data-testid="drop-ticket-left">确认票 ${left} 后失效，只能用一次</Typography.Text> : null}
+              <label className="wm-ds-field"><span>请输入数据集名 <Typography.Text code>{name}</Typography.Text> 确认</span>
+                <Input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} data-testid="drop-confirm-name" /></label>
+              {problem && typed ? <Typography.Text type="secondary" data-testid="drop-problem">{problem}</Typography.Text> : null}
+            </div>
+          ) : null}
+          {needsTicket && pre.expires_at !== null && !left ? <Alert type="info" showIcon message="确认票已过期，请重新预检" data-testid="drop-expired" /> : null}
+        </>
+      ) : null}
+      {err ? <Alert type="error" showIcon message={err} className="wm-ds-err" data-testid="drop-error" /> : null}
+    </Modal>
+  );
+}
+
 function DescribeDialog({ bench, dataset, onClose, onChanged }: { bench: string; dataset: ActiveDataset; onClose: () => void; onChanged: () => Promise<void> }) {
   const { message } = App.useApp();
   const [text, setText] = useState(dataset.description);
@@ -163,6 +257,7 @@ export default function BenchDatasets() {
   const [s, setS] = useState<Load>({ phase: 'loading' });
   const [target, setTarget] = useState<Target | null>(null);
   const [editing, setEditing] = useState<ActiveDataset | null>(null);
+  const [dropping, setDropping] = useState<string | null>(null);
   const [lastOp, setLastOp] = useState<SubmittedOperation | null>(null);
   const [opInput, setOpInput] = useState('');
   const [receiptState, setReceiptState] = useState<ReceiptLoad>({ phase: 'idle' });
@@ -175,7 +270,7 @@ export default function BenchDatasets() {
     const a = active.status === 200 ? asActive(active.body) : null, r = asRetired(retired.body);
     if (!r) return setS({ phase: 'error', text: '读到的内容不完整，稍后再试' });
     if (!a) return setS({ phase: 'error', text: active.status === 200 ? '读到的内容不完整，稍后再试' : lifecycleError(active.status, active.body) });
-    setS({ phase: 'ok', data: { active: a, retired: r, canDescribe: mayDescribe(retired.body) } });
+    setS({ phase: 'ok', data: { active: a, retired: r, canDescribe: mayDescribe(retired.body), canDrop: mayDrop(retired.body) } });
   }, [bench]);
   useEffect(() => {
     const guard = receiptGuard.current;
@@ -220,7 +315,7 @@ export default function BenchDatasets() {
   const header = { title: TITLE, detail: bench, wide: true as const };
   if (s.phase === 'loading') return <WmPage {...header}><Skeleton active /></WmPage>;
   if (s.phase === 'error') return <WmPage {...header}><Alert type="error" showIcon message={s.text} data-testid="datasets-error" /></WmPage>;
-  const { active, retired, canDescribe } = s.data;
+  const { active, retired, canDescribe, canDrop } = s.data;
   const open = (action: LifecycleAction, d: { name: string; title: string }) => setTarget({ action, name: d.name, title: d.title });
   const opProblem = operationIdProblem(opInput);
   const receiptLoading = receiptState.phase === 'loading';
@@ -251,6 +346,8 @@ export default function BenchDatasets() {
           { title: '', key: 'op', width: canDescribe ? 200 : 140, align: 'right' as const, render: (_: unknown, d: ActiveDataset) => <Space>
             {canDescribe && d.version >= 1 ? <Button size="small" onClick={() => setEditing(d)} data-testid="dataset-describe" data-name={d.name}>编辑说明</Button> : null}
             <Button size="small" danger onClick={() => open('retire', d)} data-testid="dataset-retire" data-name={d.name}>退役…</Button>
+            {/* #1439 §2 删除入口放在「能编辑说明」这一档：这一档操作列本来就留了 200 宽（#1287 窄屏契约按 canDescribe 两档算），删除按钮不另加宽 */}
+            {canDescribe && canDrop ? <Button size="small" danger onClick={() => setDropping(d.name)} data-testid="dataset-drop" data-name={d.name}>删除…</Button> : null}
           </Space> },
         ]} />
       </section>
@@ -289,6 +386,7 @@ export default function BenchDatasets() {
       </section>
       {editing ? <DescribeDialog key={`${editing.name}:${editing.version}`} bench={bench} dataset={editing} onClose={() => setEditing(null)} onChanged={load} /> : null}
       {target ? <LifecycleDialog key={`${target.action}:${target.name}`} bench={bench} target={target} onClose={() => setTarget(null)} onChanged={load} onSubmitted={onSubmitted} /> : null}
+      {dropping !== null ? <DropDialog key={dropping} bench={bench} name={dropping} onClose={() => setDropping(null)} onChanged={load} /> : null}
     </WmPage>
   );
 }

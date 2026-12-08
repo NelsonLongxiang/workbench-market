@@ -13,6 +13,9 @@ import { BenchError } from '../bench-query.ts';
 import { BENCH_SLUG_RE } from './bench-store-core.ts';
 import { benchStore, type BenchStore } from './bench-store.ts';
 import { benchAliases, cardSlug, getBench, resolveBenchRef, unopenedCard } from './bench-registry.ts';
+import { takeDropTicket } from '../dataset-drop-tickets.ts';
+import { createHash } from 'node:crypto';
+const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
 import { BENCH_TOOL_DEFS, BENCH_TOOL_NAMES, REPORT_PREFLIGHT_TOOLS } from '../bench-mcp-tools.ts';
 import { svc } from '../context.ts';
 import { DIMENSION_ID_RE, type ReportDimensionService } from './report-dimension.ts';
@@ -371,6 +374,26 @@ async function readReportPreflight(s: BenchStore, tool: string, args: Row) {
 }
 
 /** 执行一个工具。actor 写进留痕（mcp:<会话名>） */
+/**
+ * dataset_drop 的确认票兑付（#1439 §2）。MCP 会话没有站内主体身份，所以这里不给 operator：
+ * 票只有登录后的属主能从市场页 drop/precheck 拿到并交出来，凭票即认；签发人编号会记进应答与变更记录。
+ * 票据绑了签发那一刻的行数与上下文摘要，这里按当前值核一次——数据在确认之后动过就要求重新确认。
+ */
+async function dropWithToken(s: BenchStore, name: string, ctx: { actor: string; at: number; idemKey?: string; note?: string }, token: unknown): Promise<unknown> {
+  if (token === undefined) return s.dropDataset(name, ctx, undefined);
+  const bench = getBench(s.slug);
+  const context = await s.datasetFence(name);
+  const meta = (await s.datasets()).find((d) => d.name === name);
+  const rowsNow = Number(meta?.row_count ?? -1);
+  const taken = takeDropTicket(token, {
+    bench: s.slug, benchCreatedAt: Number(bench?.created_at ?? -1), dataset: name,
+    rows: rowsNow, contextSha256: sha256(JSON.stringify(context)),
+  });
+  if (!taken) throw new BenchError('conflict', '确认票无效、已过期、已用过或数据集已变化，请重新在市场页确认');
+  const out = await s.dropDataset(name, { ...ctx, note: [ctx.note, `确认票 ${taken.ref}（属主 ${taken.issuedBy} 签发）`].filter(Boolean).join('；') }, rowsNow);
+  return { ...(out as object), confirmed: true, ticket_ref: taken.ref, confirmed_by: taken.issuedBy };
+}
+
 export async function runBenchTool(s: BenchStore, toolName: string, input: unknown, actor: string, at: number, fence?: import('./bench-store-core.ts').MainStoreFence, images: ReportImageConfig = { galleryBase: null }): Promise<unknown> {
   const a = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Row;
   const extra = Object.keys(a).filter((k) => !(KEYS.get(toolName) ?? []).includes(k));
@@ -390,7 +413,7 @@ export async function runBenchTool(s: BenchStore, toolName: string, input: unkno
     case 'dataset_upsert': return s.upsert(dataset(), a.rows as never, ctx);
     case 'dataset_append': return s.append(dataset(), a.rows as never, ctx);
     case 'dataset_delete_rows': return s.deleteRows(dataset(), a.keys as never, ctx);
-    case 'dataset_drop': return s.dropDataset(dataset(), ctx, a.confirm_rows);
+    case 'dataset_drop': return await dropWithToken(s, dataset(), ctx, a.confirm_token);
     case 'dataset_purge': return s.retirePurge(dataset(), a.confirm_name, a.reason, ctx);
     case 'dataset_snapshot': return s.snapshot(dataset(), ctx);
     case 'dataset_restore': return s.restore(need(int(a.snapshot_id), 'snapshot_id（快照编号）'), ctx);

@@ -1497,7 +1497,7 @@ export class BenchStoreCore {
    * 再删物理表、生命周期行、目录行和列定义历史，记一条 dataset.drop 变更（谁、何时、哪个集、快照号）。快照与快照行保留：
    * 按快照里的列定义重新 define 同名数据集后，用现有 restore 退回这份快照即可恢复。退役中的数据集不在这里删（先恢复再删）。
    */
-  dropDataset(name: string, ctx: WriteCtx, confirmRows?: unknown) {
+  dropDataset(name: string, ctx: WriteCtx, confirmedRows?: number) {
     return this.tx(async () => {
       const c = checkCtx(ctx), ds = await this.needOpen(name, '删除数据集');
       await this.assertNoDatasetReferences(ds.name);
@@ -1508,18 +1508,19 @@ export class BenchStoreCore {
         for (const col of JSON.parse(String(r.columns)) as ColumnDef[]) if (col.ref?.dataset === ds.name) referrers.push(`${String(r.name)}.${col.name}`);
       }
       if (referrers.length) throw new BenchError('conflict', `别的数据集的列还引用它（${referrers.slice(0, 20).join('、')}），先改掉这些引用再删`);
-      // #1439 安全边界：默认只删 0 行的空集。有数据的集必须先由属主确认，再把行数复述进 confirm_rows 才执行，
-      // 不提供静默删除，也不因为「给了个数字」就放行——必须与当前真实行数相等。
-      // 顺序有意放在引用/公共区这些「本来就删不了」的检查之后：否则调用方按提示补确认再来一次，才发现根本删不掉。
+      // #1439 安全边界：默认只删 0 行的空集。有数据的集要在市场页由属主确认——页面把带行数的一次性票发给确认人，
+      // 调用方拿票来删，票绑了签发那一刻的行数与上下文摘要（见 dataset-drop-tickets.ts）。
+      // 这里收到的是入口层验过票之后传下来的 confirmedRows；仍与当前真实行数核一次，防「验票到真删」之间数据变了。
+      // 顺序有意放在引用/公共区这些「本来就删不了」的检查之后：否则调用方补了确认再来一次，才发现根本删不掉。
       const liveRows = Number((await this.conn.all('SELECT COUNT(*) AS n FROM ' + physTable(ds.name)))[0].n);
       if (liveRows > 0) {
-        // 只收纯整数（评审 7529082406 建议）：true 会等于 1、" 3 " 会等于 3，确认类参数不接受这种近似。
-        const given = typeof confirmRows === 'number' ? confirmRows : (typeof confirmRows === 'string' && /^\d{1,15}$/.test(confirmRows) ? Number(confirmRows) : null);
-        if (given === null) {
-          throw new BenchError('conflict', `数据集 ${ds.name} 有 ${liveRows} 行数据，默认只能删空集。删有数据的集要由属主在市场页确认后，再把它当前的行数复述进 confirm_rows 重试；删前会自动留快照`);
+        // 提示里不写行数（评审 7532136559）：定令牌方案后调用方不该知道该填什么。
+        if (confirmedRows === undefined) {
+          throw new BenchError('conflict', `数据集 ${ds.name} 不是空集，默认只能删空集。删有数据的集要先在市场页由属主确认，拿页面签发的确认票（confirm_token）重试；删前会自动留快照`);
         }
-        if (given !== liveRows) {
-          throw new BenchError('invalid', `confirm_rows 与当前行数不符，未删除。请确认后再复述一次（行数以 dataset_list 为准）`);
+        // 票里绑的行数与此刻不符：验票之后数据又变了（写入了行或删掉了行），要重新确认。
+        if (confirmedRows !== liveRows) {
+          throw new BenchError('conflict', `确认票签发的行数与当前不符，数据集在确认之后变过了，未删除。请重新在市场页确认`);
         }
       }
       const { id: snapshotId } = await this.takeSnapshot(ds, 'drop', c);
@@ -1530,7 +1531,8 @@ export class BenchStoreCore {
       await this.conn.run('DELETE FROM bs_dataset_catalog WHERE name = ?', [ds.name]);
       // 列定义历史以 (dataset, version) 为主键：不清掉，之后同名重建从第 1 版起会撞主键。定义本身留在快照里
       await this.conn.run('DELETE FROM bs_dataset_versions WHERE dataset = ?', [ds.name]);
-      await this.change('dataset.drop', ds.name, ds.version, 0, { ...c, note: `删除数据集，删前快照 #${snapshotId}${c.note ? '：' + c.note : ''}` });
+      // 变更记录带上原行数（评审 7532136559 第 3 项）：bs_changes 会按条数清旧，行数是删掉之后最查不回来的东西。
+      await this.change('dataset.drop', ds.name, ds.version, 0, { ...c, note: `删除数据集（删前 ${liveRows} 行），删前快照 #${snapshotId}${c.note ? '：' + c.note : ''}` });
       const left = Number((await this.conn.all('SELECT COUNT(*) AS n FROM bs_dataset_catalog'))[0].n);
       return { dataset: ds.name, dropped: true, row_count: ds.row_count, snapshot_id: snapshotId, definition, datasets_left: left };
     });
