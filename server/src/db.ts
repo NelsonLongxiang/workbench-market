@@ -2415,6 +2415,55 @@ migrateOnce(() => !hasColumn('seat_assignments', 'assistant'), () => {
   db.exec(`ALTER TABLE seat_assignments ADD COLUMN assistant_marked_at INTEGER`);
 });
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_seat_assign_assistant_per_host ON seat_assignments (principal_id, host) WHERE ended_at IS NULL AND assistant = 1;`);
+// #1107 B-3 第一片：按人代办委托的台账（内部层，没有路由、没有令牌认证接入）。
+// 一行 = 一个人签给「分给他的助理席位」的一份委托：作用域和台都是签发那一刻核过「不超过本人」的。
+// assignment_id 是签发时那条席位分配的行号：席位改派、助理标记摘掉、分配结束，旧委托自然对不上（有效与否读时现判，见 services/person-delegations.ts）。
+// 撤销只写 revoked_at/revoked_by，别的列不改；留痕在只增的 person_delegation_events（签发、撤销、拒绝都记）。
+db.exec(`
+CREATE TABLE IF NOT EXISTS person_delegations (
+  id TEXT PRIMARY KEY,
+  principal_id TEXT NOT NULL CHECK (principal_id <> ''),
+  assignment_id INTEGER NOT NULL,
+  host TEXT NOT NULL,
+  team TEXT NOT NULL,
+  seat TEXT NOT NULL,
+  seat_id TEXT NOT NULL DEFAULT '',
+  scopes TEXT NOT NULL,
+  benches TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  revoked_at INTEGER,
+  revoked_by TEXT,
+  CHECK (expires_at > created_at),
+  CHECK ((revoked_at IS NULL) = (revoked_by IS NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_person_delegations_principal ON person_delegations (principal_id, created_at);
+CREATE TRIGGER IF NOT EXISTS person_delegations_frozen BEFORE UPDATE ON person_delegations
+  WHEN NEW.id IS NOT OLD.id OR NEW.principal_id IS NOT OLD.principal_id OR NEW.assignment_id IS NOT OLD.assignment_id OR NEW.host IS NOT OLD.host
+    OR NEW.team IS NOT OLD.team OR NEW.seat IS NOT OLD.seat OR NEW.seat_id IS NOT OLD.seat_id OR NEW.scopes IS NOT OLD.scopes OR NEW.benches IS NOT OLD.benches
+    OR NEW.created_at IS NOT OLD.created_at OR NEW.expires_at IS NOT OLD.expires_at OR OLD.revoked_at IS NOT NULL
+  BEGIN SELECT RAISE(ABORT, 'person_delegations 只能撤销，签发时的内容不改'); END;
+CREATE TRIGGER IF NOT EXISTS person_delegations_no_delete BEFORE DELETE ON person_delegations
+  BEGIN SELECT RAISE(ABORT, 'person_delegations 不删'); END;
+CREATE TABLE IF NOT EXISTS person_delegation_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('issue', 'revoke', 'deny')),
+  principal_id TEXT NOT NULL,
+  delegation_id TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_person_delegation_events_person ON person_delegation_events (principal_id, kind, at);
+CREATE INDEX IF NOT EXISTS idx_person_delegation_events_kind_at ON person_delegation_events (kind, at);
+CREATE TRIGGER IF NOT EXISTS person_delegation_events_no_update BEFORE UPDATE ON person_delegation_events
+  BEGIN SELECT RAISE(ABORT, 'person_delegation_events 只增不改'); END;
+CREATE TRIGGER IF NOT EXISTS person_delegation_events_no_delete BEFORE DELETE ON person_delegation_events
+  BEGIN SELECT RAISE(ABORT, 'person_delegation_events 只增不改'); END;
+CREATE TRIGGER IF NOT EXISTS person_delegation_events_no_replace BEFORE INSERT ON person_delegation_events
+  WHEN EXISTS (SELECT 1 FROM person_delegation_events WHERE seq = NEW.seq)
+  BEGIN SELECT RAISE(ABORT, 'person_delegation_events 只增不改'); END;
+`);
+ensureOwnKeyNoReplace('person_delegations', 'id = NEW.id', 'person_delegations 不能用同一个键覆盖');
 db.exec(`
 CREATE TABLE IF NOT EXISTS team_areas (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2942,12 +2991,15 @@ export const APPEND_ONLY_TRIGGERS: readonly string[] = [
   'report_governance_no_replace',
   'report_governance_audit_no_update',
   'report_governance_audit_no_replace',
+  'person_delegations_no_delete', 'person_delegations_no_replace',
+  'person_delegation_events_no_update', 'person_delegation_events_no_delete', 'person_delegation_events_no_replace',
 ];
 /** 这几条的定义里要有行号比较（#1381）：名字在、定义还是旧的，等于没守住 */
 const ROWID_GUARDED_TRIGGERS: readonly string[] = [
   'work_items_no_replace', 'work_item_requests_no_replace', 'work_item_closure_batches_no_replace', 'sop_run_closure_batches_no_replace',
   'areas_no_replace', 'area_specs_no_replace',
   'report_dimensions_no_replace', 'report_templates_no_replace', 'report_template_reviews_no_replace', 'report_template_owner_exemptions_no_replace',
+  'person_delegations_no_replace',
 ];
 /**
  * 启动自检用（market.db.append-only-guarded）。理由只给代号，不带库里的内容。判断都按 SQLite 的错误码（errcode），不看报错的文字。
