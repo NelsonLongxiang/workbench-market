@@ -2452,6 +2452,8 @@ CREATE TABLE IF NOT EXISTS person_delegation_events (
   delegation_id TEXT NOT NULL DEFAULT '',
   detail TEXT NOT NULL DEFAULT '{}'
 );
+CREATE INDEX IF NOT EXISTS idx_person_delegation_events_person ON person_delegation_events (principal_id, kind, at);
+CREATE INDEX IF NOT EXISTS idx_person_delegation_events_kind_at ON person_delegation_events (kind, at);
 CREATE TRIGGER IF NOT EXISTS person_delegation_events_no_update BEFORE UPDATE ON person_delegation_events
   BEGIN SELECT RAISE(ABORT, 'person_delegation_events 只增不改'); END;
 CREATE TRIGGER IF NOT EXISTS person_delegation_events_no_delete BEFORE DELETE ON person_delegation_events

@@ -1560,6 +1560,8 @@
     "idx_mcp_responsibility_session ON mcp_responsibility_proposals: CREATE INDEX idx_mcp_responsibility_session ON mcp_responsibility_proposals (session_id, id)",
     "idx_mcp_result_refs_expires ON mcp_result_refs: CREATE INDEX idx_mcp_result_refs_expires ON mcp_result_refs (expires_at)",
     "idx_mcp_result_refs_session ON mcp_result_refs: CREATE INDEX idx_mcp_result_refs_session ON mcp_result_refs (session_id, created_at)",
+    "idx_person_delegation_events_kind_at ON person_delegation_events: CREATE INDEX idx_person_delegation_events_kind_at ON person_delegation_events (kind, at)",
+    "idx_person_delegation_events_person ON person_delegation_events: CREATE INDEX idx_person_delegation_events_person ON person_delegation_events (principal_id, kind, at)",
     "idx_person_delegations_principal ON person_delegations: CREATE INDEX idx_person_delegations_principal ON person_delegations (principal_id, created_at)",
     "idx_principal_identities_principal ON principal_identities: CREATE INDEX idx_principal_identities_principal ON principal_identities (principal_id)",
     "idx_principals_status ON principals: CREATE INDEX idx_principals_status ON principals (status, id)",

@@ -11,6 +11,11 @@
  *   六 读时现判（effectiveDelegation）：撤销、到期、席位分配结束、助理标记摘掉、改派后重新分回来（分配行号变了）、
  *      本人授予被收回（此刻不再不超过本人）、本人被停用——都不再有效；原样的仍有效。
  *   七 撤销：只有签的人撤得了自己的；已撤的再撤返回 false。
+ *   九 部分权限的人（第二片，评审 37f9f49d 幸存变异）：持有 bench:read 的全部动作、view 里只有 view-put 没有 view-rollback 的人，
+ *      只能签 bench:read；签 view 拒、拒绝痕指的是 view-rollback（第一个对不上的动作，不是每个作用域的第一个动作）。
+ *   十 judgeDelegatedAction：有效委托里的动作、台放行；没授予的作用域、不在作用域表里的动作、没写明的台、没登记的台、坏输入各按原因拒；
+ *      撤销、到期、席位标记摘掉后拒；只读不写库（委托行、事件行不变）。
+ *   十一 拒绝事件限速：每人每小时 50 行封顶，超出的仍拒、不再记；全局每小时 1000 行封顶。
  *   八 台账只能增：事件表改、删都被库拒；委托行签发内容改、已撤销再改、删都被库拒。
  *
  *   node scripts/person-delegations-unit.mjs
@@ -39,6 +44,7 @@ try {
   const { svc } = await import(src('context.ts'));
   const { db } = await import(src('db.ts'));
   const { buildRoles, orgRolesFromConfig } = await import(src('roles.ts'));
+  const { DELEGABLE_SCOPES } = await import(src('services/person-delegations.ts'));
   const { MCP_TOOLS } = await import(src('mcp-tools.ts'));
   const { ASKED } = await import(src('judgment-builtins.ts'));
   const { createBench } = await import(src('services/bench-registry.ts'));
@@ -57,14 +63,15 @@ try {
   for (const [action, v] of Object.entries(ASKED)) catalog.set(action, v.global);
   const principals = svc('principals');
   const grants = svc('grants');
-  grants.setRoles(buildRoles(orgRolesFromConfig({}).roles, catalog)); // 和服务器起来时一样：平台预设 + 初始组织角色（含 dept-member）
+  const PARTIAL_ACTIONS = [...DELEGABLE_SCOPES['bench:read'], 'bench-store.view-put']; // 读的全有、view 里只有 view-put
+  grants.setRoles(buildRoles([...orgRolesFromConfig({}).roles, { id: 'bench-partial', name: '台部分权限', permissions: [{ actions: PARTIAL_ACTIONS }] }], catalog)); // 和服务器起来时一样：平台预设 + 初始组织角色（含 dept-member）
   const owner = { by: 'cli', principal: null, owner: true };
-  const PEOPLE = ['mgr', 'mem', 'none', 'off'];
+  const PEOPLE = ['mgr', 'mem', 'none', 'off', 'part'];
   for (const p of PEOPLE) principals.bindIdentity({ provider: 'fake', externalId: p, principal: 'user:' + p, create: true, displayName: '合成' + p });
 
   const seed = legacySeed(join(DATA, 'workbench-market.db'));
   seed.department('alpha', '合成部门甲');
-  const grantIds = { mgr: seed.grant('user:mgr', 'management', '*'), mem: seed.grant('user:mem', 'dept-member', 'dept:alpha') };
+  const grantIds = { mgr: seed.grant('user:mgr', 'management', '*'), mem: seed.grant('user:mem', 'dept-member', 'dept:alpha'), part: seed.grant('user:part', 'bench-partial', 'dept:alpha') };
   const now = Date.now();
   createBench({ slug: 'bench-a', title: 'A', department: 'alpha' }, 'unit', now);
   createBench({ slug: 'bench-b', title: 'B' }, 'unit', now);
@@ -75,7 +82,7 @@ try {
   db.prepare('INSERT INTO a2a_roster_nodes (host, peer_root, peer_zone, reported_at, received_at, key_fingerprint) VALUES (?, ?, ?, ?, ?, ?)').run(HOST, ROOT1, 'zone1', iso, iso, FP1);
   db.prepare("INSERT INTO a2a_peers (id, root_url, zone, name, status, key_fingerprint, registered_by, registered_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, 'cli', ?, ?)").run('peer-syn-1', ROOT1, 'zone1', '合成节点', FP1, iso, iso);
   const SEATS = {};
-  for (const [k, n] of [['mgr', 1], ['mem', 2], ['mem2', 3], ['none', 4], ['off', 5], ['spare', 6]]) {
+  for (const [k, n] of [['mgr', 1], ['mem', 2], ['mem2', 3], ['none', 4], ['off', 5], ['spare', 6], ['part', 7]]) {
     SEATS[k] = { host: HOST, team: TEAM, seat: 'zone1/0000000' + n, seat_id: 'seat-0000000' + n };
     db.prepare('INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, seat_id, name, role, online, queued, last_active_at, first_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)')
       .run(ROOT1, FP1, HOST, TEAM, SEATS[k].seat, SEATS[k].seat_id, '合成席位' + n, 'member', iso, iso);
@@ -88,6 +95,7 @@ try {
     mem2: assign('user:mem', SEATS.mem2, false),
     none: assign('user:none', SEATS.none, true),
     off: assign('user:off', SEATS.off, true),
+    part: assign('user:part', SEATS.part, true),
   };
   const count = () => Number(db.prepare('SELECT COUNT(*) n FROM person_delegations').get().n);
   const events = (kind) => db.prepare('SELECT * FROM person_delegation_events WHERE kind = ? ORDER BY seq').all(kind);
@@ -140,6 +148,61 @@ try {
   check(code(trying(() => D.issuePersonDelegation('user:off', { seat: SEATS.off, scopes: ['bench:read'], benches: ['bench-a'] }, now))) === 'person_delegation_person_inactive', '五 停用的人不能签');
   check(code(trying(() => D.issuePersonDelegation('user:ghost', { seat: SEATS.off, scopes: ['bench:read'], benches: ['bench-a'] }, now))) === 'person_delegation_person_inactive', '五 查无此人也拒');
 
+  // 九 部分权限的人
+  const partOk = D.issuePersonDelegation('user:part', { seat: SEATS.part, scopes: ['bench:read'], benches: ['bench-a'] }, now);
+  check(partOk.principal_id === 'user:part', '九 持 bench:read 全部动作的人签 bench:read 成功');
+  const partView = trying(() => D.issuePersonDelegation('user:part', { seat: SEATS.part, scopes: ['view'], benches: ['bench-a'] }, now));
+  check(code(partView) === 'person_delegation_over_ceiling', '九 view 里只有 view-put 没有 view-rollback：签 view 拒', code(partView));
+  const partMixed = trying(() => D.issuePersonDelegation('user:part', { seat: SEATS.part, scopes: ['bench:read', 'view'], benches: ['bench-a'] }, now));
+  check(code(partMixed) === 'person_delegation_over_ceiling', '九 bench:read+view 一起签：整份拒', code(partMixed));
+  const partGap = events('deny').filter((e) => e.principal_id === 'user:part').map((e) => JSON.parse(e.detail));
+  check(partGap.length === 2 && partGap.every((d) => d.scope === 'view' && d.action === 'bench-store.view-rollback' && d.bench === 'bench-a'), '九 拒绝痕指的是第一个对不上的动作 view-rollback（不是 view 的第一个动作 view-put）', JSON.stringify(partGap));
+
+  // 十 judgeDelegatedAction
+  const jd = D.issuePersonDelegation('user:mgr', { seat: SEATS.mgr, scopes: ['bench:read', 'view'], benches: ['bench-a'] }, now);
+  const rowsBefore = [count(), db.prepare('SELECT COUNT(*) n FROM person_delegation_events').get().n];
+  const j = (action, bench = 'bench-a', at = now + 1000, id = jd.id) => D.judgeDelegatedAction(id, action, bench, at);
+  const jr = (r) => (r.ok ? 'ok:' + r.scope : r.reason);
+  check(jr(j('bench-store.query')) === 'ok:bench:read' && j('bench-store.query').bench === 'bench-a', '十 读动作、写明的台：放行，带回作用域与台');
+  check(jr(j('bench-store.view-rollback')) === 'ok:view', '十 view 的动作放行');
+  check(jr(j('bench-store.rows-write')) === 'scope-not-granted', '十 在 bench:write 里、委托没授予这档：拒 scope-not-granted');
+  check(['bench-store.mcp-grant', 'bench-store.bench-create', 'nope.x', '', 7, null, undefined].every((a) => jr(j(a)) === 'action-not-delegable'), '十 不在作用域表里的动作（处理 MCP 申请、建台、不存在的、非字符串）：拒 action-not-delegable');
+  check(jr(j('bench-store.query', 'bench-b')) === 'bench-not-delegated', '十 没写明的台（本人也有权限）：拒 bench-not-delegated');
+  check(['bench-ghost', 'Bad Name', '', 5, null].every((b) => jr(j('bench-store.query', b)) === 'bench-not-delegated'), '十 没登记的台、坏写法、非字符串：拒 bench-not-delegated');
+  check(jr(j('bench-store.query', 'bench-a', jd.expires_at)) === 'expired' && jr(j('bench-store.query', 'bench-a', jd.expires_at - 1)) === 'ok:bench:read', '十 到期那一刻起拒、之前放行');
+  check(jr(j('bench-store.query', 'bench-a', now + 1000, '00000000-0000-0000-0000-000000000000')) === 'missing', '十 不存在的委托：拒 missing');
+  db.prepare('UPDATE seat_assignments SET assistant = 0 WHERE id = ?').run(A.mgr);
+  check(jr(j('bench-store.query')) === 'seat-lapsed', '十 助理标记摘掉后：拒 seat-lapsed');
+  db.prepare('UPDATE seat_assignments SET assistant = 1 WHERE id = ?').run(A.mgr);
+  check(jr(j('bench-store.query')) === 'ok:bench:read', '十 标记恢复后又放行');
+  check(count() === rowsBefore[0] && db.prepare('SELECT COUNT(*) n FROM person_delegation_events').get().n === rowsBefore[1], '十 判定只读：委托行、事件行都没增');
+  check(D.revokePersonDelegation('user:mgr', jd.id, now + 20) === true && jr(j('bench-store.query', 'bench-a', now + 30)) === 'revoked', '十 撤销后：拒 revoked');
+
+  // 十 台的写法：卡片编号也认（先换成台标识）
+  const cardId = Number(db.prepare("INSERT INTO workbenches (name, url, type, enabled) VALUES ('syn-card', '/apps/syn-card/', 'market-app', 1)").run().lastInsertRowid);
+  db.prepare('INSERT INTO apps (slug, title) VALUES (?, ?)').run('syn-card', '合成卡片');
+  createBench({ workbench_id: cardId }, 'unit', now);
+  const byCard = D.issuePersonDelegation('user:mgr', { seat: SEATS.mgr, scopes: ['bench:read'], benches: [String(cardId)] }, now);
+  check(JSON.stringify(byCard.benches) === JSON.stringify(['wb-' + cardId]), '十 签发时台写卡片编号：换成台标识记下', JSON.stringify(byCard.benches));
+  const viaCard = D.judgeDelegatedAction(byCard.id, 'bench-store.query', String(cardId), now + 1000), viaSlug = D.judgeDelegatedAction(byCard.id, 'bench-store.query', 'wb-' + cardId, now + 1000);
+  check(viaCard.ok === true && viaCard.bench === 'wb-' + cardId && viaSlug.ok === true, '十 判定时台写卡片编号、写台标识都放行（先换成台标识再对委托里写明的台）', JSON.stringify([viaCard.ok, viaCard.reason, viaSlug.ok]));
+
+  // 十一 拒绝事件限速
+  const denies = (who) => db.prepare("SELECT COUNT(*) n FROM person_delegation_events WHERE kind = 'deny' AND principal_id = ?").get(who).n;
+  const bad1 = (who, at = now) => trying(() => D.issuePersonDelegation(who, { seat: SEATS.mgr, scopes: [], benches: [] }, at));
+  const flood = Array.from({ length: 60 }, () => bad1('user:flood'));
+  check(flood.every((e) => code(e) === 'person_delegation_person_inactive') && denies('user:flood') === D.DENY_EVENT_LIMITS.per_person_per_hour, '十一 同一个人 60 次被拒：全部仍拒，只记 ' + D.DENY_EVENT_LIMITS.per_person_per_hour + ' 行', String(denies('user:flood')));
+  // 窗口是一小时：两小时前的拒绝不占今天的额度
+  for (let k = 0; k < 50; k++) bad1('user:old', now - 2 * 3_600_000);
+  bad1('user:old');
+  check(denies('user:old') === 51, '十一 两小时前记满 50 行，现在再被拒仍记一行（窗口只看最近一小时）', String(denies('user:old')));
+  const totalDeny = () => db.prepare("SELECT COUNT(*) n FROM person_delegation_events WHERE kind = 'deny' AND at > ?").get(now - 3_600_000).n;
+  for (let i = 0; i < 24; i++) for (let k = 0; k < 50; k++) bad1('user:g' + i);
+  check(totalDeny() === D.DENY_EVENT_LIMITS.total_per_hour, '十一 全局封顶：24 个人各 50 次后最近一小时的总数停在 ' + D.DENY_EVENT_LIMITS.total_per_hour, String(totalDeny()));
+  const late = bad1('user:late');
+  check(code(late) === 'person_delegation_person_inactive' && denies('user:late') === 0, '十一 封顶后新来的人被拒仍拒、不再记行');
+  check(code(trying(() => D.issuePersonDelegation('user:mgr', { seat: SEATS.mgr, scopes: ['bench:read'], benches: ['bench-a'] }, now))) === null && events('issue').length >= 1, '十一 封顶不影响正常签发');
+
   // 六 读时现判
   const fresh = () => D.issuePersonDelegation('user:mgr', { seat: SEATS.mgr, scopes: ['bench:read', 'view'], benches: ['bench-a'] }, now);
   const why = (d, at = now + 1000) => { const r = D.effectiveDelegation(d.id, at); return r.ok ? 'ok' : r.reason; };
@@ -150,7 +213,7 @@ try {
   check(D.revokePersonDelegation('user:mem', e1.id, now) === false && why(e1) === 'ok', '七 别人撤不了');
   check(D.revokePersonDelegation('user:mgr', e1.id, now + 5) === true && why(e1) === 'revoked', '七 本人撤销后失效');
   check(D.revokePersonDelegation('user:mgr', e1.id, now + 9) === false && db.prepare('SELECT revoked_at FROM person_delegations WHERE id = ?').get(e1.id).revoked_at === now + 5, '七 已撤的再撤返回 false、撤销时间不动');
-  check(events('revoke').length === 1 && events('revoke')[0].delegation_id === e1.id, '七 撤销留一条 revoke 痕（再撤不重复记）');
+  check(events('revoke').filter((e) => e.delegation_id === e1.id).length === 1, '七 撤销留一条 revoke 痕（再撤不重复记）');
 
   const e2 = fresh();
   db.prepare('UPDATE seat_assignments SET assistant = 0 WHERE id = ?').run(A.mgr);
