@@ -102,7 +102,7 @@ export default function UseWorkbench() {
             />
           </Tooltip>
           <a href={w.url} target="_blank" rel="noreferrer">
-            <Button type="text" size="small" icon={<ExportOutlined />}>
+            <Button type="text" size="small" icon={<ExportOutlined />} aria-label="新窗口" data-testid="use-open-new">
               新窗口
             </Button>
           </a>
