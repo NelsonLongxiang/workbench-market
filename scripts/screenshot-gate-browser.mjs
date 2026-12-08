@@ -21,7 +21,17 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { freePort } from './lib/free-port.mjs';
 import { pythonBin } from './python-bin.mjs';
-import { GATE_SUNSET, MASKS, PAGES, VIEWPORTS, compareDirs, decideGate, imageName, validateMasks } from './lib/screenshot-gate.mjs';
+import { APP_SLUG, GATE_SUNSET, MASKS, PAGES, VIEWPORTS, compareDirs, decideGate, imageName, validateMasks } from './lib/screenshot-gate.mjs';
+import { ghPublish, startFakeGithub } from './github-fixture.mjs';
+
+/** #1108 F-APPS：合成自产台的冻结文件。样式与脚本都用相对路径；脚本核过样式表真的加载上（边框 3px）才写 data-ready=yes，
+ *  所以截图前要求的 APP_READY 同时证明：服务端按 /apps/<slug>/ 托管了 HTML、相对路径的资源取得到、沙箱里脚本能跑。 */
+export const APP_FILES = Object.freeze([
+  { path: 'index.html', content: '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>合成自产台</title><link rel="stylesheet" href="style.css"></head>'
+    + '<body><main id="shot-app"><h1>合成自产台</h1><p>冻结的 HTML，相对路径的样式与脚本。</p><form><label>备注 <input name="note" value="合成"></label> <button type="button">提交</button></form><p id="state">脚本未运行</p></main><script src="app.js"></script></body></html>' },
+  { path: 'style.css', content: 'body{margin:0;font:16px/1.5 sans-serif;background:#f5f7fa;color:#1f2933}#shot-app{box-sizing:border-box;max-width:640px;margin:24px auto;padding:16px;border:3px solid #1f3a5f;background:#fff}h1{font-size:20px;margin:0 0 8px}' },
+  { path: 'app.js', content: "var m=document.getElementById('shot-app');var ok=getComputedStyle(m).borderTopWidth==='3px';document.getElementById('state').textContent=ok?'样式与脚本都已加载':'样式没加载上';if(ok)m.setAttribute('data-ready','yes');" },
+]);
 
 const HERE = resolve(fileURLToPath(new URL('.', import.meta.url)));
 const flag = (name) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : undefined; };
@@ -36,7 +46,7 @@ const changedFiles = (root) => (flag('--files') ? readFileSync(flag('--files'), 
  *  再以 `session_id=`（假登录提供方的固定会话）调台库：一条台、一份数据集、三行。种子失败就让门失败，不静默截空页。
  *  **只对一次性合成实例**：下面的属主授予 scope 是 `*`，这段代码永远不许指着真实实例跑（它随 capture 起在临时目录的合成实例上）。 */
 const PERSON_COOKIE = 'session_id=fake-internal-admin-0001'; // 假登录提供方的固定会话（只对一次性合成实例）
-async function seedData(base, token, card) {
+async function seedData(base, token, card, gh) {
   const adminJson = { 'content-type': 'application/json', 'x-admin-token': token, 'sec-fetch-site': 'same-origin' };
   const personJson = { 'content-type': 'application/json', cookie: PERSON_COOKIE, 'sec-fetch-site': 'same-origin' };
   const call = async (url, init, what) => { const res = await fetch(url, init); if (!res.ok) throw new Error(`seed ${what} → ${res.status} ${(await res.text()).slice(0, 200)}`); return res.json().catch(() => null); };
@@ -61,6 +71,12 @@ async function seedData(base, token, card) {
       { key: 'detail', title: '合成明细', blocks: [{ type: 'table', title: '运行记录', query: { dataset: 'runs', sort: [{ col: 'id' }] }, column_labels: { id: '编号', label: '结论' }, span: 12 }] },
     ] } }),
   }, 'view');
+  // #1108 F-APPS：经替身 GitHub 同步一张合成自产台（自产台只从仓库 main 同步，POST /api/apps 已关）。同步会登记一张 url=/apps/<slug>/ 的卡片。
+  const pub = await ghPublish(base, gh, { slug: APP_SLUG, title: '合成自产台', changelog: 'screenshot gate synthetic app', files: APP_FILES }, { 'x-admin-token': token, 'sec-fetch-site': 'same-origin' });
+  if (!pub.ok) throw new Error(`seed app → ${pub.status} ${(await pub.text()).slice(0, 200)}`);
+  const all = await call(base + '/api/workbenches', { headers: adminJson }, 'workbench list');
+  const appCard = (Array.isArray(all) ? all : []).find((w) => w.url === '/apps/' + APP_SLUG + '/')?.id;
+  if (appCard === undefined) throw new Error('seed app → 同步后没有 url=/apps/' + APP_SLUG + '/ 的卡片');
   // #1370 评审 7491205653（必改 1）：巡检竞态——种子把台绑到卡片后，后台巡检（启动 +8s 那一次）或 check-all 会对
   // 「已绑台」的卡片 markSelfUp 写 last_checked_at；market 页脚在 checkedAt 出现时会多出「上次检测 …」前缀
   // （web/src/market-view.ts:111），截图落在写入前后就 3 跑 1 红（selfcheck rc=3）。这里把状态等到收敛：轮询卡片
@@ -68,8 +84,8 @@ async function seedData(base, token, card) {
   // 或 15 秒仍为空（巡检被对外断开挡住、永远不写）也认收敛。等待期不裁决任何像素。
   const settle = async () => {
     const list = await call(base + '/api/workbenches', { headers: adminJson }, 'workbench list');
-    const row = (Array.isArray(list) ? list : []).find((w) => String(w.id) === String(card));
-    return row?.last_checked_at ?? '';
+    const rows = (Array.isArray(list) ? list : []).filter((w) => String(w.id) === String(card) || String(w.id) === String(appCard));
+    return rows.map((w) => w.last_checked_at ?? '').join('|').replace(/^\|+|\|+$/g, '');
   };
   const deadline = Date.now() + 15_000;
   let prev = await settle(), stable = 0;
@@ -79,6 +95,7 @@ async function seedData(base, token, card) {
   }
   if (stable !== 2 && prev !== '') throw new Error('seed settle → 卡片巡检状态 15 秒内未稳定（last_checked_at=' + prev + '）');
   console.log('  · 种子收敛：卡片 last_checked_at=' + (prev === '' ? '（空，巡检未写）' : prev));
+  return { appCard: String(appCard) };
 }
 
 export async function capture(root, out) {
@@ -86,9 +103,10 @@ export async function capture(root, out) {
   const bad = validateMasks(); if (bad.length) throw new Error('遮罩清单不合格：' + bad.join('；'));
   const tmp = resolve(join(HERE, '..', 'tmp'), `shot-gate-${process.pid}-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`);
   for (const d of ['data', 'home', 'ext']) mkdirSync(join(tmp, d), { recursive: true });
+  const gh = await startFakeGithub(); // #1108 F-APPS：自产台从替身仓库同步
   const port = await freePort(), base = `http://127.0.0.1:${port}`, token = 'synthetic-shot-gate-admin';
   const env = { ...process.env, NODE_ENV: 'test', PORT: String(port), DATA_DIR: join(tmp, 'data'), YGL_HOME: join(tmp, 'home'), ADMIN_TOKEN: token, REDIS_URL: '', MCP_GATEWAY: 'off', WM_CONTROL_PORT: '0',
-    IDENTITY_SEAM_ROOT: root, WM_EXTENSIONS_DIR: join(tmp, 'ext'), WM_BENCH_VIEWS: 'on' };
+    IDENTITY_SEAM_ROOT: root, WM_EXTENSIONS_DIR: join(tmp, 'ext'), WM_BENCH_VIEWS: 'on', WM_GITHUB_API: gh.api };
   for (const k of ['WM_ODOO_URL', 'WM_ODOO_ORIGINS']) delete env[k];
   const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(join(root, 'scripts/identity-fake-preload.mjs')).href, 'server/src/index.ts'], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'], env });
   let serverErr = ''; server.stderr.on('data', (c) => (serverErr += c));
@@ -99,14 +117,14 @@ export async function capture(root, out) {
     const r = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': token, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ name: '合成·截图卡片', url: 'http://127.0.0.1:9/', type: 'web' }) });
     if (!r.ok) throw new Error(`seed workbench → ${r.status} ${await r.text()}`);
     const card = String((await r.json()).id);
-    await seedData(base, token, card);
+    const { appCard } = await seedData(base, token, card, gh);
     mkdirSync(out, { recursive: true });
     const cfg = join(tmp, 'config.json');
-    writeFileSync(cfg, JSON.stringify({ base, card, admin_token: token, person_cookie: PERSON_COOKIE, out: resolve(out), pages: PAGES.map((p) => ({ ...p, names: Object.fromEntries(VIEWPORTS.map((v) => [v.id, imageName(p, v)])) })), viewports: VIEWPORTS, masks: MASKS }));
+    writeFileSync(cfg, JSON.stringify({ base, card, app: APP_SLUG, app_card: appCard, admin_token: token, person_cookie: PERSON_COOKIE, out: resolve(out), pages: PAGES.map((p) => ({ ...p, names: Object.fromEntries(VIEWPORTS.map((v) => [v.id, imageName(p, v)])) })), viewports: VIEWPORTS, masks: MASKS }));
     const py = spawn(pythonBin(), [join(HERE, 'screenshot-gate-browser.py'), cfg], { stdio: 'inherit' });
     code = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
   } finally {
-    server.kill();
+    server.kill(); await gh.close();
     await new Promise((x) => setTimeout(x, 400));
     if (code && serverErr) console.log(serverErr.slice(-1500));
     rmSync(tmp, { recursive: true, force: true });
