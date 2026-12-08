@@ -279,6 +279,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/identity-down-browser.mjs
+      - name: 外壳监听卸载（#1108 U2 生命周期行：带侧栏页恰一份角标监听·与 /use 来回切后不叠·卸掉 Shell 后不留孤儿）
+        env:
+          PYTHON: python
+        run: node scripts/shell-lifecycle-browser.mjs
       - name: SOP 交付空间浏览器回归（#318：执行记录元数据·单次记录读授权由服务端判·定义不带正文·刷新不丢·附件带口令下载）
         env:
           PYTHON: python
