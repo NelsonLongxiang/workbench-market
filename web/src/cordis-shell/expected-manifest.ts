@@ -59,7 +59,8 @@ export const EXPECTED_CLIENT_CORDIS_MANIFEST: ExpectedClientCordisManifest = Obj
   schemaVersion: 1,
   browserCordisVersion: '4.1.0',
   artifactId: 'wm-web-cordis-e1-dsh-0.2.2-rc.5',
-  lockDigest: 'sha256:c82410966e7dab3c2385d58d28bed1ccb7317cf42b90433cb3bad4747dede702',
+  // 由 web/vite-cordis-manifest.mjs#computeWebCordisLockDigest(pnpm-lock.yaml) 按 wm-web-cordis-lock-v1 实时复算
+  lockDigest: 'sha256:5314e9b40465b51aeb81f7b5f730cdd878930856518c54cc4c6290d712451a6f',
   packages: Object.freeze([
     Object.freeze({
       name: '@deepseek-ai/dsh-client-ui-slots',

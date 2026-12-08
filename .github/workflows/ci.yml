@@ -165,6 +165,8 @@ jobs:
           path: ~/.cache/playwright-apt
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
       - run: pnpm --filter web build
+      - name: "#1108 E1 构建清单实盘核对（web/dist/client-cordis-manifest.json 必须存在且与磁盘产物/锁摘要一致）"
+        run: node scripts/cordis-shell-step1-unit.mjs --require-dist
       - name: SOP metadata-only history UI (#309, synthetic intercepted API)
         env:
           PYTHON: python

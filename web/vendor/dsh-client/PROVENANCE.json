@@ -7,6 +7,12 @@
     "tag": "dsh-v0.2.2-rc.5",
     "commit": "9c2670d3bce5275e0d1610272958121af87787bb"
   },
+  "vendoringPolicy": "Public npm carries same-named 0.2.2-rc.5 releases whose tarball integrity differs from source builds; per docs/cordis-client-shell-step1.md §3, E1 intentionally vendors unmodified source-built tarballs from upstream tag dsh-v0.2.2-rc.5 so builds stay reproducible and audit-pinned.",
+  "toolchain": {
+    "packageManager": "pnpm@11.28.5",
+    "upstreamTypeScriptSpec": "^6.0.3",
+    "upstreamTsdownSpec": "^0.22.2"
+  },
   "buildCommands": [
     "tsc -b vendor/cordis packages/client/store packages/client/ui-slots packages/client/ui-renderer",
     "tsdown --config-loader native --cwd packages/client/store --env.DSH_BUILD_FACE client",
@@ -39,7 +45,29 @@
       "integrity": "sha512-CHOUy7mu3lbD6o6LJLfllpjkzhHXSBlX8B9+qPddUsIfeF5S/UZ5q0kmCsnRqT1UHFQZchNFDDzMbQsuesHWlw=="
     }
   ],
-  "lockDigest": "sha256:c82410966e7dab3c2385d58d28bed1ccb7317cf42b90433cb3bad4747dede702",
+  "bundledDependencies": [
+    {
+      "name": "use-sync-external-store",
+      "version": "1.6.0",
+      "license": "MIT",
+      "copyright": "Copyright (c) Meta Platforms, Inc. and affiliates.",
+      "bundledIn": "deepseek-ai-dsh-client-ui-renderer-0.2.2-rc.5.tgz (package/lib/client.js)"
+    }
+  ],
+  "lockDigestAlgorithm": {
+    "schema": "wm-web-cordis-lock-v1",
+    "sourceFile": "pnpm-lock.yaml",
+    "implementation": "web/vite-cordis-manifest.mjs#computeWebCordisLockDigest",
+    "packages": [
+      "@deepseek-ai/cordis",
+      "@deepseek-ai/dsh-client-store",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-slots",
+      "immer",
+      "zustand"
+    ]
+  },
+  "lockDigest": "sha256:5314e9b40465b51aeb81f7b5f730cdd878930856518c54cc4c6290d712451a6f",
   "packages": [
     {
       "name": "@deepseek-ai/dsh-client-store",
