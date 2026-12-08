@@ -4,6 +4,7 @@ import { BACKOFF_MS, POLL_MS, afterReload, canToggleReportOnly, nextDelay, pollA
 import { viewTocEntries } from '../web/src/page-toc-view.ts';
 import { viewTitles } from '../web/src/market-view.ts';
 import { viewChoices } from '../web/src/cockpit-bench-view.ts';
+import { revealDelta } from '../web/src/view-tabs-scroll.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -123,6 +124,20 @@ ok('间隔：平时 5 秒；连续失败按 5、10、20、40、60 秒退避，�
   ok('详情页视图名与驾驶舱可选视图均自动过滤 report_only 页签',
     J(viewTitles(200, docBody)) === J(['看板'])
     && J(viewChoices(200, docBody).views.map((v) => v.key)) === J(['board']));
+}
+
+// #1443 页签条：把当前页签滚进来要做到「挪一次就稳」，组件在尺寸变化时会反复调它
+{
+  const strip = { left: 160, right: 216 };
+  const moved = (tab, by) => ({ left: tab.left - by, right: tab.right - by });
+  const settle = (tab) => { const first = revealDelta(strip, tab); return [first, revealDelta(strip, moved(tab, first))]; };
+  ok('页签条：本来就看得见的不挪', revealDelta(strip, { left: 170, right: 200 }) === 0);
+  ok('页签条：左边出界往回挪、右边出界往前挪', revealDelta(strip, { left: 150, right: 190 }) === -10 && revealDelta(strip, { left: 200, right: 240 }) === 24);
+  ok('页签比条还宽（390 视口：条 56、页签 64）：靠左显示开头，挪完再算是 0', J(settle({ left: 168, right: 232 })) === '[8,0]' && J(settle({ left: 160, right: 224 })) === '[0,0]' && J(settle({ left: 152, right: 216 })) === '[-8,0]',
+    J([settle({ left: 168, right: 232 }), settle({ left: 160, right: 224 }), settle({ left: 152, right: 216 })]));
+  const unstable = [];
+  for (let left = 60; left <= 320; left += 4) for (const width of [10, 40, 55, 56, 57, 64, 120]) { const [, again] = settle({ left, right: left + width }); if (again !== 0) unstable.push([left, width, again]); }
+  ok('页签条：任何位置和宽度，挪一次之后都不再动', unstable.length === 0, J(unstable.slice(0, 4)));
 }
 
 console.log(`\nbench-page-unit: ${pass} 过 / ${fail} 败`);
