@@ -720,6 +720,29 @@
       "revoked_at INTEGER",
       "delegate TEXT NOT NULL DEFAULT ''"
     ],
+    "person_delegation_events": [
+      "seq INTEGER PK",
+      "at INTEGER NOT NULL",
+      "kind TEXT NOT NULL",
+      "principal_id TEXT NOT NULL",
+      "delegation_id TEXT NOT NULL DEFAULT ''",
+      "detail TEXT NOT NULL DEFAULT '{}'"
+    ],
+    "person_delegations": [
+      "id TEXT PK",
+      "principal_id TEXT NOT NULL",
+      "assignment_id INTEGER NOT NULL",
+      "host TEXT NOT NULL",
+      "team TEXT NOT NULL",
+      "seat TEXT NOT NULL",
+      "seat_id TEXT NOT NULL DEFAULT ''",
+      "scopes TEXT NOT NULL",
+      "benches TEXT NOT NULL",
+      "created_at INTEGER NOT NULL",
+      "expires_at INTEGER NOT NULL",
+      "revoked_at INTEGER",
+      "revoked_by TEXT"
+    ],
     "principal_identities": [
       "provider TEXT NOT NULL PK",
       "external_id TEXT NOT NULL PK",
@@ -1537,6 +1560,7 @@
     "idx_mcp_responsibility_session ON mcp_responsibility_proposals: CREATE INDEX idx_mcp_responsibility_session ON mcp_responsibility_proposals (session_id, id)",
     "idx_mcp_result_refs_expires ON mcp_result_refs: CREATE INDEX idx_mcp_result_refs_expires ON mcp_result_refs (expires_at)",
     "idx_mcp_result_refs_session ON mcp_result_refs: CREATE INDEX idx_mcp_result_refs_session ON mcp_result_refs (session_id, created_at)",
+    "idx_person_delegations_principal ON person_delegations: CREATE INDEX idx_person_delegations_principal ON person_delegations (principal_id, created_at)",
     "idx_principal_identities_principal ON principal_identities: CREATE INDEX idx_principal_identities_principal ON principal_identities (principal_id)",
     "idx_principals_status ON principals: CREATE INDEX idx_principals_status ON principals (status, id)",
     "idx_relation_proposals_status ON relation_proposals: CREATE INDEX idx_relation_proposals_status ON relation_proposals (status, id)",
@@ -1716,6 +1740,10 @@
     "mcp_grant_audit_no_delete ON mcp_grant_audit: CREATE TRIGGER mcp_grant_audit_no_delete BEFORE DELETE ON mcp_grant_audit BEGIN SELECT RAISE(ABORT, 'mcp_grant_audit 只增不改'); END",
     "mcp_grant_audit_no_replace ON mcp_grant_audit: CREATE TRIGGER mcp_grant_audit_no_replace BEFORE INSERT ON mcp_grant_audit WHEN EXISTS (SELECT 1 FROM mcp_grant_audit WHERE id = NEW.id) BEGIN SELECT RAISE(ABORT, 'mcp_grant_audit 只增不改'); END",
     "mcp_grant_audit_no_update ON mcp_grant_audit: CREATE TRIGGER mcp_grant_audit_no_update BEFORE UPDATE ON mcp_grant_audit BEGIN SELECT RAISE(ABORT, 'mcp_grant_audit 只增不改'); END",
+    "person_delegation_events_no_delete ON person_delegation_events: CREATE TRIGGER person_delegation_events_no_delete BEFORE DELETE ON person_delegation_events BEGIN SELECT RAISE(ABORT, 'person_delegation_events 只增不改'); END",
+    "person_delegation_events_no_update ON person_delegation_events: CREATE TRIGGER person_delegation_events_no_update BEFORE UPDATE ON person_delegation_events BEGIN SELECT RAISE(ABORT, 'person_delegation_events 只增不改'); END",
+    "person_delegations_frozen ON person_delegations: CREATE TRIGGER person_delegations_frozen BEFORE UPDATE ON person_delegations WHEN NEW.id IS NOT OLD.id OR NEW.principal_id IS NOT OLD.principal_id OR NEW.assignment_id IS NOT OLD.assignment_id OR NEW.host IS NOT OLD.host OR NEW.team IS NOT OLD.team OR NEW.seat IS NOT OLD.seat OR NEW.seat_id IS NOT OLD.seat_id OR NEW.scopes IS NOT OLD.scopes OR NEW.benches IS NOT OLD.benches OR NEW.created_at IS NOT OLD.created_at OR NEW.expires_at IS NOT OLD.expires_at OR OLD.revoked_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'person_delegations 只能撤销，签发时的内容不改'); END",
+    "person_delegations_no_delete ON person_delegations: CREATE TRIGGER person_delegations_no_delete BEFORE DELETE ON person_delegations BEGIN SELECT RAISE(ABORT, 'person_delegations 不删'); END",
     "principal_pending_appearance ON principal_pending: CREATE TRIGGER principal_pending_appearance AFTER INSERT ON principal_pending BEGIN INSERT INTO principal_pending_seq (id) VALUES (NULL); UPDATE principal_pending SET appearance = last_insert_rowid() WHERE provider = NEW.provider AND external_id = NEW.external_id; DELETE FROM principal_pending_seq WHERE id < last_insert_rowid(); END",
     "report_dimension_events_no_delete ON report_dimension_events: CREATE TRIGGER report_dimension_events_no_delete BEFORE DELETE ON report_dimension_events BEGIN SELECT RAISE(ABORT, 'report_dimension_events 只增不改'); END",
     "report_dimension_events_no_replace ON report_dimension_events: CREATE TRIGGER report_dimension_events_no_replace BEFORE INSERT ON report_dimension_events WHEN EXISTS (SELECT 1 FROM report_dimension_events WHERE seq = NEW.seq) BEGIN SELECT RAISE(ABORT, 'report_dimension_events 只增不改'); END",
