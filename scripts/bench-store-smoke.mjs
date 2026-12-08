@@ -1064,7 +1064,15 @@ try {
     await dd.replace('docs', [{ id: 1, t: '合成一' }, { id: 2, t: '合成二' }], ctx());
     await dd.defineDataset({ name: 'keep', title: '留着的', columns: [{ name: 'id', type: 'integer' }], key: ['id'] }, ctx());
     const before = (await dd.datasets()).length;
-    const dr = await dd.dropDataset('docs', ctx({ actor: 'drop-admin', note: '腾名额' }));
+    // #1439：有数据的集要带 confirm_rows 复述行数（默认只删空集）
+    const noConfirm = await refused(() => dd.dropDataset('docs', ctx({ actor: 'drop-admin' })));
+    const wrongConfirm = await refused(() => dd.dropDataset('docs', ctx(), 1));
+    // 行数原样要在删除之前读：删掉之后这个数据集就不在清单里了
+    const afterRejects = (await dd.datasets()).find((d) => d.name === 'docs');
+    ok('DR0 有数据的集默认拒（conflict，提示空集/confirm_rows），复述行数不对也拒，数据集和行原样',
+      noConfirm?.code === 'conflict' && /空集|confirm_rows/.test(noConfirm.message) && wrongConfirm?.code === 'invalid'
+        && afterRejects !== undefined && afterRejects.row_count === 2, { noConfirm: noConfirm?.code, wrongConfirm: wrongConfirm?.code, afterRejects });
+    const dr = await dd.dropDataset('docs', ctx({ actor: 'drop-admin', note: '腾名额' }), 2);
     const names = (await dd.datasets()).map((d) => d.name);
     ok('DR1 删除成功：应答带快照号、原行数和剩余计数，清单里没了、别的数据集还在、计数减一',
       dr.dropped === true && Number.isSafeInteger(dr.snapshot_id) && dr.row_count === 2 && dr.datasets_left === before - 1 && !names.includes('docs') && names.includes('keep') && names.length === before - 1, { dr, names });

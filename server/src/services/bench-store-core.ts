@@ -1500,17 +1500,6 @@ export class BenchStoreCore {
   dropDataset(name: string, ctx: WriteCtx, confirmRows?: unknown) {
     return this.tx(async () => {
       const c = checkCtx(ctx), ds = await this.needOpen(name, '删除数据集');
-      // #1439 安全边界：默认只删 0 行的空集。有数据的集必须先由属主确认，再把行数复述进 confirm_rows 才执行，
-      // 不提供静默删除，也不因为「给了个数字」就放行——必须与当前真实行数逐字相等。
-      const liveRows = Number((await this.conn.all('SELECT COUNT(*) AS n FROM ' + physTable(ds.name)))[0].n);
-      if (liveRows > 0) {
-        if (confirmRows === undefined || confirmRows === null) {
-          throw new BenchError('conflict', `数据集 ${ds.name} 有 ${liveRows} 行数据，默认只能删空集。要删请先由属主确认，再带 confirm_rows=${liveRows} 复述行数重试；删前会自动留快照`);
-        }
-        if (Number(confirmRows) !== liveRows) {
-          throw new BenchError('invalid', `confirm_rows 与当前行数不符（给的是 ${String(confirmRows)}，实际 ${liveRows}），未删除。请确认后再复述一次`);
-        }
-      }
       await this.assertNoDatasetReferences(ds.name);
       // #1247 的写前引用守卫：别的数据集（含退役中的，恢复后照样要指得到）有列 ref 指向它时拒，否则那些列从此写不进去。
       // 只查别的数据集（name <> ?）：本数据集自己的列指向自己，随表一起删，不留悬空
@@ -1519,6 +1508,20 @@ export class BenchStoreCore {
         for (const col of JSON.parse(String(r.columns)) as ColumnDef[]) if (col.ref?.dataset === ds.name) referrers.push(`${String(r.name)}.${col.name}`);
       }
       if (referrers.length) throw new BenchError('conflict', `别的数据集的列还引用它（${referrers.slice(0, 20).join('、')}），先改掉这些引用再删`);
+      // #1439 安全边界：默认只删 0 行的空集。有数据的集必须先由属主确认，再把行数复述进 confirm_rows 才执行，
+      // 不提供静默删除，也不因为「给了个数字」就放行——必须与当前真实行数相等。
+      // 顺序有意放在引用/公共区这些「本来就删不了」的检查之后：否则调用方按提示补确认再来一次，才发现根本删不掉。
+      const liveRows = Number((await this.conn.all('SELECT COUNT(*) AS n FROM ' + physTable(ds.name)))[0].n);
+      if (liveRows > 0) {
+        // 只收纯整数（评审 7529082406 建议）：true 会等于 1、" 3 " 会等于 3，确认类参数不接受这种近似。
+        const given = typeof confirmRows === 'number' ? confirmRows : (typeof confirmRows === 'string' && /^\d{1,15}$/.test(confirmRows) ? Number(confirmRows) : null);
+        if (given === null) {
+          throw new BenchError('conflict', `数据集 ${ds.name} 有 ${liveRows} 行数据，默认只能删空集。删有数据的集要由属主在市场页确认后，再把它当前的行数复述进 confirm_rows 重试；删前会自动留快照`);
+        }
+        if (given !== liveRows) {
+          throw new BenchError('invalid', `confirm_rows 与当前行数不符，未删除。请确认后再复述一次（行数以 dataset_list 为准）`);
+        }
+      }
       const { id: snapshotId } = await this.takeSnapshot(ds, 'drop', c);
       // 系统列只出现在公共区（带来源列）的数据集上，那种上面 needOpen 已经拒了；这里的过滤是兜底，原定义只给写入方自己定义的列
       const definition = { name: ds.name, title: ds.title, description: ds.description, columns: ds.columns.filter((x) => !x.system), key: ds.key };
