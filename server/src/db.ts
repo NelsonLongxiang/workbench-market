@@ -3503,6 +3503,8 @@ export function benchSqlKit(d: BenchDialect): BenchSqlKit {
   const cols = tableColumns('tasks') as { name: string }[];
   if (!cols.some(c=>c.name==='intake_run_id')) db.exec('ALTER TABLE tasks ADD COLUMN intake_run_id INTEGER REFERENCES sop_runs(id)');
   if (!cols.some(c=>c.name==='template_version')) db.exec('ALTER TABLE tasks ADD COLUMN template_version INTEGER');
+  // 任务级 agent 派发开关：B3（6edc2ff69）只把它写进了建表语句、没写补列；B1（17f5ddf3d）到 B3 之间建的库里 tasks 没有这一列，升级后读它会抛 no such column。这里补上（有就跳过；旧行取默认 0 = 关）。
+  addColumnIfMissing('tasks', 'agent_dispatch_enabled INTEGER NOT NULL DEFAULT 0');
   db.exec('DROP INDEX IF EXISTS idx_tasks_material; CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_intake_run ON tasks(intake_run_id) WHERE intake_run_id IS NOT NULL');
 }
 
