@@ -1597,6 +1597,32 @@ CREATE TABLE IF NOT EXISTS work_item_verify_run_refs (
 );
 CREATE INDEX IF NOT EXISTS idx_wi_verify_runs_item ON work_item_verify_run_refs (item_id, created_at DESC);
 `);
+// #941 分片 3a（docs/task-goal-verify-design.md §7.2/§7.4）：冻结交付清单只增表。
+// 仅保存附件字节摘要与冻结报告元信息摘要（不含报告正文或本机路径），按 item_id + revision 递增不可变留痕。
+db.exec(`
+CREATE TABLE IF NOT EXISTS work_item_verify_delivery_manifests (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL,
+  revision INTEGER NOT NULL CHECK (revision >= 1),
+  digest TEXT NOT NULL CHECK (length(digest) = 64),
+  items_json TEXT NOT NULL,
+  attachment_count INTEGER NOT NULL DEFAULT 0 CHECK (attachment_count >= 0),
+  report_count INTEGER NOT NULL DEFAULT 0 CHECK (report_count >= 0),
+  frozen_by TEXT NOT NULL CHECK (frozen_by GLOB 'user:?*'),
+  idempotency_key TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  UNIQUE (item_id, revision)
+);
+CREATE INDEX IF NOT EXISTS idx_wi_verify_manifests_item ON work_item_verify_delivery_manifests (item_id, revision DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wi_verify_manifests_idem ON work_item_verify_delivery_manifests (item_id, idempotency_key) WHERE idempotency_key <> '';
+CREATE TRIGGER IF NOT EXISTS wi_verify_manifests_no_update BEFORE UPDATE ON work_item_verify_delivery_manifests
+  BEGIN SELECT RAISE(ABORT, 'work_item_verify_delivery_manifests 冻结清单不可修改'); END;
+CREATE TRIGGER IF NOT EXISTS wi_verify_manifests_no_delete BEFORE DELETE ON work_item_verify_delivery_manifests
+  BEGIN SELECT RAISE(ABORT, 'work_item_verify_delivery_manifests 冻结清单不可删除'); END;
+CREATE TRIGGER IF NOT EXISTS wi_verify_manifests_no_replace BEFORE INSERT ON work_item_verify_delivery_manifests
+  WHEN EXISTS (SELECT 1 FROM work_item_verify_delivery_manifests WHERE id = NEW.id OR (item_id = NEW.item_id AND revision = NEW.revision))
+  BEGIN SELECT RAISE(ABORT, 'work_item_verify_delivery_manifests 不能用同一个键覆盖'); END;
+`);
 // #941 分片 2c-1：来源由服务端核。候选行记核对的次数、下次时间和结论原因；check_version 区分本片之后落下的行。
 //   材料队列行记它交进了哪个工作区（workspace = 'verify' 是验收专用工作区）。
 addColumnIfMissing('work_item_verify_spec_bindings', 'check_attempts INTEGER NOT NULL DEFAULT 0');

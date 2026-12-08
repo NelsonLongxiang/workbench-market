@@ -46,10 +46,10 @@ import { viaBegin, viaSettle } from '../attention-via.ts';
 import { actorResolver } from '../judgment-compare.ts';
 import { markSeatMessagesRead, replySeatMessage, seatAsksOf, seatMessagesOf, seatProgressOf, seatSubitemsOf, SEAT_REPLY_MAX } from '../seat-messages.ts';
 import { principalsAdmin } from './principals.ts';
-import { canOf, canSee, creatorOf, dueWriterOk, holdsManagementGrant, verifyConfirmerCurrent, verifySpecConfirmer, verifySpecSubmitter, decidesNow, priorityWriter, itemDecisionVerdict, itemRoles, releaseBy, turnOf, VIEW_ALL_ACTION, VIEW_ALL_KIND, VIEWS, viewScopes, workItemViewer, writerVerdict, type ItemRole, type ViewName } from '../work-item-access.ts';
+import { canOf, canSee, creatorOf, dueWriterOk, holdsManagementGrant, verifyConfirmerCurrent, verifyManifestFreezer, verifySpecConfirmer, verifySpecSubmitter, decidesNow, priorityWriter, itemDecisionVerdict, itemRoles, releaseBy, turnOf, VIEW_ALL_ACTION, VIEW_ALL_KIND, VIEWS, viewScopes, workItemViewer, writerVerdict, type ItemRole, type ViewName } from '../work-item-access.ts';
 import { arrangeTask } from '../task-center.ts';
 import type { WorkItemMaterialService } from '../services/work-item-material.ts';
-import type { WorkItemVerifyService } from '../services/work-item-verify.ts';
+import type { FreezeManifestReportRef, WorkItemVerifyService } from '../services/work-item-verify.ts';
 import { AREA_ID_RE, type AreaService } from '../services/area.ts';
 import type { GrantService } from '../services/grant.ts';
 import { assignableTeams, kickWorkbenchEvents, logEventFact, releaseCore } from '../workbench-events.ts';
@@ -80,6 +80,8 @@ function silentRes(): express.Response {
 const SEAT_WRITER_DECIDES = '按事项的建立人判：建立人本人或管理员，是事项上的规则不是角色授权';
 /** #941 判据候选、确认：按事项上的团队负责人和确认人名单判，判定这一步还不知道落在哪件事项上 */
 const VERIFY_SPEC_DECIDES = '按事项判：挂候选是承接团队的负责人，确认是确认人名单（缺省属主）且不是挂者；只认会话认出的人';
+/** #941 分片 3a 冻结交付清单：按事项上的承接团队负责人或业务验收权判，并逐份核报告原读权；只认会话认出的人 */
+const VERIFY_MANIFEST_DECIDES = '按事项判：承接团队负责人或具事项 verify 业务验收权的人在 ready 时冻结；每份报告另按调用方 bench-store.report-read 核原读权；只认会话认出的人';
 /** 建立人验收、退回自己的事项：只有这件事项的建立人本人能答，是事项上的规则；判定这一步还不知道落在哪件事项上 */
 /** 建事项：认人和规则都在路由里（登录的启用的人；带了领域时按 AreaService.decide 判 area.trigger，对象是那个领域），不交给判定切换开关 */
 const AREA_TRIGGER_DECIDES = '按请求判：登录的人建事项；带了领域时按这个领域的授予判（属主、管理层、领域成员），是对象范围的规则';
@@ -295,6 +297,7 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       res.json(verify.read(item, {
         submit_spec: verifySpecSubmitter(item, viewer) && verify.frozenGoal(id) !== null,
         confirm_spec: !!who && verifySpecConfirmer(item, viewer, verify.confirmers()) !== null && verify.confirmable(id, who, confirmerCurrent(verify)),
+        freeze_manifest: item.state === 'ready' && verifyManifestFreezer(item, viewer),
       }, confirmerCurrent(verify)));
     })().catch(next);
   });
@@ -384,6 +387,85 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
         return void res.status(status).json({ error: result.code });
       }
       res.status(202).json({ binding: result.binding, confirmation: result.confirmation ?? null });
+    })().catch(next);
+  });
+
+  /**
+   * #941 分片 3a（设计 §七.2/§七.4）：在事项处于 ready 时冻结交付清单（事项附件 sha256 + 冻结报告元信息摘要）。
+   * 只认会话认出的启用的人（承接团队负责人或具事项 verify 业务验收权）；每份附件核属本事项且落盘字节一致，每份报告按调用方原读权核；
+   * 越权或缺失统一拒收、零泄露、不落半条。不调 ygl，不写事项 verify/return 事实，不改事项状态。
+   */
+  app.post('/api/work-items/:id/verify/manifests', { action: 'work-item.verify-manifest-freeze', kind: 'write', statusNotVerdict: VERIFY_MANIFEST_DECIDES, unauthenticated: 401 }, (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (deps.crossOriginDenied(req)) return void res.status(403).json({ error: 'work_items_cross_origin_denied' });
+    const id = String(req.params.id ?? '');
+    if (!ITEM_ID.test(id)) return void res.status(400).json({ error: 'work_item_id_invalid' });
+    const rawBody = req.body;
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return void res.status(400).json({ error: 'manifest_body_invalid' });
+    }
+    const body = rawBody as Record<string, unknown>;
+    const allowedTopKeys = new Set(['attachments', 'reports', 'idempotency_key']);
+    for (const k of Object.keys(body)) {
+      if (!allowedTopKeys.has(k)) return void res.status(400).json({ error: 'manifest_body_unexpected_key' });
+    }
+    const rawAttachments = body.attachments === undefined ? [] : body.attachments;
+    const rawReports = body.reports === undefined ? [] : body.reports;
+    if (!Array.isArray(rawAttachments)) return void res.status(400).json({ error: 'manifest_attachments_invalid' });
+    if (!Array.isArray(rawReports)) return void res.status(400).json({ error: 'manifest_reports_invalid' });
+    const attachmentIds: number[] = [];
+    for (const a of rawAttachments) {
+      if (typeof a !== 'number' || !Number.isSafeInteger(a) || a < 1) {
+        return void res.status(400).json({ error: 'manifest_attachment_id_invalid' });
+      }
+      attachmentIds.push(a);
+    }
+    const reports: FreezeManifestReportRef[] = [];
+    for (const r of rawReports) {
+      if (!r || typeof r !== 'object' || Array.isArray(r)) {
+        return void res.status(400).json({ error: 'manifest_report_ref_invalid' });
+      }
+      const ro = r as Record<string, unknown>;
+      const rKeys = Object.keys(ro);
+      if (rKeys.some((k) => k !== 'bench' && k !== 'report_id')) {
+        return void res.status(400).json({ error: 'manifest_report_ref_unexpected_key' });
+      }
+      const bench = typeof ro.bench === 'string' ? ro.bench : '';
+      const reportId = ro.report_id;
+      if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(bench) || typeof reportId !== 'number' || !Number.isSafeInteger(reportId) || reportId < 1) {
+        return void res.status(400).json({ error: 'manifest_report_ref_invalid' });
+      }
+      reports.push({ bench, reportId });
+    }
+    const hdrKey = typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'].trim() : '';
+    const bodyKey = body.idempotency_key === undefined ? '' : typeof body.idempotency_key === 'string' ? body.idempotency_key.trim() : null;
+    if (bodyKey === null) return void res.status(400).json({ error: 'idempotency_key_invalid' });
+    if (hdrKey && bodyKey && hdrKey !== bodyKey) return void res.status(400).json({ error: 'idempotency_key_mismatch' });
+    const key = hdrKey || bodyKey;
+    if (key.length > 128) return void res.status(400).json({ error: 'idempotency_key_invalid' });
+    (async () => {
+      const who = await verifyWriter(req, res, id);
+      if (!who) return;
+      if (!verifyManifestFreezer(who.item, who.viewer)) {
+        return void res.status(403).json({ error: 'work_item_verify_not_manifest_freezer' });
+      }
+      const result = await svc<WorkItemVerifyService>('workItemVerify').freezeManifest(who.item, {
+        attachmentIds,
+        reports,
+        frozenBy: who.principal,
+        idempotencyKey: key,
+      });
+      if (!result.ok) {
+        const status = ['manifest_empty', 'manifest_limit_exceeded', 'duplicate_attachment_ref', 'duplicate_report_ref'].includes(result.code) ? 400
+          : ['attachment_not_found', 'report_unavailable'].includes(result.code) ? 404
+          : 409;
+        return void res.status(status).json({ error: result.code });
+      }
+      res.status(result.reused ? 200 : 201).json({
+        manifest: result.manifest,
+        revision: result.manifest.revision,
+        reused: result.reused,
+      });
     })().catch(next);
   });
 
