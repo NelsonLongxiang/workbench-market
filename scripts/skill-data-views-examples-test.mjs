@@ -193,7 +193,7 @@ try {
   // 上限表里的数字和代码里的常量对得上
   const limits = readFileSync(join(DIR, 'references/limits.md'), 'utf8'), skill = readFileSync(join(DIR, 'SKILL.md'), 'utf8');
   const L = BENCH_LIMITS, has = (t) => limits.includes(t);
-  ok('上限表：数据集个数、列数、主键列数、行数', has(`| ${L.datasets} 个 |`) && has(`${L.columns} 列（主键最多 ${L.keyColumns} 列）`) && L.rows === 50_000 && has('5 万行'), [L.datasets, L.columns, L.keyColumns, L.rows]);
+  ok('上限表：数据集个数、列数、主键列数、行数', has(`| ${L.datasets} 个 |`) && has(`${L.columns} 列（主键最多 ${L.keyColumns} 列）`) && L.rows === 500_000 && has('50 万行'), [L.datasets, L.columns, L.keyColumns, L.rows]);
   ok('上限表：三道数据量上限', has(`| ${L.datasetBytes / 1e6} MB |`) && has(`| ${L.storeBytes / 1e6} MB |`) && has(`${L.rowsPerWrite} 行、${L.writeBytes / 1e6} MB`), [L.datasetBytes, L.storeBytes, L.writeBytes]);
   ok('上限表：一格文本、一次查询、视图描述、快照、历史版本、幂等键、说明', L.textChars === 10_000 && has('1 万个字符') && has(`${L.queryLimit} 行、各格字符数合计 ${L.resultChars / 1e6 * 100} 万`) && has(`${L.viewBytes / 1000} KB`) && has(`| ${L.snapshots} 份 |`) && has(`视图 ${L.viewVersions} 版、列定义 ${L.datasetVersions} 版`) && has(`最近 ${L.writeLog} 次写入`) && has(`${L.noteChars} 个字符`), L);
   ok('上限表和主文件：时限、排队', has(`| ${L.queryMs / 1000} 秒 |`) && has(`| ${L.writeMs / 1000} 秒 |`) && has(`超过 ${L.queue} 件`) && skill.includes(`读超过 ${L.queryMs / 1000} 秒、写超过 ${L.writeMs / 1000} 秒`), [L.queryMs, L.writeMs, L.queue]);
