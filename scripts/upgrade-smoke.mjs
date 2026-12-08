@@ -96,6 +96,10 @@ const UPGRADE_REDEFINED = {
   sop_run_closure_batches_no_replace: ownKeyNoReplace('sop_run_closure_batches', 'batch = NEW.batch AND action = NEW.action', 'sop_run_closure_batches 只增不改'),
   areas_no_replace: ownKeyNoReplace('areas', 'id = NEW.id', '领域不删除，也不能用同一个标识覆盖'),
   area_specs_no_replace: ownKeyNoReplace('area_specs', 'area_id = NEW.area_id AND version = NEW.version', '规范版本不能覆盖'),
+  report_dimensions_no_replace: ownKeyNoReplace('report_dimensions', 'id = NEW.id', '报告维度不删除，也不能用同一个标识覆盖'),
+  report_templates_no_replace: ownKeyNoReplace('report_templates', 'dimension_id = NEW.dimension_id AND version = NEW.version', '模板版本不能覆盖'),
+  report_template_reviews_no_replace: ownKeyNoReplace('report_template_reviews', 'dimension_id = NEW.dimension_id AND version = NEW.version', '一版只复核一次'),
+  report_template_owner_exemptions_no_replace: ownKeyNoReplace('report_template_owner_exemptions', 'dimension_id = NEW.dimension_id AND version = NEW.version', '属主豁免记录不能覆盖'),
 };
 /** 基线里的索引、触发器、视图哪些变了（没了，或者定义变了且不是上面写死的那一版） */
 function objectsChanged(beforeNamed, afterNamed) {

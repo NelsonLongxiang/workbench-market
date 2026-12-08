@@ -226,6 +226,7 @@ try {
   check(w1 === null && [wDup, wRep, wOn, wUpd, wDel].every((m) => m && GUARD.test(m)) && wSnap() === wBefore && w2 === null,
     'work_item_requests：同一个键再写（普通插入、覆盖、ON CONFLICT）、改、删都被拒，原来那行没变；换一个键照常写进去', { w1, wDup, wRep, wOn, wUpd, wDel, w2 });
   // 主键不是行号本身的表（复合键、文本键）：库另有隐含行号，换一个键、撞上已有行号的覆盖式插入也要拒（#1381）
+  const tpl = (v) => `INSERT INTO report_templates (dimension_id, version, body, sha256, criteria_sha256, kind, created_at, created_by, created_by_principal) VALUES ('rowid-dim-c', ${v}, '合成模板', '${'e'.repeat(64)}', '${'d'.repeat(64)}', 'criteria', 4, 'user:syn-a', 'syn-author')`;
   const OWN_KEY_TABLES = [
     { table: 'work_items', cols: ['id', 'created_by', 'source_kind'], row: ['wi-rowid-a', 'user:syn-a', 'agent'], other: ['wi-rowid-b', 'user:syn-b', 'agent'], next: ['wi-rowid-c', 'user:syn-a', 'agent'], message: '事项不删除，也不能用同一个 id 覆盖' },
     { table: 'work_item_requests', cols: ['requester', 'idem_key', 'body_sha256', 'task_id', 'event_id', 'created_at'], row: ['person:syn-r', 'rowid-key-a', 'aa', 1, 'wbe-000000000000000a', '2026-12-07 00:00:00'], other: ['person:syn-x', 'rowid-key-b', 'bb', 2, 'wbe-000000000000000b', '2026-12-07 00:00:01'], next: ['person:syn-r', 'rowid-key-c', 'cc', 3, 'wbe-000000000000000c', '2026-12-07 00:00:02'], message: 'work_item_requests 只增不改' },
@@ -233,8 +234,14 @@ try {
     { table: 'sop_run_closure_batches', cols: ['batch', 'action', 'at'], row: ['rowid-batch-a', 'close', '2026-12-07T00:00:00.000Z'], other: ['rowid-batch-b', 'close', '2026-12-07T00:00:01.000Z'], next: ['rowid-batch-a', 'undo', '2026-12-07T00:00:02.000Z'], message: 'sop_run_closure_batches 只增不改' },
     { table: 'areas', cols: ['id', 'name', 'created_at', 'created_by', 'updated_at', 'updated_by'], row: ['rowid-area-a', '合成甲', 1, 'user:syn-a', 1, 'user:syn-a'], other: ['rowid-area-b', '合成乙', 2, 'user:syn-b', 2, 'user:syn-b'], next: ['rowid-area-c', '合成丙', 3, 'user:syn-a', 3, 'user:syn-a'], message: '领域不删除，也不能用同一个标识覆盖' },
     { table: 'area_specs', cols: ['area_id', 'version', 'body', 'sha256', 'created_at', 'created_by'], row: ['rowid-area-c', 1, '合成规范甲', 'a'.repeat(64), 1, 'user:syn-a'], other: ['rowid-area-c', 2, '合成规范乙', 'b'.repeat(64), 2, 'user:syn-b'], next: ['rowid-area-c', 3, '合成规范丙', 'c'.repeat(64), 3, 'user:syn-a'], message: '规范版本不能覆盖' },
+    // 报告治理四张表：模板挂在维度下，复核和属主豁免挂在模板版本上，依赖的行按这个顺序铺
+    { table: 'report_dimensions', cols: ['id', 'title', 'created_at', 'created_by', 'updated_at', 'updated_by'], row: ['rowid-dim-a', '合成甲', 1, 'user:syn-a', 1, 'user:syn-a'], other: ['rowid-dim-b', '合成乙', 2, 'user:syn-b', 2, 'user:syn-b'], next: ['rowid-dim-c', '合成丙', 3, 'user:syn-a', 3, 'user:syn-a'], message: '报告维度不删除，也不能用同一个标识覆盖' },
+    { table: 'report_templates', cols: ['dimension_id', 'version', 'body', 'sha256', 'criteria_sha256', 'kind', 'created_at', 'created_by', 'created_by_principal'], row: ['rowid-dim-c', 1, '合成模板甲', 'a'.repeat(64), 'd'.repeat(64), 'criteria', 1, 'user:syn-a', 'syn-author'], other: ['rowid-dim-c', 9, '合成模板乙', 'b'.repeat(64), 'd'.repeat(64), 'criteria', 2, 'user:syn-a', 'syn-author'], next: ['rowid-dim-c', 2, '合成模板丙', 'c'.repeat(64), 'd'.repeat(64), 'criteria', 3, 'user:syn-a', 'syn-author'], message: '模板版本不能覆盖' },
+    { table: 'report_template_reviews', setup: [21, 22, 23].map(tpl), cols: ['dimension_id', 'version', 'reviewed_by', 'reviewed_by_principal', 'reviewed_at'], row: ['rowid-dim-c', 21, 'user:syn-r', 'syn-reviewer', 1], other: ['rowid-dim-c', 22, 'user:syn-r', 'syn-reviewer', 2], next: ['rowid-dim-c', 23, 'user:syn-r', 'syn-reviewer', 3], message: '一版只复核一次' },
+    { table: 'report_template_owner_exemptions', setup: [31, 32, 33].map(tpl), cols: ['dimension_id', 'version', 'criteria_sha256', 'owner_principal', 'at', 'ruling'], row: ['rowid-dim-c', 31, 'd'.repeat(64), 'syn-author', 1, '合成'], other: ['rowid-dim-c', 32, 'd'.repeat(64), 'syn-author', 2, '合成'], next: ['rowid-dim-c', 33, 'd'.repeat(64), 'syn-author', 3, '合成'], message: '属主豁免记录不能覆盖' },
   ];
   for (const t of OWN_KEY_TABLES) {
+    for (const sql of t.setup ?? []) check(refused(db, sql) === null, `${t.table}：（准备）依赖的行写好`);
     const insert = (verb, extra = []) => `${verb} INTO ${t.table} (${[...extra, ...t.cols].join(', ')}) VALUES (${[...extra, ...t.cols].map(() => '?').join(', ')})`;
     const first = refused(db, insert('INSERT'), t.row);
     const rid = db.prepare(`SELECT rowid AS r FROM ${t.table} WHERE ${t.cols[0]} = ? ORDER BY rowid LIMIT 1`).get(t.row[0])?.r;
@@ -281,7 +288,8 @@ try {
       name + '：启动自检精确点名，恢复后通过且不留痕', { missing, restored });
   }
   // 同名但还是旧定义（只比键、不比行号）：启动自检要点名，换回新定义后通过
-  for (const name of ['work_items_no_replace', 'work_item_requests_no_replace', 'work_item_closure_batches_no_replace', 'sop_run_closure_batches_no_replace', 'areas_no_replace', 'area_specs_no_replace']) {
+  for (const name of ['work_items_no_replace', 'work_item_requests_no_replace', 'work_item_closure_batches_no_replace', 'sop_run_closure_batches_no_replace', 'areas_no_replace', 'area_specs_no_replace',
+    'report_dimensions_no_replace', 'report_templates_no_replace', 'report_template_reviews_no_replace', 'report_template_owner_exemptions_no_replace']) {
     const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(name).sql;
     const table = name.replace(/_no_replace$/, '');
     db.exec(`DROP TRIGGER ${name}`);
@@ -373,6 +381,13 @@ try {
     { env: process.env, encoding: 'utf8', timeout: 120000 });
   const left = guardNames.filter((n) => !current[n] || sqlOf(n) !== current[n]);
   check(boot.status === 0 && left.length === 0, `同名旧定义的库再启动：${guardNames.length} 条都换成现在这一版`, { status: boot.status, left, err: String(boot.stderr).slice(-600) });
+  // 反过来看整个库：主键不是行号本身的表，防覆盖都要连行号一起比（以后新表照样）。不属于这一类的两处写明
+  const ownKeyed = db.prepare("SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'").all().filter((x) => /_no_replace$/.test(x.name)).filter((x) => {
+    const pk = db.prepare(`PRAGMA table_info(${x.tbl_name})`).all().filter((c) => c.pk);
+    return !(pk.length === 1 && String(pk[0].type).toUpperCase() === 'INTEGER');
+  });
+  const blind = ownKeyed.filter((x) => !/\browid = NEW\.rowid\b/.test(x.sql)).map((x) => x.name);
+  check(ownKeyed.length >= guardNames.length && blind.length === 0, `主键不是行号本身的表（${ownKeyed.length} 张），防覆盖都带行号比较`, blind);
 } catch (e) {
   fail++; console.log(`  ✗ 中途抛错：${e?.stack ?? e}`);
 } finally {
