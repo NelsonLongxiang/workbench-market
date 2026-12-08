@@ -120,6 +120,8 @@ with sync_playwright() as p:
     check('真实页面提交后服务端直接派出，事项不是 held', created.status == 201 and arranged.get('state') == 'delivered' and arranged.get('held') is False, arranged)
     pg.wait_for_url(re.compile(r'/work-items/wi_[^/?#]+$'))
     check('浏览器跳转到刚建的事项', pg.url.endswith('/' + arranged['item_id']), pg.url)
+    # 事项页自己的外壳也读 /api/attention：先离开它再开始等，否则接到的是旧页面的应答，跳走之后应答体取不到（#1409）
+    pg.goto('about:blank')
     with pg.expect_response(lambda res: res.url.split('?')[0].endswith('/api/attention') and res.ok) as attention_response:
         pg.goto(M + '/')
     pending = attention_response.value.json().get('items', [])
