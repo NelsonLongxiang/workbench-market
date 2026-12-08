@@ -74,5 +74,33 @@ with sync_playwright() as p:
     check('已经分给他的成员不在那一组里重复；另外两个成员在', '合成核价员' in lt and '合成质检员' in lt and '合成采购员' not in lt, lt)
     check('负责人才读 /api/teams', len(reads) >= 1)
     if len(sys.argv) > 3: pg.screenshot(path=sys.argv[3])
+    ctx.close()
+    # #1107 ④：本人的助理在「分给你的 AI 员工」里排前面并带「我的助理」徽标；「我负责的团队」绝不显示他人的助理标记
+    asst_emp = {'principal': 'person:synthetic-alpha', 'teams': [], 'members': [
+        {'host': '0a1b2c3d', 'team': 'zone/canvas/team-a', 'team_name': '合成一组', 'status': 'active', **member('zone/0a1b2c3d', '合成采购员', 's-1', 3, queued=2), 'assistant': False},
+        {'host': '0a1b2c3d', 'team': 'zone/canvas/team-b', 'team_name': '合成二组', 'status': 'active', **member('zone/0e0e0e0e', '合成跟单员', 's-4', 0, True), 'assistant': True},
+    ]}
+    ctx, pg = open_staff(b, asst_emp, None, [])
+    mine_cards = pg.locator('[data-testid=ck-staff-mine] [data-testid=ck-staff]')
+    mine_texts = mine_cards.all_inner_texts()
+    check('#1107 本人助理在「分给你的 AI 员工」排第一位且标「我的助理」，非助理不标',
+          len(mine_texts) == 2 and '合成跟单员' in mine_texts[0] and '合成采购员' in mine_texts[1]
+          and mine_cards.nth(0).locator('[data-testid=ck-staff-assistant]').inner_text().strip() == '我的助理'
+          and mine_cards.nth(1).locator('[data-testid=ck-staff-assistant]').count() == 0, mine_texts)
+    ctx.close()
+    asst_lead_teams = {'can': {}, 'departments': [{'id': 'd-synthetic', 'name': '合成部', 'lead': None, 'teams': [
+        {'host': '0a1b2c3d', 'team': 'zone/canvas/team-a', 'name': '合成一组', 'status': 'active', 'leads': [{'principal': 'person:synthetic-alpha', 'display_name': 'Synthetic alpha', 'source': 'explicit'}],
+         'members': [
+             {**member('zone/0a1b2c3d', '合成采购员', 's-1', 3), 'assistant': False},
+             {**member('zone/11111111', '合成核价员', 's-2', 1), 'assistant': True},
+         ]},
+    ]}]}
+    ctx, pg = open_staff(b, LEAD_MINE, asst_lead_teams, [])
+    pg.wait_for_selector('[data-testid=ck-staff-led]')
+    led_cards = pg.locator('[data-testid=ck-staff-led] [data-testid=ck-staff]')
+    check('#1107 「我负责的团队」里他人的助理席位不显示「我的助理」徽标',
+          led_cards.count() == 1 and '合成核价员' in led_cards.first.inner_text()
+          and pg.locator('[data-testid=ck-staff-led] [data-testid=ck-staff-assistant]').count() == 0,
+          led_cards.all_inner_texts())
     ctx.close(); b.close()
 print(f'ai-staff-browser: {ok} passed / {fail} failed'); sys.exit(1 if fail else 0)
