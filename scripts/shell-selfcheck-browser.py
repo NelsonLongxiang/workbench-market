@@ -63,11 +63,15 @@ with sync_playwright() as p:
     check('通过时设置页不出现自检提示', pg.locator(NOTICE).count() == 0)
     pg.goto(M + '/settings'); check('深链直接进设置页仍是设置页（首屏不等自检）', status(pg) == 'active' and pg.url.endswith('/settings'), pg.url)
     # #1108 E3：分组接手的页面（分组表见 web/src/cordis-shell/route-groups.ts）深链打开照常
-    for path in ('/cockpit', '/cockpit/synthetic-missing'):
+    for path, side in cfg['grouped']:
         pg.goto(M + path)
         took = status(pg) == 'active'
-        settle(pg)
-        check(f'接手后深链 {path}：停在原地址、带侧栏', took and pg.url.endswith(path) and pg.locator(SIDE).count() == 1, pg.url)
+        # 事项这几页一直有挂着的请求，等不到网络空闲（不分组的构建上也一样），所以只等几秒
+        try: pg.wait_for_load_state('networkidle', timeout=5000)
+        except Exception: pass
+        pg.wait_for_timeout(300)
+        landed = pg.evaluate('() => location.pathname')
+        check(f'接手后深链 {path}：停在原地址、布局对', took and landed == path and pg.locator(SIDE).count() == side, (landed, pg.locator(SIDE).count()))
     check('通过的这一路没有脚本异常或 console.error', not errors, errors[:3])
     ctx.close()
 

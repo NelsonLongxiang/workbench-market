@@ -9,6 +9,15 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { startFakeGithub } from './github-fixture.mjs';
+import { ROUTE_GROUPS } from '../web/src/cordis-shell/route-groups.ts';
+import { BUILT_IN_ROUTE_MANIFEST } from '../web/src/cordis-shell/route-manifest.ts';
+
+// 分组接手的页面逐条深链打开：带参数的用不存在的对象
+const grouped = ROUTE_GROUPS.flatMap((group) => group.pluginIds.map((id) => {
+  const entry = BUILT_IN_ROUTE_MANIFEST.find((e) => e.pluginId === id);
+  const path = entry.path.replace(/\/:[A-Za-z]+\?$/, '').replace(/:[A-Za-z]+/g, 'synthetic-missing');
+  return [path, entry.layout === 'shell' ? 1 : 0];
+}));
 
 if (!existsSync('web/dist/index.html')) { console.error('缺 web/dist：先跑 pnpm --filter web build'); process.exit(2); }
 const TMP = resolve('tmp/shell-selfcheck-browser-' + Date.now().toString(36));
@@ -26,7 +35,7 @@ try {
   const end = Date.now() + 40_000;
   for (;;) { try { if ((await fetch(base + '/api/health')).ok) break; } catch {} if (Date.now() > end) throw new Error('server not ready'); await new Promise((x) => setTimeout(x, 250)); }
   const cfg = join(TMP, 'browser.json');
-  writeFileSync(cfg, JSON.stringify({ base, token: ADMIN_TOKEN }));
+  writeFileSync(cfg, JSON.stringify({ base, token: ADMIN_TOKEN, grouped }));
   const py = spawn(pythonBin(), ['scripts/shell-selfcheck-browser.py', cfg], { stdio: 'inherit' });
   code = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
 } catch (e) {
