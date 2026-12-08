@@ -19,6 +19,9 @@ import type { TeamService } from './team.ts';
  *   四、作用域只能是下面三档，期限 1～90 天，台必须是已登记的。
  * 处理 MCP 申请（grants）和报告维度（report-dimensions）两档普通人先不开（属主个人令牌仍可用，不受影响）。
  *
+ * 第二片加：judgeDelegatedAction（拿一份委托去问「这个动作、这个台，现在能不能做」，读时现判、不写库，没有路由也不接令牌认证）；
+ * 拒绝事件限速（每人、全局每小时各有上限，超出的仍拒、只是不再多记一行，免得能调入口的人撑大事件表）。
+ *
  * 有效与否读时现判（effectiveDelegation）：没撤销、没到期、签的人仍启用、那条席位分配仍在且仍标助理且仍是同一条分配，
  * 并且每个作用域对每个台**此刻**仍不超过本人权限（按本人当下的权限重判，不是签发时那一次）。任何一件对不上就当失效，不改库。
  */
@@ -45,12 +48,23 @@ export type DenyReason = 'input-invalid' | 'person-inactive' | 'seat-not-assista
 const short = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : '');
 const list = (v: unknown, items: number, n: number) => (Array.isArray(v) ? v.slice(0, items).map((x) => short(x, n)) : []);
 
+/** 拒绝事件每小时的记账上限：每人一档、全局一档；超出的仍然拒绝，只是不再多记一行 */
+export const DENY_EVENT_LIMITS = { per_person_per_hour: 50, total_per_hour: 1000 } as const;
+const HOUR = 3_600_000;
+function denyHasRoom(principal: string, now: number): boolean {
+  const since = now - HOUR;
+  const per = Number((db.prepare("SELECT COUNT(*) AS n FROM person_delegation_events WHERE kind = 'deny' AND principal_id = ? AND at > ?").get(short(principal, 256), since) as { n: number }).n);
+  if (per >= DENY_EVENT_LIMITS.per_person_per_hour) return false;
+  const all = Number((db.prepare("SELECT COUNT(*) AS n FROM person_delegation_events WHERE kind = 'deny' AND at > ?").get(since) as { n: number }).n);
+  return all < DENY_EVENT_LIMITS.total_per_hour;
+}
+
 function note(kind: 'issue' | 'revoke' | 'deny', principal: string, delegation: string, detail: Record<string, unknown>, at: number) {
   db.prepare('INSERT INTO person_delegation_events (at, kind, principal_id, delegation_id, detail) VALUES (?, ?, ?, ?, ?)')
     .run(at, kind, short(principal, 256), delegation, JSON.stringify(detail));
 }
 function deny(principal: string, reason: DenyReason, message: string, input: Record<string, unknown> | null, now: number, more: Record<string, unknown> = {}): never {
-  note('deny', principal, '', { reason, scopes: list(input?.scopes, 8, 32), benches: list(input?.benches, 16, 64), ...more }, now);
+  if (denyHasRoom(principal, now)) note('deny', principal, '', { reason, scopes: list(input?.scopes, 8, 32), benches: list(input?.benches, 16, 64), ...more }, now);
   throw new HttpError(reason === 'input-invalid' ? 400 : 403, message, { error: 'person_delegation_' + reason.replace(/-/g, '_'), message });
 }
 
@@ -128,4 +142,27 @@ export function effectiveDelegation(id: string, now = Date.now()): { ok: true; d
   const benches = delegation.benches.map((s) => getBench(s));
   if (benches.some((b) => !b) || ceilingGap(actor, delegation.scopes, benches as BenchEntry[])) return { ok: false, reason: 'over-ceiling' };
   return { ok: true, delegation };
+}
+
+/** 动作到作用域的反查：一个动作只属于一个作用域；不在表里的动作（比如处理 MCP 申请）不能凭委托做 */
+const ACTION_SCOPE = new Map<string, DelegableScope>((Object.entries(DELEGABLE_SCOPES) as [DelegableScope, readonly string[]][]).flatMap(([scope, actions]) => actions.map((a) => [a, scope] as const)));
+export type DelegatedVerdict =
+  | { ok: true; delegation: PersonDelegation; scope: DelegableScope; bench: string }
+  | { ok: false; reason: Exclude<ReturnType<typeof effectiveDelegation>, { ok: true }>['reason'] | 'action-not-delegable' | 'scope-not-granted' | 'bench-not-delegated' };
+
+/**
+ * 拿一份委托去问：这个动作、这个台，现在能不能做。读时现判、不写库：
+ *   先过 effectiveDelegation（撤销、到期、人停用、席位分配还在且仍标助理、本人当下权限仍不低于委托）；
+ *   动作必须是委托的作用域里的动作，台必须是委托里写明的台（台的写法认卡片编号和台标识两种，先换成台标识）。
+ * 任何一项对不上就拒，原因分得开。本片没有调用方；接路由、令牌认证、审计「经助理」标记是下一片。
+ */
+export function judgeDelegatedAction(id: string, action: unknown, benchRef: unknown, now = Date.now()): DelegatedVerdict {
+  const e = effectiveDelegation(id, now);
+  if (!e.ok) return e;
+  const scope = typeof action === 'string' ? ACTION_SCOPE.get(action) : undefined;
+  if (!scope) return { ok: false, reason: 'action-not-delegable' };
+  if (!e.delegation.scopes.includes(scope)) return { ok: false, reason: 'scope-not-granted' };
+  const bench = typeof benchRef === 'string' && BENCH_REF.test(benchRef) ? resolveBenchRef(benchRef) : '';
+  if (!bench || !e.delegation.benches.includes(bench)) return { ok: false, reason: 'bench-not-delegated' };
+  return { ok: true, delegation: e.delegation, scope, bench };
 }
