@@ -7,7 +7,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -17,7 +17,30 @@ import { freePort } from './lib/free-port.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const CLI = process.env.WM_REAL_YGL_CLI || '/home/jf_serve_prod/.npm-global/lib/node_modules/ygl-trees/dist/bundle/bin.cjs';
+
+/**
+ * 真实 CLI 的位置：优先 WM_REAL_YGL_CLI，其次几个常见的本地安装位。
+ * 都没有就**跳过**（打印一行 SKIP 并 exit 0）——托管 CI 的 tsc-and-syntax 没有装 ygl-trees，
+ * 不跳过会让整条 `&&` 链变红（#1431 第二轮复审必修）。想在本机强制跑：WM_REQUIRE_REAL_YGL=1。
+ */
+// 显式给了 WM_REAL_YGL_CLI 就**只认它**（便于在空环境里验证跳过分支，也避免"设了却被别的路径顶替"）；
+// 没给才在几个常见本地安装位里找。
+const CLI_CANDIDATES = process.env.WM_REAL_YGL_CLI
+  ? [process.env.WM_REAL_YGL_CLI]
+  : [
+      '/home/jf_serve_prod/.npm-global/lib/node_modules/ygl-trees/dist/bundle/bin.cjs',
+      resolve(root, 'deploy/ygl-trees/node_modules/ygl-trees/dist/bundle/bin.cjs'),
+    ];
+const CLI = CLI_CANDIDATES.find((c) => existsSync(c)) ?? '';
+if (CLI === '') {
+  const why = process.env.WM_REAL_YGL_CLI ? `WM_REAL_YGL_CLI=${process.env.WM_REAL_YGL_CLI} 不存在` : '未找到已安装的 ygl-trees CLI（可用 WM_REAL_YGL_CLI 指定）';
+  if (process.env.WM_REQUIRE_REAL_YGL === '1') {
+    console.error(`✗ 端到端真实 CLI 测试要求真 CLI，但${why}`);
+    process.exit(1);
+  }
+  console.log(`SKIP: 真实 CLI 未安装 —— ${why}。本条需要 ygl-trees CLI 才能跑；本机装好后重跑，或设 WM_REQUIRE_REAL_YGL=1 让缺失直接失败。`);
+  process.exit(0);
+}
 const tmp = mkdtempSync(join(root, 'tmp', 'work-item-verify-real-'));
 const data = join(tmp, 'data'), ext = join(tmp, 'ext'), home = join(tmp, 'ygl');
 for (const d of [data, ext, home]) mkdirSync(d, { recursive: true });
