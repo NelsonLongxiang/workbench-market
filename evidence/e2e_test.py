@@ -334,17 +334,19 @@ with sync_playwright() as p:
             page.get_by_role('menuitem', name='复制工作台').click()
             modal = page.locator('.ant-modal-content').filter(has_text='复制工作台')
             modal.wait_for(state='visible')
-            # 预填检查：名称带 (副本)，地址与源一致
+            # 预填检查：名称带 (副本)，地址与源一致，用途留空（#1287：复制不照抄原台用途，强制填写自己的用途）
             assert modal.get_by_label('名称').input_value() == 'E2E 改名后 (副本)', '副本名称预填错误'
             assert modal.get_by_label('服务地址').input_value() == EMBED_URL, '地址预填错误'
+            assert modal.get_by_label('用途（说明）').input_value() == '', '复制工作台应清空原台用途（#1287）'
             modal.get_by_label('名称').fill('E2E 复制件')
+            modal.get_by_label('用途（说明）').fill('E2E 复制件专用测试用途')
             submit_modal(modal)
             page.wait_for_timeout(1200)
             copy_row = page.locator('.ant-table-row').filter(has_text='E2E 复制件')
             expect(copy_row).to_be_visible()
-            # API 确认字段复制完整（类型/分类/标签/描述）
+            # API 确认字段复制完整（类型/分类/标签/新填用途）
             copies = [w for w in api(page, 'GET', '/api/workbenches').json() if w['name'] == 'E2E 复制件']
-            assert copies and copies[0]['category'] == 'E2E' and copies[0]['tags'] == ['e2e'], f'副本字段不全: {copies}'
+            assert copies and copies[0]['category'] == 'E2E' and copies[0]['tags'] == ['e2e'] and copies[0].get('description') == 'E2E 复制件专用测试用途', f'副本字段不全: {copies}'
             # UI 删除副本（覆盖 Popconfirm 流程）
             copy_row.get_by_role('button', name='更多操作').click()
             page.get_by_role('menuitem', name='删除').click()

@@ -324,6 +324,7 @@
         "wbd-desc",
         "wbd-disable",
         "wbd-edit",
+        "wbd-fill-purpose",
         "wbd-main",
         "wbd-name",
         "wbd-open",
