@@ -3570,3 +3570,34 @@ CREATE TABLE IF NOT EXISTS workbench_event_deliveries (
 );
 CREATE INDEX IF NOT EXISTS idx_wbe_deliveries_due ON workbench_event_deliveries(status, next_at);
 `);
+
+/**
+ * #941 分片 3b（12-08 复核后口径）：最小快照——只把指定的表（连同表结构）导出成一个新库。
+ * `tables` 为空就建一个空的、结构合法的 SQLite 文件（判据不需要库的情形）。
+ * 建表语句只出现在这里（路线体检的 schema-only-in-db 要求）：调用方只说「要哪些表」，不说怎么建。
+ */
+export function exportTablesToSnapshot(snapshotPath: string, tables: readonly string[]): void {
+  const target = snapshotPath.replace(/'/g, "''");
+  if (tables.length === 0) {
+    const empty = new DatabaseSync(snapshotPath);
+    empty.exec('PRAGMA user_version = 0');
+    empty.close();
+    return;
+  }
+  const inList = tables.map((t) => "'" + t.replace(/'/g, "''") + "'").join(', ');
+  db.exec(`ATTACH DATABASE '${target}' AS snap`);
+  try {
+    const rows = db.prepare(
+      `SELECT name, sql FROM main.sqlite_master WHERE type = 'table' AND name IN (${inList})`
+    ).all() as { name: string; sql: string }[];
+    for (const row of rows) {
+      if (!row?.sql || row.name.startsWith('sqlite_')) continue;
+      const quoted = '"' + row.name.replace(/"/g, '""') + '"';
+      const ddl = row.sql.replace(/^CREATE TABLE\s+(IF NOT EXISTS\s+)?/i, 'CREATE TABLE snap.');
+      db.exec(ddl);
+      db.exec(`INSERT INTO snap.${quoted} SELECT * FROM main.${quoted}`);
+    }
+  } finally {
+    db.exec('DETACH DATABASE snap');
+  }
+}

@@ -37,6 +37,10 @@ const yglHomeDir = join(tmp, 'ygl');
 mkdirSync(data, { recursive: true });
 mkdirSync(ext, { recursive: true });
 mkdirSync(yglHomeDir, { recursive: true });
+// 真实 CLI 要求 spec 在 YGL_HOME/verify/specs/<spec_id>/spec.json（第二轮评审第 1 条）：按契约摆好
+const SPEC_ID = 'spec-3b-1';
+mkdirSync(join(yglHomeDir, 'verify', 'specs', SPEC_ID), { recursive: true });
+writeFileSync(join(yglHomeDir, 'verify', 'specs', SPEC_ID, 'spec.json'), JSON.stringify({ spec_id: SPEC_ID, spec_version: 1, vu: [] }), 'utf8');
 
 // 哨兵 CLI：按脚本名分派 verify run / archive verify，输出可变（由 scenario 文件驱动），并把「收到的 env 与参数」记进调用日志
 const cli = join(tmp, 'sentinel-cli.cjs');
@@ -45,10 +49,12 @@ const cliLog = join(tmp, 'cli-calls.jsonl');
 const scenarioFile = join(tmp, 'scenario.json');
 writeFileSync(scenarioFile, JSON.stringify({ run: { rc: 0, report: { overall: 'PASS', run_id: 'run-synthetic-1', summary: { fail: 0 }, archive: { path: '', sha256: '' } } }, archive: { rc: 0, ok: true, archive_sha256: '' } }), 'utf8');
 writeFileSync(cli, `#!/usr/bin/env node
-// 照真实 ygl-trees 0.130 的契约回话（#1431 评审第 1–4 条）：
-//   · verify run <spec> --db <file> --submission <dir> --json：--db 不存在就失败（快照必须由市场真的造出来）
-//   · 归档写在 YGL_HOME/verify/archives/ 下（不是 --db 目录），回执字段叫 archive_sha256 / archive_id
-//   · --submission 必须给（文件型判据要它），否则判 ERROR
+// 照真实 ygl-trees 0.130 的契约回话（#1431 第二轮评审第 1-4 条）：
+//   · verify run <spec> --db <file> --submission <dir> --json
+//       - YGL_HOME 里没有 verify/specs/<spec>/spec.json → "spec not found … (prepare first)" rc=1
+//       - --db 不存在 → "cannot snapshot --db" rc=1
+//   · 回执的 archive_sha256 带 \"sha256:\" 前缀（run 与 archive verify 都是），archive_id 两边必须同一个
+//   · 归档写在 YGL_HOME/verify/archives/ 下
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
@@ -62,11 +68,19 @@ const envCopy = {};
 for (const k of Object.keys(process.env)) if (k !== 'NODE_OPTIONS') envCopy[k] = process.env[k];
 
 if (argv[0] === 'verify' && argv[1] === 'run') {
-  log({ phase: 'run', argv, env: envCopy });
+  const dbIdx0 = argv.indexOf('--db');
+  const dbP0 = dbIdx0 >= 0 ? argv[dbIdx0 + 1] : '';
+  log({ phase: 'run', argv, env: envCopy, dbExistedAtRun: !!dbP0 && fs.existsSync(dbP0) });
+  const home = process.env.YGL_HOME || '';
+  const specId = String(argv[2] || '');
+  if (!fs.existsSync(path.join(home, 'verify', 'specs', specId, 'spec.json'))) {
+    process.stderr.write('spec not found: ' + specId + ' (prepare first)\\n');
+    process.exit(1);
+  }
   const dbIdx = argv.indexOf('--db');
   const dbPath = dbIdx >= 0 ? argv[dbIdx + 1] : '';
-  if (!dbPath || !fs.existsSync(dbPath)) {
-    // 真实 CLI：cannot snapshot --db → rc=1
+  const dbExistedAtRun = !!dbPath && fs.existsSync(dbPath);
+  if (!dbExistedAtRun) {
     process.stderr.write('cannot snapshot --db: no such file: ' + dbPath + '\\n');
     process.exit(1);
   }
@@ -76,29 +90,22 @@ if (argv[0] === 'verify' && argv[1] === 'run') {
     process.stdout.write(JSON.stringify({ overall: 'ERROR', run_id: 'run-no-submission', summary: { fail: 0 }, archive: null }) + '\\n');
     process.exit(0);
   }
-  const submissionFiles = fs.readdirSync(subDir);
-  // 归档落在 YGL_HOME/verify/archives/（真实位置）
-  const home = process.env.YGL_HOME || SELF_DIR;
-  const arcDir = path.join(home, 'verify', 'archives');
-  fs.mkdirSync(arcDir, { recursive: true });
   const outside = scenario.run.report?.archive?.outside === true;
-  const archivePath = outside ? '/etc/passwd' : path.join(arcDir, 'run-' + (scenario.run.report?.run_id || 'synthetic') + '.zip');
-  let archiveSha = '';
-  if (outside) {
-    // 区外路径：只在回执里报出来，不真写（模拟 CLI 把归档放到了外面）
-    archiveSha = 'a'.repeat(64);
-  } else {
-    fs.writeFileSync(archivePath, 'PK-synthetic-archive-' + (scenario.run.report?.run_id || ''));
-    archiveSha = createHash('sha256').update(fs.readFileSync(archivePath)).digest('hex');
-  }
+  // outside：模拟「CLI 报的归档在这里读不到」（跑完就没了）→ 市场搬不进运行区，只能不核
+  const arcDir = outside ? path.join(SELF_DIR, 'gone-' + Date.now()) : path.join(home, 'verify', 'archives');
+  fs.mkdirSync(arcDir, { recursive: true });
+  const runId = scenario.run.report?.run_id || 'synthetic';
+  const archivePath = path.join(arcDir, 'run-' + runId + '.zip');
+  fs.writeFileSync(archivePath, 'PK-synthetic-archive-' + runId);
+  const archiveSha = createHash('sha256').update(fs.readFileSync(archivePath)).digest('hex');
+  if (outside) fs.rmSync(archivePath, { force: true }); // 回执里报的路径读不到
   const archive = scenario.run.report?.archive === null ? null : {
     path: archivePath,
-    archive_id: 'arc-' + (scenario.run.report?.run_id || 'synthetic'),
-    // 默认与归档真实摘要一致；scenario.archive.mismatch 时故意给一个不同的值（验「摘要必须比对」）
-    archive_sha256: scenario.archive?.mismatch ? 'f'.repeat(64) : archiveSha,
+    archive_id: scenario.archive?.idMismatch ? 'arc-run-side' : 'arc-' + runId,
+    archive_sha256: 'sha256:' + (scenario.archive?.mismatch ? 'f'.repeat(64) : archiveSha),
     zip_sha256: archiveSha,
   };
-  const report = { ...scenario.run.report, archive, submission_scan: { path: subDir, files: submissionFiles.length } };
+  const report = { ...scenario.run.report, archive };
   delete report.outside;
   process.stdout.write(JSON.stringify(report) + '\\n');
   process.exit(scenario.run.rc ?? 0);
@@ -111,8 +118,8 @@ if (argv[0] === 'verify' && argv[1] === 'archive' && argv[2] === 'verify') {
   try { sha = createHash('sha256').update(fs.readFileSync(file)).digest('hex'); } catch { /* 没有就算了 */ }
   process.stdout.write(JSON.stringify({
     ok: scenario.archive.ok === true,
-    archive_sha256: scenario.archive.returnWrongSha ? 'e'.repeat(64) : sha,
-    archive_id: 'arc-verified',
+    archive_sha256: 'sha256:' + (scenario.archive.returnWrongSha ? 'e'.repeat(64) : sha),
+    archive_id: scenario.archive?.idMismatch ? 'arc-verify-side' : 'arc-' + (scenario.run?.report?.run_id || 'synthetic'),
   }) + '\\n');
   process.exit(scenario.archive.rc ?? 0);
 }
@@ -237,7 +244,7 @@ try {
 
   // 造一个 ready 事项 + 附件 + 冻结清单 + 采用绑定（active + 非作者确认）
   const mk = async (name, state = 'ready', attachments = []) => {
-    const key = 'verify-run-item-' + (name.includes('主') ? 'main' : name.includes('未') ? 'draft' : 'bare') + '-0001';
+    const key = 'verify-run-item-' + createHash('sha256').update(name).digest('hex').slice(0, 24);
     const r = await call('POST', '/api/work-items', {
       ...browser(SESSIONS.alpha),
       body: { title: name, intent: '验证机器预检', deliverable: '证据引用', team: 'dsh/canvas/team-a', attachments, idempotency_key: key },
@@ -279,16 +286,19 @@ try {
   check(frozen.status === 201 && frozen.body?.manifest?.revision === 1, '（准备）经 3a 入口冻结清单 revision=1', [frozen.status, frozen.body]);
 
   // 采用绑定：直接落库（3 步链路的前两片已各自验收；本片只验运行与证据归类）
-  const specDigest = 'a'.repeat(64);
-  execSql(`INSERT INTO work_item_verify_spec_bindings
-    (id, item_id, revision, status, provenance_verified, goal_payload_sha256, goal_text_sha256, material_id, namespace_ref,
-     spec_id, spec_version, spec_digest, trace_digest, submitted_by, author_principal, author_team, idempotency_key, created_at, updated_at)
-    VALUES ('wivb_run1', ?, 1, 'active', 1, ?, '', 'mat_aaaaaaaaaaaa', 'work-item-verify', 'spec-3b-1', 1, ?, '', 'user:alpha', 'user:alpha', 'dsh/canvas/team-a', '', ?, ?)`,
-    itemId, 'b'.repeat(64), specDigest, new Date().toISOString(), new Date().toISOString());
-  execSql(`INSERT INTO work_item_verify_spec_confirmations
-    (binding_id, item_id, revision, goal_payload_sha256, spec_digest, confirmed_by, author_principal, auth_basis, confirmed_at)
-    VALUES ('wivb_run1', ?, 1, ?, ?, 'user:beta', 'user:alpha', 'confirmer', ?)`,
-    itemId, 'b'.repeat(64), specDigest, new Date().toISOString());
+  const bindSpecFor = (forItem, bindingId, tag) => {
+    const specDigest = 'a'.repeat(64);
+    execSql(`INSERT INTO work_item_verify_spec_bindings
+      (id, item_id, revision, status, provenance_verified, goal_payload_sha256, goal_text_sha256, material_id, namespace_ref,
+       spec_id, spec_version, spec_digest, trace_digest, submitted_by, author_principal, author_team, idempotency_key, created_at, updated_at)
+      VALUES (?, ?, 1, 'active', 1, ?, '', 'mat_aaaaaaaaaaaa', 'work-item-verify', ?, 1, ?, '', 'user:alpha', 'user:alpha', 'dsh/canvas/team-a', ?, ?, ?)`,
+      bindingId, forItem, 'b'.repeat(64), SPEC_ID, specDigest, 'bind-' + tag + '-000001', new Date().toISOString(), new Date().toISOString());
+    execSql(`INSERT INTO work_item_verify_spec_confirmations
+      (binding_id, item_id, revision, goal_payload_sha256, spec_digest, confirmed_by, author_principal, auth_basis, confirmed_at)
+      VALUES (?, ?, 1, ?, ?, 'user:beta', 'user:alpha', 'confirmer', ?)`,
+      bindingId, forItem, 'b'.repeat(64), specDigest, new Date().toISOString());
+  };
+  bindSpecFor(itemId, 'wivb_run1', 'main');
 
   console.log('二、鉴权、前置与零泄露');
   {
@@ -343,20 +353,21 @@ try {
     const runCall = calls.find((c) => c.phase === 'run');
     const archiveCall = calls.find((c) => c.phase === 'archive');
     check(!!runCall && !!archiveCall, '确实调了 verify run 与 archive verify 两阶段', calls.map((c) => c.phase));
-    check(Array.isArray(runCall?.argv) && runCall.argv[0] === 'verify' && runCall.argv[1] === 'run' && runCall.argv[2] === 'spec-3b-1' && runCall.argv.includes('--json'),
+    check(Array.isArray(runCall?.argv) && runCall.argv[0] === 'verify' && runCall.argv[1] === 'run' && runCall.argv[2] === SPEC_ID && runCall.argv.includes('--json'),
       '参数数组固定：verify run <spec_id> --json（不接受客户端传参）', runCall?.argv);
     const dbIdx = runCall?.argv?.indexOf('--db') ?? -1;
     const snap = dbIdx >= 0 ? runCall.argv[dbIdx + 1] : '';
     check(typeof snap === 'string' && snap.includes('/tmp/verify-runs/') && snap.endsWith('snapshot.db'), '--db 指向受控运行区 tmp/verify-runs/<refId>/snapshot.db', snap);
-    // #1431 评审第 1 条：快照必须由市场真的造出来，不能只是个路径
-    check(!!snap && existsSync(snap), '快照文件真的存在（市场用 SQLite 在线备份生成，不是空路径）', snap);
+    // #1431 第二轮第 5 条：最小快照必须在跑的时候真实存在，跑完（成功/失败）都删
+    check(runCall?.dbExistedAtRun === true, '跑的时候快照文件真实存在（哨兵看到 --db 可读）', runCall?.dbExistedAtRun);
+    check(snap !== '' && !existsSync(snap), '跑完快照已删除（不留库副本）', snap);
     const subIdx = runCall?.argv?.indexOf('--submission') ?? -1;
     const subDir = subIdx >= 0 ? runCall.argv[subIdx + 1] : '';
     check(typeof subDir === 'string' && subDir.includes('/tmp/verify-runs/') && subDir.endsWith('submission'), '--submission 指向受控区里的清单附件目录（第 3 条）', subDir);
     check(subDir !== '' && existsSync(subDir) && readdirSync(subDir).some((f) => f.endsWith('deliverable-3b.txt')),
       '清单附件按原文件名进了 --submission 目录（CLI 才看得到）', (() => { try { return readdirSync(subDir); } catch { return []; } })());
-    check(runCall?.env?.YGL_HOME !== undefined && resolve(runCall.env.YGL_HOME).startsWith(resolve(snap.slice(0, snap.lastIndexOf('/')))),
-      'YGL_HOME 设在本次受控区里（归档落得进受控区，第 2 条）', runCall?.env?.YGL_HOME);
+    // 第二轮第 1 条：verify run 必须跑在冻结这份 spec 的工作区（市场配置的 YGL_HOME），不是空目录
+    check(runCall?.env?.YGL_HOME === yglHomeDir, 'verify run 的 home 是市场配置的工作区（spec 在那里才找得到）', runCall?.env?.YGL_HOME);
     const envKeys = Object.keys(runCall?.env ?? {}).sort();
     check(envKeys.every((k) => ['PATH', 'SystemRoot', 'TMPDIR', 'TEMP', 'TMP', 'YGL_VERIFY_ALLOW_CMD', 'YGL_HOME'].includes(k)),
       'CLI 只拿到最小 env 白名单（不含任何密钥、会话或任意命令开关）', envKeys);
@@ -404,7 +415,7 @@ try {
     setScenario({ run: { rc: 0, report: { overall: 'PASS', run_id: 'run-synthetic-outarc', summary: { fail: 0 }, archive: { outside: true } } }, archive: { rc: 0, ok: true } });
     const outside = await call('POST', `/api/work-items/${itemId}/verify/runs`, { ...browser(SESSIONS.alpha), body: { idempotency_key: 'run-outarc-1' } });
     check(outside.status === 201 && outside.body?.run?.archive_verified === false && outside.body?.run?.adoption_status === 'ignored_unverified',
-      '报告指的归档在受控区外 → 不核、ignored_unverified（不读任意路径）', [outside.status, outside.body?.run?.archive_verified, outside.body?.run?.adoption_status]);
+      '回执报的归档搬不进运行区（读不到）→ 不核、ignored_unverified', [outside.status, outside.body?.run?.archive_verified, outside.body?.run?.adoption_status]);
     check(readCalls().filter((c) => c.phase === 'archive').length >= 4, 'archive verify 只对受控区内的归档真调', readCalls().filter((c) => c.phase === 'archive').length);
   }
 
@@ -446,6 +457,45 @@ try {
     const wrongSha = await call('POST', `/api/work-items/${itemId}/verify/runs`, { ...browser(SESSIONS.alpha), body: { idempotency_key: 'run-arc-sha-diff-1' } });
     check(wrongSha.status === 201 && wrongSha.body?.run?.archive_verified === false,
       'archive verify 回的摘要与 run 回执不相等 → 不算核过（两边必须逐字相等）', [wrongSha.status, wrongSha.body?.run?.archive_verified]);
+  }
+
+  console.log('六点五、archive_id 与同名附件（第二轮第 3、4 条）');
+  {
+    // archive_id 不一致：两个回执摘要相同但 id 不同 → 不得置核过
+    setScenario({ run: { rc: 0, report: { overall: 'PASS', run_id: 'run-id-mismatch', summary: { fail: 0 }, archive: {} } }, archive: { rc: 0, ok: true, idMismatch: true } });
+    const idm = await call('POST', `/api/work-items/${itemId}/verify/runs`, { ...browser(SESSIONS.alpha), body: { idempotency_key: 'run-id-mismatch-1' } });
+    check(idm.status === 201 && idm.body?.run?.archive_verified === false,
+      'archive verify 回执的 archive_id 与 run 回执不一致 → 不算核过', [idm.status, idm.body?.run?.archive_verified]);
+
+    // 同名附件：同一事项挂两个同名附件、清单都列上 → 201（不再 500），响应不含本机路径
+    const bufA = Buffer.from('dup-a', 'utf8');
+    const bufB = Buffer.from('dup-b', 'utf8');
+    const upA = await call('PUT', '/api/work-items/attachments/same.txt', { headers: { ...same, 'content-type': 'text/plain', 'x-content-sha256': sha256(bufA) }, raw: bufA, session: SESSIONS.alpha });
+    const upB = await call('PUT', '/api/work-items/attachments/same.txt', { headers: { ...same, 'content-type': 'text/plain', 'x-content-sha256': sha256(bufB) }, raw: bufB, session: SESSIONS.alpha });
+    check(upA.status === 201 && upB.status === 201, '（准备）同名附件可以传两份', [upA.status, upB.status]);
+    const dupItem = await mk('3b 重名附件事项', 'ready', [upA.body.id, upB.body.id]);
+    const frozenDup = await call('POST', `/api/work-items/${dupItem}/verify/manifests`, {
+      ...browser(SESSIONS.alpha), body: { attachments: [upA.body.id, upB.body.id], idempotency_key: 'manifest-dup-00001' },
+    });
+    check(frozenDup.status === 201, '（准备）同名两份都进清单', [frozenDup.status, frozenDup.body?.error]);
+    bindSpecFor(dupItem, 'wivb_dup1', 'dup');
+    setScenario({ run: { rc: 0, report: { overall: 'PASS', run_id: 'run-dup', summary: { fail: 0 }, archive: {} } }, archive: { rc: 0, ok: true } });
+    const dupRun = await call('POST', `/api/work-items/${dupItem}/verify/runs`, { ...browser(SESSIONS.alpha), body: { idempotency_key: 'run-dup-names-0001' } });
+    check(dupRun.status === 201, '同名附件触发运行 → 201（不再 500）', [dupRun.status, dupRun.body?.error]);
+    check(!JSON.stringify(dupRun.body).includes('/home/') && !JSON.stringify(dupRun.body).includes(data),
+      '响应体里没有服务器本机路径', String(dupRun.text).slice(0, 120));
+  }
+
+  console.log('六点六、快照留存（第二轮第 5 条）');
+  {
+    const before = q('SELECT COUNT(*) AS n FROM work_item_verify_run_refs WHERE item_id = ?', itemId)[0].n;
+    setScenario({ run: { rc: 0, report: { overall: 'PASS', run_id: 'run-drop', summary: { fail: 0 }, archive: {} } }, archive: { rc: 0, ok: true } });
+    const dropRun = await call('POST', `/api/work-items/${itemId}/verify/runs`, { ...browser(SESSIONS.alpha), body: {} });
+    check(dropRun.status === 201, '（准备）再跑一次成功', dropRun.status);
+    const dirs = readdirSync(join(data, 'tmp', 'verify-runs'));
+    const leftSnapshots = dirs.filter((d) => existsSync(join(data, 'tmp', 'verify-runs', d, 'snapshot.db')));
+    check(leftSnapshots.length === 0, '所有运行区里都没有残留 snapshot.db（成功路径也删）', leftSnapshots);
+    check(before + 1 === q('SELECT COUNT(*) AS n FROM work_item_verify_run_refs WHERE item_id = ?', itemId)[0].n, '（对照）引用照常新增', before);
   }
 
   console.log('七、run 失败不落引用');

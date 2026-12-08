@@ -500,11 +500,27 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
         confirmerCurrent(svc<WorkItemVerifyService>('workItemVerify')),
       );
       if (!result.ok) {
-        const status = result.code === 'run_failed' ? 503
-          : result.code === 'item_not_ready' || result.code === 'no_active_binding' || result.code === 'no_frozen_manifest' ? 409
-          : result.code === 'idempotency_conflict' ? 409
-          : 404;
-        return void res.status(status).json({ error: result.code, retryable: result.code === 'run_failed' });
+        // 503 = 过程问题（CLI 缺失/超时/无可解析报告/工作区没配好），可重试；
+        // 409 = 前置问题（事项不 ready、无绑定、无清单）；
+        // 422 = 这份提交本身有问题（附件/提交物），重试同样输入不会变好。
+        const status = ((): number => {
+          switch (result.code) {
+            case 'run_failed':
+            case 'no_workspace':
+            case 'no_workspace_spec':
+              return 503;
+            case 'item_not_ready':
+            case 'no_active_binding':
+            case 'no_frozen_manifest':
+            case 'idempotency_conflict':
+              return 409;
+            case 'submission_failed':
+            case 'attachment_not_found':
+            case 'attachment_digest_mismatch':
+              return 422;
+          }
+        })();
+        return void res.status(status).json({ error: result.code, retryable: status === 503 });
       }
       res.status(result.reused ? 200 : 201).json({ run: result.run, reused: result.reused });
     })().catch(next);
