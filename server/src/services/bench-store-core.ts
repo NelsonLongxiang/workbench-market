@@ -629,6 +629,8 @@ export class BenchStoreCore {
         // #994 路线 B：清旧表的窄规则守卫每次开库都跑一遍（CREATE IF NOT EXISTS / CREATE OR REPLACE），
         // 这样第 3 版及更早的存量台库打开后也带守卫；只加守卫，不动清旧的 DELETE。
         for (const sql of this.kit.retentionGuards) await this.conn.run(sql);
+        // #994：三张只插入的记录表同样每次开库补守护（放在 bindingOperationSchema 之后，三张表此时都在）
+        for (const sql of this.kit.ledgerGuards) await this.conn.run(sql);
         await this.upgradeReportGuards();
         // bs_vars 是附加的表：开库不建，有没有由 hasVars 现查，第一次写由 ensureVars 建
         // 版本号对得上，结构也要对得上：固定的几张表各试读一遍该有的列
