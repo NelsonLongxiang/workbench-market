@@ -7,6 +7,7 @@
 import React from 'react';
 import { createShellHost, type ShellHost, type ShellRouteContribution, type ShellSlotContribution } from './shell-registry';
 import { LAYOUT_SLOT_ID, registerBuiltInLayouts, selectLayoutPlugin, type LayoutPayload, type LayoutSelection } from './layout-plan';
+import { extensionRouteShown } from './route-plan';
 
 const ShellHostContext = React.createContext<ShellHost | null>(null);
 
@@ -47,6 +48,12 @@ export function useShellHost(): ShellHost {
 export function useShellRoutes(): readonly ShellRouteContribution[] {
   const host = useShellHost();
   return React.useSyncExternalStore(host.subscribe, host.getRoutes, host.getRoutes);
+}
+
+/** 构建期扩展的某条路由现在该不该渲染（route-plan.ts 的 extensionRouteShown），跟着宿主的路由表变。 */
+export function useShellExtensionShown(owned: ReadonlySet<string>): (extensionName: string, path: string) => boolean {
+  const routes = useShellRoutes();
+  return React.useMemo(() => extensionRouteShown(routes, owned), [routes, owned]);
 }
 
 /** 这个路径该用哪个布局插件：按宿主里登记的路由和布局插件选（layout-plan.ts）。App.tsx 只经这个钩子取，不再自己订阅路由。 */

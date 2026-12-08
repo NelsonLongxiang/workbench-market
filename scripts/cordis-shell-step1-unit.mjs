@@ -1564,5 +1564,71 @@ try {
   ok('E3 某组接手出错：按回落处理，首屏的路由一条不少', failing.getSnapshot().status === 'fallback' && errors.length === 1 && ids(broken.host).join() === manifestIds.join());
 }
 
+// 12. #1108 E3 第 11 组：构建期扩展经 registerExtensionRoutes 进首屏宿主，由自己的一个插件接手
+{
+  const { createSeededShellHost, EXTENSION_GROUP } = await import('../web/src/cordis-shell/seed.ts');
+  const { extensionRouteShown } = await import('../web/src/cordis-shell/route-plan.ts');
+  const { createShellBoot } = await import('../web/src/cordis-shell/boot.ts');
+  const { layoutOfPath } = await import('../web/src/cordis-shell/layout-plan.ts');
+  const ids = (host) => host.getRoutes().map((r) => r.id);
+  const manifestIds = BUILT_IN_ROUTE_MANIFEST.map((r) => r.pluginId);
+  const ext = (extensionName, ...paths) => paths.map((path) => ({ extensionName, path }));
+  // 自有页、相对写法、和内置页同名、两个扩展同路径、同一扩展写两遍、`*`、/use/ 下、全景页特例、宿主不收的写法
+  const declared = [...ext('a', '/own', 'rel/:id', '/settings', '/team', '*', '/lifecycle', '/use/own', '/apps/x', '/api/y', '/has space', '', '/own'), ...ext('b', '/own')];
+  const owned = ['ext:a:/own', 'ext:a:/rel/:id', 'ext:a:/settings', 'ext:a:/team', 'ext:a:*', 'ext:a:/use/own', 'ext:b:/own'];
+  const refused = ['/apps/x', '/api/y', '/has space', ''];
+
+  const seededWith = (extensions) => { const s = createSeededShellHost(0); s.addExtensionRoutes(extensions); return s; };
+  const none = createSeededShellHost(0);
+  const noneExplicit = seededWith([]);
+  ok('E3-11 没有扩展时什么都不多：没有扩展组、路由表和原来一样',
+    none.groups.every((g) => g.name !== EXTENSION_GROUP) && noneExplicit.groups.length === none.groups.length && ids(noneExplicit.host).join() === manifestIds.join());
+  const twice = seededWith(ext('a', '/own'));
+  twice.addExtensionRoutes(ext('a', '/own', '/more'));
+  ok('E3-11 再登记一次（开发时热更新重跑模块）不多出一组，重复的不算被拒收',
+    twice.groups.filter((g) => g.name === EXTENSION_GROUP).length === 1 && twice.rejectedExtensionRoutes.length === 0);
+  ok('E3-11 只有全景页特例的扩展不成组', seededWith(ext('a', '/lifecycle', 'lifecycle/')).groups.every((g) => g.name !== EXTENSION_GROUP));
+
+  let seeded = null;
+  try { seeded = seededWith(declared); } catch (e) { seeded = null; }
+  ok('E3-11 扩展和内置页同名、扩展之间同名、宿主不收的写法，都不让首屏登记抛错', seeded !== null);
+  if (seeded) {
+    ok('E3-11 内置路由原样在前，扩展路由按声明顺序进宿主（来源标 extension）',
+      ids(seeded.host).join() === [...manifestIds, ...owned].join() && seeded.host.getRoutes().slice(manifestIds.length).every((r) => r.source === 'extension'),
+      ids(seeded.host).slice(manifestIds.length).join());
+    ok('E3-11 归宿主的扩展路由记在案，不收的逐条点名',
+      [...seeded.extensionRouteIds].join() === owned.join() && seeded.rejectedExtensionRoutes.map((r) => r.path).join() === [...refused].join(),
+      JSON.stringify({ owned: [...seeded.extensionRouteIds], refused: seeded.rejectedExtensionRoutes.map((r) => r.path) }));
+    ok('E3-11 内置页的三段整理结果和没有扩展时一样',
+      [framelessUseRoutes, shellRoutesBeforeExtensions, shellRoutesAfterExtensions].every((f) => f(seeded.host.getRoutes()).map((r) => r.id).join() === f(none.host.getRoutes()).map((r) => r.id).join()));
+    const paths = ['/own', '/rel/1', '/use/own', '/use/x', '/use/a/b/c', '/team', '/zz', '/', '/use/own/more'];
+    ok('E3-11 选布局不看扩展路由（和扩展没进宿主时逐条相同，含扩展的 `*`）',
+      paths.every((p) => layoutOfPath(p, seeded.host.getRoutes()) === layoutOfPath(p, none.host.getRoutes())),
+      paths.filter((p) => layoutOfPath(p, seeded.host.getRoutes()) !== layoutOfPath(p, none.host.getRoutes())).join());
+    const catchShell = seededWith(ext('a', '/:one/:two/:three'));
+    ok('E3-11 扩展的宽路径不把 /use/ 下的地址改成带侧栏', layoutOfPath('/use/a/b', catchShell.host.getRoutes()) === layoutOfPath('/use/a/b', none.host.getRoutes()));
+
+    const shown = (host) => declared.filter((r) => extensionRouteShown(host.getRoutes(), seeded.extensionRouteIds)(r.extensionName, r.path)).length;
+    ok('E3-11 接手前声明的扩展路由全都照旧渲染', shown(seeded.host) === declared.length, String(shown(seeded.host)));
+
+    const boot = createShellBoot({ expected: expectedManifest, collect: async () => ({ actual: matchingActual, loadedAssetDigests: matchingDigests }), seeded, storage: null, logError: () => {}, now: () => 'x' });
+    const before = seeded.host.getRoutes();
+    let notified = 0;
+    const unsubscribe = seeded.host.subscribe(() => { notified += 1; });
+    await boot.start();
+    const { shell, status } = boot.getSnapshot();
+    ok('E3-11 接手：扩展组是一个装好的插件，路由表是同一个数组、订阅者没被通知',
+      status === 'active' && shell.groups.has(EXTENSION_GROUP) && shell.groups.get(EXTENSION_GROUP).state === 2 && seeded.host.getRoutes() === before && notified === 0, JSON.stringify({ status, notified }));
+    unsubscribe();
+    await shell.groups.get(EXTENSION_GROUP).dispose();
+    ok('E3-11 停掉扩展组：恰好少掉扩展路由，内置页一条不动', ids(seeded.host).join() === manifestIds.join(), ids(seeded.host).slice(manifestIds.length).join());
+    const left = declared.filter((r) => extensionRouteShown(seeded.host.getRoutes(), seeded.extensionRouteIds)(r.extensionName, r.path)).map((r) => r.path);
+    ok('E3-11 停掉之后归宿主的扩展页不再渲染（含同一扩展写两遍的那条）；特例和宿主不收的写法不归这个插件',
+      left.join() === ['/lifecycle', ...refused].join(), left.join());
+    await shell.dispose();
+    ok('E3-11 停掉整个外壳：扩展路由和内置路由全撤', ids(seeded.host).length === 0);
+  }
+}
+
 console.log(`\ncordis-shell-step1-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

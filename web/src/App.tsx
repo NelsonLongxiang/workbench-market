@@ -3,7 +3,7 @@ import React from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { retiredRedirect } from './page-paths';
 import type { BuiltInRoutePluginId } from './cordis-shell/route-manifest';
-import { ShellHostProvider, useShellLayout, useShellRoutes } from './cordis-shell/ShellContext';
+import { ShellHostProvider, useShellExtensionShown, useShellLayout, useShellRoutes } from './cordis-shell/ShellContext';
 import { shellSeed } from './cordis-shell/boot-browser';
 import type { LayoutPluginId } from './cordis-shell/layout-plan';
 import { extensionRouteOverlaps, framelessUseRoutes, shellRoutesAfterExtensions, shellRoutesBeforeExtensions } from './cordis-shell/route-plan';
@@ -47,8 +47,13 @@ import ViewerChip from './components/ViewerChip';
 import LoginChip from './components/LoginChip';
 import PasswordChip from './components/PasswordChip';
 // import.meta.hot 只在 vite dev 时有；正式构建里它是 undefined，这一行连同演示页整个被摇掉
-const extensionRoutes = WEB_EXTENSIONS.flatMap((extension) => (extension.routes ?? []).map((route) => ({ ...route, key: extension.name + ':' + route.path })));
+const extensionRoutes = WEB_EXTENSIONS.flatMap((extension) => (extension.routes ?? []).map((route) => ({ ...route, extensionName: extension.name, key: extension.name + ':' + route.path })));
 const lifecycleExtension = extensionRoutes.find((route) => route.path.replace(/^\/+|\/+$/g, '') === 'lifecycle');
+// 扩展路由在这里登记进首屏宿主。启动模块不能自己去取扩展清单：扩展经 @wm/host 引回导航，导航又引扩展清单，启动模块一取就绕成圈、白屏
+shellSeed.addExtensionRoutes(extensionRoutes.map(({ extensionName, path }) => ({ extensionName, path })));
+for (const { extensionName, path, reason } of shellSeed.rejectedExtensionRoutes) {
+  console.warn(`扩展 ${extensionName} 的路由 ${path} 没进外壳宿主（渲染照旧）：${reason}`);
+}
 const BenchBlocksDemo = import.meta.hot ? React.lazy(() => import('./pages/dev/BenchBlocksDemo')) : null;
 
 /** #292 M1：控制面上的业务页跳回业务面同 path */
@@ -164,6 +169,7 @@ function MarketRoutes({ frameless }: { frameless: boolean }) {
   const FRAMELESS_USE_ROUTES = framelessUseRoutes(HOST_ROUTES);
   const SHELL_ROUTES_BEFORE_EXT = shellRoutesBeforeExtensions(HOST_ROUTES);
   const SHELL_ROUTES_AFTER_EXT = shellRoutesAfterExtensions(HOST_ROUTES);
+  const extensionShown = useShellExtensionShown(shellSeed.extensionRouteIds);
 
   if (frameless) {
     return (
@@ -179,7 +185,7 @@ function MarketRoutes({ frameless }: { frameless: boolean }) {
       {SHELL_ROUTES_BEFORE_EXT.map((entry) => (
         <Route key={entry.id} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.id as RenderableBuiltInPluginId]()} />
       ))}
-      {extensionRoutes.filter((route) => route !== lifecycleExtension).map((route) => (
+      {extensionRoutes.filter((route) => route !== lifecycleExtension && extensionShown(route.extensionName, route.path)).map((route) => (
         <Route key={route.key} path={route.path} element={route.element} />
       ))}
       {SHELL_ROUTES_AFTER_EXT.filter((entry) => !entry.devOnly || BenchBlocksDemo !== null).map((entry) => (
