@@ -726,6 +726,8 @@ export class BenchStoreCore {
       a.push(msg);
       rowMiss.set(row, a);
     };
+    const badCols = new Set<string>();
+    const missedVals = new Map<string, Set<string>>();
     for (const col of refs) {
       // 这一批要写的值：append/replace/upsert/restore 整批都在 rows 里；按主键改单格时只有 keyVals 给的那一格
       const want: { v: string | number | null; row: number | null }[] = [];
@@ -736,49 +738,66 @@ export class BenchStoreCore {
       if (!want.some((w) => w.v !== null)) continue;
       const target = defs.get(col.ref.dataset);
       const describe = `列 ${col.name} 引用 ${col.ref.dataset}.${col.ref.column}`;
-      if (!target) { errs.push(`${describe}：目标数据集不存在`); continue; }
-      if (!target.columns.some((x) => x.name === col.ref.column)) { errs.push(`${describe}：目标数据集里没有列 ${col.ref.column}`); continue; }
+      if (!target) { badCols.add(col.name); errs.push(`${describe}：目标数据集不存在`); continue; }
+      if (!target.columns.some((x) => x.name === col.ref.column)) { badCols.add(col.name); errs.push(`${describe}：目标数据集里没有列 ${col.ref.column}`); continue; }
       const req = Object.entries(col.ref.require ?? {});
       const missing = req.map(([n]) => n).filter((n) => !target.columns.some((x) => x.name === n));
-      if (missing.length) { errs.push(`${describe}：要求列 ${missing.join('、')} 不在目标数据集里`); continue; }
+      if (missing.length) { badCols.add(col.name); errs.push(`${describe}：要求列 ${missing.join('、')} 不在目标数据集里`); continue; }
       const seen = new Set<string>();
+      const missed = new Set<string>();
+      missedVals.set(col.name, missed);
       const tbl = physTable(target.name);
       let n = 0;
       for (const { v, row } of want) {
         if (v === null) continue; // 可空列写空值不算引用
-        if (seen.has(String(v))) continue;
-        seen.add(String(v));
+        const key = String(v);
+        if (seen.has(key)) continue;
+        seen.add(key);
         if ((n++ & 63) === 0) this.conn.check('核对引用的目标行');
         const cond = [`${physCol(col.ref.column)} = ?`, ...req.map(([k]) => `${physCol(k)} = ?`)].join(' AND ');
         const hit = await this.conn.all(`SELECT 1 AS x FROM ${tbl} WHERE ${cond} LIMIT 1`, [v, ...req.map(([, x]) => x)]);
-        if (!hit.length) note(row, `${describe}：找不到 ${col.ref.column} = ${String(v).slice(0, 60)}${req.length ? ` 且 ${req.map(([k, x]) => `${k} = ${x}`).join('、')}` : ''} 的那一行`);
+        if (!hit.length) {
+          missed.add(key);
+          note(row, `${describe}：找不到 ${col.ref.column} = ${key.slice(0, 60)}${req.length ? ` 且 ${req.map(([k, x]) => `${k} = ${x}`).join('、')}` : ''} 的那一行`);
+        }
       }
     }
-    // 同组引用要落到**同一条记录**上：几列各自在目标表里查到的那一行，行标识必须一致。
-    // 不能比「值相同」——不同列指向目标表的列不同，值本来就不会一样。
+    // 同组引用要落到**同一条记录**上：与 verifyRefGroups 同口径，单条合并 WHERE 核目标表里是否存在一行同时满足
+    // 组内各非空列的值以及各自 require（不逐列 LIMIT 1 比 rid，否则目标列不唯一时会误拒非首行的合规记录）。
     const groups = new Map<string, (ColumnDef & { ref: ColumnRef })[]>();
     for (const c of refs) if (c.ref.group) { const g = groups.get(c.ref.group) ?? []; g.push(c); groups.set(c.ref.group, g); }
+    let gn = 0;
     for (const [g, cs] of groups) {
       const target = defs.get(cs[0].ref.dataset);
       if (!target) continue; // 目标不存在上面已经报过
+      const has = (name: string) => target.columns.some((x) => x.name === name);
       const tgtTbl = physTable(target.name);
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i];
-        const rids: string[] = [], shown: string[] = [];
+        const set: { c: ColumnDef & { ref: ColumnRef }; v: string | number }[] = [];
         for (const c of cs) {
           const at = r.cols.indexOf(c.name);
           if (at < 0) continue;
           const v = r.vals[at];
-          if (v === null) { rids.push(''); continue; } // 可空列写空值：不参与
+          if (v === null) continue; // 可空列写空值：不参与
+          if (badCols.has(c.name) || missedVals.get(c.name)?.has(String(v))) continue; // 缺列或单列已未命中，不重复查 SQL / 不重复报组错
           const req = Object.entries(c.ref.require ?? {});
-          const cond = [`${physCol(c.ref.column)} = ?`, ...req.map(([k]) => `${physCol(k)} = ?`)].join(' AND ');
-          const hit = await this.conn.all(`SELECT rid FROM ${tgtTbl} WHERE ${cond} LIMIT 1`, [v, ...req.map(([, x]) => x)]);
-          rids.push(hit.length ? String(hit[0].rid) : '');
-          shown.push(`${c.name} = ${String(v).slice(0, 40)}`);
+          if (!has(c.ref.column) || req.some(([k]) => !has(k))) continue; // 兜底防缺列 SQL 错
+          set.push({ c, v });
         }
-        const real = rids.filter((x) => x !== '');
-        if (real.length < 2) continue; // 这一批这一行没同时给出两列，不判
-        if (new Set(real).size > 1) note(i, `引用组 ${g}：${shown.join('、')} 必须指同一行，现在指的不是同一行`);
+        if (set.length < 2) continue; // 这一批这一行有效命中不足两列，不判
+        if ((gn++ & 63) === 0) this.conn.check('核对引用组');
+        const conds: string[] = [], vals: (string | number)[] = [];
+        for (const { c, v } of set) {
+          const req = Object.entries(c.ref.require ?? {});
+          conds.push(`${physCol(c.ref.column)} = ?`, ...req.map(([k]) => `${physCol(k)} = ?`));
+          vals.push(v, ...req.map(([, x]) => x));
+        }
+        const hit = await this.conn.all(`SELECT 1 AS x FROM ${tgtTbl} WHERE ${conds.join(' AND ')} LIMIT 1`, vals);
+        if (!hit.length) {
+          const shown = set.map(({ c, v }) => `${c.name} = ${String(v).slice(0, 40)}`);
+          note(i, `引用组 ${g}：${shown.join('、')} 必须指同一行，现在指的不是同一行`);
+        }
       }
     }
     // 行号拼进 details（评审必改 4：注释说要点名第几行，details 里就得有）

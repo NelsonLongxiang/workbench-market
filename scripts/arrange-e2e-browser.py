@@ -126,8 +126,30 @@ with sync_playwright() as p:
     open_drawer()
     pick_team('合成甲队')
     fill(owner_title, '合成：核对直接派发', '合成：一份核对记录')
-    with pg.expect_response(lambda res: res.request.method == 'POST' and res.url.endswith('/api/work-items')) as created_response:
-        pg.locator('[data-testid=arrange-submit]').click()
+    def _submit_snapshot():
+        """点了安排没等到应答时，把追查三样原样打印（#1409 第二处失败）：POST 是否发出、表单值还在不在、点击落在哪。"""
+        form = pg.locator('[data-testid=arrange-form]')
+        print('  [capture] POST /api/work-items 已发出:', len(posts) > 0, '| 最后一条:', posts[-1] if posts else '-')
+        try:
+            print('  [capture] 表单值: 标题=', repr(form.locator('input[placeholder="一句话说清是什么事"]').input_value()),
+                  '| 要做什么=', repr(form.locator('textarea').nth(0).input_value()),
+                  '| 交什么=', repr(form.locator('textarea').nth(1).input_value()))
+        except Exception as e:
+            print('  [capture] 表单已不在（抽屉关闭）:', type(e).__name__)
+        btn = pg.locator('[data-testid=arrange-submit]')
+        try:
+            print('  [capture] 提交按钮: 可见=', btn.is_visible(), '| 可点=', btn.is_enabled(), '| 文本=', repr((btn.text_content() or '').strip()))
+        except Exception as e:
+            print('  [capture] 提交按钮已不在:', type(e).__name__)
+    submitted = False
+    try:
+        with pg.expect_response(lambda res: res.request.method == 'POST' and res.url.endswith('/api/work-items')) as created_response:
+            pg.locator('[data-testid=arrange-submit]').click()
+        submitted = True
+    except Exception as e:
+        print('  [capture] 15 秒内没等到 POST /api/work-items 的应答:', type(e).__name__)
+        _submit_snapshot()
+        raise
     created = created_response.value
     arranged = created.json()
     check('真实页面提交后服务端直接派出，事项不是 held', created.status == 201 and arranged.get('state') == 'delivered' and arranged.get('held') is False, arranged)
