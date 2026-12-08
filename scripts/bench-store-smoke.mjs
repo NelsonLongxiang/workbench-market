@@ -1037,6 +1037,18 @@ try {
     await cs.defineDataset({ name: 'tiny', columns: [{ name: 'id', type: 'integer' }, { name: 'v', type: 'text' }], key: ['id'] }, ctx());
     const ce = await refused(() => cs.replace('tiny', Array.from({ length: 300 }, (_, i) => ({ id: i, v: 'x'.repeat(20) })), ctx()));
     ok('L10b 过了单个数据集的上限照拒、整批未写入', ce?.code === 'limit' && /上限/.test(ce.message) && (await cs.datasets())[0].row_count === 0, ce);
+    // #1438 裁定：整份替换的请求体另封 replaceBytes（默认 32 MB），不跟 datasetBytes 走。小 caps 直连库验证：
+    // replaceBytes 4000、datasetBytes 320 MB → 5000 字节的 replace 拒（按 replaceBytes），追加 2000 字节照收（按 writeBytes，4 MB）
+    const capped2 = new BenchHost(join(DATA, 'caps'), benchSqlKit('sqlite'), { datasetBytes: 320_000_000, storeBytes: 2_560_000_000, writeBytes: 4_000, replaceBytes: 4_000 });
+    const cs2 = await capped2.store('rep');
+    await cs2.defineDataset({ name: 'rep', columns: [{ name: 'id', type: 'integer' }, { name: 'v', type: 'text' }], key: ['id'] }, ctx());
+    const bigReplace = await refused(() => cs2.replace('rep', [{ id: 1, v: 'x'.repeat(6000) }], ctx()));
+    ok('#1438 replaceBytes：整份替换按替换上限拒（32 MB 默认 / 这里 4000），不跟 datasetBytes 走', bigReplace?.code === 'limit' && /一次写入的上限/.test(bigReplace.message), bigReplace);
+    const smallReplace = await cs2.replace('rep', [{ id: 1, v: 'ok' }], ctx());
+    ok('#1438 replaceBytes：32 MB 内（这里 4000 内）的整份替换照常执行', smallReplace.rows === 1 && (await cs2.datasets())[0].row_count === 1, smallReplace);
+    const stillAppend = await cs2.append('rep', [{ id: 2, v: 'y' }], ctx());
+    ok('#1438 replaceBytes：追加仍按 writeBytes 走，不受影响', stillAppend.inserted === 1, stillAppend);
+    await capped2.closeAll();
     await capped.closeAll();
   }
 

@@ -395,7 +395,7 @@ const reportRowOf = (r: Record<string, unknown>): ReportRow => ({
   producer_kind: String(r.producer_kind) === 'ai' ? 'ai' : 'human', supersedes: r.supersedes === null || r.supersedes === undefined ? null : Number(r.supersedes), created_at: Number(r.created_at),
 });
 /** 三道数据量上限（字节）；默认取 BENCH_LIMITS，测试可以给小的 */
-export type BenchCaps = { datasetBytes: number; storeBytes: number; writeBytes: number };
+export type BenchCaps = { datasetBytes: number; storeBytes: number; writeBytes: number; replaceBytes: number };
 const mb = (n: number) => `${(n / 1_000_000).toFixed(n < 10_000_000 ? 2 : 0)} MB`;
 /** 一格占多少字节：文本按 UTF-8 字节数，数字和布尔算 8，空算 1。和 measure() 里库那一侧的算法是同一个 */
 const cellBytes = (v: string | number | null) => (typeof v === 'string' ? Buffer.byteLength(v, 'utf8') : v === null ? 1 : 8);
@@ -1357,7 +1357,7 @@ export class BenchStoreCore {
   /** 整份替换：给全部行，原子切换；原来有数据就先留一份快照（上一代）。行可以给数组，也可以给原始字节（见 decodeInput） */
   replace(name: string, input: unknown, ctx: WriteCtx) {
     return this.tx(async () => {
-      const ds = await this.needOpen(name, '整份替换'), rows = decodeInput(input, this.caps.datasetBytes), checked = checkRows(ds, rows, 'full', BENCH_LIMITS.rows, this.caps.datasetBytes);
+      const ds = await this.needOpen(name, '整份替换'), rows = decodeInput(input, this.caps.replaceBytes), checked = checkRows(ds, rows, 'full', BENCH_LIMITS.rows, Math.min(this.caps.datasetBytes, this.caps.replaceBytes));
       return this.logged(ds, 'replace', rows, ctx, async (c) => {
         await this.checkRefs(ds, checked);
         const snapshot_id = ds.row_count > 0 ? (await this.takeSnapshot(ds, 'replace', c)).id : undefined;
@@ -2746,7 +2746,7 @@ export class BenchHost {
   private retirePurgeAfterMs: number | null;
   constructor(root: string, kit: BenchSqlKit, caps: Partial<BenchCaps> = {}, primaryPath?: string, retirePurgeAfterMs: number | null = null) {
     this.root = root; this.kit = kit; this.primaryPath = primaryPath; this.retirePurgeAfterMs = retirePurgeAfterMs;
-    this.caps = { datasetBytes: caps.datasetBytes ?? BENCH_LIMITS.datasetBytes, storeBytes: caps.storeBytes ?? BENCH_LIMITS.storeBytes, writeBytes: caps.writeBytes ?? BENCH_LIMITS.writeBytes };
+    this.caps = { datasetBytes: caps.datasetBytes ?? BENCH_LIMITS.datasetBytes, storeBytes: caps.storeBytes ?? BENCH_LIMITS.storeBytes, writeBytes: caps.writeBytes ?? BENCH_LIMITS.writeBytes, replaceBytes: caps.replaceBytes ?? BENCH_LIMITS.replaceBytes };
   }
 
   /** 取走从上次取到现在提交了的变更 */
