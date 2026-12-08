@@ -1497,9 +1497,20 @@ export class BenchStoreCore {
    * 再删物理表、生命周期行、目录行和列定义历史，记一条 dataset.drop 变更（谁、何时、哪个集、快照号）。快照与快照行保留：
    * 按快照里的列定义重新 define 同名数据集后，用现有 restore 退回这份快照即可恢复。退役中的数据集不在这里删（先恢复再删）。
    */
-  dropDataset(name: string, ctx: WriteCtx) {
+  dropDataset(name: string, ctx: WriteCtx, confirmRows?: unknown) {
     return this.tx(async () => {
       const c = checkCtx(ctx), ds = await this.needOpen(name, '删除数据集');
+      // #1439 安全边界：默认只删 0 行的空集。有数据的集必须先由属主确认，再把行数复述进 confirm_rows 才执行，
+      // 不提供静默删除，也不因为「给了个数字」就放行——必须与当前真实行数逐字相等。
+      const liveRows = Number((await this.conn.all('SELECT COUNT(*) AS n FROM ' + physTable(ds.name)))[0].n);
+      if (liveRows > 0) {
+        if (confirmRows === undefined || confirmRows === null) {
+          throw new BenchError('conflict', `数据集 ${ds.name} 有 ${liveRows} 行数据，默认只能删空集。要删请先由属主确认，再带 confirm_rows=${liveRows} 复述行数重试；删前会自动留快照`);
+        }
+        if (Number(confirmRows) !== liveRows) {
+          throw new BenchError('invalid', `confirm_rows 与当前行数不符（给的是 ${String(confirmRows)}，实际 ${liveRows}），未删除。请确认后再复述一次`);
+        }
+      }
       await this.assertNoDatasetReferences(ds.name);
       // #1247 的写前引用守卫：别的数据集（含退役中的，恢复后照样要指得到）有列 ref 指向它时拒，否则那些列从此写不进去。
       // 只查别的数据集（name <> ?）：本数据集自己的列指向自己，随表一起删，不留悬空

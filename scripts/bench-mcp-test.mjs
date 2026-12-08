@@ -291,6 +291,20 @@ try {
     await srv.call('PUT', '/api/bench-views/demo/mcp-grants', { ...mgr, body: { session: 'sess-a', tools: [...held, 'dataset_drop'], note: '允许删集' } });
     const viaMcp = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropmcp' });
     check(!viaMcp.isError && viaMcp.json?.dropped === true && Number.isSafeInteger(viaMcp.json?.snapshot_id) && !(await has('dropmcp')), '#1358 MCP 批了 dataset_drop 以后能删，带删前快照号', viaMcp.text.slice(0, 200));
+    // #1439 安全边界：默认只删空集；有数据的集必须有属主确认（confirm_rows 复述行数）才删，不提供静默删除
+    const mkRows = (name, n) => tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { name, key: ['k'], columns: [{ name: 'k', type: 'integer' }] } })
+      .then(() => n ? tool(srv, A.token, 'dataset_append', { bench: 'demo', dataset: name, rows: Array.from({ length: n }, (_, i) => ({ k: i + 1 })) }) : null);
+    await mkRows('dropempty', 0); await mkRows('dropfull', 3);
+    const emptyOk = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropempty' });
+    check(!emptyOk.isError && emptyOk.json?.dropped === true, '#1439 空集（0 行）默认可以删，无需确认', emptyOk.text.slice(0, 200));
+    const fullDenied = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropfull' });
+    check(fullDenied.isError === true && /确认|confirm/.test(fullDenied.text) && await has('dropfull'),
+      '#1439 有数据（3 行）的集默认拒绝，提示走属主确认，数据集还在', fullDenied.text.slice(0, 200));
+    const wrongConfirm = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropfull', confirm_rows: 2 });
+    check(wrongConfirm.isError === true && await has('dropfull'), '#1439 复述行数不对仍然拒绝', wrongConfirm.text.slice(0, 160));
+    const fullOk = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropfull', confirm_rows: 3 });
+    check(!fullOk.isError && fullOk.json?.dropped === true && fullOk.json?.row_count === 3 && !(await has('dropfull')),
+      '#1439 复述行数正确（属主确认过）才删，应答带原行数', fullOk.text.slice(0, 200));
     const back = await srv.call('PUT', '/api/bench-views/demo/mcp-grants', { ...mgr, body: { session: 'sess-a', tools: held, note: '收回删集' } });
     const revoked = db.prepare("SELECT tools FROM bench_mcp_audit WHERE action = 'revoke' AND bench = 'demo' ORDER BY rowid DESC LIMIT 1").get();
     check(back.status === 200 && back.json?.removed?.join() === 'dataset_drop' && String(revoked?.tools).includes('dataset_drop'), '#1358 收回 dataset_drop 也留痕', { removed: back.json?.removed, revoked });

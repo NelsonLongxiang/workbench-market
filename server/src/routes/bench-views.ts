@@ -292,7 +292,7 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     (req, _res, s, actor) => s.describeDataset(req.params.name, req.body, ctxOf(req, actor, req.query.note))));
   // 删除数据集（#1358）：台管理员；删前自动快照，应答带快照号和原定义（按它重新定义同名数据集后可用 restore 恢复）
   app.delete('/api/bench-views/:bench/datasets/:name', { action: 'bench-store.dataset-drop', kind: 'decide', statusNotVerdict: NOT_VERDICT }, on('bench-store.dataset-drop',
-    (req, _res, s, actor) => s.dropDataset(req.params.name, ctxOf(req, actor, req.query.note))));
+    (req, _res, s, actor) => s.dropDataset(req.params.name, ctxOf(req, actor, req.query.note), req.query.confirm_rows)));
   // 物理清理退役数据集（#1015 工程件）：只对退役态放行；保留期 WM_RETIRE_PURGE_AFTER_MS 未配置时通道 fail-closed（口径待属主）
   app.delete('/api/bench-views/:bench/datasets/:name/retired', { action: 'bench-store.dataset-retire-purge', kind: 'decide', statusNotVerdict: NOT_VERDICT }, on('bench-store.dataset-retire-purge',
     (req, _res, s, actor) => s.retirePurge(req.params.name, req.body?.confirm_name, req.body?.reason, ctxOf(req, actor, req.query.note))));
