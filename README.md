@@ -441,6 +441,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   grant-scope-view.ts（授予范围的展示口径：scope_name（部门名、领域名）和 scope_effect（all / area / dept / none），给授予列表、单条、/api/auth/me、以某人的身份看用；只用于展示，不参与放行）
   skill-shadow.ts（技能影子副本：推一版（migrate-layerfs 和补推共用，推完读回摘要一致才记 succeeded）、定时补推（挂在根上下文上随之停·对外断开时整轮跳过、不记失败·LayerFS 没配置不做·连不上这一轮停下、日志只在通断变化时打·异常的版本退避·二进制记 skipped））
   login-gate.ts（全站登录门 WM_LOGIN_GATE：enforce 时页面 302 登录、API 401）
+  mcp-tool-list-bus.ts（在线会话的工具表通知：GET /mcp 挂上的流登记在这里，授予一变就写 notifications/tools/list_changed；只在内存，满了不再挂）
   mcp-tools.ts（MCP 工具注册表）
   mcp-scope.ts（#452 单台授权 工具@台 共用严格解析与目标台判定：parseGrant / strictScopedSlug / resolveScopedTarget）
   capabilities.ts（领域能力声明、目录与入参校验）
@@ -602,7 +603,7 @@ server/src/routes/    按域分的路由模块，各带一个注册函数（一�
   login-events.ts（离职即时失效：/login/<方式>/events 失效通知、每日对账）
   login-flows.ts（登录方式 /login/<方式> 与回调：state、next、对到主体、发市场会话）
   login-gate.ts（登录门的四条路由：登录页 /login、口令登录、登出、我是谁 /api/auth/me；登录 cookie、限频、同源判断、认人留在 server/src/login-gate.ts，经参数传进来）
-  mcp-protocol.ts（MCP 协议入口 /mcp（无状态 StreamableHTTP）：POST 收 JSON-RPC（initialize、ping、tools/list、tools/call），GET、DELETE 回 405；认证是 MCP 会话令牌）
+  mcp-protocol.ts（MCP 协议入口 /mcp：POST 收 JSON-RPC；GET 给已登录会话挂 SSE，授予变更时写 notifications/tools/list_changed（#1452）；DELETE 回 405；认证是 MCP 会话令牌）
   mcp-rest.ts（MCP 内嵌的 REST /api/mcp-rest、/openapi.json：OpenAPI 文档、工具调用、台文件上传（原始字节、multipart）列表下载（Range、ETag）、台数据、SOP run 与附件；认证是 MCP 会话令牌，授权映射到工具 grants）
   mcp.ts（MCP 网关控制面 /api/mcp：上游、会话、授权、工具目录、调用记录、权限申请的批准与驳回）
   portal.ts（门户 /go/<台号>/…：一条 ALL 正则路由、报动作 portal.use；前置准备和代理两个处理函数在 server/src/portal.ts 的 createPortal，原样）

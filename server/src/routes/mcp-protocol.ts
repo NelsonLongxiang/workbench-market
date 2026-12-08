@@ -1,5 +1,7 @@
 /**
- * MCP 协议入口 /mcp（无状态 StreamableHTTP）：POST 收 JSON-RPC（initialize、ping、tools/list、tools/call），GET、DELETE 回 405。
+ * MCP 协议入口 /mcp（StreamableHTTP）：POST 收 JSON-RPC（initialize、ping、tools/list、tools/call）。
+ * GET 给已登录会话挂一条 SSE（#1452）：宿主在 notifications/initialized 得到 202 后会自己来挂；授予变更时往上写
+ * notifications/tools/list_changed，宿主收到就重新拉 tools/list。网关关、或通知流已满，仍回 405（宿主当没有这条流）。DELETE 回 405。
  * 原样搬自 index.ts，一个字没改，只多了两格缩进。三条在 index.ts 里连在一起，在原来的位置注册。
  * 会话认定、审计、工具聚合与授权、工具执行都留在 index.ts（MCP 内嵌的 REST 也用），经参数传进来。
  *
@@ -8,6 +10,7 @@
 import type express from 'express';
 import type { HttpService } from '../http.ts';
 import { HttpError } from '../errors.ts';
+import { addMcpListStream } from '../mcp-tool-list-bus.ts';
 
 type McpSess = { id: number; name: string; grants: string[] };
 type McpChannel = 'mcp' | 'rest';
@@ -55,7 +58,7 @@ export function registerMcpProtocolRoutes(app: HttpService, deps: McpProtocolDep
           jsonrpc: '2.0', id: msg.id,
           result: {
             protocolVersion: MCP_KNOWN_PROTOCOLS.includes(want) ? want : MCP_PROTOCOL,
-            capabilities: { tools: {} },
+            capabilities: { tools: { listChanged: true } },
             serverInfo: { name: 'workbench-market', version: '0.1.0', title: '工作台市场' },
             instructions: `缺工具先调 access_info。大文件上传下载与资源读取可用同一会话令牌走 REST：${rest.rest_base}（OpenAPI：${rest.openapi_url}）。上传成功的应答自带核对结果（integrity、sha256），不需要下载回读。`,
             ...rest,
@@ -108,6 +111,23 @@ export function registerMcpProtocolRoutes(app: HttpService, deps: McpProtocolDep
       return fail(-32603, `Internal error: ${e?.message || e}`);
     }
   });
-  app.get('/mcp', { action: 'mcp.stream', kind: 'read', statusNotVerdict: '固定应答：无会话流，谁来都是 405' }, (_req, res) => res.status(405).json({ error: 'stateless StreamableHTTP：仅支持 POST（无服务端会话流）' }));
+  app.get('/mcp', { action: 'mcp.stream', kind: 'read', statusNotVerdict: '无令牌 401；网关关或通知流已满 405；有效会话挂 SSE，授予变更时写 notifications/tools/list_changed（#1452）' }, (req, res) => {
+    const sess = mcpGatewaySession(req, res);
+    if (sess === undefined) return; // 401 已经回了
+    if (!sess) return res.status(405).json({ error: 'stateless StreamableHTTP：网关未开，无服务端会话流' });
+    const drop = addMcpListStream(sess.id, (line) => { res.write(line); });
+    if (!drop) return res.status(405).json({ error: '工具表通知流已满，本次不挂（宿主会按没有这条流处理）' });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    res.write(':ok\n\n');
+    // 心跳用链式 setTimeout，不占用「裸 setInterval」的预算；连接一断就不再排下一次
+    let hb: ReturnType<typeof setTimeout> | null = null;
+    const beat = () => {
+      hb = setTimeout(() => { try { res.write(':ka\n\n'); beat(); } catch { /* 连接已断 */ } }, 20_000);
+    };
+    beat();
+    const close = () => { if (hb) clearTimeout(hb); hb = null; drop(); };
+    req.on('close', close);
+    res.on('close', close);
+  });
   app.delete('/mcp', { action: 'mcp.session-end', kind: 'write', statusNotVerdict: '固定应答：无会话可终止，谁来都是 405' }, (_req, res) => res.status(405).json({ error: '无会话可终止（stateless）' }));
 }

@@ -5,6 +5,7 @@ import { root } from '../root-context.ts';
 import { HttpError } from '../errors.ts';
 import type { PrincipalService } from './principal.ts';
 import { seatOfSubject, seatResponsiblePrincipal } from './seat-tokens.ts';
+import { notifyToolsChanged } from '../mcp-tool-list-bus.ts';
 
 type SessionRow = { id: number; name: string; grants: string; revoked_at: string; created_by: string; responsible_principal: string | null; is_system: number };
 function eligiblePerson(id: string): boolean {
@@ -73,10 +74,15 @@ export class McpService extends Service {
     return db.prepare('SELECT id, grants FROM mcp_sessions WHERE id = ?').get(id);  // #379：grants 用于识别会话已持有的旧授权
   }
   sessionRevoke(id: number) {
-    return db.prepare("UPDATE mcp_sessions SET revoked_at = datetime('now') WHERE id = ?").run(id);
+    const out = db.prepare("UPDATE mcp_sessions SET revoked_at = datetime('now') WHERE id = ?").run(id);
+    notifyToolsChanged(id); // 在线连接重新拉目录，下一次就是 401
+    return out;
   }
   sessionGrants(id: number, grants: string) {
-    return db.prepare('UPDATE mcp_sessions SET grants = ? WHERE id = ?').run(grants, id);
+    const out = db.prepare('UPDATE mcp_sessions SET grants = ? WHERE id = ?').run(grants, id);
+    // 常在事务提交前调用。通知是同步写进套接字，宿主的重拉是之后的另一次请求，提交先完成（#1452）
+    notifyToolsChanged(id);
+    return out;
   }
   sessionTouched(id: number) {
     return db.prepare("UPDATE mcp_sessions SET last_used_at = datetime('now') WHERE id = ?").run(id);
