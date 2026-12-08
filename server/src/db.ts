@@ -1605,6 +1605,33 @@ CREATE TABLE IF NOT EXISTS work_item_verify_run_refs (
 );
 CREATE INDEX IF NOT EXISTS idx_wi_verify_runs_item ON work_item_verify_run_refs (item_id, created_at DESC);
 `);
+// #941 分片 3a（docs/task-goal-verify-design.md §7.2/§7.4）：冻结交付清单只增表。
+// 仅保存附件字节摘要与冻结报告元信息摘要（不含报告正文或本机路径），按 item_id + revision 递增不可变留痕。
+db.exec(`
+CREATE TABLE IF NOT EXISTS work_item_verify_delivery_manifests (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL,
+  revision INTEGER NOT NULL CHECK (revision >= 1),
+  digest TEXT NOT NULL CHECK (length(digest) = 64),
+  items_json TEXT NOT NULL,
+  attachment_count INTEGER NOT NULL DEFAULT 0 CHECK (attachment_count >= 0),
+  report_count INTEGER NOT NULL DEFAULT 0 CHECK (report_count >= 0),
+  frozen_by TEXT NOT NULL CHECK (frozen_by GLOB 'user:?*'),
+  idempotency_key TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  UNIQUE (item_id, revision)
+);
+CREATE INDEX IF NOT EXISTS idx_wi_verify_manifests_item ON work_item_verify_delivery_manifests (item_id, revision DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wi_verify_manifests_idem ON work_item_verify_delivery_manifests (item_id, idempotency_key) WHERE idempotency_key <> '';
+CREATE TRIGGER IF NOT EXISTS wi_verify_manifests_no_update BEFORE UPDATE ON work_item_verify_delivery_manifests
+  BEGIN SELECT RAISE(ABORT, 'work_item_verify_delivery_manifests 冻结清单不可修改'); END;
+CREATE TRIGGER IF NOT EXISTS wi_verify_manifests_no_delete BEFORE DELETE ON work_item_verify_delivery_manifests
+  BEGIN SELECT RAISE(ABORT, 'work_item_verify_delivery_manifests 冻结清单不可删除'); END;
+`);
+// #941 分片 3a / #1381：主键是文本 id（非 INTEGER PRIMARY KEY），防覆盖须连隐含行号一起比，并用 ensureTrigger 保证存量库升级
+ensureTrigger('wi_verify_manifests_no_replace', `CREATE TRIGGER wi_verify_manifests_no_replace BEFORE INSERT ON work_item_verify_delivery_manifests
+  WHEN EXISTS (SELECT 1 FROM work_item_verify_delivery_manifests WHERE (id = NEW.id OR (item_id = NEW.item_id AND revision = NEW.revision) OR (NEW.idempotency_key <> '' AND item_id = NEW.item_id AND idempotency_key = NEW.idempotency_key)) OR rowid = NEW.rowid)
+  BEGIN SELECT RAISE(ABORT, 'work_item_verify_delivery_manifests 不能用同一个键覆盖'); END`);
 // #941 分片 2c-1：来源由服务端核。候选行记核对的次数、下次时间和结论原因；check_version 区分本片之后落下的行。
 //   材料队列行记它交进了哪个工作区（workspace = 'verify' 是验收专用工作区）。
 addColumnIfMissing('work_item_verify_spec_bindings', 'check_attempts INTEGER NOT NULL DEFAULT 0');
@@ -3023,6 +3050,7 @@ export const APPEND_ONLY_TRIGGERS: readonly string[] = [
   'report_governance_no_replace',
   'report_governance_audit_no_update',
   'report_governance_audit_no_replace',
+  'wi_verify_manifests_no_update', 'wi_verify_manifests_no_delete', 'wi_verify_manifests_no_replace',
   'report_governance_no_delete', 'report_governance_transition',
   'person_delegations_no_delete', 'person_delegations_no_replace',
   'person_delegation_events_no_update', 'person_delegation_events_no_delete', 'person_delegation_events_no_replace',
@@ -3036,6 +3064,7 @@ const ROWID_GUARDED_TRIGGERS: readonly string[] = [
   'work_items_no_replace', 'work_item_requests_no_replace', 'work_item_closure_batches_no_replace', 'sop_run_closure_batches_no_replace',
   'areas_no_replace', 'area_specs_no_replace',
   'report_dimensions_no_replace', 'report_templates_no_replace', 'report_template_reviews_no_replace', 'report_template_owner_exemptions_no_replace',
+  'wi_verify_manifests_no_replace',
   'person_delegations_no_replace',
 ];
 /**

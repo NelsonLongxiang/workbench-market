@@ -4,22 +4,38 @@
  * 读目标材料、判据候选/确认修订与有界 run 引用；写候选和确认。候选的来源由 work-item-spec-check 在后台核。
  * 不产生事项 verify/return 事实；响应不含任意报告正文、密钥或本机路径。
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { createReadStream, statSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
 import { Service } from '@deepseek-ai/cordis';
-import { db } from '../db.ts';
+import { svc } from '../context.ts';
+import { dataDir, db } from '../db.ts';
 import { defineConfig, str } from '../config.ts';
+import type { JudgedActor } from '../judgment.ts';
+import { canBenchAction } from './bench-access.ts';
+import { getBench } from './bench-registry.ts';
+import { benchStore, benchStoreExists } from './bench-store.ts';
+import type { PrincipalService } from './principal.ts';
+import { attachmentById } from './work-item-attachments.ts';
 import type { WorkItemRow } from './work-item.ts';
 import { type WorkItemVerifyUnjudged,
+  MAX_MANIFEST_ATTACHMENTS,
+  MAX_MANIFEST_REPORTS,
   MAX_VERIFY_RUN_REFS,
+  canonicalManifestDigest,
   deriveGoalStatus,
   deriveVerifyMachineState,
   isConfirmationValidForBinding,
+  normalizeManifestEntries,
   type VerifyAdoptionStatus,
   type VerifyRunOverall,
   type VerifySpecStatus,
   type WorkItemVerifyBindingView,
   type WorkItemVerifyConfirmationView,
   type WorkItemVerifyGoalView,
+  type WorkItemVerifyManifestEntry,
+  type WorkItemVerifyManifestReportSourceSummary,
+  type WorkItemVerifyManifestSummaryView,
   type WorkItemVerifyRunRefView,
   type WorkItemVerifyView,
 } from './work-item-verify-model.ts';
@@ -95,6 +111,83 @@ type RunRefRow = {
   adoption_status: VerifyAdoptionStatus;
   created_at: string;
 };
+
+type DeliveryManifestRow = {
+  id: string;
+  item_id: string;
+  revision: number;
+  digest: string;
+  items_json: string;
+  attachment_count: number;
+  report_count: number;
+  frozen_by: string;
+  idempotency_key: string;
+  created_at: string;
+};
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+function parseManifestItems(json: string): WorkItemVerifyManifestEntry[] {
+  try {
+    const parsed = JSON.parse(json);
+    return Array.isArray(parsed) ? (parsed as WorkItemVerifyManifestEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function toManifestView(row: DeliveryManifestRow): WorkItemVerifyManifestSummaryView {
+  return {
+    id: row.id,
+    revision: row.revision,
+    digest: row.digest,
+    attachment_count: row.attachment_count,
+    report_count: row.report_count,
+    items: parseManifestItems(row.items_json),
+    frozen_by: row.frozen_by,
+    created_at: row.created_at,
+  };
+}
+
+function hashFileSha256(absPath: string): Promise<{ sha256: string; size: number }> {
+  return new Promise((res, rej) => {
+    const hash = createHash('sha256');
+    let size = 0;
+    const stream = createReadStream(absPath);
+    stream.on('data', (chunk: Buffer | string) => {
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+      size += buf.length;
+      hash.update(buf);
+    });
+    stream.on('error', rej);
+    stream.on('end', () => res({ sha256: hash.digest('hex'), size }));
+  });
+}
+
+function parseReportSources(raw: string): WorkItemVerifyManifestReportSourceSummary[] | null {
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { return null; }
+  if (!Array.isArray(parsed)) return null;
+  const out: WorkItemVerifyManifestReportSourceSummary[] = [];
+  for (const s of parsed) {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+    const o = s as Record<string, unknown>;
+    if (typeof o.slot !== 'string' || !o.slot || typeof o.view !== 'string' || !o.view) return null;
+    if (typeof o.block !== 'number' || !Number.isSafeInteger(o.block) || o.block < 0) return null;
+    if (typeof o.view_version !== 'number' || !Number.isSafeInteger(o.view_version) || o.view_version < 1) return null;
+    if (typeof o.view_sha256 !== 'string' || !SHA256_HEX.test(o.view_sha256)) return null;
+    if (typeof o.rows !== 'number' || !Number.isSafeInteger(o.rows) || o.rows < 0) return null;
+    out.push({
+      slot: o.slot,
+      view: o.view,
+      block: o.block,
+      view_version: o.view_version,
+      view_sha256: o.view_sha256,
+      rows: o.rows,
+    });
+  }
+  return out;
+}
 
 function toConfirmationView(row: SpecConfirmationRow | undefined): WorkItemVerifyConfirmationView | null {
   if (!row) return null;
@@ -229,6 +322,37 @@ export type ConfirmSpecResult =
         | 'confirmation_not_current';
     };
 
+/** #941 分片 3a（§7.4）：冻结交付清单入参。只收附件 id 与冻结报告 (bench, reportId) 引用，不收客户端自报摘要或路径。 */
+export interface FreezeManifestReportRef {
+  bench: string;
+  reportId: number;
+}
+
+export interface FreezeManifestInput {
+  attachmentIds: readonly number[];
+  reports: readonly FreezeManifestReportRef[];
+  frozenBy: string;
+  idempotencyKey?: string;
+}
+
+export type FreezeManifestResult =
+  | { ok: true; manifest: WorkItemVerifyManifestSummaryView; reused: boolean }
+  | {
+      ok: false;
+      code:
+        | 'item_not_ready'
+        | 'manifest_empty'
+        | 'manifest_limit_exceeded'
+        | 'duplicate_attachment_ref'
+        | 'duplicate_report_ref'
+        | 'attachment_not_found'
+        | 'attachment_digest_mismatch'
+        | 'report_unavailable'
+        | 'report_integrity_invalid'
+        | 'idempotency_conflict'
+        | 'revision_conflict';
+    };
+
 export class WorkItemVerifyService extends Service {
   static Config = Config;
   private readonly listed: readonly string[];
@@ -259,9 +383,13 @@ export class WorkItemVerifyService extends Service {
   /** 只读查询单件事项的目标验收绑定视图；不触发 CLI，不写任何表。actions 由调用方按看的人给。 */
   read(
     item: Pick<WorkItemRow, 'id' | 'priority'>,
-    can: { submit_spec: boolean; confirm_spec: boolean } = { submit_spec: false, confirm_spec: false },
+    can: { submit_spec: boolean; confirm_spec: boolean; freeze_manifest?: boolean } = { submit_spec: false, confirm_spec: false, freeze_manifest: false },
     // 记下的确认人现在还算确认人吗；缺省不算（认不出就不采用）。名单撤销、人停用后，已有确认保留在库里，但不再被采用
     confirmerCurrent: (principal: string) => boolean = () => false,
+    // #1422 复核必修 1：看的人的主体（user:…）。事项可见 ≠ 报告读权：清单里冻结的报告条目要按看的人
+    // 逐条核 bench-store.report-read，读不了的只留总数（report_count 原值）不回条目。
+    // 读不出主体（管理口令、本机命令行）按既有报告读接口同一判法处理：报告条目同样不给。
+    viewerPrincipal?: string | null,
   ): WorkItemVerifyView {
     const sub = db.prepare(
       'SELECT item_id, payload_sha256, material_id, attempts, next_at FROM work_item_verify_submissions WHERE item_id = ?'
@@ -320,6 +448,18 @@ export class WorkItemVerifyService extends Service {
       ? rawActiveBinding
       : null;
 
+    const manifestCountRow = db.prepare(
+      'SELECT COUNT(*) AS n FROM work_item_verify_delivery_manifests WHERE item_id = ?'
+    ).get(item.id) as { n: number };
+
+    const latestManifestRow = db.prepare(`
+      SELECT id, item_id, revision, digest, items_json, attachment_count, report_count, frozen_by, idempotency_key, created_at
+      FROM work_item_verify_delivery_manifests
+      WHERE item_id = ?
+      ORDER BY revision DESC
+      LIMIT 1
+    `).get(item.id) as DeliveryManifestRow | undefined;
+
     const runRows = db.prepare(`
       SELECT id, binding_id, binding_revision, manifest_revision, manifest_digest, run_id,
              overall, failed_count, archive_sha256, archive_verified, policy_priority, adoption_status, created_at
@@ -336,6 +476,31 @@ export class WorkItemVerifyService extends Service {
       ? 'unverified'
       : deriveVerifyMachineState({ goalStatus, activeBinding: retrying ? null : rawActiveBinding, latestBinding });
 
+    // #1422 复核必修 1：报告条目按看的人的 bench-store.report-read 过滤（items_json 原样返回会带出台标识、
+    // subject、content_sha256、来源视图名和行数——这是报告元信息，事项可见不等于报告读权，设计 §7）。
+    // 读不出主体（管理口令、本机）按既有报告读接口同一判法（bench-views 对 admin-token 是 403）→ 条目不给。
+    let manifestView: WorkItemVerifyManifestSummaryView | null = null;
+    if (latestManifestRow) {
+      manifestView = toManifestView(latestManifestRow);
+      const reports = manifestView.items.filter((e): e is Extract<WorkItemVerifyManifestEntry, { kind: 'report' }> => e.kind === 'report');
+      if (reports.length > 0) {
+        const principalRow = viewerPrincipal
+          ? svc<PrincipalService>('principals').get(viewerPrincipal)
+          : null;
+        const actor: JudgedActor | null = principalRow && principalRow.kind === 'person' && principalRow.status === 'active'
+          ? { type: 'principal', id: principalRow.id, kind: principalRow.kind, status: principalRow.status, owner: principalRow.owner }
+          : null;
+        const readable = new Set<string>();
+        if (actor) {
+          for (const r of reports) {
+            const bench = getBench(r.bench);
+            if (bench && canBenchAction(actor, 'bench-store.report-read', bench)) readable.add(r.bench + ':' + r.report_id);
+          }
+        }
+        manifestView = { ...manifestView, items: manifestView.items.filter((e) => e.kind !== 'report' || readable.has(e.bench + ':' + e.report_id)) };
+      }
+    }
+
     return {
       item_id: item.id,
       execution_enabled: false,
@@ -344,11 +509,14 @@ export class WorkItemVerifyService extends Service {
       active_binding: activeBinding,
       latest_binding: latestBinding,
       binding_count: countRow.n,
+      latest_manifest: manifestView,
+      manifest_count: manifestCountRow.n,
       runs: runRows.map(toRunRefView),
       actions: {
-        // 和写入口同一个判法（work-item-access 的 verifySpecSubmitter / verifySpecConfirmer）。run 仍不开放（分片 3）
+        // 和写入口同一个判法（work-item-access 的 verifySpecSubmitter / verifySpecConfirmer / verifyManifestFreezer）。run 仍不开放（分片 3b）
         submit_spec: can.submit_spec,
         confirm_spec: can.confirm_spec,
+        freeze_manifest: can.freeze_manifest ?? false,
         run_verify: false,
       },
     };
@@ -480,5 +648,148 @@ export class WorkItemVerifyService extends Service {
 
     const now = db.prepare('SELECT * FROM work_item_verify_spec_bindings WHERE id = ?').get(row.id) as SpecBindingRow;
     return done(now, readConfirmation(row.id, row.revision));
+  }
+
+  /**
+   * #941 分片 3a（docs/task-goal-verify-design.md §7.2/§7.4）：
+   * 在事项处于 ready 状态时，按原读权把事项附件（sha256）与冻结报告（模板/来源视图版本、sha、行数）冻结成带修订的不可变清单。
+   * 越权或不存在的材料一律拒收且不落半条、不泄露对象存在性；同键同摘要幂等返回原修订；同键异内容冲突；显式重冻另存新修订。
+   * 不调 ygl，不写事项 verify/return 事实，不改事项状态。
+   */
+  async freezeManifest(item: Pick<WorkItemRow, 'id' | 'state' | 'source_ref'>, input: FreezeManifestInput): Promise<FreezeManifestResult> {
+    if (item.state !== 'ready') return { ok: false, code: 'item_not_ready' };
+    if (input.attachmentIds.length === 0 && input.reports.length === 0) return { ok: false, code: 'manifest_empty' };
+    if (input.attachmentIds.length > MAX_MANIFEST_ATTACHMENTS || input.reports.length > MAX_MANIFEST_REPORTS) {
+      return { ok: false, code: 'manifest_limit_exceeded' };
+    }
+
+    const seenAttachments = new Set<number>();
+    for (const aid of input.attachmentIds) {
+      if (seenAttachments.has(aid)) return { ok: false, code: 'duplicate_attachment_ref' };
+      seenAttachments.add(aid);
+    }
+
+    const principal = svc<PrincipalService>('principals').get(input.frozenBy);
+    if (!principal || principal.kind !== 'person' || principal.status !== 'active') {
+      return { ok: false, code: 'report_unavailable' };
+    }
+    const actor: JudgedActor = {
+      type: 'principal',
+      id: principal.id,
+      kind: principal.kind,
+      status: principal.status,
+      owner: principal.owner,
+    };
+
+    const entries: WorkItemVerifyManifestEntry[] = [];
+
+    // 1. 事项附件：仅接受已绑定到当前事项（event_id === item.source_ref）的附件，复算落盘文件字节 sha256 与大小
+    const uploadBase = resolve(join(dataDir, 'uploads')) + sep;
+    for (const aid of input.attachmentIds) {
+      const a = attachmentById(aid);
+      if (!a || !item.source_ref || a.event_id !== item.source_ref || !SHA256_HEX.test(a.sha256)) {
+        return { ok: false, code: 'attachment_not_found' };
+      }
+      const abs = resolve(dataDir, a.path);
+      if (!abs.startsWith(uploadBase)) return { ok: false, code: 'attachment_not_found' };
+      let st: ReturnType<typeof statSync>;
+      try { st = statSync(abs); } catch { return { ok: false, code: 'attachment_not_found' }; }
+      if (!st.isFile()) return { ok: false, code: 'attachment_not_found' };
+      let actual: { sha256: string; size: number };
+      try { actual = await hashFileSha256(abs); } catch { return { ok: false, code: 'attachment_not_found' }; }
+      if (actual.size !== a.size || actual.sha256 !== a.sha256) {
+        return { ok: false, code: 'attachment_digest_mismatch' };
+      }
+      entries.push({
+        kind: 'attachment',
+        attachment_id: a.id,
+        event_id: a.event_id,
+        name: a.name,
+        mime: a.mime,
+        size: a.size,
+        sha256: a.sha256,
+      });
+    }
+
+    // 2. 冻结报告：先按调用方自己的 bench-store.report-read 原读权判定（无权或台未登记时不打开台库，统一返回 report_unavailable 避免存在性泄露）
+    const seenReports = new Set<string>();
+    for (const ref of input.reports) {
+      const bench = getBench(ref.bench);
+      if (!bench || !canBenchAction(actor, 'bench-store.report-read', bench)) {
+        return { ok: false, code: 'report_unavailable' };
+      }
+      const rkey = `${bench.slug}:${ref.reportId}`;
+      if (seenReports.has(rkey)) return { ok: false, code: 'duplicate_report_ref' };
+      seenReports.add(rkey);
+      if (!benchStoreExists(bench.slug)) return { ok: false, code: 'report_unavailable' };
+      const got = await (await benchStore(bench.slug)).reportGet(ref.reportId);
+      if (!got) return { ok: false, code: 'report_unavailable' };
+      const r = got.report;
+      if (!SHA256_HEX.test(r.content_sha256) || !SHA256_HEX.test(r.template_sha256)) {
+        return { ok: false, code: 'report_integrity_invalid' };
+      }
+      const bodySha = createHash('sha256').update(r.body, 'utf8').digest('hex');
+      if (bodySha !== r.content_sha256) return { ok: false, code: 'report_integrity_invalid' };
+      const sources = parseReportSources(r.sources);
+      if (!sources) return { ok: false, code: 'report_integrity_invalid' };
+      entries.push({
+        kind: 'report',
+        bench: bench.slug,
+        report_id: r.id,
+        dimension_id: r.dimension_id,
+        template_version: r.template_version,
+        template_sha256: r.template_sha256,
+        binding_version: r.binding_version,
+        subject: r.subject,
+        content_sha256: r.content_sha256,
+        sources,
+        created_at: r.created_at,
+      });
+    }
+
+    const normalized = normalizeManifestEntries(entries);
+    const digest = canonicalManifestDigest(normalized);
+    const itemsJson = JSON.stringify(normalized);
+    const key = input.idempotencyKey ?? '';
+    const at = nowIso();
+    const id = 'wivm_' + randomBytes(9).toString('hex');
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      // 事务内再核事项仍在 ready（防异步读附件/报告期间事项状态迁移的 TOCTOU）
+      const liveItem = db.prepare('SELECT state FROM work_items WHERE id = ?').get(item.id) as { state: string } | undefined;
+      if (!liveItem || liveItem.state !== 'ready') {
+        db.exec('ROLLBACK');
+        return { ok: false, code: 'item_not_ready' };
+      }
+      if (key !== '') {
+        const dup = db.prepare(
+          'SELECT id, item_id, revision, digest, items_json, attachment_count, report_count, frozen_by, idempotency_key, created_at FROM work_item_verify_delivery_manifests WHERE item_id = ? AND idempotency_key = ? LIMIT 1'
+        ).get(item.id, key) as DeliveryManifestRow | undefined;
+        if (dup) {
+          db.exec('COMMIT');
+          if (dup.digest === digest) return { ok: true, manifest: toManifestView(dup), reused: true };
+          return { ok: false, code: 'idempotency_conflict' };
+        }
+      }
+      const nextRev = ((db.prepare('SELECT MAX(revision) AS n FROM work_item_verify_delivery_manifests WHERE item_id = ?').get(item.id) as { n: number | null }).n ?? 0) + 1;
+      db.prepare(`
+        INSERT INTO work_item_verify_delivery_manifests (
+          id, item_id, revision, digest, items_json, attachment_count, report_count, frozen_by, idempotency_key, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(id, item.id, nextRev, digest, itemsJson, input.attachmentIds.length, input.reports.length, input.frozenBy, key, at);
+      db.exec('COMMIT');
+    } catch (error) {
+      try { db.exec('ROLLBACK'); } catch { /* 事务已经不在了 */ }
+      if (String(error).includes('UNIQUE') || String(error).includes('不能用同一个键覆盖')) {
+        return { ok: false, code: 'revision_conflict' };
+      }
+      throw error;
+    }
+
+    const saved = db.prepare(
+      'SELECT id, item_id, revision, digest, items_json, attachment_count, report_count, frozen_by, idempotency_key, created_at FROM work_item_verify_delivery_manifests WHERE id = ?'
+    ).get(id) as DeliveryManifestRow;
+    return { ok: true, manifest: toManifestView(saved), reused: false };
   }
 }

@@ -3,6 +3,8 @@
  * 目标验收绑定的纯类型定义与只读状态归约（无数据库/Cordis 副作用，可直接单测）。
  */
 
+import { createHash } from 'node:crypto';
+
 export const VERIFY_SPEC_STATUSES = ['checking', 'unverified', 'pending_confirm', 'active', 'superseded', 'rejected'] as const;
 export type VerifySpecStatus = (typeof VERIFY_SPEC_STATUSES)[number];
 
@@ -19,6 +21,57 @@ export const VERIFY_MACHINE_STATES = ['not_configured', 'goal_pending', 'goal_fa
 export type VerifyMachineState = (typeof VERIFY_MACHINE_STATES)[number];
 
 export const MAX_VERIFY_RUN_REFS = 10;
+export const MAX_MANIFEST_ATTACHMENTS = 20;
+export const MAX_MANIFEST_REPORTS = 20;
+
+/** #941 分片 3a（§7.2/§7.4）：冻结交付清单中的事项附件摘要（以现有 sha256 作版本身份，不含本机路径）。 */
+export interface WorkItemVerifyManifestAttachmentEntry {
+  kind: 'attachment';
+  attachment_id: number;
+  event_id: string;
+  name: string;
+  mime: string;
+  size: number;
+  sha256: string;
+}
+
+/** #941 分片 3a（§7.4）：冻结报告来源视图摘要（版本、视图描述 sha256 与行数，不含行内容）。 */
+export interface WorkItemVerifyManifestReportSourceSummary {
+  slot: string;
+  view: string;
+  block: number;
+  view_version: number;
+  view_sha256: string;
+  rows: number;
+}
+
+/** #941 分片 3a（§7.4）：冻结交付清单中的冻结报告元信息摘要（不含报告正文与本机路径）。 */
+export interface WorkItemVerifyManifestReportEntry {
+  kind: 'report';
+  bench: string;
+  report_id: number;
+  dimension_id: string;
+  template_version: number;
+  template_sha256: string;
+  binding_version: number;
+  subject: string;
+  content_sha256: string;
+  sources: WorkItemVerifyManifestReportSourceSummary[];
+  created_at: number;
+}
+
+export type WorkItemVerifyManifestEntry = WorkItemVerifyManifestAttachmentEntry | WorkItemVerifyManifestReportEntry;
+
+export interface WorkItemVerifyManifestSummaryView {
+  id: string;
+  revision: number;
+  digest: string;
+  attachment_count: number;
+  report_count: number;
+  items: WorkItemVerifyManifestEntry[];
+  frozen_by: string;
+  created_at: string;
+}
 
 export interface WorkItemVerifyGoalView {
   status: VerifyGoalStatus;
@@ -104,6 +157,7 @@ export interface WorkItemVerifyRunRefView {
 export interface WorkItemVerifyActionsView {
   submit_spec: boolean;
   confirm_spec: boolean;
+  freeze_manifest: boolean;
   run_verify: boolean;
 }
 
@@ -115,8 +169,67 @@ export interface WorkItemVerifyView {
   active_binding: WorkItemVerifyBindingView | null;
   latest_binding: WorkItemVerifyBindingView | null;
   binding_count: number;
+  latest_manifest: WorkItemVerifyManifestSummaryView | null;
+  manifest_count: number;
   runs: WorkItemVerifyRunRefView[];
   actions: WorkItemVerifyActionsView;
+}
+
+/**
+ * 规范化冻结交付清单条目顺序（附件按 attachment_id 升序在前，报告按 bench + report_id 升序在后，
+ * 报告来源视图按 slot + view + block 升序），保证同集合不同入参顺序产生同一确定性摘要。
+ */
+export function normalizeManifestEntries(entries: readonly WorkItemVerifyManifestEntry[]): WorkItemVerifyManifestEntry[] {
+  const attachments: WorkItemVerifyManifestAttachmentEntry[] = [];
+  const reports: WorkItemVerifyManifestReportEntry[] = [];
+  for (const e of entries) {
+    if (e.kind === 'attachment') {
+      attachments.push({
+        kind: 'attachment',
+        attachment_id: e.attachment_id,
+        event_id: e.event_id,
+        name: e.name,
+        mime: e.mime,
+        size: e.size,
+        sha256: e.sha256,
+      });
+    } else {
+      const sources = [...e.sources]
+        .map((s) => ({
+          slot: s.slot,
+          view: s.view,
+          block: s.block,
+          view_version: s.view_version,
+          view_sha256: s.view_sha256,
+          rows: s.rows,
+        }))
+        .sort((a, b) => a.slot.localeCompare(b.slot) || a.view.localeCompare(b.view) || a.block - b.block);
+      reports.push({
+        kind: 'report',
+        bench: e.bench,
+        report_id: e.report_id,
+        dimension_id: e.dimension_id,
+        template_version: e.template_version,
+        template_sha256: e.template_sha256,
+        binding_version: e.binding_version,
+        subject: e.subject,
+        content_sha256: e.content_sha256,
+        sources,
+        created_at: e.created_at,
+      });
+    }
+  }
+  attachments.sort((a, b) => a.attachment_id - b.attachment_id);
+  reports.sort((a, b) => a.bench.localeCompare(b.bench) || a.report_id - b.report_id);
+  return [...attachments, ...reports];
+}
+
+/** 计算冻结交付清单的规范化 SHA-256 摘要（与调用入参顺序无关）。 */
+export function canonicalManifestDigest(entries: readonly WorkItemVerifyManifestEntry[]): string {
+  const normalized = normalizeManifestEntries(entries);
+  return createHash('sha256')
+    .update(JSON.stringify({ schema_version: 1, items: normalized }), 'utf8')
+    .digest('hex');
 }
 
 /** 目标材料队列行状态归约：只读，不虚构 material_id。 */

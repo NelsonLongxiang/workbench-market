@@ -137,9 +137,11 @@ try {
   assert.equal(empty.body.goal.status, 'not_submitted');
   assert.equal(empty.body.active_binding, null);
   assert.equal(empty.body.latest_binding, null);
+  assert.equal(empty.body.latest_manifest, null);
+  assert.equal(empty.body.manifest_count, 0);
   assert.deepEqual(empty.body.runs, []);
-  // 分片 2c-1：actions 按看的人判，和写入口同一个判法。建立人既不是承接团队的负责人，也不是确认人；run 仍属分片 3。
-  assert.deepEqual(empty.body.actions, { submit_spec: false, confirm_spec: false, run_verify: false });
+  // 分片 2c-1/3a：actions 按看的人判，和写入口同一个判法。建立人事项尚非 ready（freeze_manifest=false）、既不是承接团队负责人也不是确认人；run 仍属分片 3b。
+  assert.deepEqual(empty.body.actions, { submit_spec: false, confirm_spec: false, freeze_manifest: false, run_verify: false });
 
   // 管理层可读同一事项
   const adminRead = await call(`/api/work-items/${id}/verify`, null, null, { 'x-admin-token': env.ADMIN_TOKEN });

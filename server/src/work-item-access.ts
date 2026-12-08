@@ -268,6 +268,15 @@ export function verifySpecConfirmer(item: WorkItemRow, viewer: WorkItemViewer, l
   if (!p || !viewer.person || !canSee(item, asPerson(viewer))) return null;
   return verifyConfirmerCurrent(p, listed);
 }
+/**
+ * #941 分片 3a（设计 §七.3–§七.4）：冻结交付清单只认按会话认出来的启用的人（与判据绑定同口径，摘掉管理门）；
+ * 允许承接团队负责人（交付方）或具事项 verify 业务验收权的人（建立人本人 / 持管理层授予的代办人）触发。
+ * 不看事项是否在 ready（由服务/读面另判）；冻结报告时另按调用方自己的 bench-store.report-read 读权逐份核对。
+ */
+export function verifyManifestFreezer(item: WorkItemRow, viewer: WorkItemViewer): boolean {
+  if (!viewer.person) return false;
+  return verifySpecSubmitter(item, viewer) || itemDecisionVerdict(item, asPerson(viewer), 'verify').ok;
+}
 
 export type Turn = { release: boolean; answer: boolean; verify: boolean };
 
