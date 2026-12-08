@@ -101,9 +101,16 @@ const UPGRADE_REDEFINED = {
   report_template_reviews_no_replace: ownKeyNoReplace('report_template_reviews', 'dimension_id = NEW.dimension_id AND version = NEW.version', '一版只复核一次'),
   report_template_owner_exemptions_no_replace: ownKeyNoReplace('report_template_owner_exemptions', 'dimension_id = NEW.dimension_id AND version = NEW.version', '属主豁免记录不能覆盖'),
 };
-/** 基线里的索引、触发器、视图哪些变了（没了，或者定义变了且不是上面写死的那一版） */
+/**
+ * 整表重建后只换了缩进的触发器：team_events 放宽事件种类时整表迁移（#1249、#1269），同样的触发器按另一种缩进重建。
+ * 只认这三条、只忽略每行开头的缩进；别的字符变了、换行没了、触发器没了，照样算改了。
+ */
+const REINDENTED_BY_REBUILD = new Set(['team_events_no_update', 'team_events_no_delete', 'team_events_no_replace']);
+const unindent = (sql) => String(sql).replace(/\r?\n[ \t]*/g, '\n');
+const onlyReindented = (n, a, b) => REINDENTED_BY_REBUILD.has(n) && unindent(a) === unindent(b);
+/** 基线里的索引、触发器、视图哪些变了（没了，或者定义变了且不是上面写死的那一版、也不只是重建时换了缩进） */
 function objectsChanged(beforeNamed, afterNamed) {
-  return Object.keys(beforeNamed).filter((n) => afterNamed[n] !== beforeNamed[n] && !(Object.hasOwn(UPGRADE_REDEFINED, n) && afterNamed[n] === UPGRADE_REDEFINED[n]));
+  return Object.keys(beforeNamed).filter((n) => afterNamed[n] !== beforeNamed[n] && !(Object.hasOwn(UPGRADE_REDEFINED, n) && afterNamed[n] === UPGRADE_REDEFINED[n]) && !onlyReindented(n, beforeNamed[n], afterNamed[n]));
 }
 
 // 台库匿名守卫按具名契约核对；与实现独立列出，不能用实现自己的清单证明自己没有漏项。
@@ -166,6 +173,16 @@ if (argv.includes('--selftest')) {
     t('写死的那条没了：算改了', objectsChanged({ [name]: old }, {}), true);
     t('别的触发器换成同一段文字：算改了', objectsChanged({ other: old }, { other: next }), true);
     t('没写死的对象定义变了：算改了', objectsChanged({ idx: 'index|t|a' }, { idx: 'index|t|b' }), true);
+  }
+  for (const name of ['team_events_no_update', 'team_events_no_delete', 'team_events_no_replace']) {
+    const a = `trigger|team_events|CREATE TRIGGER ${name} X ON team_events\n  BEGIN SELECT RAISE(ABORT, 'team_events 只增不改'); END`;
+    const b = a.replace('\n  ', '\n        ');
+    t(`${name} 重建后只换了缩进：放行`, objectsChanged({ [name]: a }, { [name]: b }), false);
+    t(`${name} 报错文字里多一个空格：算改了`, objectsChanged({ [name]: a }, { [name]: b.replace('team_events 只增', 'team_events  只增') }), true);
+    t(`${name} 动作换掉：算改了`, objectsChanged({ [name]: a }, { [name]: b.replace('RAISE(ABORT', 'RAISE(IGNORE') }), true);
+    t(`${name} 换行没了：算改了`, objectsChanged({ [name]: a }, { [name]: a.replace('\n  ', ' ') }), true);
+    t(`${name} 没了：算改了`, objectsChanged({ [name]: a }, {}), true);
+    t(`别的触发器同样只换缩进（对照 ${name}）：算改了`, objectsChanged({ other: a }, { other: b }), true);
   }
   for (const { label, passed } of baseResolutionChecks()) t(label, passed ? [] : ['baseline lookup mismatch'], false);
   console.log(`\nupgrade-smoke 自检：${ok} 过，${bad} 没过`);
