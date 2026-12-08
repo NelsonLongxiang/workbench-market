@@ -13,7 +13,7 @@
  *   3. 回滚：再用基线的代码指向升级后的数据目录启动——自检全过，读、写（新建工作台、台数据提交、开录入）、凭据库都正常。
  *   4. 再上线：本检出的代码再启动一次，自检全过；只通知事件不新建事项，回滚期间旧代码已建的事项保留。
  *   0. 旧库升级（不需要基线）：决策卡表缺 assignee_principal 列的旧库要能打开（先建索引后补列会抛 no such column）；
- *      `--case old-cards` 只跑这一条。
+ *      同一类还有任务表缺 agent_dispatch_enabled 列（只写进建表语句、没写补列）；`--case old-cards` / `--case old-tasks` 各只跑一条。
  *   台库（数据视图）穿插在里面：入口缺省开着，升级本身不建台库、不登记台；开着入口建一个合成台、写数据之后，
  *   回滚到基线（它不认识台库）不动库文件，再上线后台库原样读得出来、再打开一次表结构不变。
  *
@@ -462,37 +462,56 @@ function benchSchema() {
 
 function cleanup() { if (!KEEP) rmSync(OUT, { recursive: true, force: true }); }
 
-// ---------- 旧库升级：表早于某列（#1107 B-2 的 a2a_decision_cards.assignee_principal），库模块要能打开 ----------
-// 不需要基线代码：先让本检出的库模块建一份完整的库，再把这一列和它的索引拆掉，还原成「列加进来之前」的旧表，然后再打开一次。
-// 先建索引后补列的写法在干净库上看不出来（建表自带列），只有旧表没有这一列时才会抛 no such column。
-function oldDecisionCardsCase() {
-  const dir = join(OUT, 'old-cards');
+// ---------- 旧库升级：表早于某列，库模块要能打开并补上 ----------
+// 不需要基线代码：先让本检出的库模块建一份完整的库，按需写一行种子数据，再把某一列（和它的索引）拆掉，还原成「列加进来之前」的旧表，然后再打开一次。
+// 先建索引后补列、或者列只写进建表语句没写补列，在干净库上都看不出（建表自带列），只有旧表缺这一列时才露出来：前者抛 no such column，后者悄悄缺列。
+function oldShapeCase({ dir: sub, setup = '', drop, absentSql, probe, expect }) {
+  const dir = join(OUT, sub);
   rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
   const file = join(dir, 'workbench-market.db');
   const open = () => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e',
-    "const { db } = await import(" + JSON.stringify(pathToFileURL(join(HEAD, 'server', 'src', 'db.ts')).href) + ");" +
-    "const col = db.prepare(\"SELECT 1 FROM pragma_table_info('a2a_decision_cards') WHERE name = 'assignee_principal'\").get() ? 1 : 0;" +
-    "const idx = db.prepare(\"SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_a2a_decision_cards_assignee'\").get() ? 1 : 0;" +
-    "console.log('OPEN_OK col=' + col + ' idx=' + idx);"],
+    'const { db } = await import(' + JSON.stringify(pathToFileURL(join(HEAD, 'server', 'src', 'db.ts')).href) + ');' + probe],
     { cwd: join(HEAD, 'server'), env: sandboxEnv({ DATA_DIR: dir }), encoding: 'utf8', timeout: 120_000 });
   const first = open();
   if (first.status !== 0) return { ok: false, detail: '干净库都打不开：' + String(first.stderr).slice(-300) };
   const d = new DatabaseSync(file);
-  try { d.exec('DROP INDEX IF EXISTS idx_a2a_decision_cards_assignee; ALTER TABLE a2a_decision_cards DROP COLUMN assignee_principal;'); }
-  catch (e) { return { ok: false, detail: '拆列失败（夹具没立起来）：' + String(e?.message ?? e).slice(0, 200) }; }
-  const stillThere = d.prepare("SELECT 1 FROM pragma_table_info('a2a_decision_cards') WHERE name = 'assignee_principal'").get();
+  try { if (setup) d.exec(setup); d.exec(drop); }
+  catch (e) { d.close(); return { ok: false, detail: '拆列失败（夹具没立起来）：' + String(e?.message ?? e).slice(0, 200) }; }
+  const stillThere = d.prepare(absentSql).get();
   d.close();
   if (stillThere) return { ok: false, detail: '夹具没立起来：列还在' };
   const second = open();
   const out = String(second.stdout).trim();
-  return { ok: second.status === 0 && out === 'OPEN_OK col=1 idx=1', detail: second.status === 0 ? out : String(second.stderr).split('\n').find((l) => /no such column|Error/.test(l))?.slice(0, 200) ?? String(second.stderr).slice(-300) };
+  return { ok: second.status === 0 && out === expect, detail: second.status === 0 ? out : String(second.stderr).split('\n').find((l) => /no such column|Error/.test(l))?.slice(0, 200) ?? String(second.stderr).slice(-300) };
 }
+// 决策卡表（#1107 B-2 加 assignee_principal）：列补上，索引在，而且索引列顺序是（assignee_principal, state）
+const oldDecisionCardsCase = () => oldShapeCase({
+  dir: 'old-cards',
+  drop: 'DROP INDEX IF EXISTS idx_a2a_decision_cards_assignee; ALTER TABLE a2a_decision_cards DROP COLUMN assignee_principal;',
+  absentSql: "SELECT 1 FROM pragma_table_info('a2a_decision_cards') WHERE name = 'assignee_principal'",
+  probe: "const col = db.prepare(\"SELECT 1 FROM pragma_table_info('a2a_decision_cards') WHERE name = 'assignee_principal'\").get() ? 1 : 0;" +
+    "const idx = db.prepare(\"SELECT group_concat(name) AS c FROM (SELECT name FROM pragma_index_info('idx_a2a_decision_cards_assignee') ORDER BY seqno)\").get().c;" +
+    "console.log('OPEN_OK col=' + col + ' idx=' + idx);",
+  expect: 'OPEN_OK col=1 idx=assignee_principal,state',
+});
+// 任务表（B1 17f5ddf3d 建表时没有 agent_dispatch_enabled，B3 6edc2ff69 只写进建表语句）：列补上，旧行取默认 0
+const oldTasksCase = () => oldShapeCase({
+  dir: 'old-tasks',
+  setup: "INSERT INTO tasks (title) VALUES ('syn-old-task');",
+  drop: 'ALTER TABLE tasks DROP COLUMN agent_dispatch_enabled;',
+  absentSql: "SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'agent_dispatch_enabled'",
+  probe: "const col = db.prepare(\"SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'agent_dispatch_enabled'\").get() ? 1 : 0;" +
+    "const row = col ? db.prepare(\"SELECT agent_dispatch_enabled AS v FROM tasks WHERE title = 'syn-old-task'\").get() : null;" +
+    "console.log('OPEN_OK col=' + col + ' value=' + (row ? row.v : 'none'));",
+  expect: 'OPEN_OK col=1 value=0',
+});
 
 // ---------- 主流程 ----------
 rmSync(OUT, { recursive: true, force: true });
-if (opt('--case') === 'old-cards') { // 只跑旧库升级这一条（排查、变异用）
+const ONLY = { 'old-cards': oldDecisionCardsCase, 'old-tasks': oldTasksCase }[opt('--case') ?? ''];
+if (ONLY) { // 只跑一条旧库升级（排查、变异用）：--case old-cards | old-tasks
   mkdirSync(OUT, { recursive: true });
-  const r = oldDecisionCardsCase(); console.log(`  ${r.ok ? '✓' : '✗'} 旧库升级：${r.detail}`); cleanup(); process.exit(r.ok ? 0 : 1);
+  const r = ONLY(); console.log(`  ${r.ok ? '✓' : '✗'} 旧库升级：${r.detail}`); cleanup(); process.exit(r.ok ? 0 : 1);
 }
 for (const d of ['home', 'tmp', 'data']) mkdirSync(join(OUT, d), { recursive: true });
 const baseSha = resolveBase(BASE_REF, git);
@@ -505,7 +524,8 @@ const DB = join(DATA, 'workbench-market.db');
 const report = {};
 try {
   // 0. 旧库升级：a2a_decision_cards 缺 assignee_principal 列的旧表，库模块要能打开、补上列、建好索引
-  { const r = oldDecisionCardsCase(); check(r.ok, '旧库升级：决策卡表缺 assignee_principal 列的旧库能打开，补列后索引在（先建索引后补列会抛 no such column）', r.detail); }
+  { const r = oldDecisionCardsCase(); check(r.ok, '旧库升级：决策卡表缺 assignee_principal 列的旧库能打开，补列后索引在、列顺序是（assignee_principal, state）（先建索引后补列会抛 no such column）', r.detail); }
+  { const r = oldTasksCase(); check(r.ok, '旧库升级：任务表缺 agent_dispatch_enabled 列的旧库能打开，补列后旧行取默认 0（只写进建表语句、不补列会悄悄缺列）', r.detail); }
   // 1. 基线：建库、建凭据库、灌数据、再起一次确认
   let s = await startServer(baseTree, DATA, 'base-1'); servers.push(s);
   if (!s.ok) die(`基线在空目录上起不来：${String(typeof s.log === 'function' ? s.log() : s.log).slice(-600)}`);
@@ -634,7 +654,7 @@ try {
   for (const s of servers) await stopServer(s);
 }
 // 每条检查都无条件执行；条数对不上，说明有一段没跑到（上面已经记过 ✗ 的「跑不下去」除外）
-const EXPECTED = 30;
+const EXPECTED = 31;
 const ran = pass + fail;
 if (ran !== EXPECTED) { fail++; console.log(`  ✗ 检查条数对不上：记了 ${ran} 条，应为 ${EXPECTED} 条`); }
 const line = `${pass} 通过 / ${fail} 失败`;
