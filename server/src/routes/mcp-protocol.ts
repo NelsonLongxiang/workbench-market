@@ -95,7 +95,10 @@ export function registerMcpProtocolRoutes(app: HttpService, deps: McpProtocolDep
         // 工具执行失败按 MCP 规范走 isError（协议层错误才用 JSON-RPC error）
         // 带具名字段的错误（如数据契约 violations）把状态码与字段原样附在后面，agent 能逐条改
         const e = r.error;
-        const detail = e instanceof HttpError && e.extra ? `\n${JSON.stringify({ status: e.status, ...e.extra })}` : '';
+        // #1444：正文已经是 e.message。extra.message 若与正文相同，附加段不再重复带一遍。
+        const extra = e instanceof HttpError && e.extra ? { ...e.extra } : null;
+        if (extra && extra.message === (e.message ?? '')) delete extra.message;
+        const detail = extra && Object.keys(extra).length ? `\n${JSON.stringify({ status: e.status, ...extra })}` : '';
         return res.json({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: `执行失败：${e?.message || e}${detail}` }], isError: true } });
       }
       audit(msg.method, '', false, 'Method not found', Date.now() - t0, msg.params);

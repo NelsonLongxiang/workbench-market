@@ -1601,10 +1601,18 @@ CREATE TABLE IF NOT EXISTS work_item_verify_run_refs (
   archive_verified INTEGER NOT NULL DEFAULT 0 CHECK (archive_verified IN (0, 1)),
   policy_priority TEXT NOT NULL DEFAULT '',
   adoption_status TEXT NOT NULL DEFAULT 'evidence_only' CHECK (adoption_status IN ('evidence_only', 'adopted_verify', 'adopted_return', 'ignored_stale', 'ignored_unverified')),
+  run_by TEXT NOT NULL DEFAULT '',
+  idempotency_key TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_wi_verify_runs_item ON work_item_verify_run_refs (item_id, created_at DESC);
 `);
+// #941 分片 3b（§7.5）：run 引用补触发人与幂等键。旧库补列只补一次（addColumnIfMissing，两进程同时升级也不会撞 duplicate column）；
+// 幂等键的部分唯一索引用 IF NOT EXISTS 兜底，新库与升级库同一形状。
+addColumnIfMissing('work_item_verify_run_refs', "run_by TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('work_item_verify_run_refs', "idempotency_key TEXT NOT NULL DEFAULT ''");
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_wi_verify_runs_idem ON work_item_verify_run_refs (item_id, idempotency_key) WHERE idempotency_key <> ''");
+
 // #941 分片 3a（docs/task-goal-verify-design.md §7.2/§7.4）：冻结交付清单只增表。
 // 仅保存附件字节摘要与冻结报告元信息摘要（不含报告正文或本机路径），按 item_id + revision 递增不可变留痕。
 db.exec(`
@@ -3657,3 +3665,34 @@ CREATE TABLE IF NOT EXISTS workbench_event_deliveries (
 );
 CREATE INDEX IF NOT EXISTS idx_wbe_deliveries_due ON workbench_event_deliveries(status, next_at);
 `);
+
+/**
+ * #941 分片 3b（12-08 复核后口径）：最小快照——只把指定的表（连同表结构）导出成一个新库。
+ * `tables` 为空就建一个空的、结构合法的 SQLite 文件（判据不需要库的情形）。
+ * 建表语句只出现在这里（路线体检的 schema-only-in-db 要求）：调用方只说「要哪些表」，不说怎么建。
+ */
+export function exportTablesToSnapshot(snapshotPath: string, tables: readonly string[]): void {
+  const target = snapshotPath.replace(/'/g, "''");
+  if (tables.length === 0) {
+    const empty = new DatabaseSync(snapshotPath);
+    empty.exec('PRAGMA user_version = 0');
+    empty.close();
+    return;
+  }
+  const inList = tables.map((t) => "'" + t.replace(/'/g, "''") + "'").join(', ');
+  db.exec(`ATTACH DATABASE '${target}' AS snap`);
+  try {
+    const rows = db.prepare(
+      `SELECT name, sql FROM main.sqlite_master WHERE type = 'table' AND name IN (${inList})`
+    ).all() as { name: string; sql: string }[];
+    for (const row of rows) {
+      if (!row?.sql || row.name.startsWith('sqlite_')) continue;
+      const quoted = '"' + row.name.replace(/"/g, '""') + '"';
+      const ddl = row.sql.replace(/^CREATE TABLE\s+(IF NOT EXISTS\s+)?/i, 'CREATE TABLE snap.');
+      db.exec(ddl);
+      db.exec(`INSERT INTO snap.${quoted} SELECT * FROM main.${quoted}`);
+    }
+  } finally {
+    db.exec('DETACH DATABASE snap');
+  }
+}
