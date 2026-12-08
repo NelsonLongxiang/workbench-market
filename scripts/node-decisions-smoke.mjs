@@ -162,12 +162,12 @@ try {
   db.prepare("UPDATE grants SET status = 'active', approved_by = 'cli' WHERE id = ?").run(grant);
 
   /** 市场里放一张在等的卡，节点上放同一张 */
-  function put(id, extra = {}) {
+  function put(id, extra = {}, proposerKind = 'router') {
     const c = card(id, extra);
     nodeCards.set(id, [c]);
     db.prepare(`INSERT INTO a2a_decision_cards (peer_root, key_fingerprint, team, card_id, rev, state, doc_sha256, proposer_kind, level, question, options, recommended, reason, files, decide_at, created_at, decided_at, decided_option, received_at)
-      VALUES (?, ?, ?, ?, 1, 'waiting', 'x', 'router', 'P1', ?, ?, '继续', '合成理由', '[]', '/__dsh_a2a_nexus/?tab=team', ?, '', NULL, ?)`)
-      .run(peerRoot, fp, team, id, '合成问题 ' + id, JSON.stringify(['继续', '暂停']), now, Date.now());
+      VALUES (?, ?, ?, ?, 1, 'waiting', 'x', ?, 'P1', ?, ?, '继续', '合成理由', '[]', '/__dsh_a2a_nexus/?tab=team', ?, '', NULL, ?)`)
+      .run(peerRoot, fp, team, id, proposerKind, '合成问题 ' + id, JSON.stringify(['继续', '暂停']), now, Date.now());
     return { key_fingerprint: fp, team, card_id: id, rev: 1, option: '暂停' };
   }
   const decide = (body, viewer = OWNER, headers) => call('POST', decideRoute, body, viewer, headers);
@@ -359,6 +359,21 @@ try {
     } finally {
       await vault.update(hit.id, { fields: original });
     }
+    assert.equal((await decide(body)).status, 200);
+  });
+
+  await check('总工、观察者以外席位的卡：属主看得到、没有确认入口；直接提交被拒、不碰节点', async () => {
+    // 节点上放一张同样内容、来源写得一样的卡：只靠两边内容对得上是不够的
+    for (const [id, kind] of [['card-as', 'assistant'], ['card-ob', 'outbound']]) {
+      const body = put(id, { source: kind }, kind);
+      const item = await itemOf(id, OWNER);
+      assert(item, 'owner sees the card');
+      assert.equal(item.detail.confirm, undefined);
+      assert(item.detail.decide_at.startsWith(peerRoot));
+      await refusedQuietly(body, 409, 'node_decision_not_here');
+    }
+    const body = put('card-obs', { source: 'observer' }, 'observer');
+    assert((await itemOf('card-obs', OWNER)).detail.confirm, '观察者的卡照旧能在市场页确认');
     assert.equal((await decide(body)).status, 200);
   });
 

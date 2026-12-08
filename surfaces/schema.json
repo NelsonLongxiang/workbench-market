@@ -20,7 +20,8 @@
       "decided_at TEXT NOT NULL DEFAULT ''",
       "decided_option TEXT",
       "received_at INTEGER NOT NULL",
-      "assignee_principal TEXT NOT NULL DEFAULT ''"
+      "assignee_principal TEXT NOT NULL DEFAULT ''",
+      "seat_id TEXT NOT NULL DEFAULT ''"
     ],
     "a2a_idempotency": [
       "task_id TEXT PK",

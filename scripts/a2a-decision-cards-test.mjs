@@ -15,6 +15,8 @@
  *    定了（rev 2）先到、建立（rev 1）后到 → stale，不复活；终态之后再来更高 rev 的建立 → stale，不复活。
  * 四、谁能看：本机命令行、属主看得到；管理层、系统管理员、管理口令看不到（来源不可见）。
  * 五、不是这种正文（版本号不对）→ 照原路，不落库。
+ * 八、旧库升级（#1435）：带旧取值约束的卡表、名册表启动时放宽，原有的行和索引都在，再启动一次不动。
+ * 七、助理和没见过的席位类型（#1435）：照常入库、记原值，带上来源席位号；席位类型不是正经字符串的仍 400；旧信封存下的摘要不变。
  *
  *   node scripts/a2a-decision-cards-test.mjs              测本仓库
  *   node scripts/a2a-decision-cards-test.mjs --root DIR   测另一棵目录树（变异测试用）
@@ -168,6 +170,35 @@ try {
     ok('状态接口回读：收卡的结局计数在，拒收计数只有启动自检那 1 条', cnt.stored === 1 && cnt.not_in_roster === baseline.length && !cnt.not_pinned, cnt);
   }
 
+  console.log('七、助理和没见过的席位类型');
+  {
+    const row = (id) => { const d = db(); try { return d.prepare('SELECT * FROM a2a_decision_cards WHERE card_id = ?').get(id); } finally { d.close(); } };
+    const mine = async (id) => cards(await attention()).find((x) => String(x.source_id).endsWith(':' + id));
+    // 旧信封（没有席位号）存下的摘要和升级前一样：宿主原样重发还是 duplicate，不会变成 stale
+    const old = card();
+    const shape = { id: old.id, team: old.team, proposer_kind: old.proposer_kind, level: old.level, question: old.question, options: old.options, recommended: old.recommended, reason: old.reason,
+      files: old.files, created_at: new Date(old.created_at).toISOString(), decided_at: '', decided_option: null };
+    ok('旧信封存下的内容摘要不带新字段', row('card-1')?.doc_sha256 === createHash('sha256').update(JSON.stringify({ state: 'waiting', rev: 1, card: shape, decide_at: '/__dsh_a2a_nexus/?decisions=card-1' })).digest('hex') && row('card-1')?.seat_id === '', row('card-1'));
+    let x = await send(env({ card: { id: 'c-as1', proposer_kind: 'assistant', seat_id: 'seat-0a1b2c3d', 将来的字段: { 任意: 1 } }, 将来的外层字段: true }));
+    ok('助理席位的卡 → 200 stored，记席位类型和来源席位号，多出来的字段不碍事', x.r.status === 200 && x.r.json?.status === 'stored' && row('c-as1')?.proposer_kind === 'assistant' && row('c-as1')?.seat_id === 'seat-0a1b2c3d', [x.r.text, row('c-as1')]);
+    let item = await mine('c-as1');
+    ok('……清单里标「助理」，不冒充总工', /^\[P1\] 助理（/.test(item?.title ?? '') && item?.detail?.proposer_kind === 'assistant', item?.title);
+    x = await send(env({ card: { id: 'c-as2', proposer_kind: 'future-role' } }));
+    item = await mine('c-as2');
+    ok('没见过的席位类型 → 200 stored、记原值，清单里标「团队」', x.r.status === 200 && row('c-as2')?.proposer_kind === 'future-role' && /^\[P1\] 团队（/.test(item?.title ?? ''), [x.r.text, item?.title]);
+    x = await send(env({ card: { id: 'c-as3', proposer_kind: 'assistant', seat_id: 'seat <b>' } }));
+    ok('来源席位号不合格式：卡照收，席位号记空', x.r.status === 200 && row('c-as3')?.seat_id === '', [x.r.text, row('c-as3')]);
+    x = await send(env({ event: 'decided', rev: 2, card: { id: 'c-as1', proposer_kind: 'assistant', seat_id: 'seat-0a1b2c3d', decided_at: new Date().toISOString(), decided_option: '改到夜里' } }));
+    ok('助理的卡定了之后照样从清单里消失', x.r.status === 200 && row('c-as1')?.state === 'decided' && !(await mine('c-as1')), x.r.text);
+    const b = JSON.stringify(rows());
+    for (const [name, kind] of [['空串', ''], ['不是字符串', 7], ['缺这一项', undefined], ['超长', 'a'.repeat(33)], ['带空格和尖括号', '总 <工>']]) {
+      const y = await send(env({ card: { id: 'c-as4', proposer_kind: kind } }));
+      ok(`席位类型${name} → 400、不落库`, y.r.status === 400 && y.r.json?.error === 'decision-card-invalid' && JSON.stringify(rows()) === b, `${y.r.status} ${y.r.text}`);
+    }
+    // 后面几段按清单条数断言：这一段放进来的卡清掉
+    { const d = db(); try { d.prepare("DELETE FROM a2a_decision_cards WHERE card_id LIKE 'c-as%'").run(); } finally { d.close(); } }
+  }
+
   console.log('二、对抗组');
   const before = JSON.stringify(rows());
   const deny = async (name, e, opts, status, code) => { const b = JSON.stringify(rows()); const x = await send(e, opts); ok(name, x.r.status === status && x.r.json?.error === code && JSON.stringify(rows()) === b, `${x.r.status} ${x.r.text}`); };
@@ -319,6 +350,46 @@ try {
   const other = await send(env({ card: { id: 'c-v2' } }), { head: '[A2A decision-card] v2', signer: evil });
   ok('版本号不对（v2）→ 不走这条分流、不落库', other.r.json?.error !== 'decision-card-invalid' && other.r.json?.error !== 'team-not-bound' && !rows().some((x) => x.card_id === 'c-v2'), other.r.text);
   ok('服务端输出里没有签名值', !out.includes(fresh.h['X-A2A-Caller-Sig3']));
+
+  console.log('八、旧库升级');
+  {
+    const dir = join(DATA, 'old'); mkdirSync(dir, { recursive: true });
+    const file = join(dir, 'workbench-market.db');
+    let d = new DatabaseSync(file);
+    d.exec(`CREATE TABLE a2a_decision_cards (peer_root TEXT NOT NULL, key_fingerprint TEXT NOT NULL, team TEXT NOT NULL, card_id TEXT NOT NULL, rev INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('waiting', 'decided', 'dropped')), doc_sha256 TEXT NOT NULL, proposer_kind TEXT NOT NULL CHECK (proposer_kind IN ('router', 'observer')),
+        level TEXT NOT NULL CHECK (level IN ('P0', 'P1', 'P2', 'P3')), question TEXT NOT NULL, options TEXT NOT NULL, recommended TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+        files TEXT NOT NULL DEFAULT '[]', decide_at TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, decided_at TEXT NOT NULL DEFAULT '', decided_option TEXT, received_at INTEGER NOT NULL,
+        PRIMARY KEY (peer_root, key_fingerprint, team, card_id));
+      CREATE INDEX idx_a2a_decision_cards_state ON a2a_decision_cards (state, received_at);
+      CREATE TABLE a2a_roster_node_seats (peer_root TEXT NOT NULL, key_fingerprint TEXT NOT NULL, host TEXT NOT NULL, team TEXT NOT NULL, seat TEXT NOT NULL, seat_id TEXT NOT NULL DEFAULT '',
+        name TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '' CHECK (role IN ('', 'router', 'member', 'observer')), online INTEGER NOT NULL DEFAULT 0, queued INTEGER NOT NULL DEFAULT 0,
+        last_active_at TEXT NOT NULL DEFAULT '', first_seen_at TEXT NOT NULL, PRIMARY KEY (peer_root, key_fingerprint, team, seat));
+      INSERT INTO a2a_decision_cards (peer_root, key_fingerprint, team, card_id, rev, state, doc_sha256, proposer_kind, level, question, options, recommended, created_at, received_at)
+        VALUES ('r', 'f', 't', 'kept', 3, 'waiting', 'sha', 'router', 'P1', 'q', '[]', 'a', '2026-01-01T00:00:00.000Z', 1);
+      INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, role, first_seen_at) VALUES ('r', 'f', 'h', 't', 's', 'observer', '2026-01-01T00:00:00.000Z')`);
+    d.close();
+    const { spawnSync } = await import('node:child_process');
+    const boot = () => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(join(ROOT, 'server', 'src', 'db.ts')).href)})`],
+      { cwd: join(ROOT, 'server'), env: { ...process.env, DATA_DIR: dir, HOME: dir, NODE_ENV: 'test' }, encoding: 'utf8', timeout: 60000 });
+    const schema = () => { const x = new DatabaseSync(file); try { return x.prepare("SELECT type, name, sql FROM sqlite_master WHERE tbl_name IN ('a2a_decision_cards', 'a2a_roster_node_seats') ORDER BY type, name").all(); } finally { x.close(); } };
+    const first = boot();
+    ok('旧库启动成功', first.status === 0, String(first.stderr).slice(-400));
+    const after = JSON.stringify(schema());
+    d = new DatabaseSync(file);
+    try {
+      const row = d.prepare('SELECT * FROM a2a_decision_cards').get();
+      ok('原有的卡一字不差，新列是空串', row?.card_id === 'kept' && row.rev === 3 && row.proposer_kind === 'router' && row.seat_id === '' && row.assignee_principal === '', row);
+      ok('原有的席位还在', d.prepare("SELECT role FROM a2a_roster_node_seats WHERE seat = 's'").get()?.role === 'observer');
+      const names = schema().map((x) => x.name);
+      ok('索引和名册的版本栅栏触发器都在，没有留下过渡表', ['idx_a2a_decision_cards_state', 'idx_a2a_decision_cards_assignee', 'fence_a2a_roster_node_seats_insert', 'fence_a2a_roster_node_seats_update', 'fence_a2a_roster_node_seats_delete'].every((n) => names.includes(n))
+        && !d.prepare("SELECT 1 FROM sqlite_master WHERE name LIKE '%before_widen%'").get(), names);
+      let refused = '';
+      try { d.prepare("INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, role, first_seen_at) VALUES ('r', 'f', 'h', 't', 's2', 'builder', 'now')").run(); } catch (e) { refused = String(e?.message ?? e); }
+      ok('名册角色仍是闭集：别的值写不进去', /CHECK constraint failed/.test(refused), refused);
+    } finally { d.close(); }
+    ok('再启动一次表结构不变', boot().status === 0 && JSON.stringify(schema()) === after);
+  }
 } catch (e) {
   fail++; console.log(`  ✗ 中途抛错：${e?.stack ?? e}`);
 } finally {

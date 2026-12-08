@@ -1760,7 +1760,7 @@ CREATE TABLE IF NOT EXISTS a2a_roster_node_seats (
   seat TEXT NOT NULL,
   seat_id TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL DEFAULT '',
-  role TEXT NOT NULL DEFAULT '' CHECK (role IN ('', 'router', 'member', 'observer')),
+  role TEXT NOT NULL DEFAULT '' CHECK (role IN ('', 'router', 'member', 'observer', 'assistant')),
   online INTEGER NOT NULL DEFAULT 0,
   queued INTEGER NOT NULL DEFAULT 0,
   last_active_at TEXT NOT NULL DEFAULT '',
@@ -1796,6 +1796,23 @@ addColumnIfMissing('a2a_roster_changes', "peer_root TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('a2a_roster_changes', "key_fingerprint TEXT NOT NULL DEFAULT ''");
 // 旧名册没有 reported active；保留 NULL，直到节点下次上报。
 addColumnIfMissing('a2a_roster_node_seats', 'active INTEGER');
+// 放宽一张表上的取值约束：SQLite 改不了 CHECK，照现有的表定义只换掉那一句重建；挂在表上的索引、触发器在同一个事务里照原样建回。
+function widenCheck(table: string, from: string, to: string): void {
+  const name = schemaIdent(table), before = schemaIdent(`${table}_before_widen`);
+  const sqlOf = (): string => (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as { sql: string } | undefined)?.sql ?? '';
+  migrateOnce(() => sqlOf().includes(from), () => {
+    const create = sqlOf().replace(from, to);
+    const attached = db.prepare("SELECT sql FROM sqlite_master WHERE tbl_name = ? AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY type, name").all(table) as { sql: string }[];
+    const columns = tableColumns(table).map(c => schemaIdent(c.name)).join(', ');
+    db.exec(`ALTER TABLE ${name} RENAME TO ${before}`);
+    db.exec(create);
+    db.exec(`INSERT INTO ${name} (${columns}) SELECT ${columns} FROM ${before}`);
+    db.exec(`DROP TABLE ${before}`);
+    for (const object of attached) db.exec(object.sql);
+  });
+}
+// #1435：名册认个人助理席位
+widenCheck('a2a_roster_node_seats', "role IN ('', 'router', 'member', 'observer')", "role IN ('', 'router', 'member', 'observer', 'assistant')");
 // 按 host 匹配只认这个视图里的行：没标 needs_review（表约束保证这样的行都带成形的完整指纹）、对端没停用也不在等确认新键、
 // 记着的完整指纹就是此刻钉住的那把（对端还没钉住键、或者没登记的照旧算），而且同一个 host 下这样的行只有一行——
 // 两个节点报了同一个 host（指纹前 8 位撞了），两行都不算，等管理员停用其中一个
@@ -1822,7 +1839,7 @@ CREATE TABLE IF NOT EXISTS a2a_decision_cards (
   rev INTEGER NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('waiting', 'decided', 'dropped')),
   doc_sha256 TEXT NOT NULL,
-  proposer_kind TEXT NOT NULL CHECK (proposer_kind IN ('router', 'observer')),
+  proposer_kind TEXT NOT NULL CHECK (length(proposer_kind) BETWEEN 1 AND 32),
   level TEXT NOT NULL CHECK (level IN ('P0', 'P1', 'P2', 'P3')),
   question TEXT NOT NULL,
   options TEXT NOT NULL,
@@ -1835,6 +1852,7 @@ CREATE TABLE IF NOT EXISTS a2a_decision_cards (
   decided_option TEXT,
   received_at INTEGER NOT NULL,
   assignee_principal TEXT NOT NULL DEFAULT '',
+  seat_id TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (peer_root, key_fingerprint, team, card_id)
 );
 CREATE INDEX IF NOT EXISTS idx_a2a_decision_cards_state ON a2a_decision_cards (state, received_at);
@@ -1844,6 +1862,9 @@ CREATE INDEX IF NOT EXISTS idx_a2a_decision_cards_state ON a2a_decision_cards (s
 try { addColumnIfMissing('a2a_decision_cards', "assignee_principal TEXT NOT NULL DEFAULT ''"); } catch { /* 列已在 */ }
 // 归属列的索引必须在补列之后建：早于 #1107 B-2 的旧库里这张表没有 assignee_principal，建表那句是空操作，列要靠上面补；索引放在建表同一块里会先于补列、旧库打不开（scripts/upgrade-smoke.mjs 的「旧库升级」用例钉住这个顺序）。
 db.exec('CREATE INDEX IF NOT EXISTS idx_a2a_decision_cards_assignee ON a2a_decision_cards (assignee_principal, state)');
+// #1435：卡收助理和没见过的席位类型，proposer_kind 记原值；seat_id 是提卡席位的固定号（旧卡、总工和观察者的卡是空串）。
+widenCheck('a2a_decision_cards', "proposer_kind IN ('router', 'observer')", "length(proposer_kind) BETWEEN 1 AND 32");
+addColumnIfMissing('a2a_decision_cards', "seat_id TEXT NOT NULL DEFAULT ''");
 
 // 「安排一件事」（POST /api/work-items）的请求记账：一个人（requester）的一个幂等键一行。同一个人同一个键再发，回第一次的结果；
 //   键相同、请求体不同（body_sha256 对不上）拒。限流也按这张表数（每人最近一分钟、一天各几行）。时间、id 都由代码生成后传进来。

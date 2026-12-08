@@ -14,7 +14,7 @@
 import { db } from '../db.ts';
 import { sqlTime } from './a2a-replies.ts';
 
-export type RosterSeat = { seat: string; seat_id: string; name: string; team: string; team_label?: string; role: 'router' | 'member' | 'observer' | ''; online: boolean; active: number | null; queued: number; last_active_at: string };
+export type RosterSeat = { seat: string; seat_id: string; name: string; team: string; team_label?: string; role: 'router' | 'member' | 'observer' | 'assistant' | ''; online: boolean; active: number | null; queued: number; last_active_at: string };
 export type RosterRow = { host: string; peer_root: string; key_fingerprint: string; peer_zone: string; reported_at: string; received_at: string; seats: RosterSeat[] };
 export type RosterChange = { id: number; host: string; kind: 'team-added' | 'seat-added' | 'seat-removed' | 'team-removed' | 'router-changed'; team: string; seat: string; detail: string; at: string };
 
