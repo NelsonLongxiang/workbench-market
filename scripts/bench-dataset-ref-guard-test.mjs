@@ -127,6 +127,69 @@ try {
   ok('16 不给引用值 → 照常写入（目标数据集不存在也不拦）', w16 === null, w16)
   const e16 = await refused(() => s.append('orphan', [{ id: 'O2', gone_id: 'G1' }], ctx()))
   ok('16b 给了引用值但目标数据集不存在 → 409', e16?.code === 'conflict', e16)
+  // ---- 17：改已有行的两个入口只带一部分列，要按写后的整行核「同组落同一行」 ----
+  await s.defineDataset({ name: 'tickets', title: '带同组引用的单子', columns: [
+    { name: 'id', type: 'text' },
+    { name: 'spec_id', type: 'text', ref: { dataset: 'specs', column: 'spec_id', require: { status: 'signed' }, group: 'send' } },
+    { name: 'approval_ref', type: 'text', ref: { dataset: 'specs', column: 'send_approval_ref', group: 'send' } },
+    { name: 'memo', type: 'text' }
+  ], key: ['id'] }, ctx())
+  await s.upsert('specs', [{ spec_id: 'S2', version: 1, status: 'signed', send_approval_ref: 'A2' }, { spec_id: 'S3', version: 1, status: 'signed', send_approval_ref: 'A3' }], ctx())
+  await s.append('tickets', [{ id: 'T1', spec_id: 'S2', approval_ref: 'A2' }, { id: 'T2', spec_id: 'S2', approval_ref: 'A2' }], ctx())
+  const rowOf = async (id) => (await s.query({ dataset: 'tickets', filter: [{ col: 'id', op: '=', value: id }], select: ['spec_id', 'approval_ref', 'memo'] })).rows[0]
+  const untouched = async (id) => { const r = await rowOf(id); return r?.spec_id === 'S2' && r?.approval_ref === 'A2' }
+  const groupRefused = (e) => e?.code === 'conflict' && Array.isArray(e.details) && e.details.some((x) => /引用组 send/.test(x))
+  const p1 = await refused(() => s.upsert('tickets', [{ id: 'T1', spec_id: 'S3' }], ctx()))
+  ok('17a 按主键只改组里一列、改完整行指到两处 → 409 点名引用组', groupRefused(p1), p1)
+  ok('17b 被拒后那一行没变', await untouched('T1'), await rowOf('T1'))
+  const p2 = await refused(() => s.upsert('tickets', [{ id: 'T1', approval_ref: 'A3' }], ctx()))
+  ok('17c 只改组里另一列同样拒', groupRefused(p2) && await untouched('T1'), p2)
+  const p3 = await refused(() => s.upsert('tickets', [{ id: 'T2', memo: '合规的一行' }, { id: 'T1', spec_id: 'S3' }], ctx()))
+  ok('17d 同批里一行不合格 → 整批不落，details 带行号', groupRefused(p3) && p3.details.some((x) => /^第 2 行/.test(x)) && (await rowOf('T2'))?.memo == null, { p3, t2: await rowOf('T2') })
+  await s.putView({ title: 'refdemo', views: [{ key: 't', title: 't', blocks: [{ type: 'table',
+    query: { dataset: 'tickets', sort: [{ col: 'id' }] },
+    column_labels: { id: 'id', spec_id: 'spec_id', approval_ref: 'approval_ref', memo: 'memo' },
+    editable: ['spec_id', 'approval_ref', 'memo'] }] }] }, { ...ctx(), base: 2 })
+  const editCell = async (id, column, value) => {
+    const fresh = (await s.renderView({ view: 't' })).blocks[0].table_context
+    return refused(() => s.updateCell(fresh, { key: { id }, column, value }, ctx()))
+  }
+  const c1 = await editCell('T1', 'spec_id', 'S3')
+  ok('17e 改单格改组里一列、改完整行指到两处 → 409', groupRefused(c1), c1)
+  const c2 = await editCell('T1', 'approval_ref', 'A3')
+  ok('17f 改单格改另一列同样拒，行没变', groupRefused(c2) && await untouched('T1'), c2)
+  const both = await refused(() => s.upsert('tickets', [{ id: 'T1', spec_id: 'S3', approval_ref: 'A3' }], ctx()))
+  ok('17g 两列一起换到同一行 → 放行', both === null && (await rowOf('T1'))?.spec_id === 'S3', both)
+  // 清掉一列：组里只剩一个值，不比对（和新增行的空值口径一致），之后再填回同一行的值放行
+  const clr = await editCell('T1', 'approval_ref', null)
+  ok('17h 改单格清掉一列 → 放行', clr === null, clr)
+  const wrong = await editCell('T1', 'approval_ref', 'A2')
+  ok('17i 清掉后再填别处的值 → 409', groupRefused(wrong), wrong)
+  const back = await editCell('T1', 'approval_ref', 'A3')
+  ok('17j 填回同一行的值 → 放行', back === null, back)
+  // 不回头：它指的行后来撤回签认，不挡与组无关的修改；动到组时按当时的状态核
+  await s.upsert('specs', [{ spec_id: 'S3', version: 1, status: 'draft', send_approval_ref: 'A3' }], ctx())
+  const m1 = await editCell('T1', 'memo', '改备注')
+  const m2 = await refused(() => s.upsert('tickets', [{ id: 'T1', memo: '再改' }], ctx()))
+  ok('17k 规格撤回签认后，与组无关的修改照常', m1 === null && m2 === null, { m1, m2 })
+  const touch = await refused(() => s.upsert('tickets', [{ id: 'T1', approval_ref: 'A3' }], ctx()))
+  ok('17l 撤回签认后动组里的列 → 按当时状态核，409', groupRefused(touch), touch)
+  const drop = await editCell('T1', 'approval_ref', null)
+  ok('17m 撤回签认后清掉许可 → 放行', drop === null, drop)
+  // 目标列的值不唯一时（同一规格号两个版本），只改一列的结果要和整行写入一个口径
+  await s.defineDataset({ name: 'spec_versions', title: '规格版本', columns: [
+    { name: 'spec_id', type: 'text' }, { name: 'version', type: 'integer' }, { name: 'status', type: 'text' }, { name: 'send_approval_ref', type: 'text' }
+  ], key: ['spec_id', 'version'] }, ctx())
+  await s.defineDataset({ name: 'orders_v', title: '按版本引用', columns: [
+    { name: 'id', type: 'text' },
+    { name: 'spec_id', type: 'text', ref: { dataset: 'spec_versions', column: 'spec_id', require: { status: 'signed' }, group: 'send' } },
+    { name: 'approval_ref', type: 'text', ref: { dataset: 'spec_versions', column: 'send_approval_ref', group: 'send' } }
+  ], key: ['id'] }, ctx())
+  await s.append('spec_versions', [{ spec_id: 'V', version: 1, status: 'draft', send_approval_ref: 'B1' }, { spec_id: 'V', version: 2, status: 'signed', send_approval_ref: 'B2' }], ctx())
+  await s.append('orders_v', [{ id: 'O1', spec_id: 'V', approval_ref: 'B2' }], ctx())
+  const full = await refused(() => s.append('orders_v', [{ id: 'O2', spec_id: 'V', approval_ref: 'B1' }], ctx()))
+  const part = await refused(() => s.upsert('orders_v', [{ id: 'O1', approval_ref: 'B1' }], ctx()))
+  ok('17n 许可换到未签认版本上：整行写入拒（对照），只改一列同样拒', groupRefused(full) && groupRefused(part), { full, part })
 } finally {
   await closeBenchStores()
   rmSync(DATA, { recursive: true, force: true })

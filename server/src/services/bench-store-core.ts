@@ -783,6 +783,46 @@ export class BenchStoreCore {
   }
 
   /**
+   * 改已有行（按主键更新、改单格）之后，按**写后的整行**核「同组引用落同一行」：这两个入口只带一部分列，
+   * 只看带来的值比不出组里是否一致（#1247 守护补全）。在写入事务里、写完之后调，不合格整笔回滚。
+   * 只核这次动到了组内某一列的组（与组无关的修改照旧，不回头查旧引用）；组里非空值不足两个不比（和新增行的空值口径一致）。
+   * 口径和整行写入一样：要有一行同时对上组里各列的值，并且满足这些列各自的 require。
+   */
+  private async verifyRefGroups(ds: DatasetDef, writes: { key: (string | number | null)[]; cols: string[]; row: number | null }[]): Promise<void> {
+    const groups = new Map<string, (ColumnDef & { ref: ColumnRef })[]>();
+    for (const c of ds.columns) if (c.ref?.group) { const g = groups.get(c.ref.group) ?? []; g.push(c as ColumnDef & { ref: ColumnRef }); groups.set(c.ref.group, g); }
+    if (!groups.size) return;
+    const defs = await this.load(), tbl = physTable(ds.name), where = ds.key.map((k) => `${physCol(k)} = ?`).join(' AND ');
+    const errs: string[] = [];
+    let n = 0;
+    for (const w of writes) {
+      for (const [g, cs] of groups) {
+        if (!cs.some((c) => w.cols.includes(c.name))) continue;
+        if ((n++ & 63) === 0) this.conn.check('按写后整行核对引用组');
+        const now = (await this.conn.all(`SELECT ${cs.map((c, i) => `${physCol(c.name)} AS v${i}`).join(', ')} FROM ${tbl} WHERE ${where}`, w.key))[0];
+        if (!now) continue;
+        const set = cs.map((c, i) => ({ c, v: now[`v${i}`] as string | number | null })).filter((x) => x.v !== null && x.v !== undefined);
+        if (set.length < 2) continue;
+        const target = defs.get(set[0].c.ref.dataset);
+        const has = (name: string) => Boolean(target?.columns.some((x) => x.name === name));
+        const conds: string[] = [], vals: (string | number | null)[] = [];
+        let broken = !target;
+        for (const { c, v } of set) {
+          const req = Object.entries(c.ref.require ?? {});
+          if (!has(c.ref.column) || req.some(([k]) => !has(k))) { broken = true; break; }
+          conds.push(`${physCol(c.ref.column)} = ?`, ...req.map(([k]) => `${physCol(k)} = ?`));
+          vals.push(v, ...req.map(([, x]) => x));
+        }
+        const hit = broken ? [] : await this.conn.all(`SELECT 1 AS x FROM ${physTable(target!.name)} WHERE ${conds.join(' AND ')} LIMIT 1`, vals);
+        if (hit.length) continue;
+        const shown = set.map(({ c, v }) => `${c.name} = ${String(v).slice(0, 40)}`).join('、');
+        errs.push(`${w.row === null ? '' : `第 ${w.row + 1} 行：`}引用组 ${g}：${shown} 必须指同一行，写完之后指的不是同一行`);
+      }
+    }
+    if (errs.length) throw new BenchError('conflict', `有 ${errs.length} 处引用不合格，整批未写入`, errs.slice(0, 50));
+  }
+
+  /**
    * #1248 S1 跨行谱系守卫：**在写入事务内、写完这一批之后**把整表扫一遍再核——
    * ① kind 必须是 original / derived / copy 之一；② 非 original 行必须给 origin，且指向本数据集里已存在的一行；
    * ③ 声明了 sha256 列时，copy 行给的摘要必须与它那张原件一致（原件那一行自己的摘要）。
@@ -1374,6 +1414,7 @@ export class BenchStoreCore {
           await this.conn.run(`INSERT INTO ${tbl} (${r.cols.map(physCol).join(', ')}) VALUES (${r.cols.map(() => '?').join(', ')}) ON CONFLICT (${keyCols}) DO `
             + (rest.length ? `UPDATE SET ${rest.map((x) => `${physCol(x)} = excluded.${physCol(x)}`).join(', ')}` : 'NOTHING'), r.vals);
         }
+        await this.verifyRefGroups(ds, checked.map((r, i) => ({ key: ds.key.map((k) => r.vals[r.cols.indexOf(k)]), cols: r.cols, row: i })));
         await this.verifyLineage(ds);
         const after = Number((await this.conn.all(`SELECT COUNT(*) AS n FROM ${tbl}`))[0].n);
         return { dataset: ds.name, op: 'upsert', rows: checked.length, row_count: 0, inserted: after - before, updated: checked.length - (after - before) };
@@ -1858,6 +1899,7 @@ export class BenchStoreCore {
         const n = await this.conn.run('UPDATE ' + tbl + ' SET ' + physCol(column) + ' = ? WHERE ' + where, [typed.value, ...keyVals]);
         // 主键定位到的行必须在，且只能是一行：0 行说明这一行刚被删，多于 1 行说明主键没有唯一约束——一律整笔回滚
         if (n !== 1) throw new BenchError('conflict', '改的时候这一行变了，请刷新后再改');
+        await this.verifyRefGroups(ds, [{ key: keyVals, cols: [column], row: null }]);
         // 改一格之后整表核一遍：改原件的摘要会让指向它的副本对不上，改 kind 会让副本指向派生件——
         // 只核「改完后的这一行」看不出这些（评审 R2 的 P4/P13/P15）
         await this.verifyLineage(ds);
