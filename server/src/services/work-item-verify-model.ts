@@ -42,6 +42,24 @@ export interface WorkItemVerifyConfirmationView {
   revoked_reason: string | null;
 }
 
+/** 构造里没进判据的一条：声明豁免的条款，或被剔掉的候选所引的条款 */
+export interface WorkItemVerifyUnjudgedClause {
+  clause: string;
+  kind: 'exempt' | 'rejected';
+  /** 被剔在哪一道：P1 对原文、P2 检查方式、P3 盲审；豁免或认不出是空串 */
+  stage: 'P1' | 'P2' | 'P3' | '';
+  /** 豁免时构造方写的理由 */
+  note: string;
+  /** 同一条款另有一条判据收进来了 */
+  also_judged: boolean;
+}
+
+export interface WorkItemVerifyUnjudged {
+  /** 总条数；items 只带前一部分时大于 items.length */
+  total: number;
+  items: WorkItemVerifyUnjudgedClause[];
+}
+
 export interface WorkItemVerifyBindingView {
   id: string;
   revision: number;
@@ -62,6 +80,8 @@ export interface WorkItemVerifyBindingView {
   updated_at: string;
   /** 来源核对没通过或还在重试的原因码；通过或还没核是 null */
   check_reason?: string | null;
+  /** 构造里没进判据的条款；null = 核对时没记到（早于本字段，或 trace 没给清单），不能当作没有 */
+  unjudged: WorkItemVerifyUnjudged | null;
   confirmation: WorkItemVerifyConfirmationView | null;
 }
 

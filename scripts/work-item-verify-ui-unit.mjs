@@ -13,6 +13,7 @@ import {
   verifyGoalLabel,
   verifyMachineStateTag,
   verifyRunOverallTag,
+  verifyUnjudgedNotices,
 } from '../web/src/work-item-verify-view.ts';
 
 let pass = 0;
@@ -141,6 +142,42 @@ ok('标签与摘要辅助函数文案稳定', () => {
   assert.equal(verifyRunOverallTag('NEEDS-MATERIAL').label, '缺材料');
   assert.equal(shortDigest('abcdef0123456789'), 'abcdef012345…');
   assert.equal(shortDigest('short'), 'short');
+});
+
+ok('没进判据的条款：待确认版与现用版各看各的，没记到和零条说法不同', () => {
+  const u = (items, total = items.length) => ({ total, items });
+  const item = (clause, extra = {}) => ({ clause, kind: 'rejected', stage: 'P2', note: '', also_judged: false, ...extra });
+  const summary = (latest, active = null) => parseWorkItemVerifySummary({
+    item_id: 'wi_u', machine_state: 'pending_confirm', goal: { status: 'frozen' }, active_binding: active, latest_binding: latest, binding_count: 1, runs: [],
+  });
+  const pending = (unjudged, extra = {}) => ({ ...baseBinding, id: 'p', revision: 3, status: 'pending_confirm', unjudged, ...extra });
+  const [n] = verifyUnjudgedNotices(summary(pending(u([
+    item('C3 包装', { kind: 'exempt', stage: '', note: '到货人工看' }), item('C2 说明'), item('', { stage: '' }), item('C1 行数', { stage: 'P3', also_judged: true }),
+  ], 6))));
+  assert.equal(n.tone, 'warning');
+  assert.match(n.title, /待确认判据 r3：有条款没进判据，机器不会判/);
+  assert.deepEqual(n.rows, [
+    { clause: 'C3 包装', why: '声明豁免：到货人工看' },
+    { clause: 'C2 说明', why: '检查方式不在可用范围' },
+    { clause: '（没有条款原文）', why: '构造时被剔掉' },
+    { clause: 'C1 行数', why: '盲审没通过（同一条款另有判据在判）' },
+    { clause: '另有 2 条没列出', why: '' },
+  ]);
+  const [covered] = verifyUnjudgedNotices(summary(pending(u([item('C1', { also_judged: true })]))));
+  assert.equal(covered.tone, 'info');
+  assert.match(covered.title, /另有判据在判/);
+  const [unknown] = verifyUnjudgedNotices(summary(pending(undefined)));
+  assert.equal(unknown.tone, 'warning');
+  assert.match(unknown.title, /没记下/);
+  const [zero] = verifyUnjudgedNotices(summary(pending(u([]))));
+  assert.equal(zero.tone, 'info');
+  assert.match(zero.title, /没有被豁免或剔掉/);
+  const active = { ...baseBinding, id: 'a', revision: 2, unjudged: u([item('旧版没判')]) };
+  const two = verifyUnjudgedNotices(summary(pending(u([])), active));
+  assert.deepEqual(two.map((x) => x.key), ['p', 'a']);
+  assert.match(two[1].title, /现用判据 r2/);
+  assert.equal(verifyUnjudgedNotices(summary(active, active)).length, 1);
+  for (const status of ['checking', 'rejected', 'unverified']) assert.deepEqual(verifyUnjudgedNotices(summary(pending(undefined, { status }))), []);
 });
 
 console.log(`work-item-verify-ui-unit: ${pass}/${pass} PASS`);

@@ -1603,6 +1603,8 @@ addColumnIfMissing('work_item_verify_spec_bindings', 'check_attempts INTEGER NOT
 addColumnIfMissing('work_item_verify_spec_bindings', 'check_next_at INTEGER');
 addColumnIfMissing('work_item_verify_spec_bindings', "check_reason TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('work_item_verify_spec_bindings', 'check_version INTEGER NOT NULL DEFAULT 0');
+// 来源核对通过时记下构造里没进判据的条款（判据全文里没有它们，确认人另外看这里）；空串 = 没记到，不等于没有
+addColumnIfMissing('work_item_verify_spec_bindings', "unjudged_json TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('work_item_verify_submissions', "workspace TEXT NOT NULL DEFAULT ''");
 // 本片之前落下的候选和确认没有经过来源核验、认人也松，一律作废（幂等：本片之后的行 check_version = 1，不受影响）
 {
