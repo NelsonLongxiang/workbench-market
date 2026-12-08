@@ -16,7 +16,8 @@
     "POST /api/work-items/:id/priority",
     "POST /api/work-items/:id/verify/spec",
     "POST /api/work-items/:id/verify/spec/:bindingId/confirm",
-    "POST /api/work-items/:id/verify/manifests"
+    "POST /api/work-items/:id/verify/manifests",
+    "POST /api/work-items/:id/verify/runs"
   ],
   "exempt": [
     { "route": "POST /api/work-items/:id/decision", "class": "normal", "why": "正常应答要一件「等验收」的事项：今天没有 HTTP 入口能把事项推到等验收，seed 只能插草稿。正常的验收、退回由 scripts/work-item-creator-test.mjs 起实例、经事项服务造 ready 来测", "shown_by": "creator/decide-not-ready" },
@@ -27,7 +28,8 @@
     { "route": "POST /api/work-items/:id/priority", "class": "normal", "why": "正常改优先级要一件从工作台事件来的事项（改了要在事件日志留痕）：seed 只能插没有事件的草稿。建立人改、管理层改、别人改不了、终态不改、重建后不退回由 scripts/work-item-priority-test.mjs 起实例、经「安排一件事」建事项来测", "shown_by": "creator/priority-no-event" },
     { "route": "POST /api/work-items/:id/verify/spec", "class": "normal", "why": "正常挂候选要事项交给的团队有名册和负责人、材料已在验收专用工作区冻结（挂候选），确认还要来源已核和确认人授予：回放的固定身份和 seed 造不出这些。正常路径、自审拒绝、摘要失配由 scripts/work-item-verify-spec-test.mjs 起实例测", "shown_by": "creator/spec-creator" },
     { "route": "POST /api/work-items/:id/verify/spec/:bindingId/confirm", "class": "normal", "why": "正常确认要事项交给的团队有名册和负责人、材料已在验收专用工作区冻结（挂候选），确认还要来源已核和确认人授予：回放的固定身份和 seed 造不出这些。正常路径、自审拒绝、摘要失配由 scripts/work-item-verify-spec-test.mjs 起实例测", "shown_by": "creator/confirm-token-only" },
-    { "route": "POST /api/work-items/:id/verify/manifests", "class": "normal", "why": "正常冻结交付清单要事项处于 ready、承接团队有名册与负责人（或具 verify 业务验收权）且已有落盘附件或冻结报告：回放的固定身份和 seed 造不出这些。正常冻结、幂等重放、越权/篡改拒收由 scripts/work-item-verify-manifest-test.mjs 起实例测", "shown_by": "creator/manifest-token-only" }
+    { "route": "POST /api/work-items/:id/verify/manifests", "class": "normal", "why": "正常冻结交付清单要事项处于 ready、承接团队有名册与负责人（或具 verify 业务验收权）且已有落盘附件或冻结报告：回放的固定身份和 seed 造不出这些。正常冻结、幂等重放、越权/篡改拒收由 scripts/work-item-verify-manifest-test.mjs 起实例测", "shown_by": "creator/manifest-token-only" },
+    { "route": "POST /api/work-items/:id/verify/runs", "class": "normal", "why": "正常触发机器预检要事项处于 ready、有被采用的绑定与冻结清单，且要真实跑一次 CLI：回放的固定身份和 seed 造不出这些。正常触发、幂等复用、结果归类与失败可重试由 scripts/work-item-verify-run-test.mjs 起实例测", "shown_by": "creator/run-anonymous" }
   ],
   "scenarios": [
     {
@@ -1177,6 +1179,55 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "42", "etag": "W/\"2a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": { "error": "manifest_attachment_id_invalid" }
+          }
+        },
+        {
+          "id": "run-anonymous",
+          "route": "POST /api/work-items/:id/verify/runs",
+          "class": "unauthorized",
+          "what": "远程匿名触发机器预检：403（需要站内身份或口令）",
+          "request": { "method": "POST", "path": "/api/work-items/wi_replay_alpha/verify/runs", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": { "idempotency_key": "" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" }
+          }
+        },
+        {
+          "id": "run-bad-body",
+          "route": "POST /api/work-items/:id/verify/runs",
+          "class": "invalid",
+          "what": "请求体带了允许名单之外的字段：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/work-items/wi_replay_alpha/verify/runs",
+            "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "idempotency_key": "", "path": "/etc/passwd" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "30", "etag": "W/\"1e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "run_unexpected_key" }
+          }
+        },
+        {
+          "id": "run-not-authorized",
+          "route": "POST /api/work-items/:id/verify/runs",
+          "class": "invalid",
+          "what": "事项还没到 ready、没有可用的绑定与冻结清单：409（前置不满足，不调 CLI）",
+          "request": {
+            "method": "POST",
+            "path": "/api/work-items/wi_replay_alpha/verify/runs",
+            "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "idempotency_key": "k1" }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "44", "etag": "W/\"2c-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "item_not_ready", "retryable": false }
           }
         }
       ]

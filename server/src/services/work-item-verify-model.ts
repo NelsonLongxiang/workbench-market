@@ -151,6 +151,8 @@ export interface WorkItemVerifyRunRefView {
   archive_verified: boolean;
   policy_priority: string | null;
   adoption_status: VerifyAdoptionStatus;
+  /** 分片 3b：这次 run 的结论能不能当机器判定读。PASS/FAIL 且归档核验过 = machine_judged；其余（NEEDS-MATERIAL/ERROR/UNKNOWN/归档没核过）读「机器判不了」。 */
+  judged: 'machine_judged' | 'machine_cannot_judge';
   created_at: string;
 }
 
