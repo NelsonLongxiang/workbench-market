@@ -1344,7 +1344,10 @@ export class BenchStoreCore {
     const all = await this.conn.all('SELECT id, reason FROM bs_snapshots WHERE dataset = ? ORDER BY id DESC', [ds.name]);
     const pinned = all.find((x) => x.reason === 'replace');
     const others = all.filter((x) => x !== pinned);
-    for (const x of others.slice(BENCH_LIMITS.snapshots - (pinned ? 1 : 0))) {
+    // #1437：大集少留几份。行数过了 bigRows 的数据集每份快照都大，整份留 snapshots 份会把磁盘占满；只留 bigSnapshots 份
+    // （上一代替换占一份时，其余的只剩 bigSnapshots - 1 份）。淘汰顺序不变：旧的先清。
+    const keep = n > BENCH_LIMITS.bigRows ? BENCH_LIMITS.bigSnapshots : BENCH_LIMITS.snapshots;
+    for (const x of others.slice(keep - (pinned ? 1 : 0))) {
       await this.conn.run('DELETE FROM bs_snapshot_rows WHERE snapshot_id = ?', [Number(x.id)]);
       await this.conn.run('DELETE FROM bs_snapshots WHERE id = ?', [Number(x.id)]);
     }

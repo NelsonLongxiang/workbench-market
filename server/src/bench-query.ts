@@ -14,12 +14,14 @@ import type { BenchColumnType } from './db.ts';
 import { columnNumberSpec } from './value-format.ts';
 
 export const BENCH_LIMITS = {
-  datasets: 50, columns: 60, keyColumns: 8, rows: 50_000, rowsPerWrite: 5_000, textChars: 10_000,
-  snapshots: 5, viewVersions: 100, viewBytes: 200_000, queryLimit: 5_000, queryDefault: 200,
+  datasets: 50, columns: 60, keyColumns: 8, rows: 500_000, rowsPerWrite: 5_000, textChars: 10_000,
+  snapshots: 5, bigRows: 50_000, bigSnapshots: 2, viewVersions: 100, viewBytes: 200_000, queryLimit: 5_000, queryDefault: 200,
   noteChars: 200, writeLog: 5_000, changeLog: 2_000, filters: 20, measures: 12, inValues: 200,
   // 数据量（UTF-8 字节：文本按字节数，数字和布尔算 8，空算 1）：单个数据集、一个台的在用数据合计、一次写入（整份替换可以到数据集的上限）。
-  // 数据集的上限同时保证一份快照序列化得下来、内存撑得住；快照另算，每个数据集最多留 snapshots 份
-  datasetBytes: 32_000_000, storeBytes: 256_000_000, writeBytes: 16_000_000,
+  // 数据集的上限同时保证一份快照序列化得下来、内存撑得住；快照另算，每个数据集最多留 snapshots 份。
+  // #1437：行数上限 5 万 → 50 万（属主 2026-12-08 定），字节上限按同一比例放大：单个数据集 32 MB → 320 MB，单台在用合计 256 MB → 2.56 GB。
+  // 快照不把行读进内存（逐行扫一遍只算摘要，再在库里直接 INSERT … SELECT 复制），所以放大行数不放大内存占用，只放大磁盘与用时（见 docs/data-views.md 性能节的 50 万行实测）
+  datasetBytes: 320_000_000, storeBytes: 2_560_000_000, writeBytes: 16_000_000,
   // 列定义的历史版本每个数据集留最近多少版
   datasetVersions: 100,
   // 一次查询取回的内容（各格的字符数加起来）的上限：再大就不该一次取

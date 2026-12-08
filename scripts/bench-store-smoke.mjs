@@ -223,6 +223,22 @@ try {
   ok('S8 一千多行（跨三批）退回之后一行不差', backMany.length === 1234 && JSON.stringify(backMany) === JSON.stringify(many600));
   ok('S8 清掉的快照，它的行也跟着清', await (async () => { for (let i = 0; i < 8; i++) await core2.replace('keep', [{ id: i, v: String(i), ok: null, n: null }], ctx()); const ids = (await core2.snapshots('keep')).map((x) => x.id); await core2.close(); const d = new DatabaseSync(join(DATA, 'inproc', 'keep.sqlite')); const orphan = d.prepare(`SELECT COUNT(*) AS n FROM bs_snapshot_rows WHERE snapshot_id NOT IN (${ids.join(',')})`).get().n; d.close(); return orphan === 0 && ids.length === BENCH_LIMITS.snapshots; })());
 
+  // #1437：行数过了 bigRows 的大集只留 bigSnapshots 份快照（5 万行以下照旧 5 份）
+  console.log('大集快照（#1437）');
+  const coreBig = await new BenchHost(join(DATA, 'inproc'), benchSqlKit('sqlite')).store('wide');
+  await coreBig.defineDataset({ name: 'wide', columns: [{ name: 'id', type: 'integer' }, { name: 'v', type: 'integer' }], key: ['id'] }, ctx());
+  const bigRowsN = BENCH_LIMITS.bigRows + 1000; // 留出余量：删几行之后仍在门槛之上
+  await coreBig.replace('wide', Array.from({ length: bigRowsN }, (_, i) => ({ id: i, v: 0 })), ctx());
+  ok('S9 行数过了 bigRows 的数据集认得出是大集', (await coreBig.datasets()).find((x) => x.name === 'wide')?.row_count === bigRowsN && bigRowsN > BENCH_LIMITS.bigRows);
+  // 每次删一行都留一份快照（删行前的那份）；删 7 次看留下几份
+  for (let i = 0; i < BENCH_LIMITS.snapshots + 2; i++) await coreBig.deleteRows('wide', [{ id: i }], ctx());
+  const bigSnaps = await coreBig.snapshots('wide');
+  ok('S9 大集只留 bigSnapshots 份，旧的先清', bigSnaps.length === BENCH_LIMITS.bigSnapshots && bigSnaps.every((x, i, a) => i === 0 || Number(a[i - 1].id) > Number(x.id)), bigSnaps.map((x) => x.id));
+  await coreBig.close();
+  const snapDb = new DatabaseSync(join(DATA, 'inproc', 'wide.sqlite'));
+  const orphanBig = snapDb.prepare('SELECT COUNT(*) AS n FROM bs_snapshot_rows WHERE snapshot_id NOT IN (SELECT id FROM bs_snapshots)').get().n;
+  snapDb.close();
+  ok('S9 大集清掉的快照，它的行也跟着清', orphanBig === 0, orphanBig);
   // —— 改列定义 ——
   console.log('改列定义');
   e = await refused(() => s.defineDataset({ name: 'runs', columns: cols.map((c) => (c.name === 'done' ? { ...c, type: 'text' } : c)), key: ['id'] }, ctx()));
@@ -1012,13 +1028,22 @@ try {
   ok('L10 原始字节经工作线程写入', e === null && (await big.query({ dataset: 'fresh', filter: [{ col: 'id', op: '=', value: 1 }] })).rows[0]?.body === '过线程的字节', e);
   e = await refused(() => big.append('fresh', mk(5000, 100).map((x) => ({ ...x, body: x.body + x.body })), ctx()));
   ok('L10 默认上限：一次追加 20 MB 被拒（单次 16 MB）', e?.code === 'limit' && /一次写入的上限/.test(e.message), e);
+  // #1437：单个数据集的默认上限按比例放到 320 MB，33 MB 不再被拒；「过了上限会拒」改用小 caps 的直连库验（见下 L10b），不在默认上限下真写 320 MB
   e = await refused(() => big.append('wide', mk(1500, N), ctx()));
-  ok('L10 默认上限：数据集写到 33 MB 被拒（单个数据集 32 MB）', e?.code === 'limit' && /单个数据集的上限/.test(e.message) && await count() === N, e);
+  ok('L10 默认上限：数据集写到 33 MB 照收（#1437 起单个数据集 320 MB）', e === null && await count() === N + 1500, e);
+  {
+    const capped = new BenchHost(join(DATA, 'capped'), benchSqlKit('sqlite'), { datasetBytes: 4096, storeBytes: 320_000_000, writeBytes: 16_000_000 });
+    const cs = await capped.store('tiny');
+    await cs.defineDataset({ name: 'tiny', columns: [{ name: 'id', type: 'integer' }, { name: 'v', type: 'text' }], key: ['id'] }, ctx());
+    const ce = await refused(() => cs.replace('tiny', Array.from({ length: 300 }, (_, i) => ({ id: i, v: 'x'.repeat(20) })), ctx()));
+    ok('L10b 过了单个数据集的上限照拒、整批未写入', ce?.code === 'limit' && /上限/.test(ce.message) && (await cs.datasets())[0].row_count === 0, ce);
+    await capped.closeAll();
+  }
 
   const flood = await Promise.all(Array.from({ length: BENCH_LIMITS.queue + 50 }, () => refused(() => big.viewVersions())));
   const busy = flood.filter((x) => x?.code === 'busy').length;
   ok('T8 排队的读写有上限：超出的报 busy，排上的都做完', busy === 49 && flood.filter((x) => x === null).length === BENCH_LIMITS.queue + 1, { busy });
-  ok('T8 之后照常可用', await count() === N && benchRuntimeStats().queued === 0);
+  ok('T8 之后照常可用', await count() === N + 1500 && benchRuntimeStats().queued === 0);
 
   // 记录卡（records，#858）：取数和表格一样跑查询、带列的说明名；来源链接在服务端核过一遍（只认 http(s)）
   {
