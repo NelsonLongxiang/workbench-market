@@ -205,9 +205,18 @@ try {
 
   const unfilteredSameOrigin = await render('same-origin');
   const unfilteredOriginCards = cardsOf(unfilteredSameOrigin.blocks.find((b) => b.type === 'records'));
-  ok('不带 origin 参数直接打开「原件与同源件」时筛选不生效，列出全部行',
-    unfilteredOriginCards.length === 12,
-    unfilteredOriginCards.length);
+  const unfilteredTableRows = unfilteredSameOrigin.blocks.find((b) => b.type === 'table')?.data?.rows ?? [];
+  ok('不带 origin 参数直接打开「原件与同源件」时，「原件」卡只列原件（6 条），下方同源表列出全部（12 条）',
+    unfilteredOriginCards.map((c) => c.title).join() === 'E1,E10,E4,E7,E8,E9'
+    && unfilteredOriginCards.every((c) => c.badges[0]?.text === '原件')
+    && unfilteredTableRows.length === 12,
+    { origins: unfilteredOriginCards.map((c) => c.title), tableCount: unfilteredTableRows.length });
+
+  const derivedOriginSearch = cardsOf((await render('same-origin', { origin: 'E2' })).blocks.find((b) => b.type === 'records'));
+  const copyOriginSearch = cardsOf((await render('same-origin', { origin: 'E3' })).blocks.find((b) => b.type === 'records'));
+  ok('在「原件与同源件」输入派生件 E2 或副本 E3 时，「原件」卡为空，不把非原件当原件展示',
+    derivedOriginSearch.length === 0 && copyOriginSearch.length === 0,
+    { e2: derivedOriginSearch.map((c) => c.title), e3: copyOriginSearch.map((c) => c.title) });
 } finally {
   db.close();
   rmSync(DATA, { recursive: true, force: true });

@@ -160,7 +160,7 @@
       { "type": "filter-bar", "fields": [ { "name": "origin", "kind": "search", "label": "原件编号" } ] },
       { "type": "records", "title": "原件",
         "query": { "dataset": "evidence_index",
-                   "filter": [ { "col": "id", "op": "=", "value": "$origin" } ],
+                   "filter": [ { "col": "kind", "op": "=", "value": "original" }, { "col": "id", "op": "=", "value": "$origin" } ],
                    "sort": [ { "col": "id" } ] },
         "title_col": "id", "badges": ["kind", "status"], "fields": ["category", "site", "sha256"], "date_col": "day",
         "links": [ { "col": "source_url", "label": "打开原件" } ],
@@ -172,7 +172,7 @@
   ] }
 ```
 
-筛选栏的字段名在查询里写成 `$名字`；**没选的筛选不生效，相当于「全部」**（直接点开「原件与同源件」页签且未填编号时也列出全部）。品类、站点下拉用 `{ dataset, col }` 取那一列出现过的值（最多 100 个）。非 `http(s)`、含账号密码或格式无效的 `source_url` 经服务端与前端双端核验一律标为无效、不生成可点链接，空地址不显示链接；完整追溯用例见 `scripts/evidence-trace-views-test.mjs`。
+筛选栏的字段名在查询里写成 `$名字`；**没选的筛选不生效，相当于「全部」**（直接点开「原件与同源件」页签且未填编号时，上方「原件」卡因固定了 `kind = original` 只列原件，输入派生件或副本编号则为空；下方同源表未填编号时列出全部行）。品类、站点下拉用 `{ dataset, col }` 取那一列出现过的值（最多 100 个）。非 `http(s)`、含账号密码或格式无效的 `source_url` 经服务端与前端双端核验一律标为无效、不生成可点链接，空地址不显示链接；完整追溯用例见 `scripts/evidence-trace-views-test.mjs`。
 
 ## 引用另一份数据集的行（写前引用守卫，`ref`，#1247）
 
