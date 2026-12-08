@@ -5,7 +5,8 @@
  *  同一个浏览器标签页跨过两次切换。核深链、静态资产、身份和代表性页面。
  *
  *  用法：node scripts/shell-rollback-drill.mjs --old-root <回退到的那棵树> [--new-root <本次的树，默认当前>]
- *  两棵树都要装好依赖并构建过 web。全新 DATA_DIR + 随机回环端口；假身份与合成口令；用完即删。 */
+ *  两棵树都要装好依赖并构建过 web。回退目标必须是换外壳前的树（没有 web/src/cordis-shell），否则直接失败：
+ *  两边是同一套外壳时这次演练量不出任何东西。全新 DATA_DIR + 随机回环端口；假身份与合成口令；用完即删。 */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -19,6 +20,11 @@ if (!oldRoot) { console.error('要给 --old-root（回退到的那棵树）'); p
 const roots = { old: resolve(oldRoot), new: resolve(flag('--new-root') ?? '.') };
 for (const root of Object.values(roots)) {
   if (!existsSync(join(root, 'web/dist/index.html'))) { console.error('缺 ' + join(root, 'web/dist') + '：先在那棵树里构建 web'); process.exit(2); }
+}
+
+if (existsSync(join(roots.old, 'web/src/cordis-shell'))) {
+  console.error('回退目标带着外壳（有 web/src/cordis-shell）：要给换外壳前的树');
+  process.exit(2);
 }
 
 const TMP = resolve('tmp/shell-rollback-drill-' + Date.now().toString(36));
