@@ -76,6 +76,7 @@
       "PUT /api/bench-views/:bench/datasets/:name  <- <anonymous>",
       "PUT /api/bench-views/:bench/datasets/:name/description  <- <anonymous>",
       "DELETE /api/bench-views/:bench/datasets/:name  <- <anonymous>",
+      "DELETE /api/bench-views/:bench/datasets/:name/retired  <- <anonymous>",
       "POST /api/bench-views/:bench/datasets/:name/rows  <- <anonymous>",
       "POST /api/bench-views/:bench/query  <- <anonymous>",
       "GET /api/bench-views/:bench/datasets/:name/snapshots  <- <anonymous>",

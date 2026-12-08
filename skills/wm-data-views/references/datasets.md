@@ -276,7 +276,7 @@
 
 ```json query
 { "dataset": "supplier_replies",
-  "filter": [ { "col": "unit_price", "op": "is_null" } ],
+  "filter": [ { "col": "unit_price", "op": "is_blank" } ],
   "sort": [ { "col": "reply_id" } ] }
 ```
 
@@ -320,6 +320,7 @@
 | `dataset_snapshot` | 手工留一份 | `bench`、`dataset`、`note` |
 | `dataset_restore` | 退回到某一份 | `bench`、`snapshot_id`（从 `dataset_snapshots` 拿）、`note` |
 | `dataset_drop` | 删掉整个数据集，腾出名额；删前自动留一份快照 | `bench`、`dataset`、`note` |
+| `dataset_purge` | 物理清理**退役中的**数据集；保留期未配置时永远拒绝（fail-closed），满了才放行；删前自动留快照 | `bench`、`dataset`、`confirm_name`（复述数据集名）、`reason`、`note` |
 
 删掉的数据集怎么恢复：`dataset_drop` 的结果里有 `snapshot_id` 和原定义 `definition`。先用 `definition` 重新 `dataset_define` 同名数据集，再 `dataset_restore` 这份快照。同名重建后再留满 5 份新快照，删前那份会被挤掉，要恢复趁早。
 

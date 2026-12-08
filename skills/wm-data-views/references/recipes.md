@@ -42,7 +42,7 @@
 看板里几处的讲究：
 
 - 进度条的总数这里是写死的月目标。总数也可以取查询的另一个输出列（`"total": "列名"`）。
-- 一个查询里**不能**分别数「全部」和「满足某个条件的」（没有按条件计数）。要「完成率」这样的数：在写入的时候算好放进数据集，或者像上面「超期」那张统计卡一样，用带筛选的查询单独数一个数。
+- 一个查询里要同时数「全部」和「满足某个条件的」，给后一项度量加 `where`（见 `query.md` 的「条件度量」），不用写入时先算好；只要后一个数时，像上面「超期」那张统计卡一样用带筛选的查询也行。
 - `count` 带 `col` 数的是「这一列不空的行」，不是「这一列等于某个值的行」。
 
 ## 给人填的提报页
@@ -231,19 +231,16 @@ AI 拆任务、推进、改终点都只是写任务表；页面自己画。先�
   ] },
   { "key": "gaps", "title": "查缺", "blocks": [
     { "type": "records", "title": "单价没回", "title_col": "reply_id", "fields": ["line_id", "verbatim"], "empty_text": "单价都回了",
-      "query": { "dataset": "supplier_replies", "filter": [ { "col": "unit_price", "op": "is_null" } ], "sort": [ { "col": "reply_id" } ] },
+      "query": { "dataset": "supplier_replies", "filter": [ { "col": "unit_price", "op": "is_blank" } ], "sort": [ { "col": "reply_id" } ] },
       "links": [ { "view": "replies", "params": { "reply_id": "reply_id" }, "label": "看这条回件" } ] },
     { "type": "records", "title": "交期没回", "title_col": "reply_id", "fields": ["line_id", "verbatim"], "empty_text": "交期都回了",
-      "query": { "dataset": "supplier_replies", "filter": [ { "col": "lead_time", "op": "is_null" } ], "sort": [ { "col": "reply_id" } ] },
-      "links": [ { "view": "replies", "params": { "reply_id": "reply_id" }, "label": "看这条回件" } ] },
-    { "type": "stat", "title": "交期写成空串", "unit": "条", "value": "v",
-      "query": { "dataset": "supplier_replies", "filter": [ { "col": "lead_time", "op": "=", "value": "" } ], "measures": [ { "as": "v", "fn": "count" } ] },
-      "tone_rules": [ { "col": "v", "op": ">", "value": 0, "tone": "danger" } ] }
+      "query": { "dataset": "supplier_replies", "filter": [ { "col": "lead_time", "op": "is_blank" } ], "sort": [ { "col": "reply_id" } ] },
+      "links": [ { "view": "replies", "params": { "reply_id": "reply_id" }, "label": "看这条回件" } ] }
   ] }
 ] }
 ```
 
-- **没回的项整个不给（空），不要写空串。** 文本列写 `""` 是一个值，`is_null` 查不出来，查缺页会漏掉它；上面那张统计卡数的就是这种行，应该一直是 0（别的文本项照样各放一张）。只写了空格的两种查法都查不到，录入方要自己避免。数字和日期列写 `""` 会直接拒收。
+- **查缺用 `is_blank`**：真正空着的、写成空串的、只敲了空格或换行的，都算没回。录入时没回的项仍然整个不给（空）：卡片上空串和没回长得一样，而 `is_null`、`not_null` 和带列的 `count` 会把空串当成填过了。数字和日期列写 `""` 会直接拒收。
 - 查缺一项一张卡：筛选条件之间是「并且」，没有「任一项为空」的写法。币种、计价单位、起订量、税运、能力依据照单价、交期那两张的写法加。
 - 下一级页签直接点开（没带编号）时筛选不生效，列出全部。
 - 链接上的编号在这一行为空时，这条链接不显示。
