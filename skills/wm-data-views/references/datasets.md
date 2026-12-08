@@ -276,7 +276,7 @@
 
 ```json query
 { "dataset": "supplier_replies",
-  "filter": [ { "col": "unit_price", "op": "is_null" } ],
+  "filter": [ { "col": "unit_price", "op": "is_blank" } ],
   "sort": [ { "col": "reply_id" } ] }
 ```
 

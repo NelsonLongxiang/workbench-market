@@ -231,19 +231,16 @@ AI 拆任务、推进、改终点都只是写任务表；页面自己画。先�
   ] },
   { "key": "gaps", "title": "查缺", "blocks": [
     { "type": "records", "title": "单价没回", "title_col": "reply_id", "fields": ["line_id", "verbatim"], "empty_text": "单价都回了",
-      "query": { "dataset": "supplier_replies", "filter": [ { "col": "unit_price", "op": "is_null" } ], "sort": [ { "col": "reply_id" } ] },
+      "query": { "dataset": "supplier_replies", "filter": [ { "col": "unit_price", "op": "is_blank" } ], "sort": [ { "col": "reply_id" } ] },
       "links": [ { "view": "replies", "params": { "reply_id": "reply_id" }, "label": "看这条回件" } ] },
     { "type": "records", "title": "交期没回", "title_col": "reply_id", "fields": ["line_id", "verbatim"], "empty_text": "交期都回了",
-      "query": { "dataset": "supplier_replies", "filter": [ { "col": "lead_time", "op": "is_null" } ], "sort": [ { "col": "reply_id" } ] },
-      "links": [ { "view": "replies", "params": { "reply_id": "reply_id" }, "label": "看这条回件" } ] },
-    { "type": "stat", "title": "交期写成空串", "unit": "条", "value": "v",
-      "query": { "dataset": "supplier_replies", "filter": [ { "col": "lead_time", "op": "=", "value": "" } ], "measures": [ { "as": "v", "fn": "count" } ] },
-      "tone_rules": [ { "col": "v", "op": ">", "value": 0, "tone": "danger" } ] }
+      "query": { "dataset": "supplier_replies", "filter": [ { "col": "lead_time", "op": "is_blank" } ], "sort": [ { "col": "reply_id" } ] },
+      "links": [ { "view": "replies", "params": { "reply_id": "reply_id" }, "label": "看这条回件" } ] }
   ] }
 ] }
 ```
 
-- **没回的项整个不给（空），不要写空串。** 文本列写 `""` 是一个值，`is_null` 查不出来，查缺页会漏掉它；上面那张统计卡数的就是这种行，应该一直是 0（别的文本项照样各放一张）。只写了空格的两种查法都查不到，录入方要自己避免。数字和日期列写 `""` 会直接拒收。
+- **查缺用 `is_blank`**：真正空着的、写成空串的、只敲了空格或换行的，都算没回。录入时没回的项仍然整个不给（空）：卡片上空串和没回长得一样，而 `is_null`、`not_null` 和带列的 `count` 会把空串当成填过了。数字和日期列写 `""` 会直接拒收。
 - 查缺一项一张卡：筛选条件之间是「并且」，没有「任一项为空」的写法。币种、计价单位、起订量、税运、能力依据照单价、交期那两张的写法加。
 - 下一级页签直接点开（没带编号）时筛选不生效，列出全部。
 - 链接上的编号在这一行为空时，这条链接不显示。
