@@ -232,6 +232,12 @@ jobs:
           PYTHON: python
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: node scripts/screenshot-gate-browser.mjs gate --base-root "$RUNNER_TEMP/shot-base" --out tmp/shot-gate
+      # 回退演练借用上面为截图门准备好的「换外壳前的树」当回退目标；撤截图门时（见上面的说明）这一步要自己准备那棵树
+      - name: "整包回退演练（#1108 U4：回退到换外壳前的整包再前进·深链、静态资产、身份、代表性页面·只对标明换外壳的 PR）"
+        if: steps.shot-needed.outputs.needed == 'yes'
+        env:
+          PYTHON: python
+        run: node scripts/shell-rollback-drill.mjs --old-root "$RUNNER_TEMP/shot-base"
       - name: 截图零差异门·差异图作附件（只在失败时传）
         if: failure()
         continue-on-error: true
