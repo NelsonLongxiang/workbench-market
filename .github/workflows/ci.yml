@@ -232,6 +232,23 @@ jobs:
           PYTHON: python
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: node scripts/screenshot-gate-browser.mjs gate --base-root "$RUNNER_TEMP/shot-base" --out tmp/shot-gate
+      # 回退演练自己备回退目标，钉在外壳进主干之前的最后一个提交上。不能借截图门的树：那是当时的 main 头，
+      # 外壳合进 main 之后两边是同一套外壳，演练什么都量不出来。截图门比的是本 PR 相对 main 有没有改动像素，照旧用 main 头。
+      - name: "整包回退演练·准备换外壳前的树（外壳进主干之前的最后一个提交·装依赖并构建 web·不入库）"
+        if: steps.shot-needed.outputs.needed == 'yes'
+        env:
+          PRE_SHELL: 8e977c2bc562917c85ca7859487098a797770eb4
+        run: |
+          git fetch --no-tags --depth=1 origin "$PRE_SHELL"
+          git worktree add --detach "$RUNNER_TEMP/rollback-base" "$PRE_SHELL"
+          cd "$RUNNER_TEMP/rollback-base"
+          pnpm install --frozen-lockfile
+          pnpm --filter web build
+      - name: "整包回退演练（#1108 U4：回退到换外壳前的整包再前进·深链、静态资产、身份、代表性页面·只对标明换外壳的 PR）"
+        if: steps.shot-needed.outputs.needed == 'yes'
+        env:
+          PYTHON: python
+        run: node scripts/shell-rollback-drill.mjs --old-root "$RUNNER_TEMP/rollback-base"
       - name: 截图零差异门·差异图作附件（只在失败时传）
         if: failure()
         continue-on-error: true
