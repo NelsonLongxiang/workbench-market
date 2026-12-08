@@ -179,15 +179,13 @@ export function evaluateClientCordisCompatibility(
       failReasons.push(`artifact-id-mismatch:expected=${expected.artifactId},actual=${artifactId}`);
     }
 
-    if (actual.lockDigest !== undefined) {
-      const actualLockDigest = typeof actual.lockDigest === 'string' && actual.lockDigest.trim() !== ''
-        ? actual.lockDigest.trim()
-        : null;
-      if (actualLockDigest === null) {
-        unverifiedReasons.push('missing-actual-lock-digest');
-      } else if (expected?.lockDigest && actualLockDigest !== expected.lockDigest.trim()) {
-        failReasons.push(`lock-digest-mismatch:expected=${expected.lockDigest.trim()},actual=${actualLockDigest}`);
-      }
+    const actualLockDigest = typeof actual.lockDigest === 'string' && actual.lockDigest.trim() !== ''
+      ? actual.lockDigest.trim()
+      : null;
+    if (actualLockDigest === null) {
+      unverifiedReasons.push('missing-actual-lock-digest');
+    } else if (expected?.lockDigest && actualLockDigest !== expected.lockDigest.trim()) {
+      failReasons.push(`lock-digest-mismatch:expected=${expected.lockDigest.trim()},actual=${actualLockDigest}`);
     }
 
     const actualByName = new Map<string, ActualClientPackage>();

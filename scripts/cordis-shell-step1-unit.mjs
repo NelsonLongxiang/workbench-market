@@ -167,6 +167,7 @@ const matchingActual = {
   resolvedCordisVersion: '4.1.0',
   cordisInstanceCount: 1,
   artifactId: 'web-build-synthetic-001',
+  lockDigest: 'sha256:synthetic-lock-001',
   packages: [
     { name: '@deepseek-ai/dsh-client-ui-slots', version: '0.2.2-rc.5', cordisPeer: '~4.1.0' },
     { name: '@deepseek-ai/dsh-client-ui-renderer', version: '0.2.2-rc.5', cordisPeer: '~4.1.0' },
@@ -357,6 +358,37 @@ ok(
     && missingManifestDigestsReport.allowCandidateShell === false
     && missingManifestDigestsReport.reasons.includes('missing-manifest-asset-digests'),
   JSON.stringify(missingManifestDigestsReport),
+);
+
+const { lockDigest: _omittedLockDigest, ...actualWithoutLockDigest } = matchingActual;
+const omittedLockDigestGate = createCandidateShellActivationGate(expectedManifest, actualWithoutLockDigest, matchingDigests);
+ok(
+  '隔离验收 3c-5（actual 缺 lockDigest 字段）：status=unverified、missing-actual-lock-digest、禁止启用',
+  omittedLockDigestGate.report.status === 'unverified'
+    && omittedLockDigestGate.report.allowCandidateShell === false
+    && omittedLockDigestGate.report.reasons.includes('missing-actual-lock-digest')
+    && omittedLockDigestGate.tryActivate(() => {}) === false,
+  JSON.stringify(omittedLockDigestGate.report),
+);
+
+const nullLockDigestGate = createCandidateShellActivationGate(expectedManifest, {
+  ...matchingActual,
+  lockDigest: null,
+}, matchingDigests);
+const blankLockDigestReport = evaluateClientCordisCompatibility(expectedManifest, {
+  ...matchingActual,
+  lockDigest: '   ',
+}, matchingDigests);
+ok(
+  '隔离验收 3c-6（actual.lockDigest 为 null 或空白）：status=unverified、missing-actual-lock-digest、禁止启用',
+  nullLockDigestGate.report.status === 'unverified'
+    && nullLockDigestGate.report.allowCandidateShell === false
+    && nullLockDigestGate.report.reasons.includes('missing-actual-lock-digest')
+    && nullLockDigestGate.tryActivate(() => {}) === false
+    && blankLockDigestReport.status === 'unverified'
+    && blankLockDigestReport.allowCandidateShell === false
+    && blankLockDigestReport.reasons.includes('missing-actual-lock-digest'),
+  JSON.stringify({ nullReport: nullLockDigestGate.report, blankReport: blankLockDigestReport }),
 );
 
 const dupPkgExpectedReport = evaluateClientCordisCompatibility({
@@ -903,18 +935,21 @@ try {
     );
   }
 
-  // 8c. THIRD_PARTY_NOTICES 覆盖全部新增依赖（含 ui-renderer 打包进产物的 use-sync-external-store）、各包版权行与 MIT 原文；server 保持 4.0.5 不动
+  // 8c. THIRD_PARTY_NOTICES 覆盖全部新增依赖（含 ui-renderer 打包进产物的 use-sync-external-store）、许可块内各包版权行与 MIT 原文；server 保持 4.0.5 不动
   const notices = readFileSync(join(rootDir, 'THIRD_PARTY_NOTICES'), 'utf8');
-  const mitClauseCount = (notices.match(/Permission is hereby granted, free of charge/g) ?? []).length;
+  const licenseBlocks = [...notices.matchAll(/```text\n([\s\S]*?)```/g)].map((m) => m[1]);
+  const licenseTextJoined = licenseBlocks.join('\n');
+  const mitClauseCount = (licenseTextJoined.match(/Permission is hereby granted, free of charge/g) ?? []).length;
   ok(
-    'E1 THIRD_PARTY_NOTICES 覆盖 Cordis、三包、immer/zustand、use-sync-external-store 及各包版权行与 MIT 原文',
+    'E1 THIRD_PARTY_NOTICES 覆盖 Cordis、三包、immer/zustand、use-sync-external-store 及许可块内各包版权行与 MIT 原文',
     notices.includes('MIT License')
+      && licenseBlocks.length >= 4
       && mitClauseCount >= 4
-      && notices.includes('Copyright (c) 2026 DeepSeek')
-      && notices.includes('Copyright (c) 2021-present Shigma')
-      && notices.includes('Copyright (c) 2017 Michel Weststrate')
-      && notices.includes('Copyright (c) 2019 Paul Henschel')
-      && notices.includes('Copyright (c) Meta Platforms, Inc. and affiliates.')
+      && licenseTextJoined.includes('Copyright (c) 2026 DeepSeek')
+      && licenseTextJoined.includes('Copyright (c) 2021-present Shigma')
+      && licenseTextJoined.includes('Copyright (c) 2017 Michel Weststrate')
+      && licenseTextJoined.includes('Copyright (c) 2019 Paul Henschel')
+      && licenseTextJoined.includes('Copyright (c) Meta Platforms, Inc. and affiliates.')
       && notices.includes('@deepseek-ai/cordis@4.1.0')
       && notices.includes('@deepseek-ai/dsh-client-store@0.2.2-rc.5')
       && notices.includes('@deepseek-ai/dsh-client-ui-slots@0.2.2-rc.5')
@@ -923,7 +958,7 @@ try {
       && notices.includes('zustand@4.5.7')
       && notices.includes('use-sync-external-store@1.6.0')
       && notices.includes(DSH_CLIENT_SOURCE_COMMIT),
-    JSON.stringify({ mitClauseCount }),
+    JSON.stringify({ licenseBlockCount: licenseBlocks.length, mitClauseCount }),
   );
   const serverPkg = JSON.parse(readFileSync(join(rootDir, 'server', 'package.json'), 'utf8'));
   const webPkg = JSON.parse(readFileSync(join(webDir, 'package.json'), 'utf8'));

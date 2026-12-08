@@ -60,6 +60,7 @@ export const EXPECTED_CLIENT_CORDIS_MANIFEST: ExpectedClientCordisManifest = Obj
   browserCordisVersion: '4.1.0',
   artifactId: 'wm-web-cordis-e1-dsh-0.2.2-rc.5',
   // 由 web/vite-cordis-manifest.mjs#computeWebCordisLockDigest(pnpm-lock.yaml) 按 wm-web-cordis-lock-v1 实时复算
+  // 升级 peer 依赖导致 pnpm-lock.yaml 变化时重算：node -e "import('node:fs').then(async fs => console.log((await import('./web/vite-cordis-manifest.mjs')).computeWebCordisLockDigest(fs.readFileSync('pnpm-lock.yaml','utf8'))))"
   lockDigest: 'sha256:5314e9b40465b51aeb81f7b5f730cdd878930856518c54cc4c6290d712451a6f',
   packages: Object.freeze([
     Object.freeze({
