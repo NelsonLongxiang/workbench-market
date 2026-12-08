@@ -1,4 +1,4 @@
-// Isolated 35-check roster regression; usage: node scripts/a2a-roster-admission-test.mjs [--expect-red].
+// Isolated roster regression; usage: node scripts/a2a-roster-admission-test.mjs [--expect-red].
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -54,6 +54,11 @@ try{
  check(storedSeat().team_label === emoji, '显示名长度按 Unicode 码点核对');
  await label(undefined, new Date(now + 1101).toISOString());
  check(storedSeat().team_label === '' && storedSeat().team === originalTeam, '新快照省略显示名会清除旧值，地址不变');
+ const role = (value, at) => call(request(active, { seatFields: { role: value }, at }));
+ const asAssistant = await role('assistant', new Date(now + 1200).toISOString());
+ check(asAssistant?.body?.roster === 'recorded' && storedSeat().role === 'assistant', '助理角色原样收下');
+ const asUnknown = await role('future-role', new Date(now + 1201).toISOString());
+ check(asUnknown?.body?.roster === 'recorded' && storedSeat().role === '', '没见过的角色记空，席位仍收下');
  const legacy='http://legacy.synthetic.invalid';db.prepare("INSERT INTO a2a_sent_tasks(task_id,kind,event_id,delivery_id,peer_root,peer_zone,created_at) VALUES (?,?,?,?,?,?,?)").run('test-legacy','delivery','test-event',0,legacy,zone,t);check((await call(request(legacy)))?.body?.roster==='host-shared','legacy delivered host still accepted, shared fingerprint isolated');
  console.log('ALL_PASS',checks);
  }

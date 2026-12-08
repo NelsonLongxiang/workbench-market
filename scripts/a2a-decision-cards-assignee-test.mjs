@@ -15,6 +15,7 @@
  *   九 节点换了不算；归属主本人的卡仍在属主清单。
  *   十 属主清单的条数上限在按归属过滤之后生效。
  *   十一 启动自检那一行接着、且不是恒过。
+ *   十二 助理和没见过的席位类型（#1435）：名册认 assistant 角色；这些卡不按角色认人，一律投属主（按来源席位投本人是 #1107 的下一片）。
  *   node scripts/a2a-decision-cards-assignee-test.mjs              测本仓库
  *   node scripts/a2a-decision-cards-assignee-test.mjs --root DIR   测另一棵目录树（旧代码应变红）
  */
@@ -231,6 +232,20 @@ try {
   const c8b = await send(card({ id: 'c-role-same', team: 'lab/canvas/Ops' }));
   ok('同角色要投：观察者卡投给观察者席位上的人', c8b.json?.status === 'stored' && cardRow('c-role-same')?.assignee_principal === 'user:beta', cardRow('c-role-same'));
   ok('这张卡在 beta 的「投给我的」清单里', (await mineOf(SESSIONS.beta)).some((s) => s.endsWith(':c-role-same')));
+  console.log('十二、助理和没见过的席位类型不按角色投给人');
+  {
+    const now = new Date().toISOString();
+    let seated = '';
+    { const d = db(); try { d.prepare("INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, seat_id, role, first_seen_at) VALUES (?, ?, ?, 'lab/canvas/Ops', 'lab/00000005', 'seat-0a1b2c3d', 'assistant', ?)").run(lab.url, lab.fp, lab.host, now); } catch (e) { seated = String(e?.message ?? e); } finally { d.close(); } }
+    ok('名册表收 assistant 角色的席位', seated === '', seated);
+    const asg = await call('POST', '/api/teams/assign', { host: lab.host, team: 'lab/canvas/Ops', seat: 'lab/00000005', seat_id: 'seat-0a1b2c3d', principal: 'user:beta' });
+    ok('前置：助理席位分给 user:beta', asg.status === 201, asg.text);
+    for (const [id, kind] of [['c-as', 'assistant'], ['c-future', 'future-role']]) {
+      const r = await send(card({ id, proposer_kind: kind, seat_id: 'seat-0a1b2c3d' }));
+      ok(`${kind} 的卡收下、归属为空（投属主）`, r.json?.status === 'stored' && (cardRow(id)?.assignee_principal ?? 'x') === '', [r.text, cardRow(id)]);
+      ok(`……属主清单有、席位上的人的「投给我的」没有`, (await ownIds(web(SESSIONS.alpha))).some((x) => x.endsWith(':' + id)) && !(await mineOf(SESSIONS.beta)).some((x) => x.endsWith(':' + id)));
+    }
+  }
   console.log('九、节点换了不算：生效分配记下的节点和现在认得出的不一致，不按它投');
   const rebind = (fp) => { const d = db(); try { return d.prepare("UPDATE seat_assignments SET key_fingerprint = ? WHERE team = 'lab/canvas/Ops' AND seat = 'lab/00000001' AND ended_at IS NULL").run(fp).changes; } finally { d.close(); } };
   ok('前置：观察者席的生效分配改记成另一把节点键', rebind('synthetic-other-key') === 1);

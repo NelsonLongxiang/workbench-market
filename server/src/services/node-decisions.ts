@@ -9,7 +9,7 @@
  */
 import type { OwnerAction, UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { vaultHasCredential } from '../vault-api.ts';
-import { sameAsShown, teamKey, waitingDecisionCard, type DecidableCard } from './a2a-decision-cards.ts';
+import { confirmableHere, sameAsShown, teamKey, waitingDecisionCard, type DecidableCard } from './a2a-decision-cards.ts';
 import { fail, NodeDelegateService, nodeFailure, object, type JsonObject, type PinnedPeer } from './node-delegate.ts';
 import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
@@ -58,6 +58,8 @@ export class NodeDecisionService extends NodeDelegateService {
     if (!this.owner(principal)) return ownerOnly();
     const card = waitingDecisionCard(ref.key_fingerprint, ref.team, ref.card_id);
     if (!card) return notWaiting();
+    // 页面上本来就不给这些卡确认入口；直接提交的在这里拒，不去碰节点
+    if (!confirmableHere(card.proposer_kind)) return fail(409, 'node_decision_not_here', '这张卡不能在市场页确认，请到节点上处理');
     if (card.rev !== ref.rev) return changed();
     const index = card.options.indexOf(option);
     if (index < 0) return fail(400, 'node_decision_option_invalid', '选的不是这张卡的选项');
