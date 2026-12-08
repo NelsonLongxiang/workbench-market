@@ -122,7 +122,7 @@
     { "name": "kind", "type": "text", "label": "类型", "lineage": "kind", "values": { "original": "原件", "derived": "派生", "copy": "同源副本" } },
     { "name": "origin", "type": "text", "label": "原件编号", "lineage": "origin" },
     { "name": "sha256", "type": "text", "label": "内容摘要", "lineage": "sha256" },
-    { "name": "source_url", "type": "text", "label": "原件地址" }
+    { "name": "source_url", "type": "text", "label": "文件地址" }
   ],
   "key": ["id"] }
 ```
@@ -136,7 +136,7 @@
 
 上面三行：E1 是原件，E2 是从它整理出来的派生件，E3 是和它同内容的副本（摘要相同）。把 E3 的摘要改成别的值再写，会被 409 拒收，点名「副本的摘要与原件 E1 不一致」。
 
-按品类、站点、日期、状态找，并从任何一份派生件或副本跳到同一个原件的页面（`links` 的第一项是原件网址，第二项是本台另一个页签，带着这一行的原件编号去看指向它的派生件与副本；原件那一行自己的编号就是它们的 `origin`）。**原件自己没有「看同源件」链接**：原件的 `origin` 是空的，链接的参数有一项为空就不显示；在原件上要看同源的，到「同源件」页签把它的编号输进搜索框。同源件页签列出的是指向它的派生件与副本，不含原件自己：
+按品类、站点、日期、状态找，并从任何一份派生件或副本追到同一个原件并打开原件入口：主列表里 `links` 的第一项「打开本件」打开这一行自己的 `source_url`，第二项「追到原件与同源件」带着这一行的 `origin` 跳到 `same-origin` 页签；`same-origin` 页签上面用 `id = $origin` 展示**原件记录卡**（带「打开原件」`http(s)` 入口），下面用 `origin = $origin` 列出指向它的全部派生件与副本。**原件自己没有「追到原件与同源件」链接**：原件的 `origin` 是空的，链接的参数有一项为空就不显示；在主列表上点原件的「打开本件」即可直接打开原件，要看指向它的同源件则到「原件与同源件」页签把原件编号输进搜索框（可同时看到原件与全部派生/副本）：
 
 ```json view-doc
 { "title": "证据索引台",
@@ -153,18 +153,26 @@
                                { "col": "day", "op": "=", "value": "$day" }, { "col": "status", "op": "=", "value": "$status" } ],
                    "sort": [ { "col": "day", "dir": "desc" } ] },
         "title_col": "id", "badges": ["kind", "status"], "fields": ["category", "site"], "details": ["origin"], "date_col": "day",
-        "links": [ { "col": "source_url", "label": "打开原件" }, { "view": "same-origin", "params": { "origin": "origin" }, "label": "看同源件" } ],
+        "links": [ { "col": "source_url", "label": "打开本件" }, { "view": "same-origin", "params": { "origin": "origin" }, "label": "追到原件与同源件" } ],
         "value_labels": { "kind": { "original": { "text": "原件", "tone": "success" }, "derived": "派生", "copy": { "text": "同源副本", "tone": "warning" } } },
         "page_size": 20, "empty_text": "没有符合条件的资料" } ] },
-    { "key": "same-origin", "title": "同源件", "blocks": [
+    { "key": "same-origin", "title": "原件与同源件", "blocks": [
       { "type": "filter-bar", "fields": [ { "name": "origin", "kind": "search", "label": "原件编号" } ] },
+      { "type": "records", "title": "原件",
+        "query": { "dataset": "evidence_index",
+                   "filter": [ { "col": "id", "op": "=", "value": "$origin" } ],
+                   "sort": [ { "col": "id" } ] },
+        "title_col": "id", "badges": ["kind", "status"], "fields": ["category", "site", "sha256"], "date_col": "day",
+        "links": [ { "col": "source_url", "label": "打开原件" } ],
+        "value_labels": { "kind": { "original": { "text": "原件", "tone": "success" }, "derived": "派生", "copy": { "text": "同源副本", "tone": "warning" } } },
+        "empty_text": "没有找到这个编号对应的原件" },
       { "type": "table", "title": "指向这个原件的派生件与副本",
         "query": { "dataset": "evidence_index", "filter": [ { "col": "origin", "op": "=", "value": "$origin" } ], "sort": [ { "col": "day" } ] },
         "columns": ["id", "kind", "day", "status", "sha256"] } ] }
   ] }
 ```
 
-筛选栏的字段名在查询里写成 `$名字`；**没选的筛选不生效，相当于「全部」**。品类、站点下拉用 `{ dataset, col }` 取那一列出现过的值（最多 100 个）。
+筛选栏的字段名在查询里写成 `$名字`；**没选的筛选不生效，相当于「全部」**（直接点开「原件与同源件」页签且未填编号时也列出全部）。品类、站点下拉用 `{ dataset, col }` 取那一列出现过的值（最多 100 个）。非 `http(s)`、含账号密码或格式无效的 `source_url` 经服务端与前端双端核验一律标为无效、不生成可点链接，空地址不显示链接；完整追溯用例见 `scripts/evidence-trace-views-test.mjs`。
 
 ## 引用另一份数据集的行（写前引用守卫，`ref`，#1247）
 
