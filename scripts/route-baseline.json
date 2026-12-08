@@ -701,6 +701,7 @@
       "testids": [
         "use-crumb-bench",
         "use-crumb-home",
+        "use-open-new",
         "use-top-back",
         "use-top-bar",
         "use-top-logo"

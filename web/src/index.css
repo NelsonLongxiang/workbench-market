@@ -304,6 +304,12 @@ body {
 /* 上一行：antd 5 的按钮图标包在 span.ant-btn-icon 里，只藏文字那个 span；按钮的名字由 aria-label 保住 */
 @media (max-width: 767px) { .wm-use-bar [data-testid=use-top-back] { padding-inline: var(--wm-space-2); } }
 .wm-bp-bar-extra > * { flex: none; }
+/* 嵌入页（/use/<卡>，GoFrame）顶栏：状态、类型、地址、右边按钮都不折行不收缩，只让面包屑截断；窄屏收起类型与地址（「新窗口」就是这个地址），「新窗口」只留图标 */
+.wm-use-bar > :not(.wm-use-crumbs):not(.wm-bp-bar-extra) { flex: none; white-space: nowrap; }
+@media (max-width: 767px) {
+  .wm-use-bar > .ant-tag, .wm-use-bar > .wm-mono { display: none; }
+  .wm-use-bar-right [data-testid=use-open-new] > span:not(.ant-btn-icon) { display: none; }
+}
 .wm-bp-head { display: flex; align-items: center; gap: var(--wm-space-4); padding: var(--wm-space-3) var(--wm-space-6); background: var(--wm-color-surface); border-bottom: 1px solid var(--wm-color-border); flex: none; flex-wrap: wrap; }
 .wm-bp-title { margin: 0; font-size: var(--wm-font-size-title); font-weight: var(--wm-font-weight-subtitle); color: var(--wm-color-text); }
 .wm-bp-tabbar { display: flex; align-items: center; gap: var(--wm-space-1); flex: 1 1 0; min-width: 0; }

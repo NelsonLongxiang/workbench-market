@@ -16,7 +16,7 @@ import { comparePixels, decodePng, encodePng } from './lib/png-pixels.mjs';
 import { gate, selfcheck } from './screenshot-gate-browser.mjs';
 import { BUILT_IN_ROUTE_MANIFEST } from '../web/src/cordis-shell/route-manifest.ts';
 import { layoutOfPath } from '../web/src/cordis-shell/layout-plan.ts';
-import { GATE_SUNSET, LAYOUTS, MASKS, PAGES, imageName, SHELL_PATHS, SHELL_SWAP_MARKERS, VIEWPORTS, compareDirs, decideGate, imageNames, isShellFile, isShellSwapPr, shellChanged, validateMasks } from './lib/screenshot-gate.mjs';
+import { APP_READY, APP_SLUG, SERVER_PATH, GATE_SUNSET, LAYOUTS, MASKS, PAGES, imageName, SHELL_PATHS, SHELL_SWAP_MARKERS, VIEWPORTS, compareDirs, decideGate, imageNames, isShellFile, isShellSwapPr, shellChanged, validateMasks } from './lib/screenshot-gate.mjs';
 
 let pass = 0, fail = 0;
 const ok = (cond, name) => { if (cond) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ ' + name); } };
@@ -95,7 +95,7 @@ console.log('两个目录的比对');
   try {
     const mk = (name, tweak) => { const d = join(dir, name); mkdirSync(d, { recursive: true }); for (const f of imageNames()) { const im = gradient(24, 18); if (tweak) tweak(f, im); writeFileSync(join(d, f), encodePng(im)); } return d; };
     const base = mk('base'), same = mk('same');
-    ok(compareDirs(base, same).every((r) => r.ok) && compareDirs(base, same).length === 22, '22 张全同：全过');
+    ok(compareDirs(base, same).every((r) => r.ok) && compareDirs(base, same).length === 26, '26 张全同：全过');
     const diff = mk('diff', (f, im) => { if (f === 'market@390.png') im.rgba[5 * 4] ^= 1; });
     const out = join(dir, 'diffs'), rows = compareDirs(base, diff, out);
     const bad = rows.filter((r) => !r.ok);
@@ -113,15 +113,32 @@ console.log('两个目录的比对');
 
 console.log('清单与「换外壳」判定');
 {
-  ok(PAGES.length === 11 && VIEWPORTS.length === 2 && imageNames().length === 22, '11 页 × 2 视口 = 22 张（U2 加了 /use/{card} 入口页，F-JSON 加了 /use/{card}/detail 数据视图页）');
-  ok(PAGES.map((p) => p.url).join(' ') === '/ /team /access /market /work-items /lifecycle /settings /use/{card}/reports /use/{card} /use/{card}/detail /synthetic-unknown-page', '11 页的地址与认领时写明的一致');
+  ok(PAGES.length === 13 && VIEWPORTS.length === 2 && imageNames().length === 26, '13 页 × 2 视口 = 26 张（U2 加了 /use/{card} 入口页，F-JSON 加了 /use/{card}/detail，F-APPS 加了 /apps/{app}/ 与 /use/{app_card}）');
+  ok(PAGES.map((p) => p.url).join(' ') === '/ /team /access /market /work-items /lifecycle /settings /use/{card}/reports /use/{card} /use/{card}/detail /apps/{app}/ /use/{app_card} /synthetic-unknown-page', '13 页的地址与认领时写明的一致');
   ok(VIEWPORTS.map((v) => v.width + 'x' + v.height).join(' ') === '1440x900 390x844', '视口是 1440×900 与 390×844');
-  ok(new Set(imageNames()).size === 22, '图名不重复');
+  ok(new Set(imageNames()).size === 26, '图名不重复');
   ok(LAYOUTS.map((l) => l.id + '=' + l.plugin).join(' ') === 'shell=wm.layout.shell frameless-use=wm.layout.frameless-use', '#1108 布局轴：片 C 的两个布局插件 shell 与 frameless-use');
-  ok(PAGES.every((p) => p.layout === layoutOfPath(p.url.replace('{card}', '42'), BUILT_IN_ROUTE_MANIFEST)), '#1108 每页标的布局与路由清单选出的一致（layoutOfPath）', PAGES.map((p) => p.id + ':' + p.layout + '/' + layoutOfPath(p.url.replace('{card}', '42'), BUILT_IN_ROUTE_MANIFEST)).join(' '));
+  const fillUrl = (u) => u.replace('{app_card}', '43').replace('{app}', APP_SLUG).replace('{card}', '42');
+  ok(PAGES.filter((p) => p.layout !== SERVER_PATH).every((p) => p.layout === layoutOfPath(fillUrl(p.url), BUILT_IN_ROUTE_MANIFEST)), '#1108 每页标的布局与路由清单选出的一致（layoutOfPath；服务端路径页除外）', PAGES.map((p) => p.id + ':' + p.layout + '/' + layoutOfPath(p.url.replace('{card}', '42'), BUILT_IN_ROUTE_MANIFEST)).join(' '));
   ok(LAYOUTS.every((l) => PAGES.some((p) => p.layout === l.id)), '#1108 矩阵两种布局都覆盖（至少一页挂在每种布局下）');
+  ok(PAGES.filter((p) => p.layout === SERVER_PATH).map((p) => p.url).join(' ') === '/apps/{app}/' && !LAYOUTS.some((l) => l.id === SERVER_PATH)
+    && !BUILT_IN_ROUTE_MANIFEST.some((r) => !r.fallback && String(r.path).startsWith('/apps')),
+    '#1108 F-APPS：/apps/ 是服务端路径，只有它标 server，不是布局插件，客户端路由清单里也没有 /apps');
+  {
+    const direct = PAGES.find((p) => p.id === 'apps-direct'), embed = PAGES.find((p) => p.id === 'use-app');
+    ok(direct?.expect === APP_READY && embed?.admin === false && embed?.layout === 'frameless-use' && embed?.frame_expect?.[1] === APP_READY
+      && PAGES.filter((p) => p.admin === false).length === 1,
+      '#1108 F-APPS：直开页截前要台自己的标记（SPA 回退画成市场就没有）；嵌入页不带管理口令开（带口令不内嵌），框里也要有同一标记');
+    const src = readFileSync(new URL('./screenshot-gate-browser.mjs', import.meta.url), 'utf8');
+    ok(src.includes('ghPublish(base, gh, { slug: APP_SLUG') && src.includes('WM_GITHUB_API: gh.api') && /setAttribute\('data-ready','yes'\)/.test(src) && src.includes('href="style.css"') && src.includes('src="app.js"'),
+      '#1108 F-APPS：种子经替身 GitHub 同步合成自产台，资源用相对路径，脚本核过样式才写就绪标记');
+    const py = readFileSync(new URL('./screenshot-gate-browser.py', import.meta.url), 'utf8');
+    ok(/if page\.get\('frame_expect'\):[\s\S]{0,200}frame_locator\(fr_sel\)\.locator\(inner\)[\s\S]{0,120}unsettled\.append/.test(py) && /no_admin if page\.get\('admin'\) is False else with_admin/.test(py),
+      '#1108 F-APPS：截图脚本核框里的台页、缺了记失败；admin: false 的页用不带口令的上下文');
+  }
   ok(imageName(PAGES.find((p) => p.id === 'home'), VIEWPORTS[0]) === 'home@1440.png' && imageName(PAGES.find((p) => p.id === 'use-entry'), VIEWPORTS[1]) === 'use-entry@frameless-use@390.png'
-    && imageNames().filter((n) => n.includes('@frameless-use@')).length === 6, '#1108 图名：shell 页保持片 D 原名；/use/{card}、/use/{card}/reports、/use/{card}/detail 写成 <页>@frameless-use@<视口>.png，共 6 张');
+    && imageNames().filter((n) => n.includes('@frameless-use@')).length === 8 && imageNames().filter((n) => n.includes('@server@')).join(' ') === 'apps-direct@server@1440.png apps-direct@server@390.png',
+    '#1108 图名：shell 页保持片 D 原名；/use/{card}、/reports、/detail、/use/{app_card} 写成 <页>@frameless-use@<视口>.png 共 8 张；/apps/{app}/ 写成 <页>@server@<视口>.png');
   {
     const src = readFileSync(new URL('./screenshot-gate-browser.mjs', import.meta.url), 'utf8');
     const viewKey = PAGES.find((p) => p.id === 'use-view')?.url.split('/').pop();
