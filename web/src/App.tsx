@@ -4,6 +4,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { retiredRedirect } from './page-paths';
 import type { BuiltInRoutePluginId } from './cordis-shell/route-manifest';
 import { ShellHostProvider, useShellLayout, useShellRoutes } from './cordis-shell/ShellContext';
+import { shellSeed } from './cordis-shell/boot-browser';
 import type { LayoutPluginId } from './cordis-shell/layout-plan';
 import { extensionRouteOverlaps, framelessUseRoutes, shellRoutesAfterExtensions, shellRoutesBeforeExtensions } from './cordis-shell/route-plan';
 import Shell from './components/Shell';
@@ -237,7 +238,7 @@ export default function App() {
   if (surface === 'control' && marketOnly(location.pathname)) return <MarketOnlyRedirect />;
 
   return (
-    <ShellHostProvider generation={gen}>
+    <ShellHostProvider generation={gen} host={shellSeed.host}>
       <AppLayout gen={gen} admin={admin} />
     </ShellHostProvider>
   );
