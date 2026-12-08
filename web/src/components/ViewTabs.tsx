@@ -2,15 +2,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Dropdown } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
+import { revealDelta } from '../view-tabs-scroll';
 
 /** 只横向滚页签条本身，避免滚动页面。 */
 function revealSelected(el: HTMLDivElement | null) {
   const selected = el?.querySelector<HTMLElement>('[role=tab][aria-selected=true]');
   if (!el || !selected) return;
-  const strip = el.getBoundingClientRect();
-  const tab = selected.getBoundingClientRect();
-  if (tab.left < strip.left) el.scrollLeft -= strip.left - tab.left;
-  else if (tab.right > strip.right) el.scrollLeft += tab.right - strip.right;
+  const delta = revealDelta(el.getBoundingClientRect(), selected.getBoundingClientRect());
+  if (delta) el.scrollLeft += delta;
 }
 
 export default function ViewTabs({ views, view, onPick, children }: { views: { key: string; title: string }[]; view: string; onPick: (key: string) => void; children: ReactNode }) {
