@@ -1472,5 +1472,76 @@ try {
   ok('U3b 本机记录读到坏值按 0 次算；原因条数和长度有上限', fromJunk.failures === 0 && fromJunk.lastReasons.length === 0 && capped.failures === 1 && capped.lastReasons.length <= 8 && capped.lastReasons.every((r) => r.length <= 160));
 }
 
+// 11. #1108 E3：旧页面逐组改成 Cordis 插件登记（首屏仍同步登记；通过自检后每组由自己的插件接手）
+{
+  const { ROUTE_GROUPS, routeSegments } = await import('../web/src/cordis-shell/route-groups.ts');
+  const { createSeededShellHost } = await import('../web/src/cordis-shell/seed.ts');
+  const { createShellBoot } = await import('../web/src/cordis-shell/boot.ts');
+  const ids = (host) => host.getRoutes().map((r) => r.id);
+  const manifestIds = BUILT_IN_ROUTE_MANIFEST.map((r) => r.pluginId);
+  const shape = (routes) => JSON.stringify(routes.map((r) => [r.id, r.path, r.layout, r.source, !!r.devOnly, !!r.fallback]));
+
+  ok('E3 首组是驾驶舱两条', JSON.stringify(ROUTE_GROUPS.map((g) => [g.name, g.pluginIds])) === JSON.stringify([['wm.group.cockpit', ['wm.page.cockpit', 'wm.page.cockpit-detail']]]));
+  const segments = routeSegments(BUILT_IN_ROUTE_MANIFEST, ROUTE_GROUPS);
+  ok('E3 清单切段：按原顺序拼回就是原清单，组内连续，组外的段没有组名',
+    segments.flatMap((s) => s.entries.map((e) => e.pluginId)).join() === manifestIds.join()
+      && segments.filter((s) => s.group).map((s) => s.group).join() === 'wm.group.cockpit'
+      && segments.length === 3);
+  const rejects = (groups) => { try { routeSegments(BUILT_IN_ROUTE_MANIFEST, groups); return false; } catch { return true; } };
+  ok('E3 分组写错直接报错：不连续、认不出的插件 ID、同一页进两组、重名',
+    rejects([{ name: 'wm.group.a', pluginIds: ['wm.page.cockpit', 'wm.page.settings'] }])
+      && rejects([{ name: 'wm.group.a', pluginIds: ['wm.page.nope'] }])
+      && rejects([{ name: 'wm.group.a', pluginIds: ['wm.page.cockpit'] }, { name: 'wm.group.b', pluginIds: ['wm.page.cockpit'] }])
+      && rejects([{ name: 'wm.group.a', pluginIds: ['wm.page.cockpit'] }, { name: 'wm.group.a', pluginIds: ['wm.page.settings'] }]));
+
+  const plain = createShellHost(0);
+  plain.registerBuiltInRoutes();
+  const seeded = createSeededShellHost(0);
+  ok('E3 分组登记出来的首屏路由表和不分组时逐条相同（同步，不等任何东西）', shape(seeded.host.getRoutes()) === shape(plain.getRoutes()));
+
+  const boot = createShellBoot({
+    expected: expectedManifest,
+    collect: async () => ({ actual: matchingActual, loadedAssetDigests: matchingDigests }),
+    seeded, storage: null, logError: () => {}, now: () => 'x',
+  });
+  const before = seeded.host.getRoutes();
+  let notified = 0;
+  const unsubscribe = seeded.host.subscribe(() => { notified += 1; });
+  let statesAtPublish = null;
+  boot.subscribe(() => { statesAtPublish = [...boot.getSnapshot().shell.groups.values()].map((f) => f.state); });
+  await boot.start();
+  const { shell, status } = boot.getSnapshot();
+  ok('E3 接手：每组一个已经装好的 Cordis 插件，路由表是同一个数组、订阅者一次也没被通知',
+    status === 'active' && [...shell.groups.keys()].join() === 'wm.group.cockpit' && seeded.host.getRoutes() === before && notified === 0,
+    JSON.stringify({ status, notified }));
+  ok('E3 宣布接手成功的那一刻，各组插件已经装好', JSON.stringify(statesAtPublish) === '[2]', JSON.stringify(statesAtPublish));
+  unsubscribe();
+  await shell.groups.get('wm.group.cockpit').dispose();
+  ok('E3 停掉驾驶舱这个插件：恰好少这两条，其余原顺序不动',
+    ids(seeded.host).join() === manifestIds.filter((id) => !id.startsWith('wm.page.cockpit')).join(), ids(seeded.host).join());
+  await shell.dispose();
+  ok('E3 停掉整个外壳：路由与布局全撤', ids(seeded.host).length === 0 && seeded.host.getSlots(LAYOUT_SLOT_ID).length === 0);
+
+  const early = createSeededShellHost(0);
+  const gate2 = createCandidateShellActivationGate(expectedManifest, matchingActual, matchingDigests);
+  const { createCordisShell } = await import('../web/src/cordis-shell/cordis-root.ts');
+  const hasty = createCordisShell({ gate: gate2, host: early.host, contributions: early.handover, groups: early.groups });
+  const stopping = hasty.dispose();
+  const gone = ids(early.host).join();
+  await stopping;
+  ok('E3 组插件还没装好就停外壳：这一组的路由在调用当下就撤掉，之后也不回来', gone === '' && ids(early.host).length === 0, gone);
+
+  const broken = createSeededShellHost(0);
+  const errors = [];
+  const failing = createShellBoot({
+    expected: expectedManifest,
+    collect: async () => ({ actual: matchingActual, loadedAssetDigests: matchingDigests }),
+    seeded: { ...broken, groups: [{ name: 'wm.group.broken', contribution: () => { throw new Error('synthetic-group-error'); } }] },
+    storage: null, logError: (m) => errors.push(m), now: () => 'x',
+  });
+  await failing.start();
+  ok('E3 某组接手出错：按回落处理，首屏的路由一条不少', failing.getSnapshot().status === 'fallback' && errors.length === 1 && ids(broken.host).join() === manifestIds.join());
+}
+
 console.log(`\ncordis-shell-step1-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
