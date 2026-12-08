@@ -3,7 +3,7 @@
  *
  * 一组是内置路由清单里连续的一段。首屏仍按清单原顺序同步登记（`ctx.plugin` 是异步装载，经它登记首屏会取到空表）；
  * 启用前门通过后，每组由自己的一个 Cordis 插件接手，停掉它路由表里恰好少掉这一组。
- * 迁一组就是往下面这张表里添一行；组外的路由仍归根上下文。
+ * 内置路由现在全部在下面这张表里；以后清单里加页而没分组，它归根上下文（单测会提醒）。
  */
 import type { BuiltInRouteContribution, BuiltInRoutePluginId } from './route-manifest.ts';
 
@@ -22,7 +22,9 @@ export const ROUTE_GROUPS: readonly RouteGroup[] = Object.freeze([
   group('wm.group.market', 'wm.page.market', 'wm.page.market-manage', 'wm.page.market-workbench-detail', 'wm.page.market-skill-detail'),
   group('wm.group.sops', 'wm.page.sops', 'wm.page.sop-space', 'wm.page.sop-run-detail'),
   group('wm.group.work-items', 'wm.page.attention', 'wm.page.work-items', 'wm.page.work-item-detail'),
+  group('wm.group.lifecycle-tools', 'wm.page.lifecycle', 'wm.page.mcp-gateways', 'wm.page.bench-mcp', 'wm.page.bench-datasets'),
   group('wm.group.settings', 'wm.page.vault', 'wm.page.types', 'wm.page.settings'),
+  group('wm.group.fallbacks', 'wm.page.dev-bench-blocks', 'wm.page.fallback'),
 ]);
 
 export interface RouteSegment {

@@ -1490,7 +1490,9 @@ try {
     ['wm.group.market', ['wm.page.market', 'wm.page.market-manage', 'wm.page.market-workbench-detail', 'wm.page.market-skill-detail']],
     ['wm.group.sops', ['wm.page.sops', 'wm.page.sop-space', 'wm.page.sop-run-detail']],
     ['wm.group.work-items', ['wm.page.attention', 'wm.page.work-items', 'wm.page.work-item-detail']],
+    ['wm.group.lifecycle-tools', ['wm.page.lifecycle', 'wm.page.mcp-gateways', 'wm.page.bench-mcp', 'wm.page.bench-datasets']],
     ['wm.group.settings', ['wm.page.vault', 'wm.page.types', 'wm.page.settings']],
+    ['wm.group.fallbacks', ['wm.page.dev-bench-blocks', 'wm.page.fallback']],
   ];
   const groupNames = EXPECTED_GROUPS.map(([name]) => name).join();
   ok('E3 分组表和分片表一致', JSON.stringify(ROUTE_GROUPS.map((g) => [g.name, g.pluginIds])) === JSON.stringify(EXPECTED_GROUPS), JSON.stringify(ROUTE_GROUPS.map((g) => g.name)));
@@ -1499,6 +1501,8 @@ try {
     segments.flatMap((s) => s.entries.map((e) => e.pluginId)).join() === manifestIds.join()
       && segments.filter((s) => s.group).map((s) => s.group).join() === groupNames
       && segments.every((s, i) => i === 0 || s.group !== segments[i - 1].group));
+  ok('E3 内置路由全部分进了组，根效果里不再剩内置路由', segments.every((s) => s.group !== null)
+    && ROUTE_GROUPS.flatMap((g) => g.pluginIds).length === manifestIds.length);
   const rejects = (groups) => { try { routeSegments(BUILT_IN_ROUTE_MANIFEST, groups); return false; } catch { return true; } };
   ok('E3 分组写错直接报错：不连续、认不出的插件 ID、同一页进两组、重名',
     rejects([{ name: 'wm.group.a', pluginIds: ['wm.page.cockpit', 'wm.page.settings'] }])
