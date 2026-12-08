@@ -1603,6 +1603,8 @@ addColumnIfMissing('work_item_verify_spec_bindings', 'check_attempts INTEGER NOT
 addColumnIfMissing('work_item_verify_spec_bindings', 'check_next_at INTEGER');
 addColumnIfMissing('work_item_verify_spec_bindings', "check_reason TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('work_item_verify_spec_bindings', 'check_version INTEGER NOT NULL DEFAULT 0');
+// 来源核对通过时记下构造里没进判据的条款（判据全文里没有它们，确认人另外看这里）；空串 = 没记到，不等于没有
+addColumnIfMissing('work_item_verify_spec_bindings', "unjudged_json TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('work_item_verify_submissions', "workspace TEXT NOT NULL DEFAULT ''");
 // 本片之前落下的候选和确认没有经过来源核验、认人也松，一律作废（幂等：本片之后的行 check_version = 1，不受影响）
 {
@@ -1828,11 +1830,12 @@ CREATE TABLE IF NOT EXISTS a2a_decision_cards (
   PRIMARY KEY (peer_root, key_fingerprint, team, card_id)
 );
 CREATE INDEX IF NOT EXISTS idx_a2a_decision_cards_state ON a2a_decision_cards (state, received_at);
-CREATE INDEX IF NOT EXISTS idx_a2a_decision_cards_assignee ON a2a_decision_cards (assignee_principal, state);
 `);
 // #1107 B-2：决策卡按人投递——卡在「新落库/版本前进」那一次解析出的席位归属（空串 = 投属主）；旧卡一律按投属主读。
 // 放在建表之后：新库先建表再补列；旧库 CREATE TABLE 是空操作、由这里补列。表刚建好时该列必不存在，只有并发双进程这种罕见竞态会「列已在」。
 try { addColumnIfMissing('a2a_decision_cards', "assignee_principal TEXT NOT NULL DEFAULT ''"); } catch { /* 列已在 */ }
+// 归属列的索引必须在补列之后建：早于 #1107 B-2 的旧库里这张表没有 assignee_principal，建表那句是空操作，列要靠上面补；索引放在建表同一块里会先于补列、旧库打不开（scripts/upgrade-smoke.mjs 的「旧库升级」用例钉住这个顺序）。
+db.exec('CREATE INDEX IF NOT EXISTS idx_a2a_decision_cards_assignee ON a2a_decision_cards (assignee_principal, state)');
 
 // 「安排一件事」（POST /api/work-items）的请求记账：一个人（requester）的一个幂等键一行。同一个人同一个键再发，回第一次的结果；
 //   键相同、请求体不同（body_sha256 对不上）拒。限流也按这张表数（每人最近一分钟、一天各几行）。时间、id 都由代码生成后传进来。
@@ -2080,8 +2083,6 @@ CREATE TABLE IF NOT EXISTS report_dimension_events (
 CREATE INDEX IF NOT EXISTS idx_report_dimension_events_dim ON report_dimension_events (dimension_id, seq);
 CREATE TRIGGER IF NOT EXISTS report_dimensions_no_delete BEFORE DELETE ON report_dimensions
   BEGIN SELECT RAISE(ABORT, '报告维度不删除，撤了只读'); END;
-CREATE TRIGGER IF NOT EXISTS report_dimensions_no_replace BEFORE INSERT ON report_dimensions WHEN EXISTS (SELECT 1 FROM report_dimensions WHERE id = NEW.id)
-  BEGIN SELECT RAISE(ABORT, '报告维度不删除，也不能用同一个标识覆盖'); END;
 CREATE TRIGGER IF NOT EXISTS report_dimensions_fixed BEFORE UPDATE ON report_dimensions WHEN NEW.id IS NOT OLD.id OR NEW.area_id IS NOT OLD.area_id
   BEGIN SELECT RAISE(ABORT, '报告维度的标识和所属领域建好不改'); END;
 CREATE TRIGGER IF NOT EXISTS report_dimensions_active_insert BEFORE INSERT ON report_dimensions WHEN NEW.active_version IS NOT NULL
@@ -2105,8 +2106,6 @@ CREATE TRIGGER IF NOT EXISTS report_templates_no_update BEFORE UPDATE ON report_
   BEGIN SELECT RAISE(ABORT, '模板版本建好不能改'); END;
 CREATE TRIGGER IF NOT EXISTS report_templates_no_delete BEFORE DELETE ON report_templates
   BEGIN SELECT RAISE(ABORT, '模板版本不能删'); END;
-CREATE TRIGGER IF NOT EXISTS report_templates_no_replace BEFORE INSERT ON report_templates WHEN EXISTS (SELECT 1 FROM report_templates WHERE dimension_id = NEW.dimension_id AND version = NEW.version)
-  BEGIN SELECT RAISE(ABORT, '模板版本不能覆盖'); END;
 CREATE TRIGGER IF NOT EXISTS report_template_reviews_exists BEFORE INSERT ON report_template_reviews
   WHEN NOT EXISTS (SELECT 1 FROM report_templates WHERE dimension_id = NEW.dimension_id AND version = NEW.version)
   BEGIN SELECT RAISE(ABORT, '只能复核已有的模板版本'); END;
@@ -2121,9 +2120,6 @@ CREATE TRIGGER IF NOT EXISTS report_template_reviews_identified BEFORE INSERT ON
 CREATE TRIGGER IF NOT EXISTS report_templates_criteria_author_identified BEFORE INSERT ON report_templates
   WHEN NEW.kind = 'criteria' AND (NEW.created_by_principal IS NULL OR NEW.created_by_principal = '')
   BEGIN SELECT RAISE(ABORT, '判据类版本的作者要认得出是谁（主体不能为空）'); END;
-CREATE TRIGGER IF NOT EXISTS report_template_reviews_no_replace BEFORE INSERT ON report_template_reviews
-  WHEN EXISTS (SELECT 1 FROM report_template_reviews WHERE dimension_id = NEW.dimension_id AND version = NEW.version)
-  BEGIN SELECT RAISE(ABORT, '一版只复核一次'); END;
 CREATE TRIGGER IF NOT EXISTS report_template_reviews_no_update BEFORE UPDATE ON report_template_reviews
   BEGIN SELECT RAISE(ABORT, '复核记录建好不能改'); END;
 CREATE TRIGGER IF NOT EXISTS report_template_reviews_no_delete BEFORE DELETE ON report_template_reviews
@@ -2135,6 +2131,9 @@ CREATE TRIGGER IF NOT EXISTS report_dimension_events_no_delete BEFORE DELETE ON 
 CREATE TRIGGER IF NOT EXISTS report_dimension_events_no_replace BEFORE INSERT ON report_dimension_events WHEN EXISTS (SELECT 1 FROM report_dimension_events WHERE seq = NEW.seq)
   BEGIN SELECT RAISE(ABORT, 'report_dimension_events 只增不改'); END;
 `);
+ensureOwnKeyNoReplace('report_dimensions', 'id = NEW.id', '报告维度不删除，也不能用同一个标识覆盖');
+ensureOwnKeyNoReplace('report_templates', 'dimension_id = NEW.dimension_id AND version = NEW.version', '模板版本不能覆盖');
+ensureOwnKeyNoReplace('report_template_reviews', 'dimension_id = NEW.dimension_id AND version = NEW.version', '一版只复核一次');
 // 起草责任人的共同作者身份和不可变模板版本一起提交。
 addColumnIfMissing('report_templates', 'draft_author_principal TEXT REFERENCES principals (id)');
 db.exec(`CREATE TRIGGER IF NOT EXISTS report_template_reviews_not_draft_author BEFORE INSERT ON report_template_reviews
@@ -2164,9 +2163,6 @@ CREATE TRIGGER IF NOT EXISTS report_template_owner_exemptions_no_update BEFORE U
   BEGIN SELECT RAISE(ABORT, '属主豁免记录建好不能改'); END;
 CREATE TRIGGER IF NOT EXISTS report_template_owner_exemptions_no_delete BEFORE DELETE ON report_template_owner_exemptions
   BEGIN SELECT RAISE(ABORT, '属主豁免记录不能删'); END;
-CREATE TRIGGER IF NOT EXISTS report_template_owner_exemptions_no_replace BEFORE INSERT ON report_template_owner_exemptions
-  WHEN EXISTS (SELECT 1 FROM report_template_owner_exemptions WHERE dimension_id = NEW.dimension_id AND version = NEW.version)
-  BEGIN SELECT RAISE(ABORT, '属主豁免记录不能覆盖'); END;
 -- 台级报告对象显示名映射（#1245）：不重生成、不改冻结报告正文，报告无 inputs.fields.subject_name 时兜底显示中文名
 CREATE TABLE IF NOT EXISTS bench_report_subject_names (
   bench TEXT NOT NULL CHECK (bench <> ''),
@@ -2187,6 +2183,7 @@ CREATE TABLE IF NOT EXISTS bench_report_archives (
 );
 CREATE INDEX IF NOT EXISTS idx_bench_report_archives_bench ON bench_report_archives (bench, archived_at);
 `);
+ensureOwnKeyNoReplace('report_template_owner_exemptions', 'dimension_id = NEW.dimension_id AND version = NEW.version', '属主豁免记录不能覆盖');
 /** 生效指针的守卫按版本认属主豁免（#1057）。旧库上要把 #1046 建的旧定义换掉：经 ensureTrigger 在事务里比了再换，多个进程同时启动也不撞 */
 export const REPORT_DIMENSIONS_ACTIVE_REVIEWED_SQL = `CREATE TRIGGER report_dimensions_active_reviewed BEFORE UPDATE OF active_version ON report_dimensions
   WHEN NEW.active_version IS NOT NULL
@@ -2950,6 +2947,7 @@ export const APPEND_ONLY_TRIGGERS: readonly string[] = [
 const ROWID_GUARDED_TRIGGERS: readonly string[] = [
   'work_items_no_replace', 'work_item_requests_no_replace', 'work_item_closure_batches_no_replace', 'sop_run_closure_batches_no_replace',
   'areas_no_replace', 'area_specs_no_replace',
+  'report_dimensions_no_replace', 'report_templates_no_replace', 'report_template_reviews_no_replace', 'report_template_owner_exemptions_no_replace',
 ];
 /**
  * 启动自检用（market.db.append-only-guarded）。理由只给代号，不带库里的内容。判断都按 SQLite 的错误码（errcode），不看报错的文字。
@@ -3178,6 +3176,38 @@ function benchDatasetLifecycleSchema(d: BenchDialect): string[] {
   ];
 }
 
+/**
+ * #994：台库里只插入、从不改也不清旧的三张记录表——数据集停用/恢复的回执、报告绑定的停用记录、绑定操作号回执。
+ * 改掉或删掉一行会让回执变样、停用的绑定重新生效，所以库层守三样：不能改、不能删、不能用同一个键覆盖。
+ * 覆盖要单独守（SQLite 的 REPLACE 是先删后插，BEFORE UPDATE / DELETE 看不到）；这三张的主键都不是行号，SQLite 里撞行号同样是覆盖。
+ * 覆盖那句话里带 duplicate key：守卫抢在唯一约束前面报错，台库事务层靠这个记号译成「冲突」。
+ */
+const BENCH_LEDGER_TABLES = [
+  { table: 'bs_dataset_operations', key: 'operation_id = NEW.operation_id' },
+  { table: 'bs_report_binding_stops', key: 'dimension_id = NEW.dimension_id AND version = NEW.version' },
+  { table: 'bs_report_binding_operations', key: 'operation_id = NEW.operation_id' },
+] as const;
+function benchLedgerGuards(d: BenchDialect): string[] {
+  return BENCH_LEDGER_TABLES.flatMap(({ table, key }) => {
+    const guards = [
+      { name: `${table}_no_update`, on: 'UPDATE', when: '', msg: `${table} 的记录写下后不能改（#994）` },
+      { name: `${table}_no_delete`, on: 'DELETE', when: '', msg: `${table} 的记录不能删（#994）` },
+      { name: `${table}_no_replace`, on: 'INSERT', when: d === 'sqlite' ? `(${key}) OR rowid = NEW.rowid` : key, msg: `${table} 不能用同一个键覆盖（duplicate key；#994）` },
+    ];
+    return guards.flatMap(({ name, on, when, msg }) => d === 'sqlite'
+      ? [`CREATE TRIGGER IF NOT EXISTS ${name} BEFORE ${on} ON ${table}
+${when ? `WHEN EXISTS (SELECT 1 FROM ${table} WHERE ${when})\n` : ''}BEGIN SELECT RAISE(ABORT, '${msg}'); END`]
+      : [
+        `CREATE OR REPLACE FUNCTION ${name}_fn() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+${when ? `  IF EXISTS (SELECT 1 FROM ${table} WHERE ${when}) THEN\n    RAISE EXCEPTION '${msg}';\n  END IF;\n  RETURN NEW;` : `  RAISE EXCEPTION '${msg}';`}
+END;
+$$`,
+        `CREATE OR REPLACE TRIGGER ${name} BEFORE ${on} ON ${table} FOR EACH ROW EXECUTE FUNCTION ${name}_fn()`,
+      ]);
+  });
+}
+
 function benchReportWriteFence(d: BenchDialect): string[] {
   return d === 'sqlite' ? ['bs_report_bindings', 'bs_reports'].map(table =>
     `CREATE TRIGGER IF NOT EXISTS ${table}_protocol_insert BEFORE INSERT ON ${table}
@@ -3357,6 +3387,8 @@ export type BenchSqlKit = {
   datasetDescriptionExists: string;
   bindingWriteFence: string[];
   bindingOperationSchema: string;
+  /** #994：三张只插入的记录表的守护（开库时在 bindingOperationSchema 之后执行） */
+  ledgerGuards: string[];
   schemaVersion: number;
   /** 附加的表 bs_vars 和它的试读（开库不建、不试；第一次写常量、变量时才建，见 BENCH_STORE_SCHEMA_VERSION） */
   varsSchema: string[];
@@ -3414,6 +3446,7 @@ export function benchSqlKit(d: BenchDialect): BenchSqlKit {
       : "SELECT 1 AS x FROM pragma_table_info('bs_dataset_catalog') WHERE name = 'description'",
     bindingWriteFence: benchReportWriteFence(d),
     bindingOperationSchema: 'CREATE TABLE IF NOT EXISTS bs_report_binding_operations (operation_id TEXT PRIMARY KEY, snapshot_sha256 TEXT NOT NULL, dimension_id TEXT NOT NULL, version INTEGER NOT NULL, FOREIGN KEY (dimension_id, version) REFERENCES bs_report_bindings (dimension_id, version))',
+    ledgerGuards: benchLedgerGuards(d),
     varsSchema: benchStoreVarsSchema(),
     varsProbes: ['SELECT key, kind, value, revision, updated_by, owner, created_at, updated_at FROM bs_vars WHERE 1 = 0'],
     varsExists: d === 'postgres'
@@ -3470,6 +3503,8 @@ export function benchSqlKit(d: BenchDialect): BenchSqlKit {
   const cols = tableColumns('tasks') as { name: string }[];
   if (!cols.some(c=>c.name==='intake_run_id')) db.exec('ALTER TABLE tasks ADD COLUMN intake_run_id INTEGER REFERENCES sop_runs(id)');
   if (!cols.some(c=>c.name==='template_version')) db.exec('ALTER TABLE tasks ADD COLUMN template_version INTEGER');
+  // 任务级 agent 派发开关：B3（6edc2ff69）只把它写进了建表语句、没写补列；B1（17f5ddf3d）到 B3 之间建的库里 tasks 没有这一列，升级后读它会抛 no such column。这里补上（有就跳过；旧行取默认 0 = 关）。
+  addColumnIfMissing('tasks', 'agent_dispatch_enabled INTEGER NOT NULL DEFAULT 0');
   db.exec('DROP INDEX IF EXISTS idx_tasks_material; CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_intake_run ON tasks(intake_run_id) WHERE intake_run_id IS NOT NULL');
 }
 

@@ -12,6 +12,8 @@
  *      · 回填：可派发且已验证的事件有事项，只通知/未验证事件不新建；已有事项保留，第二次启动不补建。
  *   3. 回滚：再用基线的代码指向升级后的数据目录启动——自检全过，读、写（新建工作台、台数据提交、开录入）、凭据库都正常。
  *   4. 再上线：本检出的代码再启动一次，自检全过；只通知事件不新建事项，回滚期间旧代码已建的事项保留。
+ *   0. 旧库升级（不需要基线）：决策卡表缺 assignee_principal 列的旧库要能打开（先建索引后补列会抛 no such column）；
+ *      同一类还有任务表缺 agent_dispatch_enabled 列（只写进建表语句、没写补列）；`--case old-cards` / `--case old-tasks` 各只跑一条。
  *   台库（数据视图）穿插在里面：入口缺省开着，升级本身不建台库、不登记台；开着入口建一个合成台、写数据之后，
  *   回滚到基线（它不认识台库）不动库文件，再上线后台库原样读得出来、再打开一次表结构不变。
  *
@@ -96,10 +98,21 @@ const UPGRADE_REDEFINED = {
   sop_run_closure_batches_no_replace: ownKeyNoReplace('sop_run_closure_batches', 'batch = NEW.batch AND action = NEW.action', 'sop_run_closure_batches 只增不改'),
   areas_no_replace: ownKeyNoReplace('areas', 'id = NEW.id', '领域不删除，也不能用同一个标识覆盖'),
   area_specs_no_replace: ownKeyNoReplace('area_specs', 'area_id = NEW.area_id AND version = NEW.version', '规范版本不能覆盖'),
+  report_dimensions_no_replace: ownKeyNoReplace('report_dimensions', 'id = NEW.id', '报告维度不删除，也不能用同一个标识覆盖'),
+  report_templates_no_replace: ownKeyNoReplace('report_templates', 'dimension_id = NEW.dimension_id AND version = NEW.version', '模板版本不能覆盖'),
+  report_template_reviews_no_replace: ownKeyNoReplace('report_template_reviews', 'dimension_id = NEW.dimension_id AND version = NEW.version', '一版只复核一次'),
+  report_template_owner_exemptions_no_replace: ownKeyNoReplace('report_template_owner_exemptions', 'dimension_id = NEW.dimension_id AND version = NEW.version', '属主豁免记录不能覆盖'),
 };
-/** 基线里的索引、触发器、视图哪些变了（没了，或者定义变了且不是上面写死的那一版） */
+/**
+ * 整表重建后只换了缩进的触发器：team_events 放宽事件种类时整表迁移（#1249、#1269），同样的触发器按另一种缩进重建。
+ * 只认这三条、只忽略每行开头的缩进；别的字符变了、换行没了、触发器没了，照样算改了。
+ */
+const REINDENTED_BY_REBUILD = new Set(['team_events_no_update', 'team_events_no_delete', 'team_events_no_replace']);
+const unindent = (sql) => String(sql).replace(/\r?\n[ \t]*/g, '\n');
+const onlyReindented = (n, a, b) => REINDENTED_BY_REBUILD.has(n) && unindent(a) === unindent(b);
+/** 基线里的索引、触发器、视图哪些变了（没了，或者定义变了且不是上面写死的那一版、也不只是重建时换了缩进） */
 function objectsChanged(beforeNamed, afterNamed) {
-  return Object.keys(beforeNamed).filter((n) => afterNamed[n] !== beforeNamed[n] && !(Object.hasOwn(UPGRADE_REDEFINED, n) && afterNamed[n] === UPGRADE_REDEFINED[n]));
+  return Object.keys(beforeNamed).filter((n) => afterNamed[n] !== beforeNamed[n] && !(Object.hasOwn(UPGRADE_REDEFINED, n) && afterNamed[n] === UPGRADE_REDEFINED[n]) && !onlyReindented(n, beforeNamed[n], afterNamed[n]));
 }
 
 // 台库匿名守卫按具名契约核对；与实现独立列出，不能用实现自己的清单证明自己没有漏项。
@@ -162,6 +175,16 @@ if (argv.includes('--selftest')) {
     t('写死的那条没了：算改了', objectsChanged({ [name]: old }, {}), true);
     t('别的触发器换成同一段文字：算改了', objectsChanged({ other: old }, { other: next }), true);
     t('没写死的对象定义变了：算改了', objectsChanged({ idx: 'index|t|a' }, { idx: 'index|t|b' }), true);
+  }
+  for (const name of ['team_events_no_update', 'team_events_no_delete', 'team_events_no_replace']) {
+    const a = `trigger|team_events|CREATE TRIGGER ${name} X ON team_events\n  BEGIN SELECT RAISE(ABORT, 'team_events 只增不改'); END`;
+    const b = a.replace('\n  ', '\n        ');
+    t(`${name} 重建后只换了缩进：放行`, objectsChanged({ [name]: a }, { [name]: b }), false);
+    t(`${name} 报错文字里多一个空格：算改了`, objectsChanged({ [name]: a }, { [name]: b.replace('team_events 只增', 'team_events  只增') }), true);
+    t(`${name} 动作换掉：算改了`, objectsChanged({ [name]: a }, { [name]: b.replace('RAISE(ABORT', 'RAISE(IGNORE') }), true);
+    t(`${name} 换行没了：算改了`, objectsChanged({ [name]: a }, { [name]: a.replace('\n  ', ' ') }), true);
+    t(`${name} 没了：算改了`, objectsChanged({ [name]: a }, {}), true);
+    t(`别的触发器同样只换缩进（对照 ${name}）：算改了`, objectsChanged({ other: a }, { other: b }), true);
   }
   for (const { label, passed } of baseResolutionChecks()) t(label, passed ? [] : ['baseline lookup mismatch'], false);
   console.log(`\nupgrade-smoke 自检：${ok} 过，${bad} 没过`);
@@ -439,8 +462,57 @@ function benchSchema() {
 
 function cleanup() { if (!KEEP) rmSync(OUT, { recursive: true, force: true }); }
 
+// ---------- 旧库升级：表早于某列，库模块要能打开并补上 ----------
+// 不需要基线代码：先让本检出的库模块建一份完整的库，按需写一行种子数据，再把某一列（和它的索引）拆掉，还原成「列加进来之前」的旧表，然后再打开一次。
+// 先建索引后补列、或者列只写进建表语句没写补列，在干净库上都看不出（建表自带列），只有旧表缺这一列时才露出来：前者抛 no such column，后者悄悄缺列。
+function oldShapeCase({ dir: sub, setup = '', drop, absentSql, probe, expect }) {
+  const dir = join(OUT, sub);
+  rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'workbench-market.db');
+  const open = () => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e',
+    'const { db } = await import(' + JSON.stringify(pathToFileURL(join(HEAD, 'server', 'src', 'db.ts')).href) + ');' + probe],
+    { cwd: join(HEAD, 'server'), env: sandboxEnv({ DATA_DIR: dir }), encoding: 'utf8', timeout: 120_000 });
+  const first = open();
+  if (first.status !== 0) return { ok: false, detail: '干净库都打不开：' + String(first.stderr).slice(-300) };
+  const d = new DatabaseSync(file);
+  try { if (setup) d.exec(setup); d.exec(drop); }
+  catch (e) { d.close(); return { ok: false, detail: '拆列失败（夹具没立起来）：' + String(e?.message ?? e).slice(0, 200) }; }
+  const stillThere = d.prepare(absentSql).get();
+  d.close();
+  if (stillThere) return { ok: false, detail: '夹具没立起来：列还在' };
+  const second = open();
+  const out = String(second.stdout).trim();
+  return { ok: second.status === 0 && out === expect, detail: second.status === 0 ? out : String(second.stderr).split('\n').find((l) => /no such column|Error/.test(l))?.slice(0, 200) ?? String(second.stderr).slice(-300) };
+}
+// 决策卡表（#1107 B-2 加 assignee_principal）：列补上，索引在，而且索引列顺序是（assignee_principal, state）
+const oldDecisionCardsCase = () => oldShapeCase({
+  dir: 'old-cards',
+  drop: 'DROP INDEX IF EXISTS idx_a2a_decision_cards_assignee; ALTER TABLE a2a_decision_cards DROP COLUMN assignee_principal;',
+  absentSql: "SELECT 1 FROM pragma_table_info('a2a_decision_cards') WHERE name = 'assignee_principal'",
+  probe: "const col = db.prepare(\"SELECT 1 FROM pragma_table_info('a2a_decision_cards') WHERE name = 'assignee_principal'\").get() ? 1 : 0;" +
+    "const idx = db.prepare(\"SELECT group_concat(name) AS c FROM (SELECT name FROM pragma_index_info('idx_a2a_decision_cards_assignee') ORDER BY seqno)\").get().c;" +
+    "console.log('OPEN_OK col=' + col + ' idx=' + idx);",
+  expect: 'OPEN_OK col=1 idx=assignee_principal,state',
+});
+// 任务表（B1 17f5ddf3d 建表时没有 agent_dispatch_enabled，B3 6edc2ff69 只写进建表语句）：列补上，旧行取默认 0
+const oldTasksCase = () => oldShapeCase({
+  dir: 'old-tasks',
+  setup: "INSERT INTO tasks (title) VALUES ('syn-old-task');",
+  drop: 'ALTER TABLE tasks DROP COLUMN agent_dispatch_enabled;',
+  absentSql: "SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'agent_dispatch_enabled'",
+  probe: "const col = db.prepare(\"SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'agent_dispatch_enabled'\").get() ? 1 : 0;" +
+    "const row = col ? db.prepare(\"SELECT agent_dispatch_enabled AS v FROM tasks WHERE title = 'syn-old-task'\").get() : null;" +
+    "console.log('OPEN_OK col=' + col + ' value=' + (row ? row.v : 'none'));",
+  expect: 'OPEN_OK col=1 value=0',
+});
+
 // ---------- 主流程 ----------
 rmSync(OUT, { recursive: true, force: true });
+const ONLY = { 'old-cards': oldDecisionCardsCase, 'old-tasks': oldTasksCase }[opt('--case') ?? ''];
+if (ONLY) { // 只跑一条旧库升级（排查、变异用）：--case old-cards | old-tasks
+  mkdirSync(OUT, { recursive: true });
+  const r = ONLY(); console.log(`  ${r.ok ? '✓' : '✗'} 旧库升级：${r.detail}`); cleanup(); process.exit(r.ok ? 0 : 1);
+}
 for (const d of ['home', 'tmp', 'data']) mkdirSync(join(OUT, d), { recursive: true });
 const baseSha = resolveBase(BASE_REF, git);
 if (!baseSha) die(`取不到基线 ${BASE_REF}`);
@@ -451,6 +523,9 @@ const DATA = join(OUT, 'data');
 const DB = join(DATA, 'workbench-market.db');
 const report = {};
 try {
+  // 0. 旧库升级：a2a_decision_cards 缺 assignee_principal 列的旧表，库模块要能打开、补上列、建好索引
+  { const r = oldDecisionCardsCase(); check(r.ok, '旧库升级：决策卡表缺 assignee_principal 列的旧库能打开，补列后索引在、列顺序是（assignee_principal, state）（先建索引后补列会抛 no such column）', r.detail); }
+  { const r = oldTasksCase(); check(r.ok, '旧库升级：任务表缺 agent_dispatch_enabled 列的旧库能打开，补列后旧行取默认 0（只写进建表语句、不补列会悄悄缺列）', r.detail); }
   // 1. 基线：建库、建凭据库、灌数据、再起一次确认
   let s = await startServer(baseTree, DATA, 'base-1'); servers.push(s);
   if (!s.ok) die(`基线在空目录上起不来：${String(typeof s.log === 'function' ? s.log() : s.log).slice(-600)}`);
@@ -579,7 +654,7 @@ try {
   for (const s of servers) await stopServer(s);
 }
 // 每条检查都无条件执行；条数对不上，说明有一段没跑到（上面已经记过 ✗ 的「跑不下去」除外）
-const EXPECTED = 29;
+const EXPECTED = 31;
 const ran = pass + fail;
 if (ran !== EXPECTED) { fail++; console.log(`  ✗ 检查条数对不上：记了 ${ran} 条，应为 ${EXPECTED} 条`); }
 const line = `${pass} 通过 / ${fail} 失败`;

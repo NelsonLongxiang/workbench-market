@@ -56,7 +56,7 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['grantRows', 'read'],
   ['defineDataset', 'write'], ['describeDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'],
   ['snapshot', 'write'], ['restore', 'write'], ['putView', 'write'], ['rollbackView', 'write'], ['backupTo', 'write'], ['submitForm', 'write'],
-  ['updateCell', 'write'], ['dropDataset', 'write'],
+  ['updateCell', 'write'], ['dropDataset', 'write'], ['retirePurge', 'write'],
   ['varsList', 'read'], ['varGet', 'read'], ['varCount', 'read'], ['varsDigest', 'read'],
   ['varsSyncGet', 'read'],
   ['varInsert', 'write'], ['varUpdate', 'write'], ['varDelete', 'write'], ['varsImport', 'write'], ['varForce', 'write'], ['varsSynced', 'write'], ['varsReplace', 'write'], ['varsHotPending', 'write'], ['varsApplyHot', 'write'],
@@ -340,20 +340,29 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; d
       for (const c of cs) if (c.ref!.dataset !== ds0) throw new BenchError('invalid', `引用组 ${g} 里的 ${c.name} 指向 ${c.ref!.dataset}，同组其他列指向 ${ds0}；同组必须指同一个数据集（各列可以各自附加 require）`);
     }
   }
-  // #1248 S1：三个谱系角色各最多一列；声明了 kind 就必须有 origin（不然「派生/副本指向谁」无从判断）；sha256 只能跟 kind 一起出现
+  // #1248 S1：三个谱系角色各最多一列；kind 与 origin 必须成对出现（单列 origin 会让 verifyLineage 静默跳过）；sha256 只能跟 kind 一起出现
   for (const role of ['kind', 'origin', 'sha256'] as const) {
     const hits = columns.filter((x) => x.lineage === role);
     if (hits.length > 1) throw new BenchError('invalid', `谱系角色 ${role} 只能声明一列，现在是 ${hits.map((x) => x.name).join('、')}`);
   }
-  // #1248 评审 R2：谱系靠主键指向原件。复合主键下只按第一列找原件会认错行（同一个 doc_id 的第二版会被判成「指向自己」），
-  // 所以声明谱系时只准单列主键——这是 fail-loud：定义时就拒，不留到写入时才出现莫名其妙的拒绝
-  if (columns.some((x) => x.lineage !== undefined) && (key ?? []).length > 1) throw new BenchError('invalid', `声明了谱系的数据集只能用单列主键（现在是 ${(key ?? []).join('、')}）：跨行谱系要靠主键指向原件那一行`);
+  const hasLineage = columns.some((x) => x.lineage !== undefined);
   if (columns.some((x) => x.lineage === 'kind') && !columns.some((x) => x.lineage === 'origin')) throw new BenchError('invalid', '声明了 kind 列就要同时声明 origin 列（派生/副本指向哪一行）');
   if (columns.some((x) => x.lineage === 'sha256') && !columns.some((x) => x.lineage === 'kind')) throw new BenchError('invalid', '声明了 sha256 列就要同时声明 kind 列（只有副本才比对摘要）');
+  if (columns.some((x) => x.lineage === 'origin') && !columns.some((x) => x.lineage === 'kind')) throw new BenchError('invalid', '声明了 origin 列就要同时声明 kind 列（缺少 kind 会跳过整套谱系校验）');
+  // #1248 评审 R2 / 定义期补全：谱系靠单列主键指向原件，无主键或复合主键一律定义期拒收（fail-loud）
+  if (hasLineage && (key ?? []).length !== 1) throw new BenchError('invalid', `声明了谱系的数据集须用单列主键（现在是 ${(key ?? []).length ? (key ?? []).join('、') : '无主键'}）：跨行谱系要靠主键指向原件那一行`);
   for (const k of key) {
     const c = columns.find((x) => x.name === k);
     if (!c) throw new BenchError('invalid', `主键里的列 ${k} 不在列定义里`);
     if (c.type === 'decimal' || c.type === 'boolean') throw new BenchError('invalid', `主键列 ${k} 不能是小数或布尔`);
+  }
+  if (hasLineage) {
+    for (const c of columns) {
+      if (c.lineage === undefined) continue;
+      if (key.includes(c.name)) throw new BenchError('invalid', `谱系列 ${c.name}（${c.lineage}）不能同时作主键列`);
+      if ((c.lineage === 'kind' || c.lineage === 'sha256') && c.type !== 'text') throw new BenchError('invalid', `谱系列 ${c.name}（${c.lineage}）类型须为 text，现在是 ${c.type}`);
+      if (c.lineage === 'origin' && (c.type === 'decimal' || c.type === 'boolean')) throw new BenchError('invalid', `谱系列 ${c.name}（origin）不能是小数或布尔`);
+    }
   }
   return { name: input.name, title: title.trim(), description, columns, key: [...key] };
 }
@@ -499,9 +508,11 @@ export class BenchStoreCore {
   private budgetMs = 0;
   private caps: BenchCaps;
   private primaryPath?: string;
+  /** #1015 物理清理保留期（毫秒；null=通道停用）：从 BenchHost 递进来，本文件不直接读环境变量 */
+  private retirePurgeAfterMs: number | null;
 
-  constructor(slug: string, conn: Conn, kit: BenchSqlKit, emit: (c: BenchChange) => void, caps: BenchCaps, primaryPath?: string) {
-    this.slug = slug; this.conn = conn; this.kit = kit; this.emit = emit; this.caps = caps; this.primaryPath = primaryPath;
+  constructor(slug: string, conn: Conn, kit: BenchSqlKit, emit: (c: BenchChange) => void, caps: BenchCaps, primaryPath?: string, retirePurgeAfterMs: number | null = null) {
+    this.slug = slug; this.conn = conn; this.kit = kit; this.emit = emit; this.caps = caps; this.primaryPath = primaryPath; this.retirePurgeAfterMs = retirePurgeAfterMs;
   }
 
   private sqlType(t: string): string {
@@ -620,6 +631,8 @@ export class BenchStoreCore {
         // #994 路线 B：清旧表的窄规则守卫每次开库都跑一遍（CREATE IF NOT EXISTS / CREATE OR REPLACE），
         // 这样第 3 版及更早的存量台库打开后也带守卫；只加守卫，不动清旧的 DELETE。
         for (const sql of this.kit.retentionGuards) await this.conn.run(sql);
+        // #994：三张只插入的记录表同样每次开库补守护（放在 bindingOperationSchema 之后，三张表此时都在）
+        for (const sql of this.kit.ledgerGuards) await this.conn.run(sql);
         await this.upgradeReportGuards();
         // bs_vars 是附加的表：开库不建，有没有由 hasVars 现查，第一次写由 ensureVars 建
         // 版本号对得上，结构也要对得上：固定的几张表各试读一遍该有的列
@@ -713,6 +726,8 @@ export class BenchStoreCore {
       a.push(msg);
       rowMiss.set(row, a);
     };
+    const badCols = new Set<string>();
+    const missedVals = new Map<string, Set<string>>();
     for (const col of refs) {
       // 这一批要写的值：append/replace/upsert/restore 整批都在 rows 里；按主键改单格时只有 keyVals 给的那一格
       const want: { v: string | number | null; row: number | null }[] = [];
@@ -723,53 +738,110 @@ export class BenchStoreCore {
       if (!want.some((w) => w.v !== null)) continue;
       const target = defs.get(col.ref.dataset);
       const describe = `列 ${col.name} 引用 ${col.ref.dataset}.${col.ref.column}`;
-      if (!target) { errs.push(`${describe}：目标数据集不存在`); continue; }
-      if (!target.columns.some((x) => x.name === col.ref.column)) { errs.push(`${describe}：目标数据集里没有列 ${col.ref.column}`); continue; }
+      if (!target) { badCols.add(col.name); errs.push(`${describe}：目标数据集不存在`); continue; }
+      if (!target.columns.some((x) => x.name === col.ref.column)) { badCols.add(col.name); errs.push(`${describe}：目标数据集里没有列 ${col.ref.column}`); continue; }
       const req = Object.entries(col.ref.require ?? {});
       const missing = req.map(([n]) => n).filter((n) => !target.columns.some((x) => x.name === n));
-      if (missing.length) { errs.push(`${describe}：要求列 ${missing.join('、')} 不在目标数据集里`); continue; }
+      if (missing.length) { badCols.add(col.name); errs.push(`${describe}：要求列 ${missing.join('、')} 不在目标数据集里`); continue; }
       const seen = new Set<string>();
+      const missed = new Set<string>();
+      missedVals.set(col.name, missed);
       const tbl = physTable(target.name);
       let n = 0;
       for (const { v, row } of want) {
         if (v === null) continue; // 可空列写空值不算引用
-        if (seen.has(String(v))) continue;
-        seen.add(String(v));
+        const key = String(v);
+        if (seen.has(key)) continue;
+        seen.add(key);
         if ((n++ & 63) === 0) this.conn.check('核对引用的目标行');
         const cond = [`${physCol(col.ref.column)} = ?`, ...req.map(([k]) => `${physCol(k)} = ?`)].join(' AND ');
         const hit = await this.conn.all(`SELECT 1 AS x FROM ${tbl} WHERE ${cond} LIMIT 1`, [v, ...req.map(([, x]) => x)]);
-        if (!hit.length) note(row, `${describe}：找不到 ${col.ref.column} = ${String(v).slice(0, 60)}${req.length ? ` 且 ${req.map(([k, x]) => `${k} = ${x}`).join('、')}` : ''} 的那一行`);
+        if (!hit.length) {
+          missed.add(key);
+          note(row, `${describe}：找不到 ${col.ref.column} = ${key.slice(0, 60)}${req.length ? ` 且 ${req.map(([k, x]) => `${k} = ${x}`).join('、')}` : ''} 的那一行`);
+        }
       }
     }
-    // 同组引用要落到**同一条记录**上：几列各自在目标表里查到的那一行，行标识必须一致。
-    // 不能比「值相同」——不同列指向目标表的列不同，值本来就不会一样。
+    // 同组引用要落到**同一条记录**上：与 verifyRefGroups 同口径，单条合并 WHERE 核目标表里是否存在一行同时满足
+    // 组内各非空列的值以及各自 require（不逐列 LIMIT 1 比 rid，否则目标列不唯一时会误拒非首行的合规记录）。
     const groups = new Map<string, (ColumnDef & { ref: ColumnRef })[]>();
     for (const c of refs) if (c.ref.group) { const g = groups.get(c.ref.group) ?? []; g.push(c); groups.set(c.ref.group, g); }
+    let gn = 0;
     for (const [g, cs] of groups) {
       const target = defs.get(cs[0].ref.dataset);
       if (!target) continue; // 目标不存在上面已经报过
+      const has = (name: string) => target.columns.some((x) => x.name === name);
       const tgtTbl = physTable(target.name);
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i];
-        const rids: string[] = [], shown: string[] = [];
+        const set: { c: ColumnDef & { ref: ColumnRef }; v: string | number }[] = [];
         for (const c of cs) {
           const at = r.cols.indexOf(c.name);
           if (at < 0) continue;
           const v = r.vals[at];
-          if (v === null) { rids.push(''); continue; } // 可空列写空值：不参与
+          if (v === null) continue; // 可空列写空值：不参与
+          if (badCols.has(c.name) || missedVals.get(c.name)?.has(String(v))) continue; // 缺列或单列已未命中，不重复查 SQL / 不重复报组错
           const req = Object.entries(c.ref.require ?? {});
-          const cond = [`${physCol(c.ref.column)} = ?`, ...req.map(([k]) => `${physCol(k)} = ?`)].join(' AND ');
-          const hit = await this.conn.all(`SELECT rid FROM ${tgtTbl} WHERE ${cond} LIMIT 1`, [v, ...req.map(([, x]) => x)]);
-          rids.push(hit.length ? String(hit[0].rid) : '');
-          shown.push(`${c.name} = ${String(v).slice(0, 40)}`);
+          if (!has(c.ref.column) || req.some(([k]) => !has(k))) continue; // 兜底防缺列 SQL 错
+          set.push({ c, v });
         }
-        const real = rids.filter((x) => x !== '');
-        if (real.length < 2) continue; // 这一批这一行没同时给出两列，不判
-        if (new Set(real).size > 1) note(i, `引用组 ${g}：${shown.join('、')} 必须指同一行，现在指的不是同一行`);
+        if (set.length < 2) continue; // 这一批这一行有效命中不足两列，不判
+        if ((gn++ & 63) === 0) this.conn.check('核对引用组');
+        const conds: string[] = [], vals: (string | number)[] = [];
+        for (const { c, v } of set) {
+          const req = Object.entries(c.ref.require ?? {});
+          conds.push(`${physCol(c.ref.column)} = ?`, ...req.map(([k]) => `${physCol(k)} = ?`));
+          vals.push(v, ...req.map(([, x]) => x));
+        }
+        const hit = await this.conn.all(`SELECT 1 AS x FROM ${tgtTbl} WHERE ${conds.join(' AND ')} LIMIT 1`, vals);
+        if (!hit.length) {
+          const shown = set.map(({ c, v }) => `${c.name} = ${String(v).slice(0, 40)}`);
+          note(i, `引用组 ${g}：${shown.join('、')} 必须指同一行，现在指的不是同一行`);
+        }
       }
     }
     // 行号拼进 details（评审必改 4：注释说要点名第几行，details 里就得有）
     for (const [row, msgs] of [...rowMiss].sort((a, b) => a[0] - b[0])) errs.push(`第 ${row + 1} 行：${msgs.join('；')}`);
+    if (errs.length) throw new BenchError('conflict', `有 ${errs.length} 处引用不合格，整批未写入`, errs.slice(0, 50));
+  }
+
+  /**
+   * 改已有行（按主键更新、改单格）之后，按**写后的整行**核「同组引用落同一行」：这两个入口只带一部分列，
+   * 只看带来的值比不出组里是否一致（#1247 守护补全）。在写入事务里、写完之后调，不合格整笔回滚。
+   * 只核这次动到了组内某一列的组（与组无关的修改照旧，不回头查旧引用）；组里非空值不足两个不比（和新增行的空值口径一致）。
+   * 口径和整行写入一样：要有一行同时对上组里各列的值，并且满足这些列各自的 require。
+   */
+  private async verifyRefGroups(ds: DatasetDef, writes: { key: (string | number | null)[]; cols: string[]; row: number | null }[]): Promise<void> {
+    const groups = new Map<string, (ColumnDef & { ref: ColumnRef })[]>();
+    for (const c of ds.columns) if (c.ref?.group) { const g = groups.get(c.ref.group) ?? []; g.push(c as ColumnDef & { ref: ColumnRef }); groups.set(c.ref.group, g); }
+    if (!groups.size) return;
+    const defs = await this.load(), tbl = physTable(ds.name), where = ds.key.map((k) => `${physCol(k)} = ?`).join(' AND ');
+    const errs: string[] = [];
+    let n = 0;
+    for (const w of writes) {
+      for (const [g, cs] of groups) {
+        if (!cs.some((c) => w.cols.includes(c.name))) continue;
+        if ((n++ & 63) === 0) this.conn.check('按写后整行核对引用组');
+        const now = (await this.conn.all(`SELECT ${cs.map((c, i) => `${physCol(c.name)} AS v${i}`).join(', ')} FROM ${tbl} WHERE ${where}`, w.key))[0];
+        if (!now) continue;
+        const set = cs.map((c, i) => ({ c, v: now[`v${i}`] as string | number | null })).filter((x) => x.v !== null && x.v !== undefined);
+        if (set.length < 2) continue;
+        const target = defs.get(set[0].c.ref.dataset);
+        const has = (name: string) => Boolean(target?.columns.some((x) => x.name === name));
+        const conds: string[] = [], vals: (string | number | null)[] = [];
+        let broken = !target;
+        for (const { c, v } of set) {
+          const req = Object.entries(c.ref.require ?? {});
+          if (!has(c.ref.column) || req.some(([k]) => !has(k))) { broken = true; break; }
+          conds.push(`${physCol(c.ref.column)} = ?`, ...req.map(([k]) => `${physCol(k)} = ?`));
+          vals.push(v, ...req.map(([, x]) => x));
+        }
+        const hit = broken ? [] : await this.conn.all(`SELECT 1 AS x FROM ${physTable(target!.name)} WHERE ${conds.join(' AND ')} LIMIT 1`, vals);
+        if (hit.length) continue;
+        const shown = set.map(({ c, v }) => `${c.name} = ${String(v).slice(0, 40)}`).join('、');
+        errs.push(`${w.row === null ? '' : `第 ${w.row + 1} 行：`}引用组 ${g}：${shown} 必须指同一行，写完之后指的不是同一行`);
+      }
+    }
     if (errs.length) throw new BenchError('conflict', `有 ${errs.length} 处引用不合格，整批未写入`, errs.slice(0, 50));
   }
 
@@ -1365,6 +1437,7 @@ export class BenchStoreCore {
           await this.conn.run(`INSERT INTO ${tbl} (${r.cols.map(physCol).join(', ')}) VALUES (${r.cols.map(() => '?').join(', ')}) ON CONFLICT (${keyCols}) DO `
             + (rest.length ? `UPDATE SET ${rest.map((x) => `${physCol(x)} = excluded.${physCol(x)}`).join(', ')}` : 'NOTHING'), r.vals);
         }
+        await this.verifyRefGroups(ds, checked.map((r, i) => ({ key: ds.key.map((k) => r.vals[r.cols.indexOf(k)]), cols: r.cols, row: i })));
         await this.verifyLineage(ds);
         const after = Number((await this.conn.all(`SELECT COUNT(*) AS n FROM ${tbl}`))[0].n);
         return { dataset: ds.name, op: 'upsert', rows: checked.length, row_count: 0, inserted: after - before, updated: checked.length - (after - before) };
@@ -1446,6 +1519,59 @@ export class BenchStoreCore {
       await this.change('dataset.drop', ds.name, ds.version, 0, { ...c, note: `删除数据集，删前快照 #${snapshotId}${c.note ? '：' + c.note : ''}` });
       const left = Number((await this.conn.all('SELECT COUNT(*) AS n FROM bs_dataset_catalog'))[0].n);
       return { dataset: ds.name, dropped: true, row_count: ds.row_count, snapshot_id: snapshotId, definition, datasets_left: left };
+    });
+  }
+  /**
+   * #1015 尾句「物理清理」的工程件（本片只备通道，口径待属主）：把**退役中的**数据集物理删掉。
+   * 与 dropDataset 同一个事务模式，三处不同：
+   *   ① 只对退役态放行（active 的先退役，或恢复后走 dropDataset）；
+   *   ② 受 WM_RETIRE_PURGE_AFTER_MS 约束：缺省 null = 通道永远拒绝（fail-closed）；配了要退役满这个毫秒数，
+   *      以 bs_dataset_operations 里该数据集最近一次 retire 回执的 at 为准；
+   *   ③ 变更记录是 dataset.purge（note 记快照号、必填的理由 reason 和可选的 note）；持久回执写进 bs_dataset_operations（dataset_id 与退役回执同一个生命周期 id，reason 就是传入的理由），权限档先沿用 dataset-drop 的 { global: "decide" }（judgment-builtins.ts，待属主定口径）。
+   * 退役中的数据集不在 load() 里（只取 active）、物理表停在 retired_<表>：定义直接读目录行，快照前先把表名改回来。
+   * 回滚通道与 drop 相同：按应答里的 definition 重新 define 同名数据集，再 restore 快照。
+   */
+  retirePurge(name: string, confirmName: unknown, reasonText: unknown, ctx: WriteCtx) {
+    return this.tx(async () => {
+      const c = checkCtx(ctx), afterMs = this.retirePurgeAfterMs ?? null; // null 与 undefined 都算「未配置」（fail-closed）
+      if (typeof name !== 'string' || !NAME_RE.test(name)) throw new BenchError('invalid', '数据集名写法不对');
+      const life = (await this.conn.all('SELECT state, dataset_id FROM bs_dataset_lifecycle WHERE name = ?', [name]))[0];
+      if (!life || life.state !== 'retired') throw new BenchError('conflict', '只有退役中的数据集能走清理通道（active 的先退役，或走删除入口）');
+      // 二次确认（评审 7495261006 必改 2）：不可逆的 DROP，与退役同一待遇——复述名字 + 必填理由；名字对不上拒收
+      if (confirmName !== name) throw new BenchError('invalid', '要复述数据集名（confirm_name 与要清理的数据集同名）');
+      const reason = typeof reasonText === 'string' ? reasonText.trim() : ''; // 理由是这一步的必填项，写进持久回执和变更记录；note 只是可选的补充说明（与 REST 文档、MCP 契约一致）
+      if (!reason || reason.length > 500) throw new BenchError('invalid', '要写一句清理理由（reason，500 字以内）');
+      if (afterMs === null) throw new BenchError('conflict', '物理清理未配置保留期（WM_RETIRE_PURGE_AFTER_MS 未设置）：通道停用，待属主定口径');
+      const lastRetire = (await this.conn.all("SELECT o.at FROM bs_dataset_operations o JOIN bs_dataset_lifecycle l ON l.dataset_id = o.dataset_id WHERE l.name = ? AND o.action = 'retire' ORDER BY o.at DESC LIMIT 1", [name]))[0];
+      if (!lastRetire) throw new BenchError('conflict', '没有退役回执可核（清单与生命周期不一致），拒绝清理');
+      const since = c.at - Number(lastRetire.at); // 用本次写入带来的时间（c.at），与退役回执的 at 同一个钟；不读工作线程自己的 Date.now
+      const notYet = since < afterMs;
+      const row = (await this.conn.all('SELECT * FROM bs_dataset_catalog WHERE name = ?', [name]))[0];
+      if (!row) throw new BenchError('not_found', '没有数据集 ' + name);
+      const ds = { name, title: String(row.title), description: String(row.description ?? ''), version: Number(row.version), columns: JSON.parse(String(row.columns)) as ColumnDef[], key: JSON.parse(String(row.key_cols ?? '[]')) as string[], row_count: Number(row.row_count), data_bytes: Number(row.data_bytes), created_at: Number(row.created_at), updated_at: Number(row.updated_at), updated_by: String(row.updated_by) } as unknown as DatasetDef;
+      if (hasProvenance(ds)) throw new BenchError('unsupported', '公共区（带来源列）的数据集不在这里清理');
+      await this.assertNoDatasetReferences(ds.name);
+      const referrers: string[] = [];
+      for (const r of await this.conn.all('SELECT name, columns FROM bs_dataset_catalog WHERE name <> ?', [ds.name])) {
+        for (const col of JSON.parse(String(r.columns)) as ColumnDef[]) if (col.ref?.dataset === ds.name) referrers.push(`${String(r.name)}.${col.name}`);
+      }
+      if (referrers.length) throw new BenchError('conflict', `别的数据集的列还引用它（${referrers.slice(0, 20).join('、')}），先改掉这些引用再清理`);
+      // 保留期检查放在引用检查之后：先解引用、再看时间，报给调用方的总是「先能解决的那个原因」
+      if (notYet) throw new BenchError('conflict', `退役未满保留期（${Math.ceil((afterMs - since) / 60000)} 分钟后才可清理）；保留期口径待属主定`);
+      const live = physTable(ds.name), parked = 'retired_' + live;
+      await this.conn.run('ALTER TABLE ' + parked + ' RENAME TO ' + live);
+      const { id: snapshotId } = await this.takeSnapshot(ds, 'purge', c);
+      const definition = { name: ds.name, title: ds.title, description: ds.description, columns: ds.columns.filter((x) => !x.system), key: ds.key };
+      await this.conn.run('DROP TABLE ' + live);
+      await this.conn.run('DELETE FROM bs_dataset_lifecycle WHERE name = ?', [ds.name]);
+      await this.conn.run('DELETE FROM bs_dataset_catalog WHERE name = ?', [ds.name]);
+      await this.conn.run('DELETE FROM bs_dataset_versions WHERE dataset = ?', [ds.name]);
+      await this.change('dataset.purge', ds.name, ds.version, 0, { ...c, note: `清理已退役数据集，删前快照 #${snapshotId}；理由：${reason}${c.note ? '；说明：' + c.note : ''}` });
+      // 耐久留痕（评审 7495261006 非阻断）：bs_changes 会按条数清旧，物理清理在 operations 表补一条持久回执（action 自由文本，'purge'）
+      await this.conn.run("INSERT INTO bs_dataset_operations (operation_id, generation, dataset_id, actor, action, context_sha256, reason, at, receipt) VALUES (?, ?, ?, ?, 'purge', ?, ?, ?, ?)",
+        ['purge-' + String(c.at) + '-' + ds.name, String(await this.meta('dataset_generation') ?? ''), String(life.dataset_id), c.actor, '0', reason, c.at, JSON.stringify({ dataset: ds.name, dataset_id: String(life.dataset_id), action: 'purge', reason, snapshot_id: snapshotId, row_count: ds.row_count, actor: c.actor, at: c.at })]);
+      const left = Number((await this.conn.all('SELECT COUNT(*) AS n FROM bs_dataset_catalog'))[0].n);
+      return { dataset: ds.name, purged: true, row_count: ds.row_count, snapshot_id: snapshotId, definition, datasets_left: left };
     });
   }
   snapshots(name: string) {
@@ -1849,6 +1975,7 @@ export class BenchStoreCore {
         const n = await this.conn.run('UPDATE ' + tbl + ' SET ' + physCol(column) + ' = ? WHERE ' + where, [typed.value, ...keyVals]);
         // 主键定位到的行必须在，且只能是一行：0 行说明这一行刚被删，多于 1 行说明主键没有唯一约束——一律整笔回滚
         if (n !== 1) throw new BenchError('conflict', '改的时候这一行变了，请刷新后再改');
+        await this.verifyRefGroups(ds, [{ key: keyVals, cols: [column], row: null }]);
         // 改一格之后整表核一遍：改原件的摘要会让指向它的副本对不上，改 kind 会让副本指向派生件——
         // 只核「改完后的这一行」看不出这些（评审 R2 的 P4/P13/P15）
         await this.verifyLineage(ds);
@@ -2612,9 +2739,10 @@ export class BenchHost {
   private caps: BenchCaps;
   private primaryPath?: string;
 
-  /** caps：三道数据量上限，不给的取默认（BENCH_LIMITS）；测试用小的 */
-  constructor(root: string, kit: BenchSqlKit, caps: Partial<BenchCaps> = {}, primaryPath?: string) {
-    this.root = root; this.kit = kit; this.primaryPath = primaryPath;
+  /** caps：三道数据量上限，不给的取默认（BENCH_LIMITS）；测试用小的。retirePurgeAfterMs：#1015 物理清理保留期（null=通道停用），由调用方从配置读来递进来——本文件不直接读环境变量 */
+  private retirePurgeAfterMs: number | null;
+  constructor(root: string, kit: BenchSqlKit, caps: Partial<BenchCaps> = {}, primaryPath?: string, retirePurgeAfterMs: number | null = null) {
+    this.root = root; this.kit = kit; this.primaryPath = primaryPath; this.retirePurgeAfterMs = retirePurgeAfterMs;
     this.caps = { datasetBytes: caps.datasetBytes ?? BENCH_LIMITS.datasetBytes, storeBytes: caps.storeBytes ?? BENCH_LIMITS.storeBytes, writeBytes: caps.writeBytes ?? BENCH_LIMITS.writeBytes };
   }
 
@@ -2632,7 +2760,7 @@ export class BenchHost {
         try {
           mkdirSync(this.root, { recursive: true });
           conn = new SqliteConn(file);
-          const s = new BenchStoreCore(slug, conn, this.kit, (c) => { this.fired.push(c); }, this.caps, this.primaryPath);
+          const s = new BenchStoreCore(slug, conn, this.kit, (c) => { this.fired.push(c); }, this.caps, this.primaryPath, this.retirePurgeAfterMs);
           await s.init();
           return s;
         } catch (e) {

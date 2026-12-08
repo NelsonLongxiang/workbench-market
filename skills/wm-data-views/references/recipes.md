@@ -1,6 +1,6 @@
 # 照着抄
 
-下面的例子都用同一个数据集 `orders`（见 SKILL.md 第 ① 步）。
+下面的例子大多用同一个数据集 `orders`（见 SKILL.md 第 ① 步）；长程任务、审批流程、询价追溯三节各用自己的数据集。
 
 ## 每天整份更新的报表
 
@@ -42,7 +42,7 @@
 看板里几处的讲究：
 
 - 进度条的总数这里是写死的月目标。总数也可以取查询的另一个输出列（`"total": "列名"`）。
-- 一个查询里**不能**分别数「全部」和「满足某个条件的」（没有按条件计数）。要「完成率」这样的数：在写入的时候算好放进数据集，或者像上面「超期」那张统计卡一样，用带筛选的查询单独数一个数。
+- 一个查询里要同时数「全部」和「满足某个条件的」，给后一项度量加 `where`（见 `query.md` 的「条件度量」），不用写入时先算好；只要后一个数时，像上面「超期」那张统计卡一样用带筛选的查询也行。
 - `count` 带 `col` 数的是「这一列不空的行」，不是「这一列等于某个值的行」。
 
 ## 给人填的提报页
@@ -168,6 +168,84 @@ AI 拆任务、推进、改终点都只是写任务表；页面自己画。先�
 ```
 
 用依赖图 `dag` 画这份数据会整块报「依赖有环」；流程图把回边画成弯线，有出口（发布）就不报错。
+
+## 询价追溯：从回件回到定义，逐项查缺
+
+用 `datasets.md`「引用另一份数据集的行」那条询价链（定义 → 规格 → 询价 → 回件）。回件要逐项查，缺的几列先补上（单位、税运、能力依据、回件时间；改列要给完整的新定义，原来的列一个不少）：
+
+```json dataset
+{ "name": "supplier_replies", "title": "供方回件",
+  "description": "用途：记供方回件的原话和逐项数字，能看出哪一项没回。来源：采购席收到回件后录入。口径：一行一次回件；没回的项整个不给，不写空串。维护方：采购席。",
+  "columns": [
+    { "name": "reply_id", "type": "text", "label": "回件编号" },
+    { "name": "line_id", "type": "text", "label": "询价", "required": true,
+      "ref": { "dataset": "quote_lines", "column": "line_id" } },
+    { "name": "verbatim", "type": "text", "label": "原话" },
+    { "name": "unit_price", "type": "decimal", "label": "单价" },
+    { "name": "currency", "type": "text", "label": "币种" },
+    { "name": "unit", "type": "text", "label": "计价单位" },
+    { "name": "moq", "type": "integer", "label": "起订量" },
+    { "name": "tax_shipping", "type": "text", "label": "税运" },
+    { "name": "lead_time", "type": "text", "label": "交期" },
+    { "name": "basis", "type": "text", "label": "供货能力依据" },
+    { "name": "replied_at", "type": "date", "label": "回件日期" },
+    { "name": "status", "type": "text", "label": "状态", "values": { "complete": "齐", "partial": "缺项" } }
+  ],
+  "key": ["reply_id"] }
+```
+
+```json upsert:supplier_replies
+[ { "reply_id": "R1", "line_id": "L1", "unit": "个", "tax_shipping": "含税不含运", "basis": "供方自报月产能", "replied_at": "2026-01-20" } ]
+```
+
+页面分两类。**回溯**：每一级一个页签，记录卡上放一条下钻链接，把这一行的编号带给下一级页签的筛选栏。**查缺**：每一项一张只列「这项没回」的记录卡。
+
+```json view-doc
+{ "title": "询价台", "views": [
+  { "key": "replies", "title": "回件", "blocks": [
+    { "type": "filter-bar", "fields": [ { "name": "reply_id", "kind": "search", "label": "回件编号" } ] },
+    { "type": "records", "title": "回件", "title_col": "reply_id", "badges": ["status"],
+      "value_labels": { "status": { "complete": { "text": "齐", "tone": "success" }, "partial": { "text": "缺项", "tone": "warning" } } },
+      "query": { "dataset": "supplier_replies", "filter": [ { "col": "reply_id", "op": "=", "value": "$reply_id" } ], "sort": [ { "col": "reply_id" } ] },
+      "fields": ["line_id", "verbatim", "unit_price", "currency", "unit", "moq", "tax_shipping", "lead_time"], "details": ["basis"], "date_col": "replied_at",
+      "links": [ { "view": "line", "params": { "line_id": "line_id" }, "label": "看这条询价" } ] }
+  ] },
+  { "key": "line", "title": "询价", "blocks": [
+    { "type": "filter-bar", "fields": [ { "name": "line_id", "kind": "search", "label": "询价编号" } ] },
+    { "type": "records", "title": "询价", "title_col": "line_id", "fields": ["spec_id", "approval_ref", "supplier", "part"],
+      "query": { "dataset": "quote_lines", "filter": [ { "col": "line_id", "op": "=", "value": "$line_id" } ], "sort": [ { "col": "line_id" } ] },
+      "links": [ { "view": "spec", "params": { "spec_id": "spec_id" }, "label": "看签认规格" } ] }
+  ] },
+  { "key": "spec", "title": "规格", "blocks": [
+    { "type": "filter-bar", "fields": [ { "name": "spec_id", "kind": "search", "label": "规格编号" } ] },
+    { "type": "records", "title": "规格", "title_col": "spec_id", "badges": ["status"], "fields": ["version", "send_approval_ref", "definition_id"],
+      "value_labels": { "status": { "signed": { "text": "已签认", "tone": "success" }, "draft": { "text": "草稿", "tone": "warning" } } },
+      "query": { "dataset": "quote_specs", "filter": [ { "col": "spec_id", "op": "=", "value": "$spec_id" } ], "sort": [ { "col": "spec_id" } ] },
+      "links": [ { "view": "definition", "params": { "def_id": "definition_id" }, "label": "看报价定义" } ] }
+  ] },
+  { "key": "definition", "title": "定义", "blocks": [
+    { "type": "filter-bar", "fields": [ { "name": "def_id", "kind": "search", "label": "定义编号" } ] },
+    { "type": "records", "title": "定义", "title_col": "def_id", "badges": ["status"], "fields": ["title"],
+      "value_labels": { "status": { "approved": { "text": "已通过", "tone": "success" }, "draft": { "text": "草稿", "tone": "warning" } } },
+      "query": { "dataset": "quote_definitions", "filter": [ { "col": "def_id", "op": "=", "value": "$def_id" } ], "sort": [ { "col": "def_id" } ] } }
+  ] },
+  { "key": "gaps", "title": "查缺", "blocks": [
+    { "type": "records", "title": "单价没回", "title_col": "reply_id", "fields": ["line_id", "verbatim"], "empty_text": "单价都回了",
+      "query": { "dataset": "supplier_replies", "filter": [ { "col": "unit_price", "op": "is_blank" } ], "sort": [ { "col": "reply_id" } ] },
+      "links": [ { "view": "replies", "params": { "reply_id": "reply_id" }, "label": "看这条回件" } ] },
+    { "type": "records", "title": "交期没回", "title_col": "reply_id", "fields": ["line_id", "verbatim"], "empty_text": "交期都回了",
+      "query": { "dataset": "supplier_replies", "filter": [ { "col": "lead_time", "op": "is_blank" } ], "sort": [ { "col": "reply_id" } ] },
+      "links": [ { "view": "replies", "params": { "reply_id": "reply_id" }, "label": "看这条回件" } ] }
+  ] }
+] }
+```
+
+- **查缺用 `is_blank`**：真正空着的、写成空串的、只敲了空格或换行的，都算没回。录入时没回的项仍然整个不给（空）：卡片上空串和没回长得一样，而 `is_null`、`not_null` 和带列的 `count` 会把空串当成填过了。数字和日期列写 `""` 会直接拒收。
+- 查缺一项一张卡：筛选条件之间是「并且」，没有「任一项为空」的写法。币种、计价单位、起订量、税运、能力依据照单价、交期那两张的写法加。
+- 下一级页签直接点开（没带编号）时筛选不生效，列出全部。
+- 链接上的编号在这一行为空时，这条链接不显示。
+- 记录卡上的状态徽标要在这个组件里写 `value_labels`；只在数据集列定义里写 `values`，卡片上显示的是原值。
+- 回件指向的询价、询价指向的规格由写前引用守卫保证存在；写进去之后那一行被改了状态，链接照样点得开，看到的是现在的状态（见 `datasets.md`）。
 
 ## 交付前自查
 

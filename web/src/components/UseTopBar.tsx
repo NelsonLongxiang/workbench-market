@@ -13,7 +13,7 @@ export default function UseTopBar({ cardId, page, title, children }: { cardId: s
   return (
     <div className="wm-use-bar" data-testid="use-top-bar">
       <Tooltip title="返回上一页">
-        <Button type="text" icon={<ArrowLeftOutlined />} onClick={back} data-testid="use-top-back">上一页</Button>
+        <Button type="text" icon={<ArrowLeftOutlined />} onClick={back} aria-label="上一页" data-testid="use-top-back">上一页</Button>
       </Tooltip>
       <Link to="/" className="wm-use-brand" aria-label="回到全景" data-testid="use-top-logo"><span className="wm-logo">市</span></Link>
       <Breadcrumb className="wm-use-crumbs" items={topCrumbs(cardId, '', page).map((c) => {

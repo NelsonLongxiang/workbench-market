@@ -60,6 +60,8 @@ access_request { "tools": ["dataset_list@bench:12", "dataset_query@bench:12"], "
 
 每个数据集都带 `description`，一段话写四项：**用途**、**来源**、**口径**、**维护方**（最多 1000 字；写法见 [数据集参考](references/datasets.md) 的「数据集怎么设计」）。第 0 步的台说明讲整个台，这里讲这一张表，两处都要写。数据集里放历史记录、证据资料、要区分原件／派生件／同源副本时，在列上声明 `lineage`（写法和拒收规则见数据集参考的「原件、派生与同源副本」）。
 
+要让「询价只能指向已签认的规格」这类约束由服务端每次写入时核，在列定义里给 `ref`（写法、拒收规则和例子见 [数据集参考](references/datasets.md) 的「引用另一份数据集的行」）。
+
 ```json dataset
 { "name": "orders", "title": "订单", "key": ["id"],
   "description": "用途：周会看各区金额和超期单。来源：业务系统每日导出。口径：一行一张订单，金额含税，超期按约定交期算。维护方：订单席每天更新。",
@@ -121,6 +123,8 @@ access_request { "tools": ["dataset_list@bench:12", "dataset_query@bench:12"], "
 | `dataset_delete_rows` | 按主键删 | 只给主键；一行也没对上就什么都不做 |
 
 删**整个数据集**（腾出数据集名额）用 `dataset_drop`（`bench`、`dataset`、`note`）：要管理层授予，会话也要单独批这个工具。删前自动留快照，应答给 `snapshot_id` 和原定义 `definition`；现行视图、报告绑定或别的数据集的列 `ref` 还引用它时拒，公共区的不删。要恢复：按 `definition` 重新 `dataset_define` 同名数据集，再 `dataset_restore` 那份快照。
+
+**物理清理退役中的数据集**（#1015）用 `dataset_purge`（`bench`、`dataset`、`confirm_name`、`reason`、`note`）：只对退役态放行，且保留期 `WM_RETIRE_PURGE_AFTER_MS` 未配置时本工具永远拒绝（fail-closed，口径待属主）；退役满保留期才能清，删前自动留快照（`reason=purge`），回滚方式与 `dataset_drop` 相同。
 
 每种要给的东西（`bench` 是台的标识）：
 

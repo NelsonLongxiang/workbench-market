@@ -14,7 +14,7 @@ import RelTime from '../components/RelTime';
 import { apiFetch } from '../admin-token';
 import { OUTCOME, VERDICT, answerLabel, type AttentionItem, type LogRow } from '../attention-view';
 import { getLifecycleNameSources, getRosterTeams, getWorkItem, getWorkItemVerify, postAskAnswer, postCreatorDecision, postSeatMessageReply, postSeatMessagesRead } from '../api';
-import { hasVerifySummaryContent, parseWorkItemVerifySummary, shortDigest, verifyGoalLabel, verifyMachineStateTag, verifyRunOverallTag, type WorkItemVerifySummary } from '../work-item-verify-view';
+import { hasVerifySummaryContent, parseWorkItemVerifySummary, shortDigest, verifyGoalLabel, verifyMachineStateTag, verifyRunOverallTag, verifyUnjudgedNotices, type WorkItemVerifySummary } from '../work-item-verify-view';
 import dayjs from 'dayjs';
 import SectionBoundary from '../components/SectionBoundary';
 import WorkItemTimeline, { STATE, stateTag } from '../components/WorkItemTimeline';
@@ -314,8 +314,9 @@ export default function WorkItem() {
   return <WmPage title={item?.title ?? '事项'} detail={item?.title} onBack={() => navigate('/work-items')}
     extra={<Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>刷新</Button>}>
     {error && <Alert type="error" showIcon message={error} data-testid="work-item-error" />}
-    {item && <Row gutter={16}>
-      <Col span={16}>
+    {/* 窄屏（< 768）两栏折成一栏，侧栏接在主栏下面（#1407） */}
+    {item && <Row gutter={[16, 16]}>
+      <Col xs={24} sm={24} md={16} data-testid="work-item-main">
         <Flex vertical gap="middle">
           <SectionBoundary name="摘要">
           <Card title={<Space size={8} wrap>{stateTag(item.state, viewer)}{endedLine(item.state, item.updated_at, Date.now()) && <Typography.Text type="secondary" className="wm-caption" data-testid="work-item-ended">{endedLine(item.state, item.updated_at, Date.now())}</Typography.Text>}</Space>} data-testid="work-item-summary">
@@ -376,7 +377,7 @@ export default function WorkItem() {
           </SectionBoundary>
         </Flex>
       </Col>
-      <Col span={8}>
+      <Col xs={24} sm={24} md={8} data-testid="work-item-side">
         <Flex vertical gap="middle">
           <SectionBoundary name="结果">
           <Card size="small" title={`结果${outputs.length ? ` ${outputs.length}` : ''}`} data-testid="work-item-outputs">
@@ -412,6 +413,11 @@ export default function WorkItem() {
                     ...(shown.confirmation ? [{ key: 'confirm', label: '采用确认', children: <Space size={6} wrap><span>{actorLabel(shown.confirmation.confirmed_by, '')}</span>{shown.confirmation.revoked && <Tag color="warning">已撤销</Tag>}</Space> }] : []),
                   ] : []),
                 ]} />
+                {/* 右栏很窄：不用图标和带说明的大号样式，文字全放进一块 */}
+                {verifyUnjudgedNotices(verifySummary).map((n) => <Alert key={n.key} type={n.tone} data-testid="work-item-verify-unjudged" message={<Flex vertical gap={4}>
+                  <Typography.Text strong>{n.title}</Typography.Text>
+                  {n.rows.map((r, i) => <div key={i}><Typography.Text>{r.clause}</Typography.Text>{r.why && <><br /><Typography.Text type="secondary" className="wm-caption">{r.why}</Typography.Text></>}</div>)}
+                </Flex>} />)}
                 {verifySummary.runs.length > 0 && <List size="small" dataSource={verifySummary.runs} rowKey={(r) => r.id} renderItem={(r) => {
                   const ov = verifyRunOverallTag(r.overall);
                   return <List.Item extra={<Tag color={ov.color}>{ov.label}</Tag>}>

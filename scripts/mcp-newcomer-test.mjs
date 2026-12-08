@@ -100,7 +100,7 @@ try {
   {
     const { readFileSync } = await import('node:fs');
     // 有意新增的报告与图片入库工具（#1114），按目录里的位置放回历史基准再比。
-    const ADDED = ['invoke', 'result_read', 'dataset_drop', 'report_list', 'report_get', 'report_generate', 'report_dimension_get', 'report_template_get', 'report_binding_get', 'report_respond', 'image_ingest'];
+    const ADDED = ['invoke', 'result_read', 'dataset_drop', 'dataset_purge', 'report_list', 'report_get', 'report_generate', 'report_dimension_get', 'report_template_get', 'report_binding_get', 'report_respond', 'image_ingest'];
     // 有意改了参数表的工具：去掉这次加的那一处，应当和基准一字不差；放回基准时用现在的那一项
     // dataset_query：查询描述加了 current_only（公共区的数据集只取每条更正链最新那行）
     // view_put：从历史基准到当下已新增 records、dag、gantt 和 flow（若流程图已合入）。
@@ -148,6 +148,10 @@ try {
       // dataset_query：查询描述加了 current_only、分段对象、条件 where 和度量 format
       dataset_query: (t) => {
         const c = JSON.parse(J(t)), q = c.input_schema.properties.query.properties;
+        // #1401：筛选的比较符多了 is_blank（enum 一项、说明一句）
+        const op = q.filter.items.properties.op;
+        op.enum = op.enum.filter((x) => x !== 'is_blank');
+        op.description = op.description.replace('is_blank 没填（不用 value：NULL，或文本列里只有空白；查缺用它）；', '');
         delete q.current_only;
         q.group = { type: 'array', items: { type: 'string' }, description: '按哪些列分组' };
         delete q.measures.items.properties.where;

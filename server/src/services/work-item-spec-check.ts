@@ -15,16 +15,20 @@ import { db } from '../db.ts';
 import { afterStartup } from '../startup-gate.ts';
 import { execYgl } from '../ygl-cli.ts';
 import type { WorkItemMaterialService } from './work-item-material.ts';
+import type { WorkItemVerifyUnjudged, WorkItemVerifyUnjudgedClause } from './work-item-verify-model.ts';
 
 const CALL_MS = 10_000;
 const LEASE_MS = CALL_MS * 2 + 5_000;
 const POLL_MS = 1000;
 const MAX_ATTEMPTS = 5;
 const MAX_SPEC_BYTES = 256 * 1024;
+const MAX_UNJUDGED = 50;
+const MAX_CLAUSE = 500;
+const MAX_NOTE = 300;
 
 type Candidate = { id: string; spec_id: string; spec_version: number; material_id: string; check_attempts: number };
 type Verdict =
-  | { kind: 'verified'; specDigest: string; traceDigest: string }
+  | { kind: 'verified'; specDigest: string; traceDigest: string; unjudged: string }
   | { kind: 'rejected' | 'unverified'; reason: string }
   | { kind: 'retry'; reason: string };
 
@@ -38,6 +42,36 @@ const digest = (v: unknown): string => createHash('sha256').update(canonical(v))
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 /** 构造时有没有显式登记作者（prepare 的 --candidates-author / --reviews-author）；缺省值不算 */
 const registered = (a: unknown): boolean => isObject(a) && typeof a.id === 'string' && a.id !== '' && typeof a.source === 'string' && a.source !== 'default';
+
+const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+const clip = (s: string, n: number): string => (s.length > n ? s.slice(0, n) + '…' : s);
+
+/**
+ * 构造里没进判据的条款：声明豁免的（trace.coverage_exempt）和被剔掉的候选所引的（trace.rejected）。
+ * 判据全文里没有它们，不记下来确认人就看不到。trace 没给 rejected 清单时返回空串（没记到，不当作没有）。
+ */
+function unjudged(trace: Record<string, unknown>): string {
+  if (!Array.isArray(trace.rejected)) return '';
+  const judged = new Set((Array.isArray(trace.units) ? trace.units : []).map((u) => (isObject(u) ? text(u.source_clause) : '')).filter(Boolean));
+  const found = new Map<string, WorkItemVerifyUnjudgedClause>();
+  const add = (full: string, item: Omit<WorkItemVerifyUnjudgedClause, 'clause'>) => {
+    found.set(JSON.stringify([item.kind, item.stage, full]), { clause: clip(full, MAX_CLAUSE), ...item });
+  };
+  for (const e of Array.isArray(trace.coverage_exempt) ? trace.coverage_exempt : []) {
+    const o = isObject(e) ? e : {};
+    add(text(o.clause_text) || text(o.text) || text(o.id), { kind: 'exempt', stage: '', note: clip(text(o.reason), MAX_NOTE), also_judged: false });
+  }
+  for (const r of trace.rejected) {
+    const o = isObject(r) ? r : {};
+    const full = text(o.source_clause);
+    const stage = o.stage === 'P1' || o.stage === 'P2' || o.stage === 'P3' ? o.stage : '';
+    add(full, { kind: 'rejected', stage, note: '', also_judged: judged.has(full) });
+  }
+  // 没有别的判据在判的排前面：只带得下一部分时，丢掉的先是另有判据的那些
+  const items = [...found.values()].sort((a, b) => Number(a.also_judged) - Number(b.also_judged));
+  const out: WorkItemVerifyUnjudged = { total: items.length, items: items.slice(0, MAX_UNJUDGED) };
+  return JSON.stringify(out);
+}
 
 export class WorkItemSpecCheckService extends Service {
   static inject = ['workItemMaterial'];
@@ -84,8 +118,8 @@ export class WorkItemSpecCheckService extends Service {
     const at = new Date().toISOString();
     const attempts = row.check_attempts + 1;
     if (verdict.kind === 'verified') {
-      db.prepare(`UPDATE work_item_verify_spec_bindings SET status = 'pending_confirm', provenance_verified = 1, spec_digest = ?, trace_digest = ?, check_attempts = ?, check_next_at = NULL, check_reason = '', updated_at = ?
-        WHERE id = ? AND status = 'checking' AND check_next_at = ?`).run(verdict.specDigest, verdict.traceDigest, attempts, at, row.id, lease);
+      db.prepare(`UPDATE work_item_verify_spec_bindings SET status = 'pending_confirm', provenance_verified = 1, spec_digest = ?, trace_digest = ?, unjudged_json = ?, check_attempts = ?, check_next_at = NULL, check_reason = '', updated_at = ?
+        WHERE id = ? AND status = 'checking' AND check_next_at = ?`).run(verdict.specDigest, verdict.traceDigest, verdict.unjudged, attempts, at, row.id, lease);
       return;
     }
     const again = verdict.kind === 'retry' && attempts < MAX_ATTEMPTS;
@@ -122,7 +156,7 @@ export class WorkItemSpecCheckService extends Service {
       if (!Array.isArray(spec.vu) || spec.vu.length === 0) return { kind: 'rejected', reason: 'no_criteria' };
       const authors = isObject(trace.authors) ? trace.authors : {};
       if (!registered(authors.candidates) || !registered(authors.reviews)) return { kind: 'unverified', reason: 'author_unregistered' };
-      return { kind: 'verified', specDigest: digest(spec), traceDigest: digest(trace) };
+      return { kind: 'verified', specDigest: digest(spec), traceDigest: digest(trace), unjudged: unjudged(trace) };
     } catch {
       return { kind: 'retry', reason: 'export_unreadable' };
     } finally {

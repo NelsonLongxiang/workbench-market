@@ -133,15 +133,6 @@ export function assigneeColumnPresent(): boolean {
   } catch { return false; }
 }
 
-/** 归属人此刻是不是在用的人（与团队页分配时的 personActive 同一判据：kind='person' 且 status='active'）。
- *  空串（= 属主）、查不到、表缺失都算「不是在用的人」——调用方据此把卡回落列给属主（评审 7493510841 M3）。 */
-export function assigneeIsActive(assignee: string): boolean {
-  if (!assignee) return false;
-  try {
-    return Boolean(db.prepare("SELECT 1 FROM principals WHERE id = ? AND kind = 'person' AND status = 'active'").get(assignee));
-  } catch { return false; }
-}
-
 /** #1107 B-2：投给某个人的还在等的卡（「等你拍板」里「投给我的」那类）。assignee_principal 精确等于该人。 */
 export function waitingCardsForPrincipal(principal: string, limit = 200): WaitingCard[] {
   const rows = db.prepare(`SELECT c.*, p.name AS host_name FROM a2a_decision_cards c LEFT JOIN a2a_peers p ON p.root_url = c.peer_root
@@ -204,13 +195,19 @@ export type WaitingCard = {
   decide_at: string; created_at: string; host_name: string; rev: number; assignee_principal: string;
 };
 const parseJson = <T>(s: string, d: T): T => { try { return JSON.parse(s) as T; } catch { return d; } };
-/** 还在等属主的卡（「关注」用），按等级再按建立时间。只列团队此刻还在签名宿主名册里的：宿主停用、换钥匙之后，它的卡不再显示 */
-export function waitingDecisionCards(limit = 200): WaitingCard[] {
+/**
+ * 还在等的卡（「关注」用），按等级再按建立时间。只列团队此刻还在签名宿主名册里的：宿主停用、换钥匙之后，它的卡不再显示。
+ * 给了 owner（属主的页面清单）就只取：没人领的、归属主本人的、归属人已不是在用的人的（评审 7493510841 M3，和团队页分配时同一判据）。
+ * 不给 owner 是管理视角，全取。归属过滤放在 SQL 里、排在条数上限之前——先截条数再过滤，别人名下的卡会把属主该看的挤出去。
+ */
+export function waitingDecisionCards(owner?: { principal: string | null }, limit = 200): WaitingCard[] {
   // 按名册过滤放在 SQL 里（和 teamInSignerRoster 同一个口径）：宿主停用、换钥匙、同号冲突、团队不在它名册里的卡都不取
+  const mine = owner ? `AND (c.assignee_principal = '' OR c.assignee_principal = ?
+      OR NOT EXISTS (SELECT 1 FROM principals who WHERE who.id = c.assignee_principal AND who.kind = 'person' AND who.status = 'active'))` : '';
   const rows = db.prepare(`SELECT c.*, p.name AS host_name FROM a2a_decision_cards c LEFT JOIN a2a_peers p ON p.root_url = c.peer_root
     WHERE c.state = 'waiting' AND EXISTS (SELECT 1 FROM a2a_roster_node_seats s JOIN a2a_rosters_live r ON r.peer_root = s.peer_root AND r.key_fingerprint = s.key_fingerprint
-      WHERE s.team = c.team AND s.peer_root = c.peer_root AND s.key_fingerprint = c.key_fingerprint)
-    ORDER BY c.level, c.created_at LIMIT ?`).all(limit) as Record<string, unknown>[];
+      WHERE s.team = c.team AND s.peer_root = c.peer_root AND s.key_fingerprint = c.key_fingerprint) ${mine}
+    ORDER BY c.level, c.created_at LIMIT ?`).all(...(owner ? [owner.principal ?? ''] : []), limit) as Record<string, unknown>[];
   return rows.map(cardRowToWaiting);
 }
 

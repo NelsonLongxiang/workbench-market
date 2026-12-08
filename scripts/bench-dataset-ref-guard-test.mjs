@@ -127,6 +127,142 @@ try {
   ok('16 不给引用值 → 照常写入（目标数据集不存在也不拦）', w16 === null, w16)
   const e16 = await refused(() => s.append('orphan', [{ id: 'O2', gone_id: 'G1' }], ctx()))
   ok('16b 给了引用值但目标数据集不存在 → 409', e16?.code === 'conflict', e16)
+  // ---- 17：改已有行的两个入口只带一部分列，要按写后的整行核「同组落同一行」 ----
+  await s.defineDataset({ name: 'tickets', title: '带同组引用的单子', columns: [
+    { name: 'id', type: 'text' },
+    { name: 'spec_id', type: 'text', ref: { dataset: 'specs', column: 'spec_id', require: { status: 'signed' }, group: 'send' } },
+    { name: 'approval_ref', type: 'text', ref: { dataset: 'specs', column: 'send_approval_ref', group: 'send' } },
+    { name: 'memo', type: 'text' }
+  ], key: ['id'] }, ctx())
+  await s.upsert('specs', [{ spec_id: 'S2', version: 1, status: 'signed', send_approval_ref: 'A2' }, { spec_id: 'S3', version: 1, status: 'signed', send_approval_ref: 'A3' }], ctx())
+  await s.append('tickets', [{ id: 'T1', spec_id: 'S2', approval_ref: 'A2' }, { id: 'T2', spec_id: 'S2', approval_ref: 'A2' }], ctx())
+  const rowOf = async (id) => (await s.query({ dataset: 'tickets', filter: [{ col: 'id', op: '=', value: id }], select: ['spec_id', 'approval_ref', 'memo'] })).rows[0]
+  const untouched = async (id) => { const r = await rowOf(id); return r?.spec_id === 'S2' && r?.approval_ref === 'A2' }
+  const groupRefused = (e) => e?.code === 'conflict' && Array.isArray(e.details) && e.details.some((x) => /引用组 send/.test(x))
+  const p1 = await refused(() => s.upsert('tickets', [{ id: 'T1', spec_id: 'S3' }], ctx()))
+  ok('17a 按主键只改组里一列、改完整行指到两处 → 409 点名引用组', groupRefused(p1), p1)
+  ok('17b 被拒后那一行没变', await untouched('T1'), await rowOf('T1'))
+  const p2 = await refused(() => s.upsert('tickets', [{ id: 'T1', approval_ref: 'A3' }], ctx()))
+  ok('17c 只改组里另一列同样拒', groupRefused(p2) && await untouched('T1'), p2)
+  const p3 = await refused(() => s.upsert('tickets', [{ id: 'T2', memo: '合规的一行' }, { id: 'T1', spec_id: 'S3' }], ctx()))
+  ok('17d 同批里一行不合格 → 整批不落，details 带行号', groupRefused(p3) && p3.details.some((x) => /^第 2 行/.test(x)) && (await rowOf('T2'))?.memo == null, { p3, t2: await rowOf('T2') })
+  await s.putView({ title: 'refdemo', views: [{ key: 't', title: 't', blocks: [{ type: 'table',
+    query: { dataset: 'tickets', sort: [{ col: 'id' }] },
+    column_labels: { id: 'id', spec_id: 'spec_id', approval_ref: 'approval_ref', memo: 'memo' },
+    editable: ['spec_id', 'approval_ref', 'memo'] }] }] }, { ...ctx(), base: 2 })
+  const editCell = async (id, column, value) => {
+    const fresh = (await s.renderView({ view: 't' })).blocks[0].table_context
+    return refused(() => s.updateCell(fresh, { key: { id }, column, value }, ctx()))
+  }
+  const c1 = await editCell('T1', 'spec_id', 'S3')
+  ok('17e 改单格改组里一列、改完整行指到两处 → 409', groupRefused(c1), c1)
+  const c2 = await editCell('T1', 'approval_ref', 'A3')
+  ok('17f 改单格改另一列同样拒，行没变', groupRefused(c2) && await untouched('T1'), c2)
+  const both = await refused(() => s.upsert('tickets', [{ id: 'T1', spec_id: 'S3', approval_ref: 'A3' }], ctx()))
+  ok('17g 两列一起换到同一行 → 放行', both === null && (await rowOf('T1'))?.spec_id === 'S3', both)
+  // 清掉一列：组里只剩一个值，不比对（和新增行的空值口径一致），之后再填回同一行的值放行
+  const clr = await editCell('T1', 'approval_ref', null)
+  ok('17h 改单格清掉一列 → 放行', clr === null, clr)
+  const wrong = await editCell('T1', 'approval_ref', 'A2')
+  ok('17i 清掉后再填别处的值 → 409', groupRefused(wrong), wrong)
+  const back = await editCell('T1', 'approval_ref', 'A3')
+  ok('17j 填回同一行的值 → 放行', back === null, back)
+  // 不回头：它指的行后来撤回签认，不挡与组无关的修改；动到组时按当时的状态核
+  await s.upsert('specs', [{ spec_id: 'S3', version: 1, status: 'draft', send_approval_ref: 'A3' }], ctx())
+  const m1 = await editCell('T1', 'memo', '改备注')
+  const m2 = await refused(() => s.upsert('tickets', [{ id: 'T1', memo: '再改' }], ctx()))
+  ok('17k 规格撤回签认后，与组无关的修改照常', m1 === null && m2 === null, { m1, m2 })
+  const touch = await refused(() => s.upsert('tickets', [{ id: 'T1', approval_ref: 'A3' }], ctx()))
+  ok('17l 撤回签认后动组里的列 → 按当时状态核，409', groupRefused(touch), touch)
+  const drop = await editCell('T1', 'approval_ref', null)
+  ok('17m 撤回签认后清掉许可 → 放行', drop === null, drop)
+  // 目标列的值不唯一时（同一规格号两个版本），只改一列的结果要和整行写入一个口径
+  await s.defineDataset({ name: 'spec_versions', title: '规格版本', columns: [
+    { name: 'spec_id', type: 'text' }, { name: 'version', type: 'integer' }, { name: 'status', type: 'text' }, { name: 'send_approval_ref', type: 'text' }
+  ], key: ['spec_id', 'version'] }, ctx())
+  await s.defineDataset({ name: 'orders_v', title: '按版本引用', columns: [
+    { name: 'id', type: 'text' },
+    { name: 'spec_id', type: 'text', ref: { dataset: 'spec_versions', column: 'spec_id', require: { status: 'signed' }, group: 'send' } },
+    { name: 'approval_ref', type: 'text', ref: { dataset: 'spec_versions', column: 'send_approval_ref', group: 'send' } }
+  ], key: ['id'] }, ctx())
+  await s.append('spec_versions', [{ spec_id: 'V', version: 1, status: 'draft', send_approval_ref: 'B1' }, { spec_id: 'V', version: 2, status: 'signed', send_approval_ref: 'B2' }], ctx())
+  await s.append('orders_v', [{ id: 'O1', spec_id: 'V', approval_ref: 'B2' }], ctx())
+  const full = await refused(() => s.append('orders_v', [{ id: 'O2', spec_id: 'V', approval_ref: 'B1' }], ctx()))
+  const part = await refused(() => s.upsert('orders_v', [{ id: 'O1', approval_ref: 'B1' }], ctx()))
+  ok('17n 许可换到未签认版本上：整行写入拒（对照），只改一列同样拒', groupRefused(full) && groupRefused(part), { full, part })
+
+  // ---- 18：#1247 checkRefs 同组校验对齐（目标列不唯一时的整行写入 / 替换 / 快照回退 + 缺列防崩） ----
+  // 同一规格号有两个已签认版本（V/v2/B2 与 V/v3/B3）：指向第二条已签认行的整行写入、替换与快照回退都必须放行
+  await s.append('spec_versions', [{ spec_id: 'V', version: 3, status: 'signed', send_approval_ref: 'B3' }], ctx())
+  const mvAppend = await refused(() => s.append('orders_v', [{ id: 'O3', spec_id: 'V', approval_ref: 'B3' }], ctx()))
+  ok('18a 同规格号多个已签认版本：append 指向非首行（V/B3）放行', mvAppend === null, mvAppend)
+  const mvReplace = await refused(() => s.replace('orders_v', [
+    { id: 'O1', spec_id: 'V', approval_ref: 'B2' },
+    { id: 'O3', spec_id: 'V', approval_ref: 'B3' }
+  ], ctx()))
+  ok('18b 同规格号多个已签认版本：replace 放行（并留下快照）', mvReplace === null, mvReplace)
+  // 18c 用部分列 upsert 造出含 O3 的有效快照，再验证 restore 退回快照不会误拒
+  await s.upsert('orders_v', [{ id: 'O1', approval_ref: 'B3' }], ctx())
+  const snapV = await s.snapshot('orders_v', ctx('多版本快照'))
+  await s.upsert('orders_v', [{ id: 'O1', approval_ref: 'B2' }], ctx())
+  const mvRestore = await refused(() => s.restore(snapV.id, ctx()))
+  const restoredApproval = (await s.query({ dataset: 'orders_v', select: ['id', 'approval_ref'] })).rows.find((r) => r.id === 'O1')?.approval_ref
+  ok('18c 同规格号多个已签认版本：restore 恢复含非首行引用的快照放行', mvRestore === null && restoredApproval === 'B3', { mvRestore, restoredApproval })
+  // 跨行错配仍必须拦截：新增一条未签认 v4/B4，用 V+B4 或跨规格共享批次许可的错配版本都必须 409 点名引用组
+  await s.append('spec_versions', [
+    { spec_id: 'V', version: 4, status: 'draft', send_approval_ref: 'B4' },
+    { spec_id: 'W', version: 2, status: 'signed', send_approval_ref: 'BATCH' },
+    { spec_id: 'X', version: 2, status: 'signed', send_approval_ref: 'BATCH' },
+    { spec_id: 'W', version: 5, status: 'signed', send_approval_ref: 'BW5' }
+  ], ctx())
+  await s.defineDataset({ name: 'orders_v3', title: '三列同组引用', columns: [
+    { name: 'id', type: 'text' },
+    { name: 'spec_id', type: 'text', ref: { dataset: 'spec_versions', column: 'spec_id', require: { status: 'signed' }, group: 'g' } },
+    { name: 'spec_ver', type: 'integer', ref: { dataset: 'spec_versions', column: 'version', group: 'g' } },
+    { name: 'approval_ref', type: 'text', ref: { dataset: 'spec_versions', column: 'send_approval_ref', group: 'g' } }
+  ], key: ['id'] }, ctx())
+  const sharedOk = await refused(() => s.append('orders_v3', [{ id: 'M1', spec_id: 'X', spec_ver: 2, approval_ref: 'BATCH' }], ctx()))
+  ok('18d 共享版本号与批次许可（X/v2/BATCH 非首行）：三列同组 append 放行', sharedOk === null, sharedOk)
+  const crossBad = await refused(() => s.append('orders_v3', [
+    { id: 'M2', spec_id: 'X', spec_ver: 2, approval_ref: 'BATCH' },
+    { id: 'M3', spec_id: 'X', spec_ver: 5, approval_ref: 'BATCH' }
+  ], ctx()))
+  ok('18e 跨行错配（X 无 v5，v5 属 W）：409 点名第 2 行与引用组 g 且整批不落',
+    crossBad?.code === 'conflict' && crossBad.details?.some((x) => /^第 2 行.*引用组 g/.test(x)) &&
+    !(await s.query({ dataset: 'orders_v3', select: ['id'] })).rows.some((r) => r.id === 'M2'), crossBad)
+  const partialMiss = await refused(() => s.append('orders_v3', [{ id: 'M4', spec_id: 'X', spec_ver: 99, approval_ref: 'BW5' }], ctx()))
+  ok('18f 三列组一列不存在（ver=99）且另两列跨行（X vs BW5）：409 同时报缺值与引用组',
+    partialMiss?.code === 'conflict' &&
+    partialMiss.details?.some((x) => /spec_ver/.test(x) && /99/.test(x)) &&
+    partialMiss.details?.some((x) => /引用组 g/.test(x)), partialMiss)
+  // 目标列或 require 列被删后（且另一列已有可命中行），带引用组的写入应返回 409 conflict 而非原始 SQLite no such column 错
+  await s.defineDataset({ name: 'drop_tgt', title: '会删列的目标', columns: [
+    { name: 'k', type: 'text' }, { name: 'tag', type: 'text' }, { name: 'status', type: 'text' }
+  ], key: ['k'] }, ctx())
+  await s.append('drop_tgt', [{ k: 'K1', tag: 'T1', status: 'ok' }], ctx())
+  await s.defineDataset({ name: 'drop_src', title: '带引用组', columns: [
+    { name: 'id', type: 'text' },
+    { name: 'k', type: 'text', ref: { dataset: 'drop_tgt', column: 'k', require: { status: 'ok' }, group: 'pair' } },
+    { name: 'tag', type: 'text', ref: { dataset: 'drop_tgt', column: 'tag', group: 'pair' } }
+  ], key: ['id'] }, ctx())
+  await s.defineDataset({ name: 'drop_tgt', title: '删掉 tag 列', columns: [
+    { name: 'k', type: 'text' }, { name: 'status', type: 'text' }
+  ], key: ['k'] }, ctx())
+  const missCol = await refused(() => s.append('drop_src', [{ id: 'D1', k: 'K1', tag: 'T1' }], ctx()))
+  ok('18g 目标引用列被删后写入：返回 409 conflict 而非 SQLite 缺列崩溃',
+    missCol?.code === 'conflict' && missCol.details?.some((x) => /没有列 tag/.test(x)), missCol)
+  await s.defineDataset({ name: 'drop_tgt', title: '恢复 tag 但删掉 require 的 status 列', columns: [
+    { name: 'k', type: 'text' }, { name: 'tag', type: 'text' }
+  ], key: ['k'] }, ctx())
+  await s.upsert('drop_tgt', [{ k: 'K1', tag: 'T1' }], ctx())
+  const missReq = await refused(() => s.append('drop_src', [{ id: 'D2', k: 'K1', tag: 'T1' }], ctx()))
+  ok('18h 目标 require 列被删后写入：返回 409 conflict 而非 SQLite 缺列崩溃',
+    missReq?.code === 'conflict' && missReq.details?.some((x) => /要求列 status/.test(x)), missReq)
+  const singleMissNoGroupSpam = await refused(() => s.append('orders_v', [{ id: 'O9', spec_id: 'V', approval_ref: 'NO_SUCH' }], ctx()))
+  ok('18i 两列组中一列单列已未命中：只报单列缺值，不叠加误导性「引用组」报错',
+    singleMissNoGroupSpam?.code === 'conflict' &&
+    singleMissNoGroupSpam.details?.some((x) => /NO_SUCH/.test(x)) &&
+    !singleMissNoGroupSpam.details?.some((x) => /引用组/.test(x)), singleMissNoGroupSpam)
 } finally {
   await closeBenchStores()
   rmSync(DATA, { recursive: true, force: true })

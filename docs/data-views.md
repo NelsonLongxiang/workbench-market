@@ -109,6 +109,7 @@
 - 出错只有几种：不合格、没有这个东西、冲突、超限、不支持、内部错误。库报了意料之外的错，对外只说「内部错误」；库的报错原文里有表名、列名和语句片段，只进日志，不往外带。
 - 工具里不收 SQL，不收文件路径。
 - 列上可以声明**谱系**（`lineage`：`kind` / `origin` / `sha256`，#1248）：数据集放历史记录、证据资料，要区分原件、派生件、同源副本时用。两列 `kind`、`origin` 都声明后，每次写入（含删行）都在事务里按最终状态核：派生件和副本必须指向本数据集里已存在的原件，副本的摘要与原件一致，不合格整批 409；删掉还有派生或副本指向的原件同样 409，不做级联删除。没声明的数据集完全不受影响。写法、规则和视图例子见技能 `skills/wm-data-views/references/datasets.md` 的「原件、派生与同源副本」。原件入口目前只支持把 http(s) 完整网址放在一列里、用视图 `links` 打开；放在市场文件库里的写法没有开。
+- 列上可以声明**写前引用**（`ref`：`dataset` / `column`，可加 `require` 等值条件、`group` 同组落同一行，#1247；按主键更新、改单格按写后的整行比，组里有值的列不足两个不比）：这一列的值必须指到同一台另一份数据集里的一行，那一行还得满足条件（比如规格已签认）。每次写入（追加、整份替换、按主键更新、改单格、退回快照）在事务里核，不合格整批 409，`details` 点名第几行哪一列；空值不核，只在写进来那一刻核、不回头改已写的行；被别的数据集 `ref` 指着的数据集不能删。没声明的数据集完全不受影响。写法、规则和例子见技能 `skills/wm-data-views/references/datasets.md`「引用另一份数据集的行」。
 - 写入的工具要给的东西：`bench`（台的标识）、`dataset`、`rows`（删行是 `keys`）、`idempotency_key`、`note`。给后来的 agent 看的用法在技能 `skills/wm-data-views/` 里，例子由脚本用真实现逐个跑。
 
 人在页面上通过表单组件提交，走的是同一个数据集服务，同样校验、同样留痕。
@@ -519,22 +520,26 @@
 
 - **只有管理层的人删带数据的台**（统筹 11-13 定，现在不做）：删卡片要先过写入总门，所以现在要删带数据的台，得同时是管理员和管理层，或者用本机命令行。删台少见，先这样严一点。以后真要让只有管理层授予的人也能删，走规范 14 的提议确认模式：管理员发起删除，生成一条「等你拍板」，由管理层经 `answer_via` 确认之后才执行。不给管理层另开一个绕过写入总门的删除入口。
 
+## 三张只插入的记录表（#994）
+
+`bs_dataset_operations`（数据集停用、恢复的回执）、`bs_report_binding_stops`（报告绑定停用记录）、`bs_report_binding_operations`（绑定操作号回执）只插入，不改也不清旧。库层守三样：不能改、不能删、不能用同一个键覆盖（`<表名>_no_update` / `_no_delete` / `_no_replace`，SQLite 与 PostgreSQL 成对）。开库时补建，存量台库打开后同样带上。PostgreSQL 语句还没在实库上跑过。
+
 ## 十四、台库 `bs_*` 六张清旧表的守护口径（#994 路线 A）
 
 台库里有六张表**按条数/版本数清旧**，所以它们不能照「只增表」那样加 `no_delete` 触发器——加了等于把清旧打死。这一节把每张表的口径写死，路线 B（换库时的成对触发器）以本表为准；**本节目的是锁口径，不是加行为**。
 
 | 表 | 谁在何时删（清旧代码） | 允许的删 | 哪些列不许改 | 审计 | 换库后落点 |
 |---|---|---|---|---|---|
-| `bs_changes` | 每写一批后按条数清旧：保留最近 `BENCH_LIMITS.changeLog` 条（2,000） | `DELETE … WHERE id <= max-id - changeLog`（`server/src/services/bench-store-core.ts:645`） | 建好即不改（行是变更日志，追加语义） | 变更本身即审计（`bs_changes` 就是留痕） | PG：不加 `no_delete`；如要守，只守「已有行不许 UPDATE」 |
-| `bs_writes` | 同上，保留最近 `BENCH_LIMITS.writeLog` 条（5,000） | `DELETE … WHERE id <= max-id - writeLog`（`bench-store-core.ts:1197`） | 同上，追加语义 | 写入日志即审计 | PG：同上 |
+| `bs_changes` | 每写一批后按条数清旧：保留最近 `BENCH_LIMITS.changeLog` 条（2,000） | `DELETE … WHERE id <= max-id - changeLog`（`server/src/services/bench-store-core.ts:645`） | **整行建好即不改**（行是变更日志，追加语义） | 变更本身即审计（`bs_changes` 就是留痕） | PG：不加 `no_delete`；`BEFORE UPDATE`（整行）可守（路线 B） |
+| `bs_writes` | 同上，保留最近 `BENCH_LIMITS.writeLog` 条（5,000） | `DELETE … WHERE id <= max-id - writeLog`（`bench-store-core.ts:1197`） | **整行建好即不改**（追加语义；幂等重放读的就是这里存的结果） | 写入日志即审计 | PG：同上 |
 | `bs_dataset_versions` | 每新建版本后每个数据集保留最近 `BENCH_LIMITS.datasetVersions` 个（100） | `DELETE … WHERE dataset = ? AND version <= ?`（`bench-store-core.ts:957`；恢复路径 `:992`） | **整行建好即不改**（版本是历史事实；该表没有 `sha256` 列——带 `sha256` 的是 `bs_view_versions`，2026-12-07 按实际列修正） | 版本行本身即审计；恢复会新写版本，不改旧行 | PG：`BEFORE UPDATE`（整行）可守（路线 B） |
 | `bs_view_versions` | 每保存视图后保留最近 `BENCH_LIMITS.viewVersions` 个（100），**当前生效版必留** | `DELETE … WHERE version <= ? AND version <> ?`（`bench-store-core.ts:1888`） | **整行建好即不改**（原写「版本内容与 `sha256` 不改」；保存视图只新增版本行，没有任何改旧行的路径，2026-12-07 收成整行） | 版本行本身即审计 | PG：同 `bs_dataset_versions`（路线 B） |
 | `bs_snapshots` | 每个数据集最多留 `BENCH_LIMITS.snapshots` 份（5），删最旧 | `DELETE FROM bs_snapshots WHERE id = ?`（`bench-store-core.ts:1263`）；**`reason` 允许改一次**（`replace` 归因，`:1251`） | 只允许改 `reason`；`id`/`dataset`/`dataset_version`/`row_count`/`content`/`content_sha256`/`author`/`at` 建好不改（表里没有 `why` 列，2026-12-07 按实际列修正） | 快照行即留痕；`reason` 的改动也留痕 | PG：`BEFORE UPDATE` 逐列比较（`IS DISTINCT FROM`）可守（路线 B） |
 | `bs_snapshot_rows` | 随所属快照一起删 | `DELETE … WHERE snapshot_id = ?`（`bench-store-core.ts:1262`） | **整行建好即不改**（行只在建快照时整批写入，没有任何改旧行的路径） | 随快照 | PG：`BEFORE UPDATE`（整行）可守（路线 B） |
 
-**不能用同一个键覆盖（路线 B）**：`bs_dataset_versions`、`bs_snapshots`、`bs_view_versions`、`bs_snapshot_rows` 另有 `BEFORE INSERT` 守卫 `<表名>_no_replace`，SQLite 与 PostgreSQL 成对。原因：SQLite 的 `REPLACE` 冲突处理先删旧行再插新行，上表的 `BEFORE UPDATE` 看不到。键已存在的插入一律拒（`ON CONFLICT … DO UPDATE / DO NOTHING` 撞上已有键也拒；快照改 `reason` 走 `UPDATE`），复合主键的 `bs_dataset_versions`、`bs_snapshot_rows` 在 SQLite 里撞隐含行号同样拒；删掉之后用同一个键重新插入照常。`bs_changes`、`bs_writes` 还没有这条。
+**不能用同一个键覆盖（路线 B）**：上表六张另有 `BEFORE INSERT` 守卫 `<表名>_no_replace`，SQLite 与 PostgreSQL 成对。原因：SQLite 的 `REPLACE` 冲突处理先删旧行再插新行，上表的 `BEFORE UPDATE` 看不到。键已存在的插入一律拒（`ON CONFLICT … DO UPDATE / DO NOTHING` 撞上已有键也拒；快照改 `reason` 走 `UPDATE`），复合主键的 `bs_dataset_versions`、`bs_snapshot_rows` 在 SQLite 里撞隐含行号同样拒；`bs_writes` 另有唯一列 `idem_key`，撞它同样拒（没带幂等键的行互不相撞）；删掉之后用同一个键重新插入照常。
 
 **与报告族四表的区别**：`bs_report_bindings`/`bs_reports`/`bs_report_claims`/`bs_report_responses` 是**纯追加**，三条守护（不能改/不能删/不能用同一个键覆盖）已由 `server/src/db.ts:3217-3225` 生成、`server/src/services/bench-report-guards.ts` 出合同清单与只读核账（#1313 / #1324）。本节六表**不套那三条**（不加 `no_delete`、不加整表 `no_update`），只锁上述口径与上一段的覆盖守卫。
 
-**已核账（只读，锁现状）**：`scripts/bench-table-guard-audit.mjs` 断言「六表没有 `no_delete` 触发器、覆盖守卫只在已守的四张上、`bs_report_responses` 三条都在」——任何人以后误加/误删都会被这条测试拦下。
+**已核账（只读，锁现状）**：`scripts/bench-table-guard-audit.mjs` 断言「六表没有 `no_delete` 触发器、六张都有覆盖守卫、`bs_report_responses` 三条都在」——任何人以后误加/误删都会被这条测试拦下。
 

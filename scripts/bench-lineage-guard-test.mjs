@@ -240,6 +240,76 @@ try {
   ok('21 replace 整份替换里副本指向不存在的行 → 409（第四处入口没漏）', eR1?.code === 'conflict', eR1)
   const wR2 = await s.replace('docs', [{ doc_id: 'Z2', kind: 'original', sha256: SHA }], ctx())
   ok('21b replace 合规整份替换 → 放行', wR2?.op === 'replace', wR2)
+  // ---- #1248 定义期 fail-loud 补全（P20–P25）----
+  // P20 无主键（省略 key 或 key: []）声明谱系 → 定义期即拒（不留到写入时才 unsupported）
+  const p20a = await refused(() => s.defineDataset({ name: 'bad20a', columns: [
+    { name: 'id', type: 'text' },
+    { name: 'kind', type: 'text', lineage: 'kind' },
+    { name: 'origin_id', type: 'text', lineage: 'origin' }
+  ] }, ctx()))
+  ok('P20a 省略主键 + 谱系 → 定义期 invalid 拒收', p20a?.code === 'invalid' && /单列主键/.test(p20a.message), p20a)
+  const p20b = await refused(() => s.defineDataset({ name: 'bad20b', columns: [
+    { name: 'id', type: 'text' },
+    { name: 'kind', type: 'text', lineage: 'kind' },
+    { name: 'origin_id', type: 'text', lineage: 'origin' }
+  ], key: [] }, ctx()))
+  ok('P20b 空主键 key: [] + 谱系 → 定义期 invalid 拒收', p20b?.code === 'invalid' && /单列主键/.test(p20b.message), p20b)
+  // P20c 对已有谱系数据集改定义清掉主键 → 同样拒收，原主键不变
+  const p20c = await refused(() => s.defineDataset({ name: 'docs', columns: [
+    { name: 'doc_id', type: 'text' },
+    { name: 'kind', type: 'text', lineage: 'kind' },
+    { name: 'origin_id', type: 'text', lineage: 'origin' },
+    { name: 'sha256', type: 'text', lineage: 'sha256' }
+  ], key: [] }, ctx()))
+  ok('P20c 已有谱系数据集清空主键 → 定义期 invalid 拒收', p20c?.code === 'invalid' && /单列主键/.test(p20c.message), p20c)
+  // P21 只声明 origin 不声明 kind → 定义期即拒（防 verifyLineage 静默跳过）
+  const p21 = await refused(() => s.defineDataset({ name: 'bad21', columns: [
+    { name: 'id', type: 'text' },
+    { name: 'origin_id', type: 'text', lineage: 'origin' }
+  ], key: ['id'] }, ctx()))
+  ok('P21 只声明 origin 不声明 kind → 定义期 invalid 拒收', p21?.code === 'invalid' && /kind/.test(p21.message), p21)
+  // P22 谱系列同时作主键列 → 定义期即拒（避免自指死锁或全表限 3 行）
+  const p22a = await refused(() => s.defineDataset({ name: 'bad22a', columns: [
+    { name: 'origin_id', type: 'text', lineage: 'origin' },
+    { name: 'kind', type: 'text', lineage: 'kind' }
+  ], key: ['origin_id'] }, ctx()))
+  ok('P22a origin 列作主键 → 定义期 invalid 拒收', p22a?.code === 'invalid' && /不能同时作主键/.test(p22a.message), p22a)
+  const p22b = await refused(() => s.defineDataset({ name: 'bad22b', columns: [
+    { name: 'kind', type: 'text', lineage: 'kind' },
+    { name: 'origin_id', type: 'text', lineage: 'origin' }
+  ], key: ['kind'] }, ctx()))
+  ok('P22b kind 列作主键 → 定义期 invalid 拒收', p22b?.code === 'invalid' && /不能同时作主键/.test(p22b.message), p22b)
+  // P23 谱系列类型守卫：kind/sha256 须为 text，origin 不能是 decimal/boolean；integer 主键 + integer origin 允许
+  const p23a = await refused(() => s.defineDataset({ name: 'bad23a', columns: [
+    { name: 'id', type: 'text' },
+    { name: 'kind', type: 'integer', lineage: 'kind' },
+    { name: 'origin_id', type: 'text', lineage: 'origin' }
+  ], key: ['id'] }, ctx()))
+  ok('P23a kind 非 text → 定义期 invalid 拒收', p23a?.code === 'invalid' && /text/.test(p23a.message), p23a)
+  const p23b = await refused(() => s.defineDataset({ name: 'bad23b', columns: [
+    { name: 'id', type: 'text' },
+    { name: 'kind', type: 'text', lineage: 'kind' },
+    { name: 'origin_id', type: 'text', lineage: 'origin' },
+    { name: 'sha256', type: 'integer', lineage: 'sha256' }
+  ], key: ['id'] }, ctx()))
+  ok('P23b sha256 非 text → 定义期 invalid 拒收', p23b?.code === 'invalid' && /text/.test(p23b.message), p23b)
+  const p23c = await refused(() => s.defineDataset({ name: 'bad23c', columns: [
+    { name: 'id', type: 'text' },
+    { name: 'kind', type: 'text', lineage: 'kind' },
+    { name: 'origin_id', type: 'boolean', lineage: 'origin' }
+  ], key: ['id'] }, ctx()))
+  ok('P23c origin 为 boolean → 定义期 invalid 拒收', p23c?.code === 'invalid' && /小数或布尔/.test(p23c.message), p23c)
+  const wInt = await s.defineDataset({ name: 'int_lin', columns: [
+    { name: 'id', type: 'integer' },
+    { name: 'kind', type: 'text', lineage: 'kind' },
+    { name: 'origin_id', type: 'integer', lineage: 'origin' }
+  ], key: ['id'] }, ctx())
+  ok('P23d integer 主键 + integer origin → 合规放行', wInt?.created === true, wInt)
+  const wIntRows = await s.append('int_lin', [
+    { id: 1, kind: 'original' },
+    { id: 2, kind: 'derived', origin_id: 1 }
+  ], ctx())
+  ok('P23e integer 主键谱系写入原件与派生 → 放行', wIntRows?.inserted === 2, wIntRows)
 } finally {
   await closeBenchStores()
   rmSync(DATA, { recursive: true, force: true })
