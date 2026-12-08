@@ -4106,7 +4106,8 @@ function mcpToolGranted(sess: McpSess | null, toolName: string): boolean {
 function benchToolError(e: unknown): Error {
   if (!(e instanceof BenchError)) return e instanceof Error ? e : new Error(String(e));
   if (e.code === 'internal') console.error(`[bench-mcp] 内部错误：${String((e.cause as Error | undefined)?.message ?? e.cause ?? '')}`);
-  return new HttpError(e.http, e.message, { error: e.code, ...(e.details.length ? { details: e.details } : {}) });
+  // #1444: keep error=code (existing REST contract) and carry the full sentence in message — otherwise the unified error exit's spread overwrites {error: message} and callers see only a bare code.
+  return new HttpError(e.http, e.message, { error: e.code, message: e.message, ...(e.details.length ? { details: e.details } : {}) });
 }
 type McpInvokeResult =
   | { kind: 'not_granted' }
