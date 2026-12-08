@@ -205,7 +205,7 @@ export const fileSize = (n: number): string => (n < 0 ? '大小不明' : n < 102
 /** 急的程度给标签的颜色：P0 红、P1 橙、P2 蓝、P3 灰 */
 export const LEVEL_TONE: Record<string, string> = { P0: 'error', P1: 'warning', P2: 'processing', P3: 'default' };
 export function hostDecisionCard(d: HostDecision, teamName: (t: string) => string): { title: string; who: string; lines: string[]; where: string } {
-  const who = d.proposer === 'observer' ? '观察者' : d.proposer === 'router' ? '总工' : '团队';
+  const who = d.proposer === 'observer' ? '观察者' : d.proposer === 'router' ? '总工' : d.proposer === 'assistant' ? '助理' : '团队';
   const team = d.team ? teamName(d.team) || d.team : '';
   return {
     title: d.question || '（没写问题）',

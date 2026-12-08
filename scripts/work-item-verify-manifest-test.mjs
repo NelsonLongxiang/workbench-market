@@ -502,6 +502,20 @@ try {
       { count: afterRead.body.manifest_count, rev: afterRead.body.latest_manifest?.revision },
     );
 
+    // 5b) #1422 复核必修 1：事项可见 ≠ 报告读权。alpha 读得到这件事项、对 bench-secret 没有读权，
+    // 而 rev=2 的清单里冻结的正是 bench-secret 的报告 → 应答里不许出现该台的标识、subject 与报告编号。
+    const leakText = JSON.stringify(afterRead.body);
+    check(afterRead.body.latest_manifest?.report_count === 1 && afterRead.body.latest_manifest?.items.every((e) => e.kind !== 'report'),
+      '（读权）无 bench-secret 读权的人读 /verify：报告条目不给，只留 report_count 计数',
+      { count: afterRead.body.latest_manifest?.report_count, items: afterRead.body.latest_manifest?.items });
+    check(!leakText.includes('bench-secret') && !leakText.includes(secretReport.subject) && !leakText.includes('SECRET_BODY_CONFIDENTIAL_MARKER'),
+      '（读权）应答里不出现该台标识、报告 subject 与正文标记',
+      leakText.slice(0, 200));
+    // 正对照：对 bench-secret 有读权的管理层（会话认出的 person）读同一件事项，报告条目照给
+    const adminRead = await call('GET', `/api/work-items/${item1Id}/verify`, browser(SESSIONS.admin));
+    check(adminRead.status === 200 && JSON.stringify(adminRead.body).includes('bench-secret'),
+      '（读权正对照）有该台读权的人读同一事项，报告条目照给', adminRead.status);
+
     // 6) 事项状态未变，无 verify/return 事实，零 CLI 调用
     const itemRow = q('SELECT state FROM work_items WHERE id = ?', item1Id)[0];
     const factRows = q("SELECT fact FROM work_item_log WHERE item_id = ? AND fact IN ('verify', 'return')", item1Id);

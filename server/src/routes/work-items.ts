@@ -299,7 +299,7 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
         submit_spec: verifySpecSubmitter(item, viewer) && verify.frozenGoal(id) !== null,
         confirm_spec: !!who && verifySpecConfirmer(item, viewer, verify.confirmers()) !== null && verify.confirmable(id, who, confirmerCurrent(verify)),
         freeze_manifest: item.state === 'ready' && verifyManifestFreezer(item, viewer),
-      }, confirmerCurrent(verify)));
+      }, confirmerCurrent(verify), who));
     })().catch(next);
   });
 

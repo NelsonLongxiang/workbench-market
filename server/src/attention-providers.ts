@@ -57,7 +57,7 @@ import type { RelationProposalService } from './services/relation-proposal.ts';
 import type { AreaService } from './services/area.ts';
 import { browserMarked, rawLoopback } from './surfaces.ts';
 import { teamName } from './team-relation.ts';
-import { assigneeColumnPresent, waitingCardsForPrincipal, waitingDecisionCards } from './services/a2a-decision-cards.ts';
+import { assigneeColumnPresent, confirmableHere, proposerLabel, routedByRole, waitingCardsForPrincipal, waitingDecisionCards } from './services/a2a-decision-cards.ts';
 import type { NodeDecisionService } from './services/node-decisions.ts';
 import { canRelease, canSee, creatorOf, holdsManagementGrant, isManagement, itemDecisionVerdict, requestViewer, stuckGoesTo, TERMINAL_STATES, turnOf, type WorkItemViewer } from './work-item-access.ts';
 import { pendingAsksOfEvent } from './services/attention-sources.ts';
@@ -100,11 +100,13 @@ function taskKind(t: { id: string; source: string }): (typeof TASK_KINDS)[number
 export const TASKS_DEDUPED_PREFIXES = ['change-request:'] as const;
 
 /** #1107 B-2 的安全行为「投给别人的卡不进属主清单」靠两样撑着：卡表上有 assignee_principal 这一列（迁移成功）、
- *  「投给我的决策卡」这个提供方登记在册（收卡人有地方看）。启动自检核这两样，缺一样就拒绝启动——缺了就是「卡投出去了却没人能看到」。 */
+ *  「投给我的决策卡」这个提供方登记在册（收卡人有地方看）。启动自检核这两样，缺一样就拒绝启动——缺了就是「卡投出去了却没人能看到」。#1435 起同一行也核按角色投人、市场页确认的范围。 */
 let attentionSources: (() => string[]) | null = null;
 export function decisionCardsByPersonSelfCheck(): { ok: boolean; reason: string | null } {
   try {
     if (!assigneeColumnPresent()) return { ok: false, reason: 'a2a_decision_cards.assignee_principal-missing' };
+    // #1435：收卡放开了席位类型；按角色投人、在市场页确认这两件没有跟着放开
+    if (['router', 'assistant', 'future-role'].some(routedByRole) || ['assistant', 'outbound', 'future-role'].some(confirmableHere)) return { ok: false, reason: 'decision-card-scope-widened' };
     const sources = attentionSources ? attentionSources() : [];
     if (!sources.includes('a2a-decisions-mine') || !sources.includes('a2a-decisions')) return { ok: false, reason: 'decision-card-providers-missing' };
     return { ok: true, reason: null };
@@ -511,7 +513,7 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
           const cards = waitingCardsForPrincipal(principal);
           return cards.map((c) => item({
             source: 'a2a-decisions-mine', source_id: `${c.key_fingerprint.slice(0, 12)}:${c.team}:${c.card_id}`, category: 'ask', kind: 'a2a-decision',
-            title: `[${c.level}] ${c.proposer_kind === 'observer' ? '观察者' : '总工'}（${teamName(c.team) || c.team}）：${c.question.slice(0, 80)}`,
+            title: `[${c.level}] ${proposerLabel(c.proposer_kind)}（${teamName(c.team) || c.team}）：${c.question.slice(0, 80)}`,
             waiting_for: `team:${c.team}`, since: c.created_at, link: '',
             detail: {
               host: c.host_name, team: c.team, proposer_kind: c.proposer_kind, level: c.level, question: c.question, options: c.options,
@@ -547,14 +549,14 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
         }
         return cards.map((c) => item({
           source: 'a2a-decisions', source_id: `${c.key_fingerprint.slice(0, 12)}:${c.team}:${c.card_id}`, category: 'ask', kind: 'a2a-decision',
-          title: `[${c.level}] ${c.proposer_kind === 'observer' ? '观察者' : '总工'}（${teamName(c.team) || c.team}）：${c.question.slice(0, 80)}`,
+          title: `[${c.level}] ${proposerLabel(c.proposer_kind)}（${teamName(c.team) || c.team}）：${c.question.slice(0, 80)}`,
           waiting_for: `team:${c.team}`, since: c.created_at, link: '',
           detail: {
             host: c.host_name, team: c.team, proposer_kind: c.proposer_kind, level: c.level, question: c.question, options: c.options,
             recommended: c.recommended, reason: c.reason, files: c.files, created_at: c.created_at,
             // 宿主上拍板的页面：宿主给的是路径，这里拼它登记的根地址
             decide_at: c.decide_at === '' ? '' : `${c.peer_root}${c.decide_at}`,
-            ...(paired.get(`${c.peer_root}\n${c.key_fingerprint}`) ? { confirm: { key_fingerprint: c.key_fingerprint, team: c.team, card_id: c.card_id, rev: c.rev } } : {}),
+            ...(confirmableHere(c.proposer_kind) && paired.get(`${c.peer_root}\n${c.key_fingerprint}`) ? { confirm: { key_fingerprint: c.key_fingerprint, team: c.team, card_id: c.card_id, rev: c.rev } } : {}),
           },
         }));
       },

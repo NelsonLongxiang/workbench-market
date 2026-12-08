@@ -5,12 +5,22 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { comparePixels, decodePng, encodePng } from './png-pixels.mjs';
 
-/** 11 页。{card} 在运行时换成合成卡片的编号。lifecycle 在合成实例上没装全景扩展，截到的是不可用态；最后一页是兜底 404。
+/** #1108 F-APPS：合成自产台的 slug 与「台自己的脚本跑过、样式也加载上了」的标记（台的 app.js 核过样式表才写 data-ready=yes）。 */
+export const APP_SLUG = 'shot-app';
+export const APP_READY = '#shot-app[data-ready=yes]';
+/** `/apps/` 是服务端路径（静态托管 + CSP sandbox），不进客户端路由清单，也不挂任何布局插件：单列一个类别，图名照非 shell 写法带上它。 */
+export const SERVER_PATH = 'server';
+
+/** 13 页。{card} 在运行时换成合成卡片的编号，{app} 换成合成自产台的 slug，{app_card} 换成那张台的卡片编号。lifecycle 在合成实例上没装全景扩展，截到的是不可用态；最后一页是兜底 404。
  *  #1108 F-JSON：种子存了一份两张视图（board、detail）的数据视图描述，`/use/{card}/detail` 按 viewKey 截第二张，走 json-render 渲染链。
  *  `person: true` 的页带种子用的业务会话打开：视图台入口按业务身份判权，只带管理口令会被 403 退回嵌页面（截到的是「暂不内嵌」提示，
  *  不是数据视图——U2 时 use-entry 就是这样）。`expect` 是截图前必须出现的选择器，没出现就当没画完、门失败，不截错画面。
  *  #1108 U2（视觉与数据基线补全）在片 D 的 9 页上补了无侧栏入口页 `/use/{card}`（frameless-use 布局的入口，渲染该卡片的数据视图），
- *  并给合成实例种了管理层身份、一条台库与一份数据集行，让 market / work-items / use-entry 这三页有真实数据可截（见 screenshot-gate-browser.mjs 的 seedData）。 */
+ *  并给合成实例种了管理层身份、一条台库与一份数据集行，让 market / work-items / use-entry 这三页有真实数据可截（见 screenshot-gate-browser.mjs 的 seedData）。
+ *  #1108 F-APPS：种子经替身 GitHub 同步一张合成自产台（冻结的 index.html + 相对路径的 style.css / app.js）。两个入口：直接打开
+ *  `/apps/{app}/`（服务端路径，`layout: 'server'`，截前要求出现 APP_READY——被 SPA 回退画成市场就没有它），与从卡片嵌入入口
+ *  `/use/{app_card}`（frameless-use，iframe 走 /go/<卡>/）。`admin: false` 的页在不带管理口令的浏览器上下文里开：本标签页存着管理口令时
+ *  GoFrame 不内嵌（#292 M4），带着口令截到的是「暂不内嵌」提示。`frame_expect` 是 [框的选择器, 框里必须出现的选择器]。 */
 export const PAGES = Object.freeze([
   { id: 'home', url: '/', layout: 'shell' },
   { id: 'team', url: '/team', layout: 'shell' },
@@ -22,6 +32,8 @@ export const PAGES = Object.freeze([
   { id: 'use-reports', url: '/use/{card}/reports', layout: 'frameless-use' },
   { id: 'use-entry', url: '/use/{card}', layout: 'frameless-use', person: true, expect: '[data-testid=bench-page]' },
   { id: 'use-view', url: '/use/{card}/detail', layout: 'frameless-use', person: true, expect: '[data-testid=bench-page]' },
+  { id: 'apps-direct', url: '/apps/{app}/', layout: SERVER_PATH, expect: APP_READY },
+  { id: 'use-app', url: '/use/{app_card}', layout: 'frameless-use', admin: false, expect: 'iframe.wm-use-frame', frame_expect: Object.freeze(['iframe.wm-use-frame', APP_READY]) },
   { id: 'not-found', url: '/synthetic-unknown-page', layout: 'shell' },
 ].map((p) => Object.freeze(p)));
 

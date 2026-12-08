@@ -477,7 +477,7 @@ async function handleRoster(req: Req, message: string, deps: { audiences: () => 
   const str = (x: unknown, n = 200) => (typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n) : '');
   const count = (x: unknown) => (typeof x === 'number' && Number.isSafeInteger(x) && x >= 0 ? x : null);
   const seats: RosterSeat[] = (Array.isArray(doc.seats) ? doc.seats : []).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x))
-    .map((x) => ({ seat: str(x.seat, 64).toLowerCase(), seat_id: /^[A-Za-z0-9._:-]{1,64}$/.test(String(x.seatId ?? '')) ? String(x.seatId) : '', name: str(x.name), team: teamKey(str(x.team, 128)), role: (['router', 'member', 'observer'].includes(String(x.role)) ? x.role : '') as RosterSeat['role'],
+    .map((x) => ({ seat: str(x.seat, 64).toLowerCase(), seat_id: /^[A-Za-z0-9._:-]{1,64}$/.test(String(x.seatId ?? '')) ? String(x.seatId) : '', name: str(x.name), team: teamKey(str(x.team, 128)), role: (['router', 'member', 'observer', 'assistant'].includes(String(x.role)) ? x.role : '') as RosterSeat['role'],
       team_label: rosterLabel(x.teamLabel), online: x.online === true, active: count(x.active), queued: count(x.queued) ?? 0, last_active_at: typeof x.lastActiveAt === 'string' && !Number.isNaN(Date.parse(x.lastActiveAt)) ? new Date(Date.parse(x.lastActiveAt)).toISOString() : '' }))
     .filter((x) => /^[a-z0-9-]+\/[0-9a-f]{8}$/.test(x.seat) && x.seat.split('/')[0] === lzone && (x.team === '' || (x.team.split('/')[0] === lzone && /^[a-z0-9-]+\/canvas\/[^/]+$/.test(x.team))))
     .slice(0, ROSTER_SEATS_MAX);

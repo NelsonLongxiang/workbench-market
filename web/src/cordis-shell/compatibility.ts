@@ -41,6 +41,7 @@ export interface ActualClientBuildManifest {
   readonly cordisInstanceCount?: number | null;
   readonly packages: readonly ActualClientPackage[];
   readonly artifactId?: string | null;
+  readonly lockDigest?: string | null;
   readonly assetDigests?: Readonly<Record<string, string>>;
 }
 
@@ -176,6 +177,15 @@ export function evaluateClientCordisCompatibility(
       unverifiedReasons.push('missing-actual-artifact-id');
     } else if (expected?.artifactId && artifactId !== expected.artifactId) {
       failReasons.push(`artifact-id-mismatch:expected=${expected.artifactId},actual=${artifactId}`);
+    }
+
+    const actualLockDigest = typeof actual.lockDigest === 'string' && actual.lockDigest.trim() !== ''
+      ? actual.lockDigest.trim()
+      : null;
+    if (actualLockDigest === null) {
+      unverifiedReasons.push('missing-actual-lock-digest');
+    } else if (expected?.lockDigest && actualLockDigest !== expected.lockDigest.trim()) {
+      failReasons.push(`lock-digest-mismatch:expected=${expected.lockDigest.trim()},actual=${actualLockDigest}`);
     }
 
     const actualByName = new Map<string, ActualClientPackage>();

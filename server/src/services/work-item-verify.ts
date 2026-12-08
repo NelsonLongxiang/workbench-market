@@ -466,6 +466,10 @@ export class WorkItemVerifyService extends Service {
     can: { submit_spec: boolean; confirm_spec: boolean; freeze_manifest?: boolean } = { submit_spec: false, confirm_spec: false, freeze_manifest: false },
     // 记下的确认人现在还算确认人吗；缺省不算（认不出就不采用）。名单撤销、人停用后，已有确认保留在库里，但不再被采用
     confirmerCurrent: (principal: string) => boolean = () => false,
+    // #1422 复核必修 1：看的人的主体（user:…）。事项可见 ≠ 报告读权：清单里冻结的报告条目要按看的人
+    // 逐条核 bench-store.report-read，读不了的只留总数（report_count 原值）不回条目。
+    // 读不出主体（管理口令、本机命令行）按既有报告读接口同一判法处理：报告条目同样不给。
+    viewerPrincipal?: string | null,
   ): WorkItemVerifyView {
     const sub = db.prepare(
       'SELECT item_id, payload_sha256, material_id, attempts, next_at FROM work_item_verify_submissions WHERE item_id = ?'
@@ -552,6 +556,31 @@ export class WorkItemVerifyService extends Service {
       ? 'unverified'
       : deriveVerifyMachineState({ goalStatus, activeBinding: retrying ? null : rawActiveBinding, latestBinding });
 
+    // #1422 复核必修 1：报告条目按看的人的 bench-store.report-read 过滤（items_json 原样返回会带出台标识、
+    // subject、content_sha256、来源视图名和行数——这是报告元信息，事项可见不等于报告读权，设计 §7）。
+    // 读不出主体（管理口令、本机）按既有报告读接口同一判法（bench-views 对 admin-token 是 403）→ 条目不给。
+    let manifestView: WorkItemVerifyManifestSummaryView | null = null;
+    if (latestManifestRow) {
+      manifestView = toManifestView(latestManifestRow);
+      const reports = manifestView.items.filter((e): e is Extract<WorkItemVerifyManifestEntry, { kind: 'report' }> => e.kind === 'report');
+      if (reports.length > 0) {
+        const principalRow = viewerPrincipal
+          ? svc<PrincipalService>('principals').get(viewerPrincipal)
+          : null;
+        const actor: JudgedActor | null = principalRow && principalRow.kind === 'person' && principalRow.status === 'active'
+          ? { type: 'principal', id: principalRow.id, kind: principalRow.kind, status: principalRow.status, owner: principalRow.owner }
+          : null;
+        const readable = new Set<string>();
+        if (actor) {
+          for (const r of reports) {
+            const bench = getBench(r.bench);
+            if (bench && canBenchAction(actor, 'bench-store.report-read', bench)) readable.add(r.bench + ':' + r.report_id);
+          }
+        }
+        manifestView = { ...manifestView, items: manifestView.items.filter((e) => e.kind !== 'report' || readable.has(e.bench + ':' + e.report_id)) };
+      }
+    }
+
     return {
       item_id: item.id,
       execution_enabled: false,
@@ -560,7 +589,7 @@ export class WorkItemVerifyService extends Service {
       active_binding: activeBinding,
       latest_binding: latestBinding,
       binding_count: countRow.n,
-      latest_manifest: latestManifestRow ? toManifestView(latestManifestRow) : null,
+      latest_manifest: manifestView,
       manifest_count: manifestCountRow.n,
       runs: runRows.map(toRunRefView),
       actions: {

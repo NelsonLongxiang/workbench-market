@@ -5,7 +5,8 @@
  * `[A2A decision-card] v1` 信封过来（入站分流在 a2a/decision-card-inbound.ts：只认绑定正文的签名、钉住的公钥、
  * 团队在签名宿主的名册里）。这里只管：信封的形状、落库的规矩、给「关注」列出还在等的卡。
  *
- *   · 只收总工、观察者的卡（proposer_kind = router / observer）：成员在单上的提问属于那张单，市场派的单已经经提问回执进了「席位的提问」。
+ *   · 收总工、观察者、助理和没见过的席位类型的卡，proposer_kind 记原值（#1435）；成员的（member）不收：成员在单上的提问属于那张单，市场派的单已经经提问回执进了「席位的提问」。
+ *   · 多出来的字段不碍事；来源席位号 seat_id 记下来，写得不合格式就当没带。
  *   · 文件只存名字、大小、摘要，不存内容（文件留在宿主的文件通道里）。
  *   · rev 只收更大的；state 只往前走，decided / dropped 是终态，终态之后再来 created 不复活（不管 rev 多大）。
  *   · rev 相同：内容也相同算重复（duplicate），内容不同算过时（stale），都不改库。
@@ -20,7 +21,14 @@ export const DECISION_CARD_HEAD = '[A2A decision-card] v1';
 /** 整条信封文本的上限：问题 2000 字、选项 6×300、理由、16 个文件名，再留余量 */
 export const DECISION_CARD_TEXT_MAX = 32 * 1024;
 const LEVELS = ['P0', 'P1', 'P2', 'P3'] as const;
-const PROPOSERS = ['router', 'observer'] as const;
+const PROPOSER_RE = /^[A-Za-z][A-Za-z0-9._-]{0,31}$/;
+const SEAT_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
+/** 市场页上能替属主确认的只有这两种席位提的卡；别的卡只给去节点上拍板的链接（放开收卡不放开确认） */
+export const confirmableHere = (proposerKind: string): boolean => proposerKind === 'router' || proposerKind === 'observer';
+/** 按「同角色的席位分给了谁」认归属的只有观察者的卡 */
+export const routedByRole = (proposerKind: string): boolean => proposerKind === 'observer';
+/** 清单标题里提卡的是谁；没见过的席位类型不冒充总工 */
+export const proposerLabel = (proposerKind: string): string => (proposerKind === 'router' ? '总工' : proposerKind === 'observer' ? '观察者' : proposerKind === 'assistant' ? '助理' : '团队');
 const EVENTS = { created: 'waiting', decided: 'decided', dropped: 'dropped' } as const;
 const QUESTION_MAX = 2000, OPTION_MAX = 300, OPTIONS_MIN = 2, OPTIONS_MAX = 6, REASON_MAX = 2000, FILES_MAX = 16, NAME_MAX = 200;
 const CARD_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
@@ -33,7 +41,7 @@ export type CardState = (typeof EVENTS)[keyof typeof EVENTS];
 export type DecisionCardDoc = {
   state: CardState; rev: number;
   card: {
-    id: string; team: string; proposer_kind: (typeof PROPOSERS)[number]; level: (typeof LEVELS)[number];
+    id: string; team: string; proposer_kind: string; seat_id?: string; level: (typeof LEVELS)[number];
     question: string; options: string[]; recommended: string; reason: string;
     files: { name: string; size: number; sha256: string }[];
     created_at: string; decided_at: string; decided_option: string | null;
@@ -60,7 +68,10 @@ export function parseDecisionCardDoc(raw: unknown): { ok: true; doc: DecisionCar
   if (typeof k.id !== 'string' || !CARD_ID_RE.test(k.id)) return { ok: false, reason: 'card.id' };
   const team = typeof k.team === 'string' ? teamKey(k.team) : null;
   if (!team) return { ok: false, reason: 'card.team' };
-  if (!(PROPOSERS as readonly unknown[]).includes(k.proposer_kind)) return { ok: false, reason: 'card.proposer_kind' };
+  const proposer_kind = typeof k.proposer_kind === 'string' && PROPOSER_RE.test(k.proposer_kind) && k.proposer_kind !== 'member' ? k.proposer_kind : '';
+  if (proposer_kind === '') return { ok: false, reason: 'card.proposer_kind' };
+  // 没带就不放进内容里：旧信封的内容摘要和以前一样，节点原样重发仍是 duplicate
+  const seat = typeof k.seat_id === 'string' && SEAT_ID_RE.test(k.seat_id) ? { seat_id: k.seat_id } : {};
   if (!(LEVELS as readonly unknown[]).includes(k.level)) return { ok: false, reason: 'card.level' };
   const question = typeof k.question === 'string' ? clean(k.question) : '';
   if (question === '' || question.length > QUESTION_MAX) return { ok: false, reason: 'card.question' };
@@ -98,7 +109,7 @@ export function parseDecisionCardDoc(raw: unknown): { ok: true; doc: DecisionCar
   const decide_at = typeof o.decide_at === 'string' ? o.decide_at : '';
   // 宿主的面都在 /__dsh_a2a 开头的路径下（/__dsh_a2a/…、/__dsh_a2a_nexus/…）
   if (decide_at !== '' && !/^\/__dsh_a2a[a-z_]*\/[A-Za-z0-9/_.?=&%-]{0,300}$/.test(decide_at)) return { ok: false, reason: 'decide_at' };
-  return { ok: true, doc: { state, rev: o.rev, card: { id: k.id, team, proposer_kind: k.proposer_kind as DecisionCardDoc['card']['proposer_kind'], level: k.level as DecisionCardDoc['card']['level'], question, options, recommended, reason, files, created_at, decided_at, decided_option }, decide_at } };
+  return { ok: true, doc: { state, rev: o.rev, card: { id: k.id, team, proposer_kind, ...seat, level: k.level as DecisionCardDoc['card']['level'], question, options, recommended, reason, files, created_at, decided_at, decided_option }, decide_at } };
 }
 
 /** 这个团队在不在签名宿主此刻有效的名册里（名册视图已经排除了停用、换钥匙、同号冲突的宿主） */
@@ -112,10 +123,11 @@ export function teamInSignerRoster(team: string, peerRoot: string, keyFingerprin
  *  卡只带 proposer_kind（router / observer），不带席位号：按名册里这个 (team, peer_root, key_fingerprint) 下角色相同的席位去认分配
  *  （设计 7487788550：「这张卡来自哪个席位 → 这个席位分配给谁」；评审 7493510841 M1：不能按团队任意席位取，否则总工卡会投给普通成员）。
  *  · 总工（router）不分配给员工（团队页 router_not_assignable）：总工提的卡一律留给属主，返回空串。
+ *  · 只有观察者的卡按角色认人。助理和没见过的席位类型一律返回空串（#1435）：同一个队里可以有好几个人的助理，按角色认会投错人；按来源席位投本人是 #1107 的下一片。
  *  · 多个同角色席位都分给人时取最早分配的那位；认不出席位、没有分配返回空串（= 属主）。
  *  只查表、不抛：席位分配写在 seat_assignments（团队页 /api/teams/assign 落库），测试与旧库可能没有这张表。 */
 export function resolveCardAssignee(team: string, peerRoot: string, keyFingerprint: string, proposerKind: string): string {
-  if (proposerKind === 'router') return '';
+  if (!routedByRole(proposerKind)) return '';
   try {
     // 与团队页 activeAssignment 同口径：按 (host, team, seat, seat_id) 找生效分配，并要求记下的节点就是现在认得出的那个（节点换了不算）
     const row = db.prepare(`SELECT a.principal_id AS principal_id FROM a2a_roster_node_seats s
@@ -175,13 +187,13 @@ export function applyDecisionCard(signer: { peerRoot: string; keyFingerprint: st
       try {
         assignee = resolveCardAssignee(c.team, signer.peerRoot, signer.keyFingerprint, c.proposer_kind);
       } catch { assignee = ''; }
-      db.prepare(`INSERT INTO a2a_decision_cards (peer_root, key_fingerprint, team, card_id, rev, state, doc_sha256, proposer_kind, level, question, options, recommended, reason, files, decide_at, created_at, decided_at, decided_option, received_at, assignee_principal)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      db.prepare(`INSERT INTO a2a_decision_cards (peer_root, key_fingerprint, team, card_id, rev, state, doc_sha256, proposer_kind, level, question, options, recommended, reason, files, decide_at, created_at, decided_at, decided_option, received_at, assignee_principal, seat_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (peer_root, key_fingerprint, team, card_id) DO UPDATE SET rev = excluded.rev, state = excluded.state, doc_sha256 = excluded.doc_sha256,
           proposer_kind = excluded.proposer_kind, level = excluded.level, question = excluded.question, options = excluded.options, recommended = excluded.recommended,
           reason = excluded.reason, files = excluded.files, decide_at = excluded.decide_at, created_at = excluded.created_at, decided_at = excluded.decided_at,
-          decided_option = excluded.decided_option, received_at = excluded.received_at`)
-        .run(...key, doc.rev, doc.state, sha, c.proposer_kind, c.level, c.question, JSON.stringify(c.options), c.recommended, c.reason, JSON.stringify(c.files), doc.decide_at, c.created_at, c.decided_at, c.decided_option, now, assignee);
+          decided_option = excluded.decided_option, received_at = excluded.received_at, seat_id = COALESCE(NULLIF(excluded.seat_id, ''), a2a_decision_cards.seat_id)`)
+        .run(...key, doc.rev, doc.state, sha, c.proposer_kind, c.level, c.question, JSON.stringify(c.options), c.recommended, c.reason, JSON.stringify(c.files), doc.decide_at, c.created_at, c.decided_at, c.decided_option, now, assignee, c.seat_id ?? '');
       out = 'stored';
     }
     db.exec('COMMIT');

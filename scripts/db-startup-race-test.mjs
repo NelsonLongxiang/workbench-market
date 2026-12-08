@@ -231,7 +231,9 @@ console.log(JSON.stringify({ gaps: ${teamGaps} }));`, { DATA_DIR: dir, WM_TEST_S
     'mcp_calls_no_update', 'mcp_calls_no_replace', 'a2a_seat_token_log_no_update', 'a2a_seat_token_log_no_replace',
     'wbe_events_no_update', 'wbe_events_no_replace', 'login_events_seen_no_update', 'attention_answers_done_fixed', 'attention_answers_done_kept',
     'a2a_inbound_receipts_no_update', 'a2a_inbound_receipts_no_delete', 'work_item_requests_no_update', 'work_item_requests_no_delete', 'work_item_requests_no_replace',
-    ...['a2a_rosters', 'a2a_roster_seats'].flatMap((t) => [`${t}_frozen_insert`, `${t}_frozen_update`, `${t}_frozen_delete`])];
+    ...['a2a_rosters', 'a2a_roster_seats'].flatMap((t) => [`${t}_frozen_insert`, `${t}_frozen_update`, `${t}_frozen_delete`]),
+    'work_items_no_rekey', 'areas_no_rekey', 'report_dimensions_fixed', 'attention_answers_no_rekey', 'person_delegations_frozen',
+    'report_governance_no_delete', 'report_governance_transition'];
   const aoGaps = `${JSON.stringify(AO)}.filter((n) => !m.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(n)).length`;
   const aoBefore = await run(schemaCode, { DATA_DIR: dir });
   const aoDrop = await run(`const m = await import(${JSON.stringify(DB_URL)}); m.db.exec(${JSON.stringify(AO.map((n) => `DROP TRIGGER ${n};`).join(' '))});
