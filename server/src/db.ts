@@ -1830,11 +1830,12 @@ CREATE TABLE IF NOT EXISTS a2a_decision_cards (
   PRIMARY KEY (peer_root, key_fingerprint, team, card_id)
 );
 CREATE INDEX IF NOT EXISTS idx_a2a_decision_cards_state ON a2a_decision_cards (state, received_at);
-CREATE INDEX IF NOT EXISTS idx_a2a_decision_cards_assignee ON a2a_decision_cards (assignee_principal, state);
 `);
 // #1107 B-2：决策卡按人投递——卡在「新落库/版本前进」那一次解析出的席位归属（空串 = 投属主）；旧卡一律按投属主读。
 // 放在建表之后：新库先建表再补列；旧库 CREATE TABLE 是空操作、由这里补列。表刚建好时该列必不存在，只有并发双进程这种罕见竞态会「列已在」。
 try { addColumnIfMissing('a2a_decision_cards', "assignee_principal TEXT NOT NULL DEFAULT ''"); } catch { /* 列已在 */ }
+// 归属列的索引必须在补列之后建：早于 #1107 B-2 的旧库里这张表没有 assignee_principal，建表那句是空操作，列要靠上面补；索引放在建表同一块里会先于补列、旧库打不开（scripts/upgrade-smoke.mjs 的「旧库升级」用例钉住这个顺序）。
+db.exec('CREATE INDEX IF NOT EXISTS idx_a2a_decision_cards_assignee ON a2a_decision_cards (assignee_principal, state)');
 
 // 「安排一件事」（POST /api/work-items）的请求记账：一个人（requester）的一个幂等键一行。同一个人同一个键再发，回第一次的结果；
 //   键相同、请求体不同（body_sha256 对不上）拒。限流也按这张表数（每人最近一分钟、一天各几行）。时间、id 都由代码生成后传进来。
@@ -3547,6 +3548,8 @@ export function benchSqlKit(d: BenchDialect): BenchSqlKit {
   const cols = tableColumns('tasks') as { name: string }[];
   if (!cols.some(c=>c.name==='intake_run_id')) db.exec('ALTER TABLE tasks ADD COLUMN intake_run_id INTEGER REFERENCES sop_runs(id)');
   if (!cols.some(c=>c.name==='template_version')) db.exec('ALTER TABLE tasks ADD COLUMN template_version INTEGER');
+  // 任务级 agent 派发开关：B3（6edc2ff69）只把它写进了建表语句、没写补列；B1（17f5ddf3d）到 B3 之间建的库里 tasks 没有这一列，升级后读它会抛 no such column。这里补上（有就跳过；旧行取默认 0 = 关）。
+  addColumnIfMissing('tasks', 'agent_dispatch_enabled INTEGER NOT NULL DEFAULT 0');
   db.exec('DROP INDEX IF EXISTS idx_tasks_material; CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_intake_run ON tasks(intake_run_id) WHERE intake_run_id IS NOT NULL');
 }
 

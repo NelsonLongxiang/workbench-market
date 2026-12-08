@@ -69,6 +69,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install playwright==1.57.0
 - `WM_PROPOSAL_TTL_DAYS`（缺省 `14`：关系的提议（部门负责人、团队负责人、团队认领）超过这么多天没人处理就失效，目标不在了的也失效；每小时收一轮，失效的在提议人那里留 7 天；1～365 的整数，别的值拒绝启动）
 - `WM_ROSTER_STALE_MINUTES`（缺省 `60`：某个节点的团队名册超过这么多分钟没更新，就在管理员的「等你拍板」里列出来；1～10080 的整数，别的值拒绝启动）
 - `WM_ASSISTANT_SEAT_MARK`（缺省 `on`：#1107 首片个人助理席位标记回滚开关；设为 `off` 时 `POST /api/teams/assistant` 直接回 404、`GET /api/teams/mine` 不返回 `assistant` 标记，既有分配与在途事项不受影响；仅接受 `on` 或 `off`，别的值拒绝启动）
+- `WM_RETIRE_PURGE_AFTER_MS`（#1015 退役态数据集物理清理通道的保留期·毫秒·**待属主裁定**：缺省**未设置 = 通道永远拒绝**（fail-closed，物理清理停用）；设了正整数后，退役满该时长的数据集才能经 `DELETE /api/bench-views/:bench/datasets/:name/retired` 或 MCP `dataset_purge` 清理，且要复述数据集名（`confirm_name`）并写清理理由；非正整数按未设置处理；[docs/data-views.md](docs/data-views.md) 第十四节）
 - `WM_WORK_ITEM_STUCK_HOURS`（缺省 `24`：一件事项在已转交、已接单、在做、在等、卡住这几步里，最后一次变动超过这么多小时，就冒给事项交给的团队的负责人，团队没有负责人时冒给管理层，进「等你拍板」的「停太久的事项」；只按自然时间算；不算进角标，`/api/attention` 的 `counts.stuck_count` 单独数；1～720 的整数，别的值拒绝启动）
 - `WM_WORK_ITEM_VERIFY_MATERIAL`（缺省 `off`，只认 `on` / `off`。打开后只为新安排的事项在后台把目标与交付要求冻结到 `WM_WORK_ITEM_VERIFY_HOME` 指的验收专用工作区，事项详情在原有读权限下返回 `item.material_id`。缺 CLI、没配工作区或库时等接入，失败有上限地重交；事项照常建立和人工验收）
 - `WM_WORK_ITEM_VERIFY_HOME`（目标验收专用的 ygl 工作区，绝对路径，先在里面 `ygl-trees db init`；不能和服务端自己的 `YGL_HOME` 是同一个目录。冻结材料交到这里，判据来源也在这里核。里面有各事项的目标原文，谁能读这个目录或挂到它上面的 ygl 服务由部署方决定。以前交进别处的材料在这里重交一次）

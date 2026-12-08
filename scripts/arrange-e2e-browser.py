@@ -65,6 +65,19 @@ with sync_playwright() as p:
     d = api.get(M + f'/api/work-items/{item_id}', headers=SAME)
     it = (d.json() if d.ok else {}).get('item') or {}
     check('接口里：建立人是本人，派给选中的合成甲队，标题照填的', d.status == 200 and it.get('creator_principal') == 'user:alpha' and it.get('target_team') == 'syn/canvas/合成甲队' and it.get('title') == '合成：对一下上周的出货', {'status': d.status, 'item': {k: it.get(k) for k in ('creator_principal', 'target_team', 'title', 'state')}})
+    # #1407：详情页两栏——768 起并排，更窄折成一栏（主栏在上），整页不出横向滚动条
+    def columns(width):
+        pg.set_viewport_size({'width': width, 'height': 900})
+        pg.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        a, s = (pg.locator(f'[data-testid=work-item-{k}]').bounding_box() for k in ('main', 'side'))
+        return a, s, pg.evaluate('() => document.documentElement.scrollWidth')
+    for width in (1440, 768):
+        a, s, sw = columns(width)
+        check(f'#1407 宽 {width}：两栏并排，主栏在左、比侧栏宽', s['x'] >= a['x'] + a['width'] - 1 and abs(s['y'] - a['y']) < 2 and a['width'] > s['width'] and sw <= width, {'main': a, 'side': s, 'scrollWidth': sw})
+    for width in (767, 390):
+        a, s, sw = columns(width)
+        check(f'#1407 宽 {width}：折成一栏，侧栏接在主栏下面、两栏同宽，不横向滚动', s['y'] >= a['y'] + a['height'] and abs(s['x'] - a['x']) < 2 and abs(s['width'] - a['width']) < 2 and a['width'] >= width * 0.8 and sw <= width, {'main': a, 'side': s, 'scrollWidth': sw})
+    pg.set_viewport_size({'width': 1440, 'height': 900})
     pg.goto(M + '/work-items')
     row = pg.locator('[data-testid=work-item-row]', has=pg.locator(f'a[href="/work-items/{item_id}"]'))
     row.wait_for()
@@ -113,13 +126,37 @@ with sync_playwright() as p:
     open_drawer()
     pick_team('合成甲队')
     fill(owner_title, '合成：核对直接派发', '合成：一份核对记录')
-    with pg.expect_response(lambda res: res.request.method == 'POST' and res.url.endswith('/api/work-items')) as created_response:
-        pg.locator('[data-testid=arrange-submit]').click()
+    def _submit_snapshot():
+        """点了安排没等到应答时，把追查三样原样打印（#1409 第二处失败）：POST 是否发出、表单值还在不在、点击落在哪。"""
+        form = pg.locator('[data-testid=arrange-form]')
+        print('  [capture] POST /api/work-items 已发出:', len(posts) > 0, '| 最后一条:', posts[-1] if posts else '-')
+        try:
+            print('  [capture] 表单值: 标题=', repr(form.locator('input[placeholder="一句话说清是什么事"]').input_value()),
+                  '| 要做什么=', repr(form.locator('textarea').nth(0).input_value()),
+                  '| 交什么=', repr(form.locator('textarea').nth(1).input_value()))
+        except Exception as e:
+            print('  [capture] 表单已不在（抽屉关闭）:', type(e).__name__)
+        btn = pg.locator('[data-testid=arrange-submit]')
+        try:
+            print('  [capture] 提交按钮: 可见=', btn.is_visible(), '| 可点=', btn.is_enabled(), '| 文本=', repr((btn.text_content() or '').strip()))
+        except Exception as e:
+            print('  [capture] 提交按钮已不在:', type(e).__name__)
+    submitted = False
+    try:
+        with pg.expect_response(lambda res: res.request.method == 'POST' and res.url.endswith('/api/work-items')) as created_response:
+            pg.locator('[data-testid=arrange-submit]').click()
+        submitted = True
+    except Exception as e:
+        print('  [capture] 15 秒内没等到 POST /api/work-items 的应答:', type(e).__name__)
+        _submit_snapshot()
+        raise
     created = created_response.value
     arranged = created.json()
     check('真实页面提交后服务端直接派出，事项不是 held', created.status == 201 and arranged.get('state') == 'delivered' and arranged.get('held') is False, arranged)
     pg.wait_for_url(re.compile(r'/work-items/wi_[^/?#]+$'))
     check('浏览器跳转到刚建的事项', pg.url.endswith('/' + arranged['item_id']), pg.url)
+    # 事项页自己的外壳也读 /api/attention：先离开它再开始等，否则接到的是旧页面的应答，跳走之后应答体取不到（#1409）
+    pg.goto('about:blank')
     with pg.expect_response(lambda res: res.url.split('?')[0].endswith('/api/attention') and res.ok) as attention_response:
         pg.goto(M + '/')
     pending = attention_response.value.json().get('items', [])

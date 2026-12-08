@@ -124,6 +124,8 @@ access_request { "tools": ["dataset_list@bench:12", "dataset_query@bench:12"], "
 
 删**整个数据集**（腾出数据集名额）用 `dataset_drop`（`bench`、`dataset`、`note`）：要管理层授予，会话也要单独批这个工具。删前自动留快照，应答给 `snapshot_id` 和原定义 `definition`；现行视图、报告绑定或别的数据集的列 `ref` 还引用它时拒，公共区的不删。要恢复：按 `definition` 重新 `dataset_define` 同名数据集，再 `dataset_restore` 那份快照。
 
+**物理清理退役中的数据集**（#1015）用 `dataset_purge`（`bench`、`dataset`、`confirm_name`、`reason`、`note`）：只对退役态放行，且保留期 `WM_RETIRE_PURGE_AFTER_MS` 未配置时本工具永远拒绝（fail-closed，口径待属主）；退役满保留期才能清，删前自动留快照（`reason=purge`），回滚方式与 `dataset_drop` 相同。
+
 每种要给的东西（`bench` 是台的标识）：
 
 | 工具 | 要给的 |

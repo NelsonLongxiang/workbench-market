@@ -107,11 +107,14 @@ try {
   const gap = (title) => gaps.find((b) => b.title === title);
   const ids = (title) => cardsOf(gap(title)).map((c) => c.title);
   ok('单价没回：只列 R2', ids('单价没回').join() === 'R2', ids('单价没回'));
-  ok('交期没回：列 R2、R3', ids('交期没回').join() === 'R2,R3', ids('交期没回'));
-  ok('交期写成空串：数到 1 条（R4）', Number(gap('交期写成空串').data.rows[0].v) === 1, gap('交期写成空串').data.rows);
-  ok('只敲了空格的（R5）两种查法都查不到', !ids('交期没回').includes('R5') && Number(gap('交期写成空串').data.rows[0].v) === 1);
+  ok('交期没回：空着的（R2、R3）、写成空串的（R4）、只敲了空格的（R5）都列出', ids('交期没回').join() === 'R2,R3,R4,R5', ids('交期没回'));
+  const onlyNull = await s.query({ dataset: 'supplier_replies', filter: [{ col: 'lead_time', op: 'is_null' }], sort: [{ col: 'reply_id' }] });
+  ok('换成 is_null 只查得到真正空着的两条', onlyNull.rows.map((r) => r.reply_id).join() === 'R2,R3', onlyNull.rows);
+  const filled = await s.query({ dataset: 'supplier_replies', filter: [{ col: 'lead_time', op: 'not_null' }], sort: [{ col: 'reply_id' }] });
+  const counted = await s.query({ dataset: 'supplier_replies', measures: [{ as: 'n', fn: 'count', col: 'lead_time' }] });
+  ok('not_null 和带列的 count 把空串、只敲空格的当成填过了', filled.rows.map((r) => r.reply_id).join() === 'R1,R4,R5' && Number(counted.rows[0].n) === 3, { filled: filled.rows, counted: counted.rows });
   const r4 = replyCards.find((c) => c.title === 'R4').fields.find((f) => f.name === 'lead_time');
-  ok('空串在卡上和没回长得一样（所以要单独数）', r4.empty === true && r4.text === '—', r4);
+  ok('空串在卡上和没回长得一样', r4.empty === true && r4.text === '—', r4);
   const back = await follow(cardsOf(gap('单价没回'))[0]);
   ok('从查缺卡点回这条回件，只落在它一行', back.key === 'replies' && back.cards.length === 1 && back.cards[0].title === 'R2', back.cards?.map((c) => c.title));
 
