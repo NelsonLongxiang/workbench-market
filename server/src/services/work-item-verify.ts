@@ -5,7 +5,7 @@
  * 不产生事项 verify/return 事实；响应不含任意报告正文、密钥或本机路径。
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, statSync } from 'node:fs';
+import { copyFileSync, mkdirSync, createReadStream, statSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { Service } from '@deepseek-ai/cordis';
 import { svc } from '../context.ts';
@@ -17,8 +17,11 @@ import { getBench } from './bench-registry.ts';
 import { benchStore, benchStoreExists } from './bench-store.ts';
 import type { PrincipalService } from './principal.ts';
 import { attachmentById } from './work-item-attachments.ts';
+import { execYgl } from '../ygl-cli.ts';
+import { passEnv } from '../config.ts';
 import type { WorkItemRow } from './work-item.ts';
-import { type WorkItemVerifyUnjudged,
+import { VERIFY_RUN_OVERALLS,
+  type WorkItemVerifyUnjudged,
   MAX_MANIFEST_ATTACHMENTS,
   MAX_MANIFEST_REPORTS,
   MAX_VERIFY_RUN_REFS,
@@ -97,6 +100,9 @@ type SpecConfirmationRow = {
 };
 
 type RunRefRow = {
+  item_id: string;
+  run_by: string;
+  idempotency_key: string;
   id: string;
   binding_id: string;
   binding_revision: number;
@@ -257,6 +263,9 @@ function toRunRefView(row: RunRefRow): WorkItemVerifyRunRefView {
     archive_verified: row.archive_verified === 1,
     policy_priority: row.policy_priority !== '' ? row.policy_priority : null,
     adoption_status: row.adoption_status,
+    judged: (row.overall === 'PASS' || row.overall === 'FAIL') && row.archive_verified === 1 && row.adoption_status !== 'ignored_unverified'
+      ? 'machine_judged'
+      : 'machine_cannot_judge',
     created_at: row.created_at,
   };
 }
@@ -352,6 +361,29 @@ export type FreezeManifestResult =
         | 'idempotency_conflict'
         | 'revision_conflict';
     };
+
+/** #941 分片 3b（§7.5）：手动触发的机器预检入参。只收触发人主体与幂等键；不收路径、home、CLI 参数或回调。 */
+export interface TriggerEvidenceRunInput {
+  runBy: string;
+  idempotencyKey?: string;
+}
+
+export type TriggerEvidenceRunResult =
+  | { ok: true; run: WorkItemVerifyRunRefView; reused: boolean }
+  | {
+      ok: false;
+      code:
+        | 'item_not_ready'
+        | 'no_active_binding'
+        | 'no_frozen_manifest'
+        | 'idempotency_conflict'
+        | 'attachment_not_found'
+        | 'attachment_digest_mismatch'
+        | 'run_failed';
+    };
+
+/** run 的单次受控执行上限：超时按失败处理（可重试），不落引用。 */
+const RUN_TIMEOUT_MS = 10 * 60_000;
 
 export class WorkItemVerifyService extends Service {
   static Config = Config;
@@ -762,5 +794,141 @@ export class WorkItemVerifyService extends Service {
       'SELECT id, item_id, revision, digest, items_json, attachment_count, report_count, frozen_by, idempotency_key, created_at FROM work_item_verify_delivery_manifests WHERE id = ?'
     ).get(id) as DeliveryManifestRow;
     return { ok: true, manifest: toManifestView(saved), reused: false };
+  }
+
+  /**
+   * #941 分片 3b（§7.5，手动触发的机器预检）：对当前采用的绑定 + 最新冻结清单跑一次 verify run，只把结果当证据存进
+   * run 引用（adoption_status 恒 evidence_only）；不产生事项 verify/return 事实、不改事项状态、不调度重跑。
+   *
+   * 前置（不满足一律不调 CLI）：事项 ready；有被采用的绑定（active 且确认人现仍作数，与 read() 同口径，由调用方传入
+   * confirmerCurrent）；有冻结清单（3a）。幂等：同键须对同一绑定+清单且同触发人，一致则复用原引用不重跑，不一致报冲突。
+   *
+   * 受控输入（§7.4）：附件从 uploads 复算摘要后只读复制进受控运行区 tmp/verify-runs/<runId>/；报告不导出正文；
+   * CLI 走最小 env 白名单并强制 YGL_VERIFY_ALLOW_CMD 为空（与 1b 的 submit 同款），固定参数数组，不透传
+   * home/路径/回调 URL。单次 10 分钟超时、8MB 输出上限；超时/CLI 缺失/退出码不可解析不落引用，返回 run_failed 可重试。
+   *
+   * 结果归类（§7.5 表）：overall 按报告如实记（PASS/FAIL/NEEDS-MATERIAL/ERROR/UNKNOWN 之外一律 UNKNOWN）；
+   * 归档核验（archive verify）通过且摘要与 run 报告一致才 archive_verified=1；坏包/核验不过 → 引用照存但
+   * adoption_status=ignored_unverified（读面显示「判不了」，不进入后续任何自动采纳）。
+   */
+  async triggerEvidenceRun(
+    item: Pick<WorkItemRow, 'id' | 'priority'>,
+    input: TriggerEvidenceRunInput,
+    confirmerCurrent: (principal: string) => boolean = () => false,
+  ): Promise<TriggerEvidenceRunResult> {
+    const live = db.prepare('SELECT id, state FROM work_items WHERE id = ?').get(item.id) as { id: string; state: string } | undefined;
+    if (!live || live.state !== 'ready') return { ok: false, code: 'item_not_ready' };
+
+    const bindingRow = db.prepare(
+      "SELECT id, item_id, revision, status, provenance_verified, goal_payload_sha256, goal_text_sha256, material_id, namespace_ref, spec_id, spec_version, spec_digest, trace_digest, submitted_by, author_principal, author_team, created_at, updated_at, check_reason, unjudged_json FROM work_item_verify_spec_bindings WHERE item_id = ? AND status = 'active' ORDER BY revision DESC LIMIT 1"
+    ).get(item.id) as SpecBindingRow | undefined;
+    const confirmRow = bindingRow
+      ? db.prepare('SELECT binding_id, item_id, revision, goal_payload_sha256, spec_digest, confirmed_by, author_principal, auth_basis, confirmed_at, revoked_at, revoked_reason FROM work_item_verify_spec_confirmations WHERE binding_id = ? AND revision = ? LIMIT 1')
+          .get(bindingRow.id, bindingRow.revision) as SpecConfirmationRow | undefined
+      : undefined;
+    const bindingView = bindingRow ? toBindingView(bindingRow, confirmRow) : null;
+    const activeBinding = bindingView && isConfirmationValidForBinding(bindingView, bindingView.confirmation)
+      && !!bindingView.confirmation && confirmerCurrent(bindingView.confirmation.confirmed_by)
+      ? bindingView
+      : null;
+    if (!activeBinding) return { ok: false, code: 'no_active_binding' };
+
+    const manifestRow = db.prepare(
+      'SELECT id, item_id, revision, digest, items_json, attachment_count, report_count, frozen_by, idempotency_key, created_at FROM work_item_verify_delivery_manifests WHERE item_id = ? ORDER BY revision DESC LIMIT 1'
+    ).get(item.id) as DeliveryManifestRow | undefined;
+    if (!manifestRow) return { ok: false, code: 'no_frozen_manifest' };
+
+    const idempotencyKey = input.idempotencyKey ?? '';
+    if (idempotencyKey !== '') {
+      const dup = db.prepare(
+        'SELECT id, binding_id, binding_revision, manifest_revision, manifest_digest, run_id, overall, failed_count, archive_sha256, archive_verified, policy_priority, adoption_status, run_by, idempotency_key, created_at, item_id FROM work_item_verify_run_refs WHERE item_id = ? AND idempotency_key = ? LIMIT 1'
+      ).get(item.id, idempotencyKey) as RunRefRow | undefined;
+      if (dup) {
+        const same = dup.binding_id === activeBinding.id && dup.manifest_revision === manifestRow.revision && dup.run_by === input.runBy;
+        if (!same) return { ok: false, code: 'idempotency_conflict' };
+        return { ok: true, run: toRunRefView(dup), reused: true };
+      }
+    }
+
+    // 受控副本：附件复算摘要后复制进受控运行区；运行区名取本次引用 id，可由 run 引用对账。
+    const refId = 'wivrr_' + randomBytes(9).toString('hex');
+    const workRoot = join(dataDir, 'tmp', 'verify-runs', refId);
+    mkdirSync(workRoot, { recursive: true });
+    const uploadBase = resolve(join(dataDir, 'uploads')) + sep;
+    for (const entry of parseManifestItems(manifestRow.items_json)) {
+      if (entry.kind !== 'attachment') continue;
+      const a = attachmentById(entry.attachment_id);
+      if (!a) return { ok: false, code: 'attachment_not_found' };
+      const abs = resolve(dataDir, a.path);
+      if (!abs.startsWith(uploadBase)) return { ok: false, code: 'attachment_not_found' };
+      const actual = await hashFileSha256(abs);
+      if (actual.sha256 !== a.sha256 || actual.size !== a.size) return { ok: false, code: 'attachment_digest_mismatch' };
+      copyFileSync(abs, join(workRoot, String(a.id) + '-' + a.name.replace(/[^\w.-]+/g, '_')));
+    }
+
+    // 跑：固定参数数组；spec_id 来自被采用的绑定，db 指向受控副本目录内的最小快照位。
+    const snapshotPath = join(workRoot, 'snapshot.db');
+    const runResult = await execYgl(['verify', 'run', activeBinding.spec_id, '--db', snapshotPath, '--json'], {
+      timeoutMs: RUN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024,
+      env: { ...passEnv(['PATH', 'SystemRoot', 'TMPDIR', 'TEMP', 'TMP']), YGL_VERIFY_ALLOW_CMD: '' },
+    });
+
+    // 报告解析：overall/summary.fail 只认枚举与数字，其余一律按「判不了」落 UNKNOWN。
+    const report = (runResult.json ?? null) as { overall?: unknown; run_id?: unknown; summary?: { fail?: unknown }; archive?: { path?: unknown; sha256?: unknown } } | null;
+    const overallRaw = typeof report?.overall === 'string' ? report.overall : '';
+    const overall = (VERIFY_RUN_OVERALLS as readonly string[]).includes(overallRaw) ? (overallRaw as VerifyRunOverall) : 'UNKNOWN';
+    const failedCount = typeof report?.summary?.fail === 'number' && Number.isSafeInteger(report.summary.fail) && report.summary.fail >= 0 ? report.summary.fail : 0;
+    const cliRunId = typeof report?.run_id === 'string' && report.run_id !== '' ? report.run_id : null;
+    // 运行本身没成（CLI 缺失/超时/退出码异常且没有可解析报告）：不落引用，可重试。
+    if (!runResult.ok || !cliRunId) return { ok: false, code: 'run_failed' };
+
+    // 归档核验（§7.5）：对 run 报告给出的归档做 archive verify；路径必须在受控运行区内，否则视为坏包。
+    let archiveVerified = 0;
+    let archiveSha = '';
+    const archivePathRaw = typeof report?.archive?.path === 'string' ? report.archive.path : '';
+    if (archivePathRaw !== '') {
+      const archiveAbs = resolve(archivePathRaw);
+      if (archiveAbs.startsWith(resolve(workRoot) + sep)) {
+        const archiveResult = await execYgl(['verify', 'archive', 'verify', archiveAbs, '--json'], {
+          timeoutMs: RUN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024,
+          env: { ...passEnv(['PATH', 'SystemRoot', 'TMPDIR', 'TEMP', 'TMP']), YGL_VERIFY_ALLOW_CMD: '' },
+        });
+        const archive = (archiveResult.json ?? null) as { ok?: unknown; archive_sha256?: unknown } | null;
+        const archiveOk = archiveResult.ok && archive?.ok === true;
+        const archiveShaFromReply = typeof archive?.archive_sha256 === 'string' && SHA256_HEX.test(archive.archive_sha256) ? archive.archive_sha256 : '';
+        const archiveShaFromRun = typeof report?.archive?.sha256 === 'string' && SHA256_HEX.test(report.archive.sha256) ? report.archive.sha256 : '';
+        if (archiveOk) {
+          archiveVerified = 1;
+          archiveSha = archiveShaFromReply || archiveShaFromRun;
+        }
+      }
+    }
+    // 坏包/核验不过：引用照存（保历史），adoption_status=ignored_unverified —— 读面据此显示「判不了」，不进入任何自动采纳。
+    const adoptionStatus: VerifyAdoptionStatus = archiveVerified === 1 ? 'evidence_only' : 'ignored_unverified';
+
+    const at = nowIso();
+    try {
+      db.prepare(`
+        INSERT INTO work_item_verify_run_refs (
+          id, item_id, binding_id, binding_revision, manifest_revision, manifest_digest, run_id, overall, failed_count,
+          archive_sha256, archive_verified, policy_priority, adoption_status, run_by, idempotency_key, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)
+      `).run(
+        refId, item.id, activeBinding.id, activeBinding.revision, manifestRow.revision, manifestRow.digest,
+        cliRunId, overall, failedCount, archiveSha, archiveVerified, adoptionStatus, input.runBy, idempotencyKey, at,
+      );
+    } catch (error) {
+      // 幂等键部分唯一索引兜底并发：同键撞上时读回先落的那行，一致则复用，不一致冲突。
+      if (!String(error).includes('UNIQUE')) throw error;
+      const winner = db.prepare('SELECT * FROM work_item_verify_run_refs WHERE item_id = ? AND idempotency_key = ? LIMIT 1')
+        .get(item.id, idempotencyKey) as RunRefRow | undefined;
+      if (!winner) throw error;
+      const same = winner.binding_id === activeBinding.id && winner.manifest_revision === manifestRow.revision && winner.run_by === input.runBy;
+      if (!same) return { ok: false, code: 'idempotency_conflict' };
+      return { ok: true, run: toRunRefView(winner), reused: true };
+    }
+
+    const saved = db.prepare('SELECT * FROM work_item_verify_run_refs WHERE id = ?').get(refId) as RunRefRow;
+    return { ok: true, run: toRunRefView(saved), reused: false };
   }
 }

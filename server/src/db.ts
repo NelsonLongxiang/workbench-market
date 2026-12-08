@@ -1593,10 +1593,18 @@ CREATE TABLE IF NOT EXISTS work_item_verify_run_refs (
   archive_verified INTEGER NOT NULL DEFAULT 0 CHECK (archive_verified IN (0, 1)),
   policy_priority TEXT NOT NULL DEFAULT '',
   adoption_status TEXT NOT NULL DEFAULT 'evidence_only' CHECK (adoption_status IN ('evidence_only', 'adopted_verify', 'adopted_return', 'ignored_stale', 'ignored_unverified')),
+  run_by TEXT NOT NULL DEFAULT '',
+  idempotency_key TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_wi_verify_runs_item ON work_item_verify_run_refs (item_id, created_at DESC);
 `);
+// #941 分片 3b（§7.5）：run 引用补触发人与幂等键。旧库补列只补一次（addColumnIfMissing，两进程同时升级也不会撞 duplicate column）；
+// 幂等键的部分唯一索引用 IF NOT EXISTS 兜底，新库与升级库同一形状。
+addColumnIfMissing('work_item_verify_run_refs', "run_by TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('work_item_verify_run_refs', "idempotency_key TEXT NOT NULL DEFAULT ''");
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_wi_verify_runs_idem ON work_item_verify_run_refs (item_id, idempotency_key) WHERE idempotency_key <> ''");
+
 // #941 分片 3a（docs/task-goal-verify-design.md §7.2/§7.4）：冻结交付清单只增表。
 // 仅保存附件字节摘要与冻结报告元信息摘要（不含报告正文或本机路径），按 item_id + revision 递增不可变留痕。
 db.exec(`

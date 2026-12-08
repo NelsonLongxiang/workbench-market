@@ -81,6 +81,7 @@ const SEAT_WRITER_DECIDES = '按事项的建立人判：建立人本人或管理
 /** #941 判据候选、确认：按事项上的团队负责人和确认人名单判，判定这一步还不知道落在哪件事项上 */
 const VERIFY_SPEC_DECIDES = '按事项判：挂候选是承接团队的负责人，确认是确认人名单（缺省属主）且不是挂者；只认会话认出的人';
 /** #941 分片 3a 冻结交付清单：按事项上的承接团队负责人或业务验收权判，并逐份核报告原读权；只认会话认出的人 */
+const VERIFY_RUN_DECIDES = '按事项判：持事项 verify 业务验收权的人在 ready 时触发机器预检；结果只存证据引用，不产生 verify/return 事实、不改事项状态；只认会话认出的人';
 const VERIFY_MANIFEST_DECIDES = '按事项判：承接团队负责人或具事项 verify 业务验收权的人在 ready 时冻结；每份报告另按调用方 bench-store.report-read 核原读权；只认会话认出的人';
 /** 建立人验收、退回自己的事项：只有这件事项的建立人本人能答，是事项上的规则；判定这一步还不知道落在哪件事项上 */
 /** 建事项：认人和规则都在路由里（登录的启用的人；带了领域时按 AreaService.decide 判 area.trigger，对象是那个领域），不交给判定切换开关 */
@@ -466,6 +467,46 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
         revision: result.manifest.revision,
         reused: result.reused,
       });
+    })().catch(next);
+  });
+
+  /**
+   * #941 分片 3b（设计 §七.5）：手动触发的机器预检。具事项 verify 业务验收权的人在 ready 时对当前采用的绑定 +
+   * 最新冻结清单跑一次 verify run，结果只存证据引用（evidence_only），不写 verify/return 事实、不改事项状态。
+   * 只收幂等键；不接受客户端给的路径、home、CLI 参数、回调 URL 或代替触发人的字符串。
+   */
+  app.post('/api/work-items/:id/verify/runs', { action: 'work-item.verify-run', kind: 'write', statusNotVerdict: VERIFY_RUN_DECIDES, unauthenticated: 401 }, (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (deps.crossOriginDenied(req)) return void res.status(403).json({ error: 'work_items_cross_origin_denied' });
+    const id = String(req.params.id ?? '');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof body !== 'object' || Array.isArray(body)) return void res.status(400).json({ error: 'body_invalid' });
+    const allowed = new Set(['idempotency_key']);
+    if (Object.keys(body).some((k) => !allowed.has(k))) return void res.status(400).json({ error: 'run_unexpected_key' });
+    const hdrKey = typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'].trim() : '';
+    const bodyKey = body.idempotency_key === undefined ? '' : typeof body.idempotency_key === 'string' ? body.idempotency_key.trim() : null;
+    if (bodyKey === null) return void res.status(400).json({ error: 'idempotency_key_invalid' });
+    if (hdrKey && bodyKey && hdrKey !== bodyKey) return void res.status(400).json({ error: 'idempotency_key_mismatch' });
+    const key = hdrKey || bodyKey;
+    if (key.length > 128) return void res.status(400).json({ error: 'idempotency_key_invalid' });
+    (async () => {
+      const who = await verifyWriter(req, res, id);
+      if (!who) return;
+      const verdict = itemDecisionVerdict(who.item, { ...who.viewer, admin: false, management: holdsManagementGrant(who.principal) }, 'verify');
+      if (!verdict.ok) return void res.status(verdict.status).json({ error: verdict.error });
+      const result = await svc<WorkItemVerifyService>('workItemVerify').triggerEvidenceRun(
+        who.item,
+        { runBy: who.principal, idempotencyKey: key },
+        confirmerCurrent(svc<WorkItemVerifyService>('workItemVerify')),
+      );
+      if (!result.ok) {
+        const status = result.code === 'run_failed' ? 503
+          : result.code === 'item_not_ready' || result.code === 'no_active_binding' || result.code === 'no_frozen_manifest' ? 409
+          : result.code === 'idempotency_conflict' ? 409
+          : 404;
+        return void res.status(status).json({ error: result.code, retryable: result.code === 'run_failed' });
+      }
+      res.status(result.reused ? 200 : 201).json({ run: result.run, reused: result.reused });
     })().catch(next);
   });
 
