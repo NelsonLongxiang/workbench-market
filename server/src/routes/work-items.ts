@@ -50,6 +50,7 @@ import { canOf, canSee, creatorOf, dueWriterOk, holdsManagementGrant, verifyConf
 import { arrangeTask } from '../task-center.ts';
 import type { WorkItemMaterialService } from '../services/work-item-material.ts';
 import type { FreezeManifestReportRef, WorkItemVerifyService } from '../services/work-item-verify.ts';
+import type { WorkItemVerifyPolicyService } from '../services/work-item-verify-policy.ts';
 import { AREA_ID_RE, type AreaService } from '../services/area.ts';
 import type { GrantService } from '../services/grant.ts';
 import { assignableTeams, kickWorkbenchEvents, logEventFact, releaseCore } from '../workbench-events.ts';
@@ -219,6 +220,23 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
   }
 
   // 「安排一件事」能派给的团队：绑在任务中心上的通知绑定（和建事项时的校验同一个函数）。管理员和登录的人能读。name 优先用通知绑定所在宿主的名册，缺项回退团队标识
+  app.get('/api/work-items/verify-audit', { action: 'work-items.verify-audit', kind: 'read', unauthenticated: 401 }, async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'private, no-store');
+      if (deps.crossOriginDenied(req)) return void res.status(403).json({ error: 'work_items_cross_origin_denied' });
+      const viewer = await workItemViewer(req, deps);
+      if (!viewer.admin && !viewer.principal) {
+        return void (viewer.sourceDown ? res.status(502).json({ error: IDENTITY_UNAVAILABLE }) : res.status(401).json({ error: 'work_items_auth_required' }));
+      }
+      if (!viewer.admin && !(viewer.principal && holdsManagementGrant(viewer.principal))) {
+        return void res.status(403).json({ error: 'work_items_verify_audit_management_required' });
+      }
+      const policy = svc<WorkItemVerifyPolicyService>('workItemVerifyPolicy');
+      const audit = policy.auditM7();
+      res.json({ auto_policy: policy.autoPolicyEnabled(), max_auto_returns: 3, checked: audit.checked, problems: audit.problems });
+    } catch (error) { next(error); }
+  });
+
   app.get('/api/work-items/teams', { action: 'work-items.teams', kind: 'read' }, (req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     res.vary('Cookie'); res.vary('X-Admin-Token');
@@ -506,9 +524,21 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
           : 404;
         return void res.status(status).json({ error: result.code, retryable: result.code === 'run_failed' });
       }
-      res.status(result.reused ? 200 : 201).json({ run: result.run, reused: result.reused });
+      // 分片 3c：结果落库后按已定政策处理（开关关 / P0P1 / 非当前绑定 / 未核归档一律只留证据）
+      const policy = svc<WorkItemVerifyPolicyService>('workItemVerifyPolicy').adoptRun(id, result.run.id);
+      res.status(result.reused ? 200 : 201).json({
+        run: result.run,
+        reused: result.reused,
+        policy: policy.ok ? { action: policy.action, reason: policy.reason ?? null, adoption_status: policy.adoption_status } : { action: 'skipped', reason: policy.reason },
+      });
     })().catch(next);
   });
+
+  /**
+   * #941 分片 3c（设计 §M7）：元验证只读审计。核「自动 done 有当前绑定且核过的 PASS run」「自动打回只认 FAIL 且同事项 ≤3」
+   * 「P0/P1 无自动执行事实」「人点的 done 有 PASS run 或带理由」三类不变量，返回问题清单，不修不写。
+   * 只给管理层看：审计的是全库事实，不是某件事项。
+   */
 
   /**
    * 写席位消息的人：管理员（记管理员的名字），或者这件事项的建立人本人（启用的人、事项可由建立人处理）。
