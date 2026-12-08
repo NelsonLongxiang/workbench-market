@@ -30,6 +30,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, linkSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BenchDialect, BenchSqlKit } from '../db.ts';
+import { normalizeDefinition } from './bench-report-guards.ts';
 import { isInsideRoot } from '../path-inside.ts';
 import { isVarRef } from '../bench-bindings.ts';
 import {
@@ -339,20 +340,29 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; d
       for (const c of cs) if (c.ref!.dataset !== ds0) throw new BenchError('invalid', `引用组 ${g} 里的 ${c.name} 指向 ${c.ref!.dataset}，同组其他列指向 ${ds0}；同组必须指同一个数据集（各列可以各自附加 require）`);
     }
   }
-  // #1248 S1：三个谱系角色各最多一列；声明了 kind 就必须有 origin（不然「派生/副本指向谁」无从判断）；sha256 只能跟 kind 一起出现
+  // #1248 S1：三个谱系角色各最多一列；kind 与 origin 必须成对出现（单列 origin 会让 verifyLineage 静默跳过）；sha256 只能跟 kind 一起出现
   for (const role of ['kind', 'origin', 'sha256'] as const) {
     const hits = columns.filter((x) => x.lineage === role);
     if (hits.length > 1) throw new BenchError('invalid', `谱系角色 ${role} 只能声明一列，现在是 ${hits.map((x) => x.name).join('、')}`);
   }
-  // #1248 评审 R2：谱系靠主键指向原件。复合主键下只按第一列找原件会认错行（同一个 doc_id 的第二版会被判成「指向自己」），
-  // 所以声明谱系时只准单列主键——这是 fail-loud：定义时就拒，不留到写入时才出现莫名其妙的拒绝
-  if (columns.some((x) => x.lineage !== undefined) && (key ?? []).length > 1) throw new BenchError('invalid', `声明了谱系的数据集只能用单列主键（现在是 ${(key ?? []).join('、')}）：跨行谱系要靠主键指向原件那一行`);
+  const hasLineage = columns.some((x) => x.lineage !== undefined);
   if (columns.some((x) => x.lineage === 'kind') && !columns.some((x) => x.lineage === 'origin')) throw new BenchError('invalid', '声明了 kind 列就要同时声明 origin 列（派生/副本指向哪一行）');
   if (columns.some((x) => x.lineage === 'sha256') && !columns.some((x) => x.lineage === 'kind')) throw new BenchError('invalid', '声明了 sha256 列就要同时声明 kind 列（只有副本才比对摘要）');
+  if (columns.some((x) => x.lineage === 'origin') && !columns.some((x) => x.lineage === 'kind')) throw new BenchError('invalid', '声明了 origin 列就要同时声明 kind 列（缺少 kind 会跳过整套谱系校验）');
+  // #1248 评审 R2 / 定义期补全：谱系靠单列主键指向原件，无主键或复合主键一律定义期拒收（fail-loud）
+  if (hasLineage && (key ?? []).length !== 1) throw new BenchError('invalid', `声明了谱系的数据集须用单列主键（现在是 ${(key ?? []).length ? (key ?? []).join('、') : '无主键'}）：跨行谱系要靠主键指向原件那一行`);
   for (const k of key) {
     const c = columns.find((x) => x.name === k);
     if (!c) throw new BenchError('invalid', `主键里的列 ${k} 不在列定义里`);
     if (c.type === 'decimal' || c.type === 'boolean') throw new BenchError('invalid', `主键列 ${k} 不能是小数或布尔`);
+  }
+  if (hasLineage) {
+    for (const c of columns) {
+      if (c.lineage === undefined) continue;
+      if (key.includes(c.name)) throw new BenchError('invalid', `谱系列 ${c.name}（${c.lineage}）不能同时作主键列`);
+      if ((c.lineage === 'kind' || c.lineage === 'sha256') && c.type !== 'text') throw new BenchError('invalid', `谱系列 ${c.name}（${c.lineage}）类型须为 text，现在是 ${c.type}`);
+      if (c.lineage === 'origin' && (c.type === 'decimal' || c.type === 'boolean')) throw new BenchError('invalid', `谱系列 ${c.name}（origin）不能是小数或布尔`);
+    }
   }
   return { name: input.name, title: title.trim(), description, columns, key: [...key] };
 }
@@ -618,6 +628,10 @@ export class BenchStoreCore {
           throw new BenchError('unsupported', '台库结构或数据集恢复代次不受支持');
         }
         await this.conn.run(this.kit.bindingOperationSchema);
+        // #994 路线 B：清旧表的窄规则守卫每次开库都跑一遍（CREATE IF NOT EXISTS / CREATE OR REPLACE），
+        // 这样第 3 版及更早的存量台库打开后也带守卫；只加守卫，不动清旧的 DELETE。
+        for (const sql of this.kit.retentionGuards) await this.conn.run(sql);
+        await this.upgradeReportGuards();
         // bs_vars 是附加的表：开库不建，有没有由 hasVars 现查，第一次写由 ensureVars 建
         // 版本号对得上，结构也要对得上：固定的几张表各试读一遍该有的列
         for (const probe of this.kit.probes) {
@@ -626,6 +640,15 @@ export class BenchStoreCore {
         await this.conn.commit();
       } catch (e) { await this.conn.rollback(); throw e; }
     });
+  }
+  /** 存量台库上装着上一版报告守护的，换成现在的（和开库在同一个事务里）；没装、已是新版、认不出的都不动——认不出的由只读核账报出来 */
+  private async upgradeReportGuards(): Promise<void> {
+    for (const g of this.kit.reportGuardUpgrades) {
+      const have = (await this.conn.all(this.kit.reportGuardInstalled, [g.name]))[0];
+      if (!have || normalizeDefinition(String(have.sql)) !== normalizeDefinition(g.from)) continue;
+      await this.conn.run(`DROP TRIGGER ${g.name}`);
+      await this.conn.run(g.to);
+    }
   }
   /** #1287：bs_dataset_catalog 上没有 description 列就补上（新建库建表就带，这里只对旧库生效） */
   private async ensureDatasetDescriptionColumn(): Promise<void> {
@@ -758,6 +781,46 @@ export class BenchStoreCore {
     }
     // 行号拼进 details（评审必改 4：注释说要点名第几行，details 里就得有）
     for (const [row, msgs] of [...rowMiss].sort((a, b) => a[0] - b[0])) errs.push(`第 ${row + 1} 行：${msgs.join('；')}`);
+    if (errs.length) throw new BenchError('conflict', `有 ${errs.length} 处引用不合格，整批未写入`, errs.slice(0, 50));
+  }
+
+  /**
+   * 改已有行（按主键更新、改单格）之后，按**写后的整行**核「同组引用落同一行」：这两个入口只带一部分列，
+   * 只看带来的值比不出组里是否一致（#1247 守护补全）。在写入事务里、写完之后调，不合格整笔回滚。
+   * 只核这次动到了组内某一列的组（与组无关的修改照旧，不回头查旧引用）；组里非空值不足两个不比（和新增行的空值口径一致）。
+   * 口径和整行写入一样：要有一行同时对上组里各列的值，并且满足这些列各自的 require。
+   */
+  private async verifyRefGroups(ds: DatasetDef, writes: { key: (string | number | null)[]; cols: string[]; row: number | null }[]): Promise<void> {
+    const groups = new Map<string, (ColumnDef & { ref: ColumnRef })[]>();
+    for (const c of ds.columns) if (c.ref?.group) { const g = groups.get(c.ref.group) ?? []; g.push(c as ColumnDef & { ref: ColumnRef }); groups.set(c.ref.group, g); }
+    if (!groups.size) return;
+    const defs = await this.load(), tbl = physTable(ds.name), where = ds.key.map((k) => `${physCol(k)} = ?`).join(' AND ');
+    const errs: string[] = [];
+    let n = 0;
+    for (const w of writes) {
+      for (const [g, cs] of groups) {
+        if (!cs.some((c) => w.cols.includes(c.name))) continue;
+        if ((n++ & 63) === 0) this.conn.check('按写后整行核对引用组');
+        const now = (await this.conn.all(`SELECT ${cs.map((c, i) => `${physCol(c.name)} AS v${i}`).join(', ')} FROM ${tbl} WHERE ${where}`, w.key))[0];
+        if (!now) continue;
+        const set = cs.map((c, i) => ({ c, v: now[`v${i}`] as string | number | null })).filter((x) => x.v !== null && x.v !== undefined);
+        if (set.length < 2) continue;
+        const target = defs.get(set[0].c.ref.dataset);
+        const has = (name: string) => Boolean(target?.columns.some((x) => x.name === name));
+        const conds: string[] = [], vals: (string | number | null)[] = [];
+        let broken = !target;
+        for (const { c, v } of set) {
+          const req = Object.entries(c.ref.require ?? {});
+          if (!has(c.ref.column) || req.some(([k]) => !has(k))) { broken = true; break; }
+          conds.push(`${physCol(c.ref.column)} = ?`, ...req.map(([k]) => `${physCol(k)} = ?`));
+          vals.push(v, ...req.map(([, x]) => x));
+        }
+        const hit = broken ? [] : await this.conn.all(`SELECT 1 AS x FROM ${physTable(target!.name)} WHERE ${conds.join(' AND ')} LIMIT 1`, vals);
+        if (hit.length) continue;
+        const shown = set.map(({ c, v }) => `${c.name} = ${String(v).slice(0, 40)}`).join('、');
+        errs.push(`${w.row === null ? '' : `第 ${w.row + 1} 行：`}引用组 ${g}：${shown} 必须指同一行，写完之后指的不是同一行`);
+      }
+    }
     if (errs.length) throw new BenchError('conflict', `有 ${errs.length} 处引用不合格，整批未写入`, errs.slice(0, 50));
   }
 
@@ -1353,6 +1416,7 @@ export class BenchStoreCore {
           await this.conn.run(`INSERT INTO ${tbl} (${r.cols.map(physCol).join(', ')}) VALUES (${r.cols.map(() => '?').join(', ')}) ON CONFLICT (${keyCols}) DO `
             + (rest.length ? `UPDATE SET ${rest.map((x) => `${physCol(x)} = excluded.${physCol(x)}`).join(', ')}` : 'NOTHING'), r.vals);
         }
+        await this.verifyRefGroups(ds, checked.map((r, i) => ({ key: ds.key.map((k) => r.vals[r.cols.indexOf(k)]), cols: r.cols, row: i })));
         await this.verifyLineage(ds);
         const after = Number((await this.conn.all(`SELECT COUNT(*) AS n FROM ${tbl}`))[0].n);
         return { dataset: ds.name, op: 'upsert', rows: checked.length, row_count: 0, inserted: after - before, updated: checked.length - (after - before) };
@@ -1890,6 +1954,7 @@ export class BenchStoreCore {
         const n = await this.conn.run('UPDATE ' + tbl + ' SET ' + physCol(column) + ' = ? WHERE ' + where, [typed.value, ...keyVals]);
         // 主键定位到的行必须在，且只能是一行：0 行说明这一行刚被删，多于 1 行说明主键没有唯一约束——一律整笔回滚
         if (n !== 1) throw new BenchError('conflict', '改的时候这一行变了，请刷新后再改');
+        await this.verifyRefGroups(ds, [{ key: keyVals, cols: [column], row: null }]);
         // 改一格之后整表核一遍：改原件的摘要会让指向它的副本对不上，改 kind 会让副本指向派生件——
         // 只核「改完后的这一行」看不出这些（评审 R2 的 P4/P13/P15）
         await this.verifyLineage(ds);

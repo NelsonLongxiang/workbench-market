@@ -85,6 +85,201 @@
 - 数据集层面同样在它的 `description`（数据集说明字段，见「数据集怎么设计」）里写「来源：从台 X 复制，复制于 …」，不要把来源信息只留在这次会话的对话里。
 
 为什么：复制过去的表和源台长得一样，但没有来源就没有边界——读者会以为它就是源台的口径，改一次源台就两边对不上。
+## 原件、派生与同源副本（谱系列，#1248）
+
+适用：数据集里放的是历史记录、证据资料，同一份东西会有**原件**、从它整理出来的**派生件**、内容相同的**同源副本**，读的人要能从任何一份追到同一个原件。没有这种需要的数据集什么都不用写，行为完全不变。
+
+在列定义里给 `lineage`，一共三个角色，**每个角色一个数据集里最多一列**：
+
+| `lineage` | 这一列放什么 | 必填 |
+|---|---|---|
+| `kind` | 这一行是什么：`original`（原件）、`derived`（派生）、`copy`（同源副本）三选一 | 声明了谱系就要有 |
+| `origin` | 指向原件那一行的主键值（本数据集内）。原件自己可以空着 | 声明了谱系就要有 |
+| `sha256` | 内容摘要，64 位十六进制 | 可选；声明它要同时声明 `kind`，给了就只对副本做比对 |
+
+**定义数据集时就核，不合格直接 `invalid`**：声明了谱系的数据集必须用**单列主键**（`origin` 指向的就是这一列，无主键和复合主键都会被拒，谱系列本身也不能同时作主键列）；`kind` 与 `origin` 必须成对声明，声明了 `sha256` 也必须同时声明 `kind`（单声明 `origin` 会被直接拒收，不再静默跳过校验）；`kind` 和 `sha256` 列类型须为 `text`，`origin` 不能是 `decimal` 或 `boolean`。`kind` 和 `origin` 都声明后，写入时就开始核行。
+
+写入时服务端在事务里核对，不合格**整批拒收（`conflict`，409）**，`details` 逐条写第几行、哪一列、缺什么，最多 50 条：
+
+- `kind` 必须是上面三个值之一；`derived` 和 `copy` 必须给 `origin`。
+- `origin` 必须是本数据集里**已存在**的一行，不能指向自己，而且**只能指向原件**（派生件之间不接力）。
+- 声明了 `sha256` 列时：副本必须写摘要，且与它那份原件的摘要一致；原件没写摘要就没法比，也拒。摘要有值就必须是 64 位十六进制。
+- **按写完之后整张表的状态核**，所以删行也受约束：删掉一份**还有派生或副本指向它**的原件，会 409、整笔回滚；只删派生件或副本没事。级联删除（删原件时连带删它们）不做，要删先删它们。
+
+**这套校验保证什么、不保证什么**：保证每个派生件、副本都指得到同一个存在的原件，同源的两份能归到同一个 `origin`；副本的摘要保证与原件那一行写的**字面相同**，不保证它等于文件真实内容的摘要（服务端手上没有文件字节），摘要比对区分大小写，约定写小写。**原件入口**目前只有一种：把原件的 http(s) 完整网址放在一列里，视图里用 `links` 打开（见下面的例子）；原件放在市场文件库里、用文件库的引用来指这条路没有开（要开须另做权限评审）。
+
+例子：证据索引。
+
+```json dataset
+{ "name": "evidence_index", "title": "证据索引",
+  "description": "用途：按品类、站点、日期查历史证据，区分原件、派生与同源副本。来源：每月从归档系统整理导入。口径：一行一份资料；副本的摘要与原件相同。维护方：资料室。",
+  "columns": [
+    { "name": "id", "type": "text", "label": "编号" },
+    { "name": "category", "type": "text", "label": "品类" },
+    { "name": "site", "type": "text", "label": "站点" },
+    { "name": "day", "type": "date", "label": "日期" },
+    { "name": "status", "type": "text", "label": "状态" },
+    { "name": "kind", "type": "text", "label": "类型", "lineage": "kind", "values": { "original": "原件", "derived": "派生", "copy": "同源副本" } },
+    { "name": "origin", "type": "text", "label": "原件编号", "lineage": "origin" },
+    { "name": "sha256", "type": "text", "label": "内容摘要", "lineage": "sha256" },
+    { "name": "source_url", "type": "text", "label": "原件地址" }
+  ],
+  "key": ["id"] }
+```
+
+```json rows:evidence_index
+[  {"id":"E1","category":"合同","site":"东区","day":"2026-01-05","status":"有效","kind":"original","sha256":"3f9a1c7e5b2d4a6081c3e5f79b1d3a5c7e9f1b3d5a7c9e1f3b5d7a9c1e3f5b7d","source_url":"https://example.com/archive/e1.pdf"},
+  {"id":"E2","category":"合同","site":"东区","day":"2026-01-12","status":"有效","kind":"derived","origin":"E1","sha256":"a1b2c3d4e5f60718293a4b5c6d7e8f9012a3b4c5d6e7f8091a2b3c4d5e6f7081","source_url":"https://example.com/archive/e2.pdf"},
+  {"id":"E3","category":"合同","site":"南区","day":"2026-01-20","status":"有效","kind":"copy","origin":"E1","sha256":"3f9a1c7e5b2d4a6081c3e5f79b1d3a5c7e9f1b3d5a7c9e1f3b5d7a9c1e3f5b7d","source_url":"https://example.com/archive/e3.pdf"}
+]
+```
+
+上面三行：E1 是原件，E2 是从它整理出来的派生件，E3 是和它同内容的副本（摘要相同）。把 E3 的摘要改成别的值再写，会被 409 拒收，点名「副本的摘要与原件 E1 不一致」。
+
+按品类、站点、日期、状态找，并从任何一份派生件或副本跳到同一个原件的页面（`links` 的第一项是原件网址，第二项是本台另一个页签，带着这一行的原件编号去看指向它的派生件与副本；原件那一行自己的编号就是它们的 `origin`）。**原件自己没有「看同源件」链接**：原件的 `origin` 是空的，链接的参数有一项为空就不显示；在原件上要看同源的，到「同源件」页签把它的编号输进搜索框。同源件页签列出的是指向它的派生件与副本，不含原件自己：
+
+```json view-doc
+{ "title": "证据索引台",
+  "views": [
+    { "key": "index", "title": "历史证据", "blocks": [
+      { "type": "filter-bar", "fields": [
+        { "name": "category", "kind": "select", "label": "品类", "options": { "dataset": "evidence_index", "col": "category" } },
+        { "name": "site", "kind": "select", "label": "站点", "options": { "dataset": "evidence_index", "col": "site" } },
+        { "name": "day", "kind": "date", "label": "日期" },
+        { "name": "status", "kind": "select", "label": "状态", "options": ["有效", "作废"] } ] },
+      { "type": "records", "title": "历史证据",
+        "query": { "dataset": "evidence_index",
+                   "filter": [ { "col": "category", "op": "=", "value": "$category" }, { "col": "site", "op": "=", "value": "$site" },
+                               { "col": "day", "op": "=", "value": "$day" }, { "col": "status", "op": "=", "value": "$status" } ],
+                   "sort": [ { "col": "day", "dir": "desc" } ] },
+        "title_col": "id", "badges": ["kind", "status"], "fields": ["category", "site"], "details": ["origin"], "date_col": "day",
+        "links": [ { "col": "source_url", "label": "打开原件" }, { "view": "same-origin", "params": { "origin": "origin" }, "label": "看同源件" } ],
+        "value_labels": { "kind": { "original": { "text": "原件", "tone": "success" }, "derived": "派生", "copy": { "text": "同源副本", "tone": "warning" } } },
+        "page_size": 20, "empty_text": "没有符合条件的资料" } ] },
+    { "key": "same-origin", "title": "同源件", "blocks": [
+      { "type": "filter-bar", "fields": [ { "name": "origin", "kind": "search", "label": "原件编号" } ] },
+      { "type": "table", "title": "指向这个原件的派生件与副本",
+        "query": { "dataset": "evidence_index", "filter": [ { "col": "origin", "op": "=", "value": "$origin" } ], "sort": [ { "col": "day" } ] },
+        "columns": ["id", "kind", "day", "status", "sha256"] } ] }
+  ] }
+```
+
+筛选栏的字段名在查询里写成 `$名字`；**没选的筛选不生效，相当于「全部」**。品类、站点下拉用 `{ dataset, col }` 取那一列出现过的值（最多 100 个）。
+
+## 引用另一份数据集的行（写前引用守卫，`ref`，#1247）
+
+适用：这份数据集里的行要「挂」在另一份数据集的某一行上，而且**挂之前那一行得满足条件**。比如：询价只能指向**已签认**的规格、规格只能挂在**已通过**的定义上、回件必须对得上一条存在的询价。别靠人记得去核，在列定义里写一次，服务端每次写入都核。不需要这种约束的数据集什么都不用写，行为不变。
+
+在列定义里给 `ref`：
+
+| 键 | 必填 | 写什么 |
+|---|---|---|
+| `dataset` | 是 | 被指向的数据集名（同一个台里） |
+| `column` | 是 | 被指向的列名；这一列的值要在那一列里找得到 |
+| `require` | 否 | 那一行还得满足的等值条件，写成「列名: 值」，最多 8 项，值是 200 字以内的文本（所以像 `status` 这样放文本状态的列才好用） |
+| `group` | 否 | 同组标识：同组的几列必须指到**同一行**。同组至少两列，必须指同一个数据集，各列可以各自写 `require` |
+
+**定义数据集时只核写法**：`ref` 不是对象、有不认识的键、`dataset` 或 `column` 不是合法名字、`require` 的值不是文本、组里只有一列、同组指向不同数据集，都直接 `invalid`；`require` 超过 8 项报 `limit`。被指向的数据集和列存不存在，**定义时不核**（可以先建引用方、后建被引用方），到写进了引用值才核。
+
+**写入时在事务里核**（追加、整份替换、按主键更新、改单格、退回快照都核每个引用列自己的 `ref` 和 `require`；用例见 `scripts/bench-dataset-ref-guard-test.mjs`）：这一批里每个有值的引用列，都要在被指向的列里找到一行，并且那一行满足 `require`。有一处不合格就**整批拒收（`conflict`，409）**，一行都不落；`details` 逐条写「第几行、哪一列、找不到什么」，同组指到不同行时点名「引用组」，最多 50 条。同一个值在一列里只核一次，所以几行写了同一个找不到的值，只点名其中第一行，改掉后再写才会看到下一个。
+
+几件容易想错的事：
+
+- **空值不核。** 引用列写空，或这一批根本没给这一列，都不算引用，也不要求被指向的数据集存在。要「必须挂」就把这一列声明成必填（`required`）。
+- **同组按写完之后的整行比。** 追加、整份替换比这一行给出的几列；按主键更新、改单格只带一部分列，服务端写完后读这一行的全部同组列再比：要有一行同时对上这些值、并满足各列的 `require`，对不上整笔回滚（409，点名「引用组」）。只比这次动到了组内某一列的组；组里有值的列不足两个就不比。所以只改同组的一列、让它指到另一行，改单格和按主键更新都写不进。
+- **建台建议：必须成对出现的同组列都声明 `required`**（空着的列不参与比对）。要换指向，用按主键更新把同组的列一起给；单改一格换不过去，所以不必把它们放进视图表格的可编辑列（`editable`）。
+- **只在写进来的那一刻核，不回头。** 之后被指向的那一行改了状态（比如规格从已签认改回草稿）或被删掉，已经写进去的引用行不会因此报错，也不会被改；下次再写这一行才会按当时的状态核。需要「撤回签认就停掉下游」，要自己查下游行（用查询找出还指着它的行），不是服务端替你级联。
+- **被别的数据集的 `ref` 指着的数据集删不掉**（`dataset_drop` 返回 409，错误里列出是哪些列），不然那些列从此写不进去。要删先改掉这些引用。
+
+例子：询价追溯。定义通过 → 规格签认 → 询价挂规格并带发送许可 → 供方回件逐项记录。规格行里放着它的发送许可编号，询价的「规格」和「发送许可」同组，所以拿别的规格的发送许可过不了——追加、整份替换、按主键更新、改单格都一样。
+
+```json dataset
+{ "name": "quote_definitions", "title": "报价定义",
+  "description": "用途：记哪些报价定义已通过，规格只能挂在已通过的定义上。来源：采购席按评审结果录入。口径：一行一份定义，status 为 approved 才算通过。维护方：采购席。",
+  "columns": [
+    { "name": "def_id", "type": "text", "label": "定义编号" },
+    { "name": "title", "type": "text", "label": "定义名称" },
+    { "name": "status", "type": "text", "label": "状态", "values": { "draft": "草稿", "approved": "已通过" } }
+  ],
+  "key": ["def_id"] }
+```
+
+```json dataset
+{ "name": "quote_specs", "title": "报价规格",
+  "description": "用途：签认过的报价规格和它的发送许可。来源：技术席签认后录入。口径：一行一个规格版本，status 为 signed 才能被询价引用；发送许可编号在批准发送后填。维护方：技术席。",
+  "columns": [
+    { "name": "spec_id", "type": "text", "label": "规格编号" },
+    { "name": "version", "type": "integer", "label": "版本" },
+    { "name": "status", "type": "text", "label": "状态", "values": { "draft": "草稿", "signed": "已签认" } },
+    { "name": "send_approval_ref", "type": "text", "label": "发送许可编号" },
+    { "name": "definition_id", "type": "text", "label": "所属定义", "required": true,
+      "ref": { "dataset": "quote_definitions", "column": "def_id", "require": { "status": "approved" } } }
+  ],
+  "key": ["spec_id"] }
+```
+
+```json dataset
+{ "name": "quote_lines", "title": "询价",
+  "description": "用途：逐家询价，每条询价指向签认过的规格和它的发送许可。来源：采购席发出询价时录入。口径：一行一家供方、一个部件。维护方：采购席。",
+  "columns": [
+    { "name": "line_id", "type": "text", "label": "询价编号" },
+    { "name": "spec_id", "type": "text", "label": "规格", "required": true,
+      "ref": { "dataset": "quote_specs", "column": "spec_id", "require": { "status": "signed" }, "group": "send" } },
+    { "name": "approval_ref", "type": "text", "label": "发送许可", "required": true,
+      "ref": { "dataset": "quote_specs", "column": "send_approval_ref", "group": "send" } },
+    { "name": "supplier", "type": "text", "label": "供方" },
+    { "name": "part", "type": "text", "label": "部件" }
+  ],
+  "key": ["line_id"] }
+```
+
+```json dataset
+{ "name": "supplier_replies", "title": "供方回件",
+  "description": "用途：记供方回件的原话和逐项数字，能看出哪一项没回。来源：采购席收到回件后录入。口径：一行一次回件；没回的项留空。维护方：采购席。",
+  "columns": [
+    { "name": "reply_id", "type": "text", "label": "回件编号" },
+    { "name": "line_id", "type": "text", "label": "询价", "required": true,
+      "ref": { "dataset": "quote_lines", "column": "line_id" } },
+    { "name": "verbatim", "type": "text", "label": "原话" },
+    { "name": "unit_price", "type": "decimal", "label": "单价" },
+    { "name": "currency", "type": "text", "label": "币种" },
+    { "name": "moq", "type": "integer", "label": "起订量" },
+    { "name": "lead_time", "type": "text", "label": "交期" },
+    { "name": "status", "type": "text", "label": "状态" }
+  ],
+  "key": ["reply_id"] }
+```
+
+```json rows:quote_definitions
+[ {"def_id":"D1","title":"外盒报价定义","status":"approved"},
+  {"def_id":"D2","title":"内托报价定义","status":"draft"} ]
+```
+
+```json rows:quote_specs
+[ {"spec_id":"S1","version":1,"status":"draft","definition_id":"D1"},
+  {"spec_id":"S2","version":1,"status":"signed","send_approval_ref":"A2","definition_id":"D1"},
+  {"spec_id":"S3","version":1,"status":"signed","send_approval_ref":"A3","definition_id":"D1"} ]
+```
+
+```json rows:quote_lines
+[ {"line_id":"L1","spec_id":"S2","approval_ref":"A2","supplier":"供方甲","part":"外盒"} ]
+```
+
+```json rows:supplier_replies
+[ {"reply_id":"R1","line_id":"L1","verbatim":"外盒 1.25 元，一万起订，三周交货","unit_price":1.25,"currency":"CNY","moq":10000,"lead_time":"3 周","status":"complete"},
+  {"reply_id":"R2","line_id":"L1","verbatim":"价格回头报","status":"partial"} ]
+```
+
+上面这几份，下面这些写法会被拒（409）：询价指向草稿规格 S1、指向不存在的规格；规格挂在还是草稿的定义 D2 上；回件指向不存在的询价；用 S3 的发送许可配 S2 的规格（两列各自都对，但不是同一行）。整批里只要有一行这样就一行都不落；拒收的 `details` 里会写第几行、哪一列。
+
+回件逐项查缺：找出单价没回的回件行。
+
+```json query
+{ "dataset": "supplier_replies",
+  "filter": [ { "col": "unit_price", "op": "is_null" } ],
+  "sort": [ { "col": "reply_id" } ] }
+```
+
 ## 改列（再调一次 `dataset_define`，给完整的新定义）
 
 | 想做的事 | 行不行 |

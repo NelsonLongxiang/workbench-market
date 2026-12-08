@@ -126,6 +126,14 @@ with sync_playwright() as p:
     empty_items = {'ok': True, 'items': [], 'next_cursor': None}
     board_data = {'as_of': '2026-11-27T10:00:00Z', 'summary': {'products': 0, 'by_stage': {}, 'sources_stale': 0}, 'products': [], 'sources': []}
     board_payload = {'ok': True, 'data': board_data}
+    # #1088 终点②「暂时不可用时页面能降级，控制台不报错」：降级各态期间不许有页面脚本异常或脚本打的 console.error。
+    # 浏览器自己记的「Failed to load resource」是网络层对非 2xx 的记录，不是页面报错，不算。
+    script_errors = []
+    def on_console(msg):
+        if msg.type == 'error' and 'Failed to load resource' not in msg.text:
+            script_errors.append(msg.text)
+    pg.on('pageerror', lambda e: script_errors.append('pageerror: ' + str(e)))
+    pg.on('console', on_console)
     for status, content, mime, label, wording in [
         (404, {'error': 'not found'}, 'application/json', 'not-installed', '生命周期功能未接入'),
         (503, {'error': 'lc_unavailable', 'detail': 'PRIVATE-CANARY'}, 'application/json', 'unavailable', '登记或依赖尚未就绪'),
@@ -146,6 +154,7 @@ with sync_playwright() as p:
             except Exception:
                 check(f'{path} {status} {label}：出现状态提示', False)
         ctx.unroute('**/api/lifecycle/**', response)
+    check('#1088 生命周期 404/503/坏应答/401/403 降级时首页与全景都没有页面脚本异常或 console.error', not script_errors, script_errors[:3])
     def available(route):
         url = route.request.url
         payload = stage_payload if '/stages' in url else (board_payload if '/board' in url else empty_items)
@@ -266,6 +275,11 @@ with sync_playwright() as p:
             check(f'F1 {path} {mode}：不会显示当前零或泄露先前历史', state.locator('[data-testid=lifecycle-kpi]').inner_text() == '—'
                 and '上次成功数量：7' not in state.inner_text() and '上次成功数量：2' not in state.inner_text()
                 and not pg.get_by_text('stage-review', exact=True).count() and not pg.locator('[data-testid=home-row]').count(), state.inner_text())
+            if mode == 'stale-zero' and path == '/lifecycle':
+                never_text = state.inner_text()
+                check('#1088 全景从未成功（stale、无 last_ok）：写还没有成功同步过，不写过期、上次成功数量 0 或任何时间',
+                    state.get_attribute('data-history') == 'never' and '还没有成功同步过' in never_text and '过期' not in never_text
+                    and '上次成功' not in never_text and '2026' not in never_text and not pg.get_by_role('region', name='上次成功的阶段数量').count(), never_text)
         response_mode = 'history'
     check('F1 历史和权限回归仅发 GET', bool(requests) and set(requests) == {'GET'}, requests)
     ctx.unroute('**/api/lifecycle/**', first_visit)

@@ -4,7 +4,7 @@ import { Button, Skeleton, Typography } from 'antd';
 import { getLifecycle } from '../api';
 import { LINES_DOWN } from '../home-view';
 import { loginHref } from '../login-href';
-import { historicalLifecycleSnapshot, lifecycleAttemptText, lifecycleRetryLabel, type LifecycleRead, type LifecycleResult, type LifecycleTime } from '../lifecycle-view';
+import { historicalLifecycleSnapshot, lifecycleAttemptText, lifecycleSuccessTime, lifecycleRetryLabel, type LifecycleRead, type LifecycleResult, type LifecycleTime } from '../lifecycle-view';
 
 export function useLifecycleData<T>(read: (get: LifecycleRead) => Promise<LifecycleResult<T>>) {
   const [attempt, setAttempt] = useState(0);
@@ -46,6 +46,8 @@ const WORDING = {
   empty: '暂无符合条件的生命周期对象。',
   stale: '数据已过期，以下为上次成功结果',
 };
+/** #1088 过期但从没成功过（没有 last_ok、会话里也没成功读过）：不说「过期」「上次成功」，也不写时间 */
+export const NEVER_SUCCEEDED = '数据源还没有成功同步过，暂无可展示的数据。';
 
 export function LifecycleStatus({ result, loading, admin, retry, last, filter, label, attemptedAt }: {
   result: LifecycleResult<unknown> | null;
@@ -78,21 +80,19 @@ export function LifecycleStatus({ result, loading, admin, retry, last, filter, l
   }, [retryAt]);
   if (!result || !kind) return <Skeleton active paragraph={{ rows: 4 }} />;
   const historical = kind === 'stale' ? last : undefined;
-  const actualTime = kind === 'stale' && 'time' in result ? result.time : undefined;
-  const timestamp = historical?.time.lastOk ?? historical?.time.asOf ?? actualTime?.lastOk;
+  const timestamp = historical ? lifecycleSuccessTime(historical.time) : undefined;
   const current = Math.max(tick, Date.now());
   const retryDisabled = !!retryAt && current < retryAt;
   const attempted = kind === 'unavailable' || kind === 'unknown' || kind === 'stale' ? lifecycleAttemptText(attemptedAt) : null;
   return <section className="wm-home-box" data-testid="lifecycle-state" data-state={kind}
+    data-history={kind === 'stale' ? (historical ? 'old' : 'never') : undefined}
     aria-label={label} aria-busy={loading}>
     <Typography.Text strong>{label}　<span data-testid="lifecycle-kpi">{kind === 'empty' ? 0 : '—'}</span></Typography.Text>
     <p role="status" data-testid={kind === 'identity-down' ? 'home-lines-down' : undefined}>
-      {kind === 'stale' && !historical ? '数据已过期，暂无可展示的上次成功结果。' : WORDING[kind]}
-      {kind === 'stale' && historical ? (timestamp ? '（' + timestamp + '）' : '。') : null}
+      {kind === 'stale' && !historical ? NEVER_SUCCEEDED : WORDING[kind]}
+      {kind === 'stale' && historical ? (timestamp ? '（上次成功 ' + timestamp + '）' : '。') : null}
     </p>
     {historical && <p>上次成功数量：{historical.count}{historical.time.asOf ? ' · 数据时点 ' + historical.time.asOf : ''}</p>}
-    {kind === 'stale' && !historical && timestamp && <p>上次成功时间：{timestamp}</p>}
-    {kind === 'stale' && !historical && actualTime?.asOf && <p>数据时点：{actualTime.asOf}</p>}
     {filter && <Typography.Paragraph type="secondary">筛选：{filter}</Typography.Paragraph>}
     {kind === 'not-installed' && admin && <p>联系维护方核扩展交付</p>}
     {kind === 'login' && <Button href={loginHref(null, location.pathname + location.search)}>登录</Button>}

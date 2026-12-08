@@ -44,7 +44,7 @@ const FILTER_ITEM: Schema = {
     type: 'object', additionalProperties: false, required: ['col', 'op'],
     properties: {
       col: { type: 'string', description: '列名' },
-      op: { type: 'string', enum: ['=', '!=', '>', '>=', '<', '<=', 'in', 'is_null', 'not_null', 'contains', 'prefix'], description: '比较符：= != > >= < <= 比大小；in 是「在这几个值里」（值放 values）；is_null / not_null 判空（不用 value）；contains 文本包含；prefix 开头是（文本、日期、时间列，比如按月筛日期列：prefix 2026-01）' },
+      op: { type: 'string', enum: ['=', '!=', '>', '>=', '<', '<=', 'in', 'is_null', 'not_null', 'is_blank', 'contains', 'prefix'], description: '比较符：= != > >= < <= 比大小；in 是「在这几个值里」（值放 values）；is_null / not_null 判空（不用 value）；is_blank 没填（不用 value：NULL，或文本列里只有空白；查缺用它）；contains 文本包含；prefix 开头是（文本、日期、时间列，比如按月筛日期列：prefix 2026-01）' },
       value: { description: '比较的值；写成 $名字 引用 params 里的值（没给就这条不生效）' },
       values: { type: 'array', description: 'op 为 in 时的取值，1～200 个' },
     },

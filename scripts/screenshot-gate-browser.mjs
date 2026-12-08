@@ -21,7 +21,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { freePort } from './lib/free-port.mjs';
 import { pythonBin } from './python-bin.mjs';
-import { GATE_SUNSET, MASKS, PAGES, VIEWPORTS, compareDirs, decideGate, validateMasks } from './lib/screenshot-gate.mjs';
+import { GATE_SUNSET, MASKS, PAGES, VIEWPORTS, compareDirs, decideGate, imageName, validateMasks } from './lib/screenshot-gate.mjs';
 
 const HERE = resolve(fileURLToPath(new URL('.', import.meta.url)));
 const flag = (name) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : undefined; };
@@ -31,6 +31,56 @@ const prTitle = () => flag('--title') ?? process.env.PR_TITLE ?? '';
 const changedFiles = (root) => (flag('--files') ? readFileSync(flag('--files'), 'utf8').split('\n').map((s) => s.trim()).filter(Boolean) : execFileSync('git', ['-C', root, 'diff', '--name-only', 'HEAD^1', 'HEAD'], { encoding: 'utf8' }).split('\n').filter(Boolean));
 
 /** 起一个全新的合成实例，在 root 的 web/dist 上截一套到 out。实例和数据目录用完即删。 */
+/** #1108 U2：给合成实例种一层「业务数据」，让 market / work-items / use-entry 这三页截到的不是空态。
+ *  台库读的是业务身份而不是管理口令（会答 bench_views_admin_token_denied），所以先用管理口令给合成管理员本身一份属主授予，
+ *  再以 `session_id=`（假登录提供方的固定会话）调台库：一条台、一份数据集、三行。种子失败就让门失败，不静默截空页。
+ *  **只对一次性合成实例**：下面的属主授予 scope 是 `*`，这段代码永远不许指着真实实例跑（它随 capture 起在临时目录的合成实例上）。 */
+const PERSON_COOKIE = 'session_id=fake-internal-admin-0001'; // 假登录提供方的固定会话（只对一次性合成实例）
+async function seedData(base, token, card) {
+  const adminJson = { 'content-type': 'application/json', 'x-admin-token': token, 'sec-fetch-site': 'same-origin' };
+  const personJson = { 'content-type': 'application/json', cookie: PERSON_COOKIE, 'sec-fetch-site': 'same-origin' };
+  const call = async (url, init, what) => { const res = await fetch(url, init); if (!res.ok) throw new Error(`seed ${what} → ${res.status} ${(await res.text()).slice(0, 200)}`); return res.json().catch(() => null); };
+  await call(base + '/api/grants', { method: 'POST', headers: adminJson, body: JSON.stringify({ principal: 'user:root-admin', role: 'owner', scope: '*', reason: 'screenshot gate synthetic seed' }) }, 'owner grant');
+  const made = await call(base + '/api/bench-views', { method: 'POST', headers: personJson, body: JSON.stringify({ workbench_id: Number(card) }) }, 'bench');
+  const bench = made?.bench?.slug;
+  if (!bench) throw new Error('seed bench → 应答里没有 bench.slug');
+  await call(base + '/api/bench-views/' + bench + '/datasets/runs', {
+    method: 'PUT', headers: personJson,
+    body: JSON.stringify({ title: '合成运行', columns: [{ name: 'id', type: 'integer' }, { name: 'label', type: 'text' }], key: ['id'] }),
+  }, 'dataset');
+  await call(base + '/api/bench-views/' + bench + '/datasets/runs/rows?op=append', {
+    method: 'POST', headers: personJson,
+    body: JSON.stringify([{ id: 1, label: '通过' }, { id: 2, label: '未通过' }, { id: 3, label: '待核' }]),
+  }, 'rows');
+  // #1108 F-JSON：存一份真正的数据视图描述（走 json-render 的同一条渲染链），两张视图：board（计数）在前、detail（明细表）在后，
+  // 这样 /use/{card} 截到的是第一张、/use/{card}/detail 截到的是按 viewKey 选中的第二张，两页画面不同。
+  await call(base + '/api/bench-views/' + bench + '/view', {
+    method: 'PUT', headers: personJson,
+    body: JSON.stringify({ base: 0, note: 'screenshot gate synthetic view', doc: { title: '合成数据视图', views: [
+      { key: 'board', title: '合成总览', blocks: [{ type: 'stat', title: '运行条数', query: { dataset: 'runs', measures: [{ fn: 'count', as: 'n', label: '条数' }] }, value: 'n', unit: '条' }] },
+      { key: 'detail', title: '合成明细', blocks: [{ type: 'table', title: '运行记录', query: { dataset: 'runs', sort: [{ col: 'id' }] }, column_labels: { id: '编号', label: '结论' }, span: 12 }] },
+    ] } }),
+  }, 'view');
+  // #1370 评审 7491205653（必改 1）：巡检竞态——种子把台绑到卡片后，后台巡检（启动 +8s 那一次）或 check-all 会对
+  // 「已绑台」的卡片 markSelfUp 写 last_checked_at；market 页脚在 checkedAt 出现时会多出「上次检测 …」前缀
+  // （web/src/market-view.ts:111），截图落在写入前后就 3 跑 1 红（selfcheck rc=3）。这里把状态等到收敛：轮询卡片
+  // 直到 last_checked_at 非空且连续两次读值相同（巡检一旦写过就不会再变——时钟已钉、巡检间隔缺省 0 不再巡），
+  // 或 15 秒仍为空（巡检被对外断开挡住、永远不写）也认收敛。等待期不裁决任何像素。
+  const settle = async () => {
+    const list = await call(base + '/api/workbenches', { headers: adminJson }, 'workbench list');
+    const row = (Array.isArray(list) ? list : []).find((w) => String(w.id) === String(card));
+    return row?.last_checked_at ?? '';
+  };
+  const deadline = Date.now() + 15_000;
+  let prev = await settle(), stable = 0;
+  while (Date.now() < deadline) {
+    if (prev !== '') { await new Promise((x) => setTimeout(x, 1200)); const now = await settle(); if (now === prev && now !== '') { stable = 2; break; } prev = now; }
+    else { await new Promise((x) => setTimeout(x, 500)); prev = await settle(); }
+  }
+  if (stable !== 2 && prev !== '') throw new Error('seed settle → 卡片巡检状态 15 秒内未稳定（last_checked_at=' + prev + '）');
+  console.log('  · 种子收敛：卡片 last_checked_at=' + (prev === '' ? '（空，巡检未写）' : prev));
+}
+
 export async function capture(root, out) {
   if (!existsSync(join(root, 'web/dist/index.html'))) throw new Error('缺 ' + join(root, 'web/dist') + '：先在那棵树里构建 web（pnpm --filter web build）');
   const bad = validateMasks(); if (bad.length) throw new Error('遮罩清单不合格：' + bad.join('；'));
@@ -49,9 +99,10 @@ export async function capture(root, out) {
     const r = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': token, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ name: '合成·截图卡片', url: 'http://127.0.0.1:9/', type: 'web' }) });
     if (!r.ok) throw new Error(`seed workbench → ${r.status} ${await r.text()}`);
     const card = String((await r.json()).id);
+    await seedData(base, token, card);
     mkdirSync(out, { recursive: true });
     const cfg = join(tmp, 'config.json');
-    writeFileSync(cfg, JSON.stringify({ base, card, admin_token: token, out: resolve(out), pages: PAGES, viewports: VIEWPORTS, masks: MASKS }));
+    writeFileSync(cfg, JSON.stringify({ base, card, admin_token: token, person_cookie: PERSON_COOKIE, out: resolve(out), pages: PAGES.map((p) => ({ ...p, names: Object.fromEntries(VIEWPORTS.map((v) => [v.id, imageName(p, v)])) })), viewports: VIEWPORTS, masks: MASKS }));
     const py = spawn(pythonBin(), [join(HERE, 'screenshot-gate-browser.py'), cfg], { stdio: 'inherit' });
     code = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
   } finally {

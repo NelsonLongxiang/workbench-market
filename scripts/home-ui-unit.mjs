@@ -123,7 +123,9 @@ ok('Retry-After：支持相对秒和HTTP绝对日期，忽略过去日期', life
   && lifecycleRetryAt('Fri, 27 Nov 2026 10:00:02 GMT', retryStart) === retryStart + 2000
   && lifecycleRetryAt('Fri, 27 Nov 2026 09:59:59 GMT', retryStart) === undefined);
 
-const staleAt = (value, asOf) => ({ kind: 'stale', value, time: { asOf, stale: true } });
+// 过期但带成功时间（last_ok）的快照：才算「上次成功结果」
+const lifecycleView0 = await import('../web/src/lifecycle-view.ts');
+const staleAt = (value, asOf, lastOk = '2026-11-27T09:59:00Z') => ({ kind: 'stale', value, time: { asOf, lastOk, stale: true } });
 const older = staleAt(7, '2026-11-27T10:00:00Z');
 const newer = staleAt(8, '2026-11-27T10:01:00Z');
 const cached = { value: 3, time: { asOf: '2026-11-27T10:00:30Z', stale: false } };
@@ -131,6 +133,12 @@ ok('F1 首访使用完整过期响应，保留其数据时间', historicalLifecy
 ok('F1 选更新的历史，时间相同时保留最近完整实时读取', historicalLifecycleSnapshot(older, cached) === cached
   && historicalLifecycleSnapshot(newer, cached) === newer
   && historicalLifecycleSnapshot(staleAt(0, cached.time.asOf), cached) === cached);
+const neverOk = { kind: 'stale', value: 0, time: { asOf: '2026-12-07T18:00:00Z', stale: true } };
+ok('#1088 过期且没有 last_ok（从未成功）不算上次成功结果：首访无历史，会话内有成功读过的就用那次',
+  historicalLifecycleSnapshot(neverOk, null) === null && historicalLifecycleSnapshot(neverOk, cached) === cached);
+ok('#1088 上次成功时刻：过期快照只认 last_ok，as_of 不冒充；会话内成功读的（不 stale）用其数据时点',
+  lifecycleView0.lifecycleSuccessTime({ asOf: 'A', lastOk: 'L', stale: true }) === 'L' && lifecycleView0.lifecycleSuccessTime({ asOf: 'A', stale: true }) === undefined
+    && lifecycleView0.lifecycleSuccessTime({ asOf: 'A', stale: false }) === 'A');
 ok('F1 未知或无权时不渲染任何之前的历史', ['unknown', 'login', 'forbidden'].every(kind => historicalLifecycleSnapshot({ kind }, cached) === null));
 
 // ---------- #1088 重试反馈：倒数与「最后尝试」 ----------
@@ -179,6 +187,19 @@ ok('F1 未知或无权时不渲染任何之前的历史', ['unknown', 'login', '
   const ready = view({ kind: 'unknown' }, local);
   ok('#1088 组件实际渲染：没有 Retry-After 时按钮写「重试」可点，仍写最后尝试', by(ready, 'lifecycle-retry')?.props.disabled === false && say(by(ready, 'lifecycle-retry')) === '重试' && !!by(ready, 'lifecycle-attempted'));
   const okView = view({ kind: 'ok', value: {}, time: { stale: false } }, local);
+  const viewLast = (result, last) => walk(exp.LifecycleStatus({ result, loading: false, admin: false, retry: () => {}, label: '生命周期对象', attemptedAt: local, last }));
+  const sec = (tree) => tree.find((n) => n.props?.['data-testid'] === 'lifecycle-state');
+  const never = viewLast({ kind: 'stale', value: { products: 0 }, time: { asOf: '2026-12-07T18:00:00.000Z', stale: true } }, undefined);
+  const neverText = say(sec(never));
+  ok('#1088 从未成功：写「还没有成功同步过」，不写过期、上次成功、数量与任何时间，KPI 为「—」，仍写最后尝试',
+    sec(never).props['data-history'] === 'never' && neverText.includes(exp.NEVER_SUCCEEDED) && !neverText.includes('过期') && !neverText.includes('上次成功')
+      && !neverText.includes('2026') && say(by(never, 'lifecycle-kpi')) === '—' && say(by(never, 'lifecycle-attempted')) === '最后尝试 07:05', neverText);
+  const oldTime = { asOf: '2026-12-07T18:00:00.000Z', lastOk: '2026-12-01T08:00:00.000Z', stale: true };
+  const old = viewLast({ kind: 'stale', value: { products: 0 }, time: oldTime }, { count: 0, time: oldTime });
+  const oldText = say(sec(old));
+  ok('#1088 过期有旧值：括号里是成功时间 last_ok，as_of 只作「数据时点」标注、不冒充成功时间',
+    sec(old).props['data-history'] === 'old' && oldText.includes('数据已过期，以下为上次成功结果（上次成功 2026-12-01T08:00:00.000Z）')
+      && oldText.includes('上次成功数量：0 · 数据时点 2026-12-07T18:00:00.000Z') && !oldText.includes('（上次成功 2026-12-07T18'), oldText);
   ok('#1088 组件实际渲染：正常（空）与登录态不出重试与最后尝试', !by(okView, 'lifecycle-retry') && !by(okView, 'lifecycle-attempted') && !by(view({ kind: 'login' }, local), 'lifecycle-attempted'));
 
   // #1088 管理员看到错误码：只取码，不带 reason 原文

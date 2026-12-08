@@ -14,7 +14,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { comparePixels, decodePng, encodePng } from './lib/png-pixels.mjs';
 import { gate, selfcheck } from './screenshot-gate-browser.mjs';
-import { GATE_SUNSET, MASKS, PAGES, SHELL_PATHS, SHELL_SWAP_MARKERS, VIEWPORTS, compareDirs, decideGate, imageNames, isShellFile, isShellSwapPr, shellChanged, validateMasks } from './lib/screenshot-gate.mjs';
+import { BUILT_IN_ROUTE_MANIFEST } from '../web/src/cordis-shell/route-manifest.ts';
+import { layoutOfPath } from '../web/src/cordis-shell/layout-plan.ts';
+import { GATE_SUNSET, LAYOUTS, MASKS, PAGES, imageName, SHELL_PATHS, SHELL_SWAP_MARKERS, VIEWPORTS, compareDirs, decideGate, imageNames, isShellFile, isShellSwapPr, shellChanged, validateMasks } from './lib/screenshot-gate.mjs';
 
 let pass = 0, fail = 0;
 const ok = (cond, name) => { if (cond) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ ' + name); } };
@@ -93,7 +95,7 @@ console.log('两个目录的比对');
   try {
     const mk = (name, tweak) => { const d = join(dir, name); mkdirSync(d, { recursive: true }); for (const f of imageNames()) { const im = gradient(24, 18); if (tweak) tweak(f, im); writeFileSync(join(d, f), encodePng(im)); } return d; };
     const base = mk('base'), same = mk('same');
-    ok(compareDirs(base, same).every((r) => r.ok) && compareDirs(base, same).length === 18, '18 张全同：全过');
+    ok(compareDirs(base, same).every((r) => r.ok) && compareDirs(base, same).length === 22, '22 张全同：全过');
     const diff = mk('diff', (f, im) => { if (f === 'market@390.png') im.rgba[5 * 4] ^= 1; });
     const out = join(dir, 'diffs'), rows = compareDirs(base, diff, out);
     const bad = rows.filter((r) => !r.ok);
@@ -111,10 +113,24 @@ console.log('两个目录的比对');
 
 console.log('清单与「换外壳」判定');
 {
-  ok(PAGES.length === 9 && VIEWPORTS.length === 2 && imageNames().length === 18, '9 页 × 2 视口 = 18 张');
-  ok(PAGES.map((p) => p.url).join(' ') === '/ /team /access /market /work-items /lifecycle /settings /use/{card}/reports /synthetic-unknown-page', '9 页的地址与认领时写明的一致');
+  ok(PAGES.length === 11 && VIEWPORTS.length === 2 && imageNames().length === 22, '11 页 × 2 视口 = 22 张（U2 加了 /use/{card} 入口页，F-JSON 加了 /use/{card}/detail 数据视图页）');
+  ok(PAGES.map((p) => p.url).join(' ') === '/ /team /access /market /work-items /lifecycle /settings /use/{card}/reports /use/{card} /use/{card}/detail /synthetic-unknown-page', '11 页的地址与认领时写明的一致');
   ok(VIEWPORTS.map((v) => v.width + 'x' + v.height).join(' ') === '1440x900 390x844', '视口是 1440×900 与 390×844');
-  ok(new Set(imageNames()).size === 18, '图名不重复');
+  ok(new Set(imageNames()).size === 22, '图名不重复');
+  ok(LAYOUTS.map((l) => l.id + '=' + l.plugin).join(' ') === 'shell=wm.layout.shell frameless-use=wm.layout.frameless-use', '#1108 布局轴：片 C 的两个布局插件 shell 与 frameless-use');
+  ok(PAGES.every((p) => p.layout === layoutOfPath(p.url.replace('{card}', '42'), BUILT_IN_ROUTE_MANIFEST)), '#1108 每页标的布局与路由清单选出的一致（layoutOfPath）', PAGES.map((p) => p.id + ':' + p.layout + '/' + layoutOfPath(p.url.replace('{card}', '42'), BUILT_IN_ROUTE_MANIFEST)).join(' '));
+  ok(LAYOUTS.every((l) => PAGES.some((p) => p.layout === l.id)), '#1108 矩阵两种布局都覆盖（至少一页挂在每种布局下）');
+  ok(imageName(PAGES.find((p) => p.id === 'home'), VIEWPORTS[0]) === 'home@1440.png' && imageName(PAGES.find((p) => p.id === 'use-entry'), VIEWPORTS[1]) === 'use-entry@frameless-use@390.png'
+    && imageNames().filter((n) => n.includes('@frameless-use@')).length === 6, '#1108 图名：shell 页保持片 D 原名；/use/{card}、/use/{card}/reports、/use/{card}/detail 写成 <页>@frameless-use@<视口>.png，共 6 张');
+  {
+    const src = readFileSync(new URL('./screenshot-gate-browser.mjs', import.meta.url), 'utf8');
+    const viewKey = PAGES.find((p) => p.id === 'use-view')?.url.split('/').pop();
+    ok(viewKey === 'detail' && /\/view', \{\s*method: 'PUT'/.test(src) && src.includes("key: '" + viewKey + "'") && src.indexOf("key: 'board'") < src.indexOf("key: '" + viewKey + "'"),
+      '#1108 F-JSON：种子经 PUT /view 存了数据视图，use-view 的 viewKey 在种子里有对应视图且不是第一张（与 /use/{card} 截到的画面不同）', viewKey);
+    const dataPages = PAGES.filter((p) => p.person);
+    ok(dataPages.map((p) => p.id).join(' ') === 'use-entry use-view' && dataPages.every((p) => p.expect === '[data-testid=bench-page]')
+      && src.includes('person_cookie: PERSON_COOKIE'), '#1108 F-JSON：两张数据视图页带业务会话打开、截前要求出现 bench-page（只带管理口令会被退回嵌页面）');
+  }
   ok(Object.isFrozen(PAGES) && Object.isFrozen(VIEWPORTS) && Object.isFrozen(MASKS), '清单是冻结的');
   ok(MASKS.length === 0 && validateMasks().length === 0, '遮罩清单：现在为空，且合格');
   ok(validateMasks([{ page: 'home', selector: '.x', reason: '相对时间随运行时刻变化' }]).length === 0, '写明原因的遮罩合格');

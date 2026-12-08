@@ -197,8 +197,10 @@ export function decodeValue(type: BenchColumnType, v: unknown): unknown {
 // 用 Map 查，不用对象下标：对象下标会把 constructor、toString 这些原型上的名字也当成「有」
 const OPS = new Map<string, string>([
   ['=', 'eq'], ['eq', 'eq'], ['!=', 'ne'], ['ne', 'ne'], ['>', 'gt'], ['gt', 'gt'], ['>=', 'gte'], ['gte', 'gte'], ['<', 'lt'], ['lt', 'lt'], ['<=', 'lte'], ['lte', 'lte'],
-  ['in', 'in'], ['is_null', 'is_null'], ['not_null', 'not_null'], ['contains', 'contains'], ['prefix', 'prefix'],
+  ['in', 'in'], ['is_null', 'is_null'], ['not_null', 'not_null'], ['is_blank', 'is_blank'], ['contains', 'contains'], ['prefix', 'prefix'],
 ]);
+/** #1401：is_blank 认的空白，和 JavaScript 的 trim() 同一套（含全角空格 U+3000、不换行空格 U+00A0） */
+const BLANK_CHARS = '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
 const CMP = new Map<string, string>([['eq', '='], ['ne', '<>'], ['gt', '>'], ['gte', '>='], ['lt', '<'], ['lte', '<=']]);
 const FNS = ['count', 'count_distinct', 'sum', 'avg', 'min', 'max'];
 /** 没给「包含」的写法时占位用：这样的语句只用来核对，拿去执行会被库拒绝，不会悄悄算出别的结果 */
@@ -283,7 +285,12 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
     const op = typeof fo.op === 'string' ? OPS.get(fo.op) : undefined;
     if (!op) return invalid(`${at}：不认识的比较符 ${String(fo.op).slice(0, 40)}`);
     if (op === 'is_null' || op === 'not_null') { where.push(`${col} IS ${op === 'is_null' ? '' : 'NOT '}NULL`); return; }
-    if (c.type === 'image') invalid(`${at}：图片列只能判空（is_null、not_null），不能按值筛选`);
+    // #1401「没填」：NULL，或文本列里只有空白。别的类型写不进空串，等同 is_null。trim 带第二个参数的写法 SQLite、PostgreSQL 都认
+    if (op === 'is_blank') {
+      if (c.type !== 'text') { where.push(`${col} IS NULL`); return; }
+      where.push(`(${col} IS NULL OR trim(${col}, ?) = '')`); args.push(BLANK_CHARS); return;
+    }
+    if (c.type === 'image') invalid(`${at}：图片列只能判空（is_null、not_null、is_blank），不能按值筛选`);
     // 取值：字面值，或 $名字 引用筛选栏
     let raw: unknown = op === 'in' && fo.values !== undefined ? fo.values : fo.value, fromParam = false;
     if (typeof raw === 'string' && raw.startsWith('$')) {

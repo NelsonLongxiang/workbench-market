@@ -1,7 +1,7 @@
 /** 「等你拍板」里审核类卡片的纯函数（不碰 React，scripts/review-ui-unit.mjs 直接测；只引类型）。
  *  变更申请（回滚 / 删除一个工作台或技能）当场办：数据是「关注」条目上的 detail（#580）。
  *  统一待办的条目不是审核（kind：任务、SOP 执行……），没有当场的答法，按 kind 说清是什么。 */
-import { hostDecideAt, type AttentionItem } from './attention-view.ts';
+import { HOST_DECISION_SOURCES, hostDecideAt, type AttentionItem } from './attention-view.ts';
 
 export type ChangeDetail = {
   kind: 'app' | 'skill'; op: 'rollback' | 'delete'; slug: string; title: string; exists: boolean;
@@ -185,7 +185,9 @@ export function hostConfirmError(status: number, body: unknown): string {
   return (str(b.message) || (str(b.code) ? str(b.error) : '') || '没办成，请到宿主上拍板').slice(0, 500);
 }
 export function hostDecisionOf(item: Pick<AttentionItem, 'source'> & { detail?: unknown }): HostDecision | null {
-  if (item.source !== 'a2a-decisions' || !item.detail || typeof item.detail !== 'object') return null;
+  // 「投给我的决策卡」（a2a-decisions-mine，#1107 B-2）和「团队的决策卡」同一张卡片：收卡人在页面上照样能「去宿主拍板」；
+  // 市场页内确认（detail.confirm）只给属主，收卡人的条目没有这一项，confirm 自然读成 null。
+  if (!HOST_DECISION_SOURCES.includes(item.source) || !item.detail || typeof item.detail !== 'object') return null;
   const d = item.detail as Record<string, unknown>;
   const files = (Array.isArray(d.files) ? d.files : []).flatMap((f): { name: string; size: number }[] => {
     if (!f || typeof f !== 'object') return [];

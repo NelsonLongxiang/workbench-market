@@ -148,6 +148,11 @@ E2在获准隔离实例造下列合成材料，固定旧壳基线头和候选头
 - **确定性自检**：基线树先连截两遍，必须逐像素相同，不同就**拒绝裁决**（退出码 3）并点名页面，不降阈值、不洗基线。无头 Chromium 的圆角抗锯齿等噪声用一组固定的启动开关消除，两边用同一组。
 - **遮罩**：只认 `scripts/lib/screenshot-gate.mjs` 里 `MASKS` 逐条写明原因的动态区；现在为空，确定性自检实测不需要。
 - **失败时**：差异图（不同的像素标红）作为 CI 附件上传，保留 7 天。
+- **U2（视觉与数据基线补全，本轮）**：在片 D 的 9 页上补了无侧栏入口页 `/use/{card}`（frameless-use 的入口，渲染该卡的数据视图），矩阵变 10 页 × 2 视口 = 20 张；同时给合成实例种了一层业务数据——用管理口令给合成管理员一份属主授予，再以固定会话（`session_id=fake-internal-admin-0001`）建一条台、一份数据集与三行，让 `/market`、`/work-items`、`/use/{card}` 截到的不再是空态（台库读的是业务身份，管理口令会被 `bench_views_admin_token_denied` 拒）。
+- **布局轴（片 C 合入后落地）**：`LAYOUTS` 是片 C 的两个布局插件 `shell` / `frameless-use`。布局是路由的属性（`layoutOfPath` 按路由清单选），同一页只挂在一种布局下，强行换布局截出的不是真实画面，所以不做「每页 × 每种布局」的乘积：每页在 `PAGES[].layout` 标明自己的布局，单测核它与路由清单一致、且两种布局都有页覆盖。图名由 `imageName()` 定并经 `config.json` 的 `names` 交给浏览器一侧：shell 页保持 `<页>@<视口>.png`，`/use/{card}` 与 `/use/{card}/reports` 写成 `<页>@frameless-use@<视口>.png`。改名那一次的基线在该头现生成（门本就每次从 main 头现生成，不入库）。
+- **种子与巡检竞态**（#1370 评审必改 1）：种子把台绑到卡片后，启动 +8s 的巡检会给卡片写 `last_checked_at`，`/market` 页脚随之多出「上次检测 …」前缀；`seedData` 末尾把卡片状态等到收敛（`last_checked_at` 非空且两次读值相同，或 15 秒内仍为空）再截图，等待期不裁决像素。
+- **U2 里仍留着的一件**：①**F-APPS**（`/apps/` 沙箱台页）——`POST /api/apps` 现在只允许 task-center 同步（`DIRECT_PUBLISH_CLOSED`），测试里造不出一条台页，需要一条扩展夹具（把 `WM_EXTENSIONS_DIR` 预置成一份静态台）才能截，留给下一片。（原第②条「两种布局的矩阵」已由 #1384 落地，见上面「布局轴」一条。）
+- **F-JSON（数据视图页）**：种子经 `PUT /api/bench-views/:bench/view` 存一份两张视图（`board` 计数、`detail` 明细表）的视图描述，矩阵加 `/use/{card}/detail`（`frameless-use`），按 viewKey 截第二张、走 json-render 渲染链；变 11 页 × 2 视口 = 22 张。
 
 ### 6. 发布与回退边界
 

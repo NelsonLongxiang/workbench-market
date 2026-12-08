@@ -279,6 +279,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/identity-down-browser.mjs
+      - name: 外壳监听卸载（#1108 U2 生命周期行：带侧栏页恰一份角标监听·与 /use 来回切后不叠·卸掉 Shell 后不留孤儿）
+        env:
+          PYTHON: python
+        run: node scripts/shell-lifecycle-browser.mjs
       - name: SOP 交付空间浏览器回归（#318：执行记录元数据·单次记录读授权由服务端判·定义不带正文·刷新不丢·附件带口令下载）
         env:
           PYTHON: python
@@ -431,8 +435,10 @@ jobs:
           node scripts/surface-snapshot.mjs --selftest
           node scripts/tech-route-check.mjs --strict
           node scripts/privacy-gate.mjs --selftest
+      - name: 台库清旧表的窄规则守卫（#994 路线 B：版本行整行不改·快照只有 reason 可改·清旧 DELETE 仍通·存量第 3 版库打开后补上守卫·六表无 no_delete）
+        run: node scripts/bench-retention-trigger-unit.mjs
       - name: 台库冒烟（数据视图：数据集与改列·四种写入的校验、幂等、上限·快照与退回·查询描述与注入形态·视图描述的核对、版本、并发保存、回退·排队、隔离、标识不逃出目录）
-        run: node scripts/bench-store-smoke.mjs && node --disable-warning=ExperimentalWarning scripts/dataset-retire-purge-test.mjs && node --disable-warning=ExperimentalWarning scripts/skill-data-views-examples-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-provenance-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-description-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-lineage-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-ref-guard-test.mjs
+        run: node scripts/bench-store-smoke.mjs && node --disable-warning=ExperimentalWarning scripts/dataset-retire-purge-test.mjs && node --disable-warning=ExperimentalWarning scripts/skill-data-views-examples-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-provenance-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-description-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-lineage-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-ref-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-filter-blank-test.mjs
       - name: 技能 wm-capability-access 里的例子都是真的（隔离实例上逐个调用·点名的字段和常量对得上）
         run: node scripts/skill-capability-access-examples-test.mjs
       - name: 台库分道（同一个台固定一道·不同道互不排队·大写入全局一次一件且做完换线程·一道终止不碍别的道·排队上限按各道合计）
@@ -596,6 +602,8 @@ jobs:
         run: node scripts/a2a-receipt-inbound-test.mjs && node scripts/a2a-roster-admission-test.mjs
       - name: 团队的决策卡进「等你拍板」（观察者落地 T8·只认 Sig3 和钉住的公钥·团队要在签名宿主名册里·按 rev 去重、终态不复活·只给属主看）
         run: node scripts/a2a-decision-cards-test.mjs
+      - name: "#1107 B-2 决策卡按人投递（席位分给谁卡投谁·总工卡留属主·没分配投属主·归属人停用回落属主·撤销后新卡回落属主老卡不动·改派只影响新卡·不进属主清单·管理员与命令行看全部）"
+        run: node scripts/a2a-decision-cards-assignee-test.mjs
       - name: 对端钉住的公钥接上入站与出站（回执、跟进、名册只认钉住的那把，改钥待确认、停用的不收·投递和回给团队的消息过 canDeliver，不能发的挂起不判死）
         run: node scripts/a2a-pinned-peer-test.mjs
       - name: 名册以根地址和完整指纹为键（升级回填·回填不上的要人确认·同号两个节点都不匹配·换键后的旧行、停用、等确认新键的不匹配）

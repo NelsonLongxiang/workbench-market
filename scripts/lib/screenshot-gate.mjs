@@ -5,18 +5,35 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { comparePixels, decodePng, encodePng } from './png-pixels.mjs';
 
-/** 9 页。{card} 在运行时换成合成卡片的编号。lifecycle 在合成实例上没装全景扩展，截到的是不可用态；最后一页是兜底 404。 */
+/** 11 页。{card} 在运行时换成合成卡片的编号。lifecycle 在合成实例上没装全景扩展，截到的是不可用态；最后一页是兜底 404。
+ *  #1108 F-JSON：种子存了一份两张视图（board、detail）的数据视图描述，`/use/{card}/detail` 按 viewKey 截第二张，走 json-render 渲染链。
+ *  `person: true` 的页带种子用的业务会话打开：视图台入口按业务身份判权，只带管理口令会被 403 退回嵌页面（截到的是「暂不内嵌」提示，
+ *  不是数据视图——U2 时 use-entry 就是这样）。`expect` 是截图前必须出现的选择器，没出现就当没画完、门失败，不截错画面。
+ *  #1108 U2（视觉与数据基线补全）在片 D 的 9 页上补了无侧栏入口页 `/use/{card}`（frameless-use 布局的入口，渲染该卡片的数据视图），
+ *  并给合成实例种了管理层身份、一条台库与一份数据集行，让 market / work-items / use-entry 这三页有真实数据可截（见 screenshot-gate-browser.mjs 的 seedData）。 */
 export const PAGES = Object.freeze([
-  { id: 'home', url: '/' },
-  { id: 'team', url: '/team' },
-  { id: 'access', url: '/access' },
-  { id: 'market', url: '/market' },
-  { id: 'work-items', url: '/work-items' },
-  { id: 'lifecycle', url: '/lifecycle' },
-  { id: 'settings', url: '/settings' },
-  { id: 'use-reports', url: '/use/{card}/reports' },
-  { id: 'not-found', url: '/synthetic-unknown-page' },
+  { id: 'home', url: '/', layout: 'shell' },
+  { id: 'team', url: '/team', layout: 'shell' },
+  { id: 'access', url: '/access', layout: 'shell' },
+  { id: 'market', url: '/market', layout: 'shell' },
+  { id: 'work-items', url: '/work-items', layout: 'shell' },
+  { id: 'lifecycle', url: '/lifecycle', layout: 'shell' },
+  { id: 'settings', url: '/settings', layout: 'shell' },
+  { id: 'use-reports', url: '/use/{card}/reports', layout: 'frameless-use' },
+  { id: 'use-entry', url: '/use/{card}', layout: 'frameless-use', person: true, expect: '[data-testid=bench-page]' },
+  { id: 'use-view', url: '/use/{card}/detail', layout: 'frameless-use', person: true, expect: '[data-testid=bench-page]' },
+  { id: 'not-found', url: '/synthetic-unknown-page', layout: 'shell' },
 ].map((p) => Object.freeze(p)));
+
+/** 布局轴（#1108 第一步片 C 合入后，#1352 `25bf11ca`）：两个布局插件 `wm.layout.shell`（带侧栏）与 `wm.layout.frameless-use`（无侧栏）。
+ *  布局是**路由**的属性（route-manifest 的 `layout`，由 layoutOfPath 选），同一页只会挂在一种布局下，强行换布局截出的不是真实画面——
+ *  所以不是「每页 × 每种布局」的乘积，而是每页标明自己的布局（PAGES[].layout，单测核它与路由清单一致），矩阵须两种都覆盖。
+ *  命名：`shell` 页保持片 D 的 `<页>@<视口>.png` 不变；其余布局写成 `<页>@<布局>@<视口>.png`，与片 D 的图不混。
+ *  改名那一次基线在本片合入的头现生成（门本就每次从 main 头现生成基线，不入库）。 */
+export const LAYOUTS = Object.freeze([
+  Object.freeze({ id: 'shell', plugin: 'wm.layout.shell' }),
+  Object.freeze({ id: 'frameless-use', plugin: 'wm.layout.frameless-use' }),
+]);
 
 /** 两档：宽屏，和窄屏（侧栏收起、折行）。 */
 export const VIEWPORTS = Object.freeze([
@@ -65,15 +82,19 @@ export function decideGate({ title, files = [], force = false }) {
 export function validateMasks(masks = MASKS) {
   const bad = [];
   for (const [i, m] of masks.entries()) {
-    if (!PAGES.some((p) => p.id === m?.page)) bad.push(`遮罩 ${i}：page 不是这 9 页之一`);
+    if (!PAGES.some((p) => p.id === m?.page)) bad.push(`遮罩 ${i}：page 不是这组页之一`);
     if (typeof m?.selector !== 'string' || !m.selector.trim()) bad.push(`遮罩 ${i}：缺 selector`);
     if (typeof m?.reason !== 'string' || m.reason.trim().length < 8) bad.push(`遮罩 ${i}：没写明原因（至少 8 个字）`);
   }
   return bad;
 }
 
+/** 一页一个视口的图名：shell 页 `<页>@<视口>.png`（片 D 原名），其余 `<页>@<布局>@<视口>.png`。浏览器一侧按 config 里每页的 names 存图，不自己拼。 */
+export function imageName(page, viewport) {
+  return page.layout === 'shell' ? `${page.id}@${viewport.id}.png` : `${page.id}@${page.layout}@${viewport.id}.png`;
+}
 export function imageNames() {
-  return PAGES.flatMap((p) => VIEWPORTS.map((v) => `${p.id}@${v.id}.png`));
+  return PAGES.flatMap((p) => VIEWPORTS.map((v) => imageName(p, v)));
 }
 
 /** 比两个目录里同一组截图。缺任何一张都算败（不能因为没截到就当没差异）。
