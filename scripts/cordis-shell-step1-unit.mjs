@@ -9,10 +9,12 @@
  * 全部采用合成数据，不连网络、不改 server 依赖。
  */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   BUILT_IN_ROUTE_MANIFEST,
   DYNAMIC_ROUTE_SOURCES,
@@ -43,6 +45,21 @@ import {
   registerBuiltInLayouts,
   selectLayoutPlugin,
 } from '../web/src/cordis-shell/layout-plan.ts';
+import {
+  DSH_CLIENT_SOURCE_COMMIT,
+  DSH_CLIENT_SOURCE_TAG,
+  EXPECTED_BROWSER_CORDIS_INTEGRITY,
+  EXPECTED_CLIENT_CORDIS_MANIFEST,
+  EXPECTED_SERVER_CORDIS_VERSION,
+  EXPECTED_VENDORED_TARBALLS,
+} from '../web/src/cordis-shell/expected-manifest.ts';
+import {
+  buildActualClientCordisManifest,
+  CLIENT_CORDIS_MANIFEST_FILE,
+  computeWebCordisLockDigest,
+  walkAssetDigests,
+  wmCordisBuildManifest,
+} from '../web/vite-cordis-manifest.mjs';
 
 let pass = 0;
 let fail = 0;
@@ -150,6 +167,7 @@ const matchingActual = {
   resolvedCordisVersion: '4.1.0',
   cordisInstanceCount: 1,
   artifactId: 'web-build-synthetic-001',
+  lockDigest: 'sha256:synthetic-lock-001',
   packages: [
     { name: '@deepseek-ai/dsh-client-ui-slots', version: '0.2.2-rc.5', cordisPeer: '~4.1.0' },
     { name: '@deepseek-ai/dsh-client-ui-renderer', version: '0.2.2-rc.5', cordisPeer: '~4.1.0' },
@@ -340,6 +358,37 @@ ok(
     && missingManifestDigestsReport.allowCandidateShell === false
     && missingManifestDigestsReport.reasons.includes('missing-manifest-asset-digests'),
   JSON.stringify(missingManifestDigestsReport),
+);
+
+const { lockDigest: _omittedLockDigest, ...actualWithoutLockDigest } = matchingActual;
+const omittedLockDigestGate = createCandidateShellActivationGate(expectedManifest, actualWithoutLockDigest, matchingDigests);
+ok(
+  '隔离验收 3c-5（actual 缺 lockDigest 字段）：status=unverified、missing-actual-lock-digest、禁止启用',
+  omittedLockDigestGate.report.status === 'unverified'
+    && omittedLockDigestGate.report.allowCandidateShell === false
+    && omittedLockDigestGate.report.reasons.includes('missing-actual-lock-digest')
+    && omittedLockDigestGate.tryActivate(() => {}) === false,
+  JSON.stringify(omittedLockDigestGate.report),
+);
+
+const nullLockDigestGate = createCandidateShellActivationGate(expectedManifest, {
+  ...matchingActual,
+  lockDigest: null,
+}, matchingDigests);
+const blankLockDigestReport = evaluateClientCordisCompatibility(expectedManifest, {
+  ...matchingActual,
+  lockDigest: '   ',
+}, matchingDigests);
+ok(
+  '隔离验收 3c-6（actual.lockDigest 为 null 或空白）：status=unverified、missing-actual-lock-digest、禁止启用',
+  nullLockDigestGate.report.status === 'unverified'
+    && nullLockDigestGate.report.allowCandidateShell === false
+    && nullLockDigestGate.report.reasons.includes('missing-actual-lock-digest')
+    && nullLockDigestGate.tryActivate(() => {}) === false
+    && blankLockDigestReport.status === 'unverified'
+    && blankLockDigestReport.allowCandidateShell === false
+    && blankLockDigestReport.reasons.includes('missing-actual-lock-digest'),
+  JSON.stringify({ nullReport: nullLockDigestGate.report, blankReport: blankLockDigestReport }),
 );
 
 const dupPkgExpectedReport = evaluateClientCordisCompatibility({
@@ -820,6 +869,381 @@ try {
   } finally {
     rmSync(outDir7, { recursive: true, force: true });
   }
+}
+
+// 8. #1108 E1 依赖准入、审定冻结清单、真实构建产物清单与最小装卸（不改 App.tsx/main.tsx/server）
+{
+  const rootDir = resolve('.');
+  const webDir = resolve('web');
+  const vendorDir = join(webDir, 'vendor', 'dsh-client');
+
+  // 8a. 审定冻结清单与来源记录完备、不可变且不含绝对路径或凭据
+  ok(
+    'E1 EXPECTED_CLIENT_CORDIS_MANIFEST 不可变且钉死 4.1.0 / 0.2.2-rc.5 / ~4.1.0 / commit',
+    Object.isFrozen(EXPECTED_CLIENT_CORDIS_MANIFEST)
+      && Object.isFrozen(EXPECTED_CLIENT_CORDIS_MANIFEST.packages)
+      && EXPECTED_CLIENT_CORDIS_MANIFEST.browserCordisVersion === '4.1.0'
+      && EXPECTED_CLIENT_CORDIS_MANIFEST.packages.length === 3
+      && EXPECTED_CLIENT_CORDIS_MANIFEST.packages.every(
+        (p) => Object.isFrozen(p) && p.version === '0.2.2-rc.5' && p.cordisPeer === '~4.1.0' && p.license === 'MIT' && p.sourceCommit === DSH_CLIENT_SOURCE_COMMIT,
+      ),
+    JSON.stringify(EXPECTED_CLIENT_CORDIS_MANIFEST),
+  );
+
+  // 8b. vendored tarball 文件存在、SHA-256 与 SRI SHA-512 逐字节一致、内含原 LICENSE、PROVENANCE.json 逐包一致、lockDigest 现算一致
+  const provenance = JSON.parse(readFileSync(join(vendorDir, 'PROVENANCE.json'), 'utf8'));
+  const liveLockDigest = computeWebCordisLockDigest(readFileSync(join(rootDir, 'pnpm-lock.yaml'), 'utf8'));
+  ok(
+    'E1 PROVENANCE.json 源码标签/提交/浏览器 Cordis 摘要与 pnpm-lock.yaml 实时算出的 lockDigest 一致',
+    typeof liveLockDigest === 'string'
+      && liveLockDigest.startsWith('sha256:')
+      && provenance.source?.tag === DSH_CLIENT_SOURCE_TAG
+      && provenance.source?.commit === DSH_CLIENT_SOURCE_COMMIT
+      && provenance.browserCordis?.version === EXPECTED_CLIENT_CORDIS_MANIFEST.browserCordisVersion
+      && provenance.browserCordis?.integrity === EXPECTED_BROWSER_CORDIS_INTEGRITY
+      && provenance.lockDigest === liveLockDigest
+      && EXPECTED_CLIENT_CORDIS_MANIFEST.lockDigest === liveLockDigest,
+    JSON.stringify({ liveLockDigest, expected: EXPECTED_CLIENT_CORDIS_MANIFEST.lockDigest, provenance: provenance.lockDigest }),
+  );
+  const provenancePkgByName = new Map((provenance.packages ?? []).map((p) => [p.name, p]));
+  ok(
+    'E1 PROVENANCE.json packages 数量与审定冻结三包一致',
+    Array.isArray(provenance.packages) && provenance.packages.length === EXPECTED_VENDORED_TARBALLS.length,
+    JSON.stringify({ count: provenance.packages?.length }),
+  );
+  for (const item of EXPECTED_VENDORED_TARBALLS) {
+    const tgzPath = join(vendorDir, item.tarball);
+    const bytes = readFileSync(tgzPath);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const sha512 = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+    const listRes = spawnSync('tar', ['-tzf', tgzPath], { encoding: 'utf8' });
+    const entries = (listRes.stdout || '').split('\n').map((s) => s.trim()).filter(Boolean);
+    const provPkg = provenancePkgByName.get(item.name);
+    ok(
+      `E1 vendored tarball ${item.tarball} 完整性（sha256/sha512）、PROVENANCE 逐包比对与内含 LICENSE 校验通过`,
+      sha256 === item.sha256
+        && sha512 === item.integrity
+        && provPkg?.version === item.version
+        && provPkg?.cordisPeer === item.cordisPeer
+        && provPkg?.license === item.license
+        && provPkg?.tarball === item.tarball
+        && provPkg?.sha256 === sha256
+        && provPkg?.integrity === sha512
+        && listRes.status === 0
+        && entries.includes('package/LICENSE'),
+      JSON.stringify({ sha256, expectedSha256: item.sha256, provSha256: provPkg?.sha256, hasLicense: entries.includes('package/LICENSE') }),
+    );
+  }
+
+  // 8c. THIRD_PARTY_NOTICES 覆盖全部新增依赖（含 ui-renderer 打包进产物的 use-sync-external-store）、许可块内各包版权行与 MIT 原文；server 保持 4.0.5 不动
+  const notices = readFileSync(join(rootDir, 'THIRD_PARTY_NOTICES'), 'utf8');
+  const licenseBlocks = [...notices.matchAll(/```text\n([\s\S]*?)```/g)].map((m) => m[1]);
+  const licenseTextJoined = licenseBlocks.join('\n');
+  const mitClauseCount = (licenseTextJoined.match(/Permission is hereby granted, free of charge/g) ?? []).length;
+  ok(
+    'E1 THIRD_PARTY_NOTICES 覆盖 Cordis、三包、immer/zustand、use-sync-external-store 及许可块内各包版权行与 MIT 原文',
+    notices.includes('MIT License')
+      && licenseBlocks.length >= 4
+      && mitClauseCount >= 4
+      && licenseTextJoined.includes('Copyright (c) 2026 DeepSeek')
+      && licenseTextJoined.includes('Copyright (c) 2021-present Shigma')
+      && licenseTextJoined.includes('Copyright (c) 2017 Michel Weststrate')
+      && licenseTextJoined.includes('Copyright (c) 2019 Paul Henschel')
+      && licenseTextJoined.includes('Copyright (c) Meta Platforms, Inc. and affiliates.')
+      && notices.includes('@deepseek-ai/cordis@4.1.0')
+      && notices.includes('@deepseek-ai/dsh-client-store@0.2.2-rc.5')
+      && notices.includes('@deepseek-ai/dsh-client-ui-slots@0.2.2-rc.5')
+      && notices.includes('@deepseek-ai/dsh-client-ui-renderer@0.2.2-rc.5')
+      && notices.includes('immer@10.2.0')
+      && notices.includes('zustand@4.5.7')
+      && notices.includes('use-sync-external-store@1.6.0')
+      && notices.includes(DSH_CLIENT_SOURCE_COMMIT),
+    JSON.stringify({ licenseBlockCount: licenseBlocks.length, mitClauseCount }),
+  );
+  const serverPkg = JSON.parse(readFileSync(join(rootDir, 'server', 'package.json'), 'utf8'));
+  const webPkg = JSON.parse(readFileSync(join(webDir, 'package.json'), 'utf8'));
+  ok(
+    'E1 server/package.json 保持 @deepseek-ai/cordis@4.0.5，web/package.json 钉入 4.1.0 与三包 vendored file: 依赖',
+    serverPkg.dependencies?.['@deepseek-ai/cordis'] === EXPECTED_SERVER_CORDIS_VERSION
+      && webPkg.dependencies?.['@deepseek-ai/cordis'] === '4.1.0'
+      && webPkg.dependencies?.['@deepseek-ai/dsh-client-store']?.startsWith('file:./vendor/dsh-client/')
+      && webPkg.dependencies?.['@deepseek-ai/dsh-client-ui-slots']?.startsWith('file:./vendor/dsh-client/')
+      && webPkg.dependencies?.['@deepseek-ai/dsh-client-ui-renderer']?.startsWith('file:./vendor/dsh-client/'),
+  );
+
+  // 8d. 实际解析出的浏览器侧清单喂给 client-cordis-compatibility：正例通过、4.0.5 失配拒绝、重复实例/混装拒绝、不泄本机路径
+  const syntheticDigests = {
+    'index.html': 'sha256:e1probe-html',
+    'assets/index.js': 'sha256:e1probe-js',
+    'assets/index.css': 'sha256:e1probe-css',
+  };
+  const actualFromInstall = buildActualClientCordisManifest(webDir, { assetDigests: syntheticDigests });
+  const actualSerialized = JSON.stringify(actualFromInstall);
+  const e1PassGate = createCandidateShellActivationGate(EXPECTED_CLIENT_CORDIS_MANIFEST, actualFromInstall, syntheticDigests);
+  let e1ActivatedCount = 0;
+  e1PassGate.tryActivate(() => { e1ActivatedCount += 1; });
+  e1PassGate.tryActivate(() => { e1ActivatedCount += 1; });
+  ok(
+    'E1 真实解析清单 + 审定冻结清单通过 client-cordis-compatibility（单实例 4.1.0，无本机路径泄露，仅启用一次）',
+    e1PassGate.report.status === 'pass'
+      && e1PassGate.report.allowCandidateShell === true
+      && e1ActivatedCount === 1
+      && actualFromInstall.resolvedCordisVersion === '4.1.0'
+      && actualFromInstall.cordisInstanceCount === 1
+      && !actualSerialized.includes('/Users/')
+      && !actualSerialized.includes('/home/')
+      && !actualSerialized.includes('node_modules'),
+    JSON.stringify(e1PassGate.report),
+  );
+  const e1Mismatch = evaluateClientCordisCompatibility(
+    EXPECTED_CLIENT_CORDIS_MANIFEST,
+    { ...actualFromInstall, resolvedCordisVersion: EXPECTED_SERVER_CORDIS_VERSION },
+    syntheticDigests,
+  );
+  ok(
+    'E1 真实解析清单模拟版本不匹配（4.0.5 vs 审定 4.1.0 / ~4.1.0）：fail 且禁止启用',
+    e1Mismatch.status === 'fail'
+      && e1Mismatch.allowCandidateShell === false
+      && e1Mismatch.reasons.some((r) => r.includes('cordis-version-mismatch'))
+      && e1Mismatch.reasons.some((r) => r.includes('cordis-peer-unsatisfied')),
+    JSON.stringify(e1Mismatch),
+  );
+  const e1Dup = evaluateClientCordisCompatibility(
+    EXPECTED_CLIENT_CORDIS_MANIFEST,
+    { ...actualFromInstall, cordisInstanceCount: 2 },
+    syntheticDigests,
+  );
+  const e1Mixed = evaluateClientCordisCompatibility(
+    EXPECTED_CLIENT_CORDIS_MANIFEST,
+    actualFromInstall,
+    { ...syntheticDigests, 'assets/index.js': 'sha256:tampered' },
+  );
+  const e1LockMismatch = evaluateClientCordisCompatibility(
+    EXPECTED_CLIENT_CORDIS_MANIFEST,
+    { ...actualFromInstall, lockDigest: 'sha256:0000000000000000000000000000000000000000000000000000000000000000' },
+    syntheticDigests,
+  );
+  ok(
+    'E1 真实解析清单模拟重复实例（2）、混装 chunk 与 lockDigest 篡改：均 fail 且禁止启用',
+    actualFromInstall.lockDigest === liveLockDigest
+      && e1Dup.status === 'fail' && !e1Dup.allowCandidateShell
+      && e1Mixed.status === 'fail' && !e1Mixed.allowCandidateShell
+      && e1LockMismatch.status === 'fail' && !e1LockMismatch.allowCandidateShell
+      && e1LockMismatch.reasons.some((r) => r.startsWith('lock-digest-mismatch:')),
+    JSON.stringify({ actualLock: actualFromInstall.lockDigest, lockMismatch: e1LockMismatch.reasons }),
+  );
+
+  // 8d-2. 验证 web/vite.config.ts 真实挂载 wm-cordis-build-manifest 插件，并用双 Cordis / 异版本夹具实测插件逻辑
+  const webReqVite = createRequire(join(webDir, 'package.json'));
+  const viteMod = await import(pathToFileURL(webReqVite.resolve('vite')).href);
+  const loadedVite = await viteMod.loadConfigFromFile(
+    { command: 'build', mode: 'production' },
+    join(webDir, 'vite.config.ts'),
+    webDir,
+  );
+  const flatPlugins = (loadedVite?.config?.plugins ?? []).flat(Infinity);
+  const manifestPlugin = flatPlugins.find((p) => p && typeof p === 'object' && p.name === 'wm-cordis-build-manifest');
+  const pluginSmokeOut = mkdtempSync(join(tmpdir(), 'wm-e1-vite-plugin-'));
+  try {
+    let pluginSmokePass = false;
+    if (manifestPlugin && typeof manifestPlugin.configResolved === 'function' && typeof manifestPlugin.writeBundle === 'function') {
+      mkdirSync(join(pluginSmokeOut, 'assets'), { recursive: true });
+      writeFileSync(join(pluginSmokeOut, 'index.html'), '<!doctype html><html><body>probe</body></html>', 'utf8');
+      writeFileSync(join(pluginSmokeOut, 'assets', 'index.js'), 'console.log("probe");\n', 'utf8');
+      writeFileSync(join(pluginSmokeOut, 'assets', 'index.css'), 'body{margin:0}\n', 'utf8');
+      manifestPlugin.configResolved({ root: webDir, build: { outDir: pluginSmokeOut } });
+      manifestPlugin.writeBundle({ dir: pluginSmokeOut });
+      const emittedPath = join(pluginSmokeOut, CLIENT_CORDIS_MANIFEST_FILE);
+      if (existsSync(emittedPath)) {
+        const emitted = JSON.parse(readFileSync(emittedPath, 'utf8'));
+        const smokeDiskDigests = walkAssetDigests(pluginSmokeOut);
+        const smokeReport = evaluateClientCordisCompatibility(EXPECTED_CLIENT_CORDIS_MANIFEST, emitted, smokeDiskDigests);
+        pluginSmokePass = smokeReport.status === 'pass'
+          && smokeReport.allowCandidateShell === true
+          && emitted.lockDigest === liveLockDigest
+          && Object.keys(smokeDiskDigests).length === 3;
+      }
+    }
+    ok(
+      'E1 web/vite.config.ts 真实注册 wm-cordis-build-manifest 插件且 writeBundle 输出可通过兼容门与锁摘要核对',
+      Boolean(manifestPlugin) && pluginSmokePass,
+      JSON.stringify({ plugins: flatPlugins.map((p) => p?.name), pluginSmokePass }),
+    );
+  } finally {
+    rmSync(pluginSmokeOut, { recursive: true, force: true });
+  }
+
+  // 插件隔离夹具：双份物理 Cordis 实例（必须实测得出 cordisInstanceCount=2）与异版本 Cordis（必须实测读出 4.9.9 而非写死 4.1.0）
+  const fixtureRoot = mkdtempSync(join(tmpdir(), 'wm-e1-cordis-fixtures-'));
+  try {
+    const writeFixturePkg = (dir, pkgObj) => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'package.json'), JSON.stringify(pkgObj, null, 2), 'utf8');
+    };
+    const buildFixtureAndRunPlugin = (name, rootCordisVer, nestedStoreCordisVer) => {
+      const fxWeb = join(fixtureRoot, name, 'web');
+      const fxOut = join(fxWeb, 'dist');
+      writeFixturePkg(fxWeb, { name: `fixture-${name}`, private: true });
+      writeFixturePkg(join(fxWeb, 'node_modules', '@deepseek-ai', 'cordis'), {
+        name: '@deepseek-ai/cordis',
+        version: rootCordisVer,
+      });
+      for (const clientPkg of [
+        '@deepseek-ai/dsh-client-store',
+        '@deepseek-ai/dsh-client-ui-slots',
+        '@deepseek-ai/dsh-client-ui-renderer',
+      ]) {
+        const pkgDir = join(fxWeb, 'node_modules', ...clientPkg.split('/'));
+        writeFixturePkg(pkgDir, {
+          name: clientPkg,
+          version: '0.2.2-rc.5',
+          peerDependencies: { '@deepseek-ai/cordis': '~4.1.0' },
+        });
+      }
+      if (nestedStoreCordisVer) {
+        writeFixturePkg(
+          join(fxWeb, 'node_modules', '@deepseek-ai', 'dsh-client-store', 'node_modules', '@deepseek-ai', 'cordis'),
+          { name: '@deepseek-ai/cordis', version: nestedStoreCordisVer },
+        );
+      }
+      mkdirSync(fxOut, { recursive: true });
+      writeFileSync(join(fxOut, 'index.html'), '<html></html>', 'utf8');
+      const plugin = wmCordisBuildManifest({ lockfilePath: join(rootDir, 'pnpm-lock.yaml') });
+      plugin.configResolved({ root: fxWeb, build: { outDir: fxOut } });
+      plugin.writeBundle({ dir: fxOut });
+      return {
+        manifest: JSON.parse(readFileSync(join(fxOut, CLIENT_CORDIS_MANIFEST_FILE), 'utf8')),
+        digests: walkAssetDigests(fxOut),
+      };
+    };
+
+    const dualFx = buildFixtureAndRunPlugin('dual-cordis', '4.1.0', '4.0.5');
+    const dualReport = evaluateClientCordisCompatibility(EXPECTED_CLIENT_CORDIS_MANIFEST, dualFx.manifest, dualFx.digests);
+    ok(
+      'E1 构建清单插件双实例夹具：实测检出 cordisInstanceCount=2 并被兼容门拒绝',
+      dualFx.manifest.cordisInstanceCount === 2
+        && dualReport.status === 'fail'
+        && !dualReport.allowCandidateShell
+        && dualReport.reasons.includes('invalid-cordis-instance-count:2'),
+      JSON.stringify({ count: dualFx.manifest.cordisInstanceCount, reasons: dualReport.reasons }),
+    );
+
+    const altVerFx = buildFixtureAndRunPlugin('alt-version', '4.9.9', null);
+    const altVerReport = evaluateClientCordisCompatibility(EXPECTED_CLIENT_CORDIS_MANIFEST, altVerFx.manifest, altVerFx.digests);
+    ok(
+      'E1 构建清单插件异版本夹具：实测读出 resolvedCordisVersion=4.9.9（非硬编码 4.1.0）并被兼容门拒绝',
+      altVerFx.manifest.resolvedCordisVersion === '4.9.9'
+        && altVerFx.manifest.cordisInstanceCount === 1
+        && altVerReport.status === 'fail'
+        && !altVerReport.allowCandidateShell
+        && altVerReport.reasons.includes('cordis-version-mismatch:expected=4.1.0,actual=4.9.9'),
+      JSON.stringify({ ver: altVerFx.manifest.resolvedCordisVersion, reasons: altVerReport.reasons }),
+    );
+  } finally {
+    rmSync(fixtureRoot, { recursive: true, force: true });
+  }
+
+  // 8d-3. 生产构建产物 dist/client-cordis-manifest.json 实盘核对：
+  //       --require-dist 模式（在 CI web build 之后运行）缺 dist 或缺清单直接判败；若 dist 已落盘则逐文件重算磁盘全部 HTML/JS/CSS sha256 核对
+  const requireDist = process.argv.includes('--require-dist');
+  const builtDistDir = join(webDir, 'dist');
+  const builtManifestPath = join(builtDistDir, CLIENT_CORDIS_MANIFEST_FILE);
+  if (requireDist || existsSync(builtManifestPath)) {
+    if (!existsSync(builtManifestPath)) {
+      ok(
+        'E1 生产构建产物 dist/client-cordis-manifest.json 存在且通过实盘核对（--require-dist 缺席即判败）',
+        false,
+        `missing ${builtManifestPath}`,
+      );
+    } else {
+      const builtActual = JSON.parse(readFileSync(builtManifestPath, 'utf8'));
+      const diskDigests = walkAssetDigests(builtDistDir);
+      const builtReport = evaluateClientCordisCompatibility(EXPECTED_CLIENT_CORDIS_MANIFEST, builtActual, diskDigests);
+      ok(
+        'E1 生产构建产物 dist/client-cordis-manifest.json 含 index.html、lockDigest 一致且与磁盘全部真实产物摘要逐项通过自检',
+        builtReport.status === 'pass'
+          && builtReport.allowCandidateShell === true
+          && builtActual.lockDigest === liveLockDigest
+          && typeof builtActual.assetDigests?.['index.html'] === 'string'
+          && Object.keys(diskDigests).length >= 3,
+        JSON.stringify({ status: builtReport.status, reasons: builtReport.reasons, keys: Object.keys(diskDigests) }),
+      );
+    }
+  }
+
+  // 8e. 真实加载安装后的 @deepseek-ai/cordis@4.1.0 + dsh-client-store + dsh-client-ui-slots + dsh-client-ui-renderer/client
+  const webReq8 = createRequire(join(webDir, 'package.json'));
+  const cordisPkgPath = webReq8.resolve('@deepseek-ai/cordis/package.json');
+  const cordisMod = await import(pathToFileURL(webReq8.resolve('@deepseek-ai/cordis')).href);
+  const storeMod = await import(pathToFileURL(webReq8.resolve('@deepseek-ai/dsh-client-store')).href);
+  const slotsMod = await import(pathToFileURL(webReq8.resolve('@deepseek-ai/dsh-client-ui-slots')).href);
+  const ctx8 = new cordisMod.Context();
+  const store8 = storeMod.createSnapshotStore({ count: 0, label: 'init' }, { flush: 'sync' });
+  let storeNotifies = 0;
+  const unsub8 = store8.subscribe(() => { storeNotifies += 1; });
+  store8.update((d) => { d.count += 1; d.label = 'next'; });
+  unsub8();
+  store8.update((d) => { d.count += 1; d.label = 'after-unsub'; });
+  const slotCore8 = new slotsMod.SlotCore();
+  const disposeCoreSlot = slotCore8.register({ name: 'root' }, () => null);
+  const beforeDisposeEntries = slotCore8.entries('root').length;
+  disposeCoreSlot();
+  const afterDisposeEntries = slotCore8.entries('root').length;
+
+  // 验证未改动上游 ui-renderer lib/client.js 仅通过白名单 6 个前端模块即可在隔离上下文初始化并撤销
+  const uiRendererClientPath = webReq8.resolve('@deepseek-ai/dsh-client-ui-renderer/client');
+  const prevWin = globalThis.window;
+  let capturedFactory = null;
+  const fakeWin = {
+    __ModuleLoader__: {
+      load(entry) {
+        if (entry?.id === '@deepseek-ai/dsh-client-ui-renderer') capturedFactory = entry.factory;
+      },
+    },
+  };
+  globalThis.window = fakeWin;
+  try {
+    await import(pathToFileURL(uiRendererClientPath).href);
+  } finally {
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+  }
+  const seenRequires = [];
+  const React8 = webReq8('react');
+  const ReactDom8 = webReq8('react-dom');
+  const ReactDomClient8 = webReq8('react-dom/client');
+  const ReactJsx8 = webReq8('react/jsx-runtime');
+  const allowedDeps = {
+    '@deepseek-ai/cordis': cordisMod,
+    '@deepseek-ai/dsh-client-ui-slots': slotsMod,
+    react: React8,
+    'react-dom': ReactDom8,
+    'react-dom/client': ReactDomClient8,
+    'react/jsx-runtime': ReactJsx8,
+  };
+  const uiRendererExports = capturedFactory((spec) => {
+    seenRequires.push(spec);
+    if (!(spec in allowedDeps)) throw new Error(`unexpected require: ${spec}`);
+    return allowedDeps[spec];
+  });
+  const fiber8 = ctx8.plugin({ name: 'wm.e1.unit.ui-renderer', inject: [...uiRendererExports.inject], apply: uiRendererExports.apply });
+  await fiber8.await();
+  const hasServices = Boolean(ctx8.get('slots')) && Boolean(ctx8.get('uiRenderer'));
+  await fiber8.dispose();
+  const afterFiberDispose = ctx8.get('uiRenderer') === undefined;
+  ok(
+    'E1 真实装卸：Cordis 4.1.0 + 无持久化 store + SlotCore + ui-renderer 仅依赖 6 个白名单前端模块，卸后零残留',
+    JSON.parse(readFileSync(cordisPkgPath, 'utf8')).version === '4.1.0'
+      && storeNotifies === 1
+      && store8.getSnapshot().count === 2
+      && beforeDisposeEntries === 1
+      && afterDisposeEntries === 0
+      && typeof capturedFactory === 'function'
+      && seenRequires.every((s) => s in allowedDeps)
+      && hasServices
+      && afterFiberDispose,
+    JSON.stringify({ storeNotifies, beforeDisposeEntries, afterDisposeEntries, seenRequires, hasServices, afterFiberDispose }),
+  );
 }
 
 console.log(`\ncordis-shell-step1-unit: ${pass} 过 / ${fail} 败`);

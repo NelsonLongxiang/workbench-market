@@ -86,12 +86,33 @@ function rowsChangedOf(digestBase, digestAfter, volatileTables, volatileCols) {
 }
 
 /**
- * 基线之后有意换过定义的触发器（#1381：主键不是行号本身的表，防覆盖连隐含行号一起比）。只有这一处，写死、与实现独立列出：
+ * 基线之后有意换过定义的触发器（#1381：主键不是行号本身的表，防覆盖连隐含行号一起比；#1427：更新守护连行号一起比、提案流转守护连操作号一起比）。只有这一处，写死、与实现独立列出：
  * 只放行换成下面这一版原文，换成别的样子、或者没了，照样算改了。
  */
 const ownKeyNoReplace = (table, key, message) => `trigger|${table}|CREATE TRIGGER ${table}_no_replace BEFORE INSERT ON ${table} WHEN EXISTS (SELECT 1 FROM ${table} WHERE (${key}) OR rowid = NEW.rowid)
   BEGIN SELECT RAISE(ABORT, '${message}'); END`;
+const fixedKeys = (name, table, when, message) => `trigger|${table}|CREATE TRIGGER ${name} BEFORE UPDATE ON ${table} WHEN ${when}
+  BEGIN SELECT RAISE(ABORT, '${message}'); END`;
 const UPGRADE_REDEFINED = {
+  work_items_no_rekey: fixedKeys('work_items_no_rekey', 'work_items', 'NEW.id IS NOT OLD.id OR NEW.rowid IS NOT OLD.rowid', '事项不删除，id 也不能改'),
+  areas_no_rekey: fixedKeys('areas_no_rekey', 'areas', 'NEW.id IS NOT OLD.id OR NEW.rowid IS NOT OLD.rowid', '领域标识建好不改'),
+  report_dimensions_fixed: fixedKeys('report_dimensions_fixed', 'report_dimensions', 'NEW.id IS NOT OLD.id OR NEW.area_id IS NOT OLD.area_id OR NEW.rowid IS NOT OLD.rowid', '报告维度的标识和所属领域建好不改'),
+  person_delegations_frozen: `trigger|person_delegations|CREATE TRIGGER person_delegations_frozen BEFORE UPDATE ON person_delegations
+  WHEN NEW.rowid IS NOT OLD.rowid OR NEW.id IS NOT OLD.id OR NEW.principal_id IS NOT OLD.principal_id OR NEW.assignment_id IS NOT OLD.assignment_id OR NEW.host IS NOT OLD.host
+    OR NEW.team IS NOT OLD.team OR NEW.seat IS NOT OLD.seat OR NEW.seat_id IS NOT OLD.seat_id OR NEW.scopes IS NOT OLD.scopes OR NEW.benches IS NOT OLD.benches
+    OR NEW.created_at IS NOT OLD.created_at OR NEW.expires_at IS NOT OLD.expires_at OR OLD.revoked_at IS NOT NULL
+  BEGIN SELECT RAISE(ABORT, 'person_delegations 只能撤销，签发时的内容不改'); END`,
+  report_governance_transition: `trigger|report_governance_proposals|CREATE TRIGGER report_governance_transition BEFORE UPDATE ON report_governance_proposals
+  WHEN NEW.id IS NOT OLD.id OR NEW.session_id IS NOT OLD.session_id OR NEW.principal_id IS NOT OLD.principal_id
+    OR NEW.op IS NOT OLD.op OR NEW.target_key IS NOT OLD.target_key OR NEW.idempotency_key IS NOT OLD.idempotency_key
+    OR NEW.request_sha256 IS NOT OLD.request_sha256 OR NEW.snapshot_sha256 IS NOT OLD.snapshot_sha256
+    OR NEW.frozen IS NOT OLD.frozen OR NEW.created_at IS NOT OLD.created_at OR NEW.expires_at IS NOT OLD.expires_at
+    OR (OLD.operation_id IS NOT NULL AND (NEW.operation_id IS NOT OLD.operation_id OR
+       NEW.confirmed_by IS NOT OLD.confirmed_by OR NEW.confirming_at IS NOT OLD.confirming_at))
+    OR NOT ((OLD.status = 'pending' AND NEW.status IN ('confirming', 'rejected', 'withdrawn', 'expired', 'conflict')) OR
+            (OLD.status = 'confirming' AND NEW.status IN ('confirmed', 'conflict')))
+    OR EXISTS (SELECT 1 FROM report_governance_proposals p WHERE p.operation_id = NEW.operation_id AND p.id <> OLD.id)
+  BEGIN SELECT RAISE(ABORT, '报告治理提案不可改写冻结值或越过确认状态'); END`,
   work_items_no_replace: ownKeyNoReplace('work_items', 'id = NEW.id', '事项不删除，也不能用同一个 id 覆盖'),
   work_item_requests_no_replace: ownKeyNoReplace('work_item_requests', 'requester = NEW.requester AND idem_key = NEW.idem_key', 'work_item_requests 只增不改'),
   work_item_closure_batches_no_replace: ownKeyNoReplace('work_item_closure_batches', 'batch = NEW.batch AND action = NEW.action', 'work_item_closure_batches 只增不改'),

@@ -53,13 +53,22 @@ try {
     for (const part of FOUR) assert.ok(html.includes(part), part + ' 缺失：' + html)
   })
 
-  ok('详情版（真组件 SSR）：warning Alert + 待补说明 + 四件事 + 补写路径', () => {
+  ok('详情版（无编辑权，真组件 SSR）：warning Alert + 待补说明 + 四件事 + 补写路径，不渲染「补写用途」按钮', () => {
     const html = renderToStaticMarkup(React.createElement(MissingDescriptionAlert))
     assert.match(html, /data-testid="wbd-desc"/)
     assert.match(html, /ant-alert-warning/)
     assert.ok(html.includes(NO_DESCRIPTION), html)
     for (const part of FOUR) assert.ok(html.includes(part), part + ' 缺失：' + html)
     assert.ok(html.includes('workbench_update'), html)
+    assert.ok(!html.includes('wbd-fill-purpose'), '无权不应渲染补写按钮：' + html)
+    assert.ok(!html.includes('补写用途'), '无权不应出现补写按钮文案：' + html)
+  })
+
+  ok('详情版（有编辑权传入 onFill，真组件 SSR）：横条右侧渲染「补写用途」按钮与 data-testid="wbd-fill-purpose"', () => {
+    const html = renderToStaticMarkup(React.createElement(MissingDescriptionAlert, { onFill: () => {} }))
+    assert.match(html, /data-testid="wbd-desc"/)
+    assert.match(html, /data-testid="wbd-fill-purpose"/)
+    assert.ok(html.includes('补写用途'), html)
   })
 
   console.log('market-missing-desc-render: ' + passed + ' 过 / 0 败')

@@ -10,8 +10,10 @@ import json, re, sys
 from playwright.sync_api import sync_playwright
 cfg = json.load(open(sys.argv[1]))
 M = cfg['base']
-ADMIN = {'x-admin-token': cfg['admin_token'], 'sec-fetch-site': 'same-origin'}
-SAME = {'sec-fetch-site': 'same-origin'}
+# 只给脚本自己发的接口请求用（页面的请求不带）。connection: close 让它们不复用连接：服务端闲置约 6 秒就关长连接，
+# 两次接口请求之间隔得差不多这么久、机器又忙时，下一次请求会发在正要关掉的连接上，收到 ECONNRESET（#1409）
+ADMIN = {'x-admin-token': cfg['admin_token'], 'sec-fetch-site': 'same-origin', 'connection': 'close'}
+SAME = {'sec-fetch-site': 'same-origin', 'connection': 'close'}
 ok = fail = 0
 def check(n, c, x=''):
     global ok, fail

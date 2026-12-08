@@ -180,6 +180,15 @@ function ensureOwnKeyNoReplace(table: string, key: string, message: string): voi
   ensureTrigger(name, `CREATE TRIGGER ${name} BEFORE INSERT ON ${table} WHEN EXISTS (SELECT 1 FROM ${table} WHERE (${key}) OR rowid = NEW.rowid)
   BEGIN SELECT RAISE(ABORT, '${message}'); END`);
 }
+/**
+ * 有条件放行更新的表：键和行号建好不改，和禁删守护对齐。其余列照各自的规矩改。
+ *   挂在整条更新上、在条件里比。旧库里是旧定义的，这里换掉
+ */
+function ensureFixedKeys(name: string, table: string, keys: readonly string[], message: string): void {
+  const changed = [...keys, 'rowid'].map((c) => `NEW.${c} IS NOT OLD.${c}`).join(' OR ');
+  ensureTrigger(name, `CREATE TRIGGER ${name} BEFORE UPDATE ON ${table} WHEN ${changed}
+  BEGIN SELECT RAISE(ABORT, '${message}'); END`);
+}
 
 /**
  * 缺这一列才补，多个进程同时启动（升级一个旧库）也只补一次：先看一眼，有了直接返回、不开事务；没有才开 BEGIN IMMEDIATE，
@@ -1453,11 +1462,10 @@ CREATE TRIGGER IF NOT EXISTS work_items_state_follows_log BEFORE UPDATE OF state
   BEGIN SELECT RAISE(ABORT, 'work_items.state 只能经事项服务推进'); END;
 CREATE TRIGGER IF NOT EXISTS work_items_no_delete BEFORE DELETE ON work_items
   BEGIN SELECT RAISE(ABORT, '事项不删除'); END;
-CREATE TRIGGER IF NOT EXISTS work_items_no_rekey BEFORE UPDATE OF id ON work_items WHEN NEW.id IS NOT OLD.id
-  BEGIN SELECT RAISE(ABORT, '事项不删除，id 也不能改'); END;
 CREATE TRIGGER IF NOT EXISTS work_items_start_draft BEFORE INSERT ON work_items WHEN NEW.state <> 'draft'
   BEGIN SELECT RAISE(ABORT, '事项一律从 draft 开始'); END;
 `);
+ensureFixedKeys('work_items_no_rekey', 'work_items', ['id'], '事项不删除，id 也不能改');
 ensureOwnKeyNoReplace('work_items', 'id = NEW.id', '事项不删除，也不能用同一个 id 覆盖');
 // 阶段八 8c 前：被拒的事实（f8d07a9）原因记在 work_item_log 单独的 rejected 列，不再放调用方能写的 detail 里。
 //   旧库补列，并把 8b 写在 detail.rejected 里的原因搬过来（那时只有事项服务自己写日志，detail.rejected 都是真的）。
@@ -1993,8 +2001,6 @@ CREATE TABLE IF NOT EXISTS area_events (
 CREATE INDEX IF NOT EXISTS idx_area_events_area ON area_events (area_id, seq);
 CREATE TRIGGER IF NOT EXISTS areas_no_delete BEFORE DELETE ON areas
   BEGIN SELECT RAISE(ABORT, '领域不删除，撤了只读'); END;
-CREATE TRIGGER IF NOT EXISTS areas_no_rekey BEFORE UPDATE OF id ON areas WHEN NEW.id IS NOT OLD.id
-  BEGIN SELECT RAISE(ABORT, '领域标识建好不改'); END;
 CREATE TRIGGER IF NOT EXISTS areas_spec_exists BEFORE UPDATE OF spec_version ON areas
   WHEN NEW.spec_version IS NOT NULL AND NOT EXISTS (SELECT 1 FROM area_specs WHERE area_id = NEW.id AND version = NEW.spec_version)
   BEGIN SELECT RAISE(ABORT, '生效指针只能指这个领域已有的规范版本'); END;
@@ -2013,6 +2019,7 @@ CREATE TRIGGER IF NOT EXISTS area_events_no_delete BEFORE DELETE ON area_events
 CREATE TRIGGER IF NOT EXISTS area_events_no_replace BEFORE INSERT ON area_events WHEN EXISTS (SELECT 1 FROM area_events WHERE seq = NEW.seq)
   BEGIN SELECT RAISE(ABORT, 'area_events 只增不改'); END;
 `);
+ensureFixedKeys('areas_no_rekey', 'areas', ['id'], '领域标识建好不改');
 ensureOwnKeyNoReplace('areas', 'id = NEW.id', '领域不删除，也不能用同一个标识覆盖');
 ensureOwnKeyNoReplace('area_specs', 'area_id = NEW.area_id AND version = NEW.version', '规范版本不能覆盖');
 // 上面拆出来的旧留痕表：原样搬回新表（编号不变），再删掉
@@ -2110,8 +2117,6 @@ CREATE TABLE IF NOT EXISTS report_dimension_events (
 CREATE INDEX IF NOT EXISTS idx_report_dimension_events_dim ON report_dimension_events (dimension_id, seq);
 CREATE TRIGGER IF NOT EXISTS report_dimensions_no_delete BEFORE DELETE ON report_dimensions
   BEGIN SELECT RAISE(ABORT, '报告维度不删除，撤了只读'); END;
-CREATE TRIGGER IF NOT EXISTS report_dimensions_fixed BEFORE UPDATE ON report_dimensions WHEN NEW.id IS NOT OLD.id OR NEW.area_id IS NOT OLD.area_id
-  BEGIN SELECT RAISE(ABORT, '报告维度的标识和所属领域建好不改'); END;
 CREATE TRIGGER IF NOT EXISTS report_dimensions_active_insert BEFORE INSERT ON report_dimensions WHEN NEW.active_version IS NOT NULL
   BEGIN SELECT RAISE(ABORT, '新建的维度还没有模板，生效指针要为空'); END;
 CREATE TRIGGER IF NOT EXISTS report_dimensions_active_exists BEFORE UPDATE OF active_version ON report_dimensions
@@ -2158,6 +2163,7 @@ CREATE TRIGGER IF NOT EXISTS report_dimension_events_no_delete BEFORE DELETE ON 
 CREATE TRIGGER IF NOT EXISTS report_dimension_events_no_replace BEFORE INSERT ON report_dimension_events WHEN EXISTS (SELECT 1 FROM report_dimension_events WHERE seq = NEW.seq)
   BEGIN SELECT RAISE(ABORT, 'report_dimension_events 只增不改'); END;
 `);
+ensureFixedKeys('report_dimensions_fixed', 'report_dimensions', ['id', 'area_id'], '报告维度的标识和所属领域建好不改');
 ensureOwnKeyNoReplace('report_dimensions', 'id = NEW.id', '报告维度不删除，也不能用同一个标识覆盖');
 ensureOwnKeyNoReplace('report_templates', 'dimension_id = NEW.dimension_id AND version = NEW.version', '模板版本不能覆盖');
 ensureOwnKeyNoReplace('report_template_reviews', 'dimension_id = NEW.dimension_id AND version = NEW.version', '一版只复核一次');
@@ -2257,16 +2263,8 @@ CREATE TRIGGER IF NOT EXISTS report_governance_no_replace BEFORE INSERT ON repor
   WHEN EXISTS (SELECT 1 FROM report_governance_proposals p WHERE p.id = NEW.id OR
     (p.session_id = NEW.session_id AND p.op = NEW.op AND p.target_key = NEW.target_key AND p.idempotency_key = NEW.idempotency_key))
   BEGIN SELECT RAISE(ABORT, '报告治理提案不可覆盖'); END;
-CREATE TRIGGER IF NOT EXISTS report_governance_transition BEFORE UPDATE ON report_governance_proposals
-  WHEN NEW.id IS NOT OLD.id OR NEW.session_id IS NOT OLD.session_id OR NEW.principal_id IS NOT OLD.principal_id
-    OR NEW.op IS NOT OLD.op OR NEW.target_key IS NOT OLD.target_key OR NEW.idempotency_key IS NOT OLD.idempotency_key
-    OR NEW.request_sha256 IS NOT OLD.request_sha256 OR NEW.snapshot_sha256 IS NOT OLD.snapshot_sha256
-    OR NEW.frozen IS NOT OLD.frozen OR NEW.created_at IS NOT OLD.created_at OR NEW.expires_at IS NOT OLD.expires_at
-    OR (OLD.operation_id IS NOT NULL AND (NEW.operation_id IS NOT OLD.operation_id OR
-       NEW.confirmed_by IS NOT OLD.confirmed_by OR NEW.confirming_at IS NOT OLD.confirming_at))
-    OR NOT ((OLD.status = 'pending' AND NEW.status IN ('confirming', 'rejected', 'withdrawn', 'expired', 'conflict')) OR
-            (OLD.status = 'confirming' AND NEW.status IN ('confirmed', 'conflict')))
-  BEGIN SELECT RAISE(ABORT, '报告治理提案不可改写冻结值或越过确认状态'); END;
+CREATE TRIGGER IF NOT EXISTS report_governance_no_delete BEFORE DELETE ON report_governance_proposals
+  BEGIN SELECT RAISE(ABORT, '报告治理提案不删除'); END;
 CREATE TABLE IF NOT EXISTS report_governance_audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   at INTEGER NOT NULL,
@@ -2309,6 +2307,18 @@ CREATE TRIGGER IF NOT EXISTS report_governance_audit_no_replace BEFORE INSERT ON
   WHEN EXISTS (SELECT 1 FROM report_governance_audit WHERE id = NEW.id)
   BEGIN SELECT RAISE(ABORT, '治理审计不可覆盖'); END;
 `);
+// 流转守护：冻结值、状态图之外，操作号也不能用别的提案已经用过的。旧库里是旧定义的，这里换掉
+ensureTrigger('report_governance_transition', `CREATE TRIGGER report_governance_transition BEFORE UPDATE ON report_governance_proposals
+  WHEN NEW.id IS NOT OLD.id OR NEW.session_id IS NOT OLD.session_id OR NEW.principal_id IS NOT OLD.principal_id
+    OR NEW.op IS NOT OLD.op OR NEW.target_key IS NOT OLD.target_key OR NEW.idempotency_key IS NOT OLD.idempotency_key
+    OR NEW.request_sha256 IS NOT OLD.request_sha256 OR NEW.snapshot_sha256 IS NOT OLD.snapshot_sha256
+    OR NEW.frozen IS NOT OLD.frozen OR NEW.created_at IS NOT OLD.created_at OR NEW.expires_at IS NOT OLD.expires_at
+    OR (OLD.operation_id IS NOT NULL AND (NEW.operation_id IS NOT OLD.operation_id OR
+       NEW.confirmed_by IS NOT OLD.confirmed_by OR NEW.confirming_at IS NOT OLD.confirming_at))
+    OR NOT ((OLD.status = 'pending' AND NEW.status IN ('confirming', 'rejected', 'withdrawn', 'expired', 'conflict')) OR
+            (OLD.status = 'confirming' AND NEW.status IN ('confirmed', 'conflict')))
+    OR EXISTS (SELECT 1 FROM report_governance_proposals p WHERE p.operation_id = NEW.operation_id AND p.id <> OLD.id)
+  BEGIN SELECT RAISE(ABORT, '报告治理提案不可改写冻结值或越过确认状态'); END`);
 
 // 团队与分配（规范 14 第 1 步）。团队、席位是节点名册里的事实（a2a_roster_seats，市场只读）；这三张表是公司的安排，只在市场里。
 //   键和名册一致：团队 (host, team)，host 是节点公钥指纹的前 8 位十六进制（小写）；席位以 (host, seat_id) 为主，seat_id 空的旧节点退回 (host, team, seat)。
@@ -2442,6 +2452,56 @@ migrateOnce(() => !hasColumn('seat_assignments', 'assistant'), () => {
   db.exec(`ALTER TABLE seat_assignments ADD COLUMN assistant_marked_at INTEGER`);
 });
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_seat_assign_assistant_per_host ON seat_assignments (principal_id, host) WHERE ended_at IS NULL AND assistant = 1;`);
+// #1107 B-3 第一片：按人代办委托的台账（内部层，没有路由、没有令牌认证接入）。
+// 一行 = 一个人签给「分给他的助理席位」的一份委托：作用域和台都是签发那一刻核过「不超过本人」的。
+// assignment_id 是签发时那条席位分配的行号：席位改派、助理标记摘掉、分配结束，旧委托自然对不上（有效与否读时现判，见 services/person-delegations.ts）。
+// 撤销只写 revoked_at/revoked_by，别的列不改；留痕在只增的 person_delegation_events（签发、撤销、拒绝都记）。
+db.exec(`
+CREATE TABLE IF NOT EXISTS person_delegations (
+  id TEXT PRIMARY KEY,
+  principal_id TEXT NOT NULL CHECK (principal_id <> ''),
+  assignment_id INTEGER NOT NULL,
+  host TEXT NOT NULL,
+  team TEXT NOT NULL,
+  seat TEXT NOT NULL,
+  seat_id TEXT NOT NULL DEFAULT '',
+  scopes TEXT NOT NULL,
+  benches TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  revoked_at INTEGER,
+  revoked_by TEXT,
+  CHECK (expires_at > created_at),
+  CHECK ((revoked_at IS NULL) = (revoked_by IS NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_person_delegations_principal ON person_delegations (principal_id, created_at);
+CREATE TRIGGER IF NOT EXISTS person_delegations_no_delete BEFORE DELETE ON person_delegations
+  BEGIN SELECT RAISE(ABORT, 'person_delegations 不删'); END;
+CREATE TABLE IF NOT EXISTS person_delegation_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('issue', 'revoke', 'deny')),
+  principal_id TEXT NOT NULL,
+  delegation_id TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_person_delegation_events_person ON person_delegation_events (principal_id, kind, at);
+CREATE INDEX IF NOT EXISTS idx_person_delegation_events_kind_at ON person_delegation_events (kind, at);
+CREATE TRIGGER IF NOT EXISTS person_delegation_events_no_update BEFORE UPDATE ON person_delegation_events
+  BEGIN SELECT RAISE(ABORT, 'person_delegation_events 只增不改'); END;
+CREATE TRIGGER IF NOT EXISTS person_delegation_events_no_delete BEFORE DELETE ON person_delegation_events
+  BEGIN SELECT RAISE(ABORT, 'person_delegation_events 只增不改'); END;
+CREATE TRIGGER IF NOT EXISTS person_delegation_events_no_replace BEFORE INSERT ON person_delegation_events
+  WHEN EXISTS (SELECT 1 FROM person_delegation_events WHERE seq = NEW.seq)
+  BEGIN SELECT RAISE(ABORT, 'person_delegation_events 只增不改'); END;
+`);
+// 行号和签发内容一样建好不改，和禁删守护对齐
+ensureTrigger('person_delegations_frozen', `CREATE TRIGGER person_delegations_frozen BEFORE UPDATE ON person_delegations
+  WHEN NEW.rowid IS NOT OLD.rowid OR NEW.id IS NOT OLD.id OR NEW.principal_id IS NOT OLD.principal_id OR NEW.assignment_id IS NOT OLD.assignment_id OR NEW.host IS NOT OLD.host
+    OR NEW.team IS NOT OLD.team OR NEW.seat IS NOT OLD.seat OR NEW.seat_id IS NOT OLD.seat_id OR NEW.scopes IS NOT OLD.scopes OR NEW.benches IS NOT OLD.benches
+    OR NEW.created_at IS NOT OLD.created_at OR NEW.expires_at IS NOT OLD.expires_at OR OLD.revoked_at IS NOT NULL
+  BEGIN SELECT RAISE(ABORT, 'person_delegations 只能撤销，签发时的内容不改'); END`);
+ensureOwnKeyNoReplace('person_delegations', 'id = NEW.id', 'person_delegations 不能用同一个键覆盖');
 db.exec(`
 CREATE TABLE IF NOT EXISTS team_areas (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2970,13 +3030,21 @@ export const APPEND_ONLY_TRIGGERS: readonly string[] = [
   'report_governance_audit_no_update',
   'report_governance_audit_no_replace',
   'wi_verify_manifests_no_update', 'wi_verify_manifests_no_delete', 'wi_verify_manifests_no_replace',
+  'report_governance_no_delete', 'report_governance_transition',
+  'person_delegations_no_delete', 'person_delegations_no_replace',
+  'person_delegation_events_no_update', 'person_delegation_events_no_delete', 'person_delegation_events_no_replace',
+  // 有条件放行更新的守护：键和行号建好不改
+  'work_items_no_rekey', 'areas_no_rekey', 'report_dimensions_fixed', 'attention_answers_no_rekey', 'person_delegations_frozen',
 ];
+/** 这几条更新守护的条件里要比行号：名字在、定义还是旧的，等于没守住 */
+const ROWID_FIXED_TRIGGERS: readonly string[] = ['work_items_no_rekey', 'areas_no_rekey', 'report_dimensions_fixed', 'attention_answers_no_rekey', 'person_delegations_frozen'];
 /** 这几条的定义里要有行号比较（#1381）：名字在、定义还是旧的，等于没守住 */
 const ROWID_GUARDED_TRIGGERS: readonly string[] = [
   'work_items_no_replace', 'work_item_requests_no_replace', 'work_item_closure_batches_no_replace', 'sop_run_closure_batches_no_replace',
   'areas_no_replace', 'area_specs_no_replace',
   'report_dimensions_no_replace', 'report_templates_no_replace', 'report_template_reviews_no_replace', 'report_template_owner_exemptions_no_replace',
   'wi_verify_manifests_no_replace',
+  'person_delegations_no_replace',
 ];
 /**
  * 启动自检用（market.db.append-only-guarded）。理由只给代号，不带库里的内容。判断都按 SQLite 的错误码（errcode），不看报错的文字。
@@ -3003,7 +3071,12 @@ export function appendOnlySelfCheck(conn: SelfCheckDb = db): { ok: boolean; reas
   if (missing.length) return { ok: false, reason: `missing:${missing.join(',')}` };
   let stale: string[];
   try {
-    stale = ROWID_GUARDED_TRIGGERS.filter((n) => !/\browid = NEW\.rowid\b/.test(String(conn.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(n)?.sql ?? '')));
+    const sqlOf = (n: string) => String(conn.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(n)?.sql ?? '');
+    stale = [
+      ...ROWID_GUARDED_TRIGGERS.filter((n) => !/\browid = NEW\.rowid\b/.test(sqlOf(n))),
+      ...ROWID_FIXED_TRIGGERS.filter((n) => !/\bNEW\.rowid IS NOT OLD\.rowid\b/.test(sqlOf(n))),
+      ...['report_governance_transition'].filter((n) => !/\bp\.operation_id = NEW\.operation_id\b/.test(sqlOf(n))),
+    ];
   } catch { return { ok: false, reason: 'error' }; }
   if (stale.length) return { ok: false, reason: `stale:${stale.join(',')}` };
   if (conn.isTransaction) return { ok: true, warn: true, reason: 'write-test-skipped:in-transaction' };
@@ -3040,7 +3113,7 @@ export function appendOnlySelfCheck(conn: SelfCheckDb = db): { ok: boolean; reas
 //   a2a_inbound_receipts：入站回执的去重表，拦改和删；不拦覆盖——它靠「已存在就跳过」的插入去重
 //   a2a_rosters、a2a_roster_seats：冻结的旧名册（升级时复制进新表一次以后不再读写），新增、改、删都拦
 //   work_item_requests：安排一件事的幂等记账（先查再写的普通插入，同一事务里），改、删、覆盖都拦（按主键 requester、idem_key）
-//   attention_answers：答复账加占位锁。待办行（pending）照常改成办完、出错时删掉；办完的那一行（done）不许改、不许删。
+//   attention_answers：答复账加占位锁。待办行（pending）照常改成办完、出错时删掉；办完的那一行（done）不许改、不许删；键和行号建好不改。
 //     同样不拦覆盖（抢占靠「已存在就跳过」的插入）
 // task_center_events、workbench_events 的建表原样从 task-center.ts、workbench-events.ts 搬来（和这里的触发器放在一起，多进程启动的测试也覆盖得到）
 db.exec(`
@@ -3119,6 +3192,7 @@ CREATE TRIGGER IF NOT EXISTS attention_answers_done_fixed BEFORE UPDATE ON atten
 CREATE TRIGGER IF NOT EXISTS attention_answers_done_kept BEFORE DELETE ON attention_answers WHEN OLD.state = 'done'
   BEGIN SELECT RAISE(ABORT, 'attention_answers 办完的那一行不删'); END;
 `);
+ensureFixedKeys('attention_answers_no_rekey', 'attention_answers', ['source', 'source_id'], 'attention_answers 的键建好不改');
 ensureOwnKeyNoReplace('work_item_requests', 'requester = NEW.requester AND idem_key = NEW.idem_key', 'work_item_requests 只增不改');
 
 // ---------- 台库（数据视图，docs/data-views.md）----------
