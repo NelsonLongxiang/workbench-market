@@ -21,6 +21,11 @@ export interface WorkItemVerifyConfirmation {
   revoked_reason: string | null;
 }
 
+export interface WorkItemVerifyUnjudged {
+  total: number;
+  items: { clause: string; kind: 'exempt' | 'rejected'; stage: string; note: string; also_judged: boolean }[];
+}
+
 export interface WorkItemVerifyBinding {
   id: string;
   revision: number;
@@ -34,6 +39,8 @@ export interface WorkItemVerifyBinding {
   author_principal: string | null;
   author_team: string | null;
   updated_at: string;
+  /** null = 没记到，不能当作没有 */
+  unjudged: WorkItemVerifyUnjudged | null;
   confirmation: WorkItemVerifyConfirmation | null;
 }
 
@@ -94,6 +101,17 @@ function parseConfirmation(raw: unknown): WorkItemVerifyConfirmation | null {
   };
 }
 
+function parseUnjudged(raw: unknown): WorkItemVerifyUnjudged | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.total !== 'number' || !Number.isInteger(o.total) || o.total < 0 || !Array.isArray(o.items)) return null;
+  const items = o.items.map((x) => {
+    const c = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+    return { clause: str(c.clause), kind: c.kind === 'exempt' ? 'exempt' as const : 'rejected' as const, stage: str(c.stage), note: str(c.note), also_judged: c.also_judged === true };
+  });
+  return { total: Math.max(o.total, items.length), items };
+}
+
 function parseBinding(raw: unknown): WorkItemVerifyBinding | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const o = raw as Record<string, unknown>;
@@ -116,6 +134,7 @@ function parseBinding(raw: unknown): WorkItemVerifyBinding | null {
     author_principal: optStr(o.author_principal),
     author_team: optStr(o.author_team),
     updated_at: str(o.updated_at),
+    unjudged: parseUnjudged(o.unjudged),
     confirmation: parseConfirmation(o.confirmation),
   };
 }
@@ -182,6 +201,40 @@ export function parseWorkItemVerifySummary(raw: unknown): WorkItemVerifySummary 
 export function hasVerifySummaryContent(summary: WorkItemVerifySummary | null | undefined): boolean {
   if (!summary) return false;
   return summary.goal.status !== 'not_submitted' || summary.active_binding !== null || summary.latest_binding !== null || summary.runs.length > 0;
+}
+
+export interface VerifyUnjudgedNotice {
+  key: string;
+  tone: 'warning' | 'info';
+  title: string;
+  rows: { clause: string; why: string }[];
+}
+
+const STAGE_WHY: Record<string, string> = { P1: '条款或引文对不上原文，或措辞机器判不了', P2: '检查方式不在可用范围', P3: '盲审没通过' };
+
+/**
+ * 卡片上要给确认人看的「没进判据」提示：现用的和待确认的各看各的（卡片正文显示现用版时，待确认的新版也得看得到）。
+ * 没记到要明说；记到了零条也不说「全都会判」——构造方没写进候选的内容这里看不出来。
+ */
+export function verifyUnjudgedNotices(summary: WorkItemVerifySummary): VerifyUnjudgedNotice[] {
+  const pending = summary.latest_binding?.status === 'pending_confirm' ? summary.latest_binding : null;
+  const active = summary.active_binding;
+  const targets = [pending, active && active.id !== pending?.id ? active : null].filter((b): b is WorkItemVerifyBinding => b !== null);
+  return targets.map((b) => {
+    const who = `${b.status === 'pending_confirm' ? '待确认' : '现用'}判据 r${b.revision}`;
+    const u = b.unjudged;
+    if (!u) return { key: b.id, tone: 'warning' as const, title: `${who}：核对时没记下哪些条款没进判据，请对照目标原文看`, rows: [] };
+    if (u.total === 0) return { key: b.id, tone: 'info' as const, title: `${who}：构造时没有被豁免或剔掉的条款`, rows: [] };
+    const rows = u.items.map((x) => ({
+      clause: x.clause || '（没有条款原文）',
+      why: x.kind === 'exempt' ? `声明豁免${x.note ? '：' + x.note : ''}` : `${STAGE_WHY[x.stage] ?? '构造时被剔掉'}${x.also_judged ? '（同一条款另有判据在判）' : ''}`,
+    }));
+    if (u.total > u.items.length) rows.push({ clause: `另有 ${u.total - u.items.length} 条没列出`, why: '' });
+    const open = u.items.filter((x) => !x.also_judged).length;
+    return open
+      ? { key: b.id, tone: 'warning' as const, title: `${who}：有条款没进判据，机器不会判，确认前请人工看`, rows }
+      : { key: b.id, tone: 'info' as const, title: `${who}：有写法被剔掉，这些条款另有判据在判`, rows };
+  });
 }
 
 export function verifyMachineStateTag(state: VerifyMachineState): { label: string; color?: string } {

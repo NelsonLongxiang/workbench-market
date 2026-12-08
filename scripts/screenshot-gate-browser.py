@@ -41,6 +41,10 @@ with sync_playwright() as p:
             if page.get('expect') and pg.locator(page['expect']).count() == 0:
                 unsettled.append('%s@%s' % (page['id'], vp['id']))
                 print('  ! 没截到该截的画面（缺 %s）：%s@%s' % (page['expect'], page['id'], vp['id']))
+            page_w = pg.evaluate('() => document.documentElement.scrollWidth')
+            if page_w > vp['width']:  # 整页被撑得比视口宽（如 390 下 /use 顶栏放不下），基线会把溢出冻进去，当失败
+                unsettled.append('%s@%s' % (page['id'], vp['id']))
+                print('  ! 页面比视口宽（%d > %d）：%s@%s' % (page_w, vp['width'], page['id'], vp['id']))
             try: pg.evaluate('() => document.fonts.ready')
             except Exception: pass
             pg.wait_for_timeout(700)

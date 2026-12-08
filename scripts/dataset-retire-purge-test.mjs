@@ -167,18 +167,13 @@ const early = await srv2.call('DELETE', '/api/bench-views/demo/datasets/old_orde
   const flipPurge = await srv2.call('DELETE', '/api/bench-views/demo/datasets/flip_ds/retired', { ...mgr2, body: { confirm_name: 'flip_ds', reason: '合成：恢复后清理' } });
   check(flipPurge.status === 409 && /只有退役中的/.test(flipPurge.text), '退役后恢复成 active：purge 被拒，点名「只有退役中的」（它有旧退役回执，不能靠回执检查兜底）', flipPurge.status + ' ' + flipPurge.text.slice(0, 130));
 
-  // 把退役回拨 2 小时（合成夹具：直接改台库里回执的 at），模拟「已满」
+  // 「已满」夹具（#994 后改法）：bs_dataset_operations 只增（不能 UPDATE 拨时间），改用真实流逝——
+  // 实例三配 1 秒保留期，这里真实等 1.1 秒再启动；retire/purge 都用服务端真钟，满 1 秒即放行。
   await new Promise((r3) => { child.kill(); setTimeout(r3, 500); });
-  const { DatabaseSync } = await import("node:sqlite");
-  const dbPath = join(srv2.data, 'bench-stores', 'demo.sqlite');
-  check(existsSync(dbPath), "（夹具）台库文件在", dbPath);
-  const db2 = new DatabaseSync(dbPath);
-  const n = db2.prepare("UPDATE bs_dataset_operations SET at = at - 7200000 WHERE operation_id = ?").run("op-purge-1001").changes;
-  db2.close();
-  check(n > 0, "（夹具）退役回执时间拨回 2 小时前", n);
+  await new Promise((r3) => setTimeout(r3, 1100));
 
   // 实例三：同一个 DATA_DIR 重启（数据延续），「已满」的 purge 应放行
-  const srv3 = await boot({ WM_RETIRE_PURGE_AFTER_MS: '3600000', PURGE_REUSE_DIR: srv2.data });
+  const srv3 = await boot({ WM_RETIRE_PURGE_AFTER_MS: '1000', PURGE_REUSE_DIR: srv2.data });
   const B3 = '/api/bench-views/demo';
   for (const s of [SESSIONS.admin, SESSIONS.alpha]) await srv3.call('GET', '/api/auth/viewer', { session: s });
   const g3 = await srv3.call('POST', '/api/grants', { body: { principal: 'user:alpha', role: 'management', scope: '*', reason: '合成：purge' } });
