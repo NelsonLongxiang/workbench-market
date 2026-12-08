@@ -285,6 +285,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/shell-lifecycle-browser.mjs
+      - name: "外壳启动自检（#1108 U3b：真实构建下通过、Cordis 根接手首屏宿主且页面不动·没有 crypto.subtle 也通过·清单不符或资产被换过时留在原外壳、设置页记次数）"
+        env:
+          PYTHON: python
+        run: node scripts/shell-selfcheck-browser.mjs
       - name: SOP 交付空间浏览器回归（#318：执行记录元数据·单次记录读授权由服务端判·定义不带正文·刷新不丢·附件带口令下载）
         env:
           PYTHON: python

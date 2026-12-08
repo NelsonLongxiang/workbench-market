@@ -9,7 +9,7 @@
  * - 生命周期归根上下文：停掉它，宿主里的贡献一起撤掉；
  * - 一道门同一时刻只挂一个外壳；`dispose()` 幂等，释放后同一道门可以再挂（StrictMode 装、卸、再装）。
  *
- * 还没接进 App.tsx / main.tsx：接进启动流程要先有运行时取证（实际加载产物的摘要），另起一片。
+ * 启动流程里（boot.ts）它接手首屏那个已经在用的宿主，不另建一个。
  */
 import { Context } from '@deepseek-ai/cordis';
 import { createShellHost, type ShellDispose, type ShellHost } from './shell-registry.ts';
@@ -26,7 +26,9 @@ export const BUILT_IN_SHELL_CONTRIBUTIONS: readonly ShellContribution[] = Object
 
 export interface CordisShellOptions {
   readonly gate: CandidateShellActivationGate;
-  /** 市场身份世代（sessionGeneration）的当前值 */
+  /** 接手一个已经在用的宿主；不给就新建 */
+  readonly host?: ShellHost;
+  /** 市场身份世代（sessionGeneration）的当前值，只在新建宿主时用 */
   readonly generation?: number;
   readonly contributions?: readonly ShellContribution[];
 }
@@ -40,12 +42,12 @@ export interface CordisShell {
   readonly dispose: () => Promise<void>;
 }
 
-export function createCordisShell({ gate, generation = 0, contributions = BUILT_IN_SHELL_CONTRIBUTIONS }: CordisShellOptions): CordisShell {
+export function createCordisShell({ gate, host: existing, generation = 0, contributions = BUILT_IN_SHELL_CONTRIBUTIONS }: CordisShellOptions): CordisShell {
   // 占着的门上 tryActivate 直接回 true、不再执行回调，会交回一个什么都没登记的外壳
   if (gate.activated()) throw new Error('cordis-root: this activation gate already holds a shell');
   let mounted: { readonly host: ShellHost; readonly context: Context; readonly release: () => void } | null = null;
   const activated = gate.tryActivate(() => {
-    const host = createShellHost(generation);
+    const host = existing ?? createShellHost(generation);
     const context = new Context();
     // 生成器写法：中途抛错时，Cordis 把已经交出的撤销函数按反序执行，再把错误原样抛出
     const release = context.effect(function* () {
