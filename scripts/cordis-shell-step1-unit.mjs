@@ -1483,8 +1483,11 @@ try {
 
   // 迁一组，在这里添一行（和 route-groups.ts 各写一遍，错一处就红）
   const EXPECTED_GROUPS = [
+    ['wm.group.use-entry', ['wm.page.use-entry', 'wm.page.bench-reports']],
+    ['wm.group.overview', ['wm.page.home', 'wm.page.team', 'wm.page.areas', 'wm.page.access']],
     ['wm.group.knowledge', ['wm.page.knowledge', 'wm.page.knowledge-projects', 'wm.page.knowledge-item']],
     ['wm.group.cockpit', ['wm.page.cockpit', 'wm.page.cockpit-detail']],
+    ['wm.group.market', ['wm.page.market', 'wm.page.market-manage', 'wm.page.market-workbench-detail', 'wm.page.market-skill-detail']],
     ['wm.group.sops', ['wm.page.sops', 'wm.page.sop-space', 'wm.page.sop-run-detail']],
     ['wm.group.work-items', ['wm.page.attention', 'wm.page.work-items', 'wm.page.work-item-detail']],
     ['wm.group.settings', ['wm.page.vault', 'wm.page.types', 'wm.page.settings']],
