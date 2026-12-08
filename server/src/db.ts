@@ -2236,16 +2236,8 @@ CREATE TRIGGER IF NOT EXISTS report_governance_no_replace BEFORE INSERT ON repor
   WHEN EXISTS (SELECT 1 FROM report_governance_proposals p WHERE p.id = NEW.id OR
     (p.session_id = NEW.session_id AND p.op = NEW.op AND p.target_key = NEW.target_key AND p.idempotency_key = NEW.idempotency_key))
   BEGIN SELECT RAISE(ABORT, '报告治理提案不可覆盖'); END;
-CREATE TRIGGER IF NOT EXISTS report_governance_transition BEFORE UPDATE ON report_governance_proposals
-  WHEN NEW.id IS NOT OLD.id OR NEW.session_id IS NOT OLD.session_id OR NEW.principal_id IS NOT OLD.principal_id
-    OR NEW.op IS NOT OLD.op OR NEW.target_key IS NOT OLD.target_key OR NEW.idempotency_key IS NOT OLD.idempotency_key
-    OR NEW.request_sha256 IS NOT OLD.request_sha256 OR NEW.snapshot_sha256 IS NOT OLD.snapshot_sha256
-    OR NEW.frozen IS NOT OLD.frozen OR NEW.created_at IS NOT OLD.created_at OR NEW.expires_at IS NOT OLD.expires_at
-    OR (OLD.operation_id IS NOT NULL AND (NEW.operation_id IS NOT OLD.operation_id OR
-       NEW.confirmed_by IS NOT OLD.confirmed_by OR NEW.confirming_at IS NOT OLD.confirming_at))
-    OR NOT ((OLD.status = 'pending' AND NEW.status IN ('confirming', 'rejected', 'withdrawn', 'expired', 'conflict')) OR
-            (OLD.status = 'confirming' AND NEW.status IN ('confirmed', 'conflict')))
-  BEGIN SELECT RAISE(ABORT, '报告治理提案不可改写冻结值或越过确认状态'); END;
+CREATE TRIGGER IF NOT EXISTS report_governance_no_delete BEFORE DELETE ON report_governance_proposals
+  BEGIN SELECT RAISE(ABORT, '报告治理提案不删除'); END;
 CREATE TABLE IF NOT EXISTS report_governance_audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   at INTEGER NOT NULL,
@@ -2288,6 +2280,18 @@ CREATE TRIGGER IF NOT EXISTS report_governance_audit_no_replace BEFORE INSERT ON
   WHEN EXISTS (SELECT 1 FROM report_governance_audit WHERE id = NEW.id)
   BEGIN SELECT RAISE(ABORT, '治理审计不可覆盖'); END;
 `);
+// 流转守护：冻结值、状态图之外，操作号也不能用别的提案已经用过的。旧库里是旧定义的，这里换掉
+ensureTrigger('report_governance_transition', `CREATE TRIGGER report_governance_transition BEFORE UPDATE ON report_governance_proposals
+  WHEN NEW.id IS NOT OLD.id OR NEW.session_id IS NOT OLD.session_id OR NEW.principal_id IS NOT OLD.principal_id
+    OR NEW.op IS NOT OLD.op OR NEW.target_key IS NOT OLD.target_key OR NEW.idempotency_key IS NOT OLD.idempotency_key
+    OR NEW.request_sha256 IS NOT OLD.request_sha256 OR NEW.snapshot_sha256 IS NOT OLD.snapshot_sha256
+    OR NEW.frozen IS NOT OLD.frozen OR NEW.created_at IS NOT OLD.created_at OR NEW.expires_at IS NOT OLD.expires_at
+    OR (OLD.operation_id IS NOT NULL AND (NEW.operation_id IS NOT OLD.operation_id OR
+       NEW.confirmed_by IS NOT OLD.confirmed_by OR NEW.confirming_at IS NOT OLD.confirming_at))
+    OR NOT ((OLD.status = 'pending' AND NEW.status IN ('confirming', 'rejected', 'withdrawn', 'expired', 'conflict')) OR
+            (OLD.status = 'confirming' AND NEW.status IN ('confirmed', 'conflict')))
+    OR EXISTS (SELECT 1 FROM report_governance_proposals p WHERE p.operation_id = NEW.operation_id AND p.id <> OLD.id)
+  BEGIN SELECT RAISE(ABORT, '报告治理提案不可改写冻结值或越过确认状态'); END`);
 
 // 团队与分配（规范 14 第 1 步）。团队、席位是节点名册里的事实（a2a_roster_seats，市场只读）；这三张表是公司的安排，只在市场里。
 //   键和名册一致：团队 (host, team)，host 是节点公钥指纹的前 8 位十六进制（小写）；席位以 (host, seat_id) 为主，seat_id 空的旧节点退回 (host, team, seat)。
@@ -2998,6 +3002,7 @@ export const APPEND_ONLY_TRIGGERS: readonly string[] = [
   'report_governance_no_replace',
   'report_governance_audit_no_update',
   'report_governance_audit_no_replace',
+  'report_governance_no_delete', 'report_governance_transition',
   'person_delegations_no_delete', 'person_delegations_no_replace',
   'person_delegation_events_no_update', 'person_delegation_events_no_delete', 'person_delegation_events_no_replace',
   // 有条件放行更新的守护：键和行号建好不改
@@ -3041,6 +3046,7 @@ export function appendOnlySelfCheck(conn: SelfCheckDb = db): { ok: boolean; reas
     stale = [
       ...ROWID_GUARDED_TRIGGERS.filter((n) => !/\browid = NEW\.rowid\b/.test(sqlOf(n))),
       ...ROWID_FIXED_TRIGGERS.filter((n) => !/\bNEW\.rowid IS NOT OLD\.rowid\b/.test(sqlOf(n))),
+      ...['report_governance_transition'].filter((n) => !/\bp\.operation_id = NEW\.operation_id\b/.test(sqlOf(n))),
     ];
   } catch { return { ok: false, reason: 'error' }; }
   if (stale.length) return { ok: false, reason: `stale:${stale.join(',')}` };

@@ -36,7 +36,7 @@ const check = (ok, label, detail) => { if (ok) pass++; else fail++; console.log(
 const refused = (db, sql, args = []) => { try { db.prepare(sql).run(...args); return null; } catch (e) { return String(e?.message ?? e); } };
 const GUARD = /只增不改|append only|never changed|never deleted|已冻结|治理审计不可(?:改写|覆盖)/;
 const REPORT_GOVERNANCE_GUARDS = [
-  'report_governance_no_replace', 'report_governance_audit_no_update', 'report_governance_audit_no_replace',
+  'report_governance_no_replace', 'report_governance_no_delete', 'report_governance_audit_no_update', 'report_governance_audit_no_replace',
 ];
 
 /**
@@ -146,6 +146,19 @@ try {
   const fresh = refused(db, insert, restoreValues);
   check(settled === 1 && fresh === null && db.prepare('SELECT status FROM report_governance_proposals WHERE id = ?').get(id)?.status === 'rejected',
     'report_governance_proposals：合法状态流转与新键提案仍允许', { settled, fresh });
+  // 提案不删；确认时填的操作号不能和别的提案撞（撞了由守护拒，不是落到唯一约束上）
+  const dropped = refused(db, 'DELETE FROM report_governance_proposals WHERE id = ?', [id]);
+  check(dropped === '报告治理提案不删除' && db.prepare('SELECT 1 FROM report_governance_proposals WHERE id = ?').get(id) !== undefined,
+    'report_governance_no_delete：提案不删，原行还在', dropped);
+  const confirming = "UPDATE report_governance_proposals SET status = 'confirming', operation_id = ?, confirmed_by = 'user:governance-fixture', confirming_at = 2 WHERE id = ?";
+  const holder = db.prepare(insert + ' RETURNING id').get(...values.slice(0, 4), 'op-holder', ...values.slice(5)).id;
+  const claimer = db.prepare(insert + ' RETURNING id').get(...values.slice(0, 4), 'op-claimer', ...values.slice(5)).id;
+  const held = refused(db, confirming, ['syn-op-1', holder]);
+  const taken = refused(db, confirming, ['syn-op-1', claimer]);
+  const own = refused(db, confirming, ['syn-op-2', claimer]);
+  const closed = refused(db, "UPDATE report_governance_proposals SET status = 'confirmed', decided_at = 3, result = '{}' WHERE id = ?", [claimer]);
+  check(held === null && taken === '报告治理提案不可改写冻结值或越过确认状态' && own === null && closed === null,
+    'report_governance_transition：别人用过的操作号拒绝；用自己的照常确认、结清', { held, taken, own, closed });
 
   console.log('二、整库：只增表都要有防覆盖');
   const trg = db.prepare("SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'").all();
@@ -302,7 +315,7 @@ try {
   //   不只只增表：可以改的主表（授予、事项、领域、报告维度）上的「不删、不能覆盖」也算（以后谁在别的表上加 _no_delete / _no_replace，也得进名单）
   const guards = db.prepare("SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'").all()
     // 只看防改、删、覆盖的（加上冻结表的、答复账「办完的不动」的）；同表上的业务规则（比如不许审自己的）不算
-    .filter((x) => /_no_(update|delete|replace|rekey)$/.test(x.name) || /_frozen_(insert|update|delete)$|^attention_answers_done_(fixed|kept)$|^report_dimensions_fixed$|^person_delegations_frozen$/.test(x.name))
+    .filter((x) => /_no_(update|delete|replace|rekey)$/.test(x.name) || /_frozen_(insert|update|delete)$|^attention_answers_done_(fixed|kept)$|^report_dimensions_fixed$|^person_delegations_frozen$|^report_governance_transition$/.test(x.name))
     .map((x) => x.name);
   // 可以改的主表上的守护（不删、不能覆盖）在名单里：授予、事项、领域、报告维度
   const MAIN = ['grants', 'work_items', 'areas', 'report_dimensions'].flatMap((t) => [`${t}_no_delete`, `${t}_no_replace`]);
@@ -331,6 +344,20 @@ try {
     const restored = dbm.appendOnlySelfCheck();
     check(!stale.ok && stale.reason === 'stale:' + name && restored.ok && !restored.warn && logRows() === n0 && seqOf() === s0,
       name + '：定义里没有行号比较时启动自检点名，换回后通过且不留痕', { stale, restored });
+  }
+  // 提案的流转守护：缺了、或定义里没有操作号那一条，启动自检点名
+  {
+    const name = 'report_governance_transition';
+    const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(name).sql;
+    db.exec(`DROP TRIGGER ${name}`);
+    const missing = dbm.appendOnlySelfCheck();
+    db.exec(`CREATE TRIGGER ${name} BEFORE UPDATE ON report_governance_proposals WHEN 0 BEGIN SELECT RAISE(ABORT, 'x'); END`);
+    const stale = dbm.appendOnlySelfCheck();
+    db.exec(`DROP TRIGGER ${name}`);
+    db.exec(sql);
+    const restored = dbm.appendOnlySelfCheck();
+    check(!missing.ok && missing.reason === `missing:${name}` && !stale.ok && stale.reason === `stale:${name}` && restored.ok && !restored.warn && logRows() === n0 && seqOf() === s0,
+      `${name}：缺了、定义是旧的时启动自检都点名，换回后通过且不留痕`, { missing, stale, restored });
   }
   // 有条件放行更新的几条：缺了、或定义里没有行号比较，启动自检都点名
   for (const [name, table] of FIXED_ROWID_TRIGGERS) {
@@ -415,14 +442,14 @@ try {
   console.log('六、存量库启动时换成新定义');
   // 升级冒烟的基线里不一定有这几条旧触发器：这里把同名的旧定义放进库，另起一个进程照启动那样装一遍库，要换成现在这一版
   const guardNames = OWN_KEY_TABLES.map((t) => `${t.table}_no_replace`);
-  const updateNames = FIXED_ROWID_TRIGGERS.map(([name]) => name);
+  const updateNames = [...FIXED_ROWID_TRIGGERS.map(([name]) => name), 'report_governance_transition'];
   const sqlOf = (name) => db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(name)?.sql ?? null;
   const current = Object.fromEntries([...guardNames, ...updateNames].map((n) => [n, sqlOf(n)]));
   for (const name of guardNames) {
     db.exec(`DROP TRIGGER ${name}`);
     db.exec(`CREATE TRIGGER ${name} BEFORE INSERT ON ${name.replace(/_no_replace$/, '')} WHEN 0 BEGIN SELECT RAISE(ABORT, 'x'); END`);
   }
-  for (const [name, table] of FIXED_ROWID_TRIGGERS) {
+  for (const [name, table] of [...FIXED_ROWID_TRIGGERS, ['report_governance_transition', 'report_governance_proposals']]) {
     db.exec(`DROP TRIGGER IF EXISTS ${name}`);
     db.exec(`CREATE TRIGGER ${name} BEFORE UPDATE ON ${table} WHEN 0 BEGIN SELECT RAISE(ABORT, 'x'); END`);
   }
