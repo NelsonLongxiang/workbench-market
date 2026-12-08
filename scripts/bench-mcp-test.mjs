@@ -272,6 +272,14 @@ try {
   check(r.status === 200 && r.json?.added?.join() === 'dataset_define,dataset_replace,view_get,view_put' && r.json.removed.length === 0, '管理层直接改这个会话在台上的工具', r.text.slice(0, 200));
   r = await tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { name: 'daily', key: ['day'], columns: [{ name: 'day', type: 'date', label: '日期' }, { name: 'n', type: 'integer', label: '件数' }] } });
   check(!r.isError && r.json?.created === true, '会话建数据集', r.text.slice(0, 120));
+  // #1444: a server-side rejection on the REST channel must carry the full sentence — a bare code
+  // gives the caller nothing to fix. Red first: before the fix the body is only {error: code}.
+  // seed 的 secret 列是 text；改成 date 由服务端按规则拒（unsupported/400）。
+  {
+    const rr = await srv.call('POST', '/api/mcp-rest/tools/dataset_define', { headers: { authorization: `Bearer ${A.token}` }, body: { bench: 'demo', definition: { name: 'seed', key: ['id'], columns: [{ name: 'id', type: 'integer' }, { name: 'secret', type: 'date' }] } } });
+    check(rr.status === 400 && rr.json?.error === 'unsupported' && typeof rr.json?.message === 'string' && rr.json.message.includes('列 secret 的类型不能从 text 改成 date'),
+      '#1444 REST 服务端拒绝带 error=code 与 message 原文', rr.text.slice(0, 200));
+  }
   {
     // #1358 删除数据集：REST 只有台管理员（拍板）能删；MCP 的 dataset_drop 是写类工具，没批不能用
     const mk = (name) => tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { name, key: ['k'], columns: [{ name: 'k', type: 'integer' }] } });
