@@ -62,6 +62,12 @@ with sync_playwright() as p:
     spa_go(pg, '/settings')
     check('通过时设置页不出现自检提示', pg.locator(NOTICE).count() == 0)
     pg.goto(M + '/settings'); check('深链直接进设置页仍是设置页（首屏不等自检）', status(pg) == 'active' and pg.url.endswith('/settings'), pg.url)
+    # #1108 E3：分组接手的页面（分组表见 web/src/cordis-shell/route-groups.ts）深链打开照常
+    for path in ('/cockpit', '/cockpit/synthetic-missing'):
+        pg.goto(M + path)
+        took = status(pg) == 'active'
+        settle(pg)
+        check(f'接手后深链 {path}：停在原地址、带侧栏', took and pg.url.endswith(path) and pg.locator(SIDE).count() == 1, pg.url)
     check('通过的这一路没有脚本异常或 console.error', not errors, errors[:3])
     ctx.close()
 

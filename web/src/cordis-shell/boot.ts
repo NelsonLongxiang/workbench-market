@@ -57,7 +57,9 @@ export function createShellBoot({ expected, collect, seeded, storage, logError, 
       if (report.status !== 'pass') return fallBack(report.status, report.reasons, report);
       // 通过之后才装 Cordis 根：这一步装不起来也只是回落
       const { createCordisShell } = await import('./cordis-root.ts');
-      const shell = createCordisShell({ gate, host: seeded.host, contributions: seeded.handover });
+      const shell = createCordisShell({ gate, host: seeded.host, contributions: seeded.handover, groups: seeded.groups });
+      // 接手失败时不能停外壳：停了就把页面正在用的路由撤掉了。走下面的回落，原样留着
+      await shell.ready;
       publish({ status: 'active', shell, report });
     } catch {
       fallBack('unverified', ['boot-error'], null);
