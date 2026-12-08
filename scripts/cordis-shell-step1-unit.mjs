@@ -1246,5 +1246,74 @@ try {
   );
 }
 
+// 9. #1108 U3a：启用前门通过后，一个浏览器侧 Cordis 根上下文承载外壳贡献（还不接 App.tsx）
+{
+  const { createCordisShell } = await import('../web/src/cordis-shell/cordis-root.ts');
+  const passGate = () => createCandidateShellActivationGate(expectedManifest, matchingActual, matchingDigests);
+  const layoutsOf = (host) => host.getSlots(LAYOUT_SLOT_ID).map((s) => s.id).sort();
+
+  const gate = passGate();
+  const shell = createCordisShell({ gate, generation: 7 });
+  ok(
+    'U3a 门通过：创建当下（不等任何异步）就取得全部内置路由与两个布局插件',
+    shell.activated === true
+      && shell.report.status === 'pass'
+      && shell.host.getRoutes().map((r) => r.id).join() === BUILT_IN_ROUTE_MANIFEST.map((r) => r.pluginId).join()
+      && layoutsOf(shell.host).join() === Object.values(LAYOUT_PLUGIN_IDS).sort().join()
+      && shell.host.generation() === 7
+      && typeof shell.context?.effect === 'function'
+      && gate.activated(),
+    JSON.stringify({ activated: shell.activated, routes: shell.host?.getRoutes().length }),
+  );
+
+  let childReleased = false;
+  const child = shell.context.plugin({ name: 'wm.u3a.child', apply(ctx) { ctx.effect(() => () => { childReleased = true; }); } });
+  await child.await();
+  const host = shell.host;
+  const done = shell.dispose();
+  const releasedAtOnce = host.getRoutes().length === 0 && layoutsOf(host).length === 0 && !gate.activated();
+  await done;
+  await shell.dispose();
+  ok('U3a 释放：路由与布局当场撤掉、挂在根上下文下的插件一并释放，重复释放无害', releasedAtOnce && childReleased,
+    JSON.stringify({ releasedAtOnce, childReleased }));
+
+  const again = createCordisShell({ gate });
+  ok('U3a 释放后同一道门可再挂一次（StrictMode 的装、卸、再装），表是完整的',
+    again.activated && again.host.getRoutes().length === BUILT_IN_ROUTE_MANIFEST.length && layoutsOf(again.host).length === 2);
+  let inUse = false;
+  try { createCordisShell({ gate }); } catch { inUse = true; }
+  ok('U3a 门还占着时再建一个直接报错，不交回一个空壳', inUse && again.host.getRoutes().length === BUILT_IN_ROUTE_MANIFEST.length);
+  await again.context.fiber.dispose();
+  ok('U3a 生命周期归 Cordis 根上下文：直接停根上下文，宿主里的贡献也撤掉', again.host.getRoutes().length === 0);
+  await again.dispose();
+
+  for (const [name, actual] of [['版本不符', mismatchActual], ['无法核实', { ...matchingActual, resolvedCordisVersion: null }]]) {
+    let called = 0;
+    const closed = createCandidateShellActivationGate(expectedManifest, actual, matchingDigests);
+    const blocked = createCordisShell({ gate: closed, contributions: [() => { called += 1; return () => {}; }] });
+    ok(`U3a 门不通过（${name}）：不建上下文、不建宿主、不跑任何贡献，只交回自检报告`,
+      blocked.activated === false && blocked.host === null && blocked.context === null && called === 0
+        && blocked.report.allowCandidateShell === false && blocked.report.reasons.length > 0);
+    await blocked.dispose();
+  }
+
+  const failing = passGate();
+  const order = [];
+  let thrown = '';
+  try {
+    createCordisShell({
+      gate: failing,
+      contributions: [
+        () => { order.push('a'); return () => order.push('-a'); },
+        () => { order.push('b'); return () => order.push('-b'); },
+        () => { throw new Error('synthetic-contribution-error'); },
+      ],
+    });
+  } catch (error) { thrown = error.message; }
+  ok('U3a 贡献中途抛错：已登记的按反序撤掉、错误原样抛出、门不留在激活态',
+    thrown === 'synthetic-contribution-error' && order.join() === 'a,b,-b,-a' && !failing.activated(),
+    JSON.stringify({ thrown, order }));
+}
+
 console.log(`\ncordis-shell-step1-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
