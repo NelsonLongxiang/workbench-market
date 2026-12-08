@@ -522,7 +522,12 @@ try {
       'INSERT OR REPLACE INTO work_item_verify_delivery_manifests (id, item_id, revision, digest, items_json, attachment_count, report_count, frozen_by, idempotency_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       rows[0].id, rows[0].item_id, rows[0].revision, '0'.repeat(64), '[]', 0, 0, 'user:alpha', '', '2026-12-08T00:00:00Z',
     ), /不能用同一个键覆盖/);
-    check(noUpd && noDel && noRep, 'UPDATE / DELETE / INSERT OR REPLACE 均被只增触发器拒绝', { noUpd, noDel, noRep });
+    const rid = q('SELECT rowid FROM work_item_verify_delivery_manifests WHERE id = ?', rows[0].id)[0].rowid;
+    const noRowidRep = mustThrow(() => execSql(
+      'INSERT OR REPLACE INTO work_item_verify_delivery_manifests (rowid, id, item_id, revision, digest, items_json, attachment_count, report_count, frozen_by, idempotency_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      rid, 'wivm_other_key_rowid_collision', rows[0].item_id, 99, '0'.repeat(64), '[]', 0, 0, 'user:alpha', '', '2026-12-08T00:00:00Z',
+    ), /不能用同一个键覆盖/);
+    check(noUpd && noDel && noRep && noRowidRep, 'UPDATE / DELETE / INSERT OR REPLACE（含换键撞 rowid）均被只增触发器拒绝', { noUpd, noDel, noRep, noRowidRep });
   }
 } finally {
   await stop();

@@ -1619,10 +1619,11 @@ CREATE TRIGGER IF NOT EXISTS wi_verify_manifests_no_update BEFORE UPDATE ON work
   BEGIN SELECT RAISE(ABORT, 'work_item_verify_delivery_manifests 冻结清单不可修改'); END;
 CREATE TRIGGER IF NOT EXISTS wi_verify_manifests_no_delete BEFORE DELETE ON work_item_verify_delivery_manifests
   BEGIN SELECT RAISE(ABORT, 'work_item_verify_delivery_manifests 冻结清单不可删除'); END;
-CREATE TRIGGER IF NOT EXISTS wi_verify_manifests_no_replace BEFORE INSERT ON work_item_verify_delivery_manifests
-  WHEN EXISTS (SELECT 1 FROM work_item_verify_delivery_manifests WHERE id = NEW.id OR (item_id = NEW.item_id AND revision = NEW.revision))
-  BEGIN SELECT RAISE(ABORT, 'work_item_verify_delivery_manifests 不能用同一个键覆盖'); END;
 `);
+// #941 分片 3a / #1381：主键是文本 id（非 INTEGER PRIMARY KEY），防覆盖须连隐含行号一起比，并用 ensureTrigger 保证存量库升级
+ensureTrigger('wi_verify_manifests_no_replace', `CREATE TRIGGER wi_verify_manifests_no_replace BEFORE INSERT ON work_item_verify_delivery_manifests
+  WHEN EXISTS (SELECT 1 FROM work_item_verify_delivery_manifests WHERE (id = NEW.id OR (item_id = NEW.item_id AND revision = NEW.revision) OR (NEW.idempotency_key <> '' AND item_id = NEW.item_id AND idempotency_key = NEW.idempotency_key)) OR rowid = NEW.rowid)
+  BEGIN SELECT RAISE(ABORT, 'work_item_verify_delivery_manifests 不能用同一个键覆盖'); END`);
 // #941 分片 2c-1：来源由服务端核。候选行记核对的次数、下次时间和结论原因；check_version 区分本片之后落下的行。
 //   材料队列行记它交进了哪个工作区（workspace = 'verify' 是验收专用工作区）。
 addColumnIfMissing('work_item_verify_spec_bindings', 'check_attempts INTEGER NOT NULL DEFAULT 0');
@@ -2968,12 +2969,14 @@ export const APPEND_ONLY_TRIGGERS: readonly string[] = [
   'report_governance_no_replace',
   'report_governance_audit_no_update',
   'report_governance_audit_no_replace',
+  'wi_verify_manifests_no_update', 'wi_verify_manifests_no_delete', 'wi_verify_manifests_no_replace',
 ];
 /** 这几条的定义里要有行号比较（#1381）：名字在、定义还是旧的，等于没守住 */
 const ROWID_GUARDED_TRIGGERS: readonly string[] = [
   'work_items_no_replace', 'work_item_requests_no_replace', 'work_item_closure_batches_no_replace', 'sop_run_closure_batches_no_replace',
   'areas_no_replace', 'area_specs_no_replace',
   'report_dimensions_no_replace', 'report_templates_no_replace', 'report_template_reviews_no_replace', 'report_template_owner_exemptions_no_replace',
+  'wi_verify_manifests_no_replace',
 ];
 /**
  * 启动自检用（market.db.append-only-guarded）。理由只给代号，不带库里的内容。判断都按 SQLite 的错误码（errcode），不看报错的文字。
