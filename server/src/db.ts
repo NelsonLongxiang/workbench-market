@@ -2459,7 +2459,11 @@ CREATE TRIGGER IF NOT EXISTS person_delegation_events_no_update BEFORE UPDATE ON
   BEGIN SELECT RAISE(ABORT, 'person_delegation_events 只增不改'); END;
 CREATE TRIGGER IF NOT EXISTS person_delegation_events_no_delete BEFORE DELETE ON person_delegation_events
   BEGIN SELECT RAISE(ABORT, 'person_delegation_events 只增不改'); END;
+CREATE TRIGGER IF NOT EXISTS person_delegation_events_no_replace BEFORE INSERT ON person_delegation_events
+  WHEN EXISTS (SELECT 1 FROM person_delegation_events WHERE seq = NEW.seq)
+  BEGIN SELECT RAISE(ABORT, 'person_delegation_events 只增不改'); END;
 `);
+ensureOwnKeyNoReplace('person_delegations', 'id = NEW.id', 'person_delegations 不能用同一个键覆盖');
 db.exec(`
 CREATE TABLE IF NOT EXISTS team_areas (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2987,12 +2991,15 @@ export const APPEND_ONLY_TRIGGERS: readonly string[] = [
   'report_governance_no_replace',
   'report_governance_audit_no_update',
   'report_governance_audit_no_replace',
+  'person_delegations_no_delete', 'person_delegations_no_replace',
+  'person_delegation_events_no_update', 'person_delegation_events_no_delete', 'person_delegation_events_no_replace',
 ];
 /** 这几条的定义里要有行号比较（#1381）：名字在、定义还是旧的，等于没守住 */
 const ROWID_GUARDED_TRIGGERS: readonly string[] = [
   'work_items_no_replace', 'work_item_requests_no_replace', 'work_item_closure_batches_no_replace', 'sop_run_closure_batches_no_replace',
   'areas_no_replace', 'area_specs_no_replace',
   'report_dimensions_no_replace', 'report_templates_no_replace', 'report_template_reviews_no_replace', 'report_template_owner_exemptions_no_replace',
+  'person_delegations_no_replace',
 ];
 /**
  * 启动自检用（market.db.append-only-guarded）。理由只给代号，不带库里的内容。判断都按 SQLite 的错误码（errcode），不看报错的文字。
