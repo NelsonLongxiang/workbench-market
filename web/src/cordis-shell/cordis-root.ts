@@ -1,0 +1,70 @@
+/**
+ * #1108 第一步 U3a（docs/cordis-client-shell-step1.md §1 / §3 / §4 E3）：
+ * 启用前门通过后，一个浏览器侧 Cordis 根上下文承载外壳贡献（内置路由、两个布局插件）。
+ *
+ * 规则：
+ * - 门不通过就什么都不建：没有上下文、没有宿主、不跑任何贡献，只交回自检报告；
+ * - 内置贡献经根上下文的 `ctx.effect` 登记，它是同步的。`ctx.plugin` 的装载是异步的（4.1.0 实测），
+ *   首屏会取到空路由表、深链被兜底路由带走，所以首屏要用的东西不能经 `ctx.plugin` 登记；
+ * - 生命周期归根上下文：停掉它，宿主里的贡献一起撤掉；
+ * - 一道门同一时刻只挂一个外壳；`dispose()` 幂等，释放后同一道门可以再挂（StrictMode 装、卸、再装）。
+ *
+ * 还没接进 App.tsx / main.tsx：接进启动流程要先有运行时取证（实际加载产物的摘要），另起一片。
+ */
+import { Context } from '@deepseek-ai/cordis';
+import { createShellHost, type ShellDispose, type ShellHost } from './shell-registry.ts';
+import { registerBuiltInLayouts } from './layout-plan.ts';
+import type { CandidateShellActivationGate, ClientCordisCheckReport } from './compatibility.ts';
+
+/** 往宿主里登记一组东西，交回撤销它的函数。 */
+export type ShellContribution = (host: ShellHost) => ShellDispose;
+
+export const BUILT_IN_SHELL_CONTRIBUTIONS: readonly ShellContribution[] = Object.freeze([
+  (host: ShellHost) => host.registerBuiltInRoutes(),
+  (host: ShellHost) => registerBuiltInLayouts(host),
+]);
+
+export interface CordisShellOptions {
+  readonly gate: CandidateShellActivationGate;
+  /** 市场身份世代（sessionGeneration）的当前值 */
+  readonly generation?: number;
+  readonly contributions?: readonly ShellContribution[];
+}
+
+export interface CordisShell {
+  readonly activated: boolean;
+  readonly report: ClientCordisCheckReport;
+  readonly host: ShellHost | null;
+  readonly context: Context | null;
+  /** 贡献在调用当下就撤掉；返回的 Promise 在根上下文下的插件也停完后完成 */
+  readonly dispose: () => Promise<void>;
+}
+
+export function createCordisShell({ gate, generation = 0, contributions = BUILT_IN_SHELL_CONTRIBUTIONS }: CordisShellOptions): CordisShell {
+  // 占着的门上 tryActivate 直接回 true、不再执行回调，会交回一个什么都没登记的外壳
+  if (gate.activated()) throw new Error('cordis-root: this activation gate already holds a shell');
+  let mounted: { readonly host: ShellHost; readonly context: Context; readonly release: () => void } | null = null;
+  const activated = gate.tryActivate(() => {
+    const host = createShellHost(generation);
+    const context = new Context();
+    // 生成器写法：中途抛错时，Cordis 把已经交出的撤销函数按反序执行，再把错误原样抛出
+    const release = context.effect(function* () {
+      for (const contribute of contributions) yield contribute(host);
+    }, 'wm.shell.contributions');
+    mounted = { host, context, release };
+  });
+  const shell = mounted as { readonly host: ShellHost; readonly context: Context; readonly release: () => void } | null;
+  let disposal: Promise<void> | null = null;
+  return {
+    activated,
+    report: gate.report,
+    host: shell?.host ?? null,
+    context: shell?.context ?? null,
+    dispose() {
+      if (disposal) return disposal;
+      if (!shell) return (disposal = Promise.resolve());
+      gate.release(() => { void shell.release(); });
+      return (disposal = Promise.resolve(shell.context.fiber.dispose()).then(() => undefined));
+    },
+  };
+}

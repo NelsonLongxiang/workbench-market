@@ -3,6 +3,8 @@
 > 状态：设计提案，待非作者评审。这里只设计第一步，不表示外壳、依赖或界面模块已实现/上线。关联 [#1108](https://github.com/NelsonLongxiang/workbench-market/issues/1108)。现状读取基线 `aa522f0e921b814a25694e698f7d84713050a65a`（2026-12-04）。
 >
 > 实现进度（2026-12-05 补记）：本稿已随 PR #1267 合入。首片实现 PR #1273（`04247abc`）已合入：纯数据路由注册清单 `web/src/cordis-shell/route-manifest.ts`、`App.tsx` 改为按清单渲染、#1199 路由守卫与清单同源核对（合入时自检 30 项；之后守卫继续扩充，当前项数以 `node scripts/route-baseline-browser.mjs --check-routes` 的输出为准），以及 `client-cordis-compatibility` 的判定内核与启用前门 `web/src/cordis-shell/compatibility.ts`。这个内核目前只有单测在用，还没接进浏览器启动流程；浏览器侧没有装 Cordis 客户端依赖，服务端仍是 `@deepseek-ai/cordis@4.0.5`，根也还没切。下面的 E1–E4 仍是后续步骤的验收合同。
+>
+> 实现进度（2026-12-08 补记）：E1（依赖准入与最小装载，PR #1432）已合入，浏览器侧已装 `@deepseek-ai/cordis@4.1.0` 与三个客户端包。U3a 加了 `web/src/cordis-shell/cordis-root.ts`：启用前门通过后建一个根上下文，内置路由和两个布局插件经 `ctx.effect` 登记，可整体撤销；它还没接进启动流程。接线时注意两点：① `ctx.plugin` 装载是异步的，首屏要用的贡献不能经它登记；② 启用前门要「实际加载产物的摘要」，浏览器的 `crypto.subtle` 只在安全上下文里有，按纯 HTTP 访问时取证办法要另定（U3b）。
 
 ## 上下文
 
