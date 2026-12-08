@@ -5,8 +5,9 @@
  * 不产生事项 verify/return 事实；响应不含任意报告正文、密钥或本机路径。
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { copyFileSync, mkdirSync, createReadStream, statSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, createReadStream, statSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
+import { backup } from 'node:sqlite';
 import { Service } from '@deepseek-ai/cordis';
 import { svc } from '../context.ts';
 import { dataDir, db } from '../db.ts';
@@ -153,6 +154,12 @@ function toManifestView(row: DeliveryManifestRow): WorkItemVerifyManifestSummary
     frozen_by: row.frozen_by,
     created_at: row.created_at,
   };
+}
+
+/** 提交物文件名：用清单记的名字，去掉任何路径成分，重名的加 attachment id 前缀（CLI 只认平铺目录里的文件） */
+function sanitizeSubmissionName(name: string, attachmentId: number): string {
+  const base = name.replace(/[\\/]+/g, '_').replace(/^\.+/, '_').trim();
+  return base === '' ? String(attachmentId) : base;
 }
 
 function hashFileSha256(absPath: string): Promise<{ sha256: string; size: number }> {
@@ -850,10 +857,17 @@ export class WorkItemVerifyService extends Service {
       }
     }
 
-    // 受控副本：附件复算摘要后复制进受控运行区；运行区名取本次引用 id，可由 run 引用对账。
+    // 受控运行区（设计 §7.4，统筹 12-08 定口径）：这次运行的一切输入输出都在 refId 目录里
+    //   snapshot.db  —— 由市场用 SQLite 在线备份从主库生成（--db 指向它；CLI 不再拿到不存在的路径）
+    //   submission/  —— 按清单里的附件原样（文件名、字节）放好，逐个显式传给 CLI 的 --submission
+    //   ygl-home/    —— 运行期间把 YGL_HOME 设到这里，于是归档落在 ygl-home/verify/archives/，
+    //                   跑完就能在受控区内核它与清单/回执的摘要
     const refId = 'wivrr_' + randomBytes(9).toString('hex');
     const workRoot = join(dataDir, 'tmp', 'verify-runs', refId);
-    mkdirSync(workRoot, { recursive: true });
+    const submissionDir = join(workRoot, 'submission');
+    const yglHome = join(workRoot, 'ygl-home');
+    mkdirSync(submissionDir, { recursive: true });
+    mkdirSync(yglHome, { recursive: true });
     const uploadBase = resolve(join(dataDir, 'uploads')) + sep;
     for (const entry of parseManifestItems(manifestRow.items_json)) {
       if (entry.kind !== 'attachment') continue;
@@ -863,18 +877,31 @@ export class WorkItemVerifyService extends Service {
       if (!abs.startsWith(uploadBase)) return { ok: false, code: 'attachment_not_found' };
       const actual = await hashFileSha256(abs);
       if (actual.sha256 !== a.sha256 || actual.size !== a.size) return { ok: false, code: 'attachment_digest_mismatch' };
-      copyFileSync(abs, join(workRoot, String(a.id) + '-' + a.name.replace(/[^\w.-]+/g, '_')));
+      // 清单里的名字就是 CLI 看到的提交物名字（用清单记的 name，不用 attachment id 前缀，免得判据按文件名找不到）
+      const target = join(submissionDir, sanitizeSubmissionName(a.name, a.id));
+      copyFileSync(abs, target);
+      chmodSync(target, 0o444); // 只读副本：跑的时候 CLI 改不动
     }
 
-    // 跑：固定参数数组；spec_id 来自被采用的绑定，db 指向受控副本目录内的最小快照位。
+    // ① 快照：市场在受控区里用 SQLite 在线备份生成（node:sqlite backup，源库是市场主库）
     const snapshotPath = join(workRoot, 'snapshot.db');
-    const runResult = await execYgl(['verify', 'run', activeBinding.spec_id, '--db', snapshotPath, '--json'], {
-      timeoutMs: RUN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024,
+    try {
+      await backup(db, snapshotPath);
+    } catch {
+      return { ok: false, code: 'run_failed' };
+    }
+
+    // 跑：固定参数数组；--db 指受控区的快照，--submission 指清单附件的目录；YGL_HOME 也在受控区
+    const runResult = await execYgl(['verify', 'run', activeBinding.spec_id, '--db', snapshotPath, '--submission', submissionDir, '--json'], {
+      timeoutMs: RUN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, home: yglHome,
       env: { ...passEnv(['PATH', 'SystemRoot', 'TMPDIR', 'TEMP', 'TMP']), YGL_VERIFY_ALLOW_CMD: '' },
     });
 
     // 报告解析：overall/summary.fail 只认枚举与数字，其余一律按「判不了」落 UNKNOWN。
-    const report = (runResult.json ?? null) as { overall?: unknown; run_id?: unknown; summary?: { fail?: unknown }; archive?: { path?: unknown; sha256?: unknown } } | null;
+    const report = (runResult.json ?? null) as {
+      overall?: unknown; run_id?: unknown; summary?: { fail?: unknown };
+      archive?: { path?: unknown; archive_sha256?: unknown; archive_id?: unknown } | null;
+    } | null;
     const overallRaw = typeof report?.overall === 'string' ? report.overall : '';
     const overall = (VERIFY_RUN_OVERALLS as readonly string[]).includes(overallRaw) ? (overallRaw as VerifyRunOverall) : 'UNKNOWN';
     const failedCount = typeof report?.summary?.fail === 'number' && Number.isSafeInteger(report.summary.fail) && report.summary.fail >= 0 ? report.summary.fail : 0;
@@ -882,28 +909,28 @@ export class WorkItemVerifyService extends Service {
     // 运行本身没成（CLI 缺失/超时/退出码异常且没有可解析报告）：不落引用，可重试。
     if (!runResult.ok || !cliRunId) return { ok: false, code: 'run_failed' };
 
-    // 归档核验（§7.5）：对 run 报告给出的归档做 archive verify；路径必须在受控运行区内，否则视为坏包。
+    // ④ 归档核验：归档必须落在受控区（YGL_HOME 已在区内），且 archive verify 回执的 archive_sha256 与
+    //    run 回执里的 archive_sha256 精确相等、archive_id 一致，才算核过；只核「可解析」不算。
     let archiveVerified = 0;
     let archiveSha = '';
     const archivePathRaw = typeof report?.archive?.path === 'string' ? report.archive.path : '';
-    if (archivePathRaw !== '') {
+    const runArchiveSha = typeof report?.archive?.archive_sha256 === 'string' && SHA256_HEX.test(report.archive.archive_sha256) ? report.archive.archive_sha256 : '';
+    if (archivePathRaw !== '' && runArchiveSha !== '') {
       const archiveAbs = resolve(archivePathRaw);
       if (archiveAbs.startsWith(resolve(workRoot) + sep)) {
         const archiveResult = await execYgl(['verify', 'archive', 'verify', archiveAbs, '--json'], {
-          timeoutMs: RUN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024,
+          timeoutMs: RUN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, home: yglHome,
           env: { ...passEnv(['PATH', 'SystemRoot', 'TMPDIR', 'TEMP', 'TMP']), YGL_VERIFY_ALLOW_CMD: '' },
         });
         const archive = (archiveResult.json ?? null) as { ok?: unknown; archive_sha256?: unknown } | null;
-        const archiveOk = archiveResult.ok && archive?.ok === true;
-        const archiveShaFromReply = typeof archive?.archive_sha256 === 'string' && SHA256_HEX.test(archive.archive_sha256) ? archive.archive_sha256 : '';
-        const archiveShaFromRun = typeof report?.archive?.sha256 === 'string' && SHA256_HEX.test(report.archive.sha256) ? report.archive.sha256 : '';
-        if (archiveOk) {
+        const verifiedSha = typeof archive?.archive_sha256 === 'string' && SHA256_HEX.test(archive.archive_sha256) ? archive.archive_sha256 : '';
+        if (archiveResult.ok && archive?.ok === true && verifiedSha !== '' && verifiedSha === runArchiveSha) {
           archiveVerified = 1;
-          archiveSha = archiveShaFromReply || archiveShaFromRun;
+          archiveSha = verifiedSha;
         }
       }
     }
-    // 坏包/核验不过：引用照存（保历史），adoption_status=ignored_unverified —— 读面据此显示「判不了」，不进入任何自动采纳。
+    // 坏包/核验不过/摘要对不上：引用照存（保历史），adoption_status=ignored_unverified —— 读面「判不了」，不进入任何自动采纳。
     const adoptionStatus: VerifyAdoptionStatus = archiveVerified === 1 ? 'evidence_only' : 'ignored_unverified';
 
     const at = nowIso();

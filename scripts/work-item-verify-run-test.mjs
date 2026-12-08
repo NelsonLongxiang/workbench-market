@@ -18,7 +18,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -45,8 +45,13 @@ const cliLog = join(tmp, 'cli-calls.jsonl');
 const scenarioFile = join(tmp, 'scenario.json');
 writeFileSync(scenarioFile, JSON.stringify({ run: { rc: 0, report: { overall: 'PASS', run_id: 'run-synthetic-1', summary: { fail: 0 }, archive: { path: '', sha256: '' } } }, archive: { rc: 0, ok: true, archive_sha256: '' } }), 'utf8');
 writeFileSync(cli, `#!/usr/bin/env node
+// 照真实 ygl-trees 0.130 的契约回话（#1431 评审第 1–4 条）：
+//   · verify run <spec> --db <file> --submission <dir> --json：--db 不存在就失败（快照必须由市场真的造出来）
+//   · 归档写在 YGL_HOME/verify/archives/ 下（不是 --db 目录），回执字段叫 archive_sha256 / archive_id
+//   · --submission 必须给（文件型判据要它），否则判 ERROR
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const SELF_DIR = __dirname;
 const LOG_FILE = path.join(SELF_DIR, 'cli-calls.jsonl');
 const SCENARIO_FILE = path.join(SELF_DIR, 'scenario.json');
@@ -55,25 +60,63 @@ const log = (row) => fs.appendFileSync(LOG_FILE, JSON.stringify(row) + '\\n');
 const scenario = JSON.parse(fs.readFileSync(SCENARIO_FILE, 'utf8'));
 const envCopy = {};
 for (const k of Object.keys(process.env)) if (k !== 'NODE_OPTIONS') envCopy[k] = process.env[k];
-// 归档路径：run 阶段物化一个假归档在 --db 的同一受控目录里，交给 archive verify 阶段
+
 if (argv[0] === 'verify' && argv[1] === 'run') {
   log({ phase: 'run', argv, env: envCopy });
   const dbIdx = argv.indexOf('--db');
-  const dir = dbIdx >= 0 ? path.dirname(argv[dbIdx + 1]) : process.cwd();
-  const archivePath = path.join(dir, 'run-archive.zip');
-  fs.writeFileSync(archivePath, 'PK-synthetic-archive');
-  const report = { ...scenario.run.report, archive: { path: scenario.run.report?.archive?.outside ? '/etc/passwd' : archivePath, sha256: scenario.run.report?.archive?.sha256 ?? '' } };
+  const dbPath = dbIdx >= 0 ? argv[dbIdx + 1] : '';
+  if (!dbPath || !fs.existsSync(dbPath)) {
+    // 真实 CLI：cannot snapshot --db → rc=1
+    process.stderr.write('cannot snapshot --db: no such file: ' + dbPath + '\\n');
+    process.exit(1);
+  }
+  const subIdx = argv.indexOf('--submission');
+  const subDir = subIdx >= 0 ? argv[subIdx + 1] : '';
+  if (!subDir || !fs.existsSync(subDir)) {
+    process.stdout.write(JSON.stringify({ overall: 'ERROR', run_id: 'run-no-submission', summary: { fail: 0 }, archive: null }) + '\\n');
+    process.exit(0);
+  }
+  const submissionFiles = fs.readdirSync(subDir);
+  // 归档落在 YGL_HOME/verify/archives/（真实位置）
+  const home = process.env.YGL_HOME || SELF_DIR;
+  const arcDir = path.join(home, 'verify', 'archives');
+  fs.mkdirSync(arcDir, { recursive: true });
+  const outside = scenario.run.report?.archive?.outside === true;
+  const archivePath = outside ? '/etc/passwd' : path.join(arcDir, 'run-' + (scenario.run.report?.run_id || 'synthetic') + '.zip');
+  let archiveSha = '';
+  if (outside) {
+    // 区外路径：只在回执里报出来，不真写（模拟 CLI 把归档放到了外面）
+    archiveSha = 'a'.repeat(64);
+  } else {
+    fs.writeFileSync(archivePath, 'PK-synthetic-archive-' + (scenario.run.report?.run_id || ''));
+    archiveSha = createHash('sha256').update(fs.readFileSync(archivePath)).digest('hex');
+  }
+  const archive = scenario.run.report?.archive === null ? null : {
+    path: archivePath,
+    archive_id: 'arc-' + (scenario.run.report?.run_id || 'synthetic'),
+    // 默认与归档真实摘要一致；scenario.archive.mismatch 时故意给一个不同的值（验「摘要必须比对」）
+    archive_sha256: scenario.archive?.mismatch ? 'f'.repeat(64) : archiveSha,
+    zip_sha256: archiveSha,
+  };
+  const report = { ...scenario.run.report, archive, submission_scan: { path: subDir, files: submissionFiles.length } };
+  delete report.outside;
   process.stdout.write(JSON.stringify(report) + '\\n');
   process.exit(scenario.run.rc ?? 0);
 }
+
 if (argv[0] === 'verify' && argv[1] === 'archive' && argv[2] === 'verify') {
   log({ phase: 'archive', argv, env: envCopy });
   const file = argv[3];
   let sha = '';
-  try { sha = require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex'); } catch { /* 没有就算了 */ }
-  process.stdout.write(JSON.stringify({ ok: scenario.archive.ok === true, archive_sha256: sha, archive_id: 'arc-synthetic' }) + '\\n');
+  try { sha = createHash('sha256').update(fs.readFileSync(file)).digest('hex'); } catch { /* 没有就算了 */ }
+  process.stdout.write(JSON.stringify({
+    ok: scenario.archive.ok === true,
+    archive_sha256: scenario.archive.returnWrongSha ? 'e'.repeat(64) : sha,
+    archive_id: 'arc-verified',
+  }) + '\\n');
   process.exit(scenario.archive.rc ?? 0);
 }
+
 log({ phase: 'other', argv, env: envCopy });
 process.exit(2);
 `, 'utf8');
@@ -305,14 +348,20 @@ try {
     const dbIdx = runCall?.argv?.indexOf('--db') ?? -1;
     const snap = dbIdx >= 0 ? runCall.argv[dbIdx + 1] : '';
     check(typeof snap === 'string' && snap.includes('/tmp/verify-runs/') && snap.endsWith('snapshot.db'), '--db 指向受控运行区 tmp/verify-runs/<refId>/snapshot.db', snap);
+    // #1431 评审第 1 条：快照必须由市场真的造出来，不能只是个路径
+    check(!!snap && existsSync(snap), '快照文件真的存在（市场用 SQLite 在线备份生成，不是空路径）', snap);
+    const subIdx = runCall?.argv?.indexOf('--submission') ?? -1;
+    const subDir = subIdx >= 0 ? runCall.argv[subIdx + 1] : '';
+    check(typeof subDir === 'string' && subDir.includes('/tmp/verify-runs/') && subDir.endsWith('submission'), '--submission 指向受控区里的清单附件目录（第 3 条）', subDir);
+    check(subDir !== '' && existsSync(subDir) && readdirSync(subDir).some((f) => f.endsWith('deliverable-3b.txt')),
+      '清单附件按原文件名进了 --submission 目录（CLI 才看得到）', (() => { try { return readdirSync(subDir); } catch { return []; } })());
+    check(runCall?.env?.YGL_HOME !== undefined && resolve(runCall.env.YGL_HOME).startsWith(resolve(snap.slice(0, snap.lastIndexOf('/')))),
+      'YGL_HOME 设在本次受控区里（归档落得进受控区，第 2 条）', runCall?.env?.YGL_HOME);
     const envKeys = Object.keys(runCall?.env ?? {}).sort();
     check(envKeys.every((k) => ['PATH', 'SystemRoot', 'TMPDIR', 'TEMP', 'TMP', 'YGL_VERIFY_ALLOW_CMD', 'YGL_HOME'].includes(k)),
       'CLI 只拿到最小 env 白名单（不含任何密钥、会话或任意命令开关）', envKeys);
     check(runCall?.env?.YGL_VERIFY_ALLOW_CMD === '', 'YGL_VERIFY_ALLOW_CMD 强制为空（命令型判据不可被开通）', runCall?.env?.YGL_VERIFY_ALLOW_CMD);
 
-    const refDir = snap.slice(0, snap.lastIndexOf('/'));
-    const copied = (() => { try { return readdirSync(refDir); } catch { return []; } })();
-    check(copied.some((f) => f.endsWith('deliverable-3b.txt')), '清单里的附件已复制进受控运行区（报告不导出正文）', copied);
 
     const after = q('SELECT state FROM work_items WHERE id = ?', itemId)[0].state;
     const logAfter = q('SELECT COUNT(*) AS n FROM work_item_log WHERE item_id = ?', itemId)[0].n;
@@ -385,7 +434,21 @@ try {
     check(conflict.status === 409 && conflict.body.error === 'idempotency_conflict', '同键对另一份清单 → 409 idempotency_conflict', [conflict.status, conflict.body]);
   }
 
-  console.log('六、run 失败不落引用');
+  console.log('六、真实契约的两条硬要求（评审第 1、4 条）');
+  {
+    // 摘要不符：run 回执里的 archive_sha256 与该归档的真实摘要不同 → 不能置 archive_verified
+    setScenario({ run: { rc: 0, report: { overall: 'PASS', run_id: 'run-sha-mismatch', summary: { fail: 0 }, archive: {} } }, archive: { rc: 0, ok: true, mismatch: true } });
+    const mism = await call('POST', `/api/work-items/${itemId}/verify/runs`, { ...browser(SESSIONS.alpha), body: { idempotency_key: 'run-sha-mismatch-1' } });
+    check(mism.status === 201 && mism.body?.run?.archive_verified === false && mism.body?.run?.adoption_status === 'ignored_unverified',
+      'run 回执的归档摘要与归档不符 → 不算核过（ignored_unverified）', [mism.status, mism.body?.run?.archive_verified, mism.body?.run?.adoption_status]);
+    // archive verify 回来的摘要与 run 回执不一致，同样不算
+    setScenario({ run: { rc: 0, report: { overall: 'PASS', run_id: 'run-arc-sha-diff', summary: { fail: 0 }, archive: {} } }, archive: { rc: 0, ok: true, returnWrongSha: true } });
+    const wrongSha = await call('POST', `/api/work-items/${itemId}/verify/runs`, { ...browser(SESSIONS.alpha), body: { idempotency_key: 'run-arc-sha-diff-1' } });
+    check(wrongSha.status === 201 && wrongSha.body?.run?.archive_verified === false,
+      'archive verify 回的摘要与 run 回执不相等 → 不算核过（两边必须逐字相等）', [wrongSha.status, wrongSha.body?.run?.archive_verified]);
+  }
+
+  console.log('七、run 失败不落引用');
   {
     const runsBefore = q('SELECT COUNT(*) AS n FROM work_item_verify_run_refs WHERE item_id = ?', itemId)[0].n;
     setScenario({ run: { rc: 1, report: { error: 'boom' } }, archive: { rc: 0, ok: true } });
@@ -395,7 +458,7 @@ try {
     check(runsAfter === runsBefore, '运行失败不落引用（不留半条）', [runsBefore, runsAfter]);
   }
 
-  console.log('七、设计 §7.4 反例：同关键词、一份缺必要条件 → 不同结论与各自 witness');
+  console.log('八、设计 §7.4 反例：同关键词、一份缺必要条件 → 不同结论与各自 witness');
   {
     // 市场侧钉的是「两份不同结论分别落成什么引用、读面怎么标」；语义本身由 ygl 的 count/exists 判据给。
     // 第一份：满足必要条件（count=2）→ PASS；第二份：关键词齐全但缺必要条件（count=0）→ FAIL。判据不是字符串命中，故「都含关键词」不构成同结论。
