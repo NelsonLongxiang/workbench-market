@@ -232,6 +232,23 @@ jobs:
           PYTHON: python
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: node scripts/screenshot-gate-browser.mjs gate --base-root "$RUNNER_TEMP/shot-base" --out tmp/shot-gate
+      # 回退演练自己备回退目标，钉在外壳进主干之前的最后一个提交上。不能借截图门的树：那是当时的 main 头，
+      # 外壳合进 main 之后两边是同一套外壳，演练什么都量不出来。截图门比的是本 PR 相对 main 有没有改动像素，照旧用 main 头。
+      - name: "整包回退演练·准备换外壳前的树（外壳进主干之前的最后一个提交·装依赖并构建 web·不入库）"
+        if: steps.shot-needed.outputs.needed == 'yes'
+        env:
+          PRE_SHELL: 8e977c2bc562917c85ca7859487098a797770eb4
+        run: |
+          git fetch --no-tags --depth=1 origin "$PRE_SHELL"
+          git worktree add --detach "$RUNNER_TEMP/rollback-base" "$PRE_SHELL"
+          cd "$RUNNER_TEMP/rollback-base"
+          pnpm install --frozen-lockfile
+          pnpm --filter web build
+      - name: "整包回退演练（#1108 U4：回退到换外壳前的整包再前进·深链、静态资产、身份、代表性页面·只对标明换外壳的 PR）"
+        if: steps.shot-needed.outputs.needed == 'yes'
+        env:
+          PYTHON: python
+        run: node scripts/shell-rollback-drill.mjs --old-root "$RUNNER_TEMP/rollback-base"
       - name: 截图零差异门·差异图作附件（只在失败时传）
         if: failure()
         continue-on-error: true
@@ -446,7 +463,7 @@ jobs:
       - name: 台库三张只插入记录表的守护（#994：不能改、删、同键覆盖·换键照常追加·旧库打开后补上·PostgreSQL 语句成对）
         run: node scripts/bench-ledger-guard-test.mjs
       - name: 台库冒烟（数据视图：数据集与改列·四种写入的校验、幂等、上限·快照与退回·查询描述与注入形态·视图描述的核对、版本、并发保存、回退·排队、隔离、标识不逃出目录）
-        run: node scripts/bench-store-smoke.mjs && node --disable-warning=ExperimentalWarning scripts/dataset-retire-purge-test.mjs && node --disable-warning=ExperimentalWarning scripts/skill-data-views-examples-test.mjs && node --disable-warning=ExperimentalWarning scripts/quote-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/evidence-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-provenance-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-description-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-lineage-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-ref-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-filter-blank-test.mjs
+        run: node scripts/bench-store-smoke.mjs && node --disable-warning=ExperimentalWarning scripts/dataset-retire-purge-test.mjs && node --disable-warning=ExperimentalWarning scripts/skill-data-views-examples-test.mjs && node --disable-warning=ExperimentalWarning scripts/quote-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/evidence-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-provenance-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-description-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-lineage-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-ref-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-filter-blank-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-big-body-gate-test.mjs
       - name: 技能 wm-capability-access 里的例子都是真的（隔离实例上逐个调用·点名的字段和常量对得上）
         run: node scripts/skill-capability-access-examples-test.mjs
       - name: 台库分道（同一个台固定一道·不同道互不排队·大写入全局一次一件且做完换线程·一道终止不碍别的道·排队上限按各道合计）

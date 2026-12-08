@@ -105,6 +105,21 @@ with sync_playwright() as p:
     check('再开一次页面累计到 2 次', '累计 2 次' in text, text)
     ctx.close()
 
+    # #1108 U4：设计 §3 三类合同在生产构建上补齐——没有清单（无法核实）、清单报出两个实例
+    def two_instances(route):
+        resp = route.fetch(); body = resp.json(); body['cordisInstanceCount'] = 2
+        route.fulfill(response=resp, body=json.dumps(body))
+    for label, handler, reason in (('没有构建清单', lambda route: route.fulfill(status=404, body='not found'), 'missing-actual-build-manifest'),
+                                   ('清单报出两个实例', two_instances, 'invalid-cordis-instance-count:2')):
+        ctx, pg, errors = open_ctx()
+        pg.route(MANIFEST, handler)
+        pg.goto(M + '/settings')
+        stayed = status(pg) == 'fallback'
+        settle(pg)
+        check(f'{label}：留在原外壳、页面照常、控制台报一次、设置页记下原因',
+              stayed and len(errors) == 1 and reason in errors[0] and pg.url.endswith('/settings') and reason in pg.locator(NOTICE).inner_text(), errors[:2])
+        ctx.close()
+
     # 资产被换过：页面照常装的是原件，取证读到的是另一份
     def swapped(route):
         if route.request.resource_type != 'fetch': return route.continue_()
