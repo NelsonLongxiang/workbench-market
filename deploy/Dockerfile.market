@@ -28,6 +28,9 @@ ARG NPM_REGISTRY=https://registry.npmjs.org/
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY web/package.json web/
 COPY server/package.json server/
+# web/package.json 用 file: 引用 web/vendor/dsh-client 里的三个 tarball（#1432）：install 读得到才装得上。
+# 只拷 .tgz（不拷同目录的 PROVENANCE.json），别的 vendor 文件改动不会让依赖层缓存失效
+COPY web/vendor/dsh-client/*.tgz web/vendor/dsh-client/
 RUN corepack enable && corepack prepare pnpm@11.28.5 --activate \
  && pnpm config set registry "$NPM_REGISTRY" \
  && pnpm install --frozen-lockfile --prod=false
