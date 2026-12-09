@@ -96,5 +96,6 @@ JSON.stringify(["wm-seat-token/1", root, host, seat_id, ts, nonce, aud])
 - 每次换令牌（成功、被拒、限频、不成形）单独记一行：节点、席位、根地址、来源地址、时间、结果、拒的原因，以及 verified。verified 表示签名验过了，host 和席位是证实的。
 - 换到的那次另记令牌引用 `token_ref`（令牌 sha256 前 16 位）。
 - 每次 MCP 调用的审计也记 `token_ref` 和令牌认出来的席位。
-- 管理员查：`GET /api/a2a/seat-token/log?host=&seat_id=&since=&until=&limit=`，再用 `token_ref` 对 `GET /api/mcp/calls`。
+- 一次调用是谁发起的也记（#1462）：`client_addr` 是来源地址（对端是不可信直连时只认 TCP 对端，转发头伪造不了）、`client_info` 是客户端在 `initialize` 里自报的 `clientInfo`（JSON 文本，挂在这条连接上，后面同一条连接的每次调用都带）、`transport_id` 是这条连接自己的标识（`Mcp-Session-Id`，没有时退回 UA+协议版本，都没有就留空）。几个客户端共用一个会话身份时，靠这三列才分得出某次写入是谁做的。
+- 管理员查：`GET /api/a2a/seat-token/log?host=&seat_id=&since=&until=&limit=`，再用 `token_ref` 对 `GET /api/mcp/calls`；`/api/mcp/calls` 支持 `client_addr`、`client_info`、`transport_id` 三个筛选参数（可一起给）。
 - 节点侧报「有成员读了私钥」时，按那段时间查这两张表。

@@ -240,10 +240,17 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
       .catch(next);
   });
 
+  // #1462：几个客户端共用一个会话身份时，按「谁发起的」筛——来源地址、客户端标识（initialize 时的 clientInfo）、
+  // 连接 id。三个参数都可选，一起给就是「这台机器上的这个客户端、这一条连接」的调用。
   app.get('/api/mcp/calls', { action: 'mcp.calls', kind: 'admin' }, (req, res) => {
     if (!adminGuard(req, res)) return;
     const limit = Math.min(Number(req.query.limit) || 200, 1000);
-    const rows = svc<McpService>('mcp').calls(limit);
+    const text = (v: unknown): string => (typeof v === 'string' ? v.trim().slice(0, 200) : '');
+    const rows = svc<McpService>('mcp').calls(limit, {
+      clientAddr: text(req.query.client_addr),
+      clientInfo: text(req.query.client_info),
+      transportId: text(req.query.transport_id),
+    });
     res.json(rows);
   });
 
