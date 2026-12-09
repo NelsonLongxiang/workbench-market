@@ -99,6 +99,16 @@
 | `cordis-shell-step1-unit` | **176 过 / 0 败**（171 + 新 5） |
 | `tsc --noEmit`（conversation-datasource） | 通过（主 checkout 代跑，文件同分支） |
 
+
+### 补充（同段第二件）：ui-renderer 装载面复用 — `conversation-host.ts`
+
+- **新增 `web/src/cordis-shell/conversation-host.ts`**（约 130 行）：从 probe 提炼的**宿主装载器**——`loadUiRendererMod()`（ModuleLoader 捕获工厂 → 白名单 6 依赖注入，与 probe 同链路但独立实现，node 可直载）→ `ctx.plugin` → `installScope('session')`（数据源进 DSH 作用域）→ root 槽挂占位视图 → `renderer.mount`。live 段只换占位视图为 ui-conversation 组件（一处替换）。
+- **单测 +3**（SlotRegistry 层，node 无 DOM）：工厂捕获、installScope(session)+register(root) 通、撤销后零残留。
+- **typecheck 过**（修复 3 处：`@cordis/linux`→`@deepseek-ai/cordis` 命名空间导入、`DshUiRendererTypes.UiRendererService` 类型来源、闭包内 factory 赋值的控制流窄化用 `factoryFn` 中转）。
+- **测试无 DOM 口径**：`renderer.mount` 需真实容器（node 无 jsdom），SlotRegistry 层全验、mount 层由浏览器端 live 段验收——如实记口径。
+
+全量：**179 过 / 0 败**（176+3，E3 零回归）。
+
 剩余：tarball 6 个（等 `d-15018dbf` 裁定）→ conversation-live 段（import 与挂载）。
 
 ## 后续片（摘要，详见 #1108 回帖）

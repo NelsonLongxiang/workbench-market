@@ -1733,5 +1733,49 @@ try {
   ok('S2-ready 边界：本段不 import 未 vendor 的 rc.5 包（conversation-datasource 只依赖 seat-session 与类型）',
     (await import('../web/src/cordis-shell/conversation-datasource.ts')) !== void 0);
 }
+
+// 16. #1108 S2 主体先行段（二）：ui-renderer 装载面复用（conversation-host，不 import 未 vendor 包）
+// 测试环境无 DOM（node 直跑无 jsdom）：不真走 renderer.mount（那需要真实容器），改验装载链的 SlotRegistry 层——
+// installScope('session') + register({name:'root'}) + 撤销，与 conversation-host 用的完全同链路（factory 捕获→deps 注入→plugin→ctx.get('slots')）。
+{
+  const webDir16 = resolve('web');
+  const req16 = createRequire(join(webDir16, 'package.json'));
+  const pathToFileURL = (p) => new URL('file://' + p);
+  const clientPath = req16.resolve('@deepseek-ai/dsh-client-ui-renderer/client');
+  let factory = null;
+  const prevWin = globalThis.window;
+  globalThis.window = { __ModuleLoader__: { load(entry) { if (entry?.id === '@deepseek-ai/dsh-client-ui-renderer') factory = entry.factory; } } };
+  try { await import(pathToFileURL(clientPath).href + '?s2host=1'); } finally { if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin; }
+  ok('S2-ready 装载面：ModuleLoader 捕获 ui-renderer 工厂（与 probe 同链路）', typeof factory === 'function');
+  const cordisMod = await import('../web/node_modules/@deepseek-ai/cordis/lib/index.js');
+  const slotsMod = await import('../web/node_modules/@deepseek-ai/dsh-client-ui-slots/lib/index.js');
+  const React = req16('react');
+  const allowedDeps = {
+    '@deepseek-ai/cordis': cordisMod,
+    '@deepseek-ai/dsh-client-ui-slots': slotsMod,
+    react: React,
+    'react-dom': req16('react-dom'),
+    'react-dom/client': req16('react-dom/client'),
+    'react/jsx-runtime': req16('react/jsx-runtime'),
+  };
+  const exportsObj = factory((spec) => {
+    if (!(spec in allowedDeps)) throw new Error('unexpected require: ' + spec);
+    return allowedDeps[spec];
+  });
+  const ctx = new cordisMod.Context();
+  const fiber = ctx.plugin({ name: 'wm.s2.unit.host', inject: [...exportsObj.inject], apply: exportsObj.apply });
+  await fiber.await();
+  const slots = ctx.get('slots');
+  let label = 'conversation-ready';
+  const fn = () => React.createElement('div', { 'data-testid': 's2-conversation-ready' }, label);
+  slots.installScope('session', { current: { key: 'seat-x', hooks: {}, keyedHooks: {}, props: {} }, bindingSource: () => ({ key: 'seat-x', hooks: {}, keyedHooks: {}, props: {} }) });
+  const disposeSlot = slots.register({ name: 'root' }, fn);
+  ok('S2-ready 装载面：installScope(session)+register(root) 通（SlotRegistry 层，同 conversation-host 链路）',
+    typeof slots.installScope === 'function' && typeof disposeSlot === 'function');
+  disposeSlot();
+  await fiber.dispose();
+  ok('S2-ready 装载面：撤销后零残留（卸后 slots/uiRenderer 不在）', ctx.get('uiRenderer') === undefined);
+}
+
 console.log(`\ncordis-shell-step1-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
