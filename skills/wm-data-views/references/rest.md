@@ -40,7 +40,8 @@
 | 列出快照 | `GET /api/bench-views/<台>/datasets/<集>/snapshots` | `dataset_snapshots` |
 | 手工留快照 | `POST /api/bench-views/<台>/datasets/<集>/snapshots`，`{ note }` | `dataset_snapshot` |
 | 退回快照 | `POST /api/bench-views/<台>/restore`，`{ snapshot_id, note }` | `dataset_restore` |
-| 删除数据集 | `DELETE /api/bench-views/<台>/datasets/<集>`（`?note=` 可选；要管理层授予，和退役同一档）。删前自动留快照，应答带 `snapshot_id` 和原定义 `definition`；被视图、报告绑定或别的数据集的列 `ref` 引用时 409，公共区的不删 | `dataset_drop` |
+| 删除数据集（属主签票） | `POST /api/bench-views/<台>/datasets/<集>/drop/precheck`（#1439：属主/管理层专用，签发一张绑当前行数的一次性确认票，给 MCP `dataset_drop` 的 `confirm_token` 用） | `dataset_drop`（有数据的集） |
+| 删除数据集 | `DELETE /api/bench-views/<台>/datasets/<集>`（`?note=` 可选；要管理层授予，和退役同一档；#1439 起**默认只删 0 行空集**，有数据的集须先用上面的 precheck 票）。删前自动留快照，应答带 `snapshot_id` 和原定义 `definition`；被视图、报告绑定或别的数据集的列 `ref` 引用时 409，公共区的不删 | `dataset_drop` |
 | 物理清理退役数据集 | `DELETE /api/bench-views/<台>/datasets/<集>/retired`，`{ confirm_name, reason }`（`reason` 必填，记入持久回执和变更记录；`?note=` 可选；要管理层授予，暂与删除同档）。只对退役态放行；保留期 `WM_RETIRE_PURGE_AFTER_MS` 未配置时永远拒绝（fail-closed）；删前自动留快照，应答带 `snapshot_id` 和原定义 `definition` | `dataset_purge` |
 | 读视图描述 | `GET /api/bench-views/<台>/view`（`?version=<n>` 读指定的一版） | `view_get` |
 | 存视图描述 | `PUT /api/bench-views/<台>/view`，`{ doc, base, note }` | `view_put` |

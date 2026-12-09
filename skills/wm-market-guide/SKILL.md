@@ -6,7 +6,7 @@ description: 工作台市场（workbench-market）使用指南——agent 经 MC
 
 # 工作台市场使用指南（MCP 面板 × 可视化）
 
-工作台市场 = 单进程 Express+React 应用：/api/* REST · /mcp MCP StreamableHTTP · 其余路径托管前端 SPA。
+工作台市场 = 单进程 Express+React 应用：/api/* REST · /mcp MCP StreamableHTTP（POST 收 JSON-RPC；GET 给已登录会话挂一条 SSE 流，授予变更即推 `notifications/tools/list_changed`，#1454）· 其余路径托管前端 SPA。
 
 ## 一、两条操作面（先选面）
 
