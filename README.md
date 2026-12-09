@@ -445,6 +445,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   mcp-tool-list-bus.ts（在线会话的工具表通知：GET /mcp 挂上的流登记在这里，授予一变就写 notifications/tools/list_changed；只在内存，满了不再挂）
   mcp-tools.ts（MCP 工具注册表）
   mcp-scope.ts（#452 单台授权 工具@台 共用严格解析与目标台判定：parseGrant / strictScopedSlug / resolveScopedTarget）
+  mcp-transport-registry.ts（#1462 一条 MCP 连接自己的标识与 initialize 时自报的 clientInfo：transportIdOf / rememberClientInfo / clientInfoOf；只在内存、有时效，认不出连接时留空不冒充会话身份）
   capabilities.ts（领域能力声明、目录与入参校验）
   routes/capabilities.ts（用同一会话授权链调用领域能力的 REST 入口）
   mcp-result-limits.ts（大结果给引用的阈值和期限：生产固定 64 KB、15 分钟；WM_MCP_RESULT_LIMITS 只在 NODE_ENV=test 时认，别的环境设了拒绝启动）

@@ -885,6 +885,12 @@ try { addColumnIfMissing('app_files', "sha256 TEXT NOT NULL DEFAULT ''"); } catc
 try { addColumnIfMissing('mcp_calls', "channel TEXT NOT NULL DEFAULT 'mcp'"); } catch { /* 列已在 */ }
 // 阶段七：席位换来的令牌调用时记下席位（seat = <host>:<seat_id>，从令牌认出来）；claimed_seat 是请求头 X-Team-Seat 自报的，只拿来对账，不认作身份或授权
 try { addColumnIfMissing('mcp_calls', "seat TEXT NOT NULL DEFAULT ''"); addColumnIfMissing('mcp_calls', "claimed_seat TEXT NOT NULL DEFAULT ''"); addColumnIfMissing('mcp_calls', "token_ref TEXT NOT NULL DEFAULT ''"); } catch { /* 列已在 */ }
+// #1462：一条调用是谁发起的。几个客户端共用一个会话身份时，只看 session_name 追不出写入是哪台机器/哪个客户端做的。
+// client_addr = 来源地址（同 login-gate 的 clientIp：对端是不可信直连时只认 TCP 对端，转发头伪造不了）；
+// client_info = initialize 时客户端自报的 clientInfo（name/version，JSON 文本；没自报或不是 JSON 时留空）；
+// transport_id = 这条连接自己的标识（同一条连接的后续调用都带同一个值，会话身份相同也分得开）。
+// 三列都可空、默认空串：旧行不补，历史调用照原样只体现会话身份。
+try { addColumnIfMissing('mcp_calls', "client_addr TEXT NOT NULL DEFAULT ''"); addColumnIfMissing('mcp_calls', "client_info TEXT NOT NULL DEFAULT ''"); addColumnIfMissing('mcp_calls', "transport_id TEXT NOT NULL DEFAULT ''"); } catch { /* 列已在 */ }
 // 属主个人令牌。原文只在发行应答返回，库中仅存摘要。
 db.exec(`
 CREATE TABLE IF NOT EXISTS owner_personal_tokens (

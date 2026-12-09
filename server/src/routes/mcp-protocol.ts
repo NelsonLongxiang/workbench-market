@@ -11,6 +11,7 @@ import type express from 'express';
 import type { HttpService } from '../http.ts';
 import { HttpError } from '../errors.ts';
 import { addMcpListStream } from '../mcp-tool-list-bus.ts';
+import { rememberClientInfo, withRequest } from '../mcp-transport-registry.ts';
 
 type McpSess = { id: number; name: string; grants: string[] };
 type McpChannel = 'mcp' | 'rest';
@@ -34,6 +35,10 @@ export function registerMcpProtocolRoutes(app: HttpService, deps: McpProtocolDep
   const { mcpGatewaySession, mcpAudit, mcpRestInfo, mcpPublicOrigin, MCP_KNOWN_PROTOCOLS, MCP_PROTOCOL, mcpAggregatedTools, mcpToolGranted, mcpInvokeTool, mcpByRef } = deps;
   // /mcp 网关化（MCP_GATEWAY=on）：Bearer 有效→会话；无效/缺失/吊销→401+WWW-Authenticate（含 initialize，无兼容期）
   app.post('/mcp', { action: 'mcp.rpc', kind: 'write', statusNotVerdict: 'MCP 会话令牌与工具授权由网关判，不是登录身份的结论' }, async (req, res) => {
+    // #1462：在请求作用域里处理，审计才问得到「这条请求是谁发起的」（mcpAudit 从作用域取）。
+    // 包在函数体里而不是改签名：外部有按这个签名做变异注入的用例（startup-security-self-probe-http-test 的 hold-probe 锚点）。
+    return withRequest(req, () => handle(req, res));
+    async function handle(req: express.Request, res: express.Response): Promise<void> {
     const msg = req.body ?? {};
     const fail = (code: number, message: string) => res.json({ jsonrpc: '2.0', id: msg.id ?? null, error: { code, message } });
 
@@ -52,6 +57,9 @@ export function registerMcpProtocolRoutes(app: HttpService, deps: McpProtocolDep
     try {
       if (msg.method === 'initialize') {
         const want = typeof msg.params?.protocolVersion === 'string' ? msg.params.protocolVersion : '';
+        // #1462：客户端自报的 clientInfo 只在这一句里有。记在这条连接名下，后面同一条连接的每个调用都带上它，
+        // 这样几个客户端共用一个会话身份时也能分开。
+        rememberClientInfo(req, msg.params?.clientInfo);
         audit('initialize', '', true, '', Date.now() - t0, msg.params);
         const rest = mcpRestInfo(mcpPublicOrigin(req));
         return res.json({
@@ -109,6 +117,7 @@ export function registerMcpProtocolRoutes(app: HttpService, deps: McpProtocolDep
     } catch (e: any) {
       audit(msg.method, '', false, 'Internal error', Date.now() - t0, msg.params);
       return fail(-32603, `Internal error: ${e?.message || e}`);
+    }
     }
   });
   app.get('/mcp', { action: 'mcp.stream', kind: 'read', statusNotVerdict: '无令牌 401；网关关或通知流已满 405；有效会话挂 SSE，授予变更时写 notifications/tools/list_changed（#1452）' }, (req, res) => {

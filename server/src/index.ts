@@ -10,7 +10,7 @@ import { skillSnapRel } from './skill-snap-path.ts'; // #183/#810：写快照与
 import type { PrincipalService } from './services/principal.ts';
 import { createStartupSecurityProbe, isStartupProbeRequest, TEST_ENV_WAITS } from './startup-security-self-probe.ts';
 import { decisionCardsByPersonSelfCheck } from './attention-providers.ts';
-import { createLoginGate, loginGateMode, trustedProxies, trustedProxyCheck } from './login-gate.ts';
+import { clientIp, createLoginGate, loginGateMode, trustedProxies, trustedProxyCheck } from './login-gate.ts';
 import { identity, sourceDown } from './identity.ts';
 import { warnOffboardedOdoo } from './retired-env.ts';
 import { requestPerson, hasLoginCredential } from './request-person.ts';
@@ -121,6 +121,7 @@ import { registerAppsStaticRoutes } from './routes/apps-static.ts';
 import { managementGrantHolders } from './work-item-access.ts';
 import { registerHealthRoutes } from './routes/health.ts';
 import { readBuildInfo } from './build-info.ts';
+import { clientInfoOf, currentRequest, rememberClientInfo, transportIdOf, withRequest } from './mcp-transport-registry.ts';
 import { registerMcpProtocolRoutes } from './routes/mcp-protocol.ts';
 import { registerSopRunControlRoutes } from './routes/sop-run-control.ts';
 import { registerSopRunAccessRoutes } from './routes/sop-run-access.ts';
@@ -695,7 +696,8 @@ app.use(async (req, res, next) => {
 const wrap =
   (fn: (req: express.Request, res: express.Response) => Promise<unknown>) =>
   (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    fn(req, res).catch(next);
+    // #1462：MCP 的 REST 入口也走这里，审计要能问到「这条请求是谁发起的」，所以统一开一个请求作用域。
+    withRequest(req, () => { fn(req, res).catch(next); });
   };
 
 const bad = (msg: string): never => { throw new HttpError(400, msg); };
@@ -2435,7 +2437,7 @@ function noteDownloadRejected(): void {
   downloadRejected = 0; downloadRejectedAt = now;
   try {
     svc<McpService>('mcp').callInsertStmt()
-      .run(DOWNLOAD_REJECT_SESSION, 'rest/ticket_download_rejected', 'app_files_list', 0, `${n} request(s) with no valid download ticket since the last record`, 0, sha256Hex('{}'), 'rest', '', '', '');
+      .run(DOWNLOAD_REJECT_SESSION, 'rest/ticket_download_rejected', 'app_files_list', 0, `${n} request(s) with no valid download ticket since the last record`, 0, sha256Hex('{}'), 'rest', '', '', '', '', '', '');
   } catch { /* 审计写不进去不影响应答 */ }
 }
 /** 申请上传票时的公共校验：size 正整数且不超上限，sha256 必带 */
@@ -4081,10 +4083,16 @@ function mcpGatewaySession(req: express.Request, res: express.Response): McpSess
   const claimed = req.headers['x-team-seat'];
   return typeof claimed === 'string' && claimed !== '' ? { ...sess, claimed: claimed.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 128) } : sess;
 }
-function mcpAudit(sess: McpSess | null, channel: McpChannel, method: string, tool: string, ok: boolean, error: string, durationMs: number, args: unknown): void {
+function mcpAudit(sess: McpSess | null, channel: McpChannel, method: string, tool: string, ok: boolean, error: string, durationMs: number, args: unknown, req?: express.Request): void {
   if (!MCP_GATEWAY_ON || !sess) return;
+  // #1462：连同「谁发起的」一起记——来源地址、这条连接的 clientInfo、连接 id。
+  // 调用点很深（工具执行、能力调用里各有几处），所以按请求作用域取，不逐个改签名；不在请求里（自检、定时）就留空。
+  const src = req ?? currentRequest();
+  const addr = src === undefined ? '' : clientIp(src);
+  const info = src === undefined ? '' : clientInfoOf(src);
+  const transport = src === undefined ? '' : transportIdOf(src);
   svc<McpService>('mcp').callInsertStmt()
-    .run(sess.name, method, tool, ok ? 1 : 0, error, durationMs, sha256Hex(JSON.stringify(args ?? {})), channel, sess.seat ?? '', sess.claimed ?? '', sess.tokenRef ?? ''); // 不存参数原文
+    .run(sess.name, method, tool, ok ? 1 : 0, error, durationMs, sha256Hex(JSON.stringify(args ?? {})), channel, sess.seat ?? '', sess.claimed ?? '', sess.tokenRef ?? '', addr, info, transport); // 不存参数原文
 }
 /** 会话对某工具的授权范围（#452）：'all'＝免授权/全局授权/网关关；台 id 集合＝只授权了 工具@台；null＝无权 */
 function mcpToolScope(sess: McpSess | null, toolName: string): 'all' | Set<number> | null {

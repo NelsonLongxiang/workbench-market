@@ -52,7 +52,7 @@ export class McpService extends Service {
     return row && this.sessionOwnerEnabled(row.id) ? row : undefined;
   }
   callInsertStmt() {
-    return db.prepare('INSERT INTO mcp_calls (session_name, method, tool, ok, error, duration_ms, args_sha256, channel, seat, claimed_seat, token_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    return db.prepare('INSERT INTO mcp_calls (session_name, method, tool, ok, error, duration_ms, args_sha256, channel, seat, claimed_seat, token_ref, client_addr, client_info, transport_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   }
   createSession(name: string, sha: string, principal: string | null, by: string) {
     return this.responsibilityTx(() => {
@@ -107,8 +107,18 @@ export class McpService extends Service {
     return db.prepare('SELECT id, session_id, tool, bench, target, sha256, bytes, body, created_at, expires_at FROM mcp_result_refs WHERE id = ? AND expires_at > ?').get(id, now) as
       { id: string; session_id: number; tool: string; bench: string; target: number | null; sha256: string; bytes: number; body: string; created_at: number; expires_at: number } | undefined;
   }
-  calls(limit: number) {
-    return db.prepare('SELECT * FROM mcp_calls ORDER BY id DESC LIMIT ?').all(limit);
+  /**
+   * 最近的调用。可按 #1462 的三项筛：来源地址、客户端标识、连接 id（都是精确匹配，空字符串表示不筛）。
+   * 三个条件一起给就是「同一个会话身份下，这台机器上的这个客户端、这一条连接」的调用。
+   */
+  calls(limit: number, filter: { clientAddr?: string; clientInfo?: string; transportId?: string } = {}) {
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (filter.clientAddr) { where.push('client_addr = ?'); args.push(filter.clientAddr); }
+    if (filter.clientInfo) { where.push('client_info = ?'); args.push(filter.clientInfo); }
+    if (filter.transportId) { where.push('transport_id = ?'); args.push(filter.transportId); }
+    const tail = where.length ? ' WHERE ' + where.join(' AND ') : '';
+    return db.prepare(`SELECT * FROM mcp_calls${tail} ORDER BY id DESC LIMIT ?`).all(...args, limit);
   }
   // ── 权限自助申请（access_request）与授权审计 ──
   sessionFull(id: number) {
