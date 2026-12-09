@@ -196,6 +196,8 @@ function refusalText(r: SourceResult): string | null {
   if (c === 'person_delegation_person_inactive') return '你的账号现在不能签委托。';
   if (c === 'person_delegation_input_invalid') return '填的内容不合规则，对照提示改一下。';
   if (c === 'person_delegation_not_found') return '找不到这条委托了，它可能刚被撤销：刷新清单看看。';
+  if (c === 'person_delegation_too_many') return '你的有效委托到上限了：先撤掉几份再签。';
+  if (c === 'person_delegations_cross_origin_denied') return '这个请求不是从市场页面发出的，被拒了：请在市场的页面里操作代办委托。';
   return null;
 }
 export function listProblem(r: SourceResult | null): { type: 'warning' | 'info'; text: string } | null {

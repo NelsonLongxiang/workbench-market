@@ -83,8 +83,8 @@ ok('出错：只给代号时翻成人话，代号不露', actionProblem({ status
   && actionProblem({ status: 403, body: { error: 'person_delegation_seat_not_assistant' } }).includes('不是分给你的助理席位')
   && actionProblem({ status: 404, body: { error: 'person_delegation_not_found' } }).includes('找不到这条委托')
   && !actionProblem({ status: 403, body: { error: 'person_delegation_over_ceiling' } }).includes('person_delegation'));
-const codes = ['person_delegation_login_required', 'person_delegation_seat_not_assistant', 'person_delegation_over_ceiling', 'person_delegation_bench_unknown', 'person_delegation_scope_not_delegable', 'person_delegation_person_inactive', 'person_delegation_input_invalid', 'person_delegation_not_found'];
-ok('八个错误码每个都有非空人话、且不含代号', codes.every((c) => { const s = actionProblem({ status: 400, body: { error: c } }); return typeof s === 'string' && s.length > 4 && !s.includes('person_delegation'); }));
+const codes = ['person_delegation_login_required', 'person_delegation_seat_not_assistant', 'person_delegation_over_ceiling', 'person_delegation_bench_unknown', 'person_delegation_scope_not_delegable', 'person_delegation_person_inactive', 'person_delegation_input_invalid', 'person_delegation_not_found', 'person_delegation_too_many', 'person_delegations_cross_origin_denied'];
+ok('十个错误码每个都有非空人话、且不含代号（含 #1467 预审后新增的 too_many 与跨站拒）', codes.every((c) => { const s = actionProblem({ status: 400, body: { error: c } }); return typeof s === 'string' && s.length > 4 && !s.includes('person_delegation'); }));
 ok('出错：状态码兜底', actionProblem({ status: 0, body: null }).includes('连不上') && actionProblem({ status: 401, body: null }).includes('重新登录') && actionProblem({ status: 403, body: null }).includes('不能做这一步') && actionProblem({ status: 500, body: null }).includes('没办成'));
 ok('读清单：401 请登录、404 说没上线、其余说读不到；成功是 null', listProblem({ status: 401, body: null }).text.includes('请先登录') && listProblem({ status: 404, body: null }).text.includes('还没上线') && listProblem({ status: 503, body: null }).text.includes('读不到') && listProblem({ status: 200, body: {} }) === null && listProblem(null) === null);
 
