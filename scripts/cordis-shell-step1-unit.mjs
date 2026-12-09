@@ -1246,5 +1246,319 @@ try {
   );
 }
 
+// 9. #1108 U3a：启用前门通过后，一个浏览器侧 Cordis 根上下文承载外壳贡献（还不接 App.tsx）
+{
+  const { createCordisShell } = await import('../web/src/cordis-shell/cordis-root.ts');
+  const passGate = () => createCandidateShellActivationGate(expectedManifest, matchingActual, matchingDigests);
+  const layoutsOf = (host) => host.getSlots(LAYOUT_SLOT_ID).map((s) => s.id).sort();
+
+  const gate = passGate();
+  const shell = createCordisShell({ gate, generation: 7 });
+  ok(
+    'U3a 门通过：创建当下（不等任何异步）就取得全部内置路由与两个布局插件',
+    shell.activated === true
+      && shell.report.status === 'pass'
+      && shell.host.getRoutes().map((r) => r.id).join() === BUILT_IN_ROUTE_MANIFEST.map((r) => r.pluginId).join()
+      && layoutsOf(shell.host).join() === Object.values(LAYOUT_PLUGIN_IDS).sort().join()
+      && shell.host.generation() === 7
+      && typeof shell.context?.effect === 'function'
+      && gate.activated(),
+    JSON.stringify({ activated: shell.activated, routes: shell.host?.getRoutes().length }),
+  );
+
+  let childReleased = false;
+  const child = shell.context.plugin({ name: 'wm.u3a.child', apply(ctx) { ctx.effect(() => () => { childReleased = true; }); } });
+  await child.await();
+  const host = shell.host;
+  const done = shell.dispose();
+  const releasedAtOnce = host.getRoutes().length === 0 && layoutsOf(host).length === 0 && !gate.activated();
+  await done;
+  await shell.dispose();
+  ok('U3a 释放：路由与布局当场撤掉、挂在根上下文下的插件一并释放，重复释放无害', releasedAtOnce && childReleased,
+    JSON.stringify({ releasedAtOnce, childReleased }));
+
+  const again = createCordisShell({ gate });
+  ok('U3a 释放后同一道门可再挂一次（StrictMode 的装、卸、再装），表是完整的',
+    again.activated && again.host.getRoutes().length === BUILT_IN_ROUTE_MANIFEST.length && layoutsOf(again.host).length === 2);
+  let inUse = false;
+  try { createCordisShell({ gate }); } catch { inUse = true; }
+  ok('U3a 门还占着时再建一个直接报错，不交回一个空壳', inUse && again.host.getRoutes().length === BUILT_IN_ROUTE_MANIFEST.length);
+  await again.context.fiber.dispose();
+  ok('U3a 生命周期归 Cordis 根上下文：直接停根上下文，宿主里的贡献也撤掉', again.host.getRoutes().length === 0);
+  await again.dispose();
+
+  for (const [name, actual] of [['版本不符', mismatchActual], ['无法核实', { ...matchingActual, resolvedCordisVersion: null }]]) {
+    let called = 0;
+    const closed = createCandidateShellActivationGate(expectedManifest, actual, matchingDigests);
+    const blocked = createCordisShell({ gate: closed, contributions: [() => { called += 1; return () => {}; }] });
+    ok(`U3a 门不通过（${name}）：不建上下文、不建宿主、不跑任何贡献，只交回自检报告`,
+      blocked.activated === false && blocked.host === null && blocked.context === null && called === 0
+        && blocked.report.allowCandidateShell === false && blocked.report.reasons.length > 0);
+    await blocked.dispose();
+  }
+
+  const failing = passGate();
+  const order = [];
+  let thrown = '';
+  try {
+    createCordisShell({
+      gate: failing,
+      contributions: [
+        () => { order.push('a'); return () => order.push('-a'); },
+        () => { order.push('b'); return () => order.push('-b'); },
+        () => { throw new Error('synthetic-contribution-error'); },
+      ],
+    });
+  } catch (error) { thrown = error.message; }
+  ok('U3a 贡献中途抛错：已登记的按反序撤掉、错误原样抛出、门不留在激活态',
+    thrown === 'synthetic-contribution-error' && order.join() === 'a,b,-b,-a' && !failing.activated(),
+    JSON.stringify({ thrown, order }));
+}
+
+// 10. #1108 U3b：仓内 SHA-256、启动取证、后台启用前门与本机诊断记录
+{
+  const { sha256Hex, digestBytes } = await import('../web/src/cordis-shell/sha256.ts');
+  const { assetNamesOfDocument, collectShellEvidence } = await import('../web/src/cordis-shell/boot-evidence.ts');
+  const { createShellBoot } = await import('../web/src/cordis-shell/boot.ts');
+  const { createSeededShellHost } = await import('../web/src/cordis-shell/seed.ts');
+  const { readShellSelfCheck, recordShellSelfCheckFailure, SHELL_SELF_CHECK_KEY } = await import('../web/src/cordis-shell/diagnostics.ts');
+  const { webcrypto, randomBytes, randomInt } = await import('node:crypto');
+  const enc = (text) => new TextEncoder().encode(text);
+
+  // 10a. NIST FIPS 180 示例向量
+  const NIST = [
+    ['空串', '', 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'],
+    ['abc', 'abc', 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'],
+    ['448 位', 'abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq', '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1'],
+    ['一百万个 a', 'a'.repeat(1_000_000), 'cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0'],
+  ];
+  for (const [name, input, want] of NIST) ok(`U3b SHA-256 NIST 向量：${name}`, sha256Hex(enc(input)) === want, sha256Hex(enc(input)));
+
+  // 10b. 和 crypto.subtle 随机对拍：填充边界全覆盖，外加随机长度与带偏移的子视图
+  const hex = (buf) => Buffer.from(buf).toString('hex');
+  const lengths = [...Array.from({ length: 200 }, (_, i) => i), 255, 256, 257, 4095, 4096, 4097, ...Array.from({ length: 300 }, () => randomInt(0, 5000))];
+  const wrong = [];
+  for (const length of lengths) {
+    const backing = randomBytes(length + 7);
+    const view = new Uint8Array(backing.buffer, backing.byteOffset + 3, length);
+    if (sha256Hex(view) !== hex(await webcrypto.subtle.digest('SHA-256', view))) wrong.push(length);
+  }
+  ok(`U3b SHA-256 与 crypto.subtle 随机对拍 ${lengths.length} 组一致`, wrong.length === 0, JSON.stringify(wrong.slice(0, 8)));
+
+  // 10c. 优先用 crypto.subtle；拿不到或它拒绝时用仓内实现
+  let subtleCalls = 0;
+  const spySubtle = { digest: async (alg, data) => { subtleCalls += 1; return webcrypto.subtle.digest(alg, data); } };
+  const viaSubtle = await digestBytes(enc('abc'), spySubtle);
+  const viaOwn = await digestBytes(enc('abc'), undefined);
+  const viaReject = await digestBytes(enc('abc'), { digest: async () => { throw new Error('not allowed'); } });
+  const marker = await digestBytes(enc('abc'), { digest: async () => new Uint8Array(32).fill(7).buffer });
+  ok('U3b 取摘要：有 crypto.subtle 就用它，没有或被拒时用仓内实现，写法同构建清单（sha256:hex）',
+    subtleCalls === 1 && viaSubtle === `sha256:${NIST[1][2]}` && viaOwn === viaSubtle && viaReject === viaSubtle && marker === `sha256:${'07'.repeat(32)}`,
+    JSON.stringify({ subtleCalls, viaSubtle, viaOwn, viaReject, marker }));
+
+  // 10d. 取证
+  const origin = 'http://market.example';
+  const names = assetNamesOfDocument([
+    `${origin}/assets/index-1.js`, `${origin}/assets/vendor-1.js`, `${origin}/assets/index-1.css?v=2`, `${origin}/assets/index-1.js`,
+    'http://other.example/assets/evil.js', 'chrome-extension://abc/assets/x.js', `${origin}/favicon.ico`, '/assets/relative.js', '',
+  ], origin);
+  ok('U3b 只认本站 /assets/ 下的脚本和样式（去重、去查询串、忽略别的来源和扩展注入）',
+    names.join() === 'assets/index-1.js,assets/vendor-1.js,assets/index-1.css,assets/relative.js', names.join());
+
+  const files = new Map([
+    ['/index.html', enc('<!doctype html>synthetic')],
+    ['/assets/index.js', enc('console.log(1)')],
+    ['/assets/index.css', enc('a{}')],
+  ]);
+  const digestsOfFiles = {};
+  for (const [path, bytes] of files) digestsOfFiles[path.slice(1)] = await digestBytes(bytes, undefined);
+  const bootActual = { ...matchingActual, assetDigests: digestsOfFiles };
+  const fetched = [];
+  const fakeFetch = (overrides = {}) => async (path, init) => {
+    fetched.push(`${path}|${init?.cache ?? ''}`);
+    const body = path in overrides ? overrides[path] : path === '/client-cordis-manifest.json' ? enc(JSON.stringify(bootActual)) : files.get(path);
+    if (body === undefined || body === null) return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
+    return { ok: true, status: 200, arrayBuffer: async () => body.slice().buffer };
+  };
+  const documentAssets = ['assets/index.js', 'assets/index.css'];
+  const digest = (bytes) => digestBytes(bytes, undefined);
+  const evidence = await collectShellEvidence({ fetch: fakeFetch(), documentAssets, digest });
+  ok('U3b 取证：构建清单、index.html 和文档引用的资产各取一次；清单与 index.html 不读旧缓存',
+    evidence.actual?.artifactId === bootActual.artifactId
+      && JSON.stringify(evidence.loadedAssetDigests) === JSON.stringify({ 'index.html': digestsOfFiles['index.html'], 'assets/index.js': digestsOfFiles['assets/index.js'], 'assets/index.css': digestsOfFiles['assets/index.css'] })
+      && fetched.includes('/client-cordis-manifest.json|no-cache') && fetched.includes('/index.html|no-cache') && fetched.includes('/assets/index.js|force-cache'),
+    JSON.stringify({ fetched, got: evidence.loadedAssetDigests }));
+  const noManifest = await collectShellEvidence({ fetch: fakeFetch({ '/client-cordis-manifest.json': null }), documentAssets, digest });
+  const badManifest = await collectShellEvidence({ fetch: fakeFetch({ '/client-cordis-manifest.json': enc('<html>login</html>') }), documentAssets, digest });
+  const noAsset = await collectShellEvidence({ fetch: fakeFetch({ '/assets/index.css': null }), documentAssets, digest });
+  const noDocument = await collectShellEvidence({ fetch: fakeFetch(), documentAssets: [], digest });
+  ok('U3b 取不到就记缺证据：清单缺或不是 JSON 记 null，资产取不到记空摘要，文档里一个资产都认不出时不拿 index.html 单独充数',
+    noManifest.actual === null && badManifest.actual === null && noAsset.loadedAssetDigests['assets/index.css'] === ''
+      && Object.keys(noDocument.loadedAssetDigests).length === 0,
+    JSON.stringify({ noAsset: noAsset.loadedAssetDigests, noDocument: noDocument.loadedAssetDigests }));
+
+  // 10e. 后台启用与回落
+  const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, String(v)); } }; };
+  const bootWith = ({ overrides = {}, storage = memory(), errors = [], fetchImpl, assets = documentAssets, seeded = createSeededShellHost(3) } = {}) => ({
+    storage,
+    errors,
+    seeded,
+    boot: createShellBoot({
+      seeded,
+      expected: expectedManifest,
+      collect: () => collectShellEvidence({ fetch: fetchImpl ?? fakeFetch(overrides), documentAssets: assets, digest }),
+      storage,
+      logError: (message) => errors.push(message),
+      now: () => '2026-01-01T00:00:00.000Z',
+    }),
+  });
+
+  const good = bootWith();
+  const seen = [];
+  good.boot.subscribe(() => seen.push(good.boot.getSnapshot().status));
+  const before = good.boot.getSnapshot();
+  const routesBefore = good.seeded.host.getRoutes();
+  let hostNotified = 0;
+  good.seeded.host.subscribe(() => { hostNotified += 1; });
+  const first = good.boot.start();
+  const second = good.boot.start();
+  await first;
+  const state = good.boot.getSnapshot();
+  ok('U3b 首屏宿主在自检之前就带着全部内置路由和两个布局插件', routesBefore.length === BUILT_IN_ROUTE_MANIFEST.length && good.seeded.host.getSlots(LAYOUT_SLOT_ID).length === 2);
+  ok('U3b 门通过：Cordis 根接手首屏那个宿主——不换宿主、路由表是同一个数组、宿主一次也没通知订阅者；只启动一次，不记失败不报错',
+    before.status === 'pending' && before.shell === null && first === second && state.status === 'active'
+      && state.shell.host === good.seeded.host && good.seeded.host.getRoutes() === routesBefore && hostNotified === 0
+      && seen.join() === 'active' && good.errors.length === 0 && readShellSelfCheck(good.storage).failures === 0,
+    JSON.stringify({ status: state.status, seen, errors: good.errors }));
+  ok('U3b 取快照两次是同一个对象（useSyncExternalStore 不会因此打转）', good.boot.getSnapshot() === state);
+  await state.shell.dispose();
+  ok('U3b 接手后生命周期归 Cordis 根：停掉它，首屏宿主里的路由和布局撤掉',
+    good.seeded.host.getRoutes().length === 0 && good.seeded.host.getSlots(LAYOUT_SLOT_ID).length === 0);
+
+  const cases = [
+    ['清单版本不符', { overrides: { '/client-cordis-manifest.json': enc(JSON.stringify({ ...bootActual, resolvedCordisVersion: '4.0.5' })) } }, 'fail', 'cordis-version-mismatch'],
+    ['资产被换过', { overrides: { '/assets/index.js': enc('console.log(2)') } }, 'fail', 'asset-digest-mismatch:assets/index.js'],
+    ['没有构建清单', { overrides: { '/client-cordis-manifest.json': null } }, 'unverified', 'missing-actual-build-manifest'],
+    ['取证整个抛错', { fetchImpl: async () => { throw new Error('offline'); }, assets: documentAssets }, 'unverified', 'missing-actual-build-manifest'],
+  ];
+  const shared = memory();
+  let count = 0;
+  for (const [name, options, status, reason] of cases) {
+    const bad = bootWith({ ...options, storage: shared });
+    await bad.boot.start();
+    count += 1;
+    const record = readShellSelfCheck(shared);
+    ok(`U3b 核不过（${name}）：留在现在的外壳（宿主原样、不接手）、控制台报一次、本机累计次数加一并记原因代号`,
+      bad.boot.getSnapshot().status === 'fallback' && bad.boot.getSnapshot().shell === null
+        && bad.seeded.host.getRoutes().length === BUILT_IN_ROUTE_MANIFEST.length && bad.errors.length === 1 && bad.errors[0].includes(reason)
+        && record.failures === count && record.lastStatus === status && record.lastReasons.some((r) => r.startsWith(reason)) && record.lastAt === '2026-01-01T00:00:00.000Z',
+      JSON.stringify({ state: bad.boot.getSnapshot().status, errors: bad.errors, record }));
+  }
+
+  const crashing = createShellBoot({ expected: expectedManifest, collect: async () => { throw new Error('synthetic-collect-error'); }, seeded: createSeededShellHost(), storage: shared, logError: () => {}, now: () => 'x' });
+  await crashing.start();
+  ok('U3b 取证函数自己抛错也只是回落，不让启动失败的 Promise 冒出去', crashing.getSnapshot().status === 'fallback' && readShellSelfCheck(shared).lastReasons.join() === 'boot-error');
+
+  const broken = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } };
+  const noStore = bootWith({ overrides: { '/client-cordis-manifest.json': null }, storage: broken });
+  await noStore.boot.start();
+  ok('U3b 浏览器不给用本地存储时照样回落、照样报错，不抛出', noStore.boot.getSnapshot().status === 'fallback' && noStore.errors.length === 1 && readShellSelfCheck(broken).failures === 0);
+
+  const junk = memory();
+  junk.setItem(SHELL_SELF_CHECK_KEY, '{"failures":"many","lastReasons":"x"}');
+  const fromJunk = readShellSelfCheck(junk);
+  recordShellSelfCheckFailure(junk, { status: 'fail', reasons: Array.from({ length: 40 }, (_, i) => `r${i}:${'y'.repeat(500)}`), at: 'x' });
+  const capped = readShellSelfCheck(junk);
+  ok('U3b 本机记录读到坏值按 0 次算；原因条数和长度有上限', fromJunk.failures === 0 && fromJunk.lastReasons.length === 0 && capped.failures === 1 && capped.lastReasons.length <= 8 && capped.lastReasons.every((r) => r.length <= 160));
+}
+
+// 11. #1108 E3：旧页面逐组改成 Cordis 插件登记（首屏仍同步登记；通过自检后每组由自己的插件接手）
+{
+  const { ROUTE_GROUPS, routeSegments } = await import('../web/src/cordis-shell/route-groups.ts');
+  const { createSeededShellHost } = await import('../web/src/cordis-shell/seed.ts');
+  const { createShellBoot } = await import('../web/src/cordis-shell/boot.ts');
+  const ids = (host) => host.getRoutes().map((r) => r.id);
+  const manifestIds = BUILT_IN_ROUTE_MANIFEST.map((r) => r.pluginId);
+  const shape = (routes) => JSON.stringify(routes.map((r) => [r.id, r.path, r.layout, r.source, !!r.devOnly, !!r.fallback]));
+
+  // 迁一组，在这里添一行（和 route-groups.ts 各写一遍，错一处就红）
+  const EXPECTED_GROUPS = [
+    ['wm.group.use-entry', ['wm.page.use-entry', 'wm.page.bench-reports']],
+    ['wm.group.overview', ['wm.page.home', 'wm.page.team', 'wm.page.areas', 'wm.page.access']],
+    ['wm.group.knowledge', ['wm.page.knowledge', 'wm.page.knowledge-projects', 'wm.page.knowledge-item']],
+    ['wm.group.cockpit', ['wm.page.cockpit', 'wm.page.cockpit-detail']],
+    ['wm.group.market', ['wm.page.market', 'wm.page.market-manage', 'wm.page.market-workbench-detail', 'wm.page.market-skill-detail']],
+    ['wm.group.sops', ['wm.page.sops', 'wm.page.sop-space', 'wm.page.sop-run-detail']],
+    ['wm.group.work-items', ['wm.page.attention', 'wm.page.work-items', 'wm.page.work-item-detail']],
+    ['wm.group.settings', ['wm.page.vault', 'wm.page.types', 'wm.page.settings']],
+  ];
+  const groupNames = EXPECTED_GROUPS.map(([name]) => name).join();
+  ok('E3 分组表和分片表一致', JSON.stringify(ROUTE_GROUPS.map((g) => [g.name, g.pluginIds])) === JSON.stringify(EXPECTED_GROUPS), JSON.stringify(ROUTE_GROUPS.map((g) => g.name)));
+  const segments = routeSegments(BUILT_IN_ROUTE_MANIFEST, ROUTE_GROUPS);
+  ok('E3 清单切段：按原顺序拼回就是原清单，组内连续，组外的段没有组名',
+    segments.flatMap((s) => s.entries.map((e) => e.pluginId)).join() === manifestIds.join()
+      && segments.filter((s) => s.group).map((s) => s.group).join() === groupNames
+      && segments.every((s, i) => i === 0 || s.group !== segments[i - 1].group));
+  const rejects = (groups) => { try { routeSegments(BUILT_IN_ROUTE_MANIFEST, groups); return false; } catch { return true; } };
+  ok('E3 分组写错直接报错：不连续、认不出的插件 ID、同一页进两组、重名',
+    rejects([{ name: 'wm.group.a', pluginIds: ['wm.page.cockpit', 'wm.page.settings'] }])
+      && rejects([{ name: 'wm.group.a', pluginIds: ['wm.page.nope'] }])
+      && rejects([{ name: 'wm.group.a', pluginIds: ['wm.page.cockpit'] }, { name: 'wm.group.b', pluginIds: ['wm.page.cockpit'] }])
+      && rejects([{ name: 'wm.group.a', pluginIds: ['wm.page.cockpit'] }, { name: 'wm.group.a', pluginIds: ['wm.page.settings'] }]));
+
+  const plain = createShellHost(0);
+  plain.registerBuiltInRoutes();
+  const seeded = createSeededShellHost(0);
+  ok('E3 分组登记出来的首屏路由表和不分组时逐条相同（同步，不等任何东西）', shape(seeded.host.getRoutes()) === shape(plain.getRoutes()));
+
+  const boot = createShellBoot({
+    expected: expectedManifest,
+    collect: async () => ({ actual: matchingActual, loadedAssetDigests: matchingDigests }),
+    seeded, storage: null, logError: () => {}, now: () => 'x',
+  });
+  const before = seeded.host.getRoutes();
+  let notified = 0;
+  const unsubscribe = seeded.host.subscribe(() => { notified += 1; });
+  let statesAtPublish = null;
+  boot.subscribe(() => { statesAtPublish = [...boot.getSnapshot().shell.groups.values()].map((f) => f.state); });
+  await boot.start();
+  const { shell, status } = boot.getSnapshot();
+  ok('E3 接手：每组一个已经装好的 Cordis 插件，路由表是同一个数组、订阅者一次也没被通知',
+    status === 'active' && [...shell.groups.keys()].join() === groupNames && seeded.host.getRoutes() === before && notified === 0,
+    JSON.stringify({ status, notified }));
+  ok('E3 宣布接手成功的那一刻，各组插件已经装好', JSON.stringify(statesAtPublish) === JSON.stringify(EXPECTED_GROUPS.map(() => 2)), JSON.stringify(statesAtPublish));
+  unsubscribe();
+  // 逐组：各自停掉，恰好少掉这一组的路由，别的原顺序不动
+  const removed = new Set();
+  for (const [name, pluginIds] of EXPECTED_GROUPS) {
+    await shell.groups.get(name).dispose();
+    for (const id of pluginIds) removed.add(id);
+    const want = manifestIds.filter((id) => !removed.has(id)).join();
+    ok(`E3 停掉 ${name}：恰好再少这 ${pluginIds.length} 条，其余原顺序不动`, ids(seeded.host).join() === want, ids(seeded.host).join());
+  }
+  await shell.dispose();
+  ok('E3 停掉整个外壳：路由与布局全撤', ids(seeded.host).length === 0 && seeded.host.getSlots(LAYOUT_SLOT_ID).length === 0);
+
+  const early = createSeededShellHost(0);
+  const gate2 = createCandidateShellActivationGate(expectedManifest, matchingActual, matchingDigests);
+  const { createCordisShell } = await import('../web/src/cordis-shell/cordis-root.ts');
+  const hasty = createCordisShell({ gate: gate2, host: early.host, contributions: early.handover, groups: early.groups });
+  const stopping = hasty.dispose();
+  const gone = ids(early.host).join();
+  await stopping;
+  ok('E3 组插件还没装好就停外壳：这一组的路由在调用当下就撤掉，之后也不回来', gone === '' && ids(early.host).length === 0, gone);
+
+  const broken = createSeededShellHost(0);
+  const errors = [];
+  const failing = createShellBoot({
+    expected: expectedManifest,
+    collect: async () => ({ actual: matchingActual, loadedAssetDigests: matchingDigests }),
+    seeded: { ...broken, groups: [{ name: 'wm.group.broken', contribution: () => { throw new Error('synthetic-group-error'); } }] },
+    storage: null, logError: (m) => errors.push(m), now: () => 'x',
+  });
+  await failing.start();
+  ok('E3 某组接手出错：按回落处理，首屏的路由一条不少', failing.getSnapshot().status === 'fallback' && errors.length === 1 && ids(broken.host).join() === manifestIds.join());
+}
+
 console.log(`\ncordis-shell-step1-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

@@ -1301,6 +1301,8 @@
       "archive_verified INTEGER NOT NULL DEFAULT 0",
       "policy_priority TEXT NOT NULL DEFAULT ''",
       "adoption_status TEXT NOT NULL DEFAULT 'evidence_only'",
+      "run_by TEXT NOT NULL DEFAULT ''",
+      "idempotency_key TEXT NOT NULL DEFAULT ''",
       "created_at TEXT NOT NULL"
     ],
     "work_item_verify_spec_bindings": [
@@ -1620,6 +1622,7 @@
     "idx_wi_verify_confirm_item ON work_item_verify_spec_confirmations: CREATE INDEX idx_wi_verify_confirm_item ON work_item_verify_spec_confirmations (item_id, revision DESC)",
     "idx_wi_verify_manifests_idem ON work_item_verify_delivery_manifests: CREATE UNIQUE INDEX idx_wi_verify_manifests_idem ON work_item_verify_delivery_manifests (item_id, idempotency_key) WHERE idempotency_key <> ''",
     "idx_wi_verify_manifests_item ON work_item_verify_delivery_manifests: CREATE INDEX idx_wi_verify_manifests_item ON work_item_verify_delivery_manifests (item_id, revision DESC)",
+    "idx_wi_verify_runs_idem ON work_item_verify_run_refs: CREATE UNIQUE INDEX idx_wi_verify_runs_idem ON work_item_verify_run_refs (item_id, idempotency_key) WHERE idempotency_key <> ''",
     "idx_wi_verify_runs_item ON work_item_verify_run_refs: CREATE INDEX idx_wi_verify_runs_item ON work_item_verify_run_refs (item_id, created_at DESC)",
     "idx_wi_verify_spec_active ON work_item_verify_spec_bindings: CREATE UNIQUE INDEX idx_wi_verify_spec_active ON work_item_verify_spec_bindings (item_id) WHERE status = 'active'",
     "idx_wi_verify_spec_item ON work_item_verify_spec_bindings: CREATE INDEX idx_wi_verify_spec_item ON work_item_verify_spec_bindings (item_id, revision DESC)",

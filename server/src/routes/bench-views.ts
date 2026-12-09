@@ -222,7 +222,28 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   };
   const ctxOf = (req: express.Request, actor: string, note?: unknown) => ({ actor: auditActor(req, actor), idemActor: actor, at: Date.now(), idemKey: str(req.headers['idempotency-key']), note: str(note) });
 
-  const rawRows = express.raw({ type: () => true, limit: BENCH_LIMITS.datasetBytes + 1_000_000 });
+  // 行写入的收包上限按 op 取（#1438 裁定）：整份替换封 replaceBytes（32 MB），追加/更新/删行封 writeBytes（16 MB），
+  // 各加 1 MB 余量；不再跟着 datasetBytes（320 MB）走——库存上限不等于一次请求能带的上限。
+  const rawRows = express.raw({ type: () => true, limit: BENCH_LIMITS.replaceBytes + 1_000_000 });
+  // #1438 裁定（属主 2026-12-08）：同一进程同时只收一个「大」rows 请求体。32 MB 封顶后单个请求内存有界，
+  // 但几个大包并发进来仍会把市场进程内存叠高（预审实测 317 MB 体常驻多约 1.5 GB）；加闸成本小，所以加。
+  // 「大」按请求头 content-length 判：超过 writeBytes 的一半（8 MB，与「一次写入 16 MB」同量级）算大；
+  // 头缺失或不可解析的按大处理（宁可多挡）。小请求（绝大多数追加/删行）不受闸影响。
+  // 闸在 op 合法性之后、收包之前：抢不到的请求立刻 429（Retry-After 2 秒），不排队不占内存；
+  // 到手闸的请求在收包+写入结束（或中途失败）后释放（finally）。
+  let bigBodyInFlight: { size: number } | null = null;
+  const isBigBody = (req: express.Request): boolean => {
+    const len = Number(req.headers['content-length']);
+    return !Number.isSafeInteger(len) || len > BENCH_LIMITS.writeBytes / 2;
+  };
+  const bigBodyGate = (req: express.Request, res: express.Response): boolean => {
+    if (!isBigBody(req)) return true;
+    if (bigBodyInFlight === null) { bigBodyInFlight = { size: Number(req.headers['content-length'] ?? 0) }; return true; }
+    res.setHeader('Retry-After', '2'); // 先设头再发应答：应答一发出去头就定死了
+    res.status(429).json({ error: 'big_write_busy', message: '已有一个大请求体（>8 MB）的行写入在进行，同一进程同时只收一个；稍后重试' });
+    return false;
+  };
+  const bigBodyRelease = (): void => { bigBodyInFlight = null; };
   /** 一条「在某个台上做一件事」的路由：先判权限，再核台登记过，然后把台库交给 fn */
   const on = (action: string, fn: (req: express.Request, res: express.Response, s: BenchStore, actor: string, fence: ReturnType<typeof captureBenchStorageFence> | undefined) => Promise<unknown>) => wrap(async (req, res) => {
     const fence = ['bench-store.report-bind', 'bench-store.report-generate', 'bench-store.view-put', 'bench-store.view-rollback'].includes(action) ? captureBenchStorageFence() : undefined;
@@ -351,9 +372,12 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     on('bench-store.rows-write', async (req, res, s, actor) => {
       const op = OPS.get(String(req.query.op ?? ''));
       if (!op) throw new BenchError('invalid', 'op 须为 replace、upsert、append、delete 之一');
-      await new Promise<void>((ok, no) => rawRows(req, res, (e?: unknown) => (e ? no(e) : ok())));
-      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-      return s[op](req.params.name, body, ctxOf(req, actor, req.query.note));
+      if (!bigBodyGate(req, res)) return;
+      try {
+        await new Promise<void>((ok, no) => rawRows(req, res, (e?: unknown) => (e ? no(e) : ok())));
+        const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        return await s[op](req.params.name, body, ctxOf(req, actor, req.query.note));
+      } finally { bigBodyRelease(); }
     }));
   app.post('/api/bench-views/:bench/query', { action: 'bench-store.query', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.query', (req, _res, s) => {
     const b = (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}) as { query?: unknown; params?: unknown };
