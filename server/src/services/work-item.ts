@@ -84,6 +84,9 @@ export type Fact = {
   seat?: string;
   /** 阶段七：回执信封里的 artifacts（cleanArtifacts 洗过）；带了就并进事项的 outputs */
   artifacts?: { kind: string; id: string }[];
+  /** #941 收尾（c851f6e4 第 3 件）：人点的决定与最近一次机器判定不一致时标 true（机器 FAIL 人验收、机器 PASS 人打回）；
+   *  与 reason 一起由 decision 入口要求并落进日志 detail——M7 的「人点 done 有 PASS run 或带理由或有意覆盖」认它 */
+  override?: boolean;
 };
 
 type Row = { from: readonly WorkItemState[]; fact: Fact['kind']; when: (f: Fact) => boolean; to: WorkItemState; note: string };

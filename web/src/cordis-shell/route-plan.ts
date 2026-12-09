@@ -3,10 +3,11 @@
  *
  * - 内置页只放行清单里登记过的（插件 ID、路径、布局都对得上）：运行时往宿主里多登记什么，也长不出内置路由；
  * - 顺序沿用原写法：生命周期页及之前的内置页 → 扩展页 → 其余内置页，`*` 兜底由 App.tsx 自己写在最后；
- * - 扩展页这一片还不进宿主：渲染照原样，和内置页同名时谁生效仍由上面的先后顺序决定，这里只负责把它指出来。
+ * - 扩展页的组件和先后顺序仍由 App.tsx 写；宿主只管它们的登记和释放（extensionRouteShown）。和内置页同名时谁生效
+ *   由上面的先后顺序决定，这里只负责把它指出来。
  */
 import { BUILT_IN_ROUTE_MANIFEST, type ShellRouteLayout } from './route-manifest.ts';
-import type { ShellRouteContribution } from './shell-registry.ts';
+import { extensionRouteId, type ShellRouteContribution } from './shell-registry.ts';
 
 const LIFECYCLE_PLUGIN_ID = 'wm.page.lifecycle';
 
@@ -59,4 +60,16 @@ export function extensionRouteOverlaps(extensions: readonly { readonly name: str
     }
   }
   return overlaps;
+}
+
+/**
+ * 构建期扩展的某条路由现在该不该渲染：归宿主的（`owned`）跟着宿主走，宿主里撤了就不渲染；不归宿主的（全景页特例、
+ * 宿主不收的写法）照旧渲染。
+ */
+export function extensionRouteShown(hostRoutes: readonly ShellRouteContribution[], owned: ReadonlySet<string>): (extensionName: string, path: string) => boolean {
+  const present = new Set(hostRoutes.map((route) => route.id));
+  return (extensionName, path) => {
+    const id = extensionRouteId(extensionName, path);
+    return !owned.has(id) || present.has(id);
+  };
 }

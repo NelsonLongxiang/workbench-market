@@ -17,6 +17,7 @@ import { takeDropTicket } from '../dataset-drop-tickets.ts';
 import { createHash } from 'node:crypto';
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
 import { BENCH_TOOL_DEFS, BENCH_TOOL_NAMES, REPORT_PREFLIGHT_TOOLS } from '../bench-mcp-tools.ts';
+import { notifyToolsChanged } from '../mcp-tool-list-bus.ts';
 import { svc } from '../context.ts';
 import { DIMENSION_ID_RE, type ReportDimensionService } from './report-dimension.ts';
 import { generateReport, listReports, readReport, respondReport, type ReportImageConfig } from './bench-report.ts';
@@ -305,6 +306,7 @@ export function decideBenchRequest(bench: string, id: number, approve: unknown, 
     db.prepare('UPDATE bench_mcp_requests SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ?').run(approve ? 'approved' : 'rejected', actor, at, why, id);
     audit(bench, sessionId, approve ? 'approve' : 'reject', tools, actor, at, id, why);
     db.exec('COMMIT');
+    if (approve) notifyToolsChanged(sessionId);
     return { ok: true, id, status: approve ? 'approved' : 'rejected', granted: approve ? tools : [] };
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
@@ -327,6 +329,7 @@ export function setBenchGrants(bench: string, input: unknown, actor: string, at:
     if (added.length) audit(bench, sessionId, 'grant', added, actor, at, null, why);
     if (removed.length) audit(bench, sessionId, 'revoke', removed, actor, at, null, why);
     db.exec('COMMIT');
+    notifyToolsChanged(sessionId);
     return { ok: true, session: o.session, tools, added, removed };
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 }

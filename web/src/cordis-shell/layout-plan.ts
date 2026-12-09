@@ -75,10 +75,11 @@ export function pathMatchesPattern(pattern: string, pathname: string): boolean {
   return at === have.length;
 }
 
-/** 这个路径该用哪种布局：宿主里登记的第一条匹配的路由（兜底路由不算）说了算；都不匹配，沿用原规则。 */
+/** 这个路径该用哪种布局：宿主里登记的第一条匹配的内置路由（兜底路由不算）说了算；都不匹配，沿用原规则。
+ *  扩展路由不参与：扩展页只在带侧栏的分支里渲染，选布局和它们没进宿主时一样。 */
 export function layoutOfPath(pathname: string, routes: readonly ShellRouteContribution[]): ShellRouteLayout {
   for (const route of routes) {
-    if (route.fallback) continue;
+    if (route.fallback || route.source === 'extension') continue;
     if (pathMatchesPattern(route.path, pathname)) return route.layout;
   }
   return pathname.startsWith('/use/') ? 'frameless-use' : 'shell';

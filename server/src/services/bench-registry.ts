@@ -19,6 +19,7 @@ import { BenchError } from '../bench-query.ts';
 import { BENCH_SLUG_RE } from './bench-store-core.ts';
 import { benchStoreExists } from './bench-store.ts';
 import { boundSql } from './team-binding-sql.ts';
+import { notifyToolsChangedMany } from '../mcp-tool-list-bus.ts';
 
 export type BenchBinding = { department_id: string; team_host: string; team: string };
 export type BenchEntry = { slug: string; title: string; created_by: string; created_at: number; workbench_id: number | null } & BenchBinding;
@@ -193,12 +194,16 @@ export function bindBench(slug: string, input: unknown, actor: string, at: numbe
       db.prepare('INSERT INTO bench_bind_audit (slug, action, before, after, actor, note, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(slug, b.department_id ? 'bind' : 'unbind', bindingText(cur), bindingText(b), actor, note, at);
     }
     let revoked = 0, rejected = 0;
+    const revokedSessions: number[] = [];
     if (cur.department_id !== b.department_id) {
       const why = `台改绑（${bindingText(cur) || '没绑'} → ${bindingText(b) || '没绑'}），原来的授予收回`;
       const held = db.prepare('SELECT session_id, tool FROM bench_mcp_grants WHERE bench = ? ORDER BY session_id, tool').all(slug) as { session_id: number; tool: string }[];
       const bySession = new Map<number, string[]>();
       for (const g of held) bySession.set(g.session_id, [...(bySession.get(g.session_id) ?? []), g.tool]);
-      for (const [sessionId, tools] of bySession) db.prepare('INSERT INTO bench_mcp_audit (bench, session_id, action, tools, actor, note, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(slug, sessionId, 'revoke', JSON.stringify(tools), actor, why, at);
+      for (const [sessionId, tools] of bySession) {
+        revokedSessions.push(sessionId);
+        db.prepare('INSERT INTO bench_mcp_audit (bench, session_id, action, tools, actor, note, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(slug, sessionId, 'revoke', JSON.stringify(tools), actor, why, at);
+      }
       revoked = Number(db.prepare('DELETE FROM bench_mcp_grants WHERE bench = ?').run(slug).changes);
       // 没定的申请逐条驳回，各留一行痕（和人手驳回的留痕同一个样子）。写成卡片号的申请也算这个台的
       const refs = benchAliases(cur);
@@ -209,6 +214,7 @@ export function bindBench(slug: string, input: unknown, actor: string, at: numbe
       }
     }
     db.exec('COMMIT');
+    notifyToolsChangedMany(revokedSessions);
     return { bench: { ...cur, ...b }, changed, revoked_mcp_grants: revoked, rejected_mcp_requests: rejected };
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
@@ -301,6 +307,7 @@ export function removeCardBench(workbenchId: number, actor: string, at: number, 
   try {
     const cur = benchOfCard(workbenchId);
     const slug = cur?.slug ?? null;
+    let removedSessions: number[] = [];
     if (slug) {
       const why = `卡片 ${workbenchId} 已删${note ? `：${note}` : ''}`;
       const held = db.prepare('SELECT session_id, tool FROM bench_mcp_grants WHERE bench = ? ORDER BY session_id, tool').all(slug) as { session_id: number; tool: string }[];
@@ -308,6 +315,7 @@ export function removeCardBench(workbenchId: number, actor: string, at: number, 
       for (const g of held) bySession.set(g.session_id, [...(bySession.get(g.session_id) ?? []), g.tool]);
       for (const [sessionId, tools] of bySession) db.prepare('INSERT INTO bench_mcp_audit (bench, session_id, action, tools, actor, note, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(slug, sessionId, 'revoke', JSON.stringify(tools), actor, why, at);
       db.prepare('DELETE FROM bench_mcp_grants WHERE bench = ?').run(slug);
+      removedSessions = [...bySession.keys()];
       db.prepare('DELETE FROM bench_report_archives WHERE bench = ?').run(slug);
       db.prepare('DELETE FROM bench_report_subject_names WHERE bench = ?').run(slug);
       const refs = benchAliases(cur!);
@@ -320,6 +328,7 @@ export function removeCardBench(workbenchId: number, actor: string, at: number, 
     }
     deleteCard(slug);
     db.exec('COMMIT');
+    notifyToolsChangedMany(removedSessions);
     return slug;
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 }

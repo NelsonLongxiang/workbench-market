@@ -149,6 +149,43 @@ try {
   const cat = r.json?.catalog?.find((t) => t.name === 'dataset_list');
   check(cat?.bench_scoped === true && cat?.scope === '必须限定到台' && cat?.granted === false && Array.isArray(cat?.granted_benches) && cat.granted_benches.length === 0 && /bench:/.test(r.json?.how_to_request_bench ?? ''), 'access_info：标着「必须限定到台」，还没有授予，写明怎么申请', cat);
 
+  console.log('一之二、授予变更后通知在线会话（#1452）');
+  const init1452 = await srv.call('POST', '/mcp', { headers: { authorization: 'Bearer ' + A.token }, body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '0' } } } });
+  check(init1452.json?.result?.capabilities?.tools?.listChanged === true, '#1452 initialize 声明 tools.listChanged', init1452.text.slice(0, 180));
+  const anonGet = await srv.call('GET', '/mcp');
+  check(anonGet.status === 401, '#1452 没令牌的 GET /mcp 仍是 401，不把流挂给匿名', anonGet.status);
+  let sseBuf = '';
+  const sseReq = httpRequest(srv.base + '/mcp', { method: 'GET', headers: { authorization: 'Bearer ' + A.token, accept: 'text/event-stream' } }, (res) => {
+    res.setEncoding('utf8');
+    res.on('data', (c) => { sseBuf += c; });
+  });
+  sseReq.end();
+  const noteCount = () => sseBuf.split('notifications/tools/list_changed').length - 1;
+  const waitNote = async (from) => {
+    const end = Date.now() + 2500;
+    while (Date.now() < end) { if (noteCount() > from) return noteCount(); await sleep(40); }
+    return noteCount();
+  };
+  await sleep(200);
+  check(sseBuf.includes(':ok'), '#1452 有效会话 GET /mcp 挂上 SSE', sseBuf.slice(0, 80));
+  let notes = noteCount();
+  const granted = await srv.call('PUT', '/api/bench-views/demo/mcp-grants', { ...mgr, body: { session: 'sess-a', tools: ['dataset_list'], note: '1452' } });
+  const afterGrant = await waitNote(notes);
+  const namesAfter = await listed(srv, A.token);
+  check(granted.status === 200 && afterGrant > notes && namesAfter.includes('dataset_list'), '#1452 台上授予一变：SSE 收到 tools/list_changed，tools/list 里出现 dataset_list', { status: granted.status, notes: afterGrant, names: namesAfter.filter((n) => BENCH_TOOLS.includes(n)), sse: sseBuf.slice(0, 120) });
+  notes = afterGrant;
+  const revoked = await srv.call('PUT', '/api/bench-views/demo/mcp-grants', { ...mgr, body: { session: 'sess-a', tools: [], note: '收回' } });
+  const afterRevoke = await waitNote(notes);
+  const namesBack = await listed(srv, A.token);
+  check(revoked.status === 200 && afterRevoke > notes && !namesBack.includes('dataset_list'), '#1452 收回之后再通知一次，目录里没有了', { status: revoked.status, notes: afterRevoke });
+  notes = afterRevoke;
+  const sessGrant = await srv.call('PUT', '/api/mcp/sessions/' + A.id + '/grants', { ...admin, body: { grants: ['workbench_list'] } });
+  const afterSess = await waitNote(notes);
+  const namesSess = await listed(srv, A.token);
+  check(sessGrant.status === 200 && afterSess > notes && namesSess.includes('workbench_list'), '#1452 会话 grants 变更同样通知，目录跟上', { status: sessGrant.status, notes: afterSess, body: sessGrant.text.slice(0, 160) });
+  await srv.call('PUT', '/api/mcp/sessions/' + A.id + '/grants', { ...admin, body: { grants: [] } });
+  sseReq.destroy();
+
   console.log('二、申请');
   r = await tool(srv, A.token, 'access_request', { tools: ['dataset_list'], reason: 'x' });
   check(r.isError && /必须限定到台/.test(r.text) && /dataset_list@bench:/.test(r.text), '不带台：拒，提示写成 工具@bench:台', r.text.slice(0, 120));

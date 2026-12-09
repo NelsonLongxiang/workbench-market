@@ -891,6 +891,15 @@ export class WorkItemVerifyService extends Service {
    * 才 archive_verified=1；坏包/核验不过/摘要或 id 不一致 → 引用照存但
    * adoption_status=ignored_unverified（读面显示「判不了」，不进入后续任何自动采纳）。
    */
+  /** #941 收尾（c851f6e4 第 3 件）：这件事项最近一次归档核过的 run 引用的 overall；没有核过的返回 null。
+   *  人点验收/打回与机器判定不一致的判定（override 留痕）用；SQL 只在 services/ 里（tech-route 的 sql-outside-services 预算）。 */
+  latestVerifiedRunOverall(itemId: string): string | null {
+    const row = db.prepare(
+      'SELECT overall FROM work_item_verify_run_refs WHERE item_id = ? AND archive_verified = 1 ORDER BY created_at DESC, id DESC LIMIT 1'
+    ).get(itemId) as { overall: string } | undefined;
+    return row?.overall ?? null;
+  }
+
   async triggerEvidenceRun(
     item: Pick<WorkItemRow, 'id' | 'priority'>,
     input: TriggerEvidenceRunInput,
