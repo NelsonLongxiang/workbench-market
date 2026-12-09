@@ -9,6 +9,7 @@
  *
  *   node scripts/bench-big-body-gate-test.mjs
  */
+import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -84,24 +85,34 @@ try {
   const bigBody = JSON.stringify(bigRows(1));
   const smallBody = JSON.stringify([{ id: 900001, v: 'small' }]);
   ok(Buffer.byteLength(bigBody) > 8 * 1024 * 1024 && Buffer.byteLength(bigBody) < 32 * 1024 * 1024, '（准备）大包真的超过 8 MB 阈值、且小于 32 MB replaceBytes', Buffer.byteLength(bigBody));
-  // 造一个大包在途：发起后不等完成，立刻发第二个
-  const first = fetch(base + `/api/bench-views/${ref}/datasets/big_ds/rows?op=replace`, { method: 'POST', headers: { cookie: `session_id=${session}`, 'x-forwarded-for': REMOTE['x-forwarded-for'], 'content-type': 'application/json' }, body: bigBody }).then(async (r) => ({ status: r.status, text: await r.text() }));
-  await sleep(150);
-  const second = await fetch(base + `/api/bench-views/${ref}/datasets/big_ds/rows?op=replace`, { method: 'POST', headers: { cookie: `session_id=${session}`, 'x-forwarded-for': REMOTE['x-forwarded-for'], 'content-type': 'application/json' }, body: bigBody });
-  const secondText = await second.text();
-  ok(second.status === 429 && secondText.includes('big_write_busy'), '#1438 大包闸：第一个大包进行中，第二个并发大包立刻 429 big_write_busy', { status: second.status, text: secondText.slice(0, 160) });
+  // 造一个大包在途：声明整个长度、只发一半请求体就停住。闸在收包之前拿、写完才放，停多久它就占多久，不靠时间赛跑
+  const rowsPath = `/api/bench-views/${ref}/datasets/big_ds/rows`;
+  const bytes = Buffer.from(bigBody);
+  const held = request({ host: '127.0.0.1', port, method: 'POST', path: `${rowsPath}?op=replace`,
+    headers: { cookie: `session_id=${session}`, 'x-forwarded-for': REMOTE['x-forwarded-for'], 'content-type': 'application/json', 'content-length': bytes.length } });
+  const first = new Promise((resolve, reject) => {
+    held.on('error', reject);
+    held.on('response', (r) => { let text = ''; r.on('data', (d) => { text += d; }); r.on('end', () => resolve({ status: r.statusCode, text })); });
+  });
+  held.write(bytes.subarray(0, bytes.length >> 1));
+  // 第二个大包：第一个的请求头到服务端之前它可能抢先进去（照常写成功），所以撞到闸为止最多试几次
+  let second = null;
+  for (let i = 0; i < 20 && second?.status !== 429; i++) {
+    await sleep(100);
+    second = await call('POST', `${rowsPath}?op=replace`, { session, raw: bigBody });
+  }
+  ok(second.status === 429 && second.text.includes('big_write_busy'), '#1438 大包闸：第一个大包进行中，第二个并发大包立刻 429 big_write_busy', { status: second.status, text: second.text.slice(0, 160) });
   ok(second.headers.get('retry-after') === '2', '#1438 大包闸：429 带 Retry-After 2', second.headers.get('retry-after'));
-  // 小包是 replace（大包是 replace 会整份覆盖）——改成等大包落地后再追加，避免主键/整份替换互相覆盖；
-  // 闸的正负向已由上面两条断言覆盖（大包进行中第二个大包 429）；这里验证「闸不挡小请求」：
-  // 小包在大包进行中发出，闸放它过去（不等大包），它排在台库写入队列里，大包完成后它照常写进去
-  const smallPromise = call('POST', `/api/bench-views/${ref}/datasets/big_ds/rows?op=append`, { session, raw: smallBody });
+  // 大包还停在半路上时发小包：闸放它过去，不等大包
+  const smallDuring = await call('POST', `${rowsPath}?op=append`, { session, raw: smallBody });
+  ok(smallDuring.status === 200, '#1438 大包闸：大包进行中，小请求不被闸挡', { status: smallDuring.status, text: smallDuring.text.slice(0, 120) });
+  held.end(bytes.subarray(bytes.length >> 1));
   const firstResult = await first;
   ok(firstResult.status === 200, '#1438 大包闸：单个大包放行并写成功', { status: firstResult.status, text: firstResult.text.slice(0, 120) });
-  const smallDuring = await smallPromise;
-  ok(smallDuring.status === 200, '#1438 大包闸：大包进行中，小请求不被闸挡（放过去、排在写入队列里照常写）', { status: smallDuring.status, text: smallDuring.text.slice(0, 120) });
+  // 大包是整份替换，会盖掉它在途时写进的小包；落地之后再追加一次，核两者都在
+  await call('POST', `${rowsPath}?op=append`, { session, raw: smallBody });
   const after = await bv('GET', `/${ref}/datasets`);
   ok((after.json?.datasets ?? []).find((d) => d.name === 'big_ds')?.row_count === 1201, '#1438 大包闸：之后数据就位（大包 1200 行 + 小包 1 行）', show((after.json?.datasets ?? []).map((d) => [d.name, d.row_count])));
-  // 闸释放后第二个大包能进来
   const third = await call('POST', `/api/bench-views/${ref}/datasets/big_ds/rows?op=replace`, { session, raw: JSON.stringify(bigRows(1)) });
   ok(third.status === 200, '#1438 大包闸：闸释放后下一个大包照常进来', { status: third.status });
   await child.kill('SIGTERM');
