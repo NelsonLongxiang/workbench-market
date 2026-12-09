@@ -607,6 +607,14 @@ function removeTree(dir) {
   catch (e) { console.warn(`  ⚠ 临时目录没删干净（不影响结果）：${dir}：${e?.code ?? e?.message ?? e}`); }
 }
 
+// 每个套件的墙钟上限。缺省 5 分钟对其余套件够用（时间最长的 grants-smoke 约 40 秒）；
+// judgment-compare-zero-test.mjs 例外：它自己不干活，整个回放（route-replay-test.mjs）都得在它一个进程里跑完。
+// CI 上实测 297 秒（09:30:35→09:35:32），离 5 分钟只差 3 秒——等于把「正常跑完」和「超时被杀」压在同一根线上，
+// 机器一忙就被 SIGKILL，再被 broken() 判成「没跑成（不算变红）」，和真正的检查不过混在一起（#1460）。
+// 本机（12 核、负载约 3）实测超过 12 分钟还没跑完，所以给到 25 分钟，留足慢机器与负载的余量。
+const SUITE_TIMEOUT_MS = { 'judgment-compare-zero-test.mjs': 25 * 60 * 1000 };
+const DEFAULT_SUITE_TIMEOUT_MS = 5 * 60 * 1000;
+
 // 跑的是副本里的脚本：夹具也在副本里，改坏夹具的变体才作数
 const run = (script, tree) => new Promise((done) => {
   const child = spawnTestTree(process.execPath, [join(tree, 'scripts', script), '--root', tree], { cwd: tree, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -615,11 +623,15 @@ const run = (script, tree) => new Promise((done) => {
   child.stdout.on('data', (b) => out.push(b));
   child.stderr.on('data', (b) => err.push(b));
   // 超时：整组杀掉（不只是套件本身）
-  const timer = setTimeout(() => { if (WIN) killTestTreeSync(child); else { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* 已退出 */ } } }, 5 * 60 * 1000);
+  const timeoutMs = SUITE_TIMEOUT_MS[script] ?? DEFAULT_SUITE_TIMEOUT_MS;
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; if (WIN) killTestTreeSync(child); else { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* 已退出 */ } } }, timeoutMs);
   child.on('close', (code) => {
     clearTimeout(timer);
     const result = testTreeResult(child, code);
-    const r = { status: typeof result.code === 'number' ? result.code : null, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') + (result.error || '') };
+    // 被本脚本的超时杀掉的，说清楚是超时（不是「实例没起来」），读日志的人才知道该加时限还是查别处
+    const note = timedOut ? `\n被杀：超过上限 ${Math.round(timeoutMs / 60000)} 分钟\n` : '';
+    const r = { status: typeof result.code === 'number' ? result.code : null, stdout: Buffer.concat(out).toString('utf8') + note, stderr: Buffer.concat(err).toString('utf8') + (result.error || '') + note };
     reap(child.pid).then(() => done(r));
   });
 });
