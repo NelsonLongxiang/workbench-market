@@ -44,6 +44,7 @@ import { KnowledgeService } from './services/knowledge.ts';
 import { WorkItemService } from './services/work-item.ts';
 import { WorkItemMaterialService } from './services/work-item-material.ts';
 import { WorkItemVerifyService } from './services/work-item-verify.ts';
+import { WorkItemVerifyPolicyService } from './services/work-item-verify-policy.ts';
 import { WorkItemSpecCheckService } from './services/work-item-spec-check.ts';
 import { AttentionService } from './services/attention.ts';
 import { A2aPeerService } from './services/a2a-peers.ts';
@@ -102,6 +103,7 @@ await Promise.all([
   WorkItemService,
   WorkItemMaterialService,
   WorkItemVerifyService,
+  WorkItemVerifyPolicyService,
   WorkItemSpecCheckService,
   AttentionService,
   A2aPeerService,

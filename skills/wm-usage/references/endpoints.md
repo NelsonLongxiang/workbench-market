@@ -10,6 +10,7 @@
 | 我的团队与席位（本人） | GET /api/teams/mine（本人被标记为个人助理的生效席位带 `assistant: true`） |
 | 标记/取消个人助理席位 | POST /api/teams/assistant（和分配席位同一权限；只对已认领团队里已分配的席位；`WM_ASSISTANT_SEAT_MARK=off` 时 404） |
 | 事项目标验收（只读） | GET /api/work-items/<id>/verify（看不到事项时 404，未登录 401；编号格式不对 400、跨源 403、身份源不可用 502） |
+| 事项验收元审计（M7，只读） | GET /api/work-items/verify-audit（未登录 401；非管理层 403；管理层或管理口令可读。自动采纳策略开着时审计三类不变量：自动 done 有当前绑定且核过的 PASS、自动打回只认 FAIL 且同事项 ≤3、P0/P1 无自动事实；只读不修） |
 | 技能（市场里的分类） | /market?k=技能 |
 | 单个技能 | /market/skill/<标识> |
 | 表单提交 | POST /api/apps/<slug>/data |

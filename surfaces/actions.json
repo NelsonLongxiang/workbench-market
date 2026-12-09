@@ -205,6 +205,7 @@
       "GET /api/attention  -> attention.read  read",
       "POST /api/attention/answer  -> attention.answer  decide  （状态码不代表授权：能不能答由条目的来源判：先看这个人的「关注」列表里有没有这一条；转给原路由的再过写请求总门和原路由的守卫；直接实现的各自核）",
       "GET /api/work-items  -> work-items.list  read  （没认出人回 401）；细分：work-items.view-all  decide（「全部」视角只给管理层（按动作认，不按角色名；类别见 VIEW_ALL_KIND））",
+      "GET /api/work-items/verify-audit  -> work-items.verify-audit  decide  （没认出人回 401）",
       "GET /api/work-items/teams  -> work-items.teams  read",
       "POST /api/work-items  -> work-items.create  write  （状态码不代表授权：按请求判：登录的人建事项；带了领域时按这个领域的授予判（属主、管理层、领域成员），是对象范围的规则）  （没认出人回 401）；细分：area.trigger  write（在领域里触发任务：请求带了领域时，按领域的授予判）",
       "GET /api/work-items/:id  -> work-item.read  read  （没认出人回 401）",
@@ -454,7 +455,8 @@
           "change-request.reject",
           "mcp.access-approve",
           "mcp.access-reject",
-          "work-items.view-all"
+          "work-items.view-all",
+          "work-items.verify-audit"
         ]
       },
       {

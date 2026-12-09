@@ -87,6 +87,8 @@ export const BUILTINS: readonly BuiltinIdentity[] = [
       'mcp.access-reject',
       // 事项的「全部」视角、看任何一件的详情：管理层的拍板类动作；管理口令今天看得到全部，照搬登记成代属主行事
       'work-items.view-all',
+      // 事项验收的 M7 元审计（管理层读，审计全库事实）：管理口令今天能读（路由按 adminGuard/holdsManagementGrant 判），登记成代属主行事
+      'work-items.verify-audit',
     ],
   },
   {
