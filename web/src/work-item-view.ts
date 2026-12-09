@@ -135,12 +135,18 @@ export function creatorLabel(createdBy: string, creatorPrincipal?: string | null
   return by && by !== who ? `${who} · 由 ${by} 发布` : who;
 }
 
-type TimelineRow = { fact: string; fact_id?: string; detail: string; rejected?: string };
+type TimelineRow = { fact: string; fact_source?: string; fact_id?: string; detail: string; rejected?: string };
+/** #941 收尾：机器验收/打回（3c 自动策略写的，fact_source = work-item-verify）与人点的决定在时间线上分得开 */
+export const MACHINE_FACT_SOURCE = 'work-item-verify';
+export function isMachineFactRow(r: Pick<TimelineRow, 'fact' | 'fact_source'>): boolean {
+  return r.fact_source === MACHINE_FACT_SOURCE && (r.fact === 'verify' || r.fact === 'return');
+}
 /** 时间线这一行叫什么：系统替旧提问补的「答复」（接单节点又问了一次、发来了结果、作出了决定，旧提问就合上）叫「提问作废」，不当成有人答了 */
 export function timelineLabel(r: TimelineRow, facts: Record<string, string>): string {
   if (r.fact === 'answer' && (r.fact_id ?? '').includes(':closes-ask:')) return '提问作废';
   if (isProgressNote(r)) return '进展';
-  return facts[r.fact] ?? r.fact;
+  const base = facts[r.fact] ?? r.fact;
+  return isMachineFactRow(r) ? `机器${base}` : base;
 }
 
 /** 席位的进展回执在日志里记成一行备注（note=progress） */

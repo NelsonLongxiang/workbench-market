@@ -3,7 +3,7 @@
 import { Empty, Space, Tag, Timeline, Typography } from 'antd';
 import { describe, type LogRow } from '../attention-view';
 import { rowActor } from '../work-item-view';
-import { VIEWER_NONE, askIdOf, groupTimeline, stateLabel, timelineLabel, type Viewer } from '../work-item-view';
+import { VIEWER_NONE, askIdOf, groupTimeline, isMachineFactRow, stateLabel, timelineLabel, type Viewer } from '../work-item-view';
 
 /** 状态的颜色和中性叫法（不带「你」；列表页也用它）。详情页按看的人能做什么另取叫法：stateLabel */
 const STATE_COLOR: Record<string, string> = {
@@ -22,9 +22,19 @@ const REJECTED: Record<string, string> = { not_allowed: '这时候不该有这�
 function LogLine({ row, askIds, nameOf }: { row: LogRow; askIds?: Set<string>; nameOf?: (s: string) => string }) {
   const ask = askIdOf(row);
   const jump = ask && askIds?.has(ask) && !(row.fact_id ?? '').includes(':closes-ask:') ? ask : null;
+  let runId: string | null = null, overridden = false;
+  if (isMachineFactRow(row) || row.fact_source === 'work-item-verify' || row.fact === 'verify') {
+    try {
+      const d = JSON.parse(row.detail || '{}') as { run_id?: unknown; override?: unknown };
+      runId = typeof d.run_id === 'string' && d.run_id ? d.run_id : null;
+      overridden = d.override === true;
+    } catch { /* 坏 detail 当没有 */ }
+  }
   return <div data-testid="timeline-row">
     <Space wrap size={4}>
       <Typography.Text strong>{timelineLabel(row, FACT)}</Typography.Text>
+      {isMachineFactRow(row) && <Tag color="processing">机器判定</Tag>}
+      {overridden && <Tag color="warning">{'有意覆盖' + (runId ? '（对照 run ' + runId + '）' : '')}</Tag>}
       {jump && <Typography.Link data-testid="timeline-ask-link" onClick={() => document.getElementById(`ask-${jump}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>看这条提问</Typography.Link>}
       {row.from_state !== row.to_state ? <>{timelineStateTag(row, row.from_state)}→{timelineStateTag(row, row.to_state)}</> : null}
       {row.rejected && <Tag color="default">收到，未采信：{REJECTED[row.rejected] ?? row.rejected}</Tag>}
