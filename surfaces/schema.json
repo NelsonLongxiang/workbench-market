@@ -663,7 +663,10 @@
       "channel TEXT NOT NULL DEFAULT 'mcp'",
       "seat TEXT NOT NULL DEFAULT ''",
       "claimed_seat TEXT NOT NULL DEFAULT ''",
-      "token_ref TEXT NOT NULL DEFAULT ''"
+      "token_ref TEXT NOT NULL DEFAULT ''",
+      "client_addr TEXT NOT NULL DEFAULT ''",
+      "client_info TEXT NOT NULL DEFAULT ''",
+      "transport_id TEXT NOT NULL DEFAULT ''"
     ],
     "mcp_grant_audit": [
       "id INTEGER PK",
