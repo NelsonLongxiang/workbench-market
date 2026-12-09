@@ -517,6 +517,78 @@ with sync_playwright() as p:
     expect(pg.get_by_test_id('team-member')).to_have_count(2)
     expect(entrance).to_have_count(0)
     check('没有席位或负责关系的人即使能分配也看不到入口，也没有会话请求', len(requests) == before_requests)
+
+    # #1107 ④：团队页标出「我的助理」与「〈他人〉的助理」、每节点至多一助理置灰、POST /api/teams/assistant 切换及开关关闭降级
+    asst_team = claimed('合成助理部')
+    asst_team['can_assign'] = True
+    asst_team['members'] = [
+        {'seat': 'ops/00000001', 'seat_id': 's-a1', 'name': '合成采购席', 'online': True, 'active_items': 1, 'queued': 0,
+         'assigned_to': {'principal': 'user:bing', 'display_name': '丙'}, 'assistant': True},
+        {'seat': 'ops/00000002', 'seat_id': 's-a2', 'name': '合成核价席', 'online': True, 'active_items': 0, 'queued': 0,
+         'assigned_to': {'principal': 'user:bing', 'display_name': '丙'}, 'assistant': False},
+        {'seat': 'ops/00000003', 'seat_id': 's-a3', 'name': '合成物流席', 'online': True, 'active_items': 0, 'queued': 0,
+         'assigned_to': {'principal': 'user:ding', 'display_name': '丁'}, 'assistant': True},
+    ]
+    asst_host, asst_tname = asst_team['host'], asst_team['team']
+    state['teams'] = {'departments': [{'id': 'synthetic-asst', 'name': '合成助理部', 'teams': [asst_team]}]}
+    mine.update(principal='user:bing', teams=[], members=[
+        {'host': asst_host, 'team': asst_tname, 'seat': 'ops/00000001', 'seat_id': 's-a1', 'name': '合成采购席', 'assistant': True},
+        {'host': asst_host, 'team': asst_tname, 'seat': 'ops/00000002', 'seat_id': 's-a2', 'name': '合成核价席', 'assistant': False},
+    ])
+    asst_calls = []
+    asst_mode = {'disabled': False}
+
+    def on_assistant(r):
+        payload = r.request.post_data_json
+        asst_calls.append(payload)
+        if asst_mode['disabled']:
+            return fake(r, {'ok': False, 'error': 'assistant_mark_disabled'}, 404)
+        for m in asst_team['members']:
+            if m['seat'] == payload['seat'] and m['seat_id'] == payload['seat_id']:
+                m['assistant'] = bool(payload['assistant'])
+        for m in mine['members']:
+            if m['seat'] == payload['seat'] and m['seat_id'] == payload['seat_id']:
+                m['assistant'] = bool(payload['assistant'])
+        return fake(r, {'ok': True, 'assistant': bool(payload['assistant'])})
+
+    pg.route('**/api/teams/assistant', on_assistant)
+    with pg.expect_response('**/api/teams/mine'):
+        pg.reload()
+    m_cards = pg.get_by_test_id('team-member')
+    expect(m_cards).to_have_count(3)
+    c0, c1, c2 = m_cards.nth(0), m_cards.nth(1), m_cards.nth(2)
+    check('#1107 团队页本人助理卡显示「我的助理」与「取消助理」',
+          c0.get_by_test_id('team-assistant-tag').inner_text().strip() == '我的助理'
+          and c0.get_by_test_id('team-assistant-other-tag').count() == 0
+          and c0.get_by_test_id('team-assistant-unmark').is_enabled())
+    check('#1107 同节点本人另一席位「设为我的助理」置灰（每人每节点最多一个）',
+          c1.get_by_test_id('team-assistant-tag').count() == 0
+          and c1.get_by_test_id('team-assistant-mark').inner_text().strip() == '设为我的助理'
+          and c1.get_by_test_id('team-assistant-mark').is_disabled())
+    check('#1107 他人助理卡显示「丁的助理」而非「我的助理」',
+          c2.get_by_test_id('team-assistant-other-tag').inner_text().strip() == '丁的助理'
+          and c2.get_by_test_id('team-assistant-tag').count() == 0)
+
+    with pg.expect_response('**/api/teams/mine'):
+        c0.get_by_test_id('team-assistant-unmark').click()
+    expect(c0.get_by_test_id('team-assistant-tag')).to_have_count(0)
+    expect(c1.get_by_test_id('team-assistant-mark')).to_be_enabled()
+    check('#1107 取消助理发 POST /api/teams/assistant(false) 后去标签并解开同节点另一席位',
+          len(asst_calls) == 1 and asst_calls[-1] == {'host': asst_host, 'team': asst_tname, 'seat': 'ops/00000001', 'seat_id': 's-a1', 'assistant': False})
+
+    with pg.expect_response('**/api/teams/mine'):
+        c1.get_by_test_id('team-assistant-mark').click()
+    expect(c1.get_by_test_id('team-assistant-tag')).to_have_text('我的助理')
+    expect(c0.get_by_test_id('team-assistant-mark')).to_be_disabled()
+    check('#1107 设为我的助理发 POST /api/teams/assistant(true) 后换标并置灰原席位',
+          len(asst_calls) == 2 and asst_calls[-1] == {'host': asst_host, 'team': asst_tname, 'seat': 'ops/00000002', 'seat_id': 's-a2', 'assistant': True})
+
+    asst_mode['disabled'] = True
+    c1.get_by_test_id('team-assistant-unmark').click()
+    expect(pg.get_by_test_id('team-assistant-unmark')).to_have_count(0)
+    expect(pg.get_by_test_id('team-assistant-mark')).to_have_count(0)
+    check('#1107 服务端返回 404 assistant_mark_disabled 时优雅降级并收起全部助理操作按钮',
+          len(asst_calls) == 3)
     b.close()
 
 print(f'team-browser: {ok} 过 / {fail} 败')

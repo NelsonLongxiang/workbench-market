@@ -165,6 +165,8 @@ jobs:
           path: ~/.cache/playwright-apt
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
       - run: pnpm --filter web build
+      - name: "#1108 E1 构建清单实盘核对（web/dist/client-cordis-manifest.json 必须存在且与磁盘产物/锁摘要一致）"
+        run: node scripts/cordis-shell-step1-unit.mjs --require-dist
       - name: SOP metadata-only history UI (#309, synthetic intercepted API)
         env:
           PYTHON: python
@@ -230,6 +232,23 @@ jobs:
           PYTHON: python
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: node scripts/screenshot-gate-browser.mjs gate --base-root "$RUNNER_TEMP/shot-base" --out tmp/shot-gate
+      # 回退演练自己备回退目标，钉在外壳进主干之前的最后一个提交上。不能借截图门的树：那是当时的 main 头，
+      # 外壳合进 main 之后两边是同一套外壳，演练什么都量不出来。截图门比的是本 PR 相对 main 有没有改动像素，照旧用 main 头。
+      - name: "整包回退演练·准备换外壳前的树（外壳进主干之前的最后一个提交·装依赖并构建 web·不入库）"
+        if: steps.shot-needed.outputs.needed == 'yes'
+        env:
+          PRE_SHELL: 8e977c2bc562917c85ca7859487098a797770eb4
+        run: |
+          git fetch --no-tags --depth=1 origin "$PRE_SHELL"
+          git worktree add --detach "$RUNNER_TEMP/rollback-base" "$PRE_SHELL"
+          cd "$RUNNER_TEMP/rollback-base"
+          pnpm install --frozen-lockfile
+          pnpm --filter web build
+      - name: "整包回退演练（#1108 U4：回退到换外壳前的整包再前进·深链、静态资产、身份、代表性页面·只对标明换外壳的 PR）"
+        if: steps.shot-needed.outputs.needed == 'yes'
+        env:
+          PYTHON: python
+        run: node scripts/shell-rollback-drill.mjs --old-root "$RUNNER_TEMP/rollback-base"
       - name: 截图零差异门·差异图作附件（只在失败时传）
         if: failure()
         continue-on-error: true
@@ -283,6 +302,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/shell-lifecycle-browser.mjs
+      - name: "外壳启动自检（#1108 U3b：真实构建下通过、Cordis 根接手首屏宿主且页面不动·没有 crypto.subtle 也通过·清单不符或资产被换过时留在原外壳、设置页记次数）"
+        env:
+          PYTHON: python
+        run: node scripts/shell-selfcheck-browser.mjs
       - name: SOP 交付空间浏览器回归（#318：执行记录元数据·单次记录读授权由服务端判·定义不带正文·刷新不丢·附件带口令下载）
         env:
           PYTHON: python
@@ -440,7 +463,7 @@ jobs:
       - name: 台库三张只插入记录表的守护（#994：不能改、删、同键覆盖·换键照常追加·旧库打开后补上·PostgreSQL 语句成对）
         run: node scripts/bench-ledger-guard-test.mjs
       - name: 台库冒烟（数据视图：数据集与改列·四种写入的校验、幂等、上限·快照与退回·查询描述与注入形态·视图描述的核对、版本、并发保存、回退·排队、隔离、标识不逃出目录）
-        run: node scripts/bench-store-smoke.mjs && node --disable-warning=ExperimentalWarning scripts/dataset-retire-purge-test.mjs && node --disable-warning=ExperimentalWarning scripts/skill-data-views-examples-test.mjs && node --disable-warning=ExperimentalWarning scripts/quote-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-provenance-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-description-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-lineage-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-ref-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-filter-blank-test.mjs
+        run: node scripts/bench-store-smoke.mjs && node --disable-warning=ExperimentalWarning scripts/dataset-retire-purge-test.mjs && node --disable-warning=ExperimentalWarning scripts/skill-data-views-examples-test.mjs && node --disable-warning=ExperimentalWarning scripts/quote-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/evidence-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-provenance-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-description-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-lineage-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-ref-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-filter-blank-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-big-body-gate-test.mjs
       - name: 技能 wm-capability-access 里的例子都是真的（隔离实例上逐个调用·点名的字段和常量对得上）
         run: node scripts/skill-capability-access-examples-test.mjs
       - name: 台库分道（同一个台固定一道·不同道互不排队·大写入全局一次一件且做完换线程·一道终止不碍别的道·排队上限按各道合计）
@@ -480,7 +503,7 @@ jobs:
       - name: 对端登记表（升级回填建对端行、取不到名片的待登记不挡投递、重跑不变·登记取名片验签钉公钥·公钥变了不自动接受、进「关注」、指纹对得上才换·停用和重新启用·canDeliver 原因分得开·健康从现有表算·对外只给指纹）
         run: node scripts/a2a-peers-test.mjs
       - name: 「安排一件事」（放宽访问的对抗：只认会话登录的启用的人·建立人是本人、自报的不认·只能派给绑在任务中心上的团队·缺省先过目、员工直派要两个开关都开·幂等按人·限流管理员可调·匿名、口令、跨站、停用拒·启动自检一行）
-        run: node scripts/work-item-arrange-test.mjs && node scripts/work-item-material-test.mjs && node scripts/work-item-verify-read-test.mjs && node scripts/work-item-verify-spec-test.mjs && node scripts/work-item-verify-manifest-test.mjs
+        run: node scripts/work-item-arrange-test.mjs && node scripts/work-item-material-test.mjs && node scripts/work-item-verify-read-test.mjs && node scripts/work-item-verify-spec-test.mjs && node scripts/work-item-verify-manifest-test.mjs && node scripts/work-item-verify-run-test.mjs && node scripts/work-item-verify-real-cli-test.mjs && node scripts/work-item-verify-policy-test.mjs
       - name: 事项的优先级（#941 第 1a 步：不填是 P2·填错 400·幂等哈希不变·建立人本人或管理层改、负责人和别人改不了·每次改留痕·结束了不改·重建按最后一条回来）
         run: node scripts/work-item-priority-test.mjs
       - name: 「关注」的读（阶段八 8c：提供方随插件卸载撤销·七个来源都出现·每个看的人每个来源的可见性和条数等于旧接口·事项验收只给建立人和管理员、过目只给管理员·事件层未答提问 = 事项 open_asks·跨站拒）

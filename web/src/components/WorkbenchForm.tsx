@@ -5,7 +5,7 @@ import { api } from '../api';
 import { apiFetch } from '../admin-token';
 import type { Workbench, WorkbenchType } from '../types';
 import { loginShown } from '../portal-logins';
-import { purposeRules } from '../market-view';
+import { COPY_PURPOSE_EXTRA, copyWorkbenchInitial, purposeRules } from '../market-view';
 
 interface CookieSetInfo {
   id: number; label: string; cookie_count: number; active: number;
@@ -64,24 +64,7 @@ export default function WorkbenchForm({
     }
   };
 
-  const copyInitial = copySource
-    ? {
-        name: `${copySource.name} (副本)`,
-        url: copySource.url,
-        type: copySource.type,
-        icon: copySource.icon || '',
-        category: copySource.category || '',
-        tags: copySource.tags ?? [],
-        health_path: copySource.health_path || '',
-        enabled: copySource.enabled,
-        sort: copySource.sort ?? 0,
-        description: copySource.description || '',
-        authType: copySource.auth?.type ?? 'none',
-        authValue: copySource.auth?.value ?? '',
-        access: 'auto',
-        access_logins: [],
-      }
-    : null;
+  const copyInitial = copySource ? copyWorkbenchInitial(copySource) : null;
 
   return (
     <ModalForm
@@ -260,12 +243,13 @@ export default function WorkbenchForm({
           ) : null
         }
       </ProFormDependency>
-      {/* #1287：建台必须写用途（新建必填；编辑沿用原值、不强制回填）；支持 Markdown，详情页渲染 */}
+      {/* #1287：建台必须写用途（新建/复制必填，复制不沿用原台用途；编辑沿用原值、不强制回填）；支持 Markdown，详情页渲染 */}
       <ProFormTextArea
         name="description"
         label="用途（说明）"
         placeholder="写用途：给谁、解决什么问题；数据来源；谁维护、多久更新一次（建台必填，支持 Markdown）"
         rules={purposeRules(Boolean(initial))}
+        extra={copySource && !initial ? COPY_PURPOSE_EXTRA : undefined}
       />
     </ModalForm>
   );

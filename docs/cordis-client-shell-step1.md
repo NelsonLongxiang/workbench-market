@@ -3,6 +3,16 @@
 > 状态：设计提案，待非作者评审。这里只设计第一步，不表示外壳、依赖或界面模块已实现/上线。关联 [#1108](https://github.com/NelsonLongxiang/workbench-market/issues/1108)。现状读取基线 `aa522f0e921b814a25694e698f7d84713050a65a`（2026-12-04）。
 >
 > 实现进度（2026-12-05 补记）：本稿已随 PR #1267 合入。首片实现 PR #1273（`04247abc`）已合入：纯数据路由注册清单 `web/src/cordis-shell/route-manifest.ts`、`App.tsx` 改为按清单渲染、#1199 路由守卫与清单同源核对（合入时自检 30 项；之后守卫继续扩充，当前项数以 `node scripts/route-baseline-browser.mjs --check-routes` 的输出为准），以及 `client-cordis-compatibility` 的判定内核与启用前门 `web/src/cordis-shell/compatibility.ts`。这个内核目前只有单测在用，还没接进浏览器启动流程；浏览器侧没有装 Cordis 客户端依赖，服务端仍是 `@deepseek-ai/cordis@4.0.5`，根也还没切。下面的 E1–E4 仍是后续步骤的验收合同。
+>
+> 实现进度（2026-12-08 补记）：E1（依赖准入与最小装载，PR #1432）已合入，浏览器侧已装 `@deepseek-ai/cordis@4.1.0` 与三个客户端包。U3a 加了 `web/src/cordis-shell/cordis-root.ts`：启用前门通过后建一个根上下文，内置路由和两个布局插件经 `ctx.effect` 登记，可整体撤销；它还没接进启动流程。接线时注意两点：① `ctx.plugin` 装载是异步的，首屏要用的贡献不能经它登记；② 启用前门要「实际加载产物的摘要」，浏览器的 `crypto.subtle` 只在安全上下文里有，按纯 HTTP 访问时取证办法要另定（U3b）。
+>
+> 片间边界（对应 §4 的 E3）：E3 拆成两片落。U3a 只做「启用前门通过后，一个根上下文能承载并撤销外壳贡献」，不接线；U3b 做运行时取证并接进启动流程，接线后身份世代经 `ShellHostProvider` 同步到同一个宿主，跨面跳转与无侧栏分支沿用 `App.tsx` 现有写法。把旧页面和构建期扩展逐组改成 Cordis 插件登记，不在这两片里。
+>
+> 实现进度（U3b）：启用前门接进了启动流程。首屏照旧由现有宿主出路由和布局；页面起来后在后台取证（构建清单、`/index.html` 原文、文档引用的 `/assets/` 脚本与样式的摘要），通过后由 Cordis 根接手这个宿主里贡献的生命周期，宿主不换、页面不重渲染。核不过就什么都不接手、控制台报错、本浏览器记次数（设置页在次数大于 0 时显示），不上报服务端。摘要优先用 `crypto.subtle`，拿不到时用仓内 SHA-256。页面拿到的首页由服务端按面注入过 meta，核的是静态托管回的磁盘原文，不是注入后的那份字节。开发服务器没有构建清单，不跑自检。
+>
+> 实现进度（E3 分组第一片）：旧页面逐组改成 Cordis 插件登记，分片表见 #1108。一组是内置清单里连续的一段（`web/src/cordis-shell/route-groups.ts`）；首屏仍按清单原顺序同步登记，启用前门通过后每组由自己的插件接手，停掉它路由表恰好少掉这一组。首组是驾驶舱两条；页面组件、路径、顺序、布局与组件绑定写法都没动。
+>
+> 实现进度（U4 第一片）：`scripts/shell-rollback-drill.mjs` 做整包回退演练——两棵构建好的树用同一端口和数据目录轮换起服务，同一标签页跨过回退与再前进；回退目标钉在外壳进主干之前的最后一个提交 `8e977c2bc`（CI 里现取现构建），脚本拒绝带外壳的回退目标；§3 的三类自检合同在生产构建上由 `shell-selfcheck-browser` 覆盖。第一步还不能收口：§4 E3 的「旧页面和现有扩展逐组改成 Cordis 插件登记」还没做完，截图零差异门因此保留。
 
 ## 上下文
 
@@ -151,7 +161,7 @@ E2在获准隔离实例造下列合成材料，固定旧壳基线头和候选头
 - **U2（视觉与数据基线补全，本轮）**：在片 D 的 9 页上补了无侧栏入口页 `/use/{card}`（frameless-use 的入口，渲染该卡的数据视图），矩阵变 10 页 × 2 视口 = 20 张；同时给合成实例种了一层业务数据——用管理口令给合成管理员一份属主授予，再以固定会话（`session_id=fake-internal-admin-0001`）建一条台、一份数据集与三行，让 `/market`、`/work-items`、`/use/{card}` 截到的不再是空态（台库读的是业务身份，管理口令会被 `bench_views_admin_token_denied` 拒）。
 - **布局轴（片 C 合入后落地）**：`LAYOUTS` 是片 C 的两个布局插件 `shell` / `frameless-use`。布局是路由的属性（`layoutOfPath` 按路由清单选），同一页只挂在一种布局下，强行换布局截出的不是真实画面，所以不做「每页 × 每种布局」的乘积：每页在 `PAGES[].layout` 标明自己的布局，单测核它与路由清单一致、且两种布局都有页覆盖。图名由 `imageName()` 定并经 `config.json` 的 `names` 交给浏览器一侧：shell 页保持 `<页>@<视口>.png`，`/use/{card}` 与 `/use/{card}/reports` 写成 `<页>@frameless-use@<视口>.png`。改名那一次的基线在该头现生成（门本就每次从 main 头现生成，不入库）。
 - **种子与巡检竞态**（#1370 评审必改 1）：种子把台绑到卡片后，启动 +8s 的巡检会给卡片写 `last_checked_at`，`/market` 页脚随之多出「上次检测 …」前缀；`seedData` 末尾把卡片状态等到收敛（`last_checked_at` 非空且两次读值相同，或 15 秒内仍为空）再截图，等待期不裁决像素。
-- **U2 里仍留着的一件**：①**F-APPS**（`/apps/` 沙箱台页）——`POST /api/apps` 现在只允许 task-center 同步（`DIRECT_PUBLISH_CLOSED`），测试里造不出一条台页，需要一条扩展夹具（把 `WM_EXTENSIONS_DIR` 预置成一份静态台）才能截，留给下一片。（原第②条「两种布局的矩阵」已由 #1384 落地，见上面「布局轴」一条。）
+- **F-APPS（`/apps/` 沙箱台页）**：原记「`POST /api/apps` 已关、造不出台页，要扩展夹具」；按现行模型自产台从 GitHub main 同步，门起实例时带替身 GitHub（`scripts/github-fixture.mjs`），种子同步一张合成自产台（冻结的 `index.html` + 相对路径的 `style.css` / `app.js`，脚本核过样式才写 `data-ready=yes`）。矩阵加两页：直开 `/apps/{app}/`（服务端路径，不进客户端路由，图名带 `@server@`），截前要求台的就绪标记——被 SPA 回退画成市场就没有它；从卡片嵌入入口 `/use/{app_card}`（`frameless-use`，经 `/go/<卡>/` 内嵌），在**不带管理口令**的上下文里开（带口令时 `GoFrame` 不内嵌，#292 M4），并要求框里也出现同一标记。变 13 页 × 2 视口 = 26 张。不改产品代码、不放宽 CSP/sandbox。
 - **F-JSON（数据视图页）**：种子经 `PUT /api/bench-views/:bench/view` 存一份两张视图（`board` 计数、`detail` 明细表）的视图描述，矩阵加 `/use/{card}/detail`（`frameless-use`），按 viewKey 截第二张、走 json-render 渲染链；变 11 页 × 2 视口 = 22 张。
 
 ### 6. 发布与回退边界

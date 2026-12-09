@@ -15,6 +15,7 @@ import { DESIGN_TOKENS as T } from './design-tokens';
 import './tokens.css';
 import './index.css';
 import { FRAMED_SELF_TEXT, framedByMarket } from './embed-guard';
+import { shellBoot } from './cordis-shell/boot-browser';
 
 dayjs.locale('zh-cn');
 installAdminTokenLeaveGuard(); // #292 M4
@@ -67,4 +68,7 @@ if (framedByMarket(window as unknown as Parameters<typeof framedByMarket>[0])) {
       </BrowserRouter>
     </React.StrictMode>
   );
+  // #1108 U3b：首屏不等外壳自检；排到下一个任务里跑，通过了由 Cordis 根接手首屏宿主里的贡献。
+  // 开发服务器没有构建清单，不跑。被框进来的拒绝页（上面那一支）也不跑。
+  if (!import.meta.hot) window.setTimeout(() => { void shellBoot.start(); }, 0);
 }

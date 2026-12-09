@@ -317,7 +317,7 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
         submit_spec: verifySpecSubmitter(item, viewer) && verify.frozenGoal(id) !== null,
         confirm_spec: !!who && verifySpecConfirmer(item, viewer, verify.confirmers()) !== null && verify.confirmable(id, who, confirmerCurrent(verify)),
         freeze_manifest: item.state === 'ready' && verifyManifestFreezer(item, viewer),
-      }, confirmerCurrent(verify)));
+      }, confirmerCurrent(verify), who));
     })().catch(next);
   });
 
@@ -518,13 +518,30 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
         confirmerCurrent(svc<WorkItemVerifyService>('workItemVerify')),
       );
       if (!result.ok) {
-        const status = result.code === 'run_failed' ? 503
-          : result.code === 'item_not_ready' || result.code === 'no_active_binding' || result.code === 'no_frozen_manifest' ? 409
-          : result.code === 'idempotency_conflict' ? 409
-          : 404;
-        return void res.status(status).json({ error: result.code, retryable: result.code === 'run_failed' });
+        // 503 = 过程问题（CLI 缺失/超时/无可解析报告/工作区没配好），可重试；
+        // 409 = 前置问题（事项不 ready、无绑定、无清单）；
+        // 422 = 这份提交本身有问题（附件/提交物），重试同样输入不会变好。
+        const status = ((): number => {
+          switch (result.code) {
+            case 'run_failed':
+            case 'no_workspace':
+            case 'no_workspace_spec':
+              return 503;
+            case 'item_not_ready':
+            case 'no_active_binding':
+            case 'no_frozen_manifest':
+            case 'idempotency_conflict':
+              return 409;
+            case 'submission_failed':
+            case 'attachment_not_found':
+            case 'attachment_digest_mismatch':
+              return 422;
+          }
+        })();
+        return void res.status(status).json({ error: result.code, retryable: status === 503 });
       }
-      // 分片 3c：结果落库后按已定政策处理（开关关 / P0P1 / 非当前绑定 / 未核归档一律只留证据）
+      // 分片 3c：结果落库后按已定政策处理（开关关 / P0P1 / 非当前绑定 / 未核归档一律只留证据；
+      // adoptRun 只做库读 + items.apply，不调 ygl CLI，不在请求里等慢调用）
       const policy = svc<WorkItemVerifyPolicyService>('workItemVerifyPolicy').adoptRun(id, result.run.id);
       res.status(result.reused ? 200 : 201).json({
         run: result.run,
@@ -539,7 +556,6 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
    * 「P0/P1 无自动执行事实」「人点的 done 有 PASS run 或带理由」三类不变量，返回问题清单，不修不写。
    * 只给管理层看：审计的是全库事实，不是某件事项。
    */
-
   /**
    * 写席位消息的人：管理员（记管理员的名字），或者这件事项的建立人本人（启用的人、事项可由建立人处理）。
    * 判不过就已经写好应答并返回 null：没登录 401，看不到 404，主体没启用 403。

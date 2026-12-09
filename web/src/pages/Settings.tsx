@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert, App, Button, Card, Descriptions, Flex, Form, Input, InputNumber, Modal, Popconfirm, Radio, Space, Tag, Typography, Upload } from 'antd';
 import { DownloadOutlined, KeyOutlined, SaveOutlined, UploadOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
@@ -8,6 +8,24 @@ import { isPatrolOff, patrolDisabledNotice } from '../bench-link-view';
 import type { ExportPayload } from '../types';
 import WmPage from '../components/WmPage';
 import PersonalTokensCard from '../components/PersonalTokensCard';
+import { shellBoot, shellSelfCheckRecord } from '../cordis-shell/boot-browser';
+
+/** #1108 U3b：本浏览器的外壳自检没通过过才显示（只有次数、原因代号和时刻） */
+function ShellSelfCheckNotice() {
+  // 只订阅次数：通过时它不变，这一页不重渲染
+  const failures = useSyncExternalStore(shellBoot.subscribe, () => shellSelfCheckRecord().failures);
+  if (failures === 0) return null;
+  const record = shellSelfCheckRecord();
+  return (
+    <Alert
+      type="warning"
+      showIcon
+      data-testid="settings-shell-selfcheck"
+      message={`外壳自检：本浏览器累计 ${record.failures} 次未通过，页面沿用原来的外壳`}
+      description={`最近一次 ${record.lastAt ?? '-'}（${record.lastStatus === 'fail' ? '与审定清单不符' : '无法核实'}）：${record.lastReasons.join('、')}`}
+    />
+  );
+}
 
 export default function Settings() {
   const { message, modal } = App.useApp();
@@ -263,6 +281,7 @@ export default function Settings() {
             { key: 'up', label: '服务运行时长', children: <span className="wm-num">{healthReq.data ? `${healthReq.data.uptime_s}s` : '-'}</span> },
           ]}
         />
+        <ShellSelfCheckNotice />
       </Card>
     </Flex>
     </WmPage>

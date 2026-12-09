@@ -5,11 +5,11 @@
  * 不产生事项 verify/return 事实；响应不含任意报告正文、密钥或本机路径。
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { copyFileSync, mkdirSync, createReadStream, statSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, createReadStream, readFileSync, rmSync, statSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { Service } from '@deepseek-ai/cordis';
 import { svc } from '../context.ts';
-import { dataDir, db } from '../db.ts';
+import { dataDir, db, exportTablesToSnapshot } from '../db.ts';
 import { defineConfig, str } from '../config.ts';
 import type { JudgedActor } from '../judgment.ts';
 import { canBenchAction } from './bench-access.ts';
@@ -17,7 +17,7 @@ import { getBench } from './bench-registry.ts';
 import { benchStore, benchStoreExists } from './bench-store.ts';
 import type { PrincipalService } from './principal.ts';
 import { attachmentById } from './work-item-attachments.ts';
-import { execYgl } from '../ygl-cli.ts';
+import { execYgl, yglHome } from '../ygl-cli.ts';
 import { passEnv } from '../config.ts';
 import type { WorkItemRow } from './work-item.ts';
 import { VERIFY_RUN_OVERALLS,
@@ -153,6 +153,49 @@ function toManifestView(row: DeliveryManifestRow): WorkItemVerifyManifestSummary
     frozen_by: row.frozen_by,
     created_at: row.created_at,
   };
+}
+
+/** 提交物文件名：用清单记的名字，去掉任何路径成分，重名的加 attachment id 前缀（CLI 只认平铺目录里的文件） */
+function sanitizeSubmissionName(name: string, attachmentId: number): string {
+  const base = name.replace(/[\\/]+/g, '_').replace(/^\.+/, '_').trim();
+  return base === '' ? String(attachmentId) : base;
+}
+
+/** 归档摘要：真实回执带 `sha256:` 前缀，去掉前缀后只认 64 位小写十六进制；其余一律当「没有」 */
+function digestOf(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const bare = raw.startsWith('sha256:') ? raw.slice('sha256:'.length) : raw;
+  return /^[0-9a-f]{64}$/.test(bare) ? bare : '';
+}
+
+/** 重名提交物：按 attachment id 加后缀，仍然只留一个平铺文件名 */
+function qualifiedSubmissionName(name: string, attachmentId: number): string {
+  const base = name.replace(/[\\/]+/g, '_').replace(/^\.+/, '_').trim() || String(attachmentId);
+  const dot = base.lastIndexOf('.');
+  return dot > 0 ? `${base.slice(0, dot)}--${attachmentId}${base.slice(dot)}` : `${base}--${attachmentId}`;
+}
+
+/** 冻结 spec 所在的 ygl 工作区里读 spec.json；读不到返回 null（不猜、不替它准备） */
+function readSpecFromWorkspace(home: string, specId: string): Record<string, unknown> | null {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(specId)) return null;
+  try {
+    return JSON.parse(readFileSync(join(home, 'verify', 'specs', specId, 'spec.json'), 'utf8')) as Record<string, unknown>;
+  } catch { return null; }
+}
+
+/**
+ * 判据声明里要读的表：三种检查器都从 `predicate.from` 取表名（sql / count / exists / sql-pair 同源）。
+ * 只认字符串表名；file / agent / command 型不读库。取不到任何表就是空库。
+ */
+function tablesOfSpec(spec: Record<string, unknown>): string[] {
+  const out = new Set<string>();
+  const vu = Array.isArray(spec.vu) ? spec.vu : [];
+  for (const unit of vu) {
+    const checker = (unit as { checker?: { predicate?: { from?: unknown } } })?.checker;
+    const from = checker?.predicate?.from;
+    if (typeof from === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(from)) out.add(from);
+  }
+  return [...out];
 }
 
 function hashFileSha256(absPath: string): Promise<{ sha256: string; size: number }> {
@@ -379,6 +422,11 @@ export type TriggerEvidenceRunResult =
         | 'idempotency_conflict'
         | 'attachment_not_found'
         | 'attachment_digest_mismatch'
+        // 提交物复制失败：不把本机路径带出去，只回这个代号（422）
+        | 'submission_failed'
+        // 市场工作区没配好 / 里面找不到这份 spec：过程问题，可重试（503）
+        | 'no_workspace'
+        | 'no_workspace_spec'
         | 'run_failed';
     };
 
@@ -418,6 +466,10 @@ export class WorkItemVerifyService extends Service {
     can: { submit_spec: boolean; confirm_spec: boolean; freeze_manifest?: boolean } = { submit_spec: false, confirm_spec: false, freeze_manifest: false },
     // 记下的确认人现在还算确认人吗；缺省不算（认不出就不采用）。名单撤销、人停用后，已有确认保留在库里，但不再被采用
     confirmerCurrent: (principal: string) => boolean = () => false,
+    // #1422 复核必修 1：看的人的主体（user:…）。事项可见 ≠ 报告读权：清单里冻结的报告条目要按看的人
+    // 逐条核 bench-store.report-read，读不了的只留总数（report_count 原值）不回条目。
+    // 读不出主体（管理口令、本机命令行）按既有报告读接口同一判法处理：报告条目同样不给。
+    viewerPrincipal?: string | null,
   ): WorkItemVerifyView {
     const sub = db.prepare(
       'SELECT item_id, payload_sha256, material_id, attempts, next_at FROM work_item_verify_submissions WHERE item_id = ?'
@@ -504,6 +556,31 @@ export class WorkItemVerifyService extends Service {
       ? 'unverified'
       : deriveVerifyMachineState({ goalStatus, activeBinding: retrying ? null : rawActiveBinding, latestBinding });
 
+    // #1422 复核必修 1：报告条目按看的人的 bench-store.report-read 过滤（items_json 原样返回会带出台标识、
+    // subject、content_sha256、来源视图名和行数——这是报告元信息，事项可见不等于报告读权，设计 §7）。
+    // 读不出主体（管理口令、本机）按既有报告读接口同一判法（bench-views 对 admin-token 是 403）→ 条目不给。
+    let manifestView: WorkItemVerifyManifestSummaryView | null = null;
+    if (latestManifestRow) {
+      manifestView = toManifestView(latestManifestRow);
+      const reports = manifestView.items.filter((e): e is Extract<WorkItemVerifyManifestEntry, { kind: 'report' }> => e.kind === 'report');
+      if (reports.length > 0) {
+        const principalRow = viewerPrincipal
+          ? svc<PrincipalService>('principals').get(viewerPrincipal)
+          : null;
+        const actor: JudgedActor | null = principalRow && principalRow.kind === 'person' && principalRow.status === 'active'
+          ? { type: 'principal', id: principalRow.id, kind: principalRow.kind, status: principalRow.status, owner: principalRow.owner }
+          : null;
+        const readable = new Set<string>();
+        if (actor) {
+          for (const r of reports) {
+            const bench = getBench(r.bench);
+            if (bench && canBenchAction(actor, 'bench-store.report-read', bench)) readable.add(r.bench + ':' + r.report_id);
+          }
+        }
+        manifestView = { ...manifestView, items: manifestView.items.filter((e) => e.kind !== 'report' || readable.has(e.bench + ':' + e.report_id)) };
+      }
+    }
+
     return {
       item_id: item.id,
       execution_enabled: false,
@@ -512,7 +589,7 @@ export class WorkItemVerifyService extends Service {
       active_binding: activeBinding,
       latest_binding: latestBinding,
       binding_count: countRow.n,
-      latest_manifest: latestManifestRow ? toManifestView(latestManifestRow) : null,
+      latest_manifest: manifestView,
       manifest_count: manifestCountRow.n,
       runs: runRows.map(toRunRefView),
       actions: {
@@ -803,12 +880,15 @@ export class WorkItemVerifyService extends Service {
    * 前置（不满足一律不调 CLI）：事项 ready；有被采用的绑定（active 且确认人现仍作数，与 read() 同口径，由调用方传入
    * confirmerCurrent）；有冻结清单（3a）。幂等：同键须对同一绑定+清单且同触发人，一致则复用原引用不重跑，不一致报冲突。
    *
-   * 受控输入（§7.4）：附件从 uploads 复算摘要后只读复制进受控运行区 tmp/verify-runs/<runId>/；报告不导出正文；
+   * 受控输入（§7.4；12-08 复核后口径）：附件从 uploads 复算摘要后只读复制进受控运行区 tmp/verify-runs/<runId>/submission/，
+   * 作为 verify run 的 --submission；数据库是**最小快照**（只导判据声明要读的表，不需要就是空库），跑完/失败都删；
+   * spec 在市场配置的 ygl 工作区里跑（CLI 要在那里找 specs/<spec_id>/），归档复制进运行区后对副本核验；报告不导出正文；
    * CLI 走最小 env 白名单并强制 YGL_VERIFY_ALLOW_CMD 为空（与 1b 的 submit 同款），固定参数数组，不透传
    * home/路径/回调 URL。单次 10 分钟超时、8MB 输出上限；超时/CLI 缺失/退出码不可解析不落引用，返回 run_failed 可重试。
    *
    * 结果归类（§7.5 表）：overall 按报告如实记（PASS/FAIL/NEEDS-MATERIAL/ERROR/UNKNOWN 之外一律 UNKNOWN）；
-   * 归档核验（archive verify）通过且摘要与 run 报告一致才 archive_verified=1；坏包/核验不过 → 引用照存但
+   * 归档核验：archive verify 对运行区里的副本通过，且两边 archive_sha256（去 sha256: 前缀）逐字相等、archive_id 相同，
+   * 才 archive_verified=1；坏包/核验不过/摘要或 id 不一致 → 引用照存但
    * adoption_status=ignored_unverified（读面显示「判不了」，不进入后续任何自动采纳）。
    */
   async triggerEvidenceRun(
@@ -850,85 +930,135 @@ export class WorkItemVerifyService extends Service {
       }
     }
 
-    // 受控副本：附件复算摘要后复制进受控运行区；运行区名取本次引用 id，可由 run 引用对账。
+    // 受控运行区（设计 §7.4；12-08 复核后口径）：
+    //   submission/  清单附件按清单记的名字只读复制进来，作为 verify run 的 --submission
+    //   snapshot.db  最小快照：只导出判据声明里要读的表（用不到库就是空库），跑完/失败都删
+    // archive verify 也在市场工作区里跑（真实 CLI 要求 home 已 db init）；核的是运行区里的副本，所以与工作区无关
+    // verify run 本身必须跑在**冻结这份 spec 的工作区**里（CLI 要读该工作区的 specs/<spec_id>/），
+    // 所以 home 用市场配置的 YGL_HOME；跑完把归档复制进本运行区，再对副本做 archive verify。
     const refId = 'wivrr_' + randomBytes(9).toString('hex');
     const workRoot = join(dataDir, 'tmp', 'verify-runs', refId);
-    mkdirSync(workRoot, { recursive: true });
-    const uploadBase = resolve(join(dataDir, 'uploads')) + sep;
-    for (const entry of parseManifestItems(manifestRow.items_json)) {
-      if (entry.kind !== 'attachment') continue;
-      const a = attachmentById(entry.attachment_id);
-      if (!a) return { ok: false, code: 'attachment_not_found' };
-      const abs = resolve(dataDir, a.path);
-      if (!abs.startsWith(uploadBase)) return { ok: false, code: 'attachment_not_found' };
-      const actual = await hashFileSha256(abs);
-      if (actual.sha256 !== a.sha256 || actual.size !== a.size) return { ok: false, code: 'attachment_digest_mismatch' };
-      copyFileSync(abs, join(workRoot, String(a.id) + '-' + a.name.replace(/[^\w.-]+/g, '_')));
-    }
-
-    // 跑：固定参数数组；spec_id 来自被采用的绑定，db 指向受控副本目录内的最小快照位。
+    const submissionDir = join(workRoot, 'submission');
     const snapshotPath = join(workRoot, 'snapshot.db');
-    const runResult = await execYgl(['verify', 'run', activeBinding.spec_id, '--db', snapshotPath, '--json'], {
-      timeoutMs: RUN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024,
-      env: { ...passEnv(['PATH', 'SystemRoot', 'TMPDIR', 'TEMP', 'TMP']), YGL_VERIFY_ALLOW_CMD: '' },
-    });
+    mkdirSync(submissionDir, { recursive: true });
 
-    // 报告解析：overall/summary.fail 只认枚举与数字，其余一律按「判不了」落 UNKNOWN。
-    const report = (runResult.json ?? null) as { overall?: unknown; run_id?: unknown; summary?: { fail?: unknown }; archive?: { path?: unknown; sha256?: unknown } } | null;
-    const overallRaw = typeof report?.overall === 'string' ? report.overall : '';
-    const overall = (VERIFY_RUN_OVERALLS as readonly string[]).includes(overallRaw) ? (overallRaw as VerifyRunOverall) : 'UNKNOWN';
-    const failedCount = typeof report?.summary?.fail === 'number' && Number.isSafeInteger(report.summary.fail) && report.summary.fail >= 0 ? report.summary.fail : 0;
-    const cliRunId = typeof report?.run_id === 'string' && report.run_id !== '' ? report.run_id : null;
-    // 运行本身没成（CLI 缺失/超时/退出码异常且没有可解析报告）：不落引用，可重试。
-    if (!runResult.ok || !cliRunId) return { ok: false, code: 'run_failed' };
+    /** 收尾：快照一律删（成功、失败、提前返回都走这里），不留整库副本 */
+    const dropSnapshot = (): void => { try { rmSync(snapshotPath, { force: true }); } catch { /* 删不掉也不改变结论 */ } };
 
-    // 归档核验（§7.5）：对 run 报告给出的归档做 archive verify；路径必须在受控运行区内，否则视为坏包。
-    let archiveVerified = 0;
-    let archiveSha = '';
-    const archivePathRaw = typeof report?.archive?.path === 'string' ? report.archive.path : '';
-    if (archivePathRaw !== '') {
-      const archiveAbs = resolve(archivePathRaw);
-      if (archiveAbs.startsWith(resolve(workRoot) + sep)) {
-        const archiveResult = await execYgl(['verify', 'archive', 'verify', archiveAbs, '--json'], {
-          timeoutMs: RUN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024,
-          env: { ...passEnv(['PATH', 'SystemRoot', 'TMPDIR', 'TEMP', 'TMP']), YGL_VERIFY_ALLOW_CMD: '' },
-        });
-        const archive = (archiveResult.json ?? null) as { ok?: unknown; archive_sha256?: unknown } | null;
-        const archiveOk = archiveResult.ok && archive?.ok === true;
-        const archiveShaFromReply = typeof archive?.archive_sha256 === 'string' && SHA256_HEX.test(archive.archive_sha256) ? archive.archive_sha256 : '';
-        const archiveShaFromRun = typeof report?.archive?.sha256 === 'string' && SHA256_HEX.test(report.archive.sha256) ? report.archive.sha256 : '';
-        if (archiveOk) {
-          archiveVerified = 1;
-          archiveSha = archiveShaFromReply || archiveShaFromRun;
+    try {
+      // 提交物：清单里的名字就是 CLI 看到的名字；重名按 attachment id 加后缀，复制异常一律转成结构化错误
+      const uploadBase = resolve(join(dataDir, 'uploads')) + sep;
+      const usedNames = new Set<string>();
+      for (const entry of parseManifestItems(manifestRow.items_json)) {
+        if (entry.kind !== 'attachment') continue;
+        const a = attachmentById(entry.attachment_id);
+        if (!a) return { ok: false, code: 'attachment_not_found' };
+        const abs = resolve(dataDir, a.path);
+        if (!abs.startsWith(uploadBase)) return { ok: false, code: 'attachment_not_found' };
+        const actual = await hashFileSha256(abs);
+        if (actual.sha256 !== a.sha256 || actual.size !== a.size) return { ok: false, code: 'attachment_digest_mismatch' };
+        let name = sanitizeSubmissionName(a.name, a.id);
+        if (usedNames.has(name)) name = qualifiedSubmissionName(a.name, a.id);
+        usedNames.add(name);
+        try {
+          const target = join(submissionDir, name);
+          copyFileSync(abs, target);
+          chmodSync(target, 0o444); // 只读副本：跑的时候 CLI 改不动
+        } catch {
+          // 不把本机路径带出去（本入口声明响应不含本机路径）
+          return { ok: false, code: 'submission_failed' };
         }
       }
-    }
-    // 坏包/核验不过：引用照存（保历史），adoption_status=ignored_unverified —— 读面据此显示「判不了」，不进入任何自动采纳。
-    const adoptionStatus: VerifyAdoptionStatus = archiveVerified === 1 ? 'evidence_only' : 'ignored_unverified';
 
-    const at = nowIso();
-    try {
-      db.prepare(`
-        INSERT INTO work_item_verify_run_refs (
-          id, item_id, binding_id, binding_revision, manifest_revision, manifest_digest, run_id, overall, failed_count,
-          archive_sha256, archive_verified, policy_priority, adoption_status, run_by, idempotency_key, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)
-      `).run(
-        refId, item.id, activeBinding.id, activeBinding.revision, manifestRow.revision, manifestRow.digest,
-        cliRunId, overall, failedCount, archiveSha, archiveVerified, adoptionStatus, input.runBy, idempotencyKey, at,
-      );
-    } catch (error) {
-      // 幂等键部分唯一索引兜底并发：同键撞上时读回先落的那行，一致则复用，不一致冲突。
-      if (!String(error).includes('UNIQUE')) throw error;
-      const winner = db.prepare('SELECT * FROM work_item_verify_run_refs WHERE item_id = ? AND idempotency_key = ? LIMIT 1')
-        .get(item.id, idempotencyKey) as RunRefRow | undefined;
-      if (!winner) throw error;
-      const same = winner.binding_id === activeBinding.id && winner.manifest_revision === manifestRow.revision && winner.run_by === input.runBy;
-      if (!same) return { ok: false, code: 'idempotency_conflict' };
-      return { ok: true, run: toRunRefView(winner), reused: true };
-    }
+      // 最小快照：先看这份 spec 实际读哪些表，只导这些；一张都不读就是空库
+      const home = yglHome();
+      if (!home) return { ok: false, code: 'no_workspace' };
+      const spec = readSpecFromWorkspace(home, activeBinding.spec_id);
+      if (!spec) return { ok: false, code: 'no_workspace_spec' };
+      try {
+        exportTablesToSnapshot(snapshotPath, tablesOfSpec(spec));
+      } catch {
+        return { ok: false, code: 'run_failed' };
+      }
 
-    const saved = db.prepare('SELECT * FROM work_item_verify_run_refs WHERE id = ?').get(refId) as RunRefRow;
-    return { ok: true, run: toRunRefView(saved), reused: false };
+      // 跑：固定参数数组；--db 指最小快照，--submission 指受控副本；home 必须是冻结这份 spec 的工作区
+      const runResult = await execYgl(['verify', 'run', activeBinding.spec_id, '--db', snapshotPath, '--submission', submissionDir, '--json'], {
+        timeoutMs: RUN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, home,
+        env: { ...passEnv(['PATH', 'SystemRoot', 'TMPDIR', 'TEMP', 'TMP']), YGL_VERIFY_ALLOW_CMD: '' },
+      });
+
+      // 报告解析：overall/summary.fail 只认枚举与数字，其余一律按「判不了」落 UNKNOWN。
+      const report = (runResult.json ?? null) as {
+        overall?: unknown; run_id?: unknown; summary?: { fail?: unknown };
+        archive?: { path?: unknown; archive_sha256?: unknown; archive_id?: unknown } | null;
+      } | null;
+      const overallRaw = typeof report?.overall === 'string' ? report.overall : '';
+      const overall = (VERIFY_RUN_OVERALLS as readonly string[]).includes(overallRaw) ? (overallRaw as VerifyRunOverall) : 'UNKNOWN';
+      const failedCount = typeof report?.summary?.fail === 'number' && Number.isSafeInteger(report.summary.fail) && report.summary.fail >= 0 ? report.summary.fail : 0;
+      const cliRunId = typeof report?.run_id === 'string' && report.run_id !== '' ? report.run_id : null;
+      // 运行本身没成（CLI 缺失/超时/退出码异常且没有可解析报告）：不落引用，可重试。
+      if (!runResult.ok || !cliRunId) return { ok: false, code: 'run_failed' };
+
+      // 归档核验：把归档复制进本运行区，对副本做 archive verify；两边 archive_sha256（去 sha256: 前缀后）
+      // 逐字相等**且** archive_id 相同才算核过。只核「命令没报错」不算。
+      let archiveVerified = 0;
+      let archiveSha = '';
+      const archivePathRaw = typeof report?.archive?.path === 'string' ? report.archive.path : '';
+      const runArchiveSha = digestOf(report?.archive?.archive_sha256);
+      const runArchiveId = typeof report?.archive?.archive_id === 'string' ? report.archive.archive_id : '';
+      if (archivePathRaw !== '' && runArchiveSha !== '' && runArchiveId !== '') {
+        let localArchive = '';
+        try {
+          localArchive = join(workRoot, 'archive.zip');
+          copyFileSync(resolve(archivePathRaw), localArchive);
+        } catch {
+          localArchive = ''; // 归档搬不进运行区就不核（引用照存，读面显示「判不了」）
+        }
+        if (localArchive !== '') {
+          const archiveResult = await execYgl(['verify', 'archive', 'verify', localArchive, '--json'], {
+            timeoutMs: RUN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, home,
+            env: { ...passEnv(['PATH', 'SystemRoot', 'TMPDIR', 'TEMP', 'TMP']), YGL_VERIFY_ALLOW_CMD: '' },
+          });
+          const archive = (archiveResult.json ?? null) as { ok?: unknown; archive_sha256?: unknown; archive_id?: unknown } | null;
+          const verifiedSha = digestOf(archive?.archive_sha256);
+          const verifiedId = typeof archive?.archive_id === 'string' ? archive.archive_id : '';
+          if (archiveResult.ok && archive?.ok === true && verifiedSha !== '' && verifiedSha === runArchiveSha
+            && verifiedId !== '' && verifiedId === runArchiveId) {
+            archiveVerified = 1;
+            archiveSha = verifiedSha;
+          }
+        }
+      }
+      // 坏包/核验不过/摘要或 id 不一致：引用照存（保历史），adoption_status=ignored_unverified —— 读面「判不了」。
+      const adoptionStatus: VerifyAdoptionStatus = archiveVerified === 1 ? 'evidence_only' : 'ignored_unverified';
+
+      const at = nowIso();
+      try {
+        db.prepare(`
+          INSERT INTO work_item_verify_run_refs (
+            id, item_id, binding_id, binding_revision, manifest_revision, manifest_digest, run_id, overall, failed_count,
+            archive_sha256, archive_verified, policy_priority, adoption_status, run_by, idempotency_key, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)
+        `).run(
+          refId, item.id, activeBinding.id, activeBinding.revision, manifestRow.revision, manifestRow.digest,
+          cliRunId, overall, failedCount, archiveSha, archiveVerified, adoptionStatus, input.runBy, idempotencyKey, at,
+        );
+      } catch (error) {
+        // 幂等键部分唯一索引兜底并发：同键撞上时读回先落的那行，一致则复用，不一致冲突。
+        if (!String(error).includes('UNIQUE')) throw error;
+        const winner = db.prepare('SELECT * FROM work_item_verify_run_refs WHERE item_id = ? AND idempotency_key = ? LIMIT 1')
+          .get(item.id, idempotencyKey) as RunRefRow | undefined;
+        if (!winner) throw error;
+        const same = winner.binding_id === activeBinding.id && winner.manifest_revision === manifestRow.revision && winner.run_by === input.runBy;
+        if (!same) return { ok: false, code: 'idempotency_conflict' };
+        return { ok: true, run: toRunRefView(winner), reused: true };
+      }
+
+      const saved = db.prepare('SELECT * FROM work_item_verify_run_refs WHERE id = ?').get(refId) as RunRefRow;
+      return { ok: true, run: toRunRefView(saved), reused: false };
+    } finally {
+      // 成功、失败、提前返回一律删最小快照：不留库副本
+      dropSnapshot();
+    }
   }
 }

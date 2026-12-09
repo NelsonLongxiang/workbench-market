@@ -1,16 +1,17 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { HOST_ALIAS, wmExtensions } from './vite-extensions.mjs';
+import { wmCordisBuildManifest } from './vite-cordis-manifest.mjs';
 
 /** 本机开发时转给哪个服务端（缺省本机 9800）；WM_DEV_SERVER 可以改 */
 const SERVER = process.env.WM_DEV_SERVER || 'http://127.0.0.1:9800';
 
 export default defineConfig({
-  plugins: [react(), wmExtensions()],
+  plugins: [react(), wmExtensions(), wmCordisBuildManifest()],
   resolve: {
     alias: { '@wm/host': HOST_ALIAS },
-    // 扩展源码在仓库外：这些依赖一律从本项目解析，保证与宿主同一份（React 双实例会直接崩）
-    dedupe: ['react', 'react-dom', 'react-router-dom', 'antd', '@ant-design/icons', 'dayjs'],
+    // 扩展源码在仓库外：这些依赖一律从本项目解析，保证与宿主同一份（React/Cordis 双实例会直接破坏隔离契约）
+    dedupe: ['react', 'react-dom', 'react-router-dom', 'antd', '@ant-design/icons', 'dayjs', '@deepseek-ai/cordis'],
   },
   build: {
     rollupOptions: {

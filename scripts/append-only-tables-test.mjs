@@ -36,7 +36,7 @@ const check = (ok, label, detail) => { if (ok) pass++; else fail++; console.log(
 const refused = (db, sql, args = []) => { try { db.prepare(sql).run(...args); return null; } catch (e) { return String(e?.message ?? e); } };
 const GUARD = /只增不改|append only|never changed|never deleted|已冻结|治理审计不可(?:改写|覆盖)/;
 const REPORT_GOVERNANCE_GUARDS = [
-  'report_governance_no_replace', 'report_governance_audit_no_update', 'report_governance_audit_no_replace',
+  'report_governance_no_replace', 'report_governance_no_delete', 'report_governance_audit_no_update', 'report_governance_audit_no_replace',
 ];
 
 /**
@@ -44,6 +44,12 @@ const REPORT_GOVERNANCE_GUARDS = [
  * 值都是合成的；主键不给（自增的）或给一个固定的号（custom_role_events 的 seq 由代码取）
  */
 const ALL = ['update', 'delete', 'replace'];
+/** 有条件放行更新、条件里要比行号的几条守护：[触发器, 表] */
+const FIXED_ROWID_TRIGGERS = [
+  ['work_items_no_rekey', 'work_items'], ['areas_no_rekey', 'areas'],
+  ['report_dimensions_fixed', 'report_dimensions'], ['attention_answers_no_rekey', 'attention_answers'],
+  ['person_delegations_frozen', 'person_delegations'],
+];
 const TABLES = [
   // 第一批（#975）
   { table: 'workbench_event_log', pk: 'id', cols: ['event_id', 'actor', 'action', 'detail'], row: ['wbe-0000000000000001', 'synthetic:a', 'created', '{"x":1}'], swap: ['wbe-0000000000000001', 'synthetic:b', 'created', '{"x":2}'] },
@@ -140,6 +146,19 @@ try {
   const fresh = refused(db, insert, restoreValues);
   check(settled === 1 && fresh === null && db.prepare('SELECT status FROM report_governance_proposals WHERE id = ?').get(id)?.status === 'rejected',
     'report_governance_proposals：合法状态流转与新键提案仍允许', { settled, fresh });
+  // 提案不删；确认时填的操作号不能和别的提案撞（撞了由守护拒，不是落到唯一约束上）
+  const dropped = refused(db, 'DELETE FROM report_governance_proposals WHERE id = ?', [id]);
+  check(dropped === '报告治理提案不删除' && db.prepare('SELECT 1 FROM report_governance_proposals WHERE id = ?').get(id) !== undefined,
+    'report_governance_no_delete：提案不删，原行还在', dropped);
+  const confirming = "UPDATE report_governance_proposals SET status = 'confirming', operation_id = ?, confirmed_by = 'user:governance-fixture', confirming_at = 2 WHERE id = ?";
+  const holder = db.prepare(insert + ' RETURNING id').get(...values.slice(0, 4), 'op-holder', ...values.slice(5)).id;
+  const claimer = db.prepare(insert + ' RETURNING id').get(...values.slice(0, 4), 'op-claimer', ...values.slice(5)).id;
+  const held = refused(db, confirming, ['syn-op-1', holder]);
+  const taken = refused(db, confirming, ['syn-op-1', claimer]);
+  const own = refused(db, confirming, ['syn-op-2', claimer]);
+  const closed = refused(db, "UPDATE report_governance_proposals SET status = 'confirmed', decided_at = 3, result = '{}' WHERE id = ?", [claimer]);
+  check(held === null && taken === '报告治理提案不可改写冻结值或越过确认状态' && own === null && closed === null,
+    'report_governance_transition：别人用过的操作号拒绝；用自己的照常确认、结清', { held, taken, own, closed });
 
   console.log('二、整库：只增表都要有防覆盖');
   const trg = db.prepare("SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'").all();
@@ -256,6 +275,31 @@ try {
     const more = refused(db, insert('INSERT'), t.next);
     check(more === null && db.prepare(`SELECT COUNT(*) AS n FROM ${t.table}`).get().n === n0 + 1, `${t.table}：不给行号、换一个键照常写进去`, more);
   }
+  // 有条件放行更新的守护：行号和键一样建好不改，和禁删守护对齐。其余列照原来的规矩改
+  const gid = db.prepare("INSERT INTO grants (principal_id, role, scope, reason, created_by, created_at, updated_at) VALUES ('person:syn-g', 'reader', 'all', '合成', 'user:syn-a', 1, 1) RETURNING id").get()?.id;
+  db.exec("INSERT INTO attention_answers (source, source_id, answer, state, at) VALUES ('rowid-src', 'rowid-pending', '合成', 'pending', '2026-12-08T00:00:00.000Z')");
+  db.exec("INSERT INTO person_delegations (id, principal_id, assignment_id, host, team, seat, scopes, benches, created_at, expires_at) VALUES ('pd-rowid-a', 'person:syn-d', 1, 'syn-host', 'syn-team', 'syn-seat', '[]', '[]', 1, 2)");
+  const FIXED_ROWID = [
+    { table: 'person_delegations', where: "id = 'pd-rowid-a'", keys: ["id = 'pd-rowid-fresh'"], ordinary: "revoked_at = 2, revoked_by = 'person:syn-d'", message: 'person_delegations 只能撤销，签发时的内容不改' },
+    { table: 'work_items', where: "id = 'wi-rowid-a'", keys: ["id = 'wi-rowid-fresh'"], ordinary: "title = '改个标题'", message: '事项不删除，id 也不能改' },
+    { table: 'areas', where: "id = 'rowid-area-a'", keys: ["id = 'rowid-area-fresh'"], ordinary: "name = '改个名'", message: '领域标识建好不改' },
+    { table: 'report_dimensions', where: "id = 'rowid-dim-a'", keys: ["id = 'rowid-dim-fresh'", "area_id = 'rowid-area-a'"], ordinary: "title = '改个名'", message: '报告维度的标识和所属领域建好不改' },
+    { table: 'attention_answers', where: "source = 'rowid-src' AND source_id = 'rowid-pending'", keys: ["source = 'rowid-src-fresh'", "source_id = 'rowid-fresh'"], ordinary: "body = '合成正文'", message: 'attention_answers 的键建好不改' },
+    { table: 'grants', where: `id = ${Number(gid)}`, keys: [], ordinary: "updated_at = 2", message: '授予的主体、角色、范围、期限、理由、起草人建好就不能改' },
+  ];
+  for (const t of FIXED_ROWID) {
+    const rid = db.prepare(`SELECT rowid AS r FROM ${t.table} WHERE ${t.where}`).get()?.r;
+    const snap = () => JSON.stringify(db.prepare(`SELECT rowid AS r, * FROM ${t.table} WHERE ${t.where}`).get() ?? null);
+    const before = snap();
+    const tries = Object.fromEntries(['rowid = 900001', '_rowid_ = 900002', ...t.keys].map((set) => [set, refused(db, `UPDATE ${t.table} SET ${set} WHERE rowid = ?`, [rid])]));
+    check(rid !== undefined && before !== 'null' && Object.values(tries).every((m) => m === t.message) && snap() === before,
+      `${t.table}：行号${t.keys.length ? '、键' : ''}建好不改，那一行没变`, { rid, tries });
+    const ordinary = refused(db, `UPDATE ${t.table} SET ${t.ordinary} WHERE rowid = ?`, [rid]);
+    check(ordinary === null && snap() !== before, `${t.table}：别的列照常能改`, ordinary);
+  }
+  const answered = refused(db, "UPDATE attention_answers SET state = 'done', status = 200 WHERE source = 'rowid-src' AND source_id = 'rowid-pending'");
+  const doneRid = refused(db, "UPDATE attention_answers SET rowid = 900003 WHERE source = 'rowid-src' AND source_id = 'rowid-pending'");
+  check(answered === null && doneRid !== null && /建好不改|办完的那一行不改/.test(doneRid), 'attention_answers：待办照常改成办完；办完以后行号也不改', { answered, doneRid });
   console.log('五、启动自检用的检查（appendOnlySelfCheck，启动自检那一行 market.db.append-only-guarded 调的就是它）');
   const logRows = () => db.prepare('SELECT COUNT(*) AS n FROM workbench_event_log').get().n;
   const seqOf = () => db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'workbench_event_log'").get()?.seq ?? null;
@@ -271,7 +315,7 @@ try {
   //   不只只增表：可以改的主表（授予、事项、领域、报告维度）上的「不删、不能覆盖」也算（以后谁在别的表上加 _no_delete / _no_replace，也得进名单）
   const guards = db.prepare("SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'").all()
     // 只看防改、删、覆盖的（加上冻结表的、答复账「办完的不动」的）；同表上的业务规则（比如不许审自己的）不算
-    .filter((x) => /_no_(update|delete|replace)$/.test(x.name) || /_frozen_(insert|update|delete)$|^attention_answers_done_(fixed|kept)$/.test(x.name))
+    .filter((x) => /_no_(update|delete|replace|rekey)$/.test(x.name) || /_frozen_(insert|update|delete)$|^attention_answers_done_(fixed|kept)$|^report_dimensions_fixed$|^person_delegations_frozen$|^report_governance_transition$/.test(x.name))
     .map((x) => x.name);
   // 可以改的主表上的守护（不删、不能覆盖）在名单里：授予、事项、领域、报告维度
   const MAIN = ['grants', 'work_items', 'areas', 'report_dimensions'].flatMap((t) => [`${t}_no_delete`, `${t}_no_replace`]);
@@ -300,6 +344,34 @@ try {
     const restored = dbm.appendOnlySelfCheck();
     check(!stale.ok && stale.reason === 'stale:' + name && restored.ok && !restored.warn && logRows() === n0 && seqOf() === s0,
       name + '：定义里没有行号比较时启动自检点名，换回后通过且不留痕', { stale, restored });
+  }
+  // 提案的流转守护：缺了、或定义里没有操作号那一条，启动自检点名
+  {
+    const name = 'report_governance_transition';
+    const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(name).sql;
+    db.exec(`DROP TRIGGER ${name}`);
+    const missing = dbm.appendOnlySelfCheck();
+    db.exec(`CREATE TRIGGER ${name} BEFORE UPDATE ON report_governance_proposals WHEN 0 BEGIN SELECT RAISE(ABORT, 'x'); END`);
+    const stale = dbm.appendOnlySelfCheck();
+    db.exec(`DROP TRIGGER ${name}`);
+    db.exec(sql);
+    const restored = dbm.appendOnlySelfCheck();
+    check(!missing.ok && missing.reason === `missing:${name}` && !stale.ok && stale.reason === `stale:${name}` && restored.ok && !restored.warn && logRows() === n0 && seqOf() === s0,
+      `${name}：缺了、定义是旧的时启动自检都点名，换回后通过且不留痕`, { missing, stale, restored });
+  }
+  // 有条件放行更新的几条：缺了、或定义里没有行号比较，启动自检都点名
+  for (const [name, table] of FIXED_ROWID_TRIGGERS) {
+    const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(name)?.sql;
+    if (!sql) { check(false, `${name}：库里有这条守护`); continue; }
+    db.exec(`DROP TRIGGER ${name}`);
+    const missing = dbm.appendOnlySelfCheck();
+    db.exec(`CREATE TRIGGER ${name} BEFORE UPDATE ON ${table} WHEN 0 BEGIN SELECT RAISE(ABORT, 'x'); END`);
+    const stale = dbm.appendOnlySelfCheck();
+    db.exec(`DROP TRIGGER ${name}`);
+    db.exec(sql);
+    const restored = dbm.appendOnlySelfCheck();
+    check(!missing.ok && missing.reason === `missing:${name}` && !stale.ok && stale.reason === `stale:${name}` && restored.ok && !restored.warn && logRows() === n0 && seqOf() === s0,
+      `${name}：缺了、定义里没有行号比较时启动自检都点名，换回后通过且不留痕`, { missing, stale, restored });
   }
   // 拿掉一条：点名缺的是哪条
   const rsql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'wbe_log_no_replace'").get().sql;
@@ -370,17 +442,22 @@ try {
   console.log('六、存量库启动时换成新定义');
   // 升级冒烟的基线里不一定有这几条旧触发器：这里把同名的旧定义放进库，另起一个进程照启动那样装一遍库，要换成现在这一版
   const guardNames = OWN_KEY_TABLES.map((t) => `${t.table}_no_replace`);
+  const updateNames = [...FIXED_ROWID_TRIGGERS.map(([name]) => name), 'report_governance_transition'];
   const sqlOf = (name) => db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(name)?.sql ?? null;
-  const current = Object.fromEntries(guardNames.map((n) => [n, sqlOf(n)]));
+  const current = Object.fromEntries([...guardNames, ...updateNames].map((n) => [n, sqlOf(n)]));
   for (const name of guardNames) {
     db.exec(`DROP TRIGGER ${name}`);
     db.exec(`CREATE TRIGGER ${name} BEFORE INSERT ON ${name.replace(/_no_replace$/, '')} WHEN 0 BEGIN SELECT RAISE(ABORT, 'x'); END`);
   }
+  for (const [name, table] of [...FIXED_ROWID_TRIGGERS, ['report_governance_transition', 'report_governance_proposals']]) {
+    db.exec(`DROP TRIGGER IF EXISTS ${name}`);
+    db.exec(`CREATE TRIGGER ${name} BEFORE UPDATE ON ${table} WHEN 0 BEGIN SELECT RAISE(ABORT, 'x'); END`);
+  }
   const { spawnSync } = await import('node:child_process');
   const boot = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(join(ROOT, 'server', 'src', 'db.ts')).href)}); process.exit(0);`],
     { env: process.env, encoding: 'utf8', timeout: 120000 });
-  const left = guardNames.filter((n) => !current[n] || sqlOf(n) !== current[n]);
-  check(boot.status === 0 && left.length === 0, `同名旧定义的库再启动：${guardNames.length} 条都换成现在这一版`, { status: boot.status, left, err: String(boot.stderr).slice(-600) });
+  const left = [...guardNames, ...updateNames].filter((n) => !current[n] || sqlOf(n) !== current[n]);
+  check(boot.status === 0 && left.length === 0, `同名旧定义的库再启动：${guardNames.length + updateNames.length} 条都换成现在这一版`, { status: boot.status, left, err: String(boot.stderr).slice(-600) });
   // 反过来看整个库：主键不是行号本身的表，防覆盖都要连行号一起比（以后新表照样）。不属于这一类的两处写明
   const ownKeyed = db.prepare("SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'").all().filter((x) => /_no_replace$/.test(x.name)).filter((x) => {
     const pk = db.prepare(`PRAGMA table_info(${x.tbl_name})`).all().filter((c) => c.pk);
@@ -388,6 +465,18 @@ try {
   });
   const blind = ownKeyed.filter((x) => !/\browid = NEW\.rowid\b/.test(x.sql)).map((x) => x.name);
   check(ownKeyed.length >= guardNames.length && blind.length === 0, `主键不是行号本身的表（${ownKeyed.length} 张），防覆盖都带行号比较`, blind);
+  // 有禁删守护的表，改行号也要拦得住（以后新表照样）：更新守护要么无条件拦，要么条件里比行号（主键就是行号的比主键）
+  const triggers = db.prepare("SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'").all();
+  const keptTables = [...new Set(triggers.filter((x) => /\bBEFORE DELETE ON\b/.test(x.sql)).map((x) => x.tbl_name))];
+  const loose = keptTables.filter((table) => {
+    const pk = db.prepare(`PRAGMA table_info(${table})`).all().filter((c) => c.pk);
+    const alias = pk.length === 1 && String(pk[0].type).toUpperCase() === 'INTEGER' ? pk[0].name : null;
+    return !triggers.some((x) => x.tbl_name === table && (
+      /\bBEFORE UPDATE ON \S+\s+BEGIN\b/.test(x.sql)
+      || /\bBEFORE UPDATE ON \S+\s+WHEN\b[\s\S]*\bNEW\.rowid IS NOT OLD\.rowid\b/.test(x.sql)
+      || (alias && new RegExp(`\\bBEFORE UPDATE ON \\S+\\s+WHEN\\b[\\s\\S]*\\bNEW\\.${alias} IS NOT OLD\\.${alias}\\b`).test(x.sql))));
+  });
+  check(keptTables.length >= 30 && loose.length === 0, `有禁删守护的表（${keptTables.length} 张），更新守护都管得住行号`, loose);
 } catch (e) {
   fail++; console.log(`  ✗ 中途抛错：${e?.stack ?? e}`);
 } finally {
