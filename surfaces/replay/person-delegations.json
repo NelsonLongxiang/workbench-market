@@ -6,7 +6,7 @@
   "scenarios": [
     {
       "name": "person",
-      "what": "启用的人（合成会话 alpha）：名册席位已分给他并标助理、部门 alpha 的台 bench-pd 已登记、他有 dept-member 授予——能签、能列、能撤。",
+      "what": "启用的人（合成会话 alpha）：名册席位已分给他并标助理、部门 alpha 的台 bench-pd 已登记、他有 dept-member 授予——能签、能列、能撤。 时间取整到一分钟比（从定死的时钟起走几秒到几十秒都落在同一分钟里；按秒取整会卡在秒边界两侧不等）。",
       "env": {},
       "clock": "2030-01-01T00:00:00Z",
       "fixtures": ["identity-fake"],
@@ -154,7 +154,7 @@
           "route": "POST /api/person/delegations",
           "class": "normal",
           "what": "本人签自己的助理席位：201",
-          "vary": { "id": "random", "created_at": 1000, "expires_at": 1000 },
+          "vary": { "id": "random", "created_at": 60000, "expires_at": 60000 },
           "request": {
             "method": "POST",
             "path": "/api/person/delegations",
@@ -176,8 +176,8 @@
               "seat_id": "seat-pd-000001",
               "scopes": ["bench:read"],
               "benches": ["bench-pd"],
-              "created_at": 1893456001000,
-              "expires_at": 1894060801000,
+              "created_at": 1893456000000,
+              "expires_at": 1894060800000,
               "revoked_at": null,
               "revoked_by": null,
               "status": "active"
@@ -197,7 +197,7 @@
           "route": "GET /api/person/delegations",
           "class": "normal",
           "what": "签完列：一条 active",
-          "vary": { "delegations.0.id": "random", "delegations.0.created_at": 1000, "delegations.0.expires_at": 1000, "delegations.0.revoked_at": 1000 },
+          "vary": { "delegations.0.id": "random", "delegations.0.created_at": 60000, "delegations.0.expires_at": 60000, "delegations.0.revoked_at": 60000 },
           "request": { "method": "GET", "path": "/api/person/delegations", "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin" } },
           "response": {
             "status": 200,
@@ -215,8 +215,8 @@
                   "seat_id": "seat-pd-000001",
                   "scopes": ["bench:read"],
                   "benches": ["bench-pd"],
-                  "created_at": 1893456001000,
-                  "expires_at": 1894060801000,
+                  "created_at": 1893456000000,
+                  "expires_at": 1894060800000,
                   "revoked_at": null,
                   "revoked_by": null,
                   "status": "active"
@@ -250,7 +250,7 @@
           "route": "GET /api/person/delegations",
           "class": "normal",
           "what": "撤完列：status=revoked",
-          "vary": { "delegations.0.id": "random", "delegations.0.created_at": 1000, "delegations.0.expires_at": 1000, "delegations.0.revoked_at": 1000 },
+          "vary": { "delegations.0.id": "random", "delegations.0.created_at": 60000, "delegations.0.expires_at": 60000, "delegations.0.revoked_at": 60000 },
           "request": { "method": "GET", "path": "/api/person/delegations", "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin" } },
           "response": {
             "status": 200,
@@ -268,9 +268,9 @@
                   "seat_id": "seat-pd-000001",
                   "scopes": ["bench:read"],
                   "benches": ["bench-pd"],
-                  "created_at": 1893456001000,
-                  "expires_at": 1894060801000,
-                  "revoked_at": 1893456001000,
+                  "created_at": 1893456000000,
+                  "expires_at": 1894060800000,
+                  "revoked_at": 1893456000000,
                   "revoked_by": "user:alpha",
                   "status": "revoked"
                 }
