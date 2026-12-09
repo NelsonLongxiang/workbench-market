@@ -13,11 +13,12 @@ import { ROUTE_GROUPS } from '../web/src/cordis-shell/route-groups.ts';
 import { BUILT_IN_ROUTE_MANIFEST } from '../web/src/cordis-shell/route-manifest.ts';
 
 // 分组接手的页面逐条深链打开：带参数的用不存在的对象
-const grouped = ROUTE_GROUPS.flatMap((group) => group.pluginIds.map((id) => {
-  const entry = BUILT_IN_ROUTE_MANIFEST.find((e) => e.pluginId === id);
+const grouped = ROUTE_GROUPS.flatMap((group) => group.pluginIds.map((id) => BUILT_IN_ROUTE_MANIFEST.find((e) => e.pluginId === id)))
+  // 开发页不在生产构建里、兜底是 `*`，都没有可直接打开的地址；兜底另核
+  .filter((entry) => !entry.devOnly && !entry.fallback).map((entry) => {
   const path = entry.path.replace(/\/:[A-Za-z]+\?$/, '').replace(/:[A-Za-z]+/g, 'synthetic-missing');
   return [path, entry.layout === 'shell' ? 1 : 0];
-}));
+});
 
 if (!existsSync('web/dist/index.html')) { console.error('缺 web/dist：先跑 pnpm --filter web build'); process.exit(2); }
 const TMP = resolve('tmp/shell-selfcheck-browser-' + Date.now().toString(36));

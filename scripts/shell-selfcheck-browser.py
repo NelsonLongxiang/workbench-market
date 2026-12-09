@@ -74,6 +74,10 @@ with sync_playwright() as p:
         pg.wait_for_timeout(300)
         landed = pg.evaluate('() => location.pathname')
         check(f'接手后深链 {path}：停在原地址、布局对', took and landed == path and pg.locator(SIDE).count() == side, (landed, pg.locator(SIDE).count()))
+    pg.goto(M + '/synthetic-unknown-page')
+    took = status(pg) == 'active'
+    pg.wait_for_timeout(500)
+    check('接手后不认识的地址仍由兜底带回首页', took and pg.evaluate('() => location.pathname') == '/' and pg.locator(SIDE).count() == 1, pg.url)
     # 带参数的页用的是不存在的对象，页面把服务端的 404 记在控制台是正常的；这里只认没人接住的异常和外壳自己的报错
     bad = [e for e in errors if e.startswith('pageerror:') or '外壳' in e]
     check('逐页深链没有未捕获的脚本异常，也没有外壳自检报错', not bad, bad[:3])
