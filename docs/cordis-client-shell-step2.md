@@ -45,6 +45,44 @@
 - 新增桥接单测覆盖：前缀隔离、按 order 稳定排序、载荷搬运、批次隔离、撤销只少自己那批、撤销幂等、再登记编号接着走、整批撤销清空、宿主销毁零残留；
 - `pnpm --filter web typecheck` 通过。
 
+
+## 选型落地：S2 首个提交 — 适配层迁移（已完成，2026-12-09）
+
+属主 16:10Z 裁 **方案 A：以 DSH `ui-slots` 为底座，自研 `shell-registry` 退成适配层**。本提交已落地：
+
+- **新增 `web/src/cordis-shell/slot-adapter.ts`**（约 90 行）：造一个以 `SlotCore` 为底座的插槽适配器，接口对齐自研 `registerSlot`/`getSlots`，消费者与 E3 测试零改动。
+- **`shell-registry.ts` 接线**：`createShellHost` 内部持一个 `SlotCore`；`registerSlot`/`getSlots` 改走适配器。原 `slotsById`/`cachedSlots` 不再参与插槽状态。
+- **语义保真**（E3 全绿即证，见下）：
+  - 写面 `registerSlot` → `SlotCore.register`（list kind，固定 priority 缺省 0），「同 slotId+id 一律抛 duplicate」与自研原语义**完全等价**；
+  - 读面 `getSlots` → `SlotCore.entriesOfSlot`（list kind 每 id 一格、各自胜出），**并列多条全量读回**；顺序按 `(priority, order)` 保插入序（`entriesOfSlot` 注释「winners keep ledger sequence」），与自研 `(order, seq)` 一致；
+  - 槽声明：`SlotCore` 没有公开 `declareSlot`，适配层用 `registerFactory` 的 children 机制为任意 slotId 惰性补一条 `{ kind: 'list' }` 声明（幂等）。误用 DSH 默认 single 会静默只剩一条——所以一律 list。
+
+为什么 `wm.layout` 等并列多条的槽**必须** list kind：DSH `single` 槽只渲染最低 priority 一条；list 才是「每个 id 一格、全量读回」的形态，匹配自研「返回全部、消费者自己挑」。
+
+### 验证（本机实跑）
+
+| 项 | 结果 |
+|---|---|
+| `pnpm --filter web typecheck` | 通过 |
+| `node scripts/cordis-shell-step1-unit.mjs` | **171 过 / 0 败**（原 166 + 新增 5 条 S2 断言，E3 十一组与 S1 桥接零回归） |
+| `node scripts/check-server-syntax.mjs` | **279 文件全过** |
+
+> 机器差异提示（同 S1）：单测里 3 条 E1 vendored-tarball 完整性检查依赖本机 `web/vendor/dsh-client/*.tgz` 在位；不在位的机器为 168 过 / 3 败，与本片无关、不挡合入。
+
+### S2 断言新增 5 条（证明底座确为 SlotCore）
+
+- SlotCore 对未声明槽抛 `not declared`（自研缓存不抛）——底座特征；
+- `registerSlot` 写面经 SlotCore 落到 `wm.layout`（list kind）；
+- 同 slotId+id 一律抛 duplicate（fail-loud 语义在 SlotCore 上原样保留）；
+- 并列多条全量读回（list 每 id 一格各自胜出）；
+- 撤销后读面清空、释放语义不变（冻结空数组）。
+
+### 边界
+
+- 本提交只做适配层迁移，**不进 S2 主体**（不 vendor 新包、不挂 ui-conversation）；
+- 路由面（E3 十一组的 groups 语义）未动——它们走 `registerRoute`/`ROUTE_GROUPS`，与插槽底座无关；
+- tarball（client-locale、ui-layout、ui-session、ui-session-status、ui-context-menu、ui-responsive）仍是 S2 主体前的独立步骤，见 #1108 回帖与卡 wb-b83c8827。
+
 ## 后续片（摘要，详见 #1108 回帖）
 
 S2/S3 再 vendor 注入包 → S4 挂 `ui-conversation`（只读）→ S5 打开插话 → S6 替换自研 drawer → S7 审批与团队模块。

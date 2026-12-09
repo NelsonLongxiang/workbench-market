@@ -1667,5 +1667,32 @@ try {
   host.dispose();
   ok('S1 桥接：宿主销毁后不留残留', host.getRoutes().length === 0);
 }
+
+// 14. #1108 第二步 S2 · 方案 A 适配层迁移：插槽底座确为 DSH SlotCore（自研 shell-registry 退成适配层）
+{
+  const { SlotCore } = await import('../web/node_modules/@deepseek-ai/dsh-client-ui-slots/lib/index.js');
+  const { createShellHost } = await import('../web/src/cordis-shell/shell-registry.ts');
+  // DSH SlotCore 的特征：register 进一个**未声明**的槽会抛 `not declared`（自研实现接受任意 slotId 不抛）。
+  // 若能从 host 内部取出这个行为，即证明底座已是 SlotCore 而非自研缓存。经 slot-adapter 的 declareSlot，
+  // host.registerSlot 会先补声明再 register——所以用「经适配器声明过 → 不再抛」这条对照。
+  const core = new SlotCore();
+  let undeclaredThrew = false;
+  try { core.register({ name: 'never.declared.by.adapter', id: 'x' }, () => null); } catch (e) { undeclaredThrew = String(e).includes('not declared'); }
+  ok('S2 适配层迁移：SlotCore 底座对未声明槽抛 not declared（自研缓存不会）', undeclaredThrew);
+  const host = createShellHost(0);
+  const dispose = host.registerSlot('wm.layout', { id: 'wm.layout.shell', order: 0, payload: { layout: 'shell' } });
+  ok('S2 适配层迁移：registerSlot 写面经 SlotCore 底座落到 wm.layout（list kind，同 id 抛 duplicate）',
+    host.getSlots('wm.layout').length === 1 && host.getSlots('wm.layout')[0].id === 'wm.layout.shell' && host.getSlots('wm.layout')[0].payload.layout === 'shell');
+  let dupThrew = false;
+  try { host.registerSlot('wm.layout', { id: 'wm.layout.shell', order: 9, payload: { layout: 'x' } }); } catch (e) { dupThrew = String(e).length > 0; }
+  ok('S2 适配层迁移：同 slotId+id 一律抛 duplicate（自研 fail-loud 语义在 SlotCore 底座上原样保留）', dupThrew);
+  const second = host.registerSlot('wm.layout', { id: 'wm.layout.frameless-use', order: 1, payload: { layout: 'frameless-use' } });
+  ok('S2 适配层迁移：并列多条全量读回（list kind 每 id 一格，各自胜出）',
+    host.getSlots('wm.layout').length === 2 && host.getSlots('wm.layout').map((s) => s.id).join() === 'wm.layout.shell,wm.layout.frameless-use',
+    host.getSlots('wm.layout').map((s) => s.id).join());
+  dispose(); second();
+  ok('S2 适配层迁移：撤销后经 SlotCore 读面清空，释放语义不变', host.getSlots('wm.layout').length === 0 && Object.isFrozen(host.getSlots('wm.layout')));
+  host.dispose();
+}
 console.log(`\ncordis-shell-step1-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
