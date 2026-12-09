@@ -12,7 +12,7 @@ description: 工作台市场（workbench-market）使用指南——agent 经 MC
 
 | 面 | 入口 | 适用 |
 |---|---|---|
-| MCP 面板（推荐给 agent）| /mcp（StreamableHTTP·会话令牌）| 有哪些工具以 `access_info` 的目录为准·幂等·结构化回执；同一个令牌也能走 REST（`/api/mcp-rest`） |
+| MCP 面板（推荐给 agent）| /mcp（StreamableHTTP·会话令牌）| 有哪些工具以 `access_info` 的目录为准·幂等·结构化回执；同一个令牌也能走 REST（`/api/mcp-rest`）；授予一变，GET /mcp 挂着流的客户端会收到 tools/list_changed，重新拉 tools/list 即可，不支持的客户端重连 |
 | REST | /api/* | 浏览器/脚本直调·部分需要 admin 口令 |
 
 鉴权边界（踩坑过）：远程（非回环）写面走 adminGuard（X-Admin-Token）；loopback 免。本地开发从本机回环地址访问即免口令；远程调用需带令牌。MCP 工具没有能直接删除/回滚的——那两类走 change_requests 人审门（见 §四）。
