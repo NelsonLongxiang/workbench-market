@@ -2,10 +2,17 @@
 /** 事项详情页的纯函数单测（web/src/work-item-view.ts）：提示条、进展一行字、结果解析与链接、关注条目对到事项。 */
 import { VIEWER_NONE, actorLabel, groupTimeline, viewerOf, choicesFor, routeFor, seatLabel, askerLabel, textOf, who, CAN_NONE, stateLabel, askIdOf, creatorLabel, hiddenInTimeline, timelineLabel, artifactHref, artifactsFromLog, mergeArtifacts, askAnswerBody, initialChoice, lastAskAnswered, parseArtifacts, pendingFor, progressLine, stateHint, rowActor, seatLine, seatSummary, showProgress, subitemsOf, ticketStateLabel } from '../web/src/work-item-view.ts';
 
+const FACT_LABELS = { verify: '验收', return: '打回重做' };
+
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
 
 const V = (o) => ({ ...VIEWER_NONE, creator: 'alpha', ...o, can: { ...CAN_NONE, ...(o?.can ?? {}) } });
+// #941 收尾：机器验收/打回（fact_source = work-item-verify）与人点的决定在标签上分得开
+ok('#941 收尾：机器判定行标「机器验收/机器打回」，人点的照旧叫验收/打回', timelineLabel({ fact: 'verify', fact_source: 'work-item-verify', detail: '' }, FACT_LABELS) === '机器验收' && timelineLabel({ fact: 'return', fact_source: 'work-item-verify', detail: '' }, FACT_LABELS) === '机器打回重做' && timelineLabel({ fact: 'verify', fact_source: 'attention', detail: '' }, FACT_LABELS) === '验收');
+// describe 带机器 run id（attention-view.ts）
+const { describe } = await import('../web/src/attention-view.ts');
+ok('#941 收尾：机器行的说明带 run id，人点 override 行不带', describe({ detail: '{"fact_source":"work-item-verify","run_id":"run-abc"}' }) === 'run run-abc' && describe({ detail: '{"fact_source":"attention","run_id":"run-abc"}' }) === '' && describe({ detail: '{"override":true,"reason":"线下修掉"}' }) === '线下修掉');
 ok('「你」指本来该找的人：建立人看在问你 / 等你验收，管理员看在问 alpha / 等 alpha 验收', stateLabel('blocked', V({ mine: true })) === '在问你' && stateLabel('blocked', V({ can: { answer: true } })) === '在问 alpha' && stateLabel('ready', V({ mine: true })) === '等你验收' && stateLabel('ready', V({ can: { verify: true } })) === '等 alpha 验收');
 ok('放行：有放行权限的看等你过目，别人看等放行', stateLabel('held', V({ can: { release: true } })) === '等你过目' && stateLabel('held', V({ mine: true })) === '等放行');
 ok('中性叫法（时间线、列表）不带「你」，草稿叫未派发、对方放弃单列', ['draft','held','delivered','accepted','progress','waiting','blocked','ready','done','failed','dropped','cancelled'].every((s) => !stateLabel(s).includes('你')) && stateLabel('draft') === '未派发' && stateLabel('dropped') === '对方放弃了' && stateLabel('blocked') === '在等答复');
