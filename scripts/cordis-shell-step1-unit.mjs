@@ -1481,12 +1481,24 @@ try {
   const manifestIds = BUILT_IN_ROUTE_MANIFEST.map((r) => r.pluginId);
   const shape = (routes) => JSON.stringify(routes.map((r) => [r.id, r.path, r.layout, r.source, !!r.devOnly, !!r.fallback]));
 
-  ok('E3 首组是驾驶舱两条', JSON.stringify(ROUTE_GROUPS.map((g) => [g.name, g.pluginIds])) === JSON.stringify([['wm.group.cockpit', ['wm.page.cockpit', 'wm.page.cockpit-detail']]]));
+  // 迁一组，在这里添一行（和 route-groups.ts 各写一遍，错一处就红）
+  const EXPECTED_GROUPS = [
+    ['wm.group.use-entry', ['wm.page.use-entry', 'wm.page.bench-reports']],
+    ['wm.group.overview', ['wm.page.home', 'wm.page.team', 'wm.page.areas', 'wm.page.access']],
+    ['wm.group.knowledge', ['wm.page.knowledge', 'wm.page.knowledge-projects', 'wm.page.knowledge-item']],
+    ['wm.group.cockpit', ['wm.page.cockpit', 'wm.page.cockpit-detail']],
+    ['wm.group.market', ['wm.page.market', 'wm.page.market-manage', 'wm.page.market-workbench-detail', 'wm.page.market-skill-detail']],
+    ['wm.group.sops', ['wm.page.sops', 'wm.page.sop-space', 'wm.page.sop-run-detail']],
+    ['wm.group.work-items', ['wm.page.attention', 'wm.page.work-items', 'wm.page.work-item-detail']],
+    ['wm.group.settings', ['wm.page.vault', 'wm.page.types', 'wm.page.settings']],
+  ];
+  const groupNames = EXPECTED_GROUPS.map(([name]) => name).join();
+  ok('E3 分组表和分片表一致', JSON.stringify(ROUTE_GROUPS.map((g) => [g.name, g.pluginIds])) === JSON.stringify(EXPECTED_GROUPS), JSON.stringify(ROUTE_GROUPS.map((g) => g.name)));
   const segments = routeSegments(BUILT_IN_ROUTE_MANIFEST, ROUTE_GROUPS);
   ok('E3 清单切段：按原顺序拼回就是原清单，组内连续，组外的段没有组名',
     segments.flatMap((s) => s.entries.map((e) => e.pluginId)).join() === manifestIds.join()
-      && segments.filter((s) => s.group).map((s) => s.group).join() === 'wm.group.cockpit'
-      && segments.length === 3);
+      && segments.filter((s) => s.group).map((s) => s.group).join() === groupNames
+      && segments.every((s, i) => i === 0 || s.group !== segments[i - 1].group));
   const rejects = (groups) => { try { routeSegments(BUILT_IN_ROUTE_MANIFEST, groups); return false; } catch { return true; } };
   ok('E3 分组写错直接报错：不连续、认不出的插件 ID、同一页进两组、重名',
     rejects([{ name: 'wm.group.a', pluginIds: ['wm.page.cockpit', 'wm.page.settings'] }])
@@ -1512,13 +1524,18 @@ try {
   await boot.start();
   const { shell, status } = boot.getSnapshot();
   ok('E3 接手：每组一个已经装好的 Cordis 插件，路由表是同一个数组、订阅者一次也没被通知',
-    status === 'active' && [...shell.groups.keys()].join() === 'wm.group.cockpit' && seeded.host.getRoutes() === before && notified === 0,
+    status === 'active' && [...shell.groups.keys()].join() === groupNames && seeded.host.getRoutes() === before && notified === 0,
     JSON.stringify({ status, notified }));
-  ok('E3 宣布接手成功的那一刻，各组插件已经装好', JSON.stringify(statesAtPublish) === '[2]', JSON.stringify(statesAtPublish));
+  ok('E3 宣布接手成功的那一刻，各组插件已经装好', JSON.stringify(statesAtPublish) === JSON.stringify(EXPECTED_GROUPS.map(() => 2)), JSON.stringify(statesAtPublish));
   unsubscribe();
-  await shell.groups.get('wm.group.cockpit').dispose();
-  ok('E3 停掉驾驶舱这个插件：恰好少这两条，其余原顺序不动',
-    ids(seeded.host).join() === manifestIds.filter((id) => !id.startsWith('wm.page.cockpit')).join(), ids(seeded.host).join());
+  // 逐组：各自停掉，恰好少掉这一组的路由，别的原顺序不动
+  const removed = new Set();
+  for (const [name, pluginIds] of EXPECTED_GROUPS) {
+    await shell.groups.get(name).dispose();
+    for (const id of pluginIds) removed.add(id);
+    const want = manifestIds.filter((id) => !removed.has(id)).join();
+    ok(`E3 停掉 ${name}：恰好再少这 ${pluginIds.length} 条，其余原顺序不动`, ids(seeded.host).join() === want, ids(seeded.host).join());
+  }
   await shell.dispose();
   ok('E3 停掉整个外壳：路由与布局全撤', ids(seeded.host).length === 0 && seeded.host.getSlots(LAYOUT_SLOT_ID).length === 0);
 

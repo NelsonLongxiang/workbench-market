@@ -12,8 +12,17 @@ export interface RouteGroup {
   readonly pluginIds: readonly BuiltInRoutePluginId[];
 }
 
+const group = (name: string, ...pluginIds: BuiltInRoutePluginId[]): RouteGroup => Object.freeze({ name, pluginIds: Object.freeze(pluginIds) });
+
 export const ROUTE_GROUPS: readonly RouteGroup[] = Object.freeze([
-  Object.freeze({ name: 'wm.group.cockpit', pluginIds: Object.freeze(['wm.page.cockpit', 'wm.page.cockpit-detail'] as const) }),
+  group('wm.group.use-entry', 'wm.page.use-entry', 'wm.page.bench-reports'),
+  group('wm.group.overview', 'wm.page.home', 'wm.page.team', 'wm.page.areas', 'wm.page.access'),
+  group('wm.group.knowledge', 'wm.page.knowledge', 'wm.page.knowledge-projects', 'wm.page.knowledge-item'),
+  group('wm.group.cockpit', 'wm.page.cockpit', 'wm.page.cockpit-detail'),
+  group('wm.group.market', 'wm.page.market', 'wm.page.market-manage', 'wm.page.market-workbench-detail', 'wm.page.market-skill-detail'),
+  group('wm.group.sops', 'wm.page.sops', 'wm.page.sop-space', 'wm.page.sop-run-detail'),
+  group('wm.group.work-items', 'wm.page.attention', 'wm.page.work-items', 'wm.page.work-item-detail'),
+  group('wm.group.settings', 'wm.page.vault', 'wm.page.types', 'wm.page.settings'),
 ]);
 
 export interface RouteSegment {

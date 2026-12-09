@@ -345,10 +345,70 @@ try {
       '#1358 REST 管理层删数据集：200，带删前快照号，清单里没了', asMgr.text.slice(0, 200));
     const noGrant = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropmcp' });
     check(noGrant.rpcError === -32601 && await has('dropmcp'), '#1358 MCP 没批 dataset_drop：和没有这个工具一个样，数据集还在', noGrant.rpcError);
-    const held = ['dataset_list', 'dataset_query', 'dataset_define', 'dataset_replace', 'view_put', 'view_get'];
+    const held = ['dataset_list', 'dataset_query', 'dataset_define', 'dataset_replace', 'dataset_append', 'view_put', 'view_get'];
     await srv.call('PUT', '/api/bench-views/demo/mcp-grants', { ...mgr, body: { session: 'sess-a', tools: [...held, 'dataset_drop'], note: '允许删集' } });
     const viaMcp = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropmcp' });
     check(!viaMcp.isError && viaMcp.json?.dropped === true && Number.isSafeInteger(viaMcp.json?.snapshot_id) && !(await has('dropmcp')), '#1358 MCP 批了 dataset_drop 以后能删，带删前快照号', viaMcp.text.slice(0, 200));
+    // #1439 安全边界：默认只删空集；有数据的集要有属主在市场页确认——页面签发一张绑行数的一次性票（confirm_token），
+    // 光复述行数不算确认：行数 dataset_list 查得到，持 dataset_drop 授予的会话能自答。评审 7532136559 方案 1。
+    const mkRows = async (name, n) => {
+      const def = await tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { name, key: ['k'], columns: [{ name: 'k', type: 'integer' }] } });
+      if (def.isError) throw new Error('造数据失败（define ' + name + '）：' + def.text.slice(0, 200));
+      if (n) {
+        const ap = await tool(srv, A.token, 'dataset_append', { bench: 'demo', dataset: name, rows: Array.from({ length: n }, (_, i) => ({ k: i + 1 })) });
+        if (ap.isError) throw new Error('造数据失败（append ' + name + '）：' + ap.text.slice(0, 200));
+        // 追加被静默拒过（工具没批 → 被拒但返回值没检查 → 一直是 0 行），所以这里真的回读行数
+        const listed = await tool(srv, A.token, 'dataset_list', { bench: 'demo' });
+        const got = (listed.json?.datasets ?? []).find((d) => d.name === name)?.row_count;
+        if (got !== n) throw new Error('造数据失败（' + name + ' 期望 ' + n + ' 行，实际 ' + String(got) + '）');
+      }
+    };
+    await mkRows('dropempty', 0); await mkRows('dropfull', 3); await mkRows('dropmoved', 2); await mkRows('dropother', 4);
+    const listed0 = await tool(srv, A.token, 'dataset_list', { bench: 'demo' });
+    const rowsOf = (js, name) => (js?.datasets ?? []).find((d) => d.name === name)?.row_count;
+    check(rowsOf(listed0.json, 'dropempty') === 0 && rowsOf(listed0.json, 'dropfull') === 3 && rowsOf(listed0.json, 'dropmoved') === 2 && rowsOf(listed0.json, 'dropother') === 4,
+      '#1439 前提：四个夹具真的造出来了（空集 0 行、有数据 3 / 2 / 4 行），不是被拒后留着 0 行', JSON.stringify((listed0.json?.datasets ?? []).map((d) => [d.name, d.row_count])));
+    const emptyOk = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropempty' });
+    check(!emptyOk.isError && emptyOk.json?.dropped === true, '#1439 空集（0 行）默认可以删，无需确认', emptyOk.text.slice(0, 200));
+    const fullDenied = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropfull' });
+    check(fullDenied.isError === true && /空集|确认票/.test(fullDenied.text) && !/有 \d+ 行/.test(fullDenied.text) && await has('dropfull'),
+      '#1439 有数据的集默认拒绝，提示走市场页确认，且提示里不回显行数，数据集还在', fullDenied.text.slice(0, 200));
+    const legacyRows = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropfull', confirm_rows: 3 });
+    check(legacyRows.isError === true && /不认识这些参数/.test(legacyRows.text) && await has('dropfull'),
+      '#1439 裸行数（confirm_rows）不再是确认：参数都不认，数据集还在', legacyRows.text.slice(0, 200));
+    const forged = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropfull', confirm_token: 'A'.repeat(43) });
+    check(forged.isError === true && /确认票/.test(forged.text) && await has('dropfull'),
+      '#1439 票是编的：拒绝，数据集还在', forged.text.slice(0, 200));
+    // 属主在市场页预检：发一张绑行数的一次性票
+    const pre = await srv.call('POST', '/api/bench-views/demo/datasets/dropfull/drop/precheck', mgr);
+    check(pre.status === 200 && typeof pre.json?.ticket === 'string' && pre.json?.ticket.length >= 40 && pre.json?.rows === 3 && Array.isArray(pre.json?.blockers) && pre.json.blockers.length === 0,
+      '#1439 市场页预检：200，发一张确认票，带上当时的行数', { status: pre.status, rows: pre.json?.rows, blockers: pre.json?.blockers });
+    const preDenied = await srv.call('POST', '/api/bench-views/demo/datasets/dropfull/drop/precheck', member);
+    const preToken = await srv.call('POST', '/api/bench-views/demo/datasets/dropfull/drop/precheck', { 'x-admin-token': ADMIN_TOKEN });
+    check(preDenied.status === 403 && preToken.status === 403,
+      '#1439 预检（发票）只认有 dataset-drop 授予的登录主体：普通成员、管理口令都进不来，发票面不外露', { member: preDenied.status, token: preToken.status });
+    const wrongDs = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropother', confirm_token: pre.json?.ticket });
+    check(wrongDs.isError === true && await has('dropother') && await has('dropfull'),
+      '#1439 票绑数据集：拿 dropfull 的票删 dropother 被拒，两边都还在', wrongDs.text.slice(0, 160));
+    const fullOk = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropfull', confirm_token: pre.json?.ticket });
+    check(!fullOk.isError && fullOk.json?.dropped === true && fullOk.json?.row_count === 3 && fullOk.json?.confirmed === true && typeof fullOk.json?.ticket_ref === 'string' && !(await has('dropfull')),
+      '#1439 带属主签发的票才删，应答带原行数、确认标记与票号', fullOk.text.slice(0, 240));
+    // 变更记录在台库里（bench-stores/<台>.sqlite），不在主库
+    const benchDb = openDb(join(srv.data, 'bench-stores', 'demo.sqlite'));
+    const dropNote = benchDb.prepare("SELECT note, actor FROM bs_changes WHERE kind = 'dataset.drop' AND target = 'dropfull'").get();
+    check(typeof dropNote?.note === 'string' && dropNote.note.includes('删前 3 行'),
+      '#1439 变更记录带原行数（删掉之后行数最查不回来）', dropNote?.note);
+    check(typeof dropNote?.actor === 'string' && dropNote.actor === 'mcp:sess-a' && /确认票 dt-[0-9a-f]{8}（属主 user:alpha 签发）/.test(dropNote.note),
+      '#1439 变更记录写清谁删的、票是谁签发的：执行者是会话，确认人是属主', dropNote?.note);
+    benchDb.close(); openDbs.splice(openDbs.indexOf(benchDb), 1);
+    const reused = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropfull', confirm_token: pre.json?.ticket });
+    check(reused.isError === true, '#1439 票只能用一次：用过之后再拿同一张来被拒', reused.text.slice(0, 160));
+    // 确认之后数据变了（签发时 2 行，之后又追加 1 行）：票里绑的行数对不上，要求重新确认
+    const preMoved = await srv.call('POST', '/api/bench-views/demo/datasets/dropmoved/drop/precheck', mgr);
+    await tool(srv, A.token, 'dataset_append', { bench: 'demo', dataset: 'dropmoved', rows: [{ k: 99 }] });
+    const movedDenied = await tool(srv, A.token, 'dataset_drop', { bench: 'demo', dataset: 'dropmoved', confirm_token: preMoved.json?.ticket });
+    check(movedDenied.isError === true && /确认票|变化/.test(movedDenied.text) && await has('dropmoved'),
+      '#1439 确认之后数据变了：票里的行数对不上，拒绝并要求重新确认', movedDenied.text.slice(0, 200));
     const back = await srv.call('PUT', '/api/bench-views/demo/mcp-grants', { ...mgr, body: { session: 'sess-a', tools: held, note: '收回删集' } });
     const revoked = db.prepare("SELECT tools FROM bench_mcp_audit WHERE action = 'revoke' AND bench = 'demo' ORDER BY rowid DESC LIMIT 1").get();
     check(back.status === 200 && back.json?.removed?.join() === 'dataset_drop' && String(revoked?.tools).includes('dataset_drop'), '#1358 收回 dataset_drop 也留痕', { removed: back.json?.removed, revoked });
@@ -433,7 +493,13 @@ try {
   const revokesBefore = db.prepare("SELECT COUNT(*) AS n FROM bench_mcp_audit WHERE action = 'revoke' AND actor = 'user:alpha' AND bench = 'demo'").get().n;
   r = await srv.call('PUT', '/api/bench-views/demo/mcp-grants', { ...mgr, body: { session: 'sess-a', tools: [] } });
   const after = await tool(srv, A.token, 'dataset_list', { bench: 'demo' });
-  check(r.status === 200 && r.json?.removed?.length === 6 && after.rpcError === -32601, '管理层全收回：下一次调用就不行了', { removed: r.json?.removed?.length, after: after.rpcError });
+  // 收回按精确集合核（评审 7532136559：原注释写「7 个」却只核 > 0）。
+  // 会话此刻手上的就是 #1358 段 held 那 7 个（含 dataset_append）：dataset_drop、dataset_purge 在各自那段末尾已收回、留下 held。
+  // 集合写成字面量：held 在上面那段的块作用域里，这里引用不到。
+  const heldNow = ['dataset_list', 'dataset_query', 'dataset_define', 'dataset_replace', 'dataset_append', 'view_put', 'view_get'];
+  const removedNow = Array.isArray(r.json?.removed) ? [...r.json.removed].sort() : null;
+  check(r.status === 200 && removedNow !== null && removedNow.join() === [...heldNow].sort().join() && after.rpcError === -32601,
+    '管理层全收回：7 个授予一个不少、一个不多地收回，下一次调用就不行了', { removed: removedNow, after: after.rpcError });
   check(db.prepare("SELECT COUNT(*) AS n FROM bench_mcp_audit WHERE action = 'revoke' AND actor = 'user:alpha' AND bench = 'demo'").get().n === revokesBefore + 1, '收回也留痕');
   r = await tool(srv, B.token, 'access_request', { tools: ['dataset_list@bench:demo'], reason: '吊销之前提的' });
   const bReq = r.json?.request?.id;
