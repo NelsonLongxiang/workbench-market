@@ -84,6 +84,12 @@ try {
   const bigBody = JSON.stringify(bigRows(1));
   const smallBody = JSON.stringify([{ id: 900001, v: 'small' }]);
   ok(Buffer.byteLength(bigBody) > 8 * 1024 * 1024 && Buffer.byteLength(bigBody) < 32 * 1024 * 1024, '（准备）大包真的超过 8 MB 阈值、且小于 32 MB replaceBytes', Buffer.byteLength(bigBody));
+  // 先把这个台的「行写入」走热一次，再开始测并发：上面第一次 /rows 写入就是下面那个大包，
+  // 它要替这条路由付一次性的冷启动（工作线程、台库打开等），在 CI 的慢机器上这段比第二个请求的
+  // 认人还慢，于是第二个先到闸——被测的「第一个在途时第二个 429」就成了错序。这里用一个小包
+  // 先把冷启动付掉（它不满 8 MB，闸不管它），之后的两个大包才是同一起跑线。预热写的行在下面被 replace 覆盖。
+  const warm = await bv('POST', `/${ref}/datasets/big_ds/rows?op=append`, { raw: JSON.stringify([{ id: 1, v: 'warm' }]) });
+  ok(warm.status === 200, '（准备）行写入走热', { status: warm.status, text: warm.text.slice(0, 120) });
   // 造一个大包在途：发起后不等完成，立刻发第二个
   const first = fetch(base + `/api/bench-views/${ref}/datasets/big_ds/rows?op=replace`, { method: 'POST', headers: { cookie: `session_id=${session}`, 'x-forwarded-for': REMOTE['x-forwarded-for'], 'content-type': 'application/json' }, body: bigBody }).then(async (r) => ({ status: r.status, text: await r.text() }));
   await sleep(150);
