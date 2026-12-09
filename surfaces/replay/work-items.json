@@ -2,6 +2,7 @@
   "domain": "work-items",
   "what": "「安排一件事」的可派团队 /api/work-items/teams 和建事项 POST /api/work-items；事项列表 /api/work-items 的读；事项：/api/work-items/:id 的读（8d）和 /api/work-items/:id/decision 建立人验收、退回（8e）两条路由；阶段七 R2 的事项对话里席位消息的看过（messages/read）、回复（messages/:mid/reply）两条；建立人回答自己事项上的席位提问（asks/:qid/answer）一条。response 由 scripts/route-replay-test.mjs --record 写入，不手改。",
   "routes": [
+    "GET /api/work-items/verify-audit",
     "GET /api/work-items/teams",
     "POST /api/work-items",
     "GET /api/work-items",
@@ -29,7 +30,8 @@
     { "route": "POST /api/work-items/:id/verify/spec", "class": "normal", "why": "正常挂候选要事项交给的团队有名册和负责人、材料已在验收专用工作区冻结（挂候选），确认还要来源已核和确认人授予：回放的固定身份和 seed 造不出这些。正常路径、自审拒绝、摘要失配由 scripts/work-item-verify-spec-test.mjs 起实例测", "shown_by": "creator/spec-creator" },
     { "route": "POST /api/work-items/:id/verify/spec/:bindingId/confirm", "class": "normal", "why": "正常确认要事项交给的团队有名册和负责人、材料已在验收专用工作区冻结（挂候选），确认还要来源已核和确认人授予：回放的固定身份和 seed 造不出这些。正常路径、自审拒绝、摘要失配由 scripts/work-item-verify-spec-test.mjs 起实例测", "shown_by": "creator/confirm-token-only" },
     { "route": "POST /api/work-items/:id/verify/manifests", "class": "normal", "why": "正常冻结交付清单要事项处于 ready、承接团队有名册与负责人（或具 verify 业务验收权）且已有落盘附件或冻结报告：回放的固定身份和 seed 造不出这些。正常冻结、幂等重放、越权/篡改拒收由 scripts/work-item-verify-manifest-test.mjs 起实例测", "shown_by": "creator/manifest-token-only" },
-    { "route": "POST /api/work-items/:id/verify/runs", "class": "normal", "why": "正常触发机器预检要事项处于 ready、有被采用的绑定与冻结清单，且要真实跑一次 CLI：回放的固定身份和 seed 造不出这些。正常触发、幂等复用、结果归类与失败可重试由 scripts/work-item-verify-run-test.mjs 起实例测", "shown_by": "creator/run-anonymous" }
+    { "route": "POST /api/work-items/:id/verify/runs", "class": "normal", "why": "正常触发机器预检要事项处于 ready、有被采用的绑定与冻结清单，且要真实跑一次 CLI：回放的固定身份和 seed 造不出这些。正常触发、幂等复用、结果归类与失败可重试由 scripts/work-item-verify-run-test.mjs 起实例测", "shown_by": "creator/run-anonymous" },
+    { "route": "GET /api/work-items/verify-audit", "class": "invalid", "why": "这个接口不收任何参数（query 与体都不读），没有参数非法的情形", "shown_by": "admin/audit-admin" }
   ],
   "scenarios": [
     {
@@ -471,6 +473,32 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": { "error": "work_item_release_not_yours" }
+          }
+        },
+        {
+          "id": "audit-anonymous",
+          "route": "GET /api/work-items/verify-audit",
+          "class": "unauthorized",
+          "what": "匿名：401（没有会话也没有管理口令）",
+          "request": { "method": "GET", "path": "/api/work-items/verify-audit", "headers": { "x-forwarded-for": "198.51.100.7" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "36", "etag": "W/\"24-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "work_items_auth_required" }
+          }
+        },
+        {
+          "id": "audit-admin",
+          "route": "GET /api/work-items/verify-audit",
+          "class": "normal",
+          "what": "管理口令：审计三类不变量（回放库里零自动事实，应为零问题）",
+          "request": { "method": "GET", "path": "/api/work-items/verify-audit", "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "68", "etag": "W/\"44-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "auto_policy": false, "max_auto_returns": 3, "checked": 0, "problems": [] }
           }
         }
       ]
