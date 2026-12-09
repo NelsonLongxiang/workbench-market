@@ -110,8 +110,8 @@ export default function PersonalDelegationsCard() {
           <Checkbox.Group data-testid="pd-draft-scopes" value={draft.scopes} onChange={(v) => setDraft({ ...draft, scopes: v as string[] })}
             options={scopes.map((s) => ({ value: s.key, label: s.description ? s.label + '（' + s.description + '）' : s.label }))} />
           <span>台</span>
-          <Select mode="multiple" className="wm-w-full" data-testid="pd-draft-benches" loading={!benches} value={draft.benches}
-            placeholder="选台（委托按台给）" onChange={(v) => setDraft({ ...draft, benches: v })} options={(benches ?? []).map((b) => ({ value: b.slug, label: b.title }))} />
+          <Select mode="tags" className="wm-w-full" data-testid="pd-draft-benches" loading={!benches} value={draft.benches}
+            placeholder="选台或输台标识（委托按台给）" onChange={(v) => setDraft({ ...draft, benches: v })} options={(benches ?? []).map((b) => ({ value: b.slug, label: b.title }))} tokenSeparators={[',', ' ']} />
           <span>期限（天）</span>
           <Select className="wm-w-full" data-testid="pd-draft-days" value={draft.days} options={dayChoices(limits).map((d) => ({ value: d, label: d + ' 天' }))} onChange={(v) => setDraft({ ...draft, days: v as number })} />
           {draftErr && <Typography.Text type="secondary" data-testid="pd-draft-problem">{draftErr}</Typography.Text>}
