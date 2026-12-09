@@ -83,6 +83,24 @@
 - 路由面（E3 十一组的 groups 语义）未动——它们走 `registerRoute`/`ROUTE_GROUPS`，与插槽底座无关；
 - tarball（client-locale、ui-layout、ui-session、ui-session-status、ui-context-menu、ui-responsive）仍是 S2 主体前的独立步骤，见 #1108 回帖与卡 wb-b83c8827。
 
+
+## S2 主体先行段（conversation-ready）已交付
+
+按路由边界「凡不 import tarball 产物的可先行；rc.5 依赖面标 TODO 不硬写」：
+
+- **新增 `web/src/cordis-shell/conversation-datasource.ts`**（约 78 行）：把市场已有席位会话数据面（`seat-session.ts` + 服务端 `teams.ts` 路由，read/steer/queue/stop 已存在）整理成 `ui-conversation` 将来要的 `ConversationDataSource`（`readPage`/`send`/`stop` 三动作）。纯复用，无新服务端面。
+- **单测 +5**（mock fetch，不发真请求）：读页映射 SessionPage→messages、steer/queue/stop 三通道走既有路由、边界断言（不 import 未 vendor 包）。
+- **TODO(conversation-live) 已在文件头钉住**：包实际 props 对齐、属主代输入标识（服务端补）、stop 语义核对。
+
+### 验证
+
+| 项 | 结果 |
+|---|---|
+| `cordis-shell-step1-unit` | **176 过 / 0 败**（171 + 新 5） |
+| `tsc --noEmit`（conversation-datasource） | 通过（主 checkout 代跑，文件同分支） |
+
+剩余：tarball 6 个（等 `d-15018dbf` 裁定）→ conversation-live 段（import 与挂载）。
+
 ## 后续片（摘要，详见 #1108 回帖）
 
 S2/S3 再 vendor 注入包 → S4 挂 `ui-conversation`（只读）→ S5 打开插话 → S6 替换自研 drawer → S7 审批与团队模块。

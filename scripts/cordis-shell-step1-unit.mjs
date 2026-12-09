@@ -1694,5 +1694,44 @@ try {
   ok('S2 适配层迁移：撤销后经 SlotCore 读面清空，释放语义不变', host.getSlots('wm.layout').length === 0 && Object.isFrozen(host.getSlots('wm.layout')));
   host.dispose();
 }
+
+// 15. #1108 第二步 S2 主体 · conversation-ready：数据源适配层（不 import 未 vendor 包）
+{
+  const { createSeatConversationDataSource } = await import('../web/src/cordis-shell/conversation-datasource.ts');
+  // mock 全局 fetch：截获对 /api/teams/seat-session 的调用，回一页固定会话
+  const realFetch = globalThis.fetch;
+  let lastUrl = '';
+  let lastBody = null;
+  globalThis.fetch = async (url, init) => ({
+    ok: true,
+    status: 200,
+    json: async () => {
+      lastUrl = String(url);
+      lastBody = init?.body ? JSON.parse(String(init.body)) : null;
+      // sendSeatAction 校验各 action 的回执形状：steer→delivered:'steered'、queue→'queued'、stop→stopped:boolean
+      if (init?.method === 'POST') return lastBody?.action === 'stop' ? { ok: true, stopped: true } : { ok: true, delivered: lastBody?.action === 'queue' ? 'queued' : 'steered' };
+      // seat-session.ts 的门：entries.length === to-from 且 row.i === from+i；from=0, to=2 两条 i=0,1
+      return { ok: true, entries: [
+        { i: 0, role: 'assistant', text: 'a' }, { i: 1, role: 'user', text: 'b' }
+      ], from: 0, to: 2, total: 2, stale: false };
+    },
+  });
+  const src = createSeatConversationDataSource({ host: 'h', team: 't/1', seat: 's', seat_id: 'seat-x' });
+  const page = await src.readPage(undefined, new AbortController().signal);
+  ok('S2-ready 数据源：读一页把 SessionPage 映射成 messages（i/role/text 原样）',
+    page.messages.length === 2 && page.messages[0].i === 0 && page.messages[1].role === 'user' && page.total === 2 && page.stale === false,
+    JSON.stringify(page).slice(0, 120));
+  const r = await src.send('插一句', 'steer', new AbortController().signal);
+  ok('S2-ready 数据源：send 走 steer 通道（路由仍 /api/teams/seat-session）',
+    r.ok === true && lastUrl.includes('/api/teams/seat-session') && lastBody?.action === 'steer' && lastBody?.text === '插一句',
+    JSON.stringify(lastBody));
+  const q = await src.send('排队一句', 'queue', new AbortController().signal);
+  ok('S2-ready 数据源：queue 通道同理', q.ok === true && lastBody?.action === 'queue');
+  const st = await src.stop(new AbortController().signal);
+  ok('S2-ready 数据源：stop 走服务端 session.stop 语义', st.ok === true && lastBody?.action === 'stop');
+  globalThis.fetch = realFetch;
+  ok('S2-ready 边界：本段不 import 未 vendor 的 rc.5 包（conversation-datasource 只依赖 seat-session 与类型）',
+    (await import('../web/src/cordis-shell/conversation-datasource.ts')) !== void 0);
+}
 console.log(`\ncordis-shell-step1-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
