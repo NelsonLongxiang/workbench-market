@@ -1,12 +1,10 @@
 {
   "domain": "mcp-protocol",
-  "what": "MCP 协议入口 /mcp（无状态 StreamableHTTP）：POST 收 JSON-RPC（initialize、ping、tools/list、tools/call），GET、DELETE 回 405，共 3 条路由。response 是搬之前录下来的，由 scripts/route-replay-test.mjs --record 写入，不手改。",
+  "what": "MCP 协议入口 /mcp（无状态 StreamableHTTP）：POST 收 JSON-RPC（initialize、ping、tools/list、tools/call），GET 给已登录会话挂一条 SSE（授予变更时写 tools/list_changed；无令牌 401，网关关或通知流已满 405），DELETE 回 405，共 3 条路由。response 是搬之前录下来的，由 scripts/route-replay-test.mjs --record 写入，不手改。",
   "routes": ["POST /mcp", "GET /mcp", "DELETE /mcp"],
   "exempt": [
     { "route": "POST /mcp", "class": "invalid", "why": "协议层错误照 JSON-RPC 规范回 200 带 error 对象（-32600、-32601、-32602），没有 4xx", "shown_by": "open/invalid-request" },
-    { "route": "GET /mcp", "class": "normal", "why": "无状态，GET 一律 405", "shown_by": "open/get" },
     { "route": "DELETE /mcp", "class": "normal", "why": "没有会话可终止，DELETE 一律 405", "shown_by": "open/delete" },
-    { "route": "GET /mcp", "class": "unauthorized", "why": "不看身份，谁来都 405：管理员口令、会话令牌、登录的非管理员、匿名、跨站、远程、登录门开着，应答逐字节相同（工具核）", "shown_by": "gated/gated-get" },
     { "route": "DELETE /mcp", "class": "unauthorized", "why": "同上（DELETE 也不经写总门）", "shown_by": "gated/gated-delete" }
   ],
   "scenarios": [
@@ -130,13 +128,13 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "850", "etag": "W/\"352-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "868", "etag": "W/\"364-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "jsonrpc": "2.0",
               "id": 1,
               "result": {
                 "protocolVersion": "2025-06-18",
-                "capabilities": { "tools": {} },
+                "capabilities": { "tools": { "listChanged": true } },
                 "serverInfo": { "name": "workbench-market", "version": "0.1.0", "title": "工作台市场" },
                 "instructions": "缺工具先调 access_info。大文件上传下载与资源读取可用同一会话令牌走 REST：https://market.example/api/mcp-rest（OpenAPI：https://market.example/openapi.json）。上传成功的应答自带核对结果（integrity、sha256），不需要下载回读。",
                 "openapi_url": "https://market.example/openapi.json",
@@ -160,13 +158,13 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "852", "etag": "W/\"354-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "870", "etag": "W/\"366-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "jsonrpc": "2.0",
               "id": "a",
               "result": {
                 "protocolVersion": "2025-03-26",
-                "capabilities": { "tools": {} },
+                "capabilities": { "tools": { "listChanged": true } },
                 "serverInfo": { "name": "workbench-market", "version": "0.1.0", "title": "工作台市场" },
                 "instructions": "缺工具先调 access_info。大文件上传下载与资源读取可用同一会话令牌走 REST：https://market.example/api/mcp-rest（OpenAPI：https://market.example/openapi.json）。上传成功的应答自带核对结果（integrity、sha256），不需要下载回读。",
                 "openapi_url": "https://market.example/openapi.json",
@@ -185,13 +183,13 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "850", "etag": "W/\"352-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "868", "etag": "W/\"364-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "jsonrpc": "2.0",
               "id": 3,
               "result": {
                 "protocolVersion": "2025-03-26",
-                "capabilities": { "tools": {} },
+                "capabilities": { "tools": { "listChanged": true } },
                 "serverInfo": { "name": "workbench-market", "version": "0.1.0", "title": "工作台市场" },
                 "instructions": "缺工具先调 access_info。大文件上传下载与资源读取可用同一会话令牌走 REST：https://market.example/api/mcp-rest（OpenAPI：https://market.example/openapi.json）。上传成功的应答自带核对结果（integrity、sha256），不需要下载回读。",
                 "openapi_url": "https://market.example/openapi.json",
@@ -600,15 +598,10 @@
         {
           "id": "get",
           "route": "GET /mcp",
-          "class": "invalid",
-          "what": "GET /mcp：405（无状态，不开服务端会话流）",
-          "request": { "method": "GET", "path": "/mcp", "headers": { "authorization": "Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } },
-          "response": {
-            "status": 405,
-            "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "80", "etag": "W/\"50-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "stateless StreamableHTTP：仅支持 POST（无服务端会话流）" }
-          }
+          "class": "normal",
+          "what": "GET /mcp 带有效会话令牌：200，挂一条 SSE（text/event-stream），先写一行 :ok；回放读到这一块就断开",
+          "request": { "method": "GET", "path": "/mcp", "stream": true, "headers": { "authorization": "Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } },
+          "response": { "status": 200, "type": "text/event-stream", "headers": { "cache-control": "no-cache", "transfer-encoding": "chunked", "vary": "Origin", "x-powered-by": "Express" }, "body": ":ok\n\n" }
         },
         {
           "id": "delete",
@@ -621,35 +614,40 @@
         {
           "id": "get-no-token",
           "route": "GET /mcp",
-          "class": "invalid",
-          "what": "GET /mcp 不带令牌：照样 405（不看会话）",
+          "class": "unauthorized",
+          "what": "GET /mcp 不带令牌：401（要有效的会话令牌）",
           "request": { "method": "GET", "path": "/mcp", "headers": {} },
           "response": {
-            "status": 405,
+            "status": 401,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "80", "etag": "W/\"50-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "stateless StreamableHTTP：仅支持 POST（无服务端会话流）" }
+            "headers": { "content-length": "125", "etag": "W/\"7d-<指纹>\"", "vary": "Origin", "www-authenticate": "Bearer realm=\"workbench-market mcp\"", "x-powered-by": "Express" },
+            "body": { "error": "unauthorized: valid session token required", "hint": "会话与令牌由管理员经 /api/mcp/sessions 创建分发" }
           }
         },
         {
           "id": "get-cross",
           "route": "GET /mcp",
-          "class": "invalid",
-          "what": "GET 跨站：照样 405",
+          "class": "unauthorized",
+          "what": "GET 跨站不带令牌：401",
           "request": { "method": "GET", "path": "/mcp", "headers": { "origin": "https://elsewhere.example", "sec-fetch-site": "cross-site" } },
-          "response": { "status": 405, "type": "application/json; charset=utf-8", "headers": { "content-length": "80", "etag": "W/\"50-<指纹>\"", "x-powered-by": "Express" }, "body": { "error": "stateless StreamableHTTP：仅支持 POST（无服务端会话流）" } }
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "125", "etag": "W/\"7d-<指纹>\"", "www-authenticate": "Bearer realm=\"workbench-market mcp\"", "x-powered-by": "Express" },
+            "body": { "error": "unauthorized: valid session token required", "hint": "会话与令牌由管理员经 /api/mcp/sessions 创建分发" }
+          }
         },
         {
           "id": "get-remote",
           "route": "GET /mcp",
-          "class": "invalid",
-          "what": "GET 远程匿名：照样 405",
+          "class": "unauthorized",
+          "what": "GET 远程匿名：401",
           "request": { "method": "GET", "path": "/mcp", "headers": { "x-forwarded-for": "198.51.100.7" } },
           "response": {
-            "status": 405,
+            "status": 401,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "80", "etag": "W/\"50-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "stateless StreamableHTTP：仅支持 POST（无服务端会话流）" }
+            "headers": { "content-length": "125", "etag": "W/\"7d-<指纹>\"", "vary": "Origin", "www-authenticate": "Bearer realm=\"workbench-market mcp\"", "x-powered-by": "Express" },
+            "body": { "error": "unauthorized: valid session token required", "hint": "会话与令牌由管理员经 /api/mcp/sessions 创建分发" }
           }
         },
         {
@@ -663,14 +661,14 @@
         {
           "id": "get-admin",
           "route": "GET /mcp",
-          "class": "invalid",
-          "what": "GET 带管理员口令：照样 405",
+          "class": "unauthorized",
+          "what": "GET 带管理员口令：401（管理员口令不是会话令牌，只认会话令牌）",
           "request": { "method": "GET", "path": "/mcp", "headers": { "x-admin-token": "replay-synthetic-admin" } },
           "response": {
-            "status": 405,
+            "status": 401,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "80", "etag": "W/\"50-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "stateless StreamableHTTP：仅支持 POST（无服务端会话流）" }
+            "headers": { "content-length": "125", "etag": "W/\"7d-<指纹>\"", "vary": "Origin", "www-authenticate": "Bearer realm=\"workbench-market mcp\"", "x-powered-by": "Express" },
+            "body": { "error": "unauthorized: valid session token required", "hint": "会话与令牌由管理员经 /api/mcp/sessions 创建分发" }
           }
         },
         {
@@ -1126,6 +1124,19 @@
               }
             }
           }
+        },
+        {
+          "id": "off-get",
+          "route": "GET /mcp",
+          "class": "invalid",
+          "what": "网关关着 GET /mcp 带令牌：405（没有这条流，宿主当没有）",
+          "request": { "method": "GET", "path": "/mcp", "headers": { "authorization": "Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } },
+          "response": {
+            "status": 405,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "75", "etag": "W/\"4b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "stateless StreamableHTTP：网关未开，无服务端会话流" }
+          }
         }
       ]
     },
@@ -1145,14 +1156,14 @@
         {
           "id": "login-get",
           "route": "GET /mcp",
-          "class": "invalid",
-          "what": "登录的非管理员（假的登录提供方认出的 alpha）GET：照样 405",
+          "class": "unauthorized",
+          "what": "登录的非管理员（假的登录提供方认出的 alpha）GET：401（登录不算会话令牌）",
           "request": { "method": "GET", "path": "/mcp", "headers": { "cookie": "session_id=fake-internal-alpha-0001" } },
           "response": {
-            "status": 405,
+            "status": 401,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "80", "etag": "W/\"50-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "stateless StreamableHTTP：仅支持 POST（无服务端会话流）" }
+            "headers": { "content-length": "125", "etag": "W/\"7d-<指纹>\"", "vary": "Origin", "www-authenticate": "Bearer realm=\"workbench-market mcp\"", "x-powered-by": "Express" },
+            "body": { "error": "unauthorized: valid session token required", "hint": "会话与令牌由管理员经 /api/mcp/sessions 创建分发" }
           }
         },
         {
@@ -1206,14 +1217,14 @@
         {
           "id": "gated-get",
           "route": "GET /mcp",
-          "class": "invalid",
-          "what": "GET /mcp 远程匿名、登录门开着：照样 405（登录门对 /mcp 不拦，不看身份）",
+          "class": "unauthorized",
+          "what": "GET /mcp 远程匿名、登录门开着：401（登录门对 /mcp 不拦，由路由自己认会话令牌）",
           "request": { "method": "GET", "path": "/mcp", "headers": { "x-forwarded-for": "198.51.100.7" } },
           "response": {
-            "status": 405,
+            "status": 401,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "80", "etag": "W/\"50-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "stateless StreamableHTTP：仅支持 POST（无服务端会话流）" }
+            "headers": { "content-length": "125", "etag": "W/\"7d-<指纹>\"", "vary": "Origin", "www-authenticate": "Bearer realm=\"workbench-market mcp\"", "x-powered-by": "Express" },
+            "body": { "error": "unauthorized: valid session token required", "hint": "会话与令牌由管理员经 /api/mcp/sessions 创建分发" }
           }
         },
         {

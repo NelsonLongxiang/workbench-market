@@ -30,6 +30,9 @@
  * 场景还可以带 seed_files：同一时刻往实例的数据目录里放几个文件（比如自产台已经物化好的版本目录，经 HTTP 只能靠外部服务建出来）。
  * 每一项是 { path, content }：path 是数据目录下的相对路径，每一段只收小写字母、数字、点、下划线和连字符，且不以点开头；content 是文本。
  *
+ * 流式应答（SSE，应答头发出去之后不结束）：请求上写 stream: true。发请求读到状态码、响应头和第一块数据就断开，
+ * 录这三样；body 记那第一块数据的文本。不写 stream 的请求照旧等应答读完（流式应答会一直等到超时）。
+ *
  * 请求可以带 save：把应答里的一个值存成变量，后面的请求用 {{名字}} 引用。JSON 应答写字段路径（带点往里取）；
  * 文本应答（比如台页面里注入的按台令牌）写 { text: 正则 }，正则恰好一个捕获组，取第一处匹配的那一组。
  */
@@ -170,6 +173,7 @@ export function checkCassette(cassette, known, moduleRouteCount = null, answered
       const path = String(step?.request?.path ?? '');
       if (!method || !path.startsWith('/')) { problems.push(`${where}：request 要有 method 和以 / 开头的 path`); continue; }
       if (step.request.raw !== undefined && step.request.raw !== true) { problems.push(`${where}：request.raw 只能写 true（路径原样发出去）`); continue; }
+      if (step.request.stream !== undefined && (step.request.stream !== true || step.request.raw === true)) { problems.push(`${where}：request.stream 只能写 true，且不和 raw 一起用（读到第一块数据就断开，只录状态码、响应头和这一块）`); continue; }
       if (step.verify !== undefined && !(step.verify in VERIFIERS)) { problems.push(`${where}：verify 只能是 ${Object.keys(VERIFIERS).join('、')}`); continue; }
       if (step.vary !== undefined && !(step.vary && typeof step.vary === 'object' && !Array.isArray(step.vary) && Object.keys(step.vary).length > 0 && Object.entries(step.vary).every(([k, h]) => (k === '$text' ? h === 'hex64' : k.startsWith('$header:') ? /^\$header:[a-z0-9-]+$/.test(k) && h === 'random' : k === '$location' ? locationVaryOk(h) : k === '$cookies' ? cookieVaryOk(h) : h === 'random' || (typeof h === 'number' && h > 0))))) { problems.push(`${where}：vary 要写成 { 字段路径: 'random' 或一个正数 }，文本应答体写 { $text: 'hex64' }，响应头写 { '$header:小写头名': 'random' }，跳转地址写 { $location: ['port', 'query:名'] }，cookie 写 { $cookies: { 名字: ['value', 'max-age'] } }`); continue; }
       if (step.save !== undefined && !(step.save && typeof step.save === 'object' && !Array.isArray(step.save) && Object.entries(step.save).every(([name, spec]) => /^[A-Za-z0-9_]+$/.test(name) && saveSpecOk(spec)))) { problems.push(`${where}：save 要写成 { 变量名: 字段路径 或 { text: 恰好一个捕获组的正则 } }`); continue; }
@@ -378,6 +382,30 @@ function sendRaw(base, request, path, headers, body) {
   });
 }
 
+/**
+ * 流式应答（SSE）发出响应头之后不结束，等到读完就是等到超时。读到状态码、响应头和第一块数据（到一个空行为止，最多读几块）就断开，
+ * 录这三样：应答头发出去、连接挂住的那一刻，调用方看到的就是这些。
+ */
+async function sendStream(url, method, headers) {
+  const control = new AbortController();
+  const timer = setTimeout(() => control.abort(), 15000);
+  try {
+    const res = await fetch(url, { method, headers, redirect: 'manual', signal: control.signal });
+    const reader = res.body?.getReader();
+    let text = '';
+    for (let i = 0; reader && i < 4 && !text.includes('\n\n'); i++) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += Buffer.from(value).toString('utf8');
+    }
+    control.abort();
+    const type = res.headers.get('content-type') ?? '';
+    const others = {};
+    for (const [name, value] of res.headers) if (name !== 'content-type' && name !== 'set-cookie') others[name] = value;
+    return { status: res.status, type, headers: others, body: text };
+  } finally { clearTimeout(timer); }
+}
+
 async function send(base, request, vars) {
   const headers = fill(request.headers ?? {}, vars);
   let body;
@@ -385,6 +413,7 @@ async function send(base, request, vars) {
   else if ('text' in request) body = fill(request.text, vars);
   else if ('base64' in request) body = Buffer.from(fill(request.base64, vars), 'base64');
   if (request.raw === true) return sendRaw(base, request, fill(request.path, vars), headers, body);
+  if (request.stream === true) return sendStream(base + fill(request.path, vars), request.method, headers);
   // 不跟着跳转走：3xx 本身和它的 Location 就是要比的应答
   const res = await fetch(base + fill(request.path, vars), { method: request.method, headers, body, redirect: 'manual', signal: AbortSignal.timeout(15000) });
   const buf = Buffer.from(await res.arrayBuffer());
@@ -741,7 +770,7 @@ function canonical(cassette) {
     ...cassette,
     scenarios: cassette.scenarios.map((s) => order({
       ...s,
-      steps: s.steps.map((step) => order({ ...step, request: order(step.request, ['method', 'path', 'raw', 'headers', 'json', 'text']) }, ['id', 'route', 'class', 'what', 'compare', 'vary', 'verify', 'request', 'save', 'response'])),
+      steps: s.steps.map((step) => order({ ...step, request: order(step.request, ['method', 'path', 'raw', 'stream', 'headers', 'json', 'text']) }, ['id', 'route', 'class', 'what', 'compare', 'vary', 'verify', 'request', 'save', 'response'])),
     }, ['name', 'what', 'env', 'clock', 'fixtures', 'seed', 'seed_files', 'steps'])),
   }, ['domain', 'what', 'routes', 'exempt', 'scenarios']);
 }
@@ -954,6 +983,7 @@ async function selftest() {
   const wire = createServer((req, res) => {
     if (req.url === '/moved') { res.setHeader('Set-Cookie', ['sid=abc; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly', 'theme=dark; Path=/']); res.writeHead(302, { Location: '/landing', 'Cache-Control': 'no-store' }); res.end(); return; }
     if (req.url === '/landing') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('followed'); return; }
+    if (req.url === '/stream') { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' }); res.write(':ok\n\n'); return; }
     if (req.url.startsWith('/echo/')) { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ url: req.url, x: req.headers['x-echo'] ?? null })); return; }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', ETag: 'W/"2f-AAAAAAAAAAAAAAAAAAAAAAAAAAA"' });
     res.end(JSON.stringify({ at: '2026-01-02 03:04:05', echo: req.headers['x-echo'] ?? null }));
@@ -973,7 +1003,12 @@ async function selftest() {
     check(viaFetch.body.url !== odd && viaRaw.body.url === odd && viaRaw.body.x === 'hi' && viaRaw.status === 200 && viaRaw.type === 'application/json; charset=utf-8' && !('content-type' in viaRaw.headers), '原样发路径：fetch 把 ..、%2e%2e、反斜杠规范掉了，raw 一个字不改地发到服务端；请求头的变量照样代入，应答整理成同样的形状');
     const rawMoved = steadyResponse(await send(base, { method: 'GET', path: '/moved', raw: true }, {}));
     check(rawMoved.status === 302 && rawMoved.headers.location === '/landing' && rawMoved.headers['set-cookie']?.length === 2 && rawMoved.headers['set-cookie'][0] === 'sid=abc; Path=/; Expires=<时间>; HttpOnly', '原样发路径：不跟跳转，Set-Cookie 一条一条录');
+    const began = Date.now();
+    const streamed = await send(base, { method: 'GET', path: '/stream', stream: true }, {});
+    check(streamed.status === 200 && streamed.type === 'text/event-stream' && streamed.body === ':ok\n\n' && streamed.headers['cache-control'] === 'no-cache' && Date.now() - began < 5000, '流式应答：读到状态码、响应头和第一块数据就断开，不等到超时');
+    check(await send(base, { method: 'GET', path: '/stream', stream: true }, {}).then((x) => JSON.stringify(x) === JSON.stringify(streamed)), '流式应答：再发一次，录到的一样');
   } finally { wire.closeAllConnections(); wire.close(); }
+  check(checkCassette(withSteps([a, b, c, { id: 's', request: { method: 'GET', path: '/api/x', stream: 'yes' } }]), known).some((p) => p.includes('stream')) && checkCassette(withSteps([a, b, c, { id: 's', request: { method: 'GET', path: '/api/x', stream: true, raw: true } }]), known).some((p) => p.includes('stream')) && checkCassette(withSteps([a, b, c, { id: 's', request: { method: 'GET', path: '/api/x', stream: true } }]), known).length === 0, '流式应答：stream 只收 true，不和 raw 一起用，写别的静态检查就拦');
   check(checkCassette(withSteps([a, b, c, { id: 'r', request: { method: 'GET', path: '/api/x', raw: 'yes' } }]), known).some((p) => p.includes('raw')) && checkCassette(withSteps([a, b, c, { id: 'r', request: { method: 'GET', path: '/api/x', raw: true } }]), known).length === 0, '原样发路径：raw 只收 true，写别的静态检查拦下');
   const sample = { a: [{ id: 1, name: 'x' }], b: {}, c: [] };
   check(JSON.stringify(JSON.parse(render(sample))) === JSON.stringify(sample), '写文件：写出来的是同一份 JSON');
