@@ -1630,5 +1630,42 @@ try {
   }
 }
 
+
+// 13. #1108 第二步 S1：两套插槽的桥接（DSH ui-slots 贡献 → 自研 shell-registry）
+{
+  const { createShellHost } = await import('../web/src/cordis-shell/shell-registry.ts');
+  const { registerDshSlots, readBridgedSlots, bridgedSlotId, BRIDGED_SLOT_PREFIX } = await import('../web/src/cordis-shell/slot-bridge.ts');
+  const host = createShellHost(0);
+  const comp = (tag) => ({ tag });
+  const ids = (name) => readBridgedSlots(host, name).map((c) => c.id);
+  ok('S1 桥接：前缀固定，DSH 名与自研插槽 id 不会混',
+    bridgedSlotId('root') === BRIDGED_SLOT_PREFIX + 'root' && BRIDGED_SLOT_PREFIX === 'dsh:');
+  const disposeBatch = registerDshSlots(host, [
+    { name: 'root', order: 20, component: comp('c-late') },
+    { name: 'root', order: 10, component: comp('c-early') },
+    { name: 'session', component: comp('s-1') },
+    { name: '', component: comp('unnamed') },
+  ]);
+  ok('S1 桥接：按 order 稳定排序，同 order 按登记顺序；无名贡献不登记也不报错',
+    ids('root').join() === ['dsh:root#2', 'dsh:root#1'].join() && ids('session').join() === 'dsh:session#1',
+    JSON.stringify({ root: ids('root'), session: ids('session') }));
+  ok('S1 桥接：载荷原样搬运，标出 source 便于渲染层区分',
+    (() => { const c = readBridgedSlots(host, 'root')[0]; return c.payload.source === 'dsh-slot' && c.payload.name === 'root' && c.payload.component.tag === 'c-early'; })());
+  const beforeOther = ids('session').join();
+  const soloDispose = registerDshSlots(host, [{ name: 'root', order: 30, component: comp('c-solo') }]);
+  ok('S1 桥接：新增一批不扰动别组', ids('root').length === 3 && ids('session').join() === beforeOther);
+  soloDispose();
+  ok('S1 桥接：撤销只少自己那一批，别人的一条不动', ids('root').join() === ['dsh:root#2', 'dsh:root#1'].join(), ids('root').join());
+  soloDispose();
+  ok('S1 桥接：撤销函数重复调用幂等（不误删别人的）', ids('root').length === 2);
+  const again = registerDshSlots(host, [{ name: 'root', order: 5, component: comp('c-again') }]);
+  ok('S1 桥接：同一插槽再登记一批时编号接着走，不撞 duplicate', ids('root').length === 3);
+  again();
+  disposeBatch();
+  ok('S1 桥接：整批撤销后该插槽清空，宿主其它状态不受影响',
+    readBridgedSlots(host, 'root').length === 0 && readBridgedSlots(host, 'session').length === 0 && host.getRoutes().length === 0);
+  host.dispose();
+  ok('S1 桥接：宿主销毁后不留残留', host.getRoutes().length === 0);
+}
 console.log(`\ncordis-shell-step1-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
