@@ -33,29 +33,93 @@ const data = join(tmp, 'data');
 const ext = join(tmp, 'ext');
 const yglHomeDir = join(tmp, 'ygl');
 for (const d of [data, ext, yglHomeDir]) mkdirSync(d, { recursive: true });
+// main 上的 run 入口要求 spec 真在 YGL_HOME/verify/specs/<spec_id>/spec.json（否则 503 no_workspace_spec）：
+// mkBinding 用 'spec-' + n，按契约把测试会用到的 spec 都摆好
+for (const spec of ['spec-1', 'spec-2', 'spec-3', 'spec-4', 'spec-5']) {
+  mkdirSync(join(yglHomeDir, 'verify', 'specs', spec), { recursive: true });
+  writeFileSync(join(yglHomeDir, 'verify', 'specs', spec, 'spec.json'), JSON.stringify({ spec_id: spec, spec_version: 1, vu: [] }), 'utf8');
+}
 
 const cli = join(tmp, 'sentinel-cli.cjs');
 const scenarioFile = join(tmp, 'scenario.json');
 writeFileSync(scenarioFile, JSON.stringify({ run: { rc: 0, report: { overall: 'PASS', run_id: 'run-policy-1', summary: { fail: 0 }, archive: {} } }, archive: { rc: 0, ok: true } }), 'utf8');
 writeFileSync(cli, `#!/usr/bin/env node
+// 照真实 ygl-trees 0.130 的契约回话（#1431 第二轮评审第 1-4 条）：
+//   · verify run <spec> --db <file> --submission <dir> --json
+//       - YGL_HOME 里没有 verify/specs/<spec>/spec.json → "spec not found … (prepare first)" rc=1
+//       - --db 不存在 → "cannot snapshot --db" rc=1
+//   · 回执的 archive_sha256 带 \"sha256:\" 前缀（run 与 archive verify 都是），archive_id 两边必须同一个
+//   · 归档写在 YGL_HOME/verify/archives/ 下
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
+const SELF_DIR = __dirname;
+const LOG_FILE = path.join(SELF_DIR, 'cli-calls.jsonl');
+const SCENARIO_FILE = path.join(SELF_DIR, 'scenario.json');
 const [,, ...argv] = process.argv;
-const scenario = JSON.parse(fs.readFileSync(path.join(__dirname, 'scenario.json'), 'utf8'));
+const log = (row) => fs.appendFileSync(LOG_FILE, JSON.stringify(row) + '\\n');
+const scenario = JSON.parse(fs.readFileSync(SCENARIO_FILE, 'utf8'));
+const envCopy = {};
+for (const k of Object.keys(process.env)) if (k !== 'NODE_OPTIONS') envCopy[k] = process.env[k];
+
 if (argv[0] === 'verify' && argv[1] === 'run') {
+  const dbIdx0 = argv.indexOf('--db');
+  const dbP0 = dbIdx0 >= 0 ? argv[dbIdx0 + 1] : '';
+  log({ phase: 'run', argv, env: envCopy, dbExistedAtRun: !!dbP0 && fs.existsSync(dbP0) });
+  const home = process.env.YGL_HOME || '';
+  const specId = String(argv[2] || '');
+  if (!fs.existsSync(path.join(home, 'verify', 'specs', specId, 'spec.json'))) {
+    process.stderr.write('spec not found: ' + specId + ' (prepare first)\\n');
+    process.exit(1);
+  }
   const dbIdx = argv.indexOf('--db');
-  const dir = dbIdx >= 0 ? path.dirname(argv[dbIdx + 1]) : process.cwd();
-  fs.mkdirSync(dir, { recursive: true });
-  const archivePath = path.join(dir, 'run-archive.zip');
-  fs.writeFileSync(archivePath, 'PK-policy-archive');
-  process.stdout.write(JSON.stringify({ ...scenario.run.report, archive: { path: archivePath, sha256: '' } }) + '\\n');
+  const dbPath = dbIdx >= 0 ? argv[dbIdx + 1] : '';
+  const dbExistedAtRun = !!dbPath && fs.existsSync(dbPath);
+  if (!dbExistedAtRun) {
+    process.stderr.write('cannot snapshot --db: no such file: ' + dbPath + '\\n');
+    process.exit(1);
+  }
+  const subIdx = argv.indexOf('--submission');
+  const subDir = subIdx >= 0 ? argv[subIdx + 1] : '';
+  if (!subDir || !fs.existsSync(subDir)) {
+    process.stdout.write(JSON.stringify({ overall: 'ERROR', run_id: 'run-no-submission', summary: { fail: 0 }, archive: null }) + '\\n');
+    process.exit(0);
+  }
+  const outside = scenario.run.report?.archive?.outside === true;
+  // outside：模拟「CLI 报的归档在这里读不到」（跑完就没了）→ 市场搬不进运行区，只能不核
+  const arcDir = outside ? path.join(SELF_DIR, 'gone-' + Date.now()) : path.join(home, 'verify', 'archives');
+  fs.mkdirSync(arcDir, { recursive: true });
+  const runId = scenario.run.report?.run_id || 'synthetic';
+  const archivePath = path.join(arcDir, 'run-' + runId + '.zip');
+  fs.writeFileSync(archivePath, 'PK-synthetic-archive-' + runId);
+  const archiveSha = createHash('sha256').update(fs.readFileSync(archivePath)).digest('hex');
+  if (outside) fs.rmSync(archivePath, { force: true }); // 回执里报的路径读不到
+  const archive = scenario.run.report?.archive === null ? null : {
+    path: archivePath,
+    archive_id: scenario.archive?.idMismatch ? 'arc-run-side' : 'arc-' + runId,
+    archive_sha256: 'sha256:' + (scenario.archive?.mismatch ? 'f'.repeat(64) : archiveSha),
+    zip_sha256: archiveSha,
+  };
+  const report = { ...scenario.run.report, archive };
+  delete report.outside;
+  process.stdout.write(JSON.stringify(report) + '\\n');
   process.exit(scenario.run.rc ?? 0);
 }
+
 if (argv[0] === 'verify' && argv[1] === 'archive' && argv[2] === 'verify') {
-  const sha = require('node:crypto').createHash('sha256').update(fs.readFileSync(argv[3])).digest('hex');
-  process.stdout.write(JSON.stringify({ ok: scenario.archive.ok === true, archive_sha256: sha, archive_id: 'arc-policy' }) + '\\n');
+  log({ phase: 'archive', argv, env: envCopy });
+  const file = argv[3];
+  let sha = '';
+  try { sha = createHash('sha256').update(fs.readFileSync(file)).digest('hex'); } catch { /* 没有就算了 */ }
+  process.stdout.write(JSON.stringify({
+    ok: scenario.archive.ok === true,
+    archive_sha256: 'sha256:' + (scenario.archive.returnWrongSha ? 'e'.repeat(64) : sha),
+    archive_id: scenario.archive?.idMismatch ? 'arc-verify-side' : 'arc-' + (scenario.run?.report?.run_id || 'synthetic'),
+  }) + '\\n');
   process.exit(scenario.archive.rc ?? 0);
 }
+
+log({ phase: 'other', argv, env: envCopy });
 process.exit(2);
 `, 'utf8');
 chmodSync(cli, 0o755);

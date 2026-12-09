@@ -74,6 +74,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install playwright==1.57.0
 - `WM_WORK_ITEM_VERIFY_MATERIAL`（缺省 `off`，只认 `on` / `off`。打开后只为新安排的事项在后台把目标与交付要求冻结到 `WM_WORK_ITEM_VERIFY_HOME` 指的验收专用工作区，事项详情在原有读权限下返回 `item.material_id`。缺 CLI、没配工作区或库时等接入，失败有上限地重交；事项照常建立和人工验收）
 - `WM_WORK_ITEM_VERIFY_HOME`（目标验收专用的 ygl 工作区，绝对路径，先在里面 `ygl-trees db init`；不能和服务端自己的 `YGL_HOME` 是同一个目录。冻结材料交到这里，判据来源也在这里核。里面有各事项的目标原文，谁能读这个目录或挂到它上面的 ygl 服务由部署方决定。以前交进别处的材料在这里重交一次）
 - `WM_WORK_ITEM_VERIFY_CONFIRMERS`（能确认事项判据的人，逗号分隔的 `user:…`；缺省只认持有属主授予的人。挂候选的是事项交给的团队的负责人，不能确认自己挂的。两个入口只认按会话认出的人，管理口令、本机命令行不算；远程浏览器的写请求仍要过写总门）
+- `WM_WORK_ITEM_VERIFY_AUTO_POLICY`（缺省 `off`，只认 `on` / `off`。#941 分片 3c 的自动采纳策略：打开后，机器预检出 PASS 且归档核过、事项是 P2/P3 且绑定仍是当前版 → 自动验收（经 `items.apply` 落一条 verify 事实，事项 done）；FAIL 且归档核过 → 自动打回，同一事项最多 3 次，第 4 次起转人工；P0/P1、NEEDS-MATERIAL、ERROR、未核归档、旧绑定一律只留证据不动事项。配套 `GET /api/work-items/verify-audit`（M7 元验证，只读审计三类不变量，管理层可读））
 - `LAYERFS_SERVICE_URL`/`LAYERFS_SERVICE_TOKEN`（LayerFS·缺一即禁用）
 - `LAYERFS_SERVICE_TOKEN_FILE`（LayerFS 令牌文件·设了就以文件为准，不回落到库里或环境变量里的令牌；内容不足 32 字节拒绝启动）
 - `AI_GATEWAY_API_KEY`（`skill_search` 评估模型令牌·缺=工具报错不降级）
@@ -572,6 +573,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   work-item-spec-check.ts（#941 分片 2c-1：Cordis 服务 `workItemSpecCheck`，在验收专用工作区用 ygl verify trace / export 核判据候选的来源，核过才待确认）
   work-item-verify-model.ts（#941 第 2a 步：目标验收绑定的纯类型定义与只读状态归约、非作者确认校验）
   work-item-verify.ts（#941：Cordis 服务 `workItemVerify`，聚合目标材料、判据绑定/确认与有界 run 引用；登记候选和非作者确认，不改事项状态）
+  work-item-verify-policy.ts（#941 分片 3c：自动采纳策略 `workItemVerifyPolicy`——P2/P3 PASS 自动验收、FAIL 自动打回同事项 ≤3、P0/P1 与未核归档从不自动，全部经 items.apply；M7 元验证只读审计）
   work-item-attachments.ts（「安排一件事」的附件：只存引用（名字、类型、大小、sha256、落盘路径）；上传、挂到那一次的事件上（只能挂本人上传、还没挂出去的，每件最多 5 个）、按事件列出）
 server/src/routes/    按域分的路由模块，各带一个注册函数（一个文件一行，按文件名排序）：
   a2a-direct.ts（A2A 入站 /a2a/direct：POST 收对端投递（回执分流、入站签名、绑定准入），GET 一律 404）
