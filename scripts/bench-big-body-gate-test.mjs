@@ -85,29 +85,46 @@ try {
   const bigBody = JSON.stringify(bigRows(1));
   const smallBody = JSON.stringify([{ id: 900001, v: 'small' }]);
   ok(Buffer.byteLength(bigBody) > 8 * 1024 * 1024 && Buffer.byteLength(bigBody) < 32 * 1024 * 1024, '（准备）大包真的超过 8 MB 阈值、且小于 32 MB replaceBytes', Buffer.byteLength(bigBody));
+  // 先把这个台的「行写入」走热一次，再开始测并发：上面第一次 /rows 写入就是下面那个大包，
+  // 它要替这条路由付一次性的冷启动（工作线程、台库打开等），在 CI 的慢机器上这段比第二个请求的
+  // 认人还慢，于是第二个先到闸——被测的「第一个在途时第二个 429」就成了错序。这里用一个小包
+  // 先把冷启动付掉（它不满 8 MB，闸不管它），之后的两个大包才是同一起跑线。预热写的行在下面被 replace 覆盖。
+  const warm = await bv('POST', `/${ref}/datasets/big_ds/rows?op=append`, { raw: JSON.stringify([{ id: 1, v: 'warm' }]) });
+  ok(warm.status === 200, '（准备）行写入走热', { status: warm.status, text: warm.text.slice(0, 120) });
   // 造一个大包在途：声明整个长度、只发一半请求体就停住。闸在收包之前拿、写完才放，停多久它就占多久，不靠时间赛跑
   const rowsPath = `/api/bench-views/${ref}/datasets/big_ds/rows`;
   const bytes = Buffer.from(bigBody);
-  const held = request({ host: '127.0.0.1', port, method: 'POST', path: `${rowsPath}?op=replace`,
-    headers: { cookie: `session_id=${session}`, 'x-forwarded-for': REMOTE['x-forwarded-for'], 'content-type': 'application/json', 'content-length': bytes.length } });
-  const first = new Promise((resolve, reject) => {
-    held.on('error', reject);
-    held.on('response', (r) => { let text = ''; r.on('data', (d) => { text += d; }); r.on('end', () => resolve({ status: r.statusCode, text })); });
-  });
-  held.write(bytes.subarray(0, bytes.length >> 1));
-  // 第二个大包：第一个的请求头到服务端之前它可能抢先进去（照常写成功），所以撞到闸为止最多试几次
-  let second = null;
-  for (let i = 0; i < 20 && second?.status !== 429; i++) {
-    await sleep(100);
-    second = await call('POST', `${rowsPath}?op=replace`, { session, raw: bigBody });
+  const holdFirst = () => {
+    const held = request({ host: '127.0.0.1', port, method: 'POST', path: `${rowsPath}?op=replace`,
+      headers: { cookie: `session_id=${session}`, 'x-forwarded-for': REMOTE['x-forwarded-for'], 'content-type': 'application/json', 'content-length': bytes.length } });
+    const state = { held, answered: false, dropped: false };
+    state.done = new Promise((resolve, reject) => {
+      // 重开时丢掉的那个会报连接断开，不算错
+      held.on('error', (e) => (state.dropped ? resolve(null) : reject(e)));
+      held.on('response', (r) => { state.answered = true; let text = ''; r.on('data', (d) => { text += d; }); r.on('end', () => resolve({ status: r.statusCode, text })); });
+    });
+    held.write(bytes.subarray(0, bytes.length >> 1));
+    return state;
+  };
+  // 第二个大包撞到闸为止。闸在认人之后才抢，第一个可能晚到：那时试探的大包先占了闸、照常写成功；要是第一个正好撞上它、
+  // 被提前答了 429，就丢掉重开一个。两种都不是闸的错，只是还没摆好「第一个在途」这个场面
+  let first = null, second = null;
+  for (let attempt = 0; attempt < 3 && second?.status !== 429; attempt++) {
+    if (first) { first.dropped = true; first.held.destroy(); }
+    first = holdFirst();
+    second = null;
+    for (let i = 0; i < 20 && second?.status !== 429 && !first.answered; i++) {
+      await sleep(100);
+      second = await call('POST', `${rowsPath}?op=replace`, { session, raw: bigBody });
+    }
   }
   ok(second.status === 429 && second.text.includes('big_write_busy'), '#1438 大包闸：第一个大包进行中，第二个并发大包立刻 429 big_write_busy', { status: second.status, text: second.text.slice(0, 160) });
   ok(second.headers.get('retry-after') === '2', '#1438 大包闸：429 带 Retry-After 2', second.headers.get('retry-after'));
   // 大包还停在半路上时发小包：闸放它过去，不等大包
   const smallDuring = await call('POST', `${rowsPath}?op=append`, { session, raw: smallBody });
   ok(smallDuring.status === 200, '#1438 大包闸：大包进行中，小请求不被闸挡', { status: smallDuring.status, text: smallDuring.text.slice(0, 120) });
-  held.end(bytes.subarray(bytes.length >> 1));
-  const firstResult = await first;
+  first.held.end(bytes.subarray(bytes.length >> 1));
+  const firstResult = await first.done;
   ok(firstResult.status === 200, '#1438 大包闸：单个大包放行并写成功', { status: firstResult.status, text: firstResult.text.slice(0, 120) });
   // 大包是整份替换，会盖掉它在途时写进的小包；落地之后再追加一次，核两者都在
   await call('POST', `${rowsPath}?op=append`, { session, raw: smallBody });
