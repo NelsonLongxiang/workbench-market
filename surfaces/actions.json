@@ -24,6 +24,9 @@
       "POST /api/change-requests/:id/reject  -> change-request.reject  decide",
       "POST /api/apps/:slug/activate  -> app.rollback  admin；细分：app.rollback-task-center  admin（任务中心元台切版本要管理员（别的台只过写请求总门））",
       "DELETE /api/apps/:slug  -> app.delete  admin；细分：app.delete-task-center  admin（删任务中心元台要管理员（别的台只过写请求总门））",
+      "GET /api/person/delegations  -> person-delegations.list  read  （没认出人回 401）",
+      "POST /api/person/delegations  -> person-delegations.issue  write  （没认出人回 401）",
+      "DELETE /api/person/delegations/:id  -> person-delegations.revoke  write  （没认出人回 401）",
       "POST /api/apps/:slug/data  -> app-data.submit  write",
       "GET /api/apps/:slug/data  -> app-data.list  read  （状态码不代表授权：台数据与附件的读按台令牌或管理员判：带台令牌的匿名也能读，403 不是登录身份的结论）",
       "POST /api/apps/:slug/files  -> app-data.upload  write",
@@ -803,6 +806,27 @@
           "person"
         ],
         "why": "「安排一件事」只认人：建立人就是提需求的本人。任何启用的人都能安排（不靠角色给写权限）；管理口令、本机命令行、席位都不是人，一律不能"
+      },
+      {
+        "action": "person-delegations.list",
+        "only": [
+          "person"
+        ],
+        "why": "代办委托的清单只认人：只列登录着的本人自己的委托。管理口令、本机命令行、席位都不是人，一律不能"
+      },
+      {
+        "action": "person-delegations.issue",
+        "only": [
+          "person"
+        ],
+        "why": "签代办委托只认人：委托是本人把自己的权限托给自己标了的助理，签的人就是本人。管理口令、本机命令行、席位都不是人，一律不能"
+      },
+      {
+        "action": "person-delegations.revoke",
+        "only": [
+          "person"
+        ],
+        "why": "撤代办委托只认人：只有签的人撤得了自己的。管理口令、本机命令行、席位都不是人，一律不能"
       }
     ],
     "notSwitched": [],
@@ -1062,7 +1086,8 @@
       "team",
       "type",
       "vault",
-      "workbench"
+      "workbench",
+      "person-delegations"
     ],
     "business": [
       "app-data",
@@ -1144,7 +1169,8 @@
             "team",
             "type",
             "vault",
-            "workbench"
+            "workbench",
+            "person-delegations"
           ]
         },
         {

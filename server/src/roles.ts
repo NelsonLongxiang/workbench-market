@@ -54,6 +54,8 @@ export const SYSTEM_DOMAINS: readonly string[] = [
   'a2a', 'a2a-peer', 'access', 'admin', 'admin-token', 'agent-card', 'app', 'auth', 'binding', 'content', 'cookie', 'department',
   'design-token', 'grant', 'health', 'judgment', 'local-account', 'login', 'market', 'mcp', 'portal', 'principal', 'relation', 'remote-allow', 'role', 'setting', 'setup',
   'skill', 'sso', 'stats', 'team', 'type', 'vault', 'workbench',
+  // 按人代办委托（#1107）：人把自己的权限托给助理，属授权类，和 grant/principal 同域
+  'person-delegations',
 ];
 /** 明确算业务的域。和 SYSTEM_DOMAINS 一起要盖住全部已登记动作的域（扩展的动作另算，都是业务） */
 export const BUSINESS_DOMAINS: readonly string[] = [
@@ -154,7 +156,7 @@ export const BLOCKS: readonly { key: string; name: string; domains: readonly str
   // 领域（规范 15）：业务域，单独一块（团队那一块全是系统域，混进去会让一块里系统、业务掺着）
   { key: 'area', name: '领域', domains: ['area', 'report'] },
   { key: 'team', name: '团队与 AI 员工', domains: ['binding', 'department', 'principal', 'relation', 'team'] },
-  { key: 'access', name: '权限与角色', domains: ['access', 'admin', 'admin-token', 'grant', 'judgment', 'role', 'setup'] },
+  { key: 'access', name: '权限与角色', domains: ['access', 'admin', 'admin-token', 'grant', 'judgment', 'person-delegations', 'role', 'setup'] },
   { key: 'system', name: '系统与节点', domains: ['a2a', 'a2a-peer', 'agent-card', 'app', 'auth', 'content', 'cookie', 'design-token', 'health', 'local-account', 'login', 'market', 'mcp', 'portal', 'remote-allow', 'setting', 'skill', 'sso', 'stats', 'type', 'vault', 'workbench'] },
 ];
 export const MATRIX_KINDS: readonly { key: Kind; name: string }[] = [

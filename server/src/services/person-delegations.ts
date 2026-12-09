@@ -34,6 +34,8 @@ export type DelegableScope = keyof typeof DELEGABLE_SCOPES;
 /** 属主个人令牌里有、但普通人这片不开的作用域（和 owner-personal-tokens.ts 的名字一致） */
 const NOT_DELEGABLE = new Set(['grants', 'report-dimensions']);
 export const DELEGATION_LIMITS = { default_expires_in_days: 30, min_expires_in_days: 1, max_expires_in_days: 90 } as const;
+/** 有效委托的数量上限（预审建议）：按人、按席位各一道；过期的、已撤的不算 */
+export const ACTIVE_LIMITS = { perPerson: 8, perSeat: 3 } as const;
 const DAY = 86_400_000;
 const BENCH_REF = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
@@ -43,7 +45,7 @@ type Row = {
 };
 const decode = (r: Row) => ({ ...r, scopes: JSON.parse(r.scopes) as DelegableScope[], benches: JSON.parse(r.benches) as string[] });
 export type PersonDelegation = ReturnType<typeof decode>;
-export type DenyReason = 'input-invalid' | 'person-inactive' | 'seat-not-assistant' | 'scope-not-delegable' | 'bench-unknown' | 'over-ceiling';
+export type DenyReason = 'input-invalid' | 'person-inactive' | 'seat-not-assistant' | 'scope-not-delegable' | 'bench-unknown' | 'over-ceiling' | 'too-many';
 
 const short = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : '');
 const list = (v: unknown, items: number, n: number) => (Array.isArray(v) ? v.slice(0, items).map((x) => short(x, n)) : []);
@@ -106,6 +108,12 @@ export function issuePersonDelegation(principal: string, input: Record<string, u
   const found = entries.map((e) => e.bench as BenchEntry);
   const gap = ceilingGap(actor as JudgedActor, scopes as DelegableScope[], found);
   if (gap) deny(principal, 'over-ceiling', '委托的权限不能超过你本人：' + gap.bench + ' 上的 ' + gap.scope + ' 你本人没有', o, now, gap);
+  // 有效委托的数量上限（预审建议）：过期的、已撤的不算。按人一个总数、同一席位再各一份上限，免得清单和事件表被撑大
+  const liveRows = (db.prepare('SELECT * FROM person_delegations WHERE principal_id = ?').all(principal) as Row[]).map(decode)
+    .filter((d) => effectiveDelegation(d.id, now).ok);
+  if (liveRows.length >= ACTIVE_LIMITS.perPerson) deny(principal, 'too-many', '你的有效委托已经有 ' + liveRows.length + ' 份（上限 ' + ACTIVE_LIMITS.perPerson + '）：先撤掉几份再签', o, now);
+  const sameSeat = liveRows.filter((d) => d.assignment_id === assignment!.id).length;
+  if (sameSeat >= ACTIVE_LIMITS.perSeat) deny(principal, 'too-many', '这个席位的有效委托已经有 ' + sameSeat + ' 份（上限 ' + ACTIVE_LIMITS.perSeat + '）：先撤掉几份再签', o, now, { assignment_id: assignment!.id });
   const id = randomUUID();
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -121,11 +129,17 @@ export function listPersonDelegations(principal: string): PersonDelegation[] {
   return (db.prepare('SELECT * FROM person_delegations WHERE principal_id = ? ORDER BY created_at DESC, id').all(principal) as Row[]).map(decode);
 }
 
-/** 撤销：只有签的人自己能撤自己的；已撤的再撤返回 false，不改撤销时间。留痕记谁、何时 */
+/** 撤销：只有签的人自己能撤自己的；已撤的再撤返回 false，不改撤销时间。留痕记谁、何时；
+ *  UPDATE 与审计 INSERT 包在同一个事务里（预审建议）：极端情况下不会「撤掉了却没有审计行」 */
 export function revokePersonDelegation(principal: string, id: string, now = Date.now()): boolean {
-  const hit = db.prepare('UPDATE person_delegations SET revoked_at = ?, revoked_by = ? WHERE id = ? AND principal_id = ? AND revoked_at IS NULL RETURNING id').get(now, principal, id, principal);
-  if (hit) note('revoke', principal, id, {}, now);
-  return !!hit;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const hit = db.prepare('UPDATE person_delegations SET revoked_at = ?, revoked_by = ? WHERE id = ? AND principal_id = ? AND revoked_at IS NULL RETURNING id').get(now, principal, id, principal);
+    if (!hit) { db.exec('COMMIT'); return false; }
+    note('revoke', principal, id, {}, now);
+    db.exec('COMMIT');
+    return true;
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 
 /** 读时现判：这份委托此刻还有没有效。没有效返回 null（原因在 reason）；不改库 */

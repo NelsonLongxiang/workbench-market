@@ -1,0 +1,286 @@
+{
+  "domain": "person-delegations",
+  "what": "#1107 B-3 第三片（最小部分）：按人代办委托的本人签、列、撤（/api/person/delegations）。只认登录会话认出的启用的人本人；口令、命令行、席位令牌一律 401。response 由 scripts/route-replay-test.mjs --record 写入，不手改。",
+  "routes": ["GET /api/person/delegations", "POST /api/person/delegations", "DELETE /api/person/delegations/:id"],
+  "exempt": [{ "route": "GET /api/person/delegations", "class": "invalid", "why": "这条路由不读查询串和路径参数，没有会被拒的输入：带任何查询串照常应答", "shown_by": "person/alpha-list-empty" }],
+  "scenarios": [
+    {
+      "name": "person",
+      "what": "启用的人（合成会话 alpha）：名册席位已分给他并标助理、部门 alpha 的台 bench-pd 已登记、他有 dept-member 授予——能签、能列、能撤。 时间取整到一分钟比（从定死的时钟起走几秒到几十秒都落在同一分钟里；按秒取整会卡在秒边界两侧不等）。",
+      "env": {},
+      "clock": "2030-01-01T00:00:00Z",
+      "fixtures": ["identity-fake"],
+      "seed": [
+        { "table": "principals", "row": { "id": "user:alpha", "id_key": "user:alpha", "kind": "person", "display_name": "合成alpha", "status": "active" } },
+        { "table": "principal_identities", "row": { "provider": "fake", "external_id": "alpha", "external_key": "alpha", "principal_id": "user:alpha", "created_at": "2026-12-09T00:00:00Z" } },
+        { "table": "departments", "row": { "id": "alpha", "name": "合成部门甲", "created_at": 1765200000000, "updated_at": 1765200000000 } },
+        { "table": "bench_views", "row": { "slug": "bench-pd", "title": "委托测试台", "created_by": "replay", "department_id": "alpha", "team_host": "", "team": "", "workbench_id": null, "created_at": 1765200000000 } },
+        {
+          "table": "a2a_peers",
+          "row": { "id": "peer-pd", "root_url": "https://node-pd.synthetic.invalid", "zone": "zone-pd", "name": "合成节点", "status": "active", "key_fingerprint": "sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", "registered_by": "replay", "registered_at": "2025-12-08T13:20:00.000Z", "updated_at": "2025-12-08T13:20:00.000Z" }
+        },
+        {
+          "table": "a2a_roster_nodes",
+          "row": { "host": "b3c4d5e6", "peer_root": "https://node-pd.synthetic.invalid", "peer_zone": "zone-pd", "reported_at": "2026-12-09T00:00:00Z", "received_at": "2026-12-09T00:00:00Z", "key_fingerprint": "sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" }
+        },
+        {
+          "table": "a2a_roster_node_seats",
+          "row": { "peer_root": "https://node-pd.synthetic.invalid", "key_fingerprint": "sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", "host": "b3c4d5e6", "team": "team-pd", "seat": "zone-pd/00000001", "seat_id": "seat-pd-000001", "name": "alpha 的助理席位", "role": "member", "online": 1, "queued": 0, "last_active_at": "2026-12-09T00:00:00Z", "first_seen_at": "2026-12-09T00:00:00Z" }
+        },
+        {
+          "table": "seat_assignments",
+          "row": { "host": "b3c4d5e6", "team": "team-pd", "seat": "zone-pd/00000001", "seat_id": "seat-pd-000001", "principal_id": "user:alpha", "assigned_by": "replay", "assigned_at": 1765200000000, "peer_root": "https://node-pd.synthetic.invalid", "key_fingerprint": "sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", "assistant": 1 }
+        },
+        { "table": "grants", "row": { "id": 9501, "principal_id": "user:alpha", "role": "dept-member", "scope": "dept:alpha", "reason": "合成：停写前就有的", "status": "draft", "created_by": "cli", "created_at": 0, "updated_at": 0 } }
+      ],
+      "steps": [
+        {
+          "id": "anon-list",
+          "route": "GET /api/person/delegations",
+          "class": "unauthorized",
+          "what": "没带任何凭据：401",
+          "request": { "method": "GET", "path": "/api/person/delegations" },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "102", "etag": "W/\"66-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "person_delegation_login_required", "message": "请先登录后再管理你的代办委托。" }
+          }
+        },
+        {
+          "id": "anon-issue",
+          "route": "POST /api/person/delegations",
+          "class": "unauthorized",
+          "what": "没带凭据签：401",
+          "request": { "method": "POST", "path": "/api/person/delegations", "headers": { "content-type": "application/json" }, "json": { "seat": {}, "scopes": [], "benches": [] } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "102", "etag": "W/\"66-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "person_delegation_login_required", "message": "请先登录后再管理你的代办委托。" }
+          }
+        },
+        {
+          "id": "anon-revoke",
+          "route": "DELETE /api/person/delegations/:id",
+          "class": "unauthorized",
+          "what": "没带凭据撤：401",
+          "request": { "method": "DELETE", "path": "/api/person/delegations/no-such-id" },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "102", "etag": "W/\"66-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "person_delegation_login_required", "message": "请先登录后再管理你的代办委托。" }
+          }
+        },
+        {
+          "id": "admin-token-list",
+          "route": "GET /api/person/delegations",
+          "class": "unauthorized",
+          "what": "管理口令不是人：401（narrowed 只认 person）",
+          "request": { "method": "GET", "path": "/api/person/delegations", "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "102", "etag": "W/\"66-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "person_delegation_login_required", "message": "请先登录后再管理你的代办委托。" }
+          }
+        },
+        {
+          "id": "alpha-list-empty",
+          "route": "GET /api/person/delegations",
+          "class": "normal",
+          "what": "本人列自己的（还没有委托）：200 空清单带上限与作用域",
+          "request": { "method": "GET", "path": "/api/person/delegations", "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "152", "etag": "W/\"98-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "delegations": [], "limits": { "default_expires_in_days": 30, "min_expires_in_days": 1, "max_expires_in_days": 90 }, "scopes": ["bench:read", "bench:write", "view"] }
+          }
+        },
+        {
+          "id": "alpha-issue-bad-fields",
+          "route": "POST /api/person/delegations",
+          "class": "invalid",
+          "what": "不认识的字段：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/person/delegations",
+            "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin", "content-type": "application/json" },
+            "json": { "seat": { "host": "b3c4d5e6", "team": "team-pd", "seat": "zone-pd/00000001", "seat_id": "seat-pd-000001" }, "scopes": ["bench:read"], "benches": ["bench-pd"], "extra_field": 1 }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "95", "etag": "W/\"5f-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "person_delegation_input_invalid", "message": "代办委托设置有不认识的字段" }
+          }
+        },
+        {
+          "id": "alpha-issue-bad-days",
+          "route": "POST /api/person/delegations",
+          "class": "invalid",
+          "what": "期限超上限：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/person/delegations",
+            "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin", "content-type": "application/json" },
+            "json": { "seat": { "host": "b3c4d5e6", "team": "team-pd", "seat": "zone-pd/00000001", "seat_id": "seat-pd-000001" }, "scopes": ["bench:read"], "benches": ["bench-pd"], "expires_in_days": 999 }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "82", "etag": "W/\"52-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "person_delegation_input_invalid", "message": "有效期须为 1～90 天" }
+          }
+        },
+        {
+          "id": "grant-9501-submit",
+          "what": "布置现场：属主（本机命令行）提交、放行种进来的授予（借授予的路由，只比状态码）",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/grants/9501/submit" },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "grant-9501-approve",
+          "what": "布置现场：属主（本机命令行）提交、放行种进来的授予（借授予的路由，只比状态码）",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/grants/9501/approve" },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "alpha-issue-ok",
+          "route": "POST /api/person/delegations",
+          "class": "normal",
+          "what": "本人签自己的助理席位：201",
+          "vary": { "id": "random", "created_at": 60000, "expires_at": 60000 },
+          "request": {
+            "method": "POST",
+            "path": "/api/person/delegations",
+            "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin", "content-type": "application/json" },
+            "json": { "seat": { "host": "b3c4d5e6", "team": "team-pd", "seat": "zone-pd/00000001", "seat_id": "seat-pd-000001" }, "scopes": ["bench:read"], "benches": ["bench-pd"], "expires_in_days": 7 }
+          },
+          "save": { "delegation_id": "id" },
+          "response": {
+            "status": 201,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "334", "etag": "W/\"14e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "id": "<每个实例随机·string·36>",
+              "principal_id": "user:alpha",
+              "assignment_id": 1,
+              "host": "b3c4d5e6",
+              "team": "team-pd",
+              "seat": "zone-pd/00000001",
+              "seat_id": "seat-pd-000001",
+              "scopes": ["bench:read"],
+              "benches": ["bench-pd"],
+              "created_at": 1893456000000,
+              "expires_at": 1894060800000,
+              "revoked_at": null,
+              "revoked_by": null,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "id": "alpha-revoke-other",
+          "route": "DELETE /api/person/delegations/:id",
+          "class": "invalid",
+          "what": "撤不存在的 id：404",
+          "request": { "method": "DELETE", "path": "/api/person/delegations/no-such-id", "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin" } },
+          "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "person_delegation_not_found" } }
+        },
+        {
+          "id": "alpha-list-after",
+          "route": "GET /api/person/delegations",
+          "class": "normal",
+          "what": "签完列：一条 active",
+          "vary": { "delegations.0.id": "random", "delegations.0.created_at": 60000, "delegations.0.expires_at": 60000, "delegations.0.revoked_at": 60000 },
+          "request": { "method": "GET", "path": "/api/person/delegations", "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "486", "etag": "W/\"1e6-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "delegations": [
+                {
+                  "id": "<每个实例随机·string·36>",
+                  "principal_id": "user:alpha",
+                  "assignment_id": 1,
+                  "host": "b3c4d5e6",
+                  "team": "team-pd",
+                  "seat": "zone-pd/00000001",
+                  "seat_id": "seat-pd-000001",
+                  "scopes": ["bench:read"],
+                  "benches": ["bench-pd"],
+                  "created_at": 1893456000000,
+                  "expires_at": 1894060800000,
+                  "revoked_at": null,
+                  "revoked_by": null,
+                  "status": "active"
+                }
+              ],
+              "limits": { "default_expires_in_days": 30, "min_expires_in_days": 1, "max_expires_in_days": 90 },
+              "scopes": ["bench:read", "bench:write", "view"]
+            }
+          }
+        },
+        {
+          "id": "alpha-revoke-ok",
+          "route": "DELETE /api/person/delegations/:id",
+          "class": "normal",
+          "what": "本人撤自己的：200（id 用上一步签出来的；save 存的）",
+          "vary": { "id": "random" },
+          "request": { "method": "DELETE", "path": "/api/person/delegations/{{delegation_id}}", "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin" } },
+          "response": { "status": 200, "type": "application/json; charset=utf-8", "headers": { "content-length": "55", "etag": "W/\"37-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "ok": true, "id": "<每个实例随机·string·36>" } }
+        },
+        {
+          "id": "alpha-revoke-again",
+          "route": "DELETE /api/person/delegations/:id",
+          "class": "invalid",
+          "what": "已撤的再撤：404",
+          "vary": { "id": "random" },
+          "request": { "method": "DELETE", "path": "/api/person/delegations/{{delegation_id}}", "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin" } },
+          "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "person_delegation_not_found" } }
+        },
+        {
+          "id": "alpha-list-final",
+          "route": "GET /api/person/delegations",
+          "class": "normal",
+          "what": "撤完列：status=revoked",
+          "vary": { "delegations.0.id": "random", "delegations.0.created_at": 60000, "delegations.0.expires_at": 60000, "delegations.0.revoked_at": 60000 },
+          "request": { "method": "GET", "path": "/api/person/delegations", "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "504", "etag": "W/\"1f8-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "delegations": [
+                {
+                  "id": "<每个实例随机·string·36>",
+                  "principal_id": "user:alpha",
+                  "assignment_id": 1,
+                  "host": "b3c4d5e6",
+                  "team": "team-pd",
+                  "seat": "zone-pd/00000001",
+                  "seat_id": "seat-pd-000001",
+                  "scopes": ["bench:read"],
+                  "benches": ["bench-pd"],
+                  "created_at": 1893456000000,
+                  "expires_at": 1894060800000,
+                  "revoked_at": 1893456000000,
+                  "revoked_by": "user:alpha",
+                  "status": "revoked"
+                }
+              ],
+              "limits": { "default_expires_in_days": 30, "min_expires_in_days": 1, "max_expires_in_days": 90 },
+              "scopes": ["bench:read", "bench:write", "view"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
