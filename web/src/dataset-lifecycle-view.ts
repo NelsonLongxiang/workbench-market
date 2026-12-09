@@ -113,6 +113,8 @@ export function blockerText(b: Blocker): string {
   if (b.kind === 'state' && b.reason === 'already_retired') return '它已经退役了，不用再退役';
   if (b.kind === 'state' && b.reason === 'not_retired') return '它没有退役，不用恢复';
   if (b.kind === 'public_area') return '公共区的数据集首版不能退役';
+  if (b.kind === 'state' && b.reason === 'not_active') return '它不在用（已退役），不用删除：先恢复再删，或者走退役清理';
+  if (b.kind === 'public_area' && b.reason === 'public_area_not_droppable') return '公共区的数据集不能删除';
   return `还有一项阻断（${b.kind}${b.reason ? '：' + b.reason : ''}），先处理再预检`;
 }
 
@@ -253,6 +255,25 @@ export function lifecycleError(status: number, body: unknown): string {
 }
 
 /** 确认时没收到应答：凭据可能已经用掉了，不自动重发，先刷新看结果 */
+/** 页面出不出「删除…」：服务端在清单应答里给的 can.drop（和 DELETE …/datasets/:name 同一个判法）。没给就是不给 */
+export function mayDrop(body: unknown): boolean {
+  const c = obj(obj(body)?.can);
+  return c?.drop === true;
+}
+
+/** 删除预检/删除的错误文案（#1439 §2）：与退役恢复同一套结构，只是权限与冲突的说法不同 */
+export function dropError(status: number, body: unknown): string {
+  const o = obj(body);
+  const msg = str(o?.message);
+  if (status === 400) return msg || '填的内容不对';
+  if (status === 401) return '请先登录';
+  if (status === 403) return crossOriginError(body) ?? '你不能删除这个台的数据集（要有范围「全部」的专用授予）';
+  if (status === 404) return o?.error === 'bench_views_off' ? '这个实例没有开数据视图' : msg || '没有这个台，或者没有这个数据集';
+  if (status === 409) return msg || '确认票无效、已过期、已用过或数据集已变化，请重新预检';
+  if (status === 429) return msg || '未用的确认票太多，稍后再试';
+  if (status === 0) return '连不上服务，稍后再试';
+  return '这次没成，稍后再试';
+}
 export const UNKNOWN_RESULT_TEXT = '没收到确认结果，可能已经办成了。已刷新清单，请先核对再决定要不要重新预检';
 
 export const ACTION_TEXT: Record<LifecycleAction, { verb: string; done: string }> = {

@@ -287,7 +287,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "21786", "etag": "W/\"551a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "22039", "etag": "W/\"5617-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
               { "name": "access_info", "description": "查本会话的权限：会话名、已授权工具、工具目录（本地 + 上游聚合；默认只给索引——每项是名字、一行说明、category=read/write/admin、granted，不带参数表）、本会话提过的权限申请及状态（通用申请编号 mcp-N，台的申请 bench-N）。要某个工具的参数表和完整说明，带 tool（没批的工具也取得到）；带 ref 只回这一条申请；带 full: true 回整份目录连参数表（大，只在确实要全量时用）。三者一次只能给一个。任何已认证会话都能调，不受授权限制——调用工具被拒或 tools/list 里找不到想要的工具时先调它。", "category": "read", "always_allowed": true },
               { "name": "invoke", "description": "调用已声明的领域能力。先用 access_info 找目标与参数，决定类只会提交待人确认的提案。", "category": "write", "always_allowed": true },
@@ -336,7 +336,7 @@
               { "name": "dataset_upsert", "description": "[数据视图·必须限定到台] 按主键更新：有的改、没有的加", "category": "write" },
               { "name": "dataset_append", "description": "[数据视图·必须限定到台] 追加行；主键和已有的行撞了整批拒收。主键列设了 auto 的数据集，行里不给主键，由服务端按现有最大值往上数，应答的 ids 是分配到的号（不要自己查最大值再加一：两个席位同时写会撞）。重放同一个幂等键时 duplicate 为 true、inserted 为 0", "category": "write" },
               { "name": "dataset_delete_rows", "description": "[数据视图·必须限定到台] 按主键删行；删之前自动留快照", "category": "write" },
-              { "name": "dataset_drop", "description": "[数据视图·必须限定到台] 删除一个数据集，腾出数据集名额。删前自动留快照（应答给快照号和原定义）；要恢复就按原定义重新 dataset_define 同名数据集，再 dataset_restore 那份快照。现行视图或报告绑定还引用它时拒绝", "category": "write" },
+              { "name": "dataset_drop", "description": "[数据视图·必须限定到台] 删除一个数据集，腾出数据集名额。默认只能删 0 行的空集（#1439）；有数据的集要由属主在市场页确认——页面签发一张带当前行数的短时确认票，把票放进 confirm_token 才能删，光复述行数不算确认（行数 dataset_list 查得到）。删前自动留快照（应答给快照号和原定义）；要恢复就按原定义重新 dataset_define 同名数据集，再 dataset_restore 那份快照。现行视图或报告绑定还引用它时拒绝", "category": "write" },
               { "name": "dataset_purge", "description": "[数据视图·必须限定到台] 物理清理一个已退役的数据集（#1015）：只对退役态放行；退役满保留期（WM_RETIRE_PURGE_AFTER_MS，未配置则本工具永远拒绝）才能清理。删前自动留快照，回滚方式与 dataset_drop 相同", "category": "write" },
               { "name": "dataset_snapshot", "description": "[数据视图·必须限定到台] 手工留一份快照", "category": "write" },
               { "name": "dataset_restore", "description": "[数据视图·必须限定到台] 把数据集退回到某一份快照", "category": "write" },

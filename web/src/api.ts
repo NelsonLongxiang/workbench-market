@@ -628,6 +628,23 @@ export const getBenchDatasets = (bench: string) => benchViewsGet(`/api/bench-vie
 export const getRetiredDatasets = (bench: string) => benchViewsGet(`/api/bench-views/${encodeURIComponent(bench)}/retired-datasets`);
 export const getDatasetOperationReceipt = (bench: string, operationId: string, signal?: AbortSignal) =>
   benchViewsGet(`/api/bench-views/${encodeURIComponent(bench)}/dataset-operations/${encodeURIComponent(operationId)}`, signal);
+/** #1439 §2 删除预检：有数据的集要由属主在市场页确认。应答带一张绑行数的一次性确认票（5 分钟内有效）。 */
+export async function datasetDropPrecheck(bench: string, name: string): Promise<{ status: number; body: unknown }> {
+  const path = `/api/bench-views/${encodeURIComponent(bench)}/datasets/${encodeURIComponent(name)}/drop/precheck`;
+  try {
+    const r = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  } catch { return { status: 0, body: null }; }
+}
+/** #1439 §2 删除数据集：空集不带票直接删；非空集带预检签发的票（只能用一次）。删前服务端自动留快照。 */
+export async function datasetDrop(bench: string, name: string, ticket?: string): Promise<{ status: number; body: unknown }> {
+  const q = ticket ? `?confirm_token=${encodeURIComponent(ticket)}` : '';
+  const path = `/api/bench-views/${encodeURIComponent(bench)}/datasets/${encodeURIComponent(name)}${q}`;
+  try {
+    const r = await fetch(path, { method: 'DELETE', credentials: 'same-origin', headers: { Accept: 'application/json' } });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  } catch { return { status: 0, body: null }; }
+}
 export async function datasetLifecyclePost(bench: string, name: string, action: 'retire' | 'restore', step: 'precheck' | 'confirm', body?: { ticket: string; confirm_name: string; reason: string; operation_id: string }): Promise<{ status: number; body: unknown }> {
   const path = `/api/bench-views/${encodeURIComponent(bench)}/datasets/${encodeURIComponent(name)}/${action}${step === 'precheck' ? '/precheck' : ''}`;
   try {

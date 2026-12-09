@@ -8,6 +8,7 @@
     "PUT /api/bench-views/:bench/datasets/:name",
     "PUT /api/bench-views/:bench/datasets/:name/description",
     "DELETE /api/bench-views/:bench/datasets/:name",
+    "POST /api/bench-views/:bench/datasets/:name/drop/precheck",
     "DELETE /api/bench-views/:bench/datasets/:name/retired",
     "POST /api/bench-views/:bench/datasets/:name/rows",
     "POST /api/bench-views/:bench/query",
@@ -5345,7 +5346,7 @@
             "status": 400,
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "56", "etag": "W/\"38-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "error": "invalid", "message": "数据集名写法不对" }
+            "body": { "error": "invalid", "message": "数据集名写法要对" }
           }
         },
         {
@@ -6195,8 +6196,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "54", "etag": "W/\"36-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "bench": "demo", "can": { "describe": true }, "datasets": [] }
+            "headers": { "cache-control": "private, no-store", "content-length": "66", "etag": "W/\"42-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "bench": "demo", "can": { "describe": true, "drop": true }, "datasets": [] }
           }
         },
         {
@@ -6262,6 +6263,84 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "143", "etag": "W/\"8f-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": { "bench": "demo", "dataset": "used_orders", "title": "订单", "rows": 0, "bytes": 0, "state": "active", "blockers": [{ "kind": "view", "view": "v", "block": 0 }] }
+          }
+        },
+        {
+          "id": "dpre-anon",
+          "route": "POST /api/bench-views/:bench/datasets/:name/drop/precheck",
+          "class": "unauthorized",
+          "what": "没登录：删除预检（发票面）",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/datasets/old_orders/drop/precheck", "headers": { "x-forwarded-for": "198.51.100.7" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required" }
+          }
+        },
+        {
+          "id": "dpre-staff",
+          "route": "POST /api/bench-views/:bench/datasets/:name/drop/precheck",
+          "class": "unauthorized",
+          "what": "员工：没有 dataset-drop 授予，进不了发票面",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/datasets/old_orders/drop/precheck", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "33", "etag": "W/\"21-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "bench_views_forbidden" }
+          }
+        },
+        {
+          "id": "dpre-badname",
+          "route": "POST /api/bench-views/:bench/datasets/:name/drop/precheck",
+          "class": "invalid",
+          "what": "数据集名写法不对",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/datasets/Bad-Name/drop/precheck", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "80", "etag": "W/\"50-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "预检不带请求体，数据集名写法要对" }
+          }
+        },
+        {
+          "id": "dpre-blocked",
+          "route": "POST /api/bench-views/:bench/datasets/:name/drop/precheck",
+          "class": "normal",
+          "what": "被现行视图引用：不发票，先给阻断（#1439 §2）",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/datasets/used_orders/drop/precheck", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "159", "etag": "W/\"9f-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "bench": "demo", "dataset": "used_orders", "title": "订单", "rows": 0, "bytes": 0, "state": "active", "blockers": [{ "kind": "view", "view": "v", "block": 0 }], "ttl_ms": 300000 }
+          }
+        },
+        {
+          "id": "dpre-ok",
+          "route": "POST /api/bench-views/:bench/datasets/:name/drop/precheck",
+          "class": "normal",
+          "what": "没被引用：预检通过，发删除确认票",
+          "vary": { "ticket": "random", "ticket_ref": "random", "expires_at": 60000 },
+          "request": { "method": "POST", "path": "/api/bench-views/demo/datasets/old_orders/drop/precheck", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "231", "etag": "W/\"e7-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "bench": "demo",
+              "dataset": "old_orders",
+              "title": "订单",
+              "rows": 0,
+              "bytes": 0,
+              "state": "active",
+              "blockers": [],
+              "ttl_ms": 300000,
+              "ticket": "<每个实例随机·string·43>",
+              "ticket_ref": "<每个实例随机·string·11>",
+              "expires_at": 1893456300000
+            }
           }
         },
         {
@@ -6397,8 +6476,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "134", "etag": "W/\"86-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "bench": "demo", "can": { "describe": true }, "datasets": [{ "name": "old_orders", "title": "订单", "row_count": 0, "data_bytes": 0, "revision": 2 }] }
+            "headers": { "cache-control": "private, no-store", "content-length": "146", "etag": "W/\"92-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "bench": "demo", "can": { "describe": true, "drop": true }, "datasets": [{ "name": "old_orders", "title": "订单", "row_count": 0, "data_bytes": 0, "revision": 2 }] }
           }
         },
         {
