@@ -1,0 +1,122 @@
+/** 设置页「代办委托」（#1107 D1）：把自己的一部分权限托给分给本人、标了助理的席位——列、签、撤。
+ *  只认你本人的登录；这一片不发令牌（凭据怎么拿由裁定另定），所以页面上没有任何原文要存。
+ *  候选席位来自 GET /api/teams/mine 里 assistant === true 的成员；这里只是页面插件，不碰 shell-registry（#1108 方案 A：换外壳时整页接手）。 */
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, Button, Card, Checkbox, Modal, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd';
+import { SafetyCertificateOutlined } from '@ant-design/icons';
+import { getMyTeams, listBenchViews } from '../api';
+import { issuePersonalDelegation, listPersonalDelegations, revokePersonalDelegation, type SourceResult } from '../personal-delegations-api';
+import {
+  SELF_ONLY_NOTE, actionProblem, benchesLabel, candidateSeats, dayChoices, delegationRowOf, delegationsOf, draftProblem, expiryLabel,
+  issueBody, limitsOf, listProblem, newDraft, noSeatProblem, scopesLabel, scopesOf, seatLabel, stateNote, stateTag, type CandidateSeat, type DelegationDraft, type DelegationRow, type DelegationState,
+} from '../personal-delegations-view';
+
+const TONE: Record<string, string> = { success: 'success', warning: 'warning', default: 'default' };
+/** 签成功的应答就是委托本身（服务端 viewOf）；读一行回来只为确认，不存 */
+const issuedRow = (body: unknown) => delegationRowOf(body);
+
+export default function PersonalDelegationsCard() {
+  const [list, setList] = useState<SourceResult | null>(null);
+  const [mine, setMine] = useState<SourceResult | null>(null);
+  const [benches, setBenches] = useState<{ slug: string; title: string }[] | null>(null);
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<DelegationDraft>(newDraft);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  /** 签没成的原因说在对话框里（对话框盖着卡片） */
+  const [issueErr, setIssueErr] = useState<string | null>(null);
+  const now = Date.now();
+
+  const reload = () => { void listPersonalDelegations().then(setList); };
+  useEffect(reload, []);
+  useEffect(() => { void getMyTeams().then(setMine); }, []);
+  useEffect(() => {
+    if (!open || benches) return;
+    void listBenchViews().then((r) => {
+      const raw = r.body && typeof r.body === 'object' ? (r.body as { benches?: unknown }).benches : null;
+      setBenches((Array.isArray(raw) ? raw : []).filter((b): b is { slug: string; title: string } => !!b && typeof b.slug === 'string').map((b) => ({ slug: b.slug, title: typeof b.title === 'string' && b.title ? b.title : b.slug })));
+    });
+  }, [open, benches]);
+
+  const ok = !!list && list.status >= 200 && list.status < 300;
+  const rows = useMemo(() => (ok ? delegationsOf(list?.body, now) : []), [ok, list]); // eslint-disable-line react-hooks/exhaustive-deps
+  const titles = useMemo(() => new Map((benches ?? []).map((b) => [b.slug, b.title])), [benches]);
+  const problem = listProblem(list);
+  const scopes = useMemo(() => scopesOf(list?.body), [list]);
+  const limits = useMemo(() => limitsOf(list?.body), [list]);
+  const candidates = useMemo(() => (mine && mine.status >= 200 && mine.status < 300 ? candidateSeats(mine.body) : []), [mine]);
+  const noSeat = useMemo(() => (ok && !candidates.length ? noSeatProblem(mine) : null), [ok, candidates.length, mine]); // eslint-disable-line react-hooks/exhaustive-deps
+  const draftErr = draftProblem(draft, candidates, limits);
+
+  const openIssue = () => { setErr(null); setIssueErr(null); setDraft(newDraft(limits)); setOpen(true); };
+  const issue = async () => {
+    const body = draftErr ? null : issueBody(draft, candidates, scopes);
+    if (!body) return;
+    setBusy('issue'); setIssueErr(null);
+    const r = await issuePersonalDelegation(body);
+    setBusy(null);
+    const bad = actionProblem(r);
+    if (bad || !issuedRow(r.body)) { setIssueErr(bad ?? '签发的应答里没有委托，没签成；请重试。'); return; }
+    setOpen(false); setDraft(newDraft(limits)); reload();
+  };
+  const revoke = async (row: DelegationRow) => {
+    setBusy('revoke:' + row.id); setErr(null);
+    const r = await revokePersonalDelegation(row.id);
+    setBusy(null);
+    const bad = actionProblem(r);
+    if (bad) setErr(bad);
+    reload();
+  };
+
+  const columns = [
+    { title: '助理席位', key: 'seat', render: (_: unknown, x: { row: DelegationRow }) => <span data-testid="pd-seat">{x.row.seat}{x.row.seat_id ? ' · ' + x.row.seat_id : ''}</span> },
+    { title: '能做的事', key: 'scopes', render: (_: unknown, x: { row: DelegationRow }) => scopesLabel(x.row.scopes, scopes) },
+    { title: '台', key: 'benches', render: (_: unknown, x: { row: DelegationRow }) => benchesLabel(x.row.benches, titles) || '—' },
+    { title: '期限', key: 'expiry', render: (_: unknown, x: { row: DelegationRow; status: DelegationState }) => expiryLabel(x.row, x.status, now) },
+    {
+      title: '状态', key: 'state', render: (_: unknown, x: { row: DelegationRow; status: DelegationState }) => {
+        const s = stateTag(x.status); const note = stateNote(x.status);
+        return <span><Tag color={TONE[s.tone]} data-testid="pd-state">{s.text}</Tag>{note && <Typography.Text type="secondary" className="wm-caption" data-testid="pd-state-note">{note}</Typography.Text>}</span>;
+      },
+    },
+    {
+      title: '', key: 'op', render: (_: unknown, x: { row: DelegationRow; status: DelegationState }) => x.status !== 'active' ? null : (
+        <Popconfirm title="撤销这条委托？" description="撤销后这个席位立刻失去你托给它的权限，不能恢复。" okText="撤销" cancelText="算了" okButtonProps={{ danger: true }} onConfirm={() => revoke(x.row)}>
+          <Button size="small" danger loading={busy === 'revoke:' + x.row.id} data-testid="pd-revoke">撤销</Button>
+        </Popconfirm>),
+    },
+  ];
+
+  return (
+    <Card title={<span><SafetyCertificateOutlined /> 代办委托</span>} className="wm-w-full wm-pt-card" data-testid="pd-card"
+      extra={ok && candidates.length ? <Button type="primary" size="small" data-testid="pd-new" onClick={openIssue}>签委托</Button> : null}>
+      <Typography.Paragraph type="secondary" data-testid="pd-note">{SELF_ONLY_NOTE}委托的权限不超过你现在能做的；你或席位的情况变了，它当场失效。</Typography.Paragraph>
+      {err && <Alert className="wm-acc-alert" type="warning" showIcon closable message={err} onClose={() => setErr(null)} data-testid="pd-err" />}
+      {problem ? <Alert type={problem.type} showIcon message={problem.text} data-testid="pd-problem" />
+        : <Table rowKey="id" size="small" loading={!list} dataSource={rows} columns={columns} pagination={false}
+            locale={{ emptyText: ok && noSeat ? noSeat.text : '还没有签过委托' }} data-testid="pd-list" />}
+      {ok && noSeat && !problem && (
+        <Alert className="wm-acc-alert" type="info" showIcon message={noSeat.text} data-testid="pd-no-seat"
+          description={noSeat.hint ? <span data-testid="pd-no-seat-hint">{noSeat.hint}</span> : undefined} />
+      )}
+      <Modal open={open} title="签代办委托" okText="签" cancelText="算了" onCancel={() => setOpen(false)} onOk={issue} destroyOnClose
+        okButtonProps={{ disabled: !!draftErr, loading: busy === 'issue', 'data-testid': 'pd-issue' }}>
+        <Space direction="vertical" className="wm-w-full">
+          {issueErr && <Alert type="warning" showIcon message={issueErr} data-testid="pd-issue-err" />}
+          <span>签给哪个助理席位</span>
+          <Select className="wm-w-full" data-testid="pd-draft-seat" value={draft.seat || undefined} placeholder="选你的助理席位"
+            options={candidates.map((c) => ({ value: c.key, label: seatLabel(c) }))} onChange={(v) => setDraft({ ...draft, seat: v as string })} />
+          <span>能做的事</span>
+          <Checkbox.Group data-testid="pd-draft-scopes" value={draft.scopes} onChange={(v) => setDraft({ ...draft, scopes: v as string[] })}
+            options={scopes.map((s) => ({ value: s.key, label: s.description ? s.label + '（' + s.description + '）' : s.label }))} />
+          <span>台</span>
+          <Select mode="multiple" className="wm-w-full" data-testid="pd-draft-benches" loading={!benches} value={draft.benches}
+            placeholder="选台（委托按台给）" onChange={(v) => setDraft({ ...draft, benches: v })} options={(benches ?? []).map((b) => ({ value: b.slug, label: b.title }))} />
+          <span>期限（天）</span>
+          <Select className="wm-w-full" data-testid="pd-draft-days" value={draft.days} options={dayChoices(limits).map((d) => ({ value: d, label: d + ' 天' }))} onChange={(v) => setDraft({ ...draft, days: v as number })} />
+          {draftErr && <Typography.Text type="secondary" data-testid="pd-draft-problem">{draftErr}</Typography.Text>}
+        </Space>
+      </Modal>
+    </Card>
+  );
+}
