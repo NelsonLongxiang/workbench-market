@@ -331,6 +331,31 @@ try {
       '#1444 dataset_query 的 filter、measures 写错要报错，不能当成空结果', JSON.stringify({ filter: badFilter.text.slice(0, 120), measures: badMeasures.text.slice(0, 120) }));
   }
   {
+    // #1444: the other write tools, and the REST channel for each of them. A rejected write must reach the caller as an error
+    // that carries the reason (MCP: isError + the sentence; REST: a 4xx with error=code and message), never as a quiet 200.
+    // The session holds dataset_define / dataset_replace / dataset_query here (dataset_append is granted further down); daily is (day date, n integer).
+    const REST = (name, body) => srv.call('POST', `/api/mcp-rest/tools/${name}`, { headers: { authorization: `Bearer ${A.token}` }, body });
+    const badRows = [{ day: 'not-a-date', n: 'x' }];
+    for (const name of ['dataset_replace']) {
+      const viaMcp = await tool(srv, A.token, name, { bench: 'demo', dataset: 'daily', rows: badRows });
+      const viaRest = await REST(name, { bench: 'demo', dataset: 'daily', rows: badRows });
+      check(viaMcp.isError === true && /"error":"invalid"/.test(viaMcp.text) && viaMcp.text.length > 60,
+        `#1444 ${name} 写坏了的行：MCP 是 isError，带代号和原因`, viaMcp.text.slice(0, 200));
+      check(viaRest.status === 400 && viaRest.json?.error === 'invalid' && typeof viaRest.json?.message === 'string' && viaRest.json.message.length > 10 && Array.isArray(viaRest.json?.details),
+        `#1444 ${name} 写坏了的行：REST 是 400，error=代号、message=原因原文、details=细目`, viaRest.text.slice(0, 240));
+    }
+    const noDataset = await REST('dataset_replace', { bench: 'demo', dataset: 'no-such-dataset', rows: [] });
+    check(noDataset.status >= 400 && noDataset.status < 500 && typeof noDataset.json?.message === 'string' && noDataset.json.message.length > 0,
+      '#1444 REST 写到不存在的数据集：4xx，带原因原文', noDataset.text.slice(0, 200));
+    const restQuery = await REST('dataset_query', { bench: 'demo', query: { dataset: 'seed', filter: [{ col: 'nope', op: '=', value: 1 }] } });
+    const restMeasures = await REST('dataset_query', { bench: 'demo', query: { dataset: 'seed', measures: 'nope' } });
+    check(restQuery.status === 400 && /没有列 nope/.test(restQuery.json?.message ?? '') && restMeasures.status === 400 && /measures 须为数组/.test(restMeasures.json?.message ?? ''),
+      '#1444 REST dataset_query 的 filter、measures 写错：400，带原因原文，不是空结果', JSON.stringify({ filter: restQuery.text.slice(0, 120), measures: restMeasures.text.slice(0, 120) }));
+    // The write that was refused changed nothing: the data set still reads back what it held.
+    const after = await tool(srv, A.token, 'dataset_query', { bench: 'demo', query: { dataset: 'daily' } });
+    check(!after.isError && !JSON.stringify(after.json ?? {}).includes('not-a-date'), '#1444 被拒的写没有落库', after.text.slice(0, 160));
+  }
+  {
     // #1358 删除数据集：REST 只有台管理员（拍板）能删；MCP 的 dataset_drop 是写类工具，没批不能用
     const mk = (name) => tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { name, key: ['k'], columns: [{ name: 'k', type: 'integer' }] } });
     await mk('droprest'); await mk('dropmcp');
