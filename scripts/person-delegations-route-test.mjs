@@ -39,6 +39,12 @@ const api = async (method, path, session, body) => {
   let j = null; try { j = await r.json(); } catch {}
   return { status: r.status, body: j };
 };
+// 跨站的同一个请求：cookie 照带（是本人），但 Origin 是外站、sec-fetch-site 是 cross-site
+const apiX = async (method, path, session, body) => {
+  const r = await fetch(BASE + path, { method, headers: { ...H(session), origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' }, body: body ? JSON.stringify(body) : undefined });
+  let j = null; try { j = await r.json(); } catch {}
+  return { status: r.status, body: j };
+};
 
 const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', PRELOAD, 'src/index.ts'], {
   cwd: 'server',
@@ -138,10 +144,42 @@ try {
   const notAssistant = await api('POST', '/api/person/delegations', A, { seat: SEAT_B, scopes: ['bench:read'], benches: ['bench-pd'] });
   ok('别人的助理席位 403', notAssistant.status === 403 && String(notAssistant.body?.error ?? '').startsWith('person_delegation_'), JSON.stringify(notAssistant.body).slice(0, 160));
 
+  // —— 三b、跨站（预审必改的红绿对）：带本人 cookie 也一律 403，什么都没发生 ——
+  const xList = await apiX('GET', '/api/person/delegations', A);
+  ok('跨站列 403', xList.status === 403 && String(xList.body?.error).includes('cross_origin'), JSON.stringify(xList.body).slice(0, 160));
+  const xIssue = await apiX('POST', '/api/person/delegations', A, { seat: SEAT_A, scopes: ['bench:read'], benches: ['bench-pd'] });
+  ok('跨站签 403', xIssue.status === 403, String(xIssue.status));
+  const afterX = await api('GET', '/api/person/delegations', A);
+  ok('跨站签被拒后什么都没签出来', (afterX.body?.delegations ?? []).length === (issueOk ? 1 : 0));
+  if (issueOk) {
+    const xRevoke = await apiX('DELETE', '/api/person/delegations/' + (afterX.body?.delegations ?? [])[0].id, A);
+    ok('跨站撤 403', xRevoke.status === 403, String(xRevoke.status));
+    const still = await api('GET', '/api/person/delegations', A);
+    ok('跨站撤被拒后委托还在', (still.body?.delegations ?? [])[0]?.status === 'active');
+  }
+  // —— 三c、有效委托的数量上限（预审建议）：perSeat 2，过期的/已撤的不算 ——
+  const LIMITS = await import('../server/src/services/person-delegations.ts').then((m) => m.ACTIVE_LIMITS);
+  const made = [];
+  let limitHit = null;
+  for (let i = 0; i < LIMITS.perSeat + 1; i++) {
+    const r2 = await api('POST', '/api/person/delegations', A, { seat: SEAT_A, scopes: ['bench:read'], benches: ['bench-pd'], expires_in_days: 7 });
+    if (r2.status === 201) made.push(r2.body?.id); else { limitHit = r2; break; }
+  }
+  ok('同一席位签满 ' + LIMITS.perSeat + ' 份后再签被拒', limitHit?.status === 403 && String(limitHit.body?.error).includes('too_many'), JSON.stringify(limitHit?.body).slice(0, 160));
+  const activeCount = async () => (await api('GET', '/api/person/delegations', A)).body?.delegations?.filter((d) => d.status === 'active').length;
+  ok('拒掉的不留行（active 行数不变）', (await activeCount()) === made.length + (issueOk ? 1 : 0));
+  if (made.length) {
+    await api('DELETE', '/api/person/delegations/' + made[0], A);
+    const again = await api('POST', '/api/person/delegations', A, { seat: SEAT_A, scopes: ['bench:read'], benches: ['bench-pd'], expires_in_days: 7 });
+    ok('撤一份后又能签（上限数的是此刻有效的）', again.status === 201, String(again.status));
+    if (again.status === 201) made.push(again.body?.id);
+  }
+  // 清场：把上限用例签出的都撤掉，后面的用例回到「至多一份」的语境
+  for (const id of made) await api('DELETE', '/api/person/delegations/' + id, A);
   // —— 四、列与撤 ——
   const listed = await api('GET', '/api/person/delegations', A);
-  const mine = listed.body?.delegations ?? [];
-  ok('alpha 能列到自己的', issueOk ? mine.length === 1 : mine.length === 0, 'count=' + mine.length);
+  const mine = (listed.body?.delegations ?? []).filter((d) => d.status === 'active');
+  ok('alpha 能列到自己的（active 的恰好一份）', issueOk ? mine.length === 1 : mine.length === 0, 'active=' + mine.length);
   const bList = await api('GET', '/api/person/delegations', B);
   ok('beta 列不到 alpha 的', (bList.body?.delegations ?? []).length === 0);
 
@@ -154,13 +192,13 @@ try {
     const others = await api('GET', '/api/person/delegations/' + id, A);
     ok('单条读没有开（只有清单，防止按 id 探别人的委托）', others.status === 404 || others.status === 405, String(others.status));
     const mine2 = await api('GET', '/api/person/delegations', A);
-    ok('撤之前 status 仍 active', mine2.body?.delegations?.[0]?.status === 'active');
+    ok('撤之前 status 仍 active', (mine2.body?.delegations ?? []).find((d) => d.id === id)?.status === 'active');
     const rv = await api('DELETE', '/api/person/delegations/' + id, A);
     ok('本人撤自己的 200', rv.status === 200 && rv.body?.ok === true);
     const again = await api('DELETE', '/api/person/delegations/' + id, A);
     ok('已撤的再撤 404', again.status === 404);
     const after = await api('GET', '/api/person/delegations', A);
-    ok('撤完读回 status=revoked', after.body?.delegations?.[0]?.status === 'revoked');
+    ok('撤完读回 status=revoked', (after.body?.delegations ?? []).find((d) => d.id === id)?.status === 'revoked');
   }
 
   console.log(`person-delegations-route-test: ${pass} passed / ${fail} failed`);

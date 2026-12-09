@@ -1518,7 +1518,7 @@ registerChangeRequestRoutes(http, { adminGuard, wrap, bad, activateAppVersion, d
 registerAppLifecycleRoutes(http, { sameOriginGuard, adminGuard, wrap, bad, activateAppVersion, deleteAppCascade, cardDeleter: (req) => cardDeleterOf(req, (r) => adminHeaderOk(r)) });
 
 // 按人代办委托的对外面（#1107 B-3 第三片最小部分）：本人签、列、撤自己的委托；不含令牌语义
-registerPersonDelegationRoutes(http, { wrap });
+registerPersonDelegationRoutes(http, { wrap, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) });
 
 /** #94 v3 S1：台删除级联体（一步式 REST 与人审批准共用一个执行体——单一事实源） */
 /** #94 P1 影子双写：经 layerfs 服务发布 Commit（契约 v0 §2.1·Bearer）——失败不阻（warn·commit_id 留空） */
