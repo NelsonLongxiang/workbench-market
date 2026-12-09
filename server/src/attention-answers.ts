@@ -30,6 +30,7 @@ import { kickWorkbenchEvents, logDeliveryFact } from './workbench-events.ts';
 import type { AnswerOutcome, AttentionProvider, AttentionService } from './services/attention.ts';
 import type { HttpService } from './http.ts';
 import { itemIdForEvent, type WorkItemRow, type WorkItemService } from './services/work-item.ts';
+import type { WorkItemVerifyService } from './services/work-item-verify.ts';
 import { itemDecisionVerdict, requestViewer } from './work-item-access.ts';
 
 export type AnswerDeps = {
@@ -128,7 +129,14 @@ const DIRECT: Record<string, Record<string, (req: Req, id: string, input: Input,
     },
   },
   'work-items': {
-    verify: async (_req, id, _input, actor, actingFor) => applied(id, { kind: 'verify', source: 'attention', id: randomUUID(), actor, ...(actingFor ? { acting_for: actingFor } : {}) }),
+    // #941 收尾：验收也认理由；与最近一次机器判定不一致（有核过的 run 而 overall 不是 PASS）时理由必填、事实标 override:true
+    verify: async (_req, id, input, actor, actingFor) => {
+      const guard = await overrideGuard(id, input, 'verify');
+      if (guard) return guard;
+      const reason = text(input.reason, 500);
+      const override = machineMismatch(id, 'verify');
+      return applied(id, { kind: 'verify', source: 'attention', id: randomUUID(), actor, ...(reason ? { reason } : {}), ...(override ? { override: true } : {}), ...(actingFor ? { acting_for: actingFor } : {}) });
+    },
     /**
      * 打回重做：在事项上记一笔 return（ready → progress），同一个保存点里把打回作为同一 context 的新任务发回做这件事的团队
      * （和答复一个办法；只对派出去的事件发）。正文第一行是签名派工行 [A2A dispatch] {"rework":{"of":"<原任务号>"}}（上游 #627：
@@ -136,13 +144,16 @@ const DIRECT: Record<string, Record<string, (req: Req, id: string, input: Input,
      * 重做的回执照常回到这件事项：新任务的 ack、进展、completed（推回等验收）。
      */
     return: async (_req, id, input, actor, actingFor) => {
+      const guard = await overrideGuard(id, input, 'return');
+      if (guard) return guard;
       const reason = text(input.reason, 500);
       if (!reason) return { status: 400, body: { error: 'reason_required' } };
+      const override = machineMismatch(id, 'return');
       const items = svc<WorkItemService>('workItems');
       const it = items.get(id);
       const ev = it && /^wbe-[0-9a-f]{16}$/.test(it.source_ref) && itemIdForEvent(it.source_ref) === id ? it.source_ref : null;
       const result = inReplyTx(() => {
-        const out = items.apply(id, { kind: 'return', source: 'attention', id: randomUUID(), actor, reason, ...(actingFor ? { acting_for: actingFor } : {}) });
+        const out = items.apply(id, { kind: 'return', source: 'attention', id: randomUUID(), actor, reason, ...(override ? { override: true } : {}), ...(actingFor ? { acting_for: actingFor } : {}) });
         if (!out.ok || !ev || !eventDispatched(ev)) return { out, queued: false };
         const to = returnTargetOfEvent(ev);
         const target = to ? deliveryTarget(to.delivery_id) : undefined;
@@ -225,6 +236,29 @@ async function reviewed(req: Req, id: string, actor: string, run: (id: number, r
     if (e instanceof HttpError) return { status: e.status, body: { error: e.message, ...(e.extra ?? {}) } };
     throw e;
   }
+}
+
+/**
+ * #941 收尾（c851f6e4 第 3 件）：人点决定与机器判定不一致时的理由与 override 留痕。
+ *   · 判「不一致」：这件事项存在归档核过（archive_verified=1）的 run 引用，其 overall 与人的决定对不上
+ *     （机器 FAIL 人验收、机器 PASS 人打回）——只有归档核过的判定才算「机器说过话」；
+ *   · 不一致时 reason 必填（和打回同一条 400 文案），理由 ≤500 字；
+ *   · 不一致成立且理由给了：事实标 override:true，落进日志 detail——M7 的「人点 done 有 PASS run 或带理由或有意覆盖」认它；
+ *   · 没有任何核过的 run：不强迫理由、不标 override（M7 只在有 spec 在场时要求依据，与 3c 的口径一致）。
+ */
+async function overrideGuard(id: string, input: Input, answer: 'verify' | 'return'): Promise<AnswerOutcome | null> {
+  const mismatch = machineMismatch(id, answer);
+  if (!mismatch) return null;
+  const reason = text(input.reason, 500);
+  if (!reason) return { status: 400, body: { error: 'reason_required', why: 'machine_verdict_disagrees' } };
+  return null;
+}
+
+/** 最近一次归档核过的 run 引用与人的决定是否相悖；没有核过的 run 引用返回 false */
+function machineMismatch(id: string, answer: 'verify' | 'return'): boolean {
+  const overall = svc<WorkItemVerifyService>('workItemVerify').latestVerifiedRunOverall(id);
+  if (overall === null) return false;
+  return answer === 'verify' ? overall !== 'PASS' : overall === 'PASS';
 }
 
 function applied(id: string, fact: Parameters<WorkItemService['apply']>[1]): AnswerOutcome {
