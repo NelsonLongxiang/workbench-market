@@ -38,6 +38,7 @@ import { fetchImage, ImageError, viewRefersImage } from '../bench-image.ts';
 import { imageNodesOf } from '../services/report-compile.ts';
 import { createHash } from 'node:crypto';
 import { issueRetireTicket, takeRetireTicket } from '../dataset-retire-tickets.ts';
+import { issueDropTicket, takeDropTicket, DROP_TICKET_TTL_MS } from '../dataset-drop-tickets.ts';
 
 export const IMAGE_INGEST_HOURLY_DEFAULT = 120;
 export type BenchViewsConfig = {
@@ -311,9 +312,57 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   // 只改说明（#1287）：同一个定义权限；请求体 { description, base }，base 对不上 409
   app.put('/api/bench-views/:bench/datasets/:name/description', { action: 'bench-store.dataset-define', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.dataset-define',
     (req, _res, s, actor) => s.describeDataset(req.params.name, req.body, ctxOf(req, actor, req.query.note))));
-  // 删除数据集（#1358）：台管理员；删前自动快照，应答带快照号和原定义（按它重新定义同名数据集后可用 restore 恢复）
+  // #1439 §2 删除确认：有数据的集要由属主在市场页确认。预检发一张绑行数的短时票，删除时用票——
+  // 光「复述行数」不算确认（行数 dataset_list 查得到，持 dataset_drop 授予的会话能自答）。
+  app.post('/api/bench-views/:bench/datasets/:name/drop/precheck', { action: 'bench-store.dataset-drop', kind: 'decide', statusNotVerdict: NOT_VERDICT }, wrap(async (req, res) => {
+    if (!deps.on) return res.status(404).json({ error: 'bench_views_off' });
+    const who1 = await lifecycleActor(req, res, 'bench-store.dataset-drop');
+    if (!who1) return;
+    const actor = who1.judged;
+    const bench = getBench(req.params.bench);
+    if (!bench) return res.status(404).json({ error: 'bench_not_found' });
+    try {
+      const name = String(req.params.name);
+      if (!LIFECYCLE_NAME_RE.test(name) || (req.body && Object.keys(req.body).length)) throw new BenchError('invalid', '预检不带请求体，数据集名写法要对');
+      const store = await benchStore(bench.slug);
+      const pre = await store.datasetPrecheck(name);
+      const blockers = [
+        ...(pre.context.state !== 'active' ? [{ kind: 'state', reason: 'not_active' }] : []),
+        ...(pre.public_area ? [{ kind: 'public_area', reason: 'public_area_not_droppable' }] : []),
+        ...pre.references,
+      ];
+      const issued = blockers.length ? null : issueDropTicket({
+        issuedBy: who1.id, bench: bench.slug, benchCreatedAt: bench.created_at, dataset: name,
+        rows: pre.rows, contextSha256: lifecycleDigest(pre.context),
+      });
+      if (!blockers.length && !issued) return res.status(429).json({ error: 'drop_ticket_limit', message: '未用的删除确认票太多，稍后再试' });
+      return res.json({ bench: bench.slug, dataset: name, title: pre.title, rows: pre.rows, bytes: pre.bytes, state: pre.context.state, blockers, ttl_ms: DROP_TICKET_TTL_MS, ...(issued ? { ticket: issued.ticket, ticket_ref: issued.ref, expires_at: issued.expires_at } : {}) });
+    } catch (err) { fail(res, err); }
+  }));
+  // 删除数据集（#1358）：台管理员；删前自动快照，应答带快照号和原定义（按它重新定义同名数据集后可用 restore 恢复）。
+  // 空集直接删；非空集要带 drop/precheck 签发的 confirm_token（#1439 §2）。
   app.delete('/api/bench-views/:bench/datasets/:name', { action: 'bench-store.dataset-drop', kind: 'decide', statusNotVerdict: NOT_VERDICT }, on('bench-store.dataset-drop',
-    (req, _res, s, actor) => s.dropDataset(req.params.name, ctxOf(req, actor, req.query.note))));
+    // 与原实现同一个鉴权口径（on：allow 判 bench-store.dataset-drop、给字符串 actor、台没登记回 404）；票在这里验
+    async (req, _res, store, actor) => {
+      const bench = getBench(req.params.bench)!;
+      const name = String(req.params.name);
+      if (!LIFECYCLE_NAME_RE.test(name)) throw new BenchError('invalid', '数据集名写法要对');
+      const token = req.query.confirm_token;
+      let confirmedRows: number | undefined;
+      if (token !== undefined) {
+        // 有票就走票：票绑了签发那一刻的行数与上下文摘要，任何一项变了都对不上（数据集在确认之后被动过 → 重新确认）。
+        const context = await store.datasetFence(name);
+        const meta = (await store.datasets()).find((d) => d.name === name);
+        const rowsNow = Number(meta?.row_count ?? -1);
+        // 页面上兑付：必须就是签发这张票的那个登录主体（MCP 那条路不走这里，见 dropWithToken）。
+        // 标识同形已核：precheck 经 lifecycleActor 只给 principal 发票，issuedBy = actor.id；on() 给 principal 的 actor 是 idOf = actor.id
+        const taken = takeDropTicket(token, { bench: bench.slug, benchCreatedAt: bench.created_at, dataset: name, rows: rowsNow, contextSha256: lifecycleDigest(context) }, actor);
+        if (!taken) throw new BenchError('conflict', '确认票无效、已过期、已用过或数据集已变化，请重新在市场页确认');
+        confirmedRows = rowsNow;
+      }
+      const out = await store.dropDataset(name, ctxOf(req, actor, req.query.note), confirmedRows);
+      return { ...out, ...(token !== undefined ? { confirmed: true } : {}) };
+    }));
   // 物理清理退役数据集（#1015 工程件）：只对退役态放行；保留期 WM_RETIRE_PURGE_AFTER_MS 未配置时通道 fail-closed（口径待属主）
   app.delete('/api/bench-views/:bench/datasets/:name/retired', { action: 'bench-store.dataset-retire-purge', kind: 'decide', statusNotVerdict: NOT_VERDICT }, on('bench-store.dataset-retire-purge',
     (req, _res, s, actor) => s.retirePurge(req.params.name, req.body?.confirm_name, req.body?.reason, ctxOf(req, actor, req.query.note))));
@@ -534,8 +583,8 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     if (!who1) return;
     const bench = getBench(req.params.bench);
     if (!bench) return res.status(404).json({ error: 'bench_not_found' });
-    // can.describe：页面出不出「编辑说明」，和 PUT …/description 是同一个判法
-    try { return res.json({ bench: bench.slug, can: { describe: may(who1.judged, 'bench-store.dataset-define', bench) }, datasets: await (await benchStore(bench.slug)).retiredDatasets() }); } catch (err) { fail(res, err); }
+    // can.describe：页面出不出「编辑说明」，和 PUT …/description 是同一个判法；can.drop：出不出「删除」，和 DELETE …/datasets/:name 同一个判法（#1439 §2）
+    try { return res.json({ bench: bench.slug, can: { describe: may(who1.judged, 'bench-store.dataset-define', bench), drop: may(who1.judged, 'bench-store.dataset-drop', bench) }, datasets: await (await benchStore(bench.slug)).retiredDatasets() }); } catch (err) { fail(res, err); }
   }));
   // #1015 应答丢失兜底：按操作号只读查 bs_dataset_operations 历史回执；与 retire/restore 同级鉴权，不烧确认票、不改 POST 一票一次 409 契约
   app.get('/api/bench-views/:bench/dataset-operations/:operationId', { action: 'bench-store.dataset-lifecycle-precheck', kind: 'decide', statusNotVerdict: NOT_VERDICT }, wrap(async (req, res) => {
