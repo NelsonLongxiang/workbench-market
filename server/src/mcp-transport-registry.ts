@@ -63,16 +63,37 @@ export function transportIdOf(req: IncomingMessage): string {
 }
 
 /**
+ * clientInfo 里只留这两个字段，各截到 100 字。
+ *
+ * MCP 规范只约定 name 与 version；其余字段没有约定形状，客户端（或把配置整块塞进来的 SDK）
+ * 完全可能带上 token、password 之类。mcp_calls 是只增的审计表、管理面可读、长期保留，
+ * 原样存进去就等于把凭据长期留在库里，还会随导出与日志扩散。
+ * 而这张表要的只是「把共用同一身份的调用分开」，name + version 已经够了。
+ */
+const CLIENT_INFO_FIELDS = ['name', 'version'] as const
+const CLIENT_INFO_MAX = 100
+
+/** 一个字段：只收字符串，去控制字符、限长；别的类型（含对象、数组、数字）一律丢掉。 */
+function clientInfoField(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, CLIENT_INFO_MAX) : ''
+}
+
+/**
  * initialize 时记下这个客户端自报的 clientInfo，挂在这条连接名下。
+ * 只留 name / version 两个字段（白名单），其余一律丢弃、不落库。
  * @param req - initialize 那一句所在的请求。
  * @param clientInfo - JSON-RPC initialize 的 params.clientInfo（形状不保证，不是对象就当没自报）。
  */
 export function rememberClientInfo(req: IncomingMessage, clientInfo: unknown): void {
   const transport = transportIdOf(req)
   if (transport === '') return
-  const info = clientInfo !== null && typeof clientInfo === 'object' && !Array.isArray(clientInfo)
-    ? JSON.stringify(clientInfo).slice(0, 500)
-    : ''
+  if (clientInfo === null || typeof clientInfo !== 'object' || Array.isArray(clientInfo)) return
+  const kept: Record<string, string> = {}
+  for (const field of CLIENT_INFO_FIELDS) {
+    const value = clientInfoField((clientInfo as Record<string, unknown>)[field])
+    if (value !== '') kept[field] = value
+  }
+  const info = Object.keys(kept).length === 0 ? '' : JSON.stringify(kept)
   if (info === '') return
   const now = Date.now()
   sweep(now)

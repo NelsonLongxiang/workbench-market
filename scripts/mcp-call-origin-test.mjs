@@ -115,6 +115,44 @@ try {
 
   // 旧行不补：直接看列默认值
   ok('三列都存在且旧行是空串（列默认）', all.every((r) => typeof r.client_addr === 'string' && typeof r.client_info === 'string' && typeof r.transport_id === 'string'), '');
+
+  // ---------- ③ clientInfo 里的凭据不落库 ----------
+  // 客户端自报的 clientInfo 形状不受约束：不守规矩的客户端、把配置整块塞进来的 SDK，
+  // 都可能带上令牌或口令。mcp_calls 只增、管理面可读、长期保留，这些值一旦落库就长期留着。
+  const SECRETS = {
+    token: 'Bearer-sk-live-DEADBEEFCAFE-0123456789abcdef',
+    password: 'hunter2-SECRET-PASSWORD',
+    api_key: 'ak-prod-ZZZZ-9999',
+    authorization: 'Basic dXNlcjpwYXNz',
+  };
+  const c = client(token, { name: 'wm-cli', version: '9.9.9', ...SECRETS }, 'sid-client-c');
+  await c.init();
+  await c.rpc('tools/call', { name: 'access_request', arguments: { tools: ['workbench_list'], reason: 'client C 带凭据字段' } });
+
+  const cRows = (await calls('?transport_id=' + encodeURIComponent('sid:sid-client-c')));
+  ok('带凭据的客户端也照常记了调用（不是把它整条丢掉）', cRows.length >= 2, `n=${cRows.length}`);
+  ok('它的 client_info 只留 name 与 version', cRows.every((r) => {
+    const o = JSON.parse(r.client_info);
+    return o.name === 'wm-cli' && o.version === '9.9.9' && Object.keys(o).length === 2;
+  }), J(cRows.map((r) => r.client_info)));
+
+  // 整张表扫一遍：任何一条审计行的任何一列，都不该出现这些值（含片段）
+  const dump = JSON.stringify(await calls());
+  const leaked = Object.entries(SECRETS).filter(([, v]) => dump.includes(v)).map(([k]) => k);
+  ok('凭据字段的值一条都查不到（含 token / password / api_key / authorization）', leaked.length === 0, J(leaked));
+  ok('连这些值的片段也查不到（截断存半截同样不行）', !dump.includes('DEADBEEFCAFE') && !dump.includes('hunter2') && !dump.includes('ak-prod') && !dump.includes('dXNlcjpwYXNz'), '');
+  ok('凭据字段名本身也不落库（不记「有个 token 字段」这种形状）',
+    !cRows.some((r) => /token|password|api_key|authorization/i.test(r.client_info)), J(cRows.map((r) => r.client_info)));
+
+  // 字段值过长要截断，不能把整块塞进来
+  const longName = 'x'.repeat(500);
+  const d = client(token, { name: longName, version: longName }, 'sid-client-d');
+  await d.init();
+  const dRows = (await calls('?transport_id=' + encodeURIComponent('sid:sid-client-d')));
+  ok('name / version 各截到 100 字', dRows.length > 0 && dRows.every((r) => {
+    const o = JSON.parse(r.client_info);
+    return o.name.length === 100 && o.version.length === 100;
+  }), J(dRows.map((r) => (r.client_info || '').length)));
 } catch (e) {
   console.error(String(e?.stack ?? e));
   fail += 1;
