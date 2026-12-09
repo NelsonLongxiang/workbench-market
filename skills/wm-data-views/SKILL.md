@@ -122,7 +122,7 @@ access_request { "tools": ["dataset_list@bench:12", "dataset_query@bench:12"], "
 | `dataset_append` | 流水：只加不改 | 主键和已有的行撞了，整批拒收。主键设了 `auto` 的数据集不用给主键，服务端分配，应答的 `ids` 是分配到的号（不要自己查最大值再加一） |
 | `dataset_delete_rows` | 按主键删 | 只给主键；一行也没对上就什么都不做 |
 
-删**整个数据集**（腾出数据集名额）用 `dataset_drop`（`bench`、`dataset`、`note`）：要管理层授予，会话也要单独批这个工具。删前自动留快照，应答给 `snapshot_id` 和原定义 `definition`；现行视图、报告绑定或别的数据集的列 `ref` 还引用它时拒，公共区的不删。要恢复：按 `definition` 重新 `dataset_define` 同名数据集，再 `dataset_restore` 那份快照。
+删**整个数据集**（腾出数据集名额）用 `dataset_drop`（`bench`、`dataset`、`note`；#1439 起**默认只删 0 行的空集**）：要管理层授予，会话也要单独批这个工具。有数据的集先在市场页走预检（`POST /api/bench-views/<台>/datasets/<集>/drop/precheck`，属主/管理层签发一张绑当前行数的一次性确认票），调用时带 `confirm_token` 才删；裸行数（`confirm_rows`）不再被认作确认。删前自动留快照，应答给 `snapshot_id` 和原定义 `definition`；现行视图、报告绑定或别的数据集的列 `ref` 还引用它时拒，公共区的不删。要恢复：按 `definition` 重新 `dataset_define` 同名数据集，再 `dataset_restore` 那份快照。
 
 **物理清理退役中的数据集**（#1015）用 `dataset_purge`（`bench`、`dataset`、`confirm_name`、`reason`、`note`）：只对退役态放行，且保留期 `WM_RETIRE_PURGE_AFTER_MS` 未配置时本工具永远拒绝（fail-closed，口径待属主）；退役满保留期才能清，删前自动留快照（`reason=purge`），回滚方式与 `dataset_drop` 相同。
 

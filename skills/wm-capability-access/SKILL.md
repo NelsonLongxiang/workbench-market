@@ -63,11 +63,11 @@ description: 工作台市场·能力接入——agent 怎么找到、申请、�
 { "ref": "{{ref}}" }
 ```
 
-`status` 是 `pending`、`approved` 或 `rejected`（驳回时 `note` 里有原因）。批了立即生效，`tools/list` 里会多出这些工具。
+`status` 是 `pending`、`approved` 或 `rejected`（驳回时 `note` 里有原因）。批了立即生效，`tools/list` 里会多出这些工具；在线会话不用重连——已登录会话 `GET /mcp` 挂着一条通知流（SSE），授予一变宿主就推 `notifications/tools/list_changed`（#1454），收到后重取 `tools/list` 即可。
 
 ## 四、调用：MCP 和 REST 是同一套
 
-两条路用**同一个会话令牌**（`Authorization: Bearer <会话令牌>`），认人、授权、留痕都一样，只是应答的形状不同。
+两条路用**同一个会话令牌**（`Authorization: Bearer <会话令牌>`），认人、授权、留痕都一样，只是应答的形状不同。调用审计（`mcp_calls`）会记下发起客户端：来源地址 `client_addr`、客户端自报的 `clientInfo`（`name`/`version`，去控制字符、各截 100 字）、传输通道 `transport_id`（#1463）——排查「谁在调」先查它。
 
 - **MCP**：`tools/call`，结果在 `content[0].text` 里，是一段紧凑的 JSON。
 - **REST**：`POST /api/mcp-rest/tools/<工具名>`，请求体就是参数，应答就是那段 JSON。完整接口在 `access_info` 应答里的 `openapi_url`，基址是 `rest_base`。能写脚本的 agent 用这条更顺手。
