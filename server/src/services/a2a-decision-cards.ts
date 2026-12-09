@@ -119,14 +119,29 @@ export function teamInSignerRoster(team: string, peerRoot: string, keyFingerprin
     WHERE s.team = ? AND s.peer_root = ? AND s.key_fingerprint = ? AND s.peer_root <> '' AND s.key_fingerprint <> '' LIMIT 1`).get(team, peerRoot, keyFingerprint));
 }
 
-/** #1107 B-2：这张卡来自哪个席位的角色，就找「这个团队在签名宿主上、同一角色的席位」当前生效分配里的人。
- *  卡只带 proposer_kind（router / observer），不带席位号：按名册里这个 (team, peer_root, key_fingerprint) 下角色相同的席位去认分配
- *  （设计 7487788550：「这张卡来自哪个席位 → 这个席位分配给谁」；评审 7493510841 M1：不能按团队任意席位取，否则总工卡会投给普通成员）。
- *  · 总工（router）不分配给员工（团队页 router_not_assignable）：总工提的卡一律留给属主，返回空串。
- *  · 只有观察者的卡按角色认人。助理和没见过的席位类型一律返回空串（#1435）：同一个队里可以有好几个人的助理，按角色认会投错人；按来源席位投本人是 #1107 的下一片。
- *  · 多个同角色席位都分给人时取最早分配的那位；认不出席位、没有分配返回空串（= 属主）。
+/** #1107 B-2/B-4：这张卡该投给谁——先按「来源席位」，再按「来源角色」。
+ *  一、**按来源席位**（#1107 第 2 项原文：「按『这张卡来自哪个席位、这个席位分配给谁』投到那个人的『等你拍板』」）：
+ *      卡带了 seat_id（#1435 起记下来）就找「(team, peer_root, key_fingerprint) 名册里这个席位的当前生效分配」，
+ *      分给谁就投谁。助理席位因此投给它的主人；同队好几个助理也各投各的（#1435 说按角色认会投错人，正因为这样才按席位认）。
+ *      这个席位没有生效分配（或分给了停用的人、节点换了）：返回空串照旧投属主——不再按角色猜一个可能是别人的。
+ *  二、**按来源角色**（卡没带 seat_id 的旧格式）：找「这个团队在签名宿主上、同一角色的席位」当前生效分配里的人
+ *      （设计 7487788550；评审 7493510841 M1：不能按团队任意席位取，否则总工卡会投给普通成员）。
+ *      · 总工（router）不分配给员工（团队页 router_not_assignable）：总工提的卡一律留给属主，返回空串。
+ *      · 按角色认人只对观察者开。助理和没见过的席位类型不按角色认（同一个队里可以有好几个人的助理）——它们的卡走上面第一档。
+ *      · 多个同角色席位都分给人时取最早分配的那位；认不出席位、没有分配返回空串（= 属主）。
  *  只查表、不抛：席位分配写在 seat_assignments（团队页 /api/teams/assign 落库），测试与旧库可能没有这张表。 */
-export function resolveCardAssignee(team: string, peerRoot: string, keyFingerprint: string, proposerKind: string): string {
+export function resolveCardAssignee(team: string, peerRoot: string, keyFingerprint: string, proposerKind: string, seatId = ''): string {
+  // 一、卡带了来源席位号：就按这个席位此刻分给谁
+  if (seatId) {
+    try {
+      const bySeat = db.prepare(`SELECT a.principal_id AS principal_id FROM a2a_roster_node_seats s
+        JOIN seat_assignments a ON a.host = s.host AND a.team = s.team AND a.seat = s.seat AND a.seat_id = s.seat_id AND a.ended_at IS NULL
+        WHERE s.team = ? AND s.peer_root = ? AND s.key_fingerprint = ? AND s.seat_id = ? AND ${boundSql('a')}
+        ORDER BY a.assigned_at, a.id LIMIT 1`).get(team, peerRoot, keyFingerprint, seatId) as { principal_id: string } | undefined;
+      return bySeat?.principal_id ?? '';
+    } catch { return ''; }
+  }
+  // 二、没有席位号（旧格式）：只有观察者按角色认
   if (!routedByRole(proposerKind)) return '';
   try {
     // 与团队页 activeAssignment 同口径：按 (host, team, seat, seat_id) 找生效分配，并要求记下的节点就是现在认得出的那个（节点换了不算）
@@ -180,12 +195,12 @@ export function applyDecisionCard(signer: { peerRoot: string; keyFingerprint: st
     else if (cur && (doc.rev < cur.rev || (TERMINAL.includes(cur.state) && doc.state === 'waiting'))) out = 'stale';
     else if (!cur && doc.state === 'waiting' && Number((db.prepare("SELECT COUNT(*) AS n FROM a2a_decision_cards WHERE peer_root = ? AND key_fingerprint = ? AND team = ? AND state = 'waiting'").get(signer.peerRoot, signer.keyFingerprint, c.team) as { n: number }).n) >= WAITING_PER_TEAM_MAX) out = 'limited';
     else {
-      // #1107 B-2：入卡时按「这张卡来自哪个团队的席位 → 该席位此刻分配给谁」落一个 assignee_principal；空串 = 投属主。
+      // #1107 B-2/B-4：入卡时按「这张卡来自哪个团队的席位 → 该席位此刻分配给谁」落一个 assignee_principal（卡带了 seat_id 就按席位，没带才按角色）；空串 = 投属主。
       // 归属在卡**首次落库**那一次定（INSERT 带值；下面 ON CONFLICT 的 DO UPDATE 不含 assignee_principal，版本前进不改归属）；之后分配变化不迁移旧卡（语义见 attention 提供方 a2a-decisions-mine 与「投给谁谁看」）。
       // 解析失败（表缺失、查询抛错）一律回落空串，不影响收卡。
       let assignee = '';
       try {
-        assignee = resolveCardAssignee(c.team, signer.peerRoot, signer.keyFingerprint, c.proposer_kind);
+        assignee = resolveCardAssignee(c.team, signer.peerRoot, signer.keyFingerprint, c.proposer_kind, c.seat_id ?? '');
       } catch { assignee = ''; }
       db.prepare(`INSERT INTO a2a_decision_cards (peer_root, key_fingerprint, team, card_id, rev, state, doc_sha256, proposer_kind, level, question, options, recommended, reason, files, decide_at, created_at, decided_at, decided_option, received_at, assignee_principal, seat_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

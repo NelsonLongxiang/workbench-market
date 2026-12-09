@@ -15,7 +15,8 @@
  *   九 节点换了不算；归属主本人的卡仍在属主清单。
  *   十 属主清单的条数上限在按归属过滤之后生效。
  *   十一 启动自检那一行接着、且不是恒过。
- *   十二 助理和没见过的席位类型（#1435）：名册认 assistant 角色；这些卡不按角色认人，一律投属主（按来源席位投本人是 #1107 的下一片）。
+ *   十二 助理和没见过的席位类型（#1435 / #1107 B-4）：卡带了来源席位号就按「这个席位分给谁」投（助理卡投它的主人、同队两个助理各投各的、
+ *        没见过的席位类型同样按席位投）；不带席位号的老格式不按角色认人，仍投属主；席位号认得但没有分配也不按角色猜。
  *   node scripts/a2a-decision-cards-assignee-test.mjs              测本仓库
  *   node scripts/a2a-decision-cards-assignee-test.mjs --root DIR   测另一棵目录树（旧代码应变红）
  */
@@ -240,10 +241,42 @@ try {
     ok('名册表收 assistant 角色的席位', seated === '', seated);
     const asg = await call('POST', '/api/teams/assign', { host: lab.host, team: 'lab/canvas/Ops', seat: 'lab/00000005', seat_id: 'seat-0a1b2c3d', principal: 'user:beta' });
     ok('前置：助理席位分给 user:beta', asg.status === 201, asg.text);
-    for (const [id, kind] of [['c-as', 'assistant'], ['c-future', 'future-role']]) {
-      const r = await send(card({ id, proposer_kind: kind, seat_id: 'seat-0a1b2c3d' }));
-      ok(`${kind} 的卡收下、归属为空（投属主）`, r.json?.status === 'stored' && (cardRow(id)?.assignee_principal ?? 'x') === '', [r.text, cardRow(id)]);
-      ok(`……属主清单有、席位上的人的「投给我的」没有`, (await ownIds(web(SESSIONS.alpha))).some((x) => x.endsWith(':' + id)) && !(await mineOf(SESSIONS.beta)).some((x) => x.endsWith(':' + id)));
+    // #1107 第 2 项（B-4）：卡带了来源席位号，就按「这个席位此刻分给谁」投——助理席位分给 beta，卡投 beta
+    {
+      const id = 'c-as';
+      const r = await send(card({ id, proposer_kind: 'assistant', seat_id: 'seat-0a1b2c3d' }));
+      ok('助理的卡收下、按来源席位归属到分给它的人（beta）', r.json?.status === 'stored' && cardRow(id)?.assignee_principal === 'user:beta', [r.text, cardRow(id)]);
+      ok('……beta 的「投给我的」有、属主清单没有', (await mineOf(SESSIONS.beta)).some((x) => x.endsWith(':' + id)) && !(await ownIds(web(SESSIONS.alpha))).some((x) => x.endsWith(':' + id)));
+    }
+    // 没见过的席位类型也按来源席位投：认的是「这个席位分给谁」，不是席位类型
+    {
+      const id = 'c-future';
+      const r = await send(card({ id, proposer_kind: 'future-role', seat_id: 'seat-0a1b2c3d' }));
+      ok('没见过的席位类型：卡带了席位号也按席位归属到 beta', r.json?.status === 'stored' && cardRow(id)?.assignee_principal === 'user:beta', [r.text, cardRow(id)]);
+    }
+    // 同一个队里两个助理席位分给不同的人：各投各的（这正是 #1435 说「按角色认会投错人」的原因）
+    {
+      const now2 = new Date().toISOString();
+      { const d = db(); try {
+        d.prepare("INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, seat_id, role, first_seen_at) VALUES (?, ?, ?, 'lab/canvas/Ops', 'lab/00000006', 'seat-9f8e7d6c', 'assistant', ?)").run(lab.url, lab.fp, lab.host, now2);
+      } finally { d.close(); } }
+      { const d = db(); try { d.prepare("UPDATE principals SET status = 'active' WHERE id = 'user:no-flag'").run(); } finally { d.close(); } } // 七里停用过，这里重新启用（合成实例直改库）
+      const asg2 = await call('POST', '/api/teams/assign', { host: lab.host, team: 'lab/canvas/Ops', seat: 'lab/00000006', seat_id: 'seat-9f8e7d6c', principal: 'user:no-flag' });
+      const r = await send(card({ id: 'c-as2', proposer_kind: 'assistant', seat_id: 'seat-9f8e7d6c' }));
+      ok('同队第二个助理席位分给另一个人：它的卡投另一个人', asg2.status === 201 && r.json?.status === 'stored' && cardRow('c-as2')?.assignee_principal === 'user:no-flag', [asg2.text, r.text, cardRow('c-as2')]);
+    }
+    // 老格式：卡没带席位号，助理的卡不按角色猜人，仍留给属主
+    {
+      const id = 'c-as-noseat';
+      const r = await send(card({ id, proposer_kind: 'assistant' }));
+      ok('老格式（不带席位号）的助理卡：不按角色认人，归属为空（投属主）', r.json?.status === 'stored' && (cardRow(id)?.assignee_principal ?? 'x') === '', [r.text, cardRow(id)]);
+      ok('……在属主清单里，beta 的没有', (await ownIds(web(SESSIONS.alpha))).some((x) => x.endsWith(':' + id)) && !(await mineOf(SESSIONS.beta)).some((x) => x.endsWith(':' + id)));
+    }
+    // 席位号带上了但那个席位没有生效分配：不按角色猜，照旧投属主
+    {
+      const id = 'c-as-unassigned';
+      const r = await send(card({ id, proposer_kind: 'assistant', seat_id: 'seat-unassigned1' }));
+      ok('席位号认得、但席位没分配：归属为空（投属主），不按角色猜', r.json?.status === 'stored' && (cardRow(id)?.assignee_principal ?? 'x') === '', [r.text, cardRow(id)]);
     }
   }
   console.log('九、节点换了不算：生效分配记下的节点和现在认得出的不一致，不按它投');
