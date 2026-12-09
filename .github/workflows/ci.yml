@@ -306,6 +306,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/shell-selfcheck-browser.mjs
+      - name: "构建期扩展进外壳宿主（#1108 E3 第 11 组：合成夹具另打一份生产构建·自检通过·扩展页深链·和内置页同名时的先后规则·全景页特例·内置页照常）"
+        env:
+          PYTHON: python
+        run: node scripts/shell-extensions-browser.mjs
       - name: SOP 交付空间浏览器回归（#318：执行记录元数据·单次记录读授权由服务端判·定义不带正文·刷新不丢·附件带口令下载）
         env:
           PYTHON: python

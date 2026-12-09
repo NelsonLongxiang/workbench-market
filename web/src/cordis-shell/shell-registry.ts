@@ -80,6 +80,12 @@ function normalizeRoutePath(raw: string): string {
   return path.startsWith('/') ? path : `/${path}`;
 }
 
+/** 一条扩展路由在宿主里的 ID。宿主登记和渲染侧「这条归不归宿主」用同一个算法。 */
+export function extensionRouteId(extensionName: string, path: string): string {
+  const raw = path.trim();
+  return `ext:${extensionName.trim()}:${raw ? normalizeRoutePath(raw) : ''}`;
+}
+
 function firstSegmentOf(path: string): string {
   if (path === '*') return '*';
   const seg = path.slice(1).split(/[/?#]/)[0]?.toLowerCase() ?? '';
@@ -207,7 +213,8 @@ export function createShellHost(initialGeneration = 0): ShellHost {
     if (routes.some((r) => r.entry.id === entry.id)) {
       throw new Error(`shell-registry: duplicate route id: ${entry.id}`);
     }
-    if (routes.some((r) => r.entry.path === entry.path)) {
+    // 同路径只在内置页之间算错。扩展和内置页同名、扩展之间同名都允许进宿主，谁生效由渲染时的先后顺序决定（route-plan.ts）
+    if (entry.source === 'built-in' && routes.some((r) => r.entry.source === 'built-in' && r.entry.path === entry.path)) {
       throw new Error(`shell-registry: duplicate route path: ${entry.path}`);
     }
     const token = Symbol(entry.id);
@@ -266,7 +273,7 @@ export function createShellHost(initialGeneration = 0): ShellHost {
         // lifecycle 特例由内置页 wm.page.lifecycle 承载（与 App.tsx / #1170 同口径）
         if (normalized.replace(/^\/+|\/+$/g, '') === 'lifecycle') continue;
         disposers.push(registerRoute({
-          id: `ext:${name}:${normalized}`,
+          id: extensionRouteId(name, normalized),
           path: normalized,
           layout: normalized.startsWith('/use/') ? 'frameless-use' : 'shell',
           source: 'extension',

@@ -25,7 +25,7 @@ const storage: ShellSelfCheckStorage = {
   setItem: (key, value) => { localStore()?.setItem(key, value); },
 };
 
-/** 首屏就用这一个宿主；身份世代由 ShellHostProvider 同步进去 */
+/** 首屏就用这一个宿主；身份世代由 ShellHostProvider 同步进去。构建期扩展的路由由 App.tsx 登记进来 */
 export const shellSeed = createSeededShellHost();
 
 export const shellBoot = createShellBoot({
