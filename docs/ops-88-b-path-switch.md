@@ -68,13 +68,16 @@ b-path-switch.sh rollback  --workbench-cid <workbench CID> [--lc-cid <CID> --web
 4. 私有源同步一次（取带 `source_repo` 的 app 再 sync，回读 commit/version；无此类 app 记 NOT_RUN）；
 5. **本批改动的技能导入生产并读回版本号**（第十八次漏了这步，2026-12-07 补设）：
    先列本批改动的技能：`git diff --name-only <上次上线提交> <本次提交> -- skills/`（多个用逗号一起传 `--only`）；
+   **逐个核对生产版本（第十九次 wm-usage 漏项补设，2026-12-09）**：清单里每个技能都要单独过一遍下面的 dry-run 并读回，全部 `same`（或按检查点读完）才算上线完成，缺一个就不算；
+   边界外也要核：清单以提交区间为界，但技能内容可能在窗口外变更而生产库还没跟上（第十九次 wm-usage：#1389 在第十八次补导之后 2.5 小时合入，落在第十九次镜像里却没再导）——对每个清单技能跑 dry-run 报 `changed` 的，一律按下面流程补导，不以「不在本批 diff 里」为由跳过；
+   改动面里没有技能时记 NOT_RUN 之前，仍要对上一次上线清单里的每个技能跑一遍 dry-run 确认 `same`，防止同样的窗口外漂移；
    镜像切换后跑 `SKILL_SRC_A=/app/skills SKILL_SRC_B=/app SKILL_SRC_C=/app/skills node /app/scripts/skill-import.mjs --only agents:<本批改动的技能> --target-mode production --ack-production-target --data-dir /data`；
    先 `--dry-run` 拿 state 指纹，正式导入带 `--expect-state <指纹>`（前态不符自动拒导，退出 4）；
    dry-run 报 `same` 的 = 内容已在库，不导、不加版本，检查点记「已在库」而非「+1」；
    **检查点：读回版本号**——报 `changed` 的技能 `skill_versions` 最新行应比导入前 +1，且市场面 `skills_list` 的 `active_version` 与之一致；
    报 `missing` 的技能（首次导入）读回应是第 1 版，同样与 `active_version` 一致；
    读回不符就停手报，不重试不覆盖——例外：该技能做过回滚（`active_version` 被钉在旧版）时市场面不会跟到新版，是否重钉由属主裁定，导入本身已完成；
-   改动面里没有技能时记 NOT_RUN。
+
 
 ## 工具位置与验证
 

@@ -1101,7 +1101,17 @@ try {
     await dd.replace('docs', [{ id: 1, t: '合成一' }, { id: 2, t: '合成二' }], ctx());
     await dd.defineDataset({ name: 'keep', title: '留着的', columns: [{ name: 'id', type: 'integer' }], key: ['id'] }, ctx());
     const before = (await dd.datasets()).length;
-    const dr = await dd.dropDataset('docs', ctx({ actor: 'drop-admin', note: '腾名额' }));
+    // #1439 §2：有数据的集要带入口层验过票之后传下来的 confirmedRows（= 当前行数）才删。
+    // 票本身在入口层验（bench-mcp-test 的 #1439 段）；这里只核 worker 收到之后的行为
+    const noConfirm = await refused(() => dd.dropDataset('docs', ctx({ actor: 'drop-admin' })));
+    const wrongConfirm = await refused(() => dd.dropDataset('docs', ctx(), 1));
+    // 行数原样要在删除之前读：删掉之后这个数据集就不在清单里了
+    const afterRejects = (await dd.datasets()).find((d) => d.name === 'docs');
+    ok('DR0 有数据的集默认拒（conflict，提示走市场页确认且不回显行数），确认行数与当前不符也拒（conflict），数据集和行原样',
+      noConfirm?.code === 'conflict' && /空集|确认票/.test(noConfirm.message) && !/有 \d+ 行/.test(noConfirm.message)
+        && wrongConfirm?.code === 'conflict' && /行数/.test(wrongConfirm.message)
+        && afterRejects !== undefined && afterRejects.row_count === 2, { noConfirm: noConfirm?.code, wrongConfirm: wrongConfirm?.code, afterRejects });
+    const dr = await dd.dropDataset('docs', ctx({ actor: 'drop-admin', note: '腾名额' }), 2);
     const names = (await dd.datasets()).map((d) => d.name);
     ok('DR1 删除成功：应答带快照号、原行数和剩余计数，清单里没了、别的数据集还在、计数减一',
       dr.dropped === true && Number.isSafeInteger(dr.snapshot_id) && dr.row_count === 2 && dr.datasets_left === before - 1 && !names.includes('docs') && names.includes('keep') && names.length === before - 1, { dr, names });
@@ -1109,7 +1119,7 @@ try {
     const gone2 = await refused(() => dd.append('docs', [{ id: 3, t: 'x' }], ctx()));
     ok('DR2 删后查、写都是「没有数据集」', gone?.code === 'not_found' && gone2?.code === 'not_found', { gone, gone2 });
     const ch = (await dd.changes(5)).find((c) => c.kind === 'dataset.drop');
-    ok('DR3 写变更记录：谁、何时、哪个集、删前快照号、附言', ch && ch.target === 'docs' && ch.actor === 'drop-admin' && Number.isSafeInteger(ch.at) && ch.note.includes('#' + dr.snapshot_id) && ch.note.includes('腾名额'), ch);
+    ok('DR3 写变更记录：谁、何时、哪个集、删前快照号、原行数、附言', ch && ch.target === 'docs' && ch.actor === 'drop-admin' && Number.isSafeInteger(ch.at) && ch.note.includes('#' + dr.snapshot_id) && ch.note.includes('删前 2 行') && ch.note.includes('腾名额'), ch);
     ok('DR4 应答里的原定义就是原来的列和主键（不含系统列）', JSON.stringify(dr.definition.columns.map((x) => [x.name, x.type])) === JSON.stringify([['id', 'integer'], ['t', 'text']]) && JSON.stringify(dr.definition.key) === '["id"]', dr.definition);
     await dd.defineDataset({ name: dr.definition.name, title: dr.definition.title, columns: dr.definition.columns, key: dr.definition.key }, ctx());
     const back = await dd.restore(dr.snapshot_id, ctx());
