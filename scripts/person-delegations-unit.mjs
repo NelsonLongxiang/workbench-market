@@ -108,6 +108,9 @@ try {
   check(events('issue').length === 1 && events('issue')[0].delegation_id === a.id && events('issue')[0].principal_id === 'user:mgr', '一 留一条 issue 痕');
   const viaId = D.issuePersonDelegation('user:mgr', { seat: SEATS.mgr, scopes: ['bench:read'], benches: ['bench-a'], expires_in_days: 90 }, now);
   check(viaId.expires_at - viaId.created_at === 90 * 86_400_000, '一 期限可指定到 90 天');
+  // 腾名额：perSeat 数的是此刻有效的（#1467 预审新增），这两份后面不再用，撤掉把名额让给后面的用例
+  check(D.revokePersonDelegation('user:mgr', a.id, now + 1) === true, '一 腾名额：撤掉第一份');
+  check(D.revokePersonDelegation('user:mgr', viaId.id, now + 1) === true, '一 腾名额：撤掉第二份');
 
   // 二 不超过本人
   const rows0 = count();
@@ -201,7 +204,15 @@ try {
   check(totalDeny() === D.DENY_EVENT_LIMITS.total_per_hour, '十一 全局封顶：24 个人各 50 次后最近一小时的总数停在 ' + D.DENY_EVENT_LIMITS.total_per_hour, String(totalDeny()));
   const late = bad1('user:late');
   check(code(late) === 'person_delegation_person_inactive' && denies('user:late') === 0, '十一 封顶后新来的人被拒仍拒、不再记行');
-  check(code(trying(() => D.issuePersonDelegation('user:mgr', { seat: SEATS.mgr, scopes: ['bench:read'], benches: ['bench-a'] }, now))) === null && events('issue').length >= 1, '十一 封顶不影响正常签发');
+  // 上限语境：清掉 mgr 名下此刻有效的，签满 perSeat 份后再签被拒 too-many、撤一份又能签；拒绝事件限速不拦正常签发
+  for (const d of D.listPersonDelegations('user:mgr')) if (D.effectiveDelegation(d.id, now).ok) D.revokePersonDelegation('user:mgr', d.id, now + 1);
+  const full = [];
+  for (let i = 0; i < D.ACTIVE_LIMITS.perSeat; i++) full.push(D.issuePersonDelegation('user:mgr', { seat: SEATS.mgr, scopes: ['bench:read'], benches: ['bench-a'] }, now));
+  check(code(trying(() => D.issuePersonDelegation('user:mgr', { seat: SEATS.mgr, scopes: ['bench:read'], benches: ['bench-a'] }, now))) === 'person_delegation_too_many', '十一 签满 perSeat 份后再签拒 too-many');
+  D.revokePersonDelegation('user:mgr', full[0].id, now + 1);
+  check(code(trying(() => D.issuePersonDelegation('user:mgr', { seat: SEATS.mgr, scopes: ['bench:read'], benches: ['bench-a'] }, now))) === null && events('issue').length >= 1, '十一 撤一份后又能签：拒绝事件限速封顶不影响正常签发');
+  // 清场：六节的 fresh() 要在同席位再签满 3 份，把 mgr 名下此刻有效的清零让出
+  for (const d of D.listPersonDelegations('user:mgr')) if (D.effectiveDelegation(d.id, now).ok) D.revokePersonDelegation('user:mgr', d.id, now + 1);
 
   // 六 读时现判
   const fresh = () => D.issuePersonDelegation('user:mgr', { seat: SEATS.mgr, scopes: ['bench:read', 'view'], benches: ['bench-a'] }, now);

@@ -35,7 +35,7 @@ export type DelegableScope = keyof typeof DELEGABLE_SCOPES;
 const NOT_DELEGABLE = new Set(['grants', 'report-dimensions']);
 export const DELEGATION_LIMITS = { default_expires_in_days: 30, min_expires_in_days: 1, max_expires_in_days: 90 } as const;
 /** 有效委托的数量上限（预审建议）：按人、按席位各一道；过期的、已撤的不算 */
-export const ACTIVE_LIMITS = { perPerson: 8, perSeat: 2 } as const;
+export const ACTIVE_LIMITS = { perPerson: 8, perSeat: 3 } as const;
 const DAY = 86_400_000;
 const BENCH_REF = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
