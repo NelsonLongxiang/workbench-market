@@ -102,6 +102,7 @@ import { ownUseRef, pendingLinkError } from './services/bench-card-health.ts';
 import { cardDeleterOf, checkCardDeletable, deleteCardWithBench, type CardDeleter } from './bench-card-delete.ts';
 import { BenchError } from './bench-query.ts';
 import { registerChangeRequestRoutes } from './routes/change-requests.ts';
+import { registerPersonDelegationRoutes } from './routes/person-delegations.ts';
 import { registerSopStateRoutes, registerSopSpaceRoutes } from './routes/sops.ts';
 import { registerTaskReadRoutes, registerTaskControlRoutes } from './routes/task-center.ts';
 import { registerSkillRoutes } from './routes/skills.ts';
@@ -591,6 +592,9 @@ const REMOTE_ALLOW_PREFIX = [
   // 报告维度的定报告维度（建、发版、复核、移指针、撤）：持本领域 area-report 授予的人多半不是管理员。路由内认人、核同源、按对象判
   // （routes/report-dimensions.ts 的 existingSetter；docs/report-step1.md 第四节）；只此几条路径
   /^\/api\/report-dimensions(\/[a-z][a-z0-9-]{0,47}\/(templates(\/[1-9][0-9]{0,8}\/review)?|activate|retire))?$/,
+  // #1107 B-3 第三片：按人代办委托——本人签、列、撤自己的委托（路由内经身份服务认人：只认启用的人本人，
+  // 不认口令、席位令牌；撤销只认签的人。只此三条路径）
+  /^\/api\/person\/delegations(?:\/[A-Za-z0-9_-]{1,128})?$/,
 ];
 
 // S3 豁免面可观测（评审席裁下批·PR#72 真事故锚）：启动时快照+diff——安全清单变更不再无声
@@ -1512,6 +1516,9 @@ function executeSkillDelete(slug: string): void {
 registerChangeRequestRoutes(http, { adminGuard, wrap, bad, activateAppVersion, deleteAppCascade, executeSkillRollback, executeSkillDelete, cardDeleter: (req) => cardDeleterOf(req, (r) => adminHeaderOk(r)) });
 
 registerAppLifecycleRoutes(http, { sameOriginGuard, adminGuard, wrap, bad, activateAppVersion, deleteAppCascade, cardDeleter: (req) => cardDeleterOf(req, (r) => adminHeaderOk(r)) });
+
+// 按人代办委托的对外面（#1107 B-3 第三片最小部分）：本人签、列、撤自己的委托；不含令牌语义
+registerPersonDelegationRoutes(http, { wrap });
 
 /** #94 v3 S1：台删除级联体（一步式 REST 与人审批准共用一个执行体——单一事实源） */
 /** #94 P1 影子双写：经 layerfs 服务发布 Commit（契约 v0 §2.1·Bearer）——失败不阻（warn·commit_id 留空） */
