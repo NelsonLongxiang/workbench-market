@@ -220,7 +220,7 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
   }
 
   // 「安排一件事」能派给的团队：绑在任务中心上的通知绑定（和建事项时的校验同一个函数）。管理员和登录的人能读。name 优先用通知绑定所在宿主的名册，缺项回退团队标识
-  app.get('/api/work-items/verify-audit', { action: 'work-items.verify-audit', kind: 'read', unauthenticated: 401 }, async (req, res, next) => {
+  app.get('/api/work-items/verify-audit', { action: 'work-items.verify-audit', kind: 'decide', unauthenticated: 401 }, async (req, res, next) => {
     try {
       res.set('Cache-Control', 'private, no-store');
       if (deps.crossOriginDenied(req)) return void res.status(403).json({ error: 'work_items_cross_origin_denied' });
