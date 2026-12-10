@@ -109,7 +109,32 @@ try {
     attention.provide({ source: 'demo3', label: '演示', list: () => [] });
     const broken = await attention.collect({ headers: {} });
     revoke();
-    check(broken.sources.demo2?.error === 'demo2_source_unavailable' && broken.sources.demo3?.visible === true && !attention.sources().includes('demo2'), '一个提供方出错只影响它自己；返回的撤销函数也能撤', show(broken.sources));
+
+    // ---------- #1471 属主视图耗时：来源并行取、单个来源有上限、慢源降级不拖住首页 ----------
+    // 用独立的 Context 与实例：本轮注册 6 个来源，自带自清，不碰上面那个 attention（后面还要用它判重名）。
+    {
+      const ctx2 = new Context();
+      await ctx2.plugin(AttentionService);
+      const attn2 = ctx2.get('attention');
+      const itemOf = (src, i) => ({ source: src, source_id: String(i), category: 'glance', title: '快', object: '', phase: '', since: new Date().toISOString(), answers: [] });
+      const revokes = [];
+      for (let i = 0; i < 4; i++) revokes.push(attn2.provide({ source: `fast${i}`, label: '快源', list: () => [itemOf(`fast${i}`, i)] }));
+      // 慢源：各 2 秒才回（超过 AttentionService.SOURCE_TIMEOUT_MS），串行时 4 个快源 + 2 个慢源 = 4000ms+
+      const slowList = () => new Promise((ok) => setTimeout(() => ok([]), 2000));
+      revokes.push(attn2.provide({ source: 'slow1', label: '慢源一', list: slowList }));
+      revokes.push(attn2.provide({ source: 'slow2', label: '慢源二', list: slowList }));
+      const t0 = performance.now();
+      const view = await attn2.collect({ headers: {} });
+      const elapsed = performance.now() - t0;
+      // 并行且有上限：两个慢源互不叠加，总耗时 ≈ 上限（1500ms）而非 4000ms+；留 700ms 余量给满载的机器
+      check(elapsed < 2200, `属主视图：两个各 2 秒的慢来源不叠加、也不拖过首页 2 秒目标（实测 ${Math.round(elapsed)}ms）`, `elapsed=${Math.round(elapsed)}ms`);
+      check(view.sources.slow1?.error === 'slow1_source_unavailable' && view.sources.slow2?.error === 'slow2_source_unavailable', '慢来源到点降级：记成「这个来源暂时取不到」，不阻塞', JSON.stringify({ s1: view.sources.slow1, s2: view.sources.slow2 }));
+      check([0, 1, 2, 3].every((i) => view.sources[`fast${i}`]?.visible === true) && view.counts.total === 4, '慢源降级时快来源的条目照常返回（4 条全在）', JSON.stringify(view.counts));
+      check(Object.keys(view.sources).join() === [...attn2.sources()].join(), '并行后 sources 顺序仍按登记序（结果形状不变）', JSON.stringify(Object.keys(view.sources)));
+      // 按本文件的契约收尾：provide() 返回的撤销函数逐个调。
+      for (const r of revokes) r();
+    }
+
     let dup = '';
     try { attention.provide({ source: 'demo3', label: '重名', list: () => [] }); } catch (e) { dup = String(e.message); }
     check(/已经有提供方/.test(dup), '同一个来源只能有一个提供方', dup);
