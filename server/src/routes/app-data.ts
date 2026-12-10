@@ -233,7 +233,8 @@ export function registerAppDataRoutes(app: HttpService, deps: AppDataDeps): void
 
   // #266 §3.2：给单文件签一张下载票。读权限与下载同一套判（guardedRead + download=true），
   // 签出来的票只对这一个文件有效、10 分钟、有限次数（见 app-dl-tickets.ts）。
-  if (deps.issueDlTicket) {
+  const issueDlTicket = deps.issueDlTicket;
+  if (issueDlTicket) {
     app.post('/api/apps/:slug/files/:id/dl-ticket', { action: 'app-data.download', kind: 'read', statusNotVerdict: APP_READ_DECIDES }, guardedRead('POST /api/apps/:slug/files/:id/dl-ticket', 'app-data.download', true, async (req, res, scope) => {
       const a = resolveTargetApp(req.params.slug, scope);
       const id = rowIdParam(req.params.id);
@@ -241,7 +242,7 @@ export function registerAppDataRoutes(app: HttpService, deps: AppDataDeps): void
       if (!row) throw new HttpError(404, `file not found: ${req.params.id}`);
       const b = req.body ?? {};
       if (b.max_uses !== undefined && typeof b.max_uses !== 'number') bad('max_uses 要是整数');
-      const out = deps.issueDlTicket(a, row.id, b.max_uses === undefined ? undefined : Number(b.max_uses));
+      const out = issueDlTicket(a, row.id, b.max_uses === undefined ? undefined : Number(b.max_uses));
       res.set('Cache-Control', 'no-store');
       res.json({ ticket: out.ticket, ref: out.ref, expires_at: out.expires_at, url: `/api/apps/${a.slug}/files/${row.id}?dl=${out.ticket}` });
     }));
