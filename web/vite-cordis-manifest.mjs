@@ -19,7 +19,8 @@ import { createRequire } from 'node:module';
 import { dirname, join, posix, resolve } from 'node:path';
 
 export const CLIENT_CORDIS_MANIFEST_FILE = 'client-cordis-manifest.json';
-export const DEFAULT_CLIENT_CORDIS_ARTIFACT_ID = 'wm-web-cordis-e1-dsh-0.2.2-rc.5';
+// #1108 S2 batch2：清单覆盖 E1 三包 + 第二批 8 包，artifactId 随口径升级（compatibility 门两侧同源，见 expected-manifest.ts）
+export const DEFAULT_CLIENT_CORDIS_ARTIFACT_ID = 'wm-web-cordis-e1-batch2-dsh-0.2.2-rc.5';
 export const WEB_CORDIS_LOCK_DIGEST_SCHEMA = 'wm-web-cordis-lock-v1';
 
 export const WEB_CORDIS_LOCK_PACKAGES = Object.freeze([
@@ -27,6 +28,14 @@ export const WEB_CORDIS_LOCK_PACKAGES = Object.freeze([
   '@deepseek-ai/dsh-client-store',
   '@deepseek-ai/dsh-client-ui-renderer',
   '@deepseek-ai/dsh-client-ui-slots',
+  '@deepseek-ai/dsh-client-locale',
+  '@deepseek-ai/dsh-client-ui-layout',
+  '@deepseek-ai/dsh-client-ui-session',
+  '@deepseek-ai/dsh-client-ui-context-menu',
+  '@deepseek-ai/dsh-client-ui-settings',
+  '@deepseek-ai/dsh-client-ui-workspace',
+  '@deepseek-ai/dsh-client-file-upload',
+  '@deepseek-ai/dsh-api-session-controller',
   'immer',
   'zustand',
 ]);
@@ -35,6 +44,14 @@ const TRACKED_CLIENT_PACKAGES = [
   '@deepseek-ai/dsh-client-ui-slots',
   '@deepseek-ai/dsh-client-ui-renderer',
   '@deepseek-ai/dsh-client-store',
+  '@deepseek-ai/dsh-client-locale',
+  '@deepseek-ai/dsh-client-ui-layout',
+  '@deepseek-ai/dsh-client-ui-session',
+  '@deepseek-ai/dsh-client-ui-context-menu',
+  '@deepseek-ai/dsh-client-ui-settings',
+  '@deepseek-ai/dsh-client-ui-workspace',
+  '@deepseek-ai/dsh-client-file-upload',
+  '@deepseek-ai/dsh-api-session-controller',
 ];
 
 function sha256Digest(content) {
