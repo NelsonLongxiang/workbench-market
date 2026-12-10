@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 1,
+  "issue": 1108,
+  "batch": "dsh-rc5-batch2",
+  "source": {
+    "repository": "https://github.com/deepseek-ai/deepseek-harness",
+    "tag": "dsh-v0.2.2-rc.5",
+    "commit": "9c2670d3bce5275e0d1610272958121af87787bb"
+  },
+  "toolchain": {
+    "node": "v24.22.1",
+    "packageManager": "pnpm@11.28.5",
+    "typescript": "6.0.3",
+    "tsdown": "0.22.2"
+  },
+  "buildCommands": [
+    "git archive dsh-v0.2.2-rc.5 | tar -x -C <clean directory>",
+    "pnpm install --frozen-lockfile --ignore-scripts --filter \"<each package below>...\" --filter \"@deepseek-ai/dsh-typert-generator...\"",
+    "node --import tsx/esm scripts/generate-typert.ts",
+    "tsc -b vendor/cordis packages/client/store packages/client/ui-slots packages/client/ui-renderer packages/client/locale packages/client/ui-layout packages/client/ui-session packages/client/ui-context-menu packages/client/ui-settings packages/client/ui-workspace packages/client/file-upload packages/api/session-controller",
+    "tsdown --config-loader native --cwd <sourceDir> --env.DSH_BUILD_FACE client   (each package)",
+    "tsdown --config-loader native --cwd packages/api/session-controller --env.DSH_BUILD_FACE host",
+    "cp LICENSE <sourceDir>/LICENSE && pnpm --dir <sourceDir> pack"
+  ],
+  "checks": {
+    "sameToolchainReproducesVendoredE1": "dsh-client-store, dsh-client-ui-slots and dsh-client-ui-renderer rebuilt this way match the sha256 recorded in PROVENANCE.json",
+    "packTwice": "identical sha256",
+    "exportTargets": "every path in each package exports/main/types exists in the build"
+  },
+  "notInThisTag": [
+    "@deepseek-ai/dsh-client-ui-session-status",
+    "@deepseek-ai/dsh-client-ui-responsive"
+  ],
+  "packages": [
+    {
+      "name": "@deepseek-ai/dsh-client-locale",
+      "version": "0.2.2-rc.5",
+      "license": "MIT",
+      "sourceDir": "packages/client/locale",
+      "tarball": "deepseek-ai-dsh-client-locale-0.2.2-rc.5.tgz",
+      "sha256": "9bb35795d1981ba3e4d06ad4e829300cd65ee95ca964e96de7c90a0a23d8bb57",
+      "integrity": "sha512-Sz+XpbeRsDP3V6tMCiGBF8jYlu3s3fvTSJcgHJEEMZoKjxk/q/rnrSQL3Yi8reb25VzHCb/8OlVlmpC18embqg==",
+      "bytes": 65806,
+      "cordisPeer": "~4.1.0",
+      "dependencies": {
+        "@deepseek-ai/schemastery": "~3.19.0"
+      },
+      "peerDependencies": {
+        "@deepseek-ai/cordis": "~4.1.0"
+      },
+      "deepseekDependenciesNotVendored": [
+        "@deepseek-ai/schemastery"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-layout",
+      "version": "0.2.2-rc.5",
+      "license": "MIT",
+      "sourceDir": "packages/client/ui-layout",
+      "tarball": "deepseek-ai-dsh-client-ui-layout-0.2.2-rc.5.tgz",
+      "sha256": "44b305d66f022b00f4decc0e8195fc9e288a900e8c1b61343c4e277bdccd96e2",
+      "integrity": "sha512-8OFNWK1UH26asaRidjsuipHcwWkL3dy9vn1I+hV6xR84hB35EEqzh66NYRUBa8LTe80QDWOBiZX+AiosKzqsXQ==",
+      "bytes": 69424,
+      "cordisPeer": "~4.1.0",
+      "peerDependencies": {
+        "@deepseek-ai/cordis": "~4.1.0"
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-session",
+      "version": "0.2.2-rc.5",
+      "license": "MIT",
+      "sourceDir": "packages/client/ui-session",
+      "tarball": "deepseek-ai-dsh-client-ui-session-0.2.2-rc.5.tgz",
+      "sha256": "a556b8f03570d0f4e744d1c69c3fbdc50e96025e5a599f31444bdfc2dab2de0d",
+      "integrity": "sha512-NbBNUTpjU30dq3nREGR8A5n4lE7IgwRcXK5+4U2BpIwy9M5G0gcZdI2rDEbyiBGIwOgLa1wTkg8DGnP7cAq3Pg==",
+      "bytes": 48564,
+      "cordisPeer": "~4.1.0",
+      "peerDependencies": {
+        "@deepseek-ai/cordis": "~4.1.0"
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-context-menu",
+      "version": "0.2.2-rc.5",
+      "license": "MIT",
+      "sourceDir": "packages/client/ui-context-menu",
+      "tarball": "deepseek-ai-dsh-client-ui-context-menu-0.2.2-rc.5.tgz",
+      "sha256": "eaa4ed5151d92e26b7918797789f44202abea57d8cdeb6f6da2b25f6933ee04e",
+      "integrity": "sha512-5uYSnnkwxPaRheMJKNEfO/f5522ylreFHd+hpzx3B7HHcgudNHCwqjePtmubQkuI73a6xWXb30NLDV9F4n3ZGw==",
+      "bytes": 76814,
+      "cordisPeer": "~4.1.0",
+      "peerDependencies": {
+        "@deepseek-ai/cordis": "~4.1.0"
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings",
+      "version": "0.2.2-rc.5",
+      "license": "MIT",
+      "sourceDir": "packages/client/ui-settings",
+      "tarball": "deepseek-ai-dsh-client-ui-settings-0.2.2-rc.5.tgz",
+      "sha256": "d08dbcfcade0dc4b2ffb1ca2a4d2ec9531f499136c8797511b985527fb3515f2",
+      "integrity": "sha512-4G7kT/jm4WGtfIpk3y8bVoRu+H+DLxXWikOaSIAb/ID/7rCJsWxHmqxu6cES3wntIXa4XISzm5oC8K6G+7npHg==",
+      "bytes": 48340,
+      "cordisPeer": "~4.1.0",
+      "dependencies": {
+        "@deepseek-ai/schemastery": "~3.19.0"
+      },
+      "peerDependencies": {
+        "@deepseek-ai/cordis": "~4.1.0"
+      },
+      "deepseekDependenciesNotVendored": [
+        "@deepseek-ai/schemastery"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-workspace",
+      "version": "0.2.2-rc.5",
+      "license": "MIT",
+      "sourceDir": "packages/client/ui-workspace",
+      "tarball": "deepseek-ai-dsh-client-ui-workspace-0.2.2-rc.5.tgz",
+      "sha256": "272736d2ab2b9328d9071200e77020d9884264793d688fa43bd7d1e9ef0581f4",
+      "integrity": "sha512-Lk5croXXTLxYnqoeHSwLqyiQciUHNIZ95LxWrU19PhjIT1ms3ubgo5lRyJmd2puscbM/Bkbn1BpHE1Y5NIWGMg==",
+      "bytes": 348419,
+      "cordisPeer": "~4.1.0",
+      "peerDependencies": {
+        "@deepseek-ai/cordis": "~4.1.0"
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-file-upload",
+      "version": "0.2.2-rc.5",
+      "license": "MIT",
+      "sourceDir": "packages/client/file-upload",
+      "tarball": "deepseek-ai-dsh-client-file-upload-0.2.2-rc.5.tgz",
+      "sha256": "395b2df291727994326beb062429cb7a83c15f76a1b81670b02fba2a254f4cef",
+      "integrity": "sha512-JBFS1pKuzApEmC/MhRMgCzcvssHnS1EK/y3JY9clMIxmqT8YpdvvZNtpBQTpVYCNcYkvJsjvurOmrYLheXz5Uw==",
+      "bytes": 58207,
+      "cordisPeer": "~4.1.0",
+      "dependencies": {
+        "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.5",
+        "@deepseek-ai/dsh-brand": "0.2.2-rc.5"
+      },
+      "peerDependencies": {
+        "@deepseek-ai/cordis": "~4.1.0"
+      },
+      "deepseekDependenciesNotVendored": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-typert-protocol"
+      ]
+    }
+  ],
+  "excludedFromVendor": [
+    {
+      "name": "@deepseek-ai/dsh-api-session-controller",
+      "version": "0.2.2-rc.5",
+      "sha256": "ebd1218d7d0cbf64c9fc77d4270a5e94b556652e963c24bca31b848135b8702e",
+      "bytes": 508614,
+      "reason": "本轮按 #1108 红线撤出 vendor：该包声明 30 个宿主侧 peer，pnpm auto-install-peers 会把 dsh-agent/dsh-llm/api-gateway/sandbox 等运行时拖进市场依赖树。sessions 适配层由「工作台市场任务」在 #1107 D2 甲方案自写，不再需要它。见 PROVENANCE.batch2.dependencyDecision。"
+    }
+  ]
+}

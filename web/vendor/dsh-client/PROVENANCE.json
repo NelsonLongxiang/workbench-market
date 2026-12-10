@@ -10,15 +10,18 @@
   "vendoringPolicy": "Public npm carries same-named 0.2.2-rc.5 releases whose tarball integrity differs from source builds; per docs/cordis-client-shell-step1.md §3, E1 intentionally vendors unmodified source-built tarballs from upstream tag dsh-v0.2.2-rc.5 so builds stay reproducible and audit-pinned.",
   "toolchain": {
     "packageManager": "pnpm@11.28.5",
-    "upstreamTypeScriptSpec": "^6.0.3",
-    "upstreamTsdownSpec": "^0.22.2"
+    "upstreamTypeScriptSpec": "6.0.3",
+    "upstreamTsdownSpec": "0.22.2",
+    "node": "v24.22.1"
   },
   "buildCommands": [
-    "tsc -b vendor/cordis packages/client/store packages/client/ui-slots packages/client/ui-renderer",
-    "tsdown --config-loader native --cwd packages/client/store --env.DSH_BUILD_FACE client",
-    "tsdown --config-loader native --cwd packages/client/ui-slots --env.DSH_BUILD_FACE client",
-    "tsdown --config-loader native --cwd packages/client/ui-renderer --env.DSH_BUILD_FACE client",
-    "cp LICENSE packages/client/<pkg>/LICENSE && pnpm --dir packages/client/<pkg> pack"
+    "git archive dsh-v0.2.2-rc.5 | tar -x -C <clean directory>",
+    "pnpm install --frozen-lockfile --ignore-scripts --filter \"<each package>...\" --filter \"@deepseek-ai/dsh-typert-generator...\"",
+    "node --import tsx/esm scripts/generate-typert.ts",
+    "tsc -b vendor/cordis packages/client/store packages/client/ui-slots packages/client/ui-renderer packages/client/locale packages/client/ui-layout packages/client/ui-session packages/client/ui-context-menu packages/client/ui-settings packages/client/ui-workspace packages/client/file-upload packages/api/session-controller  // 历史记录：仅 dsh-api-session-controller 需要；该包本轮已按红线撤出 vendor，此步不再执行",
+    "tsdown --config-loader native --cwd <sourceDir> --env.DSH_BUILD_FACE client",
+    "tsdown --config-loader native --cwd packages/api/session-controller --env.DSH_BUILD_FACE host  // 历史记录：仅 dsh-api-session-controller 需要；该包本轮已按红线撤出 vendor，此步不再执行",
+    "cp LICENSE <sourceDir>/LICENSE && pnpm --dir <sourceDir> pack"
   ],
   "browserCordis": {
     "name": "@deepseek-ai/cordis",
@@ -63,11 +66,18 @@
       "@deepseek-ai/dsh-client-store",
       "@deepseek-ai/dsh-client-ui-renderer",
       "@deepseek-ai/dsh-client-ui-slots",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-layout",
+      "@deepseek-ai/dsh-client-ui-session",
+      "@deepseek-ai/dsh-client-ui-context-menu",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-client-ui-workspace",
+      "@deepseek-ai/dsh-client-file-upload",
       "immer",
       "zustand"
     ]
   },
-  "lockDigest": "sha256:5314e9b40465b51aeb81f7b5f730cdd878930856518c54cc4c6290d712451a6f",
+  "lockDigest": "sha256:55c2b78c07ae58e2af76b219236ea3bb0913f583f02170c9d0c984d56909a293",
   "packages": [
     {
       "name": "@deepseek-ai/dsh-client-store",
@@ -98,6 +108,116 @@
       "tarball": "deepseek-ai-dsh-client-ui-renderer-0.2.2-rc.5.tgz",
       "sha256": "97d318ffa5e7f8b4528af792afb9127260ab959d79f0ce506a2607760094451e",
       "integrity": "sha512-1HsGt0eA8grpchskTBoSX8S0JUrX6bLNu9pI46LTby00MhDf6/a9IaJKbFcd9xfnkSVFjzOAeYUTEfG8dyYShw=="
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-locale",
+      "version": "0.2.2-rc.5",
+      "cordisPeer": "~4.1.0",
+      "license": "MIT",
+      "sourceDir": "packages/client/locale",
+      "tarball": "deepseek-ai-dsh-client-locale-0.2.2-rc.5.tgz",
+      "sha256": "9bb35795d1981ba3e4d06ad4e829300cd65ee95ca964e96de7c90a0a23d8bb57",
+      "integrity": "sha512-Sz+XpbeRsDP3V6tMCiGBF8jYlu3s3fvTSJcgHJEEMZoKjxk/q/rnrSQL3Yi8reb25VzHCb/8OlVlmpC18embqg==",
+      "batch": "dsh-rc5-batch2",
+      "buildCommandsDelta": "batch2: tsc -b 前先 node --import tsx/esm scripts/generate-typert.ts（清单 buildCommands）",
+      "deepseekDependenciesNotVendored": [
+        "@deepseek-ai/schemastery"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-layout",
+      "version": "0.2.2-rc.5",
+      "cordisPeer": "~4.1.0",
+      "license": "MIT",
+      "sourceDir": "packages/client/ui-layout",
+      "tarball": "deepseek-ai-dsh-client-ui-layout-0.2.2-rc.5.tgz",
+      "sha256": "44b305d66f022b00f4decc0e8195fc9e288a900e8c1b61343c4e277bdccd96e2",
+      "integrity": "sha512-8OFNWK1UH26asaRidjsuipHcwWkL3dy9vn1I+hV6xR84hB35EEqzh66NYRUBa8LTe80QDWOBiZX+AiosKzqsXQ==",
+      "batch": "dsh-rc5-batch2",
+      "buildCommandsDelta": "batch2: tsc -b 前先 node --import tsx/esm scripts/generate-typert.ts（清单 buildCommands）"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-session",
+      "version": "0.2.2-rc.5",
+      "cordisPeer": "~4.1.0",
+      "license": "MIT",
+      "sourceDir": "packages/client/ui-session",
+      "tarball": "deepseek-ai-dsh-client-ui-session-0.2.2-rc.5.tgz",
+      "sha256": "a556b8f03570d0f4e744d1c69c3fbdc50e96025e5a599f31444bdfc2dab2de0d",
+      "integrity": "sha512-NbBNUTpjU30dq3nREGR8A5n4lE7IgwRcXK5+4U2BpIwy9M5G0gcZdI2rDEbyiBGIwOgLa1wTkg8DGnP7cAq3Pg==",
+      "batch": "dsh-rc5-batch2",
+      "buildCommandsDelta": "batch2: tsc -b 前先 node --import tsx/esm scripts/generate-typert.ts（清单 buildCommands）"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-context-menu",
+      "version": "0.2.2-rc.5",
+      "cordisPeer": "~4.1.0",
+      "license": "MIT",
+      "sourceDir": "packages/client/ui-context-menu",
+      "tarball": "deepseek-ai-dsh-client-ui-context-menu-0.2.2-rc.5.tgz",
+      "sha256": "eaa4ed5151d92e26b7918797789f44202abea57d8cdeb6f6da2b25f6933ee04e",
+      "integrity": "sha512-5uYSnnkwxPaRheMJKNEfO/f5522ylreFHd+hpzx3B7HHcgudNHCwqjePtmubQkuI73a6xWXb30NLDV9F4n3ZGw==",
+      "batch": "dsh-rc5-batch2",
+      "buildCommandsDelta": "batch2: tsc -b 前先 node --import tsx/esm scripts/generate-typert.ts（清单 buildCommands）"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings",
+      "version": "0.2.2-rc.5",
+      "cordisPeer": "~4.1.0",
+      "license": "MIT",
+      "sourceDir": "packages/client/ui-settings",
+      "tarball": "deepseek-ai-dsh-client-ui-settings-0.2.2-rc.5.tgz",
+      "sha256": "d08dbcfcade0dc4b2ffb1ca2a4d2ec9531f499136c8797511b985527fb3515f2",
+      "integrity": "sha512-4G7kT/jm4WGtfIpk3y8bVoRu+H+DLxXWikOaSIAb/ID/7rCJsWxHmqxu6cES3wntIXa4XISzm5oC8K6G+7npHg==",
+      "batch": "dsh-rc5-batch2",
+      "buildCommandsDelta": "batch2: tsc -b 前先 node --import tsx/esm scripts/generate-typert.ts（清单 buildCommands）",
+      "deepseekDependenciesNotVendored": [
+        "@deepseek-ai/schemastery"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-workspace",
+      "version": "0.2.2-rc.5",
+      "cordisPeer": "~4.1.0",
+      "license": "MIT",
+      "sourceDir": "packages/client/ui-workspace",
+      "tarball": "deepseek-ai-dsh-client-ui-workspace-0.2.2-rc.5.tgz",
+      "sha256": "272736d2ab2b9328d9071200e77020d9884264793d688fa43bd7d1e9ef0581f4",
+      "integrity": "sha512-Lk5croXXTLxYnqoeHSwLqyiQciUHNIZ95LxWrU19PhjIT1ms3ubgo5lRyJmd2puscbM/Bkbn1BpHE1Y5NIWGMg==",
+      "batch": "dsh-rc5-batch2",
+      "buildCommandsDelta": "batch2: tsc -b 前先 node --import tsx/esm scripts/generate-typert.ts（清单 buildCommands）"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-file-upload",
+      "version": "0.2.2-rc.5",
+      "cordisPeer": "~4.1.0",
+      "license": "MIT",
+      "sourceDir": "packages/client/file-upload",
+      "tarball": "deepseek-ai-dsh-client-file-upload-0.2.2-rc.5.tgz",
+      "sha256": "395b2df291727994326beb062429cb7a83c15f76a1b81670b02fba2a254f4cef",
+      "integrity": "sha512-JBFS1pKuzApEmC/MhRMgCzcvssHnS1EK/y3JY9clMIxmqT8YpdvvZNtpBQTpVYCNcYkvJsjvurOmrYLheXz5Uw==",
+      "batch": "dsh-rc5-batch2",
+      "buildCommandsDelta": "batch2: tsc -b 前先 node --import tsx/esm scripts/generate-typert.ts（清单 buildCommands）",
+      "deepseekDependenciesNotVendored": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-typert-protocol"
+      ]
     }
-  ]
+  ],
+  "batch2": {
+    "manifest": "BATCH2-MANIFEST.json",
+    "builtBy": "统筹「工作台市场任务」会话（方案 1，裁卡 wb-b83c8827）",
+    "branch": "vendor/dsh-rc5-batch2",
+    "commit": "b30b082fa0c9c2f025f11b529bd4a9f4a67da3e6",
+    "sha256VerifiedBy": "8ef12279（上游取件时逐个核对 SHA-256，8/8 一致。本批登记 7 个，排除项见 BATCH2-MANIFEST.json 的 excludedFromVendor。）",
+    "notInThisTag": [
+      "@deepseek-ai/dsh-client-ui-session-status",
+      "@deepseek-ai/dsh-client-ui-responsive"
+    ],
+    "dependencyDecision": {
+      "npmRegistryDependencies": [],
+      "rationale": "本批登记 7 个客户端 tgz。各包的 deepseekDependenciesNotVendored 来自上游构建清单。ui-conversation 及相关依赖留到实际接线时按引用核定。",
+      "apiSessionControllerHostPeers": "api-session-controller 及其宿主侧 peer 已排除。sessions 适配层由 #1107 D2 单独交付。"
+    }
+  }
 }
