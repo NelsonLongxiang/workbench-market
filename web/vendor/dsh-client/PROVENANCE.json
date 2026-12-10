@@ -18,9 +18,9 @@
     "git archive dsh-v0.2.2-rc.5 | tar -x -C <clean directory>",
     "pnpm install --frozen-lockfile --ignore-scripts --filter \"<each package>...\" --filter \"@deepseek-ai/dsh-typert-generator...\"",
     "node --import tsx/esm scripts/generate-typert.ts",
-    "tsc -b vendor/cordis packages/client/store packages/client/ui-slots packages/client/ui-renderer packages/client/locale packages/client/ui-layout packages/client/ui-session packages/client/ui-context-menu packages/client/ui-settings packages/client/ui-workspace packages/client/file-upload packages/api/session-controller",
+    "tsc -b vendor/cordis packages/client/store packages/client/ui-slots packages/client/ui-renderer packages/client/locale packages/client/ui-layout packages/client/ui-session packages/client/ui-context-menu packages/client/ui-settings packages/client/ui-workspace packages/client/file-upload packages/api/session-controller  // 历史记录：仅 dsh-api-session-controller 需要；该包本轮已按红线撤出 vendor，此步不再执行",
     "tsdown --config-loader native --cwd <sourceDir> --env.DSH_BUILD_FACE client",
-    "tsdown --config-loader native --cwd packages/api/session-controller --env.DSH_BUILD_FACE host",
+    "tsdown --config-loader native --cwd packages/api/session-controller --env.DSH_BUILD_FACE host  // 历史记录：仅 dsh-api-session-controller 需要；该包本轮已按红线撤出 vendor，此步不再执行",
     "cp LICENSE <sourceDir>/LICENSE && pnpm --dir <sourceDir> pack"
   ],
   "browserCordis": {
