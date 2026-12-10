@@ -369,7 +369,7 @@ with sync_playwright() as p:
             api(page, 'PUT', f'/api/workbenches/{wid}', {'enabled': True})
             r = api(page, 'PUT', f'/api/workbenches/{wid}', {'name': 'E2E 改名后'})
             assert r.status == 200 and r.json()['name'] == 'E2E 改名后', f'改名失败: {r.status}'
-            cp = api(page, 'POST', '/api/workbenches', {'name': 'E2E 复制件', 'url': BASE, 'category': 'E2E', 'tags': ['e2e']})
+            cp = api(page, 'POST', '/api/workbenches', {'name': 'E2E 复制件', 'url': BASE, 'category': 'E2E', 'tags': ['e2e'], 'description': '用途·E2E 复制件'})
             assert cp.status == 201 and api(page, 'DELETE', f"/api/workbenches/{cp.json()['id']}").status == 200, '复制件建删失败'
             record('市场管理（控制面关闭·本机 CLI：新增/开关/改名/复制/删除）', True)
         except Exception as e:
@@ -493,7 +493,7 @@ with sync_playwright() as p:
             assert '/healthz' in trow.inner_text(), '探测路径未显示'
             record('新增自定义类型', True)
             api(page, 'POST', '/api/workbenches',
-                {'name': 'E2E 引用者', 'url': BASE, 'type': 'e2e-custom'})
+                {'name': 'E2E 引用者', 'url': BASE, 'type': 'e2e-custom', 'description': '用途·E2E 类型引用者'})
             page.reload(); page.wait_for_load_state('networkidle'); page.wait_for_timeout(800)
             trow = page.locator('.ant-table-row').filter(has_text='e2e-custom')
             assert '1 个' in trow.inner_text(), '使用中计数未更新'
@@ -538,7 +538,7 @@ with sync_playwright() as p:
             r = api(page, 'POST', '/api/types', {'key': 'e2e-custom', 'name': 'E2E 自定义类型', 'health_path': '/healthz'})
             assert r.status == 201, f'CLI 新增类型应 201: {r.status}'
             tid = r.json()['id']
-            ref = api(page, 'POST', '/api/workbenches', {'name': 'E2E 引用者', 'url': BASE, 'type': 'e2e-custom'})
+            ref = api(page, 'POST', '/api/workbenches', {'name': 'E2E 引用者', 'url': BASE, 'type': 'e2e-custom', 'description': '用途·E2E 类型引用者'})
             assert api(page, 'DELETE', f'/api/types/{tid}').status == 409, '引用中类型应拒删（409）'
             api(page, 'DELETE', f"/api/workbenches/{ref.json()['id']}")
             assert api(page, 'DELETE', f'/api/types/{tid}').status == 200, '解除引用后应可删'
@@ -588,7 +588,7 @@ with sync_playwright() as p:
     # 业务面页面不带口令、没登录的 401（cockpit_auth_required），带口令的照旧改得了、删得了。
     # #302 方案③：业务面隐藏全部编辑入口并提示走命令行；布局由本机 CLI 写，页面只验渲染/持久化（单面旧实例仍走页面改）。
     try:
-        pw = api(page, 'POST', '/api/workbenches', {'name': 'E2E 驾驶舱面板源', 'url': EMBED_URL}).json()['id']
+        pw = api(page, 'POST', '/api/workbenches', {'name': 'E2E 驾驶舱面板源', 'url': EMBED_URL, 'description': '用途·E2E 驾驶舱面板源'}).json()['id']
         page.goto(BASE + '/cockpit')
         page.wait_for_load_state('networkidle')
         if CTRL is None:
@@ -803,7 +803,7 @@ with sync_playwright() as p:
         # 建认证类工作台：url 带 base query token，凭据 bearer
         r = api(page, 'POST', '/api/workbenches', {
             'name': 'E2E EchoAuth', 'url': 'http://127.0.0.1:9901/xfo?token=startup-tok',
-            'type': 'web', 'category': 'E2E', 'enabled': True,
+            'type': 'web', 'category': 'E2E', 'enabled': True, 'description': '用途·E2E EchoAuth 台',
             'auth': {'type': 'bearer', 'value': 'e2e-bear-tok'},
         }).json()
         ewid = r['id']
