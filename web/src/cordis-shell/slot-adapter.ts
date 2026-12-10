@@ -54,6 +54,15 @@ export function createSlotAdapter(core: SlotCore): {
 
   const EMPTY: readonly ShellSlotContribution<never>[] = Object.freeze([]);
 
+  // #1469 评审（React #185）：useShellSlots 走 useSyncExternalStore(subscribe, get)，get 每次渲染都会调本函数。
+  // SlotCore.entriesOfSlot 对 list 槽每次返回**新数组**，若这里的投影也每次是新数组引用，
+  // React 的 Object.is 快照比较永远判「变了」→ 无限重渲染、整页白屏（SOP 列表页 CI 用例即此）。
+  // 这里按槽缓存上次投影：仅当 entries 逐项仍是同一批 entry 对象（id/order 同、component 引用同）时
+  // 返回上次的冻结数组；register/dispose 改变了 entries 自然失配，重算。
+  const outCache = new Map<string, { entries: readonly unknown[]; out: readonly ShellSlotContribution<unknown>[] }>();
+  const sameEntries = (a: readonly unknown[], b: readonly unknown[]): boolean =>
+    a.length === b.length && a.every((one, i) => one === b[i]);
+
   const registerSlot = <T>(slotId: string, item: { id: string; order?: number; payload: T }): ShellDispose => {
     const cleanSlot = typeof slotId === 'string' ? slotId.trim() : '';
     const cleanId = typeof item?.id === 'string' ? item.id.trim() : '';
@@ -69,7 +78,9 @@ export function createSlotAdapter(core: SlotCore): {
 
   const getSlots = <T = unknown>(slotId: string): readonly ShellSlotContribution<T>[] => {
     const entries = core.entriesOfSlot(slotId);
-    if (entries.length === 0) return EMPTY as readonly ShellSlotContribution<T>[];
+    if (entries.length === 0) { outCache.delete(slotId); return EMPTY as readonly ShellSlotContribution<T>[]; }
+    const hit = outCache.get(slotId);
+    if (hit !== undefined && sameEntries(hit.entries, entries as readonly unknown[])) return hit.out as readonly ShellSlotContribution<T>[];
     const out: ShellSlotContribution<T>[] = [];
     for (const entry of entries) {
       const wrapped = entry.component as SelfSlotPayload<T> | undefined;
@@ -80,7 +91,9 @@ export function createSlotAdapter(core: SlotCore): {
         payload: wrapped && wrapped.source === 'self-slot' ? wrapped.payload : (entry.component as T),
       }));
     }
-    return Object.freeze(out);
+    const frozen = Object.freeze(out) as readonly ShellSlotContribution<unknown>[];
+    outCache.set(slotId, { entries: [...entries] as unknown[], out: frozen });
+    return frozen as readonly ShellSlotContribution<T>[];
   };
 
   return { registerSlot, getSlots };
