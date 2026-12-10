@@ -321,7 +321,7 @@ ok('分配被拒：服务端的说法原样给（409 已分给别人、422 不�
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'react-router-dom': { Link: 'Link' },
     antd: { ...Object.fromEntries(['Alert', 'Button', 'Empty', 'Input', 'Modal', 'Select', 'Skeleton', 'Tag', 'Tooltip'].map((n) => [n, n])), App: { useApp: () => ({ message: { open: (o) => said.push(o.content) } }) } },
-    '../../components/WmPage': { default: 'WmPage' }, '../../components/RelTime': { default: 'RelTime' }, './SeatSessionDrawer': { default: 'SeatSessionDrawer' },
+    '../../components/WmPage': { default: 'WmPage' }, '../../components/RelTime': { default: 'RelTime' }, './SeatSessionDrawer': { default: 'SeatSessionDrawer' }, './DshConversationDrawer': { default: 'DshConversationDrawer', dshConversationOn: () => false },
     '../../api': new Proxy({}, { get: (_t, k) => k === 'setTeamSeatAssistant' ? async (...a) => { posted.push(a); return { status: 200, body: { ok: true, changed: true } }; } : () => { throw Error('HTTP is outside this fixture'); } }),
     '../../seat-session': { canOpenSeatSession: () => false, getSeatSessionRelations: async () => null },
     '../../admin-token': { subscribeAdminToken: () => () => {} },
