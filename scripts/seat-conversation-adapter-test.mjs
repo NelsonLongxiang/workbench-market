@@ -89,6 +89,8 @@ const want = (from, to) => ENTRIES.slice(from, to).map((e) => `${e.role === 'use
 console.log('一、读');
 await test('读最新页：上游拼装器拼出一条用户消息、一条回复，顺序对', async () => {
   const s = await open();
+  // 取值照上游的 OpenState（cold / loading / open / error），组件按它决定画哪个阶段
+  assert.equal(s.seat.binding.session.getSnapshot().openState, 'loading');
   await s.seat.refresh();
   assert.deepEqual(s.texts(), want(4, 6));
   const snap = s.seat.binding.session.getSnapshot();

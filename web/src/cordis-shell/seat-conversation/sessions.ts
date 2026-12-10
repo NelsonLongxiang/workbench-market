@@ -25,7 +25,7 @@ export interface SeatSnapshot {
   readonly running: boolean;
   readonly subagent: null;
   readonly removed: boolean;
-  readonly openState: 'opening' | 'open' | 'error';
+  readonly openState: 'cold' | 'loading' | 'open' | 'error';
   readonly openError: SeatFailure | null;
   readonly hasMore: boolean;
   readonly historyWasPartial: boolean;
@@ -64,7 +64,7 @@ export function createSeatSessions<Scope>(options: { sessionId: string; datasour
 
   const snapshot = store<SeatSnapshot>({
     sessionId, pendingSubmissions: [], running: false, subagent: null, removed: false,
-    openState: 'opening', openError: null, hasMore: false, historyWasPartial: false, loadingOlder: false,
+    openState: 'loading', openError: null, hasMore: false, historyWasPartial: false, loadingOlder: false,
     historyLoadStatus: 'idle', promptError: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,
   });
   const patch = (change: Partial<SeatSnapshot>) => snapshot.set({ ...snapshot.getSnapshot(), ...change });
