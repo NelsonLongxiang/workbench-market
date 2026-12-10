@@ -25,6 +25,7 @@ import WmPage from '../../components/WmPage';
 import { addTeamArea, addTeamLead, approveRelationProposal, assignTeamSeat, attentionChanged, claimTeam, getRelationProposals, getTeamAreas, getTeamDepartments, getTeamPeople, getTeams, reassignTeamSeat, rejectRelationProposal, removeTeamArea, removeTeamLead, setTeamPrimaryArea, setTeamSeatAssistant, unassignTeamSeat } from '../../api';
 import RelTime from '../../components/RelTime';
 import SeatSessionDrawer from './SeatSessionDrawer';
+import DshConversationDrawer, { dshConversationOn } from './DshConversationDrawer';
 import { canOpenSeatSession, getSeatSessionRelations, type SeatTarget } from '../../seat-session';
 import { subscribeAdminToken } from '../../admin-token';
 import { busyText, sessionLoadedText } from '../../ai-staff-view';
@@ -54,7 +55,9 @@ function SeatSessionEntry({ target, name }: { target: SeatTarget; name: string }
   const [open, setOpen] = useState(false);
   return <>
     <Button size="small" onClick={() => setOpen(true)} data-testid="team-seat-session-open" {...NO_SPACE}>席位会话</Button>
-    {open && <SeatSessionDrawer target={target} name={name} onClose={() => setOpen(false)} />}
+    {open && (dshConversationOn()
+      ? <DshConversationDrawer target={target} name={name} onClose={() => setOpen(false)} />
+      : <SeatSessionDrawer target={target} name={name} onClose={() => setOpen(false)} />)}
   </>;
 }
 

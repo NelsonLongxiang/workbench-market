@@ -21,6 +21,9 @@ export default defineConfig({
         manualChunks(id) {
           // 图表库（echarts 和它的画布库 zrender）不进 vendor：只有带图表的块用到，按需加载成单独的块
           if (/node_modules\/(echarts|zrender)\//.test(id)) return undefined;
+          // DSH ui-renderer 的产物一执行就调 window.__ModuleLoader__.load，只能由装载器按需 import（接好之后才执行）。
+          // 进了 vendor 就会在应用启动时执行，整页白屏
+          if (/node_modules\/@deepseek-ai\/dsh-client-ui-renderer\//.test(id)) return undefined;
           return id.includes('node_modules') ? 'vendor' : undefined;
         },
       },

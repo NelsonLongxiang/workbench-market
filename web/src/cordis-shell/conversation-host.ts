@@ -11,15 +11,16 @@
  */
 
 import React from 'react';
-import * as DshUiRendererTypes from '@deepseek-ai/dsh-client-ui-renderer/client';
+import type * as DshUiRendererTypes from '@deepseek-ai/dsh-client-ui-renderer/client';
 
 import { createSeatConversationDataSource, type ConversationDataSource } from './conversation-datasource.ts';
+import { loadDshUiRenderer } from './dsh-ui-renderer-loader.ts';
 import type { SeatTarget } from '../seat-session.ts';
 
 import * as Cordis from '@deepseek-ai/cordis';
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store';
 
-/** 装载好的句柄：live 段拿 slots 换占位视图；dispose 走 probe 同款逆序。 */
+/** 装载好的句柄：live 段拿 slots 换占位视图；dispose 走 probe 同款逆序。换席位＝dispose 后按新席位再装一次。 */
 export interface MountedConversationReady {
   readonly slots: DshUiRendererTypes.SlotRegistry;
   /** 占位视图的撤销（root 槽）。 */
@@ -28,44 +29,13 @@ export interface MountedConversationReady {
   readonly setPlaceholder: (label: string) => void;
 }
 
-/** ui-renderer 模块面（probe 的 loadDshUiRenderer 同款形状；此处独立实现避免单测 import .tsx）。 */
-interface UiRendererMod {
-  readonly inject: readonly string[];
-  readonly apply: (ctx: Cordis.Context) => void;
-}
-
-/** 从 ModuleLoader 捕获 ui-renderer 工厂并实例化（与 dsh-client-probe.tsx 同链路；js 端 node 可直接加载）。 */
-async function loadUiRendererMod(): Promise<UiRendererMod> {
-  const req = (await import('module')).createRequire(import.meta.url);
-  const clientPath = req.resolve('@deepseek-ai/dsh-client-ui-renderer/client');
-  let factory: ((require: (s: string) => unknown) => unknown) | null = null;
-  const prevWin = (globalThis as Record<string, unknown>).window;
-  const fakeWin = { __ModuleLoader__: { load(entry: { id?: string; factory?: unknown }) { if (entry?.id === '@deepseek-ai/dsh-client-ui-renderer') factory = entry.factory as ((require: (s: string) => unknown) => unknown); } } };
-  (globalThis as Record<string, unknown>).window = fakeWin;
-  try { await import(pathToFileURL(clientPath).href); } finally { if (prevWin === undefined) delete (globalThis as Record<string, unknown>).window; else (globalThis as Record<string, unknown>).window = prevWin; }
-  if (!factory) throw new Error('ui-renderer factory was not registered via __ModuleLoader__');
-  const factoryFn = factory as ((require: (s: string) => unknown) => unknown);
-  const [cordisMod, slotsMod, react, reactDom, reactDomClient, jsx] = await Promise.all([
-    import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-client-ui-slots'), import('react'), import('react-dom'), import('react-dom/client'), import('react/jsx-runtime'),
-  ]);
-  const exportsObj = factoryFn((spec: string) => {
-    const deps: Record<string, unknown> = { '@deepseek-ai/cordis': cordisMod, '@deepseek-ai/dsh-client-ui-slots': slotsMod, react, 'react-dom': reactDom, 'react-dom/client': reactDomClient, 'react/jsx-runtime': jsx };
-    if (!(spec in deps)) throw new Error('unexpected require: ' + spec);
-    return deps[spec];
-  }) as { inject?: readonly string[]; apply?: (ctx: Cordis.Context) => void } | null;
-  if (!exportsObj || typeof exportsObj.apply !== 'function' || !Array.isArray(exportsObj.inject)) throw new Error('ui-renderer exports shape unexpected');
-  return { inject: exportsObj.inject, apply: exportsObj.apply };
-}
-
-function pathToFileURL(p: string): URL { return new URL('file://' + p); }
-
 export async function mountConversationReady(
   container: HTMLElement,
   target: SeatTarget,
   datasource: ConversationDataSource = createSeatConversationDataSource(target),
   opts: { readonly strictMode?: boolean } = {},
 ): Promise<MountedConversationReady> {
-  const uiRendererMod = await loadUiRendererMod();
+  const uiRendererMod = await loadDshUiRenderer();
   const ctx = new Cordis.Context();
   const fiber = ctx.plugin({
     name: 'wm.s2.conversation.host',
@@ -126,4 +96,4 @@ export async function mountConversationReady(
 // TODO(conversation-live)：
 // 1. import ui-conversation 组件替换 Placeholder（装载链/installScope/register/mount 全不动）；
 // 2. binding 形状按 rc.5 包实际消费核对（键名、字段）；
-// 3. 挂载入口接到 App.tsx 的席位会话 drawer 路径（现走自研 drawer，live 段二选一或并存）。
+// 3. （已接）团队页的席位会话入口按开关走这里，见 pages/team/DshConversationDrawer.tsx；缺省仍走自研 drawer。
