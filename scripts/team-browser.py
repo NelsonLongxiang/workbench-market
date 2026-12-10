@@ -505,6 +505,43 @@ with sync_playwright() as p:
     pg.locator('.ant-drawer-close').click()
     expect(panel).to_have_count(0)
 
+    # #1107 D2 第一片：本机开关打开时席位会话走 DSH 装载链。上面整段是开关缺省关时的行为
+    session_state['mode'] = 'ready'
+    page_errors = []
+    on_page_error = lambda e: page_errors.append(str(e))
+    # 「Failed to load resource」是夹具里没拦的接口回 401 的网络日志，和装载无关
+    on_console = lambda m: page_errors.append(m.text) if m.type == 'error' and not m.text.startswith('Failed to load resource') else None
+    pg.on('pageerror', on_page_error)
+    pg.on('console', on_console)
+    pg.evaluate("localStorage.setItem('wm.conversation.dsh', '1')")
+    pg.reload()
+    expect(entrance).to_have_count(1)
+    before_requests = len(requests)
+    host = pg.get_by_test_id('conversation-host')
+    ready = pg.get_by_test_id('s2-conversation-ready')
+    problem = pg.get_by_test_id('conversation-problem')
+    for round_ in ('第一次', '关掉再开'):
+        entrance.click()
+        expect(ready.or_(problem)).to_be_visible(timeout=20000)
+        check(f'D2 开关打开·{round_}：DSH 装载链在真浏览器里挂出视图，自研抽屉内容不出现，没有装载错误',
+              problem.count() == 0 and ready.count() == 1 and '对话界面已装载' in ready.inner_text()
+              and host.get_by_test_id('conversation-seat').get_attribute('data-seat-id') == 'synthetic-seat' and panel.count() == 0,
+              problem.inner_text() if problem.count() else '')
+        pg.locator('.ant-drawer-close').click()
+        expect(host).to_have_count(0)
+        expect(ready).to_have_count(0)
+    check('D2 关掉后视图不残留；占位阶段不向席位发任何读写请求', ready.count() == 0 and len(requests) == before_requests)
+    check('D2 装载和拆除过程页面没有报错', page_errors == [], ' | '.join(page_errors)[:600])
+    pg.remove_listener('pageerror', on_page_error)
+    pg.remove_listener('console', on_console)
+    pg.evaluate("localStorage.removeItem('wm.conversation.dsh')")
+    pg.reload()
+    entrance.click()
+    expect(panel).to_be_visible()
+    check('D2 开关拿掉：回到自研抽屉', host.count() == 0)
+    pg.locator('.ant-drawer-close').click()
+    expect(panel).to_have_count(0)
+
     mine.update(principal='user:yi', members=[], teams=[session_key])
     pg.reload()
     expect(entrance).to_have_count(3)

@@ -1779,5 +1779,23 @@ try {
   ok('S2-ready 装载面：撤销后零残留（卸后 slots/uiRenderer 不在）', ctx.get('uiRenderer') === undefined);
 }
 
+// 17. #1107 D2 第一片：装载器只有一份、宿主在浏览器里能跑、DSH 代码按需加载（真装载在 team-browser.py 里走）
+{
+  const { readdirSync } = await import('node:fs');
+  const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
+  const sources = walk(resolve('web/src')).filter((f) => /\.tsx?$/.test(f)).map((f) => [f.slice(resolve('web/src').length + 1), readFileSync(f, 'utf8')]);
+  const hooking = sources.filter(([, code]) => /\.__ModuleLoader__\s*=/.test(code)).map(([f]) => f);
+  ok('D2 装载器只有一份：web/src 里只有 dsh-ui-renderer-loader.ts 接管 __ModuleLoader__（上游产物只登记一次工厂）',
+    hooking.length === 1 && hooking[0] === 'cordis-shell/dsh-ui-renderer-loader.ts', JSON.stringify(hooking));
+  const hostCode = readFileSync(resolve('web/src/cordis-shell/conversation-host.ts'), 'utf8');
+  ok('D2 宿主不用 Node 专有接口（浏览器里跑得起来），装载走共用入口',
+    !/createRequire|import\(\s*'module'\s*\)|file:\/\//.test(hostCode) && /loadDshUiRenderer\(\)/.test(hostCode));
+  const scoped = sources.filter(([, code]) => /installScope\(\s*'session'/.test(code)).map(([f]) => f).sort();
+  ok('D2 会话作用域只由对话宿主装（另一处是 E1 探针），没有第二条装载路径',
+    JSON.stringify(scoped) === JSON.stringify(['cordis-shell/conversation-host.ts', 'cordis-shell/dsh-client-probe.tsx']), JSON.stringify(scoped));
+  const staticImporters = sources.filter(([, code]) => /^import (?!type)[^;]*from '[^']*cordis-shell\/(conversation-host|dsh-ui-renderer-loader)/m.test(code)).map(([f]) => f);
+  ok('D2 页面只按需 import 对话宿主，不进首屏包', staticImporters.length === 0, JSON.stringify(staticImporters));
+}
+
 console.log(`\ncordis-shell-step1-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
