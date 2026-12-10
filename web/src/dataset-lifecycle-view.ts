@@ -43,9 +43,10 @@ export function asActive(body: unknown): ActiveDataset[] | null {
 /** 两张表的最小宽度：定宽列之和再给「名称」留 180。窄屏下表格横向滚动，不把没定宽的「名称」挤成 0 宽、逐字竖排压到说明上（#1287 走查） */
 export const DATASET_NAME_MIN_WIDTH = 180;
 export const DATASET_TABLE_MIN_WIDTH = {
-  active: 260 + 320 + 100 + 140 + DATASET_NAME_MIN_WIDTH,
-  /** 能编辑说明时操作列多一个按钮，从 140 加宽到 200 */
-  activeDescribe: 260 + 320 + 100 + 200 + DATASET_NAME_MIN_WIDTH,
+  /** #1456 B：操作列加「退回快照…」按钮，两档各从 140/200 加宽到 240/300 */
+  active: 260 + 320 + 100 + 240 + DATASET_NAME_MIN_WIDTH,
+  /** 能编辑说明时操作列多一个按钮，从 240 加宽到 300 */
+  activeDescribe: 260 + 320 + 100 + 300 + DATASET_NAME_MIN_WIDTH,
   retired: 260 + 100 + 100 + 120 + 140 + DATASET_NAME_MIN_WIDTH,
 } as const;
 
@@ -280,3 +281,27 @@ export const ACTION_TEXT: Record<LifecycleAction, { verb: string; done: string }
   retire: { verb: '退役', done: '已退役' },
   restore: { verb: '恢复', done: '已恢复' },
 };
+
+/** #1456 B：退回快照对话框的错误文案（纯函数，页面照它显示）。 */
+export function restoreSnapshotError(status: number, body: unknown): string {
+  const code = (body as { error?: unknown } | null)?.error;
+  if (status === 403) return '没有退回快照的授权（bench-store.snapshot-restore）';
+  if (status === 404 && code === 'snapshot_not_found') return '这份快照已经不在了（可能被淘汰档清掉），刷新清单后另选一份';
+  if (status === 404) return '数据集或快照不存在，刷新后重试';
+  if (status === 400) return typeof (body as { message?: unknown } | null)?.message === 'string' ? (body as { message: string }).message : '请求不完整，稍后再试';
+  if (status === 409) return '有别的写入正在进行，稍后再试';
+  if (status === 0) return '读不到服务，请检查网络后重试';
+  return '退回没有完成，稍后再试';
+}
+/** #1456 B：快照清单应答整形（纯函数）：不是数组/缺字段当读不到；行数必须是数。 */
+export function asSnapshots(body: unknown): { id: number; reason: string; row_count: number; at: number }[] | null {
+  const rows = (body as { snapshots?: unknown } | null)?.snapshots;
+  if (!Array.isArray(rows)) return null;
+  const out: { id: number; reason: string; row_count: number; at: number }[] = [];
+  for (const r of rows) {
+    const o = r as Record<string, unknown>;
+    if (typeof o?.id !== 'number' || typeof o?.reason !== 'string' || typeof o?.row_count !== 'number' || typeof o?.at !== 'number') return null;
+    out.push({ id: o.id, reason: o.reason, row_count: o.row_count, at: o.at });
+  }
+  return out;
+}
