@@ -1621,7 +1621,7 @@ export class BenchStoreCore {
       const backup = ds.row_count > 0 ? (await this.takeSnapshot(ds, 'before-restore', c, snapshotId)).id : undefined;
       await this.conn.run(`DELETE FROM ${physTable(ds.name)}`);
       // 一批一批放回去，不把整份快照读进内存；中途出错由事务整个回滚
-      let after = -1, restored = 0;
+      let after = -1;
       for (;;) {
         this.conn.check('退回快照的中途');
         const page = await this.conn.all('SELECT seq, row FROM bs_snapshot_rows WHERE snapshot_id = ? AND seq > ? ORDER BY seq LIMIT 500', [snapshotId, after]);
@@ -1632,17 +1632,17 @@ export class BenchStoreCore {
         // #1247 评审必改 1：退回快照也是往表里放行，引用同样要过守卫——否则「先撤回签认、再删行、再退回」就绕过去了
         await this.checkRefs(ds, checkedRows);
         await this.insert(ds, checkedRows);
-        restored += rows.length;
       }
-      // 放回去的行数和快照记的对不上就整个回滚，不能报成功
-      if (restored !== want) throw new BenchError('conflict', `快照 #${snapshotId} 应放回 ${want} 行，实际放回 ${restored} 行：没有退回，数据没有改动`);
+      // 数目标表里实有几行，不数从快照读出了几行：库可能不报错地跳过某次写入或删除（比如表上有触发器）。
+      // 和快照记的对不上就整个回滚，不能报成功
+      const landed = Number((await this.conn.all(`SELECT COUNT(*) AS n FROM ${physTable(ds.name)}`))[0].n);
+      if (landed !== want) throw new BenchError('conflict', `快照 #${snapshotId} 应放回 ${want} 行，表里实际是 ${landed} 行：没有退回，数据没有改动`);
       // 整轮回填完再核一次：按页核会漏掉「原件在后面页」的情形（评审 R2 的 P12）
       await this.verifyLineage(ds);
-      const checked = { length: restored };
       const bytes = await this.account(ds);
-      await this.conn.run('UPDATE bs_dataset_catalog SET row_count = ?, data_bytes = ?, updated_at = ?, updated_by = ? WHERE name = ?', [checked.length, bytes, c.at, c.actor, ds.name]);
+      await this.conn.run('UPDATE bs_dataset_catalog SET row_count = ?, data_bytes = ?, updated_at = ?, updated_by = ? WHERE name = ?', [landed, bytes, c.at, c.actor, ds.name]);
       await this.change('dataset.restore', ds.name, ds.version, ds.version, { ...c, note: c.note || `退回快照 #${snapshotId}` });
-      return { dataset: ds.name, restored_from: snapshotId, row_count: checked.length, dropped_columns: dropped, snapshot_id: backup };
+      return { dataset: ds.name, restored_from: snapshotId, row_count: landed, dropped_columns: dropped, snapshot_id: backup };
     });
   }
 

@@ -7,6 +7,7 @@
  * 一、小集（名额 5 份）退回最旧的一份。
  * 二、大集（行数过 bigRows，名额 2 份）退回最旧的一份，含「替换前的上一代」固定占着一份的情形。
  * 三、快照缺行时：报错，数据和快照清单都不动。
+ * 四、写入或清表被库静默跳过（不报错）时：按目标表实有行数核对，报错回滚。
  * 直调台库服务层，合成数据。
  */
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -18,7 +19,7 @@ const DIR = mkdtempSync(resolve('tmp/bench-restore-target-'));
 process.env.DATA_DIR = DIR;
 const { benchStore, closeBenchStores } = await import('../server/src/services/bench-store.ts');
 const { benchFile } = await import('../server/src/services/bench-store-core.ts');
-const { BENCH_LIMITS } = await import('../server/src/bench-query.ts');
+const { BENCH_LIMITS, physCol, physTable } = await import('../server/src/bench-query.ts');
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${typeof extra === 'string' ? extra : JSON.stringify(extra)}`); } };
@@ -110,6 +111,28 @@ try {
     ok('报错（conflict），说明记了几行、实有几行', r.error?.code === 'conflict' && /3 行/.test(r.error.message) && /2 行/.test(r.error.message), r.error?.message ?? r.value);
     ok('数据没动', JSON.stringify(await idsOf(s)) === '[1,2,3,4]', await idsOf(s));
     ok('快照清单没多没少', JSON.stringify((await s.snapshots('t')).map((x) => x.id)) === JSON.stringify([snap.id]), await s.snapshots('t'));
+  }
+
+  console.log('四、写入或清表被库静默跳过：报错，什么都不动');
+  const idCol = physCol('id');
+  for (const [bench, label, trigger] of [
+    ['skip-all', '插入全部被跳过', `BEFORE INSERT ON ${physTable('t')}`],
+    ['skip-one', '插入少了一行', `BEFORE INSERT ON ${physTable('t')} WHEN NEW.${idCol} = 2`],
+    ['skip-delete', '清表时有一行没删掉', `BEFORE DELETE ON ${physTable('t')} WHEN OLD.${idCol} = 4`],
+  ]) {
+    let s = await dataset(bench);
+    await s.append('t', [{ id: 1, v: 'a' }, { id: 2, v: 'b' }, { id: 3, v: 'c' }], ctx());
+    await s.snapshot('t', ctx());
+    await s.append('t', [{ id: 4, v: 'd' }], ctx());
+    const [snap] = await s.snapshots('t');
+    await closeBenchStores();
+    const db = new DatabaseSync(benchFile(join(DIR, 'bench-stores'), bench));
+    db.exec(`CREATE TRIGGER zz_silent ${trigger} BEGIN SELECT RAISE(IGNORE); END`);
+    db.close();
+    s = await benchStore(bench);
+    const r = await attempt(s.restore(snap.id, ctx()));
+    ok(`${label}：报错（conflict），不报成功`, r.error?.code === 'conflict' && /3 行/.test(r.error.message), r.error?.message ?? r.value);
+    ok(`${label}：数据没动、快照清单没变`, JSON.stringify(await idsOf(s)) === '[1,2,3,4]' && JSON.stringify((await s.snapshots('t')).map((x) => x.id)) === JSON.stringify([snap.id]), { ids: await idsOf(s), snaps: await s.snapshots('t') });
   }
 } finally {
   await closeBenchStores();
