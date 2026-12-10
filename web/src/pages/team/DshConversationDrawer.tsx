@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Drawer, Popconfirm } from 'antd';
+import { Alert, Button, Drawer, Popconfirm, Radio } from 'antd';
 import type { SeatTarget } from '../../seat-session';
 
 /**
@@ -34,6 +34,9 @@ function ConversationHost({ target }: { target: SeatTarget }) {
   const turn = useRef(0);
   /** 对话界面装好、第一页读回来了 */
   const [ready, setReady] = useState(false);
+  /** 回车是排队还是发给当前轮；每次打开从排队起 */
+  const [mode, setMode] = useState<'queue' | 'steer'>('queue');
+  const apply = useRef<((mode: 'queue' | 'steer') => void) | null>(null);
   useEffect(() => {
     const parent = box.current;
     if (!parent) return;
@@ -47,6 +50,7 @@ function ConversationHost({ target }: { target: SeatTarget }) {
     setStop(null); setStopping(false); setOutcome(null);
     turn.current += 1;
     setReady(false);
+    setMode('queue'); apply.current = null;
     void (async () => {
       try {
         const { mountSeatConversation } = await import('../../cordis-shell/conversation-host.ts');
@@ -56,6 +60,7 @@ function ConversationHost({ target }: { target: SeatTarget }) {
         dispose = mounted.dispose;
         setStop(() => mounted.stop);
         setReady(true);
+        apply.current = mounted.setSendMode;
       } catch (e) {
         if (!gone) setProblem('对话界面装载失败：' + (e instanceof Error ? e.message : String(e)));
       }
@@ -84,6 +89,12 @@ function ConversationHost({ target }: { target: SeatTarget }) {
       </Popconfirm>
       {outcome && <Alert showIcon type={outcome.ok ? 'success' : 'warning'} message={outcome.text} data-testid="conversation-action-result" />}
       <div ref={box} />
+      <div>
+        <span>回车发送时：</span>
+        <Radio.Group size="small" optionType="button" value={mode} data-testid="conversation-send-mode"
+          options={[{ value: 'queue', label: '加入队列' }, { value: 'steer', label: '发给当前轮' }]}
+          onChange={(e) => { const next = e.target.value as 'queue' | 'steer'; setMode(next); apply.current?.(next); }} />
+      </div>
     </div>
   );
 }

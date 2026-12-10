@@ -64,14 +64,14 @@ function fakeSource() {
 }
 
 /** 起一份：Cordis 上下文 + 适配层 + 上游拼装器 + 两种节点 */
-async function open() {
+async function open(extra = {}) {
   const root = new Context();
   const datasource = fakeSource();
   let made = null;
   const fiber = root.plugin({
     name: 'wm.test.seat-conversation',
     apply(ctx) {
-      const seat = createSeatSessions({ sessionId: 'seat-1', datasource, scope: ctx });
+      const seat = createSeatSessions({ sessionId: 'seat-1', datasource, scope: ctx, ...extra });
       const ui = new UiConversation(ctx, seat.sessions);
       registerPlainTextNodes(ui);
       const chat = ui.binding('seat-1').target('chat');
@@ -192,6 +192,14 @@ await test('发送失败时给对话组件的是它要的形状 { error }，刷�
   assert.equal(state(), null);
   await s.seat.binding.session.prompt([{ type: 'image' }], 'queue');
   assert.equal(typeof state()?.error?.code, 'string');
+});
+
+await test('选了发送方式就按选的发（输入框自己总说排队）；没选就照它说的', async () => {
+  let chosen;
+  const s = await open({ sendMode: () => chosen });
+  const say = (text) => s.seat.binding.session.prompt([{ type: 'text', text }], 'queue');
+  await say('甲'); chosen = 'steer'; await say('乙'); chosen = 'queue'; await say('丙');
+  assert.deepEqual(s.datasource.calls.filter((c) => c[0] === 'send'), [['send', 'queue', '甲'], ['send', 'steer', '乙'], ['send', 'queue', '丙']]);
 });
 
 await test('停止走接口的 stop；改名、改队列、读附件如实说不支持', async () => {

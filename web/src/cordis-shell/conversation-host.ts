@@ -33,6 +33,8 @@ export interface MountedSeatConversation {
   readonly refresh: () => Promise<void>;
   /** 停掉当前轮，排队的保留。返回给人看的结果 */
   readonly stop: () => Promise<{ ok: boolean; text: string }>;
+  /** 之后在输入框里回车，是排队还是发给当前轮 */
+  readonly setSendMode: (mode: 'queue' | 'steer') => void;
   readonly dispose: () => Promise<void>;
 }
 
@@ -144,6 +146,7 @@ export async function mountSeatConversation(
     await fiber.await();
   };
   let seat: ReturnType<typeof createSeatSessions<unknown>> | null = null;
+  let sendMode: 'queue' | 'steer' = 'queue';
   let unmount: (() => void) | null = null;
   let disposed = false;
   const dispose = async () => {
@@ -160,7 +163,7 @@ export async function mountSeatConversation(
       name: 'wm.seat.services',
       apply(ctx: any) {
         for (const [name, value] of Object.entries(standIns())) ctx.provide(name, value);
-        seat = createSeatSessions<unknown>({ sessionId: target.seat_id, datasource, scope: ctx });
+        seat = createSeatSessions<unknown>({ sessionId: target.seat_id, datasource, scope: ctx, sendMode: () => sendMode });
         ctx.provide('sessions', seat.sessions);
       },
     });
@@ -205,5 +208,5 @@ export async function mountSeatConversation(
     return r.ok ? { ok: true, text: r.value.text } : { ok: false, text: r.error.message };
   };
   await refresh();
-  return { refresh, stop, dispose };
+  return { refresh, stop, setSendMode: (mode) => { sendMode = mode; }, dispose };
 }

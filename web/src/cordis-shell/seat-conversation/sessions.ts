@@ -53,7 +53,11 @@ const constant = <T>(value: T): Observable<T> => ({ getSnapshot: () => value, su
 const unsupported = (what: string): SeatResult<never> => ({ ok: false, error: { code: 'seat/unsupported', message: `席位会话接口不支持${what}` } });
 
 /** `scope` 是这个会话的 Cordis 上下文：对话组件把按会话的状态挂在它上面，它拆掉时一起清 */
-export function createSeatSessions<Scope>(options: { sessionId: string; datasource: ConversationDataSource; scope: Scope }) {
+export function createSeatSessions<Scope>(options: {
+  sessionId: string; datasource: ConversationDataSource; scope: Scope;
+  /** 人在页面上选的发送方式。对话组件靠「当前轮在不在跑」决定，接口不告诉我们，所以让人选 */
+  sendMode?: () => 'queue' | 'steer' | undefined;
+}) {
   const { sessionId, datasource, scope } = options;
   const abort = new AbortController();
   const eventSource = new SeatEventSource();
@@ -146,7 +150,8 @@ export function createSeatSessions<Scope>(options: { sessionId: string; datasour
         patch({ promptError: refused.ok ? null : { error: refused.error }, promptAttempted: true });
         return refused;
       }
-      const result = await act(() => datasource.send(content.map((part) => part.text).join(''), mode, abort.signal));
+      const how = options.sendMode?.() ?? mode;
+      const result = await act(() => datasource.send(content.map((part) => part.text).join(''), how, abort.signal));
       if (!disposed) patch({ promptError: result.ok ? null : { error: result.error }, promptAttempted: true });
       if (result.ok) await refresh();
       return result;
