@@ -1122,3 +1122,24 @@ button.wm-view:focus-visible { outline: 2px solid var(--wm-color-primary); outli
 .wm-pt-card { max-width: 960px; }
 /* MCP 网关：无责任人或长期未用的有效会话行醒目底色（#1221） */
 .ant-table-tbody > tr.wm-row-attention > td { background: var(--wm-color-warning-bg); }
+
+/* #1107 D2：席位会话的 DSH 对话界面。上游组件的样式靠它自己的主题变量，市场没引那一套，
+   这里用市场的变量补上。只认 data- 属性和无障碍名称，不认上游会变的类名。 */
+.wm-dsh-conversation [data-testid=conversation-seat] { color: var(--wm-color-text-secondary); margin-bottom: var(--wm-space-2); }
+/* 上游的面包屑标题栏在这里是空的，只占一截空白 */
+.wm-dsh-conversation header[data-window-drag] { display: none; }
+.wm-dsh-conversation [data-testid=seat-conversation-refresh],
+.wm-dsh-conversation [data-testid=seat-conversation-older] { padding: var(--wm-space-1) var(--wm-space-3); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); background: var(--wm-color-surface); color: var(--wm-color-text); cursor: pointer; }
+.wm-dsh-conversation [data-testid=seat-conversation-refresh]:disabled,
+.wm-dsh-conversation [data-testid=seat-conversation-older]:disabled { color: var(--wm-color-text-disabled); cursor: default; }
+.wm-dsh-conversation [data-testid=seat-conversation-messages] { display: flex; flex-direction: column; gap: var(--wm-space-2); margin: var(--wm-space-3) 0; padding: 0; list-style: none; }
+.wm-dsh-conversation [data-testid=seat-conversation-message] { align-self: flex-start; max-width: 92%; padding: var(--wm-space-2) var(--wm-space-3); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); background: var(--wm-color-surface); overflow-wrap: anywhere; }
+.wm-dsh-conversation [data-testid=seat-conversation-message][data-role=user] { align-self: flex-end; background: var(--wm-color-primary-subtle); }
+.wm-dsh-conversation [data-composer-card] { border: 1px solid var(--wm-color-border-strong); border-radius: var(--wm-radius-lg); padding: var(--wm-space-2) var(--wm-space-3); background: var(--wm-color-surface); }
+.wm-dsh-conversation [data-composer-card]:focus-within { border-color: var(--wm-color-primary); }
+.wm-dsh-conversation [data-composer-input] { min-height: 48px; outline: none; }
+/* 席位会话只发纯文字，这个按钮本来就是灰的 */
+.wm-dsh-conversation button[aria-label="添加文件或调用指令"] { display: none; }
+.wm-dsh-conversation button[aria-label="发送消息"] { display: grid; place-items: center; margin-left: auto; border: 0; border-radius: var(--wm-radius-md); background: var(--wm-color-primary); color: var(--wm-color-surface); cursor: pointer; }
+.wm-dsh-conversation button[aria-label="发送消息"]:disabled { opacity: 0.4; cursor: default; }
+

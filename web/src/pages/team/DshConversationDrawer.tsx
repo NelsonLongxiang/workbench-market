@@ -54,7 +54,7 @@ function ConversationHost({ target }: { target: SeatTarget }) {
     };
   }, [host, team, seat, seat_id]);
   return (
-    <div data-testid="conversation-host">
+    <div data-testid="conversation-host" className="wm-dsh-conversation">
       <div data-testid="conversation-seat" data-seat-id={seat_id}>席位 {seat}</div>
       {problem && <Alert showIcon type="warning" message={problem} data-testid="conversation-problem" />}
       <div ref={box} />
