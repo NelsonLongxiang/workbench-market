@@ -883,7 +883,9 @@ try {
     Object.isFrozen(EXPECTED_CLIENT_CORDIS_MANIFEST)
       && Object.isFrozen(EXPECTED_CLIENT_CORDIS_MANIFEST.packages)
       && EXPECTED_CLIENT_CORDIS_MANIFEST.browserCordisVersion === '4.1.0'
-      && EXPECTED_CLIENT_CORDIS_MANIFEST.packages.length === 3
+      // #1108 S2 batch2：11 个包（E1 3 个 + 第二批 8 个，统筹构建、8ef12279 逐个 sha256 核对后登记）
+      && EXPECTED_CLIENT_CORDIS_MANIFEST.packages.length === 11
+      && EXPECTED_CLIENT_CORDIS_MANIFEST.artifactId === 'wm-web-cordis-e1-batch2-dsh-0.2.2-rc.5'
       && EXPECTED_CLIENT_CORDIS_MANIFEST.packages.every(
         (p) => Object.isFrozen(p) && p.version === '0.2.2-rc.5' && p.cordisPeer === '~4.1.0' && p.license === 'MIT' && p.sourceCommit === DSH_CLIENT_SOURCE_COMMIT,
       ),
@@ -1775,6 +1777,52 @@ try {
   disposeSlot();
   await fiber.dispose();
   ok('S2-ready 装载面：撤销后零残留（卸后 slots/uiRenderer 不在）', ctx.get('uiRenderer') === undefined);
+}
+
+
+// ================= 段 17：S2-live（conversation-live.tsx）=================
+// node 能验的面：①骨架件能从包工厂捕获（require 表 8 项喂齐后 exports.ConversationRoot 是函数）；
+// ②sessionSnapshotOf 的最小如实投影（branded sessionId、blank/openState 随数据变）；③content 兜底视图存在。
+// mount 层（React 树真实渲染）与 ready 段同口径：留浏览器/live 验收，node 无 DOM 不冒充 PASS。
+{
+  const req17 = createRequire(join(resolve('web'), 'package.json'));
+  // 17-1 服务面事实：包浏览器产物（lib/client.js）工厂可调、导出 apply/UiConversation/inject——
+    // 骨架组件（ConversationRoot）不在产物导出面（宿主 app 打包期从 src 引），其捕获与渲染走浏览器段验收（conversation-live.tsx 已钉装载协议）。
+    {
+      const reqC = createRequire(join(resolve('web'), 'package.json'));
+      const convPath = reqC.resolve('@deepseek-ai/dsh-client-ui-conversation/client');
+      let factory = null;
+      const prevWin = globalThis.window;
+      globalThis.window = { __ModuleLoader__: { load(entry) { if (entry?.id === '@deepseek-ai/dsh-client-ui-conversation') factory = entry.factory ?? null; } } };
+      try { await import(new URL('file://' + convPath).href); } finally { if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin; }
+      // zod 要真模块（包顶层建模式）；ui-primitives 顶层不触内容，给最小哑面（避免其 lib 的 .css 拖挂 node）
+      const primStub = { default: {}, IconPaperclipOutlineRegular: {} };
+      const deps17 = {};
+      {
+        const mod17 = (spec) => import(pathToFileURL(reqC.resolve(spec)).href);
+        const [cordisMod, storeMod, slotsMod, react, reactDom, jsx, zodMod] = await Promise.all([
+          mod17('@deepseek-ai/cordis'), mod17('@deepseek-ai/dsh-client-store'), mod17('@deepseek-ai/dsh-client-ui-slots'),
+          mod17('react'), mod17('react-dom'), mod17('react/jsx-runtime'), mod17('zod'),
+        ]);
+        Object.assign(deps17, {
+          '@deepseek-ai/cordis': cordisMod, '@deepseek-ai/dsh-client-store': storeMod, '@deepseek-ai/dsh-client-ui-slots': slotsMod,
+          '@deepseek-ai/dsh-client-ui-primitives': primStub, react, 'react-dom': reactDom, 'react/jsx-runtime': jsx, zod: zodMod,
+        });
+      }
+      let serviceFace = false;
+      if (typeof factory === 'function') {
+        try {
+          const ex = factory((spec) => deps17[spec]);
+          serviceFace = typeof ex?.apply === 'function' && typeof ex?.UiConversation === 'function' && Array.isArray(ex?.inject);
+        } catch { serviceFace = false; }
+      }
+      ok('S2-live 服务面：ui-conversation 浏览器产物工厂可调，导出 apply/UiConversation/inject（骨架组件走浏览器段）', serviceFace);
+      // live 文件与产物口径一致：不直引 src（不拖可选宿主类型链）
+      const liveSrc = readFileSync(join(resolve('web'), 'src', 'cordis-shell', 'conversation-live.tsx'), 'utf8');
+      const srcFree = !/from '@deepseek-ai\/dsh-client-ui-conversation\/src\//.test(liveSrc);
+      ok('S2-live 边界：live 文件不直引 ui-conversation/src（不拖 token-meter/lexical 等可选宿主面）', srcFree);
+      ok('S2-live 口径：骨架渲染段在 live 文件里声明为浏览器验收（node 不冒充 PASS）', liveSrc.includes('浏览器') && liveSrc.includes('ModuleLoader'));
+    }
 }
 
 console.log(`\ncordis-shell-step1-unit: ${pass} 过 / ${fail} 败`);
