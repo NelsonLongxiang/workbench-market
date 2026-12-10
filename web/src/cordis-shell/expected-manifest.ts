@@ -118,15 +118,6 @@ export const EXPECTED_VENDORED_TARBALLS: readonly ExpectedVendoredTarball[] = Ob
     sha256: '395b2df291727994326beb062429cb7a83c15f76a1b81670b02fba2a254f4cef',
     integrity: 'sha512-JBFS1pKuzApEmC/MhRMgCzcvssHnS1EK/y3JY9clMIxmqT8YpdvvZNtpBQTpVYCNcYkvJsjvurOmrYLheXz5Uw==',
   }),
-  Object.freeze({
-    name: '@deepseek-ai/dsh-api-session-controller',
-    version: '0.2.2-rc.5',
-    cordisPeer: '~4.1.0',
-    license: 'MIT',
-    tarball: 'deepseek-ai-dsh-api-session-controller-0.2.2-rc.5.tgz',
-    sha256: 'ebd1218d7d0cbf64c9fc77d4270a5e94b556652e963c24bca31b848135b8702e',
-    integrity: 'sha512-yHHV+NDQlSwFotp2wd5yC0kN9+3SiAEhb3pcLZA4O8KStT7lx0TwZfdIaXmSHeh8cmXUTMsr3IA5G0bRgHegAw==',
-  }),
 ]);
 
 export const EXPECTED_CLIENT_CORDIS_MANIFEST: ExpectedClientCordisManifest = Object.freeze({
@@ -135,7 +126,7 @@ export const EXPECTED_CLIENT_CORDIS_MANIFEST: ExpectedClientCordisManifest = Obj
   artifactId: 'wm-web-cordis-e1-batch2-dsh-0.2.2-rc.5',
   // 由 web/vite-cordis-manifest.mjs#computeWebCordisLockDigest(pnpm-lock.yaml) 按 wm-web-cordis-lock-v1 实时复算
   // 升级 peer 依赖导致 pnpm-lock.yaml 变化时重算：node -e "import('node:fs').then(async fs => console.log((await import('./web/vite-cordis-manifest.mjs')).computeWebCordisLockDigest(fs.readFileSync('pnpm-lock.yaml','utf8'))))"
-  lockDigest: 'sha256:3336ba3563e23b348ef799530ed548424f30d7e8e042ef9afb0ec501fa1e18e0',
+  lockDigest: 'sha256:55c2b78c07ae58e2af76b219236ea3bb0913f583f02170c9d0c984d56909a293',
   packages: Object.freeze([
     Object.freeze({
       name: '@deepseek-ai/dsh-client-ui-slots',
@@ -202,13 +193,6 @@ export const EXPECTED_CLIENT_CORDIS_MANIFEST: ExpectedClientCordisManifest = Obj
     }),
     Object.freeze({
       name: '@deepseek-ai/dsh-client-file-upload',
-      version: '0.2.2-rc.5',
-      cordisPeer: '~4.1.0',
-      license: 'MIT',
-      sourceCommit: DSH_CLIENT_SOURCE_COMMIT,
-    }),
-    Object.freeze({
-      name: '@deepseek-ai/dsh-api-session-controller',
       version: '0.2.2-rc.5',
       cordisPeer: '~4.1.0',
       license: 'MIT',

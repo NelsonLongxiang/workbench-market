@@ -12,7 +12,6 @@
     "@ant-design/icons": "^5.5.2",
     "@ant-design/pro-components": "^2.8.0",
     "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-api-session-controller": "file:./vendor/dsh-client/deepseek-ai-dsh-api-session-controller-0.2.2-rc.5.tgz",
     "@deepseek-ai/dsh-attachment": "0.2.2-rc.5",
     "@deepseek-ai/dsh-brand": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-file-upload": "file:./vendor/dsh-client/deepseek-ai-dsh-client-file-upload-0.2.2-rc.5.tgz",

@@ -35,7 +35,6 @@ export const WEB_CORDIS_LOCK_PACKAGES = Object.freeze([
   '@deepseek-ai/dsh-client-ui-settings',
   '@deepseek-ai/dsh-client-ui-workspace',
   '@deepseek-ai/dsh-client-file-upload',
-  '@deepseek-ai/dsh-api-session-controller',
   'immer',
   'zustand',
 ]);
@@ -51,7 +50,6 @@ const TRACKED_CLIENT_PACKAGES = [
   '@deepseek-ai/dsh-client-ui-settings',
   '@deepseek-ai/dsh-client-ui-workspace',
   '@deepseek-ai/dsh-client-file-upload',
-  '@deepseek-ai/dsh-api-session-controller',
 ];
 
 function sha256Digest(content) {

@@ -884,7 +884,7 @@ try {
       && Object.isFrozen(EXPECTED_CLIENT_CORDIS_MANIFEST.packages)
       && EXPECTED_CLIENT_CORDIS_MANIFEST.browserCordisVersion === '4.1.0'
       // #1108 S2 batch2：11 个包（E1 3 个 + 第二批 8 个，统筹构建、8ef12279 逐个 sha256 核对后登记）
-      && EXPECTED_CLIENT_CORDIS_MANIFEST.packages.length === 11
+      && EXPECTED_CLIENT_CORDIS_MANIFEST.packages.length === 10
       && EXPECTED_CLIENT_CORDIS_MANIFEST.artifactId === 'wm-web-cordis-e1-batch2-dsh-0.2.2-rc.5'
       && EXPECTED_CLIENT_CORDIS_MANIFEST.packages.every(
         (p) => Object.isFrozen(p) && p.version === '0.2.2-rc.5' && p.cordisPeer === '~4.1.0' && p.license === 'MIT' && p.sourceCommit === DSH_CLIENT_SOURCE_COMMIT,
