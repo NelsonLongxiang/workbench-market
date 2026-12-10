@@ -263,8 +263,11 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
       source: 'tasks', label: '任务中心收件（统一待办）',
       list: async (req) => {
         const access = await tasksReadAccess(deps.adminHeaderOk(req), String(req.headers.cookie ?? ''));
-        if (!access.ok) return null;
-        const payload = await collectTasks(sop() as never, access.scope);
+        if (!access.ok) {
+          if (access.http >= 500) throw new Error(access.error);
+          return null;
+        }
+        const payload = await collectTasks(sop() as never, access.scope, 'attention');
         // 同一件事在「等你拍板」里只出现一次，以事项为准：任务中心的任务已经有对应事项的（安排的、旧录入路径发布的都算），
         // 统一待办那一条不再列。只在「关注」聚合这里剔，/api/tasks 本身不变
         const taskIdOf = (id: string) => { const m = /^market:task-([1-9]\d{0,15})$/.exec(id); return m ? Number(m[1]) : null; };
@@ -272,10 +275,8 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
         // 待验收的派单 run：看得到「sop-runs」这个来源的人（能当场验收的），统一待办里的那一条不再列，以「sop-runs」为准
         const accept = sopRunAcceptance && await sopRunAcceptance.allowed(req)
           ? new Set((sop().runsDispatched() as { id: number }[]).map((r) => `market:run-${r.id}`)) : new Set<string>();
-        // #1157：统一待办可读不等于待属主决策；普通 ygl 任务没有待决人契约，默认不投关注。/api/tasks 本身不变。
         const runIdOf = (id: string) => { const m = /^market:run-([1-9]\d{0,15})$/.exec(id); return m ? Number(m[1]) : null; };
         const filtered = payload.tasks
-          .filter((t) => t.source !== 'ygl-trees')
           .filter((t) => t.status !== 'done' && !TASKS_DEDUPED_PREFIXES.some((p) => t.id.startsWith(p)))
           .filter((t) => { const n = taskIdOf(t.id); return n === null || !withItems.has(n); })
           .filter((t) => !accept.has(t.id));
@@ -289,11 +290,14 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
             }
           }
         }
-        return filtered.map((t) => item({
+        const rows = filtered.map((t) => item({
           source: 'tasks', source_id: t.id, category: 'review', title: t.title, waiting_for: t.source,
           since: runSince.get(t.id) ?? '', answers: [], link: t.link ?? null, object: t.project ?? '', // 非 SOP run 的统一待办信封无开始时间；统一待办页已退役（#664），没给链接的就不给
           kind: taskKind(t),
         }));
+        const degraded = [payload.sources.market, payload.sources.a2a]
+          .some((meta) => meta && !meta.ok && meta.error !== 'source_not_authorized');
+        return degraded ? { items: rows, total: rows.length, degraded: true } : rows;
       },
     }),
     provide({

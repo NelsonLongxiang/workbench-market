@@ -12,7 +12,7 @@ import RecentAnswers from '../components/RecentAnswers';
 import ReportGovernanceInbox from '../components/ReportGovernanceInbox';
 import ReportReviewInvitation from '../components/ReportReviewInvitation';
 import { useSearchParams } from 'react-router-dom';
-import { SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, groupCards, isStuck, splitElsewhereStale, stuckTotal, type AttentionItem, type Category } from '../attention-view';
+import { PARTIAL_ATTENTION_EMPTY, SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, groupCards, isStuck, splitElsewhereStale, stuckTotal, type AttentionItem, type Category } from '../attention-view';
 import { decideLine } from '../home-view';
 
 /** 筛的类别和说法（同卡片标签的叫法） */
@@ -32,12 +32,14 @@ export default function Attention() {
   useEffect(() => { let live = true; void canRememberKnowledge().then((v) => { if (live) setCanRemember(v); }); return () => { live = false; }; }, []);
   const [stuckCount, setStuckCount] = useState<number | null>(null);
   const [more, setMore] = useState(false);
+  const [sourceWarnings, setSourceWarnings] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     const r = await getAttention();
     setStatus(r.status);
     setStuckCount(r.stuckCount);
     setMore(r.seatAsksMore);
+    setSourceWarnings(r.sourceWarnings);
     setItems(r.status >= 200 && r.status < 300 ? r.items as unknown as AttentionItem[] : []);
   }, []);
   useEffect(() => { void load(); }, [load, admin]);
@@ -64,13 +66,14 @@ export default function Attention() {
     <div className="wm-home">
       {inviteId && <ReportReviewInvitation key={inviteId} id={inviteId} />}
       <Typography.Paragraph type="secondary" className="wm-home-sum" data-testid="attention-summary">
-        {items === null ? '正在读……' : failed ? (status === 401 ? '请先登录。' : '这会儿读不到等你拍板的事，稍后再试。') : decideLine(all.now.length, allElsewhere.active.length, false, all.proxy.length, stuckTotal(stuckCount, all.stuck.length), allElsewhere.stale.length)}
+        {items === null ? '正在读……' : failed ? (status === 401 ? '请先登录。' : '这会儿读不到等你拍板的事，稍后再试。') : sourceWarnings.length > 0 && items.length === 0 ? PARTIAL_ATTENTION_EMPTY : decideLine(all.now.length, allElsewhere.active.length, false, all.proxy.length, stuckTotal(stuckCount, all.stuck.length), allElsewhere.stale.length)}
       </Typography.Paragraph>
+      {sourceWarnings.length > 0 && <Typography.Paragraph role="status" type="warning" data-testid="attention-attention-degraded">{sourceWarnings.join('，')}。</Typography.Paragraph>}
       {more && !failed && items !== null && <Typography.Paragraph type="secondary" className="wm-caption" data-testid="attention-more">{SEAT_ASKS_MORE}</Typography.Paragraph>}
       {items !== null && !failed && <Segmented value={cat} onChange={(v) => setCat(v as Category | 'all' | 'stuck')} data-testid="attention-filter"
         options={[{ label: `全部 ${items.length}`, value: 'all' }, ...CATS.filter((c) => n(c.key) > 0).map((c) => ({ label: `${c.label} ${n(c.key)}`, value: c.key })), ...(nStuck > 0 ? [{ label: `停太久 ${nStuck}`, value: 'stuck' }] : [])]} />}
       {items === null && <Skeleton active paragraph={{ rows: 4 }} />}
-      {items !== null && !failed && empty && <div className="wm-home-box"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={cat === 'all' ? '眼下没有要你拍板的。' : '这一类没有要你拍板的。'} /></div>}
+      {items !== null && !failed && empty && <div className="wm-home-box"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sourceWarnings.length ? PARTIAL_ATTENTION_EMPTY : cat === 'all' ? '眼下没有要你拍板的。' : '这一类没有要你拍板的。'} /></div>}
       {shown.now.length > 0 && <>
         <div className="wm-sec-h"><h3>等你拍板</h3><span className="wm-sec-n" data-testid="attention-now-n">{shown.now.length}</span></div>
         <div className="wm-decisions" data-testid="attention-now">{shown.now.map(card)}</div>

@@ -300,6 +300,17 @@ export function viaError(status: number, body: unknown): string {
   return '没办成';
 }
 
+/** 降级与不可见分开。只展示来源标签，服务端错误码不进界面。 */
+export function attentionSourceWarnings(sources: unknown): string[] {
+  if (!sources || typeof sources !== 'object' || Array.isArray(sources)) return [];
+  return Object.values(sources).flatMap((meta: { label?: unknown; error?: unknown } | null) =>
+    typeof meta?.label === 'string' && meta.label.trim() && typeof meta.error === 'string' && meta.error
+      ? [`${meta.label}暂时取不到`]
+      : [],
+  );
+}
+export const PARTIAL_ATTENTION_EMPTY = '已获取的来源里没有待办。';
+
 /** AI 员工的提问太多、没列全（#720：sources['seat-asks'].more 只在这个人看得到的提问超过上限时才是 true，只列了按提问先后最早的一批）。
  *  只认严格的 true；没有这一项、不是 true 都当列全了 */
 export const seatAsksMore = (sources: unknown): boolean =>

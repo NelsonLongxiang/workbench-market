@@ -252,14 +252,14 @@ interface A2aStateRow {
   brief?: string; summary?: string; // summary≤160（d7573ca 新增）
 }
 
-async function fetchA2aTasks(): Promise<{ ok: boolean; tasks: TaskEnvelope[]; latencyMs: number }> {
+async function fetchA2aTasks(timeoutMs = 5_000): Promise<{ ok: boolean; tasks: TaskEnvelope[]; latencyMs: number }> {
   const base = config.a2aStateUrl.replace(/\/+$/, '');
   const key = config.a2aApiKey;
   const t0 = Date.now();
   try {
     const r = await fetch(`${base}/__dsh_a2a/state`, {
       headers: key ? { 'X-API-Key': key } : {},
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!r.ok) return { ok: false, tasks: [], latencyMs: Date.now() - t0 };
     const j: any = await r.json();
@@ -299,14 +299,16 @@ async function fetchA2aTasks(): Promise<{ ok: boolean; tasks: TaskEnvelope[]; la
 }
 
 /** #324: query only authorized sources; no cross-user payload cache or in-flight sharing. */
-export async function collectTasks(sop: SopServiceLike, scope: TasksReadScope): Promise<TasksPayload> {
+export async function collectTasks(sop: SopServiceLike, scope: TasksReadScope, view: 'inbox' | 'attention' = 'inbox'): Promise<TasksPayload> {
   if (!scope?.subject || typeof scope.admin !== 'boolean' || (scope.yglProjects !== 'all' && !Array.isArray(scope.yglProjects)) || (scope.marketRunIds !== 'all' && !Array.isArray(scope.marketRunIds))) throw new Error('tasks_scope_required');
   if (!scope.admin && (scope.yglProjects === 'all' || scope.marketRunIds === 'all' || scope.a2a)) throw new Error('tasks_scope_invalid');
   const authorizedMarket = scope.marketRunIds === 'all' || scope.marketRunIds.length > 0;
   const [yglResult, marketResult, a2aResult] = await Promise.allSettled([
-    execYglTasks(scope.yglProjects),
+    // Attention 已过滤所有 ygl 条目（#1157）。跳过枚举和逐项目子进程，免得它们耗尽首页的来源预算。
+    view === 'inbox' ? execYglTasks(scope.yglProjects) : Promise.resolve({ ok: false, tasks: [], latencyMs: 0, error: 'source_not_requested' }),
     Promise.resolve().then(() => authorizedMarket ? [...marketTasks(sop, scope), ...(scope.admin ? changeRequestTasks() : [])] : []),
-    a2aEnabled() && scope.a2a ? fetchA2aTasks() : Promise.resolve(null),
+    // 首页的来源总预算 1500ms。给外部 A2A 800ms，留时间给授权和本地处理。
+    a2aEnabled() && scope.a2a ? fetchA2aTasks(view === 'attention' ? 800 : undefined) : Promise.resolve(null),
   ]);
   const ygl = yglResult.status === 'fulfilled' ? yglResult.value : { ok: false, tasks: [], latencyMs: 0, error: 'ygl_source_failed' };
   const market = marketResult.status === 'fulfilled' ? marketResult.value : [];

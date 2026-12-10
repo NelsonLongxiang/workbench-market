@@ -13,7 +13,7 @@ import { adminActive, subscribeAdminToken } from '../admin-token';
 import { ATTENTION_CHANGED, getAttention, getAuthMe } from '../api';
 import { LifecycleStatus, useLifecycleData } from '../components/LifecycleStatus';
 import { readHomepageLines } from '../lifecycle-view';
-import { SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, groupCards, splitElsewhereStale, stuckTotal, type AttentionItem } from '../attention-view';
+import { PARTIAL_ATTENTION_EMPTY, SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, groupCards, splitElsewhereStale, stuckTotal, type AttentionItem } from '../attention-view';
 import { buildRows, splitRows, daysLabel, filterAttention, greeting, stageColumns, summaryLine, decideLine, downLine, DECIDE_DOWN, toggleFocus, type Focus } from '../home-view';
 
 export default function Home() {
@@ -29,6 +29,7 @@ export default function Home() {
   /** 停太久的一共几件（服务端的 counts.stuck_count） */
   const [stuckCount, setStuckCount] = useState<number | null>(null);
   const [more, setMore] = useState(false);
+  const [sourceWarnings, setSourceWarnings] = useState<string[]>([]);
   /** 「关注」第一次读回来之前：总结句和卡片区都不写字（不先说「眼下没有要你拍板的」），用骨架 */
   const [attLoaded, setAttLoaded] = useState(false);
   const [focus, setFocus] = useState<Focus>(null);
@@ -39,6 +40,7 @@ export default function Home() {
     setAttDown(r.identityDown);
     setStuckCount(r.stuckCount);
     setMore(r.seatAsksMore);
+    setSourceWarnings(r.sourceWarnings);
     setAttLoaded(true);
     setAttention(r.status >= 200 && r.status < 300 ? r.items as AttentionItem[] : []);
   }, []);
@@ -70,8 +72,9 @@ export default function Home() {
     <div className="wm-home">
       <h1 className="wm-home-hi" data-testid="home-greeting">{greeting(new Date().getHours(), name)}</h1>
       <Typography.Paragraph type="secondary" className="wm-home-sum" data-testid="home-summary" aria-busy={!attLoaded}>
-        {!attLoaded ? null : attDown ? downLine(current ? rows : null) : current ? summaryLine(rows, all.now.length, allElsewhere.active.length, all.proxy.length, stuckN, allElsewhere.stale.length) : decideLine(all.now.length, allElsewhere.active.length, false, all.proxy.length, stuckN, allElsewhere.stale.length)}
+        {!attLoaded ? null : attDown ? downLine(current ? rows : null) : sourceWarnings.length > 0 && attention.length === 0 ? PARTIAL_ATTENTION_EMPTY : current ? summaryLine(rows, all.now.length, allElsewhere.active.length, all.proxy.length, stuckN, allElsewhere.stale.length) : decideLine(all.now.length, allElsewhere.active.length, false, all.proxy.length, stuckN, allElsewhere.stale.length)}
       </Typography.Paragraph>
+      {sourceWarnings.length > 0 && <Typography.Paragraph role="status" type="warning" data-testid="home-attention-degraded">{sourceWarnings.join('，')}。</Typography.Paragraph>}
       {attLoaded && !attDown && more && <Typography.Paragraph type="secondary" className="wm-caption" data-testid="home-more">{SEAT_ASKS_MORE}</Typography.Paragraph>}
 
       {(!current || current.objects.length === 0) && <LifecycleStatus {...lifecycle} admin={admin} label="在走的线"
@@ -117,7 +120,7 @@ export default function Home() {
         // 不用空态的图（那是「没有」的意思），写清是取不到
         ? <div className="wm-home-box wm-home-down" data-testid="home-decide-down"><DisconnectOutlined /><span>{DECIDE_DOWN}</span></div>
         : cards.length === 0
-        ? <div className="wm-home-box"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={focus ? '这一步没有要你拍板的。' : '眼下没有要你拍板的。'} /></div>
+        ? <div className="wm-home-box"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sourceWarnings.length ? PARTIAL_ATTENTION_EMPTY : focus ? '这一步没有要你拍板的。' : '眼下没有要你拍板的。'} /></div>
         : <>
           {now.length > 0 && <div className="wm-decisions" data-testid="decisions-now">{now.map(card)}</div>}
           {proxy.length > 0 && <>

@@ -16,7 +16,8 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
-import { mkdirSync, rmSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -89,7 +90,7 @@ console.log('SEEDED');
 
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
-let child = null, log = '';
+let child = null, a2a = null, log = '';
 try {
   // ---------- 一、注册可撤销 ----------
   {
@@ -143,7 +144,24 @@ try {
   // ---------- 二、隔离实例 ----------
   const data = join(OUT, 'data'), home = join(OUT, 'home');
   mkdirSync(data, { recursive: true }); mkdirSync(home, { recursive: true }); mkdirSync(join(OUT, 'ext'), { recursive: true });
-  const env = { PATH: process.env.PATH, HOME: home, DATA_DIR: data, NODE_ENV: 'test', ADMIN_TOKEN, REDIS_URL: '', MCP_GATEWAY: 'on', WM_CONTROL_PORT: '0', IDENTITY_SEAM_ROOT: ROOT, WM_EXTENSIONS_DIR: join(OUT, 'ext'), MARKET_PUBLIC_URL: 'http://market.synthetic.invalid' };
+  // #1479：启用两个本机夹具。到专项用例时才让它们变慢。
+  const slowYgl = join(OUT, 'slow-ygl'), calledYgl = join(OUT, 'called-ygl');
+  const yglHome = join(OUT, 'ygl'), yglCli = join(OUT, 'fake-ygl.mjs');
+  mkdirSync(yglHome);
+  writeFileSync(join(yglHome, 'ygl-trees.db'), '');
+  writeFileSync(yglCli, `import { existsSync, writeFileSync } from 'node:fs';
+    if (process.argv.slice(2, 4).join(' ') === 'project list' && existsSync(${JSON.stringify(slowYgl)})) {
+      writeFileSync(${JSON.stringify(calledYgl)}, 'called');
+      await new Promise(resolve => setTimeout(resolve, 2500));
+    }
+    console.log('[]');`);
+  let slowA2a = false, a2aCalls = 0;
+  a2a = createHttpServer((_req, res) => {
+    a2aCalls++;
+    if (!slowA2a) res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"tasks":[]}');
+  });
+  await new Promise((ok, fail) => { a2a.once('error', fail); a2a.listen(0, '127.0.0.1', ok); });
+  const env = { PATH: process.env.PATH, HOME: home, DATA_DIR: data, NODE_ENV: 'test', ADMIN_TOKEN, REDIS_URL: '', MCP_GATEWAY: 'on', WM_CONTROL_PORT: '0', IDENTITY_SEAM_ROOT: ROOT, WM_EXTENSIONS_DIR: join(OUT, 'ext'), MARKET_PUBLIC_URL: 'http://market.synthetic.invalid', YGL_HOME: yglHome, WM_YGL_CLI: yglCli, A2A_STATE_URL: `http://127.0.0.1:${a2a.address().port}` };
   const seeded = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', SEED], { env, encoding: 'utf8' });
   if (!seeded.stdout.includes('SEEDED')) throw new Error(`造数据失败：${seeded.stderr.slice(-800)}`);
   const port = await freePort();
@@ -228,6 +246,17 @@ try {
   ro.close();
   check(openAsks === bySource(admin, 'seat-asks').length && openAsks === 1, `事件层未答的提问数（${bySource(admin, 'seat-asks').length}）= 事项上 open_asks 的总数（${openAsks}）`);
 
+  writeFileSync(slowYgl, '');
+  const localItems = views['管理员'].items.filter(x => x.source === 'tasks').map(x => x.source_id);
+  const startA2aCalls = a2aCalls;
+  slowA2a = true;
+  const degraded = await get('/api/attention', VIEWERS['管理员']);
+  const seenTasks = degraded.body?.items?.filter(x => x.source === 'tasks').map(x => x.source_id);
+  check(degraded.status === 200 && !existsSync(calledYgl), '关注不启动迟缓的 ygl 项目枚举');
+  check(a2aCalls > startA2aCalls && degraded.body?.sources?.tasks?.error === 'tasks_source_unavailable', 'A2A 超时：任务来源应答带降级标记', show(degraded.body?.sources?.tasks));
+  check(localItems.length > 0 && show(seenTasks) === show(localItems) && degraded.body?.sources?.tasks?.visible === true, 'A2A 超时仍在首页上限内返回完整本地待办和 SOP 运行', show(seenTasks));
+  slowA2a = false;
+
   // 对抗：口令不对、跨站、别的站
   const forged = await get('/api/attention', { ...SAME, cookie: `session_id=${SESSIONS.alpha}`, 'x-admin-token': 'not-the-token' });
   check(forged.status === 200 && !forged.body.sources['change-requests'].visible && forged.body.counts.by_category.glance === 0, '内部员工带一个错的口令：仍然不是管理员，管理员才看得见的来源都不可见', show(forged.body?.sources?.['change-requests']));
@@ -243,6 +272,7 @@ try {
   if (log) console.log(log.slice(-1500));
 } finally {
   if (child && child.exitCode === null) { child.kill('SIGTERM'); await new Promise((r) => { const t = setTimeout(r, 3000); child.once('exit', () => { clearTimeout(t); r(); }); }); if (child.exitCode === null) child.kill('SIGKILL'); }
+  if (a2a?.listening) { a2a.closeAllConnections(); await new Promise(ok => a2a.close(ok)); }
   rmSync(OUT, { recursive: true, force: true });
 }
 

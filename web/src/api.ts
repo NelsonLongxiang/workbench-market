@@ -21,7 +21,7 @@ export function decideReportGovernance(id: string, action: 'confirm' | 'reject',
   });
 }
 import type { WorkItemListPage } from './work-items-view';
-import { seatAsksMore } from './attention-view';
+import { attentionSourceWarnings, seatAsksMore } from './attention-view';
 import type { Cockpit, ExportPayload, PanelConfig, SopApp, SopDefinition, SopRun, SopRunClosureEvent, SopRunDetail, SopRunFile, Summary, Workbench, WorkbenchDraft, WorkbenchType } from './types';
 import { getAdminToken, loginRequired, redirectToLogin } from './admin-token';
 import { IDENTITY_DOWN_TEXT, isIdentityUnavailable } from './identity-status';
@@ -193,7 +193,7 @@ function forgetShared(key: string) { for (const k of [...sharedMemo.keys()]) if 
 /** stuckCount：停太久的一共几件（counts.stuck_count，含超出上限没列出来的）；旧的应答没有就是 null */
 /** seatAsksMore：AI 员工的提问没列全（#720 的 sources['seat-asks'].more） */
 /** readable：正文是完整 JSON，items 数组及条目标识有效；false 不能当作有效空清单。 */
-export type AttentionRead = { status: number; readable: boolean; items: AttentionItemLite[]; total: number | null; identityDown: boolean; stuckCount: number | null; seatAsksMore: boolean };
+export type AttentionRead = { status: number; readable: boolean; items: AttentionItemLite[]; total: number | null; identityDown: boolean; stuckCount: number | null; seatAsksMore: boolean; sourceWarnings: string[] };
 type AttentionItemLite = { source: string; source_id: string; category: string; [k: string]: unknown };
 export function getAttention(): Promise<AttentionRead> {
   return shared('attention', async () => {
@@ -203,8 +203,8 @@ export function getAttention(): Promise<AttentionRead> {
       const raw: unknown = await r.json().catch(() => null);
       const j = (r.ok && raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as { items?: AttentionItemLite[]; counts?: { total?: number; stuck_count?: number }; sources?: unknown };
       const readable = r.ok && Array.isArray(j.items) && j.items.every((item) => item && typeof item === 'object' && typeof item.source === 'string' && typeof item.source_id === 'string');
-      return { status: r.status, readable, items: readable ? j.items! : [], total: readable && typeof j.counts?.total === 'number' ? j.counts.total : null, identityDown: isIdentityUnavailable(r.status, raw), stuckCount: readable && typeof j.counts?.stuck_count === 'number' ? j.counts.stuck_count : null, seatAsksMore: readable && seatAsksMore(j.sources) };
-    } catch { return { status: 0, readable: false, items: [], total: null, identityDown: false, stuckCount: null, seatAsksMore: false }; }
+      return { status: r.status, readable, items: readable ? j.items! : [], total: readable && typeof j.counts?.total === 'number' ? j.counts.total : null, identityDown: isIdentityUnavailable(r.status, raw), stuckCount: readable && typeof j.counts?.stuck_count === 'number' ? j.counts.stuck_count : null, seatAsksMore: readable && seatAsksMore(j.sources), sourceWarnings: readable ? attentionSourceWarnings(j.sources) : [] };
+    } catch { return { status: 0, readable: false, items: [], total: null, identityDown: false, stuckCount: null, seatAsksMore: false, sourceWarnings: [] }; }
   });
 }
 /** 办完一件：清掉「关注」的缓存，再广播（侧栏角标、全景都跟着刷新） */

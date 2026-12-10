@@ -254,6 +254,25 @@ with sync_playwright() as p:
     h_more = pg.locator('[data-testid=home-more]').count()
     check('列全了（没有 more）：两处都不写这一句', a_more == 0 and h_more == 0, (a_more, h_more))
     ctx.close()
+    # #1479：空的部分结果应在两页逐个点名降级来源，不把没权限的来源写成故障。
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900})
+    ctx.add_cookies([{'name': 'session_id', 'value': cfg['lead_session'], 'url': M}])
+    degraded = {'items': [], 'counts': {'total': 0}, 'sources': {
+        'tasks': {'label': '任务中心收件', 'visible': False, 'error': 'tasks_source_unavailable'},
+        'health': {'label': '团队健康', 'visible': False, 'error': 'health_source_unavailable'},
+        'hidden': {'label': '不可见来源', 'visible': False},
+    }}
+    ctx.route('**/api/attention', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(degraded)))
+    for path, page in [('/', 'home'), ('/attention', 'attention')]:
+        pg = ctx.new_page(); pg.goto(M + path)
+        warning = pg.get_by_test_id(page + '-attention-degraded')
+        soft(lambda: warning.wait_for(state='visible'))
+        text = warning.inner_text() if warning.count() else ''
+        check(path + ' 明示每个降级来源', '任务中心收件暂时取不到' in text and '团队健康暂时取不到' in text and '不可见来源' not in text, text)
+        summary = pg.get_by_test_id(page + '-summary').inner_text()
+        check(path + ' 部分来源故障时限定空态范围', summary == '已获取的来源里没有待办。', summary)
+        pg.close()
+    ctx.close()
     # 本机看样子用（CI 不设 WM_SHOT）：三组都有内容、按类别筛过、「不给」展开理由，各截一张 1440
     import os
     shot = os.environ.get('WM_SHOT')
