@@ -209,19 +209,15 @@
     "builtBy": "统筹「工作台市场任务」会话（方案 1，裁卡 wb-b83c8827）",
     "branch": "vendor/dsh-rc5-batch2",
     "commit": "b30b082fa0c9c2f025f11b529bd4a9f4a67da3e6",
-    "sha256VerifiedBy": "8ef12279（git archive 解出后逐个 sha256 与 BATCH2-MANIFEST.json 核对，8/8 一致）",
+    "sha256VerifiedBy": "8ef12279（上游取件时逐个核对 SHA-256，8/8 一致。本批登记 7 个，排除项见 BATCH2-MANIFEST.json 的 excludedFromVendor。）",
     "notInThisTag": [
       "@deepseek-ai/dsh-client-ui-session-status",
       "@deepseek-ai/dsh-client-ui-responsive"
     ],
     "dependencyDecision": {
-      "npmRegistryDependencies": [
-        "@deepseek-ai/schemastery ~3.19.0",
-        "@deepseek-ai/dsh-brand 0.2.2-rc.5",
-        "@deepseek-ai/dsh-typert-protocol 0.2.2-rc.5"
-      ],
-      "rationale": "三者 registry 公开可得（npm view 实测），为运行时依赖故走 npm dependencies、不 vendor 进仓——与 vendoringPolicy（npm tarball 完整性与源码构建不同）一致：vendor 的只是 8 个客户端包本体",
-      "apiSessionControllerHostPeers": "31 个宿主侧 peer 不引入：该包原是 DSH 宿主内控制器，peers 由宿主提供；本仓只走 ui-conversation 前端链路，import 时按 pnpm 警告核对真实用到面，确需再单列"
+      "npmRegistryDependencies": [],
+      "rationale": "本批登记 7 个客户端 tgz。各包的 deepseekDependenciesNotVendored 来自上游构建清单。ui-conversation 及相关依赖留到实际接线时按引用核定。",
+      "apiSessionControllerHostPeers": "api-session-controller 及其宿主侧 peer 已排除。sessions 适配层由 #1107 D2 单独交付。"
     }
   }
 }
