@@ -110,7 +110,7 @@ export type AnswerOutcome = { status: number; body: unknown; duplicate?: boolean
  * 提供方给的条目：一个数组；或者条目有上限时，给出来的那几条和这个人一共有几条（total ≥ items.length）。
  * 数不出一共几条、只知道超了上限的，给 more: true（来源的 sources 里带 more，前端说一句「还有更多」）
  */
-export type AttentionList = AttentionItem[] | { items: AttentionItem[]; total: number; more?: boolean };
+export type AttentionList = AttentionItem[] | { items: AttentionItem[]; total: number; more?: boolean; degraded?: true };
 /** 提供方给的条目（两种形状统一成数组） */
 export const itemsOf = (l: AttentionList | null): AttentionItem[] | null => (l === null ? null : Array.isArray(l) ? l : l.items);
 
@@ -272,7 +272,12 @@ export class AttentionService extends Service {
       if (r.ok) {
         const got = itemsOf(r.raw);
         const total = r.raw === null ? 0 : Array.isArray(r.raw) ? r.raw.length : Math.max(r.raw.total, r.raw.items.length);
-        sources[p.source] = { label: p.label, visible: got !== null, count: total, ...(r.raw !== null && !Array.isArray(r.raw) && r.raw.more ? { more: true as const } : {}) };
+        const meta = r.raw !== null && !Array.isArray(r.raw) ? r.raw : null;
+        sources[p.source] = {
+          label: p.label, visible: got !== null, count: total,
+          ...(meta?.more ? { more: true as const } : {}),
+          ...(meta?.degraded ? { error: `${p.source}_source_unavailable` } : {}),
+        };
         if (got) items.push(...got);
         if (p.stuck) stuck += total;
       } else {

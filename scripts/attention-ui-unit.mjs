@@ -3,6 +3,7 @@
 import {
   STALE_UNASSIGNED_SOP_DAYS,
   STALE_UNASSIGNED_SOP_MS,
+  attentionSourceWarnings,
   answerChoices,
   answerRoute,
   byWaited,
@@ -15,6 +16,13 @@ import {
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
 const NOW = Date.parse('2026-11-11T12:00:00Z');
+ok('降级提示使用所有失败来源的标签，不暴露错误码，权限不可见不算失败', JSON.stringify(attentionSourceWarnings({
+  tasks: { label: '任务中心收件', visible: true, error: 'tasks_source_unavailable' },
+  team: { label: '团队健康', visible: false, error: 'team_source_unavailable' },
+  hidden: { label: '对本用户不可见', visible: false },
+  ready: { label: '正常来源', visible: true },
+})) === '["任务中心收件暂时取不到","团队健康暂时取不到"]');
+ok('旧响应没有来源状态时不显示提示', attentionSourceWarnings(undefined).length === 0);
 
 ok('等了多久：分钟、小时、天', waited('2026-11-11 11:30:00', NOW) === '30 分钟' && waited('2026-11-11T09:00:00Z', NOW) === '3 小时' && waited('2026-11-08 12:00:00', NOW) === '3 天');
 ok('等了多久：空的显示「—」，认不出的原样', waited('', NOW) === '—' && waited('不是时间', NOW) === '不是时间');
