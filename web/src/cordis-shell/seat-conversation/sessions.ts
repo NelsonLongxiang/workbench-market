@@ -170,7 +170,8 @@ export function createSeatSessions<Scope>(options: { sessionId: string; datasour
 
   const binding = { sessionId, session, eventSource, ctx: scope };
 
-  const row = { sessionId, title: '', cwd: '', running: false, retainedBy: { mainView: 1 } };
+  // `id` 和 `retainedBy.mainView` 是上游挑「当前会话」用的
+  const row = { id: sessionId, sessionId, title: '', cwd: '', running: false, retainedBy: { mainView: 1 } };
   const list = constant({ phase: 'ready' as const, ids: [sessionId], byId: { [sessionId]: row } });
   const held = constant({ referenceCount: 1, retainedBy: { mainView: 1 } });
   const notHeld = constant({ referenceCount: 0, retainedBy: {} });

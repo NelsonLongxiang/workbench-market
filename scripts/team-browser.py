@@ -518,19 +518,42 @@ with sync_playwright() as p:
     expect(entrance).to_have_count(1)
     before_requests = len(requests)
     host = pg.get_by_test_id('conversation-host')
-    ready = pg.get_by_test_id('s2-conversation-ready')
     problem = pg.get_by_test_id('conversation-problem')
+    messages = pg.get_by_test_id('seat-conversation-message')
     for round_ in ('第一次', '关掉再开'):
+        before_requests = len(requests)
         entrance.click()
-        expect(ready.or_(problem)).to_be_visible(timeout=20000)
-        check(f'D2 开关打开·{round_}：DSH 装载链在真浏览器里挂出视图，自研抽屉内容不出现，没有装载错误',
-              problem.count() == 0 and ready.count() == 1 and '对话界面已装载' in ready.inner_text()
+        expect(messages.or_(problem).first).to_be_visible(timeout=20000)
+        check(f'D2 开关打开·{round_}：DSH 对话组件画出席位的最新消息（按纯文本），自研抽屉内容不出现',
+              problem.count() == 0 and messages.count() == 1 and '<b>合成最新消息</b>' in messages.inner_text() and messages.locator('b').count() == 0
               and host.get_by_test_id('conversation-seat').get_attribute('data-seat-id') == 'synthetic-seat' and panel.count() == 0,
               problem.inner_text() if problem.count() else '')
+        check(f'D2 开关打开·{round_}：打开只读一次最新页，用的是同一个席位键',
+              requests[before_requests:] == [('read', {**{k: [v] for k, v in seat_key.items()}, 'limit': ['20'], 'chars': ['4000']})], str(requests[before_requests:]))
+        if round_ == '第一次':
+            pg.get_by_test_id('seat-conversation-older').click()
+            expect(messages).to_have_count(2)
+            check('D2 读更早：带 before 游标请求，接在前面', requests[-1][1].get('before') == ['1'] and '合成旧消息' in messages.first.inner_text())
+            composer = host.locator('[contenteditable=true]')
+            composer.click()
+            writes_before = len([1 for k, _ in requests if k == 'write'])
+            pg.keyboard.type('合成对话界面输入')
+            with pg.expect_response(lambda r: r.request.method == 'POST' and '/api/teams/seat-session' in r.url):
+                pg.keyboard.press('Enter')
+            writes = [v for k, v in requests if k == 'write'][writes_before:]
+            check('D2 在 DSH 输入框回车：发一次排队请求到现有接口，带本席位的键和正文',
+                  len(writes) == 1 and writes[0]['action'] == 'queue' and writes[0]['text'] == '合成对话界面输入'
+                  and all(writes[0][k] == v for k, v in seat_key.items()), str(writes))
+            session_state['mode'] = 'off'
+            pg.get_by_test_id('seat-conversation-refresh').click()
+            expect(pg.get_by_test_id('seat-conversation-error')).to_contain_text('对外已断开')
+            check('D2 读不到时：清掉已显示的消息并说明原因', messages.count() == 0)
+            session_state['mode'] = 'ready'
         pg.locator('.ant-drawer-close').click()
         expect(host).to_have_count(0)
-        expect(ready).to_have_count(0)
-    check('D2 关掉后视图不残留；占位阶段不向席位发任何读写请求', ready.count() == 0 and len(requests) == before_requests)
+    after_close = len(requests)
+    pg.wait_for_timeout(500)
+    check('D2 关掉后视图不残留，也不再发请求', messages.count() == 0 and len(requests) == after_close)
     check('D2 装载和拆除过程页面没有报错', page_errors == [], ' | '.join(page_errors)[:600])
     pg.remove_listener('pageerror', on_page_error)
     pg.remove_listener('console', on_console)

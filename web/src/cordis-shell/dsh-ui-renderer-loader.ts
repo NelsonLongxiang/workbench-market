@@ -4,8 +4,9 @@
  * 上游产物 `lib/client.js` 只在**第一次** import 时向 `window.__ModuleLoader__` 登记工厂，模块不会再执行第二遍：
  * 两处各自装载的话，后来的那处拿不到工厂。所以捕获和缓存只能有这一份。浏览器和 Node 单测都能跑（不用 Node 专有接口）。
  */
-import * as Cordis from '@deepseek-ai/cordis';
-import * as DshUiSlots from '@deepseek-ai/dsh-client-ui-slots';
+import type * as Cordis from '@deepseek-ai/cordis';
+import { Service } from '@deepseek-ai/cordis';
+import { SlotCore, SlotOwnershipError, StaleAuthorizationError, resolveSlotLabel, standardHookPropName } from '@deepseek-ai/dsh-client-ui-slots';
 import type * as DshUiRendererTypes from '@deepseek-ai/dsh-client-ui-renderer/client';
 import * as React from 'react';
 import * as ReactDom from 'react-dom';
@@ -31,15 +32,22 @@ interface ModuleLoaderHost {
 
 const DSH_UI_RENDERER_ID = '@deepseek-ai/dsh-client-ui-renderer';
 
+/**
+ * 给上游产物的共享模块**只点名它们实际取用的成员**。整包 `import *` 会让打包器摇不掉树，首屏的 vendor 块跟着变大
+ * （zod 连各语言包一起进去）。上游升级后多取了成员，对话界面的浏览器测试会报错，在这里补上。
+ */
+export const DSH_CORDIS = { Service };
+export const DSH_UI_SLOTS = { SlotCore, SlotOwnershipError, StaleAuthorizationError, resolveSlotLabel, standardHookPropName };
+
 let cachedUiRenderer: DshUiRendererModule | null = null;
 let uiRendererFactory: ModuleLoaderRegistration['factory'] | null = null;
 
 function resolveUiRendererDep(specifier: string): unknown {
   switch (specifier) {
     case '@deepseek-ai/cordis':
-      return Cordis;
+      return DSH_CORDIS;
     case '@deepseek-ai/dsh-client-ui-slots':
-      return DshUiSlots;
+      return DSH_UI_SLOTS;
     case 'react':
       return React;
     case 'react-dom':
@@ -53,20 +61,32 @@ function resolveUiRendererDep(specifier: string): unknown {
   }
 }
 
-/**
- * 装载未改动上游产物（lib/client.js closure-factory）：
- * 无 eval / new Function，仅向工厂注入 6 个显式白名单前端模块，并完整还原既有 __ModuleLoader__。
- */
-export async function loadDshUiRenderer(): Promise<DshUiRendererModule> {
-  if (cachedUiRenderer !== null) return cachedUiRenderer;
+const factories = new Map<string, Promise<ModuleLoaderRegistration['factory']>>();
 
-  if (uiRendererFactory === null) {
+/**
+ * import 一个 DSH 客户端产物，接住它向 `window.__ModuleLoader__` 登记的工厂。每个包只能成功接一次，所以按 id 记住。
+ * 上游产物执行时还装着装载器，执行完把原来的还回去。
+ */
+export function captureDshFactory(id: string, importer: () => Promise<unknown>): Promise<ModuleLoaderRegistration['factory']> {
+  let pending = factories.get(id);
+  if (!pending) {
+    pending = captureOnce(id, importer);
+    factories.set(id, pending);
+    pending.catch(() => factories.delete(id));
+  }
+  return pending;
+}
+
+/** 接管 `__ModuleLoader__` 是全局动作：几个包要一个接一个地装 */
+let queue: Promise<unknown> = Promise.resolve();
+function captureOnce(id: string, importer: () => Promise<unknown>): Promise<ModuleLoaderRegistration['factory']> {
+  const run = queue.then(async () => {
     const host = (typeof window !== 'undefined' ? window : globalThis) as unknown as ModuleLoaderHost;
     const prevLoader = host.__ModuleLoader__;
     let captured: ModuleLoaderRegistration['factory'] | null = null;
     host.__ModuleLoader__ = {
       load(entry: ModuleLoaderRegistration) {
-        if (entry?.id === DSH_UI_RENDERER_ID && typeof entry.factory === 'function') {
+        if (entry?.id === id && typeof entry.factory === 'function') {
           captured = entry.factory;
           return;
         }
@@ -74,16 +94,26 @@ export async function loadDshUiRenderer(): Promise<DshUiRendererModule> {
       },
     };
     try {
-      await import('@deepseek-ai/dsh-client-ui-renderer/client');
+      await importer();
     } finally {
       if (prevLoader === undefined) delete host.__ModuleLoader__;
       else host.__ModuleLoader__ = prevLoader;
     }
-    if (captured === null) {
-      throw new Error(`${DSH_UI_RENDERER_ID}/client did not register its factory`);
-    }
-    uiRendererFactory = captured;
-  }
+    if (captured === null) throw new Error(`${id}/client did not register its factory`);
+    return captured as ModuleLoaderRegistration['factory'];
+  });
+  queue = run.catch(() => {});
+  return run;
+}
+
+/**
+ * 装载未改动上游产物（lib/client.js closure-factory）：
+ * 无 eval / new Function，仅向工厂注入 6 个显式白名单前端模块，并完整还原既有 __ModuleLoader__。
+ */
+export async function loadDshUiRenderer(): Promise<DshUiRendererModule> {
+  if (cachedUiRenderer !== null) return cachedUiRenderer;
+
+  uiRendererFactory ??= await captureDshFactory(DSH_UI_RENDERER_ID, () => import('@deepseek-ai/dsh-client-ui-renderer/client'));
 
   const exportsObj = uiRendererFactory(resolveUiRendererDep) as Partial<DshUiRendererModule> | null;
   if (!exportsObj || typeof exportsObj.apply !== 'function' || !Array.isArray(exportsObj.inject) || typeof exportsObj.SlotRegistry !== 'function') {
