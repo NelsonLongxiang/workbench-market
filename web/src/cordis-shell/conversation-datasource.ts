@@ -38,6 +38,8 @@ export type ConversationPage = {
   readonly to: number;
   readonly total: number;
   readonly stale: boolean;
+  /** 读失败时的原因。`unavailable`＝没权限或席位没了，已经显示的内容该清掉 */
+  readonly problem?: { readonly text: string; readonly unavailable: boolean };
 };
 
 type Result<T> = { ok: true; data: T } | { ok: false; text: string; unavailable: boolean };
@@ -51,7 +53,7 @@ export function createSeatConversationDataSource(target: SeatTarget): Conversati
     readPage: async (before, signal) => {
       // readSeatSession 返回 Result<SessionPage>；不 ok 时把问题归一成空页 + stale（渲染层据 stale 显问题，同自研 drawer 的做法）
       const result = await readSeatSession(target, before, signal);
-      if (!result.ok) return { messages: [], from: 0, to: 0, total: 0, stale: true };
+      if (!result.ok) return { messages: [], from: 0, to: 0, total: 0, stale: true, problem: { text: result.text, unavailable: result.unavailable } };
       const page = result.data;
       return { messages: toMessages(page), from: page.from, to: page.to, total: page.total, stale: page.stale };
     },
