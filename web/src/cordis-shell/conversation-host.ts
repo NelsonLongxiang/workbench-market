@@ -21,7 +21,7 @@ import { array, boolean, enum as zodEnum, number, object, string } from 'zod';
 
 import { createSeatConversationDataSource, type ConversationDataSource } from './conversation-datasource.ts';
 import { captureDshFactory, DSH_CORDIS, DSH_UI_SLOTS, loadDshUiRenderer } from './dsh-ui-renderer-loader.ts';
-import { createSeatSessions, type SeatSnapshot } from './seat-conversation/sessions.ts';
+import { createSeatSessions, type SeatSnapshot, type SentMessage } from './seat-conversation/sessions.ts';
 import { registerPlainTextNodes, type PlainChatSnapshot } from './seat-conversation/plain-text-nodes.ts';
 import type { SeatTarget } from '../seat-session.ts';
 
@@ -88,6 +88,7 @@ function Frame(props: { renderSlot: (name: string, p: object, o: { entryKey: str
 interface ChatViewProps {
   useChat: <T>(select: (s: PlainChatSnapshot | undefined) => T) => T;
   useSession: <T>(select: (s: SeatSnapshot) => T) => T;
+  useSent: <T>(select: (s: readonly SentMessage[]) => T) => T;
   loadOlder: () => void;
   refresh: () => void;
 }
@@ -100,6 +101,7 @@ function ChatView(props: ChatViewProps) {
   const problem = props.useSession((s) => s.openError?.message);
   /** 上一次发送没成。上游自己只弹一下就没了，「请先刷新确认」这种话得留着 */
   const unsent = props.useSession((s) => s.promptError?.error.message);
+  const sent = props.useSent((s) => s);
   const button = (testid: string, label: string, onClick: () => void) =>
     React.createElement('button', { type: 'button', 'data-testid': testid, disabled: loading, onClick }, label);
   return React.createElement(
@@ -124,6 +126,11 @@ function ChatView(props: ChatViewProps) {
         );
       }),
     ),
+    sent.length ? React.createElement('div', { 'data-testid': 'seat-conversation-sent', role: 'status' },
+      React.createElement('div', null, '发出去了，会话里还没看到（点「刷新」更新）：'),
+      React.createElement('ul', null, sent.map((m) => React.createElement('li', { key: m.id, 'data-testid': 'seat-conversation-sent-item' },
+        React.createElement('strong', null, m.how === 'queue' ? '已加入队列' : '已发给当前轮'),
+        React.createElement('div', { style: { whiteSpace: 'pre-wrap' } }, m.text))))) : null,
   );
 }
 
@@ -190,7 +197,7 @@ export async function mountSeatConversation(
           order: 0,
           label: () => '对话',
           inject: (sessionId: string) => ({
-            hooks: { chat: ctx.uiConversation.binding(sessionId).target('chat') },
+            hooks: { chat: ctx.uiConversation.binding(sessionId).target('chat'), sent: seat!.sent },
             loadOlder: () => { void seat!.binding.session.loadOlder(); },
             refresh: () => { void seat!.refresh(); },
           }),

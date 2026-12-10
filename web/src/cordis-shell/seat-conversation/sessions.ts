@@ -16,6 +16,8 @@ export interface Observable<T> {
 }
 
 export interface SeatFailure { readonly code: string; readonly message: string }
+/** 发出去了、会话里还没看到的一句话。接口读不到节点上的队列，这份清单是页面自己记的，关掉就没了 */
+export interface SentMessage { readonly id: number; readonly text: string; readonly how: 'queue' | 'steer' }
 export type SeatResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: SeatFailure };
 
 /** 上游 `SessionSnapshot` 的字段 */
@@ -66,6 +68,23 @@ export function createSeatSessions<Scope>(options: {
   /** 每次整窗重读加一：在它之前发出、之后才回来的读结果一律丢掉 */
   let generation = 0;
   let disposed = false;
+  /** 会话现在有几条（最近一次读到的）。发出去的话只会出现在它之后 */
+  let total = 0;
+  const sent = store<readonly SentMessage[]>([]);
+  /** 每条清单项从第几条起算「出现了」 */
+  const since = new Map<number, number>();
+  /** 已经拿去撤过一条清单项的会话条目：同一条不能撤两次 */
+  const claimed = new Set<number>();
+  let sentIds = 0;
+  /** 节点可能在正文前加一行代输入标记，过长的还会截断，所以认「包含开头那一段」 */
+  const settle = (page: ConversationPage) => {
+    const left = sent.getSnapshot().filter((m) => {
+      const hit = page.messages.find((e) => e.role === 'user' && e.i >= since.get(m.id)! && !claimed.has(e.i) && e.text.includes(m.text.trim().slice(0, 200)));
+      if (hit) { claimed.add(hit.i); since.delete(m.id); }
+      return !hit;
+    });
+    if (left.length !== sent.getSnapshot().length) sent.set(left);
+  };
 
   const snapshot = store<SeatSnapshot>({
     sessionId, pendingSubmissions: [], running: false, subagent: null, removed: false,
@@ -77,7 +96,7 @@ export function createSeatSessions<Scope>(options: {
   const read = async (before: number | undefined): Promise<ConversationPage> => datasource.readPage(before, abort.signal);
   const eventsOf = (page: ConversationPage) => page.messages.flatMap((m) => entryEvents(sessionId, m));
   /** 没权限了或席位没了：已经显示的内容一并清掉 */
-  const withdraw = () => { from = 0; eventSource.replace([], false); };
+  const withdraw = () => { from = 0; eventSource.replace([], false); sent.set([]); since.clear(); };
 
   async function refresh(): Promise<void> {
     if (disposed) return;
@@ -91,6 +110,8 @@ export function createSeatSessions<Scope>(options: {
       return;
     }
     from = page.from;
+    total = page.total;
+    settle(page);
     eventSource.replace(eventsOf(page), from > 0);
     // 重读成功＝人已经能核对上一次到底发没发出去，那句提示收掉
     patch({ openState: 'open', openError: null, promptError: null, hasMore: from > 0, historyWasPartial: from > 0, loadingOlder: false, historyLoadStatus: 'idle', blank: page.total === 0 });
@@ -151,8 +172,15 @@ export function createSeatSessions<Scope>(options: {
         return refused;
       }
       const how = options.sendMode?.() ?? mode;
-      const result = await act(() => datasource.send(content.map((part) => part.text).join(''), how, abort.signal));
+      const text = content.map((part) => part.text).join('');
+      const before = total;
+      const result = await act(() => datasource.send(text, how, abort.signal));
       if (!disposed) patch({ promptError: result.ok ? null : { error: result.error }, promptAttempted: true });
+      if (result.ok && !disposed) {
+        const id = ++sentIds;
+        since.set(id, before);
+        sent.set([...sent.getSnapshot(), { id, text, how }]);
+      }
       if (result.ok) await refresh();
       return result;
     },
@@ -197,6 +225,7 @@ export function createSeatSessions<Scope>(options: {
   return {
     sessions,
     binding,
+    sent: sent as Observable<readonly SentMessage[]>,
     refresh,
     dispose(): void {
       if (disposed) return;
