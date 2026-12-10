@@ -110,7 +110,7 @@ async function tool(srv, token, name, args) {
   const r = await srv.call('POST', '/mcp', { headers: token ? { authorization: `Bearer ${token}` } : {}, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } });
   const res = r.json?.result, text = res?.content?.[0]?.text ?? '';
   let json = null; try { json = JSON.parse(text); } catch { /* 出错时是一句话 */ }
-  return { status: r.status, rpcError: r.json?.error?.code ?? null, isError: res?.isError === true, json, text };
+  return { status: r.status, rpcError: r.json?.error?.code ?? null, rpcMessage: r.json?.error?.message ?? '', isError: res?.isError === true, json, text };
 }
 const listed = async (srv, token) => ((await srv.call('POST', '/mcp', { headers: { authorization: `Bearer ${token}` }, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } })).json?.result?.tools ?? []).map((t) => t.name);
 const BENCH_TOOLS = ['dataset_list', 'dataset_query', 'dataset_snapshots', 'view_get', 'view_versions', 'view_diff', 'dataset_define', 'dataset_replace', 'dataset_upsert', 'dataset_append', 'dataset_delete_rows', 'dataset_snapshot', 'dataset_restore', 'dataset_drop', 'view_put', 'view_rollback'];
@@ -281,6 +281,22 @@ try {
   r = await tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { name: 'x', columns: [{ name: 'a', type: 'text' }] } });
   const r3 = await tool(srv, A.token, 'view_get', { bench: 'demo' });
   check(r.rpcError === -32601 && r3.rpcError === -32601, '没批的工具（写的、别的读的）：不行', { define: r.rpcError, view_get: r3.rpcError });
+  // #1484：读得了这个台的数据、读不了它的视图的会话，只看到一句 Method not found，看不出是缺授权
+  check(/没有调它的授权/.test(r3.rpcMessage) && /access_info/.test(r3.rpcMessage) && /access_request/.test(r3.rpcMessage), '#1484 被拒时说清是授权问题、下一步去哪', r3.rpcMessage);
+  {
+    // 同一句话，一个字都不能差：差了就能探出台在不在、工具有没有
+    const alike = {
+      '台在、没批这个工具': r3,
+      '台在、一个工具都没批': await tool(srv, A.token, 'view_get', { bench: 'other' }),
+      '台不存在': await tool(srv, A.token, 'view_get', { bench: 'no-such-bench-1484' }),
+      '没有这个工具': await tool(srv, A.token, 'no_such_tool', { bench: 'demo' }),
+      '台标识写法不对': await tool(srv, A.token, 'view_get', { bench: '../demo' }),
+      '别的会话': await tool(srv, B.token, 'view_get', { bench: 'demo' }),
+    };
+    const said = Object.fromEntries(Object.entries(alike).map(([k, v]) => [k, `${v.rpcError} ${v.rpcMessage}`]));
+    check(new Set(Object.values(said)).size === 1, '#1484 没授权、台不存在、没有这个工具、写法不对：应答完全相同', said);
+    check(!/demo|other|view_get|no-such|no_such/.test(r3.rpcMessage), '#1484 那句话不带请求里的任何东西', r3.rpcMessage);
+  }
   r = await tool(srv, B.token, 'dataset_list', { bench: 'demo' });
   check(r.rpcError === -32601, '别的会话：不行', r.rpcError);
   r = await tool(srv, A.token, 'dataset_list', { bench: ['demo'] });
