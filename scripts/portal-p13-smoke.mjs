@@ -37,7 +37,7 @@ const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 
 const B = `http://127.0.0.1:${PORT}`;
 try {
   if (!(await waitReady(`${B}/api/health`))) throw new Error('市场实例没起来');
-  const wb = await (await fetch(`${B}/api/workbenches`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'p13', url: `http://127.0.0.1:${TP}/`, type: 'web' }) })).json();
+  const wb = await (await fetch(`${B}/api/workbenches`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'p13', url: `http://127.0.0.1:${TP}/`, type: 'web', description: '用途·p13 门户冒烟台' }) })).json();
   const lg = await fetch(`${B}/go/${wb.id}/login`, { redirect: 'manual' });
   const sc = lg.headers.getSetCookie ? lg.headers.getSetCookie() : [String(lg.headers.get('set-cookie') ?? '')];
   const sid = sc.find((c) => c.startsWith('sid=') && !c.startsWith('__'));

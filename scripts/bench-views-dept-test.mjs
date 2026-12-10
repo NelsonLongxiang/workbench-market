@@ -288,7 +288,7 @@ try {
   check(dOps === 403 && dSales === 200, '部门负责人批：自己部门的台上的批得了，别的部门的批不了', { ops: dOps, sales: dSales });
 
   console.log('九、对应市场登记的台');
-  const mkWb = async (name, path) => (await srv.call('POST', '/api/workbenches', { ...token, body: { name, url: `http://127.0.0.1:9/${path}`, type: 'web' } })).json?.id;
+  const mkWb = async (name, path) => (await srv.call('POST', '/api/workbenches', { ...token, body: { name, url: `http://127.0.0.1:9/${path}`, type: 'web', description: `用途·${name}` } })).json?.id;
   const wbA = await mkWb('合成·登记台甲', 'a'), wbB = await mkWb('合成·登记台乙', 'b');
   const benchOf = async (opts, slug) => (await srv.call('GET', '/api/bench-views', opts)).json?.benches?.find((b) => b.slug === slug);
   const beforeLink = await srv.call('GET', '/api/bench-views', boss);

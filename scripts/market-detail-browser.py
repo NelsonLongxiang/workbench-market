@@ -204,7 +204,7 @@ with sync_playwright() as p:
     # #1086：登记同源卡片，两次点击都走真实的 POST /check。
     req = urllib.request.Request(M + '/api/workbenches', method='POST',
                                  headers={'Content-Type': 'application/json', 'X-Admin-Token': TOK},
-                                 data=json.dumps({'name': '待对应合成卡片', 'url': M + '/use/pending-fixture', 'type': 'web'}).encode())
+                                 data=json.dumps({'name': '待对应合成卡片', 'url': M + '/use/pending-fixture', 'type': 'web', 'description': '用途·待对应合成卡片'}).encode())
     with urllib.request.urlopen(req) as r:
         pending_id = json.load(r)['id']
     pg = b.new_page(viewport={'width': 1440, 'height': 900}); pg.set_default_timeout(10000)

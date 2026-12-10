@@ -459,7 +459,7 @@ try {
   console.log('G9 删卡片的门');
   {
     // 卡片 + 只有报告的台库：先建卡片、开台库，绑、生成一份，然后把数据集和视图以外的都看作数据——这里直接用规模核
-    const card = (await srv.call('POST', '/api/workbenches', { headers: { ...REMOTE, 'x-admin-token': ADMIN_TOKEN }, body: { name: '合成·报告卡', url: 'http://127.0.0.1:9/rep', type: 'web' } })).json?.id;
+    const card = (await srv.call('POST', '/api/workbenches', { headers: { ...REMOTE, 'x-admin-token': ADMIN_TOKEN }, body: { name: '合成·报告卡', url: 'http://127.0.0.1:9/rep', type: 'web', description: '用途·报告卡合成台' } })).json?.id;
     const link = await bv(boss, 'PUT', '/synth-orders/workbench', { workbench_id: card });
     const del = await srv.call('DELETE', `/api/workbenches/${card}`, { headers: { ...REMOTE, 'x-admin-token': ADMIN_TOKEN }, body: { confirm_bench_data: true } });
     const sc = del.json?.bench_data;
@@ -1721,7 +1721,7 @@ try {
       'B18（#1245）支持恢复现行、再次归档与清除单条显示名映射', { unarch: unarch.json, clearOne: clearOne.json });
     // B19：删台时清掉归档标记与台级对象显示名，同名重建后第 1 号报告不被隐藏也不继承旧名（#1250 评审必改 1）
     {
-      const mkCard = await srv.call('POST', '/api/workbenches', { headers: { ...REMOTE, 'x-admin-token': ADMIN_TOKEN }, body: { name: '合成可删台卡片', url: 'http://127.0.0.1:9/recreate', type: 'web' } });
+      const mkCard = await srv.call('POST', '/api/workbenches', { headers: { ...REMOTE, 'x-admin-token': ADMIN_TOKEN }, body: { name: '合成可删台卡片', url: 'http://127.0.0.1:9/recreate', type: 'web', description: '用途·可删台卡片' } });
       const cid = mkCard.json?.id;
       const mkB = await bv(boss, 'POST', '', { slug: 'synth-recreate', title: '合成可删台' });
       const linkB = await bv(boss, 'PUT', '/synth-recreate/workbench', { workbench_id: cid });

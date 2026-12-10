@@ -19,7 +19,7 @@ const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 
 const B = 'http://127.0.0.1:' + PORT;
 try {
   if (!(await waitReady(B + '/api/health'))) throw new Error('Isolated fixture server not ready');
-  const reg = (url, name = 'ADV') => fetch(B + '/api/workbenches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, url }) });
+  const reg = (url, name = 'ADV') => fetch(B + '/api/workbenches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, url, description: '用途·对抗组合成台' }) });
   // S1 SSRF：正例 5+ 拒
   // #258：未登记公网 403 url_not_allowlisted；元数据/混淆主机 403 url_hard_denied（具名码，不只看状态码）
   const NEG = [

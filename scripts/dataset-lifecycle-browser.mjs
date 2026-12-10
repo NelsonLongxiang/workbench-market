@@ -55,7 +55,7 @@ try {
   const seed = legacySeed(join(TMP, 'data', 'workbench-market.db'));
   seed.department('sales', '合成部门');
   seed.grant('user:beta', 'management', 'dept:sales');
-  const card = await call('POST', '/api/workbenches', { body: { name: '合成·示例台', url: 'http://127.0.0.1:9/', type: 'web' } });
+  const card = await call('POST', '/api/workbenches', { body: { name: '合成·示例台', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·数据集生命周期示例台' } });
   if (card.status !== 201 || !Number.isInteger(card.json?.id)) throw new Error('synthetic card setup failed');
   const cardId = card.json.id;
   const reg = await call('POST', '/api/bench-views', { ...mgr, body: { slug: 'demo', title: '合成·示例台', department: 'sales', workbench_id: cardId } });

@@ -43,7 +43,7 @@ const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 
 const B = `http://127.0.0.1:${PORT}`;
 try {
   await waitReady(`${B}/api/health`);
-  const wb = await (await fetch(`${B}/api/workbenches`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'gz', url: `http://127.0.0.1:${TP}/`, type: 'web' }) })).json();
+  const wb = await (await fetch(`${B}/api/workbenches`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'gz', url: `http://127.0.0.1:${TP}/`, type: 'web', description: '用途·gzip 冒烟台' }) })).json();
   // ① gzip 面字节完好（解压后=原文·未被改写）
   const r1 = await fetch(`${B}/go/${wb.id}/`, { headers: { 'accept-encoding': 'gzip' } });
   const raw = Buffer.from(await r1.arrayBuffer());

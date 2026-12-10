@@ -89,7 +89,7 @@ async function boot(name, extraEnv = {}) {
 
 /** 布置现场：一个带密钥的台（本机 CLI 写，免口令） */
 async function seed(srv) {
-  const r = await srv.call('POST', '/api/workbenches', { body: { name: '合成·带密钥', url: `http://127.0.0.1:9/q?token=${SECRET_QUERY}&x=1`, type: 'web', auth: { type: 'bearer', value: SECRET_BEARER } } });
+  const r = await srv.call('POST', '/api/workbenches', { body: { name: '合成·带密钥', url: `http://127.0.0.1:9/q?token=${SECRET_QUERY}&x=1`, type: 'web', description: '用途·导出脱敏合成台', auth: { type: 'bearer', value: SECRET_BEARER } } });
   if (r.status !== 201 && r.status !== 200) throw new Error(`布置现场失败：${r.status} ${r.text.slice(0, 200)}`);
 }
 

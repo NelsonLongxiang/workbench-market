@@ -53,7 +53,7 @@ try {
   // 入口要有视图描述才开得出台（没有视图的台入口照样 404），照 bench-mcp-ui-browser 造一份最小的
   await call('PUT', '/api/bench-views/demo/datasets/visits', { ...mgr, body: { title: '巡检记录', key: ['id'], columns: [{ name: 'id', type: 'integer', label: '编号' }, { name: 'region', type: 'text', label: '区域' }] } });
   const view = await call('PUT', '/api/bench-views/demo/view', { ...mgr, body: { base: 0, note: '合成：首版', doc: { title: '合成·现场', views: [{ key: 'main', title: '总览', blocks: [{ type: 'table', title: '巡检', query: { dataset: 'visits' } }] }] } } });
-  const card = async (name, url) => (await call('POST', '/api/workbenches', { body: { name, url, type: 'web' } }));
+  const card = async (name, url) => (await call('POST', '/api/workbenches', { body: { name, url, type: 'web', description: `用途·${name}` } }));
   const rel = await card('合成·相对地址卡', '/use/demo');
   check(rel.status === 400, '相对地址 /use/… 登记时被准入拒（所以实例里只看本站绝对地址）', [rel.status, rel.text.slice(0, 120)]);
   const abs = await card('合成·本站地址卡', `${base}/use/demo`), abs2 = await card('合成·本站地址卡二', `${base}/use/demo/reports`), far = await card('合成·别处的卡', 'http://127.0.0.1:9/');

@@ -34,7 +34,7 @@ const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 
 const B = `http://127.0.0.1:${PORT}`;
 try {
   if (!(await waitReady(`${B}/api/health`))) throw new Error('市场实例没起来');
-  const wb = await (await fetch(`${B}/api/workbenches`, { method: 'POST', headers: ADMIN, body: JSON.stringify({ name: 'ws', url: `http://127.0.0.1:${SP}/`, type: 'web' }) })).json();
+  const wb = await (await fetch(`${B}/api/workbenches`, { method: 'POST', headers: ADMIN, body: JSON.stringify({ name: 'ws', url: `http://127.0.0.1:${SP}/`, type: 'web', description: '用途·重写冒烟台' }) })).json();
   const id = wb.id;
   const html = await (await fetch(`${B}/go/${id}/`)).text();
   ok('① HTML 资产前缀', html.includes(`/go/${id}/assets/e.js`), html.slice(0, 80));
