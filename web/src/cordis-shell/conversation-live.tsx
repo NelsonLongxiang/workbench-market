@@ -7,7 +7,7 @@
  *   产物导出面不含骨架组件（只有 apply/UiConversation/registry 等服务面），
  *   骨架件由宿主 app 打包期取用，本文件按 ModuleLoader 协议捕获并以 props 直供；
  * - 该「浏览器验收」为未完成项，不得写成已通过。
- *
+ */
 
 import React from 'react';
 // ConversationRoot 骨架件不导出在 client 出口，其 src 直引会把可选宿主面（token-meter/lexical/llm-retry/
