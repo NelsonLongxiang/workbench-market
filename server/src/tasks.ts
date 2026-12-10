@@ -305,7 +305,7 @@ export async function collectTasks(sop: SopServiceLike, scope: TasksReadScope, v
   const authorizedMarket = scope.marketRunIds === 'all' || scope.marketRunIds.length > 0;
   const [yglResult, marketResult, a2aResult] = await Promise.allSettled([
     // Attention 已过滤所有 ygl 条目（#1157）。跳过枚举和逐项目子进程，免得它们耗尽首页的来源预算。
-    view === 'inbox' ? execYglTasks(scope.yglProjects) : Promise.resolve({ ok: false, tasks: [], latencyMs: 0, error: 'source_not_requested' }),
+    view === 'inbox' ? execYglTasks(scope.yglProjects) : Promise.resolve({ ok: false, tasks: [] as TaskEnvelope[], latencyMs: 0, error: 'source_not_requested' }),
     Promise.resolve().then(() => authorizedMarket ? [...marketTasks(sop, scope), ...(scope.admin ? changeRequestTasks() : [])] : []),
     // 首页的来源总预算 1500ms。给外部 A2A 800ms，留时间给授权和本地处理。
     a2aEnabled() && scope.a2a ? fetchA2aTasks(view === 'attention' ? 800 : undefined) : Promise.resolve(null),
