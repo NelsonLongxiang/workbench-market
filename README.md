@@ -96,6 +96,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install playwright==1.57.0
 - `WM_SESSION_MAX_DAYS`（市场会话的绝对上限，天·缺省 365·范围 1～3650·从登录算起怎么续也不超过它·不能小于 `WM_SESSION_IDLE_DAYS`·不合法拒绝启动）
 - `WM_SESSION_TTL_MIN`（已弃用，兼容一个版本：分钟·范围 15～10080；两个新变量都没设时当绝对上限、不续期，和以前一样；和新变量一起设时被忽略；设着就打一行弃用警告；单独设时启动自检多一行 warn `market.login-session.persistence`（登录持久化未生效）·不合法拒绝启动）
 - `WM_APP_DATA_READ`（台数据与附件的读守卫·缺省 `enforce`：`GET /api/apps/<台>/data`、`/files`、`/files/<id>` 要本台的台令牌、管理员（同源）或本机命令行，下载另认本台页面的查看凭证，都不满足 403；`warn`＝上线过渡用，照旧放行，只按路由和调用方类别计数留痕（日志 `source: app-data-read`；进程启动以来的累计次数在带管理口令读 `/api/health` 的 `guard_would_deny.app_data_read` 里，按路由模板 × 调用方类别，不带主体和台名、run 号），过渡完设回 `enforce`；其它值拒绝启动）
+- `WM_APP_READ_GRANTS_MODE`（逐台读授权账本的对照开关·缺省 `off`：设 `shadow` 时，读守卫和三条发行入口——属主个人令牌、席位换票、附件下载票——另问一遍 `canRead` / `canIssue`，按「入口 × 现行结果 × 账本结果 × 原因」计数打日志，**不改变任何放行结果**；账本现在没有持久化来源，看到的是「按账本会被拒」的分布。别的值（含还没实现的 `enforce`）拒绝启动。开 `shadow` 按设计稿 §10.3.4 要属主或发布负责人批准并登记截止日期，单次不超过 7 天）
 - `WM_SOP_RUN_WRITE`（SOP run 的写守卫·缺省 `enforce`：保存一步 `PUT /api/sop/runs/<id>`、完成 `POST …/finish` 要这个 run 的上传令牌 `X-Run-Upload-Token`（run 还在执行）、管理员（同源）或本机命令行，都不满足 403，不分登录门开没开；`warn`＝上线过渡用，照旧放行，只按路由和调用方类别计数留痕（日志 `source: sop-run-write`；进程启动以来的累计次数在带管理口令读 `/api/health` 的 `guard_would_deny.sop_run_write` 里，按路由模板 × 调用方类别，不带主体和台名、run 号），过渡完设回 `enforce`；其它值拒绝启动）
 - `WM_ROLES_FILE`（组织角色的外部声明文件·绝对路径·JSON `{"roles":[…]}`·设了就以它为准，不设用仓库里的通用初始集合·平台内置角色不能被覆盖，同名、循环包含、引用不存在的动作、范围写法不对都拒绝启动）
 - `WM_JUDGMENT_COMPARE`（判定的并行比对·`on` 打开·缺省 `off`·别的值拒绝启动·打开时每个请求应答结束之后算新判定、和旧守卫的结论比，不改应答，并给第一次见到的人迁移 `member`、身份来源说是管理员的再迁移 `admin`（来源记 migration；不自动迁 `management`，管理层由属主单独授，见遗留差异 L6）·CI 和出报告用的实例里开；判定切换（6d）的第 0 步起生产也打开观察，见 [docs/judgment-legacy-differences.md](docs/judgment-legacy-differences.md)）
@@ -393,6 +394,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   app-data-read-scope.ts（#266 D1 首片：自产台列表与附件读取的只读内部 actor-scope 适配层，显式分离主体证据、请求目标与既有守卫裁决，原守卫允许且既有 getApp 成功后才关联稳定台实例，不改现行权限与外部响应）
   issuance-read-scope.ts（#266 D1b 首片：三条既有令牌/票据发行入口——属主个人令牌、席位换票与 MCP 附件短时下载票——的只读内部归属层，显式分离主体证据、目标与既有裁决，恒带 attributionOnly: true 且不记录凭据原文或磁盘路径，不改现行权限与外部响应）
   app-read-grants.ts（#266 D2a 纯内部层：自产台读面四元组只增授权账本、canRead/canIssue 纯判定函数与只增审计账本，显式拒绝 D1/D1b attributionOnly 归属记录并隔离读写发行与同名重建实例，不接路由、不改现行权限与外部响应）
+  app-read-grants-shadow.ts（#266 把 canRead/canIssue 接进读守卫与三条发行入口的对照层，开关 WM_APP_READ_GRANTS_MODE，只计数不裁决）
   app-html.ts（出自产台页面 HTML：注入按台令牌，认得出的人在当前上架版本上再注入提交人票据；出票抛错页面照常不带票据，别的出错回到原样页面并计数）
   seat-messages.ts（事项对话里的席位消息：跟进不进「关注」，在事项页列出、带未读数；看过标已读、回复作为同一 context 的新任务发回）
   cockpit-access.ts（谁能建、改、删驾驶舱：本机命令行和管理员照旧；登录的人交给判定，管理层的预设点名了 cockpit.create / update / delete；写路由、读应答的 can.edit、/api/auth/me 的 can.create_cockpit 都问这一处）

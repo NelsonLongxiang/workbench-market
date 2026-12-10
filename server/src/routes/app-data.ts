@@ -93,7 +93,7 @@ export function registerAppDataRoutes(app: HttpService, deps: AppDataDeps): void
   const resolveTargetApp = (slug: string, scope: AppDataReadScope): AppRow => {
     try {
       const a = getApp(slug);
-      read.onReadScope?.(bindAppDataReadInstance(scope, a));
+      read.onReadScope?.(bindAppDataReadInstance(scope, a), a);
       return a;
     } catch (e) {
       read.onReadScope?.(scope);
