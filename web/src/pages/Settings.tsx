@@ -8,6 +8,7 @@ import { isPatrolOff, patrolDisabledNotice } from '../bench-link-view';
 import type { ExportPayload } from '../types';
 import WmPage from '../components/WmPage';
 import PersonalTokensCard from '../components/PersonalTokensCard';
+import PersonalDelegationsCard from '../components/PersonalDelegationsCard';
 import { shellBoot, shellSelfCheckRecord } from '../cordis-shell/boot-browser';
 
 /** #1108 U3b：本浏览器的外壳自检没通过过才显示（只有次数、原因代号和时刻） */
@@ -131,6 +132,8 @@ export default function Settings() {
     <WmPage subTitle="个人令牌 · 健康巡检 · 导入导出 · 系统信息">
     <Flex vertical gap={16} align="flex-start" className="wm-w-full">
       <PersonalTokensCard />
+      {/* #1107 D1：代办委托（普通人把权限托给自己的助理席位；不发令牌）。紧挨个人令牌，两件事同属「把身份交出去」 */}
+      <PersonalDelegationsCard />
       <Card
         title="健康巡检"
         className="wm-w-full wm-max-w-640"

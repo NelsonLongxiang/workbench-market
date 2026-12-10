@@ -278,6 +278,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/personal-tokens-browser.mjs
+      - name: 设置页「代办委托」真实闭环（#1107 D1：有助理席位的人签·列·撤·读回；请求不带管理口令；没有助理席位的人签不了、看不到别人的）
+        env:
+          PYTHON: python
+        run: node scripts/personal-delegations-browser.mjs
       - name: 原生表格完整导出与来源详情（合成真实接口、实际浏览器下载、4833与1650全匹配、撤权与跨源拒绝）
         env:
           PYTHON: python
@@ -744,6 +748,8 @@ jobs:
         run: node scripts/access-ui-unit.mjs && node scripts/access-1093-cleanup-test.mjs
       - name: 设置页「个人令牌」单测（纯函数——清单、状态与期限、签发表单核对、出错说法；原文不落地、不带管理口令；单列一步）
         run: node scripts/personal-tokens-ui-unit.mjs
+      - name: 设置页「代办委托」单测（#1107 D1 纯函数——候选席位、状态与失效原因、签发表单核对、出错说法；不发令牌、不带管理口令、不 import shell-registry）
+        run: node scripts/personal-delegations-ui-unit.mjs
       - name: 「经验库」页单测（纯数据——四类的先后和说法、认不出的类别不露代号；单列一步）
         run: node scripts/knowledge-ui-unit.mjs
       - name: 「记成经验」单测（纯函数——缺省档不落全公司·要交什么·能不能交·办完的说法·我处理过的·拍板人；单列一步）
