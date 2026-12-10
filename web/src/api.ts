@@ -652,6 +652,16 @@ export async function datasetLifecyclePost(bench: string, name: string, action: 
     return { status: r.status, body: await r.json().catch(() => null) };
   } catch { return { status: 0, body: null }; }
 }
+/** #1456 B：数据集快照清单与「退回到快照」入口。清单是读；退回复用现有 snapshot-restore 授权（write），服务端退回前自动留 before-restore 快照。 */
+export const getDatasetSnapshots = (bench: string, name: string) =>
+  benchViewsGet(`/api/bench-views/${encodeURIComponent(bench)}/datasets/${encodeURIComponent(name)}/snapshots`);
+export async function datasetRestoreSnapshot(bench: string, snapshotId: number, reason: string): Promise<{ status: number; body: unknown }> {
+  const path = `/api/bench-views/${encodeURIComponent(bench)}/restore`;
+  try {
+    const r = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ snapshot_id: snapshotId, note: reason }) });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  } catch { return { status: 0, body: null }; }
+}
 /** #1287 只改数据集说明；base 是页面看到的定义版本，对不上服务端回 409。断网当状态码 0 */
 export async function putDatasetDescription(bench: string, name: string, body: { description: string; base: number }): Promise<{ status: number; body: unknown }> {
   try {

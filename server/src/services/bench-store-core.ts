@@ -105,7 +105,7 @@ export type WriteCtx = { actor: string; at: number; idemKey?: string; idemActor?
  */
 export type Provenance = { area: string; task: string; batch: string; grant: string; upstream?: string[]; supersedes?: (number | null)[] };
 const PROV_TEXT_RE = /^[\x21-\x7e]{1,128}$/;
-export type WriteResult = { dataset: string; op: string; rows: number; row_count: number; data_bytes?: number; snapshot_id?: number; inserted?: number; updated?: number; deleted?: number; duplicate?: boolean; ids?: number[] };
+export type WriteResult = { dataset: string; op: string; rows: number; row_count: number; data_bytes?: number; snapshot_id?: number; rollback?: boolean; rollback_note?: string; inserted?: number; updated?: number; deleted?: number; duplicate?: boolean; ids?: number[] };
 export type DatasetInput = { name: string; title?: string; description?: string; columns: { name: string; type: string; label?: string; required?: boolean; values?: Record<string, string>; auto?: boolean; format?: unknown; scale?: unknown; detail_only?: unknown; ref?: unknown; lineage?: unknown }[]; key?: string[] };
 export type ViewVersion = { version: number; sha256: string; author: string; note: string; at: number; active: boolean };
 export type BenchChange = { kind: string; bench: string; target: string; from: number; to: number; actor: string; at: number };
@@ -1364,7 +1364,7 @@ export class BenchStoreCore {
         await this.conn.run(`DELETE FROM ${physTable(ds.name)}`);
         await this.insert(ds, checked);
         await this.verifyLineage(ds);
-        return { dataset: ds.name, op: 'replace', rows: checked.length, row_count: 0, snapshot_id };
+        return { dataset: ds.name, op: 'replace', rows: checked.length, row_count: 0, snapshot_id, ...(snapshot_id === undefined ? { rollback: false, rollback_note: '本次写入没有退回点：写入前数据集是空的，没有留快照' } : { rollback: true }) };
       });
     });
   }
@@ -1420,7 +1420,7 @@ export class BenchStoreCore {
       await this.checkRefs(ds, checked);
       await this.insert(ds, checked);
       await this.verifyLineage(ds);
-      return { dataset: ds.name, op, rows: checked.length, row_count: 0, inserted: checked.length, ...(ids && ids.length ? { ids } : {}) };
+      return { dataset: ds.name, op, rows: checked.length, row_count: 0, inserted: checked.length, rollback: false, rollback_note: '本次写入没有退回点：追加不留快照；要保险就先 dataset_snapshot 手工留一份', ...(ids && ids.length ? { ids } : {}) };
     });
   }
   /** 按主键有则改、无则加；每行给主键列和必填列，其余给了哪些列就改哪些列 */
@@ -1443,7 +1443,7 @@ export class BenchStoreCore {
         await this.verifyRefGroups(ds, checked.map((r, i) => ({ key: ds.key.map((k) => r.vals[r.cols.indexOf(k)]), cols: r.cols, row: i })));
         await this.verifyLineage(ds);
         const after = Number((await this.conn.all(`SELECT COUNT(*) AS n FROM ${tbl}`))[0].n);
-        return { dataset: ds.name, op: 'upsert', rows: checked.length, row_count: 0, inserted: after - before, updated: checked.length - (after - before) };
+        return { dataset: ds.name, op: 'upsert', rows: checked.length, row_count: 0, inserted: after - before, updated: checked.length - (after - before), rollback: false, rollback_note: '本次写入没有退回点：按主键更新不留快照；要保险就先 dataset_snapshot 手工留一份' };
       });
     });
   }
@@ -1471,7 +1471,7 @@ export class BenchStoreCore {
           if ((n++ & 63) === 0) this.conn.check('核对要删的行');
           if ((await this.conn.all(`SELECT 1 AS x FROM ${tbl} WHERE ${cond} LIMIT 1`, v)).length) { hit = true; break; }
         }
-        if (!hit) return { dataset: ds.name, op: 'delete', rows: keys.length, row_count: 0, deleted: 0 };
+        if (!hit) return { dataset: ds.name, op: 'delete', rows: keys.length, row_count: 0, deleted: 0, rollback: false, rollback_note: '没有删除任何行，数据未变化；本次没有产生退回点' };
         const snapshot_id = (await this.takeSnapshot(ds, 'before-delete', c)).id;
         let deleted = 0;
         for (const v of vals) {
@@ -1480,7 +1480,7 @@ export class BenchStoreCore {
         }
         // 删完也要核：删掉原件会让指向它的派生/副本悬空，这同样是本片要拦的状态
         await this.verifyLineage(ds);
-        return { dataset: ds.name, op: 'delete', rows: keys.length, row_count: 0, deleted, snapshot_id };
+        return { dataset: ds.name, op: 'delete', rows: keys.length, row_count: 0, deleted, snapshot_id, ...(snapshot_id === undefined ? { rollback: false, rollback_note: '本次写入没有退回点：删行前数据集是空的，没有留快照' } : { rollback: true }) };
       });
     });
   }
@@ -1633,7 +1633,7 @@ export class BenchStoreCore {
       const bytes = await this.account(ds);
       await this.conn.run('UPDATE bs_dataset_catalog SET row_count = ?, data_bytes = ?, updated_at = ?, updated_by = ? WHERE name = ?', [checked.length, bytes, c.at, c.actor, ds.name]);
       await this.change('dataset.restore', ds.name, ds.version, ds.version, { ...c, note: c.note || `退回快照 #${snapshotId}` });
-      return { dataset: ds.name, restored_from: snapshotId, row_count: checked.length, dropped_columns: dropped, snapshot_id: backup };
+      return { dataset: ds.name, restored_from: snapshotId, row_count: checked.length, dropped_columns: dropped, snapshot_id: backup, rollback: true, ...(backup === undefined ? { rollback_note: `退回完成。注意：退回前的数据集是空的，这次没有留 before-restore 快照` } : { rollback_note: `退回前的状态已留快照 #${String(backup)}，退错了可以再退回它` }) };
     });
   }
 
