@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Drawer } from 'antd';
+import { Alert, Button, Drawer, Popconfirm } from 'antd';
 import type { SeatTarget } from '../../seat-session';
 
 /**
@@ -26,6 +26,12 @@ function ConversationHost({ target }: { target: SeatTarget }) {
   const { host, team, seat, seat_id } = target;
   const box = useRef<HTMLDivElement>(null);
   const [problem, setProblem] = useState('');
+  /** 停当前轮的动作；对话界面装好了才有 */
+  const [stop, setStop] = useState<(() => Promise<{ ok: boolean; text: string }>) | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const [outcome, setOutcome] = useState<{ ok: boolean; text: string } | null>(null);
+  /** 换了席位，上一个席位迟到的结果不显示 */
+  const turn = useRef(0);
   useEffect(() => {
     const parent = box.current;
     if (!parent) return;
@@ -36,6 +42,8 @@ function ConversationHost({ target }: { target: SeatTarget }) {
     // 拆的时候让开当前这一轮 React 提交：里面是另一个 React 根，不能在外层提交中途同步卸掉它
     const release = (d: () => Promise<void>) => setTimeout(() => { void d().finally(() => container.remove()); }, 0);
     setProblem('');
+    setStop(null); setStopping(false); setOutcome(null);
+    turn.current += 1;
     void (async () => {
       try {
         const { mountSeatConversation } = await import('../../cordis-shell/conversation-host.ts');
@@ -43,6 +51,7 @@ function ConversationHost({ target }: { target: SeatTarget }) {
         const mounted = await mountSeatConversation(container, { host, team, seat, seat_id });
         if (gone) { release(mounted.dispose); return; }
         dispose = mounted.dispose;
+        setStop(() => mounted.stop);
       } catch (e) {
         if (!gone) setProblem('对话界面装载失败：' + (e instanceof Error ? e.message : String(e)));
       }
@@ -53,10 +62,22 @@ function ConversationHost({ target }: { target: SeatTarget }) {
       else container.remove();
     };
   }, [host, team, seat, seat_id]);
+  async function confirmStop() {
+    if (!stop || stopping) return;
+    const mine = turn.current;
+    setStopping(true); setOutcome(null);
+    const result = await stop();
+    if (mine !== turn.current) return;
+    setStopping(false); setOutcome(result);
+  }
   return (
     <div data-testid="conversation-host">
       <div data-testid="conversation-seat" data-seat-id={seat_id}>席位 {seat}</div>
       {problem && <Alert showIcon type="warning" message={problem} data-testid="conversation-problem" />}
+      <Popconfirm title="停止当前轮？" description="已排队的内容会保留。" okText="停止" cancelText="取消" onConfirm={() => { void confirmStop(); }}>
+        <Button size="small" danger disabled={!stop || stopping} data-testid="conversation-stop">停止当前轮</Button>
+      </Popconfirm>
+      {outcome && <Alert showIcon type={outcome.ok ? 'success' : 'warning'} message={outcome.text} data-testid="conversation-action-result" />}
       <div ref={box} />
     </div>
   );

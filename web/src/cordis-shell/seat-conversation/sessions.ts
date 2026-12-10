@@ -110,14 +110,15 @@ export function createSeatSessions<Scope>(options: { sessionId: string; datasour
     patch({ loadingOlder: false, historyLoadStatus: 'idle', hasMore: from > 0 });
   }
 
-  async function act(run: () => Promise<{ ok: true; data: string } | { ok: false; text: string; unavailable: boolean }>): Promise<SeatResult<{ accepted: true }>> {
+  /** `text` 是接口给的结果原话（发给了当前轮、排上了队、停了、本来就没在跑） */
+  async function act(run: () => Promise<{ ok: true; data: string } | { ok: false; text: string; unavailable: boolean }>): Promise<SeatResult<{ accepted: true; text: string }>> {
     if (disposed) return { ok: false, error: { code: 'seat/closed', message: '会话已关闭' } };
     const result = await run();
     if (!result.ok) {
       if (result.unavailable && !disposed) withdraw();
       return { ok: false, error: { code: 'seat/action-failed', message: result.text } };
     }
-    return { ok: true, value: { accepted: true } };
+    return { ok: true, value: { accepted: true, text: result.data } };
   }
 
   let submissions = 0;
@@ -148,7 +149,7 @@ export function createSeatSessions<Scope>(options: { sessionId: string; datasour
       if (result.ok) await refresh();
       return result;
     },
-    async cancel(): Promise<SeatResult<{ accepted: true }>> {
+    async cancel(): Promise<SeatResult<{ accepted: true; text: string }>> {
       const result = await act(() => datasource.stop(abort.signal));
       if (result.ok) await refresh();
       return result;

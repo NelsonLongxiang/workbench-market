@@ -58,7 +58,7 @@ function fakeSource() {
       return page(Math.max(0, to - 2), to);
     },
     send: async (text, mode) => { calls.push(['send', mode, text]); return { ok: true, data: 'ok' }; },
-    stop: async () => { calls.push(['stop']); return { ok: true, data: 'ok' }; },
+    stop: async () => { calls.push(['stop']); return { ok: true, data: source.stopText ?? 'ok' }; },
   };
   return source;
 }
@@ -173,6 +173,13 @@ await test('带图片或附件的发送被拒，一个请求都不发', async ()
   assert.equal(s.datasource.calls.length, 0);
   await s.close();
 });
+await test('停止的结果原话带回来（停了、还是本来就没在跑）', async () => {
+  const s = await open();
+  s.datasource.stopText = '当前没有可停止的轮次。';
+  const out = await s.seat.binding.session.cancel();
+  assert.deepEqual(out, { ok: true, value: { accepted: true, text: '当前没有可停止的轮次。' } });
+});
+
 await test('停止走接口的 stop；改名、改队列、读附件如实说不支持', async () => {
   const s = await open();
   assert.equal((await s.seat.binding.session.cancel()).ok, true);
