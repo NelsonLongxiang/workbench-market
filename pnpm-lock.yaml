@@ -148,6 +148,9 @@ importers:
         specifier: 4.5.7
         version: 4.5.7(@types/react@18.3.31)(immer@10.2.0)(react@18.3.1)
     devDependencies:
+      '@deepseek-ai/dsh-client-ui-conversation':
+        specifier: 0.2.2-rc.5
+        version: 0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)
       '@types/react':
         specifier: ^18.3.12
         version: 18.3.31
@@ -464,6 +467,11 @@ packages:
   '@deepseek-ai/dsh-client-ui-context-menu@file:web/vendor/dsh-client/deepseek-ai-dsh-client-ui-context-menu-0.2.2-rc.5.tgz':
     resolution: {integrity: sha512-5uYSnnkwxPaRheMJKNEfO/f5522ylreFHd+hpzx3B7HHcgudNHCwqjePtmubQkuI73a6xWXb30NLDV9F4n3ZGw==, tarball: file:web/vendor/dsh-client/deepseek-ai-dsh-client-ui-context-menu-0.2.2-rc.5.tgz}
     version: 0.2.2-rc.5
+    peerDependencies:
+      '@deepseek-ai/cordis': ~4.1.0
+
+  '@deepseek-ai/dsh-client-ui-conversation@0.2.2-rc.5':
+    resolution: {integrity: sha512-WDmtmnpdsoleopdilRi6P7N5VjCaH+Hs2s2xRqr6OG+wYDp2FyWSNPV8zIA6I9iyPVnv8WoPc8Xr9V9Xb/BsiA==}
     peerDependencies:
       '@deepseek-ai/cordis': ~4.1.0
 
@@ -3193,6 +3201,11 @@ snapshots:
   '@deepseek-ai/dsh-client-ui-context-menu@file:web/vendor/dsh-client/deepseek-ai-dsh-client-ui-context-menu-0.2.2-rc.5.tgz(@deepseek-ai/cordis@4.1.0)':
     dependencies:
       '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
+
+  '@deepseek-ai/dsh-client-ui-conversation@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)':
+    dependencies:
+      '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
+      '@deepseek-ai/schemastery': 3.19.0
 
   '@deepseek-ai/dsh-client-ui-layout@file:web/vendor/dsh-client/deepseek-ai-dsh-client-ui-layout-0.2.2-rc.5.tgz(@deepseek-ai/cordis@4.1.0)':
     dependencies:

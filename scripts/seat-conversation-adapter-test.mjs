@@ -1,0 +1,210 @@
+#!/usr/bin/env node
+/**
+ * #1107 D2 适配层：市场的席位会话读页 → `sessions` 服务 → 已发布的 `ui-conversation` 拼装器 → 两种纯文本节点。
+ * 拼装器用的是安装下来的上游产物（`lib/client.js`），不是仿的；只有组件库打了桩（这里不渲染）。全部合成数据。
+ */
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createSeatSessions } from '../web/src/cordis-shell/seat-conversation/sessions.ts';
+import { registerPlainTextNodes } from '../web/src/cordis-shell/seat-conversation/plain-text-nodes.ts';
+
+let passed = 0;
+let failed = 0;
+async function test(name, fn) {
+  try { await fn(); passed++; console.log(`  ✓ ${name}`); }
+  catch (err) { failed++; console.error(`  ✗ ${name}: ${err?.stack ?? err}`); }
+}
+
+const req = createRequire(join(resolve('web'), 'package.json'));
+const load = async (spec) => import(pathToFileURL(req.resolve(spec)).href);
+
+/** 照浏览器里的装载协议拿到上游产物的导出 */
+async function loadUiConversation() {
+  const node = () => ({ setAttribute() {}, appendChild() {}, remove() {}, style: {}, dataset: {} });
+  let factory = null;
+  globalThis.window = { __ModuleLoader__: { load: (entry) => { if (entry.id === '@deepseek-ai/dsh-client-ui-conversation') factory = entry.factory; } } };
+  globalThis.document = { createElement: node, querySelector: () => null, head: node() };
+  await load('@deepseek-ai/dsh-client-ui-conversation/client');
+  const cjs = async (spec) => { const m = await load(spec); return m.default && typeof m.default === 'object' ? { ...m.default, ...m } : m; };
+  const modules = {
+    '@deepseek-ai/cordis': await load('@deepseek-ai/cordis'),
+    '@deepseek-ai/dsh-client-store': await load('@deepseek-ai/dsh-client-store'),
+    '@deepseek-ai/dsh-client-ui-slots': await load('@deepseek-ai/dsh-client-ui-slots'),
+    '@deepseek-ai/dsh-client-ui-primitives': new Proxy({}, { get: (_t, k) => (k === '__esModule' ? false : () => null) }),
+    react: await cjs('react'), 'react-dom': await cjs('react-dom'), 'react/jsx-runtime': await cjs('react/jsx-runtime'), zod: await load('zod'),
+  };
+  return factory((spec) => { if (!(spec in modules)) throw new Error('unexpected require: ' + spec); return modules[spec]; });
+}
+
+const { UiConversation } = await loadUiConversation();
+const { Context } = await load('@deepseek-ai/cordis');
+
+const TOTAL = 6;
+const ENTRIES = Array.from({ length: TOTAL }, (_, i) => ({ i, role: i % 2 ? 'assistant' : 'user', text: `合成第 ${i} 条` }));
+const page = (from, to) => ({ messages: ENTRIES.slice(from, to), from, to, total: TOTAL, stale: false });
+function fakeSource() {
+  const calls = [];
+  const source = {
+    calls,
+    problem: null,
+    gate: null,
+    readPage: async (before) => {
+      calls.push(['read', before]);
+      if (source.gate) await source.gate;
+      if (source.problem) return { messages: [], from: 0, to: 0, total: 0, stale: true, problem: source.problem };
+      const to = before ?? TOTAL;
+      return page(Math.max(0, to - 2), to);
+    },
+    send: async (text, mode) => { calls.push(['send', mode, text]); return { ok: true, data: 'ok' }; },
+    stop: async () => { calls.push(['stop']); return { ok: true, data: 'ok' }; },
+  };
+  return source;
+}
+
+/** 起一份：Cordis 上下文 + 适配层 + 上游拼装器 + 两种节点 */
+async function open() {
+  const root = new Context();
+  const datasource = fakeSource();
+  let made = null;
+  const fiber = root.plugin({
+    name: 'wm.test.seat-conversation',
+    apply(ctx) {
+      const seat = createSeatSessions({ sessionId: 'seat-1', datasource, scope: ctx });
+      const ui = new UiConversation(ctx, seat.sessions);
+      registerPlainTextNodes(ui);
+      const chat = ui.binding('seat-1').target('chat');
+      chat.subscribe(() => {});
+      made = { seat, ui, chat };
+    },
+  });
+  await fiber.await();
+  assert.ok(made, '插件没装起来');
+  const texts = () => (made.chat.getSnapshot()?.nodes ?? []).map((n) => `${n.kind}:${n.kind === 'user' ? n.data.content[0].text : n.data.blocks[0].text}`);
+  return { ...made, datasource, texts, close: async () => { made.seat.dispose(); await fiber.dispose(); } };
+}
+const want = (from, to) => ENTRIES.slice(from, to).map((e) => `${e.role === 'user' ? 'user' : 'assistant-step'}:${e.text}`);
+
+console.log('一、读');
+await test('读最新页：上游拼装器拼出一条用户消息、一条回复，顺序对', async () => {
+  const s = await open();
+  // 取值照上游的 OpenState（cold / loading / open / error），组件按它决定画哪个阶段
+  assert.equal(s.seat.binding.session.getSnapshot().openState, 'loading');
+  await s.seat.refresh();
+  assert.deepEqual(s.texts(), want(4, 6));
+  const snap = s.seat.binding.session.getSnapshot();
+  assert.equal(snap.openState, 'open');
+  assert.equal(snap.hasMore, true);
+  assert.equal(snap.running, false);
+  await s.close();
+});
+await test('读更早的页接在前面，读到头以后不再请求', async () => {
+  const s = await open();
+  await s.seat.refresh();
+  await s.seat.binding.session.loadOlder();
+  assert.deepEqual(s.texts(), want(2, 6));
+  await s.seat.binding.session.loadOlder();
+  assert.deepEqual(s.texts(), want(0, 6));
+  assert.equal(s.seat.binding.session.getSnapshot().hasMore, false);
+  const n = s.datasource.calls.length;
+  await s.seat.binding.session.loadOlder();
+  assert.equal(s.datasource.calls.length, n);
+  await s.close();
+});
+await test('loadThrough 一直往前读到包含那个序号', async () => {
+  const s = await open();
+  await s.seat.refresh();
+  await s.seat.binding.session.loadThrough(1);
+  assert.deepEqual(s.texts(), want(0, 6));
+  await s.close();
+});
+await test('没权限或席位没了：已经显示的内容清掉，状态是 error 并带原因', async () => {
+  const s = await open();
+  await s.seat.refresh();
+  s.datasource.problem = { text: '当前看不到这个席位的会话', unavailable: true };
+  await s.seat.refresh();
+  assert.deepEqual(s.texts(), []);
+  const snap = s.seat.binding.session.getSnapshot();
+  assert.equal(snap.openState, 'error');
+  assert.match(snap.openError.message, /看不到这个席位/);
+  await s.close();
+});
+await test('一时连不上：保留已经显示的内容，只报错', async () => {
+  const s = await open();
+  await s.seat.refresh();
+  s.datasource.problem = { text: '暂时连不上市场', unavailable: false };
+  await s.seat.refresh();
+  assert.deepEqual(s.texts(), want(4, 6));
+  assert.equal(s.seat.binding.session.getSnapshot().openState, 'error');
+  await s.close();
+});
+await test('读更早页还没回来时整窗重读：迟到的那页丢掉', async () => {
+  const s = await open();
+  await s.seat.refresh();
+  let release;
+  s.datasource.gate = new Promise((r) => { release = r; });
+  const older = s.seat.binding.session.loadOlder();
+  s.datasource.gate = null;
+  await s.seat.refresh();
+  release();
+  await older;
+  assert.deepEqual(s.texts(), want(4, 6));
+  assert.equal(s.seat.binding.session.getSnapshot().loadingOlder, false);
+  await s.close();
+});
+
+console.log('二、写');
+await test('插话和排队原样交给接口，发完重读', async () => {
+  const s = await open();
+  for (const mode of ['steer', 'queue']) {
+    const r = await s.seat.binding.session.prompt([{ type: 'text', text: '合成输入' }], mode);
+    assert.equal(r.ok, true);
+  }
+  assert.deepEqual(s.datasource.calls.filter((c) => c[0] === 'send'), [['send', 'steer', '合成输入'], ['send', 'queue', '合成输入']]);
+  assert.equal(s.datasource.calls.at(-1)[0], 'read');
+  await s.close();
+});
+await test('带图片或附件的发送被拒，一个请求都不发', async () => {
+  const s = await open();
+  const r = await s.seat.binding.session.prompt([{ type: 'text', text: 'a' }, { type: 'image' }], 'queue');
+  assert.equal(r.ok, false);
+  assert.equal(r.error.code, 'seat/unsupported');
+  assert.equal(s.datasource.calls.length, 0);
+  await s.close();
+});
+await test('停止走接口的 stop；改名、改队列、读附件如实说不支持', async () => {
+  const s = await open();
+  assert.equal((await s.seat.binding.session.cancel()).ok, true);
+  assert.ok(s.datasource.calls.some((c) => c[0] === 'stop'));
+  for (const call of ['rename', 'updateQueue', 'readAttachment']) assert.equal((await s.seat.binding.session[call]()).ok, false, call);
+  await s.close();
+});
+
+console.log('三、边界');
+await test('一份服务只认自己那个席位', async () => {
+  const s = await open();
+  assert.equal(s.seat.sessions.binding('other'), undefined);
+  assert.equal(s.seat.sessions.scope('other'), undefined);
+  assert.equal(s.seat.sessions.retainInfo('other').getSnapshot().referenceCount, 0);
+  await s.close();
+});
+await test('关掉以后：拿不到 binding，迟到的读结果不再写进来，不再发请求', async () => {
+  const s = await open();
+  let release;
+  s.datasource.gate = new Promise((r) => { release = r; });
+  const pending = s.seat.refresh();
+  const source = s.seat.binding.eventSource;
+  await s.close();
+  release();
+  await pending;
+  assert.equal(source.getSnapshot().entries.length, 0);
+  assert.equal(s.seat.sessions.binding('seat-1'), undefined);
+  const n = s.datasource.calls.length;
+  await s.seat.refresh();
+  assert.equal((await s.seat.binding.session.cancel()).ok, false);
+  assert.equal(s.datasource.calls.length, n);
+});
+
+console.log(`\nseat-conversation-adapter-test: ${passed} 过 / ${failed} 败`);
+process.exit(failed ? 1 : 0);

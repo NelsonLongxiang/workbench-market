@@ -1,0 +1,198 @@
+/**
+ * #1107 D2 适配层：用市场现有的席位会话接口实现 DSH 对话组件要的 `sessions` 服务。
+ *
+ * 只实现 `ui-conversation` 和 `ui-session` 实际调到的成员。一份服务只管一个席位。鉴权和限权都在服务端，
+ * 这里不放宽任何东西：读、插话、排队、停止就是现有的 `/api/teams/seat-session`。
+ *
+ * 接不上的能力（过渡期）：没有运行状态和推送（`running` 恒为 false，要手动 `refresh`）、只有纯文本、
+ * 看不到队列、不能改名和执行命令。
+ */
+import type { ConversationDataSource, ConversationPage } from '../conversation-datasource.ts';
+import { entryEvents, SeatEventSource, SEQ_SPAN } from './events.ts';
+
+export interface Observable<T> {
+  getSnapshot(): T;
+  subscribe(listener: () => void): () => void;
+}
+
+export interface SeatFailure { readonly code: string; readonly message: string }
+export type SeatResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: SeatFailure };
+
+/** 上游 `SessionSnapshot` 的字段 */
+export interface SeatSnapshot {
+  readonly sessionId: string;
+  readonly pendingSubmissions: readonly never[];
+  readonly running: boolean;
+  readonly subagent: null;
+  readonly removed: boolean;
+  readonly openState: 'cold' | 'loading' | 'open' | 'error';
+  readonly openError: SeatFailure | null;
+  readonly hasMore: boolean;
+  readonly historyWasPartial: boolean;
+  readonly loadingOlder: boolean;
+  readonly historyLoadStatus: 'idle' | 'loading' | 'error';
+  readonly promptError: SeatFailure | null;
+  readonly blank: boolean;
+  readonly lastAgentError: null;
+  readonly promptAttempted: boolean;
+  readonly awaitingFirstTurn: boolean;
+}
+
+function store<T>(initial: T) {
+  let value = initial;
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: (): T => value,
+    subscribe: (listener: () => void): (() => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    set(next: T): void { value = next; for (const l of [...listeners]) l(); },
+  };
+}
+const constant = <T>(value: T): Observable<T> => ({ getSnapshot: () => value, subscribe: () => () => {} });
+
+const unsupported = (what: string): SeatResult<never> => ({ ok: false, error: { code: 'seat/unsupported', message: `席位会话接口不支持${what}` } });
+
+/** `scope` 是这个会话的 Cordis 上下文：对话组件把按会话的状态挂在它上面，它拆掉时一起清 */
+export function createSeatSessions<Scope>(options: { sessionId: string; datasource: ConversationDataSource; scope: Scope }) {
+  const { sessionId, datasource, scope } = options;
+  const abort = new AbortController();
+  const eventSource = new SeatEventSource();
+  /** 已经读到的最早一条的游标；0 表示读到头了 */
+  let from = 0;
+  /** 每次整窗重读加一：在它之前发出、之后才回来的读结果一律丢掉 */
+  let generation = 0;
+  let disposed = false;
+
+  const snapshot = store<SeatSnapshot>({
+    sessionId, pendingSubmissions: [], running: false, subagent: null, removed: false,
+    openState: 'loading', openError: null, hasMore: false, historyWasPartial: false, loadingOlder: false,
+    historyLoadStatus: 'idle', promptError: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,
+  });
+  const patch = (change: Partial<SeatSnapshot>) => snapshot.set({ ...snapshot.getSnapshot(), ...change });
+
+  const read = async (before: number | undefined): Promise<ConversationPage> => datasource.readPage(before, abort.signal);
+  const eventsOf = (page: ConversationPage) => page.messages.flatMap((m) => entryEvents(sessionId, m));
+  /** 没权限了或席位没了：已经显示的内容一并清掉 */
+  const withdraw = () => { from = 0; eventSource.replace([], false); };
+
+  async function refresh(): Promise<void> {
+    if (disposed) return;
+    const mine = ++generation;
+    const page = await read(undefined);
+    if (disposed || mine !== generation) return;
+    if (page.problem) {
+      if (page.problem.unavailable) withdraw();
+      const error = { code: 'seat/read-failed', message: page.problem.text };
+      patch({ openState: 'error', openError: error, hasMore: from > 0, loadingOlder: false, historyLoadStatus: 'error' });
+      return;
+    }
+    from = page.from;
+    eventSource.replace(eventsOf(page), from > 0);
+    patch({ openState: 'open', openError: null, hasMore: from > 0, historyWasPartial: from > 0, loadingOlder: false, historyLoadStatus: 'idle', blank: page.total === 0 });
+  }
+
+  async function loadOlder(): Promise<void> {
+    if (disposed || from <= 0 || snapshot.getSnapshot().loadingOlder) return;
+    const mine = generation;
+    patch({ loadingOlder: true, historyLoadStatus: 'loading' });
+    const page = await read(from);
+    if (disposed || mine !== generation) return;
+    if (page.problem || page.to !== from) {
+      if (page.problem?.unavailable) {
+        withdraw();
+        patch({ openState: 'error', openError: { code: 'seat/read-failed', message: page.problem.text }, hasMore: false });
+      }
+      // 读到的页和手上的接不上（中间会话变了）也按失败算，等下一次整窗重读
+      patch({ loadingOlder: false, historyLoadStatus: 'error' });
+      return;
+    }
+    from = page.from;
+    eventSource.prepend(eventsOf(page), from > 0);
+    patch({ loadingOlder: false, historyLoadStatus: 'idle', hasMore: from > 0 });
+  }
+
+  async function act(run: () => Promise<{ ok: true; data: string } | { ok: false; text: string; unavailable: boolean }>): Promise<SeatResult<{ accepted: true }>> {
+    if (disposed) return { ok: false, error: { code: 'seat/closed', message: '会话已关闭' } };
+    const result = await run();
+    if (!result.ok) {
+      if (result.unavailable && !disposed) withdraw();
+      return { ok: false, error: { code: 'seat/action-failed', message: result.text } };
+    }
+    return { ok: true, value: { accepted: true } };
+  }
+
+  let submissions = 0;
+  const projections = new Map<string, Observable<undefined>>();
+
+  const session = {
+    sessionId,
+    getSnapshot: snapshot.getSnapshot,
+    subscribe: snapshot.subscribe,
+    projections: {
+      faceOf(key: string): Observable<undefined> {
+        let face = projections.get(key);
+        if (!face) projections.set(key, (face = constant(undefined)));
+        return face;
+      },
+    },
+    beginSubmission(_input: unknown) {
+      return { requestId: `seat-${++submissions}`, abandon() {} };
+    },
+    async prompt(content: ReadonlyArray<{ type: string; text?: string }>, mode: 'queue' | 'steer'): Promise<SeatResult<{ accepted: true }>> {
+      if (!content.every((part) => part.type === 'text' && typeof part.text === 'string')) {
+        const refused = unsupported('图片和附件，只能发纯文字');
+        patch({ promptError: refused.ok ? null : refused.error, promptAttempted: true });
+        return refused;
+      }
+      const result = await act(() => datasource.send(content.map((part) => part.text).join(''), mode, abort.signal));
+      if (!disposed) patch({ promptError: result.ok ? null : result.error, promptAttempted: true });
+      if (result.ok) await refresh();
+      return result;
+    },
+    async cancel(): Promise<SeatResult<{ accepted: true }>> {
+      const result = await act(() => datasource.stop(abort.signal));
+      if (result.ok) await refresh();
+      return result;
+    },
+    loadOlder,
+    consumeOlder: (): boolean => false,
+    async loadThrough(seq: number): Promise<void> {
+      while (!disposed && from > 0 && from * SEQ_SPAN >= seq) {
+        const before = from;
+        await loadOlder();
+        if (from === before) return;
+      }
+    },
+    readAttachment: async () => unsupported('读附件'),
+    updateQueue: async () => unsupported('查看和修改排队的消息'),
+    rename: async () => unsupported('改名'),
+    command: async (): Promise<SeatResult<{ matched: boolean }>> => ({ ok: true, value: { matched: false } }),
+  };
+
+  const binding = { sessionId, session, eventSource, ctx: scope };
+
+  const row = { sessionId, title: '', cwd: '', running: false, retainedBy: { mainView: 1 } };
+  const list = constant({ phase: 'ready' as const, ids: [sessionId], byId: { [sessionId]: row } });
+  const held = constant({ referenceCount: 1, retainedBy: { mainView: 1 } });
+  const notHeld = constant({ referenceCount: 0, retainedBy: {} });
+
+  const sessions = {
+    list,
+    retainInfo: (id: string) => (id === sessionId && !disposed ? held : notHeld),
+    binding: (id: string) => (id === sessionId && !disposed ? binding : undefined),
+    scope: (id: string) => (id === sessionId && !disposed ? scope : undefined),
+    scopeOf: (ctx: unknown) => (ctx === scope && !disposed ? sessionId : undefined),
+    sessionOf: (ctx: unknown) => (ctx === scope && !disposed ? session : undefined),
+    subagentAddress: () => undefined,
+  };
+
+  return {
+    sessions,
+    binding,
+    refresh,
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      abort.abort();
+    },
+  };
+}

@@ -788,6 +788,8 @@ jobs:
         run: node scripts/page-paths-unit.mjs
       - name: #1108 第一步 Cordis 客户端外壳前置单测（纯数据路由清单、/apps 隔离、client-cordis-compatibility 版本/peer/混装自检；单列一步）
         run: node scripts/cordis-shell-step1-unit.mjs
+      - name: #1107 D2 席位会话适配层（市场读页经 sessions 服务进上游 ui-conversation 拼装器·读、插话、停止、失权清空·单列一步）
+        run: node scripts/seat-conversation-adapter-test.mjs
       - name: #1108 片 D 截图零差异门单测（纯函数，PNG 读写、阈值 0 的逐像素比对、缺图判败、换外壳判定、遮罩清单校验；单列一步）
         run: node scripts/screenshot-gate-unit.mjs
       - name: 驾驶舱骨架单测（纯函数——三栏尺寸、放大还原、数据视图引用、页签；单列一步）
