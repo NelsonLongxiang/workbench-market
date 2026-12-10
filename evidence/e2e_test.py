@@ -445,7 +445,7 @@ with sync_playwright() as p:
         threading.Thread(target=_srv.serve_forever, daemon=True).start()
         _wb = page.request.post(f'{BASE}/api/workbenches',
             headers={'Content-Type': 'application/json'},
-            data={'name': 'g10-probe', 'url': f'http://127.0.0.1:{_pport}/', 'type': 'web'}).json()
+            data={'name': 'g10-probe', 'url': f'http://127.0.0.1:{_pport}/', 'type': 'web', 'description': '用途·G10 代理探针台'}).json()
         _gid = _wb['id']
         r = page.request.get(f'{BASE}/go/{_gid}/')
         assert r.ok and 'text/html' in r.headers.get('content-type', ''), f'①页面加载: {r.status}'
@@ -1070,13 +1070,13 @@ with sync_playwright() as p:
         same = api(page, 'GET', f"/api/sop/runs/{mrun['id']}", extra_headers={'X-Run-Read-Capability': mrun.get('read_capability', '')}).json()  # #309 phase2：人机同链读也需 run 读能力
         assert same['data'].get('rack') == {'v': 'agent-填-2'}, f"REST/MCP 数据不同链: {same['data']}"
         # C5: agent 登记外部台（CRUD 三工具；凭据字段拒绝）
-        j = mcp('tools/call', {'name': 'workbench_register', 'arguments': {'name': 'E2E MCP 台', 'url': 'http://127.0.0.1:9901/mcpreg', 'category': 'E2E', 'tags': ['agent']}}).json()
+        j = mcp('tools/call', {'name': 'workbench_register', 'arguments': {'name': 'E2E MCP 台', 'url': 'http://127.0.0.1:9901/mcpreg', 'category': 'E2E', 'tags': ['agent'], 'description': '用途·E2E MCP 台'}}).json()
         reg = json.loads(j['result']['content'][0]['text'])
         assert reg['id'] > 0 and reg['url'] == 'http://127.0.0.1:9901/mcpreg', f'MCP 登记异常: {reg}'
         j = mcp('tools/call', {'name': 'workbench_update', 'arguments': {'id': reg['id'], 'enabled': False, 'category': 'E2E2'}}).json()
         upd = json.loads(j['result']['content'][0]['text'])
         assert upd['enabled'] is False and upd['category'] == 'E2E2', f'MCP 更新异常: {upd}'
-        j = mcp('tools/call', {'name': 'workbench_register', 'arguments': {'name': 'X', 'url': 'http://127.0.0.1:9901/y', 'auth': {'type': 'bearer', 'value': 'sekret'}}}).json()
+        j = mcp('tools/call', {'name': 'workbench_register', 'arguments': {'name': 'X', 'url': 'http://127.0.0.1:9901/y', 'auth': {'type': 'bearer', 'value': 'sekret'}, 'description': '用途·E2E MCP 掩码探针台'}}).json()
         assert j['result'].get('isError') is True and '凭据' in j['result']['content'][0]['text'], 'MCP 凭据字段未被拒绝'
         j = mcp('tools/call', {'name': 'workbench_unregister', 'arguments': {'id': reg['id']}}).json()
         un = json.loads(j['result']['content'][0]['text'])
@@ -1290,7 +1290,7 @@ with sync_playwright() as p:
         rbadhp = api(page, 'POST', '/api/workbenches', {'name': 'E2E BadHp', 'url': 'http://127.0.0.1:9901/', 'type': 'web', 'category': 'E2E', 'health_path': 'http://'})
         assert rbadhp.status == 400 and rbadhp.json().get('error') == 'invalid_health_path', f'坏 health_path 未在登记时拒: {rbadhp.status} {rbadhp.json()}'
         # ④ #9 删台同步清驾驶舱面板引用（保存布局不再 400）
-        pw = api(page, 'POST', '/api/workbenches', {'name': 'E2E CockpitPanel', 'url': 'http://127.0.0.1:9901/', 'type': 'web', 'category': 'E2E'}).json()
+        pw = api(page, 'POST', '/api/workbenches', {'name': 'E2E CockpitPanel', 'url': 'http://127.0.0.1:9901/', 'type': 'web', 'category': 'E2E', 'description': '用途·E2E 驾驶舱面板台'}).json()
         cp = api(page, 'POST', '/api/cockpits', {'name': 'E2E 面板清理舱', 'description': '', 'panels': [{'i': 'p1', 'workbenchId': pw['id'], 'x': 0, 'y': 0, 'w': 4, 'h': 3}]}).json()
         api(page, 'DELETE', f"/api/workbenches/{pw['id']}")
         cp2 = api(page, 'GET', f"/api/cockpits/{cp['id']}").json()
