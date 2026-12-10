@@ -1321,7 +1321,7 @@ export class BenchStoreCore {
    * 行不读进服务的内存：先逐行扫一遍只算摘要（过一行丢一行），不重复才在库里直接从数据集的表复制到快照的表。
    * 每行存成按列次序排的 JSON 数组；列定义和主键放在快照的头里。
    */
-  private async takeSnapshot(ds: DatasetDef, reason: string, c: { actor: string; at: number }): Promise<{ id: number; reused: boolean }> {
+  private async takeSnapshot(ds: DatasetDef, reason: string, c: { actor: string; at: number }, protect?: number): Promise<{ id: number; reused: boolean }> {
     const tbl = physTable(ds.name), rowExpr = fill(this.kit.snapshotRow, { cols: ds.columns.map((x) => physCol(x.name)).join(', ') });
     const head = JSON.stringify({ columns: ds.columns, key: ds.key });
     const h = createHash('sha256').update(head, 'utf8');
@@ -1348,6 +1348,8 @@ export class BenchStoreCore {
     // （上一代替换占一份时，其余的只剩 bigSnapshots - 1 份）。淘汰顺序不变：旧的先清。
     const keep = n > BENCH_LIMITS.bigRows ? BENCH_LIMITS.bigSnapshots : BENCH_LIMITS.snapshots;
     for (const x of others.slice(keep - (pinned ? 1 : 0))) {
+      // protect：这一次正要读的那份（退回快照时的目标）。它这次不清，名额暂时多占一份，下一次留快照时收回
+      if (Number(x.id) === protect) continue;
       await this.conn.run('DELETE FROM bs_snapshot_rows WHERE snapshot_id = ?', [Number(x.id)]);
       await this.conn.run('DELETE FROM bs_snapshots WHERE id = ?', [Number(x.id)]);
     }
@@ -1604,14 +1606,19 @@ export class BenchStoreCore {
   restore(snapshotId: number, ctx: WriteCtx) {
     return this.tx(async () => {
       const c = checkCtx(ctx);
-      const s = Number.isSafeInteger(snapshotId) ? await this.conn.all('SELECT id, dataset, content FROM bs_snapshots WHERE id = ?', [snapshotId]) : [];
+      const s = Number.isSafeInteger(snapshotId) ? await this.conn.all('SELECT id, dataset, content, row_count FROM bs_snapshots WHERE id = ?', [snapshotId]) : [];
       if (!s.length) throw new BenchError('not_found', `没有快照 #${String(snapshotId)}`);
       const ds = await this.needOpen(String(s[0].dataset), '退回快照');
       const snap = JSON.parse(String(s[0].content)) as { columns: ColumnDef[] };
       // 快照里的行是数组，次序是留快照时的列定义；现在还在、类型没变的列才放回去
       const cols = snap.columns.map((x, i) => ({ name: x.name, type: x.type, i, usable: ds.columns.some((y) => y.name === x.name && y.type === x.type) }));
       const usable = cols.filter((x) => x.usable), dropped = cols.filter((x) => !x.usable).map((x) => x.name);
-      const backup = ds.row_count > 0 ? (await this.takeSnapshot(ds, 'before-restore', c)).id : undefined;
+      // 动任何东西之前先确认目标快照的行都在
+      const want = Number(s[0].row_count);
+      const have = Number((await this.conn.all('SELECT COUNT(*) AS n FROM bs_snapshot_rows WHERE snapshot_id = ?', [snapshotId]))[0].n);
+      if (have !== want) throw new BenchError('conflict', `快照 #${snapshotId} 记的是 ${want} 行，实际只有 ${have} 行：没有退回，数据没有改动`);
+      // 给现在的数据留快照会按名额清旧的，目标这一份不能清（它可能正是最旧的）
+      const backup = ds.row_count > 0 ? (await this.takeSnapshot(ds, 'before-restore', c, snapshotId)).id : undefined;
       await this.conn.run(`DELETE FROM ${physTable(ds.name)}`);
       // 一批一批放回去，不把整份快照读进内存；中途出错由事务整个回滚
       let after = -1, restored = 0;
@@ -1627,6 +1634,8 @@ export class BenchStoreCore {
         await this.insert(ds, checkedRows);
         restored += rows.length;
       }
+      // 放回去的行数和快照记的对不上就整个回滚，不能报成功
+      if (restored !== want) throw new BenchError('conflict', `快照 #${snapshotId} 应放回 ${want} 行，实际放回 ${restored} 行：没有退回，数据没有改动`);
       // 整轮回填完再核一次：按页核会漏掉「原件在后面页」的情形（评审 R2 的 P12）
       await this.verifyLineage(ds);
       const checked = { length: restored };
