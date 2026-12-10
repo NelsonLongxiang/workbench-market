@@ -17,6 +17,8 @@ import {
   type ShellRouteLayout,
 } from './route-manifest.ts';
 import type { CandidateShellActivationGate, ClientCordisCheckReport } from './compatibility.ts';
+import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots';
+import { createSlotAdapter } from './slot-adapter.ts';
 
 export type ShellDispose = () => void;
 export type ShellRouteSource = 'built-in' | 'extension';
@@ -171,6 +173,10 @@ export function createShellHost(initialGeneration = 0): ShellHost {
   const routes: RouteRecord[] = [];
   let cachedRoutes: readonly ShellRouteContribution[] = Object.freeze([]);
 
+  // 方案 A（#1108 S2）：插槽底座切到 DSH ui-slots 的 SlotCore；适配器对齐自研 registerSlot/getSlots 语义，
+  // 消费者与 E3 单测零改动。原 slotsById/cachedSlots 仅作声明记账与读回投影，不再参与真实插槽状态。
+  const slotCore = new SlotCore();
+  const slotAdapter = createSlotAdapter(slotCore);
   const slotsById = new Map<string, SlotRecord[]>();
   const cachedSlots = new Map<string, readonly ShellSlotContribution<unknown>[]>();
 
@@ -300,31 +306,16 @@ export function createShellHost(initialGeneration = 0): ShellHost {
     if (typeof order !== 'number' || !Number.isFinite(order)) {
       throw new Error(`shell-registry: invalid slot order for ${cleanSlot}:${cleanId}`);
     }
-    const list = slotsById.get(cleanSlot) ?? [];
-    if (list.some((r) => r.item.id === cleanId)) {
-      throw new Error(`shell-registry: duplicate slot contribution ${cleanSlot}:${cleanId}`);
-    }
-    const token = Symbol(`${cleanSlot}:${cleanId}`);
-    const entry: ShellSlotContribution<T> = Object.freeze({
-      id: cleanId,
-      slotId: cleanSlot,
-      order,
-      payload: item.payload,
-    });
-    list.push({ token, seq: ++seq, item: entry });
-    slotsById.set(cleanSlot, list);
-    rebuildSlot(cleanSlot);
+    // 方案 A（#1108 S2）：写面落到 SlotCore 底座。duplicate 语义由适配器保证（同 slotId+id 在 list kind 同 priority=0 即抛，
+    // 与自研原语义一致）。通知走宿主 notify（订阅者是宿主 listener，与自研一致）。
+    const disposeInCore = slotAdapter.registerSlot<T>(cleanSlot, { id: cleanId, order, payload: item.payload });
+    notify();
     let disposed = false;
     return () => {
       if (disposed) return;
       disposed = true;
-      const cur = slotsById.get(cleanSlot);
-      if (!cur) return;
-      const idx = cur.findIndex((r) => r.token === token);
-      if (idx >= 0) {
-        cur.splice(idx, 1);
-        rebuildSlot(cleanSlot);
-      }
+      disposeInCore();
+      notify();
     };
   };
 
@@ -349,7 +340,7 @@ export function createShellHost(initialGeneration = 0): ShellHost {
     registerExtensionRoutes,
     getRoutes: () => cachedRoutes,
     registerSlot,
-    getSlots: <T = unknown>(slotId: string) => (cachedSlots.get(slotId) ?? EMPTY_SLOTS) as readonly ShellSlotContribution<T>[],
+    getSlots: <T = unknown>(slotId: string) => slotAdapter.getSlots<T>(slotId),
     registerStore,
     generation: () => currentGeneration,
     setGeneration(nextGen: number) {

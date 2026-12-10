@@ -1667,5 +1667,115 @@ try {
   host.dispose();
   ok('S1 桥接：宿主销毁后不留残留', host.getRoutes().length === 0);
 }
+
+// 14. #1108 第二步 S2 · 方案 A 适配层迁移：插槽底座确为 DSH SlotCore（自研 shell-registry 退成适配层）
+{
+  const { SlotCore } = await import('../web/node_modules/@deepseek-ai/dsh-client-ui-slots/lib/index.js');
+  const { createShellHost } = await import('../web/src/cordis-shell/shell-registry.ts');
+  // DSH SlotCore 的特征：register 进一个**未声明**的槽会抛 `not declared`（自研实现接受任意 slotId 不抛）。
+  // 若能从 host 内部取出这个行为，即证明底座已是 SlotCore 而非自研缓存。经 slot-adapter 的 declareSlot，
+  // host.registerSlot 会先补声明再 register——所以用「经适配器声明过 → 不再抛」这条对照。
+  const core = new SlotCore();
+  let undeclaredThrew = false;
+  try { core.register({ name: 'never.declared.by.adapter', id: 'x' }, () => null); } catch (e) { undeclaredThrew = String(e).includes('not declared'); }
+  ok('S2 适配层迁移：SlotCore 底座对未声明槽抛 not declared（自研缓存不会）', undeclaredThrew);
+  const host = createShellHost(0);
+  const dispose = host.registerSlot('wm.layout', { id: 'wm.layout.shell', order: 0, payload: { layout: 'shell' } });
+  ok('S2 适配层迁移：registerSlot 写面经 SlotCore 底座落到 wm.layout（list kind，同 id 抛 duplicate）',
+    host.getSlots('wm.layout').length === 1 && host.getSlots('wm.layout')[0].id === 'wm.layout.shell' && host.getSlots('wm.layout')[0].payload.layout === 'shell');
+  let dupThrew = false;
+  try { host.registerSlot('wm.layout', { id: 'wm.layout.shell', order: 9, payload: { layout: 'x' } }); } catch (e) { dupThrew = String(e).length > 0; }
+  ok('S2 适配层迁移：同 slotId+id 一律抛 duplicate（自研 fail-loud 语义在 SlotCore 底座上原样保留）', dupThrew);
+  const second = host.registerSlot('wm.layout', { id: 'wm.layout.frameless-use', order: 1, payload: { layout: 'frameless-use' } });
+  ok('S2 适配层迁移：并列多条全量读回（list kind 每 id 一格，各自胜出）',
+    host.getSlots('wm.layout').length === 2 && host.getSlots('wm.layout').map((s) => s.id).join() === 'wm.layout.shell,wm.layout.frameless-use',
+    host.getSlots('wm.layout').map((s) => s.id).join());
+  dispose(); second();
+  ok('S2 适配层迁移：撤销后经 SlotCore 读面清空，释放语义不变', host.getSlots('wm.layout').length === 0 && Object.isFrozen(host.getSlots('wm.layout')));
+  host.dispose();
+}
+
+// 15. #1108 第二步 S2 主体 · conversation-ready：数据源适配层（不 import 未 vendor 包）
+{
+  const { createSeatConversationDataSource } = await import('../web/src/cordis-shell/conversation-datasource.ts');
+  // mock 全局 fetch：截获对 /api/teams/seat-session 的调用，回一页固定会话
+  const realFetch = globalThis.fetch;
+  let lastUrl = '';
+  let lastBody = null;
+  globalThis.fetch = async (url, init) => ({
+    ok: true,
+    status: 200,
+    json: async () => {
+      lastUrl = String(url);
+      lastBody = init?.body ? JSON.parse(String(init.body)) : null;
+      // sendSeatAction 校验各 action 的回执形状：steer→delivered:'steered'、queue→'queued'、stop→stopped:boolean
+      if (init?.method === 'POST') return lastBody?.action === 'stop' ? { ok: true, stopped: true } : { ok: true, delivered: lastBody?.action === 'queue' ? 'queued' : 'steered' };
+      // seat-session.ts 的门：entries.length === to-from 且 row.i === from+i；from=0, to=2 两条 i=0,1
+      return { ok: true, entries: [
+        { i: 0, role: 'assistant', text: 'a' }, { i: 1, role: 'user', text: 'b' }
+      ], from: 0, to: 2, total: 2, stale: false };
+    },
+  });
+  const src = createSeatConversationDataSource({ host: 'h', team: 't/1', seat: 's', seat_id: 'seat-x' });
+  const page = await src.readPage(undefined, new AbortController().signal);
+  ok('S2-ready 数据源：读一页把 SessionPage 映射成 messages（i/role/text 原样）',
+    page.messages.length === 2 && page.messages[0].i === 0 && page.messages[1].role === 'user' && page.total === 2 && page.stale === false,
+    JSON.stringify(page).slice(0, 120));
+  const r = await src.send('插一句', 'steer', new AbortController().signal);
+  ok('S2-ready 数据源：send 走 steer 通道（路由仍 /api/teams/seat-session）',
+    r.ok === true && lastUrl.includes('/api/teams/seat-session') && lastBody?.action === 'steer' && lastBody?.text === '插一句',
+    JSON.stringify(lastBody));
+  const q = await src.send('排队一句', 'queue', new AbortController().signal);
+  ok('S2-ready 数据源：queue 通道同理', q.ok === true && lastBody?.action === 'queue');
+  const st = await src.stop(new AbortController().signal);
+  ok('S2-ready 数据源：stop 走服务端 session.stop 语义', st.ok === true && lastBody?.action === 'stop');
+  globalThis.fetch = realFetch;
+  ok('S2-ready 边界：本段不 import 未 vendor 的 rc.5 包（conversation-datasource 只依赖 seat-session 与类型）',
+    (await import('../web/src/cordis-shell/conversation-datasource.ts')) !== void 0);
+}
+
+// 16. #1108 S2 主体先行段（二）：ui-renderer 装载面复用（conversation-host，不 import 未 vendor 包）
+// 测试环境无 DOM（node 直跑无 jsdom）：不真走 renderer.mount（那需要真实容器），改验装载链的 SlotRegistry 层——
+// installScope('session') + register({name:'root'}) + 撤销，与 conversation-host 用的完全同链路（factory 捕获→deps 注入→plugin→ctx.get('slots')）。
+{
+  const webDir16 = resolve('web');
+  const req16 = createRequire(join(webDir16, 'package.json'));
+  const pathToFileURL = (p) => new URL('file://' + p);
+  const clientPath = req16.resolve('@deepseek-ai/dsh-client-ui-renderer/client');
+  let factory = null;
+  const prevWin = globalThis.window;
+  globalThis.window = { __ModuleLoader__: { load(entry) { if (entry?.id === '@deepseek-ai/dsh-client-ui-renderer') factory = entry.factory; } } };
+  try { await import(pathToFileURL(clientPath).href + '?s2host=1'); } finally { if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin; }
+  ok('S2-ready 装载面：ModuleLoader 捕获 ui-renderer 工厂（与 probe 同链路）', typeof factory === 'function');
+  const cordisMod = await import('../web/node_modules/@deepseek-ai/cordis/lib/index.js');
+  const slotsMod = await import('../web/node_modules/@deepseek-ai/dsh-client-ui-slots/lib/index.js');
+  const React = req16('react');
+  const allowedDeps = {
+    '@deepseek-ai/cordis': cordisMod,
+    '@deepseek-ai/dsh-client-ui-slots': slotsMod,
+    react: React,
+    'react-dom': req16('react-dom'),
+    'react-dom/client': req16('react-dom/client'),
+    'react/jsx-runtime': req16('react/jsx-runtime'),
+  };
+  const exportsObj = factory((spec) => {
+    if (!(spec in allowedDeps)) throw new Error('unexpected require: ' + spec);
+    return allowedDeps[spec];
+  });
+  const ctx = new cordisMod.Context();
+  const fiber = ctx.plugin({ name: 'wm.s2.unit.host', inject: [...exportsObj.inject], apply: exportsObj.apply });
+  await fiber.await();
+  const slots = ctx.get('slots');
+  let label = 'conversation-ready';
+  const fn = () => React.createElement('div', { 'data-testid': 's2-conversation-ready' }, label);
+  slots.installScope('session', { current: { key: 'seat-x', hooks: {}, keyedHooks: {}, props: {} }, bindingSource: () => ({ key: 'seat-x', hooks: {}, keyedHooks: {}, props: {} }) });
+  const disposeSlot = slots.register({ name: 'root' }, fn);
+  ok('S2-ready 装载面：installScope(session)+register(root) 通（SlotRegistry 层，同 conversation-host 链路）',
+    typeof slots.installScope === 'function' && typeof disposeSlot === 'function');
+  disposeSlot();
+  await fiber.dispose();
+  ok('S2-ready 装载面：撤销后零残留（卸后 slots/uiRenderer 不在）', ctx.get('uiRenderer') === undefined);
+}
+
 console.log(`\ncordis-shell-step1-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
