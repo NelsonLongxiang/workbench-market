@@ -1078,6 +1078,8 @@ try {
   const r = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN_TOKEN, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ name: '合成·基线卡片', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·基线巡检卡片' }) });
   if (!r.ok) throw new Error(`seed workbench → ${r.status} ${await r.text()}`);
   const card = String((await r.json()).id);
+  // #1287 服务端必填只拦新建：这张种子卡要维持「无说明台」的页面形态（基线含 mkt-desc-missing/wbd-fill-purpose），建成后清空说明
+  { const c = await fetch(base + '/api/workbenches/' + card, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN_TOKEN, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ description: '' }) }); if (!c.ok) throw new Error(`clear workbench description → ${c.status} ${await c.text()}`); }
   const out = join(TMP, 'actual.json');
   const cfg = join(TMP, 'config.json');
   writeFileSync(cfg, JSON.stringify({ base, card, admin_token: ADMIN_TOKEN, routes: baseline.routes, out, shots: process.env.ROUTE_BASELINE_SHOTS || '' }));
