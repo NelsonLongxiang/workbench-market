@@ -1075,7 +1075,7 @@ try {
   const end = Date.now() + 40_000;
   for (;;) { try { if ((await fetch(base + '/api/health')).ok) break; } catch {} if (Date.now() > end) throw new Error('server not ready'); await new Promise((x) => setTimeout(x, 250)); }
   // 一张合成卡片：/market/wb/:id、/use/:id 有对象可开（地址指向不通的回环端口，页面对它的请求一律中止）
-  const r = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN_TOKEN, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ name: '合成·基线卡片', url: 'http://127.0.0.1:9/', type: 'web' }) });
+  const r = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN_TOKEN, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ name: '合成·基线卡片', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·基线巡检卡片' }) });
   if (!r.ok) throw new Error(`seed workbench → ${r.status} ${await r.text()}`);
   const card = String((await r.json()).id);
   const out = join(TMP, 'actual.json');

@@ -33,7 +33,7 @@ async function call(method, path, body) {
 
 try {
   // 准备：一个 http 台 + 一个驾驶舱面板引用 + 一个 market 内部路径台（模拟自产注册行）
-  const http1 = (await call('POST', '/api/workbenches', { name: 'A1', url: 'http://127.0.0.1:9990/a1', type: 'web', category: 'X' })).body;
+  const http1 = (await call('POST', '/api/workbenches', { name: 'A1', url: 'http://127.0.0.1:9990/a1', type: 'web', category: 'X', description: '用途·A1 导入冒烟台' })).body;
   // #258：内部路径只收已存在的托管台——先发布台（发布即自动入册），再拿它的注册行
   await ghPublish(BASE, gh, { slug: 'e2e-import-probe', title: 'probe', files: [{ path: 'index.html', content: '<p>p</p>' }] });
   const probe_app = (await call('GET', '/api/workbenches')).body.find((w) => w.url === '/apps/e2e-import-probe/');
@@ -72,7 +72,12 @@ try {
   ok('body mode=merge 增量不清表', rm2.body.mode === 'merge' && after === before + 1, `before=${before} after=${after}`);
   // ⑤ #1287 终点 3：no_purpose=1 只列没写用途（空或只有空白）的台，别的参数照旧
   {
-    const mk = async (name, description) => (await call('POST', '/api/workbenches', { name, url: `http://127.0.0.1:9990/${name}`, type: 'web', category: 'P', description })).body;
+    // #1287 服务端必填（只新建生效）：测无用途筛选的台先带用途建成，再经编辑（partial 不强制回填）把用途清成目标值。
+    const mk = async (name, description) => {
+      const built = (await call('POST', '/api/workbenches', { name, url: `http://127.0.0.1:9990/${name}`, type: 'web', category: 'P', description: '用途·准备台' })).body;
+      if (description !== '用途·准备台') await call('PUT', `/api/workbenches/${built.id}`, { description });
+      return built;
+    };
     const pEmpty = await mk('np-empty', ''), pBlank = await mk('np-blank', '   '), pFull = await mk('np-full', '用途：对内；来源：人工；维护：运营；更新：每周');
     const names = async (qs) => (await call('GET', '/api/workbenches' + qs)).body.map((w) => w.name);
     const all = await names('');

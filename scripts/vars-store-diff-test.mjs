@@ -58,7 +58,7 @@ try {
     try {
       const tok = { 'x-admin-token': ADMIN_TOKEN, 'x-forwarded-for': '192.0.2.71' };
       // 两边建一样的卡片（id 1、2）
-      for (const s of [A, B]) for (const n of ['甲', '乙']) await s.call('POST', '/api/workbenches', { headers: tok, body: { name: `合成${n}`, url: `http://127.0.0.1:9/${n}`, type: 'web' } });
+      for (const s of [A, B]) for (const n of ['甲', '乙']) await s.call('POST', '/api/workbenches', { headers: tok, body: { name: `合成${n}`, url: `http://127.0.0.1:9/${n}`, type: 'web', description: `用途·合成${n}` } });
       // 固定的几步：作者那一列（随机序列里的身份都当不了常量作者，作者几乎总是空的，这几步专门走作者的各种变化）
       const fixed = [
         ['PUT', '/api/workbenches/2/vars/own', { headers: {}, body: { value: 1, kind: 'const', owner: 'mcp:someone' } }],
@@ -76,7 +76,7 @@ try {
         if (ra.status !== rb.status || JSON.stringify(normalize(ra.json)) !== JSON.stringify(normalize(rb.json))) { fixedDiffs++; if (fixedFirst.length < 2) fixedFirst.push({ req: req.slice(0, 2), main: ra.text.slice(0, 200), bench: rb.text.slice(0, 200) }); }
       }
       // bench 档先判权：没过判权的读写不替卡片代建台库、不对同步点（#698 的次序）。卡片 3 只在 bench 实例上建；写入要是先于判权，PUT 就会替它建出台库
-      await B.call('POST', '/api/workbenches', { headers: tok, body: { name: '合成丙', url: 'http://127.0.0.1:9/c', type: 'web' } });
+      await B.call('POST', '/api/workbenches', { headers: tok, body: { name: '合成丙', url: 'http://127.0.0.1:9/c', type: 'web', description: '用途·合成丙' } });
       // 带一个不属于这张卡片的按台令牌：穿过外层的门、走到变量接口自己的判权（不带令牌的远程请求在外层就被挡了，碰不到这里）
       const remote = { 'x-forwarded-for': '192.0.2.72', origin: 'null', 'x-app-token': 'synthetic-not-this-card' };
       const denied = [];

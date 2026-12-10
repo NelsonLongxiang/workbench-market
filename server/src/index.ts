@@ -857,6 +857,9 @@ function workbenchCreateCore(body: any, ctx: WriteCtx = { subject: 'anonymous' }
   rejectNewOdooLogins(givenAccess, []);
   const adm = admitOrDeny('register', f.url);
   checkHealthPath(f.url, f.health_path ?? '');
+  // #1287 统筹代定（issue 评论 2026-12-10 05:03Z）：建台「用途」服务端必填，只对新建生效——放在 url 准入与 health 门之后：
+  // 错误优先级不变（先地址类 403/400，后用途 400）。编辑路径（workbenchUpdateCore，partial）不拦：存量台零迁移。
+  if (!String(f.description ?? '').trim()) bad('description（用途/台说明）缺失：建台必填（#1287 服务端必填，统筹代定 2026-12-10）——请填写这项后再提交');
   const row = svc<WorkbenchService>('workbench').accessTransaction(() => {
     const r = svc<WorkbenchService>('workbench').createByNamed({ type: 'web', icon: '', description: '', category: '', tags: '[]', enabled: 1, health_path: '', sort: 0, auth_config: '', cookie_set_id: 0, ...f }) as unknown as { lastInsertRowid: number | bigint };
     const id = Number(r.lastInsertRowid);

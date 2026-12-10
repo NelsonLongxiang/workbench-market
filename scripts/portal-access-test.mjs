@@ -120,7 +120,7 @@ const rawWs = (port, path, headers) => new Promise((resolveWs) => {
   s.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n${extra}\r\n`);
 });
 const hitCount = () => hits.length;
-const create = (B, body) => req(B, 'POST', '/api/workbenches', ADM, body);
+const create = (B, body) => req(B, 'POST', '/api/workbenches', ADM, { description: '用途·portal 访问测试台', ...body });
 
 // ---------- E：登录门 enforce ----------
 console.log('E · WM_LOGIN_GATE=enforce');

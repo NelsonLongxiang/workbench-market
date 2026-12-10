@@ -158,7 +158,7 @@ try {
   let ready = false;
   for (const end = Date.now() + 30_000; Date.now() < end && !ready;) { try { ready = (await fetch(BASE + '/api/health')).status < 500; } catch { await new Promise((s) => setTimeout(s, 250)); } }
   ok('隔离实例就绪', ready);
-  const wb = (await call('POST', '/api/workbenches', { name: 'g4-bench', url: 'http://127.0.0.1:19811', type: 'web' })).body?.id;
+  const wb = (await call('POST', '/api/workbenches', { name: 'g4-bench', url: 'http://127.0.0.1:19811', type: 'web', description: '用途·g4 按台授权测试台' })).body?.id;
   ok('建台', Number.isInteger(wb), String(wb));
   const token = `workbench_vars_get@${wb}`;
   // 会话甲：管理员直接保存授权（PUT grants，不写审计）
