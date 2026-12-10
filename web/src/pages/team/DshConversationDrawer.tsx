@@ -32,6 +32,8 @@ function ConversationHost({ target }: { target: SeatTarget }) {
   const [outcome, setOutcome] = useState<{ ok: boolean; text: string } | null>(null);
   /** 换了席位，上一个席位迟到的结果不显示 */
   const turn = useRef(0);
+  /** 对话界面装好、第一页读回来了 */
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     const parent = box.current;
     if (!parent) return;
@@ -44,6 +46,7 @@ function ConversationHost({ target }: { target: SeatTarget }) {
     setProblem('');
     setStop(null); setStopping(false); setOutcome(null);
     turn.current += 1;
+    setReady(false);
     void (async () => {
       try {
         const { mountSeatConversation } = await import('../../cordis-shell/conversation-host.ts');
@@ -52,6 +55,7 @@ function ConversationHost({ target }: { target: SeatTarget }) {
         if (gone) { release(mounted.dispose); return; }
         dispose = mounted.dispose;
         setStop(() => mounted.stop);
+        setReady(true);
       } catch (e) {
         if (!gone) setProblem('对话界面装载失败：' + (e instanceof Error ? e.message : String(e)));
       }
@@ -74,6 +78,7 @@ function ConversationHost({ target }: { target: SeatTarget }) {
     <div data-testid="conversation-host">
       <div data-testid="conversation-seat" data-seat-id={seat_id}>席位 {seat}</div>
       {problem && <Alert showIcon type="warning" message={problem} data-testid="conversation-problem" />}
+      {!ready && !problem && <div role="status" data-testid="conversation-loading">正在加载对话界面…（第一次打开要下载一会儿）</div>}
       <Popconfirm title="停止当前轮？" description="已排队的内容会保留。" okText="停止" cancelText="取消" onConfirm={() => { void confirmStop(); }}>
         <Button size="small" danger disabled={!stop || stopping} data-testid="conversation-stop">停止当前轮</Button>
       </Popconfirm>
