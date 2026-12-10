@@ -1791,8 +1791,11 @@ try {
   ok('D2 宿主不用 Node 专有接口（浏览器里跑得起来），装载走共用入口',
     !/createRequire|import\(\s*'module'\s*\)|file:\/\//.test(hostCode) && /loadDshUiRenderer\(\)/.test(hostCode));
   const scoped = sources.filter(([, code]) => /installScope\(\s*'session'/.test(code)).map(([f]) => f).sort();
-  ok('D2 会话作用域只由对话宿主装（另一处是 E1 探针），没有第二条装载路径',
-    JSON.stringify(scoped) === JSON.stringify(['cordis-shell/conversation-host.ts', 'cordis-shell/dsh-client-probe.tsx']), JSON.stringify(scoped));
+  ok('D2 会话作用域由上游 ui-session 装：市场代码里只有 E1 探针自己装，没有第二条装载路径',
+    JSON.stringify(scoped) === JSON.stringify(['cordis-shell/dsh-client-probe.tsx']), JSON.stringify(scoped));
+  const wholesale = ['cordis-shell/conversation-host.ts', 'cordis-shell/dsh-ui-renderer-loader.ts']
+    .filter((f) => /^import \* as \w+ from '(@deepseek-ai\/(cordis|dsh-client-store|dsh-client-ui-slots)|zod)'/m.test(readFileSync(resolve('web/src', f), 'utf8')));
+  ok('D2 首屏也在用的模块只点名成员给上游（整包 import * 会让首屏的 vendor 块变大）', wholesale.length === 0, JSON.stringify(wholesale));
   const staticImporters = sources.filter(([, code]) => /^import (?!type)[^;]*from '[^']*cordis-shell\/(conversation-host|dsh-ui-renderer-loader)/m.test(code)).map(([f]) => f);
   ok('D2 页面只按需 import 对话宿主，不进首屏包', staticImporters.length === 0, JSON.stringify(staticImporters));
 }

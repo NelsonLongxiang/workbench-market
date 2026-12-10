@@ -5,7 +5,7 @@ import type { SeatTarget } from '../../seat-session';
 /**
  * #1107 D2 第一片：席位会话走 DSH 装载链的抽屉，和自研的 SeatSessionDrawer 并存。
  * 开关只在本机浏览器：localStorage['wm.conversation.dsh'] = '1'。缺省关。
- * 现在里面只有装载链的占位视图：会话内容和输入框要等 ui-conversation 接上。
+ * 里面是 DSH 的对话组件，数据走现有的席位会话接口。没有推送：看新消息点「刷新」。
  */
 const FLAG = 'wm.conversation.dsh';
 
@@ -38,11 +38,10 @@ function ConversationHost({ target }: { target: SeatTarget }) {
     setProblem('');
     void (async () => {
       try {
-        const { mountConversationReady } = await import('../../cordis-shell/conversation-host.ts');
+        const { mountSeatConversation } = await import('../../cordis-shell/conversation-host.ts');
         if (gone) return;
-        const mounted = await mountConversationReady(container, { host, team, seat, seat_id });
+        const mounted = await mountSeatConversation(container, { host, team, seat, seat_id });
         if (gone) { release(mounted.dispose); return; }
-        mounted.setPlaceholder('对话界面已装载。会话内容和输入框还没接上。');
         dispose = mounted.dispose;
       } catch (e) {
         if (!gone) setProblem('对话界面装载失败：' + (e instanceof Error ? e.message : String(e)));

@@ -184,6 +184,7 @@ await test('停止走接口的 stop；改名、改队列、读附件如实说不
 console.log('三、边界');
 await test('一份服务只认自己那个席位', async () => {
   const s = await open();
+  assert.equal(s.seat.sessions.list.getSnapshot().byId['seat-1'].id, 'seat-1');
   assert.equal(s.seat.sessions.binding('other'), undefined);
   assert.equal(s.seat.sessions.scope('other'), undefined);
   assert.equal(s.seat.sessions.retainInfo('other').getSnapshot().referenceCount, 0);

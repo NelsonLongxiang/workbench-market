@@ -6,6 +6,28 @@ import { wmCordisBuildManifest } from './vite-cordis-manifest.mjs';
 /** 本机开发时转给哪个服务端（缺省本机 9800）；WM_DEV_SERVER 可以改 */
 const SERVER = process.env.WM_DEV_SERVER || 'http://127.0.0.1:9800';
 
+/**
+ * 席位会话的 DSH 对话界面只在打开它时加载。一个依赖如果只有经过它的宿主文件才用得到，就不进首屏的 vendor 块：
+ * 上游几个产物一执行就要调 window.__ModuleLoader__.load，进了首屏整页白屏；它们带的高亮、公式库也不该拖慢首屏。
+ */
+const SEAT_CONVERSATION_HOST = /\/src\/cordis-shell\/conversation-host\.ts$/;
+type ModuleInfoOf = (id: string) => { isEntry: boolean; importers: readonly string[]; dynamicImporters: readonly string[] } | null;
+function onlyForSeatConversation(id: string, getModuleInfo: ModuleInfoOf): boolean {
+  const seen = new Set([id]);
+  const queue = [id];
+  while (queue.length > 0) {
+    const current = queue.pop() as string;
+    if (SEAT_CONVERSATION_HOST.test(current)) continue;
+    const info = getModuleInfo(current);
+    if (!info) continue;
+    if (info.isEntry) return false;
+    for (const next of [...info.importers, ...info.dynamicImporters]) {
+      if (!seen.has(next)) { seen.add(next); queue.push(next); }
+    }
+  }
+  return true;
+}
+
 export default defineConfig({
   plugins: [react(), wmExtensions(), wmCordisBuildManifest()],
   resolve: {
@@ -18,13 +40,11 @@ export default defineConfig({
       output: {
         // Keep the dependency graph in one cacheable chunk: hand-picked package buckets
         // produced cross-vendor cycles and TDZ failures in an actual Windows build.
-        manualChunks(id) {
+        manualChunks(id, meta) {
           // 图表库（echarts 和它的画布库 zrender）不进 vendor：只有带图表的块用到，按需加载成单独的块
           if (/node_modules\/(echarts|zrender)\//.test(id)) return undefined;
-          // DSH ui-renderer 的产物一执行就调 window.__ModuleLoader__.load，只能由装载器按需 import（接好之后才执行）。
-          // 进了 vendor 就会在应用启动时执行，整页白屏
-          if (/node_modules\/@deepseek-ai\/dsh-client-ui-renderer\//.test(id)) return undefined;
-          return id.includes('node_modules') ? 'vendor' : undefined;
+          if (!id.includes('node_modules')) return undefined;
+          return onlyForSeatConversation(id, meta.getModuleInfo) ? undefined : 'vendor';
         },
       },
     },

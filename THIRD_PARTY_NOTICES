@@ -138,3 +138,95 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Seat Conversation Rendering Dependencies (`@deepseek-ai/dsh-client-ui-conversation` Closure)
+
+Added for the seat conversation view (#1107). Loaded on demand; none of them is part of the first-screen bundle.
+
+- `@deepseek-ai/dsh-client-ui-conversation@0.2.2-rc.5` (MIT, Copyright (c) 2026 DeepSeek)
+- `@deepseek-ai/dsh-client-ui-primitives@0.2.2-rc.5` (MIT, Copyright (c) 2026 DeepSeek)
+- `@deepseek-ai/dsh-util-code-language@0.2.2-rc.5` (MIT, Copyright (c) 2026 DeepSeek)
+- `@deepseek-ai/dsh-util-workspace-path@0.2.2-rc.5` (MIT, Copyright (c) 2026 DeepSeek)
+- `@shikijs/core@4.6.1` (MIT, Copyright (c) 2021 Pine Wu; Copyright (c) 2023 Anthony Fu <https://github.com/antfu>)
+- `@shikijs/engine-javascript@4.6.1` (MIT, Copyright (c) 2021 Pine Wu; Copyright (c) 2023 Anthony Fu <https://github.com/antfu>)
+- `@shikijs/engine-oniguruma@4.6.1` (MIT, Copyright (c) 2021 Pine Wu; Copyright (c) 2023 Anthony Fu <https://github.com/antfu>)
+- `@shikijs/langs@4.6.1` (MIT, Copyright (c) 2021 Pine Wu; Copyright (c) 2023 Anthony Fu <https://github.com/antfu>)
+- `@shikijs/primitive@4.6.1` (MIT, Copyright (c) 2021 Pine Wu; Copyright (c) 2023 Anthony Fu <https://github.com/antfu>)
+- `@shikijs/themes@4.6.1` (MIT, Copyright (c) 2021 Pine Wu; Copyright (c) 2023 Anthony Fu <https://github.com/antfu>)
+- `@shikijs/types@4.6.1` (MIT, Copyright (c) 2021 Pine Wu; Copyright (c) 2023 Anthony Fu <https://github.com/antfu>)
+- `@shikijs/vscode-textmate@10.1.0` (MIT, Copyright (c) Microsoft Corporation)
+- `@types/katex@0.16.8` (MIT, Copyright (c) Microsoft Corporation.)
+- `anser@2.4.0` (MIT, Copyright (c) 2012-26 Ionică Bizău (https://ionicabizau.net))
+- `commander@15.1.0` (MIT, Copyright (c) 2011 TJ Holowaychuk)
+- `commander@8.3.0` (MIT, Copyright (c) 2011 TJ Holowaychuk)
+- `diff@9.0.0` (BSD-3-Clause, Copyright (c) 2009-2015, Kevin Decker)
+- `escape-string-regexp@5.0.0` (MIT, Copyright (c) Sindre Sorhus (https://sindresorhus.com))
+- `hast-util-to-html@9.0.7` (MIT, Copyright (c) Titus Wormer)
+- `html-void-elements@3.0.0` (MIT, Copyright (c) 2016 Titus Wormer)
+- `katex@0.16.47` (MIT, Copyright (c) 2013-2020 Khan Academy and other contributors)
+- `katex@0.18.10` (MIT, Copyright (c) 2013-2020 Khan Academy and other contributors)
+- `markdown-table@3.1.0` (MIT, Copyright (c) Titus Wormer)
+- `mdast-util-find-and-replace@3.0.5` (MIT, Copyright (c) Titus Wormer)
+- `mdast-util-gfm@3.1.0` (MIT, Copyright (c) Titus Wormer)
+- `mdast-util-gfm-autolink-literal@2.1.2` (MIT, Copyright (c) Titus Wormer)
+- `mdast-util-gfm-footnote@2.1.0` (MIT, Copyright (c) Titus Wormer)
+- `mdast-util-gfm-strikethrough@2.0.1` (MIT, Copyright (c) Titus Wormer)
+- `mdast-util-gfm-table@2.0.1` (MIT, Copyright (c) Titus Wormer)
+- `mdast-util-gfm-task-list-item@2.0.1` (MIT, Copyright (c) Titus Wormer)
+- `mdast-util-math@3.0.0` (MIT, Copyright (c) 2020 Titus Wormer)
+- `micromark-extension-gfm@3.0.0` (MIT, Copyright (c) 2020 Titus Wormer)
+- `micromark-extension-gfm-autolink-literal@2.1.0` (MIT, Copyright (c) 2020 Titus Wormer)
+- `micromark-extension-gfm-footnote@2.1.0` (MIT, Copyright (c) 2021 Titus Wormer)
+- `micromark-extension-gfm-strikethrough@2.1.0` (MIT, Copyright (c) 2020 Titus Wormer)
+- `micromark-extension-gfm-table@2.1.2` (MIT, Copyright (c) Titus Wormer)
+- `micromark-extension-gfm-tagfilter@2.0.0` (MIT, Copyright (c) 2020 Titus Wormer)
+- `micromark-extension-gfm-task-list-item@2.1.0` (MIT, Copyright (c) 2020 Titus Wormer)
+- `micromark-extension-math@3.1.0` (MIT, Copyright (c) 2020 Titus Wormer)
+- `oniguruma-parser@0.12.2` (MIT, Copyright (c) 2025-2026 Steven Levithan)
+- `oniguruma-to-es@4.3.6` (MIT, Copyright (c) 2024-2026 Steven Levithan)
+- `regex@6.1.0` (MIT, Copyright (c) 2025 Steven Levithan)
+- `regex-recursion@6.0.2` (MIT, Copyright (c) 2025 Steven Levithan)
+- `regex-utilities@2.3.0` (MIT, Copyright (c) 2024 Steven Levithan)
+- `shiki@4.6.1` (MIT, Copyright (c) 2021 Pine Wu; Copyright (c) 2023 Anthony Fu <https://github.com/antfu>)
+- `simple-icons@16.31.0` (CC0-1.0, Author: Simple Icons Collaborators)
+- `unist-util-remove-position@5.0.0` (MIT, Copyright (c) 2016 Titus Wormer)
+- `unist-util-visit-parents@6.1.0` (MIT, Copyright (c) Titus Wormer)
+
+- `@deepseek-ai/schemastery@3.19.0` (MIT; already present as a transitive dependency, now imported directly)
+The MIT-licensed packages above are distributed under the MIT License reproduced elsewhere in this file.
+
+### `diff@9.0.0` license (BSD-3-Clause)
+
+```
+BSD 3-Clause License
+
+Copyright (c) 2009-2015, Kevin Decker <kpdecker@gmail.com>
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+`simple-icons` is released under CC0 1.0 Universal; brand names and logos it depicts remain trademarks of their owners.
