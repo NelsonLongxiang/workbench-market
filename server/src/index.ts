@@ -69,6 +69,8 @@ import { decisionCardCounts } from './a2a/decision-card-inbound.ts';
 import { registerA2aDirectRoutes } from './routes/a2a-direct.ts';
 import { registerSeatTokenRoutes } from './routes/seat-token.ts';
 import { recordMcpDownloadTicketIssuance } from './issuance-read-scope.ts';
+import { AppReadGrantLedger } from './app-read-grants.ts';
+import { createAppReadGrantsShadow, Config as AppReadGrantsConfig } from './app-read-grants-shadow.ts';
 import { seatTokenSession } from './services/seat-tokens.ts';
 import { registerA2aOutboundRoutes } from './routes/a2a-outbound.ts';
 import { registerExportImportRoutes } from './routes/export-import.ts';
@@ -220,6 +222,11 @@ const APP_DATA_READ: AppDataReadMode = (() => {
   try { return appDataReadMode(process.env.WM_APP_DATA_READ); } catch (e) { console.error(`[app-data] 拒绝启动：${(e as Error).message}`); process.exit(1); }
 })();
 if (APP_DATA_READ === 'warn') console.warn('[app-data] WM_APP_DATA_READ=warn：没有台令牌、不是管理员的读照旧放行，只计数留痕（上线过渡用，过渡完设回 enforce）');
+// #266 逐台读授权账本的对照（WM_APP_READ_GRANTS_MODE=off|shadow，缺省 off）：只算、只计数，不改放行结果。值不合法拒绝启动
+const APP_READ_SHADOW = (() => {
+  try { return loadConfig(AppReadGrantsConfig).mode === 'shadow' ? createAppReadGrantsShadow({ ledger: new AppReadGrantLedger() }) : undefined; } catch (e) { console.error(`[app-read-grants] 拒绝启动：${(e as Error).message}`); process.exit(1); }
+})();
+if (APP_READ_SHADOW) console.warn('[app-read-grants] WM_APP_READ_GRANTS_MODE=shadow：读守卫和发行入口另问一遍 canRead / canIssue，只计数，不改放行结果');
 // 写 run 的守卫（WM_SOP_RUN_WRITE=enforce|warn，缺省 enforce）：启动时读一次，不合法拒绝启动
 const SOP_RUN_WRITE: SopRunWriteMode = (() => {
   try { return sopRunWriteMode(process.env.WM_SOP_RUN_WRITE); } catch (e) { console.error(`[sop-run] 拒绝启动：${(e as Error).message}`); process.exit(1); }
@@ -1801,6 +1808,7 @@ registerAppDataRoutes(http, { getApp, submitAppData, pageLimit, pageBeforeId, ap
   adminOk: async (req) => { await markAdmin(req); return adminHeaderOk(req); },
   cliOk: (req) => !browserMarked(req) && rawLoopback(req),
   viewCapOk: (slug, cap) => loginGate.viewCapOk(slug, cap),
+  onReadScope: APP_READ_SHADOW?.read,
   verifiedAdminPrincipal: (req) => {
     const marked = adminReqs.get(req);
     if (marked?.startsWith('grant:')) return marked.slice('grant:'.length);
@@ -2221,7 +2229,7 @@ registerTeamRoutes(http, { markAdmin, adminGuard, adminHeaderOk, adminActor, cro
 registerRelationRoutes(http, { publicPerson, markAdmin, adminHeaderOk, adminActor, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 关系的提议（规范 14「关系由谁说了算」）：负责人、团队认领要属主或业务侧确认
 registerAreaRoutes(http, { publicPerson, markAdmin, adminHeaderOk, adminActor, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 领域（规范 15）：属主建撤、定规范；属主、管理层看全部
 registerAreaAccessRoutes(http, (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)), publicPerson);
-registerPersonalTokenRoutes(http, onVaultHost);
+registerPersonalTokenRoutes(http, onVaultHost, { onIssuanceScope: APP_READ_SHADOW?.issuance });
 registerReportDimensionRoutes(http, { publicPerson, markAdmin, adminHeaderOk, adminActor, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 报告的维度和模板（第 19 篇）：属主和持本领域 area-report 的人定；登录的人读
 registerAccessRoutes(http, { markAdmin, adminGuard, adminHeaderOk, adminActor, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 角色预设 ②：以某人的身份看、红线清单、首次安装向导
 registerAttentionRoutes(http, { markAdmin, adminGuard, adminHeaderOk, adminTokenOk: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined), crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 阶段八 8c：「关注」的读
@@ -2342,34 +2350,35 @@ function downloadTicketOwner(subject: string): { sessionId: number | null; sessi
  * 并把台、文件的当前样子（编号、建台时刻、大小、sha256、落盘位置）绑进票。
  */
 async function issueDownloadTicket(a: AppRow, args: any, subject: string, origin: string): Promise<Record<string, unknown>> {
+  const record = (input: Parameters<typeof recordMcpDownloadTicketIssuance>[0]) => recordMcpDownloadTicketIssuance(input, APP_READ_SHADOW && ((scope) => APP_READ_SHADOW.issuance(scope, a)));
   let owner: { sessionId: number | null; session: string | null };
   try {
     owner = downloadTicketOwner(subject);
   } catch (err) {
     const status = err instanceof HttpError ? err.status : 500;
-    recordMcpDownloadTicketIssuance({ action: 'download-ticket.issue', appSlug: a.slug, allowed: false, outcome: status >= 500 ? 'error' : 'deny', reason: 'invalid-owner', statusCode: status });
+    record({ action: 'download-ticket.issue', appSlug: a.slug, allowed: false, outcome: status >= 500 ? 'error' : 'deny', reason: 'invalid-owner', statusCode: status });
     throw err;
   }
   const fileId = Number(args?.ticket_for_id);
   if (!Number.isSafeInteger(fileId) || fileId <= 0) {
-    recordMcpDownloadTicketIssuance({ action: 'download-ticket.issue', owner, appSlug: a.slug, app: a, allowed: false, outcome: 'deny', reason: 'invalid-file-id', statusCode: 400 });
+    record({ action: 'download-ticket.issue', owner, appSlug: a.slug, app: a, allowed: false, outcome: 'deny', reason: 'invalid-file-id', statusCode: 400 });
     throw new HttpError(400, 'ticket_for_id 是文件 id（正整数，来自 app_files_list 的 items[].id）');
   }
   const maxUses = args?.max_uses === undefined || args.max_uses === null || args.max_uses === '' ? DOWNLOAD_TICKET_USES_DEFAULT : Number(args.max_uses);
   if (!Number.isSafeInteger(maxUses) || maxUses < 1 || maxUses > DOWNLOAD_TICKET_USES_MAX) {
-    recordMcpDownloadTicketIssuance({ action: 'download-ticket.issue', owner, appSlug: a.slug, app: a, fileId, allowed: false, outcome: 'deny', reason: 'invalid-max-uses', statusCode: 400 });
+    record({ action: 'download-ticket.issue', owner, appSlug: a.slug, app: a, fileId, allowed: false, outcome: 'deny', reason: 'invalid-max-uses', statusCode: 400 });
     throw new HttpError(400, `max_uses 是 1 到 ${DOWNLOAD_TICKET_USES_MAX} 的整数（默认 ${DOWNLOAD_TICKET_USES_DEFAULT}）`);
   }
   // 别的台的文件、不存在的、已删的：同一句 404，不说是哪一种
   const f = await svc<AppDataService>('appData').fileById(fileId, a.slug);
   const abs = f ? join(dataDir, f.storage_path) : '';
   if (!f || !existsSync(abs) || statSync(abs).size !== f.size) {
-    recordMcpDownloadTicketIssuance({ action: 'download-ticket.issue', owner, appSlug: a.slug, app: a, fileId, allowed: false, outcome: 'deny', reason: 'file-not-found', statusCode: 404 });
+    record({ action: 'download-ticket.issue', owner, appSlug: a.slug, app: a, fileId, allowed: false, outcome: 'deny', reason: 'file-not-found', statusCode: 404 });
     throw new HttpError(404, `file not found: ${fileId}`);
   }
   const sha256 = String(f.sha256 || '') || await fileSha256(abs);
   const { token, ref, expiresAt } = downloadTickets.issue({ ...owner, slug: a.slug, appId: a.id, appCreatedAt: a.created_at, fileId: f.id, size: f.size, sha256, storagePath: String(f.storage_path), maxUses });
-  recordMcpDownloadTicketIssuance({ action: 'download-ticket.issue', owner, appSlug: a.slug, app: a, fileId: f.id, ticketRef: ref, allowed: true, outcome: 'allow', reason: null, statusCode: 200 });
+  record({ action: 'download-ticket.issue', owner, appSlug: a.slug, app: a, fileId: f.id, ticketRef: ref, allowed: true, outcome: 'allow', reason: null, statusCode: 200 });
   const path = `/api/mcp-rest/downloads/${token}`;
   const url = `${origin.replace(/\/+$/, '')}${path}`;
   return {
@@ -3161,7 +3170,7 @@ registerA2aOutboundRoutes(http, {
 // /a2a/direct（P2）：准入开放——有效绑定 + 同 context 续 run + 上游幂等族 + 512KiB + DELIVERED 形状。
 // 查无 SOP 仍 404 不泄露；无绑定/draft/mode 不足 → 200 TASK_STATE_FAILED -32000（对齐上游 admission 形状）。
 // ADMIN_TOKEN 未设置时绑定面休眠（主人裁定：内网信任模型）——direct 对无绑定的 SOP 自然全拒。
-registerSeatTokenRoutes(http, { audiences: () => [marketPublicUrl()], adminGuard }); // 阶段七：席位用节点签名换 1 小时的 MCP 令牌
+registerSeatTokenRoutes(http, { audiences: () => [marketPublicUrl()], adminGuard, onIssuanceScope: APP_READ_SHADOW?.issuance }); // 阶段七：席位用节点签名换 1 小时的 MCP 令牌
 registerA2aDirectRoutes(http, { A2A_DIRECT_SIG, A2A_FOLLOWUP_RATE, FETCH_STEP_REFUSALS, directSig, sopRunStartCore, runCheckpoints, sopRunRow, storedRunData, runLiveData, runStateRestore, runCacheCheckpoint });
 
 // ---------- 统一门户：/go/:id/* 反向代理到对应工作台 ----------

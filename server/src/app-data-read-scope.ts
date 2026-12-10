@@ -67,7 +67,7 @@ export interface AppDataReadAdapterDeps {
   /** 可选：读取本次请求已经服务端核验的规范管理员主体（不触发额外查库或身份请求） */
   verifiedAdminPrincipal?: (req: express.Request) => string | null;
   /** 可选内部观测钩子（仅测试或后续只读观测使用；不改变外部响应或权限） */
-  onReadScope?: (scope: AppDataReadScope) => void;
+  onReadScope?: (scope: AppDataReadScope, app?: AppRow) => void;
 }
 
 export interface EvaluateAppDataReadInput {
