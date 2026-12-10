@@ -96,8 +96,11 @@ with sync_playwright() as p:
     try:
         for tag, desc in SAMPLES:
             try:
+                # #1287 服务端必填：建台时不能没有说明，空串样本先带占位建成、再用 PUT（partial 不拦）清成空串——测的仍是详情页占位面
                 md[tag] = adm('POST', '/api/workbenches', {'name': '缺说明详情合成台-' + tag, 'url': M + '/api/health?md=' + str(len(md) + 1),
-                                                           'type': 'web', 'category': '合成', 'description': desc})
+                                                           'type': 'web', 'category': '合成', 'description': desc or '待补说明'})
+                if desc == '':
+                    adm('PUT', '/api/workbenches/' + str(md[tag]['id']), {'description': ''})
             except Exception as e:
                 check('另建一个没写说明的台（' + tag + '）', False, str(e)[:200])
         for tag, desc in SAMPLES:
