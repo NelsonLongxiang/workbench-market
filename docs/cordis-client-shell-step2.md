@@ -81,7 +81,7 @@
 
 - 本提交只做适配层迁移，**不进 S2 主体**（不 vendor 新包、不挂 ui-conversation）；
 - 路由面（E3 十一组的 groups 语义）未动——它们走 `registerRoute`/`ROUTE_GROUPS`，与插槽底座无关；
-- tarball（client-locale、ui-layout、ui-session、ui-session-status、ui-context-menu、ui-responsive）仍是 S2 主体前的独立步骤，见 #1108 回帖与卡 wb-b83c8827。
+- tarball 是 S2 主体前的独立步骤。**口径更正（统筹 12-10 04:47Z）**：包的基线是 dsh-v0.2.2-rc.5，其 ui-conversation 注入清单只有 **9 个包**，不含 ui-session-status（0.2.3-alpha.2 才有）与 ui-responsive（现有 tag 都没有）；本机构建出 **8 个 tgz**（client-locale、ui-layout、ui-session、ui-context-menu、api-session-controller、client-file-upload、ui-settings、ui-workspace）。登记面按这 8 个 + 已 vendor 的 3 个（store/ui-slots/ui-renderer）写，不等那两个。构建由统筹会话做（方案 1），推 vendor/dsh-rc5-batch2 分支后通知取件。见 #1108 回帖与卡 wb-b83c8827。
 
 
 ## S2 主体先行段（conversation-ready）已交付
