@@ -691,6 +691,8 @@ jobs:
         run: node scripts/mcp-rest-smoke.mjs && node scripts/mcp-rest-smoke.mjs --login-gate
       - name: 台数据与附件的读守卫（台令牌、管理员或本机命令行；匿名、跨站、员工、别台令牌、换过的令牌一律 403 且先于查台；查看凭证只认下载；告警模式；MCP 按台授权）
         run: node scripts/app-data-read-guard-smoke.mjs
+      - name: 自产台单文件下载票（#266 §3.2：发票/验票/用尽/过期四路径·绑台绑文件·与读守卫共存）
+        run: node --disable-warning=ExperimentalWarning scripts/app-dl-ticket-test.mjs
       - name: 台令牌按台（#198、#266 A04 跨台那一半与 A15）——页面注入令牌·沙箱页 Origin null 加令牌才给 CORS·别的台的令牌读不通·预检不要令牌也不给数据
         run: |
           src="${{ runner.temp }}/app-token-198-src"

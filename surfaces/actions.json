@@ -34,6 +34,7 @@
       "PATCH /api/apps/:slug/files/:id  -> app-data.file-note  admin",
       "DELETE /api/apps/:slug/files/:id  -> app-data.file-delete  admin",
       "DELETE /api/apps/:slug/data/:id  -> app-data.delete  admin",
+      "POST /api/apps/:slug/files/:id/dl-ticket  -> app-data.download  read  （状态码不代表授权：台数据与附件的读按台令牌或管理员判：带台令牌的匿名也能读，403 不是登录身份的结论）",
       "GET /api/apps/:slug/files/:id  -> app-data.download  read  （状态码不代表授权：台数据与附件的读按台令牌或管理员判：带台令牌的匿名也能读，403 不是登录身份的结论）",
       "GET /api/sops  -> sop.list  read",
       "POST /api/sops/:slug/publish  -> sop.publish  admin；细分：sop.publish-task-center  admin（任务中心这个 SOP 台的发布要管理员（别的只过写请求总门））",

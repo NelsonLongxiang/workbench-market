@@ -152,6 +152,7 @@ import { designStandard } from './design-standard.ts';
 import { mountVault } from './vault-api.ts';
 import { expectedSha256, uploadIntegrity, type UploadIntegrity } from './upload-integrity.ts';
 import { UploadTickets, UPLOAD_TICKET_TTL_MS, type UploadTicket } from './upload-tickets.ts';
+import { AppDlTickets } from './app-dl-tickets.ts';
 import { DownloadTickets, DOWNLOAD_TICKET_TTL_MS, DOWNLOAD_TICKET_USES_DEFAULT, DOWNLOAD_TICKET_USES_MAX, type DownloadTicket } from './download-tickets.ts';
 import { uploadNameOk, UPLOAD_NAME_INVALID } from './upload-file-name.ts';
 import { loadConfig } from './config.ts';
@@ -1802,7 +1803,14 @@ const upload = multer({
 });
 
 
-registerAppDataRoutes(http, { getApp, submitAppData, pageLimit, pageBeforeId, appFilesQuota, APP_FILES_MAX, upload, fixFileName, appFileStoreCore, adminGuard, bad, read: {
+// #266 §3.2：自产台单文件下载票（页面侧；与 MCP 的 downloadTickets 是两件事，见 app-dl-tickets.ts 头注）
+const appDlTickets = new AppDlTickets();
+registerAppDataRoutes(http, { getApp, submitAppData, pageLimit, pageBeforeId, appFilesQuota, APP_FILES_MAX, upload, fixFileName, appFileStoreCore,
+  issueDlTicket: (a, fileId, maxUses) => {
+    const out = appDlTickets.issue({ slug: a.slug, appId: a.id, appCreatedAt: a.created_at, fileId, maxUses });
+    return { ticket: out.ticket, ref: out.ref, expires_at: out.expiresAt };
+  },
+  dlTicketOk: (a, fileId, presented) => appDlTickets.take(presented, { slug: a.slug, appId: a.id, appCreatedAt: a.created_at, fileId }) !== null, adminGuard, bad, read: {
   mode: APP_DATA_READ,
   appTokenOk: (slug, presented) => { const got = Buffer.from(presented), want = Buffer.from(wmAppToken(slug)); return got.length === want.length && timingSafeEqual(got, want); }, // 按字节比长度：非 ASCII 的令牌不让比较抛错
   adminOk: async (req) => { await markAdmin(req); return adminHeaderOk(req); },
