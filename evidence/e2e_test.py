@@ -158,7 +158,7 @@ with sync_playwright() as p:
         return page.evaluate('''async ([p, m, b, t]) => { const h = { 'content-type': 'application/json' }; if (t) h['x-admin-token'] = t;
             const r = await fetch(p, { method: m, headers: h, body: JSON.stringify(b) });
             let j = {}; try { j = await r.json(); } catch {} return [r.status, j]; }''',
-            [path, method, body or {'name': 'E2E 浏览器写', 'url': 'http://127.0.0.1:9/'}, ADMIN_TOKEN if token is None else token])
+            [path, method, body or {'name': 'E2E 浏览器写', 'url': 'http://127.0.0.1:9/', 'description': '用途·E2E 浏览器写'}, ADMIN_TOKEN if token is None else token])
 
     def shot(name):
         try:
