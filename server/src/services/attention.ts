@@ -238,28 +238,80 @@ export class AttentionService extends Service {
     return out;
   }
 
-  /** 汇总这个人的全部条目和各类条数。按「从什么时候开始等」从早到晚排。 */
+  /**
+   * 一个来源最多等多久（#1471）。超了就按「这个来源暂时取不到」降级，别的来源照常返回——
+   * 首页不等任何一个慢来源。取值依据：首页目标 2 秒内显示，留出身份解析与序列化的余量。
+   */
+  static readonly SOURCE_TIMEOUT_MS = 1500;
+
+  /**
+   * 汇总这个人的全部条目和各类条数。按「从什么时候开始等」从早到晚排。
+   *
+   * #1471：来源**并行**取，且每个来源有上限。原来是 `for...of` 串行 `await`，管理员视图来源多
+   * （待对接清单、团队决策卡、团队归属、事项验收……），各来源自己还要解析一次身份，
+   * 耗时是全部来源之和——属主视图 TTFB 实测 9.1s/6.9s，而排队与下载只有几毫秒。
+   * 并行后总耗时 ≈ 最慢的那个来源（封顶 SOURCE_TIMEOUT_MS），不再是求和。
+   *
+   * 语义保持：一个来源出错或超时只影响它自己（记成不可用），顺序仍按 source 登记序写入，结果排序不变。
+   */
   async collect<R>(req: R): Promise<AttentionView> {
     const items: AttentionItem[] = [];
     const sources: Record<string, AttentionSourceMeta> = {};
     let stuck = 0;
-    for (const p of this.providers.values()) {
+    const entries = [...this.providers.values()];
+    const settled = await Promise.all(entries.map(async (p) => {
       try {
-        const raw = await (p as AttentionProvider<R>).list(req);
-        const got = itemsOf(raw);
-        const total = raw === null ? 0 : Array.isArray(raw) ? raw.length : Math.max(raw.total, raw.items.length);
-        sources[p.source] = { label: p.label, visible: got !== null, count: total, ...(raw !== null && !Array.isArray(raw) && raw.more ? { more: true as const } : {}) };
+        // list() 允许同步返回裸值（原实现 `await` 也接受）：先包成 Promise 再计时，接受范围不收窄。
+        return { ok: true as const, raw: await withTimeout(Promise.resolve((p as AttentionProvider<R>).list(req)), AttentionService.SOURCE_TIMEOUT_MS) };
+      } catch (e) {
+        return { ok: false as const, error: e };
+      }
+    }));
+    entries.forEach((p, i) => {
+      const r = settled[i];
+      if (r.ok) {
+        const got = itemsOf(r.raw);
+        const total = r.raw === null ? 0 : Array.isArray(r.raw) ? r.raw.length : Math.max(r.raw.total, r.raw.items.length);
+        sources[p.source] = { label: p.label, visible: got !== null, count: total, ...(r.raw !== null && !Array.isArray(r.raw) && r.raw.more ? { more: true as const } : {}) };
         if (got) items.push(...got);
         if (p.stuck) stuck += total;
-      } catch (e) {
+      } else {
         sources[p.source] = { label: p.label, visible: false, count: 0, error: `${p.source}_source_unavailable` };
-        console.error(`[attention] 来源 ${p.source} 取不到（只影响它自己）：${(e as Error)?.message ?? e}`);
+        const timedOut = (r.error as { name?: string })?.name === 'AttentionSourceTimeout';
+        console.error(`[attention] 来源 ${p.source} ${timedOut ? `超过 ${AttentionService.SOURCE_TIMEOUT_MS}ms 未返回，本次先降级` : '取不到'}（只影响它自己）：${(r.error as Error)?.message ?? r.error}`);
       }
-    }
+    });
+    return this.assemble(items, sources, stuck);
+  }
+
+  /** 条目排序与各类计数（与并行前同一套，抽出来便于两种取法共用）。 */
+  private assemble(items: AttentionItem[], sources: Record<string, AttentionSourceMeta>, stuck: number): AttentionView {
     items.sort((a, b) => (a.since < b.since ? -1 : a.since > b.since ? 1 : a.source.localeCompare(b.source) || a.source_id.localeCompare(b.source_id)));
     const by_category = Object.fromEntries(CATEGORIES.map((c) => [c, 0])) as Record<Category, number>;
     const by_source: Record<string, number> = {};
     for (const it of items) { by_category[it.category]++; by_source[it.source] = (by_source[it.source] ?? 0) + 1; }
     return { items, counts: { total: items.length, by_category, by_source, stuck_count: stuck }, sources };
   }
+}
+
+/** 单个来源的等待上限：到点还没回来就抛 AttentionSourceTimeout（由 collect 记成那个来源不可用，别的照常）。 */
+class AttentionSourceTimeout extends Error {
+  readonly sourceMs: number;
+  constructor(sourceMs: number) {
+    super(`attention source timed out after ${sourceMs}ms`);
+    this.sourceMs = sourceMs;
+    this.name = 'AttentionSourceTimeout';
+  }
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const gate = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new AttentionSourceTimeout(ms)), ms);
+    // 只是本次响应不再等它，不拖住进程退出
+    timer.unref?.();
+  });
+  // 超时后败方的 Promise 仍在跑：它的拒绝没人接会变成 unhandledRejection，这里挂一个空接（结果已弃用，只防崩）。
+  p.catch(() => {});
+  return Promise.race([p, gate]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
 }
