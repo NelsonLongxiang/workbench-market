@@ -475,7 +475,7 @@ jobs:
       - name: 台库三张只插入记录表的守护（#994：不能改、删、同键覆盖·换键照常追加·旧库打开后补上·PostgreSQL 语句成对）
         run: node scripts/bench-ledger-guard-test.mjs
       - name: 台库冒烟（数据视图：数据集与改列·四种写入的校验、幂等、上限·快照与退回·查询描述与注入形态·视图描述的核对、版本、并发保存、回退·排队、隔离、标识不逃出目录）
-        run: node scripts/bench-store-smoke.mjs && node --disable-warning=ExperimentalWarning scripts/dataset-retire-purge-test.mjs && node --disable-warning=ExperimentalWarning scripts/skill-data-views-examples-test.mjs && node --disable-warning=ExperimentalWarning scripts/quote-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/evidence-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-provenance-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-description-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-lineage-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-ref-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-filter-blank-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-big-body-gate-test.mjs
+        run: node scripts/bench-store-smoke.mjs && node --disable-warning=ExperimentalWarning scripts/dataset-retire-purge-test.mjs && node scripts/bench-rollback-note-test.mjs && node --disable-warning=ExperimentalWarning scripts/skill-data-views-examples-test.mjs && node --disable-warning=ExperimentalWarning scripts/quote-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/evidence-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-provenance-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-description-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-lineage-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-ref-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-filter-blank-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-big-body-gate-test.mjs
       - name: 技能 wm-capability-access 里的例子都是真的（隔离实例上逐个调用·点名的字段和常量对得上）
         run: node scripts/skill-capability-access-examples-test.mjs
       - name: 台库分道（同一个台固定一道·不同道互不排队·大写入全局一次一件且做完换线程·一道终止不碍别的道·排队上限按各道合计）
@@ -811,7 +811,7 @@ jobs:
       - name: 台的 MCP 授权页改进单测（#1224：已收回状态与时间·页顶当前生效汇总·主体显示名与悬停原始主体）
         run: node scripts/bench-mcp-1224-unit.mjs
       - name: 数据集退役与恢复页单测（#1015：应答不像样不当空·阻断写在哪怎么解·复述名字和理由·凭据剩余·没成的说法）
-        run: node scripts/dataset-lifecycle-page-unit.mjs
+        run: node scripts/dataset-lifecycle-page-unit.mjs && node scripts/dataset-restore-entry-unit.mjs
       - name: 身份变了以后页面重读单测（纯函数——认人只认 /api/auth/me·不通和 502 不算·合并去抖·世代号；单列一步）
         run: node scripts/session-watch-unit.mjs
       - name: 技能正文里写到的 MCP 工具名都在工具目录里（对照 surfaces/mcp-tools.json）

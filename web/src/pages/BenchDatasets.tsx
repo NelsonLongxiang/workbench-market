@@ -8,9 +8,9 @@ import { useParams } from 'react-router-dom';
 import { Alert, App, Button, Descriptions, Empty, Input, Modal, Skeleton, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import WmPage from '../components/WmPage';
-import { datasetDrop, datasetDropPrecheck, datasetLifecyclePost, getBenchDatasets, getDatasetOperationReceipt, getRetiredDatasets, putDatasetDescription } from '../api';
+import { datasetDrop, datasetDropPrecheck, datasetLifecyclePost, datasetRestoreSnapshot, getBenchDatasets, getDatasetOperationReceipt, getDatasetSnapshots, getRetiredDatasets, putDatasetDescription } from '../api';
 import {
-  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, dropError, insertHint, lifecycleError, mayDescribe, mayDrop, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
+  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, asSnapshots, restoreSnapshotError, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, dropError, insertHint, lifecycleError, mayDescribe, mayDrop, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
   type ActiveDataset, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset, type SubmittedOperation,
 } from '../dataset-lifecycle-view';
 
@@ -207,6 +207,64 @@ function DropDialog({ bench, name, onClose, onChanged }: { bench: string; name: 
   );
 }
 
+
+/** #1456 B：退回到快照。快照清单是读（snapshot-list）；退回复用现有 snapshot-restore 授权（write），服务端退回前自动留 before-restore 快照（bench-store-core restore）。本对话框只照应答显示，不改回退语义。 */
+function RestoreDialog({ bench, dataset, onClose, onChanged }: { bench: string; dataset: ActiveDataset; onClose: () => void; onChanged: () => Promise<void> }) {
+  const { message } = App.useApp();
+  const name = dataset.name;
+  const [snaps, setSnaps] = useState<{ id: number; reason: string; row_count: number; at: number }[] | null>(null);
+  const [err, setErr] = useState('');
+  const [reason, setReason] = useState('');
+  const [picked, setPicked] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const r = await getDatasetSnapshots(bench, name);
+      if (!alive) return;
+      const list = asSnapshots(r.body);
+      if (r.status === 200 && list) setSnaps(list);
+      else setErr(restoreSnapshotError(r.status, r.body));
+    })();
+    return () => { alive = false; };
+  }, [bench, name]);
+  const reasonBad = reason.trim() === '';
+  const doRestore = async () => {
+    if (picked === null || reasonBad || busy) return;
+    setBusy(true); setErr('');
+    const r = await datasetRestoreSnapshot(bench, picked, reason.trim());
+    setBusy(false);
+    if (r.status === 200) { message.success(`已退回到快照 #${String(picked)}`); onChanged(); onClose(); }
+    else setErr(r.status === 403 ? '没有退回快照的授权（bench-store.snapshot-restore）' : restoreSnapshotError(r.status, r.body));
+  };
+  return (
+    <Modal open title={`退回数据集「${dataset.title || name}」到快照`} onCancel={busy ? undefined : onClose} maskClosable={false} width={640} destroyOnHidden footer={[
+      <Button key="cancel" disabled={busy} onClick={onClose}>取消</Button>,
+      <Button key="ok" type="primary" danger loading={busy} disabled={picked === null || reasonBad} onClick={() => void doRestore()} data-testid="restore-confirm">退回</Button>,
+    ]} data-testid="restore-dialog">
+      {snaps === null && !err ? <Skeleton active /> : null}
+      {err ? <Alert type="error" showIcon message={err} data-testid="restore-error" /> : null}
+      {snaps !== null && snaps.length === 0 ? <Alert type="info" showIcon message="这个数据集现在没有任何快照，没有可退回的点。之前谁写过它、为什么没有快照，写在写入应答里（rollback_note）。要留退回点，先在台页做一次手工快照。" data-testid="restore-empty" /> : null}
+      {snaps !== null && snaps.length > 0 ? (
+        <>
+          <Typography.Paragraph type="secondary" className="wm-ds-note">退回会把数据整份换回快照那时的样子；退回前服务端会自动留一份「退回前」快照，退错了可以再退回来。只读快照号、留的原因、行数和时间，内容预览请走查询。</Typography.Paragraph>
+          <Table rowKey="id" size="small" pagination={false} dataSource={snaps} locale={{ emptyText: <Empty description="没有快照" /> }} columns={[
+            { title: '', width: 40, render: (_: unknown, r: { id: number }) => <input type="radio" aria-label={`选快照 ${String(r.id)}`} checked={picked === r.id} onChange={() => setPicked(r.id)} data-testid={`restore-pick-${String(r.id)}`} /> },
+            { title: '快照号', dataIndex: 'id', width: 90, render: (v: number) => <Typography.Text code>{v}</Typography.Text> },
+            { title: '留快照的原因', dataIndex: 'reason' },
+            { title: '行数', dataIndex: 'row_count', width: 90, align: 'right' as const },
+            { title: '时间', dataIndex: 'at', width: 170, render: (v: number) => new Date(v).toLocaleString() },
+          ]} />
+          <div style={{ marginTop: 12 }}>
+            <Typography.Paragraph className="wm-ds-note">退回理由（必填，记入台账）</Typography.Paragraph>
+            <Input.TextArea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={300} placeholder="为什么退回，例如：写错了哪批数据" data-testid="restore-reason" />
+          </div>
+        </>
+      ) : null}
+    </Modal>
+  );
+}
+
 function DescribeDialog({ bench, dataset, onClose, onChanged }: { bench: string; dataset: ActiveDataset; onClose: () => void; onChanged: () => Promise<void> }) {
   const { message } = App.useApp();
   const [text, setText] = useState(dataset.description);
@@ -258,6 +316,7 @@ export default function BenchDatasets() {
   const [target, setTarget] = useState<Target | null>(null);
   const [editing, setEditing] = useState<ActiveDataset | null>(null);
   const [dropping, setDropping] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState<ActiveDataset | null>(null);
   const [lastOp, setLastOp] = useState<SubmittedOperation | null>(null);
   const [opInput, setOpInput] = useState('');
   const [receiptState, setReceiptState] = useState<ReceiptLoad>({ phase: 'idle' });
@@ -343,8 +402,9 @@ export default function BenchDatasets() {
             ? <Tooltip title={<span className="wm-ds-desc-full">{v}</span>}><span tabIndex={0} data-testid="dataset-desc" data-name={d.name}>{descriptionFirstLine(v)}</span></Tooltip>
             : <Tag color="warning" data-testid="dataset-desc-missing" data-name={d.name}>待补说明</Tag> },
           { title: '列数', dataIndex: 'columns', width: 100, align: 'right' as const },
-          { title: '', key: 'op', width: canDescribe ? 200 : 140, align: 'right' as const, render: (_: unknown, d: ActiveDataset) => <Space>
+          { title: '', key: 'op', width: canDescribe ? 300 : 240, align: 'right' as const, render: (_: unknown, d: ActiveDataset) => <Space>
             {canDescribe && d.version >= 1 ? <Button size="small" onClick={() => setEditing(d)} data-testid="dataset-describe" data-name={d.name}>编辑说明</Button> : null}
+            <Button size="small" onClick={() => setRestoring(d)} data-testid="dataset-restore-snapshot" data-name={d.name}>退回快照…</Button>
             <Button size="small" danger onClick={() => open('retire', d)} data-testid="dataset-retire" data-name={d.name}>退役…</Button>
             {/* #1439 §2 删除入口放在「能编辑说明」这一档：这一档操作列本来就留了 200 宽（#1287 窄屏契约按 canDescribe 两档算），删除按钮不另加宽 */}
             {canDescribe && canDrop ? <Button size="small" danger onClick={() => setDropping(d.name)} data-testid="dataset-drop" data-name={d.name}>删除…</Button> : null}
@@ -387,6 +447,7 @@ export default function BenchDatasets() {
       {editing ? <DescribeDialog key={`${editing.name}:${editing.version}`} bench={bench} dataset={editing} onClose={() => setEditing(null)} onChanged={load} /> : null}
       {target ? <LifecycleDialog key={`${target.action}:${target.name}`} bench={bench} target={target} onClose={() => setTarget(null)} onChanged={load} onSubmitted={onSubmitted} /> : null}
       {dropping !== null ? <DropDialog key={dropping} bench={bench} name={dropping} onClose={() => setDropping(null)} onChanged={load} /> : null}
+      {restoring !== null ? <RestoreDialog key={restoring.name + ':' + String(restoring.version)} bench={bench} dataset={restoring} onClose={() => setRestoring(null)} onChanged={load} /> : null}
     </WmPage>
   );
 }

@@ -1305,8 +1305,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "74", "etag": "W/\"4a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "dataset": "orders", "op": "replace", "rows": 2, "row_count": 2, "data_bytes": 64 }
+            "headers": { "cache-control": "private, no-store", "content-length": "185", "etag": "W/\"b9-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "dataset": "orders", "op": "replace", "rows": 2, "row_count": 2, "rollback": false, "rollback_note": "本次写入没有退回点：写入前数据集是空的，没有留快照", "data_bytes": 64 }
           }
         },
         {
@@ -1323,8 +1323,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "91", "etag": "W/\"5b-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "dataset": "orders", "op": "replace", "rows": 2, "row_count": 2, "data_bytes": 64, "duplicate": true }
+            "headers": { "cache-control": "private, no-store", "content-length": "202", "etag": "W/\"ca-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "dataset": "orders", "op": "replace", "rows": 2, "row_count": 2, "rollback": false, "rollback_note": "本次写入没有退回点：写入前数据集是空的，没有留快照", "data_bytes": 64, "duplicate": true }
           }
         },
         {
@@ -1341,8 +1341,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "98", "etag": "W/\"62-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "dataset": "orders", "op": "upsert", "rows": 2, "row_count": 3, "inserted": 1, "updated": 1, "data_bytes": 96 }
+            "headers": { "cache-control": "private, no-store", "content-length": "242", "etag": "W/\"f2-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "dataset": "orders", "op": "upsert", "rows": 2, "row_count": 3, "inserted": 1, "updated": 1, "rollback": false, "rollback_note": "本次写入没有退回点：按主键更新不留快照；要保险就先 dataset_snapshot 手工留一份", "data_bytes": 96 }
           }
         },
         {
@@ -1359,8 +1359,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "87", "etag": "W/\"57-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "dataset": "orders", "op": "append", "rows": 1, "row_count": 4, "inserted": 1, "data_bytes": 128 }
+            "headers": { "cache-control": "private, no-store", "content-length": "222", "etag": "W/\"de-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "dataset": "orders", "op": "append", "rows": 1, "row_count": 4, "inserted": 1, "rollback": false, "rollback_note": "本次写入没有退回点：追加不留快照；要保险就先 dataset_snapshot 手工留一份", "data_bytes": 128 }
           }
         },
         {
@@ -1396,8 +1396,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "101", "etag": "W/\"65-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "dataset": "orders", "op": "delete", "rows": 1, "row_count": 3, "deleted": 1, "snapshot_id": 1, "data_bytes": 96 }
+            "headers": { "cache-control": "private, no-store", "content-length": "117", "etag": "W/\"75-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "dataset": "orders", "op": "delete", "rows": 1, "row_count": 3, "deleted": 1, "snapshot_id": 1, "rollback": true, "data_bytes": 96 }
           }
         },
         {
@@ -1668,8 +1668,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "89", "etag": "W/\"59-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "dataset": "orders", "restored_from": 1, "row_count": 4, "dropped_columns": [], "snapshot_id": 2 }
+            "headers": { "cache-control": "private, no-store", "content-length": "187", "etag": "W/\"bb-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "dataset": "orders", "restored_from": 1, "row_count": 4, "dropped_columns": [], "snapshot_id": 2, "rollback": true, "rollback_note": "退回前的状态已留快照 #2，退错了可以再退回它" }
           }
         },
         {
@@ -2646,8 +2646,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "119", "etag": "W/\"77-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "dataset": "orders", "op": "form", "rows": 1, "row_count": 5, "inserted": 1, "data_bytes": 160, "form": { "view": "entry", "block": 0 } }
+            "headers": { "cache-control": "private, no-store", "content-length": "254", "etag": "W/\"fe-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "dataset": "orders", "op": "form", "rows": 1, "row_count": 5, "inserted": 1, "rollback": false, "rollback_note": "本次写入没有退回点：追加不留快照；要保险就先 dataset_snapshot 手工留一份", "data_bytes": 160, "form": { "view": "entry", "block": 0 } }
           }
         },
         {
@@ -2664,8 +2664,19 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "136", "etag": "W/\"88-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "dataset": "orders", "op": "form", "rows": 1, "row_count": 5, "inserted": 0, "data_bytes": 160, "duplicate": true, "form": { "view": "entry", "block": 0 } }
+            "headers": { "cache-control": "private, no-store", "content-length": "271", "etag": "W/\"10f-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "dataset": "orders",
+              "op": "form",
+              "rows": 1,
+              "row_count": 5,
+              "inserted": 0,
+              "rollback": false,
+              "rollback_note": "本次写入没有退回点：追加不留快照；要保险就先 dataset_snapshot 手工留一份",
+              "data_bytes": 160,
+              "duplicate": true,
+              "form": { "view": "entry", "block": 0 }
+            }
           }
         },
         {
@@ -5105,8 +5116,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "72", "etag": "W/\"48-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "dataset": "pics", "op": "replace", "rows": 3, "row_count": 3, "data_bytes": 48 }
+            "headers": { "cache-control": "private, no-store", "content-length": "183", "etag": "W/\"b7-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "dataset": "pics", "op": "replace", "rows": 3, "row_count": 3, "rollback": false, "rollback_note": "本次写入没有退回点：写入前数据集是空的，没有留快照", "data_bytes": 48 }
           }
         },
         {
@@ -5477,8 +5488,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "73", "etag": "W/\"49-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "dataset": "items", "op": "replace", "rows": 2, "row_count": 2, "data_bytes": 89 }
+            "headers": { "cache-control": "private, no-store", "content-length": "184", "etag": "W/\"b8-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "dataset": "items", "op": "replace", "rows": 2, "row_count": 2, "rollback": false, "rollback_note": "本次写入没有退回点：写入前数据集是空的，没有留快照", "data_bytes": 89 }
           }
         },
         {
