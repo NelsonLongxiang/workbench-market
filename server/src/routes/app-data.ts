@@ -81,6 +81,7 @@ export interface AppDataDeps {
   issueDlTicket?: (a: AppRow, fileId: number, maxUses: number | undefined) => { ticket: string; ref: string; expires_at: number };
   /** 用票：票绑台与文件，通过则扣一次（扣与判在同一处，见 app-dl-tickets.ts） */
   dlTicketOk?: (a: AppRow, fileId: number, presented: string) => boolean;
+  admittedByAppDlTicket?: (req: express.Request) => boolean;
 }
 
 export function registerAppDataRoutes(app: HttpService, deps: AppDataDeps): void {
@@ -96,7 +97,8 @@ export function registerAppDataRoutes(app: HttpService, deps: AppDataDeps): void
           return deps.dlTicketOk!(app, fileId, presented);
         }
       : undefined;
-    const scope = await evaluateAppDataReadScope({ req, route, action, download, deps: dlTicket ? { ...read, dlTicketOk: dlTicket } : read, hasLoginCredential, warnCounts });
+    const scope = await evaluateAppDataReadScope({ req, route, action, download, deps: dlTicket ? { ...read, dlTicketOk: dlTicket } : read, hasLoginCredential, warnCounts,
+      admittedByAppDlTicket: deps.admittedByAppDlTicket?.(req) });
     if (!scope.guard.allowed) {
       read.onReadScope?.(scope);
       res.status(403).set('Cache-Control', 'no-store').json(READ_DENIED);

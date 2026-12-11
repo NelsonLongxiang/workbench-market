@@ -16,6 +16,7 @@
  *    - 自产台查看凭证：沙箱页的子资源（脚本、样式、图片）同样带不了 cookie。已登录的人打开 /apps/<slug>/（或指向自产台的 /go/<id>/）时
  *      302 到 /apps/<slug>/~wm/<凭证>/…，凭证按台签名、12 小时有效，相对路径的子资源自然带上；凭证段由本中间件剥掉，下游路由无感。
  *      凭证不能当顶层页面打开（浏览器顶层导航必带 Sec-Fetch-Dest: document，此时仍要身份），复制出去的链接打不开；
+ *    - 自产台单文件下载票：只放行绑定匹配且有效的 GET / HEAD，扣次由下载路由完成；
  *    - 技能包下载票据：GET /api/skills/dl/<64 位十六进制票号>（MCP skill_download 签发、10 分钟有效、单票至多 5 次，路由内查票，无效 404）。
  *    - POST /a2a/direct：只放行到路由，由路由按 OriginClaim 签名判定（enforce 时 WM_A2A_DIRECT_SIG 强制 require，无签名或验不过 401）。 */
 import type express from 'express';
@@ -26,6 +27,7 @@ import { join } from 'node:path';
 import { BlockList, isIP } from 'node:net';
 import { browserMarked, rawLoopback } from './surfaces.ts';
 import { identity as identityService, IDENTITY_UNAVAILABLE, SESSION_COOKIE } from './identity.ts';
+import { APP_DL_TICKET_RE } from './app-dl-tickets.ts';
 import type { LoginGateRouteDeps } from './routes/login-gate.ts';
 
 export type LoginGateMode = 'enforce' | 'off';
@@ -60,6 +62,8 @@ export type LoginGateDeps = {
   varsAppTokenOk: (req: express.Request) => boolean;
   /** 按 run 凭据：read = X-Run-Read-Capability 对该 run 有效；upload = X-Run-Upload-Token 等于该 run 的上传令牌且 run 在执行 */
   runCapOk: (kind: 'read' | 'upload', runId: number, presented: string) => Promise<boolean>;
+  /** 单文件下载票：校验当前台实例和文件绑定，不扣次数。 */
+  appDlTicketOk?: (slug: string, rawFileId: string, ticket: string) => boolean;
   /** /go/<id>/ 指向自产台时返回其 slug，否则 null */
   goAppSlug: (id: number) => string | null;
   tokensCss: () => string;
@@ -71,7 +75,7 @@ export const SESSION_MS = 12 * 3600 * 1000;
 const CAP_SEG = '~wm';
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const APP_DATA_RE = /^\/api\/apps\/([a-z0-9][a-z0-9-]*)\/(data|files)(\/|$)/;
-const APP_FILE_RE = /^\/api\/apps\/([a-z0-9][a-z0-9-]*)\/files\/\d+$/;
+const APP_FILE_RE = /^\/api\/apps\/([a-z0-9][a-z0-9-]*)\/files\/(\d+)$/;
 const VARS_RE = /^\/api\/workbenches\/\d+\/vars(\/|$)/;
 const RUN_READ_RE = /^\/api\/sop\/runs\/(\d+)(\/files(\/\d+)?)?$/;
 const RUN_UPLOAD_RE = /^\/api\/sop\/runs\/(\d+)\/files$/;
@@ -227,6 +231,7 @@ export function createLoginGate(deps: LoginGateDeps) {
   const identities = new WeakMap<IncomingMessage, Identity | null>();
   /** 登录成功、卡在主体那一步的请求：没有身份（照旧什么都不给），只是要页面时给等待页而不是登录页 */
   const held = new WeakSet<IncomingMessage>();
+  const admittedByDlTicket = new WeakSet<IncomingMessage>();
   /** 带了凭据、但身份来源不可达的请求：没有身份（照旧什么都不给），接口回 502 identity_unavailable 而不是「请先登录」 */
   const down = new WeakSet<IncomingMessage>();
   async function identity(req: IncomingMessage): Promise<Identity | null> {
@@ -341,6 +346,11 @@ export function createLoginGate(deps: LoginGateDeps) {
       if (await runCapOk(req, p)) return next(); // 派单方凭按 run 凭据直连 REST（路由内照旧判同一凭据）
       const fm = (req.method === 'GET' || req.method === 'HEAD') ? APP_FILE_RE.exec(p) : null;
       if (fm && typeof req.query.wm_av === 'string' && capOk(fm[1], req.query.wm_av)) return next(); // 沙箱页 <img src> / 下载链接
+      const ticket = fm && req.path === p ? req.query.dl : undefined;
+      if (fm && typeof ticket === 'string' && APP_DL_TICKET_RE.test(ticket) && deps.appDlTicketOk?.(fm[1], fm[2], ticket)) {
+        admittedByDlTicket.add(req);
+        return next();
+      }
       // 登录成功、卡在主体那一步的人要页面：给等待页，说清楚是等管理员处理，不送回登录页。接口照旧 401
       if (held.has(req) && wantsPage(req) && !p.startsWith('/api/')) return holdPage(res);
       return block(req, res);
@@ -425,7 +435,7 @@ export function createLoginGate(deps: LoginGateDeps) {
 
   /** 登录门签给某个台页面的查看凭证（wm_av）对不对：台数据的下载守卫也认它（沙箱页的下载链接带不了头） */
   const viewCapOk = (slug: string, cap: string): boolean => capOk(slug, cap);
-  return { mode: deps.mode, enforced, middleware, routeDeps, identity, upgradeAllowed, rewriteAppHtml, viewCapOk };
+  return { mode: deps.mode, enforced, middleware, routeDeps, identity, upgradeAllowed, rewriteAppHtml, viewCapOk, admittedByAppDlTicket: (req: IncomingMessage) => admittedByDlTicket.has(req) };
 }
 
 export function loginPage(next: string, tokensCss: string, mode: LoginGateMode, flows: { name: string; label: string }[] = []): string {

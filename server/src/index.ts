@@ -112,7 +112,7 @@ import { startSkillShadowCatchUp } from './skill-shadow.ts';
 import { registerMcpRoutes } from './routes/mcp.ts';
 import { registerRemoteAllowRoutes } from './routes/remote-allow.ts';
 import { registerAppRoutes, registerAppLifecycleRoutes } from './routes/apps.ts';
-import { registerAppDataRoutes, appDataReadMode, type AppDataReadMode } from './routes/app-data.ts';
+import { registerAppDataRoutes, appDataReadMode, rowIdParam, type AppDataReadMode } from './routes/app-data.ts';
 import { registerSopRunFileRoutes } from './routes/sop-run-files.ts';
 import { registerSopRunLifecycleRoutes, sopRunWriteMode, type SopRunWriteMode } from './routes/sop-run-lifecycle.ts';
 import { registerMcpRestRoutes } from './routes/mcp-rest.ts';
@@ -244,6 +244,8 @@ const { life: SESSION_LIFE, legacyOnly: SESSION_LEGACY_ONLY } = ((): { life: Ses
 /** 记成经验那几处认人用（管理口令认成内置身份，不能记） */
 const rememberActorOf = actorResolver({ adminTokenOk: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined) });
 const loginGateViewer = identity().cachedResolver({ ttlMs: 30_000, max: 2000 }); // 提供方的回答最多留 30 秒；主体停没停用每次现查
+// #266 §3.2：自产台单文件下载票（页面侧；与 MCP 的 downloadTickets 是两件事，见 app-dl-tickets.ts 头注）
+const appDlTickets = new AppDlTickets();
 const loginGate = createLoginGate({
   mode: LOGIN_GATE_MODE,
   dataDir,
@@ -282,6 +284,13 @@ const loginGate = createLoginGate({
   can: async (req) => ({ create_cockpit: await cockpits.can(req, 'cockpit.create'), remember_knowledge: rememberRefusal((await rememberActorOf(req)).actor) === null && rememberUnavailable() === null }),
   appToken: (slug) => wmAppToken(slug),
   varsAppTokenOk: (req) => workbenchVars.appTokenWrite(req),
+  appDlTicketOk: (slug, rawFileId, ticket) => {
+    const fileId = rowIdParam(rawFileId);
+    if (fileId === null) return false;
+    let a: AppRow;
+    try { a = getApp(slug); } catch { return false; }
+    return appDlTickets.canTake(ticket, { slug: a.slug, appId: a.id, appCreatedAt: a.created_at, fileId });
+  },
   runCapOk: async (kind, runId, presented) => {
     if (kind === 'read') return (await authorizeRunRead({ cap: presented }, runId)).authorized;
     const row = svc<SopService>('sop').runWriteCredential(runId);
@@ -1803,13 +1812,12 @@ const upload = multer({
 });
 
 
-// #266 §3.2：自产台单文件下载票（页面侧；与 MCP 的 downloadTickets 是两件事，见 app-dl-tickets.ts 头注）
-const appDlTickets = new AppDlTickets();
 registerAppDataRoutes(http, { getApp, submitAppData, pageLimit, pageBeforeId, appFilesQuota, APP_FILES_MAX, upload, fixFileName, appFileStoreCore,
   issueDlTicket: (a, fileId, maxUses) => {
     const out = appDlTickets.issue({ slug: a.slug, appId: a.id, appCreatedAt: a.created_at, fileId, maxUses });
     return { ticket: out.ticket, ref: out.ref, expires_at: out.expiresAt };
   },
+  admittedByAppDlTicket: loginGate.admittedByAppDlTicket,
   dlTicketOk: (a, fileId, presented) => appDlTickets.take(presented, { slug: a.slug, appId: a.id, appCreatedAt: a.created_at, fileId }) !== null, adminGuard, bad, read: {
   mode: APP_DATA_READ,
   appTokenOk: (slug, presented) => { const got = Buffer.from(presented), want = Buffer.from(wmAppToken(slug)); return got.length === want.length && timingSafeEqual(got, want); }, // 按字节比长度：非 ASCII 的令牌不让比较抛错

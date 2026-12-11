@@ -5,7 +5,7 @@
  * 分两层：
  *  零、票的仓库（注入时钟，不起服务）：绑定四样、过期即拒、次数用尽、绑错不烧票、上限；
  *  一、真实服务器（隔离实例 + 合成身份）：POST /api/apps/:slug/files/:id/dl-ticket 签发 → 凭 ?dl= 下载
- *      → 用尽后再下 403 → 过期后再下 403 → 别的台/别的文件不认 → 没有读权时签不出票。
+ *      → 用尽后再下被拒（登录门开启 401，关闭且读守卫强制时 403）→ 别的文件不认 → 匿名签不出票。
  *
  * 测试数据都是合成的，不访问任何外部系统。
  */
@@ -37,6 +37,7 @@ console.log('零、票的仓库（注入时钟）');
   ok('发票返回原文/编号/过期时刻', typeof issued.ticket === 'string' && /^dl-[0-9a-f]{8}$/.test(issued.ref) && issued.expiresAt === now + APP_DL_TICKET_TTL_MS, JSON.stringify(issued.ref));
   ok('票是 base64url 的 32 字节（43 字符）', /^[A-Za-z0-9_-]{43}$/.test(issued.ticket));
 
+  ok('预校验不扣次数、拒绝不匹配的绑定', store.canTake(issued.ticket, bind) && store.canTake(issued.ticket, bind) && !store.canTake(issued.ticket, { ...bind, fileId: 43 }));
   const taken = store.take(issued.ticket, bind);
   ok('验票通过返回编号与已用次数', taken !== null && taken.ref === issued.ref && taken.uses === 1, JSON.stringify(taken));
 
@@ -51,12 +52,12 @@ console.log('零、票的仓库（注入时钟）');
   ok('限次 3：第一次', store.take(few.ticket, bind)?.uses === 1);
   ok('限次 3：第二次（断点续传/重试）', store.take(few.ticket, bind)?.uses === 2);
   ok('限次 3：第三次用完', store.take(few.ticket, bind)?.uses === 3);
-  ok('用尽之后再下不认（这是本片补的第四个语义）', store.take(few.ticket, bind) === null);
+  ok('用尽之后不能预校验或扣次', !store.canTake(few.ticket, bind) && store.take(few.ticket, bind) === null);
 
   // 过期
   const old = store.issue(bind);
   now += APP_DL_TICKET_TTL_MS + 1;
-  ok('过期即拒', store.take(old.ticket, bind) === null);
+  ok('过期票不能预校验或扣次', !store.canTake(old.ticket, bind) && store.take(old.ticket, bind) === null);
 
   // 次数与形状
   let threw = null;
@@ -83,14 +84,18 @@ console.log('零、票的仓库（注入时钟）');
 }
 
 // ---------- 一、真实服务器 ----------
+const gate = process.argv.includes('--login-gate') ? 'enforce' : 'off';
+const readMode = process.argv.includes('--warn') ? 'warn' : 'enforce';
+const denied = gate === 'enforce' ? 401 : 403;
 const port = await freePort();
-const TMP = join(ROOT, 'tmp', 'app-dl-ticket-' + Date.now().toString(36));
+const TMP = join(ROOT, 'tmp', 'app-dl-ticket', gate + '-' + readMode + '-' + process.pid);
 for (const d of ['data', 'home', 'ext']) mkdirSync(join(TMP, d), { recursive: true });
 const ADMIN = 'synthetic-dl-ticket-admin';
 const env = {
   ...process.env, PORT: String(port), DATA_DIR: join(TMP, 'data'), HOME: join(TMP, 'home'),
   NODE_ENV: 'test', ADMIN_TOKEN: ADMIN, IDENTITY_SEAM_ROOT: ROOT,
-  WM_EXTENSIONS_DIR: join(TMP, 'ext'), MCP_GATEWAY: 'off',
+  WM_EXTENSIONS_DIR: join(TMP, 'ext'), MCP_GATEWAY: gate === 'enforce' ? 'on' : 'off',
+  WM_OUTBOUND: 'off', WM_LOGIN_GATE: gate, WM_APP_DATA_READ: readMode,
 };
 for (const k of ['WM_ODOO_URL', 'WM_ODOO_ORIGINS', 'YGL_HOME']) delete env[k];
 const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(join(ROOT, 'scripts', 'identity-fake-preload.mjs')).href, 'server/src/index.ts'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -108,7 +113,7 @@ if (!ready) { console.log('  ✗ 服务器没起来 :: ' + out.slice(-400)); awa
 
 /** 浏览器请求：带 Origin（browserMarked 认这个），否则本机直连会被 cliOk 放行，票的路就走不到 */
 const BROWSE = { origin: 'http://127.0.0.1:9' };
-const getBrowse = (url, extra = {}) => fetch(url, { headers: { ...BROWSE, ...extra } });
+const getBrowse = (url, extra = {}, method = 'GET') => fetch(url, { method, headers: { ...BROWSE, ...extra } });
 const call = async (method, path, { body, session, admin } = {}) => {
   const h = { 'content-type': 'application/json' };
   if (session) { h.cookie = 'session_id=' + session; h['sec-fetch-site'] = 'same-origin'; }
@@ -153,7 +158,7 @@ try {
   const oneTicket = one.json?.ticket;
   const first = await getBrowse(base + `/api/apps/syn-dl/files/${fileId}?dl=${oneTicket}`);
   const second = await getBrowse(base + `/api/apps/syn-dl/files/${fileId}?dl=${oneTicket}`);
-  ok('一次性票：第一次 200、用尽后再下 403', first.status === 200 && second.status === 403, first.status + '/' + second.status);
+  ok('一次性票：第一次 200、用尽后再下 被拒', first.status === 200 && second.status === denied, first.status + '/' + second.status);
 
   // 别的文件/别的台不认
   writeFileSync(join(fileDir, 'f2.txt'), 'CANARY-DL-TICKET-2');
@@ -162,19 +167,34 @@ try {
   const fileId2 = Number(db2.prepare("SELECT id FROM app_files WHERE original_name = 'f2.txt'").get().id);
   db2.close();
   const cross = await getBrowse(base + `/api/apps/syn-dl/files/${fileId2}?dl=${ticket}`);
-  ok('同一张票拿去下别的文件 → 403', cross.status === 403);
+  ok('同一张票拿去下别的文件 → 被拒', cross.status === denied);
 
   // 编造的票
   const forged = await getBrowse(base + `/api/apps/syn-dl/files/${fileId}?dl=${'A'.repeat(43)}`);
-  ok('编造的票 → 403', forged.status === 403);
+  ok('编造的票 → 被拒', forged.status === denied);
+
+  if (gate === 'enforce') {
+    const target = `/api/apps/syn-dl/files/${fileId}`;
+    const p = await call('POST', target + '/dl-ticket', { admin: true, body: { max_uses: 1 } });
+    const dl = base + target + '?dl=' + p.json?.ticket;
+    const wrongMethod = await getBrowse(dl, {}, 'POST');
+    ok('登录门开启时下载票不能用于 POST', wrongMethod.status === 401, String(wrongMethod.status));
+    const batch = await Promise.all([getBrowse(dl), getBrowse(dl)]);
+    const status = batch.map((r) => r.status).sort();
+    ok('同一张单次票的并发 GET 只放行一次', status[0] === 200 && [401, 403].includes(status[1]), status.join('/'));
+    const headTicket = await call('POST', target + '/dl-ticket', { admin: true, body: { max_uses: 1 } });
+    const headUrl = base + target + '?dl=' + headTicket.json?.ticket;
+    const head = await getBrowse(headUrl, {}, 'HEAD');
+    ok('HEAD 按下载路由计一次', head.status === 200 && (await getBrowse(headUrl)).status === 401);
+  }
 
   // 没有读权时签不出票
   const anon = await call('POST', `/api/apps/syn-dl/files/${fileId}/dl-ticket`, { body: {} });
-  ok('匿名/无读权签票 → 403（与下载同一套判）', anon.status === 403, String(anon.status));
+  ok('匿名签票被拒', anon.status === denied, String(anon.status));
 
-  // 与既有守卫共存：不带票、不带凭据的下载仍然 403；管理口令仍能直接下
+  // 与既有守卫共存：不带票、不带凭据的下载仍然被拒；管理口令仍能直接下
   const plain = await getBrowse(base + `/api/apps/syn-dl/files/${fileId}`);
-  ok('不带票不带凭据的下载仍然 403（守卫没被放松）', plain.status === 403);
+  ok('不带票不带凭据的下载仍然被拒', plain.status === denied);
   const adm = await fetch(base + `/api/apps/syn-dl/files/${fileId}`, { headers: { origin: base, 'x-admin-token': ADMIN } });
   ok('管理口令直接下照旧 200（既有路径不变）', adm.status === 200, 'status=' + adm.status);
 } finally {

@@ -78,18 +78,33 @@ export class AppDlTickets {
     return { ticket, ref, expiresAt };
   }
 
+  /** 登录门只预校验。下载路由随后重新验票并扣次。 */
+  canTake(token: unknown, b: AppDlTicketBinding): boolean {
+    return this.match(token, b, false) !== null;
+  }
+
+  private match(token: unknown, b: AppDlTicketBinding, pruneExpired: boolean): { key: string; t: Stored } | null {
+    if (typeof token !== 'string' || !APP_DL_TICKET_RE.test(token)) return null;
+    const key = hashOf(token);
+    const t = this.byHash.get(key);
+    if (!t) return null;
+    if (this.now() >= t.expiresAt) {
+      if (pruneExpired) this.byHash.delete(key);
+      return null;
+    }
+    if (t.slug !== b.slug || t.appId !== b.appId || t.appCreatedAt !== b.appCreatedAt || t.fileId !== b.fileId) return null;
+    return { key, t };
+  }
+
   /**
    * 验票并扣一次：形状不对、没有、过期、用尽、绑定对不上都是 null。
    * 绑定对不上时**不扣也不删**——拿错票不能烧掉别人的票（同 `download-tickets` 的口径）。
    * 这一步是同步的：同一线程里并发请求各扣各的，不会超出次数。
    */
   take(token: unknown, b: AppDlTicketBinding): { ref: string; uses: number; maxUses: number } | null {
-    if (typeof token !== 'string' || !APP_DL_TICKET_RE.test(token)) return null;
-    const key = hashOf(token);
-    const t = this.byHash.get(key);
-    if (!t) return null;
-    if (this.now() >= t.expiresAt) { this.byHash.delete(key); return null; }
-    if (t.slug !== b.slug || t.appId !== b.appId || t.appCreatedAt !== b.appCreatedAt || t.fileId !== b.fileId) return null;
+    const matched = this.match(token, b, true);
+    if (!matched) return null;
+    const { key, t } = matched;
     t.uses += 1;
     if (t.uses >= t.maxUses) this.byHash.delete(key);
     return { ref: t.ref, uses: t.uses, maxUses: t.maxUses };

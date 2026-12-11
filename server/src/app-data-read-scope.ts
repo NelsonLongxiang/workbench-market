@@ -84,6 +84,8 @@ export interface EvaluateAppDataReadInput {
   deps: AppDataReadAdapterDeps;
   hasLoginCredential: (req: express.Request) => boolean;
   warnCounts: Map<string, number>;
+  /** 仅凭下载票通过登录门的请求必须通过读守卫的实际验票。 */
+  admittedByAppDlTicket?: boolean;
   logWarn?: (line: string) => void;
   now?: () => Date;
 }
@@ -186,7 +188,7 @@ export async function evaluateAppDataReadScope(input: EvaluateAppDataReadInput):
     ? { kind: 'principal', principal: deniedPrincipal, verified: true }
     : { kind: 'unknown', principal: null, verified: false };
 
-  if (deps.mode === 'warn') {
+  if (deps.mode === 'warn' && !input.admittedByAppDlTicket) {
     const key = `${route}|${callerClass}`;
     const n = (warnCounts.get(key) ?? 0) + 1;
     warnCounts.set(key, n);
