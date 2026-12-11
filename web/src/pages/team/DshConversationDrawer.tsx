@@ -75,7 +75,7 @@ function ConversationHost({ target }: { target: SeatTarget }) {
     setStopping(false); setOutcome(result);
   }
   return (
-    <div data-testid="conversation-host">
+    <div data-testid="conversation-host" className="wm-dsh-conversation">
       <div data-testid="conversation-seat" data-seat-id={seat_id}>席位 {seat}</div>
       {problem && <Alert showIcon type="warning" message={problem} data-testid="conversation-problem" />}
       {!ready && !problem && <div role="status" data-testid="conversation-loading">正在加载对话界面…（第一次打开要下载一会儿）</div>}

@@ -10,6 +10,7 @@ import { skillSnapRel } from './skill-snap-path.ts'; // #183/#810：写快照与
 import type { PrincipalService } from './services/principal.ts';
 import { createStartupSecurityProbe, isStartupProbeRequest, TEST_ENV_WAITS } from './startup-security-self-probe.ts';
 import { decisionCardsByPersonSelfCheck } from './attention-providers.ts';
+import { delegatedTool } from './services/delegated-bench.ts';
 import { clientIp, createLoginGate, loginGateMode, trustedProxies, trustedProxyCheck } from './login-gate.ts';
 import { identity, sourceDown } from './identity.ts';
 import { warnOffboardedOdoo } from './retired-env.ts';
@@ -96,7 +97,7 @@ import { benchViewsConfig, registerBenchViewRoutes, BENCH_ROWS_PATH } from './ro
 import { registerKnowledgeRoutes } from './routes/knowledge.ts';
 import { BENCH_TOOL_NAMES, BENCH_GRANT_RE } from './bench-mcp-tools.ts';
 import { setRetirePurgeAfterMs } from './services/bench-store.ts';
-import { BenchToolScopeError, benchGrantsOf, benchRequestOfSession, benchRequestTtlConfig, benchRequestsOf, benchToolTarget, hasBenchGrant, requestBenchTools, runBenchTool, setBenchRequestTtlHours } from './services/bench-mcp.ts';
+import { BenchToolScopeError, benchGrantsOf, benchRequestOfSession, benchRequestTtlConfig, benchRequestsOf, benchRefusalReason, benchToolTarget, hasBenchGrant, requestBenchTools, runBenchTool, setBenchRequestTtlHours } from './services/bench-mcp.ts';
 import { checkBenchImageRateLimit, ingestBenchImage, lookupExistingBenchImage, parseImageIngestSha256, validateOptionalFilename, type ImageIngestConfig } from './services/bench-image-ingest.ts';
 import { IMAGE_LIMITS } from './bench-image.ts';
 import { benchOfCard, captureBenchStorageFence, getBench, resolveBenchRef } from './services/bench-registry.ts';
@@ -4123,7 +4124,7 @@ function mcpToolScope(sess: McpSess | null, toolName: string): 'all' | Set<numbe
 /** 会话可调用（列目录用）：免授权工具 + grants（含只限定到某些台的）；网关关时全部可调 */
 function mcpToolGranted(sess: McpSess | null, toolName: string): boolean {
   // 数据视图的工具：在任何一个台上有授予就算（列目录用；具体哪个台在调用时核）
-  if (BENCH_TOOL_NAMES.has(toolName)) return BENCH_VIEWS.on && !!sess && benchGrantsOf(sess.id).has(toolName);
+  if (BENCH_TOOL_NAMES.has(toolName)) return BENCH_VIEWS.on && !!sess && (benchGrantsOf(sess.id).has(toolName) || delegatedTool(sess.id, toolName));
   return mcpToolScope(sess, toolName) !== null;
 }
 /** 台库的错对外的样子：代号、说明、细目；内部错误只有固定的一句，原始的错进日志 */
@@ -4134,7 +4135,7 @@ function benchToolError(e: unknown): Error {
   return new HttpError(e.http, e.message, { error: e.code, message: e.message, ...(e.details.length ? { details: e.details } : {}) });
 }
 type McpInvokeResult =
-  | { kind: 'not_granted' }
+  | { kind: 'not_granted'; reason?: 'forbidden' | 'bench-not-found' | null }
   | { kind: 'ok'; out: unknown; upstream: boolean }
   | { kind: 'error'; error: any; upstream: boolean };
 function capabilityCaller(sess: McpSess | null, cap: CapabilityDeclaration) {
@@ -4231,7 +4232,10 @@ async function mcpInvokeTool(sess: McpSess | null, toolName: string, args: any, 
     try {
       const fence = ['report_generate', 'view_put', 'view_rollback'].includes(toolName) ? captureBenchStorageFence() : undefined;
       const store = await benchToolTarget(BENCH_VIEWS.on, sess ? sess.id : null, toolName, args);
-      if (!store) { mcpAudit(sess, channel, 'tools/call', toolName, false, 'not granted: bench scope', Date.now() - t0, args); return { kind: 'not_granted' }; }
+      if (!store) {
+        mcpAudit(sess, channel, 'tools/call', toolName, false, 'not granted: bench scope', Date.now() - t0, args);
+        return { kind: 'not_granted', reason: benchRefusalReason(BENCH_VIEWS.on, sess ? sess.id : null, toolName, args) };
+      }
       const out = toolName === 'image_ingest'
         ? await invokeBenchImageIngestTool(store.slug, sess!, args, origin)
         : await runBenchTool(store, toolName, args, `mcp:${sess!.name}`, Date.now(), fence, { galleryBase: BENCH_VIEWS.imageGalleryBase });

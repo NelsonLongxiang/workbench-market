@@ -531,7 +531,8 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   routes/report-governance.ts（报告治理的会话和站内入口）
   routes/owner-personal-tokens.ts（属主签发、撤销个人令牌；业务请求按精确动作与台限制）
   services/owner-personal-tokens.ts（个人令牌摘要、期限和使用记录）
-  services/person-delegations.ts（#1107 B-3 按人代办委托的内部层：本人签给自己助理席位的委托台账；签发核席位与「不超过本人」，读时现判，只增留痕；尚无路由、不发令牌）
+  services/person-delegations.ts（#1107 B-3 按人代办委托：本人签给自己助理席位的委托台账；签发核席位与「不超过本人」，读时现判，只增留痕；市场不为它另发令牌）
+  services/delegated-bench.ts（#1107 席位凭代办委托读台：席位换来的 MCP 会话除直接授予外，还认本人签给它的委托——只认读：dataset_list、dataset_query、view_get、view_versions、view_diff；每次现判席位仍是本人的助理、委托没撤没过期、本人当下权限盖得住、台在委托里；WM_ASSISTANT_SEAT_MARK=off 时关闭）
   services/non-human-access.ts（#1093 非人主体只读聚合：AI 员工 MCP 会话、台级 MCP 工具授权、外部 A2A 节点与非人主体登记，不露凭据）
   services/db-audit-metadata.ts（审计触发器枚举的注入式入口，在线自检与离线维护共用）
   services/bench-report-guards.ts（台库报告族只增守护的合同清单与只读核账，#994：清单从 benchStoreReportSchema 同一份语句取出，SQLite 与 PostgreSQL 各 15 条；SQLite 同步只读系统目录表，PostgreSQL 异步只读 pg_catalog 核触发器启用态、定义、同 schema 函数体与唯一索引有效性，不建表、不补、不修；六张有清旧职责的表不在清单里）
