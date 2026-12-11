@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { PERSONAL_DELEGATIONS_PATH, issuePersonalDelegation, listPersonalDelegations, personalDelegationPath, revokePersonalDelegation } from '../web/src/personal-delegations-api.ts';
 import {
-  DAY_CHOICES, DEPLOYMENT_OFF_HINT, EMPTY_NEXT_STEP, FALLBACK_LIMITS, SCOPES, SELF_ONLY_NOTE, actionProblem, benchesLabel, candidateSeats, dayChoices, delegationRowOf, delegationsOf,
+  DAY_CHOICES, DEPLOYMENT_OFF_HINT, EMPTY_NEXT_STEP, FALLBACK_LIMITS, SCOPES, SELF_ONLY_NOTE, actionProblem, needsBenches, benchesLabel, candidateSeats, dayChoices, delegationRowOf, delegationsOf,
   draftProblem, expiryLabel, issueBody, limitsOf, listProblem, newDraft, noSeatProblem, scopesLabel, scopesOf, seatLabel, stateNote, stateOf, stateTag,
 } from '../web/src/personal-delegations-view.ts';
 
@@ -34,8 +34,8 @@ ok('清单：有效在前（新签的在上）、过期次之、其余失效、�
 ok('清单：认 delegations、不认旧键；空与 null 都是空', delegationsOf({ tokens: [row('x')] }, NOW).length === 0 && delegationsOf(null, NOW).length === 0 && delegationsOf({ delegations: [] }, NOW).length === 0);
 
 // —— 四、作用域、期限 ——
-ok('作用域：正好三档（与服务端 DELEGABLE_SCOPES 同 id 同序），都按台', J(SCOPES.map((s) => s.key)) === J(['bench:read', 'bench:write', 'view']));
-ok('作用域：服务端给的 scopes 优先，说法按 id 对；认不得的只留代号当标签', J(scopesOf({ scopes: ['view'] }).map((s) => s.label)) === J(['改视图']) && scopesOf({ scopes: ['x:y'] })[0].label === 'x:y' && scopesOf(null).length === 3 && scopesOf({ scopes: [] }).length === 3);
+ok('作用域：正好五档（与服务端 DELEGABLE_SCOPES 同 id 同序），前三档按台，答提问和看进度不按台', J(SCOPES.map((s) => s.key)) === J(['bench:read', 'bench:write', 'view', 'ask:answer', 'work:read']) && needsBenches(['bench:read']) && needsBenches(['ask:answer', 'view']) && !needsBenches(['ask:answer', 'work:read']) && !needsBenches([]));
+ok('作用域：服务端给的 scopes 优先，说法按 id 对；认不得的只留代号当标签', J(scopesOf({ scopes: ['view'] }).map((s) => s.label)) === J(['改视图']) && scopesOf({ scopes: ['x:y'] })[0].label === 'x:y' && scopesOf(null).length === 5 && scopesOf({ scopes: [] }).length === 5);
 ok('作用域说法：认得的写中文，认不得的只说有几项、不露代号', scopesLabel(['bench:read', 'secret:x']) === '读台数据、另有 1 项' && scopesLabel([]) === '—');
 ok('台说法：有标题写标题，没有写标识', benchesLabel(['bench-pd', 'other'], new Map([['bench-pd', '委托测试台']])) === '委托测试台、other');
 ok('期限上下限：服务端给的 limits 优先，不合理用兜底', J(limitsOf({ limits: { min_expires_in_days: 2, max_expires_in_days: 60, default_expires_in_days: 15 } })) === J({ defaultDays: 15, minDays: 2, maxDays: 60 }) && limitsOf({ limits: { min_expires_in_days: 90, max_expires_in_days: 1, default_expires_in_days: 30 } }) === FALLBACK_LIMITS && limitsOf(null) === FALLBACK_LIMITS);
@@ -72,6 +72,8 @@ ok('核对：先说席位，再说作用域，再说台，最后说期限', draf
   && draftProblem({ ...d0, seat: cands[0].key, scopes: ['bench:read'], benches: ['bench-pd'], days: 999 }, cands) === '期限在 1 到 90 天之间'
   && draftProblem({ ...d0, seat: cands[0].key, scopes: ['bench:read'], benches: ['bench-pd'] }, cands) === null);
 ok('核对：选的席位不在候选里就不让签', draftProblem({ ...d0, seat: '别人的席位' }, cands) === '选的席位不在你的助理席位里，刷新看看');
+ok('只选答提问：不用选台就能签', draftProblem({ ...d0, seat: cands[0].key, scopes: ['ask:answer'] }, cands) === null);
+ok('只选答提问：就算之前选过台，正文里也不带', J(issueBody({ ...d0, seat: cands[0].key, scopes: ['ask:answer'], benches: ['b1'], days: 7 }, cands)?.benches) === J([]));
 const body = issueBody({ ...d0, seat: cands[0].key, scopes: ['view', 'bench:read', 'bench:read'], benches: ['b2', 'b1', 'b2'], days: 7 }, cands);
 ok('正文：seat 展开成 host/team/seat/seat_id；作用域按定义顺序、去重；台排序去重；字段名与服务端一致、不带多余字段', J(body) === J({ seat: { host: 'h1', team: 'team-a', seat: 'zone/0001', seat_id: 's1' }, scopes: ['bench:read', 'view'], benches: ['b1', 'b2'], expires_in_days: 7 }), J(body));
 ok('正文：席位不在候选里不出正文', issueBody({ ...d0, seat: 'nope' }, cands) === null);

@@ -1,0 +1,23 @@
+/** 回答提问的两个 MCP 工具的声明（#1107）。只凭本人签的代办委托用（delegated-asks.ts），不能授给会话、不能申请 */
+import type { McpToolDef } from './mcp-tools.ts';
+
+export const ASK_TOOL_DEFS: McpToolDef[] = [
+  {
+    name: 'ask_list',
+    category: 'read',
+    description: '列出等你替本人回答的提问：别的团队在本人安排的事上问的。只有本人签给你的代办委托带「回答提问」时可用。',
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  {
+    name: 'ask_answer',
+    category: 'write',
+    description: '替本人回答一条提问（item_id、ask_id 来自 ask_list）。带选项的提问用 answer 填其中一个，否则用 text 写。记在本人名下并注明经助理。放行、验收、退回不在这里。',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['item_id', 'ask_id'], properties: {
+      item_id: { type: 'string', description: '事项编号' },
+      ask_id: { type: 'integer', description: '提问编号' },
+      answer: { type: 'string', description: '提问带选项时，选中的那一项原文' },
+      text: { type: 'string', description: '自由文字答复' },
+    } },
+  },
+];
+export const ASK_TOOL_NAMES: ReadonlySet<string> = new Set(ASK_TOOL_DEFS.map((t) => t.name));
