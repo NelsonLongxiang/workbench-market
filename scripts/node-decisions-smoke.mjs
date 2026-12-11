@@ -406,6 +406,45 @@ try {
     assert(log.includes('"by":"user:alpha"'), '审计记在本人名下');
   });
 
+  await check('本人重放：定过的卡原样再交、换个选项再交，都 409，节点只收过那一次', async () => {
+    const body = { key_fingerprint: fp, team, card_id: 'mine-1', rev: 1, option: '暂停' };
+    const before = posts().length;
+    for (const again of [body, { ...body, option: '继续' }, { ...body, note: '换个说明' }]) {
+      const response = await decide(again, ME);
+      assert.equal(response.status, 409, response.raw);
+      assert.equal(response.json.code, 'node_decision_not_waiting', response.raw);
+    }
+    assert.equal(posts().length, before);
+  });
+
+  await check('本人并发：同一张卡同时交三次（含选项不同的），节点只收到一条', async () => {
+    const body = putFrom('mine-race');
+    const before = posts().length;
+    postDelay = 400;
+    const results = await Promise.all([decide(body, ME), decide(body, ME), decide({ ...body, option: '继续' }, ME)]);
+    postDelay = 0;
+    assert.deepEqual(results.map(r => r.status).sort(), [200, 409, 409], results.map(r => r.raw).join('\n'));
+    assert.equal(posts().length, before + 1);
+  });
+
+  await check('冒名：别人在请求体、请求头里写自己是本人，照样 403；认不出的会话 401；节点一条没收到', async () => {
+    const body = putFrom('mine-forge');
+    const claim = JSON.stringify({ id: 'user:alpha', name: 'alpha' });
+    const forged = { ...body, principal: 'user:alpha', by: 'user:alpha', on_behalf_of: 'user:alpha', assignee_principal: 'user:alpha' };
+    const before = posts().length;
+    await refusedQuietly(forged, 403, 'node_decision_owner_required', OTHER);
+    await refusedQuietly(body, 403, 'node_decision_owner_required', OTHER, { 'x-dsh-on-behalf-of': claim, 'x-forwarded-user': 'alpha', 'x-principal': 'user:alpha' });
+    await refusedQuietly(body, 401, 'node_decision_login_required', 'forged-session-id');
+    await refusedQuietly(body, 401, 'node_decision_login_required', null, { 'x-dsh-on-behalf-of': claim, 'x-admin-token': 'fixture-market-admin-only' });
+    await refusedQuietly(body, 403, 'node_decision_owner_required', OTHER, { 'x-admin-token': 'fixture-market-admin-only' });
+    assert.equal(posts().length, before);
+    // 本人自己交、却带着别人的名字：节点收到的代办人仍然是登录认出的本人
+    const mine = await decide({ ...body, principal: 'user:root-admin', on_behalf_of: 'user:root-admin' }, ME, { 'x-dsh-on-behalf-of': JSON.stringify({ id: 'user:root-admin' }) });
+    assert.equal(mine.status, 200, mine.raw);
+    assert.equal(posts().length, before + 1);
+    assert.equal(JSON.parse(posts().at(-1).headers['x-dsh-on-behalf-of']).id, 'user:alpha');
+  });
+
   const theirs = putFrom('mine-2');
   await check('别人不行：另一个普通人和系统管理员 403 且看不到；属主照旧只能到节点上处理这种卡', async () => {
     await refusedQuietly(theirs, 403, 'node_decision_owner_required', OTHER);
