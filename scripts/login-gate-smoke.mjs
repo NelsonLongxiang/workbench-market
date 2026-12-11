@@ -109,7 +109,7 @@ try {
   const upj = await up.json().catch(() => ({}));
   const fileId = upj.id ?? upj.file?.id;
   ok('G7 本机命令行上传文件', up.status < 300 && Number.isInteger(fileId), `${up.status} ${JSON.stringify(upj).slice(0, 120)}`);
-  const ow = await req(B, 'POST', '/api/workbenches', {}, { name: 'Odoo Fixture', url: ODOO + '/', type: 'odoo' });
+  const ow = await req(B, 'POST', '/api/workbenches', {}, { name: 'Odoo Fixture', url: ODOO + '/', type: 'odoo', description: '用途·Odoo 登录门夹具' });
   const owj = await ow.json();
   const wbs = await (await req(B, 'GET', '/api/workbenches', {})).json();
   const appWb = wbs.find((w) => w.url === '/apps/gate-app/');
@@ -130,7 +130,7 @@ try {
   {
     const r = await req(B, 'GET', '/api/apps', PAGE); // API 不因 Accept: text/html 变成跳转
     ok('G1 /api 带 text/html 也回 401 不跳转', r.status === 401);
-    const w = await req(B, 'POST', '/api/workbenches', { ...REMOTE, origin: 'http://198.51.100.7' }, { name: 'x', url: 'http://127.0.0.1:9/' });
+    const w = await req(B, 'POST', '/api/workbenches', { ...REMOTE, origin: 'http://198.51.100.7' }, { name: 'x', url: 'http://127.0.0.1:9/', description: '用途·登录门探针台' });
     ok('G1 匿名写 → 401（登录门先于管理写门）', w.status === 401);
   }
 

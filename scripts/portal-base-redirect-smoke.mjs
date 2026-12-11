@@ -52,7 +52,7 @@ const http = (method, path, { headers = {}, body } = {}) => new Promise((done) =
   rq.end();
 });
 const register = async (name, url) => {
-  const r = await http('POST', '/api/workbenches', { headers: { 'content-type': 'application/json', 'x-admin-token': 'base-smoke' }, body: JSON.stringify({ name, url, type: 'web' }) });
+  const r = await http('POST', '/api/workbenches', { headers: { 'content-type': 'application/json', 'x-admin-token': 'base-smoke' }, body: JSON.stringify({ name, url, type: 'web', description: `用途·${name}` }) });
   return r.body?.id;
 };
 

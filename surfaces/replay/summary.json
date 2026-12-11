@@ -39,21 +39,21 @@
           "id": "add-a",
           "what": "布置现场：登记一个台，分类「甲」（借工作台的路由，只比状态码）",
           "compare": "status",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲一", "url": "http://127.0.0.1:9/a", "type": "web", "category": "甲" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲一", "url": "http://127.0.0.1:9/a", "type": "web", "category": "甲", "description": "用途·回放合成台" } },
           "response": { "status": 201 }
         },
         {
           "id": "add-b",
           "what": "布置现场：再登记一个，分类「甲」",
           "compare": "status",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲二", "url": "http://127.0.0.1:9/b", "type": "web", "category": "甲" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲二", "url": "http://127.0.0.1:9/b", "type": "web", "category": "甲", "description": "用途·回放合成台" } },
           "response": { "status": 201 }
         },
         {
           "id": "add-c",
           "what": "布置现场：再登记一个，不给分类",
           "compare": "status",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·无分类", "url": "http://127.0.0.1:9/c", "type": "web" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·无分类", "url": "http://127.0.0.1:9/c", "type": "web", "description": "用途·回放合成台" } },
           "response": { "status": 201 }
         },
         {

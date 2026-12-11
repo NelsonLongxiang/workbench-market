@@ -360,7 +360,7 @@ try {
   {
     const AT = { headers: { 'x-admin-token': ADMIN_TOKEN } };
     const grantsOf = async (id) => ((await srv.call('GET', '/api/mcp/sessions', AT)).json ?? []).find((x) => x.id === id)?.grants ?? null;
-    const card = await srv.call('POST', '/api/workbenches', { ...AT, body: { name: 'g2-card', url: 'http://127.0.0.1:9/g2/', type: 'web' } });
+    const card = await srv.call('POST', '/api/workbenches', { ...AT, body: { name: 'g2-card', url: 'http://127.0.0.1:9/g2/', type: 'web', description: '用途·g2 挂卡台' } });
     const cid = card.json?.id;
     const bv = await srv.call('POST', '/api/bench-views', { ...mgr, body: { slug: 'g2gated', title: 'g2', workbench_id: cid } });
     const ds = await srv.call('PUT', '/api/bench-views/g2gated/datasets/t', { ...mgr, body: def });
@@ -383,7 +383,7 @@ try {
     check(okDel.status === 200 && JSON.stringify(await grantsOf(sid)) === JSON.stringify(['workbench_list', prefixTwin]) && auditN() === n0 + 1,
       '带确认删成功：只剔 @这张台，全局授权和号前缀相同的另一张台原样；写一行审计', [okDel.status, await grantsOf(sid), auditN() - n0]);
     // 剔除失败不让删台失败：审计写不进去 → 剔除整段回滚，删台照样 200，授权原样
-    const plain = await srv.call('POST', '/api/workbenches', { ...AT, body: { name: 'g2-plain', url: 'http://127.0.0.1:9/g2p/', type: 'web' } });
+    const plain = await srv.call('POST', '/api/workbenches', { ...AT, body: { name: 'g2-plain', url: 'http://127.0.0.1:9/g2p/', type: 'web', description: '用途·g2 普通台' } });
     const pid = plain.json?.id;
     const ses2 = await srv.call('POST', '/api/mcp/sessions', { ...AT, body: { name: 'g2-holder-2' } });
     await srv.call('PUT', `/api/mcp/sessions/${ses2.json?.id}/grants`, { ...AT, body: { grants: [`workbench_vars_get@${pid}`] } });

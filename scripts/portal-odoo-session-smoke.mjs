@@ -78,7 +78,7 @@ export async function runPortalOdooSessionGroup() {
   let log1 = ''; child.stderr.on('data', (d) => (log1 += d));
   try {
     if (!(await waitReady(PORT))) throw new Error('S4 隔离实例未就绪');
-    const reg = async (name, url, type) => (await http(PORT, 'POST', '/api/workbenches', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, url, ...(type ? { type } : {}) }) })).body?.id;
+    const reg = async (name, url, type) => (await http(PORT, 'POST', '/api/workbenches', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, url, description: `用途·${name}`, ...(type ? { type } : {}) }) })).body?.id;
     const plain = await reg('S4-plain', `http://127.0.0.1:${cap.port}/plain`);
     const odoo = await reg('S4-odoo', `http://127.0.0.1:${real.port}/odoo`, 'odoo');
     const fakeType = await reg('S4-fake-type', `http://127.0.0.1:${cap.port}/ft`, 'odoo');
@@ -169,7 +169,7 @@ export async function runPortalOdooSessionGroup() {
   try {
     if (!child2) throw new Error('S4 未配可信源实例未就绪（三次）：' + log2.slice(-300));
     const SID = 'S4noneS4noneS4noneS4none';
-    const reg = async (name, url, type) => (await http(PORT2, 'POST', '/api/workbenches', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, url, ...(type ? { type } : {}) }) })).body?.id;
+    const reg = async (name, url, type) => (await http(PORT2, 'POST', '/api/workbenches', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, url, description: `用途·${name}`, ...(type ? { type } : {}) }) })).body?.id;
     const probe = async (id, base) => {
       const r1 = await http(PORT2, 'GET', `/go/${id}/`); // 无会话进门户：旧口径会 302 去 Odoo 登录
       await http(PORT2, 'GET', `/go/${id}/steal`, { headers: { cookie: `session_id=${SID}; wm_sso_ok_${id}=1; keep=1` } });

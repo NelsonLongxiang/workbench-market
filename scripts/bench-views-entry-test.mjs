@@ -348,7 +348,7 @@ try {
   check(r.status === 404 && r.json?.error === 'not_found', '没有这个数据集：404', r.text.slice(0, 100));
 
   console.log('六之一、本台常量变量的视图绑定');
-  const card = await srv.call('POST', '/api/workbenches', { body: { name: '合成变量台', url: 'http://127.0.0.1:9/', type: 'web' } });
+  const card = await srv.call('POST', '/api/workbenches', { body: { name: '合成变量台', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·合成变量台' } });
   const wid = card.json?.id;
   check(card.status === 201 && Number.isInteger(wid), '绑定准备：创建卡片', card.text.slice(0, 100));
   r = await srv.call('PUT', "/api/bench-views/demo/workbench", { ...mgr, body: { workbench_id: wid, note: '合成绑定' } });
@@ -482,7 +482,7 @@ try {
   const grantDraft = await raceSrv.call('POST', '/api/grants', { body: { principal: 'user:alpha', role: 'management', scope: '*', reason: '合成竞态' } });
   await raceSrv.call('POST', '/api/grants/' + grantDraft.json.grant.id + '/submit');
   await raceSrv.call('POST', '/api/grants/' + grantDraft.json.grant.id + '/approve');
-  const raceCard = await raceSrv.call('POST', '/api/workbenches', { body: { name: '合成竞态卡片', url: 'http://127.0.0.1:9/' } });
+  const raceCard = await raceSrv.call('POST', '/api/workbenches', { body: { name: '合成竞态卡片', url: 'http://127.0.0.1:9/', description: '用途·合成竞态卡片' } });
   await raceSrv.call('POST', '/api/bench-views', { ...raceWho, body: { slug: 'binding-race', title: '合成竞态', workbench_id: raceCard.json.id } });
   await raceSrv.call('PUT', '/api/bench-views/binding-race/datasets/d', { ...raceWho, body: { columns: [{ name: 'n', type: 'integer', label: '数值' }] } });
   await raceSrv.call('POST', '/api/bench-views/binding-race/datasets/d/rows?op=replace', { ...raceWho, raw: JSON.stringify([{ n: 984321 }]) });

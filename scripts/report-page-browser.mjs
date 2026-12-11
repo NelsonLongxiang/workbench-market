@@ -27,7 +27,7 @@ let code = 1;
 try {
   const end = Date.now() + 40_000;
   for (;;) { try { if ((await fetch(base + '/api/health')).ok) break; } catch {} if (Date.now() > end) throw new Error('server not ready'); await new Promise((x) => setTimeout(x, 250)); }
-  const r = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN_TOKEN, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ name: '合成·嵌页台', url: 'http://127.0.0.1:9/', type: 'web' }) });
+  const r = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN_TOKEN, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ name: '合成·嵌页台', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·报告嵌页台' }) });
   if (!r.ok) throw new Error(`seed workbench → ${r.status} ${await r.text()}`);
   const card = (await r.json()).id;
   const cfg = join(TMP, 'browser.json');

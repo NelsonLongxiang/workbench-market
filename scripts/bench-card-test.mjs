@@ -120,7 +120,7 @@ try {
   const activate = async (body) => { const d = await srv.call('POST', '/api/grants', { body: { reason: '合成：卡片台库', ...body } }); const id = d.json?.grant?.id; await srv.call('POST', `/api/grants/${id}/submit`); const a = await srv.call('POST', `/api/grants/${id}/approve`); return a.status === 200; };
   const sysId = db.prepare("SELECT id FROM principals WHERE id LIKE '%root-admin%'").get()?.id;
   const prep = await activate({ principal: 'user:alpha', role: 'management', scope: '*' });
-  const mkWb = async (name, path) => (await srv.call('POST', '/api/workbenches', { ...token, body: { name, url: `http://127.0.0.1:9/${path}`, type: 'web' } })).json?.id;
+  const mkWb = async (name, path) => (await srv.call('POST', '/api/workbenches', { ...token, body: { name, url: `http://127.0.0.1:9/${path}`, type: 'web', description: `用途·${name}` } })).json?.id;
   const W1 = await mkWb('合成·设备台', 'w1'), W2 = await mkWb('合成·旧台', 'w2'), W3 = await mkWb('合成·没台', 'w3'), W4 = await mkWb('合成·空台', 'w4'), W5 = await mkWb('合成·属主删', 'w5');
   check(prep && sysId && [W1, W2, W3, W4, W5].every((x) => Number.isInteger(x)), '（准备）管理层一人；五张卡片', { prep, sysId });
   const bv = (opts, method, path, body) => srv.call(method, `/api/bench-views${path}`, { ...opts, ...(body === undefined ? {} : { body }) });

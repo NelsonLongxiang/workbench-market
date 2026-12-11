@@ -38,8 +38,8 @@ try {
   if (!pub.ok) throw new Error(`sync list-sop → ${pub.status} ${await pub.text()}`);
   await adm('POST', '/api/sops/list-sop/publish', {});
   for (let i = 0; i < 25; i++) await adm('POST', '/api/sop/runs', { slug: 'list-sop', started_by: `合成-${i}` });
-  const wbA = await adm('POST', '/api/workbenches', { name: '列表合成台', url: base + '/api/health', type: 'web', category: '合成' });
-  const wbB = await adm('POST', '/api/workbenches', { name: '列表合成台二', url: base + '/api/health?b=1', type: 'web', category: '合成' });
+  const wbA = await adm('POST', '/api/workbenches', { name: '列表合成台', url: base + '/api/health', type: 'web', category: '合成', description: '用途·侧栏菜单合成台' });
+  const wbB = await adm('POST', '/api/workbenches', { name: '列表合成台二', url: base + '/api/health?b=1', type: 'web', category: '合成', description: '用途·侧栏菜单合成台二' });
   await adm('POST', '/api/check-all', {});
   // #320：存一个旧宽度（5 / 7）的驾驶舱，验证读时吸附到 3/4/6/12、不丢卡、不回写
   const legacy = await adm('POST', '/api/cockpits', { name: '旧布局舱', panels: [{ i: 'wb-a', workbenchId: wbA.id, x: 0, y: 0, w: 5, h: 8 }, { i: 'wb-b', workbenchId: wbB.id, x: 5, y: 0, w: 7, h: 8 }, { i: 'tasks', workbenchId: 0, kind: 'tasks', x: 0, y: 8, w: 4, h: 10 }] });

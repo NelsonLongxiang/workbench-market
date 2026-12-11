@@ -114,7 +114,7 @@ export async function capture(root, out) {
   try {
     const end = Date.now() + 40_000;
     for (;;) { try { if ((await fetch(base + '/api/health')).ok) break; } catch {} if (Date.now() > end) throw new Error('server not ready'); await new Promise((x) => setTimeout(x, 250)); }
-    const r = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': token, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ name: '合成·截图卡片', url: 'http://127.0.0.1:9/', type: 'web' }) });
+    const r = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': token, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ name: '合成·截图卡片', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·截图巡检卡片' }) });
     if (!r.ok) throw new Error(`seed workbench → ${r.status} ${await r.text()}`);
     const card = String((await r.json()).id);
     const { appCard } = await seedData(base, token, card, gh);

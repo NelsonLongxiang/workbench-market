@@ -64,7 +64,7 @@ async function waitReady(ms = 60000) {
   return false;
 }
 const register = async (name, url, auth) => (await (await fetch(`${B}/api/workbenches`, {
-  method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN }, body: JSON.stringify({ name, url, ...(auth ? { auth } : {}) }),
+  method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN }, body: JSON.stringify({ name, url, description: '门户转发测试夹具', ...(auth ? { auth } : {}) }),
 })).json()).id;
 
 /** 经门户发一个 WebSocket 握手，等上游记下它 */

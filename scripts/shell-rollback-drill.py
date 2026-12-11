@@ -70,7 +70,7 @@ def walk(pg, card, errors, assets, label):
 
 try:
     start('new')
-    status, _, body = call('/api/workbenches', {'name': CARD_NAME, 'url': 'http://127.0.0.1:9/', 'type': 'web'}, {'x-admin-token': TOK})
+    status, _, body = call('/api/workbenches', {'name': CARD_NAME, 'url': 'http://127.0.0.1:9/', 'type': 'web', 'description': '用途·回滚演练卡'}, {'x-admin-token': TOK})
     if status >= 300: raise RuntimeError('种卡片失败 %s %s' % (status, body[:200]))
     card = str(json.loads(body)['id'])
 

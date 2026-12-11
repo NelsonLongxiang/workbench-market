@@ -43,7 +43,7 @@ try {
   // 门户：外部台——上游 Set-Cookie 只该以 cookie 名出现在日志里
   const other = createServer((req, res) => { req.resume(); req.on('end', () => { res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': [`session_id=${PORTAL_SECRET}; Path=/`, `tracker=${OTHER_SECRET}; Path=/`] }); res.end('<p>other upstream</p>'); }); });
   await new Promise((r) => other.listen(0, '127.0.0.1', r));
-  const reg = await (await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'synthetic portal target', url: `http://127.0.0.1:${other.address().port}/`, type: 'web' }) })).json();
+  const reg = await (await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'synthetic portal target', url: `http://127.0.0.1:${other.address().port}/`, type: 'web', description: '用途·日志脱敏门户目标台' }) })).json();
   ok('合成外部台已登记', Number.isInteger(reg.id), JSON.stringify(reg));
   const go = await fetch(`${base}/go/${reg.id}/?state=${QUERY_SECRET}`, { redirect: 'manual' });
   await go.text(); await waitFor(() => /\[proxres-entry\][^\n]*sc: /.test(logs), 5000); const q1 = await quiet('门户请求之后');

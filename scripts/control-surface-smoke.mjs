@@ -57,7 +57,7 @@ const http = (port, method, path, headers = {}, body) => new Promise((done) => {
 });
 // 起不来（子进程已退出）立即返回 false，不再等满 40 秒，更不会把请求落到别的实例上。
 const up = async (port, child) => { const end = Date.now() + 40_000; while (Date.now() < end) { if (child && child.exitCode !== null) return false; if ((await http(port, 'GET', '/api/health')).status === 200) return true; await new Promise((x) => setTimeout(x, 250)); } return false; };
-const wb = (n) => JSON.stringify({ name: `cs-${n}`, url: 'http://127.0.0.1:9/', type: 'web' });
+const wb = (n) => JSON.stringify({ name: `cs-${n}`, url: 'http://127.0.0.1:9/', type: 'web', description: '用途·控制面冒烟台' });
 
 try {
   const TOK = 'synthetic-control-token';

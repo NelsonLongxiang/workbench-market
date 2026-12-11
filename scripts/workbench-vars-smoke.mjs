@@ -75,8 +75,8 @@ try {
   ok('自产台 ×2 与 SOP 台经替身仓库同步 → 201', [pa, pb, ps].every((r) => r.status === 201), [pa, pb, ps].map((r) => r.status).join(','));
   const pp = await call('POST', '/api/sops/vars-sop/publish', CLI, { changelog: 'synthetic' });
   ok('SOP 台上架（入册） → 200', pp.status === 200, `${pp.status} ${JSON.stringify(pp.body).slice(0, 120)}`);
-  const e1 = await call('POST', '/api/workbenches', CLI, { name: 'Ext One', url: 'http://127.0.0.1:9/', type: 'web' });
-  const e2 = await call('POST', '/api/workbenches', CLI, { name: 'Ext Two', url: 'http://127.0.0.1:10/', type: 'web' });
+  const e1 = await call('POST', '/api/workbenches', CLI, { name: 'Ext One', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·变量外部台一' });
+  const e2 = await call('POST', '/api/workbenches', CLI, { name: 'Ext Two', url: 'http://127.0.0.1:10/', type: 'web', description: '用途·变量外部台二' });
   ok('外部 Web 台 ×2 登记 → 201', e1.status === 201 && e2.status === 201, `${e1.status},${e2.status} ${JSON.stringify(e1.body).slice(0, 120)}`);
   const list = (await call('GET', '/api/workbenches')).body;
   const idOf = (url) => list.find((w) => w.url === url)?.id;

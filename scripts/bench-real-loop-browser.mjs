@@ -60,7 +60,7 @@ try {
   const binds = [];
   const mkBench = async (slug, title, department) => {
     const reg = await call('POST', '/api/bench-views', { ...mgr, body: { slug, title, department } });
-    const wb = await call('POST', '/api/workbenches', { body: { name: `合成·${title}`, url: 'http://127.0.0.1:9/', type: 'web' } });
+    const wb = await call('POST', '/api/workbenches', { body: { name: `合成·${title}`, url: 'http://127.0.0.1:9/', type: 'web', description: `用途·${title}` } });
     const bind = await call('PUT', `/api/bench-views/${slug}/workbench`, { ...mgr, body: { workbench_id: wb.json?.id, note: '合成绑定' } });
     binds.push(`${slug}:reg=${reg.status},wb=${wb.status},bind=${bind.status}`);
     return wb.json?.id;

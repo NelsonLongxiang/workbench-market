@@ -56,7 +56,7 @@ const DATA = mkdtempSync(resolve('tmp', 'const-owner-'));
 const i = await start(DATA);
 try {
   ok('实例就绪（MCP 网关开）', await ready(i), i.err().slice(-300));
-  const wb = await call(i.base, 'POST', '/api/workbenches', CLI, { name: 'Const Owner', url: 'http://127.0.0.1:9/', type: 'web' });
+  const wb = await call(i.base, 'POST', '/api/workbenches', CLI, { name: 'Const Owner', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·常量属主台' });
   const W = wb.body?.id;
   ok('合成外部台登记', wb.status === 201 && Number.isInteger(W), JSON.stringify(wb.body));
   const mk = async (name) => {
@@ -154,7 +154,7 @@ console.log('▶ O8 旧作者 odoo:<登录名>');
     ok('实例就绪（假身份来源）', await ready(k), k.err().slice(-300));
     const page = (sid) => ({ 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', origin: k.base, cookie: `session_id=${sid}` });
     const ROOT = page(SESSIONS.admin), ALPHA = page(SESSIONS.alpha); // user:root-admin（夹具给了 owner 授予）、user:alpha（下面种一条 admin 授予）
-    const wb = await call(k.base, 'POST', '/api/workbenches', CLI, { name: 'Const Odoo', url: 'http://127.0.0.1:9/', type: 'web' });
+    const wb = await call(k.base, 'POST', '/api/workbenches', CLI, { name: 'Const Odoo', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·常量 Odoo 台' });
     const W = wb.body?.id;
     for (const key of ['c_legacy', 'c_public']) await call(k.base, 'PUT', vpath(W, key), CLI, { value: 1, kind: 'const' });
     const db = new DatabaseSync(join(D8, 'workbench-market.db'), { timeout: 10_000 });

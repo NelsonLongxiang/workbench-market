@@ -24,7 +24,7 @@ const rawPost = (target) => new Promise((done) => {
   const q = request({ host: lan, port, method: 'POST', path: target, headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, (r) => { r.resume(); done(r.statusCode); });
   q.on('error', (e) => done(String(e))); q.end(body);
 });
-const post = (path, headers = {}) => fetch(`http://${lan}:${port}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ name: 'case' + Math.random(), url: 'http://127.0.0.1:9/', type: 'web' }) }).then((r) => r.status).catch((e) => String(e));
+const post = (path, headers = {}) => fetch(`http://${lan}:${port}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ name: 'case' + Math.random(), url: 'http://127.0.0.1:9/', type: 'web', description: '用途·大小写闸探针台' }) }).then((r) => r.status).catch((e) => String(e));
 try {
   for (let i = 0; i < 160; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 250)); }
   for (const p of ['/api/workbenches', '/API/workbenches', '/Api/Workbenches', '/API/WORKBENCHES', '/api/WORKBENCHES']) {

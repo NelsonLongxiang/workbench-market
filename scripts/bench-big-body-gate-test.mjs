@@ -72,7 +72,7 @@ try {
   ok(approved.status === 200, '（准备）alpha 拿到管理层授予（属主批）', { create: g.status, approve: approved.status, msg: approved.text.slice(0, 120) });
   const bv = (method, path, opts = {}) => call(method, `/api/bench-views${path}`, { ...opts, session });
   // 开一张台卡（要先有台）
-  const mkWb = await call('POST', '/api/workbenches', { ...admin, body: { name: '合成·闸台', url: 'http://127.0.0.1:9/gate', type: 'web' } });
+  const mkWb = await call('POST', '/api/workbenches', { ...admin, body: { name: '合成·闸台', url: 'http://127.0.0.1:9/gate', type: 'web', description: '用途·大包闸合成台' } });
   const W1 = mkWb.json?.id;
   ok(Number.isInteger(W1), '（准备）合成台登记', mkWb.status);
   const bind = await bv('POST', '', { body: { workbench_id: W1 } });

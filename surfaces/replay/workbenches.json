@@ -174,19 +174,23 @@
           "route": "POST /api/workbenches",
           "class": "normal",
           "what": "新建：地址的查询串里带密钥，enabled=false，type 是空串（当 web），sort 不是数",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·乙", "url": "http://127.0.0.1:9/b?token=synthetic-secret&x=1", "type": "", "enabled": false, "sort": "x", "category": "乙", "health_path": "/healthz" } },
+          "request": {
+            "method": "POST",
+            "path": "/api/workbenches",
+            "json": { "name": "回放·乙", "url": "http://127.0.0.1:9/b?token=synthetic-secret&x=1", "type": "", "enabled": false, "sort": "x", "category": "乙", "health_path": "/healthz", "description": "用途·回放合成台" }
+          },
           "save": { "b": "id" },
           "response": {
             "status": 201,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "444", "etag": "W/\"1bc-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "467", "etag": "W/\"1d3-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "id": 6,
               "name": "回放·乙",
               "url": "http://127.0.0.1:9/b?token=synthetic-secret&x=1",
               "type": "web",
               "icon": "",
-              "description": "",
+              "description": "用途·回放合成台",
               "category": "乙",
               "tags": [],
               "enabled": false,
@@ -211,19 +215,19 @@
           "route": "POST /api/workbenches",
           "class": "normal",
           "what": "新建：内部路径 /sop/task-center/（台存在，准入放行）",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·SOP", "url": "/sop/task-center/" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·SOP", "url": "/sop/task-center/", "description": "用途·回放合成台" } },
           "save": { "s": "id" },
           "response": {
             "status": 201,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "400", "etag": "W/\"190-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "423", "etag": "W/\"1a7-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "id": 7,
               "name": "回放·SOP",
               "url": "/sop/task-center/",
               "type": "web",
               "icon": "",
-              "description": "",
+              "description": "用途·回放合成台",
               "category": "",
               "tags": [],
               "enabled": true,
@@ -254,21 +258,22 @@
             "json": {
               "name": "回放·长凭据",
               "url": "http://127.0.0.1:9/a",
-              "auth": { "type": "basic", "value": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" }
+              "auth": { "type": "basic", "value": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" },
+              "description": "用途·回放合成台"
             }
           },
           "save": { "long": "id" },
           "response": {
             "status": 201,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "4530", "etag": "W/\"11b2-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "4553", "etag": "W/\"11c9-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "id": 8,
               "name": "回放·长凭据",
               "url": "http://127.0.0.1:9/a",
               "type": "web",
               "icon": "",
-              "description": "",
+              "description": "用途·回放合成台",
               "category": "",
               "tags": [],
               "enabled": true,
@@ -293,19 +298,19 @@
           "route": "POST /api/workbenches",
           "class": "normal",
           "what": "新建：auth 是空对象，当清除",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·空凭据", "url": "http://127.0.0.1:9/a", "auth": {} } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·空凭据", "url": "http://127.0.0.1:9/a", "auth": {}, "description": "用途·回放合成台" } },
           "save": { "e": "id" },
           "response": {
             "status": 201,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "409", "etag": "W/\"199-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "432", "etag": "W/\"1b0-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "id": 9,
               "name": "回放·空凭据",
               "url": "http://127.0.0.1:9/a",
               "type": "web",
               "icon": "",
-              "description": "",
+              "description": "用途·回放合成台",
               "category": "",
               "tags": [],
               "enabled": true,
@@ -338,7 +343,7 @@
           "route": "POST /api/workbenches",
           "class": "invalid",
           "what": "name 只有空白",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "   ", "url": "http://127.0.0.1:9/a" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "   ", "url": "http://127.0.0.1:9/a", "description": "用途·回放合成台" } },
           "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "29", "etag": "W/\"1d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "name 不能为空" } }
         },
         {
@@ -346,7 +351,7 @@
           "route": "POST /api/workbenches",
           "class": "invalid",
           "what": "name 不是字符串",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": 5, "url": "http://127.0.0.1:9/a" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": 5, "url": "http://127.0.0.1:9/a", "description": "用途·回放合成台" } },
           "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "29", "etag": "W/\"1d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "name 不能为空" } }
         },
         {
@@ -362,7 +367,7 @@
           "route": "POST /api/workbenches",
           "class": "invalid",
           "what": "url 只有空白",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "  " } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "  ", "description": "用途·回放合成台" } },
           "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "28", "etag": "W/\"1c-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "url 不能为空" } }
         },
         {
@@ -370,7 +375,7 @@
           "route": "POST /api/workbenches",
           "class": "invalid",
           "what": "url 里有掩码占位（从列表复制回来的）",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/b?token=****" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/b?token=****", "description": "用途·回放合成台" } },
           "response": {
             "status": 400,
             "type": "application/json; charset=utf-8",
@@ -383,7 +388,7 @@
           "route": "POST /api/workbenches",
           "class": "invalid",
           "what": "tags 不是数组",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "tags": "x" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "tags": "x", "description": "用途·回放合成台" } },
           "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "32", "etag": "W/\"20-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "tags 必须是数组" } }
         },
         {
@@ -391,7 +396,7 @@
           "route": "POST /api/workbenches",
           "class": "invalid",
           "what": "凭据类型不认识",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "auth": { "type": "digest", "value": "v" } } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "auth": { "type": "digest", "value": "v" }, "description": "用途·回放合成台" } },
           "response": {
             "status": 400,
             "type": "application/json; charset=utf-8",
@@ -404,7 +409,7 @@
           "route": "POST /api/workbenches",
           "class": "invalid",
           "what": "凭据的值是空串",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "auth": { "type": "bearer", "value": "" } } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "auth": { "type": "bearer", "value": "" }, "description": "用途·回放合成台" } },
           "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "35", "etag": "W/\"23-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "auth.value 不能为空" } }
         },
         {
@@ -412,7 +417,7 @@
           "route": "POST /api/workbenches",
           "class": "invalid",
           "what": "凭据的值不是字符串",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "auth": { "type": "bearer", "value": 7 } } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "auth": { "type": "bearer", "value": 7 }, "description": "用途·回放合成台" } },
           "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "35", "etag": "W/\"23-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "auth.value 不能为空" } }
         },
         {
@@ -426,7 +431,8 @@
             "json": {
               "name": "回放·甲",
               "url": "http://127.0.0.1:9/a",
-              "auth": { "type": "basic", "value": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" }
+              "auth": { "type": "basic", "value": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" },
+              "description": "用途·回放合成台"
             }
           },
           "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "40", "etag": "W/\"28-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "auth.value 过长（>4096）" } }
@@ -436,7 +442,7 @@
           "route": "POST /api/workbenches",
           "class": "invalid",
           "what": "新建时凭据是掩码占位：拒",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "auth": { "type": "bearer", "value": "****" } } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "auth": { "type": "bearer", "value": "****" }, "description": "用途·回放合成台" } },
           "response": {
             "status": 400,
             "type": "application/json; charset=utf-8",
@@ -449,7 +455,7 @@
           "route": "POST /api/workbenches",
           "class": "invalid",
           "what": "凭据是字符串",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "auth": "bearer x" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "auth": "bearer x", "description": "用途·回放合成台" } },
           "response": {
             "status": 400,
             "type": "application/json; charset=utf-8",
@@ -462,7 +468,7 @@
           "route": "POST /api/workbenches",
           "class": "invalid",
           "what": "url 不是 http(s)：准入拒",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "ftp://127.0.0.1/a" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "ftp://127.0.0.1/a", "description": "用途·回放合成台" } },
           "response": {
             "status": 400,
             "type": "application/json; charset=utf-8",
@@ -475,7 +481,7 @@
           "route": "POST /api/workbenches",
           "class": "invalid",
           "what": "内部路径指向不存在的台：准入拒",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "/apps/no-such-app/" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "/apps/no-such-app/", "description": "用途·回放合成台" } },
           "response": {
             "status": 400,
             "type": "application/json; charset=utf-8",
@@ -488,7 +494,7 @@
           "route": "POST /api/workbenches",
           "class": "invalid",
           "what": "/sop/ 路径指向的不是 SOP：准入拒",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "/sop/no-such-sop/" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "/sop/no-such-sop/", "description": "用途·回放合成台" } },
           "response": {
             "status": 400,
             "type": "application/json; charset=utf-8",
@@ -501,7 +507,7 @@
           "route": "POST /api/workbenches",
           "class": "invalid",
           "what": "health_path 是别的 origin",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "health_path": "//elsewhere.example/" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "health_path": "//elsewhere.example/", "description": "用途·回放合成台" } },
           "response": {
             "status": 400,
             "type": "application/json; charset=utf-8",
@@ -522,7 +528,7 @@
           "route": "POST /api/workbenches",
           "class": "unauthorized",
           "what": "带转发头、没有口令的写",
-          "request": { "method": "POST", "path": "/api/workbenches", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "description": "用途·回放合成台" } },
           "response": {
             "status": 403,
             "type": "application/json; charset=utf-8",
@@ -535,7 +541,7 @@
           "route": "POST /api/workbenches",
           "class": "unauthorized",
           "what": "浏览器从别的站点发来的写",
-          "request": { "method": "POST", "path": "/api/workbenches", "headers": { "origin": "https://elsewhere.example", "sec-fetch-site": "cross-site" }, "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "headers": { "origin": "https://elsewhere.example", "sec-fetch-site": "cross-site" }, "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "description": "用途·回放合成台" } },
           "response": { "status": 403, "type": "application/json; charset=utf-8", "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "x-powered-by": "Express" }, "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" } }
         },
         {
@@ -547,7 +553,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "3835", "etag": "W/\"efb-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "3927", "etag": "W/\"f57-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
               {
                 "id": 1,
@@ -651,7 +657,7 @@
                 "url": "http://127.0.0.1:9/b?token=****&x=1",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "乙",
                 "tags": [],
                 "enabled": false,
@@ -675,7 +681,7 @@
                 "url": "/sop/task-center/",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "",
                 "tags": [],
                 "enabled": true,
@@ -699,7 +705,7 @@
                 "url": "http://127.0.0.1:9/a",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "",
                 "tags": [],
                 "enabled": true,
@@ -723,7 +729,7 @@
                 "url": "http://127.0.0.1:9/a",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "",
                 "tags": [],
                 "enabled": true,
@@ -815,7 +821,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "434", "etag": "W/\"1b2-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "457", "etag": "W/\"1c9-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
               {
                 "id": 6,
@@ -823,7 +829,7 @@
                 "url": "http://127.0.0.1:9/b?token=****&x=1",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "乙",
                 "tags": [],
                 "enabled": false,
@@ -853,7 +859,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "434", "etag": "W/\"1b2-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "457", "etag": "W/\"1c9-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
               {
                 "id": 6,
@@ -861,7 +867,7 @@
                 "url": "http://127.0.0.1:9/b?token=****&x=1",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "乙",
                 "tags": [],
                 "enabled": false,
@@ -945,7 +951,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "3390", "etag": "W/\"d3e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "3482", "etag": "W/\"d9a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
               {
                 "id": 2,
@@ -1025,7 +1031,7 @@
                 "url": "http://127.0.0.1:9/b?token=****&x=1",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "乙",
                 "tags": [],
                 "enabled": false,
@@ -1049,7 +1055,7 @@
                 "url": "/sop/task-center/",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "",
                 "tags": [],
                 "enabled": true,
@@ -1073,7 +1079,7 @@
                 "url": "http://127.0.0.1:9/a",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "",
                 "tags": [],
                 "enabled": true,
@@ -1097,7 +1103,7 @@
                 "url": "http://127.0.0.1:9/a",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "",
                 "tags": [],
                 "enabled": true,
@@ -1159,7 +1165,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "3835", "etag": "W/\"efb-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "3927", "etag": "W/\"f57-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
               {
                 "id": 1,
@@ -1263,7 +1269,7 @@
                 "url": "http://127.0.0.1:9/b?token=****&x=1",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "乙",
                 "tags": [],
                 "enabled": false,
@@ -1287,7 +1293,7 @@
                 "url": "/sop/task-center/",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "",
                 "tags": [],
                 "enabled": true,
@@ -1311,7 +1317,7 @@
                 "url": "http://127.0.0.1:9/a",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "",
                 "tags": [],
                 "enabled": true,
@@ -1335,7 +1341,7 @@
                 "url": "http://127.0.0.1:9/a",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "",
                 "tags": [],
                 "enabled": true,
@@ -1427,7 +1433,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "3835", "etag": "W/\"efb-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "3927", "etag": "W/\"f57-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
               {
                 "id": 1,
@@ -1531,7 +1537,7 @@
                 "url": "http://127.0.0.1:9/b?token=****&x=1",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "乙",
                 "tags": [],
                 "enabled": false,
@@ -1555,7 +1561,7 @@
                 "url": "/sop/task-center/",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "",
                 "tags": [],
                 "enabled": true,
@@ -1579,7 +1585,7 @@
                 "url": "http://127.0.0.1:9/a",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "",
                 "tags": [],
                 "enabled": true,
@@ -1603,7 +1609,7 @@
                 "url": "http://127.0.0.1:9/a",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "",
                 "tags": [],
                 "enabled": true,
@@ -1657,7 +1663,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "3835", "etag": "W/\"efb-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "3927", "etag": "W/\"f57-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
               {
                 "id": 1,
@@ -1761,7 +1767,7 @@
                 "url": "http://127.0.0.1:9/b?token=****&x=1",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "乙",
                 "tags": [],
                 "enabled": false,
@@ -1785,7 +1791,7 @@
                 "url": "/sop/task-center/",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "",
                 "tags": [],
                 "enabled": true,
@@ -1809,7 +1815,7 @@
                 "url": "http://127.0.0.1:9/a",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "",
                 "tags": [],
                 "enabled": true,
@@ -1833,7 +1839,7 @@
                 "url": "http://127.0.0.1:9/a",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "",
                 "tags": [],
                 "enabled": true,
@@ -1923,14 +1929,14 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "432", "etag": "W/\"1b0-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "455", "etag": "W/\"1c7-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "id": 6,
               "name": "回放·乙",
               "url": "http://127.0.0.1:9/b?token=****&x=1",
               "type": "web",
               "icon": "",
-              "description": "",
+              "description": "用途·回放合成台",
               "category": "乙",
               "tags": [],
               "enabled": false,
@@ -2148,7 +2154,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "434", "etag": "W/\"1b2-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "457", "etag": "W/\"1c9-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
               {
                 "id": 6,
@@ -2156,7 +2162,7 @@
                 "url": "http://127.0.0.1:9/b?token=****&x=1",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "乙",
                 "tags": [],
                 "enabled": false,
@@ -2356,14 +2362,14 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "411", "etag": "W/\"19b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "434", "etag": "W/\"1b2-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "id": 8,
               "name": "回放·长凭据",
               "url": "http://127.0.0.1:9/a",
               "type": "web",
               "icon": "",
-              "description": "",
+              "description": "用途·回放合成台",
               "category": "",
               "tags": [],
               "enabled": true,
@@ -2488,14 +2494,14 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "446", "etag": "W/\"1be-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "469", "etag": "W/\"1d5-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "id": 6,
               "name": "回放·乙",
               "url": "http://127.0.0.1:9/b?token=synthetic-secret&x=1",
               "type": "web",
               "icon": "",
-              "description": "",
+              "description": "用途·回放合成台",
               "category": "乙",
               "tags": ["y"],
               "enabled": true,
@@ -2786,18 +2792,18 @@
           "route": "POST /api/workbenches",
           "class": "normal",
           "what": "新建一个 enabled=false 的台（全部探测不该探它）",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·停用", "url": "http://127.0.0.1:9/off", "enabled": false } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放·停用", "url": "http://127.0.0.1:9/off", "enabled": false, "description": "用途·回放合成台" } },
           "response": {
             "status": 201,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "410", "etag": "W/\"19a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "433", "etag": "W/\"1b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "id": 10,
               "name": "回放·停用",
               "url": "http://127.0.0.1:9/off",
               "type": "web",
               "icon": "",
-              "description": "",
+              "description": "用途·回放合成台",
               "category": "",
               "tags": [],
               "enabled": false,
@@ -3085,7 +3091,7 @@
           "route": "POST /api/workbenches",
           "class": "unauthorized",
           "what": "登录门开着：远程匿名新建",
-          "request": { "method": "POST", "path": "/api/workbenches", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "description": "用途·回放合成台" } },
           "response": {
             "status": 401,
             "type": "application/json; charset=utf-8",
@@ -3102,7 +3108,7 @@
             "method": "POST",
             "path": "/api/workbenches",
             "headers": { "x-forwarded-for": "198.51.100.7", "x-admin-token": "replay-synthetic-admin", "origin": "https://elsewhere.example", "sec-fetch-site": "cross-site" },
-            "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a" }
+            "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "description": "用途·回放合成台" }
           },
           "response": { "status": 403, "type": "application/json; charset=utf-8", "headers": { "content-length": "36", "etag": "W/\"24-<指纹>\"", "x-powered-by": "Express" }, "body": { "error": "跨源写操作被拒绝" } }
         },
@@ -3111,19 +3117,19 @@
           "route": "POST /api/workbenches",
           "class": "normal",
           "what": "登录门开着：远程带口令新建",
-          "request": { "method": "POST", "path": "/api/workbenches", "headers": { "x-forwarded-for": "198.51.100.7", "x-admin-token": "replay-synthetic-admin" }, "json": { "name": "门后·甲", "url": "http://127.0.0.1:9/a" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "headers": { "x-forwarded-for": "198.51.100.7", "x-admin-token": "replay-synthetic-admin" }, "json": { "name": "门后·甲", "url": "http://127.0.0.1:9/a", "description": "用途·回放合成台" } },
           "save": { "g": "id" },
           "response": {
             "status": 201,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "403", "etag": "W/\"193-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "426", "etag": "W/\"1aa-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "id": 2,
               "name": "门后·甲",
               "url": "http://127.0.0.1:9/a",
               "type": "web",
               "icon": "",
-              "description": "",
+              "description": "用途·回放合成台",
               "category": "",
               "tags": [],
               "enabled": true,
@@ -3160,7 +3166,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "850", "etag": "W/\"352-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "873", "etag": "W/\"369-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
               {
                 "id": 1,
@@ -3192,7 +3198,7 @@
                 "url": "http://127.0.0.1:9/a",
                 "type": "web",
                 "icon": "",
-                "description": "",
+                "description": "用途·回放合成台",
                 "category": "",
                 "tags": [],
                 "enabled": true,
@@ -3222,14 +3228,14 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "403", "etag": "W/\"193-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "426", "etag": "W/\"1aa-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "id": 2,
               "name": "门后·甲",
               "url": "http://127.0.0.1:9/a",
               "type": "web",
               "icon": "",
-              "description": "",
+              "description": "用途·回放合成台",
               "category": "",
               "tags": [],
               "enabled": true,
@@ -3271,14 +3277,14 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "406", "etag": "W/\"196-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "429", "etag": "W/\"1ad-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "id": 2,
               "name": "门后·甲改",
               "url": "http://127.0.0.1:9/a",
               "type": "web",
               "icon": "",
-              "description": "",
+              "description": "用途·回放合成台",
               "category": "",
               "tags": [],
               "enabled": true,

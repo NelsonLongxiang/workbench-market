@@ -59,7 +59,7 @@ def set_token(page):
     page.get_by_role('button', name=re.compile(r'^保\s*存$')).click()  # antd 两字按钮会插空格
     page.get_by_role('button', name='口令已设').wait_for()
 
-WRITE = '''async ([t]) => { const r = await fetch("/api/workbenches", { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Token": t }, body: JSON.stringify({ name: "from-page", url: "http://127.0.0.1:9/", type: "web" }) }); return { status: r.status, body: await r.json().catch(() => null) }; }'''
+WRITE = '''async ([t]) => { const r = await fetch("/api/workbenches", { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Token": t }, body: JSON.stringify({ name: "from-page", url: "http://127.0.0.1:9/", type: "web", description: "用途·口令浏览器反例台" }) }); return { status: r.status, body: await r.json().catch(() => null) }; }'''
 ANON = json.dumps({'ok': False, 'auth_required': True, 'login_url': '/login'})
 
 with sync_playwright() as p:

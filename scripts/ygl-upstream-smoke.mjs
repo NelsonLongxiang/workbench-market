@@ -136,8 +136,8 @@ try {
   ok('Y9 默认只读下授 ygla__write 被拒 400', tryWriteGrant.grantRes.status === 400, JSON.stringify(tryWriteGrant.grantRes.body));
 
   // Y10：#474 按台授权 ygla__read@<wid>（只允许 scope='bench:<wid>'，拒绝跨台/缺 scope/非规范 scope）
-  const wb1Res = await call('POST', '/api/workbenches', { name: 'ygl-bench-a', url: 'http://127.0.0.1:19801', type: 'web' }, AT);
-  const wb2Res = await call('POST', '/api/workbenches', { name: 'ygl-bench-b', url: 'http://127.0.0.1:19802', type: 'web' }, AT);
+  const wb1Res = await call('POST', '/api/workbenches', { name: 'ygl-bench-a', url: 'http://127.0.0.1:19801', type: 'web', description: '用途·ygl 上游台 A' }, AT);
+  const wb2Res = await call('POST', '/api/workbenches', { name: 'ygl-bench-b', url: 'http://127.0.0.1:19802', type: 'web', description: '用途·ygl 上游台 B' }, AT);
   const wb1 = wb1Res.body?.id, wb2 = wb2Res.body?.id;
   ok('Y10 建两张测试工作台', Number.isInteger(wb1) && Number.isInteger(wb2), JSON.stringify([wb1Res.body, wb2Res.body]));
   const scopedReader = await mkSess('bench-reader', [`ygla__read@${wb1}`]);
