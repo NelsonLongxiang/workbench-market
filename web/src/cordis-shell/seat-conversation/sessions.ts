@@ -31,7 +31,8 @@ export interface SeatSnapshot {
   readonly historyWasPartial: boolean;
   readonly loadingOlder: boolean;
   readonly historyLoadStatus: 'idle' | 'loading' | 'error';
-  readonly promptError: SeatFailure | null;
+  /** 外面那层 `error` 是上游要的形状：对话组件按 `const { error } = promptError` 读，少一层它会抛异常 */
+  readonly promptError: { readonly error: SeatFailure } | null;
   readonly blank: boolean;
   readonly lastAgentError: null;
   readonly promptAttempted: boolean;
@@ -87,7 +88,8 @@ export function createSeatSessions<Scope>(options: { sessionId: string; datasour
     }
     from = page.from;
     eventSource.replace(eventsOf(page), from > 0);
-    patch({ openState: 'open', openError: null, hasMore: from > 0, historyWasPartial: from > 0, loadingOlder: false, historyLoadStatus: 'idle', blank: page.total === 0 });
+    // 重读成功＝人已经能核对上一次到底发没发出去，那句提示收掉
+    patch({ openState: 'open', openError: null, promptError: null, hasMore: from > 0, historyWasPartial: from > 0, loadingOlder: false, historyLoadStatus: 'idle', blank: page.total === 0 });
   }
 
   async function loadOlder(): Promise<void> {
@@ -110,14 +112,15 @@ export function createSeatSessions<Scope>(options: { sessionId: string; datasour
     patch({ loadingOlder: false, historyLoadStatus: 'idle', hasMore: from > 0 });
   }
 
-  async function act(run: () => Promise<{ ok: true; data: string } | { ok: false; text: string; unavailable: boolean }>): Promise<SeatResult<{ accepted: true }>> {
+  /** `text` 是接口给的结果原话（发给了当前轮、排上了队、停了、本来就没在跑） */
+  async function act(run: () => Promise<{ ok: true; data: string } | { ok: false; text: string; unavailable: boolean }>): Promise<SeatResult<{ accepted: true; text: string }>> {
     if (disposed) return { ok: false, error: { code: 'seat/closed', message: '会话已关闭' } };
     const result = await run();
     if (!result.ok) {
       if (result.unavailable && !disposed) withdraw();
       return { ok: false, error: { code: 'seat/action-failed', message: result.text } };
     }
-    return { ok: true, value: { accepted: true } };
+    return { ok: true, value: { accepted: true, text: result.data } };
   }
 
   let submissions = 0;
@@ -140,15 +143,15 @@ export function createSeatSessions<Scope>(options: { sessionId: string; datasour
     async prompt(content: ReadonlyArray<{ type: string; text?: string }>, mode: 'queue' | 'steer'): Promise<SeatResult<{ accepted: true }>> {
       if (!content.every((part) => part.type === 'text' && typeof part.text === 'string')) {
         const refused = unsupported('图片和附件，只能发纯文字');
-        patch({ promptError: refused.ok ? null : refused.error, promptAttempted: true });
+        patch({ promptError: refused.ok ? null : { error: refused.error }, promptAttempted: true });
         return refused;
       }
       const result = await act(() => datasource.send(content.map((part) => part.text).join(''), mode, abort.signal));
-      if (!disposed) patch({ promptError: result.ok ? null : result.error, promptAttempted: true });
+      if (!disposed) patch({ promptError: result.ok ? null : { error: result.error }, promptAttempted: true });
       if (result.ok) await refresh();
       return result;
     },
-    async cancel(): Promise<SeatResult<{ accepted: true }>> {
+    async cancel(): Promise<SeatResult<{ accepted: true; text: string }>> {
       const result = await act(() => datasource.stop(abort.signal));
       if (result.ok) await refresh();
       return result;

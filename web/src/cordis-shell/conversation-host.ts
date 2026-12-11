@@ -31,6 +31,8 @@ type Plugin = { name: string; inject?: any; apply: (ctx: any) => unknown };
 export interface MountedSeatConversation {
   /** 重读最新一页（现在没有推送） */
   readonly refresh: () => Promise<void>;
+  /** 停掉当前轮，排队的保留。返回给人看的结果 */
+  readonly stop: () => Promise<{ ok: boolean; text: string }>;
   readonly dispose: () => Promise<void>;
 }
 
@@ -94,6 +96,8 @@ function ChatView(props: ChatViewProps) {
   const hasMore = props.useSession((s) => s.hasMore);
   const loading = props.useSession((s) => s.loadingOlder || s.openState === 'loading');
   const problem = props.useSession((s) => s.openError?.message);
+  /** 上一次发送没成。上游自己只弹一下就没了，「请先刷新确认」这种话得留着 */
+  const unsent = props.useSession((s) => s.promptError?.error.message);
   const button = (testid: string, label: string, onClick: () => void) =>
     React.createElement('button', { type: 'button', 'data-testid': testid, disabled: loading, onClick }, label);
   return React.createElement(
@@ -103,6 +107,7 @@ function ChatView(props: ChatViewProps) {
       hasMore ? button('seat-conversation-older', '更早的消息', props.loadOlder) : null,
       button('seat-conversation-refresh', '刷新', props.refresh)),
     problem ? React.createElement('div', { role: 'alert', 'data-testid': 'seat-conversation-error' }, problem) : null,
+    unsent ? React.createElement('div', { role: 'alert', 'data-testid': 'seat-conversation-send-error' }, unsent) : null,
     React.createElement(
       'ol',
       { 'data-testid': 'seat-conversation-messages', 'aria-label': '会话内容' },
@@ -195,6 +200,10 @@ export async function mountSeatConversation(
     throw e;
   }
   const refresh = () => seat!.refresh();
+  const stop = async () => {
+    const r = await seat!.binding.session.cancel();
+    return r.ok ? { ok: true, text: r.value.text } : { ok: false, text: r.error.message };
+  };
   await refresh();
-  return { refresh, dispose };
+  return { refresh, stop, dispose };
 }

@@ -71,6 +71,17 @@ ok('点进去：事项列表「我的 AI 员工手上的」视角，按席位筛
   const led = ledTeams(forgedTeams, 'person:pm-a', new Set());
   ok('#1107 我负责的团队卡绝不显示他人的助理标记', led.length === 1 && led[0].members.length === 1 && led[0].members[0].assistant === false, JSON.stringify(led));
 }
+{
+  const at = { host: '0a1b2c3d', team: 'zone/canvas/team-a' };
+  const talk = myStaff({ members: [
+    { ...at, ...m('zone/11111111', '助理', { seat_id: 's-1' }), assistant: true },
+    { ...at, ...m('zone/22222222', '普通', { seat_id: 's-2' }) },
+    { team: 'zone/canvas/team-a', ...m('zone/33333333', '缺主机', { seat_id: 's-3' }), assistant: true },
+  ] });
+  const by = (name) => talk.find((c) => c.name === name);
+  ok('#1107 能点开对话的只有本人的助理，定位是主机、团队原名、席位、席位 id', JSON.stringify(by('助理').talk) === JSON.stringify({ ...at, seat: 'zone/11111111', seat_id: 's-1' }), JSON.stringify(talk));
+  ok('#1107 普通成员和缺定位的助理没有对话入口', !by('普通').talk && !by('缺主机').talk, JSON.stringify(talk));
+}
 
 console.log(`\nai-staff-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

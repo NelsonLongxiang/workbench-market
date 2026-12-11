@@ -11,6 +11,9 @@ import { rowKey, rowTag, stillThere, TAG_COLOR } from '../../cockpit-attention';
 import { pageLink, fallbackPlace } from '../../page-paths';
 import { ATTENTION_CHANGED, getMyTeams, getRosterTeams, getTeams, getWorkItem } from '../../api';
 import { busyText, ledTeams, myStaff, sessionLoadedText, staffLink, type LedTeam, type StaffCard } from '../../ai-staff-view';
+import type { SeatTarget } from '../../seat-session';
+import SeatSessionDrawer from '../../pages/team/SeatSessionDrawer';
+import DshConversationDrawer, { dshConversationOn } from '../../pages/team/DshConversationDrawer';
 import DecisionCard from '../DecisionCard';
 import WorkItemTimeline from '../WorkItemTimeline';
 import { rosterNames, withRoster } from '../../names';
@@ -132,6 +135,17 @@ export function ItemsPane({ onView }: { onView?: (view: unknown) => void }) {
   </li>)}</ul>;
 }
 
+/** 和自己的助理对话：打开的是团队页那个席位会话抽屉，能不能读、能不能发仍由服务端每次核 */
+function AssistantTalk({ target, name }: { target: SeatTarget; name: string }) {
+  const [open, setOpen] = useState(false);
+  return <div className="wm-ck-talk">
+    <Button size="small" onClick={() => setOpen(true)} data-testid="ck-staff-talk">和它对话</Button>
+    {open && (dshConversationOn()
+      ? <DshConversationDrawer target={target} name={name} onClose={() => setOpen(false)} />
+      : <SeatSessionDrawer target={target} name={name} onClose={() => setOpen(false)} />)}
+  </div>;
+}
+
 /** AI 员工：分给我的成员（首字头像、名字、团队、在不在线、手上在办几件）；负责人多一组「我负责的团队的成员」。
  *  点一个去事项列表「我的 AI 员工手上的」视角按它筛。本周办结、通过率没有数，不放 */
 export function StaffPane() {
@@ -160,6 +174,7 @@ export function StaffPane() {
       <span className="wm-ck-staff-main"><span><b>{c.name}</b>{c.assistant && <Tag color="blue" className="wm-ml-1" data-testid="ck-staff-assistant">我的助理</Tag>}</span><Typography.Text type="secondary" className="wm-caption">{[c.team, sessionLoadedText(c.online)].filter(Boolean).join(' · ')}</Typography.Text></span>
       <Typography.Text type="secondary" className="wm-caption wm-ck-staff-busy">{busyText(c.active)} · 排队 {c.queued} 件</Typography.Text>
     </Link>
+    {c.talk && <AssistantTalk target={c.talk} name={c.name} />}
   </li>;
   return <div data-testid="ck-staff-pane">
     <div className="wm-ck-pad wm-ck-note"><Typography.Text type="secondary" className="wm-caption">列的是全部，还没按这个驾驶舱筛</Typography.Text></div>
