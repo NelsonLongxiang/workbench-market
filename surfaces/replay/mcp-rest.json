@@ -1832,7 +1832,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "15344", "etag": "W/\"3bf0-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "15641", "etag": "W/\"3d19-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "gateway": "on",
               "session": "replay-none",
@@ -1914,7 +1914,9 @@
                   "bench_scoped": true,
                   "scope": "必须限定到台",
                   "granted_benches": []
-                }
+                },
+                { "name": "ask_list", "description": "列出等你替本人回答的提问：别的团队在本人安排的事上问的。", "category": "read", "granted": false },
+                { "name": "ask_answer", "description": "替本人回答一条提问（item_id、ask_id 来自 ask_list）。", "category": "write", "granted": false }
               ],
               "capabilities": [
                 { "name": "report.governance-propose", "description": "提出报告治理请求，由站内有权的人确认", "area": "按目标台和维度", "kind": "decide", "granted": false },
