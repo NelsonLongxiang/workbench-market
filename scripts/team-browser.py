@@ -544,6 +544,27 @@ with sync_playwright() as p:
             check('D2 在 DSH 输入框回车：发一次排队请求到现有接口，带本席位的键和正文',
                   len(writes) == 1 and writes[0]['action'] == 'queue' and writes[0]['text'] == '合成对话界面输入'
                   and all(writes[0][k] == v for k, v in seat_key.items()), str(writes))
+            stop = pg.get_by_test_id('conversation-stop')
+            outcome = pg.get_by_test_id('conversation-action-result')
+            check('D2 有「停止当前轮」按钮', stop.count() == 1)
+            if stop.count():
+                writes_before = len([1 for k, _ in requests if k == 'write'])
+                stop.click()
+                pg.locator('.ant-popover').last.locator('.ant-btn-default').click()
+                pg.wait_for_timeout(300)
+                check('D2 停止要先确认，点取消不发请求', len([1 for k, _ in requests if k == 'write']) == writes_before and outcome.count() == 0)
+                stop.click()
+                pg.locator('.ant-popover').last.locator('.ant-btn-primary').click()
+                expect(outcome).to_contain_text('队列保留')
+                writes = [v for k, v in requests if k == 'write'][writes_before:]
+                check('D2 确认后发一次 stop，带本席位的键，页面说停了、队列保留',
+                      len(writes) == 1 and writes[0]['action'] == 'stop' and all(writes[0][k] == v for k, v in seat_key.items()), str(writes))
+                session_state['mode'] = 'denied'
+                stop.click()
+                pg.locator('.ant-popover').last.locator('.ant-btn-primary').click()
+                expect(outcome).to_contain_text('节点没有批准本次操作')
+                check('D2 节点拒绝停止时照实说，不报成功', '队列保留' not in outcome.inner_text())
+                session_state['mode'] = 'ready'
             session_state['mode'] = 'off'
             pg.get_by_test_id('seat-conversation-refresh').click()
             expect(pg.get_by_test_id('seat-conversation-error')).to_contain_text('对外已断开')

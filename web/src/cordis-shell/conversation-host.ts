@@ -31,6 +31,8 @@ type Plugin = { name: string; inject?: any; apply: (ctx: any) => unknown };
 export interface MountedSeatConversation {
   /** 重读最新一页（现在没有推送） */
   readonly refresh: () => Promise<void>;
+  /** 停掉当前轮，排队的保留。返回给人看的结果 */
+  readonly stop: () => Promise<{ ok: boolean; text: string }>;
   readonly dispose: () => Promise<void>;
 }
 
@@ -195,6 +197,10 @@ export async function mountSeatConversation(
     throw e;
   }
   const refresh = () => seat!.refresh();
+  const stop = async () => {
+    const r = await seat!.binding.session.cancel();
+    return r.ok ? { ok: true, text: r.value.text } : { ok: false, text: r.error.message };
+  };
   await refresh();
-  return { refresh, dispose };
+  return { refresh, stop, dispose };
 }
