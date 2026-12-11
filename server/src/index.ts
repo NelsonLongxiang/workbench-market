@@ -96,7 +96,7 @@ import { benchViewsConfig, registerBenchViewRoutes, BENCH_ROWS_PATH } from './ro
 import { registerKnowledgeRoutes } from './routes/knowledge.ts';
 import { BENCH_TOOL_NAMES, BENCH_GRANT_RE } from './bench-mcp-tools.ts';
 import { setRetirePurgeAfterMs } from './services/bench-store.ts';
-import { BenchToolScopeError, benchGrantsOf, benchRequestOfSession, benchRequestTtlConfig, benchRequestsOf, benchToolTarget, hasBenchGrant, requestBenchTools, runBenchTool, setBenchRequestTtlHours } from './services/bench-mcp.ts';
+import { BenchToolScopeError, benchGrantsOf, benchRequestOfSession, benchRequestTtlConfig, benchRequestsOf, benchRefusalReason, benchToolTarget, hasBenchGrant, requestBenchTools, runBenchTool, setBenchRequestTtlHours } from './services/bench-mcp.ts';
 import { checkBenchImageRateLimit, ingestBenchImage, lookupExistingBenchImage, parseImageIngestSha256, validateOptionalFilename, type ImageIngestConfig } from './services/bench-image-ingest.ts';
 import { IMAGE_LIMITS } from './bench-image.ts';
 import { benchOfCard, captureBenchStorageFence, getBench, resolveBenchRef } from './services/bench-registry.ts';
@@ -4134,7 +4134,7 @@ function benchToolError(e: unknown): Error {
   return new HttpError(e.http, e.message, { error: e.code, message: e.message, ...(e.details.length ? { details: e.details } : {}) });
 }
 type McpInvokeResult =
-  | { kind: 'not_granted' }
+  | { kind: 'not_granted'; reason?: 'forbidden' | 'bench-not-found' | null }
   | { kind: 'ok'; out: unknown; upstream: boolean }
   | { kind: 'error'; error: any; upstream: boolean };
 function capabilityCaller(sess: McpSess | null, cap: CapabilityDeclaration) {
@@ -4231,7 +4231,10 @@ async function mcpInvokeTool(sess: McpSess | null, toolName: string, args: any, 
     try {
       const fence = ['report_generate', 'view_put', 'view_rollback'].includes(toolName) ? captureBenchStorageFence() : undefined;
       const store = await benchToolTarget(BENCH_VIEWS.on, sess ? sess.id : null, toolName, args);
-      if (!store) { mcpAudit(sess, channel, 'tools/call', toolName, false, 'not granted: bench scope', Date.now() - t0, args); return { kind: 'not_granted' }; }
+      if (!store) {
+        mcpAudit(sess, channel, 'tools/call', toolName, false, 'not granted: bench scope', Date.now() - t0, args);
+        return { kind: 'not_granted', reason: benchRefusalReason(BENCH_VIEWS.on, sess ? sess.id : null, toolName, args) };
+      }
       const out = toolName === 'image_ingest'
         ? await invokeBenchImageIngestTool(store.slug, sess!, args, origin)
         : await runBenchTool(store, toolName, args, `mcp:${sess!.name}`, Date.now(), fence, { galleryBase: BENCH_VIEWS.imageGalleryBase });

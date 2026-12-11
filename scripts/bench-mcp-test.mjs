@@ -281,21 +281,23 @@ try {
   r = await tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { name: 'x', columns: [{ name: 'a', type: 'text' }] } });
   const r3 = await tool(srv, A.token, 'view_get', { bench: 'demo' });
   check(r.rpcError === -32601 && r3.rpcError === -32601, '没批的工具（写的、别的读的）：不行', { define: r.rpcError, view_get: r3.rpcError });
-  // #1484：读得了这个台的数据、读不了它的视图的会话，只看到一句 Method not found，看不出是缺授权
-  check(/没有调它的授权/.test(r3.rpcMessage) && /access_info/.test(r3.rpcMessage) && /access_request/.test(r3.rpcMessage), '#1484 被拒时说清是授权问题、下一步去哪', r3.rpcMessage);
+  // #1484：在这个台上有别的授权的会话本来就知道台在，要对它说清是缺哪一类
+  check(r3.rpcError === -32601 && /forbidden/.test(r3.rpcMessage) && /不包括这个工具/.test(r3.rpcMessage) && /access_request/.test(r3.rpcMessage), '#1484 有别的授权、缺这个工具：明说 forbidden 和下一步', r3.rpcMessage);
   {
-    // 同一句话，一个字都不能差：差了就能探出台在不在、工具有没有
+    // 在这个台上一个授权都没有的：同一句话，一个字都不能差，差了就能探出台在不在、工具有没有
     const alike = {
-      '台在、没批这个工具': r3,
       '台在、一个工具都没批': await tool(srv, A.token, 'view_get', { bench: 'other' }),
       '台不存在': await tool(srv, A.token, 'view_get', { bench: 'no-such-bench-1484' }),
       '没有这个工具': await tool(srv, A.token, 'no_such_tool', { bench: 'demo' }),
       '台标识写法不对': await tool(srv, A.token, 'view_get', { bench: '../demo' }),
-      '别的会话': await tool(srv, B.token, 'view_get', { bench: 'demo' }),
+      '别的会话问有的台': await tool(srv, B.token, 'view_get', { bench: 'demo' }),
+      '别的会话问没有的台': await tool(srv, B.token, 'view_get', { bench: 'no-such-bench-1484' }),
     };
     const said = Object.fromEntries(Object.entries(alike).map(([k, v]) => [k, `${v.rpcError} ${v.rpcMessage}`]));
-    check(new Set(Object.values(said)).size === 1, '#1484 没授权、台不存在、没有这个工具、写法不对：应答完全相同', said);
-    check(!/demo|other|view_get|no-such|no_such/.test(r3.rpcMessage), '#1484 那句话不带请求里的任何东西', r3.rpcMessage);
+    check(new Set(Object.values(said)).size === 1, '#1484 在这个台上没有任何授权：台在不在、工具有没有，应答完全相同', said);
+    const plain = alike['台不存在'].rpcMessage;
+    check(/没有调它的授权/.test(plain) && /access_info/.test(plain) && !/forbidden|bench-not-found/.test(plain), '#1484 统一那句说清下一步，不透露是哪一种', plain);
+    check(!/demo|other|view_get|no-such|no_such/.test(plain + r3.rpcMessage), '#1484 拒绝的话不带请求里的任何东西', [plain, r3.rpcMessage]);
   }
   r = await tool(srv, B.token, 'dataset_list', { bench: 'demo' });
   check(r.rpcError === -32601, '别的会话：不行', r.rpcError);
@@ -306,6 +308,11 @@ try {
   db.prepare('INSERT INTO bench_mcp_grants (session_id, bench, tool, granted_by, granted_at) VALUES (?, ?, ?, ?, ?)').run(A.id, 'never-registered', 'dataset_list', 'user:alpha', 1);
   r = await tool(srv, A.token, 'dataset_list', { bench: 'never-registered' });
   check(r.rpcError === -32601 && !existsSync(join(srv.data, 'bench-stores', 'never-registered.sqlite')), '有授予但台没登记：不行，数据目录里没有多出库文件', r.rpcError);
+  check(/bench-not-found/.test(r.rpcMessage) && /没有登记/.test(r.rpcMessage), '#1484 有授予但台没登记：明说 bench-not-found', r.rpcMessage);
+  {
+    const ghost = await tool(srv, B.token, 'dataset_list', { bench: 'never-registered' });
+    check(!/forbidden|bench-not-found/.test(ghost.rpcMessage), '#1484 没有授予的会话问这个台：看不出它有没有登记过', ghost.rpcMessage);
+  }
   db.prepare("DELETE FROM bench_mcp_grants WHERE bench = 'never-registered'").run();
   names = await listed(srv, A.token);
   check(BENCH_TOOLS.filter((n) => names.includes(n)).join() === 'dataset_list,dataset_query', '目录里现在只多了批了的那两个', names.filter((n) => BENCH_TOOLS.includes(n)));
@@ -494,6 +501,10 @@ try {
   r = await tool(srv, A.token, 'dataset_replace', { bench: 'demo', dataset: 'daily', rows, idempotency_key: 'mcp-replace-0001', note: '日报' });
   const again = await tool(srv, A.token, 'dataset_replace', { bench: 'demo', dataset: 'daily', rows, idempotency_key: 'mcp-replace-0001', note: '日报' });
   check(r.json?.row_count === 2 && again.json?.duplicate === true, '会话整份替换；带同一个幂等键再发认得是同一次', { first: r.text.slice(0, 80), again: again.text.slice(0, 80) });
+  {
+    const none = await tool(srv, A.token, 'view_get', { bench: 'demo' });
+    check(!none.isError && none.rpcError === null && none.json?.view === null && none.json?.reason === 'no-view', '#1484 有权读、台还没有视图：成功应答里写明 no-view', none.text.slice(0, 160));
+  }
   r = await tool(srv, A.token, 'view_put', { bench: 'demo', doc: { title: '日报', views: [{ key: 'main', title: '总览', blocks: [{ type: 'table', query: { dataset: 'daily', sort: [{ col: 'day' }] } }] }] }, base: 0, note: '首版' });
   const vg = await tool(srv, A.token, 'view_get', { bench: 'demo' });
   check(r.json?.version === 1 && vg.json?.view?.active_version === 1, '会话存视图、读回来');
