@@ -539,6 +539,22 @@ with sync_playwright() as p:
             pg.get_by_test_id('seat-conversation-older').click()
             expect(messages).to_have_count(2)
             check('D2 读更早：带 before 游标请求，接在前面', requests[-1][1].get('before') == ['1'] and '合成旧消息' in messages.first.inner_text())
+            look = host.evaluate("""(h) => {
+              const css = (s) => { const e = h.querySelector(s); return e ? getComputedStyle(e) : null; };
+              const bg = (role) => css(`[data-testid=seat-conversation-message][data-role=${role}]`)?.backgroundColor;
+              return { border: parseFloat(css('[data-composer-card]')?.borderTopWidth || '0'), list: css('[data-testid=seat-conversation-messages]')?.listStyleType,
+                add: css('button[aria-label="添加文件或调用指令"]')?.display ?? 'none', apart: bg('user') !== bg('assistant'),
+                button: parseFloat(css('[data-testid=seat-conversation-refresh]')?.borderTopLeftRadius || '0') };
+            }""")
+            check('D2 样式：输入框有边框，按钮和市场一个样子', look['border'] >= 1 and look['button'] >= 4, str(look))
+            check('D2 样式：消息不带序号，自己说的和席位说的分得开', look['list'] == 'none' and look['apart'], str(look))
+            check('D2 样式：用不了的「添加文件」不显示', look['add'] == 'none', str(look))
+            size = pg.viewport_size
+            pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(400)
+            send = host.get_by_role('button', name='发送消息').bounding_box()
+            spill = host.evaluate("(h) => h.scrollWidth - h.clientWidth")
+            check('D2 手机宽度：不横向撑开，发送按钮在屏幕里', spill <= 0 and send is not None and send['x'] >= 0 and send['x'] + send['width'] <= 375, str((spill, send)))
+            pg.set_viewport_size(size); pg.wait_for_timeout(200)
             composer = host.locator('[contenteditable=true]')
             composer.click()
             writes_before = len([1 for k, _ in requests if k == 'write'])
