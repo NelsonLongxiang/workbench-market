@@ -593,8 +593,9 @@ with sync_playwright() as p:
                     how.get_by_text(label, exact=True).click()
                     pg.wait_for_timeout(300)
                     writes_before = len([1 for k, _ in requests if k == 'write'])
+                    # 用 fill 整个换掉：上面没发成功的那句还留在输入框里（发送失败不丢字）
+                    composer.fill(text)
                     composer.click()
-                    pg.keyboard.type(text)
                     with pg.expect_response(lambda r: r.request.method == 'POST' and '/api/teams/seat-session' in r.url):
                         pg.keyboard.press('Enter')
                     writes = [v for k, v in requests if k == 'write'][writes_before:]
