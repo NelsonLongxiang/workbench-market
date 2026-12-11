@@ -106,6 +106,14 @@ export function rosterHosts(): { host: string; peer_root: string }[] {
   return db.prepare('SELECT host, peer_root FROM a2a_rosters_live').all() as { host: string; peer_root: string }[];
 }
 
+/** 这个根地址上、核实过的节点此刻报的席位和各自在哪一队：名册能按 host 匹配、对端启用、钉住的就是名册记的那把键。核不过是空 */
+export function verifiedSeatsOfRoot(root: string): { host: string; team: string; seat_id: string }[] {
+  return db.prepare(`SELECT r.host AS host, s.team AS team, s.seat_id AS seat_id FROM a2a_rosters_live r
+    JOIN a2a_peers p ON p.root_url = r.peer_root AND p.status = 'active' AND p.key_fingerprint = r.key_fingerprint
+    JOIN a2a_roster_node_seats s ON s.peer_root = r.peer_root AND s.key_fingerprint = r.key_fingerprint
+    WHERE r.peer_root = ?`).all(root) as { host: string; team: string; seat_id: string }[];
+}
+
 /** 这个根地址报过名册、此刻按 host 能匹配上的那台宿主的节点键（a2a_rosters_live）；没有是 null */
 export function rosterHostOfRoot(root: string): string | null {
   const row = db.prepare('SELECT host FROM a2a_rosters_live WHERE peer_root = ? ORDER BY received_at DESC LIMIT 1').get(root) as { host: string } | undefined;

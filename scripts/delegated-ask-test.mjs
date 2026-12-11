@@ -56,7 +56,19 @@ const CASES = {
   own: { by: 'user:alpha', team: H1.team, url: H1.root, q: '自己队问的' },
   theirs: { by: 'user:beta', team: H2.team, url: H2.root, q: '别人的事' },
   ghost: { by: 'user:alpha', team: 'ghost/canvas/main', url: 'https://ghost.example.test', q: '认不出的节点' },
+  // 助理自己那台宿主上的另一支队：合法的跨团队对照
+  side: { by: 'user:alpha', team: 'node-one/canvas/side', url: H1.root, q: '同一台机器上别的队问的' },
+  // 下面这些投递上的团队名都对不上名册里的任何一队
+  ownCase: { by: 'user:alpha', team: 'Node-One/canvas/Main', url: H1.root, q: '自己队换了大小写' },
+  ownSlash: { by: 'user:alpha', team: 'node-one/canvas/main/', url: H1.root, q: '自己队多一个斜杠' },
+  ownSpace: { by: 'user:alpha', team: 'node-one/canvas/ main', url: H1.root, q: '自己队里夹空格' },
+  ownWide: { by: 'user:alpha', team: 'node-one/canvas/ｍａｉｎ', url: H1.root, q: '自己队写成全角' },
+  forged: { by: 'user:alpha', team: 'node-one/canvas/not-a-team', url: H1.root, q: '自己宿主上编的队名' },
+  unknown: { by: 'user:alpha', team: 'node-two/canvas/not-a-team', url: H2.root, q: '认得的宿主上没有的队' },
+  otherCase: { by: 'user:alpha', team: 'Node-Two/canvas/main', url: H2.root, q: '别的队换了大小写' },
 };
+/** 团队名对不上名册的、和自己队写法等价的：一律留给本人 */
+const REFUSED_TEAMS = ['ownCase', 'ownSlash', 'ownSpace', 'ownWide', 'forged', 'unknown', 'otherCase'];
 const SEED = `
 const { db } = await import(${JSON.stringify(at('server/src/db.ts'))});
 const ev = await import(${JSON.stringify(at('server/src/workbench-events.ts'))});
@@ -104,7 +116,7 @@ const now = () => new Date().toISOString();
 function seedHost(h, seats) {
   sql("INSERT INTO a2a_peers (id, root_url, zone, public_key, key_fingerprint, status, registered_by, registered_at, updated_at) VALUES (?, ?, ?, ?, ?, 'active', 'test', ?, ?)", `peer_${h.id}`, h.root, h.name, h.pk, h.full, now(), now());
   sql('INSERT INTO a2a_roster_nodes (host, peer_root, key_fingerprint, peer_zone, reported_at, received_at) VALUES (?, ?, ?, ?, ?, ?)', h.id, h.root, h.full, h.name, now(), now());
-  for (const [seat, seatId] of seats) sql("INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, seat_id, name, role, first_seen_at) VALUES (?, ?, ?, ?, ?, ?, '合成席', 'assistant', ?)", h.root, h.full, h.id, h.team, seat, seatId, now());
+  for (const [seat, seatId, team = h.team] of seats) sql("INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, seat_id, name, role, first_seen_at) VALUES (?, ?, ?, ?, ?, ?, '合成席', 'assistant', ?)", h.root, h.full, h.id, team, seat, seatId, now());
 }
 let nonce = 0;
 async function seatToken(h, seatId) {
@@ -136,7 +148,7 @@ try {
   const A = SESSIONS.alpha;
   await api('GET', '/api/person/delegations', A);
   await api('GET', '/api/person/delegations', SESSIONS.beta);
-  seedHost(H1, [['node-one/00000001', 'seat-mine'], ['node-one/00000002', 'seat-else']]);
+  seedHost(H1, [['node-one/00000001', 'seat-mine'], ['node-one/00000002', 'seat-else'], ['node-one/00000003', 'seat-side', 'node-one/canvas/side']]);
   seedHost(H2, [['node-two/00000001', 'seat-mine']]);
   const assignment = Number(sql("INSERT INTO seat_assignments (host, team, seat, seat_id, principal_id, assigned_by, assigned_at, assistant, peer_root, key_fingerprint) VALUES (?, ?, ?, ?, 'user:alpha', 'cli', ?, 1, ?, ?) RETURNING id", MINE.host, MINE.team, MINE.seat, MINE.seat_id, Date.now(), H1.root, H1.full)[0].id);
   const mine = await seatToken(H1, 'seat-mine');
@@ -170,13 +182,25 @@ try {
   console.log('三、能看到、能答哪些');
   const list = await tool(mine, 'ask_list', {});
   const ids = (list.json?.asks ?? []).map((a) => a.ask_id).sort();
-  ok('只列出本人的事上、别的团队问的那两条', list.answered && ids.join() === [S.other.ask_id, S.second.ask_id].sort().join(), list.text.slice(0, 300));
+  ok('只列出本人的事上、名册里核得出的别的团队问的那三条', list.answered && ids.join() === [S.other.ask_id, S.second.ask_id, S.side.ask_id].sort().join(), list.text.slice(0, 300));
   const one = (list.json?.asks ?? []).find((a) => a.ask_id === S.other.ask_id);
   ok('带事项编号和问题原文', one?.item_id === S.other.item_id && one?.question === CASES.other.q, one);
   const own = await tool(mine, 'ask_answer', { ...S.own, text: '我替你答' });
   ok('自己团队问的：不让代答，说明要本人去页面', own.failed && own.text.includes('seat_ask_from_own_team') && logged('own').length === 0, own);
   const ghost = await tool(mine, 'ask_answer', { ...S.ghost, text: 'x' });
   ok('认不出是哪一队问的：同样不让', ghost.failed && ghost.text.includes('seat_ask_from_own_team') && logged('ghost').length === 0, ghost);
+  for (const name of REFUSED_TEAMS) {
+    const r = await tool(mine, 'ask_answer', { ...S[name], text: 'x' });
+    ok(`${CASES[name].q}（${CASES[name].team}）：不让代答`, r.failed && r.text.includes('seat_ask_from_own_team') && logged(name).length === 0, r.text.slice(0, 200));
+  }
+  // 节点把助理这个席位挪到了 side 队（分配记录上还是原来的队）：side 队的提问就成了「自己队问的」
+  sql("UPDATE a2a_roster_node_seats SET team = 'node-one/canvas/side' WHERE peer_root = ? AND seat_id = 'seat-mine'", H1.root);
+  const moved = await tool(mine, 'ask_answer', { ...S.side, text: 'x' });
+  const stillOld = await tool(mine, 'ask_answer', { ...S.own, text: 'x' });
+  sql("UPDATE a2a_roster_node_seats SET team = ? WHERE peer_root = ? AND seat_id = 'seat-mine'", H1.team, H1.root);
+  ok('席位现在挪到了哪一队，那一队和分配上记的队都不让代答', moved.failed && moved.text.includes('seat_ask_from_own_team') && stillOld.failed && logged('side').length === 0 && logged('own').length === 0, [moved.text, stillOld.text]);
+  const side = await tool(mine, 'ask_answer', { ...S.side, text: '可以' });
+  ok('同一台机器上别的队问的（名册里核得出）：能答', side.answered && logged('side').length === 1, side);
   const theirs = await tool(mine, 'ask_answer', { ...S.theirs, text: 'x' });
   const missing = await tool(mine, 'ask_answer', { item_id: S.theirs.item_id, ask_id: 999999, text: 'x' });
   ok('别人的事：和不存在回同一句', theirs.failed && theirs.text === missing.text && theirs.text.includes('seat_ask_not_found') && logged('theirs').length === 0, [theirs.text, missing.text]);

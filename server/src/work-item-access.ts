@@ -107,7 +107,7 @@ export function itemTeams(item: Pick<WorkItemRow, 'id' | 'source_ref'>): TeamKey
   return teamsForDeliveries(svc<WorkItemService>('workItems').deliveryTargets(ev));
 }
 
-export function teamsForDeliveries(deliveries: readonly { team: string; url: string }[]): TeamKey[] {
+function teamsForDeliveries(deliveries: readonly { team: string; url: string }[]): TeamKey[] {
   const hostOf = new Map(rosterHosts().map((r) => [r.peer_root, r.host]));
   const out: TeamKey[] = [];
   for (const d of deliveries) {

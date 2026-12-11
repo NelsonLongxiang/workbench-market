@@ -4,14 +4,18 @@
  * 只经 MCP 的 ask_list、ask_answer 两个工具，只给席位换来的会话；不看会话的授予，网关关着也不放开。每次调用现判：
  *   · 这个席位此刻是本人的助理，本人签给它的委托有效、带 ask:answer（和读台同一处找，services/delegated-bench.ts）；
  *   · 事项是**本人建的**，且按页面同一个判法（itemDecisionVerdict）本人能答。管理层替别人答的那条路不开给助理；
- *   · 提问的团队认得出，并且**不是助理自己所在的团队**——不让一支团队自己问、自己替人答；认不出按不让处理。
+ *   · 提问来自**另一支核实得出的团队**——不让一支团队自己问、自己替人答。投递上的团队名是一个字符串，不能直接信：
+ *     它要和那台节点（对端启用、键对得上）名册里的某一队逐字相同，且名册里没有第二个只是写法不同的队；
+ *     它不能是助理自己的队（分配上记的那一队，和名册里这个席位现在所在的队，比较时忽略大小写、全半角、多余空白和斜杠）。
+ *     任何一样对不上都按不让处理。
  * 答复走页面同一个函数（answerItemAsk），记在本人名下，事项日志带 via: assistant。
  */
 import { svc } from './context.ts';
 import { HttpError } from './errors.ts';
 import { answerItemAsk } from './attention-answers.ts';
-import { itemDecisionVerdict, teamsForDeliveries } from './work-item-access.ts';
+import { itemDecisionVerdict } from './work-item-access.ts';
 import { deliveryTarget } from './services/a2a-replies.ts';
+import { verifiedSeatsOfRoot } from './services/a2a-roster.ts';
 import { askLogRow, openSeatAsks, type OpenSeatAsk } from './services/attention-sources.ts';
 import { delegationsOfSession } from './services/delegated-bench.ts';
 import { ASK_SCOPE, effectiveDelegation, type PersonDelegation } from './services/person-delegations.ts';
@@ -29,6 +33,24 @@ function askDelegations(sessionId: number, now: number): PersonDelegation[] {
 /** 列工具目录用 */
 export const delegatedAskTool = (sessionId: number, now = Date.now()): boolean => askDelegations(sessionId, now).length > 0;
 
+/** 只是写法不同的团队名归成一个 */
+const canon = (team: string): string => team.normalize('NFKC').toLowerCase().split('/').map((part) => part.trim()).filter(Boolean).join('/');
+
+/** 这次提问是不是来自另一支核实得出的团队（对这份委托的助理席位来说） */
+function fromAnotherTeam(deliveryId: number, mine: PersonDelegation): boolean {
+  const target = deliveryTarget(deliveryId);
+  if (!target) return false;
+  let root: string;
+  try { root = new URL(target.target_url).origin; } catch { return false; }
+  const seats = verifiedSeatsOfRoot(root);
+  const asking = canon(target.team);
+  const spelled = [...new Set(seats.map((s) => s.team))].filter((t) => canon(t) === asking);
+  if (spelled.length !== 1 || spelled[0] !== target.team) return false;
+  if (seats[0].host !== mine.host) return true;
+  const own = [mine.team, ...seats.filter((s) => s.seat_id === mine.seat_id).map((s) => s.team)];
+  return !own.some((t) => canon(t) === asking);
+}
+
 type Judged = { ok: true; delegation: PersonDelegation; item: WorkItemRow } | { ok: false; reason: 'not-found' | 'own-team' };
 function judge(delegations: readonly PersonDelegation[], eventId: string, deliveryId: number): Judged {
   const item = svc<WorkItemService>('workItems').get(itemIdForEvent(eventId));
@@ -38,9 +60,7 @@ function judge(delegations: readonly PersonDelegation[], eventId: string, delive
     return v.ok && v.as === 'creator';
   });
   if (!mine) return { ok: false, reason: 'not-found' };
-  const target = deliveryTarget(deliveryId);
-  const asker = target ? teamsForDeliveries([{ team: target.team, url: target.target_url }])[0] : undefined;
-  if (!asker || (asker.host === mine.host && asker.team === mine.team)) return { ok: false, reason: 'own-team' };
+  if (!fromAnotherTeam(deliveryId, mine)) return { ok: false, reason: 'own-team' };
   return { ok: true, delegation: mine, item };
 }
 
