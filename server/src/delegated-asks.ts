@@ -114,8 +114,3 @@ export async function runAskTool(sessionId: number, toolName: string, args: unkn
   const a = args && typeof args === 'object' && !Array.isArray(args) ? args as Record<string, unknown> : {};
   return toolName === 'ask_list' ? list(delegations) : answer(sessionId, delegations, a);
 }
-
-/** 启动自检：不是席位主体的会话拿不到这两个工具 */
-export function delegatedAskSelfCheck(): { ok: boolean; reason: string | null } {
-  return delegatedAskTool(-1) ? { ok: false, reason: 'delegated-ask-open-to-anyone' } : { ok: true, reason: null };
-}

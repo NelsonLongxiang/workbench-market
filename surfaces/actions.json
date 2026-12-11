@@ -435,6 +435,8 @@
     "view_put  write",
     "view_rollback  write",
     "view_versions  read",
+    "work_get  read",
+    "work_list  read",
     "workbench_check  write",
     "workbench_list  read",
     "workbench_register  admin",

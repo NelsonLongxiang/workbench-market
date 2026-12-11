@@ -404,6 +404,9 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   attention-providers.ts（「关注」的七个提供方：各来源用旧接口自己的守卫判可见性，只读地取数；阶段三搬完再挪回各域）
   ask-mcp-tools.ts（上面两个 MCP 工具的声明）
   delegated-asks.ts（#1107 助理凭本人的代办委托（ask:answer）替本人回答团队的提问：MCP 的 ask_list、ask_answer 只给席位换来的会话，不能授给会话也不能申请；只认本人建的事、本人当下能答的；提问来自助理自己所在团队或认不出团队的不让代答；记在本人名下带 via: assistant；放行、验收、退回不在这里）
+  delegated-tools.ts（#1107 只凭本人签的代办委托能用的 MCP 工具的总闸：回答提问、看事项进度；不看会话授予，不能授给会话也不能申请；启动自检在这里）
+  delegated-work.ts（#1107 助理凭委托（work:read）看本人安排的事：MCP 的 work_list、work_get，只读；只认本人建的事，本人当负责人或持管理层授予看得到的别人的事不开给助理）
+  work-mcp-tools.ts（上面两个 MCP 工具的声明）
   attention-via.ts（「关注」卡片经 answer_via 直接调来源路由时也记进「关注」的答复账：请求体带 from_attention、这一条此刻在这个人的「关注」里、动作成功才补记一行，记不上只告警不回滚；同样接受 remember，判定和写入与答复入口同一处·别处直接调的照旧不记账）
   bench-retention-triggers.ts（#994 路线 B：清旧表的改写守卫，SQLite 触发器与 PostgreSQL 函数加触发器成对生成，开台库时执行；已守 bs_dataset_versions、bs_view_versions、bs_snapshot_rows、bs_changes、bs_writes 整行与 bs_snapshots 除 reason 外各列，这六张表另拒用同一个键覆盖式插入，删除不拦；口径 docs/data-views.md §14）
   bench-card-delete.ts（删一张卡片时连带它的台库：台库里有数据时要持管理层授予（或本机命令行）并带 confirm_bench_data，只有管理口令、系统管理员身份、MCP 会话的一律 409，409 只给规模·删前备份进 bench-stores/.deleted/ 留 30 天·台的登记、授予、卡片在一个事务里删，之后删库文件、清 Redis 键，清不掉的由清扫补）
