@@ -603,6 +603,10 @@ body { background: var(--wm-color-page); }
 }
 .wm-brand { display: flex; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-2) var(--wm-space-3); color: var(--wm-color-text); }
 .wm-brand b { font-size: var(--wm-font-size-subtitle); }
+.wm-switch { display: flex; margin: 0 var(--wm-space-2) var(--wm-space-3); padding: 2px; gap: 2px; border-radius: var(--wm-radius-md); background: var(--wm-color-nav-hover, rgba(0,0,0,.05)); font-size: var(--wm-font-size-caption); }
+.wm-switch > * { flex: 1; text-align: center; padding: 4px 0; border-radius: var(--wm-radius-md); color: var(--wm-color-nav-text); text-decoration: none; }
+.wm-switch-on { background: var(--wm-color-surface, #fff); color: var(--wm-color-text); font-weight: var(--wm-font-weight-title); }
+.wm-switch-to:hover { color: var(--wm-color-text); }
 .wm-logo {
   width: 28px; height: 28px; border-radius: var(--wm-radius-md); display: grid; place-items: center;
   background: var(--wm-color-primary); color: var(--wm-color-on-primary); font-weight: var(--wm-font-weight-title); font-size: var(--wm-font-size-caption);
@@ -656,6 +660,7 @@ body { background: var(--wm-color-page); }
   .wm-side nav[aria-label="我的驾驶舱"], .wm-nav-sec { display: none; }
   .wm-brand { padding: 0 var(--wm-space-2) 0 0; }
   .wm-brand b { display: none; }
+  .wm-switch { display: none; }
   .wm-nav-item { width: auto; flex: none; white-space: nowrap; }
   .wm-side-foot { margin: 0 0 0 auto; padding: 0; flex-direction: row; }
   .wm-me-name { display: none; }
