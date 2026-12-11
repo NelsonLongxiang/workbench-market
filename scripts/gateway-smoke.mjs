@@ -68,7 +68,7 @@ try {
   r = await call('GET', '/api/mcp/tools');
   ok('GET /api/mcp/tools 无口令 403', r.status === 403);
   r = await call('GET', '/api/mcp/tools', null, AT);
-  ok('网关工具面共 38 个', Array.isArray(r.body) && r.body.length === 38, `len=${r.body?.length}`);
+  ok('网关工具面共 40 个', Array.isArray(r.body) && r.body.length === 40, `len=${r.body?.length}`);
   // 授权两个
   r = await call('PUT', `/api/mcp/sessions/${sid}/grants`, { grants: ['workbench_summary', 'use_url'] }, AT);
   ok('grants 整体替换', r.status === 200 && r.body.grants.length === 2);
