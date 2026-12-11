@@ -602,11 +602,29 @@ with sync_playwright() as p:
             expect(messages.first).to_be_visible()
             pg.wait_for_timeout(300)
             check('D2 刷新确认过以后，那句提示收掉', '未收到操作结果' not in host.inner_text(), host.inner_text()[:300])
+            how = pg.get_by_test_id('conversation-send-mode')
+            check('D2 能选回车是排队还是发给当前轮，缺省排队', how.count() == 1 and how.locator('input:checked').get_attribute('value') == 'queue')
+            if how.count():
+                for label, action, text in (('发给当前轮', 'steer', '合成插话'), ('加入队列', 'queue', '合成再排一条')):
+                    how.get_by_text(label, exact=True).click()
+                    pg.wait_for_timeout(300)
+                    writes_before = len([1 for k, _ in requests if k == 'write'])
+                    # 用 fill 整个换掉：上面没发成功的那句还留在输入框里（发送失败不丢字）
+                    composer.fill(text)
+                    composer.click()
+                    with pg.expect_response(lambda r: r.request.method == 'POST' and '/api/teams/seat-session' in r.url):
+                        pg.keyboard.press('Enter')
+                    writes = [v for k, v in requests if k == 'write'][writes_before:]
+                    check(f'D2 选「{label}」后回车发的是 {action}',
+                          len(writes) == 1 and writes[0]['action'] == action and writes[0]['text'] == text and all(writes[0][k] == v for k, v in seat_key.items()), str(writes))
+                how.get_by_text('发给当前轮', exact=True).click()
             session_state['mode'] = 'off'
             pg.get_by_test_id('seat-conversation-refresh').click()
             expect(pg.get_by_test_id('seat-conversation-error')).to_contain_text('对外已断开')
             check('D2 读不到时：清掉已显示的消息并说明原因', messages.count() == 0)
             session_state['mode'] = 'ready'
+        if round_ == '关掉再开' and pg.get_by_test_id('conversation-send-mode').count():
+            check('D2 上次选的「发给当前轮」不带到下一次打开', pg.get_by_test_id('conversation-send-mode').locator('input:checked').get_attribute('value') == 'queue')
         pg.locator('.ant-drawer-close').click()
         expect(host).to_have_count(0)
     after_close = len(requests)
