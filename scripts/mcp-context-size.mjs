@@ -82,7 +82,8 @@ async function main() {
   };
 
   const listed = await admin('GET', '/api/mcp/tools');
-  const grantable = (listed.json ?? []).filter((t) => !t.always_allowed).map((t) => t.name);
+  // delegated_only：只凭本人的代办委托用，授不了会话
+  const grantable = (listed.json ?? []).filter((t) => !t.always_allowed && !t.delegated_only).map((t) => t.name);
   // 数据视图的工具不能整体授予（要限定到台），授予接口会拒；先试全部，被拒就按提示剔掉
   let fullGrants = grantable;
   const tokenAll = await (async () => {

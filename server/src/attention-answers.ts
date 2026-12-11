@@ -119,7 +119,7 @@ export function forwardRoute(source: string, answer: string, id: string, input: 
 
 /** 直接实现的答法（以前没有旧入口） */
 /** actingFor：替谁做的（itemDecisionVerdict 给的；空串是本人的事），记进事实，事项时间线照它写「代某某办」。不是事项上的动作的来源不管它 */
-const DIRECT: Record<string, Record<string, (req: Req, id: string, input: Input, actor: string, actingFor?: string) => Promise<AnswerOutcome>>> = {
+const DIRECT: Record<string, Record<string, (req: Req, id: string, input: Input, actor: string, actingFor?: string, via?: 'assistant') => Promise<AnswerOutcome>>> = {
   'change-requests': {
     approve: async (req, id, _input, actor) => reviewed(req, id, actor, (n, who) => changeRequestReview!.approve(n, who, who)),
     reject: async (req, id, input, actor) => {
@@ -192,14 +192,14 @@ const DIRECT: Record<string, Record<string, (req: Req, id: string, input: Input,
      *   · 阶段七 R2（receipt:attention，席位 A2A 回执里的提问）：记答复的同时排一条答复任务，作为同一 context 的新任务发回那个团队
      *     （superagent 的约定）；只通知的事件（dispatch:false）没有回写通道，不发。记答复和排发送在同一个保存点里。
      */
-    answer: async (_req, id, input, actor, actingFor) => {
+    answer: async (_req, id, input, actor, actingFor, via) => {
       const answer = text(input.text);
       if (!answer) return { status: 400, body: { error: 'text_required' } };
       if (!/^[1-9]\d{0,15}$/.test(id)) return { status: 400, body: { error: 'attention_id_invalid' } };
       const ask = pendingAskOfDelivery(Number(id));
       if (!ask) return { status: 409, body: { error: 'seat_ask_not_pending' } };
       const itemId = itemIdForEvent(ask.event_id);
-      const fact = { kind: 'answer' as const, source: 'attention', id: randomUUID(), actor, ask_id: String(ask.ask_log_id), answer, ...(actingFor ? { acting_for: actingFor } : {}) };
+      const fact = { kind: 'answer' as const, source: 'attention', id: randomUUID(), actor, ask_id: String(ask.ask_log_id), answer, ...(actingFor ? { acting_for: actingFor } : {}), ...(via ? { via } : {}) };
       if (ask.ask_kind !== 'receipt') {
         const out = svc<WorkItemService>('workItems').apply(itemId, fact);
         if (!out.ok) return { status: 409, body: { error: `work_item_${out.reason}`, state: out.state ?? null } };
@@ -324,7 +324,7 @@ export function itemOfAsk(deliveryId: string): WorkItemRow | undefined {
  *     别的字段一概不看。答复作为同一 context 的新任务发回（v1 接单节点照旧只记不发）；
  *   · 和「关注」里管理员的答复共用一本账（同一个去重键）：两个人同时答，一个生效、另一个 409（已处理，或正在处理）；本人重复答拿回第一次的结果。
  */
-export async function answerItemAsk(itemId: string, askLogId: number, actor: string, body: Record<string, unknown>, actingFor = ''): Promise<AnswerOutcome & { duplicate?: boolean }> {
+export async function answerItemAsk(itemId: string, askLogId: number, actor: string, body: Record<string, unknown>, actingFor = '', via?: 'assistant'): Promise<AnswerOutcome & { duplicate?: boolean }> {
   const row = askLogRow(askLogId);
   if (!row || itemIdForEvent(row.event_id) !== itemId) return { status: 404, body: { error: 'seat_ask_not_found' } };
   let detail: { question?: { options?: unknown } } = {};
@@ -343,7 +343,7 @@ export async function answerItemAsk(itemId: string, askLogId: number, actor: str
     return attention.once('seat-asks', key, 'answer', actor, async () => ({ status: 409, body: { error: 'seat_ask_not_pending' } }));
   }
   return attention.once('seat-asks', key, 'answer', actor, async () =>
-    DIRECT['seat-asks'].answer(undefined as unknown as Req, String(row.delivery_id), { text: answer }, actor, actingFor));
+    DIRECT['seat-asks'].answer(undefined as unknown as Req, String(row.delivery_id), { text: answer }, actor, actingFor, via));
 }
 
 /** 这个来源有哪些答法（换算表和直接实现的并起来）：入口拿它核答法 */

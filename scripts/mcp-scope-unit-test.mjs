@@ -24,6 +24,7 @@ import {
   strictScopedSlug,
 } from '../server/src/mcp-scope.ts';
 import { MCP_TOOLS } from '../server/src/mcp-tools.ts';
+import { ASK_TOOL_NAMES } from '../server/src/ask-mcp-tools.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => {
@@ -370,19 +371,20 @@ const INTENTIONALLY_UNSCOPED_GLOBAL = new Set([
   'workbench_summary',   // aggregate cross-workbench summary (no params)
 ]);
 const bucketIssues = [];
-const counts = { scoped: 0, bench: 0, exempt: 0, global: 0 };
+const counts = { scoped: 0, bench: 0, exempt: 0, global: 0, delegated: 0 };
 for (const t of MCP_TOOLS) {
   const hits = [];
   if (MCP_SCOPED_TOOLS.has(t.name)) hits.push('scoped');
   if (t.benchScoped) hits.push('bench');
   if (t.exempt) hits.push('exempt');
   if (INTENTIONALLY_UNSCOPED_GLOBAL.has(t.name)) hits.push('global');
+  if (ASK_TOOL_NAMES.has(t.name)) hits.push('delegated'); // #1107 只凭本人的代办委托用，不走会话授予
   if (hits.length !== 1) bucketIssues.push(`${t.name}:[${hits.join(',')}]`);
   else counts[hits[0]] += 1;
 }
 ok(
-  `every local MCP tool (${MCP_TOOLS.length}) belongs to exactly one scope bucket (scoped=${counts.scoped}, bench=${counts.bench}, exempt=${counts.exempt}, global=${counts.global})`,
-  bucketIssues.length === 0 && counts.scoped === 19 && counts.bench === 25 && counts.exempt === 7 && counts.global === 10,
+  `every local MCP tool (${MCP_TOOLS.length}) belongs to exactly one scope bucket (scoped=${counts.scoped}, bench=${counts.bench}, exempt=${counts.exempt}, global=${counts.global}, delegated=${counts.delegated})`,
+  bucketIssues.length === 0 && counts.scoped === 19 && counts.bench === 25 && counts.exempt === 7 && counts.global === 10 && counts.delegated === 2,
   bucketIssues.join('; '),
 );
 const forbiddenTargetParams = ['id', 'run_id', 'bench'];

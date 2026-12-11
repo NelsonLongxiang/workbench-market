@@ -29,7 +29,10 @@ export const DELEGABLE_SCOPES = {
   'bench:read': ['bench-store.query', 'bench-store.dataset-list', 'bench-store.view-get', 'bench-store.view-versions', 'bench-store.view-diff', 'bench-store.report-read'],
   'bench:write': ['bench-store.dataset-define', 'bench-store.rows-write'],
   view: ['bench-store.view-put', 'bench-store.view-rollback'],
+  // 回答提问不按台给，没有台上的动作；能不能答在调用时逐件判（delegated-asks.ts）
+  'ask:answer': [],
 } as const satisfies Record<string, readonly string[]>;
+export const ASK_SCOPE = 'ask:answer';
 export type DelegableScope = keyof typeof DELEGABLE_SCOPES;
 /** 属主个人令牌里有、但普通人这片不开的作用域（和 owner-personal-tokens.ts 的名字一致） */
 const NOT_DELEGABLE = new Set(['grants', 'report-dimensions']);
@@ -97,12 +100,14 @@ export function issuePersonDelegation(principal: string, input: Record<string, u
   const blocked = (scopes as string[]).filter((s) => NOT_DELEGABLE.has(s));
   if (blocked.length) deny(principal, 'scope-not-delegable', '这个作用域暂不能委托给助理席位：' + blocked.join('、'), o, now, { scope: blocked[0] });
   if ((scopes as string[]).some((s) => !Object.hasOwn(DELEGABLE_SCOPES, s))) bad('请选择有效且不重复的作用域');
-  if (!Array.isArray(benches) || benches.length === 0 || benches.length > 128 || benches.some((b) => typeof b !== 'string' || !BENCH_REF.test(b))) bad('请选择可用的台');
+  if ((scopes as string[]).every((s) => s === ASK_SCOPE)) {
+    if (benches !== undefined && !(Array.isArray(benches) && benches.length === 0)) bad('回答提问不按台给，不用选台');
+  } else if (!Array.isArray(benches) || benches.length === 0 || benches.length > 128 || benches.some((b) => typeof b !== 'string' || !BENCH_REF.test(b))) bad('请选择可用的台');
   if (typeof rawDays !== 'number' || !Number.isInteger(rawDays) || rawDays < DELEGATION_LIMITS.min_expires_in_days || rawDays > DELEGATION_LIMITS.max_expires_in_days) bad('有效期须为 1～90 天');
   const days = rawDays as number;
   const assignment = assistantAssignment(principal, seat as Record<string, unknown>);
   if (!assignment) deny(principal, 'seat-not-assistant', '这个席位当前没有分给你，或没有标成你的助理', o, now);
-  const entries = [...new Set((benches as string[]).map(resolveBenchRef))].map((slug) => ({ slug, bench: getBench(slug) }));
+  const entries = [...new Set(((benches ?? []) as string[]).map(resolveBenchRef))].map((slug) => ({ slug, bench: getBench(slug) }));
   const unknown = entries.find((e) => !e.bench);
   if (unknown) deny(principal, 'bench-unknown', '有台没有登记：' + unknown.slug, o, now, { bench: unknown.slug });
   const found = entries.map((e) => e.bench as BenchEntry);
