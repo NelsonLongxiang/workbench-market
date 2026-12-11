@@ -20,6 +20,7 @@ import { closeYglUpstreams, yglHomeProblem, yglProjectProblem } from '../mcp-std
 import type { McpToolDef } from '../mcp-tools.ts';
 import { buildGrantView, collectScopedWorkbenchIds, type YglUpstreamTool } from '../mcp-scope.ts';
 import { SEAT_SUBJECT_PREFIX } from '../services/seat-tokens.ts';
+import { ASK_TOOL_NAMES } from '../ask-mcp-tools.ts';
 import { isSystemAdminOnly } from '../admin-tier.ts';
 import { actorPrincipal, requestPerson } from '../request-person.ts';
 
@@ -236,7 +237,7 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
     if (!adminGuard(req, res)) return;
     // 本地 + 上游聚合面（上游不可达时只列本地，不报错）
     void mcpAggregatedTools()
-      .then((tools) => res.json(tools.map((t) => ({ name: t.name, description: t.description, category: t.category, ...(isScopableTool(t.name) ? { scopable: true } : {}), ...(t.exempt ? { always_allowed: true } : {}) }))))
+      .then((tools) => res.json(tools.map((t) => ({ name: t.name, description: t.description, category: t.category, ...(isScopableTool(t.name) ? { scopable: true } : {}), ...(t.exempt ? { always_allowed: true } : {}), ...(ASK_TOOL_NAMES.has(t.name) ? { delegated_only: true } : {}) }))))
       .catch(next);
   });
 
