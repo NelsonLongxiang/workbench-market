@@ -48,6 +48,7 @@ function problem(status: number, body: Record<string, unknown> | null, writing =
   const code = body?.code ?? body?.error;
   if (code === 'outbound_off') return { ok: false, text: '对外已断开，暂时无法读取或操作席位会话。', unavailable: true };
   if (status === 401) return { ok: false, text: '请用个人账号重新登录后打开席位会话。', unavailable: true };
+  if (code === 'seat_session_no_session') return { ok: false, text: '暂无会话：这个席位在节点上还没有可以打开的会话，等它在节点上开始会话后再来看。', unavailable: true };
   if (status === 404 || code === 'seat_session_node_changed') {
     return { ok: false, text: '当前看不到这个席位的会话，请刷新团队页后重新打开。', unavailable: true };
   }

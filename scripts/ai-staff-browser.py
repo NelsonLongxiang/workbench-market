@@ -3,6 +3,7 @@
 普通员工：只有「分给你的 AI 员工」一组，卡上写「手上在办 N 件」（不叫「你的」），点一个去事项列表「我的 AI 员工手上的」视角按席位筛；没有分给他的写「还没有分给你的 AI 员工」并链到团队页。
 负责人：多一组「我负责的团队：…」，已经分给他的成员不重复；普通员工不去读 /api/teams。两种都有一行「列的是全部，还没按这个驾驶舱筛」。"""
 import json, sys
+from urllib.parse import parse_qs, urlparse
 from playwright.sync_api import sync_playwright
 cfg = json.load(open(sys.argv[1])); M = cfg['base']; CID = cfg['cockpit']
 ok = fail = 0
@@ -87,6 +88,48 @@ with sync_playwright() as p:
           len(mine_texts) == 2 and '合成跟单员' in mine_texts[0] and '合成采购员' in mine_texts[1]
           and mine_cards.nth(0).locator('[data-testid=ck-staff-assistant]').inner_text().strip() == '我的助理'
           and mine_cards.nth(1).locator('[data-testid=ck-staff-assistant]').count() == 0, mine_texts)
+    # #1107：在驾驶舱里直接和自己的助理对话。只有助理那张卡有按钮，点开读的是它的席位会话
+    session_reads = []
+    def on_session(r):
+        session_reads.append(parse_qs(urlparse(r.request.url).query))
+        r.fulfill(**json_body({'ok': True, 'from': 0, 'to': 1, 'total': 1, 'stale': False, 'entries': [{'i': 0, 'role': 'assistant', 'text': '合成助理回话'}]}))
+    ctx.route('**/api/teams/seat-session*', on_session)
+    check('#1107 「和它对话」只在本人助理那张卡上，没点之前不读会话',
+          mine_cards.nth(0).locator('[data-testid=ck-staff-talk]').count() == 1
+          and pg.get_by_test_id('ck-staff-talk').count() == 1 and not session_reads, session_reads)
+    here = pg.url
+    pg.get_by_test_id('ck-staff-talk').click(timeout=3000) if pg.get_by_test_id('ck-staff-talk').count() else None
+    try:
+        pg.get_by_test_id('seat-session-entry').first.wait_for(timeout=5000)
+        shown = pg.get_by_test_id('seat-session-panel').inner_text()
+    except Exception as e:
+        shown = str(e)[:120]
+    want = {'host': ['0a1b2c3d'], 'team': ['zone/canvas/team-b'], 'seat': ['zone/0e0e0e0e'], 'seat_id': ['s-4']}
+    check('#1107 点开是这个助理的席位会话（定位四项对得上），人还在驾驶舱',
+          '合成助理回话' in shown and len(session_reads) >= 1 and all(session_reads[0].get(k) == v for k, v in want.items()) and pg.url == here,
+          (shown, session_reads[:1], pg.url))
+    ctx.close()
+    # 节点上还没有这个席位的会话：点开写明「暂无会话」，不让人去刷新团队页
+    ctx, pg = open_staff(b, asst_emp, None, [])
+    ctx.route('**/api/teams/seat-session*', lambda r: r.fulfill(status=404, content_type='application/json', body=json.dumps({'ok': False, 'code': 'seat_session_no_session', 'error': '节点上现在没有这个席位的会话'})))
+    pg.get_by_test_id('ck-staff-talk').click()
+    try:
+        pg.get_by_test_id('seat-session-read-error').wait_for(timeout=5000)
+        said = pg.get_by_test_id('seat-session-read-error').inner_text()
+    except Exception as e:
+        said = str(e)[:120]
+    check('#1107 节点上没有会话时写明「暂无会话」', '暂无会话' in said and '团队页' not in said, said)
+    ctx.close()
+    # 本机开关打开时走 DSH 对话界面
+    ctx, pg = open_staff(b, asst_emp, None, [])
+    ctx.route('**/api/teams/seat-session*', on_session)
+    pg.evaluate("() => localStorage.setItem('wm.conversation.dsh', '1')")
+    if pg.get_by_test_id('ck-staff-talk').count(): pg.get_by_test_id('ck-staff-talk').click()
+    try:
+        pg.get_by_test_id('conversation-host').wait_for(timeout=5000); dsh = True
+    except Exception:
+        dsh = False
+    check('#1107 开了对话界面开关时，从驾驶舱打开的也是那个界面', dsh and pg.get_by_test_id('seat-session-panel').count() == 0)
     ctx.close()
     asst_lead_teams = {'can': {}, 'departments': [{'id': 'd-synthetic', 'name': '合成部', 'lead': None, 'teams': [
         {'host': '0a1b2c3d', 'team': 'zone/canvas/team-a', 'name': '合成一组', 'status': 'active', 'leads': [{'principal': 'person:synthetic-alpha', 'display_name': 'Synthetic alpha', 'source': 'explicit'}],
@@ -102,5 +145,6 @@ with sync_playwright() as p:
           led_cards.count() == 1 and '合成核价员' in led_cards.first.inner_text()
           and pg.locator('[data-testid=ck-staff-led] [data-testid=ck-staff-assistant]').count() == 0,
           led_cards.all_inner_texts())
+    check('#1107 他人的助理、普通成员都没有「和它对话」', pg.get_by_test_id('ck-staff-talk').count() == 0)
     ctx.close(); b.close()
 print(f'ai-staff-browser: {ok} passed / {fail} failed'); sys.exit(1 if fail else 0)
