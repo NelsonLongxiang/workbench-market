@@ -195,6 +195,8 @@ try {
   const plain = await (await asAdmin('POST', '/api/mcp/sessions', { name: 'plain-session' })).json();
   const granted = await asAdmin('PUT', `/api/mcp/sessions/${plain.id}/grants`, { grants: ['work_list'] });
   ok('管理员不能把它当普通授权发给会话', granted.status === 400, granted.status);
+  const catalog = await (await fetch(BASE + '/api/mcp/tools', { headers: { 'x-admin-token': 'delegated-admin' } })).json();
+  ok('管理员的工具清单里标着「只凭委托」', WORK_TOOLS.every((n) => catalog.find((t) => t.name === n)?.delegated_only === true), catalog.filter((t) => t.delegated_only));
   const p = await tool(plain.token, 'work_list', {});
   ok('普通 MCP 会话：看不到、调不了', typeof plain.token === 'string' && (await listed(plain.token)).length === 0 && p.rpcError === -32601, p);
   ok('也申请不了', (await tool(plain.token, 'access_request', { tools: ['work_get'], reason: '合成申请' })).failed);

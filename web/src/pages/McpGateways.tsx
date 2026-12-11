@@ -144,9 +144,10 @@ export default function McpGateways() {
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((j) => {
         const list: unknown[] = Array.isArray(j) ? j : Array.isArray(j?.tools) ? j.tools : [];
-        const items = list.map((x) => (typeof x === 'string' ? { name: x } : (x as { name?: string; category?: string; always_allowed?: boolean; scopable?: boolean })));
+        const items = list.map((x) => (typeof x === 'string' ? { name: x } : (x as { name?: string; category?: string; always_allowed?: boolean; scopable?: boolean; delegated_only?: boolean })));
         // 免授权工具（access_info / access_request）任何会话都能调，不进授权编辑器
-        setRegTools(items.filter((x) => !x.always_allowed).map((x) => String(x.name ?? '')).filter(Boolean));
+        // 只凭本人代办委托用的工具授不了会话，不列成可勾的
+        setRegTools(items.filter((x) => !x.always_allowed && !x.delegated_only).map((x) => String(x.name ?? '')).filter(Boolean));
         setExemptTools(items.filter((x) => x.always_allowed).map((x) => String(x.name ?? '')));
         setScopableTools(items.filter((x) => x.scopable).map((x) => String(x.name ?? '')));
         setToolCat(Object.fromEntries(items.filter((x) => x.name && x.category).map((x) => [String(x.name), String(x.category)])));
