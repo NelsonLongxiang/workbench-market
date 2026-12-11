@@ -73,7 +73,8 @@ export class SeatSessionService extends NodeDelegateService {
     if (!listed.ok) return audit(nodeFailure(listed, stored.secret));
     const id = uniqueSeatSessionId(listed, target.seat.seat);
     if (!id) {
-      if (!hasNoSession(listed)) return audit(this.missing());
+      // 这句话是给「和我的助理对话」用的：助理标记开关关着时照原来回
+      if (!hasNoSession(listed) || !this.teams.assistantMarkEnabled()) return audit(this.missing());
       // 能走到这里的人本来就看得到这个席位，说「节点上没有会话」不透露别的；等清单期间权限或节点变了就不说
       return audit(recheck() ? fail(404, 'seat_session_no_session', '节点上现在没有这个席位的会话') : this.nodeChanged());
     }

@@ -48,6 +48,8 @@ let count = 0;
 let log = '';
 const route = '/api/teams/seat-session';
 const outbound = process.argv.includes('--outbound-off') ? 'off' : 'on';
+// #1107：助理标记开关关着时，这个接口要和没有「暂无会话」之前一个样
+const assistantMark = process.argv.includes('--assistant-mark-off') ? 'off' : 'on';
 
 function json(res, status, value) {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -115,7 +117,7 @@ try {
   const env = {};
   for (const name of ['PATH', 'SystemRoot', 'WINDIR', 'PATHEXT']) if (process.env[name]) env[name] = process.env[name];
   Object.assign(env, { HOME: home, TMPDIR: work, TEMP: work, TMP: work, PORT: String(port), WM_CONTROL_PORT: '0', DATA_DIR: data,
-    NODE_ENV: 'test', MCP_GATEWAY: 'on', ADMIN_TOKEN: 'fixture-market-admin-only', REDIS_URL: '', WM_OUTBOUND: outbound,
+    NODE_ENV: 'test', MCP_GATEWAY: 'on', ADMIN_TOKEN: 'fixture-market-admin-only', REDIS_URL: '', WM_OUTBOUND: outbound, WM_ASSISTANT_SEAT_MARK: assistantMark,
     WM_EXTENSIONS_DIR: ext, IDENTITY_SEAM_ROOT: root, IDENTITY_FAKE_ADMIN_GRANT: 'admin', DSH_VAULT_PASSWORD: fakeVaultPassword });
   child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(join(root, 'scripts/identity-fake-preload.mjs')).href, 'src/index.ts'], {
     cwd: join(root, 'server'), env, stdio: ['ignore', 'pipe', 'pipe'],
@@ -226,9 +228,10 @@ try {
       noSession = true;
       try {
         const before = requests.length;
+        const expected = assistantMark === 'off' ? 'seat_session_not_found' : 'seat_session_no_session';
         for (const res of [await read(SESSIONS.alpha), await write('stop')]) {
           assert.equal(res.status, 404);
-          assert.equal(res.json.code, 'seat_session_no_session');
+          assert.equal(res.json.code, expected);
         }
         assert.deepEqual(requests.slice(before).map(x => x.method), ['GET', 'GET']);
         // 看不到这个席位的人问不出它有没有会话
@@ -237,7 +240,7 @@ try {
         // 查清单期间节点被停用：按绑定变了回，不说有没有会话
         const status = db.prepare("UPDATE a2a_peers SET status = ? WHERE id='peer_ab12'");
         afterSessionList = () => status.run('disabled');
-        try { assert.equal((await read(SESSIONS.alpha)).json.code, 'seat_session_node_changed'); }
+        try { assert.equal((await read(SESSIONS.alpha)).json.code, assistantMark === 'off' ? 'seat_session_not_found' : 'seat_session_node_changed'); }
         finally { afterSessionList = undefined; status.run('active'); }
       } finally { noSession = false; }
     });
