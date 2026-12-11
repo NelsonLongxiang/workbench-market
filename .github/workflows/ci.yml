@@ -834,6 +834,8 @@ jobs:
         run: node scripts/extension-routes-smoke.mjs
       - name: 登录入口地址单测（Odoo 下线后只认本站 /login·外站不用·回首页的换成回到当前页）
         run: node scripts/login-href-unit.mjs
+      - name: 左上角切换的地址单测（只认 http(s)·没给、写错、带账号密码的都不显示切换）
+        run: node scripts/site-switch-unit.mjs
       - name: 门户名单写法单测（新写站内账号·历史 odoo 前缀项原样保留）
         run: node scripts/portal-logins-unit.mjs
       - name: 站内管理员身份单测（只认 via=grant·via=odoo 和口令都不算·出错清掉结论）

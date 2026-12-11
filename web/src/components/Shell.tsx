@@ -12,6 +12,10 @@ import type { Cockpit } from '../types';
 import { cockpitDirectory } from '../market-view';
 import { IDENTITY_DOWN_TEXT, identityDown, retryIdentityNow, subscribeIdentity } from '../identity-status';
 import { personLabel } from '../people';
+import { dataCenterHref } from '../site-switch';
+
+/** 数据中心的地址：构建时由 WM_DATA_CENTER_URL 给；没给就不显示切换 */
+const DATA_CENTER = dataCenterHref(import.meta.env.VITE_WM_DATA_CENTER_URL);
 
 /** 角标：数字；身份服务连不上时是一个中性灰的「—」，悬停说明暂时取不到（不能写 0 或不显示——那会让人以为没有待办；四个字放不下） */
 export type Pending = number | 'down' | null;
@@ -58,6 +62,10 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
     <div className="wm-app">
       <aside className="wm-side" data-testid="wm-side">
         <Link to="/" className="wm-brand"><span className="wm-logo">市</span><b>工作台市场</b></Link>
+        {DATA_CENTER && <div className="wm-switch" role="group" aria-label="切换系统" data-testid="wm-switch">
+          <span className="wm-switch-on" aria-current="true">工作台</span>
+          <a className="wm-switch-to" href={DATA_CENTER} data-testid="wm-switch-data-center">数据中心</a>
+        </div>}
         {groups.map((g, gi) => <nav key={g.key} aria-label={g.name}>
           {gi > 0 && <div className="wm-nav-sec">{g.name}</div>}
           {g.pages.map((p) => <Fragment key={p.path}>
