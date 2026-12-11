@@ -31,7 +31,8 @@ export interface SeatSnapshot {
   readonly historyWasPartial: boolean;
   readonly loadingOlder: boolean;
   readonly historyLoadStatus: 'idle' | 'loading' | 'error';
-  readonly promptError: SeatFailure | null;
+  /** 外面那层 `error` 是上游要的形状：对话组件按 `const { error } = promptError` 读，少一层它会抛异常 */
+  readonly promptError: { readonly error: SeatFailure } | null;
   readonly blank: boolean;
   readonly lastAgentError: null;
   readonly promptAttempted: boolean;
@@ -87,7 +88,8 @@ export function createSeatSessions<Scope>(options: { sessionId: string; datasour
     }
     from = page.from;
     eventSource.replace(eventsOf(page), from > 0);
-    patch({ openState: 'open', openError: null, hasMore: from > 0, historyWasPartial: from > 0, loadingOlder: false, historyLoadStatus: 'idle', blank: page.total === 0 });
+    // 重读成功＝人已经能核对上一次到底发没发出去，那句提示收掉
+    patch({ openState: 'open', openError: null, promptError: null, hasMore: from > 0, historyWasPartial: from > 0, loadingOlder: false, historyLoadStatus: 'idle', blank: page.total === 0 });
   }
 
   async function loadOlder(): Promise<void> {
@@ -141,11 +143,11 @@ export function createSeatSessions<Scope>(options: { sessionId: string; datasour
     async prompt(content: ReadonlyArray<{ type: string; text?: string }>, mode: 'queue' | 'steer'): Promise<SeatResult<{ accepted: true }>> {
       if (!content.every((part) => part.type === 'text' && typeof part.text === 'string')) {
         const refused = unsupported('图片和附件，只能发纯文字');
-        patch({ promptError: refused.ok ? null : refused.error, promptAttempted: true });
+        patch({ promptError: refused.ok ? null : { error: refused.error }, promptAttempted: true });
         return refused;
       }
       const result = await act(() => datasource.send(content.map((part) => part.text).join(''), mode, abort.signal));
-      if (!disposed) patch({ promptError: result.ok ? null : result.error, promptAttempted: true });
+      if (!disposed) patch({ promptError: result.ok ? null : { error: result.error }, promptAttempted: true });
       if (result.ok) await refresh();
       return result;
     },

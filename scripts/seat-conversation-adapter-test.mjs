@@ -180,6 +180,20 @@ await test('停止的结果原话带回来（停了、还是本来就没在跑�
   assert.deepEqual(out, { ok: true, value: { accepted: true, text: '当前没有可停止的轮次。' } });
 });
 
+await test('发送失败时给对话组件的是它要的形状 { error }，刷新成功后收掉', async () => {
+  const s = await open();
+  await s.seat.refresh();
+  const state = () => s.seat.binding.session.getSnapshot().promptError;
+  s.datasource.send = async () => ({ ok: false, text: '未收到操作结果，请先刷新会话确认。', unavailable: true });
+  await s.seat.binding.session.prompt([{ type: 'text', text: '甲' }], 'queue');
+  // 上游：const { error } = promptError; error.code …
+  assert.deepEqual(state(), { error: { code: 'seat/action-failed', message: '未收到操作结果，请先刷新会话确认。' } });
+  await s.seat.refresh();
+  assert.equal(state(), null);
+  await s.seat.binding.session.prompt([{ type: 'image' }], 'queue');
+  assert.equal(typeof state()?.error?.code, 'string');
+});
+
 await test('停止走接口的 stop；改名、改队列、读附件如实说不支持', async () => {
   const s = await open();
   assert.equal((await s.seat.binding.session.cancel()).ok, true);
