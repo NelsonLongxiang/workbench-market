@@ -14,7 +14,7 @@ import type { AppRow } from './db.ts';
 
 export type AppDataReadMode = 'enforce' | 'warn';
 export type AppDataReadAction = 'app-data.list' | 'app-data.files' | 'app-data.download';
-export type AppDataReadGuardVia = 'app-token' | 'cli' | 'view-cap' | 'admin';
+export type AppDataReadGuardVia = 'app-token' | 'cli' | 'view-cap' | 'admin' | 'dl-ticket';
 export type AppDataReadCallerClass = 'other-token' | 'admin-token-rejected' | 'login-not-admin' | 'anonymous';
 export type AppDataReadActorKind = 'principal' | 'admin-token' | 'cli' | 'app-token' | 'view-cap' | 'unknown';
 
@@ -66,6 +66,12 @@ export interface AppDataReadAdapterDeps {
   viewCapOk: (slug: string, cap: string) => boolean;
   /** 可选：读取本次请求已经服务端核验的规范管理员主体（不触发额外查库或身份请求） */
   verifiedAdminPrincipal?: (req: express.Request) => string | null;
+  /**
+   * 可选：#266 §3.2 单文件下载票（`?dl=<票>`）。只有单文件下载路由会调它；
+   * 票绑台与文件，调用方用本次请求的 slug/文件编号核对并在通过时扣一次使用次数。
+   * 不提供时 `?dl=` 一律不认（行为与加这一片之前完全一致）。
+   */
+  dlTicketOk?: (slug: string, fileId: number, presented: string) => boolean;
   /** 可选内部观测钩子（仅测试或后续只读观测使用；不改变外部响应或权限） */
   onReadScope?: (scope: AppDataReadScope, app?: AppRow) => void;
 }
@@ -78,6 +84,8 @@ export interface EvaluateAppDataReadInput {
   deps: AppDataReadAdapterDeps;
   hasLoginCredential: (req: express.Request) => boolean;
   warnCounts: Map<string, number>;
+  /** 仅凭下载票通过登录门的请求必须通过读守卫的实际验票。 */
+  admittedByAppDlTicket?: boolean;
   logWarn?: (line: string) => void;
   now?: () => Date;
 }
@@ -145,6 +153,17 @@ export async function evaluateAppDataReadScope(input: EvaluateAppDataReadInput):
       { mode: deps.mode, allowed: true, outcome: 'allow', via: 'view-cap', callerClass: null },
     );
   }
+  // #266 §3.2：单文件下载票（只在单文件下载路由认，且必须绑到这次请求的文件上）
+  if (download && deps.dlTicketOk && typeof req.query.dl === 'string') {
+    const fileId = Number(req.params.id);
+    if (Number.isSafeInteger(fileId) && fileId > 0 && deps.dlTicketOk(slug, fileId, req.query.dl)) {
+      return makeScope(
+        { kind: 'unknown', principal: null, verified: false },
+        baseTarget,
+        { mode: deps.mode, allowed: true, outcome: 'allow', via: 'dl-ticket', callerClass: null },
+      );
+    }
+  }
   if (await deps.adminOk(req)) {
     const principal = canonicalVerifiedPrincipal(deps.verifiedAdminPrincipal?.(req));
     return makeScope(
@@ -169,7 +188,7 @@ export async function evaluateAppDataReadScope(input: EvaluateAppDataReadInput):
     ? { kind: 'principal', principal: deniedPrincipal, verified: true }
     : { kind: 'unknown', principal: null, verified: false };
 
-  if (deps.mode === 'warn') {
+  if (deps.mode === 'warn' && !input.admittedByAppDlTicket) {
     const key = `${route}|${callerClass}`;
     const n = (warnCounts.get(key) ?? 0) + 1;
     warnCounts.set(key, n);

@@ -145,6 +145,19 @@ await test('管理口令放行（无规范主体）记为 admin-token 且 princi
 });
 
 // 3. 拒绝、未知主体、归属记录不授权，以及 warn 计数与日志等价
+await test('仅凭下载票通过登录门后，实际验票失败不走 warn 放行', async () => {
+  const req = makeReq({ query: { dl: 'synthetic-ticket' } });
+  req.params.id = '1';
+  const input = {
+    req, route: 'GET /api/apps/:slug/files/:id', action: 'app-data.download', download: true,
+    deps: { mode: 'warn', appTokenOk: () => false, cliOk: () => false, viewCapOk: () => false, dlTicketOk: () => false, adminOk: async () => false },
+    hasLoginCredential: () => false, warnCounts: new Map(), logWarn: () => {},
+  };
+  assert.equal((await evaluateAppDataReadScope(input)).guard.outcome, 'warn-allow');
+  const { guard } = await evaluateAppDataReadScope({ ...input, admittedByAppDlTicket: true });
+  assert.equal(guard.allowed, false);
+  assert.equal(guard.outcome, 'deny');
+});
 await test('enforce 拒绝：四类 callerClass 与既有口径一致，已验证系统管理员在业务台被拒时仍不放行也不绑实例', async () => {
   const baseDeps = {
     mode: 'enforce',

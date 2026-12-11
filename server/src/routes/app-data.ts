@@ -74,6 +74,14 @@ export interface AppDataDeps {
   adminGuard: (req: express.Request, res: express.Response) => boolean;
   bad: (msg: string) => never;
   read: AppDataReadDeps;
+  /**
+   * #266 §3.2 单文件下载票：签发。给了才开 `POST /api/apps/:slug/files/:id/dl-ticket`。
+   * 不提供时这条路由不注册（行为与加这一片之前完全一致）。
+   */
+  issueDlTicket?: (a: AppRow, fileId: number, maxUses: number | undefined) => { ticket: string; ref: string; expires_at: number };
+  /** 用票：票绑台与文件，通过则扣一次（扣与判在同一处，见 app-dl-tickets.ts） */
+  dlTicketOk?: (a: AppRow, fileId: number, presented: string) => boolean;
+  admittedByAppDlTicket?: (req: express.Request) => boolean;
 }
 
 export function registerAppDataRoutes(app: HttpService, deps: AppDataDeps): void {
@@ -81,7 +89,16 @@ export function registerAppDataRoutes(app: HttpService, deps: AppDataDeps): void
 
   /** 读守卫（#266 D1 只读内部适配）：先于查台。放行返回只读 scope；拒绝时已回 403 */
   async function readAllowed(req: express.Request, res: express.Response, route: string, action: AppDataReadAction, download: boolean): Promise<AppDataReadScope | null> {
-    const scope = await evaluateAppDataReadScope({ req, route, action, download, deps: read, hasLoginCredential, warnCounts });
+    // #266 §3.2：单文件下载票只有在单文件下载路由上认；票绑台与文件，这里把「本请求的台与文件」交给验票钩子
+    const dlTicket = deps.dlTicketOk && download && action === 'app-data.download' && route.endsWith('/files/:id')
+      ? (slug: string, fileId: number, presented: string): boolean => {
+          let app: AppRow;
+          try { app = getApp(slug); } catch { return false; }
+          return deps.dlTicketOk!(app, fileId, presented);
+        }
+      : undefined;
+    const scope = await evaluateAppDataReadScope({ req, route, action, download, deps: dlTicket ? { ...read, dlTicketOk: dlTicket } : read, hasLoginCredential, warnCounts,
+      admittedByAppDlTicket: deps.admittedByAppDlTicket?.(req) });
     if (!scope.guard.allowed) {
       read.onReadScope?.(scope);
       res.status(403).set('Cache-Control', 'no-store').json(READ_DENIED);
@@ -215,6 +232,23 @@ export function registerAppDataRoutes(app: HttpService, deps: AppDataDeps): void
     if (id === null || !(await svc<AppDataService>('appData').serialWrites(a.slug, () => svc<AppDataService>('appData').dataSoftDelete(id, a.slug)))) throw new HttpError(404, `data not found: ${req.params.id}`); // #193 F5；#955 别的数字写法同不存在
     res.json({ ok: true, id, deleted: 'soft' });
   }));
+
+  // #266 §3.2：给单文件签一张下载票。读权限与下载同一套判（guardedRead + download=true），
+  // 签出来的票只对这一个文件有效、10 分钟、有限次数（见 app-dl-tickets.ts）。
+  const issueDlTicket = deps.issueDlTicket;
+  if (issueDlTicket) {
+    app.post('/api/apps/:slug/files/:id/dl-ticket', { action: 'app-data.download', kind: 'read', statusNotVerdict: APP_READ_DECIDES }, guardedRead('POST /api/apps/:slug/files/:id/dl-ticket', 'app-data.download', true, async (req, res, scope) => {
+      const a = resolveTargetApp(req.params.slug, scope);
+      const id = rowIdParam(req.params.id);
+      const row = id === null ? null : await svc<AppDataService>('appData').fileById(id, a.slug) as any;
+      if (!row) throw new HttpError(404, `file not found: ${req.params.id}`);
+      const b = req.body ?? {};
+      if (b.max_uses !== undefined && typeof b.max_uses !== 'number') bad('max_uses 要是整数');
+      const out = issueDlTicket(a, row.id, b.max_uses === undefined ? undefined : Number(b.max_uses));
+      res.set('Cache-Control', 'no-store');
+      res.json({ ticket: out.ticket, ref: out.ref, expires_at: out.expires_at, url: `/api/apps/${a.slug}/files/${row.id}?dl=${out.ticket}` });
+    }));
+  }
 
   app.get('/api/apps/:slug/files/:id', { action: 'app-data.download', kind: 'read', statusNotVerdict: APP_READ_DECIDES }, guardedRead('GET /api/apps/:slug/files/:id', 'app-data.download', true, async (req, res, scope) => {
     const a = resolveTargetApp(req.params.slug, scope);

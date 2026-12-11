@@ -1,6 +1,6 @@
 {
   "domain": "app-data",
-  "what": "自产台的数据与文件：数据的提交、列表、软删，文件的上传、列表、改备注、下载、软删，共 8 条路由（台的登记与生命周期在 apps 域）。response 是搬之前录下来的，由 scripts/route-replay-test.mjs --record 写入，不手改。",
+  "what": "自产台的数据与文件：数据的提交、列表、软删，文件的上传、列表、改备注、签发下载票、下载、软删，共 9 条路由（台的登记与生命周期在 apps 域）。response 是搬之前录下来的，由 scripts/route-replay-test.mjs --record 写入，不手改。",
   "routes": [
     "POST /api/apps/:slug/data",
     "GET /api/apps/:slug/data",
@@ -9,7 +9,8 @@
     "PATCH /api/apps/:slug/files/:id",
     "DELETE /api/apps/:slug/files/:id",
     "DELETE /api/apps/:slug/data/:id",
-    "GET /api/apps/:slug/files/:id"
+    "GET /api/apps/:slug/files/:id",
+    "POST /api/apps/:slug/files/:id/dl-ticket"
   ],
   "scenarios": [
     {
@@ -1087,6 +1088,41 @@
             "type": "application/json; charset=utf-8",
             "headers": { "content-length": "528", "etag": "W/\"210-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": { "ok": true, "id": 6, "note": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn" }
+          }
+        },
+        {
+          "id": "dl-ticket-anonymous",
+          "route": "POST /api/apps/:slug/files/:id/dl-ticket",
+          "class": "unauthorized",
+          "what": "匿名浏览器不能签发下载票",
+          "request": { "method": "POST", "path": "/api/apps/replay-data/files/1/dl-ticket", "headers": { "sec-fetch-site": "same-origin" }, "json": {} },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "app_read_denied", "message": "读台的数据和附件要本台的台令牌、管理员或本机命令行" }
+          }
+        },
+        {
+          "id": "dl-ticket-invalid-uses",
+          "route": "POST /api/apps/:slug/files/:id/dl-ticket",
+          "class": "invalid",
+          "what": "管理员签票时次数必须是整数",
+          "request": { "method": "POST", "path": "/api/apps/replay-data/files/1/dl-ticket", "headers": { "x-admin-token": "replay-synthetic-admin" }, "json": { "max_uses": 1.5 } },
+          "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "43", "etag": "W/\"2b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "max_uses 是 1 到 50 的整数" } }
+        },
+        {
+          "id": "dl-ticket-issue",
+          "route": "POST /api/apps/:slug/files/:id/dl-ticket",
+          "class": "normal",
+          "what": "管理员给存在的单个附件签票",
+          "vary": { "ticket": "random", "ref": "random", "url": "random", "expires_at": 60000 },
+          "request": { "method": "POST", "path": "/api/apps/replay-data/files/1/dl-ticket", "headers": { "x-admin-token": "replay-synthetic-admin" }, "json": {} },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "no-store", "content-length": "188", "etag": "W/\"bc-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ticket": "<每个实例随机·string·43>", "ref": "<每个实例随机·string·11>", "expires_at": 1893456600000, "url": "<每个实例随机·string·76>" }
           }
         },
         {
