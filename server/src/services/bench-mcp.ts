@@ -72,6 +72,20 @@ export function hasBenchGrant(sessionId: number, bench: string, toolName: string
   const inherited = REPORT_PREFLIGHT_TOOLS.has(toolName) ? 'report_generate' : toolName;
   return !!db.prepare('SELECT 1 FROM bench_mcp_grants WHERE session_id = ? AND bench = ? AND tool IN (?, ?)').get(sessionId, bench, toolName, inherited);
 }
+/**
+ * 没放行时能不能多说一句（#1484）。只对在这个台上已经有授予的会话说：它本来就知道这个台在。
+ * 在这个台上一个授予都没有的一律 null，台在不在、工具有没有，它问不出来。
+ */
+export function benchRefusalReason(on: boolean, sessionId: number | null, toolName: string, args: unknown): 'forbidden' | 'bench-not-found' | null {
+  if (!on || sessionId === null || !BENCH_TOOL_NAMES.has(toolName)) return null;
+  const ref = (args && typeof args === 'object' && !Array.isArray(args) ? (args as Row).bench : undefined);
+  if (typeof ref !== 'string' || !BENCH_SLUG_RE.test(ref)) return null;
+  const bench = resolveBenchRef(ref);
+  if (!db.prepare('SELECT 1 FROM bench_mcp_grants WHERE session_id = ? AND bench = ? LIMIT 1').get(sessionId, bench)) return null;
+  // 先看台还在不在：台没登记时，缺哪个工具的授予都不是要紧的事
+  if (!getBench(bench)) return 'bench-not-found';
+  return !hasBenchGrant(sessionId, bench, toolName) || (toolName === 'report_respond' && !hasBenchGrant(sessionId, bench, 'report_get')) ? 'forbidden' : null;
+}
 /** 这个会话的全部授予：工具 → 台的清单（access_info 用） */
 export function benchGrantsOf(sessionId: number): Map<string, string[]> {
   const out = new Map<string, string[]>();
@@ -408,7 +422,10 @@ export async function runBenchTool(s: BenchStore, toolName: string, input: unkno
     case 'dataset_list': return { datasets: await s.datasets() };
     case 'dataset_query': return s.query(a.query, a.params && typeof a.params === 'object' && !Array.isArray(a.params) ? a.params as Record<string, unknown> : {});
     case 'dataset_snapshots': return { snapshots: await s.snapshots(dataset()) };
-    case 'view_get': return { view: await s.getView(a.version === undefined ? undefined : need(int(a.version), 'version（整数）')) };
+    case 'view_get': {
+      const view = await s.getView(a.version === undefined ? undefined : need(int(a.version), 'version（整数）'));
+      return view ? { view } : { view: null, reason: 'no-view', message: '这个台还没有保存过视图' };
+    }
     case 'view_versions': return { versions: await s.viewVersions() };
     case 'view_diff': return { diff: await s.diffViews(need(int(a.a), 'a（版本号）'), need(int(a.b), 'b（版本号）')) };
     case 'dataset_define': return s.defineDataset(a.definition as never, ctx);

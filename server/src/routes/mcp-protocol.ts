@@ -13,6 +13,15 @@ import { HttpError } from '../errors.ts';
 import { addMcpListStream } from '../mcp-tool-list-bus.ts';
 import { rememberClientInfo, withRequest } from '../mcp-transport-registry.ts';
 
+/** tools/call 没放行时的唯一应答。开头保留 JSON-RPC 的标准说法，已有的客户端按它认 */
+const MCP_CALL_REFUSED = 'Method not found: tools/call。没有这个工具，或本会话没有调它的授权（按台授权的工具还要看是不是给了这个台）。'
+  + '调 access_info 查看可用工具与授权状态，用 access_request 申请';
+/** 对在这个台上已经有授权的会话多说一句是哪种（services/bench-mcp.ts 的 benchRefusalReason 判能不能说）。同样是固定的话 */
+const MCP_CALL_REFUSED_BECAUSE = {
+  forbidden: 'Method not found: tools/call。forbidden：本会话在这个台上有授权，但不包括这个工具。调 access_info 查看已有的授权，用 access_request 申请',
+  'bench-not-found': 'Method not found: tools/call。bench-not-found：这个台现在没有登记（可能已经下架或删除）。调 access_info 查看现在能用的台',
+} as const;
+
 type McpSess = { id: number; name: string; grants: string[] };
 type McpChannel = 'mcp' | 'rest';
 
@@ -93,7 +102,8 @@ export function registerMcpProtocolRoutes(app: HttpService, deps: McpProtocolDep
         // 未授权与不存在同应答——不泄露存在性
         const toolName = msg.params.name;
         const r = await mcpInvokeTool(sess, toolName, msg.params?.arguments, 'mcp', mcpPublicOrigin(req), t0);
-        if (r.kind === 'not_granted') return fail(-32601, `Method not found: ${msg.method}`); // 与未知工具同文案族
+        // 在这个台上没有任何授权的：没授权、台不存在、没有这个工具回同一句，一个字都不随请求变。有别的授权的才分开说（#1484）
+        if (r.kind === 'not_granted') return fail(-32601, r.reason ? MCP_CALL_REFUSED_BECAUSE[r.reason] : MCP_CALL_REFUSED);
         if (r.kind === 'ok') {
           // 上游结果已是 MCP 形状（{content,isError?}）→ 原样透传（下游客户端语义无损）；
           // 本地工具结果是业务对象 → 序列化为 text content。紧凑 JSON、不缩进：内容一样，换行和缩进只占上下文（渐进开放第 0 步量出来，access_info 省一半左右）
