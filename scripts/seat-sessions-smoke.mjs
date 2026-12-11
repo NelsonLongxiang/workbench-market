@@ -36,6 +36,7 @@ const requests = [];
 let echo = scope;
 let pollState = 'waiting';
 let duplicate = false;
+let noSession = false;
 let refuse = false;
 let drop = false;
 let wrongCard = false;
@@ -74,7 +75,7 @@ const peer = createServer(async (req, res) => {
   }
   if (req.headers['x-api-key']) return json(res, 500, { ok: false, error: 'unexpected control key' });
   if (url.pathname === '/__dsh_a2a/user/sessions' && url.searchParams.get('team') === key.seat) {
-    const sessions = duplicate ? [sessionRow, { ...sessionRow, id: 'session-11223344-0000-0000-0000-aabbccddeeff' }] : [sessionRow];
+    const sessions = noSession ? [] : duplicate ? [sessionRow, { ...sessionRow, id: 'session-11223344-0000-0000-0000-aabbccddeeff' }] : [sessionRow];
     afterSessionList?.();
     return json(res, 200, { sessions, count: sessions.length, truncated: false });
   }
@@ -221,10 +222,31 @@ try {
         status.run('active');
       }
     });
+    await check('a seat with no session on the node says so, only to people allowed to see it', async () => {
+      noSession = true;
+      try {
+        const before = requests.length;
+        for (const res of [await read(SESSIONS.alpha), await write('stop')]) {
+          assert.equal(res.status, 404);
+          assert.equal(res.json.code, 'seat_session_no_session');
+        }
+        assert.deepEqual(requests.slice(before).map(x => x.method), ['GET', 'GET']);
+        // 看不到这个席位的人问不出它有没有会话
+        const stranger = await read(SESSIONS.noAdminFlag);
+        assert.equal(stranger.json.code, 'seat_session_not_found');
+        // 查清单期间节点被停用：按绑定变了回，不说有没有会话
+        const status = db.prepare("UPDATE a2a_peers SET status = ? WHERE id='peer_ab12'");
+        afterSessionList = () => status.run('disabled');
+        try { assert.equal((await read(SESSIONS.alpha)).json.code, 'seat_session_node_changed'); }
+        finally { afterSessionList = undefined; status.run('active'); }
+      } finally { noSession = false; }
+    });
     await check('duplicate session identity refuses before sending any write', async () => {
       duplicate = true;
       const before = requests.length;
-      assert.equal((await write('stop')).status, 404);
+      const refused = await write('stop');
+      assert.equal(refused.status, 404);
+      assert.equal(refused.json.code, 'seat_session_not_found');
       assert.deepEqual(requests.slice(before).map(x => x.method), ['GET']);
       duplicate = false;
     });

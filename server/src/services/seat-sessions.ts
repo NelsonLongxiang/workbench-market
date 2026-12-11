@@ -25,6 +25,12 @@ function uniqueSeatSessionId(response: unknown, handle: string): string | null {
   return row.id;
 }
 
+/** 节点明确回了「这个席位一个会话都没有」。清单不完整、对不上、多于一个都不算 */
+function hasNoSession(response: unknown): boolean {
+  return object(response) && response.ok === true && response.truncated === false && response.count === 0 &&
+    Array.isArray(response.sessions) && response.sessions.length === 0;
+}
+
 export class SeatSessionService extends NodeDelegateService {
   constructor(ctx: any) {
     super(ctx, 'seatSessions', {
@@ -66,7 +72,11 @@ export class SeatSessionService extends NodeDelegateService {
     const listed = await clientFor(beforeList.actor).sessions({ team: beforeList.seat.seat });
     if (!listed.ok) return audit(nodeFailure(listed, stored.secret));
     const id = uniqueSeatSessionId(listed, target.seat.seat);
-    if (!id) return audit(this.missing());
+    if (!id) {
+      if (!hasNoSession(listed)) return audit(this.missing());
+      // 能走到这里的人本来就看得到这个席位，说「节点上没有会话」不透露别的；等清单期间权限或节点变了就不说
+      return audit(recheck() ? fail(404, 'seat_session_no_session', '节点上现在没有这个席位的会话') : this.nodeChanged());
+    }
     const beforeAction = recheck();
     if (!beforeAction) return audit(this.nodeChanged());
     const client = clientFor(beforeAction.actor);

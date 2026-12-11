@@ -109,6 +109,17 @@ with sync_playwright() as p:
           '合成助理回话' in shown and len(session_reads) >= 1 and all(session_reads[0].get(k) == v for k, v in want.items()) and pg.url == here,
           (shown, session_reads[:1], pg.url))
     ctx.close()
+    # 节点上还没有这个席位的会话：点开写明「暂无会话」，不让人去刷新团队页
+    ctx, pg = open_staff(b, asst_emp, None, [])
+    ctx.route('**/api/teams/seat-session*', lambda r: r.fulfill(status=404, content_type='application/json', body=json.dumps({'ok': False, 'code': 'seat_session_no_session', 'error': '节点上现在没有这个席位的会话'})))
+    pg.get_by_test_id('ck-staff-talk').click()
+    try:
+        pg.get_by_test_id('seat-session-read-error').wait_for(timeout=5000)
+        said = pg.get_by_test_id('seat-session-read-error').inner_text()
+    except Exception as e:
+        said = str(e)[:120]
+    check('#1107 节点上没有会话时写明「暂无会话」', '暂无会话' in said and '团队页' not in said, said)
+    ctx.close()
     # 本机开关打开时走 DSH 对话界面
     ctx, pg = open_staff(b, asst_emp, None, [])
     ctx.route('**/api/teams/seat-session*', on_session)
