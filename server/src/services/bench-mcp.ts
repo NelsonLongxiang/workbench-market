@@ -14,6 +14,7 @@ import { BENCH_SLUG_RE } from './bench-store-core.ts';
 import { benchStore, type BenchStore } from './bench-store.ts';
 import { benchAliases, cardSlug, getBench, resolveBenchRef, unopenedCard } from './bench-registry.ts';
 import { takeDropTicket } from '../dataset-drop-tickets.ts';
+import { delegatedAccess } from './delegated-bench.ts';
 import { createHash } from 'node:crypto';
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
 import { BENCH_TOOL_DEFS, BENCH_TOOL_NAMES, REPORT_PREFLIGHT_TOOLS } from '../bench-mcp-tools.ts';
@@ -349,10 +350,15 @@ export async function benchToolTarget(on: boolean, sessionId: number | null, too
   const ref = (args && typeof args === 'object' && !Array.isArray(args) ? (args as Row).bench : undefined);
   if (typeof ref !== 'string' || !BENCH_SLUG_RE.test(ref)) return null;
   const bench = resolveBenchRef(ref); // 写卡片 id 也认：授予按台标识记
-  if (!hasBenchGrant(sessionId, bench, toolName)) return null;
+  const direct = hasBenchGrant(sessionId, bench, toolName);
+  // #1107：没有直接授予的，看这个席位是不是凭本人的代办委托在读
+  const delegated = direct ? null : delegatedAccess(sessionId, toolName, bench);
+  if (!direct && !delegated) return null;
   // 回应要读得了这份报告（规格第五节第 14 条）：会话在这个台上还要有 report_get 的授予（#932 独立验收）
   if (toolName === 'report_respond' && !hasBenchGrant(sessionId, bench, 'report_get')) return null;
   if (!getBench(bench)) return null;
+  // 凭委托放行的单独记一行：是替谁、凭哪一份（调用本身照常进 MCP 审计，记在席位主体名下）
+  if (delegated) console.log(JSON.stringify({ source: 'delegated-bench', by: delegated.principal, via: 'assistant', delegation_id: delegated.delegation_id, session_id: sessionId, tool: toolName, bench, at: new Date().toISOString() }));
   return benchStore(bench);
 }
 /** 维度不存在、未绑定或不在台的领域范围内，返回和台授权失败相同的协议结果。 */
