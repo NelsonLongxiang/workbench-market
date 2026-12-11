@@ -45,8 +45,8 @@
           "response": {
             "status": 403,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "128", "etag": "W/\"80-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "ok": false, "status": 403, "code": "node_decision_owner_required", "error": "只有市场属主本人能在市场里确认决策卡" }
+            "headers": { "cache-control": "private, no-store", "content-length": "209", "etag": "W/\"d1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 403, "code": "node_decision_owner_required", "error": "只有市场属主，或卡出自自己的助理时的本人，能在市场里确认；这张卡也可能已经定了，请刷新看看" }
           }
         },
         {

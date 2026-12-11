@@ -297,7 +297,7 @@ GET              /api/health/ready              就绪：含 `redis` 只读 PING
 | 团队名册 `GET /api/a2a/teams` | `server/src/routes/a2a-roster.ts` |
 | 团队席位会话 `/api/teams/seat-session` | GET 带 `host, team, seat, seat_id` 和可选的 `before, limit, chars`，返回 `entries, total, from, to, stale`。向前翻页用 `before=from`。POST 带同样的席位键、每次操作的 `request_id` 和 `action` 取 `steer`、`queue` 或 `stop`，前两项另传 `text`。本人或团队负责人凭同源登录会话调用。 |
 | 对端会话配对 `POST /api/teams/seat-session/pair` | 市场属主传 `{action:"start", peer_id}` 取得短码和配对句柄。节点属主确认短码后，市场属主传 `{action:"poll", handle}`，市场领取并保存限定范围的委托。需要服务端凭据库已解锁。 |
-| 市场页确认节点决策卡 `POST /api/a2a/decision-cards/decide` | 只认市场属主本人的同源登录（管理口令、系统管理员、个人令牌、本机命令行都不行）。请求体 `{key_fingerprint, team, card_id, rev, option, note?}`，前四项取自「关注」条目的 `detail.confirm`（节点配了决卡委托、看的人是属主才有）。市场现读节点上的卡，版本和内容对得上才发「选这一项」；定没定以节点推回来的为准。没收到节点结果回 502 `node_decision_unconfirmed`，到节点上核对，不要直接重试。 |
+| 市场页确认节点决策卡 `POST /api/a2a/decision-cards/decide` | 只认本人的同源登录（管理口令、系统管理员、个人令牌、本机命令行都不行）：市场属主确认总工、观察者的卡；任何启用的人确认自己助理提的卡——卡投给了他、来源席位此刻仍分给他并标着他的助理才算，`WM_ASSISTANT_SEAT_MARK=off` 时这条路关闭。请求体 `{key_fingerprint, team, card_id, rev, option, note?}`，前四项取自「关注」条目的 `detail.confirm`（节点配了决卡委托、且看的人能确认这张卡才有）。市场现读节点上的卡，版本和内容对得上才发「选这一项」；定没定以节点推回来的为准。没收到节点结果回 502 `node_decision_unconfirmed`，到节点上核对，不要直接重试。 |
 | 决卡委托配对 `POST /api/a2a/decision-cards/pair` | 用法同上面的会话配对（`start` 带 `peer_id`，节点属主确认短码后 `poll` 带 `handle`）。另一份委托，动作范围只有 `team.read`、`decision.decide`，和席位会话那份互不影响。没配的节点照旧到节点上拍板。 |
 
 名片上声明的能力（`canvasMemberProvenance`、`progressReceipts`、`teamRoster`、`directedSeats`）各有一个开关，见上方环境变量。
