@@ -1,8 +1,8 @@
 /**
  * 市场页确认节点决策卡（#1107 A 片）。
- *   POST /api/a2a/decision-cards/decide  市场属主本人（同源登录）选一个选项。写请求总门对这一条放行，认人、判属主在这里和服务里。
+ *   POST /api/a2a/decision-cards/decide  同源登录的人选一个选项：属主确认总工、观察者的卡，本人确认自己助理的卡。写请求总门对这一条放行，认人、判能不能在这里和服务里。
  *   POST /api/a2a/decision-cards/pair    给一个对端配对决卡委托（管理面 + 属主）；节点属主在节点上确认短码。
- * 管理口令、系统管理员、个人令牌、本机命令行都不能代属主决卡：决卡只认请求里的登录凭据认出的人。
+ * 管理口令、系统管理员、个人令牌、本机命令行都不能代人决卡：决卡只认请求里的登录凭据认出的人。
  */
 import type express from 'express';
 import type { HttpService } from '../http.ts';
@@ -41,7 +41,7 @@ export function registerNodeDecisionRoutes(app: HttpService, deps: NodeDecisionR
     return false;
   }
 
-  app.post('/api/a2a/decision-cards/decide', { action: 'a2a.decision-card-decide', kind: 'decide', statusNotVerdict: '只认市场属主本人的同源登录；节点也会拒绝' }, route(async (req, res) => {
+  app.post('/api/a2a/decision-cards/decide', { action: 'a2a.decision-card-decide', kind: 'decide', statusNotVerdict: '只认同源登录的本人：属主，或卡出自自己的助理；节点也会拒绝' }, route(async (req, res) => {
     if (!surface(req, res)) return;
     const { principal } = await requestPerson(req);
     if (!principal) return res.status(401).json({ error: 'node_decision_login_required' });

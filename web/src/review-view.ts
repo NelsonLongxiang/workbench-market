@@ -161,7 +161,7 @@ export function grantDoneText(body: unknown): string {
 }
 
 /** 团队的决策卡（T8，来源 a2a-decisions）：宿主上的观察者或总工提给属主的一道选择题。缺省到宿主上拍板（卡片上的「去宿主拍板 →」）；
- *  条目带了 detail.confirm 的（节点配了决卡委托、看的人是属主），可以在卡片上直接确认（#1107 A）。
+ *  条目带了 detail.confirm 的（节点配了决卡委托，且看的人是属主、或卡出自他自己的助理），可以在卡片上直接确认（#1107 A）。
  *  卡片写清：谁提的（观察者 / 总工、哪个宿主上的哪个团队）、多急（P0～P3）、问什么、有哪几个选项、建议选哪个和理由、带了哪些附件 */
 export type HostDecision = { host: string; team: string; proposer: string; level: string; question: string; options: string[]; recommended: string; reason: string;
   files: { name: string; size: number }[]; decideAt: string | null; confirm: HostConfirm | null };
@@ -180,13 +180,13 @@ export const hostConfirmWarning = (d: Pick<HostDecision, 'files'>): string =>
 /** 没办成时说什么：服务端给了说法就用它的；没连上的不让人直接重试 */
 export function hostConfirmError(status: number, body: unknown): string {
   const b = body && typeof body === 'object' ? body as Record<string, unknown> : {};
-  if (status === 401) return '请用属主账号重新登录后再确认';
+  if (status === 401) return '请重新登录后再确认';
   if (status === 0) return '没有收到结果，请到宿主上核对这张卡，不要直接重试';
   return (str(b.message) || (str(b.code) ? str(b.error) : '') || '没办成，请到宿主上拍板').slice(0, 500);
 }
 export function hostDecisionOf(item: Pick<AttentionItem, 'source'> & { detail?: unknown }): HostDecision | null {
   // 「投给我的决策卡」（a2a-decisions-mine，#1107 B-2）和「团队的决策卡」同一张卡片：收卡人在页面上照样能「去宿主拍板」；
-  // 市场页内确认（detail.confirm）只给属主，收卡人的条目没有这一项，confirm 自然读成 null。
+  // 市场页内确认（detail.confirm）给不给由服务端定：收卡人只有在卡出自他自己的助理时才有。
   if (!HOST_DECISION_SOURCES.includes(item.source) || !item.detail || typeof item.detail !== 'object') return null;
   const d = item.detail as Record<string, unknown>;
   const files = (Array.isArray(d.files) ? d.files : []).flatMap((f): { name: string; size: number }[] => {

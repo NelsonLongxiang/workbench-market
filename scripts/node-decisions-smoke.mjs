@@ -377,6 +377,145 @@ try {
     assert.equal((await decide(body)).status, 200);
   });
 
+  // ---------- #1107（属主 12-11 定）：普通人确认自己助理提的卡 ----------
+  const host = fp.slice(7, 15);
+  const ME = SESSIONS.alpha, OTHER = SESSIONS.beta; // 两个都不是属主；beta 还是系统管理员
+  const addSeat = (handle, seatId) => db.prepare("INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, seat_id, name, role, online, queued, last_active_at, first_seen_at) VALUES (?, ?, ?, ?, ?, ?, '合成助理席', 'assistant', 1, 0, '', ?)")
+    .run(peerRoot, fp, host, team, handle, seatId, now);
+  const assign = (who, handle, seatId, assistant = 1) => Number(db.prepare('INSERT INTO seat_assignments (host, team, seat, seat_id, principal_id, assigned_by, assigned_at, assistant, peer_root, key_fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id')
+    .get(host, team, handle, seatId, who, 'cli', Date.now(), assistant, peerRoot, fp).id);
+  addSeat('fixture/aa000001', 'seat-mine');
+  const mineAssignment = assign('user:alpha', 'fixture/aa000001', 'seat-mine');
+  /** 一张从某个席位来、收卡时投给某个人的卡 */
+  const putFrom = (id, { who = 'user:alpha', seatId = 'seat-mine', kind = 'assistant' } = {}) => {
+    const body = put(id, { source: kind }, kind);
+    db.prepare('UPDATE a2a_decision_cards SET seat_id = ?, assignee_principal = ? WHERE card_id = ?').run(seatId, who, id);
+    return body;
+  };
+  const myItem = async (id, viewer = ME) => ((await call('GET', '/api/attention', undefined, viewer)).json.items ?? [])
+    .find(x => x.source === 'a2a-decisions-mine' && String(x.source_id).endsWith(':' + id));
+
+  await check('本人：自己助理提的卡带确认入口，决一次节点收到一条 choose，代办人是本人', async () => {
+    const body = putFrom('mine-1');
+    assert.deepEqual((await myItem('mine-1'))?.detail.confirm, { key_fingerprint: fp, team, card_id: 'mine-1', rev: 1 });
+    const before = posts().length;
+    const response = await decide(body, ME);
+    assert.equal(response.status, 200, response.raw);
+    assert.equal(posts().length, before + 1);
+    assert.equal(JSON.parse(posts().at(-1).headers['x-dsh-on-behalf-of']).id, 'user:alpha');
+    assert(log.includes('"by":"user:alpha"'), '审计记在本人名下');
+  });
+
+  await check('本人重放：定过的卡原样再交、换个选项再交，都 409，节点只收过那一次', async () => {
+    const body = { key_fingerprint: fp, team, card_id: 'mine-1', rev: 1, option: '暂停' };
+    const before = posts().length;
+    for (const again of [body, { ...body, option: '继续' }, { ...body, note: '换个说明' }]) {
+      const response = await decide(again, ME);
+      assert.equal(response.status, 409, response.raw);
+      assert.equal(response.json.code, 'node_decision_not_waiting', response.raw);
+    }
+    assert.equal(posts().length, before);
+  });
+
+  await check('本人并发：同一张卡同时交三次（含选项不同的），节点只收到一条', async () => {
+    const body = putFrom('mine-race');
+    const before = posts().length;
+    postDelay = 400;
+    const results = await Promise.all([decide(body, ME), decide(body, ME), decide({ ...body, option: '继续' }, ME)]);
+    postDelay = 0;
+    assert.deepEqual(results.map(r => r.status).sort(), [200, 409, 409], results.map(r => r.raw).join('\n'));
+    assert.equal(posts().length, before + 1);
+  });
+
+  await check('冒名：别人在请求体、请求头里写自己是本人，照样 403；认不出的会话 401；节点一条没收到', async () => {
+    const body = putFrom('mine-forge');
+    const claim = JSON.stringify({ id: 'user:alpha', name: 'alpha' });
+    const forged = { ...body, principal: 'user:alpha', by: 'user:alpha', on_behalf_of: 'user:alpha', assignee_principal: 'user:alpha' };
+    const before = posts().length;
+    await refusedQuietly(forged, 403, 'node_decision_owner_required', OTHER);
+    await refusedQuietly(body, 403, 'node_decision_owner_required', OTHER, { 'x-dsh-on-behalf-of': claim, 'x-forwarded-user': 'alpha', 'x-principal': 'user:alpha' });
+    await refusedQuietly(body, 401, 'node_decision_login_required', 'forged-session-id');
+    await refusedQuietly(body, 401, 'node_decision_login_required', null, { 'x-dsh-on-behalf-of': claim, 'x-admin-token': 'fixture-market-admin-only' });
+    await refusedQuietly(body, 403, 'node_decision_owner_required', OTHER, { 'x-admin-token': 'fixture-market-admin-only' });
+    assert.equal(posts().length, before);
+    // 本人自己交、却带着别人的名字：节点收到的代办人仍然是登录认出的本人
+    const mine = await decide({ ...body, principal: 'user:root-admin', on_behalf_of: 'user:root-admin' }, ME, { 'x-dsh-on-behalf-of': JSON.stringify({ id: 'user:root-admin' }) });
+    assert.equal(mine.status, 200, mine.raw);
+    assert.equal(posts().length, before + 1);
+    assert.equal(JSON.parse(posts().at(-1).headers['x-dsh-on-behalf-of']).id, 'user:alpha');
+  });
+
+  const theirs = putFrom('mine-2');
+  await check('别人不行：另一个普通人和系统管理员 403 且看不到；属主照旧只能到节点上处理这种卡', async () => {
+    await refusedQuietly(theirs, 403, 'node_decision_owner_required', OTHER);
+    assert.equal(await myItem('mine-2', OTHER), undefined);
+    await refusedQuietly(theirs, 409, 'node_decision_not_here', OWNER);
+    assert.equal((await itemOf('mine-2', OWNER))?.detail.confirm, undefined);
+  });
+
+  await check('不存在的卡、别人的卡，对没权限的人是同一个回答', async () => {
+    const a = await decide(theirs, OTHER), b = await decide({ ...theirs, card_id: 'no-such-card' }, OTHER);
+    assert.deepEqual([a.status, a.json], [b.status, b.json]);
+  });
+
+  await check('按此刻的情况判：标记撤了、席位收回或改派、节点换了钥匙、本人停用 → 不能确认、入口消失', async () => {
+    const cases = [
+      ['撤掉助理标记', `UPDATE seat_assignments SET assistant = 0 WHERE id = ${mineAssignment}`, `UPDATE seat_assignments SET assistant = 1 WHERE id = ${mineAssignment}`],
+      ['席位收回', `UPDATE seat_assignments SET ended_at = ${Date.now() + 1000} WHERE id = ${mineAssignment}`, `UPDATE seat_assignments SET ended_at = NULL WHERE id = ${mineAssignment}`],
+      ['席位改派给别人', `UPDATE seat_assignments SET principal_id = 'user:beta' WHERE id = ${mineAssignment}`, `UPDATE seat_assignments SET principal_id = 'user:alpha' WHERE id = ${mineAssignment}`],
+      ['分配记的节点钥匙对不上', `UPDATE seat_assignments SET key_fingerprint = 'sha256:${'1'.repeat(64)}' WHERE id = ${mineAssignment}`, `UPDATE seat_assignments SET key_fingerprint = '${fp}' WHERE id = ${mineAssignment}`],
+    ];
+    for (const [name, change, undo] of cases) {
+      db.prepare(change).run();
+      await refusedQuietly(theirs, 403, 'node_decision_owner_required', ME);
+      assert.equal((await myItem('mine-2'))?.detail.confirm, undefined, name);
+      // 改派后新的那个人也不能决：卡是投给原来那个人的
+      await refusedQuietly(theirs, 403, 'node_decision_owner_required', OTHER);
+      db.prepare(undo).run();
+    }
+    assert((await myItem('mine-2')).detail.confirm, '改回来以后又能确认');
+    db.prepare("UPDATE principals SET status = 'disabled' WHERE id = 'user:alpha'").run();
+    const gone = await decide(theirs, ME);
+    db.prepare("UPDATE principals SET status = 'active' WHERE id = 'user:alpha'").run();
+    assert([401, 403].includes(gone.status), gone.raw);
+  });
+
+  await check('只认助理提的卡：分给我但没标助理的席位、总工和观察者的卡、没带来源席位的卡都不行', async () => {
+    addSeat('fixture/aa000002', 'seat-plain');
+    assign('user:alpha', 'fixture/aa000002', 'seat-plain', 0);
+    for (const [id, extra] of [['plain-1', { seatId: 'seat-plain' }], ['router-1', { kind: 'router' }], ['observer-1', { kind: 'observer' }], ['noseat-1', { seatId: '' }], ['unrouted-1', { who: '' }], ['routed-else-1', { who: 'user:beta' }]]) {
+      const body = putFrom(id, extra);
+      await refusedQuietly(body, 403, 'node_decision_owner_required', ME);
+      assert.equal((await myItem(id))?.detail.confirm, undefined, id);
+    }
+  });
+
+  await check('等节点清单的时候标记被撤：不发决定', async () => {
+    const before = posts().length;
+    listHook = () => { db.prepare(`UPDATE seat_assignments SET assistant = 0 WHERE id = ${mineAssignment}`).run(); };
+    const response = await decide(theirs, ME);
+    listHook = undefined;
+    db.prepare(`UPDATE seat_assignments SET assistant = 1 WHERE id = ${mineAssignment}`).run();
+    assert.equal(response.status, 403, response.raw);
+    assert.equal(posts().length, before);
+  });
+
+  await check('跨站、个人以外的凭据照旧不行', async () => {
+    await refusedQuietly(theirs, 403, undefined, ME, { origin: 'https://cross-site.invalid', 'sec-fetch-site': 'cross-site' });
+    await refusedQuietly(theirs, 401, 'node_decision_login_required', null);
+  });
+
+  await stop();
+  env.WM_ASSISTANT_SEAT_MARK = 'off';
+  await start('on');
+  await check('助理标记开关关着：本人确认这条路整个关掉', async () => {
+    await refusedQuietly(theirs, 403, 'node_decision_owner_required', ME);
+    assert.equal((await myItem('mine-2'))?.detail.confirm, undefined);
+  });
+  await stop();
+  delete env.WM_ASSISTANT_SEAT_MARK;
+  await start('on');
+
   await check('日志只记谁、哪张卡、第几个选项和结果，不带问题、说明和密钥', () => {
     const audit = log.split('\n').filter(row => row.startsWith('{') && row.includes('"source":"node-decisions"')).map(row => JSON.parse(row));
     assert(audit.some(row => row.by === 'user:root-admin' && row.card_id === 'card-1' && row.status === 200 && row.option_index === 1));

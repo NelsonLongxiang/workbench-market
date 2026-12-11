@@ -23,7 +23,7 @@ export const DECISION_CARD_TEXT_MAX = 32 * 1024;
 const LEVELS = ['P0', 'P1', 'P2', 'P3'] as const;
 const PROPOSER_RE = /^[A-Za-z][A-Za-z0-9._-]{0,31}$/;
 const SEAT_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
-/** 市场页上能替属主确认的只有这两种席位提的卡；别的卡只给去节点上拍板的链接（放开收卡不放开确认） */
+/** 市场页上能替属主确认的只有这两种席位提的卡；别的卡只给去节点上拍板的链接（放开收卡不放开确认）。助理的卡由它的主人确认，见 fromOwnAssistant */
 export const confirmableHere = (proposerKind: string): boolean => proposerKind === 'router' || proposerKind === 'observer';
 /** 按「同角色的席位分给了谁」认归属的只有观察者的卡 */
 export const routedByRole = (proposerKind: string): boolean => proposerKind === 'observer';
@@ -177,7 +177,7 @@ function cardRowToWaiting(r: Record<string, unknown>): WaitingCard {
     // 文件对外只给名字和大小（摘要留在库里，不进「关注」的应答——与原 waitingDecisionCards 同一口径）
     recommended: String(r.recommended), reason: String(r.reason), files: parseJson<{ name: string; size: number; sha256?: string }[]>(String(r.files), []).map((f) => ({ name: f.name, size: f.size })),
     decide_at: String(r.decide_at), created_at: String(r.created_at), host_name: r.host_name == null ? '' : String(r.host_name), rev: Number(r.rev),
-    assignee_principal: String(r.assignee_principal ?? ''),
+    assignee_principal: String(r.assignee_principal ?? ''), seat_id: String(r.seat_id ?? ''),
   };
 }
 
@@ -219,7 +219,7 @@ export function applyDecisionCard(signer: { peerRoot: string; keyFingerprint: st
 export type WaitingCard = {
   peer_root: string; key_fingerprint: string; team: string; card_id: string; proposer_kind: string; level: string;
   question: string; options: string[]; recommended: string; reason: string; files: { name: string; size: number }[];
-  decide_at: string; created_at: string; host_name: string; rev: number; assignee_principal: string;
+  decide_at: string; created_at: string; host_name: string; rev: number; assignee_principal: string; seat_id: string;
 };
 const parseJson = <T>(s: string, d: T): T => { try { return JSON.parse(s) as T; } catch { return d; } };
 /**
@@ -242,6 +242,7 @@ export function waitingDecisionCards(owner?: { principal: string | null }, limit
 export type DecidableCard = {
   peer_root: string; key_fingerprint: string; team: string; card_id: string; rev: number; proposer_kind: string;
   question: string; options: string[]; recommended: string; reason: string; file_digests: string[];
+  seat_id: string; assignee_principal: string;
 };
 export function waitingDecisionCard(keyFingerprint: string, team: string, cardId: string): DecidableCard | null {
   const rows = db.prepare(`SELECT c.* FROM a2a_decision_cards c WHERE c.state = 'waiting' AND c.key_fingerprint = ? AND c.team = ? AND c.card_id = ?
@@ -254,7 +255,23 @@ export function waitingDecisionCard(keyFingerprint: string, team: string, cardId
     proposer_kind: String(r.proposer_kind), question: String(r.question), options: parseJson<string[]>(String(r.options), []),
     recommended: String(r.recommended), reason: String(r.reason),
     file_digests: parseJson<{ sha256: string }[]>(String(r.files), []).map((f) => f.sha256),
+    seat_id: String(r.seat_id ?? ''), assignee_principal: String(r.assignee_principal ?? ''),
   };
+}
+
+/**
+ * 这张卡是不是 principal 自己的助理提的（#1107，属主 2026-12-11 定：普通人可以在市场页确认自己助理提的卡，确认时按当下的权限重判）。
+ * 要同时满足：来源是助理；收卡时投给了他；卡的来源席位**此刻**仍分给他、仍标着他的助理；分配记下的节点还是现在认得出的那个。
+ * 任何一样对不上、查不出来，都不是。
+ */
+export function fromOwnAssistant(principal: string, card: Pick<DecidableCard, 'proposer_kind' | 'seat_id' | 'assignee_principal' | 'team' | 'peer_root' | 'key_fingerprint'>): boolean {
+  if (card.proposer_kind !== 'assistant' || principal === '' || card.assignee_principal !== principal || card.seat_id === '') return false;
+  try {
+    return Boolean(db.prepare(`SELECT 1 FROM a2a_roster_node_seats s
+      JOIN seat_assignments a ON a.host = s.host AND a.team = s.team AND a.seat = s.seat AND a.seat_id = s.seat_id AND a.ended_at IS NULL
+      WHERE s.team = ? AND s.peer_root = ? AND s.key_fingerprint = ? AND s.seat_id = ? AND a.principal_id = ? AND a.assistant = 1 AND ${boundSql('a')} LIMIT 1`)
+      .get(card.team, card.peer_root, card.key_fingerprint, card.seat_id, principal));
+  } catch { return false; }
 }
 
 // 和节点推送时同一种截法（dsh-open-a2a-net 的 decision-push cut）：超长的在上限处截断、末尾加省略号，不劈开代理对
