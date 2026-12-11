@@ -58,7 +58,7 @@ import type { AreaService } from './services/area.ts';
 import { browserMarked, rawLoopback } from './surfaces.ts';
 import { teamName } from './team-relation.ts';
 import { delegatedBenchSelfCheck } from './services/delegated-bench.ts';
-import { assigneeColumnPresent, confirmableHere, proposerLabel, routedByRole, waitingCardsForPrincipal, waitingDecisionCards } from './services/a2a-decision-cards.ts';
+import { assigneeColumnPresent, confirmableHere, fromOwnAssistant, proposerLabel, routedByRole, waitingCardsForPrincipal, waitingDecisionCards } from './services/a2a-decision-cards.ts';
 import type { NodeDecisionService } from './services/node-decisions.ts';
 import { canRelease, canSee, creatorOf, holdsManagementGrant, isManagement, itemDecisionVerdict, requestViewer, stuckGoesTo, TERMINAL_STATES, turnOf, type WorkItemViewer } from './work-item-access.ts';
 import { pendingAsksOfEvent } from './services/attention-sources.ts';
@@ -108,6 +108,9 @@ export function decisionCardsByPersonSelfCheck(): { ok: boolean; reason: string 
     if (!assigneeColumnPresent()) return { ok: false, reason: 'a2a_decision_cards.assignee_principal-missing' };
     // #1435：收卡放开了席位类型；按角色投人、在市场页确认这两件没有跟着放开
     if (['router', 'assistant', 'future-role'].some(routedByRole) || ['assistant', 'outbound', 'future-role'].some(confirmableHere)) return { ok: false, reason: 'decision-card-scope-widened' };
+    // #1107：本人确认这条路只认「助理提的、投给他的、席位此刻标着他的助理」。别的来源、没投给他、查无此席位，都不能算
+    const stranger = { proposer_kind: 'assistant', seat_id: 'wm-self-probe', assignee_principal: 'user:wm-self-probe', team: 'wm/canvas/self-probe', peer_root: '', key_fingerprint: '' };
+    if (fromOwnAssistant('user:wm-self-probe', stranger) || fromOwnAssistant('user:wm-self-probe', { ...stranger, proposer_kind: 'router' }) || fromOwnAssistant('', { ...stranger, assignee_principal: '' })) return { ok: false, reason: 'decision-card-own-assistant-widened' };
     const sources = attentionSources ? attentionSources() : [];
     if (!sources.includes('a2a-decisions-mine') || !sources.includes('a2a-decisions')) return { ok: false, reason: 'decision-card-providers-missing' };
     // #1107：席位凭代办委托只能读
@@ -519,6 +522,12 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
           if (cli || !principal) return null;                       // 命令行走全量提供方；未登录不给
           if (svc<GrantService>('grants').isOwner(principal)) return null; // 属主由「团队的决策卡」全量提供方看，避免同一张卡出现两遍
           const cards = waitingCardsForPrincipal(principal);
+          // #1107：自己助理提的卡、节点配了决卡委托的，本人可以在市场页上确认
+          const decisions = svc<NodeDecisionService>('nodeDecisions');
+          const confirm = new Set<string>();
+          for (const c of cards) {
+            if (decisions.ownAssistant(principal, c) && await decisions.paired(c.peer_root, c.key_fingerprint)) confirm.add(`${c.key_fingerprint}\n${c.team}\n${c.card_id}`);
+          }
           return cards.map((c) => item({
             source: 'a2a-decisions-mine', source_id: `${c.key_fingerprint.slice(0, 12)}:${c.team}:${c.card_id}`, category: 'ask', kind: 'a2a-decision',
             title: `[${c.level}] ${proposerLabel(c.proposer_kind)}（${teamName(c.team) || c.team}）：${c.question.slice(0, 80)}`,
@@ -528,6 +537,7 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
               recommended: c.recommended, reason: c.reason, files: c.files, created_at: c.created_at,
               decide_at: c.decide_at === '' ? '' : `${c.peer_root}${c.decide_at}`,
               assignee_principal: c.assignee_principal,
+              ...(confirm.has(`${c.key_fingerprint}\n${c.team}\n${c.card_id}`) ? { confirm: { key_fingerprint: c.key_fingerprint, team: c.team, card_id: c.card_id, rev: c.rev } } : {}),
             },
           }));
         },
@@ -564,7 +574,7 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
             recommended: c.recommended, reason: c.reason, files: c.files, created_at: c.created_at,
             // 宿主上拍板的页面：宿主给的是路径，这里拼它登记的根地址
             decide_at: c.decide_at === '' ? '' : `${c.peer_root}${c.decide_at}`,
-            ...(confirmableHere(c.proposer_kind) && paired.get(`${c.peer_root}\n${c.key_fingerprint}`) ? { confirm: { key_fingerprint: c.key_fingerprint, team: c.team, card_id: c.card_id, rev: c.rev } } : {}),
+            ...((confirmableHere(c.proposer_kind) || (owner && svc<NodeDecisionService>('nodeDecisions').ownAssistant(principal!, c))) && paired.get(`${c.peer_root}\n${c.key_fingerprint}`) ? { confirm: { key_fingerprint: c.key_fingerprint, team: c.team, card_id: c.card_id, rev: c.rev } } : {}),
           },
         }));
       },

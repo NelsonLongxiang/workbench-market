@@ -228,7 +228,7 @@
       "GET /api/work-items/:id/attachments/:aid  -> work-items.attachment-read  read  （状态码不代表授权：看得到这件事项的人才拿得到附件（和事项详情同一处判断），不是角色授权）",
       "GET /api/workbench-events/:id/attachments/:aid  -> work-items.attachment-fetch  read  （状态码不代表授权：凭派工时给接单节点的回执令牌取件，不是登录身份的结论）",
       "GET /api/a2a/teams  -> a2a.teams-read  read",
-      "POST /api/a2a/decision-cards/decide  -> a2a.decision-card-decide  decide  （状态码不代表授权：只认市场属主本人的同源登录；节点也会拒绝）",
+      "POST /api/a2a/decision-cards/decide  -> a2a.decision-card-decide  decide  （状态码不代表授权：只认同源登录的本人：属主，或卡出自自己的助理；节点也会拒绝）",
       "POST /api/a2a/decision-cards/pair  -> a2a.decision-card-pair  admin  （状态码不代表授权：由路由判市场属主，并核当前对端登记与配对状态）",
       "POST /api/skills/:slug/install  -> skill.install  admin",
       "GET /api/skills/:slug/verify  -> skill.verify  read",
