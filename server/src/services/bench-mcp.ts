@@ -82,8 +82,9 @@ export function benchRefusalReason(on: boolean, sessionId: number | null, toolNa
   if (typeof ref !== 'string' || !BENCH_SLUG_RE.test(ref)) return null;
   const bench = resolveBenchRef(ref);
   if (!db.prepare('SELECT 1 FROM bench_mcp_grants WHERE session_id = ? AND bench = ? LIMIT 1').get(sessionId, bench)) return null;
-  if (!hasBenchGrant(sessionId, bench, toolName) || (toolName === 'report_respond' && !hasBenchGrant(sessionId, bench, 'report_get'))) return 'forbidden';
-  return getBench(bench) ? null : 'bench-not-found';
+  // 先看台还在不在：台没登记时，缺哪个工具的授予都不是要紧的事
+  if (!getBench(bench)) return 'bench-not-found';
+  return !hasBenchGrant(sessionId, bench, toolName) || (toolName === 'report_respond' && !hasBenchGrant(sessionId, bench, 'report_get')) ? 'forbidden' : null;
 }
 /** 这个会话的全部授予：工具 → 台的清单（access_info 用） */
 export function benchGrantsOf(sessionId: number): Map<string, string[]> {

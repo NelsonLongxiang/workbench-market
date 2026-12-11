@@ -310,6 +310,11 @@ try {
   check(r.rpcError === -32601 && !existsSync(join(srv.data, 'bench-stores', 'never-registered.sqlite')), '有授予但台没登记：不行，数据目录里没有多出库文件', r.rpcError);
   check(/bench-not-found/.test(r.rpcMessage) && /没有登记/.test(r.rpcMessage), '#1484 有授予但台没登记：明说 bench-not-found', r.rpcMessage);
   {
+    // 手里只有这个台上别的工具的授予：台都没登记了，说缺授权会让人去申请一个申请不到的东西
+    const other = await tool(srv, A.token, 'view_get', { bench: 'never-registered' });
+    check(/bench-not-found/.test(other.rpcMessage) && !/forbidden/.test(other.rpcMessage), '#1484 只有别的工具授予、台没登记：也是 bench-not-found，不是 forbidden', other.rpcMessage);
+  }
+  {
     const ghost = await tool(srv, B.token, 'dataset_list', { bench: 'never-registered' });
     check(!/forbidden|bench-not-found/.test(ghost.rpcMessage), '#1484 没有授予的会话问这个台：看不出它有没有登记过', ghost.rpcMessage);
   }
