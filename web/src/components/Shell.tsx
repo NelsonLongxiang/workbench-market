@@ -15,7 +15,7 @@ import { personLabel } from '../people';
 import { dataCenterHref } from '../site-switch';
 
 /** 数据中心的地址：构建时由 WM_DATA_CENTER_URL 给；没给就不显示切换 */
-const DATA_CENTER = dataCenterHref(import.meta.env.VITE_WM_DATA_CENTER_URL);
+const DATA_CENTER = dataCenterHref(import.meta.env.WM_DATA_CENTER_URL);
 
 /** 角标：数字；身份服务连不上时是一个中性灰的「—」，悬停说明暂时取不到（不能写 0 或不显示——那会让人以为没有待办；四个字放不下） */
 export type Pending = number | 'down' | null;

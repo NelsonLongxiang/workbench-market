@@ -42,7 +42,7 @@ ARG WM_RELEASE_BATCH=
 RUN node scripts/gen-build-info.mjs "$WM_BUILD_SHA" "$WM_RELEASE_BATCH" > server/build-info.json
 ARG WM_EXTENSIONS_DIR=
 ARG WM_DATA_CENTER_URL=
-RUN WM_EXTENSIONS_DIR="$WM_EXTENSIONS_DIR" VITE_WM_DATA_CENTER_URL="$WM_DATA_CENTER_URL" pnpm --filter web build && node scripts/gen-verifier.mjs
+RUN WM_EXTENSIONS_DIR="$WM_EXTENSIONS_DIR" WM_DATA_CENTER_URL="$WM_DATA_CENTER_URL" pnpm --filter web build && node scripts/gen-verifier.mjs
 
 FROM node:24-bookworm
 WORKDIR /app
