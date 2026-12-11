@@ -10,6 +10,7 @@ import { skillSnapRel } from './skill-snap-path.ts'; // #183/#810：写快照与
 import type { PrincipalService } from './services/principal.ts';
 import { createStartupSecurityProbe, isStartupProbeRequest, TEST_ENV_WAITS } from './startup-security-self-probe.ts';
 import { decisionCardsByPersonSelfCheck } from './attention-providers.ts';
+import { delegatedTool } from './services/delegated-bench.ts';
 import { clientIp, createLoginGate, loginGateMode, trustedProxies, trustedProxyCheck } from './login-gate.ts';
 import { identity, sourceDown } from './identity.ts';
 import { warnOffboardedOdoo } from './retired-env.ts';
@@ -4123,7 +4124,7 @@ function mcpToolScope(sess: McpSess | null, toolName: string): 'all' | Set<numbe
 /** 会话可调用（列目录用）：免授权工具 + grants（含只限定到某些台的）；网关关时全部可调 */
 function mcpToolGranted(sess: McpSess | null, toolName: string): boolean {
   // 数据视图的工具：在任何一个台上有授予就算（列目录用；具体哪个台在调用时核）
-  if (BENCH_TOOL_NAMES.has(toolName)) return BENCH_VIEWS.on && !!sess && benchGrantsOf(sess.id).has(toolName);
+  if (BENCH_TOOL_NAMES.has(toolName)) return BENCH_VIEWS.on && !!sess && (benchGrantsOf(sess.id).has(toolName) || delegatedTool(sess.id, toolName));
   return mcpToolScope(sess, toolName) !== null;
 }
 /** 台库的错对外的样子：代号、说明、细目；内部错误只有固定的一句，原始的错进日志 */

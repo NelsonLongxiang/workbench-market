@@ -57,6 +57,7 @@ import type { RelationProposalService } from './services/relation-proposal.ts';
 import type { AreaService } from './services/area.ts';
 import { browserMarked, rawLoopback } from './surfaces.ts';
 import { teamName } from './team-relation.ts';
+import { delegatedBenchSelfCheck } from './services/delegated-bench.ts';
 import { assigneeColumnPresent, confirmableHere, proposerLabel, routedByRole, waitingCardsForPrincipal, waitingDecisionCards } from './services/a2a-decision-cards.ts';
 import type { NodeDecisionService } from './services/node-decisions.ts';
 import { canRelease, canSee, creatorOf, holdsManagementGrant, isManagement, itemDecisionVerdict, requestViewer, stuckGoesTo, TERMINAL_STATES, turnOf, type WorkItemViewer } from './work-item-access.ts';
@@ -109,6 +110,9 @@ export function decisionCardsByPersonSelfCheck(): { ok: boolean; reason: string 
     if (['router', 'assistant', 'future-role'].some(routedByRole) || ['assistant', 'outbound', 'future-role'].some(confirmableHere)) return { ok: false, reason: 'decision-card-scope-widened' };
     const sources = attentionSources ? attentionSources() : [];
     if (!sources.includes('a2a-decisions-mine') || !sources.includes('a2a-decisions')) return { ok: false, reason: 'decision-card-providers-missing' };
+    // #1107：席位凭代办委托只能读
+    const delegated = delegatedBenchSelfCheck();
+    if (!delegated.ok) return delegated;
     return { ok: true, reason: null };
   } catch (e) { return { ok: false, reason: (e as Error)?.message?.slice(0, 120) || 'error' }; }
 }
