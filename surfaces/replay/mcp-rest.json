@@ -1832,7 +1832,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "15641", "etag": "W/\"3d19-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "15976", "etag": "W/\"3e68-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "gateway": "on",
               "session": "replay-none",
@@ -1916,7 +1916,9 @@
                   "granted_benches": []
                 },
                 { "name": "ask_list", "description": "列出等你替本人回答的提问：别的团队在本人安排的事上问的。", "category": "read", "granted": false },
-                { "name": "ask_answer", "description": "替本人回答一条提问（item_id、ask_id 来自 ask_list）。", "category": "write", "granted": false }
+                { "name": "ask_answer", "description": "替本人回答一条提问（item_id、ask_id 来自 ask_list）。", "category": "write", "granted": false },
+                { "name": "work_list", "description": "列出本人安排的事和各自走到哪一步，标出哪件在等本人。", "category": "read", "granted": false },
+                { "name": "work_get", "description": "看本人安排的一件事（item_id 来自 work_list）：进展、团队的提问和答复、最近的经过。", "category": "read", "granted": false }
               ],
               "capabilities": [
                 { "name": "report.governance-propose", "description": "提出报告治理请求，由站内有权的人确认", "area": "按目标台和维度", "kind": "decide", "granted": false },

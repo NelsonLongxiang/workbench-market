@@ -58,7 +58,7 @@ import type { AreaService } from './services/area.ts';
 import { browserMarked, rawLoopback } from './surfaces.ts';
 import { teamName } from './team-relation.ts';
 import { delegatedBenchSelfCheck } from './services/delegated-bench.ts';
-import { delegatedAskSelfCheck } from './delegated-asks.ts';
+import { delegatedOnlySelfCheck } from './delegated-tools.ts';
 import { assigneeColumnPresent, confirmableHere, fromOwnAssistant, proposerLabel, routedByRole, waitingCardsForPrincipal, waitingDecisionCards } from './services/a2a-decision-cards.ts';
 import type { NodeDecisionService } from './services/node-decisions.ts';
 import { canRelease, canSee, creatorOf, holdsManagementGrant, isManagement, itemDecisionVerdict, requestViewer, stuckGoesTo, TERMINAL_STATES, turnOf, type WorkItemViewer } from './work-item-access.ts';
@@ -117,9 +117,9 @@ export function decisionCardsByPersonSelfCheck(): { ok: boolean; reason: string 
     // #1107：席位凭代办委托只能读
     const delegated = delegatedBenchSelfCheck();
     if (!delegated.ok) return delegated;
-    // #1107：回答提问的两个工具只给凭委托的席位
-    const asks = delegatedAskSelfCheck();
-    if (!asks.ok) return asks;
+    // #1107：回答提问、看事项进度的工具只给凭委托的席位
+    const delegatedOnly = delegatedOnlySelfCheck();
+    if (!delegatedOnly.ok) return delegatedOnly;
     return { ok: true, reason: null };
   } catch (e) { return { ok: false, reason: (e as Error)?.message?.slice(0, 120) || 'error' }; }
 }

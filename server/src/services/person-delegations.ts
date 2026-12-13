@@ -31,8 +31,13 @@ export const DELEGABLE_SCOPES = {
   view: ['bench-store.view-put', 'bench-store.view-rollback'],
   // 回答提问不按台给，没有台上的动作；能不能答在调用时逐件判（delegated-asks.ts）
   'ask:answer': [],
+  // 看本人安排的事的进度，只读；同样不按台（delegated-work.ts）
+  'work:read': [],
 } as const satisfies Record<string, readonly string[]>;
 export const ASK_SCOPE = 'ask:answer';
+export const WORK_READ_SCOPE = 'work:read';
+/** 不按台给的作用域：只选了这些时不用选台 */
+const BENCHLESS: ReadonlySet<string> = new Set([ASK_SCOPE, WORK_READ_SCOPE]);
 export type DelegableScope = keyof typeof DELEGABLE_SCOPES;
 /** 属主个人令牌里有、但普通人这片不开的作用域（和 owner-personal-tokens.ts 的名字一致） */
 const NOT_DELEGABLE = new Set(['grants', 'report-dimensions']);
@@ -100,8 +105,8 @@ export function issuePersonDelegation(principal: string, input: Record<string, u
   const blocked = (scopes as string[]).filter((s) => NOT_DELEGABLE.has(s));
   if (blocked.length) deny(principal, 'scope-not-delegable', '这个作用域暂不能委托给助理席位：' + blocked.join('、'), o, now, { scope: blocked[0] });
   if ((scopes as string[]).some((s) => !Object.hasOwn(DELEGABLE_SCOPES, s))) bad('请选择有效且不重复的作用域');
-  if ((scopes as string[]).every((s) => s === ASK_SCOPE)) {
-    if (benches !== undefined && !(Array.isArray(benches) && benches.length === 0)) bad('回答提问不按台给，不用选台');
+  if ((scopes as string[]).every((s) => BENCHLESS.has(s))) {
+    if (benches !== undefined && !(Array.isArray(benches) && benches.length === 0)) bad('选的这几项不按台给，不用选台');
   } else if (!Array.isArray(benches) || benches.length === 0 || benches.length > 128 || benches.some((b) => typeof b !== 'string' || !BENCH_REF.test(b))) bad('请选择可用的台');
   if (typeof rawDays !== 'number' || !Number.isInteger(rawDays) || rawDays < DELEGATION_LIMITS.min_expires_in_days || rawDays > DELEGATION_LIMITS.max_expires_in_days) bad('有效期须为 1～90 天');
   const days = rawDays as number;

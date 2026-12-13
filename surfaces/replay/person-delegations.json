@@ -95,8 +95,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "165", "etag": "W/\"a5-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "delegations": [], "limits": { "default_expires_in_days": 30, "min_expires_in_days": 1, "max_expires_in_days": 90 }, "scopes": ["bench:read", "bench:write", "view", "ask:answer"] }
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "delegations": [], "limits": { "default_expires_in_days": 30, "min_expires_in_days": 1, "max_expires_in_days": 90 }, "scopes": ["bench:read", "bench:write", "view", "ask:answer", "work:read"] }
           }
         },
         {
@@ -202,7 +202,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "499", "etag": "W/\"1f3-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "511", "etag": "W/\"1ff-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "delegations": [
                 {
@@ -223,7 +223,7 @@
                 }
               ],
               "limits": { "default_expires_in_days": 30, "min_expires_in_days": 1, "max_expires_in_days": 90 },
-              "scopes": ["bench:read", "bench:write", "view", "ask:answer"]
+              "scopes": ["bench:read", "bench:write", "view", "ask:answer", "work:read"]
             }
           }
         },
@@ -255,7 +255,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "517", "etag": "W/\"205-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "529", "etag": "W/\"211-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "delegations": [
                 {
@@ -276,7 +276,7 @@
                 }
               ],
               "limits": { "default_expires_in_days": 30, "min_expires_in_days": 1, "max_expires_in_days": 90 },
-              "scopes": ["bench:read", "bench:write", "view", "ask:answer"]
+              "scopes": ["bench:read", "bench:write", "view", "ask:answer", "work:read"]
             }
           }
         }

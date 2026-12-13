@@ -34,8 +34,8 @@ ok('清单：有效在前（新签的在上）、过期次之、其余失效、�
 ok('清单：认 delegations、不认旧键；空与 null 都是空', delegationsOf({ tokens: [row('x')] }, NOW).length === 0 && delegationsOf(null, NOW).length === 0 && delegationsOf({ delegations: [] }, NOW).length === 0);
 
 // —— 四、作用域、期限 ——
-ok('作用域：正好四档（与服务端 DELEGABLE_SCOPES 同 id 同序），前三档按台，答提问不按台', J(SCOPES.map((s) => s.key)) === J(['bench:read', 'bench:write', 'view', 'ask:answer']) && needsBenches(['bench:read']) && needsBenches(['ask:answer', 'view']) && !needsBenches(['ask:answer']) && !needsBenches([]));
-ok('作用域：服务端给的 scopes 优先，说法按 id 对；认不得的只留代号当标签', J(scopesOf({ scopes: ['view'] }).map((s) => s.label)) === J(['改视图']) && scopesOf({ scopes: ['x:y'] })[0].label === 'x:y' && scopesOf(null).length === 4 && scopesOf({ scopes: [] }).length === 4);
+ok('作用域：正好五档（与服务端 DELEGABLE_SCOPES 同 id 同序），前三档按台，答提问和看进度不按台', J(SCOPES.map((s) => s.key)) === J(['bench:read', 'bench:write', 'view', 'ask:answer', 'work:read']) && needsBenches(['bench:read']) && needsBenches(['ask:answer', 'view']) && !needsBenches(['ask:answer', 'work:read']) && !needsBenches([]));
+ok('作用域：服务端给的 scopes 优先，说法按 id 对；认不得的只留代号当标签', J(scopesOf({ scopes: ['view'] }).map((s) => s.label)) === J(['改视图']) && scopesOf({ scopes: ['x:y'] })[0].label === 'x:y' && scopesOf(null).length === 5 && scopesOf({ scopes: [] }).length === 5);
 ok('作用域说法：认得的写中文，认不得的只说有几项、不露代号', scopesLabel(['bench:read', 'secret:x']) === '读台数据、另有 1 项' && scopesLabel([]) === '—');
 ok('台说法：有标题写标题，没有写标识', benchesLabel(['bench-pd', 'other'], new Map([['bench-pd', '委托测试台']])) === '委托测试台、other');
 ok('期限上下限：服务端给的 limits 优先，不合理用兜底', J(limitsOf({ limits: { min_expires_in_days: 2, max_expires_in_days: 60, default_expires_in_days: 15 } })) === J({ defaultDays: 15, minDays: 2, maxDays: 60 }) && limitsOf({ limits: { min_expires_in_days: 90, max_expires_in_days: 1, default_expires_in_days: 30 } }) === FALLBACK_LIMITS && limitsOf(null) === FALLBACK_LIMITS);

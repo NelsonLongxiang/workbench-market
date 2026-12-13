@@ -27,9 +27,11 @@ export const SCOPES: ScopeDef[] = [
   { key: 'bench:write', label: '写台数据', description: '定义数据集、写入行' },
   { key: 'view', label: '改视图', description: '保存、回滚视图' },
   { key: 'ask:answer', label: '替我回答提问', description: '别的团队在我安排的事上提问时；不按台' },
+  { key: 'work:read', label: '看我安排的事', description: '查进度和回执，只读；不按台' },
 ];
-/** 勾了按台给的事才要选台；只勾「替我回答提问」不用 */
-export const needsBenches = (scopes: readonly string[]): boolean => scopes.some((s) => s !== 'ask:answer');
+/** 勾了按台给的事才要选台 */
+const BENCHLESS = new Set(['ask:answer', 'work:read']);
+export const needsBenches = (scopes: readonly string[]): boolean => scopes.some((s) => !BENCHLESS.has(s));
 export interface ScopeDef { key: string; label: string; description: string }
 export const EMPTY_NEXT_STEP = '还没有能签委托的席位：让团队负责人在团队页把一个席位分给你并标成「你的助理」，它就会出现在这里。';
 export const DEPLOYMENT_OFF_HINT = '如果已经有席位标成了你的助理、这里却没有：可能是这个部署没开「助理席位标记」，请找部署维护方。';
