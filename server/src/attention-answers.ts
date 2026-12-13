@@ -130,45 +130,8 @@ const DIRECT: Record<string, Record<string, (req: Req, id: string, input: Input,
   },
   'work-items': {
     // #941 收尾：验收也认理由；与最近一次机器判定不一致（有核过的 run 而 overall 不是 PASS）时理由必填、事实标 override:true
-    verify: async (_req, id, input, actor, actingFor) => {
-      const guard = await overrideGuard(id, input, 'verify');
-      if (guard) return guard;
-      const reason = text(input.reason, 500);
-      const override = machineMismatch(id, 'verify');
-      return applied(id, { kind: 'verify', source: 'attention', id: randomUUID(), actor, ...(reason ? { reason } : {}), ...(override ? { override: true } : {}), ...(actingFor ? { acting_for: actingFor } : {}) });
-    },
-    /**
-     * 打回重做：在事项上记一笔 return（ready → progress），同一个保存点里把打回作为同一 context 的新任务发回做这件事的团队
-     * （和答复一个办法；只对派出去的事件发）。正文第一行是签名派工行 [A2A dispatch] {"rework":{"of":"<原任务号>"}}（上游 #627：
-     * 名片声明 reworkReturns 的远端成员发的，宿主直接开新工单交给上次做的成员），第二行「[打回重做] 原事项《…》（原任务 <task>）：理由」给总工看。
-     * 重做的回执照常回到这件事项：新任务的 ack、进展、completed（推回等验收）。
-     */
-    return: async (_req, id, input, actor, actingFor) => {
-      const guard = await overrideGuard(id, input, 'return');
-      if (guard) return guard;
-      const reason = text(input.reason, 500);
-      if (!reason) return { status: 400, body: { error: 'reason_required' } };
-      const override = machineMismatch(id, 'return');
-      const items = svc<WorkItemService>('workItems');
-      const it = items.get(id);
-      const ev = it && /^wbe-[0-9a-f]{16}$/.test(it.source_ref) && itemIdForEvent(it.source_ref) === id ? it.source_ref : null;
-      const result = inReplyTx(() => {
-        const out = items.apply(id, { kind: 'return', source: 'attention', id: randomUUID(), actor, reason, ...(override ? { override: true } : {}), ...(actingFor ? { acting_for: actingFor } : {}) });
-        if (!out.ok || !ev || !eventDispatched(ev)) return { out, queued: false };
-        const to = returnTargetOfEvent(ev);
-        const target = to ? deliveryTarget(to.delivery_id) : undefined;
-        if (!to || !target) return { out, queued: false };
-        // ref 写负的进展序号（没有进展时是 0）：同一步进展只打回一次，也让回执认得出这是打回任务（a2a-replies 的 replyKindOfTask）
-        const seq = items.lastEntrySeq(id, ['progress']) ?? 0;
-        const queued = queueReply({ kind: 'answer', eventId: ev, deliveryId: to.delivery_id, ref: -seq, qid: to.task, team: target.team, callerSession: target.caller_session,
-          contextId: target.context_id, targetUrl: target.target_url, message: JSON.stringify({ text: reason, by: actor, return: { of: to.task, title: it!.title } }) }) !== null;
-        if (queued) logDeliveryFact(ev, to.delivery_id, actor, 'return-sent', { of: to.task, reason: reason.slice(0, 500) });
-        return { out, queued };
-      });
-      if (!result.out.ok) return { status: 409, body: { error: `work_item_${result.out.reason}`, state: result.out.state ?? null } };
-      if (result.queued) kickWorkbenchEvents();
-      return { status: 200, body: { ok: true, item_id: id, state: result.out.state, sent: result.queued, reason: result.queued ? 'queued' : ev ? 'not_queued' : 'not_from_event' } };
-    },
+    verify: async (_req, id, input, actor, actingFor) => applyItemDecision('verify', id, input, actor, actingFor),
+    return: async (_req, id, input, actor, actingFor) => applyItemDecision('return', id, input, actor, actingFor),
   },
   'sop-runs': {
     /**
@@ -246,12 +209,49 @@ async function reviewed(req: Req, id: string, actor: string, run: (id: number, r
  *   · 不一致成立且理由给了：事实标 override:true，落进日志 detail——M7 的「人点 done 有 PASS run 或带理由或有意覆盖」认它；
  *   · 没有任何核过的 run：不强迫理由、不标 override（M7 只在有 spec 在场时要求依据，与 3c 的口径一致）。
  */
-async function overrideGuard(id: string, input: Input, answer: 'verify' | 'return'): Promise<AnswerOutcome | null> {
+function overrideGuard(id: string, input: Input, answer: 'verify' | 'return'): ItemDecisionOutcome | null {
   const mismatch = machineMismatch(id, answer);
   if (!mismatch) return null;
   const reason = text(input.reason, 500);
   if (!reason) return { status: 400, body: { error: 'reason_required', why: 'machine_verdict_disagrees' } };
   return null;
+}
+
+type ItemDecisionOutcome = AnswerOutcome & { body: Record<string, unknown> };
+
+/** Shared by the market decision page and authenticated assistant conversation. */
+export function applyItemDecision(answer: 'verify' | 'return', id: string, input: Input, actor: string, actingFor?: string): ItemDecisionOutcome {
+  if (answer === 'verify') {
+    const guard = overrideGuard(id, input, 'verify');
+    if (guard) return guard;
+    const reason = text(input.reason, 500);
+    const override = machineMismatch(id, 'verify');
+    return applied(id, { kind: 'verify', source: 'attention', id: randomUUID(), actor, ...(reason ? { reason } : {}), ...(override ? { override: true } : {}), ...(actingFor ? { acting_for: actingFor } : {}) });
+  }
+  const guard = overrideGuard(id, input, 'return');
+  if (guard) return guard;
+  const reason = text(input.reason, 500);
+  if (!reason) return { status: 400, body: { error: 'reason_required' } };
+  const override = machineMismatch(id, 'return');
+  const items = svc<WorkItemService>('workItems');
+  const it = items.get(id);
+  const ev = it && /^wbe-[0-9a-f]{16}$/.test(it.source_ref) && itemIdForEvent(it.source_ref) === id ? it.source_ref : null;
+  const result = inReplyTx(() => {
+    const out = items.apply(id, { kind: 'return', source: 'attention', id: randomUUID(), actor, reason, ...(override ? { override: true } : {}), ...(actingFor ? { acting_for: actingFor } : {}) });
+    if (!out.ok || !ev || !eventDispatched(ev)) return { out, queued: false };
+    const to = returnTargetOfEvent(ev);
+    const target = to ? deliveryTarget(to.delivery_id) : undefined;
+    if (!to || !target) return { out, queued: false };
+    // ref 写负的进展序号（没有进展时是 0）：同一步进展只打回一次，也让回执认得出这是打回任务（a2a-replies 的 replyKindOfTask）
+    const seq = items.lastEntrySeq(id, ['progress']) ?? 0;
+    const queued = queueReply({ kind: 'answer', eventId: ev, deliveryId: to.delivery_id, ref: -seq, qid: to.task, team: target.team, callerSession: target.caller_session,
+      contextId: target.context_id, targetUrl: target.target_url, message: JSON.stringify({ text: reason, by: actor, return: { of: to.task, title: it!.title } }) }) !== null;
+    if (queued) logDeliveryFact(ev, to.delivery_id, actor, 'return-sent', { of: to.task, reason: reason.slice(0, 500) });
+    return { out, queued };
+  });
+  if (!result.out.ok) return { status: 409, body: { error: `work_item_${result.out.reason}`, state: result.out.state ?? null } };
+  if (result.queued) kickWorkbenchEvents();
+  return { status: 200, body: { ok: true, item_id: id, state: result.out.state, sent: result.queued, reason: result.queued ? 'queued' : ev ? 'not_queued' : 'not_from_event' } };
 }
 
 /** 最近一次归档核过的 run 引用与人的决定是否相悖；没有核过的 run 引用返回 false */
@@ -261,7 +261,7 @@ function machineMismatch(id: string, answer: 'verify' | 'return'): boolean {
   return answer === 'verify' ? overall !== 'PASS' : overall === 'PASS';
 }
 
-function applied(id: string, fact: Parameters<WorkItemService['apply']>[1]): AnswerOutcome {
+function applied(id: string, fact: Parameters<WorkItemService['apply']>[1]): ItemDecisionOutcome {
   const out = svc<WorkItemService>('workItems').apply(id, fact);
   return out.ok ? { status: 200, body: { ok: true, item_id: id, state: out.state } } : { status: 409, body: { error: `work_item_${out.reason}`, state: out.state ?? null } };
 }

@@ -17,7 +17,7 @@ export interface Observable<T> {
 
 export interface SeatFailure { readonly code: string; readonly message: string }
 /** 发出去了、会话里还没看到的一句话。接口读不到节点上的队列，这份清单是页面自己记的，关掉就没了 */
-export interface SentMessage { readonly id: number; readonly text: string; readonly how: 'queue' | 'steer' }
+export interface SentMessage { readonly id: number; readonly text: string; readonly how: 'queue' | 'steer'; readonly receipt?: string }
 export type SeatResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: SeatFailure };
 
 /** 上游 `SessionSnapshot` 的字段 */
@@ -138,14 +138,14 @@ export function createSeatSessions<Scope>(options: {
   }
 
   /** `text` 是接口给的结果原话（发给了当前轮、排上了队、停了、本来就没在跑） */
-  async function act(run: () => Promise<{ ok: true; data: string } | { ok: false; text: string; unavailable: boolean }>): Promise<SeatResult<{ accepted: true; text: string }>> {
+  async function act(run: () => Promise<{ ok: true; data: string; decision?: boolean } | { ok: false; text: string; unavailable: boolean }>): Promise<SeatResult<{ accepted: true; text: string; decision?: boolean }>> {
     if (disposed) return { ok: false, error: { code: 'seat/closed', message: '会话已关闭' } };
     const result = await run();
     if (!result.ok) {
       if (result.unavailable && !disposed) withdraw();
       return { ok: false, error: { code: 'seat/action-failed', message: result.text } };
     }
-    return { ok: true, value: { accepted: true, text: result.data } };
+    return { ok: true, value: { accepted: true, text: result.data, ...(result.decision ? { decision: true } : {}) } };
   }
 
   let submissions = 0;
@@ -178,8 +178,8 @@ export function createSeatSessions<Scope>(options: {
       if (!disposed) patch({ promptError: result.ok ? null : { error: result.error }, promptAttempted: true });
       if (result.ok && !disposed) {
         const id = ++sentIds;
-        since.set(id, before);
-        sent.set([...sent.getSnapshot(), { id, text, how }]);
+        if (!result.value.decision) since.set(id, before);
+        sent.set([...sent.getSnapshot(), { id, text, how, ...(result.value.decision ? { receipt: result.value.text } : {}) }]);
       }
       if (result.ok) await refresh();
       return result;

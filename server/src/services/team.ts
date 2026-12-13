@@ -582,6 +582,13 @@ export class TeamService extends Service {
     return (r as AssignRow | undefined) ?? null;
   }
 
+  /** The principal must own the current marked assignment. */
+  assistantAssignment(principal: string, seat: SeatKey): number | null {
+    const assignment = this.activeAssignment(seat);
+    return this.assistantMarkEnabled() && assignment?.assistant === 1 && assignment.principal_id === principal &&
+      assignment.team === seat.team && this.personActive(principal) ? assignment.id : null;
+  }
+
   /** 这个席位上记在旧节点上、已经不算数、还没结束的分配：先结束掉（同一席位只能有一行没结束的） */
   private endStaleAssignment(k: SeatKey, now: number): void {
     if (k.seat_id) db.prepare(`UPDATE seat_assignments SET ended_at = ?, ended_by = ? WHERE host = ? AND seat_id = ? AND ended_at IS NULL AND NOT ${boundSql('seat_assignments')}`).run(now, NODE_CHANGED_ACTOR, k.host, k.seat_id);

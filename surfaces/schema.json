@@ -451,6 +451,20 @@
       "updated_at TEXT NOT NULL DEFAULT datetime('now')",
       "created_by TEXT"
     ],
+    "conversation_work_decisions": [
+      "principal TEXT NOT NULL PK",
+      "message_id TEXT NOT NULL PK",
+      "assignment_id INTEGER NOT NULL",
+      "session_id TEXT NOT NULL",
+      "utterance TEXT NOT NULL",
+      "item_id TEXT NOT NULL",
+      "action TEXT NOT NULL",
+      "at TEXT NOT NULL",
+      "status INTEGER NOT NULL",
+      "result TEXT NOT NULL",
+      "release_seq INTEGER",
+      "delivery_ids TEXT NOT NULL DEFAULT '[]'"
+    ],
     "cookie_sets": [
       "id INTEGER PK",
       "label TEXT NOT NULL",

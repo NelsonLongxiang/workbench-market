@@ -196,6 +196,105 @@ try {
       assert.equal((await poll(started.json.handle)).status, 404);
       assert(!readFileSync(join(data, 'vault/default.json'), 'utf8').includes(token));
     });
+    if (assistantMark === 'on') {
+      const mark = value => db.prepare("UPDATE seat_assignments SET assistant = ? WHERE principal_id = 'user:alpha' AND ended_at IS NULL").run(value);
+      const advance = (id, fact, from, to) => {
+        db.prepare("INSERT INTO work_item_log (item_id, fact, fact_source, fact_id, from_state, to_state, actor) VALUES (?, ?, 'fixture', ?, ?, ?, 'user:alpha')").run(id, fact, from + '-' + to + '-' + db.prepare('SELECT COUNT(*) AS n FROM work_item_log WHERE item_id = ?').get(id).n, from, to);
+        db.prepare('UPDATE work_items SET state = ? WHERE id = ?').run(to, id);
+      };
+      const seed = (id, by = 'user:alpha') => {
+        db.prepare("INSERT INTO work_items (id, title, created_by, creator_principal, source_kind) VALUES (?, 'fixture', ?, ?, 'agent')").run(id, by, by);
+        advance(id, 'submit', 'draft', 'delivered');
+        advance(id, 'eval', 'delivered', 'accepted');
+        advance(id, 'report', 'accepted', 'progress');
+        advance(id, 'report', 'progress', 'ready');
+      };
+      const state = id => db.prepare('SELECT state FROM work_items WHERE id = ?').get(id).state;
+      const command = (text, request_id, viewer = SESSIONS.alpha, headers = {}, extra = {}) => call('POST', route, { ...key, action: 'queue', text, request_id, ...extra }, viewer, headers);
+      await check('conversation decisions require the active assistant owner and browser origin', async () => {
+        seed('wi_conversation_verify');
+        const text = '/验收 wi_conversation_verify';
+        assert.equal((await command(text, 'no-login', '', {}, { principal: 'user:alpha', actor: 'user:alpha' })).status, 401);
+        assert.equal((await command(text, 'unmarked')).status, 403);
+        mark(1);
+        const lead = await command(text, 'lead-impersonation', SESSIONS.beta, {}, { principal: 'user:alpha', actor: 'user:alpha' });
+        assert.equal(lead.status, 403);
+        assert.equal(lead.json.code, 'conversation_decision_own_assistant_required');
+        assert.equal((await command(text, 'no-origin', SESSIONS.alpha, { origin: '' })).status, 403);
+        assert.equal((await command(text, 'cross-site', SESSIONS.alpha, { origin: 'https://different.invalid', 'sec-fetch-site': 'cross-site' })).status, 403);
+        assert.equal(state('wi_conversation_verify'), 'ready');
+      });
+      await check('quoted words stay chat and revoked authority is checked at execution', async () => {
+        const text = '/验收 wi_conversation_verify';
+        for (const quote of ['他说：' + text, '「' + text + '」', '> ' + text, '下面是转述：\n' + text]) {
+          const result = await command(quote, 'quote-' + requests.length);
+          assert.equal(result.status, 200);
+          assert.equal(result.json.conversation_decision, undefined);
+          assert.equal(state('wi_conversation_verify'), 'ready');
+        }
+        afterSessionList = () => { mark(0); };
+        try {
+          const revoked = await command(text, 'revoked');
+          assert.equal(revoked.status, 403);
+          assert.equal(state('wi_conversation_verify'), 'ready');
+        } finally { afterSessionList = undefined; mark(1); }
+        seed('wi_conversation_foreign', 'user:beta');
+        const foreign = await command('/验收 wi_conversation_foreign', 'wrong-item');
+        assert.equal(foreign.json.code, 'work_item_not_found', JSON.stringify(foreign));
+        assert.equal(foreign.status, 404);
+        assert.equal(state('wi_conversation_foreign'), 'ready');
+      });
+      await check('verbatim audit, replay across rounds and changed payload on the same message ID', async () => {
+        const text = '  /验收 wi_conversation_verify  ';
+        const promptCount = requests.filter(row => row.path === '/__dsh_a2a/user/session/prompt').length;
+        const first = await command(text, 'decision-verify');
+        assert.equal(first.status, 200, JSON.stringify(first));
+        assert.equal(first.json.conversation_decision, true);
+        assert.equal(state('wi_conversation_verify'), 'done');
+        assert.equal(requests.filter(row => row.path === '/__dsh_a2a/user/session/prompt').length, promptCount);
+        const audit = db.prepare("SELECT * FROM conversation_work_decisions WHERE message_id = 'decision-verify'").get();
+        assert.equal(audit.utterance, text);
+        assert.equal(audit.principal, 'user:alpha');
+        assert.equal(audit.session_id, session);
+        assert.equal(audit.item_id, 'wi_conversation_verify');
+        assert.equal(audit.action, 'verify');
+        seed('wi_conversation_return');
+        const sentBack = '/退回 wi_conversation_return： 补测试';
+        assert.equal((await command(sentBack, 'decision-return')).status, 200);
+        assert.equal(state('wi_conversation_return'), 'progress');
+        // Simulate a later verified delivery returning to the ready state.
+        advance('wi_conversation_return', 'report', 'progress', 'ready');
+        const again = await command(sentBack, 'decision-return');
+        assert.equal(again.json.duplicate, true);
+        assert.equal(state('wi_conversation_return'), 'ready');
+        assert.equal((await command('/验收 wi_conversation_return', 'decision-return')).status, 409);
+        assert.equal(state('wi_conversation_return'), 'ready');
+      });
+      await check('release can be undone by its author before dispatch only', async () => {
+        const event = 'wbe-0123456789abcdef';
+        const item = 'wi_' + event;
+        db.prepare("INSERT INTO workbench_events (event_id, source, workbench, item, context_id, submitter_kind, submitter, data_sha256, dispatch, routed) VALUES (?, 'app-data', 'fixture', '1', 'fixture', 'human', 'user:alpha', '', 1, 'target')").run(event);
+        db.prepare("INSERT INTO workbench_event_deliveries (event_id, target_team, target_url, caller_session, status, message, reply_token_sha256) VALUES (?, ?, ?, '', 'held', 'fixture', '')").run(event, key.team, peerRoot);
+        db.prepare("INSERT INTO work_items (id, title, created_by, creator_principal, source_kind, source_ref, review_by) VALUES (?, 'fixture', 'user:alpha', 'user:alpha', 'app-data', ?, 'requester')").run(item, event);
+        db.prepare("INSERT INTO workbench_event_log (event_id, actor, action, detail) VALUES (?, 'user:alpha', 'recorded', '{}')").run(event);
+        advance(item, 'submit', 'draft', 'held');
+        const released = await command('/放行 ' + item, 'release-1');
+        assert.equal(released.status, 200, JSON.stringify(released));
+        assert.equal(released.json.undo_command, '/撤回放行 release-1');
+        assert.equal(state(item), 'delivered');
+        assert.equal((await command(released.json.undo_command, 'undo-lead', SESSIONS.beta)).status, 403);
+        const restored = await command(released.json.undo_command, 'undo-1');
+        assert.equal(restored.status, 200, JSON.stringify(restored));
+        assert.equal(state(item), 'held');
+        assert.equal(db.prepare('SELECT status FROM workbench_event_deliveries WHERE event_id = ?').get(event).status, 'held');
+        assert.equal((await command('/放行 ' + item, 'release-2')).status, 200);
+        assert.equal((await command('/撤回放行 release-1', 'undo-old')).status, 409);
+        db.prepare("UPDATE workbench_event_deliveries SET attempts = 1 WHERE event_id = ?").run(event);
+        assert.equal((await command('/撤回放行 release-2', 'undo-sent')).status, 409);
+        assert.equal(state(item), 'delivered');
+        mark(0);
+      });
+    }
     await check('assigned person and team lead read via SDK using only the matched ID', async () => {
       const before = requests.length;
       const own = await read(SESSIONS.alpha);

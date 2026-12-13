@@ -56,7 +56,7 @@ export type SourceKind = typeof SOURCE_KINDS[number];
  * 8b 接来源时补的标记：others_alive（同一事件还有别的投递活着）、none_sent（这个事件的投递一次都没发出去）。
  */
 export type Fact = {
-  kind: 'submit' | 'release' | 'withdraw' | 'delivery' | 'eval' | 'report' | 'ask' | 'receipt' | 'verify' | 'return' | 'answer' | 'note';
+  kind: 'submit' | 'release' | 'rehold' | 'withdraw' | 'delivery' | 'eval' | 'report' | 'ask' | 'receipt' | 'verify' | 'return' | 'answer' | 'note';
   source: string;
   id: string;
   actor?: string;
@@ -110,6 +110,7 @@ export const TRANSITIONS: readonly Row[] = [
   { from: ['draft'], fact: 'submit', when: is('dispatch_open', false), to: 'held', note: '提交，派发开关没全开' },
   { from: ['draft', 'held'], fact: 'submit', when: is('dispatch_open', true), to: 'delivered', note: '提交且开关全开' },
   { from: ['draft', 'held'], fact: 'release', when: () => true, to: 'delivered', note: '管理员 release' },
+  { from: ['delivered'], fact: 'rehold', when: () => true, to: 'held', note: '撤回未派出的放行' },
   { from: ['draft', 'held'], fact: 'withdraw', when: () => true, to: 'cancelled', note: '撤回' },
   { from: ['delivered'], fact: 'delivery', when: is('outcome', 'dead'), to: 'failed', note: '投递 dead（重试耗尽或终止码）' },
   { from: ['delivered'], fact: 'eval', when: is('verdict', 'accept'), to: 'accepted', note: '席位 report：eval=accept' },
@@ -210,7 +211,7 @@ export type WorkItemLogRow = {
   actor: string; detail: string; at: string; rejected: '' | 'not_allowed' | 'terminal';
 };
 
-const KINDS: readonly Fact['kind'][] = ['submit', 'release', 'withdraw', 'delivery', 'eval', 'report', 'ask', 'receipt', 'verify', 'return', 'answer', 'note'];
+const KINDS: readonly Fact['kind'][] = ['submit', 'release', 'rehold', 'withdraw', 'delivery', 'eval', 'report', 'ask', 'receipt', 'verify', 'return', 'answer', 'note'];
 const text = (v: unknown, max: number) => typeof v === 'string' && v.trim() !== '' && v.length <= max;
 const MAX_DETAIL = 16 * 1024;
 
@@ -401,7 +402,7 @@ export function creatorPrincipalOf(event: Pick<EventRow, 'submitter_kind'>, reco
 
 type DeliveryStatus = 'held' | 'pending' | 'sent' | 'dead' | 'cancelled' | 'accepted' | 'declined';
 const DELIVERY_AFTER: Record<string, DeliveryStatus> = {
-  held: 'held', queued: 'pending', released: 'pending', retry: 'pending', sent: 'sent', 'sent-after-withdraw': 'sent',
+  held: 'held', queued: 'pending', released: 'pending', 'release-revoked': 'held', retry: 'pending', sent: 'sent', 'sent-after-withdraw': 'sent',
   dead: 'dead', cancelled: 'cancelled', 'decision:accept': 'accepted', 'decision:decline': 'declined',
   // 阶段七 R3：回执表达的投递结局
   'receipt:acknowledged': 'accepted', 'receipt:completed': 'accepted', 'receipt:rejected': 'declined', 'receipt:failed': 'declined', 'receipt:abandoned': 'declined',
@@ -512,6 +513,7 @@ export function factFromEventLog(event: EventRow, rows: readonly EventLogRow[], 
   if (row.action === 'held' || row.action === 'queued') fact = { ...base, kind: 'submit', dispatch_open: row.action === 'queued', ...(row.action === 'queued' ? reason : {}) };
   // 代办放行（团队没有负责人时管理层代办）：事件日志那一行的 detail 记着 acting_for，原样带进事项日志，时间线照它写「代某某办」
   else if (row.action === 'released') fact = { ...base, kind: 'release', ...reason, ...(typeof detail.acting_for === 'string' && detail.acting_for ? { acting_for: detail.acting_for.slice(0, 64) } : {}) };
+  else if (row.action === 'release-revoked') fact = { ...base, kind: 'rehold' };
   else if (row.action === 'cancelled') fact = { ...base, kind: 'withdraw', none_sent: !rows.slice(0, i + 1).some((r) => r.action === 'sent' || r.action === 'sent-after-withdraw') };
   else if (row.action === 'receipt:untrusted' || row.action === 'receipt:unaccepted') fact = { ...base, kind: 'note', note: 'untrusted' };
   else if (row.action === 'receipt:progress') fact = { ...base, kind: 'note', note: 'progress', text: typeof detail.summary === 'string' ? detail.summary : '' };
