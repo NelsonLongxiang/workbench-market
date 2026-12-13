@@ -34,7 +34,7 @@ for (const enabled of [false, true]) {
     // Before ANY register request: this distinguishes startup warning from request-time warning.
     const warning = logs.includes('legacy flag no longer grants public registration');
     ok(enabled ? 'legacy flag startup warns before registration' : 'default does not announce legacy flag', warning === enabled, logs.slice(-300));
-    const reg = url => fetch(base + '/api/workbenches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'R2-test', url }) });
+    const reg = url => fetch(base + '/api/workbenches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'R2-test', url, description: '用途·SSRF 冒烟台' }) });
     const label = enabled ? 'legacy ALLOW_PUBLIC_NET=1' : 'default';
     {
       for (const url of ['http://8.8.8.8/', 'http://192.30.255.112/', 'http://172.217.0.1/', 'http://[2001:4860:4860::8888]/']) {

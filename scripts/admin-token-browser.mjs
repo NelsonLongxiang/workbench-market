@@ -42,7 +42,7 @@ let code = 1;
 try {
   const end = Date.now() + 40_000;
   for (;;) { try { if ((await fetch(base + '/api/health')).ok) break; } catch {} if (Date.now() > end) throw new Error('server not ready'); await new Promise((x) => setTimeout(x, 250)); }
-  const wb = await api('POST', '/api/workbenches', { name: 'token-probe', url: `http://127.0.0.1:${upstream.address().port}/`, type: 'web' });
+  const wb = await api('POST', '/api/workbenches', { name: 'token-probe', url: `http://127.0.0.1:${upstream.address().port}/`, type: 'web', description: '用途·token 探测台' });
   const ck = await api('POST', '/api/cockpits', { name: 'probe-cockpit', panels: [{ i: 'p1', workbenchId: wb.id, x: 0, y: 0, w: 6, h: 6 }] });
   const pub = await ghPublish(base, gh, { slug: 'token-sop', title: 'Token SOP', kind: 'sop', changelog: 'synthetic', files: [{ path: 'sop.yaml', content: JSON.stringify({ title: 'Token SOP', steps: [{ key: 'one', title: 'One', body: '<p>probe</p>' }] }) }] }, { 'x-admin-token': env.ADMIN_TOKEN });
   if (!pub.ok) throw new Error(`sync token-sop → ${pub.status} ${await pub.text()}`);

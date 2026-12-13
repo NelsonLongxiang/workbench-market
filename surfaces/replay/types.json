@@ -762,14 +762,14 @@
           "id": "use-min-type",
           "what": "布置现场：登记一个用 replay-min 类型的台（借工作台域的路由，只比状态码）",
           "compare": "status",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放用的台", "url": "http://127.0.0.1:9990/replay", "type": "replay-min" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放用的台", "url": "http://127.0.0.1:9990/replay", "type": "replay-min", "description": "用途·回放合成台" } },
           "response": { "status": 201 }
         },
         {
           "id": "use-web-type",
           "what": "布置现场：再登记一个用内置类型 web 的台（借工作台域的路由，只比状态码）。这样删 web 时「内置」和「还有台在用」两条都成立，看先报哪一条",
           "compare": "status",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放用的台·web", "url": "http://127.0.0.1:9991/replay", "type": "web" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放用的台·web", "url": "http://127.0.0.1:9991/replay", "type": "web", "description": "用途·回放合成台" } },
           "response": { "status": 201 }
         },
         {

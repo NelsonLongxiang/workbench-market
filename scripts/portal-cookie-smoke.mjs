@@ -35,7 +35,7 @@ const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 
 const B = `http://127.0.0.1:${PORT}`;
 try {
   await waitReady(`${B}/api/health`);
-  const wb = await (await fetch(`${B}/api/workbenches`, { method: 'POST', headers: ADMIN, body: JSON.stringify({ name: 'ck', url: `http://127.0.0.1:${TP}/`, type: 'web' }) })).json();
+  const wb = await (await fetch(`${B}/api/workbenches`, { method: 'POST', headers: ADMIN, body: JSON.stringify({ name: 'ck', url: `http://127.0.0.1:${TP}/`, type: 'web', description: '用途·Cookie 门户冒烟台' }) })).json();
   const lg = await fetch(`${B}/go/${wb.id}/login`, { redirect: 'manual' });
   const sc = String(lg.headers.get('set-cookie') ?? '');
   ok('① 去 Domain', !/domain=/i.test(sc), sc);

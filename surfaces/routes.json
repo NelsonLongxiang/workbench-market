@@ -50,6 +50,7 @@
       "PATCH /api/apps/:slug/files/:id  <- <anonymous>",
       "DELETE /api/apps/:slug/files/:id  <- <anonymous>",
       "DELETE /api/apps/:slug/data/:id  <- <anonymous>",
+      "POST /api/apps/:slug/files/:id/dl-ticket  <- <anonymous>",
       "GET /api/apps/:slug/files/:id  <- <anonymous>",
       "GET /api/sops  <- <anonymous>",
       "POST /api/sops/:slug/publish  <- <anonymous>",

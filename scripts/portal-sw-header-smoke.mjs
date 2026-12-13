@@ -37,7 +37,7 @@ const http = (method, path, { headers = {}, body } = {}) => new Promise((done) =
 try {
   const end = Date.now() + 40_000;
   while (Date.now() < end && (await http('GET', '/api/health')).status !== 200) await new Promise((x) => setTimeout(x, 250));
-  const wb = await http('POST', '/api/workbenches', { headers: { 'content-type': 'application/json', 'x-admin-token': 'sw-smoke' }, body: JSON.stringify({ name: 'sw-probe', url: `http://127.0.0.1:${upstream.address().port}/`, type: 'web' }) });
+  const wb = await http('POST', '/api/workbenches', { headers: { 'content-type': 'application/json', 'x-admin-token': 'sw-smoke' }, body: JSON.stringify({ name: 'sw-probe', url: `http://127.0.0.1:${upstream.address().port}/`, type: 'web', description: '用途·SW 头探针台' }) });
   const id = wb.body?.id;
   ok('登记合成上游', Number.isInteger(id), JSON.stringify(wb.body));
   for (const p of ['', 'sw.js']) {

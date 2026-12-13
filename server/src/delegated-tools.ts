@@ -3,7 +3,7 @@
  * 它们不看会话的授予，网关关着也不放开，管理员不能授给会话、会话也不能申请。
  */
 import { ASK_TOOL_NAMES } from './ask-mcp-tools.ts';
-import { delegatedAskTool, runAskTool } from './delegated-asks.ts';
+import { delegatedAskSelfCheck, delegatedAskTool, runAskTool } from './delegated-asks.ts';
 import { delegatedWorkTool, runWorkTool } from './delegated-work.ts';
 import { WORK_TOOL_NAMES } from './work-mcp-tools.ts';
 
@@ -18,6 +18,7 @@ export const runDelegatedOnly = (sessionId: number, toolName: string, args: unkn
 
 /** 启动自检：不是席位主体的会话一个都拿不到 */
 export function delegatedOnlySelfCheck(): { ok: boolean; reason: string | null } {
-  const open = [...DELEGATED_ONLY_NAMES].find((name) => delegatedOnlyGranted(-1, name));
-  return open ? { ok: false, reason: 'delegated-tool-open-to-anyone' } : { ok: true, reason: null };
+  const asks = delegatedAskSelfCheck();
+  if (!asks.ok) return asks;
+  return delegatedWorkTool(-1) ? { ok: false, reason: 'delegated-tool-open-to-anyone' } : { ok: true, reason: null };
 }

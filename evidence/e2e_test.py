@@ -158,7 +158,7 @@ with sync_playwright() as p:
         return page.evaluate('''async ([p, m, b, t]) => { const h = { 'content-type': 'application/json' }; if (t) h['x-admin-token'] = t;
             const r = await fetch(p, { method: m, headers: h, body: JSON.stringify(b) });
             let j = {}; try { j = await r.json(); } catch {} return [r.status, j]; }''',
-            [path, method, body or {'name': 'E2E 浏览器写', 'url': 'http://127.0.0.1:9/'}, ADMIN_TOKEN if token is None else token])
+            [path, method, body or {'name': 'E2E 浏览器写', 'url': 'http://127.0.0.1:9/', 'description': '用途·E2E 浏览器写'}, ADMIN_TOKEN if token is None else token])
 
     def shot(name):
         try:
@@ -369,7 +369,7 @@ with sync_playwright() as p:
             api(page, 'PUT', f'/api/workbenches/{wid}', {'enabled': True})
             r = api(page, 'PUT', f'/api/workbenches/{wid}', {'name': 'E2E 改名后'})
             assert r.status == 200 and r.json()['name'] == 'E2E 改名后', f'改名失败: {r.status}'
-            cp = api(page, 'POST', '/api/workbenches', {'name': 'E2E 复制件', 'url': BASE, 'category': 'E2E', 'tags': ['e2e']})
+            cp = api(page, 'POST', '/api/workbenches', {'name': 'E2E 复制件', 'url': BASE, 'category': 'E2E', 'tags': ['e2e'], 'description': '用途·E2E 复制件'})
             assert cp.status == 201 and api(page, 'DELETE', f"/api/workbenches/{cp.json()['id']}").status == 200, '复制件建删失败'
             record('市场管理（控制面关闭·本机 CLI：新增/开关/改名/复制/删除）', True)
         except Exception as e:
@@ -445,7 +445,7 @@ with sync_playwright() as p:
         threading.Thread(target=_srv.serve_forever, daemon=True).start()
         _wb = page.request.post(f'{BASE}/api/workbenches',
             headers={'Content-Type': 'application/json'},
-            data={'name': 'g10-probe', 'url': f'http://127.0.0.1:{_pport}/', 'type': 'web'}).json()
+            data={'name': 'g10-probe', 'url': f'http://127.0.0.1:{_pport}/', 'type': 'web', 'description': '用途·G10 代理探针台'}).json()
         _gid = _wb['id']
         r = page.request.get(f'{BASE}/go/{_gid}/')
         assert r.ok and 'text/html' in r.headers.get('content-type', ''), f'①页面加载: {r.status}'
@@ -493,7 +493,7 @@ with sync_playwright() as p:
             assert '/healthz' in trow.inner_text(), '探测路径未显示'
             record('新增自定义类型', True)
             api(page, 'POST', '/api/workbenches',
-                {'name': 'E2E 引用者', 'url': BASE, 'type': 'e2e-custom'})
+                {'name': 'E2E 引用者', 'url': BASE, 'type': 'e2e-custom', 'description': '用途·E2E 类型引用者'})
             page.reload(); page.wait_for_load_state('networkidle'); page.wait_for_timeout(800)
             trow = page.locator('.ant-table-row').filter(has_text='e2e-custom')
             assert '1 个' in trow.inner_text(), '使用中计数未更新'
@@ -538,7 +538,7 @@ with sync_playwright() as p:
             r = api(page, 'POST', '/api/types', {'key': 'e2e-custom', 'name': 'E2E 自定义类型', 'health_path': '/healthz'})
             assert r.status == 201, f'CLI 新增类型应 201: {r.status}'
             tid = r.json()['id']
-            ref = api(page, 'POST', '/api/workbenches', {'name': 'E2E 引用者', 'url': BASE, 'type': 'e2e-custom'})
+            ref = api(page, 'POST', '/api/workbenches', {'name': 'E2E 引用者', 'url': BASE, 'type': 'e2e-custom', 'description': '用途·E2E 类型引用者'})
             assert api(page, 'DELETE', f'/api/types/{tid}').status == 409, '引用中类型应拒删（409）'
             api(page, 'DELETE', f"/api/workbenches/{ref.json()['id']}")
             assert api(page, 'DELETE', f'/api/types/{tid}').status == 200, '解除引用后应可删'
@@ -588,7 +588,7 @@ with sync_playwright() as p:
     # 业务面页面不带口令、没登录的 401（cockpit_auth_required），带口令的照旧改得了、删得了。
     # #302 方案③：业务面隐藏全部编辑入口并提示走命令行；布局由本机 CLI 写，页面只验渲染/持久化（单面旧实例仍走页面改）。
     try:
-        pw = api(page, 'POST', '/api/workbenches', {'name': 'E2E 驾驶舱面板源', 'url': EMBED_URL}).json()['id']
+        pw = api(page, 'POST', '/api/workbenches', {'name': 'E2E 驾驶舱面板源', 'url': EMBED_URL, 'description': '用途·E2E 驾驶舱面板源'}).json()['id']
         page.goto(BASE + '/cockpit')
         page.wait_for_load_state('networkidle')
         if CTRL is None:
@@ -803,7 +803,7 @@ with sync_playwright() as p:
         # 建认证类工作台：url 带 base query token，凭据 bearer
         r = api(page, 'POST', '/api/workbenches', {
             'name': 'E2E EchoAuth', 'url': 'http://127.0.0.1:9901/xfo?token=startup-tok',
-            'type': 'web', 'category': 'E2E', 'enabled': True,
+            'type': 'web', 'category': 'E2E', 'enabled': True, 'description': '用途·E2E EchoAuth 台',
             'auth': {'type': 'bearer', 'value': 'e2e-bear-tok'},
         }).json()
         ewid = r['id']
@@ -1070,13 +1070,13 @@ with sync_playwright() as p:
         same = api(page, 'GET', f"/api/sop/runs/{mrun['id']}", extra_headers={'X-Run-Read-Capability': mrun.get('read_capability', '')}).json()  # #309 phase2：人机同链读也需 run 读能力
         assert same['data'].get('rack') == {'v': 'agent-填-2'}, f"REST/MCP 数据不同链: {same['data']}"
         # C5: agent 登记外部台（CRUD 三工具；凭据字段拒绝）
-        j = mcp('tools/call', {'name': 'workbench_register', 'arguments': {'name': 'E2E MCP 台', 'url': 'http://127.0.0.1:9901/mcpreg', 'category': 'E2E', 'tags': ['agent']}}).json()
+        j = mcp('tools/call', {'name': 'workbench_register', 'arguments': {'name': 'E2E MCP 台', 'url': 'http://127.0.0.1:9901/mcpreg', 'category': 'E2E', 'tags': ['agent'], 'description': '用途·E2E MCP 台'}}).json()
         reg = json.loads(j['result']['content'][0]['text'])
         assert reg['id'] > 0 and reg['url'] == 'http://127.0.0.1:9901/mcpreg', f'MCP 登记异常: {reg}'
         j = mcp('tools/call', {'name': 'workbench_update', 'arguments': {'id': reg['id'], 'enabled': False, 'category': 'E2E2'}}).json()
         upd = json.loads(j['result']['content'][0]['text'])
         assert upd['enabled'] is False and upd['category'] == 'E2E2', f'MCP 更新异常: {upd}'
-        j = mcp('tools/call', {'name': 'workbench_register', 'arguments': {'name': 'X', 'url': 'http://127.0.0.1:9901/y', 'auth': {'type': 'bearer', 'value': 'sekret'}}}).json()
+        j = mcp('tools/call', {'name': 'workbench_register', 'arguments': {'name': 'X', 'url': 'http://127.0.0.1:9901/y', 'auth': {'type': 'bearer', 'value': 'sekret'}, 'description': '用途·E2E MCP 掩码探针台'}}).json()
         assert j['result'].get('isError') is True and '凭据' in j['result']['content'][0]['text'], 'MCP 凭据字段未被拒绝'
         j = mcp('tools/call', {'name': 'workbench_unregister', 'arguments': {'id': reg['id']}}).json()
         un = json.loads(j['result']['content'][0]['text'])
@@ -1290,7 +1290,7 @@ with sync_playwright() as p:
         rbadhp = api(page, 'POST', '/api/workbenches', {'name': 'E2E BadHp', 'url': 'http://127.0.0.1:9901/', 'type': 'web', 'category': 'E2E', 'health_path': 'http://'})
         assert rbadhp.status == 400 and rbadhp.json().get('error') == 'invalid_health_path', f'坏 health_path 未在登记时拒: {rbadhp.status} {rbadhp.json()}'
         # ④ #9 删台同步清驾驶舱面板引用（保存布局不再 400）
-        pw = api(page, 'POST', '/api/workbenches', {'name': 'E2E CockpitPanel', 'url': 'http://127.0.0.1:9901/', 'type': 'web', 'category': 'E2E'}).json()
+        pw = api(page, 'POST', '/api/workbenches', {'name': 'E2E CockpitPanel', 'url': 'http://127.0.0.1:9901/', 'type': 'web', 'category': 'E2E', 'description': '用途·E2E 驾驶舱面板台'}).json()
         cp = api(page, 'POST', '/api/cockpits', {'name': 'E2E 面板清理舱', 'description': '', 'panels': [{'i': 'p1', 'workbenchId': pw['id'], 'x': 0, 'y': 0, 'w': 4, 'h': 3}]}).json()
         api(page, 'DELETE', f"/api/workbenches/{pw['id']}")
         cp2 = api(page, 'GET', f"/api/cockpits/{cp['id']}").json()

@@ -202,6 +202,64 @@ await test('选了发送方式就按选的发（输入框自己总说排队）�
   assert.deepEqual(s.datasource.calls.filter((c) => c[0] === 'send'), [['send', 'queue', '甲'], ['send', 'steer', '乙'], ['send', 'queue', '丙']]);
 });
 
+/** 发出去的话还没在会话里出现时列出来的那份清单 */
+const sentOf = (s) => (s.seat.sent?.getSnapshot() ?? []).map((m) => `${m.how}:${m.text}`);
+const say = (s, text, mode = 'queue') => s.seat.binding.session.prompt([{ type: 'text', text }], mode);
+/** 让接口的下一次读多出几条用户消息（节点可能在正文前加一行代输入标记） */
+function arrive(s, ...texts) {
+  const base = s.datasource.readPage;
+  const added = texts.map((text, k) => ({ i: TOTAL + k, role: 'user', text }));
+  s.datasource.readPage = async (before) => (before === undefined ? { messages: added, from: TOTAL, to: TOTAL + added.length, total: TOTAL + added.length, stale: false } : base(before));
+}
+
+await test('发成功的话先列在清单里，标着排队还是发给当前轮；在会话里出现以后撤掉', async () => {
+  const s = await open();
+  await s.seat.refresh();
+  await say(s, '请对一下账'); await say(s, '先停一下', 'steer');
+  assert.deepEqual(sentOf(s), ['queue:请对一下账', 'steer:先停一下']);
+  arrive(s, '[代输入]\n先停一下');
+  await s.seat.refresh();
+  assert.deepEqual(sentOf(s), ['queue:请对一下账']);
+});
+
+await test('同一句发两遍，会话里出现一次只撤一条；再读一遍同样的内容不会把另一条也撤掉', async () => {
+  const s = await open();
+  await s.seat.refresh();
+  await say(s, '继续'); await say(s, '继续');
+  arrive(s, '继续');
+  await s.seat.refresh(); await s.seat.refresh();
+  assert.deepEqual(sentOf(s), ['queue:继续']);
+});
+
+await test('发之前就在会话里的同样的话不算数', async () => {
+  const s = await open();
+  await s.seat.refresh();
+  await say(s, '合成第 4 条');
+  await s.seat.refresh();
+  assert.deepEqual(sentOf(s), ['queue:合成第 4 条']);
+});
+
+await test('没发成的不列；看不到会话了连清单一起清掉', async () => {
+  const s = await open();
+  await s.seat.refresh();
+  s.datasource.send = async () => ({ ok: false, text: '节点没有批准', unavailable: false });
+  await say(s, '甲');
+  assert.deepEqual(sentOf(s), []);
+  s.datasource.send = async () => ({ ok: true, data: 'ok' });
+  await say(s, '乙');
+  assert.deepEqual(sentOf(s), ['queue:乙']);
+  s.datasource.problem = { text: '看不到了', unavailable: true };
+  await s.seat.refresh();
+  assert.deepEqual(sentOf(s), []);
+});
+
+await test('清单里记的是实际发出去的方式：选了「发给当前轮」就记发给当前轮', async () => {
+  const s = await open({ sendMode: () => 'steer' });
+  await s.seat.refresh();
+  await say(s, '插一句');
+  assert.deepEqual(sentOf(s), ['steer:插一句']);
+});
+
 await test('停止走接口的 stop；改名、改队列、读附件如实说不支持', async () => {
   const s = await open();
   assert.equal((await s.seat.binding.session.cancel()).ok, true);

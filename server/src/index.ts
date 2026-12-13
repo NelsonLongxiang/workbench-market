@@ -11,6 +11,7 @@ import type { PrincipalService } from './services/principal.ts';
 import { createStartupSecurityProbe, isStartupProbeRequest, TEST_ENV_WAITS } from './startup-security-self-probe.ts';
 import { decisionCardsByPersonSelfCheck } from './attention-providers.ts';
 import { delegatedTool } from './services/delegated-bench.ts';
+import { ASK_TOOL_NAMES, ASK_TOOL_NOT_GRANTABLE } from './ask-mcp-tools.ts';
 import { DELEGATED_ONLY_NAMES, DELEGATED_ONLY_NOT_GRANTABLE, delegatedOnlyGranted, runDelegatedOnly } from './delegated-tools.ts';
 import { clientIp, createLoginGate, loginGateMode, trustedProxies, trustedProxyCheck } from './login-gate.ts';
 import { identity, sourceDown } from './identity.ts';
@@ -114,7 +115,7 @@ import { startSkillShadowCatchUp } from './skill-shadow.ts';
 import { registerMcpRoutes } from './routes/mcp.ts';
 import { registerRemoteAllowRoutes } from './routes/remote-allow.ts';
 import { registerAppRoutes, registerAppLifecycleRoutes } from './routes/apps.ts';
-import { registerAppDataRoutes, appDataReadMode, type AppDataReadMode } from './routes/app-data.ts';
+import { registerAppDataRoutes, appDataReadMode, rowIdParam, type AppDataReadMode } from './routes/app-data.ts';
 import { registerSopRunFileRoutes } from './routes/sop-run-files.ts';
 import { registerSopRunLifecycleRoutes, sopRunWriteMode, type SopRunWriteMode } from './routes/sop-run-lifecycle.ts';
 import { registerMcpRestRoutes } from './routes/mcp-rest.ts';
@@ -154,6 +155,7 @@ import { designStandard } from './design-standard.ts';
 import { mountVault } from './vault-api.ts';
 import { expectedSha256, uploadIntegrity, type UploadIntegrity } from './upload-integrity.ts';
 import { UploadTickets, UPLOAD_TICKET_TTL_MS, type UploadTicket } from './upload-tickets.ts';
+import { AppDlTickets } from './app-dl-tickets.ts';
 import { DownloadTickets, DOWNLOAD_TICKET_TTL_MS, DOWNLOAD_TICKET_USES_DEFAULT, DOWNLOAD_TICKET_USES_MAX, type DownloadTicket } from './download-tickets.ts';
 import { uploadNameOk, UPLOAD_NAME_INVALID } from './upload-file-name.ts';
 import { loadConfig } from './config.ts';
@@ -245,6 +247,8 @@ const { life: SESSION_LIFE, legacyOnly: SESSION_LEGACY_ONLY } = ((): { life: Ses
 /** 记成经验那几处认人用（管理口令认成内置身份，不能记） */
 const rememberActorOf = actorResolver({ adminTokenOk: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined) });
 const loginGateViewer = identity().cachedResolver({ ttlMs: 30_000, max: 2000 }); // 提供方的回答最多留 30 秒；主体停没停用每次现查
+// #266 §3.2：自产台单文件下载票（页面侧；与 MCP 的 downloadTickets 是两件事，见 app-dl-tickets.ts 头注）
+const appDlTickets = new AppDlTickets();
 const loginGate = createLoginGate({
   mode: LOGIN_GATE_MODE,
   dataDir,
@@ -283,6 +287,13 @@ const loginGate = createLoginGate({
   can: async (req) => ({ create_cockpit: await cockpits.can(req, 'cockpit.create'), remember_knowledge: rememberRefusal((await rememberActorOf(req)).actor) === null && rememberUnavailable() === null }),
   appToken: (slug) => wmAppToken(slug),
   varsAppTokenOk: (req) => workbenchVars.appTokenWrite(req),
+  appDlTicketOk: (slug, rawFileId, ticket) => {
+    const fileId = rowIdParam(rawFileId);
+    if (fileId === null) return false;
+    let a: AppRow;
+    try { a = getApp(slug); } catch { return false; }
+    return appDlTickets.canTake(ticket, { slug: a.slug, appId: a.id, appCreatedAt: a.created_at, fileId });
+  },
   runCapOk: async (kind, runId, presented) => {
     if (kind === 'read') return (await authorizeRunRead({ cap: presented }, runId)).authorized;
     const row = svc<SopService>('sop').runWriteCredential(runId);
@@ -866,6 +877,9 @@ function workbenchCreateCore(body: any, ctx: WriteCtx = { subject: 'anonymous' }
   rejectNewOdooLogins(givenAccess, []);
   const adm = admitOrDeny('register', f.url);
   checkHealthPath(f.url, f.health_path ?? '');
+  // #1287 统筹代定（issue 评论 2026-12-10 05:03Z）：建台「用途」服务端必填，只对新建生效——放在 url 准入与 health 门之后：
+  // 错误优先级不变（先地址类 403/400，后用途 400）。编辑路径（workbenchUpdateCore，partial）不拦：存量台零迁移。
+  if (!String(f.description ?? '').trim()) bad('description（用途/台说明）缺失：建台必填（#1287 服务端必填，统筹代定 2026-12-10）——请填写这项后再提交');
   const row = svc<WorkbenchService>('workbench').accessTransaction(() => {
     const r = svc<WorkbenchService>('workbench').createByNamed({ type: 'web', icon: '', description: '', category: '', tags: '[]', enabled: 1, health_path: '', sort: 0, auth_config: '', cookie_set_id: 0, ...f }) as unknown as { lastInsertRowid: number | bigint };
     const id = Number(r.lastInsertRowid);
@@ -1804,7 +1818,13 @@ const upload = multer({
 });
 
 
-registerAppDataRoutes(http, { getApp, submitAppData, pageLimit, pageBeforeId, appFilesQuota, APP_FILES_MAX, upload, fixFileName, appFileStoreCore, adminGuard, bad, read: {
+registerAppDataRoutes(http, { getApp, submitAppData, pageLimit, pageBeforeId, appFilesQuota, APP_FILES_MAX, upload, fixFileName, appFileStoreCore,
+  issueDlTicket: (a, fileId, maxUses) => {
+    const out = appDlTickets.issue({ slug: a.slug, appId: a.id, appCreatedAt: a.created_at, fileId, maxUses });
+    return { ticket: out.ticket, ref: out.ref, expires_at: out.expiresAt };
+  },
+  admittedByAppDlTicket: loginGate.admittedByAppDlTicket,
+  dlTicketOk: (a, fileId, presented) => appDlTickets.take(presented, { slug: a.slug, appId: a.id, appCreatedAt: a.created_at, fileId }) !== null, adminGuard, bad, read: {
   mode: APP_DATA_READ,
   appTokenOk: (slug, presented) => { const got = Buffer.from(presented), want = Buffer.from(wmAppToken(slug)); return got.length === want.length && timingSafeEqual(got, want); }, // 按字节比长度：非 ASCII 的令牌不让比较抛错
   adminOk: async (req) => { await markAdmin(req); return adminHeaderOk(req); },
@@ -3751,6 +3771,7 @@ function resolveGrants(raw: unknown[], held: string[], registered: Set<string>):
     const name = g as string;
     // 数据视图的工具不经这里授予：台里是业务数据，由台的管理层在台上批（/api/bench-views/<台>/mcp-grants）
     if (BENCH_GRANT_RE.test(name) || BENCH_TOOL_NAMES.has(parseGrant(name).tool)) bad(`${parseGrant(name).tool.split('@')[0]} 是数据视图的工具，必须限定到台，由台的管理层在台上授予，不经 MCP 网关页`);
+    if (ASK_TOOL_NAMES.has(parseGrant(name).tool)) bad(ASK_TOOL_NOT_GRANTABLE);
     if (DELEGATED_ONLY_NAMES.has(parseGrant(name).tool)) bad(DELEGATED_ONLY_NOT_GRANTABLE);
     const scoped = parseGrant(name);
     if (scoped.wid !== null) { // #452 / #474 工具@台：工具须支持按台授权、台须存在；已持有但台已删除的剔除，上游暂不可用时保留
@@ -4017,6 +4038,7 @@ async function mcpAccessTool(name: string, args: any, sess: McpSess | null, orig
   const known = new Set(catalog.map((t) => t.name));
   // 数据视图的工具：必须写成 工具@bench:台，一次一个台，不和别的工具混着申请；交给台的管理层批
   const benchAsk = (raw as unknown[]).map((t) => (typeof t === 'string' ? BENCH_GRANT_RE.exec(t) : null));
+  if ((raw as unknown[]).some((t) => typeof t === 'string' && ASK_TOOL_NAMES.has(parseGrant(t).tool.split('@')[0]))) bad(ASK_TOOL_NOT_GRANTABLE);
   if ((raw as unknown[]).some((t) => typeof t === 'string' && DELEGATED_ONLY_NAMES.has(parseGrant(t).tool.split('@')[0]))) bad(DELEGATED_ONLY_NOT_GRANTABLE);
   const bare = (raw as unknown[]).find((t): t is string => typeof t === 'string' && BENCH_TOOL_NAMES.has(parseGrant(t).tool.split('@')[0]) && !BENCH_GRANT_RE.test(t));
   if (BENCH_VIEWS.on && bare !== undefined) bad(`${bare.split('@')[0]} 是数据视图的工具，必须限定到台：写成 ${bare.split('@')[0]}@bench:<台的标识>（读也一样）`);

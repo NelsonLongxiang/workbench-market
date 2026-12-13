@@ -475,7 +475,7 @@ jobs:
       - name: 台库三张只插入记录表的守护（#994：不能改、删、同键覆盖·换键照常追加·旧库打开后补上·PostgreSQL 语句成对）
         run: node scripts/bench-ledger-guard-test.mjs
       - name: 台库冒烟（数据视图：数据集与改列·四种写入的校验、幂等、上限·快照与退回·查询描述与注入形态·视图描述的核对、版本、并发保存、回退·排队、隔离、标识不逃出目录）
-        run: node scripts/bench-store-smoke.mjs && node --disable-warning=ExperimentalWarning scripts/dataset-retire-purge-test.mjs && node --disable-warning=ExperimentalWarning scripts/skill-data-views-examples-test.mjs && node --disable-warning=ExperimentalWarning scripts/quote-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/evidence-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-provenance-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-description-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-lineage-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-ref-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-filter-blank-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-big-body-gate-test.mjs
+        run: node scripts/bench-store-smoke.mjs && node --disable-warning=ExperimentalWarning scripts/dataset-retire-purge-test.mjs && node scripts/bench-rollback-note-test.mjs && node --disable-warning=ExperimentalWarning scripts/skill-data-views-examples-test.mjs && node --disable-warning=ExperimentalWarning scripts/quote-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/evidence-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-provenance-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-description-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-lineage-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-ref-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-filter-blank-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-big-body-gate-test.mjs
       - name: 退回快照时目标快照不被淘汰（小集 5 份名额、大集 2 份名额退回最旧那份·快照缺行报错且数据不动）
         run: node --disable-warning=ExperimentalWarning scripts/bench-restore-target-test.mjs
       - name: 技能 wm-capability-access 里的例子都是真的（隔离实例上逐个调用·点名的字段和常量对得上）
@@ -664,7 +664,7 @@ jobs:
       - name: SSRF 默认关闭与启动告警（隔离实例）
         run: node scripts/r1-ssrf-smoke.mjs
       - name: R3 URL 登记准入（#258：精确许可·硬拒·全入口同核·import 全事务注错·审计日志）
-        run: node scripts/r3-url-allowlist-smoke.mjs
+        run: node scripts/r3-url-allowlist-smoke.mjs && node scripts/workbench-register-required-desc-test.mjs
       - name: 来源收敛（自产台/SOP 台只接受 GitHub 仓库 main·直接发布 410·sync 记 commit·替身仓库）
         run: node scripts/github-source-smoke.mjs
       - name: 导入导出（独立实例：replace 语义·内部路径行·掩码整批拒）
@@ -693,6 +693,11 @@ jobs:
         run: node scripts/mcp-rest-smoke.mjs && node scripts/mcp-rest-smoke.mjs --login-gate
       - name: 台数据与附件的读守卫（台令牌、管理员或本机命令行；匿名、跨站、员工、别台令牌、换过的令牌一律 403 且先于查台；查看凭证只认下载；告警模式；MCP 按台授权）
         run: node scripts/app-data-read-guard-smoke.mjs
+      - name: 自产台单文件下载票（#266 §3.2：发票/验票/用尽/过期四路径·绑台绑文件·与读守卫共存）
+        run: |
+          node --disable-warning=ExperimentalWarning scripts/app-dl-ticket-test.mjs
+          node --disable-warning=ExperimentalWarning scripts/app-dl-ticket-test.mjs --login-gate
+          node --disable-warning=ExperimentalWarning scripts/app-dl-ticket-test.mjs --login-gate --warn
       - name: 台令牌按台（#198、#266 A04 跨台那一半与 A15）——页面注入令牌·沙箱页 Origin null 加令牌才给 CORS·别的台的令牌读不通·预检不要令牌也不给数据
         run: |
           src="${{ runner.temp }}/app-token-198-src"
@@ -815,7 +820,7 @@ jobs:
       - name: 台的 MCP 授权页改进单测（#1224：已收回状态与时间·页顶当前生效汇总·主体显示名与悬停原始主体）
         run: node scripts/bench-mcp-1224-unit.mjs
       - name: 数据集退役与恢复页单测（#1015：应答不像样不当空·阻断写在哪怎么解·复述名字和理由·凭据剩余·没成的说法）
-        run: node scripts/dataset-lifecycle-page-unit.mjs
+        run: node scripts/dataset-lifecycle-page-unit.mjs && node scripts/dataset-restore-entry-unit.mjs
       - name: 身份变了以后页面重读单测（纯函数——认人只认 /api/auth/me·不通和 502 不算·合并去抖·世代号；单列一步）
         run: node scripts/session-watch-unit.mjs
       - name: 技能正文里写到的 MCP 工具名都在工具目录里（对照 surfaces/mcp-tools.json）
@@ -834,6 +839,8 @@ jobs:
         run: node scripts/extension-routes-smoke.mjs
       - name: 登录入口地址单测（Odoo 下线后只认本站 /login·外站不用·回首页的换成回到当前页）
         run: node scripts/login-href-unit.mjs
+      - name: 左上角切换的地址单测（只认 http(s)·没给、写错、带账号密码的都不显示切换）
+        run: node scripts/site-switch-unit.mjs
       - name: 门户名单写法单测（新写站内账号·历史 odoo 前缀项原样保留）
         run: node scripts/portal-logins-unit.mjs
       - name: 站内管理员身份单测（只认 via=grant·via=odoo 和口令都不算·出错清掉结论）

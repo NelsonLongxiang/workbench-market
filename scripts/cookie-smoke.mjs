@@ -59,7 +59,7 @@ try {
   r = await call('GET', '/api/cookies');
   ok('列表含过期信息', r.body[0].all_expired === false && r.body[0].active === 2 && r.body[0].cookies.every((c) => c.value === '****'));
   // ④ 建台 + 挂接
-  r = await call('POST', '/api/workbenches', { name: 'Cookie 台', url: TARGET_BASE + '/app', type: 'web', category: 'probe' });
+  r = await call('POST', '/api/workbenches', { name: 'Cookie 台', url: TARGET_BASE + '/app', type: 'web', category: 'probe', description: '用途·Cookie 挂接探针台' });
   const wid = r.body.id;
   r = await call('PUT', `/api/workbenches/${wid}`, { cookie_set_id: csid });
   ok('挂接 cookie_set', r.status === 200);

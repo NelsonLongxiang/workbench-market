@@ -14,7 +14,7 @@ def check(n, c, x=''):
     else: fail += 1; print('  ✗', n, x)
 
 # 合成卡片：/use/<卡> 无侧栏布局的入口（只用来看布局，不看正文）
-req = urllib.request.Request(M + '/api/workbenches', method='POST', data=json.dumps({'name': '交互合成卡', 'url': M + '/api/health', 'type': 'web', 'category': '合成'}).encode(),
+req = urllib.request.Request(M + '/api/workbenches', method='POST', data=json.dumps({'name': '交互合成卡', 'url': M + '/api/health', 'type': 'web', 'category': '合成', 'description': '用途·交互合成卡'}).encode(),
                              headers={'content-type': 'application/json', 'x-admin-token': TOK, 'sec-fetch-site': 'same-origin'})
 CARD = str(json.load(urllib.request.urlopen(req))['id'])
 

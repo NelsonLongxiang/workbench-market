@@ -272,9 +272,9 @@ try {
     }
     assert.equal((await call(s, 'GET', '/api/workbenches')).body.length, before);
     assert.equal(allowLines(s).length, 0);
-    const ok = await call(s, 'POST', '/api/workbenches', { name: 'allowed', url: 'http://EXAMPLE.com:80/tool/' });
+    const ok = await call(s, 'POST', '/api/workbenches', { name: 'allowed', url: 'http://EXAMPLE.com:80/tool/', description: '用途·U1 已登记公网台' });
     assert.equal(ok.status, 201, JSON.stringify(ok.body));
-    const v6 = await call(s, 'POST', '/api/workbenches', { name: 'v6', url: 'https://[2001:4860:4860::8888]/' });
+    const v6 = await call(s, 'POST', '/api/workbenches', { name: 'v6', url: 'https://[2001:4860:4860::8888]/', description: '用途·U1 v6 台' });
     assert.equal(v6.status, 201, JSON.stringify(v6.body));
     await new Promise((r) => setTimeout(r, 100));
     const al = allowLines(s);
@@ -283,7 +283,7 @@ try {
     assert.ok(al.every((x) => x.operation === 'register' && x.outcome === 'allow' && x.subject === 'anonymous' && /^[0-9a-f]{64}$/.test(x.policy_digest) && /^[0-9a-f]{64}$/.test(x.url_digest)));
     assert.ok(!s.err.includes('/tool/'), '审计日志不含原 URL');
     for (const u of ['http://192.168.50.100:8080/', 'http://127.0.0.1:4000/', 'http://intranet/', 'http://[fd00::5]/', 'http://localhost:3000/#/x'])
-      assert.equal((await call(s, 'POST', '/api/workbenches', { name: 'priv', url: u })).status, 201, u);
+      assert.equal((await call(s, 'POST', '/api/workbenches', { name: 'priv', url: u, description: '用途·U2 私网台' })).status, 201, u);
     assert.equal(allowLines(s).length, 2, '私网不冒充 allowlist 命中');
   });
   await check('U5 实例：元数据 / 链路本地 / 数值 label 硬拒 403，许可与 flag 都不救', async () => {
@@ -298,7 +298,7 @@ try {
     assert.ok(d.isError && d.content[0].text.includes('url_not_allowlisted'), JSON.stringify(d));
     const h = await mcp(s, 'workbench_register', { name: 'm', url: 'http://169.254.169.254/' });
     assert.ok(h.isError && h.content[0].text.includes('url_hard_denied'));
-    const ok = await mcp(s, 'workbench_register', { name: 'm', url: 'http://8.8.8.8:8080/a' });
+    const ok = await mcp(s, 'workbench_register', { name: 'm', url: 'http://8.8.8.8:8080/a', description: '用途·U8 同核成功建台' });
     assert.ok(!ok.isError, JSON.stringify(ok));
     const id = JSON.parse(ok.content[0].text).id;
     const u = await mcp(s, 'workbench_update', { id, url: 'http://8.8.8.8:8080/b' });
@@ -310,7 +310,7 @@ try {
     const pr = await ghPublish(s.base, gh, { slug: 'r3-real', title: 'R3', files: [{ path: 'index.html', content: '<p>x</p>' }] });
     const pub = { status: pr.status, body: await pr.json().catch(() => null) };
     assert.ok(pub.status === 200 || pub.status === 201, JSON.stringify(pub.body));
-    assert.equal((await call(s, 'POST', '/api/workbenches', { name: 'i', url: '/apps/r3-real/' })).status, 201);
+    assert.equal((await call(s, 'POST', '/api/workbenches', { name: 'i', url: '/apps/r3-real/', description: '用途·U4 内部路径台' })).status, 201);
     for (const u of ['/apps/ghost/', '//evil.example/', '/admin/x', '/sop/r3-real/'])
       assert.equal((await call(s, 'POST', '/api/workbenches', { name: 'i', url: u })).body?.error, 'invalid_url', u);
   });
@@ -385,7 +385,7 @@ try {
   await check('U12 实例：allow 写 stderr 抛错 → 201 + X-WM-Audit-State: degraded，行只一条、不重试、服务仍活', async () => {
     writeFileSync(join(s.data, '.fail-audit'), '1');
     const n = (await call(s, 'GET', '/api/workbenches')).body.length;
-    const r = await call(s, 'POST', '/api/workbenches', { name: 'deg', url: 'http://example.com/tool/' });
+    const r = await call(s, 'POST', '/api/workbenches', { name: 'deg', url: 'http://example.com/tool/', description: '用途·U12 degraded 审计台' });
     assert.equal(r.status, 201); assert.equal(r.headers.get('x-wm-audit-state'), 'degraded');
     assert.equal((await call(s, 'GET', '/api/workbenches')).body.length, n + 1);
     assert.ok(s.err.includes('workbench_url_audit_failure'));
@@ -396,20 +396,20 @@ try {
     const flag = join(s.data, '.fail-audit-async');
     const n = (await call(s, 'GET', '/api/workbenches')).body.length;
     // 先让一条正常写成功回调，清掉同步注错用例的锁存
-    await call(s, 'POST', '/api/workbenches', { name: 'async-pre', url: 'http://example.com/tool/' });
+    await call(s, 'POST', '/api/workbenches', { name: 'async-pre', url: 'http://example.com/tool/', description: '用途·async-pre' });
     await new Promise((r) => setTimeout(r, 100));
     writeFileSync(flag, '1');
-    const a = await call(s, 'POST', '/api/workbenches', { name: 'async-a', url: 'http://example.com/tool/' });
+    const a = await call(s, 'POST', '/api/workbenches', { name: 'async-a', url: 'http://example.com/tool/', description: '用途·async-a' });
     assert.equal(a.status, 201);
     await new Promise((r) => setTimeout(r, 100));
-    const b = await call(s, 'POST', '/api/workbenches', { name: 'async-b', url: 'http://example.com/tool/' });
+    const b = await call(s, 'POST', '/api/workbenches', { name: 'async-b', url: 'http://example.com/tool/', description: '用途·async-b' });
     assert.equal(b.status, 201); assert.equal(b.headers.get('x-wm-audit-state'), 'degraded', '已知异步故障后下一写必须降级');
     assert.ok(/"workbench_url_audit_failure"[^\n]*"channel_failures":[1-9]/.test(s.err), '记录 audit_failure 与故障计数');
     rmSync(flag);
-    const c = await call(s, 'POST', '/api/workbenches', { name: 'async-c', url: 'http://example.com/tool/' });
+    const c = await call(s, 'POST', '/api/workbenches', { name: 'async-c', url: 'http://example.com/tool/', description: '用途·async-c' });
     assert.equal(c.headers.get('x-wm-audit-state'), 'degraded', '恢复中的这一条仍报已知故障');
     await new Promise((r) => setTimeout(r, 100));
-    const d = await call(s, 'POST', '/api/workbenches', { name: 'async-d', url: 'http://example.com/tool/' });
+    const d = await call(s, 'POST', '/api/workbenches', { name: 'async-d', url: 'http://example.com/tool/', description: '用途·async-d' });
     assert.equal(d.status, 201); assert.equal(d.headers.get('x-wm-audit-state'), null, '有写成功回调后解除');
     assert.equal((await call(s, 'GET', '/api/workbenches')).body.length, n + 5, '每次一行、不重试');
     assert.equal((await call(s, 'GET', '/api/health')).status, 200);
@@ -433,13 +433,13 @@ try {
       const db = new DatabaseSync(join(s.data, 'workbench-market.db'), { timeout: 5000 });
       db.prepare('UPDATE types SET health_path = ? WHERE key = ?').run(peerUrl, 'r3t');
       db.close();
-      const w = await call(s, 'POST', '/api/workbenches', { name: 'inherit', url: `http://127.0.0.1:${base.address().port}/`, type: 'r3t' });
+      const w = await call(s, 'POST', '/api/workbenches', { name: 'inherit', url: `http://127.0.0.1:${base.address().port}/`, type: 'r3t', description: '用途·必改4 inherit 台' });
       assert.equal(w.status, 201);
       const chk = await call(s, 'POST', `/api/workbenches/${w.body.id}/check`);
       assert.equal(chk.status, 200); assert.equal(chk.body.last_status, 'down'); assert.ok(String(chk.body.last_error).includes('health_path 被拒'), chk.body.last_error);
       assert.equal(hits, 0, '跨 origin 对端零请求');
       // 同 origin 绝对 health 正例照常探测
-      const w2 = await call(s, 'POST', '/api/workbenches', { name: 'same', url: `http://127.0.0.1:${base.address().port}/`, health_path: `http://127.0.0.1:${base.address().port}/ping` });
+      const w2 = await call(s, 'POST', '/api/workbenches', { name: 'same', url: `http://127.0.0.1:${base.address().port}/`, health_path: `http://127.0.0.1:${base.address().port}/ping`, description: '用途·必改4 same 台' });
       assert.equal(w2.status, 201);
       assert.equal((await call(s, 'POST', `/api/workbenches/${w2.body.id}/check`)).body.last_status, 'up');
     } finally { peer.close(); base.close(); }

@@ -127,7 +127,7 @@ const FAST_UNITS = [
   'cockpit-bench-view-unit.mjs', 'cockpit-frame-unit.mjs', 'cockpit-layout-unit.mjs',
   'embed-guard-unit.mjs', 'home-ui-unit.mjs', 'host-decision-unit.mjs',
   'identity-status-unit.mjs', 'knowledge-startup-line-unit.mjs', 'knowledge-ui-unit.mjs',
-  'login-href-unit.mjs', 'market-ui-unit.mjs', 'names-ui-unit.mjs',
+  'login-href-unit.mjs', 'site-switch-unit.mjs', 'market-ui-unit.mjs', 'names-ui-unit.mjs',
   'odoo-compat-unit.mjs', 'page-paths-unit.mjs',
   'personal-tokens-ui-unit.mjs', 'portal-logins-unit.mjs', 'remember-ui-unit.mjs',
   'report-image-unit.mjs', 'report-page-unit.mjs', 'review-ui-unit.mjs',

@@ -112,6 +112,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install playwright==1.57.0
 - `WM_FEISHU_TENANT_KEY`（可选·只认这个租户的人）
 - `WM_FEISHU_AUTO_BIND_EMAIL`（`on`=没对到主体的人按飞书企业邮箱自动对到已有主体·缺省关·打开时必须配 `WM_FEISHU_TENANT_KEY`，否则拒绝启动）；见「主体」一节
 - `WM_TRUSTED_PROXIES`（可信反代·逗号分隔的 IP/CIDR·缺省不设，只认回环·这些对端写入的 `X-Real-IP`/`X-Forwarded-For` 最右项才算来源 IP，用于登录门限频与审计、账号密码登录按来源限额；不在列表里的对端直连带来的这两个头一律不认；非法项拒绝启动·只写反代在市场眼里的那一个地址，尽量不写网段：写进去的每个地址都能自报来源。容器部署时反代经 docker 网桥进来、要写网桥网关的话，发布的端口必须只让反代连得到（比如只绑在宿主机回环上）——docker 的用户态端口转发会让所有直连都显示成网关，直连者自带的 `X-Real-IP` 就会被采信，按来源的限额换个头就绕过去了·启动自检 `login.trusted-proxies`：列表里有网段（不止一个地址）时 `warn` 并列出来）
+- `WM_DATA_CENTER_URL`（构建参数，不是运行时变量：镜像构建时传给 Dockerfile.market，由 web/vite.config.ts 编进前端；给了 http(s) 地址，左上角出现「工作台 / 数据中心」切换，「数据中心」跳到这个地址；不给就不显示）
 - `WM_EXTENSIONS_DIR`（扩展挂载点·绝对路径·缺省不加载任何扩展·见「扩展」）
 - `WM_EXTENSION_ROUTES`（扩展路由没报动作时怎么办·缺省 `warn`：照旧能跑，启动日志逐条点名并计数；`enforce`：有没报动作的扩展路由就拒绝启动，阶段六切换判定时打开；其它值拒绝启动·见「扩展」）
 - `YGL_MAX_PROJECTS`（统一待办读 ygl-trees 的 active 项目数上限·缺省 200·超出部分在 `degraded_projects` 报 cap-exceeded）
@@ -392,6 +393,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   a2a/roster-stats.ts（团队名册入站的结果计数：收下、过期、不认、撞键、来源不是投递过的宿主、验签不过、名片没声明、超长、首行格式不对，各自的次数和最近一次的时间；给 health 的 `a2a.roster`，只出计数和时间、不出对端标识，进程内、重启清零）
   app-data-contract.ts（自产台数据契约：必填/枚举/格式/条件规则（含条件格式）/数组对象逐元素，POST 数据时服务端权威校验）
   app-data-read-scope.ts（#266 D1 首片：自产台列表与附件读取的只读内部 actor-scope 适配层，显式分离主体证据、请求目标与既有守卫裁决，原守卫允许且既有 getApp 成功后才关联稳定台实例，不改现行权限与外部响应）
+  app-dl-tickets.ts（#266 §3.2 单文件下载票：页面侧发票/验票/用尽/过期，绑台与文件，与 MCP 的 download-tickets 是两件事）
   issuance-read-scope.ts（#266 D1b 首片：三条既有令牌/票据发行入口——属主个人令牌、席位换票与 MCP 附件短时下载票——的只读内部归属层，显式分离主体证据、目标与既有裁决，恒带 attributionOnly: true 且不记录凭据原文或磁盘路径，不改现行权限与外部响应）
   app-read-grants.ts（#266 D2a 纯内部层：自产台读面四元组只增授权账本、canRead/canIssue 纯判定函数与只增审计账本，显式拒绝 D1/D1b attributionOnly 归属记录并隔离读写发行与同名重建实例，不接路由、不改现行权限与外部响应）
   app-read-grants-shadow.ts（#266 把 canRead/canIssue 接进读守卫与三条发行入口的对照层，开关 WM_APP_READ_GRANTS_MODE，只计数不裁决）

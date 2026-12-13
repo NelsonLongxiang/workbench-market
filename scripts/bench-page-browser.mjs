@@ -28,11 +28,11 @@ let code = 1;
 try {
   const end = Date.now() + 40_000;
   for (;;) { try { if ((await fetch(base + '/api/health')).ok) break; } catch {} if (Date.now() > end) throw new Error('server not ready'); await new Promise((x) => setTimeout(x, 250)); }
-  const r = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN_TOKEN, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ name: '合成·嵌页台', url: 'http://127.0.0.1:9/', type: 'web' }) });
+  const r = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN_TOKEN, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ name: '合成·嵌页台', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·嵌页台' }) });
   if (!r.ok) throw new Error(`seed workbench → ${r.status} ${await r.text()}`);
   const card = (await r.json()).id;
   // #1086：地址填成市场自己的 /use/<台标识> 的卡片（台标识和 bench-page-browser.py 的 SLUG 一致）
-  const r2 = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN_TOKEN, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ name: '合成·本站台卡', url: `${base}/use/synth-bench-slug`, type: 'web' }) });
+  const r2 = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN_TOKEN, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ name: '合成·本站台卡', url: `${base}/use/synth-bench-slug`, type: 'web', description: '用途·本站台卡' }) });
   if (!r2.ok) throw new Error(`seed self workbench → ${r2.status} ${await r2.text()}`);
   const selfCard = (await r2.json()).id;
   const cfg = join(TMP, 'browser.json');

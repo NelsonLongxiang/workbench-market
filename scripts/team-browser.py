@@ -460,6 +460,8 @@ with sync_playwright() as p:
             return fake(r, {'ok': False, 'code': 'outbound_off', 'error': '对外已断开'}, 503)
         if 'before' in query:
             return fake(r, {'ok': True, 'from': 0, 'to': 1, 'total': 2, 'stale': True, 'entries': [{'i': 0, 'role': 'user', 'text': '合成旧消息'}]})
+        if session_state.get('echo'):
+            return fake(r, {'ok': True, 'from': 2, 'to': 3, 'total': 3, 'stale': False, 'entries': [{'i': 2, 'role': 'user', 'text': session_state['echo']}]})
         return fake(r, {'ok': True, 'from': 1, 'to': 2, 'total': 2, 'stale': False, 'entries': [{'i': 1, 'role': 'assistant', 'text': '<b>合成最新消息</b>'}]})
 
     pg.route('**/api/teams/seat-session*', on_session)
@@ -565,6 +567,18 @@ with sync_playwright() as p:
             check('D2 在 DSH 输入框回车：发一次排队请求到现有接口，带本席位的键和正文',
                   len(writes) == 1 and writes[0]['action'] == 'queue' and writes[0]['text'] == '合成对话界面输入'
                   and all(writes[0][k] == v for k, v in seat_key.items()), str(writes))
+            waiting = pg.get_by_test_id('seat-conversation-sent-item')
+            try:
+                expect(waiting).to_have_count(1, timeout=3000)
+                listed = waiting.inner_text()
+            except AssertionError:
+                listed = ''
+            check('D2 发完看得见：会话里还没出现时列出来，标着「已加入队列」', '已加入队列' in listed and '合成对话界面输入' in listed, listed)
+            session_state['echo'] = '合成代输入标记\n合成对话界面输入'
+            pg.get_by_test_id('seat-conversation-refresh').click()
+            expect(messages.filter(has_text='合成代输入标记')).to_have_count(1)
+            check('D2 它在会话里出现以后，从清单里撤掉', waiting.count() == 0)
+            session_state.pop('echo')
             stop = pg.get_by_test_id('conversation-stop')
             outcome = pg.get_by_test_id('conversation-action-result')
             check('D2 有「停止当前轮」按钮', stop.count() == 1)

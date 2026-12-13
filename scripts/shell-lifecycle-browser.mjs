@@ -26,7 +26,7 @@ try {
   const end = Date.now() + 40_000;
   for (;;) { try { if ((await fetch(base + '/api/health')).ok) break; } catch {} if (Date.now() > end) throw new Error('server not ready'); await new Promise((x) => setTimeout(x, 250)); }
   const r = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN_TOKEN, 'sec-fetch-site': 'same-origin' },
-    body: JSON.stringify({ name: '生命周期合成卡', url: base + '/api/health', type: 'web', category: '合成' }) });
+    body: JSON.stringify({ name: '生命周期合成卡', url: base + '/api/health', type: 'web', category: '合成', description: '用途·生命周期合成卡' }) });
   if (!r.ok) throw new Error(`seed workbench → ${r.status} ${await r.text()}`);
   const card = String((await r.json()).id);
   const cfg = join(TMP, 'browser.json');
