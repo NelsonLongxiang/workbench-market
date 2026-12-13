@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "narrow": [
+    [
+      "node",
+      "scripts/seat-sessions-smoke.mjs"
+    ]
+  ],
+  "timeoutMs": 90000,
+  "mutations": [
+    {
+      "id": "assistant-owner",
+      "file": "server/src/services/team.ts",
+      "find": "assignment?.assistant === 1 && assignment.principal_id === principal &&",
+      "replace": "assignment?.assistant === 1 &&"
+    },
+    {
+      "id": "browser-origin",
+      "file": "server/src/routes/teams.ts",
+      "find": "parseConversationDecision(body.text) && !req.headers.origin",
+      "replace": "false"
+    },
+    {
+      "id": "quoted-utterance",
+      "file": "server/src/services/conversation-work-decisions.ts",
+      "find": "const line = utterance.trim();",
+      "replace": "const line = utterance.trim().replace(/^他说：/u, '');"
+    },
+    {
+      "id": "revoked-assignment",
+      "file": "server/src/services/conversation-work-decisions.ts",
+      "find": "    if (liveAssignment() !== assignment) return fail(403, 'conversation_decision_own_assistant_required');",
+      "replace": ""
+    },
+    {
+      "id": "current-item-permission",
+      "file": "server/src/services/conversation-work-decisions.ts",
+      "find": "      if (!verdict.ok) return fail(verdict.status, verdict.error);",
+      "replace": ""
+    },
+    {
+      "id": "message-replay",
+      "file": "server/src/services/conversation-work-decisions.ts",
+      "find": "    if (prior) {",
+      "replace": "    if (false) {"
+    },
+    {
+      "id": "verbatim-audit",
+      "file": "server/src/services/conversation-work-decisions.ts",
+      "find": "session, utterance, itemId, decision.action, at, result.status,",
+      "replace": "session, '', itemId, decision.action, at, result.status,"
+    },
+    {
+      "id": "no-undo-after-attempt",
+      "file": "server/src/services/workbench-events-store.ts",
+      "find": "AND status = 'pending' AND attempts = 0 AND next_at > ?",
+      "replace": "AND status = 'pending' AND next_at > ?"
+    }
+  ]
+}

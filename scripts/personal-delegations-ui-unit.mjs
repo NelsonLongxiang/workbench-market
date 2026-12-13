@@ -34,7 +34,7 @@ ok('清单：有效在前（新签的在上）、过期次之、其余失效、�
 ok('清单：认 delegations、不认旧键；空与 null 都是空', delegationsOf({ tokens: [row('x')] }, NOW).length === 0 && delegationsOf(null, NOW).length === 0 && delegationsOf({ delegations: [] }, NOW).length === 0);
 
 // —— 四、作用域、期限 ——
-ok('作用域：正好五档（与服务端 DELEGABLE_SCOPES 同 id 同序），前三档按台，答提问和代建不按台', J(SCOPES.map((s) => s.key)) === J(['bench:read', 'bench:write', 'view', 'ask:answer', 'work:create']) && needsBenches(['bench:read']) && needsBenches(['ask:answer', 'view']) && !needsBenches(['ask:answer', 'work:create']) && !needsBenches([]));
+ok('作用域：正好六档（与服务端 DELEGABLE_SCOPES 同 id 同序），前三档按台，答提问、看进度和代建不按台', J(SCOPES.map((s) => s.key)) === J(['bench:read', 'bench:write', 'view', 'ask:answer', 'work:read', 'work:create']) && needsBenches(['bench:read']) && needsBenches(['ask:answer', 'view']) && !needsBenches(['ask:answer', 'work:read', 'work:create']) && !needsBenches([]));
 ok('作用域：服务端给的 scopes 优先，说法按 id 对；认不得的只留代号当标签', J(scopesOf({ scopes: ['view'] }).map((s) => s.label)) === J(['改视图']) && scopesOf({ scopes: ['x:y'] })[0].label === 'x:y' && J(scopesOf(null)) === J(SCOPES) && J(scopesOf({ scopes: [] })) === J(SCOPES));
 ok('作用域说法：认得的写中文，认不得的只说有几项、不露代号', scopesLabel(['bench:read', 'secret:x']) === '读台数据、另有 1 项' && scopesLabel([]) === '—');
 ok('台说法：有标题写标题，没有写标识', benchesLabel(['bench-pd', 'other'], new Map([['bench-pd', '委托测试台']])) === '委托测试台、other');

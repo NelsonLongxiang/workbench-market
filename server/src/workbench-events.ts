@@ -6,7 +6,7 @@
 import { outboundOff, noteBlocked } from './outbound-gate.ts';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type express from 'express';
-import { cancelDelivery, cancellableTaskDeliveries, deliveriesOfEvent, dueDeliveries, eventById, eventLogRows, eventSourceItem, heldDeliveryIds, inWorkbenchEventTx, insertDelivery, insertEventLog, insertWorkbenchEvent, markDeliveryPending, notifyBindingRows, recentEvents, recordDeliveryDecision, replyCandidates, scheduleDeliveryRetry, settleDelivery, taskStatusRow } from './services/workbench-events-store.ts';
+import { cancelDelivery, cancellableTaskDeliveries, deliveriesOfEvent, dueDeliveries, eventById, eventLogRows, eventSourceItem, heldDeliveryIds, holdUnsentRelease, inWorkbenchEventTx, insertDelivery, insertEventLog, insertWorkbenchEvent, markDeliveryPending, notifyBindingRows, recentEvents, recordDeliveryDecision, replyCandidates, scheduleDeliveryRetry, settleDelivery, taskStatusRow } from './services/workbench-events-store.ts';
 import { a2aKeyPath, a2aSendOutbound, MARKET_TEAM, marketPublicUrl, sopNode8 } from './a2a.ts';
 import { MAX_ROUTE_BODY_BYTES } from '@nelsonlongxiang/dsh-open-a2a-net/transport-caps';
 import { root } from './root-context.ts';
@@ -252,13 +252,13 @@ function settle(row: DeliveryRow, status: 'sent' | 'dead' | 'cancelled', error =
  * 放行（只有这一处）：把这个事件 held 的投递转成待发，每条记一行 released。管理员的旧入口和负责人的新入口（POST /api/work-items/:id/release）都调它。
  *   actor 记放行的人；actingFor 是代谁办（团队没有负责人时管理层代办记 team-lead），记进那一行的 detail，事项时间线照它写「代某某办」
  */
-export function releaseCore(eventId: string, actor: string, actingFor = '', reason = ''): { status: number; body: Record<string, unknown> } {
+export function releaseCore(eventId: string, actor: string, actingFor = '', reason = '', notBefore?: string): { status: number; body: Record<string, unknown> } {
   const blocked = releaseBlock(eventId);
   if (blocked) return blocked;
   const released = inWorkbenchEventTx(() => {
     const held = heldDeliveryIds(eventId) as { id: number }[];
     for (const r of held) {
-      markDeliveryPending(r.id);
+      markDeliveryPending(r.id, notBefore);
       const detail = { ...(actingFor ? { acting_for: actingFor } : {}), ...(reason ? { reason } : {}) };
       log(eventId, r.id, actor, 'released', actingFor || reason ? detail : undefined);
     }
@@ -267,6 +267,13 @@ export function releaseCore(eventId: string, actor: string, actingFor = '', reas
   if (released.length === 0) return { status: 409, body: { error: '该事件没有待确认（held）的投递', event_id: eventId } };
   kickWorkbenchEvents();
   return { status: 200, body: { ok: true, event_id: eventId, released: released.length, ...(actingFor ? { acting_for: actingFor } : {}) } };
+}
+
+/** Rehold the entire original batch while its dispatch delay still owns every row. */
+export function undoUnsentRelease(eventId: string, ids: readonly number[], now: string, actor: string, requestId: string): boolean {
+  if (ids.some(id => inFlight.has(id)) || !holdUnsentRelease(eventId, ids, now)) return false;
+  for (const id of ids) log(eventId, id, actor, 'release-revoked', { request_id: requestId });
+  return true;
 }
 
 export function releaseBlock(eventId: string): { status: number; body: Record<string, unknown> } | null {

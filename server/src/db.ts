@@ -1939,6 +1939,21 @@ ensureOwnKeyNoReplace('work_item_closure_batches', 'batch = NEW.batch AND action
 // 阶段八 8d：「关注」的答复记账。每个（来源、来源里的 id）一行：第一次答成功就记下应答，同一条再答返回这一份；
 //   pending 表示正有人在答（并发的第二个人被告知正在处理）；答失败就删掉这一行，可以再答。原件的状态和留痕在来源自己那里。
 db.exec(`
+CREATE TABLE IF NOT EXISTS conversation_work_decisions (
+  principal TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  assignment_id INTEGER NOT NULL,
+  session_id TEXT NOT NULL,
+  utterance TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  at TEXT NOT NULL,
+  status INTEGER NOT NULL,
+  result TEXT NOT NULL,
+  release_seq INTEGER,
+  delivery_ids TEXT NOT NULL DEFAULT '[]',
+  PRIMARY KEY (principal, message_id)
+);
 CREATE TABLE IF NOT EXISTS attention_answers (
   source TEXT NOT NULL CHECK (source <> ''),
   source_id TEXT NOT NULL CHECK (source_id <> ''),

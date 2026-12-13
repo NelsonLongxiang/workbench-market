@@ -63,14 +63,14 @@
     {
       "id": "grant-session",
       "file": "server/src/index.ts",
-      "find": "if (DELEGATED_TOOL_NAMES.has(parseGrant(name).tool)) bad(ASK_TOOL_NOT_GRANTABLE);",
-      "replace": "if (DELEGATED_TOOL_NAMES.has(parseGrant(name).tool) && parseGrant(name).tool !== WORK_CREATE_TOOL) bad(ASK_TOOL_NOT_GRANTABLE);"
+      "find": "if (DELEGATED_ONLY_NAMES.has(parseGrant(name).tool)) bad(DELEGATED_ONLY_NOT_GRANTABLE);",
+      "replace": "if (DELEGATED_ONLY_NAMES.has(parseGrant(name).tool) && parseGrant(name).tool !== 'work_create') bad(DELEGATED_ONLY_NOT_GRANTABLE);"
     },
     {
       "id": "access-request",
       "file": "server/src/index.ts",
-      "find": "if ((raw as unknown[]).some((t) => typeof t === 'string' && DELEGATED_TOOL_NAMES.has(parseGrant(t).tool.split('@')[0]))) bad(ASK_TOOL_NOT_GRANTABLE);",
-      "replace": "if ((raw as unknown[]).some((t) => typeof t === 'string' && DELEGATED_TOOL_NAMES.has(parseGrant(t).tool.split('@')[0]) && parseGrant(t).tool.split('@')[0] !== WORK_CREATE_TOOL)) bad(ASK_TOOL_NOT_GRANTABLE);"
+      "find": "if ((raw as unknown[]).some((t) => typeof t === 'string' && DELEGATED_ONLY_NAMES.has(parseGrant(t).tool.split('@')[0]))) bad(DELEGATED_ONLY_NOT_GRANTABLE);",
+      "replace": "if ((raw as unknown[]).some((t) => typeof t === 'string' && DELEGATED_ONLY_NAMES.has(parseGrant(t).tool.split('@')[0]) && parseGrant(t).tool.split('@')[0] !== 'work_create')) bad(DELEGATED_ONLY_NOT_GRANTABLE);"
     },
     {
       "id": "unknown-field",
