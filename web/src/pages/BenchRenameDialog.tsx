@@ -8,20 +8,15 @@ import { reloadOutcome, renameOutcome, showFromCard } from '../bench-page-view';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
 import type { BenchRenameParams } from './BenchRename';
 
-/** 组件接外壳给的状态和句柄（DialogHost 按对话框 id 绑定）。参数是点开那一刻页面交来的，没开过时为 null。 */
-export interface BenchRenameDialogProps {
-  readonly state: DialogState<BenchRenameParams>;
-  readonly dialog: RegisteredDialog<BenchRenameParams>;
-}
-
 export default function BenchRenameDialog(props: { readonly state: DialogState<unknown>; readonly dialog: RegisteredDialog<unknown> }) {
   // 参数由 BenchRename 交来（BenchRenameParams）；没开过时没有，弹窗关着、不画内容
-  const given = props.state.params;
+  const given = props.state.params as BenchRenameParams | null;
   if (!given) return null;
-  const { state, dialog } = props as unknown as BenchRenameDialogProps;
-  const { open } = state;
-  const { cardId, entry, refreshEntry } = given as BenchRenameParams;
-  const close = dialog.close;
+  return <RenameForm open={props.state.open} params={given} close={props.dialog.close} />;
+}
+
+function RenameForm({ open, params, close }: { open: boolean; params: BenchRenameParams; close: () => void }) {
+  const { cardId, entry, refreshEntry } = params;
   const [value, setValue] = useState('');
   const [base, setBase] = useState('');
   const [busy, setBusy] = useState(false);

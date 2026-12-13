@@ -393,8 +393,18 @@ with sync_playwright() as p:
     pg.wait_for_function("() => document.querySelector('[data-testid=bench-page-name]')?.textContent === '合成·后台又改了'")
     check('过了 30 秒再切回来：重新取了一次入口，顶栏换成别人改的新名字', log['entry'] == e0 + 1, (e0, log['entry']))
     check('……对话框开着：输入框还是正在输入的那个，没被覆盖', inp.input_value() == '正在输入的名字', inp.input_value())
-    pg.keyboard.press('Escape')
+    # 在同一页面刷新：收回改名权要关闭弹窗、移除触发器，恢复后能再次打开。
+    mode['entry'] = 'ok'
+    pg.evaluate("() => { window.__wmShift += 31000; window.dispatchEvent(new Event('focus')); }")
+    pg.wait_for_selector('[data-testid=bench-page-rename]', state='detached')
     pg.wait_for_selector('[data-testid=bench-rename-input]', state='detached')
+    mode['entry'] = 'mgr'
+    pg.evaluate("() => { window.__wmShift += 31000; window.dispatchEvent(new Event('focus')); }")
+    pg.locator('[data-testid=bench-page-rename]').click()
+    inp.wait_for()
+    check('同页收回并恢复改名权：重新打开时预填当前台名', inp.input_value() == mgr['title'])
+    inp.press('Escape')
+    inp.wait_for(state='detached')
     # 「跟卡片同名」（#927）：没有对应卡片（card_title 为 null）不出；卡片名和台名不同才出，按钮上写着卡片名；点了请求带 from_card 和 base_title
     mgr['card'] = None
     # 等这一次入口真回来再往下（等不到就超时失败），不靠固定时长：机器慢时入口没回来就点开对话框，用的还是旧的 card_title
