@@ -17,7 +17,16 @@ import { Service } from '@deepseek-ai/cordis';
 import { db } from '../db.ts';
 import { defineConfig, str } from '../config.ts';
 import { svc } from '../context.ts';
-import type { Fact, WorkItemService } from './work-item.ts';
+import { TERMINAL, type Fact, type WorkItemService } from './work-item.ts';
+
+const RUN_KEEP_MS = 90 * 86_400_000;
+const expiredRunItem = `w.state IN (${TERMINAL.map(() => '?').join(', ')}) AND w.updated_at <= ?`;
+const retentionParams = (at: number) => [...TERMINAL, new Date(at - RUN_KEEP_MS).toISOString()];
+
+export function pruneExpiredVerifyRuns(at = Date.now()): number {
+  return Number(db.prepare(`DELETE FROM work_item_verify_run_refs WHERE item_id IN (SELECT w.id FROM work_items w WHERE ${expiredRunItem})`)
+    .run(...retentionParams(at)).changes);
+}
 
 export const Config = defineConfig((env) => ({ autoPolicy: str(env.WM_WORK_ITEM_VERIFY_AUTO_POLICY).trim() === 'on' }));
 
@@ -132,8 +141,8 @@ export class WorkItemVerifyPolicyService extends Service {
   auditM7(): { problems: { code: string; item_id: string; detail: string }[]; checked: number } {
     const problems: { code: string; item_id: string; detail: string }[] = [];
     const doneFacts = db.prepare(
-      "SELECT l.item_id, l.fact, l.fact_source, l.fact_id, l.actor, w.priority FROM work_item_log l JOIN work_items w ON w.id = l.item_id WHERE l.rejected = '' AND l.fact IN ('verify', 'return')"
-    ).all() as { item_id: string; fact: string; fact_source: string; fact_id: string; actor: string; priority: string }[];
+      `SELECT l.item_id, l.fact, l.fact_source, l.fact_id, l.actor, w.priority, (${expiredRunItem}) AS expired FROM work_item_log l JOIN work_items w ON w.id = l.item_id WHERE l.rejected = '' AND l.fact IN ('verify', 'return')`
+    ).all(...retentionParams(Date.now())) as { item_id: string; fact: string; fact_source: string; fact_id: string; actor: string; priority: string; expired: number }[];
 
     for (const f of doneFacts) {
       const automatic = f.fact_source === AUTO_POLICY_SOURCE;
@@ -146,7 +155,7 @@ export class WorkItemVerifyPolicyService extends Service {
         // ① 自动 done 必须有当前绑定且归档核过的 PASS run；自动 return 只认 FAIL run
         const run = db.prepare('SELECT overall, archive_verified, run_id FROM work_item_verify_run_refs WHERE id = ?').get(f.fact_id) as { overall: string; archive_verified: number; run_id: string } | undefined;
         if (!run) {
-          problems.push({ code: 'auto_without_run', item_id: f.item_id, detail: f.fact + ' has no run ref ' + f.fact_id });
+          if (!f.expired) problems.push({ code: 'auto_without_run', item_id: f.item_id, detail: f.fact + ' has no run ref ' + f.fact_id });
         } else if (f.fact === 'verify' && !(run.overall === 'PASS' && run.archive_verified === 1)) {
           problems.push({ code: 'auto_verify_not_pass', item_id: f.item_id, detail: run.overall + ' archive=' + run.archive_verified });
         } else if (f.fact === 'return' && !(run.overall === 'FAIL' && run.archive_verified === 1)) {
@@ -164,7 +173,7 @@ export class WorkItemVerifyPolicyService extends Service {
         const hasReason = typeof detail.reason === 'string' && detail.reason.trim() !== '';
         const hasOverride = detail.override === true;
         const bindingExists = (db.prepare("SELECT COUNT(*) AS n FROM work_item_verify_spec_bindings WHERE item_id = ?").get(f.item_id) as { n: number }).n > 0;
-        if (!hasPassRun && !hasReason && !hasOverride) {
+        if (!f.expired && !hasPassRun && !hasReason && !hasOverride) {
           problems.push({ code: 'human_verify_without_basis', item_id: f.item_id, detail: 'no PASS run, no reason' + (bindingExists ? ', spec present' : '') });
         }
       }

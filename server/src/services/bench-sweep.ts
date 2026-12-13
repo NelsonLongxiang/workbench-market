@@ -14,6 +14,7 @@ import { dataDir } from '../db.ts';
 import { registeredSlugs, liveCardIds, numericSlugs } from './bench-registry.ts';
 import { BENCH_BACKUP_KEEP_MS, BENCH_BACKUP_NAME_RE, BENCH_DELETED_DIR, benchBackupName, benchStore, removeBenchStore } from './bench-store.ts';
 import type { StateLayerService } from './state-layer.ts';
+import { pruneExpiredVerifyRuns } from './work-item-verify-policy.ts';
 
 const STORES = join(dataDir, 'bench-stores');
 const FIRST_MS = 60_000;
@@ -43,6 +44,8 @@ export class BenchSweepService extends Service {
   /** 扫一遍。at 是「现在」（测试可以往后拨） */
   async run(at = Date.now()): Promise<SweepResult> {
     const out: SweepResult = { orphan_stores: 0, expired_backups: 0, redis_keys: 0 };
+    // 终态满 90 天的机器验收引用随每日清扫处理。
+    pruneExpiredVerifyRuns(at);
     // 1. 没有登记的库文件
     if (existsSync(STORES)) {
       const known = registeredSlugs();
