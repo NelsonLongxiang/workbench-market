@@ -566,11 +566,12 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       if (!who) return;
       const verdict = itemDecisionVerdict(who.item, { ...who.viewer, admin: false, management: holdsManagementGrant(who.principal) }, 'verify');
       if (!verdict.ok) return void res.status(verdict.status).json({ error: verdict.error });
+      // 事项已有验收台时，复跑还要该台的按台授权；还没有验收台的（存量事项）沿用上面事项自己的验收权，不另加门
       const benchOk = verifyBenchOf(who.item);
-      if (!benchOk || !benchScopedAllows(who.principal, benchOk.bench, 'run')) return void res.status(403).json({ error: 'work_item_verify_bench_forbidden' });
+      if (benchOk?.bench && !benchScopedAllows(who.principal, benchOk.bench, 'run')) return void res.status(403).json({ error: 'work_item_verify_bench_forbidden' });
       const result = await svc<WorkItemVerifyService>('workItemVerify').triggerEvidenceRun(
         who.item,
-        { runBy: who.principal, idempotencyKey: key, bench: benchOk.slug },
+        { runBy: who.principal, idempotencyKey: key, bench: benchOk?.bench ? benchOk.slug : '' },
         confirmerCurrent(svc<WorkItemVerifyService>('workItemVerify')),
       );
       if (!result.ok) {
