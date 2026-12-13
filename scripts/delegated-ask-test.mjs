@@ -155,6 +155,21 @@ try {
   const sibling = await seatToken(H1, 'seat-else');
   const twin = await seatToken(H2, 'seat-mine');
 
+  console.log('代建事项（问二）：这里只留跨席位冒用（同一宿主的别的席位、别的宿主上同号的席位）；权限、强制待过目、普通会话、撤回边界在 scripts/delegated-work-create-test.mjs');
+  const request = { title: '助理代建测试', intent: '测试本人授权', deliverable: '合成结果', team: 'dsh/canvas/team-a', idempotency_key: 'create-assistant-01' };
+  const tasksCount = () => sql('SELECT COUNT(*) AS n FROM work_item_requests')[0].n;
+  const beforeCreate = tasksCount();
+  const make = (token, args = request) => tool(token, 'work_create', args);
+  ok('无委托无法代建', (await make(mine)).rpcError === -32601 && tasksCount() === beforeCreate);
+  const createGrant = await api('POST', '/api/person/delegations', A, { seat: MINE, scopes: ['work:create'], expires_in_days: 7 });
+  const createId = createGrant.body?.delegation?.id ?? createGrant.body?.id;
+  ok('本人签发不按台的代建委托，目录里有 work_create', createGrant.status === 201 && !!createId && (await listed(mine)).length === 0 && ((await rpc(mine, 'tools/list', {})).result?.tools ?? []).some((t) => t.name === 'work_create'), createGrant.status);
+  ok('同一宿主的别的席位、别的宿主上同号的席位：拿着别人的委托编号也冒用不了', (await make(sibling, { ...request, delegation_id: createId })).rpcError === -32601 && (await make(twin, { ...request, delegation_id: createId })).rpcError === -32601 && tasksCount() === beforeCreate, [sibling.length, twin.length]);
+  const impersonate = await fetch(BASE + '/api/person/delegations', { method: 'POST', headers: { cookie: `session_id=${SESSIONS.beta}`, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' }, body: JSON.stringify({ seat: MINE, scopes: ['work:create'], expires_in_days: 7 }) });
+  ok('别人（beta）不能替本人签发这个席位的委托', impersonate.status === 403 && tasksCount() === beforeCreate, impersonate.status);
+  const revokeCreate = await api('DELETE', '/api/person/delegations/' + createId, A);
+  ok('撤销后目录里没有 work_create，也调不了', revokeCreate.status === 200 && (await listed(mine)).length === 0 && ((await rpc(mine, 'tools/list', {})).result?.tools ?? []).every((t) => t.name !== 'work_create') && (await make(mine)).rpcError === -32601 && tasksCount() === beforeCreate);
+
   console.log('一、没签委托');
   ok('目录里没有这两个工具', (await listed(mine)).length === 0);
   const before = await tool(mine, 'ask_answer', { ...S.other, text: '仓甲' });

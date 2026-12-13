@@ -1,6 +1,6 @@
 {
   "domain": "work-items",
-  "what": "「安排一件事」的可派团队 /api/work-items/teams 和建事项 POST /api/work-items；事项列表 /api/work-items 的读；事项：/api/work-items/:id 的读（8d）和 /api/work-items/:id/decision 建立人验收、退回（8e）两条路由；阶段七 R2 的事项对话里席位消息的看过（messages/read）、回复（messages/:mid/reply）两条；建立人回答自己事项上的席位提问（asks/:qid/answer）一条。response 由 scripts/route-replay-test.mjs --record 写入，不手改。",
+  "what": "「安排一件事」的可派团队 /api/work-items/teams 和建事项 POST /api/work-items；事项列表 /api/work-items 的读；事项：/api/work-items/:id 的读（8d）和 /api/work-items/:id/decision 建立人验收、退回（8e）两条路由；阶段七 R2 的事项对话里席位消息的看过（messages/read）、回复（messages/:mid/reply）两条；建立人回答自己事项上的席位提问（asks/:qid/answer）一条；建立人撤回助理代建、还在等过目的事项（withdraw，#1107 问二）一条。response 由 scripts/route-replay-test.mjs --record 写入，不手改。",
   "routes": [
     "GET /api/work-items/verify-audit",
     "GET /api/work-items/teams",
@@ -13,6 +13,7 @@
     "POST /api/work-items/:id/messages/:mid/reply",
     "POST /api/work-items/:id/asks/:qid/answer",
     "POST /api/work-items/:id/release",
+    "POST /api/work-items/:id/withdraw",
     "POST /api/work-items/:id/due",
     "POST /api/work-items/:id/priority",
     "POST /api/work-items/:id/verify/spec",
@@ -31,7 +32,8 @@
     { "route": "POST /api/work-items/:id/verify/spec/:bindingId/confirm", "class": "normal", "why": "正常确认要事项交给的团队有名册和负责人、材料已在验收专用工作区冻结（挂候选），确认还要来源已核和确认人授予：回放的固定身份和 seed 造不出这些。正常路径、自审拒绝、摘要失配由 scripts/work-item-verify-spec-test.mjs 起实例测", "shown_by": "creator/confirm-token-only" },
     { "route": "POST /api/work-items/:id/verify/manifests", "class": "normal", "why": "正常冻结交付清单要事项处于 ready、承接团队有名册与负责人（或具 verify 业务验收权）且已有落盘附件或冻结报告：回放的固定身份和 seed 造不出这些。正常冻结、幂等重放、越权/篡改拒收由 scripts/work-item-verify-manifest-test.mjs 起实例测", "shown_by": "creator/manifest-token-only" },
     { "route": "POST /api/work-items/:id/verify/runs", "class": "normal", "why": "正常触发机器预检要事项处于 ready、有被采用的绑定与冻结清单，且要真实跑一次 CLI：回放的固定身份和 seed 造不出这些。正常触发、幂等复用、结果归类与失败可重试由 scripts/work-item-verify-run-test.mjs 起实例测", "shown_by": "creator/run-anonymous" },
-    { "route": "GET /api/work-items/verify-audit", "class": "invalid", "why": "这个接口不收任何参数（query 与体都不读），没有参数非法的情形", "shown_by": "admin/audit-admin" }
+    { "route": "GET /api/work-items/verify-audit", "class": "invalid", "why": "这个接口不收任何参数（query 与体都不读），没有参数非法的情形", "shown_by": "admin/audit-admin" },
+    { "route": "POST /api/work-items/:id/withdraw", "class": "normal", "why": "正常撤回要一件助理代建（凭本人的 work:create 委托经 MCP 建成）、还在等过目的事项：seed 造不出代建来源。本人撤回、非本人自建的不能撤、已放行的 409、投递行 cancelled 由 scripts/delegated-work-create-test.mjs 起实例、经真的换席位令牌和签委托来测", "shown_by": "creator/withdraw-self-created" }
   ],
   "scenarios": [
     {
@@ -788,6 +790,58 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "42", "etag": "W/\"2a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": { "error": "work_items_cross_origin_denied" }
+          }
+        },
+        {
+          "id": "withdraw-anonymous",
+          "route": "POST /api/work-items/:id/withdraw",
+          "class": "unauthorized",
+          "what": "远程匿名：没登录，401（写请求总门对这条子路径放行，由路由自己拒）",
+          "request": { "method": "POST", "path": "/api/work-items/wi_replay_alpha/withdraw", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": {} },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "36", "etag": "W/\"24-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "work_items_auth_required" }
+          }
+        },
+        {
+          "id": "withdraw-cross-site",
+          "route": "POST /api/work-items/:id/withdraw",
+          "class": "unauthorized",
+          "what": "跨站来的：403",
+          "request": { "method": "POST", "path": "/api/work-items/wi_replay_alpha/withdraw", "headers": { "sec-fetch-site": "cross-site", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "42", "etag": "W/\"2a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "work_items_cross_origin_denied" }
+          }
+        },
+        {
+          "id": "withdraw-beta-hidden",
+          "route": "POST /api/work-items/:id/withdraw",
+          "class": "invalid",
+          "what": "不是本人建的（或不是助理代建的）：404，和不存在同一句",
+          "request": { "method": "POST", "path": "/api/work-items/wi_replay_alpha/withdraw", "headers": { "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" }, "json": {} },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "31", "etag": "W/\"1f-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "work_item_not_found" }
+          }
+        },
+        {
+          "id": "withdraw-self-created",
+          "route": "POST /api/work-items/:id/withdraw",
+          "class": "invalid",
+          "what": "本人自建（不是助理代建）的事项：不能走代建撤回，404，事项不动",
+          "request": { "method": "POST", "path": "/api/work-items/wi_replay_alpha/withdraw", "headers": { "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "31", "etag": "W/\"1f-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "work_item_not_found" }
           }
         },
         {

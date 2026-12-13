@@ -47,13 +47,14 @@ import { actorResolver } from '../judgment-compare.ts';
 import { markSeatMessagesRead, replySeatMessage, seatAsksOf, seatMessagesOf, seatProgressOf, seatSubitemsOf, SEAT_REPLY_MAX } from '../seat-messages.ts';
 import { principalsAdmin } from './principals.ts';
 import { canOf, canSee, creatorOf, dueWriterOk, holdsManagementGrant, verifyConfirmerCurrent, verifyManifestFreezer, verifySpecConfirmer, verifySpecSubmitter, decidesNow, priorityWriter, itemDecisionVerdict, itemRoles, releaseBy, turnOf, VIEW_ALL_ACTION, VIEW_ALL_KIND, VIEWS, viewScopes, workItemViewer, writerVerdict, type ItemRole, type ViewName } from '../work-item-access.ts';
-import { arrangeTask } from '../task-center.ts';
+import { areaOfBody, arrangeAreaFor, arrangeTask } from '../task-center.ts';
 import type { WorkItemMaterialService } from '../services/work-item-material.ts';
 import type { FreezeManifestReportRef, WorkItemVerifyService } from '../services/work-item-verify.ts';
 import type { WorkItemVerifyPolicyService } from '../services/work-item-verify-policy.ts';
 import { AREA_ID_RE, type AreaService } from '../services/area.ts';
-import type { GrantService } from '../services/grant.ts';
-import { assignableTeams, kickWorkbenchEvents, logEventFact, releaseCore } from '../workbench-events.ts';
+import type { TaskCenterService } from '../services/task-center.ts';
+import { HttpError } from '../errors.ts';
+import { assignableTeams, cancelTaskCenterDeliveries, kickWorkbenchEvents, logEventFact, releaseCore } from '../workbench-events.ts';
 import { eventOfItem } from '../seat-messages.ts';
 import { attachmentsOfEvent } from '../services/work-item-attachments.ts';
 import { deliveryTarget, eventDispatched, inReplyTx, liveDeliveriesOfEvent, queueReply, setHeldDeliveriesDue } from '../services/a2a-replies.ts';
@@ -87,12 +88,6 @@ const VERIFY_MANIFEST_DECIDES = '按事项判：承接团队负责人或具事�
 /** 建立人验收、退回自己的事项：只有这件事项的建立人本人能答，是事项上的规则；判定这一步还不知道落在哪件事项上 */
 /** 建事项：认人和规则都在路由里（登录的启用的人；带了领域时按 AreaService.decide 判 area.trigger，对象是那个领域），不交给判定切换开关 */
 const AREA_TRIGGER_DECIDES = '按请求判：登录的人建事项；带了领域时按这个领域的授予判（属主、管理层、领域成员），是对象范围的规则';
-/** 请求体里的领域：没给（不带、null、空串）是 undefined；写法不对是 null；否则是领域标识 */
-function areaOfBody(body: unknown): string | null | undefined {
-  const b = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
-  if (b.area === undefined || b.area === null || b.area === '') return undefined;
-  return typeof b.area === 'string' && AREA_ID_RE.test(b.area) ? b.area : null;
-}
 const areas = () => svc<AreaService>('areas');
 const CREATOR_DECIDES = '按事项判：建立人本人验收、退回；负责人可退回本团队的；持有管理层授予的人代办，是事项上的规则不是角色授权';
 /** 回复席位消息：替人做决定的动作，和验收同一处判（itemDecisionVerdict） */
@@ -118,10 +113,25 @@ function itemView(item: NonNullable<ReturnType<WorkItemService['get']>>, items: 
   const named = deliveries.map(({ team, url }) => ({ team, label: labelOf(team, url) }));
   const display = named.some((d) => d.label)
     ? { target_team_name: named.map(({ team, label }) => label ?? (teamName(team) || team)).join('、') } : {};
-  if (item.area_id) return { ...item, ...display };
+  const provenance = createdByAssistant(item) ? { created_via: 'assistant' } : {};
+  if (item.area_id) return { ...item, ...display, ...provenance };
   const { area_id: _a, area_source: _s, area_reason: _r, ...rest } = item;
-  return { ...rest, ...display };
+  return { ...rest, ...display, ...provenance };
 }
+function createdByAssistant(item: WorkItemRow): boolean {
+  if (item.source_kind !== 'task-center') return false;
+  try { return JSON.parse(item.context).created_via === 'assistant'; } catch { return false; }
+}
+
+/** 这件是不是这个人建的、助理代建的事项（不看现在在不在等过目：撤回权的归属只看这个） */
+function delegatedItemOf(item: WorkItemRow, principal: string | null): boolean {
+  return !!principal && isCreator(item, principal) && createdByAssistant(item);
+}
+/** 现在能不能撤：是本人建的助理代建事项，而且还在等过目 */
+function canWithdrawDelegated(item: WorkItemRow, principal: string | null): boolean {
+  return delegatedItemOf(item, principal) && item.state === 'held';
+}
+
 /** 详情的只增一项：带了领域的事项给领域的标识、名字、怎么来的（chosen / inferred）；没带的不给这一项 */
 function areaView(item: NonNullable<ReturnType<WorkItemService['get']>>): { area?: { id: string; name: string | null; source: string | null } } {
   if (!item.area_id) return {};
@@ -266,13 +276,7 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       // 看不到全部领域的人，领域不存在、撤了一律答 403（和没授予一样），不透露在不在
       const area = areaOfBody(req.body);
       if (area === null) return void res.status(400).json({ error: 'area_invalid', message: '领域标识要是小写字母开头的字母、数字、连字符，最多 48 个字符' });
-      const check = (a: string) => () => {
-        const owner = svc<GrantService>('grants').isOwner(requester);
-        const subject = { owner, seesAll: owner || svc<GrantService>('grants').isBusinessSide(requester), principal: requester };
-        if (areas().decide(subject, 'area.trigger', a).verdict !== 'allow') return { http: 403, code: 'area_trigger_forbidden', message: `在领域 ${a} 里建事项要有这个领域的授予（领域成员、负责人），或者是属主、管理层` };
-        return areas().workGate(a);
-      };
-      const out = arrangeTask(req.body, requester, new Date(), area === undefined ? undefined : { area, check: check(area) });
+      const out = arrangeTask(req.body, requester, new Date(), area === undefined ? undefined : arrangeAreaFor(requester, area));
       res.status(out.status).json(out.body);
       if (out.status === 201 && out.body.held === false) kickWorkbenchEvents();
     })().catch(next);
@@ -293,7 +297,7 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       if (!item || !canSee(item, viewer)) return void res.status(404).json({ error: 'work_item_not_found' });
       // 只增：这个人能做什么（can）、是不是轮到他（turn）、建立人是谁（creator）。判断都在 work-item-access.ts，和各动作接口同一处
       const materialId = svc<WorkItemMaterialService>('workItemMaterial').materialId(id);
-      res.json({ item: { ...itemView(item, items), ...(materialId ? { material_id: materialId } : {}) }, ...areaView(item), due: item.due_at ? item.due_at.slice(0, 10) : null, overdue: overdueOf(item), priority: item.priority, attachments: attachmentsOfEvent(item.source_ref).map((a) => ({ name: a.name, size: a.size, url: `/api/work-items/${id}/attachments/${a.id}`, id: a.id, mime: a.mime, sha256: a.sha256 })), log: items.log(id), ...seatMessagesOf(item), progress: seatProgressOf(item), subitems: seatSubitemsOf(item), asks: seatAsksOf(item), can: canOf(item, viewer), turn: turnOf(item, viewer), creator: creatorOf(item), release_by: releaseBy(item, viewer) });
+      res.json({ item: { ...itemView(item, items), ...(materialId ? { material_id: materialId } : {}) }, ...areaView(item), ...(viewer.person && canWithdrawDelegated(item, viewer.principal) ? { can_withdraw_delegated: true } : {}), due: item.due_at ? item.due_at.slice(0, 10) : null, overdue: overdueOf(item), priority: item.priority, attachments: attachmentsOfEvent(item.source_ref).map((a) => ({ name: a.name, size: a.size, url: `/api/work-items/${id}/attachments/${a.id}`, id: a.id, mime: a.mime, sha256: a.sha256 })), log: items.log(id), ...seatMessagesOf(item), progress: seatProgressOf(item), subitems: seatSubitemsOf(item), asks: seatAsksOf(item), can: canOf(item, viewer), turn: turnOf(item, viewer), creator: creatorOf(item), release_by: releaseBy(item, viewer) });
     })().catch(next);
   });
 
@@ -800,6 +804,49 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       if (!v.ok) return void res.status(v.status).json({ item_id: id, answer, duplicate: false, result: { error: v.error } });
       const out = await decideItemAnswer(id, who.viewer.sub, answer, { reason: b.reason }, v.acting_for);
       res.status(out.status).json({ item_id: id, answer, duplicate: out.duplicate === true, result: out.body });
+    })().catch(next);
+  });
+
+  /**
+   * #1107 问二：建立人撤回助理代建的事项（撤回权只归建立人本人，只限助理代建、还在等过目的）。
+   * 不经管理门（写请求总门只放这一条路径）；认人、同源、主体启用在这里判。撤回和取消还没发出的投递在同一个事务里。
+   *   401 没登录；404 看不到、不是本人建的、不是助理代建（都不说有没有这件）；403 不是启用的人；409 已经放行或撤回过
+   */
+  app.post('/api/work-items/:id/withdraw', { action: 'work-items.withdraw', kind: 'decide', statusNotVerdict: '按事项判：只有建立人本人能撤回助理代建、还在等过目的事项' }, (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (deps.crossOriginDenied(req)) return void res.status(403).json({ error: 'work_items_cross_origin_denied' });
+    const id = String(req.params.id ?? '');
+    if (!ITEM_ID.test(id)) return void res.status(400).json({ error: 'work_item_id_invalid' });
+    (async () => {
+      // 认人只经身份服务；请求体里写的任何「我是谁」都不看
+      const cookie = String(req.headers.cookie ?? '');
+      if (!cookie) return void res.status(401).json({ error: 'work_items_auth_required' });
+      const who = await identity().resolveViewer(cookie);
+      if (!who.ok) return void (sourceDown(who) ? res.status(502).json({ error: IDENTITY_UNAVAILABLE }) : res.status(401).json({ error: 'work_items_auth_required' }));
+      const principal = svc<PrincipalService>('principals').get(who.viewer.sub) as { kind?: string; status?: string } | undefined;
+      if (!principal || principal.kind !== 'person' || principal.status !== 'active') return void res.status(403).json({ error: 'work_items_principal_not_active' });
+      const items = svc<WorkItemService>('workItems');
+      const item = items.get(id);
+      // 不是本人建的、不是助理代建的，和不存在同一句（不说有没有这件事项）
+      if (!item || !delegatedItemOf(item, who.viewer.sub)) return void res.status(404).json({ error: 'work_item_not_found' });
+      // 是本人建的助理代建事项、但已经放行或撤回过：说清楚现在不能撤（409），不和「不存在」混成一句
+      if (!canWithdrawDelegated(item, who.viewer.sub)) return void res.status(409).json({ error: 'work_item_not_held', state: item.state });
+      const taskId = /^task:([1-9]\d*)$/.exec(JSON.parse(item.context).item)?.[1];
+      if (!taskId || !Number.isSafeInteger(Number(taskId))) return void res.status(404).json({ error: 'work_item_not_found' });
+      const actor = who.viewer.sub;
+      try {
+        svc<TaskCenterService>('taskCenter').applyTransition(Number(taskId), 'withdrawn', actor, { status: 'withdrawn' }, () => {
+          // 事务里再判一次：读到事项之后、进事务之前被放行或撤回的，这里拦得住
+          const current = items.get(id);
+          if (!current || !canWithdrawDelegated(current, actor)) throw new HttpError(409, '事项已经过目或撤回', { error: 'work_item_not_held' });
+          const delivery = cancelTaskCenterDeliveries(Number(taskId), actor);
+          if (delivery.cancelled !== 1 || delivery.in_flight !== 0) throw new HttpError(409, '事项已经过目或撤回', { error: 'work_item_not_held' });
+        });
+      } catch (e) {
+        if (e instanceof HttpError && e.status === 409) return void res.status(409).json({ error: 'work_item_not_held', state: items.get(id)?.state ?? null });
+        throw e;
+      }
+      res.json({ item_id: id, state: 'cancelled', withdrawn: true });
     })().catch(next);
   });
 }

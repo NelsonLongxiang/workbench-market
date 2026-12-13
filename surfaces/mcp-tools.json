@@ -54,6 +54,7 @@
   "view_put  write",
   "view_rollback  write",
   "view_versions  read",
+  "work_create  write",
   "work_get  read",
   "work_list  read",
   "workbench_check  write",

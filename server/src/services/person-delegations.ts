@@ -33,11 +33,13 @@ export const DELEGABLE_SCOPES = {
   'ask:answer': [],
   // 看本人安排的事的进度，只读；同样不按台（delegated-work.ts）
   'work:read': [],
+  'work:create': [],
 } as const satisfies Record<string, readonly string[]>;
 export const ASK_SCOPE = 'ask:answer';
 export const WORK_READ_SCOPE = 'work:read';
 /** 不按台给的作用域：只选了这些时不用选台 */
-const BENCHLESS: ReadonlySet<string> = new Set([ASK_SCOPE, WORK_READ_SCOPE]);
+export const WORK_CREATE_SCOPE = 'work:create';
+const BENCHLESS: ReadonlySet<string> = new Set([ASK_SCOPE, WORK_READ_SCOPE, WORK_CREATE_SCOPE]);
 export type DelegableScope = keyof typeof DELEGABLE_SCOPES;
 /** 属主个人令牌里有、但普通人这片不开的作用域（和 owner-personal-tokens.ts 的名字一致） */
 const NOT_DELEGABLE = new Set(['grants', 'report-dimensions']);

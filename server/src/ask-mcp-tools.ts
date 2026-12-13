@@ -20,6 +20,25 @@ export const ASK_TOOL_DEFS: McpToolDef[] = [
     } },
   },
 ];
+export const WORK_CREATE_TOOL = 'work_create';
+export const WORK_CREATE_DEF: McpToolDef = {
+  name: WORK_CREATE_TOOL,
+  category: 'write',
+  description: '凭本人签发的「替我安排事项」委托代建一件待过目的事项。重试使用原 idempotency_key。同一席位收到多人的委托时需指定 delegation_id。',
+  inputSchema: { type: 'object', additionalProperties: false, required: ['title', 'intent', 'deliverable', 'team', 'idempotency_key'], properties: {
+    title: { type: 'string' },
+    intent: { type: 'string' },
+    deliverable: { type: 'string' },
+    team: { type: 'string' },
+    idempotency_key: { type: 'string' },
+    area: { type: 'string' },
+    due: { type: 'string' },
+    object: { type: 'string' },
+    phase: { type: 'string' },
+    priority: { type: 'string' },
+    delegation_id: { type: 'string' },
+  } },
+};
 export const ASK_TOOL_NAMES: ReadonlySet<string> = new Set(ASK_TOOL_DEFS.map((t) => t.name));
 /** 管理员授予、会话申请都用这一句拒 */
 export const ASK_TOOL_NOT_GRANTABLE = 'ask_list、ask_answer 只能凭本人签的代办委托使用（设置页「代办委托」），不能授给会话，也不用申请';
