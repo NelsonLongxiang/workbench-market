@@ -10,16 +10,23 @@
 import type express from 'express';
 import type { HttpService } from '../http.ts';
 import { HttpError } from '../errors.ts';
+import { BENCH_TOOL_DEFS } from '../bench-mcp-tools.ts';
+
+const BENCH_READ_TOOLS = new Set(BENCH_TOOL_DEFS.filter(tool => tool.category === 'read').map(tool => tool.name));
 import { addMcpListStream } from '../mcp-tool-list-bus.ts';
 import { rememberClientInfo, withRequest } from '../mcp-transport-registry.ts';
 
 /** tools/call 没放行时的唯一应答。开头保留 JSON-RPC 的标准说法，已有的客户端按它认 */
 const MCP_CALL_REFUSED = 'Method not found: tools/call。没有这个工具，或本会话没有调它的授权（按台授权的工具还要看是不是给了这个台）。'
   + '调 access_info 查看可用工具与授权状态，用 access_request 申请';
-/** 对在这个台上已经有授权的会话多说一句是哪种（services/bench-mcp.ts 的 benchRefusalReason 判能不能说）。同样是固定的话 */
+/**
+ * 对在这个台上已经有授权的会话明说是哪一种（services/bench-mcp.ts 的 benchRefusalReason 判能不能说）。
+ * 这是工具层的拒绝，不是协议层的「没有这个方法」：按 MCP 规范走 isError，带明确的 code 和原因，
+ * 不再报 -32601（#1484）。话是固定的，不带请求里的任何东西。
+ */
 const MCP_CALL_REFUSED_BECAUSE = {
-  forbidden: 'Method not found: tools/call。forbidden：本会话在这个台上有授权，但不包括这个工具。调 access_info 查看已有的授权，用 access_request 申请',
-  'bench-not-found': 'Method not found: tools/call。bench-not-found：这个台现在没有登记（可能已经下架或删除）。调 access_info 查看现在能用的台',
+  forbidden: { code: 'forbidden', error: '本会话在这个台上有授权，但不包括这个工具。', hint: '调 access_info 查看已有的授权，用 access_request 申请' },
+  'bench-not-found': { code: 'bench-not-found', error: '这个台现在没有登记（可能已经下架或删除）。', hint: '调 access_info 查看现在能用的台' },
 } as const;
 
 type McpSess = { id: number; name: string; grants: string[] };
@@ -102,8 +109,16 @@ export function registerMcpProtocolRoutes(app: HttpService, deps: McpProtocolDep
         // 未授权与不存在同应答——不泄露存在性
         const toolName = msg.params.name;
         const r = await mcpInvokeTool(sess, toolName, msg.params?.arguments, 'mcp', mcpPublicOrigin(req), t0);
-        // 在这个台上没有任何授权的：没授权、台不存在、没有这个工具回同一句，一个字都不随请求变。有别的授权的才分开说（#1484）
-        if (r.kind === 'not_granted') return fail(-32601, r.reason ? MCP_CALL_REFUSED_BECAUSE[r.reason] : MCP_CALL_REFUSED);
+        // 在这个台上没有任何授权的：没授权、台不存在、没有这个工具回同一句，一个字都不随请求变（探不出台在不在）。
+        // 有别的授权的才分清是哪一种：那是工具层的拒绝，走 isError 带明确的 code，不再报 -32601（#1484）
+        if (r.kind === 'not_granted') {
+          if (BENCH_READ_TOOLS.has(toolName)) {
+            const { code, error, hint } = MCP_CALL_REFUSED_BECAUSE[r.reason ?? 'forbidden'];
+            const reason = r.reason ? error : '本会话无权对指定目标调用这个工具。';
+            return res.json({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: `执行失败：${reason}${hint}\n${JSON.stringify({ ok: false, code, error: reason, hint })}` }], isError: true } });
+          }
+          return fail(-32601, r.reason ? `Method not found: tools/call。${r.reason}：${MCP_CALL_REFUSED_BECAUSE[r.reason].error}${MCP_CALL_REFUSED_BECAUSE[r.reason].hint}` : MCP_CALL_REFUSED);
+        }
         if (r.kind === 'ok') {
           // 上游结果已是 MCP 形状（{content,isError?}）→ 原样透传（下游客户端语义无损）；
           // 本地工具结果是业务对象 → 序列化为 text content。紧凑 JSON、不缩进：内容一样，换行和缩进只占上下文（渐进开放第 0 步量出来，access_info 省一半左右）
