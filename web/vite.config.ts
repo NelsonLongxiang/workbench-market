@@ -30,6 +30,8 @@ function onlyForSeatConversation(id: string, getModuleInfo: ModuleInfoOf): boole
 
 export default defineConfig({
   plugins: [react(), wmExtensions(), wmCordisBuildManifest()],
+  // 左上角「数据中心」切换的地址：构建时由 WM_DATA_CENTER_URL 给，编进前端；不给是空串（不显示切换）
+  define: { 'import.meta.env.WM_DATA_CENTER_URL': JSON.stringify(process.env.WM_DATA_CENTER_URL ?? '') },
   resolve: {
     alias: { '@wm/host': HOST_ALIAS },
     // 扩展源码在仓库外：这些依赖一律从本项目解析，保证与宿主同一份（React/Cordis 双实例会直接破坏隔离契约）
