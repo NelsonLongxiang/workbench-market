@@ -26,7 +26,10 @@ export const SCOPES: ScopeDef[] = [
   { key: 'bench:read', label: '读台数据', description: '查询数据、读视图与报告' },
   { key: 'bench:write', label: '写台数据', description: '定义数据集、写入行' },
   { key: 'view', label: '改视图', description: '保存、回滚视图' },
+  { key: 'ask:answer', label: '替我回答提问', description: '别的团队在我安排的事上提问时；不按台' },
 ];
+/** 勾了按台给的事才要选台；只勾「替我回答提问」不用 */
+export const needsBenches = (scopes: readonly string[]): boolean => scopes.some((s) => s !== 'ask:answer');
 export interface ScopeDef { key: string; label: string; description: string }
 export const EMPTY_NEXT_STEP = '还没有能签委托的席位：让团队负责人在团队页把一个席位分给你并标成「你的助理」，它就会出现在这里。';
 export const DEPLOYMENT_OFF_HINT = '如果已经有席位标成了你的助理、这里却没有：可能是这个部署没开「助理席位标记」，请找部署维护方。';
@@ -154,7 +157,7 @@ export function draftProblem(d: DelegationDraft, candidates: readonly CandidateS
   if (!d.seat) return '先选一个你的助理席位';
   if (!candidates.some((c) => c.key === d.seat)) return '选的席位不在你的助理席位里，刷新看看';
   if (!d.scopes.length) return '至少选一项能做的事';
-  if (!d.benches.length) return '至少选一个台（委托是按台给的）';
+  if (needsBenches(d.scopes) && !d.benches.length) return '至少选一个台（委托是按台给的）';
   if (!Number.isInteger(d.days) || d.days < limits.minDays || d.days > limits.maxDays) return '期限在 ' + limits.minDays + ' 到 ' + limits.maxDays + ' 天之间';
   return null;
 }
@@ -165,7 +168,7 @@ export function issueBody(d: DelegationDraft, candidates: readonly CandidateSeat
   return {
     seat: { host: c.host, team: c.team, seat: c.seat, seat_id: c.seat_id },
     scopes: [...new Set(d.scopes)].sort((a, b) => order.indexOf(a) - order.indexOf(b)),
-    benches: [...new Set(d.benches)].sort(),
+    benches: needsBenches(d.scopes) ? [...new Set(d.benches)].sort() : [],
     expires_in_days: d.days,
   };
 }

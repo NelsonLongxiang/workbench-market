@@ -4,6 +4,7 @@
  *  免授权的：权限自助两个（看目录、提申请）；分段读大结果的 result_read（只读得到本会话的结果，读时按原工具再判授权）；
  *  和读技能的三个（skills_list、skill_search、skill_read）——技能里没有业务数据，新来的席位不用等人批就能自学。 */
 import { BENCH_TOOL_DEFS } from './bench-mcp-tools.ts';
+import { ASK_TOOL_DEFS } from './ask-mcp-tools.ts';
 
 export type McpToolCategory = 'read' | 'write' | 'admin';
 
@@ -445,4 +446,5 @@ export const MCP_TOOLS: McpToolDef[] = [
   },
   // ── 数据视图（必须限定到台；定义在 bench-mcp-tools.ts，入口 WM_BENCH_VIEWS 关着时不出现在目录里） ──
   ...BENCH_TOOL_DEFS,
+  ...ASK_TOOL_DEFS,
 ];

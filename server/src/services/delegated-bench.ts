@@ -23,7 +23,7 @@ export const DELEGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** 这个会话此刻是哪些委托的受托人（不是席位主体的会话一份都没有） */
-function delegationsOfSession(sessionId: number, now: number): string[] {
+export function delegationsOfSession(sessionId: number, now: number): string[] {
   if (!svc<TeamService>('teams').assistantMarkEnabled()) return [];
   return (db.prepare(`SELECT d.id AS id FROM a2a_seat_subjects s
     JOIN seat_assignments a ON a.host = s.host AND a.seat_id = s.seat_id AND a.peer_root = s.peer_root AND a.key_fingerprint = s.key_fingerprint AND a.ended_at IS NULL AND a.assistant = 1

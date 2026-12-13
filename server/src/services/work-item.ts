@@ -70,6 +70,8 @@ export type Fact = {
   question?: string;
   ask_id?: string;
   answer?: string;
+  /** #1107：这个动作是本人的助理凭代办委托做的 */
+  via?: 'assistant';
   note?: 'unrouted' | 'untrusted' | 'undispatched' | 'followup' | 'followup-reply' | 'progress' | 'late-result';
   /** 阶段七 R2：note=followup 时席位发来的跟进原文（前 500 字），只用于显示，不参与任何判断 */
   text?: string;

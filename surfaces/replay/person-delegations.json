@@ -95,8 +95,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "152", "etag": "W/\"98-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "delegations": [], "limits": { "default_expires_in_days": 30, "min_expires_in_days": 1, "max_expires_in_days": 90 }, "scopes": ["bench:read", "bench:write", "view"] }
+            "headers": { "content-length": "165", "etag": "W/\"a5-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "delegations": [], "limits": { "default_expires_in_days": 30, "min_expires_in_days": 1, "max_expires_in_days": 90 }, "scopes": ["bench:read", "bench:write", "view", "ask:answer"] }
           }
         },
         {
@@ -202,7 +202,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "486", "etag": "W/\"1e6-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "499", "etag": "W/\"1f3-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "delegations": [
                 {
@@ -223,7 +223,7 @@
                 }
               ],
               "limits": { "default_expires_in_days": 30, "min_expires_in_days": 1, "max_expires_in_days": 90 },
-              "scopes": ["bench:read", "bench:write", "view"]
+              "scopes": ["bench:read", "bench:write", "view", "ask:answer"]
             }
           }
         },
@@ -255,7 +255,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "504", "etag": "W/\"1f8-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "517", "etag": "W/\"205-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "delegations": [
                 {
@@ -276,7 +276,7 @@
                 }
               ],
               "limits": { "default_expires_in_days": 30, "min_expires_in_days": 1, "max_expires_in_days": 90 },
-              "scopes": ["bench:read", "bench:write", "view"]
+              "scopes": ["bench:read", "bench:write", "view", "ask:answer"]
             }
           }
         }
