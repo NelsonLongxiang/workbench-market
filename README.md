@@ -392,6 +392,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   a2a/roster-stats.ts（团队名册入站的结果计数：收下、过期、不认、撞键、来源不是投递过的宿主、验签不过、名片没声明、超长、首行格式不对，各自的次数和最近一次的时间；给 health 的 `a2a.roster`，只出计数和时间、不出对端标识，进程内、重启清零）
   app-data-contract.ts（自产台数据契约：必填/枚举/格式/条件规则（含条件格式）/数组对象逐元素，POST 数据时服务端权威校验）
   app-data-read-scope.ts（#266 D1 首片：自产台列表与附件读取的只读内部 actor-scope 适配层，显式分离主体证据、请求目标与既有守卫裁决，原守卫允许且既有 getApp 成功后才关联稳定台实例，不改现行权限与外部响应）
+  app-dl-tickets.ts（#266 §3.2 单文件下载票：页面侧发票/验票/用尽/过期，绑台与文件，与 MCP 的 download-tickets 是两件事）
   issuance-read-scope.ts（#266 D1b 首片：三条既有令牌/票据发行入口——属主个人令牌、席位换票与 MCP 附件短时下载票——的只读内部归属层，显式分离主体证据、目标与既有裁决，恒带 attributionOnly: true 且不记录凭据原文或磁盘路径，不改现行权限与外部响应）
   app-read-grants.ts（#266 D2a 纯内部层：自产台读面四元组只增授权账本、canRead/canIssue 纯判定函数与只增审计账本，显式拒绝 D1/D1b attributionOnly 归属记录并隔离读写发行与同名重建实例，不接路由、不改现行权限与外部响应）
   app-read-grants-shadow.ts（#266 把 canRead/canIssue 接进读守卫与三条发行入口的对照层，开关 WM_APP_READ_GRANTS_MODE，只计数不裁决）

@@ -61,6 +61,7 @@ async function fixture({personalTokenIssueBroken=false,reportDimCreateBroken=fal
  app.post('/api/a2a/decision-cards/decide',(_req,res)=>res.status(401).json({error:'node_decision_login_required'}));
  app.post('/api/attention/answer',(_req,res)=>attentionBroken?res.status(404).json({error:'attention_item_not_found'}):res.status(403).json({error:'denied'}));
  app.get('/api/apps/:slug/data',(_req,res)=>appDataBroken?res.json({items:[]}):res.status(403).json({error:'app_read_denied'}));
+ app.get('/api/apps/wm-self-probe/files/1', (_req, res) => res.status(401).json({ error: 'login_required' }));
  app.get('/api/workbenches/:id/vars',(_req,res)=>varsMissingBroken?res.status(404).json({error:'workbench not found'}):res.status(403).json({error:'denied'}));
  app.put('/api/sop/runs/:id',(_req,res)=>runWriteBroken?res.status(404).json({error:'run not found'}):res.status(403).json({error:'run_write_denied'}));
  app.get('/api/principals',(_req,res)=>principalsBroken?res.json({principals:[{id:noAuth}]}):res.status(403).json({error:'denied'}));
