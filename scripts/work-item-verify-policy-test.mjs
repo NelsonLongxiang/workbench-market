@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from './owned-script-fixture.mjs';
@@ -412,7 +413,35 @@ try {
     check(p0Row.state === 'done' && badRows === 1, '审计只读：不改事项状态、不加删事实', [p0Row.state, badRows]);
   }
 
-  console.log('七、审计入口权限');
+  console.log('七、终态 90 天边界');
+  {
+    const at = Date.parse('2026-12-01T12:00:00Z');
+    const cutoff = at - 90 * 86_400_000;
+    const seed = async (name, terminalAt, lateReceipt = false) => {
+      const id = await mk(name);
+      execSql("INSERT INTO work_item_log (item_id, fact, fact_source, fact_id, from_state, to_state, at) VALUES (?, 'verify', 'work-item-verify', ?, 'ready', 'done', ?)", id, name, terminalAt);
+      execSql("UPDATE work_items SET state = 'done', updated_at = ? WHERE id = ?", terminalAt, id);
+      if (lateReceipt) {
+        const later = new Date(cutoff + 86_400_000).toISOString();
+        execSql("INSERT INTO work_item_log (item_id, fact, fact_source, fact_id, from_state, to_state, at) VALUES (?, 'receipt', 'fixture', 'late', 'done', 'done', ?)", id, later);
+        execSql('UPDATE work_items SET updated_at = ? WHERE id = ?', later, id);
+      }
+      execSql("INSERT INTO work_item_verify_run_refs (id, item_id, binding_id, binding_revision, run_id, overall, archive_verified, created_at) VALUES (?, ?, 'fixture', 1, ?, 'PASS', 1, ?)", name, id, name, terminalAt);
+      return id;
+    };
+    const sqliteTime = (ms) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+    const due = await seed('retention-at-cutoff', sqliteTime(cutoff), true);
+    const fresh = await seed('retention-after-cutoff', sqliteTime(cutoff + 1_000));
+    const old = await seed('retention-before-cutoff', new Date(cutoff - 1_000).toISOString());
+    const result = JSON.parse(execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e',       "import './src/context.ts'; const { pruneExpiredVerifyRuns, WorkItemVerifyPolicyService } = await import('./src/services/work-item-verify-policy.ts'); const at = Number(process.argv[1]); const removed = pruneExpiredVerifyRuns(at); console.log('RETENTION_RESULT ' + JSON.stringify({ removed, problems: WorkItemVerifyPolicyService.prototype.auditM7(at).problems }));", String(at)],
+      { cwd: join(root, 'server'), env: { PATH: process.env.PATH, DATA_DIR: data, NODE_ENV: 'test' }, encoding: 'utf8' }).split('\n').find(line => line.startsWith('RETENTION_RESULT '))?.slice('RETENTION_RESULT '.length));
+    check(result.removed === 2 && q('SELECT item_id FROM work_item_verify_run_refs WHERE item_id IN (?, ?, ?)', due, fresh, old).map(r => r.item_id).join() === fresh,
+      '同日截止前和恰满 90 天的引用清理，截止后 1 秒的保留，晚到回执不延长保留期', result);
+    check(q("SELECT COUNT(*) AS n FROM work_item_log WHERE item_id = ? AND fact IN ('verify', 'receipt')", due)[0].n === 2
+      && !result.problems.some(p => p.code === 'auto_without_run' && [due, old].includes(p.item_id)), '清理保留事项事实，M7 对同一过期范围免报缺引用', result.problems);
+  }
+
+  console.log('八、审计入口权限');
   {
     const anon = await call('GET', '/api/work-items/verify-audit', {});
     check(anon.status === 401, '无会话 → 401', anon.status);

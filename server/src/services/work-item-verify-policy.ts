@@ -20,7 +20,13 @@ import { svc } from '../context.ts';
 import { TERMINAL, type Fact, type WorkItemService } from './work-item.ts';
 
 const RUN_KEEP_MS = 90 * 86_400_000;
-const expiredRunItem = `w.state IN (${TERMINAL.map(() => '?').join(', ')}) AND w.updated_at <= ?`;
+// 只认成功进入当前终态的状态迁移。晚到回执的同态日志不改变锚点。
+// SQLite 将历史空格格式和 ISO UTC 格式都转换为数值。缺迁移或时间无法解析时保留引用。
+const expiredRunItem = `w.state IN (${TERMINAL.map(() => '?').join(', ')}) AND julianday((
+  SELECT l.at FROM work_item_log l
+  WHERE l.item_id = w.id AND l.rejected = '' AND l.to_state = w.state AND l.from_state <> l.to_state
+  ORDER BY l.seq DESC LIMIT 1
+)) <= julianday(?)`;
 const retentionParams = (at: number) => [...TERMINAL, new Date(at - RUN_KEEP_MS).toISOString()];
 
 export function pruneExpiredVerifyRuns(at = Date.now()): number {
@@ -138,11 +144,11 @@ export class WorkItemVerifyPolicyService extends Service {
    * M7 元验证器（设计 §M7，新写）：只读扫库，核三类不变量，返回问题清单。不修、不写。
    * 每条问题都带上事项与依据（run 引用 id / 事实 id），交给页面或启动自检用。
    */
-  auditM7(): { problems: { code: string; item_id: string; detail: string }[]; checked: number } {
+  auditM7(at = Date.now()): { problems: { code: string; item_id: string; detail: string }[]; checked: number } {
     const problems: { code: string; item_id: string; detail: string }[] = [];
     const doneFacts = db.prepare(
       `SELECT l.item_id, l.fact, l.fact_source, l.fact_id, l.actor, w.priority, (${expiredRunItem}) AS expired FROM work_item_log l JOIN work_items w ON w.id = l.item_id WHERE l.rejected = '' AND l.fact IN ('verify', 'return')`
-    ).all(...retentionParams(Date.now())) as { item_id: string; fact: string; fact_source: string; fact_id: string; actor: string; priority: string; expired: number }[];
+    ).all(...retentionParams(at)) as { item_id: string; fact: string; fact_source: string; fact_id: string; actor: string; priority: string; expired: number }[];
 
     for (const f of doneFacts) {
       const automatic = f.fact_source === AUTO_POLICY_SOURCE;
