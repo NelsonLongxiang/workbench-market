@@ -1,6 +1,7 @@
 import type { OwnerAction, PageOptions, UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { fail, NodeDelegateService, nodeFailure, object, type JsonObject } from './node-delegate.ts';
 import type { SeatKey, TeamService } from './team.ts';
+import { executeConversationDecision, parseConversationDecision } from './conversation-work-decisions.ts';
 
 // Only the actions required by the seat conversation entry point.
 const SEAT_SESSION_SCOPE: readonly OwnerAction[] = Object.freeze([
@@ -54,6 +55,9 @@ export class SeatSessionService extends NodeDelegateService {
         seat: target.seat.seat, seat_id: target.seat.seat_id, action: op.kind, status: result.ok ? 200 : result.status, at: new Date().toISOString() }));
       return result;
     };
+    const decision = op.kind !== 'read' && op.kind !== 'stop' && parseConversationDecision(op.text);
+    const assignment = decision ? this.teams.assistantAssignment(principal, target.seat) : null;
+    if (decision && assignment === null) return audit(fail(403, 'conversation_decision_own_assistant_required', '只接受本人助理会话的指令'));
     const off = this.off();
     if (off) return audit(off);
     const node = this.pin(target.node);
@@ -80,6 +84,14 @@ export class SeatSessionService extends NodeDelegateService {
     }
     const beforeAction = recheck();
     if (!beforeAction) return audit(this.nodeChanged());
+    if (decision && assignment !== null && op.kind !== 'read' && op.kind !== 'stop') {
+      const result = executeConversationDecision({ principal, assignment, session: id, requestId: op.requestId, utterance: op.text }, () => {
+        const current = recheck();
+        return current ? this.teams.assistantAssignment(principal, current.seat) : null;
+      });
+      return audit(result.body.ok === true ? { ...result.body, ok: true, conversation_decision: true } :
+        fail(result.status, String(result.body.error), '指令未执行，请确认事项状态、权限和输入。'));
+    }
     const client = clientFor(beforeAction.actor);
     if (op.kind === 'read') {
       const result = await client.read(id, op.page);

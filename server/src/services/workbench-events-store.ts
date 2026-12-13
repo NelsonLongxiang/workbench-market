@@ -7,6 +7,11 @@ import { db } from '../db.ts';
 
 /** 工作台事件的写事务：BEGIN IMMEDIATE，fn 成功提交，抛错回滚并原样抛出（fn 必须同步） */
 export function inWorkbenchEventTx<T>(fn: () => T): T {
+  if (db.isTransaction) {
+    db.exec('SAVEPOINT workbench_event');
+    try { const out = fn(); db.exec('RELEASE workbench_event'); return out; }
+    catch (error) { db.exec('ROLLBACK TO workbench_event'); db.exec('RELEASE workbench_event'); throw error; }
+  }
   db.exec('BEGIN IMMEDIATE');
   try { const out = fn(); db.exec('COMMIT'); return out; } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
@@ -44,8 +49,17 @@ export function heldDeliveryIds(eventId: string) {
   return db.prepare("SELECT id FROM workbench_event_deliveries WHERE event_id = ? AND status = 'held'").all(eventId);
 }
 
-export function markDeliveryPending(id: SQLInputValue): void {
-  db.prepare("UPDATE workbench_event_deliveries SET status = 'pending', next_at = datetime('now') WHERE id = ?").run(id);
+export function markDeliveryPending(id: SQLInputValue, notBefore = new Date().toISOString().slice(0, 19).replace('T', ' ')): void {
+  db.prepare("UPDATE workbench_event_deliveries SET status = 'pending', next_at = ? WHERE id = ?").run(notBefore, id);
+}
+
+export function holdUnsentRelease(eventId: string, ids: readonly number[], now: string): boolean {
+  if (!ids.length) return false;
+  const placeholders = ids.map(() => '?').join(', ');
+  const eligible = db.prepare("SELECT id FROM workbench_event_deliveries WHERE event_id = ? AND status = 'pending' AND attempts = 0 AND next_at > ? AND id IN (" + placeholders + ')').all(eventId, now, ...ids);
+  if (eligible.length !== ids.length) return false;
+  db.prepare("UPDATE workbench_event_deliveries SET status = 'held' WHERE event_id = ? AND id IN (" + placeholders + ')').run(eventId, ...ids);
+  return true;
 }
 
 export function eventSourceItem(eventId: string) {

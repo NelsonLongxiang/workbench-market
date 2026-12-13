@@ -5,7 +5,7 @@ export type SeatAction = { action: 'steer' | 'queue'; text: string } | { action:
 type SessionEntry = { i: number; role: 'user' | 'assistant'; text: string };
 export type SessionPage = { entries: SessionEntry[]; from: number; to: number; total: number; stale: boolean };
 type SessionProblem = { ok: false; text: string; unavailable: boolean };
-type Result<T> = { ok: true; data: T } | SessionProblem;
+type Result<T> = { ok: true; data: T; decision?: boolean } | SessionProblem;
 const ROUTE = '/api/teams/seat-session';
 const PAGE_SIZE = 20;
 const record = (v: unknown): Record<string, unknown> | null =>
@@ -49,6 +49,11 @@ function problem(status: number, body: Record<string, unknown> | null, writing =
   if (code === 'outbound_off') return { ok: false, text: '对外已断开，暂时无法读取或操作席位会话。', unavailable: true };
   if (status === 401) return { ok: false, text: '请用个人账号重新登录后打开席位会话。', unavailable: true };
   if (code === 'seat_session_no_session') return { ok: false, text: '暂无会话：这个席位在节点上还没有可以打开的会话，等它在节点上开始会话后再来看。', unavailable: true };
+  if (typeof code === 'string' && (/^(work_item_|conversation_)/.test(code) || code === 'reason_required')) {
+    const message = code === 'conversation_release_no_longer_reversible' ? '这次放行已无法撤回，请刷新事项状态。' :
+      code === 'reason_required' ? '请在指令中补上理由。' : '事项指令未执行，请核对事项状态、权限和输入。';
+    return { ok: false, text: message, unavailable: false };
+  }
   if (status === 404 || code === 'seat_session_node_changed') {
     return { ok: false, text: '当前看不到这个席位的会话，请刷新团队页后重新打开。', unavailable: true };
   }
@@ -80,6 +85,13 @@ export async function sendSeatAction(target: SeatTarget, action: SeatAction, sig
   const request_id = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
   const r = await call(ROUTE, signal, { ...target, ...action, request_id });
   if (r.status !== 200 || r.body?.ok !== true) return problem(r.status, r.body, true);
+  if (r.body.conversation_decision === true) {
+    const state = r.body.state === 'held' ? '已撤回放行' : r.body.state === 'delivered' ? '已放行，等待派出' :
+      r.body.state === 'done' ? '已验收' : '已退回';
+    const undo = typeof r.body.undo_command === 'string' && typeof r.body.undo_until === 'string'
+      ? '。派出前可输入 ' + r.body.undo_command + ' 撤回。截止时间 ' + new Date(r.body.undo_until).toLocaleTimeString() : '';
+    return { ok: true, data: state + undo, decision: true };
+  }
   if (action.action === 'stop' && typeof r.body.stopped === 'boolean') {
     return { ok: true, data: r.body.stopped ? '已停止当前轮，队列保留。' : '当前没有可停止的轮次。' };
   }

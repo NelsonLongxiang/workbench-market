@@ -127,9 +127,9 @@ function ChatView(props: ChatViewProps) {
       }),
     ),
     sent.length ? React.createElement('div', { 'data-testid': 'seat-conversation-sent', role: 'status' },
-      React.createElement('div', null, '发出去了，会话里还没看到（点「刷新」更新）：'),
+      React.createElement('div', null, '最近发送与事项操作'),
       React.createElement('ul', null, sent.map((m) => React.createElement('li', { key: m.id, 'data-testid': 'seat-conversation-sent-item' },
-        React.createElement('strong', null, m.how === 'queue' ? '已加入队列' : '已发给当前轮'),
+        React.createElement('strong', null, m.receipt ?? (m.how === 'queue' ? '已加入队列' : '已发给当前轮')),
         React.createElement('div', { style: { whiteSpace: 'pre-wrap' } }, m.text))))) : null,
   );
 }

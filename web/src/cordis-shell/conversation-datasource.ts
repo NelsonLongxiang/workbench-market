@@ -42,7 +42,7 @@ export type ConversationPage = {
   readonly problem?: { readonly text: string; readonly unavailable: boolean };
 };
 
-type Result<T> = { ok: true; data: T } | { ok: false; text: string; unavailable: boolean };
+type Result<T> = { ok: true; data: T; decision?: boolean } | { ok: false; text: string; unavailable: boolean };
 
 const toMessages = (page: SessionPage): readonly ConversationMessage[] =>
   page.entries.map((e) => ({ i: e.i, role: e.role, text: e.text }));

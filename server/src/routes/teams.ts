@@ -39,6 +39,7 @@
  */
 import { actorPrincipal, requestPerson } from '../request-person.ts';
 import type { SeatSessionService } from '../services/seat-sessions.ts';
+import { parseConversationDecision } from '../services/conversation-work-decisions.ts';
 import type express from 'express';
 import type { HttpService } from '../http.ts';
 import { svc } from '../context.ts';
@@ -193,6 +194,9 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
     if (body.action !== 'steer' && body.action !== 'queue') throw new HttpError(400, '未知会话操作', { code: 'seat_session_action_invalid' });
     if (typeof body.text !== 'string' || !body.text.trim() || [...body.text].length > 8000) {
       throw new HttpError(400, '会话输入须为 1 到 8000 字', { code: 'seat_session_text_invalid' });
+    }
+    if (parseConversationDecision(body.text) && !req.headers.origin) {
+      return res.status(403).json({ error: 'conversation_decision_origin_required' });
     }
     return reply(res, await seatSessions().execute(person, seat, { kind: body.action, text: body.text, requestId }));
   }));
