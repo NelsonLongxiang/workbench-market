@@ -228,6 +228,14 @@ try {
   };
   await activateGrant({ principal: sysId, role: 'owner', scope: '*' });
   await activateGrant({ principal: sysId, role: 'management', scope: '*' });
+  // #941 收口①：复跑按台授予。建一张合成台，建事项的 alpha 在台上有写授予，事项建好后显式绑定
+  const benchSlug = 'verify-run-bench';
+  await activateGrant({ principal: 'user:alpha', role: 'dept-member', scope: 'bench:' + benchSlug });
+  // 台面拒管理口令：admin 会话（主体是 sysId）已持属主授予，只带 cookie 登录建台
+  {
+    const made = await call('POST', '/api/bench-views', { ...bvActor(SESSIONS.admin), body: { slug: benchSlug, title: '合成验收台' } });
+    assert.ok(made.status === 201, 'bench create failed: ' + made.text);
+  }
   // 承接团队要可分配：建一条到 dsh/canvas/team-a 的路由绑定（3a 同款做法）
   const bindRes = await call('POST', '/api/bindings', {
     ...browser(SESSIONS.admin),
@@ -252,6 +260,11 @@ try {
     assert.equal(r.status, 201, 'item create failed: ' + r.text);
     const id = r.body.item_id;
     assert.ok(id, 'missing item_id: ' + r.text);
+    // #941 收口①：事项没有可核验来源台，由 alpha（在台上有写授予）显式绑定
+    {
+      const b = await call('POST', `/api/work-items/${id}/verify/bench`, { ...browser(SESSIONS.alpha), body: { bench: benchSlug } });
+      assert.ok(b.status === 201, 'bind verify bench failed: ' + b.text);
+    }
     if (state === 'ready') {
       const cur = q('SELECT state FROM work_items WHERE id = ?', id)[0].state;
       execSql(`INSERT INTO work_item_log (item_id, fact, fact_source, fact_id, from_state, to_state, actor, detail)

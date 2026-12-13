@@ -588,6 +588,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   work-item-spec-check.ts（#941 分片 2c-1：Cordis 服务 `workItemSpecCheck`，在验收专用工作区用 ygl verify trace / export 核判据候选的来源，核过才待确认）
   work-item-verify-model.ts（#941 第 2a 步：目标验收绑定的纯类型定义与只读状态归约、非作者确认校验）
   work-item-verify.ts（#941：Cordis 服务 `workItemVerify`，聚合目标材料、判据绑定/确认与有界 run 引用；登记候选和非作者确认，不改事项状态）
+  work-item-verify-bench.ts（#941：验收台归属与按台授权）
   work-item-verify-policy.ts（#941 分片 3c：自动采纳策略 `workItemVerifyPolicy`——P2/P3 PASS 自动验收、FAIL 自动打回同事项 ≤3、P0/P1 与未核归档从不自动，全部经 items.apply；M7 元验证只读审计）
   work-item-attachments.ts（「安排一件事」的附件：只存引用（名字、类型、大小、sha256、落盘路径）；上传、挂到那一次的事件上（只能挂本人上传、还没挂出去的，每件最多 5 个）、按事件列出）
 server/src/routes/    按域分的路由模块，各带一个注册函数（一个文件一行，按文件名排序）：

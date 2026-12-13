@@ -142,12 +142,28 @@ try {
     const a = await call('POST', `/api/grants/${g.body?.grant?.id}/approve`, {}, {});
     assert.equal(a.status, 200, '合成属主授予失败 ' + JSON.stringify(a.body));
   }
+  // #941 收口①：挂判据按台授予。给事项绑一张合成台，并让负责人 beta 在这张台上有写授予（范围 bench:<台标识>）
+  const benchSlug = 'verify-spec-bench';
+  {
+    // 台面拒管理口令：用有属主授予的 beta 登录建台（beta 在上面刚拿到 owner）
+    // 台面只认登录的人：不带管理口令（带了口令会被当成管理口令先拒）
+    const made = await call('POST', '/api/bench-views', { ...SAME, ...cookie(beta) }, { slug: benchSlug, title: '合成验收台', department: 'sales' });
+    assert.ok(made.status === 201, '建台失败 ' + JSON.stringify(made.body));
+    const g = await call('POST', '/api/grants', {}, { principal: 'user:beta', role: 'dept-member', scope: 'bench:' + benchSlug, reason: '合成：941 按台授予' });
+    assert.ok(g.body?.grant?.id, '按台授予建不起来 ' + JSON.stringify(g.body));
+    await call('POST', `/api/grants/${g.body.grant.id}/submit`, {}, {});
+    const ap = await call('POST', `/api/grants/${g.body.grant.id}/approve`, {}, {});
+    assert.equal(ap.status, 200, '按台授予批不下来 ' + JSON.stringify(ap.body));
+  }
   const seeded = await call('POST', '/api/bindings', { ...SAME, 'x-admin-token': env.ADMIN_TOKEN, cookie: 'session_id=' + admin }, { target_type: 'sop', target_slug: 'task-center', agent_node: TEAM, direction: 'notify', mode: 'read', notify_url: PEER });
   assert.equal(seeded.status, 201, '派单绑定建不起来 ' + JSON.stringify(seeded.body));
 
   const arrange = async (key) => {
     const r = await call('POST', '/api/work-items', { ...SAME, ...cookie(alpha) }, { title: '合成事项 ' + key, intent: '合成目标 ' + key, deliverable: '合成交付', team: TEAM, idempotency_key: 'verify-spec-' + key });
     assert.equal(r.status, 201, JSON.stringify(r.body));
+    // #941 收口①：事项没有可核验来源台（task-center 事件），建好后由负责人 beta 显式绑到合成台（beta 在台上有写授予）
+    const b = await call('POST', `/api/work-items/${r.body.item_id}/verify/bench`, { ...SAME, ...TOKEN, ...cookie(beta) }, { bench: benchSlug });
+    assert.ok(b.status === 201, '绑验收台失败 ' + JSON.stringify([b.status, b.body]));
     return r.body.item_id;
   };
   const goalOf = async (id) => (await call('GET', `/api/work-items/${id}/verify`, { ...SAME, ...cookie(beta) })).body.goal;
