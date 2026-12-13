@@ -141,6 +141,18 @@ function areaView(item: NonNullable<ReturnType<WorkItemService['get']>>): { area
   return { area: { id: item.area_id, name: areas().get(item.area_id)?.name ?? null, source: item.area_source } };
 }
 
+function verifyRunVerdict(item: WorkItemRow, viewer: Awaited<ReturnType<typeof workItemViewer>>, target: ReturnType<typeof verifyBenchOf>) {
+  const principal = viewer.principal;
+  if (!principal) return { ok: false, status: 403, error: 'work_item_verify_identity_required' } as const;
+  const verdict = itemDecisionVerdict(item, { ...viewer, admin: false, management: holdsManagementGrant(principal) }, 'verify');
+  if (!verdict.ok) return verdict;
+  if (target && !benchScopedAllows(principal, target.bench, 'run')) {
+    return { ok: false, status: 403, error: 'work_item_verify_bench_forbidden' } as const;
+  }
+  if (item.state !== 'ready') return { ok: false, status: 409, error: 'item_not_ready', retryable: false } as const;
+  return verdict;
+}
+
 export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps): void {
   const rememberActor = actorResolver({ adminTokenOk: deps.adminTokenOk });
   // 列表：GET /api/work-items?state=&object=&phase=&limit=&cursor=。可见范围和详情同一个判断（管理员看全部，别人只看自己是建立人的），
@@ -328,7 +340,7 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
         freeze_manifest: item.state === 'ready' && verifyManifestFreezer(item, viewer),
       }, confirmerCurrent(verify), who, target && benchScopedAllows(who, target.bench, 'report') ? target.slug : null);
       // run_verify：ready + 持事项验收权 + 台上复跑的按台授权（和 POST .../verify/runs 同一判法）
-      const runAllowed = item.state === 'ready' && !!who && !!target && itemDecisionVerdict(item, { ...viewer, admin: false, management: holdsManagementGrant(who) }, 'verify').ok && benchScopedAllows(who, target.bench, 'run');
+      const runAllowed = verifyRunVerdict(item, viewer, target).ok;
       const canReadReport = !!target && benchScopedAllows(who, target.bench, 'report');
       const manifest = view.latest_manifest;
       res.json({
@@ -564,14 +576,12 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
     (async () => {
       const who = await verifyWriter(req, res, id);
       if (!who) return;
-      const verdict = itemDecisionVerdict(who.item, { ...who.viewer, admin: false, management: holdsManagementGrant(who.principal) }, 'verify');
-      if (!verdict.ok) return void res.status(verdict.status).json({ error: verdict.error });
-      // 事项已有验收台时，复跑还要该台的按台授权；还没有验收台的（存量事项）沿用上面事项自己的验收权，不另加门
-      const benchOk = verifyBenchOf(who.item);
-      if (benchOk?.bench && !benchScopedAllows(who.principal, benchOk.bench, 'run')) return void res.status(403).json({ error: 'work_item_verify_bench_forbidden' });
+      const target = verifyBenchOf(who.item);
+      const verdict = verifyRunVerdict(who.item, who.viewer, target);
+      if (!verdict.ok) return void res.status(verdict.status).json({ error: verdict.error, ...('retryable' in verdict ? { retryable: verdict.retryable } : {}) });
       const result = await svc<WorkItemVerifyService>('workItemVerify').triggerEvidenceRun(
         who.item,
-        { runBy: who.principal, idempotencyKey: key, bench: benchOk?.bench ? benchOk.slug : '' },
+        { runBy: who.principal, idempotencyKey: key, bench: target?.slug ?? '' },
         confirmerCurrent(svc<WorkItemVerifyService>('workItemVerify')),
       );
       if (!result.ok) {

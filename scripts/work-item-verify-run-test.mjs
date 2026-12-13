@@ -274,6 +274,23 @@ try {
     return id;
   };
 
+  {
+    const id = await mk('验收台失效');
+    const auth = browser(SESSIONS.alpha);
+    const path = `/api/work-items/${id}/verify`;
+    const before = await call('GET', path, auth);
+    assert.equal(before.body?.actions?.run_verify, true);
+    execSql("INSERT INTO work_item_verify_benches (item_id, bench, bound_by, bound_at) VALUES (?, 'synthetic-deleted-bench', 'user:alpha', datetime('now'))", id);
+    const view = await call('GET', path, auth);
+    assert.equal(view.status, 200);
+    assert.equal(view.body.bench.status, 'deleted');
+    assert.equal(view.body.actions.run_verify, false);
+    assert.equal(view.body.actions.submit_spec, false);
+    assert.deepEqual(view.body.bench_grants, { spec: false, run: false, report: false });
+    const run = await call('POST', path + '/runs', { ...auth, body: {} });
+    check(run.status === 403 && run.body?.error === 'work_item_verify_bench_forbidden', '验收台失效时 GET 关闭三项台权限且 POST 拒绝复跑', run.body);
+  }
+
   const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
   const uploadAttachment = async (session, name, content) => {
     const buf = Buffer.from(content, 'utf8');

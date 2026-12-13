@@ -19,7 +19,8 @@
     "POST /api/work-items/:id/verify/spec",
     "POST /api/work-items/:id/verify/spec/:bindingId/confirm",
     "POST /api/work-items/:id/verify/manifests",
-    "POST /api/work-items/:id/verify/runs"
+    "POST /api/work-items/:id/verify/runs",
+    "POST /api/work-items/:id/verify/bench"
   ],
   "exempt": [
     { "route": "POST /api/work-items/:id/decision", "class": "normal", "why": "正常应答要一件「等验收」的事项：今天没有 HTTP 入口能把事项推到等验收，seed 只能插草稿。正常的验收、退回由 scripts/work-item-creator-test.mjs 起实例、经事项服务造 ready 来测", "shown_by": "creator/decide-not-ready" },
@@ -32,6 +33,7 @@
     { "route": "POST /api/work-items/:id/verify/spec/:bindingId/confirm", "class": "normal", "why": "正常确认要事项交给的团队有名册和负责人、材料已在验收专用工作区冻结（挂候选），确认还要来源已核和确认人授予：回放的固定身份和 seed 造不出这些。正常路径、自审拒绝、摘要失配由 scripts/work-item-verify-spec-test.mjs 起实例测", "shown_by": "creator/confirm-token-only" },
     { "route": "POST /api/work-items/:id/verify/manifests", "class": "normal", "why": "正常冻结交付清单要事项处于 ready、承接团队有名册与负责人（或具 verify 业务验收权）且已有落盘附件或冻结报告：回放的固定身份和 seed 造不出这些。正常冻结、幂等重放、越权/篡改拒收由 scripts/work-item-verify-manifest-test.mjs 起实例测", "shown_by": "creator/manifest-token-only" },
     { "route": "POST /api/work-items/:id/verify/runs", "class": "normal", "why": "正常触发机器预检要事项处于 ready、有被采用的绑定与冻结清单，且要真实跑一次 CLI：回放的固定身份和 seed 造不出这些。正常触发、幂等复用、结果归类与失败可重试由 scripts/work-item-verify-run-test.mjs 起实例测", "shown_by": "creator/run-anonymous" },
+    { "route": "POST /api/work-items/:id/verify/bench", "class": "normal", "why": "成功绑定需要已登记验收台和按台授予，由 scripts/work-item-verify-manifest-test.mjs 覆盖", "shown_by": "creator/bench-invalid-id" },
     { "route": "GET /api/work-items/verify-audit", "class": "invalid", "why": "这个接口不收任何参数（query 与体都不读），没有参数非法的情形", "shown_by": "admin/audit-admin" },
     { "route": "POST /api/work-items/:id/withdraw", "class": "normal", "why": "正常撤回要一件助理代建（凭本人的 work:create 委托经 MCP 建成）、还在等过目的事项：seed 造不出代建来源。本人撤回、非本人自建的不能撤、已放行的 409、投递行 cancelled 由 scripts/delegated-work-create-test.mjs 起实例、经真的换席位令牌和签委托来测", "shown_by": "creator/withdraw-self-created" }
   ],
@@ -383,7 +385,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "402", "etag": "W/\"192-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "472", "etag": "W/\"1d8-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "item_id": "wi_replay_alpha",
               "execution_enabled": false,
@@ -395,7 +397,9 @@
               "latest_manifest": null,
               "manifest_count": 0,
               "runs": [],
-              "actions": { "submit_spec": false, "confirm_spec": false, "freeze_manifest": false, "run_verify": false }
+              "actions": { "submit_spec": false, "confirm_spec": false, "freeze_manifest": false, "run_verify": false },
+              "bench": null,
+              "bench_grants": { "spec": false, "run": false, "report": false }
             }
           }
         },
@@ -568,7 +572,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "402", "etag": "W/\"192-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "472", "etag": "W/\"1d8-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "item_id": "wi_replay_alpha",
               "execution_enabled": false,
@@ -580,7 +584,9 @@
               "latest_manifest": null,
               "manifest_count": 0,
               "runs": [],
-              "actions": { "submit_spec": false, "confirm_spec": false, "freeze_manifest": false, "run_verify": false }
+              "actions": { "submit_spec": false, "confirm_spec": false, "freeze_manifest": false, "run_verify": false },
+              "bench": null,
+              "bench_grants": { "spec": false, "run": false, "report": false }
             }
           }
         },
@@ -1261,6 +1267,35 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "42", "etag": "W/\"2a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": { "error": "manifest_attachment_id_invalid" }
+          }
+        },
+        {
+          "id": "bench-anonymous",
+          "route": "POST /api/work-items/:id/verify/bench",
+          "class": "unauthorized",
+          "request": { "method": "POST", "path": "/api/work-items/wi_replay_alpha/verify/bench", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin" }, "json": { "bench": "synthetic-bench" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "36", "etag": "W/\"24-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "work_items_auth_required" }
+          }
+        },
+        {
+          "id": "bench-invalid-id",
+          "route": "POST /api/work-items/:id/verify/bench",
+          "class": "invalid",
+          "request": {
+            "method": "POST",
+            "path": "/api/work-items/invalid/verify/bench",
+            "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "bench": "synthetic-bench" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "32", "etag": "W/\"20-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "work_item_id_invalid" }
           }
         },
         {
