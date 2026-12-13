@@ -15,6 +15,8 @@ import { rosterHostOfRoot, rosterSeatById } from './services/a2a-roster.ts';
 import { relationOf } from './team-relation.ts';
 import { canDispatchWithoutReview } from './work-item-access.ts';
 import { ATTACHMENTS_PER_ITEM, bindAttachments, ownUnbound } from './services/work-item-attachments.ts';
+import { AREA_ID_RE, type AreaService } from './services/area.ts';
+import type { GrantService } from './services/grant.ts';
 import type { WorkItemMaterialService } from './services/work-item-material.ts';
 
 export const taskCenterSteps = [
@@ -117,7 +119,26 @@ function directedSeat(team: string, notifyUrl: string, seatId: string, requester
  */
 export type ArrangeArea = { area: string; check: () => { http: number; code: string; message: string } | null };
 
-export function arrangeTask(raw: unknown, requester: string, now: Date = new Date(), area?: ArrangeArea): ArrangeOutcome {
+/** 请求体里的领域：没给（不带、null、空串）是 undefined；写法不对是 null；否则是领域标识 */
+export function areaOfBody(body: unknown): string | null | undefined {
+  const b = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
+  if (b.area === undefined || b.area === null || b.area === '') return undefined;
+  return typeof b.area === 'string' && AREA_ID_RE.test(b.area) ? b.area : null;
+}
+export function arrangeAreaFor(requester: string, area: string): ArrangeArea {
+  return { area, check: () => {
+    const grants = svc<GrantService>('grants');
+    const owner = grants.isOwner(requester);
+    const areas = svc<AreaService>('areas');
+    if (areas.decide({ owner, seesAll: owner || grants.isBusinessSide(requester), principal: requester }, 'area.trigger', area).verdict !== 'allow') {
+      return { http: 403, code: 'area_trigger_forbidden', message: `在领域 ${area} 里建事项要有这个领域的授予（领域成员、负责人），或者是属主、管理层` };
+    }
+    return areas.workGate(area);
+  } };
+}
+
+type ArrangeDelegation = { id: string; check: () => boolean };
+export function arrangeTask(raw: unknown, requester: string, now: Date = new Date(), area?: ArrangeArea, delegation?: ArrangeDelegation): ArrangeOutcome {
   const b = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
   const str = (k: string) => (typeof b[k] === 'string' ? (b[k] as string).trim() : b[k] === undefined || b[k] === null ? '' : null);
   const bad = (error: string, extra: Record<string, unknown> = {}): ArrangeOutcome => ({ status: 400, body: { error, ...extra } });
@@ -159,7 +180,7 @@ export function arrangeTask(raw: unknown, requester: string, now: Date = new Dat
   const rawAtt = b.attachments === undefined || b.attachments === null ? [] : b.attachments;
   if (!Array.isArray(rawAtt) || rawAtt.length > ATTACHMENTS_PER_ITEM || !rawAtt.every((x) => Number.isSafeInteger(x) && (x as number) > 0) || new Set(rawAtt).size !== rawAtt.length) return bad('attachments_invalid', { max: ATTACHMENTS_PER_ITEM });
   const attIds = (rawAtt as number[]).slice().sort((x, y) => x - y);
-  const payload = JSON.stringify({ title: v.title, intent: v.intent, deliverable: v.deliverable, team, object: v.object, phase: v.phase, due, review, ...(cockpitId ? { cockpit_id: cockpitId } : {}), ...(priority ? { priority } : {}), ...(seatId ? { seat_id: seatId } : {}), ...(attIds.length ? { attachments: attIds } : {}), ...(area ? { area: area.area } : {}) });
+  const payload = JSON.stringify({ title: v.title, intent: v.intent, deliverable: v.deliverable, team, object: v.object, phase: v.phase, due, review, ...(cockpitId ? { cockpit_id: cockpitId } : {}), ...(priority ? { priority } : {}), ...(seatId ? { seat_id: seatId } : {}), ...(attIds.length ? { attachments: attIds } : {}), ...(area ? { area: area.area } : {}), ...(delegation ? { delegation_id: delegation.id } : {}) });
   const sha = createHash('sha256').update(payload, 'utf8').digest('hex');
   const tasks = svc<TaskCenterService>('taskCenter');
   const items = svc<WorkItemService>('workItems');
@@ -169,6 +190,15 @@ export function arrangeTask(raw: unknown, requester: string, now: Date = new Dat
   };
   tasks.arrangeBegin();
   try {
+    // A revoked or reassigned delegation cannot even replay a previous creation result.
+    if (delegation && !delegation.check()) {
+      tasks.arrangeRollback();
+      return { status: 403, body: { error: 'work_create_delegation_required' } };
+    }
+    if (delegation && area) {
+      const no = area.check();
+      if (no) { tasks.arrangeRollback(); return { status: no.http, body: { error: no.code, message: no.message } }; }
+    }
     const prev = tasks.arrangeRequest(requester, key);
     if (prev) {
       tasks.arrangeRollback();
@@ -176,7 +206,7 @@ export function arrangeTask(raw: unknown, requester: string, now: Date = new Dat
       return { status: 200, body: view(prev.task_id, prev.event_id, true) };
     }
     // 领域：鉴权和门只在这里判一次（查过幂等键、还没有任何写入）
-    if (area) {
+    if (area && !delegation) {
       const no = area.check();
       if (no) { tasks.arrangeRollback(); return { status: no.http, body: { error: no.code, message: no.message } }; }
     }
@@ -197,7 +227,7 @@ export function arrangeTask(raw: unknown, requester: string, now: Date = new Dat
     const reviewNow = pinned ? (pinned.handoff === 'own-seat' ? b.review === true : false) : review;
     const centerOn = taskCenterPolicy().agent_dispatch_enabled;
     const releaseWithoutReview = centerOn && !pinned && canDispatchWithoutReview(requester, team, target.notify_url);
-    const direct = releaseWithoutReview || (!reviewNow && centerOn && limits.staffDirect);
+    const direct = !delegation && (releaseWithoutReview || (!reviewNow && centerOn && limits.staffDirect));
     const at = sqlTime(now);
     const taskId = tasks.insertArranged({ title: v.title, payload, sha256: sha, requester, dispatch: direct, at });
     const fields: Record<string, unknown> = { title: v.title, intent: v.intent, references: '', deliverable: v.deliverable, target: team, due };
@@ -208,7 +238,7 @@ export function arrangeTask(raw: unknown, requester: string, now: Date = new Dat
         ...(attRows.length ? { attachments: attRows.map((a) => ({ id: a.id, name: a.name, mime: a.mime, size: a.size, sha256: a.sha256 })) } : {}),
         ...(pinned ? { handoff: pinned.handoff, reviewBy: pinned.handoff === 'own-seat' && reviewNow ? 'requester' as const : '' as const, directedSeatId: seatId } : {}),
         ...(directed?.fallback ? { directedFallback: { seat_id: seatId, reason: 'peer_not_declared' } } : {}),
-        ...(releaseWithoutReview ? { submitReason: '派单人有放行权，免过目' } : {}) },
+        ...(delegation ? { assistantDelegationId: delegation.id, submitReason: '助理代建，等待过目' } : releaseWithoutReview ? { submitReason: '派单人有放行权，免过目' } : {}) },
     });
     if (attIds.length && bindAttachments(attIds, requester, eventId, now.toISOString()) !== attIds.length) throw new Error('附件挂到事件上没有全部成功');
     if (area && !items.setArea(itemIdForEvent(eventId), area.area, 'chosen', '')) throw new Error('事项没有落到领域上');

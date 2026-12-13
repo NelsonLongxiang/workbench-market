@@ -12,7 +12,8 @@ import { createStartupSecurityProbe, isStartupProbeRequest, TEST_ENV_WAITS } fro
 import { decisionCardsByPersonSelfCheck } from './attention-providers.ts';
 import { delegatedTool } from './services/delegated-bench.ts';
 import { delegatedAskTool, runAskTool } from './delegated-asks.ts';
-import { ASK_TOOL_NAMES, ASK_TOOL_NOT_GRANTABLE } from './ask-mcp-tools.ts';
+import { delegatedCreateTool, runDelegatedCreate } from './delegated-create.ts';
+import { DELEGATED_TOOL_NAMES, WORK_CREATE_TOOL, ASK_TOOL_NOT_GRANTABLE } from './ask-mcp-tools.ts';
 import { clientIp, createLoginGate, loginGateMode, trustedProxies, trustedProxyCheck } from './login-gate.ts';
 import { identity, sourceDown } from './identity.ts';
 import { warnOffboardedOdoo } from './retired-env.ts';
@@ -3771,7 +3772,7 @@ function resolveGrants(raw: unknown[], held: string[], registered: Set<string>):
     const name = g as string;
     // 数据视图的工具不经这里授予：台里是业务数据，由台的管理层在台上批（/api/bench-views/<台>/mcp-grants）
     if (BENCH_GRANT_RE.test(name) || BENCH_TOOL_NAMES.has(parseGrant(name).tool)) bad(`${parseGrant(name).tool.split('@')[0]} 是数据视图的工具，必须限定到台，由台的管理层在台上授予，不经 MCP 网关页`);
-    if (ASK_TOOL_NAMES.has(parseGrant(name).tool)) bad(ASK_TOOL_NOT_GRANTABLE);
+    if (DELEGATED_TOOL_NAMES.has(parseGrant(name).tool)) bad(ASK_TOOL_NOT_GRANTABLE);
     const scoped = parseGrant(name);
     if (scoped.wid !== null) { // #452 / #474 工具@台：工具须支持按台授权、台须存在；已持有但台已删除的剔除，上游暂不可用时保留
       if (!registered.has(scoped.tool)) {
@@ -4037,7 +4038,7 @@ async function mcpAccessTool(name: string, args: any, sess: McpSess | null, orig
   const known = new Set(catalog.map((t) => t.name));
   // 数据视图的工具：必须写成 工具@bench:台，一次一个台，不和别的工具混着申请；交给台的管理层批
   const benchAsk = (raw as unknown[]).map((t) => (typeof t === 'string' ? BENCH_GRANT_RE.exec(t) : null));
-  if ((raw as unknown[]).some((t) => typeof t === 'string' && ASK_TOOL_NAMES.has(parseGrant(t).tool.split('@')[0]))) bad(ASK_TOOL_NOT_GRANTABLE);
+  if ((raw as unknown[]).some((t) => typeof t === 'string' && DELEGATED_TOOL_NAMES.has(parseGrant(t).tool.split('@')[0]))) bad(ASK_TOOL_NOT_GRANTABLE);
   const bare = (raw as unknown[]).find((t): t is string => typeof t === 'string' && BENCH_TOOL_NAMES.has(parseGrant(t).tool.split('@')[0]) && !BENCH_GRANT_RE.test(t));
   if (BENCH_VIEWS.on && bare !== undefined) bad(`${bare.split('@')[0]} 是数据视图的工具，必须限定到台：写成 ${bare.split('@')[0]}@bench:<台的标识>（读也一样）`);
   if (BENCH_VIEWS.on && benchAsk.some((m) => m && BENCH_TOOL_NAMES.has(m[1]))) {
@@ -4137,7 +4138,7 @@ function mcpAudit(sess: McpSess | null, channel: McpChannel, method: string, too
 /** 会话对某工具的授权范围（#452）：'all'＝免授权/全局授权/网关关；台 id 集合＝只授权了 工具@台；null＝无权 */
 function mcpToolScope(sess: McpSess | null, toolName: string): 'all' | Set<number> | null {
   // 数据视图的工具不看会话的 grants，也不因为网关关了就放开：只认 services/bench-mcp.ts 里按台记的授予（mcpInvokeTool 里另核）
-  if (BENCH_TOOL_NAMES.has(toolName) || ASK_TOOL_NAMES.has(toolName)) return null;
+  if (BENCH_TOOL_NAMES.has(toolName) || DELEGATED_TOOL_NAMES.has(toolName)) return null;
   if (!sess || MCP_EXEMPT_TOOLS.has(toolName) || (!toolName.includes('@') && sess.grants.includes(toolName))) return 'all'; // 全局授权只认不带 @ 的工具名
   if (!isScopableTool(toolName)) return null;
   const ids = new Set<number>();
@@ -4149,7 +4150,7 @@ function mcpToolGranted(sess: McpSess | null, toolName: string): boolean {
   // 数据视图的工具：在任何一个台上有授予就算（列目录用；具体哪个台在调用时核）
   if (BENCH_TOOL_NAMES.has(toolName)) return BENCH_VIEWS.on && !!sess && (benchGrantsOf(sess.id).has(toolName) || delegatedTool(sess.id, toolName));
   // #1107：只看此刻有没有带「回答提问」的有效委托
-  if (ASK_TOOL_NAMES.has(toolName)) return !!sess && delegatedAskTool(sess.id);
+  if (DELEGATED_TOOL_NAMES.has(toolName)) return !!sess && (toolName === WORK_CREATE_TOOL ? delegatedCreateTool(sess.id) : delegatedAskTool(sess.id));
   return mcpToolScope(sess, toolName) !== null;
 }
 /** 台库的错对外的样子：代号、说明、细目；内部错误只有固定的一句，原始的错进日志 */
@@ -4252,10 +4253,12 @@ async function mcpInvokeTool(sess: McpSess | null, toolName: string, args: any, 
       return { kind: 'ok', out: await invokeCapability(sess, args.target, args.args, channel === 'mcp' ? 'mcp-invoke' : 'rest', origin), upstream: false };
     } catch (error) { return { kind: 'error', error, upstream: false }; }
   }
-  if (ASK_TOOL_NAMES.has(toolName)) {
+  if (DELEGATED_TOOL_NAMES.has(toolName)) {
     // #1107：只凭本人签的代办委托用，不看会话的 grants，网关关着也不放开
     try {
-      const out = sess ? await runAskTool(sess.id, toolName, args) : null;
+      const out = sess
+        ? toolName === WORK_CREATE_TOOL ? runDelegatedCreate(sess.id, args) : await runAskTool(sess.id, toolName, args)
+        : null;
       if (out === null) {
         mcpAudit(sess, channel, 'tools/call', toolName, false, 'not granted: delegation', Date.now() - t0, args);
         return { kind: 'not_granted' };

@@ -98,6 +98,7 @@ interface EventCore {
   publisher?: string | null;
   /** 8f-2：requester 是怎么认出来的。'ticket' = 台页面带回的提交人票据，服务端验过（对外的 submitter_kind 照旧 unverified） */
   via?: 'ticket';
+  assistantDelegationId?: string;
   /** 「安排一件事」：挂在哪条线、哪一步。只记在 recorded 那一行，事项建出来时取（不进发给接收方的信封） */
   object?: string;
   phase?: string;
@@ -134,7 +135,7 @@ function recordEvent(core: EventCore, targets: Target[], routed: 'target' | 'def
   const eventId = 'wbe-' + randomBytes(8).toString('hex');
   const createdAt = new Date().toISOString();
   insertWorkbenchEvent(eventId, core.source, core.workbench, core.item, core.contextId, core.submitterKind, core.submitter, core.formVersion, core.dataSha256, core.dispatch ? 1 : 0, routed);
-  log(eventId, null, 'market', 'recorded', { source: core.source, routed, submitter_kind: core.submitterKind, targets: targets.length, ...(core.requester ? { requester: core.requester } : {}), ...(core.via ? { via: core.via } : {}), ...(core.publisher ? { publisher: core.publisher } : {}), ...(core.object ? { object: core.object } : {}), ...(core.phase ? { phase: core.phase } : {}),
+  log(eventId, null, 'market', 'recorded', { source: core.source, routed, submitter_kind: core.submitterKind, targets: targets.length, ...(core.requester ? { requester: core.requester } : {}), ...(core.via ? { via: core.via } : {}), ...(core.assistantDelegationId ? { created_via: 'assistant', delegation_id: core.assistantDelegationId } : {}), ...(core.publisher ? { publisher: core.publisher } : {}), ...(core.object ? { object: core.object } : {}), ...(core.phase ? { phase: core.phase } : {}),
     ...(core.handoff ? { handoff: core.handoff, review_by: core.reviewBy ?? (held ? 'lead' : '') } : {}), ...(core.directedSeatId ? { directed_seat_id: core.directedSeatId } : {}), ...(core.cockpitId ? { cockpit_id: core.cockpitId } : {}), ...(core.directedFallback ? { directed_fallback: core.directedFallback } : {}), ...(core.due ? { due: core.due } : {}), ...(core.priority ? { priority: core.priority } : {}) });
   const envelope = envelopeOf(eventId, createdAt);
   for (const t of targets) {
@@ -165,6 +166,7 @@ export function recordTaskCenterEvent(task: { id: number; data: Record<string, u
     /** 优先级（调用方已经核过是 P0～P3）；不给就是缺省 P2，recorded 里不写 */
     priority?: string;
     submitReason?: string;
+    assistantDelegationId?: string;
     /** 附件（只带引用）：信封里列名字、类型、大小、sha256 和取件地址，内容不进正文 */
     attachments?: { id: number; name: string; mime: string; size: number; sha256: string }[] } }): string {
   const targets = assignableTeams().filter((t) => t.agent_node === task.arranged.team);
@@ -180,6 +182,7 @@ export function recordTaskCenterEvent(task: { id: number; data: Record<string, u
     ...(task.arranged.cockpitId ? { cockpitId: task.arranged.cockpitId } : {}),
     ...(task.arranged.priority ? { priority: task.arranged.priority } : {}),
     submitReason: task.arranged.submitReason,
+    assistantDelegationId: task.arranged.assistantDelegationId,
     ...(task.arranged.directedFallback ? { directedFallback: task.arranged.directedFallback } : {}),
   };
   const fields: Record<string, unknown> = { id: task.id };

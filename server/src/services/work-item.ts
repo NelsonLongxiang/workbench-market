@@ -809,7 +809,7 @@ export class WorkItemService extends Service {
       const createdBy = creator ?? (event.submitter_kind !== 'unverified' && /^[^:\s]+:\S/.test(who) ? who : `${event.submitter_kind}:${who || 'unknown'}`);
       const derived = derivedOf(event);
       // 「安排一件事」：挂在哪条线、哪一步，记在 recorded 那一行里（只在新建时取，存量没有这两项）
-      let rec: { object?: unknown; phase?: unknown; handoff?: unknown; review_by?: unknown; directed_seat_id?: unknown; cockpit_id?: unknown; due?: unknown; priority?: unknown } = {};
+      let rec: { object?: unknown; phase?: unknown; handoff?: unknown; review_by?: unknown; directed_seat_id?: unknown; cockpit_id?: unknown; due?: unknown; priority?: unknown; created_via?: unknown } = {};
       try { rec = JSON.parse(recorded.detail || '{}'); } catch { /* 坏的 detail 当没有 */ }
       const tag = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 200) : '');
       this.insertItem(itemId, {
@@ -817,7 +817,7 @@ export class WorkItemService extends Service {
         ...handoffOf(rec), cockpit_id: cockpitOf(rec.cockpit_id), due_at: lastDueOf(rows) ?? dueAtOf(rec.due),
         priority: lastPriorityOf(rows) ?? priorityOf(rec.priority) ?? DEFAULT_PRIORITY,
         source_kind: event.source as SourceKind, source_ref: event.event_id, event_id: event.id,
-        context: { workbench: event.workbench, item: event.item, context_id: event.context_id, submitter_kind: event.submitter_kind, ...(creator && event.submitter_kind === 'unverified' ? { submitter_via: 'ticket' } : {}) },
+        context: { workbench: event.workbench, item: event.item, context_id: event.context_id, submitter_kind: event.submitter_kind, ...(event.source === 'task-center' && recorded.actor === 'market' && rec.created_via === 'assistant' ? { created_via: 'assistant' } : {}), ...(creator && event.submitter_kind === 'unverified' ? { submitter_via: 'ticket' } : {}) },
       }, { source: EVENT_FACT_SOURCE, id: String(recorded.id) }, event.created_at);
       if (event.routed === 'unrouted') this.applyLocked(itemId, { kind: 'note', note: 'unrouted', source: EVENT_FACT_SOURCE, id: `${recorded.id}:unrouted`, actor: 'market' });
     }

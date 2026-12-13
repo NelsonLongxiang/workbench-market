@@ -27,10 +27,10 @@ import { setWorkItemDue, setWorkItemPriority } from '../api';
 import { NO_NAMES, cleanSeatName, lifecycleNames, lineName, rosterNames, stageName, withRoster, type Names } from '../names';
 import { actorLabel, seatLabel, askerLabel, textOf, who, PROGRESS_STATE, TERMINAL, creatorLabel, hiddenInTimeline, artifactHref, artifactsFromLog, mergeArtifacts, askAnswerBody, initialChoice, lastAskAnswered, parseArtifacts, pendingFor, progressLine, stateHint, type Artifact, type SeatAsk, type SeatProgress } from '../work-item-view';
 
-type Item = { id: string; title: string; state: string; created_by: string; creator_principal?: string | null; created_at: string; updated_at: string; source_kind: string; source_ref: string; target_team: string; target_team_name?: string; seat: string; eval: string; eval_reason: string; progress_summary: string; receipt_outcome: string; object: string; phase: string; open_asks: string; outputs: string; evidence: string };
+type Item = { created_via?: string; id: string; title: string; state: string; created_by: string; creator_principal?: string | null; created_at: string; updated_at: string; source_kind: string; source_ref: string; target_team: string; target_team_name?: string; seat: string; eval: string; eval_reason: string; progress_summary: string; receipt_outcome: string; object: string; phase: string; open_asks: string; outputs: string; evidence: string };
 
 type SeatMessage = { id: number; sender: string; peer: string; text: string; truncated: boolean; at: string; status: 'unread' | 'read' | 'replied' | 'over-cap' };
-type Data = { item: Item; log: LogRow[]; messages?: SeatMessage[]; unread?: number; progress?: SeatProgress | null; asks?: SeatAsk[]; subitems?: unknown; can?: unknown; turn?: unknown; creator?: unknown;
+type Data = { can_withdraw_delegated?: boolean; item: Item; log: LogRow[]; messages?: SeatMessage[]; unread?: number; progress?: SeatProgress | null; asks?: SeatAsk[]; subitems?: unknown; can?: unknown; turn?: unknown; creator?: unknown;
   /** #733：期限、过期、附件在最外层，和 item 平级（旧服务端没有这几个键） */
   due?: string | null; overdue?: boolean; attachments?: unknown };
 const MSG_STATUS: Record<SeatMessage['status'], { label: string; color: string }> = {
@@ -252,6 +252,7 @@ function PriorityLine({ itemId, priority, editable, onSaved }: { itemId: string;
 }
 
 export default function WorkItem() {
+  const { message, modal } = App.useApp();
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const [data, setData] = useState<Data | null>(null);
@@ -322,6 +323,20 @@ export default function WorkItem() {
           <Card title={<Space size={8} wrap>{stateTag(item.state, viewer)}{endedLine(item.state, item.updated_at, Date.now()) && <Typography.Text type="secondary" className="wm-caption" data-testid="work-item-ended">{endedLine(item.state, item.updated_at, Date.now())}</Typography.Text>}</Space>} data-testid="work-item-summary">
             <Flex vertical gap="small">
               {hint && <Alert type={hint.type} showIcon message={hint.text} data-testid="work-item-hint" />}
+              {item.created_via === 'assistant' && <Space wrap>
+                <Tag>助理代建</Tag>
+                {data?.can_withdraw_delegated && <Button size="small" danger onClick={() => modal.confirm({
+                  title: '撤回这件事项？', okText: '撤回', cancelText: '取消',
+                  onOk: async () => {
+                    try {
+                      const result = await postCreatorDecision(id, 'withdraw', '');
+                      if (result.status !== 200) throw Error(result.body.message || '撤回未成功，请刷新后重试');
+                      void message.success('事项已撤回');
+                    } catch (error) { void message.error(error instanceof Error ? error.message : '撤回未成功'); }
+                    await load();
+                  },
+                })}>撤回事项</Button>}
+              </Space>}
               <Descriptions column={2} size="small" items={[
                 { key: 'seat', label: '承接', children: seatLine(item, tickets, (team) => item.target_team_name || teamLabel(team)) || '—' },
                 { key: 'team', label: '派给', children: item.target_team_name || teamLabel(item.target_team) || '—' },

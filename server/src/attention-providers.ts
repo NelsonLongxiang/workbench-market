@@ -59,6 +59,7 @@ import { browserMarked, rawLoopback } from './surfaces.ts';
 import { teamName } from './team-relation.ts';
 import { delegatedBenchSelfCheck } from './services/delegated-bench.ts';
 import { delegatedAskSelfCheck } from './delegated-asks.ts';
+import { delegatedCreateTool } from './delegated-create.ts';
 import { assigneeColumnPresent, confirmableHere, fromOwnAssistant, proposerLabel, routedByRole, waitingCardsForPrincipal, waitingDecisionCards } from './services/a2a-decision-cards.ts';
 import type { NodeDecisionService } from './services/node-decisions.ts';
 import { canRelease, canSee, creatorOf, holdsManagementGrant, isManagement, itemDecisionVerdict, requestViewer, stuckGoesTo, TERMINAL_STATES, turnOf, type WorkItemViewer } from './work-item-access.ts';
@@ -120,6 +121,7 @@ export function decisionCardsByPersonSelfCheck(): { ok: boolean; reason: string 
     // #1107：回答提问的两个工具只给凭委托的席位
     const asks = delegatedAskSelfCheck();
     if (!asks.ok) return asks;
+    if (delegatedCreateTool(-1)) return { ok: false, reason: 'delegated-work-create-open-to-anyone' };
     return { ok: true, reason: null };
   } catch (e) { return { ok: false, reason: (e as Error)?.message?.slice(0, 120) || 'error' }; }
 }
