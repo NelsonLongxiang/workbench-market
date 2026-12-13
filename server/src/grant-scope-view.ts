@@ -3,7 +3,9 @@ import { svc } from './context.ts';
 import type { AreaService } from './services/area.ts';
 import type { DepartmentService } from './services/department.ts';
 
-export type ScopeEffect = 'all' | 'area' | 'dept' | 'none';
+import { getBench } from './services/bench-registry.ts';
+
+export type ScopeEffect = 'all' | 'area' | 'dept' | 'bench' | 'none';
 /** 范围给人看的两样（授予页照这个显示，以服务端判定为准）：
  *  scope_name：部门范围给部门名、领域范围给领域名（撤了的领域照样给名字，状态看 scope_effect 和领域本身）；读不到、别的范围给 null。
  *    能读到这条授予的人就能看到名字：授予本身已经露了部门、领域的标识，名字不多露什么。
@@ -16,6 +18,11 @@ export function scopeView(scope: string): { scope_name: string | null; scope_eff
   if (s === '*') return { scope_name: null, scope_effect: 'all' };
   const area = /^area:(.+)$/.exec(s);
   if (area) return { scope_name: svc<AreaService>('areas').get(area[1])?.name ?? null, scope_effect: 'area' };
+  if (s.startsWith('bench:')) {
+    const slug = s.slice(6);
+    const bench = getBench(slug);
+    return { scope_name: bench?.title ?? slug, scope_effect: bench ? 'bench' : 'none' };
+  }
   if (s.startsWith('dept:')) return { scope_name: svc<DepartmentService>('departments').scopeName(s), scope_effect: 'dept' };
   return { scope_name: null, scope_effect: 'none' };
 }

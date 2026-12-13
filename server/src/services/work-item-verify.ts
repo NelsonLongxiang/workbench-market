@@ -100,6 +100,7 @@ type SpecConfirmationRow = {
 };
 
 type RunRefRow = {
+  bench: string;
   item_id: string;
   run_by: string;
   idempotency_key: string;
@@ -408,6 +409,7 @@ export type FreezeManifestResult =
 /** #941 分片 3b（§7.5）：手动触发的机器预检入参。只收触发人主体与幂等键；不收路径、home、CLI 参数或回调。 */
 export interface TriggerEvidenceRunInput {
   runBy: string;
+  bench: string;
   idempotencyKey?: string;
 }
 
@@ -470,6 +472,7 @@ export class WorkItemVerifyService extends Service {
     // 逐条核 bench-store.report-read，读不了的只留总数（report_count 原值）不回条目。
     // 读不出主体（管理口令、本机命令行）按既有报告读接口同一判法处理：报告条目同样不给。
     viewerPrincipal?: string | null,
+    reportBench: string | null = null,
   ): WorkItemVerifyView {
     const sub = db.prepare(
       'SELECT item_id, payload_sha256, material_id, attempts, next_at FROM work_item_verify_submissions WHERE item_id = ?'
@@ -544,10 +547,10 @@ export class WorkItemVerifyService extends Service {
       SELECT id, binding_id, binding_revision, manifest_revision, manifest_digest, run_id,
              overall, failed_count, archive_sha256, archive_verified, policy_priority, adoption_status, created_at
       FROM work_item_verify_run_refs
-      WHERE item_id = ?
+      WHERE item_id = ? AND bench = ?
       ORDER BY created_at DESC, id DESC
       LIMIT ?
-    `).all(item.id, MAX_VERIFY_RUN_REFS) as RunRefRow[];
+    `).all(item.id, reportBench, MAX_VERIFY_RUN_REFS) as RunRefRow[];
 
     // 有 active 行但确认人已不作数：停止采用（unverified），要重新挂、重新确认；确认记录和历史保留
     // 确认人不作数之后重挂了新修订：新修订在核对或待确认时，如实显示它的状态（checking_spec / pending_confirm），不再停在 unverified
@@ -930,10 +933,10 @@ export class WorkItemVerifyService extends Service {
     const idempotencyKey = input.idempotencyKey ?? '';
     if (idempotencyKey !== '') {
       const dup = db.prepare(
-        'SELECT id, binding_id, binding_revision, manifest_revision, manifest_digest, run_id, overall, failed_count, archive_sha256, archive_verified, policy_priority, adoption_status, run_by, idempotency_key, created_at, item_id FROM work_item_verify_run_refs WHERE item_id = ? AND idempotency_key = ? LIMIT 1'
+        'SELECT id, binding_id, binding_revision, manifest_revision, manifest_digest, run_id, overall, failed_count, archive_sha256, archive_verified, policy_priority, adoption_status, run_by, idempotency_key, created_at, item_id, bench FROM work_item_verify_run_refs WHERE item_id = ? AND idempotency_key = ? LIMIT 1'
       ).get(item.id, idempotencyKey) as RunRefRow | undefined;
       if (dup) {
-        const same = dup.binding_id === activeBinding.id && dup.manifest_revision === manifestRow.revision && dup.run_by === input.runBy;
+        const same = dup.binding_id === activeBinding.id && dup.manifest_revision === manifestRow.revision && dup.run_by === input.runBy && dup.bench === input.bench;
         if (!same) return { ok: false, code: 'idempotency_conflict' };
         return { ok: true, run: toRunRefView(dup), reused: true };
       }
@@ -1046,11 +1049,11 @@ export class WorkItemVerifyService extends Service {
         db.prepare(`
           INSERT INTO work_item_verify_run_refs (
             id, item_id, binding_id, binding_revision, manifest_revision, manifest_digest, run_id, overall, failed_count,
-            archive_sha256, archive_verified, policy_priority, adoption_status, run_by, idempotency_key, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)
+            archive_sha256, archive_verified, policy_priority, adoption_status, run_by, idempotency_key, created_at, bench
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
         `).run(
           refId, item.id, activeBinding.id, activeBinding.revision, manifestRow.revision, manifestRow.digest,
-          cliRunId, overall, failedCount, archiveSha, archiveVerified, adoptionStatus, input.runBy, idempotencyKey, at,
+          cliRunId, overall, failedCount, archiveSha, archiveVerified, adoptionStatus, input.runBy, idempotencyKey, at, input.bench,
         );
       } catch (error) {
         // 幂等键部分唯一索引兜底并发：同键撞上时读回先落的那行，一致则复用，不一致冲突。
@@ -1058,7 +1061,7 @@ export class WorkItemVerifyService extends Service {
         const winner = db.prepare('SELECT * FROM work_item_verify_run_refs WHERE item_id = ? AND idempotency_key = ? LIMIT 1')
           .get(item.id, idempotencyKey) as RunRefRow | undefined;
         if (!winner) throw error;
-        const same = winner.binding_id === activeBinding.id && winner.manifest_revision === manifestRow.revision && winner.run_by === input.runBy;
+        const same = winner.binding_id === activeBinding.id && winner.manifest_revision === manifestRow.revision && winner.run_by === input.runBy && winner.bench === input.bench;
         if (!same) return { ok: false, code: 'idempotency_conflict' };
         return { ok: true, run: toRunRefView(winner), reused: true };
       }

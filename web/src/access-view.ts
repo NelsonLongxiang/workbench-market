@@ -8,7 +8,7 @@
 
 export type GrantStatus = 'draft' | 'pending' | 'active' | 'revoked' | 'expired';
 /** 范围起不起作用（服务端判定为准）：all 范围是全部；area 在这个领域里；dept 只在数据视图和经验库里；none 统一判定还不认（台、流程、工具、对象、只限自己） */
-export type ScopeEffect = 'all' | 'area' | 'dept' | 'none';
+export type ScopeEffect = 'all' | 'area' | 'dept' | 'bench' | 'none';
 export interface Grant {
   id: number; principal_id: string; role: string; scope: string; expires_at: number | null; reason: string; status: GrantStatus;
   created_by: string; approved_by: string | null; created_at: number; updated_at: number; source?: 'manual' | 'migration';
@@ -80,7 +80,7 @@ export const SCOPE_DEPT_NOTE = '只在数据视图和经验库里起作用';
 /** 这个范围起不起作用：照服务端给的 scope_effect；没带的旧应答按「* 才算」（不会因为缺字段放宽） */
 export function scopeEffectOf(g: { scope?: unknown; scope_effect?: unknown }): ScopeEffect {
   const e = g.scope_effect;
-  if (e === 'all' || e === 'area' || e === 'dept' || e === 'none') return e;
+  if (e === 'all' || e === 'area' || e === 'dept' || e === 'bench' || e === 'none') return e;
   return String(g.scope ?? '').trim() === '*' ? 'all' : 'none';
 }
 /** 生效中的授予，范围统一判定还不认：标「尚未生效」。一条授予只显示一个状态——标了「尚未生效」就不再说「生效中」 */
@@ -381,7 +381,7 @@ export function myRolesOf(me: unknown): MyRole[] | null {
   return (m.roles as MyRole[]).filter((r) => r && typeof r.id === 'string')
     .map((r) => ({ id: r.id, name: typeof r.name === 'string' && r.name.trim() ? r.name.trim() : r.id, scope: String(r.scope ?? '*'), expires_at: typeof r.expires_at === 'number' ? r.expires_at : null,
       ...(typeof r.scope_name === 'string' && r.scope_name.trim() ? { scope_name: r.scope_name.trim() } : {}),
-      ...(r.scope_effect === 'all' || r.scope_effect === 'area' || r.scope_effect === 'dept' || r.scope_effect === 'none' ? { scope_effect: r.scope_effect } : {}) }));
+      ...(r.scope_effect === 'all' || r.scope_effect === 'area' || r.scope_effect === 'dept' || r.scope_effect === 'bench' || r.scope_effect === 'none' ? { scope_effect: r.scope_effect } : {}) }));
 }
 
 /** 主体、角色、矩阵三个读接口只给能管的人（服务端那边是「管理」类动作）。认出了人、又明知他没有管理权的，页面就不去问，

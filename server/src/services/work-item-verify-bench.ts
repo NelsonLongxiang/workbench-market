@@ -35,12 +35,12 @@ const sourceBenchOf = (item: { source_kind: string; context: string }): string |
  * 这件事项的验收台：显式绑定优先（最新一行），否则来源台；台没登记时返回 null（不猜、不回落到别的台）。
  * bound 说明台是来源还是显式绑定。
  */
-export function verifyBenchOf(item: { id: string; source_kind: string; context: string }): { bench: BenchEntry; bound: 'source' | 'explicit' } | null {
+export function verifyBenchOf(item: { id: string; source_kind: string; context: string }): { slug: string; bench: BenchEntry | null; bound: 'source' | 'explicit' } | null {
   const explicit = db.prepare('SELECT bench FROM work_item_verify_benches WHERE item_id = ? ORDER BY seq DESC LIMIT 1').get(item.id) as { bench: string } | undefined;
   const slug = explicit?.bench ?? sourceBenchOf(item);
   if (!slug) return null;
   const bench = getBench(slug);
-  return bench ? { bench, bound: explicit ? 'explicit' : 'source' } : null;
+  return { slug, bench, bound: explicit ? 'explicit' : 'source' };
 }
 
 /** 绑一次验收台（只增）：最新一行已是这张台时幂等；换绑是追加新一行，旧行留痕 */
@@ -55,14 +55,14 @@ export function bindVerifyBench(itemId: string, bench: string, principal: string
  * 按台授权（只认授予，judgment.ts 的 benchVerdict）：范围正好是 bench:<台标识> 的生效授予，角色展开后盖住这项动作和它的类别。
  * 范围「全部」的不算——按台授予就是只认这一台；全局放行由调用方按原来的入口另判。只给人。
  */
-export function benchScopedAllows(principal: string | null, bench: BenchEntry, action: VerifyBenchAction): boolean {
-  if (!principal) return false;
+export function benchScopedAllows(principal: string | null, bench: BenchEntry | null, action: VerifyBenchAction): boolean {
+  if (!principal || !bench) return false;
   const name = VERIFY_BENCH_ACTIONS[action];
   return benchVerdict({ principal, action: name, kind: scopedKind(name) ?? 'write', bench: bench.slug }).verdict === 'allow';
 }
 
 /** 读面用：这个人在这张验收台上三项操作各自的按台授权；没有台就都是 false */
-export function verifyBenchGrants(principal: string | null, target: { bench: BenchEntry } | null): Record<VerifyBenchAction, boolean> {
+export function verifyBenchGrants(principal: string | null, target: { bench: BenchEntry | null } | null): Record<VerifyBenchAction, boolean> {
   if (!principal || !target) return { spec: false, run: false, report: false };
   return { spec: benchScopedAllows(principal, target.bench, 'spec'), run: benchScopedAllows(principal, target.bench, 'run'), report: benchScopedAllows(principal, target.bench, 'report') };
 }

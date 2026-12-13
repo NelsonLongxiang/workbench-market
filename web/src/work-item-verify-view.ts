@@ -70,6 +70,8 @@ export interface WorkItemVerifySummary {
   latest_binding: WorkItemVerifyBinding | null;
   binding_count: number;
   runs: WorkItemVerifyRunRef[];
+  bench?: { title: string; deleted: boolean };
+  bench_grants?: { spec: boolean; run: boolean; report: boolean };
 }
 
 const GOAL_STATUSES = new Set<string>(['frozen', 'pending', 'failed', 'not_submitted']);
@@ -180,8 +182,12 @@ export function parseWorkItemVerifySummary(raw: unknown): WorkItemVerifySummary 
   }
   const binding_count = typeof o.binding_count === 'number' && Number.isInteger(o.binding_count) && o.binding_count >= 0 ? o.binding_count : 0;
   const attempts = typeof goalRaw.attempts === 'number' && Number.isInteger(goalRaw.attempts) && goalRaw.attempts >= 0 ? goalRaw.attempts : 0;
+  const bench = o.bench as Record<string, unknown> | null;
+  const grants = o.bench_grants as Record<string, unknown> | null;
   return {
     item_id,
+    ...(bench && str(bench.title) ? { bench: { title: str(bench.title), deleted: bench.status === 'deleted' } } : {}),
+    ...(grants ? { bench_grants: { spec: grants.spec === true, run: grants.run === true, report: grants.report === true } } : {}),
     execution_enabled: o.execution_enabled === true,
     machine_state: machine_state as VerifyMachineState,
     goal: {
@@ -200,7 +206,7 @@ export function parseWorkItemVerifySummary(raw: unknown): WorkItemVerifySummary 
 /** 只有已有冻结/待交目标材料、判据绑定或验收引用时才在事项页画出卡片，避免存量空白事项多出噪音。 */
 export function hasVerifySummaryContent(summary: WorkItemVerifySummary | null | undefined): boolean {
   if (!summary) return false;
-  return summary.goal.status !== 'not_submitted' || summary.active_binding !== null || summary.latest_binding !== null || summary.runs.length > 0;
+  return !!summary.bench || summary.goal.status !== 'not_submitted' || summary.active_binding !== null || summary.latest_binding !== null || summary.runs.length > 0;
 }
 
 export interface VerifyUnjudgedNotice {

@@ -321,12 +321,12 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       const verify = svc<WorkItemVerifyService>('workItemVerify');
       const who = viewer.principal;
       const target = verifyBenchOf(item);
-      const scopeName = target ? scopeView(`bench:${target.bench.slug}`) : null;
+      const scopeName = target ? scopeView(`bench:${target.slug}`) : null;
       const view = verify.read(item, {
         submit_spec: verifySpecSubmitter(item, viewer) && verify.frozenGoal(id) !== null && !!target && benchScopedAllows(who, target.bench, 'spec'),
         confirm_spec: !!who && verifySpecConfirmer(item, viewer, verify.confirmers()) !== null && verify.confirmable(id, who, confirmerCurrent(verify)),
         freeze_manifest: item.state === 'ready' && verifyManifestFreezer(item, viewer),
-      }, confirmerCurrent(verify), who);
+      }, confirmerCurrent(verify), who, target && benchScopedAllows(who, target.bench, 'report') ? target.slug : null);
       // run_verify：ready + 持事项验收权 + 台上复跑的按台授权（和 POST .../verify/runs 同一判法）
       const runAllowed = item.state === 'ready' && !!who && !!target && itemDecisionVerdict(item, { ...viewer, admin: false, management: holdsManagementGrant(who) }, 'verify').ok && benchScopedAllows(who, target.bench, 'run');
       const canReadReport = !!target && benchScopedAllows(who, target.bench, 'report');
@@ -336,11 +336,11 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
         runs: canReadReport ? view.runs : [],
         latest_manifest: manifest ? {
           ...manifest,
-          items: manifest.items.filter((entry) => entry.kind !== 'report' || (canReadReport && entry.bench === target?.bench.slug)),
+          items: manifest.items.filter((entry) => entry.kind !== 'report' || (canReadReport && entry.bench === target?.slug)),
         } : null,
         actions: { ...view.actions, run_verify: runAllowed },
         // #941 收口①：验收台与三项操作的按台授权（沿用 #1293 的展示：scope_effect 按范围前缀给）
-        bench: target ? { slug: target.bench.slug, title: target.bench.title, bound: target.bound, scope: `bench:${target.bench.slug}`, scope_name: scopeName?.scope_name ?? null, scope_effect: scopeName?.scope_effect ?? 'none' } : null,
+        bench: target ? { slug: target.slug, title: target.bench?.title ?? target.slug, status: target.bench ? 'ok' : 'deleted', bound: target.bound, scope: `bench:${target.slug}`, scope_name: scopeName?.scope_name ?? null, scope_effect: scopeName?.scope_effect ?? 'none' } : null,
         bench_grants: verifyBenchGrants(who, target),
       });
     })().catch(next);
@@ -366,7 +366,7 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       // 来源台是服务端核过的，不覆盖
       const cur = verifyBenchOf(who.item);
       if (cur?.bound === 'source') return void res.status(409).json({ error: 'work_item_verify_bench_from_source' });
-      if (cur && cur.bench.slug !== slug) return void res.status(409).json({ error: 'work_item_verify_bench_already_bound' });
+      if (cur && cur.slug !== slug) return void res.status(409).json({ error: 'work_item_verify_bench_already_bound' });
       if (!benchScopedAllows(who.principal, bench, 'spec')) return void res.status(403).json({ error: 'work_item_verify_bench_forbidden' });
       bindVerifyBench(who.item.id, bench.slug, who.principal);
       res.status(201).json({ bench: { slug: bench.slug, title: bench.title, bound: 'explicit' } });
@@ -570,7 +570,7 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       if (!benchOk || !benchScopedAllows(who.principal, benchOk.bench, 'run')) return void res.status(403).json({ error: 'work_item_verify_bench_forbidden' });
       const result = await svc<WorkItemVerifyService>('workItemVerify').triggerEvidenceRun(
         who.item,
-        { runBy: who.principal, idempotencyKey: key },
+        { runBy: who.principal, idempotencyKey: key, bench: benchOk.slug },
         confirmerCurrent(svc<WorkItemVerifyService>('workItemVerify')),
       );
       if (!result.ok) {

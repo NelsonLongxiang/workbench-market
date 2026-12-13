@@ -1635,6 +1635,7 @@ CREATE TRIGGER IF NOT EXISTS wi_verify_benches_no_replace BEFORE INSERT ON work_
 // #941 分片 3b（§7.5）：run 引用补触发人与幂等键。旧库补列只补一次（addColumnIfMissing，两进程同时升级也不会撞 duplicate column）；
 // 幂等键的部分唯一索引用 IF NOT EXISTS 兜底，新库与升级库同一形状。
 addColumnIfMissing('work_item_verify_run_refs', "run_by TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('work_item_verify_run_refs', "bench TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('work_item_verify_run_refs', "idempotency_key TEXT NOT NULL DEFAULT ''");
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_wi_verify_runs_idem ON work_item_verify_run_refs (item_id, idempotency_key) WHERE idempotency_key <> ''");
 

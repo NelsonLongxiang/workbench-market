@@ -1327,7 +1327,8 @@
       "adoption_status TEXT NOT NULL DEFAULT 'evidence_only'",
       "run_by TEXT NOT NULL DEFAULT ''",
       "idempotency_key TEXT NOT NULL DEFAULT ''",
-      "created_at TEXT NOT NULL"
+      "created_at TEXT NOT NULL",
+      "bench TEXT NOT NULL DEFAULT ''"
     ],
     "work_item_verify_spec_bindings": [
       "id TEXT PK",

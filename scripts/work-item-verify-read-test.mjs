@@ -251,11 +251,7 @@ try {
     assert.equal(active.body.active_binding?.id, 'bind_r1');
     assert.equal(active.body.active_binding?.confirmation?.confirmed_by, 'user:alpha');
     assert.equal(active.body.binding_count, 1);
-    assert.equal(active.body.runs.length, 10, 'run 引用应限制在 10 条以内');
-    assert.equal(active.body.runs[0].run_id, 'run_12', '最新 run 排最前');
-    assert.equal(active.body.runs[0].overall, 'PASS');
-    assert.equal('report_body' in active.body.runs[0], false);
-    assert.equal('path' in active.body.runs[0], false);
+    assert.deepEqual(active.body.runs, [], '历史运行缺少台归属，不返回');
 
     // 2f. 修订号失配（binding 升为 revision=2，确认行仍停在 revision=1）：
     //     确认查询必须按 (binding_id, revision) 精确匹配，不透出旧修订确认且降级 unverified

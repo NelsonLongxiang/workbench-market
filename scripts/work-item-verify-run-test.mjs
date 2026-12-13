@@ -362,6 +362,15 @@ try {
     check(run.body?.run?.adoption_status === 'evidence_only', 'adoption_status 恒 evidence_only（不采纳、不写事实）', run.body?.run?.adoption_status);
     check(run.body?.run?.failed_count === 0, 'failed_count 来自报告 summary.fail', run.body?.run?.failed_count);
 
+    const runRef = run.body.run.id;
+    check(q('SELECT bench FROM work_item_verify_run_refs WHERE id = ?', runRef)[0]?.bench === benchSlug, '运行引用记录服务端选定的验收台');
+    for (const [id, bench] of [['foreign-ref', 'other-bench'], ['legacy-ref', '']]) {
+      execSql("INSERT INTO work_item_verify_run_refs (id, item_id, binding_id, binding_revision, run_id, overall, created_at, bench) VALUES (?, ?, 'fixture', 1, ?, 'PASS', ?, ?)", id, itemId, id, new Date().toISOString(), bench);
+    }
+    const scoped = await call('GET', `/api/work-items/${itemId}/verify`, browser(SESSIONS.alpha));
+    check(scoped.status === 200 && scoped.body.runs.map(r => r.id).join() === runRef, '只返回当前台的运行引用', scoped.body.runs);
+    execSql("DELETE FROM work_item_verify_run_refs WHERE id IN ('foreign-ref', 'legacy-ref')");
+
     const calls = readCalls();
     const runCall = calls.find((c) => c.phase === 'run');
     const archiveCall = calls.find((c) => c.phase === 'archive');
