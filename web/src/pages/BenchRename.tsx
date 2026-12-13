@@ -1,58 +1,25 @@
 /** 视图台页面顶栏的「改名」（#905）：只有入口说 can.rename 的人看得到（和 PUT /title 同一个判法，只有管理层）。
- *  点开时记下当时看到的台名，提交带 base_title：别人在这之间改过，服务端回 409，照它的说法提示，给「重新读一次」。
- *  对话框开着的时候，页面在后台重新取了入口（切回标签页等），输入框不跟着变；只有点了「重新读一次」、而且这一次真取到了，才换成新名字。 */
-import { useState } from 'react';
-import { Alert, Button, Input, Modal, Space } from 'antd';
+ *  #1108 对话框试点：这里只留触发入口。点开时把「当时看到的入口」交给对话框（提交带 base_title：别人在这之间改过，
+ *  服务端回 409，照它的说法提示，给「重新读一次」——这些都在对话框本体 BenchRenameDialog 里，行为和之前一样）。 */
+import { useEffect, useRef } from 'react';
+import { Button } from 'antd';
 import { EditOutlined } from '@ant-design/icons';
-import { renameBenchTitle, type BenchEntry } from '../api';
-import { reloadOutcome, renameOutcome, showFromCard } from '../bench-page-view';
+import type { BenchEntry } from '../api';
+import { useDialog } from '../cordis-shell/ShellContext';
 
-export default function BenchRename({ cardId, entry, refreshEntry }: { cardId: string; entry: BenchEntry; refreshEntry: () => Promise<BenchEntry | null> }) {
-  const [open, setOpen] = useState(false);
-  const [value, setValue] = useState('');
-  const [base, setBase] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ type: 'success' | 'info' | 'warning' | 'error'; text: string; reload?: boolean } | null>(null);
+/** 改台名对话框的参数：点开那一刻页面手上的东西。对话框开着时页面后台重取了入口，这里的 entry 不跟着变（和之前一样）。 */
+export interface BenchRenameParams {
+  readonly cardId: string;
+  readonly entry: BenchEntry;
+  readonly refreshEntry: () => Promise<BenchEntry | null>;
+}
+
+export default function BenchRename({ cardId, entry, refreshEntry }: BenchRenameParams) {
   if (!entry.can.rename) return null;
-  const show = () => { setValue(entry.bench.title); setBase(entry.bench.title); setMsg(null); setOpen(true); };
-  const send = async (body: { title?: string; from_card?: true }) => {
-    setBusy(true);
-    const r = await renameBenchTitle(cardId, { ...body, base_title: base });
-    const out = renameOutcome(r.status, r.body);
-    setBusy(false);
-    if (out.kind === 'ok') {
-      if (!out.changed) { setMsg({ type: 'info', text: '名字没变' }); return; }
-      setOpen(false); void refreshEntry();
-      return;
-    }
-    setMsg({ type: out.kind === 'conflict' ? 'warning' : 'error', text: out.text, reload: out.kind === 'conflict' });
-  };
-  // 「重新读一次」：等这一次取完，取到了才把输入框和 base 换成新名字（这是用户要的覆盖）；没取到只说一句，输入框不动
-  const reload = async () => {
-    const out = reloadOutcome(await refreshEntry());
-    if (out.title !== null) { setValue(out.title); setBase(out.title); }
-    setMsg({ type: out.type, text: out.text, reload: out.title === null });
-  };
-  const trimmed = value.trim();
-  return (
-    <>
-      <Button type="text" size="small" icon={<EditOutlined />} onClick={show} data-testid="bench-page-rename">改名</Button>
-      <Modal open={open} title="改台名" onCancel={() => setOpen(false)} destroyOnClose maskClosable={!busy} data-testid="bench-rename-dialog"
-        footer={[
-          showFromCard(entry)
-            ? <Button key="card" disabled={busy} onClick={() => void send({ from_card: true })} data-testid="bench-rename-from-card">用卡片现在的名字（{entry.bench.card_title}）</Button>
-            : null,
-          <Button key="cancel" disabled={busy} onClick={() => setOpen(false)}>取消</Button>,
-          <Button key="ok" type="primary" loading={busy} disabled={!trimmed || trimmed.length > 64} onClick={() => void send({ title: trimmed })} data-testid="bench-rename-save">保存</Button>,
-        ]}>
-        <Space direction="vertical" className="wm-w-full">
-          <Input value={value} maxLength={64} showCount onChange={(e) => setValue(e.target.value)} onPressEnter={() => { if (trimmed && !busy) void send({ title: trimmed }); }} data-testid="bench-rename-input" aria-label="台的名字" />
-          {msg ? (
-            <Alert type={msg.type} showIcon message={msg.text} data-testid="bench-rename-msg"
-              action={msg.reload ? <Button size="small" onClick={() => void reload()} data-testid="bench-rename-reload">重新读一次</Button> : undefined} />
-          ) : null}
-        </Space>
-      </Modal>
-    </>
-  );
+  const dialog = useDialog<BenchRenameParams>('bench-rename');
+  // 对话框开着的时候，页面在后台重新取了入口：把最新的入口交给它（「跟卡片同名」的按钮名、can.rename 跟着变），
+  // 和搬之前 entry 是活的 prop 一个样。输入框里正在输入的不受影响——那一份是对话框自己记的，只在点开那一刻预填
+  const live = useRef({ cardId, entry, refreshEntry }); live.current = { cardId, entry, refreshEntry };
+  useEffect(() => { if (dialog.open) dialog.update(live.current); });
+  return <Button type="text" size="small" icon={<EditOutlined />} onClick={() => dialog.show({ cardId, entry, refreshEntry })} data-testid="bench-page-rename">改名</Button>;
 }
