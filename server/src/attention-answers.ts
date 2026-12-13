@@ -209,7 +209,7 @@ async function reviewed(req: Req, id: string, actor: string, run: (id: number, r
  *   · 不一致成立且理由给了：事实标 override:true，落进日志 detail——M7 的「人点 done 有 PASS run 或带理由或有意覆盖」认它；
  *   · 没有任何核过的 run：不强迫理由、不标 override（M7 只在有 spec 在场时要求依据，与 3c 的口径一致）。
  */
-function overrideGuard(id: string, input: Input, answer: 'verify' | 'return'): AnswerOutcome | null {
+function overrideGuard(id: string, input: Input, answer: 'verify' | 'return'): ItemDecisionOutcome | null {
   const mismatch = machineMismatch(id, answer);
   if (!mismatch) return null;
   const reason = text(input.reason, 500);
@@ -217,8 +217,10 @@ function overrideGuard(id: string, input: Input, answer: 'verify' | 'return'): A
   return null;
 }
 
+type ItemDecisionOutcome = AnswerOutcome & { body: Record<string, unknown> };
+
 /** Shared by the market decision page and authenticated assistant conversation. */
-export function applyItemDecision(answer: 'verify' | 'return', id: string, input: Input, actor: string, actingFor: string): AnswerOutcome {
+export function applyItemDecision(answer: 'verify' | 'return', id: string, input: Input, actor: string, actingFor?: string): ItemDecisionOutcome {
   if (answer === 'verify') {
     const guard = overrideGuard(id, input, 'verify');
     if (guard) return guard;
@@ -259,7 +261,7 @@ function machineMismatch(id: string, answer: 'verify' | 'return'): boolean {
   return answer === 'verify' ? overall !== 'PASS' : overall === 'PASS';
 }
 
-function applied(id: string, fact: Parameters<WorkItemService['apply']>[1]): AnswerOutcome {
+function applied(id: string, fact: Parameters<WorkItemService['apply']>[1]): ItemDecisionOutcome {
   const out = svc<WorkItemService>('workItems').apply(id, fact);
   return out.ok ? { status: 200, body: { ok: true, item_id: id, state: out.state } } : { status: 409, body: { error: `work_item_${out.reason}`, state: out.state ?? null } };
 }

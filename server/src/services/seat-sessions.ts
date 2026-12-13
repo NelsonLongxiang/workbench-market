@@ -84,7 +84,7 @@ export class SeatSessionService extends NodeDelegateService {
     }
     const beforeAction = recheck();
     if (!beforeAction) return audit(this.nodeChanged());
-    if (decision && assignment !== null && op.kind !== 'read' && op.kind !== 'stop') {
+    if (decision && assignment !== null) {
       const result = executeConversationDecision({ principal, assignment, session: id, requestId: op.requestId, utterance: op.text }, () => {
         const current = recheck();
         return current ? this.teams.assistantAssignment(principal, current.seat) : null;
