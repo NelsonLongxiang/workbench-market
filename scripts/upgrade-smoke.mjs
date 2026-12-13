@@ -563,6 +563,10 @@ try {
   s = await startServer(baseTree, DATA, 'base-2'); servers.push(s);
   check(s.ok && (await selfProbe(s.base))?.passed === true, '基线在灌好数据的库上照常启动，自检全过');
   const baseEvents = (await call(s.base, 'GET', '/api/workbench-events?limit=200')).body;
+  // 基线的回填也在后台分片跑：不等它跑完就停，下次启动会从游标接着补建，
+  // 这些事项就落在下面「原有事项」的快照之外，回填断言会把它们当成多建的。
+  // 先等基线自己把存量补完，快照才是它完整的事项集合。
+  await waitBackfill(s.base);
   await stopServer(s);
   const before = schemaOf(DB);
   const digestBase = rowDigests(DB, before.cols, before.counts);
