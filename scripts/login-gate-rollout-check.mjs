@@ -87,8 +87,8 @@ try {
   const pub = await ghPublish(B, gh, { slug: 'rc-app', title: 'RC App', files: [{ path: 'index.html', content: '<html><head></head><body><script src="app.js"></script></body></html>' }, { path: 'app.js', content: '1' }] }, { 'x-admin-token': ADMIN });
   const sop = await ghPublish(B, gh, { slug: 'rc-sop', kind: 'sop', title: 'RC SOP', changelog: 'x', files: [{ path: 'sop.yaml', content: 'title: RC SOP\nsteps:\n  - key: a\n    title: A\n' }] }, { 'x-admin-token': ADMIN });
   await req('POST', '/api/sops/rc-sop/publish', {}, { changelog: 'x' });
-  const ext = (await req('POST', '/api/workbenches', {}, { name: 'RC External', url: UP + '/', type: 'web' })).j;
-  const odooWb = (await req('POST', '/api/workbenches', {}, { name: 'RC 旧 Odoo 台', url: UP + '/odoo/', type: 'odoo' })).j;
+  const ext = (await req('POST', '/api/workbenches', {}, { name: 'RC External', url: UP + '/', type: 'web', description: '用途·RC 外部台' })).j;
+  const odooWb = (await req('POST', '/api/workbenches', {}, { name: 'RC 旧 Odoo 台', url: UP + '/odoo/', type: 'odoo', description: '用途·RC 旧 Odoo 台' })).j;
   const appWb = (await req('GET', '/api/workbenches', {})).j.find((w) => w.url === '/apps/rc-app/');
   for (const [node, url] of [[`${ZONE}/a1b2c3d4`, PEER + '/node'], [`${ZONE}/0f0f0f0f`, '']]) await req('POST', '/api/bindings', { 'x-admin-token': ADMIN }, { target_type: 'sop', target_slug: 'rc-sop', agent_node: node, direction: 'admits', mode: 'run', ...(url ? { notify_url: url } : {}) });
   const preTok = await tokOf('rc-app');

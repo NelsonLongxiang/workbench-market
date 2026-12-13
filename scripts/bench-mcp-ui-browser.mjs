@@ -74,7 +74,7 @@ try {
   const gs = await call('POST', '/api/grants', { body: { principal: 'user:strasse', role: 'ui-mcp-lister', scope: '*', reason: '合成：#904' } });
   await call('POST', `/api/grants/${gs.json?.grant?.id}/submit`); await call('POST', `/api/grants/${gs.json?.grant?.id}/approve`);
   const reg = await call('POST', '/api/bench-views', { ...mgr, body: { slug: 'field', title: '合成·现场台', department: 'sales' } });
-  const wb = await call('POST', '/api/workbenches', { body: { name: '合成·现场台卡片', url: 'http://127.0.0.1:9/', type: 'web' } });
+  const wb = await call('POST', '/api/workbenches', { body: { name: '合成·现场台卡片', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·现场台卡片' } });
   const bind = await call('PUT', '/api/bench-views/field/workbench', { ...mgr, body: { workbench_id: wb.json?.id, note: '合成绑定' } });
   await call('PUT', '/api/bench-views/field/datasets/visits', { ...mgr, body: { title: '巡检记录', key: ['id'], columns: [{ name: 'id', type: 'integer', label: '编号' }, { name: 'region', type: 'text', label: '区域' }] } });
   await call('POST', '/api/bench-views/field/datasets/visits/rows?op=replace', { ...mgr, raw: JSON.stringify([{ id: 1, region: '东区' }]) });

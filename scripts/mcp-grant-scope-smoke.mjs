@@ -62,7 +62,7 @@ async function newSession(name, grants = []) {
 const listNames = async (token) => ((await rpc('tools/list', {}, token)).body?.result?.tools ?? []).map((t) => t.name);
 const grantsOf = async (id) => ((await call('GET', '/api/mcp/sessions', null, AT)).body ?? []).find((s) => s.id === id)?.grants ?? null;
 
-const wbCreate = async (name) => { const r = await call('POST', '/api/workbenches', { name, url: `http://127.0.0.1:9/${name}/`, type: 'web' }, AT); if (r.status !== 201 && r.status !== 200) throw new Error(`建台失败 ${r.status} ${JSON.stringify(r.body)}`); return r.body.id; };
+const wbCreate = async (name) => { const r = await call('POST', '/api/workbenches', { name, url: `http://127.0.0.1:9/${name}/`, type: 'web', description: `用途·${name}` }, AT); if (r.status !== 201 && r.status !== 200) throw new Error(`建台失败 ${r.status} ${JSON.stringify(r.body)}`); return r.body.id; };
 const rest = (token, name, args) => call('POST', `/api/mcp-rest/tools/${name}`, args, { Authorization: `Bearer ${token}` });
 const scopeDenials = async (channel) => ((await call('GET', '/api/mcp/calls?limit=500', null, AT)).body ?? []).filter((c) => c.tool === 'workbench_vars_set' && c.error === 'not granted: workbench scope' && (c.channel ?? 'mcp') === channel).length;
 

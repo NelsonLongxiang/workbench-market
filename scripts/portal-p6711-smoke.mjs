@@ -25,7 +25,7 @@ const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 
 const B = 'http://127.0.0.1:' + PORT;
 try {
   if (!(await waitReady(B + '/api/health'))) throw new Error('市场实例没起来');
-  const wb = await (await fetch(B + '/api/workbenches', { method: 'POST', headers: H, body: JSON.stringify({ name: 'p67', url: url + '/', type: 'web' }) })).json();
+  const wb = await (await fetch(B + '/api/workbenches', { method: 'POST', headers: H, body: JSON.stringify({ name: 'p67', url: url + '/', type: 'web', description: '用途·p67 门户冒烟台' }) })).json();
   const html = await (await fetch(B + '/go/' + wb.id + '/')).text();
   ok('① 同源绝对链接 → /go/<id>/', html.includes('/go/' + wb.id + '/assets/a.png'), html.slice(0, 100));
   ok('①b 跨源外链不动', html.includes('href="https://cdn.other.com/x.png"'), html.slice(0, 200));

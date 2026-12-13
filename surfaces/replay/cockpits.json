@@ -35,14 +35,14 @@
           "id": "use-workbench-a",
           "what": "布置现场：登记一个台给面板引用（借工作台域的路由，只比状态码）。新库里已有一个内置的台，id 是 1；这个是 2",
           "compare": "status",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放用的台·甲", "url": "http://127.0.0.1:9990/a", "type": "web" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放用的台·甲", "url": "http://127.0.0.1:9990/a", "type": "web", "description": "用途·回放合成台" } },
           "response": { "status": 201 }
         },
         {
           "id": "use-workbench-b",
           "what": "布置现场：再登记一个台，id 是 3",
           "compare": "status",
-          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放用的台·乙", "url": "http://127.0.0.1:9991/b", "type": "web" } },
+          "request": { "method": "POST", "path": "/api/workbenches", "json": { "name": "回放用的台·乙", "url": "http://127.0.0.1:9991/b", "type": "web", "description": "用途·回放合成台" } },
           "response": { "status": 201 }
         },
         {

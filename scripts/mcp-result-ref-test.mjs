@@ -125,8 +125,8 @@ try {
 
   console.log('三之二、限定到台的授权：按当初那张台再判；分段读一段的上限');
   {
-    const w1 = await call('POST', '/api/workbenches', { name: '合成台甲', url: 'http://127.0.0.1:9/', type: 'web' }, AT);
-    const w2 = await call('POST', '/api/workbenches', { name: '合成台乙', url: 'http://127.0.0.1:10/', type: 'web' }, AT);
+    const w1 = await call('POST', '/api/workbenches', { name: '合成台甲', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·结果引用台甲' }, AT);
+    const w2 = await call('POST', '/api/workbenches', { name: '合成台乙', url: 'http://127.0.0.1:10/', type: 'web', description: '用途·结果引用台乙' }, AT);
     const A = w1.json?.id ?? w1.json?.workbench?.id, B = w2.json?.id ?? w2.json?.workbench?.id;
     const put = await call('PUT', `/api/workbenches/${A}/vars/big`, { value: 'v'.repeat(40000) }, AT);
     ok('（准备）两张台，台甲上一个约 40 KB 的变量', Number.isInteger(A) && Number.isInteger(B) && A !== B && [200, 201].includes(put.status), J([w1.status, w2.status, put.status, put.text.slice(0, 120)]));
