@@ -10,11 +10,11 @@ import type { TextAreaRef } from 'antd/es/input/TextArea';
 import WmPage from '../components/WmPage';
 import { datasetDrop, datasetDropPrecheck, datasetLifecyclePost, datasetRestoreSnapshot, getBenchDatasets, getDatasetOperationReceipt, getDatasetSnapshots, getRetiredDatasets, putDatasetDescription } from '../api';
 import {
-  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, asSnapshots, restoreSnapshotError, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, dropError, insertHint, lifecycleError, mayDescribe, mayDrop, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
+  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, asSnapshots, restoreSnapshotError, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, dropError, insertHint, lifecycleError, mayDescribe, mayDrop, mayRestoreSnapshot, restoreSuccess, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
   type ActiveDataset, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset, type SubmittedOperation,
 } from '../dataset-lifecycle-view';
 
-type Lists = { active: ActiveDataset[]; retired: RetiredDataset[]; canDescribe: boolean; canDrop: boolean };
+type Lists = { active: ActiveDataset[]; retired: RetiredDataset[]; canDescribe: boolean; canDrop: boolean; canRestoreSnapshot: boolean };
 type Load = { phase: 'loading' } | { phase: 'ok'; data: Lists } | { phase: 'error'; text: string };
 type Target = { action: LifecycleAction; name: string; title: string };
 type ReceiptLoad = { phase: 'idle' } | { phase: 'loading' } | { phase: 'ok'; receipt: OperationReceipt } | { phase: 'error'; text: string };
@@ -234,7 +234,7 @@ function RestoreDialog({ bench, dataset, onClose, onChanged }: { bench: string; 
     setBusy(true); setErr('');
     const r = await datasetRestoreSnapshot(bench, picked, reason.trim());
     setBusy(false);
-    if (r.status === 200) { message.success(`已退回到快照 #${String(picked)}`); onChanged(); onClose(); }
+    if (r.status === 200) { message.success(restoreSuccess(picked, r.body)); onChanged(); onClose(); }
     else setErr(r.status === 403 ? '没有退回快照的授权（bench-store.snapshot-restore）' : restoreSnapshotError(r.status, r.body));
   };
   return (
@@ -247,7 +247,7 @@ function RestoreDialog({ bench, dataset, onClose, onChanged }: { bench: string; 
       {snaps !== null && snaps.length === 0 ? <Alert type="info" showIcon message="这个数据集现在没有任何快照，没有可退回的点。之前谁写过它、为什么没有快照，写在写入应答里（rollback_note）。要留退回点，先在台页做一次手工快照。" data-testid="restore-empty" /> : null}
       {snaps !== null && snaps.length > 0 ? (
         <>
-          <Typography.Paragraph type="secondary" className="wm-ds-note">退回会把数据整份换回快照那时的样子；退回前服务端会自动留一份「退回前」快照，退错了可以再退回来。只读快照号、留的原因、行数和时间，内容预览请走查询。</Typography.Paragraph>
+          <Typography.Paragraph type="secondary" className="wm-ds-note">退回会把数据整份换回快照那时的样子；退回前数据集有数据时，服务端会自动留一份「退回前」快照，退错了可以再退回来。退回前数据集为空时，不会留这份快照。只读快照号、留的原因、行数和时间，内容预览请走查询。</Typography.Paragraph>
           <Table rowKey="id" size="small" pagination={false} dataSource={snaps} locale={{ emptyText: <Empty description="没有快照" /> }} columns={[
             { title: '', width: 40, render: (_: unknown, r: { id: number }) => <input type="radio" aria-label={`选快照 ${String(r.id)}`} checked={picked === r.id} onChange={() => setPicked(r.id)} data-testid={`restore-pick-${String(r.id)}`} /> },
             { title: '快照号', dataIndex: 'id', width: 90, render: (v: number) => <Typography.Text code>{v}</Typography.Text> },
@@ -329,7 +329,7 @@ export default function BenchDatasets() {
     const a = active.status === 200 ? asActive(active.body) : null, r = asRetired(retired.body);
     if (!r) return setS({ phase: 'error', text: '读到的内容不完整，稍后再试' });
     if (!a) return setS({ phase: 'error', text: active.status === 200 ? '读到的内容不完整，稍后再试' : lifecycleError(active.status, active.body) });
-    setS({ phase: 'ok', data: { active: a, retired: r, canDescribe: mayDescribe(retired.body), canDrop: mayDrop(retired.body) } });
+    setS({ phase: 'ok', data: { active: a, retired: r, canDescribe: mayDescribe(retired.body), canDrop: mayDrop(retired.body), canRestoreSnapshot: mayRestoreSnapshot(retired.body) } });
   }, [bench]);
   useEffect(() => {
     const guard = receiptGuard.current;
@@ -374,7 +374,7 @@ export default function BenchDatasets() {
   const header = { title: TITLE, detail: bench, wide: true as const };
   if (s.phase === 'loading') return <WmPage {...header}><Skeleton active /></WmPage>;
   if (s.phase === 'error') return <WmPage {...header}><Alert type="error" showIcon message={s.text} data-testid="datasets-error" /></WmPage>;
-  const { active, retired, canDescribe, canDrop } = s.data;
+  const { active, retired, canDescribe, canDrop, canRestoreSnapshot } = s.data;
   const open = (action: LifecycleAction, d: { name: string; title: string }) => setTarget({ action, name: d.name, title: d.title });
   const opProblem = operationIdProblem(opInput);
   const receiptLoading = receiptState.phase === 'loading';
@@ -404,7 +404,7 @@ export default function BenchDatasets() {
           { title: '列数', dataIndex: 'columns', width: 100, align: 'right' as const },
           { title: '', key: 'op', width: canDescribe ? 300 : 240, align: 'right' as const, render: (_: unknown, d: ActiveDataset) => <Space>
             {canDescribe && d.version >= 1 ? <Button size="small" onClick={() => setEditing(d)} data-testid="dataset-describe" data-name={d.name}>编辑说明</Button> : null}
-            <Button size="small" onClick={() => setRestoring(d)} data-testid="dataset-restore-snapshot" data-name={d.name}>退回快照…</Button>
+            {canRestoreSnapshot ? <Button size="small" onClick={() => setRestoring(d)} data-testid="dataset-restore-snapshot" data-name={d.name}>退回快照…</Button> : null}
             <Button size="small" danger onClick={() => open('retire', d)} data-testid="dataset-retire" data-name={d.name}>退役…</Button>
             {/* #1439 §2 删除入口放在「能编辑说明」这一档：这一档操作列本来就留了 200 宽（#1287 窄屏契约按 canDescribe 两档算），删除按钮不另加宽 */}
             {canDescribe && canDrop ? <Button size="small" danger onClick={() => setDropping(d.name)} data-testid="dataset-drop" data-name={d.name}>删除…</Button> : null}
@@ -447,7 +447,7 @@ export default function BenchDatasets() {
       {editing ? <DescribeDialog key={`${editing.name}:${editing.version}`} bench={bench} dataset={editing} onClose={() => setEditing(null)} onChanged={load} /> : null}
       {target ? <LifecycleDialog key={`${target.action}:${target.name}`} bench={bench} target={target} onClose={() => setTarget(null)} onChanged={load} onSubmitted={onSubmitted} /> : null}
       {dropping !== null ? <DropDialog key={dropping} bench={bench} name={dropping} onClose={() => setDropping(null)} onChanged={load} /> : null}
-      {restoring !== null ? <RestoreDialog key={restoring.name + ':' + String(restoring.version)} bench={bench} dataset={restoring} onClose={() => setRestoring(null)} onChanged={load} /> : null}
+      {canRestoreSnapshot && restoring !== null ? <RestoreDialog key={restoring.name + ':' + String(restoring.version)} bench={bench} dataset={restoring} onClose={() => setRestoring(null)} onChanged={load} /> : null}
     </WmPage>
   );
 }

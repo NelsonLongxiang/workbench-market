@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
-const { asSnapshots, restoreSnapshotError } = await import('../web/src/dataset-lifecycle-view.ts');
+const { asSnapshots, mayRestoreSnapshot, restoreSnapshotError, restoreSuccess } = await import('../web/src/dataset-lifecycle-view.ts');
 
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n} ${typeof x === 'string' ? x : JSON.stringify(x)}`); } };
@@ -28,7 +28,10 @@ ok('restoreSnapshotError：409 说写入进行中；0 说网络；其他说稍�
 
 console.log('二、页面结构');
 const page = readFileSync(resolve(ROOT, 'web/src/pages/BenchDatasets.tsx'), 'utf8');
-ok('在用表的每个数据集有「退回快照…」入口（testid 只增不改）', page.includes('data-testid="dataset-restore-snapshot"'));
+const guardedButton = page.split(String.fromCharCode(10)).some(line => line.includes('{canRestoreSnapshot ? <Button') && line.includes('data-testid="dataset-restore-snapshot"') && line.includes(': null}'));
+ok('有快照退回权限时显示入口', guardedButton && mayRestoreSnapshot({ can: { snapshotRestore: true } }));
+ok('只读时隐藏入口，旧应答缺字段时也隐藏', guardedButton && !mayRestoreSnapshot({ can: { snapshotRestore: false } }) && !mayRestoreSnapshot({ can: {} }));
+ok('确认说明为空时不留快照，成功时显示服务端说明', page.includes('退回前数据集为空时，不会留这份快照') && page.includes('restoreSuccess(picked, r.body)') && restoreSuccess(7, { rollback_note: '本次没有留快照' }).includes('本次没有留快照'));
 ok('入口点开 RestoreDialog 并挂载', page.includes('<RestoreDialog') && page.includes('data-testid="restore-dialog"'));
 ok('确认前必选快照、必填理由', page.includes('data-testid="restore-confirm"') && page.includes('disabled={picked === null || reasonBad}') && page.includes('data-testid="restore-reason"'));
 ok('空清单明示「没有可退回点」不默不作声', page.includes('data-testid="restore-empty"') && page.includes('没有可退回的点'));

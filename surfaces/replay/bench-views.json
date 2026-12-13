@@ -6207,8 +6207,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "66", "etag": "W/\"42-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "bench": "demo", "can": { "describe": true, "drop": true }, "datasets": [] }
+            "headers": { "cache-control": "private, no-store", "content-length": "89", "etag": "W/\"59-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "bench": "demo", "can": { "describe": true, "drop": true, "snapshotRestore": true }, "datasets": [] }
           }
         },
         {
@@ -6487,8 +6487,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "146", "etag": "W/\"92-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "bench": "demo", "can": { "describe": true, "drop": true }, "datasets": [{ "name": "old_orders", "title": "订单", "row_count": 0, "data_bytes": 0, "revision": 2 }] }
+            "headers": { "cache-control": "private, no-store", "content-length": "169", "etag": "W/\"a9-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "bench": "demo", "can": { "describe": true, "drop": true, "snapshotRestore": true }, "datasets": [{ "name": "old_orders", "title": "订单", "row_count": 0, "data_bytes": 0, "revision": 2 }] }
           }
         },
         {

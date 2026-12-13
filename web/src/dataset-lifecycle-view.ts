@@ -257,6 +257,16 @@ export function lifecycleError(status: number, body: unknown): string {
 
 /** 确认时没收到应答：凭据可能已经用掉了，不自动重发，先刷新看结果 */
 /** 页面出不出「删除…」：服务端在清单应答里给的 can.drop（和 DELETE …/datasets/:name 同一个判法）。没给就是不给 */
+export function mayRestoreSnapshot(body: unknown): boolean {
+  return obj(obj(body)?.can)?.snapshotRestore === true;
+}
+
+export function restoreSuccess(snapshotId: number, body: unknown): string {
+  const note = str(obj(body)?.rollback_note);
+  const message = `已退回到快照 #${snapshotId}`;
+  return note ? `${message}。${note}` : message;
+}
+
 export function mayDrop(body: unknown): boolean {
   const c = obj(obj(body)?.can);
   return c?.drop === true;
