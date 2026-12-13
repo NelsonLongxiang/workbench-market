@@ -98,7 +98,19 @@ try {
   }
 
   console.log('二、技能点名的字段在真实应答里都有');
-  const idx = seen.access_info?.find((x) => Object.keys(x.args).length === 0)?.out;
+  let idx = seen.access_info?.find((x) => Object.keys(x.args).length === 0)?.out;
+  // 目录增长后也可能超过这个测试刻意调低的内联阈值，按技能里的取件步骤核对原文。
+  if (idx?.result_ref) {
+    const ref = idx.result_ref;
+    const url = new URL(ref.url, base);
+    if (url.origin !== base) throw new Error('目录的结果引用不是本站地址');
+    const reply = await fetch(url, { headers: auth, redirect: 'error' });
+    const raw = await reply.text();
+    const digest = createHash('sha256').update(raw).digest('hex');
+    const verified = reply.ok && reply.headers.get('x-content-sha256') === ref.sha256 && digest === ref.sha256;
+    ok('取回引用的目录并核对 SHA-256', verified, reply.status);
+    idx = verified ? JSON.parse(raw) : null;
+  }
   ok('access_info 默认：catalog 每项有 name、description、category、granted，不带 input_schema；有 how_to_detail、openapi_url、rest_base',
     Array.isArray(idx?.catalog) && idx.catalog.every((t) => typeof t.name === 'string' && typeof t.description === 'string' && typeof t.category === 'string' && typeof t.granted === 'boolean' && !('input_schema' in t))
     && typeof idx.how_to_detail === 'string' && typeof idx.openapi_url === 'string' && typeof idx.rest_base === 'string', Object.keys(idx ?? {}));
