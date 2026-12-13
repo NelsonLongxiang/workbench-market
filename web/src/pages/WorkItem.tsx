@@ -13,7 +13,7 @@ import WmPage from '../components/WmPage';
 import RelTime from '../components/RelTime';
 import { apiFetch } from '../admin-token';
 import { OUTCOME, VERDICT, answerLabel, type AttentionItem, type LogRow } from '../attention-view';
-import { getLifecycleNameSources, getRosterTeams, getWorkItem, getWorkItemVerify, postAskAnswer, postCreatorDecision, postSeatMessageReply, postSeatMessagesRead } from '../api';
+import { getLifecycleNameSources, getRosterTeams, getWorkItem, getWorkItemVerify, postAskAnswer, postCreatorDecision, postCreatorWithdraw, postSeatMessageReply, postSeatMessagesRead } from '../api';
 import { hasVerifySummaryContent, parseWorkItemVerifySummary, shortDigest, verifyGoalLabel, verifyMachineStateTag, verifyRunOverallTag, verifyUnjudgedNotices, type WorkItemVerifySummary } from '../work-item-verify-view';
 import dayjs from 'dayjs';
 import SectionBoundary from '../components/SectionBoundary';
@@ -329,7 +329,7 @@ export default function WorkItem() {
                   title: '撤回这件事项？', okText: '撤回', cancelText: '取消',
                   onOk: async () => {
                     try {
-                      const result = await postCreatorDecision(id, 'withdraw', '');
+                      const result = await postCreatorWithdraw(id);
                       if (result.status !== 200) throw Error(result.body.message || '撤回未成功，请刷新后重试');
                       void message.success('事项已撤回');
                     } catch (error) { void message.error(error instanceof Error ? error.message : '撤回未成功'); }

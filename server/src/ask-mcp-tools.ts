@@ -42,4 +42,4 @@ export const WORK_CREATE_DEF: McpToolDef = {
 export const ASK_TOOL_NAMES: ReadonlySet<string> = new Set(ASK_TOOL_DEFS.map((t) => t.name));
 export const DELEGATED_TOOL_NAMES: ReadonlySet<string> = new Set([...ASK_TOOL_NAMES, WORK_CREATE_TOOL]);
 /** 管理员授予、会话申请都用这一句拒 */
-export const ASK_TOOL_NOT_GRANTABLE = 'ask_list、ask_answer 只能凭本人签的代办委托使用（设置页「代办委托」），不能授给会话，也不用申请';
+export const ASK_TOOL_NOT_GRANTABLE = 'ask_list、ask_answer、work_create 只能凭本人签的代办委托使用（设置页「代办委托」），不能授给会话，也不用申请';

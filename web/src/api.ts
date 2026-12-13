@@ -163,6 +163,12 @@ export async function postCreatorDecision(id: string, answer: string, reason: st
   return { status: res.status, body: await res.json().catch(() => ({})) };
 }
 
+// #1107 问二：建立人撤回助理代建、还在等过目的事项。不走 apiFetch：没登录、被拒由页面自己说，不弹管理员口令
+export async function postCreatorWithdraw(id: string): Promise<{ status: number; body: { error?: string; message?: string; state?: string } }> {
+  const res = await fetch(`/api/work-items/${encodeURIComponent(id)}/withdraw`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  return { status: res.status, body: await res.json().catch(() => ({})) };
+}
+
 /** 市场页确认节点决策卡（#1107 A）。只认属主本人的登录，不带管理口令；401、403 原样回给调用方按服务端的说法写。status 0 = 没拿到应答 */
 export async function postHostDecision(path: string, payload: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
   const res = await fetch(path, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => null);

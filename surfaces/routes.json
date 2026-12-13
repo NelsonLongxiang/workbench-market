@@ -241,6 +241,7 @@
       "POST /api/work-items/:id/due  <- <anonymous>",
       "POST /api/work-items/:id/priority  <- <anonymous>",
       "POST /api/work-items/:id/decision  <- <anonymous>",
+      "POST /api/work-items/:id/withdraw  <- <anonymous>",
       "PUT /api/work-items/attachments/:name  <- <anonymous>",
       "GET /api/work-items/:id/attachments/:aid  <- <anonymous>",
       "GET /api/workbench-events/:id/attachments/:aid  <- <anonymous>",

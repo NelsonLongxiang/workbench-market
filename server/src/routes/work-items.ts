@@ -123,8 +123,13 @@ function createdByAssistant(item: WorkItemRow): boolean {
   try { return JSON.parse(item.context).created_via === 'assistant'; } catch { return false; }
 }
 
+/** 这件是不是这个人建的、助理代建的事项（不看现在在不在等过目：撤回权的归属只看这个） */
+function delegatedItemOf(item: WorkItemRow, principal: string | null): boolean {
+  return !!principal && isCreator(item, principal) && createdByAssistant(item);
+}
+/** 现在能不能撤：是本人建的助理代建事项，而且还在等过目 */
 function canWithdrawDelegated(item: WorkItemRow, principal: string | null): boolean {
-  return !!principal && isCreator(item, principal) && item.state === 'held' && createdByAssistant(item);
+  return delegatedItemOf(item, principal) && item.state === 'held';
 }
 
 /** 详情的只增一项：带了领域的事项给领域的标识、名字、怎么来的（chosen / inferred）；没带的不给这一项 */
@@ -792,21 +797,6 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       if (!who.ok) return void (sourceDown(who) ? res.status(502).json({ error: IDENTITY_UNAVAILABLE }) : res.status(401).json({ error: 'work_items_auth_required' }));
       const principal = svc<PrincipalService>('principals').get(who.viewer.sub) as { kind?: string; status?: string } | undefined;
       if (!principal || principal.kind !== 'person' || principal.status !== 'active') return void res.status(403).json({ error: 'work_items_principal_not_active' });
-      if (answer === 'withdraw') {
-        const items = svc<WorkItemService>('workItems');
-        const item = items.get(id);
-        if (!item || !canWithdrawDelegated(item, who.viewer.sub)) return void res.status(404).json({ error: 'work_item_not_found' });
-        const taskId = /^task:([1-9]\d*)$/.exec(JSON.parse(item.context).item)?.[1];
-        if (!taskId || !Number.isSafeInteger(Number(taskId))) return void res.status(404).json({ error: 'work_item_not_found' });
-        const tasks = svc<TaskCenterService>('taskCenter');
-        tasks.applyTransition(Number(taskId), 'withdrawn', who.viewer.sub, { status: 'withdrawn' }, () => {
-          const current = items.get(id);
-          if (!current || !canWithdrawDelegated(current, who.viewer.sub)) throw new HttpError(409, '事项已经过目或撤回', { error: 'work_item_not_held' });
-          const cancelled = cancelTaskCenterDeliveries(Number(taskId), who.viewer.sub);
-          if (cancelled.cancelled !== 1 || cancelled.in_flight !== 0) throw new HttpError(409, '事项已经过目或撤回', { error: 'work_item_not_held' });
-        });
-        return void res.json({ item_id: id, answer, result: { state: 'cancelled' } });
-      }
       if (!(CREATOR_ANSWERS as readonly string[]).includes(answer)) return void res.status(400).json({ item_id: id, answer, duplicate: false, result: { error: 'creator_answer_not_allowed', allowed: CREATOR_ANSWERS } });
       // 谁能验收、退回只看 itemDecisionVerdict：建立人本人；退回还认负责人；持有管理层授予的人代办（acting_for 记 creator）
       const viewer = await workItemViewer(req, deps);
@@ -814,6 +804,49 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       if (!v.ok) return void res.status(v.status).json({ item_id: id, answer, duplicate: false, result: { error: v.error } });
       const out = await decideItemAnswer(id, who.viewer.sub, answer, { reason: b.reason }, v.acting_for);
       res.status(out.status).json({ item_id: id, answer, duplicate: out.duplicate === true, result: out.body });
+    })().catch(next);
+  });
+
+  /**
+   * #1107 问二：建立人撤回助理代建的事项（撤回权只归建立人本人，只限助理代建、还在等过目的）。
+   * 不经管理门（写请求总门只放这一条路径）；认人、同源、主体启用在这里判。撤回和取消还没发出的投递在同一个事务里。
+   *   401 没登录；404 看不到、不是本人建的、不是助理代建（都不说有没有这件）；403 不是启用的人；409 已经放行或撤回过
+   */
+  app.post('/api/work-items/:id/withdraw', { action: 'work-items.withdraw', kind: 'decide', statusNotVerdict: '按事项判：只有建立人本人能撤回助理代建、还在等过目的事项' }, (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (deps.crossOriginDenied(req)) return void res.status(403).json({ error: 'work_items_cross_origin_denied' });
+    const id = String(req.params.id ?? '');
+    if (!ITEM_ID.test(id)) return void res.status(400).json({ error: 'work_item_id_invalid' });
+    (async () => {
+      // 认人只经身份服务；请求体里写的任何「我是谁」都不看
+      const cookie = String(req.headers.cookie ?? '');
+      if (!cookie) return void res.status(401).json({ error: 'work_items_auth_required' });
+      const who = await identity().resolveViewer(cookie);
+      if (!who.ok) return void (sourceDown(who) ? res.status(502).json({ error: IDENTITY_UNAVAILABLE }) : res.status(401).json({ error: 'work_items_auth_required' }));
+      const principal = svc<PrincipalService>('principals').get(who.viewer.sub) as { kind?: string; status?: string } | undefined;
+      if (!principal || principal.kind !== 'person' || principal.status !== 'active') return void res.status(403).json({ error: 'work_items_principal_not_active' });
+      const items = svc<WorkItemService>('workItems');
+      const item = items.get(id);
+      // 不是本人建的、不是助理代建的，和不存在同一句（不说有没有这件事项）
+      if (!item || !delegatedItemOf(item, who.viewer.sub)) return void res.status(404).json({ error: 'work_item_not_found' });
+      // 是本人建的助理代建事项、但已经放行或撤回过：说清楚现在不能撤（409），不和「不存在」混成一句
+      if (!canWithdrawDelegated(item, who.viewer.sub)) return void res.status(409).json({ error: 'work_item_not_held', state: item.state });
+      const taskId = /^task:([1-9]\d*)$/.exec(JSON.parse(item.context).item)?.[1];
+      if (!taskId || !Number.isSafeInteger(Number(taskId))) return void res.status(404).json({ error: 'work_item_not_found' });
+      const actor = who.viewer.sub;
+      try {
+        svc<TaskCenterService>('taskCenter').applyTransition(Number(taskId), 'withdrawn', actor, { status: 'withdrawn' }, () => {
+          // 事务里再判一次：读到事项之后、进事务之前被放行或撤回的，这里拦得住
+          const current = items.get(id);
+          if (!current || !canWithdrawDelegated(current, actor)) throw new HttpError(409, '事项已经过目或撤回', { error: 'work_item_not_held' });
+          const delivery = cancelTaskCenterDeliveries(Number(taskId), actor);
+          if (delivery.cancelled !== 1 || delivery.in_flight !== 0) throw new HttpError(409, '事项已经过目或撤回', { error: 'work_item_not_held' });
+        });
+      } catch (e) {
+        if (e instanceof HttpError && e.status === 409) return void res.status(409).json({ error: 'work_item_not_held', state: items.get(id)?.state ?? null });
+        throw e;
+      }
+      res.json({ item_id: id, state: 'cancelled', withdrawn: true });
     })().catch(next);
   });
 }

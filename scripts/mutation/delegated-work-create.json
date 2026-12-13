@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "narrow": [
+    [
+      "node",
+      "scripts/delegated-work-create-test.mjs"
+    ],
+    [
+      "node",
+      "scripts/delegated-ask-test.mjs"
+    ]
+  ],
+  "timeoutMs": 95000,
+  "mutations": [
+    {
+      "id": "area-trigger-auth",
+      "file": "server/src/task-center.ts",
+      "find": "if (areas.decide({ owner, seesAll: owner || grants.isBusinessSide(requester), principal: requester }, 'area.trigger', area).verdict !== 'allow') {",
+      "replace": "if (false) {"
+    },
+    {
+      "id": "force-held",
+      "file": "server/src/task-center.ts",
+      "find": "const direct = !delegation && (releaseWithoutReview",
+      "replace": "const direct = (releaseWithoutReview"
+    },
+    {
+      "id": "replay-lookup",
+      "file": "server/src/task-center.ts",
+      "find": "const prev = tasks.arrangeRequest(requester, key);",
+      "replace": "const prev = undefined as undefined | { body_sha256: string; task_id: number; event_id: string };"
+    },
+    {
+      "id": "withdraw-creator",
+      "file": "server/src/routes/work-items.ts",
+      "find": "return !!principal && isCreator(item, principal) && createdByAssistant(item);",
+      "replace": "return !!principal && createdByAssistant(item);"
+    },
+    {
+      "id": "withdraw-assistant-only",
+      "file": "server/src/routes/work-items.ts",
+      "find": "return !!principal && isCreator(item, principal) && createdByAssistant(item);",
+      "replace": "return !!principal && isCreator(item, principal);"
+    },
+    {
+      "id": "withdraw-held-only",
+      "file": "server/src/routes/work-items.ts",
+      "find": "return delegatedItemOf(item, principal) && item.state === 'held';",
+      "replace": "return delegatedItemOf(item, principal);"
+    },
+    {
+      "id": "scope-work-create",
+      "file": "server/src/delegated-create.ts",
+      "find": "return live.ok && live.delegation.scopes.includes(WORK_CREATE_SCOPE) ? [live.delegation] : [];",
+      "replace": "return live.ok ? [live.delegation] : [];"
+    },
+    {
+      "id": "session-seat-binding",
+      "file": "server/src/services/delegated-bench.ts",
+      "find": "WHERE s.session_id = ? AND s.seat_id <> '' ORDER BY",
+      "replace": "WHERE ? IS NOT NULL ORDER BY"
+    },
+    {
+      "id": "grant-session",
+      "file": "server/src/index.ts",
+      "find": "if (DELEGATED_TOOL_NAMES.has(parseGrant(name).tool)) bad(ASK_TOOL_NOT_GRANTABLE);",
+      "replace": "if (DELEGATED_TOOL_NAMES.has(parseGrant(name).tool) && parseGrant(name).tool !== WORK_CREATE_TOOL) bad(ASK_TOOL_NOT_GRANTABLE);"
+    },
+    {
+      "id": "access-request",
+      "file": "server/src/index.ts",
+      "find": "if ((raw as unknown[]).some((t) => typeof t === 'string' && DELEGATED_TOOL_NAMES.has(parseGrant(t).tool.split('@')[0]))) bad(ASK_TOOL_NOT_GRANTABLE);",
+      "replace": "if ((raw as unknown[]).some((t) => typeof t === 'string' && DELEGATED_TOOL_NAMES.has(parseGrant(t).tool.split('@')[0]) && parseGrant(t).tool.split('@')[0] !== WORK_CREATE_TOOL)) bad(ASK_TOOL_NOT_GRANTABLE);"
+    },
+    {
+      "id": "unknown-field",
+      "file": "server/src/delegated-create.ts",
+      "find": "Object.keys(args).some((key) => !fields.has(key))",
+      "replace": "false"
+    },
+    {
+      "id": "idempotency-conflict",
+      "file": "server/src/task-center.ts",
+      "find": "if (prev.body_sha256 !== sha) return",
+      "replace": "if (false) return"
+    },
+    {
+      "id": "recheck-area-on-replay",
+      "file": "server/src/task-center.ts",
+      "find": "if (delegation && area) {",
+      "replace": "if (delegation && area && !tasks.arrangeRequest(requester, key)) {"
+    }
+  ]
+}

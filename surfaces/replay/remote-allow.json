@@ -20,7 +20,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "2230", "etag": "W/\"8b6-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "2292", "etag": "W/\"8f4-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "added": [],
               "removed": [],
@@ -43,6 +43,7 @@
                 "/^\\/api\\/local-accounts\\/_self\\/password$/",
                 "/^\\/api\\/work-items\\/attachments\\/[^/]{1,8192}$/",
                 "/^\\/api\\/work-items\\/wi_[A-Za-z0-9_-]{1,96}\\/due$/",
+                "/^\\/api\\/work-items\\/wi_[A-Za-z0-9_-]{1,96}\\/withdraw$/",
                 "/^\\/api\\/work-items\\/wi_[A-Za-z0-9_-]{1,96}\\/priority$/",
                 "/^\\/api\\/teams\\/(assign|unassign|reassign|assistant)$/",
                 "/^[/]api[/]teams[/]seat-session$/",
@@ -76,7 +77,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "2230", "etag": "W/\"8b6-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "2292", "etag": "W/\"8f4-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "added": [],
               "removed": [],
@@ -99,6 +100,7 @@
                 "/^\\/api\\/local-accounts\\/_self\\/password$/",
                 "/^\\/api\\/work-items\\/attachments\\/[^/]{1,8192}$/",
                 "/^\\/api\\/work-items\\/wi_[A-Za-z0-9_-]{1,96}\\/due$/",
+                "/^\\/api\\/work-items\\/wi_[A-Za-z0-9_-]{1,96}\\/withdraw$/",
                 "/^\\/api\\/work-items\\/wi_[A-Za-z0-9_-]{1,96}\\/priority$/",
                 "/^\\/api\\/teams\\/(assign|unassign|reassign|assistant)$/",
                 "/^[/]api[/]teams[/]seat-session$/",
@@ -200,7 +202,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "2230", "etag": "W/\"8b6-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "2292", "etag": "W/\"8f4-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "added": [],
               "removed": [],
@@ -223,6 +225,7 @@
                 "/^\\/api\\/local-accounts\\/_self\\/password$/",
                 "/^\\/api\\/work-items\\/attachments\\/[^/]{1,8192}$/",
                 "/^\\/api\\/work-items\\/wi_[A-Za-z0-9_-]{1,96}\\/due$/",
+                "/^\\/api\\/work-items\\/wi_[A-Za-z0-9_-]{1,96}\\/withdraw$/",
                 "/^\\/api\\/work-items\\/wi_[A-Za-z0-9_-]{1,96}\\/priority$/",
                 "/^\\/api\\/teams\\/(assign|unassign|reassign|assistant)$/",
                 "/^[/]api[/]teams[/]seat-session$/",
