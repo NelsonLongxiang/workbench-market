@@ -8,14 +8,16 @@
  *   三 本人是负责人又持管理层授予：照样看不到别人的事。
  *   四 只读：看多少次事项上都不多一行。
  *   五 别人拿不走；不能当普通授权发给任何会话。
- *   六 每次现判：撤委托、撤助理标记、本人停用、开关关着。
+ *   五补 席位换票重放被拒、只持 work:read 时事项答复被拒，事项原样保留。
+ *   六 委托自然到期后，原令牌的读取被拒，目录隐藏只读工具。
+ *   七 每次现判：撤委托、撤助理标记、本人停用、开关关着。
  *
  *   node scripts/delegated-work-test.mjs
  */
 import { spawn } from './owned-script-fixture.mjs';
 import { spawnSync } from 'node:child_process';
 import { createServer as netServer } from 'node:net';
-import { createHash, generateKeyPairSync, sign as edSign } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomUUID, sign as edSign } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -108,13 +110,17 @@ function seedHost(h, seats) {
   for (const [seat, seatId, team = h.team] of seats) sql("INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, seat_id, name, role, first_seen_at) VALUES (?, ?, ?, ?, ?, ?, '合成席', 'assistant', ?)", h.root, h.full, h.id, team, seat, seatId, now());
 }
 let nonce = 0;
-async function seatToken(h, seatId) {
+/** 签一份换令牌的请求体（sig 用节点私钥）；发出前的样子留着，重放就是把这一份原样再发一次 */
+function signedSeatTokenRequest(h, seatId) {
   const b = { v: 1, root: h.root, host: h.id, seat_id: seatId, ts: Date.now(), nonce: `n${String(++nonce).padStart(15, '0')}`, aud: BASE };
   const sig = edSign(undefined, Buffer.from(JSON.stringify(['wm-seat-token/1', b.root, b.host, b.seat_id, b.ts, b.nonce, b.aud])), h.key).toString('base64');
-  const r = await fetch(BASE + '/api/a2a/seat-token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...b, sig }) });
-  const j = await r.json();
-  if (!j.token) throw new Error('换不到席位令牌：' + JSON.stringify(j));
-  return j.token;
+  return JSON.stringify({ ...b, sig });
+}
+const postSeatToken = async (body) => { const r = await fetch(BASE + '/api/a2a/seat-token', { method: 'POST', headers: { 'content-type': 'application/json' }, body }); return { status: r.status, body: await r.json() }; };
+async function seatToken(h, seatId) {
+  const j = await postSeatToken(signedSeatTokenRequest(h, seatId));
+  if (!j.body.token) throw new Error('换不到席位令牌：' + JSON.stringify(j.body));
+  return j.body.token;
 }
 const rpc = async (token, method, params) => (await fetch(BASE + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json();
 async function tool(token, name, args) {
@@ -201,7 +207,57 @@ try {
   ok('普通 MCP 会话：看不到、调不了', typeof plain.token === 'string' && (await listed(plain.token)).length === 0 && p.rpcError === -32601, p);
   ok('也申请不了', (await tool(plain.token, 'access_request', { tools: ['work_get'], reason: '合成申请' })).failed);
 
-  console.log('五、每次现判');
+  console.log('五、同一份席位换票签名只接受一次');
+  const replayBody = signedSeatTokenRequest(H1, 'seat-mine');
+  const sigHash = createHash('sha256').update(Buffer.from(JSON.parse(replayBody).sig, 'base64')).digest('hex');
+  const sigCount = () => sql('SELECT COUNT(*) AS n FROM a2a_sig_seen WHERE sig_hash = ?', sigHash)[0].n;
+  const tokenCount = () => sql('SELECT COUNT(*) AS n FROM a2a_seat_tokens')[0].n;
+  const tokensBefore = tokenCount();
+  const first = await postSeatToken(replayBody);
+  ok('首次换票登记签名并发一张令牌', first.status === 200 && typeof first.body?.token === 'string' && sigCount() === 1 && tokenCount() === tokensBefore + 1, first.status);
+  const replay = await postSeatToken(replayBody);
+  ok('原样重放返回 401 且不发新令牌', replay.status === 401 && replay.body?.error === 'seat_token_refused' && !replay.body?.token && tokenCount() === tokensBefore + 1 && sigCount() === 1, replay.status);
+  const replayLog = sql('SELECT outcome, reason, verified FROM a2a_seat_token_log WHERE host = ? AND seat_id = ? ORDER BY id DESC LIMIT 1', H1.id, 'seat-mine')[0];
+  ok('审计记录验签通过的重放拒绝', replayLog?.outcome === 'refused' && replayLog.reason === 'replay' && replayLog.verified === 1, replayLog);
+  ok('重放后原有令牌仍可读', await can(mine));
+
+  console.log('六、只持 work:read 时禁止写同一事项');
+  const answerArgs = { ...S.asked, text: '合成答复' };
+  const itemSnapshot = () => JSON.stringify({
+    item: sql('SELECT * FROM work_items WHERE id = ?', S.asked.item_id),
+    log: sql('SELECT * FROM work_item_log WHERE item_id = ? ORDER BY seq', S.asked.item_id),
+  });
+  const itemBefore = itemSnapshot();
+  const denied = await tool(mine, 'ask_answer', answerArgs);
+  ok('work:read 不能回答本人事项的提问', denied.rpcError === -32601 && !denied.answered, denied);
+  ok('答复被拒后事项行与经过不变', itemSnapshot() === itemBefore);
+  ok('同一令牌仍可读该事项', (await tool(mine, 'work_get', { item_id: S.asked.item_id })).answered);
+
+  console.log('七、委托随时间到期');
+  // 签发接口的最短有效期是一天。在隔离测试库从原委托复制一条短期夹具，保留签发记录的不可变约束。
+  const revokedForExpiry = await api('DELETE', `/api/person/delegations/${delegationId}`, A);
+  ok('原委托已撤销，仅短期夹具可用于到期对照', revokedForExpiry.status === 200 && !(await can(mine)));
+  const expiringId = randomUUID();
+  const createdAt = Date.now();
+  const expiresAt = createdAt + 2500;
+  const inserted = sql(`INSERT INTO person_delegations
+    (id, principal_id, assignment_id, host, team, seat, seat_id, scopes, benches, created_at, expires_at)
+    SELECT ?, principal_id, assignment_id, host, team, seat, seat_id, scopes, benches, ?, ?
+    FROM person_delegations WHERE id = ?`, expiringId, createdAt, expiresAt, delegationId);
+  ok('短期委托夹具已写入', inserted.changes === 1);
+  ok('截止前同一张令牌可读', await can(mine) && Date.now() < expiresAt);
+  await sleep(Math.max(0, expiresAt - Date.now()) + 20);
+  const afterExpiry = await tool(mine, 'work_list', {});
+  ok('委托到期后，同一张令牌的读取被拒', afterExpiry.rpcError === -32601 && !afterExpiry.answered, afterExpiry);
+  ok('到期后目录隐藏两个只读工具', (await listed(mine)).length === 0);
+  const expiryRow = sql('SELECT expires_at, revoked_at FROM person_delegations WHERE id = ?', expiringId)[0];
+  ok('到期的委托仍保留且没有撤销标记', expiryRow?.expires_at === expiresAt && expiryRow.revoked_at === null, expiryRow);
+  await api('DELETE', `/api/person/delegations/${expiringId}`, A);
+
+  console.log('八、每次现判');
+  const renewed = await sign(['work:read']);
+  const renewedId = idOf(renewed);
+  ok('到期后重新签发可读委托', renewed.status === 201 && !!renewedId);
   ok('前提：现在看得到', await can(mine));
   for (const [name, change, undo, args] of [
     ['撤掉助理标记', 'UPDATE seat_assignments SET assistant = 0 WHERE id = ?', 'UPDATE seat_assignments SET assistant = 1 WHERE id = ?', [assignment]],
@@ -213,10 +269,15 @@ try {
     sql(undo, ...args);
     ok(`${name} → 下一次就不行；改回来又行`, !during && await can(mine));
   }
-  const revoked = await api('DELETE', `/api/person/delegations/${delegationId}`, A);
+  const revoked = await api('DELETE', `/api/person/delegations/${renewedId}`, A);
   ok('本人撤销 → 立即看不到，目录里也没了', revoked.status === 200 && !(await can(mine)) && (await listed(mine)).length === 0, revoked);
   await sign(['work:read']);
   ok('前提：重新签了又行', await can(mine));
+  const answerGrant = await sign(['ask:answer']);
+  ok('对照前提：本人签发答提问委托', answerGrant.status === 201);
+  const beforeAllowedAnswer = itemSnapshot();
+  const allowedAnswer = await tool(mine, 'ask_answer', answerArgs);
+  ok('签发 ask:answer 后，相同请求成功并写入事项', allowedAnswer.answered && itemSnapshot() !== beforeAllowedAnswer, allowedAnswer);
   await stop();
   await start({ WM_ASSISTANT_SEAT_MARK: 'off' });
   const again = await seatToken(H1, 'seat-mine');
