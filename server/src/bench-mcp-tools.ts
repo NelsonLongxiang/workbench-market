@@ -36,7 +36,10 @@ const NOTE = { type: 'string', description: '一句说明' };
 const IDEM = { type: 'string', description: '幂等键：8～128 个可见 ASCII 字符。超时、断线后带同一个键重发，不会写两遍' };
 const obj = (properties: Schema, required: string[]): Schema => ({ type: 'object', properties: { bench: BENCH, ...properties }, required: ['bench', ...required], additionalProperties: false });
 const tool = (name: string, category: 'read' | 'write', description: string, inputSchema: Schema): BenchToolDef => ({ name, category, description: `[数据视图·必须限定到台] ${description}`, benchScoped: true, inputSchema });
-const rows = (what: string) => obj({ dataset: DATASET, rows: { type: 'array', description: what, items: { type: 'object' } }, idempotency_key: IDEM, note: NOTE }, ['dataset', 'rows']);
+const rows = (what: string, canRollback = false) => obj({
+  dataset: DATASET, rows: { type: 'array', description: what, items: { type: 'object' } }, idempotency_key: IDEM, note: NOTE,
+  ...(canRollback ? { rollback: { type: 'boolean', description: '设为 true 为普通小数据集在本次写入前留快照，超预算整批拒绝。默认不留。' } } : {}),
+}, ['dataset', 'rows']);
 
 const SKILL = '完整写法和例子见技能 wm-data-views（references/query.md）';
 /** 一条筛选条件（filter 和度量的 where 共用同一套写法，#1118 第 1 项） */
@@ -218,8 +221,8 @@ export const BENCH_TOOL_DEFS: BenchToolDef[] = [
   tool('view_diff', 'read', '两版视图描述差在哪', obj({ a: { type: 'integer', minimum: 1 }, b: { type: 'integer', minimum: 1 } }, ['a', 'b'])),
   tool('dataset_define', 'write', '建数据集，或者改它的列（给完整的新定义）。列可以带取值说明 values；唯一的整数主键可以设 auto 由服务端分配；数据集说明写 description（用途/来源/口径/维护方），可以不写', obj({ definition: DEFINITION, note: NOTE }, ['definition'])),
   tool('dataset_replace', 'write', '整份替换一个数据集的行；替换前的那一份自动留作快照', rows('全部行')),
-  tool('dataset_upsert', 'write', '按主键更新：有的改、没有的加', rows('要更新或新增的行')),
-  tool('dataset_append', 'write', '追加行；主键和已有的行撞了整批拒收。主键列设了 auto 的数据集，行里不给主键，由服务端按现有最大值往上数，应答的 ids 是分配到的号（不要自己查最大值再加一：两个席位同时写会撞）。重放同一个幂等键时 duplicate 为 true、inserted 为 0', rows('要追加的行')),
+  tool('dataset_upsert', 'write', '按主键更新：有的改、没有的加', rows('要更新或新增的行', true)),
+  tool('dataset_append', 'write', '追加行；主键和已有的行撞了整批拒收。主键列设了 auto 的数据集，行里不给主键，由服务端按现有最大值往上数，应答的 ids 是分配到的号（不要自己查最大值再加一：两个席位同时写会撞）。重放同一个幂等键时 duplicate 为 true、inserted 为 0', rows('要追加的行', true)),
   tool('dataset_delete_rows', 'write', '按主键删行；删之前自动留快照', obj({ dataset: DATASET, keys: { type: 'array', description: '只含主键列的对象的数组', items: { type: 'object' } }, idempotency_key: IDEM, note: NOTE }, ['dataset', 'keys'])),
   tool('dataset_drop', 'write', '删除一个数据集，腾出数据集名额。默认只能删 0 行的空集（#1439）；有数据的集要由属主在市场页确认——页面签发一张带当前行数的短时确认票，把票放进 confirm_token 才能删，光复述行数不算确认（行数 dataset_list 查得到）。删前自动留快照（应答给快照号和原定义）；要恢复就按原定义重新 dataset_define 同名数据集，再 dataset_restore 那份快照。现行视图或报告绑定还引用它时拒绝', obj({ dataset: DATASET, confirm_token: { type: 'string', description: '有数据的集要删时，放属主在市场页「数据集」页确认后签发的确认票；空集不用给。票只能用一次，5 分钟内有效' }, note: NOTE }, ['dataset'])),
   tool('dataset_purge', 'write', '物理清理一个已退役的数据集（#1015）：只对退役态放行；退役满保留期（WM_RETIRE_PURGE_AFTER_MS，未配置则本工具永远拒绝）才能清理。删前自动留快照，回滚方式与 dataset_drop 相同', obj({ dataset: DATASET, confirm_name: { type: 'string', description: '复述要清理的数据集名（与 dataset 相同）' }, reason: { type: 'string', description: '清理理由（500 字以内，必填，写进持久回执）' }, note: NOTE }, ['dataset', 'confirm_name', 'reason'])),

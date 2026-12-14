@@ -266,6 +266,53 @@ try {
   check(r.status === 200 && r.json?.snapshots?.some((x) => x.id === snapId), '列出快照', r.text.slice(0, 160));
   r = await srv.call('POST', `${B}/restore`, { ...mgr, body: { snapshot_id: snapId, note: '退回删行之前' } });
   check(r.status === 200 && r.json?.row_count === 4, '退回快照：删掉的那一行回来了', r.text.slice(0, 160));
+  // #1456: every operation goes through the real HTTP authorizer and worker transaction.
+  const rollbackDataset = 'rollback_orders';
+  const rbPath = `${B}/datasets/${rollbackDataset}`;
+  const newRollbackDataset = (path) => srv.call('PUT', path, { ...mgr, body: { key: ['id'], columns: [{ name: 'id', type: 'integer' }, { name: 'amount', type: 'integer' }] } });
+  const writeRollback = (path, op, rows, auth = mgr, enabled = true) => srv.call('POST', `${path}/rows?op=${op}${enabled ? '&rollback=true' : ''}`, { ...auth, raw: JSON.stringify(rows) });
+  const snapshotsOf = async (path = rbPath) => (await srv.call('GET', `${path}/snapshots`, mgr)).json?.snapshots;
+  const restoreRollback = (id, auth = mgr) => srv.call('POST', `${B}/restore`, { ...auth, body: { snapshot_id: id, note: '合成验收退回' } });
+  const rollbackRows = async (dataset = rollbackDataset) => (await srv.call('POST', `${B}/query`, { ...mgr, body: { query: { dataset, sort: [{ col: 'id' }] } } })).json?.rows;
+  check((await newRollbackDataset(rbPath)).status === 200, '#1456 准备独立数据集');
+  const firstRows = [{ id: 1, amount: 10 }];
+  const firstAuth = key('rollback-first-0001');
+  const first = await writeRollback(rbPath, 'append', firstRows, firstAuth);
+  const firstId = first.json?.snapshot_id;
+  const firstList = await snapshotsOf();
+  check(first.status === 200 && first.json?.rollback === true && firstList?.length === 1 && firstList[0].id === firstId && firstList[0].row_count === 0 && firstList[0].rollback_ready === true, '#1456 空集首写保存可退回的空状态', first.json);
+  const replay = await writeRollback(rbPath, 'append', firstRows, firstAuth);
+  const different = await writeRollback(rbPath, 'append', firstRows, firstAuth, false);
+  check(replay.status === 200 && replay.json?.duplicate === true && replay.json?.inserted === 0 && replay.json?.snapshot_id === firstId && (await snapshotsOf())?.length === 1 && different.status === 409, '#1456 幂等重放不再写行或留快照，改变选项同键冲突', { replay: replay.json, different: different.status });
+  const readDenied = await srv.call('GET', `${rbPath}/snapshots`, nobody);
+  const restoreDenied = await restoreRollback(firstId, nobody);
+  check(readDenied.status === 403 && !readDenied.json?.snapshots && restoreDenied.status === 403 && (await rollbackRows())?.length === 1, '#1456 无授权读不到退回预检，知道实际快照号也不能执行', { read: readDenied.status, restore: restoreDenied.status });
+  const restoreEmpty = await restoreRollback(firstId);
+  check(restoreEmpty.status === 200 && restoreEmpty.json?.restored_from === firstId && (await rollbackRows())?.length === 0, '#1456 首次追加可以实际退回空集', restoreEmpty.json);
+  const initial = await writeRollback(rbPath, 'append', firstRows, mgr, false);
+  check(initial.json?.rollback === false && typeof initial.json?.rollback_note === 'string', '#1456 默认追加继续提示无退回点');
+  const mixed = await writeRollback(rbPath, 'upsert', [{ id: 1, amount: 20 }, { id: 2, amount: 30 }]);
+  const mixedId = mixed.json?.snapshot_id;
+  const listedMixed = (await snapshotsOf())?.find((x) => x.id === mixedId);
+  check(mixed.status === 200 && mixed.json?.inserted === 1 && mixed.json?.updated === 1 && listedMixed?.rollback_ready === true, '#1456 混合更新留下一份快照', mixed.json);
+  const restoreMixed = await restoreRollback(mixedId);
+  check(restoreMixed.status === 200 && JSON.stringify(await rollbackRows()) === JSON.stringify(firstRows), '#1456 撤回混合更新后旧值恢复、新行移除', restoreMixed.json);
+  const stalePath = `${B}/datasets/rollback_stale`;
+  await newRollbackDataset(stalePath);
+  const fresh = await writeRollback(stalePath, 'append', firstRows);
+  const id = fresh.json?.snapshot_id;
+  const precheck = (await snapshotsOf(stalePath))?.find((x) => x.id === id);
+  await writeRollback(stalePath, 'append', [{ id: 2, amount: 99 }], mgr, false);
+  const stale = await restoreRollback(id);
+  check(fresh.status === 200 && precheck?.rollback_ready === true && stale.status === 409 && (await snapshotsOf(stalePath))?.find((x) => x.id === id)?.rollback_ready === false && (await rollbackRows('rollback_stale'))?.length === 2, '#1456 预检通过后再写，执行返回 409 且不覆盖新行', stale.json);
+  const save = await snapshotsOf(stalePath);
+  const failedWrite = await writeRollback(stalePath, 'append', [{ id: 3, amount: 11 }, { id: 2, amount: 22 }]);
+  check(failedWrite.status === 409 && JSON.stringify(await snapshotsOf(stalePath)) === JSON.stringify(save) && (await rollbackRows('rollback_stale'))?.length === 2, '#1456 写入中主键冲突，半批与新快照一起回滚', failedWrite.json);
+  const lastAllowed = await writeRollback(stalePath, 'append', [{ id: 3, amount: 77 }]);
+  const full = await snapshotsOf(stalePath);
+  const budget = await writeRollback(stalePath, 'upsert', [{ id: 2, amount: 55 }, { id: 4, amount: 44 }]);
+  check(lastAllowed.status === 200 && budget.json?.error === 'limit' && /快照名额/.test(budget.json?.message ?? '') && JSON.stringify(await snapshotsOf(stalePath)) === JSON.stringify(full) && JSON.stringify(await rollbackRows('rollback_stale')) === JSON.stringify([...firstRows, { id: 2, amount: 99 }, { id: 3, amount: 77 }]), '#1456 快照预算满时拒绝整批且保留原历史', budget.json);
+
   const doc = { title: '订单台', views: [
     { key: 'overview', title: '总览', blocks: [
       { type: 'filter-bar', fields: [{ name: 'month', kind: 'month' }] },

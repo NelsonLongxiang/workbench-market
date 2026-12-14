@@ -98,12 +98,16 @@ export type DatasetLifecycleReceipt = { operation_id: string; dataset: string; a
 export type BindingContext = { view: number; viewRevision: number; generation: string; datasets: DatasetFence[] };
 export type PublicationFence = BindingContext & { main: MainStoreFence };
 export type ReportBindingOperation = { id: string; snapshotSha256: string };
-export type WriteCtx = { actor: string; at: number; idemKey?: string; idemActor?: string; note?: string; provenance?: Provenance };
+export type WriteCtx = { actor: string; at: number; idemKey?: string; idemActor?: string; note?: string; provenance?: Provenance; rollback?: boolean };
 /**
  * 公共区写入口给的来源（只有它给；带来源列的数据集只收带这个的追加）。每行的来源列由服务端照这里填，写入方的行里不能有。
  * supersedes：和这批的行一一对应，给了就是「这一行更正那一行」（那一行的 _row）；不更正的写 null。
  */
 export type Provenance = { area: string; task: string; batch: string; grant: string; upstream?: string[]; supersedes?: (number | null)[] };
+// Opt-in snapshots use the existing history without evicting any saved copy.
+const WRITE_ROLLBACK_REASON = 'before-write';
+const WRITE_ROLLBACK_LIMITS = { rows: 10_000, bytes: 4 * 1024 * 1024, perDataset: 2, perBench: 8 };
+
 const PROV_TEXT_RE = /^[\x21-\x7e]{1,128}$/;
 export type WriteResult = { dataset: string; op: string; rows: number; row_count: number; data_bytes?: number; snapshot_id?: number; rollback?: boolean; rollback_note?: string; inserted?: number; updated?: number; deleted?: number; duplicate?: boolean; ids?: number[] };
 export type DatasetInput = { name: string; title?: string; description?: string; columns: { name: string; type: string; label?: string; required?: boolean; values?: Record<string, string>; auto?: boolean; format?: unknown; scale?: unknown; detail_only?: unknown; ref?: unknown; lineage?: unknown }[]; key?: string[] };
@@ -1260,7 +1264,12 @@ export class BenchStoreCore {
    * 存进 idem_key 列的是「写的人 + 换行 + 键」（键只收可见 ASCII，不含换行，拼出来不会和别人的撞）。
    */
   private async logged(ds: DatasetDef, op: string, payload: unknown, ctx: WriteCtx, fn: (c: { actor: string; at: number; note: string }) => Promise<WriteResult>): Promise<WriteResult> {
-    const c = checkCtx(ctx), body = sha256(canonical([ds.name, op, payload]));
+    const c = checkCtx(ctx);
+    const rollback = ctx.rollback === true;
+    if (rollback && ((op !== 'append' && op !== 'upsert') || hasProvenance(ds))) {
+      throw new BenchError('unsupported', '可回滚写入只支持普通数据集的追加和按主键更新');
+    }
+    const body = sha256(canonical(rollback ? [ds.name, op, payload, true] : [ds.name, op, payload]));
     const scopedKey = ctx.idemKey ? `${ctx.idemActor ?? c.actor}\n${ctx.idemKey}` : null;
     if (scopedKey) {
       const prev = await this.conn.all('SELECT dataset, op, body_sha256, result FROM bs_writes WHERE idem_key = ?', [scopedKey]);
@@ -1271,12 +1280,22 @@ export class BenchStoreCore {
         return { ...first, ...(first.inserted !== undefined ? { inserted: 0 } : {}), ...(first.updated !== undefined ? { updated: 0 } : {}), ...(first.deleted !== undefined ? { deleted: 0 } : {}), duplicate: true };
       }
     }
+    const point = rollback ? await this.takeWriteRollbackSnapshot(ds, c) : undefined;
     const res = await fn(c);
     const n = await this.conn.all(`SELECT COUNT(*) AS n FROM ${physTable(ds.name)}`);
     res.row_count = Number(n[0].n);
     if (res.row_count > BENCH_LIMITS.rows) throw new BenchError('limit', `数据集 ${ds.name} 写入后有 ${res.row_count} 行，超过上限 ${BENCH_LIMITS.rows}，整批未写入`);
     res.data_bytes = await this.account(ds);
     await this.conn.run('UPDATE bs_dataset_catalog SET row_count = ?, data_bytes = ?, updated_at = ?, updated_by = ? WHERE name = ?', [res.row_count, res.data_bytes, c.at, c.actor, ds.name]);
+    if (point) {
+      if (res.row_count > WRITE_ROLLBACK_LIMITS.rows || res.data_bytes > WRITE_ROLLBACK_LIMITS.bytes) {
+        throw new BenchError('limit', '写入后的数据集超过可回滚写入预算，整批未写入');
+      }
+      await this.assertDatasetFence(point.fence);
+      res.snapshot_id = point.id;
+      res.rollback = true;
+      res.rollback_note = `写前快照 #${point.id}。数据集再次写入后，本退回点失效`;
+    }
     await this.conn.run('INSERT INTO bs_writes (dataset, op, idem_key, body_sha256, row_count, actor, at, result) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       [ds.name, op, scopedKey, body, res.rows, c.actor, c.at, JSON.stringify(res)]);
     const max = await this.conn.all('SELECT MAX(id) AS m FROM bs_writes');
@@ -1321,18 +1340,44 @@ export class BenchStoreCore {
    * 行不读进服务的内存：先逐行扫一遍只算摘要（过一行丢一行），不重复才在库里直接从数据集的表复制到快照的表。
    * 每行存成按列次序排的 JSON 数组；列定义和主键放在快照的头里。
    */
-  private async takeSnapshot(ds: DatasetDef, reason: string, c: { actor: string; at: number }, protect?: number): Promise<{ id: number; reused: boolean }> {
+  private async takeWriteRollbackSnapshot(ds: DatasetDef, c: { actor: string; at: number }): Promise<{ id: number; fence: DatasetFence }> {
+    if (ds.row_count > WRITE_ROLLBACK_LIMITS.rows || ds.data_bytes > WRITE_ROLLBACK_LIMITS.bytes) {
+      throw new BenchError('limit', '数据集超过可回滚写入预算，整批未写入');
+    }
+    const [count] = await this.conn.all(
+      'SELECT COUNT(CASE WHEN dataset = ? THEN 1 END) AS total, COUNT(CASE WHEN dataset = ? AND reason = ? THEN 1 END) AS local, COUNT(CASE WHEN reason = ? THEN 1 END) AS bench FROM bs_snapshots',
+      [ds.name, ds.name, WRITE_ROLLBACK_REASON, WRITE_ROLLBACK_REASON],
+    );
+    if (Number(count.total) >= BENCH_LIMITS.snapshots || Number(count.local) >= WRITE_ROLLBACK_LIMITS.perDataset || Number(count.bench) >= WRITE_ROLLBACK_LIMITS.perBench) {
+      throw new BenchError('limit', '写前快照名额已满，整批未写入');
+    }
+    const current = await this.datasetStamp(ds.name);
+    // logged updates the catalogue once. Its existing trigger increments this revision.
+    const fence = { ...current, revision: current.revision + 1 };
+    const { id } = await this.takeSnapshot(ds, WRITE_ROLLBACK_REASON, c, undefined, fence);
+    return { id, fence };
+  }
+
+  private async takeSnapshot(ds: DatasetDef, reason: string, c: { actor: string; at: number }, protect?: number, writeFence?: DatasetFence): Promise<{ id: number; reused: boolean }> {
     const tbl = physTable(ds.name), rowExpr = fill(this.kit.snapshotRow, { cols: ds.columns.map((x) => physCol(x.name)).join(', ') });
-    const head = JSON.stringify({ columns: ds.columns, key: ds.key });
+    const head = JSON.stringify({ columns: ds.columns, key: ds.key, ...(writeFence ? { writeFence } : {}) });
+    let bytes = Buffer.byteLength(head);
     const h = createHash('sha256').update(head, 'utf8');
     let n = 0;
     await this.conn.scan(`SELECT ${rowExpr} AS r FROM ${tbl} ORDER BY rid`, [], (r) => {
       if ((n++ & 1023) === 0) this.conn.check('留快照的中途');
-      h.update('\n').update(String(r.r), 'utf8');
+      const row = String(r.r);
+      if (writeFence) {
+        bytes += 1 + Buffer.byteLength(row);
+        if (n > WRITE_ROLLBACK_LIMITS.rows || bytes > WRITE_ROLLBACK_LIMITS.bytes) {
+          throw new BenchError('limit', '写前快照超过可回滚写入预算，整批未写入');
+        }
+      }
+      h.update('\n').update(row, 'utf8');
     });
     const sum = h.digest('hex');
     const last = await this.conn.all('SELECT id, reason, content_sha256 FROM bs_snapshots WHERE dataset = ? ORDER BY id DESC LIMIT 1', [ds.name]);
-    if (last.length && last[0].content_sha256 === sum) {
+    if (!writeFence && last.length && last[0].reason !== WRITE_ROLLBACK_REASON && last[0].content_sha256 === sum) {
       // 沿用的这一份现在是「替换前的上一代」了：改记成替换留下的，它才受上面那条保护
       if (reason === 'replace' && last[0].reason !== 'replace') await this.conn.run('UPDATE bs_snapshots SET reason = ? WHERE id = ?', ['replace', Number(last[0].id)]);
       return { id: Number(last[0].id), reused: true };
@@ -1341,6 +1386,7 @@ export class BenchStoreCore {
       [ds.name, ds.version, reason, n, head, sum, c.actor, c.at]);
     const id = Number(r[0].id);
     await this.conn.run(`INSERT INTO bs_snapshot_rows (snapshot_id, seq, row) SELECT ?, rid, ${rowExpr} FROM ${tbl}`, [id]);
+    if (writeFence) return { id, reused: false };
     const all = await this.conn.all('SELECT id, reason FROM bs_snapshots WHERE dataset = ? ORDER BY id DESC', [ds.name]);
     const pinned = all.find((x) => x.reason === 'replace');
     const others = all.filter((x) => x !== pinned);
@@ -1598,17 +1644,34 @@ export class BenchStoreCore {
   snapshots(name: string) {
     return this.serial(async () => {
       await this.need(name);
-      const rows = await this.conn.all('SELECT id, dataset_version, reason, row_count, author, at FROM bs_snapshots WHERE dataset = ? ORDER BY id DESC', [name]);
-      return rows.map((r) => ({ id: Number(r.id), dataset_version: Number(r.dataset_version), reason: String(r.reason), row_count: Number(r.row_count), author: String(r.author), at: Number(r.at) }));
+      const rows = await this.conn.all('SELECT id, dataset_version, reason, row_count, author, at, CASE WHEN reason = ? THEN content ELSE NULL END AS write_content FROM bs_snapshots WHERE dataset = ? ORDER BY id DESC', [WRITE_ROLLBACK_REASON, name]);
+      const fence = rows.some((r) => r.reason === WRITE_ROLLBACK_REASON) ? await this.datasetStamp(name) : undefined;
+      return rows.map((r) => ({
+        id: Number(r.id), dataset_version: Number(r.dataset_version), reason: String(r.reason), row_count: Number(r.row_count), author: String(r.author), at: Number(r.at),
+        ...(r.reason === WRITE_ROLLBACK_REASON && fence ? { rollback_ready: this.writeSnapshotMatches(String(r.write_content), fence) } : {}),
+      }));
     });
   }
+  private writeSnapshotMatches(content: string, fence: DatasetFence): boolean {
+    try {
+      const stamped = JSON.parse(content)?.writeFence;
+      return fence.state === 'active' && stamped != null && canonical(stamped) === canonical(fence);
+    } catch { return false; }
+  }
+
   /** 把数据退回某一份快照：现在的数据先留一份快照（所以退错了能再退回来）；快照里已经不存在的列丢掉并在结果里说明 */
   restore(snapshotId: number, ctx: WriteCtx) {
     return this.tx(async () => {
       const c = checkCtx(ctx);
-      const s = Number.isSafeInteger(snapshotId) ? await this.conn.all('SELECT id, dataset, content, row_count FROM bs_snapshots WHERE id = ?', [snapshotId]) : [];
+      const s = Number.isSafeInteger(snapshotId) ? await this.conn.all('SELECT id, dataset, reason, content, row_count FROM bs_snapshots WHERE id = ?', [snapshotId]) : [];
       if (!s.length) throw new BenchError('not_found', `没有快照 #${String(snapshotId)}`);
       const ds = await this.needOpen(String(s[0].dataset), '退回快照');
+      if (s[0].reason === WRITE_ROLLBACK_REASON) {
+        if (!this.writeSnapshotMatches(String(s[0].content), await this.datasetStamp(ds.name))) {
+          throw new BenchError('conflict', '数据集在该批写入后已经变化，写前快照不可退回');
+        }
+        if (!c.note.trim()) throw new BenchError('invalid', '请填写退回理由');
+      }
       const snap = JSON.parse(String(s[0].content)) as { columns: ColumnDef[] };
       // 快照里的行是数组，次序是留快照时的列定义；现在还在、类型没变的列才放回去
       const cols = snap.columns.map((x, i) => ({ name: x.name, type: x.type, i, usable: ds.columns.some((y) => y.name === x.name && y.type === x.type) }));
