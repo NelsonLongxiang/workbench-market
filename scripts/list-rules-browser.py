@@ -74,7 +74,7 @@ with sync_playwright() as p:
     me = pg.get_by_test_id('wm-me')
     if me.get_attribute('aria-expanded') != 'true':
         me.click()
-    pg.locator('.wm-me-pop').get_by_role('button', name=re.compile(r'^口\s*令$')).click()
+    pg.locator('.wm-me-pop button', has_text=re.compile(r'^口\s*令$')).click()
     token_field = pg.get_by_placeholder('ADMIN_TOKEN', exact=False)
     token_field.fill(cfg['token'])
     token_field.press('Enter')
@@ -85,7 +85,7 @@ with sync_playwright() as p:
     # 权限变化可能来自弹窗之外，绕过遮罩触发已有的口令控件。
     if me.get_attribute('aria-expanded') != 'true':
         me.evaluate('button => button.click()')
-    pg.locator('.wm-me-pop:visible').get_by_role('button', name='口令已设').evaluate('button => button.click()')
+    pg.locator('.wm-me-pop:visible').locator('button', has_text='口令已设').evaluate('button => button.click()')
     token_field.fill('')
     token_field.press('Enter')
     dialog.wait_for(state='hidden')
