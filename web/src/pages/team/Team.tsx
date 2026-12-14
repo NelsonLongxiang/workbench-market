@@ -27,6 +27,8 @@ import RelTime from '../../components/RelTime';
 import SeatSessionDrawer from './SeatSessionDrawer';
 import DshConversationDrawer, { dshConversationOn } from './DshConversationDrawer';
 import { canOpenSeatSession, getSeatSessionRelations, type SeatTarget } from '../../seat-session';
+import { useDialog } from '../../cordis-shell/ShellContext';
+import type { DialogState, RegisteredDialog } from '../../cordis-shell/dialog-plan';
 import { subscribeAdminToken } from '../../admin-token';
 import { busyText, sessionLoadedText } from '../../ai-staff-view';
 import {
@@ -48,7 +50,7 @@ function peopleOf(body: unknown): Person[] {
   }).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
 }
 
-type AssignMode = 'assign' | 'reassign' | 'unassign';
+type AssignMode = 'assign' | 'reassign';
 const NO_SPACE = { autoInsertSpace: false } as const;
 
 function SeatSessionEntry({ target, name }: { target: SeatTarget; name: string }) {
@@ -67,6 +69,11 @@ function MemberCard({ m, chief, t, onDone, mine, assistantDisabled, onAssistantD
 }) {
   const { message } = App.useApp();
   const ops = assignOps(t, m, chief);
+  const unassign = useDialog<UnassignParams>('team-seat-unassign');
+  const target = unassign.params;
+  useEffect(() => {
+    if (unassign.open && target?.t.host === t.host && target?.t.team === t.team && target?.m.seat_id === m.seat_id && target?.m.seat === m.seat && !ops.unassign) unassign.close();
+  }, [unassign, target, t.host, t.team, m.seat_id, m.seat, ops.unassign]);
   const canOpen = canOpenSeatSession(mine, t, m);
   const myAssistant = !chief && isMyAssistant(mine, t, m);
   // #1107 B：分给别人的席位，服务端只对有分配权的人带 assistant
@@ -106,13 +113,6 @@ function MemberCard({ m, chief, t, onDone, mine, assistantDisabled, onAssistantD
   const submit = async () => {
     if (!t || !mode) return;
     setBusy(true); setErr(null);
-    if (mode === 'unassign') {
-      const r = await unassignTeamSeat(t.host, t.team, m.seat, m.seat_id);
-      const p = actionProblem(r);
-      setBusy(false);
-      if (p) setErr(p); else { const d = assignDoneText('unassign', name, '', r); finish(d.kind, d.text); }
-      return;
-    }
     if (!to) { setBusy(false); return; }
     const r = mode === 'reassign' ? await reassignTeamSeat(t.host, t.team, m.seat, m.seat_id, to) : await assignTeamSeat(t.host, t.team, m.seat, m.seat_id, to);
     const p = actionProblem(r);
@@ -151,7 +151,7 @@ function MemberCard({ m, chief, t, onDone, mine, assistantDisabled, onAssistantD
           )}
           {ops.assign && <Button size="small" onClick={() => setMode('assign')} data-testid="team-assign-open" {...NO_SPACE}>分配给…</Button>}
           {ops.reassign && <Button size="small" onClick={() => setMode('reassign')} data-testid="team-reassign-open" {...NO_SPACE}>改派</Button>}
-          {ops.unassign && <Button size="small" danger onClick={() => setMode('unassign')} data-testid="team-unassign-open" {...NO_SPACE}>收回</Button>}
+          {ops.unassign && <Button size="small" danger onClick={() => unassign.show({ t, m, name, holder, onDone })} data-testid="team-unassign-open" {...NO_SPACE}>收回</Button>}
         </div>
       )}
       <Modal
@@ -167,17 +167,45 @@ function MemberCard({ m, chief, t, onDone, mine, assistantDisabled, onAssistantD
           {err && <Alert className="wm-team-err" type="warning" showIcon message={err} data-testid="team-assign-err" />}
         </div>
       </Modal>
-      <Modal
-        open={mode === 'unassign'} title={`收回「${name}」？`} onCancel={busy ? undefined : close} onOk={submit} destroyOnClose
-        okText="确认收回" cancelText="算了" confirmLoading={busy}
-        okButtonProps={{ danger: true, 'data-testid': 'team-unassign-confirm', ...NO_SPACE } as ButtonProps} cancelButtonProps={{ disabled: busy, ...NO_SPACE } as ButtonProps}
-      >
-        <div data-testid="team-unassign-form">
-          <p>{unassignConfirmText(name, holder)}</p>
-          {err && <Alert className="wm-team-err" type="warning" showIcon message={err} data-testid="team-assign-err" />}
-        </div>
-      </Modal>
+
     </div>
+  );
+}
+
+type UnassignParams = { t: TeamT; m: Member; name: string; holder: string; onDone?: () => void };
+
+export function TeamSeatUnassignDialog({ state, dialog }: { state: DialogState<UnassignParams>; dialog: RegisteredDialog<UnassignParams> }) {
+  if (!state.open || !state.params) return null;
+  return <TeamSeatUnassignForm {...state.params} close={dialog.close} />;
+}
+
+function TeamSeatUnassignForm({ t, m, name, holder, onDone, close }: UnassignParams & { close: () => void }) {
+  const { message } = App.useApp();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const submit = async () => {
+    setBusy(true);
+    setErr(null);
+    const r = await unassignTeamSeat(t.host, t.team, m.seat, m.seat_id);
+    const problem = actionProblem(r);
+    setBusy(false);
+    if (problem) { setErr(problem); return; }
+    const done = assignDoneText('unassign', name, '', r);
+    close();
+    void message.open({ type: done.kind, content: done.text, duration: 3 });
+    onDone?.();
+  };
+  return (
+    <Modal
+      open title={`收回「${name}」？`} onCancel={busy ? undefined : close} onOk={submit} destroyOnClose
+      okText="确认收回" cancelText="算了" confirmLoading={busy}
+      okButtonProps={{ danger: true, 'data-testid': 'team-unassign-confirm', ...NO_SPACE } as ButtonProps} cancelButtonProps={{ disabled: busy, ...NO_SPACE } as ButtonProps}
+    >
+      <div data-testid="team-unassign-form">
+        <p>{unassignConfirmText(name, holder)}</p>
+        {err && <Alert className="wm-team-err" type="warning" showIcon message={err} data-testid="team-assign-err" />}
+      </div>
+    </Modal>
   );
 }
 
