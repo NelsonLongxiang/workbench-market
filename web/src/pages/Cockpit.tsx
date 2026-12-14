@@ -14,7 +14,8 @@ import CockpitFrame from '../components/cockpit/CockpitFrame';
 import { AttentionPane, ItemsPane, ProcessPane, StaffPane } from '../components/cockpit/SidePanes';
 import ArrangeDrawer from '../components/ArrangeDrawer';
 import BenchViewTab from '../components/cockpit/BenchViewTab';
-import BenchViewManage from '../components/cockpit/BenchViewManage';
+import type { CockpitViewsParams } from '../components/cockpit/BenchViewManage';
+import { useDialog } from '../cordis-shell/ShellContext';
 import type { AttentionItem } from '../attention-view';
 import { rowKey } from '../cockpit-attention';
 import { benchViewRefs, isBenchViewPanel, itemsTabLabel, mainTabKeys, refsOfTab } from '../cockpit-frame-view';
@@ -78,7 +79,8 @@ export default function Cockpit() {
   const [rightTab, setRightTab] = useState<string | null>(null);
   const pick = useCallback((a: AttentionItem | null) => { setPicked(a); if (a) setRightTab('process'); }, []);
   const [arrange, setArrange] = useState(false);
-  const [viewsOpen, setViewsOpen] = useState(false);
+  const { show: showViews, close: closeViews } = useDialog<CockpitViewsParams>('cockpit-views');
+  useEffect(() => () => closeViews(), [id, closeViews]);
   const [editOpen, setEditOpen] = useState(false);
   // 数据视图那排共用筛选里人选的值：一个驾驶舱一份，「看板」「明细」共用；只在这一页的内存里
   const [viewPicks, setViewPicks] = useState<Record<number, Record<string, string>>>({});
@@ -109,6 +111,7 @@ export default function Cockpit() {
     () => listReq.data?.find((c) => String(c.id) === id),
     [listReq.data, id]
   );
+  const viewsParams = useMemo(() => active ? { cockpit: active, onSaved: listReq.refresh } : null, [active, listReq.refresh]);
   // 列表里没有这个编号时，先重读一次列表再下「找不到」的结论：刚新建的驾驶舱跳过来时手上的列表还是旧的。每个编号只重读一次
   const [recheckedId, setRecheckedId] = useState<string | null>(null);
   useEffect(() => {
@@ -117,6 +120,9 @@ export default function Cockpit() {
     listReq.refresh();
   }, [id, active, listReq.loading, listReq.data, recheckedId, listReq.refresh]);
   const READ_ONLY = active?.can?.edit !== true;
+  useEffect(() => {
+    if (READ_ONLY) closeViews();
+  }, [READ_ONLY, closeViews]);
   // 口令输入、清掉、换了站内管理员之后，服务端算的 can 会变：重读一次
   useEffect(() => subscribeAdminToken(() => listReq.refresh()), [listReq.refresh]);
 
@@ -318,7 +324,7 @@ export default function Cockpit() {
               label: `${w.icon || '▢'} ${w.name}（${w.last_status === 'up' ? '在线' : w.last_status === 'down' ? '离线' : '未探测'}）`,
             }))}
         />}
-        {!READ_ONLY && <Button onClick={() => { setEditOpen(false); setViewsOpen(true); }} data-testid="ck-bv-manage">数据视图</Button>}
+        {!READ_ONLY && <Button onClick={() => { setEditOpen(false); if (viewsParams) showViews(viewsParams); }} data-testid="ck-bv-manage">数据视图</Button>}
     </Flex>
   );
   // 顶上右边：「就这个安排一件事」（原型）；管理员另有「编辑」（改名、加面板），不常驻
@@ -387,7 +393,6 @@ export default function Cockpit() {
           { key: 'items', label: itemsTabLabel(itemsView, ADMIN), content: <ItemsPane onView={setItemsView} /> },
         ] }} />
       <ArrangeDrawer open={arrange} onClose={() => setArrange(false)} />
-      {!READ_ONLY && <BenchViewManage cockpit={active} open={viewsOpen} onClose={() => setViewsOpen(false)} onSaved={listReq.refresh} />}
     </WmPage>
   );
 }
