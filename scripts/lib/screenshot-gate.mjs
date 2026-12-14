@@ -32,6 +32,9 @@ export const PAGES = Object.freeze([
   { id: 'use-reports', url: '/use/{card}/reports', layout: 'frameless-use' },
   { id: 'use-entry', url: '/use/{card}', layout: 'frameless-use', person: true, expect: '[data-testid=bench-page]' },
   { id: 'use-view', url: '/use/{card}/detail', layout: 'frameless-use', person: true, expect: '[data-testid=bench-page]' },
+  // #1108 对话框试点：同一入口页点开「改名」后的画面（对话框由外壳的槽 wm.dialog 画）。click 是截前点一下的选择器；
+  // expect 是点完必须出现的。种子身份持属主授予（管理层），入口给 can.rename，顶栏才出这个按钮
+  { id: 'use-entry-rename', url: '/use/{card}', layout: 'frameless-use', person: true, click: '[data-testid=bench-page-rename]', expect: '[data-testid=bench-rename-input]' },
   { id: 'apps-direct', url: '/apps/{app}/', layout: SERVER_PATH, expect: APP_READY },
   { id: 'use-app', url: '/use/{app_card}', layout: 'frameless-use', admin: false, expect: 'iframe.wm-use-frame', frame_expect: Object.freeze(['iframe.wm-use-frame', APP_READY]) },
   { id: 'not-found', url: '/synthetic-unknown-page', layout: 'shell' },

@@ -12,6 +12,11 @@ from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 cfg = json.load(open(sys.argv[1]))
 M, CARD = cfg['base'], cfg['card']
 SHOT = os.environ.get('BENCH_PAGE_SHOT')
+# 对话框试点的对照截图（#1108）：给了目录就在改名对话框的两个状态各存一张；不给不截、不影响断言
+DIALOG_SHOT_DIR = os.environ.get('WM_DIALOG_SHOT_DIR')
+def dialog_shot(name):
+    if DIALOG_SHOT_DIR:
+        os.makedirs(DIALOG_SHOT_DIR, exist_ok=True); pg.screenshot(path=os.path.join(DIALOG_SHOT_DIR, name), animations='disabled')
 ok = fail = 0
 def check(n, c, x=''):
     global ok, fail
@@ -340,7 +345,7 @@ with sync_playwright() as p:
     pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=bench-page-rename]')
     check('入口给了 can.rename：顶栏台名旁出「改名」，和「详情」在一处', pg.locator('.wm-bp-bar-extra [data-testid=bench-page-rename]').count() == 1)
     pg.locator('[data-testid=bench-page-rename]').click(); inp = pg.locator('[data-testid=bench-rename-input]'); inp.wait_for()
-    check('点开：输入框预填现在的台名', inp.input_value() == '合成·巡检台', inp.input_value())
+    check('点开：输入框预填现在的台名', inp.input_value() == '合成·巡检台', inp.input_value()); dialog_shot('rename-open.png')
     check('卡片名和台名一样：不出「跟卡片同名」（#927）', pg.locator('[data-testid=bench-rename-from-card]').count() == 0)
     inp.fill('合成·巡检台（新）'); pg.locator('[data-testid=bench-rename-save]').click()
     pg.wait_for_function("() => document.querySelector('[data-testid=bench-page-name]')?.textContent === '合成·巡检台（新）'")
@@ -354,7 +359,7 @@ with sync_playwright() as p:
     inp.fill('我想改成这个'); pg.locator('[data-testid=bench-rename-save]').click()
     pg.wait_for_selector('[data-testid=bench-rename-msg]')
     msg = pg.locator('[data-testid=bench-rename-msg]').inner_text()
-    check('409：照服务端的说法提示，带「重新读一次」；对话框不关、输入框不动', '台的名字已经被改过了，先重新读一次再改' in msg and pg.locator('[data-testid=bench-rename-reload]').count() == 1 and inp.input_value() == '我想改成这个', msg)
+    check('409：照服务端的说法提示，带「重新读一次」；对话框不关、输入框不动', '台的名字已经被改过了，先重新读一次再改' in msg and pg.locator('[data-testid=bench-rename-reload]').count() == 1 and inp.input_value() == '我想改成这个', msg); dialog_shot('rename-conflict.png')
     mgr['title'] = '合成·别人改的名字'; mode['title'] = 'ok'
     pg.locator('[data-testid=bench-rename-reload]').click()
     pg.wait_for_function("() => document.querySelector('[data-testid=bench-rename-input]')?.value === '合成·别人改的名字'")
@@ -388,8 +393,18 @@ with sync_playwright() as p:
     pg.wait_for_function("() => document.querySelector('[data-testid=bench-page-name]')?.textContent === '合成·后台又改了'")
     check('过了 30 秒再切回来：重新取了一次入口，顶栏换成别人改的新名字', log['entry'] == e0 + 1, (e0, log['entry']))
     check('……对话框开着：输入框还是正在输入的那个，没被覆盖', inp.input_value() == '正在输入的名字', inp.input_value())
-    pg.keyboard.press('Escape')
+    # 在同一页面刷新：收回改名权要关闭弹窗、移除触发器，恢复后能再次打开。
+    mode['entry'] = 'ok'
+    pg.evaluate("() => { window.__wmShift += 31000; window.dispatchEvent(new Event('focus')); }")
+    pg.wait_for_selector('[data-testid=bench-page-rename]', state='detached')
     pg.wait_for_selector('[data-testid=bench-rename-input]', state='detached')
+    mode['entry'] = 'mgr'
+    pg.evaluate("() => { window.__wmShift += 31000; window.dispatchEvent(new Event('focus')); }")
+    pg.locator('[data-testid=bench-page-rename]').click()
+    inp.wait_for()
+    check('同页收回并恢复改名权：重新打开时预填当前台名', inp.input_value() == mgr['title'])
+    inp.press('Escape')
+    inp.wait_for(state='detached')
     # 「跟卡片同名」（#927）：没有对应卡片（card_title 为 null）不出；卡片名和台名不同才出，按钮上写着卡片名；点了请求带 from_card 和 base_title
     mgr['card'] = None
     # 等这一次入口真回来再往下（等不到就超时失败），不靠固定时长：机器慢时入口没回来就点开对话框，用的还是旧的 card_title
@@ -402,7 +417,7 @@ with sync_playwright() as p:
     # 等这一次入口真回来再往下（等不到就超时失败），不靠固定时长：机器慢时入口没回来就点开对话框，用的还是旧的 card_title
     with pg.expect_response(lambda r: urlparse(r.url).path.endswith('/entry')): pg.locator('[data-testid=bench-page-refresh]').click()
     pg.locator('[data-testid=bench-page-rename]').click(); fc = pg.locator('[data-testid=bench-rename-from-card]'); fc.wait_for()
-    check('卡片名和台名不同：出「跟卡片同名」，按钮上写着卡片名', '合成·巡检卡片' in fc.inner_text(), fc.inner_text())
+    check('卡片名和台名不同：出「跟卡片同名」，按钮上写着卡片名', '合成·巡检卡片' in fc.inner_text(), fc.inner_text()); dialog_shot('rename-from-card.png')
     base = mgr['title']; fc.click()
     pg.wait_for_function("() => document.querySelector('[data-testid=bench-page-name]')?.textContent === '合成·巡检卡片'")
     pg.wait_for_selector('[data-testid=bench-rename-input]', state='detached')

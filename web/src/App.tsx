@@ -5,6 +5,7 @@ import { retiredRedirect } from './page-paths';
 import type { BuiltInRoutePluginId } from './cordis-shell/route-manifest';
 import { ShellHostProvider, useShellExtensionShown, useShellLayout, useShellRoutes } from './cordis-shell/ShellContext';
 import { shellSeed } from './cordis-shell/boot-browser';
+import DialogHost from './cordis-shell/DialogHost';
 import type { LayoutPluginId } from './cordis-shell/layout-plan';
 import { extensionRouteOverlaps, framelessUseRoutes, shellRoutesAfterExtensions, shellRoutesBeforeExtensions } from './cordis-shell/route-plan';
 import Shell from './components/Shell';
@@ -230,6 +231,8 @@ function AppLayout({ gen, admin }: { gen: number; admin: boolean }) {
     <Layout gen={gen} admin={admin}>
       <OutboundBanner />
       <MarketRoutes frameless={selection.layout === 'frameless-use'} />
+      {/* #1108 对话框试点：对话框由外壳统一画（槽 wm.dialog），页面只留触发入口 */}
+      <DialogHost />
     </Layout>
   );
 }

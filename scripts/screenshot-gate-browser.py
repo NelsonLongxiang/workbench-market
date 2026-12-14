@@ -46,6 +46,9 @@ with sync_playwright() as p:
             except Exception:
                 unsettled.append('%s@%s' % (page['id'], vp['id']))
                 print('  ! 没画完（%d 毫秒内转圈或骨架屏未退）：%s@%s' % (SETTLE_MS, page['id'], vp['id']))
+            if page.get('click'):  # 对话框这类「点了才出现」的画面：截前点一下，等它画完（弹窗有展开动画）
+                pg.locator(page['click']).first.click()
+                pg.wait_for_timeout(900)
             if page.get('expect'):  # 等一会儿再数（台页的脚本在 load 之后才写标记）；等不到不在这里报，下一行照数
                 try: pg.locator(page['expect']).first.wait_for(timeout=3000)
                 except Exception: pass

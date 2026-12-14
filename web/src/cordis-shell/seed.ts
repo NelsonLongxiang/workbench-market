@@ -4,6 +4,8 @@
  */
 import { createShellHost, extensionRouteId, type ShellDispose, type ShellExtensionRouteLike, type ShellHost } from './shell-registry.ts';
 import { registerBuiltInLayouts } from './layout-plan.ts';
+import { registerBuiltinDialogs, type RegisteredDialog } from './dialog-plan.ts';
+import { bindDialogHandles } from './dialog-components.ts';
 import { BUILT_IN_ROUTE_MANIFEST } from './route-manifest.ts';
 import { ROUTE_GROUPS, routeSegments } from './route-groups.ts';
 import type { ShellContribution, ShellGroup } from './cordis-root.ts';
@@ -17,6 +19,8 @@ export interface RejectedExtensionRoute extends ShellExtensionRouteLike {
 
 export interface SeededShellHost {
   readonly host: ShellHost;
+  /** 已登记的内置对话框（按 id）：页面用它的 open 开对话框 */
+  readonly dialogs: ReadonlyMap<string, RegisteredDialog<unknown>>;
   /** 组外已经登记好的东西，写成 Cordis 根要的形式：交给它就是交出撤销函数，不重复登记 */
   readonly handover: readonly ShellContribution[];
   /** 各组已经登记好的路由，同样只交出撤销函数；每组由自己的插件接手 */
@@ -41,6 +45,10 @@ export function createSeededShellHost(generation = 0): SeededShellHost {
     else handover.push(contribution);
   }
   handover.push(handOver(registerBuiltInLayouts(host)));
+  // #1108 对话框试点：内置对话框插件和布局插件一样当场登记好，页面首屏就要能开；句柄交给页面开、关
+  const dialogs = registerBuiltinDialogs(host);
+  bindDialogHandles(host, dialogs.dialogs);
+  handover.push(handOver(dialogs.dispose));
   const extensionRouteIds = new Set<string>();
   const rejected: RejectedExtensionRoute[] = [];
   const releases: ShellDispose[] = [];
@@ -64,5 +72,5 @@ export function createSeededShellHost(generation = 0): SeededShellHost {
       groups.push(Object.freeze({ name: EXTENSION_GROUP, contribution: handOver(() => { for (const release of [...releases].reverse()) release(); }) }));
     }
   };
-  return { host, handover, groups, extensionRouteIds, rejectedExtensionRoutes: rejected, addExtensionRoutes };
+  return { host, dialogs: dialogs.dialogs, handover, groups, extensionRouteIds, rejectedExtensionRoutes: rejected, addExtensionRoutes };
 }
