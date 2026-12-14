@@ -116,17 +116,19 @@ with sync_playwright() as p:
     except PWTimeout: pass
     check('打开对话框时「编辑」的弹层收起了（不压在对话框上）', not pg.locator('[data-testid=ck-edit-panel]').is_visible())
     cockpit_url = re.compile(r'/api/cockpits$')
+    with urllib.request.urlopen(urllib.request.Request(M + '/api/cockpits', headers={'x-admin-token': TOK})) as response:
+        readonly_cockpits = json.load(response)
+    cockpit = next(row for row in readonly_cockpits if row['id'] == CK)
+    assert cockpit['can']['edit'] is True
+    cockpit['can']['edit'] = False
+
     def revoke_edit(route):
-        response = route.fetch()
-        cockpits = response.json()
-        for cockpit in cockpits:
-            if cockpit['id'] == CK:
-                cockpit['can']['edit'] = False
-        route.fulfill(response=response, json=cockpits)
+        fake(route, readonly_cockpits)
 
     pg.route(cockpit_url, revoke_edit)
-    pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
-    pg.get_by_text('这个驾驶舱你只能看，布局由管理层或管理员调整。', exact=True).wait_for()
+    with pg.expect_response(cockpit_url):
+        pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    pg.locator('.wm-cockpit-readonly').wait_for()
     pg.wait_for_selector('[data-testid=ck-bv-manage-panel]', state='detached')
     check('同页撤权：关闭已打开的数据视图对话框并隐藏编辑入口',
           pg.url == f'{M}/cockpit/{CK}' and pg.locator('[data-testid=ck-edit]').count() == 0)
