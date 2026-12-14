@@ -30,7 +30,7 @@ export const dialogStoreId = (dialogId: string): string => `wm.dialog.${dialogId
 const DIALOG_ID = /^[a-z][a-z0-9-]{0,47}$/;
 
 /** 内置对话框插件清单。 */
-export const BUILTIN_DIALOGS: readonly string[] = Object.freeze(['bench-rename', 'bench-link', 'cockpit-views', 'dataset-describe']);
+export const BUILTIN_DIALOGS: readonly string[] = Object.freeze(['bench-rename', 'bench-link', 'cockpit-views', 'dataset-describe', 'dataset-restore-snapshot']);
 
 /** 一个已登记的对话框：给页面用的 open / close / subscribe / getSnapshot，加上撤销登记的办法。 */
 export interface RegisteredDialog<P> {

@@ -212,6 +212,14 @@ function DropDialog({ bench, name, onClose, onChanged }: { bench: string; name: 
 
 
 /** #1456 B：退回到快照。快照清单是读（snapshot-list）；退回复用现有 snapshot-restore 授权（write），服务端退回前自动留 before-restore 快照（bench-store-core restore）。本对话框只照应答显示，不改回退语义。 */
+type RestoreParams = { readonly bench: string; readonly dataset: ActiveDataset; readonly onChanged: () => Promise<void> };
+
+export function DatasetRestoreSnapshotDialog({ state, dialog }: { state: DialogState<RestoreParams>; dialog: RegisteredDialog<RestoreParams> }) {
+  if (!state.open || !state.params) return null;
+  const { bench, dataset } = state.params;
+  return <RestoreDialog key={JSON.stringify([bench, dataset.name, dataset.version])} {...state.params} onClose={dialog.close} />;
+}
+
 function RestoreDialog({ bench, dataset, onClose, onChanged }: { bench: string; dataset: ActiveDataset; onClose: () => void; onChanged: () => Promise<void> }) {
   const { message } = App.useApp();
   const name = dataset.name;
@@ -328,7 +336,12 @@ export default function BenchDatasets() {
   const { show: showDescription, close: closeDescription } = useDialog<DescribeParams>('dataset-describe');
   useEffect(() => () => closeDescription(), [bench, closeDescription]);
   const [dropping, setDropping] = useState<string | null>(null);
-  const [restoring, setRestoring] = useState<ActiveDataset | null>(null);
+  const { show: showRestore, close: closeRestore } = useDialog<RestoreParams>('dataset-restore-snapshot');
+  useEffect(() => () => closeRestore(), [bench, closeRestore]);
+  const canRestore = s.phase === 'ok' && s.data.canRestoreSnapshot;
+  useEffect(() => {
+    if (!canRestore) closeRestore();
+  }, [canRestore, closeRestore]);
   const [lastOp, setLastOp] = useState<SubmittedOperation | null>(null);
   const [opInput, setOpInput] = useState('');
   const [receiptState, setReceiptState] = useState<ReceiptLoad>({ phase: 'idle' });
@@ -420,7 +433,7 @@ export default function BenchDatasets() {
           { title: '列数', dataIndex: 'columns', width: 100, align: 'right' as const },
           { title: '', key: 'op', width: canDescribe ? 300 : 240, align: 'right' as const, render: (_: unknown, d: ActiveDataset) => <Space>
             {canDescribe && d.version >= 1 ? <Button size="small" onClick={() => showDescription({ bench, dataset: d, onChanged: load })} data-testid="dataset-describe" data-name={d.name}>编辑说明</Button> : null}
-            {canRestoreSnapshot ? <Button size="small" onClick={() => setRestoring(d)} data-testid="dataset-restore-snapshot" data-name={d.name}>退回快照…</Button> : null}
+            {canRestoreSnapshot ? <Button size="small" onClick={() => showRestore({ bench, dataset: d, onChanged: load })} data-testid="dataset-restore-snapshot" data-name={d.name}>退回快照…</Button> : null}
             <Button size="small" danger onClick={() => open('retire', d)} data-testid="dataset-retire" data-name={d.name}>退役…</Button>
             {/* #1439 §2 删除入口放在「能编辑说明」这一档：这一档操作列本来就留了 200 宽（#1287 窄屏契约按 canDescribe 两档算），删除按钮不另加宽 */}
             {canDescribe && canDrop ? <Button size="small" danger onClick={() => setDropping(d.name)} data-testid="dataset-drop" data-name={d.name}>删除…</Button> : null}
@@ -462,7 +475,6 @@ export default function BenchDatasets() {
       </section>
       {target ? <LifecycleDialog key={`${target.action}:${target.name}`} bench={bench} target={target} onClose={() => setTarget(null)} onChanged={load} onSubmitted={onSubmitted} /> : null}
       {dropping !== null ? <DropDialog key={dropping} bench={bench} name={dropping} onClose={() => setDropping(null)} onChanged={load} /> : null}
-      {canRestoreSnapshot && restoring !== null ? <RestoreDialog key={restoring.name + ':' + String(restoring.version)} bench={bench} dataset={restoring} onClose={() => setRestoring(null)} onChanged={load} /> : null}
     </WmPage>
   );
 }

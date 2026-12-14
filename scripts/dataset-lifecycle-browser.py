@@ -92,6 +92,27 @@ with sync_playwright() as p:
         return d
     def closed():
         expect(pg.get_by_role('dialog')).to_have_count(0)
+    restore = active.locator('[data-testid=dataset-restore-snapshot][data-name=used_orders]')
+    restore.click()
+    expect(pg.get_by_test_id('restore-dialog')).to_be_visible()
+    def readonly_restore(route):
+        response = route.fetch()
+        body = response.json()
+        body['can']['snapshotRestore'] = False
+        route.fulfill(response=response, json=body)
+
+    pg.route('**/retired-datasets', readonly_restore)
+    pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    expect(restore).to_have_count(0)
+    closed()
+    check('同页撤权关闭退回快照', pg.url == URL)
+    pg.unroute('**/retired-datasets', readonly_restore)
+    pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    expect(restore).to_be_visible()
+    restore.click()
+    expect(pg.get_by_test_id('restore-dialog')).to_be_visible()
+    pg.get_by_role('dialog').get_by_role('button', name='取消').click()
+    closed()
     dlg = edit('used_orders')
     permission_url = '**/retired-datasets'
     def readonly(route):
