@@ -1,0 +1,7 @@
+{
+  "id": "use-view",
+  "url": "/use/{card}/detail",
+  "layout": "frameless-use",
+  "person": true,
+  "expect": "[data-testid=bench-page]"
+}

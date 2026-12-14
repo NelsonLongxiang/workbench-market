@@ -1,0 +1,9 @@
+{
+  "id": "dataset-restore-snapshot",
+  "url": "/bench-datasets/{bench}",
+  "layout": "shell",
+  "person": true,
+  "admin": false,
+  "click": "[data-testid=dataset-restore-snapshot][data-name=runs]",
+  "expect": "[data-testid=restore-empty]"
+}

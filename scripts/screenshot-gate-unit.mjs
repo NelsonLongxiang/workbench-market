@@ -4,19 +4,20 @@
  * 1. PNG 读写往返：RGB/RGBA、五种行滤波、校验和不对、不是 PNG、不收的格式；
  * 2. 逐像素比对：阈值 0（一个通道差 1 也算不同）、尺寸不同、差异数与外框、差异图；
  * 3. 两个目录的比对：缺图判败、差异图落盘、全同判过；
- * 4. 「换外壳」判定：哪些文件算；遮罩清单的校验；9 页 × 2 视口的清单没被悄悄改。
+ * 4. 「换外壳」判定：哪些文件算；遮罩清单的校验；全部现有场景保留，新增场景按文件发现。
  * 全部用合成数据，不连网络。
  */
 import { deflateSync } from 'node:zlib';
 import { crc32 } from 'node:zlib';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { comparePixels, decodePng, encodePng } from './lib/png-pixels.mjs';
 import { gate, selfcheck } from './screenshot-gate-browser.mjs';
 import { BUILT_IN_ROUTE_MANIFEST } from '../web/src/cordis-shell/route-manifest.ts';
 import { layoutOfPath } from '../web/src/cordis-shell/layout-plan.ts';
-import { APP_READY, APP_SLUG, SERVER_PATH, GATE_SUNSET, LAYOUTS, MASKS, PAGES, imageName, SHELL_PATHS, SHELL_SWAP_MARKERS, VIEWPORTS, compareDirs, decideGate, imageNames, isShellFile, isShellSwapPr, shellChanged, validateMasks } from './lib/screenshot-gate.mjs';
+import { APP_READY, APP_SLUG, SERVER_PATH, GATE_SUNSET, LAYOUTS, MASKS, PAGES, imageName, SHELL_PATHS, SHELL_SWAP_MARKERS, VIEWPORTS, compareDirs, decideGate, imageNames, isShellFile, isShellSwapPr, shellChanged, loadScenes, validateMasks } from './lib/screenshot-gate.mjs';
 
 let pass = 0, fail = 0;
 const ok = (cond, name) => { if (cond) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ ' + name); } };
@@ -113,15 +114,21 @@ console.log('两个目录的比对');
 
 console.log('清单与「换外壳」判定');
 {
-  ok(PAGES.length === 25 && VIEWPORTS.length === 2 && imageNames().length === 50, '25 页 × 2 视口 = 50 张（U2 加了 /use/{card} 入口页，F-JSON 加了 /use/{card}/detail，F-APPS 加了 /apps/{app}/ 与 /use/{app_card}，#1108 对话框试点加了点开「改名」的一页）');
-  ok(PAGES.map((p) => p.url).join(' ') === '/ /team /access /access /market /work-items /lifecycle /settings /types /mcp-gateways /cockpit/{cockpit} /bench-datasets/{bench} /bench-datasets/{bench} /bench-datasets/{bench} /bench-datasets/{bench} /bench-mcp/{bench} /bench-mcp/{bench} /use/{card}/reports /use/{card} /use/{card}/detail /use/{card} /use/{card} /apps/{app}/ /use/{app_card} /synthetic-unknown-page', '25 页的地址与认领时写明的一致（对话框页复用 /use/{card}，多了点开这一步）');
+  // 固定基线取自主线 ca3c30db 拆分前的 PAGES。按发现顺序筛出旧场景，比较完整配置。
+  const baseline = JSON.parse(readFileSync(new URL('./fixtures/screenshot-scenes-before-split.json', import.meta.url), 'utf8'));
+  const baselineIds = new Set(baseline.map((scene) => scene.id));
+  const existing = PAGES.filter((scene) => baselineIds.has(scene.id));
+  const pagesById = new Map(PAGES.map((page) => [page.id, page]));
+  const changed = baseline.filter((scene) => JSON.stringify(pagesById.get(scene.id)) !== JSON.stringify(scene)).map((scene) => scene.id);
+  ok(JSON.stringify(existing) === JSON.stringify(baseline), '既有截图场景完整配置与相对顺序匹配主线快照'
+    + (changed.length ? '，缺少或配置变化：' + changed.join('、') : ''));
   ok(VIEWPORTS.map((v) => v.width + 'x' + v.height).join(' ') === '1440x900 390x844', '视口是 1440×900 与 390×844');
-  ok(new Set(imageNames()).size === 50, '图名不重复');
+  ok(new Set(imageNames()).size === PAGES.length * VIEWPORTS.length, '每个场景在每个视口有唯一图名');
   ok(LAYOUTS.map((l) => l.id + '=' + l.plugin).join(' ') === 'shell=wm.layout.shell frameless-use=wm.layout.frameless-use', '#1108 布局轴：片 C 的两个布局插件 shell 与 frameless-use');
   const fillUrl = (u) => u.replace('{app_card}', '43').replace('{app}', APP_SLUG).replace('{card}', '42');
   ok(PAGES.filter((p) => p.layout !== SERVER_PATH).every((p) => p.layout === layoutOfPath(fillUrl(p.url), BUILT_IN_ROUTE_MANIFEST)), '#1108 每页标的布局与路由清单选出的一致（layoutOfPath；服务端路径页除外）', PAGES.map((p) => p.id + ':' + p.layout + '/' + layoutOfPath(p.url.replace('{card}', '42'), BUILT_IN_ROUTE_MANIFEST)).join(' '));
   ok(LAYOUTS.every((l) => PAGES.some((p) => p.layout === l.id)), '#1108 矩阵两种布局都覆盖（至少一页挂在每种布局下）');
-  ok(PAGES.filter((p) => p.layout === SERVER_PATH).map((p) => p.url).join(' ') === '/apps/{app}/' && !LAYOUTS.some((l) => l.id === SERVER_PATH)
+  ok(pagesById.get('apps-direct')?.layout === SERVER_PATH && PAGES.filter((p) => p.layout === SERVER_PATH).every((p) => p.url.startsWith('/apps/')) && !LAYOUTS.some((l) => l.id === SERVER_PATH)
     && !BUILT_IN_ROUTE_MANIFEST.some((r) => !r.fallback && String(r.path).startsWith('/apps')),
     '#1108 F-APPS：/apps/ 是服务端路径，只有它标 server，不是布局插件，客户端路由清单里也没有 /apps');
   {
@@ -139,17 +146,17 @@ console.log('清单与「换外壳」判定');
       '#1108 F-APPS：截图脚本核框里的台页、缺了记失败；admin: false 的页用不带口令的上下文');
   }
   ok(imageName(PAGES.find((p) => p.id === 'home'), VIEWPORTS[0]) === 'home@1440.png' && imageName(PAGES.find((p) => p.id === 'use-entry'), VIEWPORTS[1]) === 'use-entry@frameless-use@390.png'
-    && imageNames().filter((n) => n.includes('@frameless-use@')).length === 12 && imageNames().filter((n) => n.includes('@server@')).join(' ') === 'apps-direct@server@1440.png apps-direct@server@390.png',
-    '#1108 图名：shell 页保持片 D 原名；/use/{card}、/reports、/detail、/use/{app_card} 写成 <页>@frameless-use@<视口>.png 共 12 张（含对话框页四张）；/apps/{app}/ 写成 <页>@server@<视口>.png');
+    && VIEWPORTS.every((v) => imageName(pagesById.get('apps-direct'), v) === 'apps-direct@server@' + v.id + '.png'),
+    '#1108 图名：shell 页保持片 D 原名，frameless-use 和 server 页带布局后缀');
   {
     const src = readFileSync(new URL('./screenshot-gate-browser.mjs', import.meta.url), 'utf8');
     const viewKey = PAGES.find((p) => p.id === 'use-view')?.url.split('/').pop();
     ok(viewKey === 'detail' && /\/view', \{\s*method: 'PUT'/.test(src) && src.includes("key: '" + viewKey + "'") && src.indexOf("key: 'board'") < src.indexOf("key: '" + viewKey + "'"),
       '#1108 F-JSON：种子经 PUT /view 存了数据视图，use-view 的 viewKey 在种子里有对应视图且不是第一张（与 /use/{card} 截到的画面不同）', viewKey);
-    const revoke = PAGES.find((p) => p.id === 'access-revoke');
-    ok(revoke?.person && !!revoke.pre_click && !!revoke.click && !!revoke.expect, '授权收回场景须展开记录并打开弹窗');
-    const dataPages = PAGES.filter((p) => p.person && p.id !== 'access-revoke');
-    ok(dataPages.map((p) => p.id).join(' ') === 'dataset-describe dataset-restore-snapshot dataset-lifecycle dataset-drop bench-mcp-approve bench-mcp-reject use-entry use-view use-entry-rename use-entry-link' && dataPages.filter((p) => !p.click).every((p) => p.expect === '[data-testid=bench-page]') && PAGES.find((p) => p.id === 'use-entry-rename')?.expect === '[data-testid=bench-rename-input]'
+    const dataPages = ['dataset-describe', 'dataset-restore-snapshot', 'dataset-lifecycle', 'dataset-drop', 'bench-mcp-approve', 'bench-mcp-reject', 'use-entry', 'use-view', 'use-entry-rename', 'use-entry-link'];
+    ok(dataPages.every((id) => pagesById.get(id)?.person === true)
+      && ['use-entry', 'use-view'].every((id) => pagesById.get(id)?.expect === '[data-testid=bench-page]')
+      && pagesById.get('use-entry-rename')?.expect === '[data-testid=bench-rename-input]'
       && PAGES.find((p) => p.id === 'use-entry-link')?.expect === '[data-testid=bench-link-current]'
       && src.includes('person_cookie: PERSON_COOKIE'), '#1108 F-JSON：两张数据视图页带业务会话打开、截前要求出现 bench-page（只带管理口令会被退回嵌页面）');
     // #1391 评审：Python 侧不执行 expect 时 selfcheck 照样 22 同（静默截到「暂不内嵌」），所以钉住截图脚本里的两道画面检查
@@ -193,6 +200,34 @@ console.log('清单与「换外壳」判定');
     const doc = rf(new URL('../docs/cordis-client-shell-step1.md', import.meta.url), 'utf8');
     ok(doc.includes('截图零差异门（#1108 片 D，临时）') && doc.includes('临时性质与撤除时点') && doc.includes('只对标明换外壳的 PR 比'), '设计 §5 写明临时、撤除时点与只比标明的 PR');
   }
+}
+
+console.log('按文件注册截图场景');
+{
+  const dir = mkdtempSync(join(tmpdir(), 'shot-scenes-'));
+  const directory = pathToFileURL(dir + sep);
+  const save = (name, scene) => writeFileSync(join(dir, name), JSON.stringify(scene));
+  const base = { id: 'example', url: '/team', layout: 'shell' };
+  try {
+    throws(() => loadScenes(directory), /清单为空/, '空注册目录报错');
+    save('z-example.scene.json', base);
+    save('README.json', { ignored: true });
+    ok(loadScenes(directory).map((p) => p.id).join() === 'example', '只发现 .scene.json');
+    const extraName = 'a-extra.scene.json';
+    const extra = { ...base, id: 'extra', click: 'button', expect: '[role=dialog]' };
+    save(extraName, extra);
+    const scenes = loadScenes(directory);
+    ok(scenes.map((p) => p.id).join() === 'extra,example' && Object.isFrozen(scenes[0]), '单独加文件即注册，允许同一路径多个场景，按文件名稳定排序');
+    save(extraName, base);
+    throws(() => loadScenes(directory), /重复场景 id example/, '拒绝重复 ID，避免覆盖截图');
+    for (const field of ['id', 'url', 'layout', 'expect']) {
+      const { [field]: omitted, ...invalid } = extra;
+      save(extraName, invalid);
+      throws(() => loadScenes(directory), new RegExp('a-extra.*缺少 ' + field), '缺少 ' + field + ' 的场景点名文件并拒绝');
+    }
+    save(extraName, { ...extra, frame_expect: ['iframe'] });
+    throws(() => loadScenes(directory), /缺少 frame_expect/, '框内就绪检查需要两个选择器');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 console.log('门的编排（截图一步换成合成的，不起浏览器）');

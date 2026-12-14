@@ -1,0 +1,7 @@
+{
+  "id": "type-editor",
+  "url": "/types",
+  "layout": "shell",
+  "click": ".wm-page button:has-text(\"新增类型\")",
+  "expect": "[role=dialog] input[id=key]"
+}

@@ -1,8 +1,9 @@
 /** #1108 片 D 截图零差异门的配置与纯函数（不起浏览器、不起实例）：哪些页、哪些视口、哪些遮罩，哪些改动算「换外壳」，两个目录怎么比。
  *  口径来自 #1108 的界面分片方案第四节第 2 条与设计 docs/cordis-client-shell-step1.md §5：逐像素、阈值 0、基线现生成不入库、
  *  只遮事先逐条写明原因的动态区；不通过调阈值、删页面或重录基线来消除差异。 */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { comparePixels, decodePng, encodePng } from './png-pixels.mjs';
 
 /** #1108 F-APPS：合成自产台的 slug 与「台自己的脚本跑过、样式也加载上了」的标记（台的 app.js 核过样式表才写 data-ready=yes）。 */
@@ -11,45 +12,44 @@ export const APP_READY = '#shot-app[data-ready=yes]';
 /** `/apps/` 是服务端路径（静态托管 + CSP sandbox），不进客户端路由清单，也不挂任何布局插件：单列一个类别，图名照非 shell 写法带上它。 */
 export const SERVER_PATH = 'server';
 
-/** 13 页。{card} 在运行时换成合成卡片的编号，{app} 换成合成自产台的 slug，{app_card} 换成那张台的卡片编号。lifecycle 在合成实例上没装全景扩展，截到的是不可用态；最后一页是兜底 404。
- *  #1108 F-JSON：种子存了一份两张视图（board、detail）的数据视图描述，`/use/{card}/detail` 按 viewKey 截第二张，走 json-render 渲染链。
- *  `person: true` 的页带种子用的业务会话打开：视图台入口按业务身份判权，只带管理口令会被 403 退回嵌页面（截到的是「暂不内嵌」提示，
- *  不是数据视图——U2 时 use-entry 就是这样）。`expect` 是截图前必须出现的选择器，没出现就当没画完、门失败，不截错画面。
- *  #1108 U2（视觉与数据基线补全）在片 D 的 9 页上补了无侧栏入口页 `/use/{card}`（frameless-use 布局的入口，渲染该卡片的数据视图），
- *  并给合成实例种了管理层身份、一条台库与一份数据集行，让 market / work-items / use-entry 这三页有真实数据可截（见 screenshot-gate-browser.mjs 的 seedData）。
- *  #1108 F-APPS：种子经替身 GitHub 同步一张合成自产台（冻结的 index.html + 相对路径的 style.css / app.js）。两个入口：直接打开
- *  `/apps/{app}/`（服务端路径，`layout: 'server'`，截前要求出现 APP_READY——被 SPA 回退画成市场就没有它），与从卡片嵌入入口
- *  `/use/{app_card}`（frameless-use，iframe 走 /go/<卡>/）。`admin: false` 的页在不带管理口令的浏览器上下文里开：本标签页存着管理口令时
- *  GoFrame 不内嵌（#292 M4），带着口令截到的是「暂不内嵌」提示。`frame_expect` 是 [框的选择器, 框里必须出现的选择器]。 */
-export const PAGES = Object.freeze([
-  { id: 'home', url: '/', layout: 'shell' },
-  { id: 'team', url: '/team', layout: 'shell' },
-  { id: 'access', url: '/access', layout: 'shell' },
-  { id: 'access-revoke', url: '/access', layout: 'shell', person: true, pre_click: '[data-testid=acc-people-table] .ant-table-row-expand-icon', click: '[data-testid=acc-revoke]', expect: '[role=dialog] [aria-label="收回理由"]' },
-  { id: 'market', url: '/market', layout: 'shell' },
-  { id: 'work-items', url: '/work-items', layout: 'shell' },
-  { id: 'lifecycle', url: '/lifecycle', layout: 'shell' },
-  { id: 'settings', url: '/settings', layout: 'shell' },
-  { id: 'type-editor', url: '/types', layout: 'shell', click: '.wm-page button:has-text("新增类型")', expect: '[role=dialog] input[id=key]' },
-  { id: 'mcp-responsibility', url: '/mcp-gateways', layout: 'shell', click: ':text-is("提议归属")', expect: '[aria-label="站内个人主体"]' },
-  { id: 'cockpit-views', url: '/cockpit/{cockpit}', layout: 'shell', pre_click: '[data-testid=ck-edit]', click: '[data-testid=ck-bv-manage]', expect: '[data-testid=ck-bv-manage-panel]' },
-  { id: 'dataset-describe', url: '/bench-datasets/{bench}', layout: 'shell', person: true, admin: false, click: '[data-testid=dataset-describe][data-name=runs]', expect: '[data-testid=describe-text]' },
-  { id: 'dataset-restore-snapshot', url: '/bench-datasets/{bench}', layout: 'shell', person: true, admin: false, click: '[data-testid=dataset-restore-snapshot][data-name=runs]', expect: '[data-testid=restore-empty]' },
-  { id: 'dataset-lifecycle', url: '/bench-datasets/{bench}', layout: 'shell', person: true, admin: false, click: '[data-testid=dataset-retire][data-name=runs]', expect: '[data-testid=lifecycle-blockers]' },
-  { id: 'dataset-drop', url: '/bench-datasets/{bench}', layout: 'shell', person: true, admin: false, click: '[data-testid=dataset-drop][data-name=runs]', expect: '[data-testid=drop-blockers]' },
-  { id: 'bench-mcp-approve', url: '/bench-mcp/{bench}', layout: 'shell', person: true, admin: false, mcp_decision_fixture: true, click: '[data-testid=bench-mcp-approve]', expect: '[role=dialog]:has([data-testid=bench-mcp-dialog]) textarea[data-testid=bench-mcp-note-input][placeholder="可以留一句（会话看得到）"]' },
-  { id: 'bench-mcp-reject', url: '/bench-mcp/{bench}', layout: 'shell', person: true, admin: false, mcp_decision_fixture: true, click: '[data-testid=bench-mcp-reject]', expect: '[role=dialog]:has([data-testid=bench-mcp-dialog]) textarea[data-testid=bench-mcp-note-input][placeholder="驳回理由（必填，会话看得到）"]' },
-  { id: 'use-reports', url: '/use/{card}/reports', layout: 'frameless-use' },
-  { id: 'use-entry', url: '/use/{card}', layout: 'frameless-use', person: true, expect: '[data-testid=bench-page]' },
-  { id: 'use-view', url: '/use/{card}/detail', layout: 'frameless-use', person: true, expect: '[data-testid=bench-page]' },
-  // #1108 对话框试点：同一入口页点开「改名」后的画面（对话框由外壳的槽 wm.dialog 画）。click 是截前点一下的选择器；
-  // expect 是点完必须出现的。种子身份持属主授予（管理层），入口给 can.rename，顶栏才出这个按钮
-  { id: 'use-entry-rename', url: '/use/{card}', layout: 'frameless-use', person: true, click: '[data-testid=bench-page-rename]', expect: '[data-testid=bench-rename-input]' },
-  { id: 'use-entry-link', url: '/use/{card}', layout: 'frameless-use', person: true, click: '[data-testid=bench-page-link]', expect: '[data-testid=bench-link-current]' },
-  { id: 'apps-direct', url: '/apps/{app}/', layout: SERVER_PATH, expect: APP_READY },
-  { id: 'use-app', url: '/use/{app_card}', layout: 'frameless-use', admin: false, expect: 'iframe.wm-use-frame', frame_expect: Object.freeze(['iframe.wm-use-frame', APP_READY]) },
-  { id: 'not-found', url: '/synthetic-unknown-page', layout: 'shell' },
-].map((p) => Object.freeze(p)));
+/** 每个 .scene.json 注册一个场景，按文件名排序。候选树的清单供基线和候选共用。 */
+export function loadScenes(directory = new URL('./screenshot-scenes/', import.meta.url)) {
+  const folder = fileURLToPath(directory);
+  const files = readdirSync(folder, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.scene.json'))
+    .map((entry) => entry.name).sort();
+  if (files.length === 0) throw new Error('截图场景清单为空');
+  const ids = new Set();
+  const text = (value) => typeof value === 'string' && value.trim().length > 0;
+  const layouts = ['shell', 'frameless-use', SERVER_PATH];
+  return Object.freeze(files.map((file) => {
+    let scene;
+    try { scene = JSON.parse(readFileSync(join(folder, file), 'utf8')); }
+    catch (error) { throw new Error(file + '：无法读取截图场景', { cause: error }); }
+    const invalid = (field) => { throw new Error(file + '：无效或缺少 ' + field); };
+    if (scene === null || typeof scene !== 'object' || Array.isArray(scene)) invalid('场景对象');
+    if (typeof scene.id !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(scene.id)) invalid('id');
+    if (ids.has(scene.id)) throw new Error(file + '：重复场景 id ' + scene.id);
+    ids.add(scene.id);
+    if (!text(scene.url) || !scene.url.startsWith('/') || scene.url.startsWith('//') || scene.url.includes('\\')) invalid('url');
+    if (!layouts.includes(scene.layout)) invalid('layout');
+    for (const field of ['click', 'pre_click', 'expect']) {
+      if (Object.hasOwn(scene, field) && !text(scene[field])) invalid(field);
+    }
+    if (scene.click && !scene.expect) invalid('expect');
+    if (scene.pre_click && !scene.click) invalid('click');
+    for (const field of ['admin', 'person', 'mcp_decision_fixture']) {
+      if (Object.hasOwn(scene, field) && typeof scene[field] !== 'boolean') invalid(field);
+    }
+    if (Object.hasOwn(scene, 'frame_expect')) {
+      if (!Array.isArray(scene.frame_expect) || scene.frame_expect.length !== 2 || !scene.frame_expect.every(text)) invalid('frame_expect');
+      Object.freeze(scene.frame_expect);
+    }
+    return Object.freeze(scene);
+  }));
+}
+
+export const PAGES = loadScenes();
 
 /** 布局轴（#1108 第一步片 C 合入后，#1352 `25bf11ca`）：两个布局插件 `wm.layout.shell`（带侧栏）与 `wm.layout.frameless-use`（无侧栏）。
  *  布局是**路由**的属性（route-manifest 的 `layout`，由 layoutOfPath 选），同一页只会挂在一种布局下，强行换布局截出的不是真实画面——
@@ -73,7 +73,7 @@ export const MASKS = Object.freeze([]);
 
 /** **临时的门**（统筹裁定 #1347 评论 7481029086）：只为 #1108 第一步「换外壳」存在。第一步各片合入后撤掉——
  *  删 .github/workflows/ci.yml 里「截图零差异门」三步与单测一步、本文件、scripts/screenshot-gate-browser.{mjs,py}、
- *  scripts/screenshot-gate-unit.mjs、scripts/lib/png-pixels.mjs（若别处没用），并改设计 §5 那一段；
+ *  scripts/screenshot-gate-unit.mjs、scripts/lib/screenshot-scenes/、scripts/lib/png-pixels.mjs（若别处没用），并改设计 §5 那一段；
  *  由第一步最后一片（设计 §4 的 E4「同头完整验收」）的作者在同一个 PR 里删，统筹在 #1108 第一步收口时核。 */
 export const GATE_SUNSET = '#1108 第一步各片合入后撤掉（由 E4 同头完整验收那一片的作者删，统筹收口时核）';
 

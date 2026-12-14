@@ -227,7 +227,7 @@ jobs:
           cd "$RUNNER_TEMP/shot-base"
           pnpm install --frozen-lockfile
           pnpm --filter web build
-      - name: 截图零差异门（临时·只比标明换外壳的 PR·#1108 片 D，9 页 × 1440 与 390 两个视口·换外壳前后逐像素一致·阈值 0·基线现生成·同一构建先截两遍自检·差了就红）
+      - name: 截图零差异门（临时·只比标明换外壳的 PR·#1108 片 D，各场景 × 1440 与 390 两个视口·换外壳前后逐像素一致·阈值 0·基线现生成·同一构建先截两遍自检·差了就红）
         env:
           PYTHON: python
           PR_TITLE: ${{ github.event.pull_request.title }}
