@@ -169,6 +169,9 @@ try {
     await check('anonymous, unrelated, cross-site and fake seat do not contact node', async () => {
       assert.equal((await read()).status, 401);
       assert.equal((await read(SESSIONS.noAdminFlag)).status, 404);
+      const unrelatedSteer = await write('steer', SESSIONS.noAdminFlag);
+      assert.equal(unrelatedSteer.status, 404);
+      assert.equal(unrelatedSteer.json.code, 'seat_session_not_found');
       assert.equal((await write('steer', SESSIONS.alpha, { origin: 'https://cross-site.invalid', 'sec-fetch-site': 'cross-site' })).status, 403);
       assert.equal((await call('POST', route, { ...key, seat_id: 'forged', action: 'stop', request_id: 'fixture-forged' }, SESSIONS.alpha)).status, 404);
       assert.equal(requests.length, 0);
