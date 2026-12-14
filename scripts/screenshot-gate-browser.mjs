@@ -118,9 +118,15 @@ export async function capture(root, out) {
     if (!r.ok) throw new Error(`seed workbench → ${r.status} ${await r.text()}`);
     const card = String((await r.json()).id);
     const { appCard } = await seedData(base, token, card, gh);
+    const cockpitResponse = await fetch(base + '/api/cockpits', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': token, 'sec-fetch-site': 'same-origin' },
+      body: JSON.stringify({ name: '合成·截图驾驶舱', panels: [] }),
+    });
+    if (!cockpitResponse.ok) throw new Error(`seed cockpit → ${cockpitResponse.status} ${await cockpitResponse.text()}`);
+    const cockpit = String((await cockpitResponse.json()).id);
     mkdirSync(out, { recursive: true });
     const cfg = join(tmp, 'config.json');
-    writeFileSync(cfg, JSON.stringify({ base, card, app: APP_SLUG, app_card: appCard, admin_token: token, person_cookie: PERSON_COOKIE, out: resolve(out), pages: PAGES.map((p) => ({ ...p, names: Object.fromEntries(VIEWPORTS.map((v) => [v.id, imageName(p, v)])) })), viewports: VIEWPORTS, masks: MASKS }));
+    writeFileSync(cfg, JSON.stringify({ base, card, cockpit, app: APP_SLUG, app_card: appCard, admin_token: token, person_cookie: PERSON_COOKIE, out: resolve(out), pages: PAGES.map((p) => ({ ...p, names: Object.fromEntries(VIEWPORTS.map((v) => [v.id, imageName(p, v)])) })), viewports: VIEWPORTS, masks: MASKS }));
     const py = spawn(pythonBin(), [join(HERE, 'screenshot-gate-browser.py'), cfg], { stdio: 'inherit' });
     code = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
   } finally {

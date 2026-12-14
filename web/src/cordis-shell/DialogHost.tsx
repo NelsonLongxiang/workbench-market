@@ -13,6 +13,7 @@ import { resolveDialogs } from './dialog-components.ts';
 import BenchRenameDialog from '../pages/BenchRenameDialog.tsx';
 
 import BenchLinkDialog from '../pages/BenchLinkDialog.tsx';
+import CockpitViewsDialog from '../components/cockpit/BenchViewManage.tsx';
 
 export type DialogComponent = React.ComponentType<{ readonly state: DialogState<unknown>; readonly dialog: RegisteredDialog<unknown> }>;
 
@@ -20,6 +21,7 @@ export type DialogComponent = React.ComponentType<{ readonly state: DialogState<
 export const DIALOG_COMPONENTS: Readonly<Record<string, DialogComponent>> = Object.freeze({
   'bench-rename': BenchRenameDialog as DialogComponent,
   'bench-link': BenchLinkDialog as DialogComponent,
+  'cockpit-views': CockpitViewsDialog as DialogComponent,
 });
 
 function DialogSlot({ dialog }: { readonly dialog: RegisteredDialog<unknown> }) {
