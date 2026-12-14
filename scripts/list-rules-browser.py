@@ -77,17 +77,19 @@ with sync_playwright() as p:
     pg.locator('.wm-me-pop button', has_text=re.compile(r'^口\s*令$')).click()
     token_field = pg.get_by_placeholder('ADMIN_TOKEN', exact=False)
     token_field.fill(cfg['token'])
-    token_field.press('Enter')
-    create_type = pg.get_by_role('button', name='新增类型', exact=True)
+    save_token = pg.locator('.ant-popover:visible button', has_text=re.compile(r'^保\s*存$'))
+    save_token.click()
+    pg.wait_for_selector('[data-testid=nav-admin]')
+    create_type = pg.locator('.wm-page button', has_text='新增类型')
     create_type.click()
-    dialog = pg.get_by_role('dialog', name='新增类型')
+    dialog = pg.get_by_role('dialog').filter(has=pg.get_by_placeholder('例如：comfyui'))
     dialog.wait_for(state='visible')
     # 权限变化可能来自弹窗之外，绕过遮罩触发已有的口令控件。
     if me.get_attribute('aria-expanded') != 'true':
         me.evaluate('button => button.click()')
     pg.locator('.wm-me-pop:visible').locator('button', has_text='口令已设').evaluate('button => button.click()')
     token_field.fill('')
-    token_field.press('Enter')
+    save_token.evaluate('button => button.click()')
     dialog.wait_for(state='hidden')
     check('同页清除管理口令关闭类型表单', pg.url == M + '/types' and create_type.is_disabled())
     # ── MCP 网关：ProTable（上一版的技能市场总表 /skills 2026-11-14 删了，技能在市场里一个技能一页） ──
