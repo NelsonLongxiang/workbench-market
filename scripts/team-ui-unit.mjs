@@ -325,6 +325,7 @@ ok('分配被拒：服务端的说法原样给（409 已分给别人、422 不�
     '../../api': new Proxy({}, { get: (_t, k) => k === 'setTeamSeatAssistant' ? async (...a) => { posted.push(a); return { status: 200, body: { ok: true, changed: true } }; } : () => { throw Error('HTTP is outside this fixture'); } }),
     '../../seat-session': { canOpenSeatSession: () => false, getSeatSessionRelations: async () => null },
     '../../admin-token': { subscribeAdminToken: () => () => {} },
+    '../../cordis-shell/ShellContext': { useDialog: () => ({ open: false, params: null, show: () => {}, close: () => {}, update: () => {} }) },
     '../../ai-staff-view': aiStaff,
     '../../team-view': teamView,
   };
