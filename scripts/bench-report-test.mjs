@@ -580,7 +580,10 @@ try {
       const r = await srv.call('POST', '/mcp', { headers: { authorization: 'Bearer ' + seat.token }, body: { jsonrpc: '2.0', id: 1, method, params: { name, arguments: args } } });
       const text = r.json?.result?.content?.[0]?.text;
       let data; try { data = text ? JSON.parse(text) : r.json?.result; } catch { /* 工具错误为文本 */ }
-      return { data, rpcCode: r.json?.error?.code, isError: r.json?.result?.isError, text };
+      // 工具层拒绝的正文是人读的一句 + 机器可读的一行 JSON（#1484）：解出后者，断言错误码用
+      const last = (text ?? '').split('\n').at(-1) ?? '';
+      let detail; try { detail = JSON.parse(last); } catch { /* 没有附带的 JSON */ }
+      return { data, rpcCode: r.json?.error?.code ?? null, isError: r.json?.result?.isError, detail, text };
     };
     const tools = ['report_dimension_get', 'report_template_get', 'report_binding_get'];
     const args = { bench: 'synth-orders', dimension: 'monthly' };
@@ -601,15 +604,24 @@ try {
     const wrongTool = await call(readSeat, 'report_dimension_get', args);
     const badVersion = await call(genSeat, 'report_template_get', { ...args, version: 0 });
     check(onlyRead.status === 200 && JSON.stringify(own.data) === JSON.stringify(expectedOld.json)
-      && wrongTool.rpcCode === -32601 && badVersion.isError === true,
+      && wrongTool.rpcCode === null && wrongTool.isError === true && wrongTool.detail?.code === 'forbidden' && wrongTool.data === undefined && badVersion.isError === true,
       'R5b 显式只读授予可取指定模板版，无其他工具权，非法版本拒绝');
     const denied = await Promise.all(tools.flatMap(name => [
       call(noGrant, name, args), call(genSeat, name, { ...args, bench: 'synth-orders-other' }),
       call(genSeat, name, { ...args, dimension: 'zdim' }), call(genSeat, name, { ...args, dimension: 'pending' }),
       call(genSeat, name, { ...args, dimension: 'missing' }),
     ]));
-    check(denied.every(r => r.rpcCode === -32601 && r.data === undefined),
-      'R5c 无授予、越台、未绑定维度与未知维度均按 not_granted 返回，不暴露对象');
+    // #1484：四类拒绝都走 isError 并带明确的 code，不再是 -32601；逐类断言，哪一类回归能直接看出
+    // 每个工具依次五次调用，按位置取类（与上面 denied 的构造顺序一致）
+    const ofKind = (rows, k) => rows.filter((_, i) => i % 5 === k);
+    const refused = (rows) => rows.every(r => r.rpcCode === null && r.isError === true && r.detail?.ok === false
+      && r.detail?.code === 'forbidden' && r.data === undefined && !/Method not found/.test(r.text ?? ''));
+    const silent = (rows, needle) => rows.every(r => !r.text.includes(needle));
+    check(refused(ofKind(denied, 0)), 'R5c 无授予：isError 带 code=forbidden，不暴露对象');
+    check(refused(ofKind(denied, 1)) && silent(ofKind(denied, 1), 'synth-orders-other'), 'R5c 越台：isError 带 code=forbidden，应答不带请求里的台');
+    check(refused(ofKind(denied, 2)) && silent(ofKind(denied, 2), 'zdim'), 'R5c 读台范围外的维度：code=forbidden，应答不带维度');
+    check(refused(ofKind(denied, 3)) && silent(ofKind(denied, 3), 'pending'), 'R5c 未绑定维度：code=forbidden，与越范围同句，不暴露对象');
+    check(refused(ofKind(denied, 4)) && silent(ofKind(denied, 4), 'missing'), 'R5c 未知维度：code=forbidden，与前两类同句，看不出维度存不存在');
     // 模拟台迁离领域后保留的历史绑定。服务端仍须按当前领域收窄读取。
     const db = new DatabaseSync(join(srv.data, 'bench-stores', 'synth-orders.sqlite'));
     try {
@@ -620,7 +632,7 @@ try {
     } finally { db.close(); }
     const foreign = await Promise.all(tools.map(name => call(genSeat, name, { ...args, dimension: 'zdim' })));
     const rest = await srv.call('POST', '/api/mcp-rest/tools/report_template_get', { headers: { authorization: 'Bearer ' + genSeat.token }, body: { ...args, dimension: 'zdim' } });
-    check(foreign.every(r => r.rpcCode === -32601 && r.data === undefined) && rest.status === 403 && !rest.json?.template,
+    check(foreign.every(r => r.rpcCode === null && r.isError === true && r.detail?.code === 'forbidden' && r.data === undefined && !/zdim|Method not found/.test(r.text ?? '')) && rest.status === 403 && !rest.json?.template,
       'R5f 有历史绑定也不得读取当前台范围之外的领域，REST 同样拒绝');
     const dimId = 'mcp-read-lifecycle';
     await cli('POST', '/api/report-dimensions', { id: dimId, title: '合成预检绑定' });
@@ -643,7 +655,7 @@ try {
       'R5d 停用后立即读到版本、停用理由；重绑返回新版本与现行槽，和 HTTP 一致');
     const revoked = await setGrant('synth-report-preflight', []);
     const nextReads = await Promise.all(tools.map(name => call(genSeat, name, args)));
-    check(revoked.status === 200 && nextReads.every(r => r.rpcCode === -32601), 'R5e 撤掉生成授予，派生读权限立即失效');
+    check(revoked.status === 200 && nextReads.every(r => r.rpcCode === null && r.isError === true && r.detail?.code === 'forbidden' && r.data === undefined && !/Method not found/.test(r.text ?? '')), 'R5e 撤掉生成授予，派生读权限立即失效：isError 带 code=forbidden');
   }
 
   console.log('R6 回应要读得了（第 14 条）；一个人一条链（第 15 条）；接别人的链头、对整份报告的反驳（#932 独立验收）');
