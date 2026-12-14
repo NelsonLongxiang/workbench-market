@@ -71,6 +71,20 @@ with sync_playwright() as p:
     h = headers(pg, '.wm-page')
     al = [pg.locator('.ant-table-row').first.locator('td').nth(h.index(c)).evaluate('e=>getComputedStyle(e).textAlign') for c in ('默认端口', '使用中')]
     check('类型数字列右对齐', al == ['right', 'right'], al)
+    pg.get_by_role('button', name='口令', exact=True).click()
+    token_field = pg.get_by_placeholder('ADMIN_TOKEN', exact=False)
+    token_field.fill(cfg['token'])
+    token_field.press('Enter')
+    create_type = pg.get_by_role('button', name='新增类型', exact=True)
+    create_type.click()
+    dialog = pg.get_by_role('dialog', name='新增类型')
+    dialog.wait_for(state='visible')
+    # 权限变化可能来自弹窗之外，绕过遮罩触发已有的口令控件。
+    pg.get_by_role('button', name='口令已设', include_hidden=True).evaluate('button => button.click()')
+    token_field.fill('')
+    token_field.press('Enter')
+    dialog.wait_for(state='hidden')
+    check('同页清除管理口令关闭类型表单', pg.url == M + '/types' and create_type.is_disabled())
     # ── MCP 网关：ProTable（上一版的技能市场总表 /skills 2026-11-14 删了，技能在市场里一个技能一页） ──
     for path in ('/mcp-gateways',):
         pg.goto(M + path); pg.wait_for_selector('.wm-page .ant-table')

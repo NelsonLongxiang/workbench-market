@@ -16,6 +16,8 @@ import { DatasetDescribeDialog, DatasetRestoreSnapshotDialog, DatasetLifecycleDi
 import BenchLinkDialog from '../pages/BenchLinkDialog.tsx';
 import CockpitViewsDialog from '../components/cockpit/BenchViewManage.tsx';
 
+import { TypeDialog } from '../pages/Types.tsx';
+
 export type DialogComponent = React.ComponentType<{ readonly state: DialogState<unknown>; readonly dialog: RegisteredDialog<unknown> }>;
 
 /** 对话框 id → 组件。清单在 dialog-plan.ts 的 BUILTIN_DIALOGS，两边要对得上（单测核）。 */
@@ -25,6 +27,7 @@ export const DIALOG_COMPONENTS: Readonly<Record<string, DialogComponent>> = Obje
   'cockpit-views': CockpitViewsDialog as DialogComponent,
   'dataset-describe': DatasetDescribeDialog as DialogComponent,
   'dataset-restore-snapshot': DatasetRestoreSnapshotDialog as DialogComponent,
+  'type-editor': TypeDialog as DialogComponent,
   'dataset-lifecycle': DatasetLifecycleDialog as DialogComponent,
 });
 
