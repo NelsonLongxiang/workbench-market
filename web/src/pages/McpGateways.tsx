@@ -43,10 +43,18 @@ interface McpSession {
 interface ResponsibilityProposal { id: number; session: string; proposed_by: string }
 type ResponsibilityParams = { sessionId: number; onSaved: () => Promise<void> };
 
-export function McpResponsibilityDialog({ state, dialog }: {
+type ResponsibilityDialogProps = {
   state: DialogState<ResponsibilityParams>;
   dialog: RegisteredDialog<ResponsibilityParams>;
-}) {
+};
+
+export function McpResponsibilityDialog(props: ResponsibilityDialogProps) {
+  // The host renders every registered dialog on startup, before this one is opened.
+  if (!props.state.params) return null;
+  return <McpResponsibilityForm {...props} />;
+}
+
+function McpResponsibilityForm({ state, dialog }: ResponsibilityDialogProps) {
   const { message } = App.useApp();
   const active = useSyncExternalStore(subscribeAdminToken, adminActive);
   const [principal, setPrincipal] = useState('');
