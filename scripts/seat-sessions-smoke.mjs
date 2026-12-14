@@ -320,6 +320,83 @@ try {
         assert.equal(state(item), 'delivered');
         mark(0);
       });
+
+      // #1107 第 3 片：回执归因、放行/验收/退回各自的留痕，以及撤托在现行契约下的实际边界。
+      // 现行实现：会话里的事项动作只认「本人此刻标为助理的席位」，不读委托；委托作用域里也没有「在会话里办事项」这一项。
+      const decisionRow = id => db.prepare('SELECT * FROM conversation_work_decisions WHERE principal = ? AND message_id = ?').get('user:alpha', id);
+      const doneLogs = id => db.prepare("SELECT to_state, actor FROM work_item_log WHERE item_id = ? AND to_state = 'done'").all(id);
+      const progressLogs = id => db.prepare("SELECT from_state, to_state, actor FROM work_item_log WHERE item_id = ? AND to_state = 'progress'").all(id);
+      mark(1); // 上面的放行用例结束时把标记撤了；这一片要先恢复，下面再单独验证撤标记
+      const ownAssignment = db.prepare('SELECT id FROM seat_assignments WHERE principal_id = ? AND assistant = 1 AND ended_at IS NULL').get('user:alpha');
+      assert(ownAssignment, 'A has one marked assistant assignment');
+      await check('#1107-3 回执对得上本人、席位分配、会话、原话、事项和结果', async () => {
+        const verify = decisionRow('decision-verify');
+        const sent = decisionRow('decision-return');
+        const release = decisionRow('release-1');
+        for (const row of [verify, sent, release]) {
+          assert.equal(row.principal, 'user:alpha');
+          assert.equal(row.assignment_id, ownAssignment.id);
+          assert.equal(row.session_id, session);
+          assert.equal(row.status, 200);
+          assert.equal(JSON.parse(row.result).ok, true);
+        }
+        assert.equal(verify.utterance, '  /验收 wi_conversation_verify  ');
+        assert.equal(verify.item_id, 'wi_conversation_verify');
+        assert.equal(verify.action, 'verify');
+        assert.equal(sent.utterance, '/退回 wi_conversation_return： 补测试');
+        assert.equal(sent.action, 'return');
+        // 回执里不带退回原因；原因在事项留痕里（这里夹具直接改状态，留痕由 applyItemDecision 追加）
+        assert(progressLogs(sent.item_id).some(row => row.from_state === 'ready' && row.actor === 'user:alpha'));
+        assert.equal(release.utterance, '/放行 wi_wbe-0123456789abcdef');
+        assert.equal(release.action, 'release');
+        assert.equal(JSON.parse(release.result).state, 'delivered');
+        assert(release.release_seq !== null, '放行记下投递序号');
+        {
+          const done = doneLogs('wi_conversation_verify');
+          assert.equal(done.length, 1);
+          assert.equal(done[0].to_state, 'done');
+          assert.equal(done[0].actor, 'user:alpha');
+        }
+        assert(progressLogs('wi_conversation_return').some(row => row.from_state === 'ready' && row.actor === 'user:alpha'));
+        const audit = log.split('\n').filter(row => row.startsWith('{') && row.includes('"source":"seat-sessions"')).map(row => JSON.parse(row));
+        assert(audit.some(row => row.by === 'user:alpha' && row.seat_id === key.seat_id && row.action === 'queue' && row.status === 200));
+      });
+      await check('#1107-3 每个动作只执行一次：同编号重放返回原结果，换话同编号 409，新编号重做被状态拒绝', async () => {
+        seed('wi_slice3_verify');
+        const first = await command('/验收 wi_slice3_verify', 'slice3-verify');
+        assert.equal(first.status, 200, first.raw);
+        const again = await command('/验收 wi_slice3_verify', 'slice3-verify');
+        assert.equal(again.json.duplicate, true);
+        assert.deepEqual(again.json, { ...first.json, duplicate: true });
+        assert.equal(doneLogs('wi_slice3_verify').length, 1);
+        assert.equal((await command('/验收 wi_slice3_verify', 'slice3-verify-2')).status, 409);
+        const changed = await command('/退回 wi_slice3_verify： 换了话', 'slice3-verify');
+        assert.equal(changed.status, 409);
+        assert.equal(changed.json.code, 'conversation_decision_replay_conflict');
+      });
+      await check('#1107-3 签委托再撤托：委托和事件留痕；会话动作不读委托，撤托后仍按助理标记执行，撤标记后才被拒', async () => {
+        const issued = await call('POST', '/api/person/delegations', { seat: key, scopes: ['work:read'], expires_in_days: 1 }, SESSIONS.alpha);
+        assert.equal(issued.status, 201, issued.raw);
+        const delegation = issued.json.delegation ?? issued.json;
+        const revoked = await call('DELETE', '/api/person/delegations/' + delegation.id, undefined, SESSIONS.alpha);
+        assert.equal(revoked.status, 200, revoked.raw);
+        const kinds = db.prepare('SELECT kind FROM person_delegation_events WHERE delegation_id = ? ORDER BY at, rowid').all(delegation.id).map(row => row.kind);
+        assert.deepEqual(kinds, ['issue', 'revoke']);
+        seed('wi_slice3_after_revoke');
+        const afterRevoke = await command('/验收 wi_slice3_after_revoke', 'slice3-after-revoke');
+        assert.equal(afterRevoke.status, 200, JSON.stringify(afterRevoke));
+        assert.equal(state('wi_slice3_after_revoke'), 'done');
+        seed('wi_slice3_unmarked');
+        mark(0);
+        try {
+          const unmarked = await command('/验收 wi_slice3_unmarked', 'slice3-unmarked');
+          assert.equal(unmarked.status, 403);
+          assert.equal(unmarked.json.code, 'conversation_decision_own_assistant_required');
+          assert.equal(state('wi_slice3_unmarked'), 'ready');
+          assert.equal(decisionRow('slice3-unmarked'), undefined, '被拒的动作不写回执');
+        } finally { mark(1); }
+      });
+      mark(0); // 还原这一段开始前的状态
     }
     await check('assigned person and team lead read via SDK using only the matched ID', async () => {
       const before = requests.length;
