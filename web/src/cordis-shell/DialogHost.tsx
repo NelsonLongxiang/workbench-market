@@ -12,7 +12,7 @@ import { DIALOG_SLOT_ID, type DialogPluginPayload, type DialogState, type Regist
 import { resolveDialogs } from './dialog-components.ts';
 import BenchRenameDialog from '../pages/BenchRenameDialog.tsx';
 
-import { DatasetDescribeDialog, DatasetRestoreSnapshotDialog, DatasetLifecycleDialog } from '../pages/BenchDatasets.tsx';
+import { DatasetDescribeDialog, DatasetRestoreSnapshotDialog, DatasetLifecycleDialog, DatasetDropDialog } from '../pages/BenchDatasets.tsx';
 import BenchLinkDialog from '../pages/BenchLinkDialog.tsx';
 import CockpitViewsDialog from '../components/cockpit/BenchViewManage.tsx';
 
@@ -26,6 +26,7 @@ export const DIALOG_COMPONENTS: Readonly<Record<string, DialogComponent>> = Obje
   'bench-link': BenchLinkDialog as DialogComponent,
   'cockpit-views': CockpitViewsDialog as DialogComponent,
   'dataset-describe': DatasetDescribeDialog as DialogComponent,
+  'dataset-drop': DatasetDropDialog as DialogComponent,
   'dataset-restore-snapshot': DatasetRestoreSnapshotDialog as DialogComponent,
   'type-editor': TypeDialog as DialogComponent,
   'dataset-lifecycle': DatasetLifecycleDialog as DialogComponent,

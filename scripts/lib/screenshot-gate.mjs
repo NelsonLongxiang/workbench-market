@@ -34,6 +34,7 @@ export const PAGES = Object.freeze([
   { id: 'dataset-describe', url: '/bench-datasets/{bench}', layout: 'shell', person: true, admin: false, click: '[data-testid=dataset-describe][data-name=runs]', expect: '[data-testid=describe-text]' },
   { id: 'dataset-restore-snapshot', url: '/bench-datasets/{bench}', layout: 'shell', person: true, admin: false, click: '[data-testid=dataset-restore-snapshot][data-name=runs]', expect: '[data-testid=restore-empty]' },
   { id: 'dataset-lifecycle', url: '/bench-datasets/{bench}', layout: 'shell', person: true, admin: false, click: '[data-testid=dataset-retire][data-name=runs]', expect: '[data-testid=lifecycle-blockers]' },
+  { id: 'dataset-drop', url: '/bench-datasets/{bench}', layout: 'shell', person: true, admin: false, click: '[data-testid=dataset-drop][data-name=runs]', expect: '[data-testid=drop-blockers]' },
   { id: 'use-reports', url: '/use/{card}/reports', layout: 'frameless-use' },
   { id: 'use-entry', url: '/use/{card}', layout: 'frameless-use', person: true, expect: '[data-testid=bench-page]' },
   { id: 'use-view', url: '/use/{card}/detail', layout: 'frameless-use', person: true, expect: '[data-testid=bench-page]' },
