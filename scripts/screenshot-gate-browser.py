@@ -193,13 +193,16 @@ def vault_password_screenshot(pg, options, viewport, errors):
         check(title.is_visible() and field.input_value() == '' and late not in evaluated,
               '旧回包不得填入恢复权限后的表单或关闭新弹窗')
 
-        phase = '错误提示和日志隔离'
+        phase = '错误提示和日志隔离：触发生成 POST'
         error_canary = f'synthetic-vault-generator-503-{viewport}'
         canaries.append(error_canary)
         pg.route(VAULT_GENERATE, lambda r: r.fulfill(status=503, json={'error': error_canary}), times=1)
         with pg.expect_response(lambda r: r.url == VAULT_GENERATE and r.request.method == 'POST') as failed:
             pg.locator(':text-is("生成并填入")').click()
+            phase = '错误提示和日志隔离：等待生成 POST 响应'
         check(failed.value.status == 503, '生成失败夹具应返回 503')
+        phase = '错误提示和日志隔离：等待固定提示'
+        print(f'  · vault-password-generator@{viewport}: 生成 POST 已返回 503，开始等待固定提示', flush=True)
         pg.get_by_text('无法生成密码，请重试', exact=True).wait_for(state='visible')
         check(error_canary not in pg.content(), '生成失败标记出现在页面 DOM 中')
         visible_text = pg.locator('body').inner_text()
