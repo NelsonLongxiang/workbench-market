@@ -34,6 +34,7 @@ async function fixture({personalTokenIssueBroken=false,reportDimCreateBroken=fal
  app.post('/api/work-items/:id/due',(_req,res)=>dueBroken?res.status(200).json({ok:true}):res.status(401).json({error:'work_items_auth_required'}));
  app.post('/api/work-items/:id/priority',(_req,res)=>priorityBroken?res.status(200).json({ok:true}):res.status(401).json({error:'work_items_auth_required'}));
  app.post('/api/work-items/:id/decision',(_req,res)=>creatorBroken?res.status(200).json({ok:true}):res.status(401).json({error:'work_items_auth_required'}));
+ app.post('/api/work-items/:id/verify/bench',(_req,res)=>res.status(401).json({error:'work_items_auth_required'}));
  app.post('/api/work-items/:id/withdraw',(_req,res)=>withdrawBroken?res.status(200).json({ok:true}):res.status(401).json({error:'work_items_auth_required'}));
  app.post('/api/work-items/:id/release',(_req,res)=>leadReleaseBroken?res.status(200).json({ok:true}):res.status(401).json({error:'work_items_auth_required'}));
  app.post('/api/work-items/:id/messages/:mid/reply',(_req,res)=>seatReplyBroken?res.status(200).json({ok:true}):res.status(401).json({error:'work_items_auth_required'}));
@@ -223,6 +224,7 @@ for(const nodeEnv of ['development','test']){
  app.post('/api/work-items/:id/due',(_req,res)=>res.status(401).end());
  app.post('/api/work-items/:id/priority',(_req,res)=>res.status(401).end());
  app.post('/api/work-items/:id/decision',(_req,res)=>res.status(401).end());
+ app.post('/api/work-items/:id/verify/bench',(_req,res)=>res.status(401).end());
  app.post('/api/work-items/:id/messages/:mid/reply',(_req,res)=>res.status(401).end());
  app.post('/api/work-items/:id/withdraw',(_req,res)=>res.status(401).end());
  app.post('/api/work-items/:id/release',(_req,res)=>res.status(401).end());
