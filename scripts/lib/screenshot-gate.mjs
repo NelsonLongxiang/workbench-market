@@ -125,9 +125,9 @@ export function imageNames() {
 
 /** 比两个目录里同一组截图。缺任何一张都算败（不能因为没截到就当没差异）。
  *  @param {string} baseDir 基线（换外壳前）；@param {string} candDir 候选；@param {string} [diffDir] 有差异时把差异图写在这里 */
-export function compareDirs(baseDir, candDir, diffDir) {
+export function compareDirs(baseDir, candDir, diffDir, names = imageNames()) {
   const rows = [];
-  for (const name of imageNames()) {
+  for (const name of names) {
     const a = join(baseDir, name), b = join(candDir, name);
     if (!existsSync(a) || !existsSync(b)) { rows.push({ name, ok: false, why: `缺图：${!existsSync(a) ? '基线' : '候选'}没有 ${name}` }); continue; }
     let cmp;
