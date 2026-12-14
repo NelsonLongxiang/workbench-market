@@ -36,6 +36,8 @@ export const PAGES = Object.freeze([
   { id: 'dataset-restore-snapshot', url: '/bench-datasets/{bench}', layout: 'shell', person: true, admin: false, click: '[data-testid=dataset-restore-snapshot][data-name=runs]', expect: '[data-testid=restore-empty]' },
   { id: 'dataset-lifecycle', url: '/bench-datasets/{bench}', layout: 'shell', person: true, admin: false, click: '[data-testid=dataset-retire][data-name=runs]', expect: '[data-testid=lifecycle-blockers]' },
   { id: 'dataset-drop', url: '/bench-datasets/{bench}', layout: 'shell', person: true, admin: false, click: '[data-testid=dataset-drop][data-name=runs]', expect: '[data-testid=drop-blockers]' },
+  { id: 'bench-mcp-approve', url: '/bench-mcp/{bench}', layout: 'shell', person: true, admin: false, mcp_decision_fixture: true, click: '[data-testid=bench-mcp-approve]', expect: '[role=dialog]:has([data-testid=bench-mcp-dialog]) textarea[data-testid=bench-mcp-note-input][placeholder="可以留一句（会话看得到）"]' },
+  { id: 'bench-mcp-reject', url: '/bench-mcp/{bench}', layout: 'shell', person: true, admin: false, mcp_decision_fixture: true, click: '[data-testid=bench-mcp-reject]', expect: '[role=dialog]:has([data-testid=bench-mcp-dialog]) textarea[data-testid=bench-mcp-note-input][placeholder="驳回理由（必填，会话看得到）"]' },
   { id: 'use-reports', url: '/use/{card}/reports', layout: 'frameless-use' },
   { id: 'use-entry', url: '/use/{card}', layout: 'frameless-use', person: true, expect: '[data-testid=bench-page]' },
   { id: 'use-view', url: '/use/{card}/detail', layout: 'frameless-use', person: true, expect: '[data-testid=bench-page]' },

@@ -5,7 +5,7 @@
   四、驳回一条：不写理由不能点，写了才驳回；办过的里看得到驳回理由；
   五、对话框开着时这条被别处先批了：照服务端说（409），对话框不关；之后待批清单空了，MCP 网关页那一栏也空了。"""
 import json, sys
-from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
+from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout, expect
 
 # 固定等待改成等条件（#954 批 E）：等不到不在等待处抛错，照常往下，由后面原来的断言带着当时的值报
 def soft(fn):
@@ -76,6 +76,27 @@ with sync_playwright() as p:
     pg.get_by_test_id('bench-mcp-refresh').click()
     pg.locator('[data-testid=bench-mcp-pending] tr[data-row-key]').first.wait_for()
     check('读取恢复后原位重试看见真实三条待批，未把申请当授予', pg.locator('[data-testid=bench-mcp-pending] tr[data-row-key]').count() == 3 and pg.get_by_test_id('bench-mcp-grant').count() == 0)
+
+    approve = pg.get_by_test_id('bench-mcp-approve').first
+    approve.click()
+    decision = pg.get_by_role('dialog').filter(has=pg.get_by_test_id('bench-mcp-dialog'))
+    decision.wait_for(state='visible')
+
+    def read_only(route):
+        response = route.fetch()
+        body = response.json()
+        body['can']['decide'] = False
+        route.fulfill(response=response, json=body)
+
+    pg.route('**/mcp-grants', read_only)
+    pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    pg.get_by_text('你能看、不能批', exact=False).wait_for()
+    expect(decision).to_have_count(0)
+    expect(approve).to_have_count(0)
+    check('同页撤权关闭批准对话框', decision.count() == 0 and approve.count() == 0)
+    pg.unroute('**/mcp-grants', read_only)
+    pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    approve.wait_for(state='visible')
 
     print('三、批准')
     pend = pg.locator('[data-testid=bench-mcp-pending]')

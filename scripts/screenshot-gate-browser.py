@@ -101,6 +101,15 @@ with sync_playwright() as p:
             pg.on('pageerror', lambda e: errs.append(str(e)))
             is_mcp_responsibility = page['id'] == 'mcp-responsibility'
             posts = mcp_responsibility_fixture(pg) if is_mcp_responsibility else []
+            if page.get('mcp_decision_fixture'):
+                # Stable read-only fixture shared by the baseline and candidate captures.
+                pg.route(BASE + '/api/bench-views/' + cfg['bench'] + '/mcp-grants', lambda route: route.fulfill(json={
+                    'bench': {'slug': cfg['bench'], 'title': '合成·截图台'},
+                    'can': {'decide': True}, 'grants': [], 'log': [],
+                    'requests': [{'id': 1, 'session': '截图会话', 'status': 'pending',
+                                  'tools': [{'name': 'dataset_list', 'category': 'read'}],
+                                  'reason': '合成申请', 'created_at': 1796004000000}],
+                }))
             pg.goto(BASE + fill(page['url']), wait_until='load')
             pg.wait_for_timeout(500)
             try: pg.wait_for_function(SETTLED, timeout=SETTLE_MS)
