@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
- * #1456 第一片：行级前像（bs_row_images）。追加和按主键更新时，被改行的旧值一行一条，挂在 bs_writes.id 上。
+ * #1456 第一片：行级前像（bs_row_images）。追加、按主键更新和页面改单格时，被改行的旧值一行一条，挂在 bs_writes.id 上。
  *
  *   A 追加：新插入的行各记一条前像，row 为空（之前没有这一行）、key 是主键；挂到这一次写入的 bs_writes.id 上
  *   B 按主键更新：已有的行记下整行旧值；同一批里新插入的行 row 为空；挂在同一次写入上
+ *   B2 页面改单格（cell-update）：同事务记下整行旧值，op 记 cell-update
  *   C 大批量：单批前像合计超过上限（2 MiB）就整批不记，写入本身照常成功，不留半截
  *   D 清旧：前像跟 bs_writes 同寿命，写入记录按编号清掉时前像一起清
  *   E 保留期可配：配成 off 就一条也不记
@@ -100,6 +101,21 @@ try {
       ok('B7 写失败的批次被拒', bad !== null, String(bad));
       const db = benchDb(slugOf('a'));
       ok('B8 写失败后写入记录和前像都没有多出来（同一事务回滚）', writes(db).length === before.w && images(db).length === before.i, { before, after: { w: writes(db).length, i: images(db).length } });
+      db.close();
+    }
+
+    // ── B2 页面改单格（cell-update）：同事务记整行旧值，op 记 cell-update ────
+    await a.putView({ title: 'edit', views: [{ key: 'v', title: 'v', blocks: [{ type: 'table', query: { dataset: 'orders', sort: [{ col: 'id' }] }, column_labels: { id: '单号', amount: '金额', note: '备注' }, editable: ['amount'] }] }] }, { ...ctx(), base: 0, note: '单格测试' });
+    const tc = (await a.renderView({ view: 'v' })).blocks[0].table_context;
+    await a.updateCell(tc, { key: { id: 1 }, column: 'amount', value: 222, expect: 111 }, ctx('carol'));
+    {
+      const db = benchDb(slugOf('a'));
+      const w = writes(db), im = images(db), lastId = w[w.length - 1].id;
+      const mine = im.filter((x) => x.write_id === lastId);
+      ok('B9 改单格记一条前像，op=cell-update，key 是主键', w[w.length - 1].op === 'cell-update' && mine.length === 1 && mine[0].op === 'cell-update' && JSON.stringify(mine[0].key) === '[1]', { writes: w, mine });
+      ok('B10 改单格记的是整行旧值（不是只记被改的列）', JSON.stringify(mine[0].row) === JSON.stringify([1, 111, 'changed']), mine[0]);
+      const cur = await a.query({ dataset: 'orders', filter: [{ col: 'id', op: '=', value: 1 }] });
+      ok('B11 表里是改后的新值，前像仍是旧值', cur.rows[0].amount === 222, cur.rows[0]);
       db.close();
     }
 

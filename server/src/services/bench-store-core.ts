@@ -1292,8 +1292,10 @@ export class BenchStoreCore {
     }
     const point = rollback ? await this.takeWriteRollbackSnapshot(ds, c) : undefined;
     // #1456 第一片：追加和按主键更新在同一个事务里记下被改行的旧值（前像），挂到本次 bs_writes.id 上；写失败时随事务一起回滚
-    const images = op === 'append' || op === 'upsert' ? await this.captureRowImages(ds, op, payload) : undefined;
+    const captured = op === 'append' || op === 'upsert' ? await this.captureRowImages(ds, op, payload) : undefined;
     const res = await fn(c);
+    const images = captured ?? (res as WriteResult & { row_images?: RowImage[] }).row_images;
+    delete (res as WriteResult & { row_images?: RowImage[] }).row_images;
     const n = await this.conn.all(`SELECT COUNT(*) AS n FROM ${physTable(ds.name)}`);
     res.row_count = Number(n[0].n);
     if (res.row_count > BENCH_LIMITS.rows) throw new BenchError('limit', `数据集 ${ds.name} 写入后有 ${res.row_count} 行，超过上限 ${BENCH_LIMITS.rows}，整批未写入`);
@@ -2124,6 +2126,8 @@ export class BenchStoreCore {
       await this.checkRefs(ds, [], [{ column, value: typed.value }]);
       // 改单格后整行不一定自洽（改原件的摘要会让它的副本对不上；改 kind 会让副本指向派生件），所以写完整表核一遍
       const res = await this.logged(ds, 'cell-update', { key: keyVals, column, value: typed.value }, ctx, async () => {
+        // 前像与 UPDATE 在同一事务里读整行：本连接串行，外面读列值到进事务之间不会插入写
+        const beforeRow = this.rowImages.writes === null ? [] : await this.conn.all('SELECT ' + ds.columns.map((y) => physCol(y.name)).join(', ') + ' FROM ' + tbl + ' WHERE ' + where, keyVals);
         const n = await this.conn.run('UPDATE ' + tbl + ' SET ' + physCol(column) + ' = ? WHERE ' + where, [typed.value, ...keyVals]);
         // 主键定位到的行必须在，且只能是一行：0 行说明这一行刚被删，多于 1 行说明主键没有唯一约束——一律整笔回滚
         if (n !== 1) throw new BenchError('conflict', '改的时候这一行变了，请刷新后再改');
@@ -2131,7 +2135,10 @@ export class BenchStoreCore {
         // 改一格之后整表核一遍：改原件的摘要会让指向它的副本对不上，改 kind 会让副本指向派生件——
         // 只核「改完后的这一行」看不出这些（评审 R2 的 P4/P13/P15）
         await this.verifyLineage(ds);
-        return { dataset: ds.name, op: 'cell-update', rows: 1, row_count: 0, updated: 1 };
+        return {
+          dataset: ds.name, op: 'cell-update', rows: 1, row_count: 0, updated: 1,
+          ...(beforeRow.length ? { row_images: [{ op: 'cell-update', key: keyVals, row: Object.values(beforeRow[0]) as unknown[], seq: 0 }] } : {}),
+        };
       });
       return { ...res, column, value: typed.value, updated_by: ctx.actor, updated_at: ctx.at };
     });
