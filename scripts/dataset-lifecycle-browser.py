@@ -113,6 +113,24 @@ with sync_playwright() as p:
     expect(pg.get_by_test_id('restore-dialog').get_by_role('dialog')).to_be_visible()
     pg.get_by_role('dialog').get_by_role('button', name='取消').click()
     closed()
+    drop = active.locator('[data-testid=dataset-drop][data-name=used_orders]')
+    drop.click()
+    expect(pg.get_by_test_id('drop-blockers')).to_be_visible()
+
+    def readonly_drop(route):
+        response = route.fetch()
+        body = response.json()
+        body['can']['drop'] = False
+        route.fulfill(response=response, json=body)
+
+    pg.route('**/retired-datasets', readonly_drop)
+    pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    expect(drop).to_have_count(0)
+    closed()
+    check('同页撤掉删除权关闭删除对话框', pg.url == URL)
+    pg.unroute('**/retired-datasets', readonly_drop)
+    pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    expect(drop).to_be_visible()
     dlg = edit('used_orders')
     permission_url = '**/retired-datasets'
     def readonly(route):
