@@ -580,9 +580,11 @@ export class BenchStoreCore {
         } catch (e) {
           await this.conn.rollback();
           this.pending = [];
-          // 延迟建表可能随事务回滚，下一次重新试读。
+          // 延迟建表可能随事务回滚（SQLite 撤销建表和守卫），下一次重新建：三张延迟建的表都要清，
+          // 否则同一连接的下一次写入会跳过建表、去访问不存在的表
           this.reportsReady = false;
           this.reviewReady = false;
+          this.rowImagesReady = false;
           if (!(e instanceof BenchError) && /unique|duplicate/i.test(String((e as Error)?.message ?? ''))) throw new BenchError('conflict', '主键重复：已有同主键的行');
           throw e;
         }
@@ -1347,7 +1349,8 @@ export class BenchStoreCore {
   /**
    * 第一次记前像时才建 bs_row_images，并在同一个事务里装上它的两条守卫（整行不改、拒覆盖）。
    * 附加的表，不升结构版本：开库不建，第 3 版固定表清单不变（vars-store-test 守这条契约）；旧代码不碰多出来的表，回退后照样能开。
-   * 调用方已经在 serial / tx 里（一次只做一件事），建表失败则这次写入整体回滚，不留没有守卫的表
+   * 调用方已经在 serial / tx 里（一次只做一件事），建表失败则这次写入整体回滚，不留没有守卫的表。
+   * 标记在提交前就置真：所以 tx 回滚时必须把它清掉（见 tx 的 catch），否则回滚撤销了表、下一次却跳过建表
    */
   private async ensureRowImages(): Promise<void> {
     if (this.rowImagesReady) return;

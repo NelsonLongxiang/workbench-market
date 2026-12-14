@@ -23,6 +23,7 @@ process.env.DATA_DIR = DATA;
 const { benchStore, closeBenchStores, setRowImageRetention } = await import('../server/src/services/bench-store.ts');
 const { ROW_IMAGE_LIMITS } = await import('../server/src/services/bench-store-core.ts');
 const { benchSqlKit } = await import('../server/src/db.ts');
+const { BenchHost } = await import('../server/src/services/bench-store-core.ts');
 
 let pass = 0, fail = 0;
 const brief = (x) => JSON.stringify(x).replace(/x{40,}/g, 'x…').slice(0, 400);
@@ -276,6 +277,58 @@ try {
       ddb2.close();
     }
 
+    // ── I 首次建表后事务回滚：同一连接重试必须成功 ─────────────────────────
+    // 回归 593729a1 的阻塞项：ensureRowImages 在提交前把 rowImagesReady 置真；首次记前像的事务若在建表之后回滚，
+    // SQLite 会撤销建表和守卫。tx 的 catch 不清这个标记时，同一连接的下一次写入跳过建表、去访问不存在的 bs_row_images。
+    //
+    // 怎么确定性地让回滚落在建表之后：用进程内的 BenchHost（冒烟测试同款），测试自己的 kit 把拒覆盖守卫换成「无条件拦插入」的触发器。
+    // 于是首次写入：建表成功 → 两条守卫都装上 → rowImagesReady 置真 → 插前像时被拦 → 整个事务回滚。
+    // 失败点必须在 ensureRowImages 返回之后，否则标记根本没置真，测不到「标记残留」（第二句守卫本身写坏就是那种假阳性）。
+    // 不用时限去凑：时限会先停在建表之前的「写第 1 行之前」（冒烟 T10），测不到这条路径。
+    {
+      const good = benchSqlKit('sqlite');
+      const badKit = { ...good, rowImagesGuards: [
+        good.rowImagesGuards[0],
+        "CREATE TRIGGER IF NOT EXISTS bs_row_images_no_replace BEFORE INSERT ON bs_row_images BEGIN SELECT RAISE(ABORT, 'bs_row_images synthetic refusal for the rollback regression'); END",
+      ] };
+      const inproc = join(DATA, 'inproc');
+      const file = join(inproc, 'rollback.sqlite');
+      const core = await new BenchHost(inproc, badKit).store('rollback');
+      await core.defineDataset(DS, ctx());
+      let first = null;
+      try { await core.append('orders', [{ id: 1, amount: 10 }], ctx('first')); } catch (e) { first = e; }
+      ok('I1 首次写入在建表、装守卫都完成之后失败、事务回滚（插前像被合成守卫拦下）', first !== null && /synthetic refusal/.test(String(first?.cause ?? first?.message ?? '')), first && { code: first.code, cause: String(first?.cause ?? '').slice(0, 120) });
+      {
+        const db = new DatabaseSync(file, { timeout: 5000 });
+        ok('I2 回滚撤销了建表：库里没有 bs_row_images', db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bs_row_images'").all().length === 0);
+        ok('I2b 回滚后没有留下写入记录', db.prepare('SELECT COUNT(*) AS n FROM bs_writes').get().n === 0);
+        db.close();
+      }
+      // 同一个核心对象、同一个连接重试。未修时标记残留 → 跳过建表 → 插前像时表不存在。
+      // 这个 kit 的守卫仍会拦，所以重试照样回滚——但失败原因必须是那条合成守卫（证明重新建了表），不能是缺表
+      let retryErr = null, retried = null;
+      try { retried = await core.append('orders', [{ id: 1, amount: 10 }], ctx('retry')); } catch (e) { retryErr = e; }
+      ok('I3 同一连接重试时重新走了建表（前像插入又走到合成守卫那里，不是「表不存在」）', retried === null && retryErr !== null && /synthetic refusal/.test(String(retryErr?.cause ?? '')) && !/no such table/i.test(String(retryErr?.cause ?? '') + String(retryErr?.message ?? '')), retryErr ? { code: retryErr.code, cause: String(retryErr?.cause ?? '').slice(0, 160) } : retried);
+      await core.close();
+      // 换回正常 kit、同一台库文件：表建好、两条守卫都在、前像记上
+      const fixed = await new BenchHost(inproc, good).store('rollback');
+      let okErr = null, done = null;
+      try { done = await fixed.append('orders', [{ id: 1, amount: 10 }], ctx('after')); } catch (e) { okErr = e; }
+      ok('I4 正常 kit 下同一台库写入成功', okErr === null && done?.inserted === 1, okErr ? { code: okErr.code, message: String(okErr.message).slice(0, 160) } : done);
+      {
+        const db = new DatabaseSync(file, { timeout: 5000 });
+        const guards = db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'bs_row_images'").all().map((x) => x.name).sort();
+        ok('I5 表在、两条守卫都在', db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bs_row_images'").all().length === 1 && guards.join() === 'bs_row_images_immutable,bs_row_images_no_replace', guards);
+        const wI = db.prepare('SELECT id FROM bs_writes ORDER BY id').all(), imI = db.prepare('SELECT write_id, row FROM bs_row_images ORDER BY write_id, seq').all();
+        ok('I6 前面两次回滚都没留痕；这次记了前像且只有一条写入', wI.length === 1 && imI.length === 1 && imI[0].write_id === wI[0].id && imI[0].row === 'null', { w: wI, im: imI });
+        db.close();
+      }
+      const rowsI = await fixed.query({ dataset: 'orders', sort: [{ col: 'id' }] });
+      ok('I7 写入的数据在', rowsI.rows.length === 1 && rowsI.rows[0].id === 1, rowsI);
+      await fixed.close();
+    }
+
+    // 进程内的库不在 bench-stores 目录下，Z 的计数不变
     ok('Z 没有留下多余的库文件', readdirSync(join(DATA, 'bench-stores')).filter((f) => f.endsWith('.sqlite')).length === 8, readdirSync(join(DATA, 'bench-stores')));
 
 } catch (e) {
