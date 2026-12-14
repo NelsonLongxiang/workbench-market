@@ -14,7 +14,7 @@ import type { ShellDispose, ShellHost, ShellPresentationStore } from './shell-re
 
 export const DIALOG_SLOT_ID = 'wm.dialog';
 
-/** 槽里每条贡献：一个对话框插件。承载它的组件在 dialog-components.tsx 里按 id 绑定（与内置页面插件同一个做法）。 */
+/** 槽里每条贡献：一个对话框插件。渲染器按 dialogId 找它的组件。 */
 export interface DialogPluginPayload {
   readonly dialogId: string;
 }
@@ -28,9 +28,6 @@ export const CLOSED: DialogState<never> = Object.freeze({ open: false, params: n
 
 export const dialogStoreId = (dialogId: string): string => `wm.dialog.${dialogId}.state`;
 const DIALOG_ID = /^[a-z][a-z0-9-]{0,47}$/;
-
-/** 内置对话框插件清单。 */
-export const BUILTIN_DIALOGS: readonly string[] = Object.freeze(['bench-rename', 'bench-link', 'cockpit-views', 'dataset-describe', 'dataset-restore-snapshot', 'dataset-lifecycle', 'dataset-drop']);
 
 /** 一个已登记的对话框：给页面用的 open / close / subscribe / getSnapshot，加上撤销登记的办法。 */
 export interface RegisteredDialog<P> {
@@ -109,13 +106,13 @@ export function registerDialogPlugin<P>(host: Pick<ShellHost, 'registerSlot' | '
 }
 
 /** 把清单里的内置对话框登记进宿主，交出每个对话框的句柄。登记失败时撤掉已登记的再抛，不留半截。 */
-export function registerBuiltinDialogs(host: Pick<ShellHost, 'registerSlot' | 'registerStore'>): {
+export function registerBuiltinDialogs(host: Pick<ShellHost, 'registerSlot' | 'registerStore'>, dialogIds: Iterable<string>): {
   readonly dialogs: ReadonlyMap<string, RegisteredDialog<unknown>>;
   readonly dispose: ShellDispose;
 } {
   const dialogs = new Map<string, RegisteredDialog<unknown>>();
   try {
-    for (const id of BUILTIN_DIALOGS) dialogs.set(id, registerDialogPlugin<unknown>(host, id));
+    for (const id of dialogIds) dialogs.set(id, registerDialogPlugin<unknown>(host, id));
   } catch (err) {
     for (const dialog of [...dialogs.values()].reverse()) dialog.dispose();
     throw err;

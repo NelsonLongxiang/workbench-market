@@ -6,6 +6,7 @@ import { assetNamesOfDocument, collectShellEvidence } from './boot-evidence.ts';
 import { readShellSelfCheck, type ShellSelfCheckRecord, type ShellSelfCheckStorage } from './diagnostics.ts';
 import { EXPECTED_CLIENT_CORDIS_MANIFEST } from './expected-manifest.ts';
 import { createSeededShellHost } from './seed.ts';
+import { builtinDialogComponents } from './builtin-dialogs.ts';
 import { digestBytes } from './sha256.ts';
 
 /** 有的浏览器设置下，读 window.localStorage 本身就抛错 */
@@ -26,7 +27,7 @@ const storage: ShellSelfCheckStorage = {
 };
 
 /** 首屏就用这一个宿主；身份世代由 ShellHostProvider 同步进去。构建期扩展的路由由 App.tsx 登记进来 */
-export const shellSeed = createSeededShellHost();
+export const shellSeed = createSeededShellHost(0, builtinDialogComponents.keys());
 
 export const shellBoot = createShellBoot({
   expected: EXPECTED_CLIENT_CORDIS_MANIFEST,
