@@ -23,6 +23,14 @@ type Target = { action: LifecycleAction; name: string; title: string };
 type ReceiptLoad = { phase: 'idle' } | { phase: 'loading' } | { phase: 'ok'; receipt: OperationReceipt } | { phase: 'error'; text: string };
 const TITLE = '数据集退役与恢复';
 
+type LifecycleParams = { readonly bench: string; readonly target: Target; readonly onChanged: () => Promise<void>; readonly onSubmitted: (op: SubmittedOperation) => void };
+
+export function DatasetLifecycleDialog({ state, dialog }: { state: DialogState<LifecycleParams>; dialog: RegisteredDialog<LifecycleParams> }) {
+  if (!state.open || !state.params) return null;
+  const { bench, target } = state.params;
+  return <LifecycleDialog key={`${target.action}:${target.name}`} {...state.params} onClose={dialog.close} />;
+}
+
 function LifecycleDialog({ bench, target, onClose, onChanged, onSubmitted }: { bench: string; target: Target; onClose: () => void; onChanged: () => Promise<void>; onSubmitted: (op: SubmittedOperation) => void }) {
   const { message } = App.useApp();
   const { action, name } = target, text = ACTION_TEXT[action];
@@ -325,6 +333,12 @@ export default function BenchDatasets() {
   const { bench = '' } = useParams();
   const [s, setS] = useState<Load>({ phase: 'loading' });
   const [target, setTarget] = useState<Target | null>(null);
+  const { show: showLifecycle, close: closeLifecycle } = useDialog<LifecycleParams>('dataset-lifecycle');
+  const mayRetire = s.phase === 'ok' && s.data.canDrop;
+  useEffect(() => {
+    if (!mayRetire) closeLifecycle();
+  }, [mayRetire, closeLifecycle]);
+  useEffect(() => () => closeLifecycle(), [bench, closeLifecycle]);
   const { show: showDescription, close: closeDescription } = useDialog<DescribeParams>('dataset-describe');
   useEffect(() => () => closeDescription(), [bench, closeDescription]);
   const [dropping, setDropping] = useState<string | null>(null);
@@ -391,7 +405,7 @@ export default function BenchDatasets() {
   if (s.phase === 'loading') return <WmPage {...header}><Skeleton active /></WmPage>;
   if (s.phase === 'error') return <WmPage {...header}><Alert type="error" showIcon message={s.text} data-testid="datasets-error" /></WmPage>;
   const { active, retired, canDescribe, canDrop, canRestoreSnapshot } = s.data;
-  const open = (action: LifecycleAction, d: { name: string; title: string }) => setTarget({ action, name: d.name, title: d.title });
+  const open = (action: LifecycleAction, d: { name: string; title: string }) => showLifecycle({ bench, target: { action, name: d.name, title: d.title }, onChanged: load, onSubmitted });
   const opProblem = operationIdProblem(opInput);
   const receiptLoading = receiptState.phase === 'loading';
   return (
@@ -460,7 +474,6 @@ export default function BenchDatasets() {
           ]} />
         ) : null}
       </section>
-      {target ? <LifecycleDialog key={`${target.action}:${target.name}`} bench={bench} target={target} onClose={() => setTarget(null)} onChanged={load} onSubmitted={onSubmitted} /> : null}
       {dropping !== null ? <DropDialog key={dropping} bench={bench} name={dropping} onClose={() => setDropping(null)} onChanged={load} /> : null}
       {canRestoreSnapshot && restoring !== null ? <RestoreDialog key={restoring.name + ':' + String(restoring.version)} bench={bench} dataset={restoring} onClose={() => setRestoring(null)} onChanged={load} /> : null}
     </WmPage>

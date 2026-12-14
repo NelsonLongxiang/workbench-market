@@ -164,6 +164,25 @@ with sync_playwright() as p:
     check('清空保存后这一行标「待补说明」', True)
     check('编辑说明期间页面不横向溢出', pg.evaluate('() => document.documentElement.scrollWidth <= window.innerWidth'))
 
+    retire = active.locator('[data-testid=dataset-retire][data-name=used_orders]')
+    retire.click()
+    expect(pg.get_by_test_id('lifecycle-dialog').get_by_role('dialog')).to_be_visible()
+
+    def readonly_retire(route):
+        response = route.fetch()
+        body = response.json()
+        body['can']['drop'] = False
+        route.fulfill(response=response, json=body)
+
+    pg.route('**/retired-datasets', readonly_retire)
+    pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    expect(retire).to_have_count(0)
+    closed()
+    check('同页撤掉 dataset-drop：退役对话框关闭', pg.url == URL)
+    pg.unroute('**/retired-datasets', readonly_retire)
+    pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    expect(retire).to_be_visible()
+
     active.locator('[data-testid=dataset-retire][data-name=used_orders]').click()
     dlg = pg.get_by_role('dialog')
     expect(dlg.get_by_test_id('lifecycle-blockers')).to_be_visible()
