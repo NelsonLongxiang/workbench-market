@@ -44,6 +44,14 @@ const suffix = '.dialog.ts';
 const fileIds = readdirSync(new URL('src/cordis-shell/dialogs/', web))
   .filter((name) => name.endsWith(suffix)).map((name) => name.slice(0, -suffix.length));
 const ids = [...components.keys()];
+// Compatibility floor for the dialogs shipped before discovery moved to individual files.
+// Additional registrations are covered by the collection and wiring assertions below.
+const requiredIds = [
+  'bench-rename', 'bench-link', 'cockpit-views', 'dataset-describe',
+  'dataset-restore-snapshot', 'dataset-lifecycle', 'dataset-drop',
+];
+const missingIds = requiredIds.filter((id) => !components.has(id));
+ok('七个既有对话框 ID 均可用', missingIds.length === 0, { missingIds });
 
 console.log('一、登记：槽贡献 + 呈现 store + 句柄');
 {
