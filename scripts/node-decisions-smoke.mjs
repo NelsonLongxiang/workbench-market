@@ -19,7 +19,7 @@ import { legacySeed } from './lib/legacy-dept-seed.mjs';
 
 // #1107 第 2 片：委托与按人拍板串起来。A 经真实接口签最小委托，席位用节点签名换来的 MCP 令牌凭委托读台；
 // 指给 A 的助理卡在「等你拍板」里由 A 确认，节点收到的代办人是 A；撤托后席位立即失去委托，事件表留痕。
-// 现行实现里本人拍板取决于「卡出自 A 此刻的助理席位」，与委托是否有效无关，这里按现行契约钉住并写明。
+// 本人拍板需要该助理分配上的有效委托。撤托后卡仍归本人，但市场确认入口关闭、直接请求被拒。
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const scratch = process.env.WM_NODE_DECISION_SMOKE_TMP ?? join(root, 'tmp', 'node-decisions-smoke');
@@ -404,6 +404,19 @@ try {
   const myItem = async (id, viewer = ME) => ((await call('GET', '/api/attention', undefined, viewer)).json.items ?? [])
     .find(x => x.source === 'a2a-decisions-mine' && String(x.source_id).endsWith(':' + id));
 
+  const issueWorkRead = async () => {
+    const reply = await call('POST', '/api/person/delegations', { seat: SEAT, scopes: ['work:read'], expires_in_days: 1 }, ME);
+    assert.equal(reply.status, 201, reply.raw);
+    return reply.json.id;
+  };
+  const revoke = (id) => call('DELETE', '/api/person/delegations/' + id, undefined, ME);
+  await check('有助理标记但从未签过委托，不能拍板', async () => {
+    const body = putFrom('mine-without-delegation');
+    assert.equal((await myItem(body.card_id))?.detail.confirm, undefined);
+    await refusedQuietly(body, 403, 'node_decision_owner_required', ME);
+  });
+  const earlyDelegation = await issueWorkRead();
+
   await check('本人：自己助理提的卡带确认入口，决一次节点收到一条 choose，代办人是本人', async () => {
     const body = putFrom('mine-1');
     assert.deepEqual((await myItem('mine-1'))?.detail.confirm, { key_fingerprint: fp, team, card_id: 'mine-1', rev: 1 });
@@ -514,6 +527,9 @@ try {
     await refusedQuietly(theirs, 401, 'node_decision_login_required', null);
   });
 
+  const earlyRevoked = await revoke(earlyDelegation);
+  assert.equal(earlyRevoked.status, 200, earlyRevoked.raw);
+
   // ---------- #1107 第 2 片：签委托 → 席位 MCP 凭委托读台 → 卡投本人 → 本人拍板 → 撤托 ----------
   {
     const A = SESSIONS.alpha, B = SESSIONS.beta;
@@ -605,8 +621,23 @@ try {
       assert.equal(posts().length, before);
     });
 
-    const delegation = issued.json.delegation ?? issued.json;
-    const revoked = await call('DELETE', '/api/person/delegations/' + delegation.id, undefined, A);
+    const delegation = issued.json;
+    let revoked;
+    await check('#1107-2 等节点清单时撤托，发出选择前重判并拒绝', async () => {
+      const body = putFrom('pd-revoke-in-flight');
+      const beforePosts = posts().length;
+      const beforeLists = nodeCalls();
+      listHook = async () => { revoked = await revoke(delegation.id); };
+      try {
+        const response = await decide(body, ME);
+        assert.equal(revoked?.status, 200, revoked?.raw);
+        assert.equal(response.status, 403, response.raw);
+        assert.equal(response.json.code, 'node_decision_owner_required');
+        assert.equal(posts().length, beforePosts);
+        assert.equal(nodeCalls(), beforeLists + 1, '只允许已在等待中的清单请求');
+        assert(nodeCards.has('pd-revoke-in-flight'), '节点卡仍待处理');
+      } finally { listHook = undefined; }
+    });
     await check('#1107-2 本人撤托：委托标记已撤、事件表有签发和撤销两条、都记在本人名下', async () => {
       assert.equal(revoked.status, 200, revoked.raw);
       const row = delegationRow(delegation.id);
@@ -625,20 +656,20 @@ try {
       assert.equal(await listedTools(token).then((names) => names.includes('dataset_list')), false);
     });
 
-    await check('#1107-2 现行契约：拍板不依赖委托——撤托后 A 仍能决自己助理的新卡；撤掉助理标记后才不能决', async () => {
-      const stillMine = putFrom('pd-mine-3', { who: 'user:alpha', seatId: SEAT.seat_id, kind: 'assistant' });
-      assert.equal((await decide(stillMine, ME)).status, 200, '委托已撤，卡仍出自 A 的助理席位，A 仍可拍板');
-      const afterRevoke = putFrom('pd-mine-4', { who: 'user:alpha', seatId: SEAT.seat_id, kind: 'assistant' });
-      db.prepare('UPDATE seat_assignments SET assistant = 0 WHERE principal_id = ? AND seat_id = ? AND ended_at IS NULL').run('user:alpha', SEAT.seat_id);
-      try {
-        await refusedQuietly(afterRevoke, 403, 'node_decision_owner_required', ME);
-        assert.equal((await myItem('pd-mine-4'))?.detail.confirm, undefined);
-      } finally {
-        db.prepare('UPDATE seat_assignments SET assistant = 1 WHERE principal_id = ? AND seat_id = ? AND ended_at IS NULL').run('user:alpha', SEAT.seat_id);
+    await check('#1107-2 助理标记仍在，撤托后旧卡和新卡均无确认入口，直接提交 403', async () => {
+      assert.equal(db.prepare('SELECT assistant FROM seat_assignments WHERE id = ?').get(mineAssignment).assistant, 1);
+      for (const body of [theirs, putFrom('pd-mine-after-revoke')]) {
+        const item = await myItem(body.card_id);
+        assert(item, '卡仍投给本人');
+        assert.equal(item.detail.confirm, undefined);
+        await refusedQuietly(body, 403, 'node_decision_owner_required', ME);
+        assert(nodeCards.has(body.card_id), '节点卡仍待处理');
       }
     });
   }
 
+  await issueWorkRead();
+  assert((await myItem('mine-2'))?.detail.confirm, '重新签同席委托后恢复确认入口');
   await stop();
   env.WM_ASSISTANT_SEAT_MARK = 'off';
   await start('on');

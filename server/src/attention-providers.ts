@@ -60,6 +60,7 @@ import { teamName } from './team-relation.ts';
 import { delegatedBenchSelfCheck } from './services/delegated-bench.ts';
 import { delegatedOnlySelfCheck } from './delegated-tools.ts';
 import { assigneeColumnPresent, confirmableHere, fromOwnAssistant, proposerLabel, routedByRole, waitingCardsForPrincipal, waitingDecisionCards } from './services/a2a-decision-cards.ts';
+import { hasEffectiveSeatDelegation } from './services/person-delegations.ts';
 import type { NodeDecisionService } from './services/node-decisions.ts';
 import { canRelease, canSee, creatorOf, holdsManagementGrant, isManagement, itemDecisionVerdict, requestViewer, stuckGoesTo, TERMINAL_STATES, turnOf, type WorkItemViewer } from './work-item-access.ts';
 import { pendingAsksOfEvent } from './services/attention-sources.ts';
@@ -109,7 +110,9 @@ export function decisionCardsByPersonSelfCheck(): { ok: boolean; reason: string 
     if (!assigneeColumnPresent()) return { ok: false, reason: 'a2a_decision_cards.assignee_principal-missing' };
     // #1435：收卡放开了席位类型；按角色投人、在市场页确认这两件没有跟着放开
     if (['router', 'assistant', 'future-role'].some(routedByRole) || ['assistant', 'outbound', 'future-role'].some(confirmableHere)) return { ok: false, reason: 'decision-card-scope-widened' };
-    // #1107：本人确认这条路只认「助理提的、投给他的、席位此刻标着他的助理」。别的来源、没投给他、查无此席位，都不能算
+    // #1107：委托表须可查询，查无本人助理分配上的有效委托时拒绝。
+    if (hasEffectiveSeatDelegation('user:wm-self-probe', 0)) return { ok: false, reason: 'decision-card-delegation-widened' };
+    // 别的来源、没投给他、查无此席位，都不能确认。
     const stranger = { proposer_kind: 'assistant', seat_id: 'wm-self-probe', assignee_principal: 'user:wm-self-probe', team: 'wm/canvas/self-probe', peer_root: '', key_fingerprint: '' };
     if (fromOwnAssistant('user:wm-self-probe', stranger) || fromOwnAssistant('user:wm-self-probe', { ...stranger, proposer_kind: 'router' }) || fromOwnAssistant('', { ...stranger, assignee_principal: '' })) return { ok: false, reason: 'decision-card-own-assistant-widened' };
     const sources = attentionSources ? attentionSources() : [];

@@ -170,6 +170,14 @@ export function effectiveDelegation(id: string, now = Date.now()): { ok: true; d
   return { ok: true, delegation };
 }
 
+/** 本人确认助理卡时，委托须仍有效，且绑定到卡来源席位的同一条分配。 */
+export function hasEffectiveSeatDelegation(principal: string, assignmentId: number, now = Date.now()): boolean {
+  const candidates = db.prepare(
+    'SELECT id FROM person_delegations WHERE principal_id = ? AND assignment_id = ? AND revoked_at IS NULL AND expires_at > ?',
+  ).all(principal, assignmentId, now) as { id: string }[];
+  return candidates.some(({ id }) => effectiveDelegation(id, now).ok);
+}
+
 /** 动作到作用域的反查：一个动作只属于一个作用域；不在表里的动作（比如处理 MCP 申请）不能凭委托做 */
 const ACTION_SCOPE = new Map<string, DelegableScope>((Object.entries(DELEGABLE_SCOPES) as [DelegableScope, readonly string[]][]).flatMap(([scope, actions]) => actions.map((a) => [a, scope] as const)));
 export type DelegatedVerdict =
