@@ -113,10 +113,10 @@ console.log('两个目录的比对');
 
 console.log('清单与「换外壳」判定');
 {
-  ok(PAGES.length === 20 && VIEWPORTS.length === 2 && imageNames().length === 40, '20 页 × 2 视口 = 40 张（U2 加了 /use/{card} 入口页，F-JSON 加了 /use/{card}/detail，F-APPS 加了 /apps/{app}/ 与 /use/{app_card}，#1108 对话框试点加了点开「改名」的一页）');
-  ok(PAGES.map((p) => p.url).join(' ') === '/ /team /access /market /work-items /lifecycle /settings /cockpit/{cockpit} /bench-datasets/{bench} /bench-datasets/{bench} /bench-datasets/{bench} /bench-datasets/{bench} /use/{card}/reports /use/{card} /use/{card}/detail /use/{card} /use/{card} /apps/{app}/ /use/{app_card} /synthetic-unknown-page', '20 页的地址与认领时写明的一致（对话框页复用 /use/{card}，多了点开这一步）');
+  ok(PAGES.length === 21 && VIEWPORTS.length === 2 && imageNames().length === 42, '21 页 × 2 视口 = 42 张（U2 加了 /use/{card} 入口页，F-JSON 加了 /use/{card}/detail，F-APPS 加了 /apps/{app}/ 与 /use/{app_card}，#1108 对话框试点加了点开「改名」的一页）');
+  ok(PAGES.map((p) => p.url).join(' ') === '/ /team /access /market /work-items /lifecycle /settings /types /cockpit/{cockpit} /bench-datasets/{bench} /bench-datasets/{bench} /bench-datasets/{bench} /bench-datasets/{bench} /use/{card}/reports /use/{card} /use/{card}/detail /use/{card} /use/{card} /apps/{app}/ /use/{app_card} /synthetic-unknown-page', '21 页的地址与认领时写明的一致（对话框页复用 /use/{card}，多了点开这一步）');
   ok(VIEWPORTS.map((v) => v.width + 'x' + v.height).join(' ') === '1440x900 390x844', '视口是 1440×900 与 390×844');
-  ok(new Set(imageNames()).size === 40, '图名不重复');
+  ok(new Set(imageNames()).size === 42, '图名不重复');
   ok(LAYOUTS.map((l) => l.id + '=' + l.plugin).join(' ') === 'shell=wm.layout.shell frameless-use=wm.layout.frameless-use', '#1108 布局轴：片 C 的两个布局插件 shell 与 frameless-use');
   const fillUrl = (u) => u.replace('{app_card}', '43').replace('{app}', APP_SLUG).replace('{card}', '42');
   ok(PAGES.filter((p) => p.layout !== SERVER_PATH).every((p) => p.layout === layoutOfPath(fillUrl(p.url), BUILT_IN_ROUTE_MANIFEST)), '#1108 每页标的布局与路由清单选出的一致（layoutOfPath；服务端路径页除外）', PAGES.map((p) => p.id + ':' + p.layout + '/' + layoutOfPath(p.url.replace('{card}', '42'), BUILT_IN_ROUTE_MANIFEST)).join(' '));
