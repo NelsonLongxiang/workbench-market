@@ -1,0 +1,9 @@
+{
+  "id": "dataset-describe",
+  "url": "/bench-datasets/{bench}",
+  "layout": "shell",
+  "person": true,
+  "admin": false,
+  "click": "[data-testid=dataset-describe][data-name=runs]",
+  "expect": "[data-testid=describe-text]"
+}

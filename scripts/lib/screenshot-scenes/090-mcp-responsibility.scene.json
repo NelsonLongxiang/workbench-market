@@ -1,0 +1,7 @@
+{
+  "id": "mcp-responsibility",
+  "url": "/mcp-gateways",
+  "layout": "shell",
+  "click": ":text-is(\"提议归属\")",
+  "expect": "[aria-label=\"站内个人主体\"]"
+}

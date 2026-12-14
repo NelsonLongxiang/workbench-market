@@ -1,0 +1,11 @@
+{
+  "id": "use-app",
+  "url": "/use/{app_card}",
+  "layout": "frameless-use",
+  "admin": false,
+  "expect": "iframe.wm-use-frame",
+  "frame_expect": [
+    "iframe.wm-use-frame",
+    "#shot-app[data-ready=yes]"
+  ]
+}
