@@ -99,6 +99,8 @@ export type BindingContext = { view: number; viewRevision: number; generation: s
 export type PublicationFence = BindingContext & { main: MainStoreFence };
 export type ReportBindingOperation = { id: string; snapshotSha256: string };
 export type WriteCtx = { actor: string; at: number; idemKey?: string; idemActor?: string; note?: string; provenance?: Provenance; rollback?: boolean };
+/** #1456 第一片：行级前像的单批上限。一批被改行的前像合计超过它就不记（本次写入没有逐行退回点），写入本身照常 */
+export const ROW_IMAGE_LIMITS = { bytesPerWrite: 2 * 1024 * 1024 };
 /**
  * 公共区写入口给的来源（只有它给；带来源列的数据集只收带这个的追加）。每行的来源列由服务端照这里填，写入方的行里不能有。
  * supersedes：和这批的行一一对应，给了就是「这一行更正那一行」（那一行的 _row）；不更正的写 null。
@@ -109,6 +111,8 @@ const WRITE_ROLLBACK_REASON = 'before-write';
 const WRITE_ROLLBACK_LIMITS = { rows: 10_000, bytes: 4 * 1024 * 1024, perDataset: 2, perBench: 8 };
 
 const PROV_TEXT_RE = /^[\x21-\x7e]{1,128}$/;
+/** #1456：一行前像。key 是主键值（按数据集定义的主键列序），row 是整行旧值（按列定义序）；新插入的行 row 为 null */
+export type RowImage = { op: string; key: unknown[]; row: unknown[] | null; seq: number };
 export type WriteResult = { dataset: string; op: string; rows: number; row_count: number; data_bytes?: number; snapshot_id?: number; rollback?: boolean; rollback_note?: string; inserted?: number; updated?: number; deleted?: number; duplicate?: boolean; ids?: number[] };
 export type DatasetInput = { name: string; title?: string; description?: string; columns: { name: string; type: string; label?: string; required?: boolean; values?: Record<string, string>; auto?: boolean; format?: unknown; scale?: unknown; detail_only?: unknown; ref?: unknown; lineage?: unknown }[]; key?: string[] };
 export type ViewVersion = { version: number; sha256: string; author: string; note: string; at: number; active: boolean };
@@ -400,6 +404,9 @@ const reportRowOf = (r: Record<string, unknown>): ReportRow => ({
 });
 /** 三道数据量上限（字节）；默认取 BENCH_LIMITS，测试可以给小的 */
 export type BenchCaps = { datasetBytes: number; storeBytes: number; writeBytes: number; replaceBytes: number };
+/** #1456 行级前像的保留：留最近多少次写入的前像（跟 bs_writes 同一清旧口径）。null = 不记前像 */
+export type RowImageRetention = { writes: number | null };
+const DEFAULT_ROW_IMAGE_RETENTION: RowImageRetention = { writes: 5000 };
 const mb = (n: number) => `${(n / 1_000_000).toFixed(n < 10_000_000 ? 2 : 0)} MB`;
 /** 一格占多少字节：文本按 UTF-8 字节数，数字和布尔算 8，空算 1。和 measure() 里库那一侧的算法是同一个 */
 const cellBytes = (v: string | number | null) => (typeof v === 'string' ? Buffer.byteLength(v, 'utf8') : v === null ? 1 : 8);
@@ -511,12 +518,13 @@ export class BenchStoreCore {
   private closed = false;
   private budgetMs = 0;
   private caps: BenchCaps;
+  private rowImages: RowImageRetention;
   private primaryPath?: string;
   /** #1015 物理清理保留期（毫秒；null=通道停用）：从 BenchHost 递进来，本文件不直接读环境变量 */
   private retirePurgeAfterMs: number | null;
 
-  constructor(slug: string, conn: Conn, kit: BenchSqlKit, emit: (c: BenchChange) => void, caps: BenchCaps, primaryPath?: string, retirePurgeAfterMs: number | null = null) {
-    this.slug = slug; this.conn = conn; this.kit = kit; this.emit = emit; this.caps = caps; this.primaryPath = primaryPath; this.retirePurgeAfterMs = retirePurgeAfterMs;
+  constructor(slug: string, conn: Conn, kit: BenchSqlKit, emit: (c: BenchChange) => void, caps: BenchCaps, primaryPath?: string, retirePurgeAfterMs: number | null = null, rowImages: RowImageRetention = DEFAULT_ROW_IMAGE_RETENTION) {
+    this.slug = slug; this.conn = conn; this.kit = kit; this.emit = emit; this.caps = caps; this.primaryPath = primaryPath; this.retirePurgeAfterMs = retirePurgeAfterMs; this.rowImages = rowImages;
   }
 
   private sqlType(t: string): string {
@@ -632,6 +640,8 @@ export class BenchStoreCore {
           throw new BenchError('unsupported', '台库结构或数据集恢复代次不受支持');
         }
         await this.conn.run(this.kit.bindingOperationSchema);
+        // #1456：行级前像表。不升结构版本：第 3 版及更早的存量台库开库时补建（IF NOT EXISTS，不动存量），旧代码不碰多出来的表、回退后照样能开
+        for (const sql of this.kit.rowImagesSchema) await this.conn.run(sql);
         // #994 路线 B：清旧表的窄规则守卫每次开库都跑一遍（CREATE IF NOT EXISTS / CREATE OR REPLACE），
         // 这样第 3 版及更早的存量台库打开后也带守卫；只加守卫，不动清旧的 DELETE。
         for (const sql of this.kit.retentionGuards) await this.conn.run(sql);
@@ -1281,6 +1291,8 @@ export class BenchStoreCore {
       }
     }
     const point = rollback ? await this.takeWriteRollbackSnapshot(ds, c) : undefined;
+    // #1456 第一片：追加和按主键更新在同一个事务里记下被改行的旧值（前像），挂到本次 bs_writes.id 上；写失败时随事务一起回滚
+    const images = op === 'append' || op === 'upsert' ? await this.captureRowImages(ds, op, payload) : undefined;
     const res = await fn(c);
     const n = await this.conn.all(`SELECT COUNT(*) AS n FROM ${physTable(ds.name)}`);
     res.row_count = Number(n[0].n);
@@ -1296,13 +1308,62 @@ export class BenchStoreCore {
       res.rollback = true;
       res.rollback_note = `写前快照 #${point.id}。数据集再次写入后，本退回点失效`;
     }
-    await this.conn.run('INSERT INTO bs_writes (dataset, op, idem_key, body_sha256, row_count, actor, at, result) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    // RETURNING id：和快照取编号同一写法，两种库都认（conn.run 的返回里没有自增号）
+    const w = await this.conn.all('INSERT INTO bs_writes (dataset, op, idem_key, body_sha256, row_count, actor, at, result) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
       [ds.name, op, scopedKey, body, res.rows, c.actor, c.at, JSON.stringify(res)]);
+    await this.saveRowImages(images, Number(w[0].id), res);
     const max = await this.conn.all('SELECT MAX(id) AS m FROM bs_writes');
-    await this.conn.run('DELETE FROM bs_writes WHERE id <= ?', [Number(max[0].m ?? 0) - BENCH_LIMITS.writeLog]);
+    const floor = Number(max[0].m ?? 0) - BENCH_LIMITS.writeLog;
+    await this.conn.run('DELETE FROM bs_writes WHERE id <= ?', [floor]);
+    await this.pruneRowImages(floor);
     this.pending.push({ kind: `data.${op}`, bench: this.slug, target: ds.name, from: ds.version, to: ds.version, actor: c.actor, at: c.at });
     return res;
   }
+  /**
+   * #1456 第一片：写之前读出这批会动到的行的旧值。append 新插入的行前像为 null、记下调用方给的主键；
+   * 主键由服务端自增分配的那些行在这里还没有号，写入完成后按应答里的 ids 补记（见 saveRowImages）。
+   * upsert 按主键查已有行，查不到的是插入新行。只读不写，和后面的写入在同一个事务里。
+   * 未配置保留时返回 undefined：这次写入没有逐行退回点。
+   */
+  private async captureRowImages(ds: DatasetDef, op: string, payload: unknown): Promise<RowImage[] | undefined> {
+    if (this.rowImages.writes === null || !Array.isArray(payload) || !ds.key.length) return undefined;
+    const tbl = physTable(ds.name), cols = ds.columns.map((x) => physCol(x.name)).join(', ');
+    const out: RowImage[] = [];
+    for (const item of payload) {
+      if (!isObj(item)) continue;
+      const r = item as Record<string, unknown>;
+      const key = ds.key.map((k) => r[k]);
+      if (key.some((v) => v === undefined || v === null)) continue;
+      const where = ds.key.map((k) => physCol(k) + ' = ?').join(' AND ');
+      const hit = op === 'upsert' ? await this.conn.all(`SELECT ${cols} FROM ${tbl} WHERE ${where}`, key as (string | number)[]) : [];
+      if (op === 'upsert' && !hit.length) continue;
+      out.push({ op, key, row: hit.length ? (Object.values(hit[0]) as unknown[]) : null, seq: out.length });
+    }
+    return out;
+  }
+
+  /** 把前像挂到本次写入上；一行一条。单批超限就整批不记，不留半截 */
+  private async saveRowImages(images: RowImage[] | undefined, writeId: number, res?: WriteResult): Promise<void> {
+    if (this.rowImages.writes === null) return;
+    // 追加时主键由服务端分配的行：写之前没有号，现在按应答里带回来的号补记（前像是「之前没有这一行」）
+    const list = [...(images ?? [])];
+    // 应答里的 ids 是服务端分配的号，顺序与这批里没给主键的行一致；主键列序和 images 相同
+    for (const id of res?.ids ?? []) list.push({ op: res?.op ?? 'append', key: [id], row: null, seq: list.length });
+    if (!list.length) return;
+    const bytes = list.reduce((n, x) => n + Buffer.byteLength(JSON.stringify([x.key, x.row])), 0);
+    if (bytes > ROW_IMAGE_LIMITS.bytesPerWrite) return;
+    for (const x of list) {
+      await this.conn.run('INSERT INTO bs_row_images (write_id, seq, op, key, row) VALUES (?, ?, ?, ?, ?)', [writeId, x.seq, x.op, JSON.stringify(x.key), JSON.stringify(x.row)]);
+    }
+  }
+
+  /** 前像跟 bs_writes 同寿命：写入记录被清旧的，前像一起清（按 write_id 成批删，不做逐行判断） */
+  private async pruneRowImages(writeFloor: number): Promise<void> {
+    if (this.rowImages.writes === null) return;
+    await this.conn.run('DELETE FROM bs_row_images WHERE write_id <= ?', [writeFloor]);
+    await this.conn.run('DELETE FROM bs_row_images WHERE write_id <= (SELECT COALESCE(MAX(id), 0) FROM bs_writes) - ?', [this.rowImages.writes]);
+  }
+
   /** 量这个数据集现在占多少字节（一次扫描；算法和 cellBytes 是同一个，octet_length 两种库都有） */
   private async measure(ds: Pick<DatasetDef, 'name' | 'columns'>): Promise<number> {
     const parts = ds.columns.map((c) => {
@@ -2832,8 +2893,9 @@ export class BenchHost {
 
   /** caps：三道数据量上限，不给的取默认（BENCH_LIMITS）；测试用小的。retirePurgeAfterMs：#1015 物理清理保留期（null=通道停用），由调用方从配置读来递进来——本文件不直接读环境变量 */
   private retirePurgeAfterMs: number | null;
-  constructor(root: string, kit: BenchSqlKit, caps: Partial<BenchCaps> = {}, primaryPath?: string, retirePurgeAfterMs: number | null = null) {
-    this.root = root; this.kit = kit; this.primaryPath = primaryPath; this.retirePurgeAfterMs = retirePurgeAfterMs;
+  private rowImages: RowImageRetention;
+  constructor(root: string, kit: BenchSqlKit, caps: Partial<BenchCaps> = {}, primaryPath?: string, retirePurgeAfterMs: number | null = null, rowImages: RowImageRetention = DEFAULT_ROW_IMAGE_RETENTION) {
+    this.root = root; this.kit = kit; this.primaryPath = primaryPath; this.retirePurgeAfterMs = retirePurgeAfterMs; this.rowImages = rowImages;
     this.caps = { datasetBytes: caps.datasetBytes ?? BENCH_LIMITS.datasetBytes, storeBytes: caps.storeBytes ?? BENCH_LIMITS.storeBytes, writeBytes: caps.writeBytes ?? BENCH_LIMITS.writeBytes, replaceBytes: caps.replaceBytes ?? BENCH_LIMITS.replaceBytes };
   }
 
@@ -2851,7 +2913,7 @@ export class BenchHost {
         try {
           mkdirSync(this.root, { recursive: true });
           conn = new SqliteConn(file);
-          const s = new BenchStoreCore(slug, conn, this.kit, (c) => { this.fired.push(c); }, this.caps, this.primaryPath, this.retirePurgeAfterMs);
+          const s = new BenchStoreCore(slug, conn, this.kit, (c) => { this.fired.push(c); }, this.caps, this.primaryPath, this.retirePurgeAfterMs, this.rowImages);
           await s.init();
           return s;
         } catch (e) {

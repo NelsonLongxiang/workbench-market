@@ -5,6 +5,7 @@
  * 第三片守这三张表的覆盖式插入（SQLite 的 REPLACE 冲突处理先删后插，BEFORE UPDATE 看不到）。
  * 第四片守 bs_snapshot_rows：整行建好即不改、拒覆盖；整批插入与随快照删照常。
  * 末片守 bs_changes、bs_writes 两张日志表：整行建好即不改、拒覆盖（bs_writes 的键还有 idem_key）；按编号清旧照常。
+ * #1456 再加一张 bs_row_images（行级前像，键是 write_id + seq）：同一套守卫，按 write_id 清旧照常。
  *
  * 三面都要测到（评审 7491128844 的教训）：
  *  1. 拦：改受守列 -> 必须报**触发器自己**的消息（不是「no such column」这类语句错误），否则算没拦住；
@@ -182,6 +183,34 @@ ok('同一个幂等键普通插入的报错带 duplicate key（事务层照旧�
 ok('清旧路径仍通：两张日志表按编号删旧行', db.prepare('DELETE FROM bs_changes WHERE id <= ?').run(1).changes === 1 && db.prepare('DELETE FROM bs_writes WHERE id <= ?').run(1).changes === 1);
 ok('放：清掉之后同一个幂等键可以重新记', addWrite.run('a\nk1').changes === 1);
 
+// 3f) #1456 bs_row_images：行级前像整行建好即不改、拒覆盖；按 write_id 清旧照常（列清单硬编码，不取自模块）
+const IMAGE_COLS = ['write_id', 'seq', 'op', 'key', 'row'];
+const IMAGE_MSG = '行级前像建好即不改';
+const addImage = db.prepare("INSERT INTO bs_row_images (write_id, seq, op, key, row) VALUES (?, ?, 'upsert', ?, ?)");
+ok('放：前像一批多行，同一 write_id 下按 seq 排', addImage.run(1, 0, '[1]', '[1,10]').changes === 1 && addImage.run(1, 1, '[2]', '[2,20]').changes === 1 && addImage.run(2, 0, '[3]', null).changes === 1);
+ok('期望列清单就是 bs_row_images 的全部列', JSON.stringify(cols('bs_row_images')) === JSON.stringify(IMAGE_COLS), cols('bs_row_images'));
+const imageDump = () => dump('bs_row_images');
+const imageBefore = imageDump();
+for (const col of IMAGE_COLS) {
+  const val = ['write_id', 'seq'].includes(col) ? '99' : "'zz'";
+  const r = blockedBy(() => db.prepare('UPDATE bs_row_images SET ' + col + ' = ' + val + ' WHERE write_id = 1 AND seq = 0').run(), IMAGE_MSG);
+  ok('拦：bs_row_images 改 ' + col + ' 被触发器拒（消息来自触发器）', r.blocked, r.why);
+}
+ok('被拒之后 bs_row_images 一字未变', imageDump() === imageBefore, imageDump());
+const IMAGE_VALUES = "(write_id, seq, op, key, row) VALUES (1, 0, 'forged', '[9]', '[]')";
+for (const [how, sql] of [
+  ['OR REPLACE 同 write_id+seq', 'INSERT OR REPLACE INTO bs_row_images ' + IMAGE_VALUES],
+  ['upsert 改写', 'INSERT INTO bs_row_images ' + IMAGE_VALUES + ' ON CONFLICT (write_id, seq) DO UPDATE SET row = excluded.row'],
+]) {
+  const before = imageDump();
+  const r = blockedBy(() => db.prepare(sql).run(), 'bs_row_images ' + OVERWRITE);
+  ok('拦：bs_row_images ' + how + '（消息来自覆盖守卫，行一字不变）', r.blocked && imageDump() === before, r.blocked ? imageDump() : r.why);
+}
+const imageDup = blockedBy(() => addImage.run(1, 0, '[8]', null), 'duplicate key');
+ok('前像普通插入撞 write_id+seq 的报错带 duplicate key', imageDup.blocked, imageDup.why);
+ok('清旧路径仍通：前像按 write_id 整批删旧行', db.prepare('DELETE FROM bs_row_images WHERE write_id <= ?').run(1).changes === 2 && db.prepare('SELECT COUNT(*) AS n FROM bs_row_images').get().n === 1);
+ok('放：删掉之后同一个 write_id+seq 可以重新记', addImage.run(1, 0, '[1]', '[1,10]').changes === 1);
+
 ok('放：往后加新版本照常', addView.run(3, '{"v":3}', 's3', 'a', 'n', 3).changes === 1);
 // 清旧的原语句（bench-store-core.ts 保存视图之后那一句）：删旧版本、留下生效版
 const cleared = db.prepare('DELETE FROM bs_view_versions WHERE version <= ? AND version <> ?').run(2, 2);
@@ -195,8 +224,9 @@ ok('PG 语句成对：bs_view_versions 先建函数、后建触发器', fnAt >= 
 const rowsFn = pg.findIndex((s) => s.startsWith('CREATE OR REPLACE FUNCTION bs_snapshot_rows_immutable_fn() RETURNS trigger') && s.includes('RAISE EXCEPTION') && s.includes(ROWS_MSG));
 const rowsTr = pg.indexOf('CREATE OR REPLACE TRIGGER bs_snapshot_rows_immutable BEFORE UPDATE ON bs_snapshot_rows FOR EACH ROW EXECUTE FUNCTION bs_snapshot_rows_immutable_fn()');
 ok('PG 语句成对：bs_snapshot_rows 先建函数、后建触发器', rowsFn >= 0 && rowsTr > rowsFn, { rowsFn, rowsTr });
-for (const t of ['bs_changes', 'bs_writes']) {
-  const f = pg.findIndex((s) => s.startsWith('CREATE OR REPLACE FUNCTION ' + t + '_immutable_fn() RETURNS trigger') && s.includes('RAISE EXCEPTION') && s.includes(LOG_MSG[t]));
+const LOG_MSG_ALL = { ...LOG_MSG, bs_row_images: IMAGE_MSG };
+for (const t of ['bs_changes', 'bs_writes', 'bs_row_images']) {
+  const f = pg.findIndex((s) => s.startsWith('CREATE OR REPLACE FUNCTION ' + t + '_immutable_fn() RETURNS trigger') && s.includes('RAISE EXCEPTION') && s.includes(LOG_MSG_ALL[t]));
   const g = pg.indexOf('CREATE OR REPLACE TRIGGER ' + t + '_immutable BEFORE UPDATE ON ' + t + ' FOR EACH ROW EXECUTE FUNCTION ' + t + '_immutable_fn()');
   ok('PG 语句成对：' + t + ' 先建函数、后建触发器', f >= 0 && g > f, { f, g });
 }
@@ -232,7 +262,7 @@ between.exec('DROP TRIGGER IF EXISTS bs_view_versions_immutable');
 between.exec('DROP TRIGGER IF EXISTS bs_snapshot_rows_immutable');
 between.exec('DROP TRIGGER IF EXISTS bs_changes_immutable');
 between.exec('DROP TRIGGER IF EXISTS bs_writes_immutable');
-const NO_REPLACE_NAMES = ['bs_dataset_versions_no_replace', 'bs_snapshots_no_replace', 'bs_view_versions_no_replace', 'bs_snapshot_rows_no_replace', 'bs_changes_no_replace', 'bs_writes_no_replace'];
+const NO_REPLACE_NAMES = ['bs_dataset_versions_no_replace', 'bs_snapshots_no_replace', 'bs_view_versions_no_replace', 'bs_snapshot_rows_no_replace', 'bs_changes_no_replace', 'bs_writes_no_replace', 'bs_row_images_no_replace'];
 for (const n of NO_REPLACE_NAMES) between.exec('DROP TRIGGER IF EXISTS ' + n);
 const beforeTriggers = between.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all().map((r) => String(r.name));
 ok('前置：删掉后存量库确实没有守卫', !beforeTriggers.includes('bs_dataset_versions_immutable') && !beforeTriggers.includes('bs_snapshots_identity_immutable') && !beforeTriggers.includes('bs_view_versions_immutable'), beforeTriggers);

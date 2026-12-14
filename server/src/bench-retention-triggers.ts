@@ -93,6 +93,8 @@ $$`,
 const LOG_GUARDS = [
   { table: 'bs_changes', msg: 'bs_changes 变更记录建好即不改（#994 路线 B，docs/data-views.md §14）' },
   { table: 'bs_writes', msg: 'bs_writes 写入记录建好即不改（#994 路线 B，docs/data-views.md §14）' },
+  // #1456：行级前像同样整行建好即不改；删只按 write_id 清旧
+  { table: 'bs_row_images', msg: 'bs_row_images 行级前像建好即不改（#1456，docs/data-views.md §14）' },
 ];
 const LOG_SQLITE = LOG_GUARDS.map(({ table, msg }) => `CREATE TRIGGER IF NOT EXISTS ${table}_immutable BEFORE UPDATE ON ${table}
 BEGIN SELECT RAISE(ABORT, '${msg}'); END`);
@@ -114,6 +116,7 @@ const OVERWRITE_GUARDS = [
   { table: 'bs_changes', key: 'id = NEW.id', rowIdApart: false },
   // 没带幂等键的行 idem_key 是 NULL，等号比不出 NULL，互不相撞
   { table: 'bs_writes', key: 'id = NEW.id OR idem_key = NEW.idem_key', rowIdApart: false },
+  { table: 'bs_row_images', key: 'write_id = NEW.write_id AND seq = NEW.seq', rowIdApart: true },
 ];
 /** 话里带 duplicate key：守卫抢在唯一约束前面报错，台库事务层靠这个记号把撞键译成「冲突」（bench-store-core.ts 的事务包装） */
 const overwriteMsg = (t: string): string => `${t} 不能用同一个键覆盖（duplicate key；#994 路线 B，docs/data-views.md §14）`;

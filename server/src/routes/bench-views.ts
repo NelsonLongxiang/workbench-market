@@ -49,6 +49,8 @@ export type BenchViewsConfig = {
   imageIngestHourlyMax: number;
   /** #1015 退役态数据集物理清理的保留期（毫秒）：null = 通道永远拒绝（待属主裁定，见 README） */
   retirePurgeAfterMs: number | null;
+  /** #1456 行级前像留最近多少次写入；null = 不记（见 README 的 WM_ROW_IMAGE_RETENTION） */
+  rowImageRetention: number | null;
 };
 /** 启动时读一次：WM_BENCH_VIEWS（on / off，缺省 on）；WM_IMAGE_GALLERY_BASE（图库前缀）；WM_IMAGE_GALLERY_UPLOAD_BASE（图库上传前缀，缺省同读前缀）；WM_IMAGE_GALLERY_UPLOAD_TOKEN（图库上传凭据，仅服务端持用）；WM_IMAGE_INGEST_HOURLY_MAX（按台每小时入库上限，缺省 120）。不合法拒绝启动 */
 export function benchViewsConfig(env: NodeJS.ProcessEnv = process.env): BenchViewsConfig {
@@ -58,6 +60,15 @@ export function benchViewsConfig(env: NodeJS.ProcessEnv = process.env): BenchVie
   const purgeRaw = String(env.WM_RETIRE_PURGE_AFTER_MS ?? '').trim();
   const purgeN = Number(purgeRaw);
   const retirePurgeAfterMs = purgeRaw !== '' && /^\d+$/.test(purgeRaw) && Number.isSafeInteger(purgeN) && purgeN > 0 ? purgeN : null;
+  // #1456 行级前像保留多少次写入（跟 bs_writes 同一清旧口径）：未设置 = 5000；off = 不记前像；其余须为 1～5000 的整数。读一次，随 workerData 递进台库线程
+  const imageRaw = String(env.WM_ROW_IMAGE_RETENTION ?? '').trim();
+  const imageN = Number(imageRaw);
+  let rowImageRetention: number | null = 5000;
+  if (imageRaw === 'off') rowImageRetention = null;
+  else if (imageRaw !== '') {
+    if (!/^\d+$/.test(imageRaw) || !Number.isSafeInteger(imageN) || imageN < 1 || imageN > 5000) throw new Error(`WM_ROW_IMAGE_RETENTION 要是 off 或 1～5000 的整数，现在是 ${JSON.stringify(imageRaw)}`);
+    rowImageRetention = imageN;
+  }
   const imageGalleryBase = galleryBaseOf(String(env.WM_IMAGE_GALLERY_BASE ?? '').trim(), 'WM_IMAGE_GALLERY_BASE');
   const uploadRaw = String(env.WM_IMAGE_GALLERY_UPLOAD_BASE ?? '').trim();
   const imageGalleryUploadBase = uploadRaw ? galleryBaseOf(uploadRaw, 'WM_IMAGE_GALLERY_UPLOAD_BASE') : imageGalleryBase;
@@ -71,7 +82,7 @@ export function benchViewsConfig(env: NodeJS.ProcessEnv = process.env): BenchVie
     }
     imageIngestHourlyMax = n;
   }
-  return { on: raw !== 'off', imageGalleryBase, imageGalleryUploadBase, imageGalleryUploadToken: tokenRaw || null, imageIngestHourlyMax, retirePurgeAfterMs };
+  return { on: raw !== 'off', imageGalleryBase, imageGalleryUploadBase, imageGalleryUploadToken: tokenRaw || null, imageIngestHourlyMax, retirePurgeAfterMs, rowImageRetention };
 }
 /** 图库前缀：http(s)，以 / 结尾，不带账号口令、查询串和片段（docs/image-step1.md 第三节）；空就是没配 */
 function galleryBaseOf(raw: string, envName: string): string | null {

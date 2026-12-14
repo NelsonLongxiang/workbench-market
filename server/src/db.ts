@@ -3321,9 +3321,22 @@ function benchStoreSchema(d: BenchDialect): string[] {
     `CREATE INDEX IF NOT EXISTS idx_bs_snapshots_dataset ON bs_snapshots (dataset, id)`,
     // 快照的行：一行数据一条，row 是按留快照时的列次序排的 JSON 数组。bs_snapshots.content 只放列定义和主键
     `CREATE TABLE IF NOT EXISTS bs_snapshot_rows (snapshot_id ${big} NOT NULL, seq ${big} NOT NULL, row TEXT NOT NULL, PRIMARY KEY (snapshot_id, seq))`,
+    ...benchRowImagesSchema(d),
   ];
 }
 /** 第 2 版：封住旧目录名。旧连接不认识 bench_protocol_v2；已有写事务先于结构迁移提交。 */
+/**
+ * #1456 行级前像：追加和按主键更新时，被改行的旧值一行一条，挂在 bs_writes.id 上（write_id）。
+ * key 是主键值数组（按数据集定义的主键列序），row 是整行旧值数组（按列定义序），新插入的行 row 为 NULL。
+ * 附加的日志表，不升结构版本：开库时 CREATE IF NOT EXISTS，旧代码不碰它。清旧跟 bs_writes 同寿命（按 write_id 删）。
+ */
+export function benchRowImagesSchema(d: BenchDialect): string[] {
+  const big = d === 'sqlite' ? 'INTEGER' : 'BIGINT';
+  return [
+    `CREATE TABLE IF NOT EXISTS bs_row_images (write_id ${big} NOT NULL, seq ${big} NOT NULL, op TEXT NOT NULL, key TEXT NOT NULL, row TEXT, PRIMARY KEY (write_id, seq))`,
+    'CREATE INDEX IF NOT EXISTS idx_bs_row_images_write ON bs_row_images (write_id)',
+  ];
+}
 function benchDatasetLifecycleSchema(d: BenchDialect): string[] {
   const big = d === 'sqlite' ? 'INTEGER' : 'BIGINT';
   return [
@@ -3563,6 +3576,8 @@ export type BenchSqlKit = {
   bindingOperationSchema: string;
   /** #994：三张只插入的记录表的守护（开库时在 bindingOperationSchema 之后执行） */
   ledgerGuards: string[];
+  /** #1456 行级前像表：不升结构版本，存量台库开库时按这组语句补建（IF NOT EXISTS，不动存量） */
+  rowImagesSchema: string[];
   schemaVersion: number;
   /** 附加的表 bs_vars 和它的试读（开库不建、不试；第一次写常量、变量时才建，见 BENCH_STORE_SCHEMA_VERSION） */
   varsSchema: string[];
@@ -3640,6 +3655,7 @@ export function benchSqlKit(d: BenchDialect): BenchSqlKit {
     reportGuardUpgrades: benchReportGuardUpgrades(d),
     reportGuardInstalled: d === 'postgres' ? '' : "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?",
     retentionGuards: benchRetentionGuardSql(d),
+    rowImagesSchema: benchRowImagesSchema(d),
     reportProbes: [
       'SELECT dimension_id, version, template_version, slots, created_by, created_at FROM bs_report_bindings WHERE 1 = 0',
       'SELECT id, dimension_id, template_version, template_sha256, binding_version, subject, inputs, body, sources, content_sha256, producer, producer_kind, supersedes, created_at, claim_count FROM bs_reports WHERE 1 = 0',

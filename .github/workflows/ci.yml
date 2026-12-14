@@ -474,6 +474,8 @@ jobs:
         run: node scripts/bench-retention-trigger-unit.mjs
       - name: 台库三张只插入记录表的守护（#994：不能改、删、同键覆盖·换键照常追加·旧库打开后补上·PostgreSQL 语句成对）
         run: node scripts/bench-ledger-guard-test.mjs
+      - name: 台库行级前像（#1456 第一片：追加和按主键更新记被改行的旧值·挂在 bs_writes.id 上·单批超限整批不记·保留期可配·跟写入记录同寿命清旧·第 3 版旧库开库补表补守卫·替换和删行不记）
+        run: node scripts/bench-row-images-test.mjs
       - name: 台库冒烟（数据视图：数据集与改列·四种写入的校验、幂等、上限·快照与退回·查询描述与注入形态·视图描述的核对、版本、并发保存、回退·排队、隔离、标识不逃出目录）
         run: node scripts/bench-store-smoke.mjs && node --disable-warning=ExperimentalWarning scripts/dataset-retire-purge-test.mjs && node scripts/bench-rollback-note-test.mjs && node --disable-warning=ExperimentalWarning scripts/skill-data-views-examples-test.mjs && node --disable-warning=ExperimentalWarning scripts/quote-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/evidence-trace-views-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-provenance-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-description-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-lineage-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-dataset-ref-guard-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-filter-blank-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-big-body-gate-test.mjs
       - name: 退回快照时目标快照不被淘汰（小集 5 份名额、大集 2 份名额退回最旧那份·快照缺行报错且数据不动）
