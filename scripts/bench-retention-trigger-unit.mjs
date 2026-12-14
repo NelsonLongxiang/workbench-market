@@ -14,6 +14,7 @@
  * 另外测两件评审点出的结构性事实：
  *  4. bs_dataset_versions 没有 sha256 列（触发器不能写成 UPDATE OF sha256——那会静默失效）；
  *  5. 存量第 3 版台库打开后也带守卫（init 每次开库执行 retentionGuards）。
+ *     bs_row_images 例外：附加的表，开库不建也不装守卫，第一次记前像时才建表、装守卫（3g）。
  *
  * 用法：node scripts/bench-retention-trigger-unit.mjs
  */
@@ -30,7 +31,7 @@ process.env.DATA_DIR = DATA;
 
 const { benchSqlKit } = await import('../server/src/db.ts');
 const { benchStore, closeBenchStores } = await import('../server/src/services/bench-store.ts');
-const { RETENTION_GUARDS } = await import('../server/src/bench-retention-triggers.ts');
+const { RETENTION_GUARDS, benchRowImageGuardSql } = await import('../server/src/bench-retention-triggers.ts');
 
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log('  ✓ ' + n); } else { fail++; console.log('  ✗ ' + n + ' ' + (typeof x === 'string' ? x : JSON.stringify(x))); } };
@@ -41,6 +42,9 @@ const kit = benchSqlKit('sqlite');
 const db = new DatabaseSync(join(DATA, 'unit.sqlite'));
 for (const s of kit.schema) db.exec(s);
 for (const s of kit.retentionGuards) db.exec(s);
+// #1456：前像表是附加的表，开库不建；这里按「第一次记前像」那一步显式建表、装守卫（bench-store-core.ts 的 ensureRowImages 同一组语句）
+for (const s of kit.rowImagesSchema) db.exec(s);
+for (const s of kit.rowImagesGuards) db.exec(s);
 
 // 4) 结构事实：bs_dataset_versions 没有 sha256 列（带 sha256 的是 bs_view_versions）
 const cols = (t) => db.prepare('SELECT name FROM pragma_table_info(?)').all(t).map((r) => String(r.name));
@@ -225,7 +229,8 @@ const rowsFn = pg.findIndex((s) => s.startsWith('CREATE OR REPLACE FUNCTION bs_s
 const rowsTr = pg.indexOf('CREATE OR REPLACE TRIGGER bs_snapshot_rows_immutable BEFORE UPDATE ON bs_snapshot_rows FOR EACH ROW EXECUTE FUNCTION bs_snapshot_rows_immutable_fn()');
 ok('PG 语句成对：bs_snapshot_rows 先建函数、后建触发器', rowsFn >= 0 && rowsTr > rowsFn, { rowsFn, rowsTr });
 const LOG_MSG_ALL = { ...LOG_MSG, bs_row_images: IMAGE_MSG };
-for (const t of ['bs_changes', 'bs_writes', 'bs_row_images']) {
+// bs_row_images 的两条不在开库那一组（pg），在单独的 benchRowImageGuardSql('postgres') 里，3g 一并核
+for (const t of ['bs_changes', 'bs_writes']) {
   const f = pg.findIndex((s) => s.startsWith('CREATE OR REPLACE FUNCTION ' + t + '_immutable_fn() RETURNS trigger') && s.includes('RAISE EXCEPTION') && s.includes(LOG_MSG_ALL[t]));
   const g = pg.indexOf('CREATE OR REPLACE TRIGGER ' + t + '_immutable BEFORE UPDATE ON ' + t + ' FOR EACH ROW EXECUTE FUNCTION ' + t + '_immutable_fn()');
   ok('PG 语句成对：' + t + ' 先建函数、后建触发器', f >= 0 && g > f, { f, g });
@@ -262,7 +267,8 @@ between.exec('DROP TRIGGER IF EXISTS bs_view_versions_immutable');
 between.exec('DROP TRIGGER IF EXISTS bs_snapshot_rows_immutable');
 between.exec('DROP TRIGGER IF EXISTS bs_changes_immutable');
 between.exec('DROP TRIGGER IF EXISTS bs_writes_immutable');
-const NO_REPLACE_NAMES = ['bs_dataset_versions_no_replace', 'bs_snapshots_no_replace', 'bs_view_versions_no_replace', 'bs_snapshot_rows_no_replace', 'bs_changes_no_replace', 'bs_writes_no_replace', 'bs_row_images_no_replace'];
+between.exec('DROP TRIGGER IF EXISTS bs_row_images_immutable');
+const NO_REPLACE_NAMES = ['bs_dataset_versions_no_replace', 'bs_snapshots_no_replace', 'bs_view_versions_no_replace', 'bs_snapshot_rows_no_replace', 'bs_changes_no_replace', 'bs_writes_no_replace'];
 for (const n of NO_REPLACE_NAMES) between.exec('DROP TRIGGER IF EXISTS ' + n);
 const beforeTriggers = between.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all().map((r) => String(r.name));
 ok('前置：删掉后存量库确实没有守卫', !beforeTriggers.includes('bs_dataset_versions_immutable') && !beforeTriggers.includes('bs_snapshots_identity_immutable') && !beforeTriggers.includes('bs_view_versions_immutable'), beforeTriggers);
@@ -289,6 +295,9 @@ ok('存量库补上的守卫真的拦住改写入记录', r6.blocked, r6.why);
 ok('存量第 3 版库打开后带六张表的覆盖守卫', NO_REPLACE_NAMES.every((n) => afterTriggers.includes(n)), afterTriggers);
 const r4 = blockedBy(() => after.prepare("INSERT OR REPLACE INTO bs_view_versions (version, content, sha256, author, note, at) VALUES (7, 'zz', 'y', 'a', 'n', 1)").run(), '不能用同一个键覆盖');
 ok('存量库补上的覆盖守卫真的生效', r4.blocked, r4.why);
+// 5b) #1456：只读打开的存量库不建 bs_row_images、也不装它的守卫（附加的表，第一次记前像才建）
+ok('存量第 3 版库只读打开后没有 bs_row_images 表', after.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bs_row_images'").all().length === 0);
+ok('存量第 3 版库只读打开后没有前像的守卫（表都没有，装了会让开库失败）', !afterTriggers.includes('bs_row_images_immutable') && !afterTriggers.includes('bs_row_images_no_replace'), afterTriggers.filter((n) => n.includes('row_images')));
 // 6) 存量库补上的守卫真的生效（不是只有名字）
 after.prepare("INSERT INTO bs_snapshots (dataset, dataset_version, reason, row_count, content, content_sha256, author, at) VALUES ('d9', 1, 'create', 0, '[]', 'x', 'a', 1)").run();
 const sid = after.prepare("SELECT id FROM bs_snapshots WHERE dataset = 'd9'").get().id;
@@ -296,6 +305,32 @@ const r2 = blockedBy(() => after.prepare("UPDATE bs_snapshots SET author = 'zz' 
 ok('存量库补上的守卫真的拦住改 author', r2.blocked, r2.why);
 after.close();
 await closeBenchStores?.();
+
+// 5c) 同一个存量库第一次记前像：建表、装守卫，和开库那一组分开
+{
+  const w = await benchStore(SLUG);
+  await w.defineDataset({ name: 'legacy_orders', columns: [{ name: 'id', type: 'integer' }, { name: 'amount', type: 'integer' }], key: ['id'] }, { actor: 'a', at: 1 });
+  await w.append('legacy_orders', [{ id: 1, amount: 10 }], { actor: 'a', at: 1 });
+  await closeBenchStores?.();
+  const im = new DatabaseSync(legacyPath);
+  const names = im.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'bs_row_images'").all().map((x) => String(x.name));
+  ok('第一次记前像后两条守卫都在', names.includes('bs_row_images_immutable') && names.includes('bs_row_images_no_replace'), names);
+  const image = im.prepare('SELECT write_id, seq FROM bs_row_images ORDER BY write_id, seq').get();
+  ok('第一次记前像记在了这次追加的写入上', image?.write_id === 2 && image?.seq === 0, image);
+  const r7 = blockedBy(() => im.prepare("UPDATE bs_row_images SET row = 'zz' WHERE write_id = ? AND seq = ?").run(image.write_id, image.seq), IMAGE_MSG);
+  ok('建表同时装的守卫真的拦住改前像', r7.blocked, r7.why);
+  const r8 = blockedBy(() => im.prepare("INSERT OR REPLACE INTO bs_row_images (write_id, seq, op, key, row) VALUES (?, 0, 'append', 'zz', NULL)").run(image.write_id), '不能用同一个键覆盖');
+  ok('建表同时装的覆盖守卫真的拦住覆盖', r8.blocked, r8.why);
+  im.close();
+}
+// 3g) 开库那一组里没有前像的守卫语句；单独那一组正好两条（SQLite），PG 是「函数 + 触发器」各两对
+const openGuards = benchSqlKit('sqlite').retentionGuards.join('\n');
+ok('retentionGuards（开库执行）里没有任何 bs_row_images 语句', !openGuards.includes('bs_row_images'));
+const lazyGuards = benchRowImageGuardSql('sqlite');
+ok('前像守卫单独一组：正好整行不改、拒覆盖两条', lazyGuards.length === 2 && lazyGuards.every((s) => s.includes('bs_row_images')), lazyGuards.map((s) => s.split('\n')[0]));
+const lazyPg = benchRowImageGuardSql('postgres');
+const lf = lazyPg.filter((s) => s.startsWith('CREATE OR REPLACE FUNCTION ')).length, lt = lazyPg.filter((s) => s.startsWith('CREATE OR REPLACE TRIGGER ')).length;
+ok('PG 侧前像守卫也是函数、触发器各两条', lf === 2 && lt === 2 && lazyPg.some((s) => s.includes('RAISE EXCEPTION')), { lf, lt });
 
 rmSync(DATA, { recursive: true, force: true });
 console.log('bench-retention-trigger-unit: ' + pass + ' passed / ' + fail + ' failed');

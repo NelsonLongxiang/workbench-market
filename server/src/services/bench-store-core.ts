@@ -640,8 +640,8 @@ export class BenchStoreCore {
           throw new BenchError('unsupported', '台库结构或数据集恢复代次不受支持');
         }
         await this.conn.run(this.kit.bindingOperationSchema);
-        // #1456：行级前像表。不升结构版本：第 3 版及更早的存量台库开库时补建（IF NOT EXISTS，不动存量），旧代码不碰多出来的表、回退后照样能开
-        for (const sql of this.kit.rowImagesSchema) await this.conn.run(sql);
+        // #1456：行级前像表是附加的表（同 bs_vars）：开库不建，第一次记前像时由 ensureRowImages 建表、装守卫。
+        // 这样 main 档不记前像时台库结构和第 3 版固定表清单逐字一样，不记前像的台库不多出一张空表
         // #994 路线 B：清旧表的窄规则守卫每次开库都跑一遍（CREATE IF NOT EXISTS / CREATE OR REPLACE），
         // 这样第 3 版及更早的存量台库打开后也带守卫；只加守卫，不动清旧的 DELETE。
         for (const sql of this.kit.retentionGuards) await this.conn.run(sql);
@@ -1344,6 +1344,18 @@ export class BenchStoreCore {
     return out;
   }
 
+  /**
+   * 第一次记前像时才建 bs_row_images，并在同一个事务里装上它的两条守卫（整行不改、拒覆盖）。
+   * 附加的表，不升结构版本：开库不建，第 3 版固定表清单不变（vars-store-test 守这条契约）；旧代码不碰多出来的表，回退后照样能开。
+   * 调用方已经在 serial / tx 里（一次只做一件事），建表失败则这次写入整体回滚，不留没有守卫的表
+   */
+  private async ensureRowImages(): Promise<void> {
+    if (this.rowImagesReady) return;
+    for (const sql of this.kit.rowImagesSchema) await this.conn.run(sql);
+    for (const sql of this.kit.rowImagesGuards) await this.conn.run(sql);
+    this.rowImagesReady = true;
+  }
+
   /** 把前像挂到本次写入上；一行一条。单批超限就整批不记，不留半截 */
   private async saveRowImages(images: RowImage[] | undefined, writeId: number, res?: WriteResult): Promise<void> {
     if (this.rowImages.writes === null) return;
@@ -1354,6 +1366,8 @@ export class BenchStoreCore {
     if (!list.length) return;
     const bytes = list.reduce((n, x) => n + Buffer.byteLength(JSON.stringify([x.key, x.row])), 0);
     if (bytes > ROW_IMAGE_LIMITS.bytesPerWrite) return;
+    // 确定这一批要记了才建表：前像超限整批不记、或配成 off 的台库，始终不多出这张表
+    await this.ensureRowImages();
     for (const x of list) {
       await this.conn.run('INSERT INTO bs_row_images (write_id, seq, op, key, row) VALUES (?, ?, ?, ?, ?)', [writeId, x.seq, x.op, JSON.stringify(x.key), JSON.stringify(x.row)]);
     }
@@ -1361,7 +1375,7 @@ export class BenchStoreCore {
 
   /** 前像跟 bs_writes 同寿命：写入记录被清旧的，前像一起清（按 write_id 成批删，不做逐行判断） */
   private async pruneRowImages(writeFloor: number): Promise<void> {
-    if (this.rowImages.writes === null) return;
+    if (this.rowImages.writes === null || !this.rowImagesReady) return;
     await this.conn.run('DELETE FROM bs_row_images WHERE write_id <= ?', [writeFloor]);
     await this.conn.run('DELETE FROM bs_row_images WHERE write_id <= (SELECT COALESCE(MAX(id), 0) FROM bs_writes) - ?', [this.rowImages.writes]);
   }
@@ -2212,6 +2226,8 @@ export class BenchStoreCore {
   // —— 卡片的常量、变量（第 5 步：从主库 workbench_vars 搬过来）——
   /** 这个库里已经有（并试读过）bs_vars 了 */
   private varsReady = false;
+  /** bs_row_images 建好、守卫装上以后为真（本次连接内不再查目录）；见 ensureRowImages */
+  private rowImagesReady = false;
   /**
    * 第一次写常量、变量时建 bs_vars（附加的表，不升版本号）。只有 WM_VARS_STORE 是 shadow、bench 才会写；
    * main 档下台库和原来逐字一样。调用方已经在 serial / tx 里（一次只做一件事）

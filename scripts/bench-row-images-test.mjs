@@ -34,6 +34,9 @@ const slugOf = (n) => `row-images-${n}`;
 const benchDb = (slug) => new DatabaseSync(join(DATA, 'bench-stores', `${slug}.sqlite`), { timeout: 5000 });
 const images = (db) => db.prepare('SELECT write_id, seq, op, key, row FROM bs_row_images ORDER BY write_id, seq').all().map((r) => ({ ...r, key: JSON.parse(r.key), row: r.row === null ? null : JSON.parse(r.row) }));
 const writes = (db) => db.prepare('SELECT id, op, actor FROM bs_writes ORDER BY id').all();
+/** bs_row_images 是附加的表：开库不建。这里只查目录，不读它（没有这张表时读会报错） */
+const imageTable = (db) => db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bs_row_images'").all().length;
+const imageGuards = (db) => db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'bs_row_images'").all().map((x) => x.name).sort();
 const parse = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
 
 try {
@@ -135,6 +138,7 @@ try {
       ok('C2 超限的批次一条前像都不留（不留半截）', !im.some((x) => x.write_id === w[1].id), { imagesForThatWrite: im.filter((x) => x.write_id === w[1].id).length });
       ok('C3 上限是 2 MiB', ROW_IMAGE_LIMITS.bytesPerWrite === 2 * 1024 * 1024, ROW_IMAGE_LIMITS);
       ok('C4 没超限的那次追加前像照常在', im.filter((x) => x.write_id === w[0].id).length === 8);
+      ok('C4b 超限那批过去之后表在（是之前未超限的追加建的，不是超限那批建的）', imageTable(db) === 1);
       // 刚好在上限以内：6 行 × 约 0.3 MB ≈ 1.8 MB，要记
       const small = await big.upsert('wide', rows.slice(0, 6).map((r) => ({ id: r.id, t1: r.t1 + '?' })), ctx());
       const im2 = images(db), w2 = writes(db), lastId = w2[w2.length - 1].id;
@@ -166,7 +170,8 @@ try {
       setRowImageRetention(5000);
       const db = benchDb(slugOf('e'));
       ok('E1 配成 off 追加照常成功', r.inserted === 1, r);
-      ok('E2 配成 off 一条前像都不记，写入记录照常有', images(db).length === 0 && writes(db).length === 1, { images: images(db).length, writes: writes(db).length });
+      ok('E2 配成 off 一条前像都不记，写入记录照常有', writes(db).length === 1);
+      ok('E3 配成 off：连 bs_row_images 都不建（附加的表，不记就不建；第 3 版固定表清单不变）', imageTable(db) === 0);
       db.close();
     }
 
@@ -225,16 +230,53 @@ try {
       const rows = await g.query({ dataset: 'orders', sort: [{ col: 'id' }] });
       ok('G1 旧库打开后原数据还在', rows.rows.length === 1 && rows.rows[0].id === 7, rows);
       const db = benchDb(slug);
-      const guards = db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'bs_row_images%'").all().map((x) => x.name).sort();
-      ok('G2 旧库补上了前像表和两条守卫', guards.join() === 'bs_row_images_immutable,bs_row_images_no_replace', guards);
+      ok('G2 旧库打开后不建前像表：开库前后表清单逐字一样（只读不动台库结构）', imageTable(db) === 0);
       await g.upsert('orders', [{ id: 7, amount: 71 }], ctx('carol'));
+      const guards = imageGuards(db);
+      ok('G2b 第一次记前像才建表，两条守卫（整行不改、拒覆盖）同时装上', imageTable(db) === 1 && guards.join() === 'bs_row_images_immutable,bs_row_images_no_replace', guards);
       const im = images(db);
       ok('G3 升级后的库第一次写入就记前像，旧值是升级前的那一行', im.length === 1 && JSON.stringify(im[0].row) === JSON.stringify([7, 70, 'kept']), im);
       ok('G4 结构版本仍是第 3 版（附加表不升版本，旧代码回退后照样能开）', db.prepare("SELECT v FROM bs_meta WHERE k = 'schema_version'").get().v === '3');
       db.close();
     }
 
-    ok('Z 没有留下多余的库文件', readdirSync(join(DATA, 'bench-stores')).filter((f) => f.endsWith('.sqlite')).length === 7, readdirSync(join(DATA, 'bench-stores')));
+    // ── H 附加表的时序：先判「这一批记不记」，再建表；建过表的库重开后守卫还在 ──────
+    {
+      await closeBenchStores();
+      // 只做超限的写入：整批不记，所以整张表都不该出现
+      const only = await benchStore(slugOf('only-over'));
+      const cell = 'x'.repeat(9900);
+      const wide = [{ name: 'id', type: 'integer' }, ...Array.from({ length: 30 }, (_, i) => ({ name: 't' + i, type: 'text' }))];
+      await only.defineDataset({ name: 'wide', columns: wide, key: ['id'] }, ctx());
+      const rows = Array.from({ length: 8 }, (_, i) => Object.fromEntries([['id', i + 1], ...wide.slice(1).map((c, j) => [c.name, cell + i + '_' + j])]));
+      await only.append('wide', rows, ctx());
+      await only.upsert('wide', rows.map((r) => ({ id: r.id, t0: r.t0 + '!' })), ctx());
+      const odb = benchDb(slugOf('only-over'));
+      // 追加的前像很小、照常记，所以表已经建了；换成只验「超限那一批没有留下前像」
+      ok('H1 超限的那批没有前像（整批不记）', !images(odb).some((x) => x.write_id === writes(odb)[1].id));
+      odb.close();
+
+      // 记过前像的台库关掉再打开：表和两条守卫原样在，清旧照常
+      const again = await benchStore(slugOf('d'));
+      await again.append('orders', [{ id: 6, amount: 6 }], ctx('erin'));
+      const ddb = benchDb(slugOf('d'));
+      const wNow = writes(ddb);
+      ok('H2 重开后表还在、两条守卫还在', imageTable(ddb) === 1 && imageGuards(ddb).join() === 'bs_row_images_immutable,bs_row_images_no_replace', imageGuards(ddb));
+      // 保留期此刻是缺省 5000（D 组测完已改回），重开后这次写入不清旧；H3 只验「重开后照常记」
+      const imNow = images(ddb), lastId = wNow[wNow.length - 1].id, mine = imNow.filter((x) => x.write_id === lastId);
+      ok('H3 重开后照常记前像（挂在这次追加的写入上，一条、row 为空）', mine.length === 1 && mine[0].row === null, { lastId, mine });
+      ddb.close();
+      // 把保留期收到 2 再写一次：旧前像按 write_id 成批清掉——重开后清旧照常（rowImagesReady 是连接内的标记，重开后仍会走清旧）
+      setRowImageRetention(2);
+      await again.append('orders', [{ id: 7, amount: 7 }], ctx('erin'));
+      setRowImageRetention(5000);
+      const ddb2 = benchDb(slugOf('d'));
+      const wAfter = writes(ddb2), keep = [...new Set(images(ddb2).map((x) => x.write_id))];
+      ok('H4 重开后清旧照常（保留 2 次：只剩最新两次写入的前像）', keep.length === 2 && keep.every((id) => wAfter.slice(-2).some((x) => x.id === id)), { writes: wAfter.map((x) => x.id), imageWrites: keep });
+      ddb2.close();
+    }
+
+    ok('Z 没有留下多余的库文件', readdirSync(join(DATA, 'bench-stores')).filter((f) => f.endsWith('.sqlite')).length === 8, readdirSync(join(DATA, 'bench-stores')));
 
 } catch (e) {
   fail++; console.log(`  ✗ 测试中途抛错（前面的断言没有接住）：${brief({ code: e.code, message: e.message, details: e.details, cause: e.cause?.message })}`);
