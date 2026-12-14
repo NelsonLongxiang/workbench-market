@@ -26,6 +26,9 @@ const token = 'dshod_synthetic-seats-test-only';
 const pairSecret = 'one-off-pair-secret-test-only';
 const line = '合成会话正文';
 const input = '合成插话测试';
+const assignmentRequest = 'fixture-assignment-e2e';
+const assignmentMessage = '合成分配验收消息';
+const assignmentReply = '已收到合成分配验收消息';
 const scope = ['session.list', 'session.read', 'session.prompt', 'session.stop'];
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
 const fp = 'sha256:' + createHash('sha256').update(publicKey.export({ format: 'der', type: 'spki' })).digest('hex');
@@ -33,6 +36,7 @@ const key = { host: fp.slice(7, 15), team: 'fixture/canvas/main', seat: 'fixture
 const session = 'session-11223344-5566-7788-9900-aabbccddeeff';
 const sessionRow = { id: session, team: key.seat, joined: true, live: true, archived: false };
 const requests = [];
+let assignmentExchange = [];
 let echo = scope;
 let pollState = 'waiting';
 let duplicate = false;
@@ -82,10 +86,17 @@ const peer = createServer(async (req, res) => {
     return json(res, 200, { sessions, count: sessions.length, truncated: false });
   }
   if (url.pathname === '/__dsh_a2a/user/session' && url.searchParams.get('id') === session) {
+    if (assignmentExchange.length && !url.searchParams.has('before')) {
+      const entries = [{ i: 0, role: 'user', text: line }, ...assignmentExchange];
+      return json(res, 200, { total: entries.length, from: 0, to: entries.length, stale: false, entries });
+    }
     return json(res, 200, { total: 2, from: 0, to: 1, stale: false, entries: [{ i: 0, role: 'user', text: line }], secret: token });
   }
   if (url.pathname === '/__dsh_a2a/user/session/prompt' && body?.id === session) {
     if (drop) { req.socket.destroy(); return; }
+    if (body.request_id === assignmentRequest && body.text === assignmentMessage) {
+      assignmentExchange = [{ i: 1, role: 'user', text: body.text }, { i: 2, role: 'assistant', text: assignmentReply }];
+    }
     return json(res, 200, { mode: body.mode, delivered: body.mode === 'steer' ? 'steered' : 'queued', secret: token });
   }
   if (url.pathname === '/__dsh_a2a/user/session/stop' && body?.id === session) return json(res, 200, { stopped: true, secret: token });
@@ -150,10 +161,22 @@ try {
     .run(peerRoot, fp, key.host, key.team, key.seat, key.seat_id, now);
   assert.equal((await call('POST', '/api/teams/claim', { host: key.host, team: key.team, department: 'fixture' })).status, 200);
   assert.ok([200, 201].includes((await call('POST', '/api/teams/leads', { host: key.host, team: key.team, principal: 'user:beta' })).status));
-  assert.ok([200, 201].includes((await call('POST', '/api/teams/assign', { ...key, principal: 'user:alpha' })).status));
+  const mine = viewer => call('GET', '/api/teams/mine', undefined, viewer);
+  const matchesSeat = member => member.host === key.host && member.team === key.team && member.seat_id === key.seat_id;
+  const read = (viewer, query = { before: '1', limit: '1' }) => call('GET', route + '?' + new URLSearchParams({ ...key, ...query }), undefined, viewer);
+  const deniedRead = async viewer => {
+    const response = await read(viewer, {});
+    assert.equal(response.status, 404);
+    assert.equal(response.json.code, 'seat_session_not_found');
+    assert(!('entries' in response.json));
+  };
+  await deniedRead(SESSIONS.alpha);
+  assert(!(await mine(SESSIONS.alpha)).json.members.some(matchesSeat));
+  const assigned = await call('POST', '/api/teams/assign', { ...key, principal: 'user:alpha' }, SESSIONS.beta);
+  assert.equal(assigned.status, 201, JSON.stringify(assigned));
+  assert.equal(requests.length, 0);
   const start = () => call('POST', route + '/pair', { action: 'start', peer_id: 'peer_ab12' });
   const poll = handle => call('POST', route + '/pair', { action: 'poll', handle });
-  const read = viewer => call('GET', route + '?' + new URLSearchParams({ ...key, before: '1', limit: '1' }), undefined, viewer);
   const write = (action, viewer = SESSIONS.alpha, headers) => call('POST', route, { ...key, action, text: input, request_id: 'fixture-' + action }, viewer, headers);
 
   if (outbound === 'off') {
@@ -416,14 +439,60 @@ try {
       }
       assert.equal((await read(SESSIONS.alpha)).status, 200);
     });
-    await check('disabled node and revoked seat cannot reuse the stored delegate', async () => {
-      let before = requests.length;
-      db.prepare("UPDATE a2a_peers SET status='disabled' WHERE id='peer_ab12'").run();
-      assert.equal((await read(SESSIONS.alpha)).status, 404);
-      db.prepare("UPDATE a2a_peers SET status='active' WHERE id='peer_ab12'").run();
-      db.prepare("UPDATE seat_assignments SET ended_at=assigned_at WHERE principal_id='user:alpha'").run();
-      assert.equal((await read(SESSIONS.alpha)).status, 404);
+    await check('disabled node cannot reuse the stored delegate', async () => {
+      const before = requests.length;
+      const setStatus = db.prepare("UPDATE a2a_peers SET status = ? WHERE id = 'peer_ab12'");
+      setStatus.run('disabled');
+      try {
+        await deniedRead(SESSIONS.alpha);
+        assert.equal(requests.length, before);
+      } finally {
+        setStatus.run('active');
+      }
+    });
+    if (assistantMark === 'on') {
+      await check('#1107 assignee discovers marked seat, sends once, and reads the fixture reply', async () => {
+        const marked = await call('POST', '/api/teams/assistant', { ...key, assistant: true }, SESSIONS.beta);
+        assert.equal(marked.status, 200, JSON.stringify(marked));
+        assert.equal(marked.json.assignment_id, assigned.json.id);
+        const own = await mine(SESSIONS.alpha);
+        assert.equal(own.status, 200);
+        assert.equal(own.json.principal, 'user:alpha');
+        assert.equal(own.json.members.find(matchesSeat)?.assistant, true);
+        assert(!(await mine(SESSIONS.noAdminFlag)).json.members.some(matchesSeat));
+        const before = requests.length;
+        await deniedRead(SESSIONS.noAdminFlag);
+        assert.equal(requests.length, before);
+        assert.equal((await read(SESSIONS.alpha)).json.entries[0]?.text, line);
+        const message = { ...key, action: 'queue', text: assignmentMessage, request_id: assignmentRequest };
+        const sent = await call('POST', route, message, SESSIONS.alpha);
+        assert.equal(sent.status, 200);
+        assert.deepEqual(sent.json, { ok: true, delivered: 'queued', replayed: false });
+        const prompt = requests.slice(before).filter(row => row.path === '/__dsh_a2a/user/session/prompt');
+        assert.equal(prompt.length, 1);
+        assert.equal(prompt[0].body.id, session);
+        assert.equal(prompt[0].body.request_id, assignmentRequest);
+        assert.equal(prompt[0].body.text, assignmentMessage);
+        assert.equal(JSON.parse(prompt[0].headers['x-dsh-on-behalf-of']).id, 'user:alpha');
+        const transcript = await read(SESSIONS.alpha, {});
+        assert.equal(transcript.status, 200);
+        assert.deepEqual(transcript.json.entries.slice(1), [
+          { i: 1, role: 'user', text: assignmentMessage },
+          { i: 2, role: 'assistant', text: assignmentReply },
+        ]);
+      });
+    }
+    await check('#1107 team lead unassigns and former assignee immediately loses access', async () => {
+      const before = requests.length;
+      const reversed = await call('POST', '/api/teams/unassign', key, SESSIONS.beta);
+      assert.equal(reversed.status, 200);
+      assert.deepEqual(reversed.json, { ok: true, removed: true });
+      const own = await mine(SESSIONS.alpha);
+      assert.equal(own.status, 200);
+      assert(!own.json.members.some(matchesSeat));
+      await deniedRead(SESSIONS.alpha);
       assert.equal(requests.length, before);
+      assert.equal((await read(SESSIONS.beta)).status, 200, 'the test seat and its session still exist');
     });
     await check('audit keeps actor, node, seat, action and result only', () => {
       const audit = log.split('\n').filter(row => row.startsWith('{') && row.includes('"source":"seat-sessions"')).map(row => JSON.parse(row));

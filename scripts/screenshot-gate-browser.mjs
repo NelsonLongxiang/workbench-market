@@ -98,7 +98,7 @@ async function seedData(base, token, card, gh) {
   return { appCard: String(appCard), bench };
 }
 
-export async function capture(root, out) {
+export async function capture(root, out, { verifyMcpResponsibility = false } = {}) {
   if (!existsSync(join(root, 'web/dist/index.html'))) throw new Error('缺 ' + join(root, 'web/dist') + '：先在那棵树里构建 web（pnpm --filter web build）');
   const bad = validateMasks(); if (bad.length) throw new Error('遮罩清单不合格：' + bad.join('；'));
   const tmp = resolve(join(HERE, '..', 'tmp'), `shot-gate-${process.pid}-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`);
@@ -126,7 +126,7 @@ export async function capture(root, out) {
     const cockpit = String((await cockpitResponse.json()).id);
     mkdirSync(out, { recursive: true });
     const cfg = join(tmp, 'config.json');
-    writeFileSync(cfg, JSON.stringify({ base, card, cockpit, bench, app: APP_SLUG, app_card: appCard, admin_token: token, person_cookie: PERSON_COOKIE, out: resolve(out), pages: PAGES.map((p) => ({ ...p, names: Object.fromEntries(VIEWPORTS.map((v) => [v.id, imageName(p, v)])) })), viewports: VIEWPORTS, masks: MASKS }));
+    writeFileSync(cfg, JSON.stringify({ base, card, cockpit, bench, app: APP_SLUG, app_card: appCard, admin_token: token, person_cookie: PERSON_COOKIE, out: resolve(out), pages: PAGES.map((p) => ({ ...p, names: Object.fromEntries(VIEWPORTS.map((v) => [v.id, imageName(p, v)])) })), viewports: VIEWPORTS, masks: MASKS, verify_mcp_responsibility: verifyMcpResponsibility }));
     const py = spawn(pythonBin(), [join(HERE, 'screenshot-gate-browser.py'), cfg], { stdio: 'inherit' });
     code = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
   } finally {
@@ -163,7 +163,7 @@ export async function gate({ root, baseRoot, out, files, title = '', force, shoo
   const st = await selfcheck(baseRoot, join(out, 'baseline-selfcheck'), shoot);
   if (st) return st;
   const cand = join(out, 'candidate');
-  await shoot(root, cand);
+  await shoot(root, cand, { verifyMcpResponsibility: true });
   const bad = report(compareDirs(join(out, 'baseline-selfcheck', 'run-a'), cand, join(out, 'diff')), 'screenshot-gate 换外壳前后');
   return bad ? 1 : 0;
 }
@@ -173,7 +173,7 @@ if (IS_MAIN) {
   const cmd = process.argv[2], root = resolve(flag('--root') ?? '.');
   let code = 1;
   try {
-    if (cmd === 'capture') { await capture(root, resolve(flag('--out') ?? 'tmp/shot-gate/out')); code = 0; }
+    if (cmd === 'capture') { await capture(root, resolve(flag('--out') ?? 'tmp/shot-gate/out'), { verifyMcpResponsibility: process.argv.includes('--verify-mcp-responsibility') }); code = 0; }
     else if (cmd === 'compare') { const [a, b] = process.argv.slice(3).filter((x) => !x.startsWith('--') && x !== flag('--diff')); code = report(compareDirs(resolve(a), resolve(b), flag('--diff') ? resolve(flag('--diff')) : undefined), 'screenshot-gate') ? 1 : 0; }
     else if (cmd === 'selfcheck') code = await selfcheck(root, resolve(flag('--out') ?? 'tmp/shot-gate/selfcheck'));
     else if (cmd === 'gate') {
