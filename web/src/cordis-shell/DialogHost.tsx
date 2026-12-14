@@ -12,6 +12,7 @@ import { DIALOG_SLOT_ID, type DialogPluginPayload, type DialogState, type Regist
 import { resolveDialogs } from './dialog-components.ts';
 import BenchRenameDialog from '../pages/BenchRenameDialog.tsx';
 
+import { DatasetDescribeDialog } from '../pages/BenchDatasets.tsx';
 import BenchLinkDialog from '../pages/BenchLinkDialog.tsx';
 
 export type DialogComponent = React.ComponentType<{ readonly state: DialogState<unknown>; readonly dialog: RegisteredDialog<unknown> }>;
@@ -20,6 +21,7 @@ export type DialogComponent = React.ComponentType<{ readonly state: DialogState<
 export const DIALOG_COMPONENTS: Readonly<Record<string, DialogComponent>> = Object.freeze({
   'bench-rename': BenchRenameDialog as DialogComponent,
   'bench-link': BenchLinkDialog as DialogComponent,
+  'dataset-describe': DatasetDescribeDialog as DialogComponent,
 });
 
 function DialogSlot({ dialog }: { readonly dialog: RegisteredDialog<unknown> }) {

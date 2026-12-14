@@ -29,6 +29,7 @@ export const PAGES = Object.freeze([
   { id: 'work-items', url: '/work-items', layout: 'shell' },
   { id: 'lifecycle', url: '/lifecycle', layout: 'shell' },
   { id: 'settings', url: '/settings', layout: 'shell' },
+  { id: 'dataset-describe', url: '/bench-datasets/{bench}', layout: 'shell', person: true, admin: false, click: '[data-testid=dataset-describe][data-name=runs]', expect: '[data-testid=describe-text]' },
   { id: 'use-reports', url: '/use/{card}/reports', layout: 'frameless-use' },
   { id: 'use-entry', url: '/use/{card}', layout: 'frameless-use', person: true, expect: '[data-testid=bench-page]' },
   { id: 'use-view', url: '/use/{card}/detail', layout: 'frameless-use', person: true, expect: '[data-testid=bench-page]' },

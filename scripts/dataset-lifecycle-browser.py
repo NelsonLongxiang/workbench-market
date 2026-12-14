@@ -93,6 +93,23 @@ with sync_playwright() as p:
     def closed():
         expect(pg.get_by_role('dialog')).to_have_count(0)
     dlg = edit('used_orders')
+    permission_url = '**/retired-datasets'
+    def readonly(route):
+        response = route.fetch()
+        body = response.json()
+        body['can']['describe'] = False
+        route.fulfill(response=response, json=body)
+
+    pg.route(permission_url, readonly)
+    pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    expect(active.get_by_test_id('dataset-describe')).to_have_count(0)
+    closed()
+    check('同页撤权关闭编辑说明且不提交', pg.url == URL and puts == [], puts)
+    pg.unroute(permission_url, readonly)
+    pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    expect(active.get_by_test_id('dataset-describe').first).to_be_visible()
+    closed()
+    dlg = edit('used_orders')
     area = dlg.get_by_test_id('describe-text')
     check('弹窗：标题带数据集名称，原说明填好，四条提示和复制来源的提醒', '数据集「在用订单」的说明' in dlg.inner_text()
           and area.input_value() == '用途：合成对账\n维护方：合成组' and dlg.get_by_test_id('describe-hint').count() == 4 and '一次性快照还是跟随更新' in dlg.inner_text(), dlg.inner_text()[:300])
