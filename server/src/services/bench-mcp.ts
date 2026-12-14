@@ -422,7 +422,8 @@ export async function runBenchTool(s: BenchStore, toolName: string, input: unkno
   const extra = Object.keys(a).filter((k) => !(KEYS.get(toolName) ?? []).includes(k));
   if (extra.length) throw new BenchError('invalid', `${toolName} 不认识这些参数：${extra.map((k) => k.slice(0, 40)).join('、')}`);
   if (REPORT_PREFLIGHT_TOOLS.has(toolName)) return readReportPreflight(s, toolName, a);
-  const ctx = { actor, at, idemKey: text(a.idempotency_key), note: text(a.note) };
+  if (a.rollback !== undefined && typeof a.rollback !== 'boolean') throw new BenchError('invalid', 'rollback 须为布尔值');
+  const ctx = { actor, at, idemKey: text(a.idempotency_key), note: text(a.note), rollback: a.rollback === true };
   const dataset = () => need(text(a.dataset), 'dataset（数据集名）');
   switch (toolName) {
     case 'dataset_list': return { datasets: await s.datasets() };

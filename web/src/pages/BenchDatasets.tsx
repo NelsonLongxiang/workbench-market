@@ -238,7 +238,7 @@ export function DatasetRestoreSnapshotDialog({ state, dialog }: { state: DialogS
 function RestoreDialog({ bench, dataset, onClose, onChanged }: { bench: string; dataset: ActiveDataset; onClose: () => void; onChanged: () => Promise<void> }) {
   const { message } = App.useApp();
   const name = dataset.name;
-  const [snaps, setSnaps] = useState<{ id: number; reason: string; row_count: number; at: number }[] | null>(null);
+  const [snaps, setSnaps] = useState<ReturnType<typeof asSnapshots>>(null);
   const [err, setErr] = useState('');
   const [reason, setReason] = useState('');
   const [picked, setPicked] = useState<number | null>(null);
@@ -261,7 +261,14 @@ function RestoreDialog({ bench, dataset, onClose, onChanged }: { bench: string; 
     const r = await datasetRestoreSnapshot(bench, picked, reason.trim());
     setBusy(false);
     if (r.status === 200) { message.success(restoreSuccess(picked, r.body)); onChanged(); onClose(); }
-    else setErr(r.status === 403 ? '没有退回快照的授权（bench-store.snapshot-restore）' : restoreSnapshotError(r.status, r.body));
+    else {
+      setErr(r.status === 403 ? '没有退回快照的授权（bench-store.snapshot-restore）' : restoreSnapshotError(r.status, r.body));
+      if (r.status === 409) {
+        const refreshed = await getDatasetSnapshots(bench, name);
+        if (refreshed.status === 200) setSnaps(asSnapshots(refreshed.body));
+        setPicked(null);
+      }
+    }
   };
   return (
     <Modal open title={`退回数据集「${dataset.title || name}」到快照`} onCancel={busy ? undefined : onClose} maskClosable={false} width={640} destroyOnHidden footer={[
@@ -274,10 +281,10 @@ function RestoreDialog({ bench, dataset, onClose, onChanged }: { bench: string; 
       {snaps !== null && snaps.length > 0 ? (
         <>
           <Typography.Paragraph type="secondary" className="wm-ds-note">退回会把数据整份换回快照那时的样子；退回前数据集有数据时，服务端会自动留一份「退回前」快照，退错了可以再退回来。退回前数据集为空时，不会留这份快照。只读快照号、留的原因、行数和时间，内容预览请走查询。</Typography.Paragraph>
-          <Table rowKey="id" size="small" pagination={false} dataSource={snaps} locale={{ emptyText: <Empty description="没有快照" /> }} columns={[
-            { title: '', width: 40, render: (_: unknown, r: { id: number }) => <input type="radio" aria-label={`选快照 ${String(r.id)}`} checked={picked === r.id} onChange={() => setPicked(r.id)} data-testid={`restore-pick-${String(r.id)}`} /> },
+          <Table<NonNullable<typeof snaps>[number]> rowKey="id" size="small" pagination={false} dataSource={snaps} locale={{ emptyText: <Empty description="没有快照" /> }} columns={[
+            { title: '', width: 40, render: (_: unknown, r: { id: number; rollback_ready?: boolean }) => <input type="radio" aria-label={`选快照 ${String(r.id)}`} disabled={r.rollback_ready === false} checked={picked === r.id} onChange={() => setPicked(r.id)} data-testid={`restore-pick-${String(r.id)}`} /> },
             { title: '快照号', dataIndex: 'id', width: 90, render: (v: number) => <Typography.Text code>{v}</Typography.Text> },
-            { title: '留快照的原因', dataIndex: 'reason' },
+            { title: '留快照的原因', dataIndex: 'reason', render: (value: string, row: { rollback_ready?: boolean }) => value === 'before-write' ? (row.rollback_ready ? '可回滚写入前' : '可回滚写入前（已失效）') : value },
             { title: '行数', dataIndex: 'row_count', width: 90, align: 'right' as const },
             { title: '时间', dataIndex: 'at', width: 170, render: (v: number) => new Date(v).toLocaleString() },
           ]} />
