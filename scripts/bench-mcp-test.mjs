@@ -110,7 +110,10 @@ async function tool(srv, token, name, args) {
   const r = await srv.call('POST', '/mcp', { headers: token ? { authorization: `Bearer ${token}` } : {}, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } });
   const res = r.json?.result, text = res?.content?.[0]?.text ?? '';
   let json = null; try { json = JSON.parse(text); } catch { /* 出错时是一句话 */ }
-  return { status: r.status, rpcError: r.json?.error?.code ?? null, rpcMessage: r.json?.error?.message ?? '', isError: res?.isError === true, json, text };
+  // 工具层拒绝的正文是人读的一句 + 机器可读的一行 JSON（#1484）：把后者也解出来，断言错误码用
+  const last = text.split('\n').at(-1) ?? '';
+  let detail = null; try { detail = JSON.parse(last); } catch { /* 没有附带的 JSON */ }
+  return { status: r.status, rpcError: r.json?.error?.code ?? null, rpcMessage: r.json?.error?.message ?? '', isError: res?.isError === true, json, detail, text };
 }
 const listed = async (srv, token) => ((await srv.call('POST', '/mcp', { headers: { authorization: `Bearer ${token}` }, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } })).json?.result?.tools ?? []).map((t) => t.name);
 const BENCH_TOOLS = ['dataset_list', 'dataset_query', 'dataset_snapshots', 'view_get', 'view_versions', 'view_diff', 'dataset_define', 'dataset_replace', 'dataset_upsert', 'dataset_append', 'dataset_delete_rows', 'dataset_snapshot', 'dataset_restore', 'dataset_drop', 'view_put', 'view_rollback'];
@@ -142,9 +145,9 @@ try {
   let r = await tool(srv, A.token, 'dataset_list', { bench: 'demo' });
   const unknown = await tool(srv, A.token, 'no_such_tool', {});
   const ghost = await tool(srv, A.token, 'dataset_list', { bench: 'ghost' });
-  check(r.rpcError === -32601 && unknown.rpcError === -32601 && ghost.rpcError === -32601, '调用：和没有这个工具一个样；台登记过没有也看不出来', { demo: r.rpcError, unknown: unknown.rpcError, ghost: ghost.rpcError });
+  check(r.isError && r.detail?.code === 'forbidden' && unknown.rpcError === -32601 && ghost.text === r.text, '调用：和没有这个工具一个样；台登记过没有也看不出来', { demo: r.rpcError, unknown: unknown.rpcError, ghost: ghost.rpcError });
   r = await tool(srv, A.token, 'dataset_query', { bench: 'demo', query: { dataset: 'seed' } });
-  check(r.rpcError === -32601 && !r.text.includes('bench-only-marker'), '读也一样：没有授予读不到一行');
+  check(r.detail?.code === 'forbidden' && !r.text.includes('bench-only-marker'), '读也一样：没有授予读不到一行');
   r = await tool(srv, A.token, 'access_info', {});
   const cat = r.json?.catalog?.find((t) => t.name === 'dataset_list');
   check(cat?.bench_scoped === true && cat?.scope === '必须限定到台' && cat?.granted === false && Array.isArray(cat?.granted_benches) && cat.granted_benches.length === 0 && /bench:/.test(r.json?.how_to_request_bench ?? ''), 'access_info：标着「必须限定到台」，还没有授予，写明怎么申请', cat);
@@ -220,7 +223,7 @@ try {
   db.prepare('UPDATE mcp_sessions SET grants = ? WHERE id = ?').run(JSON.stringify(['dataset_list', 'dataset_list@bench:demo', 'dataset_query']), B.id);
   r = await tool(srv, B.token, 'dataset_list', { bench: 'demo' });
   names = await listed(srv, B.token);
-  check(r.rpcError === -32601 && !names.includes('dataset_list'), '就算库里会话的 grants 被直接改成带这些工具：不生效');
+  check(r.detail?.code === 'forbidden' && !names.includes('dataset_list'), '就算库里会话的 grants 被直接改成带这些工具：不生效');
   db.prepare("UPDATE mcp_sessions SET grants = '[]' WHERE id = ?").run(B.id);
 
   console.log('四、台的管理层批');
@@ -277,46 +280,45 @@ try {
   r = await tool(srv, A.token, 'dataset_query', { bench: 'demo', query: { dataset: 'seed' } });
   check(r.json?.rows?.[0]?.secret === 'bench-only-marker', '查询也行');
   r = await tool(srv, A.token, 'dataset_list', { bench: 'other' });
-  check(r.rpcError === -32601, '同一个会话到别的台：不行', r.rpcError);
+  check(r.detail?.code === 'forbidden', '同一个会话到别的台：不行', r.rpcError);
   r = await tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { name: 'x', columns: [{ name: 'a', type: 'text' }] } });
   const r3 = await tool(srv, A.token, 'view_get', { bench: 'demo' });
-  check(r.rpcError === -32601 && r3.rpcError === -32601, '没批的工具（写的、别的读的）：不行', { define: r.rpcError, view_get: r3.rpcError });
+  check(r.rpcError === -32601 && r3.detail?.code === 'forbidden', '没批的工具（写的、别的读的）：不行', { define: r.rpcError, view_get: r3.rpcError });
   // #1484：在这个台上有别的授权的会话本来就知道台在，要对它说清是缺哪一类
-  check(r3.rpcError === -32601 && /forbidden/.test(r3.rpcMessage) && /不包括这个工具/.test(r3.rpcMessage) && /access_request/.test(r3.rpcMessage), '#1484 有别的授权、缺这个工具：明说 forbidden 和下一步', r3.rpcMessage);
+  check(r3.rpcError === null && r3.isError === true && r3.detail?.code === 'forbidden' && r3.detail?.ok === false && /不包括这个工具/.test(r3.detail?.error ?? '') && /access_request/.test(r3.detail?.hint ?? '') && !/Method not found/.test(r3.text), '#1484 有别的授权、缺这个工具：isError 带明确的 code=forbidden 和下一步，不再报 Method not found', { rpcError: r3.rpcError, detail: r3.detail });
   {
     // 在这个台上一个授权都没有的：同一句话，一个字都不能差，差了就能探出台在不在、工具有没有
     const alike = {
       '台在、一个工具都没批': await tool(srv, A.token, 'view_get', { bench: 'other' }),
       '台不存在': await tool(srv, A.token, 'view_get', { bench: 'no-such-bench-1484' }),
-      '没有这个工具': await tool(srv, A.token, 'no_such_tool', { bench: 'demo' }),
       '台标识写法不对': await tool(srv, A.token, 'view_get', { bench: '../demo' }),
       '别的会话问有的台': await tool(srv, B.token, 'view_get', { bench: 'demo' }),
       '别的会话问没有的台': await tool(srv, B.token, 'view_get', { bench: 'no-such-bench-1484' }),
     };
-    const said = Object.fromEntries(Object.entries(alike).map(([k, v]) => [k, `${v.rpcError} ${v.rpcMessage}`]));
+    const said = Object.fromEntries(Object.entries(alike).map(([k, v]) => [k, JSON.stringify([v.rpcError, v.isError, v.text])]));
     check(new Set(Object.values(said)).size === 1, '#1484 在这个台上没有任何授权：台在不在、工具有没有，应答完全相同', said);
-    const plain = alike['台不存在'].rpcMessage;
-    check(/没有调它的授权/.test(plain) && /access_info/.test(plain) && !/forbidden|bench-not-found/.test(plain), '#1484 统一那句说清下一步，不透露是哪一种', plain);
+    const plain = alike['台不存在'].text;
+    check(alike['台不存在'].detail?.code === 'forbidden' && /access_info/.test(plain), '#1484 统一拒绝提供下一步', plain);
     check(!/demo|other|view_get|no-such|no_such/.test(plain + r3.rpcMessage), '#1484 拒绝的话不带请求里的任何东西', [plain, r3.rpcMessage]);
   }
   r = await tool(srv, B.token, 'dataset_list', { bench: 'demo' });
-  check(r.rpcError === -32601, '别的会话：不行', r.rpcError);
+  check(r.detail?.code === 'forbidden', '别的会话：不行', r.rpcError);
   r = await tool(srv, A.token, 'dataset_list', { bench: ['demo'] });
   const r4 = await tool(srv, A.token, 'dataset_list', {});
-  check(r.rpcError === -32601 && r4.rpcError === -32601, 'bench 不是字符串、没写 bench：不行', { array: r.rpcError, none: r4.rpcError });
+  check(r.detail?.code === 'forbidden' && r4.detail?.code === 'forbidden', 'bench 不是字符串、没写 bench：不行', { array: r.rpcError, none: r4.rpcError });
   // 授予还在、台却没登记（登记被撤了，或者库里留着旧的授予）：不行，也不会建出库文件
   db.prepare('INSERT INTO bench_mcp_grants (session_id, bench, tool, granted_by, granted_at) VALUES (?, ?, ?, ?, ?)').run(A.id, 'never-registered', 'dataset_list', 'user:alpha', 1);
   r = await tool(srv, A.token, 'dataset_list', { bench: 'never-registered' });
-  check(r.rpcError === -32601 && !existsSync(join(srv.data, 'bench-stores', 'never-registered.sqlite')), '有授予但台没登记：不行，数据目录里没有多出库文件', r.rpcError);
-  check(/bench-not-found/.test(r.rpcMessage) && /没有登记/.test(r.rpcMessage), '#1484 有授予但台没登记：明说 bench-not-found', r.rpcMessage);
+  check(r.rpcError === null && r.isError === true && !existsSync(join(srv.data, 'bench-stores', 'never-registered.sqlite')), '有授予但台没登记：不行，数据目录里没有多出库文件', { rpcError: r.rpcError, isError: r.isError });
+  check(r.detail?.code === 'bench-not-found' && r.detail?.ok === false && /没有登记/.test(r.detail?.error ?? '') && /access_info/.test(r.detail?.hint ?? '') && !/Method not found/.test(r.text), '#1484 有授予但台没登记：isError 带明确的 code=bench-not-found，不再报 Method not found', r.detail);
   {
     // 手里只有这个台上别的工具的授予：台都没登记了，说缺授权会让人去申请一个申请不到的东西
     const other = await tool(srv, A.token, 'view_get', { bench: 'never-registered' });
-    check(/bench-not-found/.test(other.rpcMessage) && !/forbidden/.test(other.rpcMessage), '#1484 只有别的工具授予、台没登记：也是 bench-not-found，不是 forbidden', other.rpcMessage);
+    check(other.rpcError === null && other.isError === true && other.detail?.code === 'bench-not-found' && other.detail?.code !== 'forbidden', '#1484 只有别的工具授予、台没登记：也是 code=bench-not-found，不是 forbidden', other.detail);
   }
   {
     const ghost = await tool(srv, B.token, 'dataset_list', { bench: 'never-registered' });
-    check(!/forbidden|bench-not-found/.test(ghost.rpcMessage), '#1484 没有授予的会话问这个台：看不出它有没有登记过', ghost.rpcMessage);
+    check(ghost.detail?.code === 'forbidden' && !/forbidden|bench-not-found/.test(ghost.rpcMessage) && ghost.isError === true, '#1484 没有授予的会话问这个台：仍是统一那句，看不出它有没有登记过', { rpcError: ghost.rpcError, detail: ghost.detail });
   }
   db.prepare("DELETE FROM bench_mcp_grants WHERE bench = 'never-registered'").run();
   names = await listed(srv, A.token);
@@ -508,7 +510,7 @@ try {
   check(r.json?.row_count === 2 && again.json?.duplicate === true, '会话整份替换；带同一个幂等键再发认得是同一次', { first: r.text.slice(0, 80), again: again.text.slice(0, 80) });
   {
     const none = await tool(srv, A.token, 'view_get', { bench: 'demo' });
-    check(!none.isError && none.rpcError === null && none.json?.view === null && none.json?.reason === 'no-view', '#1484 有权读、台还没有视图：成功应答里写明 no-view', none.text.slice(0, 160));
+    check(!none.isError && none.rpcError === null && none.json?.view === null && none.json?.reason === 'no-view' && none.json?.ok !== false && !/Method not found/.test(none.text), '#1484 有权读、台还没有视图：成功应答里写明 no-view，不是错误、不报 Method not found', none.text.slice(0, 160));
   }
   r = await tool(srv, A.token, 'view_put', { bench: 'demo', doc: { title: '日报', views: [{ key: 'main', title: '总览', blocks: [{ type: 'table', query: { dataset: 'daily', sort: [{ col: 'day' }] } }] }] }, base: 0, note: '首版' });
   const vg = await tool(srv, A.token, 'view_get', { bench: 'demo' });
@@ -555,7 +557,7 @@ try {
   // 集合写成字面量：held 在上面那段的块作用域里，这里引用不到。
   const heldNow = ['dataset_list', 'dataset_query', 'dataset_define', 'dataset_replace', 'dataset_append', 'view_put', 'view_get'];
   const removedNow = Array.isArray(r.json?.removed) ? [...r.json.removed].sort() : null;
-  check(r.status === 200 && removedNow !== null && removedNow.join() === [...heldNow].sort().join() && after.rpcError === -32601,
+  check(r.status === 200 && removedNow !== null && removedNow.join() === [...heldNow].sort().join() && after.isError && after.detail?.code === 'forbidden',
     '管理层全收回：7 个授予一个不少、一个不多地收回，下一次调用就不行了', { removed: removedNow, after: after.rpcError });
   check(db.prepare("SELECT COUNT(*) AS n FROM bench_mcp_audit WHERE action = 'revoke' AND actor = 'user:alpha' AND bench = 'demo'").get().n === revokesBefore + 1, '收回也留痕');
   r = await tool(srv, B.token, 'access_request', { tools: ['dataset_list@bench:demo'], reason: '吊销之前提的' });
@@ -669,7 +671,7 @@ try {
   r = await tool(srv, H.token, 'dataset_list', { bench: String(WC) });
   const viaSlug = await tool(srv, H.token, 'dataset_list', { bench: `wb-${WC}` });
   const notGranted = await tool(srv, H.token, 'view_get', { bench: String(WC) });
-  check(!r.isError && Array.isArray(r.json?.datasets) && !viaSlug.isError && notGranted.rpcError === -32601, '授予生效：会话写卡片 id、写台标识都调得了；没批的工具照旧不行', { card: r.text.slice(0, 60), slug: viaSlug.text.slice(0, 60), view_get: notGranted.rpcError });
+  check(!r.isError && Array.isArray(r.json?.datasets) && !viaSlug.isError && notGranted.isError && notGranted.detail?.code === 'forbidden', '授予生效：会话写卡片 id、写台标识都调得了；没批的工具照旧不行', { card: r.text.slice(0, 60), slug: viaSlug.text.slice(0, 60), view_get: notGranted.rpcError });
   v = await attention(mgr);
   const h2c = mine(v).find((x) => x.source_id === `wb-${WC}:${h2.json.request.id}`);
   const listedH = await srv.call('GET', `/api/bench-views/${WC}/mcp-grants`, mgr);
@@ -980,7 +982,7 @@ try {
   r = await tool(off, C.token, 'dataset_list', { bench: 'demo' });
   const info = await tool(off, C.token, 'access_info', {});
   const ask = await tool(off, C.token, 'access_request', { tools: ['dataset_list@bench:demo'], reason: 'x' });
-  check(!names.some((x) => BENCH_TOOLS.includes(x)) && r.rpcError === -32601 && !info.json?.catalog?.some((t) => BENCH_TOOLS.includes(t.name)) && info.json?.bench_requests === undefined && ask.isError && !existsSync(join(off.data, 'bench-stores')),
+  check(!names.some((x) => BENCH_TOOLS.includes(x)) && r.isError && r.detail?.code === 'forbidden' && !info.json?.catalog?.some((t) => BENCH_TOOLS.includes(t.name)) && info.json?.bench_requests === undefined && ask.isError && !existsSync(join(off.data, 'bench-stores')),
     '入口关着：目录里没有、调不了（台登记着、库里有授予也不行）、申请不了、不建台库', { call: r.rpcError, ask: ask.text.slice(0, 80) });
   await off.stop();
   const gw = await boot('gateway-off', { WM_BENCH_VIEWS: 'on', MCP_GATEWAY: 'off' });
@@ -988,7 +990,7 @@ try {
   const open = await tool(gw, null, 'workbench_list', {});
   r = await tool(gw, null, 'dataset_list', { bench: 'demo' });
   const rest = await gw.call('POST', '/api/mcp-rest/tools/dataset_list', { body: { bench: 'demo' } });
-  check(!open.isError && open.rpcError === null && r.rpcError === -32601 && rest.status !== 200 && !existsSync(join(gw.data, 'bench-stores', 'demo.sqlite')),
+  check(!open.isError && open.rpcError === null && r.isError && r.detail?.code === 'forbidden' && rest.status !== 200 && !existsSync(join(gw.data, 'bench-stores', 'demo.sqlite')),
     '网关关着：别的工具不用令牌就能调，数据视图的工具照样调不了（两个渠道都是），也不建台库', { other: open.rpcError, bench: r.rpcError, rest: rest.status });
 
   console.log('九、大结果给引用：数据视图的工具按台的授予再判');
@@ -1061,7 +1063,7 @@ try {
     const lastRevLog = pRev?.log?.find((l) => l.action === 'revoke' && l.tools.includes('dataset_list'));
     const denyRead = await tool(u, S1.token, 'dataset_list', { bench: 'demo' });
     check(reqOf(pRev, id1)?.status === 'revoked' && reqOf(pRev, id1)?.revoked_at === lastRevLog?.at && typeof lastRevLog?.at === 'number'
-      && effToolsOf(pRev, S1.name).length === 0 && denyRead.rpcError === -32601,
+      && effToolsOf(pRev, S1.name).length === 0 && denyRead.isError && denyRead.detail?.code === 'forbidden',
       '#1224 全部收回：申请标 revoked 且 revoked_at 与留痕收回时间一致，当前生效为空且 MCP 拒绝', { req: reqOf(pRev, id1), log: lastRevLog, eff: effToolsOf(pRev, S1.name) });
 
     // 4. 再批准（同一会话重新申请 dataset_append 并批准）：旧申请 #1 保持 revoked，新申请 #2 为 approved，当前生效只含新批准工具

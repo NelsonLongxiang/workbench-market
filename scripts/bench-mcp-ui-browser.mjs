@@ -44,7 +44,10 @@ const tool = async (token, name, args) => {
   const r = await call('POST', '/mcp', { headers: { authorization: `Bearer ${token}` }, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } });
   const res = r.json?.result, text = res?.content?.[0]?.text ?? '';
   let json = null; try { json = JSON.parse(text); } catch { /* 出错时是一句话 */ }
-  return { rpcError: r.json?.error?.code ?? null, isError: res?.isError === true, json, text };
+  // 工具层拒绝的正文末行是机器可读的 JSON（#1484），解出来断言错误码
+  const last = text.split('\n').at(-1) ?? '';
+  let detail; try { detail = JSON.parse(last); } catch { /* 没有附带的 JSON */ }
+  return { rpcError: r.json?.error?.code ?? null, isError: res?.isError === true, json, detail, text };
 };
 let ok = 0, fail = 0;
 const check = (c, n, x = '') => { if (c) { ok++; console.log('  ✓', n); } else { fail++; console.log('  ✗', n, typeof x === 'string' ? x : JSON.stringify(x)); } };
@@ -88,8 +91,8 @@ try {
   const ids = [r1, r2, r3].map((r) => r.json?.request?.id);
   const betaEntry = await call('GET', `/api/bench-views/${wb.json?.id}/entry`, { headers: same, session: SESSIONS.beta });
   const listerPage = await call('GET', '/api/bench-views/field/mcp-grants', { headers: same, session: SESSIONS.strasse });
-  check(betaEntry.status === 200 && betaEntry.json?.can?.mcp === false && listerPage.status === 200 && listerPage.json?.can?.decide === false && reg.status === 201 && wb.status === 201 && bind.status === 200 && view.status === 200 && typeof token === 'string' && before.rpcError === -32601 && ids.every((x) => Number.isInteger(x)),
-    '（准备）台、卡片、视图、会话；只看视图的 beta 打得开台、管不了 MCP；能看授予的 strasse 进得了管理页、批不了；会话没授予时调不到台上的工具；经 MCP 提了三条申请', { beta: [betaEntry.status, betaEntry.json?.can], lister: [listerPage.status, listerPage.json?.can], reg: reg.status, wb: wb.status, bind: bind.status, view: [view.status, view.text.slice(0, 200)], before: before.rpcError, ids });
+  check(betaEntry.status === 200 && betaEntry.json?.can?.mcp === false && listerPage.status === 200 && listerPage.json?.can?.decide === false && reg.status === 201 && wb.status === 201 && bind.status === 200 && view.status === 200 && typeof token === 'string' && before.isError === true && before.rpcError === null && before.detail?.code === 'forbidden' && ids.every((x) => Number.isInteger(x)),
+    '（准备）台、卡片、视图、会话；只看视图的 beta 打得开台、管不了 MCP；能看授予的 strasse 进得了管理页、批不了；会话没授予时调不到台上的工具；经 MCP 提了三条申请', { beta: [betaEntry.status, betaEntry.json?.can], lister: [listerPage.status, listerPage.json?.can], reg: reg.status, wb: wb.status, bind: bind.status, view: [view.status, view.text.slice(0, 200)], before: [before.rpcError, before.detail], ids });
   const cfg = join(TMP, 'browser.json');
   writeFileSync(cfg, JSON.stringify({ base, card: wb.json?.id, bench: 'field', ids, session_alpha: SESSIONS.alpha, session_beta: SESSIONS.beta, session_lister: SESSIONS.strasse }));
   const py = spawn(pythonBin(), ['scripts/bench-mcp-ui-browser.py', cfg], { stdio: 'inherit' });
@@ -101,8 +104,8 @@ try {
   const mine = (id) => info.json?.bench_requests?.find((x) => x.id === id);
   check(!after.list.isError && after.list.rpcError === null && Array.isArray(after.list.json?.datasets) && !after.append.isError && after.append.rpcError === null,
     '批准了的两个工具（一读一写）：原申请会话随即调得了', { list: after.list.text.slice(0, 80), append: after.append.text.slice(0, 80) });
-  check(after.view.rpcError === -32601 && mine(ids[1])?.status === 'rejected' && mine(ids[1])?.note === '合成：这个会话不看页面',
-    '驳回的那个：会话照旧调不到；会话看得到状态和页面上写的驳回理由', { view: after.view.rpcError, req: mine(ids[1]) });
+  check(after.view.rpcError === null && after.view.isError === true && after.view.detail?.code === 'forbidden' && mine(ids[1])?.status === 'rejected' && mine(ids[1])?.note === '合成：这个会话不看页面',
+    '驳回的那个：会话照旧调不到；会话看得到状态和页面上写的驳回理由', { view: [after.view.rpcError, after.view.detail], req: mine(ids[1]) });
   check(mine(ids[0])?.status === 'approved' && mine(ids[0])?.note === '合成：同意' && mine(ids[2])?.status === 'approved' && !after.query.isError,
     '批准的：会话看得到状态和留的那句；别处先批了的那条也是批准（页面那次 409 没有改动它）', { r1: mine(ids[0]), r3: mine(ids[2]) });
   const page = await call('GET', '/api/bench-views/field/mcp-grants', mgr);

@@ -198,7 +198,33 @@ try {
   console.log('六、改绑');
   // 改绑之前：sess-d 在这个台上有部门负责人批的一个工具，另有一条没定的申请
   const askD = await srv.call('POST', '/mcp', { headers: { authorization: `Bearer ${seat.token}` }, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'access_request', arguments: { tools: ['dataset_snapshots@bench:sales-b'], reason: '改绑之前提的' } } } });
-  const toolD = async () => { const x = await srv.call('POST', '/mcp', { headers: { authorization: `Bearer ${seat.token}` }, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'dataset_list', arguments: { bench: 'sales-b' } } } }); return x.json?.error?.code ?? 'ok'; };
+  const call = async (tk, name, args) => {
+    const response = await srv.call('POST', '/mcp', {
+      headers: { authorization: `Bearer ${tk}` },
+      body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+    });
+    return response.json;
+  };
+  const datasetsReturned = (reply) => {
+    if (!reply?.result || reply.error !== undefined || reply.result.isError === true) return false;
+    try { return Array.isArray(JSON.parse(reply.result.content[0].text).datasets); } catch { return false; }
+  };
+  const forbiddenWithoutData = (reply) => {
+    const result = reply?.result;
+    if (reply?.error !== undefined || result?.isError !== true || result.structuredContent !== undefined
+      || result.content?.length !== 1 || result.content[0]?.type !== 'text') return false;
+    const text = result.content[0].text;
+    if (typeof text !== 'string') return false;
+    const lines = text.split('\n');
+    if (lines.length !== 2 || !lines[0].startsWith('执行失败：')) return false;
+    try {
+      const payload = JSON.parse(lines[1]);
+      return payload.ok === false && payload.code === 'forbidden'
+        && typeof payload.error === 'string' && typeof payload.hint === 'string'
+        && Object.keys(payload).length === 4;
+    } catch { return false; }
+  };
+  const toolD = () => call(seat.token, 'dataset_list', { bench: 'sales-b' });
   const beforeMove = await toolD();
   r = await srv.call('PUT', '/api/bench-views/sales-b/binding', { ...boss, body: { department: 'ops', note: '划给运营' } });
   const a1 = await st(member, 'GET', '/sales-b/datasets'), a2 = await st(other, 'GET', '/sales-b/datasets'), a3 = await st(lead, 'PUT', '/sales-b/mcp-grants', grantBody);
@@ -210,7 +236,7 @@ try {
   const afterMove = await toolD();
   const moved = { grants: db.prepare("SELECT COUNT(*) AS n FROM bench_mcp_grants WHERE bench = 'sales-b'").get().n, pending: db.prepare("SELECT COUNT(*) AS n FROM bench_mcp_requests WHERE bench = 'sales-b' AND status = 'pending'").get().n,
     note: db.prepare("SELECT note, decided_by FROM bench_mcp_requests WHERE bench = 'sales-b' AND status = 'rejected' ORDER BY id DESC").get(), audit: db.prepare("SELECT actor, tools, note FROM bench_mcp_audit WHERE bench = 'sales-b' AND action = 'revoke' ORDER BY id DESC").get() };
-  check(askD.status === 200 && beforeMove === 'ok' && afterMove === -32601 && r.json?.revoked_mcp_grants === 1 && r.json?.rejected_mcp_requests === 1 && moved.grants === 0 && moved.pending === 0
+  check(askD.status === 200 && datasetsReturned(beforeMove) && forbiddenWithoutData(afterMove) && r.json?.revoked_mcp_grants === 1 && r.json?.rejected_mcp_requests === 1 && moved.grants === 0 && moved.pending === 0
     && moved.note?.decided_by === 'user:alpha' && /改绑/.test(moved.note?.note ?? '') && moved.audit?.actor === 'user:alpha' && moved.audit.tools === '["dataset_list"]' && /改绑/.test(moved.audit.note),
     '改绑时：原部门批给 MCP 会话的授予全部收回（会话立即调不了）、没定的申请驳回并写明原因，应答里有数，留痕记是谁', { beforeMove, afterMove, resp: r.text.slice(0, 200), moved });
   // 解绑、从没绑到绑上，同样是台换了主人：各自也要收回授予、驳回申请
@@ -223,13 +249,13 @@ try {
   const u1 = await st(other, 'GET', '/sales-b/datasets'), u2 = await st(boss, 'GET', '/sales-b/datasets');
   check(r.status === 200 && u1 === 403 && u2 === 200, '解绑之后：只有管理层进得来', { other: u1, boss: u2 });
   const afterUnbind = { ...mcpState(), tool: await toolD() };
-  check(p1 === 200 && beforeUnbind.grants === 1 && beforeUnbind.pending === 1 && beforeUnbind.tool === 'ok' && r.json?.revoked_mcp_grants === 1 && r.json?.rejected_mcp_requests === 1 && afterUnbind.grants === 0 && afterUnbind.pending === 0 && afterUnbind.tool === -32601 && rejectLog() === 2,
+  check(p1 === 200 && beforeUnbind.grants === 1 && beforeUnbind.pending === 1 && datasetsReturned(beforeUnbind.tool) && r.json?.revoked_mcp_grants === 1 && r.json?.rejected_mcp_requests === 1 && afterUnbind.grants === 0 && afterUnbind.pending === 0 && forbiddenWithoutData(afterUnbind.tool) && rejectLog() === 2,
     '绑着的台解绑：原来的 MCP 授予没了、没定的申请被驳回（驳回也各留一行痕）', { beforeUnbind, afterUnbind, resp: r.text.slice(0, 160), rejectLog: rejectLog() });
   const p2 = await st(boss, 'PUT', '/sales-b/mcp-grants', grantBody); await askSeat(['view_versions@bench:sales-b']);
   const beforeBind = { ...mcpState(), tool: await toolD() };
   r = await srv.call('PUT', '/api/bench-views/sales-b/binding', { ...boss, body: { department: 'sales' } });
   const afterBind = { ...mcpState(), tool: await toolD() };
-  check(p2 === 200 && beforeBind.grants === 1 && beforeBind.pending === 1 && beforeBind.tool === 'ok' && r.json?.revoked_mcp_grants === 1 && r.json?.rejected_mcp_requests === 1 && afterBind.grants === 0 && afterBind.pending === 0 && afterBind.tool === -32601 && rejectLog() === 3,
+  check(p2 === 200 && beforeBind.grants === 1 && beforeBind.pending === 1 && datasetsReturned(beforeBind.tool) && r.json?.revoked_mcp_grants === 1 && r.json?.rejected_mcp_requests === 1 && afterBind.grants === 0 && afterBind.pending === 0 && forbiddenWithoutData(afterBind.tool) && rejectLog() === 3,
     '没绑的台（管理层批过授予）绑到部门：同样收回、驳回', { beforeBind, afterBind, resp: r.text.slice(0, 160) });
   const again = await srv.call('PUT', '/api/bench-views/sales-b/binding', { ...boss, body: { department: 'sales' } });
   const bad = await st(boss, 'PUT', '/sales-b/binding', {}), bad2 = await st(boss, 'PUT', '/ghost/binding', { department: 'sales' }), bad3 = await st(boss, 'PUT', '/sales-b/binding', { department: 'nope' });
@@ -262,18 +288,17 @@ try {
   db.prepare("INSERT INTO a2a_roster_nodes (host, peer_root, key_fingerprint, peer_zone, reported_at, received_at) VALUES ('abcdef01', 'https://node.synthetic.invalid', 'sha256:abcdef0100000000000000000000000000000000000000000000000000000000', 'z', ?, ?) ON CONFLICT(peer_root, key_fingerprint) DO UPDATE SET reported_at = excluded.reported_at, received_at = excluded.received_at").run(Date.now(), Date.now());
   db.prepare("INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, seat_id, name, role, online, queued, last_active_at, first_seen_at) VALUES ('https://node.synthetic.invalid', 'sha256:abcdef0100000000000000000000000000000000000000000000000000000000', 'abcdef01', 'z/canvas/tigers', 'seat-t', 'sid-seat-t', 'seat-t', 'member', 1, 0, ?, ?)").run(Date.now(), Date.now());
   const seatT = (await srv.call('POST', '/api/mcp/sessions', { ...token, body: { name: 'sess-t' } })).json;
-  const call = async (tk, name, args) => { const x = await srv.call('POST', '/mcp', { headers: { authorization: `Bearer ${tk}` }, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } }); return x.json?.error?.code ?? (x.json?.result?.isError ? 'isError' : 'ok'); };
   const s1 = await call(seatT.token, 'dataset_list', { bench: 'team-b' }), s2 = await call(seatT.token, 'dataset_list', { bench: 'sales-b' }), s3 = await call(seatT.token, 'dataset_query', { bench: 'team-b', query: { dataset: 'x' } });
   const listed = ((await srv.call('POST', '/mcp', { headers: { authorization: `Bearer ${seatT.token}` }, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } })).json?.result?.tools ?? []).map((t) => t.name);
-  check(typeof seatT?.token === 'string' && s1 === -32601 && s2 === -32601 && s3 === -32601 && !listed.includes('dataset_list') && db.prepare('SELECT COUNT(*) AS n FROM bench_mcp_grants WHERE session_id = ?').get(seatT.id).n === 0,
-    '团队认领到部门之后，这个团队的席位仍调不了这个部门的台（细到这个团队的台也不行）：没有按台批的授予就和没有这个工具一样', { team: s1, dept: s2, query: s3 });
+  check(typeof seatT?.token === 'string' && forbiddenWithoutData(s1) && forbiddenWithoutData(s2) && forbiddenWithoutData(s3) && !listed.includes('dataset_list') && db.prepare('SELECT COUNT(*) AS n FROM bench_mcp_grants WHERE session_id = ?').get(seatT.id).n === 0,
+    '团队认领到部门之后，这个团队的席位仍调不了这个部门的台（细到这个团队的台也不行）：没有按台授予时返回 forbidden 且不带数据', { team: s1, dept: s2, query: s3 });
   const g1 = await st(lead, 'PUT', '/team-b/mcp-grants', { session: 'sess-t', tools: ['dataset_list'] });
   const s4 = await call(seatT.token, 'dataset_list', { bench: 'team-b' }), s5 = await call(seatT.token, 'dataset_list', { bench: 'sales-b' });
-  check(g1 === 200 && s4 === 'ok' && s5 === -32601, '有部门拍板授予的人按台批给它之后：批了的那个台调得了，同部门别的台照样不行', { grant: g1, granted: s4, other: s5 });
+  check(g1 === 200 && datasetsReturned(s4) && forbiddenWithoutData(s5), '有部门拍板授予的人按台批给它之后：批了的那个台调得了，同部门别的台照样不行', { grant: g1, granted: s4, other: s5 });
 
   r = await srv.call('PUT', '/api/bench-views/team-b/binding', { ...boss, body: { department: 'sales' } });
   const kept = await call(seatT.token, 'dataset_list', { bench: 'team-b' });
-  check(r.status === 200 && r.json?.changed === true && r.json.revoked_mcp_grants === 0 && kept === 'ok', '同一个部门里从细到团队放开：部门没变，已有的 MCP 授予不动', { resp: r.text.slice(0, 160), kept });
+  check(r.status === 200 && r.json?.changed === true && r.json.revoked_mcp_grants === 0 && datasetsReturned(kept), '同一个部门里从细到团队放开：部门没变，已有的 MCP 授予不动', { resp: r.text.slice(0, 160), kept });
   await srv.call('PUT', '/api/bench-views/team-b/binding', { ...boss, body: { department: 'sales', team_host: 'abcdef01', team: 'z/canvas/tigers' } });
 
   console.log('八、「等你拍板」');
