@@ -57,6 +57,38 @@ async function freePort() {
 
 let child = null;
 const data = join(OUT, 'data');
+
+async function waitForFixture(base, stage, log) {
+  const deadline = performance.now() + 40_000;
+  let last = '未收到响应';
+  const probe = (path, headers = {}) => {
+    const remaining = Math.max(1, Math.ceil(deadline - performance.now()));
+    return fetch(base + path, {
+      headers: { connection: 'close', ...headers },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(Math.min(1_000, remaining)),
+    });
+  };
+  while (performance.now() < deadline && child.exitCode === null && child.signalCode === null) {
+    try {
+      const health = await probe('/api/health/ready');
+      const status = await health.json();
+      if (health.status !== 200 || status?.ok !== true) {
+        last = `健康接口 HTTP ${health.status}`;
+      } else {
+        const identity = await probe('/api/auth/viewer', { cookie: `session_id=${SESSIONS.alpha}` });
+        const who = await identity.json();
+        if (identity.status === 200 && who?.viewer?.login === 'alpha') return;
+        last = `假提供方身份接口 HTTP ${identity.status}，未认出合成主体`;
+      }
+    } catch (error) {
+      last = error.cause?.code ?? error.name;
+    }
+    const remaining = deadline - performance.now();
+    if (remaining > 0) await sleep(Math.min(200, remaining));
+  }
+  throw new Error(`隔离实例未就绪（${stage}，最后探测 ${last}，退出码 ${child.exitCode}，信号 ${child.signalCode}）：${log().trim().split('\n').slice(-4).join(' | ') || '没有输出'}`);
+}
 async function boot() {
   const port = await freePort();
   const home = join(OUT, 'home'), ext = join(OUT, 'ext');
@@ -69,18 +101,20 @@ async function boot() {
   child.stdout.on('data', (d) => { log += String(d); });
   child.stderr.on('data', (d) => { log += String(d); });
   const base = `http://127.0.0.1:${port}`;
-  let ready = false;
-  for (const deadline = Date.now() + 40000; !ready && Date.now() < deadline && child.exitCode === null;) {
-    try { ready = (await fetch(`${base}/api/health`)).status === 200; } catch { /* 还没起来 */ }
-    if (!ready) await sleep(200);
-  }
-  if (!ready) throw new Error(`隔离实例没起来：${log.trim().split('\n').slice(-4).join(' | ') || '没有输出'}`);
+  await waitForFixture(base, '启动', () => log);
   const call = async (method, path, { headers = {}, body, session } = {}) => {
-    const h = { ...headers };
+    // 同步旁路进程运行时，市场进程仍可能关闭空闲连接。
+    const h = { ...headers, connection: 'close' };
     if (session) h.cookie = `session_id=${session}`;
     if (body !== undefined) h['content-type'] = 'application/json';
-    const res = await fetch(base + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(30000) });
-    const text = await res.text();
+    let res, text;
+    try {
+      res = await fetch(base + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(30_000) });
+      text = await res.text();
+    } catch (error) {
+      const cause = error.cause?.code ?? error.cause?.name ?? error.name;
+      throw new Error(`${method} ${path} 请求失败（${cause}，夹具退出码 ${child.exitCode}，信号 ${child.signalCode}）`, { cause: error });
+    }
     let json = null; try { json = JSON.parse(text); } catch { /* 不是 JSON */ }
     return { status: res.status, text, json };
   };
@@ -739,6 +773,8 @@ try {
 
   // ---------- 八之六、部门负责人：字段单独不带来任何权力；停写以后确认提议只起草领域负责人 ----------
   {
+    // 名册过期组运行过同步旁路进程。重新探测夹具，再开始下一组的写请求。
+    await waitForFixture(srv.base, '部门负责人停写用例', srv.log);
     const q = (sql, ...a) => db.prepare(sql).all(...a);
     // 旁路进程（同一个数据目录），照正式启动装角色表；noRoles 时角色表是空的（模拟部署方的 dept-lead 不能用）
     const sidecar = (body, noRoles = false) => {
