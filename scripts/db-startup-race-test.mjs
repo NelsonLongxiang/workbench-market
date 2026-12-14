@@ -185,6 +185,12 @@ console.log(JSON.stringify({ gaps: ${gapsExpr} }));`, { DATA_DIR: dir, WM_TEST_S
   const after = await run(schemaCode, { DATA_DIR: dir });
   const diffTables = Object.keys({ ...before.result?.tables, ...after.result?.tables }).filter((t) => JSON.stringify(before.result?.tables?.[t]) !== JSON.stringify(after.result?.tables?.[t]));
   const sameObjects = JSON.stringify(before.result?.objects) === JSON.stringify(after.result?.objects);
+  if (!sameObjects) {
+    for (const [label, own, other] of [['before', before.result, after.result], ['after', after.result, before.result]]) {
+      const otherObjects = new Set((other?.objects ?? []).map((obj) => JSON.stringify(obj)));
+      console.log(label, (own?.objects ?? []).filter((obj) => !otherObjects.has(JSON.stringify(obj))));
+    }
+  }
   check(up.every((r) => !r.timedOut && r.exit === 0 && r.result?.gaps === 0) && after.exit === 0 && missing(after.result) === 0 && diffTables.length === 0 && sameObjects,
     `${N} 个进程同时加载这个旧库：全部成功；拿掉的列都补回来了；每张表的列和索引、触发器、视图的定义都和原来一样`, { up: up.map((r) => (r.timedOut ? 'timeout' : r.exit !== 0 ? `exit ${r.exit}: ${r.err}` : `gaps=${r.result?.gaps}`)), missing: missing(after.result), diffTables, sameObjects });
 
