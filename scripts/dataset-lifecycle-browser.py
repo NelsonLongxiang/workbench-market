@@ -94,7 +94,7 @@ with sync_playwright() as p:
         expect(pg.get_by_role('dialog')).to_have_count(0)
     restore = active.locator('[data-testid=dataset-restore-snapshot][data-name=used_orders]')
     restore.click()
-    expect(pg.get_by_test_id('restore-dialog')).to_be_visible()
+    expect(pg.get_by_test_id('restore-dialog').get_by_role('dialog')).to_be_visible()
     def readonly_restore(route):
         response = route.fetch()
         body = response.json()
@@ -110,7 +110,7 @@ with sync_playwright() as p:
     pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
     expect(restore).to_be_visible()
     restore.click()
-    expect(pg.get_by_test_id('restore-dialog')).to_be_visible()
+    expect(pg.get_by_test_id('restore-dialog').get_by_role('dialog')).to_be_visible()
     pg.get_by_role('dialog').get_by_role('button', name='取消').click()
     closed()
     dlg = edit('used_orders')
