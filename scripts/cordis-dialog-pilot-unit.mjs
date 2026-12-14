@@ -11,6 +11,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { createShellHost } from '../web/src/cordis-shell/shell-registry.ts';
+import { createSeededShellHost } from '../web/src/cordis-shell/seed.ts';
 import {
   BUILTIN_DIALOGS,
   CLOSED,
@@ -19,7 +20,7 @@ import {
   registerBuiltinDialogs,
   registerDialogPlugin,
 } from '../web/src/cordis-shell/dialog-plan.ts';
-import { bindDialogHandles, dialogHandlesOf } from '../web/src/cordis-shell/dialog-components.ts';
+import { bindDialogHandles, dialogHandlesOf, resolveDialogs } from '../web/src/cordis-shell/dialog-components.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = '') => { if (cond) pass++; else fail++; console.log(`  ${cond ? '✓' : '✗'} ${name}${cond || detail === '' ? '' : ' :: ' + JSON.stringify(detail)}`); };
@@ -110,6 +111,29 @@ console.log('六、清单与组件两张表对得上；句柄登记处按宿主�
   ok('没登记过的宿主取到空（不抛）', dialogHandlesOf({}).length === 0);
   ok('store 的 id 带对话框名，不与别的呈现 store 撞', dialogStoreId('bench-rename') === 'wm.dialog.bench-rename.state');
   dispose();
+}
+
+console.log('七、接线：seed 写进的那张表，就是 DialogHost 读的那张（#1502 评审：两张表各写各读 → 对话框打不开）');
+{
+  // 照 seed 的做法装一遍：真宿主 → 登记内置对话框 → 把句柄绑进登记处
+  const seeded = createSeededShellHost();
+  const host = seeded.host;
+  // DialogHost 渲染时做的查找：槽里的每条贡献，按 id 在句柄表里找得到句柄
+  const slotIdsNow = host.getSlots(DIALOG_SLOT_ID).map((s) => s.payload.dialogId);
+  // 走的就是 DialogHost 渲染时那一步：槽里的贡献 → 句柄。两张表没连上时这里得到空
+  const resolved = resolveDialogs(host, host.getSlots(DIALOG_SLOT_ID));
+  ok('渲染时：槽里每条对话框贡献都解析得到句柄（解析不到就不画，对话框打不开）', resolved.length === BUILTIN_DIALOGS.length && resolved.every((h) => !!h), { slotIdsNow, resolved: resolved.map((h) => h.dialogId) });
+  // 找到的句柄就是能开对话框的那个：open 之后，按 DialogHost 的方式订阅能读到「开」
+  const d = resolved[0];
+  let seen = null;
+  const off = d.subscribe(() => { seen = { open: d.getSnapshot().open }; });
+  d.open({ a: 1 });
+  ok('页面经 useDialog 开、DialogHost 经同一句柄订阅：读到开', seen?.open === true && d.getSnapshot().open === true);
+  off();
+  // 组件表也对得上：槽里每个 id 都有组件可画
+  const src = readFileSync(new URL('../web/src/cordis-shell/DialogHost.tsx', import.meta.url), 'utf8');
+  ok('槽里每个对话框都有组件可画', slotIdsNow.every((id) => new RegExp("^  '" + id + "':", 'm').test(src)), slotIdsNow);
+  seeded.handover.forEach((release) => release());
 }
 
 console.log(`\ncordis-dialog-pilot-unit: ${pass} 过 / ${fail} 败`);
