@@ -51,6 +51,16 @@ export function onBenchChange(fn: ((c: BenchChange) => void) | null): void { cha
 /** #1015 物理清理保留期（毫秒，null=通道停用）：启动时由 index.ts 从配置读一次设进来，随 workerData 递进台库线程 */
 let RETIRE_PURGE_AFTER_MS: number | null = null;
 export function setRetirePurgeAfterMs(ms: number | null): void { RETIRE_PURGE_AFTER_MS = ms; }
+let ROW_IMAGE_RETENTION: number | null = 5000;
+/**
+ * #1456：行级前像保留多少次写入（null = 不记）。生产在启动时读一次配置后调；保留期是随线程创建带进去的，所以改了之后要让手上没有在办事项的线程下次重开：
+ * 正在做事的线程做完这一件就走现有的换线程路径，不中断进行中的写入。
+ */
+export function setRowImageRetention(writes: number | null): void {
+  if (ROW_IMAGE_RETENTION === writes) return;
+  ROW_IMAGE_RETENTION = writes;
+  for (const l of lanes) if (l.worker) recycle(l); // 正在做事的道 recycle 自己会跳过，做完这件就按新配置重开
+}
 
 // —— 时限 ——
 /** 默认道数：可用的核数减一（给市场进程留一个），至少 1、至多 4 */
@@ -142,7 +152,7 @@ function fromWire(e: BenchWireError): BenchError {
 }
 
 function spawn(lane: Lane): Worker {
-  const w = new Worker(new URL('./bench-store-worker.ts', import.meta.url), { workerData: { root: ROOT, kit: benchSqlKit('sqlite'), primaryPath: join(dataDir, 'workbench-market.db'), retirePurgeAfterMs: RETIRE_PURGE_AFTER_MS } });
+  const w = new Worker(new URL('./bench-store-worker.ts', import.meta.url), { workerData: { root: ROOT, kit: benchSqlKit('sqlite'), primaryPath: join(dataDir, 'workbench-market.db'), retirePurgeAfterMs: RETIRE_PURGE_AFTER_MS, rowImageRetention: ROW_IMAGE_RETENTION } });
   stats.spawns++;
   w.on('message', (m: BenchReply) => onReply(lane, w, m));
   // 线程里抛了没人接的错（比如内存用尽）会先报错、再退出。只在退出的时候收拾：那时线程已经不在了，不会和新起的线程抢库的锁

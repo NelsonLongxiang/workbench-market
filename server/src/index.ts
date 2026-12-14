@@ -98,7 +98,7 @@ import { registerTaskRoutes } from './routes/tasks.ts';
 import { benchViewsConfig, registerBenchViewRoutes, BENCH_ROWS_PATH } from './routes/bench-views.ts';
 import { registerKnowledgeRoutes } from './routes/knowledge.ts';
 import { BENCH_TOOL_NAMES, BENCH_GRANT_RE } from './bench-mcp-tools.ts';
-import { setRetirePurgeAfterMs } from './services/bench-store.ts';
+import { setRowImageRetention, setRetirePurgeAfterMs } from './services/bench-store.ts';
 import { BenchToolScopeError, benchGrantsOf, benchRequestOfSession, benchRequestTtlConfig, benchRequestsOf, benchRefusalReason, benchToolTarget, hasBenchGrant, requestBenchTools, runBenchTool, setBenchRequestTtlHours } from './services/bench-mcp.ts';
 import { checkBenchImageRateLimit, ingestBenchImage, lookupExistingBenchImage, parseImageIngestSha256, validateOptionalFilename, type ImageIngestConfig } from './services/bench-image-ingest.ts';
 import { IMAGE_LIMITS } from './bench-image.ts';
@@ -207,6 +207,8 @@ const BENCH_VIEWS = (() => { try { return benchViewsConfig(); } catch (e) { cons
 setBenchRequestTtlHours((() => { try { return benchRequestTtlConfig(); } catch (e) { console.error(`[bench-views] 拒绝启动：${(e as Error).message}`); process.exit(1); } })());
 // #1015 退役态数据集的物理清理保留期：与 WM_BENCH_VIEWS 同一处配置读一次（缺省 null=通道停用，待属主裁定），随 workerData 递进台库线程
 setRetirePurgeAfterMs(BENCH_VIEWS.retirePurgeAfterMs);
+// #1456 行级前像保留期：同一处配置读一次，递进台库线程
+setRowImageRetention(BENCH_VIEWS.rowImageRetention);
 // 工作台的常量、变量存在哪（WM_VARS_STORE：main / shadow / bench，缺省 main）。不合法拒绝启动；起来时报一次已有的 hot. 开头的键
 setVarsStoreMode((() => { try { return loadConfig(VarsConfig).store; } catch (e) { console.error(`[vars] 拒绝启动：${(e as Error).message}`); process.exit(1); } })());
 reportHotVarKeys();

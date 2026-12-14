@@ -10,6 +10,9 @@
  *  - bs_snapshot_rows：整行建好即不改（写入只有建快照时的整批 INSERT … SELECT，删除只有随快照整份删）。
  *  - bs_changes、bs_writes：整行建好即不改（两张是日志，只追加；删除只有按编号清旧）。
  *
+ * #1456 的 bs_row_images（行级前像）是附加的表：开库不建，第一次记前像时才建（同 bs_vars，不动第 3 版固定表清单）。
+ * 所以它的两条守卫（整行不改、拒覆盖）不在这组的开库语句里，单独由 benchRowImageGuardSql 给出，建表后在同一事务里装上。
+ *
  * 明确不做：不加 no_delete（清旧靠 DELETE，加了打死清旧）。
  * bs_report_responses trio 不动。
  *
@@ -94,6 +97,9 @@ const LOG_GUARDS = [
   { table: 'bs_changes', msg: 'bs_changes 变更记录建好即不改（#994 路线 B，docs/data-views.md §14）' },
   { table: 'bs_writes', msg: 'bs_writes 写入记录建好即不改（#994 路线 B，docs/data-views.md §14）' },
 ];
+/** #1456 行级前像：整行建好即不改、拒覆盖；删只按 write_id 清旧。表是附加的（第一次记前像才建），守卫随表一起装 */
+const ROW_IMAGES_LOG = { table: 'bs_row_images', msg: 'bs_row_images 行级前像建好即不改（#1456，docs/data-views.md §14）' };
+const ROW_IMAGES_OVERWRITE = { table: 'bs_row_images', key: 'write_id = NEW.write_id AND seq = NEW.seq', rowIdApart: true };
 const LOG_SQLITE = LOG_GUARDS.map(({ table, msg }) => `CREATE TRIGGER IF NOT EXISTS ${table}_immutable BEFORE UPDATE ON ${table}
 BEGIN SELECT RAISE(ABORT, '${msg}'); END`);
 const LOG_PG = LOG_GUARDS.flatMap(({ table, msg }) => [
@@ -147,4 +153,35 @@ export function benchRetentionGuardSql(d: BenchDialectName): string[] {
   return d === 'postgres'
     ? [...DATASET_VERSIONS_PG, ...SNAPSHOTS_PG, ...VIEW_VERSIONS_PG, ...SNAPSHOT_ROWS_PG, ...LOG_PG, ...OVERWRITE_PG]
     : [...DATASET_VERSIONS_SQLITE, ...SNAPSHOTS_SQLITE, ...VIEW_VERSIONS_SQLITE, ...SNAPSHOT_ROWS_SQLITE, ...LOG_SQLITE, ...OVERWRITE_SQLITE];
+}
+
+/** #1456：bs_row_images 的两条守卫（整行不改、拒覆盖）。表第一次记前像时才建，所以守卫也那时才装，不进开库那一组 */
+export function benchRowImageGuardSql(d: BenchDialectName): string[] {
+  const { table, msg } = ROW_IMAGES_LOG;
+  const { key, rowIdApart } = ROW_IMAGES_OVERWRITE;
+  return d === 'postgres'
+    ? [
+      `CREATE OR REPLACE FUNCTION ${table}_immutable_fn() RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+  RAISE EXCEPTION '${msg}';
+END;
+$`,
+      `CREATE OR REPLACE TRIGGER ${table}_immutable BEFORE UPDATE ON ${table} FOR EACH ROW EXECUTE FUNCTION ${table}_immutable_fn()`,
+      `CREATE OR REPLACE FUNCTION ${table}_no_replace_fn() RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+  IF EXISTS (SELECT 1 FROM ${table} WHERE ${key}) THEN
+    RAISE EXCEPTION '${overwriteMsg(table)}';
+  END IF;
+  RETURN NEW;
+END;
+$`,
+      `CREATE OR REPLACE TRIGGER ${table}_no_replace BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION ${table}_no_replace_fn()`,
+    ]
+    : [
+      `CREATE TRIGGER IF NOT EXISTS ${table}_immutable BEFORE UPDATE ON ${table}
+BEGIN SELECT RAISE(ABORT, '${msg}'); END`,
+      `CREATE TRIGGER IF NOT EXISTS ${table}_no_replace BEFORE INSERT ON ${table}
+WHEN EXISTS (SELECT 1 FROM ${table} WHERE (${key}) OR rowid = NEW.rowid)
+BEGIN SELECT RAISE(ABORT, '${overwriteMsg(table)}'); END`,
+    ];
 }
