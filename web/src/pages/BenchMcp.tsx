@@ -4,6 +4,9 @@
 import { useCallback, useEffect, useState, type HTMLAttributes } from 'react';
 import { useParams } from 'react-router-dom';
 import { Alert, Button, Empty, Input, Modal, Skeleton, Table, Tag, Typography } from 'antd';
+import { useDialog } from '../cordis-shell/ShellContext';
+import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
+import { subscribeAdminToken } from '../admin-token';
 import WmPage from '../components/WmPage';
 import { decideBenchMcp, getBenchMcp, type BenchMcpEffectiveGrant, type BenchMcpPage, type BenchMcpRequest, type BenchMcpTool } from '../api';
 import { actorDisplay, asMcpPage, categoryText, decideProblem, effectiveGrantsOf, grantAccessKinds, grantSource, logActionText, mcpError, requestStatusDisplay, splitRequests, statusOf, timeText } from '../bench-mcp-view';
@@ -18,10 +21,18 @@ const Actor = ({ raw, actors }: { raw: string; actors?: Record<string, string | 
   return <span title={title ?? undefined} data-testid="bench-mcp-actor" data-raw={title ?? undefined}>{label}</span>;
 };
 
+type DecideParams = { bench: string; req: BenchMcpRequest; approve: boolean; onDone: () => Promise<void> };
+
+export function BenchMcpDecideDialog({ state, dialog }: { state: DialogState<DecideParams>; dialog: RegisteredDialog<DecideParams> }) {
+  if (!state.open || !state.params) return null;
+  const { bench, req, approve } = state.params;
+  return <DecideDialog key={JSON.stringify([bench, req.id, approve])} {...state.params} onClose={dialog.close} />;
+}
+
 export default function BenchMcp() {
   const { bench = '' } = useParams();
   const [s, setS] = useState<Load>({ phase: 'loading' });
-  const [deciding, setDeciding] = useState<{ req: BenchMcpRequest; approve: boolean } | null>(null);
+  const { show, close } = useDialog<DecideParams>('bench-mcp-decide');
   const load = useCallback(async () => {
     setS({ phase: 'loading' });
     const r = await getBenchMcp(bench);
@@ -31,7 +42,11 @@ export default function BenchMcp() {
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { if (s.phase === 'ok') document.title = `MCP 授权 · ${s.data.bench.title}`; }, [s]);
 
-  const refresh = async () => { setDeciding(null); await load(); };
+  const refresh = useCallback(async () => { close(); await load(); }, [close, load]);
+  const canDecide = s.phase === 'ok' && s.data.can.decide;
+  useEffect(() => { if (!canDecide) close(); }, [canDecide, close]);
+  useEffect(() => () => close(), [bench, close]);
+  useEffect(() => subscribeAdminToken(() => { void refresh(); }), [refresh]);
   const refreshButton = <Button loading={s.phase === 'loading'} onClick={() => void refresh()} data-testid="bench-mcp-refresh">{s.phase === 'error' ? '重试' : '刷新'}</Button>;
   if (s.phase === 'loading') return <WmPage title="台的 MCP 授权" extra={refreshButton}><Skeleton active /></WmPage>;
   if (s.phase === 'error') return <WmPage title="台的 MCP 授权" extra={refreshButton}><Alert type="error" showIcon message={s.text} data-testid="bench-mcp-error" /></WmPage>;
@@ -50,8 +65,8 @@ export default function BenchMcp() {
       title: '办理', key: 'act', width: 150,
       render: (_: unknown, r: BenchMcpRequest) => (
         <span className="wm-bm-acts">
-          <Button size="small" type="primary" onClick={() => setDeciding({ req: r, approve: true })} data-testid="bench-mcp-approve">批准</Button>
-          <Button size="small" danger onClick={() => setDeciding({ req: r, approve: false })} data-testid="bench-mcp-reject">驳回</Button>
+          <Button size="small" type="primary" onClick={() => show({ bench: d.bench.slug, req: r, approve: true, onDone: refresh })} data-testid="bench-mcp-approve">批准</Button>
+          <Button size="small" danger onClick={() => show({ bench: d.bench.slug, req: r, approve: false, onDone: refresh })} data-testid="bench-mcp-reject">驳回</Button>
         </span>
       ),
     }] : []) : [
@@ -135,7 +150,6 @@ export default function BenchMcp() {
           { title: '说明', dataIndex: 'note', render: (v: string) => <span className="wm-bm-wrap">{v || '—'}</span> },
         ]} />
 
-      {deciding ? <DecideDialog bench={d.bench.slug} req={deciding.req} approve={deciding.approve} onClose={() => setDeciding(null)} onDone={refresh} /> : null}
     </WmPage>
   );
 }
