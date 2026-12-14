@@ -1,0 +1,7 @@
+{
+  "id": "team-seat-assign",
+  "url": "/team",
+  "layout": "shell",
+  "click": "[data-testid=team-assign-open]",
+  "expect": "[data-testid=team-assign-form]"
+}

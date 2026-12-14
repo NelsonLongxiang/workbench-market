@@ -252,6 +252,13 @@ with sync_playwright() as p:
                         'members': [{'seat': 'ops/00000002', 'seat_id': 'seat-worker', 'name': '小算',
                                      'role': 'worker', 'online': True, 'router': False, 'active_items': 0, 'queued': 0,
                                      'assigned_to': {'principal': 'user:fixture', 'display_name': '合成同事'}}]}
+            if page['id'] == 'team-seat-assign':
+                team = {'host': 'ab12cd34', 'team': 'ops/canvas/fixture', 'name': '合成团队',
+                        'status': 'active', 'can_assign': True, 'in_roster': True,
+                        'department': {'id': 'fixture', 'name': '合成部门'}, 'leads': [],
+                        'assignable': [{'principal': 'user:fixture', 'display_name': '合成同事'}],
+                        'members': [{'seat': 'ops/00000002', 'seat_id': 'seat-worker', 'name': '小算',
+                                     'role': 'worker', 'online': True, 'router': False, 'active_items': 0, 'queued': 0}]}
                 pg.route(BASE + '/api/teams', lambda route: route.fulfill(json={
                     'departments': [{'id': 'fixture', 'name': '合成部门', 'teams': [team]}]}))
             pg.goto(BASE + fill(page['url']), wait_until='load')
