@@ -145,6 +145,20 @@ function SharedWarning() {
   return <Alert type="warning" showIcon message="与 DSH 插件共用同一个库文件" description="DSH 会话进程开着时，插件写入会用它内存里的旧数据覆盖整个文件，这里新增或修改的条目会丢失。请只在一边写；在这里改完后重启 DSH 会话再用 vault_* 工具。" />;
 }
 
+const ENTRY_DIALOG = 'vault-entry-editor';
+type EntryDialogParams = {
+  readonly key: number;
+  readonly id: string | null;
+  readonly onSaved: () => void;
+  readonly onLocked: (error: VaultError) => void;
+};
+
+// The shared close action preserves params for animations. Drop these first.
+function clearEntryDialog(update: (params: null) => void, close: () => void) {
+  update(null);
+  close();
+}
+
 function UnlockedView({ status, onLocked, onError }: { status: VaultStatus; onLocked: () => void; onError: (e: unknown) => void }) {
   const [tab, setTab] = useState('entries');
   const [rows, setRows] = useState<VaultSummary[]>([]);
@@ -153,7 +167,10 @@ function UnlockedView({ status, onLocked, onError }: { status: VaultStatus; onLo
   const [q, setQ] = useState('');
   const [kind, setKind] = useState<string>('');
   const [viewId, setViewId] = useState<string | null>(null);
-  const [editing, setEditing] = useState<VaultEntry | 'new' | null>(null);
+  const { show, close, update } = useDialog<EntryDialogParams | null>(ENTRY_DIALOG);
+  const nextEdit = useRef(0);
+  const closeEdit = useCallback(() => clearEntryDialog(update, close), [update, close]);
+  useEffect(() => closeEdit, [closeEdit]);
   const { message } = App.useApp();
   const closeView = useCallback(() => setViewId(null), []);
 
@@ -164,7 +181,10 @@ function UnlockedView({ status, onLocked, onError }: { status: VaultStatus; onLo
   useEffect(load, [load]);
 
   const lock = () => vaultApi.lock().then(onLocked).catch(onError);
-  const openEdit = (id: string) => vaultApi.get(id).then(setEditing).catch(onError);
+  const openEdit = (id: string | null) => {
+    if (!adminActive()) return;
+    show({ key: ++nextEdit.current, id, onSaved: load, onLocked: onError });
+  };
   const remove = (id: string) => vaultApi.remove(id).then(() => { message.success('已移入回收站'); load(); }).catch(onError);
 
   const columns: ProColumns<VaultSummary>[] = [
@@ -200,7 +220,7 @@ function UnlockedView({ status, onLocked, onError }: { status: VaultStatus; onLo
       subTitle={<Tooltip title={`库文件：${status.path} · ${status.upstream}`}><span>{status.shared_with_dsh ? '与 DSH 插件共用库文件' : 'dsh-vault 同款加密格式'}</span></Tooltip>}
       extra={[
         status.env_password ? <Tag key="env" color="default">服务端自动解锁（主密码来自 {status.password_source === 'file' ? 'DSH_VAULT_PASSWORD_FILE' : 'DSH_VAULT_PASSWORD'}）</Tag> : <Button key="lock" icon={<LockOutlined />} onClick={lock}>锁定</Button>,
-        <Button key="add" type="primary" icon={<PlusOutlined />} onClick={() => setEditing('new')}>新增条目</Button>,
+        <Button key="add" type="primary" icon={<PlusOutlined />} onClick={() => openEdit(null)}>新增条目</Button>,
       ]}
     >
       {status.weak_master ? <WeakMasterNotice reasons={status.weak_reasons} /> : null}
@@ -223,7 +243,7 @@ function UnlockedView({ status, onLocked, onError }: { status: VaultStatus; onLo
                   <ProTable<VaultSummary>
                     rowKey="id" size="middle" loading={loading} dataSource={rows} columns={columns} scroll={{ x: 960 }} pagination={{ pageSize: 20, hideOnSinglePage: true }}
                     search={false} options={false} toolBarRender={false}
-                    locale={{ emptyText: <Empty description={q || kind ? '没有匹配的条目' : '还没有凭据'}>{!q && !kind ? <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditing('new')}>新增第一条凭据</Button> : null}</Empty> }}
+                    locale={{ emptyText: <Empty description={q || kind ? '没有匹配的条目' : '还没有凭据'}>{!q && !kind ? <Button type="primary" icon={<PlusOutlined />} onClick={() => openEdit(null)}>新增第一条凭据</Button> : null}</Empty> }}
                   />
                 </>
               ),
@@ -234,8 +254,7 @@ function UnlockedView({ status, onLocked, onError }: { status: VaultStatus; onLo
           ]}
         />
       </Card>
-      <EntryDrawer id={viewId} onClose={closeView} onEdit={(e) => { setViewId(null); setEditing(e); }} onError={onError} />
-      {editing ? <EntryForm entry={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} onError={onError} /> : null}
+      <EntryDrawer id={viewId} onClose={closeView} onEdit={(id) => { setViewId(null); openEdit(id); }} onError={onError} />
     </WmPage>
   );
 }
@@ -281,7 +300,7 @@ function TotpCode({ id, onError }: { id: string; onError: (e: unknown) => void }
   );
 }
 
-function EntryDrawer({ id, onClose, onEdit, onError }: { id: string | null; onClose: () => void; onEdit: (e: VaultEntry) => void; onError: (e: unknown) => void }) {
+function EntryDrawer({ id, onClose, onEdit, onError }: { id: string | null; onClose: () => void; onEdit: (id: string) => void; onError: (e: unknown) => void }) {
   const [entry, setEntry] = useState<VaultEntry | null>(null);
   useEffect(() => {
     setEntry(null);
@@ -289,7 +308,7 @@ function EntryDrawer({ id, onClose, onEdit, onError }: { id: string | null; onCl
   }, [id, onError, onClose]);
   const fields = entry ? (Object.keys(FIELD_LABEL) as (keyof VaultEntry)[]).filter((k) => entry[k] !== undefined && entry[k] !== '' && k !== 'otpSecret') : [];
   return (
-    <Drawer open={!!id} onClose={onClose} width={560} title={entry?.title ?? '凭据'} destroyOnClose extra={entry ? <Button icon={<EditOutlined />} onClick={() => onEdit(entry)}>编辑</Button> : null}>
+    <Drawer open={!!id} onClose={onClose} width={560} title={entry?.title ?? '凭据'} destroyOnClose extra={entry ? <Button icon={<EditOutlined />} onClick={() => onEdit(entry.id)}>编辑</Button> : null}>
       {!entry ? <Spin /> : (
         <Descriptions column={1} size="small" bordered labelStyle={{ width: 130 }}>
           <Descriptions.Item label="类型"><Tag color={KIND_COLOR[entry.kind ?? 'login']}>{KIND_LABEL[entry.kind ?? 'login']}</Tag>{entry.sensitivity === 'high' ? <Tag color="error">高敏感</Tag> : null}</Descriptions.Item>
@@ -403,11 +422,74 @@ function PasswordOptions({ state, dialog, canWrite }: {
   );
 }
 
-function EntryForm({ entry, onClose, onSaved, onError }: { entry: VaultEntry | null; onClose: () => void; onSaved: () => void; onError: (e: unknown) => void }) {
+type EntryDialogHandle = Pick<RegisteredDialog<EntryDialogParams | null>, 'update' | 'close' | 'getSnapshot'>;
+
+export function VaultEntryDialog({ state, dialog }: { state: DialogState<EntryDialogParams | null>; dialog: EntryDialogHandle }) {
+  const allowed = useSyncExternalStore(subscribeAdminToken, adminActive, () => false);
+  useEffect(() => {
+    if (!allowed && state.open) clearEntryDialog(dialog.update, dialog.close);
+  }, [allowed, state.open, dialog]);
+  if (!allowed || !state.open || !state.params) return null;
+  return <VaultEntrySession key={state.params.key} params={state.params} dialog={dialog} />;
+}
+
+function VaultEntrySession({ params, dialog }: { params: EntryDialogParams; dialog: EntryDialogHandle }) {
+  const [entry, setEntry] = useState<VaultEntry | null>(null);
+  const { message } = App.useApp();
+  const isCurrent = useCallback(() => {
+    const state = dialog.getSnapshot();
+    return adminActive() && state.open && state.params === params;
+  }, [dialog, params]);
+  const close = useCallback(() => {
+    if (isCurrent()) clearEntryDialog(dialog.update, dialog.close);
+  }, [dialog, isCurrent]);
+  const onError = useCallback((error: unknown, fallback: string) => {
+    if (!isCurrent()) return;
+    if (error instanceof VaultError && error.status === 423) {
+      close();
+      params.onLocked(error);
+    } else if (error instanceof VaultError && (error.status === 401 || error.status === 403)) {
+      close();
+      message.error('需要管理员权限，请重新确认身份');
+    } else {
+      // Do not echo the body of a credential request in a notification.
+      message.error(fallback);
+    }
+  }, [close, isCurrent, message, params]);
+
+  useEffect(() => {
+    if (params.id === null) return;
+    let mounted = true;
+    vaultApi.get(params.id).then((loaded) => {
+      if (mounted && isCurrent()) setEntry(loaded);
+    }).catch((error: unknown) => {
+      if (!mounted || !isCurrent()) return;
+      onError(error, '无法读取凭据，请重试');
+      close();
+    });
+    return () => { mounted = false; };
+  }, [close, isCurrent, onError, params.id]);
+
+  if (params.id !== null && !entry) {
+    return <Modal open title="编辑凭据" onCancel={close} footer={null} width={600}><Spin /></Modal>;
+  }
+  return <EntryForm entry={entry} onClose={close} isCurrent={isCurrent} onSaved={() => { close(); params.onSaved(); }} onError={onError} />;
+}
+
+function EntryForm({ entry, onClose, onSaved, onError, isCurrent }: {
+  entry: VaultEntry | null;
+  onClose: () => void;
+  onSaved: () => void;
+  onError: (error: unknown, fallback: string) => void;
+  isCurrent: () => boolean;
+}) {
   const [form] = Form.useForm();
-  const fillPassword = useCallback((password: string) => form.setFieldValue('password', password), [form]);
+  const fillPassword = useCallback((password: string) => {
+    if (isCurrent()) form.setFieldValue('password', password);
+  }, [form, isCurrent]);
   const { message } = App.useApp();
   const [saving, setSaving] = useState(false);
+  const pending = useRef(false);
   const kind: VaultKind = Form.useWatch('kind', form) ?? entry?.kind ?? 'login';
   const password: string | undefined = Form.useWatch('password', form);
   const shown = useMemo(() => {
@@ -419,7 +501,10 @@ function EntryForm({ entry, onClose, onSaved, onError }: { entry: VaultEntry | n
   const initial = useMemo(() => (entry ? { ...entry, expiresAt: entry.expiresAt ? dayjs(entry.expiresAt).format('YYYY-MM-DDTHH:mm') : undefined } : { kind: 'login' }), [entry]);
 
   const submit = async () => {
-    const v = await form.validateFields();
+    if (pending.current || !isCurrent()) return;
+    let v;
+    try { v = await form.validateFields(); } catch { return; }
+    if (pending.current || !isCurrent()) return;
     const data: Record<string, unknown> = { title: v.title, kind: v.kind, tags: v.tags ?? [], notes: v.notes ?? '', favorite: Boolean(v.favorite) };
     for (const k of shown) {
       const val = v[k];
@@ -428,12 +513,19 @@ function EntryForm({ entry, onClose, onSaved, onError }: { entry: VaultEntry | n
       else if (val !== undefined && val !== '') data[k] = val;
     }
     if (!entry && (data.tags as string[]).length === 0) delete data.tags;
+    pending.current = true;
     setSaving(true);
     try {
       if (entry) await vaultApi.update(entry.id, data); else await vaultApi.create(data);
+      if (!isCurrent()) return;
       message.success(entry ? '已保存' : '已新增');
       onSaved();
-    } catch (e) { onError(e); } finally { setSaving(false); }
+    } catch (error) {
+      onError(error, '无法保存凭据，请重试');
+    } finally {
+      pending.current = false;
+      if (isCurrent()) setSaving(false);
+    }
   };
 
   return (
@@ -450,7 +542,7 @@ function EntryForm({ entry, onClose, onSaved, onError }: { entry: VaultEntry | n
               <Form.Item key={k} label={label}>
                 <Space.Compact className="wm-w-full">
                   <Form.Item name="password" noStyle><Input.Password autoComplete="new-password" /></Form.Item>
-                  <GenerateButton onPick={fillPassword} onError={onError} />
+                  <GenerateButton onPick={fillPassword} onError={(error) => onError(error, '无法生成密码，请重试')} />
                 </Space.Compact>
                 <StrengthMeter password={password} />
               </Form.Item>
