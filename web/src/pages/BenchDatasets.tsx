@@ -332,12 +332,11 @@ function DescribeDialog({ bench, dataset, onClose, onChanged }: { bench: string;
 export default function BenchDatasets() {
   const { bench = '' } = useParams();
   const [s, setS] = useState<Load>({ phase: 'loading' });
-  const [target, setTarget] = useState<Target | null>(null);
   const { show: showLifecycle, close: closeLifecycle } = useDialog<LifecycleParams>('dataset-lifecycle');
-  const mayRetire = s.phase === 'ok' && s.data.canDrop;
+  const canAccessLifecycle = s.phase === 'ok';
   useEffect(() => {
-    if (!mayRetire) closeLifecycle();
-  }, [mayRetire, closeLifecycle]);
+    if (!canAccessLifecycle) closeLifecycle();
+  }, [canAccessLifecycle, closeLifecycle]);
   useEffect(() => () => closeLifecycle(), [bench, closeLifecycle]);
   const { show: showDescription, close: closeDescription } = useDialog<DescribeParams>('dataset-describe');
   useEffect(() => () => closeDescription(), [bench, closeDescription]);

@@ -169,16 +169,13 @@ with sync_playwright() as p:
     expect(pg.get_by_test_id('lifecycle-dialog').get_by_role('dialog')).to_be_visible()
 
     def readonly_retire(route):
-        response = route.fetch()
-        body = response.json()
-        body['can']['drop'] = False
-        route.fulfill(response=response, json=body)
+        route.fulfill(status=403, json={'error': 'forbidden'})
 
     pg.route('**/retired-datasets', readonly_retire)
     pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
     expect(retire).to_have_count(0)
     closed()
-    check('同页撤掉 dataset-drop：退役对话框关闭', pg.url == URL)
+    check('同页撤掉退役与恢复页访问权限：对话框关闭', pg.url == URL)
     pg.unroute('**/retired-datasets', readonly_retire)
     pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
     expect(retire).to_be_visible()
