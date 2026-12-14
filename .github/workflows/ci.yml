@@ -553,7 +553,18 @@ jobs:
       - name: 表结构探查函数（数据库规划第 0 步：迁移里查表、列、索引在不在只经 db.ts 的几个函数；名字不是小写标识符一律抛错不碰库；列名与直接查表结构逐个相同）
         run: node --disable-warning=ExperimentalWarning scripts/db-schema-probe-test.mjs
       - name: 多个进程同时打开主库（启动迁移不互相撞·视图在事务里比定义、一样就跳过、变了照样更新·旧库缺列补回来和新建的一样·补列和补列加回填只做一次·去掉事务里的再核一次必红·每个子进程有超时不挂住）
-        run: node scripts/db-startup-race-test.mjs
+        env:
+          STARTUP_RACE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          STARTUP_RACE_BRANCH: ${{ github.head_ref }}
+        run: |
+          rounds=1
+          if [[ "$STARTUP_RACE_REPOSITORY" == "$GITHUB_REPOSITORY" && "$STARTUP_RACE_BRANCH" == fix/1510-startup-race-utf8 ]]; then
+            rounds=20
+          fi
+          for ((round=1; round<=rounds; round++)); do
+            echo "db-startup-race-test: round $round/$rounds"
+            node scripts/db-startup-race-test.mjs
+          done
       - name: #1093 授权存量收口迁移（可回放·幂等·按前态重新授予的回退；夹具断言三条该收口、三类正当授予不动）
         run: node --disable-warning=ExperimentalWarning scripts/area-grant-cleanup-migration-test.mjs
       - name: 报告族只增守护（#994 A 首片：报告维度/模板/复核/维度事件 四张表 改·删·同键覆盖一律 1811，正常追加照常）

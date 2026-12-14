@@ -62,8 +62,11 @@ function run(code, env) {
     });
     let out = '', err = '', timedOut = false;
     const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, CHILD_TIMEOUT_MS);
+    // 流式解码保留跨 chunk 的 UTF-8 字符，close 后再解析完整输出。
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
     child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { err += d; });
-    child.on('exit', (exit) => {
+    child.on('close', (exit) => {
       clearTimeout(timer);
       let result = null; try { result = JSON.parse(out.trim().split('\n').pop()); } catch { /* 没跑到输出那一行 */ }
       res({ exit, timedOut, result, err: err.trim().split('\n').filter((l) => /Error|拒绝/.test(l)).slice(0, 2).join(' | ') || err.slice(-200) });
