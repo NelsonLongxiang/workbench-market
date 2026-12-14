@@ -7,7 +7,7 @@
  *   3. 开关：open 带参数、close 关掉但保留参数（收起动画期间弹窗还在读它）；订阅者收到通知；
  *   4. 身份世代切换（宿主 setGeneration）：开着的对话框回到关闭、参数清空——换了登录的人不会还开着上一个人的对话框；
  *   5. 撤销登记：幂等；撤掉后槽里不再有它、再 open 没人收到；
- *   6. Vite 收集的注册文件、组件、槽贡献和句柄一一对应。
+ *   6. Vite 收集的注册文件、组件、槽贡献和句柄一一对应；已上线的对话框 ID 是兼容性下限，少任何一个都失败。
  */
 import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -46,12 +46,14 @@ const fileIds = readdirSync(new URL('src/cordis-shell/dialogs/', web))
 const ids = [...components.keys()];
 // Compatibility floor for the dialogs shipped before discovery moved to individual files.
 // Additional registrations are covered by the collection and wiring assertions below.
+// Every dialog shipped before registration moved to individual files must stay registered.
+// Keep this list in step with the IDs on main; new dialogs are additionally covered by discovery below.
 const requiredIds = [
   'bench-rename', 'bench-link', 'cockpit-views', 'dataset-describe',
-  'dataset-restore-snapshot', 'dataset-lifecycle', 'dataset-drop',
+  'dataset-restore-snapshot', 'dataset-lifecycle', 'dataset-drop', 'type-editor',
 ];
 const missingIds = requiredIds.filter((id) => !components.has(id));
-ok('七个既有对话框 ID 均可用', missingIds.length === 0, { missingIds });
+ok('既有对话框 ID（含 type-editor）均可用', missingIds.length === 0, { missingIds });
 
 console.log('一、登记：槽贡献 + 呈现 store + 句柄');
 {
