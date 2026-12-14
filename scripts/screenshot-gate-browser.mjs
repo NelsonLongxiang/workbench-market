@@ -98,6 +98,17 @@ async function seedData(base, token, card, gh) {
   return { appCard: String(appCard), bench };
 }
 
+async function seedVault(base, token) {
+  const headers = { 'content-type': 'application/json', 'x-admin-token': token, origin: base };
+  const post = async (path, body) => {
+    const response = await fetch(base + path, { method: 'POST', headers, body: JSON.stringify(body) });
+    if (!response.ok) throw new Error('截图库种子失败：' + path + ' → ' + response.status);
+    await response.json();
+  };
+  await post('/api/vault/unlock', { password: 'synthetic-vault-master-for-screenshot-93' });
+  await post('/api/vault/entries', { title: '合成·截图登录条目', username: 'shot-fixture', kind: 'login' });
+}
+
 export async function capture(root, out, { verifyMcpResponsibility = false } = {}) {
   if (!existsSync(join(root, 'web/dist/index.html'))) throw new Error('缺 ' + join(root, 'web/dist') + '：先在那棵树里构建 web（pnpm --filter web build）');
   const bad = validateMasks(); if (bad.length) throw new Error('遮罩清单不合格：' + bad.join('；'));
@@ -106,10 +117,15 @@ export async function capture(root, out, { verifyMcpResponsibility = false } = {
   const gh = await startFakeGithub(); // #1108 F-APPS：自产台从替身仓库同步
   const port = await freePort(), base = `http://127.0.0.1:${port}`, token = 'synthetic-shot-gate-admin';
   const env = { ...process.env, NODE_ENV: 'test', PORT: String(port), DATA_DIR: join(tmp, 'data'), YGL_HOME: join(tmp, 'home'), ADMIN_TOKEN: token, REDIS_URL: '', MCP_GATEWAY: 'off', WM_CONTROL_PORT: '0',
-    IDENTITY_SEAM_ROOT: root, WM_EXTENSIONS_DIR: join(tmp, 'ext'), WM_BENCH_VIEWS: 'on', WM_GITHUB_API: gh.api };
-  for (const k of ['WM_ODOO_URL', 'WM_ODOO_ORIGINS']) delete env[k];
-  const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(join(root, 'scripts/identity-fake-preload.mjs')).href, 'server/src/index.ts'], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'], env });
-  let serverErr = ''; server.stderr.on('data', (c) => (serverErr += c));
+    IDENTITY_SEAM_ROOT: root, WM_EXTENSIONS_DIR: join(tmp, 'ext'), WM_BENCH_VIEWS: 'on', WM_GITHUB_API: gh.api,
+    WM_VAULT_PATH: join(tmp, 'vault', 'default.json') };
+  for (const k of ['WM_ODOO_URL', 'WM_ODOO_ORIGINS', 'DSH_VAULT_PASSWORD', 'DSH_VAULT_PASSWORD_FILE', 'WM_VAULT_HOST', 'WM_VAULT_SERVER_PASSWORD_ON_MAIN']) delete env[k];
+  const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(join(root, 'scripts/identity-fake-preload.mjs')).href, 'server/src/index.ts'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env });
+  let serverOut = '', serverErr = '', browserLog = '';
+  server.stdout.setEncoding('utf8').on('data', (c) => { serverOut += c; });
+  server.stderr.setEncoding('utf8').on('data', (c) => { serverErr += c; });
+  const closed = new Promise((resolve) => server.once('close', resolve));
+  const cfg = join(tmp, 'config.json');
   let code = 1;
   try {
     const end = Date.now() + 40_000;
@@ -124,16 +140,26 @@ export async function capture(root, out, { verifyMcpResponsibility = false } = {
     });
     if (!cockpitResponse.ok) throw new Error(`seed cockpit → ${cockpitResponse.status} ${await cockpitResponse.text()}`);
     const cockpit = String((await cockpitResponse.json()).id);
+    await seedVault(base, token);
     mkdirSync(out, { recursive: true });
-    const cfg = join(tmp, 'config.json');
     writeFileSync(cfg, JSON.stringify({ base, card, cockpit, bench, app: APP_SLUG, app_card: appCard, admin_token: token, person_cookie: PERSON_COOKIE, out: resolve(out), pages: PAGES.map((p) => ({ ...p, names: Object.fromEntries(VIEWPORTS.map((v) => [v.id, imageName(p, v)])) })), viewports: VIEWPORTS, masks: MASKS, verify_mcp_responsibility: verifyMcpResponsibility }));
-    const py = spawn(pythonBin(), [join(HERE, 'screenshot-gate-browser.py'), cfg], { stdio: 'inherit' });
-    code = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
+    const py = spawn(pythonBin(), [join(HERE, 'screenshot-gate-browser.py'), cfg], { stdio: ['ignore', 'pipe', 'pipe'] });
+    py.stdout.setEncoding('utf8').on('data', (c) => { browserLog += c; });
+    py.stderr.setEncoding('utf8').on('data', (c) => { browserLog += c; });
+    code = await new Promise((x, j) => { py.on('error', j); py.on('close', x); });
   } finally {
     server.kill(); await gh.close();
-    await new Promise((x) => setTimeout(x, 400));
-    if (code && serverErr) console.log(serverErr.slice(-1500));
-    rmSync(tmp, { recursive: true, force: true });
+    await closed;
+    try {
+      const canaries = existsSync(cfg) ? (JSON.parse(readFileSync(cfg, 'utf8')).vault_canaries ?? []) : [];
+      if (canaries.some((value) => [serverOut, serverErr, browserLog].some((log) => log.includes(value)))) {
+        throw new Error('合成生成值出现在服务或浏览器日志中');
+      }
+      if (browserLog) process.stdout.write(browserLog);
+      if (code && serverErr) console.log(serverErr.slice(-1500));
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   }
   if (code) throw new Error('截图没有截成（浏览器一侧退出码 ' + code + '）');
 }

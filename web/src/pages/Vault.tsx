@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useDialog } from '../cordis-shell/ShellContext.tsx';
+import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan.ts';
 import dayjs from 'dayjs';
-import { Alert, App, Button, Card, Descriptions, Drawer, Empty, Form, Input, InputNumber, Modal, Progress, Result, Select, Space, Spin, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Card, Descriptions, Drawer, Empty, Form, Input, InputNumber, Modal, Progress, Result, Select, Space, Spin, Switch, Tabs, Tag, Tooltip, Typography, theme } from 'antd';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { CopyOutlined, DeleteOutlined, EditOutlined, UndoOutlined, EyeInvisibleOutlined, EyeOutlined, LockOutlined, PlusOutlined, StarFilled, ThunderboltOutlined, UnlockOutlined } from '@ant-design/icons';
 import { VAULT_KINDS, VaultError, vaultApi, type MasterCheck, type Strength, type VaultEntry, type VaultEvent, type VaultHealth, type VaultKind, type VaultStats, type VaultStatus, type VaultSummary } from '../vault-api';
@@ -335,30 +337,75 @@ function StrengthBar({ s, hint = true }: { s: Strength; hint?: boolean }) {
   );
 }
 
-function GenerateButton({ onPick, onError }: { onPick: (pw: string) => void; onError: (e: unknown) => void }) {
-  const [open, setOpen] = useState(false);
+const GENERATE_DIALOG = 'vault-password-generator';
+
+type GenerateParams = { owner: string; onPick: (pw: string) => void; onError: (e: unknown) => void };
+
+function GenerateButton({ onPick, onError }: Omit<GenerateParams, 'owner'>) {
+  const owner = useId();
+  const { show, close, open, params } = useDialog<GenerateParams>(GENERATE_DIALOG);
+  const callbacks = useRef<Omit<GenerateParams, 'owner'> | null>(null);
+  useLayoutEffect(() => {
+    callbacks.current = { onPick, onError };
+    return () => { callbacks.current = null; };
+  }, [onPick, onError]);
+  // 关窗动画期间宿主仍保留参数，避免由此保留已卸载的凭据表单。
+  const args = useMemo<GenerateParams>(() => ({
+    owner,
+    onPick: (password) => callbacks.current?.onPick(password),
+    onError: (error) => callbacks.current?.onError(error),
+  }), [owner]);
+  const ownsOpenDialog = open && params === args;
+  useLayoutEffect(() => {
+    if (ownsOpenDialog) return close;
+  }, [ownsOpenDialog, close]);
+  return <Button icon={<ThunderboltOutlined />} onClick={() => { if (adminActive()) show(args); }}>生成</Button>;
+}
+
+export function VaultPasswordGeneratorDialog({ state, dialog }: { state: DialogState<GenerateParams>; dialog: RegisteredDialog<GenerateParams> }) {
+  const canWrite = useSyncExternalStore(subscribeAdminToken, adminActive);
+  useLayoutEffect(() => {
+    if (!canWrite && state.open) dialog.close();
+  }, [canWrite, state.open, dialog]);
+  if (!state.params) return null;
+  return <PasswordOptions key={state.params.owner} state={state} dialog={dialog} canWrite={canWrite} />;
+}
+
+function PasswordOptions({ state, dialog, canWrite }: {
+  state: DialogState<GenerateParams>; dialog: RegisteredDialog<GenerateParams>; canWrite: boolean;
+}) {
+  const { token } = theme.useToken();
   const [length, setLength] = useState(24);
   const [symbols, setSymbols] = useState(true);
   const [passphrase, setPassphrase] = useState(false);
-  const run = () => vaultApi.generate(passphrase ? { passphrase: true, words: 5 } : { length, symbols }).then((r) => { onPick(r.password); setOpen(false); }).catch(onError);
+  const run = async () => {
+    if (!state.open || !state.params || !adminActive() || dialog.getSnapshot() !== state) return;
+    const { onPick, onError } = state.params;
+    try {
+      const { password } = await vaultApi.generate(passphrase ? { passphrase: true, words: 5 } : { length, symbols });
+      if (!adminActive() || dialog.getSnapshot() !== state) return;
+      onPick(password);
+      dialog.close();
+    } catch (e) {
+      if (adminActive() && dialog.getSnapshot() === state) onError(e);
+    }
+  };
   return (
-    <>
-      <Button icon={<ThunderboltOutlined />} onClick={() => setOpen(true)}>生成</Button>
-      <Modal open={open} title="生成强密码" onCancel={() => setOpen(false)} onOk={run} okText="生成并填入" width={380}>
-        <Space direction="vertical">
-          <Space>口令短语（易记单词）<Switch checked={passphrase} onChange={setPassphrase} /></Space>
-          {!passphrase ? <>
-            <Space>长度 <InputNumber min={8} max={128} value={length} onChange={(v) => setLength(v ?? 24)} /></Space>
-            <Space>包含符号 <Switch checked={symbols} onChange={setSymbols} /></Space>
-          </> : <Typography.Text type="secondary">5 个单词，用 - 连接，末尾带两位数字</Typography.Text>}
-        </Space>
-      </Modal>
-    </>
+    <Modal open={state.open && canWrite} title="生成强密码" onCancel={dialog.close} onOk={run} okText="生成并填入" width={380} zIndex={token.zIndexPopupBase + 200}>
+      <Space direction="vertical">
+        <Space>口令短语（易记单词）<Switch checked={passphrase} onChange={setPassphrase} /></Space>
+        {!passphrase ? <>
+          <Space>长度 <InputNumber min={8} max={128} value={length} onChange={(v) => setLength(v ?? 24)} /></Space>
+          <Space>包含符号 <Switch checked={symbols} onChange={setSymbols} /></Space>
+        </> : <Typography.Text type="secondary">5 个单词，用 - 连接，末尾带两位数字</Typography.Text>}
+      </Space>
+    </Modal>
   );
 }
 
 function EntryForm({ entry, onClose, onSaved, onError }: { entry: VaultEntry | null; onClose: () => void; onSaved: () => void; onError: (e: unknown) => void }) {
   const [form] = Form.useForm();
+  const fillPassword = useCallback((password: string) => form.setFieldValue('password', password), [form]);
   const { message } = App.useApp();
   const [saving, setSaving] = useState(false);
   const kind: VaultKind = Form.useWatch('kind', form) ?? entry?.kind ?? 'login';
@@ -403,7 +450,7 @@ function EntryForm({ entry, onClose, onSaved, onError }: { entry: VaultEntry | n
               <Form.Item key={k} label={label}>
                 <Space.Compact className="wm-w-full">
                   <Form.Item name="password" noStyle><Input.Password autoComplete="new-password" /></Form.Item>
-                  <GenerateButton onPick={(pw) => form.setFieldValue('password', pw)} onError={onError} />
+                  <GenerateButton onPick={fillPassword} onError={onError} />
                 </Space.Compact>
                 <StrengthMeter password={password} />
               </Form.Item>
