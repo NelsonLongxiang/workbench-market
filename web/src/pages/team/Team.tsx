@@ -69,11 +69,7 @@ function MemberCard({ m, chief, t, onDone, mine, assistantDisabled, onAssistantD
 }) {
   const { message } = App.useApp();
   const ops = assignOps(t, m, chief);
-  const unassign = useDialog<UnassignParams>('team-seat-unassign');
-  const target = unassign.params;
-  useEffect(() => {
-    if (unassign.open && target?.t.host === t.host && target?.t.team === t.team && target?.m.seat_id === m.seat_id && target?.m.seat === m.seat && !ops.unassign) unassign.close();
-  }, [unassign, target, t.host, t.team, m.seat_id, m.seat, ops.unassign]);
+  const { show: showUnassign } = useDialog<UnassignParams>('team-seat-unassign');
   const canOpen = canOpenSeatSession(mine, t, m);
   const myAssistant = !chief && isMyAssistant(mine, t, m);
   // #1107 B：分给别人的席位，服务端只对有分配权的人带 assistant
@@ -151,7 +147,7 @@ function MemberCard({ m, chief, t, onDone, mine, assistantDisabled, onAssistantD
           )}
           {ops.assign && <Button size="small" onClick={() => setMode('assign')} data-testid="team-assign-open" {...NO_SPACE}>分配给…</Button>}
           {ops.reassign && <Button size="small" onClick={() => setMode('reassign')} data-testid="team-reassign-open" {...NO_SPACE}>改派</Button>}
-          {ops.unassign && <Button size="small" danger onClick={() => unassign.show({ t, m, name, holder, onDone })} data-testid="team-unassign-open" {...NO_SPACE}>收回</Button>}
+          {ops.unassign && <Button size="small" danger onClick={() => showUnassign({ t, m, name, holder, onDone })} data-testid="team-unassign-open" {...NO_SPACE}>收回</Button>}
         </div>
       )}
       <Modal
@@ -526,7 +522,14 @@ export default function Team() {
   const mine = src.tick === tick && relations?.tick === tick ? relations.body : null;
 
   const problem = sourceProblem('团队', src.teams);
-  const teams = claimedTeams(t);
+  const teams = useMemo(() => claimedTeams(t), [t]);
+  const { open, params, close } = useDialog<UnassignParams>('team-seat-unassign');
+  useEffect(() => {
+    if (!open || !params) return;
+    const team = teams.find(t => t.host === params.t.host && t.team === params.t.team);
+    const member = team?.members.find(m => m.seat === params.m.seat && m.seat_id === params.m.seat_id);
+    if (!team || !member || !assignOps(team, member).unassign) close();
+  }, [teams, open, params, close]);
   const areaGrouping = useMemo(() => claimedAreaGroups(t), [t]);
   const empty = problem || loading ? null : emptyText(t, admin);
 

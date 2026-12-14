@@ -339,6 +339,29 @@ with sync_playwright() as p:
     toast('「小算」已改派给 戊')
     shot('team-lead-after-assign-1440.png', 300)
 
+    # 在同一文档重读名单，覆盖目标保留和消失两种降权。
+    original_teams = state['teams']
+    pg.evaluate('window.__unassignDocument = true')
+    def refresh_roster(body):
+        state['teams'] = body
+        with pg.expect_response('**/api/teams'):
+            pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+
+    for keep_target in (True, False):
+        before = len(posted)
+        card('小算').get_by_test_id('team-unassign-open').click()
+        expect(pg.get_by_test_id('team-unassign-form')).to_be_visible()
+        read_only = {**lead_team, 'can_assign': False}
+        if not keep_target:
+            read_only['members'] = [m for m in lead_team['members'] if m['name'] != '小算']
+        refresh_roster({'departments': [{**original_teams['departments'][0], 'teams': [read_only]}]})
+        expect(pg.get_by_test_id('team-unassign-form')).to_have_count(0)
+        expect(pg.get_by_test_id('team-unassign-open')).to_have_count(0)
+        expect(card('小算')).to_have_count(1 if keep_target else 0)
+        check('同页降权关窗，目标保留=' + str(keep_target), len(posted) == before and pg.evaluate('window.__unassignDocument === true'))
+        refresh_roster(original_teams)
+        expect(card('小算').get_by_test_id('team-unassign-open')).to_be_visible()
+
     # 收回：二次确认，照实写后果
     n0 = len(posted)
     card('小审').locator('[data-testid=team-unassign-open]').click(); modal().wait_for()

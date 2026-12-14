@@ -1,0 +1,7 @@
+{
+  "id": "team-seat-unassign",
+  "url": "/team",
+  "layout": "shell",
+  "click": "[data-testid=team-unassign-open]",
+  "expect": "[data-testid=team-unassign-form]:visible"
+}
