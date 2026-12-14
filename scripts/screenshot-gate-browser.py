@@ -9,7 +9,7 @@ cfg = json.load(open(sys.argv[1]))
 BASE, CARD, OUT = cfg['base'], cfg['card'], cfg['out']
 APP, APP_CARD = cfg.get('app', ''), cfg.get('app_card', '')
 def fill(url):  # 地址占位：{card} 合成卡片、{app} 合成自产台 slug、{app_card} 那张台的卡片（见 scripts/lib/screenshot-gate.mjs 的 PAGES）
-    return url.replace('{app_card}', APP_CARD).replace('{app}', APP).replace('{card}', CARD)
+    return url.replace('{app_card}', APP_CARD).replace('{app}', APP).replace('{card}', CARD).replace('{cockpit}', cfg['cockpit'])
 SETTLED = os.environ.get('SHOT_GATE_SETTLED_JS') or "() => !document.querySelector('.ant-spin-spinning, .ant-skeleton-active, [data-testid=use-entry-loading]')"
 SETTLE_MS = int(os.environ.get('SHOT_GATE_SETTLE_MS') or '10000')
 os.makedirs(OUT, exist_ok=True)
@@ -46,6 +46,8 @@ with sync_playwright() as p:
             except Exception:
                 unsettled.append('%s@%s' % (page['id'], vp['id']))
                 print('  ! 没画完（%d 毫秒内转圈或骨架屏未退）：%s@%s' % (SETTLE_MS, page['id'], vp['id']))
+            if page.get('pre_click'):
+                pg.locator(page['pre_click']).click()
             if page.get('click'):  # 对话框这类「点了才出现」的画面：截前点一下，等它画完（弹窗有展开动画）
                 pg.locator(page['click']).first.click()
                 pg.wait_for_timeout(900)

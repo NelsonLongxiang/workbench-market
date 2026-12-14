@@ -9,12 +9,23 @@ import { api, getBenchViewDoc, listBenchViews } from '../../api';
 import { benchViewRefs, type BenchViewRef } from '../../cockpit-frame-view';
 import { NO_BENCH, TAB_LABEL, addRef, benchListState, moveRef, orderedRefs, removeRef, retabRef, rowName, viewChoices, type BenchListState, type Tab, type ViewChoice } from '../../cockpit-bench-view';
 import type { PanelConfig } from '../../types';
+import type { DialogState, RegisteredDialog } from '../../cordis-shell/dialog-plan';
 import './bench-view.css';
 
 type Views = { views: ViewChoice[]; text: string };
 const TABS = (['board', 'detail'] as const).map((t) => ({ value: t, label: TAB_LABEL[t] }));
 
-export default function BenchViewManage({ cockpit, open, onClose, onSaved }: { cockpit: { id: number; panels: unknown[] }; open: boolean; onClose: () => void; onSaved: () => void }) {
+export interface CockpitViewsParams {
+  readonly cockpit: { id: number; panels: unknown[] };
+  readonly onSaved: () => void;
+}
+
+export default function CockpitViewsDialog({ state, dialog }: { state: DialogState<CockpitViewsParams>; dialog: RegisteredDialog<CockpitViewsParams> }) {
+  if (!state.params) return null;
+  return <BenchViewManage key={state.params.cockpit.id} {...state.params} open={state.open} onClose={dialog.close} />;
+}
+
+function BenchViewManage({ cockpit, open, onClose, onSaved }: CockpitViewsParams & { open: boolean; onClose: () => void }) {
   const [panels, setPanels] = useState<unknown[]>(cockpit.panels);
   const [saving, setSaving] = useState(false);
   const [list, setList] = useState<BenchListState | null>(null);
