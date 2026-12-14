@@ -15,16 +15,19 @@ import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan'
 type TypeParams = { editing: WorkbenchType | null; onChanged: () => void };
 
 export function TypeDialog({ state, dialog }: { state: DialogState<TypeParams>; dialog: RegisteredDialog<TypeParams> }) {
-  const { message } = App.useApp();
   if (!state.open || !state.params) return null;
-  const { editing, onChanged } = state.params;
+  return <TypeDialogForm {...state.params} onClose={dialog.close} />;
+}
+
+function TypeDialogForm({ editing, onChanged, onClose }: TypeParams & { onClose: () => void }) {
+  const { message } = App.useApp();
   return (
       <ModalForm
         key={editing ? `edit-${editing.id}` : 'create'}
         title={editing ? `编辑类型：${editing.name}` : '新增类型'}
         width={520}
-        open={state.open}
-        onOpenChange={(v) => !v && dialog.close()}
+        open
+        onOpenChange={(v) => { if (!v) onClose(); }}
         modalProps={{ destroyOnClose: true, maskClosable: false }}
         initialValues={
           editing ?? {
