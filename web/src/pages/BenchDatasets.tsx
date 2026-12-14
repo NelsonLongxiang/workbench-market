@@ -128,6 +128,13 @@ function LifecycleDialog({ bench, target, onClose, onChanged, onSubmitted }: { b
  * 删除数据集（#1439 §2）：属主在这里确认。空集没有阻断也不发票，直接删；非空集预检发一张绑行数的一次性票，
  * 复述数据集名后带票删。删前服务端自动留快照——恢复方式写在说明里，因为这是本页唯一不可从页面撤销的操作。
  */
+type DropParams = { bench: string; name: string; onChanged: () => Promise<void> };
+
+export function DatasetDropDialog({ state, dialog }: { state: DialogState<DropParams>; dialog: RegisteredDialog<DropParams> }) {
+  if (!state.open || !state.params) return null;
+  return <DropDialog key={state.params.name} {...state.params} onClose={dialog.close} />;
+}
+
 function DropDialog({ bench, name, onClose, onChanged }: { bench: string; name: string; onClose: () => void; onChanged: () => Promise<void> }) {
   const { message } = App.useApp();
   const [pre, setPre] = useState<Precheck | null>(null);
@@ -348,7 +355,10 @@ export default function BenchDatasets() {
   useEffect(() => () => closeLifecycle(), [bench, closeLifecycle]);
   const { show: showDescription, close: closeDescription } = useDialog<DescribeParams>('dataset-describe');
   useEffect(() => () => closeDescription(), [bench, closeDescription]);
-  const [dropping, setDropping] = useState<string | null>(null);
+  const { show: showDrop, close: closeDrop } = useDialog<DropParams>('dataset-drop');
+  const mayDelete = s.phase === 'ok' && s.data.canDescribe && s.data.canDrop;
+  useEffect(() => () => closeDrop(), [bench, closeDrop]);
+  useEffect(() => { if (!mayDelete) closeDrop(); }, [mayDelete, closeDrop]);
   const { show: showRestore, close: closeRestore } = useDialog<RestoreParams>('dataset-restore-snapshot');
   useEffect(() => () => closeRestore(), [bench, closeRestore]);
   const canRestore = s.phase === 'ok' && s.data.canRestoreSnapshot;
@@ -449,7 +459,7 @@ export default function BenchDatasets() {
             {canRestoreSnapshot ? <Button size="small" onClick={() => showRestore({ bench, dataset: d, onChanged: load })} data-testid="dataset-restore-snapshot" data-name={d.name}>退回快照…</Button> : null}
             <Button size="small" danger onClick={() => open('retire', d)} data-testid="dataset-retire" data-name={d.name}>退役…</Button>
             {/* #1439 §2 删除入口放在「能编辑说明」这一档：这一档操作列本来就留了 200 宽（#1287 窄屏契约按 canDescribe 两档算），删除按钮不另加宽 */}
-            {canDescribe && canDrop ? <Button size="small" danger onClick={() => setDropping(d.name)} data-testid="dataset-drop" data-name={d.name}>删除…</Button> : null}
+            {canDescribe && canDrop ? <Button size="small" danger onClick={() => showDrop({ bench, name: d.name, onChanged: load })} data-testid="dataset-drop" data-name={d.name}>删除…</Button> : null}
           </Space> },
         ]} />
       </section>
@@ -486,7 +496,7 @@ export default function BenchDatasets() {
           ]} />
         ) : null}
       </section>
-      {dropping !== null ? <DropDialog key={dropping} bench={bench} name={dropping} onClose={() => setDropping(null)} onChanged={load} /> : null}
+
     </WmPage>
   );
 }

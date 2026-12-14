@@ -32,7 +32,7 @@ console.log('一、登记：槽贡献 + 呈现 store + 句柄');
   const { dialogs, dispose } = registerBuiltinDialogs(host);
   ok('内置清单里每个对话框都在槽 wm.dialog 里有一条贡献', slotIds(host) === BUILTIN_DIALOGS.map((id) => 'wm.dialog.' + id).sort().join(' '), slotIds(host));
   ok('每个对话框都有句柄（页面用它开、关）', BUILTIN_DIALOGS.every((id) => dialogs.get(id)?.dialogId === id));
-  ok('清单含改台名、对应卡片、驾驶舱数据视图、数据集编辑说明、退回快照与退役', BUILTIN_DIALOGS.join() === 'bench-rename,bench-link,cockpit-views,dataset-describe,dataset-restore-snapshot,dataset-lifecycle', BUILTIN_DIALOGS);
+  ok('清单含改台名、对应卡片、驾驶舱数据视图、数据集编辑说明、退回快照与退役', BUILTIN_DIALOGS.join() === 'bench-rename,bench-link,cockpit-views,dataset-describe,dataset-restore-snapshot,dataset-lifecycle,dataset-drop', BUILTIN_DIALOGS);
   ok('撤销一次后槽清空', (() => { dispose(); return slotIds(host) === ''; })());
   ok('撤销幂等：再撤一次不抛', (() => { dispose(); return true; })());
 }
