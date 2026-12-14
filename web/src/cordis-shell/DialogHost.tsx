@@ -12,7 +12,7 @@ import { DIALOG_SLOT_ID, type DialogPluginPayload, type DialogState, type Regist
 import { resolveDialogs } from './dialog-components.ts';
 import BenchRenameDialog from '../pages/BenchRenameDialog.tsx';
 
-import { DatasetDescribeDialog } from '../pages/BenchDatasets.tsx';
+import { DatasetDescribeDialog, DatasetRestoreSnapshotDialog } from '../pages/BenchDatasets.tsx';
 import BenchLinkDialog from '../pages/BenchLinkDialog.tsx';
 import CockpitViewsDialog from '../components/cockpit/BenchViewManage.tsx';
 
@@ -24,6 +24,7 @@ export const DIALOG_COMPONENTS: Readonly<Record<string, DialogComponent>> = Obje
   'bench-link': BenchLinkDialog as DialogComponent,
   'cockpit-views': CockpitViewsDialog as DialogComponent,
   'dataset-describe': DatasetDescribeDialog as DialogComponent,
+  'dataset-restore-snapshot': DatasetRestoreSnapshotDialog as DialogComponent,
 });
 
 function DialogSlot({ dialog }: { readonly dialog: RegisteredDialog<unknown> }) {
