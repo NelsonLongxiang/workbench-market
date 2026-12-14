@@ -120,6 +120,9 @@ export default function Cockpit() {
     listReq.refresh();
   }, [id, active, listReq.loading, listReq.data, recheckedId, listReq.refresh]);
   const READ_ONLY = active?.can?.edit !== true;
+  useEffect(() => {
+    if (READ_ONLY) closeViews();
+  }, [READ_ONLY, closeViews]);
   // 口令输入、清掉、换了站内管理员之后，服务端算的 can 会变：重读一次
   useEffect(() => subscribeAdminToken(() => listReq.refresh()), [listReq.refresh]);
 

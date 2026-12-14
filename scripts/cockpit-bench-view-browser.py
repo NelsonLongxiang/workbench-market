@@ -115,6 +115,32 @@ with sync_playwright() as p:
     try: pg.locator('[data-testid=ck-edit-panel]').wait_for(state='hidden', timeout=10000)  # 等「编辑」的弹层真收起，不固定睡；等不到由下面的断言报
     except PWTimeout: pass
     check('打开对话框时「编辑」的弹层收起了（不压在对话框上）', not pg.locator('[data-testid=ck-edit-panel]').is_visible())
+    cockpit_url = re.compile(r'/api/cockpits$')
+    def revoke_edit(route):
+        response = route.fetch()
+        cockpits = response.json()
+        for cockpit in cockpits:
+            if cockpit['id'] == CK:
+                cockpit['can']['edit'] = False
+        route.fulfill(response=response, json=cockpits)
+
+    pg.route(cockpit_url, revoke_edit)
+    pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    pg.get_by_text('这个驾驶舱你只能看，布局由管理层或管理员调整。', exact=True).wait_for()
+    pg.wait_for_selector('[data-testid=ck-bv-manage-panel]', state='detached')
+    check('同页撤权：关闭已打开的数据视图对话框并隐藏编辑入口',
+          pg.url == f'{M}/cockpit/{CK}' and pg.locator('[data-testid=ck-edit]').count() == 0)
+
+    pg.unroute(cockpit_url, revoke_edit)
+    pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    pg.wait_for_selector('[data-testid=ck-edit]')
+    stayed_closed = pg.locator('[data-testid=ck-bv-manage-panel]').count() == 0
+    pg.locator('[data-testid=ck-edit]').click()
+    settled(pg, '[data-testid=ck-bv-manage]')
+    pg.locator('[data-testid=ck-bv-manage]').click()
+    pg.wait_for_selector('[data-testid=ck-bv-manage-panel]')
+    check('同页恢复权限：对话框保持关闭，点入口可重新打开',
+          stayed_closed and pg.url == f'{M}/cockpit/{CK}' and pg.locator('[data-testid=ck-bv-manage-panel]').is_visible())
     rows = [r.inner_text() for r in pg.locator('[data-testid=ck-bv-row]').all()]
     check('已挂的两份都列出来；看不到的那份写「一份数据视图」，不写台标识', len(rows) == 2 and any('一份数据视图' in x for x in rows) and not any('synth-hidden' in x or 'secret' in x for x in rows), rows)
     pg.locator('.wm-ck-bv-add .ant-select').nth(0).click()
