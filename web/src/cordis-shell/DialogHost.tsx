@@ -12,11 +12,14 @@ import { DIALOG_SLOT_ID, type DialogPluginPayload, type DialogState, type Regist
 import { resolveDialogs } from './dialog-components.ts';
 import BenchRenameDialog from '../pages/BenchRenameDialog.tsx';
 
+import BenchLinkDialog from '../pages/BenchLinkDialog.tsx';
+
 export type DialogComponent = React.ComponentType<{ readonly state: DialogState<unknown>; readonly dialog: RegisteredDialog<unknown> }>;
 
 /** 对话框 id → 组件。清单在 dialog-plan.ts 的 BUILTIN_DIALOGS，两边要对得上（单测核）。 */
 export const DIALOG_COMPONENTS: Readonly<Record<string, DialogComponent>> = Object.freeze({
   'bench-rename': BenchRenameDialog as DialogComponent,
+  'bench-link': BenchLinkDialog as DialogComponent,
 });
 
 function DialogSlot({ dialog }: { readonly dialog: RegisteredDialog<unknown> }) {
