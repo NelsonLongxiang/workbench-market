@@ -128,7 +128,8 @@ with sync_playwright() as p:
     pg.route(cockpit_url, revoke_edit)
     with pg.expect_response(cockpit_url):
         pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
-    pg.locator('.wm-cockpit-readonly').wait_for()
+    pg.get_by_test_id('ck-edit').wait_for(state='detached')
+    pg.get_by_test_id('ck-arrange').wait_for()
     pg.wait_for_selector('[data-testid=ck-bv-manage-panel]', state='detached')
     check('同页撤权：关闭已打开的数据视图对话框并隐藏编辑入口',
           pg.url == f'{M}/cockpit/{CK}' and pg.locator('[data-testid=ck-edit]').count() == 0)
