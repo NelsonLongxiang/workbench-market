@@ -1,0 +1,7 @@
+{
+  "id": "mcp-grants-editor",
+  "url": "/mcp-gateways",
+  "layout": "shell",
+  "click": "[data-testid=mcp-grants-edit]",
+  "expect": "[role=dialog]:has-text(\"授权编辑：shot-gate-grants\") [role=combobox]:visible"
+}

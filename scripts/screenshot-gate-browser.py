@@ -262,6 +262,8 @@ with sync_playwright() as p:
                 print('  ! 没画完（%d 毫秒内转圈或骨架屏未退）：%s@%s' % (SETTLE_MS, page['id'], vp['id']))
             if page.get('pre_click'):
                 pg.locator(page['pre_click']).click()
+            if page['id'] == 'mcp-grants-editor':
+                pg.locator('[data-testid=mcp-grants-edit]').first.wait_for(state='visible')
             if page.get('click'):  # 对话框这类「点了才出现」的画面：截前点一下，等它画完（弹窗有展开动画）
                 pg.locator(page['click']).first.click()
                 pg.wait_for_timeout(900)
