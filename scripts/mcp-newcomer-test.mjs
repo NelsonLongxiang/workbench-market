@@ -104,6 +104,13 @@ try {
     // 有意改了参数表的工具：去掉这次加的那一处，应当和基准一字不差；放回基准时用现在的那一项
     // dataset_query：查询描述加了 current_only（公共区的数据集只取每条更正链最新那行）
     // view_put：从历史基准到当下已新增 records、dag、gantt 和 flow（若流程图已合入）。
+    const withoutWriteRollback = (tool) => {
+      const { properties, required } = tool.input_schema;
+      if (properties.rollback?.type !== 'boolean' || required.includes('rollback')) return null;
+      const previous = JSON.parse(J(tool));
+      delete previous.input_schema.properties.rollback;
+      return previous;
+    };
     const CHANGED = {
       access_info: (t) => {
         const c = JSON.parse(J(t));
@@ -168,6 +175,9 @@ try {
         delete c.input_schema.properties.definition.properties.columns.items.properties.ref;
         return c;
       },
+      // #1456：追加和按主键更新只增加可选的 rollback 布尔参数。
+      dataset_upsert: withoutWriteRollback,
+      dataset_append: withoutWriteRollback,
       view_put: (t) => {
         const c = JSON.parse(J(t));
         c.input_schema.properties.doc.description = c.input_schema.properties.doc.description
