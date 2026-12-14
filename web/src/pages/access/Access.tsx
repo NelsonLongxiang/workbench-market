@@ -8,7 +8,7 @@
  * /api/auth/me 带的本人角色显示「你的权限」，下面一句别人的权限谁能看。
  * 判断逻辑在 web/src/access-view.ts（有单测）。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Alert, App, Button, Empty, Input, Modal, Skeleton, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -23,6 +23,9 @@ import {
   supersededCloseReason, migrationCloseReason, closurePendingOf, nonHumanAccessOf, accessHeaderCount,
 } from '../../access-view';
 import type { AccessGroup, AccessTab, Grant, NonHumanAiStaffView, NonHumanNodeView, Principal, RoleInfo, SourceResult, Tone } from '../../access-view';
+
+import { useDialog } from '../../cordis-shell/ShellContext';
+import type { DialogState, RegisteredDialog } from '../../cordis-shell/dialog-plan';
 
 const TAG: Record<Tone, string> = { success: 'success', warning: 'warning', danger: 'error', default: 'default' };
 const ok = (r: SourceResult | null) => !!r && r.status >= 200 && r.status < 300;
@@ -78,6 +81,13 @@ function PendingCard({ g, who, kind, role, by, scope, approval, onDone }: { g: G
 
 type RevokeTarget = { grant: Grant; defaultReason?: string; titlePrefix?: string };
 
+type RevokeParams = { target: RevokeTarget; people: Map<string, Principal>; roles: Map<string, RoleInfo>; onDone: () => void };
+
+export function AccessRevokeDialog({ state, dialog }: { state: DialogState<RevokeParams>; dialog: RegisteredDialog<RevokeParams> }) {
+  if (!state.open || !state.params) return null;
+  return <RevokeGrant key={state.params.target.grant.id} {...state.params} onClose={dialog.close} />;
+}
+
 function RevokeGrant({ target, people, roles, onClose, onDone }: { target: RevokeTarget; people: Map<string, Principal>; roles: Map<string, RoleInfo>; onClose: () => void; onDone: () => void }) {
   const { grant, defaultReason = '', titlePrefix = '收回授予' } = target;
   const { message } = App.useApp();
@@ -112,7 +122,11 @@ export default function Access() {
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
   const [roleSel, setRoleSel] = useState<string | null>(null);
-  const [revoking, setRevoking] = useState<RevokeTarget | null>(null);
+  const { show, close } = useDialog<RevokeParams>('access-revoke');
+  const admin = useSyncExternalStore(subscribeAdminToken, adminActive, () => false);
+  const canRevoke = admin && !src.limited && ok(src.grants);
+  useEffect(() => { if (!canRevoke) close(); }, [canRevoke, close]);
+  useEffect(() => () => close(), [tab, close]);
 
   const reload = useCallback(() => setTick((n) => n + 1), []);
   useEffect(() => subscribeAdminToken(reload), [reload]);
@@ -137,6 +151,7 @@ export default function Access() {
   const grants = useMemo(() => (ok(src.grants) ? grantsOf(src.grants!.body) : []), [src]);
   const people = useMemo<Map<string, Principal>>(() => (ok(src.principals) ? indexPrincipals(src.principals!.body) : new Map()), [src]);
   const roles = useMemo<Map<string, RoleInfo>>(() => (ok(src.roles) ? rolesOf(src.roles!.body) : new Map()), [src]);
+  const setRevoking = (target: RevokeTarget) => show({ target, people, roles, onDone: reload });
   const matrix = useMemo(() => (ok(src.matrix) ? matrixOf(src.matrix!.body) : null), [src]);
   const nonHuman = useMemo(() => (ok(src.nonHuman) ? nonHumanAccessOf(src.nonHuman!.body) : null), [src]);
   const pending = pendingGrants(grants);
@@ -194,7 +209,7 @@ export default function Access() {
         : group.superseded.has(g.id)
           ? <Tag color="blue" data-testid="acc-superseded">已由领域负责人接替（#{group.superseded.get(g.id)}）</Tag>
           : null}{closing.has(g.id) && <Tag color="warning" data-testid="acc-closure-pending">{closing.get(g.id) === 'migration' ? '待收口：迁移补的' : '待收口'}</Tag>}</> },
-      { title: '操作', key: 'revoke', width: 96, render: (_v, g) => group.superseded.has(g.id)
+      { title: '操作', key: 'revoke', width: 96, render: (_v, g) => !canRevoke ? null : group.superseded.has(g.id)
         ? <Button size="small" danger onClick={() => setRevoking({ grant: g, defaultReason: supersededCloseReason(group.superseded.get(g.id)!), titlePrefix: '收口旧部门负责人授予' })} data-testid="acc-close-dept-lead">一键收口</Button>
         : closing.get(g.id) === 'migration'
           ? <Button size="small" danger onClick={() => setRevoking({ grant: g, defaultReason: migrationCloseReason(group.covered.get(g.id)!), titlePrefix: '收口迁移补的授予' })} data-testid="acc-close-migration">一键收口</Button>
@@ -360,7 +375,6 @@ export default function Access() {
       {loading ? <Skeleton active /> : tab === 'people' ? peopleTab : tab === 'accounts'
         ? (src.limited ? <Alert className="wm-acc-alert" type="warning" showIcon message="账号只有管理员能看、能管。" data-testid="acct-limited" /> : <AccountsTab key={tick} />)
         : rolesTab}
-      {revoking && <RevokeGrant target={revoking} people={people} roles={roles} onClose={() => setRevoking(null)} onDone={reload} />}
     </WmPage>
   );
 }

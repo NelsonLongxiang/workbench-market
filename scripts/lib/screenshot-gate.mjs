@@ -25,6 +25,7 @@ export const PAGES = Object.freeze([
   { id: 'home', url: '/', layout: 'shell' },
   { id: 'team', url: '/team', layout: 'shell' },
   { id: 'access', url: '/access', layout: 'shell' },
+  { id: 'access-revoke', url: '/access', layout: 'shell', person: true, pre_click: '[data-testid=acc-people-table] .ant-table-row-expand-icon', click: '[data-testid=acc-revoke]', expect: '[role=dialog] [aria-label="收回理由"]' },
   { id: 'market', url: '/market', layout: 'shell' },
   { id: 'work-items', url: '/work-items', layout: 'shell' },
   { id: 'lifecycle', url: '/lifecycle', layout: 'shell' },
