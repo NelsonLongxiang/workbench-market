@@ -376,6 +376,8 @@ jobs:
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: pnpm/action-setup@v4
         with:
           version: 11.28.5
@@ -384,13 +386,26 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # #1532 变异测试按路径选：只在 pull_request 事件下列出改动文件交给变异脚本；push / schedule / 手动不生成清单 → 脚本全量。
+      # 默认全量的规则在 scripts/lib/identity-mutation-scope.mjs（分不出类、碰共享层、读不到清单都全量）。
+      - name: 列出本 PR 的改动文件（#1532：变异测试按路径选；main 每次全量）
+        if: github.event_name == 'pull_request'
+        run: |
+          if ! git rev-parse --verify HEAD^2 >/dev/null || ! git diff --no-renames --name-only -z HEAD^1 HEAD > identity-changed-files.txt; then
+            : > identity-changed-files.txt
+          fi
       - name: 身份接缝与主体（契约单测·主体服务单测·主体标识规范化（NFKC_Casefold）全部码位对照 Unicode 属性、成批过主体服务·飞书登录与市场会话对抗组（本机假飞书：state 伪造与重放、next 外跳、换令牌失败、用户标识缺失或被篡改、停用注销过期即失效）·离职即时失效对抗组（通讯录事件验签与重放、对账补漏）·假提供方对抗组：缺省/登录门/登录中继/中继加登录门四个实例上的拒绝例与合法对照，停用一个主体各入口立即不认、恢复立即照常·部门读写（登录的人读、管理员写、dept:<部门标识> 只认部门表里有的）·夹具只在测试环境可用·变异测试逐个改坏必须变红；不访问任何外部系统）
         run: |
           # 套件按脚本开头的 `// ci-suite: identity` 自动收集（scripts/ci-suite.mjs），新增身份测试只在脚本里写这一行，不改这里，免得多个 PR 改同一行冲突
           node scripts/ci-suite.mjs identity > identity-suites.log 2>&1 &
           suites=$!
           set +e
-          node scripts/identity-seam-mutation.mjs --jobs 2
+          # #1532：PR 按路径选、main 全量。pull_request 事件带 --select-from；别的事件没有清单文件，不传即全量
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            node scripts/identity-seam-mutation.mjs --jobs 2 --select-from identity-changed-files.txt
+          else
+            node scripts/identity-seam-mutation.mjs --jobs 2
+          fi
           mutation=$?
           wait "$suites"
           rc=$?
@@ -457,6 +472,8 @@ jobs:
         run: node scripts/ci-run-block-test.mjs
       - name: CI 套件自动收集单测（scripts/ci-suite.mjs：归属标记怎么认·收集不到就失败·身份套件存量基线一个不能少）
         run: node scripts/ci-suite-test.mjs
+      - name: 变异测试按路径选的单测（#1532：默认全量·碰共享层全量·分不出类全量·只有明确无关才缩·清单读不到全量·规则自己会红）
+        run: node scripts/identity-mutation-scope-test.mjs
       - name: Build identity and local dev fallback (#1230)
         run: node --test scripts/build-info-test.mjs
       - name: tsc (web)
