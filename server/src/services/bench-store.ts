@@ -318,6 +318,7 @@ export class BenchStore {
   append(...a: Parameters<Core['append']>): ReturnType<Core['append']> { return this.rpc('append', a); }
   grantRows(...a: Parameters<Core['grantRows']>): ReturnType<Core['grantRows']> { return this.rpc('grantRows', a); }
   upsert(...a: Parameters<Core['upsert']>): ReturnType<Core['upsert']> { return this.rpc('upsert', a); }
+  undoWrite(...a: Parameters<Core['undoWrite']>): ReturnType<Core['undoWrite']> { return this.rpc('undoWrite', a); }
   deleteRows(...a: Parameters<Core['deleteRows']>): ReturnType<Core['deleteRows']> { return this.rpc('deleteRows', a); }
   snapshot(...a: Parameters<Core['snapshot']>): ReturnType<Core['snapshot']> { return this.rpc('snapshot', a); }
   snapshots(...a: Parameters<Core['snapshots']>): ReturnType<Core['snapshots']> { return this.rpc('snapshots', a); }

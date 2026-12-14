@@ -83,8 +83,8 @@ try {
       const db = benchDb(slugOf('a'));
       const w = writes(db), im = images(db);
       const mine = im.filter((x) => x.write_id === w[1].id);
-      ok('B1 更新这一批记下已有的 id=1 的整行旧值', mine.length === 1 && mine[0].key[0] === 1 && JSON.stringify(mine[0].row) === JSON.stringify([1, 10, 'first']), mine);
-      ok('B2 同批新插入的行不记前像（它没有旧值）', !mine.some((x) => x.key[0] === 3), mine);
+      ok('B1 更新这一批记下已有的 id=1 的整行旧值', mine.length === 2 && mine[0].key[0] === 1 && JSON.stringify(mine[0].row) === JSON.stringify([1, 10, 'first']), mine);
+      ok('B2 同批新增行用 null 前像标记，供整批撤销', mine.some((x) => x.key[0] === 3 && x.row === null), mine);
       ok('B3 前像挂在更新这一次的 bs_writes.id 上，不串到追加那次', mine.every((x) => x.write_id === w[1].id) && w[1].op === 'upsert', { writes: w, images: im });
       ok('B4 应答照常报改了几行、加了几行', up.updated === 1 && up.inserted === 1 && up.snapshot_id === undefined, up);
       ok('B5 追加那批的前像原样还在（没被后来的写入动）', im.filter((x) => x.write_id === w[0].id).length === 2);
@@ -324,8 +324,38 @@ try {
       }
     }
 
-    // 进程内的库不在 bench-stores 目录下，Z 的计数不变
-    ok('Z 没有留下多余的库文件', readdirSync(join(DATA, 'bench-stores')).filter((f) => f.endsWith('.sqlite')).length === 8, readdirSync(join(DATA, 'bench-stores')));
+    // J 混合批次整体撤销、后续无关写入、同键冲突和重复请求
+    {
+      const store = await benchStore(slugOf('undo'));
+      await store.defineDataset(DS, ctx());
+      await store.append('orders', [{ id: 1, amount: 10, note: '原值' }], ctx());
+      const batch = await store.upsert('orders', [{ id: 1, amount: 11 }, { id: 2, amount: 20 }], ctx());
+      await store.append('orders', [{ id: 3, amount: 30 }], ctx());
+      const result = await store.undoWrite('orders', batch.write_id, ctx('undo-operator'));
+      const { rows } = await store.query({ dataset: 'orders', sort: [{ col: 'id' }] });
+      ok('J1 恢复更新行、删除本批新增行并保留无关写入', result.undo_of === batch.write_id && result.updated === 1 && result.deleted === 1
+        && rows.length === 2 && rows[0].id === 1 && rows[0].amount === 10 && rows[0].note === '原值' && rows[1].id === 3, { rows, result });
+      const db = benchDb(slugOf('undo'));
+      try {
+        const audit = db.prepare('SELECT op, actor, result FROM bs_writes WHERE id = ?').get(result.write_id);
+        ok('J2 撤销独立留痕，关联原批次和操作者', audit?.op === 'undo' && audit.actor === 'undo-operator' && JSON.parse(audit.result).undo_of === batch.write_id, audit);
+      } finally { db.close(); }
+      const repeated = await store.undoWrite('orders', batch.write_id, ctx()).catch((e) => e);
+      ok('J3 重复撤销返回冲突', repeated.code === 'conflict', String(repeated));
+      const target = await store.append('orders', [{ id: 4, amount: 40 }, { id: 5, amount: 50 }], ctx());
+      const later = await store.upsert('orders', [{ id: 5, amount: 51 }], ctx());
+      const conflict = await store.undoWrite('orders', target.write_id, ctx()).catch((e) => e);
+      const after = await store.query({ dataset: 'orders', sort: [{ col: 'id' }] });
+      ok('J4 同键后续写入指明冲突批次、整批不撤销', conflict.code === 'conflict' && conflict.details?.includes('冲突批次 #' + later.write_id)
+        && after.rows.some((r) => r.id === 4) && after.rows.some((r) => r.id === 5 && r.amount === 51), { conflict, rows: after.rows });
+      const unprovable = await store.append('orders', [{ id: 6, amount: 60 }], ctx());
+      await store.deleteRows('orders', [{ id: 3 }], ctx());
+      const missing = await store.undoWrite('orders', unprovable.write_id, ctx()).catch((e) => e);
+      ok('J5 后续批次缺前像时拒绝撤销', missing.code === 'conflict' && /缺少完整/.test(missing.message), String(missing));
+    }
+
+    // 进程内的库不在 bench-stores 目录下
+    ok('Z 没有留下多余的库文件', readdirSync(join(DATA, 'bench-stores')).filter((f) => f.endsWith('.sqlite')).length === 9, readdirSync(join(DATA, 'bench-stores')));
 
 } catch (e) {
   fail++; console.log(`  ✗ 测试中途抛错（前面的断言没有接住）：${brief({ code: e.code, message: e.message, details: e.details, cause: e.cause?.message })}`);

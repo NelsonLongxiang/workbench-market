@@ -54,7 +54,7 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['datasets', 'read'], ['datasetVersions', 'read'], ['snapshots', 'read'], ['query', 'read'], ['getView', 'read'],
   ['viewVersions', 'read'], ['diffViews', 'read'], ['changes', 'read'], ['writes', 'read'], ['renderView', 'read'], ['changeCursor', 'read'], ['tableExport', 'read'], ['tableRow', 'read'],
   ['grantRows', 'read'],
-  ['defineDataset', 'write'], ['describeDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'],
+  ['defineDataset', 'write'], ['describeDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'], ['undoWrite', 'write'],
   ['snapshot', 'write'], ['restore', 'write'], ['putView', 'write'], ['rollbackView', 'write'], ['backupTo', 'write'], ['submitForm', 'write'],
   ['updateCell', 'write'], ['dropDataset', 'write'], ['retirePurge', 'write'],
   ['varsList', 'read'], ['varGet', 'read'], ['varCount', 'read'], ['varsDigest', 'read'],
@@ -113,7 +113,7 @@ const WRITE_ROLLBACK_LIMITS = { rows: 10_000, bytes: 4 * 1024 * 1024, perDataset
 const PROV_TEXT_RE = /^[\x21-\x7e]{1,128}$/;
 /** #1456：一行前像。key 是主键值（按数据集定义的主键列序），row 是整行旧值（按列定义序）；新插入的行 row 为 null */
 export type RowImage = { op: string; key: unknown[]; row: unknown[] | null; seq: number };
-export type WriteResult = { dataset: string; op: string; rows: number; row_count: number; data_bytes?: number; snapshot_id?: number; rollback?: boolean; rollback_note?: string; inserted?: number; updated?: number; deleted?: number; duplicate?: boolean; ids?: number[] };
+export type WriteResult = { write_id?: number; undo_of?: number; dataset: string; op: string; rows: number; row_count: number; data_bytes?: number; snapshot_id?: number; rollback?: boolean; rollback_note?: string; inserted?: number; updated?: number; deleted?: number; duplicate?: boolean; ids?: number[] };
 export type DatasetInput = { name: string; title?: string; description?: string; columns: { name: string; type: string; label?: string; required?: boolean; values?: Record<string, string>; auto?: boolean; format?: unknown; scale?: unknown; detail_only?: unknown; ref?: unknown; lineage?: unknown }[]; key?: string[] };
 export type ViewVersion = { version: number; sha256: string; author: string; note: string; at: number; active: boolean };
 export type BenchChange = { kind: string; bench: string; target: string; from: number; to: number; actor: string; at: number };
@@ -1284,11 +1284,12 @@ export class BenchStoreCore {
     const body = sha256(canonical(rollback ? [ds.name, op, payload, true] : [ds.name, op, payload]));
     const scopedKey = ctx.idemKey ? `${ctx.idemActor ?? c.actor}\n${ctx.idemKey}` : null;
     if (scopedKey) {
-      const prev = await this.conn.all('SELECT dataset, op, body_sha256, result FROM bs_writes WHERE idem_key = ?', [scopedKey]);
+      const prev = await this.conn.all('SELECT id, dataset, op, body_sha256, result FROM bs_writes WHERE idem_key = ?', [scopedKey]);
       if (prev.length) {
         if (prev[0].body_sha256 !== body) throw new BenchError('conflict', '这个幂等键已经用在另一份内容上');
         // 重放：什么都没再写。插入、更新、删除的行数都是 0（不能一边说 inserted 1 一边说 duplicate）；第一次分配的主键照旧带回
-        const first = JSON.parse(String(prev[0].result)) as WriteResult;
+        const { undo_fence: _fence, ...first } = JSON.parse(String(prev[0].result)) as WriteResult & { undo_fence?: DatasetFence };
+        first.write_id = Number(prev[0].id);
         return { ...first, ...(first.inserted !== undefined ? { inserted: 0 } : {}), ...(first.updated !== undefined ? { updated: 0 } : {}), ...(first.deleted !== undefined ? { deleted: 0 } : {}), duplicate: true };
       }
     }
@@ -1313,8 +1314,10 @@ export class BenchStoreCore {
       res.rollback_note = `写前快照 #${point.id}。数据集再次写入后，本退回点失效`;
     }
     // RETURNING id：和快照取编号同一写法，两种库都认（conn.run 的返回里没有自增号）
+    const undoFence = await this.datasetStamp(ds.name);
     const w = await this.conn.all('INSERT INTO bs_writes (dataset, op, idem_key, body_sha256, row_count, actor, at, result) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
-      [ds.name, op, scopedKey, body, res.rows, c.actor, c.at, JSON.stringify(res)]);
+      [ds.name, op, scopedKey, body, res.rows, c.actor, c.at, JSON.stringify({ ...res, undo_fence: undoFence })]);
+    res.write_id = Number(w[0].id);
     await this.saveRowImages(images, Number(w[0].id), res);
     const max = await this.conn.all('SELECT MAX(id) AS m FROM bs_writes');
     const floor = Number(max[0].m ?? 0) - BENCH_LIMITS.writeLog;
@@ -1336,11 +1339,13 @@ export class BenchStoreCore {
     for (const item of payload) {
       if (!isObj(item)) continue;
       const r = item as Record<string, unknown>;
-      const key = ds.key.map((k) => r[k]);
-      if (key.some((v) => v === undefined || v === null)) continue;
+      const key = ds.key.map((k) => {
+        const value = coerceValue(ds.columns.find((c) => c.name === k)!.type, r[k]);
+        return 'error' in value ? null : value.value;
+      });
+      if (key.some((v) => v === null)) continue;
       const where = ds.key.map((k) => physCol(k) + ' = ?').join(' AND ');
       const hit = op === 'upsert' ? await this.conn.all(`SELECT ${cols} FROM ${tbl} WHERE ${where}`, key as (string | number)[]) : [];
-      if (op === 'upsert' && !hit.length) continue;
       out.push({ op, key, row: hit.length ? (Object.values(hit[0]) as unknown[]) : null, seq: out.length });
     }
     return out;
@@ -1575,6 +1580,64 @@ export class BenchStoreCore {
       });
     });
   }
+  /** 在同一写事务核对历史并恢复原行。历史缺口一律拒绝。 */
+  undoWrite(name: string, writeId: number, ctx: WriteCtx) {
+    return this.tx(async () => {
+      if (!Number.isSafeInteger(writeId) || writeId < 1) throw new BenchError('invalid', '批次号须为正整数');
+      if (this.conn.dialect !== 'sqlite') throw new BenchError('unsupported', '当前台库不支持批次撤销');
+      const ds = await this.needOpen(name, '撤销写入');
+      if (!ds.key.length) throw new BenchError('unsupported', '撤销需要数据集有主键');
+      const current = await this.datasetStamp(name);
+      const history = await this.conn.all('SELECT id, op, row_count, result FROM bs_writes WHERE dataset = ? AND id >= ? ORDER BY id', [name, writeId]);
+      if (Number(history[0]?.id) !== writeId) throw new BenchError('not_found', '找不到该数据集的写入批次');
+      const records = history.map((r) => JSON.parse(String(r.result)) as WriteResult & { undo_fence?: DatasetFence });
+      if (!records.every((r, i) => r.undo_fence?.id === current.id && r.undo_fence.generation === current.generation
+        && r.undo_fence.revision === current.revision - (records.length - 1 - i))) {
+        throw new BenchError('conflict', '数据集结构或写入历史已变化，无法安全撤销');
+      }
+      if (records.some((r) => r.undo_of === writeId)) throw new BenchError('conflict', '该批次已经撤销');
+      if (!['append', 'upsert', 'cell-update'].includes(String(history[0].op))) throw new BenchError('unsupported', '该批次不支持逐行撤销');
+      // 前像表惰性创建。存在性检查不创建表，也不改变保留设置。
+      const present = await this.conn.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bs_row_images'");
+      if (!present.length) throw new BenchError('conflict', '该批次没有可用前像');
+      const load = async (batch: Record<string, unknown>) => {
+        const images = (await this.conn.all('SELECT key, row FROM bs_row_images WHERE write_id = ? ORDER BY seq', [batch.id])).map((r) => ({
+          key: JSON.parse(String(r.key)) as (string | number)[], row: JSON.parse(String(r.row)) as (string | number | null)[] | null,
+        }));
+        if (!images.length || images.length !== Number(batch.row_count) || new Set(images.map((r) => canonical(r.key))).size !== images.length) {
+          throw new BenchError('conflict', '批次 #' + batch.id + ' 缺少完整的行前像，无法安全撤销');
+        }
+        return images;
+      };
+      const original = await load(history[0]);
+      const keys = new Set(original.map((r) => canonical(r.key)));
+      for (const later of history.slice(1)) {
+        const changes = await load(later);
+        if (changes.some((r) => keys.has(canonical(r.key)))) throw new BenchError('conflict', '目标行已被后续批次 #' + later.id + ' 改过', ['冲突批次 #' + later.id]);
+      }
+      return this.logged(ds, 'undo', { write_id: writeId }, ctx, async () => {
+        const table = physTable(name), cols = ds.columns.map((c) => c.name);
+        const where = ds.key.map((k) => physCol(k) + ' = ?').join(' AND ');
+        let deleted = 0, updated = 0;
+        const images: RowImage[] = [];
+        for (const item of original) {
+          const old = (await this.conn.all(`SELECT ${cols.map(physCol).join(', ')} FROM ${table} WHERE ${where}`, item.key))[0];
+          if (!old) throw new BenchError('conflict', '待撤销的行已不存在');
+          images.push({ op: 'undo', seq: images.length, key: item.key, row: Object.values(old) });
+          if (item.row === null) {
+            deleted += await this.conn.run(`DELETE FROM ${table} WHERE ${where}`, item.key);
+          } else {
+            await this.checkRefs(ds, [{ cols, vals: item.row }]);
+            updated += await this.conn.run(`UPDATE ${table} SET ${cols.map((c) => physCol(c) + ' = ?').join(', ')} WHERE ${where}`, [...item.row, ...item.key]);
+            await this.verifyRefGroups(ds, [{ key: item.key, cols, row: null }]);
+          }
+        }
+        await this.verifyLineage(ds);
+        return { dataset: name, op: 'undo', undo_of: writeId, rows: original.length, row_count: 0, deleted, updated, row_images: images };
+      });
+    });
+  }
+
   /** 按主键删行；破坏性操作，删之前先留快照。给的主键一行也没对上：什么都不删，也不留快照 */
   deleteRows(name: string, input: unknown, ctx: WriteCtx) {
     return this.tx(async () => {

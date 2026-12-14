@@ -393,6 +393,12 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
         return await s[op](req.params.name, body, { ...ctxOf(req, actor, req.query.note), rollback: rollback === 'true' });
       } finally { bigBodyRelease(); }
     }));
+  app.post('/api/bench-views/:bench/datasets/:name/writes/:writeId/undo', { action: 'bench-store.rows-write', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.rows-write', (req, _res, s, actor) => {
+    const rawId = req.params.writeId;
+    const id = typeof rawId === 'string' && /^[1-9]\d*$/.test(rawId) ? int(Number(rawId)) : undefined;
+    if (id === undefined) throw new BenchError('invalid', '批次号须为正整数');
+    return s.undoWrite(req.params.name, id, ctxOf(req, actor, req.body?.note));
+  }));
   app.post('/api/bench-views/:bench/query', { action: 'bench-store.query', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.query', (req, _res, s) => {
     const b = (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}) as { query?: unknown; params?: unknown };
     return s.query(b.query, b.params && typeof b.params === 'object' && !Array.isArray(b.params) ? b.params as Record<string, unknown> : {});
