@@ -214,6 +214,7 @@
       "POST /api/work-items  -> work-items.create  write  （状态码不代表授权：按请求判：登录的人建事项；带了领域时按这个领域的授予判（属主、管理层、领域成员），是对象范围的规则）  （没认出人回 401）；细分：area.trigger  write（在领域里触发任务：请求带了领域时，按领域的授予判）",
       "GET /api/work-items/:id  -> work-item.read  read  （没认出人回 401）",
       "GET /api/work-items/:id/verify  -> work-item.verify-read  read  （没认出人回 401）",
+      "POST /api/work-items/:id/verify/bench  -> work-item.verify-bench-bind  write  （状态码不代表授权：按事项判：看得到事项、且在目标台上有挂判据的按台授权；只认会话认出的人）  （没认出人回 401）",
       "POST /api/work-items/:id/verify/spec  -> work-item.verify-spec-submit  write  （状态码不代表授权：按事项判：挂候选是承接团队的负责人，确认是确认人名单（缺省属主）且不是挂者；只认会话认出的人）  （没认出人回 401）",
       "POST /api/work-items/:id/verify/spec/:bindingId/confirm  -> work-item.verify-spec-confirm  write  （状态码不代表授权：按事项判：挂候选是承接团队的负责人，确认是确认人名单（缺省属主）且不是挂者；只认会话认出的人）  （没认出人回 401）",
       "POST /api/work-items/:id/verify/manifests  -> work-item.verify-manifest-freeze  write  （状态码不代表授权：按事项判：承接团队负责人或具事项 verify 业务验收权的人在 ready 时冻结；每份报告另按调用方 bench-store.report-read 核原读权；只认会话认出的人）  （没认出人回 401）",

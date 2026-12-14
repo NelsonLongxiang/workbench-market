@@ -1613,9 +1613,29 @@ CREATE TABLE IF NOT EXISTS work_item_verify_run_refs (
 );
 CREATE INDEX IF NOT EXISTS idx_wi_verify_runs_item ON work_item_verify_run_refs (item_id, created_at DESC);
 `);
+// #941 收口①：显式绑定的验收台（只增）。没有可核验来源台的普通事项由有权人在这里绑一次；换绑是追加新一行，取最新一行。
+//   台标识以 bench_views 为准：台删掉以后这一行留着，但解析不到台，三项操作随之关闭（不回落到别的台）。
+db.exec(`
+CREATE TABLE IF NOT EXISTS work_item_verify_benches (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_id TEXT NOT NULL REFERENCES work_items (id),
+  bench TEXT NOT NULL,
+  bound_by TEXT NOT NULL CHECK (bound_by GLOB 'user:?*'),
+  bound_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wi_verify_benches_item ON work_item_verify_benches (item_id, seq DESC);
+CREATE TRIGGER IF NOT EXISTS wi_verify_benches_no_update BEFORE UPDATE ON work_item_verify_benches
+  BEGIN SELECT RAISE(ABORT, 'work_item_verify_benches 验收台绑定只增不改'); END;
+CREATE TRIGGER IF NOT EXISTS wi_verify_benches_no_delete BEFORE DELETE ON work_item_verify_benches
+  BEGIN SELECT RAISE(ABORT, 'work_item_verify_benches 验收台绑定只增不删'); END;
+CREATE TRIGGER IF NOT EXISTS wi_verify_benches_no_replace BEFORE INSERT ON work_item_verify_benches
+  WHEN EXISTS (SELECT 1 FROM work_item_verify_benches WHERE seq = NEW.seq)
+  BEGIN SELECT RAISE(ABORT, 'work_item_verify_benches 验收台绑定只增不改'); END;
+`);
 // #941 分片 3b（§7.5）：run 引用补触发人与幂等键。旧库补列只补一次（addColumnIfMissing，两进程同时升级也不会撞 duplicate column）；
 // 幂等键的部分唯一索引用 IF NOT EXISTS 兜底，新库与升级库同一形状。
 addColumnIfMissing('work_item_verify_run_refs', "run_by TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('work_item_verify_run_refs', "bench TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('work_item_verify_run_refs', "idempotency_key TEXT NOT NULL DEFAULT ''");
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_wi_verify_runs_idem ON work_item_verify_run_refs (item_id, idempotency_key) WHERE idempotency_key <> ''");
 
@@ -3080,6 +3100,7 @@ export const APPEND_ONLY_TRIGGERS: readonly string[] = [
   'report_governance_audit_no_update',
   'report_governance_audit_no_replace',
   'wi_verify_manifests_no_update', 'wi_verify_manifests_no_delete', 'wi_verify_manifests_no_replace',
+  'wi_verify_benches_no_update', 'wi_verify_benches_no_delete', 'wi_verify_benches_no_replace',
   'report_governance_no_delete', 'report_governance_transition',
   'person_delegations_no_delete', 'person_delegations_no_replace',
   'person_delegation_events_no_update', 'person_delegation_events_no_delete', 'person_delegation_events_no_replace',

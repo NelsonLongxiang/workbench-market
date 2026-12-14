@@ -228,6 +228,14 @@ try {
   };
   await activateGrant({ principal: sysId, role: 'owner', scope: '*' });
   await activateGrant({ principal: sysId, role: 'management', scope: '*' });
+  // #941 收口①：复跑按台授予。建一张合成台，建事项的 alpha 在台上有写授予，事项建好后显式绑定
+  const benchSlug = 'verify-run-bench';
+  await activateGrant({ principal: 'user:alpha', role: 'dept-member', scope: 'bench:' + benchSlug });
+  // 台面拒管理口令：admin 会话（主体是 sysId）已持属主授予，只带 cookie 登录建台
+  {
+    const made = await call('POST', '/api/bench-views', { ...bvActor(SESSIONS.admin), body: { slug: benchSlug, title: '合成验收台' } });
+    assert.ok(made.status === 201, 'bench create failed: ' + made.text);
+  }
   // 承接团队要可分配：建一条到 dsh/canvas/team-a 的路由绑定（3a 同款做法）
   const bindRes = await call('POST', '/api/bindings', {
     ...browser(SESSIONS.admin),
@@ -252,6 +260,11 @@ try {
     assert.equal(r.status, 201, 'item create failed: ' + r.text);
     const id = r.body.item_id;
     assert.ok(id, 'missing item_id: ' + r.text);
+    // #941 收口①：事项没有可核验来源台，由 alpha（在台上有写授予）显式绑定
+    {
+      const b = await call('POST', `/api/work-items/${id}/verify/bench`, { ...browser(SESSIONS.alpha), body: { bench: benchSlug } });
+      assert.ok(b.status === 201, 'bind verify bench failed: ' + b.text);
+    }
     if (state === 'ready') {
       const cur = q('SELECT state FROM work_items WHERE id = ?', id)[0].state;
       execSql(`INSERT INTO work_item_log (item_id, fact, fact_source, fact_id, from_state, to_state, actor, detail)
@@ -260,6 +273,23 @@ try {
     }
     return id;
   };
+
+  {
+    const id = await mk('验收台失效');
+    const auth = browser(SESSIONS.alpha);
+    const path = `/api/work-items/${id}/verify`;
+    const before = await call('GET', path, auth);
+    assert.equal(before.body?.actions?.run_verify, true);
+    execSql("INSERT INTO work_item_verify_benches (item_id, bench, bound_by, bound_at) VALUES (?, 'synthetic-deleted-bench', 'user:alpha', datetime('now'))", id);
+    const view = await call('GET', path, auth);
+    assert.equal(view.status, 200);
+    assert.equal(view.body.bench.status, 'deleted');
+    assert.equal(view.body.actions.run_verify, false);
+    assert.equal(view.body.actions.submit_spec, false);
+    assert.deepEqual(view.body.bench_grants, { spec: false, run: false, report: false });
+    const run = await call('POST', path + '/runs', { ...auth, body: {} });
+    check(run.status === 403 && run.body?.error === 'work_item_verify_bench_forbidden', '验收台失效时 GET 关闭三项台权限且 POST 拒绝复跑', run.body);
+  }
 
   const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
   const uploadAttachment = async (session, name, content) => {
@@ -348,6 +378,15 @@ try {
     check(run.body?.run?.archive_verified === true && /^[0-9a-f]{64}$/.test(run.body?.run?.archive_sha256 ?? ''), 'archive_verified=true 且带 64 位十六进制归档摘要', [run.body?.run?.archive_verified, run.body?.run?.archive_sha256]);
     check(run.body?.run?.adoption_status === 'evidence_only', 'adoption_status 恒 evidence_only（不采纳、不写事实）', run.body?.run?.adoption_status);
     check(run.body?.run?.failed_count === 0, 'failed_count 来自报告 summary.fail', run.body?.run?.failed_count);
+
+    const runRef = run.body.run.id;
+    check(q('SELECT bench FROM work_item_verify_run_refs WHERE id = ?', runRef)[0]?.bench === benchSlug, '运行引用记录服务端选定的验收台');
+    for (const [id, bench] of [['foreign-ref', 'other-bench'], ['legacy-ref', '']]) {
+      execSql("INSERT INTO work_item_verify_run_refs (id, item_id, binding_id, binding_revision, run_id, overall, created_at, bench) VALUES (?, ?, 'fixture', 1, ?, 'PASS', ?, ?)", id, itemId, id, new Date().toISOString(), bench);
+    }
+    const scoped = await call('GET', `/api/work-items/${itemId}/verify`, browser(SESSIONS.alpha));
+    check(scoped.status === 200 && scoped.body.runs.map(r => r.id).join() === runRef, '只返回当前台的运行引用', scoped.body.runs);
+    execSql("DELETE FROM work_item_verify_run_refs WHERE id IN ('foreign-ref', 'legacy-ref')");
 
     const calls = readCalls();
     const runCall = calls.find((c) => c.phase === 'run');

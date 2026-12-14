@@ -421,6 +421,14 @@ export default function WorkItem() {
             return <Card size="small" title={<Space size={6}><span>目标验收</span><Tag color={st.color}>{st.label}</Tag></Space>} data-testid="work-item-verify">
               <Flex vertical gap="small">
                 <Descriptions column={1} size="small" items={[
+                  ...(verifySummary.bench ? [{ key: 'bench', label: '验收台', children: <Space wrap>
+                    <span>{verifySummary.bench.title}</span>
+                    {verifySummary.bench.deleted && <Tag color="warning">台已失效</Tag>}
+                    {verifySummary.bench_grants?.spec && <Tag>挂判据</Tag>}
+                    {verifySummary.bench_grants?.run && <Tag>复跑</Tag>}
+                    {verifySummary.bench_grants?.report && <Tag>看报告</Tag>}
+                    {!verifySummary.bench.deleted && !Object.values(verifySummary.bench_grants ?? {}).some(Boolean) && <span>无验收授权</span>}
+                  </Space> }] : []),
                   { key: 'goal', label: '目标材料', children: <Space size={6} wrap><span>{verifyGoalLabel(verifySummary.goal.status)}</span>{verifySummary.goal.material_id && <Typography.Text copyable className="wm-num">{verifySummary.goal.material_id}</Typography.Text>}</Space> },
                   ...(shown ? [
                     { key: 'spec', label: '判据修订', children: <Space size={6} wrap><Typography.Text className="wm-num">{shown.spec_id} v{shown.spec_version} (r{shown.revision})</Typography.Text><Tag color={shown.provenance_verified ? 'success' : 'warning'}>{shown.provenance_verified ? '来源已核' : '来源未核'}</Tag></Space> },

@@ -652,7 +652,7 @@ try {
     const w = await call(s.base, 'POST', '/api/workbenches', { name: '回滚后新建', url: 'http://127.0.0.1:18555/', type: 'web' });
     const d = await call(s.base, 'POST', '/api/apps/syn-form/data', { data: { after: 'rollback' } }, { 'sec-fetch-site': 'same-origin' });
     const r = await call(s.base, 'POST', '/api/sop/runs', { slug: 'task-center', started_by: 'upgrade-smoke' }, { 'sec-fetch-site': 'same-origin' });
-    check(w.status === 201 && d.status === 201 && r.status === 201, `回滚：照常能写（新建工作台 ${w.status}、台数据 ${d.status}、开录入 ${r.status}）`);
+    check(w.status === 201 && d.status === 201 && r.status === 201, `回滚：照常能写（新建工作台 ${w.status}、台数据 ${d.status}、开录入 ${r.status}）`, [w.status, w.body, d.status, d.body].slice(0, 4));
     const v = await call(s.base, 'POST', '/api/vault/unlock', { password: VAULT_PASSWORD }); check(v.status === 200 && vaultEntries > 0 && v.body?.count === vaultEntries, '回滚：凭据库照常解得开');
   }
   await stopServer(s);

@@ -196,7 +196,7 @@ try {
   await activateGrant({ principal: sysId, role: 'management', scope: '*' });
   await cli('POST', '/api/areas', { id: 'dept-open', name: '合成开放领域' });
   await cli('POST', '/api/areas', { id: 'dept-secret', name: '合成保密领域' });
-  await activateGrant({ principal: 'user:alpha', role: 'area-lead', scope: 'area:dept-open' });
+  const alphaLeadGid = await activateGrant({ principal: 'user:alpha', role: 'area-lead', scope: 'area:dept-open' });
 
   // 准备两个台 + 跨领域模板 + 各生成 1 份真实冻结报告
   const tpl = {
@@ -512,9 +512,29 @@ try {
       '（读权）应答里不出现该台标识、报告 subject 与正文标记',
       leakText.slice(0, 200));
     // 正对照：对 bench-secret 有读权的管理层（会话认出的 person）读同一件事项，报告条目照给
-    const adminRead = await call('GET', `/api/work-items/${item1Id}/verify`, browser(SESSIONS.admin));
-    check(adminRead.status === 200 && JSON.stringify(adminRead.body).includes('bench-secret'),
-      '（读权正对照）有该台读权的人读同一事项，报告条目照给', adminRead.status);
+    // 正对照改为只持报告所在台的按台读权。读的人是建立人 alpha（看得到事项）：先撤掉它唯一的 area-lead 授予，
+    // 再只给 bench:bench-secret 的报告读权——除这一条按台授予外不持任何全局、部门授予。
+    const revokeGrant = (gid) => cli('POST', `/api/grants/${gid}/revoke`, { reason: '合成：撤回授予' });
+    // 绑定入口只认按台授予：管理层（management 角色）不覆盖挂判据动作，也要先有该台的按台授予
+    const binderGid = await activateGrant({ principal: sysId, role: 'dept-member', scope: 'bench:bench-secret' });
+    const bindSecret = await call('POST', `/api/work-items/${item1Id}/verify/bench`, { ...browser(SESSIONS.admin), body: { bench: 'bench-secret' } });
+    check(bindSecret.status === 201, '（准备）把事项验收台绑到报告所在台 bench-secret', [bindSecret.status, bindSecret.body]);
+    await revokeGrant(binderGid);
+    await revokeGrant(alphaLeadGid);
+    const ownGid = await activateGrant({ principal: 'user:alpha', role: 'dept-member', scope: 'bench:bench-secret' });
+    const ownRead = await call('GET', `/api/work-items/${item1Id}/verify`, browser(SESSIONS.alpha));
+    check(ownRead.status === 200 && JSON.stringify(ownRead.body).includes('bench-secret') && ownRead.body.latest_manifest?.items.some((e) => e.kind === 'report'),
+      '（读权正对照）只持报告所在台的按台读权：报告条目照给', [ownRead.status, ownRead.body.latest_manifest?.items]);
+    await revokeGrant(ownGid);
+    const noneRead = await call('GET', `/api/work-items/${item1Id}/verify`, browser(SESSIONS.alpha));
+    check(noneRead.status === 200 && noneRead.body.latest_manifest?.items.every((e) => e.kind !== 'report') && !JSON.stringify(noneRead.body.latest_manifest).includes(secretReport.subject) && !JSON.stringify(noneRead.body.runs).includes('bench-secret'),
+      '（读权负对照）撤回按台读权后：报告条目不给', noneRead.body.latest_manifest?.items);
+    // 跨台：只持另一张台（bench-open）的读权，读不到 bench-secret 的条目
+    const otherGid = await activateGrant({ principal: 'user:alpha', role: 'dept-member', scope: 'bench:bench-open' });
+    const crossRead = await call('GET', `/api/work-items/${item1Id}/verify`, browser(SESSIONS.alpha));
+    check(crossRead.status === 200 && crossRead.body.latest_manifest?.items.every((e) => e.kind !== 'report') && !JSON.stringify(crossRead.body.latest_manifest).includes(secretReport.subject) && !JSON.stringify(crossRead.body.runs).includes('bench-secret'),
+      '（读权跨台）只持别台的按台读权：报告条目不给', crossRead.body.latest_manifest?.items);
+    await revokeGrant(otherGid);
 
     // 6) 事项状态未变，无 verify/return 事实，零 CLI 调用
     const itemRow = q('SELECT state FROM work_items WHERE id = ?', item1Id)[0];

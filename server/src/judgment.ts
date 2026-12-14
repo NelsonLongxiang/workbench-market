@@ -125,6 +125,17 @@ export function judgeBuiltin(input: JudgeInput): JudgeResult {
 export type ScopedInput = { principal: string; action: string; kind: Kind; scope: string; now?: number; exact?: boolean };
 export type ScopedResult = { verdict: 'allow' | 'deny'; rule: string; grant: number | null };
 const SCOPED_SCOPE = /^(dept|area):([a-z][a-z0-9-]{0,47})$/;
+/** #941：按台授权认的范围（台标识，见 bench-registry 的 BENCH_SLUG_RE）；单独一个判定，不并进部门、领域那条过渡 */
+const BENCH_SCOPE = /^bench:([a-z0-9][a-z0-9_-]{0,63})$/;
+export function benchVerdict(input: { principal: string; action: string; kind: Kind; bench: string; now?: number }): ScopedResult {
+  const now = input.now ?? Date.now();
+  if (!BENCH_SCOPE.test(`bench:${input.bench}`)) return { verdict: 'deny', rule: 'scope-unsupported', grant: null };
+  const p = svc<PrincipalService>('principals').get(input.principal);
+  if (!p || p.status !== 'active') return { verdict: 'deny', rule: 'principal-inactive', grant: null };
+  if (p.kind !== 'person') return { verdict: 'deny', rule: 'non-person', grant: null };
+  const g = grantWithin(p.id, input.action, input.kind, [`bench:${input.bench}`], now, true);
+  return g ? { verdict: 'allow', rule: 'grant-bench', grant: g.id } : { verdict: 'deny', rule: 'no-grant', grant: null };
+}
 
 /** scopes：认哪几种范围（正好相等）；exact 为假时另认范围「全部」 */
 function grantWithin(principal: string, action: string, kind: Kind, scopes: string | readonly string[], now: number, exact = false): GrantRow | null {

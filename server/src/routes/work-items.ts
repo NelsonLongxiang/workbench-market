@@ -51,6 +51,9 @@ import { areaOfBody, arrangeAreaFor, arrangeTask } from '../task-center.ts';
 import type { WorkItemMaterialService } from '../services/work-item-material.ts';
 import type { FreezeManifestReportRef, WorkItemVerifyService } from '../services/work-item-verify.ts';
 import type { WorkItemVerifyPolicyService } from '../services/work-item-verify-policy.ts';
+import { benchScopedAllows, bindVerifyBench, verifyBenchGrants, verifyBenchOf } from '../services/work-item-verify-bench.ts';
+import { scopeView } from '../grant-scope-view.ts';
+import { getBench } from '../services/bench-registry.ts';
 import { AREA_ID_RE, type AreaService } from '../services/area.ts';
 import type { TaskCenterService } from '../services/task-center.ts';
 import { HttpError } from '../errors.ts';
@@ -136,6 +139,18 @@ function canWithdrawDelegated(item: WorkItemRow, principal: string | null): bool
 function areaView(item: NonNullable<ReturnType<WorkItemService['get']>>): { area?: { id: string; name: string | null; source: string | null } } {
   if (!item.area_id) return {};
   return { area: { id: item.area_id, name: areas().get(item.area_id)?.name ?? null, source: item.area_source } };
+}
+
+function verifyRunVerdict(item: WorkItemRow, viewer: Awaited<ReturnType<typeof workItemViewer>>, target: ReturnType<typeof verifyBenchOf>) {
+  const principal = viewer.principal;
+  if (!principal) return { ok: false, status: 403, error: 'work_item_verify_identity_required' } as const;
+  const verdict = itemDecisionVerdict(item, { ...viewer, admin: false, management: holdsManagementGrant(principal) }, 'verify');
+  if (!verdict.ok) return verdict;
+  if (target && !benchScopedAllows(principal, target.bench, 'run')) {
+    return { ok: false, status: 403, error: 'work_item_verify_bench_forbidden' } as const;
+  }
+  if (item.state !== 'ready') return { ok: false, status: 409, error: 'item_not_ready', retryable: false } as const;
+  return verdict;
 }
 
 export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps): void {
@@ -317,11 +332,56 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       if (!item || !canSee(item, viewer)) return void res.status(404).json({ error: 'work_item_not_found' });
       const verify = svc<WorkItemVerifyService>('workItemVerify');
       const who = viewer.principal;
-      res.json(verify.read(item, {
-        submit_spec: verifySpecSubmitter(item, viewer) && verify.frozenGoal(id) !== null,
+      const target = verifyBenchOf(item);
+      const scopeName = target ? scopeView(`bench:${target.slug}`) : null;
+      const view = verify.read(item, {
+        submit_spec: verifySpecSubmitter(item, viewer) && verify.frozenGoal(id) !== null && !!target && benchScopedAllows(who, target.bench, 'spec'),
         confirm_spec: !!who && verifySpecConfirmer(item, viewer, verify.confirmers()) !== null && verify.confirmable(id, who, confirmerCurrent(verify)),
         freeze_manifest: item.state === 'ready' && verifyManifestFreezer(item, viewer),
-      }, confirmerCurrent(verify), who));
+      }, confirmerCurrent(verify), who, target && benchScopedAllows(who, target.bench, 'report') ? target.slug : null);
+      // run_verify：ready + 持事项验收权 + 台上复跑的按台授权（和 POST .../verify/runs 同一判法）
+      const runAllowed = verifyRunVerdict(item, viewer, target).ok;
+      const canReadReport = !!target && benchScopedAllows(who, target.bench, 'report');
+      const manifest = view.latest_manifest;
+      res.json({
+        ...view,
+        runs: canReadReport ? view.runs : [],
+        latest_manifest: manifest ? {
+          ...manifest,
+          items: manifest.items.filter((entry) => entry.kind !== 'report' || (canReadReport && entry.bench === target?.slug)),
+        } : null,
+        actions: { ...view.actions, run_verify: runAllowed },
+        // #941 收口①：验收台与三项操作的按台授权（沿用 #1293 的展示：scope_effect 按范围前缀给）
+        bench: target ? { slug: target.slug, title: target.bench?.title ?? target.slug, status: target.bench ? 'ok' : 'deleted', bound: target.bound, scope: `bench:${target.slug}`, scope_name: scopeName?.scope_name ?? null, scope_effect: scopeName?.scope_effect ?? 'none' } : null,
+        bench_grants: verifyBenchGrants(who, target),
+      });
+    })().catch(next);
+  });
+
+  /**
+   * #941 收口①：给没有可核验来源台的事项显式绑定验收台（只增，换绑追加新行）。
+   * 谁能绑：看得到事项、且在这张台上有挂判据的按台授权的人（他得先对台有权限，才谈得上把事项挂上去）。
+   * 只认会话认出的启用的人；已有来源台的事项不能再绑（来源台是服务端核过的，不覆盖）。
+   */
+  app.post('/api/work-items/:id/verify/bench', { action: 'work-item.verify-bench-bind', kind: 'write', statusNotVerdict: '按事项判：看得到事项、且在目标台上有挂判据的按台授权；只认会话认出的人', unauthenticated: 401 }, (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (deps.crossOriginDenied(req)) return void res.status(403).json({ error: 'work_items_cross_origin_denied' });
+    const id = String(req.params.id ?? '');
+    if (!ITEM_ID.test(id)) return void res.status(400).json({ error: 'work_item_id_invalid' });
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const slug = typeof body.bench === 'string' ? body.bench : '';
+    (async () => {
+      const who = await verifyWriter(req, res, id);
+      if (!who) return;
+      const bench = getBench(slug);
+      if (!bench) return void res.status(404).json({ error: 'work_item_verify_bench_not_found' });
+      // 来源台是服务端核过的，不覆盖
+      const cur = verifyBenchOf(who.item);
+      if (cur?.bound === 'source') return void res.status(409).json({ error: 'work_item_verify_bench_from_source' });
+      if (cur && cur.slug !== slug) return void res.status(409).json({ error: 'work_item_verify_bench_already_bound' });
+      if (!benchScopedAllows(who.principal, bench, 'spec')) return void res.status(403).json({ error: 'work_item_verify_bench_forbidden' });
+      bindVerifyBench(who.item.id, bench.slug, who.principal);
+      res.status(201).json({ bench: { slug: bench.slug, title: bench.title, bound: 'explicit' } });
     })().catch(next);
   });
 
@@ -370,6 +430,8 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       const who = await verifyWriter(req, res, id);
       if (!who) return;
       if (!verifySpecSubmitter(who.item, who.viewer)) return void res.status(403).json({ error: 'work_item_verify_not_submitter' });
+      const benchOk = verifyBenchOf(who.item);
+      if (!benchOk || !benchScopedAllows(who.principal, benchOk.bench, 'spec')) return void res.status(403).json({ error: 'work_item_verify_bench_forbidden' });
       const result = svc<WorkItemVerifyService>('workItemVerify').bindSpec(who.item, {
         specId, specVersion, goalPayloadSha256: goalSha, submittedBy: who.principal, idempotencyKey: key,
       });
@@ -514,11 +576,12 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
     (async () => {
       const who = await verifyWriter(req, res, id);
       if (!who) return;
-      const verdict = itemDecisionVerdict(who.item, { ...who.viewer, admin: false, management: holdsManagementGrant(who.principal) }, 'verify');
-      if (!verdict.ok) return void res.status(verdict.status).json({ error: verdict.error });
+      const target = verifyBenchOf(who.item);
+      const verdict = verifyRunVerdict(who.item, who.viewer, target);
+      if (!verdict.ok) return void res.status(verdict.status).json({ error: verdict.error, ...('retryable' in verdict ? { retryable: verdict.retryable } : {}) });
       const result = await svc<WorkItemVerifyService>('workItemVerify').triggerEvidenceRun(
         who.item,
-        { runBy: who.principal, idempotencyKey: key },
+        { runBy: who.principal, idempotencyKey: key, bench: target?.slug ?? '' },
         confirmerCurrent(svc<WorkItemVerifyService>('workItemVerify')),
       );
       if (!result.ok) {
