@@ -114,27 +114,14 @@ console.log('两个目录的比对');
 
 console.log('清单与「换外壳」判定');
 {
-  // 拆分时的覆盖下限。同一路径可以有多个场景，按场景 ID 校验，允许新增。
-  const required = {
-    home: '/', team: '/team', access: '/access', market: '/market',
-    'work-items': '/work-items', lifecycle: '/lifecycle', settings: '/settings',
-    'type-editor': '/types', 'mcp-responsibility': '/mcp-gateways', 'cockpit-views': '/cockpit/{cockpit}',
-    'dataset-describe': '/bench-datasets/{bench}', 'dataset-restore-snapshot': '/bench-datasets/{bench}',
-    'dataset-lifecycle': '/bench-datasets/{bench}', 'dataset-drop': '/bench-datasets/{bench}',
-    'bench-mcp-approve': '/bench-mcp/{bench}', 'bench-mcp-reject': '/bench-mcp/{bench}',
-    'use-reports': '/use/{card}/reports', 'use-entry': '/use/{card}', 'use-view': '/use/{card}/detail',
-    'use-entry-rename': '/use/{card}', 'use-entry-link': '/use/{card}',
-    'apps-direct': '/apps/{app}/', 'use-app': '/use/{app_card}', 'not-found': '/synthetic-unknown-page',
-  };
+  // 固定基线取自主线 b522b89f 拆分前的 PAGES。按发现顺序筛出旧场景，比较完整配置。
+  const baseline = JSON.parse(readFileSync(new URL('./fixtures/screenshot-scenes-before-split.json', import.meta.url), 'utf8'));
+  const baselineIds = new Set(baseline.map((scene) => scene.id));
+  const existing = PAGES.filter((scene) => baselineIds.has(scene.id));
   const pagesById = new Map(PAGES.map((page) => [page.id, page]));
-  const missing = Object.entries(required).filter(([id, url]) => pagesById.get(id)?.url !== url).map(([id]) => id);
-  ok(missing.length === 0, '既有截图场景与路径齐全' + (missing.length ? '，缺少或路径变化：' + missing.join('、') : ''));
-  const dialogs = [
-    'type-editor', 'mcp-responsibility', 'cockpit-views', 'dataset-describe', 'dataset-restore-snapshot',
-    'dataset-lifecycle', 'dataset-drop', 'bench-mcp-approve', 'bench-mcp-reject', 'use-entry-rename', 'use-entry-link',
-  ];
-  const unopened = dialogs.filter((id) => !pagesById.get(id)?.click || !pagesById.get(id)?.expect);
-  ok(unopened.length === 0, '既有对话框保留点击和就绪检查' + (unopened.length ? '，缺少：' + unopened.join('、') : ''));
+  const changed = baseline.filter((scene) => JSON.stringify(pagesById.get(scene.id)) !== JSON.stringify(scene)).map((scene) => scene.id);
+  ok(JSON.stringify(existing) === JSON.stringify(baseline), '既有截图场景完整配置与相对顺序匹配主线快照'
+    + (changed.length ? '，缺少或配置变化：' + changed.join('、') : ''));
   ok(VIEWPORTS.map((v) => v.width + 'x' + v.height).join(' ') === '1440x900 390x844', '视口是 1440×900 与 390×844');
   ok(new Set(imageNames()).size === PAGES.length * VIEWPORTS.length, '每个场景在每个视口有唯一图名');
   ok(LAYOUTS.map((l) => l.id + '=' + l.plugin).join(' ') === 'shell=wm.layout.shell frameless-use=wm.layout.frameless-use', '#1108 布局轴：片 C 的两个布局插件 shell 与 frameless-use');
