@@ -48,8 +48,6 @@ const SYS_TMP = join(OUT, 'systmp');
 const PREWARM = ['config.ts', 'db-busy.ts', 'portal-access.ts'].map((f) => `await import(${JSON.stringify(pathToFileURL(join(ROOT, 'server', 'src', f)).href)});`).join(' ');
 const CHILD_TIMEOUT_MS = 30_000;
 const PAUSE_MS = 300;
-/** 旧库缺列那一节的停顿：比各进程加载 db.ts 的时间差大，「核对」和「补列」之间才一定重叠 */
-const COL_PAUSE_MS = 400;
 
 let pass = 0, fail = 0;
 const check = (ok, label, detail) => { if (ok) pass++; else fail++; console.log(`  ${ok ? '✓' : '✗'} ${label}${ok || detail === undefined ? '' : `（${typeof detail === 'string' ? detail : JSON.stringify(detail)}）`}`); };
@@ -173,6 +171,8 @@ try {
     '不是 NODE_ENV=test 时设了 WM_TEST_SCHEMA_PAUSE_MS：拒绝启动；值超出 0～5000：拒绝启动', { prod: summary([prod]), bad: summary([badVal]) });
 
   console.log('五、旧库缺列');
+  // 整库升级走正常启动时序。持锁停顿会拖长多个串行迁移的等锁时间。
+  // 第六、七节单独对齐竞态窗口，验证事务里的再核。
   const before = await run(schemaCode, { DATA_DIR: dir });
   const missing = (snap) => DROPPED.filter(([t, c]) => !snap?.tables?.[t]?.some((x) => x.name === c)).length;
   // 拿掉列、数缺口在同一个进程里做：之后第一个加载 db.ts 的就是下面同时启动的那 N 个（别的进程先加载会把列补回去）
@@ -184,7 +184,7 @@ console.log(JSON.stringify({ gaps: ${gapsExpr} }));`, { DATA_DIR: dir });
   const up = await Promise.all(Array.from({ length: N }, () => run(`${PREWARM}
 while (Date.now() < ${startAt}) {}
 const m = await import(${JSON.stringify(DB_URL)});
-console.log(JSON.stringify({ gaps: ${gapsExpr} }));`, { DATA_DIR: dir, WM_TEST_SCHEMA_PAUSE_MS: String(COL_PAUSE_MS) })));
+console.log(JSON.stringify({ gaps: ${gapsExpr} }));`, { DATA_DIR: dir })));
   const after = await run(schemaCode, { DATA_DIR: dir });
   const diffTables = Object.keys({ ...before.result?.tables, ...after.result?.tables }).filter((t) => JSON.stringify(before.result?.tables?.[t]) !== JSON.stringify(after.result?.tables?.[t]));
   const sameObjects = JSON.stringify(before.result?.objects) === JSON.stringify(after.result?.objects);
