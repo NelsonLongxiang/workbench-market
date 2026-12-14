@@ -8,33 +8,13 @@
  */
 import React from 'react';
 import { useShellHost, useShellSlots } from './ShellContext.tsx';
-import { DIALOG_SLOT_ID, type DialogPluginPayload, type DialogState, type RegisteredDialog } from './dialog-plan.ts';
+import { DIALOG_SLOT_ID, type DialogPluginPayload, type RegisteredDialog } from './dialog-plan.ts';
 import { resolveDialogs } from './dialog-components.ts';
-import BenchRenameDialog from '../pages/BenchRenameDialog.tsx';
-
-import { DatasetDescribeDialog, DatasetRestoreSnapshotDialog, DatasetLifecycleDialog, DatasetDropDialog } from '../pages/BenchDatasets.tsx';
-import BenchLinkDialog from '../pages/BenchLinkDialog.tsx';
-import CockpitViewsDialog from '../components/cockpit/BenchViewManage.tsx';
-
-import { TypeDialog } from '../pages/Types.tsx';
-
-export type DialogComponent = React.ComponentType<{ readonly state: DialogState<unknown>; readonly dialog: RegisteredDialog<unknown> }>;
-
-/** 对话框 id → 组件。清单在 dialog-plan.ts 的 BUILTIN_DIALOGS，两边要对得上（单测核）。 */
-export const DIALOG_COMPONENTS: Readonly<Record<string, DialogComponent>> = Object.freeze({
-  'bench-rename': BenchRenameDialog as DialogComponent,
-  'bench-link': BenchLinkDialog as DialogComponent,
-  'cockpit-views': CockpitViewsDialog as DialogComponent,
-  'dataset-describe': DatasetDescribeDialog as DialogComponent,
-  'dataset-drop': DatasetDropDialog as DialogComponent,
-  'dataset-restore-snapshot': DatasetRestoreSnapshotDialog as DialogComponent,
-  'type-editor': TypeDialog as DialogComponent,
-  'dataset-lifecycle': DatasetLifecycleDialog as DialogComponent,
-});
+import { builtinDialogComponents } from './builtin-dialogs.ts';
 
 function DialogSlot({ dialog }: { readonly dialog: RegisteredDialog<unknown> }) {
   const state = React.useSyncExternalStore(dialog.subscribe, dialog.getSnapshot, dialog.getSnapshot);
-  const Component = DIALOG_COMPONENTS[dialog.dialogId];
+  const Component = builtinDialogComponents.get(dialog.dialogId);
   if (!Component) return null;
   return <Component state={state} dialog={dialog} />;
 }

@@ -26,6 +26,9 @@ const token = 'dshod_synthetic-seats-test-only';
 const pairSecret = 'one-off-pair-secret-test-only';
 const line = '合成会话正文';
 const input = '合成插话测试';
+const assignmentRequest = 'fixture-assignment-e2e';
+const assignmentMessage = '合成分配验收消息';
+const assignmentReply = '已收到合成分配验收消息';
 const scope = ['session.list', 'session.read', 'session.prompt', 'session.stop'];
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
 const fp = 'sha256:' + createHash('sha256').update(publicKey.export({ format: 'der', type: 'spki' })).digest('hex');
@@ -33,6 +36,7 @@ const key = { host: fp.slice(7, 15), team: 'fixture/canvas/main', seat: 'fixture
 const session = 'session-11223344-5566-7788-9900-aabbccddeeff';
 const sessionRow = { id: session, team: key.seat, joined: true, live: true, archived: false };
 const requests = [];
+let assignmentExchange = [];
 let echo = scope;
 let pollState = 'waiting';
 let duplicate = false;
@@ -82,10 +86,17 @@ const peer = createServer(async (req, res) => {
     return json(res, 200, { sessions, count: sessions.length, truncated: false });
   }
   if (url.pathname === '/__dsh_a2a/user/session' && url.searchParams.get('id') === session) {
+    if (assignmentExchange.length && !url.searchParams.has('before')) {
+      const entries = [{ i: 0, role: 'user', text: line }, ...assignmentExchange];
+      return json(res, 200, { total: entries.length, from: 0, to: entries.length, stale: false, entries });
+    }
     return json(res, 200, { total: 2, from: 0, to: 1, stale: false, entries: [{ i: 0, role: 'user', text: line }], secret: token });
   }
   if (url.pathname === '/__dsh_a2a/user/session/prompt' && body?.id === session) {
     if (drop) { req.socket.destroy(); return; }
+    if (body.request_id === assignmentRequest && body.text === assignmentMessage) {
+      assignmentExchange = [{ i: 1, role: 'user', text: body.text }, { i: 2, role: 'assistant', text: assignmentReply }];
+    }
     return json(res, 200, { mode: body.mode, delivered: body.mode === 'steer' ? 'steered' : 'queued', secret: token });
   }
   if (url.pathname === '/__dsh_a2a/user/session/stop' && body?.id === session) return json(res, 200, { stopped: true, secret: token });
@@ -150,10 +161,22 @@ try {
     .run(peerRoot, fp, key.host, key.team, key.seat, key.seat_id, now);
   assert.equal((await call('POST', '/api/teams/claim', { host: key.host, team: key.team, department: 'fixture' })).status, 200);
   assert.ok([200, 201].includes((await call('POST', '/api/teams/leads', { host: key.host, team: key.team, principal: 'user:beta' })).status));
-  assert.ok([200, 201].includes((await call('POST', '/api/teams/assign', { ...key, principal: 'user:alpha' })).status));
+  const mine = viewer => call('GET', '/api/teams/mine', undefined, viewer);
+  const matchesSeat = member => member.host === key.host && member.team === key.team && member.seat_id === key.seat_id;
+  const read = (viewer, query = { before: '1', limit: '1' }) => call('GET', route + '?' + new URLSearchParams({ ...key, ...query }), undefined, viewer);
+  const deniedRead = async viewer => {
+    const response = await read(viewer, {});
+    assert.equal(response.status, 404);
+    assert.equal(response.json.code, 'seat_session_not_found');
+    assert(!('entries' in response.json));
+  };
+  await deniedRead(SESSIONS.alpha);
+  assert(!(await mine(SESSIONS.alpha)).json.members.some(matchesSeat));
+  const assigned = await call('POST', '/api/teams/assign', { ...key, principal: 'user:alpha' }, SESSIONS.beta);
+  assert.equal(assigned.status, 201, JSON.stringify(assigned));
+  assert.equal(requests.length, 0);
   const start = () => call('POST', route + '/pair', { action: 'start', peer_id: 'peer_ab12' });
   const poll = handle => call('POST', route + '/pair', { action: 'poll', handle });
-  const read = viewer => call('GET', route + '?' + new URLSearchParams({ ...key, before: '1', limit: '1' }), undefined, viewer);
   const write = (action, viewer = SESSIONS.alpha, headers) => call('POST', route, { ...key, action, text: input, request_id: 'fixture-' + action }, viewer, headers);
 
   if (outbound === 'off') {
@@ -297,6 +320,83 @@ try {
         assert.equal(state(item), 'delivered');
         mark(0);
       });
+
+      // #1107 第 3 片：回执归因、放行/验收/退回各自的留痕，以及撤托在现行契约下的实际边界。
+      // 现行实现：会话里的事项动作只认「本人此刻标为助理的席位」，不读委托；委托作用域里也没有「在会话里办事项」这一项。
+      const decisionRow = id => db.prepare('SELECT * FROM conversation_work_decisions WHERE principal = ? AND message_id = ?').get('user:alpha', id);
+      const doneLogs = id => db.prepare("SELECT to_state, actor FROM work_item_log WHERE item_id = ? AND to_state = 'done'").all(id);
+      const progressLogs = id => db.prepare("SELECT from_state, to_state, actor FROM work_item_log WHERE item_id = ? AND to_state = 'progress'").all(id);
+      mark(1); // 上面的放行用例结束时把标记撤了；这一片要先恢复，下面再单独验证撤标记
+      const ownAssignment = db.prepare('SELECT id FROM seat_assignments WHERE principal_id = ? AND assistant = 1 AND ended_at IS NULL').get('user:alpha');
+      assert(ownAssignment, 'A has one marked assistant assignment');
+      await check('#1107-3 回执对得上本人、席位分配、会话、原话、事项和结果', async () => {
+        const verify = decisionRow('decision-verify');
+        const sent = decisionRow('decision-return');
+        const release = decisionRow('release-1');
+        for (const row of [verify, sent, release]) {
+          assert.equal(row.principal, 'user:alpha');
+          assert.equal(row.assignment_id, ownAssignment.id);
+          assert.equal(row.session_id, session);
+          assert.equal(row.status, 200);
+          assert.equal(JSON.parse(row.result).ok, true);
+        }
+        assert.equal(verify.utterance, '  /验收 wi_conversation_verify  ');
+        assert.equal(verify.item_id, 'wi_conversation_verify');
+        assert.equal(verify.action, 'verify');
+        assert.equal(sent.utterance, '/退回 wi_conversation_return： 补测试');
+        assert.equal(sent.action, 'return');
+        // 回执里不带退回原因；原因在事项留痕里（这里夹具直接改状态，留痕由 applyItemDecision 追加）
+        assert(progressLogs(sent.item_id).some(row => row.from_state === 'ready' && row.actor === 'user:alpha'));
+        assert.equal(release.utterance, '/放行 wi_wbe-0123456789abcdef');
+        assert.equal(release.action, 'release');
+        assert.equal(JSON.parse(release.result).state, 'delivered');
+        assert(release.release_seq !== null, '放行记下投递序号');
+        {
+          const done = doneLogs('wi_conversation_verify');
+          assert.equal(done.length, 1);
+          assert.equal(done[0].to_state, 'done');
+          assert.equal(done[0].actor, 'user:alpha');
+        }
+        assert(progressLogs('wi_conversation_return').some(row => row.from_state === 'ready' && row.actor === 'user:alpha'));
+        const audit = log.split('\n').filter(row => row.startsWith('{') && row.includes('"source":"seat-sessions"')).map(row => JSON.parse(row));
+        assert(audit.some(row => row.by === 'user:alpha' && row.seat_id === key.seat_id && row.action === 'queue' && row.status === 200));
+      });
+      await check('#1107-3 每个动作只执行一次：同编号重放返回原结果，换话同编号 409，新编号重做被状态拒绝', async () => {
+        seed('wi_slice3_verify');
+        const first = await command('/验收 wi_slice3_verify', 'slice3-verify');
+        assert.equal(first.status, 200, first.raw);
+        const again = await command('/验收 wi_slice3_verify', 'slice3-verify');
+        assert.equal(again.json.duplicate, true);
+        assert.deepEqual(again.json, { ...first.json, duplicate: true });
+        assert.equal(doneLogs('wi_slice3_verify').length, 1);
+        assert.equal((await command('/验收 wi_slice3_verify', 'slice3-verify-2')).status, 409);
+        const changed = await command('/退回 wi_slice3_verify： 换了话', 'slice3-verify');
+        assert.equal(changed.status, 409);
+        assert.equal(changed.json.code, 'conversation_decision_replay_conflict');
+      });
+      await check('#1107-3 签委托再撤托：委托和事件留痕；会话动作不读委托，撤托后仍按助理标记执行，撤标记后才被拒', async () => {
+        const issued = await call('POST', '/api/person/delegations', { seat: key, scopes: ['work:read'], expires_in_days: 1 }, SESSIONS.alpha);
+        assert.equal(issued.status, 201, issued.raw);
+        const delegation = issued.json.delegation ?? issued.json;
+        const revoked = await call('DELETE', '/api/person/delegations/' + delegation.id, undefined, SESSIONS.alpha);
+        assert.equal(revoked.status, 200, revoked.raw);
+        const kinds = db.prepare('SELECT kind FROM person_delegation_events WHERE delegation_id = ? ORDER BY at, rowid').all(delegation.id).map(row => row.kind);
+        assert.deepEqual(kinds, ['issue', 'revoke']);
+        seed('wi_slice3_after_revoke');
+        const afterRevoke = await command('/验收 wi_slice3_after_revoke', 'slice3-after-revoke');
+        assert.equal(afterRevoke.status, 200, JSON.stringify(afterRevoke));
+        assert.equal(state('wi_slice3_after_revoke'), 'done');
+        seed('wi_slice3_unmarked');
+        mark(0);
+        try {
+          const unmarked = await command('/验收 wi_slice3_unmarked', 'slice3-unmarked');
+          assert.equal(unmarked.status, 403);
+          assert.equal(unmarked.json.code, 'conversation_decision_own_assistant_required');
+          assert.equal(state('wi_slice3_unmarked'), 'ready');
+          assert.equal(decisionRow('slice3-unmarked'), undefined, '被拒的动作不写回执');
+        } finally { mark(1); }
+      });
+      mark(0); // 还原这一段开始前的状态
     }
     await check('assigned person and team lead read via SDK using only the matched ID', async () => {
       const before = requests.length;
@@ -416,14 +516,60 @@ try {
       }
       assert.equal((await read(SESSIONS.alpha)).status, 200);
     });
-    await check('disabled node and revoked seat cannot reuse the stored delegate', async () => {
-      let before = requests.length;
-      db.prepare("UPDATE a2a_peers SET status='disabled' WHERE id='peer_ab12'").run();
-      assert.equal((await read(SESSIONS.alpha)).status, 404);
-      db.prepare("UPDATE a2a_peers SET status='active' WHERE id='peer_ab12'").run();
-      db.prepare("UPDATE seat_assignments SET ended_at=assigned_at WHERE principal_id='user:alpha'").run();
-      assert.equal((await read(SESSIONS.alpha)).status, 404);
+    await check('disabled node cannot reuse the stored delegate', async () => {
+      const before = requests.length;
+      const setStatus = db.prepare("UPDATE a2a_peers SET status = ? WHERE id = 'peer_ab12'");
+      setStatus.run('disabled');
+      try {
+        await deniedRead(SESSIONS.alpha);
+        assert.equal(requests.length, before);
+      } finally {
+        setStatus.run('active');
+      }
+    });
+    if (assistantMark === 'on') {
+      await check('#1107 assignee discovers marked seat, sends once, and reads the fixture reply', async () => {
+        const marked = await call('POST', '/api/teams/assistant', { ...key, assistant: true }, SESSIONS.beta);
+        assert.equal(marked.status, 200, JSON.stringify(marked));
+        assert.equal(marked.json.assignment_id, assigned.json.id);
+        const own = await mine(SESSIONS.alpha);
+        assert.equal(own.status, 200);
+        assert.equal(own.json.principal, 'user:alpha');
+        assert.equal(own.json.members.find(matchesSeat)?.assistant, true);
+        assert(!(await mine(SESSIONS.noAdminFlag)).json.members.some(matchesSeat));
+        const before = requests.length;
+        await deniedRead(SESSIONS.noAdminFlag);
+        assert.equal(requests.length, before);
+        assert.equal((await read(SESSIONS.alpha)).json.entries[0]?.text, line);
+        const message = { ...key, action: 'queue', text: assignmentMessage, request_id: assignmentRequest };
+        const sent = await call('POST', route, message, SESSIONS.alpha);
+        assert.equal(sent.status, 200);
+        assert.deepEqual(sent.json, { ok: true, delivered: 'queued', replayed: false });
+        const prompt = requests.slice(before).filter(row => row.path === '/__dsh_a2a/user/session/prompt');
+        assert.equal(prompt.length, 1);
+        assert.equal(prompt[0].body.id, session);
+        assert.equal(prompt[0].body.request_id, assignmentRequest);
+        assert.equal(prompt[0].body.text, assignmentMessage);
+        assert.equal(JSON.parse(prompt[0].headers['x-dsh-on-behalf-of']).id, 'user:alpha');
+        const transcript = await read(SESSIONS.alpha, {});
+        assert.equal(transcript.status, 200);
+        assert.deepEqual(transcript.json.entries.slice(1), [
+          { i: 1, role: 'user', text: assignmentMessage },
+          { i: 2, role: 'assistant', text: assignmentReply },
+        ]);
+      });
+    }
+    await check('#1107 team lead unassigns and former assignee immediately loses access', async () => {
+      const before = requests.length;
+      const reversed = await call('POST', '/api/teams/unassign', key, SESSIONS.beta);
+      assert.equal(reversed.status, 200);
+      assert.deepEqual(reversed.json, { ok: true, removed: true });
+      const own = await mine(SESSIONS.alpha);
+      assert.equal(own.status, 200);
+      assert(!own.json.members.some(matchesSeat));
+      await deniedRead(SESSIONS.alpha);
       assert.equal(requests.length, before);
+      assert.equal((await read(SESSIONS.beta)).status, 200, 'the test seat and its session still exist');
     });
     await check('audit keeps actor, node, seat, action and result only', () => {
       const audit = log.split('\n').filter(row => row.startsWith('{') && row.includes('"source":"seat-sessions"')).map(row => JSON.parse(row));

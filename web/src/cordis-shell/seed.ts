@@ -33,7 +33,7 @@ export interface SeededShellHost {
   readonly addExtensionRoutes: (extensions: readonly ShellExtensionRouteLike[]) => void;
 }
 
-export function createSeededShellHost(generation = 0): SeededShellHost {
+export function createSeededShellHost(generation = 0, dialogIds: Iterable<string> = []): SeededShellHost {
   const host = createShellHost(generation);
   const handover: ShellContribution[] = [];
   const groups: ShellGroup[] = [];
@@ -46,7 +46,7 @@ export function createSeededShellHost(generation = 0): SeededShellHost {
   }
   handover.push(handOver(registerBuiltInLayouts(host)));
   // #1108 对话框试点：内置对话框插件和布局插件一样当场登记好，页面首屏就要能开；句柄交给页面开、关
-  const dialogs = registerBuiltinDialogs(host);
+  const dialogs = registerBuiltinDialogs(host, dialogIds);
   bindDialogHandles(host, dialogs.dialogs);
   handover.push(handOver(dialogs.dispose));
   const extensionRouteIds = new Set<string>();

@@ -372,11 +372,14 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     on('bench-store.rows-write', async (req, res, s, actor) => {
       const op = OPS.get(String(req.query.op ?? ''));
       if (!op) throw new BenchError('invalid', 'op 须为 replace、upsert、append、delete 之一');
+      const rollback = req.query.rollback;
+      if (rollback !== undefined && rollback !== 'true' && rollback !== 'false') throw new BenchError('invalid', 'rollback 须为 true 或 false');
+      if (rollback === 'true' && op !== 'append' && op !== 'upsert') throw new BenchError('invalid', '只有追加和按主键更新支持 rollback=true');
       if (!bigBodyGate(req, res)) return;
       try {
         await new Promise<void>((ok, no) => rawRows(req, res, (e?: unknown) => (e ? no(e) : ok())));
         const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-        return await s[op](req.params.name, body, ctxOf(req, actor, req.query.note));
+        return await s[op](req.params.name, body, { ...ctxOf(req, actor, req.query.note), rollback: rollback === 'true' });
       } finally { bigBodyRelease(); }
     }));
   app.post('/api/bench-views/:bench/query', { action: 'bench-store.query', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.query', (req, _res, s) => {

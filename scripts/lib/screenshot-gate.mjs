@@ -30,6 +30,7 @@ export const PAGES = Object.freeze([
   { id: 'lifecycle', url: '/lifecycle', layout: 'shell' },
   { id: 'settings', url: '/settings', layout: 'shell' },
   { id: 'type-editor', url: '/types', layout: 'shell', click: '.wm-page button:has-text("新增类型")', expect: '[role=dialog] input[id=key]' },
+  { id: 'mcp-responsibility', url: '/mcp-gateways', layout: 'shell', click: ':text-is("提议归属")', expect: '[aria-label="站内个人主体"]' },
   { id: 'cockpit-views', url: '/cockpit/{cockpit}', layout: 'shell', pre_click: '[data-testid=ck-edit]', click: '[data-testid=ck-bv-manage]', expect: '[data-testid=ck-bv-manage-panel]' },
   { id: 'dataset-describe', url: '/bench-datasets/{bench}', layout: 'shell', person: true, admin: false, click: '[data-testid=dataset-describe][data-name=runs]', expect: '[data-testid=describe-text]' },
   { id: 'dataset-restore-snapshot', url: '/bench-datasets/{bench}', layout: 'shell', person: true, admin: false, click: '[data-testid=dataset-restore-snapshot][data-name=runs]', expect: '[data-testid=restore-empty]' },

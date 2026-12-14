@@ -418,6 +418,15 @@ try {
         if (got !== n) throw new Error('造数据失败（' + name + ' 期望 ' + n + ' 行，实际 ' + String(got) + '）');
       }
     };
+    await mkRows('rollback_mcp', 0);
+    const rollbackArgs = { bench: 'demo', dataset: 'rollback_mcp', rows: [{ k: 1 }], rollback: true, idempotency_key: 'rollback-mcp-0001' };
+    const rb = await tool(srv, A.token, 'dataset_append', rollbackArgs);
+    const retry = await tool(srv, A.token, 'dataset_append', rollbackArgs);
+    check(!rb.isError && rb.json?.rollback === true && Number.isSafeInteger(rb.json?.snapshot_id) && retry.json?.duplicate === true && retry.json?.snapshot_id === rb.json?.snapshot_id,
+      '#1456 MCP 追加可显式留快照，重放返回相同快照号', rb.text.slice(0, 160));
+    const cannotList = await tool(srv, B.token, 'dataset_snapshots', { bench: 'demo', dataset: 'rollback_mcp' });
+    const cannotRestore = await tool(srv, B.token, 'dataset_restore', { bench: 'demo', snapshot_id: rb.json?.snapshot_id, note: '合成未授权' });
+    check(cannotList.isError && cannotList.detail?.code === 'forbidden' && !cannotList.json?.snapshots && cannotRestore.rpcError === -32601, '#1456 MCP 没有该台授权的会话读不了快照也退不回', { list: cannotList.detail?.code, restore: cannotRestore.rpcError });
     await mkRows('dropempty', 0); await mkRows('dropfull', 3); await mkRows('dropmoved', 2); await mkRows('dropother', 4);
     const listed0 = await tool(srv, A.token, 'dataset_list', { bench: 'demo' });
     const rowsOf = (js, name) => (js?.datasets ?? []).find((d) => d.name === name)?.row_count;

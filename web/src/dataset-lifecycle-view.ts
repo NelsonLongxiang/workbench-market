@@ -299,19 +299,24 @@ export function restoreSnapshotError(status: number, body: unknown): string {
   if (status === 404 && code === 'snapshot_not_found') return '这份快照已经不在了（可能被淘汰档清掉），刷新清单后另选一份';
   if (status === 404) return '数据集或快照不存在，刷新后重试';
   if (status === 400) return typeof (body as { message?: unknown } | null)?.message === 'string' ? (body as { message: string }).message : '请求不完整，稍后再试';
-  if (status === 409) return '有别的写入正在进行，稍后再试';
+  if (status === 409) {
+    const detail = (body as { message?: unknown } | null)?.message;
+    return typeof detail === 'string' ? detail : '有别的写入正在进行，稍后再试';
+  }
   if (status === 0) return '读不到服务，请检查网络后重试';
   return '退回没有完成，稍后再试';
 }
 /** #1456 B：快照清单应答整形（纯函数）：不是数组/缺字段当读不到；行数必须是数。 */
-export function asSnapshots(body: unknown): { id: number; reason: string; row_count: number; at: number }[] | null {
+export type SnapshotItem = { id: number; reason: string; row_count: number; at: number; rollback_ready?: boolean };
+export function asSnapshots(body: unknown): SnapshotItem[] | null {
   const rows = (body as { snapshots?: unknown } | null)?.snapshots;
   if (!Array.isArray(rows)) return null;
-  const out: { id: number; reason: string; row_count: number; at: number }[] = [];
+  const out: SnapshotItem[] = [];
   for (const r of rows) {
     const o = r as Record<string, unknown>;
     if (typeof o?.id !== 'number' || typeof o?.reason !== 'string' || typeof o?.row_count !== 'number' || typeof o?.at !== 'number') return null;
-    out.push({ id: o.id, reason: o.reason, row_count: o.row_count, at: o.at });
+    if (o.reason === 'before-write' && typeof o.rollback_ready !== 'boolean') return null;
+    out.push({ id: o.id, reason: o.reason, row_count: o.row_count, at: o.at, ...(typeof o.rollback_ready === 'boolean' ? { rollback_ready: o.rollback_ready } : {}) });
   }
   return out;
 }
