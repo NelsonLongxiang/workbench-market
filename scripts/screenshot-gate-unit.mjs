@@ -114,7 +114,7 @@ console.log('两个目录的比对');
 
 console.log('清单与「换外壳」判定');
 {
-  // 固定基线取自主线 b522b89f 拆分前的 PAGES。按发现顺序筛出旧场景，比较完整配置。
+  // 固定基线取自主线 ca3c30db 拆分前的 PAGES。按发现顺序筛出旧场景，比较完整配置。
   const baseline = JSON.parse(readFileSync(new URL('./fixtures/screenshot-scenes-before-split.json', import.meta.url), 'utf8'));
   const baselineIds = new Set(baseline.map((scene) => scene.id));
   const existing = PAGES.filter((scene) => baselineIds.has(scene.id));
