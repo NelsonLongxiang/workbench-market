@@ -194,12 +194,17 @@ def vault_password_screenshot(pg, options, viewport, errors):
               '旧回包不得填入恢复权限后的表单或关闭新弹窗')
 
         phase = '错误提示和日志隔离'
-        pg.route(VAULT_GENERATE, lambda r: r.fulfill(status=503, json={'error': '无法生成密码，请重试'}), times=1)
-        pg.locator(':text-is("生成并填入")').click()
+        error_canary = f'synthetic-vault-generator-503-{viewport}'
+        canaries.append(error_canary)
+        pg.route(VAULT_GENERATE, lambda r: r.fulfill(status=503, json={'error': error_canary}), times=1)
+        with pg.expect_response(lambda r: r.url == VAULT_GENERATE and r.request.method == 'POST') as failed:
+            pg.locator(':text-is("生成并填入")').click()
+        check(failed.value.status == 503, '生成失败夹具应返回 503')
         pg.get_by_text('无法生成密码，请重试', exact=True).wait_for(state='visible')
+        check(error_canary not in pg.content(), '生成失败标记出现在页面 DOM 中')
         visible_text = pg.locator('body').inner_text()
         check(all(value not in visible_text for value in canaries), '合成值出现在页面文本或错误提示中')
-        check(all(value not in line for value in canaries for line in console + errors), '合成值出现在浏览器日志中')
+        check(all(value not in line for value in canaries for line in console + errors), '合成值或生成失败标记出现在浏览器日志中')
         check(all(value.encode() not in png for value in canaries for png in (first_png, second_png)), '合成值出现在截图文件中')
         print(f'  ✓ vault-password-generator@{viewport}: 真实生成并填入、撤权关窗、恢复后重开、迟到回包隔离、截图和错误提示隔离')
         return second_png
