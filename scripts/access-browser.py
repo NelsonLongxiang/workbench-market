@@ -247,7 +247,46 @@ with sync_playwright() as p:
     check('逐条收回：发原编号和理由，刷新后记录保留且属主概览不变', json.loads(posted[-1][2]) == {'reason': MIG_REASON} and posted[-1][1] == '10/revoke' and '属主' in owner_row.inner_text())
     owner_row.locator('.ant-table-row-expand-icon').click()
 
+    # 同页重读授予时失去管理读权限，关闭现有弹窗并撤回操作入口。
+    owner_row.locator('.ant-table-row-expand-icon').click()
+    owner_row = pg.locator('.wm-acc-detail-table tr[data-row-key="9"]')
+    owner_row.get_by_test_id('acc-revoke').click()
+    expect(dialog.get_by_role('textbox', name='收回理由')).to_be_visible()
+    deny_grants = lambda r: fake(r, {'error': 'forbidden'}, 403)
+    pg.route('**/api/grants', deny_grants)
+    pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    expect(dialog).to_have_count(0)
+    expect(pg.get_by_test_id('acc-revoke')).to_have_count(0)
+    check('同页失去授予访问权限关闭收回弹窗', pg.url == M + '/access')
+    pg.unroute('**/api/grants', deny_grants)
+    pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    expect(pg.get_by_test_id('acc-pending').first).to_be_visible()
 
+    # 清除口令后仍返回同一份授予列表，验证收回入口由写权限控制。
+    pg.get_by_test_id('acc-people-table').locator('tr[data-row-key="user:jia"] .ant-table-row-expand-icon').click()
+    pg.locator('.wm-acc-detail-table tr[data-row-key="9"]').get_by_test_id('acc-revoke').click()
+    expect(dialog.get_by_role('textbox', name='收回理由')).to_be_visible()
+    me = pg.get_by_test_id('wm-me')
+    if me.get_attribute('aria-expanded') != 'true':
+        me.evaluate('button => button.click()')
+    pg.locator('.wm-me-pop:visible button', has_text='口令已设').evaluate('button => button.click()')
+    pg.route('**/api/auth/me', lambda r: fake(r, dict(ME, roles=[{'id': 'synthetic-read', 'preset': False}])))
+    with pg.expect_response(lambda r: r.url == M + '/api/grants' and r.status == 200) as grant_read:
+        pg.get_by_placeholder('ADMIN_TOKEN').fill('')
+        pg.locator('.ant-popover:visible button', has_text='保').evaluate('button => button.click()')
+    expect(dialog).to_have_count(0)
+    expect(pg.get_by_test_id('acc-pending').first).to_be_visible()
+    table = pg.get_by_test_id('acc-people-table')
+    row = table.locator('tr[data-row-key="user:jia"]')
+    row.locator('.ant-table-row-expand-icon').click()
+    expect(pg.locator('.wm-acc-detail-table tr[data-row-key="9"]')).to_be_visible()
+    expect(pg.get_by_test_id('acc-revoke')).to_have_count(0)
+    expect(pg.locator('[data-testid=acc-close-migration], [data-testid=acc-close-dept-lead]')).to_have_count(0)
+    check('同页只读仍收到授予列表，关闭收回弹窗', pg.url == M + '/access' and grant_read.value.json() == GRANTS)
+    pg.unroute('**/api/auth/me')
+    pg.reload()
+    expect(pg.get_by_test_id('acc-pending').first).to_be_visible()
+    set_token(pg)
 
     # 核准按钮照服务端的 can_approve：3 号说不能 → 置灰、写短说法；4 号没这个字段 → 照旧可点
     n_before = len(posted)

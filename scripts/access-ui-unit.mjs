@@ -231,11 +231,13 @@ function accessPageFixture(limited, grant, source = accessPageSource, extraPrinc
   let hook = 0;
   const jsx = (type, props) => ({ type, props: props ?? {} });
   const modules = {
-    react: { useState: initial => { const n = hook++; return [n === 0 ? state : n === 2 ? false : typeof initial === 'function' ? initial() : initial, () => {}]; }, useEffect() {}, useMemo: fn => fn(), useCallback: fn => fn, useRef: current => ({ current }) },
+    react: { useState: initial => { const n = hook++; return [n === 0 ? state : n === 2 ? false : typeof initial === 'function' ? initial() : initial, () => {}]; }, useEffect() {}, useMemo: fn => fn(), useCallback: fn => fn, useRef: current => ({ current }), useSyncExternalStore: (_sub, get) => get() },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'react-router-dom': { useSearchParams: () => [new URLSearchParams(), () => {}] },
     antd: { ...Object.fromEntries(['Alert', 'Button', 'Modal', 'Skeleton', 'Table', 'Tag'].map(n => [n, n])), App: {}, Input: { TextArea: 'TextArea' }, Empty: Object.assign(() => null, { PRESENTED_IMAGE_SIMPLE: 'simple' }) },
     '../../components/WmPage': { default: 'WmPage' }, './AccountsTab': { default: 'AccountsTab' },
+    // #1108：收回对话框走 wm.dialog 句柄；这里只记录关闭调用
+    '../../cordis-shell/ShellContext': { useDialog: () => ({ show: () => {}, close: () => {} }) },
     '../../api': new Proxy({}, { get: () => () => { throw Error('HTTP is outside this fixture'); } }),
     '../../admin-token': { adminActive: () => false, subscribeAdminToken: () => () => {} },
     '../../access-view': accessView,
@@ -405,13 +407,16 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
     let hook = 0;
     const jsx = (type, props) => ({ type, props: props ?? {} });
     const modules = {
-      react: { useState: initial => { const n = hook++; return [n === 0 ? state : n === 2 ? false : typeof initial === 'function' ? initial() : initial, () => {}]; }, useEffect() {}, useMemo: fn => fn(), useCallback: fn => fn, useRef: current => ({ current }) },
+      react: { useState: initial => { const n = hook++; return [n === 0 ? state : n === 2 ? false : typeof initial === 'function' ? initial() : initial, () => {}]; }, useEffect() {}, useMemo: fn => fn(), useCallback: fn => fn, useRef: current => ({ current }), useSyncExternalStore: (_sub, get) => get() },
       'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
       'react-router-dom': { useSearchParams: () => [new URLSearchParams(), () => {}] },
       antd: { ...Object.fromEntries(['Alert', 'Button', 'Modal', 'Skeleton', 'Table', 'Tag'].map(n => [n, n])), App: {}, Input: { TextArea: 'TextArea' }, Empty: Object.assign(() => null, { PRESENTED_IMAGE_SIMPLE: 'simple' }) },
       '../../components/WmPage': { default: 'WmPage' }, './AccountsTab': { default: 'AccountsTab' },
+    // #1108：收回对话框走 wm.dialog 句柄；这里只记录关闭调用
+    '../../cordis-shell/ShellContext': { useDialog: () => ({ show: () => {}, close: () => {} }) },
       '../../api': new Proxy({}, { get: () => () => { throw Error('HTTP is outside this fixture'); } }),
-      '../../admin-token': { adminActive: () => false, subscribeAdminToken: () => () => {} },
+      // 收回入口按实时管理员状态显示：这组用例验证管理员的展开行
+      '../../admin-token': { adminActive: () => true, subscribeAdminToken: () => () => {} },
       '../../access-view': accessView,
     };
     const exports = {};
