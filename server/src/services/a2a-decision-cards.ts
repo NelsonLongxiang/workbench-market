@@ -16,6 +16,7 @@
 import { createHash } from 'node:crypto';
 import { db } from '../db.ts';
 import { boundSql } from './team-binding-sql.ts';
+import { hasEffectiveSeatDelegation } from './person-delegations.ts';
 
 export const DECISION_CARD_HEAD = '[A2A decision-card] v1';
 /** 整条信封文本的上限：问题 2000 字、选项 6×300、理由、16 个文件名，再留余量 */
@@ -261,16 +262,17 @@ export function waitingDecisionCard(keyFingerprint: string, team: string, cardId
 
 /**
  * 这张卡是不是 principal 自己的助理提的（#1107，属主 2026-12-11 定：普通人可以在市场页确认自己助理提的卡，确认时按当下的权限重判）。
- * 要同时满足：来源是助理；收卡时投给了他；卡的来源席位**此刻**仍分给他、仍标着他的助理；分配记下的节点还是现在认得出的那个。
+ * 要同时满足：来源是助理；收卡时投给了他；卡的来源席位此刻仍分给他、仍标着他的助理；节点绑定没变；这条分配上仍有本人签的有效委托。
  * 任何一样对不上、查不出来，都不是。
  */
 export function fromOwnAssistant(principal: string, card: Pick<DecidableCard, 'proposer_kind' | 'seat_id' | 'assignee_principal' | 'team' | 'peer_root' | 'key_fingerprint'>): boolean {
   if (card.proposer_kind !== 'assistant' || principal === '' || card.assignee_principal !== principal || card.seat_id === '') return false;
   try {
-    return Boolean(db.prepare(`SELECT 1 FROM a2a_roster_node_seats s
+    const assignment = db.prepare(`SELECT a.id FROM a2a_roster_node_seats s
       JOIN seat_assignments a ON a.host = s.host AND a.team = s.team AND a.seat = s.seat AND a.seat_id = s.seat_id AND a.ended_at IS NULL
       WHERE s.team = ? AND s.peer_root = ? AND s.key_fingerprint = ? AND s.seat_id = ? AND a.principal_id = ? AND a.assistant = 1 AND ${boundSql('a')} LIMIT 1`)
-      .get(card.team, card.peer_root, card.key_fingerprint, card.seat_id, principal));
+      .get(card.team, card.peer_root, card.key_fingerprint, card.seat_id, principal) as { id: number } | undefined;
+    return assignment !== undefined && hasEffectiveSeatDelegation(principal, assignment.id);
   } catch { return false; }
 }
 
