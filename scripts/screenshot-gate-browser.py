@@ -9,7 +9,7 @@ cfg = json.load(open(sys.argv[1]))
 BASE, CARD, OUT = cfg['base'], cfg['card'], cfg['out']
 APP, APP_CARD = cfg.get('app', ''), cfg.get('app_card', '')
 def fill(url):  # 地址占位：{card} 合成卡片、{app} 合成自产台 slug、{app_card} 那张台的卡片（见 scripts/lib/screenshot-gate.mjs 的 PAGES）
-    return url.replace('{app_card}', APP_CARD).replace('{app}', APP).replace('{card}', CARD).replace('{cockpit}', cfg['cockpit'])
+    return url.replace('{app_card}', APP_CARD).replace('{app}', APP).replace('{card}', CARD).replace('{cockpit}', cfg['cockpit']).replace('{bench}', cfg['bench'])
 SETTLED = os.environ.get('SHOT_GATE_SETTLED_JS') or "() => !document.querySelector('.ant-spin-spinning, .ant-skeleton-active, [data-testid=use-entry-loading]')"
 SETTLE_MS = int(os.environ.get('SHOT_GATE_SETTLE_MS') or '10000')
 os.makedirs(OUT, exist_ok=True)

@@ -95,7 +95,7 @@ async function seedData(base, token, card, gh) {
   }
   if (stable !== 2 && prev !== '') throw new Error('seed settle → 卡片巡检状态 15 秒内未稳定（last_checked_at=' + prev + '）');
   console.log('  · 种子收敛：卡片 last_checked_at=' + (prev === '' ? '（空，巡检未写）' : prev));
-  return { appCard: String(appCard) };
+  return { appCard: String(appCard), bench };
 }
 
 export async function capture(root, out) {
@@ -117,7 +117,7 @@ export async function capture(root, out) {
     const r = await fetch(base + '/api/workbenches', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': token, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ name: '合成·截图卡片', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·截图巡检卡片' }) });
     if (!r.ok) throw new Error(`seed workbench → ${r.status} ${await r.text()}`);
     const card = String((await r.json()).id);
-    const { appCard } = await seedData(base, token, card, gh);
+    const { appCard, bench } = await seedData(base, token, card, gh);
     const cockpitResponse = await fetch(base + '/api/cockpits', {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': token, 'sec-fetch-site': 'same-origin' },
       body: JSON.stringify({ name: '合成·截图驾驶舱', panels: [] }),
@@ -126,7 +126,7 @@ export async function capture(root, out) {
     const cockpit = String((await cockpitResponse.json()).id);
     mkdirSync(out, { recursive: true });
     const cfg = join(tmp, 'config.json');
-    writeFileSync(cfg, JSON.stringify({ base, card, cockpit, app: APP_SLUG, app_card: appCard, admin_token: token, person_cookie: PERSON_COOKIE, out: resolve(out), pages: PAGES.map((p) => ({ ...p, names: Object.fromEntries(VIEWPORTS.map((v) => [v.id, imageName(p, v)])) })), viewports: VIEWPORTS, masks: MASKS }));
+    writeFileSync(cfg, JSON.stringify({ base, card, cockpit, bench, app: APP_SLUG, app_card: appCard, admin_token: token, person_cookie: PERSON_COOKIE, out: resolve(out), pages: PAGES.map((p) => ({ ...p, names: Object.fromEntries(VIEWPORTS.map((v) => [v.id, imageName(p, v)])) })), viewports: VIEWPORTS, masks: MASKS }));
     const py = spawn(pythonBin(), [join(HERE, 'screenshot-gate-browser.py'), cfg], { stdio: 'inherit' });
     code = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
   } finally {
