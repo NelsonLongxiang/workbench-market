@@ -15,6 +15,7 @@ import BenchRenameDialog from '../pages/BenchRenameDialog.tsx';
 import { DatasetDescribeDialog, DatasetRestoreSnapshotDialog, DatasetLifecycleDialog, DatasetDropDialog } from '../pages/BenchDatasets.tsx';
 import BenchLinkDialog from '../pages/BenchLinkDialog.tsx';
 import CockpitViewsDialog from '../components/cockpit/BenchViewManage.tsx';
+import { McpResponsibilityDialog } from '../pages/McpGateways.tsx';
 
 import { TypeDialog } from '../pages/Types.tsx';
 
@@ -30,6 +31,7 @@ export const DIALOG_COMPONENTS: Readonly<Record<string, DialogComponent>> = Obje
   'dataset-restore-snapshot': DatasetRestoreSnapshotDialog as DialogComponent,
   'type-editor': TypeDialog as DialogComponent,
   'dataset-lifecycle': DatasetLifecycleDialog as DialogComponent,
+  'mcp-responsibility': McpResponsibilityDialog as DialogComponent,
 });
 
 function DialogSlot({ dialog }: { readonly dialog: RegisteredDialog<unknown> }) {

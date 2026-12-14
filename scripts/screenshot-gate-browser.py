@@ -2,7 +2,7 @@
 口径和 #1199 的 route-baseline-browser.py 一致：管理员口令在每个文档加载前写进 sessionStorage，浏览器时钟钉在 2026-11-30 10:00（上海），zh-CN，
 只放行本实例的请求，等转圈和骨架屏退掉再截。另外固定：简体浅色主题、减少动效、设备像素比 1、关动画、藏光标、等字体就绪。
 每页每个视口一张整页截图，图名用 config 里给的（shell 页 <页>@<视口>.png，其余 <页>@<布局>@<视口>.png）。遮罩只认配置里逐条写明原因的那几条。没画完的页点名并退出码 1：不裁决不确定的画面。"""
-import json, os, sys
+import json, os, re, sys
 from playwright.sync_api import sync_playwright
 
 cfg = json.load(open(sys.argv[1]))
@@ -17,6 +17,65 @@ os.makedirs(OUT, exist_ok=True)
 def only_self(route):
     if route.request.url.startswith(BASE + '/') or route.request.url == BASE: return route.continue_()
     return route.abort()
+
+MCP_PROPOSAL = BASE + '/api/mcp/sessions/81/responsibility-proposals'
+
+
+def mcp_responsibility_fixture(pg):
+    posts = []
+    sessions = [{'id': 81, 'name': '旧会话', 'grants': [], 'revoked_at': None,
+                 'last_used_at': None, 'created_at': '2026-11-29T12:00:00Z',
+                 'responsibility_kind': 'legacy', 'responsible_principal': None}]
+    def respond(body):
+        return lambda route: route.fulfill(json=body)
+
+    for endpoint, body in {
+        'sessions': sessions, 'tools': [], 'upstreams': [], 'calls?limit=100': [],
+        'access-requests?status=pending': [], 'responsibilities/mine': {'proposals': []},
+    }.items():
+        pg.route(BASE + '/api/mcp/' + endpoint, respond(body))
+
+    def submit(route):
+        posts.append(route.request.post_data_json)
+        route.fulfill(status=201, json={'id': 17})
+
+    pg.route(MCP_PROPOSAL, submit)
+    return posts
+
+
+def check_mcp_responsibility(pg, selector, posts, viewport):
+    field = pg.get_by_label('站内个人主体')
+    title = pg.locator(selector)
+    trigger = pg.get_by_role('button', name='提议归属', exact=True)
+    ok = pg.locator('.ant-modal:visible').get_by_role('button', name=re.compile(r'^确\s*定$'))
+    field.fill('user:discarded-fixture')
+
+    # 遮罩下走用户卡的真实口令清除入口，保持路由与页面实例。
+    pg.get_by_test_id('wm-me').evaluate('(button) => button.click()', timeout=4000)
+    pg.locator('.wm-me-pop button').filter(has_text='口令已设').evaluate('(button) => button.click()', timeout=4000)
+    token_input = pg.get_by_placeholder('ADMIN_TOKEN（仅本页；刷新或在本标签页跳出后需重输）')
+    token_input.evaluate("""(input) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    }""")
+    pg.locator('.ant-popover').filter(has=token_input).locator('button').filter(has_text=re.compile(r'^保\s*存$')).evaluate('(button) => button.click()', timeout=4000)
+    title.wait_for(state='hidden')
+    assert trigger.is_disabled() and posts == [] and pg.url == BASE + '/mcp-gateways', '撤权应关窗、禁用入口并丢弃草稿'
+
+    if pg.get_by_test_id('wm-me').get_attribute('aria-expanded') == 'true':
+        pg.get_by_test_id('wm-me').evaluate('(button) => button.click()', timeout=4000)
+    pg.get_by_placeholder('管理员口令（有管理员授予的站内账号登录后免输）').fill(cfg['admin_token'])
+    pg.get_by_role('button', name=re.compile(r'^载\s*入$')).click()
+    trigger.click()
+    title.wait_for(state='visible')
+    assert field.input_value() == '' and ok.is_disabled(), '恢复后重开应是空白表单'
+    field.fill('  user:proposed-fixture  ')
+    with pg.expect_response(lambda response: response.url == MCP_PROPOSAL) as submitted:
+        ok.click()
+    assert submitted.value.status == 201 and posts == [{'principal': 'user:proposed-fixture'}], '应只向合成旧会话提交一次当前值'
+    title.wait_for(state='hidden')
+    print(f'  ✓ mcp-responsibility@{viewport} 同页撤权关窗、恢复后重开、单次提交')
+
 
 unsettled, errors_seen, index = [], [], []
 with sync_playwright() as p:
@@ -40,6 +99,8 @@ with sync_playwright() as p:
             pg = ctx.new_page()
             errs = []
             pg.on('pageerror', lambda e: errs.append(str(e)))
+            is_mcp_responsibility = page['id'] == 'mcp-responsibility'
+            posts = mcp_responsibility_fixture(pg) if is_mcp_responsibility else []
             pg.goto(BASE + fill(page['url']), wait_until='load')
             pg.wait_for_timeout(500)
             try: pg.wait_for_function(SETTLED, timeout=SETTLE_MS)
@@ -69,10 +130,17 @@ with sync_playwright() as p:
                 print('  ! 页面比视口宽（%d > %d）：%s@%s' % (page_w, vp['width'], page['id'], vp['id']))
             try: pg.evaluate('() => document.fonts.ready')
             except Exception: pass
+            if is_mcp_responsibility:
+                pg.mouse.move(0, 0)
             pg.wait_for_timeout(700)
             masks = [pg.locator(m['selector']) for m in cfg.get('masks', []) if m['page'] == page['id']]
             name = page['names'][vp['id']]  # 图名由 scripts/lib/screenshot-gate.mjs 的 imageName 定（带布局），这里不自己拼
             pg.screenshot(path=os.path.join(OUT, name), full_page=True, animations='disabled', caret='hide', scale='css', mask=masks)
+            if is_mcp_responsibility and cfg.get('verify_mcp_responsibility'):
+                try: check_mcp_responsibility(pg, page['expect'], posts, vp['id'])
+                except Exception as e:
+                    unsettled.append(name)
+                    print(f'  ! {name} 提议责任人浏览器断言失败：{e}')
             if errs: errors_seen.append((name, errs[:2]))
             index.append({'name': name, 'finalPath': pg.url.replace(BASE, '').split('?')[0].replace('/' + APP_CARD, '/{app_card}').replace('/' + APP + '/', '/{app}/').replace('/' + CARD, '/{card}')})
             pg.close()

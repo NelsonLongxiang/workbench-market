@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useDialog } from '../cordis-shell/ShellContext.tsx';
+import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan.ts';
 import BenchMcpRequests from './BenchMcpRequests';
 import { Link } from 'react-router-dom';
 import { Alert, App, Button, Collapse, Empty, Input, Modal, Popconfirm, Popover, Select, Space, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
@@ -39,6 +41,39 @@ interface McpSession {
   responsibility_kind: 'named' | 'legacy' | 'seat' | 'system';
 }
 interface ResponsibilityProposal { id: number; session: string; proposed_by: string }
+type ResponsibilityParams = { sessionId: number; onSaved: () => Promise<void> };
+
+export function McpResponsibilityDialog({ state, dialog }: {
+  state: DialogState<ResponsibilityParams>;
+  dialog: RegisteredDialog<ResponsibilityParams>;
+}) {
+  const { message } = App.useApp();
+  const active = useSyncExternalStore(subscribeAdminToken, adminActive);
+  const [principal, setPrincipal] = useState('');
+  useLayoutEffect(() => { setPrincipal(''); }, [state.params]);
+  const submit = async () => {
+    const value = principal.trim();
+    if (!value || !state.open || !state.params || !adminActive() || dialog.getSnapshot() !== state) return;
+    try {
+      const r = await apiFetch('/api/mcp/sessions/' + state.params.sessionId + '/responsibility-proposals', {
+        method: 'POST', body: JSON.stringify({ principal: value }),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || '无法提出归属');
+      if (!adminActive() || dialog.getSnapshot() !== state) return;
+      dialog.close();
+      message.success('归属提议已提交，等待本人确认');
+      void state.params.onSaved();
+    } catch (error) {
+      if (adminActive() && dialog.getSnapshot() === state) message.error((error as Error).message);
+    }
+  };
+  return (
+    <Modal title="提议会话责任人" open={state.open && active} onCancel={dialog.close} onOk={submit}
+      okButtonProps={{ disabled: !principal.trim() }}>
+      <Input aria-label="站内个人主体" placeholder="例如 user:alex" value={principal} onChange={e => setPrincipal(e.target.value)} />
+    </Modal>
+  );
+}
 interface AccessRequest {
   id: number; session_id: number; session_name: string | null; session_revoked: boolean; tools: string[]; tools_view?: GrantViewItem[]; reason: string;
   status: 'pending' | 'approved' | 'rejected'; decided_by: string; decided_at: string; note: string; created_at: string;
@@ -84,8 +119,7 @@ export default function McpGateways() {
   const [newSystem, setNewSystem] = useState(false);
   const [proposals, setProposals] = useState<ResponsibilityProposal[]>([]);
   const [confirming, setConfirming] = useState<number | null>(null);
-  const [proposingFor, setProposingFor] = useState<McpSession | null>(null);
-  const [proposedPerson, setProposedPerson] = useState('');
+  const { show: showResponsibility, close: closeResponsibility } = useDialog<ResponsibilityParams>('mcp-responsibility');
   const [responsibilityError, setResponsibilityError] = useState('');
   const refreshProposals = useCallback(async () => {
     try {
@@ -230,18 +264,10 @@ export default function McpGateways() {
       await refreshProposals();
     } finally { setConfirming(null); }
   };
-  const proposeResponsibility = async () => {
-    if (!proposingFor || !proposedPerson.trim()) return;
-    try {
-      const r = await apiFetch('/api/mcp/sessions/' + proposingFor.id + '/responsibility-proposals', {
-        method: 'POST', body: JSON.stringify({ principal: proposedPerson.trim() }),
-      });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || '无法提出归属');
-      setProposingFor(null);
-      message.success('归属提议已提交，等待本人确认');
-      void refreshProposals();
-    } catch (error) { message.error((error as Error).message); }
-  };
+  useLayoutEffect(() => {
+    if (!active) closeResponsibility();
+  }, [active, closeResponsibility]);
+  useLayoutEffect(() => closeResponsibility, [closeResponsibility]);
 
   const revoke = async (id: number) => {
     setLoading(true);
@@ -406,7 +432,9 @@ export default function McpGateways() {
       render: (_, s) => s.revoked_at ? <Typography.Text type="secondary" className="wm-caption">留审计</Typography.Text> : (
         <Space>
           <Button size="small" onClick={() => { setGrantsOf(s); setGrantSel(s.grants); }}>grants</Button>
-          {s.responsibility_kind === 'legacy' && <Button size="small" onClick={() => { setProposingFor(s); setProposedPerson(''); }}>提议归属</Button>}
+          {s.responsibility_kind === 'legacy' && <Button size="small" disabled={!active} onClick={() => {
+            if (adminActive()) showResponsibility({ sessionId: s.id, onSaved: refreshProposals });
+          }}>提议归属</Button>}
           <Popconfirm title={`吊销 ${s.name}？令牌即时失效。`} onConfirm={() => revoke(s.id)}>
             <Button size="small" danger>吊销</Button>
           </Popconfirm>
@@ -478,10 +506,6 @@ export default function McpGateways() {
           ))}
         </Space>
       )}
-      <Modal title="提议会话责任人" open={!!proposingFor} onCancel={() => setProposingFor(null)} onOk={proposeResponsibility}
-        okButtonProps={{ disabled: !proposedPerson.trim() }}>
-        <Input aria-label="站内个人主体" placeholder="例如 user:alex" value={proposedPerson} onChange={e => setProposedPerson(e.target.value)} />
-      </Modal>
       <AlsoInAttention what="待批的权限申请" />
       <Typography.Paragraph type="secondary" className="wm-caption wm-mb-2" data-testid="mcp-header-plain">
         {MCP_HEADER_PLAIN}
