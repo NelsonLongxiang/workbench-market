@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DB_BUSY_TIMEOUT_MS } from './db-busy.ts';
+import { DB_BUSY_TIMEOUT_MS, openWithWAL } from './db-busy.ts';
 import { auditTriggerNames } from './services/db-audit-metadata.ts';
 import { reportGuardContract, type ReportGuardSpec } from './services/bench-report-guards.ts';
 import { benchRetentionGuardSql, benchRowImageGuardSql } from './bench-retention-triggers.ts';
@@ -141,6 +141,7 @@ export function ensureView(view: string, createSql: string): 'created' | 'replac
   } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 事务没开成 */ } throw e; }
 }
 
+
 /** 触发器现在的定义（建它的那句 SQL 原文，去掉首尾空白和结尾的分号）；没有这个触发器是 null */
 export function triggerSql(trigger: string): string | null {
   const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(schemaIdent(trigger)) as { sql: unknown } | undefined;
@@ -225,8 +226,8 @@ export function migrateOnce(needed: () => boolean, run: () => void): boolean {
 }
 
 
-db.exec(`
-PRAGMA journal_mode = WAL;
+// #1510：打开主库：切 WAL 加建表放进 openWithWAL——多个进程同时第一次启动（全新库）也不报 database is locked
+openWithWAL(db, `
 CREATE TABLE IF NOT EXISTS workbenches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
@@ -806,6 +807,8 @@ CREATE TABLE IF NOT EXISTS install_ledger (
 );
 
 `);
+
+
 ensureOwnKeyNoReplace('sop_run_closure_batches', 'batch = NEW.batch AND action = NEW.action', 'sop_run_closure_batches 只增不改');
 // 跟进按发来的根地址认：限频、找投递都按 peer_root，不按区（同一个区下可以有好几台宿主）。存量行是空串，只是不计进新的限频窗口
 addColumnIfMissing('workbench_event_followups', "peer_root TEXT NOT NULL DEFAULT ''");
@@ -1357,8 +1360,7 @@ let compareDb: DatabaseSync | null = null;
 export function judgmentCompareDb(): DatabaseSync {
   if (compareDb) return compareDb;
   const handle = new DatabaseSync(join(dataDir, 'judgment-compare.db'), { timeout: DB_BUSY_TIMEOUT_MS });
-  handle.exec(`
-PRAGMA journal_mode = WAL;
+  openWithWAL(handle, `
 CREATE TABLE IF NOT EXISTS judgment_tally (
   route TEXT NOT NULL,
   action TEXT NOT NULL DEFAULT '',

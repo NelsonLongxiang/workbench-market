@@ -3,6 +3,7 @@
  * 多个进程同时打开同一个主库时，启动迁移不能互相撞（#933 的 CI 上 bench-provenance-test 的两进程用例偶发红）。
  * 被测的就是 server/src/db.ts 的启动本身，所以这里由子进程直接加载它（不经接口）；每个子进程有超时，到点杀掉按失败交回，不会挂住。
  *
+ *   零、全新库：库文件还不存在，N 个进程同一时刻从零启动（第一次部署、CI 上每一个测试目录都是这样）——全部成功，库是 WAL 模式（#1510）
  *   一、视图定义没变：先由一个进程把库建好，再让 N 个进程约好同一时刻加载 db.ts——全部成功、都没有删了重建（unchanged）、视图定义对
  *   二、视图定义变了也会更新：库里的 a2a_rosters_live 先换成一个过时的定义，再让 N 个进程同时加载——全部成功、
  *       只有一个进程重建（replaced）、其余看到已经是新定义就跳过（unchanged），最后的定义就是 db.ts 里的那一份。
@@ -109,6 +110,22 @@ try {
   const dir = join(OUT, 'data');
   mkdirSync(dir, { recursive: true });
   mkdirSync(SYS_TMP, { recursive: true });
+
+  console.log('零、全新库');
+  // #1510：库文件还不存在时 N 个进程同时启动。切 WAL（PRAGMA journal_mode = WAL）不走 busy_timeout：别的连接还开着它就等不了，
+  // 直接报 database is locked。db.ts 在切之前先排一次写锁（BEGIN IMMEDIATE），这里固定住这个行为；去掉那句排队，这一节经常红
+  // （本机实测 8 进程全新库，去掉排队 393/480 个进程起不来）。多来几轮：每轮都是一个新的空目录
+  let freshFails = [];
+  for (let round = 0; round < 6; round++) {
+    const fresh = join(OUT, `fresh-${round}`);
+    mkdirSync(fresh, { recursive: true });
+    const rs = await together(fresh);
+    for (const r of rs) if (r.timedOut || r.exit !== 0 || r.result?.ok !== true) freshFails.push(summary([r]));
+    const mode = await run(`const m = await import(${JSON.stringify(DB_URL)});
+console.log(JSON.stringify({ mode: m.db.prepare('PRAGMA journal_mode').get()?.journal_mode }));`, { DATA_DIR: fresh });
+    if (mode.exit !== 0 || mode.result?.mode !== 'wal') freshFails.push(`journal_mode=${mode.exit !== 0 ? 'exit ' + mode.exit : mode.result?.mode}`);
+  }
+  check(freshFails.length === 0, `${N} 个进程同时从零启动一个全新的库（${6} 轮）：全部成功，库是 WAL 模式`, freshFails);
 
   console.log('一、视图定义没变');
   const first = await run(loadCode(0), { DATA_DIR: dir });

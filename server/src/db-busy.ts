@@ -1,3 +1,5 @@
+import type { DatabaseSync } from 'node:sqlite';
+
 /**
  * 库被别的连接锁着写的时候，这个连接最多等多久（毫秒）：SQLite 的 busy_timeout。
  *
@@ -9,3 +11,22 @@
  * 不依赖任何模块：worker 也要引它，不能把主库带进来。
  */
 export const DB_BUSY_TIMEOUT_MS = 5000;
+
+/**
+ * 打开库时切 WAL 加建表（#1510）：多个进程同时第一次启动同一个库也不报错。
+ * PRAGMA journal_mode = WAL 要独占库，别的连接开着（哪怕只是在读）它就不走 busy_timeout，等满上限直接报 database is locked；
+ * 排在后面建表时别的进程又提交了建表，这边还会报 database schema has changed。先排一次写锁（BEGIN IMMEDIATE 按 busy_timeout 排队），
+ * 再切、再建表；这两类报错都是「别的进程正同时在建」，退让一下重来，轮到自己时库多半已经建好。单进程启动重试 0 次。
+ * 只用传进来的连接和 node:sqlite 的类型，不引别的模块（worker 也要用它，不能把主库带进来）。
+ */
+export function openWithWAL(handle: DatabaseSync, createSql: string): void {
+  for (let attempt = 0; ; attempt++) {
+    handle.exec('BEGIN IMMEDIATE; COMMIT;');
+    try { handle.exec(`PRAGMA journal_mode = WAL;
+${createSql}`); return; } catch (error) {
+      const message = String((error as { message?: unknown }).message ?? '');
+      if (attempt >= 20 || !/database is locked|database schema has changed/.test(message)) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 + Math.floor(Math.random() * 100));
+    }
+  }
+}
