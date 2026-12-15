@@ -289,8 +289,10 @@ def check_vault_entry(pg, screenshot_fixture, viewport):
     finally:
         pg.unroute(VAULT_ENTRIES, refuse_save)
 
+    # The error can render before Ant Design's loading button accepts another click.
+    retry_save = save.and_(pg.locator('button:not(.ant-btn-loading)'))
     with pg.expect_response(lambda res: res.url == VAULT_ENTRIES and res.request.method == 'POST') as created:
-        save.click()
+        retry_save.click()
     assert created.value.status == 201, '真实隔离库新增失败'
     entry_id = created.value.json()['id']
     entry_url = VAULT_ENTRIES + '/' + entry_id
