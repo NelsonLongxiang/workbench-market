@@ -9,10 +9,12 @@
  */
 import { deflateSync } from 'node:zlib';
 import { crc32 } from 'node:zlib';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pythonBin } from './python-bin.mjs';
 import { comparePixels, decodePng, encodePng } from './lib/png-pixels.mjs';
 import { gate, selfcheck } from './screenshot-gate-browser.mjs';
 import { BUILT_IN_ROUTE_MANIFEST } from '../web/src/cordis-shell/route-manifest.ts';
@@ -164,9 +166,12 @@ console.log('清单与「换外壳」判定');
     ok(py.includes('for pages in (ordinary, seeded_pages) if pages for vp')
       && py.includes('session_name not in seeded_names') && py.includes('seeded_names.add(session_name)'),
       '#1520：先拍完两个视口的既有场景，再为新场景创建一次会话');
-    ok(py.includes("check_mcp_grants_editor(pg, vp['id'], session_name)")
-      && py.includes("dialog = pg.locator('[role=dialog]').filter") && py.includes("dialog.wait_for(state='hidden'"),
-      '#1520：同页撤权断言定位真正的对话框面板');
+    const grantsScenario = readFileSync(new URL('./screenshot-scenarios/mcp-grants-editor.py', import.meta.url), 'utf8');
+    ok(grantsScenario.includes("check_mcp_grants_editor(pg, vp['id'], session_name")
+      && grantsScenario.includes("dialog = pg.locator('[role=dialog]').filter") && grantsScenario.includes("dialog.wait_for(state='hidden'"),
+      '#1520：同页撤权断言定位真正的对话框面板（已迁入独立场景模块）');
+    ok(!/page\['id'\]\s*(?:==|!=|in\b)/.test(py) && !py.includes('mcp_decision_fixture') && py.includes('load_scenarios(SCENARIOS_DIR'),
+      '#1108：主截图脚本不再包含逐场景分支，改为从 scripts/screenshot-scenarios 自动发现');
     ok(/if page\.get\('expect'\) and pg\.locator\(page\['expect'\]\)\.count\(\) == 0:\n\s+unsettled\.append/.test(py),
       '#1391 评审：截图脚本截前执行 expect，缺了就记为失败（不只是 mjs 里写了 expect）');
     ok(/page_w = pg\.evaluate\('\(\) => document\.documentElement\.scrollWidth'\)\n\s+if page_w > vp\['width'\]:[^\n]*\n\s+unsettled\.append/.test(py),
@@ -234,6 +239,89 @@ console.log('按文件注册截图场景');
     save(extraName, { ...extra, frame_expect: ['iframe'] });
     throws(() => loadScenes(directory), /缺少 frame_expect/, '框内就绪检查需要两个选择器');
   } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+console.log('按文件自动发现截图场景脚本（scripts/screenshot-scenarios/<id>.py）');
+{
+  const scenariosDir = fileURLToPath(new URL('./screenshot-scenarios', import.meta.url));
+  const loaderPath = join(scenariosDir, '_loader.py');
+  const pageIds = PAGES.map((p) => p.id);
+  const runPy = (code, args = []) => spawnSync(pythonBin(), ['-c', code, ...args], { encoding: 'utf8' });
+  const realLoad = runPy(
+    `import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location('_loader', sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+scenarios = mod.load_scenarios(sys.argv[2], valid_ids=json.loads(sys.argv[3]))
+print(json.dumps({k: sorted(v.keys()) for k, v in scenarios.items()}))`,
+    [loaderPath, scenariosDir, JSON.stringify(pageIds)],
+  );
+  ok(realLoad.status === 0, '真实目录 scripts/screenshot-scenarios/*.py 全部通过自动发现与场景 ID 校验' + (realLoad.status ? '（' + realLoad.stderr.trim() + '）' : ''));
+  const loaded = realLoad.status === 0 ? JSON.parse(realLoad.stdout) : {};
+  const expectedFiles = readdirSync(scenariosDir).filter((f) => f.endsWith('.py') && !f.startsWith('_')).map((f) => f.slice(0, -3)).sort();
+  ok(expectedFiles.length >= 19 && JSON.stringify(Object.keys(loaded).sort()) === JSON.stringify(expectedFiles),
+    '现有场景脚本已按 id 拆分为独立模块并被自动发现');
+  ok(Object.keys(loaded).every((id) => pageIds.includes(id)), '每个场景脚本都对应一个已注册场景 ID');
+
+  const tmpScenarios = mkdtempSync(join(tmpdir(), 'shot-scenarios-py-'));
+  try {
+    writeFileSync(join(tmpScenarios, '_helper.py'), 'IGNORED = True\n');
+    writeFileSync(join(tmpScenarios, 'demo-dialog.py'),
+      'def setup(env): env["log"].append("setup")\n'
+      + 'def before_click(env): env["log"].append("before_click")\n'
+      + 'def before_screenshot(env): env["log"].append("before_screenshot")\n'
+      + 'def capture(env, opts): env["log"].append("capture:" + str(opts["k"]))\n'
+      + 'def after_screenshot(env): env["log"].append("after_screenshot")\n');
+    const synth = runPy(
+      `import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location('_loader', sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+scenarios = mod.load_scenarios(sys.argv[2], valid_ids=['demo-dialog'])
+env = {'log': []}
+s = scenarios['demo-dialog']
+s['setup'](env); s['before_click'](env); s['before_screenshot'](env); s['capture'](env, {'k': 1}); s['after_screenshot'](env)
+print(json.dumps({'keys': sorted(scenarios.keys()), 'log': env['log']}))`,
+      [loaderPath, tmpScenarios],
+    );
+    const synthOut = synth.status === 0 ? JSON.parse(synth.stdout) : null;
+    ok(synth.status === 0 && JSON.stringify(synthOut) === JSON.stringify({
+      keys: ['demo-dialog'],
+      log: ['setup', 'before_click', 'before_screenshot', 'capture:1', 'after_screenshot'],
+    }), '新增独立场景模块免改主脚本即可自动发现，忽略 _*.py 辅助文件并按序调用钩子');
+
+    const orphan = runPy(
+      `import importlib.util, sys
+spec = importlib.util.spec_from_file_location('_loader', sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mod.load_scenarios(sys.argv[2], valid_ids=['other-scene'])`,
+      [loaderPath, tmpScenarios],
+    );
+    ok(orphan.status !== 0 && /未对应任何已注册场景/.test(orphan.stderr), '孤儿场景脚本（未在 scene 清单中）被拒绝');
+
+    writeFileSync(join(tmpScenarios, 'empty-scene.py'), 'X = 1\n');
+    const noHooks = runPy(
+      `import importlib.util, sys
+spec = importlib.util.spec_from_file_location('_loader', sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mod.load_scenarios(sys.argv[2], valid_ids=['demo-dialog', 'empty-scene'])`,
+      [loaderPath, tmpScenarios],
+    );
+    ok(noHooks.status !== 0 && /未导出任何已知钩子/.test(noHooks.stderr), '未导出任何钩子的场景脚本被拒绝');
+
+    writeFileSync(join(tmpScenarios, 'empty-scene.py'), 'setup = 123\n');
+    const badHook = runPy(
+      `import importlib.util, sys
+spec = importlib.util.spec_from_file_location('_loader', sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mod.load_scenarios(sys.argv[2], valid_ids=['demo-dialog', 'empty-scene'])`,
+      [loaderPath, tmpScenarios],
+    );
+    ok(badHook.status !== 0 && /必须是可调用函数/.test(badHook.stderr), '非可调用钩子被拒绝');
+  } finally { rmSync(tmpScenarios, { recursive: true, force: true }); }
 }
 
 console.log('门的编排（截图一步换成合成的，不起浏览器）');
