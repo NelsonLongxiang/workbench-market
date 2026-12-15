@@ -444,6 +444,12 @@ with sync_playwright() as p:
                     'authenticated': True, 'principal': 'user:shot-password', 'display_name': '合成站内用户',
                     'login': 'shot-password', 'local_account': True, 'local_username': 'shot-password',
                 }))
+            if page['id'] == 'sop-publish':
+                pg.route(BASE + '/api/sops', lambda route: route.fulfill(json=[{
+                    'id': 1, 'slug': 'snapshot-sop', 'title': '合成 SOP', 'status': 'draft',
+                    'active_version': 1, 'versions': [], 'kind': 'sop',
+                    'created_at': '2026-01-01 00:00:00', 'updated_at': '2026-01-01 00:00:00',
+                }]))
             if page.get('mcp_decision_fixture'):
                 # Stable read-only fixture shared by the baseline and candidate captures.
                 pg.route(BASE + '/api/bench-views/' + cfg['bench'] + '/mcp-grants', lambda route: route.fulfill(json={
@@ -502,6 +508,8 @@ with sync_playwright() as p:
                 pg.locator(page['pre_click']).click()
             if page['id'] == 'mcp-grants-editor':
                 pg.locator('[data-testid=mcp-grants-edit]').first.wait_for(state='visible')
+            if page['id'] == 'sop-publish':
+                pg.get_by_role('row').filter(has_text='合成 SOP').get_by_role('button', name='更多操作').click()
             if page.get('click'):  # 对话框这类「点了才出现」的画面：截前点一下，等它画完（弹窗有展开动画）
                 pg.locator(page['click']).first.click()
                 pg.wait_for_timeout(900)

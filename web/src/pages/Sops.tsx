@@ -1,3 +1,5 @@
+import { useDialog } from '../cordis-shell/ShellContext';
+import type { SopPublishParams } from '../components/SopPublishDialog';
 import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { App, Button, Card, Drawer, Empty, Popconfirm, Space, Table, Tag, Tooltip, Typography } from 'antd';
@@ -23,7 +25,10 @@ export const SOP_STATUS: Record<SopApp['status'], { style: CSSProperties; label:
 
 /** SOP 台管理面：状态机（draft→published→deprecated）+ 版本链 + run 历史 + 网络暴露（人工绑定） */
 export default function Sops() {
-  const { message, modal } = App.useApp();
+  const { message } = App.useApp();
+  const publishDialog = useDialog<SopPublishParams>('sop-publish');
+  const closePublish = publishDialog.close;
+  useEffect(() => () => closePublish(), [closePublish]);
   const actionRef = useRef<ActionType>();
   const [items, setItems] = useState<SopApp[]>([]);
   const [loading, setLoading] = useState(true);
@@ -106,36 +111,11 @@ export default function Sops() {
   useEffect(() => reload(), [reload]);
   useEffect(() => { void loadPending(); }, [loadPending]);
 
-  const transition = async (s: SopApp, act: 'publish' | 'deprecate') => {
+  const transition = async (s: SopApp, act: 'publish' | 'deprecate', note?: string) => {
     setBusySlug(s.slug);
     try {
       if (act === 'publish') {
-        let note = '';
-        const r = await new Promise<{ confirm: boolean; note: string }>((resolve) => {
-          let value = '';
-          modal.confirm({
-            title: `上架 ${s.title}`,
-            content: (
-              <div className="wm-mt-2">
-                <Typography.Paragraph type="secondary" className="wm-mb-2 wm-caption">
-                  上架后市场在册（{s.slug} 入册、Runner 可执行）；发布说明可选，会记入当前版本 changelog。
-                </Typography.Paragraph>
-                <Typography.Title level={5} className="wm-mb-1">发布说明（可选）</Typography.Title>
-                <input
-                  className="wm-mono wm-input wm-w-full"
-                  placeholder="如：v2 增加通电自检步骤"
-                  onChange={(e) => { value = e.target.value; }}
-                />
-              </div>
-            ),
-            okText: '上架',
-            cancelText: '取消',
-            onOk: () => resolve({ confirm: true, note: value }),
-            onCancel: () => resolve({ confirm: false, note: '' }),
-          });
-        });
-        if (!r.confirm) return;
-        await api.publishSop(s.slug, r.note || undefined);
+        await api.publishSop(s.slug, note || undefined);
         message.success(`${s.slug} 已上架`);
       } else {
         await api.deprecateSop(s.slug);
@@ -241,7 +221,7 @@ export default function Sops() {
           more={[
             { key: 'net', label: '网络暴露', icon: <ExportOutlined />, onClick: () => { setNetOf(s); setBindings([]); } },
             s.status !== 'published'
-              ? { key: 'publish', label: '上架', disabled: busySlug === s.slug, onClick: () => transition(s, 'publish') }
+              ? { key: 'publish', label: '上架', disabled: busySlug === s.slug, onClick: () => publishDialog.show({ title: s.title, slug: s.slug, publish: (note) => transition(s, 'publish', note) }) }
               : { key: 'deprecate', label: '废弃', icon: <StopOutlined />, danger: true, disabled: busySlug === s.slug, confirm: { title: `废弃 ${s.slug}？`, content: '市场行将停用；历史 run 保留可回放', okText: '废弃' }, onClick: () => transition(s, 'deprecate') },
           ]}
         />
