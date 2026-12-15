@@ -2,7 +2,7 @@
 本脚本自己起停两棵树的服务端（同一端口、同一数据目录），一个浏览器标签页从头用到尾：
 新版本 → 整包回退到旧版本（标签页里还是新代码） → 刷新拿旧版本 → 再前进到新版本。"""
 import json, subprocess, sys, time, urllib.request
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error, sync_playwright
 
 cfg = json.load(open(sys.argv[1]))
 M, TOK = cfg['base'], cfg['token']
@@ -75,7 +75,14 @@ try:
     card = str(json.loads(body)['id'])
 
     with sync_playwright() as p:
-        b = p.chromium.launch()
+        try:
+            b = p.chromium.launch()
+        except Error as error:
+            # Playwright includes the Chromium process exit signal in launch errors.
+            if 'signal=SIGSEGV>' not in str(error):
+                raise
+            print('Chromium launch exited with SIGSEGV. Retrying once.', file=sys.stderr, flush=True)
+            b = p.chromium.launch()
         ctx = b.new_context(viewport={'width': 1280, 'height': 800})
         ctx.add_init_script('try { sessionStorage.setItem("wm-admin-token", %s) } catch (e) {}' % json.dumps(TOK))
         ctx.add_cookies([{'name': SESSION[0], 'value': SESSION[1], 'url': M}])
