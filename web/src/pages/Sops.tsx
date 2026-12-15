@@ -1,6 +1,7 @@
 import { useDialog } from '../cordis-shell/ShellContext';
 import type { SopPublishParams } from '../components/SopPublishDialog';
 import type { SopBindingRevokeParams } from '../components/SopBindingRevokeDialog';
+import type { SopDeprecateParams } from '../components/SopDeprecateDialog';
 import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { App, Button, Card, Drawer, Empty, Space, Table, Tag, Tooltip, Typography } from 'antd';
@@ -29,10 +30,13 @@ export default function Sops() {
   const { message } = App.useApp();
   const publishDialog = useDialog<SopPublishParams>('sop-publish');
   const revokeDialog = useDialog<SopBindingRevokeParams>('sop-binding-revoke');
+  const deprecateDialog = useDialog<SopDeprecateParams>('sop-deprecate');
   const closePublish = publishDialog.close;
   const closeRevoke = revokeDialog.close;
+  const closeDeprecate = deprecateDialog.close;
   useEffect(() => () => closePublish(), [closePublish]);
   useEffect(() => () => closeRevoke(), [closeRevoke]);
+  useEffect(() => () => closeDeprecate(), [closeDeprecate]);
   const actionRef = useRef<ActionType>();
   const [items, setItems] = useState<SopApp[]>([]);
   const [loading, setLoading] = useState(true);
@@ -226,7 +230,7 @@ export default function Sops() {
             { key: 'net', label: '网络暴露', icon: <ExportOutlined />, onClick: () => { setNetOf(s); setBindings([]); } },
             s.status !== 'published'
               ? { key: 'publish', label: '上架', disabled: busySlug === s.slug, onClick: () => publishDialog.show({ title: s.title, slug: s.slug, publish: (note) => transition(s, 'publish', note) }) }
-              : { key: 'deprecate', label: '废弃', icon: <StopOutlined />, danger: true, disabled: busySlug === s.slug, confirm: { title: `废弃 ${s.slug}？`, content: '市场行将停用；历史 run 保留可回放', okText: '废弃' }, onClick: () => transition(s, 'deprecate') },
+              : { key: 'deprecate', label: '废弃', icon: <StopOutlined />, danger: true, disabled: busySlug === s.slug, onClick: () => deprecateDialog.show({ slug: s.slug, deprecate: () => transition(s, 'deprecate') }) },
           ]}
         />
       ),

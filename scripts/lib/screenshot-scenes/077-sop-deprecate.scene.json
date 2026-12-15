@@ -1,0 +1,8 @@
+{
+  "id": "sop-deprecate",
+  "url": "/sops",
+  "layout": "shell",
+  "person": true,
+  "admin": true,
+  "expect": "[role=dialog]:visible [data-testid=sop-deprecate-submit]"
+}
