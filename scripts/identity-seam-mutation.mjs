@@ -7,11 +7,13 @@
  *
  * 副本只抄 server/src 和 scripts，其余（依赖、前端产物、设计文件）用符号链接指回本仓库；跑完删掉。
  *
- *   node scripts/identity-seam-mutation.mjs             全部变体，三个一起跑
+ *   node scripts/identity-seam-mutation.mjs             全部变体，两个一起跑（按耗时权重从重到轻排程）
  *   node scripts/identity-seam-mutation.mjs --jobs 1    一个一个跑
  *   node scripts/identity-seam-mutation.mjs --only a,b  只跑点名的变体（调试用）
  *   node scripts/identity-seam-mutation.mjs --select-from <文件>  按改动路径选（#1532）：文件采用 git diff --name-only -z 格式；
  *                            分不出类、碰共享层、读不到 → 全量。CI 只在 pull_request 事件下传，main 每次全量
+ *   node scripts/identity-seam-mutation.mjs --shard k/N [--skip-baseline]  确定性均衡分片（#1532）：精确划分全量变体不重不漏；
+ *                            --skip-baseline 仅允许在 k > 1 时使用（由 1 号分片承担基线验证）
  *   node scripts/identity-seam-mutation.mjs --list      只列出变体
  *
  * 跑哪些（#1532 裁定）：PR 按路径选、main 全量。判定强度不变——被选中的每个变体照旧必须变红。
@@ -21,9 +23,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnTestTree, killTestTreeSync, testTreeResult } from './lib/test-process-tree.mjs';
 import { readChangedFiles, selectMutantsForChanges } from './lib/identity-mutation-scope.mjs';
+import { assignShard, estimateBaselineHeadroom, orderMutantsByWeight, orderSuitesByWeight, parseShardSpec } from './lib/identity-mutation-shard.mjs';
 
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
-  console.log('Usage: node scripts/identity-seam-mutation.mjs [--jobs 1|2] [--only id[,id]] [--select-from <changed-files>] [--list]\n--select-from <file>  Pick mutants by changed paths (#1532): PR selects by path, main runs all.\n                     Unclassifiable, shared-layer or unreadable input runs ALL mutants.\n--help, -h  Show usage only; never create copies or run suites.');
+  console.log('Usage: node scripts/identity-seam-mutation.mjs [--jobs 1|2] [--only id[,id]] [--select-from <changed-files>] [--shard k/N [--skip-baseline]] [--list]\n--select-from <file>  Pick mutants by changed paths (#1532): PR selects by path, main runs all.\n                     Unclassifiable, shared-layer or unreadable input runs ALL mutants.\n--shard k/N          Run balanced shard k of N (1 <= k <= N); shards partition selected mutants with zero drops.\n--skip-baseline      Skip unchanged-copy baseline (only valid with --shard k/N where k > 1).\n--help, -h  Show usage only; never create copies or run suites.');
   process.exit(0);
 }
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -572,6 +575,22 @@ if (ONLY) {
 }
 const SELECTED = ONLY ? MUTANTS.filter((m) => ONLY.includes(m.id)) : MUTANTS;
 
+const shardArg = process.argv.indexOf('--shard');
+let SHARD = null;
+if (shardArg >= 0) {
+  try {
+    SHARD = parseShardSpec(process.argv[shardArg + 1]);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(2);
+  }
+}
+const SKIP_BASELINE = process.argv.includes('--skip-baseline');
+if (SKIP_BASELINE && (!SHARD || SHARD.index <= 1)) {
+  console.error('--skip-baseline 仅允许配合 --shard k/N（k > 1）使用，1 号分片或非分片运行必须执行基线自检');
+  process.exit(2);
+}
+
 // #1532：按改动路径选（只在传了 --select-from 且没用 --only 时启用）。规则见 lib/identity-mutation-scope.mjs：默认全量。
 // null = 全量（原样跑）；[] = 改动能确定与身份无关，不跑变体，只跑「没改过的副本」基线。
 // 白名单外的路径一律全量，所以现在实际只会得到这两种结果之一；判定强度不变——被选中的每个变体照旧必须变红。
@@ -585,6 +604,17 @@ const RUN = (() => {
   console.log(`#1532 按路径选变体：改动文件 ${changed === null ? '取不到' : changed.length + ' 个'} → ${picked === null ? '全量' : '都和身份无关，只跑没改过的副本'}（共 ${MUTANTS.length} 个变体）`);
   return run;
 })();
+// --only is a bounded debug run: prove the exact suites its selected mutants use, not unrelated suites.
+// The unfiltered integration run retains all original nine baseline suites.
+const BASELINE_SUITES = orderSuitesByWeight(
+  ONLY ? [...new Set(SELECTED.flatMap(m => m.suites))] : [CONTRACT, SERVICE, FOLD, SMOKE, FEISHU, OFFBOARD, GRANTS, JUDGE, ZERO],
+);
+const SHARD_RUN = SHARD
+  ? assignShard(RUN, SHARD.index, SHARD.total, { shardOneHeadroom: estimateBaselineHeadroom(BASELINE_SUITES, JOBS) })
+  : orderMutantsByWeight(RUN);
+if (SHARD) {
+  console.log(`#1532 分片 ${SHARD.index}/${SHARD.total}：本片负责 ${SHARD_RUN.length}/${RUN.length} 个变体${SKIP_BASELINE ? '（基线由 1 号分片负责）' : ` + ${BASELINE_SUITES.length} 套基线`}`);
+}
 
 /** 一棵副本目录树：server/src 和 scripts 是真抄的，别的都链回本仓库。 */
 function plant(name, mutant) {
@@ -673,37 +703,46 @@ const tailOf = (r) => (r.stdout + r.stderr).trim().split('\n').slice(-8).join('\
 
 let bad = 0;
 const note = (ok, text, detail = '') => { if (!ok) bad++; console.log(`  ${ok ? '✓' : '✗'} ${text}`); if (!ok && detail) console.log(detail); };
+const fmtSec = (ms) => `${(ms / 1000).toFixed(1)}s`;
 removeTree(OUT);
 try {
-  // 绿：没改过的副本，两套都过。先证明「抄一份」这件事本身不会把测试弄红。
-  const clean = plant('unchanged', null);
-  // --only is a bounded debug run: prove the exact suites its selected mutants use, not unrelated suites.
-  // The unfiltered integration run retains all original nine baseline suites.
-  const baselineSuites = ONLY ? [...new Set(SELECTED.flatMap(m => m.suites))] : [CONTRACT, SERVICE, FOLD, SMOKE, FEISHU, OFFBOARD, GRANTS, JUDGE, ZERO];
-  for (const script of baselineSuites) {
-    const r = await runTwice(script, clean);
-    note(r.status === 0, `没改过的副本：${script} 通过`, r.status === 0 ? '' : tailOf(r));
+  // 绿：没改过的副本，所有基线套件都过。先证明「抄一份」这件事本身不会把测试弄红。
+  // #1532：按权重重到轻并行跑（最慢的 judgment-compare-zero-test 立即启动，其余套重叠在其窗口内）。
+  if (!SKIP_BASELINE) {
+    const clean = plant('unchanged', null);
+    let baseDone = 0;
+    await pool(BASELINE_SUITES, JOBS, async (script) => {
+      const started = Date.now();
+      const r = await runTwice(script, clean);
+      baseDone += 1;
+      note(r.status === 0, `[基线 ${baseDone}/${BASELINE_SUITES.length} · ${fmtSec(Date.now() - started)}] 没改过的副本：${script} 通过`, r.status === 0 ? '' : tailOf(r));
+    });
+    removeTree(clean);
   }
-  removeTree(clean);
-  // 红：每个变体，指定的每一套都必须失败，并且是因为有检查没过（不是脚本自己没跑成）
-  const results = RUN.length === 0 ? [] : await pool(RUN, JOBS, async (m) => {
-    const tree = plant(m.id, m);
-    const runs = [];
-    for (const script of m.suites) runs.push({ script, r: await runTwice(script, tree) });
-    removeTree(tree);
-    return { m, runs };
-  });
-  for (const { m, runs } of results) {
-    for (const { script, r } of runs) {
-      const caught = failedLines(r);
-      const red = r.status === 1 && caught.length > 0 && !broken(r);
-      note(red, `${m.id}（${m.what}）：${script} ${red ? `变红，${caught.length} 项没过，如「${caught[0]}」` : broken(r) ? '没跑成（不算变红）' : '还是绿的：没被抓住'}`, red ? '' : tailOf(r));
-    }
+  // 红：每个变体，指定的每一套都必须失败，并且是因为有检查没过（不是脚本自己没跑成）。
+  // #1532 方案 B：每个变体完成即刻写出结果行（含进度与耗时），不再缓冲到结束才刷出。
+  let done = 0;
+  if (SHARD_RUN.length > 0) {
+    await pool(SHARD_RUN, JOBS, async (m) => {
+      const started = Date.now();
+      const tree = plant(m.id, m);
+      const runs = [];
+      for (const script of m.suites) runs.push({ script, r: await runTwice(script, tree) });
+      removeTree(tree);
+      done += 1;
+      const elapsed = fmtSec(Date.now() - started);
+      for (const { script, r } of runs) {
+        const caught = failedLines(r);
+        const red = r.status === 1 && caught.length > 0 && !broken(r);
+        note(red, `[${done}/${SHARD_RUN.length} · ${elapsed}] ${m.id}（${m.what}）：${script} ${red ? `变红，${caught.length} 项没过，如「${caught[0]}」` : broken(r) ? '没跑成（不算变红）' : '还是绿的：没被抓住'}`, red ? '' : tailOf(r));
+      }
+    });
   }
 } finally {
   removeTree(OUT);
 }
-console.log(bad ? `identity-seam-mutation: ${bad} 处不符合预期（有变体没被抓住，或者没改过的副本不绿）`
-  : RUN.length === 0 ? `identity-seam-mutation: 本次改动与身份无关，没跑变体；没改过的副本全绿（全量共 ${MUTANTS.length} 个，main 上照跑）`
-  : `identity-seam-mutation: ${RUN.length} 个变体全部被抓住，没改过的副本全绿${ONLY || PATH_SCOPED ? `（只跑了点名的，共 ${MUTANTS.length} 个）` : ''}`);
+const shardTag = SHARD ? `（分片 ${SHARD.index}/${SHARD.total}）` : '';
+console.log(bad ? `identity-seam-mutation${shardTag}: ${bad} 处不符合预期（有变体没被抓住，或者没改过的副本不绿）`
+  : RUN.length === 0 ? `identity-seam-mutation${shardTag}: 本次改动与身份无关，没跑变体；${SKIP_BASELINE ? '基线由 1 号分片核验' : '没改过的副本全绿'}（全量共 ${MUTANTS.length} 个，main 上照跑）`
+  : `identity-seam-mutation${shardTag}: ${SHARD_RUN.length} 个变体全部被抓住，${SKIP_BASELINE ? '基线由 1 号分片核验' : '没改过的副本全绿'}${ONLY || PATH_SCOPED || SHARD ? `（总选定 ${RUN.length} / 全量 ${MUTANTS.length} 个）` : ''}`);
 process.exit(bad ? 1 : 0);
