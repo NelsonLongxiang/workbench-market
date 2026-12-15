@@ -1,0 +1,7 @@
+{
+  "id": "workbench-disable",
+  "url": "/market/wb/987654321",
+  "layout": "shell",
+  "click": "[data-testid=wbd-disable]",
+  "expect": "[role=dialog]:visible [data-testid=wbd-disable-submit]"
+}

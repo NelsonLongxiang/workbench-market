@@ -3,9 +3,9 @@
  *  「这个台的数据视图」：数据视图的台上记着对应的登记台号（#674 的 workbench_id），按它找；找到了列视图的名字（只读），说在驾驶舱里怎么挂。
  *  找不到、没权限、数据视图没开、这个台没有视图——整块不出现，不报错；不按名字去配。
  *  读不到时分「不在了 / 请先登录 / 没权限 / 读不到」各说各的；停用的台对不是管理员的人只说已停用。判断在 web/src/market-view.ts。 */
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { App, Button, Card, Empty, Flex, Popconfirm, Skeleton, Space, Tag, Typography } from 'antd';
+import { App, Button, Card, Empty, Flex, Modal, Skeleton, Space, Tag, Typography } from 'antd';
 import { MissingDescriptionAlert } from './MissingDescription';
 import { ExportOutlined, ReloadOutlined } from '@ant-design/icons';
 import './market.css';
@@ -16,6 +16,8 @@ import { adminActive, subscribeAdminToken } from '../../admin-token';
 import { cardHealthKey, isPatrolOff } from '../../bench-link-view';
 import { benchSlugFor, detailProblem, healthLabel, initialOf, manageHref, needsDescription, usableIcon, viewTitles, workbenchIdOf } from '../../market-view';
 import type { Workbench } from '../../types';
+import { useDialog } from '../../cordis-shell/ShellContext';
+import type { DialogState, RegisteredDialog } from '../../cordis-shell/dialog-plan';
 
 type State = { phase: 'loading' } | { phase: 'ok'; w: Workbench } | { phase: 'problem'; kind: 'gone' | 'login' | 'denied' | 'error'; text: string };
 const TONE: Record<string, string> = { up: 'success', down: 'error', pending: 'warning' };
@@ -29,6 +31,8 @@ export default function WorkbenchDetail() {
   const [s, setS] = useState<State>({ phase: 'loading' });
   const [busy, setBusy] = useState<'check' | 'toggle' | null>(null);
   const [patrolOff, setPatrolOff] = useState(false);
+  const disableDialog = useDialog<DisableParams>('workbench-disable');
+  const closeDisable = disableDialog.close;
 
   const load = useCallback(async () => {
     if (id === null) { setS({ phase: 'problem', ...detailProblem(404)! }); return; }
@@ -39,6 +43,7 @@ export default function WorkbenchDetail() {
     setS(p ? { phase: 'problem', ...p } : { phase: 'ok', w: r.body as Workbench });
   }, [id]);
   useEffect(() => { void load(); }, [load, admin]);
+  useEffect(() => () => closeDisable(), [closeDisable]);
   // 这个台的数据视图：先在数据视图的台清单里按台号找，找到了再取它的视图名。任何一步没取到都当没有（这一块不出现）
   const [views, setViews] = useState<string[]>([]);
   useEffect(() => {
@@ -55,10 +60,10 @@ export default function WorkbenchDetail() {
     return () => { live = false; };
   }, [id]);
 
-  const act = async (what: 'check' | 'toggle', run: () => Promise<Workbench>, done: (w: Workbench) => string) => {
+  const act = async (what: 'check' | 'toggle', run: () => Promise<Workbench>, done: (w: Workbench) => string): Promise<boolean> => {
     setBusy(what);
-    try { const w = await run(); setS({ phase: 'ok', w }); void message.success(done(w)); }
-    catch (e) { void message.error(e instanceof Error ? e.message : '没办成，稍后再试'); }
+    try { const w = await run(); setS({ phase: 'ok', w }); void message.success(done(w)); return true; }
+    catch (e) { void message.error(e instanceof Error ? e.message : '没办成，稍后再试'); return false; }
     finally { setBusy(null); }
   };
 
@@ -118,10 +123,8 @@ export default function WorkbenchDetail() {
               <Button onClick={() => navigate(manageHref(w.name))} data-testid="wbd-edit">编辑</Button>
               {w.enabled === false
                 ? <Button loading={busy === 'toggle'} disabled={busy !== null} onClick={() => void act('toggle', () => api.updateWorkbench(w.id, { enabled: true }), () => '已启用，市场里又能看到它了')} data-testid="wbd-enable">启用</Button>
-                : <Popconfirm title="停用这个台？" description="停用之后市场里不再出现它，也打不开；登记的信息都留着，随时可以再启用。" okText="停用" cancelText="再想想"
-                    onConfirm={() => act('toggle', () => api.updateWorkbench(w.id, { enabled: false }), () => '已停用')}>
-                    <Button danger loading={busy === 'toggle'} disabled={busy !== null} data-testid="wbd-disable">停用</Button>
-                  </Popconfirm>}
+                : <Button danger loading={busy === 'toggle'} disabled={busy !== null} data-testid="wbd-disable"
+                    onClick={() => disableDialog.show({ name: w.name, disable: () => act('toggle', () => api.updateWorkbench(w.id, { enabled: false }), () => '已停用') })}>停用</Button>}
             </Space>
             <Typography.Text type="secondary" className="wm-caption">编辑先回到管理页的这一行，在那里改。</Typography.Text>
           </Flex>
@@ -130,4 +133,30 @@ export default function WorkbenchDetail() {
       </Flex>}
     </div>
   </WmPage>;
+}
+
+type DisableParams = { name: string; disable: () => Promise<boolean> };
+
+export function WorkbenchDisableDialog({ state, dialog }: { state: DialogState<DisableParams>; dialog: RegisteredDialog<DisableParams> }) {
+  return state.open && state.params ? <DisableConfirmation {...state.params} close={dialog.close} /> : null;
+}
+
+function DisableConfirmation({ name, disable, close }: DisableParams & { close: () => void }) {
+  const pending = useRef(false);
+  const active = useRef(false);
+  const [busy, setBusy] = useState(false);
+  useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
+  const submit = async () => {
+    if (pending.current) return;
+    pending.current = true; setBusy(true);
+    let ok = false;
+    try { ok = await disable(); } finally { pending.current = false; if (active.current) setBusy(false); }
+    if (ok && active.current) close();
+  };
+  return <Modal open title={`停用「${name}」？`} width={416} closable={false} maskClosable={false} keyboard={!busy}
+    okText="停用" cancelText="再想想" confirmLoading={busy} cancelButtonProps={{ disabled: busy }}
+    okButtonProps={{ danger: true, 'data-testid': 'wbd-disable-submit' }}
+    onCancel={() => { if (!pending.current) close(); }} onOk={() => void submit()}>
+    <p data-testid="wbd-disable-warning">停用之后市场里不再出现它，也打不开；登记的信息都留着，随时可以再启用。</p>
+  </Modal>;
 }
