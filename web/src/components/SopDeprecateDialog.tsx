@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Modal, Typography, theme } from 'antd';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
 
@@ -10,19 +10,26 @@ export default function SopDeprecateDialog({ state, dialog }: {
   dialog: RegisteredDialog<SopDeprecateParams>;
 }) {
   if (!state.open || !state.params) return null;
-  return <DeprecateConfirmation key={state.params.slug} {...state.params} close={dialog.close} />;
+  const params = state.params;
+  const close = () => {
+    const current = dialog.getSnapshot();
+    if (current.open && current.params === params) dialog.close();
+  };
+  return <DeprecateConfirmation key={params.slug} {...params} close={close} />;
 }
 
 function DeprecateConfirmation({ slug, deprecate, close }: SopDeprecateParams & { close: () => void }) {
+  const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const { token } = theme.useToken();
   return (
     <Modal open title={`废弃 ${slug}？`} okText="废弃" cancelText="取消"
       closable={false} maskClosable={false} keyboard={!busy} confirmLoading={busy} cancelButtonProps={{ disabled: busy }}
       zIndex={token.zIndexPopupBase + 10} okButtonProps={{ danger: true, 'data-testid': 'sop-deprecate-submit' }}
-      onCancel={() => { if (!busy) close(); }}
+      onCancel={() => { if (!pending.current) close(); }}
       onOk={() => {
-        if (busy) return;
+        if (pending.current) return;
+        pending.current = true;
         setBusy(true);
         // transition() 自己提示成败；这里只负责关窗，成败都不留着卡住的确认框。
         void deprecate().then(close, close);

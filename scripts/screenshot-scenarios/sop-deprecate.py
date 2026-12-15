@@ -30,14 +30,12 @@ def setup(env):
     pg.route(re.compile(re.escape(base) + r'/api/sops(/|$)'), handle)
 
 
-def _open(pg):
-    """「更多操作 → 废弃」，打开确认框。"""
+def _open_menu(pg):
     pg.get_by_role('row').filter(has_text=TITLE).get_by_role('button', name='更多操作').click()
-    pg.get_by_role('menuitem', name='废弃').click()
 
 
 def before_click(env):
-    _open(env['pg'])
+    _open_menu(env['pg'])
 
 
 def after_screenshot(env):
@@ -50,7 +48,8 @@ def after_screenshot(env):
         dialog.wait_for(state='hidden')
         assert not calls, '取消不应发请求'
 
-        _open(pg)
+        _open_menu(pg)
+        pg.get_by_role('menuitem', name='废弃', exact=True).click()
         pg.get_by_test_id('sop-deprecate-submit').click()
         dialog.wait_for(state='hidden')
         assert calls == ['POST ' + base + '/api/sops/' + SLUG + '/deprecate'], '确认应只提交一次 deprecate'
