@@ -395,6 +395,12 @@ with sync_playwright() as p:
                 # Capture an empty form. Issuance and one-time display use the real service in personal-tokens-browser.py.
                 pg.route(BASE + '/api/owner/personal-tokens', lambda route: route.fulfill(
                     json={'personal_tokens': []}) if route.request.method == 'GET' else route.abort())
+            if page['id'] == 'password-change':
+                # 合成的站内账号资料只供这张空表单截图使用。改密流程由 access-browser.py 使用真实站内账号验证。
+                pg.route(BASE + '/api/auth/me', lambda route: route.fulfill(json={
+                    'authenticated': True, 'principal': 'user:shot-password', 'display_name': '合成站内用户',
+                    'login': 'shot-password', 'local_account': True, 'local_username': 'shot-password',
+                }))
             if page.get('mcp_decision_fixture'):
                 # Stable read-only fixture shared by the baseline and candidate captures.
                 pg.route(BASE + '/api/bench-views/' + cfg['bench'] + '/mcp-grants', lambda route: route.fulfill(json={

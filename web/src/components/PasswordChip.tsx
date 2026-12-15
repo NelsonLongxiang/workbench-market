@@ -8,16 +8,14 @@ import { Alert, Button, Input, Modal } from 'antd';
 import { KeyOutlined } from '@ant-design/icons';
 import { changeOwnPassword, getAuthMe } from '../api';
 import { accountActionProblem, hasLocalAccount, localUsernameOf, passwordFormProblem } from '../access-view';
+import { useDialog } from '../cordis-shell/ShellContext';
+import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
+
+type PasswordParams = { username: string | null };
 
 export default function PasswordChip() {
   const [me, setMe] = useState<unknown>(null);
-  const [open, setOpen] = useState(false);
-  const [current, setCurrent] = useState('');
-  const [next, setNext] = useState('');
-  const [confirm, setConfirm] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
+  const { show } = useDialog<PasswordParams>('password-change');
 
   useEffect(() => {
     let live = true;
@@ -26,7 +24,26 @@ export default function PasswordChip() {
   }, []);
   if (!hasLocalAccount(me)) return null;
 
-  const username = localUsernameOf(me); // 站内用户名，不是 login（飞书等方式登录时两者不同）
+  // 站内用户名用于预检，可能与登录标识不同。
+  return <Button size="small" type="link" icon={<KeyOutlined />} data-testid="pw-open"
+    onClick={() => show({ username: localUsernameOf(me) })}>改密码</Button>;
+}
+
+export function PasswordDialog({ state, dialog }: {
+  state: DialogState<PasswordParams>;
+  dialog: RegisteredDialog<PasswordParams>;
+}) {
+  if (!state.open || !state.params) return null;
+  return <PasswordForm username={state.params.username} onClose={dialog.close} />;
+}
+
+function PasswordForm({ username, onClose }: PasswordParams & { onClose: () => void }) {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
   const problem = passwordFormProblem(current, next, confirm, username);
   const reset = () => { setCurrent(''); setNext(''); setConfirm(''); setErr(null); };
   const submit = async () => {
@@ -41,30 +58,27 @@ export default function PasswordChip() {
   const relogin = () => window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
 
   return (
-    <>
-      <Button size="small" type="link" icon={<KeyOutlined />} data-testid="pw-open" onClick={() => { reset(); setDone(false); setOpen(true); }}>改密码</Button>
-      <Modal open={open} title="改密码" destroyOnClose data-testid="pw-modal"
-        onCancel={() => { if (done) relogin(); else { setOpen(false); reset(); } }}
-        footer={done
-          ? <Button type="primary" data-testid="pw-relogin" onClick={relogin}>去登录</Button>
-          : [<Button key="c" onClick={() => { setOpen(false); reset(); }}>算了</Button>,
-            <Button key="ok" type="primary" loading={busy} disabled={!!problem} data-testid="pw-submit" onClick={submit}>改好</Button>]}>
-        {done ? (
-          <Alert type="success" showIcon data-testid="pw-done" message="密码改好了" description="为了安全，这个账号所有已登录的地方都已退出。请用新密码重新登录。" />
-        ) : (
-          <form className="wm-pw-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-            <label htmlFor="pw-current">原密码</label>
-            <Input.Password id="pw-current" data-testid="pw-current" autoComplete="current-password" value={current} maxLength={512} onChange={(e) => setCurrent(e.target.value)} />
-            <label htmlFor="pw-next">新密码</label>
-            <Input.Password id="pw-next" data-testid="pw-next" autoComplete="new-password" value={next} maxLength={512} onChange={(e) => setNext(e.target.value)} />
-            <label htmlFor="pw-confirm">再输一次</label>
-            <Input.Password id="pw-confirm" data-testid="pw-confirm" autoComplete="new-password" value={confirm} maxLength={512} onChange={(e) => setConfirm(e.target.value)} />
-            <p className="wm-pw-hint">至少 10 位，不能和用户名一样。改好之后要重新登录。</p>
-            {(err || (next && confirm && problem)) && <Alert type="warning" showIcon data-testid="pw-problem" message={err ?? problem} />}
-            <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
-          </form>
-        )}
-      </Modal>
-    </>
+    <Modal open title="改密码" destroyOnClose data-testid="pw-modal"
+      onCancel={done ? relogin : onClose}
+      footer={done
+        ? <Button type="primary" data-testid="pw-relogin" onClick={relogin}>去登录</Button>
+        : [<Button key="c" onClick={onClose}>算了</Button>,
+          <Button key="ok" type="primary" loading={busy} disabled={!!problem} data-testid="pw-submit" onClick={submit}>改好</Button>]}>
+      {done ? (
+        <Alert type="success" showIcon data-testid="pw-done" message="密码改好了" description="为了安全，这个账号所有已登录的地方都已退出。请用新密码重新登录。" />
+      ) : (
+        <form className="wm-pw-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+          <label htmlFor="pw-current">原密码</label>
+          <Input.Password id="pw-current" data-testid="pw-current" autoComplete="current-password" value={current} maxLength={512} onChange={(e) => setCurrent(e.target.value)} />
+          <label htmlFor="pw-next">新密码</label>
+          <Input.Password id="pw-next" data-testid="pw-next" autoComplete="new-password" value={next} maxLength={512} onChange={(e) => setNext(e.target.value)} />
+          <label htmlFor="pw-confirm">再输一次</label>
+          <Input.Password id="pw-confirm" data-testid="pw-confirm" autoComplete="new-password" value={confirm} maxLength={512} onChange={(e) => setConfirm(e.target.value)} />
+          <p className="wm-pw-hint">至少 10 位，不能和用户名一样。改好之后要重新登录。</p>
+          {(err || (next && confirm && problem)) && <Alert type="warning" showIcon data-testid="pw-problem" message={err ?? problem} />}
+          <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+        </form>
+      )}
+    </Modal>
   );
 }
