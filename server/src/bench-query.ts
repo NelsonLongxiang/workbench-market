@@ -126,13 +126,13 @@ export class BenchError extends Error {
    * internal：库或运行环境报了意料之外的错。说明文字是固定的一句，原始的错只放在 cause 里，不对外。
    * timeout：超过时限被中止。busy：排队的读写太多，这一次没有受理。
    */
-  code: 'invalid' | 'not_found' | 'conflict' | 'limit' | 'unsupported' | 'internal' | 'timeout' | 'busy';
+  code: 'invalid' | 'forbidden' | 'not_found' | 'conflict' | 'limit' | 'unsupported' | 'internal' | 'timeout' | 'busy';
   http: number;
   details: string[];
   constructor(code: BenchError['code'], message: string, details: string[] = [], cause?: unknown) {
     super(message, cause === undefined ? undefined : { cause });
     this.code = code;
-    this.http = code === 'not_found' ? 404 : code === 'conflict' ? 409 : code === 'limit' ? 413 : code === 'internal' ? 500 : code === 'timeout' ? 504 : code === 'busy' ? 503 : 400;
+    this.http = code === 'forbidden' ? 403 : code === 'not_found' ? 404 : code === 'conflict' ? 409 : code === 'limit' ? 413 : code === 'internal' ? 500 : code === 'timeout' ? 504 : code === 'busy' ? 503 : 400;
     this.details = details;
   }
 }

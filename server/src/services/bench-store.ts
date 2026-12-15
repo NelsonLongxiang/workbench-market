@@ -42,7 +42,7 @@ export const BENCH_BACKUP_KEEP_MS = 30 * 86_400_000;
 /** 备份文件名：<台标识>--<删的时刻（毫秒）>.sqlite；清扫按名字里的时刻算到期 */
 export const benchBackupName = (slug: string, at: number): string => `${slug}--${at}.sqlite`;
 export const BENCH_BACKUP_NAME_RE = /^([a-z0-9][a-z0-9-]{0,63})--(\d{13})\.sqlite$/;
-const CODES = new Set(['invalid', 'not_found', 'conflict', 'limit', 'unsupported', 'internal', 'timeout', 'busy']);
+const CODES = new Set(['invalid', 'forbidden', 'not_found', 'conflict', 'limit', 'unsupported', 'internal', 'timeout', 'busy']);
 
 let changeListener: ((c: BenchChange) => void) | null = null;
 /** 台库每次变更（事务提交之后）通知一次；对外入口接上之前没有人听 */
@@ -318,6 +318,7 @@ export class BenchStore {
   append(...a: Parameters<Core['append']>): ReturnType<Core['append']> { return this.rpc('append', a); }
   grantRows(...a: Parameters<Core['grantRows']>): ReturnType<Core['grantRows']> { return this.rpc('grantRows', a); }
   upsert(...a: Parameters<Core['upsert']>): ReturnType<Core['upsert']> { return this.rpc('upsert', a); }
+  undoWrite(...a: Parameters<Core['undoWrite']>): ReturnType<Core['undoWrite']> { return this.rpc('undoWrite', a); }
   deleteRows(...a: Parameters<Core['deleteRows']>): ReturnType<Core['deleteRows']> { return this.rpc('deleteRows', a); }
   snapshot(...a: Parameters<Core['snapshot']>): ReturnType<Core['snapshot']> { return this.rpc('snapshot', a); }
   snapshots(...a: Parameters<Core['snapshots']>): ReturnType<Core['snapshots']> { return this.rpc('snapshots', a); }

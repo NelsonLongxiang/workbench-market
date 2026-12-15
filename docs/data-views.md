@@ -114,6 +114,8 @@
 
 人在页面上通过表单组件提交，走的是同一个数据集服务，同样校验、同样留痕。
 
+批次撤销通过 `POST /api/bench-views/:bench/datasets/:name/writes/:writeId/undo`，沿用行写入权限（`bench-store.rows-write`）；写入者默认只能撤销自己提交的批次，撤销他人批次须具备该台管理员判权（`bench-store.mcp-decide`，无权限返回 403）。请求体必须提供非空理由 `note`（缺省或全空白返回 400），理由连同原批次号 `undo_of` 一并写入 `bs_writes.result`、`bs_changes`（`data.undo`）与 `pending` 审计通道并可读回。写入应答的 `write_id` 是批次号。SQLite 台库可对有主键且保留完整前像的追加、按主键更新或改单格批次做整批撤销（单次撤销；直接删行仍走写前快照退回）。撤销应答返回新批次号、`undo_of` 与 `note`。同一行被后续批次改过时返回 409 并指出冲突批次；旧批次缺少版本信息、前像过期或后续写入无法核对时，也返回 409。
+
 ## 五、读数据：小查询描述，不写 SQL
 
 组件读数据时给一份描述：
