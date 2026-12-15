@@ -2616,9 +2616,9 @@ export class BenchStoreCore {
         const id = Number(r.id), rec = all.find((x) => x.id === id)!;
         const later = all.filter((x) => x.id > id);
         let why: string | null = null;
-        if (rec.actor !== viewer.actor && viewer.benchAdmin !== true) why = 'other';
+        if (undone.has(id)) why = 'undone';
+        else if (rec.actor !== viewer.actor && viewer.benchAdmin !== true) why = 'other';
         else if (!['append', 'upsert', 'cell-update'].includes(rec.op)) why = 'op';
-        else if (undone.has(id)) why = 'undone';
         else if (!ds.key.length) why = 'nokey';
         else if (!(await imagesPresent(id, rec.rowCount))) why = 'images';
         else if (this.conn.dialect !== 'sqlite' || !all.every((x, i) => x.result.undo_fence?.id === current.id && x.result.undo_fence.generation === current.generation

@@ -209,7 +209,8 @@ try {
       // 真正的撤销之后再读：被撤的那批变成 undone，新出的撤销批次自己 op=undo 不可撤
       const undoB = await srv.call('POST', `/api/bench-views/sales-b/datasets/undo_ds/writes/${b}/undo`, { ...lead, body: { note: '负责人撤自己的批次' } });
       const after = (await srv.call('GET', '/api/bench-views/sales-b/datasets/undo_ds/writes', lead)).json?.writes ?? [];
-      check(undoB.status === 200 && by(after, b)?.undo_blocked === 'undone' && after[0]?.op === 'undo' && after[0]?.undo_of === b && after[0]?.undo_blocked === 'op',
+      const afterMember = (await srv.call('GET', '/api/bench-views/sales-b/datasets/undo_ds/writes', member)).json?.writes ?? [];
+      check(undoB.status === 200 && by(afterMember, b)?.undo_blocked === 'undone' && by(afterMember, b)?.can_undo === false && by(after, b)?.undo_blocked === 'undone' && after[0]?.op === 'undo' && after[0]?.undo_of === b && after[0]?.undo_blocked === 'op',
         '撤销后再读：那一批变成 undone，新出的撤销批次自己不可撤（op）', { status: undoB.status, head: after[0], b: by(after, b) });
     }
   }

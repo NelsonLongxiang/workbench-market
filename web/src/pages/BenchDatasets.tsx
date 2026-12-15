@@ -17,8 +17,8 @@ import {
   type ActiveDataset, type DatasetWrite, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset, type SubmittedOperation,
 } from '../dataset-lifecycle-view';
 
-type Lists = { active: ActiveDataset[]; retired: RetiredDataset[]; canDescribe: boolean; canDrop: boolean; canRestoreSnapshot: boolean };
-type Load = { phase: 'loading' } | { phase: 'ok'; data: Lists } | { phase: 'error'; text: string };
+type RetiredLists = { retired: RetiredDataset[]; canDescribe: boolean; canDrop: boolean; canRestoreSnapshot: boolean };
+type Load<T> = { phase: 'loading' } | { phase: 'ok'; data: T } | { phase: 'error'; text: string };
 type Target = { action: LifecycleAction; name: string; title: string };
 type ReceiptLoad = { phase: 'idle' } | { phase: 'loading' } | { phase: 'ok'; receipt: OperationReceipt } | { phase: 'error'; text: string };
 const TITLE = '数据集退役与恢复';
@@ -415,9 +415,11 @@ function DescribeDialog({ bench, dataset, onClose, onChanged }: { bench: string;
 
 export default function BenchDatasets() {
   const { bench = '' } = useParams();
-  const [s, setS] = useState<Load>({ phase: 'loading' });
+  const [s, setS] = useState<Load<ActiveDataset[]>>({ phase: 'loading' });
+  const [retirement, setRetirement] = useState<Load<RetiredLists>>({ phase: 'loading' });
+  const loadVersion = useRef(0);
   const { show: showLifecycle, close: closeLifecycle } = useDialog<LifecycleParams>('dataset-lifecycle');
-  const canAccessLifecycle = s.phase === 'ok';
+  const canAccessLifecycle = retirement.phase === 'ok';
   useEffect(() => {
     if (!canAccessLifecycle) closeLifecycle();
   }, [canAccessLifecycle, closeLifecycle]);
@@ -425,12 +427,12 @@ export default function BenchDatasets() {
   const { show: showDescription, close: closeDescription } = useDialog<DescribeParams>('dataset-describe');
   useEffect(() => () => closeDescription(), [bench, closeDescription]);
   const { show: showDrop, close: closeDrop } = useDialog<DropParams>('dataset-drop');
-  const mayDelete = s.phase === 'ok' && s.data.canDescribe && s.data.canDrop;
+  const mayDelete = retirement.phase === 'ok' && retirement.data.canDescribe && retirement.data.canDrop;
   useEffect(() => () => closeDrop(), [bench, closeDrop]);
   useEffect(() => { if (!mayDelete) closeDrop(); }, [mayDelete, closeDrop]);
   const { show: showRestore, close: closeRestore } = useDialog<RestoreParams>('dataset-restore-snapshot');
   useEffect(() => () => closeRestore(), [bench, closeRestore]);
-  const canRestore = s.phase === 'ok' && s.data.canRestoreSnapshot;
+  const canRestore = retirement.phase === 'ok' && retirement.data.canRestoreSnapshot;
   useEffect(() => {
     if (!canRestore) closeRestore();
   }, [canRestore, closeRestore]);
@@ -440,10 +442,10 @@ export default function BenchDatasets() {
   const [picked, setPicked] = useState('');
   const [writes, setWrites] = useState<{ phase: 'loading' } | { phase: 'ok'; list: DatasetWrite[] } | { phase: 'error'; text: string }>({ phase: 'loading' });
   const [writesTick, setWritesTick] = useState(0);
-  const pickedDataset = s.phase === 'ok' ? s.data.active.find((d) => d.name === picked) ?? null : null;
+  const pickedDataset = s.phase === 'ok' ? s.data.find((d) => d.name === picked) ?? null : null;
   useEffect(() => {
     if (s.phase !== 'ok') return;
-    if (!pickedDataset) { const first = s.data.active[0]; if (first) setPicked(first.name); return; }
+    if (!pickedDataset) { const first = s.data[0]; if (first) setPicked(first.name); return; }
   }, [s, pickedDataset]);
   useEffect(() => {
     if (!pickedDataset) { setWrites({ phase: 'ok', list: [] }); return; }
@@ -463,14 +465,22 @@ export default function BenchDatasets() {
   const [receiptState, setReceiptState] = useState<ReceiptLoad>({ phase: 'idle' });
   const receiptGuard = useRef(createReceiptLookupGuard());
   const load = useCallback(async () => {
-    // 先问已退役清单：它的门就是「能不能做退役、恢复」，没权限的人只看到一句说法，不看清单
-    const retired = await getRetiredDatasets(bench);
-    if (retired.status !== 200) return setS({ phase: 'error', text: lifecycleError(retired.status, retired.body) });
-    const active = await getBenchDatasets(bench);
-    const a = active.status === 200 ? asActive(active.body) : null, r = asRetired(retired.body);
-    if (!r) return setS({ phase: 'error', text: '读到的内容不完整，稍后再试' });
-    if (!a) return setS({ phase: 'error', text: active.status === 200 ? '读到的内容不完整，稍后再试' : lifecycleError(active.status, active.body) });
-    setS({ phase: 'ok', data: { active: a, retired: r, canDescribe: mayDescribe(retired.body), canDrop: mayDrop(retired.body), canRestoreSnapshot: mayRestoreSnapshot(retired.body) } });
+    const version = ++loadVersion.current;
+    setRetirement({ phase: 'loading' });
+    await Promise.all([
+      getBenchDatasets(bench).then((response) => {
+        if (version !== loadVersion.current) return;
+        const list = response.status === 200 ? asActive(response.body) : null;
+        if (list) setS({ phase: 'ok', data: list });
+        else setS({ phase: 'error', text: response.status === 200 ? '读到的内容不完整，稍后再试' : lifecycleError(response.status, response.body) });
+      }),
+      getRetiredDatasets(bench).then((response) => {
+        if (version !== loadVersion.current) return;
+        const retired = response.status === 200 ? asRetired(response.body) : null;
+        if (retired) setRetirement({ phase: 'ok', data: { retired, canDescribe: mayDescribe(response.body), canDrop: mayDrop(response.body), canRestoreSnapshot: mayRestoreSnapshot(response.body) } });
+        else setRetirement({ phase: 'error', text: response.status === 200 ? '读到的内容不完整，稍后再试' : lifecycleError(response.status, response.body) });
+      }),
+    ]);
   }, [bench]);
   useEffect(() => {
     const guard = receiptGuard.current;
@@ -481,10 +491,10 @@ export default function BenchDatasets() {
     setOpInput(saved?.operationId ?? '');
     setReceiptState({ phase: 'idle' });
     void load();
-    return () => { guard.cancel(); };
+    return () => { guard.cancel(); loadVersion.current++; };
   }, [bench, load]);
   useEffect(() => subscribeAdminToken(() => { void load(); }), [load]);
-  const canEditDescription = s.phase === 'ok' && s.data.canDescribe;
+  const canEditDescription = retirement.phase === 'ok' && retirement.data.canDescribe;
   useEffect(() => {
     if (!canEditDescription) closeDescription();
   }, [canEditDescription, closeDescription]);
@@ -519,7 +529,9 @@ export default function BenchDatasets() {
   const header = { title: TITLE, detail: bench, wide: true as const };
   if (s.phase === 'loading') return <WmPage {...header}><Skeleton active /></WmPage>;
   if (s.phase === 'error') return <WmPage {...header}><Alert type="error" showIcon message={s.text} data-testid="datasets-error" /></WmPage>;
-  const { active, retired, canDescribe, canDrop, canRestoreSnapshot } = s.data;
+  const active = s.data;
+  const { retired, canDescribe, canDrop, canRestoreSnapshot } = retirement.phase === 'ok'
+    ? retirement.data : { retired: [], canDescribe: false, canDrop: false, canRestoreSnapshot: false };
   const open = (action: LifecycleAction, d: { name: string; title: string }) => showLifecycle({ bench, target: { action, name: d.name, title: d.title }, onChanged: load, onSubmitted });
   const opProblem = operationIdProblem(opInput);
   const receiptLoading = receiptState.phase === 'loading';
@@ -550,7 +562,7 @@ export default function BenchDatasets() {
           { title: '', key: 'op', width: canDescribe ? 300 : 240, align: 'right' as const, render: (_: unknown, d: ActiveDataset) => <Space>
             {canDescribe && d.version >= 1 ? <Button size="small" onClick={() => showDescription({ bench, dataset: d, onChanged: load })} data-testid="dataset-describe" data-name={d.name}>编辑说明</Button> : null}
             {canRestoreSnapshot ? <Button size="small" onClick={() => showRestore({ bench, dataset: d, onChanged: load })} data-testid="dataset-restore-snapshot" data-name={d.name}>退回快照…</Button> : null}
-            <Button size="small" danger onClick={() => open('retire', d)} data-testid="dataset-retire" data-name={d.name}>退役…</Button>
+            {canAccessLifecycle ? <Button size="small" danger onClick={() => open('retire', d)} data-testid="dataset-retire" data-name={d.name}>退役…</Button> : null}
             {/* #1439 §2 删除入口放在「能编辑说明」这一档：这一档操作列本来就留了 200 宽（#1287 窄屏契约按 canDescribe 两档算），删除按钮不另加宽 */}
             {canDescribe && canDrop ? <Button size="small" danger onClick={() => showDrop({ bench, name: d.name, onChanged: load })} data-testid="dataset-drop" data-name={d.name}>删除…</Button> : null}
           </Space> },
@@ -580,7 +592,8 @@ export default function BenchDatasets() {
           ]} />
         ) : null}
       </section>
-      <section className="wm-ds-section" data-testid="datasets-retired">
+      {retirement.phase === 'error' ? <Alert type="warning" showIcon message={retirement.text} data-testid="datasets-retired-error" /> : null}
+      {canAccessLifecycle ? <section className="wm-ds-section" data-testid="datasets-retired">
         <Typography.Title level={5}>已退役的数据集 <span className="wm-ds-n">{retired.length}</span></Typography.Title>
         <Table rowKey="name" size="middle" pagination={false} dataSource={retired} scroll={{ x: DATASET_TABLE_MIN_WIDTH.retired }} locale={{ emptyText: <Empty description="没有已退役的数据集" /> }} columns={[
           { title: '数据集', dataIndex: 'name', width: 260, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
@@ -590,8 +603,8 @@ export default function BenchDatasets() {
           { title: '占用', dataIndex: 'data_bytes', width: 120, align: 'right' as const, render: (v: number) => bytesText(v) },
           { title: '', key: 'op', width: 140, align: 'right' as const, render: (_: unknown, d: RetiredDataset) => <Button size="small" onClick={() => open('restore', d)} data-testid="dataset-restore" data-name={d.name}>恢复…</Button> },
         ]} />
-      </section>
-      <section className="wm-ds-section" data-testid="datasets-receipt">
+      </section> : null}
+      {canAccessLifecycle ? <section className="wm-ds-section" data-testid="datasets-receipt">
         <Typography.Title level={5}>操作回执查询</Typography.Title>
         <Typography.Paragraph type="secondary" className="wm-ds-note">确认请求未收到应答或需复核历史操作时，可按操作号只读查询已提交回执（不消耗确认凭据，不重发写入）。</Typography.Paragraph>
         <div className="wm-ds-receipt-bar">
@@ -612,7 +625,7 @@ export default function BenchDatasets() {
             { key: 'reason', label: '理由', span: 2, children: receiptState.receipt.reason || '—' },
           ]} />
         ) : null}
-      </section>
+      </section> : null}
 
     </WmPage>
   );
