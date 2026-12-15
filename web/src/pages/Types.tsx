@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { App, Button, Popconfirm, Space, Tag, Tooltip, Typography } from 'antd';
+import { App, Button, Space, Tag, Tooltip, Typography } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { ModalForm, ProFormDigit, ProFormSelect, ProFormText, ProFormTextArea } from '@ant-design/pro-components';
@@ -11,6 +11,7 @@ import WmPage from '../components/WmPage';
 import { adminActive, subscribeAdminToken } from '../admin-token';
 import { useDialog } from '../cordis-shell/ShellContext';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
+import type { TypeDeleteParams } from '../components/TypeDeleteDialog';
 
 type TypeParams = { editing: WorkbenchType | null; onChanged: () => void };
 
@@ -93,12 +94,12 @@ function TypeDialogForm({ editing, onChanged, onClose }: TypeParams & { onClose:
 }
 
 export default function Types() {
-  const { message } = App.useApp();
   const actionRef = useRef<ActionType>();
   const admin = useSyncExternalStore(subscribeAdminToken, adminActive);
   const { show, close } = useDialog<TypeParams>('type-editor');
+  const { show: showDelete, close: closeDelete } = useDialog<TypeDeleteParams>('type-delete');
   useEffect(() => { if (!admin) close(); }, [admin, close]);
-  useEffect(() => () => close(), [close]);
+  useEffect(() => () => { close(); closeDelete(); }, [close, closeDelete]);
   const [usedCounts, setUsedCounts] = useState<Record<string, number>>({});
 
   const loadCounts = useCallback(() => {
@@ -201,22 +202,15 @@ export default function Types() {
               </Button>
             </Tooltip>
           ) : (
-            <Popconfirm
-              title={`删除类型「${t.name}」？`}
-              onConfirm={async () => {
-                try {
-                  await api.deleteType(t.id);
-                  message.success('已删除');
-                  actionRef.current?.reload();
-                } catch (e) {
-                  message.error(`删除失败：${(e as Error).message}`);
-                }
-              }}
+            <Button
+              size="small"
+              type="link"
+              danger
+              data-testid="type-delete-open"
+              onClick={() => showDelete({ id: t.id, name: t.name, onDeleted: onChanged })}
             >
-              <Button size="small" type="link" danger>
-                删除
-              </Button>
-            </Popconfirm>
+              删除
+            </Button>
           )}
         </Space>
       ),
