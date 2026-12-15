@@ -5,9 +5,11 @@
  *  说法和整形在 web/src/areas-view.ts。 */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, App, Button, Card, Empty, Input, Popconfirm, Result, Select, Skeleton, Space, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Empty, Input, Result, Select, Skeleton, Space, Tag, Typography } from 'antd';
 import { ApartmentOutlined, PlusOutlined, SwapOutlined } from '@ant-design/icons';
 import WmPage from '../../components/WmPage';
+import type { AreasMigrateParams } from '../../components/AreasMigrateDialog';
+import { useDialog } from '../../cordis-shell/ShellContext';
 import { approveAccessGrant, attentionChanged, createArea, draftAreaLead, getAccessPrincipals, getArea, getAreas, getAuthMe, migrateDepartmentsToAreas, submitAccessGrant } from '../../api';
 import {
   PENDING_LEAD_HINT, STATUS_TEXT, STATUS_TONE, actionError, areaFormProblem, areasOf, emptyText, leadCandidates, leadLine, leadStepText, leadsOf, migrateResult, pageKind,
@@ -117,7 +119,9 @@ export default function Areas() {
   const [principalsFailed, setPrincipalsFailed] = useState(false);
   const [me, setMe] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [migrating, setMigrating] = useState(false);
+  const { show: showMigrate, close: closeMigrate } = useDialog<AreasMigrateParams>('areas-migrate');
+  useEffect(() => () => closeMigrate(), [closeMigrate]);
+  useEffect(() => { if (!can.migrate) closeMigrate(); }, [can.migrate, closeMigrate]);
   const [migrated, setMigrated] = useState<ReturnType<typeof migrateResult> | null>(null);
   const [migrateErr, setMigrateErr] = useState<string | null>(null);
 
@@ -141,9 +145,8 @@ export default function Areas() {
   useEffect(() => { void load(); }, [load]);
 
   const migrate = async () => {
-    setMigrating(true); setMigrateErr(null);
+    setMigrateErr(null);
     const r = await migrateDepartmentsToAreas();
-    setMigrating(false);
     if (r.status !== 200) { setMigrateErr(actionError(r.status, r.body)); return; }
     setMigrated(migrateResult(r.body));
     attentionChanged();
@@ -161,10 +164,8 @@ export default function Areas() {
 
   const tools = (can.create || can.migrate) && <Space wrap data-testid="areas-tools">
     {can.create && !creating && <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)} data-testid="area-new-open">建一个领域</Button>}
-    {can.migrate && <Popconfirm title="把部门迁成领域？" description="每个部门建一个同标识、同名字的领域；部门有负责人的，替他起草一条领域负责人授予，等你放行。跑几次结果都一样，旧部门原样留着。"
-      okText="迁移" cancelText="再想想" onConfirm={() => void migrate()}>
-      <Button icon={<SwapOutlined />} loading={migrating} data-testid="areas-migrate">把部门迁成领域</Button>
-    </Popconfirm>}
+    {can.migrate && <Button icon={<SwapOutlined />} data-testid="areas-migrate"
+      onClick={() => showMigrate({ onConfirm: migrate })}>把部门迁成领域</Button>}
   </Space>;
 
   return <WmPage>

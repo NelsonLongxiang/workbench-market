@@ -269,20 +269,31 @@ with sync_playwright() as p:
         ctx, pg = open_page(b, migrate=(200, {'created': [{'id': 'syn-ops', 'name': '合成运营'}, {'id': 'syn-pd', 'name': '合成新品'}], 'drafted': [{'department': 'syn-ops', 'grant': 31, 'principal': 'user:syn-a'}],
                                               'skipped': [{'department': 'syn-x', 'reason': 'lead_without_grant'}]}))
         sent.clear(); pg.locator('[data-testid=areas-migrate]').click()
-        # 等确认气泡出来（点按钮先弹确认）；出来了还没发迁移请求，才说明「只点按钮不发请求」
-        soft(lambda: pg.locator('.ant-popover').last.get_by_role('button', name=re.compile(r'^迁\s*移$')).wait_for(timeout=10000))
-        check('迁移要先确认：只点按钮不发请求，说明写清会起草负责人授予、旧部门原样留着', not any(x['path'] == '/api/areas/migrate' for x in sent) and '旧部门原样留着' in pg.locator('.ant-popover').last.inner_text())
-        pg.locator('.ant-popover').last.get_by_role('button', name=re.compile(r'^迁\s*移$')).click(); pg.wait_for_selector('[data-testid=areas-migrated]')
-        res = pg.locator('[data-testid=areas-migrated]')
-        check('迁移：发 POST /api/areas/migrate {}；结果写「建了 2 个领域，起草了 1 条负责人授予待你放行」', any(x['method'] == 'POST' and x['path'] == '/api/areas/migrate' and x['body'] == {} for x in sent)
+        dialog = pg.get_by_role('dialog')
+        submit = dialog.get_by_test_id('areas-migrate-submit')
+        submit.wait_for()
+        check('迁移要先确认：打开时没有请求，说明保留旧部门',
+              not any(x['path'] == '/api/areas/migrate' for x in sent) and '旧部门原样留着' in dialog.inner_text())
+        dialog.get_by_role('button', name='再想想', exact=True).click()
+        dialog.wait_for(state='hidden')
+        check('取消迁移不发请求', not any(x['path'] == '/api/areas/migrate' for x in sent))
+        pg.get_by_test_id('areas-migrate').click()
+        submit.click()
+        pg.get_by_test_id('areas-migrated').wait_for()
+        dialog.wait_for(state='hidden')
+        res = pg.get_by_test_id('areas-migrated')
+        requests = [x for x in sent if x['path'] == '/api/areas/migrate']
+        check('迁移只发一次 POST /api/areas/migrate {} 并显示结果',
+              len(requests) == 1 and requests[0]['method'] == 'POST' and requests[0]['body'] == {}
               and '建了 2 个领域，起草了 1 条负责人授予待你放行' in res.inner_text(), res.inner_text())
         check('迁移结果：给去「谁能做什么」放行的链接；跳过的部门说为什么', res.locator('[data-testid=areas-migrated-approve]').get_attribute('href') == '/access' and '部门 syn-x：部门负责人只写了名字' in res.inner_text())
         if SHOT: pg.screenshot(path=f'{SHOT}/areas-migrated.png')
         ctx.close()
         ctx, pg = open_page(b, migrate=(404, {'error': 'not_found'}))
         pg.locator('[data-testid=areas-migrate]').click()
-        soft(lambda: pg.locator('.ant-popover').last.get_by_role('button', name=re.compile(r'^迁\s*移$')).wait_for(timeout=10000))  # 等确认气泡出来再点
-        pg.locator('.ant-popover').last.get_by_role('button', name=re.compile(r'^迁\s*移$')).click(); pg.wait_for_selector('[data-testid=areas-migrate-err]')
+        pg.get_by_role('dialog').get_by_test_id('areas-migrate-submit').click()
+        pg.get_by_test_id('areas-migrate-err').wait_for()
+        pg.get_by_role('dialog').wait_for(state='hidden')
         check('服务端还没有迁移接口（404）：说没迁成、还没有这个接口', '还没有这个接口' in pg.locator('[data-testid=areas-migrate-err]').inner_text())
         ctx.close()
 
