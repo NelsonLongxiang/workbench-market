@@ -87,7 +87,15 @@ def after_screenshot(env):
     dialog.wait_for(state='hidden')
     assert posts == [env['base'] + '/api/bench-views/' + env['cfg']['bench'] + '/datasets/' + DATASET + '/writes/' + str(MINE) + '/undo'], '确认只发一次 POST 到 …/writes/:id/undo：%s' % posts
     assert all('x-admin-token' not in k.lower() and 'authorization' not in k.lower() for h in heads for k in h), '撤销请求不带管理口令与 Authorization'
+    # 确认后弹窗一关，页面要重新拉 …/writes 再重渲染。第一行的 write-id 本来就在，只等它「存在」会立刻返回、
+    # 读到刷新前的旧行（#1556 评审）。所以等待条件自己判「第一行已是新批次」，不用 expect：门的单测会在没有
+    # playwright 的解释器里逐个执行本目录的模块，模块顶层不能引入它。
+    new_id = '#' + str(MINE + 1)
+    pg.wait_for_function(
+        "(id) => document.querySelector('[data-testid=writes-table] tbody tr[data-row-key] [data-testid=write-id]')?.textContent === id",
+        arg=new_id, timeout=10_000)
+    first_id = pg.get_by_test_id('writes-table').locator('tbody tr[data-row-key]').first.get_by_test_id('write-id').inner_text()
+    assert first_id == new_id, '清单刷新后新出的撤销批次在最上面，实际第一行：%s' % first_id
     top = pg.get_by_test_id('writes-table').locator('tbody tr[data-row-key]').first
-    top.get_by_test_id('write-id').wait_for()
-    assert '#' + str(MINE + 1) in top.inner_text(), '清单刷新后新出的撤销批次在最上面'
+    assert '撤销批次' in top.inner_text(), '新出的撤销批次应标为撤销批次：%s' % top.inner_text()
     print(f"  ✓ dataset-undo-write@{vp['id']} 成员看得到最近写入；取消不写入，确认只撤一次且不带口令")
