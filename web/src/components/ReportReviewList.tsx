@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Checkbox, Empty, Input, Modal, Select, Skeleton, Tag } from 'antd';
 import { archiveBenchReport, getBenchReport, getReportReview, getReportReviewEvents, getReportSubjectNames, moveReportReview, putReportSubjectNames, saveReportReviewColumns,
   type ReportSubjectNameEntry, type ReviewCard, type ReviewColumnDraft, type ReviewEvents, type ReviewPage } from '../api';
+import { useDialog, useShellHost } from '../cordis-shell/ShellContext';
+import type { ReportSubjectNamesParams } from './ReportSubjectNamesDialog';
 import { nameOr, timeText } from '../report-page-view';
 import { columnProblem, filterReview, reviewError, reviewPage, reviewStats, type ReviewStats } from '../report-review-view';
 
@@ -21,7 +23,17 @@ export default function ReportReviewList({ cardId }: { cardId: string }) {
   const [dragged, setDragged] = useState<number | null>(null), [target, setTarget] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [subject, setSubject] = useState(''), [dimension, setDimension] = useState(''), [producer, setProducer] = useState(''), [disputed, setDisputed] = useState(false);
-  const [nameEdit, setNameEdit] = useState<{ rows: { subject: string; display_name: string }[]; error: string } | null>(null);
+  const host = useShellHost();
+  const { show: showSubjectNames, close: closeSubjectNames } = useDialog<ReportSubjectNamesParams>('report-subject-names');
+  const subjectNamesLifetime = useRef(0);
+  const canEditSubjectNames = useRef(false);
+  useLayoutEffect(() => {
+    canEditSubjectNames.current = page?.can.edit_columns === true;
+  }, [page]);
+  useLayoutEffect(() => () => {
+    subjectNamesLifetime.current++;
+    closeSubjectNames();
+  }, [cardId, closeSubjectNames]);
   const load = useCallback(async () => {
     const generation = ++epoch.current;
     statsAbort.current?.abort();
@@ -74,32 +86,36 @@ export default function ReportReviewList({ cardId }: { cardId: string }) {
     } finally { writing.current = false; setBusy(false); }
   };
   const openSubjectNames = async () => {
-    if (!page?.can.edit_columns || busy) return;
-    setBusy(true);
+    if (!page?.can.edit_columns || busy || writing.current) return;
+    const lifetime = subjectNamesLifetime.current;
+    const generation = host.generation();
+    const isCurrent = () => subjectNamesLifetime.current === lifetime && host.generation() === generation;
+    writing.current = true; setBusy(true);
     try {
       const r = await getReportSubjectNames(cardId);
+      if (!isCurrent() || !canEditSubjectNames.current) return;
       const saved = r.status === 200 && Array.isArray((r.body as { names?: unknown })?.names)
         ? (r.body as { names: ReportSubjectNameEntry[] }).names : [];
       const bySubj = new Map<string, string>(saved.map((x) => [x.subject, x.display_name]));
       for (const c of page.cards) if (!bySubj.has(c.subject)) bySubj.set(c.subject, '');
-      const rows = [...bySubj.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([s, d]) => ({ subject: s, display_name: d }));
-      setNameEdit({ rows, error: r.status === 200 ? '' : reviewError(r.status, r.body) });
-    } finally { setBusy(false); }
-  };
-  const saveSubjectNames = async () => {
-    if (!nameEdit || writing.current || !page?.can.edit_columns) return;
-    const payload: Record<string, string | null> = {};
-    for (const row of nameEdit.rows) {
-      const s = row.subject.trim();
-      if (!s) continue;
-      payload[s] = row.display_name.trim() || null;
-    }
-    if (!Object.keys(payload).length) { setNameEdit(null); return; }
-    writing.current = true; setBusy(true);
-    try {
-      const r = await putReportSubjectNames(cardId, payload);
-      if (r.status === 200) { setNameEdit(null); setNotice({ ok: true, text: '对象显示名已保存' }); await load(); }
-      else setNameEdit((cur) => cur && { ...cur, error: reviewError(r.status, r.body) });
+      const rows = [...bySubj.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([subject, display_name]) => ({ subject, display_name }));
+      showSubjectNames({
+        rows,
+        error: r.status === 200 ? '' : reviewError(r.status, r.body),
+        save: async (names) => {
+          if (!isCurrent() || writing.current || !canEditSubjectNames.current) return null;
+          writing.current = true; setBusy(true);
+          try {
+            const result = await putReportSubjectNames(cardId, names);
+            if (!isCurrent()) return null;
+            if (result.status !== 200) return reviewError(result.status, result.body);
+            closeSubjectNames();
+            setNotice({ ok: true, text: '对象显示名已保存' });
+            await load();
+            return null;
+          } finally { writing.current = false; setBusy(false); }
+        },
+      });
     } finally { writing.current = false; setBusy(false); }
   };
   const [editing, setEditing] = useState<{ columns: ReviewColumnDraft[]; version: number } | null>(null), [editError, setEditError] = useState('');
@@ -194,21 +210,6 @@ export default function ReportReviewList({ cardId }: { cardId: string }) {
         {editError ? <Alert type="error" showIcon message={editError} data-testid="review-columns-error" /> : null}
         {editError ? <Button disabled={busy || loading} onClick={() => { setEditing({ columns: page.columns.map(({ id, name }) => ({ id, name })), version: page.updated_at }); setEditError(''); }}>采用最新设置（放弃本次编辑）</Button> : null}
         <div className="wm-review-editor-actions"><Button disabled={busy} onClick={() => setEditing(null)}>取消</Button><Button type="primary" loading={busy} disabled={busy || loading || !page.can.edit_columns || !!columnProblem(editing.columns)} onClick={() => void save()} data-testid="review-save-columns">保存设置</Button></div>
-      </div> : null}
-    </Modal>
-    <Modal title="对象显示名映射" open={!!nameEdit} onCancel={() => { if (!busy) setNameEdit(null); }} footer={null} closable={!busy} maskClosable={!busy}>
-      {nameEdit ? <div data-testid="review-subject-names-modal">
-        <p>报告自身没有对象名称时，清单和页眉按此映射显示中文名（不改冻结报告正文）。留空保存即清除映射。</p>
-        {nameEdit.rows.map((r, i) => <div className="wm-review-column-row" key={i}>
-          <Input aria-label="对象键" placeholder="种类:标识" value={r.subject} disabled={busy} onChange={e => setNameEdit(cur => cur && { ...cur, rows: cur.rows.map((x, n) => n === i ? { ...x, subject: e.target.value } : x) })} />
-          <Input aria-label="中文显示名" placeholder="中文显示名（留空清除）" value={r.display_name} disabled={busy} onChange={e => setNameEdit(cur => cur && { ...cur, rows: cur.rows.map((x, n) => n === i ? { ...x, display_name: e.target.value } : x) })} />
-        </div>)}
-        <Button disabled={busy} onClick={() => setNameEdit(cur => cur && { ...cur, rows: [...cur.rows, { subject: '', display_name: '' }] })} data-testid="review-subject-names-add">新增一条</Button>
-        {nameEdit.error ? <Alert type="error" showIcon message={nameEdit.error} data-testid="review-subject-names-error" /> : null}
-        <div className="wm-review-editor-actions">
-          <Button disabled={busy} onClick={() => setNameEdit(null)}>取消</Button>
-          <Button type="primary" loading={busy} disabled={busy} onClick={() => void saveSubjectNames()} data-testid="review-subject-names-save">保存映射</Button>
-        </div>
       </div> : null}
     </Modal>
   </div>;

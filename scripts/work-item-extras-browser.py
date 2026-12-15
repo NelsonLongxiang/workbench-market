@@ -66,7 +66,21 @@ DETAILS['11']['log'] = [
     audit_row(4, 'note', 'draft', 'draft', {'reason': '普通备注原文'}),
     audit_row(5, 'future-ui-fact', 'draft', 'draft', {}),
 ]
+DETAILS['12'] = {**item(12, state='held', created_via='assistant'), 'can_withdraw_delegated': True}
+DETAILS['13'] = item(13, state='held', created_via='assistant')
 DETAIL = re.compile(r'/api/work-items/wi-syn-(\d+)$')
+withdrawals = []
+
+
+def on_withdraw(route):
+    withdrawals.append((route.request.method, route.request.url, json.loads(route.request.post_data or '{}')))
+    if len(withdrawals) == 1:
+        route.fulfill(status=409, json={'message': '合成·事项已开始派发'})
+    else:
+        DETAILS['12']['item']['state'] = 'cancelled'
+        DETAILS['12']['can_withdraw_delegated'] = False
+        route.fulfill(json={'withdrawn': True, 'state': 'cancelled'})
+
 prio_posts = []
 def on_priority(route):
     body = json.loads(route.request.post_data or '{}'); prio_posts.append(body)
@@ -88,10 +102,30 @@ with sync_playwright() as p:
     pg.route(DETAIL, lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(DETAILS[DETAIL.search(r.request.url).group(1)])))
     pg.route(re.compile(r'/api/work-items/wi-syn-\d+/due$'), on_due)
     pg.route(re.compile(r'/api/work-items/wi-syn-\d+/priority$'), on_priority)
+    pg.route(re.compile(r'/api/work-items/wi-syn-\d+/withdraw$'), on_withdraw)
     def open_item(i):
         # 期限、附件和摘要卡片来自同一次详情应答、同一次渲染：摘要卡片出来了，它们就都画好了。
         # 后面「没有改」「不画期限、没有附件卡片」这几条证明「没有」的，也以此为准
         pg.goto(M + f'/work-items/wi-syn-{i}'); pg.wait_for_selector('[data-testid=work-item-summary]')
+    open_item(13)
+    trigger = pg.get_by_test_id('work-item-withdraw-open')
+    confirm = pg.get_by_role('dialog', name='撤回这件事项？')
+    check('服务端未给撤回权，助理代建事项也没有撤回入口', trigger.count() == 0)
+    open_item(12)
+    trigger.click(); confirm.wait_for()
+    confirm.get_by_role('button', name=re.compile(r'^取\s*消$')).click(); confirm.wait_for(state='hidden')
+    check('撤回确认取消后关闭，未发写请求', not withdrawals)
+    trigger.click(); confirm.wait_for()
+    confirm.get_by_test_id('work-item-withdraw-submit').click(); confirm.wait_for(state='hidden')
+    error = pg.locator('.ant-message-notice', has_text='合成·事项已开始派发')
+    error.first.wait_for()
+    check('服务端拒绝时显示原提示，回读后仍可操作', len(withdrawals) == 1 and trigger.is_visible())
+    trigger.click(); confirm.wait_for()
+    confirm.get_by_test_id('work-item-withdraw-submit').click(); confirm.wait_for(state='hidden')
+    pg.locator('.ant-message-notice', has_text='事项已撤回').first.wait_for()
+    pg.get_by_test_id('work-item-summary').get_by_text('已撤回', exact=True).wait_for()
+    check('确认每次仅发一次请求，成功后回读并收起撤回入口',
+          withdrawals == [('POST', M + '/api/work-items/wi-syn-12/withdraw', {})] * 2 and trigger.count() == 0, withdrawals)
     open_item(11)
     rows = pg.get_by_test_id('timeline-row')
     labels = [row.locator('strong').first.inner_text() for row in rows.all()]

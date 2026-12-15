@@ -8,7 +8,7 @@
   五、单看一份：被更正过的旧报告标出、链到新的；服务端没说能回应（can.respond）时不出回应框；
   六、纯文本、不露内部标识（#937 统筹）：正文、论断、回应理由、名字里带 <script>、<img onerror> 的原样显示成文字、脚本不跑；
       页面上不出维度键、主体串、授予串、论断键、槽名、视图键，只写服务端给的名字，取不到写「未命名」。"""
-import json, sys
+import json, re, sys
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 
@@ -86,6 +86,26 @@ REVIEW_STATES = {('finance', 'item:7'): {'report_id': 1, 'column_id': 'accepted'
 REVIEW_EVENTS = []
 review = {'can_move': True, 'can_edit': True, 'version': 100, 'mode': 'ok'}
 log['moves'] = []; log['columns'] = []
+subject_names = {'item:9': '合成原显示名'}
+subject_names_fixture = {'save_error': False, 'writes': []}
+
+
+def subject_names_api(route, method):
+    if method == 'GET':
+        return fake(route, {'names': [{'subject': key, 'display_name': value} for key, value in subject_names.items()]})
+    if method == 'PUT':
+        names = json.loads(route.request.post_data or '{}')['names']
+        subject_names_fixture['writes'].append(names)
+        if subject_names_fixture['save_error']:
+            return fake(route, {'message': '对象键格式不正确'}, 400)
+        for key, value in names.items():
+            if value is None:
+                subject_names.pop(key, None)
+            else:
+                subject_names[key] = value
+        return fake(route, {'ok': True})
+    return fake(route, {'error': 'not_found'}, 404)
+
 def review_cards():
     heads = {}
     for r in sorted(REPORTS.values(), key=lambda r: r['id']): heads[(r['dimension_id'], r['subject'])] = r
@@ -95,6 +115,7 @@ def review_cards():
         row = {'dimension_id': dim, 'subject': subj, 'report_id': r['id'], 'column_id': REVIEW_COLS[0]['id'] if not state or corrected else state['column_id'], 'corrected': corrected,
                'moved_at': None, 'moved_by': None, 'producer': r['producer'], 'producer_kind': r['producer_kind'], 'created_at': r['created_at']}
         if 'subject_name' in r: row['subject_name'] = r['subject_name']
+        elif subj in subject_names: row['subject_name'] = subject_names[subj]
         rows.append(row)
     return rows
 
@@ -158,6 +179,7 @@ def on_bv(route):
     rest = '/'.join(parts[4:]); method = route.request.method
     if rest == 'entry': return fake(route, ENTRY | {'can': dict(can)})
     if rest == 'render': return fake(route, VIEW)
+    if rest == 'report-subject-names': return subject_names_api(route, method)
     if rest.startswith('report-review'): return review_api(route, rest, method)
     if rest == 'reports' and method == 'GET':
         subject = parse_qs(u.query).get('subject', [None])[0]
@@ -311,6 +333,32 @@ with sync_playwright() as p:
     review['can_move'] = True; review['can_edit'] = True
     pg.locator('[data-testid=review-refresh]').click()
     pg.wait_for_function("() => document.querySelector('[data-testid=review-refresh]')?.disabled === false")
+    # 对象显示名映射经对话框宿主打开。同一份草稿验证取消、拒绝、保存与清除。
+    names_entry = pg.get_by_test_id('review-subject-names-open')
+    names_modal = pg.get_by_role('dialog', name='对象显示名映射')
+    names_entry.click(); names_modal.wait_for()
+    registered_name = names_modal.locator('.wm-review-column-row').filter(has=pg.locator('input[value="item:9"]')).get_by_role('textbox', name='中文显示名')
+    check('对象显示名映射打开时回填已存值', registered_name.input_value() == '合成原显示名')
+    registered_name.fill('应丢弃的草稿')
+    names_modal.get_by_role('button', name=re.compile(r'^取\s*消$')).click(); names_modal.wait_for(state='hidden')
+    names_entry.click(); names_modal.wait_for()
+    check('取消后重开回到已存值，未提交草稿', registered_name.input_value() == '合成原显示名' and not subject_names_fixture['writes'])
+    registered_name.fill(' 合成新显示名 ')
+    subject_names_fixture['save_error'] = True
+    names_modal.get_by_test_id('review-subject-names-save').click()
+    error = names_modal.get_by_test_id('review-subject-names-error')
+    error.wait_for()
+    check('保存错误留在映射弹窗并保留草稿', '对象键格式不正确' in error.inner_text() and registered_name.input_value() == ' 合成新显示名 ')
+    subject_names_fixture['save_error'] = False
+    names_modal.get_by_test_id('review-subject-names-save').click(); names_modal.wait_for(state='hidden')
+    pg.get_by_test_id('review-notice').filter(has_text='对象显示名已保存').wait_for()
+    pg.locator('[data-testid=review-card] strong[title="item:9"]').filter(has_text='合成新显示名').wait_for()
+    check('保存关闭弹窗、去掉首尾空白并回读清单', len(subject_names_fixture['writes']) == 2 and subject_names_fixture['writes'][-1]['item:9'] == '合成新显示名')
+    names_entry.click(); names_modal.wait_for()
+    registered_name.fill('')
+    names_modal.get_by_test_id('review-subject-names-save').click(); names_modal.wait_for(state='hidden')
+    pg.locator('[data-testid=review-card] strong[title="item:9"]').filter(has_text='未命名').wait_for()
+    check('清空映射按 null 提交并恢复未命名', subject_names_fixture['writes'][-1]['item:9'] is None and not subject_names)
     pg.locator('[data-testid=review-list]').click(); pg.locator('[data-testid=review-by-subject]').click(); pg.wait_for_selector('[data-testid=report-group]')
     groups = pg.locator('[data-testid=report-group]')
     check('按事物分组：最近有新报告的事物在前', groups.count() == 3 and groups.nth(0).get_attribute('data-subject') == 'item:7' and groups.nth(1).get_attribute('data-subject') == 'item:9', [groups.nth(i).get_attribute('data-subject') for i in range(groups.count())])

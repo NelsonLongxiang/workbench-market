@@ -427,6 +427,14 @@ with sync_playwright() as p:
                     'personal_tokens': [{'id': 'shot-revoke', 'name': '合成演示令牌', 'scopes': [], 'benches': [],
                                          'created_at': 1796004000000, 'expires_at': 4102444800000}],
                 }) if route.request.method == 'GET' else route.abort())
+            if page['id'] == 'work-item-withdraw':
+                pg.route(BASE + '/api/work-items/wi-shot-withdraw', lambda route: route.fulfill(json={
+                    'item': {'id': 'wi-shot-withdraw', 'title': '合成·待派事项', 'state': 'held',
+                             'created_via': 'assistant', 'created_by': 'user:synthetic',
+                             'updated_at': '2026-11-29 08:00:00'},
+                    'can_withdraw_delegated': True, 'log': [], 'messages': [],
+                }) if route.request.method == 'GET' else route.abort())
+                pg.route(BASE + '/api/work-items/wi-shot-withdraw/withdraw', lambda route: route.abort())
             password_change_logs = []
             if page['id'] == 'password-change':
                 pg.on('console', lambda message: password_change_logs.append(message.text))
@@ -445,6 +453,21 @@ with sync_playwright() as p:
                                   'tools': [{'name': 'dataset_list', 'category': 'read'}],
                                   'reason': '合成申请', 'created_at': 1796004000000}],
                 }))
+            if page['id'] == 'report-subject-names':
+                report_base = BASE + '/api/bench-views/' + CARD
+                pg.route(report_base + '/entry', lambda route: route.fulfill(json={
+                    'bench': {'slug': cfg['bench'], 'title': '合成·报告台', 'workbench_id': int(CARD)},
+                    'version': 1, 'views': [{'key': 'overview', 'title': '总览'}],
+                    'can': {'reports': True},
+                }) if route.request.method == 'GET' else route.abort())
+                pg.route(re.compile(re.escape(report_base + '/report-review') + r'(?:\?.*)?$'), lambda route: route.fulfill(json={
+                    'columns': [{'id': 'pending', 'name': '待看', 'position': 0}], 'cards': [], 'updated_at': 1,
+                    'names': {'dimensions': {}, 'actors': {}}, 'can': {'move': True, 'edit_columns': True},
+                }) if route.request.method == 'GET' else route.abort())
+                pg.route(report_base + '/report-review/events', lambda route: route.fulfill(json={'events': []}))
+                pg.route(report_base + '/report-subject-names', lambda route: route.fulfill(json={
+                    'names': [{'subject': 'item:7', 'display_name': '合成登记对象'}],
+                }) if route.request.method == 'GET' else route.abort())
             team = None
             if page['id'] == 'team-seat-unassign':
                 team = {'host': 'ab12cd34', 'team': 'ops/canvas/fixture', 'name': '合成团队',

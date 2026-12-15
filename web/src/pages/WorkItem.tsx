@@ -5,15 +5,17 @@
  *  等你处理的（席位提问、等验收、过目放行）取自 GET /api/attention 里链接到这件事项的条目：给不给答法由各来源的守卫决定，
  *  答复走和「关注」页同一套入口；你看不到的这里也没有。
  *  日志只增不改：每条事实一行；被拒的（表里没有、终态之后才到）也留一行「收到，未采信」，带原因。 */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Alert, App, Badge, Button, Card, Col, DatePicker, Descriptions, Empty, Flex, Input, List, Popover, Radio, Row, Segmented, Space, Tag, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import WmPage from '../components/WmPage';
 import RelTime from '../components/RelTime';
+import type { WorkItemWithdrawParams } from '../components/WorkItemWithdrawDialog';
+import { useDialog } from '../cordis-shell/ShellContext';
 import { apiFetch } from '../admin-token';
 import { OUTCOME, VERDICT, answerLabel, type AttentionItem, type LogRow } from '../attention-view';
-import { getLifecycleNameSources, getRosterTeams, getWorkItem, getWorkItemVerify, postAskAnswer, postCreatorDecision, postCreatorWithdraw, postSeatMessageReply, postSeatMessagesRead } from '../api';
+import { getLifecycleNameSources, getRosterTeams, getWorkItem, getWorkItemVerify, postAskAnswer, postCreatorDecision, postSeatMessageReply, postSeatMessagesRead } from '../api';
 import { hasVerifySummaryContent, parseWorkItemVerifySummary, shortDigest, verifyGoalLabel, verifyMachineStateTag, verifyRunOverallTag, verifyUnjudgedNotices, type WorkItemVerifySummary } from '../work-item-verify-view';
 import dayjs from 'dayjs';
 import SectionBoundary from '../components/SectionBoundary';
@@ -252,8 +254,10 @@ function PriorityLine({ itemId, priority, editable, onSaved }: { itemId: string;
 }
 
 export default function WorkItem() {
-  const { message, modal } = App.useApp();
+  const { message } = App.useApp();
   const { id = '' } = useParams();
+  const { show: showWithdraw, close: closeWithdraw } = useDialog<WorkItemWithdrawParams>('work-item-withdraw');
+  useLayoutEffect(() => () => closeWithdraw(), [id, closeWithdraw]);
   const navigate = useNavigate();
   const [data, setData] = useState<Data | null>(null);
   const [verifySummary, setVerifySummary] = useState<WorkItemVerifySummary | null>(null);
@@ -325,17 +329,8 @@ export default function WorkItem() {
               {hint && <Alert type={hint.type} showIcon message={hint.text} data-testid="work-item-hint" />}
               {item.created_via === 'assistant' && <Space wrap>
                 <Tag>助理代建</Tag>
-                {data?.can_withdraw_delegated && <Button size="small" danger onClick={() => modal.confirm({
-                  title: '撤回这件事项？', okText: '撤回', cancelText: '取消',
-                  onOk: async () => {
-                    try {
-                      const result = await postCreatorWithdraw(id);
-                      if (result.status !== 200) throw Error(result.body.message || '撤回未成功，请刷新后重试');
-                      void message.success('事项已撤回');
-                    } catch (error) { void message.error(error instanceof Error ? error.message : '撤回未成功'); }
-                    await load();
-                  },
-                })}>撤回事项</Button>}
+                {data?.can_withdraw_delegated && item.id === id && <Button size="small" danger data-testid="work-item-withdraw-open"
+                  onClick={() => showWithdraw({ id, onResult: load })}>撤回事项</Button>}
               </Space>}
               <Descriptions column={2} size="small" items={[
                 { key: 'seat', label: '承接', children: seatLine(item, tickets, (team) => item.target_team_name || teamLabel(team)) || '—' },
