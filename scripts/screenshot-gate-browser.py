@@ -245,6 +245,7 @@ with sync_playwright() as p:
                                   'tools': [{'name': 'dataset_list', 'category': 'read'}],
                                   'reason': '合成申请', 'created_at': 1796004000000}],
                 }))
+            team = None
             if page['id'] == 'team-seat-unassign':
                 team = {'host': 'ab12cd34', 'team': 'ops/canvas/fixture', 'name': '合成团队',
                         'status': 'active', 'can_assign': True, 'in_roster': True,
@@ -259,6 +260,7 @@ with sync_playwright() as p:
                         'assignable': [{'principal': 'user:fixture', 'display_name': '合成同事'}],
                         'members': [{'seat': 'ops/00000002', 'seat_id': 'seat-worker', 'name': '小算',
                                      'role': 'worker', 'online': True, 'router': False, 'active_items': 0, 'queued': 0}]}
+            if team is not None:  # 两个席位场景共用：拦截名单接口，收回与分配入口才会渲染
                 pg.route(BASE + '/api/teams', lambda route: route.fulfill(json={
                     'departments': [{'id': 'fixture', 'name': '合成部门', 'teams': [team]}]}))
             pg.goto(BASE + fill(page['url']), wait_until='load')
