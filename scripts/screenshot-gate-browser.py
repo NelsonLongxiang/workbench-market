@@ -455,7 +455,8 @@ with sync_playwright() as p:
             if page['id'] == 'report-review-status':
                 pg.route(BASE + '/api/bench-views/' + CARD + '/entry', lambda route: route.fulfill(json={
                     'bench': {'slug': cfg['bench'], 'title': '合成报告台', 'workbench_id': int(CARD)},
-                    'version': 1, 'title': '合成报告台', 'default_view': '', 'views': [],
+                    'version': 1, 'title': '合成报告台', 'default_view': 'overview',
+                    'views': [{'key': 'overview', 'title': '概览'}],
                     'can': {'reports': True, 'respond': False, 'rename': False},
                 }))
                 pg.route(BASE + '/api/bench-views/' + CARD + '/report-review/events', lambda route: route.fulfill(json={'events': []}))
