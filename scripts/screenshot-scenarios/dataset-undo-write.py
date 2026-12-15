@@ -66,7 +66,9 @@ def after_screenshot(env):
     assert pg.get_by_test_id('datasets-active').is_visible(), '成员应看得到在用数据集'
     assert pg.get_by_test_id('datasets-retired').count() == 0, '成员不应看到退役清单'
     assert pg.get_by_test_id('dataset-retire').count() == 0 and pg.get_by_test_id('dataset-restore').count() == 0, '成员不应有退役、恢复按钮'
-    rows = pg.get_by_test_id('writes-table').locator('tbody tr')
+    # 只取数据行：这张表设了 scroll.x，antd 会多渲染一行 aria-hidden 的测量行（.ant-table-measure-row），
+    # 里面没有 write-id；按裸的 tbody tr 遍历会在它身上等到超时（#1556 评审）。数据行带 data-row-key（= rowKey "id"）。
+    rows = pg.get_by_test_id('writes-table').locator('tbody tr[data-row-key]')
     ids = [rows.nth(i).get_by_test_id('write-id').inner_text() for i in range(rows.count())]
     assert ids[0] == '#' + str(MINE) and ids.index('#' + str(MINE)) < ids.index('#' + str(OTHER)), '只列这个数据集的批次，新的在前：%s' % ids
     mine, other = rows.filter(has_text='#' + str(MINE)).first, rows.filter(has_text='#' + str(OTHER)).first
@@ -85,7 +87,7 @@ def after_screenshot(env):
     dialog.wait_for(state='hidden')
     assert posts == [env['base'] + '/api/bench-views/' + env['cfg']['bench'] + '/datasets/' + DATASET + '/writes/' + str(MINE) + '/undo'], '确认只发一次 POST 到 …/writes/:id/undo：%s' % posts
     assert all('x-admin-token' not in k.lower() and 'authorization' not in k.lower() for h in heads for k in h), '撤销请求不带管理口令与 Authorization'
-    top = pg.get_by_test_id('writes-table').locator('tbody tr').first
+    top = pg.get_by_test_id('writes-table').locator('tbody tr[data-row-key]').first
     top.get_by_test_id('write-id').wait_for()
     assert '#' + str(MINE + 1) in top.inner_text(), '清单刷新后新出的撤销批次在最上面'
     print(f"  ✓ dataset-undo-write@{vp['id']} 成员看得到最近写入；取消不写入，确认只撤一次且不带口令")
