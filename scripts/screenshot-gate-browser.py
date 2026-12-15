@@ -452,7 +452,7 @@ with sync_playwright() as p:
                     'authenticated': True, 'principal': 'user:shot-password', 'display_name': '合成站内用户',
                     'login': 'shot-password', 'local_account': True, 'local_username': 'shot-password',
                 }))
-            if page['id'] == 'sop-publish':
+            if page['id'] in ('sop-publish', 'sop-binding-revoke'):
                 pg.route(BASE + '/api/sops', lambda route: route.fulfill(json=[{
                     'id': 1, 'slug': 'snapshot-sop', 'title': '合成 SOP', 'status': 'draft',
                     'active_version': 1, 'versions': [], 'kind': 'sop',
@@ -470,6 +470,25 @@ with sync_playwright() as p:
                     'columns': [{'id': 'pending', 'name': '待看', 'position': 0}], 'cards': [], 'updated_at': 1,
                     'names': {'dimensions': {}, 'actors': {}}, 'can': {'move': True, 'edit_columns': True},
                 }) if route.request.method == 'GET' else route.abort())
+            if page['id'] == 'sop-binding-revoke':
+                binding = {'id': 17, 'agent_node': 'dsh/1234abcd', 'direction': 'admits', 'mode': 'read',
+                           'remote_api_key': '', 'revoked_at': '', 'created_at': '2026-01-01 00:00:00'}
+                revoke_requests = []
+
+                def list_bindings(route):
+                    if route.request.method != 'GET':
+                        return route.abort()
+                    return route.fulfill(json=[binding])
+
+                def revoke_binding(route):
+                    if route.request.method != 'DELETE':
+                        return route.abort()
+                    revoke_requests.append(route.request.method)
+                    binding['revoked_at'] = '2026-01-01 00:00:01'
+                    return route.fulfill(json={'ok': True})
+
+                pg.route(BASE + '/api/bindings?type=sop&slug=snapshot-sop', list_bindings)
+                pg.route(BASE + '/api/bindings/17', revoke_binding)
             if page.get('mcp_decision_fixture'):
                 # Stable read-only fixture shared by the baseline and candidate captures.
                 pg.route(BASE + '/api/bench-views/' + cfg['bench'] + '/mcp-grants', lambda route: route.fulfill(json={
@@ -528,8 +547,12 @@ with sync_playwright() as p:
                 pg.locator(page['pre_click']).click()
             if page['id'] == 'mcp-grants-editor':
                 pg.locator('[data-testid=mcp-grants-edit]').first.wait_for(state='visible')
-            if page['id'] == 'sop-publish':
+            if page['id'] in ('sop-publish', 'sop-binding-revoke'):
                 pg.get_by_role('row').filter(has_text='合成 SOP').get_by_role('button', name='更多操作').click()
+            if page['id'] == 'sop-binding-revoke':
+                pg.get_by_text('网络暴露', exact=True).click()
+                pg.get_by_test_id('sop-binding-admin-token').fill('synthetic-binding-token')
+                pg.get_by_role('button', name='载入绑定').click()
             if page.get('click'):  # 对话框这类「点了才出现」的画面：截前点一下，等它画完（弹窗有展开动画）
                 pg.locator(page['click']).first.click()
                 pg.wait_for_timeout(900)
@@ -590,6 +613,18 @@ with sync_playwright() as p:
                     except Exception as e:
                         unsettled.append(name)
                         print(f'  ! {name} 授权编辑浏览器断言失败：{e}')
+            if page['id'] == 'sop-binding-revoke':
+                modal = pg.get_by_role('dialog', name='撤销绑定 17？')
+                confirm = modal.get_by_test_id('sop-binding-revoke-confirm')
+                modal.get_by_role('button', name='取消', exact=True).click()
+                modal.wait_for(state='hidden')
+                assert revoke_requests == [], '取消不能发出撤销请求'
+                pg.get_by_test_id('sop-binding-revoke-open').click()
+                confirm.click()
+                modal.wait_for(state='hidden')
+                pg.get_by_role('row').filter(has_text='dsh/1234abcd').get_by_text('已撤销', exact=True).wait_for()
+                assert revoke_requests == ['DELETE'], '确认必须撤销一次并刷新绑定列表'
+                print(f"  ✓ sop-binding-revoke@{vp['id']} 取消不写入，确认后刷新为已撤销")
             if is_mcp_responsibility and cfg.get('verify_mcp_responsibility'):
                 try: check_mcp_responsibility(pg, page['expect'], posts, vp['id'])
                 except Exception as e:

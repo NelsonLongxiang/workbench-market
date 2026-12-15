@@ -1,8 +1,9 @@
 import { useDialog } from '../cordis-shell/ShellContext';
 import type { SopPublishParams } from '../components/SopPublishDialog';
+import type { SopBindingRevokeParams } from '../components/SopBindingRevokeDialog';
 import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { App, Button, Card, Drawer, Empty, Popconfirm, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { App, Button, Card, Drawer, Empty, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import { Link, useNavigate } from 'react-router-dom';
 import { ExportOutlined, PlayCircleOutlined, RiseOutlined, StopOutlined } from '@ant-design/icons';
 import { ProTable } from '@ant-design/pro-components';
@@ -27,8 +28,11 @@ export const SOP_STATUS: Record<SopApp['status'], { style: CSSProperties; label:
 export default function Sops() {
   const { message } = App.useApp();
   const publishDialog = useDialog<SopPublishParams>('sop-publish');
+  const revokeDialog = useDialog<SopBindingRevokeParams>('sop-binding-revoke');
   const closePublish = publishDialog.close;
+  const closeRevoke = revokeDialog.close;
   useEffect(() => () => closePublish(), [closePublish]);
+  useEffect(() => () => closeRevoke(), [closeRevoke]);
   const actionRef = useRef<ActionType>();
   const [items, setItems] = useState<SopApp[]>([]);
   const [loading, setLoading] = useState(true);
@@ -271,7 +275,7 @@ export default function Sops() {
         }
         size="large"
         open={!!netOf}
-        onClose={() => setNetOf(null)}
+        onClose={() => { closeRevoke(); setNetOf(null); }}
       >
         <Typography.Paragraph type="secondary" className="wm-caption">
           暴露给哪个 agent 只由人绑定：绑定后该 SOP 以 <span className="wm-mono">market/&lt;id8&gt;</span> 上卡
@@ -282,6 +286,7 @@ export default function Sops() {
           <input
             className="wm-mono wm-input wm-flex-1"
             type="password"
+            data-testid="sop-binding-admin-token"
             placeholder="管理员口令（X-Admin-Token，服务端环境变量）"
             value={netToken}
             onChange={(e) => setNetToken(e.target.value)}
@@ -339,9 +344,8 @@ export default function Sops() {
               title: '操作', width: 80,
               render: (_: unknown, r: { id: number; revoked_at: string }) =>
                 r.revoked_at ? <Typography.Text type="secondary" className="wm-caption">留审计</Typography.Text> : (
-                  <Popconfirm title={`撤销绑定 ${r.id}？`} onConfirm={() => revokeBinding(r.id)}>
-                    <Button size="small" danger>撤销</Button>
-                  </Popconfirm>
+                  <Button size="small" danger disabled={netLoading || !netToken} data-testid="sop-binding-revoke-open"
+                    onClick={() => revokeDialog.show({ id: r.id, revoke: revokeBinding })}>撤销</Button>
                 ),
             },
           ]}
