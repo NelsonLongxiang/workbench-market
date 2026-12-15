@@ -1,6 +1,6 @@
 /** 设置页「个人令牌」（#1063）：签发（名字、能做的事、台、有效期）、原文只显示一次、清单看最近使用、撤销。
  *  原文只放在这个组件的状态里：不进地址、不进本地存储、不打日志；点「我已保存」或离开页面就没了。 */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Checkbox, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd';
 import { KeyOutlined } from '@ant-design/icons';
 import { listBenchViews } from '../api';
@@ -126,30 +126,34 @@ export function PersonalTokenIssueDialog({ state, dialog }: {
 function PersonalTokenIssueForm({ benches, scopes, limits, issuing, requestIssue, onIssued, onClose }: IssueParams & { onClose: () => void }) {
   const [draft, setDraft] = useState(() => newDraft(limits));
   const [issueErr, setIssueErr] = useState<string | null>(null);
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
   }, []);
+  const closeForm = () => {
+    active.current = false;
+    onClose();
+  };
   const draftErr = draftProblem(draft, limits);
 
   const issue = async () => {
     if (draftErr || issuing) return;
     setIssueErr(null);
     const r = await requestIssue(issueBody(draft, scopes));
-    if (!r) return;
+    if (!r || !active.current) return;
     const bad = actionProblem(r);
     const got = bad ? null : issuedOf(r.body);
-    if (mounted.current) {
-      if (got) onClose();
-      else setIssueErr(bad ?? '签发的应答里没有令牌，没签成；请重试。');
+    if (!got) {
+      setIssueErr(bad ?? '签发的应答里没有令牌，没签成；请重试。');
+      return;
     }
-    // 保持一次性原文在设置页卡片的局部状态，关闭后迟到的成功回包也不写入对话框句柄。
-    if (got) onIssued(draft.name.trim(), got.token);
+    onIssued(draft.name.trim(), got.token);
+    closeForm();
   };
 
   return (
-    <Modal open title="签发个人令牌" okText="签发" cancelText="算了" onCancel={onClose} onOk={issue} destroyOnClose
+    <Modal open title="签发个人令牌" okText="签发" cancelText="算了" onCancel={closeForm} onOk={issue} destroyOnClose
       okButtonProps={{ disabled: !!draftErr, loading: issuing, 'data-testid': 'pt-issue' }}>
       <Space direction="vertical" className="wm-w-full">
         {issueErr && <Alert type="warning" showIcon message={issueErr} data-testid="pt-issue-err" />}

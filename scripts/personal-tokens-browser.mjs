@@ -5,6 +5,7 @@
 import { freePort } from './lib/free-port.mjs';
 import { pythonBin } from './python-bin.mjs';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -37,11 +38,16 @@ try {
   await call('POST', `/api/grants/${g.json?.grant?.id}/submit`); const ap = await call('POST', `/api/grants/${g.json?.grant?.id}/approve`);
   if (ap.status >= 300) throw new Error('owner grant → ' + ap.status + ' ' + ap.text);
   const cfg = join(TMP, 'browser.json');
-  writeFileSync(cfg, JSON.stringify({ base, session_owner: SESSIONS.admin, session_other: SESSIONS.alpha }));
-  const py = spawn(pythonBin(), ['scripts/personal-tokens-browser.py', cfg], { stdio: 'inherit' });
-  const pyCode = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
-  const leaked = /wmu_[A-Za-z0-9_-]{43}/.test(serverOut);
-  console.log(leaked ? '  ✗ 服务端输出里出现了令牌原文' : '  ✓ 服务端输出里没有令牌原文');
+  const lateIssueToken = 'wmu_' + randomBytes(32).toString('base64url');
+  writeFileSync(cfg, JSON.stringify({ base, session_owner: SESSIONS.admin, session_other: SESSIONS.alpha, late_issue_token: lateIssueToken }));
+  const py = spawn(pythonBin(), ['scripts/personal-tokens-browser.py', cfg], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let browserOut = '';
+  py.stdout.setEncoding('utf8').on('data', (chunk) => { browserOut += chunk; });
+  py.stderr.setEncoding('utf8').on('data', (chunk) => { browserOut += chunk; });
+  const pyCode = await new Promise((x, j) => { py.on('error', j); py.on('close', (status) => x(status ?? 1)); });
+  const leaked = /wmu_[A-Za-z0-9_-]{43}/.test(serverOut + browserOut);
+  if (browserOut) process.stdout.write(browserOut.replace(/wmu_[A-Za-z0-9_-]{43}/g, '<redacted>'));
+  console.log(leaked ? '  ✗ 服务或浏览器测试输出里出现了令牌原文' : '  ✓ 服务及浏览器测试输出均无令牌原文');
   code = pyCode || leaked ? 1 : 0;
 } catch (e) {
   console.error(String(e?.stack ?? e));
