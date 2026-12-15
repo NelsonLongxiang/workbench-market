@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Alert, Button, Checkbox, Empty, Input, Modal, Select, Skeleton, Tag } from 'antd';
+import { Alert, Button, Checkbox, Empty, Input, Select, Skeleton, Tag } from 'antd';
 import { archiveBenchReport, getBenchReport, getReportReview, getReportReviewEvents, getReportSubjectNames, moveReportReview, putReportSubjectNames, saveReportReviewColumns,
   type ReportSubjectNameEntry, type ReviewCard, type ReviewColumnDraft, type ReviewEvents, type ReviewPage } from '../api';
 import { useDialog, useShellHost } from '../cordis-shell/ShellContext';
@@ -8,7 +8,6 @@ import type { ReportSubjectNamesParams } from './ReportSubjectNamesDialog';
 import { nameOr, timeText } from '../report-page-view';
 import { columnProblem, filterReview, reviewError, reviewPage, reviewStats, type ReviewStats } from '../report-review-view';
 
-import { useDialog } from '../cordis-shell/ShellContext';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
 
 type Editing = { columns: ReviewColumnDraft[]; version: number };
@@ -214,21 +213,6 @@ export default function ReportReviewList({ cardId }: { cardId: string }) {
     <details className="wm-review-history"><summary>移动记录</summary>{eventsError ? <Alert type="warning" message={eventsError} /> : null}
       {events ? (events.events.length ? <ol>{events.events.map(e => <li key={e.id}>{timeText(e.at)} · {nameOr(events.names?.actors?.[e.actor])} · {nameOr(events.names?.dimensions?.[e.dimension_id])} · 报告 #{e.report_id} · {e.cause === 'column-deleted' ? '删除状态后移至' : '从「' + stateName(e.from_column) + '」移至'}「{stateName(e.to_column)}」</li>)}</ol> : <p className="wm-rp-meta">还没有移动记录</p>) : null}
     </details>
-    <Modal title="对象显示名映射" open={!!nameEdit} onCancel={() => { if (!busy) setNameEdit(null); }} footer={null} closable={!busy} maskClosable={!busy}>
-      {nameEdit ? <div data-testid="review-subject-names-modal">
-        <p>报告自身没有对象名称时，清单和页眉按此映射显示中文名（不改冻结报告正文）。留空保存即清除映射。</p>
-        {nameEdit.rows.map((r, i) => <div className="wm-review-column-row" key={i}>
-          <Input aria-label="对象键" placeholder="种类:标识" value={r.subject} disabled={busy} onChange={e => setNameEdit(cur => cur && { ...cur, rows: cur.rows.map((x, n) => n === i ? { ...x, subject: e.target.value } : x) })} />
-          <Input aria-label="中文显示名" placeholder="中文显示名（留空清除）" value={r.display_name} disabled={busy} onChange={e => setNameEdit(cur => cur && { ...cur, rows: cur.rows.map((x, n) => n === i ? { ...x, display_name: e.target.value } : x) })} />
-        </div>)}
-        <Button disabled={busy} onClick={() => setNameEdit(cur => cur && { ...cur, rows: [...cur.rows, { subject: '', display_name: '' }] })} data-testid="review-subject-names-add">新增一条</Button>
-        {nameEdit.error ? <Alert type="error" showIcon message={nameEdit.error} data-testid="review-subject-names-error" /> : null}
-        <div className="wm-review-editor-actions">
-          <Button disabled={busy} onClick={() => setNameEdit(null)}>取消</Button>
-          <Button type="primary" loading={busy} disabled={busy} onClick={() => void saveSubjectNames()} data-testid="review-subject-names-save">保存映射</Button>
-        </div>
-      </div> : null}
-    </Modal>
   </div>;
 }
 
