@@ -404,6 +404,16 @@ with sync_playwright() as p:
                                   'tools': [{'name': 'dataset_list', 'category': 'read'}],
                                   'reason': '合成申请', 'created_at': 1796004000000}],
                 }))
+            if page['id'] == 'report-subject-names':
+                report_base = BASE + '/api/bench-views/' + CARD
+                pg.route(re.compile(re.escape(report_base + '/report-review') + r'(?:\?.*)?$'), lambda route: route.fulfill(json={
+                    'columns': [{'id': 'pending', 'name': '待看', 'position': 0}], 'cards': [], 'updated_at': 1,
+                    'names': {'dimensions': {}, 'actors': {}}, 'can': {'move': True, 'edit_columns': True},
+                }) if route.request.method == 'GET' else route.abort())
+                pg.route(report_base + '/report-review/events', lambda route: route.fulfill(json={'events': []}))
+                pg.route(report_base + '/report-subject-names', lambda route: route.fulfill(json={
+                    'names': [{'subject': 'item:7', 'display_name': '合成登记对象'}],
+                }) if route.request.method == 'GET' else route.abort())
             team = None
             if page['id'] == 'team-seat-unassign':
                 team = {'host': 'ab12cd34', 'team': 'ops/canvas/fixture', 'name': '合成团队',
