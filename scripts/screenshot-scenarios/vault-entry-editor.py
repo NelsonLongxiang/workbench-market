@@ -72,6 +72,8 @@ def check_vault_entry(pg, screenshot_fixture, vault_api, vault_entries, viewport
         pg.unroute(vault_entries, refuse_save)
 
     # The error can render before Ant Design's loading button accepts another click.
+    retry_save = save.and_(pg.locator('button:not(.ant-btn-loading)'))
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
     try:
         # Let the error notice leave and check actionability before starting the
         # response wait. Trial checks visibility, stability and pointer hit-testing.
@@ -79,7 +81,7 @@ def check_vault_entry(pg, screenshot_fixture, vault_api, vault_entries, viewport
         retry_save.click(trial=True)
         with pg.expect_response(lambda res: res.url == vault_entries and res.request.method == 'POST') as created:
             retry_save.click()
-    except Exception:
+    except PlaywrightTimeoutError:
         print('vault retry state:', save.evaluate_all('''buttons => buttons.map(button => {
             const rect = button.getBoundingClientRect();
             const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
