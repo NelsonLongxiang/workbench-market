@@ -110,7 +110,7 @@ async function seedVault(base, token) {
   await post('/api/vault/entries', { title: '合成·截图登录条目', username: 'shot-fixture', kind: 'login' });
 }
 
-export async function capture(root, out, { verifyMcpResponsibility = false } = {}) {
+export async function capture(root, out, { verifyMcpResponsibility = false, verifyVaultEntry = false } = {}) {
   if (!existsSync(join(root, 'web/dist/index.html'))) throw new Error('缺 ' + join(root, 'web/dist') + '：先在那棵树里构建 web（pnpm --filter web build）');
   const bad = validateMasks(); if (bad.length) throw new Error('遮罩清单不合格：' + bad.join('；'));
   const tmp = resolve(join(HERE, '..', 'tmp'), `shot-gate-${process.pid}-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`);
@@ -121,6 +121,8 @@ export async function capture(root, out, { verifyMcpResponsibility = false } = {
     IDENTITY_SEAM_ROOT: root, WM_EXTENSIONS_DIR: join(tmp, 'ext'), WM_BENCH_VIEWS: 'on', WM_GITHUB_API: gh.api,
     WM_VAULT_PATH: join(tmp, 'vault', 'default.json') };
   for (const k of ['WM_ODOO_URL', 'WM_ODOO_ORIGINS', 'DSH_VAULT_PASSWORD', 'DSH_VAULT_PASSWORD_FILE', 'WM_VAULT_HOST', 'WM_VAULT_SERVER_PASSWORD_ON_MAIN']) delete env[k];
+  const vaultEntrySecret = 'synthetic-vault-entry-secret-' + randomBytes(12).toString('hex');
+  const vaultEntryError = 'synthetic-vault-entry-error-' + randomBytes(12).toString('hex');
   const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(join(root, 'scripts/identity-fake-preload.mjs')).href, 'server/src/index.ts'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env });
   let serverOut = '', serverErr = '', browserLog = '';
   server.stdout.setEncoding('utf8').on('data', (c) => { serverOut += c; });
@@ -143,7 +145,7 @@ export async function capture(root, out, { verifyMcpResponsibility = false } = {
     const cockpit = String((await cockpitResponse.json()).id);
     await seedVault(base, token);
     mkdirSync(out, { recursive: true });
-    writeFileSync(cfg, JSON.stringify({ base, card, cockpit, bench, app: APP_SLUG, app_card: appCard, admin_token: token, person_cookie: PERSON_COOKIE, out: resolve(out), pages: PAGES.map((p) => ({ ...p, names: Object.fromEntries(VIEWPORTS.map((v) => [v.id, imageName(p, v)])) })), viewports: VIEWPORTS, masks: MASKS, verify_mcp_responsibility: verifyMcpResponsibility }));
+    writeFileSync(cfg, JSON.stringify({ base, card, cockpit, bench, app: APP_SLUG, app_card: appCard, admin_token: token, person_cookie: PERSON_COOKIE, out: resolve(out), pages: PAGES.map((p) => ({ ...p, names: Object.fromEntries(VIEWPORTS.map((v) => [v.id, imageName(p, v)])) })), viewports: VIEWPORTS, masks: MASKS, verify_mcp_responsibility: verifyMcpResponsibility, verify_vault_entry: verifyVaultEntry, vault_entry_secret: vaultEntrySecret, vault_entry_error: vaultEntryError }));
     const py = spawn(pythonBin(), [join(HERE, 'screenshot-gate-browser.py'), cfg], { stdio: ['ignore', 'pipe', 'pipe'] });
     py.stdout.setEncoding('utf8').on('data', (c) => { browserLog += c; });
     py.stderr.setEncoding('utf8').on('data', (c) => { browserLog += c; });
@@ -153,8 +155,8 @@ export async function capture(root, out, { verifyMcpResponsibility = false } = {
     await closed;
     try {
       const canaries = existsSync(cfg) ? (JSON.parse(readFileSync(cfg, 'utf8')).vault_canaries ?? []) : [];
-      if (canaries.some((value) => [serverOut, serverErr, browserLog].some((log) => log.includes(value)))) {
-        throw new Error('合成生成值出现在服务或浏览器日志中');
+      if ([...canaries, vaultEntrySecret, vaultEntryError].some((value) => [serverOut, serverErr, browserLog].some((log) => log.includes(value)))) {
+        throw new Error('合成凭据或失败标记进入服务或浏览器日志');
       }
       if (browserLog) process.stdout.write(browserLog);
       if (code && serverErr) console.log(serverErr.slice(-1500));
@@ -206,7 +208,7 @@ export async function gate({ root, baseRoot, out, files, title = '', force, shoo
   const st = await selfcheck(baseRoot, join(out, 'baseline-selfcheck'), shoot, baseNames);
   if (st) return st;
   const cand = join(out, 'candidate');
-  await shoot(root, cand, { verifyMcpResponsibility: true });
+  await shoot(root, cand, { verifyMcpResponsibility: true, verifyVaultEntry: true });
   const rows = compareDirs(join(out, 'baseline-selfcheck', 'run-a'), cand, join(out, 'diff'), baseNames);
   const bad = report(rows, 'screenshot-gate 换外壳前后');
   let missing = 0;
@@ -227,7 +229,7 @@ if (IS_MAIN) {
   const cmd = process.argv[2], root = resolve(flag('--root') ?? '.');
   let code = 1;
   try {
-    if (cmd === 'capture') { await capture(root, resolve(flag('--out') ?? 'tmp/shot-gate/out'), { verifyMcpResponsibility: process.argv.includes('--verify-mcp-responsibility') }); code = 0; }
+    if (cmd === 'capture') { await capture(root, resolve(flag('--out') ?? 'tmp/shot-gate/out'), { verifyMcpResponsibility: process.argv.includes('--verify-mcp-responsibility'), verifyVaultEntry: process.argv.includes('--verify-vault-entry') }); code = 0; }
     else if (cmd === 'compare') { const [a, b] = process.argv.slice(3).filter((x) => !x.startsWith('--') && x !== flag('--diff')); code = report(compareDirs(resolve(a), resolve(b), flag('--diff') ? resolve(flag('--diff')) : undefined), 'screenshot-gate') ? 1 : 0; }
     else if (cmd === 'selfcheck') code = await selfcheck(root, resolve(flag('--out') ?? 'tmp/shot-gate/selfcheck'));
     else if (cmd === 'gate') {
