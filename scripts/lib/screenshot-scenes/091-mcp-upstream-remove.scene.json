@@ -1,0 +1,9 @@
+{
+  "id": "mcp-upstream-remove",
+  "url": "/mcp-gateways",
+  "layout": "shell",
+  "person": true,
+  "admin": true,
+  "click": "button:has-text(\"移除\")",
+  "expect": "[role=dialog]:visible"
+}
