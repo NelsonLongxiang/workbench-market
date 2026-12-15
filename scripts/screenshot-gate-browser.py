@@ -332,7 +332,9 @@ def check_mcp_grants_editor(pg, viewport):
     """授权编辑对话框的同页撤权：清掉管理口令后关窗、入口禁用；恢复后重开是空表单。与 mcp-responsibility 同一口径。"""
     editor = pg.get_by_test_id('mcp-grants-editor')
     entry = pg.locator('[data-testid=mcp-grants-edit]')
-    assert editor.is_visible(), '展开图拍完弹窗应仍开着'
+    # 截图后不赌弹窗的瞬时可见性（关动画 + 等待后 AntD Modal 可能处于过渡态）：以场景自己的 expect 为前置，
+    # 等到「对话框里有可见的工具下拉」再测撤权。与 mcp-responsibility 用 title.wait_for 起手同一口径。
+    editor.get_by_test_id('mcp-grants-editor-tools').wait_for(state='visible', timeout=SETTLE_MS)
     pg.get_by_test_id('wm-me').evaluate('(button) => button.click()', timeout=4000)
     pg.locator('.wm-me-pop button').filter(has_text='口令已设').evaluate('(button) => button.click()', timeout=4000)
     token_input = pg.get_by_placeholder('ADMIN_TOKEN（仅本页；刷新或在本标签页跳出后需重输）')
@@ -342,7 +344,9 @@ def check_mcp_grants_editor(pg, viewport):
     }""")
     pg.locator('.ant-popover').filter(has=token_input).locator('button').filter(has_text=re.compile(r'^保\s*存$')).evaluate('(button) => button.click()', timeout=4000)
     editor.wait_for(state='hidden')
-    assert entry.locator('visible=true').count() == 0 or entry.first.is_disabled(), '撤权应关闭弹窗并禁用入口'
+    # 撤权后入口必为禁用（按钮仍在，只是不可点）；不再用「或」放宽。
+    entry.first.wait_for(state='visible', timeout=SETTLE_MS)
+    assert entry.first.is_disabled(), '撤权应关闭弹窗并禁用入口'
     if pg.get_by_test_id('wm-me').get_attribute('aria-expanded') == 'true':
         pg.get_by_test_id('wm-me').evaluate('(button) => button.click()', timeout=4000)
     pg.get_by_placeholder('管理员口令（有管理员授予的站内账号登录后免输）').fill(cfg['admin_token'])
@@ -410,9 +414,13 @@ with sync_playwright() as p:
                 pg.route(BASE + '/api/teams', lambda route: route.fulfill(json={
                     'departments': [{'id': 'fixture', 'name': '合成部门', 'teams': [team]}]}))
             if page.get('seed_mcp_session'):
-                # 只给这个场景建会话：它会让 /access 多一组「AI 会话」，不能在拍 access 场景之前就写进隔离库（#1536 取证）
+                # 只给这个场景建会话：它会让 /access 多一组「AI 会话」，不能在拍 access 场景之前就写进隔离库（#1536 取证）。
+                # 每个视口各拍一遍，同名会话第二次会 400（mcp_session_name_used）：已存在即视为成功，建完的会话供各视口复用。
                 seeded = ctx.request.post(BASE + '/api/mcp/sessions', headers={'x-admin-token': cfg['admin_token'], 'sec-fetch-site': 'same-origin'}, data={'name': page['seed_mcp_session']})
-                if not seeded.ok: raise RuntimeError('seed mcp session → %s %s' % (seeded.status, seeded.text()))
+                if not seeded.ok:
+                    body = seeded.text()
+                    if seeded.status != 400 or 'mcp_session_name_used' not in body:
+                        raise RuntimeError('seed mcp session → %s %s' % (seeded.status, body))
             pg.goto(BASE + fill(page['url']), wait_until='load')
             pg.wait_for_timeout(500)
             try: pg.wait_for_function(SETTLED, timeout=SETTLE_MS)
