@@ -1,7 +1,7 @@
 /** 设置页「个人令牌」（#1063）：签发（名字、能做的事、台、有效期）、原文只显示一次、清单看最近使用、撤销。
  *  原文只放在这个组件的状态里：不进地址、不进本地存储、不打日志；点「我已保存」或离开页面就没了。 */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Checkbox, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import { KeyOutlined } from '@ant-design/icons';
 import { listBenchViews } from '../api';
 import { issuePersonalToken, listPersonalTokens, revokePersonalToken, type SourceResult } from '../personal-tokens-api';
@@ -22,13 +22,16 @@ type IssueParams = {
   onIssued: (name: string, token: string) => void;
 };
 
+type RevokeParams = { name: string; revoke: () => Promise<void> };
+
 const TONE: Record<string, string> = { success: 'success', warning: 'warning', default: 'default' };
 
 export default function PersonalTokensCard() {
   const [list, setList] = useState<SourceResult | null>(null);
   const [benches, setBenches] = useState<BenchOption[] | null>(null);
   const { open, params, show, close, update } = useDialog<IssueParams>('personal-token-issue');
-  const [busy, setBusy] = useState<string | null>(null);
+  const revokeDialog = useDialog<RevokeParams>('personal-token-revoke');
+  const closeRevoke = revokeDialog.close;
   const [issuing, setIssuing] = useState(false);
   const issueInFlight = useRef(false);
   const [err, setErr] = useState<string | null>(null);
@@ -37,6 +40,7 @@ export default function PersonalTokensCard() {
 
   const reload = () => { void listPersonalTokens().then(setList); };
   useEffect(reload, []);
+  useEffect(() => () => closeRevoke(), [closeRevoke]);
   useEffect(() => () => close(), [close]);
   useEffect(() => {
     if (open && params && (params.benches !== benches || params.issuing !== issuing)) {
@@ -76,9 +80,8 @@ export default function PersonalTokensCard() {
     } });
   };
   const revoke = async (t: TokenRow) => {
-    setBusy('revoke:' + t.id); setErr(null);
+    setErr(null);
     const r = await revokePersonalToken(t.id);
-    setBusy(null);
     const bad = actionProblem(r);
     if (bad) setErr(bad);
     reload();
@@ -92,9 +95,7 @@ export default function PersonalTokensCard() {
     { title: '最近使用', key: 'used', render: (_: unknown, t: TokenRow) => <span data-testid="pt-last-used">{lastUsedLabel(t)}</span> },
     { title: '状态', key: 'state', render: (_: unknown, t: TokenRow) => { const s = stateTag(t, now); return <Tag color={TONE[s.tone]} data-testid="pt-state">{s.text}</Tag>; } },
     { title: '', key: 'op', render: (_: unknown, t: TokenRow) => tokenState(t, now) === 'revoked' ? null : (
-      <Popconfirm title={'撤销「' + t.name + '」？'} description="撤销后用它的请求立刻失败，不能恢复。" okText="撤销" cancelText="算了" okButtonProps={{ danger: true }} onConfirm={() => revoke(t)}>
-        <Button size="small" danger loading={busy === 'revoke:' + t.id} data-testid="pt-revoke">撤销</Button>
-      </Popconfirm>) },
+      <Button size="small" danger data-testid="pt-revoke" onClick={() => revokeDialog.show({ name: t.name, revoke: () => revoke(t) })}>撤销</Button>) },
   ];
 
   return (
@@ -113,6 +114,42 @@ export default function PersonalTokensCard() {
         : <Table rowKey="id" size="small" loading={!list} dataSource={tokens} columns={columns} pagination={false} locale={{ emptyText: '还没有签过个人令牌' }} data-testid="pt-list" />}
     </Card>
   );
+}
+
+export function PersonalTokenRevokeDialog({ state, dialog }: {
+  state: DialogState<RevokeParams>;
+  dialog: RegisteredDialog<RevokeParams>;
+}) {
+  if (!state.open || !state.params) return null;
+  return <PersonalTokenRevokeForm {...state.params} onClose={dialog.close} />;
+}
+
+function PersonalTokenRevokeForm({ name, revoke, onClose }: RevokeParams & { onClose: () => void }) {
+  const pending = useRef(false);
+  const active = useRef(false);
+  const [busy, setBusy] = useState(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  const confirm = async () => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    try {
+      await revoke();
+      if (active.current) onClose();
+    } finally {
+      pending.current = false;
+      if (active.current) setBusy(false);
+    }
+  };
+  return <Modal open title={`撤销「${name}」？`} okText="撤销" cancelText="算了"
+    onCancel={() => { if (!pending.current) onClose(); }} onOk={confirm} confirmLoading={busy}
+    closable={!busy} maskClosable={!busy} keyboard={!busy}
+    okButtonProps={{ danger: true, 'data-testid': 'pt-confirm-revoke' }}>
+    <p data-testid="pt-revoke-warning">撤销后用它的请求立刻失败，不能恢复。</p>
+  </Modal>;
 }
 
 export function PersonalTokenIssueDialog({ state, dialog }: {

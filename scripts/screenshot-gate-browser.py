@@ -422,6 +422,11 @@ with sync_playwright() as p:
                 # Capture an empty form. Issuance and one-time display use the real service in personal-tokens-browser.py.
                 pg.route(BASE + '/api/owner/personal-tokens', lambda route: route.fulfill(
                     json={'personal_tokens': []}) if route.request.method == 'GET' else route.abort())
+            if page['id'] == 'personal-token-revoke':
+                pg.route(BASE + '/api/owner/personal-tokens', lambda route: route.fulfill(json={
+                    'personal_tokens': [{'id': 'shot-revoke', 'name': '合成演示令牌', 'scopes': [], 'benches': [],
+                                         'created_at': 1796004000000, 'expires_at': 4102444800000}],
+                }) if route.request.method == 'GET' else route.abort())
             password_change_logs = []
             if page['id'] == 'password-change':
                 pg.on('console', lambda message: password_change_logs.append(message.text))
