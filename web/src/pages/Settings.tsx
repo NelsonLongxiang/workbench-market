@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Alert, App, Button, Card, Descriptions, Flex, Form, Input, InputNumber, Modal, Popconfirm, Radio, Space, Tag, Typography, Upload } from 'antd';
+import { Alert, App, Button, Card, Descriptions, Flex, Form, Input, InputNumber, Popconfirm, Radio, Space, Tag, Typography, Upload } from 'antd';
 import { DownloadOutlined, KeyOutlined, SaveOutlined, UploadOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { api } from '../api';
@@ -10,6 +10,8 @@ import WmPage from '../components/WmPage';
 import PersonalTokensCard from '../components/PersonalTokensCard';
 import PersonalDelegationsCard from '../components/PersonalDelegationsCard';
 import { shellBoot, shellSelfCheckRecord } from '../cordis-shell/boot-browser';
+import { useDialog } from '../cordis-shell/ShellContext';
+import type { SettingsImportReplaceParams } from '../components/SettingsImportReplaceDialog';
 
 /** #1108 U3b：本浏览器的外壳自检没通过过才显示（只有次数、原因代号和时刻） */
 function ShellSelfCheckNotice() {
@@ -29,7 +31,9 @@ function ShellSelfCheckNotice() {
 }
 
 export default function Settings() {
-  const { message, modal } = App.useApp();
+  const { message } = App.useApp();
+  const { show: showImportReplace, close: closeImportReplace } = useDialog<SettingsImportReplaceParams>('settings-import-replace');
+  useEffect(() => () => closeImportReplace(), [closeImportReplace]);
   const [form] = Form.useForm();
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [saving, setSaving] = useState(false);
@@ -208,14 +212,9 @@ export default function Settings() {
                     if (!Array.isArray(payload.workbenches)) throw new Error('缺少 workbenches 数组，不是 workbench-market 导出文件');
                     const proceed = () => doImport(payload);
                     if (importMode === 'replace') {
-                      modal.confirm({
-                        title: '替换模式将清空现有工作台与自定义类型',
-                        content: `将导入 ${payload.workbenches.length} 个工作台，此操作不可撤销。确认继续？`,
-                        okButtonProps: { danger: true },
-                        onOk: proceed,
-                      });
+                      showImportReplace({ count: payload.workbenches.length, confirm: proceed });
                     } else {
-                      proceed();
+                      void proceed();
                     }
                   } catch (e) {
                     message.error(`文件解析失败：${(e as Error).message}`);

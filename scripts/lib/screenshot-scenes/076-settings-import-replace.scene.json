@@ -1,0 +1,6 @@
+{
+  "id": "settings-import-replace",
+  "url": "/settings",
+  "layout": "shell",
+  "expect": "[role=dialog]:visible [data-testid=settings-import-replace-submit]"
+}
