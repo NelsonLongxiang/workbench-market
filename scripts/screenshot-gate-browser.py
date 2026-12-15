@@ -453,6 +453,11 @@ with sync_playwright() as p:
                     'created_at': '2026-01-01 00:00:00', 'updated_at': '2026-01-01 00:00:00',
                 }]))
             if page['id'] == 'report-review-status':
+                pg.route(BASE + '/api/bench-views/' + CARD + '/entry', lambda route: route.fulfill(json={
+                    'bench': {'slug': cfg['bench'], 'title': '合成报告台', 'workbench_id': int(CARD)},
+                    'version': 1, 'title': '合成报告台', 'default_view': '', 'views': [],
+                    'can': {'reports': True, 'respond': False, 'rename': False},
+                }))
                 pg.route(BASE + '/api/bench-views/' + CARD + '/report-review/events', lambda route: route.fulfill(json={'events': []}))
                 pg.route(BASE + '/api/bench-views/' + CARD + '/report-review*', lambda route: route.fallback() if '/events' in route.request.url else route.fulfill(json={
                     'columns': [{'id': 'pending', 'name': '待看', 'position': 0}], 'cards': [], 'updated_at': 1,
