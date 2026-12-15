@@ -1,9 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Drawer, Input, Popconfirm, Skeleton, Space } from 'antd';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Alert, Button, Drawer, Input, Skeleton, Space } from 'antd';
+import { useDialog, useShellHost } from '../../cordis-shell/ShellContext';
+import { dialogHandlesOf } from '../../cordis-shell/dialog-components';
+import type { SeatSessionStopParams } from './SeatSessionStopDialog';
 import { readSeatSession, sendSeatAction, type SeatAction, type SeatTarget, type SessionPage } from '../../seat-session';
 
 export default function SeatSessionDrawer({ target, name, onClose }: { target: SeatTarget; name: string; onClose: () => void }) {
   const { host, team, seat, seat_id } = target;
+  const ownerId = useId();
+  const shell = useShellHost();
+  const { show: showStop } = useDialog<SeatSessionStopParams>('seat-session-stop');
+  useLayoutEffect(() => () => {
+    const dialog = dialogHandlesOf(shell).find(handle => handle.dialogId === 'seat-session-stop');
+    const params = dialog?.getSnapshot().params as SeatSessionStopParams | null | undefined;
+    if (params?.ownerId === ownerId) dialog?.close();
+  }, [shell, ownerId, host, team, seat, seat_id]);
   const [cursors, setCursors] = useState<number[]>([]);
   const before = cursors.at(-1);
   const [refresh, setRefresh] = useState(0);
@@ -77,9 +88,8 @@ export default function SeatSessionDrawer({ target, name, onClose }: { target: S
         <Space wrap>
           <Button type="primary" disabled={!canSend} onClick={() => void submit({ action: 'steer', text: input })}>发给当前轮</Button>
           <Button disabled={!canSend} onClick={() => void submit({ action: 'queue', text: input })}>加入队列</Button>
-          <Popconfirm title="停止当前轮？" description="已排队的内容会保留。" okText="停止" cancelText="取消" onConfirm={() => submit({ action: 'stop' })}>
-            <Button danger disabled={disabled}>停止当前轮</Button>
-          </Popconfirm>
+          <Button danger disabled={disabled} data-testid="seat-session-stop-open"
+            onClick={() => showStop({ ownerId, stop: () => submit({ action: 'stop' }) })}>停止当前轮</Button>
         </Space>
         {writing && <span role="status">正在提交操作…</span>}
         {notice && <div ref={feedback} tabIndex={-1}><Alert showIcon type={notice.ok ? 'success' : 'warning'} message={notice.text} data-testid="seat-session-action-result" /></div>}
