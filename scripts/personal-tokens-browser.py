@@ -39,7 +39,9 @@ with sync_playwright() as p:
 
     print('一、属主')
     ctx = ctx_for(cfg['session_owner']); pg = ctx.new_page(); pg.set_default_timeout(15000)
-    reqs = []
+    reqs, browser_logs = [], []
+    pg.on('console', lambda message: browser_logs.append(message.text))
+    pg.on('pageerror', lambda error: browser_logs.append(str(error)))
     pg.on('request', lambda r: reqs.append((r.method, dict(r.headers))) if '/api/owner/personal-tokens' in r.url else None)
     pg.goto(f'{M}/'); pg.evaluate("() => sessionStorage.setItem('wm-admin-token', 'synthetic-pt-admin-token')")
     pg.goto(f'{M}/settings'); pg.wait_for_selector('[data-testid=pt-list]')
@@ -63,7 +65,7 @@ with sync_playwright() as p:
     print('二、只显示一次')
     issue.click(); pg.wait_for_selector('[data-testid=pt-fresh-token]')
     token = pg.locator('[data-testid=pt-fresh-token]').inner_text().strip()
-    check('原文 wmu_ 加 43 位，清单里有这一行', bool(TOKEN.match(token)) and 'laptop wm' in pg.locator('[data-testid=pt-list]').inner_text(), token[:8])
+    check('原文 wmu_ 加 43 位，清单里有这一行', bool(TOKEN.fullmatch(token)) and 'laptop wm' in pg.locator('[data-testid=pt-list]').inner_text())
     check('签发后对话框关上', modal_gone(pg))
     where = pg.evaluate('() => JSON.stringify(localStorage) + JSON.stringify(sessionStorage) + location.href')
     check('原文不在本地存储、会话存储、地址', token not in where)
@@ -98,7 +100,54 @@ with sync_playwright() as p:
     check('撤销请求是 DELETE', any(m == 'DELETE' for m, _ in reqs))
     after = api.get(f'{M}/api/bench-views', headers={'authorization': 'Bearer ' + token}).status
     check('撤销前令牌被认出（不是 401），撤销后一律 401', before != 401 and after == 401, (before, after))
-    api.dispose(); ctx.close()
+    api.dispose()
+
+    print('迟到的签发成功')
+    endpoint = M + '/api/owner/personal-tokens'
+    held = []
+
+    def hold_issue(route):
+        if route.request.method == 'POST':
+            held.append(route)
+        else:
+            route.fallback()
+
+    def open_issue():
+        pg.get_by_test_id('pt-new').click()
+        pg.get_by_test_id('pt-draft-name').wait_for()
+
+    def card_snapshot():
+        pg.evaluate('() => document.activeElement?.blur()')
+        pg.mouse.move(0, 0)
+        pg.evaluate('() => document.fonts.ready')
+        return pg.get_by_test_id('pt-card').screenshot(animations='disabled', caret='hide')
+
+    late_token = cfg['late_issue_token']
+    pg.route(endpoint, hold_issue)
+    pristine = card_snapshot()
+    open_issue()
+    pg.get_by_test_id('pt-draft-name').fill('late reply')
+    tick(pg, 'report-dimensions', True)
+    with pg.expect_request(lambda request: request.url == endpoint and request.method == 'POST'):
+        pg.get_by_test_id('pt-issue').click()
+    cancel(pg)
+    modal_gone(pg)
+    open_issue()
+    issuing = pg.get_by_test_id('pt-issue')
+    expect(issuing).to_have_class(re.compile(r'ant-btn-loading'))
+    check('关闭后重开，在途签发仍只有一次', len(held) == 1)
+    with pg.expect_response(lambda response: response.url == endpoint and response.request.method == 'POST'):
+        held[0].fulfill(status=201, json={'token': late_token})
+    expect(issuing).not_to_have_class(re.compile(r'ant-btn-loading'))
+    check('关闭后的迟到成功不显示原文，也不关闭新表单', pg.get_by_test_id('pt-fresh').count() == 0
+          and pg.get_by_test_id('pt-draft-name').is_visible() and late_token not in pg.content())
+    cancel(pg)
+    modal_gone(pg)
+    after_late = card_snapshot()
+    check('迟到令牌不进截图，卡片像素与请求前一致', late_token.encode() not in after_late and pristine == after_late)
+    ctx.close()
+    check('已签发的令牌和迟到合成令牌均不出现在浏览器日志', all(
+        value not in line for value in (token, late_token) for line in browser_logs))
 
     print('五、非属主')
     ctx = ctx_for(cfg['session_other']); pg = ctx.new_page(); pg.set_default_timeout(15000)
