@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useRequest } from 'ahooks';
-import { Space, Input, App, Badge, Button, Card, Col, Empty, Flex, Popconfirm, Popover, Result, Select, Spin, Tooltip, Typography } from 'antd';
+import { Space, Input, App, Badge, Button, Card, Col, Empty, Flex, Popover, Result, Select, Spin, Tooltip, Typography } from 'antd';
 import { EditOutlined, ExportOutlined, PlusOutlined, ReloadOutlined, CloseOutlined } from '@ant-design/icons';
 import 'react-resizable/css/styles.css';
 import { api, canCreateCockpit } from '../api';
@@ -16,6 +16,7 @@ import ArrangeDrawer from '../components/ArrangeDrawer';
 import BenchViewTab from '../components/cockpit/BenchViewTab';
 import type { CockpitViewsParams } from '../components/cockpit/BenchViewManage';
 import { useDialog } from '../cordis-shell/ShellContext';
+import type { CockpitDeleteParams } from '../components/cockpit/CockpitDeleteDialog';
 import type { AttentionItem } from '../attention-view';
 import { rowKey } from '../cockpit-attention';
 import { benchViewRefs, isBenchViewPanel, itemsTabLabel, mainTabKeys, refsOfTab } from '../cockpit-frame-view';
@@ -81,6 +82,8 @@ export default function Cockpit() {
   const [arrange, setArrange] = useState(false);
   const { show: showViews, close: closeViews } = useDialog<CockpitViewsParams>('cockpit-views');
   useEffect(() => () => closeViews(), [id, closeViews]);
+  const { show: showDelete, close: closeDelete } = useDialog<CockpitDeleteParams>('cockpit-delete');
+  useEffect(() => () => closeDelete(), [id, closeDelete]);
   const [editOpen, setEditOpen] = useState(false);
   // 数据视图那排共用筛选里人选的值：一个驾驶舱一份，「看板」「明细」共用；只在这一页的内存里
   const [viewPicks, setViewPicks] = useState<Record<number, Record<string, string>>>({});
@@ -213,24 +216,13 @@ export default function Cockpit() {
                         {c.panels.length} 个面板 · {c.updated_at.slice(0, 16).replace('T', ' ')}
                       </Typography.Text>
                     </Flex>
-                    {c.can?.edit === true && <Popconfirm
-                      title={`删除「${c.name}」？`}
-                      onConfirm={async (e) => {
-                        e?.stopPropagation();
-                        try {
-                          await api.deleteCockpit(c.id);
-                          message.success('已删除');
-                          listReq.refresh();
-                        } catch (err) {
-                          message.error(`删除失败：${(err as Error).message}`);
-                        }
-                      }}
-                      onCancel={(e) => e?.stopPropagation()}
-                    >
-                      <Button size="small" type="text" danger onClick={(e) => e.stopPropagation()}>
-                        删除
-                      </Button>
-                    </Popconfirm>}
+                    {c.can?.edit === true && <Button size="small" type="text" danger data-testid="cockpit-delete-open"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        showDelete({ id: c.id, name: c.name, onDeleted: listReq.refresh });
+                      }}>
+                      删除
+                    </Button>}
                   </Flex>
                 </Card>
               </div>
