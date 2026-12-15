@@ -68,7 +68,7 @@ function run(code, env) {
     child.on('close', (exit) => {
       clearTimeout(timer);
       let result = null; try { result = JSON.parse(out.trim().split('\n').pop()); } catch { /* 没跑到输出那一行 */ }
-      res({ exit, timedOut, result, err: err.trim().split('\n').filter((l) => /Error|拒绝/.test(l)).slice(0, 2).join(' | ') || err.slice(-200) });
+      res({ exit, timedOut, result, err: err.trim().split('\n').filter((l) => /Error|拒绝|^    at file:/.test(l)).slice(0, 2).join(' | ') || err.slice(-200) });
     });
   });
 }
@@ -111,10 +111,23 @@ try {
   mkdirSync(dir, { recursive: true });
   mkdirSync(SYS_TMP, { recursive: true });
 
+  const walPath = JSON.stringify(join(OUT, 'existing-wal.db'));
+  const walHelper = JSON.stringify(pathToFileURL(join(ROOT, 'server', 'src', 'db-busy.ts')).href);
+  const walUnderWriter = await run(`import { DatabaseSync } from 'node:sqlite';
+const { openWithWAL } = await import(${walHelper});
+const writer = new DatabaseSync(${walPath});
+writer.exec('PRAGMA journal_mode = WAL; CREATE TABLE sample (id INTEGER); BEGIN IMMEDIATE; INSERT INTO sample VALUES (1)');
+try {
+  const reader = new DatabaseSync(${walPath}, { timeout: 0 });
+  try {
+    openWithWAL(reader, '');
+    console.log(JSON.stringify({ ok: reader.prepare('SELECT count(*) AS n FROM sample').get().n === 0 }));
+  } finally { reader.close(); }
+} finally { writer.exec('ROLLBACK'); writer.close(); }`, {});
+  check(allOk([walUnderWriter]), '已有 WAL 库：另一连接持有写锁时仍能打开并读取已提交的数据', summary([walUnderWriter]));
+
   console.log('零、全新库');
-  // #1510：库文件还不存在时 N 个进程同时启动。切 WAL（PRAGMA journal_mode = WAL）不走 busy_timeout：别的连接还开着它就等不了，
-  // 直接报 database is locked。db.ts 在切之前先排一次写锁（BEGIN IMMEDIATE），这里固定住这个行为；去掉那句排队，这一节经常红
-  // （本机实测 8 进程全新库，去掉排队 393/480 个进程起不来）。多来几轮：每轮都是一个新的空目录
+  // 每轮用一个新的空目录，覆盖多进程并发切换 WAL 和初始建表。
   let freshFails = [];
   for (let round = 0; round < 6; round++) {
     const fresh = join(OUT, `fresh-${round}`);
