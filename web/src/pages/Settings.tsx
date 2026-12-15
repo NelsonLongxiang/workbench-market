@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Alert, App, Button, Card, Descriptions, Flex, Form, Input, InputNumber, Popconfirm, Radio, Space, Tag, Typography, Upload } from 'antd';
+import { Alert, App, Button, Card, Descriptions, Flex, Form, Input, InputNumber, Radio, Space, Tag, Typography, Upload } from 'antd';
 import { DownloadOutlined, KeyOutlined, SaveOutlined, UploadOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { api } from '../api';
@@ -12,6 +12,7 @@ import PersonalDelegationsCard from '../components/PersonalDelegationsCard';
 import { shellBoot, shellSelfCheckRecord } from '../cordis-shell/boot-browser';
 import { useDialog } from '../cordis-shell/ShellContext';
 import type { SettingsImportReplaceParams } from '../components/SettingsImportReplaceDialog';
+import type { SettingsClearTokenParams } from '../components/SettingsClearTokenDialog';
 
 /** #1108 U3b：本浏览器的外壳自检没通过过才显示（只有次数、原因代号和时刻） */
 function ShellSelfCheckNotice() {
@@ -34,6 +35,8 @@ export default function Settings() {
   const { message } = App.useApp();
   const { show: showImportReplace, close: closeImportReplace } = useDialog<SettingsImportReplaceParams>('settings-import-replace');
   useEffect(() => () => closeImportReplace(), [closeImportReplace]);
+  const { show: showClearToken, close: closeClearToken } = useDialog<SettingsClearTokenParams>('settings-clear-token');
+  useEffect(() => () => closeClearToken(), [closeClearToken]);
   const [form] = Form.useForm();
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [saving, setSaving] = useState(false);
@@ -257,9 +260,7 @@ export default function Settings() {
             />
             <Button type="primary" onClick={saveToken} disabled={newToken.length < 4}>设置口令</Button>
             {tokenState.source === 'db' ? (
-              <Popconfirm title="清除口令？控制面将回到休眠（需重新设置才能用绑定/MCP 会话）" onConfirm={clearToken}>
-                <Button danger>清除</Button>
-              </Popconfirm>
+              <Button danger data-testid="settings-clear-token-open" onClick={() => showClearToken({ confirm: clearToken })}>清除</Button>
             ) : null}
           </Space.Compact>
         ) : null}
