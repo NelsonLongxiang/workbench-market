@@ -6,7 +6,7 @@
  * 接口都在服务端判权；页面只照应答说话。判断和说法在 web/src/access-view.ts（有单测）。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Empty, Input, Popconfirm, Skeleton, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Empty, Input, Skeleton, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { approveLocalAccount, createLocalAccount, getLocalAccounts, rejectLocalAccount, resetLocalAccount, setPrincipalStatus, unlockLocalAccount } from '../../api';
 import {
@@ -15,6 +15,7 @@ import {
 import type { LocalAccount, SourceResult, Tone } from '../../access-view';
 import { useDialog } from '../../cordis-shell/ShellContext';
 import type { AccountRejectParams } from './AccountRejectDialog';
+import type { AccountResetPasswordParams } from './AccountResetPasswordDialog';
 
 const TAG: Record<Tone, string> = { success: 'success', warning: 'warning', danger: 'error', default: 'default' };
 
@@ -51,7 +52,8 @@ export default function AccountsTab() {
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const { show: showReject, close: closeReject } = useDialog<AccountRejectParams>('account-reject');
-  useEffect(() => () => closeReject(), [closeReject]);
+  const { show: showReset, close: closeReset } = useDialog<AccountResetPasswordParams>('account-reset-password');
+  useEffect(() => () => { closeReject(); closeReset(); }, [closeReject, closeReset]);
 
   const reload = useCallback(() => setTick((n) => n + 1), []);
   useEffect(() => {
@@ -88,9 +90,8 @@ export default function AccountsTab() {
     { title: '最近登录', key: 'last', render: (_v, a) => lastLoginLabel(a.last_login_at) },
     { title: '', key: 'ops', render: (_v, a) => (
       <span className="wm-acct-ops" data-testid="acct-ops" data-user={a.username}>
-        <Popconfirm title={`给 ${a.username} 重置密码？`} description="会发一个新的临时密码，他已有的登录会被注销。" okText="重置" cancelText="算了" onConfirm={() => act(`reset:${a.username}`, () => resetLocalAccount(a.username), '重置密码')}>
-          <Button size="small" loading={busy === `reset:${a.username}`} data-testid="acct-reset">重置密码</Button>
-        </Popconfirm>
+        <Button size="small" loading={busy === `reset:${a.username}`} data-testid="acct-reset"
+          onClick={() => showReset({ username: a.username, onConfirm: () => act(`reset:${a.username}`, () => resetLocalAccount(a.username), '重置密码') })}>重置密码</Button>
         {a.locked && <Button size="small" loading={busy === `unlock:${a.username}`} data-testid="acct-unlock" onClick={() => act(`unlock:${a.username}`, () => unlockLocalAccount(a.username))}>解锁</Button>}
         <StatusEdit a={a} onDone={(p) => { if (p) setErr(p); else { setErr(null); reload(); } }} />
       </span>

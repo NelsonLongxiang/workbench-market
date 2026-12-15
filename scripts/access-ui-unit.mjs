@@ -43,13 +43,14 @@ ok('谁建的：口令管理员与授予表「谁给的」写法一致', J(accou
   const source = readFileSync(new URL('../web/src/pages/access/AccountsTab.tsx', import.meta.url), 'utf8');
   const body = { accounts: [acc('bob', { display_name: '鲍勃', principal: 'user:bob' }), acc('dan', { created_by: 'user:bob', principal: 'user:dan' }), acc('eve', { created_by: 'admin-token', principal: 'user:eve' })] };
   let hook = 0;
+  const shownDialogs = [];
   const jsx = (type, props) => ({ type, props: props ?? {} });
   const modules = {
     react: { useState: (initial) => [hook++ === 0 ? { status: 200, body } : initial, () => {}], useEffect() {}, useCallback: (fn) => fn },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     antd: Object.fromEntries(['Alert', 'Button', 'Empty', 'Input', 'Skeleton', 'Table', 'Tag', 'Typography'].map((n) => [n, n === 'Typography' ? { Text: 'Text', Paragraph: 'Paragraph' } : n])),
-    // 拒绝确认框迁到 wm.dialog 后，账号页经这个钩子打开它；这里只渲染「谁建的」列，不打开对话框
-    '../../cordis-shell/ShellContext': { useDialog: () => ({ show: () => {}, close: () => {} }) },
+    // 拒绝与重置密码确认框迁到 wm.dialog 后，账号页经这个钩子打开它们
+    '../../cordis-shell/ShellContext': { useDialog: (id) => ({ show: (params) => shownDialogs.push([id, params]), close: () => {} }) },
     '../../api': new Proxy({}, { get: () => () => { throw Error('HTTP is outside this fixture'); } }),
     '../../access-view': accessView,
   };
@@ -64,6 +65,12 @@ ok('谁建的：口令管理员与授予表「谁给的」写法一致', J(accou
   const cell = (u) => col.render(undefined, table.props.dataSource.find((a) => a.username === u));
   ok('账号页实际回调：「谁建的」按主体对到建账号的人写显示名（页面传了账号清单）', say(cell('dan')) === '鲍勃（账号）' && cell('dan').props['data-testid'] === 'acct-origin');
   ok('账号页实际回调：渠道作小字，口令管理员写「管理员（管理口令）」', say(cell('eve')) === '管理员（管理口令）' && walk(cell('eve')).some((n) => n.type === 'small' && n.props.className === 'wm-acc-muted' && say(n) === '（管理口令）'));
+  const opsCol = table?.props.columns.find((c) => c.key === 'ops');
+  const opsCell = opsCol.render(undefined, table.props.dataSource.find((a) => a.username === 'dan'));
+  const resetBtn = walk(opsCell).find((n) => n.props?.['data-testid'] === 'acct-reset');
+  resetBtn?.props.onClick();
+  ok('账号页实际回调：点「重置密码」经 wm.dialog 打开 account-reset-password，并传入目标用户名与提交回调',
+    shownDialogs.length === 1 && shownDialogs[0][0] === 'account-reset-password' && shownDialogs[0][1]?.username === 'dan' && typeof shownDialogs[0][1]?.onConfirm === 'function');
 }
 ok('最近登录：没登录过、有日期', lastLoginLabel(null) === '还没登录过' && /^\d{4}-\d{2}-\d{2}$/.test(lastLoginLabel(NOW)));
 ok('用户名写法和服务端一致', usernameOk('alice') && usernameOk('a.b_c-1') && !usernameOk('A') && !usernameOk('_x') && !usernameOk('a') && !usernameOk('a'.repeat(33)) && !usernameOk('中文'));

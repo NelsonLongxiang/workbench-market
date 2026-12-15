@@ -324,11 +324,25 @@ with sync_playwright() as p:
     row.wait_for()
     origin = row.locator('[data-testid=acct-origin]')
     check('新账号进了全部账号：标「要改密码」、谁建的和「谁给的」同写法：管理员，渠道「管理口令」作小字', '要改密码' in row.inner_text() and origin.inner_text().strip() == '管理员（管理口令）' and origin.locator('small.wm-acc-muted').inner_text().strip() == '（管理口令）', row.inner_text())
-    row.locator('[data-testid=acct-reset]').click()
-    pg.locator('.ant-popconfirm .ant-btn-primary', has_text='重置').click()
+    reset_reqs = []
+    def on_reset_req(req):
+        if '/api/local-accounts/synth-acct/reset-password' in req.url:
+            reset_reqs.append(req.method)
+    pg.on('request', on_reset_req)
+    reset_dialog = pg.get_by_role('dialog', name='给 synth-acct 重置密码？')
+    row.get_by_test_id('acct-reset').click()
+    reset_dialog.get_by_role('button', name=re.compile(r'^算\s*了$')).click()
+    reset_dialog.wait_for(state='hidden')
+    painted(pg)
+    check('取消重置密码：没有发请求，临时密码不变', reset_reqs == [] and pg.locator('[data-testid=acct-temp-password]').inner_text().strip() == temp1, reset_reqs)
+    row.get_by_test_id('acct-reset').click()
+    reset_dialog.get_by_test_id('acct-reset-submit').click()
+    reset_dialog.wait_for(state='hidden')
     pg.wait_for_function("(t) => { const e = document.querySelector('[data-testid=acct-temp-password]'); return e && e.textContent.trim() !== t; }", arg=temp1)
+    pg.remove_listener('request', on_reset_req)
     temp2 = pg.locator('[data-testid=acct-temp-password]').inner_text().strip()
-    check('重置密码：要先确认，然后显示新的临时密码（和上一次不同）', re.fullmatch(r'[a-z2-9]{16}', temp2) is not None and temp2 != temp1 and '重置密码' in pg.locator('[data-testid=acct-temp]').inner_text())
+    check('确认重置密码：只发一次 /synth-acct/reset-password，然后显示新的临时密码（和上一次不同）',
+          reset_reqs == ['POST'] and re.fullmatch(r'[a-z2-9]{16}', temp2) is not None and temp2 != temp1 and '重置密码' in pg.locator('[data-testid=acct-temp]').inner_text(), reset_reqs)
     row = pg.locator('.wm-acc-table tbody tr', has_text='synth-acct')
     row.locator('[data-testid=acct-disable]').click()
     check('停用：要写理由，空着确认按钮不能点', row.locator('[data-testid=acct-status-confirm]').is_disabled())

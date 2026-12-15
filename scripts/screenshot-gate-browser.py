@@ -465,6 +465,16 @@ with sync_playwright() as p:
                     'accounts': [{'username': 'shot-signup', 'display_name': '合成注册者', 'pending': True}],
                 }) if route.request.method == 'GET' else route.abort())
                 pg.route(BASE + '/api/local-accounts/shot-signup/reject', lambda route: route.abort())
+            if page['id'] == 'account-reset-password':
+                pg.route(BASE + '/api/local-accounts', lambda route: route.fulfill(json={
+                    'accounts': [{
+                        'username': 'shot-member', 'display_name': '合成成员', 'pending': False,
+                        'must_change': False, 'locked': False, 'created_by': 'admin-token',
+                        'created_at': 1796004000000, 'last_login_at': None,
+                        'principal': 'user:shot-member', 'principal_status': 'active',
+                    }],
+                }) if route.request.method == 'GET' else route.abort())
+                pg.route(BASE + '/api/local-accounts/shot-member/reset-password', lambda route: route.abort())
             password_change_logs = []
             if page['id'] == 'password-change':
                 pg.on('console', lambda message: password_change_logs.append(message.text))
