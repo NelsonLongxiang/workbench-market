@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DB_BUSY_TIMEOUT_MS, openWithWAL } from './db-busy.ts';
+import { DB_BUSY_TIMEOUT_MS, openWithWAL, retryStartupWrite } from './db-busy.ts';
 import { auditTriggerNames } from './services/db-audit-metadata.ts';
 import { reportGuardContract, type ReportGuardSpec } from './services/bench-report-guards.ts';
 import { benchRetentionGuardSql, benchRowImageGuardSql } from './bench-retention-triggers.ts';
@@ -156,7 +156,7 @@ export function triggerSql(trigger: string): string | null {
 export function ensureTrigger(trigger: string, createSql: string): 'created' | 'replaced' | 'unchanged' {
   const want = normSql(createSql);
   if (!want.startsWith(`CREATE TRIGGER ${schemaIdent(trigger)} `)) throw new Error(`[db] 触发器 ${trigger} 的定义要以 CREATE TRIGGER ${trigger} 开头`);
-  db.exec('BEGIN IMMEDIATE');
+  retryStartupWrite(() => db.exec('BEGIN IMMEDIATE'));
   try {
     const cur = triggerSql(trigger);
     let did: 'created' | 'replaced' | 'unchanged' = 'unchanged';
@@ -1058,7 +1058,7 @@ CREATE INDEX IF NOT EXISTS idx_workbench_var_audit_wb ON workbench_var_audit(wor
 // 常量作者（谁写的谁维护）：只记个人身份 mcp:<会话名> / odoo:<登录名>；旧常量按最后写入者回填，共享身份（口令、本机、台令牌）留空=只有本机命令行能修订
 try { addColumnIfMissing('workbench_vars', "owner TEXT NOT NULL DEFAULT ''"); } catch { /* 列已在 */ }
 // 回填每次启动都跑（幂等）：补列后中途退出也不会漏。作者为空的常量只可能由共享身份最后写过，所以按个人身份回填不会改掉兜底移交的结果
-db.exec("UPDATE workbench_vars SET owner = updated_by WHERE kind = 'const' AND owner = '' AND (updated_by LIKE 'mcp:%' OR updated_by LIKE 'odoo:%')");
+retryStartupWrite(() => db.exec("UPDATE workbench_vars SET owner = updated_by WHERE kind = 'const' AND owner = '' AND (updated_by LIKE 'mcp:%' OR updated_by LIKE 'odoo:%')"));
 // 阶段五：主体与外部身份。主体是「谁」的那一张表，五类（人、席位、台、系统、外部节点）；
 //   标识带类别前缀：user: / seat: / app: / system: / node:；不是人的主体必须有责任人（责任人写主体标识）。
 //   停用是本地动作：status 一改，所有入口现查现拒（见 services/principal.ts）。最近一次状态变更是谁、什么时候、为什么，记在行上。

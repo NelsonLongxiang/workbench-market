@@ -12,6 +12,20 @@ import type { DatabaseSync } from 'node:sqlite';
  */
 export const DB_BUSY_TIMEOUT_MS = 5000;
 
+/** 仅重试尚未开启事务的 BEGIN IMMEDIATE 或单条幂等写语句。 */
+export function retryStartupWrite(write: () => void): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      write();
+      return;
+    } catch (error) {
+      const code = (error as { errcode?: number } | null)?.errcode;
+      if (attempt >= 2 || code === undefined || (code & 0xff) !== 5) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 + Math.floor(Math.random() * 75));
+    }
+  }
+}
+
 /** 切换日志模式时先排写锁。已有 WAL 库可以直接继续初始化。 */
 export function openWithWAL(handle: DatabaseSync, createSql: string): void {
   for (let attempt = 0; ; attempt++) {
