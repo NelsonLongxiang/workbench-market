@@ -137,7 +137,7 @@ export async function capture(root, out, { verifyMcpResponsibility = false, veri
     if (!r.ok) throw new Error(`seed workbench → ${r.status} ${await r.text()}`);
     const card = String((await r.json()).id);
     const { appCard, bench } = await seedData(base, token, card, gh);
-    const cockpitResponse = await fetch(base + '/api/cockpits', {
+  const cockpitResponse = await fetch(base + '/api/cockpits', {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': token, 'sec-fetch-site': 'same-origin' },
       body: JSON.stringify({ name: '合成·截图驾驶舱', panels: [] }),
     });
