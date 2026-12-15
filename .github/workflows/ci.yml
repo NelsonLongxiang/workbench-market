@@ -252,7 +252,17 @@ jobs:
         if: steps.shot-needed.outputs.needed == 'yes'
         env:
           PYTHON: python
-        run: node scripts/shell-rollback-drill.mjs --old-root "$RUNNER_TEMP/rollback-base"
+        run: |
+          sample_resources() {
+            echo "::group::Rollback browser resources ($1)"
+            free -m || true
+            df -h /dev/shm || true
+            ulimit -a || true
+            echo '::endgroup::'
+          }
+          trap 'sample_resources after' EXIT
+          sample_resources before
+          node scripts/shell-rollback-drill.mjs --old-root "$RUNNER_TEMP/rollback-base"
       - name: 截图零差异门·差异图作附件（只在失败时传）
         if: failure()
         continue-on-error: true
