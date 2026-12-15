@@ -96,7 +96,7 @@ def setup(ctx):
 def press(pg, btn):
     # 有的答法先弹确认框（批准 AI 会话的写工具）：等到确认框弹出，或者（不弹的那种）答复请求已经发出；弹了就点确定
     n = len(sent) + len(decisions) + len(releases)
-    pop = pg.locator('.ant-popconfirm:not(.ant-popover-hidden) .ant-btn-primary')
+    pop = pg.locator('[role=dialog]:visible [data-testid=decision-action-confirm-submit]')
     btn.click()
     until(pg, lambda: pop.count() > 0 or len(sent) + len(decisions) + len(releases) > n)
     if pop.count(): pop.last.click()

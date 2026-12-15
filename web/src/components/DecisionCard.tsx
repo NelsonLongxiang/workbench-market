@@ -6,11 +6,13 @@
  *  答法和要填的东西同「关注」页（各来源自己定）：要填理由的点了才展开输入框；撤回这类不可逆的再确认一次。
  *  条目自带答复入口的（answer_via：方法、地址、每个答法的请求体和要填的一项）照它发，不按来源写死地址；AI 会话申请用工作台的工具就是这样办的。
  *  走哪个入口同「关注」：不是管理员时，自己的「等验收」走建立人入口，其余走答复入口。 */
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { App, Button, Checkbox, Input, Popconfirm, Radio, Space, Tag, Typography } from 'antd';
+import { App, Button, Checkbox, Input, Radio, Space, Tag, Typography } from 'antd';
 import { apiFetch } from '../admin-token';
 import { attentionChanged, canRememberKnowledge, getRememberDefaults, postCreatorDecision, postRememberLater } from '../api';
+import { useDialog } from '../cordis-shell/ShellContext';
+import type { DecisionActionConfirmParams } from './DecisionActionConfirmDialog';
 import RememberFields from './RememberFields';
 import HostDecisionConfirm from './HostDecisionConfirm';
 import { REMEMBER_LABEL, answeredWithRemember, defaultsOf, rememberLaterResult, rememberPayload, rememberProblem, type RememberDefaults, type Visibility } from '../remember-view';
@@ -119,11 +121,21 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
   const stuck = isStuck(item);
   const label = (a: string) => (wording.proxy && PROXY[a]) || reviewAnswerLabel(item.source, a, item) || answerLabel(a);
   const [create, setCreate] = useState(false);
+  const busyRef = useRef(false);
+  const ownerId = useId();
+  const { params: confirmParams, show: showActionConfirm, close: closeActionConfirm } = useDialog<DecisionActionConfirmParams>('decision-action-confirm');
+  const confirmParamsRef = useRef(confirmParams);
+  confirmParamsRef.current = confirmParams;
+  useEffect(() => () => {
+    if (confirmParamsRef.current?.ownerId === ownerId) closeActionConfirm();
+  }, [closeActionConfirm, ownerId]);
   const rememberHere = canRemember && choices.length > 0 && (answerRoute(admin, item) !== 'via' || viaTakesRemember(via));
   const rememberOn = rememberHere && remOn;
   /** 勾了记成经验、但还不能交（以后怎么办没填、超长、谁能看还在问）：答法按钮置灰，旁边说为什么 */
   const remBlock = rememberOn ? (remDefaults ? rememberProblem(lesson, cue) : '正在看这件事归哪个部门……') : null;
   const send = async (answer: string, input: Record<string, unknown>) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     const later = rememberOn && remDefaults ? rememberPayload(lesson, cue, vis ?? remDefaults.default_visibility) : undefined;
     let doneText = '办好了';
@@ -181,7 +193,10 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
       setOpen(null); setText(''); setChoice('');
       attentionChanged(); onDone();
     } catch (e) { void message.error(e instanceof Error ? e.message : '没办成'); }
-    finally { setBusy(false); }
+    finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
   };
   const click = (a: string) => {
     if (needOf(a)) { setOpen(open === a ? null : a); setText(''); return; }
@@ -238,19 +253,61 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
       {choices.map((a, i) => {
         const need = needOf(a);
         if (open === a && need) {
-          const go = () => void send(a, { [need.key]: text.trim(), ...(BIND_CREATE(item.source, a) && create ? { create: true } : {}) });
-          const ok = <Button key={a} type="primary" loading={busy} disabled={(!need.optional && !text.trim()) || !!remBlock} onClick={BIND_CREATE(item.source, a) && create ? undefined : go} data-testid="decision-confirm">{confirmButtonText(label(a))}</Button>;
-          // 勾了「新建主体」：建了就多一个人，再确认一次
-          return BIND_CREATE(item.source, a) && create
-            ? <Popconfirm key={a} title="会新建一个主体" description={`建了就多一个人「${text.trim() || '（没写名字）'}」，确定新建并对接？`} okText="新建并对接" cancelText="再想想" onConfirm={go}>{ok}</Popconfirm>
-            : ok;
+          const trimmed = text.trim();
+          const createNew = BIND_CREATE(item.source, a) && create;
+          const go = () => send(a, { [need.key]: trimmed, ...(createNew ? { create: true } : {}) });
+          return <Button
+            key={a}
+            type="primary"
+            loading={busy}
+            disabled={(!need.optional && !trimmed) || !!remBlock || busy}
+            onClick={() => {
+              if (busyRef.current) return;
+              // 勾了「新建主体」：建了就多一个人，再确认一次
+              if (createNew) {
+                showActionConfirm({
+                  ownerId,
+                  confirmKey: `${ownerId}:${item.source}:${item.source_id}:${a}:create`,
+                  title: '会新建一个主体',
+                  description: `建了就多一个人「${trimmed || '（没写名字）'}」，确定新建并对接？`,
+                  okText: '新建并对接',
+                  onConfirm: go,
+                });
+                return;
+              }
+              void go();
+            }}
+            data-testid="decision-confirm"
+          >{confirmButtonText(label(a))}</Button>;
         }
         // 展开了某个答法要填的一格时，只留它的「确定」和「取消」，别的答法先收起来（免得误点、也看得出理由框是给谁的）
         if (open && open !== a && needOf(open)) return null;
         // 要先填一句的答法不再另外确认一次：填的那一步就是确认
         const confirm = need ? null : confirmText(item, a);
-        const btn = <Button key={a} type={i === 0 ? 'primary' : 'default'} danger={!!confirm && !!change} loading={busy && !open} disabled={(!!run && !run.ready) || !!remBlock} onClick={confirm ? undefined : () => click(a)}>{label(a)}</Button>;
-        return confirm ? <Popconfirm key={a} title={`确定${label(a)}？`} description={confirm} okText={label(a)} cancelText="再想想" onConfirm={() => click(a)}>{btn}</Popconfirm> : btn;
+        const actionText = label(a);
+        return <Button
+          key={a}
+          type={i === 0 ? 'primary' : 'default'}
+          danger={!!confirm && !!change}
+          loading={busy && !open}
+          disabled={(!!run && !run.ready) || !!remBlock || busy}
+          onClick={() => {
+            if (busyRef.current) return;
+            if (confirm) {
+              showActionConfirm({
+                ownerId,
+                confirmKey: `${ownerId}:${item.source}:${item.source_id}:${a}`,
+                title: `确定${actionText}？`,
+                description: confirm,
+                okText: actionText,
+                danger: !!change,
+                onConfirm: () => send(a, {}),
+              });
+              return;
+            }
+            click(a);
+          }}
+        >{actionText}</Button>;
       })}
       {open && needOf(open) && <Button onClick={() => { setOpen(null); setText(''); setCreate(false); }} data-testid="decision-cancel">取消</Button>}
       {more && !open && place.link && !((cc || rc || gc) && choices.length) && <Link to={place.link} className="wm-decision-more">{choices.length ? '看详情' : '去处理'} →</Link>}
