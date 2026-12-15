@@ -165,8 +165,10 @@ console.log('清单与「换外壳」判定');
       && PAGES.find((p) => p.id === 'mcp-grants-editor')?.seed_mcp_session === 'shot-gate-grants'
       && PAGES.filter((p) => p.seed_mcp_session).every((p) => PAGES.indexOf(p) > PAGES.findIndex((q) => q.id === 'access-revoke')),
       '#1520：会话只在该场景开拍时建（排在 access 场景之后），不在拍摄前统一写进隔离库');
-    ok(/if page\['id'\] == 'mcp-grants-editor' and cfg\.get\('verify_mcp_responsibility'\):[\s\S]*?check_mcp_grants_editor\(pg, vp\['id'\]\)/.test(py) && /editor\.wait_for\(state='hidden'\)[\s\S]*?撤权应关闭弹窗并禁用入口/.test(py),
-      '#1520：授权编辑展开图拍完做同页撤权断言（关窗、禁用入口、恢复后重开）');
+    ok(/if page\['id'\] == 'mcp-grants-editor' and cfg\.get\('verify_mcp_responsibility'\):[\s\S]*?check_mcp_grants_editor\(pg, vp\['id'\], page\['expect'\]\)/.test(py)
+      && /dialog = pg\.locator\(selector\)/.test(py) && /dialog\.wait_for\(state='hidden'[\s\S]*?撤权应关闭弹窗并禁用入口/.test(py)
+      && !/get_by_test_id\('mcp-grants-editor'\)\.\w+\(/.test(py),
+      '#1520：授权编辑展开图拍完做同页撤权断言（关窗、禁用入口、恢复后重开）；对话框用场景 expect 的可见节点定位——data-testid=mcp-grants-editor 挂在恒为 hidden 的 .ant-modal-root 上，等它可见必超时（CI d0dce282 的教训）');
     ok(/if page\.get\('expect'\) and pg\.locator\(page\['expect'\]\)\.count\(\) == 0:\n\s+unsettled\.append/.test(py),
       '#1391 评审：截图脚本截前执行 expect，缺了就记为失败（不只是 mjs 里写了 expect）');
     ok(/page_w = pg\.evaluate\('\(\) => document\.documentElement\.scrollWidth'\)\n\s+if page_w > vp\['width'\]:[^\n]*\n\s+unsettled\.append/.test(py),

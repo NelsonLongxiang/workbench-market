@@ -328,13 +328,16 @@ def check_vault_entry(pg, screenshot_fixture, viewport):
     assert pg.request.delete(entry_url, headers=headers).ok, '合成条目移入回收站失败'
     assert pg.request.delete(BASE + '/api/vault/trash/' + entry_id, headers=headers).ok, '合成条目清理失败'
     print(f'  ✓ vault-entry-editor@{viewport} 真实隔离库新增、编辑、清除；撤权移除入口；失败标记未回显')
-def check_mcp_grants_editor(pg, viewport):
+
+
+def check_mcp_grants_editor(pg, viewport, selector):
     """授权编辑对话框的同页撤权：清掉管理口令后关窗、入口禁用；恢复后重开是空表单。与 mcp-responsibility 同一口径。"""
-    editor = pg.get_by_test_id('mcp-grants-editor')
+    # data-testid=mcp-grants-editor 挂在 AntD 的 .ant-modal-root 上，这个根容器本身恒为 hidden（可见的是它里面的
+    # [role=dialog]）。所以一律用场景自己的 expect 选择器定位真正可见的对话框，不等根容器可见——与 mcp-responsibility
+    # 用 title=pg.locator(selector) 起手是同一做法。
+    dialog = pg.locator(selector)
     entry = pg.locator('[data-testid=mcp-grants-edit]')
-    # 截图后不赌弹窗的瞬时可见性（关动画 + 等待后 AntD Modal 可能处于过渡态）：以场景自己的 expect 为前置，
-    # 等到「对话框里有可见的工具下拉」再测撤权。与 mcp-responsibility 用 title.wait_for 起手同一口径。
-    editor.get_by_test_id('mcp-grants-editor-tools').wait_for(state='visible', timeout=SETTLE_MS)
+    dialog.get_by_test_id('mcp-grants-editor-tools').wait_for(state='visible', timeout=SETTLE_MS)
     pg.get_by_test_id('wm-me').evaluate('(button) => button.click()', timeout=4000)
     pg.locator('.wm-me-pop button').filter(has_text='口令已设').evaluate('(button) => button.click()', timeout=4000)
     token_input = pg.get_by_placeholder('ADMIN_TOKEN（仅本页；刷新或在本标签页跳出后需重输）')
@@ -343,7 +346,7 @@ def check_mcp_grants_editor(pg, viewport):
         input.dispatchEvent(new Event('input', { bubbles: true }));
     }""")
     pg.locator('.ant-popover').filter(has=token_input).locator('button').filter(has_text=re.compile(r'^保\s*存$')).evaluate('(button) => button.click()', timeout=4000)
-    editor.wait_for(state='hidden')
+    dialog.wait_for(state='hidden', timeout=SETTLE_MS)
     # 撤权后入口必为禁用（按钮仍在，只是不可点）；不再用「或」放宽。
     entry.first.wait_for(state='visible', timeout=SETTLE_MS)
     assert entry.first.is_disabled(), '撤权应关闭弹窗并禁用入口'
@@ -351,12 +354,12 @@ def check_mcp_grants_editor(pg, viewport):
         pg.get_by_test_id('wm-me').evaluate('(button) => button.click()', timeout=4000)
     pg.get_by_placeholder('管理员口令（有管理员授予的站内账号登录后免输）').fill(cfg['admin_token'])
     pg.get_by_role('button', name=re.compile(r'^载\s*入$')).click()
-    entry.first.wait_for(state='visible')
+    entry.first.wait_for(state='visible', timeout=SETTLE_MS)
     entry.first.click()
-    editor.wait_for(state='visible')
-    assert editor.locator('[role=combobox]:visible').count() >= 1, '恢复后重开应能看到工具选择'
-    editor.get_by_role('button', name=re.compile(r'^取\s*消$')).click()
-    editor.wait_for(state='hidden')
+    dialog.wait_for(state='visible', timeout=SETTLE_MS)
+    assert dialog.locator('[role=combobox]:visible').count() >= 1, '恢复后重开应能看到工具选择'
+    dialog.get_by_role('button', name=re.compile(r'^取\s*消$')).click()
+    dialog.wait_for(state='hidden', timeout=SETTLE_MS)
     print(f'  ✓ mcp-grants-editor@{viewport} 同页撤权关窗、禁用入口、恢复后重开')
 
 
@@ -475,7 +478,7 @@ with sync_playwright() as p:
                     assert password.input_value() == '', '凭据截图只能使用空白表单'
                 pg.screenshot(path=os.path.join(OUT, name), **options)
                 if page['id'] == 'mcp-grants-editor' and cfg.get('verify_mcp_responsibility'):
-                    try: check_mcp_grants_editor(pg, vp['id'])
+                    try: check_mcp_grants_editor(pg, vp['id'], page['expect'])
                     except Exception as e:
                         unsettled.append(name)
                         print(f'  ! {name} 授权编辑浏览器断言失败：{e}')
