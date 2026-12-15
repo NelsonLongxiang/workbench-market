@@ -2142,7 +2142,7 @@ addColumnIfMissing('area_access_requests', 'governance_scope TEXT');
 //   report_dimension_events：每次建、撤、发版、复核、移指针一行，只增不改。
 // 时间一律是毫秒、由代码给。「不能改、不能删」、生效指针只能指已有的版本、criteria 版本要复核过才能生效，都靠触发器（服务里也判）。
 // PG 那一份成对的触发器到搬库（第 13 篇）时登记，和领域的表一样。
-db.exec(`
+retryStartupWrite(() => db.exec(`
 CREATE TABLE IF NOT EXISTS report_dimensions (
   id TEXT PRIMARY KEY CHECK (id <> ''),
   area_id TEXT,
@@ -2234,7 +2234,7 @@ CREATE TRIGGER IF NOT EXISTS report_dimension_events_no_delete BEFORE DELETE ON 
   BEGIN SELECT RAISE(ABORT, 'report_dimension_events 只增不改'); END;
 CREATE TRIGGER IF NOT EXISTS report_dimension_events_no_replace BEFORE INSERT ON report_dimension_events WHEN EXISTS (SELECT 1 FROM report_dimension_events WHERE seq = NEW.seq)
   BEGIN SELECT RAISE(ABORT, 'report_dimension_events 只增不改'); END;
-`);
+`));
 ensureFixedKeys('report_dimensions_fixed', 'report_dimensions', ['id', 'area_id'], '报告维度的标识和所属领域建好不改');
 ensureOwnKeyNoReplace('report_dimensions', 'id = NEW.id', '报告维度不删除，也不能用同一个标识覆盖');
 ensureOwnKeyNoReplace('report_templates', 'dimension_id = NEW.dimension_id AND version = NEW.version', '模板版本不能覆盖');

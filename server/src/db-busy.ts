@@ -20,7 +20,7 @@ export function retryStartupWrite(write: () => void): void {
       return;
     } catch (error) {
       const code = (error as { errcode?: number } | null)?.errcode;
-      if (attempt >= 2 || code === undefined || (code & 0xff) !== 5) throw error;
+      if (attempt >= 2 || code === undefined || ![5, 17].includes(code & 0xff)) throw error;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 + Math.floor(Math.random() * 75));
     }
   }
