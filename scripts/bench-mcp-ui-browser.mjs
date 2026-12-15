@@ -94,7 +94,7 @@ try {
   check(betaEntry.status === 200 && betaEntry.json?.can?.mcp === false && listerPage.status === 200 && listerPage.json?.can?.decide === false && reg.status === 201 && wb.status === 201 && bind.status === 200 && view.status === 200 && typeof token === 'string' && before.isError === true && before.rpcError === null && before.detail?.code === 'forbidden' && ids.every((x) => Number.isInteger(x)),
     '（准备）台、卡片、视图、会话；只看视图的 beta 打得开台、管不了 MCP；能看授予的 strasse 进得了管理页、批不了；会话没授予时调不到台上的工具；经 MCP 提了三条申请', { beta: [betaEntry.status, betaEntry.json?.can], lister: [listerPage.status, listerPage.json?.can], reg: reg.status, wb: wb.status, bind: bind.status, view: [view.status, view.text.slice(0, 200)], before: [before.rpcError, before.detail], ids });
   const cfg = join(TMP, 'browser.json');
-  writeFileSync(cfg, JSON.stringify({ base, card: wb.json?.id, bench: 'field', ids, session_alpha: SESSIONS.alpha, session_beta: SESSIONS.beta, session_lister: SESSIONS.strasse, admin_token: ADMIN_TOKEN }));
+  writeFileSync(cfg, JSON.stringify({ base, card: wb.json?.id, bench: 'field', ids, session_alpha: SESSIONS.alpha, session_beta: SESSIONS.beta, session_lister: SESSIONS.strasse }));
   const py = spawn(pythonBin(), ['scripts/bench-mcp-ui-browser.py', cfg], { stdio: 'inherit' });
   const pyCode = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
 
