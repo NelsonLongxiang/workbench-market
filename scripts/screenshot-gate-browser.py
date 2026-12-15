@@ -509,7 +509,7 @@ with sync_playwright() as p:
             if page['id'] == 'mcp-grants-editor':
                 pg.locator('[data-testid=mcp-grants-edit]').first.wait_for(state='visible')
             if page['id'] == 'sop-publish':
-                pg.get_by_role('button', name='更多操作').first.click()
+                pg.get_by_role('row').filter(has_text='合成 SOP').get_by_role('button', name='更多操作').click()
             if page.get('click'):  # 对话框这类「点了才出现」的画面：截前点一下，等它画完（弹窗有展开动画）
                 pg.locator(page['click']).first.click()
                 pg.wait_for_timeout(900)
