@@ -1,0 +1,9 @@
+{
+  "id": "sop-binding-revoke",
+  "url": "/sops",
+  "layout": "shell",
+  "person": true,
+  "admin": true,
+  "click": "[data-testid=sop-binding-revoke-open]",
+  "expect": "[role=dialog]:visible [data-testid=sop-binding-revoke-confirm]"
+}
