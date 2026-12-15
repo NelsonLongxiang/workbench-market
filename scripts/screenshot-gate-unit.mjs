@@ -253,6 +253,26 @@ console.log('门的编排（截图一步换成合成的，不起浏览器）');
     t = maker();
     ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'same'), files: shell, title: SWAP, shoot: t.shoot })) === 0, '换外壳、前后一样：通过');
     ok(t.calls.join() === 'base,base,cand', '先在基线树截两遍，再在候选树截一遍');
+    const namesFor = (root) => root === 'base' ? ['shared.png'] : ['shared.png', 'added.png'];
+    const additions = async (missing, removed = false) => {
+      const messages = [];
+      const shoot = async (root, out) => {
+        mkdirSync(out, { recursive: true });
+        for (const name of namesFor(root)) {
+          if (root === 'cand' && (missing && name === 'added.png' || removed && name === 'shared.png')) continue;
+          writeFileSync(join(out, name), encodePng(gradient(20, 12)));
+        }
+      };
+      console.log = (s) => messages.push(s);
+      try {
+        const code = await gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'add-' + missing + removed), force: true, shoot, namesFor });
+        return { code, messages };
+      } finally { console.log = log; }
+    };
+    const added = await additions(false);
+    ok(added.code === 0 && added.messages.includes('  ✓ 新增：added.png'), '候选新增图通过并单独标为新增，基线只截自己的图');
+    ok((await additions(true)).code === 1, '候选新增图缺失判败');
+    ok((await additions(false, true)).code === 1, '候选缺少既有图仍判败');
     t = maker((root, n, f, im) => { if (root === 'cand' && f === 'settings@390.png') im.rgba[7 * 4 + 2] ^= 1; });
     ok(await quiet(() => gate({ root: 'cand', baseRoot: 'base', out: join(dir, 'diff'), files: shell, title: SWAP, shoot: t.shoot })) === 1, '换外壳、候选有一个像素差 1：红');
     ok(existsSync(join(dir, 'diff', 'diff', 'diff-settings@390.png')), '红的时候差异图落在 <out>/diff/（CI 作附件上传的就是这里）');

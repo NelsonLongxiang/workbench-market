@@ -16,12 +16,13 @@
  *        基线树连截两遍（确定性自检），候选截一遍，比；改动文件清单默认取 git diff --name-only HEAD^1 HEAD。需先在两棵树里 pnpm --filter web build。 */
 import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { decodePng } from './lib/png-pixels.mjs';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { freePort } from './lib/free-port.mjs';
 import { pythonBin } from './python-bin.mjs';
-import { APP_SLUG, GATE_SUNSET, MASKS, PAGES, VIEWPORTS, compareDirs, decideGate, imageName, validateMasks } from './lib/screenshot-gate.mjs';
+import { APP_SLUG, GATE_SUNSET, MASKS, PAGES, VIEWPORTS, compareDirs, decideGate, imageName, imageNames, validateMasks } from './lib/screenshot-gate.mjs';
 import { ghPublish, startFakeGithub } from './github-fixture.mjs';
 
 /** #1108 F-APPS：合成自产台的冻结文件。样式与脚本都用相对路径；脚本核过样式表真的加载上（边框 3px）才写 data-ready=yes，
@@ -172,26 +173,53 @@ function report(rows, label) {
 }
 
 /** 同一棵树连截两遍必须逐像素相同。不同就说明这组页面在这台机器上本身不稳定，门没法裁决：点名页面，拒绝裁决，不降阈值。 */
-export async function selfcheck(root, outBase, shoot = capture) {
+async function captureFromTree(root, out, options) {
+  const driverUrl = pathToFileURL(resolve(root, 'scripts/screenshot-gate-browser.mjs')).href;
+  if (driverUrl === import.meta.url) return capture(root, out, options);
+  const driver = await import(driverUrl);
+  return driver.capture(root, out, options);
+}
+
+async function namesFromTree(root) {
+  const manifest = await import(pathToFileURL(resolve(root, 'scripts/lib/screenshot-gate.mjs')).href);
+  return manifest.imageNames();
+}
+
+export async function selfcheck(root, outBase, shoot = captureFromTree, names) {
+  names ??= await (shoot === captureFromTree ? namesFromTree(root) : imageNames());
   const a = join(outBase, 'run-a'), b = join(outBase, 'run-b');
   await shoot(root, a); await shoot(root, b);
-  const rows = compareDirs(a, b, join(outBase, 'unstable'));
+  const rows = compareDirs(a, b, join(outBase, 'unstable'), names);
   const bad = report(rows, 'screenshot-gate 确定性自检（同一构建两遍）');
   if (bad) console.log('  同一个构建截两遍就不一样：这几张不稳定，门不裁决。查清是哪一块在变（时间、随机、动画、字体加载），再在 scripts/lib/screenshot-gate.mjs 的 MASKS 里逐条加遮罩并写明原因；不要调阈值。');
   return bad === 0 ? 0 : 3;
 }
 
 /** shoot 只给单测换掉截图这一步（不起浏览器）；真跑时就是 capture。 */
-export async function gate({ root, baseRoot, out, files, title = '', force, shoot = capture }) {
+export async function gate({ root, baseRoot, out, files, title = '', force, shoot = captureFromTree, namesFor = shoot === captureFromTree ? namesFromTree : imageNames }) {
   const d = decideGate({ title, files, force });
   if (!d.run) { console.log('screenshot-gate（临时门：' + GATE_SUNSET + '）：' + d.why); return 0; }
   console.log('screenshot-gate（临时门：' + GATE_SUNSET + '）：' + d.why + '，做完整比对');
-  const st = await selfcheck(baseRoot, join(out, 'baseline-selfcheck'), shoot);
+  const baseNames = await namesFor(baseRoot);
+  const candidateNames = await namesFor(root);
+  const baseSet = new Set(baseNames);
+  const st = await selfcheck(baseRoot, join(out, 'baseline-selfcheck'), shoot, baseNames);
   if (st) return st;
   const cand = join(out, 'candidate');
   await shoot(root, cand, { verifyMcpResponsibility: true });
-  const bad = report(compareDirs(join(out, 'baseline-selfcheck', 'run-a'), cand, join(out, 'diff')), 'screenshot-gate 换外壳前后');
-  return bad ? 1 : 0;
+  const rows = compareDirs(join(out, 'baseline-selfcheck', 'run-a'), cand, join(out, 'diff'), baseNames);
+  const bad = report(rows, 'screenshot-gate 换外壳前后');
+  let missing = 0;
+  for (const name of candidateNames.filter((name) => !baseSet.has(name))) {
+    try {
+      decodePng(readFileSync(join(cand, name)));
+      console.log('  ✓ 新增：' + name);
+    } catch (e) {
+      missing++;
+      console.log('  ✗ 新增截图缺失或无法读取：' + name + '：' + e.message);
+    }
+  }
+  return bad || missing ? 1 : 0;
 }
 
 const IS_MAIN = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
