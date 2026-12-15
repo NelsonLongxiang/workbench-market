@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useDialog } from '../cordis-shell/ShellContext.tsx';
+import type { McpSessionRevokeParams } from '../components/McpSessionRevokeDialog.tsx';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan.ts';
 import BenchMcpRequests from './BenchMcpRequests';
 import { Link } from 'react-router-dom';
@@ -128,6 +129,7 @@ export default function McpGateways() {
   const [proposals, setProposals] = useState<ResponsibilityProposal[]>([]);
   const [confirming, setConfirming] = useState<number | null>(null);
   const { show: showResponsibility, close: closeResponsibility } = useDialog<ResponsibilityParams>('mcp-responsibility');
+  const { show: showRevoke, close: closeRevoke } = useDialog<McpSessionRevokeParams>('mcp-session-revoke');
   const [responsibilityError, setResponsibilityError] = useState('');
   const refreshProposals = useCallback(async () => {
     try {
@@ -276,7 +278,8 @@ export default function McpGateways() {
   useLayoutEffect(() => {
     if (!active) closeResponsibility();
   }, [active, closeResponsibility]);
-  useLayoutEffect(() => closeResponsibility, [closeResponsibility]);
+  useLayoutEffect(() => { if (!active) closeRevoke(); }, [active, closeRevoke]);
+  useLayoutEffect(() => closeRevoke, [closeRevoke]);
 
   const revoke = async (id: number) => {
     setLoading(true);
@@ -422,9 +425,7 @@ export default function McpGateways() {
           {s.responsibility_kind === 'legacy' && <Button size="small" disabled={!active} onClick={() => {
             if (adminActive()) showResponsibility({ sessionId: s.id, onSaved: refreshProposals });
           }}>提议归属</Button>}
-          <Popconfirm title={`吊销 ${s.name}？令牌即时失效。`} onConfirm={() => revoke(s.id)}>
-            <Button size="small" danger>吊销</Button>
-          </Popconfirm>
+          <Button size="small" danger data-testid="mcp-session-revoke-open" onClick={() => showRevoke({ session: s, revoke })}>吊销</Button>
         </Space>
       ),
     },
