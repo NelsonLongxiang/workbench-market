@@ -72,9 +72,25 @@ def check_vault_entry(pg, screenshot_fixture, vault_api, vault_entries, viewport
         pg.unroute(vault_entries, refuse_save)
 
     # The error can render before Ant Design's loading button accepts another click.
-    retry_save = save.and_(pg.locator('button:not(.ant-btn-loading)'))
-    with pg.expect_response(lambda res: res.url == vault_entries and res.request.method == 'POST') as created:
-        retry_save.click()
+    try:
+        # Let the error notice leave and check actionability before starting the
+        # response wait. Trial checks visibility, stability and pointer hit-testing.
+        pg.get_by_text('无法保存凭据，请重试', exact=True).wait_for(state='hidden')
+        retry_save.click(trial=True)
+        with pg.expect_response(lambda res: res.url == vault_entries and res.request.method == 'POST') as created:
+            retry_save.click()
+    except Exception:
+        print('vault retry state:', save.evaluate_all('''buttons => buttons.map(button => {
+            const rect = button.getBoundingClientRect();
+            const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+            const hit = document.elementFromPoint(x, y);
+            return { loading: button.classList.contains('ant-btn-loading'),
+                disabled: button.disabled, hitButton: button.contains(hit),
+                hitMessage: !!hit?.closest('.ant-message'),
+                hitMask: !!hit?.closest('.ant-modal-mask'),
+                rect: [rect.x, rect.y, rect.width, rect.height] };
+        })'''), flush=True)
+        raise
     assert created.value.status == 201, '真实隔离库新增失败'
     entry_id = created.value.json()['id']
     entry_url = vault_entries + '/' + entry_id
