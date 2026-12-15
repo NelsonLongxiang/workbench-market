@@ -13,7 +13,7 @@ def setup(env):
     pg, base, state = env['pg'], env['base'], env['state']
     calls = []
     state['calls'] = calls
-    row = {'id': WB_ID, 'name': WB_NAME, 'category': 'tools', 'url': base + '/shot', 'enabled': True,
+    row = {'id': WB_ID, 'name': WB_NAME, 'type': 'web', 'category': 'tools', 'url': base + '/shot', 'enabled': True,
            'last_status': 'up', 'last_checked_at': '2026-12-15 08:00:00', 'tags': [], 'description': '合成·截图用', 'icon': ''}
 
     def handle(route):
