@@ -330,14 +330,11 @@ def check_vault_entry(pg, screenshot_fixture, viewport):
     print(f'  ✓ vault-entry-editor@{viewport} 真实隔离库新增、编辑、清除；撤权移除入口；失败标记未回显')
 
 
-def check_mcp_grants_editor(pg, viewport, selector):
+def check_mcp_grants_editor(pg, viewport, session_name):
     """授权编辑对话框的同页撤权：清掉管理口令后关窗、入口禁用；恢复后重开是空表单。与 mcp-responsibility 同一口径。"""
-    # data-testid=mcp-grants-editor 挂在 AntD 的 .ant-modal-root 上，这个根容器本身恒为 hidden（可见的是它里面的
-    # [role=dialog]）。所以一律用场景自己的 expect 选择器定位真正可见的对话框，不等根容器可见——与 mcp-responsibility
-    # 用 title=pg.locator(selector) 起手是同一做法。
-    dialog = pg.locator(selector)
-    entry = pg.locator('[data-testid=mcp-grants-edit]')
-    dialog.get_by_test_id('mcp-grants-editor-tools').wait_for(state='visible', timeout=SETTLE_MS)
+    dialog = pg.locator('[role=dialog]').filter(has_text=f'授权编辑：{session_name}')
+    entry = pg.locator(f'[data-testid=mcp-grants-edit][data-name="{session_name}"]')
+    dialog.locator('[role=combobox]').wait_for(state='visible', timeout=SETTLE_MS)
     pg.get_by_test_id('wm-me').evaluate('(button) => button.click()', timeout=4000)
     pg.locator('.wm-me-pop button').filter(has_text='口令已设').evaluate('(button) => button.click()', timeout=4000)
     token_input = pg.get_by_placeholder('ADMIN_TOKEN（仅本页；刷新或在本标签页跳出后需重输）')
@@ -374,10 +371,15 @@ with sync_playwright() as p:
         if admin: c.add_init_script('try { sessionStorage.setItem("wm-admin-token", %s) } catch (e) {}' % json.dumps(cfg['admin_token']))
         c.route('**/*', only_self)
         return c
-    for vp in cfg['viewports']:
+    ordinary = [page for page in cfg['pages'] if not page.get('seed_mcp_session')]
+    seeded_pages = [page for page in cfg['pages'] if page.get('seed_mcp_session')]
+    # Both viewports must finish ordinary scenes before a fixture writes to the shared database.
+    batches = [(vp, pages) for pages in (ordinary, seeded_pages) if pages for vp in cfg['viewports']]
+    seeded_names = set()
+    for vp, pages in batches:
         # admin: false 的页另开一个不带管理口令的上下文：本标签页存着口令时 GoFrame 不内嵌（#292 M4），带口令截到的是「暂不内嵌」提示
         with_admin, no_admin = new_ctx(vp, True), new_ctx(vp, False)
-        for page in cfg['pages']:
+        for page in pages:
             ctx = no_admin if page.get('admin') is False else with_admin
             if page.get('person'):  # 业务会话：视图台入口按业务身份判权（见 scripts/lib/screenshot-gate.mjs 的 PAGES）
                 ck_name, ck_value = cfg['person_cookie'].split('=', 1)
@@ -416,14 +418,12 @@ with sync_playwright() as p:
             if team is not None:  # 两个席位场景共用：拦截名单接口，收回与分配入口才会渲染
                 pg.route(BASE + '/api/teams', lambda route: route.fulfill(json={
                     'departments': [{'id': 'fixture', 'name': '合成部门', 'teams': [team]}]}))
-            if page.get('seed_mcp_session'):
-                # 只给这个场景建会话：它会让 /access 多一组「AI 会话」，不能在拍 access 场景之前就写进隔离库（#1536 取证）。
-                # 每个视口各拍一遍，同名会话第二次会 400（mcp_session_name_used）：已存在即视为成功，建完的会话供各视口复用。
-                seeded = ctx.request.post(BASE + '/api/mcp/sessions', headers={'x-admin-token': cfg['admin_token'], 'sec-fetch-site': 'same-origin'}, data={'name': page['seed_mcp_session']})
+            session_name = page.get('seed_mcp_session')
+            if session_name and session_name not in seeded_names:
+                seeded = ctx.request.post(BASE + '/api/mcp/sessions', headers={'x-admin-token': cfg['admin_token'], 'sec-fetch-site': 'same-origin'}, data={'name': session_name})
                 if not seeded.ok:
-                    body = seeded.text()
-                    if seeded.status != 400 or 'mcp_session_name_used' not in body:
-                        raise RuntimeError('seed mcp session → %s %s' % (seeded.status, body))
+                    raise RuntimeError('seed mcp session failed: HTTP %s' % seeded.status)
+                seeded_names.add(session_name)
             pg.goto(BASE + fill(page['url']), wait_until='load')
             pg.wait_for_timeout(500)
             try: pg.wait_for_function(SETTLED, timeout=SETTLE_MS)
@@ -478,7 +478,7 @@ with sync_playwright() as p:
                     assert password.input_value() == '', '凭据截图只能使用空白表单'
                 pg.screenshot(path=os.path.join(OUT, name), **options)
                 if page['id'] == 'mcp-grants-editor' and cfg.get('verify_mcp_responsibility'):
-                    try: check_mcp_grants_editor(pg, vp['id'], page['expect'])
+                    try: check_mcp_grants_editor(pg, vp['id'], session_name)
                     except Exception as e:
                         unsettled.append(name)
                         print(f'  ! {name} 授权编辑浏览器断言失败：{e}')

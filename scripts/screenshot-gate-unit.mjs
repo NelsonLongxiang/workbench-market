@@ -161,14 +161,12 @@ console.log('清单与「换外壳」判定');
       && src.includes('person_cookie: PERSON_COOKIE'), '#1108 F-JSON：两张数据视图页带业务会话打开、截前要求出现 bench-page（只带管理口令会被退回嵌页面）');
     // #1391 评审：Python 侧不执行 expect 时 selfcheck 照样 22 同（静默截到「暂不内嵌」），所以钉住截图脚本里的两道画面检查
     const py = readFileSync(new URL('./screenshot-gate-browser.py', import.meta.url), 'utf8');
-    ok(/if page\.get\('seed_mcp_session'\):[\s\S]*?ctx\.request\.post\(BASE \+ '\/api\/mcp\/sessions'/.test(py) && !/\/api\/mcp\/sessions'\), \{ method: 'POST'/.test(src)
-      && PAGES.find((p) => p.id === 'mcp-grants-editor')?.seed_mcp_session === 'shot-gate-grants'
-      && PAGES.filter((p) => p.seed_mcp_session).every((p) => PAGES.indexOf(p) > PAGES.findIndex((q) => q.id === 'access-revoke')),
-      '#1520：会话只在该场景开拍时建（排在 access 场景之后），不在拍摄前统一写进隔离库');
-    ok(/if page\['id'\] == 'mcp-grants-editor' and cfg\.get\('verify_mcp_responsibility'\):[\s\S]*?check_mcp_grants_editor\(pg, vp\['id'\], page\['expect'\]\)/.test(py)
-      && /dialog = pg\.locator\(selector\)/.test(py) && /dialog\.wait_for\(state='hidden'[\s\S]*?撤权应关闭弹窗并禁用入口/.test(py)
-      && !/get_by_test_id\('mcp-grants-editor'\)\.\w+\(/.test(py),
-      '#1520：授权编辑展开图拍完做同页撤权断言（关窗、禁用入口、恢复后重开）；对话框用场景 expect 的可见节点定位——data-testid=mcp-grants-editor 挂在恒为 hidden 的 .ant-modal-root 上，等它可见必超时（CI d0dce282 的教训）');
+    ok(py.includes('for pages in (ordinary, seeded_pages) if pages for vp')
+      && py.includes('session_name not in seeded_names') && py.includes('seeded_names.add(session_name)'),
+      '#1520：先拍完两个视口的既有场景，再为新场景创建一次会话');
+    ok(py.includes("check_mcp_grants_editor(pg, vp['id'], session_name)")
+      && py.includes("dialog = pg.locator('[role=dialog]').filter") && py.includes("dialog.wait_for(state='hidden'"),
+      '#1520：同页撤权断言定位真正的对话框面板');
     ok(/if page\.get\('expect'\) and pg\.locator\(page\['expect'\]\)\.count\(\) == 0:\n\s+unsettled\.append/.test(py),
       '#1391 评审：截图脚本截前执行 expect，缺了就记为失败（不只是 mjs 里写了 expect）');
     ok(/page_w = pg\.evaluate\('\(\) => document\.documentElement\.scrollWidth'\)\n\s+if page_w > vp\['width'\]:[^\n]*\n\s+unsettled\.append/.test(py),
