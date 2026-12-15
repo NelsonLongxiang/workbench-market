@@ -2,12 +2,15 @@ name: CI
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
 # 同一个 PR 推了新提交，旧提交上还在跑的那一轮就取消：旧头的结果没人用，却占着并发名额。
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 jobs:
   odoo-operator-synthetic:
+    if: github.event_name == 'pull_request'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,6 +23,7 @@ jobs:
         shell: pwsh
         run: ./scripts/ops/odoo-readonly-preflight-test.ps1
   browser-security:
+    if: github.event_name == 'pull_request'
     # #292 M4 真实浏览器反例：有口令不嵌 /go/、跳出清口令、登录弹窗不复制口令且无 opener（bfcache 未命中记 SKIP）
     # 系统镜像钉在 24.04：ubuntu-latest 换成 26.04 之后，钉住的 Playwright 不认这个系统，装浏览器那一步直接失败。
     # 下面两份缓存的键带着镜像标识（ImageOS、ImageVersion，由「取镜像标识」那一步从 runner 的环境变量里读出来），
@@ -376,6 +380,8 @@ jobs:
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: pnpm/action-setup@v4
         with:
           version: 11.28.5
@@ -384,13 +390,26 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # #1532 变异测试按路径选：只在 pull_request 事件下列出改动文件交给变异脚本；push / schedule / 手动不生成清单 → 脚本全量。
+      # 默认全量的规则在 scripts/lib/identity-mutation-scope.mjs（分不出类、碰共享层、读不到清单都全量）。
+      - name: 列出本 PR 的改动文件（#1532：变异测试按路径选；main 每次全量）
+        if: github.event_name == 'pull_request'
+        run: |
+          if ! git rev-parse --verify HEAD^2 >/dev/null || ! git diff --no-renames --name-only -z HEAD^1 HEAD > identity-changed-files.txt; then
+            : > identity-changed-files.txt
+          fi
       - name: 身份接缝与主体（契约单测·主体服务单测·主体标识规范化（NFKC_Casefold）全部码位对照 Unicode 属性、成批过主体服务·飞书登录与市场会话对抗组（本机假飞书：state 伪造与重放、next 外跳、换令牌失败、用户标识缺失或被篡改、停用注销过期即失效）·离职即时失效对抗组（通讯录事件验签与重放、对账补漏）·假提供方对抗组：缺省/登录门/登录中继/中继加登录门四个实例上的拒绝例与合法对照，停用一个主体各入口立即不认、恢复立即照常·部门读写（登录的人读、管理员写、dept:<部门标识> 只认部门表里有的）·夹具只在测试环境可用·变异测试逐个改坏必须变红；不访问任何外部系统）
         run: |
           # 套件按脚本开头的 `// ci-suite: identity` 自动收集（scripts/ci-suite.mjs），新增身份测试只在脚本里写这一行，不改这里，免得多个 PR 改同一行冲突
           node scripts/ci-suite.mjs identity > identity-suites.log 2>&1 &
           suites=$!
           set +e
-          node scripts/identity-seam-mutation.mjs --jobs 2
+          # #1532：PR 按路径选、main 全量。pull_request 事件带 --select-from；别的事件没有清单文件，不传即全量
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            node scripts/identity-seam-mutation.mjs --jobs 2 --select-from identity-changed-files.txt
+          else
+            node scripts/identity-seam-mutation.mjs --jobs 2
+          fi
           mutation=$?
           wait "$suites"
           rc=$?
@@ -402,6 +421,7 @@ jobs:
       - name: 团队席位会话（配对、发送前复核、关闭出站）
         run: node scripts/seat-sessions-smoke.mjs && node scripts/seat-sessions-smoke.mjs --outbound-off && node scripts/seat-sessions-smoke.mjs --assistant-mark-off
   upgrade-smoke:
+    if: github.event_name == 'pull_request'
     # 线上发布分支的库换成这份代码启动两次（自检、只加不改、幂等、回填），再退回发布分支能读能写；全程合成数据、只听回环
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
     steps:
@@ -421,6 +441,7 @@ jobs:
       - name: 升级冒烟（基线 fa89254f，第二次上线的起点 → 本 PR）
         run: node scripts/upgrade-smoke.mjs --base fa89254fe1f4027363df240914d1c8c6e9d02ed2
   tsc-and-syntax:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
     steps:
       - uses: actions/checkout@v4
@@ -457,6 +478,8 @@ jobs:
         run: node scripts/ci-run-block-test.mjs
       - name: CI 套件自动收集单测（scripts/ci-suite.mjs：归属标记怎么认·收集不到就失败·身份套件存量基线一个不能少）
         run: node scripts/ci-suite-test.mjs
+      - name: 变异测试按路径选的单测（#1532：默认全量·碰共享层全量·分不出类全量·只有明确无关才缩·清单读不到全量·规则自己会红）
+        run: node scripts/identity-mutation-scope-test.mjs
       - name: Build identity and local dev fallback (#1230)
         run: node --test scripts/build-info-test.mjs
       - name: tsc (web)
@@ -952,6 +975,7 @@ jobs:
   # 契约联调：上游 a2a-net 的 superagent 宿主当对端（宿主自己从 process face 签发确认、进展、提问、结果回执），市场在回环上收。
   # 改入站（回执、进展、跟进、验签）的 PR 都要过它。上游钉 next/0.8 的 f458294（#610 合并提交：preview.13 之上修掉了对 bots.a2a 里远端成员误发 superagent-member）。
   upstream-contract:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
     timeout-minutes: 30
     permissions:

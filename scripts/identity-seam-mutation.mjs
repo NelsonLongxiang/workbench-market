@@ -9,16 +9,21 @@
  *
  *   node scripts/identity-seam-mutation.mjs             全部变体，三个一起跑
  *   node scripts/identity-seam-mutation.mjs --jobs 1    一个一个跑
- *   node scripts/identity-seam-mutation.mjs --only a,b  只跑点名的变体（调试用；CI 跑全部）
+ *   node scripts/identity-seam-mutation.mjs --only a,b  只跑点名的变体（调试用）
+ *   node scripts/identity-seam-mutation.mjs --select-from <文件>  按改动路径选（#1532）：文件采用 git diff --name-only -z 格式；
+ *                            分不出类、碰共享层、读不到 → 全量。CI 只在 pull_request 事件下传，main 每次全量
  *   node scripts/identity-seam-mutation.mjs --list      只列出变体
+ *
+ * 跑哪些（#1532 裁定）：PR 按路径选、main 全量。判定强度不变——被选中的每个变体照旧必须变红。
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnTestTree, killTestTreeSync, testTreeResult } from './lib/test-process-tree.mjs';
+import { readChangedFiles, selectMutantsForChanges } from './lib/identity-mutation-scope.mjs';
 
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
-  console.log('Usage: node scripts/identity-seam-mutation.mjs [--jobs 1|2] [--only id[,id]] [--list]\n--help, -h  Show usage only; never create copies or run suites.');
+  console.log('Usage: node scripts/identity-seam-mutation.mjs [--jobs 1|2] [--only id[,id]] [--select-from <changed-files>] [--list]\n--select-from <file>  Pick mutants by changed paths (#1532): PR selects by path, main runs all.\n                     Unclassifiable, shared-layer or unreadable input runs ALL mutants.\n--help, -h  Show usage only; never create copies or run suites.');
   process.exit(0);
 }
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -567,6 +572,20 @@ if (ONLY) {
 }
 const SELECTED = ONLY ? MUTANTS.filter((m) => ONLY.includes(m.id)) : MUTANTS;
 
+// #1532：按改动路径选（只在传了 --select-from 且没用 --only 时启用）。规则见 lib/identity-mutation-scope.mjs：默认全量。
+// null = 全量（原样跑）；[] = 改动能确定与身份无关，不跑变体，只跑「没改过的副本」基线。
+// 白名单外的路径一律全量，所以现在实际只会得到这两种结果之一；判定强度不变——被选中的每个变体照旧必须变红。
+const selectFromArg = process.argv.indexOf('--select-from');
+const PATH_SCOPED = selectFromArg >= 0 && ONLY === null;
+const RUN = (() => {
+  if (!PATH_SCOPED) return SELECTED;
+  const changed = readChangedFiles(String(process.argv[selectFromArg + 1] ?? ''));
+  const picked = selectMutantsForChanges(changed ?? [], MUTANTS);
+  const run = picked === null ? MUTANTS : picked;
+  console.log(`#1532 按路径选变体：改动文件 ${changed === null ? '取不到' : changed.length + ' 个'} → ${picked === null ? '全量' : '都和身份无关，只跑没改过的副本'}（共 ${MUTANTS.length} 个变体）`);
+  return run;
+})();
+
 /** 一棵副本目录树：server/src 和 scripts 是真抄的，别的都链回本仓库。 */
 function plant(name, mutant) {
   const tree = join(OUT, name);
@@ -667,7 +686,7 @@ try {
   }
   removeTree(clean);
   // 红：每个变体，指定的每一套都必须失败，并且是因为有检查没过（不是脚本自己没跑成）
-  const results = await pool(SELECTED, JOBS, async (m) => {
+  const results = RUN.length === 0 ? [] : await pool(RUN, JOBS, async (m) => {
     const tree = plant(m.id, m);
     const runs = [];
     for (const script of m.suites) runs.push({ script, r: await runTwice(script, tree) });
@@ -684,5 +703,7 @@ try {
 } finally {
   removeTree(OUT);
 }
-console.log(bad ? `identity-seam-mutation: ${bad} 处不符合预期（有变体没被抓住，或者没改过的副本不绿）` : `identity-seam-mutation: ${SELECTED.length} 个变体全部被抓住，没改过的副本全绿${ONLY ? `（只跑了点名的，共 ${MUTANTS.length} 个）` : ''}`);
+console.log(bad ? `identity-seam-mutation: ${bad} 处不符合预期（有变体没被抓住，或者没改过的副本不绿）`
+  : RUN.length === 0 ? `identity-seam-mutation: 本次改动与身份无关，没跑变体；没改过的副本全绿（全量共 ${MUTANTS.length} 个，main 上照跑）`
+  : `identity-seam-mutation: ${RUN.length} 个变体全部被抓住，没改过的副本全绿${ONLY || PATH_SCOPED ? `（只跑了点名的，共 ${MUTANTS.length} 个）` : ''}`);
 process.exit(bad ? 1 : 0);
