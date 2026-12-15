@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Card, Popconfirm, Space, Typography } from 'antd';
+import { Alert, Button, Card, Space, Typography } from 'antd';
 import { getReportGovernanceInbox, decideReportGovernance } from '../api';
+import { useDialog } from '../cordis-shell/ShellContext';
+import type { ReportGovernanceDecideParams } from './ReportGovernanceDecideDialog';
 
 type ProposalSummary = {
   id: string;
@@ -37,6 +39,8 @@ export default function ReportGovernanceInbox() {
   const [next, setNext] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+  const { show: showDecide, close: closeDecide } = useDialog<ReportGovernanceDecideParams>('report-governance-decide');
+  useEffect(() => () => closeDecide(), [closeDecide]);
   const load = useCallback(async (after = 0, signal?: AbortSignal) => {
     try {
       const r = await getReportGovernanceInbox(after, signal);
@@ -77,12 +81,43 @@ export default function ReportGovernanceInbox() {
         <>绑定基版 {row.frozen.args.base} · 模板第 {row.frozen.args.template_version} 版 · 视图第 {row.frozen.args.view_version} 版</>}</Typography.Paragraph>
       <Typography.Text type="secondary">{row.id} · {row.status === 'confirming' ? '确认中' : '待确认'} · 截止 {new Date(row.expires_at).toLocaleString()}</Typography.Text>
       {row.op === 'bench-bind' && <ul>{Object.entries(row.frozen.args.slots).map(([name, slot]) => <li key={name}>{name} → {slot.view} 第 {slot.block + 1} 个块</li>)}</ul>}
-      <details><summary>查看冻结详情与摘要</summary><pre>{JSON.stringify(row.frozen, null, 2)}</pre><Typography.Text copyable>{row.snapshot_sha256}</Typography.Text></details>
+      <details><summary>查看冻结详情与摘要</summary><pre className="wm-prewrap wm-wrap-any">{JSON.stringify(row.frozen, null, 2)}</pre><Typography.Text copyable className="wm-break">{row.snapshot_sha256}</Typography.Text></details>
       <Space>
-        {row.status === 'pending' ? <Popconfirm title={actionText[row.op].question} onConfirm={() => act(row, 'confirm')}>
-          <Button type="primary" loading={busy === row.id} disabled={busy !== null}>{actionText[row.op].confirm}</Button>
-        </Popconfirm> : <Button loading={busy === row.id} disabled={busy !== null} onClick={() => void act(row, 'confirm')}>查询提交结果</Button>}
-        {row.status === 'pending' && <Popconfirm title="驳回此请求？" onConfirm={() => act(row, 'reject')}><Button disabled={busy !== null}>驳回</Button></Popconfirm>}
+        {row.status === 'pending' ? (
+          <Button
+            type="primary"
+            loading={busy === row.id}
+            disabled={busy !== null}
+            data-testid="report-gov-confirm-open"
+            onClick={() => {
+              const scope = (row.op === 'bench-bind' ? row.frozen.scope.bench : row.frozen.scope.area) + ' · ' + row.frozen.scope.dimension;
+              showDecide({
+                proposalKey: `${row.id}:confirm`,
+                title: actionText[row.op].question,
+                okText: actionText[row.op].confirm,
+                summary: `${scope}（${row.id}）`,
+                onConfirm: () => act(row, 'confirm'),
+              });
+            }}
+          >{actionText[row.op].confirm}</Button>
+        ) : <Button loading={busy === row.id} disabled={busy !== null} onClick={() => void act(row, 'confirm')}>查询提交结果</Button>}
+        {row.status === 'pending' && (
+          <Button
+            disabled={busy !== null}
+            data-testid="report-gov-reject-open"
+            onClick={() => {
+              const scope = (row.op === 'bench-bind' ? row.frozen.scope.bench : row.frozen.scope.area) + ' · ' + row.frozen.scope.dimension;
+              showDecide({
+                proposalKey: `${row.id}:reject`,
+                title: '驳回此请求？',
+                okText: '驳回',
+                danger: true,
+                summary: `驳回后「${scope}」（${row.id}）将不会生效。`,
+                onConfirm: () => act(row, 'reject'),
+              });
+            }}
+          >驳回</Button>
+        )}
       </Space>
     </Card>)}
     {next !== null && <Button onClick={() => void load(next)}>查看更多</Button>}
