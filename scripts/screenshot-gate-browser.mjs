@@ -123,6 +123,7 @@ export async function capture(root, out, { verifyMcpResponsibility = false, veri
   for (const k of ['WM_ODOO_URL', 'WM_ODOO_ORIGINS', 'DSH_VAULT_PASSWORD', 'DSH_VAULT_PASSWORD_FILE', 'WM_VAULT_HOST', 'WM_VAULT_SERVER_PASSWORD_ON_MAIN']) delete env[k];
   const vaultEntrySecret = 'synthetic-vault-entry-secret-' + randomBytes(12).toString('hex');
   const vaultEntryError = 'synthetic-vault-entry-error-' + randomBytes(12).toString('hex');
+  const passwordChangeCanaries = Array.from({ length: 4 }, () => 'synthetic-password-' + randomBytes(12).toString('hex'));
   const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(join(root, 'scripts/identity-fake-preload.mjs')).href, 'server/src/index.ts'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env });
   let serverOut = '', serverErr = '', browserLog = '';
   server.stdout.setEncoding('utf8').on('data', (c) => { serverOut += c; });
@@ -145,7 +146,7 @@ export async function capture(root, out, { verifyMcpResponsibility = false, veri
     const cockpit = String((await cockpitResponse.json()).id);
     await seedVault(base, token);
     mkdirSync(out, { recursive: true });
-    writeFileSync(cfg, JSON.stringify({ base, card, cockpit, bench, app: APP_SLUG, app_card: appCard, admin_token: token, person_cookie: PERSON_COOKIE, out: resolve(out), pages: PAGES.map((p) => ({ ...p, names: Object.fromEntries(VIEWPORTS.map((v) => [v.id, imageName(p, v)])) })), viewports: VIEWPORTS, masks: MASKS, verify_mcp_responsibility: verifyMcpResponsibility, verify_vault_entry: verifyVaultEntry, vault_entry_secret: vaultEntrySecret, vault_entry_error: vaultEntryError }));
+    writeFileSync(cfg, JSON.stringify({ base, card, cockpit, bench, app: APP_SLUG, app_card: appCard, admin_token: token, person_cookie: PERSON_COOKIE, out: resolve(out), pages: PAGES.map((p) => ({ ...p, names: Object.fromEntries(VIEWPORTS.map((v) => [v.id, imageName(p, v)])) })), viewports: VIEWPORTS, masks: MASKS, verify_mcp_responsibility: verifyMcpResponsibility, verify_vault_entry: verifyVaultEntry, vault_entry_secret: vaultEntrySecret, vault_entry_error: vaultEntryError, password_change_canaries: passwordChangeCanaries }));
     const py = spawn(pythonBin(), [join(HERE, 'screenshot-gate-browser.py'), cfg], { stdio: ['ignore', 'pipe', 'pipe'] });
     py.stdout.setEncoding('utf8').on('data', (c) => { browserLog += c; });
     py.stderr.setEncoding('utf8').on('data', (c) => { browserLog += c; });
@@ -155,7 +156,7 @@ export async function capture(root, out, { verifyMcpResponsibility = false, veri
     await closed;
     try {
       const canaries = existsSync(cfg) ? (JSON.parse(readFileSync(cfg, 'utf8')).vault_canaries ?? []) : [];
-      if ([...canaries, vaultEntrySecret, vaultEntryError].some((value) => [serverOut, serverErr, browserLog].some((log) => log.includes(value)))) {
+      if ([...canaries, vaultEntrySecret, vaultEntryError, ...passwordChangeCanaries].some((value) => [serverOut, serverErr, browserLog].some((log) => log.includes(value)))) {
         throw new Error('合成凭据或失败标记进入服务或浏览器日志');
       }
       if (browserLog) process.stdout.write(browserLog);

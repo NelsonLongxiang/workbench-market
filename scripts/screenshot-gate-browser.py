@@ -360,6 +360,33 @@ def check_mcp_grants_editor(pg, viewport, session_name):
     print(f'  ✓ mcp-grants-editor@{viewport} 同页撤权关窗、禁用入口、恢复后重开')
 
 
+def password_change_screenshot(pg, options, logs):
+    values = cfg['password_change_canaries']
+    check(len(values) == 4 and len(set(values)) == 4 and len(set(map(len, values))) == 1,
+          '改密截图需要四个不同且等长的合成口令')
+    fields = [pg.get_by_test_id(testid) for testid in ('pw-current', 'pw-next', 'pw-confirm')]
+
+    def snap(current, next_value):
+        for field, value in zip(fields, (current, next_value, next_value)):
+            field.fill(value)
+        fields[-1].blur()
+        pg.mouse.move(0, 0)
+        for field, value in zip(fields, (current, next_value, next_value)):
+            check(field.input_value() == value and field.get_attribute('type') == 'password',
+                  '三个合成口令字段必须已填且保持遮蔽')
+        html = pg.content()
+        check(all(value not in html for value in values), '合成口令进入序列化 DOM')
+        png = pg.screenshot(**options)
+        check(all(value.encode() not in png for value in values), '合成口令进入 PNG 字节')
+        return png
+
+    first = snap(*values[:2])
+    second = snap(*values[2:])
+    check(first == second, '更换等长合成口令后截图不同')
+    check(all(value not in line for value in values for line in logs), '合成口令进入浏览器日志')
+    return second
+
+
 unsettled, errors_seen, index = [], [], []
 with sync_playwright() as p:
     # 渲染噪声开关：圆角抗锯齿、字体亚像素定位、LCD 文字、GPU 光栅化在两次运行之间会差几个像素。两边（基线与候选）用同一组开关，所以不影响「有没有变」的判断。
@@ -395,8 +422,11 @@ with sync_playwright() as p:
                 # Capture an empty form. Issuance and one-time display use the real service in personal-tokens-browser.py.
                 pg.route(BASE + '/api/owner/personal-tokens', lambda route: route.fulfill(
                     json={'personal_tokens': []}) if route.request.method == 'GET' else route.abort())
+            password_change_logs = []
             if page['id'] == 'password-change':
-                # 合成的站内账号资料只供这张空表单截图使用。改密流程由 access-browser.py 使用真实站内账号验证。
+                pg.on('console', lambda message: password_change_logs.append(message.text))
+                pg.on('pageerror', lambda error: password_change_logs.append(str(error)))
+                # 截图只填写合成值，实际提交由 access-browser.py 验证。
                 pg.route(BASE + '/api/auth/me', lambda route: route.fulfill(json={
                     'authenticated': True, 'principal': 'user:shot-password', 'display_name': '合成站内用户',
                     'login': 'shot-password', 'local_account': True, 'local_username': 'shot-password',
@@ -482,6 +512,18 @@ with sync_playwright() as p:
                 except Exception as e:
                     unsettled.append(name)
                     print(f'  ! {name} 凭据库浏览器操作失败: {type(e).__name__}')
+            elif page['id'] == 'password-change':
+                try:
+                    png = password_change_screenshot(pg, options, password_change_logs)
+                    with open(os.path.join(OUT, name), 'wb') as output:
+                        output.write(png)
+                    print(f'  ✓ {name} 已填值，DOM 与浏览器日志无原文，等长换值截图一致')
+                except AssertionError as error:
+                    unsettled.append(name)
+                    print(f'  ! {name} 改密快照断言失败：{error}')
+                except Exception as error:
+                    unsettled.append(name)
+                    print(f'  ! {name} 改密截图操作失败：{type(error).__name__}')
             else:
                 if is_vault_entry:
                     password = pg.get_by_role('dialog').locator('input[type=password]').first
