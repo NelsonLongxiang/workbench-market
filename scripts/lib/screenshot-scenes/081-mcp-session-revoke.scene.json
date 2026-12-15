@@ -1,0 +1,9 @@
+{
+  "id": "mcp-session-revoke",
+  "url": "/mcp-gateways",
+  "layout": "shell",
+  "person": true,
+  "admin": true,
+  "click": "[data-testid=mcp-session-revoke-open]",
+  "expect": "[role=dialog]:visible [data-testid=mcp-session-revoke-confirm]"
+}
