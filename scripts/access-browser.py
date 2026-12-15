@@ -349,7 +349,9 @@ with sync_playwright() as p:
     def on_acct(r):
         if r.request.method == 'GET': return fake(r, LIST)
         acct_posts.append((r.request.method, r.request.url.split('/api/local-accounts')[1]))
-        if r.request.url.endswith('/reject'): return fake(r, {'ok': True})
+        if r.request.url.endswith('/reject'):
+            LIST['accounts'] = [a for a in LIST['accounts'] if a['username'] != 'zoe']
+            return fake(r, {'ok': True})
         if r.request.url.endswith('/approve'): return fake(r, {'error': '这个用户名不能用（和已有的人重名或等价），请拒绝后让对方换一个用户名注册'}, 409)
         fake(r, {'account': {}})
     pg.route('**/api/local-accounts**', on_acct)
@@ -359,13 +361,19 @@ with sync_playwright() as p:
     check('锁着的账号才有解锁按钮', pg.locator('.wm-acc-table tbody tr', has_text='yan').locator('[data-testid=acct-unlock]').count() == 1)
     card.locator('[data-testid=acct-approve]').click(); pg.wait_for_selector('[data-testid=acct-err]')
     check('核准被拒（撞名）：发的是 /zoe/approve，页面照服务端的句子说', acct_posts[-1:] == [('POST', '/zoe/approve')] and '请拒绝后让对方换一个用户名' in pg.locator('[data-testid=acct-err]').inner_text(), acct_posts)
-    card.locator('[data-testid=acct-reject]').click()
     n = len(acct_posts)
-    pg.locator('.ant-popconfirm .ant-btn-dangerous', has_text='拒绝').click()
-    # 证明「只发一次」：拒绝在一次处理（act）里发完才收起按钮的加载状态。等截下拒绝、再等按钮不在加载（或者卡片已经没了），再数
-    until(pg, lambda: len(acct_posts) > n)
-    soft(lambda: pg.wait_for_function("() => !document.querySelector('[data-testid=acct-reject].ant-btn-loading')", timeout=10000)); painted(pg)
-    check('拒绝：先确认，然后发 /zoe/reject', len(acct_posts) == n + 1 and acct_posts[-1] == ('POST', '/zoe/reject'), acct_posts)
+    dialog = pg.get_by_role('dialog', name='拒绝 zoe 的注册？')
+    card.get_by_test_id('acct-reject').click()
+    dialog.get_by_role('button', name=re.compile(r'^算\s*了$')).click()
+    dialog.wait_for(state='hidden')
+    check('取消拒绝：没有发请求，待核准项保留', len(acct_posts) == n and card.count() == 1, acct_posts)
+
+    card.get_by_test_id('acct-reject').click()
+    dialog.get_by_test_id('acct-reject-submit').click()
+    dialog.wait_for(state='hidden')
+    card.wait_for(state='detached')
+    check('确认拒绝：只发一次 /zoe/reject，列表读回移除目标，保留其他账号',
+          acct_posts[n:] == [('POST', '/zoe/reject')] and pg.get_by_test_id('acct-ops').count() == 1, acct_posts)
     pg.unroute('**/api/local-accounts**')
 
     # 角色预设：用实例真的角色和矩阵

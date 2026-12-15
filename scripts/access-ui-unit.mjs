@@ -47,7 +47,9 @@ ok('谁建的：口令管理员与授予表「谁给的」写法一致', J(accou
   const modules = {
     react: { useState: (initial) => [hook++ === 0 ? { status: 200, body } : initial, () => {}], useEffect() {}, useCallback: (fn) => fn },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
-    antd: Object.fromEntries(['Alert', 'Button', 'Empty', 'Input', 'Popconfirm', 'Skeleton', 'Table', 'Tag', 'Typography'].map((n) => [n, n === 'Typography' ? { Text: 'Text', Paragraph: 'Paragraph' } : n])),
+    antd: Object.fromEntries(['Alert', 'Button', 'Empty', 'Input', 'Skeleton', 'Table', 'Tag', 'Typography'].map((n) => [n, n === 'Typography' ? { Text: 'Text', Paragraph: 'Paragraph' } : n])),
+    // 拒绝确认框迁到 wm.dialog 后，账号页经这个钩子打开它；这里只渲染「谁建的」列，不打开对话框
+    '../../cordis-shell/ShellContext': { useDialog: () => ({ show: () => {}, close: () => {} }) },
     '../../api': new Proxy({}, { get: () => () => { throw Error('HTTP is outside this fixture'); } }),
     '../../access-view': accessView,
   };

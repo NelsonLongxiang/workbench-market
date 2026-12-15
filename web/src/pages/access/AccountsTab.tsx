@@ -13,6 +13,8 @@ import {
   TEMP_PASSWORD_NOTE, USERNAME_HINT, accountActionProblem, accountOrigin, accountTags, accountsOf, accountsProblem, declineReasonOk, lastLoginLabel, usernameOk,
 } from '../../access-view';
 import type { LocalAccount, SourceResult, Tone } from '../../access-view';
+import { useDialog } from '../../cordis-shell/ShellContext';
+import type { AccountRejectParams } from './AccountRejectDialog';
 
 const TAG: Record<Tone, string> = { success: 'success', warning: 'warning', danger: 'error', default: 'default' };
 
@@ -48,6 +50,8 @@ export default function AccountsTab() {
   const [busy, setBusy] = useState<string | null>(null);
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const { show: showReject, close: closeReject } = useDialog<AccountRejectParams>('account-reject');
+  useEffect(() => () => closeReject(), [closeReject]);
 
   const reload = useCallback(() => setTick((n) => n + 1), []);
   useEffect(() => {
@@ -112,9 +116,8 @@ export default function AccountsTab() {
               <div className="wm-acc-ask-meta">自己注册 · 用户名 {a.username}</div>
               <div className="wm-acc-ask-ops">
                 <Button size="small" type="primary" loading={busy === `approve:${a.username}`} data-testid="acct-approve" onClick={() => act(`approve:${a.username}`, () => approveLocalAccount(a.username))}>核准</Button>
-                <Popconfirm title={`拒绝 ${a.username} 的注册？`} description="这个账号会被删掉，对方可以换个用户名重新注册。" okText="拒绝" okButtonProps={{ danger: true }} cancelText="算了" onConfirm={() => act(`reject:${a.username}`, () => rejectLocalAccount(a.username))}>
-                  <Button size="small" danger loading={busy === `reject:${a.username}`} data-testid="acct-reject">拒绝</Button>
-                </Popconfirm>
+                <Button size="small" danger loading={busy === `reject:${a.username}`} data-testid="acct-reject"
+                  onClick={() => showReject({ username: a.username, onConfirm: () => act(`reject:${a.username}`, () => rejectLocalAccount(a.username)) })}>拒绝</Button>
               </div>
             </div>
           ))}</div>
