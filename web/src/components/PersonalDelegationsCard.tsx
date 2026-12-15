@@ -1,8 +1,8 @@
 /** 设置页「代办委托」（#1107 D1）：把自己的一部分权限托给分给本人、标了助理的席位——列、签、撤。
  *  只认你本人的登录；这一片不发令牌（凭据怎么拿由裁定另定），所以页面上没有任何原文要存。
  *  候选席位来自 GET /api/teams/mine 里 assistant === true 的成员；这里只是页面插件，不碰 shell-registry（#1108 方案 A：换外壳时整页接手）。 */
-import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Modal, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Button, Card, Checkbox, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import { SafetyCertificateOutlined } from '@ant-design/icons';
 import { getMyTeams, listBenchViews } from '../api';
 import { issuePersonalDelegation, listPersonalDelegations, revokePersonalDelegation, type SourceResult } from '../personal-delegations-api';
@@ -10,6 +10,33 @@ import {
   SELF_ONLY_NOTE, actionProblem, benchesLabel, candidateSeats, dayChoices, delegationRowOf, delegationsOf, draftProblem, expiryLabel,
   issueBody, limitsOf, listProblem, needsBenches, newDraft, noSeatProblem, scopesLabel, scopesOf, seatLabel, stateNote, stateTag, type CandidateSeat, type DelegationDraft, type DelegationRow, type DelegationState,
 } from '../personal-delegations-view';
+
+import { useDialog } from '../cordis-shell/ShellContext';
+import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
+
+type RevokeParams = { seat: string; revoke: () => Promise<void> };
+
+export function PersonalDelegationRevokeDialog({ state, dialog }: { state: DialogState<RevokeParams>; dialog: RegisteredDialog<RevokeParams> }) {
+  return state.open && state.params ? <RevokeConfirmation {...state.params} close={dialog.close} /> : null;
+}
+
+function RevokeConfirmation({ seat, revoke, close }: RevokeParams & { close: () => void }) {
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  async function submit() {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    try { await revoke(); }
+    finally { close(); }
+  }
+  return <Modal open title="撤销这条委托？" okText="撤销" cancelText="算了" closable={false} maskClosable={false} keyboard={!busy}
+    confirmLoading={busy} cancelButtonProps={{ disabled: busy }} okButtonProps={{ danger: true, 'data-testid': 'pd-revoke-confirm' }}
+    onCancel={() => { if (!pending.current) close(); }} onOk={submit}>
+    <p>助理席位：{seat}</p>
+    <p>撤销后这个席位立刻失去你托给它的权限，不能恢复。</p>
+  </Modal>;
+}
 
 const TONE: Record<string, string> = { success: 'success', warning: 'warning', default: 'default' };
 /** 签成功的应答就是委托本身（服务端 viewOf）；读一行回来只为确认，不存 */
@@ -25,6 +52,9 @@ export default function PersonalDelegationsCard() {
   const [err, setErr] = useState<string | null>(null);
   /** 签没成的原因说在对话框里（对话框盖着卡片） */
   const [issueErr, setIssueErr] = useState<string | null>(null);
+  const revokeDialog = useDialog<RevokeParams>('personal-delegation-revoke');
+  const closeRevoke = revokeDialog.close;
+  useEffect(() => () => closeRevoke(), [closeRevoke]);
   const now = Date.now();
 
   const reload = () => { void listPersonalDelegations().then(setList); };
@@ -81,9 +111,8 @@ export default function PersonalDelegationsCard() {
     },
     {
       title: '', key: 'op', render: (_: unknown, x: { row: DelegationRow; status: DelegationState }) => x.status !== 'active' ? null : (
-        <Popconfirm title="撤销这条委托？" description="撤销后这个席位立刻失去你托给它的权限，不能恢复。" okText="撤销" cancelText="算了" okButtonProps={{ danger: true }} onConfirm={() => revoke(x.row)}>
-          <Button size="small" danger loading={busy === 'revoke:' + x.row.id} data-testid="pd-revoke">撤销</Button>
-        </Popconfirm>),
+        <Button size="small" danger loading={busy === 'revoke:' + x.row.id} data-testid="pd-revoke"
+          onClick={() => revokeDialog.show({ seat: x.row.seat, revoke: () => revoke(x.row) })}>撤销</Button>),
     },
   ];
 

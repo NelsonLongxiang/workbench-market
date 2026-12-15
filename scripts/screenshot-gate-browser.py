@@ -429,6 +429,12 @@ with sync_playwright() as p:
                     'personal_tokens': [{'id': 'shot-revoke', 'name': '合成演示令牌', 'scopes': [], 'benches': [],
                                          'created_at': 1796004000000, 'expires_at': 4102444800000}],
                 }) if route.request.method == 'GET' else route.abort())
+            if page['id'] == 'personal-delegation-revoke':
+                pg.route(re.compile(re.escape(BASE) + r'/api/person/delegations(?:/[^/?]+)?$'), lambda route: route.fulfill(json={
+                    'delegations': [{'id': 'shot-delegation', 'principal_id': 'synthetic', 'seat': '合成助理席位',
+                                     'scopes': [], 'benches': [], 'status': 'active',
+                                     'created_at': 1796004000000, 'expires_at': 4102444800000}],
+                }) if route.request.method == 'GET' else route.abort())
             if page['id'] == 'work-item-withdraw':
                 pg.route(BASE + '/api/work-items/wi-shot-withdraw', lambda route: route.fulfill(json={
                     'item': {'id': 'wi-shot-withdraw', 'title': '合成·待派事项', 'state': 'held',
