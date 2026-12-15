@@ -142,8 +142,9 @@ export default function McpGateways() {
     }
   }, []);
   useEffect(() => { void refreshProposals(); }, [refreshProposals]);
-  const [grantsOf, setGrantsOf] = useState<McpSession | null>(null);
-  const [grantSel, setGrantSel] = useState<string[]>([]);
+  const { show: showGrants, close: closeGrants } = useDialog<GrantEditorParams>('mcp-grants-editor');
+  useEffect(() => { if (!active) closeGrants(); }, [active, closeGrants]);
+  useEffect(() => () => closeGrants(), [closeGrants]);
   const [regTools, setRegTools] = useState<string[]>([]); // #grant-ux：活注册表（修硬编码 15 时代旧清单→未知名 400 根因）
   const [toolCat, setToolCat] = useState<Record<string, string>>({}); // 工具名 → read / write / admin
   const [exemptTools, setExemptTools] = useState<string[]>([]); // 免授权工具（任何会话都能调）
@@ -291,29 +292,7 @@ export default function McpGateways() {
     }
   };
 
-  const saveGrants = async () => {
-    if (!grantsOf) return;
-    setLoading(true);
-    try {
-      const r = await apiFetch(`/api/mcp/sessions/${grantsOf.id}/grants`, {
-        method: 'PUT',
-        body: JSON.stringify({ grants: grantSel }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j?.error ?? `HTTP ${r.status}`);
-      const saved: string[] = Array.isArray(j.grants) ? j.grants : grantSel;
-      message.success(`授权已整体替换（${saved.length} 个工具）`);
-      // #379：已下线的旧授权被剔除、所属上游暂不可达的旧授权被保留——都要让管理员看见
-      if (Array.isArray(j.dropped) && j.dropped.length) message.warning(`已剔除 ${j.dropped.length} 个已下线的工具：${j.dropped.join('、')}`, 8);
-      if (Array.isArray(j.kept_unavailable) && j.kept_unavailable.length) message.info(`保留 ${j.kept_unavailable.length} 个暂不可达上游的授权，上游恢复后生效：${j.kept_unavailable.join('、')}`, 8);
-      setGrantsOf(null);
-      reload();
-    } catch (e) {
-      message.error(`保存失败：${(e as Error).message}`);
-    } finally {
-      setLoading(false);
-    }
-  };
+
 
   const decide = async () => {
     if (!deciding) return;
@@ -439,7 +418,7 @@ export default function McpGateways() {
       title: '操作', valueType: 'option', width: 160, fixed: 'right',
       render: (_, s) => s.revoked_at ? <Typography.Text type="secondary" className="wm-caption">留审计</Typography.Text> : (
         <Space>
-          <Button size="small" onClick={() => { setGrantsOf(s); setGrantSel(s.grants); }}>grants</Button>
+          <Button size="small" data-testid="mcp-grants-edit" data-name={s.name} disabled={!active} onClick={() => showGrants({ grantsOf: s, regTools, toolCat, exemptTools, delegatedTools, scopableTools, wbNames, upstreams, onChanged: reload })}>grants</Button>
           {s.responsibility_kind === 'legacy' && <Button size="small" disabled={!active} onClick={() => {
             if (adminActive()) showResponsibility({ sessionId: s.id, onSaved: refreshProposals });
           }}>提议归属</Button>}
@@ -689,45 +668,7 @@ export default function McpGateways() {
         ]}
       />
 
-      <Modal
-        title={`授权编辑：${grantsOf?.name ?? ''}`}
-        open={!!grantsOf}
-        onOk={saveGrants}
-        onCancel={() => setGrantsOf(null)}
-        okText="整体替换"
-        width={520}
-      >
-        <Typography.Paragraph type="secondary" className="wm-caption">
-          勾选该会话可用的工具（整体替换语义；新会话为空=默认拒绝）。工具面共 {regTools.length + exemptTools.length + delegatedTools.length} 个{exemptTools.length ? `，其中 ${exemptTools.join(' / ')} 免授权、不用勾选` : ''}{delegatedTools.length ? `；${delegatedTools.join(' / ')} 只凭本人签的代办委托使用，这里授不了` : ''}。
-        </Typography.Paragraph>
-        {scopableTools.length > 0 && (
-          <Typography.Paragraph type="secondary" className="wm-caption">
-            {scopableTools.join(' / ')} 可只授权到某张台：选「工具 @ 台」项（可搜台名或 id）；选了不带 @ 的工具名则对所有台生效。
-          </Typography.Paragraph>
-        )}
-        {upstreams.some((u) => u.reachable === false) && (
-          <Typography.Paragraph type="warning" className="wm-caption">
-            上游 {upstreams.filter((u) => u.reachable === false).map((u) => u.prefix).join('、')} 暂不可达，其工具不在下拉里；会话已持有的这些授权保存时会保留，上游恢复后生效。
-          </Typography.Paragraph>
-        )}
-        <Select
-          mode="multiple"
-          className="wm-w-full"
-          placeholder="选择授权工具"
-          value={grantSel}
-          onChange={setGrantSel}
-          optionFilterProp="label"
-          options={(() => {
-            const scoped = scopableTools.flatMap((t) => wbNames.map((w) => ({ value: `${t}@${w.id}`, label: `${t} @ ${w.name}（台 ${w.id}）` })));
-            const known = new Set([...regTools, ...scoped.map((o) => o.value)]);
-            return [
-              ...regTools.map((t) => ({ value: t, label: CATEGORY[toolCat[t] ?? ''] ? `${t} · ${CATEGORY[toolCat[t]].label}` : t })),
-              ...scoped,
-              ...grantSel.filter((g) => !known.has(g)).map((g) => ({ value: g, label: formatUnavailableGrantLabel(g, grantsOf?.grants_view) })),
-            ];
-          })()}
-        />
-      </Modal>
+
 
       <Modal
         title={deciding ? `${deciding.action === 'approve' ? '批准' : '驳回'}申请 #${deciding.req.id}：${deciding.req.session_name ?? ''}` : ''}
@@ -753,5 +694,99 @@ export default function McpGateways() {
         ) : null}
       </Modal>
     </WmPage>
+  );
+}
+
+
+type GrantEditorParams = {
+  grantsOf: McpSession;
+  regTools: string[];
+  toolCat: Record<string, string>;
+  exemptTools: string[];
+  delegatedTools: string[];
+  scopableTools: string[];
+  wbNames: { id: number; name: string }[];
+  upstreams: McpUpstreamRow[];
+  onChanged: () => void;
+};
+
+export function McpGrantsEditorDialog({ state, dialog }: {
+  state: DialogState<GrantEditorParams>;
+  dialog: RegisteredDialog<GrantEditorParams>;
+}) {
+  if (!state.open || !state.params) return null;
+  return <GrantEditorForm key={state.params.grantsOf.id} {...state.params} onClose={dialog.close} />;
+}
+
+function GrantEditorForm({ grantsOf, regTools, toolCat, exemptTools, delegatedTools, scopableTools, wbNames, upstreams, onChanged, onClose }: GrantEditorParams & { onClose: () => void }) {
+  const { message } = App.useApp();
+  const [grantSel, setGrantSel] = useState(grantsOf.grants);
+  const [saving, setSaving] = useState(false);
+  const saveGrants = async () => {
+    if (!adminActive() || saving) return;
+    setSaving(true);
+    try {
+      const r = await apiFetch(`/api/mcp/sessions/${grantsOf.id}/grants`, {
+        method: 'PUT',
+        body: JSON.stringify({ grants: grantSel }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j?.error ?? `HTTP ${r.status}`);
+      const saved: string[] = Array.isArray(j.grants) ? j.grants : grantSel;
+      message.success(`授权已整体替换（${saved.length} 个工具）`);
+      // #379：已下线的旧授权被剔除、所属上游暂不可达的旧授权被保留——都要让管理员看见
+      if (Array.isArray(j.dropped) && j.dropped.length) message.warning(`已剔除 ${j.dropped.length} 个已下线的工具：${j.dropped.join('、')}`, 8);
+      if (Array.isArray(j.kept_unavailable) && j.kept_unavailable.length) message.info(`保留 ${j.kept_unavailable.length} 个暂不可达上游的授权，上游恢复后生效：${j.kept_unavailable.join('、')}`, 8);
+      onClose();
+      onChanged();
+    } catch (e) {
+      message.error(`保存失败：${(e as Error).message}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Modal
+      data-testid="mcp-grants-editor"
+      title={`授权编辑：${grantsOf?.name ?? ''}`}
+      open
+      onOk={saveGrants}
+      onCancel={onClose}
+      confirmLoading={saving}
+      okText="整体替换"
+      width={520}
+    >
+      <Typography.Paragraph type="secondary" className="wm-caption">
+        勾选该会话可用的工具（整体替换语义；新会话为空=默认拒绝）。工具面共 {regTools.length + exemptTools.length + delegatedTools.length} 个{exemptTools.length ? `，其中 ${exemptTools.join(' / ')} 免授权、不用勾选` : ''}{delegatedTools.length ? `；${delegatedTools.join(' / ')} 只凭本人签的代办委托使用，这里授不了` : ''}。
+      </Typography.Paragraph>
+      {scopableTools.length > 0 && (
+        <Typography.Paragraph type="secondary" className="wm-caption">
+          {scopableTools.join(' / ')} 可只授权到某张台：选「工具 @ 台」项（可搜台名或 id）；选了不带 @ 的工具名则对所有台生效。
+        </Typography.Paragraph>
+      )}
+      {upstreams.some((u) => u.reachable === false) && (
+        <Typography.Paragraph type="warning" className="wm-caption">
+          上游 {upstreams.filter((u) => u.reachable === false).map((u) => u.prefix).join('、')} 暂不可达，其工具不在下拉里；会话已持有的这些授权保存时会保留，上游恢复后生效。
+        </Typography.Paragraph>
+      )}
+      <Select
+        mode="multiple"
+        className="wm-w-full"
+        placeholder="选择授权工具"
+        data-testid="mcp-grants-editor-tools"
+        value={grantSel}
+        onChange={setGrantSel}
+        optionFilterProp="label"
+        options={(() => {
+          const scoped = scopableTools.flatMap((t) => wbNames.map((w) => ({ value: `${t}@${w.id}`, label: `${t} @ ${w.name}（台 ${w.id}）` })));
+          const known = new Set([...regTools, ...scoped.map((o) => o.value)]);
+          return [
+            ...regTools.map((t) => ({ value: t, label: CATEGORY[toolCat[t] ?? ''] ? `${t} · ${CATEGORY[toolCat[t]].label}` : t })),
+            ...scoped,
+            ...grantSel.filter((g) => !known.has(g)).map((g) => ({ value: g, label: formatUnavailableGrantLabel(g, grantsOf?.grants_view) })),
+          ];
+        })()}
+      />
+    </Modal>
   );
 }

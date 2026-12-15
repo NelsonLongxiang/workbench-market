@@ -33,7 +33,7 @@ export function loadScenes(directory = new URL('./screenshot-scenes/', import.me
     ids.add(scene.id);
     if (!text(scene.url) || !scene.url.startsWith('/') || scene.url.startsWith('//') || scene.url.includes('\\')) invalid('url');
     if (!layouts.includes(scene.layout)) invalid('layout');
-    for (const field of ['click', 'pre_click', 'expect']) {
+    for (const field of ['click', 'pre_click', 'expect', 'seed_mcp_session']) {
       if (Object.hasOwn(scene, field) && !text(scene[field])) invalid(field);
     }
     if (scene.click && !scene.expect) invalid('expect');

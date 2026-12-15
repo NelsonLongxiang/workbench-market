@@ -329,6 +329,37 @@ def check_vault_entry(pg, screenshot_fixture, viewport):
     assert pg.request.delete(BASE + '/api/vault/trash/' + entry_id, headers=headers).ok, '合成条目清理失败'
     print(f'  ✓ vault-entry-editor@{viewport} 真实隔离库新增、编辑、清除；撤权移除入口；失败标记未回显')
 
+
+def check_mcp_grants_editor(pg, viewport, session_name):
+    """授权编辑对话框的同页撤权：清掉管理口令后关窗、入口禁用；恢复后重开是空表单。与 mcp-responsibility 同一口径。"""
+    dialog = pg.locator('[role=dialog]').filter(has_text=f'授权编辑：{session_name}')
+    entry = pg.locator(f'[data-testid=mcp-grants-edit][data-name="{session_name}"]')
+    dialog.locator('[role=combobox]').wait_for(state='visible', timeout=SETTLE_MS)
+    pg.get_by_test_id('wm-me').evaluate('(button) => button.click()', timeout=4000)
+    pg.locator('.wm-me-pop button').filter(has_text='口令已设').evaluate('(button) => button.click()', timeout=4000)
+    token_input = pg.get_by_placeholder('ADMIN_TOKEN（仅本页；刷新或在本标签页跳出后需重输）')
+    token_input.evaluate("""(input) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    }""")
+    pg.locator('.ant-popover').filter(has=token_input).locator('button').filter(has_text=re.compile(r'^保\s*存$')).evaluate('(button) => button.click()', timeout=4000)
+    dialog.wait_for(state='hidden', timeout=SETTLE_MS)
+    # 撤权后入口必为禁用（按钮仍在，只是不可点）；不再用「或」放宽。
+    entry.first.wait_for(state='visible', timeout=SETTLE_MS)
+    assert entry.first.is_disabled(), '撤权应关闭弹窗并禁用入口'
+    if pg.get_by_test_id('wm-me').get_attribute('aria-expanded') == 'true':
+        pg.get_by_test_id('wm-me').evaluate('(button) => button.click()', timeout=4000)
+    pg.get_by_placeholder('管理员口令（有管理员授予的站内账号登录后免输）').fill(cfg['admin_token'])
+    pg.get_by_role('button', name=re.compile(r'^载\s*入$')).click()
+    entry.first.wait_for(state='visible', timeout=SETTLE_MS)
+    entry.first.click()
+    dialog.wait_for(state='visible', timeout=SETTLE_MS)
+    assert dialog.locator('[role=combobox]:visible').count() >= 1, '恢复后重开应能看到工具选择'
+    dialog.get_by_role('button', name=re.compile(r'^取\s*消$')).click()
+    dialog.wait_for(state='hidden', timeout=SETTLE_MS)
+    print(f'  ✓ mcp-grants-editor@{viewport} 同页撤权关窗、禁用入口、恢复后重开')
+
+
 unsettled, errors_seen, index = [], [], []
 with sync_playwright() as p:
     # 渲染噪声开关：圆角抗锯齿、字体亚像素定位、LCD 文字、GPU 光栅化在两次运行之间会差几个像素。两边（基线与候选）用同一组开关，所以不影响「有没有变」的判断。
@@ -340,10 +371,15 @@ with sync_playwright() as p:
         if admin: c.add_init_script('try { sessionStorage.setItem("wm-admin-token", %s) } catch (e) {}' % json.dumps(cfg['admin_token']))
         c.route('**/*', only_self)
         return c
-    for vp in cfg['viewports']:
+    ordinary = [page for page in cfg['pages'] if not page.get('seed_mcp_session')]
+    seeded_pages = [page for page in cfg['pages'] if page.get('seed_mcp_session')]
+    # Both viewports must finish ordinary scenes before a fixture writes to the shared database.
+    batches = [(vp, pages) for pages in (ordinary, seeded_pages) if pages for vp in cfg['viewports']]
+    seeded_names = set()
+    for vp, pages in batches:
         # admin: false 的页另开一个不带管理口令的上下文：本标签页存着口令时 GoFrame 不内嵌（#292 M4），带口令截到的是「暂不内嵌」提示
         with_admin, no_admin = new_ctx(vp, True), new_ctx(vp, False)
-        for page in cfg['pages']:
+        for page in pages:
             ctx = no_admin if page.get('admin') is False else with_admin
             if page.get('person'):  # 业务会话：视图台入口按业务身份判权（见 scripts/lib/screenshot-gate.mjs 的 PAGES）
                 ck_name, ck_value = cfg['person_cookie'].split('=', 1)
@@ -382,6 +418,12 @@ with sync_playwright() as p:
             if team is not None:  # 两个席位场景共用：拦截名单接口，收回与分配入口才会渲染
                 pg.route(BASE + '/api/teams', lambda route: route.fulfill(json={
                     'departments': [{'id': 'fixture', 'name': '合成部门', 'teams': [team]}]}))
+            session_name = page.get('seed_mcp_session')
+            if session_name and session_name not in seeded_names:
+                seeded = ctx.request.post(BASE + '/api/mcp/sessions', headers={'x-admin-token': cfg['admin_token'], 'sec-fetch-site': 'same-origin'}, data={'name': session_name})
+                if not seeded.ok:
+                    raise RuntimeError('seed mcp session failed: HTTP %s' % seeded.status)
+                seeded_names.add(session_name)
             pg.goto(BASE + fill(page['url']), wait_until='load')
             pg.wait_for_timeout(500)
             try: pg.wait_for_function(SETTLED, timeout=SETTLE_MS)
@@ -390,6 +432,8 @@ with sync_playwright() as p:
                 print('  ! 没画完（%d 毫秒内转圈或骨架屏未退）：%s@%s' % (SETTLE_MS, page['id'], vp['id']))
             if page.get('pre_click'):
                 pg.locator(page['pre_click']).click()
+            if page['id'] == 'mcp-grants-editor':
+                pg.locator('[data-testid=mcp-grants-edit]').first.wait_for(state='visible')
             if page.get('click'):  # 对话框这类「点了才出现」的画面：截前点一下，等它画完（弹窗有展开动画）
                 pg.locator(page['click']).first.click()
                 pg.wait_for_timeout(900)
@@ -433,6 +477,11 @@ with sync_playwright() as p:
                     password = pg.get_by_role('dialog').locator('input[type=password]').first
                     assert password.input_value() == '', '凭据截图只能使用空白表单'
                 pg.screenshot(path=os.path.join(OUT, name), **options)
+                if page['id'] == 'mcp-grants-editor' and cfg.get('verify_mcp_responsibility'):
+                    try: check_mcp_grants_editor(pg, vp['id'], session_name)
+                    except Exception as e:
+                        unsettled.append(name)
+                        print(f'  ! {name} 授权编辑浏览器断言失败：{e}')
             if is_mcp_responsibility and cfg.get('verify_mcp_responsibility'):
                 try: check_mcp_responsibility(pg, page['expect'], posts, vp['id'])
                 except Exception as e:
