@@ -1,0 +1,7 @@
+{
+  "id": "account-reject",
+  "url": "/access?tab=accounts",
+  "layout": "shell",
+  "click": "[data-testid=acct-reject]",
+  "expect": "[role=dialog]:visible [data-testid=acct-reject-submit]"
+}

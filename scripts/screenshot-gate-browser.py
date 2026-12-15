@@ -443,6 +443,11 @@ with sync_playwright() as p:
                     'can_withdraw_delegated': True, 'log': [], 'messages': [],
                 }) if route.request.method == 'GET' else route.abort())
                 pg.route(BASE + '/api/work-items/wi-shot-withdraw/withdraw', lambda route: route.abort())
+            if page['id'] == 'account-reject':
+                pg.route(BASE + '/api/local-accounts', lambda route: route.fulfill(json={
+                    'accounts': [{'username': 'shot-signup', 'display_name': '合成注册者', 'pending': True}],
+                }) if route.request.method == 'GET' else route.abort())
+                pg.route(BASE + '/api/local-accounts/shot-signup/reject', lambda route: route.abort())
             password_change_logs = []
             if page['id'] == 'password-change':
                 pg.on('console', lambda message: password_change_logs.append(message.text))
