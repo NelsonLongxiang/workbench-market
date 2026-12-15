@@ -1,0 +1,7 @@
+{
+  "id": "mcp-responsibility-confirm",
+  "url": "/mcp-gateways",
+  "layout": "shell",
+  "click": "[data-testid=mcp-responsibility-confirm-open]",
+  "expect": "[role=dialog]:visible [data-testid=mcp-responsibility-confirm-submit]"
+}

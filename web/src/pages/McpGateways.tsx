@@ -3,6 +3,7 @@ import { useDialog } from '../cordis-shell/ShellContext.tsx';
 import type { McpSessionRevokeParams } from '../components/McpSessionRevokeDialog.tsx';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan.ts';
 import BenchMcpRequests from './BenchMcpRequests';
+import type { ResponsibilityConfirmParams } from './mcp/McpResponsibilityConfirmDialog';
 import { Link } from 'react-router-dom';
 import { Alert, App, Button, Collapse, Empty, Input, Modal, Popconfirm, Popover, Select, Space, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { KeyOutlined, PlusOutlined } from '@ant-design/icons';
@@ -278,6 +279,8 @@ export default function McpGateways() {
   useLayoutEffect(() => {
     if (!active) closeResponsibility();
   }, [active, closeResponsibility]);
+  const { show: showResponsibilityConfirm, close: closeResponsibilityConfirm } = useDialog<ResponsibilityConfirmParams>('mcp-responsibility-confirm');
+  useLayoutEffect(() => closeResponsibilityConfirm, [closeResponsibilityConfirm]);
   useLayoutEffect(() => { if (!active) closeRevoke(); }, [active, closeRevoke]);
   useLayoutEffect(() => closeRevoke, [closeRevoke]);
 
@@ -487,9 +490,8 @@ export default function McpGateways() {
           {proposals.map(p => (
             <Space key={p.id}>
               <Typography.Text>{p.session} · 由 {p.proposed_by} 提议</Typography.Text>
-              <Popconfirm title="确认担任这个会话的责任人？" onConfirm={() => confirmResponsibility(p.id)}>
-                <Button loading={confirming === p.id}>确认归属</Button>
-              </Popconfirm>
+              <Button loading={confirming === p.id} data-testid="mcp-responsibility-confirm-open"
+                onClick={() => showResponsibilityConfirm({ id: p.id, session: p.session, onConfirm: () => confirmResponsibility(p.id) })}>确认归属</Button>
             </Space>
           ))}
         </Space>
