@@ -26,7 +26,8 @@ def api(path, body=None):
     if body is not None: h['content-type'] = 'application/json'; data = json.dumps(body).encode()
     return json.loads(urllib.request.urlopen(urllib.request.Request(B + path, headers=h, data=data)).read().decode())
 def row_of(section, write_id):
-    return section.locator('tr', has=section.page.get_by_test_id('write-id', exact=True).filter(has_text=f"#{write_id}")).first
+    """这一批次所在的那一行：按批次号文本找 write-id，再取它所在的 tr"""
+    return section.locator('[data-testid=write-id]').filter(has_text=f"#{write_id}").locator('xpath=ancestor::tr').first
 
 with sync_playwright() as p:
     b = p.chromium.launch()
@@ -42,10 +43,10 @@ with sync_playwright() as p:
     expect(section.get_by_test_id('writes-table')).to_be_visible()
     expect(section.get_by_test_id('write-undo').first).to_be_visible()
     ids = section.locator('[data-testid=write-id]').all_inner_texts()
-    check('只列这个数据集的批次、新的在前', ids[0] == f"#{cfg['write_other']}" and ids.index(f"#{cfg['write_mine']}") < ids.index(f"#{cfg['write_seed']}"), ids)
-    seed = section.locator('[data-testid=write-id]', exact=True).filter(has_text=f"#{cfg['write_seed']}").locator('xpath=ancestor::tr')
+    check('只列这个数据集的批次、新的在前（我的批次后写，在最上；别人的批次先写，在其下）', ids[0] == f"#{cfg['write_mine']}" and ids.index(f"#{cfg['write_mine']}") < ids.index(f"#{cfg['write_other']}"), ids)
+    seed = row_of(section, cfg['write_seed'])
     check('每行有方式、行数、提交人、时间', '追加' in seed.inner_text() and cfg['actor_alpha'] in seed.inner_text(), seed.inner_text())
-    other = section.locator('[data-testid=write-id]', exact=True).filter(has_text=f"#{cfg['write_other']}").locator('xpath=ancestor::tr')
+    other = row_of(section, cfg['write_other'])
     check('别人的批次没有按钮、写明只有台管理员能撤', other.get_by_test_id('write-undo').count() == 0 and other.get_by_test_id('write-undo-blocked').get_attribute('data-why') == 'other' and '别人提交的批次' in pg.inner_text('body'), other.inner_text())
     check('能撤的批次有「撤销本批」按钮', seed.get_by_test_id('write-undo').count() == 1)
 
@@ -70,9 +71,9 @@ with sync_playwright() as p:
     check('只发一次 POST …/writes/:id/undo', len(posts) == 1 and posts[0].endswith(f"/writes/{cfg['write_seed']}/undo"), posts)
     check('请求不带管理口令与 Authorization', all('x-admin-token' not in k.lower() and 'authorization' not in k.lower() for h in heads for k in h), heads)
     pg.wait_for_function("(id) => document.querySelector('[data-testid=writes-table] [data-testid=write-id]')?.textContent === '#' + id", arg=int(cfg['write_seed']) + 1)
-    top = section.locator('[data-testid=write-id]', exact=True).filter(has_text=f"#{int(cfg['write_seed']) + 1}").locator('xpath=ancestor::tr')
+    top = row_of(section, int(cfg['write_seed']) + 1)
     check('清单刷新：新出的撤销批次在最上面、标「不可撤」', '撤销批次' in top.inner_text() and top.get_by_test_id('write-undo-blocked').get_attribute('data-why') == 'op', top.inner_text())
-    seed = section.locator('[data-testid=write-id]', exact=True).filter(has_text=f"#{cfg['write_seed']}").locator('xpath=ancestor::tr')
+    seed = row_of(section, cfg['write_seed'])
     check('撤过的那批标「已撤销」、按钮没了', '已撤销' in seed.inner_text() and seed.get_by_test_id('write-undo').count() == 0, seed.inner_text())
     check('撤过的那批写明撤了哪一批、当时的理由', f"撤销了批次 #{cfg['write_seed']}" in top.inner_text() and '写错了，整批撤回' in top.inner_text(), top.inner_text())
     shot(pg, 'dataset-undo-after')
