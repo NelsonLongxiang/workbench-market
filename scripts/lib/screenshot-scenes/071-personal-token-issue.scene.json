@@ -1,0 +1,8 @@
+{
+  "id": "personal-token-issue",
+  "url": "/settings",
+  "layout": "shell",
+  "person": true,
+  "click": "[data-testid=pt-new]",
+  "expect": "[role=dialog]:visible [data-testid=pt-draft-name]"
+}

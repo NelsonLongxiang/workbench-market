@@ -355,6 +355,10 @@ with sync_playwright() as p:
             vault_fixture = vault_entry_screenshot_fixture(pg) if is_vault_entry else None
             is_mcp_responsibility = page['id'] == 'mcp-responsibility'
             posts = mcp_responsibility_fixture(pg) if is_mcp_responsibility else []
+            if page['id'] == 'personal-token-issue':
+                # Capture an empty form. Issuance and one-time display use the real service in personal-tokens-browser.py.
+                pg.route(BASE + '/api/owner/personal-tokens', lambda route: route.fulfill(
+                    json={'personal_tokens': []}) if route.request.method == 'GET' else route.abort())
             if page.get('mcp_decision_fixture'):
                 # Stable read-only fixture shared by the baseline and candidate captures.
                 pg.route(BASE + '/api/bench-views/' + cfg['bench'] + '/mcp-grants', lambda route: route.fulfill(json={

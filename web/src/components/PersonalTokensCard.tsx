@@ -1,31 +1,48 @@
 /** 设置页「个人令牌」（#1063）：签发（名字、能做的事、台、有效期）、原文只显示一次、清单看最近使用、撤销。
  *  原文只放在这个组件的状态里：不进地址、不进本地存储、不打日志；点「我已保存」或离开页面就没了。 */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Checkbox, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd';
 import { KeyOutlined } from '@ant-design/icons';
 import { listBenchViews } from '../api';
 import { issuePersonalToken, listPersonalTokens, revokePersonalToken, type SourceResult } from '../personal-tokens-api';
 import {
   ASSISTANT_NOTE, HTTPS_GUIDANCE, NAME_HINT, NAME_MAX, ONE_TIME_NOTE, SCOPE_NOTE, limitsOf, scopesOf, actionProblem, benchesLabel, draftProblem, expiryLabel, issueBody, issuedOf, lastUsedLabel, listProblem,
-  needsBench, newDraft, scopesLabel, stateTag, tokenState, tokensOf, type TokenDraft, type TokenRow,
+  needsBench, newDraft, scopesLabel, stateTag, tokenState, tokensOf, type Limits, type ScopeDef, type TokenRow,
 } from '../personal-tokens-view';
+import { useDialog } from '../cordis-shell/ShellContext';
+import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
+
+type BenchOption = { slug: string; title: string };
+type IssueParams = {
+  benches: BenchOption[] | null;
+  scopes: ScopeDef[];
+  limits: Limits;
+  issuing: boolean;
+  requestIssue: (body: object) => Promise<SourceResult | undefined>;
+  onIssued: (name: string, token: string) => void;
+};
 
 const TONE: Record<string, string> = { success: 'success', warning: 'warning', default: 'default' };
 
 export default function PersonalTokensCard() {
   const [list, setList] = useState<SourceResult | null>(null);
-  const [benches, setBenches] = useState<{ slug: string; title: string }[] | null>(null);
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<TokenDraft>(newDraft);
+  const [benches, setBenches] = useState<BenchOption[] | null>(null);
+  const { open, params, show, close, update } = useDialog<IssueParams>('personal-token-issue');
   const [busy, setBusy] = useState<string | null>(null);
+  const [issuing, setIssuing] = useState(false);
+  const issueInFlight = useRef(false);
   const [err, setErr] = useState<string | null>(null);
-  /** 签发没成的原因：说在对话框里（对话框盖着卡片，说在卡片上的人看不见） */
-  const [issueErr, setIssueErr] = useState<string | null>(null);
   const [fresh, setFresh] = useState<{ name: string; token: string } | null>(null);
   const now = Date.now();
 
   const reload = () => { void listPersonalTokens().then(setList); };
   useEffect(reload, []);
+  useEffect(() => () => close(), [close]);
+  useEffect(() => {
+    if (open && params && (params.benches !== benches || params.issuing !== issuing)) {
+      update({ ...params, benches, issuing });
+    }
+  }, [open, params, benches, issuing, update]);
   useEffect(() => {
     if (!open || benches) return;
     void listBenchViews().then((r) => {
@@ -40,18 +57,23 @@ export default function PersonalTokensCard() {
   const problem = listProblem(list);
   const scopes = useMemo(() => scopesOf(list?.body), [list]);
   const limits = useMemo(() => limitsOf(list?.body), [list]);
-  const draftErr = draftProblem(draft, limits);
-
-  const issue = async () => {
-    if (draftErr) return;
-    setBusy('issue'); setIssueErr(null);
-    const r = await issuePersonalToken(issueBody(draft, scopes));
-    setBusy(null);
-    const bad = actionProblem(r);
-    const got = bad ? null : issuedOf(r.body);
-    if (!got) { setIssueErr(bad ?? '签发的应答里没有令牌，没签成；请重试。'); return; }
-    setFresh({ name: draft.name.trim(), token: got.token });
-    setOpen(false); setDraft(newDraft(limits)); reload();
+  const requestIssue = async (body: object) => {
+    if (issueInFlight.current) return;
+    issueInFlight.current = true;
+    setIssuing(true);
+    try {
+      return await issuePersonalToken(body);
+    } finally {
+      issueInFlight.current = false;
+      setIssuing(false);
+    }
+  };
+  const openIssue = () => {
+    setErr(null);
+    show({ benches, limits, scopes, issuing, requestIssue, onIssued: (name, token) => {
+      setFresh({ name, token });
+      reload();
+    } });
   };
   const revoke = async (t: TokenRow) => {
     setBusy('revoke:' + t.id); setErr(null);
@@ -77,7 +99,7 @@ export default function PersonalTokensCard() {
 
   return (
     <Card title={<span><KeyOutlined /> 个人令牌</span>} className="wm-w-full wm-pt-card" data-testid="pt-card"
-      extra={ok ? <Button type="primary" size="small" data-testid="pt-new" onClick={() => { setErr(null); setIssueErr(null); setDraft(newDraft(limits)); setOpen(true); }}>签发令牌</Button> : null}>
+      extra={ok ? <Button type="primary" size="small" data-testid="pt-new" onClick={openIssue}>签发令牌</Button> : null}>
       <Typography.Paragraph type="secondary">在终端里用属主身份办事（wm user …），不借已登录的浏览器。{SCOPE_NOTE}</Typography.Paragraph>
       {problem?.text !== HTTPS_GUIDANCE && <Typography.Paragraph type="secondary" data-testid="pt-https-note">{HTTPS_GUIDANCE}</Typography.Paragraph>}
       {fresh && (
@@ -89,25 +111,62 @@ export default function PersonalTokensCard() {
       {err && <Alert className="wm-acc-alert" type="warning" showIcon closable message={err} onClose={() => setErr(null)} data-testid="pt-err" />}
       {problem ? <Alert type={problem.type} showIcon message={problem.text} data-testid="pt-problem" />
         : <Table rowKey="id" size="small" loading={!list} dataSource={tokens} columns={columns} pagination={false} locale={{ emptyText: '还没有签过个人令牌' }} data-testid="pt-list" />}
-      <Modal open={open} title="签发个人令牌" okText="签发" cancelText="算了" onCancel={() => setOpen(false)} onOk={issue} destroyOnClose
-        okButtonProps={{ disabled: !!draftErr, loading: busy === 'issue', 'data-testid': 'pt-issue' }}>
-        <Space direction="vertical" className="wm-w-full">
-          {issueErr && <Alert type="warning" showIcon message={issueErr} data-testid="pt-issue-err" />}
-          <span>名字</span>
-          <Input data-testid="pt-draft-name" value={draft.name} maxLength={NAME_MAX} placeholder={NAME_HINT} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-          <span>能做的事</span>
-          <Checkbox.Group data-testid="pt-draft-scopes" value={draft.scopes} onChange={(v) => setDraft({ ...draft, scopes: v as string[] })}
-            options={scopes.map((s) => ({ value: s.key, label: s.description ? s.label + '（' + s.description + '）' : s.label }))} />
-          <span>台</span>
-          <Select mode="multiple" className="wm-w-full" data-testid="pt-draft-benches" loading={!benches} value={draft.benches}
-            placeholder={needsBench(draft.scopes) ? '选台（按台的作用域必选）' : '只有报告维度时可以不选台'} onChange={(v) => setDraft({ ...draft, benches: v })} options={(benches ?? []).map((b) => ({ value: b.slug, label: b.title }))} />
-          <span>有效期（天，{limits.minDays}～{limits.maxDays}）</span>
-          <InputNumber data-testid="pt-draft-days" min={limits.minDays} max={limits.maxDays} precision={0} value={draft.days} onChange={(v) => setDraft({ ...draft, days: typeof v === 'number' ? v : 0 })} />
-          <Checkbox data-testid="pt-draft-assistant" checked={draft.assistant} onChange={(e) => setDraft({ ...draft, assistant: e.target.checked })}>交给团队助理代办</Checkbox>
-          {draft.assistant && <Typography.Text type="secondary" data-testid="pt-draft-assistant-note">{ASSISTANT_NOTE}</Typography.Text>}
-          {draftErr && <Typography.Text type="secondary" data-testid="pt-draft-problem">{draftErr}</Typography.Text>}
-        </Space>
-      </Modal>
     </Card>
+  );
+}
+
+export function PersonalTokenIssueDialog({ state, dialog }: {
+  state: DialogState<IssueParams>;
+  dialog: RegisteredDialog<IssueParams>;
+}) {
+  if (!state.open || !state.params) return null;
+  return <PersonalTokenIssueForm {...state.params} onClose={dialog.close} />;
+}
+
+function PersonalTokenIssueForm({ benches, scopes, limits, issuing, requestIssue, onIssued, onClose }: IssueParams & { onClose: () => void }) {
+  const [draft, setDraft] = useState(() => newDraft(limits));
+  const [issueErr, setIssueErr] = useState<string | null>(null);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const draftErr = draftProblem(draft, limits);
+
+  const issue = async () => {
+    if (draftErr || issuing) return;
+    setIssueErr(null);
+    const r = await requestIssue(issueBody(draft, scopes));
+    if (!r) return;
+    const bad = actionProblem(r);
+    const got = bad ? null : issuedOf(r.body);
+    if (mounted.current) {
+      if (got) onClose();
+      else setIssueErr(bad ?? '签发的应答里没有令牌，没签成；请重试。');
+    }
+    // 保持一次性原文在设置页卡片的局部状态，关闭后迟到的成功回包也不写入对话框句柄。
+    if (got) onIssued(draft.name.trim(), got.token);
+  };
+
+  return (
+    <Modal open title="签发个人令牌" okText="签发" cancelText="算了" onCancel={onClose} onOk={issue} destroyOnClose
+      okButtonProps={{ disabled: !!draftErr, loading: issuing, 'data-testid': 'pt-issue' }}>
+      <Space direction="vertical" className="wm-w-full">
+        {issueErr && <Alert type="warning" showIcon message={issueErr} data-testid="pt-issue-err" />}
+        <span>名字</span>
+        <Input data-testid="pt-draft-name" value={draft.name} maxLength={NAME_MAX} placeholder={NAME_HINT} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        <span>能做的事</span>
+        <Checkbox.Group data-testid="pt-draft-scopes" value={draft.scopes} onChange={(v) => setDraft({ ...draft, scopes: v as string[] })}
+          options={scopes.map((s) => ({ value: s.key, label: s.description ? s.label + '（' + s.description + '）' : s.label }))} />
+        <span>台</span>
+        <Select mode="multiple" className="wm-w-full" data-testid="pt-draft-benches" loading={!benches} value={draft.benches}
+          placeholder={needsBench(draft.scopes) ? '选台（按台的作用域必选）' : '只有报告维度时可以不选台'} onChange={(v) => setDraft({ ...draft, benches: v })} options={(benches ?? []).map((b) => ({ value: b.slug, label: b.title }))} />
+        <span>有效期（天，{limits.minDays}～{limits.maxDays}）</span>
+        <InputNumber data-testid="pt-draft-days" min={limits.minDays} max={limits.maxDays} precision={0} value={draft.days} onChange={(v) => setDraft({ ...draft, days: typeof v === 'number' ? v : 0 })} />
+        <Checkbox data-testid="pt-draft-assistant" checked={draft.assistant} onChange={(e) => setDraft({ ...draft, assistant: e.target.checked })}>交给团队助理代办</Checkbox>
+        {draft.assistant && <Typography.Text type="secondary" data-testid="pt-draft-assistant-note">{ASSISTANT_NOTE}</Typography.Text>}
+        {draftErr && <Typography.Text type="secondary" data-testid="pt-draft-problem">{draftErr}</Typography.Text>}
+      </Space>
+    </Modal>
   );
 }
