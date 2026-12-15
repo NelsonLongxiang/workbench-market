@@ -224,7 +224,7 @@ export default function Market() {
         <RowActions
           primary={[
             <Link key="use" to={`/use/${w.id}`}><Button size="small" type="link" icon={<RightOutlined />}>使用</Button></Link>,
-            <Button key="edit" size="small" type="link" onClick={() => openForm({ initial: w })}>编辑</Button>,
+            <Button key="edit" size="small" type="link" data-testid="workbench-form-edit" onClick={() => openForm({ initial: w })}>编辑</Button>,
           ]}
           more={[
             { key: 'check', label: '检测', icon: <ThunderboltOutlined />, onClick: () => checkOne(w.id) },
@@ -258,6 +258,7 @@ export default function Market() {
         <Button
           type="primary"
           icon={<PlusOutlined />}
+          data-testid="workbench-form-create"
           onClick={() => openForm()}
         >
           新增工作台
