@@ -50,7 +50,51 @@ function peopleOf(body: unknown): Person[] {
   }).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
 }
 
-type AssignMode = 'assign' | 'reassign';
+type AssignParams = { mode: 'assign' | 'reassign'; team: TeamT; member: Member; onDone?: () => void };
+
+export function TeamSeatAssignDialog({ state, dialog }: { state: DialogState<AssignParams>; dialog: RegisteredDialog<AssignParams> }) {
+  if (!state.open || !state.params) return null;
+  return <TeamAssignForm {...state.params} key={state.params.member.seat_id || state.params.member.seat} onClose={dialog.close} />;
+}
+
+/** 分配/改派表单：#1108 按文件独立注册的对话框，降为只读时由外壳关闭（同页降权不残留已打开的弹窗） */
+function TeamAssignForm({ mode, team: t, member: m, onDone, onClose }: AssignParams & { onClose: () => void }) {
+  const { message } = App.useApp();
+  const [to, setTo] = useState<string | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const name = memberLabel(m);
+  const holder = m.assigned_to ? personName(m.assigned_to) : '';
+  const options = assigneeOptions(t, m);
+  const toName = options.find((o) => o.value === to)?.label ?? '';
+  const close = onClose;
+  const finish = (kind: 'success' | 'info', text: string) => { close(); void message.open({ type: kind, content: text, duration: 3 }); onDone?.(); };
+  const submit = async () => {
+    if (!t || !mode) return;
+    setBusy(true); setErr(null);
+    if (!to) { setBusy(false); return; }
+    const r = mode === 'reassign' ? await reassignTeamSeat(t.host, t.team, m.seat, m.seat_id, to) : await assignTeamSeat(t.host, t.team, m.seat, m.seat_id, to);
+    const p = actionProblem(r);
+    setBusy(false);
+    if (p) setErr(p); else { const d = assignDoneText(mode, name, toName, r); finish(d.kind, d.text); }
+  };
+  return (
+    <Modal
+      open title={mode === 'reassign' ? `把「${name}」改派给谁` : `把「${name}」分配给谁`} onCancel={busy ? undefined : onClose} onOk={submit} destroyOnClose
+      okText={mode === 'reassign' ? '改派' : '分配'} cancelText="算了" confirmLoading={busy}
+      okButtonProps={{ disabled: !to, 'data-testid': 'team-assign-confirm', ...NO_SPACE } as ButtonProps} cancelButtonProps={{ disabled: busy, ...NO_SPACE } as ButtonProps}
+    >
+      <div className="wm-team-assign-body" data-testid="team-assign-form">
+        {mode === 'reassign' && <p className="wm-team-hint" data-testid="team-reassign-hint">{reassignHintText(holder)}</p>}
+        {options.length > 0
+          ? <Select placeholder={mode === 'reassign' ? '改派给谁' : '分给谁'} value={to} onChange={setTo} options={options} showSearch optionFilterProp="label" data-testid="team-assign-to" className="wm-team-assign-select" />
+          : <span className="wm-team-hint" data-testid="team-assign-nobody">{mode === 'reassign' ? '目前没有其他可改派的人。' : '目前没有可分配的人。'}</span>}
+        {err && <Alert className="wm-team-err" type="warning" showIcon message={err} data-testid="team-assign-err" />}
+      </div>
+    </Modal>
+  );
+}
+
 const NO_SPACE = { autoInsertSpace: false } as const;
 
 function SeatSessionEntry({ target, name }: { target: SeatTarget; name: string }) {
@@ -77,17 +121,14 @@ function MemberCard({ m, chief, t, onDone, mine, assistantDisabled, onAssistantD
   const asstOps = assistantOps(t, m, mine, chief, assistantDisabled);
   const markLabel = assistantMarkLabel(m, mine);
   const forOther = markLabel !== '设为我的助理';
-  const [mode, setMode] = useState<AssignMode | null>(null);
-  const [to, setTo] = useState<string | undefined>();
-  const [busy, setBusy] = useState(false);
+  const { show: showAssign, close: closeAssign } = useDialog<AssignParams>('team-seat-assign');
+  // 分配权由服务端 can_assign 判：团队负责人、管理层以登录身份持有，不要求另持管理口令。
+  const canAssign = ops.assign || ops.reassign || ops.unassign;
+  useEffect(() => { if (!canAssign) closeAssign(); }, [canAssign, closeAssign]);
+  const openAssign = (mode: 'assign' | 'reassign') => showAssign({ mode, team: t, member: m, onDone });
   const [asstBusy, setAsstBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
   const name = memberLabel(m);
   const holder = m.assigned_to ? personName(m.assigned_to) : '';
-  const options = t && (mode === 'assign' || mode === 'reassign') ? assigneeOptions(t, m) : [];
-  const toName = options.find((o) => o.value === to)?.label ?? '';
-  const close = () => { setMode(null); setTo(undefined); setErr(null); };
-  const finish = (kind: 'success' | 'info', text: string) => { close(); void message.open({ type: kind, content: text, duration: 3 }); onDone?.(); };
   const toggleAssistant = async (next: boolean) => {
     setAsstBusy(true);
     const r = await setTeamSeatAssistant(t.host, t.team, m.seat, m.seat_id, next);
@@ -106,16 +147,6 @@ function MemberCard({ m, chief, t, onDone, mine, assistantDisabled, onAssistantD
     void message.open({ type: d.kind, content: d.text, duration: 3 });
     onDone?.();
   };
-  const submit = async () => {
-    if (!t || !mode) return;
-    setBusy(true); setErr(null);
-    if (!to) { setBusy(false); return; }
-    const r = mode === 'reassign' ? await reassignTeamSeat(t.host, t.team, m.seat, m.seat_id, to) : await assignTeamSeat(t.host, t.team, m.seat, m.seat_id, to);
-    const p = actionProblem(r);
-    setBusy(false);
-    if (p) setErr(p); else { const d = assignDoneText(mode, name, toName, r); finish(d.kind, d.text); }
-  };
-  const picking = mode === 'assign' || mode === 'reassign';
   return (
     <div className="wm-team-member" data-testid={chief ? 'team-router' : 'team-member'}>
       <div className="wm-team-member-head">
@@ -145,25 +176,11 @@ function MemberCard({ m, chief, t, onDone, mine, assistantDisabled, onAssistantD
               <Button size="small" loading={asstBusy} onClick={() => { void toggleAssistant(true); }} data-testid="team-assistant-mark" {...NO_SPACE}>{markLabel}</Button>
             )
           )}
-          {ops.assign && <Button size="small" onClick={() => setMode('assign')} data-testid="team-assign-open" {...NO_SPACE}>分配给…</Button>}
-          {ops.reassign && <Button size="small" onClick={() => setMode('reassign')} data-testid="team-reassign-open" {...NO_SPACE}>改派</Button>}
+          {ops.assign && <Button size="small" onClick={() => openAssign('assign')} data-testid="team-assign-open" {...NO_SPACE}>分配给…</Button>}
+          {ops.reassign && <Button size="small" onClick={() => openAssign('reassign')} data-testid="team-reassign-open" {...NO_SPACE}>改派</Button>}
           {ops.unassign && <Button size="small" danger onClick={() => showUnassign({ t, m, name, holder, onDone })} data-testid="team-unassign-open" {...NO_SPACE}>收回</Button>}
         </div>
       )}
-      <Modal
-        open={picking} title={mode === 'reassign' ? `把「${name}」改派给谁` : `把「${name}」分配给谁`} onCancel={busy ? undefined : close} onOk={submit} destroyOnClose
-        okText={mode === 'reassign' ? '改派' : '分配'} cancelText="算了" confirmLoading={busy}
-        okButtonProps={{ disabled: !to, 'data-testid': 'team-assign-confirm', ...NO_SPACE } as ButtonProps} cancelButtonProps={{ disabled: busy, ...NO_SPACE } as ButtonProps}
-      >
-        <div className="wm-team-assign-body" data-testid="team-assign-form">
-          {mode === 'reassign' && <p className="wm-team-hint" data-testid="team-reassign-hint">{reassignHintText(holder)}</p>}
-          {options.length > 0
-            ? <Select placeholder={mode === 'reassign' ? '改派给谁' : '分给谁'} value={to} onChange={setTo} options={options} showSearch optionFilterProp="label" data-testid="team-assign-to" className="wm-team-assign-select" />
-            : <span className="wm-team-hint" data-testid="team-assign-nobody">{mode === 'reassign' ? '目前没有其他可改派的人。' : '目前没有可分配的人。'}</span>}
-          {err && <Alert className="wm-team-err" type="warning" showIcon message={err} data-testid="team-assign-err" />}
-        </div>
-      </Modal>
-
     </div>
   );
 }

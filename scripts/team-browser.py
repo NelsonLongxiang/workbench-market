@@ -362,6 +362,23 @@ with sync_playwright() as p:
         refresh_roster(original_teams)
         expect(card('小算').get_by_test_id('team-unassign-open')).to_be_visible()
 
+    # 服务端把分配权降为只读（can_assign 为假）而列表仍读得到：关闭已打开的弹窗，撤掉分配、改派、收回入口。
+    card('小审').locator('[data-testid=team-reassign-open], [data-testid=team-assign-open]').first.click()
+    expect(modal()).to_be_visible()
+    lead_team['can_assign'] = False
+    lead_team['assign_denied_text'] = '只有团队负责人或管理层能分配成员'
+    lead_team.pop('assignable', None)
+    with pg.expect_response('**/api/teams'):
+        pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    expect(pg.get_by_test_id('team-assign-form')).to_have_count(0)
+    expect(pg.locator('[data-testid=team-assign-open], [data-testid=team-reassign-open], [data-testid=team-unassign-open]')).to_have_count(0)
+    expect(card('小审').locator('[data-testid=team-assigned]')).to_be_visible()
+    check('同页降为只读后关闭分配弹窗并收回全部分配入口', pg.url == M + '/team')
+    lead_team['can_assign'] = True; lead_team['assign_denied_text'] = None; lead_team['assignable'] = PEOPLE
+    with pg.expect_response('**/api/teams'):
+        pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
+    pg.wait_for_selector('[data-testid=team-unassign-open]')
+
     # 收回：二次确认，照实写后果
     n0 = len(posted)
     card('小审').locator('[data-testid=team-unassign-open]').click(); modal().wait_for()
