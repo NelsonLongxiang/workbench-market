@@ -125,7 +125,7 @@ const testBarrier = (label: string): void => {
 export function ensureView(view: string, createSql: string): 'created' | 'replaced' | 'unchanged' {
   const want = normSql(createSql);
   if (!want.startsWith(`CREATE VIEW ${schemaIdent(view)} AS`)) throw new Error(`[db] 视图 ${view} 的定义要以 CREATE VIEW ${view} AS 开头`);
-  db.exec('BEGIN IMMEDIATE');
+  retryStartupWrite(() => db.exec('BEGIN IMMEDIATE'));
   try {
     const cur = viewSql(view);
     let did: 'created' | 'replaced' | 'unchanged' = 'unchanged';
@@ -207,7 +207,7 @@ export function addColumnIfMissing(table: string, ddl: string): boolean {
     return true;
   };
   if (db.isTransaction) return add();
-  db.exec('BEGIN IMMEDIATE');
+  retryStartupWrite(() => db.exec('BEGIN IMMEDIATE'));
   try { const added = add(); db.exec('COMMIT'); return added; } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 事务没开成 */ } throw e; }
 }
 /**
@@ -1480,7 +1480,7 @@ ensureOwnKeyNoReplace('work_items', 'id = NEW.id', '事项不删除，也不能�
 //   日志只增不改：搬的这一次在同一个事务里先拿掉改写触发器、改完立刻装回；补列之后不会再走这段。
 //   要不要搬在 BEGIN IMMEDIATE 里再核一次：两个进程同时启动、都看到还没补列时，后进来的那个在这里看到已经补过了就跳过，不会再补一次列报错
 if (!(tableColumns('work_item_log') as { name: string }[]).some((c) => c.name === 'rejected')) {
-  db.exec('BEGIN IMMEDIATE');
+  retryStartupWrite(() => db.exec('BEGIN IMMEDIATE'));
   try {
     if ((tableColumns('work_item_log') as { name: string }[]).some((c) => c.name === 'rejected')) { db.exec('COMMIT'); } else {
     db.exec(`ALTER TABLE work_item_log ADD COLUMN rejected TEXT NOT NULL DEFAULT '' CHECK (rejected IN ('', 'not_allowed', 'terminal'));
@@ -1833,7 +1833,7 @@ CREATE TABLE IF NOT EXISTS a2a_roster_node_seats (
 // 新表第一次建出来时，从旧表复制一次：按 a2a_peers 里钉住的公钥回填完整指纹；对端没登记、没钉住键、指纹前 8 位对不上 host 的，
 // 指纹记成占位的 legacy:<host>、needs_review = 1。旧表一行不动
 if (!rosterNodesExisted) {
-  db.exec('BEGIN IMMEDIATE');
+  retryStartupWrite(() => db.exec('BEGIN IMMEDIATE'));
   try {
     const olds = db.prepare('SELECT host, peer_root, peer_zone, reported_at, received_at FROM a2a_rosters').all() as { host: string; peer_root: string; peer_zone: string; reported_at: string; received_at: string }[];
     const pinned = db.prepare('SELECT public_key FROM a2a_peers WHERE root_url = ?');
@@ -2027,7 +2027,7 @@ CREATE INDEX IF NOT EXISTS idx_department_members_principal ON department_member
   const needs = () => { const old = oldAreaEvents(); return !!old && !old.sql.includes("'lead-missing'"); };
   // 事务里再核一次：两个进程同时启动时，后进来的那个看到已经拆过了就跳过（不然会把对方刚建的新表也改名、或者找不到表报错）
   if (needs()) {
-    db.exec('BEGIN IMMEDIATE');
+    retryStartupWrite(() => db.exec('BEGIN IMMEDIATE'));
     try {
       if (needs()) db.exec(`DROP TRIGGER IF EXISTS area_events_no_update; DROP TRIGGER IF EXISTS area_events_no_delete; DROP TRIGGER IF EXISTS area_events_no_replace;
         DROP INDEX IF EXISTS idx_area_events_area; ALTER TABLE area_events RENAME TO area_events_pr1;`);
@@ -2097,7 +2097,7 @@ ensureOwnKeyNoReplace('area_specs', 'area_id = NEW.area_id AND version = NEW.ver
 // 上面拆出来的旧留痕表：原样搬回新表（编号不变），再删掉
 // 同样在事务里再核一次：别的进程已经搬完、把旧表删了，就跳过
 if (hasTable('area_events_pr1')) {
-  db.exec('BEGIN IMMEDIATE');
+  retryStartupWrite(() => db.exec('BEGIN IMMEDIATE'));
   try {
     if (hasTable('area_events_pr1')) db.exec(`INSERT INTO area_events (seq, area_id, kind, version, actor, actor_principal, at, detail)
       SELECT seq, area_id, kind, version, actor, actor_principal, at, detail FROM area_events_pr1 ORDER BY seq; DROP TABLE area_events_pr1;`);

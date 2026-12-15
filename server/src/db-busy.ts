@@ -12,16 +12,21 @@ import type { DatabaseSync } from 'node:sqlite';
  */
 export const DB_BUSY_TIMEOUT_MS = 5000;
 
-/** 仅重试尚未开启事务的 BEGIN IMMEDIATE 或单条幂等写语句。 */
+/** 仅重试尚未开启事务的 BEGIN IMMEDIATE 或幂等 SQL。 */
 export function retryStartupWrite(write: () => void): void {
-  for (let attempt = 0; ; attempt++) {
+  const deadline = performance.now() + 30_000;
+  const sleepCell = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
     try {
       write();
       return;
     } catch (error) {
       const code = (error as { errcode?: number } | null)?.errcode;
-      if (attempt >= 2 || code === undefined || ![5, 17].includes(code & 0xff)) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 + Math.floor(Math.random() * 75));
+      if (code === undefined || ![5, 17].includes(code & 0xff)) throw error;
+      const delay = 25 + Math.floor(Math.random() * 75);
+      // 给下一次调用预留 SQLite 的 busy_timeout。
+      if (performance.now() + delay + DB_BUSY_TIMEOUT_MS >= deadline) throw error;
+      Atomics.wait(sleepCell, 0, 0, delay);
     }
   }
 }
