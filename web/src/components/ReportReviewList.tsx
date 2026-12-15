@@ -8,6 +8,16 @@ import type { ReportSubjectNamesParams } from './ReportSubjectNamesDialog';
 import { nameOr, timeText } from '../report-page-view';
 import { columnProblem, filterReview, reviewError, reviewPage, reviewStats, type ReviewStats } from '../report-review-view';
 
+import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
+
+type Editing = { columns: ReviewColumnDraft[]; version: number };
+type ReviewDialogParams = {
+  latest: ReviewPage;
+  busy: boolean;
+  loading: boolean;
+  save: (editing: Editing) => Promise<string | undefined>;
+};
+
 /** 两种呈现共用服务器状态。移动只提交一次，冲突/断网后重读，不自动重试写。 */
 export default function ReportReviewList({ cardId }: { cardId: string }) {
   const [query, setQuery] = useSearchParams();
@@ -118,25 +128,31 @@ export default function ReportReviewList({ cardId }: { cardId: string }) {
       });
     } finally { writing.current = false; setBusy(false); }
   };
-  const [editing, setEditing] = useState<{ columns: ReviewColumnDraft[]; version: number } | null>(null), [editError, setEditError] = useState('');
-  const save = async () => {
-    if (!editing || writing.current || !page?.can.edit_columns || columnProblem(editing.columns)) return;
-    writing.current = true; setBusy(true); setEditError('');
+  const { open, params, show, close, update } = useDialog<ReviewDialogParams>('report-review-status');
+  useEffect(() => () => close(), [cardId, close]);
+  const save = async (editing: Editing) => {
+    if (writing.current || loading || !page?.can.edit_columns || columnProblem(editing.columns)) return;
+    writing.current = true; setBusy(true);
     try {
       const r = await saveReportReviewColumns(cardId, { expected_updated_at: editing.version, columns: editing.columns.map(c => ({ ...c, name: c.name.trim() })) });
-      if (r.status === 200) { setEditing(null); setNotice({ ok: true, text: '审阅状态设置已保存' }); }
-      else setEditError(reviewError(r.status, r.body));
+      if (r.status === 200) setNotice({ ok: true, text: '审阅状态设置已保存' });
       await load();
+      return r.status === 200 ? '' : reviewError(r.status, r.body);
     } finally { writing.current = false; setBusy(false); }
   };
-  const editColumns = (columns: ReviewColumnDraft[]) => setEditing(cur => cur && ({ ...cur, columns }));
+  useEffect(() => {
+    if (!open || !params) return;
+    if (!page && !loading) { close(); return; }
+    if (page && (params.latest !== page || params.busy !== busy || params.loading !== loading)) {
+      update({ latest: page, busy, loading, save });
+    }
+  });
   const refresh = <Button onClick={() => void load()} disabled={busy || loading} data-testid="review-refresh">{error ? '重试' : '刷新'}</Button>;
   if (!page) return <>{refresh}{loading ? <Skeleton active /> : <Alert type="error" showIcon message={error} data-testid="report-page-msg" />}</>;
   const visible = filterReview(page.cards, { subject, dimension, producer, disputed }, stats);
   const dimensions = [...new Set(page.cards.map(c => c.dimension_id))], subjects = [...new Set(page.cards.map(c => c.subject))], producers = [...new Set(page.cards.map(c => c.producer))];
   const subjectName = (s: string) => nameOr(page.cards.find(c => c.subject === s && c.subject_name)?.subject_name);
   const stateName = (id: string) => page.columns.find(c => c.id === id)?.name ?? '已移除的状态';
-  const removed = editing ? page.columns.filter(c => !editing.columns.some(d => d.id === c.id)) : [];
   const options = (ids: string[], label: (id: string) => string) => ids.map(value => ({ value, label: label(value) }));
   const base = '/use/' + encodeURIComponent(cardId) + '/reports';
   const groupDrop = (id: string) => ({
@@ -183,7 +199,7 @@ export default function ReportReviewList({ cardId }: { cardId: string }) {
       <Checkbox checked={disputed} onChange={e => setDisputed(e.target.checked)} data-testid="review-disputed-filter">只看有异议</Checkbox>
       {refresh}
       {page.can.edit_columns ? <Button disabled={busy || loading} onClick={() => void openSubjectNames()} data-testid="review-subject-names-open">对象显示名</Button> : null}
-      {page.can.edit_columns ? <Button disabled={busy || loading} onClick={() => { setEditError(''); setEditing({ columns: page.columns.map(({ id, name }) => ({ id, name })), version: page.updated_at }); }} data-testid="review-columns">设置状态</Button> : null}
+      {page.can.edit_columns ? <Button disabled={busy || loading} onClick={() => show({ latest: page, busy, loading, save })} data-testid="review-columns">设置状态</Button> : null}
     </div>
     {!board ? <div className="wm-review-toolbar" role="group" aria-label="清单分组"><span className="wm-rp-meta">分组</span><Button type={!bySubject ? 'primary' : 'default'} size="small" onClick={() => display('group', 'status')} data-testid="review-by-status">按状态</Button><Button type={bySubject ? 'primary' : 'default'} size="small" onClick={() => display('group', 'subject')} data-testid="review-by-subject">按事物</Button></div> : null}
     <p className="wm-rp-meta">审阅状态在这个台上共享；移动只更新审阅进度，不算正式回应。</p>
@@ -197,8 +213,41 @@ export default function ReportReviewList({ cardId }: { cardId: string }) {
     <details className="wm-review-history"><summary>移动记录</summary>{eventsError ? <Alert type="warning" message={eventsError} /> : null}
       {events ? (events.events.length ? <ol>{events.events.map(e => <li key={e.id}>{timeText(e.at)} · {nameOr(events.names?.actors?.[e.actor])} · {nameOr(events.names?.dimensions?.[e.dimension_id])} · 报告 #{e.report_id} · {e.cause === 'column-deleted' ? '删除状态后移至' : '从「' + stateName(e.from_column) + '」移至'}「{stateName(e.to_column)}」</li>)}</ol> : <p className="wm-rp-meta">还没有移动记录</p>) : null}
     </details>
-    <Modal title="设置审阅状态" open={!!editing} onCancel={() => { if (!busy) setEditing(null); }} footer={null} closable={!busy} maskClosable={!busy}>
-      {editing ? <div data-testid="review-columns-editor"><p>状态名称和顺序在这个台上共享。新报告和更正版默认归入第一项。</p>
+  </div>;
+}
+
+function editingFrom(page: ReviewPage): Editing {
+  return { columns: page.columns.map(({ id, name }) => ({ id, name })), version: page.updated_at };
+}
+
+export function ReportReviewStatusDialog({ state, dialog }: {
+  state: DialogState<ReviewDialogParams>;
+  dialog: RegisteredDialog<ReviewDialogParams>;
+}) {
+  if (!state.open || !state.params) return null;
+  return <ReviewStatusForm {...state.params} close={dialog.close} />;
+}
+
+function ReviewStatusForm({ latest: page, busy, loading, save, close }: ReviewDialogParams & { close: () => void }) {
+  const [editing, setEditing] = useState(() => editingFrom(page));
+  const [editError, setEditError] = useState('');
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  const editColumns = (columns: ReviewColumnDraft[]) => setEditing(current => ({ ...current, columns }));
+  const removed = page.columns.filter(column => !editing.columns.some(draft => draft.id === column.id));
+  const submit = async () => {
+    setEditError('');
+    const result = await save(editing);
+    if (!active.current || result === undefined) return;
+    if (result) setEditError(result);
+    else close();
+  };
+  return (
+    <Modal title="设置审阅状态" open onCancel={() => { if (!busy) close(); }} footer={null} closable={!busy} maskClosable={!busy}>
+      <div data-testid="review-columns-editor"><p>状态名称和顺序在这个台上共享。新报告和更正版默认归入第一项。</p>
         {editing.columns.map((c, i) => <div className="wm-review-column-row" key={c.id ?? 'new-' + i}>
           <Input aria-label={'第 ' + (i + 1) + ' 个状态名'} value={c.name} disabled={busy} onChange={e => editColumns(editing.columns.map((x, n) => n === i ? { ...x, name: e.target.value } : x))} />
           <Button aria-label="向前移动状态" disabled={busy || i === 0} onClick={() => { const cols = [...editing.columns]; [cols[i - 1], cols[i]] = [cols[i], cols[i - 1]]; editColumns(cols); }}>↑</Button>
@@ -209,8 +258,8 @@ export default function ReportReviewList({ cardId }: { cardId: string }) {
         {columnProblem(editing.columns) ? <p role="status" className="wm-review-error">{columnProblem(editing.columns)}</p> : null}
         {editError ? <Alert type="error" showIcon message={editError} data-testid="review-columns-error" /> : null}
         {editError ? <Button disabled={busy || loading} onClick={() => { setEditing({ columns: page.columns.map(({ id, name }) => ({ id, name })), version: page.updated_at }); setEditError(''); }}>采用最新设置（放弃本次编辑）</Button> : null}
-        <div className="wm-review-editor-actions"><Button disabled={busy} onClick={() => setEditing(null)}>取消</Button><Button type="primary" loading={busy} disabled={busy || loading || !page.can.edit_columns || !!columnProblem(editing.columns)} onClick={() => void save()} data-testid="review-save-columns">保存设置</Button></div>
-      </div> : null}
+        <div className="wm-review-editor-actions"><Button disabled={busy} onClick={() => close()}>取消</Button><Button type="primary" loading={busy} disabled={busy || loading || !page.can.edit_columns || !!columnProblem(editing.columns)} onClick={() => void submit()} data-testid="review-save-columns">保存设置</Button></div>
+      </div>
     </Modal>
-  </div>;
+  );
 }
