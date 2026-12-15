@@ -1399,6 +1399,24 @@
           }
         },
         {
+          "id": "undo-no-note",
+          "route": "POST /api/bench-views/:bench/datasets/:name/writes/:writeId/undo",
+          "class": "invalid",
+          "what": "拒绝缺少理由的撤销",
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/demo/datasets/orders/writes/3/undo",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json" },
+            "json": {}
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "69", "etag": "W/\"45-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "撤销批次须填写理由（note）" }
+          }
+        },
+        {
           "id": "undo-append",
           "route": "POST /api/bench-views/:bench/datasets/:name/writes/:writeId/undo",
           "class": "normal",
@@ -1407,13 +1425,13 @@
             "method": "POST",
             "path": "/api/bench-views/demo/datasets/orders/writes/3/undo",
             "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json" },
-            "json": {}
+            "json": { "note": "回放撤销测试" }
           },
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "120", "etag": "W/\"78-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "dataset": "orders", "op": "undo", "undo_of": 3, "rows": 1, "row_count": 3, "deleted": 1, "updated": 0, "data_bytes": 96, "write_id": 4 }
+            "headers": { "cache-control": "private, no-store", "content-length": "148", "etag": "W/\"94-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "dataset": "orders", "op": "undo", "undo_of": 3, "note": "回放撤销测试", "rows": 1, "row_count": 3, "deleted": 1, "updated": 0, "data_bytes": 96, "write_id": 4 }
           }
         },
         {
@@ -2780,26 +2798,27 @@
           "route": "GET /api/bench-views/:bench/log",
           "class": "normal",
           "what": "留痕：谁、做了什么；只有摘要，没有内容",
-          "vary": { "changes.0.at": 60000, "changes.1.at": 60000, "changes.2.at": 60000, "changes.3.at": 60000, "changes.4.at": 60000, "changes.5.at": 60000, "writes.0.at": 60000, "writes.1.at": 60000, "writes.2.at": 60000, "writes.3.at": 60000, "writes.4.at": 60000, "writes.5.at": 60000, "writes.6.at": 60000 },
+          "vary": { "changes.0.at": 60000, "changes.1.at": 60000, "changes.2.at": 60000, "changes.3.at": 60000, "changes.4.at": 60000, "changes.5.at": 60000, "changes.6.at": 60000, "writes.0.at": 60000, "writes.1.at": 60000, "writes.2.at": 60000, "writes.3.at": 60000, "writes.4.at": 60000, "writes.5.at": 60000, "writes.6.at": 60000 },
           "request": { "method": "GET", "path": "/api/bench-views/demo/log", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "1971", "etag": "W/\"7b3-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "2119", "etag": "W/\"847-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "changes": [
-                { "id": 6, "kind": "view.rollback", "target": "views", "from": 2, "to": 1, "actor": "user:alpha", "note": "回到首版", "at": 1893456000000 },
-                { "id": 5, "kind": "view.put", "target": "views", "from": 1, "to": 2, "actor": "user:alpha", "note": "改标题", "at": 1893456000000 },
-                { "id": 4, "kind": "view.put", "target": "views", "from": 0, "to": 1, "actor": "user:alpha", "note": "首版", "at": 1893456000000 },
-                { "id": 3, "kind": "dataset.restore", "target": "orders", "from": 1, "to": 1, "actor": "user:alpha", "note": "退回删行之前", "at": 1893456000000 },
-                { "id": 2, "kind": "dataset.snapshot", "target": "orders", "from": 1, "to": 1, "actor": "user:alpha", "note": "回放留的", "at": 1893456000000 },
+                { "id": 7, "kind": "view.rollback", "target": "views", "from": 2, "to": 1, "actor": "user:alpha", "note": "回到首版", "at": 1893456000000 },
+                { "id": 6, "kind": "view.put", "target": "views", "from": 1, "to": 2, "actor": "user:alpha", "note": "改标题", "at": 1893456000000 },
+                { "id": 5, "kind": "view.put", "target": "views", "from": 0, "to": 1, "actor": "user:alpha", "note": "首版", "at": 1893456000000 },
+                { "id": 4, "kind": "dataset.restore", "target": "orders", "from": 1, "to": 1, "actor": "user:alpha", "note": "退回删行之前", "at": 1893456000000 },
+                { "id": 3, "kind": "dataset.snapshot", "target": "orders", "from": 1, "to": 1, "actor": "user:alpha", "note": "回放留的", "at": 1893456000000 },
+                { "id": 2, "kind": "data.undo", "target": "orders", "from": 1, "to": 1, "actor": "user:alpha", "note": "撤销批次 #3：回放撤销测试", "at": 1893456000000 },
                 { "id": 1, "kind": "dataset.define", "target": "orders", "from": 0, "to": 1, "actor": "user:alpha", "note": "", "at": 1893456000000 }
               ],
               "writes": [
                 { "id": 7, "dataset": "orders", "op": "form", "body_sha256": "e27d9d39e6b0c93242f574aa8c3a8d0a4d2a539e4e0aaf7fb9131c8ecae84246", "rows": 1, "actor": "user:alpha", "at": 1893456000000 },
                 { "id": 6, "dataset": "orders", "op": "delete", "body_sha256": "b347dd2c82ba08147f32c0df69eb5e349dd2f12a29fdfe8bc5e459bfb641b212", "rows": 1, "actor": "user:alpha", "at": 1893456000000 },
                 { "id": 5, "dataset": "orders", "op": "append", "body_sha256": "33be3b6879dbe0a33bb5155026ee143c54764ea66117153d6398167bdc6a69a5", "rows": 1, "actor": "user:alpha", "at": 1893456000000 },
-                { "id": 4, "dataset": "orders", "op": "undo", "body_sha256": "012df1aafac1357356bd21c0aa3be3b03f07e1fc21c59c56a905eca6ecb94667", "rows": 1, "actor": "user:alpha", "at": 1893456000000 },
+                { "id": 4, "dataset": "orders", "op": "undo", "body_sha256": "1a68664f6b72d91bb54e3427b9fc08f1e38db14540107d2cd522342d095bde31", "rows": 1, "actor": "user:alpha", "at": 1893456000000 },
                 { "id": 3, "dataset": "orders", "op": "append", "body_sha256": "33be3b6879dbe0a33bb5155026ee143c54764ea66117153d6398167bdc6a69a5", "rows": 1, "actor": "user:alpha", "at": 1893456000000 },
                 { "id": 2, "dataset": "orders", "op": "upsert", "body_sha256": "61a98366e5e5f981f3c3ec2681156d6a7dac15695806242074252e5d17a94733", "rows": 2, "actor": "user:alpha", "at": 1893456000000 },
                 { "id": 1, "dataset": "orders", "op": "replace", "body_sha256": "58a9b788283f2320e245b476bffe896b4a9e40eca81b2b2823bca51b02b4518d", "rows": 2, "actor": "user:alpha", "at": 1893456000000 }

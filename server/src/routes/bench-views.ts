@@ -393,11 +393,23 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
         return await s[op](req.params.name, body, { ...ctxOf(req, actor, req.query.note), rollback: rollback === 'true' });
       } finally { bigBodyRelease(); }
     }));
-  app.post('/api/bench-views/:bench/datasets/:name/writes/:writeId/undo', { action: 'bench-store.rows-write', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.rows-write', (req, _res, s, actor) => {
-    const rawId = req.params.writeId;
-    const id = typeof rawId === 'string' && /^[1-9]\d*$/.test(rawId) ? int(Number(rawId)) : undefined;
-    if (id === undefined) throw new BenchError('invalid', '批次号须为正整数');
-    return s.undoWrite(req.params.name, id, ctxOf(req, actor, req.body?.note));
+  app.post('/api/bench-views/:bench/datasets/:name/writes/:writeId/undo', { action: 'bench-store.rows-write', kind: 'write', statusNotVerdict: NOT_VERDICT }, wrap(async (req, res) => {
+    const bench = getBench(req.params.bench);
+    const judged = await allowActor(req, res, 'bench-store.rows-write', bench);
+    if (!judged) return;
+    if (!bench) return void res.status(404).json({ error: 'bench_not_found' });
+    try {
+      const rawId = req.params.writeId;
+      const id = typeof rawId === 'string' && /^[1-9]\d*$/.test(rawId) ? int(Number(rawId)) : undefined;
+      if (id === undefined) throw new BenchError('invalid', '批次号须为正整数');
+      if (req.body !== undefined && (typeof req.body !== 'object' || Array.isArray(req.body))) throw new BenchError('invalid', '请求体须为对象');
+      const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+      if (!note) throw new BenchError('invalid', '撤销批次须填写理由（note）');
+      const actor = idOf(judged);
+      const benchAdmin = may(judged, 'bench-store.mcp-decide', bench);
+      const s = await benchStore(req.params.bench);
+      res.json(await s.undoWrite(req.params.name, id, { ...ctxOf(req, actor, note), benchAdmin }));
+    } catch (e) { fail(res, e); }
   }));
   app.post('/api/bench-views/:bench/query', { action: 'bench-store.query', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.query', (req, _res, s) => {
     const b = (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}) as { query?: unknown; params?: unknown };

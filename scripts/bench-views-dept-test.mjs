@@ -147,6 +147,35 @@ try {
     '同部门另一个人用同一个幂等键：照常写入（不是 409、不算重复）；各人重试各自认得；自己的键换内容才是冲突', { k1: k1.status, k2: `${k2.status}/${k2.json?.duplicate}`, k3: k3.json?.duplicate, k4: k4.json?.duplicate, k5: k5.status });
   r = await srv.call('GET', '/api/bench-views/sales-b/log', member);
   check(r.status === 200 && r.json?.writes?.some((w) => w.actor === 'user:beta') && r.json.writes.some((w) => w.actor === 'user:strasse'), '留痕记的是各自写的人');
+  // #1456 第二片：按批次撤销的权限边界（普通写入者只能撤自己，撤他人须台管理员判权）与必填理由留痕回读
+  {
+    const KEYED = { columns: [{ name: 'id', type: 'integer' }, { name: 'v', type: 'text' }], key: ['id'] };
+    const def = await srv.call('PUT', '/api/bench-views/sales-b/datasets/undo_ds', { ...boss, body: KEYED });
+    const wMember1 = await srv.call('POST', '/api/bench-views/sales-b/datasets/undo_ds/rows?op=append', { ...member, raw: JSON.stringify([{ id: 1, v: 'm1' }]) });
+    const wLead = await srv.call('POST', '/api/bench-views/sales-b/datasets/undo_ds/rows?op=append', { ...lead, raw: JSON.stringify([{ id: 2, v: 'l1' }]) });
+    const wMember2 = await srv.call('POST', '/api/bench-views/sales-b/datasets/undo_ds/rows?op=append', { ...member, raw: JSON.stringify([{ id: 3, v: 'm2' }]) });
+    const noNote = await srv.call('POST', `/api/bench-views/sales-b/datasets/undo_ds/writes/${wMember1.json?.write_id}/undo`, { ...member, body: {} });
+    const blankNote = await srv.call('POST', `/api/bench-views/sales-b/datasets/undo_ds/writes/${wMember1.json?.write_id}/undo`, { ...member, body: { note: '   ' } });
+    const crossDenied = await srv.call('POST', `/api/bench-views/sales-b/datasets/undo_ds/writes/${wLead.json?.write_id}/undo`, { ...member, body: { note: '部门成员尝试撤负责人批次' } });
+    const ownOk = await srv.call('POST', `/api/bench-views/sales-b/datasets/undo_ds/writes/${wMember1.json?.write_id}/undo`, { ...member, body: { note: '本人撤回误写' } });
+    const adminCrossOk = await srv.call('POST', `/api/bench-views/sales-b/datasets/undo_ds/writes/${wMember2.json?.write_id}/undo`, { ...lead, body: { note: '部门负责人代撤' } });
+    const qAfter = await srv.call('POST', '/api/bench-views/sales-b/query', { ...member, body: { query: { dataset: 'undo_ds', sort: [{ col: 'id' }] } } });
+    const logAfter = await srv.call('GET', '/api/bench-views/sales-b/log', member);
+    const undoChanges = (logAfter.json?.changes ?? []).filter((c) => c.kind === 'data.undo');
+    check(def.status === 200 && noNote.status === 400 && blankNote.status === 400,
+      '批次撤销缺少或空白理由：400 拒绝', { def: def.status, noNote: noNote.status, blankNote: blankNote.status });
+    check(crossDenied.status === 403 && crossDenied.json?.error === 'forbidden'
+      && (qAfter.json?.rows ?? []).some((row) => row.id === 2),
+      '普通写入者（部门成员）撤销他人批次：403 forbidden，他人数据原样保留', { status: crossDenied.status, body: crossDenied.json, rows: qAfter.json?.rows });
+    check(ownOk.status === 200 && ownOk.json?.undo_of === wMember1.json?.write_id && ownOk.json?.note === '本人撤回误写'
+      && adminCrossOk.status === 200 && adminCrossOk.json?.undo_of === wMember2.json?.write_id && adminCrossOk.json?.note === '部门负责人代撤'
+      && JSON.stringify((qAfter.json?.rows ?? []).map((row) => row.id)) === '[2]',
+      '普通写入者可撤销自己批次；台管理员（部门负责人）可撤销他人批次，数据正确回滚',
+      { own: ownOk.json, admin: adminCrossOk.json, rows: qAfter.json?.rows });
+    check(undoChanges.some((c) => c.actor === 'user:beta' && c.note === `撤销批次 #${wMember1.json?.write_id}：本人撤回误写`)
+      && undoChanges.some((c) => c.actor === 'user:strasse' && c.note === `撤销批次 #${wMember2.json?.write_id}：部门负责人代撤`),
+      'GET /log 变更记录可读回 data.undo 的理由与原批次号', undoChanges);
+  }
   const denied = {};
   for (const [name, path] of [['别的部门的台', '/ops-b/datasets'], ['没绑的台', '/free/datasets'], ['没登记的台', '/ghost/datasets']]) denied[name] = `${await st(member, 'GET', path)}/${await st(member, 'PUT', `${path}/x`, COLS)}`;
   check(Object.values(denied).every((x) => x === '403/403'), '别的部门的台、没绑的台、没登记的台：读写都是 403（看不出台存不存在）', denied);

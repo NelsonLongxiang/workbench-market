@@ -20,7 +20,7 @@ import { join, resolve } from 'node:path';
 
 const DATA = mkdtempSync(resolve('tmp/bench-row-images-'));
 process.env.DATA_DIR = DATA;
-const { benchStore, closeBenchStores, setRowImageRetention } = await import('../server/src/services/bench-store.ts');
+const { benchStore, closeBenchStores, setRowImageRetention, onBenchChange } = await import('../server/src/services/bench-store.ts');
 const { ROW_IMAGE_LIMITS } = await import('../server/src/services/bench-store-core.ts');
 const { benchSqlKit } = await import('../server/src/db.ts');
 const { BenchHost } = await import('../server/src/services/bench-store-core.ts');
@@ -29,7 +29,7 @@ let pass = 0, fail = 0;
 const brief = (x) => JSON.stringify(x).replace(/x{40,}/g, 'x…').slice(0, 400);
 const ok = (n, c, x) => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n}${x === undefined ? '' : ` ${brief(x)}`}`); } };
 setTimeout(() => { console.log('  ✗ 三分钟没跑完，算失败'); console.log(`bench-row-images-test: ${pass} passed / ${fail + 1} failed`); process.exit(1); }, 180_000).unref();
-const ctx = (actor = 'row-images-test') => ({ actor, at: 1700000000000 });
+const ctx = (actor = 'row-images-test', extra = {}) => ({ actor, at: 1700000000000, ...extra });
 const DS = { name: 'orders', columns: [{ name: 'id', type: 'integer' }, { name: 'amount', type: 'integer' }, { name: 'note', type: 'text' }], key: ['id'] };
 const slugOf = (n) => `row-images-${n}`;
 const benchDb = (slug) => new DatabaseSync(join(DATA, 'bench-stores', `${slug}.sqlite`), { timeout: 5000 });
@@ -324,34 +324,82 @@ try {
       }
     }
 
-    // J 混合批次整体撤销、后续无关写入、同键冲突和重复请求
+    // J 混合批次整体撤销、权限（本人/跨人台管理员）、理由必填与三处审计读回、后续无关写入、同键冲突和重复请求
     {
-      const store = await benchStore(slugOf('undo'));
-      await store.defineDataset(DS, ctx());
-      await store.append('orders', [{ id: 1, amount: 10, note: '原值' }], ctx());
-      const batch = await store.upsert('orders', [{ id: 1, amount: 11 }, { id: 2, amount: 20 }], ctx());
-      await store.append('orders', [{ id: 3, amount: 30 }], ctx());
-      const result = await store.undoWrite('orders', batch.write_id, ctx('undo-operator'));
-      const { rows } = await store.query({ dataset: 'orders', sort: [{ col: 'id' }] });
-      ok('J1 恢复更新行、删除本批新增行并保留无关写入', result.undo_of === batch.write_id && result.updated === 1 && result.deleted === 1
-        && rows.length === 2 && rows[0].id === 1 && rows[0].amount === 10 && rows[0].note === '原值' && rows[1].id === 3, { rows, result });
-      const db = benchDb(slugOf('undo'));
+      const events = [];
+      onBenchChange((c) => events.push(c));
       try {
-        const audit = db.prepare('SELECT op, actor, result FROM bs_writes WHERE id = ?').get(result.write_id);
-        ok('J2 撤销独立留痕，关联原批次和操作者', audit?.op === 'undo' && audit.actor === 'undo-operator' && JSON.parse(audit.result).undo_of === batch.write_id, audit);
-      } finally { db.close(); }
-      const repeated = await store.undoWrite('orders', batch.write_id, ctx()).catch((e) => e);
-      ok('J3 重复撤销返回冲突', repeated.code === 'conflict', String(repeated));
-      const target = await store.append('orders', [{ id: 4, amount: 40 }, { id: 5, amount: 50 }], ctx());
-      const later = await store.upsert('orders', [{ id: 5, amount: 51 }], ctx());
-      const conflict = await store.undoWrite('orders', target.write_id, ctx()).catch((e) => e);
-      const after = await store.query({ dataset: 'orders', sort: [{ col: 'id' }] });
-      ok('J4 同键后续写入指明冲突批次、整批不撤销', conflict.code === 'conflict' && conflict.details?.includes('冲突批次 #' + later.write_id)
-        && after.rows.some((r) => r.id === 4) && after.rows.some((r) => r.id === 5 && r.amount === 51), { conflict, rows: after.rows });
-      const unprovable = await store.append('orders', [{ id: 6, amount: 60 }], ctx());
-      await store.deleteRows('orders', [{ id: 3 }], ctx());
-      const missing = await store.undoWrite('orders', unprovable.write_id, ctx()).catch((e) => e);
-      ok('J5 后续批次缺前像时拒绝撤销', missing.code === 'conflict' && /缺少完整/.test(missing.message), String(missing));
+        const store = await benchStore(slugOf('undo'));
+        await store.defineDataset(DS, ctx());
+        await store.append('orders', [{ id: 1, amount: 10, note: '原值' }], ctx('writer-a'));
+        const batch = await store.upsert('orders', [{ id: 1, amount: 11 }, { id: 2, amount: 20 }], ctx('writer-a'));
+        await store.append('orders', [{ id: 3, amount: 30 }], ctx('writer-a'));
+
+        // J0a 理由必填：缺少或全空白 note 拒绝，不改数据、不写账
+        const noNote = await store.undoWrite('orders', batch.write_id, ctx('writer-a')).catch((e) => e);
+        const blankNote = await store.undoWrite('orders', batch.write_id, ctx('writer-a', { note: '   ' })).catch((e) => e);
+        ok('J0a 缺少或空白理由拒绝撤销', noNote.code === 'invalid' && blankNote.code === 'invalid', { noNote: noNote.code, blankNote: blankNote.code });
+
+        // J0b 跨人撤销：无台管理员权限的普通写入者不能撤销他人批次
+        const crossDenied = await store.undoWrite('orders', batch.write_id, ctx('writer-b', { note: '尝试越权撤销' })).catch((e) => e);
+        ok('J0b 普通写入者撤销他人批次返回 forbidden (403)', crossDenied.code === 'forbidden' && crossDenied.http === 403, { code: crossDenied.code, http: crossDenied.http });
+
+        // J1 台管理员跨人撤销成功：恢复更新行、删除本批新增行并保留无关写入
+        events.length = 0;
+        const result = await store.undoWrite('orders', batch.write_id, ctx('undo-operator', { note: '管理员纠错撤销', benchAdmin: true }));
+        const { rows } = await store.query({ dataset: 'orders', sort: [{ col: 'id' }] });
+        ok('J1 台管理员撤销他人批次：恢复更新行、删除本批新增行并保留无关写入', result.undo_of === batch.write_id && result.note === '管理员纠错撤销' && result.updated === 1 && result.deleted === 1
+          && rows.length === 2 && rows[0].id === 1 && rows[0].amount === 10 && rows[0].note === '原值' && rows[1].id === 3, { rows, result });
+
+        // J2 三处留痕（bs_writes、bs_changes、pending 审计通道）均可读回理由与原批次号
+        const expectedChangeNote = `撤销批次 #${batch.write_id}：管理员纠错撤销`;
+        const db = benchDb(slugOf('undo'));
+        try {
+          const audit = db.prepare('SELECT op, actor, result FROM bs_writes WHERE id = ?').get(result.write_id);
+          const auditRes = audit ? JSON.parse(audit.result) : null;
+          ok('J2a bs_writes 独立留痕，关联原批次、操作者与理由', audit?.op === 'undo' && audit.actor === 'undo-operator' && auditRes?.undo_of === batch.write_id && auditRes?.note === '管理员纠错撤销', { audit, auditRes });
+          const changeRows = db.prepare("SELECT kind, target, actor, note FROM bs_changes WHERE kind = 'data.undo' ORDER BY id DESC").all();
+          const apiChanges = await store.changes(10);
+          ok('J2b bs_changes 与 changes() 可读回 data.undo 理由与原批次号',
+            changeRows.length === 1 && changeRows[0].target === 'orders' && changeRows[0].actor === 'undo-operator' && changeRows[0].note === expectedChangeNote
+            && apiChanges.some((c) => c.kind === 'data.undo' && c.actor === 'undo-operator' && c.note === expectedChangeNote),
+            { changeRows, apiChanges });
+        } finally { db.close(); }
+        const undoEvents = events.filter((e) => e.kind === 'data.undo');
+        ok('J2c pending 审计通道收到唯一 data.undo 事件并带回理由、原批次号与新批次号',
+          undoEvents.length === 1 && undoEvents[0].bench === slugOf('undo') && undoEvents[0].target === 'orders'
+          && undoEvents[0].actor === 'undo-operator' && undoEvents[0].undo_of === batch.write_id
+          && undoEvents[0].write_id === result.write_id && undoEvents[0].note === expectedChangeNote,
+          undoEvents);
+
+        // J3 重复撤销返回冲突
+        const repeated = await store.undoWrite('orders', batch.write_id, ctx('writer-a', { note: '再次撤销' })).catch((e) => e);
+        ok('J3 重复撤销返回冲突', repeated.code === 'conflict', String(repeated));
+
+        // J4 同键后续写入指明冲突批次、整批不撤销
+        const target = await store.append('orders', [{ id: 4, amount: 40 }, { id: 5, amount: 50 }], ctx('writer-a'));
+        const later = await store.upsert('orders', [{ id: 5, amount: 51 }], ctx('writer-a'));
+        const conflict = await store.undoWrite('orders', target.write_id, ctx('writer-a', { note: '冲突验证' })).catch((e) => e);
+        const after = await store.query({ dataset: 'orders', sort: [{ col: 'id' }] });
+        ok('J4 同键后续写入指明冲突批次、整批不撤销', conflict.code === 'conflict' && conflict.details?.includes('冲突批次 #' + later.write_id)
+          && after.rows.some((r) => r.id === 4) && after.rows.some((r) => r.id === 5 && r.amount === 51), { conflict, rows: after.rows });
+
+        // J5 后续批次缺前像时拒绝撤销
+        const unprovable = await store.append('orders', [{ id: 6, amount: 60 }], ctx('writer-a'));
+        await store.deleteRows('orders', [{ id: 3 }], ctx('writer-a'));
+        const missing = await store.undoWrite('orders', unprovable.write_id, ctx('writer-a', { note: '缺前像验证' })).catch((e) => e);
+        ok('J5 后续批次缺前像时拒绝撤销', missing.code === 'conflict' && /缺少完整/.test(missing.message), String(missing));
+
+        // J6 本人非管理员撤销自己提交的批次成功
+        const ownBatch = await store.append('orders', [{ id: 7, amount: 70 }], ctx('writer-b'));
+        const ownUndo = await store.undoWrite('orders', ownBatch.write_id, ctx('writer-b', { note: '本人撤回误写' }));
+        const afterOwn = await store.query({ dataset: 'orders', sort: [{ col: 'id' }] });
+        ok('J6 普通写入者可撤销自己提交的批次且不需台管理员权限',
+          ownUndo.undo_of === ownBatch.write_id && ownUndo.note === '本人撤回误写' && ownUndo.deleted === 1
+          && !afterOwn.rows.some((r) => r.id === 7), { ownUndo, rows: afterOwn.rows });
+      } finally {
+        onBenchChange(null);
+      }
     }
 
     // 进程内的库不在 bench-stores 目录下
