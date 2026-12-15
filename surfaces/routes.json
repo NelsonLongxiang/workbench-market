@@ -125,6 +125,7 @@
       "GET /api/bench-views/:bench/mcp-grants  <- <anonymous>",
       "PUT /api/bench-views/:bench/mcp-grants  <- <anonymous>",
       "POST /api/bench-views/:bench/mcp-requests/:id  <- <anonymous>",
+      "GET /api/bench-views/:bench/datasets/:name/writes  <- <anonymous>",
       "GET /api/bench-views/:bench/log  <- <anonymous>",
       "GET /api/knowledge  <- <anonymous>",
       "GET /api/knowledge/status  <- <anonymous>",

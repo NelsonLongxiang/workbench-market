@@ -5,16 +5,16 @@
  *  「编辑说明」（#1287）只改说明、带上看到的定义版本；版本变了不覆盖，让人刷新后再改。 */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Alert, App, Button, Descriptions, Empty, Input, Modal, Skeleton, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Descriptions, Empty, Input, Modal, Select, Skeleton, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { useDialog } from '../cordis-shell/ShellContext';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
 import { subscribeAdminToken } from '../admin-token';
 import WmPage from '../components/WmPage';
-import { datasetDrop, datasetDropPrecheck, datasetLifecyclePost, datasetRestoreSnapshot, getBenchDatasets, getDatasetOperationReceipt, getDatasetSnapshots, getRetiredDatasets, putDatasetDescription } from '../api';
+import { datasetDrop, datasetDropPrecheck, datasetLifecyclePost, datasetRestoreSnapshot, getBenchDatasets, getDatasetOperationReceipt, getDatasetSnapshots, getDatasetWrites, getRetiredDatasets, putDatasetDescription, undoDatasetWrite } from '../api';
 import {
-  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, asSnapshots, restoreSnapshotError, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, dropError, insertHint, lifecycleError, mayDescribe, mayDrop, mayRestoreSnapshot, restoreSuccess, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
-  type ActiveDataset, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset, type SubmittedOperation,
+  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, asSnapshots, asWrites, restoreSnapshotError, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, dropError, insertHint, lifecycleError, mayDescribe, mayDrop, mayRestoreSnapshot, opText, restoreSuccess, undoBlockedText, undoError, undoLine, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
+  type ActiveDataset, type DatasetWrite, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset, type SubmittedOperation,
 } from '../dataset-lifecycle-view';
 
 type Lists = { active: ActiveDataset[]; retired: RetiredDataset[]; canDescribe: boolean; canDrop: boolean; canRestoreSnapshot: boolean };
@@ -298,6 +298,68 @@ function RestoreDialog({ bench, dataset, onClose, onChanged }: { bench: string; 
   );
 }
 
+/** #1456 第三片：撤销一个写入批次。能不能撤由服务端在读接口里判（can_undo），这里只照应答出按钮；
+ *  真正的核对（前像在不在、目标行有没有被后来的批次改过）在 POST …/undo 的事务里再做一遍。理由必填，记入台账。 */
+type UndoParams = { readonly bench: string; readonly dataset: ActiveDataset; readonly write: DatasetWrite; readonly onChanged: () => Promise<void> };
+
+export function DatasetUndoWriteDialog({ state, dialog }: { state: DialogState<UndoParams>; dialog: RegisteredDialog<UndoParams> }) {
+  if (!state.open || !state.params) return null;
+  const { bench, dataset, write } = state.params;
+  return <UndoDialog key={JSON.stringify([bench, dataset.name, write.id])} {...state.params} onClose={dialog.close} />;
+}
+
+function UndoDialog({ bench, dataset, write, onClose, onChanged }: UndoParams & { onClose: () => void }) {
+  const { message } = App.useApp();
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const [err, setErr] = useState('');
+  const reasonBad = reason.trim() === '';
+  const undo = async () => {
+    // 同步防重入：连点两下只发一次 POST
+    if (pending.current || reasonBad) return;
+    pending.current = true;
+    setBusy(true); setErr('');
+    try {
+      const r = await undoDatasetWrite(bench, dataset.name, write.id, reason.trim());
+      if (r.status === 200) {
+        onClose();
+        void message.success(`已撤销「${dataset.title || dataset.name}」的批次 #${write.id}`);
+        await onChanged();
+        return;
+      }
+      if (r.status === 0) {
+        onClose();
+        await onChanged();
+        void message.warning('没收到撤销结果，可能已经办成了。已刷新清单，请先核对', 8);
+        return;
+      }
+      setErr(undoError(r.status, r.body));
+    } finally { pending.current = false; setBusy(false); }
+  };
+  return (
+    <Modal open title={`撤销「${dataset.title || dataset.name}」的批次 #${write.id}`} onCancel={busy ? undefined : onClose} maskClosable={false} width={640} destroyOnHidden data-testid="undo-dialog"
+      footer={[
+        <Button key="cancel" onClick={onClose} disabled={busy}>算了</Button>,
+        <Button key="ok" type="primary" danger loading={busy} disabled={reasonBad} onClick={() => void undo()} data-testid="undo-confirm">撤销本批</Button>,
+      ]}>
+      <Descriptions size="small" column={2} bordered className="wm-ds-summary" items={[
+        { key: 'op', label: '写入方式', children: opText(write.op) },
+        { key: 'rows', label: '行数', children: <span data-testid="undo-rows">{write.rows}</span> },
+        { key: 'actor', label: '提交人', children: write.actor },
+        { key: 'at', label: '提交时间', children: new Date(write.at).toLocaleString() },
+        ...(write.note ? [{ key: 'note', label: '当时说明', span: 2, children: write.note }] : []),
+      ]} />
+      <Typography.Paragraph type="secondary" className="wm-ds-note">撤销会把这一批改过的行整批恢复成写入前的样子（新插入的行删掉，改过的行改回原值）。只撤这一批：后来的批次照常保留；后来的批次改过这批里的行时，服务端会拒绝。撤销本身也记入台账，理由必填。</Typography.Paragraph>
+      <div className="wm-ds-confirm">
+        <label className="wm-ds-field"><span>撤销理由（会留在审计记录里）</span>
+          <Input.TextArea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} showCount autoSize={{ minRows: 2, maxRows: 5 }} disabled={busy} data-testid="undo-reason" /></label>
+      </div>
+      {err ? <Alert type="error" showIcon message={err} className="wm-ds-err" data-testid="undo-error" /> : null}
+    </Modal>
+  );
+}
+
 type DescribeParams = { readonly bench: string; readonly dataset: ActiveDataset; readonly onChanged: () => Promise<void> };
 
 export function DatasetDescribeDialog({ state, dialog }: { state: DialogState<DescribeParams>; dialog: RegisteredDialog<DescribeParams> }) {
@@ -372,6 +434,30 @@ export default function BenchDatasets() {
   useEffect(() => {
     if (!canRestore) closeRestore();
   }, [canRestore, closeRestore]);
+  const { show: showUndo, close: closeUndo } = useDialog<UndoParams>('dataset-undo-write');
+  useEffect(() => () => closeUndo(), [bench, closeUndo]);
+  // #1456 第三片：最近写入。选中的数据集变了就读它的写入清单；读不到显示一句说法，不显示成「没有写入」
+  const [picked, setPicked] = useState('');
+  const [writes, setWrites] = useState<{ phase: 'loading' } | { phase: 'ok'; list: DatasetWrite[] } | { phase: 'error'; text: string }>({ phase: 'loading' });
+  const [writesTick, setWritesTick] = useState(0);
+  const pickedDataset = s.phase === 'ok' ? s.data.active.find((d) => d.name === picked) ?? null : null;
+  useEffect(() => {
+    if (s.phase !== 'ok') return;
+    if (!pickedDataset) { const first = s.data.active[0]; if (first) setPicked(first.name); return; }
+  }, [s, pickedDataset]);
+  useEffect(() => {
+    if (!pickedDataset) { setWrites({ phase: 'ok', list: [] }); return; }
+    let alive = true;
+    setWrites({ phase: 'loading' });
+    void (async () => {
+      const r = await getDatasetWrites(bench, pickedDataset.name);
+      if (!alive) return;
+      const list = r.status === 200 ? asWrites(r.body) : null;
+      if (list) setWrites({ phase: 'ok', list });
+      else setWrites({ phase: 'error', text: r.status === 200 ? '读到的内容不完整，稍后再试' : lifecycleError(r.status, r.body) });
+    })();
+    return () => { alive = false; };
+  }, [bench, pickedDataset, writesTick]);
   const [lastOp, setLastOp] = useState<SubmittedOperation | null>(null);
   const [opInput, setOpInput] = useState('');
   const [receiptState, setReceiptState] = useState<ReceiptLoad>({ phase: 'idle' });
@@ -469,6 +555,30 @@ export default function BenchDatasets() {
             {canDescribe && canDrop ? <Button size="small" danger onClick={() => showDrop({ bench, name: d.name, onChanged: load })} data-testid="dataset-drop" data-name={d.name}>删除…</Button> : null}
           </Space> },
         ]} />
+      </section>
+      <section className="wm-ds-section" data-testid="datasets-writes">
+        <Typography.Title level={5}>最近写入 <span className="wm-ds-n">{pickedDataset ? writes.phase === 'ok' ? writes.list.length : '' : ''}</span></Typography.Title>
+        <Typography.Paragraph type="secondary" className="wm-ds-note">每个数据集最近的写入批次，新的在前。能撤的批次在这一行「撤销本批」：撤销只回退这一批改过的行，理由必填并记入台账。别人提交的批次只有台管理员能撤。</Typography.Paragraph>
+        {active.length ? (
+          <div className="wm-ds-receipt-bar wm-ds-writes-bar">
+            <Select value={pickedDataset?.name ?? active[0]?.name} onChange={(v) => setPicked(v)} className="wm-ds-writes-pick" data-testid="writes-pick" options={active.map((d) => ({ value: d.name, label: d.title ? `${d.title}（${d.name}）` : d.name }))} />
+            <Button loading={writes.phase === 'loading'} onClick={() => setWritesTick((t) => t + 1)} data-testid="writes-refresh">刷新</Button>
+          </div>
+        ) : null}
+        {writes.phase === 'error' ? <Alert type="error" showIcon message={writes.text} data-testid="writes-error" /> : null}
+        {writes.phase === 'ok' ? (
+          <Table<DatasetWrite> rowKey="id" size="small" pagination={false} dataSource={writes.list} scroll={{ x: 760 }} data-testid="writes-table" locale={{ emptyText: <Empty description="这个数据集还没有写入记录" /> }} columns={[
+            { title: '批次', dataIndex: 'id', width: 90, render: (v: number) => <Typography.Text code data-testid="write-id">#{v}</Typography.Text> },
+            { title: '方式', dataIndex: 'op', width: 120, render: (v: string) => opText(v) },
+            { title: '行数', dataIndex: 'rows', width: 80, align: 'right' as const },
+            { title: '提交人', dataIndex: 'actor', width: 160, ellipsis: true },
+            { title: '时间', dataIndex: 'at', width: 170, render: (v: number) => new Date(v).toLocaleString() },
+            { title: '说明', key: 'note', width: 200, ellipsis: true, render: (_: unknown, r: DatasetWrite) => <span data-testid="write-note">{r.undo_of !== null ? undoLine(r) : (r.note || '—')}</span> },
+            { title: '', key: 'op', width: 150, align: 'right' as const, render: (_: unknown, r: DatasetWrite) => (r.can_undo
+              ? <Button size="small" danger onClick={() => showUndo({ bench, dataset: pickedDataset!, write: r, onChanged: async () => { setWritesTick((t) => t + 1); await load(); } })} data-testid="write-undo" data-write={String(r.id)}>撤销本批…</Button>
+              : <Tooltip title={undoBlockedText(r)}><Typography.Text type="secondary" data-testid="write-undo-blocked" data-write={String(r.id)} data-why={r.undo_blocked ?? ''}>{r.undo_of !== null ? '已撤销' : '不可撤'}</Typography.Text></Tooltip>) },
+          ]} />
+        ) : null}
       </section>
       <section className="wm-ds-section" data-testid="datasets-retired">
         <Typography.Title level={5}>已退役的数据集 <span className="wm-ds-n">{retired.length}</span></Typography.Title>

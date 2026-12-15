@@ -320,3 +320,52 @@ export function asSnapshots(body: unknown): SnapshotItem[] | null {
   }
   return out;
 }
+
+// —— #1456 第三片：最近写入与「撤销本批」 ——
+/** 一条写入批次：id 是批次号；can_undo 由服务端按 undoWrite 同一口径判，undo_blocked 是不能撤的原因码（能撤时为 null） */
+export type DatasetWrite = { id: number; op: string; rows: number; actor: string; at: number; undo_of: number | null; note: string | null; can_undo: boolean; undo_blocked: string | null };
+const UNDO_OPS = ['append', 'upsert', 'cell-update'];
+/** GET …/datasets/:name/writes 的应答整形。不像样回 null（当读取出错） */
+export function asWrites(body: unknown): DatasetWrite[] | null {
+  const list = obj(body)?.writes;
+  if (!Array.isArray(list)) return null;
+  const out: DatasetWrite[] = [];
+  for (const w of list) {
+    const o = obj(w);
+    const id = num(o?.id), rows = num(o?.rows), at = num(o?.at);
+    if (!o || id === null || rows === null || at === null || typeof o.op !== 'string' || typeof o.actor !== 'string' || typeof o.can_undo !== 'boolean') return null;
+    const undo_of = o.undo_of === null || o.undo_of === undefined ? null : num(o.undo_of);
+    if (o.undo_of !== null && o.undo_of !== undefined && undo_of === null) return null;
+    out.push({ id, op: o.op, rows, actor: o.actor, at, undo_of, note: typeof o.note === 'string' ? o.note : null, can_undo: o.can_undo, undo_blocked: typeof o.undo_blocked === 'string' ? o.undo_blocked : null });
+  }
+  return out;
+}
+export const OP_TEXT: Record<string, string> = { append: '追加', upsert: '按主键更新', replace: '整份替换', delete: '按主键删行', undo: '撤销批次', 'cell-update': '改格' };
+export const opText = (op: string): string => OP_TEXT[op] ?? op;
+/** 撤销批次行上的一句话：撤了哪一批、当时的理由 */
+export const undoLine = (w: DatasetWrite): string => (w.undo_of !== null ? `撤销了批次 #${w.undo_of}${w.note ? `：${w.note}` : ''}` : '');
+/** 不能撤的原因（undo_blocked 原因码 → 说法）。能撤或没有原因码回空串 */
+export function undoBlockedText(w: DatasetWrite): string {
+  switch (w.undo_blocked) {
+    case 'other': return '别人提交的批次，只有台管理员能撤';
+    case 'op': return '这种写入不按行撤，请用退回快照';
+    case 'undone': return '这一批已经撤销过了';
+    case 'nokey': return '数据集没有主键，不能按行撤';
+    case 'images': return '这一批没有可用的行前像';
+    case 'stale': return '数据集结构或写入历史已变化';
+    case 'touched': return '这批里的行已被后来的批次改过';
+    default: return '';
+  }
+}
+/** 撤销没成时的说法（和 lifecycleError / dropError 同一结构，权限与冲突的说法不同） */
+export function undoError(status: number, body: unknown): string {
+  const o = obj(body);
+  const msg = str(o?.message);
+  if (status === 400) return msg || '填的内容不对';
+  if (status === 401) return '请先登录';
+  if (status === 403) return o?.error === 'forbidden' ? '只能撤销自己提交的批次；撤销他人的批次需要该台管理员权限' : (crossOriginError(body) ?? '你不能撤销这个台的数据写入');
+  if (status === 404) return o?.error === 'bench_views_off' ? '这个实例没有开数据视图' : msg || '没有这个台、数据集或批次';
+  if (status === 409) return msg || '这一批现在撤不了，请刷新后再看';
+  if (status === 0) return '连不上服务，稍后再试';
+  return '这次没成，稍后再试';
+}

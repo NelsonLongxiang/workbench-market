@@ -52,7 +52,7 @@ const IDEM_RE = /^[\x21-\x7e]{8,128}$/;
 /** 这一层对外开放的操作，和各自算读还是写（时限不同）。工作线程只认这张表里的名字 */
 export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['datasets', 'read'], ['datasetVersions', 'read'], ['snapshots', 'read'], ['query', 'read'], ['getView', 'read'],
-  ['viewVersions', 'read'], ['diffViews', 'read'], ['changes', 'read'], ['writes', 'read'], ['renderView', 'read'], ['changeCursor', 'read'], ['tableExport', 'read'], ['tableRow', 'read'],
+  ['viewVersions', 'read'], ['diffViews', 'read'], ['changes', 'read'], ['writes', 'read'], ['datasetWrites', 'read'], ['renderView', 'read'], ['changeCursor', 'read'], ['tableExport', 'read'], ['tableRow', 'read'],
   ['grantRows', 'read'],
   ['defineDataset', 'write'], ['describeDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'], ['undoWrite', 'write'],
   ['snapshot', 'write'], ['restore', 'write'], ['putView', 'write'], ['rollbackView', 'write'], ['backupTo', 'write'], ['submitForm', 'write'],
@@ -2587,6 +2587,56 @@ export class BenchStoreCore {
       return rows.map((r) => ({ id: Number(r.id), dataset: String(r.dataset), op: String(r.op), body_sha256: String(r.body_sha256), rows: Number(r.row_count), actor: String(r.actor), at: Number(r.at) }));
     });
   }
+
+  /**
+   * #1456 第三片：一个数据集最近的写入批次（新的在前），每行带「这个人现在能不能撤」的结论。
+   * 口径与 undoWrite 一致：本人提交的、或有该台管理员判权（benchAdmin）；op 在可逐行撤的范围内；没被撤过；
+   * 数据集有主键、前像表在、该批前像条数够、结构没变（undo_fence 链连得上）、目标行没被后续批次改过。
+   * 只给结论和原因码，不读前像内容、不读请求体。真正的撤销仍在 undoWrite 的事务里再核一遍，这里只是给页面出按钮用。
+   */
+  datasetWrites(name: string, viewer: { actor: string; benchAdmin: boolean }, limit = 50) {
+    return this.serial(async () => {
+      const ds = await this.needOpen(name, '读写入记录');
+      const n = Math.max(1, Math.min(500, Math.floor(limit) || 50));
+      const rows = await this.conn.all('SELECT id, op, row_count, actor, at, result FROM bs_writes WHERE dataset = ? ORDER BY id DESC LIMIT ?', [name, n]);
+      if (!rows.length) return [];
+      const current = await this.datasetStamp(name);
+      // 后续批次会不会挡住撤销要看该集全部批次，所以整份读出来按 id 排（和 undoWrite 同一条查询）
+      const all = (await this.conn.all('SELECT id, op, actor, row_count, result FROM bs_writes WHERE dataset = ? ORDER BY id', [name]))
+        .map((r) => ({ id: Number(r.id), op: String(r.op), actor: String(r.actor), rowCount: Number(r.row_count), result: JSON.parse(String(r.result)) as WriteResult & { undo_fence?: DatasetFence } }));
+      const undone = new Set(all.filter((x) => typeof x.result.undo_of === 'number').map((x) => x.result.undo_of as number));
+      const imagesPresent = async (writeId: number, rowCount: number): Promise<boolean> => {
+        if (this.conn.dialect !== 'sqlite') return false;
+        if (!(await this.conn.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bs_row_images'")).length) return false;
+        return Number((await this.conn.all('SELECT COUNT(DISTINCT key) AS n FROM bs_row_images WHERE write_id = ?', [writeId]))[0].n) === rowCount;
+      };
+      const keysOf = async (writeId: number): Promise<Set<string>> => new Set((await this.conn.all('SELECT key FROM bs_row_images WHERE write_id = ?', [writeId])).map((r) => canonical(JSON.parse(String(r.key)))));
+      const out: { id: number; dataset: string; op: string; rows: number; actor: string; at: number; undo_of: number | null; note: string | null; can_undo: boolean; undo_blocked: string | null }[] = [];
+      for (const r of rows) {
+        const id = Number(r.id), rec = all.find((x) => x.id === id)!;
+        const later = all.filter((x) => x.id > id);
+        let why: string | null = null;
+        if (rec.actor !== viewer.actor && viewer.benchAdmin !== true) why = 'other';
+        else if (!['append', 'upsert', 'cell-update'].includes(rec.op)) why = 'op';
+        else if (undone.has(id)) why = 'undone';
+        else if (!ds.key.length) why = 'nokey';
+        else if (!(await imagesPresent(id, rec.rowCount))) why = 'images';
+        else if (this.conn.dialect !== 'sqlite' || !all.every((x, i) => x.result.undo_fence?.id === current.id && x.result.undo_fence.generation === current.generation
+          && x.result.undo_fence.revision === current.revision - (all.length - 1 - i))) why = 'stale';
+        else {
+          const keys = await keysOf(id);
+          let touched = false;
+          for (const x of later) { if ([...(await keysOf(x.id))].some((k) => keys.has(k))) { touched = true; break; } }
+          if (touched) why = 'touched';
+        }
+        out.push({ id, dataset: name, op: rec.op, rows: rec.rowCount, actor: rec.actor, at: Number(r.at),
+          undo_of: typeof rec.result.undo_of === 'number' ? rec.result.undo_of : null, note: typeof rec.result.note === 'string' ? rec.result.note : null,
+          can_undo: why === null, undo_blocked: why });
+      }
+      return out;
+    });
+  }
+
 
   // —— 报告审阅流程：附加表与报告同台库，全部在同一事务内，不改变报告正文/论断/回应 ——
   private reviewReady = false;

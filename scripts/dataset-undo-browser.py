@@ -1,0 +1,91 @@
+"""#1456 第三片：数据集页「最近写入」与「撤销本批」的浏览器回归；由 scripts/dataset-undo-browser.mjs 起真实后端后调用，参数为配置 JSON 路径。业务接口不截。
+  · 最近写入只列这个数据集的批次，新的在前；每行有批次号、方式、行数、提交人、时间；
+  · 点「撤销本批」开弹窗：没理由时确认不可点；点「算了」关掉，一次 POST 都不发；
+  · 再开、填理由、确认：只发一次 POST …/writes/:id/undo（带理由）；弹窗关、清单刷新；
+  · 撤过的批次标「已撤销」、按钮没了；新出的撤销批次自己不可撤；数据确实回退（新插入的行删掉）；
+  · 别人提交的批次：没有按钮，写明只有台管理员能撤。
+环境变量 DATASET_SHOTS 指一个目录时（经配置传入），存 1440 宽的截图。"""
+import json, os, sys, urllib.request
+from playwright.sync_api import sync_playwright, expect
+
+cfg = json.load(open(sys.argv[1]))
+B, BENCH = cfg['base'], cfg['bench']
+URL = f"{B}/bench-datasets/{BENCH}"
+ok = fail = 0
+def check(n, c, x=''):
+    global ok, fail
+    if c: ok += 1; print('  ✓', n)
+    else: fail += 1; print('  ✗', n, x)
+def shot(pg, name):
+    if cfg.get('shots'):
+        os.makedirs(cfg['shots'], exist_ok=True)
+        pg.screenshot(path=os.path.join(cfg['shots'], name + '.png'), full_page=True, animations='disabled')
+def api(path, body=None):
+    h = {'cookie': f"session_id={cfg['session_alpha']}", 'origin': B, 'sec-fetch-site': 'same-origin'}
+    data = None
+    if body is not None: h['content-type'] = 'application/json'; data = json.dumps(body).encode()
+    return json.loads(urllib.request.urlopen(urllib.request.Request(B + path, headers=h, data=data)).read().decode())
+def row_of(section, write_id):
+    return section.locator('tr', has=section.page.get_by_test_id('write-id', exact=True).filter(has_text=f"#{write_id}")).first
+
+with sync_playwright() as p:
+    b = p.chromium.launch()
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900})
+    ctx.add_cookies([{'name': 'session_id', 'value': cfg['session_alpha'], 'url': B}])
+    pg = ctx.new_page()
+    posts, heads = [], []
+    pg.on('request', lambda r: (posts.append(r.url), heads.append(dict(r.headers))) if r.url.endswith('/undo') else None)
+
+    print('一、最近写入清单')
+    pg.goto(URL)
+    section = pg.get_by_test_id('datasets-writes')
+    expect(section.get_by_test_id('writes-table')).to_be_visible()
+    expect(section.get_by_test_id('write-undo').first).to_be_visible()
+    ids = section.locator('[data-testid=write-id]').all_inner_texts()
+    check('只列这个数据集的批次、新的在前', ids[0] == f"#{cfg['write_other']}" and ids.index(f"#{cfg['write_mine']}") < ids.index(f"#{cfg['write_seed']}"), ids)
+    seed = section.locator('[data-testid=write-id]', exact=True).filter(has_text=f"#{cfg['write_seed']}").locator('xpath=ancestor::tr')
+    check('每行有方式、行数、提交人、时间', '追加' in seed.inner_text() and cfg['actor_alpha'] in seed.inner_text(), seed.inner_text())
+    other = section.locator('[data-testid=write-id]', exact=True).filter(has_text=f"#{cfg['write_other']}").locator('xpath=ancestor::tr')
+    check('别人的批次没有按钮、写明只有台管理员能撤', other.get_by_test_id('write-undo').count() == 0 and other.get_by_test_id('write-undo-blocked').get_attribute('data-why') == 'other' and '别人提交的批次' in pg.inner_text('body'), other.inner_text())
+    check('能撤的批次有「撤销本批」按钮', seed.get_by_test_id('write-undo').count() == 1)
+
+    print('二、取消不发请求')
+    seed.get_by_test_id('write-undo').click()
+    dialog = pg.get_by_role('dialog').filter(has=pg.get_by_test_id('undo-confirm'))
+    expect(dialog).to_be_visible()
+    check('弹窗写了批次号、行数、提交人', f"#{cfg['write_seed']}" in dialog.inner_text() and cfg['actor_alpha'] in dialog.inner_text(), dialog.inner_text())
+    confirm = dialog.get_by_test_id('undo-confirm')
+    check('没填理由时确认不可点', confirm.is_disabled())
+    dialog.get_by_role('button', name='算了').click()
+    expect(dialog).not_to_be_visible()
+    check('点「算了」关掉弹窗，一次 POST 都没发', len(posts) == 0, posts)
+
+    print('三、确认只发一次、清单读回')
+    seed.get_by_test_id('write-undo').click()
+    expect(dialog).to_be_visible()
+    dialog.get_by_test_id('undo-reason').fill('  写错了，整批撤回  ')
+    expect(confirm).to_be_enabled()
+    confirm.click()
+    expect(dialog).not_to_be_visible(timeout=15000)
+    check('只发一次 POST …/writes/:id/undo', len(posts) == 1 and posts[0].endswith(f"/writes/{cfg['write_seed']}/undo"), posts)
+    check('请求不带管理口令与 Authorization', all('x-admin-token' not in k.lower() and 'authorization' not in k.lower() for h in heads for k in h), heads)
+    pg.wait_for_function("(id) => document.querySelector('[data-testid=writes-table] [data-testid=write-id]')?.textContent === '#' + id", arg=int(cfg['write_seed']) + 1)
+    top = section.locator('[data-testid=write-id]', exact=True).filter(has_text=f"#{int(cfg['write_seed']) + 1}").locator('xpath=ancestor::tr')
+    check('清单刷新：新出的撤销批次在最上面、标「不可撤」', '撤销批次' in top.inner_text() and top.get_by_test_id('write-undo-blocked').get_attribute('data-why') == 'op', top.inner_text())
+    seed = section.locator('[data-testid=write-id]', exact=True).filter(has_text=f"#{cfg['write_seed']}").locator('xpath=ancestor::tr')
+    check('撤过的那批标「已撤销」、按钮没了', '已撤销' in seed.inner_text() and seed.get_by_test_id('write-undo').count() == 0, seed.inner_text())
+    check('撤过的那批写明撤了哪一批、当时的理由', f"撤销了批次 #{cfg['write_seed']}" in top.inner_text() and '写错了，整批撤回' in top.inner_text(), top.inner_text())
+    shot(pg, 'dataset-undo-after')
+    ctx.close()
+    b.close()
+
+    print('四、回到接口：数据确实回退')
+    rows = api(f'/api/bench-views/{BENCH}/query', {'query': {'dataset': 'undo_ds', 'sort': [{'col': 'id'}]}})['rows']
+    check('被撤的那批行删掉、别人的批次行保留', [r['id'] for r in rows] == [int(cfg['row_other'])], rows)
+    by = {w['id']: w for w in api(f'/api/bench-views/{BENCH}/datasets/undo_ds/writes')['writes']}
+    check('读接口：撤过的批次 undone、撤销批次 op 不可撤、别人的批次 other', by[int(cfg['write_seed'])]['undo_blocked'] == 'undone' and by[int(cfg['write_seed']) + 1]['undo_blocked'] == 'op' and by[int(cfg['write_other'])]['undo_blocked'] == 'other', {k: v['undo_blocked'] for k, v in by.items()})
+    log = api(f'/api/bench-views/{BENCH}/log')['changes']
+    check('台账记了撤销理由', any(c['kind'] == 'data.undo' and c['note'] == f"撤销批次 #{cfg['write_seed']}：写错了，整批撤回" for c in log), [c['note'] for c in log if c['kind'] == 'data.undo'])
+
+print(f'dataset-undo-browser: {ok} passed / {fail} failed')
+sys.exit(1 if fail else 0)

@@ -929,6 +929,23 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     } catch (e) { fail(res, e); }
   }));
 
+  // #1456 第三片：一个数据集最近的写入批次，每行带「这个人现在能不能撤」。读是 dataset-list 的门；
+  // 「能不能撤」按 undoWrite 同一口径由服务端判：本人提交的，或有该台管理员判权（mcp-decide，和撤销路由同一个判法）。
+  // 页面只照应答出按钮；真正的撤销在 POST …/writes/:writeId/undo 的事务里再核一遍。
+  app.get('/api/bench-views/:bench/datasets/:name/writes', { action: 'bench-store.dataset-list', kind: 'read', statusNotVerdict: NOT_VERDICT }, wrap(async (req, res) => {
+    const bench = getBench(req.params.bench);
+    const judged = await allowActor(req, res, 'bench-store.dataset-list', bench);
+    if (!judged) return;
+    if (!bench) return void res.status(404).json({ error: 'bench_not_found' });
+    try {
+      const rawLim = req.query.limit;
+      const lim = rawLim === undefined ? 50 : typeof rawLim === 'string' && /^[1-9]\d{0,2}$/.test(rawLim) ? Number(rawLim) : NaN;
+      if (!Number.isSafeInteger(lim)) throw new BenchError('invalid', 'limit 须为 1～500 的整数');
+      const s = await benchStore(req.params.bench);
+      res.json({ writes: await s.datasetWrites(req.params.name, { actor: idOf(judged), benchAdmin: may(judged, 'bench-store.mcp-decide', bench) }, lim) });
+    } catch (e) { fail(res, e); }
+  }));
+
   // —— 留痕 ——
   app.get('/api/bench-views/:bench/log', { action: 'bench-store.log-list', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.log-list', async (_req, _res, s) => ({ changes: await s.changes(100), writes: await s.writes(100) })));
 }

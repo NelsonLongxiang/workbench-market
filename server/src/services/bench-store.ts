@@ -319,6 +319,8 @@ export class BenchStore {
   grantRows(...a: Parameters<Core['grantRows']>): ReturnType<Core['grantRows']> { return this.rpc('grantRows', a); }
   upsert(...a: Parameters<Core['upsert']>): ReturnType<Core['upsert']> { return this.rpc('upsert', a); }
   undoWrite(...a: Parameters<Core['undoWrite']>): ReturnType<Core['undoWrite']> { return this.rpc('undoWrite', a); }
+  /** #1456 第三片：一个数据集最近的写入批次（带 can_undo）；读 */
+  datasetWrites(...a: Parameters<Core['datasetWrites']>): ReturnType<Core['datasetWrites']> { return this.rpc('datasetWrites', a); }
   deleteRows(...a: Parameters<Core['deleteRows']>): ReturnType<Core['deleteRows']> { return this.rpc('deleteRows', a); }
   snapshot(...a: Parameters<Core['snapshot']>): ReturnType<Core['snapshot']> { return this.rpc('snapshot', a); }
   snapshots(...a: Parameters<Core['snapshots']>): ReturnType<Core['snapshots']> { return this.rpc('snapshots', a); }

@@ -1,0 +1,9 @@
+{
+  "id": "dataset-undo-write",
+  "url": "/bench-datasets/{bench}",
+  "layout": "shell",
+  "person": true,
+  "admin": false,
+  "click": "[data-testid=datasets-writes] [data-testid=write-undo]",
+  "expect": "[data-testid=undo-dialog] [data-testid=undo-reason]"
+}
