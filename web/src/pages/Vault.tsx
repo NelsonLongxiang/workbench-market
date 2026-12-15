@@ -10,6 +10,7 @@ import { adminActive, subscribeAdminToken } from '../admin-token';
 import { DESIGN_TOKENS as T } from '../design-tokens';
 import WmPage from '../components/WmPage';
 import RowActions from '../components/RowActions';
+import type { VaultEntryTrashParams } from './vault/VaultEntryTrashDialog';
 import RelTime from '../components/RelTime';
 
 /** 凭据库（融合 dsh-vault）：读写都要管理员（口令或站内管理员）；与 DSH 插件共用同一个加密库文件 */
@@ -168,6 +169,7 @@ function UnlockedView({ status, onLocked, onError }: { status: VaultStatus; onLo
   const [kind, setKind] = useState<string>('');
   const [viewId, setViewId] = useState<string | null>(null);
   const { show, close, update } = useDialog<EntryDialogParams | null>(ENTRY_DIALOG);
+    const trashDialog = useDialog<VaultEntryTrashParams>('vault-entry-trash');
   const nextEdit = useRef(0);
   const closeEdit = useCallback(() => clearEntryDialog(update, close), [update, close]);
   useEffect(() => closeEdit, [closeEdit]);
@@ -185,7 +187,6 @@ function UnlockedView({ status, onLocked, onError }: { status: VaultStatus; onLo
     if (!adminActive()) return;
     show({ key: ++nextEdit.current, id, onSaved: load, onLocked: onError });
   };
-  const remove = (id: string) => vaultApi.remove(id).then(() => { message.success('已移入回收站'); load(); }).catch(onError);
 
   const columns: ProColumns<VaultSummary>[] = [
     {
@@ -209,7 +210,7 @@ function UnlockedView({ status, onLocked, onError }: { status: VaultStatus; onLo
       render: (_, r) => (
         <RowActions
           primary={[<Button key="edit" type="link" size="small" icon={<EditOutlined />} onClick={() => openEdit(r.id)}>编辑</Button>]}
-          more={[{ key: 'del', label: '移入回收站', icon: <DeleteOutlined />, danger: true, confirm: { title: `把「${r.title}」移入回收站？`, content: '可在回收站恢复', okText: '移入回收站' }, onClick: () => remove(r.id) }]}
+          more={[{ key: 'del', label: '移入回收站', icon: <DeleteOutlined />, danger: true, onClick: () => trashDialog.show({ entry: { id: r.id, title: r.title }, onTrashed: load, onError }) }]}
         />
       ),
     },
