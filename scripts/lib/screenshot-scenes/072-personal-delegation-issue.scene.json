@@ -1,0 +1,8 @@
+{
+  "id": "personal-delegation-issue",
+  "url": "/settings",
+  "layout": "shell",
+  "person": true,
+  "click": "[data-testid=pd-new]",
+  "expect": "[role=dialog]:visible [data-testid=pd-draft-seat]"
+}

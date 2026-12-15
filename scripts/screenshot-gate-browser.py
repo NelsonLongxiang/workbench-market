@@ -489,6 +489,12 @@ with sync_playwright() as p:
 
                 pg.route(BASE + '/api/bindings?type=sop&slug=snapshot-sop', list_bindings)
                 pg.route(BASE + '/api/bindings/17', revoke_binding)
+            if page['id'] == 'personal-delegation-issue':
+                pg.route(BASE + '/api/person/delegations', lambda route: route.fulfill(
+                    json={'delegations': []}) if route.request.method == 'GET' else route.abort())
+                pg.route(BASE + '/api/teams/mine', lambda route: route.fulfill(json={'members': [
+                    {'assistant': True, 'host': 'ab12cd34', 'team': 'ops/canvas/fixture',
+                     'seat': 'ops/0123abcd', 'seat_id': 'fixture', 'name': '合成助理席位'}]}))
             if page.get('mcp_decision_fixture'):
                 # Stable read-only fixture shared by the baseline and candidate captures.
                 pg.route(BASE + '/api/bench-views/' + cfg['bench'] + '/mcp-grants', lambda route: route.fulfill(json={
