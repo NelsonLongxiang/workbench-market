@@ -29,6 +29,29 @@ with sync_playwright() as p:
    except AssertionError:pass
    else:raise AssertionError('privacy negative control not detected')
   assert not errors,errors
+  if surface == 'control':
+   app['status']='draft'; posts=[]
+   def publish(route):
+    assert route.request.method=='POST'
+    posts.append(route.request.post_data_json)
+    app['status']='published'; route.fulfill(json=app)
+   page.route('**/api/sops/synthetic-sop/publish',publish)
+   page.goto('http://privacy.synthetic.invalid/sops')
+   def open_publish():
+    page.get_by_role('button',name='更多操作').click()
+    page.get_by_role('menuitem',name='上架',exact=True).click()
+    return page.get_by_role('dialog',name='上架 Synthetic SOP')
+   dialog=open_publish(); dialog.locator('input').fill('取消的说明')
+   dialog.get_by_role('button',name='取消',exact=True).click()
+   expect(dialog).to_be_hidden(); assert not posts
+   dialog=open_publish(); expect(dialog.locator('input')).to_have_value('')
+   dialog.locator('input').fill('合成发布说明')
+   dialog.get_by_role('button',name='上架',exact=True).click()
+   expect(dialog).to_be_hidden()
+   expect(page.get_by_text('published',exact=True)).to_be_visible()
+   assert posts==[{'note':'合成发布说明'}],posts
+   page.get_by_role('button',name=re.compile(r'记\s*录')).click()
+   expect(page.locator('.wm-sop-runs')).to_be_visible()
   page.wait_for_function('() => {const e=document.querySelector(".wm-sop-runs"); if(!e)return false;const r=e.getBoundingClientRect();return r.x>=0 && r.right<=innerWidth+1}')
   page.screenshot(path=cfg['screenshot'],full_page=True)
  finally:

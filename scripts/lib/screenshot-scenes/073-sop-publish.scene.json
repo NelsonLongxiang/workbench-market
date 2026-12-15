@@ -1,0 +1,7 @@
+{
+  "id": "sop-publish",
+  "url": "/sops",
+  "layout": "shell",
+  "click": "[role=menuitem]:text-is(\"上架\")",
+  "expect": "[role=dialog]:visible input"
+}
