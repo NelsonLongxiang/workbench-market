@@ -34,7 +34,8 @@ def after_screenshot(env):
     assert env['state']['calls'] == [], '关闭管理窗不应写入'
     opener.click()
     dialog.get_by_test_id('team-manage-add-area-select').click()
-    pg.get_by_role('option', name='合成协作领域', exact=True).click()
+    # Ant Design 的虚拟列表另有隐藏的 ARIA 选项。点击下拉中实际显示的选项。
+    pg.locator('.ant-select-dropdown:visible .ant-select-item-option-content').get_by_text('合成协作领域', exact=True).click()
     dialog.get_by_test_id('team-manage-add-area-btn').click()
     dialog.get_by_test_id('team-manage-area-row').filter(has_text='合成协作领域').wait_for(state='visible')
     assert env['state']['calls'] == [{'host': 'ab12cd34', 'team': 'ops/canvas/fixture', 'area': 'partner'}]
