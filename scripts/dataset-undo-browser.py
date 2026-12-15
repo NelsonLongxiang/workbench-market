@@ -20,8 +20,8 @@ def shot(pg, name):
     if cfg.get('shots'):
         os.makedirs(cfg['shots'], exist_ok=True)
         pg.screenshot(path=os.path.join(cfg['shots'], name + '.png'), full_page=True, animations='disabled')
-def api(path, body=None):
-    h = {'cookie': f"session_id={cfg['session_alpha']}", 'origin': B, 'sec-fetch-site': 'same-origin'}
+def api(path, body=None, session_key="session_member"):
+    h = {'cookie': f"session_id={cfg[session_key]}", 'origin': B, 'sec-fetch-site': 'same-origin'}
     data = None
     if body is not None: h['content-type'] = 'application/json'; data = json.dumps(body).encode()
     return json.loads(urllib.request.urlopen(urllib.request.Request(B + path, headers=h, data=data)).read().decode())
@@ -32,7 +32,7 @@ def row_of(section, write_id):
 with sync_playwright() as p:
     b = p.chromium.launch()
     ctx = b.new_context(viewport={'width': 1440, 'height': 900})
-    ctx.add_cookies([{'name': 'session_id', 'value': cfg['session_alpha'], 'url': B}])
+    ctx.add_cookies([{'name': 'session_id', 'value': cfg['session_member'], 'url': B}])
     pg = ctx.new_page()
     posts, heads = [], []
     pg.on('request', lambda r: (posts.append(r.url), heads.append(dict(r.headers))) if r.url.endswith('/undo') else None)
@@ -45,16 +45,18 @@ with sync_playwright() as p:
     ids = section.locator('[data-testid=write-id]').all_inner_texts()
     check('只列这个数据集的批次、新的在前（我的批次后写，在最上；别人的批次先写，在其下）', ids[0] == f"#{cfg['write_mine']}" and ids.index(f"#{cfg['write_mine']}") < ids.index(f"#{cfg['write_other']}"), ids)
     seed = row_of(section, cfg['write_seed'])
-    check('每行有方式、行数、提交人、时间', '追加' in seed.inner_text() and cfg['actor_alpha'] in seed.inner_text(), seed.inner_text())
+    check('每行有方式、行数、提交人、时间', '追加' in seed.inner_text() and cfg['actor_member'] in seed.inner_text(), seed.inner_text())
     other = row_of(section, cfg['write_other'])
-    check('别人的批次没有按钮、写明只有台管理员能撤', other.get_by_test_id('write-undo').count() == 0 and other.get_by_test_id('write-undo-blocked').get_attribute('data-why') == 'other' and '别人提交的批次' in pg.inner_text('body'), other.inner_text())
+    other.get_by_test_id('write-undo-blocked').hover()
+    expect(pg.get_by_role('tooltip')).to_contain_text('台管理员')
+    check('别人的批次没有按钮、写明只有台管理员能撤', other.get_by_test_id('write-undo').count() == 0 and other.get_by_test_id('write-undo-blocked').get_attribute('data-why') == 'other', other.inner_text())
     check('能撤的批次有「撤销本批」按钮', seed.get_by_test_id('write-undo').count() == 1)
 
     print('二、取消不发请求')
     seed.get_by_test_id('write-undo').click()
     dialog = pg.get_by_role('dialog').filter(has=pg.get_by_test_id('undo-confirm'))
     expect(dialog).to_be_visible()
-    check('弹窗写了批次号、行数、提交人', f"#{cfg['write_seed']}" in dialog.inner_text() and cfg['actor_alpha'] in dialog.inner_text(), dialog.inner_text())
+    check('弹窗写了批次号、行数、提交人', f"#{cfg['write_seed']}" in dialog.inner_text() and cfg['actor_member'] in dialog.inner_text(), dialog.inner_text())
     confirm = dialog.get_by_test_id('undo-confirm')
     check('没填理由时确认不可点', confirm.is_disabled())
     dialog.get_by_role('button', name='算了').click()
@@ -85,7 +87,7 @@ with sync_playwright() as p:
     check('被撤的那批行删掉、别人的批次行保留', [r['id'] for r in rows] == [int(cfg['row_other'])], rows)
     by = {w['id']: w for w in api(f'/api/bench-views/{BENCH}/datasets/undo_ds/writes')['writes']}
     check('读接口：撤过的批次 undone、撤销批次 op 不可撤、别人的批次 other', by[int(cfg['write_seed'])]['undo_blocked'] == 'undone' and by[int(cfg['write_seed']) + 1]['undo_blocked'] == 'op' and by[int(cfg['write_other'])]['undo_blocked'] == 'other', {k: v['undo_blocked'] for k, v in by.items()})
-    log = api(f'/api/bench-views/{BENCH}/log')['changes']
+    log = api(f'/api/bench-views/{BENCH}/log', session_key='session_alpha')['changes']
     check('台账记了撤销理由', any(c['kind'] == 'data.undo' and c['note'] == f"撤销批次 #{cfg['write_seed']}：写错了，整批撤回" for c in log), [c['note'] for c in log if c['kind'] == 'data.undo'])
 
 print(f'dataset-undo-browser: {ok} passed / {fail} failed')

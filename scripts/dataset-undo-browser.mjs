@@ -51,21 +51,24 @@ try {
   const mgr = { headers: same, session: SESSIONS.alpha }, asBeta = { headers: same, session: SESSIONS.beta };
   for (const s of [SESSIONS.alpha, SESSIONS.beta]) await call('GET', '/api/auth/viewer', { session: s });
   const grants = [];
-  for (const principal of ['user:alpha', 'user:beta']) {
+  for (const principal of ['user:alpha']) {
     const g = await call('POST', '/api/grants', { body: { principal, role: 'management', scope: '*', reason: '合成：#1456 第三片页面' } });
     await call('POST', `/api/grants/${g.json?.grant?.id}/submit`); grants.push((await call('POST', `/api/grants/${g.json?.grant?.id}/approve`)).status);
   }
+  const seed = legacySeed(join(TMP, 'data', 'workbench-market.db'));
+  seed.department('sales', '销售');
+  seed.grant('user:beta', 'dept-member', 'dept:sales', { reason: '合成：撤销权限回归' });
   const card = await call('POST', '/api/workbenches', { body: { name: '合成·示例台', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·按批次撤销示例台' } });
   if (card.status !== 201 || !Number.isInteger(card.json?.id)) throw new Error('synthetic card setup failed');
-  const reg = await call('POST', '/api/bench-views', { ...mgr, body: { slug: 'demo', title: '合成·示例台', workbench_id: card.json.id } });
+  const reg = await call('POST', '/api/bench-views', { ...mgr, body: { slug: 'demo', title: '合成·示例台', department: 'sales', workbench_id: card.json.id } });
   const def = await call('PUT', '/api/bench-views/demo/datasets/undo_ds', { ...mgr, body: { title: '可撤写入', key: ['id'], columns: [{ name: 'id', type: 'integer', label: '编号' }, { name: 'v', type: 'text', label: '值' }] } });
   // beta 先写一行（对 alpha 是别人的批次），alpha 再写三行（自己的批次，页面撤这一批）
-  const byOther = await call('POST', '/api/bench-views/demo/datasets/undo_ds/rows?op=append', { ...asBeta, raw: JSON.stringify([{ id: 9, v: '别人的' }]) });
-  const byMine = await call('POST', '/api/bench-views/demo/datasets/undo_ds/rows?op=append', { ...mgr, raw: JSON.stringify([{ id: 1, v: '甲' }, { id: 2, v: '乙' }, { id: 3, v: '丙' }]) });
+  const byOther = await call('POST', '/api/bench-views/demo/datasets/undo_ds/rows?op=append', { ...mgr, raw: JSON.stringify([{ id: 9, v: '别人的' }]) });
+  const byMine = await call('POST', '/api/bench-views/demo/datasets/undo_ds/rows?op=append', { ...asBeta, raw: JSON.stringify([{ id: 1, v: '甲' }, { id: 2, v: '乙' }, { id: 3, v: '丙' }]) });
   check(grants.every((s) => s === 200) && reg.status === 201 && def.status === 200 && byOther.status === 200 && byMine.status === 200 && byOther.json?.write_id && byMine.json?.write_id,
-    '（准备）两个管理层、台、数据集 undo_ds、别人的一行一批、自己的三行一批', { grants, reg: reg.status, def: def.status, byOther: byOther.status, byMine: byMine.status });
+    '（准备）管理层与部门成员、台、数据集 undo_ds、别人的一行一批、自己的三行一批', { grants, reg: reg.status, def: def.status, byOther: byOther.status, byMine: byMine.status });
   const cfg = join(TMP, 'browser.json');
-  writeFileSync(cfg, JSON.stringify({ base, bench: 'demo', session_alpha: SESSIONS.alpha, actor_alpha: 'user:alpha', write_seed: byMine.json.write_id, write_mine: byMine.json.write_id, write_other: byOther.json.write_id, row_other: 9, shots: process.env.DATASET_SHOTS ?? '' }));
+  writeFileSync(cfg, JSON.stringify({ base, bench: 'demo', session_alpha: SESSIONS.alpha, session_member: SESSIONS.beta, actor_member: 'user:beta', write_seed: byMine.json.write_id, write_mine: byMine.json.write_id, write_other: byOther.json.write_id, row_other: 9, shots: process.env.DATASET_SHOTS ?? '' }));
   const py = spawn(pythonBin(), ['scripts/dataset-undo-browser.py', cfg], { stdio: 'inherit' });
   const pyCode = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
   // .py 崩了（非 0 退出）也算失败，不能只看它自己的计数

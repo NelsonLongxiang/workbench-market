@@ -576,7 +576,7 @@ export default function BenchDatasets() {
             { title: '说明', key: 'note', width: 200, ellipsis: true, render: (_: unknown, r: DatasetWrite) => <span data-testid="write-note">{r.undo_of !== null ? undoLine(r) : (r.note || '—')}</span> },
             { title: '', key: 'op', width: 150, align: 'right' as const, render: (_: unknown, r: DatasetWrite) => (r.can_undo
               ? <Button size="small" danger onClick={() => showUndo({ bench, dataset: pickedDataset!, write: r, onChanged: async () => { setWritesTick((t) => t + 1); await load(); } })} data-testid="write-undo" data-write={String(r.id)}>撤销本批…</Button>
-              : <Tooltip title={undoBlockedText(r)}><Typography.Text type="secondary" data-testid="write-undo-blocked" data-write={String(r.id)} data-why={r.undo_blocked ?? ''}>{r.undo_of !== null ? '已撤销' : '不可撤'}</Typography.Text></Tooltip>) },
+              : <Tooltip title={undoBlockedText(r)}><Typography.Text type="secondary" data-testid="write-undo-blocked" data-write={String(r.id)} data-why={r.undo_blocked ?? ''}>{r.undo_blocked === 'undone' ? '已撤销' : '不可撤'}</Typography.Text></Tooltip>) },
           ]} />
         ) : null}
       </section>
