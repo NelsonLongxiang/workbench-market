@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { App, Button, Space, Typography } from 'antd';
 import { ModalForm, ProFormDependency, ProFormDigit, ProFormSelect, ProFormSwitch, ProFormText, ProFormTextArea } from '@ant-design/pro-components';
 import { api } from '../api';
@@ -6,41 +6,50 @@ import { apiFetch } from '../admin-token';
 import type { Workbench, WorkbenchType } from '../types';
 import { loginShown } from '../portal-logins';
 import { COPY_PURPOSE_EXTRA, copyWorkbenchInitial, purposeRules } from '../market-view';
+import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
 
 interface CookieSetInfo {
   id: number; label: string; cookie_count: number; active: number;
   all_expired: boolean; soonest_exp_days: number | null; created_at: string;
 }
 
-export default function WorkbenchForm({
-  open,
-  types,
-  initial,
-  copySource,
-  onClose,
-  onSaved,
-}: {
-  open: boolean;
+export interface WorkbenchFormParams {
   types: WorkbenchType[];
   /** 编辑目标（有 id） */
-  initial?: Workbench | null;
+  initial?: Workbench;
   /** 复制来源：预填其全部字段，名称加 (副本)，按新增提交 */
-  copySource?: Workbench | null;
-  onClose: () => void;
+  copySource?: Workbench;
   onSaved: () => void;
+}
+
+export default function WorkbenchDialog({ state, dialog }: {
+  state: DialogState<WorkbenchFormParams>;
+  dialog: RegisteredDialog<WorkbenchFormParams>;
+}) {
+  if (!state.params) return null;
+  return <WorkbenchForm {...state.params} open={state.open} onClose={dialog.close} />;
+}
+
+function WorkbenchForm({ open, types, initial, copySource, onClose, onSaved }: WorkbenchFormParams & {
+  open: boolean;
+  onClose: () => void;
 }) {
   const formRef = useRef<any>();
   const { message } = App.useApp();
   const [cookieSets, setCookieSets] = useState<CookieSetInfo[]>([]);
   const [cookieJson, setCookieJson] = useState('');
 
-  // 表单打开时拉 cookie 池列表（轻量）
-  const loadCookieSets = () => {
+  const loadCookieSets = useCallback(() => {
     fetch('/api/cookies')
       .then((r) => (r.ok ? r.json() : []))
       .then(setCookieSets)
       .catch(() => setCookieSets([]));
-  };
+  }, []);
+
+  // 槽第一次渲染表单时 open 已经为 true，因此直接订阅打开状态。
+  useEffect(() => {
+    if (open) loadCookieSets();
+  }, [open, loadCookieSets]);
 
   const importCookies = async () => {
     if (!cookieJson.trim()) return;
@@ -72,7 +81,7 @@ export default function WorkbenchForm({
       title={initial ? `编辑工作台：${initial.name}` : copySource ? `复制工作台：${copySource.name}` : '新增工作台'}
       width={560}
       open={open}
-      onOpenChange={(v) => { if (!v) onClose(); else loadCookieSets(); }}
+      onOpenChange={(v) => { if (!v) onClose(); }}
       formRef={formRef}
       modalProps={{ destroyOnClose: true, maskClosable: false }}
       initialValues={

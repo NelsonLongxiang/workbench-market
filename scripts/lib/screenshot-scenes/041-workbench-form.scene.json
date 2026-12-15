@@ -1,0 +1,7 @@
+{
+  "id": "workbench-form",
+  "url": "/market/manage",
+  "layout": "shell",
+  "click": "button:text-is(\"新增工作台\")",
+  "expect": "[role=dialog]:visible .ant-modal-title:text-is(\"新增工作台\")"
+}
