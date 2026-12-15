@@ -186,13 +186,15 @@ with sync_playwright() as p:
     pg.locator('[data-testid=wbd-check]').click()
     until(pg, lambda: writes); painted(pg)  # 等截下 POST /check，再等页面把新状态画上
     check('管理员「立即检测」：发 POST /check，状态跟着变', writes == [('check', 'POST')] and pg.locator('[data-testid=wbd-status]').inner_text().strip() != '', writes)
-    pg.locator('[data-testid=wbd-disable]').click(); pg.locator('.ant-popconfirm').wait_for(); settled(pg, '.ant-popconfirm')
-    pg.locator('.ant-popconfirm button', has_text='再想想').click()
-    # 证明「没有」：先等确认框收起来（点了「再想想」一定会发生），再看没发 PUT
-    soft(lambda: pg.locator('.ant-popconfirm').wait_for(state='hidden', timeout=10000)); painted(pg)
+    modal = pg.get_by_role('dialog').filter(has=pg.get_by_test_id('wbd-disable-submit'))
+    pg.get_by_test_id('wbd-disable').click(); modal.wait_for()
+    modal.get_by_role('button', name='再想想').click()
+    # 证明「没有」：先等对话框收起来（点了「再想想」一定会发生），再看没发 PUT
+    soft(lambda: modal.wait_for(state='hidden', timeout=10000)); painted(pg)
     check('停用先确认：「再想想」不发请求', [w for w in writes if w[0] == 'put'] == [], writes)
-    pg.locator('[data-testid=wbd-disable]').click(); pg.locator('.ant-popconfirm').wait_for(); settled(pg, '.ant-popconfirm')
-    pg.locator('.ant-popconfirm .ant-btn-primary').click(); pg.wait_for_selector('[data-testid=wbd-enable]')
+    pg.get_by_test_id('wbd-disable').click(); modal.wait_for()
+    modal.get_by_test_id('wbd-disable-submit').click(); pg.wait_for_selector('[data-testid=wbd-enable]')
+    modal.wait_for(state='hidden')
     puts = [json.loads(w[1] or '{}') for w in writes if w[0] == 'put']
     check('确认停用：发 PUT {enabled:false}，页面标「已停用」、换成「启用」', puts == [{'enabled': False}] and pg.locator('[data-testid=wbd-off]').count() == 1, puts)
     pg.unroute(ONE); pg.goto(M + f'/market/wb/{W["id"]}'); pg.wait_for_selector('[data-testid=wbd-main]')
