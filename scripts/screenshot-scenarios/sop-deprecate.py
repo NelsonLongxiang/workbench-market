@@ -49,7 +49,7 @@ def after_screenshot(env):
         assert not calls, '取消不应发请求'
 
         _open_menu(pg)
-        pg.get_by_role('menuitem', name='废弃', exact=True).click()
+        pg.locator(env['page']['click']).first.click(timeout=5000)
         pg.get_by_test_id('sop-deprecate-submit').click()
         dialog.wait_for(state='hidden')
         assert calls == ['POST ' + base + '/api/sops/' + SLUG + '/deprecate'], '确认应只提交一次 deprecate'
