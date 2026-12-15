@@ -105,7 +105,8 @@ with sync_playwright() as p:
     revoke_modal.wait_for(state='hidden')
     pg.wait_for_function("() => document.querySelector('[data-testid=pt-state]')?.textContent === '已撤销'")
     check('撤销后这一行是已撤销，撤销按钮没了，页面没有残留对话框', pg.locator('[data-testid=pt-revoke]').count() == 0 and modal_gone(pg))
-    check('撤销请求是 DELETE', any(m == 'DELETE' for m, _ in reqs))
+    delete_count = sum(method == 'DELETE' for method, _ in reqs)
+    check('确认撤销恰好发送一次 DELETE', delete_count == 1, delete_count)
     after = api.get(f'{M}/api/bench-views', headers={'authorization': 'Bearer ' + token}).status
     check('撤销前令牌被认出（不是 401），撤销后一律 401', before != 401 and after == 401, (before, after))
     api.dispose()
