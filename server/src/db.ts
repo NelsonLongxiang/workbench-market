@@ -216,7 +216,7 @@ export function addColumnIfMissing(table: string, ddl: string): boolean {
  */
 export function migrateOnce(needed: () => boolean, run: () => void): boolean {
   if (!needed()) return false;
-  db.exec('BEGIN IMMEDIATE');
+  retryStartupWrite(() => db.exec('BEGIN IMMEDIATE'));
   try {
     const did = needed();
     if (did) { testPause(); run(); }
