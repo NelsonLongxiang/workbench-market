@@ -13,7 +13,8 @@ import { loginLabel } from '../portal-logins';
 import StatusBadge, { fmtCheckedAt } from '../components/StatusBadge';
 import RelTime from '../components/RelTime';
 import RowActions from '../components/RowActions';
-import WorkbenchForm from '../components/WorkbenchForm';
+import type { WorkbenchFormParams } from '../components/WorkbenchForm';
+import { useDialog } from '../cordis-shell/ShellContext';
 import AppDataDrawer from '../components/AppDataDrawer';
 import WmPage from '../components/WmPage';
 
@@ -28,9 +29,7 @@ export default function Market() {
   const { message } = App.useApp();
   const actionRef = useRef<ActionType>();
   const [types, setTypes] = useState<WorkbenchType[]>([]);
-  const [formOpen, setFormOpen] = useState(false);
-  const [editing, setEditing] = useState<Workbench | null>(null);
-  const [copySource, setCopySource] = useState<Workbench | null>(null);
+  const { params: formParams, show: showForm, close: closeForm, update: updateForm } = useDialog<WorkbenchFormParams>('workbench-form');
   const [detail, setDetail] = useState<Workbench | null>(null);
   const [dataSlug, setDataSlug] = useState<string | null>(null);
   const [checkingAll, setCheckingAll] = useState(false);
@@ -54,6 +53,23 @@ export default function Market() {
     api.listTypes().then(setTypes).catch(() => undefined);
     api.getSettings().then((s) => setPatrolOff(isPatrolOff(s))).catch(() => undefined);
   }, []);
+
+  useEffect(() => () => closeForm(), [closeForm]);
+  useEffect(() => {
+    if (formParams && formParams.types !== types) updateForm({ ...formParams, types });
+  }, [formParams, types, updateForm]);
+
+  const openForm = (target: Pick<WorkbenchFormParams, 'initial' | 'copySource'> = {}) => {
+    showForm({
+      ...target,
+      types,
+      onSaved: () => {
+        closeForm();
+        message.success('已保存');
+        actionRef.current?.reload();
+      },
+    });
+  };
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -208,12 +224,12 @@ export default function Market() {
         <RowActions
           primary={[
             <Link key="use" to={`/use/${w.id}`}><Button size="small" type="link" icon={<RightOutlined />}>使用</Button></Link>,
-            <Button key="edit" size="small" type="link" onClick={() => { setCopySource(null); setEditing(w); setFormOpen(true); }}>编辑</Button>,
+            <Button key="edit" size="small" type="link" data-testid="workbench-form-edit" onClick={() => openForm({ initial: w })}>编辑</Button>,
           ]}
           more={[
             { key: 'check', label: '检测', icon: <ThunderboltOutlined />, onClick: () => checkOne(w.id) },
             { key: 'open', label: '新窗口打开', icon: <ExportOutlined />, onClick: () => { window.open(w.url, '_blank', 'noopener,noreferrer'); } },
-            { key: 'copy', label: '复制工作台', icon: <CopyOutlined />, onClick: () => { setEditing(null); setCopySource(w); setFormOpen(true); } },
+            { key: 'copy', label: '复制工作台', icon: <CopyOutlined />, onClick: () => openForm({ copySource: w }) },
             {
               key: 'delete', label: '删除', danger: true,
               confirm: { title: `删除工作台「${w.name}」？`, content: '仅移除注册信息，不影响服务本身', okText: '删除' },
@@ -242,11 +258,8 @@ export default function Market() {
         <Button
           type="primary"
           icon={<PlusOutlined />}
-          onClick={() => {
-            setEditing(null);
-            setCopySource(null);
-            setFormOpen(true);
-          }}
+          data-testid="workbench-form-create"
+          onClick={() => openForm()}
         >
           新增工作台
         </Button>
@@ -346,19 +359,6 @@ export default function Market() {
         ]}
         locale={{ emptyText: <Empty description="暂无工作台，点右上角「新增工作台」注册第一个" /> }}
         options={{ reload: true, density: true, setting: true }}
-      />
-
-      <WorkbenchForm
-        open={formOpen}
-        types={types}
-        initial={editing}
-        copySource={copySource}
-        onClose={() => setFormOpen(false)}
-        onSaved={() => {
-          setFormOpen(false);
-          message.success('已保存');
-          actionRef.current?.reload();
-        }}
       />
 
       <Drawer

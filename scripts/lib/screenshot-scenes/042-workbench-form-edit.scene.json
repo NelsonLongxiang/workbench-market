@@ -1,0 +1,7 @@
+{
+  "id": "workbench-form-edit",
+  "url": "/market/manage",
+  "layout": "shell",
+  "click": ".ant-table-row:has-text(\"合成·截图卡片\") [data-testid=workbench-form-edit]",
+  "expect": "[role=dialog]:visible .ant-modal-title:text-is(\"编辑工作台：合成·截图卡片\")"
+}

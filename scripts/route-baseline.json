@@ -299,7 +299,9 @@
         "wm-me-avatar",
         "wm-me-name",
         "wm-side",
-        "wm-top"
+        "wm-top",
+        "workbench-form-create",
+        "workbench-form-edit"
       ],
       "errors": 0
     },
