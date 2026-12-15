@@ -42,7 +42,7 @@ import { tableTarget, tableDigest, type TableTarget } from '../bench-table.ts';
 
 /** 变更游标：取数修订加启用的视图版本，再摘一次，不露内部编号 */
 const cursorOf = (revision: string, active: number): string => tableDigest([revision, active]);
-import { DB_BUSY_TIMEOUT_MS } from '../db-busy.ts';
+import { DB_BUSY_TIMEOUT_MS, openWithWAL } from '../db-busy.ts';
 import { reportSubjectName } from './bench-report-subject.ts';
 import { readReview, moveReview, replaceReviewColumns, reviewEvents, reviewMoveInput, reviewColumnsInput, reviewEventQuery } from './bench-report-review-store.ts';
 
@@ -151,7 +151,7 @@ class SqliteConn implements Conn {
     this.db = new DatabaseSync(file, { timeout: DB_BUSY_TIMEOUT_MS });
     try {
       this.opened = statSync(file);
-      this.db.exec('PRAGMA journal_mode = WAL');
+      openWithWAL(this.db, ''); // #1510：两个 worker 同时第一次打开一个台库时，切 WAL 不报 locked
       this.db.function('bench_protocol_v2', { deterministic: true }, () => 1);
       // 扫描守卫（db.ts 的 scanGuard 模板引用它）：库每扫过若干行回到这里看一眼时限，过了就抛错，语句当场停下
       this.db.function('bench_tick', { deterministic: false }, () => { this.check('扫描数据的中途'); return 1; });

@@ -1,3 +1,5 @@
+import type { DatabaseSync } from 'node:sqlite';
+
 /**
  * 库被别的连接锁着写的时候，这个连接最多等多久（毫秒）：SQLite 的 busy_timeout。
  *
@@ -9,3 +11,48 @@
  * 不依赖任何模块：worker 也要引它，不能把主库带进来。
  */
 export const DB_BUSY_TIMEOUT_MS = 5000;
+
+/** 仅重试尚未开启事务的 BEGIN IMMEDIATE 或幂等 SQL。 */
+export function retryStartupWrite(write: () => void): void {
+  const deadline = performance.now() + 30_000;
+  const sleepCell = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
+    try {
+      write();
+      return;
+    } catch (error) {
+      const code = (error as { errcode?: number } | null)?.errcode;
+      if (code === undefined || ![5, 17].includes(code & 0xff)) throw error;
+      const delay = 25 + Math.floor(Math.random() * 75);
+      // 给下一次调用预留 SQLite 的 busy_timeout。
+      if (performance.now() + delay + DB_BUSY_TIMEOUT_MS >= deadline) throw error;
+      Atomics.wait(sleepCell, 0, 0, delay);
+    }
+  }
+}
+
+/** 切换日志模式时先排写锁。已有 WAL 库可以直接继续初始化。 */
+export function openWithWAL(handle: DatabaseSync, createSql: string): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      if (handle.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'wal') {
+        handle.exec('BEGIN IMMEDIATE');
+        try {
+          handle.exec('COMMIT');
+        } catch (error) {
+          if (handle.isTransaction) handle.exec('ROLLBACK');
+          throw error;
+        }
+        if (handle.prepare('PRAGMA journal_mode = WAL').get()?.journal_mode !== 'wal') {
+          throw new Error('Could not enable WAL journal mode');
+        }
+      }
+      if (createSql) handle.exec(createSql);
+      return;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      if (attempt >= 20 || !/database is locked|database schema has changed/.test(message)) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 + Math.floor(Math.random() * 100));
+    }
+  }
+}

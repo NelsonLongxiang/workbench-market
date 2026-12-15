@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DB_BUSY_TIMEOUT_MS } from './db-busy.ts';
+import { DB_BUSY_TIMEOUT_MS, openWithWAL, retryStartupWrite } from './db-busy.ts';
 import { auditTriggerNames } from './services/db-audit-metadata.ts';
 import { reportGuardContract, type ReportGuardSpec } from './services/bench-report-guards.ts';
 import { benchRetentionGuardSql, benchRowImageGuardSql } from './bench-retention-triggers.ts';
@@ -125,7 +125,7 @@ const testBarrier = (label: string): void => {
 export function ensureView(view: string, createSql: string): 'created' | 'replaced' | 'unchanged' {
   const want = normSql(createSql);
   if (!want.startsWith(`CREATE VIEW ${schemaIdent(view)} AS`)) throw new Error(`[db] 视图 ${view} 的定义要以 CREATE VIEW ${view} AS 开头`);
-  db.exec('BEGIN IMMEDIATE');
+  retryStartupWrite(() => db.exec('BEGIN IMMEDIATE'));
   try {
     const cur = viewSql(view);
     let did: 'created' | 'replaced' | 'unchanged' = 'unchanged';
@@ -141,6 +141,7 @@ export function ensureView(view: string, createSql: string): 'created' | 'replac
   } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 事务没开成 */ } throw e; }
 }
 
+
 /** 触发器现在的定义（建它的那句 SQL 原文，去掉首尾空白和结尾的分号）；没有这个触发器是 null */
 export function triggerSql(trigger: string): string | null {
   const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(schemaIdent(trigger)) as { sql: unknown } | undefined;
@@ -155,7 +156,7 @@ export function triggerSql(trigger: string): string | null {
 export function ensureTrigger(trigger: string, createSql: string): 'created' | 'replaced' | 'unchanged' {
   const want = normSql(createSql);
   if (!want.startsWith(`CREATE TRIGGER ${schemaIdent(trigger)} `)) throw new Error(`[db] 触发器 ${trigger} 的定义要以 CREATE TRIGGER ${trigger} 开头`);
-  db.exec('BEGIN IMMEDIATE');
+  retryStartupWrite(() => db.exec('BEGIN IMMEDIATE'));
   try {
     const cur = triggerSql(trigger);
     let did: 'created' | 'replaced' | 'unchanged' = 'unchanged';
@@ -206,7 +207,7 @@ export function addColumnIfMissing(table: string, ddl: string): boolean {
     return true;
   };
   if (db.isTransaction) return add();
-  db.exec('BEGIN IMMEDIATE');
+  retryStartupWrite(() => db.exec('BEGIN IMMEDIATE'));
   try { const added = add(); db.exec('COMMIT'); return added; } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 事务没开成 */ } throw e; }
 }
 /**
@@ -215,7 +216,7 @@ export function addColumnIfMissing(table: string, ddl: string): boolean {
  */
 export function migrateOnce(needed: () => boolean, run: () => void): boolean {
   if (!needed()) return false;
-  db.exec('BEGIN IMMEDIATE');
+  retryStartupWrite(() => db.exec('BEGIN IMMEDIATE'));
   try {
     const did = needed();
     if (did) { testPause(); run(); }
@@ -225,8 +226,8 @@ export function migrateOnce(needed: () => boolean, run: () => void): boolean {
 }
 
 
-db.exec(`
-PRAGMA journal_mode = WAL;
+// #1510：打开主库：切 WAL 加建表放进 openWithWAL——多个进程同时第一次启动（全新库）也不报 database is locked
+openWithWAL(db, `
 CREATE TABLE IF NOT EXISTS workbenches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
@@ -806,6 +807,8 @@ CREATE TABLE IF NOT EXISTS install_ledger (
 );
 
 `);
+
+
 ensureOwnKeyNoReplace('sop_run_closure_batches', 'batch = NEW.batch AND action = NEW.action', 'sop_run_closure_batches 只增不改');
 // 跟进按发来的根地址认：限频、找投递都按 peer_root，不按区（同一个区下可以有好几台宿主）。存量行是空串，只是不计进新的限频窗口
 addColumnIfMissing('workbench_event_followups', "peer_root TEXT NOT NULL DEFAULT ''");
@@ -1055,7 +1058,7 @@ CREATE INDEX IF NOT EXISTS idx_workbench_var_audit_wb ON workbench_var_audit(wor
 // 常量作者（谁写的谁维护）：只记个人身份 mcp:<会话名> / odoo:<登录名>；旧常量按最后写入者回填，共享身份（口令、本机、台令牌）留空=只有本机命令行能修订
 try { addColumnIfMissing('workbench_vars', "owner TEXT NOT NULL DEFAULT ''"); } catch { /* 列已在 */ }
 // 回填每次启动都跑（幂等）：补列后中途退出也不会漏。作者为空的常量只可能由共享身份最后写过，所以按个人身份回填不会改掉兜底移交的结果
-db.exec("UPDATE workbench_vars SET owner = updated_by WHERE kind = 'const' AND owner = '' AND (updated_by LIKE 'mcp:%' OR updated_by LIKE 'odoo:%')");
+retryStartupWrite(() => db.exec("UPDATE workbench_vars SET owner = updated_by WHERE kind = 'const' AND owner = '' AND (updated_by LIKE 'mcp:%' OR updated_by LIKE 'odoo:%')"));
 // 阶段五：主体与外部身份。主体是「谁」的那一张表，五类（人、席位、台、系统、外部节点）；
 //   标识带类别前缀：user: / seat: / app: / system: / node:；不是人的主体必须有责任人（责任人写主体标识）。
 //   停用是本地动作：status 一改，所有入口现查现拒（见 services/principal.ts）。最近一次状态变更是谁、什么时候、为什么，记在行上。
@@ -1357,8 +1360,7 @@ let compareDb: DatabaseSync | null = null;
 export function judgmentCompareDb(): DatabaseSync {
   if (compareDb) return compareDb;
   const handle = new DatabaseSync(join(dataDir, 'judgment-compare.db'), { timeout: DB_BUSY_TIMEOUT_MS });
-  handle.exec(`
-PRAGMA journal_mode = WAL;
+  openWithWAL(handle, `
 CREATE TABLE IF NOT EXISTS judgment_tally (
   route TEXT NOT NULL,
   action TEXT NOT NULL DEFAULT '',
@@ -1478,7 +1480,7 @@ ensureOwnKeyNoReplace('work_items', 'id = NEW.id', '事项不删除，也不能�
 //   日志只增不改：搬的这一次在同一个事务里先拿掉改写触发器、改完立刻装回；补列之后不会再走这段。
 //   要不要搬在 BEGIN IMMEDIATE 里再核一次：两个进程同时启动、都看到还没补列时，后进来的那个在这里看到已经补过了就跳过，不会再补一次列报错
 if (!(tableColumns('work_item_log') as { name: string }[]).some((c) => c.name === 'rejected')) {
-  db.exec('BEGIN IMMEDIATE');
+  retryStartupWrite(() => db.exec('BEGIN IMMEDIATE'));
   try {
     if ((tableColumns('work_item_log') as { name: string }[]).some((c) => c.name === 'rejected')) { db.exec('COMMIT'); } else {
     db.exec(`ALTER TABLE work_item_log ADD COLUMN rejected TEXT NOT NULL DEFAULT '' CHECK (rejected IN ('', 'not_allowed', 'terminal'));
@@ -1831,7 +1833,7 @@ CREATE TABLE IF NOT EXISTS a2a_roster_node_seats (
 // 新表第一次建出来时，从旧表复制一次：按 a2a_peers 里钉住的公钥回填完整指纹；对端没登记、没钉住键、指纹前 8 位对不上 host 的，
 // 指纹记成占位的 legacy:<host>、needs_review = 1。旧表一行不动
 if (!rosterNodesExisted) {
-  db.exec('BEGIN IMMEDIATE');
+  retryStartupWrite(() => db.exec('BEGIN IMMEDIATE'));
   try {
     const olds = db.prepare('SELECT host, peer_root, peer_zone, reported_at, received_at FROM a2a_rosters').all() as { host: string; peer_root: string; peer_zone: string; reported_at: string; received_at: string }[];
     const pinned = db.prepare('SELECT public_key FROM a2a_peers WHERE root_url = ?');
@@ -2025,7 +2027,7 @@ CREATE INDEX IF NOT EXISTS idx_department_members_principal ON department_member
   const needs = () => { const old = oldAreaEvents(); return !!old && !old.sql.includes("'lead-missing'"); };
   // 事务里再核一次：两个进程同时启动时，后进来的那个看到已经拆过了就跳过（不然会把对方刚建的新表也改名、或者找不到表报错）
   if (needs()) {
-    db.exec('BEGIN IMMEDIATE');
+    retryStartupWrite(() => db.exec('BEGIN IMMEDIATE'));
     try {
       if (needs()) db.exec(`DROP TRIGGER IF EXISTS area_events_no_update; DROP TRIGGER IF EXISTS area_events_no_delete; DROP TRIGGER IF EXISTS area_events_no_replace;
         DROP INDEX IF EXISTS idx_area_events_area; ALTER TABLE area_events RENAME TO area_events_pr1;`);
@@ -2095,7 +2097,7 @@ ensureOwnKeyNoReplace('area_specs', 'area_id = NEW.area_id AND version = NEW.ver
 // 上面拆出来的旧留痕表：原样搬回新表（编号不变），再删掉
 // 同样在事务里再核一次：别的进程已经搬完、把旧表删了，就跳过
 if (hasTable('area_events_pr1')) {
-  db.exec('BEGIN IMMEDIATE');
+  retryStartupWrite(() => db.exec('BEGIN IMMEDIATE'));
   try {
     if (hasTable('area_events_pr1')) db.exec(`INSERT INTO area_events (seq, area_id, kind, version, actor, actor_principal, at, detail)
       SELECT seq, area_id, kind, version, actor, actor_principal, at, detail FROM area_events_pr1 ORDER BY seq; DROP TABLE area_events_pr1;`);
@@ -2140,7 +2142,7 @@ addColumnIfMissing('area_access_requests', 'governance_scope TEXT');
 //   report_dimension_events：每次建、撤、发版、复核、移指针一行，只增不改。
 // 时间一律是毫秒、由代码给。「不能改、不能删」、生效指针只能指已有的版本、criteria 版本要复核过才能生效，都靠触发器（服务里也判）。
 // PG 那一份成对的触发器到搬库（第 13 篇）时登记，和领域的表一样。
-db.exec(`
+retryStartupWrite(() => db.exec(`
 CREATE TABLE IF NOT EXISTS report_dimensions (
   id TEXT PRIMARY KEY CHECK (id <> ''),
   area_id TEXT,
@@ -2232,7 +2234,7 @@ CREATE TRIGGER IF NOT EXISTS report_dimension_events_no_delete BEFORE DELETE ON 
   BEGIN SELECT RAISE(ABORT, 'report_dimension_events 只增不改'); END;
 CREATE TRIGGER IF NOT EXISTS report_dimension_events_no_replace BEFORE INSERT ON report_dimension_events WHEN EXISTS (SELECT 1 FROM report_dimension_events WHERE seq = NEW.seq)
   BEGIN SELECT RAISE(ABORT, 'report_dimension_events 只增不改'); END;
-`);
+`));
 ensureFixedKeys('report_dimensions_fixed', 'report_dimensions', ['id', 'area_id'], '报告维度的标识和所属领域建好不改');
 ensureOwnKeyNoReplace('report_dimensions', 'id = NEW.id', '报告维度不删除，也不能用同一个标识覆盖');
 ensureOwnKeyNoReplace('report_templates', 'dimension_id = NEW.dimension_id AND version = NEW.version', '模板版本不能覆盖');
