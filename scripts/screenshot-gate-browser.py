@@ -452,6 +452,12 @@ with sync_playwright() as p:
                     'active_version': 1, 'versions': [], 'kind': 'sop',
                     'created_at': '2026-01-01 00:00:00', 'updated_at': '2026-01-01 00:00:00',
                 }]))
+            if page['id'] == 'report-review-status':
+                pg.route(BASE + '/api/bench-views/' + CARD + '/report-review/events', lambda route: route.fulfill(json={'events': []}))
+                pg.route(BASE + '/api/bench-views/' + CARD + '/report-review*', lambda route: route.fallback() if '/events' in route.request.url else route.fulfill(json={
+                    'columns': [{'id': 'pending', 'name': '待看', 'position': 0}], 'cards': [], 'updated_at': 1,
+                    'names': {'dimensions': {}, 'actors': {}}, 'can': {'move': True, 'edit_columns': True},
+                }) if route.request.method == 'GET' else route.abort())
             if page.get('mcp_decision_fixture'):
                 # Stable read-only fixture shared by the baseline and candidate captures.
                 pg.route(BASE + '/api/bench-views/' + cfg['bench'] + '/mcp-grants', lambda route: route.fulfill(json={

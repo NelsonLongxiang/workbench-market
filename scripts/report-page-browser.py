@@ -286,6 +286,13 @@ with sync_playwright() as p:
     pg.locator('[data-testid=review-columns]').click(); pg.wait_for_selector('[data-testid=review-columns-editor]')
     pg.locator('[data-testid=review-add-column]').click()
     editor = pg.locator('[data-testid=review-columns-editor]')
+    editor.locator('input').last.fill('取消后应丢弃')
+    editor.get_by_role('button', name='取消', exact=True).click()
+    editor.wait_for(state='hidden')
+    pg.get_by_test_id('review-columns').click()
+    editor.wait_for()
+    check('取消后重新打开，未保存的状态被丢弃', all(x.input_value() != '取消后应丢弃' for x in editor.locator('input').all()))
+    pg.get_by_test_id('review-add-column').click()
     editor.locator('input').last.fill('等作者改')
     version = review['version']
     mode['hold_stats'] = True
