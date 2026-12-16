@@ -360,6 +360,14 @@ try {
     V = V + 2;
     r = await submit(requester, [reqItem('SO-VER-OK', 1)]);
     check(r.status === 200 && r.json?.results?.[0]?.ok === true, '（准备）后续按升版后的当前版本 V+2 照常提交', r.text.slice(0, 100));
+    // 第三种越界（agy-neon 必改 2）：轮次行版本与票面版本对不上时，decideRound 事务内拒 version_mismatch（含预查后改动的 TOCTOU）
+    const sub = await submit(requester, [reqItem('SO-VER-MISMATCH', 1)]); const Rm = sub.json?.results?.[0]?.round;
+    const tm = await issue(acceptor, decBody([decItem(Rm, 'verify')]))
+    check(tm.status === 200, '（准备）当前版本下签 decide 票', tm.text.slice(0, 80));
+    const wr = await srv.call('POST', B + '/datasets/accept_rounds/rows?op=upsert', { ...mgr, body: [{ round: Rm, subject: 'SO-VER-MISMATCH', row: 1, version: V + 9, fingerprint: fp(1), status: 'pending', submitted_by: 'user:no-flag' }] });
+    check(wr.status === 200, '（准备）把轮次行版本改成与票面不一致', wr.text.slice(0, 100));
+    const rm = await redeem(tm.json.ticket);
+    check(rm.status === 200 && rm.json?.results?.[0]?.error === 'version_mismatch' && (await recordRow(Rm)) === undefined, '轮次行版本与票面版本对不上：事务内 version_mismatch，不写结论', rm.text.slice(0, 140));
   }
   // 下结论的票：轮次不存在、指纹对不上
   r = await decide(acceptor, [decItem(999999)]);
