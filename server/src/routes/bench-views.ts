@@ -951,7 +951,7 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   const acceptActorNow = (issuedBy: string, kind: AcceptKind, bench: BenchEntry): JudgedActor | null => {
     const p = principals().get(issuedBy) as { kind?: string; status?: string; owner?: unknown } | null;
     if (!p || p.kind !== 'person' || p.status !== 'active') return null;
-    const actor: JudgedActor = { type: 'principal', id: issuedBy, kind: p.kind, status: p.status, owner: p.owner };
+    const actor: JudgedActor = { type: 'principal', id: issuedBy, kind: p.kind, status: p.status, owner: typeof p.owner === 'string' ? p.owner : '' };
     return canBenchAction(actor, ACCEPT_ACTION[kind], bench) ? actor : null;
   };
 
