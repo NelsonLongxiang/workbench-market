@@ -625,18 +625,18 @@ with sync_playwright() as p:
             if stop.count():
                 writes_before = len([1 for k, _ in requests if k == 'write'])
                 stop.click()
-                pg.locator('.ant-popover').last.locator('.ant-btn-default').click()
+                pg.locator('.ant-modal-confirm').filter(has_text='停止当前轮？').get_by_role('button', name='取消').click()
                 pg.wait_for_timeout(300)
                 check('D2 停止要先确认，点取消不发请求', len([1 for k, _ in requests if k == 'write']) == writes_before and outcome.count() == 0)
                 stop.click()
-                pg.locator('.ant-popover').last.locator('.ant-btn-primary').click()
+                pg.get_by_test_id('dsh-conversation-stop-submit').click()
                 expect(outcome).to_contain_text('队列保留')
                 writes = [v for k, v in requests if k == 'write'][writes_before:]
                 check('D2 确认后发一次 stop，带本席位的键，页面说停了、队列保留',
                       len(writes) == 1 and writes[0]['action'] == 'stop' and all(writes[0][k] == v for k, v in seat_key.items()), str(writes))
                 session_state['mode'] = 'denied'
                 stop.click()
-                pg.locator('.ant-popover').last.locator('.ant-btn-primary').click()
+                pg.get_by_test_id('dsh-conversation-stop-submit').click()
                 expect(outcome).to_contain_text('节点没有批准本次操作')
                 check('D2 节点拒绝停止时照实说，不报成功', '队列保留' not in outcome.inner_text())
                 session_state['mode'] = 'ready'
