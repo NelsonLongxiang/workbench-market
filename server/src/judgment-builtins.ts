@@ -353,6 +353,10 @@ export const ASKED: Readonly<Record<string, { global: Kind; scoped: Kind | null 
   'bench-store.report-generate': { global: 'write', scoped: 'write' },
   'bench-store.report-read': { global: 'write', scoped: 'write' },
   'bench-store.report-respond': { global: 'write', scoped: 'write' },
+  // 验收一次性票据（#1582）：两个独立于 form-submit 的动作，按范围问，这样自定义角色能单独授到 bench:<台>；
+  // 「仅提交」和「验收」是两个动作，可以分给不同的人（自己提交的不能自己验收）。整组在 WM_ACCEPT_TICKETS 后面，缺省关
+  'bench-store.accept-request': { global: 'write', scoped: 'write' },
+  'bench-store.accept-decide': { global: 'decide', scoped: 'decide' },
   // 经验库：部门级的条目按这个部门问「看」（services/knowledge.ts 的 visibility）
   'knowledge.read': { global: 'read', scoped: 'read' },
 };

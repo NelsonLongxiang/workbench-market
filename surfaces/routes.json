@@ -122,6 +122,8 @@
       "POST /api/bench-views/:bench/table/cell  <- <anonymous>",
       "POST /api/bench-views/:bench/table/row  <- <anonymous>",
       "POST /api/bench-views/:bench/form  <- <anonymous>",
+      "POST /api/bench-views/:bench/accept-tickets  <- <anonymous>",
+      "POST /api/bench-views/:bench/accept-redeem  <- <anonymous>",
       "GET /api/bench-views/:bench/mcp-grants  <- <anonymous>",
       "PUT /api/bench-views/:bench/mcp-grants  <- <anonymous>",
       "POST /api/bench-views/:bench/mcp-requests/:id  <- <anonymous>",

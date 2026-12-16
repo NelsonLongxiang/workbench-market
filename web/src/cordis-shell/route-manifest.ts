@@ -37,6 +37,7 @@ export type BuiltInRoutePluginId =
   | 'wm.page.vault'
   | 'wm.page.types'
   | 'wm.page.settings'
+  | 'wm.page.accept-handoff'
   | 'wm.page.use-entry'
   | 'wm.page.bench-reports'
   | 'wm.page.dev-bench-blocks'
@@ -58,9 +59,12 @@ export interface DynamicRouteSource {
 
 /**
  * 市场内置页面路由贡献清单（按匹配顺序排列）。
- * 与冻结基线 scripts/route-baseline.json 保持 1:1 对应（不含 devOnly 与 fallback `*` 时共 28 条字面量路由）。
+ * 与冻结基线 scripts/route-baseline.json 保持 1:1 对应（不含 devOnly 与 fallback `*` 时共 29 条字面量路由）。
  */
 export const BUILT_IN_ROUTE_MANIFEST: readonly BuiltInRouteContribution[] = Object.freeze([
+  // 验收一次性票据的回跳页（#1582）：登录后自动签票再回跳托管应用，无侧栏、不弹确认
+  Object.freeze({ pluginId: 'wm.page.accept-handoff', path: '/accept-handoff', layout: 'shell' }),
+
   // 无侧栏嵌入使用入口（/use/*）
   Object.freeze({ pluginId: 'wm.page.use-entry', path: '/use/:id/:viewKey?', layout: 'frameless-use' }),
   Object.freeze({ pluginId: 'wm.page.bench-reports', path: '/use/:id/reports', layout: 'frameless-use' }),

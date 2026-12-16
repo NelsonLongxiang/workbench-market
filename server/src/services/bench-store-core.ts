@@ -54,7 +54,7 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['datasets', 'read'], ['datasetVersions', 'read'], ['snapshots', 'read'], ['query', 'read'], ['getView', 'read'],
   ['viewVersions', 'read'], ['diffViews', 'read'], ['changes', 'read'], ['writes', 'read'], ['datasetWrites', 'read'], ['renderView', 'read'], ['changeCursor', 'read'], ['tableExport', 'read'], ['tableRow', 'read'],
   ['grantRows', 'read'],
-  ['defineDataset', 'write'], ['describeDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'], ['undoWrite', 'write'],
+  ['defineDataset', 'write'], ['describeDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'], ['undoWrite', 'write'], ['openRound', 'write'], ['decideRound', 'write'],
   ['snapshot', 'write'], ['restore', 'write'], ['putView', 'write'], ['rollbackView', 'write'], ['backupTo', 'write'], ['submitForm', 'write'],
   ['updateCell', 'write'], ['dropDataset', 'write'], ['retirePurge', 'write'],
   ['varsList', 'read'], ['varGet', 'read'], ['varCount', 'read'], ['varsDigest', 'read'],
@@ -1563,6 +1563,75 @@ export class BenchStoreCore {
       await this.insert(ds, checked);
       await this.verifyLineage(ds);
       return { dataset: ds.name, op, rows: checked.length, row_count: 0, inserted: checked.length, rollback: false, rollback_note: '本次写入没有退回点：追加不留快照；要保险就先 dataset_snapshot 手工留一份', ...(ids && ids.length ? { ids } : {}) };
+    });
+  }
+  /**
+   * 验收一次性票据（#1582）：提交待验时由市场新建一轮（不靠普通写入建行，提交人不需要普通写入权）。
+   * 同一个写事务里：发下一个整数轮次号（按现有最大值往上数，写入经 serial() 排队不会撞号）、
+   * 写进 accept_rounds 并绑定单号、行号、版本和指纹、把同一张单更早的 pending 轮次置为 superseded。
+   * 恢复成旧内容时指纹又能对上也不要紧：那也一定是新一轮，旧轮次的号不复用、旧结论不恢复。
+   */
+  openRound(input: { subject: string; row: number; version: number; fingerprint: string }, ctx: WriteCtx): Promise<WriteResult & { round?: number; error?: string }> {
+    return this.tx(async () => {
+      // 在写事务内复核当前生效视图版本：消除路由层事务外检查与写入之间的 TOCTOU
+      if (await this.activeVersion() !== input.version) return { dataset: 'accept_rounds', op: 'append', rows: 0, row_count: 0, inserted: 0, error: 'view_version_stale' };
+      const ds = await this.needOpen('accept_rounds', '新建验收轮次');
+      const keyCol = ds.key[0];
+      const auto = ds.columns.find((c) => c.name === keyCol);
+      if (!auto || auto.type !== 'integer') throw new BenchError('invalid', '数据集 accept_rounds 的主键须是整数轮次列 round');
+      for (const col of ['subject', 'row', 'version', 'fingerprint', 'status', 'submitted_by']) if (!ds.columns.some((c) => c.name === col)) throw new BenchError('invalid', `数据集 accept_rounds 缺 ${col} 列`);
+      // 记下提交人：下结论时核「自己提交的不能自己验收」
+      const record = { subject: input.subject, row: input.row, version: input.version, fingerprint: input.fingerprint, status: 'pending', submitted_by: ctx.actor };
+      return this.logged(ds, 'append', [record], ctx, async () => {
+        const table = physTable(ds.name);
+        const max = Number((await this.conn.all(`SELECT MAX(${physCol(keyCol)}) AS m FROM ${table}`))[0].m ?? 0);
+        const round = max + 1;
+        // 同一张单（单号 + 行号）更早还在待验的轮次：被这一轮取代。已结论的不动（旧结论不恢复也不改写）
+        const stale = await this.conn.all(`SELECT ${physCol(keyCol)} AS r FROM ${table} WHERE ${physCol('subject')} = ? AND ${physCol('row')} = ? AND ${physCol('status')} = ?`, [input.subject, input.row, 'pending']);
+        await this.insert(ds, checkRows(ds, [{ ...record, [keyCol]: round }], 'full', BENCH_LIMITS.rowsPerWrite, this.caps.writeBytes));
+        if (stale.length) await this.conn.run(`UPDATE ${table} SET ${physCol('status')} = ? WHERE ${physCol(keyCol)} IN (${stale.map(() => '?').join(', ')}) AND ${physCol('status')} = ?`, ['superseded', ...stale.map((s) => s.r), 'pending']);
+        await this.verifyLineage(ds);
+        return { dataset: ds.name, op: 'append', rows: 1, row_count: 0, inserted: 1, round, note: `第 ${round} 轮（待验）${stale.length ? `，取代了 ${stale.length} 个待验轮次` : ''}` };
+      });
+    });
+  }
+  /**
+   * 验收一次性票据（#1582）：在一个写事务里给某一轮写结论（accept_records）并把轮次状态置为已结论。
+   * 要求该轮当前状态为 pending（已提交待验）；已是 decided 或结论表已有该轮，返回 applied: false，不重复写。
+   */
+  decideRound(record: Record<string, unknown>, ctx: WriteCtx): Promise<{ applied: boolean; error?: string }> {
+    return this.tx(async () => {
+      const c = checkCtx(ctx);
+      const round = Number(record.round);
+      // 在写事务内复核当前生效视图版本：并发升版时旧票不得落库
+      if (await this.activeVersion() !== Number(record.version)) return { applied: false, error: 'view_version_stale' };
+      const rounds = await this.needOpen('accept_rounds', '验收结论');
+      const records = await this.needOpen('accept_records', '验收结论');
+      for (const col of ['status', 'version', 'fingerprint', 'submitted_by']) if (!rounds.columns.some((c) => c.name === col)) throw new BenchError('invalid', `数据集 accept_rounds 缺 ${col} 列`);
+      const keyCol = rounds.key[0];
+      // 指纹、版本和提交人都在这个写事务里核（不依赖事务外的读）：
+      //   指纹变了 = 内容变了，票已过期于内容；版本变了 = 视图升版，票签给旧视图；同人 = 自己提交的不能自己验收
+      const found = await this.conn.all(`SELECT ${physCol('status')} AS st, ${physCol('version')} AS ver, ${physCol('fingerprint')} AS fp, ${physCol('submitted_by')} AS sb FROM ${physTable(rounds.name)} WHERE ${physCol(keyCol)} = ?`, [round]);
+      if (!found.length) return { applied: false, error: 'round_not_found' };
+      // 状态不是待验：先看结论表——已有结论就是 already_decided（调用方该读结论、不必重提），否则才是没提交过
+      const existing = await this.conn.all(`SELECT 1 AS x FROM ${physTable(records.name)} WHERE ${physCol('round')} = ?`, [round]);
+      if (existing.length) return { applied: false, error: 'already_decided' };
+      // 只有待验（pending）的轮次能下结论：被新一轮取代的（superseded）和别的状态都拒
+      if (String(found[0].st ?? '') === 'superseded') return { applied: false, error: 'superseded' };
+      if (String(found[0].st ?? '') !== 'pending') return { applied: false, error: 'not_requested' };
+      if (Number(found[0].ver) !== Number(record.version)) return { applied: false, error: 'version_mismatch' };
+      if (String(found[0].fp ?? '') !== String(record.fingerprint ?? '')) return { applied: false, error: 'fingerprint_mismatch' };
+      if (String(found[0].sb ?? '') && String(found[0].sb) === c.actor) return { applied: false, error: 'self_decision_forbidden' };
+      const body = JSON.stringify(record);
+      const written = await this.logged(records, 'append', [record], c, async (cc) => {
+        await this.insert(records, checkRows(records, [record], 'full', BENCH_LIMITS.rowsPerWrite, this.caps.writeBytes));
+        return { dataset: records.name, op: 'append', rows: 1, row_count: 0, inserted: 1 };
+      });
+      const rest = Object.fromEntries(Object.entries(record).filter(([k]) => !['view', 'version', 'kind', 'decision', 'reason'].includes(k)));
+      const upd = await this.conn.run(`UPDATE ${physTable(rounds.name)} SET ${physCol('status')} = ? WHERE ${physCol(keyCol)} = ? AND ${physCol('status')} = ?`, ['decided', round, 'pending']);
+      if (upd !== 1) throw new BenchError('conflict', '该轮状态已变化，结论未写入');
+      await this.logged(rounds, 'upsert', [rest], c, async () => ({ dataset: rounds.name, op: 'upsert', rows: 1, row_count: 0, updated: 1, note: `第 ${round} 轮已结论（写入 #${written.write_id}）` }));
+      return { applied: true };
     });
   }
   /** 按主键有则改、无则加；每行给主键列和必填列，其余给了哪些列就改哪些列 */

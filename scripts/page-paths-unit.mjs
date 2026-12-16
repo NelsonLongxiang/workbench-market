@@ -15,6 +15,7 @@ ok('App.tsx 无绕过内置路由清单的硬编码字面量路由', strayLitera
 ok('站内页面原样给：带子路径、查询串、锚点的也算；「/」本身也算', pageLink('/work-items/wi_1') === '/work-items/wi_1' && pageLink('/mcp-gateways?access_request=3') === '/mcp-gateways?access_request=3'
   && pageLink('/team#x') === '/team#x' && pageLink('/') === '/' && pageLink('/?a=1') === '/?a=1');
 ok('接口地址不给：/api/…', pageLink('/api/principals/pending') === null && pageLink('/api') === null);
+ok('验收回跳页是站内真有的页面：带子路径参数原样给', pageLink('/accept-handoff?bench=demo&view=accept&version=1&kind=request') === '/accept-handoff?bench=demo&view=accept&version=1&kind=request');
 ok('路由表里没有的页面不给（/teams、/a2a-peers）', pageLink('/teams') === null && pageLink('/a2a-peers?peer=1') === null);
 ok('不是站内路径的不给：外链、//主机、相对路径、空、不是字符串、带控制字符', pageLink('https://evil.invalid/team') === null && pageLink('//evil.invalid/team') === null
   && pageLink('team') === null && pageLink('') === null && pageLink(null) === null && pageLink(7) === null && pageLink('/team\n') === null && pageLink('/team\\x') === null);

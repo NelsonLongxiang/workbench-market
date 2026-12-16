@@ -18,6 +18,7 @@
  *      凭证不能当顶层页面打开（浏览器顶层导航必带 Sec-Fetch-Dest: document，此时仍要身份），复制出去的链接打不开；
  *    - 自产台单文件下载票：只放行绑定匹配且有效的 GET / HEAD，扣次由下载路由完成；
  *    - 技能包下载票据：GET /api/skills/dl/<64 位十六进制票号>（MCP skill_download 签发、10 分钟有效、单票至多 5 次，路由内查票，无效 404）。
+ *    - 验收一次性票据兑现：POST /api/bench-views/<台号>/accept-redeem（托管应用服务端凭票来兑，路由内验票、绑台、单次作废，并按签票人现查权限，无效 409）。
  *    - POST /a2a/direct：只放行到路由，由路由按 OriginClaim 签名判定（enforce 时 WM_A2A_DIRECT_SIG 强制 require，无签名或验不过 401）。 */
 import type express from 'express';
 import type { IncomingMessage } from 'node:http';
@@ -284,6 +285,8 @@ export function createLoginGate(deps: LoginGateDeps) {
     if (m === 'GET' && /^\/api\/workbench-events\/wbe-[0-9a-f]{16}\/attachments\/[1-9]\d{0,15}$/.test(p)) return true;
     if (get && /^\/design\/tokens@[0-9.]+\.css$/.test(p)) return true;
     if (get && /^\/api\/skills\/dl\/[0-9a-f]{64}$/.test(p)) return true; // 技能包下载票据：路由内查票（10 分钟有效、单票至多 5 次），无效 404
+    // 验收一次性票据兑现（#1582）：托管应用服务端凭一次性票来兑，不要求站内登录；路由内验票（绑台、单次、过期作废）并按签票人现查权限，无效 409
+    if (m === 'POST' && /^\/api\/bench-views\/[a-z0-9][a-z0-9-]{0,63}\/accept-redeem$/.test(p)) return true;
     // 沙箱页对本台数据面/变量面的预检：只回允许头，不带数据（实际请求再凭令牌）
     if (m === 'OPTIONS' && String(req.headers.origin ?? '') === 'null' && (APP_DATA_RE.test(p) || VARS_RE.test(p))) return true;
     return false;

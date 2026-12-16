@@ -1,6 +1,6 @@
 {
   "domain": "bench-views",
-  "what": "数据视图的入口：/api/bench-views 的 23 条路由。response 由 scripts/route-replay-test.mjs --record 写入，不手改。",
+  "what": "数据视图的入口：/api/bench-views 的 58 条路由。response 由 scripts/route-replay-test.mjs --record 写入，不手改。",
   "routes": [
     "GET /api/bench-views",
     "POST /api/bench-views",
@@ -57,9 +57,11 @@
     "GET /api/bench-views/:bench/report-review",
     "POST /api/bench-views/:bench/report-review/moves",
     "PUT /api/bench-views/:bench/report-review/columns",
-    "GET /api/bench-views/:bench/report-review/events"
+    "GET /api/bench-views/:bench/report-review/events",
+    "POST /api/bench-views/:bench/accept-tickets",
+    "POST /api/bench-views/:bench/accept-redeem"
   ],
-  "exempt": [],
+  "exempt": [{ "route": "POST /api/bench-views/:bench/accept-redeem", "class": "unauthorized", "why": "托管应用服务端凭票认票，不要求登录；伪造或重放的票回 409（算参数非法），不返回 401/403", "shown_by": "accept/accept-redeem-normal" }],
   "scenarios": [
     {
       "name": "off",
@@ -339,6 +341,22 @@
           "class": "invalid",
           "what": "数据视图未开启：变更游标也不开",
           "request": { "method": "GET", "path": "/api/bench-views/demo/changes", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "27", "etag": "W/\"1b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "bench_views_off" } }
+        },
+        {
+          "id": "off-accept-tickets",
+          "route": "POST /api/bench-views/:bench/accept-tickets",
+          "class": "invalid",
+          "what": "开关关着：这条路由回 404",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/accept-tickets", "headers": { "x-forwarded-for": "198.51.100.7", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "27", "etag": "W/\"1b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "bench_views_off" } }
+        },
+        {
+          "id": "off-accept-redeem",
+          "route": "POST /api/bench-views/:bench/accept-redeem",
+          "class": "invalid",
+          "what": "开关关着：这条路由回 404",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/accept-redeem", "headers": { "x-forwarded-for": "198.51.100.7", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
           "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "27", "etag": "W/\"1b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "bench_views_off" } }
         }
       ]
@@ -5564,6 +5582,207 @@
               "datasets_left": 1
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "accept",
+      "what": "验收一次性票据（#1582）：提交待验由市场发轮次号，下结论只认待验的轮次。时钟固定：写入时刻跨机器可复现（认票的时间戳要能逐字比）",
+      "env": { "WM_BENCH_VIEWS": "on", "ADMIN_TOKEN": "replay-synthetic-admin", "MCP_GATEWAY": "on", "WM_ACCEPT_TICKETS": "on", "WM_REPLAY_CLOCK_MODE": "fixed" },
+      "clock": "2030-01-01T00:00:00Z",
+      "fixtures": ["identity-fake", "image-fake"],
+      "seed": [
+        { "table": "apps", "row": { "id": 8801, "slug": "accept-host", "title": "合成托管应用", "kind": "app", "status": "published" } },
+        { "table": "workbenches", "row": { "id": 9901, "name": "合成托管应用", "url": "/apps/accept-host/", "type": "web" } }
+      ],
+      "steps": [
+        {
+          "id": "seen-alpha",
+          "what": "（准备）让假提供方认出的人进主体表",
+          "compare": "status",
+          "request": { "method": "GET", "path": "/api/auth/viewer", "headers": { "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "seen-beta",
+          "what": "（准备）让假提供方认出的人进主体表",
+          "compare": "status",
+          "request": { "method": "GET", "path": "/api/auth/viewer", "headers": { "cookie": "session_id=fake-internal-beta-00001" } },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "seen-admin",
+          "what": "（准备）让假提供方认出的人进主体表",
+          "compare": "status",
+          "request": { "method": "GET", "path": "/api/auth/viewer", "headers": { "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "grant-mgr-draft",
+          "what": "（准备）本机命令行起草授予",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/grants", "json": { "scope": "*", "reason": "合成：数据视图回放", "principal": "user:alpha", "role": "management" } },
+          "save": { "g_mgr": "grant.id" },
+          "response": { "status": 201 }
+        },
+        {
+          "id": "grant-mgr-submit",
+          "what": "（准备）提交",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/grants/{{g_mgr}}/submit" },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "grant-mgr-approve",
+          "what": "（准备）放行",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/grants/{{g_mgr}}/approve" },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "acc-api-bench-views-post",
+          "what": "（准备）登记台",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/bench-views", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": { "slug": "demo", "title": "示例台" } },
+          "response": { "status": 201 }
+        },
+        {
+          "id": "accept-ds-rounds",
+          "what": "（准备）建 accept_rounds",
+          "compare": "status",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/datasets/accept_rounds",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": {
+              "title": "验收轮次",
+              "key": ["round"],
+              "columns": [
+                { "name": "round", "type": "integer", "label": "轮次", "auto": true },
+                { "name": "subject", "type": "text", "label": "单号" },
+                { "name": "row", "type": "integer", "label": "行号" },
+                { "name": "version", "type": "integer", "label": "版本" },
+                { "name": "fingerprint", "type": "text", "label": "指纹" },
+                { "name": "status", "type": "text", "label": "状态" },
+                { "name": "submitted_by", "type": "text", "label": "提交人" }
+              ]
+            }
+          },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "accept-ds-records",
+          "what": "（准备）建 accept_records",
+          "compare": "status",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/datasets/accept_records",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": {
+              "title": "验收记录",
+              "key": ["round"],
+              "columns": [
+                { "name": "round", "type": "integer" },
+                { "name": "fingerprint", "type": "text" },
+                { "name": "view", "type": "text" },
+                { "name": "version", "type": "integer" },
+                { "name": "kind", "type": "text" },
+                { "name": "decision", "type": "text" },
+                { "name": "reason", "type": "text" }
+              ]
+            }
+          },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "acc-view-put",
+          "what": "（准备）视图第 1 版：一个空的 overview 视图",
+          "compare": "status",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/view",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "base": 0, "note": "合成：验收票回放", "doc": { "title": "验收台", "views": [{ "key": "overview", "title": "总览", "blocks": [] }] } }
+          },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "accept-link-card",
+          "what": "（准备）台关联到托管应用卡片",
+          "compare": "status",
+          "request": { "method": "PUT", "path": "/api/bench-views/demo/workbench", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": { "workbench_id": 9901 } },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "accept-issue-unauth",
+          "route": "POST /api/bench-views/:bench/accept-tickets",
+          "class": "unauthorized",
+          "what": "没登录：签票回 401",
+          "compare": ["error"],
+          "request": { "method": "POST", "path": "/api/bench-views/demo/accept-tickets", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin" }, "json": {} },
+          "response": { "status": 401, "picked": { "error": "login_required" } }
+        },
+        {
+          "id": "accept-issue-invalid",
+          "route": "POST /api/bench-views/:bench/accept-tickets",
+          "class": "invalid",
+          "what": "登录但请求体不是数组里的对象：400",
+          "compare": ["error"],
+          "request": { "method": "POST", "path": "/api/bench-views/demo/accept-tickets", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": [] },
+          "response": { "status": 400, "picked": { "error": "invalid" } }
+        },
+        {
+          "id": "accept-issue-normal",
+          "route": "POST /api/bench-views/:bench/accept-tickets",
+          "class": "normal",
+          "what": "有授予的人签提交待验的票：200",
+          "compare": ["bench", "view", "version", "kind"],
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/demo/accept-tickets",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": {
+              "view": "overview",
+              "version": 1,
+              "kind": "request",
+              "items": [{ "subject": "SO-1", "row": 1, "version": 1, "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }],
+              "return": "/apps/accept-host/done"
+            }
+          },
+          "save": { "acc_ticket": "ticket" },
+          "response": { "status": 200, "picked": { "bench": "demo", "view": "overview", "version": 1, "kind": "request" } }
+        },
+        {
+          "id": "accept-redeem-unauth",
+          "route": "POST /api/bench-views/:bench/accept-redeem",
+          "class": "invalid",
+          "what": "伪造的票：409（算参数非法；认票不要求登录）",
+          "compare": ["error"],
+          "request": { "method": "POST", "path": "/api/bench-views/demo/accept-redeem", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin" }, "json": { "ticket": "bad" } },
+          "response": { "status": 409, "picked": { "error": "conflict" } }
+        },
+        {
+          "id": "accept-redeem-invalid",
+          "route": "POST /api/bench-views/:bench/accept-redeem",
+          "class": "invalid",
+          "what": "请求体不是对象：400",
+          "compare": ["error"],
+          "request": { "method": "POST", "path": "/api/bench-views/demo/accept-redeem", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin" }, "json": [] },
+          "response": { "status": 400, "picked": { "error": "invalid" } }
+        },
+        {
+          "id": "accept-redeem-normal",
+          "route": "POST /api/bench-views/:bench/accept-redeem",
+          "class": "normal",
+          "what": "凭刚签出的票认：市场发轮次号、写一轮待验：200",
+          "compare": ["bench", "kind"],
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/demo/accept-redeem",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "ticket": "{{acc_ticket}}" }
+          },
+          "response": { "status": 200, "picked": { "bench": "demo", "kind": "request" } }
         }
       ]
     },
