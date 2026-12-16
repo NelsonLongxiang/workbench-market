@@ -453,7 +453,7 @@ try {
 
   console.log('十、配了白名单的实例：origin 精确相同才回跳');
   {
-    const ext = await bootRetry('on-origins', { WM_ACCEPT_TICKETS: 'on', WM_ACCEPT_RETURN_ORIGINS: 'http://shop.example.com:3230, https://shop.example.com', WM_GITHUB_API: gh.api, MARKET_PUBLIC_URL: 'http://accept.invalid' });
+    const ext = await bootRetry('on-origins', { WM_LOGIN_GATE: 'enforce', WM_ACCEPT_TICKETS: 'on', WM_ACCEPT_RETURN_ORIGINS: 'http://shop.example.com:3230, https://shop.example.com', WM_GITHUB_API: gh.api, MARKET_PUBLIC_URL: 'http://accept.invalid' });
     try {
       const same2 = { origin: `http://${ext.host}`, 'sec-fetch-site': 'same-origin' };
       for (const s of [SESSIONS.admin, SESSIONS.alpha, SESSIONS.beta, SESSIONS.noAdminFlag]) await ext.call('GET', '/api/auth/viewer', { session: s });
@@ -500,6 +500,20 @@ try {
       check(x.status === 400 && ['invalid', 'return_origin_denied'].includes(x.json?.error), 'javascript: 伪协议：不是 http(s)，也不是同源路径，拒', x.text.slice(0, 100));
       x = await go('/no-such-app/x');
       check(x.status === 400, '配了白名单也不放宽同源路径：仍须在台登记的应用路径下', x.text.slice(0, 100));
+      // 登录门 enforce：兑票路由凭票放行（无需站内登录），但无效票、多余路径段、非 POST 都不能借放行越权
+      const whoAnon = await ext.call('GET', '/api/auth/me', { headers: { origin: `http://${ext.host}`, 'sec-fetch-site': 'same-origin' } });
+      console.log('  [diag] anon /api/auth/me:', whoAnon.status, whoAnon.text.slice(0, 140));
+      const tkAnon = await ext.call('POST', '/api/bench-views/demo/accept-tickets', { ...s2, body: { view: 'accept', version: 1, kind: 'request', items: [reqItem('SO-ANON', 1, 1)], return: 'http://shop.example.com:3230/accept/done' } });
+      check(tkAnon.status === 200, '（准备）登录门实例：登录用户签票', tkAnon.text.slice(0, 80));
+      const anonHdr = { origin: `http://${ext.host}`, 'sec-fetch-site': 'same-origin' };
+      const anonOk = await ext.call('POST', '/api/bench-views/demo/accept-redeem', { headers: anonHdr, body: { ticket: tkAnon.json.ticket } });
+      check(anonOk.status === 200 && anonOk.json?.results?.[0]?.ok === true, '登录门开着：匿名（带浏览器标记、非 cli）兑有效票过门并写入', { status: anonOk.status, body: anonOk.text.slice(0, 100) });
+      const anonBad = await ext.call('POST', '/api/bench-views/demo/accept-redeem', { headers: anonHdr, body: { ticket: 'at-invalid' } });
+      check(anonBad.status === 409 && anonBad.json?.error !== 'login_required', '登录门开着：匿名兑无效票回 409（不是 401 login_required）', { status: anonBad.status, body: anonBad.text.slice(0, 80) });
+      const anonExtra = await ext.call('POST', '/api/bench-views/demo/accept-redeem/extra', { headers: anonHdr, body: { ticket: tkAnon.json.ticket } });
+      check(anonExtra.status === 401 && anonExtra.json?.error === 'login_required', '登录门开着：路径带多余段不放行（401 login_required）', { status: anonExtra.status, body: anonExtra.text.slice(0, 80) });
+      const anonGet = await ext.call('GET', '/api/bench-views/demo/accept-redeem', { headers: anonHdr });
+      check(anonGet.status === 401 && anonGet.json?.error === 'login_required', '登录门开着：非 POST 方法不放行（401 login_required）', { status: anonGet.status, body: anonGet.text.slice(0, 80) });
     } finally { await ext.stop(); }
   }
   // 白名单的值不合法：拒绝启动，说清是哪个变量
