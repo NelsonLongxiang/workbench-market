@@ -625,7 +625,7 @@ with sync_playwright() as p:
             if stop.count():
                 writes_before = len([1 for k, _ in requests if k == 'write'])
                 stop.click()
-                pg.locator('.ant-modal-confirm').filter(has_text='停止当前轮？').get_by_role('button', name=re.compile(r'^取\s*消$')).click()
+                pg.locator('.ant-modal-confirm').filter(has_text='停止当前轮？').get_by_role('button', name='取消').click()
                 pg.wait_for_timeout(300)
                 check('D2 停止要先确认，点取消不发请求', len([1 for k, _ in requests if k == 'write']) == writes_before and outcome.count() == 0)
                 stop.click()
