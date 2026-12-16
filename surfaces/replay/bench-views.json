@@ -1,6 +1,6 @@
 {
   "domain": "bench-views",
-  "what": "数据视图的入口：/api/bench-views 的 23 条路由。response 由 scripts/route-replay-test.mjs --record 写入，不手改。",
+  "what": "数据视图的入口：/api/bench-views 的 58 条路由。response 由 scripts/route-replay-test.mjs --record 写入，不手改。",
   "routes": [
     "GET /api/bench-views",
     "POST /api/bench-views",
@@ -57,9 +57,11 @@
     "GET /api/bench-views/:bench/report-review",
     "POST /api/bench-views/:bench/report-review/moves",
     "PUT /api/bench-views/:bench/report-review/columns",
-    "GET /api/bench-views/:bench/report-review/events"
+    "GET /api/bench-views/:bench/report-review/events",
+    "POST /api/bench-views/:bench/accept-tickets",
+    "POST /api/bench-views/:bench/accept-redeem"
   ],
-  "exempt": [],
+  "exempt": [{ "route": "POST /api/bench-views/:bench/accept-redeem", "class": "unauthorized", "why": "托管应用服务端凭票认票，不要求登录；伪造或重放的票回 409（算参数非法），不返回 401/403", "shown_by": "on/accept-redeem-normal" }],
   "scenarios": [
     {
       "name": "off",
@@ -340,16 +342,36 @@
           "what": "数据视图未开启：变更游标也不开",
           "request": { "method": "GET", "path": "/api/bench-views/demo/changes", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
           "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "27", "etag": "W/\"1b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "bench_views_off" } }
+        },
+        {
+          "id": "off-accept-tickets",
+          "route": "POST /api/bench-views/:bench/accept-tickets",
+          "class": "invalid",
+          "what": "开关关着：这条路由回 404",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/accept-tickets", "headers": { "x-forwarded-for": "198.51.100.7", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "27", "etag": "W/\"1b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "bench_views_off" } }
+        },
+        {
+          "id": "off-accept-redeem",
+          "route": "POST /api/bench-views/:bench/accept-redeem",
+          "class": "invalid",
+          "what": "开关关着：这条路由回 404",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/accept-redeem", "headers": { "x-forwarded-for": "198.51.100.7", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "27", "etag": "W/\"1b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "bench_views_off" } }
         }
       ]
     },
     {
       "name": "on",
       "what": "开关开着，MCP 网关开着（会话要有令牌才提得了申请）。登录走假的提供方；alpha 有管理层授予（范围全部）能读写，beta 只有普通员工的授予（范围全部），读写都进不来，admin 会话没有授予。",
-      "env": { "WM_BENCH_VIEWS": "on", "ADMIN_TOKEN": "replay-synthetic-admin", "MCP_GATEWAY": "on" },
+      "env": { "WM_BENCH_VIEWS": "on", "ADMIN_TOKEN": "replay-synthetic-admin", "MCP_GATEWAY": "on", "WM_ACCEPT_TICKETS": "on" },
       "clock": "2030-01-01T00:00:00Z",
       "fixtures": ["identity-fake", "image-fake"],
-      "seed": [{ "table": "departments", "row": { "id": "sales", "name": "销售", "created_at": 0, "updated_at": 0 } }],
+      "seed": [
+        { "table": "departments", "row": { "id": "sales", "name": "销售", "created_at": 0, "updated_at": 0 } },
+        { "table": "apps", "row": { "id": 8801, "slug": "accept-host", "title": "合成托管应用", "kind": "app", "status": "published" } },
+        { "table": "workbenches", "row": { "id": 9901, "name": "合成托管应用", "url": "/apps/accept-host/", "type": "web" } }
+      ],
       "steps": [
         {
           "id": "seen-alpha",
@@ -2060,6 +2082,155 @@
           }
         },
         {
+          "id": "accept-link-card",
+          "what": "（准备）台关联到托管应用卡片",
+          "compare": "status",
+          "request": { "method": "PUT", "path": "/api/bench-views/demo/workbench", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": { "workbench_id": 9901 } },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "accept-ds-rounds",
+          "what": "（准备）建 accept_rounds",
+          "compare": "status",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/datasets/accept_rounds",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "title": "验收轮次", "key": ["round"], "columns": [{ "name": "round", "type": "integer" }, { "name": "fingerprint", "type": "text" }, { "name": "status", "type": "text" }] }
+          },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "accept-ds-records",
+          "what": "（准备）建 accept_records",
+          "compare": "status",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/datasets/accept_records",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": {
+              "title": "验收记录",
+              "key": ["round"],
+              "columns": [
+                { "name": "round", "type": "integer" },
+                { "name": "fingerprint", "type": "text" },
+                { "name": "view", "type": "text" },
+                { "name": "version", "type": "integer" },
+                { "name": "kind", "type": "text" },
+                { "name": "decision", "type": "text" },
+                { "name": "reason", "type": "text" }
+              ]
+            }
+          },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "accept-seed-round",
+          "what": "（准备）写第 1 轮",
+          "compare": "status",
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/demo/datasets/accept_rounds/rows?op=replace",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": [{ "round": 1, "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": null }]
+          },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "accept-issue-unauth",
+          "route": "POST /api/bench-views/:bench/accept-tickets",
+          "class": "unauthorized",
+          "what": "没登录：签票回 401",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/accept-tickets", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin" }, "json": {} },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required" }
+          }
+        },
+        {
+          "id": "accept-issue-invalid",
+          "route": "POST /api/bench-views/:bench/accept-tickets",
+          "class": "invalid",
+          "what": "登录但请求体不是对象：400",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/accept-tickets", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": [] },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "53", "etag": "W/\"35-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "请求体须为对象" }
+          }
+        },
+        {
+          "id": "accept-issue-normal",
+          "route": "POST /api/bench-views/:bench/accept-tickets",
+          "class": "normal",
+          "what": "有授予的人签票：200",
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/demo/accept-tickets",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "view": "overview", "version": 1, "kind": "request", "items": [{ "round": 1, "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }], "return": "/apps/accept-host/done" }
+          },
+          "save": { "acc_ticket": "ticket" },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "290", "etag": "W/\"122-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "bench": "demo",
+              "view": "overview",
+              "version": 1,
+              "kind": "request",
+              "items": [{ "round": 1, "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }],
+              "ticket": "03BnYvmIH6-QVh2gkJpANn0rfPliMobyY7rRj4DNPNA",
+              "ticket_ref": "at-f13e7e57",
+              "expiresAt": 1893456307272,
+              "ttl_ms": 300000
+            }
+          }
+        },
+        {
+          "id": "accept-redeem-unauth",
+          "route": "POST /api/bench-views/:bench/accept-redeem",
+          "class": "invalid",
+          "what": "没登录也能凭票认：伪造的票回 409",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/accept-redeem", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin" }, "json": { "ticket": "bad" } },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "102", "etag": "W/\"66-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "conflict", "message": "验收票无效、已过期或已用过，请重新在市场页签票" }
+          }
+        },
+        {
+          "id": "accept-redeem-invalid",
+          "route": "POST /api/bench-views/:bench/accept-redeem",
+          "class": "invalid",
+          "what": "请求体不是对象：400",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/accept-redeem", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin" }, "json": [] },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "58", "etag": "W/\"3a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "请求体须为 { ticket }" }
+          }
+        },
+        {
+          "id": "accept-redeem-normal",
+          "route": "POST /api/bench-views/:bench/accept-redeem",
+          "class": "normal",
+          "what": "凭刚签出的票认：提交待验成功",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/accept-redeem", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin" }, "json": { "ticket": "{{acc_ticket}}" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "113", "etag": "W/\"71-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "bench": "demo", "ticket_ref": "at-f13e7e57", "kind": "request", "results": [{ "round": 1, "ok": true, "at": 1893456007317 }] }
+          }
+        },
+        {
           "id": "view-put-text-base",
           "route": "PUT /api/bench-views/:bench/view",
           "class": "invalid",
@@ -2312,9 +2483,9 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "327", "etag": "W/\"147-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "343", "etag": "W/\"157-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
-              "bench": { "slug": "demo", "title": "示例台", "workbench_id": null, "card_title": null },
+              "bench": { "slug": "demo", "title": "示例台", "workbench_id": 9901, "card_title": "合成托管应用" },
               "version": 2,
               "title": "订单台二版",
               "default_view": "overview",
@@ -2815,7 +2986,7 @@
               "rollback": false,
               "rollback_note": "本次写入没有退回点：追加不留快照；要保险就先 dataset_snapshot 手工留一份",
               "data_bytes": 160,
-              "write_id": 7,
+              "write_id": 9,
               "form": { "view": "entry", "block": 0 }
             }
           }
@@ -2844,7 +3015,7 @@
               "rollback": false,
               "rollback_note": "本次写入没有退回点：追加不留快照；要保险就先 dataset_snapshot 手工留一份",
               "data_bytes": 160,
-              "write_id": 7,
+              "write_id": 9,
               "duplicate": true,
               "form": { "view": "entry", "block": 0 }
             }
@@ -2873,25 +3044,29 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "2119", "etag": "W/\"847-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "2727", "etag": "W/\"aa7-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "changes": [
-                { "id": 7, "kind": "view.rollback", "target": "views", "from": 2, "to": 1, "actor": "user:alpha", "note": "回到首版", "at": 1893456000000 },
-                { "id": 6, "kind": "view.put", "target": "views", "from": 1, "to": 2, "actor": "user:alpha", "note": "改标题", "at": 1893456000000 },
+                { "id": 9, "kind": "view.rollback", "target": "views", "from": 2, "to": 1, "actor": "user:alpha", "note": "回到首版", "at": 1893456000000 },
+                { "id": 8, "kind": "view.put", "target": "views", "from": 1, "to": 2, "actor": "user:alpha", "note": "改标题", "at": 1893456000000 },
+                { "id": 7, "kind": "dataset.define", "target": "accept_records", "from": 0, "to": 1, "actor": "user:alpha", "note": "", "at": 1893456000000 },
+                { "id": 6, "kind": "dataset.define", "target": "accept_rounds", "from": 0, "to": 1, "actor": "user:alpha", "note": "", "at": 1893456000000 },
                 { "id": 5, "kind": "view.put", "target": "views", "from": 0, "to": 1, "actor": "user:alpha", "note": "首版", "at": 1893456000000 },
                 { "id": 4, "kind": "dataset.restore", "target": "orders", "from": 1, "to": 1, "actor": "user:alpha", "note": "退回删行之前", "at": 1893456000000 },
                 { "id": 3, "kind": "dataset.snapshot", "target": "orders", "from": 1, "to": 1, "actor": "user:alpha", "note": "回放留的", "at": 1893456000000 },
-                { "id": 2, "kind": "data.undo", "target": "orders", "from": 1, "to": 1, "actor": "user:alpha", "note": "撤销批次 #3：回放撤销测试", "at": 1893456000000 },
-                { "id": 1, "kind": "dataset.define", "target": "orders", "from": 0, "to": 1, "actor": "user:alpha", "note": "", "at": 1893456000000 }
+                { "id": 2, "kind": "data.undo", "target": "orders", "from": 1, "to": 1, "actor": "user:alpha", "note": "撤销批次 #3：回放撤销测试", "at": 1893456006653 },
+                { "id": 1, "kind": "dataset.define", "target": "orders", "from": 0, "to": 1, "actor": "user:alpha", "note": "", "at": 1893456006417 }
               ],
               "writes": [
-                { "id": 7, "dataset": "orders", "op": "form", "body_sha256": "e27d9d39e6b0c93242f574aa8c3a8d0a4d2a539e4e0aaf7fb9131c8ecae84246", "rows": 1, "actor": "user:alpha", "at": 1893456000000 },
+                { "id": 9, "dataset": "orders", "op": "form", "body_sha256": "e27d9d39e6b0c93242f574aa8c3a8d0a4d2a539e4e0aaf7fb9131c8ecae84246", "rows": 1, "actor": "user:alpha", "at": 1893456000000 },
+                { "id": 8, "dataset": "accept_rounds", "op": "upsert", "body_sha256": "a49138c66146b7df7e2ae2c41421b6f298c7edcf34afac276c8006afd00c0e11", "rows": 1, "actor": "user:alpha", "at": 1893456000000 },
+                { "id": 7, "dataset": "accept_rounds", "op": "replace", "body_sha256": "f5d423d2fc845480ae1766add5bbe2ca373a9664a0d92455e9a7f8c153c7e905", "rows": 1, "actor": "user:alpha", "at": 1893456000000 },
                 { "id": 6, "dataset": "orders", "op": "delete", "body_sha256": "b347dd2c82ba08147f32c0df69eb5e349dd2f12a29fdfe8bc5e459bfb641b212", "rows": 1, "actor": "user:alpha", "at": 1893456000000 },
                 { "id": 5, "dataset": "orders", "op": "append", "body_sha256": "33be3b6879dbe0a33bb5155026ee143c54764ea66117153d6398167bdc6a69a5", "rows": 1, "actor": "user:alpha", "at": 1893456000000 },
                 { "id": 4, "dataset": "orders", "op": "undo", "body_sha256": "1a68664f6b72d91bb54e3427b9fc08f1e38db14540107d2cd522342d095bde31", "rows": 1, "actor": "user:alpha", "at": 1893456000000 },
                 { "id": 3, "dataset": "orders", "op": "append", "body_sha256": "33be3b6879dbe0a33bb5155026ee143c54764ea66117153d6398167bdc6a69a5", "rows": 1, "actor": "user:alpha", "at": 1893456000000 },
-                { "id": 2, "dataset": "orders", "op": "upsert", "body_sha256": "61a98366e5e5f981f3c3ec2681156d6a7dac15695806242074252e5d17a94733", "rows": 2, "actor": "user:alpha", "at": 1893456000000 },
-                { "id": 1, "dataset": "orders", "op": "replace", "body_sha256": "58a9b788283f2320e245b476bffe896b4a9e40eca81b2b2823bca51b02b4518d", "rows": 2, "actor": "user:alpha", "at": 1893456000000 }
+                { "id": 2, "dataset": "orders", "op": "upsert", "body_sha256": "61a98366e5e5f981f3c3ec2681156d6a7dac15695806242074252e5d17a94733", "rows": 2, "actor": "user:alpha", "at": 1893456006610 },
+                { "id": 1, "dataset": "orders", "op": "replace", "body_sha256": "58a9b788283f2320e245b476bffe896b4a9e40eca81b2b2823bca51b02b4518d", "rows": 2, "actor": "user:alpha", "at": 1893456006582 }
               ]
             }
           }
@@ -2920,7 +3095,7 @@
             "status": 200,
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "166", "etag": "W/\"a6-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "benches": [{ "slug": "demo", "title": "示例台", "created_by": "user:alpha", "created_at": 1893456000000, "department_id": "", "team_host": "", "team": "", "workbench_id": null }] }
+            "body": { "benches": [{ "slug": "demo", "title": "示例台", "created_by": "user:alpha", "created_at": 1893456000000, "department_id": "", "team_host": "", "team": "", "workbench_id": 9901 }] }
           }
         },
         {
@@ -3058,7 +3233,7 @@
               "unmatched": [],
               "log": [],
               "names": { "actors": {} },
-              "bench": { "slug": "demo", "title": "示例台", "workbench_id": null },
+              "bench": { "slug": "demo", "title": "示例台", "workbench_id": 9901 },
               "can": { "decide": true }
             }
           }
@@ -3471,7 +3646,7 @@
                 { "id": 1, "session_id": 1, "action": "approve", "tools": ["dataset_list", "dataset_query"], "actor": "user:alpha", "request_id": 1, "note": "可以", "at": 1893456000000 }
               ],
               "names": { "actors": { "user:alpha": "Synthetic alpha" } },
-              "bench": { "slug": "demo", "title": "示例台", "workbench_id": null },
+              "bench": { "slug": "demo", "title": "示例台", "workbench_id": 9901 },
               "can": { "decide": true }
             }
           }
@@ -3656,7 +3831,7 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "231", "etag": "W/\"e7-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
-              "bench": { "slug": "demo", "title": "示例台", "created_by": "user:alpha", "created_at": 1893456000000, "department_id": "sales", "team_host": "", "team": "", "workbench_id": null },
+              "bench": { "slug": "demo", "title": "示例台", "created_by": "user:alpha", "created_at": 1893456000000, "department_id": "sales", "team_host": "", "team": "", "workbench_id": 9901 },
               "changed": true,
               "revoked_mcp_grants": 0,
               "rejected_mcp_requests": 0
@@ -3675,7 +3850,7 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "232", "etag": "W/\"e8-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
-              "bench": { "slug": "demo", "title": "示例台", "created_by": "user:alpha", "created_at": 1893456000000, "department_id": "sales", "team_host": "", "team": "", "workbench_id": null },
+              "bench": { "slug": "demo", "title": "示例台", "created_by": "user:alpha", "created_at": 1893456000000, "department_id": "sales", "team_host": "", "team": "", "workbench_id": 9901 },
               "changed": false,
               "revoked_mcp_grants": 0,
               "rejected_mcp_requests": 0
@@ -3693,7 +3868,7 @@
             "status": 200,
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "171", "etag": "W/\"ab-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "benches": [{ "slug": "demo", "title": "示例台", "created_by": "user:alpha", "created_at": 1893456000000, "department_id": "sales", "team_host": "", "team": "", "workbench_id": null }] }
+            "body": { "benches": [{ "slug": "demo", "title": "示例台", "created_by": "user:alpha", "created_at": 1893456000000, "department_id": "sales", "team_host": "", "team": "", "workbench_id": 9901 }] }
           }
         },
         {
@@ -3745,7 +3920,7 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "226", "etag": "W/\"e2-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
-              "bench": { "slug": "demo", "title": "示例台", "created_by": "user:alpha", "created_at": 1893456000000, "department_id": "", "team_host": "", "team": "", "workbench_id": null },
+              "bench": { "slug": "demo", "title": "示例台", "created_by": "user:alpha", "created_at": 1893456000000, "department_id": "", "team_host": "", "team": "", "workbench_id": 9901 },
               "changed": true,
               "revoked_mcp_grants": 0,
               "rejected_mcp_requests": 0
@@ -5561,7 +5736,7 @@
                 ],
                 "key": ["id"]
               },
-              "datasets_left": 1
+              "datasets_left": 3
             }
           }
         }
