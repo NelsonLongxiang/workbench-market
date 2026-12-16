@@ -35,6 +35,17 @@ def before_click(env):
     env['pg'].locator('[data-testid=mcp-grants-edit]').first.wait_for(state='visible')
 
 
+def before_screenshot(env):
+    # Keep the table header separator on a fixed pixel grid under the modal.
+    env['pg'].add_style_tag(content='''
+        .ant-table-thead > tr > th::before {
+            top: 11px !important;
+            height: 22px !important;
+            transform: none !important;
+        }
+    ''')
+
+
 def after_screenshot(env):
     cfg = env['cfg']
     if not cfg.get('verify_mcp_responsibility'):
