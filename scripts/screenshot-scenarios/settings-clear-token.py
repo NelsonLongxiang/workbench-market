@@ -2,6 +2,14 @@ def setup(env):
     pg, base, state = env['pg'], env['base'], env['state']
     state['requests'] = []
 
+    def health(route):
+        response = route.fetch()
+        if not response.ok:
+            return route.fulfill(response=response)
+        route.fulfill(response=response, json={**response.json(), 'uptime_s': 226})
+
+    pg.route(base + '/api/health', health)
+
     def clear(route):
         if route.request.method != 'DELETE':
             return route.abort()

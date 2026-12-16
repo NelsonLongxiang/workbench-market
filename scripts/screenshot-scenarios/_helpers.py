@@ -33,3 +33,19 @@ def route_team_fixture(env, team):
     pg.route(base + '/api/teams', lambda route: route.fulfill(json={
         'departments': [{'id': 'fixture', 'name': '合成部门', 'teams': [team]}],
     }))
+
+
+def pin_dataset_write_timestamp(env):
+    """Keep the seeded write row stable behind the dataset dialogs."""
+    pg, base, cfg = env['pg'], env['base'], env['cfg']
+
+    def writes(route):
+        response = route.fetch()
+        if not response.ok:
+            return route.fulfill(response=response)
+        body = response.json()
+        for row in body['writes']:
+            row['at'] = 1796004000000
+        route.fulfill(response=response, json=body)
+
+    pg.route(base + '/api/bench-views/' + cfg['bench'] + '/datasets/runs/writes', writes)
