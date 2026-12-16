@@ -222,10 +222,18 @@ function TeamSeatUnassignForm({ t, m, name, holder, onDone, close }: UnassignPar
   );
 }
 
+const manageableTeam = (t: TeamT) => !t.collaborative && t.areas.length > 0 && t.status !== 'unclaimed';
+
+type ManageParams = { t: TeamT; areas: AreaOption[]; people: Person[]; onDone: () => void; onNotice: (text: string) => void };
+
+/** 注册到 wm.dialog 的「团队管理」弹窗；destroyOnClose 让每次打开都从不带选中项的状态开始 */
+export function TeamManageDialog({ state, dialog }: { state: DialogState<ManageParams>; dialog: RegisteredDialog<ManageParams> }) {
+  if (!state.params) return null;
+  return <TeamManageModal {...state.params} open={state.open} onClose={dialog.close} />;
+}
+
 /** 已认领团队的领域与负责人管理弹窗：增减协作领域、换主领域、增减负责人 */
-function TeamManageModal({ t, areas, people, open, onClose, onDone, onNotice }: {
-  t: TeamT; areas: AreaOption[]; people: Person[]; open: boolean; onClose: () => void; onDone: () => void; onNotice: (text: string) => void;
-}) {
+function TeamManageModal({ t, areas, people, open, onClose, onDone, onNotice }: ManageParams & { open: boolean; onClose: () => void }) {
   const [newArea, setNewArea] = useState<string | undefined>();
   const [newLead, setNewLead] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -246,7 +254,7 @@ function TeamManageModal({ t, areas, people, open, onClose, onDone, onNotice }: 
     onDone();
   };
   return (
-    <Modal open={open} title={`管理「${teamTitle(t)}」的领域与负责人`} onCancel={busy ? undefined : onClose} footer={null} destroyOnClose>
+    <Modal open={open} title={`管理「${teamTitle(t)}」的领域与负责人`} onCancel={busy ? undefined : onClose} footer={null} destroyOnClose data-testid="team-manage-dialog">
       <div data-testid="team-manage-modal" className="wm-team-manage">
         <div>
           <div className="wm-team-manage-title">挂载领域</div>
@@ -299,7 +307,8 @@ function TeamManageModal({ t, areas, people, open, onClose, onDone, onNotice }: 
 function TeamBlock({ t, nameOf, areas, people, onDone, onNotice, admin, mine, assistantDisabled, onAssistantDisabled }: {
   t: TeamT; nameOf: (id: string) => string; areas: AreaOption[]; people: Person[]; onDone: () => void; onNotice: (text: string) => void; admin: boolean; mine: unknown; assistantDisabled: boolean; onAssistantDisabled: () => void;
 }) {
-  const [manageOpen, setManageOpen] = useState(false);
+  const { show: showManage } = useDialog<ManageParams>('team-manage');
+  const canManage = admin && manageableTeam(t);
   const leads = leadsOf(t);
   const n = teamCounts(t);
   const stale = rosterStaleText(t, Date.now());
@@ -312,8 +321,8 @@ function TeamBlock({ t, nameOf, areas, people, onDone, onNotice, admin, mine, as
           <b>{teamTitle(t)}</b>
           <Tag color={TAG[s.tone]} className="wm-team-st">{s.text}</Tag>
           {t.collaborative && <Tag color="processing" className="wm-team-st" data-testid="team-collaborative-tag">协作</Tag>}
-          {admin && !t.collaborative && t.areas.length > 0 && t.status !== 'unclaimed' && (
-            <Button size="small" onClick={() => setManageOpen(true)} data-testid="team-manage-open" {...NO_SPACE}>管理领域与负责人</Button>
+          {canManage && (
+            <Button size="small" onClick={() => showManage({ t, areas, people, onDone, onNotice })} data-testid="team-manage-open" {...NO_SPACE}>管理领域与负责人</Button>
           )}
         </div>
         <div className="wm-team-head-meta">
@@ -332,7 +341,6 @@ function TeamBlock({ t, nameOf, areas, people, onDone, onNotice, admin, mine, as
           <div key={p.id} className="wm-team-pending" data-testid="team-area-pending">协作领域待确认：{areas.find((a) => a.id === p.department)?.name ?? p.department ?? '领域'}，{pendingText(p)}</div>
         ))}
       </div>
-      {manageOpen && <TeamManageModal t={t} areas={areas} people={people} open={manageOpen} onClose={() => setManageOpen(false)} onDone={onDone} onNotice={onNotice} />}
       {t.router && <MemberCard key={JSON.stringify([t.router.seat, t.router.seat_id])} m={t.router} t={t} mine={mine} chief />}
       {t.members.map(m => <MemberCard key={JSON.stringify([m.seat, m.seat_id])} m={m} t={t} mine={mine} onDone={onDone} assistantDisabled={assistantDisabled} onAssistantDisabled={onAssistantDisabled} />)}
       {t.members.length === 0 && <div className="wm-team-none">{memberlessText(t)}</div>}
@@ -536,6 +544,16 @@ export default function Team() {
   const proposals = useMemo(() => (ok(src.proposals) ? proposalsOf(src.proposals!.body) : []), [src]);
   const names = useMemo(() => knownNames(t, depts, people), [t, depts, people]);
   const admin = isAdminView(t);
+  const { params: manage, close: closeManage, update: updateManage } = useDialog<ManageParams>('team-manage');
+  useEffect(() => () => closeManage(), [closeManage]);
+  useEffect(() => {
+    if (!manage) return;
+    const selected = claimedTeams(t).find((team) => team.host === manage.t.host && team.team === manage.t.team);
+    if (!admin || !selected || !manageableTeam(selected)) { closeManage(); return; }
+    if (selected !== manage.t || areas !== manage.areas || people !== manage.people) {
+      updateManage({ ...manage, t: selected, areas, people });
+    }
+  }, [admin, areas, closeManage, manage, people, t, updateManage]);
   const mine = src.tick === tick && relations?.tick === tick ? relations.body : null;
 
   const problem = sourceProblem('团队', src.teams);
