@@ -1,7 +1,7 @@
 import json, os, re, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _helpers import check
+from _helpers import check, pin_vault_entry_timestamps
 
 VAULT_GENERATE_TITLE = '.ant-modal-title:text-is("生成强密码")'
 VAULT_EDIT = ':text-is("编辑")'
@@ -139,6 +139,10 @@ def vault_password_screenshot(pg, options, viewport, errors, base, cfg, cfg_path
         # 仅传给父进程扫描原始日志。配置位于一次性目录，不作为产物。
         with open(cfg_path, 'w', encoding='utf-8') as out:
             json.dump(cfg, out, ensure_ascii=False)
+
+
+def setup(env):
+    pin_vault_entry_timestamps(env)
 
 
 def capture(env, options):

@@ -1,9 +1,12 @@
 import json
 
+from _helpers import pin_health_uptime
+
 
 def setup(env):
     pg, base, state = env['pg'], env['base'], env['state']
     state['requests'] = []
+    pin_health_uptime(env)
 
     def import_config(route):
         if route.request.method != 'POST':

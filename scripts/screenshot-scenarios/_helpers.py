@@ -1,4 +1,5 @@
 """Shared read-only fixture helpers for per-scene screenshot gate modules."""
+import re
 
 
 def check(condition, message):
@@ -49,3 +50,59 @@ def pin_dataset_write_timestamp(env):
         route.fulfill(response=response, json=body)
 
     pg.route(base + '/api/bench-views/' + cfg['bench'] + '/datasets/runs/writes', writes)
+
+
+def pin_health_uptime(env):
+    """Keep /api/health uptime_s stable on /settings scenes."""
+    pg, base = env['pg'], env['base']
+
+    def health(route):
+        response = route.fetch()
+        if not response.ok:
+            return route.fulfill(response=response)
+        route.fulfill(response=response, json={**response.json(), 'uptime_s': 226})
+
+    pg.route(base + '/api/health', health)
+
+
+def pin_workbench_checked_at(env):
+    """Keep /api/workbenches last_checked_at stable across UTC day boundaries."""
+    pg, base = env['pg'], env['base']
+
+    def workbenches(route):
+        if route.request.method != 'GET':
+            return route.continue_()
+        response = route.fetch()
+        if not response.ok:
+            return route.fulfill(response=response)
+        body = response.json()
+        if isinstance(body, list):
+            for row in body:
+                if isinstance(row, dict) and row.get('last_checked_at'):
+                    row['last_checked_at'] = '2026-12-15 08:00:00'
+        route.fulfill(response=response, json=body)
+
+    pg.route(re.compile(re.escape(base) + r'/api/workbenches(?:\?.*)?$'), workbenches)
+
+
+def pin_vault_entry_timestamps(env):
+    """Keep seeded vault entry timestamps stable behind the password generator modal."""
+    pg, base = env['pg'], env['base']
+
+    def entries(route):
+        if route.request.method != 'GET':
+            return route.continue_()
+        response = route.fetch()
+        if not response.ok:
+            return route.fulfill(response=response)
+        body = response.json()
+        if isinstance(body, dict) and isinstance(body.get('entries'), list):
+            for entry in body['entries']:
+                if isinstance(entry, dict):
+                    if entry.get('updatedAt'):
+                        entry['updatedAt'] = 1797321600000
+                    if entry.get('createdAt'):
+                        entry['createdAt'] = 1797321600000
+        route.fulfill(response=response, json=body)
+
+    pg.route(re.compile(re.escape(base) + r'/api/vault/entries(?:\?.*)?$'), entries)
