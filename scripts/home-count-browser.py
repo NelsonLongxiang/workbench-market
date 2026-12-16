@@ -170,9 +170,10 @@ with sync_playwright() as p:
     pc.locator('textarea').fill('user:synthetic-new'); pc.locator('[data-testid=decision-bind-create]').click()
     pc.locator('[data-testid=decision-confirm]').click()
     # 证明「没确认不发」：等再确认弹层出来（或回归时请求已发出），再等两帧让同步/微任务请求落到截留列表
-    until(pg, lambda: pg.locator('.ant-popconfirm').count() >= 1 or any(x.get('source') == 'principal-pending' for x in sent))
+    dlg = pg.locator('[role=dialog]:visible [data-testid=decision-action-confirm-submit]')
+    until(pg, lambda: dlg.count() >= 1 or any(x.get('source') == 'principal-pending' for x in sent))
     painted(pg)
-    check('勾了「新建主体」：先弹再确认一次，没确认不发', pg.locator('.ant-popconfirm').count() >= 1 and not any(x.get('source') == 'principal-pending' for x in sent))
+    check('勾了「新建主体」：先弹再确认一次，没确认不发', dlg.count() >= 1 and not any(x.get('source') == 'principal-pending' for x in sent))
     pg.get_by_role('button', name='新建并对接').click()
     until(pg, lambda: any(x.get('source') == 'principal-pending' for x in sent))
     check('确认之后发：对到的主体、create 为真', any(x.get('source') == 'principal-pending' and x.get('input', {}).get('principal') == 'user:synthetic-new' and x.get('input', {}).get('create') is True for x in sent), sent)

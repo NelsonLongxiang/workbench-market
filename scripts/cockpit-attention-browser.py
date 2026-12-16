@@ -84,7 +84,7 @@ with sync_playwright() as p:
     target.click(); pg.wait_for_selector('[data-testid=ck-process-timeline]')
     proc.get_by_role('button', name=re.compile('验收\\s*通过')).click()
     # 有确认框就等它弹出来，没有的就等决定已经发出
-    confirm = pg.locator('.ant-popconfirm:not(.ant-popover-hidden) .ant-btn-primary, [data-testid=decision-confirm]')
+    confirm = pg.locator('[role=dialog]:visible [data-testid=decision-action-confirm-submit], [data-testid=decision-confirm]')
     until(pg, lambda: confirm.count() > 0 or decided)
     if confirm.count(): confirm.first.click()
     pg.wait_for_function("() => !document.querySelector('[data-testid=ck-row][data-key=\"work-items:wi-syn-3\"]')", timeout=10000)
