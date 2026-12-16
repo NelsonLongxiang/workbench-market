@@ -15,6 +15,7 @@ export interface RouteGroup {
 const group = (name: string, ...pluginIds: BuiltInRoutePluginId[]): RouteGroup => Object.freeze({ name, pluginIds: Object.freeze(pluginIds) });
 
 export const ROUTE_GROUPS: readonly RouteGroup[] = Object.freeze([
+  group('wm.group.accept-handoff', 'wm.page.accept-handoff'),
   group('wm.group.use-entry', 'wm.page.use-entry', 'wm.page.bench-reports'),
   group('wm.group.overview', 'wm.page.home', 'wm.page.team', 'wm.page.areas', 'wm.page.access'),
   group('wm.group.knowledge', 'wm.page.knowledge', 'wm.page.knowledge-projects', 'wm.page.knowledge-item'),

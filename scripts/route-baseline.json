@@ -700,6 +700,30 @@
       "errors": 0
     },
     {
+      "route": "/accept-handoff",
+      "url": "/accept-handoff",
+      "path": "/accept-handoff",
+      "title": "工作台市场 · workbench-market",
+      "heading": "",
+      "testids": [
+        "accept-handoff-error",
+        "nav-/",
+        "nav-/access",
+        "nav-/areas",
+        "nav-/cockpit",
+        "nav-/knowledge",
+        "nav-/market",
+        "nav-/team",
+        "nav-/work-items",
+        "nav-admin",
+        "wm-me",
+        "wm-me-avatar",
+        "wm-me-name",
+        "wm-side"
+      ],
+      "errors": 0
+    },
+    {
       "route": "/use/:id/:viewKey?",
       "url": "/use/{card}",
       "path": "/use/{card}",

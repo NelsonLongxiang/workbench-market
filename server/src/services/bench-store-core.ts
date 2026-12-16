@@ -54,7 +54,7 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['datasets', 'read'], ['datasetVersions', 'read'], ['snapshots', 'read'], ['query', 'read'], ['getView', 'read'],
   ['viewVersions', 'read'], ['diffViews', 'read'], ['changes', 'read'], ['writes', 'read'], ['datasetWrites', 'read'], ['renderView', 'read'], ['changeCursor', 'read'], ['tableExport', 'read'], ['tableRow', 'read'],
   ['grantRows', 'read'],
-  ['defineDataset', 'write'], ['describeDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'], ['undoWrite', 'write'],
+  ['defineDataset', 'write'], ['describeDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'], ['undoWrite', 'write'], ['markPending', 'write'], ['decideRound', 'write'],
   ['snapshot', 'write'], ['restore', 'write'], ['putView', 'write'], ['rollbackView', 'write'], ['backupTo', 'write'], ['submitForm', 'write'],
   ['updateCell', 'write'], ['dropDataset', 'write'], ['retirePurge', 'write'],
   ['varsList', 'read'], ['varGet', 'read'], ['varCount', 'read'], ['varsDigest', 'read'],
@@ -1563,6 +1563,72 @@ export class BenchStoreCore {
       await this.insert(ds, checked);
       await this.verifyLineage(ds);
       return { dataset: ds.name, op, rows: checked.length, row_count: 0, inserted: checked.length, rollback: false, rollback_note: '本次写入没有退回点：追加不留快照；要保险就先 dataset_snapshot 手工留一份', ...(ids && ids.length ? { ids } : {}) };
+    });
+  }
+  /**
+   * 验收一次性票据（#1582）：把某一轮从「还没有状态」原子推进到「待验」。
+   * 为什么不用先 query 再 upsert：写事务经 serial() 排队，但读（query）在队列外；两个请求同时读到空状态再先后 upsert，
+   * 会两次都返回成功、后写覆盖先写，首轮同批提交就会重复。这里读状态和条件 UPDATE 在同一个写事务里，已有状态不动。
+   * op 记成 'upsert'，这样前像和批次撤销沿用现成的那一套；行本身不动（只改 status 列）。
+   */
+  markPending(name: string, input: { round: number; status: string }, ctx: WriteCtx): Promise<WriteResult & { applied?: boolean }> {
+    return this.tx(async () => {
+      const ds = await this.needOpen(name, '推进验收状态');
+      if (ds.key.length !== 1) throw new BenchError('invalid', `数据集 ${ds.name} 的主键须是单个轮次列`);
+      const keyCol = ds.key[0];
+      if (!ds.columns.some((c) => c.name === 'status')) throw new BenchError('invalid', `数据集 ${ds.name} 缺 status 列（验收轮次状态列）`);
+      const row = { [keyCol]: input.round, status: input.status };
+      return this.logged(ds, 'upsert', [row], ctx, async (c) => {
+        const table = physTable(ds.name);
+        const found = await this.conn.all(`SELECT ${physCol('status')} AS st FROM ${table} WHERE ${physCol(keyCol)} = ?`, [input.round]);
+        if (!found.length) throw new BenchError('not_found', `没有第 ${input.round} 轮`);
+        const prev = found[0].st;
+        if (prev !== null && prev !== undefined && String(prev) !== '') {
+          return { dataset: ds.name, op: 'upsert', rows: 0, row_count: 0, applied: false, duplicate: true, note: `已有状态 ${String(prev)}，未改动` };
+        }
+        const images = await this.captureRowImages(ds, 'upsert', [row]);
+        const changed = await this.conn.run(
+          `UPDATE ${table} SET ${physCol('status')} = ? WHERE ${physCol(keyCol)} = ? AND (${physCol('status')} IS NULL OR ${physCol('status')} = '')`,
+          [input.status, input.round],
+        );
+        if (changed > 0) await this.verifyLineage(ds);
+        const res: WriteResult & { applied?: boolean; row_images?: RowImage[] } = {
+          dataset: ds.name, op: 'upsert', rows: changed, row_count: 0, updated: changed, applied: changed > 0,
+          note: changed > 0 ? `${input.round} 轮 → ${input.status}` : '已有状态，未改动',
+        };
+        if (images) res.row_images = images;
+        return res;
+      });
+    });
+  }
+  /**
+   * 验收一次性票据（#1582）：在一个写事务里给某一轮写结论（accept_records）并把轮次状态置为已结论。
+   * 要求该轮当前状态为 pending（已提交待验）；已是 decided 或结论表已有该轮，返回 applied: false，不重复写。
+   */
+  decideRound(record: Record<string, unknown>, ctx: WriteCtx): Promise<{ applied: boolean; error?: string }> {
+    return this.tx(async () => {
+      const c = checkCtx(ctx);
+      const round = Number(record.round);
+      const rounds = await this.needOpen('accept_rounds', '验收结论');
+      const records = await this.needOpen('accept_records', '验收结论');
+      if (!rounds.columns.some((col) => col.name === 'status')) throw new BenchError('invalid', '数据集 accept_rounds 缺 status 列（验收轮次状态列）');
+      const keyCol = rounds.key[0];
+      const found = await this.conn.all(`SELECT ${physCol('status')} AS st FROM ${physTable(rounds.name)} WHERE ${physCol(keyCol)} = ?`, [round]);
+      if (!found.length) return { applied: false, error: 'round_not_found' };
+      // 状态不是待验：先看结论表——已有结论就是 already_decided（调用方该读结论、不必重提），否则才是没提交过
+      const existing = await this.conn.all(`SELECT 1 AS x FROM ${physTable(records.name)} WHERE ${physCol('round')} = ?`, [round]);
+      if (existing.length) return { applied: false, error: 'already_decided' };
+      if (String(found[0].st ?? '') !== 'pending') return { applied: false, error: 'not_requested' };
+      const body = JSON.stringify(record);
+      const written = await this.logged(records, 'append', [record], c, async (cc) => {
+        await this.insert(records, checkRows(records, [record], 'full', BENCH_LIMITS.rowsPerWrite, this.caps.writeBytes));
+        return { dataset: records.name, op: 'append', rows: 1, row_count: 0, inserted: 1 };
+      });
+      const rest = Object.fromEntries(Object.entries(record).filter(([k]) => !['view', 'version', 'kind', 'decision', 'reason'].includes(k)));
+      const upd = await this.conn.run(`UPDATE ${physTable(rounds.name)} SET ${physCol('status')} = ? WHERE ${physCol(keyCol)} = ? AND ${physCol('status')} = ?`, ['decided', round, 'pending']);
+      if (upd !== 1) throw new BenchError('conflict', '该轮状态已变化，结论未写入');
+      await this.logged(rounds, 'upsert', [rest], c, async () => ({ dataset: rounds.name, op: 'upsert', rows: 1, row_count: 0, updated: 1, note: `第 ${round} 轮已结论（写入 #${written.write_id}）` }));
+      return { applied: true };
     });
   }
   /** 按主键有则改、无则加；每行给主键列和必填列，其余给了哪些列就改哪些列 */

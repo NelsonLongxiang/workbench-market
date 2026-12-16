@@ -106,6 +106,8 @@
       "POST /api/bench-views/:bench/table/cell  -> bench-store.form-submit  write  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "POST /api/bench-views/:bench/table/row  -> bench-store.render  read  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "POST /api/bench-views/:bench/form  -> bench-store.form-submit  write  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
+      "POST /api/bench-views/:bench/accept-tickets  -> bench-store.accept-request  write  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
+      "POST /api/bench-views/:bench/accept-redeem  -> bench-store.accept-decide  decide  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "GET /api/bench-views/:bench/mcp-grants  -> bench-store.mcp-list  read  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "PUT /api/bench-views/:bench/mcp-grants  -> bench-store.mcp-grant  decide  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "POST /api/bench-views/:bench/mcp-requests/:id  -> bench-store.mcp-decide  decide  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
@@ -863,6 +865,16 @@
       }
     ],
     "asked": [
+      {
+        "action": "bench-store.accept-decide",
+        "global": "decide",
+        "scoped": "decide"
+      },
+      {
+        "action": "bench-store.accept-request",
+        "global": "write",
+        "scoped": "write"
+      },
       {
         "action": "bench-store.bench-bind",
         "global": "decide",

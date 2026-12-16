@@ -18,6 +18,7 @@ import SkillDetail from './pages/market/SkillDetail';
 import Access from './pages/access/Access';
 import Types from './pages/Types';
 import Settings from './pages/Settings';
+import AcceptHandoff from './pages/AcceptHandoff';
 import UseEntry from './pages/UseEntry';
 import BenchReports from './pages/BenchReports';
 import BenchMcp from './pages/BenchMcp';
@@ -128,6 +129,7 @@ type RenderableBuiltInPluginId = Exclude<BuiltInRoutePluginId, 'wm.page.fallback
 
 /** #1108 第一步薄适配：运行侧组件绑定表，严格穷举 BUILT_IN_ROUTE_MANIFEST 的每个内置页面插件 ID。 */
 const BUILT_IN_ROUTE_ELEMENTS: Readonly<Record<RenderableBuiltInPluginId, () => React.ReactNode>> = {
+  'wm.page.accept-handoff': () => <AcceptHandoff />,
   'wm.page.use-entry': () => <UseEntry />,
   'wm.page.bench-reports': () => <BenchReports />,
   'wm.page.home': () => <Home />,

@@ -318,6 +318,8 @@ export class BenchStore {
   append(...a: Parameters<Core['append']>): ReturnType<Core['append']> { return this.rpc('append', a); }
   grantRows(...a: Parameters<Core['grantRows']>): ReturnType<Core['grantRows']> { return this.rpc('grantRows', a); }
   upsert(...a: Parameters<Core['upsert']>): ReturnType<Core['upsert']> { return this.rpc('upsert', a); }
+  markPending(...a: Parameters<Core['markPending']>): ReturnType<Core['markPending']> { return this.rpc('markPending', a); }
+  decideRound(...a: Parameters<Core['decideRound']>): ReturnType<Core['decideRound']> { return this.rpc('decideRound', a); }
   undoWrite(...a: Parameters<Core['undoWrite']>): ReturnType<Core['undoWrite']> { return this.rpc('undoWrite', a); }
   /** #1456 第三片：一个数据集最近的写入批次（带 can_undo）；读 */
   datasetWrites(...a: Parameters<Core['datasetWrites']>): ReturnType<Core['datasetWrites']> { return this.rpc('datasetWrites', a); }
