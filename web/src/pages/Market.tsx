@@ -15,6 +15,7 @@ import RelTime from '../components/RelTime';
 import RowActions from '../components/RowActions';
 import type { WorkbenchFormParams } from '../components/WorkbenchForm';
 import { useDialog } from '../cordis-shell/ShellContext';
+import type { WorkbenchDeleteParams } from './market/WorkbenchDeleteDialog';
 import AppDataDrawer from '../components/AppDataDrawer';
 import WmPage from '../components/WmPage';
 
@@ -30,6 +31,7 @@ export default function Market() {
   const actionRef = useRef<ActionType>();
   const [types, setTypes] = useState<WorkbenchType[]>([]);
   const { params: formParams, show: showForm, close: closeForm, update: updateForm } = useDialog<WorkbenchFormParams>('workbench-form');
+    const deleteDialog = useDialog<WorkbenchDeleteParams>('workbench-delete');
   const [detail, setDetail] = useState<Workbench | null>(null);
   const [dataSlug, setDataSlug] = useState<string | null>(null);
   const [checkingAll, setCheckingAll] = useState(false);
@@ -231,17 +233,8 @@ export default function Market() {
             { key: 'open', label: '新窗口打开', icon: <ExportOutlined />, onClick: () => { window.open(w.url, '_blank', 'noopener,noreferrer'); } },
             { key: 'copy', label: '复制工作台', icon: <CopyOutlined />, onClick: () => openForm({ copySource: w }) },
             {
-              key: 'delete', label: '删除', danger: true,
-              confirm: { title: `删除工作台「${w.name}」？`, content: '仅移除注册信息，不影响服务本身', okText: '删除' },
-              onClick: async () => {
-                try {
-                  await api.deleteWorkbench(w.id);
-                  message.success('已删除');
-                  actionRef.current?.reload();
-                } catch (e) {
-                  message.error(`删除失败：${(e as Error).message}`);
-                }
-              },
+                key: 'delete', label: '删除', danger: true,
+                onClick: () => deleteDialog.show({ workbench: { id: w.id, name: w.name }, onDeleted: () => actionRef.current?.reload() }),
             },
           ]}
         />

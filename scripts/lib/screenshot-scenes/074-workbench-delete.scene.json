@@ -1,0 +1,6 @@
+{
+  "id": "workbench-delete",
+  "url": "/market/manage",
+  "layout": "shell",
+  "expect": "[role=dialog]:visible [data-testid=workbench-delete-submit]"
+}

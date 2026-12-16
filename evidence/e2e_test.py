@@ -347,11 +347,10 @@ with sync_playwright() as p:
             # API 确认字段复制完整（类型/分类/标签/新填用途）
             copies = [w for w in api(page, 'GET', '/api/workbenches').json() if w['name'] == 'E2E 复制件']
             assert copies and copies[0]['category'] == 'E2E' and copies[0]['tags'] == ['e2e'] and copies[0].get('description') == 'E2E 复制件专用测试用途', f'副本字段不全: {copies}'
-            # UI 删除副本（覆盖 Popconfirm 流程）
+            # UI 删除副本（覆盖工作台删除确认框）
             copy_row.get_by_role('button', name='更多操作').click()
             page.get_by_role('menuitem', name='删除').click()
-            page.locator('.ant-modal-confirm .ant-btn-dangerous').click()
-            page.wait_for_timeout(1000)
+            page.get_by_test_id('workbench-delete-submit').click()
             expect(page.locator('.ant-table-row').filter(has_text='E2E 复制件')).to_have_count(0)
             record('复制工作台（预填+字段完整+UI 删除）', True)
         except Exception as e:
