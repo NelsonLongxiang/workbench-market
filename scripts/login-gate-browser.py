@@ -128,8 +128,13 @@ with sync_playwright() as p:
         page.wait_for_url(base + '/sops', timeout=10000)
         ok('④ 重新登录后回到 /sops', page.url == base + '/sops')
         open_me(page)
-        page.get_by_role('button', name=re.compile('退\\s*出')).click()
-        page.wait_for_url(re.compile(r'/login$'), timeout=10000)
+        with page.expect_response(lambda response: response.url == base + '/api/auth/logout'
+                                  and response.request.method == 'POST') as logout:
+            page.get_by_role('button', name=re.compile('退\\s*出')).click()
+        ok('④ 退出接口返回成功', logout.value.ok)
+        # A concurrent SPA request can take the login-gate redirect after logout.
+        logout_urls = {base + '/login', base + '/login?next=' + quote('/sops', safe='')}
+        page.wait_for_url(lambda url: url in logout_urls, timeout=10000)
         ok('④ 点「退出」回登录页且 cookie 已清', 'wm_login' not in {c['name'] for c in ctx.cookies()})
         page.goto(base + '/market')
         ok('④ 退出后再进被拦', '/login' in page.url, page.url)
