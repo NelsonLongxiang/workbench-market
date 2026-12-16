@@ -99,6 +99,12 @@ check(M.takeAcceptTicket(g.ticket, bench, NOW)?.ref === g.ref, '伪造的尝试�
 const h = issue({}, NOW);
 check(M.takeAcceptTicket('not-a-ticket', bench, NOW - 1) === null && M.takeAcceptTicket(h.ticket, bench, NOW)?.ref === h.ref, '时钟比签票早：真票不被误清，照常认出');
 
+console.log('六之二、提交待验的项（轮次号由市场发，票里不带 round）');
+const reqItem = (n) => ({ subject: 'SO-2026-0042', row: n, version: 3, fingerprint: 'b'.repeat(63) + String(n % 10) });
+const reqTicket = issue({ kind: 'request', items: [reqItem(1), reqItem(2)] }, 6_500_000);
+const reqTaken = M.takeAcceptTicket(reqTicket.ticket, bench, 6_500_001);
+check(reqTaken?.kind === 'request' && reqTaken.items.length === 2 && reqTaken.items[0].subject === 'SO-2026-0042' && reqTaken.items[0].row === 1 && reqTaken.items[0].version === 3 && !('round' in reqTaken.items[0]) && !('decision' in reqTaken.items[0]), '提交项原样带回：单号、行号、版本、指纹；没有 round，也没有结论', reqTaken?.items);
+
 console.log('七、结论的取值是白名单');
 check(M.ACCEPT_DECISIONS.join() === 'verify,return', '结论只有 verify（通过）、return（退回），和事项验收用同一组词', M.ACCEPT_DECISIONS);
 check(M.isAcceptDecision('verify') && M.isAcceptDecision('return'), 'verify、return 认');

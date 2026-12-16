@@ -39,7 +39,7 @@ import { imageNodesOf } from '../services/report-compile.ts';
 import { createHash } from 'node:crypto';
 import { issueRetireTicket, takeRetireTicket } from '../dataset-retire-tickets.ts';
 import { issueDropTicket, takeDropTicket, DROP_TICKET_TTL_MS } from '../dataset-drop-tickets.ts';
-import { issueAcceptTicket, takeAcceptTicket, ACCEPT_TICKET_TTL_MS, ACCEPT_TICKET_MAX_ITEMS, FINGERPRINT_RE, isAcceptDecision, ACCEPT_ROUND_PENDING, ACCEPT_ROUND_DECIDED, type AcceptKind, type AcceptTicketItem } from '../accept-tickets.ts';
+import { issueAcceptTicket, takeAcceptTicket, ACCEPT_TICKET_TTL_MS, FINGERPRINT_RE, isAcceptDecision, type AcceptKind, type AcceptTicketItem, type AcceptRequestItem, type AcceptDecideItem } from '../accept-tickets.ts';
 import type { WorkbenchService } from '../services/workbench.ts';
 
 export const IMAGE_INGEST_HOURLY_DEFAULT = 120;
@@ -47,6 +47,8 @@ export type BenchViewsConfig = {
   on: boolean;
   /** 验收一次性票据（#1582）：WM_ACCEPT_TICKETS=on 才开，缺省关。关着时签票、认票两条路由和回跳页都回 404；开不开由属主定 */
   acceptTicketsOn: boolean;
+  /** 验收回跳认的外部来源（WM_ACCEPT_RETURN_ORIGINS，逗号分隔，缺省空）：空就只认同源的托管应用路径；写了就额外认 origin 与其中一项完全相同的绝对地址 */
+  acceptReturnOrigins: string[];
   imageGalleryBase: string | null;
   imageGalleryUploadBase: string | null;
   imageGalleryUploadToken: string | null;
@@ -63,6 +65,15 @@ export function benchViewsConfig(env: NodeJS.ProcessEnv = process.env): BenchVie
   // #1582 验收一次性票据：缺省关，只有显式 on 才开；值不合法拒绝启动（和 WM_BENCH_VIEWS 同一口径）
   const acceptRaw = String(env.WM_ACCEPT_TICKETS ?? '').trim();
   if (acceptRaw !== '' && acceptRaw !== 'on' && acceptRaw !== 'off') throw new Error(`WM_ACCEPT_TICKETS 只接受 on 或 off，现在是 ${JSON.stringify(acceptRaw)}`);
+  // #1582 回跳的外部来源白名单：逗号分隔的 origin（scheme://host[:port]），不带路径、查询串、片段；缺省空＝只认同源。只做精确匹配，不认子域
+  const acceptReturnOrigins = String(env.WM_ACCEPT_RETURN_ORIGINS ?? '').split(',').map((x) => x.trim()).filter(Boolean).map((raw) => {
+    let u: URL;
+    try { u = new URL(raw); } catch { throw new Error(`WM_ACCEPT_RETURN_ORIGINS 不是合法的来源：${JSON.stringify(raw)}`); }
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password || u.pathname !== '/' || u.search || u.hash) {
+      throw new Error(`WM_ACCEPT_RETURN_ORIGINS 要是 http(s) 的来源（不带路径、账号口令、查询串和片段）：${JSON.stringify(raw)}`);
+    }
+    return u.origin;
+  });
   // #1015 物理清理保留期（待属主裁定）：未设置/非正整数 = null = 通道永远拒绝。在这里读一次，随 workerData 递进台库线程
   const purgeRaw = String(env.WM_RETIRE_PURGE_AFTER_MS ?? '').trim();
   const purgeN = Number(purgeRaw);
@@ -89,7 +100,7 @@ export function benchViewsConfig(env: NodeJS.ProcessEnv = process.env): BenchVie
     }
     imageIngestHourlyMax = n;
   }
-  return { on: raw !== 'off', acceptTicketsOn: acceptRaw === 'on', imageGalleryBase, imageGalleryUploadBase, imageGalleryUploadToken: tokenRaw || null, imageIngestHourlyMax, retirePurgeAfterMs, rowImageRetention };
+  return { on: raw !== 'off', acceptTicketsOn: acceptRaw === 'on', acceptReturnOrigins, imageGalleryBase, imageGalleryUploadBase, imageGalleryUploadToken: tokenRaw || null, imageIngestHourlyMax, retirePurgeAfterMs, rowImageRetention };
 }
 /** 图库前缀：http(s)，以 / 结尾，不带账号口令、查询串和片段（docs/image-step1.md 第三节）；空就是没配 */
 function galleryBaseOf(raw: string, envName: string): string | null {
@@ -112,6 +123,8 @@ export interface BenchViewRouteDeps {
   on: boolean;
   /** 验收一次性票据的开关（WM_ACCEPT_TICKETS）：关着时签票、认票两条路由直接回 404。缺省关 */
   acceptTicketsOn?: boolean;
+  /** 验收回跳认的外部来源白名单（WM_ACCEPT_RETURN_ORIGINS）：空就只认同源 */
+  acceptReturnOrigins?: readonly string[];
   /** 图库前缀（WM_IMAGE_GALLERY_BASE）；没配是 null，格子里的相对路径就取不了 */
   imageGalleryBase?: string | null;
   wrap: (fn: (req: express.Request, res: express.Response) => Promise<unknown>) => Handler;
@@ -890,7 +903,23 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   // 整组在 WM_ACCEPT_TICKETS 后面（缺省关）；关着时签票、认票两条路由都回 404，不认人、不读请求体、不碰台库。
   const ACCEPT_ACTION: Record<AcceptKind, string> = { decide: 'bench-store.accept-decide', request: 'bench-store.accept-request' };
   const acceptOff = (res: express.Response) => res.status(404).json({ error: 'accept_tickets_off' });
-  /** 签票的请求体：{ view, version, kind, items, return }，逐项 { round, fingerprint, decision?, reason? }。全在服务端校验，只在前端拦不算数 */
+  /** 单票最多带多少项：回跳页把 items 放在查询串里走 GET，每项约 150 字节，50 项约 7.5 KB，在 Node 缺省 16 KB 的请求头上限之内。超了回明确的错误码（items_limit） */
+  const ACCEPT_TICKET_MAX_ITEMS = 50;
+  /** 超过单项上限：回专门的错误码 items_limit（400），调用方和回跳页照码提示分几次提交，不用通用的 invalid */
+  class AcceptItemsLimitError extends Error {
+    readonly code = 'items_limit';
+    constructor(message: string) { super(message); }
+  }
+  /** 回跳的来源不在白名单里：回专门的错误码 return_origin_denied（400）。回跳页照这个码停在错误页，不带着错误码跳到没核过的外站 */
+  class AcceptReturnDeniedError extends Error {
+    readonly code = 'return_origin_denied';
+    constructor(message: string) { super(message); }
+  }
+  const ACCEPT_RETURN_MAX = 2000;
+  /** 签票的请求体：{ view, version, kind, items, return }。全在服务端校验，只在前端拦不算数。
+   *  两种票的项形状不同（提交和结论真正分开）：
+   *   request（提交待验）：{ subject 单号, row 行号, version 版本, fingerprint 指纹 }——轮次号由市场发，调用方不传；
+   *   decide（下结论）：{ round 市场发过的轮次号, fingerprint, decision?, reason? }。 */
   const acceptItems = (body: unknown): { view: string; version: number; kind: AcceptKind; items: AcceptTicketItem[] } => {
     if (!isObj(body)) throw new BenchError('invalid', '请求体须为对象');
     const extra = Object.keys(body).filter((k) => !['view', 'version', 'kind', 'items', 'return'].includes(k));
@@ -901,31 +930,40 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     const version = int(body.version);
     if (version === undefined || version < 1) throw new BenchError('invalid', 'version 须为正整数');
     if (kind !== 'decide' && kind !== 'request') throw new BenchError('invalid', "kind 须为 'decide' 或 'request'");
-    if (!Array.isArray(items) || !items.length || items.length > ACCEPT_TICKET_MAX_ITEMS) throw new BenchError('invalid', 'items 须为 1～' + ACCEPT_TICKET_MAX_ITEMS + ' 项的数组');
-    const seen = new Set<number>();
+    if (!Array.isArray(items) || !items.length) throw new BenchError('invalid', 'items 须为非空数组');
+    if (items.length > ACCEPT_TICKET_MAX_ITEMS) throw new AcceptItemsLimitError(`一次最多 ${ACCEPT_TICKET_MAX_ITEMS} 项（items 走 GET 查询串，超了装不下）：这次 ${items.length} 项，请分几次提交`);
+    const isReq = kind === 'request';
+    const allowed = isReq ? ['subject', 'row', 'version', 'fingerprint'] : ['round', 'fingerprint', 'decision', 'reason'];
+    const seen = new Set<string>();
     const out: AcceptTicketItem[] = items.map((raw, i) => {
-      if (!isObj(raw)) throw new BenchError('invalid', '第 ' + (i + 1) + ' 项须为对象');
-      const bad = Object.keys(raw).filter((k) => !['round', 'fingerprint', 'decision', 'reason'].includes(k));
-      if (bad.length) throw new BenchError('invalid', '第 ' + (i + 1) + ' 项多了不认的字段：' + bad.join('、'));
-      const round = int(raw.round);
-      if (round === undefined || round < 1) throw new BenchError('invalid', '第 ' + (i + 1) + ' 项的 round 须为正整数');
-      if (seen.has(round)) throw new BenchError('invalid', '第 ' + (i + 1) + ' 项的 round 和前面的重复：' + round);
-      seen.add(round);
+      const at = `第 ${i + 1} 项`;
+      if (!isObj(raw)) throw new BenchError('invalid', at + '须为对象');
+      const bad = Object.keys(raw).filter((k) => !allowed.includes(k));
+      if (bad.length) throw new BenchError('invalid', `${at}多了不认的字段：${bad.join('、')}（${isReq ? '提交待验不带轮次号，轮次号由市场发' : '下结论带市场发过的轮次号'}）`);
       const fingerprint = str(raw.fingerprint);
-      if (!fingerprint || !FINGERPRINT_RE.test(fingerprint)) throw new BenchError('invalid', '第 ' + (i + 1) + ' 项的 fingerprint 须为 64 位小写十六进制');
+      if (!fingerprint || !FINGERPRINT_RE.test(fingerprint)) throw new BenchError('invalid', `${at}的 fingerprint 须为 64 位小写十六进制`);
+      if (isReq) {
+        const subject = str(raw.subject), row = int(raw.row), ver = int(raw.version);
+        if (!subject || subject.length > 128) throw new BenchError('invalid', `${at}的 subject（单号）须为 1～128 字`);
+        if (row === undefined || row < 1) throw new BenchError('invalid', `${at}的 row（行号）须为正整数`);
+        if (ver === undefined || ver < 1) throw new BenchError('invalid', `${at}的 version 须为正整数`);
+        const key = JSON.stringify([subject, row]);
+        if (seen.has(key)) throw new BenchError('invalid', `${at}和前面的同一张单同一行重复：${subject}#${row}`);
+        seen.add(key);
+        return { subject, row, version: ver, fingerprint };
+      }
+      const round = int(raw.round);
+      if (round === undefined || round < 1) throw new BenchError('invalid', `${at}的 round 须为市场发过的正整数轮次号`);
+      if (seen.has(String(round))) throw new BenchError('invalid', `${at}的 round 和前面的重复：${round}`);
+      seen.add(String(round));
       const decision = raw.decision === undefined ? undefined : str(raw.decision);
       const reason = raw.reason === undefined ? undefined : (typeof raw.reason === 'string' ? raw.reason.trim() : undefined);
-      if (reason !== undefined && reason.length > 500) throw new BenchError('invalid', '第 ' + (i + 1) + ' 项的 reason 最长 500 字');
-      if (kind === 'request') {
-        if (decision !== undefined || reason !== undefined) throw new BenchError('invalid', '第 ' + (i + 1) + ' 项：仅提交验收（request）不带结论和原因');
-      } else {
-        // 结论只认白名单（verify 通过 / return 退回）：写法合法的别的字符串也是伪造的结果
-        if (!isAcceptDecision(decision)) throw new BenchError('invalid', '第 ' + (i + 1) + ' 项的 decision 只能是 verify（通过）或 return（退回）');
-        // 退回必须填原因（服务端校验，不只在前端拦）
-        if (decision === 'return' && !reason) throw new BenchError('invalid', '第 ' + (i + 1) + ' 项：退回必须填原因（reason）');
-        if (decision !== 'return' && reason !== undefined) throw new BenchError('invalid', '第 ' + (i + 1) + ' 项：只有退回才带原因');
-      }
-      return { round, fingerprint, ...(decision !== undefined ? { decision } : {}), ...(reason !== undefined ? { reason } : {}) };
+      if (reason !== undefined && reason.length > 500) throw new BenchError('invalid', `${at}的 reason 最长 500 字`);
+      if (!decision || !isAcceptDecision(decision)) throw new BenchError('invalid', `${at}的 decision 只能是 verify（通过）或 return（退回）`);
+      // 退回必须填原因（服务端校验，不只在前端拦）
+      if (decision === 'return' && !reason) throw new BenchError('invalid', `${at}：退回必须填原因（reason）`);
+      if (decision !== 'return' && reason !== undefined) throw new BenchError('invalid', `${at}：只有退回才带原因`);
+      return { round, fingerprint, decision, ...(reason !== undefined ? { reason } : {}) };
     });
     return { view, version, kind, items: out };
   };
@@ -937,12 +975,25 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     // 只认同源的相对路径（以单个 / 开头、不以 // 开头、不带反斜杠和空白），外域、协议相对地址一律不认
     return /^\/(?!\/)[^\\\s]*$/.test(url) ? url : null;
   };
-  /** 回跳的 return：必须是台对应应用路径下的同源相对地址，不带票据、不回到市场自己的接口 */
+  /** 回跳的 return。两种写法：
+   *   同源相对地址（以单个 / 开头）：须在这个台登记的托管应用路径下，照原样回；
+   *   绝对地址（http/https）：独立来源（如另一台机器上的应用）回跳用，origin 须与 WM_ACCEPT_RETURN_ORIGINS 白名单里的某一项完全相同；
+   *   白名单缺省空，就只认同源。两种都保留「不带 ticket、长度上限」两项检查，也不认协议相对地址和反斜杠。回跳一律带 ?ticket= */
   const acceptReturnUrl = (raw: unknown, bench: BenchEntry): string => {
-    if (typeof raw !== 'string' || raw.length > 2000) throw new BenchError('invalid', 'return 须为字符串');
+    if (typeof raw !== 'string' || !raw || raw.length > ACCEPT_RETURN_MAX) throw new BenchError('invalid', `return 须为 1～${ACCEPT_RETURN_MAX} 字的字符串`);
+    if (raw.includes('\\') || raw.startsWith('//')) throw new BenchError('invalid', 'return 写法不对');
+    if (/^https?:\/\//i.test(raw)) {
+      let u: URL;
+      try { u = new URL(raw); } catch { throw new BenchError('invalid', 'return 不是合法的地址'); }
+      if (u.username || u.password || u.searchParams.has('ticket')) throw new BenchError('invalid', 'return 写法不对');
+      if (!(deps.acceptReturnOrigins ?? []).includes(u.origin)) throw new AcceptReturnDeniedError('这个来源不在回跳白名单里（WM_ACCEPT_RETURN_ORIGINS）');
+      // 回跳到规范化后的绝对地址：路径、查询串照原样（会补上 ?ticket=）
+      return u.href;
+    }
+    if (!raw.startsWith('/')) throw new BenchError('invalid', 'return 须为同源相对地址，或在白名单里的绝对地址');
     const prefix = acceptReturnPrefix(bench);
     if (!prefix) throw new BenchError('invalid', '这个台没有登记托管应用，不能回跳');
-    if (!raw.startsWith(prefix) || raw.startsWith('//') || raw.includes('\\')) throw new BenchError('invalid', 'return 不在这个台的托管应用路径下');
+    if (!raw.startsWith(prefix)) throw new BenchError('invalid', 'return 不在这个台的托管应用路径下');
     const u = new URL(raw, 'https://accept.invalid');
     if (u.origin !== 'https://accept.invalid' || u.searchParams.has('ticket')) throw new BenchError('invalid', 'return 写法不对');
     return raw;
@@ -972,10 +1023,18 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
       // 视图版本必须是这个台现有的一版（别给一个不存在的版本签票）
       const store = await benchStore(bench.slug);
       if (!(await store.viewVersions()).some((v) => v.version === spec.version)) throw new BenchError('invalid', 'version 不是这个台现有的视图版本');
+      // view 必须是那一版视图文档里的一个视图：别给一个不存在的视图签票
+      {
+        const doc = (await store.getView(spec.version))?.content as { views?: { key?: unknown }[] } | null;
+        if (!Array.isArray(doc?.views) || !doc.views.some((v) => v?.key === spec.view)) throw new BenchError('not_found', `这一版视图里没有 ${spec.view} 这个视图`);
+      }
       const issued = issueAcceptTicket({ issuedBy: who1.id, bench: bench.slug, benchCreatedAt: bench.created_at, view: spec.view, version: spec.version, kind: spec.kind, items: spec.items });
       if (!issued) return res.status(429).json({ error: 'accept_ticket_limit', message: '未用的验收票太多，稍后再试' });
       return res.json({ bench: bench.slug, ...spec, ticket: issued.ticket, ticket_ref: issued.ref, expiresAt: issued.expiresAt, ttl_ms: ACCEPT_TICKET_TTL_MS });
-    } catch (err) { fail(res, err); }
+    } catch (err) {
+      if (err instanceof AcceptItemsLimitError || err instanceof AcceptReturnDeniedError) return void res.status(400).json({ error: err.code, message: err.message });
+      fail(res, err);
+    }
   }));
 
   app.post('/api/bench-views/:bench/accept-redeem', { action: 'bench-store.accept-decide', kind: 'decide', statusNotVerdict: NOT_VERDICT }, wrap(async (req, res) => {
@@ -988,38 +1047,36 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
       const taken = takeAcceptTicket(req.body.ticket, { bench: bench.slug, benchCreatedAt: bench.created_at });
       if (!taken) throw new BenchError('conflict', '验收票无效、已过期或已用过，请重新在市场页签票');
       const store = await benchStore(bench.slug);
-      const results: { round: number; ok?: boolean; at?: number; error?: string }[] = [];
-      for (const item of taken.items) {
-        // 逐项再核：① 签票人此刻仍有该动作的权限 ② 指纹和 accept_rounds 里那一行对得上
+      // 逐项结果，顺序和票上的 items 一致：成功的 { round, ok: true, at }；失败的 { index?, round?, ok: false, error }。
+      //   index 是这一项在票里的序号（从 0 数）；round 是市场发过的轮次号——提交待验被拒时市场还没发号，这时没有 round，调用方按 index 对位
+      const results: ({ index: number; round: number; ok: true; at: number } | { index: number; round?: number; ok: false; error: string })[] = [];
+      for (const [index, item] of taken.items.entries()) {
+        // 逐项再核：签票人此刻仍有该动作的权限。提交待验（request）和下结论（decide）分开走：
+        //   request：由市场发下一个整数轮次号、写进 accept_rounds 并绑定单号/行号/版本/指纹，同一张单更早的待验轮次置为 superseded；
+        //   decide：只认 pending 的轮次（superseded 的拒），指纹对得上，同一事务写 accept_records 并置 decided。
         const actor = acceptActorNow(taken.issuedBy, taken.kind, bench);
-        if (!actor) { results.push({ round: item.round, error: 'forbidden' }); continue; }
-        const rounds = await store.query({ dataset: 'accept_rounds', filter: [{ col: 'round', op: '=', value: item.round }], limit: 2 });
-        const row = rounds.rows[0];
-        if (!row) { results.push({ round: item.round, error: 'round_not_found' }); continue; }
-        if (String(row.fingerprint ?? '') !== item.fingerprint) { results.push({ round: item.round, error: 'fingerprint_mismatch' }); continue; }
-        const alreadyDecided = (await store.query({ dataset: 'accept_records', filter: [{ col: 'round', op: '=', value: item.round }], limit: 1 })).rows.length > 0;
-        if (alreadyDecided) { results.push({ round: item.round, error: 'already_decided' }); continue; }
-        // 提交待验（request）和验收结论（decide）分开存：request 只推进 accept_rounds 的状态，不占结论位；decide 才写 accept_records（主键轮次号）
-        if (taken.kind === 'request') {
-          try {
-            const marked = await store.markPending('accept_rounds', { round: item.round, status: ACCEPT_ROUND_PENDING }, { actor: taken.issuedBy, at: Date.now(), note: '验收票 ' + taken.ref + '：提交待验' });
-            if (!marked.applied) results.push({ round: item.round, error: 'already_requested' });
-            else results.push({ round: item.round, ok: true, at: Date.now() });
-          } catch (e) {
-            if (e instanceof BenchError && (e.code === 'not_found' || e.code === 'invalid')) { results.push({ round: item.round, error: 'round_not_pendingable' }); continue; }
-            throw e;
-          }
-          continue;
-        }
-        // 状态不是待验就交给 decideRound 在写事务里判：已有结论 → already_decided；没提交过 → not_requested（路由层的读只做预筛，不当判据）
-        // 写入人记签票本人，不记应用会话：WriteCtx.actor = 签票人。写结论和把轮次状态置为已结论在同一个写事务里完成，不留半截状态
-        const record: Record<string, unknown> = { round: item.round, fingerprint: item.fingerprint, view: taken.view, version: taken.version, kind: taken.kind, ...(item.decision !== undefined ? { decision: item.decision } : {}), ...(item.reason !== undefined ? { reason: item.reason } : {}) };
+        // 没权限：整张票的每一项都会拒（签票人此刻的权限对每一项都一样），逐项记，调用方能对位
+        if (!actor) { results.push({ index, ...('round' in item ? { round: item.round } : {}), ok: false, error: 'forbidden' }); continue; }
         try {
-          const decided = await store.decideRound(record, { actor: taken.issuedBy, at: Date.now(), note: '验收票 ' + taken.ref });
-          if (!decided.applied) results.push({ round: item.round, error: decided.error ?? 'already_decided' });
-          else results.push({ round: item.round, ok: true, at: Date.now() });
+          if (taken.kind === 'request') {
+            const opened = await store.openRound(item as AcceptRequestItem, { actor: taken.issuedBy, at: Date.now(), note: `验收票 ${taken.ref}：提交待验` });
+            results.push({ index, round: Number(opened.round), ok: true, at: Date.now() });
+            continue;
+          }
+          const dec = item as AcceptDecideItem;
+          // 先看这一轮还能不能验：被新一轮取代的（superseded）不行，指纹对得上也不行——旧轮次没有结论位可占；还没提交过的（not_requested）也不行
+          const row = (await store.query({ dataset: 'accept_rounds', filter: [{ col: 'round', op: '=', value: dec.round }], limit: 2 })).rows[0];
+          if (!row) { results.push({ index, round: dec.round, ok: false, error: 'round_not_found' }); continue; }
+          if (String(row.status ?? '') === 'superseded') { results.push({ index, round: dec.round, ok: false, error: 'superseded' }); continue; }
+          if (String(row.status ?? '') !== 'pending') { results.push({ index, round: dec.round, ok: false, error: String(row.status ?? '') === 'decided' ? 'already_decided' : 'not_requested' }); continue; }
+          // 指纹对不上就不写：轮次行上的指纹是提交那一刻的，内容变了说明这张票已经过期于内容
+          if (String(row.fingerprint ?? '') !== dec.fingerprint) { results.push({ index, round: dec.round, ok: false, error: 'fingerprint_mismatch' }); continue; }
+          const decided = await store.decideRound({ round: dec.round, fingerprint: dec.fingerprint, view: taken.view, version: taken.version, kind: taken.kind, decision: dec.decision, ...(dec.reason !== undefined ? { reason: dec.reason } : {}) }, { actor: taken.issuedBy, at: Date.now(), note: '验收票 ' + taken.ref });
+          if (!decided.applied) results.push({ index, round: dec.round, ok: false, error: decided.error ?? 'already_decided' });
+          else results.push({ index, round: dec.round, ok: true, at: Date.now() });
         } catch (e) {
-          if (e instanceof BenchError && e.code === 'conflict') results.push({ round: item.round, error: 'already_decided' });
+          // 轮次号是 accept_records 的主键：并发对同一轮下结论，后到的撞主键 → 只成功一次
+          if (e instanceof BenchError && e.code === 'conflict') results.push({ index, ...('round' in item ? { round: item.round } : {}), ok: false, error: 'already_decided' });
           else throw e;
         }
       }

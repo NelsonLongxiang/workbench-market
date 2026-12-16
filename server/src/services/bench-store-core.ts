@@ -54,7 +54,7 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['datasets', 'read'], ['datasetVersions', 'read'], ['snapshots', 'read'], ['query', 'read'], ['getView', 'read'],
   ['viewVersions', 'read'], ['diffViews', 'read'], ['changes', 'read'], ['writes', 'read'], ['datasetWrites', 'read'], ['renderView', 'read'], ['changeCursor', 'read'], ['tableExport', 'read'], ['tableRow', 'read'],
   ['grantRows', 'read'],
-  ['defineDataset', 'write'], ['describeDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'], ['undoWrite', 'write'], ['markPending', 'write'], ['decideRound', 'write'],
+  ['defineDataset', 'write'], ['describeDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'], ['undoWrite', 'write'], ['openRound', 'write'], ['decideRound', 'write'],
   ['snapshot', 'write'], ['restore', 'write'], ['putView', 'write'], ['rollbackView', 'write'], ['backupTo', 'write'], ['submitForm', 'write'],
   ['updateCell', 'write'], ['dropDataset', 'write'], ['retirePurge', 'write'],
   ['varsList', 'read'], ['varGet', 'read'], ['varCount', 'read'], ['varsDigest', 'read'],
@@ -1566,38 +1566,29 @@ export class BenchStoreCore {
     });
   }
   /**
-   * 验收一次性票据（#1582）：把某一轮从「还没有状态」原子推进到「待验」。
-   * 为什么不用先 query 再 upsert：写事务经 serial() 排队，但读（query）在队列外；两个请求同时读到空状态再先后 upsert，
-   * 会两次都返回成功、后写覆盖先写，首轮同批提交就会重复。这里读状态和条件 UPDATE 在同一个写事务里，已有状态不动。
-   * op 记成 'upsert'，这样前像和批次撤销沿用现成的那一套；行本身不动（只改 status 列）。
+   * 验收一次性票据（#1582）：提交待验时由市场新建一轮（不靠普通写入建行，提交人不需要普通写入权）。
+   * 同一个写事务里：发下一个整数轮次号（按现有最大值往上数，写入经 serial() 排队不会撞号）、
+   * 写进 accept_rounds 并绑定单号、行号、版本和指纹、把同一张单更早的 pending 轮次置为 superseded。
+   * 恢复成旧内容时指纹又能对上也不要紧：那也一定是新一轮，旧轮次的号不复用、旧结论不恢复。
    */
-  markPending(name: string, input: { round: number; status: string }, ctx: WriteCtx): Promise<WriteResult & { applied?: boolean }> {
+  openRound(input: { subject: string; row: number; version: number; fingerprint: string }, ctx: WriteCtx): Promise<WriteResult & { round?: number }> {
     return this.tx(async () => {
-      const ds = await this.needOpen(name, '推进验收状态');
-      if (ds.key.length !== 1) throw new BenchError('invalid', `数据集 ${ds.name} 的主键须是单个轮次列`);
+      const ds = await this.needOpen('accept_rounds', '新建验收轮次');
       const keyCol = ds.key[0];
-      if (!ds.columns.some((c) => c.name === 'status')) throw new BenchError('invalid', `数据集 ${ds.name} 缺 status 列（验收轮次状态列）`);
-      const row = { [keyCol]: input.round, status: input.status };
-      return this.logged(ds, 'upsert', [row], ctx, async (c) => {
+      const auto = ds.columns.find((c) => c.name === keyCol);
+      if (!auto || auto.type !== 'integer') throw new BenchError('invalid', '数据集 accept_rounds 的主键须是整数轮次列 round');
+      for (const col of ['subject', 'row', 'version', 'fingerprint', 'status']) if (!ds.columns.some((c) => c.name === col)) throw new BenchError('invalid', `数据集 accept_rounds 缺 ${col} 列`);
+      const record = { subject: input.subject, row: input.row, version: input.version, fingerprint: input.fingerprint, status: 'pending' };
+      return this.logged(ds, 'append', [record], ctx, async () => {
         const table = physTable(ds.name);
-        const found = await this.conn.all(`SELECT ${physCol('status')} AS st FROM ${table} WHERE ${physCol(keyCol)} = ?`, [input.round]);
-        if (!found.length) throw new BenchError('not_found', `没有第 ${input.round} 轮`);
-        const prev = found[0].st;
-        if (prev !== null && prev !== undefined && String(prev) !== '') {
-          return { dataset: ds.name, op: 'upsert', rows: 0, row_count: 0, applied: false, duplicate: true, note: `已有状态 ${String(prev)}，未改动` };
-        }
-        const images = await this.captureRowImages(ds, 'upsert', [row]);
-        const changed = await this.conn.run(
-          `UPDATE ${table} SET ${physCol('status')} = ? WHERE ${physCol(keyCol)} = ? AND (${physCol('status')} IS NULL OR ${physCol('status')} = '')`,
-          [input.status, input.round],
-        );
-        if (changed > 0) await this.verifyLineage(ds);
-        const res: WriteResult & { applied?: boolean; row_images?: RowImage[] } = {
-          dataset: ds.name, op: 'upsert', rows: changed, row_count: 0, updated: changed, applied: changed > 0,
-          note: changed > 0 ? `${input.round} 轮 → ${input.status}` : '已有状态，未改动',
-        };
-        if (images) res.row_images = images;
-        return res;
+        const max = Number((await this.conn.all(`SELECT MAX(${physCol(keyCol)}) AS m FROM ${table}`))[0].m ?? 0);
+        const round = max + 1;
+        // 同一张单（单号 + 行号）更早还在待验的轮次：被这一轮取代。已结论的不动（旧结论不恢复也不改写）
+        const stale = await this.conn.all(`SELECT ${physCol(keyCol)} AS r FROM ${table} WHERE ${physCol('subject')} = ? AND ${physCol('row')} = ? AND ${physCol('status')} = ?`, [input.subject, input.row, 'pending']);
+        await this.insert(ds, checkRows(ds, [{ ...record, [keyCol]: round }], 'full', BENCH_LIMITS.rowsPerWrite, this.caps.writeBytes));
+        if (stale.length) await this.conn.run(`UPDATE ${table} SET ${physCol('status')} = ? WHERE ${physCol(keyCol)} IN (${stale.map(() => '?').join(', ')}) AND ${physCol('status')} = ?`, ['superseded', ...stale.map((s) => s.r), 'pending']);
+        await this.verifyLineage(ds);
+        return { dataset: ds.name, op: 'append', rows: 1, row_count: 0, inserted: 1, round, note: `第 ${round} 轮（待验）${stale.length ? `，取代了 ${stale.length} 个待验轮次` : ''}` };
       });
     });
   }
@@ -1618,6 +1609,8 @@ export class BenchStoreCore {
       // 状态不是待验：先看结论表——已有结论就是 already_decided（调用方该读结论、不必重提），否则才是没提交过
       const existing = await this.conn.all(`SELECT 1 AS x FROM ${physTable(records.name)} WHERE ${physCol('round')} = ?`, [round]);
       if (existing.length) return { applied: false, error: 'already_decided' };
+      // 只有待验（pending）的轮次能下结论：被新一轮取代的（superseded）和别的状态都拒
+      if (String(found[0].st ?? '') === 'superseded') return { applied: false, error: 'superseded' };
       if (String(found[0].st ?? '') !== 'pending') return { applied: false, error: 'not_requested' };
       const body = JSON.stringify(record);
       const written = await this.logged(records, 'append', [record], c, async (cc) => {
