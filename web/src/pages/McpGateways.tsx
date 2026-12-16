@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { McpUpstreamRemoveParams } from '../components/McpUpstreamRemoveDialog';
 import { useDialog } from '../cordis-shell/ShellContext.tsx';
 import type { McpSessionRevokeParams } from '../components/McpSessionRevokeDialog.tsx';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan.ts';
@@ -145,6 +146,9 @@ export default function McpGateways() {
     }
   }, []);
   useEffect(() => { void refreshProposals(); }, [refreshProposals]);
+  const { show: showUpstreamRemove, close: closeUpstreamRemove } = useDialog<McpUpstreamRemoveParams>('mcp-upstream-remove');
+  useLayoutEffect(() => { if (!active) closeUpstreamRemove(); }, [active, closeUpstreamRemove]);
+  useLayoutEffect(() => closeUpstreamRemove, [closeUpstreamRemove]);
   const { show: showGrants, close: closeGrants } = useDialog<GrantEditorParams>('mcp-grants-editor');
   useEffect(() => { if (!active) closeGrants(); }, [active, closeGrants]);
   useEffect(() => () => closeGrants(), [closeGrants]);
@@ -657,9 +661,10 @@ export default function McpGateways() {
                           <Button size="small" onClick={() => void saveUpstreams(upstreams.map((x) => x.prefix === u.prefix ? { ...x, enabled: !x.enabled } : x))}>
                             {u.enabled ? '停用' : '启用'}
                           </Button>
-                          <Popconfirm title={`移除上游 ${u.prefix}？`} onConfirm={() => void saveUpstreams(upstreams.filter((x) => x.prefix !== u.prefix))}>
-                            <Button size="small" danger>移除</Button>
-                          </Popconfirm>
+                          <Button size="small" danger onClick={() => showUpstreamRemove({
+                            prefix: u.prefix,
+                            onConfirm: () => saveUpstreams(upstreams.filter((x) => x.prefix !== u.prefix)),
+                          })}>移除</Button>
                         </Space>
                       ),
                     },
