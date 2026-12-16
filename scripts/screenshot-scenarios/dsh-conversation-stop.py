@@ -20,7 +20,7 @@ def setup(env):
         'host': SEAT['host'], 'team': SEAT['team'], 'name': '合成团队',
         'status': 'active', 'in_roster': True,
         'department': {'id': 'fixture', 'name': '合成部门'}, 'leads': [],
-        'members': [{**SEAT, 'name': '小算', 'role': 'worker', 'online': True}],
+        'members': [{**SEAT, 'name': '小算', 'role': 'worker', 'online': True, 'assigned_to': {'principal': 'user:fixture', 'display_name': '合成同事'}}],
     })
     pg.route(base + '/api/teams/mine', lambda route: route.fulfill(json={
         'principal': 'user:fixture', 'teams': [], 'members': [SEAT],
