@@ -1577,8 +1577,9 @@ export class BenchStoreCore {
       const keyCol = ds.key[0];
       const auto = ds.columns.find((c) => c.name === keyCol);
       if (!auto || auto.type !== 'integer') throw new BenchError('invalid', '数据集 accept_rounds 的主键须是整数轮次列 round');
-      for (const col of ['subject', 'row', 'version', 'fingerprint', 'status']) if (!ds.columns.some((c) => c.name === col)) throw new BenchError('invalid', `数据集 accept_rounds 缺 ${col} 列`);
-      const record = { subject: input.subject, row: input.row, version: input.version, fingerprint: input.fingerprint, status: 'pending' };
+      for (const col of ['subject', 'row', 'version', 'fingerprint', 'status', 'submitted_by']) if (!ds.columns.some((c) => c.name === col)) throw new BenchError('invalid', `数据集 accept_rounds 缺 ${col} 列`);
+      // 记下提交人：下结论时核「自己提交的不能自己验收」
+      const record = { subject: input.subject, row: input.row, version: input.version, fingerprint: input.fingerprint, status: 'pending', submitted_by: ctx.actor };
       return this.logged(ds, 'append', [record], ctx, async () => {
         const table = physTable(ds.name);
         const max = Number((await this.conn.all(`SELECT MAX(${physCol(keyCol)}) AS m FROM ${table}`))[0].m ?? 0);
@@ -1602,9 +1603,11 @@ export class BenchStoreCore {
       const round = Number(record.round);
       const rounds = await this.needOpen('accept_rounds', '验收结论');
       const records = await this.needOpen('accept_records', '验收结论');
-      if (!rounds.columns.some((col) => col.name === 'status')) throw new BenchError('invalid', '数据集 accept_rounds 缺 status 列（验收轮次状态列）');
+      for (const col of ['status', 'version', 'fingerprint', 'submitted_by']) if (!rounds.columns.some((c) => c.name === col)) throw new BenchError('invalid', `数据集 accept_rounds 缺 ${col} 列`);
       const keyCol = rounds.key[0];
-      const found = await this.conn.all(`SELECT ${physCol('status')} AS st FROM ${physTable(rounds.name)} WHERE ${physCol(keyCol)} = ?`, [round]);
+      // 指纹、版本和提交人都在这个写事务里核（不依赖事务外的读）：
+      //   指纹变了 = 内容变了，票已过期于内容；版本变了 = 视图升版，票签给旧视图；同人 = 自己提交的不能自己验收
+      const found = await this.conn.all(`SELECT ${physCol('status')} AS st, ${physCol('version')} AS ver, ${physCol('fingerprint')} AS fp, ${physCol('submitted_by')} AS sb FROM ${physTable(rounds.name)} WHERE ${physCol(keyCol)} = ?`, [round]);
       if (!found.length) return { applied: false, error: 'round_not_found' };
       // 状态不是待验：先看结论表——已有结论就是 already_decided（调用方该读结论、不必重提），否则才是没提交过
       const existing = await this.conn.all(`SELECT 1 AS x FROM ${physTable(records.name)} WHERE ${physCol('round')} = ?`, [round]);
@@ -1612,6 +1615,9 @@ export class BenchStoreCore {
       // 只有待验（pending）的轮次能下结论：被新一轮取代的（superseded）和别的状态都拒
       if (String(found[0].st ?? '') === 'superseded') return { applied: false, error: 'superseded' };
       if (String(found[0].st ?? '') !== 'pending') return { applied: false, error: 'not_requested' };
+      if (Number(found[0].ver) !== Number(record.version)) return { applied: false, error: 'version_mismatch' };
+      if (String(found[0].fp ?? '') !== String(record.fingerprint ?? '')) return { applied: false, error: 'fingerprint_mismatch' };
+      if (String(found[0].sb ?? '') && String(found[0].sb) === c.actor) return { applied: false, error: 'self_decision_forbidden' };
       const body = JSON.stringify(record);
       const written = await this.logged(records, 'append', [record], c, async (cc) => {
         await this.insert(records, checkRows(records, [record], 'full', BENCH_LIMITS.rowsPerWrite, this.caps.writeBytes));

@@ -42,6 +42,8 @@ export interface AcceptTicketBinding {
   version: number;
   kind: AcceptKind;
   items: readonly AcceptTicketItem[];
+  /** 托管应用预登记的随机 state（防回跳页打开即签票的 CSRF）：签票应答和回跳都原样带回，由应用核 */
+  state?: string;
 }
 export interface AcceptTicketIssue extends AcceptTicketBinding {
   /** 签票人（站内主体标识）：认票时按他复核权限，写入也记他 */

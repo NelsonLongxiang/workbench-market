@@ -25,7 +25,7 @@ const ENTRY_TEXT = {
 const MAX_ITEMS = 50;
 
 type Kind = 'decide' | 'request';
-type Handoff = { bench: string; view: string; version: number; kind: Kind; items: unknown[]; return: string };
+type Handoff = { bench: string; view: string; version: number; kind: Kind; items: unknown[]; return: string; state?: string };
 
 /** 只做形状核对；权限、视图版本、轮次和指纹都由服务端再核一遍 */
 function parse(q: URLSearchParams): { handoff: Handoff | null; error: string | null } {
@@ -33,6 +33,9 @@ function parse(q: URLSearchParams): { handoff: Handoff | null; error: string | n
   const version = Number(q.get('version'));
   const kind: Kind = q.get('kind') === 'request' ? 'request' : 'decide';
   if (!bench || !view || !raw || !back || !Number.isSafeInteger(version) || version < 1) return { handoff: null, error: null };
+  // 托管应用预登记的随机 state（防 CSRF）：1～128 位字母、数字、下划线或连字符，原样带回给应用核
+  const state = q.get('state');
+  if (state !== null && !/^[A-Za-z0-9_-]{1,128}$/.test(state)) return { handoff: null, error: null };
   let items: unknown;
   try { items = JSON.parse(raw); } catch { return { handoff: null, error: null }; }
   if (!Array.isArray(items) || !items.length) return { handoff: null, error: null };
@@ -41,7 +44,7 @@ function parse(q: URLSearchParams): { handoff: Handoff | null; error: string | n
   // 回跳地址：同源相对路径（单个 / 开头），或 http(s) 绝对地址（来源由服务端对白名单核）。协议相对地址、反斜杠一律不跳
   const absolute = /^https?:\/\//i.test(back);
   if (!(absolute || back.startsWith('/')) || back.startsWith('//') || back.includes('\\')) return { handoff: null, error: null };
-  return { handoff: { bench, view, version, kind, items, return: back }, error: null };
+  return { handoff: { bench, view, version, kind, items, return: back, ...(state !== null ? { state } : {}) }, error: null };
 }
 
 /** 回到来源：在 return 上追加一个查询参数（地址里原有的查询串保留） */
@@ -67,12 +70,21 @@ export default function AcceptHandoff() {
       }
       try {
         const r = await apiFetch(`/api/bench-views/${encodeURIComponent(handoff.bench)}/accept-tickets`, {
-          method: 'POST', body: JSON.stringify({ view: handoff.view, version: handoff.version, kind: handoff.kind, items: handoff.items, return: handoff.return }),
+          method: 'POST', body: JSON.stringify({ view: handoff.view, version: handoff.version, kind: handoff.kind, items: handoff.items, return: handoff.return, ...(handoff.state !== undefined ? { state: handoff.state } : {}) }),
         });
-        const body = await r.json().catch(() => ({})) as { ticket?: unknown; return?: unknown; error?: unknown };
+        const body = await r.json().catch(() => ({})) as { ticket?: unknown; return?: unknown; state?: unknown; error?: unknown };
         const code = typeof body.error === 'string' ? body.error : 'denied';
         // 成功也只跳服务端返回的规范化 return（同源相对地址或白名单内的绝对地址）
-        if (r.ok && typeof body.ticket === 'string' && typeof body.return === 'string' && body.return) { backTo(body.return, 'ticket', body.ticket); return; }
+        if (r.ok && typeof body.ticket === 'string' && typeof body.return === 'string' && body.return) {
+          if (typeof body.state === 'string' && body.state) {
+            const target = /^https?:\/\//i.test(body.return) ? body.return : window.location.origin + body.return;
+            const url = new URL(target);
+            url.searchParams.set('ticket', body.ticket);
+            url.searchParams.set('state', body.state);
+            window.location.replace(url.href);
+          } else backTo(body.return, 'ticket', body.ticket);
+          return;
+        }
         // 签票被拒（或应答没带 return）：服务端可能还没核过查询串里的 return，一律停在市场的错误页，不带码回跳
         if (live) setState({ phase: 'error', text: code === 'return_origin_denied' ? ENTRY_TEXT.returnDenied : /^https?:\/\//i.test(handoff.return) ? ENTRY_TEXT.deniedExternal : ENTRY_TEXT.denied });
       } catch {

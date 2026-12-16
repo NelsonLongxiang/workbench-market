@@ -123,7 +123,7 @@ try {
   check(r.status === 201, '（准备）登记台', r.text.slice(0, 100));
   // 两个数据集：accept_rounds（轮次，主键 round，由市场发号：auto 整数主键）和 accept_records（结论，主键 round：同一轮只能有一条）
   // accept_rounds 不靠普通写入建行：提交待验时由市场发下一个整数轮次号并写入，提交人不需要普通写入权
-  r = await srv.call('PUT', `${B}/datasets/accept_rounds`, { ...mgr, body: { title: '验收轮次', key: ['round'], columns: [{ name: 'round', type: 'integer', label: '轮次', auto: true }, { name: 'subject', type: 'text', label: '单号' }, { name: 'row', type: 'integer', label: '行号' }, { name: 'version', type: 'integer', label: '版本' }, { name: 'fingerprint', type: 'text', label: '指纹' }, { name: 'status', type: 'text', label: '状态' }] } });
+  r = await srv.call('PUT', `${B}/datasets/accept_rounds`, { ...mgr, body: { title: '验收轮次', key: ['round'], columns: [{ name: 'round', type: 'integer', label: '轮次', auto: true }, { name: 'subject', type: 'text', label: '单号' }, { name: 'row', type: 'integer', label: '行号' }, { name: 'version', type: 'integer', label: '版本' }, { name: 'fingerprint', type: 'text', label: '指纹' }, { name: 'status', type: 'text', label: '状态' }, { name: 'submitted_by', type: 'text', label: '提交人' }] } });
   check(r.status === 200, '（准备）建 accept_rounds（主键 round，市场发号）', r.text.slice(0, 100));
   r = await srv.call('PUT', `${B}/datasets/accept_records`, { ...mgr, body: { title: '验收记录', key: ['round'], columns: [{ name: 'round', type: 'integer', label: '轮次' }, { name: 'fingerprint', type: 'text', label: '指纹' }, { name: 'view', type: 'text', label: '视图' }, { name: 'version', type: 'integer', label: '版本' }, { name: 'kind', type: 'text', label: '类别' }, { name: 'decision', type: 'text', label: '结论' }, { name: 'reason', type: 'text', label: '原因' }] } });
   check(r.status === 200, '（准备）建 accept_records（主键 round：同一轮只能有一条）', r.text.slice(0, 100));
@@ -140,7 +140,7 @@ try {
   r = await srv.call('PUT', `${B}/view`, { ...mgr, body: { base: 0, note: '合成：验收票测试的视图', doc: { title: '验收台', views: [{ key: 'accept', title: '验收', blocks: [{ type: 'filter-bar', fields: [{ name: 'month', kind: 'month' }] }] }] } } });
   check(r.status === 200, '（准备）视图', r.text.slice(0, 200));
   const versions = await srv.call('GET', `${B}/view/versions`, mgr);
-  const V = versions.json?.versions?.[0]?.version ?? versions.json?.active ?? 1;
+  let V = versions.json?.versions?.[0]?.version ?? versions.json?.active ?? 1;
   const BACK = '/apps/accept-host/done';
   // ── 辅助 ──
   /** 提交待验的一项：单号、行号、版本、指纹。轮次号由市场发，调用方不传 */
@@ -191,6 +191,15 @@ try {
   check(r.status === 403, '两个权都没有：403', r.text.slice(0, 80));
   r = await issue(acceptor, decBody([decItem(999)], { view: 'nosuch' }));
   check(r.status === 404, '视图不存在：404', r.text.slice(0, 80));
+
+  // S2：托管应用预登记的 state 写进票、随应答返回；写法不对拒
+  {
+    const st = await issue(requester, reqBody([reqItem('SO-ST', 1)], { state: 'req_abc-123_X' }));
+    check(st.status === 200 && st.json?.state === 'req_abc-123_X', '带 state 签票：200，应答原样带回 state', st.text.slice(0, 120));
+    if (st.status === 200) await redeem(st.json.ticket);
+    const badState = await issue(requester, reqBody([reqItem('SO-ST', 1)], { state: 'a b&c' }));
+    check(badState.status === 400, 'state 含空格和 &：400（防查询串注入）', badState.text.slice(0, 100));
+  }
 
   console.log('三、请求体在服务端校验（只在前端拦不算数）');
   const badBody = async (label, body, want, who2 = requester, kind = 'request') => { const x = await issue(who2, body); check(x.status === 400 && (want === null || x.json?.error === want), label, `${x.status} ${x.text.slice(0, 90)}`); };
@@ -332,6 +341,26 @@ try {
   // 换台：票绑台（slug + 登记时刻）
   { const t = await issue(requester, reqBody([reqItem('SO-7003', 1)])); const other = await srv.call('POST', `${B}/accept-redeem`.replace('/demo', '/other'), { headers: REMOTE, body: { ticket: t.json.ticket } });
     check(other.status === 404, '把票拿到别的台去认：那台不存在 404（票也绑台，对不上就作废）', other.status); }
+  // 跨视图版本（agy-neon 必改 2）：只能按当前生效的视图版本签票；签票后视图升版，旧票不能再认
+  {
+    r = await issue(requester, reqBody([reqItem('SO-VER', 1)], { version: V + 99 }));
+    check(r.status === 409 && /当前生效/.test(r.json?.message ?? ''), '签票带不存在的旧/未来视图版本：409（只认当前生效版本）', r.text.slice(0, 120));
+    const curView = (await srv.call('GET', `${B}/view`, mgr)).json;
+    const doc = curView?.doc ?? { title: '验收台', views: [{ key: 'accept', title: '验收', blocks: [{ type: 'filter-bar', fields: [{ name: 'month', kind: 'month' }] }] }] };
+    const v2 = await srv.call('PUT', `${B}/view`, { ...mgr, body: { base: V, note: '合成：升版测旧票', doc: { ...doc, title: '验收台·v2' } } });
+    check(v2.status === 200, '（准备）存第 2 版视图', `${v2.status} ${v2.text.slice(0, 80)}`);
+    r = await issue(requester, reqBody([reqItem('SO-VER', 1)], { version: V }));
+    check(r.status === 409 && /当前生效/.test(r.json?.message ?? ''), '视图升到第 2 版后仍按第 1 版签票：409', r.text.slice(0, 120));
+    const t = await issue(requester, reqBody([reqItem('SO-VER', 1)], { version: V + 1 }));
+    check(t.status === 200, '（准备）按当前第 2 版签票', t.text.slice(0, 100));
+    const v3 = await srv.call('PUT', `${B}/view`, { ...mgr, body: { base: V + 1, note: '合成：再升版', doc: { ...doc, title: '验收台·v3' } } });
+    check(v3.status === 200, '（准备）存第 3 版视图', `${v3.status} ${v3.text.slice(0, 80)}`);
+    r = await redeem(t.json.ticket);
+    check(r.status === 200 && r.json?.results?.[0]?.error === 'view_version_stale', '签票后视图升到第 3 版再认票：逐项 view_version_stale，不写', r.text.slice(0, 140));
+    V = V + 2;
+    r = await submit(requester, [reqItem('SO-VER-OK', 1)]);
+    check(r.status === 200 && r.json?.results?.[0]?.ok === true, '（准备）后续按升版后的当前版本 V+2 照常提交', r.text.slice(0, 100));
+  }
   // 下结论的票：轮次不存在、指纹对不上
   r = await decide(acceptor, [decItem(999999)]);
   check(r.status === 200 && r.json?.results?.[0]?.error === 'round_not_found' && (await recordRow(999999)) === undefined, '轮次不存在：逐项 round_not_found，不写', r.text.slice(0, 120));
@@ -402,7 +431,7 @@ try {
       await act2({ principal: 'user:no-flag', role: 'accept-requester', scope: 'bench:demo' });
       const m2 = { headers: { ...REMOTE, ...same2 }, session: SESSIONS.alpha }, s2 = { headers: { ...REMOTE, ...same2 }, session: SESSIONS.noAdminFlag };
       await ext.call('POST', '/api/bench-views', { ...m2, body: { slug: 'demo', title: '验收票台' } });
-      await ext.call('PUT', '/api/bench-views/demo/datasets/accept_rounds', { ...m2, body: { title: '验收轮次', key: ['round'], columns: [{ name: 'round', type: 'integer', label: '轮次', auto: true }, { name: 'subject', type: 'text', label: '单号' }, { name: 'row', type: 'integer', label: '行号' }, { name: 'version', type: 'integer', label: '版本' }, { name: 'fingerprint', type: 'text', label: '指纹' }, { name: 'status', type: 'text', label: '状态' }] } });
+      await ext.call('PUT', '/api/bench-views/demo/datasets/accept_rounds', { ...m2, body: { title: '验收轮次', key: ['round'], columns: [{ name: 'round', type: 'integer', label: '轮次', auto: true }, { name: 'subject', type: 'text', label: '单号' }, { name: 'row', type: 'integer', label: '行号' }, { name: 'version', type: 'integer', label: '版本' }, { name: 'fingerprint', type: 'text', label: '指纹' }, { name: 'status', type: 'text', label: '状态' }, { name: 'submitted_by', type: 'text', label: '提交人' }] } });
       await ext.call('PUT', '/api/bench-views/demo/view', { ...m2, body: { base: 0, note: '合成', doc: { title: '验收台', views: [{ key: 'accept', title: '验收', blocks: [] }] } } });
       const go = async (returnTo) => ext.call('POST', '/api/bench-views/demo/accept-tickets', { ...s2, body: { view: 'accept', version: 1, kind: 'request', items: [reqItem('SO-1', 1)], return: returnTo } });
       let x = await go('http://shop.example.com:3230/accept/done?x=1');

@@ -5663,7 +5663,8 @@
                 { "name": "row", "type": "integer", "label": "行号" },
                 { "name": "version", "type": "integer", "label": "版本" },
                 { "name": "fingerprint", "type": "text", "label": "指纹" },
-                { "name": "status", "type": "text", "label": "状态" }
+                { "name": "status", "type": "text", "label": "状态" },
+                { "name": "submitted_by", "type": "text", "label": "提交人" }
               ]
             }
           },
