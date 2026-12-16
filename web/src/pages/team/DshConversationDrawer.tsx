@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Drawer, Popconfirm, Radio } from 'antd';
+import { Alert, Button, Drawer, Radio } from 'antd';
+import { useDialog } from '../../cordis-shell/ShellContext';
+import type { ConversationStopParams } from '../../cordis-shell/dialogs/dsh-conversation-stop.dialog';
 import type { SeatTarget } from '../../seat-session';
 
 /**
@@ -24,6 +26,8 @@ export default function DshConversationDrawer({ target, name, onClose }: { targe
 /** 每个席位装一份独立的 Cordis 上下文；换席位或关掉就整份拆掉。DSH 的代码到这里才加载。 */
 function ConversationHost({ target }: { target: SeatTarget }) {
   const { host, team, seat, seat_id } = target;
+  const { show, close } = useDialog<ConversationStopParams>('dsh-conversation-stop');
+  useEffect(() => () => close(), [close, host, team, seat, seat_id]);
   const box = useRef<HTMLDivElement>(null);
   const [problem, setProblem] = useState('');
   /** 停当前轮的动作；对话界面装好了才有 */
@@ -84,9 +88,8 @@ function ConversationHost({ target }: { target: SeatTarget }) {
       <div data-testid="conversation-seat" data-seat-id={seat_id}>席位 {seat}</div>
       {problem && <Alert showIcon type="warning" message={problem} data-testid="conversation-problem" />}
       {!ready && !problem && <div role="status" data-testid="conversation-loading">正在加载对话界面…（第一次打开要下载一会儿）</div>}
-      <Popconfirm title="停止当前轮？" description="已排队的内容会保留。" okText="停止" cancelText="取消" onConfirm={() => { void confirmStop(); }}>
-        <Button size="small" danger disabled={!stop || stopping} data-testid="conversation-stop">停止当前轮</Button>
-      </Popconfirm>
+      <Button size="small" danger disabled={!stop || stopping} data-testid="conversation-stop"
+        onClick={() => show({ confirm: confirmStop })}>停止当前轮</Button>
       {outcome && <Alert showIcon type={outcome.ok ? 'success' : 'warning'} message={outcome.text} data-testid="conversation-action-result" />}
       <div ref={box} />
       <div>
