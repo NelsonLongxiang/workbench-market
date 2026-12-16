@@ -402,6 +402,21 @@ try {
     // 提交后内容变了：调用方拿新指纹来下结论，和轮次行上提交那一刻的指纹对不上
     r = await decide(acceptor, [{ ...decItem(P, 'verify'), fingerprint: fp(77) }]);
     check(r.status === 200 && r.json?.results?.[0]?.error === 'fingerprint_mismatch' && (await recordRow(P)) === undefined && (await roundRow(P))?.status === 'pending', '指纹和轮次行对不上：逐项 fingerprint_mismatch，不写，轮次还是待验', r.text.slice(0, 120)); }
+  // C2（node-a）：自己提交的轮次不能自己下结论——即使本人同时有提交权和下结论权。轮次行记了提交人（签票人），decideRound 在同一个写事务里比
+  { const gBoth = await activate({ principal: 'user:no-flag', role: 'accept-decider', scope: 'bench:demo' });
+    check(gBoth.ok, '（准备）提交人 no-flag 同时有 accept-request 和 accept-decide（两种授予都有）', gBoth.a.status);
+    r = await submit(requester, [reqItem('SO-SELF', 1)]);
+    const RS = r.json?.results?.[0]?.round;
+    check(r.status === 200 && Number.isInteger(RS) && (await roundRow(RS))?.submitted_by !== undefined && String((await roundRow(RS))?.submitted_by ?? '') !== '', '（准备）no-flag 提交一轮：轮次行记下提交人', { r: r.text.slice(0, 100), row: await roundRow(RS) });
+    r = await decide(requester, [decItem(RS, 'verify')]);
+    check(r.status === 200 && r.json?.results?.[0]?.error === 'self_decision_forbidden' && (await recordRow(RS)) === undefined && (await roundRow(RS))?.status === 'pending', '自己提交的轮次自己下结论（通过）：逐项 self_decision_forbidden，不写结论，轮次还是待验', r.text.slice(0, 140));
+    r = await decide(requester, [decItem(RS, 'return', { reason: '合成：自己退回自己' })]);
+    check(r.status === 200 && r.json?.results?.[0]?.error === 'self_decision_forbidden' && (await recordRow(RS)) === undefined, '自己提交的轮次自己退回：同样 self_decision_forbidden', r.text.slice(0, 140));
+    // 同一轮换别人（验收人 beta）来下结论：照常可以——拒的只是「同人」，不是这一轮
+    r = await decide(acceptor, [decItem(RS, 'verify')]);
+    check(r.status === 200 && r.json?.results?.[0]?.ok === true && (await roundRow(RS))?.status === 'decided', '同一轮换验收人 beta 下结论：照常通过（拒的只是同人）', r.text.slice(0, 140));
+    const rvBoth = await srv.call('POST', `/api/grants/${gBoth.id}/revoke`, { ...owner, body: { reason: '合成：同人拒测完撤权' } });
+    check(rvBoth.status < 300, '（准备）撤掉 no-flag 的下结论权', rvBoth.status); }
   // 签票之后撤销签票人的权限：认票时逐项现查，拒
   { const g = await activate({ principal: 'user:no-flag', role: 'accept-decider', scope: 'bench:demo' });
     check(g.ok, '（准备）提交人 no-flag 额外拿到 accept-decide（有提交权也有下结论权）', g.a.status);
