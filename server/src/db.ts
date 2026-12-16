@@ -2845,7 +2845,9 @@ const insType = db.prepare(
   `INSERT OR IGNORE INTO types (key, name, icon, default_port, health_method, health_path, expect_status, description)
    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
 );
-for (const t of seedTypes) insType.run(t.key, t.name, t.icon, t.port, t.method, t.path, t.expect, t.desc);
+for (const t of seedTypes) {
+  retryStartupWrite(() => insType.run(t.key, t.name, t.icon, t.port, t.method, t.path, t.expect, t.desc));
+}
 
 const defaultSettings: Record<string, string> = {
   health_interval_seconds: '0',
@@ -3693,11 +3695,10 @@ export function benchSqlKit(d: BenchDialect): BenchSqlKit {
   };
 }
 
-/** 任务中心对 tasks 的补列与收件索引：原在 task-center.ts 的 initializeTaskCenter 里，搬来和 tasks 表放在一起（tasks、sop_runs 都已在上面建好）。语句与条件逐字照搬 */
+/** 任务中心补列在写事务内复查，允许多个进程同时启动。 */
 {
-  const cols = tableColumns('tasks') as { name: string }[];
-  if (!cols.some(c=>c.name==='intake_run_id')) db.exec('ALTER TABLE tasks ADD COLUMN intake_run_id INTEGER REFERENCES sop_runs(id)');
-  if (!cols.some(c=>c.name==='template_version')) db.exec('ALTER TABLE tasks ADD COLUMN template_version INTEGER');
+  addColumnIfMissing('tasks', 'intake_run_id INTEGER REFERENCES sop_runs(id)');
+  addColumnIfMissing('tasks', 'template_version INTEGER');
   // 任务级 agent 派发开关：B3（6edc2ff69）只把它写进了建表语句、没写补列；B1（17f5ddf3d）到 B3 之间建的库里 tasks 没有这一列，升级后读它会抛 no such column。这里补上（有就跳过；旧行取默认 0 = 关）。
   addColumnIfMissing('tasks', 'agent_dispatch_enabled INTEGER NOT NULL DEFAULT 0');
   db.exec('DROP INDEX IF EXISTS idx_tasks_material; CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_intake_run ON tasks(intake_run_id) WHERE intake_run_id IS NOT NULL');
