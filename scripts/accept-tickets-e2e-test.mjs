@@ -360,12 +360,12 @@ try {
   await returnCheck('不带 return：400', undefined, 400, 'invalid');
   await returnCheck('return 太长：400', '/apps/accept-host/' + 'a'.repeat(2100), 400, 'invalid');
   // 外来源：这台实例没配白名单，任何绝对地址都不认
-  await returnCheck('没配白名单：绝对地址不认（只认同源）', 'http://192.168.3.88:3230/done', 400, 'return_origin_denied');
+  await returnCheck('没配白名单：绝对地址不认（只认同源）', 'http://shop.example.com:3230/done', 400, 'return_origin_denied');
   await returnCheck('没配白名单：连本机回环的绝对地址也不认', `http://${srv.host}/apps/accept-host/done`, 400, 'return_origin_denied');
 
   console.log('十、配了白名单的实例：origin 精确相同才回跳');
   {
-    const ext = await bootRetry('on-origins', { WM_ACCEPT_TICKETS: 'on', WM_ACCEPT_RETURN_ORIGINS: 'http://192.168.3.88:3230, https://shop.example.com', WM_GITHUB_API: gh.api, MARKET_PUBLIC_URL: 'http://accept.invalid' });
+    const ext = await bootRetry('on-origins', { WM_ACCEPT_TICKETS: 'on', WM_ACCEPT_RETURN_ORIGINS: 'http://shop.example.com:3230, https://shop.example.com', WM_GITHUB_API: gh.api, MARKET_PUBLIC_URL: 'http://accept.invalid' });
     try {
       const same2 = { origin: `http://${ext.host}`, 'sec-fetch-site': 'same-origin' };
       for (const s of [SESSIONS.admin, SESSIONS.alpha, SESSIONS.beta, SESSIONS.noAdminFlag]) await ext.call('GET', '/api/auth/viewer', { session: s });
@@ -380,23 +380,23 @@ try {
       await ext.call('PUT', '/api/bench-views/demo/datasets/accept_rounds', { ...m2, body: { title: '验收轮次', key: ['round'], columns: [{ name: 'round', type: 'integer', label: '轮次', auto: true }, { name: 'subject', type: 'text', label: '单号' }, { name: 'row', type: 'integer', label: '行号' }, { name: 'version', type: 'integer', label: '版本' }, { name: 'fingerprint', type: 'text', label: '指纹' }, { name: 'status', type: 'text', label: '状态' }] } });
       await ext.call('PUT', '/api/bench-views/demo/view', { ...m2, body: { base: 0, note: '合成', doc: { title: '验收台', views: [{ key: 'accept', title: '验收', blocks: [] }] } } });
       const go = async (returnTo) => ext.call('POST', '/api/bench-views/demo/accept-tickets', { ...s2, body: { view: 'accept', version: 1, kind: 'request', items: [reqItem('SO-1', 1)], return: returnTo } });
-      let x = await go('http://192.168.3.88:3230/accept/done?x=1');
+      let x = await go('http://shop.example.com:3230/accept/done?x=1');
       check(x.status === 200 && typeof x.json?.ticket === 'string', '白名单里的来源（带端口）：照常签票，票能回跳', x.text.slice(0, 100));
       x = await go('https://shop.example.com/');
       check(x.status === 200, '白名单里的另一个来源：照常签票', x.text.slice(0, 80));
       x = await go('http://shop.example.com/');
       check(x.status === 400 && x.json?.error === 'return_origin_denied', '同一主机但协议不同：origin 不同，拒', x.text.slice(0, 100));
-      x = await go('http://192.168.3.88:3231/');
+      x = await go('http://shop.example.com:3231/');
       check(x.status === 400 && x.json?.error === 'return_origin_denied', '同一主机但端口不同：拒', x.text.slice(0, 100));
       x = await go('http://sub.shop.example.com/');
       check(x.status === 400 && x.json?.error === 'return_origin_denied', '子域不算同一个来源：拒（精确匹配）', x.text.slice(0, 100));
-      x = await go('http://192.168.3.88:3230.evil.example/');
+      x = await go('http://shop.example.com:3230.evil.example/');
       check(x.status === 400 && ['invalid', 'return_origin_denied'].includes(x.json?.error), '把白名单来源拼进另一个主机名（带非法端口）：拒', x.text.slice(0, 100));
       x = await go('http://192-168-3-88.example/');
       check(x.status === 400 && x.json?.error === 'return_origin_denied', '把白名单来源拼进另一个主机名：拒（origin 精确匹配）', x.text.slice(0, 100));
-      x = await go('http://user:pw@192.168.3.88:3230/');
+      x = await go('http://user:pw@shop.example.com:3230/');
       check(x.status === 400, '绝对地址里带账号口令：拒', x.text.slice(0, 100));
-      x = await go('http://192.168.3.88:3230/done?ticket=abc');
+      x = await go('http://shop.example.com:3230/done?ticket=abc');
       check(x.status === 400, '绝对地址里已经带了 ticket：拒', x.text.slice(0, 100));
       x = await go('javascript:alert(1)');
       check(x.status === 400 && ['invalid', 'return_origin_denied'].includes(x.json?.error), 'javascript: 伪协议：不是 http(s)，也不是同源路径，拒', x.text.slice(0, 100));
