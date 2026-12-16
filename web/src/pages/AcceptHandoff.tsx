@@ -10,11 +10,8 @@ import { apiFetch } from '../admin-token';
  * 回跳地址两种写法（都由服务端核）：同源相对地址，须在台登记的托管应用路径下；绝对地址，来源须在
  * WM_ACCEPT_RETURN_ORIGINS 白名单里（独立来源的应用，如另一台机器上的 3230）。白名单缺省空＝只认同源。
  *
- * 签票被拒时不把人留在市场的错误页，带上 ?accept_error=<码> 回跳，由来源应用照码解释。边界：
- *   同源相对地址——市场自己的路径，被拒一律带码回去；
- *   外部来源的绝对地址——只有在服务端核过白名单之后才跳。签票成功时服务端一定核过；签票被拒时服务端可能
- *   还没核到白名单（比如先因为没有权限被拒），这时不跳：不能借「被拒」之名把登录的人送到没核过的外站。
- *   外来源被拒时停在错误页说明原因。回跳地址写法不对时也不跳。
+ * 回跳只跳服务端在签票应答里返回的规范化 return：签票成功时服务端已核过前缀/白名单；签票被拒时服务端
+ *   可能还没核过 return（比如先因为没有权限被拒），所以被拒一律停在市场的错误页，不拿查询串里的原始 return 回跳。
  */
 const ENTRY_TEXT = {
   working: '正在签发验收票…',
@@ -72,14 +69,12 @@ export default function AcceptHandoff() {
         const r = await apiFetch(`/api/bench-views/${encodeURIComponent(handoff.bench)}/accept-tickets`, {
           method: 'POST', body: JSON.stringify({ view: handoff.view, version: handoff.version, kind: handoff.kind, items: handoff.items, return: handoff.return }),
         });
-        const body = await r.json().catch(() => ({})) as { ticket?: unknown; error?: unknown };
+        const body = await r.json().catch(() => ({})) as { ticket?: unknown; return?: unknown; error?: unknown };
         const code = typeof body.error === 'string' ? body.error : 'denied';
-        if (r.ok && typeof body.ticket === 'string') { backTo(handoff.return, 'ticket', body.ticket); return; }
-        // 签票被拒：回跳地址写法不对、或来源不在白名单里（服务端明确拒了）就不跳
-        if (code === 'return_origin_denied' || code === 'invalid') { if (live) setState({ phase: 'error', text: code === 'return_origin_denied' ? ENTRY_TEXT.returnDenied : ENTRY_TEXT.bad }); return; }
-        // 外部来源的绝对地址：被拒时服务端不一定核过白名单（可能先因为没权限被拒），不带着码跳到没核过的外站
-        if (/^https?:\/\//i.test(handoff.return)) { if (live) setState({ phase: 'error', text: ENTRY_TEXT.deniedExternal }); return; }
-        if (live) { backTo(handoff.return, 'accept_error', code); }
+        // 成功也只跳服务端返回的规范化 return（同源相对地址或白名单内的绝对地址）
+        if (r.ok && typeof body.ticket === 'string' && typeof body.return === 'string' && body.return) { backTo(body.return, 'ticket', body.ticket); return; }
+        // 签票被拒（或应答没带 return）：服务端可能还没核过查询串里的 return，一律停在市场的错误页，不带码回跳
+        if (live) setState({ phase: 'error', text: code === 'return_origin_denied' ? ENTRY_TEXT.returnDenied : /^https?:\/\//i.test(handoff.return) ? ENTRY_TEXT.deniedExternal : ENTRY_TEXT.denied });
       } catch {
         if (live) setState({ phase: 'error', text: ENTRY_TEXT.denied });
       }

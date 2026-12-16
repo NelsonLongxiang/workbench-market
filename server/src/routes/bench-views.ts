@@ -967,36 +967,58 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     });
     return { view, version, kind, items: out };
   };
-  /** 这个台对应的托管应用路径（卡片登记的 url，如 /apps/<slug>/ 或 /sop/<slug>/）：回跳只认它，防开放重定向 */
+  /** 这个台对应的托管应用路径（卡片登记的 url，如 /apps/<slug>/ 或 /sop/<slug>/）：规范成以单个 / 结尾的前缀，核路径边界用 */
   const acceptReturnPrefix = (bench: BenchEntry): string | null => {
     if (bench.workbench_id === null) return null;
     const row = svc<WorkbenchService>('workbench').byId(bench.workbench_id) as { url?: unknown } | undefined;
     const url = typeof row?.url === 'string' ? row.url : '';
-    // 只认同源的相对路径（以单个 / 开头、不以 // 开头、不带反斜杠和空白），外域、协议相对地址一律不认
-    return /^\/(?!\/)[^\\\s]*$/.test(url) ? url : null;
+    // 只认同源的相对路径（以单个 / 开头、不以 // 开头、不带反斜杠、控制字符和空白），外域、协议相对地址一律不认
+    if (!/^\/(?!\/)[^\\\s\x00-\x1f\x7f]*$/.test(url)) return null;
+    return url.endsWith('/') ? url : url + '/';
   };
-  /** 回跳的 return。两种写法：
-   *   同源相对地址（以单个 / 开头）：须在这个台登记的托管应用路径下，照原样回；
-   *   绝对地址（http/https）：独立来源（如另一台机器上的应用）回跳用，origin 须与 WM_ACCEPT_RETURN_ORIGINS 白名单里的某一项完全相同；
-   *   白名单缺省空，就只认同源。两种都保留「不带 ticket、长度上限」两项检查，也不认协议相对地址和反斜杠。回跳一律带 ?ticket= */
+  /** 回跳路径的硬边界：不带控制字符、反斜杠、编码点段/斜杠/反斜杠，路径内不许有 . / .. 段或连续 //。
+   *  看原始路径段而不只看 new URL 规范化后的结果——规范化会把 .. 吃掉，浏览器跳转时却可能落到别的应用或市场接口。 */
+  const acceptReturnPathOk = (pathname: string): boolean => {
+    if (!pathname.startsWith('/') || pathname.startsWith('//') || pathname.includes('//')) return false;
+    if (/[\\\x00-\x1f\x7f\s]/.test(pathname)) return false;
+    if (/%2e|%2f|%5c/i.test(pathname)) return false;
+    let decoded: string;
+    try { decoded = decodeURIComponent(pathname); } catch { return false; }
+    if (/[\\\x00-\x1f\x7f\s]/.test(decoded) || /%[0-9a-f]{2}/i.test(decoded)) return false;
+    const segs = decoded.split('/');
+    if (segs.at(-1) === '') segs.pop();
+    return segs.slice(1).every((seg) => seg !== '' && seg !== '.' && seg !== '..');
+  };
+  /** 回跳的 return。两种写法（#1584 安全修复：先规范化再核边界，并返回规范化后的地址）：
+   *   同源相对地址（以单个 / 开头）：规范化后的 pathname 须落在这个台登记的托管应用前缀下（前缀以 / 结尾）；
+   *   绝对地址（http/https）：origin 须与 WM_ACCEPT_RETURN_ORIGINS 白名单里的某一项完全相同，路径同样过 acceptReturnPathOk；
+   *   白名单缺省空，就只认同源。两种都不带 ticket、不超限，回跳一律用这里返回的规范化地址补上 ?ticket=。 */
   const acceptReturnUrl = (raw: unknown, bench: BenchEntry): string => {
     if (typeof raw !== 'string' || !raw || raw.length > ACCEPT_RETURN_MAX) throw new BenchError('invalid', `return 须为 1～${ACCEPT_RETURN_MAX} 字的字符串`);
-    if (raw.includes('\\') || raw.startsWith('//')) throw new BenchError('invalid', 'return 写法不对');
+    if (/[\\\x00-\x1f\x7f\s]/.test(raw) || raw.startsWith('//')) throw new BenchError('invalid', 'return 写法不对');
+    const rawPath = raw.split(/[?#]/, 1)[0] ?? '';
+    if (!acceptReturnPathOk(rawPath.startsWith('/') ? rawPath : '/')) throw new BenchError('invalid', 'return 路径写法不对');
     if (/^https?:\/\//i.test(raw)) {
+      // 先核原始路径：new URL 会把 /a/../../evil 规范成 /evil，事后再看 u.pathname 就漏掉了点段
+      const afterScheme = raw.slice(raw.indexOf('//') + 2);
+      const slash = afterScheme.indexOf('/');
+      const rawAbsPath = slash === -1 ? '/' : (afterScheme.slice(slash).split(/[?#]/, 1)[0] || '/');
+      if (!acceptReturnPathOk(rawAbsPath)) throw new BenchError('invalid', 'return 路径写法不对');
       let u: URL;
       try { u = new URL(raw); } catch { throw new BenchError('invalid', 'return 不是合法的地址'); }
       if (u.username || u.password || u.searchParams.has('ticket')) throw new BenchError('invalid', 'return 写法不对');
       if (!(deps.acceptReturnOrigins ?? []).includes(u.origin)) throw new AcceptReturnDeniedError('这个来源不在回跳白名单里（WM_ACCEPT_RETURN_ORIGINS）');
-      // 回跳到规范化后的绝对地址：路径、查询串照原样（会补上 ?ticket=）
+      if (!acceptReturnPathOk(u.pathname)) throw new BenchError('invalid', 'return 路径写法不对');
       return u.href;
     }
     if (!raw.startsWith('/')) throw new BenchError('invalid', 'return 须为同源相对地址，或在白名单里的绝对地址');
     const prefix = acceptReturnPrefix(bench);
     if (!prefix) throw new BenchError('invalid', '这个台没有登记托管应用，不能回跳');
-    if (!raw.startsWith(prefix)) throw new BenchError('invalid', 'return 不在这个台的托管应用路径下');
     const u = new URL(raw, 'https://accept.invalid');
     if (u.origin !== 'https://accept.invalid' || u.searchParams.has('ticket')) throw new BenchError('invalid', 'return 写法不对');
-    return raw;
+    if (!acceptReturnPathOk(u.pathname)) throw new BenchError('invalid', 'return 路径写法不对');
+    if (u.pathname !== prefix.slice(0, -1) && !u.pathname.startsWith(prefix)) throw new BenchError('invalid', 'return 不在这个台的托管应用路径下');
+    return u.pathname + u.search + u.hash;
   };
   /** 签票人此刻还能不能做这个动作：自然人、启用、覆盖对应动作（全局或 bench:<台> 范围授予都算） */
   const acceptActorNow = (issuedBy: string, kind: AcceptKind, bench: BenchEntry): JudgedActor | null => {
@@ -1019,7 +1041,7 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
       if (!may(who1, ACCEPT_ACTION[spec.kind], bench)) return forbid(res);
       if (!bench) return res.status(404).json({ error: 'bench_not_found' });
       // 回跳地址由签票接口核（回跳页从查询串取来转交）：只认这个台登记的托管应用路径，防开放重定向。放在权限和台登记之后，不泄露台有没有登记应用
-      acceptReturnUrl((req.body as Record<string, unknown>).return, bench);
+      const returnTo = acceptReturnUrl((req.body as Record<string, unknown>).return, bench);
       // 视图版本必须是这个台现有的一版（别给一个不存在的版本签票）
       const store = await benchStore(bench.slug);
       if (!(await store.viewVersions()).some((v) => v.version === spec.version)) throw new BenchError('invalid', 'version 不是这个台现有的视图版本');
@@ -1030,7 +1052,7 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
       }
       const issued = issueAcceptTicket({ issuedBy: who1.id, bench: bench.slug, benchCreatedAt: bench.created_at, view: spec.view, version: spec.version, kind: spec.kind, items: spec.items });
       if (!issued) return res.status(429).json({ error: 'accept_ticket_limit', message: '未用的验收票太多，稍后再试' });
-      return res.json({ bench: bench.slug, ...spec, ticket: issued.ticket, ticket_ref: issued.ref, expiresAt: issued.expiresAt, ttl_ms: ACCEPT_TICKET_TTL_MS });
+      return res.json({ bench: bench.slug, ...spec, return: returnTo, ticket: issued.ticket, ticket_ref: issued.ref, expiresAt: issued.expiresAt, ttl_ms: ACCEPT_TICKET_TTL_MS });
     } catch (err) {
       if (err instanceof AcceptItemsLimitError || err instanceof AcceptReturnDeniedError) return void res.status(400).json({ error: err.code, message: err.message });
       fail(res, err);

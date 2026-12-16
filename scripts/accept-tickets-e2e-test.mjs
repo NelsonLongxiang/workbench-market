@@ -359,6 +359,31 @@ try {
   await returnCheck('return 里已经带了 ticket：400', '/apps/accept-host/done?ticket=abc', 400, 'invalid');
   await returnCheck('不带 return：400', undefined, 400, 'invalid');
   await returnCheck('return 太长：400', '/apps/accept-host/' + 'a'.repeat(2100), 400, 'invalid');
+  // 对抗组（node-a 7782146844 / 7783656663 S1 + agy-neon 7783699818 必改 1）：点段、编码点段/斜杠/反斜杠、路径内双斜杠、控制字符、前缀边界
+  for (const bad of [
+    '/apps/accept-host/../../api/x',
+    '/apps/accept-host/%2e%2e/other/',
+    '/apps/accept-host/..%2f..%2fapi/x',
+    '/apps/accept-host/../accept-host-evil/steal',
+    '/apps/accept-host/%2e%2e/%2e%2e/evil',
+    '/apps/accept-host/%2E%2E%2F%2E%2E%2Fevil',
+    '/apps/accept-host/%5c..%5cevil',
+    '/apps/accept-host//../../evil',
+    '/apps/accept-host//steal',
+    '/apps/accept-host/\t/../evil',
+    '/apps/accept-host/\r\n/../evil',
+    '/apps/accept-hostX/',
+  ]) {
+    const rr = await issue(requester, reqBody([reqItem('SO-RET', 1)], { return: bad }));
+    if (rr.status === 200) await redeem(rr.json.ticket);
+    check(rr.status === 400, 'node-a S1 / agy-neon P0：同源相对路径变形须拒：' + JSON.stringify(bad), { status: rr.status });
+  }
+  { const norm = await issue(requester, reqBody([reqItem('SO-RET', 1)], { return: '/apps/accept-host/done?x=1' }));
+    if (norm.status === 200) await redeem(norm.json.ticket);
+    check(norm.status === 200 && norm.json?.return === '/apps/accept-host/done?x=1', '同源合法 return：签票应答返回规范化后的地址', { status: norm.status, return: norm.json?.return });
+    const q = await issue(requester, reqBody([reqItem('SO-RET', 1)], { return: '/apps/accept-host/done?x=1' }));
+    if (q.status === 200) await redeem(q.json.ticket);
+    check(q.status === 200 && q.json?.return === '/apps/accept-host/done?x=1', '同源带查询串的合法 return：签票应答带回规范化地址', { status: q.status, return: q.json?.return }); }
   // 外来源：这台实例没配白名单，任何绝对地址都不认
   await returnCheck('没配白名单：绝对地址不认（只认同源）', 'http://shop.example.com:3230/done', 400, 'return_origin_denied');
   await returnCheck('没配白名单：连本机回环的绝对地址也不认', `http://${srv.host}/apps/accept-host/done`, 400, 'return_origin_denied');
@@ -398,6 +423,16 @@ try {
       check(x.status === 400, '绝对地址里带账号口令：拒', x.text.slice(0, 100));
       x = await go('http://shop.example.com:3230/done?ticket=abc');
       check(x.status === 400, '绝对地址里已经带了 ticket：拒', x.text.slice(0, 100));
+      for (const bad of [
+        'http://shop.example.com:3230/a/../../evil',
+        'http://shop.example.com:3230/%2e%2e/evil',
+        'http://shop.example.com:3230//evil.com/steal',
+        'http://shop.example.com:3230/%5c..%5cevil',
+        'http://shop.example.com:3230/\t/../evil',
+      ]) {
+        const rr = await go(bad);
+        check(rr.status === 400, 'agy-neon P0：白名单来源同样拒路径变形：' + JSON.stringify(bad), { status: rr.status });
+      }
       x = await go('javascript:alert(1)');
       check(x.status === 400 && ['invalid', 'return_origin_denied'].includes(x.json?.error), 'javascript: 伪协议：不是 http(s)，也不是同源路径，拒', x.text.slice(0, 100));
       x = await go('/no-such-app/x');
