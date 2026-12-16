@@ -96,6 +96,8 @@ import { registerSopPageRoutes } from './routes/sop-page.ts';
 import { registerLoginEventRoutes } from './routes/login-events.ts';
 import { registerTaskRoutes } from './routes/tasks.ts';
 import { benchViewsConfig, registerBenchViewRoutes, BENCH_ROWS_PATH } from './routes/bench-views.ts';
+import { registerAcceptTicketRoutes } from './routes/accept-tickets.ts';
+import { acceptReturnOrigins, acceptTicketsOn } from './accept-tickets.ts';
 import { registerKnowledgeRoutes } from './routes/knowledge.ts';
 import { BENCH_TOOL_NAMES, BENCH_GRANT_RE } from './bench-mcp-tools.ts';
 import { setRowImageRetention, setRetirePurgeAfterMs } from './services/bench-store.ts';
@@ -2240,6 +2242,9 @@ function loginUrl(_req: express.Request, returnPath: string): string {
 // ---------- 统一待办（omni-inbox · 总工程师设计 9c5557c1c0）：只读聚合；路由在域模块里 ----------
 registerTaskRoutes(http, { wrap, adminGuard, adminHeaderOk, devOriginOk, loginUrl });
 registerBenchViewRoutes(http, { on: BENCH_VIEWS.on, imageGalleryBase: BENCH_VIEWS.imageGalleryBase, wrap, adminTokenOk: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined), devOriginOk });
+// #1582 验收一次性票据：全部在 WM_ACCEPT_TICKETS 开关后（缺省 off）。回跳白名单 WM_ACCEPT_RETURN_ORIGINS（逗号分隔的 origin，缺省空 = 不回跳）
+const ACCEPT_TICKETS = (() => { try { return { on: acceptTicketsOn(process.env.WM_ACCEPT_TICKETS), returnOrigins: acceptReturnOrigins(process.env.WM_ACCEPT_RETURN_ORIGINS) }; } catch (e) { console.error(`[accept-tickets] 拒绝启动：${(e as Error).message}`); process.exit(1); } })();
+registerAcceptTicketRoutes(http, { on: ACCEPT_TICKETS.on, wrap, returnOrigins: () => ACCEPT_TICKETS.returnOrigins });
 // 经验库（/knowledge 的接口）：只读；条目按看的人的授予逐条判，管理口令拒（services/knowledge.ts、routes/knowledge.ts）
 registerKnowledgeRoutes(http, { wrap, adminTokenOk: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined), devOriginOk });
 

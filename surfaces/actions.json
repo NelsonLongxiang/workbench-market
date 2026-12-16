@@ -111,6 +111,9 @@
       "POST /api/bench-views/:bench/mcp-requests/:id  -> bench-store.mcp-decide  decide  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "GET /api/bench-views/:bench/datasets/:name/writes  -> bench-store.dataset-list  read  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "GET /api/bench-views/:bench/log  -> bench-store.log-list  read  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
+      "POST /api/bench-views/:bench/accept-tickets  -> bench-store.accept-decide  decide  （状态码不代表授权：放不放行由票据路由自己判：同源 + 登录主体 + 对应动作的权限；开关关着 404）",
+      "POST /api/bench-views/:bench/accept-redeem  -> bench-store.accept-decide  decide  （状态码不代表授权：凭票兑付：票里是签票本人；逐项再核签票人此刻的权限、轮次与指纹；开关关着 404）",
+      "GET /accept-handoff  -> bench-store.accept-request  write  （状态码不代表授权：回跳页：登录后自动签票再回跳 return?ticket=；return 只认台上登记过的托管应用来源；开关关着 404）",
       "GET /api/knowledge  -> knowledge.list  read  （状态码不代表授权：按条目的范围判：全公司的认业务的看，部门的认这个部门范围的授予，只给管理层的认拍板类；看不到的和不存在的一样回 404）",
       "GET /api/knowledge/status  -> knowledge.sync-status  admin",
       "GET /api/knowledge/project-depts  -> knowledge.project-depts  decide",
@@ -863,6 +866,16 @@
       }
     ],
     "asked": [
+      {
+        "action": "bench-store.accept-decide",
+        "global": "decide",
+        "scoped": "decide"
+      },
+      {
+        "action": "bench-store.accept-request",
+        "global": "write",
+        "scoped": "write"
+      },
       {
         "action": "bench-store.bench-bind",
         "global": "decide",

@@ -3705,6 +3705,32 @@ export function benchSqlKit(d: BenchDialect): BenchSqlKit {
 }
 
 /** 工作台事件的投递表与到期索引：原在 workbench-events.ts 的 initWorkbenchEvents 里建，搬来和 workbench_events、workbench_event_log 放在一起（两者都已在上面建好）。语句逐字照搬 */
+
+/**
+ * 验收一次性票据（#1582）：accept_rounds 一轮一行（主键轮次号），accept_records 是对一轮给出的结论（主键也是轮次号：一轮只能结一次）。
+ * 两张表只在功能开关 WM_ACCEPT_TICKETS=on 时写入；开关关着时原样保留。表在启动时就建好（IF NOT EXISTS 幂等），
+ * 这样回退只是关开关，不需要迁移。
+ */
+db.exec(`
+CREATE TABLE IF NOT EXISTS accept_rounds (
+  round INTEGER PRIMARY KEY,
+  bench TEXT NOT NULL CHECK (bench <> ''),
+  view TEXT NOT NULL CHECK (view <> ''),
+  fingerprint TEXT NOT NULL CHECK (fingerprint <> ''),
+  state TEXT NOT NULL CHECK (state IN ('submitted','pending','passed','returned')),
+  submitted_by TEXT NOT NULL CHECK (submitted_by <> ''),
+  submitted_at INTEGER NOT NULL,
+  submit_reason TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS accept_records (
+  round INTEGER PRIMARY KEY,
+  decision TEXT NOT NULL CHECK (decision IN ('pass','return')),
+  reason TEXT NOT NULL DEFAULT '',
+  decided_by TEXT NOT NULL CHECK (decided_by <> ''),
+  decided_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_accept_rounds_bench_view ON accept_rounds (bench, view, round);
+`);
 db.exec(`
 CREATE TABLE IF NOT EXISTS workbench_event_deliveries (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

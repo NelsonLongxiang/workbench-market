@@ -350,6 +350,10 @@ export const ASKED: Readonly<Record<string, { global: Kind; scoped: Kind | null 
   'bench-store.dataset-drop': { global: 'decide', scoped: null },
   // #1015 物理清理（只清退役态）：先沿用与 drop/retire 同档（范围「全部」的拍板授予）；放不放给台管理员是口径，待属主定（通道在未配置保留期时本来就 fail-closed）
   'bench-store.dataset-retire-purge': { global: 'decide', scoped: null },
+  // #1582 验收一次性票据：独立于 form-submit，可以单独授到 bench:<台>。「仅提交」和「验收」分给不同的人，避免自己提交、自己验收。
+  // 路由在 WM_ACCEPT_TICKETS 开关后（缺省关），动作先登记，开关不开时不放任何人
+  'bench-store.accept-request': { global: 'write', scoped: 'write' },
+  'bench-store.accept-decide': { global: 'decide', scoped: 'decide' },
   'bench-store.report-generate': { global: 'write', scoped: 'write' },
   'bench-store.report-read': { global: 'write', scoped: 'write' },
   'bench-store.report-respond': { global: 'write', scoped: 'write' },
