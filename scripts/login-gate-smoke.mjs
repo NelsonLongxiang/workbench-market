@@ -253,6 +253,20 @@ try {
     const dl2 = await req(B, 'GET', '/api/skills/dl/not-a-ticket', REMOTE);
     const sk = await req(B, 'GET', '/api/skills', REMOTE);
     ok('G5 票号格式不对、技能列表仍要登录', dl2.status === 401 && sk.status === 401, `${dl2.status} ${sk.status}`);
+    const ar = await req(B, 'POST', '/api/bench-views/demo/accept-redeem', REMOTE, { ticket: 'x' });
+    ok('G5 验收兑票路径 POST 放行到路由（缺省关回 404，不是 401）', ar.status === 404, `${ar.status}`);
+    for (const [label, method, badPath] of [
+      ['前面多一段路径', 'POST', '/x/api/bench-views/a/accept-redeem'],
+      ['台号里多一段', 'POST', '/api/bench-views/a/b/accept-redeem'],
+      ['台号含非法字符', 'POST', '/api/bench-views/a_b/accept-redeem'],
+      ['台号以连字符开头', 'POST', '/api/bench-views/-a/accept-redeem'],
+      ['台号超 64 字符', 'POST', `/api/bench-views/${'a'.repeat(65)}/accept-redeem`],
+      ['末尾多斜杠', 'POST', '/api/bench-views/demo/accept-redeem/'],
+      ['非 POST 方法', 'GET', '/api/bench-views/demo/accept-redeem'],
+    ]) {
+      const rBad = await req(B, method, badPath, REMOTE, method === 'POST' ? { ticket: 'x' } : undefined);
+      ok(`G5 验收兑票反例（${label}）仍要登录 → 401`, rBad.status === 401, `${rBad.status}`);
+    }
   }
 
   // G6 MCP
