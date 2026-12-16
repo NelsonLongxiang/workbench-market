@@ -1,0 +1,10 @@
+{
+  "id": "seat-session-stop",
+  "url": "/team",
+  "layout": "shell",
+  "person": true,
+  "admin": false,
+  "pre_click": "[data-testid=team-seat-session-open]",
+  "click": "[data-testid=seat-session-stop-open]",
+  "expect": "[role=dialog]:visible [data-testid=seat-session-stop-confirm]"
+}
