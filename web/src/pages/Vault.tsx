@@ -12,6 +12,7 @@ import WmPage from '../components/WmPage';
 import RowActions from '../components/RowActions';
 import type { VaultEntryTrashParams } from './vault/VaultEntryTrashDialog';
 import RelTime from '../components/RelTime';
+import type { VaultTrashPurgeParams } from './vault/VaultTrashPurgeDialog';
 
 /** 凭据库（融合 dsh-vault）：读写都要管理员（口令或站内管理员）；与 DSH 插件共用同一个加密库文件 */
 const KIND_LABEL: Record<VaultKind, string> = { login: '登录', ssh: 'SSH', 'api-key': 'API Key', secret: 'Secret', oauth: 'OAuth', cookie: 'Cookie 会话', card: '银行卡', custom: '自定义' };
@@ -596,6 +597,8 @@ function HealthTab({ onError, onOpen }: { onError: (e: unknown) => void; onOpen:
 }
 
 function TrashTab({ onError, onChanged }: { onError: (e: unknown) => void; onChanged: () => void }) {
+  const { show: showPurge, close: closePurge, update: updatePurge } = useDialog<VaultTrashPurgeParams | null>('vault-trash-purge');
+  useLayoutEffect(() => () => { updatePurge(null); closePurge(); }, [updatePurge, closePurge]);
   const [rows, setRows] = useState<VaultSummary[] | null>(null);
   const { message } = App.useApp();
   const load = useCallback(() => { vaultApi.trash().then(setRows).catch(onError); }, [onError]);
@@ -615,7 +618,13 @@ function TrashTab({ onError, onChanged }: { onError: (e: unknown) => void; onCha
           render: (_, r) => (
             <RowActions
               primary={[<Button key="restore" type="link" size="small" icon={<UndoOutlined />} onClick={() => vaultApi.restore(r.id).then(after('已恢复')).catch(onError)}>恢复</Button>]}
-              more={[{ key: 'purge', label: '永久删除', icon: <DeleteOutlined />, danger: true, confirm: { title: `永久删除「${r.title}」？`, content: '从库文件中彻底移除，无法恢复', okText: '永久删除' }, onClick: () => vaultApi.purge(r.id).then(after('已永久删除')).catch(onError) }]}
+              more={[{
+                key: 'purge', label: '永久删除', icon: <DeleteOutlined />, danger: true,
+                onClick: () => showPurge({
+                  title: r.title,
+                  purge: () => vaultApi.purge(r.id).then(after('已永久删除')).catch(onError),
+                }),
+              }]}
             />
           ),
         },

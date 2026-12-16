@@ -1,0 +1,7 @@
+{
+  "id": "vault-trash-purge",
+  "url": "/vault",
+  "layout": "shell",
+  "click": "[role=menuitem]:has-text(\"永久删除\")",
+  "expect": "[role=dialog]:visible [data-testid=vault-trash-purge-submit]"
+}
