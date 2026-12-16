@@ -252,12 +252,11 @@ with sync_playwright() as p:
           and c2.locator('[data-testid=decision-host-confirm]').count() == 0 and submit.is_disabled() and not posted)
     def confirm_once():
         submit.click()
-        # 只认入场动画做完的弹层（类名里不再带 ant-zoom-big-appear/enter/leave）：动画第一拍它已经算可见、文字也在，
-        # 下一拍缩到 0×0 又变成不可见，这时按「可见的弹层」去读就是空串（#1412）
-        pop = pg.locator('.ant-popover:not([class*="ant-zoom-big-"]):visible')
-        soft(lambda: pop.filter(has_text='不能撤回').wait_for(timeout=5000))
-        said = (pop.first.text_content() or '') if pop.count() else ''
-        pop.get_by_role('button', name=re.compile(r'^确\s*认$')).click()
+        dlg = pg.get_by_role('dialog')
+        soft(lambda: dlg.filter(has_text='不能撤回').wait_for(timeout=5000))
+        said = (dlg.first.text_content() or '') if dlg.count() else ''
+        dlg.get_by_role('button', name=re.compile(r'^确\s*认$')).click()
+        soft(lambda: dlg.wait_for(state='hidden', timeout=5000))
         return said
     c1.locator('[data-testid=decision-host-options]').get_by_text('甲方案').click()
     said = confirm_once()

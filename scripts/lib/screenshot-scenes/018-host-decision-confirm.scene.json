@@ -1,0 +1,7 @@
+{
+  "id": "host-decision-confirm",
+  "url": "/attention",
+  "layout": "shell",
+  "click": "[data-testid=decision-host-submit]",
+  "expect": "[role=dialog]:visible [data-testid=host-decision-confirm-submit]"
+}
