@@ -12,6 +12,7 @@
     "DELETE /api/bench-views/:bench/datasets/:name/retired",
     "POST /api/bench-views/:bench/datasets/:name/rows",
     "POST /api/bench-views/:bench/datasets/:name/writes/:writeId/undo",
+    "GET /api/bench-views/:bench/datasets/:name/writes",
     "POST /api/bench-views/:bench/query",
     "GET /api/bench-views/:bench/datasets/:name/snapshots",
     "POST /api/bench-views/:bench/datasets/:name/snapshots",
@@ -134,6 +135,14 @@
           "class": "invalid",
           "what": "入口关闭时返回 404",
           "request": { "method": "POST", "path": "/api/bench-views/demo/datasets/orders/writes/1/undo", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "27", "etag": "W/\"1b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "bench_views_off" } }
+        },
+        {
+          "id": "writes-off",
+          "route": "GET /api/bench-views/:bench/datasets/:name/writes",
+          "class": "invalid",
+          "what": "入口关闭时返回 404",
+          "request": { "method": "GET", "path": "/api/bench-views/demo/datasets/orders/writes", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
           "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "27", "etag": "W/\"1b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "bench_views_off" } }
         },
         {
@@ -1450,6 +1459,67 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "235", "etag": "W/\"eb-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": { "dataset": "orders", "op": "append", "rows": 1, "row_count": 4, "inserted": 1, "rollback": false, "rollback_note": "本次写入没有退回点：追加不留快照；要保险就先 dataset_snapshot 手工留一份", "data_bytes": 128, "write_id": 5 }
+          }
+        },
+        {
+          "id": "writes-anon",
+          "route": "GET /api/bench-views/:bench/datasets/:name/writes",
+          "class": "unauthorized",
+          "what": "没登录：401",
+          "request": { "method": "GET", "path": "/api/bench-views/demo/datasets/orders/writes", "headers": { "x-forwarded-for": "198.51.100.7" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required" }
+          }
+        },
+        {
+          "id": "writes-other",
+          "route": "GET /api/bench-views/:bench/datasets/:name/writes",
+          "class": "unauthorized",
+          "what": "没有读权限的人：403",
+          "request": { "method": "GET", "path": "/api/bench-views/demo/datasets/orders/writes", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "33", "etag": "W/\"21-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "bench_views_forbidden" }
+          }
+        },
+        {
+          "id": "writes-bad-limit",
+          "route": "GET /api/bench-views/:bench/datasets/:name/writes",
+          "class": "invalid",
+          "what": "拒绝写坏的 limit",
+          "request": { "method": "GET", "path": "/api/bench-views/demo/datasets/orders/writes?limit=abc", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "62", "etag": "W/\"3e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "limit 须为 1～500 的整数" }
+          }
+        },
+        {
+          "id": "writes-after-undo",
+          "route": "GET /api/bench-views/:bench/datasets/:name/writes",
+          "class": "normal",
+          "what": "撤销后读回：撤过的批次 undone、撤销批次自己不可撤",
+          "vary": { "writes.0.at": 60000, "writes.1.at": 60000, "writes.2.at": 60000, "writes.3.at": 60000, "writes.4.at": 60000 },
+          "request": { "method": "GET", "path": "/api/bench-views/demo/datasets/orders/writes", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "801", "etag": "W/\"321-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "writes": [
+                { "id": 5, "dataset": "orders", "op": "append", "rows": 1, "actor": "user:alpha", "at": 1893456000000, "undo_of": null, "note": null, "can_undo": true, "undo_blocked": null },
+                { "id": 4, "dataset": "orders", "op": "undo", "rows": 1, "actor": "user:alpha", "at": 1893456000000, "undo_of": 3, "note": "回放撤销测试", "can_undo": false, "undo_blocked": "op" },
+                { "id": 3, "dataset": "orders", "op": "append", "rows": 1, "actor": "user:alpha", "at": 1893456000000, "undo_of": null, "note": null, "can_undo": false, "undo_blocked": "undone" },
+                { "id": 2, "dataset": "orders", "op": "upsert", "rows": 2, "actor": "user:alpha", "at": 1893456000000, "undo_of": null, "note": null, "can_undo": true, "undo_blocked": null },
+                { "id": 1, "dataset": "orders", "op": "replace", "rows": 2, "actor": "user:alpha", "at": 1893456000000, "undo_of": null, "note": null, "can_undo": false, "undo_blocked": "op" }
+              ]
+            }
           }
         },
         {

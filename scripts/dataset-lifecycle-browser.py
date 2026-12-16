@@ -35,11 +35,11 @@ with sync_playwright() as p:
     expect(pg.get_by_test_id('bench-page-name')).to_be_visible()
     check('部门范围可以看视图台，但看不到数据集管理入口', pg.get_by_test_id('bench-page-datasets').count() == 0)
     pg.goto(URL)
-    err = pg.get_by_test_id('datasets-error')
+    err = pg.get_by_test_id('datasets-retired-error')
     expect(err).to_be_visible()
-    check('没授予：说要范围「全部」的专用授予；没有清单、没有退役恢复按钮、没有操作回执查询区', '专用授予' in err.inner_text()
-          and pg.get_by_test_id('datasets-active').count() == 0 and pg.get_by_test_id('dataset-retire').count() == 0
-          and pg.get_by_test_id('datasets-receipt').count() == 0, err.inner_text())
+    check('部门成员可看在用清单，退役、恢复及操作回执仍需专用授予', '专用授予' in err.inner_text()
+          and pg.get_by_test_id('datasets-active').is_visible() and pg.get_by_test_id('dataset-retire').count() == 0
+          and pg.get_by_test_id('datasets-retired').count() == 0 and pg.get_by_test_id('datasets-receipt').count() == 0, err.inner_text())
     ctx.close()
 
     print('一（续）、能进这页但没有定义权的人')

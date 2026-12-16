@@ -668,6 +668,17 @@ export async function datasetRestoreSnapshot(bench: string, snapshotId: number, 
     return { status: r.status, body: await r.json().catch(() => null) };
   } catch { return { status: 0, body: null }; }
 }
+/** #1456 第三片：一个数据集最近的写入批次（新的在前），每行带服务端判好的「这个人现在能不能撤」（can_undo / undo_blocked）。读是 dataset-list 的门 */
+export const getDatasetWrites = (bench: string, name: string) =>
+  benchViewsGet(`/api/bench-views/${encodeURIComponent(bench)}/datasets/${encodeURIComponent(name)}/writes`);
+/** #1456 第二片的撤销接口：POST …/writes/:writeId/undo，理由必填（记入台账）。只能撤自己的批次，撤他人的要台管理员判权；返回状态码和应答体，断网当状态码 0 */
+export async function undoDatasetWrite(bench: string, name: string, writeId: number, note: string): Promise<{ status: number; body: unknown }> {
+  const path = `/api/bench-views/${encodeURIComponent(bench)}/datasets/${encodeURIComponent(name)}/writes/${writeId}/undo`;
+  try {
+    const r = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ note }) });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  } catch { return { status: 0, body: null }; }
+}
 /** #1287 只改数据集说明；base 是页面看到的定义版本，对不上服务端回 409。断网当状态码 0 */
 export async function putDatasetDescription(bench: string, name: string, body: { description: string; base: number }): Promise<{ status: number; body: unknown }> {
   try {

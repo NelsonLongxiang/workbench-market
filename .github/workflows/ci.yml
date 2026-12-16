@@ -207,6 +207,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/cockpit-bench-view-browser.mjs
+      - name: 数据集页最近写入与撤销本批（#1456 第三片·只列本集批次·别人的批次没按钮·没理由不能确认·点「算了」零次 POST·确认只发一次·清单读回已撤销·数据回退·台账记理由）
+        env:
+          PYTHON: python
+        run: node scripts/dataset-undo-browser.mjs
       - name: 视图台页面（打开卡片先问入口·视图台进数据视图页·换视图和筛选进地址·重开是同一份·交表单带版本、交完重取·没有台的卡片照原来嵌页面；视图台的接口截成合成的）
         env:
           PYTHON: python

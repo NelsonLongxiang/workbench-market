@@ -175,6 +175,44 @@ try {
     check(undoChanges.some((c) => c.actor === 'user:beta' && c.note === `撤销批次 #${wMember1.json?.write_id}：本人撤回误写`)
       && undoChanges.some((c) => c.actor === 'user:strasse' && c.note === `撤销批次 #${wMember2.json?.write_id}：部门负责人代撤`),
       'GET /log 变更记录可读回 data.undo 的理由与原批次号', undoChanges);
+    // #1456 第三片：读接口 GET …/datasets/:name/writes——按数据集列最近写入，每行带服务端判好的 can_undo（口径与 undoWrite 一致）
+    {
+      const asMember = await srv.call('GET', '/api/bench-views/sales-b/datasets/undo_ds/writes', member);
+      const asLead = await srv.call('GET', '/api/bench-views/sales-b/datasets/undo_ds/writes', lead);
+      const by = (list, id) => list.find((w) => w.id === id);
+      const wm = asMember.json?.writes ?? [], wl = asLead.json?.writes ?? [];
+      const a = wMember1.json?.write_id, b = wLead.json?.write_id, c = wMember2.json?.write_id;
+      // 新的在前：两条撤销批次（撤 #C、撤 #A）在最上，然后是原始写入 #C、#B、#A；只列这个数据集的
+      check(asMember.status === 200 && wm.length === 5
+        && JSON.stringify(wm.map((w) => [w.id, w.op, w.undo_of])) === JSON.stringify([[c + 2, 'undo', c], [a + 3, 'undo', a], [c, 'append', null], [b, 'append', null], [a, 'append', null]]),
+        '读接口：按数据集列出最近写入，新的在前，撤销批次也在清单里', { status: asMember.status, ids: wm.map((w) => w.id) });
+      // 成员看：自己的 #A 已撤（undone）；#B 是别人的（other）；#C 也已撤（undone）
+      check(by(wm, a)?.undo_blocked === 'undone' && by(wm, a)?.can_undo === false
+        && by(wm, b)?.undo_blocked === 'other' && by(wm, b)?.can_undo === false
+        && by(wm, c)?.undo_blocked === 'undone' && by(wm, c)?.can_undo === false
+        && wm.every((w) => w.can_undo === (w.undo_blocked === null)),
+        '成员看：自己已撤的批次 undone、别人的批次 other；can_undo 与 undo_blocked 一致', { a: by(wm, a), b: by(wm, b), c: by(wm, c) });
+      // 负责人看：#B 是自己的但目标行 id=2 没被后来的批次改过——然而 undo_fence 链上后面的撤销批次都带围栏，#B 可撤
+      check(by(wl, b)?.can_undo === true && by(wl, b)?.undo_blocked === null,
+        '台管理员看：自己的 #B 行没被后续批次改过，can_undo 为真', { b: by(wl, b) });
+      // 撤销行带 undo_of 与当时的理由，页面据此显示「撤销了批次 #N：理由」
+      const undone = wm.filter((w) => w.undo_of !== null).map((w) => w.undo_of).sort((x, y) => x - y);
+      check(JSON.stringify(undone) === JSON.stringify([a, c].sort((x, y) => x - y)) && wm.some((w) => w.note === '本人撤回误写'),
+        '撤销批次行带 undo_of 和当时的理由', { undone, notes: wm.map((w) => w.note) });
+      // 权限：别的部门的人读不到（dataset-list 的门）；没这个数据集 404；limit 写坏 400
+      const crossDept = await srv.call('GET', '/api/bench-views/sales-b/datasets/undo_ds/writes', other);
+      const missing = await srv.call('GET', '/api/bench-views/sales-b/datasets/no_such_ds/writes', member);
+      const badLimit = await srv.call('GET', '/api/bench-views/sales-b/datasets/undo_ds/writes?limit=abc', member);
+      const noLogin = await srv.call('GET', '/api/bench-views/sales-b/datasets/undo_ds/writes', { headers: { ...REMOTE } });
+      check(crossDept.status === 403 && missing.status === 404 && badLimit.status === 400 && noLogin.status === 401,
+        '读接口的门与入参：别的部门 403、没有的数据集 404、limit 写坏 400、没登录 401', { cross: crossDept.status, missing: missing.status, badLimit: badLimit.status, noLogin: noLogin.status });
+      // 真正的撤销之后再读：被撤的那批变成 undone，新出的撤销批次自己 op=undo 不可撤
+      const undoB = await srv.call('POST', `/api/bench-views/sales-b/datasets/undo_ds/writes/${b}/undo`, { ...lead, body: { note: '负责人撤自己的批次' } });
+      const after = (await srv.call('GET', '/api/bench-views/sales-b/datasets/undo_ds/writes', lead)).json?.writes ?? [];
+      const afterMember = (await srv.call('GET', '/api/bench-views/sales-b/datasets/undo_ds/writes', member)).json?.writes ?? [];
+      check(undoB.status === 200 && by(afterMember, b)?.undo_blocked === 'undone' && by(afterMember, b)?.can_undo === false && by(after, b)?.undo_blocked === 'undone' && after[0]?.op === 'undo' && after[0]?.undo_of === b && after[0]?.undo_blocked === 'op',
+        '撤销后再读：那一批变成 undone，新出的撤销批次自己不可撤（op）', { status: undoB.status, head: after[0], b: by(after, b) });
+    }
   }
   const denied = {};
   for (const [name, path] of [['别的部门的台', '/ops-b/datasets'], ['没绑的台', '/free/datasets'], ['没登记的台', '/ghost/datasets']]) denied[name] = `${await st(member, 'GET', path)}/${await st(member, 'PUT', `${path}/x`, COLS)}`;

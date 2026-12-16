@@ -138,7 +138,10 @@ console.log('清单与「换外壳」判定');
     ok(direct?.expect === APP_READY && embed?.admin === false && embed?.layout === 'frameless-use' && embed?.frame_expect?.[1] === APP_READY
       && PAGES.find((p) => p.id === 'dataset-describe')?.admin === false
       && PAGES.find((p) => p.id === 'dataset-restore-snapshot')?.admin === false
-      && PAGES.find((p) => p.id === 'dataset-lifecycle')?.admin === false,
+      && PAGES.find((p) => p.id === 'dataset-lifecycle')?.admin === false
+      && PAGES.find((p) => p.id === 'dataset-undo-write')?.person === true && PAGES.find((p) => p.id === 'dataset-undo-write')?.admin === false
+      && PAGES.find((p) => p.id === 'dataset-undo-write')?.click === '[data-testid=datasets-writes] [data-testid=write-undo]' && PAGES.find((p) => p.id === 'dataset-undo-write')?.expect === '[data-testid=undo-dialog] [data-testid=undo-reason]',
+      '#1456 第三片：撤销本批是独立场景、带业务会话不带管理口令开，截前要求弹窗里的理由框出现',
       '#1108 F-APPS：直开页截前要台自己的标记（SPA 回退画成市场就没有）；嵌入页不带管理口令开（带口令不内嵌），框里也要有同一标记');
     const src = readFileSync(new URL('./screenshot-gate-browser.mjs', import.meta.url), 'utf8');
     ok(src.includes('ghPublish(base, gh, { slug: APP_SLUG') && src.includes('WM_GITHUB_API: gh.api') && /setAttribute\('data-ready','yes'\)/.test(src) && src.includes('href="style.css"') && src.includes('src="app.js"'),
@@ -155,7 +158,7 @@ console.log('清单与「换外壳」判定');
     const viewKey = PAGES.find((p) => p.id === 'use-view')?.url.split('/').pop();
     ok(viewKey === 'detail' && /\/view', \{\s*method: 'PUT'/.test(src) && src.includes("key: '" + viewKey + "'") && src.indexOf("key: 'board'") < src.indexOf("key: '" + viewKey + "'"),
       '#1108 F-JSON：种子经 PUT /view 存了数据视图，use-view 的 viewKey 在种子里有对应视图且不是第一张（与 /use/{card} 截到的画面不同）', viewKey);
-    const dataPages = ['dataset-describe', 'dataset-restore-snapshot', 'dataset-lifecycle', 'dataset-drop', 'bench-mcp-approve', 'bench-mcp-reject', 'use-entry', 'use-view', 'use-entry-rename', 'use-entry-link'];
+    const dataPages = ['dataset-describe', 'dataset-restore-snapshot', 'dataset-lifecycle', 'dataset-drop', 'dataset-undo-write', 'bench-mcp-approve', 'bench-mcp-reject', 'use-entry', 'use-view', 'use-entry-rename', 'use-entry-link'];
     ok(dataPages.every((id) => pagesById.get(id)?.person === true)
       && ['use-entry', 'use-view'].every((id) => pagesById.get(id)?.expect === '[data-testid=bench-page]')
       && pagesById.get('use-entry-rename')?.expect === '[data-testid=bench-rename-input]'
