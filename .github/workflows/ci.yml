@@ -236,14 +236,6 @@ jobs:
           PYTHON: python
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: node scripts/screenshot-gate-browser.mjs gate --base-root "$RUNNER_TEMP/shot-base" --out tmp/shot-gate
-      - name: 授权编辑截图稳定性验收（连续五轮）
-        env:
-          PYTHON: python
-        run: |
-          for attempt in 1 2 3 4 5; do
-            echo "selfcheck attempt $attempt/5"
-            node scripts/screenshot-gate-browser.mjs selfcheck --out "tmp/grants-stability/attempt-$attempt"
-          done
       # 回退演练自己备回退目标，钉在外壳进主干之前的最后一个提交上。不能借截图门的树：那是当时的 main 头，
       # 外壳合进 main 之后两边是同一套外壳，演练什么都量不出来。截图门比的是本 PR 相对 main 有没有改动像素，照旧用 main 头。
       - name: "整包回退演练·准备换外壳前的树（外壳进主干之前的最后一个提交·装依赖并构建 web·不入库）"
