@@ -1571,8 +1571,10 @@ export class BenchStoreCore {
    * 写进 accept_rounds 并绑定单号、行号、版本和指纹、把同一张单更早的 pending 轮次置为 superseded。
    * 恢复成旧内容时指纹又能对上也不要紧：那也一定是新一轮，旧轮次的号不复用、旧结论不恢复。
    */
-  openRound(input: { subject: string; row: number; version: number; fingerprint: string }, ctx: WriteCtx): Promise<WriteResult & { round?: number }> {
+  openRound(input: { subject: string; row: number; version: number; fingerprint: string }, ctx: WriteCtx): Promise<WriteResult & { round?: number; error?: string }> {
     return this.tx(async () => {
+      // 在写事务内复核当前生效视图版本：消除路由层事务外检查与写入之间的 TOCTOU
+      if (await this.activeVersion() !== input.version) return { dataset: 'accept_rounds', op: 'append', rows: 0, row_count: 0, inserted: 0, error: 'view_version_stale' };
       const ds = await this.needOpen('accept_rounds', '新建验收轮次');
       const keyCol = ds.key[0];
       const auto = ds.columns.find((c) => c.name === keyCol);
@@ -1601,6 +1603,8 @@ export class BenchStoreCore {
     return this.tx(async () => {
       const c = checkCtx(ctx);
       const round = Number(record.round);
+      // 在写事务内复核当前生效视图版本：并发升版时旧票不得落库
+      if (await this.activeVersion() !== Number(record.version)) return { applied: false, error: 'view_version_stale' };
       const rounds = await this.needOpen('accept_rounds', '验收结论');
       const records = await this.needOpen('accept_records', '验收结论');
       for (const col of ['status', 'version', 'fingerprint', 'submitted_by']) if (!rounds.columns.some((c) => c.name === col)) throw new BenchError('invalid', `数据集 accept_rounds 缺 ${col} 列`);

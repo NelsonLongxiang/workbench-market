@@ -927,8 +927,8 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     if (extra.length) throw new BenchError('invalid', '请求体多了不认的字段：' + extra.join('、'));
     if (typeof body.return !== 'string' || !body.return) throw new BenchError('invalid', 'return 须为字符串（回跳地址）');
     // state 可选：托管应用生成的随机串，写进票里、随应答和回跳原样带回，应用自己核对（防伪造链接骗签）
-    const state = body.state === undefined ? undefined : str(body.state);
-    if (state !== undefined && !STATE_RE.test(state)) throw new BenchError('invalid', 'state 须为 1～128 位字母、数字、下划线或连字符');
+    if (body.state !== undefined && (typeof body.state !== 'string' || !STATE_RE.test(body.state))) throw new BenchError('invalid', 'state 须为 1～128 位字母、数字、下划线或连字符（不能是空串或非字符串）');
+    const state = body.state as string | undefined;
     const view = str(body.view), kind = body.kind, items = body.items;
     if (!view || !/^[a-z][a-z0-9_-]{0,63}$/.test(view)) throw new BenchError('invalid', 'view 写法不对');
     const version = int(body.version);
@@ -951,6 +951,8 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
         if (!subject || subject.length > 128) throw new BenchError('invalid', `${at}的 subject（单号）须为 1～128 字`);
         if (row === undefined || row < 1) throw new BenchError('invalid', `${at}的 row（行号）须为正整数`);
         if (ver === undefined || ver < 1) throw new BenchError('invalid', `${at}的 version 须为正整数`);
+        // 提交的轮次版本必须等于票面视图版本：否则可在 v2 预伪造 v3 的轮次，等视图升到 v3 后被跨版本验收落库
+        if (ver !== version) throw new BenchError('invalid', `${at}的 version（${ver}）须与票面视图版本（${version}）一致`);
         const key = JSON.stringify([subject, row]);
         if (seen.has(key)) throw new BenchError('invalid', `${at}和前面的同一张单同一行重复：${subject}#${row}`);
         seen.add(key);
@@ -1092,7 +1094,9 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
         }
         try {
           if (taken.kind === 'request') {
-            const opened = await store.openRound(item as AcceptRequestItem, { actor: taken.issuedBy, at: Date.now(), note: `验收票 ${taken.ref}：提交待验` });
+            // 以票里的版本为准（签票时已强制 item.version === taken.version），并在 openRound 写事务内复核当前生效视图版本
+            const opened = await store.openRound({ ...(item as AcceptRequestItem), version: taken.version }, { actor: taken.issuedBy, at: Date.now(), note: `验收票 ${taken.ref}：提交待验` });
+            if (opened.error) { results.push({ index, ok: false, error: opened.error }); continue; }
             results.push({ index, round: Number(opened.round), ok: true, at: Date.now() });
             continue;
           }

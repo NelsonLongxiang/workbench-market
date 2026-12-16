@@ -199,6 +199,10 @@ try {
     if (st.status === 200) await redeem(st.json.ticket);
     const badState = await issue(requester, reqBody([reqItem('SO-ST', 1)], { state: 'a b&c' }));
     check(badState.status === 400, 'state 含空格和 &：400（防查询串注入）', badState.text.slice(0, 100));
+    for (const bad of ['', 123, null]) {
+      const rBad = await issue(requester, reqBody([reqItem('SO-ST', 1)], { state: bad }));
+      check(rBad.status === 400 && rBad.json?.error === 'invalid', 'state 为空串或非字符串（' + JSON.stringify(bad) + '）：400 invalid', rBad.text.slice(0, 100));
+    }
   }
 
   console.log('三、请求体在服务端校验（只在前端拦不算数）');
@@ -343,7 +347,7 @@ try {
     check(other.status === 404, '把票拿到别的台去认：那台不存在 404（票也绑台，对不上就作废）', other.status); }
   // 跨视图版本（agy-neon 必改 2）：只能按当前生效的视图版本签票；签票后视图升版，旧票不能再认
   {
-    r = await issue(requester, reqBody([reqItem('SO-VER', 1)], { version: V + 99 }));
+    r = await issue(requester, reqBody([reqItem('SO-VER', 1, V + 99)], { version: V + 99 }));
     check(r.status === 409 && /当前生效/.test(r.json?.message ?? ''), '签票带不存在的旧/未来视图版本：409（只认当前生效版本）', r.text.slice(0, 120));
     const curView = (await srv.call('GET', `${B}/view`, mgr)).json;
     const doc = curView?.doc ?? { title: '验收台', views: [{ key: 'accept', title: '验收', blocks: [{ type: 'filter-bar', fields: [{ name: 'month', kind: 'month' }] }] }] };
@@ -351,7 +355,7 @@ try {
     check(v2.status === 200, '（准备）存第 2 版视图', `${v2.status} ${v2.text.slice(0, 80)}`);
     r = await issue(requester, reqBody([reqItem('SO-VER', 1)], { version: V }));
     check(r.status === 409 && /当前生效/.test(r.json?.message ?? ''), '视图升到第 2 版后仍按第 1 版签票：409', r.text.slice(0, 120));
-    const t = await issue(requester, reqBody([reqItem('SO-VER', 1)], { version: V + 1 }));
+    const t = await issue(requester, reqBody([reqItem('SO-VER', 1, V + 1)], { version: V + 1 }));
     check(t.status === 200, '（准备）按当前第 2 版签票', t.text.slice(0, 100));
     const v3 = await srv.call('PUT', `${B}/view`, { ...mgr, body: { base: V + 1, note: '合成：再升版', doc: { ...doc, title: '验收台·v3' } } });
     check(v3.status === 200, '（准备）存第 3 版视图', `${v3.status} ${v3.text.slice(0, 80)}`);
@@ -368,6 +372,28 @@ try {
     check(wr.status === 200, '（准备）把轮次行版本改成与票面不一致', wr.text.slice(0, 100));
     const rm = await redeem(tm.json.ticket);
     check(rm.status === 200 && rm.json?.results?.[0]?.error === 'version_mismatch' && (await recordRow(Rm)) === undefined, '轮次行版本与票面版本对不上：事务内 version_mismatch，不写结论', rm.text.slice(0, 140));
+    // 新 P0（agy-neon 判词）：request 的 item.version 预伪造为 V+1（或回退目标 V-1）
+    // 在 v2 下按 v2 签票、把轮次写成 v3 → 视图升 v3 后，v3 的 decide 票会把这条在 v2 提交的轮次验收落库
+    const preforge = await issue(requester, reqBody([reqItem('SO-PREFORGE', 9, V + 1, fp(9))]));
+    check(preforge.status === 400 && preforge.json?.error === 'invalid', '预伪造 item.version=V+1：签票须 400 invalid', preforge.text.slice(0, 120));
+    const rollback = await issue(requester, reqBody([reqItem('SO-ROLLBACK', 8, V - 1, fp(8))]));
+    check(rollback.status === 400 && rollback.json?.error === 'invalid', '伪造回退 item.version=V-1：签票须 400 invalid', rollback.text.slice(0, 120));
+    // P1：并发升版竞态——签票后在认票的同时并发升版；openRound / decideRound 在写事务内复核当前生效视图版本，不得在升版后写入旧版本
+    { const subT = await submit(requester, [reqItem('SO-TOCTOU', 1)]); const Rt = subT.json?.results?.[0]?.round;
+      const tk = await issue(acceptor, decBody([decItem(Rt, 'verify')]));
+      const [rvRace, upRace] = await Promise.all([
+        redeem(tk.json.ticket),
+        srv.call('PUT', B + '/view', { ...mgr, body: { base: V, note: '合成：并发升版竞态', doc: { title: '验收台', views: [{ key: 'accept', title: '验收·并发升版', blocks: [] }] } } }),
+      ]);
+      V = V + 1;
+      check(rvRace.status === 200 && upRace.status === 200 && (rvRace.json?.results?.[0]?.ok === true || rvRace.json?.results?.[0]?.error === 'view_version_stale'), '并发升版与裁决：裁决要么在升版前完成，要么事务内拒 view_version_stale', { rv: rvRace.status, up: upRace.status, up_body: upRace.text.slice(0, 120) }); }
+    { const tk = await issue(requester, reqBody([reqItem('SO-TOCTOU-REQ', 1)]));
+      const [rvRace, upRace] = await Promise.all([
+        redeem(tk.json.ticket),
+        srv.call('PUT', B + '/view', { ...mgr, body: { base: V, note: '合成：并发升版竞态（提交）', doc: { title: '验收台', views: [{ key: 'accept', title: '验收·并发升版2', blocks: [] }] } } }),
+      ]);
+      V = V + 1;
+      check(rvRace.status === 200 && upRace.status === 200 && (rvRace.json?.results?.[0]?.ok === true || rvRace.json?.results?.[0]?.error === 'view_version_stale'), '并发升版与提交：要么在升版前完成，要么事务内拒 view_version_stale', rvRace.text.slice(0, 120)); }
   }
   // 下结论的票：轮次不存在、指纹对不上
   r = await decide(acceptor, [decItem(999999)]);
@@ -441,7 +467,7 @@ try {
       await ext.call('POST', '/api/bench-views', { ...m2, body: { slug: 'demo', title: '验收票台' } });
       await ext.call('PUT', '/api/bench-views/demo/datasets/accept_rounds', { ...m2, body: { title: '验收轮次', key: ['round'], columns: [{ name: 'round', type: 'integer', label: '轮次', auto: true }, { name: 'subject', type: 'text', label: '单号' }, { name: 'row', type: 'integer', label: '行号' }, { name: 'version', type: 'integer', label: '版本' }, { name: 'fingerprint', type: 'text', label: '指纹' }, { name: 'status', type: 'text', label: '状态' }, { name: 'submitted_by', type: 'text', label: '提交人' }] } });
       await ext.call('PUT', '/api/bench-views/demo/view', { ...m2, body: { base: 0, note: '合成', doc: { title: '验收台', views: [{ key: 'accept', title: '验收', blocks: [] }] } } });
-      const go = async (returnTo) => ext.call('POST', '/api/bench-views/demo/accept-tickets', { ...s2, body: { view: 'accept', version: 1, kind: 'request', items: [reqItem('SO-1', 1)], return: returnTo } });
+      const go = async (returnTo) => ext.call('POST', '/api/bench-views/demo/accept-tickets', { ...s2, body: { view: 'accept', version: 1, kind: 'request', items: [reqItem('SO-1', 1, 1)], return: returnTo } });
       let x = await go('http://shop.example.com:3230/accept/done?x=1');
       check(x.status === 200 && typeof x.json?.ticket === 'string', '白名单里的来源（带端口）：照常签票，票能回跳', x.text.slice(0, 100));
       x = await go('https://shop.example.com/');
@@ -489,7 +515,7 @@ try {
     ['没登录', { headers: { ...REMOTE, ...same } }, reqBody([reqItem('SO-E', 1)])],
     ['没有权限', nobody, reqBody([reqItem('SO-E', 1)])],
     ['超过 50 项', requester, reqBody(Array.from({ length: 51 }, (_, i) => reqItem(`SO-E${i}`, i + 1)))],
-    ['视图不存在', requester, reqBody([reqItem('SO-E', 1)], { view: 'nosuch' })],
+    ['视图不存在', requester, reqBody([reqItem('SO-E', 1, V)], { view: 'nosuch', version: V })],
   ]) { const x = await srv.call('POST', `${B}/accept-tickets`, { ...who2, body }); codes[label] = { status: x.status, error: x.json?.error }; }
   check(codes['没登录'].status === 401 && codes['没登录'].error === 'login_required', '没登录：401 login_required（回跳页先引导登录，登录后自动重签）', codes['没登录']);
   check(codes['没有权限'].status === 403 && typeof codes['没有权限'].error === 'string', '没有权限：403，带错误码（回跳页带码回跳）', codes['没有权限']);
