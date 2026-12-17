@@ -527,6 +527,17 @@ try {
       check(anonBad.status === 409 && anonBad.json?.error !== 'login_required', '登录门开着：匿名兑无效票回 409（不是 401 login_required）', { status: anonBad.status, body: anonBad.text.slice(0, 80) });
       const anonExtra = await ext.call('POST', '/api/bench-views/demo/accept-redeem/extra', { headers: anonHdr, body: { ticket: tkAnon.json.ticket } });
       check(anonExtra.status === 401 && anonExtra.json?.error === 'login_required', '登录门开着：路径带多余段不放行（401 login_required）', { status: anonExtra.status, body: anonExtra.text.slice(0, 80) });
+      for (const [label, badPath] of [
+        ['前面多一段路径（钉住 ^ 锚点）', '/x/api/bench-views/a/accept-redeem'],
+        ['台号里多一段（钉住单段台号边界）', '/api/bench-views/a/b/accept-redeem'],
+        ['台号含下划线（非合法台号字符）', '/api/bench-views/a_b/accept-redeem'],
+        ['台号以连字符开头（非合法台号首字符）', '/api/bench-views/-a/accept-redeem'],
+        ['台号超 64 字符（超出台号长度上限）', `/api/bench-views/${'a'.repeat(65)}/accept-redeem`],
+        ['末尾多斜杠（钉住 $ 锚点）', '/api/bench-views/demo/accept-redeem/'],
+      ]) {
+        const resBad = await ext.call('POST', badPath, { headers: anonHdr, body: { ticket: tkAnon.json.ticket } });
+        check(resBad.status === 401 && resBad.json?.error === 'login_required', `登录门开着：${label}不放行（401 login_required）`, { badPath, status: resBad.status, body: resBad.text.slice(0, 80) });
+      }
       const anonGet = await ext.call('GET', '/api/bench-views/demo/accept-redeem', { headers: anonHdr });
       check(anonGet.status === 401 && anonGet.json?.error === 'login_required', '登录门开着：非 POST 方法不放行（401 login_required）', { status: anonGet.status, body: anonGet.text.slice(0, 80) });
     } finally { await ext.stop(); }
