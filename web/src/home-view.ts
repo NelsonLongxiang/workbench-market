@@ -83,6 +83,20 @@ export function downLine(rows: Row[] | null): string {
 /** 全景表自己也取不到时（同样是 502 identity_unavailable）：不用「这里会显示…」那个空态 */
 export const LINES_DOWN = '公司的线暂时取不到，连上后会自动刷新。';
 
+/** 「关注」读不到（断网、5xx、正文读不懂；身份服务连不上另有 DECIDE_DOWN）时那一句（docs/attention-first-pass.md P1）：
+ *  不说「没有要你拍板的」，写清是读不到，读到过就带上是多久以前；lastOkAt 是本页这次打开以来最后一次读到完整清单的时刻 */
+export function decideFailed(lastOkAt: number | null, now = Date.now()): string {
+  if (lastOkAt === null) return '等你拍板的事这会儿读不到。';
+  const mins = Math.floor(Math.max(0, now - lastOkAt) / 60000);
+  return `等你拍板的事这会儿读不到（上次读到是${mins < 1 ? '刚才' : ` ${mins} 分钟前`}）。`;
+}
+/** 总结句：表读到了照样说几条线在走，再接读不到那一句 */
+export function failedLine(rows: Row[] | null, lastOkAt: number | null, now = Date.now()): string {
+  return rows ? `公司现在有 ${rows.filter((r) => !r.terminal).length} 条线在走，${decideFailed(lastOkAt, now)}` : decideFailed(lastOkAt, now);
+}
+/** 「关注」回 401（没登录）时：不说「没有要你拍板的」 */
+export const DECIDE_SIGNED_OUT = '请先登录，再看等你拍板的事。';
+
 /** 席位提问卡的标题是「<团队> 问：<问题>（可选：a / b）」：拆成问题本身和选项；不是这个样子的原样返回、没有选项 */
 export function splitAskTitle(title: string): { question: string; options: string[] } {
   let q = (title || '').replace(/^\S+ 问：/, '');

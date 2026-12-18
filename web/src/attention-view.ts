@@ -300,6 +300,30 @@ export function viaError(status: number, body: unknown): string {
   return '没办成';
 }
 
+/** 「关注」这一次读成什么样（docs/attention-first-pass.md P1）：ok 读到了完整清单（哪怕是空的）；down 身份服务连不上（502 identity_unavailable）；
+ *  signed-out 没登录（401）；failed 其余读不到的情形（断网、5xx、正文读不懂）。只有 ok 才能说「没有要你拍板的」，down 和 failed 都不能显示成 0 或空 */
+export type AttentionReadState = 'ok' | 'down' | 'signed-out' | 'failed';
+export function attentionReadState(r: { status: number; readable: boolean; identityDown: boolean }): AttentionReadState {
+  if (r.identityDown) return 'down';
+  if (r.status === 401) return 'signed-out';
+  return r.status >= 200 && r.status < 300 && r.readable ? 'ok' : 'failed';
+}
+
+/** 答复没办成时给人看的话，以及要不要重读列表（docs/attention-first-pass.md P4、P5）：服务端写成句子的 message 照说；
+ *  409（别人已经办过）和 404 attention_item_not_found（这一条已经不在了）说人话并重读，让过时的卡自己消失；代号不原样给人看 */
+export function answerFailure(status: number, body: unknown): { text: string; reload: boolean } {
+  const b = obj(body) ?? {};
+  const r = obj(b.result) ?? {};
+  const said = [b.message, r.message].find((x): x is string => typeof x === 'string' && x.trim() !== '' && !looksLikeCode(x));
+  const code = [r.error, b.error].find((x): x is string => typeof x === 'string' && x.trim() !== '');
+  if (status === 409) return { text: said ?? '这一条已经有人办过了，列表已刷新。', reload: true };
+  if (status === 404 && code === 'attention_item_not_found') return { text: '这一条已经不在等你拍板里了，列表已刷新。', reload: true };
+  if (said) return { text: said, reload: false };
+  if (status === 401) return { text: '请先登录', reload: false };
+  if (status === 403) return { text: '你没有权限办这一条', reload: false };
+  return { text: code && !looksLikeCode(code) ? code : '没办成', reload: false };
+}
+
 /** 降级与不可见分开。只展示来源标签，服务端错误码不进界面。 */
 export function attentionSourceWarnings(sources: unknown): string[] {
   if (!sources || typeof sources !== 'object' || Array.isArray(sources)) return [];

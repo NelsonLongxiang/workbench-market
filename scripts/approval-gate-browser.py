@@ -121,7 +121,11 @@ with sync_playwright() as p:
         ctx = b.new_context(viewport={'width': 1440, 'height': 900})
         ctx.add_cookies([{'name': 'session_id', 'value': cfg['admin_session'], 'url': M}])
         items = [change('9201', op='delete'), change('9202')]
-        ctx.route('**/api/attention', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'items': items, 'counts': {'total': len(items), 'by_category': {'review': len(items)}}, 'sources': {}})))
+        reads = []  # 「关注」被读了几次：409 之后要自动重读（#1588 T4 片 1）
+        def serve_attention(r, *_):
+            reads.append(1)
+            r.fulfill(status=200, content_type='application/json', body=json.dumps({'items': items, 'counts': {'total': len(items), 'by_category': {'review': len(items)}}, 'sources': {}}))
+        ctx.route('**/api/attention', serve_attention)
         def make_refuse(code):
           def refuse(r, *_):
             status = code
@@ -144,12 +148,15 @@ with sync_playwright() as p:
         if status == 409:
             check('确认框里取消：不发任何请求', not sent2 and not [w for w in writes if '/api/' in w[1]], (sent2, writes))
         # 答复入口拒绝：卡片还在、按钮还能点、给出错误，不显示成办完了
-        n2 = len(sent2); card('合成台 9202').get_by_role('button', name=re.compile(r'通过并回滚')).click()
+        r0 = len(reads); n2 = len(sent2); card('合成台 9202').get_by_role('button', name=re.compile(r'通过并回滚')).click()
         until(pg, lambda: len(sent2) > n2)  # 等截下这一次答复，再等错误提示出来
         soft(lambda: pg.locator('.ant-message-notice').first.wait_for(timeout=10000))
         msgs = ' '.join(pg.locator('.ant-message-notice').all_inner_texts())
         still = card('合成台 9202').count() == 1 and card('合成台 9202').get_by_role('button', name=re.compile(r'通过并回滚')).is_enabled()
         check(f'答复入口回 {status}：卡片还在、还能再试，给出错误、不说「办好了」', len(sent2) == 1 and still and '办好了' not in msgs and ('合成：这条已经有人定过了' in msgs if status == 409 else len(msgs) > 0), (sent2, msgs))
+        if status == 409:
+            until(pg, lambda: len(reads) > r0, timeout=5000)
+            check('答复入口回 409（别处已经办过）：自动重读「关注」，过时的卡由服务端的清单决定去留（docs/attention-first-pass.md P5）', len(reads) > r0, (r0, len(reads)))
         ctx.close()
     # (d) 还没开台库的卡片
     VIA2 = {**VIA, 'path': '/api/bench-views/wb-1971/mcp-requests/8'}

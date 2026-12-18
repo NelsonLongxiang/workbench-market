@@ -182,7 +182,7 @@ export async function postHostDecision(path: string, payload: Record<string, unk
 const SHARED_TTL = 2000;
 const sharedMemo = new Map<string, { at: number; p: Promise<unknown> }>();
 /** 身份变了：共用的取数缓存全部丢掉（上一个人读到的不能给下一个人用） */
-export function clearShared(): void { sharedMemo.clear(); }
+export function clearShared(): void { sharedMemo.clear(); attentionOkAt = null; }
 export function shared<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const k = `${key}|${getAdminToken()}`;
   const hit = sharedMemo.get(k);
@@ -201,6 +201,9 @@ function forgetShared(key: string) { for (const k of [...sharedMemo.keys()]) if 
 /** readable：正文是完整 JSON，items 数组及条目标识有效；false 不能当作有效空清单。 */
 export type AttentionRead = { status: number; readable: boolean; items: AttentionItemLite[]; total: number | null; identityDown: boolean; stuckCount: number | null; seatAsksMore: boolean; sourceWarnings: string[] };
 type AttentionItemLite = { source: string; source_id: string; category: string; [k: string]: unknown };
+/** 本页这次打开以来，最后一次读到完整「关注」清单的时刻（毫秒）；读不到时页面用它说「上次读到是多久以前」，没读到过是 null */
+let attentionOkAt: number | null = null;
+export const lastAttentionOkAt = (): number | null => attentionOkAt;
 export function getAttention(): Promise<AttentionRead> {
   return shared('attention', async () => {
     try {
@@ -209,6 +212,7 @@ export function getAttention(): Promise<AttentionRead> {
       const raw: unknown = await r.json().catch(() => null);
       const j = (r.ok && raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as { items?: AttentionItemLite[]; counts?: { total?: number; stuck_count?: number }; sources?: unknown };
       const readable = r.ok && Array.isArray(j.items) && j.items.every((item) => item && typeof item === 'object' && typeof item.source === 'string' && typeof item.source_id === 'string');
+      if (readable) attentionOkAt = Date.now();
       return { status: r.status, readable, items: readable ? j.items! : [], total: readable && typeof j.counts?.total === 'number' ? j.counts.total : null, identityDown: isIdentityUnavailable(r.status, raw), stuckCount: readable && typeof j.counts?.stuck_count === 'number' ? j.counts.stuck_count : null, seatAsksMore: readable && seatAsksMore(j.sources), sourceWarnings: readable ? attentionSourceWarnings(j.sources) : [] };
     } catch { return { status: 0, readable: false, items: [], total: null, identityDown: false, stuckCount: null, seatAsksMore: false, sourceWarnings: [] }; }
   });
