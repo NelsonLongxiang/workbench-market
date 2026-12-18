@@ -1,4 +1,4 @@
-# .88 排障：`compose up workbench` 为何连带回滚容器与 layerfs
+# 生产宿主排障：`compose up workbench` 为何连带回滚容器与 layerfs
 
 > 脱敏：用占位符代替主机地址与容器实名（`<LC 项目名>`、`<workbench 容器>`、`<layerfs 容器>`、`<回滚容器>`）。
 
@@ -27,8 +27,8 @@
    ```bash
    cd <部署目录>
    docker compose --project-directory . --env-file .env \
-     --env-file ~/.config/yuanguang-lifecycle-os/workbench-github.env \
-     --env-file ~/.config/yuanguang-lifecycle-os/workbench-ai-gateway.env \
+     --env-file ~/.config/<私有部署项目>/workbench-github.env \
+     --env-file ~/.config/<私有部署项目>/workbench-ai-gateway.env \
      -f docker-compose.yml -f docker-compose.workbench.yml config --services
    # 期望看到 lcos webui workbench layerfs 四个
    ```
@@ -37,8 +37,8 @@
 4. **只读**看计划（不会真执行）：
    ```bash
    docker compose --project-directory . --env-file .env \
-     --env-file ~/.config/yuanguang-lifecycle-os/workbench-github.env \
-     --env-file ~/.config/yuanguang-lifecycle-os/workbench-ai-gateway.env \
+     --env-file ~/.config/<私有部署项目>/workbench-github.env \
+     --env-file ~/.config/<私有部署项目>/workbench-ai-gateway.env \
      -f docker-compose.yml -f docker-compose.workbench.yml \
      --dry-run up -d workbench
    ```
@@ -70,8 +70,8 @@
 
 ```bash
 docker compose --project-directory . --env-file .env \
-  --env-file ~/.config/yuanguang-lifecycle-os/workbench-github.env \
-  --env-file ~/.config/yuanguang-lifecycle-os/workbench-ai-gateway.env \
+  --env-file ~/.config/<私有部署项目>/workbench-github.env \
+  --env-file ~/.config/<私有部署项目>/workbench-ai-gateway.env \
   -f docker-compose.yml -f docker-compose.workbench.yml \
   --dry-run stop workbench
 ```

@@ -1,4 +1,4 @@
-# .88 运维：workbench 换镜像走 B 路（create → compare → start）与回滚
+# 生产宿主运维：workbench 换镜像走 B 路（create → compare → start）与回滚
 
 > 脱敏：公开仓口径。主机地址、端口、项目名、容器实名与配置文件路径一律用占位，不写内网地址、主机名、凭证；占位对照见下表。
 
