@@ -19,6 +19,8 @@ pnpm install          # pnpm workspace：server + web
 pnpm dev              # 并行起 server(9800, watch) 与 web(5173, 代理 /api)
 pnpm build            # 构建前端 → web/dist，由 server 同端口托管
 pnpm start            # 生产模式（只跑 server，访问 http://127.0.0.1:9800）
+pnpm run doctor       # 开工前自检（要带 run：pnpm 自带同名的 doctor 命令）：Node 版本（基线见 .node-version）、node:sqlite、pnpm 版本、锁文件、依赖；另报数据目录、端口、Playwright
+pnpm run verify       # 提交前门禁：pnpm check 加路线体检的自检与 --strict
 node scripts/gen-design-tokens.mjs   # 改了 DESIGN.md 的 token 后重新生成 web/src/tokens.css 与 design-tokens.ts（--check 只比对）
 node scripts/gen-view-doc-schema.mjs # 改了视图契约（bench-views.ts / bench-mcp-tools.ts）后重新生成技能 wm-data-views 的 references/view-doc-schema.json（--check 只比对）
 node scripts/tech-route-check.mjs    # 路线体检：结构数字对照 tech-route.json 里的基线（预算与红线超了会失败；--selftest 自检）
