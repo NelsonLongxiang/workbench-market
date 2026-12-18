@@ -59,6 +59,7 @@ try {
     'scripts/team-browser.py',
     'scripts/areas-browser.py',
     'scripts/cockpit-attention-browser.py',
+    'scripts/attention-one-browser.py',
     'scripts/cockpit-embed-browser.py',
     'scripts/seat-name-browser.py',
     'scripts/work-items-views-browser.py',

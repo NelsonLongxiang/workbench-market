@@ -28,3 +28,23 @@ export const TAG_COLOR: Record<string, string> = { ask: 'gold', accept: 'green',
 export function stillThere(picked: string | null, rows: Pick<Item, 'source' | 'source_id'>[]): boolean {
   return picked !== null && rows.some((r) => rowKey(r) === picked);
 }
+
+/** 一次处理一条（/attention?view=one，docs/attention-first-pass.md 第 3 节方案 B）：列表变了（办完一条、重读）以后选哪一条。
+ *  原来那条还在就不动；不在了选它后面第一条还在的，后面没有了选前面最近的；原来没选或认不出选第一条；列表空了是 null */
+export function keepSelection(prevKeys: readonly string[], nextKeys: readonly string[], picked: string | null): string | null {
+  if (!nextKeys.length) return null;
+  if (picked !== null && nextKeys.includes(picked)) return picked;
+  const i = picked === null ? -1 : prevKeys.indexOf(picked);
+  if (i < 0) return nextKeys[0];
+  for (let j = i + 1; j < prevKeys.length; j++) if (nextKeys.includes(prevKeys[j])) return prevKeys[j];
+  for (let j = i - 1; j >= 0; j--) if (nextKeys.includes(prevKeys[j])) return prevKeys[j];
+  return nextKeys[0];
+}
+
+/** 键盘上下换条：到头停住不绕回；没选或认不出时选第一条；列表空了是 null */
+export function stepSelection(keys: readonly string[], picked: string | null, delta: 1 | -1): string | null {
+  if (!keys.length) return null;
+  const i = picked === null ? -1 : keys.indexOf(picked);
+  if (i < 0) return keys[0];
+  return keys[Math.min(keys.length - 1, Math.max(0, i + delta))];
+}

@@ -445,6 +445,7 @@
       "testids": [
         "attention-filter",
         "attention-summary",
+        "attention-view",
         "nav-/",
         "nav-/access",
         "nav-/areas",

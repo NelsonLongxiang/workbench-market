@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 驾驶舱左栏紧凑行（web/src/cockpit-attention.ts）：键、标签怎么说、选中的那条还在不在。 */
-import { rowKey, rowTag, stillThere, TAG_COLOR } from '../web/src/cockpit-attention.ts';
+import { keepSelection, rowKey, rowTag, stepSelection, stillThere, TAG_COLOR } from '../web/src/cockpit-attention.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -12,5 +12,15 @@ ok('标签颜色和全景卡片同一组', TAG_COLOR.accept === 'green' && TAG_C
 const rows = [{ source: 'work-items', source_id: 'a' }, { source: 'mcp-access', source_id: '3' }];
 ok('选中的那条还在：在就是 true；答完消失了、没选都是 false', stillThere('work-items:a', rows) && !stillThere('work-items:b', rows) && !stillThere(null, rows) && !stillThere('work-items:a', []));
 
+// 一次处理一条（#1588 T4 片 2）：办完一条自动选下一条；上下键换条
+{
+  const before = ['a', 'b', 'c', 'd'];
+  ok('办完一条：原来那条还在就不动；不在了选它后面第一条还在的', keepSelection(before, ['a', 'b', 'c', 'd'], 'b') === 'b' && keepSelection(before, ['a', 'c', 'd'], 'b') === 'c'
+    && keepSelection(before, ['a', 'd'], 'b') === 'd');
+  ok('办完最后一条选前面最近的；没选或认不出选第一条；列表空了没选', keepSelection(before, ['a', 'b', 'c'], 'd') === 'c' && keepSelection(before, ['b', 'c'], null) === 'b'
+    && keepSelection(before, ['b', 'c'], 'zz') === 'b' && keepSelection(before, [], 'a') === null && keepSelection(['a'], ['x', 'y'], 'a') === 'x');
+  ok('上下键：往下往上各一条，到头停住不绕回；没选时选第一条；空列表没选', stepSelection(before, 'b', 1) === 'c' && stepSelection(before, 'b', -1) === 'a'
+    && stepSelection(before, 'd', 1) === 'd' && stepSelection(before, 'a', -1) === 'a' && stepSelection(before, null, 1) === 'a' && stepSelection([], 'a', 1) === null);
+}
 console.log(`\ncockpit-attention-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
