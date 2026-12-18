@@ -142,10 +142,13 @@ try {
       sop_run_sandbox: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
       sop_run_finish: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
       app_data_submit: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
-      // app_files_list（#1055）：加了短时下载票——说明末尾一段和三个参数（ticket_for_id、max_uses、revoke_ticket）
+      // app_files_list（#1055、#1587）：短时下载票及下载热度的说明，以及三个票据参数。
       app_files_list: (t) => {
         const c = JSON.parse(J(t));
         c.description = c.description.slice(0, c.description.indexOf('下载票：交给'));
+        const heat = '每项带 last_download_at（最后一次取到内容的时刻，ISO；上线后还没人下载过是空串）和 download_count（取件链次数，同一下载票或 X-Download-Chain UUID 的续传只记一次）。';
+        if (!c.description.includes(heat)) return null;
+        c.description = c.description.replace(heat, '');
         for (const k of ['ticket_for_id', 'max_uses', 'revoke_ticket']) delete c.input_schema.properties[k];
         return c;
       },
