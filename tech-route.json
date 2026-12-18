@@ -175,6 +175,17 @@
       }
     },
     {
+      "id": "docs-links",
+      "tier": "redline",
+      "proposed": "redline",
+      "what": "站内 Markdown 的坏链（相对链接的文件或 .md 标题锚点不存在；不含 docs/archive/）",
+      "target": 0,
+      "baseline": {
+        "total": 0,
+        "items": []
+      }
+    },
+    {
       "id": "env-via-config",
       "tier": "budget",
       "proposed": "budget",

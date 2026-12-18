@@ -102,6 +102,66 @@ function readmeMentions(repo) {
   };
 }
 
+/** 围栏代码块（``` 或 ~~~）里的行不算正文：按行走一遍，回调只收正文行 */
+function proseLines(text, fn) {
+  let fence = null;
+  text.split('\n').forEach((line, i) => {
+    const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+    if (f) { if (!fence) fence = f[1][0]; else if (f[1][0] === fence) fence = null; return; }
+    if (!fence) fn(line, i);
+  });
+}
+
+/** 一份 Markdown 的标题锚点，照 GitHub 的生成规则：取标题文字（行内代码照字面、链接只留文字、去掉 HTML 标签），小写，
+ *  只留字母、十进制数字、下划线、连字符和空格（②⑨ 这类带圈数字和标点一样去掉），空格逐个换成连字符；
+ *  同名标题依次加 -1、-2。另收 <a name|id="…"> 显式锚点。2026-12-18 拿 README 等 6 篇和 GitHub 实际页面的锚点逐个对过 */
+function headingAnchors(text) {
+  const out = new Set();
+  const seen = new Map();
+  proseLines(text, (line) => {
+    const h = /^\s{0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
+    if (h) {
+      const base = h[1].replace(/`([^`]*)`/g, (_, code) => code.replace(/[<>]/g, ''))
+        .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/<[^>]+>/g, '')
+        .toLowerCase().replace(/[^\p{L}\p{M}\p{Nd}\p{Nl}\s_-]/gu, '').replace(/\s/g, '-');
+      const n = seen.get(base) ?? 0;
+      seen.set(base, n + 1);
+      out.add(n === 0 ? base : `${base}-${n}`);
+    }
+    for (const m of line.matchAll(/<a\s+(?:name|id)=["']([^"']+)["']/gi)) out.add(m[1].toLowerCase());
+  });
+  return out;
+}
+
+/** 一份 Markdown 里坏掉的站内链接：相对路径指到不存在的文件、指到仓库外，或 .md 的锚点不是它的某个标题。
+ *  带协议的外链不核；代码块和行内代码里的不算；非 Markdown 文件上的锚点（如代码行号 #L12-L30）核不了，放行 */
+function brokenLinks(repo, file, anchorsOf) {
+  const out = [];
+  proseLines(repo.read(file), (line, i) => {
+    for (const m of line.replace(/`[^`]*`/g, '').matchAll(/\]\((<[^>\n]*>|[^)\s]+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g)) {
+      const target = m[1].startsWith('<') ? m[1].slice(1, -1) : m[1];
+      if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('//')) continue;
+      const bad = (why) => out.push(`${file}:${i + 1} → ${target}（${why}）`);
+      const cut = target.indexOf('#');
+      const rawPath = cut >= 0 ? target.slice(0, cut) : target;
+      const frag = cut >= 0 ? target.slice(cut + 1) : '';
+      let dest = file;
+      if (rawPath) {
+        let p;
+        try { p = decodeURIComponent(rawPath); } catch { bad('路径解不开'); continue; }
+        dest = posix.normalize(p.startsWith('/') ? p.slice(1) : posix.join(posix.dirname(file), p)).replace(/\/$/, '');
+        if (dest === '..' || dest.startsWith('../')) { bad('指到仓库外'); continue; }
+        if (!repo.exists(dest)) { bad('文件不存在'); continue; }
+      }
+      if (!frag || !/\.(?:md|markdown)$/i.test(dest)) continue;
+      let anchor;
+      try { anchor = decodeURIComponent(frag).toLowerCase(); } catch { bad('锚点解不开'); continue; }
+      if (!anchorsOf(dest).has(anchor)) bad('锚点不存在');
+    }
+  });
+  return out;
+}
+
 const RE = {
   route: /\b(?:app|router|r|api)\.(?:get|post|put|patch|delete)\(\s*['"`\/\[]/g,
   // 路由注册（含 .all 和 vault-api 那种 route('get', …) 的写法）；报了动作的是路径后面紧跟 { action: … }
@@ -465,6 +525,32 @@ const RULES = [
       clean: { 'README.md': '见 `scripts/a.mjs`、`scripts/b.json`、`web/src/C.tsx`。\n## 目录\n\n```\nserver/src/      （一个文件一行）\n  foo.ts（说明）\n  bar.ts  说明\n  vault/（子目录）\n```\n', 'scripts/a.mjs': '', 'scripts/b.json': '{}', 'web/src/C.tsx': '', 'server/src/foo.ts': '', 'server/src/bar.ts': '', 'server/src/vault/x.ts': '' },
       dirty: { 'README.md': '见 `scripts/gone.mjs`。\n## 目录\n\n```\nserver/src/routes/    路由（一个文件一行）：\n  gone.ts（说明）\n```\n' }, expect: 2,
     },
+  },
+  {
+    // 文档按 PM-OA 项目模板组织（docs/README.md）：「构建前检查站内链接与锚点，坏链会使构建失败」。归档按 docs/archive/README.md 原文不改，不核
+    id: 'docs-links', what: '站内 Markdown 的坏链（相对链接的文件或 .md 标题锚点不存在；不含 docs/archive/）', target: 0, proposed: 'redline',
+    measure: (repo) => {
+      const docs = repo.walk('').filter((f) => /\.(?:md|markdown)$/i.test(f) && !f.startsWith('docs/archive/'));
+      const cache = new Map();
+      const anchorsOf = (p) => { if (!cache.has(p)) cache.set(p, headingAnchors(repo.read(p))); return cache.get(p); };
+      const items = docs.flatMap((f) => brokenLinks(repo, f, anchorsOf));
+      return { total: items.length, items, note: `核对了 ${docs.length} 个文件` };
+    },
+    sample: {
+      clean: { 'docs/a.md': '# 一、总览（草稿）\n见 [第二节](b.md#第二节)、[本节](#一总览草稿)、[外链](https://example.com/x)、[目录](../docs/)。\n', 'docs/b.md': '## 第二节\n' },
+      dirty: { 'docs/a.md': '见 [缺文件](gone.md) 和 [缺锚点](b.md#没有这一节)。\n', 'docs/b.md': '## 第二节\n' }, expect: 2,
+    },
+    cases: [
+      { label: '归档目录原文不改，不核', files: { 'docs/archive/old.md': '[x](gone.md)\n' }, expect: 0 },
+      { label: '代码块和行内代码里的不算', files: { 'docs/a.md': '```\n[x](gone.md)\n```\n~~~md\n[y](gone.md)\n~~~\n`[z](gone.md)`\n' }, expect: 0 },
+      { label: '代码文件的行号锚点放行', files: { 'docs/a.md': '[x](../server/src/a.ts#L3-L9)\n', 'server/src/a.ts': '' }, expect: 0 },
+      { label: '尖括号、带标题、百分号编码的路径', files: { 'docs/a.md': '[x](<b c.md> "说明") [y](%E4%B8%AD.md#%E8%8A%82)\n', 'docs/b c.md': '', 'docs/中.md': '## 节\n' }, expect: 0 },
+      { label: '同名标题依次加 -1、-2', files: { 'docs/a.md': '## 同名\n## 同名\n[x](#同名-1) [y](#同名-2)\n' }, expect: 1 },
+      { label: '标题里的行内代码与链接按文字算锚点', files: { 'docs/a.md': '## `foo_bar` 与 [说明](b.md)\n[x](#foo_bar-与-说明)\n', 'docs/b.md': '' }, expect: 0 },
+      { label: '行内代码里的尖括号照字面、带圈数字去掉（照 GitHub 实际页面）', files: { 'docs/a.md': '## 门户 `/go/<id>/`\n## 语义（#164 P1②）\n[x](#门户-goid) [y](#语义164-p1)\n' }, expect: 0 },
+      { label: '指到仓库外的算坏链', files: { 'README.md': '[x](../other/README.md)\n' }, expect: 1 },
+      { label: '.md 上的行号式锚点不是标题，照算', files: { 'docs/a.md': '[x](b.md#L3)\n', 'docs/b.md': '# 标题\n' }, expect: 1 },
+    ],
   },
   {
     id: 'env-via-config', what: '直接读环境变量的地方', target: 0, proposed: 'budget',
