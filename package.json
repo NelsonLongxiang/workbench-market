@@ -2,6 +2,9 @@
   "name": "workbench-market",
   "private": true,
   "packageManager": "pnpm@11.28.5",
+  "engines": {
+    "node": ">=24"
+  },
   "version": "0.1.0",
   "description": "管理 web 工作台的框架——聚合连接各端口服务开放的多类型 AI 工作台（SQLite + React antd）",
   "scripts": {
@@ -9,6 +12,8 @@
     "build": "pnpm --filter web build",
     "start": "pnpm --filter server start",
     "check": "pnpm --filter web typecheck && node scripts/check-server-syntax.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "verify": "pnpm check && node scripts/tech-route-check.mjs --selftest && node scripts/tech-route-check.mjs --strict",
     "sbom:lockfile": "node scripts/generate-lockfile-sbom.mjs",
     "sbom:candidate-os": "node scripts/generate-candidate-os-sbom.mjs",
     "sbom:candidate-partial": "pnpm sbom:lockfile && pnpm sbom:candidate-os && node scripts/generate-candidate-cargo-sbom.mjs && node scripts/generate-candidate-combined-sbom.mjs",
