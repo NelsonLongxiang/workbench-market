@@ -15,6 +15,7 @@
 import type express from 'express';
 import type multer from 'multer';
 import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { HttpService } from '../http.ts';
 import { svc } from '../context.ts';
@@ -75,7 +76,7 @@ export interface AppDataDeps {
    * #1587：台文件取内容的唯一出口（ETag / Range / 下载热度都在它里面）。浏览器 GET 经它送文件，
    * 这里只负责把自己的安全头和 inline/attachment 判定带过去。
    */
-  sendStoredFile: (req: express.Request, res: express.Response, f: { abs: string; size: number; mime: string; name: string; sha256?: string; noStore?: boolean; appFile?: { id: number; slug: string }; contentDisposition?: string; extraHeaders?: Record<string, string> }) => Promise<void>;
+  sendStoredFile: (req: express.Request, res: express.Response, f: { abs: string; size: number; mime: string; name: string; sha256?: string; noStore?: boolean; appFile?: { id: number; slug: string; ticketChain?: string }; contentDisposition?: string; extraHeaders?: Record<string, string> }) => Promise<void>;
   adminGuard: (req: express.Request, res: express.Response) => boolean;
   bad: (msg: string) => never;
   read: AppDataReadDeps;
@@ -272,7 +273,7 @@ export function registerAppDataRoutes(app: HttpService, deps: AppDataDeps): void
     // #1587：经 sendStoredFile 送出（强 ETag、单段 Range、下载热度都记在那唯一一处）。上面的安全头一条不少地带过去。
     await deps.sendStoredFile(req, res, {
       abs: join(dataDir, row.storage_path), size: row.size, mime: row.mime || 'application/octet-stream', name: row.original_name,
-      appFile: { id: row.id, slug: a.slug }, noStore: true,
+      appFile: { id: row.id, slug: a.slug, ...(scope.guard.via === 'dl-ticket' && typeof req.query.dl === 'string' ? { ticketChain: `ticket:${createHash('sha256').update(req.query.dl).digest('hex')}` } : {}) }, noStore: true,
       contentDisposition: `${disp}; filename*=UTF-8''${encodeURIComponent(row.original_name || 'file')}`,
       extraHeaders: {
         'referrer-policy': 'no-referrer',

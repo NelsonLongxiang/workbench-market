@@ -4518,7 +4518,7 @@ async function fileSha256(abs: string): Promise<string> {
 async function sendStoredFile(req: express.Request, res: express.Response, f: {
   abs: string; size: number; mime: string; name: string; sha256?: string; onSha?: (sha: string) => void; noStore?: boolean;
   /** 台文件：按这一对记下载热度（#1587）。省略 = 不是台文件，不记。 */
-  appFile?: { id: number; slug: string };
+  appFile?: { id: number; slug: string; ticketChain?: string };
   /** 浏览器下载按 mime 决定 inline/attachment（见 routes/app-data.ts）；默认 attachment。 */
   contentDisposition?: string;
   /** 调用方自己的安全头（CSP、referrer-policy 等），在既有头之后设置，不被这里覆盖掉。 */
@@ -4559,7 +4559,13 @@ async function sendStoredFile(req: express.Request, res: express.Response, f: {
   }
   res.setHeader('content-length', String(end - start + 1));
   if (req.method === 'HEAD') { res.end(); return; }
-  if (f.appFile) svc<AppDataService>('appData').fileMarkDownloaded(f.appFile.id, f.appFile.slug);
+  if (f.appFile) {
+    // 下载票天然标识一次取件链。直接下载的续传客户端可复用同一个 X-Download-Chain UUID。
+    // 无链标识的独立 HTTP 请求无法可靠关联；避免按 IP 或文件猜测并误合并不同下载。
+    const supplied = req.headers['x-download-chain'];
+    const chain = f.appFile.ticketChain ?? (typeof supplied === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(supplied) ? `client:${supplied.toLowerCase()}` : undefined);
+    svc<AppDataService>('appData').fileMarkDownloaded(f.appFile.id, f.appFile.slug, chain ? `${sha}:${chain}` : undefined);
+  }
   if (size === 0) { res.end(); return; }
   await pipeline(createReadStream(f.abs, { start, end }), res);
 }

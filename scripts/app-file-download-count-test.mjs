@@ -12,7 +12,7 @@
  */
 import { freePort } from './lib/free-port.mjs';
 import { spawn, execSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -72,7 +72,7 @@ console.log('零之二、台文件取内容的出口只有一个');
   const src = (p) => readFileSync(join(ROOT, p), 'utf8');
   const appData = src('server/src/routes/app-data.ts');
   ok('浏览器下载路由不再自行流式输出（经 deps.sendStoredFile）', !/createReadStream/.test(appData) && !/\.pipe\(\s*res/.test(appData), 'app-data.ts 里出现了 createReadStream / pipe(res)');
-  ok('浏览器下载路由把文件 id 交给统一出口计数', /deps\.sendStoredFile\(/.test(appData) && /appFile:\s*\{\s*id:\s*row\.id,\s*slug:\s*a\.slug\s*\}/.test(appData));
+  ok('浏览器下载路由把文件 id 交给统一出口计数', /deps\.sendStoredFile\(/.test(appData) && /appFile:\s*\{\s*id:\s*row\.id,\s*slug:\s*a\.slug/.test(appData));
   // 凡是读 app_files 的 storage_path 去送内容的服务端文件，都必须经 sendStoredFile；唯一出口自己（index.ts）定义它
   const files = execSync('git ls-files "server/src/**/*.ts"', { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean);
   const offenders = [];
@@ -266,6 +266,8 @@ try {
   ok('凭下载票取内容：200 且内容一致', viaTicket.status === 200 && viaTicket.text === BODY, viaTicket.status);
   ok('下载票路径记一次（同一行累加）', stats(F).n === 4, 'n=' + stats(F).n);
   ok('下载票路径不进缓存', String(viaTicket.headers.get('cache-control')).includes('no-store'));
+  const continued = await get(new URL(tick.payload.download_url, BASE).pathname, { Range: 'bytes=10-' });
+  ok('同一 MCP 下载票续传仍为一次取件链', continued.status === 206 && continued.text === BODY.slice(10) && stats(F).n === 4);
 
   // --- 不记：编造的票 ---
   const forged = await get('/api/mcp-rest/downloads/' + 'A'.repeat(43));
@@ -296,6 +298,18 @@ try {
   const restList = await call('GET', `/api/mcp-rest/apps/syn-count/files`, undefined, AUTH);
   const restRow = (restList.body?.items ?? []).find((it) => it.id === F);
   ok('REST 列表同样带新字段且数值一致', restList.status === 200 && restRow?.download_count === stats(F).n && typeof restRow?.download_url === 'string', restList.status + ' ' + restRow?.download_count);
+
+  const countBeforeChain = stats(F).n;
+  const chainHeaders = { ...AUTH, 'X-Download-Chain': randomUUID() };
+  const split1 = await get(`/api/mcp-rest/apps/syn-count/files/${F}`, { ...chainHeaders, Range: 'bytes=0-9' });
+  const split2 = await get(`/api/mcp-rest/apps/syn-count/files/${F}`, { ...chainHeaders, Range: 'bytes=10-' });
+  ok('直接 REST 下载复用链标识：两段合成原文件、只增加一次计数', split1.status === 206 && split2.status === 206 && split1.text + split2.text === BODY && stats(F).n === countBeforeChain + 1);
+  const independent = await get(`/api/mcp-rest/apps/syn-count/files/${F}`, { ...AUTH, 'X-Download-Chain': randomUUID(), Range: 'bytes=10-' });
+  ok('独立链从非零偏移开始也记一次', independent.status === 206 && stats(F).n === countBeforeChain + 2);
+  const browserTicket = await call('POST', `/api/apps/syn-count/files/${F}/dl-ticket`, { max_uses: 3 }, AT);
+  const browserPart1 = await get(browserTicket.body.url, { Origin: BASE, Range: 'bytes=0-9' });
+  const browserPart2 = await get(browserTicket.body.url, { Origin: BASE, Range: 'bytes=10-' });
+  ok('页面下载票的两段续传只增加一次计数', browserPart1.status === 206 && browserPart2.status === 206 && browserPart1.text + browserPart2.text === BODY && stats(F).n === countBeforeChain + 3);
 
   // 软删的文件不再出现在列表里（加列没有带出软删行）
   const del = await call('DELETE', `/api/apps/syn-count/files/${EMPTY}`, undefined, AT);

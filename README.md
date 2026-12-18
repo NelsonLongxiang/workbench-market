@@ -704,6 +704,8 @@ data/           SQLite 数据文件（git 忽略）
 | `PATCH /api/apps/:slug/files/:id` | 更新 `note`（≤500 字） |
 | `DELETE /api/apps/:slug/files/:id` | 软删（`deleted_at` 置位·原行留审计·列表隐藏） |
 
+下载热度（#1587）：浏览器、MCP REST 和下载票统一更新 `last_download_at`（ISO 时间，尚无下载为空串）及 `download_count`。同一下载票的续传只增加一次次数。直接下载的客户端可为每次下载生成一个 UUID，在各段请求中复用 `X-Download-Chain` 请求头；按台、文件、内容版本去重，在当前进程中保留十分钟，最多一万条链。未携带链标识的请求分别计数。304、416、HEAD 不增加次数。票的使用限次仍按每次请求扣除。
+
 ### 来源：GitHub main（属主 2026-11-02）
 
 非挂载类工作台（`market-app` 自产台与 `kind=sop` 的 SOP 台）**只接受 GitHub 仓库 main 分支**；挂载类（按 URL 登记、经 `/go/` 门户打开的外部台）不受影响。

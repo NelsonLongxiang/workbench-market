@@ -52,6 +52,8 @@ export class AppDataService extends Service {
   private synced = new Set<string>();
   /** 抄进台库失败的次数（只计数） */
   private mirrorFailures = 0;
+  // 短时链标识只用于热度统计。限制存活时间和容量，票据原文不进入此表。
+  private downloadChains = new Map<string, number>();
   /** 同一个台「先查、再写」的写入一笔一笔来（serialWrites）；和下面台库这一侧的队分开，互相不嵌套 */
   private writeQueues = new Map<string, Promise<unknown>>();
   /** 同一个台在台库这一侧的操作一笔一笔来（对摘要、整份重抄、照抄一行），不让「重抄用的主库快照」和「照抄新的一行」交错 */
@@ -266,15 +268,22 @@ export class AppDataService extends Service {
   }
   /**
    * #1587：记一次下载。调用方（sendStoredFile）已经确定这次真的送出了文件内容：
-   * 304 / 416 / HEAD / 票无效都不记；Range 续传是各自独立的 HTTP 请求，每个返回内容的请求各记一次
-   * （「同一请求链只记一次」指的是一次请求内 sendStoredFile 只走到这里一次，不是跨请求去重——
-   * 跨请求没有可靠的链标识，按请求计数才不会漏记）。
+   * 304 / 416 / HEAD / 票无效都不记。同一链的续传刷新最后下载时间，只在首次取内容时增加次数。
+   * 链标识按台、文件及内容版本限定，在当前进程保留十分钟（最多一万条）。
    * 原子自增，并发下载各 +1 不丢；时间由这里给，不在 SQL 里取。
    * 失败只影响热度统计，不让已经送出去的下载报错。
    */
-  fileMarkDownloaded(id: number, slug: string, now = new Date()): void {
+  fileMarkDownloaded(id: number, slug: string, chain?: string, now = new Date()): void {
     try {
-      db.prepare("UPDATE app_files SET last_download_at = ?, download_count = download_count + 1 WHERE id = ? AND app_slug = ? AND deleted_at = ''").run(now.toISOString(), id, slug);
+      const key = chain ? JSON.stringify([slug, id, chain]) : undefined;
+      const time = now.getTime();
+      const seen = key !== undefined && (this.downloadChains.get(key) ?? 0) > time;
+      const result = db.prepare("UPDATE app_files SET last_download_at = ?, download_count = download_count + ? WHERE id = ? AND app_slug = ? AND deleted_at = ''").run(now.toISOString(), seen ? 0 : 1, id, slug);
+      if (key && Number(result.changes) > 0) {
+        this.downloadChains.delete(key);
+        this.downloadChains.set(key, time + 600_000);
+        while (this.downloadChains.size > 10_000) this.downloadChains.delete(this.downloadChains.keys().next().value!);
+      }
     } catch { /* 热度统计是旁路：写不进去不影响下载 */ }
   }
   /** #193 F4：软删行不可见（下载、改 note、软删都 404） */

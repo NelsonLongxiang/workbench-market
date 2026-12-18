@@ -61,7 +61,7 @@ export interface McpRestDeps {
   upload: multer.Multer;
   fixFileName: (s: string) => string;
   fileSha256: (abs: string) => Promise<string>;
-  sendStoredFile: (req: express.Request, res: express.Response, f: { abs: string; size: number; mime: string; name: string; sha256?: string; onSha?: (sha: string) => void; noStore?: boolean; appFile?: { id: number; slug: string }; contentDisposition?: string; extraHeaders?: Record<string, string> }) => Promise<void>;
+  sendStoredFile: (req: express.Request, res: express.Response, f: { abs: string; size: number; mime: string; name: string; sha256?: string; onSha?: (sha: string) => void; noStore?: boolean; appFile?: { id: number; slug: string; ticketChain?: string }; contentDisposition?: string; extraHeaders?: Record<string, string> }) => Promise<void>;
   restFileItem: (slug: string, r: any) => any;
   mcpRestRunReadable: (req: express.Request, sess: McpSess | null, runId: number) => Promise<boolean>;
   runIdParam: (v: unknown) => number;
@@ -303,7 +303,7 @@ export function registerMcpRestRoutes(app: HttpService, deps: McpRestDeps): void
       return gone();
     }
     try {
-      await sendStoredFile(req, res, { abs: opened.abs, size: opened.file.size, mime: opened.file.mime, name: opened.file.name, sha256: t.sha256, noStore: true, appFile: { id: t.fileId, slug: t.slug } });
+      await sendStoredFile(req, res, { abs: opened.abs, size: opened.file.size, mime: opened.file.mime, name: opened.file.name, sha256: t.sha256, noStore: true, appFile: { id: t.fileId, slug: t.slug, ticketChain: `ticket:${createHash('sha256').update(req.params.ticket).digest('hex')}` } });
       mcpAudit(opened.sess, 'rest', 'rest/ticket_download', 'app_files_list', true, '', Date.now() - t0, auditArgs);
     } catch (e) {
       mcpAudit(opened.sess, 'rest', 'rest/ticket_download', 'app_files_list', false, String((e as Error)?.message ?? e).slice(0, 200), Date.now() - t0, auditArgs);
