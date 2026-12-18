@@ -9,7 +9,7 @@
  *   5. 稳定台实例仅在原守卫放行且既有 getApp 成功后关联，不增加额外对象查找；拒绝与 404 未确认对象均保持 instance=null。
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -282,6 +282,7 @@ try {
   };
 
   let getAppCalls = 0;
+  let sentFile = null; // 路由最近一次交给 sendStoredFile 的台文件标识（#1587）
   let nextApp = { id: 42, slug: 'syn-app', kind: 'app', status: 'published' };
   const scopes = [];
 
@@ -304,6 +305,18 @@ try {
     upload: { single: () => (_req, _res, cb) => cb() },
     fixFileName: (s) => s,
     appFileStoreCore: async () => ({}),
+    // #1587：浏览器下载经 sendStoredFile 送出。这里是它的桩：照真出口的做法把路由带来的头设上再写内容，
+    // 并记下路由交来的台文件标识（这条路由接线测试顺带钉住「文件 id 与 slug 交给了统一出口」）。
+    sendStoredFile: async (req, res, f) => {
+      sentFile = f.appFile ?? null;
+      res.setHeader('content-type', f.mime || 'application/octet-stream');
+      res.setHeader('content-disposition', f.contentDisposition ?? "attachment; filename*=UTF-8''file");
+      res.setHeader('x-content-type-options', 'nosniff');
+      if (f.noStore) res.setHeader('cache-control', 'no-store');
+      for (const [k, v] of Object.entries(f.extraHeaders ?? {})) res.setHeader(k, v);
+      res.write(readFileSync(join(tmpDir, relPath), 'utf8'));
+      res.end();
+    },
     adminGuard: () => true,
     bad: (m) => { throw new HttpError(400, m); },
     read: {
@@ -391,6 +404,7 @@ try {
     assert.equal(rDl.status, 200);
     assert.equal(rDl.text, 'synthetic-download-body');
     assert.equal(rDl.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(sentFile, { id: fileId, slug: 'syn-app' }); // 下载热度按 (文件 id, 台) 记：交给统一出口的正是这一对
     assert.equal(rDl.headers.get('referrer-policy'), 'no-referrer');
     assert.equal(rDl.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(getAppCalls, 1);
