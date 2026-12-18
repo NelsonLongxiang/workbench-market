@@ -90,6 +90,7 @@ node scripts/worktree-review-env.mjs .worktrees/<任务> -- pnpm check
 ```bash
 node scripts/tech-route-check.mjs    # 路线体检：把末尾「本次变化」一行贴进 PR
 pnpm check                           # web 类型检查 + server 语法检查
+pnpm run verify                      # 一次跑完：pnpm check 加体检的 --selftest 与 --strict
 ```
 
 体检分三档，每项现在是哪一档以 `tech-route.json` 为准（属主 2026-11-10 裁定）：
