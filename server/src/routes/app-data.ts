@@ -75,7 +75,7 @@ export interface AppDataDeps {
    * #1587：台文件取内容的唯一出口（ETag / Range / 下载热度都在它里面）。浏览器 GET 经它送文件，
    * 这里只负责把自己的安全头和 inline/attachment 判定带过去。
    */
-  sendStoredFile: (req: express.Request, res: express.Response, f: { abs: string; size: number; mime: string; name: string; sha256?: string; appFile?: { id: number; slug: string }; contentDisposition?: string; extraHeaders?: Record<string, string> }) => Promise<void>;
+  sendStoredFile: (req: express.Request, res: express.Response, f: { abs: string; size: number; mime: string; name: string; sha256?: string; noStore?: boolean; appFile?: { id: number; slug: string }; contentDisposition?: string; extraHeaders?: Record<string, string> }) => Promise<void>;
   adminGuard: (req: express.Request, res: express.Response) => boolean;
   bad: (msg: string) => never;
   read: AppDataReadDeps;
