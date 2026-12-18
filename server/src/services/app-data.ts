@@ -52,6 +52,8 @@ export class AppDataService extends Service {
   private synced = new Set<string>();
   /** 抄进台库失败的次数（只计数） */
   private mirrorFailures = 0;
+  // 短时链标识只用于热度统计。限制存活时间和容量，票据原文不进入此表。
+  private downloadChains = new Map<string, number>();
   /** 同一个台「先查、再写」的写入一笔一笔来（serialWrites）；和下面台库这一侧的队分开，互相不嵌套 */
   private writeQueues = new Map<string, Promise<unknown>>();
   /** 同一个台在台库这一侧的操作一笔一笔来（对摘要、整份重抄、照抄一行），不让「重抄用的主库快照」和「照抄新的一行」交错 */
@@ -243,12 +245,46 @@ export class AppDataService extends Service {
   }
   async filePage(slug: string, beforeId: number, limit: number): Promise<Record<string, unknown>[]> {
     const store = await this.readStore(slug);
+    // #1587：下载热度两列只存主库（见 db.ts 加列处的说明）。台库分页取完后按 id 回主库补上，
+    // 两种存储模式下 app_files_list 都带这两个字段；一条 IN 查询，不逐行读写。
+    const withStats = async (rows: Record<string, unknown>[]): Promise<Record<string, unknown>[]> => {
+      const stats = await this.fileDownloadStats(slug, rows.map((r) => Number(r.id)));
+      return rows.map((r) => ({ ...r, last_download_at: stats.get(Number(r.id))?.last_download_at ?? '', download_count: stats.get(Number(r.id))?.download_count ?? 0 }));
+    };
     // 键的次序和主库那条 SELECT 一样（应答逐字节不变）
-    if (store) return (await store.appFilePage(beforeId, limit)).map((r) => ({ id: r.id, original_name: r.original_name, mime: r.mime, size: r.size, note: r.note, created_by: r.created_by, created_at: r.created_at }));
+    if (store) return withStats((await store.appFilePage(beforeId, limit)).map((r) => ({ id: r.id, original_name: r.original_name, mime: r.mime, size: r.size, note: r.note, created_by: r.created_by, created_at: r.created_at })));
     // #132 P0①③：列表返 note/created_by/created_at·软删行过滤
-    return (beforeId > 0
+    return withStats((beforeId > 0
       ? db.prepare("SELECT id, original_name, mime, size, note, created_by, created_at FROM app_files WHERE app_slug = ? AND deleted_at = '' AND id < ? ORDER BY id DESC LIMIT ?").all(slug, beforeId, limit)
-      : db.prepare("SELECT id, original_name, mime, size, note, created_by, created_at FROM app_files WHERE app_slug = ? AND deleted_at = '' ORDER BY id DESC LIMIT ?").all(slug, limit)) as Record<string, unknown>[];
+      : db.prepare("SELECT id, original_name, mime, size, note, created_by, created_at FROM app_files WHERE app_slug = ? AND deleted_at = '' ORDER BY id DESC LIMIT ?").all(slug, limit)) as Record<string, unknown>[]);
+  }
+  /** #1587：这些文件的下载热度（主库）。软删或不属于本台的 id 不在结果里；查不到的按「从未下载」处理。 */
+  private async fileDownloadStats(slug: string, ids: number[]): Promise<Map<number, { last_download_at: string; download_count: number }>> {
+    const out = new Map<number, { last_download_at: string; download_count: number }>();
+    if (ids.length === 0) return out;
+    const rows = db.prepare(`SELECT id, last_download_at, download_count FROM app_files WHERE app_slug = ? AND deleted_at = '' AND id IN (${ids.map(() => '?').join(',')})`).all(slug, ...ids) as { id: number; last_download_at: string; download_count: number }[];
+    for (const r of rows) out.set(Number(r.id), { last_download_at: r.last_download_at, download_count: Number(r.download_count) });
+    return out;
+  }
+  /**
+   * #1587：记一次下载。调用方（sendStoredFile）已经确定这次真的送出了文件内容：
+   * 304 / 416 / HEAD / 票无效都不记。同一链的续传刷新最后下载时间，只在首次取内容时增加次数。
+   * 链标识按台、文件及内容版本限定，在当前进程保留十分钟（最多一万条）。
+   * 原子自增，并发下载各 +1 不丢；时间由这里给，不在 SQL 里取。
+   * 失败只影响热度统计，不让已经送出去的下载报错。
+   */
+  fileMarkDownloaded(id: number, slug: string, chain?: string, now = new Date()): void {
+    try {
+      const key = chain ? JSON.stringify([slug, id, chain]) : undefined;
+      const time = now.getTime();
+      const seen = key !== undefined && (this.downloadChains.get(key) ?? 0) > time;
+      const result = db.prepare("UPDATE app_files SET last_download_at = ?, download_count = download_count + ? WHERE id = ? AND app_slug = ? AND deleted_at = ''").run(now.toISOString(), seen ? 0 : 1, id, slug);
+      if (key && Number(result.changes) > 0) {
+        this.downloadChains.delete(key);
+        this.downloadChains.set(key, time + 600_000);
+        while (this.downloadChains.size > 10_000) this.downloadChains.delete(this.downloadChains.keys().next().value!);
+      }
+    } catch { /* 热度统计是旁路：写不进去不影响下载 */ }
   }
   /** #193 F4：软删行不可见（下载、改 note、软删都 404） */
   async fileById(id: number, slug: string): Promise<AppFileRow | undefined> {
