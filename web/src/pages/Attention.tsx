@@ -109,8 +109,12 @@ export default function Attention() {
       {items !== null && state === 'failed' && <Button size="small" onClick={() => attentionChanged()} data-testid="attention-retry">重试</Button>}
       {sourceWarnings.length > 0 && <Typography.Paragraph role="status" type="warning" data-testid="attention-attention-degraded">{sourceWarnings.join('，')}。</Typography.Paragraph>}
       {more && !failed && items !== null && <Typography.Paragraph type="secondary" className="wm-caption" data-testid="attention-more">{SEAT_ASKS_MORE}</Typography.Paragraph>}
-      {items !== null && !failed && <Segmented value={view} onChange={(v) => setView(v as 'cards' | 'one')} data-testid="attention-view"
-        options={[{ label: '卡片', value: 'cards' }, { label: '一次处理一条', value: 'one' }]} />}
+      {items !== null && !failed && <div className="wm-attention-bar">
+        {view === 'cards' && <Segmented value={cat} onChange={(v) => setCat(v as Category | 'all' | 'stuck')} data-testid="attention-filter"
+          options={[{ label: `轮到你 ${decideCount(items, choicesOf)}`, value: 'now' }, { label: `全部 ${items.length}`, value: 'all' }, ...CATS.filter((c) => n(c.key) > 0).map((c) => ({ label: `${c.label} ${n(c.key)}`, value: c.key })), ...(nStuck > 0 ? [{ label: `停太久 ${nStuck}`, value: 'stuck' }] : [])]} />}
+        <Segmented className="wm-attention-view" value={view} onChange={(v) => setView(v as 'cards' | 'one')} data-testid="attention-view"
+          options={[{ label: '卡片', value: 'cards' }, { label: '一次处理一条', value: 'one' }]} />
+      </div>}
       {items !== null && !failed && view === 'one' && <>
         <div className={narrow ? 'wm-one wm-one-narrow' : 'wm-one'} data-testid="attention-one">
           <section className={narrow && detailOpen ? 'wm-one-list wm-one-hidden' : 'wm-one-list'} aria-label="轮到你、能当场办的">
@@ -123,8 +127,6 @@ export default function Attention() {
         </div>
         <Typography.Paragraph type="secondary" className="wm-caption" data-testid="attention-one-note">这里只列轮到你、能当场办的；别人的事、停太久的、要到别处处理的，在「卡片」里看。</Typography.Paragraph>
       </>}
-      {items !== null && !failed && view === 'cards' && <Segmented value={cat} onChange={(v) => setCat(v as Category | 'all' | 'stuck')} data-testid="attention-filter"
-        options={[{ label: `轮到你 ${decideCount(items, choicesOf)}`, value: 'now' }, { label: `全部 ${items.length}`, value: 'all' }, ...CATS.filter((c) => n(c.key) > 0).map((c) => ({ label: `${c.label} ${n(c.key)}`, value: c.key })), ...(nStuck > 0 ? [{ label: `停太久 ${nStuck}`, value: 'stuck' }] : [])]} />}
       {items === null && <Skeleton active paragraph={{ rows: 4 }} />}
       {view === 'cards' && <>
         {items !== null && !failed && empty && <div className="wm-home-box"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sourceWarnings.length ? PARTIAL_ATTENTION_EMPTY : cat === 'all' ? '眼下没有要你拍板的。' : '这一类没有要你拍板的。'} /></div>}

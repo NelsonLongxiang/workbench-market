@@ -860,6 +860,9 @@ body { background: var(--wm-color-page); }
 .wm-one-narrow .wm-one-detail { position: static; }
 .wm-one-detail > .ant-btn { margin-bottom: var(--wm-space-3); }
 .wm-one-hidden { display: none; }
+/* /attention 上方的一条工具栏：左边按类别筛（卡片视图才有），右边切换「卡片 | 一次处理一条」 */
+.wm-attention-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-3); }
+.wm-attention-view { margin-left: auto; }
 .wm-sub-h { display: flex; align-items: center; gap: var(--wm-space-2); margin: var(--wm-space-6) 0 var(--wm-space-2); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body); }
 .wm-decision { display: flex; flex-direction: column; gap: var(--wm-space-2); padding: var(--wm-space-4); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); background: var(--wm-color-surface); }
 .wm-decision-head { display: flex; align-items: center; gap: var(--wm-space-2); }
