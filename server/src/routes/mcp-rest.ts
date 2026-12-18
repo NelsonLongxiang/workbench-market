@@ -391,7 +391,8 @@ export function registerMcpRestRoutes(app: HttpService, deps: McpRestDeps): void
   app.get('/api/mcp-rest/apps/:slug/files', { action: 'mcp-rest.files', kind: 'read', statusNotVerdict: MCP_SESSION_DECIDES }, wrap(async (req, res) => {
     const sess = mcpRestSession(req, res, 'app_files_list', 'files_list');
     if (sess === undefined) return;
-    const r = await mcpInvokeTool(sess, 'app_files_list', { slug: req.params.slug, limit: req.query.limit, before_id: req.query.before_id }, 'rest', mcpPublicOrigin(req));
+    // #1587 第 2 片：stale 筛选原样交给工具解析（口径和浏览器列表、MCP 工具同一个函数）
+    const r = await mcpInvokeTool(sess, 'app_files_list', { slug: req.params.slug, limit: req.query.limit, before_id: req.query.before_id, ...(req.query.stale !== undefined ? { stale: req.query.stale } : {}) }, 'rest', mcpPublicOrigin(req));
     if (r.kind !== 'ok') throw (r as any).error ?? new HttpError(403, MCP_REST_DENIED_HINT);
     const out = r.out as { slug: string; items: any[] };
     res.json({ ...out, items: out.items.map((it) => ({ ...restFileItem(out.slug, it), download_url: it.url })) });

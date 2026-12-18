@@ -243,27 +243,56 @@ export class AppDataService extends Service {
   async fileSetSha256(id: number, slug: string, sha256: string): Promise<void> {
     if (Number(db.prepare("UPDATE app_files SET sha256 = ? WHERE id = ? AND app_slug = ? AND sha256 = ''").run(sha256, id, slug).changes) > 0) await this.mirror(slug, 'file', id);
   }
-  async filePage(slug: string, beforeId: number, limit: number): Promise<Record<string, unknown>[]> {
+  /**
+   * #1587：staleOnly = 只要已标记久未使用的（按主库的 stale_since 选 id，再取行；主库与台库不分叉，见文件头）。
+   * 筛选时「还有没有下一页」没法从行数看出来（最后一页可能恰好满 limit），所以由这里如实告诉调用方：
+   * 调用方传入 hasMore 对象，这里把结果写进它的 value；不筛选时它等于「行数 === limit」，和不传时一样。
+   */
+  async filePage(slug: string, beforeId: number, limit: number, staleOnly = false, hasMore?: { value: boolean }): Promise<Record<string, unknown>[]> {
     const store = await this.readStore(slug);
-    // #1587：下载热度两列只存主库（见 db.ts 加列处的说明）。台库分页取完后按 id 回主库补上，
-    // 两种存储模式下 app_files_list 都带这两个字段；一条 IN 查询，不逐行读写。
-    const withStats = async (rows: Record<string, unknown>[]): Promise<Record<string, unknown>[]> => {
-      const stats = await this.fileDownloadStats(slug, rows.map((r) => Number(r.id)));
-      return rows.map((r) => ({ ...r, last_download_at: stats.get(Number(r.id))?.last_download_at ?? '', download_count: stats.get(Number(r.id))?.download_count ?? 0 }));
-    };
-    // 键的次序和主库那条 SELECT 一样（应答逐字节不变）
-    if (store) return withStats((await store.appFilePage(beforeId, limit)).map((r) => ({ id: r.id, original_name: r.original_name, mime: r.mime, size: r.size, note: r.note, created_by: r.created_by, created_at: r.created_at })));
-    // #132 P0①③：列表返 note/created_by/created_at·软删行过滤
-    return withStats((beforeId > 0
-      ? db.prepare("SELECT id, original_name, mime, size, note, created_by, created_at FROM app_files WHERE app_slug = ? AND deleted_at = '' AND id < ? ORDER BY id DESC LIMIT ?").all(slug, beforeId, limit)
-      : db.prepare("SELECT id, original_name, mime, size, note, created_by, created_at FROM app_files WHERE app_slug = ? AND deleted_at = '' ORDER BY id DESC LIMIT ?").all(slug, limit)) as Record<string, unknown>[]);
+    if (staleOnly) {
+      // 候选只有超期的那一小批：主库里选出这一页的 id（倒序、游标），再按 id 取整行。
+      // 多取一个只为判断「还有没有下一页」：调用方按「返回行数 === limit」判 has_more，
+      // 不多取的话最后一页也恰好满 limit，会多出一个空页。多出的那个不返回。
+      const ids = (beforeId > 0
+        ? db.prepare("SELECT id FROM app_files WHERE app_slug = ? AND deleted_at = '' AND stale_since <> '' AND id < ? ORDER BY id DESC LIMIT ?").all(slug, beforeId, limit + 1)
+        : db.prepare("SELECT id FROM app_files WHERE app_slug = ? AND deleted_at = '' AND stale_since <> '' ORDER BY id DESC LIMIT ?").all(slug, limit + 1)) as { id: number }[];
+      const more = ids.length > limit;
+      const page = ids.slice(0, limit).map((r) => Number(r.id));
+      const picked = page.length === 0 ? [] : store
+        ? (await store.appFilesByIds(page)).map((r) => ({ id: r.id, original_name: r.original_name, mime: r.mime, size: r.size, note: r.note, created_by: r.created_by, created_at: r.created_at }))
+        : (db.prepare(`SELECT id, original_name, mime, size, note, created_by, created_at FROM app_files WHERE id IN (${page.map(() => '?').join(',')})`).all(...page) as Record<string, unknown>[]).sort((a, b) => Number(b.id) - Number(a.id));
+      const out = await this.withFileStats(slug, picked);
+      if (hasMore) hasMore.value = more;
+      return out;
+    }
+    const rows = await this.withFileStats(slug, await this.fileRowsPage(slug, beforeId, limit, store));
+    if (hasMore) hasMore.value = rows.length === limit;
+    return rows;
   }
-  /** #1587：这些文件的下载热度（主库）。软删或不属于本台的 id 不在结果里；查不到的按「从未下载」处理。 */
-  private async fileDownloadStats(slug: string, ids: number[]): Promise<Map<number, { last_download_at: string; download_count: number }>> {
-    const out = new Map<number, { last_download_at: string; download_count: number }>();
+  private async fileRowsPage(slug: string, beforeId: number, limit: number, store: BenchStore | null): Promise<Record<string, unknown>[]> {
+    // 键的次序和主库那条 SELECT 一样（应答逐字节不变）
+    if (store) return (await store.appFilePage(beforeId, limit)).map((r) => ({ id: r.id, original_name: r.original_name, mime: r.mime, size: r.size, note: r.note, created_by: r.created_by, created_at: r.created_at }));
+    // #132 P0①③：列表返 note/created_by/created_at·软删行过滤
+    return (beforeId > 0
+      ? db.prepare("SELECT id, original_name, mime, size, note, created_by, created_at FROM app_files WHERE app_slug = ? AND deleted_at = '' AND id < ? ORDER BY id DESC LIMIT ?").all(slug, beforeId, limit)
+      : db.prepare("SELECT id, original_name, mime, size, note, created_by, created_at FROM app_files WHERE app_slug = ? AND deleted_at = '' ORDER BY id DESC LIMIT ?").all(slug, limit)) as Record<string, unknown>[];
+  }
+  /** #1587：下载热度与久未使用标记只存主库（见 db.ts 加列处的说明）。分页取完后按 id 回主库补上，
+   * 两种存储模式下列表都带这几个字段；一条 IN 查询，不逐行读写。 */
+  private async withFileStats(slug: string, rows: Record<string, unknown>[]): Promise<Record<string, unknown>[]> {
+    const stats = await this.fileDownloadStats(slug, rows.map((r) => Number(r.id)));
+    return rows.map((r) => {
+      const s = stats.get(Number(r.id));
+      return { ...r, last_download_at: s?.last_download_at ?? '', download_count: s?.download_count ?? 0, stale_since: s?.stale_since ?? '' };
+    });
+  }
+  /** #1587：这些文件的下载热度与久未使用标记（主库）。软删或不属于本台的 id 不在结果里；查不到的按「从未下载、不陈旧」处理。 */
+  private async fileDownloadStats(slug: string, ids: number[]): Promise<Map<number, { last_download_at: string; download_count: number; stale_since: string }>> {
+    const out = new Map<number, { last_download_at: string; download_count: number; stale_since: string }>();
     if (ids.length === 0) return out;
-    const rows = db.prepare(`SELECT id, last_download_at, download_count FROM app_files WHERE app_slug = ? AND deleted_at = '' AND id IN (${ids.map(() => '?').join(',')})`).all(slug, ...ids) as { id: number; last_download_at: string; download_count: number }[];
-    for (const r of rows) out.set(Number(r.id), { last_download_at: r.last_download_at, download_count: Number(r.download_count) });
+    const rows = db.prepare(`SELECT id, last_download_at, download_count, stale_since FROM app_files WHERE app_slug = ? AND deleted_at = '' AND id IN (${ids.map(() => '?').join(',')})`).all(slug, ...ids) as { id: number; last_download_at: string; download_count: number; stale_since: string }[];
+    for (const r of rows) out.set(Number(r.id), { last_download_at: r.last_download_at, download_count: Number(r.download_count), stale_since: r.stale_since });
     return out;
   }
   /**
@@ -278,7 +307,8 @@ export class AppDataService extends Service {
       const key = chain ? JSON.stringify([slug, id, chain]) : undefined;
       const time = now.getTime();
       const seen = key !== undefined && (this.downloadChains.get(key) ?? 0) > time;
-      const result = db.prepare("UPDATE app_files SET last_download_at = ?, download_count = download_count + ? WHERE id = ? AND app_slug = ? AND deleted_at = ''").run(now.toISOString(), seen ? 0 : 1, id, slug);
+      // #1587 第 2 片：被下载了就不是久未使用——同一条语句里顺手清掉标记（续传那一段也清，反正它在被取）
+      const result = db.prepare("UPDATE app_files SET last_download_at = ?, download_count = download_count + ?, stale_since = '' WHERE id = ? AND app_slug = ? AND deleted_at = ''").run(now.toISOString(), seen ? 0 : 1, id, slug);
       if (key && Number(result.changes) > 0) {
         this.downloadChains.delete(key);
         this.downloadChains.set(key, time + 600_000);

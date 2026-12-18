@@ -40,6 +40,14 @@ export function rowIdParam(raw: unknown): number | null {
   const n = Number(raw);
   return Number.isSafeInteger(n) ? n : null;
 }
+/** #1587 第 2 片：列表的 stale 筛选。只认 true/false/1/0（大小写不限）；没给是不过滤。别的写法抛 400，不当成 true */
+export function staleOnlyParam(raw: unknown, bad: (m: string) => never): boolean {
+  if (raw === undefined || raw === null || raw === '') return false;
+  const v = String(raw).toLowerCase();
+  if (v === 'true' || v === '1') return true;
+  if (v === 'false' || v === '0') return false;
+  return bad('stale 只能是 true 或 false');
+}
 
 /** 启动时读一次 WM_APP_DATA_READ：没设或空是 enforce，别的值抛错（装配方拒绝启动） */
 export function appDataReadMode(raw: string | undefined): AppDataReadMode {
@@ -189,12 +197,12 @@ export function registerAppDataRoutes(app: HttpService, deps: AppDataDeps): void
     const a = resolveTargetApp(req.params.slug, scope);
     const limit = pageLimit(req.query.limit);
     const beforeId = pageBeforeId(req.query.before_id);
-    const rows = beforeId > 0
-      ? await svc<AppDataService>('appData').filePage(a.slug, beforeId, limit)
-      : await svc<AppDataService>('appData').filePage(a.slug, 0, limit);
+    const staleOnly = staleOnlyParam(req.query.stale, bad);
+    const more = { value: false };
+    const rows = await svc<AppDataService>('appData').filePage(a.slug, beforeId, limit, staleOnly, more);
     const items = (rows as any[]).map((r) => ({ ...r, url: `/api/apps/${a.slug}/files/${r.id}` }));
     res.set('Cache-Control', 'no-store'); // #266 A16：附件列表里的地址可带查看凭证，同样不进任何缓存
-    res.json({ slug: a.slug, items, count: items.length, has_more: rows.length === limit, next_before_id: rows.length === limit ? items[items.length - 1].id : null, quota: await appFilesQuota(a.slug) });
+    res.json({ slug: a.slug, items, count: items.length, has_more: more.value, next_before_id: more.value ? items[items.length - 1].id : null, quota: await appFilesQuota(a.slug) });
   }));
 
   // #132 P0①：note 更新面（PATCH）

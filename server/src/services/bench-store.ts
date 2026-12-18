@@ -363,6 +363,7 @@ export class BenchStore {
   appFileById(...a: Parameters<Core['appFileById']>): ReturnType<Core['appFileById']> { return this.rpc('appFileById', a); }
   appFileIdsExisting(...a: Parameters<Core['appFileIdsExisting']>): ReturnType<Core['appFileIdsExisting']> { return this.rpc('appFileIdsExisting', a); }
   appFilePage(...a: Parameters<Core['appFilePage']>): ReturnType<Core['appFilePage']> { return this.rpc('appFilePage', a); }
+  appFilesByIds(...a: Parameters<Core['appFilesByIds']>): ReturnType<Core['appFilesByIds']> { return this.rpc('appFilesByIds', a); }
   appFileCount(): ReturnType<Core['appFileCount']> { return this.rpc('appFileCount', []); }
   appDataPut(...a: Parameters<Core['appDataPut']>): ReturnType<Core['appDataPut']> { return this.rpc('appDataPut', a); }
   appFilePut(...a: Parameters<Core['appFilePut']>): ReturnType<Core['appFilePut']> { return this.rpc('appFilePut', a); }

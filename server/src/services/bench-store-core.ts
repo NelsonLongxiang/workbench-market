@@ -2586,6 +2586,15 @@ export class BenchStoreCore {
       return rows.map(appFileRowOf);
     });
   }
+  /** #1587 第 2 片：按一组 id 取（一次查询；软删的不要）。次序照传入的 id，调用方给的是倒序的一页 */
+  appFilesByIds(ids: number[]): Promise<AppFileRow[]> {
+    return this.serial(async () => {
+      if (!(await this.hasApp()) || ids.length === 0) return [];
+      const rows = await this.conn.all(`SELECT * FROM bs_app_files WHERE deleted_at = '' AND id IN (${ids.map(() => '?').join(',')})`, ids);
+      const byId = new Map(rows.map((r) => [Number(r.id), appFileRowOf(r)]));
+      return ids.map((id) => byId.get(id)).filter((r) => r !== undefined);
+    });
+  }
   appFileCount(): Promise<number> {
     return this.serial(async () => (!(await this.hasApp()) ? 0 : Number((await this.conn.all("SELECT COUNT(*) AS n FROM bs_app_files WHERE deleted_at = ''"))[0].n)));
   }

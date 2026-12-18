@@ -975,6 +975,14 @@ try { addColumnIfMissing('app_files', "note TEXT NOT NULL DEFAULT ''"); addColum
 // #1587 第 1 片：台文件下载热度。last_download_at 空 = 上线后还没人下载过（起算日另算，见 issue「存量回填」）；download_count 只在真的送出内容时 +1。
 //   这两列是主库的热数据，不进台库镜像（bs_app_files 不加列）：下载是高频动作，不值得每次都触发一次整行照抄；列表读取时按 id 回主库补。
 try { addColumnIfMissing('app_files', "last_download_at TEXT NOT NULL DEFAULT ''"); addColumnIfMissing('app_files', "download_count INTEGER NOT NULL DEFAULT 0"); } catch { /* 列已在 */ }
+// #1587 第 2 片：久未使用的标记。stale_since 空 = 不陈旧；有值 = 从哪天起没人下载（每日任务写，见 services/app-file-stale.ts）。
+//   只是元数据：不挪、不删文件，不影响下载；之后被下载时由 fileMarkDownloaded 立即清空。同第 1 片，不进台库镜像。
+//   起算日：存量文件在上线前没有下载记录，从上线这天开始算满 90 天才可能被标（issue「存量回填」）。只写一次——
+//   库里已经有这个键就不动，所以重启、再次升级都不会把起算日往后推；时刻由这里给，不在 SQL 里取。
+try {
+  addColumnIfMissing('app_files', "stale_since TEXT NOT NULL DEFAULT ''");
+  db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run('app_files_stale_since_epoch', new Date().toISOString());
+} catch { /* 列或键已在 */ }
 try { addColumnIfMissing('app_data', "deleted_at TEXT NOT NULL DEFAULT ''"); } catch { /* 列已在 */ }
 // 渐进开放第 5 步（docs/productization/16-progressive-capability-access.md）：大结果给引用。工具结果超过阈值时，存在这里，应答只回引用。
 //   一行一份结果：只给建它的会话取（session_id），取的时候按原工具再判一次授权（bench：数据视图的台；target：限定到台的授权所对的台）。

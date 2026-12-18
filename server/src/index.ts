@@ -115,7 +115,7 @@ import { startSkillShadowCatchUp } from './skill-shadow.ts';
 import { registerMcpRoutes } from './routes/mcp.ts';
 import { registerRemoteAllowRoutes } from './routes/remote-allow.ts';
 import { registerAppRoutes, registerAppLifecycleRoutes } from './routes/apps.ts';
-import { registerAppDataRoutes, appDataReadMode, rowIdParam, type AppDataReadMode } from './routes/app-data.ts';
+import { registerAppDataRoutes, appDataReadMode, rowIdParam, staleOnlyParam, type AppDataReadMode } from './routes/app-data.ts';
 import { registerSopRunFileRoutes } from './routes/sop-run-files.ts';
 import { registerSopRunLifecycleRoutes, sopRunWriteMode, type SopRunWriteMode } from './routes/sop-run-lifecycle.ts';
 import { registerMcpRestRoutes } from './routes/mcp-rest.ts';
@@ -3509,11 +3509,12 @@ async function callTool(name: string, args: any, subject = 'anonymous', origin =
       if (args?.max_uses !== undefined) throw new HttpError(400, 'max_uses 只在申请下载票（ticket_for_id）时用');
       const limit = pageLimit(args?.limit);
       const beforeId = pageBeforeId(args?.before_id);
-      const rows = beforeId > 0
-        ? await svc<AppDataService>('appData').filePage(a.slug, beforeId, limit)
-        : await svc<AppDataService>('appData').filePage(a.slug, 0, limit);
+      // #1587 第 2 片：stale: true 只列已标记久未使用的（解析和浏览器列表同一个函数）
+      const staleOnly = staleOnlyParam(args?.stale, (m) => { throw new HttpError(400, m); });
+      const more = { value: false };
+      const rows = await svc<AppDataService>('appData').filePage(a.slug, beforeId, limit, staleOnly, more);
       const items = (rows as any[]).map((r) => ({ ...r, url: `/api/apps/${a.slug}/files/${r.id}` }));
-      return { slug: a.slug, items, count: items.length, has_more: rows.length === limit, next_before_id: rows.length === limit ? items[items.length - 1].id : null, quota: await appFilesQuota(a.slug) };
+      return { slug: a.slug, items, count: items.length, has_more: more.value, next_before_id: more.value ? items[items.length - 1].id : null, quota: await appFilesQuota(a.slug) };
     }
     case 'app_files_upload': {
       // #164 P1②（批派令）：MCP 侧上传——base64 入 app_files（与 REST multipart 同表同链）
@@ -4417,6 +4418,8 @@ function mcpRestResourceOps(): { path: string; method: 'get' | 'put' | 'post'; t
   const H = (name: string, description: string) => ({ name, in: 'header', required: false, description, schema: { type: 'string' } });
   const slug = P('slug', '自产台 slug', { type: 'string', pattern: '^[a-z0-9][a-z0-9-]*$' });
   const page = [Q('limit', '每页条数（默认 50，最多 200）', { type: 'integer', minimum: 1, maximum: 200 }), Q('before_id', '游标：上一页的 next_before_id', { type: 'integer', minimum: 1 })];
+  // #1587 第 2 片：只有文件列表有 stale 筛选（数据列表没有）
+  const staleQ = Q('stale', 'true = 只列已标记久未使用的文件；不给或 false = 不过滤', { type: 'boolean' });
   const json = (description: string) => ({ description, content: { 'application/json': { schema: { type: 'object' } } } });
   const uploaded = { description: '已入库', content: { 'application/json': { schema: { type: 'object', required: ['id', 'sha256', 'mime', 'size', 'url'], properties: {
     id: { type: 'integer' }, slug: { type: 'string' }, name: { type: 'string' }, mime: { type: 'string' }, size: { type: 'integer' }, sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' },
@@ -4448,7 +4451,7 @@ function mcpRestResourceOps(): { path: string; method: 'get' | 'put' | 'post'; t
       requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' }, note: { type: 'string' }, created_by: { type: 'string' }, sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' } } } } } },
       responses: { '201': uploaded }, errors: ['400', '401', '403', '404', '413', '415'] },
     { path: `${base}/apps/{slug}/files`, method: 'get', tool: 'app_files_list', operationId: 'rest_files_list', summary: '列文件（倒序分页 + 配额）',
-      description: '与 app_files_list 同一结果；items[].url 为 REST 下载地址，quota 为剩余文件数与单文件上限。', parameters: [slug, ...page],
+      description: '与 app_files_list 同一结果；items[].url 为 REST 下载地址，quota 为剩余文件数与单文件上限。', parameters: [slug, ...page, staleQ],
       responses: { '200': json('{ items, count, has_more, next_before_id, quota }') }, errors: ['401', '403', '404'] },
     { path: `${base}/apps/{slug}/files/{id}`, method: 'get', tool: 'app_files_list', operationId: 'rest_file_download', summary: '下载文件（二进制，支持 Range / ETag）',
       description: '返回文件原始字节；ETag 与 X-Content-SHA256 为 sha256，可续传。', parameters: [slug, P('id', '文件 id', { type: 'integer' }), ...download.parameters],

@@ -683,15 +683,15 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "1243", "etag": "W/\"4db-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "1328", "etag": "W/\"530-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "slug": "replay-data",
               "items": [
-                { "id": 7, "original_name": "evil.html", "mime": "text/html", "size": 26, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/7" },
-                { "id": 6, "original_name": "pic.png", "mime": "image/png", "size": 35, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/6" },
-                { "id": 3, "original_name": "gone.txt", "mime": "text/plain", "size": 3, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/3" },
-                { "id": 2, "original_name": "b.xlsx", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/2" },
-                { "id": 1, "original_name": "a.txt", "mime": "text/plain", "size": 22, "note": "种子", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/1" }
+                { "id": 7, "original_name": "evil.html", "mime": "text/html", "size": 26, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/7" },
+                { "id": 6, "original_name": "pic.png", "mime": "image/png", "size": 35, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/6" },
+                { "id": 3, "original_name": "gone.txt", "mime": "text/plain", "size": 3, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/3" },
+                { "id": 2, "original_name": "b.xlsx", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/2" },
+                { "id": 1, "original_name": "a.txt", "mime": "text/plain", "size": 22, "note": "种子", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/1" }
               ],
               "count": 5,
               "has_more": false,
@@ -709,12 +709,12 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "609", "etag": "W/\"261-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "643", "etag": "W/\"283-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "slug": "replay-data",
               "items": [
-                { "id": 7, "original_name": "evil.html", "mime": "text/html", "size": 26, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/7" },
-                { "id": 6, "original_name": "pic.png", "mime": "image/png", "size": 35, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/6" }
+                { "id": 7, "original_name": "evil.html", "mime": "text/html", "size": 26, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/7" },
+                { "id": 6, "original_name": "pic.png", "mime": "image/png", "size": 35, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/6" }
               ],
               "count": 2,
               "has_more": true,
@@ -732,12 +732,12 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "616", "etag": "W/\"268-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "650", "etag": "W/\"28a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "slug": "replay-data",
               "items": [
-                { "id": 2, "original_name": "b.xlsx", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/2" },
-                { "id": 1, "original_name": "a.txt", "mime": "text/plain", "size": 22, "note": "种子", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/1" }
+                { "id": 2, "original_name": "b.xlsx", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/2" },
+                { "id": 1, "original_name": "a.txt", "mime": "text/plain", "size": 22, "note": "种子", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/1" }
               ],
               "count": 2,
               "has_more": false,
@@ -779,11 +779,11 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "404", "etag": "W/\"194-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "421", "etag": "W/\"1a5-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "slug": "replay-other",
               "items": [
-                { "id": 5, "original_name": "o.txt", "mime": "text/plain", "size": 22, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-other/files/5" }
+                { "id": 5, "original_name": "o.txt", "mime": "text/plain", "size": 22, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-other/files/5" }
               ],
               "count": 1,
               "has_more": false,
@@ -969,18 +969,18 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "1924", "etag": "W/\"784-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "2060", "etag": "W/\"80c-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "slug": "replay-data",
               "items": [
-                { "id": 10, "original_name": "报表.csv", "mime": "text/csv; charset=utf-8", "size": 8, "note": "", "created_by": "", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/10" },
-                { "id": 9, "original_name": "notes.txt", "mime": "text/plain; charset=utf-8", "size": 16, "note": "一份说明", "created_by": "uploader", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/9" },
-                { "id": 8, "original_name": "x.txt", "mime": "text/plain; charset=utf-8", "size": 2, "note": "", "created_by": "", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/8" },
-                { "id": 7, "original_name": "evil.html", "mime": "text/html", "size": 26, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/7" },
-                { "id": 6, "original_name": "pic.png", "mime": "image/png", "size": 35, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/6" },
-                { "id": 3, "original_name": "gone.txt", "mime": "text/plain", "size": 3, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/3" },
-                { "id": 2, "original_name": "b.xlsx", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/2" },
-                { "id": 1, "original_name": "a.txt", "mime": "text/plain", "size": 22, "note": "种子", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/1" }
+                { "id": 10, "original_name": "报表.csv", "mime": "text/csv; charset=utf-8", "size": 8, "note": "", "created_by": "", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/10" },
+                { "id": 9, "original_name": "notes.txt", "mime": "text/plain; charset=utf-8", "size": 16, "note": "一份说明", "created_by": "uploader", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/9" },
+                { "id": 8, "original_name": "x.txt", "mime": "text/plain; charset=utf-8", "size": 2, "note": "", "created_by": "", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/8" },
+                { "id": 7, "original_name": "evil.html", "mime": "text/html", "size": 26, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/7" },
+                { "id": 6, "original_name": "pic.png", "mime": "image/png", "size": 35, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/6" },
+                { "id": 3, "original_name": "gone.txt", "mime": "text/plain", "size": 3, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/3" },
+                { "id": 2, "original_name": "b.xlsx", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/2" },
+                { "id": 1, "original_name": "a.txt", "mime": "text/plain", "size": 22, "note": "种子", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/1" }
               ],
               "count": 8,
               "has_more": false,
@@ -1352,17 +1352,17 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "2307", "etag": "W/\"903-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "2426", "etag": "W/\"97a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "slug": "replay-data",
               "items": [
-                { "id": 10, "original_name": "报表.csv", "mime": "text/csv; charset=utf-8", "size": 8, "note": "", "created_by": "", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "YYYY-MM-DDThh:mm:ss.fffZ", "download_count": 1, "url": "/api/apps/replay-data/files/10" },
-                { "id": 9, "original_name": "notes.txt", "mime": "text/plain; charset=utf-8", "size": 16, "note": "一份说明", "created_by": "uploader", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/9" },
-                { "id": 8, "original_name": "x.txt", "mime": "text/plain; charset=utf-8", "size": 2, "note": "", "created_by": "", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/8" },
-                { "id": 7, "original_name": "evil.html", "mime": "text/html", "size": 26, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "YYYY-MM-DDThh:mm:ss.fffZ", "download_count": 1, "url": "/api/apps/replay-data/files/7" },
-                { "id": 6, "original_name": "pic.png", "mime": "image/png", "size": 35, "note": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "YYYY-MM-DDThh:mm:ss.fffZ", "download_count": 1, "url": "/api/apps/replay-data/files/6" },
-                { "id": 3, "original_name": "gone.txt", "mime": "text/plain", "size": 3, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "url": "/api/apps/replay-data/files/3" },
-                { "id": 2, "original_name": "b.xlsx", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "YYYY-MM-DDThh:mm:ss.fffZ", "download_count": 1, "url": "/api/apps/replay-data/files/2" }
+                { "id": 10, "original_name": "报表.csv", "mime": "text/csv; charset=utf-8", "size": 8, "note": "", "created_by": "", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "YYYY-MM-DDThh:mm:ss.fffZ", "download_count": 1, "stale_since": "", "url": "/api/apps/replay-data/files/10" },
+                { "id": 9, "original_name": "notes.txt", "mime": "text/plain; charset=utf-8", "size": 16, "note": "一份说明", "created_by": "uploader", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/9" },
+                { "id": 8, "original_name": "x.txt", "mime": "text/plain; charset=utf-8", "size": 2, "note": "", "created_by": "", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/8" },
+                { "id": 7, "original_name": "evil.html", "mime": "text/html", "size": 26, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "YYYY-MM-DDThh:mm:ss.fffZ", "download_count": 1, "stale_since": "", "url": "/api/apps/replay-data/files/7" },
+                { "id": 6, "original_name": "pic.png", "mime": "image/png", "size": 35, "note": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "YYYY-MM-DDThh:mm:ss.fffZ", "download_count": 1, "stale_since": "", "url": "/api/apps/replay-data/files/6" },
+                { "id": 3, "original_name": "gone.txt", "mime": "text/plain", "size": 3, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/3" },
+                { "id": 2, "original_name": "b.xlsx", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "YYYY-MM-DDThh:mm:ss.fffZ", "download_count": 1, "stale_since": "", "url": "/api/apps/replay-data/files/2" }
               ],
               "count": 7,
               "has_more": false,
