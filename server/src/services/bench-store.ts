@@ -291,6 +291,9 @@ function call(slug: string, method: string, args: unknown[]): Promise<unknown> {
 // —— 一个台的句柄 ——
 type Core = BenchStoreCore;
 /** 一个台的库。方法和 bench-store-core.ts 的 BenchStoreCore 一一对应，各自的说明看那边 */
+
+/** 能经 RPC 调的：核心类上返回 Promise 的公开方法（私有成员不进 keyof 的这一半）。名字写错或核心类上没有，编译期就报 */
+export type BenchRpcMethod = { [K in keyof Core]: Core[K] extends (...a: never[]) => Promise<unknown> ? K : never }[keyof Core];
 export class BenchStore {
   readonly slug: string;
   private closed = false;
@@ -298,7 +301,9 @@ export class BenchStore {
   /** 台被删了或库被关了：这个句柄从此不能再用，调用方重新取 */
   retire(): void { this.closed = true; }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private rpc(method: string, args: unknown[]): Promise<any> {
+  // 参数类型收紧成 BenchRpcMethod：工作线程只认 BENCH_METHODS 里的名字，而那张表与核心类的方法一一对应，
+  // 所以名字必须在核心类上真的有。之前是 string，漏登记只有运行到台库档那一步才 500（#1587 第 2 片踩过）。
+  private rpc(method: BenchRpcMethod, args: unknown[]): Promise<any> {
     if (this.closed) return Promise.reject(new BenchError('conflict', `台库 ${this.slug} 已经关闭，重新取一次再用`));
     return call(this.slug, method, args);
   }
