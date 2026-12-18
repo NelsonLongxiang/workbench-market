@@ -14,7 +14,7 @@
  */
 import type express from 'express';
 import type multer from 'multer';
-import { createReadStream, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HttpService } from '../http.ts';
 import { svc } from '../context.ts';
@@ -71,6 +71,11 @@ export interface AppDataDeps {
   upload: multer.Multer;
   fixFileName: (s: string) => string;
   appFileStoreCore: (slug: string, f: AppFileInput) => Promise<object>;
+  /**
+   * #1587：台文件取内容的唯一出口（ETag / Range / 下载热度都在它里面）。浏览器 GET 经它送文件，
+   * 这里只负责把自己的安全头和 inline/attachment 判定带过去。
+   */
+  sendStoredFile: (req: express.Request, res: express.Response, f: { abs: string; size: number; mime: string; name: string; sha256?: string; appFile?: { id: number; slug: string }; contentDisposition?: string; extraHeaders?: Record<string, string> }) => Promise<void>;
   adminGuard: (req: express.Request, res: express.Response) => boolean;
   bad: (msg: string) => never;
   read: AppDataReadDeps;
@@ -255,24 +260,24 @@ export function registerAppDataRoutes(app: HttpService, deps: AppDataDeps): void
     const id = rowIdParam(req.params.id); // #955：别的数字写法和不存在的号一样 404
     const row = id === null ? null : await svc<AppDataService>('appData').fileById(id, a.slug) as any;
     if (!row) throw new HttpError(404, `file not found: ${req.params.id}`);
-    const abs = join(dataDir, row.storage_path);
-    if (!existsSync(abs)) throw new HttpError(404, 'stored file missing on disk');
-    res.setHeader('content-type', row.mime || 'application/octet-stream');
-    res.setHeader('content-length', String(row.size));
     // 附件下载语义（原始文件名）——inline 由 mime 决定，避免 XSS：非白名单 mime 强制 attachment
     const inlineOk = /^(image\/(png|jpeg|webp|gif)|application\/pdf|text\/(plain|csv|markdown))$/.test(row.mime); // hotfix：effMime 未定义（#134 stash 舞连带残留）
     // #215 族修（属主实测「点下载变新标签页访问二进制」）：存储 mime 存错（xlsx 存 text/plain）时 inline 白名单误放——按扩展名强制 attachment
     // 仅二进制容器/归档扩展名强制 attachment（xlsx 存伪 mime 的 #215 防 XSS 线）；png/jpeg/webp/gif/pdf/csv 是 README 契约白名单 inline 面，不在此列
     const BIN_EXT = /\.(xlsx|xls|docx|doc|zip|rar|7z|gz|tar|7z|bz2|xz)$/i.test(row.original_name || '');
     const disp = (inlineOk && !BIN_EXT) ? 'inline' : 'attachment';
-    res.setHeader('content-disposition', `${disp}; filename*=UTF-8''${encodeURIComponent(row.original_name || 'file')}`);
-    res.setHeader('x-content-type-options', 'nosniff');
     // #266（A16/A21）：附件是这个台的业务数据——不进任何缓存，不随 Referer 外带下载地址（下载链接里可能带着查看凭证 wm_av）；
     // 就算 inline 打开也执行不了脚本、碰不到同源。图片要能直接在标签页里看（Firefox 的图片文档受 img-src 约束），所以留 img-src 'self'；
     // PDF 不加 sandbox：Chrome 的 PDF 阅读器在 sandbox 下打不开（整页被拦），PDF 本来也跑不了页面脚本
-    res.setHeader('cache-control', 'no-store');
-    res.setHeader('referrer-policy', 'no-referrer');
-    res.setHeader('content-security-policy', `default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'${row.mime === 'application/pdf' && disp === 'inline' ? '' : '; sandbox'}`);
-    createReadStream(abs).pipe(res);
+    // #1587：经 sendStoredFile 送出（强 ETag、单段 Range、下载热度都记在那唯一一处）。上面的安全头一条不少地带过去。
+    await deps.sendStoredFile(req, res, {
+      abs: join(dataDir, row.storage_path), size: row.size, mime: row.mime || 'application/octet-stream', name: row.original_name,
+      appFile: { id: row.id, slug: a.slug }, noStore: true,
+      contentDisposition: `${disp}; filename*=UTF-8''${encodeURIComponent(row.original_name || 'file')}`,
+      extraHeaders: {
+        'referrer-policy': 'no-referrer',
+        'content-security-policy': `default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'${row.mime === 'application/pdf' && disp === 'inline' ? '' : '; sandbox'}`,
+      },
+    });
   }));
 }

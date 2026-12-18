@@ -1824,7 +1824,7 @@ const upload = multer({
 });
 
 
-registerAppDataRoutes(http, { getApp, submitAppData, pageLimit, pageBeforeId, appFilesQuota, APP_FILES_MAX, upload, fixFileName, appFileStoreCore,
+registerAppDataRoutes(http, { getApp, submitAppData, pageLimit, pageBeforeId, appFilesQuota, APP_FILES_MAX, upload, fixFileName, appFileStoreCore, sendStoredFile,
   issueDlTicket: (a, fileId, maxUses) => {
     const out = appDlTickets.issue({ slug: a.slug, appId: a.id, appCreatedAt: a.created_at, fileId, maxUses });
     return { ticket: out.ticket, ref: out.ref, expires_at: out.expiresAt };
@@ -4512,8 +4512,18 @@ async function fileSha256(abs: string): Promise<string> {
   fileShaCache.set(key, hex);
   return hex;
 }
-/** 二进制下载：强 ETag = sha256、If-None-Match → 304、单段 Range（bytes=a-b / a- / -n）→ 206、越界 416；安全头同现有下载（attachment + nosniff） */
-async function sendStoredFile(req: express.Request, res: express.Response, f: { abs: string; size: number; mime: string; name: string; sha256?: string; onSha?: (sha: string) => void; noStore?: boolean }): Promise<void> {
+/** 二进制下载：强 ETag = sha256、If-None-Match → 304、单段 Range（bytes=a-b / a- / -n）→ 206、越界 416；安全头同现有下载（attachment + nosniff）
+ *  #1587：这是台文件取内容的唯一出口（浏览器 GET、MCP REST、下载票三条路都到这里）。给了 appFile 就在这里记一次下载——
+ *  只在真的要送内容时记：304、416、HEAD、空文件都不记。SOP run 文件不是台文件，不传 appFile。 */
+async function sendStoredFile(req: express.Request, res: express.Response, f: {
+  abs: string; size: number; mime: string; name: string; sha256?: string; onSha?: (sha: string) => void; noStore?: boolean;
+  /** 台文件：按这一对记下载热度（#1587）。省略 = 不是台文件，不记。 */
+  appFile?: { id: number; slug: string };
+  /** 浏览器下载按 mime 决定 inline/attachment（见 routes/app-data.ts）；默认 attachment。 */
+  contentDisposition?: string;
+  /** 调用方自己的安全头（CSP、referrer-policy 等），在既有头之后设置，不被这里覆盖掉。 */
+  extraHeaders?: Record<string, string>;
+}): Promise<void> {
   if (!existsSync(f.abs)) throw new HttpError(404, 'stored file missing on disk');
   const size = statSync(f.abs).size;
   // 入库时存了 sha256 就直接用；存量行（浏览器上传等未存的）算一次后经 onSha 回写
@@ -4521,12 +4531,13 @@ async function sendStoredFile(req: express.Request, res: express.Response, f: { 
   if (!sha) { sha = await fileSha256(f.abs); f.onSha?.(sha); }
   const etag = `"${sha}"`;
   res.setHeader('content-type', f.mime || 'application/octet-stream');
-  res.setHeader('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(f.name || 'file')}`);
+  res.setHeader('content-disposition', f.contentDisposition ?? `attachment; filename*=UTF-8''${encodeURIComponent(f.name || 'file')}`);
   res.setHeader('x-content-type-options', 'nosniff');
   res.setHeader('etag', etag);
   res.setHeader('x-content-sha256', sha);
   res.setHeader('accept-ranges', 'bytes');
   res.setHeader('cache-control', f.noStore ? 'no-store' : 'private, no-cache'); // 票的地址本身就是凭据，不进任何缓存
+  for (const [k, v] of Object.entries(f.extraHeaders ?? {})) res.setHeader(k, v);
   const inm = String(req.headers['if-none-match'] ?? '');
   if (inm && inm.split(',').map((x) => x.trim()).some((x) => x === etag || x === '*')) { res.status(304).end(); return; }
   let start = 0, end = size - 1;
@@ -4547,7 +4558,9 @@ async function sendStoredFile(req: express.Request, res: express.Response, f: { 
     }
   }
   res.setHeader('content-length', String(end - start + 1));
-  if (req.method === 'HEAD' || size === 0) { res.end(); return; }
+  if (req.method === 'HEAD') { res.end(); return; }
+  if (f.appFile) svc<AppDataService>('appData').fileMarkDownloaded(f.appFile.id, f.appFile.slug);
+  if (size === 0) { res.end(); return; }
   await pipeline(createReadStream(f.abs, { start, end }), res);
 }
 const restFileItem = (slug: string, r: any) => ({ ...r, url: `${MCP_REST_BASE}/apps/${slug}/files/${r.id}` });

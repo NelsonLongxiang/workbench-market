@@ -243,12 +243,39 @@ export class AppDataService extends Service {
   }
   async filePage(slug: string, beforeId: number, limit: number): Promise<Record<string, unknown>[]> {
     const store = await this.readStore(slug);
+    // #1587：下载热度两列只存主库（见 db.ts 加列处的说明）。台库分页取完后按 id 回主库补上，
+    // 两种存储模式下 app_files_list 都带这两个字段；一条 IN 查询，不逐行读写。
+    const withStats = async (rows: Record<string, unknown>[]): Promise<Record<string, unknown>[]> => {
+      const stats = await this.fileDownloadStats(slug, rows.map((r) => Number(r.id)));
+      return rows.map((r) => ({ ...r, last_download_at: stats.get(Number(r.id))?.last_download_at ?? '', download_count: stats.get(Number(r.id))?.download_count ?? 0 }));
+    };
     // 键的次序和主库那条 SELECT 一样（应答逐字节不变）
-    if (store) return (await store.appFilePage(beforeId, limit)).map((r) => ({ id: r.id, original_name: r.original_name, mime: r.mime, size: r.size, note: r.note, created_by: r.created_by, created_at: r.created_at }));
+    if (store) return withStats((await store.appFilePage(beforeId, limit)).map((r) => ({ id: r.id, original_name: r.original_name, mime: r.mime, size: r.size, note: r.note, created_by: r.created_by, created_at: r.created_at })));
     // #132 P0①③：列表返 note/created_by/created_at·软删行过滤
-    return (beforeId > 0
+    return withStats((beforeId > 0
       ? db.prepare("SELECT id, original_name, mime, size, note, created_by, created_at FROM app_files WHERE app_slug = ? AND deleted_at = '' AND id < ? ORDER BY id DESC LIMIT ?").all(slug, beforeId, limit)
-      : db.prepare("SELECT id, original_name, mime, size, note, created_by, created_at FROM app_files WHERE app_slug = ? AND deleted_at = '' ORDER BY id DESC LIMIT ?").all(slug, limit)) as Record<string, unknown>[];
+      : db.prepare("SELECT id, original_name, mime, size, note, created_by, created_at FROM app_files WHERE app_slug = ? AND deleted_at = '' ORDER BY id DESC LIMIT ?").all(slug, limit)) as Record<string, unknown>[]);
+  }
+  /** #1587：这些文件的下载热度（主库）。软删或不属于本台的 id 不在结果里；查不到的按「从未下载」处理。 */
+  private async fileDownloadStats(slug: string, ids: number[]): Promise<Map<number, { last_download_at: string; download_count: number }>> {
+    const out = new Map<number, { last_download_at: string; download_count: number }>();
+    if (ids.length === 0) return out;
+    const rows = db.prepare(`SELECT id, last_download_at, download_count FROM app_files WHERE app_slug = ? AND deleted_at = '' AND id IN (${ids.map(() => '?').join(',')})`).all(slug, ...ids) as { id: number; last_download_at: string; download_count: number }[];
+    for (const r of rows) out.set(Number(r.id), { last_download_at: r.last_download_at, download_count: Number(r.download_count) });
+    return out;
+  }
+  /**
+   * #1587：记一次下载。调用方（sendStoredFile）已经确定这次真的送出了文件内容：
+   * 304 / 416 / HEAD / 票无效都不记；Range 续传是各自独立的 HTTP 请求，每个返回内容的请求各记一次
+   * （「同一请求链只记一次」指的是一次请求内 sendStoredFile 只走到这里一次，不是跨请求去重——
+   * 跨请求没有可靠的链标识，按请求计数才不会漏记）。
+   * 原子自增，并发下载各 +1 不丢；时间由这里给，不在 SQL 里取。
+   * 失败只影响热度统计，不让已经送出去的下载报错。
+   */
+  fileMarkDownloaded(id: number, slug: string, now = new Date()): void {
+    try {
+      db.prepare("UPDATE app_files SET last_download_at = ?, download_count = download_count + 1 WHERE id = ? AND app_slug = ? AND deleted_at = ''").run(now.toISOString(), id, slug);
+    } catch { /* 热度统计是旁路：写不进去不影响下载 */ }
   }
   /** #193 F4：软删行不可见（下载、改 note、软删都 404） */
   async fileById(id: number, slug: string): Promise<AppFileRow | undefined> {
