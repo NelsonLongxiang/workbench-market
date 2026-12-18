@@ -1,13 +1,13 @@
 /** 驾驶舱两侧的块：左边「等你拍板」（「关注」给这个人的条目，照原型一行一条的紧凑行），
  *  右边「办理过程」（左边选中的那一条：上面是它的答法——全景同一张卡，下面是它挂的事项的时间线，和详情页同一个组件）和「事项」（最近变化的事项）。
  *  都读真接口；读不到、没登录、为空各有一句说法。 */
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Empty, Skeleton, Tag, Typography } from 'antd';
 import './attention-rows.css';
 import { adminActive, apiFetch, subscribeAdminToken } from '../../admin-token';
 import { answerChoices, groupCards, waited, workItemIdOf, type AttentionItem, type LogRow } from '../../attention-view';
-import { rowKey, rowTag, stillThere, TAG_COLOR } from '../../cockpit-attention';
+import { keepSelection, rowKey, rowTag, stepSelection, stillThere, TAG_COLOR } from '../../cockpit-attention';
 import { pageLink, fallbackPlace } from '../../page-paths';
 import { ATTENTION_CHANGED, getMyTeams, getRosterTeams, getTeams, getWorkItem } from '../../api';
 import { busyText, ledTeams, myStaff, sessionLoadedText, staffLink, type LedTeam, type StaffCard } from '../../ai-staff-view';
@@ -46,21 +46,48 @@ function useList<T>(url: string, pick: (body: unknown) => T[]): Load<T> {
  *  只列轮到你、能当场办的——件数和侧栏角标、全景同一个算法（groupCards 的 now，即 isMyDecision）。
  *  选中的那一条答完会从列表里消失：这时告诉页面「没选了」，右栏回到没选的样子。
  *  还没按这个驾驶舱筛：驾驶舱和事项之间没有关联字段，先列该你办的全部 */
-export function AttentionPane({ onCount, onPick, picked }: { onCount?: (n: number) => void; onPick?: (item: AttentionItem | null) => void; picked?: string | null }) {
+export function AttentionPane({ onCount, onPick, picked, autoNext = false, arrowKeys = false, scopeNote = true }: {
+  onCount?: (n: number) => void; onPick?: (item: AttentionItem | null) => void; picked?: string | null;
+  /** 选中的那一条办完、从列表里消失时自动选下一条（/attention 的「一次处理一条」）；不给时照旧回到没选 */
+  autoNext?: boolean;
+  /** 焦点在列表里时，上下键换条 */
+  arrowKeys?: boolean;
+  /** 列表上方那句「还没按这个驾驶舱筛」：驾驶舱以外用不上 */
+  scopeNote?: boolean;
+}) {
   const [tick, setTick] = useState(0);
   useEffect(() => { const on = () => setTick((n) => n + 1); window.addEventListener(ATTENTION_CHANGED, on); return () => window.removeEventListener(ATTENTION_CHANGED, on); }, []);
   const s = useList<AttentionItem>(`/api/attention?_=${tick}`, (b) => (Array.isArray((b as { items?: unknown }).items) ? (b as { items: AttentionItem[] }).items : []));
   const admin = useSyncExternalStore(subscribeAdminToken, adminActive);
   const rows = s.state === 'ok' ? groupCards(s.rows, (x) => answerChoices(admin, x)).now : [];
   useEffect(() => { if (s.state === 'ok') onCount?.(rows.length); }, [s, rows.length, onCount]);
+  const keys = rows.map(rowKey);
+  const prevKeys = useRef<string[]>([]);
+  const listRef = useRef<HTMLDivElement>(null);
   const gone = s.state === 'ok' && picked != null && !stillThere(picked, rows);
-  useEffect(() => { if (gone) onPick?.(null); }, [gone, onPick]);
+  useEffect(() => {
+    if (!gone) return;
+    const next = autoNext ? keepSelection(prevKeys.current, keys, picked ?? null) : null;
+    onPick?.(next === null ? null : rows.find((r) => rowKey(r) === next) ?? null);
+  // keys、rows 是这一次读到的列表，只在选中的那条不在了时动
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gone, onPick, autoNext]);
+  // 记下这一次的列表；写在上面那个 effect 之后，它拿到的才是上一次的列表
+  useEffect(() => { if (s.state === 'ok') prevKeys.current = keys; });
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!arrowKeys || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+    const next = stepSelection(keys, picked ?? null, e.key === 'ArrowDown' ? 1 : -1);
+    if (next === null) return;
+    e.preventDefault();
+    onPick?.(rows.find((r) => rowKey(r) === next) ?? null);
+    listRef.current?.querySelector<HTMLButtonElement>(`[data-key="${CSS.escape(next)}"]`)?.focus();
+  };
   if (s.state === 'loading') return <div className="wm-ck-pad"><Skeleton active paragraph={{ rows: 3 }} /></div>;
   if (s.state === 'error') return <div className="wm-ck-pad"><Typography.Text type="secondary">{sayError(s.status, '等你拍板的事')}</Typography.Text></div>;
   if (!rows.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有要你拍板的事" />;
-  return <div className="wm-ck-rows" data-testid="ck-attention" role="list">
+  return <div className="wm-ck-rows" data-testid="ck-attention" role="list" ref={listRef} onKeyDown={onKeyDown}>
     {/* 驾驶舱和事项之间还没有关联字段，列的是该你办的全部（协调：标题下写明，别让人以为只是这个驾驶舱的） */}
-    <Typography.Text type="secondary" className="wm-caption wm-ck-rows-scope" data-testid="ck-attention-scope">列的是该你办的全部，还没按这个驾驶舱筛</Typography.Text>
+    {scopeNote && <Typography.Text type="secondary" className="wm-caption wm-ck-rows-scope" data-testid="ck-attention-scope">列的是该你办的全部，还没按这个驾驶舱筛</Typography.Text>}
     {rows.map((a) => {
       const k = rowKey(a);
       const asker = a.category === 'ask' ? waitingLabel(a.waiting_for, { people: [a.creator ?? {}], name: a.waiting_for_name }) : '';
