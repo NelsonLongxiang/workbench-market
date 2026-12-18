@@ -33,7 +33,7 @@
 | 激活 | `POST …/:id/activate` | 同上 | 同上；目标判据须已复核 | `{ version }` |
 | 台绑定 | `PUT /api/bench-views/:bench/reports/:dimension/binding` | `bench-store.report-bind` · write | 管理层；台所在领域有写授予的人 | `{ base, slots }` |
 
-出处：[认人](../server/src/routes/report-dimensions.ts#L79-L97)、[四项路由](../server/src/routes/report-dimensions.ts#L136-L189)、[只认启用的人](../server/src/services/report-dimension.ts#L147)、[复核](../server/src/services/report-dimension.ts#L251)、[激活](../server/src/services/report-dimension.ts#L289)、[台绑定路由](../server/src/routes/bench-views.ts#L326-L327)与[入参](../server/src/services/bench-report.ts#L93-L107)、[动作表](report-step1.md#L159-L176)。
+出处：[认人](../server/src/routes/report-dimensions.ts#L79-L97)、[四项路由](../server/src/routes/report-dimensions.ts#L136-L189)、[只认启用的人](../server/src/services/report-dimension.ts#L147)、[复核](../server/src/services/report-dimension.ts#L251)、[激活](../server/src/services/report-dimension.ts#L289)、[台绑定路由](../server/src/routes/bench-views.ts#L326-L327)与[入参](../server/src/services/bench-report.ts#L93-L107)、[动作表](report-step1.md#1-动作)。
 
 和渐进披露相关的现状：
 
@@ -59,7 +59,7 @@
 `access_info` 按能力名取一项时，给：
 - `op` 的取值和每个 `op` 的入参表（第四节）；
 - 出错码和「被拒时怎么办」；
-- 能力说明所在的技能名：内置技能 `wm-report-governance`（随本仓 `skills/` 发，经技能市场按需读，[第 16 篇第七节之一](productization/16-progressive-capability-access.md#L145)）。现有的 `wm-capability-access` 只加一句指向它，不展开。
+- 能力说明所在的技能名：内置技能 `wm-report-governance`（随本仓 `skills/` 发，经技能市场按需读，[第 16 篇第七节之一](productization/16-progressive-capability-access.md#七之一内置技能属主-11-18)）。现有的 `wm-capability-access` 只加一句指向它，不展开。
 
 报告治理是市场本体的能力，不是私域，所以说明进本仓；仍按第 16 篇第六节当数据处理、限长、去控制字符。
 
