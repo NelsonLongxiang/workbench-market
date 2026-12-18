@@ -3,7 +3,7 @@
  *  数据形状照生命周期只读接口（/api/lifecycle/stages、objects）；全是合成值。 */
 import { cleanWho, seatLabel, teamLabel, waitingLabel } from '../web/src/people.ts';
 import { SEAT_ASKS_MORE, answerChoices, decideCount, groupCards, isMine, isStuck, seatAsksMore, stuckLabel, stuckTotal } from '../web/src/attention-view.ts';
-import { cardWording, splitAskTitle, buildRows, splitRows, daysLabel, filterAttention, greeting, objectLabel, panoramaType, stageColumns, summaryLine, decideLine, toggleFocus } from '../web/src/home-view.ts';
+import { cardWording, splitAskTitle, buildRows, splitRows, daysLabel, filterAttention, greeting, objectLabel, panoramaType, stageColumns, summaryLine, decideLine, toggleFocus, decideFailed, failedLine, DECIDE_SIGNED_OUT } from '../web/src/home-view.ts';
 import { historicalLifecycleSnapshot, lifecycleAttemptText, lifecycleRetryAt, lifecycleRetryLabel, readHomepageLines, readLifecycleBoard } from '../web/src/lifecycle-view.ts';
 
 let pass = 0, fail = 0;
@@ -253,5 +253,17 @@ ok('F1 未知或无权时不渲染任何之前的历史', ['unknown', 'login', '
       && !by(viewAs({ kind: 'unavailable', requestId: 'x' }, true), 'lifecycle-code'));
 }
 
+// 「关注」读不到（docs/attention-first-pass.md P1）：不说「没有要你拍板的」，读到过就带上多久以前
+{
+  const T = Date.parse('2026-12-18T12:00:00Z');
+  ok('读不到：没读到过只说读不到；刚读到过写「刚才」，过了几分钟写几分钟前；都不说「没有」',
+    decideFailed(null, T) === '等你拍板的事这会儿读不到。' && decideFailed(T - 20_000, T) === '等你拍板的事这会儿读不到（上次读到是刚才）。'
+    && decideFailed(T - 5 * 60_000 - 1, T) === '等你拍板的事这会儿读不到（上次读到是 5 分钟前）。'
+    && ![decideFailed(null, T), decideFailed(T, T)].some((t) => t.includes('没有')));
+  const rows = buildRows(pd, [obj('a', 'st_1')], []);
+  ok('读不到的总结句：表读到了照样说几条线在走；没登录不说「没有」',
+    failedLine(rows, null, T) === '公司现在有 1 条线在走，等你拍板的事这会儿读不到。' && failedLine(null, null, T) === '等你拍板的事这会儿读不到。'
+    && !DECIDE_SIGNED_OUT.includes('没有'), failedLine(rows, null, T));
+}
 console.log(`\nhome-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

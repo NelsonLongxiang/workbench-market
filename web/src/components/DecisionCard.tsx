@@ -16,7 +16,7 @@ import type { DecisionActionConfirmParams } from './DecisionActionConfirmDialog'
 import RememberFields from './RememberFields';
 import HostDecisionConfirm from './HostDecisionConfirm';
 import { REMEMBER_LABEL, answeredWithRemember, defaultsOf, rememberLaterResult, rememberPayload, rememberProblem, type RememberDefaults, type Visibility } from '../remember-view';
-import { answerChoices, answerLabel, confirmButtonText, answerRoute, answerViaOf, viaInputLabel, viaTakesRemember, workItemIdOf, viaBody, viaError, viaInput, viaPath, waited, type AttentionItem, isStuck, stuckLabel } from '../attention-view';
+import { answerChoices, answerLabel, confirmButtonText, answerRoute, answerViaOf, viaInputLabel, viaTakesRemember, workItemIdOf, viaBody, viaInput, viaPath, answerFailure, waited, type AttentionItem, isStuck, stuckLabel } from '../attention-view';
 import { cardWording, splitAskTitle } from '../home-view';
 import { seatLabel, teamLabel, waitingLabel } from '../people';
 import { fallbackPlace, pageLink } from '../page-paths';
@@ -53,6 +53,12 @@ async function loadDetail(id: string): Promise<Detail | null> {
 }
 
 /** more：卡片底下要不要放「看详情 / 去处理 →」（驾驶舱右栏顶上已经有一个，那里传 false；缺省放） */
+/** 答复没办成：给人看的话照 answerFailure（服务端的句子照说，代号不露），带上要不要重读列表 */
+function answerError(status: number, body: unknown): Error & { reload: boolean } {
+  const f = answerFailure(status, body);
+  return Object.assign(new Error(f.text), { reload: f.reload });
+}
+
 export default function DecisionCard({ item, admin, onDone, more = true }: { item: AttentionItem; admin: boolean; onDone: () => void; more?: boolean }) {
   const { message } = App.useApp();
   const choices = answerChoices(admin, item);
@@ -146,7 +152,7 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
         const r = await apiFetch(viaPath(via, answer), { method: via.method, body: JSON.stringify({ ...viaBody(via, answer, String(Object.values(input)[0] ?? '')), ...(later ? { remember: later } : {}) }) });
         const vb = await r.json().catch(() => null);
         if (later && r.status === 400 && vb?.error === 'remember_invalid') throw Error('没办成：「记成经验」那几项填得不对，看一下再交');
-        if (!r.ok) throw Error(viaError(r.status, vb));
+        if (!r.ok) throw answerError(r.status, vb);
         if (gc) doneText = grantDoneText(vb);
         if (later) {
           const m = answeredWithRemember(vb?.remember);
@@ -162,18 +168,18 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
         const r = await apiFetch(`/api/work-items/${encodeURIComponent(wid)}/asks/${encodeURIComponent(detail.askId)}/answer`, { method: 'POST', body: JSON.stringify(choice && input.text === choice ? { answer: choice } : { text: input.text ?? '' }) });
         const body = await r.json().catch(() => ({}));
         if (r.status === 401) throw Error('请先登录');
-        if (!r.ok) throw Error(body?.message || body?.result?.message || body?.result?.error || body?.error || '没办成');
+        if (!r.ok) throw answerError(r.status, body);
       } else if (route === 'creator') {
         const { status, body } = await postCreatorDecision(item.source_id, answer, String(input.reason ?? ''));
         if (status === 401) throw Error('请先登录');
-        if (status < 200 || status >= 300) throw Error(body?.message || body?.result?.message || body?.result?.error || body?.error || '没办成');
+        if (status < 200 || status >= 300) throw answerError(status, body);
       } else {
         const remember = later;
         const r = await apiFetch('/api/attention/answer', { method: 'POST', body: JSON.stringify({ source: item.source, source_id: item.source_id, answer, input, ...(remember ? { remember } : {}) }) });
         const body = await r.json().catch(() => ({}));
         // remember 不合格时整个答复回 400 remember_invalid、答复没生效：说经验那几项不对（服务端那句带字段名，不原样给人看）
         if (r.status === 400 && body?.error === 'remember_invalid') throw Error('没办成：「记成经验」那几项填得不对，看一下再交');
-        if (!r.ok) throw Error(body?.message || body?.result?.message || body?.result?.error || body?.error || '没办成');
+        if (!r.ok) throw answerError(r.status, body);
         // 答复办完了；经验记没记上另说一句，不拖住答复（统筹 11-14）
         if (remember) {
           const m = answeredWithRemember(body?.remember);
@@ -192,7 +198,11 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
       } else void message.success(doneText);
       setOpen(null); setText(''); setChoice('');
       attentionChanged(); onDone();
-    } catch (e) { void message.error(e instanceof Error ? e.message : '没办成'); }
+    } catch (e) {
+      void message.error(e instanceof Error ? e.message : '没办成');
+      // 别处已经办过（409）或这一条已经不在了（404）：重读，让过时的卡自己消失（docs/attention-first-pass.md P5）
+      if ((e as { reload?: unknown } | null)?.reload === true) attentionChanged();
+    }
     finally {
       busyRef.current = false;
       setBusy(false);

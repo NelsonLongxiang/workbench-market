@@ -4,6 +4,8 @@ import {
   STALE_UNASSIGNED_SOP_DAYS,
   STALE_UNASSIGNED_SOP_MS,
   attentionSourceWarnings,
+  answerFailure,
+  attentionReadState,
   answerChoices,
   answerRoute,
   byWaited,
@@ -86,6 +88,35 @@ ok('建立人（非管理员）能答自己事项上的席位提问，走事项�
     split.stale.map((x) => x.source_id).join(',') === 'market:run-1,market:run-2'
     && split.active.map((x) => x.source_id).join(',') === 'market:run-5,market:run-3,market:run-4,market:run-6',
     JSON.stringify({ stale: split.stale.map((x) => x.source_id), active: split.active.map((x) => x.source_id) }));
+}
+// 读成什么样（docs/attention-first-pass.md P1）：只有读到完整清单才算 ok；身份服务连不上、没登录、其余读不到分开
+ok('读成什么样：200 且正文读得懂才算读到；身份服务连不上、401、5xx、断网、正文读不懂各归各的',
+  attentionReadState({ status: 200, readable: true, identityDown: false }) === 'ok'
+  && attentionReadState({ status: 502, readable: false, identityDown: true }) === 'down'
+  && attentionReadState({ status: 401, readable: false, identityDown: false }) === 'signed-out'
+  && attentionReadState({ status: 500, readable: false, identityDown: false }) === 'failed'
+  && attentionReadState({ status: 502, readable: false, identityDown: false }) === 'failed'
+  && attentionReadState({ status: 0, readable: false, identityDown: false }) === 'failed'
+  && attentionReadState({ status: 200, readable: false, identityDown: false }) === 'failed');
+// 答复没办成（P4、P5）：服务端的句子照说；409、条目已不在要重读；代号不露
+{
+  const conflict = answerFailure(409, { error: 'conflict', message: '这条已经有人定过了' });
+  const conflictBare = answerFailure(409, { error: 'conflict' });
+  const gone = answerFailure(404, { error: 'attention_item_not_found' });
+  const otherNotFound = answerFailure(404, { error: 'work_item_not_found' });
+  const bareCode = answerFailure(500, { error: 'internal' });
+  const sentence = answerFailure(400, { error: '理由不能为空' });
+  const nested = answerFailure(400, { result: { message: '这一步要先写理由' } });
+  ok('答复没办成：409 照服务端的话说并重读，没话时说已经有人办过',
+    conflict.text === '这条已经有人定过了' && conflict.reload && conflictBare.text === '这一条已经有人办过了，列表已刷新。' && conflictBare.reload,
+    JSON.stringify({ conflict, conflictBare }));
+  ok('答复没办成：条目已不在说人话并重读，别的 404 不重读、不露代号',
+    gone.text === '这一条已经不在等你拍板里了，列表已刷新。' && gone.reload && !otherNotFound.reload && otherNotFound.text === '没办成',
+    JSON.stringify({ gone, otherNotFound }));
+  ok('答复没办成：代号不原样给人看，写成句子的 error 和 result.message 照说；401、403 按状态说',
+    bareCode.text === '没办成' && !bareCode.reload && sentence.text === '理由不能为空' && nested.text === '这一步要先写理由'
+    && answerFailure(401, null).text === '请先登录' && answerFailure(403, {}).text === '你没有权限办这一条',
+    JSON.stringify({ bareCode, sentence, nested }));
 }
 console.log(`\nattention-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

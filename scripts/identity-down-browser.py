@@ -108,15 +108,38 @@ with sync_playwright() as p:
     banner.get_by_role('button', name='现在重试').click()
     banner.wait_for(state='hidden', timeout=3000)
     # 别的 502、401 不进这个状态
-    other = lambda r: r.fulfill(status=502, content_type='application/json', body=json.dumps({'error': 'upstream_failed'}))
+    other_hits = []
+    def other(r):
+        other_hits.append(1)
+        r.fulfill(status=502, content_type='application/json', body=json.dumps({'error': 'upstream_failed'}))
     ctx.route('**/api/attention', other)
     reload_after_attention(pg)
     check('别的 502（error 不是这个代号）不挂提示、角标不写暂时取不到', banner.count() == 0 and pg.locator('[data-testid=home-decide-down]').count() == 0)
+    # 读不到（#1588 T4 片 1，docs/attention-first-pass.md P1）：不显示成 0 或「没有」，写清读不到、给重试；角标是中性的「—」，和身份服务连不上分开标
+    soft(lambda: pg.wait_for_selector('[data-testid=home-decide-failed]'))
+    nb = pg.locator('[data-testid=nav-pending]')
+    hs = pg.locator('[data-testid=home-summary]').inner_text()
+    failed_box = ' '.join(pg.locator('[data-testid=home-decide-failed]').all_inner_texts())
+    check('别的 502：全景写读不到、给重试，件数写暂时取不到，不写「没有要你拍板的」；角标是中性的「—」（data-state=failed）',
+          '这会儿读不到' in failed_box and '这会儿读不到' in hs
+          and pg.locator('[data-testid=home-decide-n]').inner_text().strip() == '暂时取不到' and pg.get_by_text('眼下没有要你拍板的').count() == 0
+          and nb.count() == 1 and nb.get_attribute('data-state') == 'failed' and nb.inner_text().strip() == '—', (hs, failed_box, nb.count()))
+    n_before = len(other_hits)
+    if pg.locator('[data-testid=home-decide-retry]').count(): pg.locator('[data-testid=home-decide-retry]').click()
+    until(pg, lambda: len(other_hits) > n_before, timeout=5000)
+    check('读不到时点「重试」：重新去读', len(other_hits) > n_before, (n_before, len(other_hits)))
+    pg.goto(M + '/attention'); soft(lambda: pg.wait_for_selector('[data-testid=attention-retry]'))
+    a_sum = pg.locator('[data-testid=attention-summary]').inner_text()
+    check('/attention 读不到：写读不到、给重试，不出筛选、不说「没有」', '这会儿读不到' in a_sum and pg.locator('[data-testid=attention-retry]').count() == 1 and pg.locator('[data-testid=attention-filter]').count() == 0
+          and pg.get_by_text('眼下没有要你拍板的').count() == 0, a_sum)
+    pg.goto(M + '/'); pg.wait_for_selector('[data-testid=home-summary]')
     ctx.unroute('**/api/attention', other)
     unauth = lambda r: r.fulfill(status=401, content_type='application/json', body=json.dumps({'error': 'work_items_auth_required'}))
     ctx.route('**/api/attention', unauth)
     reload_after_attention(pg)
     check('401 不进这个状态（照旧按没登录处理）', banner.count() == 0 and pg.locator('[data-testid=home-decide-down]').count() == 0)
+    check('401：全景写请先登录，不写「没有要你拍板的」，侧栏不出角标', pg.locator('[data-testid=home-decide-signed-out]').count() == 1
+          and pg.get_by_text('眼下没有要你拍板的').count() == 0 and pg.locator('[data-testid=nav-pending]').count() == 0)
     ctx.close()
     # 生命周期状态与身份服务分开：两个公开页面共用同一组状态语义。
     ctx = b.new_context()

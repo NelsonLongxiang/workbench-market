@@ -10,11 +10,11 @@ import WmPage from '../components/WmPage';
 import DecisionCard from '../components/DecisionCard';
 import ArrangeDrawer from '../components/ArrangeDrawer';
 import { adminActive, subscribeAdminToken } from '../admin-token';
-import { ATTENTION_CHANGED, getAttention, getAuthMe } from '../api';
+import { ATTENTION_CHANGED, attentionChanged, getAttention, getAuthMe, lastAttentionOkAt } from '../api';
 import { LifecycleStatus, useLifecycleData } from '../components/LifecycleStatus';
 import { readHomepageLines } from '../lifecycle-view';
-import { PARTIAL_ATTENTION_EMPTY, SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, groupCards, splitElsewhereStale, stuckTotal, type AttentionItem } from '../attention-view';
-import { buildRows, splitRows, daysLabel, filterAttention, greeting, stageColumns, summaryLine, decideLine, downLine, DECIDE_DOWN, toggleFocus, type Focus } from '../home-view';
+import { PARTIAL_ATTENTION_EMPTY, SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, attentionReadState, groupCards, splitElsewhereStale, stuckTotal, type AttentionItem } from '../attention-view';
+import { buildRows, splitRows, daysLabel, filterAttention, greeting, stageColumns, summaryLine, decideLine, downLine, failedLine, decideFailed, DECIDE_DOWN, DECIDE_SIGNED_OUT, toggleFocus, type Focus } from '../home-view';
 
 export default function Home() {
   const admin = useSyncExternalStore(subscribeAdminToken, adminActive);
@@ -26,6 +26,10 @@ export default function Home() {
   const [attention, setAttention] = useState<AttentionItem[]>([]);
   /** 身份服务连不上：等你拍板的事取不到，不能当成「没有」 */
   const [attDown, setAttDown] = useState(false);
+  /** 「关注」读不到（断网、5xx、正文读不懂）：不显示成 0 或「没有」，写清读不到、给重试（docs/attention-first-pass.md P1） */
+  const [attFailed, setAttFailed] = useState(false);
+  /** 「关注」回 401：没登录，不说「没有要你拍板的」 */
+  const [signedOut, setSignedOut] = useState(false);
   /** 停太久的一共几件（服务端的 counts.stuck_count） */
   const [stuckCount, setStuckCount] = useState<number | null>(null);
   const [more, setMore] = useState(false);
@@ -37,12 +41,15 @@ export default function Home() {
 
   const loadAttention = useCallback(async () => {
     const r = await getAttention();
-    setAttDown(r.identityDown);
+    const state = attentionReadState(r);
+    setAttDown(state === 'down');
+    setAttFailed(state === 'failed');
+    setSignedOut(state === 'signed-out');
     setStuckCount(r.stuckCount);
     setMore(r.seatAsksMore);
     setSourceWarnings(r.sourceWarnings);
     setAttLoaded(true);
-    setAttention(r.status >= 200 && r.status < 300 ? r.items as AttentionItem[] : []);
+    setAttention(state === 'ok' ? r.items as AttentionItem[] : []);
   }, []);
   // 别处（侧栏、卡片）办完一件也跟着刷新
   useEffect(() => {
@@ -72,7 +79,7 @@ export default function Home() {
     <div className="wm-home">
       <h1 className="wm-home-hi" data-testid="home-greeting">{greeting(new Date().getHours(), name)}</h1>
       <Typography.Paragraph type="secondary" className="wm-home-sum" data-testid="home-summary" aria-busy={!attLoaded}>
-        {!attLoaded ? null : attDown ? downLine(current ? rows : null) : sourceWarnings.length > 0 && attention.length === 0 ? PARTIAL_ATTENTION_EMPTY : current ? summaryLine(rows, all.now.length, allElsewhere.active.length, all.proxy.length, stuckN, allElsewhere.stale.length) : decideLine(all.now.length, allElsewhere.active.length, false, all.proxy.length, stuckN, allElsewhere.stale.length)}
+        {!attLoaded ? null : attDown ? downLine(current ? rows : null) : attFailed ? failedLine(current ? rows : null, lastAttentionOkAt()) : signedOut ? DECIDE_SIGNED_OUT : sourceWarnings.length > 0 && attention.length === 0 ? PARTIAL_ATTENTION_EMPTY : current ? summaryLine(rows, all.now.length, allElsewhere.active.length, all.proxy.length, stuckN, allElsewhere.stale.length) : decideLine(all.now.length, allElsewhere.active.length, false, all.proxy.length, stuckN, allElsewhere.stale.length)}
       </Typography.Paragraph>
       {sourceWarnings.length > 0 && <Typography.Paragraph role="status" type="warning" data-testid="home-attention-degraded">{sourceWarnings.join('，')}。</Typography.Paragraph>}
       {attLoaded && !attDown && more && <Typography.Paragraph type="secondary" className="wm-caption" data-testid="home-more">{SEAT_ASKS_MORE}</Typography.Paragraph>}
@@ -110,7 +117,7 @@ export default function Home() {
       </>}
 
       <div className="wm-sec-h">
-        <h3>等你拍板</h3><span className="wm-sec-n" data-testid="home-decide-n">{attDown ? '暂时取不到' : now.length}</span>
+        <h3>等你拍板</h3><span className="wm-sec-n" data-testid="home-decide-n">{attDown || attFailed ? '暂时取不到' : signedOut ? '—' : now.length}</span>
         {visibleFocus && <Typography.Text type="secondary" className="wm-caption">只看 {focusRow?.label ?? visibleFocus.object} · {focusStage?.name ?? visibleFocus.stage}（<button type="button" className="wm-link-btn" onClick={() => setFocus(null)}>看全部</button> · <button type="button" className="wm-link-btn" onClick={() => setArrange(true)}>就这一步安排一件事</button>）</Typography.Text>}
         <Link to="/attention" className="wm-sec-more">全部 →</Link>
       </div>
@@ -119,6 +126,11 @@ export default function Home() {
         : attDown
         // 不用空态的图（那是「没有」的意思），写清是取不到
         ? <div className="wm-home-box wm-home-down" data-testid="home-decide-down"><DisconnectOutlined /><span>{DECIDE_DOWN}</span></div>
+        : attFailed
+        // 读不到也不用空态的图：写清读不到、上次读到是什么时候，给重试（重试会让侧栏角标和本页一起重读）
+        ? <div className="wm-home-box wm-home-down" data-testid="home-decide-failed"><DisconnectOutlined /><span>{decideFailed(lastAttentionOkAt())}</span><Button size="small" onClick={() => attentionChanged()} data-testid="home-decide-retry">重试</Button></div>
+        : signedOut
+        ? <div className="wm-home-box" data-testid="home-decide-signed-out">{DECIDE_SIGNED_OUT}</div>
         : cards.length === 0
         ? <div className="wm-home-box"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sourceWarnings.length ? PARTIAL_ATTENTION_EMPTY : focus ? '这一步没有要你拍板的。' : '眼下没有要你拍板的。'} /></div>
         : <>
