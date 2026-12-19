@@ -1,6 +1,6 @@
-/** 由 scripts/gen-design-tokens.mjs 从 DESIGN.md v1.2.0 生成，勿手改；改 token 请改 DESIGN.md 后重新生成。 */
+/** 由 scripts/gen-design-tokens.mjs 从 DESIGN.md v1.3.0 生成，勿手改；改 token 请改 DESIGN.md 后重新生成。 */
 export const DESIGN_TOKENS = {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "colors": {
     "primary": "#007466",
     "primary-hover": "#005D53",
@@ -14,6 +14,8 @@ export const DESIGN_TOKENS = {
     "border": "#DCE5EA",
     "border-strong": "#CBD8E0",
     "focus": "#1379B8",
+    "table-header-bg": "#F7F9FB",
+    "row-hover": "#F6F9FB",
     "success": "#076F60",
     "success-text": "#076F60",
     "success-bg": "#E4F6EF",
@@ -25,6 +27,8 @@ export const DESIGN_TOKENS = {
     "danger-bg": "#FDEDEA",
     "info": "#325DA3",
     "info-bg": "#EAF1FE",
+    "neutral": "#52637C",
+    "neutral-bg": "#ECF1F7",
     "nav-bg": "#FFFFFF",
     "nav-text": "#576B80",
     "nav-text-active": "#007466",

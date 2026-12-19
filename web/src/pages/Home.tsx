@@ -75,9 +75,10 @@ export default function Home() {
   const focusRow = visibleFocus ? rows.find((r) => r.id === visibleFocus.object) : null;
   const focusStage = visibleFocus ? cols.find((c) => c.code === visibleFocus.stage) : null;
 
-  return <WmPage extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => setArrange(true)} data-testid="arrange-open">安排一件事</Button>}>
+  // 模板的页头是「页面名 + 一句说明」：问候语放在「全景」下面那行说明里，不再另起一个更大的一级标题（1.3.0）
+  return <WmPage subTitle={<span data-testid="home-greeting">{greeting(new Date().getHours(), name)}</span>}
+    extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => setArrange(true)} data-testid="arrange-open">安排一件事</Button>}>
     <div className="wm-home">
-      <h1 className="wm-home-hi" data-testid="home-greeting">{greeting(new Date().getHours(), name)}</h1>
       <Typography.Paragraph type="secondary" className="wm-home-sum" data-testid="home-summary" aria-busy={!attLoaded}>
         {!attLoaded ? null : attDown ? downLine(current ? rows : null) : attFailed ? failedLine(current ? rows : null, lastAttentionOkAt()) : signedOut ? DECIDE_SIGNED_OUT : sourceWarnings.length > 0 && attention.length === 0 ? PARTIAL_ATTENTION_EMPTY : current ? summaryLine(rows, all.now.length, allElsewhere.active.length, all.proxy.length, stuckN, allElsewhere.stale.length) : decideLine(all.now.length, allElsewhere.active.length, false, all.proxy.length, stuckN, allElsewhere.stale.length)}
       </Typography.Paragraph>

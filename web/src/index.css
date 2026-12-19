@@ -19,6 +19,11 @@ body {
 :focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
 body .ant-btn:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: -3px; }
 body .ant-tag { font-weight: var(--wm-font-weight-caption-strong); }
+/* 1.3.0 组件跟模板：状态标签不画边框（模板 .status 只靠底色），左右留 8px；表头 12px 常规字重（模板 .columns）；
+   卡片带 elevation 1 的极淡阴影（模板 .box），可悬停的卡片照旧用自己的悬停阴影 */
+body .ant-tag { border-color: transparent; padding-inline: var(--wm-space-2); }
+body .ant-table-wrapper .ant-table-thead > tr > th { font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-caption); }
+body .ant-card:not(.ant-card-hoverable) { box-shadow: var(--wm-shadow-1); }
 
 .wm-num {
   font-variant-numeric: tabular-nums;
@@ -825,7 +830,6 @@ body { background: var(--wm-color-page); }
 
 /* ---------- 全景首页（原型 #/home）---------- */
 .wm-ml-1 { margin-left: var(--wm-space-1); }
-.wm-home-hi { margin: 0; font-size: var(--wm-font-size-display); line-height: var(--wm-line-height-display); font-weight: var(--wm-font-weight-display); color: var(--wm-color-text); }
 .wm-home-sum { margin: var(--wm-space-1) 0 var(--wm-space-6) !important; }
 .wm-home-box { border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); padding: var(--wm-space-6); background: var(--wm-color-surface); }
 .wm-grid { display: grid; border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); overflow: hidden; background: var(--wm-color-surface); margin-bottom: var(--wm-space-2); }

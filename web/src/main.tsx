@@ -73,7 +73,12 @@ if (framedByMarket(window as unknown as Parameters<typeof framedByMarket>[0])) {
             components: {
               // 状态标签（tag-success / tag-warning / tag-danger）：antd 的标签拿主值写字，琥珀色写字对比度不够（DESIGN.md：warning 不写字）；
               // 标签里改用 *-text 写字，底色照上面的 *-bg
-              Tag: { colorSuccess: T.colors['success-text'], colorWarning: T.colors['warning-text'], colorError: T.colors['danger-text'] },
+              // 不分状态的灰标签照模板「全部」那档（1.3.0）：neutral 写字、neutral-bg 作底
+              Tag: { colorSuccess: T.colors['success-text'], colorWarning: T.colors['warning-text'], colorError: T.colors['danger-text'], defaultBg: T.colors['neutral-bg'], defaultColor: T.colors.neutral },
+              // 清单照模板（1.3.0）：表头浅灰底、次要色写字、表头之间不画竖线；行悬停浅灰；选中行浅青绿
+              Table: { headerBg: T.colors['table-header-bg'], headerColor: T.colors['text-secondary'], headerSplitColor: 'transparent', rowHoverBg: T.colors['row-hover'], rowSelectedBg: T.colors['primary-subtle'], rowSelectedHoverBg: T.colors['primary-subtle'] },
+              // 卡片照模板的面板（1.3.0）：表头 52 高，标题 16px
+              Card: { headerHeight: 52, headerFontSize: parseInt(T.typography.subtitle.fontSize, 10) },
               // 按钮照模板：13px 加粗、不带投影
               Button: { contentFontSize: parseInt(T.typography.control.fontSize, 10), fontWeight: T.typography.control.fontWeight, primaryShadow: 'none', defaultShadow: 'none', dangerShadow: 'none' },
             },

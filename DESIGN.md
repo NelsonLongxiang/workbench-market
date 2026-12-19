@@ -1,6 +1,6 @@
 ---
 name: workbench-market
-version: 1.2.0
+version: 1.3.0
 description: 工作台 design token 标准——市场前端、SOP 执行页与自产台共用的唯一事实源（仅浅色）；1.1.0 起取值跟 PM-OA 项目模板
 colors:
   # 品牌（1.1.0 起跟 PM-OA 项目模板：青绿主色、石板蓝灰正文，属主 2026-12-19）
@@ -18,6 +18,9 @@ colors:
   border: "#DCE5EA"           # 默认分隔线/卡片边
   border-strong: "#CBD8E0"    # 输入框边、次要按钮边（非文字，仅作线）
   focus: "#1379B8"            # 键盘焦点框，3px 实线；白底 4.71:1（非文字）
+  # 清单（1.3.0 起跟模板的 .columns 与 .item）
+  table-header-bg: "#F7F9FB"  # 表头底；text-secondary 其上 5.21:1
+  row-hover: "#F6F9FB"        # 行与汇总卡片悬停；text 其上 13.10:1、primary 其上 5.38:1
   # 状态（*-text 写字，*-bg 浅底条/标签，主值用于图标/边/实心按钮）：对应模板的已完成、要跟进、出错、待复核
   success: "#076F60"          # 实心按钮白字 6.08:1
   success-text: "#076F60"     # success-bg 其上 5.43:1
@@ -30,6 +33,8 @@ colors:
   danger-bg: "#FDEDEA"
   info: "#325DA3"             # 模板「待复核」：信息提示与图标；info-bg 其上 5.73:1
   info-bg: "#EAF1FE"
+  neutral: "#52637C"          # 模板「全部」：不分状态的灰标签写字；neutral-bg 其上 5.38:1、白底 6.11:1
+  neutral-bg: "#ECF1F7"
   # 页眉导航（属主 12-19 选外壳 B，照模板的白色页眉；选中项浅青绿底、青绿字）
   nav-bg: "{colors.surface}"
   nav-text: "{colors.text-secondary}"           # nav-bg（白）上 5.50:1
@@ -82,7 +87,7 @@ components:
   tag-danger:       { backgroundColor: "{colors.danger-bg}", textColor: "{colors.danger-text}", rounded: "{rounded.sm}", typography: "{typography.caption-strong}" }
 ---
 
-# 工作台 Design Token 标准（v1.2.0）
+# 工作台 Design Token 标准（v1.3.0）
 
 ## Overview
 
@@ -99,6 +104,8 @@ components:
 **1.1.0（属主 2026-12-19：「整体风格和样式都需要跟模版保持一致」）**：取值改跟 PM-OA 项目模板——青绿主色 `#007466`、石板蓝灰正文、`Segoe UI`／微软雅黑、卡片圆角 12、按钮和输入框 36 高、键盘焦点 3px 蓝框。只改值、新增几项 token（`primary-hover`、`focus`、`caption-strong`、`body-sm`、`control`、`spacing.5`），没有改名删名，所以仍是 1.x，自产台引用的 `tokens@1.css` 照常可用。外壳与页面版式（页眉、页面大标题、灰底上的白卡片、计数格、清单加详情）另按模板分步改，见 `docs/04-界面与交互设计.md`。
 
 **1.2.0（属主 2026-12-19 选外壳 B）**：外壳照模板改成顶部白色页眉，`nav-bg` 由引用 `page` 改为引用 `surface`（白）；`nav-text` 在白底上 5.50:1，选中字 5.69:1。只改这一项的取值，名字都不变。精确版本的 `tokens@1.1.0.css` 内容不能变，所以升版；`tokens@1.css` 照常可用。
+
+**1.3.0（属主 2026-12-19「整体风格和样式都需要跟模版保持一致」，组件第一片）**：清单与标签跟模板。新增四个模板色：`table-header-bg`、`row-hover`（模板的表头和悬停），`neutral`、`neutral-bg`（模板「全部」那档，用于不分状态的灰标签）。表头 12px 次要色，卡片表头 52 高、带 elevation 1 的极淡阴影，状态标签去边框。只加不改名。
 
 agent 经市场 MCP 工具 `design_standard` 直接读取本标准（`part=tokens` 取结构化 token，`section` 按标题取章节），读的就是本文件与 PATTERNS.md 的现行版本。
 
