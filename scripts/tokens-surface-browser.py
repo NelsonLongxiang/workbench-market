@@ -34,6 +34,19 @@ with sync_playwright() as p:
     check(f'执行页与市场前端同字体（{rn["font"]}）', rn['font'] == mk['font'] == DESIGN_FONT, (rn, mk))
     check('执行页面板为 surface、页底为 page', css(pg, '.step', 'backgroundColor') == rgb(var(pg, '--wm-color-surface')) and css(pg, 'body', 'backgroundColor') == rgb(var(pg, '--wm-color-page')))
     check('执行页顶栏用 nav-bg（唯一深色区）', css(pg, '.bar', 'backgroundColor') == rgb(var(pg, '--wm-color-nav-bg')))
+    # 状态标签前的模板图标（组件第二片）：四种状态色各带一个 14px 的遮罩图标，普通标签和自带图标的标签不带；带不带图标，标签都在同一条基线上
+    pg.goto(M + '/sops'); pg.wait_for_selector('.ant-btn-primary')
+    tags = pg.evaluate("""() => {
+      const box = document.createElement('div'); box.setAttribute('data-testid', 'tag-icon-probe');
+      box.innerHTML = ['success', 'warning', 'error', 'processing'].map((c) => `<span class="ant-tag ant-tag-${c}">状态</span>`).join('')
+        + '<span class="ant-tag">普通</span><span class="ant-tag ant-tag-warning"><span class="anticon">i</span>自带</span>';
+      document.querySelector('main').prepend(box);
+      return [...box.querySelectorAll('.ant-tag')].map((e) => { const b = getComputedStyle(e, '::before');
+        return { w: b.width, mask: (b.maskImage || b.webkitMaskImage || 'none') !== 'none', top: Math.round(e.getBoundingClientRect().top) }; });
+    }""")
+    check('状态标签带模板的 14px 图标：已完成、要跟进、出错、进行中四种都有', all(t['w'] == '14px' and t['mask'] for t in tags[:4]), tags)
+    check('普通标签和自带图标的标签不再加图标', all(not t['mask'] for t in tags[4:]), tags[4:])
+    check('带不带图标，标签都在同一条基线上', len({t['top'] for t in tags}) == 1, [t['top'] for t in tags])
     # 示例自产台
     pg.goto(M + '/apps/tokens-demo/'); pg.wait_for_selector('.card')
     # 自产台在 CSP sandbox 里（不透明源），读不到 cssRules——改看样式表已加载且变量能解析出值
