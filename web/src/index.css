@@ -713,6 +713,8 @@ body { background: var(--wm-color-page); }
 .wm-tile-metric b { font-size: var(--wm-font-size-display); line-height: var(--wm-line-height-display); font-weight: var(--wm-font-weight-display); font-variant-numeric: tabular-nums; }
 .wm-tile small { margin-top: 2px; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wm-tile-go { margin-left: auto; color: var(--wm-color-text-disabled); }
+/* 件数角标照模板：浅底加同色字，不用红色实心（产品形态研究第 6 节）。只管带数字的角标，状态圆点不动；antd 的样式后注入，前面加 body 压过它 */
+body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color: var(--wm-color-warning-text); box-shadow: none; }
 /* 窄屏：两格一行，图标小一号，不要箭头 */
 @media (max-width: 600px) {
   .wm-tiles { grid-template-columns: 1fr 1fr; }

@@ -52,6 +52,30 @@ export function splitDecide(rows: WorkItemListRow[], mine: ReadonlySet<string>, 
   return { mine: m, others: o, mineCount: m.length, othersCount: Math.max(0, decideTotal - m.length) };
 }
 
+/** 测试与演示（产品形态研究 S3）：开关和市场一样（「显示测试与演示」，默认不显示），明标也用市场那一套
+ *  （整个标题就是 test、demo、测试、演示，或开头、结尾带括号标）。事项另认两种写法：
+ *  - 标题以「测试」「演示」或单词 test、demo 结尾，比如「派工通路测试」；「测试报告」这类只是含这个词的不算。
+ *  - 以「测试：」「demo:」这类带分隔符的前缀开头。
+ *  藏起来的件数页面上写明，一点就显示，不悄悄丢。 */
+const TEST_SUFFIX = /(?:测试|演示|\btest|\bdemo)$/i;
+const TEST_PREFIX = /^(?:测试|演示|test|demo)\s*[:：·|｜\-—]/i;
+export function isTestWorkItem(title: string | null | undefined): boolean {
+  const t = (title ?? '').trim();
+  if (!t) return false;
+  return isTestOrDemo(t) || TEST_PREFIX.test(t) || TEST_SUFFIX.test(t.replace(/[\s。．.!！?？]+$/u, ''));
+}
+/** 按开关分出要藏的行。轮到你拍板的（mine 里的）一件也不藏：侧栏角标、全景都数它，藏了三处就对不上 */
+export function splitTest<T extends Pick<WorkItemListRow, 'id' | 'title' | 'state'>>(rows: T[], show: boolean, mine: ReadonlySet<string> = new Set()): { shown: T[]; hidden: T[]; hiddenBy: Record<string, number> } {
+  const hiddenBy: Record<string, number> = Object.fromEntries(STATE_GROUPS.map((g) => [g.key, 0]));
+  if (show) return { shown: rows, hidden: [], hiddenBy };
+  const shown: T[] = []; const hidden: T[] = [];
+  for (const r of rows) {
+    if (isTestWorkItem(r.title) && !mine.has(r.id)) { hidden.push(r); hiddenBy[groupOf(r.state)] = (hiddenBy[groupOf(r.state)] ?? 0) + 1; }
+    else shown.push(r);
+  }
+  return { shown, hidden, hiddenBy };
+}
+
 /** 一组的总数：取服务端给的按状态计数（覆盖整个可见范围），不靠已取回的行来数 */
 export function groupCount(counts: Record<string, number>, key: string): number {
   const g = STATE_GROUPS.find((x) => x.key === key);
@@ -62,6 +86,7 @@ export function groupCount(counts: Record<string, number>, key: string): number 
  *  线没有名字写「未命名的线」；阶段查不到名字就不写这一格 */
 // 线和阶段的名字只在 names.ts 一处；列表页一直叫 objectName / phaseName，这里转一下名字
 import { NO_NAMES, UNNAMED_LINE, lifecycleNames, lineName as objectName, stageName as phaseName, type Names } from './names.ts';
+import { isTestOrDemo } from './market-view.ts';
 export { NO_NAMES, UNNAMED_LINE, lifecycleNames, objectName, phaseName, type Names };
 
 /** 最后一条进展怎么写成一句人话。节点给的原文像「completed：工单「…」已结束（completed）：【…结果回执】正文…」：

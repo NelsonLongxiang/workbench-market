@@ -132,7 +132,50 @@ with sync_playwright() as p:
     ohead = ''.join(others.locator('.ant-card-head-title').inner_text().split())
     tags = [t.strip() for t in others.locator('[data-testid=work-item-turn]').all_inner_texts()]
     check('别人的另成「等别人处理」，中性色、不标红，每行写清等谁（不露标识）', ohead == '等别人处理3' and others.locator('.ant-badge').count() == 0 and tags == ['等 合成建立人 验收', '等 合成建立人 验收', '等放行'] and '管理员' not in ''.join(tags), (ohead, tags))
+    # 汇总格（产品形态研究 S3）：「等你拍板」的数字和红色角标、侧栏角标同一个；别人的另一格，中性色；点一格只看那一类，再点一下回到都看
+    def tn(k):
+        x = pg.locator(f'[data-testid=work-items-tiles-{k}-n]')
+        return x.inner_text().strip() if x.count() else None
+    tone = lambda k: pg.locator(f'[data-testid=work-items-tiles-{k}] .wm-tile-sym').get_attribute('data-tone') or ''
+    got = (tn('decide'), tn('others'), tn('doing'), tn('closed'), tn('draft'))
+    check('汇总格：等你拍板 1（和红色角标、侧栏角标同数，提醒色）、等别人处理 3（中性色）、在办 1、已结束 0，没有未派发那一格',
+          got == ('1', '3', '1', '0', None) and tone('decide') == 'warning' and tone('others') == 'neutral', (got, tone('decide'), tone('others')))
+    pg.locator('[data-testid=work-items-tiles-others]').click()
+    pg.wait_for_function("() => !document.querySelector('[data-testid=work-items-group-decide]')")
+    check('点「等别人处理」：这一格选中，下面只剩这一组', pg.locator('[data-testid=work-items-tiles-others]').get_attribute('aria-pressed') == 'true'
+          and pg.locator('[data-testid=work-items-group-others]').count() == 1 and pg.locator('[data-testid=work-items-group-decide]').count() == 0
+          and pg.locator('[data-testid=work-items-group-doing]').count() == 0)
+    pg.locator('[data-testid=work-items-tiles-others]').click()
+    pg.wait_for_selector('[data-testid=work-items-group-decide]')
+    # 件数角标照模板：浅底加同色字（warning-bg、warning-text），不是 antd 的红色实心
+    tok = json.loads(re.search(r'export const DESIGN_TOKENS = (\{.*\n\}) as const;', open('web/src/design-tokens.ts').read(), re.S).group(1))['colors']
+    rgb = lambda h: 'rgb(%d, %d, %d)' % tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+    badge = pg.locator('[data-testid=work-items-group-decide] .ant-badge-count').first.evaluate('e => { const c = getComputedStyle(e); return [c.color, c.backgroundColor]; }')
+    check('「等你拍板」的件数角标：字是 warning-text、底是 warning-bg', badge == [rgb(tok['warning-text']), rgb(tok['warning-bg'])], (badge, tok['warning-text'], tok['warning-bg']))
+    check('再点一下：回到都看', pg.locator('[data-testid=work-items-tiles-others]').get_attribute('aria-pressed') == 'false'
+          and pg.locator('[data-testid=work-items-group-doing]').count() == 1 and pg.locator('[data-testid=work-items-group-others]').count() == 1)
+    # 选中的那一格没了（别处办完、等别人处理降到 0）：当没选，下面照常列全部，不留一片空
+    pg.locator('[data-testid=work-items-tiles-others]').click()
+    pg.wait_for_function("() => !document.querySelector('[data-testid=work-items-group-decide]')")
+    saved = list(ATT['items'])
+    ATT['items'] = [acc(1, True), acc(2, True), acc(3, True), dict(acc(4, True), category='glance', answers=['release'], answer_via={'method': 'POST', 'path': '/api/work-items/wi-syn-4/release', 'answers': {'release': {'body': {}}}})]
+    pg.wait_for_timeout(2100)  # 「关注」有 2 秒的共用缓存（api.ts 的 SHARED_TTL），过了再发事件才会重读
+    pg.evaluate("() => window.dispatchEvent(new Event('wm-attention-changed'))")
+    pg.wait_for_function("() => !document.querySelector('[data-testid=work-items-tiles-others]') && !!document.querySelector('[data-testid=work-items-group-decide]')")
+    check('选中的「等别人处理」降到 0、格子不出了：回到都看，四件都在「等你拍板」，在办那组也在',
+          pg.locator('[data-testid=work-items-group-decide] [data-testid=work-item-row]').count() == 4 and pg.locator('[data-testid=work-items-group-doing]').count() == 1
+          and pg.locator('[data-testid=work-items-tiles] [aria-pressed=true]').count() == 0)
+    ATT['items'] = saved
+    pg.wait_for_timeout(2100)
+    pg.evaluate("() => window.dispatchEvent(new Event('wm-attention-changed'))")
+    pg.wait_for_selector('[data-testid=work-items-tiles-others]')
+    check('那一格回来了也不自动选回去：没有哪一格是选中的，几组都在',
+          pg.locator('[data-testid=work-items-tiles] [aria-pressed=true]').count() == 0 and pg.locator('[data-testid=work-items-group-decide]').count() == 1
+          and pg.locator('[data-testid=work-items-group-others]').count() == 1 and pg.locator('[data-testid=work-items-group-doing]').count() == 1)
     pg.locator('[data-testid=work-items-view-mine]').click(); wait_view(pg, 'mine')
+    # 角标数字刚从别的数变过来时 antd 有滚动动画，读到的会是一串数字：等它停在一个数上再读
+    try: pg.wait_for_function("() => (document.querySelector('[data-testid=work-items-group-decide] .ant-card-head-title')?.innerText || '').replace(/\\s/g, '') === '等你拍板1'", timeout=5000)
+    except Exception: pass  # 等不到就让下面的 check 报出读到的实际值
     head = ''.join(pg.locator('[data-testid=work-items-group-decide] .ant-card-head-title').inner_text().split())
     check('「我安排的」视角：建立人自己的验收照旧轮到他、计入红色数；没有「等别人处理」', head == '等你拍板1' and pg.locator('[data-testid=work-items-group-others]').count() == 0, head)
     # #631（放行归负责人）进了之后：负责人能放行的「等放行」，「关注」里带 mine 和 answer_via（直接调放行入口）。
@@ -199,6 +242,43 @@ with sync_playwright() as p:
     check('快到期的黄标签：字是 warning-text、底是 warning-bg（设计稿的值，不是 antd 默认黄）', look('合成：后天到期') == [rgb(tok['warning-text']), rgb(tok['warning-bg'])], (look('合成：后天到期'), tok['warning-text'], tok['warning-bg']))
     check('过期的红标签：字是 danger-text、底是 danger-bg', look('合成：过期的') == [rgb(tok['danger-text']), rgb(tok['danger-bg'])], look('合成：过期的'))
     if os.environ.get('WM_SHOT_DUE'): pg.wait_for_timeout(300); pg.screenshot(path=os.environ['WM_SHOT_DUE'])  # 本机看样子用，CI 不设
+    ctx.close()
+
+    # 测试与演示（产品形态研究 S3）：默认藏起，开关和市场一样（「显示测试与演示」）；藏了几件写在旁边，汇总格的数也扣掉；
+    # 轮到你拍板的测试件不藏（侧栏角标、全景都数它，三处同数）
+    test_rows = [dict(item(1), title='合成：派工通路测试', state='done'), dict(item(2), title='合成：核对月末快照'),
+                 dict(item(3), title='【演示】合成看板', state='failed'), dict(item(4), title='合成：等我验收的通路测试', state='ready')]
+    only_test = [dict(item(5), title='派工通路测试', state='done')]
+    handler, seen = serve(V(mine=4, team=1), {'mine': test_rows, 'team': only_test}, 'mine')
+    ATT_T = {'items': [acc(4, True)], 'counts': {'total': 1, 'by_category': {'ask': 0, 'review': 0, 'accept': 1, 'glance': 0, 'grant': 0}}, 'sources': {}}
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900}); pg = ctx.new_page(); pg.set_default_timeout(10000)
+    pg.route(LIST, handler)
+    pg.route(re.compile(r'/api/attention$'), lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(ATT_T)))
+    pg.goto(M + '/work-items'); wait_view(pg, 'mine')
+    pg.wait_for_function("() => (document.querySelector('[data-testid=work-items-tiles-decide-n]')?.textContent || '').trim() === '1'")
+    def titles():
+        return [t for t in pg.locator('[data-testid=work-item-row] .ant-list-item-meta-title').all_inner_texts()]
+    toggle = pg.locator('input[data-testid=work-items-test-toggle], [data-testid=work-items-test-toggle] input')  # antd 把 testid 放在 input 上
+    hid = pg.locator('[data-testid=work-items-test-hidden]')
+    got = (tn('decide'), tn('doing'), tn('closed'))
+    check('默认藏起测试与演示：开关没勾，旁边写「已藏 2 件」，列表里只剩正事和轮到你验收的那件',
+          not toggle.is_checked() and hid.count() == 1 and hid.inner_text().strip() == '已藏 2 件'
+          and sorted(titles()) == sorted(['合成：核对月末快照', '合成：等我验收的通路测试']), (toggle.is_checked(), hid.all_inner_texts(), titles()))
+    check('汇总格扣掉藏起的：等你拍板 1（轮到你的测试件照数）、在办 1、已结束 0', got == ('1', '1', '0'), got)
+    nav = pg.locator('[data-testid=nav-pending]')
+    check('侧栏角标同一个数：1', nav.count() == 1 and nav.inner_text().strip() == '1', nav.all_inner_texts())
+    toggle.check()
+    pg.wait_for_function("() => document.querySelectorAll('[data-testid=work-item-row]').length === 4")
+    check('勾上「显示测试与演示」：四件都出来，「已藏」那句没了，已结束 2', len(titles()) == 4 and hid.count() == 0 and tn('closed') == '2', (titles(), hid.all_inner_texts(), tn('closed')))
+    toggle.uncheck()
+    pg.locator('[data-testid=work-items-view-team]').click(); wait_view(pg, 'team')
+    only = pg.locator('[data-testid=work-items-only-test]')
+    pg.wait_for_selector('[data-testid=work-items-only-test]')
+    check('整个视角只有测试件：说清「只有测试与演示（1 件）」，不出汇总格，给一个显示的入口',
+          '只有测试与演示（1 件）' in only.inner_text() and pg.locator('[data-testid=work-items-tiles]').count() == 0 and pg.locator('[data-testid=work-item-row]').count() == 0, only.inner_text())
+    pg.locator('[data-testid=work-items-only-test-show]').click()
+    pg.wait_for_selector('[data-testid=work-item-row]')
+    check('点「显示测试与演示」：那一件出来，开关勾上', pg.locator('[data-testid=work-item-row]').count() == 1 and toggle.is_checked() and only.count() == 0)
     ctx.close()
     b.close()
 

@@ -4,8 +4,9 @@
  *  各组角标用服务端给的按状态计数（覆盖整个可见范围），已取回的行不够时组底注明「已加载 x / 共 n」，页底「加载更多」。 */
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Alert, Badge, Button, Card, Collapse, Empty, Flex, List, Segmented, Skeleton, Space, Tag, Typography } from 'antd';
-import { ReloadOutlined, RobotOutlined } from '@ant-design/icons';
+import { Alert, Badge, Button, Card, Checkbox, Collapse, Empty, Flex, List, Segmented, Skeleton, Space, Tag, Typography } from 'antd';
+import { CheckCircleOutlined, ExclamationCircleOutlined, FileOutlined, HourglassOutlined, ReloadOutlined, RobotOutlined, SyncOutlined } from '@ant-design/icons';
+import FilterTiles, { type Tile } from '../components/FilterTiles';
 import WmPage from '../components/WmPage';
 import RelTime from '../components/RelTime';
 import { ATTENTION_CHANGED, api, getAttention, getLifecycleNameSources, getRosterTeams } from '../api';
@@ -15,7 +16,7 @@ import dayjs from 'dayjs';
 import { STATE } from './WorkItem';
 import { listDueTag, listPriorityTag, priorityColor } from '../work-item-extras';
 import { TERMINAL } from '../work-item-view';
-import { STATE_GROUPS, appendPage, byObject, byState, groupCount, objectName, phaseName, rowLine, rowTime, viewsFor, decideLabel, emptyText, OTHERS_GROUP, othersTurnLabel, splitDecide, avatarChar, lifecycleNames, urlFilter, NO_NAMES, type Names, type View, type ViewKey, type Who, type WorkItemListRow } from '../work-items-view';
+import { STATE_GROUPS, appendPage, byObject, byState, groupCount, groupOf, isDecideState, splitTest, objectName, phaseName, rowLine, rowTime, viewsFor, decideLabel, emptyText, OTHERS_GROUP, othersTurnLabel, splitDecide, avatarChar, lifecycleNames, urlFilter, NO_NAMES, type Names, type View, type ViewKey, type Who, type WorkItemListRow } from '../work-items-view';
 import { rosterNames, seatNameOnly, speakerName } from '../people';
 
 /** 列表行里「谁」只写名字（句柄在详情里才带）：席位查名册；来源标记 receiver:<区> 用承接席位顶上，别的去前缀 */
@@ -102,6 +103,10 @@ export default function WorkItems() {
   const [filter, setFilter] = useState(() => urlFilter(search));
   useEffect(() => { setFilter(urlFilter(search)); }, [search]);
   const [filterNote, setFilterNote] = useState('');
+  /** 测试与演示（产品形态研究 S3）：默认不显示，开关和市场一样 */
+  const [showTest, setShowTest] = useState(false);
+  /** 汇总格选中的那一类；null＝都看。换视角时回到都看（别的视角未必有这一类） */
+  const [tile, setTile] = useState<string | null>(null);
   const fetchPage = useCallback(async (after: string | null) => {
     setLoading(true); setError('');
     try {
@@ -124,7 +129,33 @@ export default function WorkItems() {
   useEffect(() => { setFilterNote(''); void fetchPage(null); }, [fetchPage]);
 
   const changeMode = (m: Mode) => { setMode(m); try { localStorage.setItem(MODE_KEY, m); } catch { /* 存不了就只在本页有效 */ } };
-  const grouped = byState(rows);
+  useEffect(() => { setTile(null); }, [view]);
+  // 藏起测试与演示：轮到你拍板的不藏（侧栏角标、全景都数它）。各组件数从服务端的总数里扣掉藏起的（只扣已加载的里认出来的）
+  const { shown, hidden, hiddenBy } = useMemo(() => splitTest(rows, showTest, turns?.mine), [rows, showTest, turns]);
+  const grouped = byState(shown);
+  const countOf = (key: string) => Math.max(0, groupCount(counts, key) - (hiddenBy[key] ?? 0));
+  const sp = turns ? splitDecide(shown, turns.mine, countOf('decide')) : null;
+  // 汇总格（产品形态研究 S2、S3）：按状态分几类，点一格只看那一类，再点一下回到都看。
+  // 「等你拍板」一格总在，数字和侧栏角标同一个；读不到「关注」时分不出轮到谁，整类叫「等拍板」、用中性色
+  const tiles: Tile[] = [
+    items === undefined ? { key: 'decide', icon: <ExclamationCircleOutlined />, tone: 'warning', count: '…', label: '等你拍板', hint: '正在读' }
+      : sp ? { key: 'decide', icon: <ExclamationCircleOutlined />, tone: 'warning', count: sp.mineCount, label: '等你拍板', hint: '能当场办的' }
+      : { key: 'decide', icon: <ExclamationCircleOutlined />, tone: 'neutral', count: countOf('decide'), label: '等拍板', hint: '分不出轮到谁' },
+    ...(sp && sp.othersCount > 0 ? [{ key: 'others', icon: <HourglassOutlined />, tone: 'neutral' as const, count: sp.othersCount, label: OTHERS_GROUP.title, hint: '行里写着等谁' }] : []),
+    { key: 'doing', icon: <SyncOutlined />, tone: 'info', count: countOf('doing'), label: '在办', hint: '席位在做' },
+    { key: 'closed', icon: <CheckCircleOutlined />, tone: 'neutral', count: countOf('closed'), label: '已结束', hint: '已经收口' },
+    ...(countOf('draft') > 0 ? [{ key: 'draft', icon: <FileOutlined />, tone: 'neutral' as const, count: countOf('draft'), label: '未派发', hint: '只通知的' }] : []),
+  ];
+  // 选中的那一格不在了（办完最后一件、格子不出了）：清掉选择、回到全部；那一格以后再出现也不自动选回去。
+  // 清掉之前的这一帧也按没选画（picked），不留一片空
+  const tileKeys = tiles.map((t) => t.key).join(',');
+  useEffect(() => { if (tile !== null && !tileKeys.split(',').includes(tile)) setTile(null); }, [tile, tileKeys]);
+  const picked = tiles.some((t) => t.key === tile) ? tile : null;
+  const show = (key: string) => picked === null || picked === key;
+  /** 一行归哪一格：等拍板的几种状态里，轮到你的归「等你拍板」，别人的归「等别人处理」 */
+  const tileOf = (r: WorkItemListRow) => (isDecideState(r.state) ? (turns && !turns.mine.has(r.id) ? 'others' : 'decide') : groupOf(r.state));
+  // 已经全加载、却一件都没剩：这个视角里只有测试与演示，说清楚、给一个显示的入口
+  const onlyTest = loaded && total > 0 && !error && shown.length === 0 && hidden.length > 0 && !cursor;
 
   return <WmPage
     extra={<Button icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchPage(null)}>刷新</Button>}>
@@ -141,6 +172,10 @@ export default function WorkItems() {
           {/* 这个视角里有几件等你拍板：只在大于 0 时出红数（侧栏角标是总数，各页签不相加） */}
           {v.decide > 0 && <span className="wm-view-decide" data-testid={`work-items-view-decide-${v.key}`} aria-label={decideLabel(v.decide)} title={decideLabel(v.decide)}>{v.decide}</span>}</button>)}
         <span className="wm-view-group">
+          {/* 和市场一样的开关；藏了几件写在旁边，不悄悄丢 */}
+          <Checkbox checked={showTest} onChange={(e) => setShowTest(e.target.checked)} data-testid="work-items-test-toggle">显示测试与演示</Checkbox>
+          {hidden.length > 0 && <Typography.Text type="secondary" className="wm-caption" data-testid="work-items-test-hidden">
+            {cursor ? `已加载的里藏了 ${hidden.length} 件` : `已藏 ${hidden.length} 件`}</Typography.Text>}
           <Typography.Text type="secondary" className="wm-caption">分组</Typography.Text>
           <Segmented<Mode> size="small" value={mode} onChange={changeMode} data-testid="work-items-mode"
             options={[{ label: '按状态', value: 'state' }, { label: '按对象', value: 'object' }]} />
@@ -150,30 +185,35 @@ export default function WorkItems() {
       {/* 第一页回来之前：骨架，不留白、也不先说「没有」 */}
       {!loaded && !error ? <Card data-testid="work-items-loading"><Skeleton active paragraph={{ rows: 5 }} /></Card> : null}
       {loaded && total === 0 && !error ? <Card data-testid="work-items-empty"><Empty description={emptyText(view, filter.seat)} /></Card> : null}
-      {loaded && total > 0 && mode === 'state' ? STATE_GROUPS.flatMap((g) => {
-        const n = groupCount(counts, g.key);
+      {onlyTest ? <Card data-testid="work-items-only-test"><Empty description={`这个视角里只有测试与演示（${hidden.length} 件），已经藏起来了`}>
+        <Button onClick={() => setShowTest(true)} data-testid="work-items-only-test-show">显示测试与演示</Button></Empty></Card> : null}
+      {loaded && total > 0 && !onlyTest ? <FilterTiles testid="work-items-tiles" label="按状态看" value={picked} onChange={(k) => setTile(picked === k ? null : k)} tiles={tiles} /> : null}
+      {loaded && total > 0 && !onlyTest && mode === 'state' ? STATE_GROUPS.flatMap((g) => {
+        const n = countOf(g.key);
         if (g.key === 'decide') {
-          if (items === undefined) return [<Card key="decide" size="small" data-testid="work-items-group-decide-loading" title={g.title}><Skeleton active title={false} paragraph={{ rows: 2 }} /></Card>];
+          if (!show('decide') && !show('others')) return [];
+          if (items === undefined) return show('decide') ? [<Card key="decide" size="small" data-testid="work-items-group-decide-loading" title={g.title}><Skeleton active title={false} paragraph={{ rows: 2 }} /></Card>] : [];
           // 「等你拍板」只放轮到你、能当场办的，红色数就是它；别人的另成「等别人处理」，写清等谁，中性色。
           // 读不到「关注」时分不出来：整组叫「等拍板」，不标红
-          if (!turns) return [<Card key="decide" size="small" data-testid="work-items-group-decide" title={<Space size={6}><span>等拍板</span><Count n={n} /></Space>}>
-            <Rows rows={grouped.decide} mode="state" empty={g.empty} total={n} who={who} names={names} /></Card>];
-          const sp = splitDecide(rows, turns.mine, n);
+          if (!turns || !sp) return show('decide') ? [<Card key="decide" size="small" data-testid="work-items-group-decide" title={<Space size={6}><span>等拍板</span><Count n={n} /></Space>}>
+            <Rows rows={grouped.decide} mode="state" empty={g.empty} total={n} who={who} names={names} /></Card>] : [];
           const label = (r: WorkItemListRow) => othersTurnLabel(r.state, String(turns.byItem.get(r.id)?.creator?.display_name ?? ''));
           return [
-            <Card key="decide" size="small" data-testid="work-items-group-decide" title={<Space size={6}><span>{g.title}</span><Count n={sp.mineCount} urgent /></Space>}>
-              <Rows rows={sp.mine} mode="state" empty={g.empty} who={who} names={names} /></Card>,
-            ...(sp.othersCount > 0 ? [<Card key="others" size="small" data-testid="work-items-group-others" title={<Space size={6}><span>{OTHERS_GROUP.title}</span><Count n={sp.othersCount} /></Space>}>
+            ...(show('decide') ? [<Card key="decide" size="small" data-testid="work-items-group-decide" title={<Space size={6}><span>{g.title}</span><Count n={sp.mineCount} urgent /></Space>}>
+              <Rows rows={sp.mine} mode="state" empty={g.empty} who={who} names={names} /></Card>] : []),
+            ...(show('others') && sp.othersCount > 0 ? [<Card key="others" size="small" data-testid="work-items-group-others" title={<Space size={6}><span>{OTHERS_GROUP.title}</span><Count n={sp.othersCount} /></Space>}>
               <Rows rows={sp.others} mode="state" empty={OTHERS_GROUP.empty} total={sp.othersCount} who={who} names={names} turnOf={label} /></Card>] : []),
           ];
         }
+        if (!show(g.key)) return [];
         const head = <Space size={6}><span>{g.title}</span><Count n={n} /></Space>;
         const body = <Rows rows={grouped[g.key]} mode="state" empty={g.empty} total={n} who={who} names={names} />;
-        return [g.collapsed
+        // 平时折着的组（未派发），点了它那一格就直接展开
+        return [g.collapsed && picked !== g.key
           ? <Collapse key={g.key} data-testid={`work-items-group-${g.key}`} items={[{ key: g.key, label: head, children: body }]} />
           : <Card key={g.key} size="small" title={head} data-testid={`work-items-group-${g.key}`}>{body}</Card>];
       }) : null}
-      {loaded && total > 0 && mode === 'object' ? byObject(rows).map((g) => (
+      {loaded && total > 0 && !onlyTest && mode === 'object' ? byObject(picked ? shown.filter((r) => tileOf(r) === picked) : shown).map((g) => (
         <Card key={g.object || '-'} size="small" data-testid="work-items-object"
           title={<Space size={6}><span>{g.object ? objectName(g.object, names) : '没关联对象'}</span><Count n={g.rows.length} /></Space>}>
           <Rows rows={g.rows} mode="object" empty="这条线上现在没有事项" who={who} names={names} />
