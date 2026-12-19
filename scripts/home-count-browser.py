@@ -73,7 +73,7 @@ with sync_playwright() as p:
     check(f'要到别处处理的单列一组（{other.count()} 张），总结句另说一句、不算进等你拍板', other.count() == len(elsewhere) and f'{len(elsewhere)} 件要到别处处理' in summary, summary)
     check('负责人这一视角没有「可以代办」那一组', pg.locator('[data-testid=decisions-proxy]').count() == 0)
     # 完整列表（/attention，全景「全部 →」链过去）：同一张卡、同一个算法——等你拍板的件数和全景一样，要到别处处理的单列
-    pa = ctx.new_page(); pa.set_default_timeout(10000); pa.goto(M + '/attention'); pa.wait_for_selector('[data-testid=attention-summary]')
+    pa = ctx.new_page(); pa.set_default_timeout(10000); pa.goto(M + '/attention?view=cards'); pa.wait_for_selector('[data-testid=attention-summary]')
     soft(lambda: pa.wait_for_function("() => { const s = (document.querySelector('[data-testid=attention-summary]')?.textContent || '').trim(); return s.length > 0 && !s.includes('正在读') && !document.querySelector('.wm-home .ant-skeleton'); }", timeout=10000)); painted(pa)
     a_sum = pa.locator('[data-testid=attention-summary]').inner_text()
     a_now = pa.locator('[data-testid=attention-now] [data-testid=decision-card]').count()
@@ -133,7 +133,7 @@ with sync_playwright() as p:
     ctx.route('**/api/attention', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'items': syn, 'counts': {'total': len(syn)}, 'sources': {}})))
     sent = []
     ctx.route('**/api/attention/answer', lambda r: (sent.append(json.loads(r.request.post_data or '{}')), r.fulfill(status=200, content_type='application/json', body='{"ok":true}')))
-    pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention'); pg.wait_for_selector('[data-testid=decision-card]')
+    pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention?view=cards'); pg.wait_for_selector('[data-testid=decision-card]')
     soft(lambda: pg.wait_for_function(f"() => document.querySelectorAll('[data-testid=decision-card]').length >= {len(syn)}", timeout=10000)); painted(pg)
     card = lambda t: pg.locator('[data-testid=decision-card]', has_text=t).first
     check('路由表里没有的页面（/teams）不做成坏链接，按来源给缺省去处（团队页）', card('合成：关系的提议').locator('a.wm-decision-more').get_attribute('href') == '/team')
@@ -189,7 +189,7 @@ with sync_playwright() as p:
     ]
     ctx = b.new_context(viewport={'width': 1440, 'height': 900}); ctx.add_cookies([{'name': 'session_id', 'value': cfg['lead_session'], 'url': M}])
     ctx.route('**/api/attention', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'items': stuck, 'counts': {'total': len(stuck), 'stuck_count': 5}, 'sources': {}})))
-    pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention'); pg.wait_for_selector('[data-testid=attention-stuck]')
+    pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention?view=cards'); pg.wait_for_selector('[data-testid=attention-stuck]')
     soft(lambda: pg.wait_for_function("() => document.querySelectorAll('[data-testid=attention-stuck] [data-testid=decision-card]').length >= 2 && !(document.querySelector('[data-testid=attention-summary]')?.textContent || '').includes('正在读')", timeout=10000)); painted(pg)
     st_cards = pg.locator('[data-testid=attention-stuck] [data-testid=decision-card]')
     tags = pg.locator('[data-testid=attention-stuck] [data-testid=decision-stuck]').all_inner_texts()
@@ -240,14 +240,14 @@ with sync_playwright() as p:
         c.route('**/api/attention', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'items': syn[:1], 'counts': {'total': 1}, 'sources': src})))
         p_ = c.new_page(); p_.set_default_timeout(10000); return c, p_
     ctx, pg = open_with_sources({'seat-asks': {'more': True}})
-    pg.goto(M + '/attention'); pg.wait_for_selector('[data-testid=attention-more]')
+    pg.goto(M + '/attention?view=cards'); pg.wait_for_selector('[data-testid=attention-more]')
     check('AI 员工的提问没列全：/attention 总结句下面写一句「还有更多没列出来」，不用警示色', '还有更多没列出来' in pg.locator('[data-testid=attention-more]').inner_text() and pg.locator('.ant-alert-warning, .ant-alert-error').count() == 0)
     pg.goto(M + '/'); pg.wait_for_selector('[data-testid=home-more]')
     check('全景：总结句下面也写这一句', '还有更多没列出来' in pg.locator('[data-testid=home-more]').inner_text())
     ctx.close()
     ctx, pg = open_with_sources({'seat-asks': {}})
     # 证明列全时不出现「还有更多」：more 与 summary 在同一次状态更新里渲染，等 summary 画出非加载文案后再等两帧
-    pg.goto(M + '/attention')
+    pg.goto(M + '/attention?view=cards')
     soft(lambda: pg.wait_for_function("() => { const t = (document.querySelector('[data-testid=attention-summary]')?.textContent || '').trim(); return t.length > 0 && !t.includes('正在读'); }", timeout=10000)); painted(pg)
     a_more = pg.locator('[data-testid=attention-more]').count()
     pg.goto(M + '/')
@@ -264,7 +264,7 @@ with sync_playwright() as p:
         'hidden': {'label': '不可见来源', 'visible': False},
     }}
     ctx.route('**/api/attention', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(degraded)))
-    for path, page in [('/', 'home'), ('/attention', 'attention')]:
+    for path, page in [('/', 'home'), ('/attention?view=cards', 'attention')]:
         pg = ctx.new_page(); pg.goto(M + path)
         warning = pg.get_by_test_id(page + '-attention-degraded')
         soft(lambda: warning.wait_for(state='visible'))
@@ -284,7 +284,7 @@ with sync_playwright() as p:
         ]
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}); ctx.add_cookies([{'name': 'session_id', 'value': cfg['lead_session'], 'url': M}])
         ctx.route('**/api/attention', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'items': full, 'counts': {'total': len(full)}, 'sources': {}})))
-        pg = ctx.new_page(); pg.goto(M + '/attention'); pg.wait_for_selector('[data-testid=attention-proxy]')
+        pg = ctx.new_page(); pg.goto(M + '/attention?view=cards'); pg.wait_for_selector('[data-testid=attention-proxy]')
         pg.wait_for_timeout(600)  # 截图前保留（仅 WM_SHOT 生效）：等页面动画与布局排稳后再截三组视图
         pg.screenshot(path=shot.replace('.png', '-三组.png'))
         pg.locator('[data-testid=attention-filter]').get_by_text('待核准', exact=False).first.click()

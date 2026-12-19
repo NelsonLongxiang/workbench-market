@@ -73,7 +73,7 @@ with sync_playwright() as p:
     for label, items in (('实例真数据', None), ('「关注」里多给了一条不带 answer_via 的变更申请', [change('9101')])):
         ctx = ctx_for(b, cfg['alpha_session'], items)
         pg = ctx.new_page(); pg.set_default_timeout(10000); seen = watch(pg)
-        for path in ('/', '/attention'): visit(pg, path)
+        for path in ('/', '/attention?view=cards'): visit(pg, path)
         bad = [x for x in seen if APPROVAL.search(x[1]) or (x[0] != 'GET' and x[1].startswith('/api/'))]
         check(f'没有核准资格（{label}）：全景、「等你拍板」不发往核准类接口的读写，也不发别的写请求', not bad, bad)
         check(f'没有核准资格（{label}）：不带管理员口令头', not any(x[2] for x in seen), [x for x in seen if x[2]])
@@ -136,7 +136,7 @@ with sync_playwright() as p:
         pg = ctx.new_page(); pg.set_default_timeout(10000)
         writes = []
         pg.on('request', lambda r: writes.append((r.method, r.url.split(M)[-1])) if r.method != 'GET' and '/api/' in r.url else None)
-        for path in ('/', '/attention'): visit(pg, path)
+        for path in ('/', '/attention?view=cards'): visit(pg, path)
         if status == 409:
             check('有资格的管理员打开全景、「等你拍板」：点之前不发任何写请求（开页不自动核准）', not writes, writes)
         visit(pg, '/')
@@ -233,7 +233,7 @@ with sync_playwright() as p:
         if popup is None and pg.url.rstrip('/') != M.rstrip('/'): visit(pg, '/')  # 没新开标签、把本页带走了：回来接着测
     check('点「去宿主拍板 →」：新标签打开宿主的拍板页，市场这一页还在，没发任何写请求', popup is not None and popup.url == HOST and pg.url.rstrip('/') == M.rstrip('/') and not writes, (popup and popup.url, pg.url, writes))
     if popup: popup.close()
-    visit(pg, '/attention')
+    visit(pg, '/attention?view=cards')
     d2, d3 = card('下周先上哪个？d2'), card('下周先上哪个？d3')
     check('「等你拍板」完整列表：空串、javascript: 的两张在「要到别处处理」里，写到宿主上找这张卡，没有可点的链接',
           d2.count() == 1 and d3.count() == 1 and '到宿主上找这张卡' in d2.locator('[data-testid=decision-where]').inner_text()

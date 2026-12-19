@@ -118,7 +118,7 @@ with sync_playwright() as p:
     pg.on('response', lambda r: me_resp.append(r.url) if is_me(r.url) else None)
     pg.on('request', lambda r: recent_req.append(r.url) if is_recent(r.url) else None)
     pg.on('response', lambda r: recent_resp.append(r.url) if is_recent(r.url) else None)
-    pg.goto(M + '/attention'); pg.wait_for_selector('[data-testid=decision-card]')
+    pg.goto(M + '/attention?view=cards'); pg.wait_for_selector('[data-testid=decision-card]')
     until(pg, lambda: me_req and len(me_resp) >= len(me_req)); painted(pg)
     if recent_req: until(pg, lambda: len(recent_resp) >= len(recent_req)); painted(pg)
     check('不能记的人：卡片上没有「记成经验」，也没有「我处理过的」', pg.locator('[data-testid=decision-remember]').count() == 0 and pg.locator('[data-testid=recent-answers]').count() == 0)
@@ -127,7 +127,7 @@ with sync_playwright() as p:
     print('二、答复卡')
     state['can'] = True
     ctx = b.new_context(viewport={'width': 1440, 'height': 900}); setup(ctx)
-    pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention'); pg.wait_for_selector('[data-testid=decision-remember]')
+    pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention?view=cards'); pg.wait_for_selector('[data-testid=decision-remember]')
     c1 = card(pg, '9101')
     check('能记的人：卡片上有「把这次的取舍记成经验」，默认收着（三项不展开）', c1.locator('[data-testid=decision-remember-toggle]').count() == 1 and c1.locator('[data-testid=remember-fields]').count() == 0 and not c1.locator('[data-testid=decision-remember-toggle]').is_checked())
     c1.locator('[data-testid=decision-remember-toggle]').click()
@@ -161,7 +161,7 @@ with sync_playwright() as p:
 
     # remember 不合格：整个答复 400、答复没生效
     ctx = b.new_context(viewport={'width': 1440, 'height': 900}); setup(ctx)
-    pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention'); pg.wait_for_selector('[data-testid=decision-remember]')
+    pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention?view=cards'); pg.wait_for_selector('[data-testid=decision-remember]')
     state['answer_status'] = 400
     c1 = card(pg, '9101'); c1.locator('[data-testid=decision-remember-toggle]').click(); c1.locator('[data-testid=remember-visibility]').wait_for()
     c1.locator('[data-testid=remember-lesson]').fill('合成：随便一句')
@@ -174,7 +174,7 @@ with sync_playwright() as p:
     # 缺省档读不到（#766 验收退回）：部门没名字、缺省档接口 500——页面显示只给管理层，交出去的也必须是 restricted，不能让服务端按它自己的缺省记成本部门
     state['extra'] = True
     ctx = b.new_context(viewport={'width': 1440, 'height': 900}); setup(ctx)
-    pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention'); pg.wait_for_selector('[data-testid=decision-remember]')
+    pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention?view=cards'); pg.wait_for_selector('[data-testid=decision-remember]')
     for sid, what in (('9103', '部门没名字'), ('9104', '缺省档接口 500')):
         c = pg.locator('[data-testid=decision-card]', has_text='合成会话三' if sid == '9103' else '合成会话四').first
         c.locator('[data-testid=decision-remember-toggle]').click(); c.locator('[data-testid=remember-visibility]').wait_for()
@@ -190,7 +190,7 @@ with sync_playwright() as p:
     print('二之二、建立人自己的验收（不是管理员）')
     state['grant_admin'] = False
     ctx = b.new_context(viewport={'width': 1440, 'height': 900}); setup(ctx)
-    pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention'); pg.wait_for_selector('[data-testid=decision-card]')
+    pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention?view=cards'); pg.wait_for_selector('[data-testid=decision-card]')
     acc = pg.locator('[data-testid=decision-card]', has_text='比价表做完了').first
     rel = pg.locator('[data-testid=decision-card]', has_text='等放行').first
     old = pg.locator('[data-testid=decision-card]', has_text='老入口的放行').first
@@ -233,7 +233,7 @@ with sync_playwright() as p:
 
     print('四、我处理过的')
     ctx = b.new_context(viewport={'width': 1440, 'height': 900}); setup(ctx)
-    pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention'); pg.wait_for_selector('[data-testid=recent-row]')
+    pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention?view=cards'); pg.wait_for_selector('[data-testid=recent-row]')
     rows = pg.locator('[data-testid=recent-row]')
     titles = pg.locator('[data-testid=recent-title]').all_inner_texts()
     check('一行一条：有标题写标题，没标题写来源名（AI 会话申请工具）；答的是什么写出来', titles[:2] == ['合成：比价表', 'AI 会话申请工具'] and '放行' in rows.nth(0).inner_text() and '批准' in rows.nth(1).inner_text(), titles)

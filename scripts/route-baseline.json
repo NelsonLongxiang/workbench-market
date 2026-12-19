@@ -443,7 +443,9 @@
       "title": "工作台市场 · workbench-market",
       "heading": "等你拍板",
       "testids": [
-        "attention-filter",
+        "attention-one",
+        "attention-one-detail",
+        "attention-one-note",
         "attention-summary",
         "attention-view",
         "nav-/",
