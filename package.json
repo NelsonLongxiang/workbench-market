@@ -14,6 +14,7 @@
     "check": "pnpm --filter web typecheck && node scripts/check-server-syntax.mjs",
     "doctor": "node scripts/doctor.mjs",
     "verify": "pnpm check && node scripts/tech-route-check.mjs --selftest && node scripts/tech-route-check.mjs --strict",
+    "test:ui": "pnpm --filter web build && node scripts/route-baseline-browser.mjs --ui",
     "sbom:lockfile": "node scripts/generate-lockfile-sbom.mjs",
     "sbom:candidate-os": "node scripts/generate-candidate-os-sbom.mjs",
     "sbom:candidate-partial": "pnpm sbom:lockfile && pnpm sbom:candidate-os && node scripts/generate-candidate-cargo-sbom.mjs && node scripts/generate-candidate-combined-sbom.mjs",

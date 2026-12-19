@@ -11,7 +11,10 @@
  *  自检用脚本里固定的样本和基线，不依赖真实 App.tsx 的写法。
  *  页面在限定时间内没画完（转圈、骨架屏还在）的路由会点名并判失败；--record 遇到这种情况不写基线。
  *  例外只认基线里逐条写了原因的 known_unsettled（页面本身的已知问题），指纹照比。
- *  用法：node scripts/route-baseline-browser.mjs [--record | --check-routes]；除 --check-routes 外需先 pnpm --filter web build。 */
+ *  --ui（pnpm run test:ui）：不比指纹，改按 PM-OA 项目模板的三档视口（desktop 1366×768、compact 1093×614 即 1366×768 下 125% 缩放、narrow 390×844）
+ *  逐页量横向溢出（整页能横向滚动、内容超出右边又不在横向滚动容器里）、记脚本错误和画没画完，每页每档截图到 tmp/test-ui/<时刻>/<档名>/
+ *  （ROUTE_BASELINE_SHOTS 可改目录）；--route <地址> 可重复，只看这几页（不在基线里的地址照开，比如 /attention?view=one）。
+ *  用法：node scripts/route-baseline-browser.mjs [--record | --check-routes | --ui [--route <地址>]…]；除 --check-routes 外需先 pnpm --filter web build。 */
 import { freePort } from './lib/free-port.mjs';
 import { pythonBin } from './python-bin.mjs';
 import { BUILT_IN_ROUTE_MANIFEST, DYNAMIC_ROUTE_SOURCES, validateRouteManifest } from '../web/src/cordis-shell/route-manifest.ts';
@@ -20,12 +23,35 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const ROOT = resolve('.');
 const BASELINE = join(ROOT, 'scripts/route-baseline.json');
 const RECORD = process.argv.includes('--record');
+const UI = process.argv.includes('--ui');
+/** --ui 的三档视口（PM-OA 项目模板，docs/09-测试与验证.md 9.2）；compact 用 1.25 倍像素比模拟 1366×768 下的 125% 缩放 */
+const VIEWPORTS = Object.freeze([
+  { name: 'desktop', width: 1366, height: 768, scale: 1 },
+  { name: 'compact', width: 1093, height: 614, scale: 1.25 },
+  { name: 'narrow', width: 390, height: 844, scale: 1 },
+]);
+
+/** --ui 的结果：每页每档一行。脚本错误、没画完（基线里写了原因的 known_unsettled 照旧放行）、整页能横向滚动、内容超出右边，任一项就算没过 */
+function uiReport(rows, knownSlow = new Map()) {
+  const lines = [];
+  let bad = 0;
+  for (const r of rows) {
+    const why = [];
+    if (r.errors) why.push(`未捕获的脚本错误 ${r.errors} 个`);
+    if (!r.settled && !knownSlow.has(r.url)) why.push('没画完（转圈或骨架屏还在）');
+    if (r.overflow > 1) why.push(`整页能横向滚动 ${r.overflow}px`);
+    if (r.clipped) why.push(`内容超出右边 ${r.clipped} 处：${(r.worst ?? []).join('、')}`);
+    if (why.length) bad++;
+    lines.push(`  ${why.length ? '✗' : '✓'} ${String(r.viewport).padEnd(7)} ${r.url}${why.length ? '：' + why.join('；') : ''}`);
+  }
+  return { bad, lines };
+}
 
 /** 从 <Route 开始，按 JSX 开始标签的边界读出它自己的属性。{…} 里的表达式（含 element 子树）、字符串、注释整段跳过，
  *  data-path 之类别的属性名不会当成 path。读不出（括号或引号不配、{...展开}、重复属性）返回 null，调用方失败关闭。 */
@@ -1062,6 +1088,12 @@ if (checkOnly) {
   process.exit(0);
 }
 if (!existsSync('web/dist/index.html')) { console.error('缺 web/dist：先跑 pnpm --filter web build'); process.exit(2); }
+const picked = process.argv.flatMap((a, i, all) => (a === '--route' ? [all[i + 1] ?? ''] : []));
+if (UI && RECORD) { console.error('--ui 和 --record 不能一起用'); process.exit(2); }
+if (picked.length && !UI) { console.error('--route 只配合 --ui 用'); process.exit(2); }
+if (picked.some((u) => !u.startsWith('/'))) { console.error('--route 后面跟以 / 开头的页面地址，比如 --route /attention'); process.exit(2); }
+const uiRoutes = picked.length ? picked.map((u) => baseline.routes.find((x) => x.url === u) ?? { route: u, url: u }) : baseline.routes;
+const uiShots = UI ? resolve(process.env.ROUTE_BASELINE_SHOTS || join('tmp/test-ui', new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-'))) : '';
 
 // 进程号 + 随机串：同一毫秒并发起两个实例也不会共用数据目录
 const TMP = resolve(`tmp/route-baseline-${process.pid}-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`);
@@ -1086,33 +1118,42 @@ try {
   { const c = await fetch(base + '/api/workbenches/' + card, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN_TOKEN, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ description: '' }) }); if (!c.ok) throw new Error(`clear workbench description → ${c.status} ${await c.text()}`); }
   const out = join(TMP, 'actual.json');
   const cfg = join(TMP, 'config.json');
-  writeFileSync(cfg, JSON.stringify({ base, card, admin_token: ADMIN_TOKEN, routes: baseline.routes, out, shots: process.env.ROUTE_BASELINE_SHOTS || '' }));
+  writeFileSync(cfg, JSON.stringify(UI
+    ? { base, card, admin_token: ADMIN_TOKEN, routes: uiRoutes, out, shots: uiShots, viewports: VIEWPORTS }
+    : { base, card, admin_token: ADMIN_TOKEN, routes: baseline.routes, out, shots: process.env.ROUTE_BASELINE_SHOTS || '' }));
   const py = spawn(pythonBin(), ['scripts/route-baseline-browser.py', cfg], { stdio: 'inherit' });
   code = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
   if (code === 0) {
     const actual = JSON.parse(readFileSync(out, 'utf8'));
     // 基线里写了 known_unsettled（带原因）的路由：已知页面本身一直在转，照常比指纹，不判「没画完」；修好那个页面时一并删掉这一项
     const knownSlow = new Map(baseline.routes.filter((x) => x.known_unsettled).map((x) => [x.url, x.known_unsettled]));
-    for (const a of actual) if (!a.settled && knownSlow.has(a.url)) console.log(`  （已知）${a.url} 一直在转：${knownSlow.get(a.url)}`);
-    const unsettled = actual.filter((a) => !a.settled && !knownSlow.has(a.url)).map((a) => a.url);
-    if (unsettled.length) {
-      console.log(`  ✗ 页面在限定时间内没画完（转圈或骨架屏还在），指纹不可信：${unsettled.join('、')}`);
-      if (RECORD) console.log('  基线没有写入：先查清这些页面为什么慢，再重录');
-      code = 1;
-    } else if (RECORD) {
-      writeFileSync(BASELINE, JSON.stringify({ ...baseline, routes: actual.map(({ settled: _s, ...rest }) => { const k = baseline.routes.find((x) => x.url === rest.url)?.known_unsettled; return k ? { ...rest, known_unsettled: k } : rest; }) }, null, 2) + '\n');
-      console.log(`已重录 ${actual.length} 条路由的基线：scripts/route-baseline.json`);
-    } else {
-      let bad = 0;
-      for (const want of baseline.routes) {
-        const got = actual.find((a) => a.url === want.url);
-        const keys = ['path', 'title', 'heading', 'testids', 'errors'];
-        const diff = keys.filter((k) => JSON.stringify(got?.[k]) !== JSON.stringify(want[k]));
-        if (diff.length) { bad++; console.log(`  ✗ ${want.url}：${diff.map((k) => `${k} 录的 ${JSON.stringify(want[k])} 现在 ${JSON.stringify(got?.[k])}`).join('；')}`); }
-        else console.log(`  ✓ ${want.url}`);
-      }
-      console.log(`\nroute-baseline-browser: ${baseline.routes.length - bad} 过 / ${bad} 败`);
+    if (UI) {
+      const { bad, lines } = uiReport(actual, knownSlow);
+      for (const l of lines) console.log(l);
+      console.log(`\ntest:ui（模板三档视口）：${actual.length - bad} 过 / ${bad} 败；截图在 ${relative(ROOT, uiShots)}`);
       code = bad ? 1 : 0;
+    } else {
+      for (const a of actual) if (!a.settled && knownSlow.has(a.url)) console.log(`  （已知）${a.url} 一直在转：${knownSlow.get(a.url)}`);
+      const unsettled = actual.filter((a) => !a.settled && !knownSlow.has(a.url)).map((a) => a.url);
+      if (unsettled.length) {
+        console.log(`  ✗ 页面在限定时间内没画完（转圈或骨架屏还在），指纹不可信：${unsettled.join('、')}`);
+        if (RECORD) console.log('  基线没有写入：先查清这些页面为什么慢，再重录');
+        code = 1;
+      } else if (RECORD) {
+        writeFileSync(BASELINE, JSON.stringify({ ...baseline, routes: actual.map(({ settled: _s, ...rest }) => { const k = baseline.routes.find((x) => x.url === rest.url)?.known_unsettled; return k ? { ...rest, known_unsettled: k } : rest; }) }, null, 2) + '\n');
+        console.log(`已重录 ${actual.length} 条路由的基线：scripts/route-baseline.json`);
+      } else {
+        let bad = 0;
+        for (const want of baseline.routes) {
+          const got = actual.find((a) => a.url === want.url);
+          const keys = ['path', 'title', 'heading', 'testids', 'errors'];
+          const diff = keys.filter((k) => JSON.stringify(got?.[k]) !== JSON.stringify(want[k]));
+          if (diff.length) { bad++; console.log(`  ✗ ${want.url}：${diff.map((k) => `${k} 录的 ${JSON.stringify(want[k])} 现在 ${JSON.stringify(got?.[k])}`).join('；')}`); }
+          else console.log(`  ✓ ${want.url}`);
+        }
+        console.log(`\nroute-baseline-browser: ${baseline.routes.length - bad} 过 / ${bad} 败`);
+        code = bad ? 1 : 0;
+      }
     }
   }
 } catch (e) {
