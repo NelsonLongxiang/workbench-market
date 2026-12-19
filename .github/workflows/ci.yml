@@ -762,8 +762,8 @@ jobs:
         run: node scripts/mcp-scope-unit-test.mjs && node scripts/mcp-access-smoke.mjs && node scripts/mcp-grant-scope-smoke.mjs && node scripts/mcp-newcomer-test.mjs && node scripts/mcp-upload-ticket-test.mjs && node scripts/mcp-download-ticket-test.mjs && node scripts/mcp-app-files-name-test.mjs
       - name: 台文件下载热度（#1587 第 1 片：旧库补列且幂等·浏览器 GET、MCP REST、下载票三条路各记一次·304、416、HEAD、被拒不记·并发不丢·浏览器原有安全头经统一出口不丢·app_files_list 返回新字段）
         run: node --disable-warning=ExperimentalWarning scripts/app-file-download-count-test.mjs
-      - name: 台文件久未使用的标记（#1587 第 2 片：旧库补列且幂等·起算日只写一次·没下载过的从起算日算、下载过的只看最后下载·阈值按整天·被 file_ids 引用的不标·软删的不标·引用查不出来整轮不标·只写元数据不动文件·三条列表入口的 stale 筛选与满页边界·非法取值被拒·下载后立即清空）
-        run: node --disable-warning=ExperimentalWarning scripts/app-file-stale-mark-test.mjs
+      - name: 台文件久未使用的标记（#1587 第 2 片：旧库补列且幂等·起算日只写一次·没下载过的从起算日算、下载过的只看最后下载·阈值按整天·被 file_ids 引用的不标·软删的不标·引用查不出来整轮不标·只写元数据不动文件·三条列表入口的 stale 筛选与满页边界·非法取值被拒·下载后立即清空；定时器那一段真实跑一遍：到点真的标、出错不冒出回调、之后的轮次照排、卸载即停、非法阈值拒绝启动）
+        run: node --disable-warning=ExperimentalWarning scripts/app-file-stale-mark-test.mjs && node --disable-warning=ExperimentalWarning scripts/app-file-stale-timer-test.mjs
       - name: 渐进开放第 0 步的两个测量脚本（上下文占用在隔离实例上量得出数字·频次报告只读、不输出会话名和参数）
         run: node scripts/mcp-context-size.mjs --check && node scripts/mcp-usage-report.mjs --self-test
       - name: 大结果给引用（两条通道一致·只给建它的会话·取时按原工具再判授权·分段读·过期·留痕·测试限值只在测试环境认）

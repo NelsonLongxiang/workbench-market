@@ -51,18 +51,34 @@ export class AppFileStaleService extends Service {
   static Config = Config;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly staleDays: number;
+  /** 节奏（毫秒）：起来多久后第一次、之后多久一次。缺省是 1 分钟后第一次、之后每天一次。
+   *
+   * 这是给测试的注入点，不是配置，也不能走配置：Cordis 装插件时把传入的配置当「环境变量表」读（config.ts 的 defineConfig），
+   * 传 { firstMs: 30 } 进去会被读成「没设这个环境变量」而落回缺省。
+   * 做成方法而不是字段：构造函数里就要用它排第一次定时器，而子类的字段要到基类构造函数跑完才赋值——
+   * 用字段的话基类读到的永远是缺省值；方法走原型链，子类覆盖后构造函数里调到的就是子类的（scripts/app-file-stale-timer-test.mjs） */
+  protected cadence(): { firstMs: number; everyMs: number } { return { firstMs: FIRST_MS, everyMs: EVERY_MS }; }
 
   constructor(ctx: Context, options: ReturnType<typeof Config.read>) {
     super(ctx, 'appFileStale');
     this.staleDays = options.staleDays;
     ctx.effect(() => {
+      const { firstMs, everyMs } = this.cadence();
       const tick = (ms: number) => {
         this.timer = setTimeout(() => {
-          void this.run().catch((e) => console.error(`[app-file-stale] 标记出错（下一天再试）：${(e as Error)?.message ?? e}`)).finally(() => tick(EVERY_MS));
+          // run 是同步的：没有 .catch / .finally 可用。出错不能让它冒出定时器回调（那是未捕获异常，会让进程退出），
+          // 所以这里接住、记下来；不管成不成，都排下一天。
+          try {
+            this.run();
+          } catch (e) {
+            console.error(`[app-file-stale] 标记出错（下一天再试）：${(e as Error)?.message ?? e}`);
+          } finally {
+            tick(everyMs);
+          }
         }, ms);
         this.timer.unref?.();
       };
-      tick(FIRST_MS);
+      tick(firstMs);
       return () => { if (this.timer) clearTimeout(this.timer); this.timer = null; };
     }, 'appFileStale.timer');
   }
