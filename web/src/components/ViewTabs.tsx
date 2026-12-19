@@ -23,16 +23,10 @@ export default function ViewTabs({ views, view, onPick, children }: { views: { k
       setOver(el.scrollWidth > el.clientWidth + 1);
       revealSelected(el);
     };
-    let live = true;
-    const recheck = () => { if (live) check(); };
     check();
-    const observer = new ResizeObserver(recheck);
+    const observer = new ResizeObserver(check);
     observer.observe(el);
-    // 页签自己变宽（样式或字体晚到、标题变了）时页签条的尺寸不一定变，只看页签条就不会重算「放不下」：每个页签也看着。
-    // CI 上换了字体栈以后撞过一次：「更多」没出来（#1603）
-    for (const tab of Array.from(el.children)) observer.observe(tab);
-    void document.fonts?.ready.then(recheck);
-    return () => { live = false; observer.disconnect(); };
+    return () => observer.disconnect();
   }, [view, views]);
   // 打开「更多」时算哪些页签没露全
   const measure = () => {
