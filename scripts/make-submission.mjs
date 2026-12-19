@@ -103,7 +103,7 @@ writeFileSync(join(sub, "MANIFEST.json"), JSON.stringify(manifest, null, 2) + "\
 //    验证器用 sql/exists 谓词断言 —— 内容子串在 CLI 闭集中不可直接判定，
 //    经此单一入口桥接（提取器随版本库可审计，每次打包从当前源码重新提取）。
 const TEXT_FACTS = [
-  ["web/src/tokens.css", "--wm-color-primary: #1E3A5F;"],
+  ["web/src/tokens.css", "--wm-color-primary: #007466;"],
   ["web/src/tokens.css", "--wm-color-text-secondary: #5A6577;"],
   ["web/src/tokens.css", "--wm-color-success: #047857;"],
   ["web/src/tokens.css", "--wm-color-danger: #DC2626;"],

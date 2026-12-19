@@ -16,19 +16,20 @@ const t = loadTokens();
 const out = render(t);
 const css = out['web/src/tokens.css'];
 ok('tokens.css 每个颜色都有 --wm-color-* 变量', Object.keys(t.colors).every((k) => css.includes(`--wm-color-${k}:`)));
-ok('引用已解析：info = primary', t.colors.info === t.colors.primary && !/\{colors\./.test(css));
-ok('success 为 #047857（DESIGN.md 定的 AA 值）', t.colors.success.toUpperCase() === '#047857');
+ok('引用已解析：侧栏选中跟主色走（nav-text-active = primary、nav-item-active-bg = primary-subtle）', t.colors['nav-text-active'] === t.colors.primary && t.colors['nav-item-active-bg'] === t.colors['primary-subtle'] && !/\{colors\./.test(css));
+ok('success 为 #076F60（1.1.0 跟 PM-OA 项目模板「已完成」，白字 6.08:1）', t.colors.success.toUpperCase() === '#076F60');
+ok('组件规格也导出（antd 主题从这里取按钮、输入框高度）', t.components?.['button-primary']?.height === '36px' && out['web/src/design-tokens.ts'].includes('"button-primary"'));
 ok('契约示例变量齐全', ['--wm-color-text-secondary', '--wm-font-size-body', '--wm-line-height-body', '--wm-space-3', '--wm-radius-lg', '--wm-shadow-2', '--wm-motion-base', '--wm-font-sans'].every((v) => css.includes(v + ':')));
 ok('tokens.css 带版本号', css.includes(`--wm-version: "${t.version}"`));
 
 const tmp = 'tmp/design-tokens-fixture';
 rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true });
 const design = readFileSync('DESIGN.md', 'utf8');
-writeFileSync(join(tmp, 'DESIGN.md'), design.replace(/primary: "#1E3A5F"/, 'primary: "#123456"'));
+writeFileSync(join(tmp, 'DESIGN.md'), design.replace(/primary: "#007466"/, 'primary: "#123456"'));
 const t2 = loadTokens(tmp);
 const o2 = render(t2);
-ok('改 DESIGN.md 一处颜色：tokens.css 与 design-tokens.ts 同步变化（引用 info 也跟着变）', o2['web/src/tokens.css'].includes('--wm-color-primary: #123456;') && o2['web/src/tokens.css'].includes('--wm-color-info: #123456;') && o2['web/src/design-tokens.ts'].includes('"primary": "#123456"'));
-writeFileSync(join(tmp, 'DESIGN.md'), design.replace('info: "{colors.primary}"', 'info: "{colors.nope}"'));
+ok('改 DESIGN.md 一处颜色：tokens.css 与 design-tokens.ts 同步变化（引用它的 nav-text-active 也跟着变）', o2['web/src/tokens.css'].includes('--wm-color-primary: #123456;') && o2['web/src/tokens.css'].includes('--wm-color-nav-text-active: #123456;') && o2['web/src/design-tokens.ts'].includes('"primary": "#123456"'));
+writeFileSync(join(tmp, 'DESIGN.md'), design.replace('nav-text-active: "{colors.primary}"', 'nav-text-active: "{colors.nope}"'));
 ok('坏引用 → 报错点名', /colors\.nope/.test(err(() => loadTokens(tmp))?.message ?? ''));
 writeFileSync(join(tmp, 'DESIGN.md'), '# 无 front matter\n');
 ok('缺 front matter → 报错', /front matter/.test(err(() => loadTokens(tmp))?.message ?? ''));
@@ -43,6 +44,7 @@ const missing = STATUS.flatMap(([a, d]) => [[`color${a}:`, `T.colors.${d}`], [`c
   .filter(([k, v]) => !theme.includes(`${k} ${v}`)).map(([k]) => k);
 if (!theme.includes('colorInfo: T.colors.info')) missing.push('colorInfo:');
 const tagLine = theme.slice(theme.indexOf('Tag:'));
+ok('main.tsx 主题：链接跟主色走（不随 info 变蓝），控件高度取 DESIGN.md 的按钮规格', theme.includes('colorLink: T.colors.primary') && theme.includes("controlHeight: parseInt(T.components['button-primary'].height, 10)"));
 ok('main.tsx 主题：success / warning / error 的主值、*-text、*-bg 和 info 都映射到 DESIGN_TOKENS；状态标签用 *-text 写字', missing.length === 0
   && STATUS.every(([a, d]) => tagLine.includes(`color${a}: T.colors['${d}-text']`)), missing.join(','));
 const app = readFileSync('web/src/App.tsx', 'utf8');

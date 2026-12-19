@@ -2,6 +2,11 @@
 执行页与市场前端：主色、次级文字色、正文字号、字体一致；示例自产台：正文、状态、面与线取变量（与 tokens 值相同）。"""
 import json, sys
 from playwright.sync_api import sync_playwright
+# 设计令牌的现值（web/src/design-tokens.ts，由 DESIGN.md 生成）：断言按它比，配色调整（如 1.1.0 跟模板）不用回头改测试
+import re as _re, json as _json
+DESIGN_COLORS = _json.loads(_re.search(r'export const DESIGN_TOKENS = (\{.*\n\}) as const;', open('web/src/design-tokens.ts', encoding='utf-8').read(), _re.S).group(1))['colors']
+_rgb = lambda h: 'rgb(%d, %d, %d)' % tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+DESIGN_FONT = _json.loads(_re.search(r'export const DESIGN_TOKENS = (\{.*\n\}) as const;', open('web/src/design-tokens.ts', encoding='utf-8').read(), _re.S).group(1))['typography']['family-sans'].split(',')[0].strip(' "\'')
 cfg = json.load(open(sys.argv[1])); M = cfg['base']
 ok = fail = 0
 def check(n, c, x=''):
@@ -26,13 +31,13 @@ with sync_playwright() as p:
     check(f'执行页与市场前端同主色（{rn["primary"]}）', rn['primary'] == mk['primary'], (rn, mk))
     check(f'执行页与市场前端同次级文字色（{rn["secondary"]}）', rn['secondary'] == mk['secondary'], (rn, mk))
     check(f'执行页与市场前端同正文字号（{rn["size"]}）', rn['size'] == mk['size'] == '14px', (rn, mk))
-    check(f'执行页与市场前端同字体（{rn["font"]}）', rn['font'] == mk['font'] == 'Inter', (rn, mk))
+    check(f'执行页与市场前端同字体（{rn["font"]}）', rn['font'] == mk['font'] == DESIGN_FONT, (rn, mk))
     check('执行页面板为 surface、页底为 page', css(pg, '.step', 'backgroundColor') == rgb(var(pg, '--wm-color-surface')) and css(pg, 'body', 'backgroundColor') == rgb(var(pg, '--wm-color-page')))
     check('执行页顶栏用 nav-bg（唯一深色区）', css(pg, '.bar', 'backgroundColor') == rgb(var(pg, '--wm-color-nav-bg')))
     # 示例自产台
     pg.goto(M + '/apps/tokens-demo/'); pg.wait_for_selector('.card')
     # 自产台在 CSP sandbox 里（不透明源），读不到 cssRules——改看样式表已加载且变量能解析出值
-    check('示例自产台加载了 /design/tokens@1.css 且变量可用（CSP sandbox 下照常生效）', pg.evaluate("!!document.querySelector('link[href$=\"/design/tokens@1.css\"]').sheet") and var(pg, '--wm-color-primary') == '#1E3A5F')
+    check('示例自产台加载了 /design/tokens@1.css 且变量可用（CSP sandbox 下照常生效）', pg.evaluate("!!document.querySelector('link[href$=\"/design/tokens@1.css\"]').sheet") and var(pg, '--wm-color-primary').upper() == DESIGN_COLORS['primary'].upper())
     pairs = [('body', 'color', '--wm-color-text'), ('body', 'backgroundColor', '--wm-color-page'), ('.card', 'backgroundColor', '--wm-color-surface'),
              ('.card', 'borderTopColor', '--wm-color-border'), ('.hint', 'color', '--wm-color-text-secondary'), ('.ok', 'color', '--wm-color-success-text'),
              ('.warn', 'color', '--wm-color-warning-text'), ('.err', 'color', '--wm-color-danger-text'), ('button', 'backgroundColor', '--wm-color-primary')]

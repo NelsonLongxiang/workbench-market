@@ -25,6 +25,10 @@ import json, os, subprocess, sys, urllib.request
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 from playwright.sync_api import expect, sync_playwright, TimeoutError as PWTimeout
+# 设计令牌的现值（web/src/design-tokens.ts，由 DESIGN.md 生成）：断言按它比，配色调整（如 1.1.0 跟模板）不用回头改测试
+import re as _re, json as _json
+DESIGN_COLORS = _json.loads(_re.search(r'export const DESIGN_TOKENS = (\{.*\n\}) as const;', open('web/src/design-tokens.ts', encoding='utf-8').read(), _re.S).group(1))['colors']
+_rgb = lambda h: 'rgb(%d, %d, %d)' % tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
 cfg = json.load(open(sys.argv[1]))
 M, TOK = cfg['base'], cfg['token']
 ok = fail = 0
@@ -143,7 +147,7 @@ with sync_playwright() as p:
     check('认领发对了请求：团队的节点和名字、部门', posted and posted[0] == ('claim', {'host': HOST, 'team': 'ops/canvas/合成运营', 'department': 'synthetic-ops'}), posted)
     notice = pg.locator('[data-testid=team-notice]').inner_text()
     nbg = pg.locator('[data-testid=team-notice]').evaluate('e => getComputedStyle(e).backgroundColor')
-    check('「已提出，等谁确认」的提示是浅底（和身份服务那条一样轻），带关闭，不是深灰的整条', nbg == 'rgb(238, 242, 247)' and pg.locator('[data-testid=team-notice] .ant-alert-close-icon').count() == 1, nbg)
+    check('「已提出，等谁确认」的提示是浅底（和身份服务那条一样轻），带关闭，不是深灰的整条', nbg == _rgb(DESIGN_COLORS['info-bg']) and pg.locator('[data-testid=team-notice] .ant-alert-close-icon').count() == 1, nbg)
     pg.wait_for_selector('[data-testid=team-claim-pending]')
     check('系统管理员认领只是提议：说「已提出，等管理层或接收部门的负责人确认」，不说认领成功', f'已提出，等{CONFIRM_BY}确认' in notice and '成功' not in notice, notice)
     check('提议期间：卡上标「待确认」、写挂到哪个部门等谁确认，没有认领按钮；不进入已认领列表',

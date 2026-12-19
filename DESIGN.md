@@ -1,47 +1,52 @@
 ---
 name: workbench-market
-version: 1.0.0
-description: 工作台 design token 标准——市场前端、SOP 执行页与自产台共用的唯一事实源（仅浅色）
+version: 1.1.0
+description: 工作台 design token 标准——市场前端、SOP 执行页与自产台共用的唯一事实源（仅浅色）；1.1.0 起取值跟 PM-OA 项目模板
 colors:
-  # 品牌
-  primary: "#1E3A5F"          # 主按钮、链接、选中态、info
-  on-primary: "#FFFFFF"       # 11.50:1
-  primary-subtle: "#EEF2F7"   # 选中行/浅底强调；primary 文字其上 10.23:1
+  # 品牌（1.1.0 起跟 PM-OA 项目模板：青绿主色、石板蓝灰正文，属主 2026-12-19）
+  primary: "#007466"          # 主按钮、链接、选中态；白字 5.69:1、page 底 5.25:1
+  primary-hover: "#005D53"    # 主按钮悬停与按下；白字 7.80:1
+  on-primary: "#FFFFFF"
+  primary-subtle: "#EAF8F4"   # 选中行/浅底强调；primary 文字其上 5.21:1、text-secondary 其上 5.03:1
   # 文字（只许用这三档写字）
-  text: "#0F172A"             # 正文/标题；白底 17.85:1
-  text-secondary: "#5A6577"   # 次级说明；白底 5.89:1、page 底 5.50:1
-  text-disabled: "#94A3B8"    # 仅禁用态与占位符（2.56:1，豁免 WCAG 1.4.3，不得写有效信息）
+  text: "#192E44"             # 正文/标题；白底 13.86:1、page 底 12.77:1
+  text-secondary: "#576B80"   # 次级说明；白底 5.50:1、page 底 5.07:1
+  text-disabled: "#94A3B8"    # 仅禁用态与占位符（豁免 WCAG 1.4.3，不得写有效信息）
   # 面与线
-  page: "#F6F7F9"             # 页面底
+  page: "#F3F6F9"             # 页面底
   surface: "#FFFFFF"          # 卡片、表格、抽屉、弹窗
-  border: "#E2E8F0"           # 默认分隔线/卡片边
-  border-strong: "#CBD5E1"    # 输入框边、强调分隔（非文字，1.48:1 仅作线）
-  # 状态（*-text 用于写字，*-bg 用于浅底条，主值用于图标/边/实心按钮）
-  success: "#047857"          # 实心按钮白字 5.48:1（原 #059669 白字仅 3.77:1，弃用）
-  success-text: "#047857"
-  success-bg: "#ECFDF5"       # success-text 其上 5.21:1
-  warning: "#F59E0B"          # 仅图标/边/徽标底，不写字
-  warning-text: "#B45309"     # 白底 5.02:1、warning-bg 上 4.84:1
-  warning-bg: "#FFFBEB"
-  danger: "#DC2626"           # 实心按钮白字 4.83:1；白底文字 4.83:1
-  danger-text: "#B91C1C"
-  danger-bg: "#FEF2F2"        # danger-text 其上 5.91:1
-  # 侧栏（产品化原型 3fbfd0b：浅色侧栏，白底细边，选中项浅底深字）
-  nav-bg: "#F6F7F9"           # 同 page：侧栏坐在页面底色上，主区是唯一的白卡片
-  nav-text: "#5A6577"         # nav-bg 上 5.50:1（同 text-secondary）
-  nav-text-active: "#1E3A5F"  # nav-bg 上 10.75:1、选中浅底上 10.23:1
-  nav-item-active-bg: "#EEF2F7" # 同 primary-subtle
-  info: "{colors.primary}"
-  info-bg: "{colors.primary-subtle}"
+  border: "#DCE5EA"           # 默认分隔线/卡片边
+  border-strong: "#CBD8E0"    # 输入框边、次要按钮边（非文字，仅作线）
+  focus: "#1379B8"            # 键盘焦点框，3px 实线；白底 4.71:1（非文字）
+  # 状态（*-text 写字，*-bg 浅底条/标签，主值用于图标/边/实心按钮）：对应模板的已完成、要跟进、出错、待复核
+  success: "#076F60"          # 实心按钮白字 6.08:1
+  success-text: "#076F60"     # success-bg 其上 5.43:1
+  success-bg: "#E4F6EF"
+  warning: "#AC4416"          # 模板「要跟进」：图标与字同色；白底 5.85:1
+  warning-text: "#AC4416"     # warning-bg 其上 5.25:1
+  warning-bg: "#FFF0E5"
+  danger: "#AE321F"           # 实心按钮白字 6.41:1
+  danger-text: "#AE321F"      # danger-bg 其上 5.64:1
+  danger-bg: "#FDEDEA"
+  info: "#325DA3"             # 模板「待复核」：信息提示与图标；info-bg 其上 5.73:1
+  info-bg: "#EAF1FE"
+  # 侧栏（坐在页面底色上；选中项浅青绿底、青绿字）
+  nav-bg: "{colors.page}"
+  nav-text: "{colors.text-secondary}"           # nav-bg 上 5.07:1
+  nav-text-active: "{colors.primary}"           # nav-bg 上 5.25:1、选中浅底上 5.21:1
+  nav-item-active-bg: "{colors.primary-subtle}"
 typography:
-  family-sans: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif"
+  family-sans: "'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif"   # 模板字体：Windows 用 Segoe UI 与微软雅黑，其余系统落到 system-ui
   family-mono: "'Cascadia Mono', 'Cascadia Code', Consolas, 'Courier New', monospace"
-  caption:  { fontSize: 12px, lineHeight: 20px, fontWeight: 400 }   # 辅助说明、表格次列、标签
-  body:     { fontSize: 14px, lineHeight: 22px, fontWeight: 400 }   # 正文与表格（密度 8/10 基线）
+  caption:  { fontSize: 12px, lineHeight: 20px, fontWeight: 400 }   # 辅助说明、表格次列
+  caption-strong: { fontSize: 12px, lineHeight: 20px, fontWeight: 600 }   # 状态标签（模板 12px 加粗）
+  body-sm:  { fontSize: 13px, lineHeight: 20px, fontWeight: 400 }   # 页面说明、输入框、次要描述（模板 13px）
+  control:  { fontSize: 13px, lineHeight: 20px, fontWeight: 600 }   # 按钮（模板 13px 加粗）
+  body:     { fontSize: 14px, lineHeight: 22px, fontWeight: 400 }   # 正文与表格（模板 14px，行高约 1.55）
   body-strong: { fontSize: 14px, lineHeight: 22px, fontWeight: 600 }
-  subtitle: { fontSize: 16px, lineHeight: 24px, fontWeight: 600 }   # 卡片标题、抽屉标题
-  title:    { fontSize: 20px, lineHeight: 28px, fontWeight: 600 }   # 页标题
-  display:  { fontSize: 24px, lineHeight: 32px, fontWeight: 600 }   # 统计大数（配 tabular-nums）
+  subtitle: { fontSize: 16px, lineHeight: 24px, fontWeight: 600 }   # 卡片标题、抽屉标题（模板面板标题 16px）
+  title:    { fontSize: 25px, lineHeight: 34px, fontWeight: 700 }   # 页面大标题（模板 25px）
+  display:  { fontSize: 27px, lineHeight: 32px, fontWeight: 700 }   # 统计大数（模板 27px，配 tabular-nums）
   stat-label: { fontSize: 12px, lineHeight: 20px, fontWeight: 600, letterSpacing: 0.05em, textTransform: uppercase }
 spacing:
   # 4px 栅格；只许用这些值
@@ -49,34 +54,35 @@ spacing:
   "2": 8px
   "3": 12px
   "4": 16px
+  "5": 20px    # 卡片内边距（模板）
   "6": 24px
   "8": 32px
   "12": 48px
 rounded:
-  sm: 4px      # 徽标、标签
-  md: 6px      # 按钮、输入框（= antd borderRadius）
-  lg: 8px      # 卡片、弹窗、抽屉
+  sm: 5px      # 状态标签、徽标（模板）
+  md: 7px      # 按钮、输入框（模板，= antd borderRadius）
+  lg: 12px     # 卡片、弹窗、抽屉（模板）
   full: 9999px # 头像、状态点
 elevation:
   "0": none
-  "1": "0 1px 2px rgba(15, 23, 42, 0.05)"    # 卡片静态
-  "2": "0 4px 12px rgba(15, 23, 42, 0.10)"   # 卡片悬停、下拉
-  "3": "0 12px 32px rgba(15, 23, 42, 0.16)"  # 弹窗
+  "1": "0 2px 4px rgba(25, 54, 86, 0.024)"   # 卡片静态（模板）
+  "2": "0 4px 12px rgba(25, 46, 68, 0.10)"   # 卡片悬停、下拉
+  "3": "0 18px 80px rgba(10, 29, 54, 0.20)"  # 弹窗（模板）
 motion:
-  fast: 120ms
+  fast: 140ms
   base: 200ms
   easing: ease
 components:
-  button-primary:   { backgroundColor: "{colors.primary}", textColor: "{colors.on-primary}", rounded: "{rounded.md}", height: 32px, padding: "0 16px", typography: "{typography.body}" }
-  button-danger:    { backgroundColor: "{colors.danger}", textColor: "{colors.on-primary}", rounded: "{rounded.md}", height: 32px, padding: "0 16px" }
-  input:            { backgroundColor: "{colors.surface}", textColor: "{colors.text}", rounded: "{rounded.md}", height: 32px, padding: "0 12px" }
-  card:             { backgroundColor: "{colors.surface}", textColor: "{colors.text}", rounded: "{rounded.lg}", padding: "{spacing.3}" }
-  tag-success:      { backgroundColor: "{colors.success-bg}", textColor: "{colors.success-text}", rounded: "{rounded.sm}", typography: "{typography.caption}" }
-  tag-warning:      { backgroundColor: "{colors.warning-bg}", textColor: "{colors.warning-text}", rounded: "{rounded.sm}", typography: "{typography.caption}" }
-  tag-danger:       { backgroundColor: "{colors.danger-bg}", textColor: "{colors.danger-text}", rounded: "{rounded.sm}", typography: "{typography.caption}" }
+  button-primary:   { backgroundColor: "{colors.primary}", textColor: "{colors.on-primary}", rounded: "{rounded.md}", height: 36px, padding: "0 12px", typography: "{typography.control}" }
+  button-danger:    { backgroundColor: "{colors.danger}", textColor: "{colors.on-primary}", rounded: "{rounded.md}", height: 36px, padding: "0 12px", typography: "{typography.control}" }
+  input:            { backgroundColor: "{colors.surface}", textColor: "{colors.text}", rounded: "{rounded.md}", height: 36px, padding: "0 12px", typography: "{typography.body-sm}" }
+  card:             { backgroundColor: "{colors.surface}", textColor: "{colors.text}", rounded: "{rounded.lg}", padding: "{spacing.5}" }
+  tag-success:      { backgroundColor: "{colors.success-bg}", textColor: "{colors.success-text}", rounded: "{rounded.sm}", typography: "{typography.caption-strong}" }
+  tag-warning:      { backgroundColor: "{colors.warning-bg}", textColor: "{colors.warning-text}", rounded: "{rounded.sm}", typography: "{typography.caption-strong}" }
+  tag-danger:       { backgroundColor: "{colors.danger-bg}", textColor: "{colors.danger-text}", rounded: "{rounded.sm}", typography: "{typography.caption-strong}" }
 ---
 
-# 工作台 Design Token 标准（v1.0.0）
+# 工作台 Design Token 标准（v1.1.0）
 
 ## Overview
 
@@ -90,30 +96,34 @@ components:
 
 裁定（属主 2026-11-01，同日定稿 v1.0.0）：覆盖以上三面；**只做浅色**；**只写规范、CI 不拦**，靠评审把关。
 
+**1.1.0（属主 2026-12-19：「整体风格和样式都需要跟模版保持一致」）**：取值改跟 PM-OA 项目模板——青绿主色 `#007466`、石板蓝灰正文、`Segoe UI`／微软雅黑、卡片圆角 12、按钮和输入框 36 高、键盘焦点 3px 蓝框。只改值、新增几项 token（`primary-hover`、`focus`、`caption-strong`、`body-sm`、`control`、`spacing.5`），没有改名删名，所以仍是 1.x，自产台引用的 `tokens@1.css` 照常可用。外壳与页面版式（页眉、页面大标题、灰底上的白卡片、计数格、清单加详情）另按模板分步改，见 `docs/04-界面与交互设计.md`。
+
 agent 经市场 MCP 工具 `design_standard` 直接读取本标准（`part=tokens` 取结构化 token，`section` 按标题取章节），读的就是本文件与 PATTERNS.md 的现行版本。
 
-菜单与目录、页面骨架、SOP 交付空间、任务清单与列表、数据看板的规则见 [`design-system/workbench-market/PATTERNS.md`](design-system/workbench-market/PATTERNS.md)。「只做浅色」指内容区；侧栏是唯一的深色区域，用 `nav-*` token。
+菜单与目录、页面骨架、SOP 交付空间、任务清单与列表、数据看板的规则见 [`design-system/workbench-market/PATTERNS.md`](design-system/workbench-market/PATTERNS.md)。「只做浅色」：内容区和侧栏都是浅色，侧栏用 `nav-*` token。
 
-风格基调沿用 `design-system/workbench-market/MASTER.md` 的“瑞士风·高密度仪表台”（Variance 4 / Motion 3 / Density 8）与离线字体决定（零 webfont）。MASTER.md 中与本文件冲突的部分（深色底配色表、`.btn-*`/`.card` 示例 CSS、营销页 Page Pattern、GSAP 滚动动效）以本文件为准。
+风格基调 1.1.0 起跟 PM-OA 项目模板（卡片式、青绿强调、清单加详情）；离线字体决定（零 webfont）沿用 `design-system/workbench-market/MASTER.md`。MASTER.md 中与本文件冲突的部分（深色底配色表、`.btn-*`/`.card` 示例 CSS、营销页 Page Pattern、GSAP 滚动动效）以本文件为准。
 
 ## Colors
 
 - **写字只许用 `text` / `text-secondary`**，以及状态色的 `*-text`。`text-disabled` 只给禁用态和占位符。
-- 状态色分三档：主值（图标、边、实心按钮底）/ `*-text`（写字）/ `*-bg`（浅底提示条、标签）。`warning` 主值是琥珀色，对比度不够写字，写字一律用 `warning-text`。
-- **success 改为 `#047857`**：现行 antd `colorSuccess: #059669` 上白字只有 3.77:1，不达 WCAG AA（4.5:1）。迁移时一并替换。
+- 状态色分三档：主值（图标、边、实心按钮底）/ `*-text`（写字）/ `*-bg`（浅底提示条、标签）。写字一律用 `*-text`。
+- 1.1.0 状态四类对应模板：已完成 `success`、要跟进 `warning`（模板的橙褐色，主值与 `warning-text` 同值）、出错 `danger`、待复核 `info`（蓝，不再等于主色；链接仍跟主色走）。
+- 键盘焦点统一 3px `focus` 实线框（模板），按钮的框向里收；不用主色画焦点。
 - 所有写字组合都已算过对比度，见 front matter 注释；新增组合必须 ≥ 4.5:1（大字 ≥ 3:1）。
 
 ## Typography
 
-- 只有 6 档：caption 12 / body 14 / body-strong 14·600 / subtitle 16 / title 20 / display 24，外加统计标签 `stat-label`。
-- 现有代码里的 **11px 和 13px 不再使用**：11→12（caption），13→12 或 14，按信息层级选。
+- 1.1.0 共 9 档（跟模板）：caption 12 / caption-strong 12·600（状态标签）/ body-sm 13（页面说明、输入框、次要描述）/ control 13·600（按钮）/ body 14 / body-strong 14·600 / subtitle 16 / title 25·700（页面大标题）/ display 27·700（统计大数），外加统计标签 `stat-label`。
+- 字体照模板：`'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif`，零 webfont。
+- **11px 不再使用**（→12）；13px 只用于 `body-sm` 与 `control`（模板的用法），别处按层级选 12 或 14。
 - 机器值（URL、端口、路径、ID、令牌前缀）用 `family-mono`；统计数字、表格数字加 `font-variant-numeric: tabular-nums`。
 - 中文不加 letter-spacing；`stat-label` 的 0.05em 只对拉丁字母生效。
 
 ## Layout
 
-- 间距只走 4px 栅格：4 / 8 / 12 / 16 / 24 / 32 / 48（token 名 `spacing.1`…`spacing.12`，数字 = 4px 的倍数）。原 MASTER 的 2px 档取消。
-- 卡片内边距 12，卡片间距 12；页面左右边距 24；表单项纵向间距 16。
+- 间距只走 4px 栅格：4 / 8 / 12 / 16 / 20 / 24 / 32 / 48（token 名 `spacing.1`…`spacing.12`，数字 = 4px 的倍数；20 是 1.1.0 照模板加的）。原 MASTER 的 2px 档取消。
+- 卡片内边距 20、卡片间距 16（模板的 20 与 18，后者取栅格内的 16）；页面左右边距 24；表单项纵向间距 16。
 - 优先用 antd 的 `Space` / `Flex` 的 `gap` 与 `Row gutter`，而不是逐个写 margin。
 
 ## Elevation
@@ -122,12 +132,12 @@ agent 经市场 MCP 工具 `design_standard` 直接读取本标准（`part=token
 
 ## Shapes
 
-圆角四档：sm 4（标签、徽标）/ md 6（按钮、输入框，= antd 默认）/ lg 8（卡片、弹窗、抽屉）/ full（圆点、头像）。
+圆角四档（1.1.0 跟模板）：sm 5（状态标签、徽标）/ md 7（按钮、输入框，= antd borderRadius）/ lg 12（卡片、弹窗、抽屉）/ full（圆点、头像）。
 
 ## Components
 
-- **按钮**：一屏最多一个 primary；危险操作用 `danger`，不用红色 primary。高度统一 32（antd middle）。
-- **状态标签**：用 `tag-success` / `tag-warning` / `tag-danger`，不手写 `color`/`background`。`StatusBadge` 组件是唯一入口。
+- **按钮**：一屏最多一个 primary；危险操作用 `danger`，不用红色 primary。高度统一 36、13px 加粗、不带投影（模板）；悬停颜色加深到 `primary-hover`。
+- **状态标签**：用 `tag-success` / `tag-warning` / `tag-danger`，不手写 `color`/`background`；字 12px 加粗（`caption-strong`），圆角 5。`StatusBadge` 组件是唯一入口。
 - **卡片**：`surface` 底 + `border` 边 + `elevation.1`，悬停升到 `elevation.2`，边框不变色。
 - **空态、加载、错误**：统一用 antd `Empty` / `Spin` / `Result`，文字用 `text-secondary`。
 

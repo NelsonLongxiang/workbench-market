@@ -8,7 +8,7 @@
 }
 .wm-ck-row:hover { background: var(--wm-color-primary-subtle); }
 .wm-ck-row.on { background: var(--wm-color-primary-subtle); box-shadow: inset 3px 0 0 var(--wm-color-primary); }
-.wm-ck-row:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: -2px; }
+.wm-ck-row:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: -2px; }
 .wm-ck-row-main { flex: 1; min-width: 0; }
 .wm-ck-row-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--wm-font-size-body); line-height: 1.4; }
 .wm-ck-row-sub { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
