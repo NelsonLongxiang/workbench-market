@@ -125,6 +125,19 @@ with sync_playwright() as p:
         pg.get_by_test_id('pt-new').click()
         pg.get_by_test_id('pt-draft-name').wait_for()
 
+    def card_state():
+        # 像素对不上时看差在哪（只用于失败时的说明，断言不变）：卡片的位置和文字、页眉和正文区的滚动尺寸
+        return pg.evaluate('''() => {
+          const c = document.querySelector('[data-testid=pt-card]'), r = c.getBoundingClientRect();
+          const m = document.querySelector('.wm-main'), h = document.querySelector('.wm-side');
+          return { box: [r.x, r.y, r.width, r.height].map(Math.round), text: c.innerText,
+                   main: m && [m.scrollTop, m.scrollHeight, m.clientHeight, m.clientWidth],
+                   head: h && [h.scrollWidth, h.clientWidth, h.offsetHeight] };
+        }''')
+
+    def png_size(png):
+        return (int.from_bytes(png[16:20], 'big'), int.from_bytes(png[20:24], 'big'))
+
     def card_snapshot():
         pg.evaluate('() => document.activeElement?.blur()')
         pg.mouse.move(0, 0)
@@ -134,6 +147,7 @@ with sync_playwright() as p:
     late_token = cfg['late_issue_token']
     pg.route(endpoint, hold_issue)
     pristine = card_snapshot()
+    pristine_state = card_state()
     open_issue()
     pg.get_by_test_id('pt-draft-name').fill('late reply')
     tick(pg, 'report-dimensions', True)
@@ -153,7 +167,14 @@ with sync_playwright() as p:
     cancel(pg)
     modal_gone(pg)
     after_late = card_snapshot()
-    check('迟到令牌不进截图，卡片像素与请求前一致', late_token.encode() not in after_late and pristine == after_late)
+    after_state = card_state()
+    same_text = pristine_state['text'] == after_state['text']
+    check('迟到令牌不进截图，卡片像素与请求前一致', late_token.encode() not in after_late and pristine == after_late,
+          {'size': [png_size(pristine), png_size(after_late)], 'same_text': same_text,
+           'box': [pristine_state['box'], after_state['box']], 'main': [pristine_state['main'], after_state['main']],
+           'head': [pristine_state['head'], after_state['head']],
+           'text_diff': None if same_text else [re.sub(r'wmu_[A-Za-z0-9_-]{20,}', '<令牌>', l).replace(late_token, '<令牌>')
+                                                for l in after_state['text'].splitlines() if l not in pristine_state['text'].splitlines()][:5]})
     ctx.close()
     check('已签发的令牌和迟到合成令牌均不出现在浏览器日志', all(
         value not in line for value in (token, late_token) for line in browser_logs))
