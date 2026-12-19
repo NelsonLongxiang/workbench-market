@@ -10,6 +10,17 @@
 
 更早的上线记录原文照录挪到了本篇末尾的「历史」节。
 
+#### 第二十五次（2026-12-19 已上线）
+
+- **代码**：`main` 头 [`fdc05d14`](https://github.com/NelsonLongxiang/workbench-market/commit/fdc05d143c948c5e763e8f061492459e970c013b)（#1602），release_batch 25。比上一批（release_batch 24，`82b7f002`，12-13 构建）多 90 个提交，含 `db.ts` 的表结构迁移；带上验收一次性票据（#1584、#1585，开关 `WM_ACCEPT_TICKETS` 缺省关）、「关注」片 1 和片 2（#1596、#1598）、`pnpm run test:ui`（#1602）等。
+- **上线**（据运维回执，北京时间）：复用已构建的候选镜像（构建 351 秒）；冷备覆盖数据卷，共 26 个库文件，归档与停机后的源逐成员比对通过；停机 10:44:11–10:45:44，共 93 秒；按 B 路径切换，旧容器和镜像保留。
+- **验收**：健康 200、就绪 200、启动自检 passed；私有源同步读回无变化；七个技能逐项 dry-run 全部 same。其中 `wm-data-views` 生产库原是第 12 版、仓里是第 13 版，按部署文档带 `--expect-state` 补导到第 13 版后读回一致。没有回滚。
+- **牵头与执行**：工作台市场开发负责会话牵头，运维会话执行；上线后牵头方另行读回 `/api/health` 的 version、release_batch 和 self_probe。
+- **这次学到的**：派单把「dry-run 都是 same」写成了放行条件，运维见到 `changed` 就停了一轮。技能 dry-run 出现 `changed` 时，照部署文档带 `--expect-state` 导入并读回，这是正常步骤，不算失败。
+- **限定**：冷备没有另行解包做 SQLite 完整性检查。
+
+第十八至二十四次没有在本节登记，记录在部署方的运维日志里；本节从第二十五次起照常登记。
+
 #### 第十七次（进行中）
 
 - **公开改动**（见[提交 `23521166`](https://github.com/NelsonLongxiang/workbench-market/commit/2352116643165da2f817b211a2b84813e5e540a9)）：报告清单按状态分组、审阅看板支持拖拽与自定义状态（[PR #1214](https://github.com/NelsonLongxiang/workbench-market/pull/1214)）；报告详情的论断按类别分组、组内按序号排列（[PR #1207](https://github.com/NelsonLongxiang/workbench-market/pull/1207)）；台上 MCP 申请列表支持刷新与失败重试（[PR #1217](https://github.com/NelsonLongxiang/workbench-market/pull/1217)）。
