@@ -123,7 +123,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "35212", "etag": "W/\"898c-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "35959", "etag": "W/\"8c77-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "openapi": "3.1.0",
               "info": { "title": "workbench-market MCP tools (REST)", "version": "0.1.0", "description": "与 /mcp 同一批工具、同一个会话令牌（Authorization: Bearer <会话令牌>）。含两部分：文件与资源接口（大文件原始字节上传、二进制下载支持 Range/ETag、列文件/读台数据/读 SOP run，授权映射到对应工具）与工具映射（每个工具一个 POST /api/mcp-rest/tools/{name}）。只列当前会话可调用的（会话 replay-agent）；缺权限时调 access_info 查看目录、用 access_request 申请。" },
@@ -244,7 +244,8 @@
                     "parameters": [
                       { "name": "slug", "in": "path", "required": true, "description": "自产台 slug", "schema": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" } },
                       { "name": "limit", "in": "query", "required": false, "description": "每页条数（默认 50，最多 200）", "schema": { "type": "integer", "minimum": 1, "maximum": 200 } },
-                      { "name": "before_id", "in": "query", "required": false, "description": "游标：上一页的 next_before_id", "schema": { "type": "integer", "minimum": 1 } }
+                      { "name": "before_id", "in": "query", "required": false, "description": "游标：上一页的 next_before_id", "schema": { "type": "integer", "minimum": 1 } },
+                      { "name": "stale", "in": "query", "required": false, "description": "true = 只列已标记久未使用的文件；不给或 false = 不过滤", "schema": { "type": "boolean" } }
                     ],
                     "responses": {
                       "200": { "description": "{ items, count, has_more, next_before_id, quota }", "content": { "application/json": { "schema": { "type": "object" } } } },
@@ -612,8 +613,8 @@
                   "post": {
                     "tags": ["tools"],
                     "operationId": "app_files_list",
-                    "summary": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；验证刚上传的文件不需要它，上传应答自带核对结果。只读；可以按台授权（app_files_list@台id 这种写法，台 id 是这个自产台在市场里的卡片）。大文件用 RES",
-                    "description": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；验证刚上传的文件不需要它，上传应答自带核对结果。只读；可以按台授权（app_files_list@台id 这种写法，台 id 是这个自产台在市场里的卡片）。大文件用 REST 下载：GET /api/mcp-rest/apps/<slug>/files/<id>（同一会话令牌，二进制直出，支持 Range/ETag；入口见 access_info 的 rest_base 与 openapi_url）。下载票：交给只管取件的工具时，不要把会话令牌给它——带 ticket_for_id（文件 id）申请一张只读的短时下载票（2 分钟、默认 1 次、max_uses 最多 5；只绑这一份文件，不能列文件、读台数据或上传），应答里的 download_url 直接 GET 即得文件字节；revoke_ticket（应答里的 ticket_ref）提前撤销。申请和撤销都沿用本工具对这个台的授权，不带 limit / before_id。",
+                    "summary": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；验证刚上传的文件不需要它，上传应答自带核对结果。每项带 last_download_at（最后一次取到内容的时刻，ISO；上线后还没人下载过是空串）、download_co",
+                    "description": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；验证刚上传的文件不需要它，上传应答自带核对结果。每项带 last_download_at（最后一次取到内容的时刻，ISO；上线后还没人下载过是空串）、download_count（取件链次数，同一下载票或 X-Download-Chain UUID 的续传只记一次）和 stale_since（久未使用标记：空 = 不陈旧；有值 = 从哪天起没人下载，ISO——每天一次的后台任务打上，只标记、不删、不影响下载，被下载后立即清空；带 stale: true 只列这些）。只读；可以按台授权（app_files_list@台id 这种写法，台 id 是这个自产台在市场里的卡片）。大文件用 REST 下载：GET /api/mcp-rest/apps/<slug>/files/<id>（同一会话令牌，二进制直出，支持 Range/ETag；入口见 access_info 的 rest_base 与 openapi_url）。下载票：交给只管取件的工具时，不要把会话令牌给它——带 ticket_for_id（文件 id）申请一张只读的短时下载票（2 分钟、默认 1 次、max_uses 最多 5；只绑这一份文件，不能列文件、读台数据或上传），应答里的 download_url 直接 GET 即得文件字节；revoke_ticket（应答里的 ticket_ref）提前撤销。申请和撤销都沿用本工具对这个台的授权，不带 limit / before_id。",
                     "x-category": "read",
                     "x-granted": true,
                     "requestBody": {
@@ -626,6 +627,7 @@
                               "slug": { "type": "string" },
                               "limit": { "type": "integer", "description": "条数（默认 50，上限 200）" },
                               "before_id": { "type": "integer" },
+                              "stale": { "type": "boolean", "description": "true = 只列已标记久未使用的文件（stale_since 非空）；不给或 false = 不过滤" },
                               "ticket_for_id": { "type": "integer", "description": "申请这份文件的短时下载票（文件 id，来自列表的 items[].id）；不和 limit / before_id / revoke_ticket 同用" },
                               "max_uses": { "type": "integer", "description": "只在申请下载票时用：这张票最多能取几次（1 到 5，默认 1；Range、条件请求也各算一次）" },
                               "revoke_ticket": { "type": "string", "description": "撤销自己发的下载票：填应答里的 ticket_ref（dt-xxxxxxxx）" }
@@ -1064,7 +1066,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "35212", "etag": "W/\"898c-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "35959", "etag": "W/\"8c77-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "openapi": "3.1.0",
               "info": { "title": "workbench-market MCP tools (REST)", "version": "0.1.0", "description": "与 /mcp 同一批工具、同一个会话令牌（Authorization: Bearer <会话令牌>）。含两部分：文件与资源接口（大文件原始字节上传、二进制下载支持 Range/ETag、列文件/读台数据/读 SOP run，授权映射到对应工具）与工具映射（每个工具一个 POST /api/mcp-rest/tools/{name}）。只列当前会话可调用的（会话 replay-agent）；缺权限时调 access_info 查看目录、用 access_request 申请。" },
@@ -1185,7 +1187,8 @@
                     "parameters": [
                       { "name": "slug", "in": "path", "required": true, "description": "自产台 slug", "schema": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" } },
                       { "name": "limit", "in": "query", "required": false, "description": "每页条数（默认 50，最多 200）", "schema": { "type": "integer", "minimum": 1, "maximum": 200 } },
-                      { "name": "before_id", "in": "query", "required": false, "description": "游标：上一页的 next_before_id", "schema": { "type": "integer", "minimum": 1 } }
+                      { "name": "before_id", "in": "query", "required": false, "description": "游标：上一页的 next_before_id", "schema": { "type": "integer", "minimum": 1 } },
+                      { "name": "stale", "in": "query", "required": false, "description": "true = 只列已标记久未使用的文件；不给或 false = 不过滤", "schema": { "type": "boolean" } }
                     ],
                     "responses": {
                       "200": { "description": "{ items, count, has_more, next_before_id, quota }", "content": { "application/json": { "schema": { "type": "object" } } } },
@@ -1553,8 +1556,8 @@
                   "post": {
                     "tags": ["tools"],
                     "operationId": "app_files_list",
-                    "summary": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；验证刚上传的文件不需要它，上传应答自带核对结果。只读；可以按台授权（app_files_list@台id 这种写法，台 id 是这个自产台在市场里的卡片）。大文件用 RES",
-                    "description": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；验证刚上传的文件不需要它，上传应答自带核对结果。只读；可以按台授权（app_files_list@台id 这种写法，台 id 是这个自产台在市场里的卡片）。大文件用 REST 下载：GET /api/mcp-rest/apps/<slug>/files/<id>（同一会话令牌，二进制直出，支持 Range/ETag；入口见 access_info 的 rest_base 与 openapi_url）。下载票：交给只管取件的工具时，不要把会话令牌给它——带 ticket_for_id（文件 id）申请一张只读的短时下载票（2 分钟、默认 1 次、max_uses 最多 5；只绑这一份文件，不能列文件、读台数据或上传），应答里的 download_url 直接 GET 即得文件字节；revoke_ticket（应答里的 ticket_ref）提前撤销。申请和撤销都沿用本工具对这个台的授权，不带 limit / before_id。",
+                    "summary": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；验证刚上传的文件不需要它，上传应答自带核对结果。每项带 last_download_at（最后一次取到内容的时刻，ISO；上线后还没人下载过是空串）、download_co",
+                    "description": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；验证刚上传的文件不需要它，上传应答自带核对结果。每项带 last_download_at（最后一次取到内容的时刻，ISO；上线后还没人下载过是空串）、download_count（取件链次数，同一下载票或 X-Download-Chain UUID 的续传只记一次）和 stale_since（久未使用标记：空 = 不陈旧；有值 = 从哪天起没人下载，ISO——每天一次的后台任务打上，只标记、不删、不影响下载，被下载后立即清空；带 stale: true 只列这些）。只读；可以按台授权（app_files_list@台id 这种写法，台 id 是这个自产台在市场里的卡片）。大文件用 REST 下载：GET /api/mcp-rest/apps/<slug>/files/<id>（同一会话令牌，二进制直出，支持 Range/ETag；入口见 access_info 的 rest_base 与 openapi_url）。下载票：交给只管取件的工具时，不要把会话令牌给它——带 ticket_for_id（文件 id）申请一张只读的短时下载票（2 分钟、默认 1 次、max_uses 最多 5；只绑这一份文件，不能列文件、读台数据或上传），应答里的 download_url 直接 GET 即得文件字节；revoke_ticket（应答里的 ticket_ref）提前撤销。申请和撤销都沿用本工具对这个台的授权，不带 limit / before_id。",
                     "x-category": "read",
                     "x-granted": true,
                     "requestBody": {
@@ -1567,6 +1570,7 @@
                               "slug": { "type": "string" },
                               "limit": { "type": "integer", "description": "条数（默认 50，上限 200）" },
                               "before_id": { "type": "integer" },
+                              "stale": { "type": "boolean", "description": "true = 只列已标记久未使用的文件（stale_since 非空）；不给或 false = 不过滤" },
                               "ticket_for_id": { "type": "integer", "description": "申请这份文件的短时下载票（文件 id，来自列表的 items[].id）；不和 limit / before_id / revoke_ticket 同用" },
                               "max_uses": { "type": "integer", "description": "只在申请下载票时用：这张票最多能取几次（1 到 5，默认 1；Range、条件请求也各算一次）" },
                               "revoke_ticket": { "type": "string", "description": "撤销自己发的下载票：填应答里的 ticket_ref（dt-xxxxxxxx）" }
@@ -2247,17 +2251,17 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "1834", "etag": "W/\"72a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "2240", "etag": "W/\"8c0-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "slug": "replay-data",
               "items": [
-                { "id": 7, "original_name": "报表.csv", "mime": "text/csv; charset=utf-8", "size": 8, "note": "备注", "created_by": "bob", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/mcp-rest/apps/replay-data/files/7", "download_url": "/api/apps/replay-data/files/7" },
-                { "id": 6, "original_name": "put2.txt", "mime": "text/plain; charset=utf-8", "size": 5, "note": "", "created_by": "alice", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/mcp-rest/apps/replay-data/files/6", "download_url": "/api/apps/replay-data/files/6" },
-                { "id": 5, "original_name": "put.txt", "mime": "text/plain; charset=utf-8", "size": 14, "note": "说明", "created_by": "mcp:replay-agent", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/mcp-rest/apps/replay-data/files/5", "download_url": "/api/apps/replay-data/files/5" },
-                { "id": 4, "original_name": "lost.txt", "mime": "text/plain", "size": 3, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/mcp-rest/apps/replay-data/files/4", "download_url": "/api/apps/replay-data/files/4" },
-                { "id": 3, "original_name": "stale.txt", "mime": "text/plain", "size": 17, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/mcp-rest/apps/replay-data/files/3", "download_url": "/api/apps/replay-data/files/3" },
-                { "id": 2, "original_name": "nosha.txt", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/mcp-rest/apps/replay-data/files/2", "download_url": "/api/apps/replay-data/files/2" },
-                { "id": 1, "original_name": "a.txt", "mime": "text/plain", "size": 17, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/mcp-rest/apps/replay-data/files/1", "download_url": "/api/apps/replay-data/files/1" }
+                { "id": 7, "original_name": "报表.csv", "mime": "text/csv; charset=utf-8", "size": 8, "note": "备注", "created_by": "bob", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/mcp-rest/apps/replay-data/files/7", "download_url": "/api/apps/replay-data/files/7" },
+                { "id": 6, "original_name": "put2.txt", "mime": "text/plain; charset=utf-8", "size": 5, "note": "", "created_by": "alice", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/mcp-rest/apps/replay-data/files/6", "download_url": "/api/apps/replay-data/files/6" },
+                { "id": 5, "original_name": "put.txt", "mime": "text/plain; charset=utf-8", "size": 14, "note": "说明", "created_by": "mcp:replay-agent", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/mcp-rest/apps/replay-data/files/5", "download_url": "/api/apps/replay-data/files/5" },
+                { "id": 4, "original_name": "lost.txt", "mime": "text/plain", "size": 3, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/mcp-rest/apps/replay-data/files/4", "download_url": "/api/apps/replay-data/files/4" },
+                { "id": 3, "original_name": "stale.txt", "mime": "text/plain", "size": 17, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/mcp-rest/apps/replay-data/files/3", "download_url": "/api/apps/replay-data/files/3" },
+                { "id": 2, "original_name": "nosha.txt", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/mcp-rest/apps/replay-data/files/2", "download_url": "/api/apps/replay-data/files/2" },
+                { "id": 1, "original_name": "a.txt", "mime": "text/plain", "size": 17, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/mcp-rest/apps/replay-data/files/1", "download_url": "/api/apps/replay-data/files/1" }
               ],
               "count": 7,
               "has_more": false,
@@ -2275,12 +2279,12 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "675", "etag": "W/\"2a3-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "791", "etag": "W/\"317-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "slug": "replay-data",
               "items": [
-                { "id": 7, "original_name": "报表.csv", "mime": "text/csv; charset=utf-8", "size": 8, "note": "备注", "created_by": "bob", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/mcp-rest/apps/replay-data/files/7", "download_url": "/api/apps/replay-data/files/7" },
-                { "id": 6, "original_name": "put2.txt", "mime": "text/plain; charset=utf-8", "size": 5, "note": "", "created_by": "alice", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/mcp-rest/apps/replay-data/files/6", "download_url": "/api/apps/replay-data/files/6" }
+                { "id": 7, "original_name": "报表.csv", "mime": "text/csv; charset=utf-8", "size": 8, "note": "备注", "created_by": "bob", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/mcp-rest/apps/replay-data/files/7", "download_url": "/api/apps/replay-data/files/7" },
+                { "id": 6, "original_name": "put2.txt", "mime": "text/plain; charset=utf-8", "size": 5, "note": "", "created_by": "alice", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/mcp-rest/apps/replay-data/files/6", "download_url": "/api/apps/replay-data/files/6" }
               ],
               "count": 2,
               "has_more": true,
@@ -3187,7 +3191,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "69678", "etag": "W/\"1102e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "70425", "etag": "W/\"11319-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "openapi": "3.1.0",
               "info": { "title": "workbench-market MCP tools (REST)", "version": "0.1.0", "description": "与 /mcp 同一批工具、同一个会话令牌（Authorization: Bearer <会话令牌>）。含两部分：文件与资源接口（大文件原始字节上传、二进制下载支持 Range/ETag、列文件/读台数据/读 SOP run，授权映射到对应工具）与工具映射（每个工具一个 POST /api/mcp-rest/tools/{name}）。只列当前会话可调用的；缺权限时调 access_info 查看目录、用 access_request 申请。" },
@@ -3308,7 +3312,8 @@
                     "parameters": [
                       { "name": "slug", "in": "path", "required": true, "description": "自产台 slug", "schema": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" } },
                       { "name": "limit", "in": "query", "required": false, "description": "每页条数（默认 50，最多 200）", "schema": { "type": "integer", "minimum": 1, "maximum": 200 } },
-                      { "name": "before_id", "in": "query", "required": false, "description": "游标：上一页的 next_before_id", "schema": { "type": "integer", "minimum": 1 } }
+                      { "name": "before_id", "in": "query", "required": false, "description": "游标：上一页的 next_before_id", "schema": { "type": "integer", "minimum": 1 } },
+                      { "name": "stale", "in": "query", "required": false, "description": "true = 只列已标记久未使用的文件；不给或 false = 不过滤", "schema": { "type": "boolean" } }
                     ],
                     "responses": {
                       "200": { "description": "{ items, count, has_more, next_before_id, quota }", "content": { "application/json": { "schema": { "type": "object" } } } },
@@ -4044,8 +4049,8 @@
                   "post": {
                     "tags": ["tools"],
                     "operationId": "app_files_list",
-                    "summary": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；验证刚上传的文件不需要它，上传应答自带核对结果。只读；可以按台授权（app_files_list@台id 这种写法，台 id 是这个自产台在市场里的卡片）。大文件用 RES",
-                    "description": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；验证刚上传的文件不需要它，上传应答自带核对结果。只读；可以按台授权（app_files_list@台id 这种写法，台 id 是这个自产台在市场里的卡片）。大文件用 REST 下载：GET /api/mcp-rest/apps/<slug>/files/<id>（同一会话令牌，二进制直出，支持 Range/ETag；入口见 access_info 的 rest_base 与 openapi_url）。下载票：交给只管取件的工具时，不要把会话令牌给它——带 ticket_for_id（文件 id）申请一张只读的短时下载票（2 分钟、默认 1 次、max_uses 最多 5；只绑这一份文件，不能列文件、读台数据或上传），应答里的 download_url 直接 GET 即得文件字节；revoke_ticket（应答里的 ticket_ref）提前撤销。申请和撤销都沿用本工具对这个台的授权，不带 limit / before_id。",
+                    "summary": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；验证刚上传的文件不需要它，上传应答自带核对结果。每项带 last_download_at（最后一次取到内容的时刻，ISO；上线后还没人下载过是空串）、download_co",
+                    "description": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；验证刚上传的文件不需要它，上传应答自带核对结果。每项带 last_download_at（最后一次取到内容的时刻，ISO；上线后还没人下载过是空串）、download_count（取件链次数，同一下载票或 X-Download-Chain UUID 的续传只记一次）和 stale_since（久未使用标记：空 = 不陈旧；有值 = 从哪天起没人下载，ISO——每天一次的后台任务打上，只标记、不删、不影响下载，被下载后立即清空；带 stale: true 只列这些）。只读；可以按台授权（app_files_list@台id 这种写法，台 id 是这个自产台在市场里的卡片）。大文件用 REST 下载：GET /api/mcp-rest/apps/<slug>/files/<id>（同一会话令牌，二进制直出，支持 Range/ETag；入口见 access_info 的 rest_base 与 openapi_url）。下载票：交给只管取件的工具时，不要把会话令牌给它——带 ticket_for_id（文件 id）申请一张只读的短时下载票（2 分钟、默认 1 次、max_uses 最多 5；只绑这一份文件，不能列文件、读台数据或上传），应答里的 download_url 直接 GET 即得文件字节；revoke_ticket（应答里的 ticket_ref）提前撤销。申请和撤销都沿用本工具对这个台的授权，不带 limit / before_id。",
                     "x-category": "read",
                     "x-granted": true,
                     "requestBody": {
@@ -4058,6 +4063,7 @@
                               "slug": { "type": "string" },
                               "limit": { "type": "integer", "description": "条数（默认 50，上限 200）" },
                               "before_id": { "type": "integer" },
+                              "stale": { "type": "boolean", "description": "true = 只列已标记久未使用的文件（stale_since 非空）；不给或 false = 不过滤" },
                               "ticket_for_id": { "type": "integer", "description": "申请这份文件的短时下载票（文件 id，来自列表的 items[].id）；不和 limit / before_id / revoke_ticket 同用" },
                               "max_uses": { "type": "integer", "description": "只在申请下载票时用：这张票最多能取几次（1 到 5，默认 1；Range、条件请求也各算一次）" },
                               "revoke_ticket": { "type": "string", "description": "撤销自己发的下载票：填应答里的 ticket_ref（dt-xxxxxxxx）" }
@@ -4585,14 +4591,14 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "1099", "etag": "W/\"44b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "1331", "etag": "W/\"533-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "slug": "replay-data",
               "items": [
-                { "id": 4, "original_name": "lost.txt", "mime": "text/plain", "size": 3, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/mcp-rest/apps/replay-data/files/4", "download_url": "/api/apps/replay-data/files/4" },
-                { "id": 3, "original_name": "stale.txt", "mime": "text/plain", "size": 17, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/mcp-rest/apps/replay-data/files/3", "download_url": "/api/apps/replay-data/files/3" },
-                { "id": 2, "original_name": "nosha.txt", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/mcp-rest/apps/replay-data/files/2", "download_url": "/api/apps/replay-data/files/2" },
-                { "id": 1, "original_name": "a.txt", "mime": "text/plain", "size": 17, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/mcp-rest/apps/replay-data/files/1", "download_url": "/api/apps/replay-data/files/1" }
+                { "id": 4, "original_name": "lost.txt", "mime": "text/plain", "size": 3, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/mcp-rest/apps/replay-data/files/4", "download_url": "/api/apps/replay-data/files/4" },
+                { "id": 3, "original_name": "stale.txt", "mime": "text/plain", "size": 17, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/mcp-rest/apps/replay-data/files/3", "download_url": "/api/apps/replay-data/files/3" },
+                { "id": 2, "original_name": "nosha.txt", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/mcp-rest/apps/replay-data/files/2", "download_url": "/api/apps/replay-data/files/2" },
+                { "id": 1, "original_name": "a.txt", "mime": "text/plain", "size": 17, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/mcp-rest/apps/replay-data/files/1", "download_url": "/api/apps/replay-data/files/1" }
               ],
               "count": 4,
               "has_more": false,
@@ -4702,7 +4708,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "35212", "etag": "W/\"898c-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "35959", "etag": "W/\"8c77-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "openapi": "3.1.0",
               "info": { "title": "workbench-market MCP tools (REST)", "version": "0.1.0", "description": "与 /mcp 同一批工具、同一个会话令牌（Authorization: Bearer <会话令牌>）。含两部分：文件与资源接口（大文件原始字节上传、二进制下载支持 Range/ETag、列文件/读台数据/读 SOP run，授权映射到对应工具）与工具映射（每个工具一个 POST /api/mcp-rest/tools/{name}）。只列当前会话可调用的（会话 replay-agent）；缺权限时调 access_info 查看目录、用 access_request 申请。" },
@@ -4823,7 +4829,8 @@
                     "parameters": [
                       { "name": "slug", "in": "path", "required": true, "description": "自产台 slug", "schema": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" } },
                       { "name": "limit", "in": "query", "required": false, "description": "每页条数（默认 50，最多 200）", "schema": { "type": "integer", "minimum": 1, "maximum": 200 } },
-                      { "name": "before_id", "in": "query", "required": false, "description": "游标：上一页的 next_before_id", "schema": { "type": "integer", "minimum": 1 } }
+                      { "name": "before_id", "in": "query", "required": false, "description": "游标：上一页的 next_before_id", "schema": { "type": "integer", "minimum": 1 } },
+                      { "name": "stale", "in": "query", "required": false, "description": "true = 只列已标记久未使用的文件；不给或 false = 不过滤", "schema": { "type": "boolean" } }
                     ],
                     "responses": {
                       "200": { "description": "{ items, count, has_more, next_before_id, quota }", "content": { "application/json": { "schema": { "type": "object" } } } },
@@ -5191,8 +5198,8 @@
                   "post": {
                     "tags": ["tools"],
                     "operationId": "app_files_list",
-                    "summary": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；验证刚上传的文件不需要它，上传应答自带核对结果。只读；可以按台授权（app_files_list@台id 这种写法，台 id 是这个自产台在市场里的卡片）。大文件用 RES",
-                    "description": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；验证刚上传的文件不需要它，上传应答自带核对结果。只读；可以按台授权（app_files_list@台id 这种写法，台 id 是这个自产台在市场里的卡片）。大文件用 REST 下载：GET /api/mcp-rest/apps/<slug>/files/<id>（同一会话令牌，二进制直出，支持 Range/ETag；入口见 access_info 的 rest_base 与 openapi_url）。下载票：交给只管取件的工具时，不要把会话令牌给它——带 ticket_for_id（文件 id）申请一张只读的短时下载票（2 分钟、默认 1 次、max_uses 最多 5；只绑这一份文件，不能列文件、读台数据或上传），应答里的 download_url 直接 GET 即得文件字节；revoke_ticket（应答里的 ticket_ref）提前撤销。申请和撤销都沿用本工具对这个台的授权，不带 limit / before_id。",
+                    "summary": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；验证刚上传的文件不需要它，上传应答自带核对结果。每项带 last_download_at（最后一次取到内容的时刻，ISO；上线后还没人下载过是空串）、download_co",
+                    "description": "读自产台的文件提交列表（倒序游标分页，含下载 url），用来找文件；验证刚上传的文件不需要它，上传应答自带核对结果。每项带 last_download_at（最后一次取到内容的时刻，ISO；上线后还没人下载过是空串）、download_count（取件链次数，同一下载票或 X-Download-Chain UUID 的续传只记一次）和 stale_since（久未使用标记：空 = 不陈旧；有值 = 从哪天起没人下载，ISO——每天一次的后台任务打上，只标记、不删、不影响下载，被下载后立即清空；带 stale: true 只列这些）。只读；可以按台授权（app_files_list@台id 这种写法，台 id 是这个自产台在市场里的卡片）。大文件用 REST 下载：GET /api/mcp-rest/apps/<slug>/files/<id>（同一会话令牌，二进制直出，支持 Range/ETag；入口见 access_info 的 rest_base 与 openapi_url）。下载票：交给只管取件的工具时，不要把会话令牌给它——带 ticket_for_id（文件 id）申请一张只读的短时下载票（2 分钟、默认 1 次、max_uses 最多 5；只绑这一份文件，不能列文件、读台数据或上传），应答里的 download_url 直接 GET 即得文件字节；revoke_ticket（应答里的 ticket_ref）提前撤销。申请和撤销都沿用本工具对这个台的授权，不带 limit / before_id。",
                     "x-category": "read",
                     "x-granted": true,
                     "requestBody": {
@@ -5205,6 +5212,7 @@
                               "slug": { "type": "string" },
                               "limit": { "type": "integer", "description": "条数（默认 50，上限 200）" },
                               "before_id": { "type": "integer" },
+                              "stale": { "type": "boolean", "description": "true = 只列已标记久未使用的文件（stale_since 非空）；不给或 false = 不过滤" },
                               "ticket_for_id": { "type": "integer", "description": "申请这份文件的短时下载票（文件 id，来自列表的 items[].id）；不和 limit / before_id / revoke_ticket 同用" },
                               "max_uses": { "type": "integer", "description": "只在申请下载票时用：这张票最多能取几次（1 到 5，默认 1；Range、条件请求也各算一次）" },
                               "revoke_ticket": { "type": "string", "description": "撤销自己发的下载票：填应答里的 ticket_ref（dt-xxxxxxxx）" }

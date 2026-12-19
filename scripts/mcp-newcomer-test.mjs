@@ -142,11 +142,14 @@ try {
       sop_run_sandbox: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
       sop_run_finish: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
       app_data_submit: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
-      // app_files_list（#1055）：加了短时下载票——说明末尾一段和三个参数（ticket_for_id、max_uses、revoke_ticket）
+      // app_files_list（#1055、#1587 第 1、2 片）：短时下载票、下载热度与久未使用标记的说明，三个票据参数和 stale 筛选参数。
       app_files_list: (t) => {
         const c = JSON.parse(J(t));
         c.description = c.description.slice(0, c.description.indexOf('下载票：交给'));
-        for (const k of ['ticket_for_id', 'max_uses', 'revoke_ticket']) delete c.input_schema.properties[k];
+        const heat = '每项带 last_download_at（最后一次取到内容的时刻，ISO；上线后还没人下载过是空串）、download_count（取件链次数，同一下载票或 X-Download-Chain UUID 的续传只记一次）和 stale_since（久未使用标记：空 = 不陈旧；有值 = 从哪天起没人下载，ISO——每天一次的后台任务打上，只标记、不删、不影响下载，被下载后立即清空；带 stale: true 只列这些）。';
+        if (!c.description.includes(heat)) return null;
+        c.description = c.description.replace(heat, '');
+        for (const k of ['ticket_for_id', 'max_uses', 'revoke_ticket', 'stale']) delete c.input_schema.properties[k];
         return c;
       },
       app_files_upload: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },

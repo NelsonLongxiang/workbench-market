@@ -13,6 +13,7 @@ import { WorkbenchService } from './services/workbench.ts';
 import { SopService } from './services/sop.ts';
 import { AppService } from './services/app.ts';
 import { AppDataService } from './services/app-data.ts';
+import { AppFileStaleService } from './services/app-file-stale.ts';
 import { McpService } from './services/mcp.ts';
 import { CookieService } from './services/cookie.ts';
 import { CockpitService } from './services/cockpit.ts';
@@ -72,6 +73,7 @@ await Promise.all([
   SopService,
   AppService,
   AppDataService,
+  AppFileStaleService,
   McpService,
   CookieService,
   CockpitService,

@@ -61,7 +61,7 @@ export interface McpRestDeps {
   upload: multer.Multer;
   fixFileName: (s: string) => string;
   fileSha256: (abs: string) => Promise<string>;
-  sendStoredFile: (req: express.Request, res: express.Response, f: { abs: string; size: number; mime: string; name: string; sha256?: string; onSha?: (sha: string) => void; noStore?: boolean }) => Promise<void>;
+  sendStoredFile: (req: express.Request, res: express.Response, f: { abs: string; size: number; mime: string; name: string; sha256?: string; onSha?: (sha: string) => void; noStore?: boolean; appFile?: { id: number; slug: string; ticketChain?: string }; contentDisposition?: string; extraHeaders?: Record<string, string> }) => Promise<void>;
   restFileItem: (slug: string, r: any) => any;
   mcpRestRunReadable: (req: express.Request, sess: McpSess | null, runId: number) => Promise<boolean>;
   runIdParam: (v: unknown) => number;
@@ -303,7 +303,7 @@ export function registerMcpRestRoutes(app: HttpService, deps: McpRestDeps): void
       return gone();
     }
     try {
-      await sendStoredFile(req, res, { abs: opened.abs, size: opened.file.size, mime: opened.file.mime, name: opened.file.name, sha256: t.sha256, noStore: true });
+      await sendStoredFile(req, res, { abs: opened.abs, size: opened.file.size, mime: opened.file.mime, name: opened.file.name, sha256: t.sha256, noStore: true, appFile: { id: t.fileId, slug: t.slug, ticketChain: `ticket:${createHash('sha256').update(req.params.ticket).digest('hex')}` } });
       mcpAudit(opened.sess, 'rest', 'rest/ticket_download', 'app_files_list', true, '', Date.now() - t0, auditArgs);
     } catch (e) {
       mcpAudit(opened.sess, 'rest', 'rest/ticket_download', 'app_files_list', false, String((e as Error)?.message ?? e).slice(0, 200), Date.now() - t0, auditArgs);
@@ -391,7 +391,8 @@ export function registerMcpRestRoutes(app: HttpService, deps: McpRestDeps): void
   app.get('/api/mcp-rest/apps/:slug/files', { action: 'mcp-rest.files', kind: 'read', statusNotVerdict: MCP_SESSION_DECIDES }, wrap(async (req, res) => {
     const sess = mcpRestSession(req, res, 'app_files_list', 'files_list');
     if (sess === undefined) return;
-    const r = await mcpInvokeTool(sess, 'app_files_list', { slug: req.params.slug, limit: req.query.limit, before_id: req.query.before_id }, 'rest', mcpPublicOrigin(req));
+    // #1587 第 2 片：stale 筛选原样交给工具解析（口径和浏览器列表、MCP 工具同一个函数）
+    const r = await mcpInvokeTool(sess, 'app_files_list', { slug: req.params.slug, limit: req.query.limit, before_id: req.query.before_id, ...(req.query.stale !== undefined ? { stale: req.query.stale } : {}) }, 'rest', mcpPublicOrigin(req));
     if (r.kind !== 'ok') throw (r as any).error ?? new HttpError(403, MCP_REST_DENIED_HINT);
     const out = r.out as { slug: string; items: any[] };
     res.json({ ...out, items: out.items.map((it) => ({ ...restFileItem(out.slug, it), download_url: it.url })) });
@@ -409,7 +410,7 @@ export function registerMcpRestRoutes(app: HttpService, deps: McpRestDeps): void
       const a = getApp(req.params.slug);
       const row = /^\d+$/.test(String(req.params.id)) ? await svc<AppDataService>('appData').fileById(Number(req.params.id), a.slug) as any : null;
       if (!row) throw new HttpError(404, `file not found: ${req.params.id}`);
-      await sendStoredFile(req, res, { abs: join(dataDir, row.storage_path), size: row.size, mime: row.mime, name: row.original_name, sha256: row.sha256,
+      await sendStoredFile(req, res, { abs: join(dataDir, row.storage_path), size: row.size, mime: row.mime, name: row.original_name, sha256: row.sha256, appFile: { id: row.id, slug: a.slug },
         onSha: (sha) => { void svc<AppDataService>('appData').fileSetSha256(row.id, a.slug, sha).catch(() => { /* 回写失败只影响下次的 ETag 要重算 */ }); } });
     });
   }));
