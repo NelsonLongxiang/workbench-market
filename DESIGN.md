@@ -35,7 +35,7 @@ colors:
   info-bg: "#EAF1FE"
   neutral: "#52637C"          # 模板「全部」：不分状态的灰标签写字；neutral-bg 其上 5.38:1、白底 6.11:1
   neutral-bg: "#ECF1F7"
-  # 页眉导航（属主 12-19 选外壳 B，照模板的白色页眉；选中项浅青绿底、青绿字）
+  # 侧栏导航（属主 12-19「工作台市场 需要的是左侧边栏菜单和目录」：白底侧栏，与模板的白色页眉同色；选中项浅青绿底、青绿字）
   nav-bg: "{colors.surface}"
   nav-text: "{colors.text-secondary}"           # nav-bg（白）上 5.50:1
   nav-text-active: "{colors.primary}"           # nav-bg（白）上 5.69:1、选中浅底上 5.21:1
@@ -109,7 +109,7 @@ components:
 
 agent 经市场 MCP 工具 `design_standard` 直接读取本标准（`part=tokens` 取结构化 token，`section` 按标题取章节），读的就是本文件与 PATTERNS.md 的现行版本。
 
-菜单与目录、页面骨架、SOP 交付空间、任务清单与列表、数据看板的规则见 [`design-system/workbench-market/PATTERNS.md`](design-system/workbench-market/PATTERNS.md)。「只做浅色」：内容区和页眉都是浅色，页眉导航用 `nav-*` token（12-19 起外壳照模板改成顶部页眉）。
+菜单与目录、页面骨架、SOP 交付空间、任务清单与列表、数据看板的规则见 [`design-system/workbench-market/PATTERNS.md`](design-system/workbench-market/PATTERNS.md)。「只做浅色」：内容区和侧栏都是浅色，侧栏导航用 `nav-*` token。12-19 外壳一度照模板改成顶部页眉（#1606），属主当天定「工作台市场 需要的是左侧边栏菜单和目录」，改回左侧栏：白底，内容区仍照模板。
 
 风格基调 1.1.0 起跟 PM-OA 项目模板（卡片式、青绿强调、清单加详情）；离线字体决定（零 webfont）沿用 `design-system/workbench-market/MASTER.md`。MASTER.md 中与本文件冲突的部分（深色底配色表、`.btn-*`/`.card` 示例 CSS、营销页 Page Pattern、GSAP 滚动动效）以本文件为准。
 
