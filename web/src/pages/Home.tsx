@@ -88,7 +88,12 @@ export default function Home() {
     ...(stuckShown > 0 ? [{ key: 'stuck', icon: <FieldTimeOutlined />, tone: 'danger' as const, count: stuckShown, label: '停太久', hint: '该追一下了' }] : []),
     ...(activeElsewhere.length > 0 ? [{ key: 'elsewhere', icon: <ExportOutlined />, tone: 'neutral' as const, count: activeElsewhere.length, label: '要到别处处理', hint: '在别的地方办' }] : []),
   ];
-  const show = (g: Group) => tile === null || tile === g;
+  // 选中的那一格不在了（办完最后一件、格子不出了）：清掉选择、回到全部；那一格以后再出现也不自动选回去。
+  // 清掉之前的这一帧也按没选画（picked），不留一片空
+  const tileKeys = tiles.map((t) => t.key).join(',');
+  useEffect(() => { if (tile !== null && !tileKeys.split(',').includes(tile)) setTile(null); }, [tile, tileKeys]);
+  const picked = tiles.some((t) => t.key === tile) ? tile : null;
+  const show = (g: Group) => picked === null || picked === g;
   // 每类只列前几条；多出来的给一个入口，到「等你拍板」看全部（停太久、要到别处在卡片视图里分组）
   const moreLink = (g: Group, n: number, to: string) => n > PREVIEW
     ? <Link to={to} className="wm-more-link" data-testid={`home-more-${g}`}>还有 {n - PREVIEW} 条，到「等你拍板」看全部 →</Link> : null;
@@ -157,7 +162,7 @@ export default function Home() {
         ? <div className="wm-home-box"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sourceWarnings.length ? PARTIAL_ATTENTION_EMPTY : focus ? '这一步没有要你拍板的。' : '眼下没有要你拍板的。'} /></div>
         : <>
           {/* 汇总格（产品形态研究 S2、S4）：先看每类几件；点一格只看那一类，再点一下回到全部。件数和总结句、侧栏角标同一口径 */}
-          <FilterTiles testid="home-tiles" label="等你拍板的分类" value={tile} onChange={(k) => setTile((t) => (t === k ? null : k as Group))} tiles={tiles} />
+          <FilterTiles testid="home-tiles" label="等你拍板的分类" value={picked} onChange={(k) => setTile(picked === k ? null : k as Group)} tiles={tiles} />
           {show('now') && now.length > 0 && <div className="wm-decisions" data-testid="decisions-now">{now.slice(0, PREVIEW).map(card)}</div>}
           {show('now') && moreLink('now', now.length, '/attention')}
           {show('proxy') && proxy.length > 0 && <>

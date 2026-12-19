@@ -92,6 +92,25 @@ with sync_playwright() as p:
     soft(lambda: pg.wait_for_function("() => document.querySelector('[data-testid=home-tiles-elsewhere]')?.getAttribute('aria-pressed') === 'false' && !!document.querySelector('[data-testid=decisions-now]')", timeout=5000))
     check('再点一下：回到全部，两类都在', el_tile.get_attribute('aria-pressed') == 'false'
           and pg.locator('[data-testid=decisions-now]').count() == 1 and pg.locator('[data-testid=decisions-elsewhere]').count() == 1)
+    # 选中的那一格没了（要到别处处理的都办完了、格子不出了）：当没选，下面照常列全部，不留一片空、也不会没有格子可以点掉。
+    # 这一步把「关注」截成只剩轮到他的两件，再发一次「关注变了」；核完放开、读回真数据，后面照旧
+    el_tile.click()
+    soft(lambda: pg.wait_for_function("() => !document.querySelector('[data-testid=decisions-now]')", timeout=5000))
+    att_pat = re.compile(r'/api/attention$')
+    pg.route(att_pat, lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'items': mine_now, 'counts': {'total': len(mine_now)}, 'sources': {}})))
+    pg.wait_for_timeout(2100)  # 「关注」有 2 秒的共用缓存（api.ts 的 SHARED_TTL），过了再发事件才会重读
+    pg.evaluate("() => window.dispatchEvent(new Event('wm-attention-changed'))")
+    soft(lambda: pg.wait_for_function("() => !document.querySelector('[data-testid=home-tiles-elsewhere]') && document.querySelectorAll('[data-testid=decisions-now] [data-testid=decision-card]').length === 2", timeout=10000))
+    check('选中的「要到别处处理」没了：回到全部，轮到他的两件照常列出，没有哪一格是选中的',
+          pg.locator('[data-testid=home-tiles-elsewhere]').count() == 0 and pg.locator('[data-testid=decisions-now] [data-testid=decision-card]').count() == 2
+          and pg.locator('[data-testid=home-tiles] [aria-pressed=true]').count() == 0)
+    pg.unroute(att_pat)
+    pg.wait_for_timeout(2100)
+    pg.evaluate("() => window.dispatchEvent(new Event('wm-attention-changed'))")
+    soft(lambda: pg.wait_for_selector('[data-testid=home-tiles-elsewhere]', timeout=10000))
+    check('那一格回来了也不自动选回去：没有哪一格是选中的，轮到他的两件还在',
+          pg.locator('[data-testid=home-tiles-elsewhere][aria-pressed=false]').count() == 1 and pg.locator('[data-testid=home-tiles] [aria-pressed=true]').count() == 0
+          and pg.locator('[data-testid=decisions-now] [data-testid=decision-card]').count() == 2)
     # 完整列表（/attention，全景「全部 →」链过去）：同一张卡、同一个算法——等你拍板的件数和全景一样，要到别处处理的单列
     pa = ctx.new_page(); pa.set_default_timeout(10000); pa.goto(M + '/attention?view=cards'); pa.wait_for_selector('[data-testid=attention-summary]')
     soft(lambda: pa.wait_for_function("() => { const s = (document.querySelector('[data-testid=attention-summary]')?.textContent || '').trim(); return s.length > 0 && !s.includes('正在读') && !document.querySelector('.wm-home .ant-skeleton'); }", timeout=10000)); painted(pa)
