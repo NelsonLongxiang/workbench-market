@@ -145,7 +145,8 @@ export default function PersonalDelegationsCard() {
       {err && <Alert className="wm-acc-alert" type="warning" showIcon closable message={err} onClose={() => setErr(null)} data-testid="pd-err" />}
       {problem ? <Alert type={problem.type} showIcon message={problem.text} data-testid="pd-problem" />
         : <Table rowKey="id" size="small" loading={!list} dataSource={rows} columns={columns} pagination={false}
-            locale={{ emptyText: ok && noSeat ? noSeat.text : '还没有签过委托' }} data-testid="pd-list" />}
+            // 没有助理席位时，下一步只在下面的提示里说一次；清单空行只说是什么
+            locale={{ emptyText: '还没有签过委托' }} data-testid="pd-list" />}
       {ok && noSeat && !problem && (
         <Alert className="wm-acc-alert" type="info" showIcon message={noSeat.text} data-testid="pd-no-seat"
           description={noSeat.hint ? <span data-testid="pd-no-seat-hint">{noSeat.hint}</span> : undefined} />
