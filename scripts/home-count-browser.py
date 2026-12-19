@@ -70,8 +70,28 @@ with sync_playwright() as p:
     texts = ' '.join(now.all_inner_texts())
     check('「等你拍板」里就是那两件，都带「派出去」', now.count() == 2 and all(t in texts for t in cfg['titles']) and texts.count('派出去') == 2, texts)
     other = pg.locator('[data-testid=decisions-elsewhere] [data-testid=decision-card]')
-    check(f'要到别处处理的单列一组（{other.count()} 张），总结句另说一句、不算进等你拍板', other.count() == len(elsewhere) and f'{len(elsewhere)} 件要到别处处理' in summary, summary)
+    # 全景每类只列前三条（产品形态研究 5.1 B），多的给「还有 N 条」入口；总数在汇总格上，和总结句同数
+    shown = min(len(elsewhere), 3)
+    more_el = pg.locator('[data-testid=home-more-elsewhere]')
+    tile_n = pg.locator('[data-testid=home-tiles-elsewhere-n]')
+    check(f'要到别处处理的单列一组（列 {other.count()} 张，共 {len(elsewhere)} 件），总结句另说一句、不算进等你拍板',
+          other.count() == shown and f'{len(elsewhere)} 件要到别处处理' in summary
+          and (tile_n.count() == 1 and tile_n.inner_text().strip() == str(len(elsewhere)))
+          and ((more_el.count() == 1 and f'还有 {len(elsewhere) - 3} 条' in more_el.inner_text()) if len(elsewhere) > 3 else more_el.count() == 0),
+          (summary, other.count(), tile_n.all_inner_texts(), more_el.all_inner_texts()))
     check('负责人这一视角没有「可以代办」那一组', pg.locator('[data-testid=decisions-proxy]').count() == 0)
+    # 汇总格（产品形态研究 S2、S4）：「轮到你拍板」的数字和总结句同数；点一格只看那一类，再点一下回到全部
+    now_n = pg.locator('[data-testid=home-tiles-now-n]')
+    check('汇总格「轮到你拍板」和总结句同数', now_n.count() == 1 and now_n.inner_text().strip() == '2' and '有 2 件等你拍板' in summary, (now_n.all_inner_texts(), summary))
+    el_tile = pg.locator('[data-testid=home-tiles-elsewhere]')
+    el_tile.click()
+    soft(lambda: pg.wait_for_function("() => document.querySelector('[data-testid=home-tiles-elsewhere]')?.getAttribute('aria-pressed') === 'true' && !document.querySelector('[data-testid=decisions-now]')", timeout=5000))
+    check('点「要到别处处理」：这一格选中，下面只剩这一类', el_tile.get_attribute('aria-pressed') == 'true'
+          and pg.locator('[data-testid=decisions-now]').count() == 0 and pg.locator('[data-testid=decisions-elsewhere]').count() == 1)
+    el_tile.click()
+    soft(lambda: pg.wait_for_function("() => document.querySelector('[data-testid=home-tiles-elsewhere]')?.getAttribute('aria-pressed') === 'false' && !!document.querySelector('[data-testid=decisions-now]')", timeout=5000))
+    check('再点一下：回到全部，两类都在', el_tile.get_attribute('aria-pressed') == 'false'
+          and pg.locator('[data-testid=decisions-now]').count() == 1 and pg.locator('[data-testid=decisions-elsewhere]').count() == 1)
     # 完整列表（/attention，全景「全部 →」链过去）：同一张卡、同一个算法——等你拍板的件数和全景一样，要到别处处理的单列
     pa = ctx.new_page(); pa.set_default_timeout(10000); pa.goto(M + '/attention?view=cards'); pa.wait_for_selector('[data-testid=attention-summary]')
     soft(lambda: pa.wait_for_function("() => { const s = (document.querySelector('[data-testid=attention-summary]')?.textContent || '').trim(); return s.length > 0 && !s.includes('正在读') && !document.querySelector('.wm-home .ant-skeleton'); }", timeout=10000)); painted(pa)

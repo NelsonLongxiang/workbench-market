@@ -5,7 +5,8 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Empty, Skeleton, Tag, Typography } from 'antd';
-import { CheckOutlined, PlusOutlined, DisconnectOutlined } from '@ant-design/icons';
+import { CheckOutlined, PlusOutlined, DisconnectOutlined, ExclamationCircleOutlined, UserSwitchOutlined, FieldTimeOutlined, ExportOutlined } from '@ant-design/icons';
+import FilterTiles, { type Tile } from '../components/FilterTiles';
 import WmPage from '../components/WmPage';
 import DecisionCard from '../components/DecisionCard';
 import ArrangeDrawer from '../components/ArrangeDrawer';
@@ -15,6 +16,10 @@ import { LifecycleStatus, useLifecycleData } from '../components/LifecycleStatus
 import { readHomepageLines } from '../lifecycle-view';
 import { PARTIAL_ATTENTION_EMPTY, SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, attentionReadState, groupCards, splitElsewhereStale, stuckTotal, type AttentionItem } from '../attention-view';
 import { buildRows, splitRows, daysLabel, filterAttention, greeting, stageColumns, summaryLine, decideLine, downLine, failedLine, decideFailed, DECIDE_DOWN, DECIDE_SIGNED_OUT, toggleFocus, type Focus } from '../home-view';
+
+/** 全景每一类只列前几条（产品形态研究 5.1 B：总览加入口），其余到「等你拍板」看全部 */
+const PREVIEW = 3;
+type Group = 'now' | 'proxy' | 'stuck' | 'elsewhere';
 
 export default function Home() {
   const admin = useSyncExternalStore(subscribeAdminToken, adminActive);
@@ -38,6 +43,8 @@ export default function Home() {
   const [attLoaded, setAttLoaded] = useState(false);
   const [focus, setFocus] = useState<Focus>(null);
   const [arrange, setArrange] = useState(false);
+  /** 汇总格选中的那一类；null＝全都看（每类前几条） */
+  const [tile, setTile] = useState<Group | null>(null);
 
   const loadAttention = useCallback(async () => {
     const r = await getAttention();
@@ -73,6 +80,18 @@ export default function Home() {
   const stuckN = stuckTotal(stuckCount, all.stuck.length);
   const card = (a: AttentionItem) => <DecisionCard key={`${a.source}:${a.source_id}`} item={a} admin={admin} onDone={() => undefined} />;
   const focusRow = visibleFocus ? rows.find((r) => r.id === visibleFocus.object) : null;
+  // 汇总格：「轮到你」一格总在；代办、停太久、要到别处有件数才出（多数人没有，不摆一排 0）。停太久用服务端的总数，和总结句同数；点了格子筛选时按筛出来的算
+  const stuckShown = visibleFocus ? stuck.length : stuckN;
+  const tiles: Tile[] = [
+    { key: 'now', icon: <ExclamationCircleOutlined />, tone: 'warning', count: now.length, label: '轮到你拍板', hint: '能当场办的' },
+    ...(proxy.length > 0 ? [{ key: 'proxy', icon: <UserSwitchOutlined />, tone: 'info' as const, count: proxy.length, label: '你可以代办', hint: '别人的事' }] : []),
+    ...(stuckShown > 0 ? [{ key: 'stuck', icon: <FieldTimeOutlined />, tone: 'danger' as const, count: stuckShown, label: '停太久', hint: '该追一下了' }] : []),
+    ...(activeElsewhere.length > 0 ? [{ key: 'elsewhere', icon: <ExportOutlined />, tone: 'neutral' as const, count: activeElsewhere.length, label: '要到别处处理', hint: '在别的地方办' }] : []),
+  ];
+  const show = (g: Group) => tile === null || tile === g;
+  // 每类只列前几条；多出来的给一个入口，到「等你拍板」看全部（停太久、要到别处在卡片视图里分组）
+  const moreLink = (g: Group, n: number, to: string) => n > PREVIEW
+    ? <Link to={to} className="wm-more-link" data-testid={`home-more-${g}`}>还有 {n - PREVIEW} 条，到「等你拍板」看全部 →</Link> : null;
   const focusStage = visibleFocus ? cols.find((c) => c.code === visibleFocus.stage) : null;
 
   // 模板的页头是「页面名 + 一句说明」：问候语放在「全景」下面那行说明里，不再另起一个更大的一级标题（1.3.0）
@@ -85,9 +104,11 @@ export default function Home() {
       {sourceWarnings.length > 0 && <Typography.Paragraph role="status" type="warning" data-testid="home-attention-degraded">{sourceWarnings.join('，')}。</Typography.Paragraph>}
       {attLoaded && !attDown && more && <Typography.Paragraph type="secondary" className="wm-caption" data-testid="home-more">{SEAT_ASKS_MORE}</Typography.Paragraph>}
 
-      {(!current || current.objects.length === 0) && <LifecycleStatus {...lifecycle} admin={admin} label="在走的线"
+      {/* 在走的线读到了却是 0 条：收成一行，不占首屏（产品形态研究 S4）；读不到、过期等照旧用框，要说明和重试 */}
+      {(!current || current.objects.length === 0) && <LifecycleStatus {...lifecycle} admin={admin} label="在走的线" compact
+        extra={current ? <Button type="link" size="small" loading={lifecycle.loading} onClick={lifecycle.retry}>刷新线路</Button> : undefined}
         filter={type?.name} last={previous ? { count: active.length, time: previous.time } : undefined} />}
-      {current && <Button type="link" size="small" loading={lifecycle.loading} onClick={lifecycle.retry}>刷新线路</Button>}
+      {current && current.objects.length > 0 && <Button type="link" size="small" loading={lifecycle.loading} onClick={lifecycle.retry}>刷新线路</Button>}
       {type && (previous || (current && current.objects.length > 0)) && <>
         <div className="wm-grid" data-testid="home-grid" style={{ gridTemplateColumns: `200px repeat(${cols.length}, minmax(96px, 1fr))` }}>
           <div className="wm-grid-h"><b>{type.name}</b><span>一条线一行</span></div>
@@ -135,20 +156,26 @@ export default function Home() {
         : cards.length === 0
         ? <div className="wm-home-box"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sourceWarnings.length ? PARTIAL_ATTENTION_EMPTY : focus ? '这一步没有要你拍板的。' : '眼下没有要你拍板的。'} /></div>
         : <>
-          {now.length > 0 && <div className="wm-decisions" data-testid="decisions-now">{now.map(card)}</div>}
-          {proxy.length > 0 && <>
+          {/* 汇总格（产品形态研究 S2、S4）：先看每类几件；点一格只看那一类，再点一下回到全部。件数和总结句、侧栏角标同一口径 */}
+          <FilterTiles testid="home-tiles" label="等你拍板的分类" value={tile} onChange={(k) => setTile((t) => (t === k ? null : k as Group))} tiles={tiles} />
+          {show('now') && now.length > 0 && <div className="wm-decisions" data-testid="decisions-now">{now.slice(0, PREVIEW).map(card)}</div>}
+          {show('now') && moreLink('now', now.length, '/attention')}
+          {show('proxy') && proxy.length > 0 && <>
             <div className="wm-sub-h">别人的事，你可以代办<span className="wm-sec-n">{proxy.length}</span></div>
-            <div className="wm-decisions" data-testid="decisions-proxy">{proxy.map(card)}</div>
+            <div className="wm-decisions" data-testid="decisions-proxy">{proxy.slice(0, PREVIEW).map(card)}</div>
+            {moreLink('proxy', proxy.length, '/attention')}
           </>}
-          {stuck.length > 0 && <>
+          {show('stuck') && stuck.length > 0 && <>
             <div className="wm-sub-h">停太久的<span className="wm-sec-n">{stuck.length}</span></div>
-            <div className="wm-decisions" data-testid="decisions-stuck">{stuck.map(card)}</div>
+            <div className="wm-decisions" data-testid="decisions-stuck">{stuck.slice(0, PREVIEW).map(card)}</div>
+            {moreLink('stuck', stuck.length, '/attention?view=cards')}
           </>}
-          {activeElsewhere.length > 0 && <>
+          {show('elsewhere') && activeElsewhere.length > 0 && <>
             <div className="wm-sub-h">要到别处处理的<span className="wm-sec-n">{activeElsewhere.length}</span></div>
-            <div className="wm-decisions" data-testid="decisions-elsewhere">{activeElsewhere.map(card)}</div>
+            <div className="wm-decisions" data-testid="decisions-elsewhere">{activeElsewhere.slice(0, PREVIEW).map(card)}</div>
+            {moreLink('elsewhere', activeElsewhere.length, '/attention?view=cards')}
           </>}
-          {staleElsewhere.length > 0 && <details className="wm-ended" data-testid="decisions-elsewhere-stale">
+          {show('elsewhere') && staleElsewhere.length > 0 && <details className="wm-ended" data-testid="decisions-elsewhere-stale">
             <summary>陈旧（未指派 SOP 运行，超过 {STALE_UNASSIGNED_SOP_DAYS} 天） {staleElsewhere.length} 件</summary>
             <div className="wm-decisions">{staleElsewhere.map(card)}</div>
           </details>}

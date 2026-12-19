@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Button, Skeleton, Typography } from 'antd';
 import { getLifecycle } from '../api';
@@ -49,7 +49,7 @@ const WORDING = {
 /** #1088 过期但从没成功过（没有 last_ok、会话里也没成功读过）：不说「过期」「上次成功」，也不写时间 */
 export const NEVER_SUCCEEDED = '数据源还没有成功同步过，暂无可展示的数据。';
 
-export function LifecycleStatus({ result, loading, admin, retry, last, filter, label, attemptedAt }: {
+export function LifecycleStatus({ result, loading, admin, retry, last, filter, label, attemptedAt, compact, extra }: {
   result: LifecycleResult<unknown> | null;
   loading: boolean;
   /** 最近一次读完的时刻（useLifecycleData 给），失败时显示「最后尝试 HH:MM」 */
@@ -59,6 +59,10 @@ export function LifecycleStatus({ result, loading, admin, retry, last, filter, l
   last?: { count: number; time: LifecycleTime };
   filter?: string;
   label: string;
+  /** 真零（读到了、一条都没有）时收成一行，不占首屏（产品形态研究 S4）；别的状态要说明和重试，照旧用框 */
+  compact?: boolean;
+  /** compact 那一行末尾放的东西（全景放「刷新线路」） */
+  extra?: ReactNode;
 }) {
   const location = useLocation();
   const kind = result?.kind === 'ok' ? 'empty' : result?.kind;
@@ -84,6 +88,12 @@ export function LifecycleStatus({ result, loading, admin, retry, last, filter, l
   const current = Math.max(tick, Date.now());
   const retryDisabled = !!retryAt && current < retryAt;
   const attempted = kind === 'unavailable' || kind === 'unknown' || kind === 'stale' ? lifecycleAttemptText(attemptedAt) : null;
+  if (compact && kind === 'empty') return <section className="wm-lines-line" data-testid="lifecycle-state" data-state={kind} aria-label={label} aria-busy={loading}>
+    <Typography.Text strong>{label}　<span data-testid="lifecycle-kpi">0</span></Typography.Text>
+    <span role="status">{WORDING.empty}</span>
+    {filter && <span>筛选：{filter}</span>}
+    {extra}
+  </section>;
   return <section className="wm-home-box" data-testid="lifecycle-state" data-state={kind}
     data-history={kind === 'stale' ? (historical ? 'old' : 'never') : undefined}
     aria-label={label} aria-busy={loading}>
