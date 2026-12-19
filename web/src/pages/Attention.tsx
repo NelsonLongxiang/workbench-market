@@ -31,9 +31,10 @@ export default function Attention() {
   const [state, setState] = useState<AttentionReadState>('ok');
   // now：只看轮到你、能当场办的（和侧栏角标、全景的件数同一口径，docs/attention-first-pass.md P2）
   const [cat, setCat] = useState<Category | 'all' | 'stuck' | 'now'>('all');
-  // 一次处理一条（docs/attention-first-pass.md 第 3 节方案 B，#1588 T4 片 2）：view=one 时左边清单、右边这一条，选中的写进地址（item）。
+  // 一次处理一条（docs/attention-first-pass.md 第 3 节方案 B，#1588 T4 片 2）：左边清单、右边这一条，选中的写进地址（item）。
+  // 12-19 属主「按你的建议做」（docs/ux-product-form.md 第 9 节第 3 条）：默认就是一次处理一条，?view=cards 才是卡片；旧链接 ?view=one 照样认
   // 复用驾驶舱的两栏（AttentionPane / ProcessPane）：清单只列轮到你、能当场办的，和侧栏角标同一口径
-  const view: 'cards' | 'one' = params.get('view') === 'one' ? 'one' : 'cards';
+  const view: 'cards' | 'one' = params.get('view') === 'cards' ? 'cards' : 'one';
   const pickedKey = params.get('item');
   const narrow = !Grid.useBreakpoint().md;
   const [detailOpen, setDetailOpen] = useState(false);
@@ -43,7 +44,7 @@ export default function Attention() {
   }, [setParams]);
   const setView = (v: 'cards' | 'one') => {
     setDetailOpen(false);
-    setParams((prev) => { const next = new URLSearchParams(prev); if (v === 'one') next.set('view', 'one'); else { next.delete('view'); next.delete('item'); } return next; }, { replace: true });
+    setParams((prev) => { const next = new URLSearchParams(prev); if (v === 'one') next.delete('view'); else { next.set('view', 'cards'); next.delete('item'); } return next; }, { replace: true });
   };
   // 「我处理过的」只给能把拍板记成经验的人（can.remember_knowledge，#745）
   const [canRemember, setCanRemember] = useState(false);

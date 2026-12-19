@@ -2,7 +2,7 @@
 由 scripts/sider-menu-browser.mjs 起合成实例后调用，参数为配置 JSON 路径。「关注」和事项详情用合成的应答（page.route 截下），核对：
   · 左边清单只列轮到你、能当场办的：行数和侧栏角标是同一个数，没有驾驶舱那句「还没按这个驾驶舱筛」；
   · 宽屏进来自动选第一条，选中的写进地址（item）；右边是这一条的答法和时间线；上下键换条；
-  · 在右边办完一条：它从清单消失，自动选下一条，角标少一；刷新后还是选着同一条；切回「卡片」时地址里不留 view、item；
+  · 在右边办完一条：它从清单消失，自动选下一条，角标少一；刷新后还是选着同一条；切回「卡片」时地址里是 view=cards、不留 item，刷新还是卡片；不带参数打开就是一次处理一条（12-19 起的默认）；
   · 390 宽：先只看清单、不自动进详情；点一行进详情（清单藏起），「返回清单」回到清单，选中的那行还在、焦点回到它。
 配置里带 shots 目录时，另按模板三档视口截图（本机看样子用，CI 不传）。数据全是合成的。"""
 import json, re, sys
@@ -103,8 +103,13 @@ with sync_playwright() as p:
     check('刷新后还是选着同一条（选中的在地址里）', selected(pg) == ['work-items:wi-syn-3'], selected(pg))
     pg.locator('[data-testid=attention-view]').get_by_text('卡片', exact=True).click()
     soft(lambda: pg.wait_for_selector('[data-testid=attention-now]', timeout=10000))
-    check('切回「卡片」：原来的分组卡片回来，地址里不留 view、item', pg.locator('[data-testid=attention-now]').count() == 1 and pg.locator('[data-testid=attention-one]').count() == 0
-          and 'view=' not in pg.url and 'item=' not in pg.url, pg.url)
+    # 12-19 起默认就是一次处理一条：切到卡片时地址里写 view=cards（刷新还是卡片），不留 item
+    check('切回「卡片」：原来的分组卡片回来，地址里是 view=cards、不留 item', pg.locator('[data-testid=attention-now]').count() == 1 and pg.locator('[data-testid=attention-one]').count() == 0
+          and 'view=cards' in pg.url and 'item=' not in pg.url, pg.url)
+    pg.reload(); soft(lambda: pg.wait_for_selector('[data-testid=attention-now]', timeout=10000))
+    check('卡片视图刷新后还是卡片（view=cards 留在地址里）', pg.locator('[data-testid=attention-now]').count() == 1 and pg.locator('[data-testid=attention-one]').count() == 0, pg.url)
+    pg.goto(M + '/attention'); soft(lambda: pg.wait_for_selector('[data-testid=attention-one]', timeout=10000))
+    check('不带参数打开 /attention：默认就是一次处理一条（属主 12-19「按你的建议做」）', pg.locator('[data-testid=attention-one]').count() == 1 and pg.locator('[data-testid=attention-now]').count() == 0, pg.url)
     pg.close()
     if SHOTS:
         pc = page(b, 1093, 614); pc.goto(M + '/attention?view=one'); pc.wait_for_selector('[data-testid=ck-process-timeline]'); shot(pc, 'one-compact'); pc.close()
