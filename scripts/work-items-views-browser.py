@@ -280,6 +280,86 @@ with sync_playwright() as p:
     pg.wait_for_selector('[data-testid=work-item-row]')
     check('点「显示测试与演示」：那一件出来，开关勾上', pg.locator('[data-testid=work-item-row]').count() == 1 and toggle.is_checked() and only.count() == 0)
     ctx.close()
+
+    # 两栏（产品形态研究 S3 第二片）：宽屏左边清单、右边面板。点一行在右边看这一件，地址带 ?item=，刷新还在；
+    # 标题仍是链接（按住 Ctrl、⌘ 新开一页照样能用）；「打开整页」进整页；关上回到提示；不自动选第一件；
+    # 打开就把未读的席位消息标成看过，清单那一行的未读跟着清掉；在面板里办了一件，清单跟着重拉；窄屏照旧点进整页
+    def detail(i, state='progress', unread=0, **extra):
+        base = {'id': f'wi-syn-{i}', 'title': f'合成事项 {i}', 'state': state, 'created_by': 'user:syn-a', 'creator_principal': 'user:syn-a', 'created_at': '2026-11-10 08:00:00', 'updated_at': '2026-11-12 08:00:00',
+                'source_kind': 'arrange', 'source_ref': '', 'target_team': '', 'seat': '', 'eval': '', 'eval_reason': '', 'progress_summary': '', 'receipt_outcome': '', 'object': '', 'phase': '', 'open_asks': '', 'outputs': '', 'evidence': ''}
+        d = {'item': base, 'log': [], 'messages': [], 'unread': unread, 'progress': None, 'can': {'release': False, 'answer': False, 'verify': False, 'due': False}, 'turn': {'release': False, 'answer': False, 'verify': False}}
+        d.update(extra); return d
+    DET = {'1': dict(detail(1), priority='P1', can={'release': False, 'answer': False, 'verify': False, 'due': False, 'priority': True}), '2': detail(2, unread=2), '3': detail(3, 'done')}
+    pane_rows = [item(1), dict(item(2), unread=2), item(3, 'done')]
+    handler, seen = serve(V(mine=3), {'mine': pane_rows}, 'mine')
+    marks, prios = [], []
+    DET_RE = re.compile(r'/api/work-items/wi-syn-(\d+)$')
+    def on_detail(r):
+        d = DET.get(DET_RE.search(r.request.url).group(1))
+        return r.fulfill(status=200 if d else 404, content_type='application/json', body=json.dumps(d or {'error': 'not_found'}))
+    def on_read(r):
+        marks.append(r.request.url); DET['2'] = dict(DET['2'], unread=0)
+        r.fulfill(status=200, content_type='application/json', body=json.dumps({'marked': 2}))
+    def on_prio(r):
+        prios.append(json.loads(r.request.post_data or '{}'))
+        r.fulfill(status=200, content_type='application/json', body=json.dumps({'item_id': 'wi-syn-1', 'priority': prios[-1].get('priority'), 'from': 'P1', 'changed': True, 'as': 'creator'}))
+    def routes(pg):
+        pg.route(LIST, handler)
+        pg.route(DET_RE, on_detail)
+        pg.route(re.compile(r'/api/work-items/wi-syn-\d+/verify$'), lambda r: r.fulfill(status=404, content_type='application/json', body='{}'))
+        pg.route(re.compile(r'/api/work-items/wi-syn-\d+/messages/read$'), on_read)
+        pg.route(re.compile(r'/api/work-items/wi-syn-\d+/priority$'), on_prio)
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900}); pg = ctx.new_page(); pg.set_default_timeout(10000)
+    routes(pg)
+    pg.goto(M + '/work-items'); wait_view(pg, 'mine'); pg.wait_for_selector('[data-testid=work-items-workspace]')
+    row = lambda i: pg.locator(f'[data-testid=work-item-row][data-id=wi-syn-{i}]')
+    check('宽屏：左边清单、右边面板；不自动选第一件，右边说怎么用', pg.locator('[data-testid=work-item-panel-empty]').count() == 1
+          and pg.locator('[data-testid=work-item-row][aria-current=true]').count() == 0 and 'item=' not in pg.url)
+    check('标题仍是链接，地址是这一件的整页（新开一页照样能用）', row(2).locator('a').first.get_attribute('href') == '/work-items/wi-syn-2')
+    check('第 2 件有 2 条未读', row(2).locator('[data-testid=work-item-unread]').count() == 1)
+    row(2).locator('a').first.click()
+    pg.wait_for_selector('[data-testid=work-item-panel-title]')
+    pg.wait_for_function("() => document.querySelector('[data-testid=work-item-panel-title]')?.textContent?.trim() === '合成事项 2'")
+    check('直接点标题：只选中、不跳走；地址带 ?item=wi-syn-2，这一行浅绿底、标成当前',
+          urlparse(pg.url).path == '/work-items' and parse_qs(urlparse(pg.url).query).get('item') == ['wi-syn-2']
+          and row(2).get_attribute('aria-current') == 'true' and 'on' in (row(2).get_attribute('class') or '').split(), (pg.url, row(2).get_attribute('class')))
+    check('右边是整份详情（和整页同一份内容），一栏排', pg.locator('[data-testid=work-item-panel] [data-testid=work-item-main]').count() == 1
+          and pg.locator('[data-testid=work-item-panel] [data-testid=work-item-side]').count() == 1)
+    pg.wait_for_function("() => !document.querySelector('[data-testid=work-item-row][data-id=wi-syn-2] [data-testid=work-item-unread]')")
+    check('打开就标成看过：发了一次标已读，清单那一行的未读跟着清掉', len(marks) == 1 and row(2).locator('[data-testid=work-item-unread]').count() == 0, marks)
+    pg.reload(); wait_view(pg, 'mine')
+    pg.wait_for_function("() => document.querySelector('[data-testid=work-item-panel-title]')?.textContent?.trim() === '合成事项 2'")
+    check('刷新之后还是这一件', row(2).get_attribute('aria-current') == 'true')
+    n = len(seen)
+    row(1).click()
+    pg.wait_for_function("() => document.querySelector('[data-testid=work-item-panel-title]')?.textContent?.trim() === '合成事项 1'")
+    check('点整行也能选；换一件不重拉清单', parse_qs(urlparse(pg.url).query).get('item') == ['wi-syn-1'] and row(1).get_attribute('aria-current') == 'true' and row(2).get_attribute('aria-current') is None and len(seen) == n, (len(seen), n))
+    pg.locator('[data-testid=work-item-panel] [data-testid=work-item-priority-edit]').click(); pg.wait_for_selector('[data-testid=work-item-priority-editor]')
+    pg.locator('[data-testid=work-item-priority-pick] label', has_text='P3').click()
+    pg.locator('[data-testid=work-item-priority-save]').click()
+    for _ in range(50):  # 等改的请求发出、清单重拉（最多 5 秒）
+        if len(prios) and len(seen) > n: break
+        pg.wait_for_timeout(100)
+    check('在面板里改了优先级：发了改的请求，清单跟着重拉一次', prios == [{'priority': 'P3'}] and len(seen) > n, (prios, len(seen), n))
+    open_link = pg.locator('[data-testid=work-item-panel-open]')
+    check('「打开整页」链到这一件的整页', open_link.get_attribute('href') == '/work-items/wi-syn-1')
+    pg.locator('[data-testid=work-item-panel-close]').click()
+    pg.wait_for_selector('[data-testid=work-item-panel-empty]')
+    check('关上：地址去掉 ?item=，右边回到提示，没有选中的行', 'item=' not in pg.url and pg.locator('[data-testid=work-item-row][aria-current=true]').count() == 0)
+    open_row = row(3)
+    open_row.click(); pg.wait_for_selector('[data-testid=work-item-panel-open]')
+    pg.locator('[data-testid=work-item-panel-open]').click()
+    pg.wait_for_url(re.compile(r'/work-items/wi-syn-3$'))
+    check('点「打开整页」：进这一件的整页', urlparse(pg.url).path == '/work-items/wi-syn-3')
+    ctx.close()
+    ctx = b.new_context(viewport={'width': 900, 'height': 900}); pg = ctx.new_page(); pg.set_default_timeout(10000)
+    routes(pg)
+    pg.goto(M + '/work-items?item=wi-syn-1'); wait_view(pg, 'mine')
+    check('窄屏（< 992）：没有右栏，地址里的 ?item= 不起作用', pg.locator('[data-testid=work-items-workspace]').count() == 0 and pg.locator('[data-testid=work-item-panel]').count() == 0)
+    pg.locator('[data-testid=work-item-row][data-id=wi-syn-1] a').first.click()
+    pg.wait_for_url(re.compile(r'/work-items/wi-syn-1$'))
+    check('窄屏点标题：照旧进整页', urlparse(pg.url).path == '/work-items/wi-syn-1')
+    ctx.close()
     b.close()
 
 print(f'work-items-views-browser: {ok} 过 / {fail} 败')

@@ -5,9 +5,9 @@
  *  等你处理的（席位提问、等验收、过目放行）取自 GET /api/attention 里链接到这件事项的条目：给不给答法由各来源的守卫决定，
  *  答复走和「关注」页同一套入口；你看不到的这里也没有。
  *  日志只增不改：每条事实一行；被拒的（表里没有、终态之后才到）也留一行「收到，未采信」，带原因。 */
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Alert, App, Badge, Button, Card, Col, DatePicker, Descriptions, Empty, Flex, Input, List, Popover, Radio, Row, Segmented, Space, Tag, Typography } from 'antd';
+import { Alert, App, Badge, Button, Card, Col, DatePicker, Descriptions, Empty, Flex, Input, List, Popover, Radio, Row, Segmented, Skeleton, Space, Tag, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import WmPage from '../components/WmPage';
 import RelTime from '../components/RelTime';
@@ -253,12 +253,21 @@ function PriorityLine({ itemId, priority, editable, onSaved }: { itemId: string;
   </Space>;
 }
 
-export default function WorkItem() {
+/** 事项详情的内容：整页（/work-items/:id）和事项页右栏的面板共用（产品形态研究 S3 第二片）。
+ *  外框由 frame 给：整页套 WmPage（标题、返回、刷新），面板套一个带标题、刷新和「打开整页」的头。
+ *  panel 为真时两栏折成一栏（右栏窄）。换一件事项时由调用方用 key 重新挂载，不留上一件的内容。 */
+export function WorkItemBody({ id, panel = false, frame, onChanged, onMarkedRead }: {
+  id: string;
+  panel?: boolean;
+  frame: (p: { title: string | undefined; loading: boolean; reload: () => void; content: ReactNode }) => ReactNode;
+  /** 在这里办了一件（答复、验收、改期限、撤回……）之后调一次：面板外面的清单跟着刷新 */
+  onChanged?: () => void;
+  /** 打开时把未读的席位消息标成看过，标成功后调一次：清单那一行的未读数跟着清掉 */
+  onMarkedRead?: () => void;
+}) {
   const { message } = App.useApp();
-  const { id = '' } = useParams();
   const { show: showWithdraw, close: closeWithdraw } = useDialog<WorkItemWithdrawParams>('work-item-withdraw');
   useLayoutEffect(() => () => closeWithdraw(), [id, closeWithdraw]);
-  const navigate = useNavigate();
   const [data, setData] = useState<Data | null>(null);
   const [verifySummary, setVerifySummary] = useState<WorkItemVerifySummary | null>(null);
   const [pending, setPending] = useState<AttentionItem[]>([]);
@@ -280,7 +289,10 @@ export default function WorkItem() {
       // 打开就算看过：有未读才标（不是待决，只是提示）；标不了（没权限写）不影响看
       // 标成功就把本页的未读也改成看过（不用等下次刷新）
       if ((d.unread ?? 0) > 0) void postSeatMessagesRead(id).then(({ status }) => {
-        if (status === 200) setData((cur) => cur && cur.item.id === d.item.id ? { ...cur, unread: 0, messages: (cur.messages ?? []).map((m) => (m.status === 'unread' ? { ...m, status: 'read' } : m)) } : cur);
+        if (status === 200) {
+          setData((cur) => cur && cur.item.id === d.item.id ? { ...cur, unread: 0, messages: (cur.messages ?? []).map((m) => (m.status === 'unread' ? { ...m, status: 'read' } : m)) } : cur);
+          onMarkedRead?.();
+        }
       }).catch(() => undefined);
       // 等你处理的：读不到（没登录、来源守卫不给）就当没有，事项本身照看
       try {
@@ -292,6 +304,8 @@ export default function WorkItem() {
     finally { setLoading(false); }
   }, [id]);
   useEffect(() => { void load(); }, [load]);
+  /** 办完一件之后：本页重读，面板外面的清单也刷新 */
+  const afterAction = async () => { onChanged?.(); await load(); };
 
   // 名字只当显示用：席位句柄查名册，线和阶段的代号查生命周期；读不到就按「查不到名字」处理
   const [roster, setRoster] = useState<Record<string, string>>({});
@@ -316,12 +330,11 @@ export default function WorkItem() {
   const askIds = new Set((asks ?? []).map((a) => String(a.id)));
   const outputs = mergeArtifacts(parseArtifacts(item?.outputs), artifactsFromLog(data?.log ?? []));
   const evidence = parseArtifacts(item?.evidence);
-  return <WmPage title={item?.title ?? '事项'} detail={item?.title} onBack={() => navigate('/work-items')}
-    extra={<Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>刷新</Button>}>
+  const content = <>
     {error && <Alert type="error" showIcon message={error} data-testid="work-item-error" />}
     {/* 窄屏（< 768）两栏折成一栏，侧栏接在主栏下面（#1407） */}
     {item && <Row gutter={[16, 16]}>
-      <Col xs={24} sm={24} md={16} data-testid="work-item-main">
+      <Col xs={24} sm={24} md={panel ? 24 : 16} data-testid="work-item-main">
         <Flex vertical gap="middle">
           <SectionBoundary name="摘要">
           <Card title={<Space size={8} wrap>{stateTag(item.state, viewer)}{endedLine(item.state, item.updated_at, Date.now()) && <Typography.Text type="secondary" className="wm-caption" data-testid="work-item-ended">{endedLine(item.state, item.updated_at, Date.now())}</Typography.Text>}</Space>} data-testid="work-item-summary">
@@ -330,9 +343,9 @@ export default function WorkItem() {
               {item.created_via === 'assistant' && <Space wrap>
                 <Tag>助理代建</Tag>
                 {data?.can_withdraw_delegated && item.id === id && <Button size="small" danger data-testid="work-item-withdraw-open"
-                  onClick={() => showWithdraw({ id, onResult: load })}>撤回事项</Button>}
+                  onClick={() => showWithdraw({ id, onResult: afterAction })}>撤回事项</Button>}
               </Space>}
-              <Descriptions column={2} size="small" items={[
+              <Descriptions column={panel ? 1 : 2} size="small" items={[
                 { key: 'seat', label: '承接', children: seatLine(item, tickets, (team) => item.target_team_name || teamLabel(team)) || '—' },
                 { key: 'team', label: '派给', children: item.target_team_name || teamLabel(item.target_team) || '—' },
                 { key: 'by', label: '建立人', children: creatorLabel(item.created_by, item.creator_principal) },
@@ -342,22 +355,22 @@ export default function WorkItem() {
                 // 期限：服务端给了这个字段才显示（旧服务端没有这个键，不写「不限」，可能其实有期限）；建立人、事项没结束时能改。
                 // due / overdue / attachments 在详情应答的最外层，和 item 平级（#733），不在 item 里面
                 ...(hasDueField(data) || dueOf(data) ? [{ key: 'due', label: '期限', children: <DueLine itemId={item.id} due={dueOf(data)} overdue={overdueOf(data)} state={item.state}
-                  editable={dueEditable(data)} onSaved={() => void load()} /> }] : []),
+                  editable={dueEditable(data)} onSaved={afterAction} /> }] : []),
                 // 优先级（#941 第 1a 步）：服务端给了认得出的才显示（旧服务端没有这个键）
                 ...(priorityOf(data) ? [{ key: 'priority', label: '优先级', children: <PriorityLine itemId={item.id} priority={priorityOf(data)!}
-                  editable={priorityEditable(data)} onSaved={() => void load()} /> }] : []),
+                  editable={priorityEditable(data)} onSaved={afterAction} /> }] : []),
               ]} />
             </Flex>
           </Card>
           </SectionBoundary>
           <SectionBoundary name="席位提问">
           {asks && asks.length > 0 && <Card size="small" title={<Space>席位提问{openAsks > 0 && <Badge count={openAsks} title="在等你答复" />}</Space>} data-testid="seat-asks">
-            <List size="small" dataSource={asks} rowKey={(a) => String(a.id)} renderItem={(a) => <AskRow itemId={id} ask={a} seat={who(item.seat)} proxy={!viewer.turn.answer} onDone={() => void load()} />} />
+            <List size="small" dataSource={asks} rowKey={(a) => String(a.id)} renderItem={(a) => <AskRow itemId={id} ask={a} seat={who(item.seat)} proxy={!viewer.turn.answer} onDone={afterAction} />} />
           </Card>}
           </SectionBoundary>
           <SectionBoundary name="等你处理">
           {shownPending.length > 0 && <Card size="small" title={<Space>等你处理<Badge count={shownPending.length} /></Space>} data-testid="work-item-pending">
-            <Flex vertical gap="middle">{shownPending.map((p) => <PendingAction key={`${p.source}:${p.source_id}`} item={p} can={can} proxy={(p as { mine?: unknown }).mine === false && (p.source === 'seat-asks' || p.category === 'accept')} onDone={() => void load()} />)}</Flex>
+            <Flex vertical gap="middle">{shownPending.map((p) => <PendingAction key={`${p.source}:${p.source_id}`} item={p} can={can} proxy={(p as { mine?: unknown }).mine === false && (p.source === 'seat-asks' || p.category === 'accept')} onDone={afterAction} />)}</Flex>
           </Card>}
           </SectionBoundary>
           <SectionBoundary name="正在处理">
@@ -377,7 +390,7 @@ export default function WorkItem() {
           <SectionBoundary name="对话">
           <Card size="small" data-testid="seat-messages"
             title={<Space>对话{(data?.unread ?? 0) > 0 && <Badge count={data?.unread} title="未读的席位消息" />}</Space>}>
-            <SeatMessages itemId={id} messages={data?.messages ?? []} closed={viewer.reply === null ? TERMINAL.includes(item.state) : !viewer.reply} onChanged={() => void load()} />
+            <SeatMessages itemId={id} messages={data?.messages ?? []} closed={viewer.reply === null ? TERMINAL.includes(item.state) : !viewer.reply} onChanged={afterAction} />
           </Card>
           </SectionBoundary>
           <SectionBoundary name="时间线">
@@ -387,7 +400,7 @@ export default function WorkItem() {
           </SectionBoundary>
         </Flex>
       </Col>
-      <Col xs={24} sm={24} md={8} data-testid="work-item-side">
+      <Col xs={24} sm={24} md={panel ? 24 : 8} data-testid="work-item-side">
         <Flex vertical gap="middle">
           <SectionBoundary name="结果">
           <Card size="small" title={`结果${outputs.length ? ` ${outputs.length}` : ''}`} data-testid="work-item-outputs">
@@ -459,5 +472,19 @@ export default function WorkItem() {
         </Flex>
       </Col>
     </Row>}
-  </WmPage>;
+    {/* 面板里第一次读回来之前用骨架，不留白（整页照旧） */}
+    {panel && !item && !error && <Skeleton active paragraph={{ rows: 6 }} data-testid="work-item-panel-loading" />}
+  </>;
+  return <>{frame({ title: item?.title, loading, reload: () => void load(), content })}</>;
+}
+
+export default function WorkItem() {
+  const { id = '' } = useParams();
+  const navigate = useNavigate();
+  return <WorkItemBody id={id} frame={({ title, loading, reload, content }) => (
+    <WmPage title={title ?? '事项'} detail={title} onBack={() => navigate('/work-items')}
+      extra={<Button icon={<ReloadOutlined />} loading={loading} onClick={reload}>刷新</Button>}>
+      {content}
+    </WmPage>
+  )} />;
 }

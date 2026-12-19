@@ -931,6 +931,17 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-one-narrow .wm-one-detail { position: static; }
 .wm-one-detail > .ant-btn { margin-bottom: var(--wm-space-3); }
 .wm-one-hidden { display: none; }
+/* 事项工作区（产品形态研究 S3 第二片）：沿用上面「一次处理一条」的两栏；右栏是整份事项详情，比较长，限高后自己滚动。
+   清单行可点：悬停浅灰，选中浅绿底、左边一道主色竖条（模板的清单选中态） */
+.wm-one.wm-wi { margin-top: 0; }
+.wm-wi-list { min-width: 0; }
+.wm-wi-detail { max-height: calc(100vh - 2 * var(--wm-space-4)); overflow: auto; }
+.wm-wi-detail-head { display: flex; align-items: center; gap: var(--wm-space-2); margin-bottom: var(--wm-space-3); }
+.wm-wi-detail-title { flex: 1; min-width: 0; font-size: var(--wm-font-size-subtitle); }
+.wm-wi-row { cursor: pointer; transition: background var(--wm-motion-fast) var(--wm-motion-easing); }
+.wm-wi-row:hover { background: var(--wm-color-row-hover); }
+.wm-wi-row.on { background: var(--wm-color-primary-subtle); box-shadow: inset 3px 0 0 var(--wm-color-primary); }
+.wm-wi-row-tags { margin-top: var(--wm-space-1); }
 /* /attention 上方的一条工具栏：左边按类别筛（卡片视图才有），右边切换「卡片 | 一次处理一条」 */
 .wm-attention-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-3); }
 .wm-attention-view { margin-left: auto; }
