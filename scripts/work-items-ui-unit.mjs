@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { answerChoices, decideCount, workItemTurns } from '../web/src/attention-view.ts';
 /** 事项列表页的纯函数单测（web/src/work-items-view.ts）：状态归组、组的计数、按对象分组、行的说明、翻页去重。 */
-import { STATE_GROUPS, appendPage, byObject, byState, groupCount, groupOf, rowLine, rowTime, seatOrWaiting, viewsFor, decideLabel, emptyText, splitDecide, othersTurnLabel, OTHERS_GROUP, avatarChar, urlFilter, lifecycleNames, progressSummary, lastSaid, objectName, phaseName } from '../web/src/work-items-view.ts';
+import { STATE_GROUPS, isTestWorkItem, splitTest, appendPage, byObject, byState, groupCount, groupOf, rowLine, rowTime, seatOrWaiting, viewsFor, decideLabel, emptyText, splitDecide, othersTurnLabel, OTHERS_GROUP, avatarChar, urlFilter, lifecycleNames, progressSummary, lastSaid, objectName, phaseName } from '../web/src/work-items-view.ts';
 import { cleanSeatName, rosterNames, seatNameOnly, speakerName } from '../web/src/people.ts';
 
 let pass = 0, fail = 0;
@@ -90,6 +90,20 @@ ok('地址里的视角和席位：只认四个视角名、席位不超过 200 �
   ok('读不到「关注」（空集合）：一件都不算轮到你', splitDecide(rows, new Set(), 5).mineCount === 0);
   ok('等谁写清：有建立人名字写名字；等验收没有名字写「建立人」，在问没有名字不说是谁；等放行不猜是谁、不写管理员；不露标识', othersTurnLabel('ready', '合成建立人') === '等 合成建立人 验收' && othersTurnLabel('ready') === '等建立人验收'
     && othersTurnLabel('blocked', '甲') === '在等 甲 答复' && othersTurnLabel('blocked', '  ') === '在等答复' && othersTurnLabel('held', '甲') === '等放行' && !othersTurnLabel('held').includes('管理员') && othersTurnLabel('progress') === '');
+}
+
+// 测试与演示（产品形态研究 S3）：市场那套明标，加上事项常见的「……测试」结尾和「测试：」前缀；只是含这个词的不算
+{
+  const yes = ['派工通路测试', '测试', 'test', 'DEMO', '（测试）发货', '【演示】看板', '发货[test]', '测试：派工', 'demo: x', 'Test - y', 'smoke test', 'API-test', '压力测试。', '  派工演示  '];
+  const no = ['测试报告', '演示文稿', '正式事项', 'contest', 'latest', 'demonstrate', '核对测试数据的口径', '', null, undefined];
+  ok('认得出测试与演示：结尾、前缀、明标', yes.every((t) => isTestWorkItem(t)), yes.filter((t) => !isTestWorkItem(t)).join('|'));
+  ok('只是含这个词的、英文单词里带的、空标题：都不算', no.every((t) => !isTestWorkItem(t)), no.filter((t) => isTestWorkItem(t)).join('|'));
+  const rows = [row('a', 'done', { title: '派工通路测试' }), row('b', 'progress', { title: '正事' }), row('c', 'ready', { title: '派工通路测试' }), row('d', 'failed', { title: '【演示】一' })];
+  const hid = splitTest(rows, false, new Set(['c']));
+  ok('默认藏起测试件，按组记下藏了几件', hid.shown.map((r) => r.id).join() === 'b,c' && hid.hidden.map((r) => r.id).join() === 'a,d' && hid.hiddenBy.closed === 2 && hid.hiddenBy.decide === 0, JSON.stringify(hid.hiddenBy));
+  ok('轮到你拍板的测试件不藏（侧栏角标、全景都数它）', hid.shown.some((r) => r.id === 'c'));
+  const on = splitTest(rows, true);
+  ok('开关打开：一件不藏', on.shown.length === 4 && on.hidden.length === 0 && Object.values(on.hiddenBy).every((n) => n === 0));
 }
 
 console.log(`\nwork-items-ui-unit: ${pass} 过 / ${fail} 败`);
