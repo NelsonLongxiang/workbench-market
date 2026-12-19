@@ -55,6 +55,9 @@ with sync_playwright() as p:
     expect(pg.get_by_role('tooltip')).to_contain_text('台管理员')
     check('别人的批次没有按钮、写明只有台管理员能撤', other.get_by_test_id('write-undo').count() == 0 and other.get_by_test_id('write-undo-blocked').get_attribute('data-why') == 'other', other.inner_text())
     check('能撤的批次有「撤销本批」按钮', seed.get_by_test_id('write-undo').count() == 1)
+    # 看完提示把鼠标移开、等它收起再点下一行：提示框可能正好盖住「撤销本批」，鼠标落在框上它就一直不收，点击会卡满超时（#1599）
+    pg.mouse.move(0, 0)
+    expect(pg.get_by_role('tooltip').filter(has_text='台管理员')).to_be_hidden()
 
     print('二、取消不发请求')
     seed.get_by_test_id('write-undo').click()
