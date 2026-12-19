@@ -37,7 +37,7 @@ const VIEWPORTS = Object.freeze([
   { name: 'narrow', width: 390, height: 844, scale: 1 },
 ]);
 
-/** --ui 的结果：每页每档一行。脚本错误、没画完（基线里写了原因的 known_unsettled 照旧放行）、整页能横向滚动、内容超出右边，任一项就算没过 */
+/** --ui 的结果：每页每档一行。脚本错误、没画完（基线里写了原因的 known_unsettled 照旧放行）、整页能横向滚动、内容超出右边、顶栏文字折成多行，任一项就算没过 */
 function uiReport(rows, knownSlow = new Map()) {
   const lines = [];
   let bad = 0;
@@ -47,6 +47,7 @@ function uiReport(rows, knownSlow = new Map()) {
     if (!r.settled && !knownSlow.has(r.url)) why.push('没画完（转圈或骨架屏还在）');
     if (r.overflow > 1) why.push(`整页能横向滚动 ${r.overflow}px`);
     if (r.clipped) why.push(`内容超出右边 ${r.clipped} 处：${(r.worst ?? []).join('、')}`);
+    if (r.top_wrapped?.length) why.push(`顶栏文字折成多行：${r.top_wrapped.join('、')}`);
     if (why.length) bad++;
     lines.push(`  ${why.length ? '✗' : '✓'} ${String(r.viewport).padEnd(7)} ${r.url}${why.length ? '：' + why.join('；') : ''}`);
   }
