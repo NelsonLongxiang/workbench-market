@@ -687,27 +687,39 @@ body { background: var(--wm-color-page); }
 .wm-main { min-height: 0; min-width: 0; overflow: auto; }
 .wm-page { display: flex; flex-direction: column; min-height: 100%; }
 /* 汇总格（照 PM-OA 项目模板的 .filters，产品形态研究 S2）：一排格子，格与格之间一道细竖线；选中的浅绿底、下边 3px 主色线。
-   图标方块用状态色的浅底加同色图标，数字一律墨色（模板的用色规则） */
-.wm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); overflow: hidden; margin-bottom: var(--wm-space-4); }
+   图标方块用状态色的浅底加同色图标，数字一律墨色（模板的用色规则）。色调走 data-tone：全站的 .wm-tone-* 只管字色（数字块、密码强度、报错在用），不复用。
+   一排放不下就折行：每格都画左边的竖线和上边的横线，整排往左上挪 1px、由外框裁掉，所以行首没有竖线、第一行没有横线 */
+.wm-tiles-box { overflow: hidden; margin-bottom: var(--wm-space-4); }
+.ant-flex-vertical > .wm-tiles-box { margin-bottom: 0; }
+.wm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin: -1px 0 0 -1px; }
 .wm-tile {
   position: relative; display: flex; align-items: center; gap: var(--wm-space-3); min-width: 0; padding: 14px var(--wm-space-5);
-  border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--wm-color-text); font: inherit; text-align: left; cursor: pointer;
+  border: 0; border-bottom: 3px solid transparent; box-shadow: inset 0 1px 0 var(--wm-color-border);
+  background: transparent; color: var(--wm-color-text); font: inherit; text-align: left; cursor: pointer;
 }
-.wm-tile + .wm-tile::before { content: ''; position: absolute; left: 0; top: 22%; bottom: 22%; width: 1px; background: var(--wm-color-border); }
+.wm-tile::before { content: ''; position: absolute; left: 0; top: 22%; bottom: 22%; width: 1px; background: var(--wm-color-border); }
 .wm-tile:hover { background: var(--wm-color-row-hover); }
+.wm-tile:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: -2px; }
 .wm-tile[aria-pressed=true] { background: var(--wm-color-primary-subtle); border-bottom-color: var(--wm-color-primary); }
 .wm-tile[aria-pressed=true] .wm-tile-go { color: var(--wm-color-primary); }
 .wm-tile-sym { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: var(--wm-radius-lg); font-size: 22px; }
-.wm-tone-warning { color: var(--wm-color-warning); background: var(--wm-color-warning-bg); }
-.wm-tone-info { color: var(--wm-color-info); background: var(--wm-color-info-bg); }
-.wm-tone-success { color: var(--wm-color-success); background: var(--wm-color-success-bg); }
-.wm-tone-danger { color: var(--wm-color-danger); background: var(--wm-color-danger-bg); }
-.wm-tone-neutral { color: var(--wm-color-neutral); background: var(--wm-color-neutral-bg); }
+.wm-tile-sym[data-tone=warning] { color: var(--wm-color-warning); background: var(--wm-color-warning-bg); }
+.wm-tile-sym[data-tone=info] { color: var(--wm-color-info); background: var(--wm-color-info-bg); }
+.wm-tile-sym[data-tone=success] { color: var(--wm-color-success); background: var(--wm-color-success-bg); }
+.wm-tile-sym[data-tone=danger] { color: var(--wm-color-danger); background: var(--wm-color-danger-bg); }
+.wm-tile-sym[data-tone=neutral] { color: var(--wm-color-neutral); background: var(--wm-color-neutral-bg); }
 .wm-tile-text { display: flex; flex-direction: column; min-width: 0; }
 .wm-tile-metric { display: flex; align-items: baseline; gap: var(--wm-space-1); font-weight: var(--wm-font-weight-body-strong); white-space: nowrap; }
 .wm-tile-metric b { font-size: var(--wm-font-size-display); line-height: var(--wm-line-height-display); font-weight: var(--wm-font-weight-display); font-variant-numeric: tabular-nums; }
-.wm-tile small { margin-top: 2px; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+.wm-tile small { margin-top: 2px; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wm-tile-go { margin-left: auto; color: var(--wm-color-text-disabled); }
+/* 窄屏：两格一行，图标小一号，不要箭头 */
+@media (max-width: 600px) {
+  .wm-tiles { grid-template-columns: 1fr 1fr; }
+  .wm-tile { gap: var(--wm-space-2); padding: 10px var(--wm-space-3); }
+  .wm-tile-sym { width: 32px; height: 32px; font-size: 18px; }
+  .wm-tile-go { display: none; }
+}
 /* 全景：每类只列前几条，多出来的入口 */
 .wm-more-link { display: inline-block; margin: var(--wm-space-2) 0 var(--wm-space-4); font-size: var(--wm-font-size-body-sm); }
 /* 在走的线读到了却是 0 条：收成一行（产品形态研究 S4） */

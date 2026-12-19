@@ -265,6 +265,9 @@ console.log('图片列（docs/image-step1.md 用例 9）');
   ok('缩略图组件：地址只经 imageSrc 拼（不直接用链接当 src）、懒加载、取不到有占位、可点开看原图；没有内联样式和写死的颜色', /imageSrc\(value,/.test(img) && /<Image\s+src=\{src\}/.test(img) && !/src=\{[^}]*value/.test(img) && /loading="lazy"/.test(img) && /onError=/.test(img) && /图片取不到/.test(img) && /preview=/.test(img) && !/style=\{\{/.test(img) && !/#[0-9A-Fa-f]{3,6}\b|rgba?\(/.test(img));
   const css = fsm.readFileSync(new URL('../web/src/index.css', import.meta.url), 'utf8');
   const imgCss = css.split('\n').filter((l) => /\.wm-img|\.wm-rec-image/.test(l)).join('\n');
+  // 数字块（Stat）的提醒色只改字色：全站的 .wm-tone-success / danger / warning 不许带底色、边框（#1614 的汇总格一度复用了这几个类名，数字块就多出彩色底）
+  const toneRules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]*\.wm-tone-(?:success|danger|warning)\b[^{}]*)\{([^}]*)\}/g)];
+  ok('全站的 .wm-tone-* 只管字色：没有一条规则给它们加底色或边框', toneRules.length >= 3 && toneRules.every((m) => !/background|border|box-shadow/.test(m[2])), toneRules.map((m) => m[1].trim() + ' {' + m[2].trim() + '}').join(' | '));
   ok('缩略图尺寸：表格 48px 见方、记录卡 160px 高，object-fit: cover；颜色只用 token', /\.wm-img-cell \{ width: 48px; height: 48px; \}/.test(imgCss) && /\.wm-img-card \{[^}]*height: 160px/.test(imgCss) && /object-fit: cover/.test(imgCss) && !/#[0-9A-Fa-f]{3,6}\b|rgba?\(/.test(imgCss), imgCss);
   const bv = read('../web/src/bench-blocks/BenchView.tsx'), tb = read('../web/src/bench-blocks/Table.tsx'), rc = read('../web/src/bench-blocks/Records.tsx');
   ok('加载失败切到占位：onError 把状态置为失败，失败时画「图片取不到」而不是破图（#1008 评审 M8）', /onError=\{\(\) => setBroken\(true\)\}/.test(img) && /if \(broken\) return <ImageMissing/.test(img) && /key=\{src\}/.test(img));
