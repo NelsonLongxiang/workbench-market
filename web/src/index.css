@@ -31,6 +31,13 @@ body .ant-tag:is(.ant-tag-success, .ant-tag-warning, .ant-tag-error, .ant-tag-pr
 body .ant-tag-success { --wm-tag-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM8 12l3 3 5-6'/%3E%3C/svg%3E"); }
 body .ant-tag-warning, body .ant-tag-error { --wm-tag-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.3 4.6 2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.6a2 2 0 0 0-3.4 0ZM12 10v4m0 3v.1'/%3E%3C/svg%3E"); }
 body .ant-tag-processing { --wm-tag-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2'/%3E%3C/svg%3E"); }
+/* antd 的预设色照模板收成四种状态色和中性灰（组件第三片）：蓝→待复核，金、橙、火山橙→要跟进，绿、青柠→已完成，红→出错，
+   紫、极客蓝、青、洋红→中性灰。这些多是类别标签，不加状态图标；是状态的地方直接用 success、warning、error、processing */
+body .ant-tag-blue { color: var(--wm-color-info); background: var(--wm-color-info-bg); }
+body .ant-tag:is(.ant-tag-gold, .ant-tag-orange, .ant-tag-volcano) { color: var(--wm-color-warning-text); background: var(--wm-color-warning-bg); }
+body .ant-tag:is(.ant-tag-green, .ant-tag-lime) { color: var(--wm-color-success-text); background: var(--wm-color-success-bg); }
+body .ant-tag-red { color: var(--wm-color-danger-text); background: var(--wm-color-danger-bg); }
+body .ant-tag:is(.ant-tag-purple, .ant-tag-geekblue, .ant-tag-cyan, .ant-tag-magenta) { color: var(--wm-color-neutral); background: var(--wm-color-neutral-bg); }
 body .ant-table-wrapper .ant-table-thead > tr > th { font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-caption); }
 body .ant-card:not(.ant-card-hoverable) { box-shadow: var(--wm-shadow-1); }
 
@@ -649,7 +656,7 @@ body { background: var(--wm-color-page); }
 .wm-nav-icon { display: inline-flex; width: 16px; justify-content: center; }
 .wm-nav-cnt {
   margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--wm-radius-full);
-  background: var(--wm-color-danger); color: var(--wm-color-on-primary); font-size: var(--wm-font-size-caption); line-height: 20px; text-align: center; font-weight: var(--wm-font-weight-body-strong);
+  background: var(--wm-color-warning-bg); color: var(--wm-color-warning-text); font-size: var(--wm-font-size-caption); line-height: 20px; text-align: center; font-weight: var(--wm-font-weight-body-strong);
 }
 .wm-nav-sec {
   display: flex; align-items: center; justify-content: space-between;
@@ -724,7 +731,7 @@ body { background: var(--wm-color-page); }
   color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body); font-family: inherit; display: inline-flex; align-items: center;
 }
 .wm-mkt-tab:not(.on):hover { background: var(--wm-color-page); }
-.wm-mkt-tab.on { background: var(--wm-color-text); color: var(--wm-color-surface); font-weight: var(--wm-font-weight-body-strong); }
+.wm-mkt-tab.on { background: var(--wm-color-primary-subtle); color: var(--wm-color-primary); font-weight: var(--wm-font-weight-body-strong); }
 .wm-mkt-tab:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
 .wm-mkt-alert { margin-bottom: var(--wm-space-3); }
 .wm-mkt-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--wm-space-3); }
@@ -767,7 +774,7 @@ body { background: var(--wm-color-page); }
   color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body); font-family: inherit;
 }
 .wm-acc-tab:not(.on):hover { background: var(--wm-color-page); }
-.wm-acc-tab.on { background: var(--wm-color-text); color: var(--wm-color-surface); font-weight: var(--wm-font-weight-body-strong); }
+.wm-acc-tab.on { background: var(--wm-color-primary-subtle); color: var(--wm-color-primary); font-weight: var(--wm-font-weight-body-strong); }
 .wm-acc-tab:focus-visible, .wm-acc-role:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
 .wm-acc-intro { margin: 0 0 var(--wm-space-4); color: var(--wm-color-text-secondary); }
 .wm-acc-alert { margin-bottom: var(--wm-space-3); }
@@ -863,7 +870,7 @@ body { background: var(--wm-color-page); }
 .wm-cell-done { display: inline-flex; gap: var(--wm-space-1); align-items: center; }
 .wm-cell-badge {
   display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--wm-radius-full);
-  background: var(--wm-color-danger); color: var(--wm-color-on-primary); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body-strong);
+  background: var(--wm-color-warning-bg); color: var(--wm-color-warning-text); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body-strong);
 }
 .wm-sec-h { display: flex; align-items: center; gap: var(--wm-space-2); margin: var(--wm-space-8) 0 var(--wm-space-3); }
 .wm-link-btn { padding: 0; border: 0; background: transparent; color: var(--wm-color-primary); font: inherit; cursor: pointer; }
@@ -1076,8 +1083,8 @@ button.wm-view { font: inherit; cursor: pointer; transition: color var(--wm-moti
 button.wm-view:not(.on):hover { color: var(--wm-color-primary); border-color: var(--wm-color-primary); }
 button.wm-view:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
 .wm-view i { font-style: normal; font-size: var(--wm-font-size-caption); font-variant-numeric: tabular-nums; }
-/* 页签上「等你拍板」的红数：和驾驶舱页签、侧栏角标同一种红点 */
-.wm-view-decide { min-width: 16px; padding: 0 4px; border-radius: var(--wm-radius-full); background: var(--wm-color-danger); color: var(--wm-color-on-primary); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body-strong); line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+/* 页签上「等你拍板」的件数：和驾驶舱页签、侧栏角标同一种角标。照模板用浅底加同色字（要跟进），不用红色实心 */
+.wm-view-decide { min-width: 16px; padding: 0 4px; border-radius: var(--wm-radius-full); background: var(--wm-color-warning-bg); color: var(--wm-color-warning-text); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body-strong); line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
 .wm-view-group { margin-left: auto; display: inline-flex; align-items: center; gap: var(--wm-space-2); }
 .wm-avatar-none { background: transparent; border: 1px dashed var(--wm-color-border-strong); }
 
@@ -1093,7 +1100,10 @@ button.wm-view:focus-visible { outline: 3px solid var(--wm-color-focus); outline
 .wm-ck-pane-h { display: flex; align-items: center; gap: var(--wm-space-1); height: 36px; flex: none; padding: 0 var(--wm-space-2); border-bottom: 1px solid var(--wm-color-border); }
 .wm-ck-tab { height: 28px; padding: 0 var(--wm-space-2); border: 0; border-radius: var(--wm-radius-md); background: transparent; color: var(--wm-color-text-secondary); font: inherit; font-size: var(--wm-font-size-caption); cursor: pointer; display: inline-flex; align-items: center; gap: var(--wm-space-1); }
 .wm-ck-tab.on { color: var(--wm-color-text); font-weight: var(--wm-font-weight-body-strong); background: var(--wm-color-page); }
-.wm-ck-tab-n { min-width: 16px; padding: 0 4px; border-radius: var(--wm-radius-full); background: var(--wm-color-danger); color: var(--wm-color-on-primary); font-size: var(--wm-font-size-caption); line-height: 16px; text-align: center; }
+/* 驾驶舱列表上的删除：平时是次要色图标，悬停才变成出错红（研究第一轮 S6） */
+body .ant-btn.wm-ck-del { color: var(--wm-color-text-secondary); }
+body .ant-btn.wm-ck-del:hover, body .ant-btn.wm-ck-del:focus-visible { color: var(--wm-color-danger-text); }
+.wm-ck-tab-n { min-width: 16px; padding: 0 4px; border-radius: var(--wm-radius-full); background: var(--wm-color-warning-bg); color: var(--wm-color-warning-text); font-size: var(--wm-font-size-caption); line-height: 16px; text-align: center; }
 .wm-ck-max { margin-left: auto; width: 28px; height: 28px; border: 0; border-radius: var(--wm-radius-md); background: transparent; color: var(--wm-color-text-secondary); cursor: pointer; }
 .wm-ck-max:hover { background: var(--wm-color-page); color: var(--wm-color-text); }
 .wm-ck-pane-b { flex: 1; min-height: 0; overflow: auto; }

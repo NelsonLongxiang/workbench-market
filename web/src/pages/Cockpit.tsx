@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useRequest } from 'ahooks';
 import { Space, Input, App, Badge, Button, Card, Col, Empty, Flex, Popover, Result, Select, Spin, Tooltip, Typography } from 'antd';
-import { EditOutlined, ExportOutlined, PlusOutlined, ReloadOutlined, CloseOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, ExportOutlined, PlusOutlined, ReloadOutlined, CloseOutlined } from '@ant-design/icons';
 import 'react-resizable/css/styles.css';
 import { api, canCreateCockpit } from '../api';
 import GoFrame from '../components/GoFrame';
@@ -213,16 +213,18 @@ export default function Cockpit() {
                     <Flex vertical gap={4}>
                       <Typography.Text strong className="wm-text-subtitle">{c.name}</Typography.Text>
                       <Typography.Text type="secondary" className="wm-caption">
-                        {c.panels.length} 个面板 · {c.updated_at.slice(0, 16).replace('T', ' ')}
+                        {/* 空舱说清下一步（前端交互研究第一轮 S6）：进去加第一个面板 */}
+                        {c.panels.length === 0 ? <span data-testid="cockpit-empty-hint">空舱，进去加第一个面板</span> : <>{c.panels.length} 个面板</>}
+                        {' · '}{c.updated_at.slice(0, 16).replace('T', ' ')}
                       </Typography.Text>
                     </Flex>
-                    {c.can?.edit === true && <Button size="small" type="text" danger data-testid="cockpit-delete-open"
+                    {/* 危险操作不和打开入口一样显眼（模板的用色规则，研究第一轮 S6）：平时是灰色图标，悬停才变红；点了照旧在对话框里确认 */}
+                    {c.can?.edit === true && <Tooltip title="删除这个驾驶舱"><Button size="small" type="text" icon={<DeleteOutlined />}
+                      aria-label={`删除驾驶舱「${c.name}」`} className="wm-ck-del" data-testid="cockpit-delete-open"
                       onClick={(event) => {
                         event.stopPropagation();
                         showDelete({ id: c.id, name: c.name, onDeleted: listReq.refresh });
-                      }}>
-                      删除
-                    </Button>}
+                      }} /></Tooltip>}
                   </Flex>
                 </Card>
               </div>
