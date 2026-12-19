@@ -49,7 +49,7 @@ def set_token(pg):
     pg.locator('.ant-popover input[type=password]').last.fill(TOK)
     pg.locator('.ant-popover button', has_text='保').last.click()
     pg.wait_for_selector('[data-testid=nav-admin]', timeout=10000)
-    pg.keyboard.press('Escape'); pg.mouse.click(800, 26)  # 点顶栏空白处关掉用户卡；别点内容区，会点到卡片
+    pg.keyboard.press('Escape'); pg.mouse.click(800, 64)  # 点页面标题上方的灰底空白关掉用户卡（属主 12-19 选外壳 B：0–58 是页眉，点上去会跳到别的入口）；别点内容区，会点到卡片
     soft(lambda: pg.wait_for_function(NO_POPOVER, timeout=10000))
 
 with sync_playwright() as p:

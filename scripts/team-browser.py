@@ -49,7 +49,7 @@ def set_token(pg):
     pg.locator('.ant-popover input[type=password]').last.fill(TOK)
     pg.locator('.ant-popover button', has_text='保').last.click()
     pg.wait_for_selector('[data-testid=nav-admin]', timeout=10000)
-    pg.keyboard.press('Escape'); pg.mouse.click(800, 26)
+    pg.keyboard.press('Escape'); pg.mouse.click(800, 64)
     pg.wait_for_function("() => ![...document.querySelectorAll('.ant-popover')].some((e) => !e.classList.contains('ant-popover-hidden') && e.getBoundingClientRect().width > 0)", timeout=10000)  # 等口令那个弹层真收起，不靠固定时长
 def pick(pg, testid, text):
     pg.locator(f'[data-testid={testid}]').first.click()

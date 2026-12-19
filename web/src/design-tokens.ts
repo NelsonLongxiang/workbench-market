@@ -25,7 +25,7 @@ export const DESIGN_TOKENS = {
     "danger-bg": "#FDEDEA",
     "info": "#325DA3",
     "info-bg": "#EAF1FE",
-    "nav-bg": "#F3F6F9",
+    "nav-bg": "#FFFFFF",
     "nav-text": "#576B80",
     "nav-text-active": "#007466",
     "nav-item-active-bg": "#EAF8F4"

@@ -30,7 +30,7 @@ def set_token(pg):
     pg.locator('.ant-popover input[type=password]').last.fill(TOK)
     pg.locator('.ant-popover button', has_text='保').last.click()
     pg.wait_for_selector('[data-testid=nav-admin]', timeout=10000)
-    pg.keyboard.press('Escape'); pg.mouse.click(800, 26)
+    pg.keyboard.press('Escape'); pg.mouse.click(800, 64)
     pg.wait_for_function("() => ![...document.querySelectorAll('.ant-popover')].some((e) => !e.classList.contains('ant-popover-hidden') && e.getBoundingClientRect().width > 0)", timeout=10000)  # 等口令那个弹层真收起，不靠固定时长
 
 # 合成的台：synth-a、synth-b 这个人看得到；synth-hidden 看不到（清单里没有，取数 403）
@@ -171,7 +171,7 @@ with sync_playwright() as p:
     check('顶上一排里「月份」只有一个（两份视图同名的合成一项），视图自己的筛选栏不画', pg.locator('[data-testid=ck-bv-filters] [data-filter=month]').count() == 1 and pg.locator('[data-testid=ck-bench-view] [data-bb=filter-bar]').count() == 0)
     before = len(renders)
     inp = pg.locator('[data-testid=ck-bv-filters] [data-filter=month] input')
-    inp.click(); inp.fill('2026-02'); inp.press('Enter'); pg.mouse.click(800, 26)
+    inp.click(); inp.fill('2026-02'); inp.press('Enter'); pg.mouse.click(800, 64)
     pg.wait_for_function("() => document.querySelectorAll('[data-testid=ck-bench-view] [data-bb=stat]').length === 2 && [...document.querySelectorAll('[data-testid=ck-bench-view] [data-bb=stat]')].every(s => s.innerText.includes('42'))")
     after = renders[before:]
     got = {(bn, v) for bn, v, ps in after if ps.get('month') == '2026-02'}
@@ -182,7 +182,7 @@ with sync_playwright() as p:
 
     print('五、连着改两个共用筛选（第一次取数还没回来就改第二个）')
     flags['two'] = True
-    inp.click(); inp.fill('2026-01'); inp.press('Enter'); pg.mouse.click(800, 26)  # 换回去重取一次：这一回视图认「区域」了
+    inp.click(); inp.fill('2026-01'); inp.press('Enter'); pg.mouse.click(800, 64)  # 换回去重取一次：这一回视图认「区域」了
     # 两份视图都把这一回的结果收下（都显示 63，也就都知道自己认「区域」）才往下。每份视图只按它最后收下的结果里认的筛选项传值；
     # 只等顶上出现「区域」的话一份收下就够了，另一份的应答要是晚到、又被下面改月份作废，它到放行前都不知道认「区域」，取数就不带——这是间歇红的来源
     pg.wait_for_function("() => { const s = [...document.querySelectorAll('[data-testid=ck-bench-view] [data-bb=stat]')]; return s.length === 2 && s.every((e) => e.innerText.includes('63')); }")
@@ -190,7 +190,7 @@ with sync_playwright() as p:
     VIEWS = {('synth-a', 'board'), ('synth-b', 'main')}
     def held_views(pred): return {(bn, v) for _, bn, v, ps in held if pred(ps)}
     flags['hold'] = True; held.clear(); before = len(renders)
-    inp.click(); inp.fill('2026-03'); inp.press('Enter'); pg.mouse.click(800, 26)
+    inp.click(); inp.fill('2026-03'); inp.press('Enter'); pg.mouse.click(800, 64)
     for _ in range(250):  # 等到改月份引起的两份取数都确实压在半路，等不到就失败
         if VIEWS <= held_views(lambda ps: ps.get('month') == '2026-03'): break
         pg.wait_for_timeout(20)

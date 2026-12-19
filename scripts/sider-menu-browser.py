@@ -71,13 +71,19 @@ with sync_playwright() as p:
     check('当前页在侧栏有选中态', pg.locator('[data-testid="nav-/"].on').count() == 1)
     check('没有「旧版页面」菜单', '旧版页面' not in pg.locator(SIDE).inner_text())
     check('没口令：侧栏没有「设置 / 管理」', pg.locator('[data-testid=nav-admin]').count() == 0)
-    # 我的驾驶舱
-    ck = pg.locator(f'{SIDE} nav[aria-label="我的驾驶舱"] a', has_text=cfg['cockpit_name'])
-    try: ck.first.wait_for(timeout=10000)  # 驾驶舱列表是进页面后才读的
+    # 我的驾驶舱：属主 12-19 选外壳 B（照 PM-OA 项目模板的顶部页眉），收进页眉里的下拉，先点开再找
+    trig = pg.locator('[data-testid=nav-cockpits]')
+    try: trig.first.wait_for(timeout=10000)  # 驾驶舱列表是进页面后才读的，读回来下拉才出现
     except Exception: pass
-    check('「我的驾驶舱」列出驾驶舱', ck.count() == 1, pg.locator(SIDE).inner_text())
+    if trig.count(): trig.first.click()
+    ck = pg.locator('nav[aria-label="我的驾驶舱"] a', has_text=cfg['cockpit_name'])
+    try: ck.first.wait_for(timeout=10000)
+    except Exception: pass
+    check('「我的驾驶舱」下拉列出驾驶舱', trig.count() == 1 and ck.count() == 1, pg.locator('nav[aria-label="我的驾驶舱"]').all_inner_texts())
     ck.first.click(); pg.wait_for_url(M + f"/cockpit/{cfg['cockpit']}")
-    check('点驾驶舱跳到它的详情', pg.evaluate('location.pathname') == f"/cockpit/{cfg['cockpit']}")
+    try: pg.locator('nav[aria-label="我的驾驶舱"]').first.wait_for(state='hidden', timeout=5000)
+    except Exception: pass
+    check('点驾驶舱跳到它的详情，下拉随换页收起', pg.evaluate('location.pathname') == f"/cockpit/{cfg['cockpit']}" and not pg.locator('nav[aria-label="我的驾驶舱"]').first.is_visible())
     # 用户卡 → 弹出层 → 口令
     pg.goto(M + '/'); pg.wait_for_selector(SIDE)
     pg.locator('[data-testid=wm-me]').click()
