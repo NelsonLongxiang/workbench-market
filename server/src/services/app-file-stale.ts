@@ -69,7 +69,7 @@ export class AppFileStaleService extends Service {
           // run 是同步的：没有 .catch / .finally 可用。出错不能让它冒出定时器回调（那是未捕获异常，会让进程退出），
           // 所以这里接住、记下来；不管成不成，都排下一天。
           try {
-            this.run();
+            console.log(JSON.stringify({ source: 'app-file-stale', at: new Date().toISOString(), ...this.run() }));
           } catch (e) {
             console.error(`[app-file-stale] 标记出错（下一天再试）：${(e as Error)?.message ?? e}`);
           } finally {

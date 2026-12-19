@@ -319,7 +319,12 @@ export class AppDataService extends Service {
   /** #193 F4：软删行不可见（下载、改 note、软删都 404） */
   async fileById(id: number, slug: string): Promise<AppFileRow | undefined> {
     const store = await this.readStore(slug);
-    if (store) { const r = await store.appFileById(id); return r ? { id: r.id, app_slug: slug, original_name: r.original_name, mime: r.mime, size: r.size, storage_path: r.storage_path, created_by: r.created_by, created_at: r.created_at, sha256: r.sha256, note: r.note, deleted_at: r.deleted_at } : undefined; }
+    if (store) {
+      const r = await store.appFileById(id);
+      if (!r) return undefined;
+      const stats = (await this.fileDownloadStats(slug, [id])).get(id);
+      return { id: r.id, app_slug: slug, original_name: r.original_name, mime: r.mime, size: r.size, storage_path: r.storage_path, created_by: r.created_by, created_at: r.created_at, sha256: r.sha256, note: r.note, deleted_at: r.deleted_at, last_download_at: stats?.last_download_at ?? '', download_count: stats?.download_count ?? 0, stale_since: stats?.stale_since ?? '' };
+    }
     return db.prepare("SELECT * FROM app_files WHERE id = ? AND app_slug = ? AND deleted_at = ''").get(id, slug) as AppFileRow | undefined;
   }
   /** 契约核 file_ids 用：给的这些 id 里，属于本台、没软删的有哪些（一次查完，契约校验本身是同步的） */

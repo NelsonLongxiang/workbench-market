@@ -34,6 +34,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const saved = process.env.DATA_DIR;
 let origError = console.error;
+const origLog = console.log;
 process.env.DATA_DIR = TMP; // db.ts 不设 DATA_DIR 会落到仓库的 server/data：先钉住
 if (!process.env.DATA_DIR.includes('app-file-stale-timer')) throw new Error('DATA_DIR 没指到隔离目录，拒绝加载 db.ts');
 
@@ -60,7 +61,12 @@ try {
 
   // 接住 console.error：不让输出弄脏测试日志，也要断言「出错被记下来了」
   const errors = [];
+  const results = [];
   console.error = (...a) => { errors.push(a.map(String).join(' ')); };
+  console.log = (...a) => {
+    if (typeof a[0] === 'string' && a[0].startsWith('{"source":"app-file-stale"')) results.push(JSON.parse(a[0]));
+    else origLog(...a);
+  };
 
   /** 一个节奏很快的子类：定时器那一段的代码不改，只把两个延迟调小。
    *  failNext > 0 时接下来的 run 抛错（模拟标记时出错）；calls 记下真实被调用的次数 */
@@ -78,6 +84,7 @@ try {
   check(calls >= 1, `过一会儿定时器回调真的跑了（${calls} 次）`);
   check(marked(), '这一轮真的标了：两份文件都标上了', sinceOf());
   check(errors.length === 0, '正常一轮没有报错', errors);
+  check(results.some((r) => r.marked === 2 && r.uncovered_sources.length === 3 && r.skipped_reason === null), '每日任务输出打标结果和未覆盖来源', results);
 
   // --- 2. run() 抛错：进程不退、错误被记下、之后的轮次照样排上 ---
   unmark();
@@ -125,6 +132,7 @@ try {
   check(false, '这一节跑完', (e && e.stack) || String(e));
 } finally {
   console.error = origError;
+  console.log = origLog;
   for (let i = 0; i < 5; i++) { try { rmSync(TMP, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); break; } catch { await sleep(200); } }
   if (saved === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = saved;
 }
