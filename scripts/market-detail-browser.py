@@ -48,7 +48,7 @@ def set_token(pg):
     pg.locator('.ant-popover input[type=password]').last.fill(TOK)
     pg.locator('.ant-popover button', has_text='保').last.click()
     pg.wait_for_selector('[data-testid=nav-admin]', timeout=10000)
-    pg.keyboard.press('Escape'); pg.mouse.click(800, 64)
+    pg.keyboard.press('Escape'); pg.mouse.click(800, 26)
     soft(lambda: pg.wait_for_function(NO_POPOVER, timeout=10000))
 def fake(status, body):
     return lambda r: r.fulfill(status=status, content_type='application/json', body=json.dumps(body))
@@ -285,18 +285,14 @@ with sync_playwright() as p:
     pg.goto(M + '/market?k=流程')
     cards = pg.get_by_test_id('mkt-card')
     cards.filter(has_text='合成正式流程').wait_for()
-    # 属主 12-19 选外壳 B（照 PM-OA 项目模板的顶部页眉）：「我的驾驶舱」收进页眉下拉，先点开
-    nav_trigger = pg.get_by_test_id('nav-cockpits')
-    nav_trigger.wait_for(); nav_trigger.click()
     nav = pg.get_by_role('navigation', name='我的驾驶舱')
     empty_link = nav.get_by_role('link', name='合成空驾驶舱 · 空')
     empty_link.wait_for()
-    check('#1229 默认目录和「我的驾驶舱」下拉隐藏测试和演示，已知零面板写「空」',
+    check('#1229 默认目录和侧栏隐藏测试和演示，已知零面板写「空」',
           cards.count() == 2 and empty_link.get_attribute('href') == '/cockpit/101'
           and nav.locator('a[href="/cockpit/102"]').count() == 0)
     pg.locator('main').get_by_role('checkbox', name='显示测试与演示').check()
     cards.filter(has_text='合成探测流程').wait_for()
-    nav_trigger.click()  # 点主区时下拉收起了，再点开
     nav.get_by_role('checkbox', name='显示测试与演示').check()
     demo_link = nav.get_by_role('link', name='合成驾驶舱（演示）', exact=True)
     demo_link.wait_for()
