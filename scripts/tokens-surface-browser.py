@@ -20,10 +20,10 @@ def rgb(hexv):
     h = hexv.lstrip('#'); return f"rgb({int(h[0:2],16)}, {int(h[2:4],16)}, {int(h[4:6],16)})"
 with sync_playwright() as p:
     b = p.chromium.launch(); pg = b.new_page(viewport={'width': 1280, 'height': 800})
-    # 市场前端
+    # 市场前端：正文字号取表身里的格子。表头照模板是 12px 说明字（1.3.0），不算正文
     pg.goto(M + '/sops'); pg.wait_for_selector('.ant-btn-primary')
     mk = {'primary': css(pg, '.ant-btn-primary', 'backgroundColor'), 'secondary': css(pg, '.wm-top-sub', 'color'),
-          'size': css(pg, '.ant-table-cell', 'fontSize'), 'font': css(pg, 'body', 'fontFamily').split(',')[0].strip(' "\'')}
+          'size': css(pg, '.ant-table-tbody .ant-table-cell', 'fontSize'), 'font': css(pg, 'body', 'fontFamily').split(',')[0].strip(' "\'')}
     # 执行页
     pg.goto(M + '/sop/tokens-sop/'); pg.wait_for_selector('.step')
     rn = {'primary': css(pg, '.btn.primary', 'backgroundColor'), 'secondary': css(pg, '.muted', 'color'),
