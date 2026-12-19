@@ -43,7 +43,7 @@ export default function WmPage({ title, subTitle, content, extra, detail, trail,
           {tail.map((t, i) => <span key={i}><span className="wm-top-sep">/</span>{t.to && i < tail.length - 1 ? <Link to={t.to}>{t.title}</Link> : <b>{t.title}</b>}</span>)}
         </span> : <b className="wm-top-title">{title ?? name}</b>}
         {tags}
-        {subTitle && <span className="wm-top-sub">{subTitle}</span>}
+        {subTitle && <span className="wm-top-sub" title={typeof subTitle === 'string' ? subTitle : undefined}>{subTitle}</span>}
         <span className="wm-top-actions">{extra}</span>
       </div>
       <div className={wide ? 'wm-page-body wm-page-body-wide' : 'wm-page-body'}>

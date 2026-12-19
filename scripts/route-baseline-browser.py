@@ -78,7 +78,12 @@ LAYOUT = """() => {
   const outer = hit.filter((h) => { for (let p = h.el.parentElement; p; p = p.parentElement) if (set.has(p)) return false; return true; });
   outer.sort((a, b) => b.by - a.by);
   const pageOverflow = Math.max(de.scrollWidth - vw, main ? main.scrollWidth - main.clientWidth : 0);
-  return { overflow: Math.max(0, pageOverflow), clipped: outer.length, worst: outer.slice(0, 3).map((h) => label(h.el) + ' +' + h.by + 'px') };
+  // 顶栏的标题、面包屑、副标题要一行放下：高度超过两倍字号就是被挤成了多行（窄屏下中文标题会被挤成一字一行）
+  const topWrapped = [...document.querySelectorAll('.wm-top-title, .wm-top-crumb, .wm-top-sub')].filter((el) => {
+    const r = el.getBoundingClientRect();
+    return r.width >= 1 && r.height > parseFloat(getComputedStyle(el).fontSize) * 2;
+  }).map((el) => el.className.split(' ')[0] + '「' + el.textContent.trim().slice(0, 8) + '」');
+  return { overflow: Math.max(0, pageOverflow), clipped: outer.length, worst: outer.slice(0, 3).map((h) => label(h.el) + ' +' + h.by + 'px'), topWrapped };
 }"""
 
 def layout_selftest(b):
@@ -96,6 +101,10 @@ def layout_selftest(b):
          lambda m: m['overflow'] > 0 and m['clipped'] == 1),
         ('antd 页签条把放不下的页签裁掉（收进「⋯」）不报', '<div class="ant-tabs-nav-wrap" style="overflow:hidden"><div style="width:2000px;height:10px"></div></div>',
          lambda m: m['overflow'] == 0 and m['clipped'] == 0),
+        ('顶栏标题被挤成多行要报', '<div class="wm-top" style="display:flex;width:60px"><b class="wm-top-title">很长很长的页面标题</b></div>',
+         lambda m: len(m['topWrapped']) == 1),
+        ('顶栏标题一行放得下不报', '<div class="wm-top" style="display:flex"><b class="wm-top-title">标题</b><span class="wm-top-sub">一句说明</span></div>',
+         lambda m: m['topWrapped'] == []),
         ('外壳主区里的宽表格在自己的横向滚动容器里不报', '<main class="wm-main" style="overflow:auto;height:600px"><div style="overflow-x:auto"><div style="width:2000px;height:10px"></div></div></main>',
          lambda m: m['overflow'] == 0 and m['clipped'] == 0),
     ]
@@ -122,7 +131,8 @@ def run_ui(b):
             # 照模板的 ui-smoke：截图时停掉动画，免得截到过渡中途
             pg.screenshot(path=shot, full_page=True, animations='disabled')
             out.append({'route': item['route'], 'url': item['url'], 'viewport': vp['name'], 'path': urlparse(pg.url).path.replace('/' + CARD, '/{card}'),
-                        'errors': len(errors), 'settled': settled, 'overflow': m['overflow'], 'clipped': m['clipped'], 'worst': m['worst'], 'shot': shot})
+                        'errors': len(errors), 'settled': settled, 'overflow': m['overflow'], 'clipped': m['clipped'], 'worst': m['worst'],
+                        'top_wrapped': m['topWrapped'], 'shot': shot})
             if errors: print('  ! 未捕获的脚本错误', vp['name'], item['url'], errors[:2])
             pg.close()
         ctx.close()

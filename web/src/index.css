@@ -673,12 +673,14 @@ body { background: var(--wm-color-page); }
   position: sticky; top: 0; z-index: 5; box-sizing: border-box; height: 52px; flex: none; display: flex; align-items: center; gap: var(--wm-space-3);
   padding: 0 var(--wm-space-4) 0 var(--wm-space-6); border-bottom: 1px solid var(--wm-color-border); background: var(--wm-color-surface);
 }
-.wm-top-title { font-size: var(--wm-font-size-body); }
+/* 顶栏一行放下（52px 高）：标题不收缩、不折行；副标题只占剩下的宽度，放不下就省略号（全文在悬停提示里）。
+   不这样的话窄屏下中文标题会被挤成一字一行（test:ui 的「顶栏文字折成多行」，#1588） */
+.wm-top-title { font-size: var(--wm-font-size-body); flex: none; white-space: nowrap; }
 .wm-top-crumb { color: var(--wm-color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wm-top-crumb a { color: var(--wm-color-text-secondary); }
 .wm-top-crumb b { color: var(--wm-color-text); }
 .wm-top-sep { margin: 0 var(--wm-space-2); }
-.wm-top-sub { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
+.wm-top-sub { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); flex: 1 1 0%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wm-top-actions { margin-left: auto; display: flex; align-items: center; gap: var(--wm-space-2); }
 /* 宽度含内边距（border-box）：内容宽 1040 / 1280，加左右各 32 的内边距；主区不够宽时跟着主区收窄，不向右溢出 */
 .wm-page-body { box-sizing: border-box; width: 100%; max-width: 1104px; margin: 0 auto; padding: var(--wm-space-8) var(--wm-space-8) var(--wm-space-12); }
