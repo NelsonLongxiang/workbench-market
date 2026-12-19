@@ -1,6 +1,6 @@
-/** 由 scripts/gen-design-tokens.mjs 从 DESIGN.md v1.1.0 生成，勿手改；改 token 请改 DESIGN.md 后重新生成。 */
+/** 由 scripts/gen-design-tokens.mjs 从 DESIGN.md v1.2.0 生成，勿手改；改 token 请改 DESIGN.md 后重新生成。 */
 export const DESIGN_TOKENS = {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "colors": {
     "primary": "#007466",
     "primary-hover": "#005D53",

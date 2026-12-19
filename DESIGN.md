@@ -1,6 +1,6 @@
 ---
 name: workbench-market
-version: 1.1.0
+version: 1.2.0
 description: 工作台 design token 标准——市场前端、SOP 执行页与自产台共用的唯一事实源（仅浅色）；1.1.0 起取值跟 PM-OA 项目模板
 colors:
   # 品牌（1.1.0 起跟 PM-OA 项目模板：青绿主色、石板蓝灰正文，属主 2026-12-19）
@@ -82,7 +82,7 @@ components:
   tag-danger:       { backgroundColor: "{colors.danger-bg}", textColor: "{colors.danger-text}", rounded: "{rounded.sm}", typography: "{typography.caption-strong}" }
 ---
 
-# 工作台 Design Token 标准（v1.1.0）
+# 工作台 Design Token 标准（v1.2.0）
 
 ## Overview
 
@@ -97,6 +97,8 @@ components:
 裁定（属主 2026-11-01，同日定稿 v1.0.0）：覆盖以上三面；**只做浅色**；**只写规范、CI 不拦**，靠评审把关。
 
 **1.1.0（属主 2026-12-19：「整体风格和样式都需要跟模版保持一致」）**：取值改跟 PM-OA 项目模板——青绿主色 `#007466`、石板蓝灰正文、`Segoe UI`／微软雅黑、卡片圆角 12、按钮和输入框 36 高、键盘焦点 3px 蓝框。只改值、新增几项 token（`primary-hover`、`focus`、`caption-strong`、`body-sm`、`control`、`spacing.5`），没有改名删名，所以仍是 1.x，自产台引用的 `tokens@1.css` 照常可用。外壳与页面版式（页眉、页面大标题、灰底上的白卡片、计数格、清单加详情）另按模板分步改，见 `docs/04-界面与交互设计.md`。
+
+**1.2.0（属主 2026-12-19 选外壳 B）**：外壳照模板改成顶部白色页眉，`nav-bg` 由引用 `page` 改为引用 `surface`（白）；`nav-text` 在白底上 5.50:1，选中字 5.69:1。只改这一项的取值，名字都不变。精确版本的 `tokens@1.1.0.css` 内容不能变，所以升版；`tokens@1.css` 照常可用。
 
 agent 经市场 MCP 工具 `design_standard` 直接读取本标准（`part=tokens` 取结构化 token，`section` 按标题取章节），读的就是本文件与 PATTERNS.md 的现行版本。
 
