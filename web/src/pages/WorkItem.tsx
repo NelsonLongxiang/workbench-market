@@ -42,7 +42,7 @@ const SENT_REASON: Record<string, string> = { queued: '已发回团队', event_n
 const REPLY_ERROR: Record<string, string> = { text_required: '先写点什么', text_too_long: '太长了，最多 4000 字', seat_message_not_found: '这条消息不在了', seat_message_not_open: '这条消息已经回复过或超出上限，不能再回复', work_items_cross_origin_denied: '请从市场页面里操作（跨站请求被拒）', work_items_principal_not_active: '你的账号还没启用，不能回复', work_item_creator_not_eligible: '这件事项不归你处理' };
 
 /** 等你处理的：答法、要填的东西和「关注」页一致（各来源自己定，入口原样转交） */
-const CATEGORY: Record<string, { label: string; color: string }> = { ask: { label: '席位提问', color: 'gold' }, accept: { label: '等验收', color: 'green' }, glance: { label: '过目', color: 'default' }, review: { label: '审核', color: 'blue' }, grant: { label: '授权', color: 'purple' } };
+const CATEGORY: Record<string, { label: string; color: string }> = { ask: { label: '席位提问', color: 'warning' }, accept: { label: '等验收', color: 'processing' }, glance: { label: '过目', color: 'default' }, review: { label: '审核', color: 'processing' }, grant: { label: '授权', color: 'processing' } };
 const FIELDS: Record<string, Record<string, { key: string; label: string; required: boolean }>> = {
   'seat-asks': { answer: { key: 'text', label: '你的答复（会发回提问的席位）', required: true } },
   'work-items': { return: { key: 'reason', label: '打回的理由（席位会照这个改）', required: true } },

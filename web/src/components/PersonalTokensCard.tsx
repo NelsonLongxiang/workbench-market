@@ -6,7 +6,7 @@ import { KeyOutlined } from '@ant-design/icons';
 import { listBenchViews } from '../api';
 import { issuePersonalToken, listPersonalTokens, revokePersonalToken, type SourceResult } from '../personal-tokens-api';
 import {
-  ASSISTANT_NOTE, HTTPS_GUIDANCE, NAME_HINT, NAME_MAX, ONE_TIME_NOTE, SCOPE_NOTE, limitsOf, scopesOf, actionProblem, benchesLabel, draftProblem, expiryLabel, issueBody, issuedOf, lastUsedLabel, listProblem,
+  ASSISTANT_NOTE, HTTPS_GUIDANCE, SURFACE_DENIED_HERE, personalTokenSurfaceHere, NAME_HINT, NAME_MAX, ONE_TIME_NOTE, SCOPE_NOTE, limitsOf, scopesOf, actionProblem, benchesLabel, draftProblem, expiryLabel, issueBody, issuedOf, lastUsedLabel, listProblem,
   needsBench, newDraft, scopesLabel, stateTag, tokenState, tokensOf, type Limits, type ScopeDef, type TokenRow,
 } from '../personal-tokens-view';
 import { useDialog } from '../cordis-shell/ShellContext';
@@ -38,7 +38,10 @@ export default function PersonalTokensCard() {
   const [fresh, setFresh] = useState<{ name: string; token: string } | null>(null);
   const now = Date.now();
 
-  const reload = () => { void listPersonalTokens().then(setList); };
+  const reload = () => {
+    if (!personalTokenSurfaceHere()) { setList(SURFACE_DENIED_HERE); return; }
+    void listPersonalTokens().then(setList);
+  };
   useEffect(reload, []);
   useEffect(() => () => closeRevoke(), [closeRevoke]);
   useEffect(() => () => close(), [close]);

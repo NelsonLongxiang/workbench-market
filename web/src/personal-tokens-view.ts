@@ -25,6 +25,16 @@ export const SCOPES: ScopeDef[] = [
   { key: 'report-dimensions', label: '报告维度', description: '维度模板发版、复核、激活；绑定到台时也要选那个台', perBench: false },
 ];
 export const ONE_TIME_NOTE = '令牌原文只显示这一次：现在复制，存进只有你能读的文件（wm user login --token-file，权限 0600）。离开或刷新这个页面就再也看不到；丢了就撤销，重新签一枚。';
+/**
+ * 这个页面能不能用个人令牌的接口：服务端只认 HTTPS、本机回环直连、受信代理转来的正式 HTTPS（owner-personal-tokens.ts 的 surfaceAllowed）。
+ * 普通 HTTP、主机名又不是本机的页面，请求注定被拒（403 personal_token_surface_denied），前端就不发，直接给同一句 HTTPS 说明，
+ * 免得控制台每次进设置都报一条 403（前端交互研究第一轮 S7）。拿不准的一律照发，由服务端判。
+ */
+export function personalTokenSurfaceHere(loc: { protocol: string; hostname: string } = window.location): boolean {
+  return loc.protocol === 'https:' || /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(loc.hostname);
+}
+/** 本地判定为不能用时，当成服务端那条拒绝：说法、样子都和服务端拒绝时一样 */
+export const SURFACE_DENIED_HERE = { status: 403, body: { error: 'personal_token_surface_denied' } } as const;
 export const HTTPS_GUIDANCE = '个人令牌需要通过市场的 HTTPS 地址签发和管理。请用正式的 HTTPS 地址重新打开设置；没有这个地址时，请联系部署维护方。';
 export const SCOPE_NOTE = '令牌只换认证方式，不改授权：用它做的事和你在浏览器里做的一样过同样的规则；审计里记为「属主（令牌 名字）」；交给团队助理代办的记为「属主（令牌 名字·助理代办）」。';
 export const ASSISTANT_NOTE = '交给团队助理代办（#1064）：助理拿这枚令牌替你办事，作用域照上面勾的，写操作要你在这里明确勾上；留痕看得出是助理代办。';

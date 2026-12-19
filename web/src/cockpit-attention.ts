@@ -22,7 +22,8 @@ export function rowTag(x: Pick<Item, 'category'>, who = ''): string {
 }
 
 /** 标签的颜色档：和全景卡片同一组（问的用金色，验收绿，过目灰，核准紫，审核蓝） */
-export const TAG_COLOR: Record<string, string> = { ask: 'gold', accept: 'green', glance: 'default', grant: 'purple', review: 'blue' };
+// 待办类别照模板的状态色（属主 12-19「整体风格和样式都需要跟模版保持一致」）：在问你＝要跟进；验收、审核、核准＝待复核；过目不分状态
+export const TAG_COLOR: Record<string, string> = { ask: 'warning', accept: 'processing', glance: 'default', grant: 'processing', review: 'processing' };
 
 /** 选中的那一条还在不在列表里（答完一条它会从「关注」里消失，右栏就回到没选的样子） */
 export function stillThere(picked: string | null, rows: Pick<Item, 'source' | 'source_id'>[]): boolean {

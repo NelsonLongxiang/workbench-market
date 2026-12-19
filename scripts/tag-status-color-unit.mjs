@@ -13,9 +13,7 @@ const PRESET = /["'](orange|green|red|gold|volcano|lime|yellow)["']/g;
 
 /** 白名单：文件（相对 web/src）+ 这一行里认得出来的一段 + 这一行允许的预设色 + 理由 */
 const ALLOW = [
-  { file: 'cockpit-attention.ts', has: 'export const TAG_COLOR', colors: ['gold', 'green'], why: '「关注」卡片的类别（在问 / 等验收 / 核准…），区分是哪一类，不是好坏' },
-  { file: 'components/DecisionCard.tsx', has: 'const COLOR: Record<string, string> = { ask:', colors: ['gold', 'green'], why: '同上，卡片头上的类别标签' },
-  { file: 'pages/WorkItem.tsx', has: 'const CATEGORY: Record<string, { label: string; color: string }>', colors: ['gold', 'green'], why: '事项详情里「关注」条目的类别，同上' },
+  // 12-19 研究第一轮 S1：「关注」卡片、DecisionCard、事项详情三处的待办类别改用模板状态色（warning / processing / default），不再手写 gold、green，三条白名单随之删除
   { file: 'pages/Market.tsx', has: 'const TYPE_COLORS = [', colors: ['green', 'gold', 'volcano', 'orange'], why: '台的类型轮换色，区分类型，不是状态' },
   { file: 'pages/Vault.tsx', has: 'const KIND_COLOR: Record<VaultKind, string>', colors: ['gold', 'volcano'], why: '凭据的种类（登录 / SSH / Cookie…），类别色' },
   { file: 'pages/knowledge/Knowledge.tsx', has: 'const KIND_COLOR: Record<string, string> = { claim:', colors: ['green'], why: '经验库条目的种类，类别色' },

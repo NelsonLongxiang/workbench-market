@@ -47,6 +47,10 @@ with sync_playwright() as p:
     check('状态标签带模板的 14px 图标：已完成、要跟进、出错、进行中四种都有', all(t['w'] == '14px' and t['mask'] for t in tags[:4]), tags)
     check('普通标签和自带图标的标签不再加图标', all(not t['mask'] for t in tags[4:]), tags[4:])
     check('带不带图标，标签都在同一条基线上', len({t['top'] for t in tags}) == 1, [t['top'] for t in tags])
+    # 选中态照模板（研究第一轮 S1）：市场分类选中是浅绿底加主色字，不用墨色实底
+    pg.goto(M + '/market'); pg.wait_for_selector('.wm-mkt-tab.on')
+    on = {'bg': css(pg, '.wm-mkt-tab.on', 'backgroundColor'), 'fg': css(pg, '.wm-mkt-tab.on', 'color')}
+    check('市场分类的选中态是浅绿底加主色字', on['bg'] == rgb(var(pg, '--wm-color-primary-subtle')) and on['fg'] == rgb(var(pg, '--wm-color-primary')), on)
     # 示例自产台
     pg.goto(M + '/apps/tokens-demo/'); pg.wait_for_selector('.card')
     # 自产台在 CSP sandbox 里（不透明源），读不到 cssRules——改看样式表已加载且变量能解析出值

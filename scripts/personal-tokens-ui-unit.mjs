@@ -70,5 +70,14 @@ ok('不写本地存储、会话存储，不打日志', !/localStorage|sessionSto
 ok('不带管理口令（只认本人登录会话）', !/X-Admin-Token|getAdminToken|admin-token/.test(src));
 ok('原文不进地址栏和历史', !/history\.|location\.|searchParams|pushState|replaceState/.test(src));
 
+// 研究第一轮 S7：普通 HTTP、主机名又不是本机的页面不发个人令牌请求（服务端必拒 403），直接给 HTTPS 说明；拿不准的照发
+{
+  const { personalTokenSurfaceHere, SURFACE_DENIED_HERE, HTTPS_GUIDANCE } = await import('../web/src/personal-tokens-view.ts');
+  ok('HTTPS 页面照常请求', personalTokenSurfaceHere({ protocol: 'https:', hostname: 'market.example.com' }) === true);
+  ok('本机直连（localhost、127.0.0.1、[::1]）照常请求', ['localhost', '127.0.0.1', '[::1]'].every((h) => personalTokenSurfaceHere({ protocol: 'http:', hostname: h }) === true));
+  ok('局域网或外网的普通 HTTP 页面不请求', ['192.0.2.10', 'market.example.com', 'localhost.example.com'].every((h) => personalTokenSurfaceHere({ protocol: 'http:', hostname: h }) === false));
+  ok('不请求时给的说法和服务端拒绝时一样（HTTPS 说明）', listProblem(SURFACE_DENIED_HERE)?.text === HTTPS_GUIDANCE, JSON.stringify(listProblem(SURFACE_DENIED_HERE)));
+}
+
 console.log('\npersonal-tokens-ui-unit: ' + pass + ' 过 / ' + fail + ' 败');
 process.exit(fail ? 1 : 0);

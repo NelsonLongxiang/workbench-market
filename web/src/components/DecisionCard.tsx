@@ -23,7 +23,8 @@ import { fallbackPlace, pageLink } from '../page-paths';
 import { REVIEW_NEEDS, changeCard, changeDetailOf, confirmText, grantCard, grantDetailOf, grantDoneText, withDoneText, hostDecisionCard, hostDecisionOf, LEVEL_TONE, reviewAnswerLabel, runCard, runDetailOf, taskKindLabel } from '../review-view';
 
 
-const COLOR: Record<string, string> = { ask: 'gold', accept: 'green', glance: 'default', review: 'blue', grant: 'purple' };
+// 待办类别照模板的状态色（属主 12-19「整体风格和样式都需要跟模版保持一致」）：在问你＝要跟进；验收、审核、核准＝待复核；过目不分状态
+const COLOR: Record<string, string> = { ask: 'warning', accept: 'processing', glance: 'default', review: 'processing', grant: 'processing' };
 /** 替建立人办的答法 */
 const PROXY: Record<string, string> = { answer: '代答', verify: '代为验收', return: '代为打回' };
 /** 要先填一句的答法：键是来源 → 答法 → 要填的字段 */
@@ -214,7 +215,7 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
   };
   return <div className="wm-decision" data-testid="decision-card">
     <div className="wm-decision-head">
-      {stuck ? <Tag color="warning" data-testid="decision-stuck">{stuckLabel(item.since)}</Tag> : hc ? <Tag color="purple">团队的决策卡</Tag> : <Tag color={taskKind ? 'default' : COLOR[item.category] ?? 'default'}>{taskKind ?? wording.label}</Tag>}
+      {stuck ? <Tag color="warning" data-testid="decision-stuck">{stuckLabel(item.since)}</Tag> : hc ? <Tag>团队的决策卡</Tag> : <Tag color={taskKind ? 'default' : COLOR[item.category] ?? 'default'}>{taskKind ?? wording.label}</Tag>}
       {hd?.level && <Tag color={LEVEL_TONE[hd.level]} data-testid="decision-host-level">{hd.level}</Tag>}
       <Typography.Text type="secondary" className="wm-caption">{[whoLine, !stuck && item.since && `等了 ${waited(item.since)}`].filter(Boolean).join(' · ')}</Typography.Text>
     </div>
