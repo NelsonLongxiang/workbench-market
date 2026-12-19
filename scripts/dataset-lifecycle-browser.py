@@ -16,6 +16,24 @@ def check(n, c, x=''):
     global ok, fail
     if c: ok += 1; print('  ✓', n)
     else: fail += 1; print('  ✗', n, x)
+def without_can(name):
+    """拦截回调：取真实应答，把 can 里的一项改成 False 再交给页面。
+
+    测试随后会撤掉这个拦截（pg.unroute）。Playwright 撤拦截时不等在途回调：那时还在等真实应答的请求会被放行，
+    回调再交应答就报「Route is already handled!」，而且这个错要到下一次调用 Playwright 时才冒出来，会把无关的断言带挂
+    （#1599：12-18 在 #1598、12-19 在 #1603 各遇到一次）。那一次请求已经不归这个拦截管，页面拿到的就是真实应答，
+    正是撤掉拦截以后要的，所以只放过这一种错，别的照抛。"""
+    def handler(route):
+        try:
+            response = route.fetch()
+            body = response.json()
+            body['can'][name] = False
+            route.fulfill(response=response, json=body)
+        except Exception as e:  # noqa: BLE001
+            if 'already handled' not in str(e):
+                raise
+    return handler
+
 def shot(pg, name):
     if cfg.get('shots'):
         os.makedirs(cfg['shots'], exist_ok=True)
@@ -95,11 +113,7 @@ with sync_playwright() as p:
     restore = active.locator('[data-testid=dataset-restore-snapshot][data-name=used_orders]')
     restore.click()
     expect(pg.get_by_test_id('restore-dialog').get_by_role('dialog')).to_be_visible()
-    def readonly_restore(route):
-        response = route.fetch()
-        body = response.json()
-        body['can']['snapshotRestore'] = False
-        route.fulfill(response=response, json=body)
+    readonly_restore = without_can('snapshotRestore')
 
     pg.route('**/retired-datasets', readonly_restore)
     pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
@@ -117,11 +131,7 @@ with sync_playwright() as p:
     drop.click()
     expect(pg.get_by_test_id('drop-blockers')).to_be_visible()
 
-    def readonly_drop(route):
-        response = route.fetch()
-        body = response.json()
-        body['can']['drop'] = False
-        route.fulfill(response=response, json=body)
+    readonly_drop = without_can('drop')
 
     pg.route('**/retired-datasets', readonly_drop)
     pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
@@ -133,11 +143,7 @@ with sync_playwright() as p:
     expect(drop).to_be_visible()
     dlg = edit('used_orders')
     permission_url = '**/retired-datasets'
-    def readonly(route):
-        response = route.fetch()
-        body = response.json()
-        body['can']['describe'] = False
-        route.fulfill(response=response, json=body)
+    readonly = without_can('describe')
 
     pg.route(permission_url, readonly)
     pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
