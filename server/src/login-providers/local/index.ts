@@ -26,6 +26,7 @@ import type { LoginSessionService } from '../../services/login-session.ts';
 import { PASSWORD_MIN, SIGNUP_PENDING_MAX_DEFAULT } from '../../services/local-account.ts';
 import { createHmac, randomBytes } from 'node:crypto';
 import { defineConfig, loadConfig } from '../../config.ts';
+import { esc, shell } from './page.ts';
 
 export const Config = defineConfig((env) => {
   const raw = String(env.WM_LOCAL_LOGIN ?? '').trim();
@@ -44,19 +45,8 @@ let sessions: () => LoginSessionService = () => { throw new Error('loginSessions
 /** 注册时问主体目录：这个用户名对接成主体时会不会撞名。没装上就当占着（失败关闭） */
 let nameTaken: (username: string) => boolean = () => true;
 
-const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const BAD = '用户名或密码不对。连续输错多次，账号会暂时锁定一会儿。';
 
-function shell(title: string, body: string): string {
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
-    + `<title>${esc(title)}</title><style>body{font-family:system-ui,-apple-system,"Segoe UI","PingFang SC",sans-serif;background:#F6F7F9;color:#0F172A;margin:0}`
-    + `main{max-width:360px;margin:12vh auto;background:#fff;border:1px solid #E2E8F0;border-radius:8px;padding:28px}`
-    + `h1{font-size:20px;margin:0 0 16px}label{display:block;font-size:14px;margin:12px 0 4px}`
-    + `input{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #CBD5E1;border-radius:6px;font-size:14px}`
-    + `button{margin-top:18px;width:100%;padding:9px;border:0;border-radius:6px;background:#1E3A5F;color:#fff;font-size:14px;cursor:pointer}`
-    + `p.err{color:#DC2626;font-size:14px;margin:0 0 8px}p.hint{color:#5A6577;font-size:13px}a{color:#1E3A5F}</style>`
-    + `<main><h1>${esc(title)}</h1>${body}<p class="hint"><a href="/login">换一种登录方式</a></p></main></html>`;
-}
 
 const action = (state: string) => `/login/local/form?state=${encodeURIComponent(state)}`;
 const signupHref = (state: string) => `${action(state)}&view=signup`;
