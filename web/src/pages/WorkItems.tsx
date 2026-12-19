@@ -2,10 +2,10 @@
  *  切视角改地址里的 ?view=，刷新、分享链接回到同一个视角；视角里面按状态分组（等你拍板 / 在办 / 已结束 / 未派发）或按对象分组。
  *  数据来自 GET /api/work-items；最近变化的在前，游标翻页。
  *  各组角标用服务端给的按状态计数（覆盖整个可见范围），已取回的行不够时组底注明「已加载 x / 共 n」，页底「加载更多」。 */
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Alert, Badge, Button, Card, Checkbox, Collapse, Empty, Flex, List, Segmented, Skeleton, Space, Tag, Typography } from 'antd';
-import { CheckCircleOutlined, ExclamationCircleOutlined, FileOutlined, HourglassOutlined, ReloadOutlined, RobotOutlined, SyncOutlined } from '@ant-design/icons';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Alert, Badge, Button, Card, Checkbox, Collapse, Empty, Flex, Grid, List, Segmented, Skeleton, Space, Tag, Typography } from 'antd';
+import { CheckCircleOutlined, CloseOutlined, ExclamationCircleOutlined, FileOutlined, HourglassOutlined, ReloadOutlined, RobotOutlined, SyncOutlined } from '@ant-design/icons';
 import FilterTiles, { type Tile } from '../components/FilterTiles';
 import WmPage from '../components/WmPage';
 import RelTime from '../components/RelTime';
@@ -13,7 +13,7 @@ import { ATTENTION_CHANGED, api, getAttention, getLifecycleNameSources, getRoste
 import { adminActive, subscribeAdminToken } from '../admin-token';
 import { answerChoices, workItemTurns, type AttentionItem } from '../attention-view';
 import dayjs from 'dayjs';
-import { STATE } from './WorkItem';
+import { STATE, WorkItemBody } from './WorkItem';
 import { listDueTag, listPriorityTag, priorityColor } from '../work-item-extras';
 import { TERMINAL } from '../work-item-view';
 import { STATE_GROUPS, appendPage, byObject, byState, groupCount, groupOf, isDecideState, splitTest, objectName, phaseName, rowLine, rowTime, viewsFor, decideLabel, emptyText, OTHERS_GROUP, othersTurnLabel, splitDecide, avatarChar, lifecycleNames, urlFilter, NO_NAMES, type Names, type View, type ViewKey, type Who, type WorkItemListRow } from '../work-items-view';
@@ -30,29 +30,41 @@ const MODE_KEY = 'wm-work-items-mode';
 const savedMode = (): Mode => { try { return localStorage.getItem(MODE_KEY) === 'object' ? 'object' : 'state'; } catch { return 'state'; } };
 
 /** turn：不轮到你时这一行等的是谁（「等别人处理」组用），有它就用中性色写它，代替状态名 */
+/** 宽屏两栏（产品形态研究 S3 第二片）：选中的是哪一件、点了选哪一件。没有 onPick 就是窄屏，行照旧点进整页 */
+const PickCtx = createContext<{ selected: string | null; onPick?: (id: string) => void }>({ selected: null });
+
 function Row({ r, mode, who, names, turn }: { r: WorkItemListRow; mode: Mode; who: Who; names: Names; turn?: string }) {
+  const { selected, onPick } = useContext(PickCtx);
   const seat = who.seat(r.seat ?? '');
   const st = STATE[r.state];
   const unread = Number(r.unread) || 0;
   // 期限：不限期的不显示；快到了、过期了用现有的提醒色（warning / error），不新加颜色
   const due = listDueTag(r, dayjs().format('YYYY-MM-DD'), TERMINAL.includes(r.state));
   const pri = listPriorityTag(r);
-  return <List.Item data-testid="work-item-row"
-    extra={<Space size="middle" align="center">
+  const tags = <Space size="middle" align="center" wrap>
       {due ? <Tag color={due.tone ?? 'default'} data-testid="work-item-row-due" data-tone={due.tone ?? ''}>{due.text}</Tag> : null}
       {/* 优先级（#941 第 1a 步）：只标 P0、P1，P2、P3 是常态不占地方 */}
       {pri ? <Tag color={priorityColor(pri)} data-testid="work-item-row-priority">{pri}</Tag> : null}
       {mode === 'object' && phaseName(r.phase, names) ? <Tag>{phaseName(r.phase, names)}</Tag> : null}
       {turn ? <Tag data-testid="work-item-turn">{turn}</Tag> : <Tag color={st?.color ?? 'default'}>{st?.label ?? r.state}</Tag>}
       <RelTime value={rowTime(r)} />
-    </Space>}>
+    </Space>;
+  const on = selected === r.id;
+  // 两栏时整行可点，点了在右栏看这一件；标题仍是链接：按住 Ctrl、⌘ 或中键照样新开一页，直接点只选中不跳走
+  return <List.Item data-testid="work-item-row" data-id={r.id} aria-current={on ? 'true' : undefined}
+    className={onPick ? (on ? 'wm-wi-row on' : 'wm-wi-row') : undefined} onClick={onPick ? () => onPick(r.id) : undefined}
+    extra={onPick ? undefined : tags}>
     <List.Item.Meta
       avatar={<span className={seat ? 'wm-avatar' : 'wm-avatar wm-avatar-none'} title={seat || '还没有席位'} aria-hidden="true">{avatarChar(seat) || (seat ? <RobotOutlined /> : null)}</span>}
       title={<Space size={6}>
-        <Link to={`/work-items/${encodeURIComponent(r.id)}`}>{r.title || r.id}</Link>
+        <Link to={`/work-items/${encodeURIComponent(r.id)}`}
+          onClick={onPick ? (e) => { if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) e.preventDefault(); } : undefined}>{r.title || r.id}</Link>
         {unread > 0 ? <Badge count={unread} title={`${unread} 条未读的席位消息`} data-testid="work-item-unread" /> : null}
       </Space>}
-      description={<Typography.Text type="secondary" ellipsis={{ tooltip: true }}>{rowLine(r, mode, who, names)}</Typography.Text>} />
+      description={<>
+        <Typography.Text type="secondary" ellipsis={{ tooltip: true }}>{rowLine(r, mode, who, names)}</Typography.Text>
+        {onPick && <div className="wm-wi-row-tags">{tags}</div>}
+      </>} />
   </List.Item>;
 }
 
@@ -100,8 +112,18 @@ export default function WorkItems() {
   // 地址里带的视角、席位（驾驶舱「AI 员工」点卡过来的）；这个视角对看的人还不能用（403）就退回不带，告诉一声
   const { search } = useLocation();
   const navigate = useNavigate();
+  // 宽屏（≥ lg）左边清单、右边面板（产品形态研究 S3 第二片）；选中的那一件写进地址的 ?item=，刷新、分享回到同一件。
+  // 不自动选第一件：打开详情会把未读的席位消息标成看过，要等人自己点
+  const wide = !!Grid.useBreakpoint().lg;
+  const [params, setParams] = useSearchParams();
+  const selId = wide ? params.get('item') : null;
+  const pick = useCallback((id: string | null) => setParams((prev) => {
+    const next = new URLSearchParams(prev); if (id) next.set('item', id); else next.delete('item'); return next;
+  }, { replace: true }), [setParams]);
+  const pickCtx = useMemo(() => ({ selected: selId, onPick: wide ? (id: string) => pick(id) : undefined }), [selId, wide, pick]);
   const [filter, setFilter] = useState(() => urlFilter(search));
-  useEffect(() => { setFilter(urlFilter(search)); }, [search]);
+  // 只在视角、席位变了才换筛选：地址里别的参数（选中的 ?item=）变了不重新拉清单
+  useEffect(() => { setFilter((cur) => { const nx = urlFilter(search); return cur.view === nx.view && cur.seat === nx.seat ? cur : nx; }); }, [search]);
   const [filterNote, setFilterNote] = useState('');
   /** 测试与演示（产品形态研究 S3）：默认不显示，开关和市场一样 */
   const [showTest, setShowTest] = useState(false);
@@ -157,37 +179,8 @@ export default function WorkItems() {
   // 已经全加载、却一件都没剩：这个视角里只有测试与演示，说清楚、给一个显示的入口
   const onlyTest = loaded && total > 0 && !error && shown.length === 0 && hidden.length > 0 && !cursor;
 
-  return <WmPage
-    extra={<Button icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchPage(null)}>刷新</Button>}>
-    <Flex vertical gap="middle">
-      {filter.seat && !filterNote && <Typography.Text type="secondary" data-testid="work-items-url-filter">
-        只看这个 AI 员工手上的：{seatNameOnly(filter.seat, roster)} · <a onClick={() => navigate(`/work-items?view=${view ?? 'seats'}`)}>看这个视角的全部</a>
-      </Typography.Text>}
-      {filterNote && <Alert type="info" showIcon closable message={filterNote} data-testid="work-items-url-filter-note" onClose={() => setFilterNote('')} />}
-      {/* 视角在最上面一排；「按状态 / 按对象」是视角里面的分组 */}
-      {/* 只出能用的视角；切换改地址（去掉按席位的筛选），件数是这个视角的全部 */}
-      <div className="wm-view-row" role="tablist" aria-label="视角" data-testid="work-items-views">
-        {views.map((v) => <button type="button" role="tab" key={v.key} aria-selected={v.key === view} className={v.key === view ? 'wm-view on' : 'wm-view'} data-testid={`work-items-view-${v.key}`}
-          onClick={() => { if (v.key !== view || filter.seat) navigate(`/work-items?view=${v.key}`); }}>{v.label}<i>{v.count}</i>
-          {/* 这个视角里有几件等你拍板：只在大于 0 时出红数（侧栏角标是总数，各页签不相加） */}
-          {v.decide > 0 && <span className="wm-view-decide" data-testid={`work-items-view-decide-${v.key}`} aria-label={decideLabel(v.decide)} title={decideLabel(v.decide)}>{v.decide}</span>}</button>)}
-        <span className="wm-view-group">
-          {/* 和市场一样的开关；藏了几件写在旁边，不悄悄丢 */}
-          <Checkbox checked={showTest} onChange={(e) => setShowTest(e.target.checked)} data-testid="work-items-test-toggle">显示测试与演示</Checkbox>
-          {hidden.length > 0 && <Typography.Text type="secondary" className="wm-caption" data-testid="work-items-test-hidden">
-            {cursor ? `已加载的里藏了 ${hidden.length} 件` : `已藏 ${hidden.length} 件`}</Typography.Text>}
-          <Typography.Text type="secondary" className="wm-caption">分组</Typography.Text>
-          <Segmented<Mode> size="small" value={mode} onChange={changeMode} data-testid="work-items-mode"
-            options={[{ label: '按状态', value: 'state' }, { label: '按对象', value: 'object' }]} />
-        </span>
-      </div>
-      {error && <Alert type="error" showIcon message={error} />}
-      {/* 第一页回来之前：骨架，不留白、也不先说「没有」 */}
-      {!loaded && !error ? <Card data-testid="work-items-loading"><Skeleton active paragraph={{ rows: 5 }} /></Card> : null}
-      {loaded && total === 0 && !error ? <Card data-testid="work-items-empty"><Empty description={emptyText(view, filter.seat)} /></Card> : null}
-      {onlyTest ? <Card data-testid="work-items-only-test"><Empty description={`这个视角里只有测试与演示（${hidden.length} 件），已经藏起来了`}>
-        <Button onClick={() => setShowTest(true)} data-testid="work-items-only-test-show">显示测试与演示</Button></Empty></Card> : null}
-      {loaded && total > 0 && !onlyTest ? <FilterTiles testid="work-items-tiles" label="按状态看" value={picked} onChange={(k) => setTile(picked === k ? null : k)} tiles={tiles} /> : null}
+  // 清单本体：按状态分组（或按对象）、加载更多；两栏时放左边，窄屏照旧整页一列
+  const listBody = <PickCtx.Provider value={pickCtx}>
       {loaded && total > 0 && !onlyTest && mode === 'state' ? STATE_GROUPS.flatMap((g) => {
         const n = countOf(g.key);
         if (g.key === 'decide') {
@@ -223,6 +216,61 @@ export default function WorkItems() {
         <Button loading={loading} onClick={() => void fetchPage(cursor)} data-testid="work-items-more">加载更多（已加载 {rows.length} / 共 {total} 件）</Button>
       </Flex> : null}
       {loaded && mode === 'object' && cursor ? <Typography.Text type="secondary" className="wm-caption">按对象分组只数已加载的事项；要看全部，先加载完。</Typography.Text> : null}
+  </PickCtx.Provider>;
+  // 右栏：选中的那一件（复用整页的详情内容，换一件就重新挂载）；还没选时说一句怎么用
+  const detail = selId
+    ? <WorkItemBody key={selId} id={selId} panel onChanged={() => void fetchPage(null)}
+      onMarkedRead={() => setRows((rs) => rs.map((r) => (r.id === selId ? { ...r, unread: 0 } : r)))}
+      frame={({ title, loading: busy, reload, content }) => <>
+        <div className="wm-wi-detail-head">
+          <Typography.Text strong className="wm-wi-detail-title" ellipsis={{ tooltip: title }} data-testid="work-item-panel-title">{title ?? '事项'}</Typography.Text>
+          <Space size={2}>
+            <Button size="small" type="text" icon={<ReloadOutlined />} loading={busy} onClick={reload} aria-label="刷新这一件" data-testid="work-item-panel-reload" />
+            <Link to={`/work-items/${encodeURIComponent(selId)}`} data-testid="work-item-panel-open">打开整页 →</Link>
+            <Button size="small" type="text" icon={<CloseOutlined />} onClick={() => pick(null)} aria-label="关上这一件" data-testid="work-item-panel-close" />
+          </Space>
+        </div>
+        {content}
+      </>} />
+    : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="点左边一件，在这里看详情、就地处理" data-testid="work-item-panel-empty" />;
+
+  return <WmPage
+    extra={<Button icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchPage(null)}>刷新</Button>}>
+    <Flex vertical gap="middle">
+      {filter.seat && !filterNote && <Typography.Text type="secondary" data-testid="work-items-url-filter">
+        只看这个 AI 员工手上的：{seatNameOnly(filter.seat, roster)} · <a onClick={() => navigate(`/work-items?view=${view ?? 'seats'}`)}>看这个视角的全部</a>
+      </Typography.Text>}
+      {filterNote && <Alert type="info" showIcon closable message={filterNote} data-testid="work-items-url-filter-note" onClose={() => setFilterNote('')} />}
+      {/* 视角在最上面一排；「按状态 / 按对象」是视角里面的分组 */}
+      {/* 只出能用的视角；切换改地址（去掉按席位的筛选），件数是这个视角的全部 */}
+      <div className="wm-view-row" role="tablist" aria-label="视角" data-testid="work-items-views">
+        {views.map((v) => <button type="button" role="tab" key={v.key} aria-selected={v.key === view} className={v.key === view ? 'wm-view on' : 'wm-view'} data-testid={`work-items-view-${v.key}`}
+          onClick={() => { if (v.key !== view || filter.seat) navigate(`/work-items?view=${v.key}`); }}>{v.label}<i>{v.count}</i>
+          {/* 这个视角里有几件等你拍板：只在大于 0 时出红数（侧栏角标是总数，各页签不相加） */}
+          {v.decide > 0 && <span className="wm-view-decide" data-testid={`work-items-view-decide-${v.key}`} aria-label={decideLabel(v.decide)} title={decideLabel(v.decide)}>{v.decide}</span>}</button>)}
+        <span className="wm-view-group">
+          {/* 和市场一样的开关；藏了几件写在旁边，不悄悄丢 */}
+          <Checkbox checked={showTest} onChange={(e) => setShowTest(e.target.checked)} data-testid="work-items-test-toggle">显示测试与演示</Checkbox>
+          {hidden.length > 0 && <Typography.Text type="secondary" className="wm-caption" data-testid="work-items-test-hidden">
+            {cursor ? `已加载的里藏了 ${hidden.length} 件` : `已藏 ${hidden.length} 件`}</Typography.Text>}
+          <Typography.Text type="secondary" className="wm-caption">分组</Typography.Text>
+          <Segmented<Mode> size="small" value={mode} onChange={changeMode} data-testid="work-items-mode"
+            options={[{ label: '按状态', value: 'state' }, { label: '按对象', value: 'object' }]} />
+        </span>
+      </div>
+      {error && <Alert type="error" showIcon message={error} />}
+      {/* 第一页回来之前：骨架，不留白、也不先说「没有」 */}
+      {!loaded && !error ? <Card data-testid="work-items-loading"><Skeleton active paragraph={{ rows: 5 }} /></Card> : null}
+      {loaded && total === 0 && !error ? <Card data-testid="work-items-empty"><Empty description={emptyText(view, filter.seat)} /></Card> : null}
+      {onlyTest ? <Card data-testid="work-items-only-test"><Empty description={`这个视角里只有测试与演示（${hidden.length} 件），已经藏起来了`}>
+        <Button onClick={() => setShowTest(true)} data-testid="work-items-only-test-show">显示测试与演示</Button></Empty></Card> : null}
+      {loaded && total > 0 && !onlyTest ? <FilterTiles testid="work-items-tiles" label="按状态看" value={picked} onChange={(k) => setTile(picked === k ? null : k)} tiles={tiles} /> : null}
+      {wide && loaded && total > 0 && !onlyTest
+        ? <div className="wm-one wm-wi" data-testid="work-items-workspace">
+          <div className="wm-wi-list"><Flex vertical gap="middle">{listBody}</Flex></div>
+          <section className="wm-one-detail wm-wi-detail" aria-label="这一件" data-testid="work-item-panel">{detail}</section>
+        </div>
+        : listBody}
     </Flex>
   </WmPage>;
 }
