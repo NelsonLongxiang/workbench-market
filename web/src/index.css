@@ -603,27 +603,30 @@ body .ant-tag { font-weight: var(--wm-font-weight-caption-strong); }
 .wm-dash-status-item .wm-dash-status-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wm-color-text); }
 @media (prefers-reduced-motion: reduce) { .wm-dash-clickable { transition: none; } }
 
-/* ---------- 外壳（产品化原型 3fbfd0b）：248px 浅色侧栏 + 圆角主区卡片 ---------- */
+/* ---------- 外壳（PM-OA 项目模板，属主 2026-12-19 选 B）：白色页眉 + 灰底页面，导航横排在页眉里 ---------- */
 html, body, #root { height: 100%; }
 body { background: var(--wm-color-page); }
-.wm-app { display: grid; grid-template-columns: 248px 1fr; height: 100vh; }
+/* 页眉一行；下面的主区是页面的滚动容器，页眉不跟着滚 */
+.wm-app { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+/* 页眉沿用 wm-side 这个名字（测试与选择器都认它）：品牌、主入口、我的驾驶舱、右端的设置与用户卡；放不下时横向滑动 */
 .wm-side {
-  display: flex; flex-direction: column; gap: var(--wm-space-1); min-height: 0; overflow-y: auto;
-  padding: var(--wm-space-3) var(--wm-space-2) var(--wm-space-3) var(--wm-space-3);
-  background: var(--wm-color-nav-bg);
+  display: flex; align-items: center; gap: var(--wm-space-1); min-width: 0; min-height: 58px; overflow-x: auto; overflow-y: hidden;
+  padding: 0 var(--wm-space-6); background: var(--wm-color-nav-bg); border-bottom: 1px solid var(--wm-color-border);
 }
-.wm-brand { display: flex; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-2) var(--wm-space-3); color: var(--wm-color-text); }
-.wm-brand b { font-size: var(--wm-font-size-subtitle); }
-.wm-switch { display: flex; margin: 0 var(--wm-space-2) var(--wm-space-3); padding: 2px; gap: 2px; border-radius: var(--wm-radius-md); background: var(--wm-color-nav-hover, rgba(0,0,0,.05)); font-size: var(--wm-font-size-caption); }
-.wm-switch > * { flex: 1; text-align: center; padding: 4px 0; border-radius: var(--wm-radius-md); color: var(--wm-color-nav-text); text-decoration: none; }
-.wm-switch-on { background: var(--wm-color-surface, #fff); color: var(--wm-color-text); font-weight: var(--wm-font-weight-title); }
+.wm-side nav { display: flex; align-items: center; gap: 2px; flex: none; }
+.wm-brand { display: flex; align-items: center; gap: var(--wm-space-2); flex: none; padding-right: var(--wm-space-4); color: var(--wm-color-text); }
+.wm-brand b { font-size: var(--wm-font-size-subtitle); font-weight: var(--wm-font-weight-title); white-space: nowrap; }
+.wm-switch { display: flex; flex: none; margin-right: var(--wm-space-3); padding: 2px; gap: 2px; border-radius: var(--wm-radius-md); background: var(--wm-color-page); font-size: var(--wm-font-size-caption); }
+.wm-switch > * { flex: 1; text-align: center; padding: 4px var(--wm-space-2); border-radius: var(--wm-radius-md); color: var(--wm-color-nav-text); text-decoration: none; white-space: nowrap; }
+.wm-switch-on { background: var(--wm-color-surface); color: var(--wm-color-text); font-weight: var(--wm-font-weight-body-strong); }
 .wm-switch-to:hover { color: var(--wm-color-text); }
+/* 品牌方块照模板：主色底、32 见方 */
 .wm-logo {
-  width: 28px; height: 28px; border-radius: var(--wm-radius-md); display: grid; place-items: center;
-  background: var(--wm-color-primary); color: var(--wm-color-on-primary); font-weight: var(--wm-font-weight-title); font-size: var(--wm-font-size-caption);
+  width: 32px; height: 32px; border-radius: var(--wm-radius-md); display: grid; place-items: center; flex: none;
+  background: var(--wm-color-primary); color: var(--wm-color-on-primary); font-weight: var(--wm-font-weight-title); font-size: var(--wm-font-size-body);
 }
 .wm-nav-item {
-  display: flex; align-items: center; gap: var(--wm-space-3); height: 36px; padding: 0 var(--wm-space-3); width: 100%;
+  display: flex; align-items: center; gap: var(--wm-space-2); height: 36px; padding: 0 var(--wm-space-3); flex: none; white-space: nowrap;
   border: 0; border-radius: var(--wm-radius-md); background: transparent; cursor: pointer; text-align: left;
   color: var(--wm-color-nav-text); font: inherit;
   transition: background var(--wm-motion-fast) var(--wm-motion-easing), color var(--wm-motion-fast);
@@ -631,15 +634,19 @@ body { background: var(--wm-color-page); }
 .wm-nav-item:hover { background: var(--wm-color-nav-item-active-bg); color: var(--wm-color-text); }
 .wm-nav-item.on { background: var(--wm-color-nav-item-active-bg); color: var(--wm-color-nav-text-active); font-weight: var(--wm-font-weight-body-strong); }
 .wm-nav-icon { display: inline-flex; width: 16px; justify-content: center; }
+.wm-nav-caret { font-size: var(--wm-font-size-caption); }
 .wm-nav-cnt {
-  margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--wm-radius-full);
+  min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--wm-radius-full);
   background: var(--wm-color-danger); color: var(--wm-color-on-primary); font-size: var(--wm-font-size-caption); line-height: 20px; text-align: center; font-weight: var(--wm-font-weight-body-strong);
 }
+/* 分段小标题：在页眉里只是一道细竖线（日常 | 组织与权限 | 市场与知识），字留给读屏；在「我的驾驶舱」下拉里照常是标题行 */
 .wm-nav-sec {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: var(--wm-space-4) var(--wm-space-3) var(--wm-space-1); font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary);
+  display: flex; align-items: center; justify-content: space-between; gap: var(--wm-space-3);
+  padding: var(--wm-space-1) var(--wm-space-3) var(--wm-space-2); font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary);
 }
+.wm-side .wm-nav-sec { flex: none; width: 1px; height: 20px; margin: 0 var(--wm-space-2); padding: 0; overflow: hidden; font-size: 0; color: transparent; background: var(--wm-color-border); }
 .wm-nav-sec-act { color: var(--wm-color-text-secondary); }
+.wm-cockpits-pop { display: flex; flex-direction: column; min-width: 220px; max-height: 60vh; overflow-y: auto; }
 .wm-nav-sub {
   display: flex; align-items: center; gap: var(--wm-space-2); height: 32px; padding: 0 var(--wm-space-3);
   border-radius: var(--wm-radius-md); color: var(--wm-color-nav-text); font-size: var(--wm-font-size-caption);
@@ -648,51 +655,42 @@ body { background: var(--wm-color-page); }
 .wm-nav-sub:hover, .wm-nav-sub.on { background: var(--wm-color-nav-item-active-bg); color: var(--wm-color-text); }
 .wm-nav-empty { color: var(--wm-color-text-secondary); cursor: default; }
 .wm-nav-empty:hover { background: transparent; }
-.wm-side-foot { margin-top: auto; display: flex; flex-direction: column; gap: var(--wm-space-2); padding-top: var(--wm-space-3); }
+.wm-side-foot { margin-left: auto; display: flex; align-items: center; gap: var(--wm-space-1); flex: none; padding-left: var(--wm-space-3); }
 .wm-side-tools { display: flex; flex-wrap: wrap; gap: var(--wm-space-1); padding: 0 var(--wm-space-2); }
-.wm-me { display: flex; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-2); width: 100%; border: 0; border-radius: var(--wm-radius-md); background: transparent; cursor: pointer; font: inherit; text-align: left; }
+.wm-me { display: flex; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-2); border: 0; border-radius: var(--wm-radius-md); background: transparent; cursor: pointer; font: inherit; text-align: left; }
 .wm-me:hover { background: var(--wm-color-nav-item-active-bg); }
 .wm-me-pop { display: flex; flex-direction: column; align-items: flex-start; gap: var(--wm-space-2); min-width: 220px; }
 .wm-avatar {
   width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none;
   background: var(--wm-color-primary-subtle); color: var(--wm-color-primary); font-weight: var(--wm-font-weight-body-strong); font-size: var(--wm-font-size-caption);
 }
-.wm-me-name { font-weight: var(--wm-font-weight-body-strong); color: var(--wm-color-text); }
-.wm-main {
-  margin: var(--wm-space-2) var(--wm-space-2) var(--wm-space-2) 0; min-height: 0; overflow: auto;
-  background: var(--wm-color-surface); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); box-shadow: var(--wm-shadow-1);
-}
+.wm-me-name { font-weight: var(--wm-font-weight-body-strong); color: var(--wm-color-text); white-space: nowrap; }
+/* 主区：灰底上直接放页面（模板），不再是一整张白卡片；页面里成块的内容放进 .wm-box */
+.wm-main { min-height: 0; min-width: 0; overflow: auto; }
 .wm-page { display: flex; flex-direction: column; min-height: 100%; }
-/* 窄屏（手机）：侧栏变成顶上一条，主入口横排可滑动；我的驾驶舱收起，主区占满宽度 */
+/* 模板的白卡片（.box）：白底、细边、圆角 12、极淡的阴影 */
+.wm-box { background: var(--wm-color-surface); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); box-shadow: var(--wm-shadow-1); min-width: 0; }
+/* 窄屏（手机）：页眉收成一条，只留品牌方块、主入口和用户头像，横向滑动 */
 @media (max-width: 767px) {
-  .wm-app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  .wm-side { flex-direction: row; align-items: center; overflow-x: auto; overflow-y: hidden; padding: var(--wm-space-2); gap: var(--wm-space-1); }
-  .wm-side nav { display: flex; gap: var(--wm-space-1); }
-  .wm-side nav[aria-label="我的驾驶舱"], .wm-nav-sec { display: none; }
-  .wm-brand { padding: 0 var(--wm-space-2) 0 0; }
-  .wm-brand b { display: none; }
-  .wm-switch { display: none; }
-  .wm-nav-item { width: auto; flex: none; white-space: nowrap; }
-  .wm-side-foot { margin: 0 0 0 auto; padding: 0; flex-direction: row; }
-  .wm-me-name { display: none; }
-  .wm-main { margin: 0 var(--wm-space-2) var(--wm-space-2); }
+  .wm-side { min-height: 52px; padding: 0 var(--wm-space-2); }
+  .wm-brand { padding-right: var(--wm-space-2); }
+  .wm-brand b, .wm-switch, .wm-me-name, .wm-side .wm-nav-sec { display: none; }
+  .wm-logo { width: 28px; height: 28px; }
+  .wm-side-foot { padding-left: var(--wm-space-1); }
 }
-.wm-top {
-  position: sticky; top: 0; z-index: 5; box-sizing: border-box; height: 52px; flex: none; display: flex; align-items: center; gap: var(--wm-space-3);
-  padding: 0 var(--wm-space-4) 0 var(--wm-space-6); border-bottom: 1px solid var(--wm-color-border); background: var(--wm-color-surface);
-}
-/* 顶栏一行放下（52px 高）：标题不收缩、不折行；副标题只占剩下的宽度，放不下就省略号（全文在悬停提示里）。
-   不这样的话窄屏下中文标题会被挤成一字一行（test:ui 的「顶栏文字折成多行」，#1588） */
-.wm-top-title { font-size: var(--wm-font-size-body); flex: none; white-space: nowrap; }
-.wm-top-crumb { color: var(--wm-color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wm-top-crumb a { color: var(--wm-color-text-secondary); }
+/* 页面大标题（模板的 heading）：灰底上 25px 标题，下一行 13px 说明，本页操作在右边；不吸顶。宽度与正文一致 */
+.wm-top, .wm-page-body { box-sizing: border-box; width: min(94%, 1104px); margin-inline: auto; }
+.wm-page:has(> .wm-page-body-wide) > .wm-top, .wm-page-body-wide { width: min(94%, 1344px); }
+.wm-top { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--wm-space-3); padding: var(--wm-space-5) 0 var(--wm-space-4); }
+/* 标题放不下时照模板正常折行：标题行可以换行，按钮放不下先挪到下一行，所以标题不会被挤成一字一行 */
+.wm-top-title { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: var(--wm-font-size-title); line-height: var(--wm-line-height-title); font-weight: var(--wm-font-weight-title); color: var(--wm-color-text); }
+.wm-top-crumb { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: var(--wm-font-size-title); line-height: var(--wm-line-height-title); font-weight: var(--wm-font-weight-title); color: var(--wm-color-text-secondary); }
+.wm-top-crumb a { color: var(--wm-color-text-secondary); font-weight: var(--wm-font-weight-body-strong); }
 .wm-top-crumb b { color: var(--wm-color-text); }
 .wm-top-sep { margin: 0 var(--wm-space-2); }
-.wm-top-sub { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); flex: 1 1 0%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wm-top-sub { order: 3; flex: 1 0 100%; min-width: 0; font-size: var(--wm-font-size-body-sm); line-height: var(--wm-line-height-body-sm); color: var(--wm-color-text-secondary); }
 .wm-top-actions { margin-left: auto; display: flex; align-items: center; gap: var(--wm-space-2); }
-/* 宽度含内边距（border-box）：内容宽 1040 / 1280，加左右各 32 的内边距；主区不够宽时跟着主区收窄，不向右溢出 */
-.wm-page-body { box-sizing: border-box; width: 100%; max-width: 1104px; margin: 0 auto; padding: var(--wm-space-8) var(--wm-space-8) var(--wm-space-12); }
-.wm-page-body-wide { max-width: 1344px; }
+.wm-page-body { padding: 0 0 var(--wm-space-12); }
 /* 经验库一条的正文（markdown）和依据的原文 */
 .wm-kn-body { margin-top: var(--wm-space-4); line-height: 1.75; }
 .wm-kn-body h1, .wm-kn-body h2, .wm-kn-body h3 { font-size: var(--wm-font-size-subtitle); margin: var(--wm-space-4) 0 var(--wm-space-2); }

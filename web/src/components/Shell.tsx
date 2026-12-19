@@ -1,10 +1,11 @@
-/** 外壳（产品化原型 3fbfd0b）：左边 248px 浅色侧栏，右边一张圆角的主区卡片。
- *  侧栏从上到下：品牌行 → 主入口一列（「全景」带等你拍板数）→ 我的驾驶舱 → 底部（管理员的设置 / 管理、口令、登录身份）。
+/** 外壳（PM-OA 项目模板，属主 2026-12-19 选 B）：顶上一条白色页眉，下面是灰底页面。
+ *  页眉从左到右：品牌 → 主入口横排（「全景」带等你拍板数，三段之间一道细竖线）→「我的驾驶舱」下拉 → 右端（管理员的设置 / 管理、用户卡）。
+ *  放不下时页眉横向滑动。页眉沿用 wm-side 这个名字和 data-testid，测试与选择器都认它。
  *  入口数据只来自 nav.tsx；AI 员工列表、在岗数、搜索等接口有了再加（不放占位）。 */
 import { Fragment, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Alert, Button, Checkbox, Dropdown, Popover } from 'antd';
-import { PlusOutlined, SettingOutlined } from '@ant-design/icons';
+import { DownOutlined, PlusOutlined, SettingOutlined } from '@ant-design/icons';
 import { NAV_GROUPS, findNav } from '../nav';
 import { ATTENTION_CHANGED, getAttention, getAuthMe, listCockpitsShared } from '../api';
 import { answerChoices, attentionReadState, decideCount, type AttentionItem } from '../attention-view';
@@ -41,6 +42,11 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
   /** undefined = 还在问是谁（不写「未登录」，不先说一句否定的话）；null = 问过了，没登录 */
   const [login, setLogin] = useState<string | null | undefined>(undefined);
   const [meOpen, setMeOpen] = useState(false);
+  const [cockpitsOpen, setCockpitsOpen] = useState(false);
+  // 换页就收起「我的驾驶舱」下拉（点了其中一个驾驶舱也走这里）
+  useEffect(() => { setCockpitsOpen(false); }, [pathname]);
+  // 用户卡的弹层在页眉右上角往下开，会盖住页面标题右边的按钮：口令存好或退出（管理员身份一变）、换页时都收起
+  useEffect(() => { setMeOpen(false); }, [admin, pathname]);
   // 角标随换页、换身份刷新；驾驶舱和登录身份只在进来时读一次
   // 角标 = 轮到你、能当场办的件数，和全景的总结句、「等你拍板」的数是同一个函数算的
   // 一个 effect 管两件事：换页、换身份时读一次；页面上办完一件（卡片会广播 wm-attention-changed）再读一次。
@@ -74,20 +80,25 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
             <NavItem to={p.path} icon={p.icon} name={p.name} on={current?.page.path === p.path} count={p.path === '/' ? pending : null} />
           </Fragment>)}
         </nav>)}
-        {cockpits && <nav aria-label="我的驾驶舱">
+        {cockpits && <Popover placement="bottomLeft" trigger="click" open={cockpitsOpen} onOpenChange={setCockpitsOpen} arrow={false}
+          content={<nav aria-label="我的驾驶舱" className="wm-cockpits-pop">
           <div className="wm-nav-sec"><span>我的驾驶舱</span><Link to="/cockpit" aria-label="新建或管理驾驶舱" className="wm-nav-sec-act"><PlusOutlined /></Link></div>
           {cockpits.length > 0 && <div className="wm-nav-sub"><Checkbox checked={showTestDemo} onChange={e => setShowTestDemo(e.target.checked)}>显示测试与演示</Checkbox></div>}
           {shownCockpits.length === 0
             ? <span className="wm-nav-sub wm-nav-empty">{cockpits.length ? '没有正式驾驶舱' : '还没有驾驶舱'}</span>
             : shownCockpits.map(({ cockpit: c, empty }) => <Link key={c.id} to={`/cockpit/${c.id}`} className={pathname === `/cockpit/${c.id}` ? 'wm-nav-sub on' : 'wm-nav-sub'}>{c.name}{empty && <span className="wm-mkt-caption"> · 空</span>}</Link>)}
-        </nav>}
+</nav>}>
+          <button type="button" className="wm-nav-item" data-testid="nav-cockpits" aria-haspopup="dialog" aria-expanded={cockpitsOpen}>
+            <span>我的驾驶舱</span><DownOutlined className="wm-nav-caret" />
+          </button>
+        </Popover>}
         <div className="wm-side-foot">
-          {admin && adminPages.length > 0 && <Dropdown placement="topLeft" trigger={['click', 'hover']} menu={{ items: adminPages.map((p) => ({ key: p.path, icon: p.icon, label: <Link to={p.path}>{p.name}</Link> })) }}>
+          {admin && adminPages.length > 0 && <Dropdown placement="bottomRight" trigger={['click', 'hover']} menu={{ items: adminPages.map((p) => ({ key: p.path, icon: p.icon, label: <Link to={p.path}>{p.name}</Link> })) }}>
             <button type="button" className={current && adminPages.some((p) => p.path === current.page.path) ? 'wm-nav-item on' : 'wm-nav-item'} data-testid="nav-admin">
               <span className="wm-nav-icon"><SettingOutlined /></span><span>设置 / 管理</span>
             </button>
           </Dropdown>}
-          <Popover placement="topLeft" trigger="click" open={meOpen} onOpenChange={setMeOpen} content={<div className="wm-me-pop">{footer}</div>}>
+          <Popover placement="bottomRight" trigger="click" open={meOpen} onOpenChange={setMeOpen} content={<div className="wm-me-pop">{footer}</div>}>
             <button type="button" className="wm-me" data-testid="wm-me" aria-haspopup="dialog" aria-expanded={meOpen}>
               <span className="wm-avatar" data-testid="wm-me-avatar">{login === undefined ? '' : (Array.from(login ?? '?')[0] ?? '?').toUpperCase()}</span>
               <span className="wm-me-name" data-testid="wm-me-name" aria-busy={login === undefined}>{login === undefined ? '' : login ?? '未登录'}</span>

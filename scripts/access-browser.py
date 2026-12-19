@@ -43,7 +43,7 @@ def set_token(pg):
     pg.locator('.ant-popover input[type=password]').last.fill(TOK)
     pg.locator('.ant-popover button', has_text='保').last.click()
     pg.wait_for_selector('[data-testid=nav-admin]', timeout=10000)
-    pg.keyboard.press('Escape'); pg.mouse.click(800, 26)
+    pg.keyboard.press('Escape'); pg.mouse.click(800, 64)
     soft(lambda: pg.wait_for_function(NO_POPOVER, timeout=10000))
 
 NOW = 1_800_000_000_000

@@ -1,7 +1,7 @@
-/* 由 scripts/gen-design-tokens.mjs 从 DESIGN.md v1.1.0 生成，勿手改；改 token 请改 DESIGN.md 后重新生成。
+/* 由 scripts/gen-design-tokens.mjs 从 DESIGN.md v1.2.0 生成，勿手改；改 token 请改 DESIGN.md 后重新生成。
    变量契约见 DESIGN.md「CSS 变量契约」：名字稳定、值可变。 */
 :root {
-  --wm-version: "1.1.0";
+  --wm-version: "1.2.0";
   --wm-color-primary: #007466;
   --wm-color-primary-hover: #005D53;
   --wm-color-on-primary: #FFFFFF;
@@ -25,7 +25,7 @@
   --wm-color-danger-bg: #FDEDEA;
   --wm-color-info: #325DA3;
   --wm-color-info-bg: #EAF1FE;
-  --wm-color-nav-bg: #F3F6F9;
+  --wm-color-nav-bg: #FFFFFF;
   --wm-color-nav-text: #576B80;
   --wm-color-nav-text-active: #007466;
   --wm-color-nav-item-active-bg: #EAF8F4;

@@ -1,6 +1,6 @@
 ---
 name: workbench-market
-version: 1.1.0
+version: 1.2.0
 description: 工作台 design token 标准——市场前端、SOP 执行页与自产台共用的唯一事实源（仅浅色）；1.1.0 起取值跟 PM-OA 项目模板
 colors:
   # 品牌（1.1.0 起跟 PM-OA 项目模板：青绿主色、石板蓝灰正文，属主 2026-12-19）
@@ -30,10 +30,10 @@ colors:
   danger-bg: "#FDEDEA"
   info: "#325DA3"             # 模板「待复核」：信息提示与图标；info-bg 其上 5.73:1
   info-bg: "#EAF1FE"
-  # 侧栏（坐在页面底色上；选中项浅青绿底、青绿字）
-  nav-bg: "{colors.page}"
-  nav-text: "{colors.text-secondary}"           # nav-bg 上 5.07:1
-  nav-text-active: "{colors.primary}"           # nav-bg 上 5.25:1、选中浅底上 5.21:1
+  # 页眉导航（属主 12-19 选外壳 B，照模板的白色页眉；选中项浅青绿底、青绿字）
+  nav-bg: "{colors.surface}"
+  nav-text: "{colors.text-secondary}"           # nav-bg（白）上 5.50:1
+  nav-text-active: "{colors.primary}"           # nav-bg（白）上 5.69:1、选中浅底上 5.21:1
   nav-item-active-bg: "{colors.primary-subtle}"
 typography:
   family-sans: "'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif"   # 模板字体：Windows 用 Segoe UI 与微软雅黑，其余系统落到 system-ui
@@ -82,7 +82,7 @@ components:
   tag-danger:       { backgroundColor: "{colors.danger-bg}", textColor: "{colors.danger-text}", rounded: "{rounded.sm}", typography: "{typography.caption-strong}" }
 ---
 
-# 工作台 Design Token 标准（v1.1.0）
+# 工作台 Design Token 标准（v1.2.0）
 
 ## Overview
 
@@ -98,9 +98,11 @@ components:
 
 **1.1.0（属主 2026-12-19：「整体风格和样式都需要跟模版保持一致」）**：取值改跟 PM-OA 项目模板——青绿主色 `#007466`、石板蓝灰正文、`Segoe UI`／微软雅黑、卡片圆角 12、按钮和输入框 36 高、键盘焦点 3px 蓝框。只改值、新增几项 token（`primary-hover`、`focus`、`caption-strong`、`body-sm`、`control`、`spacing.5`），没有改名删名，所以仍是 1.x，自产台引用的 `tokens@1.css` 照常可用。外壳与页面版式（页眉、页面大标题、灰底上的白卡片、计数格、清单加详情）另按模板分步改，见 `docs/04-界面与交互设计.md`。
 
+**1.2.0（属主 2026-12-19 选外壳 B）**：外壳照模板改成顶部白色页眉，`nav-bg` 由引用 `page` 改为引用 `surface`（白）；`nav-text` 在白底上 5.50:1，选中字 5.69:1。只改这一项的取值，名字都不变。精确版本的 `tokens@1.1.0.css` 内容不能变，所以升版；`tokens@1.css` 照常可用。
+
 agent 经市场 MCP 工具 `design_standard` 直接读取本标准（`part=tokens` 取结构化 token，`section` 按标题取章节），读的就是本文件与 PATTERNS.md 的现行版本。
 
-菜单与目录、页面骨架、SOP 交付空间、任务清单与列表、数据看板的规则见 [`design-system/workbench-market/PATTERNS.md`](design-system/workbench-market/PATTERNS.md)。「只做浅色」：内容区和侧栏都是浅色，侧栏用 `nav-*` token。
+菜单与目录、页面骨架、SOP 交付空间、任务清单与列表、数据看板的规则见 [`design-system/workbench-market/PATTERNS.md`](design-system/workbench-market/PATTERNS.md)。「只做浅色」：内容区和页眉都是浅色，页眉导航用 `nav-*` token（12-19 起外壳照模板改成顶部页眉）。
 
 风格基调 1.1.0 起跟 PM-OA 项目模板（卡片式、青绿强调、清单加详情）；离线字体决定（零 webfont）沿用 `design-system/workbench-market/MASTER.md`。MASTER.md 中与本文件冲突的部分（深色底配色表、`.btn-*`/`.card` 示例 CSS、营销页 Page Pattern、GSAP 滚动动效）以本文件为准。
 

@@ -4,7 +4,7 @@
   三、名字重复：对话框里照服务端说，对话框不关、不出原文；「算了」关上，再开清掉旧说法；
   四、撤销：二次确认后行变已撤销、撤销按钮没了，请求是 DELETE；之后拿这枚令牌请求一律 401；
   五、非属主：卡片说只有属主，没有「签发令牌」。"""
-import json, re, sys
+import base64, json, re, sys
 from playwright.sync_api import sync_playwright, expect
 
 cfg = json.load(open(sys.argv[1]))
@@ -125,6 +125,43 @@ with sync_playwright() as p:
         pg.get_by_test_id('pt-new').click()
         pg.get_by_test_id('pt-draft-name').wait_for()
 
+    def card_state():
+        # 像素对不上时看差在哪（只用于失败时的说明，断言不变）：卡片的位置和文字、页眉和正文区的滚动尺寸
+        return pg.evaluate('''() => {
+          const c = document.querySelector('[data-testid=pt-card]'), r = c.getBoundingClientRect();
+          const m = document.querySelector('.wm-main'), h = document.querySelector('.wm-side');
+          const a = document.activeElement;
+          return { box: [r.x, r.y, r.width, r.height].map(Math.round), text: c.innerText,
+                   focus: a && a !== document.body ? (a.tagName + '.' + String(a.className).slice(0, 60) + ' ' + (a.textContent || '').slice(0, 20)) : null,
+                   focus_visible: [...c.querySelectorAll(':focus-visible, :hover')].map((e) => e.tagName + '.' + String(e.className).slice(0, 40)).slice(0, 4),
+                   main: m && [m.scrollTop, m.scrollHeight, m.clientHeight, m.clientWidth],
+                   head: h && [h.scrollWidth, h.clientWidth, h.offsetHeight] };
+        }''')
+
+    def pixel_diff(a, b, box):
+        # 在浏览器里把两张图画进 canvas 逐像素比：差了几个像素、差在哪一块、那块中心是什么元素（CI 没装 Pillow）
+        return pg.evaluate('''async ([a, b, box]) => {
+          const load = (s) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.src = 'data:image/png;base64,' + s; });
+          const [ia, ib] = await Promise.all([load(a), load(b)]);
+          const c = document.createElement('canvas'); c.width = ia.width; c.height = ia.height;
+          const x = c.getContext('2d', { willReadFrequently: true });
+          x.drawImage(ia, 0, 0); const da = x.getImageData(0, 0, c.width, c.height).data;
+          x.clearRect(0, 0, c.width, c.height); x.drawImage(ib, 0, 0); const db = x.getImageData(0, 0, c.width, c.height).data;
+          let n = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+          for (let i = 0; i < da.length; i += 4) {
+            if (da[i] !== db[i] || da[i + 1] !== db[i + 1] || da[i + 2] !== db[i + 2] || da[i + 3] !== db[i + 3]) {
+              n++; const q = i / 4, px = q % c.width, py = Math.floor(q / c.width);
+              x0 = Math.min(x0, px); y0 = Math.min(y0, py); x1 = Math.max(x1, px); y1 = Math.max(y1, py);
+            }
+          }
+          if (!n) return { n };
+          const e = document.elementFromPoint(box[0] + (x0 + x1) / 2, box[1] + (y0 + y1) / 2);
+          return { n, at: [x0, y0, x1, y1], el: e && (e.tagName + '.' + String(e.className).slice(0, 60) + ' ' + (e.textContent || '').trim().slice(0, 16)) };
+        }''', [base64.b64encode(a).decode(), base64.b64encode(b).decode(), box])
+
+    def png_size(png):
+        return (int.from_bytes(png[16:20], 'big'), int.from_bytes(png[20:24], 'big'))
+
     def card_snapshot():
         pg.evaluate('() => document.activeElement?.blur()')
         pg.mouse.move(0, 0)
@@ -134,6 +171,7 @@ with sync_playwright() as p:
     late_token = cfg['late_issue_token']
     pg.route(endpoint, hold_issue)
     pristine = card_snapshot()
+    pristine_state = card_state()
     open_issue()
     pg.get_by_test_id('pt-draft-name').fill('late reply')
     tick(pg, 'report-dimensions', True)
@@ -153,7 +191,16 @@ with sync_playwright() as p:
     cancel(pg)
     modal_gone(pg)
     after_late = card_snapshot()
-    check('迟到令牌不进截图，卡片像素与请求前一致', late_token.encode() not in after_late and pristine == after_late)
+    after_state = card_state()
+    same_text = pristine_state['text'] == after_state['text']
+    check('迟到令牌不进截图，卡片像素与请求前一致', late_token.encode() not in after_late and pristine == after_late,
+          {'size': [png_size(pristine), png_size(after_late)], 'same_text': same_text,
+           'pixels': None if pristine == after_late or png_size(pristine) != png_size(after_late) else pixel_diff(pristine, after_late, after_state['box']),
+           'focus': [pristine_state['focus'], after_state['focus']], 'focus_visible': [pristine_state['focus_visible'], after_state['focus_visible']],
+           'box': [pristine_state['box'], after_state['box']], 'main': [pristine_state['main'], after_state['main']],
+           'head': [pristine_state['head'], after_state['head']],
+           'text_diff': None if same_text else [re.sub(r'wmu_[A-Za-z0-9_-]{20,}', '<令牌>', l).replace(late_token, '<令牌>')
+                                                for l in after_state['text'].splitlines() if l not in pristine_state['text'].splitlines()][:5]})
     ctx.close()
     check('已签发的令牌和迟到合成令牌均不出现在浏览器日志', all(
         value not in line for value in (token, late_token) for line in browser_logs))

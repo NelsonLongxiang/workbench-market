@@ -78,10 +78,11 @@ LAYOUT = """() => {
   const outer = hit.filter((h) => { for (let p = h.el.parentElement; p; p = p.parentElement) if (set.has(p)) return false; return true; });
   outer.sort((a, b) => b.by - a.by);
   const pageOverflow = Math.max(de.scrollWidth - vw, main ? main.scrollWidth - main.clientWidth : 0);
-  // 顶栏的标题、面包屑、副标题要一行放下：高度超过两倍字号就是被挤成了多行（窄屏下中文标题会被挤成一字一行）
-  const topWrapped = [...document.querySelectorAll('.wm-top-title, .wm-top-crumb, .wm-top-sub')].filter((el) => {
-    const r = el.getBoundingClientRect();
-    return r.width >= 1 && r.height > parseFloat(getComputedStyle(el).fontSize) * 2;
+  // 页面标题、面包屑被挤成竖排：折了行（高度超过两倍字号）而且宽度不到四个字。长标题占满整行宽度再折行是模板的正常样子，不算；
+  // 标题下面那行说明照模板单独占一行，可以折行，不查
+  const topWrapped = [...document.querySelectorAll('.wm-top-title, .wm-top-crumb')].filter((el) => {
+    const r = el.getBoundingClientRect(), fs = parseFloat(getComputedStyle(el).fontSize);
+    return r.width >= 1 && r.height > fs * 2 && r.width < fs * 4;
   }).map((el) => el.className.split(' ')[0] + '「' + el.textContent.trim().slice(0, 8) + '」');
   return { overflow: Math.max(0, pageOverflow), clipped: outer.length, worst: outer.slice(0, 3).map((h) => label(h.el) + ' +' + h.by + 'px'), topWrapped };
 }"""
@@ -103,6 +104,8 @@ def layout_selftest(b):
          lambda m: m['overflow'] == 0 and m['clipped'] == 0),
         ('顶栏标题被挤成多行要报', '<div class="wm-top" style="display:flex;width:60px"><b class="wm-top-title">很长很长的页面标题</b></div>',
          lambda m: len(m['topWrapped']) == 1),
+        ('长标题占满整行宽度再折行不报（模板的样子）', '<div class="wm-top" style="display:flex;flex-wrap:wrap;width:300px"><b class="wm-top-title" style="min-width:0">很长很长很长很长很长很长很长很长很长很长的页面标题</b></div>',
+         lambda m: m['topWrapped'] == []),
         ('顶栏标题一行放得下不报', '<div class="wm-top" style="display:flex"><b class="wm-top-title">标题</b><span class="wm-top-sub">一句说明</span></div>',
          lambda m: m['topWrapped'] == []),
         ('外壳主区里的宽表格在自己的横向滚动容器里不报', '<main class="wm-main" style="overflow:auto;height:600px"><div style="overflow-x:auto"><div style="width:2000px;height:10px"></div></div></main>',
