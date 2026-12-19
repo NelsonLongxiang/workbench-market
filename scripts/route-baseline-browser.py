@@ -119,7 +119,8 @@ def run_ui(b):
             pg, errors, settled = open_page(ctx, item)
             m = pg.evaluate(LAYOUT)
             shot = os.path.join(folder, shot_name(item))
-            pg.screenshot(path=shot, full_page=True)
+            # 照模板的 ui-smoke：截图时停掉动画，免得截到过渡中途
+            pg.screenshot(path=shot, full_page=True, animations='disabled')
             out.append({'route': item['route'], 'url': item['url'], 'viewport': vp['name'], 'path': urlparse(pg.url).path.replace('/' + CARD, '/{card}'),
                         'errors': len(errors), 'settled': settled, 'overflow': m['overflow'], 'clipped': m['clipped'], 'worst': m['worst'], 'shot': shot})
             if errors: print('  ! 未捕获的脚本错误', vp['name'], item['url'], errors[:2])
