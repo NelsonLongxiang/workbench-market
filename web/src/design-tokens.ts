@@ -1,40 +1,57 @@
-/** 由 scripts/gen-design-tokens.mjs 从 DESIGN.md v1.0.0 生成，勿手改；改 token 请改 DESIGN.md 后重新生成。 */
+/** 由 scripts/gen-design-tokens.mjs 从 DESIGN.md v1.1.0 生成，勿手改；改 token 请改 DESIGN.md 后重新生成。 */
 export const DESIGN_TOKENS = {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "colors": {
-    "primary": "#1E3A5F",
+    "primary": "#007466",
+    "primary-hover": "#005D53",
     "on-primary": "#FFFFFF",
-    "primary-subtle": "#EEF2F7",
-    "text": "#0F172A",
-    "text-secondary": "#5A6577",
+    "primary-subtle": "#EAF8F4",
+    "text": "#192E44",
+    "text-secondary": "#576B80",
     "text-disabled": "#94A3B8",
-    "page": "#F6F7F9",
+    "page": "#F3F6F9",
     "surface": "#FFFFFF",
-    "border": "#E2E8F0",
-    "border-strong": "#CBD5E1",
-    "success": "#047857",
-    "success-text": "#047857",
-    "success-bg": "#ECFDF5",
-    "warning": "#F59E0B",
-    "warning-text": "#B45309",
-    "warning-bg": "#FFFBEB",
-    "danger": "#DC2626",
-    "danger-text": "#B91C1C",
-    "danger-bg": "#FEF2F2",
-    "nav-bg": "#F6F7F9",
-    "nav-text": "#5A6577",
-    "nav-text-active": "#1E3A5F",
-    "nav-item-active-bg": "#EEF2F7",
-    "info": "#1E3A5F",
-    "info-bg": "#EEF2F7"
+    "border": "#DCE5EA",
+    "border-strong": "#CBD8E0",
+    "focus": "#1379B8",
+    "success": "#076F60",
+    "success-text": "#076F60",
+    "success-bg": "#E4F6EF",
+    "warning": "#AC4416",
+    "warning-text": "#AC4416",
+    "warning-bg": "#FFF0E5",
+    "danger": "#AE321F",
+    "danger-text": "#AE321F",
+    "danger-bg": "#FDEDEA",
+    "info": "#325DA3",
+    "info-bg": "#EAF1FE",
+    "nav-bg": "#F3F6F9",
+    "nav-text": "#576B80",
+    "nav-text-active": "#007466",
+    "nav-item-active-bg": "#EAF8F4"
   },
   "typography": {
-    "family-sans": "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif",
+    "family-sans": "'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif",
     "family-mono": "'Cascadia Mono', 'Cascadia Code', Consolas, 'Courier New', monospace",
     "caption": {
       "fontSize": "12px",
       "lineHeight": "20px",
       "fontWeight": 400
+    },
+    "caption-strong": {
+      "fontSize": "12px",
+      "lineHeight": "20px",
+      "fontWeight": 600
+    },
+    "body-sm": {
+      "fontSize": "13px",
+      "lineHeight": "20px",
+      "fontWeight": 400
+    },
+    "control": {
+      "fontSize": "13px",
+      "lineHeight": "20px",
+      "fontWeight": 600
     },
     "body": {
       "fontSize": "14px",
@@ -52,14 +69,14 @@ export const DESIGN_TOKENS = {
       "fontWeight": 600
     },
     "title": {
-      "fontSize": "20px",
-      "lineHeight": "28px",
-      "fontWeight": 600
+      "fontSize": "25px",
+      "lineHeight": "34px",
+      "fontWeight": 700
     },
     "display": {
-      "fontSize": "24px",
+      "fontSize": "27px",
       "lineHeight": "32px",
-      "fontWeight": 600
+      "fontWeight": 700
     },
     "stat-label": {
       "fontSize": "12px",
@@ -74,25 +91,100 @@ export const DESIGN_TOKENS = {
     "2": "8px",
     "3": "12px",
     "4": "16px",
+    "5": "20px",
     "6": "24px",
     "8": "32px",
     "12": "48px"
   },
   "rounded": {
-    "sm": "4px",
-    "md": "6px",
-    "lg": "8px",
+    "sm": "5px",
+    "md": "7px",
+    "lg": "12px",
     "full": "9999px"
   },
   "elevation": {
     "0": "none",
-    "1": "0 1px 2px rgba(15, 23, 42, 0.05)",
-    "2": "0 4px 12px rgba(15, 23, 42, 0.10)",
-    "3": "0 12px 32px rgba(15, 23, 42, 0.16)"
+    "1": "0 2px 4px rgba(25, 54, 86, 0.024)",
+    "2": "0 4px 12px rgba(25, 46, 68, 0.10)",
+    "3": "0 18px 80px rgba(10, 29, 54, 0.20)"
   },
   "motion": {
-    "fast": "120ms",
+    "fast": "140ms",
     "base": "200ms",
     "easing": "ease"
+  },
+  "components": {
+    "button-primary": {
+      "backgroundColor": "#007466",
+      "textColor": "#FFFFFF",
+      "rounded": "7px",
+      "height": "36px",
+      "padding": "0 12px",
+      "typography": {
+        "fontSize": "13px",
+        "lineHeight": "20px",
+        "fontWeight": 600
+      }
+    },
+    "button-danger": {
+      "backgroundColor": "#AE321F",
+      "textColor": "#FFFFFF",
+      "rounded": "7px",
+      "height": "36px",
+      "padding": "0 12px",
+      "typography": {
+        "fontSize": "13px",
+        "lineHeight": "20px",
+        "fontWeight": 600
+      }
+    },
+    "input": {
+      "backgroundColor": "#FFFFFF",
+      "textColor": "#192E44",
+      "rounded": "7px",
+      "height": "36px",
+      "padding": "0 12px",
+      "typography": {
+        "fontSize": "13px",
+        "lineHeight": "20px",
+        "fontWeight": 400
+      }
+    },
+    "card": {
+      "backgroundColor": "#FFFFFF",
+      "textColor": "#192E44",
+      "rounded": "12px",
+      "padding": "20px"
+    },
+    "tag-success": {
+      "backgroundColor": "#E4F6EF",
+      "textColor": "#076F60",
+      "rounded": "5px",
+      "typography": {
+        "fontSize": "12px",
+        "lineHeight": "20px",
+        "fontWeight": 600
+      }
+    },
+    "tag-warning": {
+      "backgroundColor": "#FFF0E5",
+      "textColor": "#AC4416",
+      "rounded": "5px",
+      "typography": {
+        "fontSize": "12px",
+        "lineHeight": "20px",
+        "fontWeight": 600
+      }
+    },
+    "tag-danger": {
+      "backgroundColor": "#FDEDEA",
+      "textColor": "#AE321F",
+      "rounded": "5px",
+      "typography": {
+        "fontSize": "12px",
+        "lineHeight": "20px",
+        "fontWeight": 600
+      }
+    }
   }
 } as const;

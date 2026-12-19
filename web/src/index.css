@@ -9,8 +9,16 @@ body,
 
 body {
   font-family: var(--wm-font-sans);
+  color: var(--wm-color-text);
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
+
+/* 1.1.0 起照 PM-OA 项目模板（属主 2026-12-19）：键盘焦点统一是 3px 蓝色实线框（focus），按钮框向里收；
+   状态标签 12px 加粗（caption-strong）。antd 的样式是运行时插进来的，排在本文件后面，这里多带一层 body 压过它 */
+:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
+body .ant-btn:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: -3px; }
+body .ant-tag { font-weight: var(--wm-font-weight-caption-strong); }
 
 .wm-num {
   font-variant-numeric: tabular-nums;
@@ -99,7 +107,7 @@ body {
   color: var(--wm-color-text);
   background: var(--wm-color-surface);
 }
-.wm-input:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: 1px; }
+.wm-input:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 1px; }
 
 /* 驾驶舱拖拽占位 */
 .react-grid-item.react-grid-placeholder {
@@ -185,7 +193,7 @@ body {
 
 .wm-panel-act-btn:focus-visible,
 .wm-panel-actions a:focus-visible {
-  outline: 2px solid var(--wm-color-primary);
+  outline: 3px solid var(--wm-color-focus);
   outline-offset: 2px;
   border-radius: var(--wm-radius-sm);
 }
@@ -420,7 +428,7 @@ body {
 .wm-rp-stances { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: var(--wm-space-2); }
 .wm-rp-stance { text-align: left; font: inherit; color: inherit; border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); padding: var(--wm-space-2) var(--wm-space-3); background: var(--wm-color-surface); cursor: pointer; display: flex; flex-direction: column; gap: var(--wm-space-1); }
 .wm-rp-stance:hover { border-color: var(--wm-color-text-secondary); }
-.wm-rp-stance:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: 1px; }
+.wm-rp-stance:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 1px; }
 .wm-rp-stance-name { display: flex; align-items: center; gap: var(--wm-space-1); font-weight: var(--wm-font-weight-subtitle); }
 .wm-rp-stance-desc { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
 .wm-rp-stance[aria-checked="true"] { border-color: var(--wm-color-text-secondary); background: var(--wm-color-page); }
@@ -550,7 +558,7 @@ body {
 }
 .wm-dash-clickable { cursor: pointer; transition: box-shadow var(--wm-motion-fast) var(--wm-motion-easing); }
 .wm-dash-clickable:hover { box-shadow: var(--wm-shadow-2); }
-.wm-dash-clickable:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: 2px; }
+.wm-dash-clickable:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
 .wm-dash-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--wm-space-2); min-width: 0; }
 .wm-dash-card-title {
   margin: 0;
@@ -705,7 +713,7 @@ body { background: var(--wm-color-page); }
 }
 .wm-mkt-tab:not(.on):hover { background: var(--wm-color-page); }
 .wm-mkt-tab.on { background: var(--wm-color-text); color: var(--wm-color-surface); font-weight: var(--wm-font-weight-body-strong); }
-.wm-mkt-tab:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: 2px; }
+.wm-mkt-tab:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
 .wm-mkt-alert { margin-bottom: var(--wm-space-3); }
 .wm-mkt-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--wm-space-3); }
 .wm-mkt-card {
@@ -714,7 +722,7 @@ body { background: var(--wm-color-page); }
   transition: border-color var(--wm-motion-base), box-shadow var(--wm-motion-base), transform var(--wm-motion-base) var(--wm-motion-easing);
 }
 .wm-mkt-card:hover { color: var(--wm-color-text); border-color: var(--wm-color-border-strong); box-shadow: var(--wm-shadow-2); transform: translateY(-1px); }
-.wm-mkt-card:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: 2px; }
+.wm-mkt-card:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
 .wm-mkt-card-head { display: flex; align-items: center; gap: var(--wm-space-3); min-width: 0; }
 .wm-mkt-ic { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: var(--wm-radius-lg); background: var(--wm-color-page); font-size: var(--wm-font-size-title); }
 .wm-mkt-ic-initial { background: var(--wm-color-primary-subtle); color: var(--wm-color-primary); font-size: var(--wm-font-size-subtitle); font-weight: var(--wm-font-weight-body-strong); }
@@ -748,7 +756,7 @@ body { background: var(--wm-color-page); }
 }
 .wm-acc-tab:not(.on):hover { background: var(--wm-color-page); }
 .wm-acc-tab.on { background: var(--wm-color-text); color: var(--wm-color-surface); font-weight: var(--wm-font-weight-body-strong); }
-.wm-acc-tab:focus-visible, .wm-acc-role:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: 2px; }
+.wm-acc-tab:focus-visible, .wm-acc-role:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
 .wm-acc-intro { margin: 0 0 var(--wm-space-4); color: var(--wm-color-text-secondary); }
 .wm-acc-alert { margin-bottom: var(--wm-space-3); }
 .wm-acc-sec { display: flex; align-items: baseline; gap: var(--wm-space-2); margin: var(--wm-space-6) 0 var(--wm-space-3); }
@@ -839,7 +847,7 @@ body { background: var(--wm-color-page); }
 .wm-cell-past { background: var(--wm-color-page); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
 .wm-cell-current { background: var(--wm-color-primary-subtle); color: var(--wm-color-primary); font-weight: var(--wm-font-weight-body-strong); }
 .wm-cell-pending { box-shadow: inset 0 0 0 2px var(--wm-color-danger); }
-.wm-cell-on { outline: 2px solid var(--wm-color-primary); outline-offset: -2px; }
+.wm-cell-on { outline: 3px solid var(--wm-color-focus); outline-offset: -2px; }
 .wm-cell-none { color: var(--wm-color-text-disabled); }
 .wm-cell-done { display: inline-flex; gap: var(--wm-space-1); align-items: center; }
 .wm-cell-badge {
@@ -849,7 +857,7 @@ body { background: var(--wm-color-page); }
 .wm-sec-h { display: flex; align-items: center; gap: var(--wm-space-2); margin: var(--wm-space-8) 0 var(--wm-space-3); }
 .wm-link-btn { padding: 0; border: 0; background: transparent; color: var(--wm-color-primary); font: inherit; cursor: pointer; }
 .wm-link-btn:hover { text-decoration: underline; }
-.wm-link-btn:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: 2px; border-radius: var(--wm-radius-sm); }
+.wm-link-btn:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; border-radius: var(--wm-radius-sm); }
 .wm-sec-h h3 { margin: 0; font-size: var(--wm-font-size-subtitle); }
 .wm-sec-n { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); padding: 0 6px; border-radius: var(--wm-radius-full); background: var(--wm-color-page); }
 .wm-sec-more { margin-left: auto; font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
@@ -966,7 +974,7 @@ body { background: var(--wm-color-page); }
 .wm-bb-cell { display: inline-flex; align-items: center; gap: var(--wm-space-1); min-width: 0; border-radius: var(--wm-radius-sm); }
 .wm-bb-cell-editable { cursor: text; }
 .wm-bb-cell-editable:hover, .wm-bb-cell-editable:focus-visible { background: var(--wm-color-primary-subtle); }
-.wm-bb-cell-editable:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: -1px; }
+.wm-bb-cell-editable:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: -1px; }
 .wm-bb-cell-on { display: flex; width: 100%; }
 .wm-bb-cell-saved { background: var(--wm-color-success-bg); }
 .wm-bb-cell-failed { background: var(--wm-color-danger-bg); }
@@ -1003,7 +1011,7 @@ body { background: var(--wm-color-page); }
 .wm-rec-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-3); margin-top: auto; }
 .wm-rec-toggle { border: none; background: none; padding: 0; color: var(--wm-color-primary); cursor: pointer; font-size: var(--wm-font-size-caption); }
 .wm-rec-link { color: var(--wm-color-primary); font-size: var(--wm-font-size-caption); }
-.wm-rec-toggle:focus-visible, .wm-rec-link:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: 2px; border-radius: var(--wm-radius-sm); }
+.wm-rec-toggle:focus-visible, .wm-rec-link:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; border-radius: var(--wm-radius-sm); }
 .wm-rec-link-invalid { color: var(--wm-color-text-disabled); font-size: var(--wm-font-size-caption); }
 /* 图片列（docs/image-step1.md 用例 9）：表格 48px 见方、记录卡 160px 高占满宽，裁切不变形；取不到时虚线占位 */
 .wm-img { object-fit: cover; border-radius: var(--wm-radius-sm); background: var(--wm-color-surface); cursor: zoom-in; }
@@ -1055,7 +1063,7 @@ body { background: var(--wm-color-page); }
 .wm-view-row[role=tablist] { flex-wrap: wrap; }
 button.wm-view { font: inherit; cursor: pointer; transition: color var(--wm-motion-fast) var(--wm-motion-easing), border-color var(--wm-motion-fast) var(--wm-motion-easing), background var(--wm-motion-fast) var(--wm-motion-easing); }
 button.wm-view:not(.on):hover { color: var(--wm-color-primary); border-color: var(--wm-color-primary); }
-button.wm-view:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: 2px; }
+button.wm-view:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
 .wm-view i { font-style: normal; font-size: var(--wm-font-size-caption); font-variant-numeric: tabular-nums; }
 /* 页签上「等你拍板」的红数：和驾驶舱页签、侧栏角标同一种红点 */
 .wm-view-decide { min-width: 16px; padding: 0 4px; border-radius: var(--wm-radius-full); background: var(--wm-color-danger); color: var(--wm-color-on-primary); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body-strong); line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
@@ -1082,7 +1090,7 @@ button.wm-view:focus-visible { outline: 2px solid var(--wm-color-primary); outli
 .wm-ck-split.v { cursor: col-resize; }
 .wm-ck-split.h { cursor: row-resize; }
 .wm-ck-split:hover, .wm-ck-split:focus-visible { background: var(--wm-color-primary-subtle); border-radius: var(--wm-radius-sm); }
-.wm-ck-split:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: -1px; }
+.wm-ck-split:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: -1px; }
 /* 放大：只留放大的那一块，占满 */
 .wm-ck-grid.max { display: block; }
 .wm-ck-grid.max .wm-ck-pane:not(.maxed), .wm-ck-grid.max .wm-ck-split { display: none; }
@@ -1103,7 +1111,7 @@ button.wm-view:focus-visible { outline: 2px solid var(--wm-color-primary); outli
 /* 驾驶舱左栏：全景同一张卡，一张接一张；挂着事项的卡下面一个「看办理过程」，点中的那张描边 */
 .wm-ck-cards { display: flex; flex-direction: column; gap: var(--wm-space-2); padding: var(--wm-space-2); }
 .wm-ck-card { display: flex; flex-direction: column; border-radius: var(--wm-radius-lg); }
-.wm-ck-card.on { outline: 2px solid var(--wm-color-primary); outline-offset: 1px; }
+.wm-ck-card.on { outline: 3px solid var(--wm-color-focus); outline-offset: 1px; }
 .wm-ck-card-pick { align-self: flex-end; }
 .wm-ck-process-h { margin-bottom: var(--wm-space-3); }
 /* 驾驶舱「AI 员工」：一行一个成员——首字头像、名字和团队、手上在办几件 */

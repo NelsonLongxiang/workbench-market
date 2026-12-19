@@ -14,7 +14,7 @@
   transition: color var(--wm-motion-fast) var(--wm-motion-easing), background var(--wm-motion-fast) var(--wm-motion-easing);
 }
 .wm-mkt-detail:hover { color: var(--wm-color-primary); background: var(--wm-color-primary-subtle); text-decoration: underline; }
-.wm-mkt-detail:focus-visible { outline: 2px solid var(--wm-color-primary); outline-offset: 2px; }
+.wm-mkt-detail:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
 
 /* 详情页 */
 .wm-wbd-head { display: flex; align-items: center; gap: var(--wm-space-4); }

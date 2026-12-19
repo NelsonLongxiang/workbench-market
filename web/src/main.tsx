@@ -37,8 +37,20 @@ if (framedByMarket(window as unknown as Parameters<typeof framedByMarket>[0])) {
             // #315：取值来自 DESIGN.md（经 scripts/gen-design-tokens.mjs 生成），这里只做 antd 名字映射
             // 状态色三档（DESIGN.md「状态色分三档」）：主值（图标、边、实心按钮底）/ *-text（写字）/ *-bg（浅底）。
             // 原来漏了 warning，提醒黄落在 antd 默认的 #faad14 上；三档都映射过去，antd 自己推的浅底不用
+            // 1.1.0 起取值跟 PM-OA 项目模板（属主 2026-12-19「整体风格和样式都需要跟模版保持一致」）：青绿主色、悬停加深，
+            // 按钮与输入框 36 高、圆角 7，卡片与弹窗圆角 12，按钮 13px 加粗、无阴影；链接跟主色走（antd 默认链接色取 info，info 现在是待复核的蓝）
             token: {
               colorPrimary: T.colors.primary,
+              colorPrimaryHover: T.colors['primary-hover'],
+              colorPrimaryActive: T.colors['primary-hover'],
+              colorLink: T.colors.primary,
+              colorLinkHover: T.colors['primary-hover'],
+              colorLinkActive: T.colors['primary-hover'],
+              colorText: T.colors.text,
+              colorBorder: T.colors['border-strong'],
+              colorBorderSecondary: T.colors.border,
+              colorBgLayout: T.colors.page,
+              colorBgContainer: T.colors.surface,
               colorSuccess: T.colors.success,
               colorSuccessText: T.colors['success-text'],
               colorSuccessBg: T.colors['success-bg'],
@@ -52,12 +64,18 @@ if (framedByMarket(window as unknown as Parameters<typeof framedByMarket>[0])) {
               colorInfoBg: T.colors['info-bg'],
               colorTextSecondary: T.colors['text-secondary'],
               borderRadius: parseInt(T.rounded.md, 10),
+              borderRadiusSM: parseInt(T.rounded.sm, 10),
+              borderRadiusLG: parseInt(T.rounded.lg, 10),
+              controlHeight: parseInt(T.components['button-primary'].height, 10),
               fontFamily: T.typography['family-sans'],
+              fontSize: parseInt(T.typography.body.fontSize, 10),
             },
             components: {
               // 状态标签（tag-success / tag-warning / tag-danger）：antd 的标签拿主值写字，琥珀色写字对比度不够（DESIGN.md：warning 不写字）；
               // 标签里改用 *-text 写字，底色照上面的 *-bg
               Tag: { colorSuccess: T.colors['success-text'], colorWarning: T.colors['warning-text'], colorError: T.colors['danger-text'] },
+              // 按钮照模板：13px 加粗、不带投影
+              Button: { contentFontSize: parseInt(T.typography.control.fontSize, 10), fontWeight: T.typography.control.fontWeight, primaryShadow: 'none', defaultShadow: 'none', dangerShadow: 'none' },
             },
           }}
         >

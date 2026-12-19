@@ -35,6 +35,8 @@ export function loadTokens(root = ROOT) {
     rounded: group('rounded'),
     elevation: group('elevation'),
     motion: group('motion'),
+    // 组件规格（按钮、输入框的高度等，antd 主题要用）：每项是一组属性，属性值里的引用照样解析
+    components: Object.fromEntries(Object.entries(meta.components ?? {}).map(([k, v]) => [k, v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([kk, vv]) => [kk, resolve(vv)])) : resolve(v)])),
   };
 }
 
