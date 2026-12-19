@@ -20,7 +20,7 @@
  *   node scripts/app-file-stale-timer-test.mjs
  */
 import { createRequire } from 'node:module';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -85,6 +85,9 @@ try {
   check(marked(), '这一轮真的标了：两份文件都标上了', sinceOf());
   check(errors.length === 0, '正常一轮没有报错', errors);
   check(results.some((r) => r.marked === 2 && r.uncovered_sources.length === 3 && r.skipped_reason === null), '每日任务输出打标结果和未覆盖来源', results);
+  const reportsDir = join(TMP, 'reports', 'app-file-stale');
+  const reports = readdirSync(reportsDir).filter((name) => name.endsWith('.json'));
+  check(reports.length === 1 && JSON.parse(readFileSync(join(reportsDir, reports[0]), 'utf8')).count === 2, '定时任务实际生成一份周清单');
 
   // --- 2. run() 抛错：进程不退、错误被记下、之后的轮次照样排上 ---
   unmark();
@@ -126,7 +129,7 @@ try {
   // --- 5c. 阈值不是正整数：拒绝装插件并点名变量（Cordis 把传入的配置当环境变量表读） ---
   const tried = await new Context().plugin(Fast, { WM_APP_FILES_STALE_DAYS: '0' }).then((f) => ({ started: !!f }), (e) => ({ rejected: String(e?.message ?? e) }));
   check('rejected' in tried && /WM_APP_FILES_STALE_DAYS/.test(tried.rejected ?? ''), "阈值填 '0'：拒绝装插件并点名 WM_APP_FILES_STALE_DAYS", tried);
-  const tried2 = await new Context().plugin(Fast, { WM_APP_FILES_STALE_DAYS: '30' }).then((f) => ({ started: !!f, days: f ? undefined : null }), (e) => ({ rejected: String(e?.message ?? e) }));
+  const tried2 = await new Context().plugin(Fast, { WM_APP_FILES_STALE_DAYS: '30' }).then(async (f) => { await f.dispose(); return { started: !!f }; }, (e) => ({ rejected: String(e?.message ?? e) }));
   check('started' in tried2, "阈值填 '30'：装得上", tried2);
 } catch (e) {
   check(false, '这一节跑完', (e && e.stack) || String(e));

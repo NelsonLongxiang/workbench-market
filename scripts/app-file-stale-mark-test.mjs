@@ -16,7 +16,7 @@
 import { freePort } from './lib/free-port.mjs';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { startFakeGithub, ghPublish } from './github-fixture.mjs';
@@ -149,6 +149,17 @@ console.log('一、每日任务的规则（隔离库，时间由测试给）');
     ok('h（软删）不标', since(h) === '', since(h));
     ok('标记只写 stale_since：a 的最后下载时间仍是空', db.prepare('SELECT last_download_at, download_count FROM app_files WHERE id = ?').get(a).last_download_at === '' && Number(db.prepare('SELECT download_count FROM app_files WHERE id = ?').get(a).download_count) === 0);
     ok('标记不动文件行数、不碰软删标记', Number(db.prepare('SELECT COUNT(*) AS n FROM app_files').get().n) === 8 && db.prepare('SELECT deleted_at FROM app_files WHERE id = ?').get(h).deleted_at === sqlUtc(at));
+
+    const reporter = svcOf(90);
+    const reportPath = reporter.writeWeeklyReport(at, r1);
+    const report = JSON.parse(readFileSync(reportPath, 'utf8'));
+    ok('每周清单：当前已标记文件及属主核对字段齐全', report.week_start_utc === '2026-06-01' && report.count === 3 && J(report.items.map((x) => x.id)) === J([a, b, f]) && report.items.every((x) => ['app_slug', 'original_name', 'size', 'last_download_at', 'created_by', 'stale_since'].every((k) => k in x) && !('storage_path' in x)));
+    ok('同一周重启或再次巡检，不重复生成清单', svcOf(90).writeWeeklyReport(at + DAY, r1) === null);
+    db.prepare('UPDATE app_files SET stale_since = ?, last_download_at = ? WHERE id = ?').run('', iso(at), a);
+    const nextReport = JSON.parse(readFileSync(reporter.writeWeeklyReport(at + 7 * DAY, r1), 'utf8'));
+    ok('下周清单：重新下载的文件已移出，历史清单保持', nextReport.week_start_utc === '2026-06-08' && J(nextReport.items.map((x) => x.id)) === J([b, f]) && J(JSON.parse(readFileSync(reportPath, 'utf8'))) === J(report));
+    ok('巡检失败不生成周清单', reporter.writeWeeklyReport(at + 14 * DAY, { ...r1, skipped_reason: 'reference_lookup_failed' }) === null);
+    db.prepare('UPDATE app_files SET stale_since = ?, last_download_at = ? WHERE id = ?').run(iso(at), '', a);
 
     // 再跑一轮（同一时刻）：已标的不重复、时刻不改
     const r2 = svcOf(90).run(at);

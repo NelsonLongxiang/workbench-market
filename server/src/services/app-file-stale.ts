@@ -13,8 +13,11 @@
  *   查引用时只要出一处错，这一轮整体不标并把原因报出来：带着不完整的引用结果往下标，就可能误标正在用的文件。
  */
 import { Service, type Context } from '@deepseek-ai/cordis';
+import { randomUUID } from 'node:crypto';
+import { existsSync, linkSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { defineConfig, str } from '../config.ts';
-import { db } from '../db.ts';
+import { dataDir, db } from '../db.ts';
 
 export const Config = defineConfig((env) => {
   const raw = str(env.WM_APP_FILES_STALE_DAYS);
@@ -45,7 +48,9 @@ export type StaleMarkResult = {
   skipped_reason: string | null;
 };
 
-const isIso = (s: string) => !Number.isNaN(Date.parse(s));
+// SQLite datetime('now') 是 UTC，不带时区后缀。显式解释为 UTC，避免部署机时区改变阈值。
+const parseTime = (s: string) => Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s) ? s.replace(' ', 'T') + 'Z' : s);
+const isIso = (s: string) => !Number.isNaN(parseTime(s));
 
 export class AppFileStaleService extends Service {
   static Config = Config;
@@ -69,7 +74,10 @@ export class AppFileStaleService extends Service {
           // run 是同步的：没有 .catch / .finally 可用。出错不能让它冒出定时器回调（那是未捕获异常，会让进程退出），
           // 所以这里接住、记下来；不管成不成，都排下一天。
           try {
-            console.log(JSON.stringify({ source: 'app-file-stale', at: new Date().toISOString(), ...this.run() }));
+            const at = Date.now();
+            const result = this.run(at);
+            console.log(JSON.stringify({ source: 'app-file-stale', at: new Date(at).toISOString(), ...result }));
+            if (!result.skipped_reason) this.writeWeeklyReport(at, result);
           } catch (e) {
             console.error(`[app-file-stale] 标记出错（下一天再试）：${(e as Error)?.message ?? e}`);
           } finally {
@@ -111,16 +119,45 @@ export class AppFileStaleService extends Service {
     const now = new Date(at).toISOString();
     const due: number[] = [];
     for (const f of candidates) {
-      const last = f.last_download_at && isIso(f.last_download_at) ? Date.parse(f.last_download_at) : -Infinity;
-      const created = isIso(f.created_at) ? Date.parse(f.created_at) : -Infinity;
+      const last = f.last_download_at ? parseTime(f.last_download_at) : -Infinity;
+      const created = parseTime(f.created_at);
+      if (Number.isNaN(last) || (last === -Infinity && Number.isNaN(created))) continue;
       // 没下载过的从「起算日」算，但文件比起算日晚就是从上传那天算；下载过的只看最后下载时间
-      const since = last === -Infinity ? Math.max(Date.parse(out.epoch), created) : last;
+      const since = last === -Infinity ? Math.max(parseTime(out.epoch), created) : last;
       if (since >= cutoff) continue;
       if (referenced.has(Number(f.id))) { out.skipped_referenced++; continue; }
       due.push(Number(f.id));
     }
     for (const id of due) if (Number(mark.run(now, id).changes) > 0) out.marked++;
     return out;
+  }
+
+  /** 每个 UTC 自然周的首次成功巡检后冻结一份清单，部署机属主可从私有数据目录取阅。 */
+  writeWeeklyReport(at: number, result: StaleMarkResult): string | null {
+    if (result.skipped_reason) return null;
+    const monday = new Date(at);
+    monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+    const week = monday.toISOString().slice(0, 10);
+    const dir = join(dataDir, 'reports', 'app-file-stale');
+    const file = join(dir, `${week}.json`);
+    if (existsSync(file)) return null;
+    const referenced = this.referencedFileIds();
+    const items = (db.prepare(`SELECT app_slug, id, original_name, size, last_download_at, created_by, stale_since
+      FROM app_files WHERE deleted_at = '' AND stale_since <> '' ORDER BY app_slug, id`).all() as { id: number }[])
+      .filter((row) => !referenced.has(row.id));
+    const report = { week_start_utc: week, generated_at: new Date(at).toISOString(), stale_days: result.stale_days,
+      uncovered_sources: result.uncovered_sources, count: items.length, items };
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const temporary = join(dir, `.${week}.${randomUUID()}.tmp`);
+    try {
+      writeFileSync(temporary, JSON.stringify(report, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+      try { linkSync(temporary, file); }
+      catch (e) { if ((e as NodeJS.ErrnoException).code === 'EEXIST') return null; throw e; }
+      console.log(JSON.stringify({ source: 'app-file-stale-weekly', week_start_utc: week, count: items.length }));
+      return file;
+    } finally {
+      if (existsSync(temporary)) unlinkSync(temporary);
+    }
   }
 
   /** 台数据行里引用的文件 id（契约的 file_ids 字段）。软删的行不算引用。 */
