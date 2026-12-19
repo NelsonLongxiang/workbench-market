@@ -236,6 +236,8 @@ export default function Types() {
         rowKey="id"
         search={false}
         columns={columns}
+        // 窄屏放不下几列定宽列：表格在自己的容器里横向滚动，不把整页撑宽（#1588）
+        scroll={{ x: 'max-content' }}
         request={async () => {
           const data = await api.listTypes();
           return { data, success: true };

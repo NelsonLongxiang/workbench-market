@@ -574,12 +574,12 @@ export default function McpGateways() {
             key: 'sessions', label: '会话与审计',
             children: (
               <>
-                <ProTable<McpSession> rowKey="id" size="middle" columns={sessCols} dataSource={sessions} loading={loading} search={false} options={false} toolBarRender={false}
+                <ProTable<McpSession> rowKey="id" size="middle" columns={sessCols} dataSource={sessions} loading={loading} search={false} options={false} toolBarRender={false} scroll={{ x: 'max-content' }}
                   rowClassName={(s) => (sessionNeedsAttention(s) ? 'wm-row-attention' : '')}
                   pagination={{ pageSize: 20, hideOnSinglePage: true }}
                   locale={{ emptyText: <Empty description={active ? "无会话——创建首个会话" : "需要管理员：输入口令，或用有管理员授予的站内账号登录"} /> }} />
                 <Typography.Title level={5} className="wm-mt-6">审计（最近 100 条）</Typography.Title>
-                <ProTable<McpCall> rowKey="id" size="middle" columns={callCols} dataSource={calls} loading={callsLoading} search={false} options={false} toolBarRender={false} pagination={{ pageSize: 20, hideOnSinglePage: true }} />
+                <ProTable<McpCall> rowKey="id" size="middle" columns={callCols} dataSource={calls} loading={callsLoading} search={false} options={false} toolBarRender={false} scroll={{ x: 'max-content' }} pagination={{ pageSize: 20, hideOnSinglePage: true }} />
               </>
             ),
           },
@@ -598,7 +598,7 @@ export default function McpGateways() {
                   <Select<ReqStatus> value={reqStatus} onChange={(v) => { setReqStatus(v); reqStatusRef.current = v; loadRequests(v); }} className="wm-w-140"
                     options={[{ value: 'pending', label: '待批' }, { value: 'approved', label: '已批准' }, { value: 'rejected', label: '已驳回' }, { value: 'all', label: '全部' }]} />
                 </Space>
-                <ProTable<AccessRequest> rowKey="id" size="middle" columns={reqCols} dataSource={requests} loading={reqLoading} search={false} options={false} toolBarRender={false}
+                <ProTable<AccessRequest> rowKey="id" size="middle" columns={reqCols} dataSource={requests} loading={reqLoading} search={false} options={false} toolBarRender={false} scroll={{ x: 'max-content' }}
                   pagination={{ pageSize: 20, hideOnSinglePage: true }}
                   locale={{ emptyText: <Empty data-testid="mcp-requests-empty" description={reqStatus === 'pending'
                     ? <>这里没有待批的会话工具申请。台的工具授权在<Link to="/attention">「等你拍板」</Link>里批，要用有管理层授予的账号。</>

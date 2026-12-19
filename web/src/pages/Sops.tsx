@@ -264,6 +264,8 @@ export default function Sops() {
         loading={loading}
         search={false}
         pagination={false}
+        // 列宽合计比主区宽（桌面约 990px）：表格在自己的容器里横向滚动，状态、操作两列固定（按模板三档视口查出的溢出，#1588）
+        scroll={{ x: 'max-content' }}
         locale={{ emptyText: <Empty description="还没有 SOP——把 sop.yaml 合进 GitHub 仓库 main，再由管理员 POST /api/apps/<slug>/sync（带 source_repo、kind=sop）登记第一个" /> }}
         options={{ reload: reload, density: false, setting: false }}
         headerTitle="全部 SOP"
