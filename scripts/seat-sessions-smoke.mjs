@@ -42,6 +42,9 @@ let pollState = 'waiting';
 let duplicate = false;
 let noSession = false;
 let refuse = false;
+// #1107 先叫醒再说：席位正忙（trigger 回 409 busy）、旧节点不认 trigger（400 mode）
+let seatBusy = false;
+let oldNode = false;
 let drop = false;
 let wrongCard = false;
 let cardRequests = 0;
@@ -96,6 +99,11 @@ const peer = createServer(async (req, res) => {
     if (drop) { req.socket.destroy(); return; }
     if (body.request_id === assignmentRequest && body.text === assignmentMessage) {
       assignmentExchange = [{ i: 1, role: 'user', text: body.text }, { i: 2, role: 'assistant', text: assignmentReply }];
+    }
+    if (body.mode === 'trigger') {
+      if (seatBusy) return json(res, 409, { ok: false, code: 'busy', error: 'trigger requires an idle session' });
+      if (oldNode) return json(res, 400, { ok: false, code: 'mode', error: "mode must be 'steer' or 'queue'" });
+      return json(res, 200, { mode: 'trigger', delivered: 'steered', woken: true, secret: token });
     }
     return json(res, 200, { mode: body.mode, delivered: body.mode === 'steer' ? 'steered' : 'queued', secret: token });
   }
@@ -460,11 +468,24 @@ try {
       const a = await write('steer');
       const b = await write('queue', SESSIONS.beta);
       const c = await write('stop');
-      assert.deepEqual(a.json, { ok: true, delivered: 'steered', replayed: false });
-      assert.deepEqual(b.json, { ok: true, delivered: 'queued', replayed: false });
+      // 席位空闲：先 trigger 叫醒并送进去（同一个请求号，只发一次），本人选的 steer / queue 照样回对应的 delivered
+      assert.deepEqual(a.json, { ok: true, delivered: 'steered', woken: true, replayed: false });
+      assert.deepEqual(b.json, { ok: true, delivered: 'queued', woken: true, replayed: false });
       assert.deepEqual(c.json, { ok: true, stopped: true, replayed: false });
       const writes = requests.slice(before).filter(x => x.method === 'POST');
       assert.deepEqual(writes.map(x => [x.body.id, x.body.request_id]), [[session,'fixture-steer'],[session,'fixture-queue'],[session,'fixture-stop']]);
+      assert.deepEqual(writes.map(x => x.body.mode ?? null), ['trigger', 'trigger', null]);
+    });
+    await check('busy seat or old node: trigger is refused, then the chosen mode is sent once with the same request ID', async () => {
+      for (const [flag, set] of [['busy', () => { seatBusy = true; }], ['old node', () => { oldNode = true; }]]) {
+        set();
+        const before = requests.length;
+        const response = await write('queue');
+        seatBusy = false; oldNode = false;
+        assert.deepEqual(response.json, { ok: true, delivered: 'queued', woken: false, replayed: false }, flag);
+        const posts = requests.slice(before).filter(x => x.method === 'POST' && x.path === '/__dsh_a2a/user/session/prompt');
+        assert.deepEqual(posts.map(x => [x.body.mode, x.body.request_id]), [['trigger', 'fixture-queue'], ['queue', 'fixture-queue']], flag);
+      }
     });
     await check('node refusal preserves its code, redacts the delegate and does not send writes', async () => {
       refuse = true;
@@ -544,7 +565,8 @@ try {
         const message = { ...key, action: 'queue', text: assignmentMessage, request_id: assignmentRequest };
         const sent = await call('POST', route, message, SESSIONS.alpha);
         assert.equal(sent.status, 200);
-        assert.deepEqual(sent.json, { ok: true, delivered: 'queued', replayed: false });
+        // 席位空闲：先叫醒再送话（#1107 12-20 现场体验：闲着的助理收不到排队的话）
+        assert.deepEqual(sent.json, { ok: true, delivered: 'queued', woken: true, replayed: false });
         const prompt = requests.slice(before).filter(row => row.path === '/__dsh_a2a/user/session/prompt');
         assert.equal(prompt.length, 1);
         assert.equal(prompt[0].body.id, session);

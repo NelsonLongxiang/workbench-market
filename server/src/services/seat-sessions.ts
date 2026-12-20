@@ -8,6 +8,12 @@ const SEAT_SESSION_SCOPE: readonly OwnerAction[] = Object.freeze([
   'session.list', 'session.read', 'session.prompt', 'session.stop',
 ]);
 const SESSION_ID = /^session-[0-9a-f][0-9a-f-]{7,63}$/i;
+/**
+ * 先叫醒再说（#1107 12-20 现场体验）：节点的 steer 只插进正在跑的那一轮，queue 只排到下一轮；席位闲着时两种都不会让它开新的一轮，
+ * 本人说的话就一直挂着。节点的 trigger 在席位空闲时把这句话送进去并叫醒它（同一个 session.prompt 权限）。
+ * 所以发话先试 trigger；节点说「正在忙」「确认不了是否空闲」或不认识 trigger（旧节点）时，退回本人选的 steer / queue，和以前一样。
+ */
+const TRIGGER_FALLBACK = new Set(['busy', 'no-idle-signal', 'mode']);
 
 type SeatOperation = { kind: 'read'; page: PageOptions }
   | { kind: 'steer' | 'queue'; text: string; requestId: string }
@@ -114,10 +120,18 @@ export class SeatSessionService extends NodeDelegateService {
       if (typeof result.stopped !== 'boolean') return audit(fail(502, 'seat_session_node_response', '节点返回了无效停止结果'));
       return audit({ ok: true, stopped: result.stopped, replayed: result.replayed === true });
     }
+    const delivered = op.kind === 'steer' ? 'steered' : 'queued';
+    // SDK 的类型只写了 steer / queue；trigger 走同一条路由、同一个 session.prompt 权限，节点按 mode 分
+    const woke = await client.prompt(id, { mode: 'trigger' as unknown as 'steer', text: op.text, requestId: op.requestId });
+    if (woke.ok) {
+      if (woke.delivered !== 'steered') return audit(fail(502, 'seat_session_node_response', '节点返回了无效操作结果'));
+      return audit({ ok: true, delivered, woken: (woke as { woken?: unknown }).woken === true, replayed: woke.replayed === true });
+    }
+    if (!TRIGGER_FALLBACK.has(String(woke.code))) return audit(nodeFailure(woke, stored.secret));
+    if (!recheck()) return audit(this.nodeChanged());
     const result = await client.prompt(id, { mode: op.kind, text: op.text, requestId: op.requestId });
     if (!result.ok) return audit(nodeFailure(result, stored.secret));
-    const delivered = op.kind === 'steer' ? 'steered' : 'queued';
     if (result.delivered !== delivered) return audit(fail(502, 'seat_session_node_response', '节点返回了无效操作结果'));
-    return audit({ ok: true, delivered, replayed: result.replayed === true });
+    return audit({ ok: true, delivered, woken: false, replayed: result.replayed === true });
   }
 }
