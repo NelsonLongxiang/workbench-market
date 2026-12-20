@@ -101,6 +101,10 @@ export async function sendSeatAction(target: SeatTarget, action: SeatAction, sig
   if (action.action === 'stop' && typeof r.body.stopped === 'boolean') {
     return { ok: true, data: r.body.stopped ? '已停止当前轮，队列保留。' : '当前没有可停止的轮次。' };
   }
+  // #1107：席位闲着时服务端先叫醒它再送话（woken），本人看到的是「它已经在处理」，不是「排上了」
+  if ((action.action === 'steer' && r.body.delivered === 'steered') || (action.action === 'queue' && r.body.delivered === 'queued')) {
+    if (r.body.woken === true) return { ok: true, data: '助理已被叫醒，正在处理这句话。' };
+  }
   if (action.action === 'steer' && r.body.delivered === 'steered') return { ok: true, data: '已发给当前轮。' };
   if (action.action === 'queue' && r.body.delivered === 'queued') return { ok: true, data: '已加入队列。' };
   return { ok: false, text: '节点未确认操作结果，请先刷新会话确认。', unavailable: true };

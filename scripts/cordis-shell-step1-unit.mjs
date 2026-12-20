@@ -1730,6 +1730,13 @@ try {
     JSON.stringify(lastBody));
   const q = await src.send('排队一句', 'queue', new AbortController().signal);
   ok('S2-ready 数据源：queue 通道同理', q.ok === true && lastBody?.action === 'queue');
+  // #1107 12-20：闲着的助理先被叫醒再送话（服务端回 woken），本人看到的是「它在处理了」
+  const realFetch2 = globalThis.fetch;
+  globalThis.fetch = async (url, init) => ({ ok: true, status: 200, json: async () => ({ ok: true, delivered: JSON.parse(String(init?.body ?? '{}')).action === 'queue' ? 'queued' : 'steered', woken: true, replayed: false }) });
+  const wq = await src.send('叫醒它', 'queue', new AbortController().signal);
+  const ws2 = await src.send('叫醒它', 'steer', new AbortController().signal);
+  globalThis.fetch = realFetch2;
+  ok('助理被叫醒时（woken）：queue、steer 都说「助理已被叫醒，正在处理这句话。」', wq.ok === true && wq.data === '助理已被叫醒，正在处理这句话。' && ws2.ok === true && ws2.data === '助理已被叫醒，正在处理这句话。', JSON.stringify([wq, ws2]));
   const st = await src.stop(new AbortController().signal);
   ok('S2-ready 数据源：stop 走服务端 session.stop 语义', st.ok === true && lastBody?.action === 'stop');
   // 12-20 现场体验：节点还没和市场接通时，本人看到的是「凭据库、配对」这种管理员的话。改成说清现状、不用本人做什么
