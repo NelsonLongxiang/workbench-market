@@ -8,7 +8,7 @@ import { SafetyCertificateOutlined } from '@ant-design/icons';
 import { getMyTeams, listBenchViews } from '../api';
 import { issuePersonalDelegation, listPersonalDelegations, revokePersonalDelegation, type SourceResult } from '../personal-delegations-api';
 import {
-  SELF_ONLY_NOTE, actionProblem, benchesLabel, candidateSeats, dayChoices, delegationRowOf, delegationsOf, draftProblem, expiryLabel,
+  SELF_ONLY_NOTE, actionProblem, benchesLabel, candidateSeats, dayChoices, delegationRowOf, delegationsOf, draftProblem, expiryLabel, rowSeatLabel,
   issueBody, limitsOf, listProblem, needsBenches, newDraft, noSeatProblem, scopesLabel, scopesOf, seatLabel, stateNote, stateTag, type CandidateSeat, type DelegationRow, type DelegationState,
 } from '../personal-delegations-view';
 
@@ -121,7 +121,7 @@ export default function PersonalDelegationsCard() {
   };
 
   const columns = [
-    { title: '助理席位', key: 'seat', render: (_: unknown, x: { row: DelegationRow }) => <span data-testid="pd-seat">{x.row.seat}{x.row.seat_id ? ' · ' + x.row.seat_id : ''}</span> },
+    { title: '助理席位', key: 'seat', render: (_: unknown, x: { row: DelegationRow }) => <span data-testid="pd-seat">{rowSeatLabel(x.row, candidates)}</span> },
     { title: '能做的事', key: 'scopes', render: (_: unknown, x: { row: DelegationRow }) => scopesLabel(x.row.scopes, scopes) },
     { title: '台', key: 'benches', render: (_: unknown, x: { row: DelegationRow }) => benchesLabel(x.row.benches, titles) || '—' },
     { title: '期限', key: 'expiry', render: (_: unknown, x: { row: DelegationRow; status: DelegationState }) => expiryLabel(x.row, x.status, now) },
@@ -134,7 +134,7 @@ export default function PersonalDelegationsCard() {
     {
       title: '', key: 'op', render: (_: unknown, x: { row: DelegationRow; status: DelegationState }) => x.status !== 'active' ? null : (
         <Button size="small" danger loading={busy === 'revoke:' + x.row.id} data-testid="pd-revoke"
-          onClick={() => revokeDialog.show({ seat: x.row.seat, revoke: () => revoke(x.row) })}>撤销</Button>),
+          onClick={() => revokeDialog.show({ seat: rowSeatLabel(x.row, candidates), revoke: () => revoke(x.row) })}>撤销</Button>),
     },
   ];
 

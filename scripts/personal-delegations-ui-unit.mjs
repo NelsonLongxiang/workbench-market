@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { PERSONAL_DELEGATIONS_PATH, issuePersonalDelegation, listPersonalDelegations, personalDelegationPath, revokePersonalDelegation } from '../web/src/personal-delegations-api.ts';
 import {
   DAY_CHOICES, DEPLOYMENT_OFF_HINT, EMPTY_NEXT_STEP, FALLBACK_LIMITS, SCOPES, SELF_ONLY_NOTE, actionProblem, needsBenches, benchesLabel, candidateSeats, dayChoices, delegationRowOf, delegationsOf,
-  draftProblem, expiryLabel, issueBody, limitsOf, listProblem, newDraft, noSeatProblem, scopesLabel, scopesOf, seatLabel, stateNote, stateOf, stateTag,
+  draftProblem, expiryLabel, issueBody, limitsOf, listProblem, newDraft, noSeatProblem, rowSeatLabel, scopesLabel, scopesOf, seatLabel, stateNote, stateOf, stateTag,
 } from '../web/src/personal-delegations-view.ts';
 
 let pass = 0, fail = 0;
@@ -122,6 +122,15 @@ const importsOf = (src) => src.split('\n').filter((l) => /^\s*(import|export)\b.
 ok('页面插件：卡片不 import shell-registry / slot-bridge（#1108 方案 A：换外壳时整页接手；只看 import 语句，注释里提到不算）', !/shell-registry|slot-bridge/.test(importsOf(card) + importsOf(view) + importsOf(apiSrc)), importsOf(card));
 ok('卡片已挂进设置页，紧挨个人令牌', settings.includes("import PersonalDelegationsCard from '../components/PersonalDelegationsCard'") && settings.indexOf('<PersonalTokensCard />') < settings.indexOf('<PersonalDelegationsCard />'));
 ok('只读 GET /api/teams/mine 取候选（不另起服务端读面）', card.includes('getMyTeams') && !/\/api\/teams[?'"]/.test(card + apiSrc));
+
+// 12-20 现场体验：委托表里助理显示成席位号，普通人认不出是谁。还在本人名下的显示「名字 · 团队」，不在了才退回席位号
+{
+  const c0 = cands[0];
+  const row = { host: c0.host, team: c0.team, seat: c0.seat, seat_id: c0.seat_id };
+  ok('委托表：还标在本人名下的助理显示名字 · 团队，不露席位号', rowSeatLabel(row, cands) === seatLabel(c0) && !rowSeatLabel(row, cands).includes(c0.seat), rowSeatLabel(row, cands));
+  ok('委托表：已不在本人名下的（撤了分配）退回席位号，不报错', rowSeatLabel({ ...row, seat_id: 'seat-gone' }, cands) === c0.seat + ' · seat-gone' && rowSeatLabel({ ...row, seat_id: '' }, []) === c0.seat);
+  ok('委托表：卡片的表格和撤销确认都用这个说法', (card.match(/rowSeatLabel\(x\.row, candidates\)/g) || []).length === 2 && !card.includes("x.row.seat_id ? ' · '"));
+}
 
 console.log('\npersonal-delegations-ui-unit: ' + pass + ' 过 / ' + fail + ' 败');
 process.exit(fail ? 1 : 0);

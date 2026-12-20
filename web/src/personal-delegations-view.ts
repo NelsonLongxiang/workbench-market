@@ -142,6 +142,12 @@ export function candidateSeats(mine: unknown): CandidateSeat[] {
 }
 /** 席位的一句话：名字 · 团队（名册句柄后缀已去掉） */
 export function seatLabel(c: CandidateSeat): string { return c.name + ' · ' + c.teamName; }
+/** 委托表里那一行的助理：还标在本人名下的说「名字 · 团队」，普通人认得出是谁；已不在名下的（撤了分配或标记）退回席位号 */
+export function rowSeatLabel(row: Pick<DelegationRow, 'host' | 'team' | 'seat' | 'seat_id'>, candidates: readonly CandidateSeat[]): string {
+  const key = row.host + '\u0000' + row.team + '\u0000' + row.seat + '\u0000' + row.seat_id;
+  const c = candidates.find((x) => x.key === key);
+  return c ? seatLabel(c) : row.seat + (row.seat_id ? ' · ' + row.seat_id : '');
+}
 
 /** 没有能签的席位时怎么说。/api/teams/mine 只在成员「是」助理时才带 assistant 字段（routes/teams.ts:296），
  *  所以「开关关着」和「开着但一个没标」在这个读面上长得一样——前端分不开，就不猜：
