@@ -51,6 +51,8 @@ const CALL_TIMEOUT_MS = 10_000;
 /** 一次试写占住这一行的时长：比命令行超时长，期间别的一方（当场试写或后台重试）不会再拿去写 */
 const WRITE_LEASE_MS = CALL_TIMEOUT_MS + 5_000;
 const PAGE_LIMIT = 500;
+/** 列表接口一页最多几条（也是不给 limit 时的条数） */
+export const LIST_LIMIT_MAX = 500;
 const MAX_PAGES = 200;
 const FULL_EVERY_MS = 24 * 3600_000;
 
@@ -423,13 +425,13 @@ export class KnowledgeService extends Service {
   }
 
   /** 分类计数和分页共用同一遍可见性过滤。游标只引用已公开的条目键。 */
-  list(actor: JudgedActor, opts: { kind?: YglKind; cursor?: string } = {}) {
+  list(actor: JudgedActor, opts: { kind?: YglKind; cursor?: string; limit?: number } = {}) {
     const can = visibility(actor);
     const projects = this.projectMap();
     const deciders = this.deciders();
     const counts = { all: 0, claim: 0, kb: 0, skill: 0, verify: 0 };
     const items: KnowledgeView[] = [];
-    const limit = 500;
+    const limit = opts.limit !== undefined && Number.isInteger(opts.limit) && opts.limit >= 1 && opts.limit <= LIST_LIMIT_MAX ? opts.limit : LIST_LIMIT_MAX;
     const preceding: string[] = [];
     let found = !opts.cursor;
     let offset = 0;

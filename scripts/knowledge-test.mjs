@@ -213,6 +213,19 @@ try {
         && show(next.json?.counts) === show(expected) && merged.length === 665 && new Set(merged.map(x => x.key)).size === 665
         && merged[0].key === publicKey(602) && merged[499].key === publicKey(437) && merged[500].key === publicKey(438),
         '分页：同秒排序稳定，全部两页不重不漏，第二页计数和第一页一致', show({ received: merged.length, offset: next.json?.offset, last: next.json?.next_cursor }));
+      const p1 = await get({ limit: '50' }), p2 = await get({ limit: '50', cursor: p1.json?.next_cursor ?? '' }), p3 = await get({ limit: '50', cursor: p2.json?.next_cursor ?? '' });
+      const p3back = await get({ limit: '50', cursor: p3.json?.previous_cursor ?? '' });
+      const keysOf = (r) => show(r.json?.items?.map((x) => x.key));
+      check(p1.status === 200 && p1.json?.items?.length === 50 && p1.json.offset === 0 && p1.json.previous_cursor === null && p1.json.next_cursor === p1.json.items.at(-1).key
+        && keysOf(p1) === show(first.json?.items?.slice(0, 50).map((x) => x.key)) && show(p1.json.counts) === show(expected)
+        && p2.json?.offset === 50 && p2.json.previous_cursor === null && keysOf(p2) === show(first.json?.items?.slice(50, 100).map((x) => x.key))
+        && p3.json?.offset === 100 && p3.json.previous_cursor === p1.json.next_cursor && keysOf(p3back) === keysOf(p2),
+        '每页条数：limit=50 一页 50 条，和不给 limit 的前 100 条同序；第三页的上一页回到第二页；计数不变', show({ p1: p1.json?.items?.length, p2: p2.json?.offset, p3: p3.json?.offset, back: p3back.json?.offset }));
+      const badLimits = await Promise.all(['0', '501', '05', '1.5', 'x', ''].map((v) => get({ limit: v })));
+      const twice = await srv.call('GET', '/api/knowledge?limit=1&limit=2', as(SESSIONS.alpha));
+      const max = await get({ limit: '500' });
+      check(badLimits.every((r) => r.status === 400 && r.json?.error === 'limit_invalid') && twice.status === 400 && twice.json?.error === 'limit_invalid' && max.json?.items?.length === 500,
+        '每页条数：0、501、前导零、小数、非数字、空串、给两次都回 400 limit_invalid；500 照收', show({ bad: badLimits.map((r) => r.status), twice: twice.status, max: max.json?.items?.length }));
       const leads = await get({ kind: 'skill' }, SESSIONS.beta);
       check(filter.status === 200 && filter.json?.items?.length === 396 && filter.json.items.every(x => x.kind === 'claim') && show(filter.json.counts) === show(expected)
         && leads.json?.counts?.skill === 1 && leads.json?.items?.length === 1,

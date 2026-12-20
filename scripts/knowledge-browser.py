@@ -40,11 +40,13 @@ ITEMS = [
 DETAIL = {'item': ITEMS[0], 'body': '## 结论\n\n最低价那家 **准时率最高**。\n\n<script>window.__xss=1</script>\n\n- 近三个月 12 批\n- 11 批准时',
           'evidence': [{'quote': '第三季度到货记录：12 批中 11 批准时。', 'note': '看的是到货单', 'stance': 'supports', 'created': '2026-11-12 08:00:00', 'source': {'title': '合成到货台账', 'url': 'https://records.example/q3'}},
                        {'quote': '有一批晚了两天。', 'note': '', 'stance': 'refutes', 'created': '2026-11-12 08:00:00', 'source': {'title': '合成异常记录', 'url': 'javascript:alert(1)'}}]}
+PAGE50 = [it(KEYS['claim'] if n == 0 else 'row%02d' % n, 'kb', '合成：第 %d 条经验，标题写得长一些看看换不换行' % (n + 1), summary='合成摘要：' + '很长的一段说明，' * 12) for n in range(50)]
 mode = {'list': 'ok', 'detail': 'ok'}
 who = {'role': 'member'}
 ME = {'member': {'authenticated': True, 'via': 'cookie', 'login': 'synthetic-alpha', 'display_name': '合成员工甲', 'principal': 'user:synthetic-alpha', 'roles': [{'id': 'member', 'name': '普通员工', 'scope': '*', 'preset': True}]},
       'management': {'authenticated': True, 'via': 'cookie', 'login': 'synthetic-boss', 'display_name': '合成管理层', 'principal': 'user:synthetic-boss', 'roles': [{'id': 'management', 'name': '管理层', 'scope': '*', 'preset': True}]}}
 asked = []
+list_queries = []
 def fake(route, body, status=200): route.fulfill(status=status, content_type='application/json', body=json.dumps(body))
 # 「项目 → 部门」对照（#729）：只给管理层看得到、改得了；员工 403。合成的项目和部门，部门标识只在下拉的值和请求里
 import time
@@ -70,6 +72,7 @@ def on_pd(route):
     return fake(route, PD)
 def on_kn(route):
     u = urlparse(route.request.url); asked.append(u.path)
+    if u.path == '/api/knowledge': list_queries.append(parse_qs(u.query))
     if u.path == '/api/knowledge/project-depts': return on_pd(route)
     if u.path == '/api/knowledge':
         m = mode['list']
@@ -85,6 +88,9 @@ def on_kn(route):
             return fake(route, {'items': [it('page2' if end else 'page1', 'kb', '后一页的记录' if end else '首页的记录')],
                                 'source': 'ok', 'counts': counts, 'offset': 500 if end else 0,
                                 'next_cursor': None if end else 'public-page-anchor', 'previous_cursor': None})
+        if m == 'page50':
+            return fake(route, {'items': PAGE50, 'source': 'ok', 'counts': {'all': 665, 'claim': 396, 'kb': 206, 'skill': 0, 'verify': 63},
+                                'offset': 0, 'next_cursor': 'public-page-anchor', 'previous_cursor': None})
         if m == 'degraded': return fake(route, {'items': ITEMS[:2], 'source': 'degraded'})
         if m == 'not_ready': return fake(route, {'items': [], 'source': 'not_ready'})
         if m == 'not_connected': return fake(route, {'items': [], 'source': 'not_connected'})
@@ -182,6 +188,22 @@ with sync_playwright() as p:
     check('换类别重置游标，仍显示所有类别总数', parse_qs(urlparse(pg.url).query) == {'k': ['claim']} and pg.locator('[data-testid=kn-tabs] .wm-tile[data-tile="经验 206"]').count() == 1)
     pg.goto(M + '/knowledge?cursor=vanished'); pg.get_by_role('button', name='回到第一页').click(); pg.locator('[data-testid=kn-list]').get_by_text('首页的记录').wait_for()
     check('失效游标提示能够回到第一页', 'cursor=' not in pg.url)
+
+    check('清单每次都按一页 50 条要（limit=50）', len(list_queries) > 0 and all(q.get('limit') == ['50'] for q in list_queries), list_queries[-3:])
+
+    print('六之二、一页 50 行不逐行量摘要')
+    mode['list'] = 'page50'
+    perf = pg.context.new_cdp_session(pg); perf.send('Performance.enable')
+    layouts = lambda: int({m['name']: m['value'] for m in perf.send('Performance.getMetrics')['metrics']}.get('LayoutCount', 0))
+    before = layouts()
+    pg.goto(M + '/knowledge'); pg.wait_for_selector('[data-testid=kn-panel] [data-testid=kn-detail]'); pg.wait_for_timeout(800)
+    after = layouts(); spent = after - before if after >= before else after
+    summaries = pg.locator('[data-testid=kn-list] [data-testid=kn-item-summary]')
+    clamp = summaries.evaluate_all("els => els.map((e) => e.classList.contains('wm-clamp-1'))")
+    check('50 行的摘要都用 CSS 截一行，清单里没有 antd 的逐行截断', len(clamp) == 50 and all(clamp) and pg.locator('[data-testid=kn-list] .ant-typography-ellipsis').count() == 0, (len(clamp), sum(clamp)))
+    check('画 50 行不逐行重排（整页重排次数 < 40）', spent < 40, spent)
+    perf.detach()
+    mode['list'] = 'ok'
 
     print('二、来源')
     mode['list'] = 'degraded'; pg.goto(M + '/knowledge'); pg.wait_for_selector('[data-testid=kn-list]')

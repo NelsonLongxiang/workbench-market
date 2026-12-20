@@ -26,6 +26,8 @@ type State = { query: string; phase: 'ok'; data: ReturnType<typeof asList> } | {
 
 /** 汇总格每类的一句提示（研究 10.2 R4）：短，一行放得下 */
 const KIND_HINT: Record<KnowledgeKind, string> = { claim: '复核过的结论', kb: '拍过板的取舍', skill: '公司的标准做法', verify: '数据规范检查' };
+/** 清单一页几条：一页只画这么多行，翻页走接口游标。一页 500 行在慢的机器上要画十几秒，右栏也跟着等 */
+const KN_PAGE_SIZE = 50;
 /** 汇总格的色调：紫色没有档位，归中性 */
 const TILE_TONE: Record<'success' | 'info' | 'purple', TileTone> = { success: 'success', info: 'info', purple: 'neutral' };
 
@@ -45,7 +47,7 @@ export default function Knowledge() {
   };
   useEffect(() => {
     let active = true;
-    void getKnowledge({ kind: tab === 'all' ? undefined : tab, cursor }).then((r) => {
+    void getKnowledge({ kind: tab === 'all' ? undefined : tab, cursor, limit: KN_PAGE_SIZE }).then((r) => {
       if (active) setResult(r.status === 200 ? { query, phase: 'ok', data: asList(r.body) } : { query, phase: 'error', status: r.status });
     });
     return () => { active = false; };
@@ -103,7 +105,7 @@ export default function Knowledge() {
           <List.Item.Meta
             title={<Space size={8} wrap>{kindTag(x.kind)}<Link to={`/knowledge/${encodeURIComponent(x.key)}`} onClick={plainClick} data-testid="kn-item-title">{x.title}</Link>{statusTag(x.status)}</Space>}
             description={<Space direction="vertical" size={2} className="wm-w-full">
-              {x.summary && <Typography.Paragraph type="secondary" ellipsis={{ rows: wide ? 1 : 2 }} className="wm-mb-0">{x.summary}</Typography.Paragraph>}
+              {x.summary && <Typography.Paragraph type="secondary" className={`wm-mb-0 ${wide ? 'wm-clamp-1' : 'wm-clamp-2'}`} data-testid="kn-item-summary">{x.summary}</Typography.Paragraph>}
               <Space size={8} wrap className="wm-caption">
                 {x.decided_by_name && <Typography.Text type="secondary" className="wm-caption" data-testid="kn-item-decider">拍板：{x.decided_by_name}</Typography.Text>}
                 {x.scope_label && <Typography.Text type="secondary" className="wm-caption" data-testid="kn-item-scope">{x.scope_label}</Typography.Text>}
