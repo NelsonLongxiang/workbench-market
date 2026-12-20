@@ -1,6 +1,7 @@
 /**
  * 经验库（/knowledge 页面的接口）：
- *   GET /api/knowledge?kind=claim|kb|skill|verify&cursor=<键>  可见条目（新的在前）和这个人的各类总数。
+ *   GET /api/knowledge?kind=claim|kb|skill|verify&cursor=<键>&limit=<1–500>  可见条目（新的在前）和这个人的各类总数；
+ *                                                  limit 是每页条数，不给就是 500。
  *   GET /api/knowledge/status                      同步状态（管理员看：上次成功、上次失败的原因、条数；不带条目内容）。
  *   GET/PUT /api/knowledge/project-depts           「项目 → 部门」对照（管理层、属主看和改；改了记一行）。
  *   GET /api/knowledge/:key                        一条的详情（正文现取）。看不到的和不存在的回同一个 404。
@@ -14,7 +15,7 @@ import { svc } from '../context.ts';
 import { originIsThisSurface } from '../surfaces.ts';
 import { actorResolver, migrateOnSight } from '../judgment-compare.ts';
 import { judge, type JudgedActor } from '../judgment.ts';
-import { KINDS, PAGE_KIND, type KnowledgeService, type YglKind } from '../services/knowledge.ts';
+import { KINDS, LIST_LIMIT_MAX, PAGE_KIND, type KnowledgeService, type YglKind } from '../services/knowledge.ts';
 import { defaultVisibility, parseRemember, recentAnswers, rememberAnswer, rememberRefusal } from '../knowledge-remember.ts';
 
 export type KnowledgeRouteDeps = {
@@ -57,8 +58,14 @@ export function registerKnowledgeRoutes(app: HttpService, deps: KnowledgeRouteDe
     if (cursor !== undefined && (typeof cursor !== 'string' || !KEY_RE.test(cursor))) {
       return void res.status(400).json({ error: 'cursor_invalid', message: '分页地址不正确' });
     }
+    // 每页条数：1–500 的整数，不给就是 500。页面一次只画一页，画 500 行在慢的机器上要卡很久。
+    const rawLimit = req.query.limit;
+    if (rawLimit !== undefined && (typeof rawLimit !== 'string' || !/^[1-9][0-9]{0,2}$/.test(rawLimit) || Number(rawLimit) > LIST_LIMIT_MAX)) {
+      return void res.status(400).json({ error: 'limit_invalid', message: '每页条数只能是 1 到 ' + LIST_LIMIT_MAX + ' 的整数' });
+    }
+    const limit = rawLimit === undefined ? undefined : Number(rawLimit);
     let page;
-    try { page = knowledge().list(actor, { kind, cursor }); } catch { return void res.status(503).json(JUDGMENT_DOWN); }
+    try { page = knowledge().list(actor, { kind, cursor, limit }); } catch { return void res.status(503).json(JUDGMENT_DOWN); }
     // 已删、看不到或不属本类别的游标用相同应答。
     if (!page) return void res.status(409).json({ error: 'cursor_expired', message: '分页已更新，请回到第一页' });
     const { items, ...pagination } = page;
