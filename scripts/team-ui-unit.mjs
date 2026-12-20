@@ -320,7 +320,8 @@ ok('分配被拒：服务端的说法原样给（409 已分给别人、422 不�
     react: { useState: (i) => [typeof i === 'function' ? i() : i, () => {}], useEffect() {}, useMemo: (fn) => fn(), useCallback: (fn) => fn },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'react-router-dom': { Link: 'Link' },
-    antd: { ...Object.fromEntries(['Alert', 'Button', 'Empty', 'Input', 'Modal', 'Select', 'Skeleton', 'Tag', 'Tooltip'].map((n) => [n, n])), App: { useApp: () => ({ message: { open: (o) => said.push(o.content) } }) } },
+    antd: { ...Object.fromEntries(['Alert', 'Button', 'Dropdown', 'Empty', 'Input', 'Modal', 'Select', 'Skeleton', 'Tag', 'Tooltip'].map((n) => [n, n])), App: { useApp: () => ({ message: { open: (o) => said.push(o.content) } }) } },
+    '@ant-design/icons': { DownOutlined: 'DownOutlined' },
     '../../components/WmPage': { default: 'WmPage' }, '../../components/RelTime': { default: 'RelTime' }, './SeatSessionDrawer': { default: 'SeatSessionDrawer' }, './DshConversationDrawer': { default: 'DshConversationDrawer', dshConversationOn: () => false },
     '../../api': new Proxy({}, { get: (_t, k) => k === 'setTeamSeatAssistant' ? async (...a) => { posted.push(a); return { status: 200, body: { ok: true, changed: true } }; } : () => { throw Error('HTTP is outside this fixture'); } }),
     '../../seat-session': { canOpenSeatSession: () => false, getSeatSessionRelations: async () => null },
@@ -334,7 +335,10 @@ ok('分配被拒：服务端的说法原样给（409 已分给别人、422 不�
   vm.runInNewContext(ts.transpile(src, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }), {
     exports: exp, URLSearchParams, Date, require: (n) => { if (!(n in modules)) throw Error('unexpected import: ' + n); return modules[n]; },
   });
-  const walk = (r) => Array.isArray(r) ? r.flatMap(walk) : r && typeof r === 'object' ? [r, ...walk(r.props?.children)] : [];
+  // 研究 10.2 R3：设助理、分配、改派、收回收进行尾的「更多」（Dropdown 的 menu.items），往下找时把菜单项的 label 也算进去
+  const walk = (r) => Array.isArray(r) ? r.flatMap(walk) : r && typeof r === 'object' ? [r, ...walk(r.props?.children), ...walk((r.props?.menu?.items ?? []).map((i) => i.label))] : [];
+  /** 菜单里带这个 testid 的那一项（回调和置灰挂在菜单项上） */
+  const itemOf = (tree, testid) => tree.filter((n) => n.type === 'Dropdown').flatMap((n) => n.props.menu.items).find((i) => walk(i.label).some((x) => x.props?.['data-testid'] === testid));
   const say = (r) => Array.isArray(r) ? r.map(say).join('') : r && typeof r === 'object' ? say(r.props?.children) : typeof r === 'string' || typeof r === 'number' ? String(r) : '';
   const card = (t, m) => walk(exp.__MemberCard({ m, t, mine: leadMine, onDone: () => {} }));
   const marked = card(tLeadMarked, z1m);
@@ -346,12 +350,12 @@ ok('分配被拒：服务端的说法原样给（409 已分给别人、422 不�
   const markBtn = plain.find((n) => n.props?.['data-testid'] === 'team-assistant-mark');
   ok('#1107 B 页面实际渲染：没标的席位不出标签，按钮写「设为张的助理」',
     say(markBtn) === '设为张的助理' && !plain.some((n) => n.props?.['data-testid'] === 'team-assistant-other-tag'));
-  markBtn.props.onClick();
+  itemOf(plain, 'team-assistant-mark').onClick();
   await new Promise((r) => setTimeout(r, 0));
   ok('#1107 B 页面实际回调：提交原席位与 true，提示写「标为张的助理」',
     J(posted.at(-1)) === J([hostA, tLead.team, z1.seat, z1.seat_id, true]) && said.at(-1) === '已将「小甲」标为张的助理');
   const twinCard = card(tLeadMarked, z2);
-  ok('#1107 B 页面实际渲染：同一人第二个席位按钮置灰', twinCard.find((n) => n.props?.['data-testid'] === 'team-assistant-mark')?.props.disabled === true);
+  ok('#1107 B 页面实际渲染：同一人第二个席位「更多」里的这一项置灰', itemOf(twinCard, 'team-assistant-mark')?.disabled === true);
 }
 
 console.log(`\nteam-ui-unit: ${pass} 过 / ${fail} 败`);
