@@ -61,8 +61,8 @@ export interface MarketCard {
   usage: string;
   /** 工作台最近一次检测的时间（服务端 UTC 时间）：页面在状态后面接相对时间 */
   checkedAt?: string;
-  /** 时间前面的中文前缀（如周期巡检关闭时写「上次检测 」，页面显示「未巡检 · 上次检测 X」） */
-  checkedPrefix?: string;
+  /** 时间后面接的话：周期巡检关着时写「检测过」，页面显示「巡检已关 · 33 分钟前检测过」（研究第 10 节，属主 12-20「按你建议」） */
+  checkedSuffix?: string;
   /** 卡片底部右边的去处 */
   href: string;
   action: '打开' | '查看';
@@ -85,7 +85,7 @@ export function usableIcon(icon: unknown): string | null {
   return Array.from(s).length <= 2 ? s : null;
 }
 
-const HEALTH: Record<string, string> = { up: '在线', down: '离线', unknown: '还没检查过', pending: '待对应', unchecked: '未巡检' }; // 和管理工作台那页的说法一致
+const HEALTH: Record<string, string> = { up: '在线', down: '离线', unknown: '还没检查过', pending: '待对应', unchecked: '巡检已关' }; // 和管理工作台那页的说法一致
 export function healthLabel(status: unknown): string {
   return HEALTH[String(status)] ?? '还没检查过';
 }
@@ -108,7 +108,7 @@ export function workbenchCards(list: unknown, origin = '', patrolOff = false): M
         description: String(w.description ?? '').trim(),
         tags: Array.isArray(w.tags) ? w.tags.filter((t) => typeof t === 'string' && t.trim()).slice(0, 3) : [],
         usage: healthLabel(key),
-        ...(checkedAt ? { checkedAt, ...(key === 'unchecked' ? { checkedPrefix: '上次检测 ' } : {}) } : {}),
+        ...(checkedAt ? { checkedAt, ...(key === 'unchecked' ? { checkedSuffix: '检测过' } : {}) } : {}),
         href: `/use/${w.id}`, action: '打开' as const,
       };
     });

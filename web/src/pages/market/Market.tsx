@@ -47,7 +47,7 @@ function Card({ c, tab }: { c: MarketCard; tab: MarketTab }) {
           : <div className="wm-mkt-desc">{c.description}</div>}
       {tags.length > 0 && <div className="wm-mkt-tags">{tags.map((t) => <span key={t} className="wm-mkt-tag">{t}</span>)}</div>}
       <div className="wm-mkt-foot">
-        <span className="wm-mkt-usage">{c.usage}{c.checkedAt && <> · {c.checkedPrefix ?? ''}<RelTime value={c.checkedAt} /></>}</span>
+        <span className="wm-mkt-usage">{c.usage}{c.checkedAt && <> · <RelTime value={c.checkedAt} suffix={c.checkedSuffix} /></>}</span>
         <span className="wm-mkt-go">{c.action} →</span>
       </div>
     </Link>

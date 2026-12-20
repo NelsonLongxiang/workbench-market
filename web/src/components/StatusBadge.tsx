@@ -9,8 +9,8 @@ const map: Record<CardHealthKey, { badge: 'success' | 'error' | 'default' | 'war
   unknown: { badge: 'default', text: '未探测' },
   // #1086 地址是本站的数据视图台页面、还没对应到台：不判离线（悬停写下一步）
   pending: { badge: 'warning', text: '待对应' },
-  // #1220 周期巡检关闭时：不标在线/离线，提示未巡检
-  unchecked: { badge: 'default', text: '未巡检' },
+  // #1220 周期巡检关闭时：不标在线/离线；说法是「巡检已关」（研究第 10 节，属主 12-20「按你建议」）
+  unchecked: { badge: 'default', text: '巡检已关' },
 };
 
 /** SQLite datetime('now') 是 UTC，补 Z 转本地时区展示 */
@@ -33,7 +33,7 @@ export default function StatusBadge({
   checkedAt?: string;
   /** 卡片地址：是本站 /use/<台> 时显示「待对应」，不显示「离线」（#1086） */
   url?: string;
-  /** 周期巡检是否已关闭（#1220）：关闭时显示「未巡检」 */
+  /** 周期巡检是否已关闭（#1220）：关闭时显示「巡检已关」 */
   patrolOff?: boolean;
 }) {
   const key = cardHealthKey(status, error, url, window.location.origin, patrolOff);

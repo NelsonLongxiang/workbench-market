@@ -138,7 +138,7 @@ export default function Market() {
           />
           {w.last_checked_at ? (
             patrolOff
-              ? <Typography.Text type="secondary" className="wm-caption">上次检测 <RelTime value={w.last_checked_at} /></Typography.Text>
+              ? <RelTime value={w.last_checked_at} suffix="检测过" />
               : <RelTime value={w.last_checked_at} />
           ) : null}
         </Flex>
