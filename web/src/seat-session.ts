@@ -44,6 +44,8 @@ export async function getSeatSessionRelations(signal: AbortSignal): Promise<unkn
   return r.status === 200 ? r.body : null;
 }
 
+/** 助理所在节点还没和市场接通时，给本人看的话：说清现状和该由谁做，不把凭据库、配对这些管理员的词抛给本人 */
+export const SEAT_NOT_CONNECTED = '助理暂时连不上：市场还没和它所在的节点接通。你不用做什么，管理员接通后就能直接跟它说话。';
 function problem(status: number, body: Record<string, unknown> | null, writing = false): SessionProblem {
   const code = body?.code ?? body?.error;
   if (code === 'outbound_off') return { ok: false, text: '对外已断开，暂时无法读取或操作席位会话。', unavailable: true };
@@ -53,6 +55,10 @@ function problem(status: number, body: Record<string, unknown> | null, writing =
     const message = code === 'conversation_release_no_longer_reversible' ? '这次放行已无法撤回，请刷新事项状态。' :
       code === 'reason_required' ? '请在指令中补上理由。' : '事项指令未执行，请核对事项状态、权限和输入。';
     return { ok: false, text: message, unavailable: false };
+  }
+  // 市场和席位所在的节点还没接通（凭据库取不到节点委托、还没配对、节点版本对不上）：这是管理员的事，普通人照原话看不懂也做不了什么
+  if (typeof code === 'string' && /^seat_session_(vault_unavailable|pairing_[a-z_]+|node_version)$/.test(code)) {
+    return { ok: false, text: SEAT_NOT_CONNECTED, unavailable: true };
   }
   if (status === 404 || code === 'seat_session_node_changed') {
     return { ok: false, text: '当前看不到这个席位的会话，请刷新团队页后重新打开。', unavailable: true };

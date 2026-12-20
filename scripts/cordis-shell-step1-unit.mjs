@@ -1732,6 +1732,16 @@ try {
   ok('S2-ready 数据源：queue 通道同理', q.ok === true && lastBody?.action === 'queue');
   const st = await src.stop(new AbortController().signal);
   ok('S2-ready 数据源：stop 走服务端 session.stop 语义', st.ok === true && lastBody?.action === 'stop');
+  // 12-20 现场体验：节点还没和市场接通时，本人看到的是「凭据库、配对」这种管理员的话。改成说清现状、不用本人做什么
+  const { SEAT_NOT_CONNECTED } = await import('../web/src/seat-session.ts');
+  for (const code of ['seat_session_vault_unavailable', 'seat_session_pairing_failed', 'seat_session_node_version']) {
+    globalThis.fetch = async () => ({ ok: false, status: code.endsWith('node_version') ? 409 : 503, json: async () => ({ ok: false, code, error: '无法读取节点委托凭据，请检查市场凭据库和配对状态' }) });
+    const p = await src.readPage(undefined, new AbortController().signal);
+    ok('节点没接通（' + code + '）：本人看到的是白话，不出现凭据库、配对', p.problem?.text === SEAT_NOT_CONNECTED && !/凭据库|配对/.test(p.problem?.text ?? '') && p.problem?.unavailable === true, JSON.stringify(p.problem));
+  }
+  globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({ ok: false, code: 'something_else', error: '别的原因' }) });
+  const other = await src.readPage(undefined, new AbortController().signal);
+  ok('别的 5xx 照旧带上服务端原话（只换节点没接通这一类）', other.problem?.text === '节点或市场拒绝了请求：别的原因', JSON.stringify(other.problem));
   globalThis.fetch = realFetch;
   ok('S2-ready 边界：本段不 import 未 vendor 的 rc.5 包（conversation-datasource 只依赖 seat-session 与类型）',
     (await import('../web/src/cordis-shell/conversation-datasource.ts')) !== void 0);
