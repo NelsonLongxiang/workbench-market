@@ -1,7 +1,7 @@
 /** 经验库的一条（/knowledge/:key）：GET /api/knowledge/:key（#717）给 { item, body（markdown）, evidence?（只有依据有） }。
  *  看不到的和不存在的同一个 404，一律写「没有这一条」；503 是暂时读不到，不当成空。条目编号只在地址里。
  *  正文用 react-markdown，原始 HTML 整段丢掉（skipHtml，既不执行也不当字显示）；依据的原文出处只认 http / https 的链接，在新标签页打开。 */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import Markdown from 'react-markdown';
 import { Alert, Button, Card, Empty, List, Skeleton, Space, Tag, Typography } from 'antd';
@@ -15,32 +15,35 @@ type State = { phase: 'loading' } | { phase: 'ok'; item: Item; body: string; evi
 
 const asEvidence = (v: unknown): KnowledgeEvidence[] => (Array.isArray(v) ? v.filter((e): e is KnowledgeEvidence => !!e && typeof e === 'object' && typeof (e as KnowledgeEvidence).quote === 'string') : []);
 
-export default function KnowledgeItem() {
-  const { key = '' } = useParams();
+/** 一条经验的内容：整页（/knowledge/:key）和经验库右栏的面板共用（研究 10.2 R4）。外框由 frame 给：整页套 WmPage，面板套一行「打开整页」。
+ *  面板里不出「回经验库」（清单就在左边）；换一条由调用方用 key 重新挂载 */
+export function KnowledgeBody({ itemKey, panel = false, frame }: {
+  itemKey: string;
+  panel?: boolean;
+  frame: (p: { phase: State['phase']; title: string | undefined; content: ReactNode }) => ReactNode;
+}) {
   const [s, setS] = useState<State>({ phase: 'loading' });
   const load = useCallback(async () => {
     setS({ phase: 'loading' });
-    const r = await getKnowledgeItem(key);
+    const r = await getKnowledgeItem(itemKey);
     const b = (r.body && typeof r.body === 'object' ? r.body : {}) as { item?: unknown; body?: unknown; evidence?: unknown };
     const item = r.status === 200 ? asItem(b.item) : null;
     setS(item ? { phase: 'ok', item, body: typeof b.body === 'string' ? b.body : '', evidence: asEvidence(b.evidence) } : { phase: 'error', status: r.status === 200 ? 500 : r.status });
-  }, [key]);
+  }, [itemKey]);
   useEffect(() => { void load(); }, [load]);
 
-  if (s.phase === 'loading') return <WmPage trail={[{ title: '…' }]}><div className="wm-reading"><Card data-testid="kn-detail-loading"><Skeleton active paragraph={{ rows: 8 }} /></Card></div></WmPage>;
-  if (s.phase === 'error') {
+  let content: ReactNode;
+  if (s.phase === 'loading') content = <Card data-testid="kn-detail-loading"><Skeleton active paragraph={{ rows: 8 }} /></Card>;
+  else if (s.phase === 'error') {
     const p = problemOf(s.status, 'detail')!;
-    return <WmPage trail={[{ title: '一条经验' }]}>
-      <div className="wm-reading" data-testid="kn-detail-problem">
-        {s.status === 404
-          ? <Card><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={p.text}><Link to="/knowledge"><Button>回经验库</Button></Link></Empty></Card>
-          : <Alert type={p.retry ? 'warning' : 'info'} showIcon message={p.text} action={p.retry ? <Button size="small" onClick={() => void load()}>再试一次</Button> : undefined} />}
-      </div>
-    </WmPage>;
-  }
-  const { item, body, evidence } = s;
-  return <WmPage trail={[{ title: item.title }]}>
-    <div className="wm-reading" data-testid="kn-detail">
+    content = <div data-testid="kn-detail-problem">
+      {s.status === 404
+        ? <Card><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={p.text}>{!panel && <Link to="/knowledge"><Button>回经验库</Button></Link>}</Empty></Card>
+        : <Alert type={p.retry ? 'warning' : 'info'} showIcon message={p.text} action={p.retry ? <Button size="small" onClick={() => void load()}>再试一次</Button> : undefined} />}
+    </div>;
+  } else {
+    const { item, body, evidence } = s;
+    content = <div data-testid="kn-detail">
       <Space direction="vertical" size={16} className="wm-w-full">
         <Card>
           <Space size={8} wrap>{kindTag(item.kind)}{statusTag(item.status)}{item.tags.map((t) => <Tag key={t} bordered={false}>{t}</Tag>)}</Space>
@@ -67,8 +70,16 @@ export default function KnowledgeItem() {
             </List.Item>;
           }} />
         </Card>}
-        <Link to="/knowledge" data-testid="kn-back">← 回经验库</Link>
+        {!panel && <Link to="/knowledge" data-testid="kn-back">← 回经验库</Link>}
       </Space>
-    </div>
-  </WmPage>;
+    </div>;
+  }
+  return <>{frame({ phase: s.phase, title: s.phase === 'ok' ? s.item.title : undefined, content })}</>;
+}
+
+export default function KnowledgeItem() {
+  const { key = '' } = useParams();
+  return <KnowledgeBody key={key} itemKey={key} frame={({ phase, title, content }) => (
+    <WmPage trail={[{ title: phase === 'loading' ? '…' : title ?? '一条经验' }]}><div className="wm-reading">{content}</div></WmPage>
+  )} />;
 }

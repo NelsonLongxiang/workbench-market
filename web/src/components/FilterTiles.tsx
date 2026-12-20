@@ -29,7 +29,7 @@ export default function FilterTiles({ tiles, value, onChange, label, testid = 't
     <div className="wm-tiles-box wm-box" role="group" aria-label={label} data-testid={testid}>
       <div className="wm-tiles">
       {tiles.map((t) => (
-        <button type="button" key={t.key} className="wm-tile" aria-pressed={value === t.key}
+        <button type="button" key={t.key} className="wm-tile" aria-pressed={value === t.key} data-tile={`${t.label} ${t.count}`}
           data-testid={`${testid}-${t.key}`} onClick={() => onChange(t.key)}>
           <span className="wm-tile-sym" data-tone={t.tone} aria-hidden>{t.icon}</span>
           <span className="wm-tile-text">

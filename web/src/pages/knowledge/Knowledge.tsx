@@ -2,10 +2,12 @@
  *  数据来自 GET /api/knowledge（#717，只含这个人看得到的，新的在前）。顶上那一句照原型；下面按四类筛（地址带 ?k=），一条一行，点了看详情。
  *  这个实例没接上经验库的来源：中性地说「经验库未接入」；经验库还没同步成过：整页说「还在准备」；最近一轮没同步上：列表照常，上面轻提示可能不是最新的。读不到按状态码说（knowledge-view.ts 的 problemOf）。
  *  条目的编号只用在地址里，不写在页面的字上。 */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Alert, Button, Card, Empty, List, Segmented, Skeleton, Space, Tag, theme, Typography } from 'antd';
-import { BookOutlined, BulbOutlined, CheckOutlined, SafetyOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Empty, Grid, List, Skeleton, Space, Tag, theme, Typography } from 'antd';
+import FilterTiles, { type Tile, type TileTone } from '../../components/FilterTiles';
+import { KnowledgeBody } from './KnowledgeItem';
+import { AppstoreOutlined, BookOutlined, BulbOutlined, CheckOutlined, SafetyOutlined } from '@ant-design/icons';
 import WmPage from '../../components/WmPage';
 import RelTime from '../../components/RelTime';
 import { getKnowledge, getProjectDepts } from '../../api';
@@ -21,6 +23,11 @@ const TONE_COLOR: Record<string, string | undefined> = { success: 'success', err
 export const statusTag = (status: string | null) => { const s = statusOf(status); return s ? <Tag color={TONE_COLOR[s.tone]} data-testid="kn-item-status">{s.text}</Tag> : null; };
 
 type State = { query: string; phase: 'ok'; data: ReturnType<typeof asList> } | { query: string; phase: 'error'; status: number };
+
+/** 汇总格每类的一句提示（研究 10.2 R4）：短，一行放得下 */
+const KIND_HINT: Record<KnowledgeKind, string> = { claim: '复核过的结论', kb: '拍过板的取舍', skill: '公司的标准做法', verify: '数据规范检查' };
+/** 汇总格的色调：紫色没有档位，归中性 */
+const TILE_TONE: Record<'success' | 'info' | 'purple', TileTone> = { success: 'success', info: 'info', purple: 'neutral' };
 
 export default function Knowledge() {
   const { token } = theme.useToken();
@@ -44,6 +51,16 @@ export default function Knowledge() {
     return () => { active = false; };
   }, [query, tab, cursor]);
   // 「项目对应的部门」的入口：只给读得了那张表的人（接口回 200 的，管理层和属主），别人连入口都没有
+  // 宽屏（≥ lg）左边清单、右边看全文和依据（研究 10.2 R4，属主 12-20「按你建议」）；选中的写进地址的 ?item=。
+  // 打开一条没有副作用，所以没选时默认第一条；换类别、翻页时地址重写，选中跟着回到那一页的第一条
+  const wide = !!Grid.useBreakpoint().lg;
+  const firstKey = s?.phase === 'ok' ? itemsOf(s.data.items, tab)[0]?.key : undefined;
+  const sel = wide ? (q.get('item') || firstKey || null) : null;
+  const pick = useCallback((key: string) => setQ((prev) => { const next = new URLSearchParams(prev); next.set('item', key); return next; }, { replace: true }), [setQ]);
+  // 标题仍是链接：两栏时直接点只选中不跳走，按住 Ctrl、⌘ 或中键照样新开一页
+  const plainClick = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; preventDefault: () => void }) => {
+    if (wide && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) e.preventDefault();
+  };
   const [canProjects, setCanProjects] = useState(false);
   useEffect(() => { let live = true; void getProjectDepts().then((r) => { if (live) setCanProjects(r.status === 200); }); return () => { live = false; }; }, []);
 
@@ -73,39 +90,55 @@ export default function Knowledge() {
   } else {
     const { counts, offset, previousCursor, nextCursor, items, source } = s.data;
     const shown = itemsOf(items, tab);
+    // 汇总格（研究 10.2 R4）：全部加四类，件数照服务端给的全量可见计数；点一格切到那一类，再点一下回到全部
+    const tiles: Tile[] = [
+      { key: 'all', icon: <AppstoreOutlined />, tone: 'neutral', count: counts.all, label: '全部', hint: '各类都在' },
+      ...KNOWLEDGE_KINDS.map((k) => ({ key: k.key, icon: KIND_ICON[k.key], tone: TILE_TONE[k.tone], count: counts[k.key], label: k.label, hint: KIND_HINT[k.key] })),
+    ];
+    const list = shown.length === 0
+      ? <Card data-testid="kn-kind-empty"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={cursor ? '这页没有更多条目。' : emptyKindText(tab)} /></Card>
+      : <Card size="small" className="wm-kn-list" data-testid="kn-list"><List dataSource={shown} rowKey="key" renderItem={(x) => (
+        <List.Item data-testid="kn-item" data-key={x.key} aria-current={sel === x.key ? 'true' : undefined}
+          className={wide ? (sel === x.key ? 'wm-wi-row on' : 'wm-wi-row') : undefined} onClick={wide ? () => pick(x.key) : undefined}>
+          <List.Item.Meta
+            title={<Space size={8} wrap>{kindTag(x.kind)}<Link to={`/knowledge/${encodeURIComponent(x.key)}`} onClick={plainClick} data-testid="kn-item-title">{x.title}</Link>{statusTag(x.status)}</Space>}
+            description={<Space direction="vertical" size={2} className="wm-w-full">
+              {x.summary && <Typography.Paragraph type="secondary" ellipsis={{ rows: wide ? 1 : 2 }} className="wm-mb-0">{x.summary}</Typography.Paragraph>}
+              <Space size={8} wrap className="wm-caption">
+                {x.decided_by_name && <Typography.Text type="secondary" className="wm-caption" data-testid="kn-item-decider">拍板：{x.decided_by_name}</Typography.Text>}
+                {x.scope_label && <Typography.Text type="secondary" className="wm-caption" data-testid="kn-item-scope">{x.scope_label}</Typography.Text>}
+                {x.tags.slice(0, 3).map((t) => <Tag key={t} bordered={false}>{t}</Tag>)}
+                <RelTime value={x.updated || x.created} />
+              </Space>
+            </Space>} />
+        </List.Item>
+      )} /></Card>;
+    const pager = (cursor || nextCursor) && <Space wrap data-testid="kn-pagination">
+      <Typography.Text type="secondary" aria-live="polite">{shown.length ? '显示第 ' + (offset + 1) + '–' + (offset + shown.length) + ' 条，共 ' + counts[tab] + ' 条' : '共 ' + counts[tab] + ' 条'}</Typography.Text>
+      <Button disabled={!cursor} onClick={() => go(tab, previousCursor)}>上一页</Button>
+      <Button disabled={!nextCursor} onClick={() => go(tab, nextCursor)}>下一页</Button>
+    </Space>;
+    const column = <Space direction="vertical" size={16} className="wm-w-full">{list}{pager}</Space>;
     body = <Space direction="vertical" size={16} className="wm-w-full">
       {source === 'degraded' && <Alert type="info" showIcon data-testid="kn-degraded" message={SOURCE_DEGRADED} />}
-      <Segmented<KnowledgeTab> value={tab} data-testid="kn-tabs" onChange={(v) => go(v)}
-        options={[{ label: `全部 ${counts.all}`, value: 'all' }, ...KNOWLEDGE_KINDS.map((k) => ({ label: `${k.label} ${counts[k.key]}`, value: k.key }))]} />
-      {shown.length === 0
-        ? <Card data-testid="kn-kind-empty"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={cursor ? '这页没有更多条目。' : emptyKindText(tab)} /></Card>
-        : <Card size="small" data-testid="kn-list"><List dataSource={shown} rowKey="key" renderItem={(x) => (
-          <List.Item data-testid="kn-item">
-            <List.Item.Meta
-              title={<Space size={8} wrap>{kindTag(x.kind)}<Link to={`/knowledge/${encodeURIComponent(x.key)}`} data-testid="kn-item-title">{x.title}</Link>{statusTag(x.status)}</Space>}
-              description={<Space direction="vertical" size={4} className="wm-w-full">
-                {x.summary && <Typography.Paragraph type="secondary" ellipsis={{ rows: 2 }} className="wm-mb-0">{x.summary}</Typography.Paragraph>}
-                <Space size={8} wrap className="wm-caption">
-                  {x.decided_by_name && <Typography.Text type="secondary" className="wm-caption" data-testid="kn-item-decider">拍板：{x.decided_by_name}</Typography.Text>}
-                  {x.scope_label && <Typography.Text type="secondary" className="wm-caption" data-testid="kn-item-scope">{x.scope_label}</Typography.Text>}
-                  {x.tags.slice(0, 3).map((t) => <Tag key={t} bordered={false}>{t}</Tag>)}
-                  <RelTime value={x.updated || x.created} />
-                </Space>
-              </Space>} />
-          </List.Item>
-        )} /></Card>}
-      {(cursor || nextCursor) && <Space wrap data-testid="kn-pagination">
-        <Typography.Text type="secondary" aria-live="polite">{shown.length ? '显示第 ' + (offset + 1) + '–' + (offset + shown.length) + ' 条，共 ' + counts[tab] + ' 条' : '共 ' + counts[tab] + ' 条'}</Typography.Text>
-        <Button disabled={!cursor} onClick={() => go(tab, previousCursor)}>上一页</Button>
-        <Button disabled={!nextCursor} onClick={() => go(tab, nextCursor)}>下一页</Button>
-      </Space>}
+      <FilterTiles testid="kn-tabs" label="按类看" value={tab} onChange={(k) => go(k === tab && k !== 'all' ? 'all' : k as KnowledgeTab)} tiles={tiles} />
+      {wide && shown.length > 0 && sel
+        ? <div className="wm-one wm-wi" data-testid="kn-workspace">
+          <div className="wm-wi-list">{column}</div>
+          <section className="wm-one-detail wm-wi-detail" aria-label="这一条" data-testid="kn-panel">
+            <KnowledgeBody key={sel} itemKey={sel} panel frame={({ content }) => <>
+              <div className="wm-kn-panel-head"><Link to={`/knowledge/${encodeURIComponent(sel)}`} data-testid="kn-panel-open">打开整页 →</Link></div>
+              {content}
+            </>} />
+          </section>
+        </div>
+        : <div className="wm-reading">{column}</div>}
     </Space>;
   }
 
   return <WmPage extra={canProjects ? <Link to="/knowledge/projects" data-testid="kn-projects-link"><Button type="text" size="small">项目对应的部门</Button></Link> : undefined}>
-    <div className="wm-reading">
-      <Typography.Paragraph className="wm-page-intro" data-testid="kn-intro">{KNOWLEDGE_INTRO}</Typography.Paragraph>
-      {body}
-    </div>
+    <Typography.Paragraph className="wm-page-intro wm-reading" data-testid="kn-intro">{KNOWLEDGE_INTRO}</Typography.Paragraph>
+    {/* 有内容时宽屏两栏铺满；读取中、出错、没接上这些状态照旧放在阅读宽度里 */}
+    {s?.phase === 'ok' && s.data.source !== 'not_connected' && s.data.source !== 'not_ready' && s.data.counts.all > 0 ? body : <div className="wm-reading">{body}</div>}
   </WmPage>;
 }

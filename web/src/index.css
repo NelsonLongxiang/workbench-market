@@ -759,6 +759,9 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-kn-body { margin-top: var(--wm-space-4); line-height: 1.75; }
 .wm-kn-body h1, .wm-kn-body h2, .wm-kn-body h3 { font-size: var(--wm-font-size-subtitle); margin: var(--wm-space-4) 0 var(--wm-space-2); }
 .wm-kn-body pre { padding: var(--wm-space-3); background: var(--wm-color-page); border-radius: var(--wm-radius-md); overflow-x: auto; }
+.wm-kn-panel-head { display: flex; justify-content: flex-end; margin-bottom: var(--wm-space-2); }
+/* 经验库清单的行左右留白：选中行左边那道主色竖条不压字（研究 10.2 R4） */
+.wm-kn-list .ant-list .ant-list-item { padding-inline: var(--wm-space-3); }
 .wm-kn-quote { margin: 0; padding: var(--wm-space-1) var(--wm-space-3); border-left: 3px solid var(--wm-color-border-strong); color: var(--wm-color-text); }
 /* 答复卡上「记成经验」那一块：勾选默认收着，勾上才展开三项，竖着排（驾驶舱右栏窄也放得下） */
 .wm-remember-vis { display: flex; flex-direction: column; gap: var(--wm-space-1); } /* 谁能看三个选项一律竖排：驾驶舱右栏窄也一行一个，和 /attention 一致 */
