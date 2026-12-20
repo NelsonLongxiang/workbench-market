@@ -51,7 +51,12 @@ async function boot(name, mode) {
 
 const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 // 时间字段归一化（两个实例跑的时刻不同）；created_at 是主库 datetime('now') 生成的文本，形状不比
-const normalize = (v) => JSON.parse(JSON.stringify(v ?? null, (k, x) => (['created_at', 'updated_at', 'at'].includes(k) && typeof x === 'string' ? '<时间>' : x)));
+const normalize = (v) => JSON.parse(JSON.stringify(v ?? null, (k, x) => {
+  if (['created_at', 'updated_at', 'at'].includes(k) && typeof x === 'string') return '<时间>';
+  // 两个实例各自记录下载时间；保留空值及不符合 ISO 格式的值，仍能查出漏记、漏清或格式错误。
+  if (['last_download_at', 'stale_since'].includes(k) && typeof x === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(x) && !Number.isNaN(Date.parse(x))) return '<ISO时间>';
+  return x;
+}));
 
 try {
   const seed = Number(process.env.APP_DIFF_SEED || Date.now()) >>> 0;

@@ -683,15 +683,15 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "1038", "etag": "W/\"40e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "1328", "etag": "W/\"530-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "slug": "replay-data",
               "items": [
-                { "id": 7, "original_name": "evil.html", "mime": "text/html", "size": 26, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/7" },
-                { "id": 6, "original_name": "pic.png", "mime": "image/png", "size": 35, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/6" },
-                { "id": 3, "original_name": "gone.txt", "mime": "text/plain", "size": 3, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/3" },
-                { "id": 2, "original_name": "b.xlsx", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/2" },
-                { "id": 1, "original_name": "a.txt", "mime": "text/plain", "size": 22, "note": "种子", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/1" }
+                { "id": 7, "original_name": "evil.html", "mime": "text/html", "size": 26, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/7" },
+                { "id": 6, "original_name": "pic.png", "mime": "image/png", "size": 35, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/6" },
+                { "id": 3, "original_name": "gone.txt", "mime": "text/plain", "size": 3, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/3" },
+                { "id": 2, "original_name": "b.xlsx", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/2" },
+                { "id": 1, "original_name": "a.txt", "mime": "text/plain", "size": 22, "note": "种子", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/1" }
               ],
               "count": 5,
               "has_more": false,
@@ -709,12 +709,12 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "527", "etag": "W/\"20f-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "643", "etag": "W/\"283-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "slug": "replay-data",
               "items": [
-                { "id": 7, "original_name": "evil.html", "mime": "text/html", "size": 26, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/7" },
-                { "id": 6, "original_name": "pic.png", "mime": "image/png", "size": 35, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/6" }
+                { "id": 7, "original_name": "evil.html", "mime": "text/html", "size": 26, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/7" },
+                { "id": 6, "original_name": "pic.png", "mime": "image/png", "size": 35, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/6" }
               ],
               "count": 2,
               "has_more": true,
@@ -732,12 +732,12 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "534", "etag": "W/\"216-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "650", "etag": "W/\"28a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "slug": "replay-data",
               "items": [
-                { "id": 2, "original_name": "b.xlsx", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/2" },
-                { "id": 1, "original_name": "a.txt", "mime": "text/plain", "size": 22, "note": "种子", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/1" }
+                { "id": 2, "original_name": "b.xlsx", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/2" },
+                { "id": 1, "original_name": "a.txt", "mime": "text/plain", "size": 22, "note": "种子", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/1" }
               ],
               "count": 2,
               "has_more": false,
@@ -779,10 +779,12 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "363", "etag": "W/\"16b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "421", "etag": "W/\"1a5-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "slug": "replay-other",
-              "items": [{ "id": 5, "original_name": "o.txt", "mime": "text/plain", "size": 22, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-other/files/5" }],
+              "items": [
+                { "id": 5, "original_name": "o.txt", "mime": "text/plain", "size": 22, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-other/files/5" }
+              ],
               "count": 1,
               "has_more": false,
               "next_before_id": null,
@@ -967,18 +969,18 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "1596", "etag": "W/\"63c-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "2060", "etag": "W/\"80c-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "slug": "replay-data",
               "items": [
-                { "id": 10, "original_name": "报表.csv", "mime": "text/csv; charset=utf-8", "size": 8, "note": "", "created_by": "", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/10" },
-                { "id": 9, "original_name": "notes.txt", "mime": "text/plain; charset=utf-8", "size": 16, "note": "一份说明", "created_by": "uploader", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/9" },
-                { "id": 8, "original_name": "x.txt", "mime": "text/plain; charset=utf-8", "size": 2, "note": "", "created_by": "", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/8" },
-                { "id": 7, "original_name": "evil.html", "mime": "text/html", "size": 26, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/7" },
-                { "id": 6, "original_name": "pic.png", "mime": "image/png", "size": 35, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/6" },
-                { "id": 3, "original_name": "gone.txt", "mime": "text/plain", "size": 3, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/3" },
-                { "id": 2, "original_name": "b.xlsx", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/2" },
-                { "id": 1, "original_name": "a.txt", "mime": "text/plain", "size": 22, "note": "种子", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/1" }
+                { "id": 10, "original_name": "报表.csv", "mime": "text/csv; charset=utf-8", "size": 8, "note": "", "created_by": "", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/10" },
+                { "id": 9, "original_name": "notes.txt", "mime": "text/plain; charset=utf-8", "size": 16, "note": "一份说明", "created_by": "uploader", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/9" },
+                { "id": 8, "original_name": "x.txt", "mime": "text/plain; charset=utf-8", "size": 2, "note": "", "created_by": "", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/8" },
+                { "id": 7, "original_name": "evil.html", "mime": "text/html", "size": 26, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/7" },
+                { "id": 6, "original_name": "pic.png", "mime": "image/png", "size": 35, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/6" },
+                { "id": 3, "original_name": "gone.txt", "mime": "text/plain", "size": 3, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/3" },
+                { "id": 2, "original_name": "b.xlsx", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/2" },
+                { "id": 1, "original_name": "a.txt", "mime": "text/plain", "size": 22, "note": "种子", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/1" }
               ],
               "count": 8,
               "has_more": false,
@@ -1134,7 +1136,7 @@
           "response": {
             "status": 200,
             "type": "text/plain",
-            "headers": { "cache-control": "no-store", "content-disposition": "inline; filename*=UTF-8''a.txt", "content-length": "22", "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox", "referrer-policy": "no-referrer", "vary": "Origin", "x-content-type-options": "nosniff", "x-powered-by": "Express" },
+            "headers": { "accept-ranges": "bytes", "cache-control": "no-store", "content-disposition": "inline; filename*=UTF-8''a.txt", "content-length": "22", "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox", "etag": "\"3d034de3a5a919734a2b652c5e312a32cf73715dd5cdb21a4f81dfa0ca1a5453\"", "referrer-policy": "no-referrer", "vary": "Origin", "x-content-sha256": "3d034de3a5a919734a2b652c5e312a32cf73715dd5cdb21a4f81dfa0ca1a5453", "x-content-type-options": "nosniff", "x-powered-by": "Express" },
             "body": "第一行\nsecond line\n"
           }
         },
@@ -1147,7 +1149,7 @@
           "response": {
             "status": 200,
             "type": "text/plain",
-            "headers": { "cache-control": "no-store", "content-disposition": "attachment; filename*=UTF-8''b.xlsx", "content-length": "20", "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox", "referrer-policy": "no-referrer", "vary": "Origin", "x-content-type-options": "nosniff", "x-powered-by": "Express" },
+            "headers": { "accept-ranges": "bytes", "cache-control": "no-store", "content-disposition": "attachment; filename*=UTF-8''b.xlsx", "content-length": "20", "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox", "etag": "\"225881b164ee8e74f4bd52f7712406e6b801bd245f483132ea790e670e7295df\"", "referrer-policy": "no-referrer", "vary": "Origin", "x-content-sha256": "225881b164ee8e74f4bd52f7712406e6b801bd245f483132ea790e670e7295df", "x-content-type-options": "nosniff", "x-powered-by": "Express" },
             "body": "pretend spreadsheet\n"
           }
         },
@@ -1160,7 +1162,7 @@
           "response": {
             "status": 200,
             "type": "image/png",
-            "headers": { "cache-control": "no-store", "content-disposition": "inline; filename*=UTF-8''pic.png", "content-length": "35", "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox", "referrer-policy": "no-referrer", "vary": "Origin", "x-content-type-options": "nosniff", "x-powered-by": "Express" },
+            "headers": { "accept-ranges": "bytes", "cache-control": "no-store", "content-disposition": "inline; filename*=UTF-8''pic.png", "content-length": "35", "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox", "etag": "\"aaa3dfaba42ae1bf1f703fe8996406580155bdc725c9475d244ab52a5be9946d\"", "referrer-policy": "no-referrer", "vary": "Origin", "x-content-sha256": "aaa3dfaba42ae1bf1f703fe8996406580155bdc725c9475d244ab52a5be9946d", "x-content-type-options": "nosniff", "x-powered-by": "Express" },
             "body": "not really a png but stored as one\n"
           }
         },
@@ -1173,7 +1175,7 @@
           "response": {
             "status": 200,
             "type": "text/html",
-            "headers": { "cache-control": "no-store", "content-disposition": "attachment; filename*=UTF-8''evil.html", "content-length": "26", "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox", "referrer-policy": "no-referrer", "vary": "Origin", "x-content-type-options": "nosniff", "x-powered-by": "Express" },
+            "headers": { "accept-ranges": "bytes", "cache-control": "no-store", "content-disposition": "attachment; filename*=UTF-8''evil.html", "content-length": "26", "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox", "etag": "\"cfc151a63b53ac09647ea69d07410784a48c62c857ab6079e2ee8b3a3c9efbbe\"", "referrer-policy": "no-referrer", "vary": "Origin", "x-content-sha256": "cfc151a63b53ac09647ea69d07410784a48c62c857ab6079e2ee8b3a3c9efbbe", "x-content-type-options": "nosniff", "x-powered-by": "Express" },
             "body": "<script>alert(1)</script>\n"
           }
         },
@@ -1186,7 +1188,7 @@
           "response": {
             "status": 200,
             "type": "text/csv; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-disposition": "attachment; filename*=UTF-8''%E6%8A%A5%E8%A1%A8.csv", "content-length": "8", "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox", "referrer-policy": "no-referrer", "vary": "Origin", "x-content-type-options": "nosniff", "x-powered-by": "Express" },
+            "headers": { "accept-ranges": "bytes", "cache-control": "no-store", "content-disposition": "attachment; filename*=UTF-8''%E6%8A%A5%E8%A1%A8.csv", "content-length": "8", "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox", "etag": "\"492d5ea496056f1a6a6592241032fab764c321596317930b4fa0e1e8bc3b7470\"", "referrer-policy": "no-referrer", "vary": "Origin", "x-content-sha256": "492d5ea496056f1a6a6592241032fab764c321596317930b4fa0e1e8bc3b7470", "x-content-type-options": "nosniff", "x-powered-by": "Express" },
             "body": "a,b\n1,2\n"
           }
         },
@@ -1350,17 +1352,17 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "1924", "etag": "W/\"784-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "2426", "etag": "W/\"97a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "slug": "replay-data",
               "items": [
-                { "id": 10, "original_name": "报表.csv", "mime": "text/csv; charset=utf-8", "size": 8, "note": "", "created_by": "", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/10" },
-                { "id": 9, "original_name": "notes.txt", "mime": "text/plain; charset=utf-8", "size": 16, "note": "一份说明", "created_by": "uploader", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/9" },
-                { "id": 8, "original_name": "x.txt", "mime": "text/plain; charset=utf-8", "size": 2, "note": "", "created_by": "", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/8" },
-                { "id": 7, "original_name": "evil.html", "mime": "text/html", "size": 26, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/7" },
-                { "id": 6, "original_name": "pic.png", "mime": "image/png", "size": 35, "note": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/6" },
-                { "id": 3, "original_name": "gone.txt", "mime": "text/plain", "size": 3, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/3" },
-                { "id": 2, "original_name": "b.xlsx", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "url": "/api/apps/replay-data/files/2" }
+                { "id": 10, "original_name": "报表.csv", "mime": "text/csv; charset=utf-8", "size": 8, "note": "", "created_by": "", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "YYYY-MM-DDThh:mm:ss.fffZ", "download_count": 1, "stale_since": "", "url": "/api/apps/replay-data/files/10" },
+                { "id": 9, "original_name": "notes.txt", "mime": "text/plain; charset=utf-8", "size": 16, "note": "一份说明", "created_by": "uploader", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/9" },
+                { "id": 8, "original_name": "x.txt", "mime": "text/plain; charset=utf-8", "size": 2, "note": "", "created_by": "", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/8" },
+                { "id": 7, "original_name": "evil.html", "mime": "text/html", "size": 26, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "YYYY-MM-DDThh:mm:ss.fffZ", "download_count": 1, "stale_since": "", "url": "/api/apps/replay-data/files/7" },
+                { "id": 6, "original_name": "pic.png", "mime": "image/png", "size": 35, "note": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "YYYY-MM-DDThh:mm:ss.fffZ", "download_count": 1, "stale_since": "", "url": "/api/apps/replay-data/files/6" },
+                { "id": 3, "original_name": "gone.txt", "mime": "text/plain", "size": 3, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "", "download_count": 0, "stale_since": "", "url": "/api/apps/replay-data/files/3" },
+                { "id": 2, "original_name": "b.xlsx", "mime": "text/plain", "size": 20, "note": "", "created_by": "seed", "created_at": "YYYY-MM-DD hh:mm:ss", "last_download_at": "YYYY-MM-DDThh:mm:ss.fffZ", "download_count": 1, "stale_since": "", "url": "/api/apps/replay-data/files/2" }
               ],
               "count": 7,
               "has_more": false,
@@ -1673,7 +1675,7 @@
           "response": {
             "status": 200,
             "type": "text/plain",
-            "headers": { "cache-control": "no-store", "content-disposition": "inline; filename*=UTF-8''a.txt", "content-length": "22", "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox", "referrer-policy": "no-referrer", "vary": "Origin", "x-content-type-options": "nosniff", "x-powered-by": "Express" },
+            "headers": { "accept-ranges": "bytes", "cache-control": "no-store", "content-disposition": "inline; filename*=UTF-8''a.txt", "content-length": "22", "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox", "etag": "\"3d034de3a5a919734a2b652c5e312a32cf73715dd5cdb21a4f81dfa0ca1a5453\"", "referrer-policy": "no-referrer", "vary": "Origin", "x-content-sha256": "3d034de3a5a919734a2b652c5e312a32cf73715dd5cdb21a4f81dfa0ca1a5453", "x-content-type-options": "nosniff", "x-powered-by": "Express" },
             "body": "第一行\nsecond line\n"
           }
         }

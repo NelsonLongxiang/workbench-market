@@ -115,7 +115,7 @@ import { startSkillShadowCatchUp } from './skill-shadow.ts';
 import { registerMcpRoutes } from './routes/mcp.ts';
 import { registerRemoteAllowRoutes } from './routes/remote-allow.ts';
 import { registerAppRoutes, registerAppLifecycleRoutes } from './routes/apps.ts';
-import { registerAppDataRoutes, appDataReadMode, rowIdParam, type AppDataReadMode } from './routes/app-data.ts';
+import { registerAppDataRoutes, appDataReadMode, rowIdParam, staleOnlyParam, type AppDataReadMode } from './routes/app-data.ts';
 import { registerSopRunFileRoutes } from './routes/sop-run-files.ts';
 import { registerSopRunLifecycleRoutes, sopRunWriteMode, type SopRunWriteMode } from './routes/sop-run-lifecycle.ts';
 import { registerMcpRestRoutes } from './routes/mcp-rest.ts';
@@ -1824,7 +1824,7 @@ const upload = multer({
 });
 
 
-registerAppDataRoutes(http, { getApp, submitAppData, pageLimit, pageBeforeId, appFilesQuota, APP_FILES_MAX, upload, fixFileName, appFileStoreCore,
+registerAppDataRoutes(http, { getApp, submitAppData, pageLimit, pageBeforeId, appFilesQuota, APP_FILES_MAX, upload, fixFileName, appFileStoreCore, sendStoredFile,
   issueDlTicket: (a, fileId, maxUses) => {
     const out = appDlTickets.issue({ slug: a.slug, appId: a.id, appCreatedAt: a.created_at, fileId, maxUses });
     return { ticket: out.ticket, ref: out.ref, expires_at: out.expiresAt };
@@ -3509,11 +3509,12 @@ async function callTool(name: string, args: any, subject = 'anonymous', origin =
       if (args?.max_uses !== undefined) throw new HttpError(400, 'max_uses 只在申请下载票（ticket_for_id）时用');
       const limit = pageLimit(args?.limit);
       const beforeId = pageBeforeId(args?.before_id);
-      const rows = beforeId > 0
-        ? await svc<AppDataService>('appData').filePage(a.slug, beforeId, limit)
-        : await svc<AppDataService>('appData').filePage(a.slug, 0, limit);
+      // #1587 第 2 片：stale: true 只列已标记久未使用的（解析和浏览器列表同一个函数）
+      const staleOnly = staleOnlyParam(args?.stale, (m) => { throw new HttpError(400, m); });
+      const more = { value: false };
+      const rows = await svc<AppDataService>('appData').filePage(a.slug, beforeId, limit, staleOnly, more);
       const items = (rows as any[]).map((r) => ({ ...r, url: `/api/apps/${a.slug}/files/${r.id}` }));
-      return { slug: a.slug, items, count: items.length, has_more: rows.length === limit, next_before_id: rows.length === limit ? items[items.length - 1].id : null, quota: await appFilesQuota(a.slug) };
+      return { slug: a.slug, items, count: items.length, has_more: more.value, next_before_id: more.value ? items[items.length - 1].id : null, quota: await appFilesQuota(a.slug) };
     }
     case 'app_files_upload': {
       // #164 P1②（批派令）：MCP 侧上传——base64 入 app_files（与 REST multipart 同表同链）
@@ -4417,6 +4418,8 @@ function mcpRestResourceOps(): { path: string; method: 'get' | 'put' | 'post'; t
   const H = (name: string, description: string) => ({ name, in: 'header', required: false, description, schema: { type: 'string' } });
   const slug = P('slug', '自产台 slug', { type: 'string', pattern: '^[a-z0-9][a-z0-9-]*$' });
   const page = [Q('limit', '每页条数（默认 50，最多 200）', { type: 'integer', minimum: 1, maximum: 200 }), Q('before_id', '游标：上一页的 next_before_id', { type: 'integer', minimum: 1 })];
+  // #1587 第 2 片：只有文件列表有 stale 筛选（数据列表没有）
+  const staleQ = Q('stale', 'true = 只列已标记久未使用的文件；不给或 false = 不过滤', { type: 'boolean' });
   const json = (description: string) => ({ description, content: { 'application/json': { schema: { type: 'object' } } } });
   const uploaded = { description: '已入库', content: { 'application/json': { schema: { type: 'object', required: ['id', 'sha256', 'mime', 'size', 'url'], properties: {
     id: { type: 'integer' }, slug: { type: 'string' }, name: { type: 'string' }, mime: { type: 'string' }, size: { type: 'integer' }, sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' },
@@ -4448,7 +4451,7 @@ function mcpRestResourceOps(): { path: string; method: 'get' | 'put' | 'post'; t
       requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' }, note: { type: 'string' }, created_by: { type: 'string' }, sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' } } } } } },
       responses: { '201': uploaded }, errors: ['400', '401', '403', '404', '413', '415'] },
     { path: `${base}/apps/{slug}/files`, method: 'get', tool: 'app_files_list', operationId: 'rest_files_list', summary: '列文件（倒序分页 + 配额）',
-      description: '与 app_files_list 同一结果；items[].url 为 REST 下载地址，quota 为剩余文件数与单文件上限。', parameters: [slug, ...page],
+      description: '与 app_files_list 同一结果；items[].url 为 REST 下载地址，quota 为剩余文件数与单文件上限。', parameters: [slug, ...page, staleQ],
       responses: { '200': json('{ items, count, has_more, next_before_id, quota }') }, errors: ['401', '403', '404'] },
     { path: `${base}/apps/{slug}/files/{id}`, method: 'get', tool: 'app_files_list', operationId: 'rest_file_download', summary: '下载文件（二进制，支持 Range / ETag）',
       description: '返回文件原始字节；ETag 与 X-Content-SHA256 为 sha256，可续传。', parameters: [slug, P('id', '文件 id', { type: 'integer' }), ...download.parameters],
@@ -4512,8 +4515,18 @@ async function fileSha256(abs: string): Promise<string> {
   fileShaCache.set(key, hex);
   return hex;
 }
-/** 二进制下载：强 ETag = sha256、If-None-Match → 304、单段 Range（bytes=a-b / a- / -n）→ 206、越界 416；安全头同现有下载（attachment + nosniff） */
-async function sendStoredFile(req: express.Request, res: express.Response, f: { abs: string; size: number; mime: string; name: string; sha256?: string; onSha?: (sha: string) => void; noStore?: boolean }): Promise<void> {
+/** 二进制下载：强 ETag = sha256、If-None-Match → 304、单段 Range（bytes=a-b / a- / -n）→ 206、越界 416；安全头同现有下载（attachment + nosniff）
+ *  #1587：这是台文件取内容的唯一出口（浏览器 GET、MCP REST、下载票三条路都到这里）。给了 appFile 就在这里记一次下载——
+ *  只在真的要送内容时记：304、416、HEAD、空文件都不记。SOP run 文件不是台文件，不传 appFile。 */
+async function sendStoredFile(req: express.Request, res: express.Response, f: {
+  abs: string; size: number; mime: string; name: string; sha256?: string; onSha?: (sha: string) => void; noStore?: boolean;
+  /** 台文件：按这一对记下载热度（#1587）。省略 = 不是台文件，不记。 */
+  appFile?: { id: number; slug: string; ticketChain?: string };
+  /** 浏览器下载按 mime 决定 inline/attachment（见 routes/app-data.ts）；默认 attachment。 */
+  contentDisposition?: string;
+  /** 调用方自己的安全头（CSP、referrer-policy 等），在既有头之后设置，不被这里覆盖掉。 */
+  extraHeaders?: Record<string, string>;
+}): Promise<void> {
   if (!existsSync(f.abs)) throw new HttpError(404, 'stored file missing on disk');
   const size = statSync(f.abs).size;
   // 入库时存了 sha256 就直接用；存量行（浏览器上传等未存的）算一次后经 onSha 回写
@@ -4521,12 +4534,13 @@ async function sendStoredFile(req: express.Request, res: express.Response, f: { 
   if (!sha) { sha = await fileSha256(f.abs); f.onSha?.(sha); }
   const etag = `"${sha}"`;
   res.setHeader('content-type', f.mime || 'application/octet-stream');
-  res.setHeader('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(f.name || 'file')}`);
+  res.setHeader('content-disposition', f.contentDisposition ?? `attachment; filename*=UTF-8''${encodeURIComponent(f.name || 'file')}`);
   res.setHeader('x-content-type-options', 'nosniff');
   res.setHeader('etag', etag);
   res.setHeader('x-content-sha256', sha);
   res.setHeader('accept-ranges', 'bytes');
   res.setHeader('cache-control', f.noStore ? 'no-store' : 'private, no-cache'); // 票的地址本身就是凭据，不进任何缓存
+  for (const [k, v] of Object.entries(f.extraHeaders ?? {})) res.setHeader(k, v);
   const inm = String(req.headers['if-none-match'] ?? '');
   if (inm && inm.split(',').map((x) => x.trim()).some((x) => x === etag || x === '*')) { res.status(304).end(); return; }
   let start = 0, end = size - 1;
@@ -4547,7 +4561,15 @@ async function sendStoredFile(req: express.Request, res: express.Response, f: { 
     }
   }
   res.setHeader('content-length', String(end - start + 1));
-  if (req.method === 'HEAD' || size === 0) { res.end(); return; }
+  if (req.method === 'HEAD') { res.end(); return; }
+  if (f.appFile) {
+    // 下载票天然标识一次取件链。直接下载的续传客户端可复用同一个 X-Download-Chain UUID。
+    // 无链标识的独立 HTTP 请求无法可靠关联；避免按 IP 或文件猜测并误合并不同下载。
+    const supplied = req.headers['x-download-chain'];
+    const chain = f.appFile.ticketChain ?? (typeof supplied === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(supplied) ? `client:${supplied.toLowerCase()}` : undefined);
+    svc<AppDataService>('appData').fileMarkDownloaded(f.appFile.id, f.appFile.slug, chain ? `${sha}:${chain}` : undefined);
+  }
+  if (size === 0) { res.end(); return; }
   await pipeline(createReadStream(f.abs, { start, end }), res);
 }
 const restFileItem = (slug: string, r: any) => ({ ...r, url: `${MCP_REST_BASE}/apps/${slug}/files/${r.id}` });

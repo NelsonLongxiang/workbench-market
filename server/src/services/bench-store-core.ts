@@ -60,7 +60,7 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['varsList', 'read'], ['varGet', 'read'], ['varCount', 'read'], ['varsDigest', 'read'],
   ['varsSyncGet', 'read'],
   ['varInsert', 'write'], ['varUpdate', 'write'], ['varDelete', 'write'], ['varsImport', 'write'], ['varForce', 'write'], ['varsSynced', 'write'], ['varsReplace', 'write'], ['varsHotPending', 'write'], ['varsApplyHot', 'write'],
-  ['appDigest', 'read'], ['appCounts', 'read'], ['appDataPage', 'read'], ['appDataByIdem', 'read'], ['appFileById', 'read'], ['appFileIdsExisting', 'read'], ['appFilePage', 'read'], ['appFileCount', 'read'],
+  ['appDigest', 'read'], ['appCounts', 'read'], ['appDataPage', 'read'], ['appDataByIdem', 'read'], ['appFileById', 'read'], ['appFileIdsExisting', 'read'], ['appFilePage', 'read'], ['appFilesByIds', 'read'], ['appFileCount', 'read'],
   ['appDataPut', 'write'], ['appFilePut', 'write'], ['appDataDrop', 'write'], ['appFileDrop', 'write'], ['appReplace', 'write'],
   ['reportBindingGet', 'read'], ['reportSlots', 'read'], ['reportGet', 'read'], ['reportList', 'read'], ['reportCounts', 'read'], ['reportSupersedeCheck', 'read'],
   ['responsesOf', 'read'],
@@ -2584,6 +2584,15 @@ export class BenchStoreCore {
         ? await this.conn.all("SELECT * FROM bs_app_files WHERE deleted_at = '' AND id < ? ORDER BY id DESC LIMIT ?", [beforeId, limit])
         : await this.conn.all("SELECT * FROM bs_app_files WHERE deleted_at = '' ORDER BY id DESC LIMIT ?", [limit]);
       return rows.map(appFileRowOf);
+    });
+  }
+  /** #1587 第 2 片：按一组 id 取（一次查询；软删的不要）。次序照传入的 id，调用方给的是倒序的一页 */
+  appFilesByIds(ids: number[]): Promise<AppFileRow[]> {
+    return this.serial(async () => {
+      if (!(await this.hasApp()) || ids.length === 0) return [];
+      const rows = await this.conn.all(`SELECT * FROM bs_app_files WHERE deleted_at = '' AND id IN (${ids.map(() => '?').join(',')})`, ids);
+      const byId = new Map(rows.map((r) => [Number(r.id), appFileRowOf(r)]));
+      return ids.map((id) => byId.get(id)).filter((r) => r !== undefined);
     });
   }
   appFileCount(): Promise<number> {

@@ -93,6 +93,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install playwright==1.57.0
 - `WM_GITHUB_TOKEN`（自产台/SOP 台来源仓库读令牌·可选·私有仓库用）
 - `WM_GITHUB_API`（GitHub API 基址·只给测试替身用）
 - `WM_APP_FILES_MAX`（单台文件数上限·浏览器上传与 MCP 上传共用·缺省 2000）
+- `WM_APP_FILES_STALE_DAYS`（台文件多少天没被下载算久未使用·只打标记不删·正整数·缺省 90）
 - `A2A_EVICT_COOLDOWN_MS`（台驱逐冷却窗·缺省 24h·测试可调）
 - `A2A_OUTBOX_BACKOFF_SCALE`（A2A 回执 outbox 退避倍率·测试可调）
 - `WM_REGISTER_URL_ALLOWLIST`（#258 公网登记精确许可·JSON 字符串数组·缺省 `[]`=公网一律 403 `url_not_allowlisted`·坏项/通配/硬拒/私网条目拒绝启动·见 docs/r3-url-allowlist-design.md）
@@ -260,7 +261,7 @@ POST             /api/mcp/access-requests/:id/reject   驳回：grants 不变，
 GET              /api/apps/:slug/data            自产台数据列表（游标分页 ?limit=&before_id=）
 POST             /api/apps/:slug/files           自产台文件提交（multipart 任意类型 ≤100MB；超限 413）
 GET              /api/apps/:slug/files           文件列表（游标分页）
-GET              /api/apps/:slug/files/:id       文件下载（content-type + nosniff；非白名单强制 attachment）
+GET              /api/apps/:slug/files/:id       文件下载（content-type + nosniff；非白名单强制 attachment；强 ETag=sha256、单段 Range）
 GET              /api/vault/status              凭据库状态（库文件/是否解锁）——/api/vault/* 读写全部要管理员（口令或站内管理员）·浏览器须同源·no-store
 POST             /api/vault/unlock|lock         解锁（{password}·连错 5 次冷却 30s·库不存在=新建，过主密码门槛，不过回 400 vault_weak_master + reasons）/ 上锁；未解锁时数据接口回 423
 POST             /api/vault/master-check        新建库主密码实时校验（{ok, reasons, strength}·与 unlock 同一门槛）
@@ -565,6 +566,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   bench-store-worker.ts（台库的工作线程入口：一次做一件事，只认登记过的操作名和消息格式，回话带上这件事提交了的变更）
   bench-render.ts（已判权视图的取数组装：仅将描述中显式选择的本台数值键交给现有变量服务读取，保留三档存储与热变量语义，返回所用 revision）
   bench-sweep.ts（台库的清扫：Cordis 服务 `benchSweep`·起来 1 分钟后一次、之后每天一次、随根上下文停·没有登记的库文件先备份再删·.deleted/ 里过了 30 天的备份删掉·Redis 里卡片已不在的台的键清掉）
+  app-file-stale.ts（台文件久未使用的标记：Cordis 服务 `appFileStale`·起来 1 分钟后一次、之后每天一次、随根上下文停·只写 `stale_since` 一列元数据，不挪不删文件·没被台数据行 `file_ids` 引用的才标，查引用出错整轮不标）
   attention.ts（「关注」：Cordis 服务 `attention`·各来源注册提供方、可撤销·汇总当前这个人的条目和各类条数）
   binding.ts（A2A 人工绑定）
   endpoint-stats-store.ts（端点命中计数的存取；表在 db.ts，计数口径在 endpoint-stats.ts）
@@ -700,10 +702,18 @@ data/           SQLite 数据文件（git 忽略）
 |---|---|
 | `POST /api/apps/:slug/files` | multipart 上传（`file` 字段·≤100MB）；可带 `note`/`created_by` 表单字段 |
 | `POST /mcp` `app_files_upload` | **MCP 侧上传**：`{slug,name,content_base64,size?,sha256?,mime?,note?,created_by?}`——同表同链（app_files+落盘）。有的 MCP 客户端会把过长参数截短（常见截在 64KB），所以 base64 严格校验、带了 `size`/`sha256` 不符即拒收不落库、恰好 65536 字符又没带时按疑似截断拒收；大文件优先用 REST 原始字节上传。成功应答带 `integrity`（带了 sha256 且对上为 `sha256-verified`，只带 size 为 `size-verified`，都没带为 `unverified`）和给 agent 的 `next`：应答的 `sha256` 是服务端对已保存字节算的，与本地一致即完整，不需要下载回读 |
-| `GET /api/apps/:slug/files` | 列表（倒序游标）：`id/original_name/mime/size/note/created_by/created_at/url`·软删行不返 |
-| `GET /api/apps/:slug/files/:id` | 下载：`Content-Disposition` 白名单 mime inline（png/jpeg/webp/gif/pdf/plain/csv/markdown），其余 attachment·`nosniff` |
+| `GET /api/apps/:slug/files` | 列表（倒序游标）：`id/original_name/mime/size/note/created_by/created_at/last_download_at/download_count/stale_since/url`·软删行不返·`?stale=true` 只列已标记久未使用的 |
+| `GET /api/apps/:slug/files/:id` | 下载：`Content-Disposition` 白名单 mime inline（png/jpeg/webp/gif/pdf/plain/csv/markdown），其余 attachment·`nosniff`·强 `ETag`=sha256、单段 `Range`（`If-None-Match` 命中 304） |
 | `PATCH /api/apps/:slug/files/:id` | 更新 `note`（≤500 字） |
 | `DELETE /api/apps/:slug/files/:id` | 软删（`deleted_at` 置位·原行留审计·列表隐藏） |
+
+下载热度（#1587）：浏览器、MCP REST 和下载票统一更新 `last_download_at`（ISO 时间，尚无下载为空串）及 `download_count`。同一下载票的续传只增加一次次数。直接下载的客户端可为每次下载生成一个 UUID，在各段请求中复用 `X-Download-Chain` 请求头；按台、文件、内容版本去重，在当前进程中保留十分钟，最多一万条链。未携带链标识的请求分别计数。304、416、HEAD 不增加次数。票的使用限次仍按每次请求扣除。
+
+久未使用的标记（#1587）：每天一次的后台任务（起来一分钟后先跑一次）把「最后下载时间，或没下载过的文件的起算日，早于 `WM_APP_FILES_STALE_DAYS` 天」且没被引用的文件写上 `stale_since`（ISO 打标时间，空 = 不陈旧）。起算日是加这一列那天的上线日，只记一次；文件比那天晚上传的，从它自己的上传时间算。标记只是元数据：不挪、不删文件，不影响下载；文件再被下载时立即清空。列表和 `app_files_list` 每项带 `stale_since`，带 `stale=true`（工具参数 `stale: true`）只列这些。
+
+每周属主清单在 UTC 自然周（周一开始）的首次成功巡检后生成，保存于部署机的私有数据目录 `DATA_DIR/reports/app-file-stale/YYYY-MM-DD.json`。包含台 slug、文件 ID、文件名、字节数、最后下载时间、上传人、打标时间及未覆盖引用来源。部署机维护者取阅并交给属主。同一周重启不覆盖已生成清单，下一周按当时标记重新取数。清单只供人工复核，删除仍走既有人工确认流程。
+
+引用排除只认台数据行里的 `file_ids`（仓内唯一结构化指向台文件的引用）。工单事件、知识库条目、视图里没有指向台文件的引用字段，这三处查不到，每轮任务都把它们列在 `uncovered_sources` 里——宁可少标，不误标。查引用时只要出一处错，这一轮整体不标。
 
 ### 来源：GitHub main（属主 2026-11-02）
 
@@ -829,7 +839,7 @@ MCP 自带一套 REST：不说 MCP 协议的客户端（普通脚本、按 OpenA
 |---|---|---|
 | `PUT {rest_base}/apps/{slug}/files/{文件名}` | `app_files_upload` | 请求体就是文件的原始字节，边收边落盘，不整包读进内存，单文件 ≤100MB；可带 `?note=&created_by=`（`created_by` 缺省为 `mcp:<会话名>`）；推荐带请求头 `X-Content-SHA256`（期望的 sha256），不符 400、不保存 |
 | `POST {rest_base}/apps/{slug}/files` | `app_files_upload` | multipart：字段 `file`，可选 `note`、`created_by`、`sha256`（期望的 sha256，也可放请求头 `X-Content-SHA256`，两处都带须一致） |
-| `GET {rest_base}/apps/{slug}/files` | `app_files_list` | 列文件，倒序分页（`limit`、`before_id`），带 `quota` |
+| `GET {rest_base}/apps/{slug}/files` | `app_files_list` | 列文件，倒序分页（`limit`、`before_id`），带 `quota`；每项含 `last_download_at` / `download_count` |
 | `GET {rest_base}/apps/{slug}/files/{id}` | `app_files_list` | 二进制下载 |
 | `GET {rest_base}/downloads/{票}` | 不用会话令牌，票本身是凭据 | 附件短时下载票的取件：票由 `app_files_list` 带 `ticket_for_id`（文件 id）申请，只读、只绑那一份文件和发票的会话，2 分钟、默认 1 次（`max_uses` 最多 5，Range 和条件请求各算一次）；用票时再核会话、授权、台和文件，对不上一律同一句 404；`revoke_ticket` 提前撤销 |
 | `GET {rest_base}/apps/{slug}/data` | `app_data_list` | 读台数据（分页） |
