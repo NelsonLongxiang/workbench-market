@@ -972,18 +972,24 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-team-cap { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
 .wm-team-n { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
 .wm-team-hint { flex: 1; font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
-.wm-team-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--wm-space-3); align-items: start; }
-.wm-team-team { display: flex; flex-direction: column; gap: var(--wm-space-2); }
-.wm-team-head, .wm-team-claim { padding: var(--wm-space-3) var(--wm-space-4); background: var(--wm-color-surface); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); display: flex; flex-direction: column; gap: var(--wm-space-1); }
+.wm-team-grid { display: flex; flex-direction: column; gap: var(--wm-space-4); }
+/* 每队一个白框（研究 10.2 R3）：上面是队头，下面一张成员清单——成员、手上、排队、归属、操作；浅灰表头，行间细线 */
+.wm-team-team { display: flex; flex-direction: column; overflow: hidden; }
+.wm-team-claim { padding: var(--wm-space-3) var(--wm-space-4); background: var(--wm-color-surface); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); display: flex; flex-direction: column; gap: var(--wm-space-1); }
+.wm-team-head { padding: var(--wm-space-4) var(--wm-space-5) var(--wm-space-3); display: flex; flex-direction: column; gap: var(--wm-space-1); }
 .wm-team-head-top { display: flex; align-items: center; gap: var(--wm-space-2); }
 .wm-team-head-top .wm-team-st { margin-left: auto; margin-inline-end: 0; }
 .wm-team-head-meta { display: flex; flex-direction: column; gap: 2px; font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
-.wm-team-member { padding: var(--wm-space-2) var(--wm-space-4); margin-left: var(--wm-space-3); background: var(--wm-color-surface); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); display: flex; flex-direction: column; gap: 2px; }
-.wm-team-member-head { display: flex; align-items: center; gap: var(--wm-space-2); min-width: 0; }
+.wm-team-tr { display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(0, 1.4fr) minmax(0, 0.9fr) minmax(0, 1.3fr) 200px; align-items: center; column-gap: var(--wm-space-4); padding: var(--wm-space-2) var(--wm-space-5); border-top: 1px solid var(--wm-color-border); font-size: var(--wm-font-size-body-sm); color: var(--wm-color-text-secondary); }
+.wm-team-tr:hover:not(.wm-team-th) { background: var(--wm-color-row-hover); }
+.wm-team-th { padding-block: 6px; background: var(--wm-color-table-header-bg); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body-strong); }
+.wm-team-td { min-width: 0; }
+.wm-team-who { display: flex; align-items: center; gap: var(--wm-space-2); color: var(--wm-color-text); }
+.wm-team-who .wm-team-kind { margin-left: 0; }
+.wm-team-ops { display: flex; justify-content: flex-end; align-items: center; gap: var(--wm-space-2); }
+.wm-team-menu-why { max-width: 240px; margin-top: 2px; font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); white-space: normal; }
 .wm-team-member-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.wm-team-member-meta { display: flex; justify-content: space-between; gap: var(--wm-space-2); font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
 .wm-team-assigned { color: var(--wm-color-text); }
-.wm-team-member-ops { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--wm-space-2); margin-top: var(--wm-space-1); }
 .wm-seat-session { width: 100%; }
 .wm-seat-session-entries { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--wm-space-2); }
 .wm-seat-session-entry { border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); padding: var(--wm-space-2) var(--wm-space-3); }
@@ -998,6 +1004,12 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-team-prop-ops { display: flex; gap: var(--wm-space-2); margin-top: var(--wm-space-2); }
 .wm-team-prop-reject { display: flex; flex-direction: column; gap: var(--wm-space-2); margin-top: var(--wm-space-2); }
 .wm-team-stale { font-size: var(--wm-font-size-caption); color: var(--wm-color-warning-text); }
+@media (max-width: 767px) {
+  .wm-team-th { display: none; }
+  .wm-team-tr { grid-template-columns: 1fr 1fr; row-gap: var(--wm-space-1); }
+  .wm-team-who, .wm-team-ops { grid-column: 1 / -1; }
+  .wm-team-ops { justify-content: flex-start; }
+}
 /* 待确认的提议（关系确认制）：认领、负责人还没生效 */
 .wm-team-pending { font-size: var(--wm-font-size-caption); color: var(--wm-color-warning-text); }
 .wm-team-none { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); margin-left: var(--wm-space-3); }

@@ -21,7 +21,7 @@
     看的人由截下的 /api/auth/me 给，左下角不是「未登录」。
     环境变量 TEAM_SHOTS 指一个目录时，存 1440 截图（分配前、选人弹窗、分配后、收回确认、普通员工只读）；
   · 不是管理员的视图（应答里没有待认领这一栏）：没有待认领。"""
-import json, os, subprocess, sys, urllib.request
+import json, os, subprocess, sys, time, urllib.request
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 from playwright.sync_api import expect, sync_playwright, TimeoutError as PWTimeout
@@ -41,6 +41,36 @@ SETTLED = """(sel) => { const e = document.querySelector(sel); if (!e) return fa
   const host = e.closest('.ant-popover, .ant-dropdown'); if (!host || r.width === 0 || r.height === 0) return false;
   return ![...host.classList].some(c => /-(appear|enter|leave)(-|$)/.test(c)) && !host.classList.contains('ant-popover-hidden') && !host.classList.contains('ant-dropdown-hidden'); }"""
 def settled(pg, sel, timeout=10000): pg.wait_for_function(SETTLED, arg=sel, timeout=timeout)
+# 研究 10.2 R3（属主 12-20「按你建议」）：设助理、分配、改派、收回收进每行末尾的「更多」；菜单关上就从页面上拿掉（destroyOnHidden）
+OPEN_MENU = '.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu'
+def more_of(pg, row):
+    """打开这一行的「更多」，等菜单停稳，返回菜单。先等上一张菜单收完、从页面上拿掉（点过菜单项后它还在收起的动画里）"""
+    pg.wait_for_function("() => !document.querySelector('.ant-dropdown .ant-dropdown-menu')", timeout=5000)
+    row.get_by_test_id('team-member-more').click()
+    pg.locator(OPEN_MENU).wait_for(); settled(pg, OPEN_MENU)
+    return pg.locator(OPEN_MENU)
+def close_more(pg, row):
+    """关上「更多」：再点一下按钮"""
+    row.get_by_test_id('team-member-more').click()
+    pg.wait_for_function("() => !document.querySelector('.ant-dropdown .ant-dropdown-menu')", timeout=5000)
+MENU_ITEMS = """els => Object.fromEntries(els.map((li) => { const t = li.querySelector('[data-testid]');
+  return [t ? t.dataset.testid : '', { text: (t ? t.innerText : '').trim(), disabled: li.classList.contains('ant-dropdown-menu-item-disabled'),
+    danger: li.classList.contains('ant-dropdown-menu-item-danger') }]; }))"""
+def menu_of(pg, row):
+    """这一行「更多」里有哪几项：{testid: {text, disabled, danger}}；这一行没有「更多」就是空的。看完关上"""
+    if row.get_by_test_id('team-member-more').count() == 0: return {}
+    m = more_of(pg, row)
+    items = m.locator('li.ant-dropdown-menu-item').evaluate_all(MENU_ITEMS)
+    close_more(pg, row)
+    return items
+def until_menu(pg, row, testid, want=None, gone=False, timeout=10000):
+    """等这一行「更多」里出现这一项（want 是对它的额外要求），或者 gone 时等它不在"""
+    end = time.time() + timeout / 1000
+    while True:
+        it = menu_of(pg, row).get(testid)
+        if (it is None) if gone else (it is not None and (want is None or want(it))): return True
+        if time.time() > end: return False
+        pg.wait_for_timeout(250)
 def set_token(pg):
     pg.locator('[data-testid=wm-me]').click()
     pg.locator('[data-testid=wm-me][aria-expanded=true]').wait_for(); settled(pg, '.wm-me-pop')
@@ -305,15 +335,16 @@ with sync_playwright() as p:
     # 用户卡写显示名（#655 起不写登录名）：截下的 /api/auth/me 里登录名 jia、显示名甲经理
     check('左下角是看的人（截下的 /api/auth/me），写显示名「甲经理」，不是「未登录」', pg.get_by_text('未登录', exact=True).count() == 0 and pg.locator('[data-testid=wm-me-name]').inner_text().strip() == '甲经理', pg.locator('[data-testid=wm-me-name]').inner_text())
     shot('team-lead-before-assign-1440.png')
-    check('负责人：团队公用的成员出「分配给…」，已分配的出「改派」「收回」（收回是危险色）；总工卡上没有；负责人视图不写「分配由谁做」',
-          card('小审').locator('[data-testid=team-assign-open]').count() == 1 and card('小审').locator('[data-testid=team-reassign-open]').count() == 0
-          and card('小算').locator('[data-testid=team-reassign-open]').count() == 1 and card('小算').locator('[data-testid=team-unassign-open].ant-btn-dangerous').count() == 1 and card('小算').locator('[data-testid=team-assign-open]').count() == 0
-          and pg.locator('[data-testid=team-router] button').count() == 0 and pg.locator('[data-testid=team-assign-by]').count() == 0)
-    check('两字按钮不自动插空格：「改派」「收回」', card('小算').locator('[data-testid=team-reassign-open]').inner_text() == '改派' and card('小算').locator('[data-testid=team-unassign-open]').inner_text() == '收回')
+    xs, xc = menu_of(pg, card('小审')), menu_of(pg, card('小算'))
+    check('负责人：团队公用的成员「更多」里有「分配给…」，已分配的有「改派」「收回」（收回是危险色）；总工那行没有操作；负责人视图不写「分配由谁做」',
+          'team-assign-open' in xs and 'team-reassign-open' not in xs
+          and 'team-reassign-open' in xc and xc.get('team-unassign-open', {}).get('danger') is True and 'team-assign-open' not in xc
+          and pg.locator('[data-testid=team-router] button').count() == 0 and pg.locator('[data-testid=team-assign-by]').count() == 0, (xs, xc))
+    check('菜单里照写「改派」「收回」，不插空格', xc.get('team-reassign-open', {}).get('text') == '改派' and xc.get('team-unassign-open', {}).get('text') == '收回', xc)
 
     # 分配：弹窗里选人，只从 assignable 里选
     n0 = len(posted)
-    card('小审').locator('[data-testid=team-assign-open]').click(); modal().wait_for()
+    more_of(pg, card('小审')).get_by_test_id('team-assign-open').click(); modal().wait_for()
     check('分配：弹窗标题写把谁分给谁；没选人之前不能点', '把「小审」分配给谁' in modal().inner_text() and modal().locator('[data-testid=team-assign-confirm]').is_disabled())
     modal().locator('[data-testid=team-assign-to]').click()
     opts = pg.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').all_inner_texts()
@@ -323,14 +354,14 @@ with sync_playwright() as p:
     modal().locator('[data-testid=team-assign-confirm]').click(); modal_gone()
     pg.wait_for_function("[...document.querySelectorAll('[data-testid=team-member]')].some(e => e.innerText.includes('小审') && e.innerText.includes('分配给 丁'))")
     check('分配：发的是这个席位、分给丁；办完卡片当场写「分配给 丁」，按钮换成改派、收回', posted[n0:] == [('assign', {'host': HOST, 'team': 'ops/canvas/合成运营', 'seat': 'ops/00000002', 'seat_id': '', 'principal': 'user:ding'})]
-          and card('小审').locator('[data-testid=team-reassign-open]').count() == 1, posted[n0:])
+          and 'team-reassign-open' in menu_of(pg, card('小审')), posted[n0:])
     t_ok = toast('「小审」已分配给 丁')
     check('分配：成功是轻提示（几秒自动消失的成功消息），不是页面上方的横幅', t_ok.locator('.ant-message-success').count() == 1 and pg.locator('[data-testid=team-notice]').count() == 0)
     check('分配：重读不闪骨架（团队卡片一直在）', pg.locator('.ant-skeleton').count() == 0 and pg.locator('[data-testid=claimed-teams]').count() == 1)
 
     # 改派：弹窗里写现在归谁，不列现在的人；一步办完（一个请求）
     n0 = len(posted)
-    card('小算').locator('[data-testid=team-reassign-open]').click(); modal().wait_for()
+    more_of(pg, card('小算')).get_by_test_id('team-reassign-open').click(); modal().wait_for()
     hint = modal().locator('[data-testid=team-reassign-hint]').inner_text()
     check('改派：弹窗写现在分给丙、改派一步办完、分给丙期间接手的事丙照样看得到；不再说先收回', '现在分给 丙' in hint and '一步办完' in hint and '丙 照样看得到' in hint and '先收回' not in modal().inner_text(), modal().inner_text())
     modal().locator('[data-testid=team-assign-to]').click()
@@ -353,21 +384,21 @@ with sync_playwright() as p:
 
     for keep_target in (True, False):
         before = len(posted)
-        card('小算').get_by_test_id('team-unassign-open').click()
+        more_of(pg, card('小算')).get_by_test_id('team-unassign-open').click()
         expect(pg.get_by_test_id('team-unassign-form')).to_be_visible()
         read_only = {**lead_team, 'can_assign': False}
         if not keep_target:
             read_only['members'] = [m for m in lead_team['members'] if m['name'] != '小算']
         refresh_roster({'departments': [{**original_teams['departments'][0], 'teams': [read_only]}]})
         expect(pg.get_by_test_id('team-unassign-form')).to_have_count(0)
-        expect(pg.get_by_test_id('team-unassign-open')).to_have_count(0)
         expect(card('小算')).to_have_count(1 if keep_target else 0)
+        if keep_target: check('同页降权后「更多」里没有「收回」', 'team-unassign-open' not in menu_of(pg, card('小算')))
         check('同页降权关窗，目标保留=' + str(keep_target), len(posted) == before and pg.evaluate('window.__unassignDocument === true'))
         refresh_roster(original_teams)
-        expect(card('小算').get_by_test_id('team-unassign-open')).to_be_visible()
+        check('恢复分配权后「收回」回到「更多」里，目标保留=' + str(keep_target), until_menu(pg, card('小算'), 'team-unassign-open'))
 
     # 服务端把分配权降为只读（can_assign 为假）而列表仍读得到：关闭已打开的弹窗，撤掉分配、改派、收回入口。
-    card('小审').locator('[data-testid=team-reassign-open], [data-testid=team-assign-open]').first.click()
+    more_of(pg, card('小审')).locator('[data-testid=team-reassign-open], [data-testid=team-assign-open]').first.click()
     expect(modal()).to_be_visible()
     lead_team['can_assign'] = False
     lead_team['assign_denied_text'] = '只有团队负责人或管理层能分配成员'
@@ -375,39 +406,40 @@ with sync_playwright() as p:
     with pg.expect_response('**/api/teams'):
         pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
     expect(pg.get_by_test_id('team-assign-form')).to_have_count(0)
-    expect(pg.locator('[data-testid=team-assign-open], [data-testid=team-reassign-open], [data-testid=team-unassign-open]')).to_have_count(0)
+    left = [k for nm in ('小审', '小算') for k in menu_of(pg, card(nm)) if k in ('team-assign-open', 'team-reassign-open', 'team-unassign-open')]
+    check('降为只读：两行「更多」里都没有分配、改派、收回', left == [], left)
     expect(card('小审').locator('[data-testid=team-assigned]')).to_be_visible()
     check('同页降为只读后关闭分配弹窗并收回全部分配入口', pg.url == M + '/team')
     lead_team['can_assign'] = True; lead_team['assign_denied_text'] = None; lead_team['assignable'] = PEOPLE
     with pg.expect_response('**/api/teams'):
         pg.evaluate("window.dispatchEvent(new Event('wm:admin-token-changed'))")
-    pg.wait_for_selector('[data-testid=team-unassign-open]')
+    check('分配权回来：「收回」回到「更多」里', until_menu(pg, card('小审'), 'team-unassign-open'))
 
     # 收回：二次确认，照实写后果
     n0 = len(posted)
-    card('小审').locator('[data-testid=team-unassign-open]').click(); modal().wait_for()
+    more_of(pg, card('小审')).get_by_test_id('team-unassign-open').click(); modal().wait_for()
     body_ = modal().inner_text()
     check('收回：先弹确认，照实写变成团队公用、分给丁期间接手的事丁照样看得到、之后的不算丁的；还没发请求',
           '收回「小审」？' in body_ and '变成团队公用' in body_ and '丁 照样看得到' in body_ and '不再算 丁 的' in body_ and posted[n0:] == [], body_)
     shot('team-lead-unassign-confirm-1440.png', 400)
     modal().locator('button', has_text='算了').click(); modal_gone()
     check('收回：点「算了」什么都不发，归属不变', posted[n0:] == [] and '分配给 丁' in card('小审').inner_text())
-    card('小审').locator('[data-testid=team-unassign-open]').click(); modal().wait_for()
+    more_of(pg, card('小审')).get_by_test_id('team-unassign-open').click(); modal().wait_for()
     modal().locator('[data-testid=team-unassign-confirm]').click(); modal_gone()
     pg.wait_for_function("[...document.querySelectorAll('[data-testid=team-member]')].some(e => e.innerText.includes('小审') && e.innerText.includes('团队公用'))")
     check('收回：确认之后发的是这个席位；卡片当场写「团队公用」，按钮回到「分配给…」', posted[n0:] == [('unassign', {'host': HOST, 'team': 'ops/canvas/合成运营', 'seat': 'ops/00000002', 'seat_id': ''})]
-          and card('小审').locator('[data-testid=team-assign-open]').count() == 1, posted[n0:])
+          and 'team-assign-open' in menu_of(pg, card('小审')), posted[n0:])
 
     # 被拒：弹窗里写服务端的说法，卡片不变
     assign['next'] = (409, {'error': 'seat_assigned', 'message': '这个成员已经分给 丙，先收回再分'})
-    card('小审').locator('[data-testid=team-assign-open]').click(); modal().wait_for(); pick_in_modal('丙')
+    more_of(pg, card('小审')).get_by_test_id('team-assign-open').click(); modal().wait_for(); pick_in_modal('丙')
     modal().locator('[data-testid=team-assign-confirm]').click(); modal().locator('[data-testid=team-assign-err]').wait_for()
     check('分配被拒：弹窗里写服务端的说法，归属不变', '先收回再分' in modal().locator('[data-testid=team-assign-err]').inner_text() and '团队公用' in card('小审').locator('[data-testid=team-assigned]').inner_text())
     modal().locator('button', has_text='算了').click(); modal_gone()
 
     # 回 202（分配只是提议）：照提议说，不当成已生效
     assign['next'] = (202, {'ok': True, 'proposed': True, 'proposal': {'id': 77, 'status': 'pending', 'confirm_by_text': '管理层'}})
-    card('小审').locator('[data-testid=team-assign-open]').click(); modal().wait_for(); pick_in_modal('丙')
+    more_of(pg, card('小审')).get_by_test_id('team-assign-open').click(); modal().wait_for(); pick_in_modal('丙')
     modal().locator('[data-testid=team-assign-confirm]').click(); modal_gone()
     t_info = toast('等管理层确认')
     check('分配回 202：提示「已提出，等管理层确认」（提示色，不是成功），卡片仍是团队公用', '「小审」分配给 丙：已提出，等管理层确认' in t_info.inner_text() and t_info.locator('.ant-message-info').count() == 1 and '团队公用' in card('小审').locator('[data-testid=team-assigned]').inner_text())
@@ -417,7 +449,7 @@ with sync_playwright() as p:
     pg.wait_for_function("![...document.querySelectorAll('.ant-message-notice')].some(e => e.innerText.includes('已收回'))", timeout=10000)
     n0 = len(posted)
     reassign['next'] = (422, {'error': 'assignee_not_person', 'message': '只分给启用的人，user:ding 不是'})
-    card('小算').locator('[data-testid=team-reassign-open]').click(); modal().wait_for(); pick_in_modal('丁')
+    more_of(pg, card('小算')).get_by_test_id('team-reassign-open').click(); modal().wait_for(); pick_in_modal('丁')
     modal().locator('[data-testid=team-assign-confirm]').click(); modal().locator('[data-testid=team-assign-err]').wait_for()
     pg.wait_for_timeout(400)  # 若页面误发了提示，给它出现的时间
     rej = {'err': modal().locator('[data-testid=team-assign-err]').inner_text(), 'card': card('小算').locator('[data-testid=team-assigned]').inner_text(),
@@ -434,7 +466,7 @@ with sync_playwright() as p:
     pg.reload(); pg.wait_for_selector('[data-testid=team-member]')
     check('页面结构里不挂席位句柄（属性里也没有）', 'ops/0000' not in pg.content(), [a for a in pg.content().split('"') if 'ops/0000' in a][:3])
     check('普通员工（can_assign 不是真）：成员卡上一个分配、改派、收回都没有（服务端多给了 assignable 也不出）；不是管理员也不写「分配由谁做」',
-          pg.locator('.wm-team-member-ops').count() == 0 and pg.locator('[data-testid=team-member] button').count() == 0 and pg.locator('[data-testid=team-assign-by]').count() == 0)
+          pg.locator('[data-testid=team-member-more]').count() == 0 and pg.locator('[data-testid=team-member] button').count() == 0 and pg.locator('[data-testid=team-assign-by]').count() == 0)
     shot('team-member-readonly-1440.png')
 
     # 名册停推：只照服务端的 roster_stale；停了多久照 roster_stale_for_minutes（收到时刻故意写成三分钟前，看页面不自己算）
@@ -773,33 +805,34 @@ with sync_playwright() as p:
     check('#1107 团队页本人助理卡显示「我的助理」与「取消助理」',
           c0.get_by_test_id('team-assistant-tag').inner_text().strip() == '我的助理'
           and c0.get_by_test_id('team-assistant-other-tag').count() == 0
-          and c0.get_by_test_id('team-assistant-unmark').is_enabled())
+          and menu_of(pg, c0).get('team-assistant-unmark', {}).get('disabled') is False)
     check('#1107 同节点本人另一席位「设为我的助理」置灰（每人每节点最多一个）',
           c1.get_by_test_id('team-assistant-tag').count() == 0
-          and c1.get_by_test_id('team-assistant-mark').inner_text().strip() == '设为我的助理'
-          and c1.get_by_test_id('team-assistant-mark').is_disabled())
+          and menu_of(pg, c1).get('team-assistant-mark') == {'text': '设为我的助理', 'disabled': True, 'danger': False})
     check('#1107 他人助理卡显示「丁的助理」而非「我的助理」',
           c2.get_by_test_id('team-assistant-other-tag').inner_text().strip() == '丁的助理'
           and c2.get_by_test_id('team-assistant-tag').count() == 0)
 
     with pg.expect_response('**/api/teams/mine'):
-        c0.get_by_test_id('team-assistant-unmark').click()
+        more_of(pg, c0).get_by_test_id('team-assistant-unmark').click()
     expect(c0.get_by_test_id('team-assistant-tag')).to_have_count(0)
-    expect(c1.get_by_test_id('team-assistant-mark')).to_be_enabled()
+    check('取消之后：另一席位的「设为我的助理」解开', until_menu(pg, c1, 'team-assistant-mark', want=lambda it: it['disabled'] is False))
     check('#1107 取消助理发 POST /api/teams/assistant(false) 后去标签并解开同节点另一席位',
           len(asst_calls) == 1 and asst_calls[-1] == {'host': asst_host, 'team': asst_tname, 'seat': 'ops/00000001', 'seat_id': 's-a1', 'assistant': False})
 
     with pg.expect_response('**/api/teams/mine'):
-        c1.get_by_test_id('team-assistant-mark').click()
+        more_of(pg, c1).get_by_test_id('team-assistant-mark').click()
     expect(c1.get_by_test_id('team-assistant-tag')).to_have_text('我的助理')
-    expect(c0.get_by_test_id('team-assistant-mark')).to_be_disabled()
+    check('设好之后：原席位的「设为我的助理」置灰', until_menu(pg, c0, 'team-assistant-mark', want=lambda it: it['disabled'] is True))
     check('#1107 设为我的助理发 POST /api/teams/assistant(true) 后换标并置灰原席位',
           len(asst_calls) == 2 and asst_calls[-1] == {'host': asst_host, 'team': asst_tname, 'seat': 'ops/00000002', 'seat_id': 's-a2', 'assistant': True})
 
     asst_mode['disabled'] = True
-    c1.get_by_test_id('team-assistant-unmark').click()
-    expect(pg.get_by_test_id('team-assistant-unmark')).to_have_count(0)
-    expect(pg.get_by_test_id('team-assistant-mark')).to_have_count(0)
+    more_of(pg, c1).get_by_test_id('team-assistant-unmark').click()
+    gone = lambda: not any(k.startswith('team-assistant-') for row in (c0, c1, c2) for k in menu_of(pg, row))
+    end = time.time() + 10
+    while not gone() and time.time() < end: pg.wait_for_timeout(250)
+    check('助理标记关掉以后：三行「更多」里都没有助理的操作', gone())
     check('#1107 服务端返回 404 assistant_mark_disabled 时优雅降级并收起全部助理操作按钮',
           len(asst_calls) == 3)
     b.close()

@@ -19,8 +19,9 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, App, Button, Empty, Input, Modal, Select, Skeleton, Tag, Tooltip } from 'antd';
-import type { ButtonProps } from 'antd';
+import { Alert, App, Button, Dropdown, Empty, Input, Modal, Select, Skeleton, Tag } from 'antd';
+import type { ButtonProps, MenuProps } from 'antd';
+import { DownOutlined } from '@ant-design/icons';
 import WmPage from '../../components/WmPage';
 import { addTeamArea, addTeamLead, approveRelationProposal, assignTeamSeat, attentionChanged, claimTeam, getRelationProposals, getTeamAreas, getTeamDepartments, getTeamPeople, getTeams, reassignTeamSeat, rejectRelationProposal, removeTeamArea, removeTeamLead, setTeamPrimaryArea, setTeamSeatAssistant, unassignTeamSeat } from '../../api';
 import RelTime from '../../components/RelTime';
@@ -147,40 +148,41 @@ function MemberCard({ m, chief, t, onDone, mine, assistantDisabled, onAssistantD
     void message.open({ type: d.kind, content: d.text, duration: 3 });
     onDone?.();
   };
+  // 一行一个成员（研究 10.2 R3，属主 12-20「按你建议」）：成员、手上、排队、归属、操作。
+  // 「席位会话」是打开入口，留在行里；设助理、分配、改派、收回收进行尾的「更多」，收回是危险色。菜单关上就从页面上拿掉
+  const why = asstOps.disabled && asstOps.disabledReason ? asstOps.disabledReason : null;
+  const items: NonNullable<MenuProps['items']> = [
+    ...(asstOps.show && asstOps.action === 'unmark' ? [{ key: 'asst-unmark', label: <span data-testid="team-assistant-unmark">取消助理</span>, onClick: () => { void toggleAssistant(false); } }] : []),
+    ...(asstOps.show && asstOps.action === 'mark' ? [{
+      key: 'asst-mark', disabled: !!why, onClick: () => { void toggleAssistant(true); },
+      label: <><span data-testid="team-assistant-mark">{markLabel}</span>{why && <div className="wm-team-menu-why" data-testid="team-assistant-mark-why">{why}</div>}</>,
+    }] : []),
+    ...(ops.assign ? [{ key: 'assign', label: <span data-testid="team-assign-open">分配给…</span>, onClick: () => openAssign('assign') }] : []),
+    ...(ops.reassign ? [{ key: 'reassign', label: <span data-testid="team-reassign-open">改派</span>, onClick: () => openAssign('reassign') }] : []),
+    ...(ops.unassign ? [{ key: 'unassign', danger: true, label: <span data-testid="team-unassign-open">收回</span>, onClick: () => showUnassign({ t, m, name, holder, onDone }) }] : []),
+  ];
   return (
-    <div className="wm-team-member" data-testid={chief ? 'team-router' : 'team-member'}>
-      <div className="wm-team-member-head">
+    <div className="wm-team-tr" role="row" data-testid={chief ? 'team-router' : 'team-member'}>
+      <div className="wm-team-td wm-team-who" role="cell">
         <span className={m.online ? 'wm-team-dot on' : 'wm-team-dot'} title={sessionLoadedText(m.online)} />
         <b className="wm-team-member-name">{name}</b>
         {chief && <span className="wm-team-kind">总工</span>}
-        {myAssistant && <Tag color="blue" className="wm-ml-1" data-testid="team-assistant-tag">我的助理</Tag>}
-        {othersAssistant && <Tag color="blue" className="wm-ml-1" data-testid="team-assistant-other-tag">{holder}的助理</Tag>}
+        {myAssistant && <Tag color="blue" data-testid="team-assistant-tag">我的助理</Tag>}
+        {othersAssistant && <Tag color="blue" data-testid="team-assistant-other-tag">{holder}的助理</Tag>}
       </div>
-      <div className="wm-team-member-meta">
-        <span>{busyText(m.active_items)}</span>
-        <span>排队 {m.queued} 件</span>
+      <div className="wm-team-td" role="cell">{busyText(m.active_items)}</div>
+      <div className="wm-team-td" role="cell">排队 {m.queued} 件</div>
+      <div className="wm-team-td" role="cell">
         <span className={m.assigned_to ? 'wm-team-assigned' : 'wm-team-shared'} data-testid="team-assigned">{chief ? '只对负责人' : assignedText(m)}</span>
       </div>
-      {(canOpen || asstOps.show || ops.assign || ops.reassign || ops.unassign) && (
-        <div className="wm-team-member-ops">
-          {canOpen && <SeatSessionEntry name={name} target={{ host: t.host, team: t.team, seat: m.seat, seat_id: m.seat_id }} />}
-          {asstOps.show && asstOps.action === 'unmark' && (
-            <Button size="small" loading={asstBusy} onClick={() => { void toggleAssistant(false); }} data-testid="team-assistant-unmark" {...NO_SPACE}>取消助理</Button>
-          )}
-          {asstOps.show && asstOps.action === 'mark' && (
-            asstOps.disabled && asstOps.disabledReason ? (
-              <Tooltip title={asstOps.disabledReason}>
-                <Button size="small" disabled data-testid="team-assistant-mark" {...NO_SPACE}>{markLabel}</Button>
-              </Tooltip>
-            ) : (
-              <Button size="small" loading={asstBusy} onClick={() => { void toggleAssistant(true); }} data-testid="team-assistant-mark" {...NO_SPACE}>{markLabel}</Button>
-            )
-          )}
-          {ops.assign && <Button size="small" onClick={() => openAssign('assign')} data-testid="team-assign-open" {...NO_SPACE}>分配给…</Button>}
-          {ops.reassign && <Button size="small" onClick={() => openAssign('reassign')} data-testid="team-reassign-open" {...NO_SPACE}>改派</Button>}
-          {ops.unassign && <Button size="small" danger onClick={() => showUnassign({ t, m, name, holder, onDone })} data-testid="team-unassign-open" {...NO_SPACE}>收回</Button>}
-        </div>
-      )}
+      <div className="wm-team-td wm-team-ops" role="cell">
+        {canOpen && <SeatSessionEntry name={name} target={{ host: t.host, team: t.team, seat: m.seat, seat_id: m.seat_id }} />}
+        {items.length > 0 && (
+          <Dropdown trigger={['click']} menu={{ items }} destroyOnHidden placement="bottomRight">
+            <Button size="small" loading={asstBusy} data-testid="team-member-more" aria-label={`${name}：更多操作`} {...NO_SPACE}>更多<DownOutlined /></Button>
+          </Dropdown>
+        )}
+      </div>
     </div>
   );
 }
@@ -315,7 +317,7 @@ function TeamBlock({ t, nameOf, areas, people, onDone, onNotice, admin, mine, as
   const leadPending = leadPendingGrantText(t);
   const s = teamStatusLabel(t.status, stale !== null);
   return (
-    <div className="wm-team-team" data-testid="team-team">
+    <div className="wm-team-team wm-box" data-testid="team-team">
       <div className="wm-team-head">
         <div className="wm-team-head-top">
           <b>{teamTitle(t)}</b>
@@ -341,9 +343,15 @@ function TeamBlock({ t, nameOf, areas, people, onDone, onNotice, admin, mine, as
           <div key={p.id} className="wm-team-pending" data-testid="team-area-pending">协作领域待确认：{areas.find((a) => a.id === p.department)?.name ?? p.department ?? '领域'}，{pendingText(p)}</div>
         ))}
       </div>
-      {t.router && <MemberCard key={JSON.stringify([t.router.seat, t.router.seat_id])} m={t.router} t={t} mine={mine} chief />}
-      {t.members.map(m => <MemberCard key={JSON.stringify([m.seat, m.seat_id])} m={m} t={t} mine={mine} onDone={onDone} assistantDisabled={assistantDisabled} onAssistantDisabled={onAssistantDisabled} />)}
-      {t.members.length === 0 && <div className="wm-team-none">{memberlessText(t)}</div>}
+      {/* 成员一张清单（研究 10.2 R3）：总工在最前 */}
+      <div className="wm-team-table" role="table" aria-label={`${teamTitle(t)}的成员`}>
+        <div className="wm-team-tr wm-team-th" role="row">
+          <span role="columnheader">成员</span><span role="columnheader">手上</span><span role="columnheader">排队</span><span role="columnheader">归属</span><span role="columnheader" className="wm-team-ops">操作</span>
+        </div>
+        {t.router && <MemberCard key={JSON.stringify([t.router.seat, t.router.seat_id])} m={t.router} t={t} mine={mine} chief />}
+        {t.members.map(m => <MemberCard key={JSON.stringify([m.seat, m.seat_id])} m={m} t={t} mine={mine} onDone={onDone} assistantDisabled={assistantDisabled} onAssistantDisabled={onAssistantDisabled} />)}
+        {t.members.length === 0 && <div className="wm-team-none">{memberlessText(t)}</div>}
+      </div>
     </div>
   );
 }
