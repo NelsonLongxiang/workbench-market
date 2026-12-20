@@ -52,30 +52,37 @@ function AreaCard({ a, leads, principals, principalsFailed, me, can, onChanged }
     if (stopped === null) { void message.success(text); setOpen(false); setWho(undefined); } else setErr(text);
     if (stopped !== 'draft') { attentionChanged(); onChanged(); }
   };
-  return <Card size="small" className="wm-area-card" data-testid="area-card" data-area={a.id}>
-    <div className="wm-area-head">
-      <Typography.Text strong className="wm-text-subtitle">{a.name}</Typography.Text>
+  // 表格的一行（研究 10.2 R2，属主 12-20「按你建议」）：领域、负责人、状态、操作四格；选人表单和提示跨整行放在下面。testid 沿用 area-card
+  return <div className="wm-areas-tr" role="row" data-testid="area-card" data-area={a.id}>
+    <div className="wm-areas-td wm-areas-name" role="cell">
+      <Typography.Text strong>{a.name}</Typography.Text>
       <Typography.Text type="secondary" className="wm-caption wm-mono">{a.id}</Typography.Text>
+    </div>
+    <div className="wm-areas-td" role="cell" data-testid="area-leads">
+      <Typography.Text type="secondary" className="wm-areas-label">负责人</Typography.Text>
+      {leads === null ? <Skeleton.Input active size="small" /> : <span>{leadLine(leads)}</span>}
+    </div>
+    <div className="wm-areas-td wm-areas-tags" role="cell">
       <Tag color={STATUS_TONE[a.status]} data-testid="area-status">{STATUS_TEXT[a.status]}</Tag>
       {a.fromDepartment && <Tag data-testid="area-from-dept">由部门迁来</Tag>}
     </div>
-    <div className="wm-area-line" data-testid="area-leads">
-      <Typography.Text type="secondary">负责人</Typography.Text>
-      {leads === null ? <Skeleton.Input active size="small" /> : <span>{leadLine(leads)}</span>}
+    <div className="wm-areas-td wm-areas-act" role="cell">
+      {can.assignLead && a.status !== 'retired' && !open
+        && <Button size="small" icon={<PlusOutlined />} onClick={() => setOpen(true)} data-testid="area-lead-open">指定负责人</Button>}
     </div>
-    {a.status === 'pending-lead' && <Typography.Text type="warning" className="wm-caption" data-testid="area-pending-hint">{PENDING_LEAD_HINT}</Typography.Text>}
-    {can.assignLead && a.status !== 'retired' && (open
-      ? <Space wrap className="wm-area-assign">
-          <Select size="small" showSearch optionFilterProp="label" placeholder="选一个人" value={who} onChange={setWho} options={options.map((o) => ({ value: o.id, label: o.name }))}
-            notFoundContent="没有可选的人" className="wm-area-select" data-testid="area-lead-pick" />
-          <Button size="small" type="primary" disabled={!who} loading={busy} onClick={() => void assign()} data-testid="area-lead-save">指定并放行</Button>
-          <Button size="small" type="text" disabled={busy} onClick={() => { setOpen(false); setWho(undefined); setErr(null); }}>算了</Button>
-        </Space>
-      : <Button size="small" icon={<PlusOutlined />} onClick={() => setOpen(true)} data-testid="area-lead-open">指定负责人</Button>)}
-    {open && principalsFailed && <Alert type="warning" showIcon message="候选人这次没读到，下拉里还是上次读到的人；再试一次" data-testid="area-lead-candidates-err"
-      action={<Button size="small" onClick={onChanged} data-testid="area-lead-candidates-retry">再试一次</Button>} />}
-    {err && <Alert type="warning" showIcon message={err} action={<Link to="/access">去谁能做什么</Link>} data-testid="area-lead-err" />}
-  </Card>;
+    {(a.status === 'pending-lead' || (can.assignLead && a.status !== 'retired' && open) || (open && principalsFailed) || err) && <div className="wm-areas-more">
+      {a.status === 'pending-lead' && <Typography.Text type="warning" className="wm-caption" data-testid="area-pending-hint">{PENDING_LEAD_HINT}</Typography.Text>}
+      {can.assignLead && a.status !== 'retired' && open && <Space wrap className="wm-area-assign">
+        <Select size="small" showSearch optionFilterProp="label" placeholder="选一个人" value={who} onChange={setWho} options={options.map((o) => ({ value: o.id, label: o.name }))}
+          notFoundContent="没有可选的人" className="wm-area-select" data-testid="area-lead-pick" />
+        <Button size="small" type="primary" disabled={!who} loading={busy} onClick={() => void assign()} data-testid="area-lead-save">指定并放行</Button>
+        <Button size="small" type="text" disabled={busy} onClick={() => { setOpen(false); setWho(undefined); setErr(null); }}>算了</Button>
+      </Space>}
+      {open && principalsFailed && <Alert type="warning" showIcon message="候选人这次没读到，下拉里还是上次读到的人；再试一次" data-testid="area-lead-candidates-err"
+        action={<Button size="small" onClick={onChanged} data-testid="area-lead-candidates-retry">再试一次</Button>} />}
+      {err && <Alert type="warning" showIcon message={err} action={<Link to="/access">去谁能做什么</Link>} data-testid="area-lead-err" />}
+    </div>}
+  </div>;
 }
 
 /** 建一个领域（属主）：名字、标识；建好是「等负责人」 */
@@ -183,7 +190,10 @@ export default function Areas() {
       {areas.length === 0
         ? <Empty image={<ApartmentOutlined className="wm-areas-empty-icon" />} data-testid="areas-empty"
             description={emptyText(can)} />
-        : <div className="wm-areas-grid" data-testid="areas-list">
+        : <div className="wm-box wm-areas-table" role="table" aria-label="领域" data-testid="areas-list">
+            <div className="wm-areas-tr wm-areas-th" role="row">
+              <span role="columnheader">领域</span><span role="columnheader">负责人</span><span role="columnheader">状态</span><span role="columnheader" className="wm-areas-act">操作</span>
+            </div>
             {areas.map((a) => <AreaCard key={a.id} a={a} leads={leads[a.id] ?? null} principals={principals} principalsFailed={principalsFailed} me={me} can={can} onChanged={() => void load()} />)}
           </div>}
     </Space>
