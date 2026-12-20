@@ -10,13 +10,14 @@ export const parseServerTime = (s: string) => (/^\d{4}-\d{2}-\d{2}$/.test(s)
   ? dayjs(s)
   : dayjs(`${s.replace(' ', 'T')}${/Z|[+-]\d\d:?\d\d$/.test(s) ? '' : 'Z'}`));
 
-export default function RelTime({ value }: { value?: string | null }) {
+/** suffix：接在相对时间后面、同一个字样里的话（如「检测过」→「33 分钟前检测过」）；读不到时间时不接 */
+export default function RelTime({ value, suffix }: { value?: string | null; suffix?: string }) {
   if (!value) return <Typography.Text type="secondary">-</Typography.Text>;
   const t = parseServerTime(value);
   if (!t.isValid()) return <Typography.Text type="secondary">{value}</Typography.Text>;
   return (
     <Tooltip title={t.format('YYYY-MM-DD HH:mm:ss')}>
-      <Typography.Text type="secondary" className="wm-num wm-caption">{t.fromNow()}</Typography.Text>
+      <Typography.Text type="secondary" className="wm-num wm-caption">{t.fromNow()}{suffix}</Typography.Text>
     </Tooltip>
   );
 }
