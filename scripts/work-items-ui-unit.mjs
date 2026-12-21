@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { answerChoices, decideCount, workItemTurns } from '../web/src/attention-view.ts';
 /** 事项列表页的纯函数单测（web/src/work-items-view.ts）：状态归组、组的计数、按对象分组、行的说明、翻页去重。 */
-import { STATE_GROUPS, isTestWorkItem, splitTest, appendPage, byObject, byState, groupCount, groupOf, rowLine, rowTime, seatOrWaiting, viewsFor, decideLabel, emptyText, splitDecide, othersTurnLabel, OTHERS_GROUP, avatarChar, urlFilter, lifecycleNames, progressSummary, lastSaid, objectName, phaseName } from '../web/src/work-items-view.ts';
+import { STATE_GROUPS, isTestWorkItem, splitTest, appendPage, byObject, byState, groupCount, groupOf, rowLine, rowTime, seatOrWaiting, viewsFor, decideLabel, emptyText, splitDecide, othersTurnLabel, OTHERS_GROUP, avatarChar, urlFilter, progressSummary, lastSaid, objectName, phaseName } from '../web/src/work-items-view.ts';
 import { cleanSeatName, rosterNames, seatNameOnly, speakerName } from '../web/src/people.ts';
 
 let pass = 0, fail = 0;
@@ -55,8 +55,8 @@ ok('空态：每个视角各说各的；按 AI 员工筛着时说这个员工手
   ok('圆标的字：名字第一个字；只有句柄不放字符（页面放席位图标）；没有席位为空', avatarChar('小采') === '小' && avatarChar('zone/0a1b2c3d') === '' && avatarChar('alpha') === 'A' && avatarChar('') === '');
 }
 {
-  const n = lifecycleNames([{ type: 'pd', stages: [{ code: 'st_pd_05', name: '在售' }, { code: 'x' }, null] }, 'bad'], [{ id: 'run:pd-A', name: '示例产品 A' }, { id: 'run:pd-B', name: null }, 7]);
-  ok('线和阶段的名字从生命周期取；代号不露：线没名字写「未命名的线」，阶段查不到就不写', objectName('run:pd-A', n) === '示例产品 A' && phaseName('st_pd_05', n) === '在售' && objectName('run:pd-B', n) === '未命名的线' && objectName('zzz') === '未命名的线' && phaseName('st_unknown', n) === '' && objectName(null, n) === '' && phaseName('', n) === '');
+  const n = { objects: { 'run:pd-A': '示例产品 A' }, stages: { st_pd_05: '在售' } };
+  ok('线和阶段有名字时写名字；代号不露：线没名字写「未命名的线」，阶段查不到就不写', objectName('run:pd-A', n) === '示例产品 A' && phaseName('st_pd_05', n) === '在售' && objectName('run:pd-B', n) === '未命名的线' && objectName('zzz') === '未命名的线' && phaseName('st_unknown', n) === '' && objectName(null, n) === '' && phaseName('', n) === '');
   ok('进展摘要：结局代号换中文，去掉节点的套话和代号，留正文头一句', progressSummary('completed：工单「比价」已结束（completed）：【比价结果回执】三家里第二家最便宜。详情见附件') === '做完了 · 三家里第二家最便宜', progressSummary('completed：工单「比价」已结束（completed）：【比价结果回执】三家里第二家最便宜。详情见附件'));
   ok('进展摘要：清不出正文只写结局；没有代号的原文照取头一句；空的为空', progressSummary('failed：工单「x」已结束（failed）') === '没办成' && progressSummary('completed') === '做完了' && progressSummary('已核对 12 / 30 箱') === '已核对 12 / 30 箱' && progressSummary('') === '' && progressSummary('failed: 供应商没回复；明天再催') === '没办成 · 供应商没回复');
   ok('进展摘要：太长截断', progressSummary('x'.repeat(60)).endsWith('…') && [...progressSummary('x'.repeat(60))].length === 41);

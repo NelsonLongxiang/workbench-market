@@ -15,7 +15,7 @@ import type { WorkItemWithdrawParams } from '../components/WorkItemWithdrawDialo
 import { useDialog } from '../cordis-shell/ShellContext';
 import { apiFetch } from '../admin-token';
 import { OUTCOME, VERDICT, answerLabel, type AttentionItem, type LogRow } from '../attention-view';
-import { getLifecycleNameSources, getRosterTeams, getWorkItem, getWorkItemVerify, postAskAnswer, postCreatorDecision, postSeatMessageReply, postSeatMessagesRead } from '../api';
+import { getRosterTeams, getWorkItem, getWorkItemVerify, postAskAnswer, postCreatorDecision, postSeatMessageReply, postSeatMessagesRead } from '../api';
 import { hasVerifySummaryContent, parseWorkItemVerifySummary, shortDigest, verifyGoalLabel, verifyMachineStateTag, verifyRunOverallTag, verifyUnjudgedNotices, type WorkItemVerifySummary } from '../work-item-verify-view';
 import dayjs from 'dayjs';
 import SectionBoundary from '../components/SectionBoundary';
@@ -26,7 +26,7 @@ import { choicesFor, routeFor, viewerOf, type Can, seatLine, showProgress, subit
 import { teamLabel } from '../people';
 import { attachmentsOf, dueEditable, dueErrorText, dueSavedText, dueStatus, endedLine, dueOf, hasDueField, overdueOf, PRIORITIES, priorityColor, priorityEditable, priorityErrorText, priorityOf, sizeLabel, type Priority } from '../work-item-extras';
 import { setWorkItemDue, setWorkItemPriority } from '../api';
-import { NO_NAMES, cleanSeatName, lifecycleNames, lineName, rosterNames, stageName, withRoster, type Names } from '../names';
+import { NO_NAMES, cleanSeatName, lineName, rosterNames, stageName, withRoster, type Names } from '../names';
 import { actorLabel, seatLabel, askerLabel, textOf, who, PROGRESS_STATE, TERMINAL, creatorLabel, hiddenInTimeline, artifactHref, artifactsFromLog, mergeArtifacts, askAnswerBody, initialChoice, lastAskAnswered, parseArtifacts, pendingFor, progressLine, stateHint, type Artifact, type SeatAsk, type SeatProgress } from '../work-item-view';
 
 type Item = { created_via?: string; id: string; title: string; state: string; created_by: string; creator_principal?: string | null; created_at: string; updated_at: string; source_kind: string; source_ref: string; target_team: string; target_team_name?: string; seat: string; eval: string; eval_reason: string; progress_summary: string; receipt_outcome: string; object: string; phase: string; open_asks: string; outputs: string; evidence: string };
@@ -307,10 +307,11 @@ export function WorkItemBody({ id, panel = false, frame, onChanged, onMarkedRead
   /** 办完一件之后：本页重读，面板外面的清单也刷新 */
   const afterAction = async () => { onChanged?.(); await load(); };
 
-  // 名字只当显示用：席位句柄查名册，线和阶段的代号查生命周期；读不到就按「查不到名字」处理
+  // 名字只当显示用：席位句柄查名册，读不到就按「查不到名字」处理。线和阶段原来查生命周期，生命周期全景清退（属主 2026-12-21）后
+  // 不再查：带着代号的写「未命名的线」、不写阶段
   const [roster, setRoster] = useState<Record<string, string>>({});
-  const [names, setNames] = useState<Names>(NO_NAMES);
-  useEffect(() => { void getRosterTeams().then((t) => setRoster(rosterNames(t))); void getLifecycleNameSources().then((x) => setNames(lifecycleNames(x.types, x.objects))); }, []);
+  const names: Names = NO_NAMES;
+  useEffect(() => { void getRosterTeams().then((t) => setRoster(rosterNames(t))); }, []);
   const named = (seat: unknown) => withRoster(who(seat), roster);
   const item = data?.item ? { ...data.item, seat: named(data.item.seat) } : undefined;
   const asks = data?.asks;

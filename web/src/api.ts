@@ -1,6 +1,5 @@
 import type { TableContext } from './bench-table-view';
 import type { HealthBuildInfo } from './build-info';
-import { lifecycleRetryAt, type LifecycleReply } from './lifecycle-view';
 
 export function getReportReviewInvitation(id: string, signal: AbortSignal): Promise<Response> {
   return fetch('/api/report-governance/review-invites/' + encodeURIComponent(id), { signal });
@@ -252,22 +251,6 @@ export const getRememberDefaults = (source: string, sourceId: string) => remembe
 export const getRecentAnswers = () => rememberCall('/api/knowledge/remember/recent');
 export const postRememberLater = (req: { source: string; source_id: string; lesson: string; cue?: string; visibility?: string }) => rememberCall('/api/knowledge/remember', { method: 'POST', body: JSON.stringify(req) });
 
-/** 生命周期只读请求使用现有登录态，保留状态和结构化响应供页面判断。 */
-export async function getLifecycle(path: string, signal?: AbortSignal): Promise<LifecycleReply> {
-  try {
-    const r = await fetch('/api/lifecycle/' + path, { signal, credentials: 'same-origin', headers: { Accept: 'application/json' } });
-    const raw: unknown = await r.json().catch(() => null);
-    const requestId = r.headers.get('x-request-id');
-    return {
-      status: r.status,
-      body: raw,
-      identityDown: isIdentityUnavailable(r.status, raw),
-      retryAt: lifecycleRetryAt(r.headers.get('retry-after')),
-      requestId: requestId && /^[A-Za-z0-9-]{1,64}$/.test(requestId) ? requestId : undefined,
-    };
-  } catch { return { status: 0, body: null }; }
-}
-
 /** 答席位提问（阶段七：建立人能答自己事项上的提问）：带选项的给 answer（必须是选项之一），否则给 text。
  *  管理员带口令；建立人本人凭登录。不走 apiFetch：没登录、看不到由页面自己说，不弹管理员口令。 */
 export async function postAskAnswer(id: string, qid: string, input: { answer?: string; text?: string }): Promise<{ status: number; body: { duplicate?: boolean; result?: { ok?: boolean; sent?: boolean; reason?: string; message?: string; error?: string }; error?: string; options?: string[] } }> {
@@ -434,29 +417,6 @@ export async function getRosterTeams(): Promise<unknown[]> {
   } catch { return []; }
 }
 
-/** 生命周期里各条线、各阶段的显示名（事项列表把代号换成名字用）：阶段码表一次，对象按类型翻页取（每类最多 5 页）。
- *  读不到（观测层没挂、没登录）给空表，页面写中性说法，不露代号 */
-export async function getLifecycleNameSources(): Promise<{ types: unknown[]; objects: unknown[] }> {
-  const get = async (path: string): Promise<Record<string, unknown> | null> => {
-    try { const r = await fetch(`/api/lifecycle/${path}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } }); return r.ok ? await r.json() as Record<string, unknown> : null; } catch { return null; }
-  };
-  const st = await get('stages');
-  const types = Array.isArray(st?.types) ? st.types as { type?: unknown }[] : [];
-  const objects: unknown[] = [];
-  for (const t of types) {
-    if (typeof t?.type !== 'string') continue;
-    let cursor: string | null = null;
-    for (let i = 0; i < 5; i++) {
-      const q = new URLSearchParams({ type: t.type, limit: '200', ...(cursor ? { cursor } : {}) });
-      const page = await get(`objects?${q}`);
-      if (!page || !Array.isArray(page.items)) break;
-      objects.push(...page.items);
-      cursor = typeof page.next_cursor === 'string' ? page.next_cursor : null;
-      if (!cursor) break;
-    }
-  }
-  return { types, objects };
-}
 
 /** 关系的提议（规范 14「关系由谁说了算」）：服务端按看的人裁好；确认、驳回或撤回。返回状态码让页面给说法 */
 export const getRelationProposals = () => teamCall('/api/relations/proposals');

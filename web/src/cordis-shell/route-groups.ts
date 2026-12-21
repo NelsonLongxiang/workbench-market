@@ -23,7 +23,8 @@ export const ROUTE_GROUPS: readonly RouteGroup[] = Object.freeze([
   group('wm.group.market', 'wm.page.market', 'wm.page.market-manage', 'wm.page.market-workbench-detail', 'wm.page.market-skill-detail'),
   group('wm.group.sops', 'wm.page.sops', 'wm.page.sop-space', 'wm.page.sop-run-detail'),
   group('wm.group.work-items', 'wm.page.attention', 'wm.page.work-items', 'wm.page.work-item-detail'),
-  group('wm.group.lifecycle-tools', 'wm.page.lifecycle', 'wm.page.mcp-gateways', 'wm.page.bench-mcp', 'wm.page.bench-datasets'),
+  // 生命周期全景（wm.page.lifecycle）属主 12-21 清退；组名照旧，免得动到别处按组名找的地方
+  group('wm.group.lifecycle-tools', 'wm.page.mcp-gateways', 'wm.page.bench-mcp', 'wm.page.bench-datasets'),
   group('wm.group.settings', 'wm.page.vault', 'wm.page.types', 'wm.page.settings'),
   group('wm.group.fallbacks', 'wm.page.dev-bench-blocks', 'wm.page.fallback'),
 ]);

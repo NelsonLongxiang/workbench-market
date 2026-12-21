@@ -5,7 +5,6 @@ import { grantDetailOf } from '../web/src/review-view.ts';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
-import * as lifecycle from '../web/src/lifecycle-view.ts';
 import * as attention from '../web/src/attention-view.ts';
 import * as identity from '../web/src/identity-status.ts';
 
@@ -47,7 +46,7 @@ const apiSource = readFileSync(new URL('../web/src/api.ts', import.meta.url), 'u
 function apiFixture(status = 200, source = apiSource) {
   let reads = 0, writes = 0, pending = true, sent = null;
   const events = new EventTarget();
-  const modules = { './lifecycle-view': lifecycle, './attention-view': attention, './identity-status': identity,
+  const modules = { './attention-view': attention, './identity-status': identity,
     './admin-token': { getAdminToken: () => 'synthetic-memory-only', loginRequired: () => false, redirectToLogin() { throw new Error('unexpected redirect'); } } };
   class Clock extends Date { static now() { return 0; } } // Cache cannot expire to hide a missing invalidation.
   const exports = {};

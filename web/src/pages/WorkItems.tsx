@@ -9,14 +9,14 @@ import { CheckCircleOutlined, CloseOutlined, ExclamationCircleOutlined, FileOutl
 import FilterTiles, { type Tile } from '../components/FilterTiles';
 import WmPage from '../components/WmPage';
 import RelTime from '../components/RelTime';
-import { ATTENTION_CHANGED, api, getAttention, getLifecycleNameSources, getRosterTeams } from '../api';
+import { ATTENTION_CHANGED, api, getAttention, getRosterTeams } from '../api';
 import { adminActive, subscribeAdminToken } from '../admin-token';
 import { answerChoices, workItemTurns, type AttentionItem } from '../attention-view';
 import dayjs from 'dayjs';
 import { STATE, WorkItemBody } from './WorkItem';
 import { listDueTag, listPriorityTag, priorityColor } from '../work-item-extras';
 import { TERMINAL } from '../work-item-view';
-import { STATE_GROUPS, appendPage, byObject, byState, groupCount, groupOf, isDecideState, splitTest, objectName, phaseName, rowLine, rowTime, viewsFor, decideLabel, emptyText, OTHERS_GROUP, othersTurnLabel, splitDecide, avatarChar, lifecycleNames, urlFilter, NO_NAMES, type Names, type View, type ViewKey, type Who, type WorkItemListRow } from '../work-items-view';
+import { STATE_GROUPS, appendPage, byObject, byState, groupCount, groupOf, isDecideState, splitTest, objectName, phaseName, rowLine, rowTime, viewsFor, decideLabel, emptyText, OTHERS_GROUP, othersTurnLabel, splitDecide, avatarChar, urlFilter, NO_NAMES, type Names, type View, type ViewKey, type Who, type WorkItemListRow } from '../work-items-view';
 import { rosterNames, seatNameOnly, speakerName } from '../people';
 
 /** 列表行里「谁」只写名字（句柄在详情里才带）：席位查名册；来源标记 receiver:<区> 用承接席位顶上，别的去前缀 */
@@ -95,7 +95,8 @@ export default function WorkItems() {
   const [roster, setRoster] = useState<Record<string, string>>({});
   useEffect(() => { void getRosterTeams().then((t) => setRoster(rosterNames(t))); }, []);
   const who = useMemo(() => whoFor(roster), [roster]);
-  const [names, setNames] = useState<Names>(NO_NAMES);
+  // 线和阶段的名字原来从生命周期取，生命周期全景清退（属主 2026-12-21）后不再取：带着代号的按 names 的规则写「未命名的线」、不写阶段
+  const names: Names = NO_NAMES;
   // 哪些事项轮到你：和侧栏角标、全景同一份「关注」、同一个判法（isMyDecision）；读不到是 null，这时不标红
   const admin = useSyncExternalStore(subscribeAdminToken, adminActive);
   // undefined = 还在读（「等你拍板」那一组先用骨架，不先按状态数出一个数再改）；null = 读不到
@@ -107,7 +108,6 @@ export default function WorkItems() {
     return () => { live = false; window.removeEventListener(ATTENTION_CHANGED, read); };
   }, []);
   const turns = useMemo(() => (items ? workItemTurns(items, (x) => answerChoices(admin, x)) : null), [items, admin]);
-  useEffect(() => { void getLifecycleNameSources().then((x) => setNames(lifecycleNames(x.types, x.objects))); }, []);
 
   // 地址里带的视角、席位（驾驶舱「AI 员工」点卡过来的）；这个视角对看的人还不能用（403）就退回不带，告诉一声
   const { search } = useLocation();

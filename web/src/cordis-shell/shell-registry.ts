@@ -17,8 +17,10 @@ import {
   type ShellRouteLayout,
 } from './route-manifest.ts';
 import type { CandidateShellActivationGate, ClientCordisCheckReport } from './compatibility.ts';
+import { retiredExtensionPath } from '../page-paths.ts';
 import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots';
 import { createSlotAdapter } from './slot-adapter.ts';
+
 
 export type ShellDispose = () => void;
 export type ShellRouteSource = 'built-in' | 'extension';
@@ -276,8 +278,8 @@ export function createShellHost(initialGeneration = 0): ShellHost {
         const rawPath = typeof ext?.path === 'string' ? ext.path.trim() : '';
         if (!rawPath) throw new Error(`shell-registry: extension ${name} route path is required`);
         const normalized = normalizeRoutePath(rawPath);
-        // lifecycle 特例由内置页 wm.page.lifecycle 承载（与 App.tsx / #1170 同口径）
-        if (normalized.replace(/^\/+|\/+$/g, '') === 'lifecycle') continue;
+        // 已清退的页面（生命周期全景，属主 12-21）：部署的私有扩展还带着时也不挂（与 App.tsx、nav.tsx 同一个判断）
+        if (retiredExtensionPath(normalized)) continue;
         disposers.push(registerRoute({
           id: extensionRouteId(name, normalized),
           path: normalized,

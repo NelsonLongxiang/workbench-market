@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** 站内页面路径的单测（web/src/page-paths.ts）：卡片上只把站内真有的页面做成链接；路由表和内置路由注册清单（web/src/cordis-shell/route-manifest.ts）及 App.tsx 一致。全是合成值。 */
 import { readFileSync } from 'node:fs';
-import { PAGE_SEGMENTS, RETIRED_REDIRECTS, fallbackPlace, pageLink, retiredRedirect } from '../web/src/page-paths.ts';
+import { PAGE_SEGMENTS, RETIRED_EXTENSION_PATHS, RETIRED_REDIRECTS, fallbackPlace, pageLink, retiredExtensionPath, retiredRedirect } from '../web/src/page-paths.ts';
 import { BUILT_IN_ROUTE_MANIFEST, manifestPageSegments } from '../web/src/cordis-shell/route-manifest.ts';
 
 let pass = 0, fail = 0;
@@ -26,5 +26,12 @@ ok('没给可用链接时的缺省去处：关系提议、团队状态去团队�
 ok('删掉的页面有去处：/skills（和它下面的地址、带参数的）跳到市场的「技能」分类；别的地址不归它管', retiredRedirect('/skills') === '/market?k=技能' && retiredRedirect('/skills/x') === '/market?k=技能' && retiredRedirect('/skills?layer=2') === '/market?k=技能' && retiredRedirect('/skillsx') === null && retiredRedirect('/market') === null && retiredRedirect('/toString') === null);
 ok('#1094 待属主看板退役：/owner-pending（含子路径、锚点）跳回全景的「等你拍板」；不再是站内页面，旧的看板链接不做成卡片链接', retiredRedirect('/owner-pending') === '/' && retiredRedirect('/owner-pending#3') === '/' && retiredRedirect('/owner-pending/x') === '/' && retiredRedirect('/owner-pendingx') === null && pageLink('/owner-pending#3') === null);
 ok('删掉的页面不在页面清单里（不再是页面），去处都是站内真有的页面', Object.keys(RETIRED_REDIRECTS).every((k) => !PAGE_SEGMENTS.includes(k)) && Object.values(RETIRED_REDIRECTS).every((to) => pageLink(to) === to));
+ok('生命周期全景清退（属主 2026-12-21）：/lifecycle（含子路径、参数）跳回全景；不再是站内页面、不在内置路由清单里，旧链接不做成卡片链接',
+  retiredRedirect('/lifecycle') === '/' && retiredRedirect('/lifecycle/board') === '/' && retiredRedirect('/lifecycle?x=1') === '/' && retiredRedirect('/lifecycles') === null
+  && !PAGE_SEGMENTS.includes('lifecycle') && pageLink('/lifecycle') === null && !BUILT_IN_ROUTE_MANIFEST.some((r) => r.path.split('/')[1] === 'lifecycle' || r.pluginId === 'wm.page.lifecycle'));
+ok('已清退的页面扩展也不再挂：按首段认（含首尾斜杠、子路径、参数），别的地址和只是前缀相同的不算；表里的页面都有去处',
+  retiredExtensionPath('/lifecycle') && retiredExtensionPath('lifecycle/') && retiredExtensionPath(' /lifecycle/x ') && retiredExtensionPath('/lifecycle?a=1')
+  && !retiredExtensionPath('/lifecycles') && !retiredExtensionPath('/knowledge') && !retiredExtensionPath('') && !retiredExtensionPath('/')
+  && [...RETIRED_EXTENSION_PATHS].every((k) => Object.hasOwn(RETIRED_REDIRECTS, k)));
 console.log(`\npage-paths-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

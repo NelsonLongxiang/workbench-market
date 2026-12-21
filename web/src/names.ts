@@ -1,5 +1,6 @@
 /** 把代号换成名字的纯函数（不碰 React，单测由 Node 直接加载；引别的纯函数文件时写全 .ts 后缀）：
- *  席位句柄 → 名册里的名字（GET /api/a2a/teams）；线和阶段的代号 → 生命周期里的名字（GET /api/lifecycle/…）。
+ *  席位句柄 → 名册里的名字（GET /api/a2a/teams）。线和阶段原来从生命周期取名字，生命周期全景清退（属主 2026-12-21）后不再取，
+ *  事项上带着的线、阶段代号照下面的规则显示。
  *  名字只当显示用；查不到名字时不把代号露给人（线写「未命名的线」，阶段不写），席位才退回显示句柄。 */
 
 // 席位名字的两件（去句柄后缀、名册拍平）只在 people.ts 一处
@@ -19,14 +20,3 @@ export const NO_NAMES: Names = { objects: {}, stages: {} };
 export const UNNAMED_LINE = '未命名的线';
 export const lineName = (id: string | null | undefined, names: Names = NO_NAMES): string => (id ? names.objects[id] || UNNAMED_LINE : '');
 export const stageName = (code: string | null | undefined, names: Names = NO_NAMES): string => (code ? names.stages[code] || '' : '');
-
-/** 把生命周期的阶段码表和对象列表拍平成名字表；形状不对的项跳过，没有名字的不收 */
-export function lifecycleNames(types: unknown, objects: unknown): Names {
-  const out: Names = { objects: {}, stages: {} };
-  for (const t of Array.isArray(types) ? types : []) {
-    const st = t && typeof t === 'object' && Array.isArray((t as { stages?: unknown }).stages) ? (t as { stages: unknown[] }).stages : [];
-    for (const x of st) { const o = x as { code?: unknown; name?: unknown } | null; if (o && typeof o.code === 'string' && typeof o.name === 'string' && o.name.trim()) out.stages[o.code] = o.name.trim(); }
-  }
-  for (const x of Array.isArray(objects) ? objects : []) { const o = x as { id?: unknown; name?: unknown } | null; if (o && typeof o.id === 'string' && typeof o.name === 'string' && o.name.trim()) out.objects[o.id] = o.name.trim(); }
-  return out;
-}

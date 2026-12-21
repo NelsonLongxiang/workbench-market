@@ -1,6 +1,7 @@
 /** 菜单与面包屑的唯一数据源（PATTERNS.md §2.1）：App 的侧栏和 WmPage 的面包屑都从这里取，改分组只改这一处。 */
 import type { ReactNode } from 'react';
 import { WEB_EXTENSIONS } from './extensions';
+import { retiredExtensionPath } from './page-paths';
 import {
   ApartmentOutlined,
   AppstoreOutlined,
@@ -47,10 +48,12 @@ const BASE_GROUPS: NavGroup[] = [
   ] },
 ];
 
-/** 扩展的菜单项并进已有分组；新分组排在「管理」组之前 */
+/** 扩展的菜单项并进已有分组；新分组排在「管理」组之前。已清退的页面（page-paths 的 RETIRED_EXTENSION_PATHS）扩展还带着也不进侧栏，
+ *  一个分组里只有这样的项时整组不出现 */
 function withExtensions(base: NavGroup[]): NavGroup[] {
   const groups = base.map((g) => ({ ...g, pages: [...g.pages] }));
   for (const { group, page } of WEB_EXTENSIONS.flatMap((e) => e.nav ?? [])) {
+    if (retiredExtensionPath(page.path)) continue;
     let g = groups.find((x) => x.key === group.key);
     if (!g) { g = { key: group.key, name: group.name ?? group.key, pages: [] }; groups.splice(groups.findIndex((x) => x.hidden || x.admin), 0, g); }
     g.pages.push(page);

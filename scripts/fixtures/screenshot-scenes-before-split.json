@@ -34,11 +34,6 @@
     "layout": "shell"
   },
   {
-    "id": "lifecycle",
-    "url": "/lifecycle",
-    "layout": "shell"
-  },
-  {
     "id": "settings",
     "url": "/settings",
     "layout": "shell"

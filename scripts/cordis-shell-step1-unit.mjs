@@ -86,8 +86,8 @@ const manifestLiteralRoutes = BUILT_IN_ROUTE_MANIFEST
   .map((e) => e.path)
   .sort();
 ok(
-  '纯数据路由清单与冻结基线 scripts/route-baseline.json 29 条字面量路由 1:1 完全一致',
-  JSON.stringify(manifestLiteralRoutes) === JSON.stringify(baselineLiteralRoutes) && manifestLiteralRoutes.length === 29,
+  '纯数据路由清单与冻结基线 scripts/route-baseline.json 28 条字面量路由 1:1 完全一致（生命周期全景 12-21 清退后少一条）',
+  JSON.stringify(manifestLiteralRoutes) === JSON.stringify(baselineLiteralRoutes) && manifestLiteralRoutes.length === 28,
   JSON.stringify({ manifestCount: manifestLiteralRoutes.length, baselineCount: baselineLiteralRoutes.length }),
 );
 ok(
@@ -102,7 +102,7 @@ ok(
   '清单不含 /apps/ 沙箱路径与 /api/ 服务端路径',
   BUILT_IN_ROUTE_MANIFEST.every((e) => !e.path.startsWith('/apps') && !e.path.startsWith('/api')),
 );
-ok('manifestPageSegments 提取 19 个一级路由段', manifestPageSegments().length === 19, JSON.stringify(manifestPageSegments()));
+ok('manifestPageSegments 提取 18 个一级路由段（没有 lifecycle）', manifestPageSegments().length === 18 && !manifestPageSegments().includes('lifecycle'), JSON.stringify(manifestPageSegments()));
 
 // 1b. 清单拒绝反例
 const dupPath = validateRouteManifest([
@@ -471,9 +471,9 @@ try {
   // 5a. 内置路由清单注册 + StrictMode 双挂载释放零泄漏
   const disposeBuiltIn1 = host.registerBuiltInRoutes();
   ok(
-    'ShellHost.registerBuiltInRoutes 完整挂入 31 条冻结路由并触发订阅',
+    'ShellHost.registerBuiltInRoutes 完整挂入 30 条冻结路由并触发订阅',
     host.getRoutes().length === BUILT_IN_ROUTE_MANIFEST.length
-      && host.getRoutes().length === 31
+      && host.getRoutes().length === 30
       && Object.isFrozen(host.getRoutes())
       && host.getRoutes().every((r) => r.source === 'built-in' && Object.isFrozen(r))
       && notifyCount > 0,
@@ -487,7 +487,7 @@ try {
   const dA = host.registerBuiltInRoutes();
   dA();
   const dB = host.registerBuiltInRoutes();
-  ok('StrictMode 重挂后路由数量精确为 31 且无重复', host.getRoutes().length === 31);
+  ok('StrictMode 重挂后路由数量精确为 30 且无重复', host.getRoutes().length === 30);
   dB();
   unsub();
   ok('StrictMode 全释放后无孤儿路由与泄漏监听', host.getRoutes().length === 0 && host.listenerCount() === 0);
@@ -509,7 +509,7 @@ try {
       && host.getRoutes().length === 1,
   );
 
-  // 5c. 扩展路由：保留 lifecycle 给内置页，非法扩展路由原子回滚
+  // 5c. 扩展路由：已清退的 /lifecycle 扩展带着也不挂（属主 12-21），非法扩展路由原子回滚
   const extRollbackThrew = mustThrow(() => host.registerExtensionRoutes([
     { extensionName: 'acme', path: 'acme-ok' },
     { extensionName: 'acme', path: '/apps/smuggle' },
@@ -524,7 +524,7 @@ try {
     { extensionName: 'acme', path: 'acme-board' },
   ]);
   ok(
-    'registerExtensionRoutes 跳过 lifecycle 特例并规范化普通扩展路径',
+    'registerExtensionRoutes 跳过已清退的 /lifecycle（几种写法都算）并规范化普通扩展路径',
     host.getRoutes().length === 2
       && host.getRoutes().some((r) => r.id === 'ext:acme:/acme-board' && r.path === '/acme-board' && r.source === 'extension')
       && !host.getRoutes().some((r) => r.path.includes('lifecycle')),
@@ -649,7 +649,7 @@ try {
     'mountWithGate 通过门控后完整挂入内置路由与插槽，释放后全部清零',
     okMount.activated === true
       && okGate.activated() === true
-      && okHost.getRoutes().length === 31
+      && okHost.getRoutes().length === 30
       && okHost.getSlots('shell.footer').length === 1,
   );
   okMount.dispose();
@@ -675,7 +675,7 @@ try {
 {
   const ids = (routes) => routes.map((r) => r.id);
   const shellIds = BUILT_IN_ROUTE_MANIFEST.filter((r) => r.layout === 'shell' && !r.fallback).map((r) => r.pluginId);
-  const cut = shellIds.indexOf('wm.page.lifecycle') + 1;
+  const cut = shellIds.indexOf('wm.page.work-item-detail') + 1;
   const host = createShellHost(0);
   host.registerBuiltInRoutes();
   const plan = () => ({
@@ -685,9 +685,9 @@ try {
   });
   const clean = plan();
   ok(
-    '路由整理：无侧栏页、生命周期页及之前、其余内置页三段与清单顺序一致，不含兜底',
+    '路由整理：无侧栏页、事项详情页及之前（原来到生命周期页为止，12-21 清退）、其余内置页三段与清单顺序一致，不含兜底；清单里没有生命周期页',
     JSON.stringify(clean.frameless) === JSON.stringify(BUILT_IN_ROUTE_MANIFEST.filter((r) => r.layout === 'frameless-use').map((r) => r.pluginId))
-      && cut > 0 && JSON.stringify(clean.before) === JSON.stringify(shellIds.slice(0, cut)) && JSON.stringify(clean.after) === JSON.stringify(shellIds.slice(cut)),
+      && cut > 0 && !shellIds.includes('wm.page.lifecycle') && JSON.stringify(clean.before) === JSON.stringify(shellIds.slice(0, cut)) && JSON.stringify(clean.after) === JSON.stringify(shellIds.slice(cut)),
     JSON.stringify(clean),
   );
 
@@ -709,7 +709,7 @@ try {
     { name: 'plain' },
   ]).map((o) => `${o.name}:${o.path}:${o.winner}`);
   ok(
-    '扩展同名提示：排在生命周期页之后的内置页和 `*` 由扩展生效，之前的和无侧栏页仍是内置页；特例与不同名的不提',
+    '扩展同名提示：排在插入点（事项详情页）之后的内置页和 `*` 由扩展生效，之前的和无侧栏页仍是内置页；已清退的 /lifecycle 与不同名的不提',
     JSON.stringify(overlaps) === JSON.stringify([
       'after:settings/:extension', 'after:/work-items/:other:built-in', 'after:/Vault:extension',
       'before:/team:built-in', 'before:/use/:card/reports:built-in', 'catch-all:*:extension',
@@ -1493,7 +1493,7 @@ try {
     ['wm.group.market', ['wm.page.market', 'wm.page.market-manage', 'wm.page.market-workbench-detail', 'wm.page.market-skill-detail']],
     ['wm.group.sops', ['wm.page.sops', 'wm.page.sop-space', 'wm.page.sop-run-detail']],
     ['wm.group.work-items', ['wm.page.attention', 'wm.page.work-items', 'wm.page.work-item-detail']],
-    ['wm.group.lifecycle-tools', ['wm.page.lifecycle', 'wm.page.mcp-gateways', 'wm.page.bench-mcp', 'wm.page.bench-datasets']],
+    ['wm.group.lifecycle-tools', ['wm.page.mcp-gateways', 'wm.page.bench-mcp', 'wm.page.bench-datasets']],
     ['wm.group.settings', ['wm.page.vault', 'wm.page.types', 'wm.page.settings']],
     ['wm.group.fallbacks', ['wm.page.dev-bench-blocks', 'wm.page.fallback']],
   ];
@@ -1576,7 +1576,7 @@ try {
   const ids = (host) => host.getRoutes().map((r) => r.id);
   const manifestIds = BUILT_IN_ROUTE_MANIFEST.map((r) => r.pluginId);
   const ext = (extensionName, ...paths) => paths.map((path) => ({ extensionName, path }));
-  // 自有页、相对写法、和内置页同名、两个扩展同路径、同一扩展写两遍、`*`、/use/ 下、全景页特例、宿主不收的写法
+  // 自有页、相对写法、和内置页同名、两个扩展同路径、同一扩展写两遍、`*`、/use/ 下、已清退的 /lifecycle、宿主不收的写法
   const declared = [...ext('a', '/own', 'rel/:id', '/settings', '/team', '*', '/lifecycle', '/use/own', '/apps/x', '/api/y', '/has space', '', '/own'), ...ext('b', '/own')];
   const owned = ['ext:a:/own', 'ext:a:/rel/:id', 'ext:a:/settings', 'ext:a:/team', 'ext:a:*', 'ext:a:/use/own', 'ext:b:/own'];
   const refused = ['/apps/x', '/api/y', '/has space', ''];
@@ -1590,7 +1590,7 @@ try {
   twice.addExtensionRoutes(ext('a', '/own', '/more'));
   ok('E3-11 再登记一次（开发时热更新重跑模块）不多出一组，重复的不算被拒收',
     twice.groups.filter((g) => g.name === EXTENSION_GROUP).length === 1 && twice.rejectedExtensionRoutes.length === 0);
-  ok('E3-11 只有全景页特例的扩展不成组', seededWith(ext('a', '/lifecycle', 'lifecycle/')).groups.every((g) => g.name !== EXTENSION_GROUP));
+  ok('E3-11 只带已清退页面（/lifecycle）的扩展不成组', seededWith(ext('a', '/lifecycle', 'lifecycle/')).groups.every((g) => g.name !== EXTENSION_GROUP));
 
   let seeded = null;
   try { seeded = seededWith(declared); } catch (e) { seeded = null; }
@@ -1626,7 +1626,7 @@ try {
     await shell.groups.get(EXTENSION_GROUP).dispose();
     ok('E3-11 停掉扩展组：恰好少掉扩展路由，内置页一条不动', ids(seeded.host).join() === manifestIds.join(), ids(seeded.host).slice(manifestIds.length).join());
     const left = declared.filter((r) => extensionRouteShown(seeded.host.getRoutes(), seeded.extensionRouteIds)(r.extensionName, r.path)).map((r) => r.path);
-    ok('E3-11 停掉之后归宿主的扩展页不再渲染（含同一扩展写两遍的那条）；特例和宿主不收的写法不归这个插件',
+    ok('E3-11 停掉之后归宿主的扩展页不再渲染（含同一扩展写两遍的那条）；已清退的 /lifecycle（App.tsx 另用 retiredExtensionPath 拦下）和宿主不收的写法不归这个插件',
       left.join() === ['/lifecycle', ...refused].join(), left.join());
     await shell.dispose();
     ok('E3-11 停掉整个外壳：扩展路由和内置路由全撤', ids(seeded.host).length === 0);
