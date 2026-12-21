@@ -826,13 +826,14 @@ try {
       const rv = await cli('POST', `/api/grants/${gid}/revoke`, { reason: '合成：#1358 用完收回' });
       return { granted: ok1, status: r.status, revoked: rv.status, ...(rv.status === 200 ? {} : { why: rv.text?.slice(0, 160) }) };
     };
-    // area-lead、area-member 只按动作清单给权限（不含 dataset-drop），测不出档位；用按类别给权限的 dept-lead（读写拍板）、dept-member（读写），范围写成 area:<领域>
+    // area-lead、area-member 只按动作清单给权限（不含 dataset-drop），测不出档位；用按类别给权限的管理层（读写拍板）、dept-member（读写），范围写成 area:<领域>
+    //   （原来用内置预设 dept-lead，它随部门清退删了；管理层带 area: 范围是同一个形状）
     const writer = await tryAs('dept-member', 'area:zeta');
-    // 别的领域用新建的 theta（上面没有绑任何台）。先让 alpha 当它的负责人：领域至少要有一位负责人（dept-lead 也算），否则收回 beta 那条会 409
+    // 别的领域用新建的 theta（上面没有绑任何台）。先让 alpha 当它的负责人：领域至少要有一位负责人（按类别带拍板的也算），否则收回 beta 那条会 409
     await cli('POST', '/api/areas', { id: 'theta', name: '合成辛领域' });
     const thetaLead = await activate({ principal: 'user:alpha', role: 'area-lead', scope: 'area:theta' });
-    const otherLead = await tryAs('dept-lead', 'area:theta');
-    const zetaLead = await tryAs('dept-lead', 'area:zeta');
+    const otherLead = await tryAs('management', 'area:theta');
+    const zetaLead = await tryAs('management', 'area:zeta');
     const still = await has();
     check(mkd.status === 201 && bz.status === 200 && def.status === 200 && thetaLead && writer.granted && otherLead.granted && zetaLead.granted
         && writer.status === 403 && otherLead.status === 403 && zetaLead.status === 403 && still

@@ -136,6 +136,36 @@ function objectsChanged(beforeNamed, afterNamed) {
   return Object.keys(beforeNamed).filter((n) => afterNamed[n] !== beforeNamed[n] && !(Object.hasOwn(UPGRADE_REDEFINED, n) && afterNamed[n] === UPGRADE_REDEFINED[n]) && !onlyReindented(n, beforeNamed[n], afterNamed[n]));
 }
 
+/**
+ * 清退后删掉的表（部门清退 2c，属主 2026-12-21，docs/domains-step1.md 第六之二节）。只有这一处，写死、与实现独立列出：
+ * 表名 → 存档的 subject。名单里的表可以在升级后没了，条件是升级后 retired_archives 里这个 subject 最新一份存档的行，
+ * 逐行就是基线库里这张表的行（顺序不论）；表没了，它的索引、触发器随表一起没了，行比对、行数比对也不再算它。名单外的表照旧只加不删。
+ */
+const RETIRED_TABLES = { departments: 'departments', department_members: 'departments', dept_lead_grants: 'departments' };
+/** 名单里基线有、升级后没了的表 → 存档对不对得上。latest：subject → 最新一份存档的 payload（解出来的对象），没有存档给 null */
+function retiredDrops(beforeTables, afterTables, digest, latest) {
+  const norm = (rows) => JSON.stringify((rows ?? []).map((r) => JSON.stringify(r)).sort());
+  const out = {};
+  for (const [t, subject] of Object.entries(RETIRED_TABLES)) {
+    if (!beforeTables.includes(t) || afterTables.includes(t)) continue;
+    const rows = latest?.[subject]?.[t];
+    out[t] = Array.isArray(rows) && norm(rows) === norm(digest[t]);
+  }
+  return out;
+}
+/** 升级后没了、又不是「名单里且存档对得上」的表 */
+const droppedTablesOf = (beforeTables, afterTables, retiredOk) => beforeTables.filter((t) => !afterTables.includes(t) && retiredOk[t] !== true);
+function latestArchives(file) {
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    const out = {};
+    for (const subject of new Set(Object.values(RETIRED_TABLES))) {
+      try { const r = db.prepare('SELECT payload FROM retired_archives WHERE subject = ? ORDER BY id DESC LIMIT 1').get(subject); out[subject] = r ? JSON.parse(r.payload) : null; } catch { out[subject] = null; }
+    }
+    return out;
+  } finally { db.close(); }
+}
+
 // 台库匿名守卫按具名契约核对；与实现独立列出，不能用实现自己的清单证明自己没有漏项。
 const expectedBenchProbes = [
   'market.bench-views.anonymous-read',
@@ -206,6 +236,18 @@ if (argv.includes('--selftest')) {
     t(`${name} 换行没了：算改了`, objectsChanged({ [name]: a }, { [name]: a.replace('\n  ', ' ') }), true);
     t(`${name} 没了：算改了`, objectsChanged({ [name]: a }, {}), true);
     t(`别的触发器同样只换缩进（对照 ${name}）：算改了`, objectsChanged({ other: a }, { other: b }), true);
+  }
+  {
+    const dep = [{ id: 'a', name: '甲' }, { id: 'b', name: '乙' }];
+    const drop = (latest, digest = { departments: dep }) => droppedTablesOf(['departments', 'kept'], ['kept'], retiredDrops(['departments', 'kept'], ['kept'], digest, latest));
+    t('清退名单里的表没了、最新一份存档逐行对得上（顺序不论）：放行', drop({ departments: { departments: [dep[1], dep[0]] } }), false);
+    t('清退名单里的表没了、存档里少一行：算删了表', drop({ departments: { departments: [dep[0]] } }), true);
+    t('清退名单里的表没了、存档里一行的值不一样：算删了表', drop({ departments: { departments: [dep[0], { id: 'b', name: '丙' }] } }), true);
+    t('清退名单里的表没了、存档里多一行：算删了表', drop({ departments: { departments: [...dep, { id: 'c', name: '丁' }] } }), true);
+    t('清退名单里的表没了、没有存档：算删了表', drop({ departments: null }), true);
+    t('清退名单里的表没了、存档里没有这张表：算删了表', drop({ departments: { department_members: [] } }), true);
+    t('名单外的表没了：算删了表', droppedTablesOf(['other'], [], retiredDrops(['other'], [], { other: [] }, { departments: { other: [] } })), true);
+    t('清退名单里的表还在：不用核，也不算删了表', droppedTablesOf(['departments'], ['departments'], retiredDrops(['departments'], ['departments'], { departments: dep }, {})), false);
   }
   for (const { label, passed } of baseResolutionChecks()) t(label, passed ? [] : ['baseline lookup mismatch'], false);
   console.log(`\nupgrade-smoke 自检：${ok} 过，${bad} 没过`);
@@ -436,6 +478,11 @@ for (const [key, kind, value, by] of [['config.owner', 'const', { owner_login: '
   ins('workbench_vars', { workbench_id: board, key, kind, value: JSON.stringify(value), revision: 1, updated_by: by, owner: kind === 'const' ? by : '' });
   ins('workbench_var_audit', { workbench_id: board, key, action: 'create', actor: by, kind, old_revision: 0, new_revision: 1, new_sha256: sha(JSON.stringify(value)) });
 }
+// 部门（清退前的老样子；基线库里没有这几张表就跳过）：本检出升级时整表存进只读存档再删表（部门清退 2c），下面核对存档逐行就是这几行
+ins('departments', { id: 'syn-sales', name: '合成销售', created_at: 1, updated_at: 1 });
+ins('departments', { id: 'syn-ops', name: '合成运营', created_at: 1, updated_at: 1 });
+ins('department_members', { department_id: 'syn-sales', principal_id: 'user:syn-member', created_by: 'cli', created_at: 1 });
+ins('dept_lead_grants', { department_id: 'syn-sales', grant_id: 1, principal_id: 'user:syn-lead', created_at: 1 });
 console.log('SEEDED ' + JSON.stringify({ rows: written, events, itemEvents }));
 `;
 
@@ -601,20 +648,28 @@ try {
   }
   await stopServer(s);
   const after1 = schemaOf(DB);
-  const droppedTables = before.tables.filter((t) => !after1.tables.includes(t));
+  // 清退名单里的表：存档逐行对得上才算放行（升级前最后一次是基线第三次启动，存档拿到的是那之后的行，所以对 digestBase2）
+  const retiredOk = retiredDrops(before.tables, after1.tables, digestBase2, latestArchives(DB));
+  const retiredGone = Object.keys(retiredOk).filter((t) => retiredOk[t]);
+  const keptTables = before.tables.filter((t) => !retiredGone.includes(t));
+  const droppedTables = droppedTablesOf(before.tables, after1.tables, retiredOk);
   const changedCols = [];
-  for (const t of before.tables) for (const c of before.cols[t]) { const now = after1.cols[t]?.find((x) => x.name === c.name); if (!now) changedCols.push(`${t}.${c.name} 被删`); else if (now.decl !== c.decl) changedCols.push(`${t}.${c.name}：${c.decl} → ${now.decl}`); }
-  check(droppedTables.length === 0 && changedCols.length === 0, `表结构只加不改（新增 ${after1.tables.length - before.tables.length} 张表）`, [...droppedTables.map((t) => `删了表 ${t}`), ...changedCols].join('；'));
-  const objChanged = objectsChanged(before.named, after1.named);
+  for (const t of keptTables) for (const c of before.cols[t]) { const now = after1.cols[t]?.find((x) => x.name === c.name); if (!now) changedCols.push(`${t}.${c.name} 被删`); else if (now.decl !== c.decl) changedCols.push(`${t}.${c.name}：${c.decl} → ${now.decl}`); }
+  check(droppedTables.length === 0 && changedCols.length === 0, `表结构只加不改（新增 ${after1.tables.filter((t) => !before.tables.includes(t)).length} 张表${retiredGone.length ? `；清退存档后删掉的 ${retiredGone.join('、')} 不算` : ''}）`,
+    [...droppedTables.map((t) => `删了表 ${t}${t in retiredOk ? '（在清退名单里，但最新一份存档和基线的行对不上）' : ''}`), ...changedCols].join('；'));
+  check(Object.values(retiredOk).every(Boolean), `清退名单里的表（写死）：升级后没了的，最新一份存档逐行就是基线的行（${Object.keys(retiredOk).map((t) => `${t} ${digestBase2[t]?.length ?? 0} 行`).join('、') || '这次没有'}）`, JSON.stringify(retiredOk));
+  const retiredObject = (n) => retiredGone.includes(String(before.named[n]).split('|')[1]) && !(n in after1.named);
+  const objChanged = objectsChanged(before.named, after1.named).filter((n) => !retiredObject(n));
   check(objChanged.length === 0, `基线的索引、触发器、视图都还在、定义逐字相同（${Object.keys(before.named).length} 个；写死要换的几条换成了写死的那一版）`, objChanged.map((n) => `${n}：${after1.named[n] ? '定义变了' : '没了'}`).join('；'));
   const notRedefined = Object.keys(UPGRADE_REDEFINED).filter((n) => after1.named[n] !== UPGRADE_REDEFINED[n]);
   check(notRedefined.length === 0, `主库防覆盖那几条升级后是带行号比较的定义（${Object.keys(UPGRADE_REDEFINED).length} 条，#1381）`, notRedefined.join('、'));
-  const digestAfter = rowDigests(DB, before.cols, before.counts);
-  const rowsChanged = rowsChangedOf(digestBase, digestAfter, volatileTables, volatileCols);
+  const keptOnly = (o) => Object.fromEntries(Object.entries(o).filter(([t]) => !retiredGone.includes(t)));
+  const digestAfter = rowDigests(DB, keptOnly(before.cols), before.counts);
+  const rowsChanged = rowsChangedOf(keptOnly(digestBase), digestAfter, volatileTables, volatileCols);
   const bfBase = digestBase.work_item_backfill?.[0], bfAfter = digestAfter.work_item_backfill?.[0];
   const bumped = bfBase && bfAfter && upgradeExpected('work_item_backfill', bfBase, bfAfter) ? `；回填版本 ${bfBase.version} → ${bfAfter.version}，回填进度表的 version/phase/cursor 跟着变` : '';
-  check(rowsChanged.length === 0, `原有行的内容没被改（${Object.keys(digestBase).length - volatileTables.length} 张表逐行逐列；基线自己每次启动都会动的不算：${volatileNote}${bumped}）`, rowsChanged.join('；').slice(0, 1200));
-  const lostRows = before.tables.filter((t) => (after1.counts[t] ?? 0) < before.counts[t]);
+  check(rowsChanged.length === 0, `原有行的内容没被改（${Object.keys(keptOnly(digestBase)).length - volatileTables.length} 张表逐行逐列；基线自己每次启动都会动的不算：${volatileNote}${bumped}）`, rowsChanged.join('；').slice(0, 1200));
+  const lostRows = keptTables.filter((t) => (after1.counts[t] ?? 0) < before.counts[t]);
   check(lostRows.length === 0, '原有各表的行数没有变少', lostRows.map((t) => `${t} ${before.counts[t]} → ${after1.counts[t]}`).join('；'));
   // 判据是表里的数，不看日志的写法
   const expectedItemIds = [...new Set([...before.itemIds, ...report.seed.itemEvents.map((id) => 'wi_' + id)])].sort();
@@ -679,7 +734,7 @@ try {
   for (const s of servers) await stopServer(s);
 }
 // 每条检查都无条件执行；条数对不上，说明有一段没跑到（上面已经记过 ✗ 的「跑不下去」除外）
-const EXPECTED = 31;
+const EXPECTED = 32;
 const ran = pass + fail;
 if (ran !== EXPECTED) { fail++; console.log(`  ✗ 检查条数对不上：记了 ${ran} 条，应为 ${EXPECTED} 条`); }
 const line = `${pass} 通过 / ${fail} 失败`;

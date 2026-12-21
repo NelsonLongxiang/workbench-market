@@ -22,7 +22,7 @@ import { isSystemAdminOnly } from '../admin-tier.ts';
 import { MCP_TOOLS } from '../mcp-tools.ts';
 import { capabilityIndex } from '../capabilities.ts';
 import { identity, IDENTITY_UNAVAILABLE, sourceDown } from '../identity.ts';
-import { APPROVAL_TEXT, approvalOf, touchesBusiness, BLOCKS, buildRoles, checkShape, MATRIX_KINDS, matrixSummary, orgRolesFromConfig, PLATFORM_ROLES, roleMatrix, type ActionCatalog, type Kind, type Permission, type RoleDecl } from '../roles.ts';
+import { APPROVAL_TEXT, approvalOf, touchesBusiness, BLOCKS, buildRoles, checkShape, MATRIX_KINDS, matrixSummary, orgRolesFromConfig, PLATFORM_ROLES, retiredRoleText, roleMatrix, type ActionCatalog, type Kind, type Permission, type RoleDecl } from '../roles.ts';
 import type { CustomRoleService } from '../services/custom-role.ts';
 import { scopeView } from '../grant-scope-view.ts';
 import { unknownBuiltinActions } from '../judgment-builtins.ts';
@@ -113,6 +113,8 @@ function rebuildRoles(): void {
 /** 校验一个自定义角色（和声明文件同一套）：不合格抛 422。返回它展开之后的样子（管理员级、带不带决定） */
 function checkCustom(candidate: RoleDecl, except?: string): { adminLevel: boolean; decides: boolean; business: boolean } {
   const { ids, names } = takenNames(except);
+  const retired = retiredRoleText(candidate.id);
+  if (retired) throw new HttpError(409, retired);
   if (ids.has(candidate.id)) throw new HttpError(409, `角色 id ${candidate.id} 已经有了（内置预设、声明文件或别的自定义角色）`);
   if (names.has(candidate.name)) throw new HttpError(409, `角色名字「${candidate.name}」已经有了（内置预设、声明文件或别的自定义角色）`);
   try {

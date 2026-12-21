@@ -11,7 +11,7 @@
  *   三、向导：小团队给每个启用的人普通员工；标准形态按指定给管理层，其余普通员工（部门已清退：带部门负责人 dept_leads 的 400）；
  *       重复跑不重复建；给自己起草的那条记成跳过（不能给自己授予）；写法不对 400；员工跑不了
  *   四、向导这一批只有属主放行：口令管理员、不是属主的管理员登录 403；本机命令行放行后管理层都生效、来源推成 wizard；
- *       清退前挂进这一批的 dept: 授予（部门负责人草稿）放行时被拒（dept_scope_closed，记进 failed），留在草稿、不生效
+ *       清退前挂进这一批的 dept: 授予（部门负责人草稿）放行时被拒（预设已清退，role_unknown，记进 failed），留在草稿、不生效
  *
  *   node scripts/access-smoke.mjs
  */
@@ -178,12 +178,13 @@ try {
     const beta = view.json?.active?.find((g) => g.role === 'management' && g.scope === '*');
     const listed = await srv.call('GET', '/api/setup/wizard', { headers: token });
     const runGrants = (listed.json?.runs?.find((r) => r.id === run)?.grants ?? []).map((g) => [g.id === preStop ? 'pre' : 'mgmt', g.status]).sort();
-    // 部门已清退：部门的接口删了（404）；清退前挂上的那条部门负责人授予放行时被拒，留在草稿、库里没有生效的 dept-lead
+    // 部门已清退：部门的接口删了（404）；清退前挂上的那条部门负责人授予放行时被拒（角色先核：dept-lead 预设已删，回 role_unknown；
+    //   范围 dept: 也照样不认），留在草稿、库里没有生效的 dept-lead
     const deptApi = (await srv.call('GET', '/api/departments/sales', { headers: token })).status;
     const preState = db.prepare('SELECT status FROM grants WHERE id = ?').get(preStop)?.status;
     const activeLeads = Number(db.prepare("SELECT COUNT(*) AS n FROM grants WHERE role = 'dept-lead' AND status = 'active'").get().n);
-    check(show(byCli.json?.failed) === show([{ grant: preStop, reason: 'dept_scope_closed' }]) && preState === 'draft' && !lead && activeLeads === 0 && deptApi === 404,
-      '向导：清退前挂在这一批里的部门负责人授予（dept:sales 草稿），属主放行这一批时被拒（dept_scope_closed，记进 failed），留在草稿、不生效（同标识的领域在也一样）；部门的接口已删（404）',
+    check(show(byCli.json?.failed) === show([{ grant: preStop, reason: 'role_unknown' }]) && preState === 'draft' && !lead && activeLeads === 0 && deptApi === 404,
+      '向导：清退前挂在这一批里的部门负责人授予（dept:sales 草稿），属主放行这一批时被拒（预设已清退，role_unknown，记进 failed），留在草稿、不生效（同标识的领域在也一样）；部门的接口已删（404）',
       show({ failed: byCli.json?.failed, preStop, preState, lead, activeLeads, deptApi }));
     check(byToken.status === 403 && byAdmin.status === 403 && missing.status === 404 && byCli.status === 200 && byCli.json?.approved?.length === 2 && beta?.source === 'wizard'
       && show(runGrants) === show([['mgmt', 'active'], ['mgmt', 'active'], ['pre', 'draft']]),

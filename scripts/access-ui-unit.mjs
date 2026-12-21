@@ -171,7 +171,7 @@ ok('「你的权限」带上服务端给的范围显示名，没给就不带', m
   const me = (roles) => ({ authenticated: true, principal: 'user:x', roles });
   const preset = (id) => ({ id, name: id, scope: '*', preset: true });
   ok('普通员工（没有角色）不问', mayReadAccessAdmin(me([]), false) === false);
-  ok('只有不带管理类的内置预设（普通员工、部门负责人、管理层）不问', mayReadAccessAdmin(me([preset('member'), preset('dept-lead'), preset('management')]), false) === false);
+  ok('只有不带管理类的内置预设（普通员工、访客、管理层）不问', mayReadAccessAdmin(me([preset('member'), preset('guest'), preset('management')]), false) === false);
   ok('属主、系统管理员预设照旧问', mayReadAccessAdmin(me([preset('member'), preset('owner')]), false) && mayReadAccessAdmin(me([preset('admin')]), false));
   ok('自定义角色（preset 不是 true）照旧问，由服务端判', mayReadAccessAdmin(me([{ id: 'custom-x', name: '自定义', scope: '*', preset: false }]), false) && mayReadAccessAdmin(me([{ id: 'custom-y', scope: '*' }]), false));
   ok('页面以管理员身份工作（口令或站内管理员）照旧问', mayReadAccessAdmin(me([]), true));
@@ -301,7 +301,7 @@ ok('其他主体表：名册里查不到的主体同样写未挂人', text(owner
 ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
   ownerCell('seat:bot', [{ id: 'seat:bot', kind: 'seat', display_name: '机器人', owner: 'user:operator-a', status: 'active' }]) === '操作甲');
 
-// ---------- #1093：旧授予标「待收口」（迁移补的且被属主覆盖；旧部门负责人已被接替）----------
+// ---------- #1093：旧授予标「待收口」（迁移补的且被属主覆盖）；部门清退后不再有「领域负责人接替旧部门负责人」 ----------
 {
   const { closurePendingOf, isMigrationGrant } = accessView;
   const nowTs = 2_000_000_000_000;
@@ -324,8 +324,8 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
     g(603, 'user:recipient', 'active', { role: 'member', scope: '*', scope_effect: 'all', expires_at: null, created_by: 'system:migration' }),
   ], originPeople, nowTs)[0];
   const leadClosing = closurePendingOf(lead);
-  ok('#1093 待收口：旧部门负责人被接替标待收口；没有属主覆盖的迁移授予照常生效、不标',
-    leadClosing.get(602) === 'superseded' && !leadClosing.has(603) && leadClosing.size === 1);
+  ok('#1093 部门清退后不再有「接替」：旧部门负责人授予照常列着、不收起、不标待收口；没有属主覆盖的迁移授予照常生效、不标',
+    !('superseded' in lead) && leadClosing.size === 0 && lead.effective.some(x => x.id === 602) && lead.effective.some(x => x.id === 601));
 
   // 执行真实 Access JSX：折叠行计数与展开后的标签
   const page = accessPageFixture(false, rows);
@@ -348,12 +348,12 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
   const leadTable = nodes(leadPage).find(n => n.props?.['data-testid'] === 'acc-people-table');
   const leadHist = nodes(leadTable.props.expandable.expandedRowRender(leadTable.props.dataSource[0])).find(n => n.type === 'Table');
   const leadNote = leadHist.props.columns.find(c => c.key === 'covered').render(undefined, leadHist.props.dataSource.find(x => x.id === 602));
-  ok('#1093 展开后：被接替的旧部门负责人同时有接替标签和「待收口」', nodes(leadNote).some(n => n.props?.['data-testid'] === 'acc-superseded') && J(nodes(leadNote).filter(n => n.props?.['data-testid'] === 'acc-closure-pending').map(text)) === '["待收口"]');
+  ok('#1093 展开后：旧部门负责人授予没有接替标签，也不标「待收口」', !nodes(leadNote).some(n => n.props?.['data-testid'] === 'acc-superseded') && nodes(leadNote).filter(n => n.props?.['data-testid'] === 'acc-closure-pending').length === 0);
 }
 
-// ---------- #1093：旧部门负责人被同人同范围领域负责人接替 + 非人主体清单与页头双计数 ----------
+// ---------- #1093：非人主体清单与页头双计数；部门清退后旧部门负责人只剩显示名（接替那几条随功能删了） ----------
 {
-  const { groupAccessGrants, supersededCloseReason, migrationCloseReason, nonHumanAccessOf, accessHeaderCount } = accessView;
+  const { groupAccessGrants, migrationCloseReason, nonHumanAccessOf, accessHeaderCount, roleName } = accessView;
   const leadPeople = indexPrincipals({ principals: [{ id: 'user:lead-a', kind: 'person', display_name: '负责人甲', status: 'active' }] });
   const nowTs = 2_000_000_000_000;
   const supGrants = [
@@ -368,27 +368,11 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
     g(306, 'user:lead-a', 'revoked', { role: 'dept-lead', scope: 'dept:sales', scope_effect: 'dept', scope_name: '销售部', expires_at: null }),
   ];
   const [grp] = groupAccessGrants(supGrants, leadPeople, nowTs);
-  ok('#1093 旧部门负责人：同人同范围且期限覆盖时标已由领域负责人接替，并从折叠概览收起',
-    grp.superseded.get(302) === 301 && !grp.effective.some(x => x.id === 302) && grp.effective.some(x => x.id === 301));
-  ok('#1093 旧部门负责人：不同范围、领域期限更短或已收回的不误标接替',
-    !grp.superseded.has(303) && !grp.superseded.has(305) && !grp.superseded.has(306)
-    && grp.effective.some(x => x.id === 303) && grp.effective.some(x => x.id === 305));
-  // 只有领域成员（不带领域负责人的动作）不算接替：误折叠会让人收口后丢权（#1259 评审存活变异 S5）
-  const [memberOnly] = groupAccessGrants([
-    g(310, 'user:lead-a', 'active', { role: 'area-member', scope: 'area:sales', scope_effect: 'area', expires_at: null }),
-    g(311, 'user:lead-a', 'active', { role: 'dept-lead', scope: 'dept:sales', scope_effect: 'dept', expires_at: null }),
-  ], leadPeople, nowTs);
-  ok('#1093 旧部门负责人：同范围只有领域成员授予时不算接替、不标待收口',
-    memberOnly.superseded.size === 0 && accessView.closurePendingOf(memberOnly).size === 0 && memberOnly.effective.some(x => x.id === 311));
-  ok('#1093 一键收口预设理由带接替领域授予编号', supersededCloseReason(301) === '已由领域负责人（#301）接替，收口旧部门负责人授予');
+  ok('#1093 部门清退后：旧部门负责人授予（同范围有领域负责人的、不同范围的、领域期限更短的）都照常列在生效里，分组上没有接替',
+    !('superseded' in grp) && [301, 302, 303, 304, 305].every(id => grp.effective.some(x => x.id === id)) && !grp.effective.some(x => x.id === 306));
+  ok('#1093 旧授予的角色名：dept-lead 预设删了，角色清单里没有它，显示「部门负责人（已清退）」而不是「自定义角色」',
+    roleName('dept-lead', new Map()) === '部门负责人（已清退）' && roleName('nope-x', new Map()) === '自定义角色');
   ok('#1093 迁移补的一键收口预设理由带覆盖它的属主授予编号', migrationCloseReason(701) === '迁移补的授予已由属主 · 全部（#701）覆盖，收口');
-
-  // 同时持有 owner · * 时优先归入 covered，不重复计入 superseded
-  const withOwner = groupAccessGrants([
-    g(401, 'user:lead-a', 'active', { role: 'owner', scope: '*', scope_effect: 'all', expires_at: null }),
-    ...supGrants.slice(0, 2),
-  ], leadPeople, nowTs)[0];
-  ok('#1093 属主覆盖优先于部门接替，不重复计数', withOwner.covered.get(302) === 401 && !withOwner.superseded.has(302));
 
   // 非人主体解析与页头双计数
   const parsed = nonHumanAccessOf({
@@ -403,7 +387,7 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
   ok('#1093 页头双计数：有 AI 员工时同时显示人数与 AI 员工数，否则只显示人数',
     accessHeaderCount(3, parsed) === '3 人 · 2 个 AI 员工' && accessHeaderCount(3, null) === '3 人');
 
-  // 实际 Access.tsx JSX 渲染核对：接替标签、一键收口按钮、非人主体区块与页头计数
+  // 实际 Access.tsx JSX 渲染核对：旧部门负责人那一行、迁移补的一键收口按钮、非人主体区块与页头计数
   function accessPageFull(grantsList, nonHumanBody) {
     const state = {
       grants: { status: 200, body: { grants: grantsList } },
@@ -446,9 +430,9 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
   const noteCol = detailTable.props.columns.find(c => c.key === 'covered');
   const opCol = detailTable.props.columns.find(c => c.key === 'revoke');
   const deptRow = detailTable.props.dataSource.find(x => x.id === 302);
-  ok('#1093 Access.tsx 展开行对被接替的旧部门负责人展示接替标签、待收口与一键收口按钮',
-    text(noteCol.render(undefined, deptRow)) === '已由领域负责人接替（#301）待收口'
-    && text(opCol.render(undefined, deptRow)) === '一键收口');
+  ok('#1093 Access.tsx 展开行：旧部门负责人授予没有接替标签和待收口，操作是普通的「收回」，没有「收口旧部门负责人」按钮',
+    text(noteCol.render(undefined, deptRow)) === '' && text(opCol.render(undefined, deptRow)) === '收回'
+    && !nodes(opCol.render(undefined, deptRow)).some(n => n.props?.['data-testid'] === 'acc-close-dept-lead'));
   {
     const migPage = accessPageFull([
       g(701, 'user:lead-a', 'active', { role: 'owner', scope: '*', scope_effect: 'all', expires_at: null }),

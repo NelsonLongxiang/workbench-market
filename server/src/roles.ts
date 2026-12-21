@@ -2,11 +2,13 @@
  * 角色声明（阶段六 6b）：角色和权限是声明，人写人审，改动走提交；谁有哪个角色是数据（授予，见 services/grant.ts）。
  *
  * 两层：
- *   · 平台的十一个内置预设，写死在这里，不能被覆盖、不能改（要调整就复制成自定义角色，见 services/custom-role.ts）：
- *     owner 属主、admin 系统管理员、management 管理层、dept-lead 部门负责人、member 普通员工、guest 访客、ai-staff AI 员工，
+ *   · 平台的十个内置预设，写死在这里，不能被覆盖、不能改（要调整就复制成自定义角色，见 services/custom-role.ts）：
+ *     owner 属主、admin 系统管理员、management 管理层、member 普通员工、guest 访客、ai-staff AI 员工，
  *     以及领域的四个（docs/domains-step1.md 第三节第 2 小节；docs/report-step1.md 第四节第 2 小节）：area-member 领域成员、area-spec 定规范、area-lead 领域负责人、
  *     area-report 定报告维度，只能带 area:<领域> 范围授予。
- *     id 沿用阶段六 6b 的（admin、member、dept-lead 只改了显示名或升为内置），已有的授予不用动。
+ *     id 沿用阶段六 6b 的（admin、member 只改了显示名或升为内置），已有的授予不用动。
+ *     原来的 dept-lead 部门负责人随部门清退删了（属主 2026-12-21，docs/domains-step1.md 第六之二节）：库里留着的旧授予引用的角色不存在，
+ *     判定跳过它、什么都不给（judgment.ts），起草回 422 role_unknown；领域上要拍板的人用 area-lead。
  *   · 组织角色：仓库里带一份通用的初始集合（dept-member 部门成员）；
  *     配了外部声明文件（WM_ROLES_FILE，JSON）就以它为准，初始集合不再用。外部文件放在仓库外，由部署方维护。
  *
@@ -164,8 +166,8 @@ export const MATRIX_KINDS: readonly { key: Kind; name: string }[] = [
 ];
 /** 格子：all 全部；scoped 范围内（范围由授予给）；some 部分动作；self 只限自己的；none 不能；na 这一块没有这一类动作 */
 export type Cell = 'all' | 'scoped' | 'some' | 'self' | 'none' | 'na';
-/** 范围由授予给的预设：部门负责人、AI 员工、访客（矩阵里显示「范围内」） */
-export const SCOPED_PRESETS: readonly string[] = ['dept-lead', 'ai-staff', 'guest', 'area-member', 'area-spec', 'area-lead', 'area-report'];
+/** 范围由授予给的预设：AI 员工、访客、领域的四个（矩阵里显示「范围内」） */
+export const SCOPED_PRESETS: readonly string[] = ['ai-staff', 'guest', 'area-member', 'area-spec', 'area-lead', 'area-report'];
 
 /** 领域的四个预设：只能带 area:<领域> 范围授予（services/grant.ts 核） */
 export const AREA_PRESETS: readonly string[] = ['area-member', 'area-spec', 'area-lead', 'area-report'];
@@ -225,7 +227,7 @@ export function permits(closure: readonly Permission[], action: string, kind: Ki
  *   · 「只限自己的」：范围 self 的权限 judge 不认，只在按关系对自己的事拍板的那几个动作（SELF_DECIDED）上算；
  *   · 匿名也能做的底（ANONYMOUS_ACTIONS）：判定里登录的人都能做，每个角色都算放行；
  *     只认「是人」的收窄动作：任何启用的人都能做，能授予人的角色都算放行（只授予非人的 AI 员工不算）；只认属主的收窄动作只在属主那一行算。
- * 格子：全部动作都放行 all；部分 some；只在部门范围内 scoped；只限自己的 self；都不行 none；这一块没有这一类（计入的）动作 na
+ * 格子：全部动作都放行 all；部分 some；只在授予的范围内 scoped；只限自己的 self；都不行 none；这一块没有这一类（计入的）动作 na
  */
 export function roleMatrix(role: { id: string; closure: readonly Permission[]; platform?: boolean; custom?: boolean }, catalog: ActionCatalog): Record<string, Record<Kind, Cell>> {
   const byDept = SCOPED_PRESETS.includes(role.id) || (role.platform === false && role.custom === false);
@@ -290,7 +292,7 @@ export const MEMBER_WRITE_ACTIONS: readonly string[] = [
 ];
 
 /**
- * 平台的七个内置预设：不能被外部声明覆盖，不能改，只能复制成自定义角色。
+ * 平台的内置预设（十个）：不能被外部声明覆盖，不能改，只能复制成自定义角色。
  * 这些定义在阶段六切换（6d）之前不生效：放不放行照旧由各处的旧守卫决定，判定只算结论、和旧的比
  */
 export const PLATFORM_ROLES: readonly RoleDecl[] = [
@@ -300,8 +302,6 @@ export const PLATFORM_ROLES: readonly RoleDecl[] = [
   // 管理层：全公司的读、写、决定；不管系统
   // 驾驶舱的建、改、删是「管理」类（别的读写角色不会顺带拿到），只在这里点名给管理层（统筹 2026-11-12；cockpit-access.ts）
   { id: 'management', name: '管理层', permissions: [{ kinds: ['read', 'write', 'decide'] }, { actions: ['cockpit.create', 'cockpit.update', 'cockpit.delete'] }] },
-  // 部门负责人：读、写、决定，部门是哪个由授予的范围（dept:<部门标识>）给，标识是部门表里的
-  { id: 'dept-lead', name: '部门负责人', permissions: [{ kinds: ['read', 'write', 'decide'] }] },
   // 普通员工：看；写只给提需求、补充说明那几个；决定只给自己的事（验收、答复自己提的）
   { id: 'member', name: '普通员工', permissions: [{ kinds: ['read'] }, { actions: [...MEMBER_WRITE_ACTIONS] }, { kinds: ['decide'], scope: 'self' }] },
   // 访客只靠点名的资源范围授予，而且授予必须有期限（services/grant.ts）
@@ -376,6 +376,18 @@ export function readRolesFile(path: string): unknown[] {
 }
 
 /**
+ * 已清退的内置预设 id：库里可能还留着引用它们的旧授予（判定跳过、什么都不给）。谁都不能再用这个 id 声明角色——
+ * 声明文件、自定义角色都不行，否则那些旧授予会凭空带上新角色的权限。
+ */
+export const RETIRED_ROLE_IDS: ReadonlyMap<string, string> = new Map([
+  ['dept-lead', '部门负责人随部门清退删了（属主 2026-12-21，docs/domains-step1.md 第六之二节）'],
+]);
+export function retiredRoleText(id: string): string | null {
+  const why = RETIRED_ROLE_IDS.get(id);
+  return why ? `角色 id ${id} 已经清退：${why}。库里可能还留着引用它的旧授予，重新声明会让这些旧授予带上新角色的权限。改法：换一个 id` : null;
+}
+
+/**
  * 校验并展开：平台角色 + 组织角色（外部的，或者初始集合）。任何一处不合格就抛错（调用方拒绝启动）。
  * catalog 给了就核对引用的动作都在里面，并据此判断管理员级、决定类（按动作的类别）。
  */
@@ -390,6 +402,8 @@ export function buildRoles(orgRaw: readonly unknown[], catalog: ActionCatalog, c
       fail(`组织角色 ${r.id}（${r.name}）和平台内置预设同名（内置预设的 id：${[...platformIds].join('、')}；名字：${[...platformNames].join('、')}），平台的预设不能被覆盖。`
         + `改法：在声明文件（WM_ROLES_FILE）里把这个角色改个 id 和名字，或者删掉它改用内置预设（存量授予引用的是 id，改了 id 要同时迁授予）`);
     }
+    const retired = retiredRoleText(r.id);
+    if (retired) fail(retired);
     if (all.has(r.id)) fail(`角色 id 重复：${r.id}`);
     all.set(r.id, r);
   }

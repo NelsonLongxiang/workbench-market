@@ -1181,19 +1181,6 @@
       ]
     },
     {
-      "id": "dept-lead",
-      "name": "部门负责人",
-      "permissions": [
-        {
-          "kinds": [
-            "read",
-            "write",
-            "decide"
-          ]
-        }
-      ]
-    },
-    {
       "id": "member",
       "name": "普通员工",
       "permissions": [

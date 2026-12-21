@@ -5,13 +5,15 @@
  * 先在空库上起一次（建好表、认出几个人）再停掉，往库里补上清退前的老样子：部门三张表（照清退前的建表语句）、同名领域 sales、
  * 没结束和已结束的 dept: 授予、待确认的部门负责人提议。然后用新代码起第二次，就是一次升级。
  *
- *   U1 升级：三张部门表的全部行进了只读存档（subject = departments，行数、摘要对得上）；表原地冻结、内容一行不变
- *      （升级要能退回上一版的代码，scripts/upgrade-smoke.mjs 只加不删；删表在下一片 2c）
+ *   U1 升级：三张部门表的全部行进了只读存档（subject = departments，行数、摘要对得上）；随后三张表删掉（2c：删之前核对存档，
+ *      内容和最新一份一样就不重复存）
  *   U2 升级：没结束（草稿、待核、生效）的 dept: 授予都撤了，每条一行留痕（理由「领域迁移收尾」，system:migration）；
  *      已经结束的、别的范围的（area:、*）一条不动、不多留痕
  *   U3 升级时还待确认的部门负责人提议：启动那一轮判失效，原因「部门已清退」
- *   U4 再起一次：存档还是一行、不再撤、不多留痕，三张表还在、内容不变
+ *   U4 再起一次：存档还是一行、不再撤、不多留痕，三张表还是没有
  *   U5 存档只增不改：改、删、同号覆盖都被库拦下
+ *   U6 三张表又出现、内容和存档不一样（比如退回过上一版的代码又写过）：先补存一份（第一份原样），再删表，不丢行
+ *   U7 三张表又出现、但都是空的（退回上一版的代码时它照自己的建表语句建回来的）：没东西可丢，直接删、不补存
  *   A1 部门接口整组没了：读、写（本机命令行，鉴权最宽的一档）都是 404；「部门迁成领域」接口也是 404，领域清单的 can 里没有 migrate
  *   A2 [red-line:dept-scope-closed] dept: 授予：新起草 422 dept_scope_closed；库里剩下的草稿提交、待核放行也是 422
  *   A3 判定不认 dept: 授予：库里留着一条生效的 dept-member（dept:sales），按 dept:sales 问台的动作照样不放行；
@@ -19,6 +21,8 @@
  *   A4 新收进来的部门负责人提议（库里直接写的）：属主确认 410 dept_lead_retired，提议仍待确认，列表上 can_approve 是假；属主能驳回清掉
  *   A5 设置向导带 dept_leads：400 dept_leads_closed，什么都不落
  *   A6 红线 dept-scope-closed 换成「部门已清退」那一版，「部门负责人字段」那条没了；启动自检有 market.departments.gone（404，通过）
+ *   A7 dept-lead 预设删了（2c）：起草（哪怕带 area: 范围）422 role_unknown；库里留着的生效 dept-lead（area:sales）在领域里触发任务不放行，
+ *      同领域持 area-member 的照常放行；复制成叫 dept-lead 的自定义角色 409（已经清退，旧授予会复活）；角色清单里没有它
  *
  *   node scripts/dept-retired-test.mjs
  */
@@ -36,6 +40,8 @@ const ROOT = join(HERE, '..');
 const OUT = join(ROOT, 'tmp', `dept-retired-${process.pid}-${Date.now().toString(36)}`);
 const PRELOAD = pathToFileURL(join(HERE, 'identity-fake-preload.mjs')).href;
 const RETIRE_REASON = '领域迁移收尾';
+const DEPT_TABLES = ['departments', 'department_members', 'dept_lead_grants'];
+let firstPayload = null;
 
 let pass = 0, fail = 0;
 const check = (ok, label, detail = '') => { if (ok) pass++; else fail++; console.log(`  ${ok ? '✓' : '✗'} ${label}${ok || !detail ? '' : `（${typeof detail === 'string' ? detail : JSON.stringify(detail)}）`}`); };
@@ -167,10 +173,11 @@ try {
     const r = rows[0];
     const payload = r ? JSON.parse(r.payload) : null;
     const sha = r ? createHash('sha256').update(r.payload).digest('hex') : '';
+    firstPayload = r?.payload ?? null;
     check(rows.length === 1 && r.subject === 'departments' && r.archived_by === 'system:migration' && sha === r.payload_sha256
       && r.row_counts === JSON.stringify({ departments: 2, department_members: 1, dept_lead_grants: 1 })
-      && JSON.stringify(payload) === JSON.stringify(deptRows) && JSON.stringify(readDeptRows()) === JSON.stringify(deptRows),
-    'U1 升级：三张部门表的全部行进了只读存档（行数、摘要对得上，内容和升级前逐行一样）；表原地冻结、内容一行不变（删表在下一片）', { n: rows.length, subject: r?.subject, counts: r?.row_counts, shaOk: sha === r?.payload_sha256 });
+      && JSON.stringify(payload) === JSON.stringify(deptRows) && DEPT_TABLES.every((t) => !tableThere(t)),
+    'U1 升级：三张部门表的全部行进了只读存档（行数、摘要对得上，内容和升级前逐行一样）；随后三张表删掉，存档只有这一份（删之前核对一致，不重复存）', { n: rows.length, subject: r?.subject, counts: r?.row_counts, shaOk: sha === r?.payload_sha256, left: DEPT_TABLES.filter(tableThere) });
   }
   // U2
   const retired = ['memberActive', 'leadActive', 'pending', 'draft'];
@@ -261,13 +268,32 @@ try {
       'A6 红线 dept-scope-closed 是「部门已清退」那一版，「部门负责人字段」那条没了；启动自检 market.departments.gone 404 通过', { red: red?.title, row });
   }
 
+  // A7（2c）：dept-lead 预设删了
+  {
+    const drafted = await call('POST', '/api/grants', { body: { principal: 'user:strasse', role: 'dept-lead', scope: 'area:sales', reason: '合成' } });
+    const legacy = sql((d) => {
+      const id = Number(d.prepare("INSERT INTO grants (principal_id, role, scope, expires_at, reason, created_by, created_at, updated_at) VALUES ('user:alpha', 'dept-lead', 'area:sales', NULL, '合成：清退前留下的', 'cli', 2, 2)").run().lastInsertRowid);
+      d.prepare("UPDATE grants SET status = 'pending' WHERE id = ?").run(id); d.prepare("UPDATE grants SET status = 'active', approved_by = 'cli' WHERE id = ?").run(id);
+      return id;
+    });
+    // 在领域里触发任务（写类，按领域的授予判）：旧代码上 dept-lead 带「写」，漏撤的这条会放行
+    const ask = async (who) => (await call('GET', `/api/principals/${who}/access?action=area.trigger&scope=area:sales`)).json?.decision ?? null;
+    const alpha = await ask('user:alpha'), strasse = await ask('user:strasse');
+    const copy = await call('POST', '/api/roles/member/copy', { body: { id: 'dept-lead', name: '我们的部门负责人' } });
+    const roles = (await call('GET', '/api/roles')).json?.roles ?? [];
+    check(code(drafted) === '422/role_unknown' && status(legacy) === 'active' && alpha?.verdict === 'deny' && strasse?.verdict === 'allow'
+      && copy.status === 409 && /已经清退/.test(copy.json?.error ?? '') && roles.length > 0 && !roles.some((x) => x.id === 'dept-lead'),
+      'A7 dept-lead 预设删了：起草（哪怕带 area: 范围）422 role_unknown；库里留着的生效 dept-lead（area:sales）在领域里触发任务不放行，同领域持 area-member 的照常放行；复制成叫 dept-lead 的自定义角色 409（已经清退）；角色清单里没有它',
+      { drafted: code(drafted), alpha, strasse, copy: `${copy.status}/${String(copy.json?.error ?? '').slice(0, 40)}`, roles: roles.length });
+  }
+
   // U4：再起一次
   await stop();
   const revokesBefore = Number(one("SELECT count(*) AS n FROM grant_events WHERE reason = ?", RETIRE_REASON).n);
   await start();
   check(Number(one('SELECT count(*) AS n FROM retired_archives').n) === 1 && Number(one("SELECT count(*) AS n FROM grant_events WHERE reason = ?", RETIRE_REASON).n) === revokesBefore
-    && revokesBefore === retired.length && JSON.stringify(readDeptRows()) === JSON.stringify(deptRows),
-  'U4 再起一次：存档还是一行、不再撤、不多留痕，三张部门表还在、内容不变', { revokesBefore });
+    && revokesBefore === retired.length && DEPT_TABLES.every((t) => !tableThere(t)),
+  'U4 再起一次：存档还是一行、不再撤、不多留痕，三张部门表还是没有', { revokesBefore });
 
   // U5：存档只增不改（库这一层拦）
   {
@@ -280,6 +306,35 @@ try {
     check(Object.values(got).every((x) => x === 'blocked') && one('SELECT subject FROM retired_archives').subject === 'departments',
       'U5 存档只增不改：改、删、同号覆盖都被库拦下，内容没变', got);
   }
+
+  // U6（2c）：三张表又出现了、内容和存档不一样（比如退回过上一版的代码又往里写过）：先补存一份，再删表，不丢行
+  await stop();
+  const reborn = sql((d) => {
+    d.exec(OLD_DDL);
+    d.prepare("INSERT INTO departments (id, name, created_at, updated_at) VALUES ('late', '合成退回后建的', 3, 3)").run();
+    d.prepare("INSERT INTO department_members (department_id, principal_id, created_by, created_at) VALUES ('late', 'user:strasse', 'cli', 3)").run();
+    return { departments: d.prepare('SELECT * FROM departments ORDER BY 1').all(), department_members: d.prepare('SELECT * FROM department_members ORDER BY 1').all(), dept_lead_grants: d.prepare('SELECT * FROM dept_lead_grants ORDER BY 1').all() };
+  });
+  const revokes6 = Number(one("SELECT count(*) AS n FROM grant_events WHERE reason = ?", RETIRE_REASON).n);
+  await start();
+  {
+    const rows = all('SELECT * FROM retired_archives ORDER BY id');
+    const last = rows[rows.length - 1];
+    check(rows.length === 2 && rows[0].payload === firstPayload && last.subject === 'departments' && last.archived_by === 'system:migration'
+      && last.payload === JSON.stringify(reborn) && last.payload_sha256 === createHash('sha256').update(last.payload).digest('hex')
+      && last.row_counts === JSON.stringify({ departments: 1, department_members: 1, dept_lead_grants: 0 })
+      && DEPT_TABLES.every((t) => !tableThere(t)) && Number(one("SELECT count(*) AS n FROM grant_events WHERE reason = ?", RETIRE_REASON).n) === revokes6,
+      'U6 三张表又出现、内容和存档不一样：先补存一份（存档两行，第一份原样，最新一份逐行就是表里的），再删表；不多撤授予',
+      { n: rows.length, counts: last?.row_counts, left: DEPT_TABLES.filter(tableThere) });
+  }
+
+  // U7（2c）：三张表又出现、但都是空的（退回上一版的代码时它照自己的建表语句建回来的）：直接删，不补存
+  await stop();
+  sql((d) => d.exec(OLD_DDL));
+  const recreated = DEPT_TABLES.every(tableThere);
+  await start();
+  check(recreated && Number(one('SELECT count(*) AS n FROM retired_archives').n) === 2 && DEPT_TABLES.every((t) => !tableThere(t)),
+    'U7 三张表又出现、但都是空的：直接删，存档还是两行（不为空表补存）', { recreated, n: Number(one('SELECT count(*) AS n FROM retired_archives').n), left: DEPT_TABLES.filter(tableThere) });
 } catch (e) {
   fail++;
   console.log(`  ✗ 跑不下去：${e?.stack ?? e}`);
