@@ -1999,8 +1999,8 @@ CREATE TABLE IF NOT EXISTS attention_answers (
   PRIMARY KEY (source, source_id)
 );
 `);
-// 部门（departments、department_members、dept_lead_grants）已清退（属主 2026-12-21，docs/domains-step1.md 第六之二节）：不再建表；
-//   老库里的三张表在下面「部门清退」那一步存进只读存档（retired_archives）后删掉。
+// 部门（departments、department_members、dept_lead_grants）已清退（属主 2026-12-21，docs/domains-step1.md 第六之二节）：不再建表、不再读写；
+//   老库里的三张表在下面「部门清退」那一步存进只读存档（retired_archives），表本身原地冻结，下一片（2c）再删。
 // 领域（docs/domains-step1.md 第二节；规范 15 两层组织）。领域是分派和规范的边界；领域规范按版本存，版本建好不能改、不能删，
 // 改规范 = 新加一版，回退 = 把生效指针（areas.spec_version）移回旧版本。领域不删，撤了只读（status = retired）。
 //   areas：标识（和部门标识同一套写法）、名字、状态（pending-lead 还没有生效的领域负责人 / active / retired）、生效指针、对应的 a2a-net 团队（第 3 步才写）、来源。
@@ -2618,14 +2618,15 @@ CREATE TRIGGER IF NOT EXISTS retired_archives_no_replace BEFORE INSERT ON retire
 export const DEPT_RETIRE_REASON = '领域迁移收尾';
 /**
  * 部门清退（属主 2026-12-21「把部门迁成领域 分支确认退役，尽快清退」，docs/domains-step1.md 第六之二节）。部门都已迁成同名领域。
- * 老库里还有部门表就做一次，同一个写事务（migrateOnce，多个进程同时启动只有一个做）：
+ * 老库里还有部门表、存档里还没有这一份就做一次，同一个写事务（migrateOnce，多个进程同时启动只有一个做）：
  *   1) departments、department_members、dept_lead_grants 三张表的全部行存进只读存档（subject = departments）；
- *   2) 没结束（草稿、待核、生效）的 dept: 范围授予一律撤销（不论角色），每条记一行留痕（理由「领域迁移收尾」，actor system:migration）；
- *   3) 删掉三张表。判定早已不认 dept: 授予（judgment.ts 的 scopesFor），这一步只是把库里的状态和规则对齐。
+ *   2) 没结束（草稿、待核、生效）的 dept: 范围授予一律撤销（不论角色），每条记一行留痕（理由「领域迁移收尾」，actor system:migration）。
+ *      判定早已不认 dept: 授予（judgment.ts 的 scopesFor），这一步只是把库里的状态和规则对齐。
+ * 三张表原地留着、冻结（没有代码再读写）：升级要能退回上一版的代码（scripts/upgrade-smoke.mjs 只加不删），删表在下一片 2c。
  * 部门负责人的提议（relation_proposals 的 dept-lead）不在这里动：提议服务按「部门已清退」把待确认的标成失效，照常留痕。
  */
 migrateOnce(
-  () => tableColumns('departments').length > 0,
+  () => tableColumns('departments').length > 0 && !db.prepare("SELECT 1 FROM retired_archives WHERE subject = 'departments'").get(),
   () => {
     const now = Date.now();
     const has = (t: string) => tableColumns(t).length > 0;
@@ -2642,7 +2643,6 @@ migrateOnce(
       if (db.prepare("UPDATE grants SET status = 'revoked', updated_at = ? WHERE id = ? AND status = ?").run(now, g.id, g.status).changes !== 1) throw new Error(`部门清退：授予 ${g.id} 的状态变了`);
       ev.run(g.id, g.status, DEPT_RETIRE_REASON, now);
     }
-    for (const t of tables) if (has(t)) db.exec(`DROP TABLE ${t}`);
   },
 );
 

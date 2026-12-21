@@ -102,7 +102,7 @@ export const RED_LINES: readonly RedLine[] = [
   },
   {
     id: 'dept-scope-closed', title: '部门已清退，不再发部门范围的授予',
-    detail: '部门已清退：部门的表和接口都删了（表的内容先存进只读存档）。dept:<部门> 范围的授予起草、提交、放行一律拒（不论角色），升级时没结束的一并撤销、留痕「领域迁移收尾」，判定不再认它；部门负责人提议不再受理（确认回 410，待确认的自动失效）。组织关系只看领域授予。',
+    detail: '部门已清退：部门的接口删了，部门的表不再读写（内容存进只读存档，表本身下一片删）。dept:<部门> 范围的授予起草、提交、放行一律拒（不论角色），升级时没结束的一并撤销、留痕「领域迁移收尾」，判定不再认它；部门负责人提议不再受理（确认回 410，待确认的自动失效）。组织关系只看领域授予。',
     enforced_in: 'server/src/services/grant.ts、server/src/judgment.ts、server/src/services/relation-proposal.ts、server/src/db.ts', test: 'scripts/dept-retired-test.mjs',
   },
 ];

@@ -5,14 +5,15 @@
  * 先在空库上起一次（建好表、认出几个人）再停掉，往库里补上清退前的老样子：部门三张表（照清退前的建表语句）、同名领域 sales、
  * 没结束和已结束的 dept: 授予、待确认的部门负责人提议。然后用新代码起第二次，就是一次升级。
  *
- *   U1 升级：三张部门表的全部行进了只读存档（subject = departments，行数、摘要对得上），三张表删掉了
+ *   U1 升级：三张部门表的全部行进了只读存档（subject = departments，行数、摘要对得上）；表原地冻结、内容一行不变
+ *      （升级要能退回上一版的代码，scripts/upgrade-smoke.mjs 只加不删；删表在下一片 2c）
  *   U2 升级：没结束（草稿、待核、生效）的 dept: 授予都撤了，每条一行留痕（理由「领域迁移收尾」，system:migration）；
  *      已经结束的、别的范围的（area:、*）一条不动、不多留痕
  *   U3 升级时还待确认的部门负责人提议：启动那一轮判失效，原因「部门已清退」
- *   U4 再起一次：存档还是一行、不再撤、不多留痕，三张表也没被建回来
+ *   U4 再起一次：存档还是一行、不再撤、不多留痕，三张表还在、内容不变
  *   U5 存档只增不改：改、删、同号覆盖都被库拦下
  *   A1 部门接口整组没了：读、写（本机命令行，鉴权最宽的一档）都是 404；「部门迁成领域」接口也是 404，领域清单的 can 里没有 migrate
- *   A2 dept: 授予：新起草 422 dept_scope_closed；库里剩下的草稿提交、待核放行也是 422
+ *   A2 [red-line:dept-scope-closed] dept: 授予：新起草 422 dept_scope_closed；库里剩下的草稿提交、待核放行也是 422
  *   A3 判定不认 dept: 授予：库里留着一条生效的 dept-member（dept:sales），按 dept:sales 问台的动作照样不放行；
  *      同一个范围上持 area-member（area:sales）的人放行（领域 sales 在、没撤）
  *   A4 新收进来的部门负责人提议（库里直接写的）：属主确认 410 dept_lead_retired，提议仍待确认，列表上 can_approve 是假；属主能驳回清掉
@@ -148,7 +149,8 @@ try {
   });
   await sleep(500);
   sql((d) => d.prepare("UPDATE grants SET status = 'expired' WHERE id = ?").run(ids.expiredBefore));
-  const deptRows = sql((d) => ({ departments: d.prepare('SELECT * FROM departments ORDER BY 1').all(), department_members: d.prepare('SELECT * FROM department_members ORDER BY 1').all(), dept_lead_grants: d.prepare('SELECT * FROM dept_lead_grants ORDER BY 1').all() }));
+  const readDeptRows = () => sql((d) => ({ departments: d.prepare('SELECT * FROM departments ORDER BY 1').all(), department_members: d.prepare('SELECT * FROM department_members ORDER BY 1').all(), dept_lead_grants: d.prepare('SELECT * FROM dept_lead_grants ORDER BY 1').all() }));
+  const deptRows = readDeptRows();
   const eventsBefore = new Map(all('SELECT grant_id, count(*) AS n FROM grant_events GROUP BY grant_id').map((r) => [r.grant_id, r.n]));
   const status = (id) => one('SELECT status FROM grants WHERE id = ?', id)?.status;
   const statusBefore = Object.fromEntries(Object.entries(ids).map(([k, id]) => [k, status(id)]));
@@ -167,9 +169,8 @@ try {
     const sha = r ? createHash('sha256').update(r.payload).digest('hex') : '';
     check(rows.length === 1 && r.subject === 'departments' && r.archived_by === 'system:migration' && sha === r.payload_sha256
       && r.row_counts === JSON.stringify({ departments: 2, department_members: 1, dept_lead_grants: 1 })
-      && JSON.stringify(payload) === JSON.stringify(deptRows)
-      && !tableThere('departments') && !tableThere('department_members') && !tableThere('dept_lead_grants'),
-    'U1 升级：三张部门表的全部行进了只读存档（行数、摘要对得上，内容和升级前逐行一样），三张表删了', { n: rows.length, subject: r?.subject, counts: r?.row_counts, shaOk: sha === r?.payload_sha256 });
+      && JSON.stringify(payload) === JSON.stringify(deptRows) && JSON.stringify(readDeptRows()) === JSON.stringify(deptRows),
+    'U1 升级：三张部门表的全部行进了只读存档（行数、摘要对得上，内容和升级前逐行一样）；表原地冻结、内容一行不变（删表在下一片）', { n: rows.length, subject: r?.subject, counts: r?.row_counts, shaOk: sha === r?.payload_sha256 });
   }
   // U2
   const retired = ['memberActive', 'leadActive', 'pending', 'draft'];
@@ -220,7 +221,7 @@ try {
     const app = await call('POST', `/api/grants/${leftover.pending}/approve`);
     check(code(fresh) === '422/dept_scope_closed' && code(sub) === '422/dept_scope_closed' && code(app) === '422/dept_scope_closed'
       && status(leftover.draft) === 'draft' && status(leftover.pending) === 'pending',
-    'A2 dept: 授予：新起草、库里剩下的草稿提交、待核放行都是 422 dept_scope_closed，状态不变', { fresh: code(fresh), sub: code(sub), app: code(app) });
+    'A2 [red-line:dept-scope-closed] dept: 授予：新起草、库里剩下的草稿提交、待核放行都是 422 dept_scope_closed，状态不变', { fresh: code(fresh), sub: code(sub), app: code(app) });
   }
   // A3
   {
@@ -265,8 +266,8 @@ try {
   const revokesBefore = Number(one("SELECT count(*) AS n FROM grant_events WHERE reason = ?", RETIRE_REASON).n);
   await start();
   check(Number(one('SELECT count(*) AS n FROM retired_archives').n) === 1 && Number(one("SELECT count(*) AS n FROM grant_events WHERE reason = ?", RETIRE_REASON).n) === revokesBefore
-    && revokesBefore === retired.length && !tableThere('departments') && !tableThere('department_members') && !tableThere('dept_lead_grants'),
-  'U4 再起一次：存档还是一行、不再撤、不多留痕，三张部门表没被建回来', { revokesBefore });
+    && revokesBefore === retired.length && JSON.stringify(readDeptRows()) === JSON.stringify(deptRows),
+  'U4 再起一次：存档还是一行、不再撤、不多留痕，三张部门表还在、内容不变', { revokesBefore });
 
   // U5：存档只增不改（库这一层拦）
   {
