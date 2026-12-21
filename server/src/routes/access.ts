@@ -148,7 +148,7 @@ export function registerAccessRoutes(app: HttpService, deps: AccessRouteDeps): v
       } else r = viaJudge();
       decision = { action, kind: known.kind, verdict: r.verdict, rule: r.rule, grant: r.grant ?? null, via, ...(scope !== null ? { scope, scope_note: scopeNote(scope, action) } : {}) };
     }
-    // 只增：团队这层关系（哪个部门的成员、负责人；哪几个团队的负责人；手上的成员）。负责人能分配成员，这本身就是权限；只有关系，不带事项内容
+    // 只增：团队这层关系（哪几个团队的负责人；手上的成员）。负责人能分配成员，这本身就是权限；只有关系，不带事项内容。部门清退后不再列部门
     res.json({ principal: { id: p.id, kind: p.kind, status: p.status, display_name: p.display_name }, active, inactive, relations: relationsSummaryOf(p.id), ...(decision ? { decision } : {}) });
   }));
 

@@ -94,6 +94,22 @@ export function seedDepartmentAsOwnerDid(dbFile, id, name, lead = '') {
 }
 
 /**
+ * 迁移以后的部门（部门清退，属主 2026-12-21）：生产上部门都已迁成同名领域、负责人迁成领域负责人授予。
+ * 替身照这个样子造：停写前的部门（seedDepartmentAsOwnerDid 同一套，有负责人就带停写前的 dept-lead），再加同名领域（来源 department），
+ * 有负责人就再带一条生效的 area-lead。团队负责人、放行、过目这些从此跟领域负责人授予走——要测这些的用它；
+ * 要测「部门还没迁成领域」的（领域迁移本身的测试）照旧用 seedDepartmentAsOwnerDid。返回值和 seedDepartmentAsOwnerDid 一样
+ */
+export function seedMigratedDepartment(dbFile, id, name, lead = '') {
+  const s = legacySeed(dbFile);
+  const r = seedDepartmentAsOwnerDid(dbFile, id, name, lead);
+  const t = Date.now();
+  s.run((d) => d.prepare("INSERT INTO areas (id, name, status, source, created_at, created_by, updated_at, updated_by) VALUES (?, ?, ?, 'department', ?, 'cli', ?, 'cli') ON CONFLICT (id) DO NOTHING")
+    .run(id, name, lead ? 'active' : 'pending-lead', t, t));
+  if (lead) s.grant(lead, 'area-lead', `area:${id}`, { reason: '合成：由部门负责人迁移' });
+  return r;
+}
+
+/**
  * 同 legacySeed().grant，但用调用方已经开着的库连接（进程内跑服务的测试：server/src/db.ts 的 db）。
  * 停写以后 GrantService.draft 拒新起草的 dept: 授予，测试要的「停写前就生效的部门授予」用它造。返回编号
  */

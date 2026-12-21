@@ -15,7 +15,7 @@ import type { KnowledgeService, RememberOutcome } from './services/knowledge.ts'
 import { REMEMBER_WINDOW_HOURS } from './services/knowledge.ts';
 import type { WorkItemService, WorkItemRow } from './services/work-item.ts';
 import type { TeamService } from './services/team.ts';
-import type { DepartmentService } from './services/department.ts';
+import type { AreaService } from './services/area.ts';
 import type { PrincipalService } from './services/principal.ts';
 import { itemTeams } from './work-item-access.ts';
 import { itemOfAsk } from './attention-answers.ts';
@@ -42,9 +42,9 @@ function itemOf(source: string, sourceId: string): WorkItemRow | undefined {
 }
 
 /**
- * 这件事所在团队的部门（事项、席位提问对到的团队，团队认领了的那个部门）；推不出、对到好几个部门都是 null。
- * 部门号要对得到一个现存的部门（有记录、有名字）：映射指着的部门已经删了、取不到名字的也是 null——
- * 缺省范围和写入都落「只给管理层」，不会按一个不存在的部门写，更不会落到全公司
+ * 这件事所在团队的领域（事项、席位提问对到的团队，团队认领时的主领域；函数名和取值 department 沿用）；推不出、对到好几个领域都是 null。
+ * 领域要在、没撤、有名字：撤了的、取不到名字的也是 null——缺省范围和写入都落「只给管理层」，不会按一个不在的领域写，更不会落到全公司。
+ * 部门清退（属主 2026-12-21）后不再认部门表：原来只有同名部门的领域才推得出，挂在只有领域的团队上的事一律落成只给管理层
  */
 function departmentOf(source: string, sourceId: string): string | null {
   const item = itemOf(source, sourceId);
@@ -56,10 +56,11 @@ function departmentOf(source: string, sourceId: string): string | null {
   }
   if (depts.size !== 1) return null;
   const d = [...depts][0];
-  return svc<DepartmentService>('departments').get(d)?.name ? d : null;
+  const area = svc<AreaService>('areas').get(d);
+  return area && area.status !== 'retired' && area.name?.trim() ? d : null;
 }
 
-const SCOPE_LABEL = (scope: string): string => (scope === '*' ? '全公司' : scope === 'restricted' ? '只给管理层' : '部门');
+const SCOPE_LABEL = (scope: string): string => (scope === '*' ? '全公司' : scope === 'restricted' ? '只给管理层' : '领域');
 
 /** 能不能记成经验（不看是哪一条）：登录的、启用的人，并且统一判定说他能对经验库拍板。/api/auth/me 的 can.remember_knowledge 和记成经验用的都是这一处 */
 export function rememberRefusal(actor: JudgedActor): { error: string; message: string } | null {
@@ -116,11 +117,11 @@ export function recentAnswers(actor: JudgedActor): { source: string; source_id: 
   });
 }
 
-/** 不选范围时会记成哪一档：推得出部门是「部门」（给部门名），推不出「只给管理层」 */
+/** 不选范围时会记成哪一档：推得出领域是「本领域」（取值沿用 department，给领域名；写进 ygl-trees 仍是 dept:<领域标识>，判定按领域认），推不出「只给管理层」 */
 export function defaultVisibility(source: string, sourceId: string): { default_visibility: 'department' | 'restricted'; department_name: string | null } {
   const d = departmentOf(source, sourceId);
   if (!d) return { default_visibility: 'restricted', department_name: null };
-  return { default_visibility: 'department', department_name: svc<DepartmentService>('departments').get(d)!.name };
+  return { default_visibility: 'department', department_name: svc<AreaService>('areas').get(d)!.name };
 }
 
 export async function rememberAnswer(actor: JudgedActor, req: RememberRequest, fallbackCue = ''): Promise<RememberResult> {

@@ -4,15 +4,17 @@
  * 团队与分配（规范 14 第 1 步）的对抗组。真实的 server/src/index.ts，身份来源是假提供方（identity-fake-provider.mjs），
  * 名册直接往库里种（名册是节点报的事实，经 HTTP 只能由节点签名推送），只在 127.0.0.1 上，不访问任何外部系统。
  *
- *   一、待认领的团队只有管理员看得到；认领要管理员，挂的部门要存在，团队要在名册里；写法不对的拒
- *   二、状态在读的时候推：认领后部门负责人自动是团队负责人（正常）；部门负责人清掉、又没另外指定的 → 负责人缺位
- *   三、负责人：另外指定、最后一个不能直接移除、部门负责人跟着部门走（不能在团队上移除）
+ *   一、待认领的团队只有管理员看得到；认领要管理员，挂的领域（或还没迁成领域的旧部门，清退第 2 片 2b 才删）要存在，团队要在名册里；写法不对的拒
+ *   二、状态在读的时候推：认领时领域还没有负责人、又没另外指定的 → 负责人缺位（同名老部门的部门负责人补不上）
+ *   三、负责人：另外指定、最后一个不能直接移除；属主给领域负责人授予后他自动是团队负责人，跟着领域授予走（不能在团队上移除）
+ *   部门清退（属主 2026-12-21，docs/domains-step1.md 第六节）：同名老部门 sales 上的成员和部门负责人（no-flag，带生效的 dept:sales 授予）
+ *   不再算团队负责人、不再看得到团队、关系函数也不再答 dept-member / dept-lead；旧代码在这几条上红
  *   四、分配：负责人能分、别的员工不能；总工不能分；同一席位同时只有一条生效；没 seat_id 的旧席位按句柄认；
  *       远程匿名、跨站都拒；收回之后再分，起止时间对得上（那时归谁查得到）
- *   五、可见范围：部门的人、负责人、被分到成员的人看得到；不相干的人看不到；管理层授予看全部认领的
+ *   五、可见范围：对所挂领域有授予的人、负责人、被分到成员的人看得到；不相干的人（含只在老部门里的人）看不到；管理层授予看全部认领的
  *   六、「我的 AI 员工」；读接口只给团队、人和计数，不带事项内容
  *   七、退回待认领：另外指定的负责人和生效的分配一起结束（部门已停写，删部门 410）
- *   八、关系函数（人和席位都答）：dept-member、dept-lead、team-lead、seat-owner、team-seat、router，另带显示用的名字
+ *   八、关系函数（人和席位都答）：team-lead、seat-owner、team-seat、router，另带显示用的名字（部门清退后不再有 dept-member、dept-lead）
  *   八之二、别队的负责人冒用本队席位的 seat_id 或句柄，动不了本队的分配
  *   九、每一步留痕
  *
@@ -140,13 +142,24 @@ try {
   seatIns.run(HOST, OTHER, 'zone1/0000000d', 'seat-0000000d', '合成别队', 'router', now, now);
   seatIns.run(HOST, OTHER, 'zone1/0000000e', 'seat-0000000e', '合成别队成员', 'member', now, now);
   db.exec("INSERT INTO work_items (id, title, created_by, creator_principal, source_kind, seat) VALUES ('wi_team_canary', 'CANARY-TEAM-ITEM-TITLE', 'user:alpha', 'user:alpha', 'agent', 'zone1/0000000b')");
-  // 部门：sales，负责人 beta，成员 alpha。部门已停写：都是停写前就有的，直接写库造（scripts/lib/legacy-dept-seed.mjs）
+  // 领域：sales、ops（直接写库建，和别的测试同一个写法）；alpha 是 sales 的领域成员（本机命令行即属主起草、提交、放行）；beta 第三节才拿领域负责人授予。
+  // 部门清退（属主 2026-12-21）的对照：同名老部门 sales 还在库里（停写前就有的），no-flag 是它的成员兼部门负责人（字段 + 生效的 dept-lead 授予）——
+  // 这些都不再算（旧代码会把 no-flag 当成团队负责人、让他看得到团队）
+  for (const [id, name] of [['sales', '合成销售部'], ['ops', '合成运营部']])
+    db.prepare("INSERT INTO areas (id, name, status, source, created_at, created_by, updated_at, updated_by) VALUES (?, ?, 'active', 'department', 0, 'cli', 0, 'cli')").run(id, name);
+  const grantVia = async (principal, role, scope) => {
+    const d = await srv.call('POST', '/api/grants', { body: { principal, role, scope, reason: '合成：团队对抗' } });
+    const id = d.json?.grant?.id;
+    await srv.call('POST', `/api/grants/${id}/submit`);
+    return { id, status: (await srv.call('POST', `/api/grants/${id}/approve`)).status };
+  };
+  const alphaMember = await grantVia('user:alpha', 'area-member', 'area:sales');
+  check(alphaMember.status === 200, '（前置）alpha 拿到 sales 的领域成员授予（放行了）', show({ alphaMember }));
   const seed = legacySeed(join(data, 'workbench-market.db'));
   seed.department('sales', '合成销售部');
-  seed.deptLead('sales', 'user:beta'); // 停写前属主指定的部门负责人（字段 + 生效的 dept-lead 授予）
-  seed.member('sales', 'user:alpha');
-  seed.department('ops', '合成运营部');
-  { const rows = deptGrantRows(join(data, 'workbench-market.db')); check(JSON.stringify(rows) === JSON.stringify(["user:beta dept-lead dept:sales active"]), '（前置）停写前就有的 dept: 授予确实在、状态对（直接写库造；没造出来时后面「被拒 / 不认」的断言不能白白成立）', rows); }
+  seed.deptLead('sales', 'user:no-flag'); // 停写前属主指定的部门负责人（字段 + 生效的 dept-lead 授予）
+  seed.member('sales', 'user:no-flag');
+  { const rows = deptGrantRows(join(data, 'workbench-market.db')); check(JSON.stringify(rows) === JSON.stringify(["user:no-flag dept-lead dept:sales active"]), '（前置）停写前就有的 dept: 授予确实在、状态对（直接写库造；没造出来时后面「不再算」的断言不能白白成立）', rows); }
   const team = { host: HOST, team: TEAM };
 
   // ---------- 一、待认领、认领 ----------
@@ -154,7 +167,7 @@ try {
     const cli = await srv.call('GET', '/api/teams');
     const staff = await srv.call('GET', '/api/teams', as(SESSIONS.alpha));
     check(cli.status === 200 && cli.json?.unclaimed?.length === 2 && cli.json.unclaimed.every((t) => t.status === 'unclaimed' && t.node_name === '合成节点' && t.roster_received_at === new Date(now).toISOString()) && cli.json.departments.length === 0
-      && staff.status === 200 && show(staff.json) === '{"roster_stale_minutes":60,"can":{"claim":false,"propose_claim":false,"release":false,"add_lead":false,"propose_lead":false,"manage_leads":false,"manage_departments":false},"departments":[]}',
+      && staff.status === 200 && show(staff.json) === '{"roster_stale_minutes":60,"can":{"claim":false,"propose_claim":false,"release":false,"add_lead":false,"propose_lead":false,"manage_leads":false},"departments":[]}',
       '待认领的团队只有管理员看得到（本机命令行看到两个，带节点在对端登记表里的名字和名册最近收到的时间），员工什么都看不到、连待认领那一栏都没有', show({ cli: cli.json?.unclaimed?.map((t) => t.team), staff: staff.json }));
     const denied = {
       staff: await srv.call('POST', '/api/teams/claim', { ...as(SESSIONS.alpha), body: { ...team, department: 'sales' } }),
@@ -182,11 +195,8 @@ try {
   const viewOf = async (who = {}) => { const r = await srv.call('GET', '/api/teams', who); return r.json?.departments?.flatMap((d) => d.teams).find((t) => t.host === HOST && t.team === TEAM); };
   {
     const t = await viewOf();
-    check(t?.status === 'active' && show(t.leads) === show([{ principal: 'user:beta', display_name: t.leads[0]?.display_name, source: 'department' }]) && t.router?.seat === ROUTER.seat && t.members.length === 2 && t.name === 'Sales Team',
-      '认领后：部门负责人 beta 自动是团队负责人（source=department），状态正常；总工单列，成员两个；团队名取画布名', show(t));
-    seed.clearLead('sales'); // 部门已停写：停写前「负责人清掉」的样子，直接写库
-    const t2 = await viewOf();
-    check(t2?.status === 'lead-vacant' && t2.leads.length === 0, '部门负责人清掉、又没另外指定的：负责人缺位', show({ status: t2?.status, leads: t2?.leads }));
+    check(t?.status === 'lead-vacant' && t.leads.length === 0 && !('lead_pending_grant' in t) && t.router?.seat === ROUTER.seat && t.members.length === 2 && t.name === 'Sales Team',
+      '认领时领域还没有负责人、又没另外指定的：负责人缺位；同名老部门的部门负责人 no-flag 补不上（旧代码把他当团队负责人），也不再有「待放行」；总工单列，成员两个；团队名取画布名', show(t));
   }
 
   // ---------- 三、负责人 ----------
@@ -195,14 +205,17 @@ try {
     const again = await srv.call('POST', '/api/teams/leads', { body: { ...team, principal: 'user:alpha' } });
     const notPerson = await srv.call('POST', '/api/teams/leads', { headers: token, body: { ...team, principal: 'user:nobody' } });
     const lastLead = await srv.call('POST', '/api/teams/leads/remove', { headers: token, body: { ...team, principal: 'user:alpha' } });
-    seed.deptLead('sales', 'user:beta'); // 停写前属主又把 beta 指回部门负责人
+    const betaLead = await grantVia('user:beta', 'area-lead', 'area:sales'); // 属主给 beta 一条领域负责人授予：他自动是团队负责人
+    const asLead = await viewOf();
     const deptLead = await srv.call('POST', '/api/teams/leads/remove', { headers: token, body: { ...team, principal: 'user:beta' } });
     const staffAdd = await srv.call('POST', '/api/teams/leads', { ...as(SESSIONS.alpha), body: { ...team, principal: 'user:alpha' } });
     const t = await viewOf();
     check(add.status === 201 && again.status === 200 && again.json?.added === false && notPerson.status === 422
-      && lastLead.status === 409 && lastLead.json?.error === 'last_lead' && deptLead.status === 409 && deptLead.json?.error === 'lead_from_department' && staffAdd.status === 403
-      && t?.status === 'active' && show(t.leads.map((l) => [l.principal, l.source])) === show([['user:alpha', 'explicit'], ['user:beta', 'department']]),
-      '负责人：另外指定 alpha（重复指定不重复记）；不是启用的人 422；最后一个负责人不能直接移除 409；部门负责人在团队上移除不了 409；员工不能指定 403',
+      && lastLead.status === 409 && lastLead.json?.error === 'last_lead' && betaLead.status === 200
+      && show(asLead?.leads?.find((l) => l.principal === 'user:beta')) === show({ principal: 'user:beta', display_name: asLead?.leads?.find((l) => l.principal === 'user:beta')?.display_name, source: 'area', area: { id: 'sales', name: '合成销售部' } })
+      && deptLead.status === 409 && deptLead.json?.error === 'lead_from_area' && staffAdd.status === 403
+      && t?.status === 'active' && show(t.leads.map((l) => [l.principal, l.source])) === show([['user:alpha', 'explicit'], ['user:beta', 'area']]),
+      '负责人：另外指定 alpha（重复指定不重复记）；不是启用的人 422；最后一个负责人不能直接移除 409；属主给 beta 领域负责人授予后他自动是团队负责人（source=area），在团队上移除不了 409（跟着领域授予走）；员工不能指定 403',
       show({ add: add.status, lastLead: lastLead.json?.error, deptLead: deptLead.json?.error, staffAdd: staffAdd.status, leads: t?.leads }));
   }
 
@@ -301,11 +314,11 @@ try {
     const accA = await srv.call('GET', '/api/principals/user:alpha/access', as(SESSIONS.alpha));
     const accB = await srv.call('GET', '/api/principals/user:beta/access', { headers: token });
     const ra = accA.json?.relations, rb = accB.json?.relations;
-    check(accA.status === 200 && show(ra?.departments) === show([{ id: 'sales', name: '合成销售部', member: true, lead: false, lead_pending: false }])
+    check(accA.status === 200 && !('departments' in (ra ?? {}))
       && show(ra?.teams_led?.map((t) => [t.team, t.source, t.department?.id])) === show([[TEAM, 'explicit', 'sales']]) && ra?.members?.length === 2 && ra.members.every((m) => m.team === TEAM && m.team_name === 'Sales Team')
-      && accB.status === 200 && rb?.departments?.[0]?.lead === true && rb.departments[0].lead_pending === false && show(rb?.teams_led?.map((t) => t.source)) === show(['department']) && rb?.members?.length === 0
+      && accB.status === 200 && !('departments' in (rb ?? {})) && show(rb?.teams_led?.map((t) => t.source)) === show(['area']) && rb?.members?.length === 0
       && !accA.text.includes('CANARY-TEAM-ITEM-TITLE') && !accB.text.includes('CANARY-TEAM-ITEM-TITLE'),
-      '「谁能做什么」带上团队关系：alpha 是销售部成员、另外指定的负责人、手上两个成员；beta（管理员看）是部门负责人、经部门的负责人、手上没有成员（收回了）；不带事项内容',
+      '「谁能做什么」带上团队关系：alpha 是另外指定的负责人、手上两个成员；beta（管理员看）是经领域的负责人、手上没有成员（收回了）；不再有「在哪些部门」一栏；不带事项内容',
       show({ ra, rb }));
   }
 
@@ -314,8 +327,8 @@ try {
     const alpha = await viewOf(as(SESSIONS.alpha));
     const beta = await viewOf(as(SESSIONS.beta));
     const stranger = await srv.call('GET', '/api/teams', as(SESSIONS.noAdminFlag));
-    check(alpha?.status === 'active' && beta?.status === 'active' && show(stranger.json) === '{"roster_stale_minutes":60,"can":{"claim":false,"propose_claim":false,"release":false,"add_lead":false,"propose_lead":false,"manage_leads":false,"manage_departments":false},"departments":[]}',
-      '可见范围：部门成员兼负责人 alpha、部门负责人 beta 看得到；不相干的人看不到', show({ stranger: stranger.json }));
+    check(alpha?.status === 'active' && beta?.status === 'active' && show(stranger.json) === '{"roster_stale_minutes":60,"can":{"claim":false,"propose_claim":false,"release":false,"add_lead":false,"propose_lead":false,"manage_leads":false},"departments":[]}',
+      '可见范围：领域成员兼负责人 alpha、领域负责人 beta 看得到；只在同名老部门里（成员、部门负责人）的 no-flag 看不到', show({ stranger: stranger.json }));
     // 管理层授予：给 no-flag 一条 management，就看得到全部认领了的
     const d = await srv.call('POST', '/api/grants', { body: { principal: 'user:no-flag', role: 'management', scope: '*', reason: '合成：管理层' } });
     await srv.call('POST', `/api/grants/${d.json?.grant?.id}/submit`);
@@ -341,9 +354,9 @@ try {
     const agree = [[lead, byLead], [mgmtView, byMgmt], [adminView, byAdmin]].every(([t, r]) => t && t.can_assign === (r.status === 200) && (t.can_assign || r.json?.message === t.assign_denied_text));
     check(agree && lead.can_assign === true && mgmtView.can_assign === true && adminView.can_assign === false && adminView.assign_denied_text?.includes('负责人或管理层') && !('assignable' in adminView)
       && Array.isArray(lead.assignable) && lead.assignable.some((p) => p.principal === 'user:alpha') && lead.assignable.every((p) => p.principal && 'display_name' in p)
-      && show(asAlpha.json?.can) === show({ claim: false, propose_claim: false, release: false, add_lead: false, propose_lead: false, manage_leads: false, manage_departments: false })
-      && show(asAdmin.json?.can) === show({ claim: false, propose_claim: true, release: true, add_lead: false, propose_lead: true, manage_leads: true, manage_departments: true }),
-      '页面用的 can：负责人、管理层 can_assign 为真，收回 200；口令管理员（不是负责人、不是管理层）为假、说法和接口被拒时一致，收回 403；顶层 can：口令管理员认领、指定负责人只能提议，退回、移除负责人、管部门能做；员工全假',
+      && show(asAlpha.json?.can) === show({ claim: false, propose_claim: false, release: false, add_lead: false, propose_lead: false, manage_leads: false })
+      && show(asAdmin.json?.can) === show({ claim: false, propose_claim: true, release: true, add_lead: false, propose_lead: true, manage_leads: true }),
+      '页面用的 can：负责人、管理层 can_assign 为真，收回 200；口令管理员（不是负责人、不是管理层）为假、说法和接口被拒时一致，收回 403；顶层 can：口令管理员认领、指定负责人只能提议，退回、移除负责人能做（部门清退后不再有「管部门」）；员工全假',
       show({ lead: lead && [lead.can_assign, lead.assignable], mgmt: mgmtView && [mgmtView.can_assign, mgmtView.assign_denied_text], byLead: byLead.status, byMgmt: [byMgmt.status, byMgmt.json?.message], byAdmin: byAdmin.status, can: [asAlpha.json?.can, asAdmin.json?.can] }));
   }
 
@@ -400,14 +413,15 @@ try {
     const m = /REL (.*)/.exec(r.stdout ?? '');
     const o = m ? JSON.parse(m[1]) : null;
     const has = (arr, ...want) => want.every((w) => arr?.includes(w));
-    check(!!o && has(o.alphaDept, 'dept-member') && has(o.betaTeam, 'dept-lead', 'team-lead') && has(o.alphaSeat.relations, 'seat-owner', 'team-lead', 'dept-member')
+    const noDept = (arr) => !arr?.some((x) => String(x).startsWith('dept-'));
+    check(!!o && o.alphaDept.length === 0 && has(o.betaTeam, 'team-lead') && noDept(o.betaTeam) && has(o.alphaSeat.relations, 'seat-owner', 'team-lead') && noDept(o.alphaSeat.relations)
       && o.alphaSeat.display.team?.name === 'Sales Team' && o.alphaSeat.display.department?.name === '合成销售部' && o.alphaSeat.display.owner?.principal === 'user:alpha' && o.alphaSeat.display.leads.length === 2
       && JSON.stringify(o.attention) === JSON.stringify([[OTHER, 'unclaimed']]) && JSON.stringify(o.batch) === JSON.stringify(['user:beta', 'user:alpha', null, 'user:alpha', null])
       && JSON.stringify(o.histBeta) === JSON.stringify([[MEMBER.seat, false]]) && JSON.stringify(o.histAlpha) === JSON.stringify([[LEGACY.seat, true], [MEMBER.seat, true]].sort()) && o.histBetaLater === 0
       && o.ownerMid === 'user:beta' && o.ownerNow === 'user:alpha' && o.ownerBefore === null
       && has(o.routerTeam, 'team-seat', 'router') && has(o.seatDept, 'team-seat') && o.seatOtherDept.length === 0 && o.stranger.length === 0
       && !o.forgedSeat.relations.includes('seat-owner') && o.forgedSeat.display.owner === null,
-      '关系函数：人（部门成员、部门负责人、团队负责人、成员的主人）和席位（团队的席位、总工、挂在部门下的团队的席位）都答；不相干的是空；报别队的队名、带本队席位的 seat_id 冒不出主人；带团队名、部门名、负责人和主人的显示名；服务的「那时归谁」（ownerAt）按时间点答对；「等你拍板」用的 needingAttention 只列不正常的团队（这时只有待认领的别队）；批量的 ownersAt 和逐条的答案一样（旧席位按句柄认），某人各段分配 assignmentHistory 带起止、按时间段筛',
+      '关系函数：人（团队负责人、成员的主人；部门清退后不再答部门成员、部门负责人，同名老部门里的 no-flag 也是空）和席位（团队的席位、总工、挂在领域下的团队的席位）都答；不相干的是空；报别队的队名、带本队席位的 seat_id 冒不出主人；带团队名、部门名、负责人和主人的显示名；服务的「那时归谁」（ownerAt）按时间点答对；「等你拍板」用的 needingAttention 只列不正常的团队（这时只有待认领的别队）；批量的 ownersAt 和逐条的答案一样（旧席位按句柄认），某人各段分配 assignmentHistory 带起止、按时间段筛',
       o ? show(o) : (r.stderr ?? '').slice(-600));
   }
 
@@ -730,11 +744,11 @@ try {
     const of = (id) => { const p = list.find((x) => x.id === id); return p && `${p.outcome}:${p.outcome_reason ?? ''}:${p.status}`; };
     const gone = list.find((x) => x.id === pGone);
     const got = { gone: of(pGone), old: of(pOld), live: of(pLive), back: of(pBack) };
-    // 第一节口令提的认领（后来属主直接认领了同一个部门）也在这一轮失效：团队已经挂到这个部门了
-    const satisfied = list.find((x) => x.outcome === 'expired' && x.outcome_reason === '团队已经挂到这个部门了' && x.team === TEAM);
+    // 第一节口令提的认领（后来属主直接认领了同一个领域）也在这一轮失效：团队已经挂到这个领域了（部门清退后说法改成领域）
+    const satisfied = list.find((x) => x.outcome === 'expired' && x.outcome_reason === '团队已经挂到这个领域了' && x.team === TEAM);
     check(n === 3 && !!satisfied && show(got) === show({ gone: 'expired:部门已经不在了:rejected', old: 'expired:超过 14 天没人处理:rejected', live: 'pending::pending', back: 'withdrawn:合成：提错了:rejected' })
       && gone?.decided_by_name === '系统' && gone.can_reject === false && gone.can_approve === false,
-      '没人处理的提议失效：部门删了、超过 14 天的、团队已经挂到要挂的部门的都失效（outcome expired，写原因，处理人说「系统」，没有按钮），还有效的照旧待确认；提的人撤回的是 withdrawn，和失效、驳回分开',
+      '没人处理的提议失效：部门删了（停写前的部门负责人提议）、超过 14 天的、团队已经挂到要挂的领域的都失效（outcome expired，写原因，处理人说「系统」，没有按钮），还有效的照旧待确认；提的人撤回的是 withdrawn，和失效、驳回分开',
       show({ n, got, gone: gone && [gone.decided_by_name, gone.can_reject, gone.can_approve] }));
     db.prepare('UPDATE relation_proposals SET decided_at = ? WHERE id = ?').run(Date.now() - 8 * 86_400_000, pGone); // 失效 8 天了
     const later = (await srv.call('GET', '/api/relations/proposals', { headers: token })).json?.proposals ?? [];
@@ -824,11 +838,11 @@ try {
       backfillGone: sidecar('return typeof svc("relationProposals").proposeMissingLeadGrants;'),
       proposals: proposalsOf('eng'),
     };
-    check(fieldOnly.dept?.grant === 'missing' && fieldOnly.view && !fieldOnly.view.leads.some((l) => l.principal === 'user:alpha') && fieldOnly.view.lead_pending_grant?.principal === 'user:alpha'
+    check(fieldOnly.dept?.grant === 'missing' && fieldOnly.view && !fieldOnly.view.leads.some((l) => l.principal === 'user:alpha') && !('lead_pending_grant' in fieldOnly.view)
       && fieldOnly.alphaSees === false && !fieldOnly.alphaDepts?.includes('eng') && fieldOnly.peerName === null
-      && fieldOnly.assign === 403 && fieldOnly.rel.includes('dept-lead-pending') && !fieldOnly.rel.includes('dept-lead') && !fieldOnly.rel.includes('team-lead')
+      && fieldOnly.assign === 403 && !fieldOnly.rel.some((r) => String(r).startsWith('dept-')) && !fieldOnly.rel.includes('team-lead')
       && fieldOnly.backfillGone === 'undefined' && fieldOnly.proposals === 0,
-      '只有字段、没有授予的部门负责人（存量、导入、同步、直接写库）：部门上标 grant=missing，团队上是 lead_pending_grant、不在负责人里；读不到这个部门的团队、部门归属里没有它、看不到只在这个部门的同事的名字；分不了成员、不是团队负责人；停写以后不再补记负责人提议',
+      '只有字段、没有授予的部门负责人（存量、导入、同步、直接写库）：部门接口上标 grant=missing；不在团队负责人里，团队上也不再有 lead_pending_grant（部门清退）；读不到这个部门的团队、部门归属里没有它、看不到只在这个部门的同事的名字；分不了成员、不是团队负责人、关系函数不答任何 dept- 关系；停写以后不再补记负责人提议',
       show({ fieldOnly }));
     // 3) 停写前补记的那条提议（提议人 system:migration），属主现在确认：不发 dept: 授予，改成起草领域负责人（领域要先在），他在团队层仍没有权力
     const backfilled = seed.deptLeadProposal('eng', 'user:alpha', { by: 'system:migration' });
@@ -840,23 +854,24 @@ try {
     check(confirmed.noArea === '409:area_not_migrated' && confirmed.ok === 200 && show(drafted) === show({ role: 'area-lead', scope: 'area:eng', status: 'pending', reason: '由部门负责人提议转来' })
       && confirmed.deptGrants === 0 && confirmed.link === 0 && confirmed.assign === 403 && !confirmed.rel.includes('team-lead'),
       '属主确认停写前补记的负责人提议：领域没迁 409；迁了以后起草一条领域负责人（待核），不发 dept-lead 授予、不记随发；他在团队层仍没有权力（团队对应领域在第 3 步）', show(confirmed));
-    // 4) 停写前属主确认过的负责人（字段 + 生效的 dept-lead 授予）：有团队层的权力；撤掉这条授予，权力当场没了，不等重启、不等缓存
+    // 4) 停写前属主确认过的负责人（字段 + 生效的 dept-lead 授予）：部门清退（属主 2026-12-21）后也没有团队层的权力了——
+    //    不是团队负责人、分配不了成员、读不到这个部门的团队和只在这个部门的同事的名字（旧代码这几条都给，这里先红后绿）
     const g1 = seed.deptLead('eng', 'user:alpha');
     const had = { assign: await tryAssign(SESSIONS.alpha), rel: relAlpha(), alphaSees: !!(await otherView(SESSIONS.alpha)), peerName: sidecar(`return nameResolver({ admin: false, principal: 'user:alpha' })('user:no-flag');`) };
     const rv = await srv.call('POST', `/api/grants/${g1}/revoke`, { headers: token, body: { reason: '合成：撤掉看权力' } });
     const revoked = { rv: rv.status, assign: await tryAssign(SESSIONS.alpha), rel: relAlpha(), dept: (await srv.call('GET', '/api/departments/eng')).json?.department?.lead?.grant, view: (await otherView(null))?.lead_pending_grant?.principal, alphaSees: !!(await otherView(SESSIONS.alpha)) };
-    check(had.assign === 201 && had.rel.includes('team-lead') && had.alphaSees === true && typeof had.peerName === 'string'
-      && revoked.rv === 200 && revoked.assign === 403 && !revoked.rel.includes('team-lead') && revoked.dept === 'missing' && revoked.view === 'user:alpha' && revoked.alphaSees === false,
-      '停写前确认过的负责人是团队负责人、能分配成员、读得到这个部门的团队和同事的名字；撤掉随负责人发的授予：字段还在，权力当场没了，状态回到待属主放行', show({ had, revoked }));
+    check(had.assign === 403 && !had.rel.includes('team-lead') && had.alphaSees === false && had.peerName === null
+      && revoked.rv === 200 && revoked.assign === 403 && !revoked.rel.includes('team-lead') && revoked.dept === 'missing' && revoked.view === undefined && revoked.alphaSees === false,
+      '部门清退后：停写前确认过的部门负责人（字段 + 生效的 dept-lead 授予）也不是团队负责人、分配不了成员、读不到这个部门的团队和只在这个部门的同事的名字；撤掉那条授予后部门接口回到 grant=missing，团队上没有「待放行」', show({ had, revoked }));
     // 5) 只有字段的负责人同时是部门成员：成员列表里他不是负责人（is_lead 假），标 lead_pending；部门归属里同样
     seed.member('eng', 'user:alpha');
     const mem = (await srv.call('GET', '/api/departments/eng', { headers: token })).json?.members?.find((m) => m.principal === 'user:alpha');
     const ofAlpha = (await srv.call('GET', '/api/departments/of/user:alpha', as(SESSIONS.alpha))).json?.departments?.find((d) => d.id === 'eng');
-    const relAccess = (await srv.call('GET', '/api/principals/user:alpha/access', as(SESSIONS.alpha))).json?.relations?.departments?.find((d) => d.id === 'eng');
+    const relAccess = (await srv.call('GET', '/api/principals/user:alpha/access', as(SESSIONS.alpha))).json?.relations;
     seed.run((d) => d.prepare("DELETE FROM department_members WHERE department_id = 'eng' AND principal_id = 'user:alpha'").run());
     check(mem?.is_lead === false && mem?.lead_pending === true && ofAlpha?.is_lead === false && ofAlpha?.is_member === true && ofAlpha?.lead_pending === true
-      && relAccess?.lead === false && relAccess?.member === true && relAccess?.lead_pending === true,
-      '只有字段的负责人又是成员：成员列表、部门归属、「谁能做什么」的关系摘要里都不算负责人（lead 假），标 lead_pending', show({ mem, ofAlpha, relAccess }));
+      && !!relAccess && !('departments' in relAccess),
+      '只有字段的负责人又是成员：成员列表、部门归属里都不算负责人（lead 假），标 lead_pending（部门接口照旧，清退第 2 片 2b 才删）；「谁能做什么」的关系摘要不再有部门一栏', show({ mem, ofAlpha, relAccess }));
     // 5b) #1093 收口之后：他已是同标识领域的生效负责人，部门这一侧不再写「待放行」；部门负责人的身份和权力仍然没有
     seed.member('eng', 'user:alpha');
     const areaLead = seed.grant('user:alpha', 'area-lead', 'area:eng', { reason: '合成：领域负责人' });
@@ -864,25 +879,26 @@ try {
       dept: (await srv.call('GET', '/api/departments/eng', { headers: token })).json?.department?.lead?.grant,
       mem: (await srv.call('GET', '/api/departments/eng', { headers: token })).json?.members?.find((m) => m.principal === 'user:alpha'),
       of: (await srv.call('GET', '/api/departments/of/user:alpha', as(SESSIONS.alpha))).json?.departments?.find((d) => d.id === 'eng'),
-      access: (await srv.call('GET', '/api/principals/user:alpha/access', as(SESSIONS.alpha))).json?.relations?.departments?.find((d) => d.id === 'eng'),
+      access: (await srv.call('GET', '/api/principals/user:alpha/access', as(SESSIONS.alpha))).json?.relations,
       view: (await otherView(null))?.lead_pending_grant?.principal ?? null,
       rel: relAlpha(),
     });
     const taken = await pendingFlags();
     check(taken.dept === 'superseded' && taken.mem?.is_lead === false && taken.mem?.lead_pending === false && taken.of?.is_lead === false && taken.of?.lead_pending === false
-      && taken.access?.lead === false && taken.access?.lead_pending === false && taken.view === null && !taken.rel.includes('dept-lead') && !taken.rel.includes('dept-lead-pending'),
-      '#1093 已是同标识领域负责人：部门标 superseded，成员、归属、关系摘要和团队头卡都不写待放行，也不因此成为部门负责人', show({ taken }));
+      && !('departments' in (taken.access ?? {})) && taken.view === null && !taken.rel.some((r) => String(r).startsWith('dept-')),
+      '#1093 已是同标识领域负责人：部门接口标 superseded，成员、归属不写待放行（部门接口照旧，2b 才删）；关系摘要、团队头卡、关系函数里都没有部门这一层', show({ taken }));
     // 撤掉它：接口不让撤最后一个领域负责人（409 area_last_lead），这里直接写库造「没有了」的情形
     seed.run((d) => d.prepare("UPDATE grants SET status = 'revoked' WHERE id = ?").run(areaLead));
     const back = await pendingFlags();
     seed.grant('user:alpha', 'area-member', 'area:eng', { reason: '合成：只是领域成员' });
     const memberOnly = await pendingFlags();
-    check(back.dept === 'missing' && back.mem?.lead_pending === true && back.of?.lead_pending === true && back.access?.lead_pending === true
+    check(back.dept === 'missing' && back.mem?.lead_pending === true && back.of?.lead_pending === true && back.view === null
       && memberOnly.dept === 'missing' && memberOnly.mem?.lead_pending === true,
       '#1093 领域负责人撤掉就回到待放行；只是领域成员不算接替', show({ back, memberOnly }));
     // 反例：接替要「同一人」且领域没撤。别人当这个领域的负责人、或领域已撤，只挂字段的人照旧是待放行
-    const stillPending = (f) => f.dept === 'missing' && f.mem?.lead_pending === true && f.of?.lead_pending === true && f.access?.lead_pending === true
-      && f.rel.includes('dept-lead-pending');
+    // 部门清退后「待放行」只剩部门接口自己的标注（2b 删）；团队、关系函数、关系摘要都不再有部门这一层
+    const stillPending = (f) => f.dept === 'missing' && f.mem?.lead_pending === true && f.of?.lead_pending === true
+      && !('departments' in (f.access ?? {})) && !f.rel.some((r) => String(r).startsWith('dept-'));
     const otherLead = seed.grant('user:beta', 'area-lead', 'area:eng', { reason: '合成：别人当领域负责人' });
     const bySomeoneElse = await pendingFlags();
     check(stillPending(bySomeoneElse), '#1093 别人是同标识领域负责人：只挂字段的人仍写待放行', show({ bySomeoneElse }));

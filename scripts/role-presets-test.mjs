@@ -199,17 +199,24 @@ try {
       show(oddGot));
     // 「关注」条目上的显示名（attention-names.ts）：只给看的人本来就看得到的人的名字
     for (const [id, n] of [['user:rel', '合成·关系人'], ['user:dm', '合成·部门成员'], ['user:pend', '合成·没部门的'], ['user:gone', '合成·停用的']]) db.prepare('UPDATE principals SET display_name = ? WHERE id = ?').run(n, id);
-    deps.addMember('sales', 'user:dm', 'cli', now); // dm 和 rel 同在 sales（rel 前面已经加进 sales 并当了负责人）
+    deps.addMember('sales', 'user:dm', 'cli', now); // dm 和 rel 同在部门 sales（rel 前面已经加进 sales 并当了负责人）
     const nm = (viewer) => { const f = nameResolver(viewer); return [f('user:rel'), f('receiver:user:rel'), f('user:gone'), f('seat:dept-bot'), f('mcp:合成会话'), f('zone1/0000000b'), f('')]; };
+    // 部门清退（属主 2026-12-21）：同在一个部门不再看得到名字（旧代码看得到——先红后绿）；对同一个没撤的领域都有授予才看得到
+    const deptOnly = nm({ admin: false, principal: 'user:dm' });
+    const tA = Date.now();
+    db.prepare("INSERT INTO areas (id, name, status, source, created_at, created_by, updated_at, updated_by) VALUES ('sales', '合成销售', 'active', 'department', ?, 'cli', ?, 'cli') ON CONFLICT (id) DO NOTHING").run(tA, tA);
+    legacyGrantIn(db, 'user:rel', 'area-member', 'area:sales', { reason: '合成：同领域' });
+    legacyGrantIn(db, 'user:dm', 'area-member', 'area:sales', { reason: '合成：同领域' });
     const names = {
-      sameDept: nm({ admin: false, principal: 'user:dm' }), noDept: nm({ admin: false, principal: 'user:pend' }), mgmt: nm({ admin: false, principal: 'user:mg' }),
+      sameArea: nm({ admin: false, principal: 'user:dm' }), noArea: nm({ admin: false, principal: 'user:pend' }), mgmt: nm({ admin: false, principal: 'user:mg' }),
       admin: nm({ admin: true, principal: null }), self: nameResolver({ admin: false, principal: 'user:pend' })('user:pend'),
     };
-    check(show(names.sameDept) === show(['合成·关系人', '合成·关系人', null, null, 'MCP 会话 合成会话', null, null])
-      && show(names.noDept) === show([null, null, null, null, 'MCP 会话 合成会话', null, null])
+    check(show(deptOnly) === show([null, null, null, null, 'MCP 会话 合成会话', null, null])
+      && show(names.sameArea) === show(['合成·关系人', '合成·关系人', null, null, 'MCP 会话 合成会话', null, null])
+      && show(names.noArea) === show([null, null, null, null, 'MCP 会话 合成会话', null, null])
       && names.mgmt[0] === '合成·关系人' && names.admin[0] === '合成·关系人' && names.self === '合成·没部门的',
-      '「关注」的显示名：同部门的、管理层、管理员、本人看得到名字；不在一个部门的普通员工拿到 null；停用的、席位、节点句柄给 null；MCP 会话给类型加名字',
-      show(names));
+      '「关注」的显示名：同一个领域都有授予的、管理层、管理员、本人看得到名字；只同在一个部门（部门清退）、不在一个领域的普通员工拿到 null；停用的、席位、节点句柄给 null；MCP 会话给类型加名字',
+      show({ deptOnly, ...names }));
   }
 
   // ---------- 四、声明文件和内置预设同名：报错说清怎么改 ----------

@@ -17,7 +17,7 @@
     can_assign 不是真（系统管理员、普通员工）：一个按钮都没有；系统管理员的头卡上写一句分配归谁；
     名册停不停推只照服务端的 roster_stale，停了多久照 roster_stale_for_minutes：停推的标「名册过期」（不同时写「正常」），待认领的卡上也写；
     收到时刻再旧、服务端说没停推就标「正常」；
-    部门负责人待属主放行（grant=missing）、团队的 lead_pending_grant：写「（待属主放行权限）」，不当成负责人；
+    部门清退（属主 2026-12-21）后：老应答就算带着部门负责人待放行（grant=missing、lead_pending_grant）也不显示，负责人只列有效的，领域负责人标出领域；
     看的人由截下的 /api/auth/me 给，左下角不是「未登录」。
     环境变量 TEAM_SHOTS 指一个目录时，存 1440 截图（分配前、选人弹窗、分配后、收回确认、普通员工只读）；
   · 不是管理员的视图（应答里没有待认领这一栏）：没有待认领。"""
@@ -95,10 +95,10 @@ UNCLAIMED = {'host': HOST, 'team': 'ops/canvas/合成运营', 'name': '合成运
 def sql_time(ago): return (datetime.now(timezone.utc) - ago).strftime('%Y-%m-%d %H:%M:%S')
 def claimed(dept_name):
     return {**UNCLAIMED, 'status': 'active', 'node_name': '合成节点', 'roster_received_at': sql_time(timedelta(minutes=3)), 'department': {'id': 'synthetic-ops', 'name': dept_name},
-            'leads': [{'principal': 'user:jia', 'display_name': '甲经理', 'source': 'department'}, {'principal': 'user:yi', 'display_name': '乙主管', 'source': 'explicit'}],
+            'leads': [{'principal': 'user:jia', 'display_name': '甲经理', 'source': 'area', 'area': {'id': 'synthetic-ops', 'name': '合成运营部'}}, {'principal': 'user:yi', 'display_name': '乙主管', 'source': 'explicit'}],
             'members': [seat('ops/00000001', '小算', active=3, to={'principal': 'user:bing', 'display_name': '丙'}, queued=2), seat('ops/00000002', '小审', online=False)]}
 # 口令管理员是系统管理员、不是管理层：认领、指定负责人只能提议（服务端的 can）
-CAN_ADMIN = {'claim': False, 'propose_claim': True, 'release': True, 'add_lead': False, 'propose_lead': True, 'manage_leads': True, 'manage_departments': True}
+CAN_ADMIN = {'claim': False, 'propose_claim': True, 'release': True, 'add_lead': False, 'propose_lead': True, 'manage_leads': True}
 CONFIRM_BY = '管理层或接收部门的负责人'
 state = {'teams': {'can': CAN_ADMIN, 'departments': [], 'unclaimed': [UNCLAIMED]}}
 posted = []
@@ -192,8 +192,10 @@ with sync_playwright() as p:
     # 认领之后的样子
     cards = pg.locator('[data-testid=claimed-teams] [data-testid=team-team]')
     head = cards.locator('.wm-team-head').inner_text()
-    check('已认领列表直接呈现团队，旧部门名不再作为分组标题', cards.count() == 1 and '合成运营' in head and '合成运营部' not in pg.locator('[data-testid=claimed-teams]').inner_text())
-    check('团队头卡：团队名、状态、负责人（部门负责人标出来）、总工、成员数和在办（含总工）', all(s in head for s in ['合成运营', '正常', '甲经理（沿用原部门负责人）、乙主管', '总工：合成总工', '2 个成员 · 在办 5 件']), head)
+    # 负责人标签里会带领域名（甲经理是这个领域的负责人），去掉它再看分组标题
+    listed = pg.locator('[data-testid=claimed-teams]').inner_text().replace('（领域「合成运营部」的负责人）', '')
+    check('已认领列表直接呈现团队，旧部门名不再作为分组标题', cards.count() == 1 and '合成运营' in head and '合成运营部' not in listed, listed[:200])
+    check('团队头卡：团队名、状态、负责人（领域负责人标出领域；部门清退后不再有「沿用原部门负责人」）、总工、成员数和在办（含总工）', all(s in head for s in ['合成运营', '正常', '甲经理（领域「合成运营部」的负责人）、乙主管', '总工：合成总工', '2 个成员 · 在办 5 件']) and '沿用原部门负责人' not in head, head)
     mems = pg.locator('[data-testid=team-member]')
     m1, m2 = mems.nth(0).inner_text(), mems.nth(1).inner_text()
     check('成员卡：名字（不带句柄）、在办几件、分配给谁 / 团队公用', mems.count() == 2 and m1.split('\n')[0].strip() == '小算' and '在办 3 件' in m1 and '分配给 丙' in m1 and '团队公用' in m2 and '手上没有在办的' in m2, [m1, m2])
@@ -481,21 +483,18 @@ with sync_playwright() as p:
     check('服务端说没停推：收到时刻三天前也标「正常」、不写没更新', pg.locator('[data-testid=team-roster-stale]').count() == 0 and pg.locator('.wm-team-st', has_text='正常').count() == 1)
     del t0['roster_stale']; del t0['roster_stale_for_minutes']
 
-    # 部门负责人待放行的信息只在团队卡片显示
+    # 部门清退（属主 2026-12-21）：老应答就算还带着部门负责人待放行（分组的 lead、团队的 lead_pending_grant），页面也不再显示
     state['teams']['departments'][0]['lead'] = {'principal': 'user:jia', 'display_name': '甲经理', 'grant': 'missing'}
     t0.update({'leads': [{'principal': 'user:yi', 'display_name': '乙主管', 'source': 'explicit'}], 'lead_pending_grant': {'principal': 'user:jia', 'display_name': '甲经理'}})
-    pg.reload(); pg.wait_for_selector('[data-testid=team-lead-pending-grant]')
-    head = pg.locator('[data-testid=team-team] .wm-team-head').inner_text()
-    check('部门负责人待放行：团队头只列已获授权的乙主管，另行注明甲经理待放行',
-          '负责人：乙主管' in head and '甲经理（沿用原部门负责人）' not in head
-          and pg.locator('[data-testid=team-lead-pending-grant]').inner_text() == '部门负责人 甲经理（待属主放行权限）', head)
-    shot('team-lead-pending-grant-1440.png')
-    state['teams']['departments'][0]['lead'] = {'principal': 'user:jia', 'display_name': '甲经理', 'grant': 'active'}
-    t0.update({'lead_pending_grant': None, 'leads': claimed('合成运营部')['leads']})
     pg.reload(); pg.wait_for_selector('[data-testid=team-member]')
     head = pg.locator('[data-testid=team-team] .wm-team-head').inner_text()
-    check('部门负责人放行后：团队卡片列出两位有效负责人，待放行提示消失',
-          '甲经理（沿用原部门负责人）、乙主管' in head and pg.locator('[data-testid=team-lead-pending-grant]').count() == 0)
+    check('部门清退后：老应答带着部门负责人待放行也不显示，团队头只列有效负责人',
+          '负责人：乙主管' in head and '待属主放行权限' not in pg.locator('body').inner_text() and pg.locator('[data-testid=team-lead-pending-grant]').count() == 0, head)
+    del state['teams']['departments'][0]['lead']
+    t0.pop('lead_pending_grant', None); t0.update({'leads': claimed('合成运营部')['leads']})
+    pg.reload(); pg.wait_for_selector('[data-testid=team-member]')
+    head = pg.locator('[data-testid=team-team] .wm-team-head').inner_text()
+    check('团队卡片列出两位有效负责人（领域负责人标出领域）', '甲经理（领域「合成运营部」的负责人）、乙主管' in head, head)
     pg.unroute('**/api/auth/me')
 
     state['teams'] = {'departments': state['teams']['departments']}

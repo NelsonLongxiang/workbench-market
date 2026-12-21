@@ -9,14 +9,14 @@
  *   三、别处直接调放行（不带 from_attention）、请求体里塞了 remember：照旧放行，不记账，remember 不看（不写 ygl-trees）；之后补记 404
  *   四、卡片带的 remember 写得不对：400 remember_invalid，事项没放行
  *   五、别人的条目：另一个管理层补记别人答的那一条 404（和不存在逐字一样），「我处理过的」里也没有
- *   六、范围不超过答复人的权限：部门负责人照卡片放行、要求记成「全公司」：放行生效，记成经验被拒，什么都没写
+ *   六、范围不超过答复人的权限：领域负责人照卡片放行、要求记成「全公司」：放行生效，记成经验被拒，什么都没写
  *   七、对端公钥确认、停用：卡片带来的记账、能记成经验（明确选的全公司照写）；直接调的不记账
  *   八、台的 MCP 授予申请：卡片批的记账、记成经验缺省「只给管理层」（推不出部门不落到全公司）；直接驳回的不记账
  *   九、记账失败（合成的库触发器拒这一行）：批准照样生效、应答照常，只留一条告警，不回滚
  *   十、「关注」列表里三类条目的 answer_via 请求体都带 from_attention
  *   十三、标记只认严格的 true："true"、1 不算卡片发起
  *   十四、原动作失败（非 2xx）：不记账、不记成经验
- *   十二、部门映射指着已删除的部门：缺省范围应答、不传 visibility 的写入都落「只给管理层」
+ *   十二、团队挂的领域撤了（部门清退后按领域推，属主 2026-12-21）：缺省范围应答、不传 visibility 的写入都落「只给管理层」
  *   十一、伪造标记：带了 from_attention、但这一条不在这个人的「关注」里：动作照旧，不记账，记成经验 404
  *
  *   node scripts/attention-via-ledger-test.mjs
@@ -27,12 +27,12 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { seedDepartmentAsOwnerDid } from './lib/legacy-dept-seed.mjs';
+import { seedMigratedDepartment } from './lib/legacy-dept-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(join(HERE, '..'));
 const OUT = join(HERE, '..', 'tmp', `attention-via-ledger-${process.pid}-${Date.now().toString(36)}`);
-// 部门已停写（docs/domains-step1.md 第六节）：部门、部门负责人直接写库造（停写前属主建好的样子）
+// 部门清退（docs/domains-step1.md 第六之二节）：部门照迁移以后的样子造（同名领域，负责人带领域负责人授予）
 const DEPT_DB = () => join(OUT, 'data', 'workbench-market.db');
 const PRELOAD = pathToFileURL(join(HERE, 'identity-fake-preload.mjs')).href;
 const FAKE_CLI = join(HERE, 'fixtures', 'ygl-library-fake.mjs');
@@ -61,7 +61,7 @@ try {
   const kbCalls = () => { try { return readFileSync(join(ygl, 'calls.log'), 'utf8').split('\n').filter((l) => l.startsWith('kb add')).length; } catch { return 0; } };
   const env = { PATH: process.env.PATH, HOME: home, DATA_DIR: data, NODE_ENV: 'test', ADMIN_TOKEN, REDIS_URL: '', MCP_GATEWAY: 'on', WM_CONTROL_PORT: '0', IDENTITY_SEAM_ROOT: ROOT,
     WM_EXTENSIONS_DIR: join(OUT, 'ext'), MARKET_PUBLIC_URL: 'http://market.synthetic.invalid', WM_YGL_CLI: FAKE_CLI, YGL_HOME: ygl, WM_KNOWLEDGE_SYNC_MINUTES: '0', WM_KNOWLEDGE_WRITE_RETRY_SECONDS: '1', WM_BENCH_VIEWS: 'on' };
-  // 事项：都由 alpha 建、都先过目（held）。团队 B 的四件给管理层代办放行，团队 A 的一件给部门负责人放
+  // 事项：都由 alpha 建、都先过目（held）。团队 B 的四件给管理层代办放行，团队 A 的一件给领域负责人放
   const seed = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `
     const { db } = await import(${JSON.stringify(pathToFileURL(join(ROOT, 'server/src/db.ts')).href)});
     const ev = await import(${JSON.stringify(pathToFileURL(join(ROOT, 'server/src/workbench-events.ts')).href)});
@@ -138,8 +138,9 @@ try {
   const cli = (method, path, body) => call(method, path, {}, body);
   const grant = async (principal, role) => { const d = await cli('POST', '/api/grants', { principal, role, scope: '*', reason: '合成：卡片记账' }); await cli('POST', `/api/grants/${d.body?.grant?.id}/submit`, {}); return (await cli('POST', `/api/grants/${d.body?.grant?.id}/approve`, {})).status; };
   const setup = [
-    (seedDepartmentAsOwnerDid(DEPT_DB(), 'sales', '合成销售部', 'user:beta')).status,
-    (seedDepartmentAsOwnerDid(DEPT_DB(), 'ops', '合成运营部')).status,
+    // 部门清退（属主 2026-12-21）：照迁移以后的样子造（同名领域，负责人带生效的领域负责人授予），「本领域」和放行都跟领域走
+    (seedMigratedDepartment(DEPT_DB(), 'sales', '合成销售部', 'user:beta')).status,
+    (seedMigratedDepartment(DEPT_DB(), 'ops', '合成运营部')).status,
     (await cli('POST', '/api/teams/claim', { host: HOST, team: TEAM, department: 'sales' })).status,
     (await cli('POST', '/api/teams/claim', { host: HOST, team: VACANT, department: 'ops' })).status,
     await grant('user:root-admin', 'management'), await grant('user:alpha', 'member'), await grant('user:bob-synth', 'management'),
@@ -170,9 +171,9 @@ try {
   const a1 = await release(WHO.管理层, I.v1, { ...VIA, remember: { lesson: '样品批次号和检验单对上了再放' } });
   await sleep(300);
   const n1 = lastNote(), l1 = ledger('work-items', I.v1);
-  check(a1.status === 200 && released(I.v1) === 1 && a1.body?.remember?.status === 'written' && a1.body.remember.scope_label === '部门' && n1?.scope === 'dept:ops' && kbCalls() === c1 + 1
+  check(a1.status === 200 && released(I.v1) === 1 && a1.body?.remember?.status === 'written' && a1.body.remember.scope_label === '领域' && n1?.scope === 'dept:ops' && kbCalls() === c1 + 1
       && l1.length === 1 && l1[0].state === 'done' && l1[0].answer === 'release' && l1[0].status === 200 && l1[0].answered_by === 'user:root-admin' && l1[0].source_id.startsWith(`${I.v1}:`),
-    '一、管理层照卡片放行、顺带记成经验：放行生效；答复账里有这一条（答法 release、谁答的、哪一轮）；经验写成，缺省范围是部门（dept:ops），不是全公司', show({ a1: [a1.status, a1.body], n1: n1?.scope, l1 }));
+    '一、管理层照卡片放行、顺带记成经验：放行生效；答复账里有这一条（答法 release、谁答的、哪一轮）；经验写成，缺省范围是团队所挂的领域（写法 dept:ops，说法「领域」），不是全公司', show({ a1: [a1.status, a1.body], n1: n1?.scope, l1 }));
 
   // ---------- 二 ----------
   const a2 = await release(WHO.管理层, I.v2, { ...VIA, by: 'user:alpha' }); // 请求体里伪造的 by 不认：答的人取请求本身
@@ -209,7 +210,7 @@ try {
   const c6 = kbCalls();
   const a6 = await release(WHO.负责人, I.lead, { ...VIA, remember: { lesson: '负责人想记给全公司', visibility: 'company' } });
   check(a6.status === 200 && released(I.lead) === 1 && a6.body?.remember?.status === 'refused' && a6.body.remember.error === 'remember_not_allowed' && kbCalls() === c6,
-    '六、部门负责人照卡片放行、要求记成「全公司」：放行生效，记成经验被拒（拍板授予只在部门范围，记不了），什么都没写', show({ a6: [a6.status, a6.body], c: [c6, kbCalls()] }));
+    '六、领域负责人照卡片放行、要求记成「全公司」：放行生效，记成经验被拒（拍板授予只在领域范围，记不了），什么都没写', show({ a6: [a6.status, a6.body], c: [c6, kbCalls()] }));
 
   // ---------- 七 ----------
   {
@@ -257,7 +258,7 @@ try {
     // 映射指着一个已经删掉的部门：团队 B 认领到运营部，运营部的记录没了（团队那边还记着部门号）。合成：直接删库里那一行
     const defaults = async () => (await call('GET', `/api/knowledge/remember/defaults?source=work-items&source_id=${encodeURIComponent(I.v4)}`, WHO.管理层)).body;
     const before = await defaults();
-    { const d = new DatabaseSync(join(data, 'workbench-market.db'), { timeout: BUSY_MS }); try { d.exec('PRAGMA foreign_keys = OFF'); d.prepare("DELETE FROM departments WHERE id = 'ops'").run(); } finally { d.close(); } }
+    { const d = new DatabaseSync(join(data, 'workbench-market.db'), { timeout: BUSY_MS }); try { d.exec('PRAGMA foreign_keys = OFF'); d.prepare("UPDATE areas SET status = 'retired' WHERE id = 'ops'").run(); } finally { d.close(); } }
     const after = await defaults();
     const c12 = kbCalls();
     const a12 = await release(WHO.管理层, I.v4, { ...VIA, remember: { lesson: '部门删了以后记的' } });
@@ -265,7 +266,7 @@ try {
     const n12 = lastNote();
     check(show(before) === show({ default_visibility: 'department', department_name: '合成运营部' }) && show(after) === show({ default_visibility: 'restricted', department_name: null })
         && a12.status === 200 && released(I.v4) === 1 && a12.body?.remember?.status === 'written' && a12.body.remember.scope_label === '只给管理层' && n12?.scope === 'restricted' && kbCalls() === c12 + 1,
-      '十二、部门映射指着已删除的部门：缺省范围的应答从「部门」变成「只给管理层」（不给部门名）；不传 visibility 记成经验，写进去的是 restricted，不按不存在的部门写、不落全公司',
+      '十二、团队挂的领域撤了：缺省范围的应答从「本领域」变成「只给管理层」（不给名字）；不传 visibility 记成经验，写进去的是 restricted，不按撤了的领域写、不落全公司',
       show({ before, after, a12: [a12.status, a12.body?.remember], n12: n12?.scope }));
   }
   // ---------- 十三 ----------

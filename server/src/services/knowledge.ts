@@ -634,7 +634,7 @@ function view(r: Row, scope: string): KnowledgeView {
   };
 }
 
-/** 范围给人看的说法：全公司、领域名（同一个标识的领域；没有再找旧部门名；都读不到写「一个领域」）、只给管理层。不露标识 */
+/** 范围给人看的说法：全公司、领域名（同一个标识的领域；没有再找旧部门名，随部门表在清退第 2 片 2b 一起删；都读不到写「一个领域」）、只给管理层。不露标识 */
 function scopeLabel(scope: string): string {
   if (scope === '*') return '全公司';
   if (scope.startsWith('dept:')) return svc<AreaService>('areas').get(scope.slice(5))?.name ?? svc<DepartmentService>('departments').scopeName(scope) ?? '一个领域';

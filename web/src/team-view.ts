@@ -1,11 +1,11 @@
 /**
  * 「团队」页（规范 14 第一、二、五、十节；骨架和密度照产品化原型 3fbfd0b 的 #/team）的判断逻辑：
- * 团队状态、负责人、成员分配给谁怎么说，读不到时怎么说，部门标识的校验。纯函数，不碰 React；页面在 pages/team/Team.tsx。
+ * 团队状态、负责人、成员分配给谁怎么说，读不到时怎么说。纯函数，不碰 React；页面在 pages/team/Team.tsx。
  *
  * scripts/team-ui-unit.mjs 用 Node 直接加载本文件及名册整形函数。
  * 不露代号：节点的标识、团队和席位的句柄都不显示；成员有名字只写名字，查不到名字才用句柄。
  *
- * 接口 GET /api/teams 已经按看的人裁好（部门 → 团队 → 成员；待认领的单列，只给管理员），这里只整形、不拼部门和名册、不判谁能做什么。
+ * 接口 GET /api/teams 已经按看的人裁好（领域 → 团队 → 成员；应答的键沿用 departments；待认领的单列，只给管理员），这里只整形、不拼领域和名册、不判谁能做什么。
  */
 
 import { rosterCount } from './ai-staff-view.ts';
@@ -15,9 +15,6 @@ export type TeamStatus = 'unclaimed' | 'off-roster' | 'node-changed' | 'lead-vac
 export interface Person { principal: string; display_name: string }
 /** area：这个人同时是团队所挂领域的生效负责人（#1101 S1，服务端推出来的；source 为 area 时只因为领域才是负责人） */
 export interface Lead extends Person { source: 'explicit' | 'department' | 'area' | string; area?: { id: string; name: string } }
-/** 部门上写着的负责人。pending：只有字段、没有这个部门的拍板授予（服务端 grant='missing'，待属主放行）——他不算负责人，不带任何权力。
- *  superseded：部门授予没有了，但他已是同标识领域的负责人（grant='superseded'） */
-export interface DeptLead extends Person { pending: boolean; superseded: boolean }
 export interface Member {
   seat: string; seat_id: string; name: string; role: string; online: boolean; router: boolean;
   assigned_to: Person | null; active_items: number | null; queued: number;
@@ -36,30 +33,28 @@ export interface Team {
   roster_stale: boolean;
   /** 停推时离最近一次收到名册过了多少分钟（服务端给的）；没停推、没给为 null */
   roster_stale_for: number | null;
-  /** 所挂部门上写着负责人、但他还没有这个部门的拍板授予（待属主放行）：不在 leads 里，不算负责人 */
-  lead_pending_grant: Person | null;
   department: { id: string; name: string } | null;
   /** 团队挂载的全部领域（主领域在前，其余为协作领域） */
   areas: TeamArea[];
   /** 在协作领域分组下展示时为真；主领域分组下为假 */
   collaborative: boolean;
   leads: Lead[]; router: Member | null; members: Member[];
-  /** 待确认的提议（关系确认制，只在管理员的视图里有）：认领到哪个部门、指定谁做负责人，等谁确认 */
+  /** 待确认的提议（关系确认制，只在管理员的视图里有）：认领到哪个领域、指定谁做负责人，等谁确认 */
   pending_claim?: Pending | null; pending_leads?: Pending[]; pending_areas?: Pending[];
   /** 看的人能不能在这个团队里分配、收回成员（服务端判好：团队的负责人、管理层能；系统管理员、管理口令不代办）。没给按不能 */
   can_assign: boolean;
   /** 不能分配时服务端给的说法（页面不用它出按钮，只在要解释时用） */
   assign_denied_text: string | null;
-  /** 可以分给谁（服务端按部门成员、负责人裁好，只在 can_assign 时给） */
+  /** 可以分给谁（服务端按所挂领域的授予、负责人裁好，只在 can_assign 时给） */
   assignable: Person[];
 }
 /** 一条待确认的提议：服务端给「等谁确认」的说法，页面原样写 */
 export interface Pending { id: number; principal: string | null; department: string | null; confirm_by_text: string }
-export interface DeptBlock { id: string; name: string; lead: DeptLead | null; teams: Team[]; pending_lead?: Pending | null }
+/** 一组：所挂的一个领域和它下面的团队（应答的键沿用 departments；部门清退后组就是领域，属主 2026-12-21） */
+export interface DeptBlock { id: string; name: string; teams: Team[] }
 /** 看的人能做什么（服务端判好）：claim / add_lead 直接生效，propose_claim / propose_lead 只能提议 */
-export interface TeamsCan { claim: boolean; propose_claim: boolean; add_lead: boolean; propose_lead: boolean; manage_departments: boolean }
+export interface TeamsCan { claim: boolean; propose_claim: boolean; add_lead: boolean; propose_lead: boolean }
 export interface Teams { departments: DeptBlock[]; unclaimed: Team[] | null; can: TeamsCan | null }
-export interface Department { id: string; name: string; lead: DeptLead | null; member_count: number }
 export interface SourceResult { status: number; body: unknown }
 
 const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
@@ -104,7 +99,7 @@ function teamOf(v: unknown): Team | null {
   if (!t || typeof t.host !== 'string' || typeof t.team !== 'string') return null;
   const d = obj(t.department);
   return {
-    host: t.host, team: t.team, name: typeof t.name === 'string' ? t.name : '', ...(typeof t.node_name === 'string' && t.node_name.trim() ? { node_name: t.node_name.trim() } : {}), ...(rosterAt(t.roster_received_at) !== null ? { roster_at: rosterAt(t.roster_received_at)! } : {}), roster_stale: t.roster_stale === true, roster_stale_for: t.roster_stale === true ? wholeMinutes(t.roster_stale_for_minutes) : null, lead_pending_grant: personOf(t.lead_pending_grant), status: typeof t.status === 'string' ? t.status : '', in_roster: t.in_roster !== false,
+    host: t.host, team: t.team, name: typeof t.name === 'string' ? t.name : '', ...(typeof t.node_name === 'string' && t.node_name.trim() ? { node_name: t.node_name.trim() } : {}), ...(rosterAt(t.roster_received_at) !== null ? { roster_at: rosterAt(t.roster_received_at)! } : {}), roster_stale: t.roster_stale === true, roster_stale_for: t.roster_stale === true ? wholeMinutes(t.roster_stale_for_minutes) : null, status: typeof t.status === 'string' ? t.status : '', in_roster: t.in_roster !== false,
     department: d && typeof d.id === 'string' ? { id: d.id, name: typeof d.name === 'string' ? d.name : d.id } : null,
     areas: arr<unknown>(t.areas).map(teamAreaOf).filter((a): a is TeamArea => !!a),
     collaborative: t.collaborative === true,
@@ -138,12 +133,12 @@ function canOf(v: unknown): TeamsCan | null {
   const c = obj(v);
   if (!c) return null;
   const b = (k: string) => c[k] === true;
-  return { claim: b('claim'), propose_claim: b('propose_claim'), add_lead: b('add_lead'), propose_lead: b('propose_lead'), manage_departments: b('manage_departments') };
+  return { claim: b('claim'), propose_claim: b('propose_claim'), add_lead: b('add_lead'), propose_lead: b('propose_lead') };
 }
 /** 「已提出，等〈谁〉确认」：谁照服务端给的（没给就写业务侧） */
 export const pendingText = (p: Pick<Pending, 'confirm_by_text'>): string => `已提出，等${p.confirm_by_text || '业务侧'}确认`;
 /**
- * 写操作回的是提议（202，或者建部门时带 lead_proposal）：给一句「已提出，等〈谁〉确认」，不当成已生效。不是提议返回 null
+ * 写操作回的是提议（202）：给一句「已提出，等〈谁〉确认」，不当成已生效。不是提议返回 null
  */
 export function proposedText(r: SourceResult): string | null {
   const b = obj(r.body);
@@ -155,34 +150,12 @@ function personOf(v: unknown): Person | null {
   const p = obj(v);
   return p && typeof p.principal === 'string' ? { principal: p.principal, display_name: typeof p.display_name === 'string' ? p.display_name : '' } : null;
 }
-/** 部门的负责人：grant 是 'missing' 的标 pending（待属主放行）；没给 grant 的按已放行（旧应答） */
-function deptLeadOf(v: unknown): DeptLead | null {
-  const p = personOf(v);
-  return p ? { ...p, pending: obj(v)?.grant === 'missing', superseded: obj(v)?.grant === 'superseded' } : null;
-}
-/** 部门负责人怎么写：待属主放行的写明，不当成负责人 */
-export function deptLeadText(lead: DeptLead | null): string {
-  if (!lead) return '部门还没有负责人';
-  if (lead.superseded) return `负责人 ${personName(lead)}（权限按领域负责人）`;
-  return lead.pending ? `负责人 ${personName(lead)}（待属主放行权限）` : `负责人 ${personName(lead)}`;
-}
-/** 团队头卡上，所挂部门的负责人还在等属主放行时补的一句；没有返回 null */
-export function leadPendingGrantText(t: Pick<Team, 'lead_pending_grant'>): string | null {
-  return t.lead_pending_grant ? `部门负责人 ${personName(t.lead_pending_grant)}（待属主放行权限）` : null;
-}
-
 /** GET /api/teams 的应答整形：形状不对的部分按空，不让页面在非数组上崩。unclaimed 只有管理员的应答里有，没有就是 null */
 export function teamsOf(body: unknown): Teams {
   const b = obj(body);
   const departments = arr<unknown>(b?.departments).map(obj).filter((d): d is Record<string, unknown> => !!d && typeof d.id === 'string')
-    .map((d) => ({ id: d.id as string, name: typeof d.name === 'string' && d.name.trim() ? d.name : (d.id as string), lead: deptLeadOf(d.lead), teams: arr<unknown>(d.teams).map(teamOf).filter((t): t is Team => !!t),
-      ...('pending_lead' in d ? { pending_lead: pendingOf(d.pending_lead) } : {}) }));
+    .map((d) => ({ id: d.id as string, name: typeof d.name === 'string' && d.name.trim() ? d.name : (d.id as string), teams: arr<unknown>(d.teams).map(teamOf).filter((t): t is Team => !!t) }));
   return { departments, unclaimed: Array.isArray(b?.unclaimed) ? (b!.unclaimed as unknown[]).map(teamOf).filter((t): t is Team => !!t) : null, can: canOf(b?.can) };
-}
-/** GET /api/departments：部门列表（认领时选、判断「还没有部门」） */
-export function departmentsOf(body: unknown): Department[] {
-  return arr<unknown>(obj(body)?.departments).map(obj).filter((d): d is Record<string, unknown> => !!d && typeof d.id === 'string')
-    .map((d) => ({ id: d.id as string, name: typeof d.name === 'string' && d.name.trim() ? d.name : (d.id as string), lead: deptLeadOf(d.lead), member_count: typeof d.member_count === 'number' ? d.member_count : 0 }));
 }
 /** GET /api/areas：可用于团队认领与协作挂接的领域列表（排除已撤领域） */
 export function areasOf(body: unknown): AreaOption[] {
@@ -193,7 +166,7 @@ export function areasOf(body: unknown): AreaOption[] {
 
 /**
  * 看的人是不是管理员：接口只给管理员带「待认领的团队」这一栏，有这一栏就是管理员的视图。
- * 认领、建部门这两个管理员的操作只在这时出现（服务端照样判，不是管理员会被拒）。
+ * 认领这个管理员的操作只在这时出现（服务端照样判，不是管理员会被拒）。
  */
 export function isAdminView(t: Teams): boolean {
   return t.unclaimed !== null;
@@ -415,15 +388,15 @@ export function reassignHintText(holder: string): string {
   return `现在分给 ${holder}。改派一步办完：分给 ${holder} 期间接手的事，${holder} 照样看得到；改派之后再接的事，算新的人的。`;
 }
 
-/** 负责人：去重，按出现先后；挂部门带来的标「部门负责人」；也是所挂领域负责人的带上领域名（viaArea，形状不对的不带） */
-export function leadsOf(t: Pick<Team, 'leads'>): { name: string; viaDepartment: boolean; viaArea?: string }[] {
+/** 负责人：去重，按出现先后；也是所挂领域负责人的带上领域名（viaArea，形状不对的不带）。部门清退后不再有「沿用原部门负责人」 */
+export function leadsOf(t: Pick<Team, 'leads'>): { name: string; viaArea?: string }[] {
   const seen = new Set<string>();
-  const out: { name: string; viaDepartment: boolean; viaArea?: string }[] = [];
+  const out: { name: string; viaArea?: string }[] = [];
   for (const l of t.leads) {
     if (seen.has(l.principal)) continue;
     seen.add(l.principal);
     const area = l.area && typeof l.area.name === 'string' && l.area.name ? l.area.name : '';
-    out.push({ name: personName(l), viaDepartment: l.source === 'department', ...(area ? { viaArea: area } : {}) });
+    out.push({ name: personName(l), ...(area ? { viaArea: area } : {}) });
   }
   return out;
 }
@@ -503,20 +476,9 @@ export function actionProblem(r: SourceResult): string | null {
   if (typeof msg === 'string' && msg.trim() && !/^[a-z_]+$/.test(msg.trim())) return msg.trim();
   if (r.status === 401) return '请先登录。';
   if (r.status === 403) return '你的账号现在不能做这一步。';
-  if (r.status === 404) return '找不到这个部门或团队，刷新一下再试。';
+  if (r.status === 404) return '找不到这个领域或团队，刷新一下再试。';
   if (r.status === 409) return '状态变了，刷新一下再试。';
   return '没办成，稍后再试。';
-}
-
-/** 部门标识：小写字母开头，小写字母、数字、连字符，最多 48 个字（和服务端同一条）；名称 1～64 个字 */
-export const DEPT_ID_RE = /^[a-z][a-z0-9-]{0,47}$/;
-export function newDeptProblem(id: string, name: string, existing: Department[]): string | null {
-  const i = id.trim(), n = name.trim();
-  if (!n) return '写一个部门名称';
-  if (n.length > 64) return '部门名称最多 64 个字';
-  if (!DEPT_ID_RE.test(i)) return '标识用小写字母开头，只用小写字母、数字和连字符，比如 ops 或 finance-2';
-  if (existing.some((d) => d.id === i)) return '这个标识已经有部门在用';
-  return null;
 }
 
 // ---------- 关系的提议（规范 14「关系由谁说了算」，GET /api/relations/proposals） ----------
@@ -567,20 +529,20 @@ export function proposalsOf(body: unknown): Proposal[] {
     });
 }
 
-/** 页面已经知道的名字（服务端没给时用）：团队名按「节点 + 团队」，部门名，人名 */
+/** 页面已经知道的名字（服务端没给时用）：团队名按「节点 + 团队」，领域名（字段名沿用 departments），人名 */
 export interface KnownNames { teams: Map<string, string>; departments: Map<string, string>; people: Map<string, string> }
 export const teamKey = (host: string, team: string): string => `${host}\u0000${team}`;
-export function knownNames(t: Teams, depts: Department[] | null, people: { id: string; name: string }[]): KnownNames {
+export function knownNames(t: Teams, people: { id: string; name: string }[]): KnownNames {
   const teams = new Map<string, string>();
   for (const x of [...t.departments.flatMap((d) => d.teams), ...(t.unclaimed ?? [])]) if (x.name.trim()) teams.set(teamKey(x.host, x.team), x.name.trim());
-  const departments = new Map<string, string>([...t.departments.map((d) => [d.id, d.name] as [string, string]), ...(depts ?? []).map((d) => [d.id, d.name] as [string, string])]);
+  const departments = new Map<string, string>(t.departments.map((d) => [d.id, d.name] as [string, string]));
   return { teams, departments, people: new Map(people.map((p) => [p.id, p.name])) };
 }
 
-/** 一条提议怎么说：「把『团队』挂到『部门』」「让某某做『团队』的负责人」「让某某做『部门』的负责人」 */
+/** 一条提议怎么说：「把『团队』挂到『领域』」「让某某做『团队』的负责人」 */
 export function proposalTitle(p: Proposal, k: KnownNames): string {
   const team = p.team_name ?? k.teams.get(teamKey(p.host, p.team)) ?? '一个团队';
-  const dept = p.department_name ?? k.departments.get(p.department_id) ?? '一个部门';
+  const dept = p.department_name ?? k.departments.get(p.department_id) ?? '一个领域';
   const person = p.principal_name ?? k.people.get(p.principal_id) ?? '一位同事';
   if (p.kind === 'team-area-add') return `把「${team}」协作挂到「${dept}」`;
   if (p.kind === 'team-claim') {
