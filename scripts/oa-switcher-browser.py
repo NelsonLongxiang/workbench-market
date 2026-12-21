@@ -1,0 +1,78 @@
+"""OA 共享切换器在浏览器里（scripts/oa-switcher-browser.mjs 起实例和合成公共端，按 phase 调本脚本）。
+
+off：没接 OA
+  · 侧栏品牌行里有挂载点，空着、不占地方（不可见）；脚本照样插了一次（服务端回的是说明注释），没有失败的请求、控制台没有报错
+on：接了合成公共端
+  · 挂载点出现后脚本才插进来，公共端脚本跑起来把入口写进挂载点，当前应用标出来了
+  · 浏览器只访问本站同源地址（注册表、样式、脚本都经本站）
+  · 站内换页（外壳不动）入口还在；进无边框页面再回来（外壳卸下又挂回来）重新插脚本、入口又出来
+  · 1093×614 下品牌行不横向溢出，品牌和入口都在侧栏里看得见
+"""
+import json, sys
+from urllib.parse import urlparse
+from playwright.sync_api import sync_playwright
+
+cfg = json.load(open(sys.argv[1]))
+M, phase, session = cfg['base'], cfg['phase'], cfg['session']
+ok = fail = 0
+OA_PATHS = {'/oa-apps.json', '/oa-switcher.css', '/oa-switcher.js', '/oa-app-center.html', '/oa-app-center.js', '/app-center'}
+
+
+def check(n, c, x=''):
+    global ok, fail
+    if c:
+        ok += 1; print('  ✓', n)
+    else:
+        fail += 1; print('  ✗', n, x)
+
+
+with sync_playwright() as p:
+    b = p.chromium.launch()
+    ctx = b.new_context(viewport={'width': 1366, 'height': 768})
+    ctx.add_cookies([{'name': 'session_id', 'value': session, 'url': M}])
+    pg = ctx.new_page()
+    errors, bad, hosts = [], [], set()
+    pg.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
+    pg.on('pageerror', lambda e: errors.append(str(e)))
+    pg.on('request', lambda r: hosts.add(urlparse(r.url).netloc))
+    pg.on('response', lambda r: bad.append(f'{r.status} {r.url}') if r.status >= 400 and urlparse(r.url).path in OA_PATHS else None)
+    pg.goto(M + '/')
+    pg.wait_for_selector('[data-testid=oa-switcher-mount]', state='attached')  # 没接 OA 时它空着、按设计不可见
+    mount = pg.locator('.wm-brand-row [data-testid=oa-switcher-mount]')
+    check('挂载点在侧栏品牌行里，带当前应用标识 workbench-market', mount.count() == 1 and mount.get_attribute('data-oa-current') == 'workbench-market')
+
+    if phase == 'off':
+        pg.wait_for_timeout(800)
+        scripts = pg.locator('script[data-wm-oa-switcher]').count()
+        check('没接 OA：挂载点空着、不可见；脚本照样只插了一次', mount.inner_html() == '' and not mount.is_visible() and scripts == 1, (mount.inner_html()[:60], scripts))
+        check('没接 OA：切换器的请求没有失败的、控制台没有报错', not bad and not errors, (bad, errors[:3]))
+    else:
+        pg.wait_for_selector('.wm-brand-row [data-oa-synthetic]')
+        check('接了 OA：挂载点出现后脚本才插进来，公共端脚本把入口写进挂载点、标出当前应用',
+              mount.locator('[data-oa-synthetic]').count() == 1 and mount.locator('[data-app=workbench-market][data-current="1"]').count() == 1
+              and pg.locator('script[data-wm-oa-switcher]').count() == 1 and pg.evaluate('window.__oaBoots') == 1)
+        check('浏览器只访问本站同源地址（注册表、样式、脚本都经本站）', hosts == {urlparse(M).netloc}, sorted(hosts))
+        check('接了 OA：切换器的请求没有失败的、控制台没有报错', not bad and not errors, (bad, errors[:3]))
+        pg.locator('[data-testid="nav-/work-items"]').click()
+        pg.wait_for_url('**/work-items')
+        check('站内换页（外壳不动）：入口还在，没有重插脚本', mount.locator('[data-oa-synthetic]').count() == 1 and pg.locator('script[data-wm-oa-switcher]').count() == 1)
+        # 进一个不存在的台（无边框布局，那个页面自己会报 404，和切换器无关）再退回来
+        pg.evaluate("window.history.pushState({}, '', '/use/synthetic-missing-card'); window.dispatchEvent(new PopStateEvent('popstate'))")
+        pg.wait_for_function("!document.querySelector('[data-testid=oa-switcher-mount]')")
+        pg.evaluate("window.history.back()")
+        pg.wait_for_selector('.wm-brand-row [data-oa-synthetic]', timeout=10000)
+        check('进无边框页面再回来（外壳卸下又挂回来）：带计数参数重插脚本，入口又出来',
+              pg.locator('script[data-wm-oa-switcher]').count() == 2 and pg.locator('script[data-wm-oa-switcher="2"]').get_attribute('src') == '/oa-switcher.js?again=2'
+              and pg.evaluate('window.__oaBoots') == 2)
+        check('重挂以后：切换器的请求也没有失败的', not bad, bad)
+        pg.set_viewport_size({'width': 1093, 'height': 614})
+        pg.wait_for_timeout(300)
+        row = pg.evaluate("(() => { const r = document.querySelector('.wm-brand-row'); const s = document.querySelector('[data-testid=wm-side]');"
+                          " const m = document.querySelector('[data-testid=oa-switcher-mount]').getBoundingClientRect(); const sb = s.getBoundingClientRect();"
+                          " return { over: r.scrollWidth - r.clientWidth, pageOver: document.documentElement.scrollWidth - document.documentElement.clientWidth,"
+                          " inside: m.left >= sb.left && m.right <= sb.right + 0.5, w: m.width }; })()")
+        check('1093×614：品牌行、整页都不横向溢出，入口在侧栏里看得见', row['over'] <= 0 and row['pageOver'] <= 0 and row['inside'] and row['w'] > 0, row)
+    ctx.close()
+    b.close()
+print(f'oa-switcher-browser（{phase}）: {ok} passed / {fail} failed')
+sys.exit(1 if fail else 0)

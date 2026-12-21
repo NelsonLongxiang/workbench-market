@@ -50,6 +50,8 @@ python3 -m venv .venv && .venv/bin/python -m pip install playwright==1.57.0
 - `WM_APP_DATA_STORE`（台的提交记录和附件的元数据存在哪：`main` 缺省，只用主库；`shadow` 照旧读主库、写主库之后原样抄一份进卡片的台库；`bench` 读卡片的台库、写照旧先写主库（id 由主库发）再抄进台库。附件字节不搬。对外应答三档一样。填错拒绝启动。上线时保持 `main`，见 docs/data-views.md 第十三节第 6 条）
 - `MARKET_TEAM`（A2A team 默认 `market`；名片的 team、会话句柄 `<MARKET_TEAM>/<node8>` 和工作台事件出站的 caller_session 都用它）
 - `MARKET_PUBLIC_URL`（对外基址·A2A 卡片与 MCP `skill_download` 下载链接用；生产建议设成 https 地址——没设时下载链接取请求主机，主机名不规范就不签发）。HTTPS 反代后的数据视图接口也使用这个地址的来源：配置须为不含账号口令的 HTTP(S) URL，反代须保留与之匹配的公共 Host 和浏览器 Origin（非默认端口也须一致）。来源例外限于已注册的业务面，按原规则核个人登录和台授权。未设或无法解析时仅使用原有的来源判断。 当该地址为 HTTPS 时，关系确认与驳回、报告维度激活、报告治理确认与驳回、领域规范激活和领域接入审批也接入该来源。要求真实业务监听端口、精确公共 Host 与 Origin、站内启用本人及原有对象授权。控制监听端口拒绝该公共地址。
+- `MARKET_ALIAS_URLS`（经入口网关访问业务面的别名地址·缺省空：逗号分隔的 https 站点地址，不带路径、查询、账号口令，别的写法拒绝启动。浏览器从别名来的请求——Origin 和 Host 都正好对上同一个别名——在业务面算本站来源，和直连同一个口径；管理端口不认。只管来源判断，链接、回调、A2A 名片照旧按 `MARKET_PUBLIC_URL`。用途：内网统一入口网关保留原始 Host 和 Origin 转进来的访问（比如 OA 切换器登记的本地域名）。配了别名，启动自检多一行 `market.alias.foreign-origin`）
+- `OA_APPS_REGISTRY_URL`（OA 共享切换器的集中注册表地址·缺省不接：给了不带账号口令的 http(s) 地址，`/oa-apps.json`、`/oa-switcher.css`、`/oa-switcher.js`、`/oa-app-center.html`、`/oa-app-center.js`、`/app-center` 六条路径同源代理到它所在的站点（注册表就是这个地址本身），左侧栏品牌行出现切换入口；别的值拒绝启动。没给时样式、脚本回一段说明注释、注册表和应用中心回 503。开了它就等于让那个站点的脚本在本站同源运行，只填部署方自己维护的集中公共端。公共端用内部证书时，容器里在启动 Node 之前设好 `NODE_EXTRA_CA_CERTS`（证书的绝对路径，事后补设无效）；本地域名靠 mDNS 解析不稳时，容器 hosts 里固定一行公共端的地址）
 - `A2A_API_KEY`/`A2A_STATE_URL`（A2A 外部面）
 - `WM_BENCH_VIEWS`（数据视图的入口·缺省 `on`（未设即开；不需要时设 `off`，`/api/bench-views` 下的每条路由都直接回 404）：开着时开放给有管理层授予（范围「全部」）的登录账号，和在台所绑的部门上有已放行授予的人；只有普通员工授予的人读也不行，管理口令看不了台里的数据；其它值拒绝启动；见 [docs/data-views.md](docs/data-views.md)）
 - `WM_ACCEPT_TICKETS`（验收一次性票据的开关·#1582·缺省 `off`：未设或设 `off` 时，签票 `POST /api/bench-views/:bench/accept-tickets` 和认票 `POST /api/bench-views/:bench/accept-redeem` 都直接回 404，网页 `/accept-handoff` 拿不到票；设 `on` 才开，其它值拒绝启动。用之前业务方要在台里建两个数据集：`accept_rounds`（主键 `round`，整数、`auto`——轮次号由市场发；列 `subject` 单号、`row` 行号、`version` 版本、`fingerprint` 指纹、`status` 状态、`submitted_by` 提交人）和 `accept_records`（主键 `round`，列 `fingerprint`、`view`、`version`、`kind`、`decision`、`reason`）。`accept_rounds` 不靠普通写入建行：提交待验时市场发下一个整数轮次号并写入，提交人不需要普通写入权；同一张单更早还在待验的轮次置为 `superseded`，只有 `pending` 的轮次能下结论。只能按当前生效的视图版本签票（`request` 的 `item.version` 也须等于票面版本，防预伪造轮次），提交待验与下结论都在同一写事务里复核当前生效视图版本，签票后视图升版旧票即失效（`view_version_stale`）；下结论在同一写事务里核轮次状态、指纹、版本，并拒「自己提交自己验收」（`self_decision_forbidden`）。结论只认 `verify`（通过）和 `return`（退回，须填原因）。给台关联一张指向已发布托管应用的卡片（同源回跳用）；回跳到独立来源的应用另见 `WM_ACCEPT_RETURN_ORIGINS`。一次最多 50 项（items 走 GET 查询串）。开不开由属主定）
@@ -561,6 +563,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   bench-mcp.ts（数据视图的 MCP 工具：授予按「会话 × 台 × 工具」记在自己的表里，不放进会话的 grants·申请由会话提、台的管理层批·读也按台限定·执行时把台库的方法对到工具名上）
   bench-card-health.ts（#1086 卡片地址是市场自己的数据视图台页面 /use/<台> 时健康巡检怎么记：认相对地址和本站已知来源的 /use/<台>·已对应到台的卡片按台算在线、不探测，没对应的记「待对应」并写下一步，不判离线·纯函数，不碰库）
   bench-registry.ts（视图台的登记：主库里只记有这个台、叫什么、谁建的、绑到哪个部门和团队·登记过的台才有库，没登记的标识一律当作不存在·改绑留痕·卡片 id 为主、台标识为别名：入口写卡片 id 或台标识都认（resolveBenchRef），只给 workbench_id 就开出 wb-<卡片 id>·纯数字标识不许登记·删卡片时登记和授予一起删（removeCardBench）·绑定的标识要是没撤的领域或还没迁的部门，撤了的领域拒）
+  oa-switcher.ts（OA 共享切换器的同源代理：注册表地址取 OA_APPS_REGISTRY_URL·30 秒内直接给缓存、过期先给旧的后台重取·从没取到过时样式脚本最多等 3 秒、先回说明注释·失败后 30 秒内不再去取·给浏览器的一律 no-store、nosniff，内容类型按路径定死·不带请求里的 Cookie、授权头、查询串去上游）
   bench-store.ts（台库对市场进程的接口：读写不在市场进程里跑，这里只排队、转发给工作线程、看时限、线程出事时收拾·台按标识固定分到几条道上（一道一个线程，默认核数减一、至多 4）·大写入（按体量估，不按行数）全局一次一件、做完换线程·读 3 秒写 15 秒，时限加宽限过了还不停才强行终止线程并另起·排队有上限·接口全异步·还没有对外入口，不判权限）
   bench-store-core.ts（台库的逻辑本体，在工作线程里跑：每个视图台一份自己的库，在数据目录 `bench-stores/` 下·数据集与列定义的版本·整份替换、追加、按主键更新和删行（逐行校验、幂等键、上限）·快照与退回·视图描述的版本、生效指针、并发保存不覆盖、回退只移指针·变更与写入记录只存摘要·视图取数（一次取齐各组件的数据）和表单提交·三道数据量上限·时间由调用方给、一个台的读写排成一队·到时限自己停下并回滚·运行时不引用 `db.ts`，建表语句由调用方递进来）
   bench-store-worker.ts（台库的工作线程入口：一次做一件事，只认登记过的操作名和消息格式，回话带上这件事提交了的变更）
@@ -625,6 +628,7 @@ server/src/routes/    按域分的路由模块，各带一个注册函数（一�
   teams.ts（团队与分配 /api/teams：团队页（部门 → 团队 → 成员，按看的人的可见范围在服务端裁好）、「我的 AI 员工」；管理员认领、退回、指定和移除负责人；负责人分配、收回、改派成员（改派一个事务里收回并分给另一个人；状态码不代表授权）；团队的变更记录、某人各段分配的历史（按关系裁：管理员、管理层看全部，负责人看自己的团队，本人看自己的；读不到的按不存在回））
   access.ts（角色预设 ②：以某人的身份看 /api/principals/:id/access（管理员看任何人、登录的人看自己，带 action 给判定结论）、红线清单 /api/access/red-lines、首次安装向导 /api/setup/wizard（管理员跑，属主放行））
   design-tokens.ts（设计 token 固定路径 /design/tokens@<版本>.css）
+  oa-switcher.ts（OA 共享切换器与应用中心的 6 条同源只读路由：/oa-apps.json、/oa-switcher.css、/oa-switcher.js、/oa-app-center.html、/oa-app-center.js、/app-center·跟登录门走·处理在 services/oa-switcher.ts）
   export-import.ts（导出与导入 /api/export、/api/import）
   grants.ts（角色与授予的管理接口 /api/roles、/api/grants：起草、提交、放行、撤销）
   health.ts（健康与就绪 /api/health、/api/health/ready：只回缓存的 LayerFS 结果、配了 LayerFS 才探；带 A2A 的开关、计数和时长；公开）

@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import { request, type IncomingMessage, type Server } from 'node:http';
 import type { RequestHandler } from 'express';
-import { marketPublicOrigin } from './surfaces.ts';
+import { marketAliasOrigins, marketPublicOrigin } from './surfaces.ts';
 
 const internalRequests = new WeakSet<IncomingMessage>();
 export const isStartupProbeRequest = (req: IncomingMessage): boolean => internalRequests.has(req);
@@ -90,6 +90,7 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
     const publicOrigin = marketPublicOrigin();
     const benchDecision = { target: m, surface: 'market' as const, method: 'POST', path: '/api/bench-views/wm-self-probe/mcp-requests/0', body: '{}' };
     const publicHeaders = publicOrigin ? { ...REMOTE_ANON, host: new URL(publicOrigin).host, 'sec-fetch-site': 'same-origin' } : null;
+    const alias = marketAliasOrigins()[0] ?? null;
     const table = [
       { id: 'market.mcp.initialize', target: m, surface: 'market', method: 'POST', path: '/mcp', body: '{"jsonrpc":"2.0","id":1,"method":"initialize"}', status: 401, bearer: true, mcp: true },
       { id: 'market.mcp.tools-list', target: m, surface: 'market', method: 'POST', path: '/mcp', body: '{"jsonrpc":"2.0","id":2,"method":"tools/list"}', status: 401, mcp: true },
@@ -146,6 +147,11 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       { id: 'market.areas.anonymous-spec-set', target: m, surface: 'market', method: 'POST', path: '/api/areas/wm-self-probe/specs', body: '{"body":"x"}', origin: true, headers: REMOTE_ANON, status: 401 },
       { id: 'market.areas.anonymous-read', target: m, surface: 'market', method: 'GET', path: '/api/areas', headers: REMOTE_ANON, status: 401 },
       { id: 'market.area-access.anonymous-approve', target: m, surface: 'market', method: 'POST', path: '/api/areas/wm-self-probe/access-requests/1/approve', body: '{}', origin: true, headers: REMOTE_ANON, status: 401 },
+      // 经入口网关的别名（MARKET_ALIAS_URLS）只在 Origin 和 Host 都对上同一个别名时算本站：Host 是别名、Origin 是外站的，照样当跨站拒
+      //（登录门开着时先由登录门回 401，关着时由路由回 403；两种都是拒）
+      ...(alias ? [
+        { id: 'market.alias.foreign-origin', target: m, surface: 'market' as const, method: 'GET', path: '/api/work-items', headers: { ...REMOTE_ANON, host: new URL(alias).host, origin: 'https://wm-self-probe.invalid' }, status: loginGate === 'enforce' ? 401 : 403 },
+      ] : []),
       ...(publicOrigin?.startsWith('https://') && publicHeaders ? [
         { id: 'market.relations.public-origin-approve-anonymous', target: m, surface: 'market' as const, method: 'POST', path: '/api/relations/proposals/1/approve', body: '{}', headers: { ...publicHeaders, origin: publicOrigin }, status: 401 },
         { id: 'market.report-dimensions.public-origin-activate-anonymous', target: m, surface: 'market' as const, method: 'POST', path: '/api/report-dimensions/wm-self-probe/activate', body: '{}', headers: { ...publicHeaders, origin: publicOrigin }, status: 401 },

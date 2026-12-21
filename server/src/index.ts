@@ -47,6 +47,7 @@ import { cockpitAccess } from './cockpit-access.ts';
 import { registerCookieRoutes } from './routes/cookies.ts';
 import { registerStatsRoutes } from './routes/stats.ts';
 import { registerDesignTokenRoutes } from './routes/design-tokens.ts';
+import { registerOaSwitcherRoutes } from './routes/oa-switcher.ts';
 import { registerAgentCardRoutes } from './routes/agent-card.ts';
 import { registerSummaryRoutes } from './routes/summary.ts';
 import { registerContentObservationRoutes } from './routes/content-observation.ts';
@@ -2936,6 +2937,8 @@ registerAppsStaticRoutes(http, { serveApp });
 // #321 设计 token 的固定路径（自产台 <link> 引入）：/design/tokens@<主版本>.css 推荐（主版本内名字稳定、值可变，按需重新验证），
 // /design/tokens@<完整版本>.css 精确钉版本（内容不变，可长缓存）；其他版本 404，不猜
 registerDesignTokenRoutes(http);
+// OA 共享切换器与应用中心的 6 条同源只读代理（属主 2026-12-21；没设 OA_APPS_REGISTRY_URL 时样式脚本回注释、其余 503）
+registerOaSwitcherRoutes(http);
 
 function summaryPayload() {
   const rows = listWorkbenches();
