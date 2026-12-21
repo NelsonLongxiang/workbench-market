@@ -28,6 +28,8 @@ const line = '合成会话正文';
 const input = '合成插话测试';
 const assignmentRequest = 'fixture-assignment-e2e';
 const assignmentMessage = '合成分配验收消息';
+// #1107 先问再做（属主 12-21 选 A）：本人对自己的助理说话时，市场在前面加这一行约定
+const askFirstLine = '【工作台市场·本人对自己的助理】你是我的助理。要动手改任何东西（写数据、改文件、发消息、提交、派单）之前，先在这里说清要做什么、会改哪些，等我回「同意」再做；只是查看或回答的，不用问。';
 const assignmentReply = '已收到合成分配验收消息';
 const scope = ['session.list', 'session.read', 'session.prompt', 'session.stop'];
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
@@ -97,8 +99,8 @@ const peer = createServer(async (req, res) => {
   }
   if (url.pathname === '/__dsh_a2a/user/session/prompt' && body?.id === session) {
     if (drop) { req.socket.destroy(); return; }
-    if (body.request_id === assignmentRequest && body.text === assignmentMessage) {
-      assignmentExchange = [{ i: 1, role: 'user', text: body.text }, { i: 2, role: 'assistant', text: assignmentReply }];
+    if (body.request_id === assignmentRequest && String(body.text).endsWith('\n' + assignmentMessage)) {
+      assignmentExchange = [{ i: 1, role: 'user', text: assignmentMessage }, { i: 2, role: 'assistant', text: assignmentReply }];
     }
     if (body.mode === 'trigger') {
       if (seatBusy) return json(res, 409, { ok: false, code: 'busy', error: 'trigger requires an idle session' });
@@ -475,6 +477,8 @@ try {
       const writes = requests.slice(before).filter(x => x.method === 'POST');
       assert.deepEqual(writes.map(x => [x.body.id, x.body.request_id]), [[session,'fixture-steer'],[session,'fixture-queue'],[session,'fixture-stop']]);
       assert.deepEqual(writes.map(x => x.body.mode ?? null), ['trigger', 'trigger', null]);
+      // 这时席位还不是谁的助理：原话照发，不加「先问再做」
+      assert.deepEqual(writes.slice(0, 2).map(x => x.body.text), [input, input]);
     });
     await check('busy seat or old node: trigger is refused, then the chosen mode is sent once with the same request ID', async () => {
       for (const [flag, set] of [['busy', () => { seatBusy = true; }], ['old node', () => { oldNode = true; }]]) {
@@ -571,7 +575,8 @@ try {
         assert.equal(prompt.length, 1);
         assert.equal(prompt[0].body.id, session);
         assert.equal(prompt[0].body.request_id, assignmentRequest);
-        assert.equal(prompt[0].body.text, assignmentMessage);
+        // 本人对自己的助理：前面带「先问再做」的约定，原话一字不改接在后面
+        assert.equal(prompt[0].body.text, askFirstLine + '\n' + assignmentMessage);
         assert.equal(JSON.parse(prompt[0].headers['x-dsh-on-behalf-of']).id, 'user:alpha');
         const transcript = await read(SESSIONS.alpha, {});
         assert.equal(transcript.status, 200);
