@@ -18,6 +18,10 @@
  *   A2 Host 是别名、Origin 是外站：403        A3 Origin 是别名、Host 不是：403
  *   A4 Origin 是别名的 http 写法：403         A5 管理端口上同样的别名请求：不算本站
  *   A6 启动自检有 market.alias.foreign-origin 一行（通过）
+ * 二之二、登录门开着（WM_LOGIN_GATE=enforce）、接了 OA：OA 那边按匿名取这 6 条验收
+ *   G1 6 条共享路径远程匿名取得到（200、ok），不发 Cookie（旧代码一律 401 login_required）
+ *   G2 只放读：HEAD 200、POST 401      G3 挨着的路径（多一截、子路径）和别的接口匿名照样 401；大小写不同的是同一条路由，给同一份公开内容
+ *   G4 挨着的页面路径匿名打开照样 302 去登录      G5 启动自检有 market.oa-switcher.near-miss-gated 一行（通过）
  * 三、配置写错拒绝启动：MARKET_ALIAS_URLS 写成 http、带路径；OA_APPS_REGISTRY_URL 不是 http(s)
  * 四、缓存策略（直接调 services/oa-switcher.ts，假时钟）：过了 30 秒先给旧的、后台重取；从没取到过时样式最多等一会儿
  *
@@ -203,6 +207,32 @@ try {
     check(a5.status !== 200, 'A5 管理端口上同样的别名请求：不算本站（别名只给业务面）', { status: a5.status });
     const row = ((await call('GET', '/api/health')).json?.self_probe?.rows ?? []).find((x) => x.id === 'market.alias.foreign-origin');
     check(row?.verdict === 'pass', 'A6 启动自检有 market.alias.foreign-origin 一行：Host 是别名、Origin 是外站的被拒（通过）', row);
+  }
+  await stop();
+
+  // ================= 二之二、登录门开着、接了 OA：6 条共享路径匿名取得到，挨着它们的照样要登录 =================
+  failing = false;
+  await start({ OA_APPS_REGISTRY_URL: `${UP}/oa-apps.json`, WM_LOGIN_GATE: 'enforce', ADMIN_TOKEN: 'oa-switcher-synthetic-admin' });
+  {
+    const anon = {};
+    for (const p of ['/oa-apps.json', '/oa-switcher.css', '/oa-switcher.js', '/oa-app-center.html', '/oa-app-center.js', '/app-center']) {
+      const r = await call('GET', p, { headers: REMOTE });
+      anon[p] = `${r.status}/${hdr(r).up}/${r.headers['set-cookie'] ? 'cookie' : '-'}`;
+    }
+    check(Object.values(anon).every((v) => v === '200/ok/-'), 'G1 登录门开着：6 条共享路径远程匿名取得到（200、ok），不发 Cookie（旧代码一律 401 login_required）', anon);
+    const head = await call('HEAD', '/oa-switcher.js', { headers: REMOTE });
+    const post = await call('POST', '/oa-apps.json', { headers: { ...REMOTE, 'content-type': 'application/json' } });
+    check(head.status === 200 && post.status === 401, 'G2 只放读：HEAD 200；POST 照样 401', { head: head.status, post: post.status });
+    const near = {};
+    for (const p of ['/oa-apps.json.map', '/oa-apps.jsonx', '/oa-apps.json/', '/app-center/x', '/oa-switcher.js/x', '/oa-x', '/api/work-items']) near[p] = (await call('GET', p, { headers: REMOTE })).status;
+    // 登录门和路由都不分大小写（login-gate.ts 先转小写）：大写的是同一条路由、同一份公开内容，不是越界
+    const upper = await call('GET', '/OA-APPS.JSON', { headers: REMOTE }), lower = await call('GET', '/oa-apps.json', { headers: REMOTE });
+    check(Object.values(near).every((x) => x === 401) && upper.status === 200 && upper.text === lower.text,
+      'G3 放行没越界：挨着的路径（多一截、子路径）和别的接口匿名照样 401；大小写不同的是同一条路由，给同一份公开内容', { near, upper: upper.status });
+    const page = await call('GET', '/oa-app-center.htm', { headers: { ...REMOTE, accept: 'text/html' } });
+    check(page.status === 302, 'G4 挨着的页面路径匿名打开：照样 302 去登录', page.status);
+    const row = ((await call('GET', '/api/health')).json?.self_probe?.rows ?? []).find((x) => x.id === 'market.oa-switcher.near-miss-gated');
+    check(row?.verdict === 'pass' && row?.status === 401, 'G5 启动自检有 market.oa-switcher.near-miss-gated 一行：挨着的路径匿名 401（通过）', row ?? null);
   }
   await stop();
 

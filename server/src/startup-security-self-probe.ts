@@ -149,6 +149,10 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       { id: 'market.area-access.anonymous-approve', target: m, surface: 'market', method: 'POST', path: '/api/areas/wm-self-probe/access-requests/1/approve', body: '{}', origin: true, headers: REMOTE_ANON, status: 401 },
       // 经入口网关的别名（MARKET_ALIAS_URLS）只在 Origin 和 Host 都对上同一个别名时算本站：Host 是别名、Origin 是外站的，照样当跨站拒
       //（登录门开着时先由登录门回 401，关着时由路由回 403；两种都是拒）
+      // OA 共享切换器的 6 条路径登录门放行（login-gate.ts，逐条写死）：放行没有越界，挨着它的路径（多一截后缀）照样要登录
+      ...(loginGate === 'enforce' ? [
+        { id: 'market.oa-switcher.near-miss-gated', target: m, surface: 'market' as const, method: 'GET', path: '/oa-apps.json.map', headers: { 'x-forwarded-for': '192.0.2.1' }, status: 401 },
+      ] : []),
       ...(alias ? [
         { id: 'market.alias.foreign-origin', target: m, surface: 'market' as const, method: 'GET', path: '/api/work-items', headers: { ...REMOTE_ANON, host: new URL(alias).host, origin: 'https://wm-self-probe.invalid' }, status: loginGate === 'enforce' ? 401 : 403 },
       ] : []),
