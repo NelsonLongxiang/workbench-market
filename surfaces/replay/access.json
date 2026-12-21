@@ -30,8 +30,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "179", "etag": "W/\"b3-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "principal": { "id": "user:alpha", "kind": "person", "status": "active", "display_name": "合成甲" }, "active": [], "inactive": [], "relations": { "departments": [], "teams_led": [], "members": [] } }
+            "headers": { "cache-control": "private, no-store", "content-length": "162", "etag": "W/\"a2-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "principal": { "id": "user:alpha", "kind": "person", "status": "active", "display_name": "合成甲" }, "active": [], "inactive": [], "relations": { "teams_led": [], "members": [] } }
           }
         },
         {
@@ -359,7 +359,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "565", "etag": "W/\"235-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "548", "etag": "W/\"224-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "principal": { "id": "user:alpha", "kind": "person", "status": "active", "display_name": "合成甲" },
               "active": [
@@ -378,7 +378,7 @@
                 }
               ],
               "inactive": [],
-              "relations": { "departments": [], "teams_led": [], "members": [] }
+              "relations": { "teams_led": [], "members": [] }
             }
           }
         },
@@ -391,7 +391,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "675", "etag": "W/\"2a3-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "658", "etag": "W/\"292-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "principal": { "id": "user:alpha", "kind": "person", "status": "active", "display_name": "合成甲" },
               "active": [
@@ -410,7 +410,7 @@
                 }
               ],
               "inactive": [],
-              "relations": { "departments": [], "teams_led": [], "members": [] },
+              "relations": { "teams_led": [], "members": [] },
               "decision": { "action": "workbench.list", "kind": "read", "verdict": "allow", "rule": "grant", "grant": 2, "via": "judge" }
             }
           }

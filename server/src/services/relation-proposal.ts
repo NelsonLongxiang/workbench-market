@@ -171,6 +171,7 @@ export class RelationProposalService extends Service {
         if (gone !== null && gone > this.rosterGoneMs) return `团队已经不在节点名册里超过 ${Math.round(this.rosterGoneMs / 3600_000)} 小时`;
       }
       const reg = teams().registration(k);
+      // 领域在、没撤；还没迁成领域的旧部门照旧认（旧部门作认领目标随部门表在清退第 2 片 2b 一起删）
       const targetExists = (id: string) => {
         const a = areas().get(id);
         if (a) return a.status !== 'retired';
@@ -186,9 +187,9 @@ export class RelationProposalService extends Service {
       } else {
         const parsed = parseClaimPayload(p.payload);
         const areaIds = parsed?.areas?.length ? parsed.areas.map((a) => a.id) : [p.department_id];
-        if (!areaIds.every(targetExists)) return areaIds.length > 1 ? '要挂的领域中有已经不在的' : '要挂的部门已经不在了';
+        if (!areaIds.every(targetExists)) return areaIds.length > 1 ? '要挂的领域中有已经不在的' : '要挂的领域已经不在了';
         if (parsed?.leads?.some(personGone)) return '被提名的人已停用或不在了';
-        if (reg?.claimed) return reg.department_id === p.department_id ? '团队已经挂到这个部门了' : '团队已经挂到了别的部门';
+        if (reg?.claimed) return reg.department_id === p.department_id ? '团队已经挂到这个领域了' : '团队已经挂到了别的领域';
       }
     }
     if (now - p.proposed_at > this.ttlMs) return `超过 ${Math.round(this.ttlMs / 86_400_000)} 天没人处理`;

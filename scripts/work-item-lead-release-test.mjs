@@ -22,7 +22,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { seedDepartmentAsOwnerDid } from './lib/legacy-dept-seed.mjs';
+import { seedMigratedDepartment } from './lib/legacy-dept-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -106,7 +106,7 @@ try {
     db.close();
   }
   // 部门负责人、团队认领由属主（本机命令行）做，直接生效：这里要的是已确认的负责人
-  const dept = seedDepartmentAsOwnerDid(DEPT_DB(), 'sales', '合成销售部', 'user:beta');
+  const dept = seedMigratedDepartment(DEPT_DB(), 'sales', '合成销售部', 'user:beta');
   const claim = await call('POST', '/api/teams/claim', {}, { host: HOST, team: TEAM, department: 'sales' });
   if (![dept, claim].every((r) => r.status >= 200 && r.status < 300)) throw new Error(`团队搭不起来：${show({ dept, claim })}`);
 
@@ -227,7 +227,7 @@ try {
   // ---------- 只是提议的负责人不放（关系确认制）----------
   {
     // 没有负责人的团队 B：先认领到一个没有部门负责人的部门（属主，直接生效），再由管理口令提议一个负责人（只记成提议，待确认）
-    seedDepartmentAsOwnerDid(DEPT_DB(), 'nolead', '合成没有负责人的部门');
+    seedMigratedDepartment(DEPT_DB(), 'nolead', '合成没有负责人的部门');
     const c = await call('POST', '/api/teams/claim', {}, { host: HOST, team: VACANT, department: 'nolead' });
     const p = await call('POST', '/api/teams/leads', ADMIN, { host: HOST, team: VACANT, principal: 'user:no-flag' });
     const r = await release(I.vacant.item, WHO.无关的人), d = await detail(I.vacant.item, WHO.管理层);

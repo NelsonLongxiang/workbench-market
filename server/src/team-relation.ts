@@ -3,31 +3,30 @@
  * 不各自查表。负责人、分配是按对象的范围，统一判定还不认（遗留差异 L13），所以这些域自己判、路由声明「状态码不代表授权」。
  *
  * 主体：{ principal: 'user:…' }（人），或者 { seat: { host, team, seat, seat_id? } }（AI 团队的席位，按名册认）。
- * 对象：{ department: '<部门标识>' }、{ team: { host, team } }、{ seat: { host, team, seat, seat_id? } }。
+ * 对象：{ department: '<领域标识>' }（字段名沿用，存的是领域标识）、{ team: { host, team } }、{ seat: { host, team, seat, seat_id? } }。
  * 关系（可以有几种）：
- *   · dept-member、dept-lead：这个人是部门成员 / 部门负责人（对团队、席位：看团队所挂的部门）。dept-lead 要部门上写着他、并且他持有
- *     这个部门的拍板授予；只有字段的报 dept-lead-pending（待属主放行），它不带任何权力，只给页面显示；
- *   · team-lead：这个人是团队的负责人（另外指定的，或所挂部门的负责人——后者同样要持有部门的拍板授予）；
+ *   · 部门清退（属主 2026-12-21）后不再有 dept-member、dept-lead、dept-lead-pending：组织关系看领域授予（judgment.ts 的 scopedVerdict）；
+ *   · team-lead：这个人是团队的负责人（另外指定的，或所挂领域上生效的领域负责人授予）；
  *   · seat-owner：这个席位现在分配给了这个人（对团队：这个团队里有分给他的成员）；
  *   · team-seat：这个席位在名册里、属于这个团队（对部门：属于挂在这个部门下的团队）；
  *   · router：这个席位是这个团队的总工；
  *   · same-seat：主体和对象是同一个席位。
- * 都不是就是空数组。另带显示用的：团队名（画布名）、部门名、负责人的显示名、成员主人的显示名。
+ * 都不是就是空数组。另带显示用的：团队名（画布名）、所挂领域名（字段名沿用 department）、负责人的显示名、成员主人的显示名。
  *
  * 约定（规范 14「关系由谁说了算」）：关系不带来权限，只能用来收窄。
- *   · dept-member 来自部门成员表，管理员可写，只是组织信息：任何调用方都不许凭它放行。要按部门放行，问 judgment.ts 的 scopedVerdict（只认已放行的授予）。
- *   · team-lead、dept-lead、team-seat 对部门、seat-owner 反映的是已确认的关系：部门负责人、团队负责人只有属主能定，团队认领到部门要管理层或
- *     接收部门的负责人确认（services/relation-proposal.ts），成员分配只有团队负责人或管理层做。提议期间这些关系不存在，这里查不到。
+ *   · 要按领域放行，问 judgment.ts 的 scopedVerdict（只认已放行的授予）。
+ *   · team-lead、team-seat 对领域、seat-owner 反映的是已确认的关系：团队负责人只有属主能定，团队认领到领域要管理层或
+ *     接收领域的负责人确认（services/relation-proposal.ts），成员分配只有团队负责人或管理层做。提议期间这些关系不存在，这里查不到。
  */
 import { svc } from './context.ts';
 import { teamName } from './services/a2a-roster.ts';
 import { currentNode, sameSeat, type SeatKey, type TeamKey, type TeamService, type TeamView } from './services/team.ts';
-import type { DepartmentService } from './services/department.ts';
+import type { AreaService } from './services/area.ts';
 import type { GrantService } from './services/grant.ts';
 
 export type Subject = { principal: string } | { seat: { host: string; team: string; seat: string; seat_id?: string } };
 export type Target = { department: string } | { team: TeamKey } | { seat: { host: string; team: string; seat: string; seat_id?: string } };
-export type Relation = 'dept-member' | 'dept-lead' | 'dept-lead-pending' | 'team-lead' | 'seat-owner' | 'team-seat' | 'router' | 'same-seat';
+export type Relation = 'team-lead' | 'seat-owner' | 'team-seat' | 'router' | 'same-seat';
 export type RelationResult = {
   relations: Relation[];
   display: {
@@ -41,10 +40,6 @@ export type RelationResult = {
 const teams = () => svc<TeamService>('teams');
 const seatKey = (s: { host: string; team: string; seat: string; seat_id?: string }): SeatKey => ({ host: s.host, team: s.team, seat: s.seat, seat_id: s.seat_id ?? '' });
 export { teamName };
-function deptRelations(principal: string, departmentId: string): Relation[] {
-  const r = teams().departmentRole(principal, departmentId);
-  return [...(r.member ? ['dept-member' as const] : []), ...(r.lead ? ['dept-lead' as const] : []), ...(r.leadPending ? ['dept-lead-pending' as const] : [])];
-}
 
 export function relationOf(subject: Subject, target: Target): RelationResult {
   const rel = new Set<Relation>();
@@ -53,22 +48,19 @@ export function relationOf(subject: Subject, target: Target): RelationResult {
   let team: TeamKey | null = null;
   let seat: SeatKey | null = null;
   let departmentId = '';
-  let attachedIds: string[] = [];
   if ('department' in target) departmentId = target.department;
   else if ('team' in target) team = target.team;
   else { seat = seatKey(target.seat); team = { host: seat.host, team: seat.team }; }
   if (team) {
     const reg = teams().registration(team);
-    if (reg?.claimed) {
-      departmentId = reg.department_id;
-      attachedIds = teams().attachedAreas(team).map((a) => a.area_id);
-      if (attachedIds.length === 0 && departmentId) attachedIds = [departmentId];
-    }
+    if (reg?.claimed) departmentId = reg.department_id;
     display.team = { host: team.host, team: team.team, name: teamName(team.team) };
     display.leads = teams().leads(team).map((l) => ({ principal: l.principal, display_name: l.display_name }));
   }
   if (departmentId) {
-    display.department = teams().department(departmentId);
+    // 所挂领域（主领域）的名字；部门清退后不再查部门表
+    const area = svc<AreaService>('areas').get(departmentId);
+    display.department = area ? { id: area.id, name: area.name } : null;
   }
   if (seat) {
     // 席位在名册里这个团队下才算有主人（seat_id 按节点认，团队另外核）
@@ -78,8 +70,6 @@ export function relationOf(subject: Subject, target: Target): RelationResult {
 
   if ('principal' in subject) {
     const p = subject.principal;
-    const deptIds = attachedIds.length ? attachedIds : (departmentId ? [departmentId] : []);
-    for (const did of deptIds) for (const r of deptRelations(p, did)) rel.add(r);
     if (team && display.leads.some((l) => l.principal === p)) rel.add('team-lead');
     if (seat && display.owner?.principal === p) rel.add('seat-owner');
     if (team && !seat && teams().assignedTo(p).some((a) => a.host === team.host && a.team === team.team)) rel.add('seat-owner');
@@ -113,7 +103,7 @@ export function orgWideManagement(principal: string | null): boolean {
 /**
  * 这个人看不看得到这个团队（团队页的列表、事项的「等谁放行」里负责人的名字共用这一处）：
  *   管理员（管理口令、身份来源管理员）看全部；待认领的别人看不到；管理层看全部认领过的；
- *   其余只看自己是负责人、有成员分给自己、或所挂部门里有自己的团队
+ *   其余只看自己是负责人、有成员分给自己、或对所挂领域有授予的团队（部门清退后不再看部门成员）
  */
 export function teamVisibleTo(v: { admin: boolean; principal: string | null; management: boolean }, t: TeamView): boolean {
   if (v.admin) return true;
@@ -125,8 +115,6 @@ export function teamVisibleTo(v: { admin: boolean; principal: string | null; man
   const areaIds = new Set<string>(t.areas?.map((a) => a.id) ?? []);
   if (t.department) areaIds.add(t.department.id);
   if (areaIds.size > 0) {
-    const myDepts = svc<DepartmentService>('departments').of(v.principal);
-    if (myDepts.some((x) => areaIds.has(x.id))) return true;
     const myAreas = svc<GrantService>('grants').areasOf(v.principal);
     if (myAreas.some((id) => areaIds.has(id))) return true;
   }
@@ -134,24 +122,20 @@ export function teamVisibleTo(v: { admin: boolean; principal: string | null; man
 }
 
 /**
- * 一个人身上的团队这层关系（「谁能做什么」页用）：在哪些部门（成员、负责人）、是哪些团队的负责人（另外指定的、经部门推出来的）、
- * 手上分到了哪些成员。只有关系本身，不带事项内容。和 relationOf 一样只反映已确认的关系（提议期间的不在这里）。
- * 注意 dept-member 只是组织信息，不能拿来放行（见文件头）。
+ * 一个人身上的团队这层关系（「谁能做什么」页用）：是哪些团队的负责人（另外指定的、所挂领域上的领域负责人）、手上分到了哪些成员。
+ * 只有关系本身，不带事项内容。和 relationOf 一样只反映已确认的关系（提议期间的不在这里）。
+ * 部门清退（属主 2026-12-21）：原来的「在哪些部门（成员、负责人）」一栏去掉，组织归属看这个人的领域授予。
  */
 export type RelationsSummary = {
-  /** lead：已放行的负责人（有这个部门的拍板授予）；lead_pending：部门上写着他、还没有授予（待属主放行，不带权力） */
-  departments: { id: string; name: string; member: boolean; lead: boolean; lead_pending: boolean }[];
-  teams_led: { host: string; team: string; name: string; department: { id: string; name: string } | null; source: 'explicit' | 'department' | 'area' }[];
+  teams_led: { host: string; team: string; name: string; department: { id: string; name: string } | null; source: 'explicit' | 'area' }[];
   members: { host: string; team: string; team_name: string; seat: string; seat_id: string; since: number }[];
 };
 export function relationsSummaryOf(principal: string): RelationsSummary {
-  const departments = svc<DepartmentService>('departments').of(principal)
-    .map((d) => ({ id: d.id, name: d.name, member: d.is_member, lead: d.is_lead, lead_pending: !!d.lead_pending }));
   const teams_led = teams().allViews().flatMap((t) => {
     const l = t.leads.find((x) => x.principal === principal);
     return l ? [{ host: t.host, team: t.team, name: teamName(t.team), department: t.department, source: l.source }] : [];
   });
   const members = teams().assignedTo(principal)
     .map((a) => ({ host: a.host, team: a.team, team_name: teamName(a.team), seat: a.seat, seat_id: a.seat_id, since: a.assigned_at }));
-  return { departments, teams_led, members };
+  return { teams_led, members };
 }

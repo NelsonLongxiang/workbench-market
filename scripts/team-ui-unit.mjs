@@ -2,7 +2,8 @@
 /** 「团队」页的纯函数单测（web/src/team-view.ts）：应答整形、管理员视图、团队状态、负责人、成员归谁用、计数、空的说法、读不到和被拒的说法、建部门的校验。数据都是合成的。 */
 // 在非 UTC 的时区里跑（东八区）：不带时区的时间写法要按 UTC 解析，在这里才看得出来
 process.env.TZ = 'Asia/Shanghai';
-import { actionProblem, approvedNotice, areasOf, assistantDoneText, assistantOps, assistantProblem, claimedAreaGroups, isAssistantMarkDisabled, isMyAssistant, myAssistantOnHost, needsMigration, DEPT_LEAD_DRAFTED, assignedText, memberlessText, departmentsOf, claimedTeams, emptyText, isAdminView, leadsOf, newDeptProblem, personName, memberLabel, nodeLabel, rosterAt, rosterStaleText, deptLeadText, leadPendingGrantText, reassignHintText, sourceProblem, teamCounts, teamStatusLabel, teamTitle, teamsOf, pendingText, proposedText , proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, claimButtonText, teamKey, outcomeLabel, outcomeReasonText, assignOps, assigneeOptions, assignDoneText, unassignConfirmText, ASSIGN_BY_TEXT } from '../web/src/team-view.ts';
+import { actionProblem, approvedNotice, areasOf, assistantDoneText, assistantOps, assistantProblem, claimedAreaGroups, isAssistantMarkDisabled, isMyAssistant, myAssistantOnHost, needsMigration, DEPT_LEAD_DRAFTED, assignedText, memberlessText, claimedTeams, emptyText, isAdminView, leadsOf, personName, memberLabel, nodeLabel, rosterAt, rosterStaleText, reassignHintText, sourceProblem, teamCounts, teamStatusLabel, teamTitle, teamsOf, pendingText, proposedText , proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, claimButtonText, teamKey, outcomeLabel, outcomeReasonText, assignOps, assigneeOptions, assignDoneText, unassignConfirmText, ASSIGN_BY_TEXT } from '../web/src/team-view.ts';
+import * as teamViewModule from '../web/src/team-view.ts';
 
 import { canOpenSeatSession } from '../web/src/seat-session.ts';
 
@@ -14,7 +15,7 @@ const member = (seat, more = {}) => ({ seat, seat_id: '', name: '', role: 'worke
 const team = (more = {}) => ({ host: 'a1b2c3d4', team: 'ops/canvas/合成运营', name: '合成运营', status: 'active', in_roster: true, department: { id: 'ops', name: '运营部' }, leads: [], router: null, members: [], ...more });
 const body = {
   departments: [{ id: 'ops', name: '运营部', lead: { principal: 'user:zhang', display_name: '张经理' }, teams: [team({
-    leads: [{ principal: 'user:zhang', display_name: '张经理', source: 'department' }, { principal: 'user:li', display_name: '', source: 'explicit' }, { principal: 'user:zhang', display_name: '张经理', source: 'explicit' }],
+    leads: [{ principal: 'user:zhang', display_name: '张经理', source: 'explicit' }, { principal: 'user:li', display_name: '', source: 'explicit' }, { principal: 'user:zhang', display_name: '张经理', source: 'explicit' }],
     router: member('ops/a1b2c3d4', { name: '总工', role: 'router', router: true, active_items: 2 }),
     members: [member('ops/00000001', { name: '小算', active_items: 3, assigned_to: { principal: 'user:wang', display_name: '王' } }), member('ops/00000002', { active_items: 1 }), { bad: true }],
   }), { team: 'x' }] }, { id: 7 }],
@@ -33,7 +34,7 @@ ok('席位会话：团队负责人可进组内总工和成员', canOpenSeatSessi
   && canOpenSeatSession(leadMine, sessionTeam, sessionTeam.members[1]));
 ok('席位会话：不可凭管理权限、待放行或缺失的关系打开', !canOpenSeatSession(null, sessionTeam, sessionMember)
   && !canOpenSeatSession({ principal: 'user:other', teams: [], members: [] }, { ...sessionTeam, can_assign: true }, sessionMember)
-  && !canOpenSeatSession(leadMine, { ...sessionTeam, leads: [], lead_pending_grant: { principal: 'user:zhang' } }, sessionMember)
+  && !canOpenSeatSession(leadMine, { ...sessionTeam, leads: [] }, sessionMember)
   && !canOpenSeatSession(leadMine, { ...sessionTeam, in_roster: false }, sessionMember));
 ok('席位会话：团队卡写着负责人，但本人的关系清单不含这个团队时不可进', !canOpenSeatSession({ ...leadMine, teams: [] }, sessionTeam, sessionTeam.router)
   && !canOpenSeatSession({ ...leadMine, teams: [{ host: sessionTeam.host, team: 'ops/canvas/其他团队' }] }, sessionTeam, sessionMember));
@@ -43,8 +44,8 @@ ok('整形：坏的部门、团队、成员丢掉，不崩', t.departments.lengt
 ok('整形：不是对象、不是数组都按空', J(teamsOf(null)) === '{"departments":[],"unclaimed":null,"can":null}' && teamsOf({ departments: 'x', unclaimed: 'y' }).unclaimed === null);
 ok('管理员视图：应答里有「待认领的团队」这一栏才算（空数组也算）', !isAdminView(t) && isAdminView(teamsOf({ departments: [], unclaimed: [] })));
 ok('团队状态：四种说法；原型链上的名字、不认识的不当状态', J(['active', 'lead-vacant', 'off-roster', 'unclaimed'].map((s) => teamStatusLabel(s).text)) === '["正常","负责人缺位","不在名册","待认领"]' && teamStatusLabel('toString').text === '状态未知' && teamStatusLabel(undefined).text === '状态未知');
-ok('#1101 S1 负责人：领域负责人带上领域名；同一个人另外指定又是领域负责人只列一次、也带领域名；领域形状不对、没名字的不带', J(leadsOf({ leads: [{ principal: 'user:a', display_name: '甲', source: 'area', area: { id: 'ops', name: '运营' } }, { principal: 'user:b', display_name: '乙', source: 'explicit', area: { id: 'ops', name: '运营' } }, { principal: 'user:b', display_name: '乙', source: 'area', area: { id: 'ops', name: '运营' } }, { principal: 'user:c', display_name: '丙', source: 'area', area: { id: 'x' } }, { principal: 'user:d', display_name: '丁', source: 'area', area: 'ops' }] })) === '[{"name":"甲","viaDepartment":false,"viaArea":"运营"},{"name":"乙","viaDepartment":false,"viaArea":"运营"},{"name":"丙","viaDepartment":false},{"name":"丁","viaDepartment":false}]');
-ok('负责人：去重，挂部门带来的标出来；没有显示名用标识去前缀', J(leadsOf(t.departments[0].teams[0])) === '[{"name":"张经理","viaDepartment":true},{"name":"li","viaDepartment":false}]');
+ok('#1101 S1 负责人：领域负责人带上领域名；同一个人另外指定又是领域负责人只列一次、也带领域名；领域形状不对、没名字的不带', J(leadsOf({ leads: [{ principal: 'user:a', display_name: '甲', source: 'area', area: { id: 'ops', name: '运营' } }, { principal: 'user:b', display_name: '乙', source: 'explicit', area: { id: 'ops', name: '运营' } }, { principal: 'user:b', display_name: '乙', source: 'area', area: { id: 'ops', name: '运营' } }, { principal: 'user:c', display_name: '丙', source: 'area', area: { id: 'x' } }, { principal: 'user:d', display_name: '丁', source: 'area', area: 'ops' }] })) === '[{"name":"甲","viaArea":"运营"},{"name":"乙","viaArea":"运营"},{"name":"丙"},{"name":"丁"}]');
+ok('负责人：去重；没有显示名用标识去前缀；部门清退后不再标「沿用原部门负责人」', J(leadsOf(t.departments[0].teams[0])) === '[{"name":"张经理"},{"name":"li"}]');
 ok('成员归谁用：分配给某人 / 团队公用', assignedText(t.departments[0].teams[0].members[0]) === '分配给 王' && assignedText(t.departments[0].teams[0].members[1]) === '团队公用');
 ok('计数：成员不算总工；在办把总工也算上', J(teamCounts(t.departments[0].teams[0])) === '{"members":2,"active":6}');
 ok('计数：非法或未上报的在办数使合计未知，不显示部分合计',
@@ -68,8 +69,6 @@ ok('名册停推：服务端没给分钟数时按收到时刻算；两样都没�
 ok('名册停推：按分钟、两小时以上按小时、两天以上按天', rosterStaleText({ roster_at: T0, roster_stale: true, roster_stale_for: 15 }, T0) === '名册已 15 分钟没更新' && rosterStaleText({ roster_at: T0, roster_stale: true, roster_stale_for: 119 }, T0) === '名册已 119 分钟没更新' && rosterStaleText({ roster_at: T0, roster_stale: true, roster_stale_for: 180 }, T0) === '名册已 3 小时没更新' && rosterStaleText({ roster_at: T0, roster_stale: true, roster_stale_for: 3000 }, T0) === '名册已 2 天没更新');
 ok('人名：显示名优先，没有去前缀，空的给空串', personName({ principal: 'user:zhao', display_name: '' }) === 'zhao' && personName(null) === '');
 
-const deps = departmentsOf({ departments: [{ id: 'ops', name: '运营部', lead: null, member_count: 3 }, { name: '缺标识' }] });
-ok('部门列表：缺标识的丢掉；不是对象按空', deps.length === 1 && deps[0].member_count === 3 && departmentsOf('x').length === 0);
 ok('团队按卡片呈现：打平已裁剪的分组，保留成员和负责人，不从待认领列表补进来', claimedTeams(t).length === 1 && claimedTeams(t)[0] === t.departments[0].teams[0] && claimedTeams(teamsOf({ departments: [{ id: 'blank' }], unclaimed: [team()] })).length === 0);
 ok('空态：管理员可见待认领提示，其他用户只提示无可见团队', /待认领的团队/.test(emptyText(teamsOf({ departments: [], unclaimed: [] }), true)) && emptyText(teamsOf({ departments: [] }), false) === '还没有你能看到的团队。');
 ok('空态：分组空但有待认领团队，或存在已认领团队时不提示空', emptyText(teamsOf({ departments: [], unclaimed: [team({ status: 'unclaimed', department: null })] }), true) === null && emptyText(t, false) === null);
@@ -83,7 +82,6 @@ ok('已有一条没结束的（skipped: already_open）：说没有另起草、�
 ok('别的提议（没有 drafted_grant_id，或者不是数字）：不另提示', approvedNotice({ proposal: { status: 'approved' } }) === null && approvedNotice({ drafted_grant_id: '7' }) === null && approvedNotice(null) === null);
 ok('确认被拒：409 area_not_migrated 才给去「领域」页的链接；照服务端的说法（actionProblem 原样给 message）', needsMigration({ status: 409, body: { error: 'area_not_migrated', message: '合成：先迁' } }) && !needsMigration({ status: 409, body: { error: 'state' } }) && !needsMigration({ status: 200, body: {} })
   && actionProblem({ status: 409, body: { error: 'area_not_migrated', message: '合成：先迁成领域' } }) === '合成：先迁成领域');
-ok('建部门：名称必填、≤64；标识按服务端同一条；不能和已有的重复', newDeptProblem('ops-2', '运营二部', deps) === null && /部门名称/.test(newDeptProblem('x', ' ', deps)) && /小写字母开头/.test(newDeptProblem('2ops', '某部', deps)) && /小写字母开头/.test(newDeptProblem('Ops', '某部', deps)) && /已经有部门在用/.test(newDeptProblem('ops', '某部', deps)) && /最多 64/.test(newDeptProblem('ok', '长'.repeat(65), deps)));
 ok('说法里没有开发用语', [emptyText(teamsOf({ departments: [] }), [], true), sourceProblem('团队', { status: 500 }).text, actionProblem({ status: 500, body: null })].every((s) => !/接口|字段|暂无数据|待实现|principal|seat/.test(s)));
 
 // 关系确认制（#638）：提议不当成已生效；按钮照服务端的 can
@@ -91,9 +89,9 @@ ok('说法里没有开发用语', [emptyText(teamsOf({ departments: [] }), [], t
   const pv = teamsOf({ can: { claim: false, propose_claim: true, add_lead: false, propose_lead: true, manage_departments: true },
     departments: [{ id: 'ops', name: '运营部', lead: null, pending_lead: { id: 3, principal: 'user:li', department: 'ops', confirm_by_text: '属主' }, teams: [team({ pending_leads: [{ id: 4, principal: 'user:li', department: null, confirm_by_text: '属主' }, { bad: 1 }] })] }],
     unclaimed: [{ host: 'a1b2c3d4', team: 'ops/canvas/别队', pending_claim: { id: 5, principal: null, department: 'ops', confirm_by_text: '管理层或接收部门的负责人' } }, { host: 'a1b2c3d4', team: 'ops/canvas/又一队', pending_claim: null }] });
-  ok('整形：can 照服务端（缺的、不是 true 的都当假）；没有 can 是 null（老应答）', J(pv.can) === J({ claim: false, propose_claim: true, add_lead: false, propose_lead: true, manage_departments: true }) && teamsOf({ departments: [] }).can === null);
-  ok('整形：待确认的认领、团队负责人、部门负责人带上；坏的丢掉；没有的是 null',
-    pv.unclaimed[0].pending_claim?.id === 5 && pv.unclaimed[1].pending_claim === null && pv.departments[0].pending_lead?.principal === 'user:li' && pv.departments[0].teams[0].pending_leads.length === 1);
+  ok('整形：can 照服务端（缺的、不是 true 的都当假）；没有 can 是 null（老应答）；部门清退后不再认 manage_departments（老应答带着也丢掉）', J(pv.can) === J({ claim: false, propose_claim: true, add_lead: false, propose_lead: true }) && teamsOf({ departments: [] }).can === null);
+  ok('整形：待确认的认领、团队负责人带上；坏的丢掉；没有的是 null；分组不再带部门负责人和部门负责人提议（老应答带着也丢掉）',
+    pv.unclaimed[0].pending_claim?.id === 5 && pv.unclaimed[1].pending_claim === null && !('pending_lead' in pv.departments[0]) && !('lead' in pv.departments[0]) && pv.departments[0].teams[0].pending_leads.length === 1);
   ok('「已提出，等〈谁〉确认」：谁照服务端给的；没给写「业务侧」', pendingText({ confirm_by_text: '属主' }) === '已提出，等属主确认' && pendingText({ confirm_by_text: '' }) === '已提出，等业务侧确认'
     && pendingText(teamsOf({ departments: [], unclaimed: [{ host: 'a1b2c3d4', team: 'x', pending_claim: { id: 1 } }] }).unclaimed[0].pending_claim) === '已提出，等业务侧确认');
   ok('写操作的应答：202 带提议、建部门带 lead_proposal 都是「已提出」；直接生效的（200、201 不带提议）不是',
@@ -107,10 +105,10 @@ const P = (id, kind, more = {}) => ({ id, kind, status: 'pending', department_id
 const props = proposalsOf({ proposals: [P(1, 'team-claim', { can_approve: true, can_reject: true }), P(2, 'team-lead', { mine: true, can_reject: true, confirm_by_text: '属主' }), P(3, 'dept-lead', { approve_denied_text: '只有属主能放行', can_reject: true }), P(4, 'team-claim', { status: 'approved' }), P(5, 'weird'), { id: 'x' }] });
 ok('提议整形：can_approve、can_reject、mine 只认真正的布尔真（字符串 \'true\'、数字 1 都当不是）', (() => { const q = proposalsOf({ proposals: [P(31, 'team-claim', { can_approve: 'true', can_reject: 1, mine: 'true' }), P(32, 'team-claim', { can_approve: 1 })] }); return q[0].can_approve === false && q[0].can_reject === false && q[0].mine === null && q[1].can_approve === false && proposalGroups(q).forMe.length === 0 && rejectLabel(q[0]) === null; })());
 ok('提议整形：只留待确认的、种类认得的；mine 没给是 null', props.length === 3 && props[0].mine === null && props[1].mine === true && props[2].approve_denied_text === '只有属主能放行');
-const kn = knownNames(teamsOf({ departments: [{ id: 'synthetic-ops', name: '合成运营部', teams: [] }], unclaimed: [{ host: 'a1b2c3d4', team: 'ops/canvas/合成运营', name: '合成运营' }] }), [], [{ id: 'user:yi', name: '乙主管' }]);
+const kn = knownNames(teamsOf({ departments: [{ id: 'synthetic-ops', name: '合成运营部', teams: [] }], unclaimed: [{ host: 'a1b2c3d4', team: 'ops/canvas/合成运营', name: '合成运营' }] }), [{ id: 'user:yi', name: '乙主管' }]);
 ok('提议怎么说：认领、团队负责人、部门负责人；名字取页面已有的', proposalTitle(props[0], kn) === '把「合成运营」挂到「合成运营部」' && proposalTitle(props[1], kn) === '让 乙主管 做「合成运营」的负责人' && proposalTitle(props[2], kn) === '让 乙主管 做「合成运营部」的负责人');
-const none = knownNames(teamsOf({ departments: [] }), null, []);
-ok('名字页面也不知道时写人话，不露标识；服务端给了名字就用服务端的', proposalTitle(props[0], none) === '把「一个团队」挂到「一个部门」' && proposalTitle(props[1], none) === '让 一位同事 做「一个团队」的负责人' && proposalTitle(proposalsOf({ proposals: [P(9, 'team-claim', { team_name: '服务端团队', department_name: '服务端部门' })] })[0], none) === '把「服务端团队」挂到「服务端部门」');
+const none = knownNames(teamsOf({ departments: [] }), []);
+ok('名字页面也不知道时写人话，不露标识；服务端给了名字就用服务端的', proposalTitle(props[0], none) === '把「一个团队」挂到「一个领域」' && proposalTitle(props[1], none) === '让 一位同事 做「一个团队」的负责人' && proposalTitle(proposalsOf({ proposals: [P(9, 'team-claim', { team_name: '服务端团队', department_name: '服务端部门' })] })[0], none) === '把「服务端团队」挂到「服务端部门」');
 ok('谁提的：服务端的名字；管理口令写「管理员」，本机命令行写「本机命令行」；对不到人写「一位同事」', proposerText(props[0], none) === '管理员' && proposerText(proposalsOf({ proposals: [P(9, 'team-claim', { proposed_by: 'cli' })] })[0], none) === '本机命令行' && proposerText(proposalsOf({ proposals: [P(9, 'team-claim', { proposed_by: 'user:zz' })] })[0], none) === '一位同事' && proposerText(proposalsOf({ proposals: [P(9, 'team-claim', { proposed_by_name: '丙' })] })[0], none) === '丙');
 const g = proposalGroups(props);
 ok('分组：能确认的进「等你确认」，自己提的进「你提的」（能确认也不进前一组），其余进「别的」', J(g.forMe.map((p) => p.id)) === '[1]' && J(g.mine.map((p) => p.id)) === '[2]' && J(g.others.map((p) => p.id)) === '[3]' && proposalGroups(proposalsOf({ proposals: [P(7, 'team-claim', { mine: true, can_approve: true })] })).forMe.length === 0);
@@ -161,15 +159,9 @@ ok('收回回 202：照提议说（提示），不说已收回', J(assignDoneTex
 ok('一步改派：本来就分给这个人（changed=false）照实说，是提示；原来没人分着（from=null）写「已分配给」', J(assignDoneText('reassign', '小算', '赵', { status: 200, body: { ok: true, changed: false, id: 4, from: 'user:zhao' } })) === J({ kind: 'info', text: '「小算」本来就分给 赵。' })
   && J(assignDoneText('reassign', '小算', '赵', { status: 200, body: { ok: true, changed: true, id: 5, from: null } })) === J({ kind: 'success', text: '「小算」已分配给 赵。' }));
 ok('改派前的说明：一步办完，事项归属和收回同一个口径', reassignHintText('丙') === '现在分给 丙。改派一步办完：分给 丙 期间接手的事，丙 照样看得到；改派之后再接的事，算新的人的。');
-{
-  const pg = teamsOf({ departments: [{ id: 'ops', name: '运营部', lead: { principal: 'user:zhang', display_name: '张经理', grant: 'missing' }, teams: [team({ lead_pending_grant: { principal: 'user:zhang', display_name: '张经理' } })] },
-    { id: 'rd', name: '研发部', lead: { principal: 'user:li', display_name: '', grant: 'active' }, teams: [team({ lead_pending_grant: 'x' })] }, { id: 'qa', name: '质检部', lead: { principal: 'user:qian', display_name: '钱' }, teams: [] }] });
-  ok('部门负责人待属主放行（grant=missing）：写「（待属主放行权限）」，不当成负责人；已放行、没给 grant（旧应答）照常写', deptLeadText(pg.departments[0].lead) === '负责人 张经理（待属主放行权限）' && deptLeadText(pg.departments[1].lead) === '负责人 li' && deptLeadText(pg.departments[2].lead) === '负责人 钱' && deptLeadText(null) === '部门还没有负责人'
-    && departmentsOf({ departments: [{ id: 'ops', name: '运营部', lead: { principal: 'user:zhang', display_name: '张经理', grant: 'missing' } }] })[0].lead.pending === true);
-  const taken = departmentsOf({ departments: [{ id: 'ops', name: '运营部', lead: { principal: 'user:zhang', display_name: '张经理', grant: 'superseded' } }] })[0].lead;
-  ok('部门授予已收口、他是同标识领域负责人（grant=superseded）：写「（权限按领域负责人）」，不写待放行', taken.pending === false && taken.superseded === true && deptLeadText(taken) === '负责人 张经理（权限按领域负责人）');
-  ok('团队上的 lead_pending_grant：头卡补一句「部门负责人 X（待属主放行权限）」；不是人（形状不对）、没给的不写', leadPendingGrantText(pg.departments[0].teams[0]) === '部门负责人 张经理（待属主放行权限）' && leadPendingGrantText(pg.departments[1].teams[0]) === null && leadPendingGrantText(teamsOf({ departments: [{ id: 'd', teams: [team()] }] }).departments[0].teams[0]) === null);
-}
+ok('部门清退（属主 2026-12-21）：部门列表、部门负责人待放行、团队上「部门负责人待放行」、建部门校验这些说法都删掉了',
+  ['departmentsOf', 'deptLeadText', 'leadPendingGrantText', 'newDeptProblem', 'DEPT_ID_RE'].every((k) => !(k in teamViewModule))
+  && !('lead_pending_grant' in teamsOf({ departments: [{ id: 'ops', name: '运营部', teams: [team({ lead_pending_grant: { principal: 'user:zhang', display_name: '张经理' } })] }] }).departments[0].teams[0]));
 ok('分配被拒：服务端的说法原样给（409 已分给别人、422 不是启用的人、403 不是负责人）', actionProblem({ status: 409, body: { error: 'seat_assigned', message: '这个成员已经分给 user:wang，先收回再分' } }) === '这个成员已经分给 user:wang，先收回再分' && actionProblem({ status: 403, body: { error: 'not_team_lead' } }) === '你的账号现在不能做这一步。');
 
 // #1101 多领域与整包提议视图逻辑

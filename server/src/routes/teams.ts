@@ -26,12 +26,12 @@
  *
  * 页面只渲染、不自己判：GET /api/teams 顶层带 can（认领、退回、增减负责人、管部门，都是管理面），
  * 每个团队带 can_assign / assign_denied_text（和分配、收回接口用同一处判断 assignRefusal），
- * can_assign 为真的团队带 assignable：可以分给谁（所挂部门的成员和负责人、这个团队的负责人，启用的人）；
+ * can_assign 为真的团队带 assignable：可以分给谁（所挂领域上有授予的人、这个团队的负责人，启用的人）；
  * 成员上另带 assistant: true（#1107 B：当前分配标了个人助理；WM_ASSISTANT_SEAT_MARK 关闭时不带）。
  * 每个团队（含待认领的）带 node_name：节点在对端登记表里的名字，没有为 null；roster_received_at：最近一次收下这个节点名册的时间。
  * 顶层 roster_stale_minutes 是名册停推的阈值；每个团队带 roster_stale（这个节点的名册停推了没有）、roster_stale_for_minutes（停推时离最近一次收到多少分钟），
  * 和「等你拍板」的名册停推同一个判断（TeamService 的 staleBy）。
- * 每个团队带 lead_pending_grant：所挂部门上写着负责人、但他没有这个部门拍板授予的（待属主放行）——他不算负责人，不带任何权力，页面写「负责人（待属主放行权限）」。
+ * 部门清退（属主 2026-12-21）：团队不再带 lead_pending_grant（部门负责人待属主放行），分组不再带部门负责人，can 不再带 manage_departments。
  *
  * 分配、收回由「这个人是不是这个团队的负责人」判，是按对象的范围（统一判定还不认，L13），路由声明「状态码不代表授权」；
  * 写请求总门对这两条放行（index.ts 的 REMOTE_ALLOW_PREFIX），认人、同源、负责人在这里判。认领、负责人的增减是管理面，照写请求总门和管理员门。
@@ -49,7 +49,6 @@ import { identity } from '../identity.ts';
 import type { PrincipalService } from '../services/principal.ts';
 import type { GrantService } from '../services/grant.ts';
 import type { AreaService } from '../services/area.ts';
-import type { DepartmentService } from '../services/department.ts';
 import { AREA_ID_RE, HOST_RE, SEAT_ID_RE, SEAT_RE, TEAM_RE, normalizeTeamAreas, sameSeat, type Actor, type NormalizedArea, type SeatKey, type TeamAreaInput, type TeamKey, type TeamRefusal, type TeamService, type TeamView } from '../services/team.ts';
 import { orgWideManagement, teamName, teamVisibleTo } from '../team-relation.ts';
 import { CONFIRM_BY, parseClaimPayload, type RelationProposalService } from '../services/relation-proposal.ts';
@@ -65,7 +64,6 @@ export type TeamRouteDeps = {
 const teams = () => svc<TeamService>('teams');
 const principals = () => svc<PrincipalService>('principals');
 const grants = () => svc<GrantService>('grants');
-const departments = () => svc<DepartmentService>('departments');
 const areasSvc = () => svc<AreaService>('areas');
 const proposals = () => svc<RelationProposalService>('relationProposals');
 const PRINCIPAL_RE = /^[a-z]+:[\x21-\x7e]{1,150}$/;
@@ -123,13 +121,12 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
     return { code: 'not_team_lead', message: '只有这个团队的负责人或管理层能分配、收回成员' };
   }
 
-  /** 可以分给谁：所挂全部领域（主领域 + 协作领域）的成员和负责人、这个团队的负责人，只要启用的人 */
+  /** 可以分给谁：所挂全部领域（主领域 + 协作领域）上有授予的人、这个团队的负责人，只要启用的人（部门清退后不再看部门成员表） */
   function assignableOf(t: TeamView): { principal: string; display_name: string }[] {
     const out = new Map<string, string>();
     const areaIds = new Set<string>(t.areas.map((a) => a.id));
     if (t.department) areaIds.add(t.department.id);
     for (const id of areaIds) {
-      for (const m of departments().members(id)) if (m.kind === 'person' && m.status === 'active') out.set(m.principal, m.display_name);
       for (const m of grants().membersOfArea(id)) out.set(m.principal, m.display_name);
     }
     for (const l of t.leads) out.set(l.principal, l.display_name);
@@ -220,16 +217,15 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
     if (!v) return;
     const all = teams().allViews();
     const seen = all.filter((t) => visible(v, t));
-    const depts = new Map<string, { id: string; name: string; lead: { principal: string; display_name: string } | null; teams: { view: TeamView; collaborative: boolean }[] }>();
-    const deptRows = departments().list();
+    // 按所挂领域分组（应答的键沿用 departments；部门清退后组就是领域，不再带部门负责人）
+    const depts = new Map<string, { id: string; name: string; teams: { view: TeamView; collaborative: boolean }[] }>();
     const areaRows = areasSvc().list();
     for (const t of seen) {
       if (t.status === 'unclaimed' || (!t.department && t.areas.length === 0)) continue;
       const entries = t.areas.length > 0 ? t.areas.map((a) => ({ id: a.id, name: a.name, collaborative: !a.primary })) : [{ id: t.department!.id, name: t.department!.name, collaborative: false }];
       for (const item of entries) {
-        const d = deptRows.find((x) => x.id === item.id);
         const ar = areaRows.find((x) => x.id === item.id);
-        const e = depts.get(item.id) ?? { id: item.id, name: ar?.name ?? d?.name ?? item.name, lead: d?.lead ?? null, teams: [] };
+        const e = depts.get(item.id) ?? { id: item.id, name: ar?.name ?? item.name, teams: [] };
         e.teams.push({ view: t, collaborative: item.collaborative });
         depts.set(item.id, e);
       }
@@ -264,7 +260,6 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
         ...(isAdmin ? { pending_claim: claim ? pendingOf(claim) : null, pending_leads: leads.map(pendingOf), ...(pendingAreas.length ? { pending_areas: pendingAreas.map(pendingOf) } : {}) } : {}),
       };
     };
-    const deptPending = (id: string) => { const p = pending.find((x) => x.kind === 'dept-lead' && x.department_id === id); return p ? pendingOf(p) : null; };
     const owner = isAdmin && (v.by === 'cli' || grants().isOwner(v.principal));
     const business = owner || grants().isBusinessSide(v.principal);
     res.json({
@@ -273,9 +268,9 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
       // claim / add_lead：直接生效；propose_claim / propose_lead：只能提议（确认在 /api/relations/proposals）；release、manage_leads（移除）是收紧，管理员一步完成
       can: {
         claim: isAdmin && business, propose_claim: isAdmin && !business, release: isAdmin,
-        add_lead: owner, propose_lead: isAdmin && !owner, manage_leads: isAdmin, manage_departments: isAdmin,
+        add_lead: owner, propose_lead: isAdmin && !owner, manage_leads: isAdmin,
       },
-      departments: [...depts.values()].sort((a, b) => a.id.localeCompare(b.id)).map((d) => ({ ...d, ...(isAdmin ? { pending_lead: deptPending(d.id) } : {}), teams: d.teams.map((x) => shape(x.view, x.collaborative)) })),
+      departments: [...depts.values()].sort((a, b) => a.id.localeCompare(b.id)).map((d) => ({ ...d, teams: d.teams.map((x) => shape(x.view, x.collaborative)) })),
       // 节点换了的团队原来的认领不算数：和待认领的一起列，在这里重新认领
       ...(v.kind === 'admin' ? { unclaimed: seen.filter((t) => t.status === 'unclaimed' || t.status === 'node-changed').map((t) => shape(t, false)) } : {}),
     });

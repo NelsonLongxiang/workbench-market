@@ -24,7 +24,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
-import { legacySeed, deptGrantRows } from './lib/legacy-dept-seed.mjs';
+import { legacySeed, deptGrantRows, seedMigratedDepartment } from './lib/legacy-dept-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(join(HERE, '..'));
@@ -177,13 +177,12 @@ try {
   // 种入一条在途事项，用来核对开关回滚不碰存量事项
   db.exec("INSERT INTO work_items (id, title, created_by, creator_principal, source_kind, seat) VALUES ('wi_assistant_canary', 'SYNTHETIC-CANARY-ITEM', 'user:alpha', 'user:alpha', 'agent', 'zone1/0000000b')");
 
-  // 部门 sales（负责人 beta，成员 alpha）和 ops（负责人 no-flag，用于测别队负责人越权）
+  // 部门 sales（负责人 beta，成员 alpha）和 ops（负责人 no-flag，用于测别队负责人越权）。
+  // 部门清退（属主 2026-12-21）：照迁移以后的样子造——同名领域，负责人带生效的领域负责人授予，团队负责人跟领域走
   const seed = legacySeed(dbPath);
-  seed.department('sales', '合成销售部');
-  seed.department('ops', '合成运营部');
+  seedMigratedDepartment(dbPath, 'sales', '合成销售部', 'user:beta');
+  seedMigratedDepartment(dbPath, 'ops', '合成运营部', 'user:no-flag');
   seed.member('sales', 'user:alpha');
-  seed.deptLead('sales', 'user:beta');
-  seed.deptLead('ops', 'user:no-flag');
   const grantRows = deptGrantRows(dbPath);
   if (!grantRows.includes('user:beta dept-lead dept:sales active') || !grantRows.includes('user:no-flag dept-lead dept:ops active')) {
     throw new Error(`部门负责人授予未就绪：${show(grantRows)}`);

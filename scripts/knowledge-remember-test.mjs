@@ -3,15 +3,16 @@
  * 经验库第 2 步：拍板时「把这次的取舍记成经验」（对抗组）。隔离实例：假的登录提供方、假的 ygl-trees 命令行（scripts/fixtures/ygl-library-fake.mjs），
  * 名册、部门、团队、事项都是合成的；只在 127.0.0.1 上，不碰任何外部系统。
  *
- *   现场：团队 A 认领到销售部（部门负责人 beta）；团队 B 认领到运营部（运营部没有负责人：团队 B 缺负责人，持有管理层授予的人代办放行）。
- *   一、管理层在「关注」里代办放行团队 B 的事项，顺带记成经验：答复照常生效；写进 ygl-trees（kb add），范围是事项所在团队的部门（dept:ops）；
+ *   现场：团队 A 认领到销售领域（领域负责人 beta）；团队 B 认领到运营领域（运营没有负责人：团队 B 缺负责人，持有管理层授予的人代办放行）。
+ *   部门清退（属主 2026-12-21）：销售、运营只建成领域、没有同名部门。「本领域」按团队所挂的领域推——旧代码只认部门表，一、九两节推不出（先红后绿）。
+ *   一、管理层在「关注」里代办放行团队 B 的事项，顺带记成经验：答复照常生效；写进 ygl-trees（kb add），范围是事项所在团队的领域（写法仍是 dept:ops）；
  *       正文开头是 cue / lesson / evidence 三项 frontmatter（能直接 promote），正文是中性写法（模板里没有「你」），evidence 是不透明引用（不露事项号、主体）；
- *       同步以后经验库里有这一条，带拍板人的名字（decided_by_name），范围说法是部门名；只有普通员工授予的人看不到（部门级要有这个部门的授予）
+ *       同步以后经验库里有这一条，带拍板人的名字（decided_by_name），范围说法是领域名；只有普通员工授予的人看不到（领域级要有这个领域的授予）
  *   二、同一次答复再记一次（补记接口）：200、duplicate，不再写
  *   三、remember 写得不对（lesson 空）：答复整个被拒（400），事项没放行
  *   四、ygl-trees 暂时不通（rc 1）：答复照常生效，经验待写；同步状态里待写 1；恢复后后台重试写成
  *   五、参数被 ygl-trees 拒（rc 2）：放弃（failed），不再重试；同步状态里放弃 1
- *   六、谁不能记：部门负责人（拍板授予只在部门范围）答复照常生效、记成经验被拒（refused）；管理口令补记 403；匿名 401；跨站 403
+ *   六、谁不能记：领域负责人（拍板授予只在领域范围）答复照常生效、记成经验被拒（refused）；管理口令补记 403；匿名 401；跨站 403
  *   七、没答过、别人答的：补记 404（和不存在一样）
  *   八、明确选「全公司」：写成 *，普通员工也看得到
  *   九、给前端的三样：/api/auth/me 的 can.remember_knowledge；我处理过的（48 小时内答过的条目，带标题、答法、时间、记没记、缺省范围）；缺省会记成哪一档
@@ -24,12 +25,11 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { seedDepartmentAsOwnerDid } from './lib/legacy-dept-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(join(HERE, '..'));
 const OUT = join(HERE, '..', 'tmp', `knowledge-remember-${process.pid}-${Date.now().toString(36)}`);
-// 部门已停写（docs/domains-step1.md 第六节）：部门、部门负责人直接写库造（停写前属主建好的样子）
+// 领域直接写库建（和别的测试同一个写法）；部门清退后不再造部门
 const DEPT_DB = () => join(OUT, 'data', 'workbench-market.db');
 const PRELOAD = pathToFileURL(join(HERE, 'identity-fake-preload.mjs')).href;
 const FAKE_CLI = join(HERE, 'fixtures', 'ygl-library-fake.mjs');
@@ -58,7 +58,7 @@ try {
   const kbCalls = () => { try { return readFileSync(join(ygl, 'calls.log'), 'utf8').split('\n').filter((l) => l.startsWith('kb add')).length; } catch { return 0; } };
   const env = { PATH: process.env.PATH, HOME: home, DATA_DIR: data, NODE_ENV: 'test', ADMIN_TOKEN, REDIS_URL: '', MCP_GATEWAY: 'on', WM_CONTROL_PORT: '0', IDENTITY_SEAM_ROOT: ROOT,
     WM_EXTENSIONS_DIR: join(OUT, 'ext'), MARKET_PUBLIC_URL: 'http://market.synthetic.invalid', WM_YGL_CLI: FAKE_CLI, YGL_HOME: ygl, WM_KNOWLEDGE_SYNC_MINUTES: '0', WM_KNOWLEDGE_WRITE_RETRY_SECONDS: '1' };
-  // 事项：都由 alpha 建、都先过目（held）。团队 B 的四件给管理层代办放行，团队 A 的一件给部门负责人放
+  // 事项：都由 alpha 建、都先过目（held）。团队 B 的四件给管理层代办放行，团队 A 的一件给领域负责人放
   const seed = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `
     const { db } = await import(${JSON.stringify(pathToFileURL(join(ROOT, 'server/src/db.ts')).href)});
     const ev = await import(${JSON.stringify(pathToFileURL(join(ROOT, 'server/src/workbench-events.ts')).href)});
@@ -129,9 +129,13 @@ try {
   for (const h of Object.values(WHO)) await call('GET', '/api/auth/me', h);
   const cli = (method, path, body) => call(method, path, {}, body);
   const grant = async (principal, role) => { const d = await cli('POST', '/api/grants', { principal, role, scope: '*', reason: '合成：记成经验' }); await cli('POST', `/api/grants/${d.body?.grant?.id}/submit`, {}); return (await cli('POST', `/api/grants/${d.body?.grant?.id}/approve`, {})).status; };
+  // 销售、运营只建成领域（没有同名部门）；beta 拿销售的领域负责人授予（本机命令行即属主起草、提交、放行）
+  { const adb = new DatabaseSync(DEPT_DB(), { timeout: BUSY_MS });
+    for (const [id, name] of [['sales', '合成销售部'], ['ops', '合成运营部']]) adb.prepare("INSERT INTO areas (id, name, status, source, created_at, created_by, updated_at, updated_by) VALUES (?, ?, 'active', 'manual', 0, 'cli', 0, 'cli')").run(id, name);
+    adb.close(); }
+  const areaLead = async (principal, area) => { const d = await cli('POST', '/api/grants', { principal, role: 'area-lead', scope: `area:${area}`, reason: '合成：领域负责人' }); await cli('POST', `/api/grants/${d.body?.grant?.id}/submit`); return (await cli('POST', `/api/grants/${d.body?.grant?.id}/approve`)).status; };
   const setup = [
-    (seedDepartmentAsOwnerDid(DEPT_DB(), 'sales', '合成销售部', 'user:beta')).status,
-    (seedDepartmentAsOwnerDid(DEPT_DB(), 'ops', '合成运营部')).status,
+    await areaLead('user:beta', 'sales'),
     (await cli('POST', '/api/teams/claim', { host: HOST, team: TEAM, department: 'sales' })).status,
     (await cli('POST', '/api/teams/claim', { host: HOST, team: VACANT, department: 'ops' })).status,
     await grant('user:root-admin', 'management'), await grant('user:alpha', 'member'), await grant('user:no-flag', 'management'), await grant('user:bob-synth', 'management'),
@@ -150,8 +154,8 @@ try {
   const note1 = lastNote();
   const mgList = await kbList(WHO.管理层), alList = await kbList(WHO.普通员工);
   const got1 = mgList.find((x) => x.title === '合成：样品批次待放行');
-  check(a1.status === 200 && a1.body?.remember?.status === 'written' && a1.body.remember.duplicate === false && a1.body.remember.scope_label === '部门' && released(I.v1) === 1,
-    '一、管理层代办放行顺带记成经验：答复生效（放行了），经验写成，范围取事项所在团队的部门', show({ a1: [a1.status, a1.body?.remember], released: released(I.v1) }));
+  check(a1.status === 200 && a1.body?.remember?.status === 'written' && a1.body.remember.duplicate === false && a1.body.remember.scope_label === '领域' && released(I.v1) === 1,
+    '一、管理层代办放行顺带记成经验：答复生效（放行了），经验写成，范围取事项所在团队的领域（说法是「领域」）', show({ a1: [a1.status, a1.body?.remember], released: released(I.v1) }));
   const fm = /^---\ncue: "(.*)"\nlesson: "(.*)"\nevidence: "(market:answer\/[A-Za-z0-9_-]{22})"\n---\n/.exec(note1?.body ?? '');
   check(note1?.scope === 'dept:ops' && fm && fm[1] === '合成：样品批次待放行' && fm[2] === '先核对样品批次号和检验单，再放行' && !note1.body.includes('你')
       && !note1.body.includes(I.v1) && !note1.body.includes('user:') && /^遇到「合成：样品批次待放行」时：/m.test(note1.body),
@@ -201,7 +205,7 @@ try {
   const cross = await call('POST', '/api/knowledge/remember', { ...WHO.管理层, 'sec-fetch-site': 'cross-site' }, { source: 'work-items', source_id: I.v4, lesson: 'x' });
   check(a6.status === 200 && released(I.lead) === 1 && a6.body?.remember?.status === 'refused' && a6.body.remember.error === 'remember_not_allowed'
       && tok.status === 403 && anon.status === 401 && cross.status === 403,
-    '六、部门负责人答复照常生效、记成经验被拒（拍板授予只在部门范围）；管理口令补记 403；匿名 401；跨站 403', show({ a6: [a6.status, a6.body?.remember], tok: tok.status, anon: anon.status, cross: cross.status }));
+    '六、领域负责人答复照常生效、记成经验被拒（拍板授予只在领域范围）；管理口令补记 403；匿名 401；跨站 403', show({ a6: [a6.status, a6.body?.remember], tok: tok.status, anon: anon.status, cross: cross.status }));
 
   // ---------- 七 ----------
   const n7a = await later(WHO.管理层, { source_id: I.lead, lesson: '别人答的' });
@@ -228,14 +232,14 @@ try {
     const deny = { recent: (await call('GET', '/api/knowledge/remember/recent', WHO.普通员工)).status, defaults: (await call('GET', `/api/knowledge/remember/defaults?source=work-items&source_id=${encodeURIComponent(I.v1)}`, WHO.负责人)).status,
       anon: (await call('GET', '/api/knowledge/remember/recent', { 'x-forwarded-for': '192.0.2.83' })).status, token: (await call('GET', '/api/knowledge/remember/recent', ADMIN)).status };
     check(show(can) === show({ 管理层: true, 负责人: false, 普通员工: false }),
-      '九、/api/auth/me 的 can.remember_knowledge：管理层 true；部门负责人、普通员工 false（和记成经验同一处判断）', show(can));
+      '九、/api/auth/me 的 can.remember_knowledge：管理层 true；领域负责人、普通员工 false（和记成经验同一处判断）', show(can));
     check(recent.status === 200 && Object.keys(rows).length === 4 && rows[I.v1]?.title === '合成：样品批次待放行' && rows[I.v1].answer === 'release' && rows[I.v1].answer_text === '放行'
         && rows[I.v1].remembered === 'written' && rows[I.v3]?.remembered === 'failed' && rows[I.v4]?.remembered === 'written' && rows[I.v2]?.remembered === 'written'
         && rows[I.v1].default_visibility === 'department' && rows[I.v1].department_name === '合成运营部' && !rows[I.lead] && /^\d{4}-\d{2}-\d{2}T/.test(rows[I.v1].answered_at),
-      '九、我处理过的：这个人 48 小时内答过的四条（别人答的不在），带标题、答法和说法、答的时间、记成经验了没有、缺省会记成哪一档（部门名）', show(recent.body));
+      '九、我处理过的：这个人 48 小时内答过的四条（别人答的不在），带标题、答法和说法、答的时间、记成经验了没有、缺省会记成哪一档（领域名）', show(recent.body));
     check(def.status === 200 && show(def.body) === show({ default_visibility: 'department', department_name: '合成运营部' }) && defLead.status === 200 && defLead.body?.default_visibility === 'department'
         && show(deny) === show({ recent: 403, defaults: 403, anon: 401, token: 403 }),
-      '九、缺省会记成哪一档：推得出部门给部门名；只给能记成经验的人（普通员工、部门负责人 403，匿名 401，管理口令 403）', show({ def: def.body, defLead: defLead.body, deny }));
+      '九、缺省会记成哪一档：按团队所挂的领域推（只有领域、没有同名部门也推得出），给领域名；只给能记成经验的人（普通员工、领域负责人 403，匿名 401，管理口令 403）', show({ def: def.body, defLead: defLead.body, deny }));
   }
   // ---------- 十、认「本人」按绑定查，不按主体标识拼登录名 ----------
   {

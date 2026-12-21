@@ -19,7 +19,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { seedDepartmentAsOwnerDid } from './lib/legacy-dept-seed.mjs';
+import { seedMigratedDepartment } from './lib/legacy-dept-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -146,8 +146,8 @@ try {
     db.close();
   }
   // 部门负责人、团队认领由属主（本机命令行）做：团队 A 有负责人（beta），团队 B 认领到没有负责人的部门
-  seedDepartmentAsOwnerDid(DEPT_DB(), 'sales', '合成销售部', 'user:beta');
-  seedDepartmentAsOwnerDid(DEPT_DB(), 'nolead', '合成没有负责人的部门');
+  seedMigratedDepartment(DEPT_DB(), 'sales', '合成销售部', 'user:beta');
+  seedMigratedDepartment(DEPT_DB(), 'nolead', '合成没有负责人的部门');
   for (const [m2, p, b] of [['POST', '/api/teams/claim', { host: HOST, team: TEAM, department: 'sales' }], ['POST', '/api/teams/claim', { host: HOST, team: VACANT, department: 'nolead' }]]) {
     const r = await call(m2, p, {}, b);
     if (r.status >= 300) throw new Error(`团队搭不起来：${p} ${show(r)}`);

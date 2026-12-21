@@ -1,7 +1,7 @@
 /** 授予的范围给人看的两样：授予列表、单条（routes/grants.ts）和本人的 /api/auth/me（index.ts 的 roles）用同一份，页面照它显示。 */
 import { svc } from './context.ts';
-import type { AreaService } from './services/area.ts';
 import type { DepartmentService } from './services/department.ts';
+import type { AreaService } from './services/area.ts';
 
 import { getBench } from './services/bench-registry.ts';
 
@@ -23,7 +23,8 @@ export function scopeView(scope: string): { scope_name: string | null; scope_eff
     const bench = getBench(slug);
     return { scope_name: bench?.title ?? slug, scope_effect: bench ? 'bench' : 'none' };
   }
-  if (s.startsWith('dept:')) return { scope_name: svc<DepartmentService>('departments').scopeName(s), scope_effect: 'dept' };
+  // 旧的 dept:<x> 授予（部门清退前发的）：名字先取同标识的领域，没有再找旧部门名（随部门表在清退第 2 片 2b 一起删）
+  if (s.startsWith('dept:')) return { scope_name: svc<AreaService>('areas').get(s.slice(5))?.name ?? svc<DepartmentService>('departments').scopeName(s), scope_effect: 'dept' };
   return { scope_name: null, scope_effect: 'none' };
 }
 

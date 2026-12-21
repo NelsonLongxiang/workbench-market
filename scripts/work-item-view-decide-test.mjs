@@ -25,7 +25,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { seedDepartmentAsOwnerDid } from './lib/legacy-dept-seed.mjs';
+import { seedMigratedDepartment } from './lib/legacy-dept-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -145,7 +145,7 @@ try {
     db.close();
   }
   // 部门负责人、团队认领、管理层授予都由属主（本机命令行）做
-  const dept = seedDepartmentAsOwnerDid(DEPT_DB(), 'sales', '合成销售部', 'user:beta');
+  const dept = seedMigratedDepartment(DEPT_DB(), 'sales', '合成销售部', 'user:beta');
   const claim = await call('POST', '/api/teams/claim', {}, { host: HOST, team: TEAM, department: 'sales' });
   const g = await call('POST', '/api/grants', {}, { principal: 'user:root-admin', role: 'management', scope: '*', reason: '合成：持有管理层授予的人' });
   await call('POST', `/api/grants/${g.body?.grant?.id}/submit`, {}, {});

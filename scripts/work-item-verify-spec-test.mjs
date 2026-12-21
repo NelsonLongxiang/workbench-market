@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from './owned-script-fixture.mjs';
 import { freePort } from './lib/free-port.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
-import { seedDepartmentAsOwnerDid } from './lib/legacy-dept-seed.mjs';
+import { seedMigratedDepartment } from './lib/legacy-dept-seed.mjs';
 
 const arg = process.argv.indexOf('--root');
 const root = resolve(arg >= 0 ? process.argv[arg + 1] : join(dirname(fileURLToPath(import.meta.url)), '..'));
@@ -133,7 +133,7 @@ try {
     d.prepare('INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, seat_id, name, role, online, queued, last_active_at, first_seen_at) VALUES ((SELECT peer_root FROM a2a_roster_nodes WHERE host = ?1 ORDER BY rowid LIMIT 1), (SELECT key_fingerprint FROM a2a_roster_nodes WHERE host = ?1 ORDER BY rowid LIMIT 1), ?1, ?2, ?3, ?4, ?5, ?6, 1, 0, ?7, ?8)').run(HOST, TEAM, 'zone1/0000000a', 'seat-0000000a', '合成总工', 'router', now, now);
     d.close();
   }
-  const dept = seedDepartmentAsOwnerDid(DB, 'sales', '合成部门', 'user:beta');
+  const dept = seedMigratedDepartment(DB, 'sales', '合成部门', 'user:beta');
   const claim = await call('POST', '/api/teams/claim', {}, { host: HOST, team: TEAM, department: 'sales' });
   assert.ok(dept.status < 300 && claim.status < 300, '团队搭不起来 ' + JSON.stringify({ dept, claim }));
   for (const principal of ['user:root-admin', 'user:beta']) {

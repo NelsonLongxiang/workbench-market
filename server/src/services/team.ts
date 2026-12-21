@@ -31,7 +31,6 @@
 import { Service } from '@deepseek-ai/cordis';
 import { db } from '../db.ts';
 import { rosters, LISTED_ROSTERS_SQL, rosterTeamLabels, teamName, type RosterSeat } from './a2a-roster.ts';
-import { leadGrantActive, leadSupersededByArea } from './dept-lead-grant.ts';
 import { svc } from '../context.ts';
 import type { GrantService } from './grant.ts';
 import { boundSql } from './team-binding-sql.ts';
@@ -54,7 +53,7 @@ export type ClaimOpts = { areaOnly?: boolean; leads?: string[] };
 type SeatSessionTarget = { ok: true; node: NodeBinding; seat: SeatKey; actor: { principal: string; display_name: string } };
 type SeatSessionRefusal = TeamRefusal | { ok: false; http: 401; code: string; message: string };
 /** source 是这个人排在前面的那种来源（另外指定 > 部门 > 领域）；area：这个人同时是所挂领域的生效负责人时给出领域（来源是 area 的必有） */
-export type Lead = { principal: string; display_name: string; source: 'explicit' | 'department' | 'area'; area?: { id: string; name: string } };
+export type Lead = { principal: string; display_name: string; source: 'explicit' | 'area'; area?: { id: string; name: string } };
 export type Member = {
   seat: string; seat_id: string; name: string; role: string; online: boolean; router: boolean;
   assigned_to: { principal: string; display_name: string } | null; active_items: number | null; queued: number;
@@ -89,8 +88,6 @@ export type TeamView = {
   /** 团队挂载的全部领域（主领域在前，其余为协作领域）；待认领或节点换了为空数组 */
   areas: TeamArea[];
   leads: Lead[]; router: Member | null; members: Member[];
-  /** 所挂部门上写着的负责人，但他没有这个部门的拍板授予（待属主放行）：不算负责人、不带任何权力，只给页面显示；没有为 null */
-  lead_pending_grant: { principal: string; display_name: string } | null;
   /** 这个节点的名册停推了没有（和「等你拍板」的名册停推同一个判断 staleBy）；roster_stale_for_minutes 是离最近一次收到多少分钟，没停推为 null */
   roster_stale: boolean; roster_stale_for_minutes: number | null;
 };
@@ -241,8 +238,8 @@ export class TeamService extends Service {
   }
 
   /**
-   * 在职的负责人：另外指定的（没结束、人还启用）+ 所挂全部领域的旧部门负责人与生效领域负责人授予（#1101：主领域与协作领域都算）。
-   * 部门上的负责人字段单独不算：字段可能来自存量、导入或将来的同步，不经属主；只有字段的是「待属主放行」（deptLeadPending）。
+   * 在职的负责人：另外指定的（没结束、人还启用）+ 所挂全部领域上生效的领域负责人授予（#1101：主领域与协作领域都算）。
+   * 部门清退（属主 2026-12-21）：不再从部门表推负责人，也不再有「部门负责人待属主放行」；部门都已迁成同名领域，负责人跟领域授予走。
    */
   leads(k: TeamKey, opts: { withoutExplicit?: string } = {}): Lead[] {
     const out: Lead[] = [];
@@ -253,11 +250,6 @@ export class TeamService extends Service {
     }
     const attached = this.attachedAreas(k);
     for (const a of attached) {
-      const d = db.prepare('SELECT lead_principal FROM departments WHERE id = ?').get(a.area_id) as { lead_principal: string } | undefined;
-      const dp = d?.lead_principal ? this.personActive(d.lead_principal) : null;
-      if (d?.lead_principal && dp && !out.some((l) => l.principal === d.lead_principal) && leadGrantActive(d.lead_principal, a.area_id)) {
-        out.push({ principal: d.lead_principal, display_name: dp.display_name, source: 'department' });
-      }
       // #1101：每个在挂领域（主领域 + 协作领域）上生效的领域负责人授予都自动算作团队负责人；退役领域、待放行/撤销/过期授予与停用的人不算
       const area = db.prepare("SELECT id, name FROM areas WHERE id = ? AND status <> 'retired'").get(a.area_id) as { id: string; name: string } | undefined;
       if (area) {
@@ -272,17 +264,6 @@ export class TeamService extends Service {
       }
     }
     return out;
-  }
-
-  /** 所挂部门上写着负责人、但他没有这个部门拍板授予的（启用的人）：待属主放行，不算负责人 */
-  deptLeadPending(k: TeamKey): { principal: string; display_name: string } | null {
-    const reg = this.registration(k);
-    if (!claimedNow(reg) || !reg.department_id) return null;
-    const d = db.prepare('SELECT lead_principal FROM departments WHERE id = ?').get(reg.department_id) as { lead_principal: string } | undefined;
-    const p = d?.lead_principal ? this.personActive(d.lead_principal) : null;
-    if (!d?.lead_principal || !p || leadGrantActive(d.lead_principal, reg.department_id) || leadSupersededByArea(d.lead_principal, reg.department_id)) return null;
-    if (this.leads(k).some((l) => l.principal === d.lead_principal)) return null; // 另外被指定为这个团队的负责人
-    return { principal: d.lead_principal, display_name: p.display_name };
   }
 
   status(k: TeamKey, inRoster = this.rosterTeams().has(tkey(k.host, k.team))): TeamStatus {
@@ -319,7 +300,7 @@ export class TeamService extends Service {
     try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 事务已经不在了 */ } throw e; }
   }
 
-  /** 校验单个领域或旧部门是否可挂接 */
+  /** 校验单个领域或旧部门是否可挂接（旧部门作认领目标随部门表在清退第 2 片 2b 一起删） */
   private targetAreaRefusal(areaId: string, areaOnly: boolean): TeamRefusal | null {
     const area = db.prepare('SELECT status FROM areas WHERE id = ?').get(areaId) as { status: string } | undefined;
     if (area?.status === 'retired') return refuse(409, 'area_retired', '不能认领到已撤的领域');
@@ -560,7 +541,6 @@ export class TeamService extends Service {
     const row = db.prepare('SELECT id FROM team_leads WHERE host = ? AND team = ? AND principal_id = ? AND ended_at IS NULL').get(k.host, k.team, principal) as { id: number } | undefined;
     if (!row) {
       const derived = this.leads(k).find((l) => l.principal === principal);
-      if (derived?.source === 'department') return refuse(409, 'lead_from_department', '这位是所挂部门的负责人，跟着部门走：换部门负责人，或者把团队挂到别的部门');
       if (derived?.source === 'area') return refuse(409, 'lead_from_area', '这位是所挂领域的负责人，跟着领域的负责人授予走：在领域上收回授予，或者把团队挂到别的领域');
       return { ok: true, removed: false };
     }
@@ -782,17 +762,6 @@ export class TeamService extends Service {
   // ---------- 关系函数（team-relation.ts）用的几个查询 ----------
 
   /** 部门的标识和名称；没有为 null */
-  department(id: string): { id: string; name: string } | null {
-    return (db.prepare('SELECT id, name FROM departments WHERE id = ?').get(id) as { id: string; name: string } | undefined) ?? null;
-  }
-  /** 这个人对这个部门：是不是成员、是不是负责人（字段写着他、并且持有这个部门的拍板授予）、是不是只有字段（待属主放行）。部门不存在都是 false */
-  departmentRole(principal: string, departmentId: string): { member: boolean; lead: boolean; leadPending: boolean } {
-    const d = db.prepare('SELECT lead_principal FROM departments WHERE id = ?').get(departmentId) as { lead_principal: string } | undefined;
-    if (!d) return { member: false, lead: false, leadPending: false };
-    const field = d.lead_principal === principal;
-    const granted = field && leadGrantActive(principal, departmentId);
-    return { member: !!db.prepare('SELECT 1 FROM department_members WHERE department_id = ? AND principal_id = ?').get(departmentId, principal), lead: granted, leadPending: field && !granted && !leadSupersededByArea(principal, departmentId) };
-  }
   /** 主体的显示名（没有为空串） */
   nameOf(principal: string): string {
     return this.displayName(principal);
@@ -807,7 +776,6 @@ export class TeamService extends Service {
     const keys = new Map<string, TeamKey>();
     for (const t of roster.values()) keys.set(tkey(t.host, t.team), { host: t.host, team: t.team });
     for (const r of regs) if (r.claimed) keys.set(tkey(r.host, r.team), { host: r.host, team: r.team });
-    const deptName = new Map((db.prepare('SELECT id, name FROM departments').all() as { id: string; name: string }[]).map((d) => [d.id, d.name]));
     const areaById = new Map((db.prepare('SELECT id, name, status FROM areas').all() as NonNullable<TeamView['area']>[]).map((area) => [area.id, area]));
     const labels = new Map(rosterTeamLabels().map((row) => [tkey(row.host, row.team), row.label]));
     const out: TeamView[] = [];
@@ -827,7 +795,7 @@ export class TeamService extends Service {
         const info = areaById.get(a.area_id);
         return {
           id: a.area_id,
-          name: info?.name ?? deptName.get(a.area_id) ?? '',
+          name: info?.name ?? '',
           primary: a.is_primary,
           ...(info ? { status: info.status } : {}),
         };
@@ -835,11 +803,11 @@ export class TeamService extends Service {
       const primaryArea = teamAreas.find((a) => a.primary) ?? teamAreas[0] ?? null;
       out.push({
         host: key.host, team: key.team, name: labels.get(k) ?? teamName(key.team), status: this.status(key, !!rt), in_roster: !!rt,
-        department: primaryArea ? { id: primaryArea.id, name: deptName.get(primaryArea.id) ?? primaryArea.name } : null,
+        department: primaryArea ? { id: primaryArea.id, name: primaryArea.name } : null,
         ...(primaryArea && areaById.has(primaryArea.id) ? { area: areaById.get(primaryArea.id) } : {}),
         areas: teamAreas,
         leads: this.leads(key), router: members.find((m) => m.router) ?? null, members: members.filter((m) => !m.router),
-        lead_pending_grant: this.deptLeadPending(key), ...this.rosterStaleness(key.host),
+        ...this.rosterStaleness(key.host),
       });
     }
     return out.sort((a, b) => (a.host + a.team).localeCompare(b.host + b.team));

@@ -382,7 +382,6 @@ async function teamCall(url: string, init?: { method: string; body: unknown }): 
 export const getTeams = () => teamCall('/api/teams');
 /** 分给我的成员、我负责的团队（驾驶舱「AI 员工」用） */
 export const getMyTeams = () => teamCall('/api/teams/mine');
-export const getTeamDepartments = () => teamCall('/api/departments');
 export const getTeamAreas = () => teamCall('/api/areas');
 export const getTeamPeople = () => teamCall('/api/principals');
 /** 认领只挂领域（部门随清退不再能选，属主 2026-12-21）；负责人随认领一起提 */
