@@ -1,6 +1,6 @@
 """OA 共享切换器在浏览器里（scripts/oa-switcher-browser.mjs 起实例和合成公共端，按 phase 调本脚本）。
 
-off：没接 OA
+off：没接 OA（外壳不渲染挂载点）
   · 侧栏品牌行里有挂载点，空着、不占地方（不可见）；页面上没有接 OA 的标记，样式、脚本都不插，一个切换器请求都不发；控制台没有报错
 on：接了合成公共端
   · 页面上有接 OA 的标记，挂载点出现后才插样式（一次）和脚本，公共端脚本跑起来把入口写进挂载点，当前应用标出来了
@@ -37,17 +37,20 @@ with sync_playwright() as p:
     pg.on('request', lambda r: (hosts.add(urlparse(r.url).netloc), oa_reqs.append(urlparse(r.url).path) if urlparse(r.url).path in OA_PATHS else None))
     pg.on('response', lambda r: bad.append(f'{r.status} {r.url}') if r.status >= 400 and urlparse(r.url).path in OA_PATHS else None)
     pg.goto(M + '/')
-    pg.wait_for_selector('[data-testid=oa-switcher-mount]', state='attached')  # 没接 OA 时它空着、按设计不可见
     mount = pg.locator('.wm-brand-row [data-testid=oa-switcher-mount]')
-    check('挂载点在侧栏品牌行里，带当前应用标识 workbench-market', mount.count() == 1 and mount.get_attribute('data-oa-current') == 'workbench-market')
 
     if phase == 'off':
+        pg.wait_for_selector('[data-testid=wm-side]')
         pg.wait_for_timeout(800)
         scripts, css = pg.locator('script[data-wm-oa-switcher]').count(), pg.locator('link[data-wm-oa-switcher-css]').count()
-        check('没接 OA：挂载点空着、不可见；样式、脚本都没插', mount.inner_html() == '' and not mount.is_visible() and scripts == 0 and css == 0, (mount.inner_html()[:60], scripts, css))
+        check('没接 OA：侧栏照常出来，没有挂载点（页面和接入前一样），样式、脚本都没插',
+              pg.locator('.wm-brand-row').count() == 1 and pg.locator('[data-testid=oa-switcher-mount]').count() == 0 and scripts == 0 and css == 0,
+              (pg.locator('[data-testid=oa-switcher-mount]').count(), scripts, css))
         check('没接 OA：页面上没有 wm-oa-switcher 标记，切换器一个请求都不发，控制台没有报错',
               pg.locator('meta[name=wm-oa-switcher]').count() == 0 and not oa_reqs and not errors, (oa_reqs, errors[:3]))
     else:
+        pg.wait_for_selector('[data-testid=oa-switcher-mount]', state='attached')
+        check('挂载点在侧栏品牌行里，带当前应用标识 workbench-market', mount.count() == 1 and mount.get_attribute('data-oa-current') == 'workbench-market')
         pg.wait_for_selector('.wm-brand-row [data-oa-synthetic]')
         check('接了 OA：挂载点出现后脚本才插进来，公共端脚本把入口写进挂载点、标出当前应用',
               mount.locator('[data-oa-synthetic]').count() == 1 and mount.locator('[data-app=workbench-market][data-current="1"]').count() == 1

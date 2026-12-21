@@ -5,7 +5,7 @@
  *  不另发请求，没接时也就没有失败的请求记进控制台），接了才把样式（一次）和脚本插进页面——那时页面早就加载完，脚本一跑就找得到挂载点。外壳被卸下又挂回来（换布局再回来），
  *  挂载点是新的、空的，就再插一次脚本（带计数参数，浏览器会再跑一遍）。
  *  里面的内容由公共端脚本整块写 innerHTML，React 不管：dangerouslySetInnerHTML 放模块常量（每次渲染同一个对象，React 不会回写）。
- *  没接 OA 时什么都不插，挂载点一直是空的、不占地方（样式见 index.css 的 .wm-brand-row）。 */
+ *  没接 OA 时不渲染挂载点（返回 null）：页面和接入前一模一样，什么都不插、一个请求都不发。接了时挂载点在脚本写入之前空着、不占地方（样式见 index.css 的 .wm-brand-row）。 */
 import { useEffect, useRef } from 'react';
 
 /** 工作台市场在 OA 注册表里的标识：切换器按它标出「当前所在」 */
@@ -39,11 +39,13 @@ export function ensureOaSwitcherCss(doc: Document = document): void {
 
 export function OaSwitcherMount() {
   const ref = useRef<HTMLDivElement>(null);
+  const on = oaSwitcherOn();
   useEffect(() => {
-    if (!oaSwitcherOn() || !ref.current || ref.current.firstChild) return;
+    if (!on || !ref.current || ref.current.firstChild) return;
     ensureOaSwitcherCss();
     insertOaSwitcherScript();
-  }, []);
+  }, [on]);
+  if (!on) return null;
   return <div ref={ref} className="oa-switcher-mount" data-oa-switcher="" data-oa-current={OA_CURRENT_APP_ID} data-testid="oa-switcher-mount"
     dangerouslySetInnerHTML={EXTERNAL} />;
 }
