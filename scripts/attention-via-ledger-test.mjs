@@ -27,12 +27,12 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { seedMigratedDepartment } from './lib/legacy-dept-seed.mjs';
+import { seedArea } from './lib/area-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(join(HERE, '..'));
 const OUT = join(HERE, '..', 'tmp', `attention-via-ledger-${process.pid}-${Date.now().toString(36)}`);
-// 部门清退（docs/domains-step1.md 第六之二节）：部门照迁移以后的样子造（同名领域，负责人带领域负责人授予）
+// 部门清退（docs/domains-step1.md 第六之二节）：直接造领域（负责人带生效的领域负责人授予）
 const DEPT_DB = () => join(OUT, 'data', 'workbench-market.db');
 const PRELOAD = pathToFileURL(join(HERE, 'identity-fake-preload.mjs')).href;
 const FAKE_CLI = join(HERE, 'fixtures', 'ygl-library-fake.mjs');
@@ -138,9 +138,9 @@ try {
   const cli = (method, path, body) => call(method, path, {}, body);
   const grant = async (principal, role) => { const d = await cli('POST', '/api/grants', { principal, role, scope: '*', reason: '合成：卡片记账' }); await cli('POST', `/api/grants/${d.body?.grant?.id}/submit`, {}); return (await cli('POST', `/api/grants/${d.body?.grant?.id}/approve`, {})).status; };
   const setup = [
-    // 部门清退（属主 2026-12-21）：照迁移以后的样子造（同名领域，负责人带生效的领域负责人授予），「本领域」和放行都跟领域走
-    (seedMigratedDepartment(DEPT_DB(), 'sales', '合成销售部', 'user:beta')).status,
-    (seedMigratedDepartment(DEPT_DB(), 'ops', '合成运营部')).status,
+    // 部门清退（属主 2026-12-21）：直接造领域（负责人带生效的领域负责人授予），「本领域」和放行都跟领域走
+    (seedArea(DEPT_DB(), 'sales', '合成销售部', 'user:beta')).status,
+    (seedArea(DEPT_DB(), 'ops', '合成运营部')).status,
     (await cli('POST', '/api/teams/claim', { host: HOST, team: TEAM, department: 'sales' })).status,
     (await cli('POST', '/api/teams/claim', { host: HOST, team: VACANT, department: 'ops' })).status,
     await grant('user:root-admin', 'management'), await grant('user:alpha', 'member'), await grant('user:bob-synth', 'management'),

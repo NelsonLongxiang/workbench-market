@@ -24,7 +24,6 @@
       "clock": "2030-01-01T00:00:00Z",
       "fixtures": ["identity-fake", "knowledge-fake"],
       "seed": [
-        { "table": "departments", "row": { "id": "sales", "name": "合成销售部", "created_at": 0, "updated_at": 0 } },
         { "table": "areas", "row": { "id": "sales", "name": "合成销售部", "status": "active", "source": "department", "created_at": 0, "created_by": "replay", "updated_at": 0, "updated_by": "replay" } },
         { "table": "knowledge_meta", "row": { "k": "key-secret", "v": "replay-knowledge-key-secret-0001" } },
         {
@@ -325,7 +324,7 @@
           "id": "pd-set-missing-dept",
           "route": "PUT /api/knowledge/project-depts",
           "class": "invalid",
-          "what": "部门不存在：404",
+          "what": "领域不存在：404",
           "request": { "method": "PUT", "path": "/api/knowledge/project-depts", "headers": { "sec-fetch-site": "same-origin", "cookie": "session_id=fake-admin-flag-missing1" }, "json": { "project": "replay-proj", "department": "nope" } },
           "response": {
             "status": 404,

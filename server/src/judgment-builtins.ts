@@ -113,7 +113,6 @@ export const BUILTINS: readonly BuiltinIdentity[] = [
       // 领域：本机命令行在这里算属主，读写都能做（docs/domains-step1.md 第三节）
       'area.create',
       'area.list',
-      'area.migrate',
       'area.read',
       'area.retire',
       'area.spec-list',
@@ -129,13 +128,6 @@ export const BUILTINS: readonly BuiltinIdentity[] = [
       'cookie.create',
       'cookie.delete',
       'cookie.list',
-      'department.delete',
-      'department.list',
-      'department.member-add',
-      'department.member-remove',
-      'department.membership',
-      'department.read',
-      'department.upsert',
       'access.non-human',
       'access.red-lines',
       'principal.access',
@@ -281,7 +273,6 @@ export const NARROWED: readonly NarrowedAction[] = [
   { action: 'role.approve', only: ['owner', 'local-cli'], why: '带管理类或决定类权限的自定义角色只有属主能放行（本机命令行在授予管理面上算属主），比管理员严' },
   { action: 'local-account.change-own-password', only: ['person'], why: '改自己的站内账号密码只认人：任何启用的人都能改自己的（路由只认登录着的本人、要原密码，不靠角色给写权限）；管理口令、本机命令行、席位都不是人，一律不能（管理员重置走 local-account.reset-password）' },
   { action: 'area.create', only: ['owner', 'local-cli'], why: '建领域只有属主（本机命令行在这里算属主）；管理层、系统管理员、管理口令都不行（docs/domains-step1.md 第三节）' },
-  { action: 'area.migrate', only: ['owner', 'local-cli'], why: '部门迁成领域只有属主（本机命令行在这里算属主）：迁移替部门负责人起草领域负责人的授予，这类授予本来就只有属主能起草（docs/domains-step1.md 第二节第 3 小节）' },
   { action: 'area.retire', only: ['owner', 'local-cli'], why: '撤领域只有属主（本机命令行在这里算属主）；管理层、系统管理员、管理口令都不行（docs/domains-step1.md 第三节）' },
   { action: 'area.spec-set', only: ['owner', 'local-cli'], scopedHolder: 'area-spec', why: '定规范是硬规则，角色覆盖不算：只认属主（本机命令行在这里算属主），和持本领域 area-spec 授予（范围正好是 area:<领域>）的人；后者由路由按对象判' },
   { action: 'report.dimension-set', only: ['owner', 'local-cli'], scopedHolder: 'area-report', why: '定报告维度（建维度、发模板、复核、移指针、撤）是硬规则，角色覆盖不算：只认属主（本机命令行在这里算属主），和持本领域 area-report 授予（范围正好是 area:<领域>）的人；跨领域的维度只认属主；后者由路由按对象判（docs/report-step1.md 第四节）' },
@@ -301,8 +292,6 @@ export function unknownBuiltinActions(known: (action: string) => boolean): strin
   for (const n of NARROWED) if (!known(n.action)) out.push(`narrowed: ${n.action}`);
   for (const a of Object.keys(ASKED)) if (!known(a)) out.push(`asked: ${a}`);
   for (const a of SELF_DECIDED) if (!known(a)) out.push(`self-decided: ${a}`);
-  // 过渡清单里的动作都要是 ASKED 里按范围问的（不然等同永远用不上，清单写错了也看不出来）
-  for (const a of DEPT_AREA_TRANSITIONAL) if (!known(a) || scopedKind(a) === null) out.push(`dept-area-transitional: ${a}`);
   return out;
 }
 
@@ -364,20 +353,6 @@ export const ASKED: Readonly<Record<string, { global: Kind; scoped: Kind | null 
 export const askedKind = (action: string, declared: Kind): Kind => ASKED[action]?.global ?? declared;
 /** 按部门问 scopedVerdict 用的类别；不按部门问的动作是 null */
 export const scopedKind = (action: string): Kind | null => ASKED[action]?.scoped ?? null;
-
-/**
- * 过渡期「dept:<x> 等同 area:<x>」只对这几个动作成立（docs/domains-step1.md 第三节第 1 小节，统筹 11-20）：第 1 步开工时 ASKED 里按部门问的那些，
- * 也就是数据视图台的 bench-store.* 和经验库的 knowledge.read。写死成一份清单，不随 ASKED 自动长：以后 ASKED 再加按范围问的动作，不会悄悄认 dept:。
- * 新的 area.* 动作一律不认 dept:。第 5 步收掉 dept: 时连这份清单一起删。进快照（builtins.deptAreaTransitional）
- */
-export const DEPT_AREA_TRANSITIONAL: readonly string[] = [
-  'bench-store.bench-list', 'bench-store.bench-create', 'bench-store.dataset-define', 'bench-store.dataset-list', 'bench-store.rows-write', 'bench-store.query',
-  'bench-store.form-submit', 'bench-store.render', 'bench-store.snapshot-list', 'bench-store.snapshot-take', 'bench-store.snapshot-restore', 'bench-store.view-get',
-  'bench-store.view-put', 'bench-store.view-versions', 'bench-store.view-diff', 'bench-store.view-rollback', 'bench-store.log-list', 'bench-store.mcp-list',
-  'bench-store.mcp-grant', 'bench-store.mcp-decide', 'knowledge.read',
-  // 报告的三个动作（报告第 1 步 PR B）：有意手动加进来，和别的 bench-store.* 一样认过渡期的 dept:，否则绑在部门上的台用不了报告
-  'bench-store.report-bind', 'bench-store.report-generate', 'bench-store.report-read', 'bench-store.report-respond',
-];
 
 /**
  * 按关系对自己的事拍板的动作：不经授予，路由按「是不是建立人、是不是写信的那个人」判（routes/work-items.ts）。

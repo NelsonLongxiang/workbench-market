@@ -132,7 +132,8 @@ export async function setReportArchive(s: BenchStore, idIn: unknown, body: unkno
 /** 调用方的身份算 AI 还是人：只有主体表里 kind 为 person 的是人；席位、MCP 会话、应用、节点、系统、内置、查不到的都是 AI（report-compile.ts 的 actorKindOf，#930 统筹验收） */
 export const kindOf = (actor: string): 'human' | 'ai' => actorKindOf((svc<PrincipalService>('principals').get(actor) as { kind?: string } | null)?.kind);
 /**
- * 回应者回应时的位置：只记管得到这个台的那几条生效授予（角色@范围，排好序）——范围是全公司（*），或者正好是这个台绑的部门、领域。
+ * 回应者回应时的位置：只记管得到这个台的那几条生效授予（角色@范围，排好序）——范围是全公司（*），或者正好是这个台绑的领域（area:）。
+ * 部门清退以后 dept: 授予判定不认，这里也不记（和判定一个口径）。
  * 别的地方的授予和这次表态无关，读报告的人（含 AI 会话）不该借此看到回应者在别处的全部授予（属主 2026-11-21 定：收窄）。
  * MCP 会话记 mcp，内置身份记它自己；一条都不沾的记空串
  */
@@ -140,7 +141,7 @@ export function positionOf(actor: string, now: number, bench: BenchEntry | null)
   if (actor.startsWith('mcp:')) return 'mcp';
   if (actor.startsWith('builtin:')) return actor;
   const dep = bench?.department_id ?? '';
-  const covers = (scope: string) => scope === '*' || (dep !== '' && (scope === `dept:${dep}` || scope === `area:${dep}`));
+  const covers = (scope: string) => scope === '*' || (dep !== '' && scope === `area:${dep}`);
   const gs = svc<GrantService>('grants').activeFor(actor, now).filter((g) => covers(g.scope)).map((g) => `${g.role}@${g.scope}`).sort();
   return gs.join(',').slice(0, 500);
 }

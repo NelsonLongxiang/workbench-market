@@ -28,12 +28,8 @@
  *   C1 放行第一位负责人后变 active、留痕   C2 不能收回最后一位负责人（路由层，原因透传）；有两位时能收一位；草稿照常作废；撤领域一并收回
  *   C3 负责人本人停用：退回 pending-lead、留痕、属主的待办；恢复后回到 active   C4 负责人授予到期：退回 pending-lead
  *
- * D 组：部门迁成领域（PR3a）。并发调两次（#21）见 scripts/areas-lead-test.mjs 的 L6
- *   D1 只有属主能迁   D2 每个部门一个领域；只给有生效负责人授予的部门起草 area-lead（待核）；旧数据不删   D3 再跑一次没有变化   D4 放行后变 active
- *   D5 页面要的 can、leads 及其可见范围（D5d：领域成员看得到本人那条等放行的）
- *   D6 迁移起草的负责人被收回（否决）后再迁移不重新起草   D7 已有理由不同的手工待放行负责人，迁移不再起草（去重按人、角色、范围，不看理由）
- *   D8 否决迁移草稿后属主手动指定照样走通、之后再迁移不另起草   D9 手工收回的不算迁移否决过，迁移照样起草   D10 负责人已生效后再迁移不起草
- *   D11 标识不合领域写法的部门（直接写库）：迁移记 id_invalid，不建领域
+ * D 组：领域页要的（「把部门迁成领域」随部门清退删了，属主 2026-12-21；接口已删由 scripts/dept-retired-test.mjs 的 A1 守）
+ *   D5 页面要的 can、leads 及其可见范围（D5d：领域成员看得到本人那条等放行的）。m-sales 由属主建、给 dan 指定负责人（起草、提交、放行）
  *
  *   node scripts/areas-test.mjs
  */
@@ -44,7 +40,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { spawn } from './owned-script-fixture.mjs';
-import { legacyDepartmentIn } from './lib/legacy-dept-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -690,76 +685,30 @@ try {
       'C4 唯一负责人的授予到期：领域退回 pending-lead，留痕 lead-missing', { st0 });
   }
 
-  // ================= D：部门迁成领域（docs/domains-step1.md 第二节第 3 小节；第 1 步 PR3a） =================
+  // ================= D：领域页要的 can、负责人（部门迁成领域已删，属主 2026-12-21 部门清退） =================
+  // m-sales：属主建、给 dan 指定负责人（起草、提交、放行三步），和原来「部门迁过来、属主放行负责人」以后的样子一样
   const dan = await A.person('dan', 'Dan-pass-000001', '192.0.2.101');
-  await A.person('eve', 'Eve-pass-000001', '192.0.2.102');
-  await A.person('fay', 'Fay-pass-000001', '192.0.2.103');
-  // 四个部门（部门已停写，都是直接写库造的停写前的数据，scripts/lib/legacy-dept-seed.mjs）：m-sales 有生效的负责人授予（属主当时指定，发了 dept-lead）；m-ops 没有负责人；
-  // m-hr 的负责人有授予但本人停用了；m-fin 只有负责人字段、没有授予（直接写库，「待属主放行」）
-  { const d = A.db(); try { legacyDepartmentIn(d, 'm-sales', '合成销售部', 'user:dan'); } finally { d.close(); } }
-  { const d = A.db(); try { legacyDepartmentIn(d, 'm-ops', '合成运营部'); } finally { d.close(); } }
-  { const d = A.db(); try { legacyDepartmentIn(d, 'm-hr', '合成人事部', 'user:eve'); } finally { d.close(); } }
-  await A.cli('POST', '/api/principals/disable', { id: 'user:eve', reason: '合成：离职' });
-  { const d = A.db(); try { d.prepare("INSERT INTO departments (id, name, lead_principal, created_at, updated_at) VALUES ('m-fin', '合成财务部', 'user:fay', 1, 1)").run(); } finally { d.close(); } }
-  const oldTables = () => { const d = A.db(); try { const n = (t) => Number(d.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n); return { departments: n('departments'), members: n('department_members'), links: n('dept_lead_grants'), deptGrants: n("grants WHERE scope LIKE 'dept:%'") }; } finally { d.close(); } };
-  const migGrants = () => { const d = A.db(); try { return d.prepare("SELECT principal_id, role, scope, status, reason FROM grants WHERE reason = '由部门负责人迁移' ORDER BY id").all(); } finally { d.close(); } };
-  const areaRow = (id) => { const d = A.db(); try { return d.prepare('SELECT status, source FROM areas WHERE id = ?').get(id) ?? null; } finally { d.close(); } };
-
-  // ---- D1 只有属主能迁 ----
   {
-    const before = counts(A);
-    const tries = {};
-    for (const [who, b] of [['sam', sam], ['mona', mona], ['tom', tom]]) tries[who] = (await b.go('POST', '/api/areas/migrate', { json: {} })).status;
-    tries.token = (await A.remote('POST', '/api/areas/migrate', { json: {}, token: ADMIN_TOKEN })).status;
-    tries.anon = (await A.remote('POST', '/api/areas/migrate', { json: {} })).status;
-    check(Object.values(tries).every((s) => s === 401 || s === 403) && tries.sam === 403 && tries.token === 403 && same(before, counts(A)) && migGrants().length === 0,
-      'D1 系统管理员、管理层、普通员工、管理口令、远程匿名调迁移：401/403，库里没有变化', tries);
-  }
-
-  // ---- D2 属主迁一次 ----
-  const old0 = oldTables();
-  {
-    const r = await olga.go('POST', '/api/areas/migrate', { json: {} });
-    const created = (r.json?.created ?? []).map((x) => x.id).sort().join(',');
-    const drafted = r.json?.drafted ?? [];
-    const g = migGrants();
-    const st = Object.fromEntries(['m-sales', 'm-ops', 'm-hr', 'm-fin'].map((id) => [id, areaRow(id)]));
-    const ev = (() => { const d = A.db(); try { return d.prepare("SELECT area_id, detail FROM area_events WHERE kind = 'migrate' ORDER BY seq").all().map((x) => `${x.area_id}:${x.detail}`); } finally { d.close(); } })();
-    check(r.status === 200 && created === 'm-fin,m-hr,m-ops,m-sales' && Object.values(st).every((x) => x?.status === 'pending-lead' && x?.source === 'department')
-        && ev.includes('m-sales:m-sales') && ev.length === 4,
-      'D2a 属主迁移：每个部门建一个同标识、同名的领域（source=department、pending-lead），各留痕一行 migrate', { s: r.status, created, st, ev });
-    check(g.length === 1 && g[0].principal_id === 'user:dan' && g[0].role === 'area-lead' && g[0].scope === 'area:m-sales' && g[0].status === 'pending'
-        && drafted.length === 1 && drafted[0].department === 'm-sales',
-      'D2b（#26、#14）只给有生效负责人授予的部门（m-sales）起草 area-lead，停在待核；负责人停用的（m-hr）、只有字段的（m-fin）、没有负责人的不起草；不起草 area-member、area-spec', { g, drafted });
-    check(same(old0, oldTables()), 'D2c 旧数据一律不删：部门、部门成员、负责人授予的对照、dept: 范围的授予原样', { before: old0, after: oldTables() });
-  }
-
-  // ---- D3 再跑一次 ----
-  {
-    const before = { c: counts(A), g: migGrants().length, old: oldTables() };
-    const r = await A.cli('POST', '/api/areas/migrate', {});
-    check(r.status === 200 && (r.json?.created ?? []).length === 0 && (r.json?.drafted ?? []).length === 0 && same(before, { c: counts(A), g: migGrants().length, old: oldTables() }),
-      'D3（#13）再跑一次：不新建领域、不重复起草，库里没有变化', { s: r.status, body: r.json });
-  }
-
-  // ---- D4 属主放行迁移出来的负责人：领域变 active ----
-  {
-    const id = (() => { const d = A.db(); try { return d.prepare("SELECT id FROM grants WHERE reason = '由部门负责人迁移'").get().id; } finally { d.close(); } })();
-    const ap = await olga.go('POST', `/api/grants/${id}/approve`);
-    check(ap.status === 200 && areaRow('m-sales')?.status === 'active', 'D4 属主放行迁移起草的负责人：m-sales 变 active', { ap: ap.status });
+    const mk = await A.cli('POST', '/api/areas', { id: 'm-sales', name: '合成销售部' });
+    const d = await draftBy(null, 'user:dan', 'area-lead', 'area:m-sales');
+    const sub = await A.cli('POST', `/api/grants/${d.id}/submit`);
+    const ap = await olga.go('POST', `/api/grants/${d.id}/approve`);
+    const st = await areaStatus('m-sales');
+    check(mk.status === 201 && sub.status === 200 && ap.status === 200 && st === 'active',
+      'D 前置：属主建 m-sales、给 dan 指定负责人并放行，m-sales 变 active', { mk: mk.status, sub: sub.status, ap: ap.status, st });
   }
 
   // ---- D5 页面要的：can 和负责人 ----
   {
     const canOf = async (b) => (b ? await b.go('GET', '/api/areas') : await A.cli('GET', '/api/areas')).json?.can;
     const cans = { olga: await canOf(olga), cli: await canOf(null), mona: await canOf(mona), tom: await canOf(tom), token: (await A.remote('GET', '/api/areas', { token: ADMIN_TOKEN })).json?.can };
-    const yes = { create: true, migrate: true, assign_lead: true }, no = { create: false, migrate: false, assign_lead: false };
+    const yes = { create: true, assign_lead: true }, no = { create: false, assign_lead: false };
     const leads = (await olga.go('GET', '/api/areas/m-sales')).json?.leads;
     const iotaLeads = (await olga.go('GET', '/api/areas/iota')).json?.leads;
     check(same(cans.olga, yes) && same(cans.cli, yes) && same(cans.mona, no) && same(cans.tom, no) && same(cans.token, no),
-      'D5a GET /api/areas 的 can：属主、本机命令行三项都是真；管理层、普通员工、管理口令都是假', cans);
+      'D5a GET /api/areas 的 can：属主、本机命令行两项都是真（没有 migrate 了）；管理层、普通员工、管理口令都是假', cans);
     check(leads?.length === 1 && leads[0].principal === 'user:dan' && leads[0].status === 'active' && leads[0].display_name !== undefined && iotaLeads?.some((x) => x.principal === 'user:ivy' && x.status === 'active'),
-      'D5b GET /api/areas/:id 的 leads：列出生效的负责人（迁移后放行的 dan、恢复后的 ivy）', { leads, iotaLeads });
+      'D5b GET /api/areas/:id 的 leads：列出生效的负责人（属主放行的 dan、恢复后的 ivy）', { leads, iotaLeads });
     // 再给 m-sales 起草一位负责人 kim，停在待核：等放行的是人员信息，只有属主看得到
     const k = await A.cli('POST', '/api/grants', { principal: 'user:kim', role: 'area-lead', scope: 'area:m-sales', reason: '合成' });
     await A.cli('POST', `/api/grants/${k.json?.grant?.id}/submit`);
@@ -783,74 +732,6 @@ try {
     const aliceSees = who(await alice.go('GET', '/api/areas/zeta')), monaSees = who(await mona.go('GET', '/api/areas/zeta')), olgaSees = who(await olga.go('GET', '/api/areas/zeta'));
     check(aliceSees.includes('user:alice:pending') && !monaSees.includes('user:alice:pending') && olgaSees.includes('user:alice:pending'),
       'D5d 领域成员 alice 在 zeta 的 leads 里看得到本人那条等放行的负责人授予；管理层看不到这条；属主看得到', { aliceSees, monaSees, olgaSees });
-  }
-
-  // ---- D6 迁移起草的负责人被收回（否决）后，再迁移不重新起草 ----
-  {
-    { const d = A.db(); try { legacyDepartmentIn(d, 'm-legal', '合成法务部', 'user:lia'); } finally { d.close(); } }
-    const m1 = await olga.go('POST', '/api/areas/migrate', { json: {} });
-    const gid = (m1.json?.drafted ?? []).find((x) => x.department === 'm-legal')?.grant;
-    const rv = await A.cli('POST', `/api/grants/${gid}/revoke`, { reason: '合成：属主否决' });
-    const m2 = await olga.go('POST', '/api/areas/migrate', { json: {} });
-    const rows = (() => { const d = A.db(); try { return d.prepare("SELECT status FROM grants WHERE principal_id = 'user:lia' AND role = 'area-lead' AND scope = 'area:m-legal'").all().map((r) => r.status); } finally { d.close(); } })();
-    check(!!gid && rv.status === 200 && !(m2.json?.drafted ?? []).some((x) => x.department === 'm-legal') && same(rows, ['revoked']),
-      'D6 迁移起草的负责人被属主收回（否决）后再跑迁移：不重新起草，这个人、角色、范围下只有那条已收回的', { gid, rv: rv.status, m2: m2.json, rows });
-  }
-
-  // ---- D7 已有一条理由不同的手工待放行负责人：迁移不再起草 ----
-  {
-    await A.cli('POST', '/api/areas', { id: 'm-qa', name: '合成质检' });
-    const d = await A.cli('POST', '/api/grants', { principal: 'user:kim', role: 'area-lead', scope: 'area:m-qa', reason: '合成：手工指定' });
-    await A.cli('POST', `/api/grants/${d.json?.grant?.id}/submit`);
-    { const d = A.db(); try { legacyDepartmentIn(d, 'm-qa', '合成质检', 'user:kim'); } finally { d.close(); } }
-    const m = await olga.go('POST', '/api/areas/migrate', { json: {} });
-    const rows = (() => { const db = A.db(); try { return db.prepare("SELECT status, reason FROM grants WHERE principal_id = 'user:kim' AND role = 'area-lead' AND scope = 'area:m-qa'").all().map((r) => `${r.status}:${r.reason}`); } finally { db.close(); } })();
-    check(m.status === 200 && !(m.json?.drafted ?? []).some((x) => x.department === 'm-qa') && same(rows, ['pending:合成：手工指定']),
-      'D7 这个人、角色、范围下已有一条理由不同的手工待放行授予：迁移不再起草，只有那一条', { m: m.json, rows });
-  }
-
-  // ---- D8 属主否决迁移草稿后，手动给同一个人指定负责人照样走得通；之后再迁移不另起草 ----
-  {
-    const d = await olga.go('POST', '/api/grants', { json: { principal: 'user:lia', role: 'area-lead', scope: 'area:m-legal', reason: '合成：属主手动指定' } });
-    const sub = await olga.go('POST', `/api/grants/${d.json?.grant?.id}/submit`);
-    const ap = await olga.go('POST', `/api/grants/${d.json?.grant?.id}/approve`);
-    const st = areaRow('m-legal')?.status;
-    const m = await olga.go('POST', '/api/areas/migrate', { json: {} });
-    const skip = (m.json?.skipped ?? []).find((x) => x.department === 'm-legal')?.reason;
-    check(d.status === 201 && sub.status === 200 && ap.status === 200 && st === 'active' && !(m.json?.drafted ?? []).some((x) => x.department === 'm-legal') && skip === 'already_open',
-      'D8 迁移草稿被属主否决后，属主手动给 lia 指定负责人：起草 201、提交 200、放行 200，m-legal 变 active；再迁移记 already_open，不另起草',
-      { d: d.status, sub: sub.status, ap: ap.status, st, skip, m: m.json });
-  }
-
-  // ---- D9 手工起草后收回的负责人授予，不算「迁移否决过」：迁移照样起草 ----
-  {
-    await A.cli('POST', '/api/areas', { id: 'm-ware', name: '合成仓储' });
-    const d = await A.cli('POST', '/api/grants', { principal: 'user:kim', role: 'area-lead', scope: 'area:m-ware', reason: '合成：手工起草' });
-    await A.cli('POST', `/api/grants/${d.json?.grant?.id}/submit`);
-    const rv = await A.cli('POST', `/api/grants/${d.json?.grant?.id}/revoke`, { reason: '合成：手工收回' });
-    { const d = A.db(); try { legacyDepartmentIn(d, 'm-ware', '合成仓储', 'user:kim'); } finally { d.close(); } }
-    const m = await olga.go('POST', '/api/areas/migrate', { json: {} });
-    const drafted = (m.json?.drafted ?? []).find((x) => x.department === 'm-ware');
-    check(rv.status === 200 && drafted?.principal === 'user:kim',
-      'D9 同一个人、角色、范围下只有一条手工起草后收回的授予：不算迁移否决过，迁移照样起草', { rv: rv.status, m: m.json });
-  }
-
-  // ---- D10 负责人已经生效后再迁移，不再起草 ----
-  {
-    const m = await olga.go('POST', '/api/areas/migrate', { json: {} });
-    const skip = (m.json?.skipped ?? []).find((x) => x.department === 'm-sales')?.reason;
-    const n = (() => { const db = A.db(); try { return Number(db.prepare("SELECT COUNT(*) AS n FROM grants WHERE principal_id = 'user:dan' AND role = 'area-lead' AND scope = 'area:m-sales'").get().n); } finally { db.close(); } })();
-    check(skip === 'already_open' && !(m.json?.drafted ?? []).some((x) => x.department === 'm-sales') && n === 1,
-      'D10 m-sales 的负责人 dan 已生效（D4 放行的），再迁移：记 already_open，不另起草，dan 在这个范围下仍只有一条', { skip, n, m: m.json });
-  }
-
-  // ---- D11 标识不合领域写法的部门（直接写库、外部同步来的）：迁移记 id_invalid，不建领域 ----
-  {
-    { const d = A.db(); try { d.prepare("INSERT INTO departments (id, name, created_at, updated_at) VALUES ('Bad_Dept', '合成不合规部门', 1, 1)").run(); } finally { d.close(); } }
-    const m = await olga.go('POST', '/api/areas/migrate', { json: {} });
-    const skip = (m.json?.skipped ?? []).find((x) => x.department === 'Bad_Dept')?.reason;
-    const made = (() => { const d = A.db(); try { return Number(d.prepare("SELECT COUNT(*) AS n FROM areas WHERE id = 'Bad_Dept'").get().n); } finally { d.close(); } })();
-    check(m.status === 200 && skip === 'id_invalid' && made === 0, 'D11 标识不合领域写法的部门（直接写库的）：迁移记 skipped id_invalid，不建领域', { s: m.status, skip, made });
   }
 
   // 第 16 篇第 2 步：合成归属只来自启动夹具，普通会话仍走正式的空归属。

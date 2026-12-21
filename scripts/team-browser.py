@@ -1,5 +1,5 @@
 """「团队」页（规范 14；骨架照原型 3fbfd0b 的 #/team）浏览器回归；由 scripts/sider-menu-browser.mjs 起合成实例后调用，参数为配置 JSON 路径。
-团队的读接口（GET /api/teams）用合成的应答（经 page.route 截下：名册要节点报上来，实例里造不出）；部门、人用实例真的；部门已停写（410），测试直接写库造（scripts/lib/legacy-dept-seed.mjs）。
+团队的读接口（GET /api/teams）用合成的应答（经 page.route 截下：名册要节点报上来，实例里造不出）；人用实例真的；部门已清退（属主 2026-12-21），实例里没有部门。
 认领、指定负责人两个写请求也截下，核对发了什么。
   · 没登录：说请先登录，不弹口令框；
   · 认领只挂领域（部门随清退不再能选，属主 2026-12-21）：还没有领域时指去「领域」页；有领域时选领域、一并指定负责人；
@@ -99,7 +99,7 @@ def claimed(dept_name):
             'members': [seat('ops/00000001', '小算', active=3, to={'principal': 'user:bing', 'display_name': '丙'}, queued=2), seat('ops/00000002', '小审', online=False)]}
 # 口令管理员是系统管理员、不是管理层：认领、指定负责人只能提议（服务端的 can）
 CAN_ADMIN = {'claim': False, 'propose_claim': True, 'release': True, 'add_lead': False, 'propose_lead': True, 'manage_leads': True}
-CONFIRM_BY = '管理层或接收部门的负责人'
+CONFIRM_BY = '管理层或接收领域的负责人'
 state = {'teams': {'can': CAN_ADMIN, 'departments': [], 'unclaimed': [UNCLAIMED]}}
 posted = []
 def fake(route, body, status=200): route.fulfill(status=status, content_type='application/json', body=json.dumps(body))
@@ -179,7 +179,7 @@ with sync_playwright() as p:
     nbg = pg.locator('[data-testid=team-notice]').evaluate('e => getComputedStyle(e).backgroundColor')
     check('「已提出，等谁确认」的提示是浅底（和身份服务那条一样轻），带关闭，不是深灰的整条', nbg == _rgb(DESIGN_COLORS['info-bg']) and pg.locator('[data-testid=team-notice] .ant-alert-close-icon').count() == 1, nbg)
     pg.wait_for_selector('[data-testid=team-claim-pending]')
-    check('系统管理员认领只是提议：说「已提出，等管理层或接收部门的负责人确认」，不说认领成功', f'已提出，等{CONFIRM_BY}确认' in notice and '成功' not in notice, notice)
+    check('系统管理员认领只是提议：说「已提出，等管理层或接收领域的负责人确认」，不说认领成功', f'已提出，等{CONFIRM_BY}确认' in notice and '成功' not in notice, notice)
     check('提议期间：卡上标「待确认」、写挂到哪个领域等谁确认，没有认领按钮；不进入已认领列表',
           pg.locator('[data-testid=team-claim-state]').inner_text().strip() == '待确认' and '合成运营部' in pg.locator('[data-testid=team-claim-pending]').inner_text()
           and pg.locator('[data-testid=team-claim]').count() == 0 and pg.locator('[data-testid=claimed-teams]').count() == 0, pg.locator('[data-testid=team-unclaimed]').inner_text())
@@ -243,7 +243,7 @@ with sync_playwright() as p:
     check('提议卡上不露标识（团队句柄、节点标识、主体标识）', not any(x in pg.locator('.wm-team-props').first.inner_text() for x in [HOST, 'ops/', 'user:', 'admin-token']))
     n0 = len(posted)
     fm.locator('[data-testid=team-proposal-approve]').click(); pg.wait_for_function("document.querySelectorAll('[data-testid=team-proposals-for-me]').length === 0")
-    check('团队认领的提议确认后（应答里没有 drafted_grant_id）：页面上不另出提示', pg.locator('[data-testid=team-notice]').count() == 0)
+    check('团队认领的提议确认后：页面上不另出提示', pg.locator('[data-testid=team-notice]').count() == 0)
     check('确认发对了请求（这一条的 id），办完「等你确认」那一组没了，并广播「等你拍板」刷新', posted[n0][0] == 'approve' and posted[n0][1] == 11 and pg.evaluate('window.__att') >= 1, (posted[n0:], pg.evaluate('window.__att')))
     mi.locator('[data-testid=team-proposal-reject]').first.click()
     pg.locator('[data-testid=team-proposal-reason]').fill('  想错了  ')
@@ -252,37 +252,22 @@ with sync_playwright() as p:
     check('撤回发的是驳回这一条，带着去掉空白的理由；办完待确认的那条没了，失效的那条还在', last[0] == 'reject' and last[1] == 12 and last[2].get('reason') == '想错了' and pg.locator('[data-testid=team-proposals-mine] [data-testid=team-proposal]').count() == 1, last)
     props['list'] = []
 
-    # ---------- 部门负责人的提议（#920 停写旧部门接口之后）：属主确认 = 起草一条领域负责人授予、待放行；四种应答照契约说 ----------
-    MSG = '部门 synthetic-ops 还没迁成领域（或对应的领域已经撤了）：先把部门迁成领域，再确认'
-    props['resp'] = {21: (200, {'drafted_grant_id': 301}), 22: (200, {'drafted_grant_id': 300, 'skipped': 'already_open'}),
-                     23: (200, {'drafted_grant_id': 302, 'refused_before_overridden': True}), 24: (409, {'error': 'area_not_migrated', 'message': MSG})}
-    def confirm_one(pid):
-        props['list'] = [P(pid, 'dept-lead', confirm_by_text='属主（确认后起草领域负责人，属主放行后生效）', can_approve=True, can_reject=True)]
-        pg.reload(); set_token(pg); pg.wait_for_selector('[data-testid=team-proposal-approve]')
-        pg.locator('[data-testid=team-proposal-approve]').click()
-        # 等条件成立，不固定睡：先等提示出来，再等卡片离开页面（页面出提示之后还要再取一次列表、重画了卡片才没）。
-        # 等不到也照常往下，由下面的断言报出来（带着当时的提示原文），不在这里抛错
-        try:
-            pg.locator('[data-testid=team-notice]').wait_for(timeout=10000)
-            pg.wait_for_function("document.querySelectorAll('[data-testid=team-proposal]').length === 0", timeout=10000)
-        except PWTimeout:
-            pass
-        note = pg.locator('[data-testid=team-notice]')
-        return (note.inner_text() if note.count() else ''), (pg.locator('[data-testid=team-notice-link]').get_attribute('href') if pg.locator('[data-testid=team-notice-link]').count() else None)
-    t, href = confirm_one(21)
-    check('部门负责人的提议确认：发 approve；提示「已起草领域负责人授予，待你放行」，带去「谁能做什么」放行的链接；卡片没了',
-          posted[-1][:2] == ('approve', 21) and '已起草领域负责人授予，待你放行' in t and href == '/access' and pg.locator('[data-testid=team-proposal]').count() == 0, (t, href))
-    t, href = confirm_one(22)
-    check('已有一条没结束的同人同领域负责人授予（skipped: already_open）：说没有另起草、去看那一条，链到「谁能做什么」，不说「已起草」',
-          '已经有一条没结束的领域负责人授予' in t and '没有另起草' in t and '已起草领域负责人授予，待你放行' not in t and href == '/access', (t, href))
-    t, href = confirm_one(23)
-    check('迁移起草的那条被否决过、这次照样起草（refused_before_overridden）：提示已起草待放行，并说之前的被否决过', t.count('已起草领域负责人授予，待你放行') == 1 and '被否决过' in t and href == '/access', (t, href))
+    # ---------- 部门负责人的提议（部门清退，属主 2026-12-21）：谁都确认不了，服务端给 can_approve 假；老应答点了确认回 410 ----------
+    MSG = '部门已清退，部门负责人提议不再受理：到「领域」页给对应的领域指定负责人'
+    props['resp'] = {24: (410, {'error': 'dept_lead_retired', 'message': MSG})}
+    props['list'] = [P(21, 'dept-lead', confirm_by_text='不再受理（部门已清退）', approve_denied='dept_lead_retired', approve_denied_text=MSG, can_approve=False, can_reject=True)]
+    pg.reload(); set_token(pg); pg.wait_for_selector('[data-testid=team-proposal]')
+    card = pg.locator('[data-testid=team-proposal]').first
+    check('部门负责人的提议（部门已清退）：卡片上没有「确认」，只能驳回；写清不再受理',
+          card.locator('[data-testid=team-proposal-approve]').count() == 0 and card.locator('[data-testid=team-proposal-reject]').count() == 1 and '不再受理' in card.inner_text(), card.inner_text())
+    n0 = len(posted)
     props['list'] = [P(24, 'dept-lead', can_approve=True, can_reject=True)]
     pg.reload(); set_token(pg); pg.wait_for_selector('[data-testid=team-proposal-approve]')
     pg.locator('[data-testid=team-proposal-approve]').click(); pg.wait_for_selector('[data-testid=team-proposal-err]')
     err = pg.locator('[data-testid=team-proposal-err]')
-    check('部门还没迁成领域（409 area_not_migrated）：照服务端的说法提示、给去「领域」页的链接；卡片还在（提议仍待确认），页面上不出「已起草」',
-          MSG in err.inner_text() and err.locator('[data-testid=team-proposal-to-areas]').get_attribute('href') == '/areas' and pg.locator('[data-testid=team-proposal]').count() == 1
+    check('老应答还给了「确认」：点了回 410 dept_lead_retired，照服务端的说法提示、给去「领域」页的链接；卡片还在，页面上不另出提示',
+          len(posted) > n0 and posted[n0][:2] == ('approve', 24)
+          and MSG in err.inner_text() and err.locator('[data-testid=team-proposal-to-areas]').get_attribute('href') == '/areas' and pg.locator('[data-testid=team-proposal]').count() == 1
           and pg.locator('[data-testid=team-notice]').count() == 0, err.inner_text())
     props['list'] = []; props['resp'] = {}
 

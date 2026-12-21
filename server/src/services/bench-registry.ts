@@ -97,12 +97,12 @@ export function parseBinding(o: Record<string, unknown>): BenchBinding {
   const host = o.team_host === undefined || o.team_host === null ? '' : o.team_host, team = o.team === undefined || o.team === null ? '' : o.team;
   if (typeof host !== 'string' || typeof team !== 'string' || host.length > 200 || team.length > 200) throw new BenchError('invalid', 'team_host、team 要是文字');
   if ((host === '') !== (team === '')) throw new BenchError('invalid', 'team_host 和 team 要一起给');
-  if (team && !dep) throw new BenchError('invalid', '细到团队的台要先绑到部门');
-  // 绑到一个标识：领域在、没撤的可以；还没迁成领域的部门也可以（过渡期，部门和领域同一个标识）；领域撤了的拒（docs/domains-step1.md 第 1 步 PR3b）
+  if (team && !dep) throw new BenchError('invalid', '细到团队的台要先绑到领域');
+  // 绑到一个领域（字段名沿用 department）：领域在、没撤的可以；领域撤了的拒（docs/domains-step1.md 第 1 步 PR3b）。部门表已删（部门清退 2b）
   if (dep) {
     const area = db.prepare('SELECT status FROM areas WHERE id = ?').get(dep) as { status: string } | undefined;
     if (area?.status === 'retired') throw new BenchError('conflict', `领域 ${dep} 已经撤了，不能再绑台`);
-    if (!area && !db.prepare('SELECT 1 FROM departments WHERE id = ?').get(dep)) throw new BenchError('not_found', `没有领域或部门 ${dep}`);
+    if (!area) throw new BenchError('not_found', `没有领域 ${dep}`);
   }
   if (team) {
     // 认领记在旧节点上的（节点换了）不算认领了

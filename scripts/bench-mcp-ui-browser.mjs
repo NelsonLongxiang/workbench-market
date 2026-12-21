@@ -13,7 +13,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { areaSeed } from './lib/area-seed.mjs';
 
 if (!existsSync('web/dist/index.html')) { console.error('缺 web/dist：先跑 pnpm --filter web build'); process.exit(2); }
 const ROOT = resolve('.');
@@ -60,8 +60,8 @@ try {
   const mgr = { headers: same, session: SESSIONS.alpha };
   const admin = { headers: { 'x-admin-token': ADMIN_TOKEN } };
   for (const s of [SESSIONS.alpha, SESSIONS.beta, SESSIONS.strasse]) await call('GET', '/api/auth/viewer', { session: s });
-  const seed = legacySeed(join(TMP, 'data', 'workbench-market.db'));
-  seed.department('sales', 'sales'); // 部门已停写：台要绑一个停写前就有的部门，直接写库造
+  // 台要绑一个领域（部门已清退，台绑定只认领域）：直接写库造（scripts/lib/area-seed.mjs）
+  areaSeed(join(TMP, 'data', 'workbench-market.db')).area('sales', '合成销售');
   const d = await call('POST', '/api/grants', { body: { principal: 'user:alpha', role: 'management', scope: '*', reason: '合成：#904' } });
   await call('POST', `/api/grants/${d.json?.grant?.id}/submit`); await call('POST', `/api/grants/${d.json?.grant?.id}/approve`);
   // beta：只点名「取数、读视图」的自定义角色——打得开台页面、管不了台上的 MCP（对照「看不到入口」要在打得开的页面上看）

@@ -1999,31 +1999,8 @@ CREATE TABLE IF NOT EXISTS attention_answers (
   PRIMARY KEY (source, source_id)
 );
 `);
-// 部门（管理员维护；以后从 Odoo 同步的写进同一套表，source 分来源）。部门标识就是授予范围 dept:<标识> 里的那个名字，只有这一套。
-//   departments：标识、名称、职能代号（和生命周期阶段的负责部门对上，可空；非空时唯一）、负责人（主体，可空）、来源、改动的时间和人。
-//   department_members：部门和主体的归属（一个主体可在多个部门）。时间由代码给（毫秒），不在 SQL 里取。
-db.exec(`
-CREATE TABLE IF NOT EXISTS departments (
-  id TEXT PRIMARY KEY CHECK (id <> ''),
-  name TEXT NOT NULL CHECK (name <> ''),
-  function_code TEXT NOT NULL DEFAULT '',
-  lead_principal TEXT NOT NULL DEFAULT '',
-  source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'odoo')),
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  updated_by TEXT NOT NULL DEFAULT ''
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_departments_function_code ON departments (function_code) WHERE function_code <> '';
-CREATE TABLE IF NOT EXISTS department_members (
-  department_id TEXT NOT NULL,
-  principal_id TEXT NOT NULL,
-  source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'odoo')),
-  created_at INTEGER NOT NULL,
-  created_by TEXT NOT NULL DEFAULT '',
-  PRIMARY KEY (department_id, principal_id)
-);
-CREATE INDEX IF NOT EXISTS idx_department_members_principal ON department_members (principal_id);
-`);
+// 部门（departments、department_members、dept_lead_grants）已清退（属主 2026-12-21，docs/domains-step1.md 第六之二节）：不再建表；
+//   老库里的三张表在下面「部门清退」那一步存进只读存档（retired_archives）后删掉。
 // 领域（docs/domains-step1.md 第二节；规范 15 两层组织）。领域是分派和规范的边界；领域规范按版本存，版本建好不能改、不能删，
 // 改规范 = 新加一版，回退 = 把生效指针（areas.spec_version）移回旧版本。领域不删，撤了只读（status = retired）。
 //   areas：标识（和部门标识同一套写法）、名字、状态（pending-lead 还没有生效的领域负责人 / active / retired）、生效指针、对应的 a2a-net 团队（第 3 步才写）、来源。
@@ -2617,6 +2594,58 @@ migrateOnce(
   },
 );
 
+// 只读存档（清退旧对象时用）：一次清退一行，subject 写清退的是什么，payload 是清退前那几张表的全部行（JSON，代码生成），
+//   payload_sha256 是 payload 的摘要，row_counts 是各表行数。只增不改（下面三条触发器；启动自检核对它们在，见 APPEND_ONLY_TRIGGERS），
+//   删不掉，编号也就不会被重用（所以不用 AUTOINCREMENT）。
+db.exec(`
+CREATE TABLE IF NOT EXISTS retired_archives (
+  id INTEGER PRIMARY KEY,
+  subject TEXT NOT NULL CHECK (subject <> ''),
+  archived_at INTEGER NOT NULL,
+  archived_by TEXT NOT NULL CHECK (archived_by <> ''),
+  row_counts TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  payload_sha256 TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS retired_archives_no_update BEFORE UPDATE ON retired_archives
+  BEGIN SELECT RAISE(ABORT, 'retired_archives 只增不改'); END;
+CREATE TRIGGER IF NOT EXISTS retired_archives_no_delete BEFORE DELETE ON retired_archives
+  BEGIN SELECT RAISE(ABORT, 'retired_archives 只增不改'); END;
+CREATE TRIGGER IF NOT EXISTS retired_archives_no_replace BEFORE INSERT ON retired_archives WHEN EXISTS (SELECT 1 FROM retired_archives WHERE id = NEW.id)
+  BEGIN SELECT RAISE(ABORT, 'retired_archives 只增不改'); END;
+`);
+/** 部门清退时撤授予的留痕理由（grant_events.reason），测试和文档按这一句认 */
+export const DEPT_RETIRE_REASON = '领域迁移收尾';
+/**
+ * 部门清退（属主 2026-12-21「把部门迁成领域 分支确认退役，尽快清退」，docs/domains-step1.md 第六之二节）。部门都已迁成同名领域。
+ * 老库里还有部门表就做一次，同一个写事务（migrateOnce，多个进程同时启动只有一个做）：
+ *   1) departments、department_members、dept_lead_grants 三张表的全部行存进只读存档（subject = departments）；
+ *   2) 没结束（草稿、待核、生效）的 dept: 范围授予一律撤销（不论角色），每条记一行留痕（理由「领域迁移收尾」，actor system:migration）；
+ *   3) 删掉三张表。判定早已不认 dept: 授予（judgment.ts 的 scopesFor），这一步只是把库里的状态和规则对齐。
+ * 部门负责人的提议（relation_proposals 的 dept-lead）不在这里动：提议服务按「部门已清退」把待确认的标成失效，照常留痕。
+ */
+migrateOnce(
+  () => tableColumns('departments').length > 0,
+  () => {
+    const now = Date.now();
+    const has = (t: string) => tableColumns(t).length > 0;
+    const tables = ['departments', 'department_members', 'dept_lead_grants'] as const;
+    const rows: Record<string, unknown[]> = {};
+    for (const t of tables) rows[t] = has(t) ? db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all() : [];
+    const payload = JSON.stringify(rows);
+    const counts = JSON.stringify(Object.fromEntries(tables.map((t) => [t, rows[t].length])));
+    db.prepare('INSERT INTO retired_archives (subject, archived_at, archived_by, row_counts, payload, payload_sha256) VALUES (?, ?, ?, ?, ?, ?)')
+      .run('departments', now, 'system:migration', counts, payload, createHash('sha256').update(payload).digest('hex'));
+    const open = db.prepare("SELECT id, status FROM grants WHERE status IN ('draft', 'pending', 'active') AND scope LIKE 'dept:%' ORDER BY id").all() as { id: number; status: string }[];
+    const ev = db.prepare("INSERT INTO grant_events (grant_id, event, from_status, to_status, actor, actor_principal, reason, at) VALUES (?, 'revoke', ?, 'revoked', 'system:migration', NULL, ?, ?)");
+    for (const g of open) {
+      if (db.prepare("UPDATE grants SET status = 'revoked', updated_at = ? WHERE id = ? AND status = ?").run(now, g.id, g.status).changes !== 1) throw new Error(`部门清退：授予 ${g.id} 的状态变了`);
+      ev.run(g.id, g.status, DEPT_RETIRE_REASON, now);
+    }
+    for (const t of tables) if (has(t)) db.exec(`DROP TABLE ${t}`);
+  },
+);
+
 // 首次安装向导（角色预设 ②）：一次运行按形态生成一批草稿授予。授予本身照常在 grants 里（来源列只认 manual、migration，老库改不了），
 //   「这条是向导建的」记在这两张表里，读的时候推出来源 wizard。属主一次放行这一批。时间由代码给（毫秒）。
 db.exec(`
@@ -2637,9 +2666,10 @@ CREATE TABLE IF NOT EXISTS setup_wizard_grants (
 CREATE INDEX IF NOT EXISTS idx_setup_wizard_grants_grant ON setup_wizard_grants (grant_id);
 `);
 
-// 关系的提议（规范 14「关系由谁说了算」）：会带来业务权限的关系——部门负责人、团队负责人、团队认领到部门——不是属主（或业务侧）做的，
-//   只记成提议，确认之后才写进 departments.lead_principal / team_leads / teams。提议期间关系不存在，不带来任何权限。
-//   kind：dept-lead（department_id、principal_id）、team-lead（host、team、principal_id）、team-claim（host、team、department_id）。
+// 关系的提议（规范 14「关系由谁说了算」）：会带来业务权限的关系——团队负责人、团队认领到领域——不是属主（或业务侧）做的，
+//   只记成提议，确认之后才写进 team_leads / teams。提议期间关系不存在，不带来任何权限。
+//   kind：team-lead（host、team、principal_id）、team-claim（host、team、department_id 存领域标识）、team-area-add；
+//   dept-lead（部门负责人）随部门清退不再受理，旧记录留着可读（种类不从约束里删，老库不用重建表）。
 //   状态只往前走：pending → approved / rejected。时间由代码给（毫秒）。
 db.exec(`
 CREATE TABLE IF NOT EXISTS relation_proposals (
@@ -2691,14 +2721,6 @@ CREATE INDEX IF NOT EXISTS idx_relation_proposals_status ON relation_proposals (
   });
 }
 db.exec(`
--- 随部门负责人发的那条授予（规范 14「关系由谁说了算」）：属主确认部门负责人时，同一事务里落负责人字段、发这个部门范围的 dept-lead 授予，
---   记在这里；换人、移除负责人时只收这一条，这个人另外持有的授予不碰。一个部门同时最多一条（换人时先删后记）
-CREATE TABLE IF NOT EXISTS dept_lead_grants (
-  department_id TEXT PRIMARY KEY,
-  grant_id INTEGER NOT NULL,
-  principal_id TEXT NOT NULL,
-  created_at INTEGER NOT NULL
-);
 -- 经验库（/knowledge）：从 ygl-trees 的 library 出口（同机 CLI）同步来的目录，只存列表要的几样，不存正文（正文按需取）。
 --   kind：claim 依据、note 经验、skill 方法、check 检查。key 是给页面的不透明键（不露 ygl-trees 的 id）。
 --   scope 照 ygl-trees 给的原样存（dept:<部门>、bench:<台>、*、restricted；没给是空串）；谁能看由路由按授予判，不在这里判。
@@ -3078,6 +3100,7 @@ export const APPEND_ONLY_TRIGGERS: readonly string[] = [
   'custom_role_events_no_update', 'custom_role_events_no_delete', 'custom_role_events_no_replace',
   'team_events_no_update', 'team_events_no_delete', 'team_events_no_replace',
   'knowledge_project_dept_log_no_update', 'knowledge_project_dept_log_no_delete', 'knowledge_project_dept_log_no_replace',
+  'retired_archives_no_update', 'retired_archives_no_delete', 'retired_archives_no_replace',
   'grant_events_no_update', 'grant_events_no_delete', 'grant_events_no_replace',
   'work_item_log_no_update', 'work_item_log_no_delete', 'work_item_log_no_replace',
   'area_events_no_update', 'area_events_no_delete', 'area_events_no_replace',

@@ -4,7 +4,7 @@
  * #1107 B-3 第一片：按人代办委托的内部层（server/src/services/person-delegations.ts）。
  * 在进程内起真实的主体、授予、团队服务和台登记（隔离的临时数据目录，不起 HTTP、不碰生产），合成夹具：
  *   一 签发：管理层的人在两个台上签 bench:read+bench:write+view 成功；有分配的助理席位；默认 30 天；留一条 issue 痕。
- *   二 不超过本人：台 A 上有部门成员授予的人，只能在台 A 上签，签台 B 或 A+B 整份拒（over-ceiling）、不落行；没有任何授予的人什么都签不了。
+ *   二 不超过本人：台 A 上有领域成员授予的人，只能在台 A 上签，签台 B 或 A+B 整份拒（over-ceiling）、不落行；没有任何授予的人什么都签不了。
  *   三 席位：只能签给「分给自己、并标了助理」的席位；别人的助理席位、自己没标助理的席位、不存在的席位都拒。
  *   四 作用域与输入：grants、report-dimensions 暂不能委托；未知作用域、未知字段、坏期限、没登记的台、空台单都拒；每次拒绝都留 deny 痕。
  *   五 停用的人不能签。
@@ -48,7 +48,7 @@ try {
   const { MCP_TOOLS } = await import(src('mcp-tools.ts'));
   const { ASKED } = await import(src('judgment-builtins.ts'));
   const { createBench } = await import(src('services/bench-registry.ts'));
-  const { legacySeed } = await import(pathToFileURL(join(HERE, 'lib', 'legacy-dept-seed.mjs')).href);
+  const { areaSeed } = await import(pathToFileURL(join(HERE, 'lib', 'area-seed.mjs')).href);
   const D = await import(src('services/person-delegations.ts'));
 
   // 授予要有角色表（和 access-1093-cleanup-test 同一份目录）
@@ -69,9 +69,10 @@ try {
   const PEOPLE = ['mgr', 'mem', 'none', 'off', 'part'];
   for (const p of PEOPLE) principals.bindIdentity({ provider: 'fake', externalId: p, principal: 'user:' + p, create: true, displayName: '合成' + p });
 
-  const seed = legacySeed(join(DATA, 'workbench-market.db'));
-  seed.department('alpha', '合成部门甲');
-  const grantIds = { mgr: seed.grant('user:mgr', 'management', '*'), mem: seed.grant('user:mem', 'dept-member', 'dept:alpha'), part: seed.grant('user:part', 'bench-partial', 'dept:alpha') };
+  // 部门已清退：台 A 绑领域 alpha，成员与部分权限的人持这个领域范围（area:alpha）的授予，直接写库造（scripts/lib/area-seed.mjs）
+  const seed = areaSeed(join(DATA, 'workbench-market.db'));
+  seed.area('alpha', '合成领域甲');
+  const grantIds = { mgr: seed.grant('user:mgr', 'management', '*'), mem: seed.grant('user:mem', 'area-member', 'area:alpha'), part: seed.grant('user:part', 'bench-partial', 'area:alpha') };
   const now = Date.now();
   createBench({ slug: 'bench-a', title: 'A', department: 'alpha' }, 'unit', now);
   createBench({ slug: 'bench-b', title: 'B' }, 'unit', now);
@@ -114,9 +115,9 @@ try {
 
   // 二 不超过本人
   const rows0 = count();
-  check(D.issuePersonDelegation('user:mem', { seat: SEATS.mem, scopes: ['bench:read', 'bench:write', 'view'], benches: ['bench-a'] }, now).principal_id === 'user:mem', '二 部门成员在本部门的台 A 上签成功');
+  check(D.issuePersonDelegation('user:mem', { seat: SEATS.mem, scopes: ['bench:read', 'bench:write', 'view'], benches: ['bench-a'] }, now).principal_id === 'user:mem', '二 领域成员在本领域的台 A 上签成功');
   const over = trying(() => D.issuePersonDelegation('user:mem', { seat: SEATS.mem, scopes: ['bench:read'], benches: ['bench-b'] }, now));
-  check(over?.status === 403 && code(over) === 'person_delegation_over_ceiling', '二 在没绑部门的台 B 上签：拒 over-ceiling', code(over));
+  check(over?.status === 403 && code(over) === 'person_delegation_over_ceiling', '二 在没绑领域的台 B 上签：拒 over-ceiling', code(over));
   const mixed = trying(() => D.issuePersonDelegation('user:mem', { seat: SEATS.mem, scopes: ['bench:read'], benches: ['bench-a', 'bench-b'] }, now));
   check(code(mixed) === 'person_delegation_over_ceiling', '二 A+B 一起签：整份拒', code(mixed));
   const nobody = trying(() => D.issuePersonDelegation('user:none', { seat: SEATS.none, scopes: ['bench:read'], benches: ['bench-a'] }, now));
@@ -239,7 +240,7 @@ try {
   check(e3.assignment_id === A2 && why(e3) === 'ok', '六 新分配上可以重新签');
 
   const m1 = D.issuePersonDelegation('user:mem', { seat: SEATS.mem, scopes: ['bench:read'], benches: ['bench-a'] }, now);
-  check(why(m1) === 'ok', '六 部门成员的委托有效');
+  check(why(m1) === 'ok', '六 领域成员的委托有效');
   check(grants.revoke(grantIds.mem, owner, '合成收回').ok === true && why(m1) === 'over-ceiling', '六 本人授予被收回后：此刻不再不超过本人，委托失效（按当下权限重判）');
   const e4 = fresh();
   principals.setStatus('user:mgr', 'disabled', 'unit', '合成停用');

@@ -27,7 +27,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { spawn } from './owned-script-fixture.mjs';
 import { spawn as spawnCli } from 'node:child_process';
 import { SESSIONS } from './identity-fake-provider.mjs';
-import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { areaSeed } from './lib/area-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -703,13 +703,13 @@ try {
   await srv.call('DELETE', `/api/mcp/sessions/${J.id}`, admin);
   r = await srv.call('POST', `/api/bench-views/${WE}/mcp-requests/${j1.json?.request?.id}`, { ...mgr, body: { approve: true } });
   check(r.status === 409 && !db.prepare('SELECT 1 FROM bench_views WHERE workbench_id = ?').get(WE), '提申请的会话已吊销：409，没有为这张卡片开台库', r.status);
-  // 开台库之前写成卡片号、开了之后还没定的申请也算这个台的：台改绑部门、卡片删掉时和写台标识的一起驳回
+  // 开台库之前写成卡片号、开了之后还没定的申请也算这个台的：台改绑领域、卡片删掉时和写台标识的一起驳回
   const h6pending = db.prepare('SELECT bench, status FROM bench_mcp_requests WHERE id = ?').get(h6.json?.request?.id);
-  legacySeed(join(srv.data, 'workbench-market.db')).department('dv-sales', 'dv-sales'); // 部门已停写：停写前就有的部门，直接写库造
+  areaSeed(join(srv.data, 'workbench-market.db')).area('dv-sales', '合成销售'); // 台绑定只认领域（部门已清退）：直接写库造
   const rebind = await srv.call('PUT', `/api/bench-views/wb-${WC}/binding`, { ...mgr, body: { department: 'dv-sales' } });
   const h6row = db.prepare('SELECT status, note FROM bench_mcp_requests WHERE id = ?').get(h6.json?.request?.id);
   check(h6pending?.bench === String(WC) && h6pending.status === 'pending' && rebind.status === 200 && rebind.json?.rejected_mcp_requests === 1 && h6row?.status === 'rejected' && /改绑/.test(h6row.note ?? ''),
-    '台改绑部门：开台库之前写卡片号、还没定的申请一起驳回', { h6pending, rebind: rebind.json, h6row });
+    '台改绑领域：开台库之前写卡片号、还没定的申请一起驳回', { h6pending, rebind: rebind.json, h6row });
   // 卡片已经对应了一个别的名字的台，会话却写成 wb-<卡片 id>：不算「没开台库的卡片」（开不出第二个台库），不进清单、批是 404
   const WG = mkCard('合成卡片戊');
   const linkG = await srv.call('POST', '/api/bench-views', { ...mgr, body: { slug: 'linked-g', title: '已对应的台', workbench_id: WG } });
@@ -746,7 +746,7 @@ try {
       && xPage.json?.requests?.some((x) => x.id === hx.json.request.id && x.status === 'pending') && xApprove.status === 200 && xApprove.json?.status === 'approved' && !xUse.isError,
     '（#904 复现）先写卡片号申请、后给卡片登记自己起名的台：「关注」里按规范标识列出、台上的管理页里看得到、按规范标识批得成，会话随即调得了', { card: xCard?.detail, path: xCard?.answer_via?.path, page: xPage.json?.requests?.map((x) => `${x.id}:${x.status}`), approve: [xApprove.status, xApprove.text.slice(0, 120)], use: xUse.text.slice(0, 80) });
   // #938 独立验收：标识正好是 wb-<卡片 id> 的台，是另一个登记了的台。卡片改对应到别的台以后，那个台的申请不能出现在新台的 unmatched 里
-  // （新台的管理员不一定进得了旧台：旧台在别的部门时就是越界看到别人的会话名、理由和工具）；台自己的申请也不进自己的 unmatched
+  // （新台的管理员不一定进得了旧台：旧台在别的领域时就是越界看到别人的会话名、理由和工具）；台自己的申请也不进自己的 unmatched
   const WY = mkCard('合成卡片庚');
   const Y = await mk('sess-y'); // 自己一个会话：不占 sess-h 的待批名额
   const y1 = await tool(srv, Y.token, 'access_request', { tools: [`dataset_list@bench:${WY}`], reason: '开台库那一条' });

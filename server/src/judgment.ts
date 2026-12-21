@@ -26,7 +26,7 @@ import { svc } from './context.ts';
 import type { GrantService, GrantRow } from './services/grant.ts';
 import type { PrincipalService } from './services/principal.ts';
 import { AREA_HARD_HOLDERS, permits, type Kind } from './roles.ts';
-import { ANONYMOUS_ACTIONS, builtin, DEPT_AREA_TRANSITIONAL, scopedKind, narrowed, type BuiltinName } from './judgment-builtins.ts';
+import { ANONYMOUS_ACTIONS, builtin, scopedKind, narrowed, type BuiltinName } from './judgment-builtins.ts';
 import type { AreaService } from './services/area.ts';
 
 /** 做这件事的是谁 */
@@ -155,21 +155,21 @@ export function rolesCovering(action: string, kind: Kind): string[] {
 }
 
 /**
- * 范围 dept:<x> 或 area:<x> 上认哪几种授予范围（docs/domains-step1.md 第三节第 1 小节；第 1 步 PR3b）。台、经验库条目绑的是同一个标识 x：
- *   · 领域 x 在、没撤（active 或 pending-lead）：area:<x> 照认；过渡期 dept:<x> 也认，但只对 DEPT_AREA_TRANSITIONAL 里的动作；
- *   · 领域 x 撤了：一律不认（部门 x 的旧授予也跟着失效——领域撤了，这个组织就收了）；
- *   · 领域 x 不存在（部门还没迁成领域）：问的是 dept:<x> 就照旧只认 dept:<x>（和第 1 步之前一模一样）；问的是 area:<x> 就什么都不认。
- * 回认哪几种；不认回 null 和原因
+ * 范围 dept:<x> 或 area:<x> 上认哪几种授予范围（docs/domains-step1.md 第三节第 1 小节、第六之二节）。台、经验库条目绑的是同一个标识 x：
+ *   · 领域 x 在、没撤（active 或 pending-lead）：认 area:<x> 的授予；
+ *   · 领域 x 撤了：一律不认（领域撤了，这个组织就收了）；
+ *   · 领域 x 不在：什么都不认。
+ * 部门清退（属主 2026-12-21，第 5 步）：部门表已删，dept:<x> 只是 ygl-trees 经验条目沿用的写法，和 area:<x> 同义；
+ * 旧的 dept: 授予不再认，过渡名单 DEPT_AREA_TRANSITIONAL 随之删掉。回认哪几种；不认回原因
  */
-function scopesFor(scope: string, action: string): { scopes: string[] } | { deny: string } {
+function scopesFor(scope: string, _action: string): { scopes: string[] } | { deny: string } {
   const m = SCOPED_SCOPE.exec(scope);
   if (!m) return { deny: 'scope-unsupported' };
-  const [, prefix, id] = m;
+  const [, , id] = m;
   const area = svc<AreaService>('areas').get(id);
   if (area?.status === 'retired') return { deny: 'area-retired' };
-  const transitional = DEPT_AREA_TRANSITIONAL.includes(action);
-  if (!area) return prefix === 'dept' ? { scopes: [`dept:${id}`] } : { deny: 'area-missing' };
-  return { scopes: transitional ? [`area:${id}`, `dept:${id}`] : [`area:${id}`] };
+  if (!area) return { deny: 'area-missing' };
+  return { scopes: [`area:${id}`] };
 }
 
 export function scopedVerdict(input: ScopedInput): ScopedResult {

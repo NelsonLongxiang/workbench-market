@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { areaSeed } from './lib/area-seed.mjs';
 
 if (!existsSync('web/dist/index.html')) { console.error('缺 web/dist：先跑 pnpm --filter web build'); process.exit(2); }
 const ROOT = resolve('.');
@@ -48,15 +48,15 @@ try {
   const who = (session) => ({ headers: same, session });
   const admin = { headers: { 'x-admin-token': ADMIN_TOKEN } };
   for (const s of [SESSIONS.alpha, SESSIONS.beta]) await call('GET', '/api/auth/viewer', { session: s });
-  // 部门已停写：两个部门和 beta 的 dept:sales 授予是停写前就有的，直接写库造（scripts/lib/legacy-dept-seed.mjs）
-  const seed = legacySeed(join(TMP, 'data', 'workbench-market.db'));
-  for (const id of ['sales', 'ops']) seed.department(id, id);
+  // 部门已清退：台绑领域，两个领域和 beta 的 area:sales 领域成员授予直接写库造（scripts/lib/area-seed.mjs）
+  const seed = areaSeed(join(TMP, 'data', 'workbench-market.db'));
+  for (const [id, name] of [['sales', '合成销售'], ['ops', '合成运营']]) seed.area(id, name);
   const grantsGot = [];
   const activate = async (principal, role, scope) => { const d = await call('POST', '/api/grants', { body: { principal, role, scope, reason: '合成：真实闭环' } }); const id = d.json?.grant?.id; const s2 = await call('POST', `/api/grants/${id}/submit`); const a = await call('POST', `/api/grants/${id}/approve`); grantsGot.push(`${principal}:draft=${d.status},submit=${s2.status},approve=${a.status}`); };
   await activate('user:alpha', 'management', '*');
-  seed.grant('user:beta', 'dept-member', 'dept:sales', { reason: '合成：真实闭环' });
+  seed.grant('user:beta', 'area-member', 'area:sales', { reason: '合成：真实闭环' });
   const mgr = who(SESSIONS.alpha);
-  // 两个台：sales 的主台 + ops 的他台（跨台隔离用）；各绑一张卡片
+  // 两个台：领域 sales 的主台 + 领域 ops 的他台（跨台隔离用）；各绑一张卡片
   const binds = [];
   const mkBench = async (slug, title, department) => {
     const reg = await call('POST', '/api/bench-views', { ...mgr, body: { slug, title, department } });
@@ -66,7 +66,7 @@ try {
     return wb.json?.id;
   };
   const card = await mkBench('field', '现场登记台', 'sales');
-  const otherCard = await mkBench('other', '他部门台', 'ops');
+  const otherCard = await mkBench('other', '他领域台', 'ops');
   const B = '/api/bench-views/field';
   await call('PUT', `${B}/datasets/visits`, { ...mgr, body: { title: '巡检记录', key: ['id'], columns: [
     { name: 'id', type: 'integer', label: '编号' }, { name: 'day', type: 'text', label: '月份' }, { name: 'region', type: 'text', label: '区域' }, { name: 'amount', type: 'decimal', label: '金额' } ] } });

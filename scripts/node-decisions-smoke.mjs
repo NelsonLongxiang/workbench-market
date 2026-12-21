@@ -15,7 +15,7 @@ import { signCard } from '@nelsonlongxiang/dsh-open-a2a-net/card';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
 import { openVault } from '../server/src/vault/store.ts';
-import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { areaSeed } from './lib/area-seed.mjs';
 
 // #1107 第 2 片：委托与按人拍板串起来。A 经真实接口签最小委托，席位用节点签名换来的 MCP 令牌凭委托读台；
 // 指给 A 的助理卡在「等你拍板」里由 A 确认，节点收到的代办人是 A；撤托后席位立即失去委托，事件表留痕。
@@ -533,8 +533,10 @@ try {
   // ---------- #1107 第 2 片：签委托 → 席位 MCP 凭委托读台 → 卡投本人 → 本人拍板 → 撤托 ----------
   {
     const A = SESSIONS.alpha, B = SESSIONS.beta;
-    legacySeed(join(data, 'workbench-market.db')).department('fixture', '合成部门');
-    legacySeed(join(data, 'workbench-market.db')).grant('user:alpha', 'dept-member', 'dept:fixture');
+    // 部门清退（属主 2026-12-21）：台绑的是领域 fixture（bench_views.department_id 存领域标识），A 持这个领域的 area-member（覆盖台的 bench-store.* 动作）
+    const seed = areaSeed(join(data, 'workbench-market.db'));
+    seed.area('fixture', '合成领域');
+    seed.grant('user:alpha', 'area-member', 'area:fixture');
     db.prepare("INSERT OR IGNORE INTO bench_views (slug, title, created_by, created_at, department_id, team_host, team, workbench_id) VALUES (?, '合成委托台', 'test', ?, 'fixture', '', '', NULL)").run(BENCH, Date.now());
     // 席位已在上面分给 A 并标为助理；这里只核这个前置成立
     const active = db.prepare('SELECT id FROM seat_assignments WHERE principal_id = ? AND seat_id = ? AND assistant = 1 AND ended_at IS NULL').get('user:alpha', SEAT.seat_id);

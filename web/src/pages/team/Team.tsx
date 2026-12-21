@@ -33,7 +33,7 @@ import type { DialogState, RegisteredDialog } from '../../cordis-shell/dialog-pl
 import { subscribeAdminToken } from '../../admin-token';
 import { busyText, sessionLoadedText } from '../../ai-staff-view';
 import {
-  actionProblem, approvedNotice, areasOf, assistantDoneText, assistantMarkLabel, assistantOps, assistantProblem, claimedAreaGroups, isAssistantMarkDisabled, isMyAssistant, needsMigration, ASSIGN_BY_TEXT, assignDoneText, assigneeOptions, assignOps, claimedTeams, reassignHintText, unassignConfirmText, pendingText, proposedText, claimButtonText, proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, outcomeLabel, outcomeReasonText, assignedText, memberlessText, emptyText, isAdminView, leadsOf, personName, memberLabel, nodeLabel, rosterStaleText, sourceProblem,
+  actionProblem, areasOf, assistantDoneText, assistantMarkLabel, assistantOps, assistantProblem, claimedAreaGroups, isAssistantMarkDisabled, isMyAssistant, needsAreasPage, ASSIGN_BY_TEXT, assignDoneText, assigneeOptions, assignOps, claimedTeams, reassignHintText, unassignConfirmText, pendingText, proposedText, claimButtonText, proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, outcomeLabel, outcomeReasonText, assignedText, memberlessText, emptyText, isAdminView, leadsOf, personName, memberLabel, nodeLabel, rosterStaleText, sourceProblem,
   teamCounts, teamStatusLabel, teamTitle, teamsOf,
 } from '../../team-view';
 import type { AreaOption, KnownNames, Member, Proposal, SourceResult, Team as TeamT, TeamsCan, Tone } from '../../team-view';
@@ -416,9 +416,8 @@ function ClaimCard({ t, areas, people, can, onDone, onNotice }: { t: TeamT; area
 }
 
 /** 一条待确认的关系提议：照服务端给的 can_approve、can_reject 出「确认」「驳回 / 撤回」；不能确认的写服务端的说法 */
-type Notice = string | { text: string; link: string; linkText: string };
 
-function ProposalCard({ p, names, onDone, onNotice }: { p: Proposal; names: KnownNames; onDone: () => void; onNotice: (n: Notice) => void }) {
+function ProposalCard({ p, names, onDone }: { p: Proposal; names: KnownNames; onDone: () => void }) {
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -433,11 +432,8 @@ function ProposalCard({ p, names, onDone, onNotice }: { p: Proposal; names: Know
     const r = await fn();
     const e = actionProblem(r);
     setBusy(false);
-    // 部门还没迁成领域（409 area_not_migrated）：照服务端的说法，另给去「领域」页的链接；提议保持待确认
-    if (e) { setErr(e); setToAreas(needsMigration(r)); return; }
-    // 部门负责人的提议确认后是起草领域负责人授予（#920），卡片随重读消失，提示挂在页面上，带去放行的链接
-    const n = approvedNotice(r.body);
-    if (n) onNotice(n);
+    // 部门负责人提议随部门清退不再受理（410 dept_lead_retired）：照服务端的说法，另给去「领域」页的链接
+    if (e) { setErr(e); setToAreas(needsAreasPage(r)); return; }
     attentionChanged(); // 「等你拍板」里同一条提议跟着消失，侧栏角标重读
     onDone();
   };
@@ -471,12 +467,12 @@ function ProposalCard({ p, names, onDone, onNotice }: { p: Proposal; names: Know
 }
 
 /** 待确认的关系：等你确认的、你提的、别的（管理员看得到的）三组；每组没有就不出 */
-function ProposalsSection({ list, names, onDone, onNotice }: { list: Proposal[]; names: KnownNames; onDone: () => void; onNotice: (n: Notice) => void }) {
+function ProposalsSection({ list, names, onDone }: { list: Proposal[]; names: KnownNames; onDone: () => void }) {
   const g = proposalGroups(list);
   const group = (key: string, title: string, cap: string, items: Proposal[]) => items.length === 0 ? null : (
     <section className="wm-team-props" data-testid={`team-proposals-${key}`}>
       <div className="wm-team-sec"><h3>{title}</h3><span className="wm-team-n">{items.length}</span><span className="wm-team-cap">{cap}</span></div>
-      <div className="wm-team-claims">{items.map((p) => <ProposalCard key={p.id} p={p} names={names} onDone={onDone} onNotice={onNotice} />)}</div>
+      <div className="wm-team-claims">{items.map((p) => <ProposalCard key={p.id} p={p} names={names} onDone={onDone} />)}</div>
     </section>
   );
   return (
@@ -492,7 +488,7 @@ export default function Team() {
   const [src, setSrc] = useState<{ tick: number; teams: SourceResult | null; areas: SourceResult | null; people: SourceResult | null; proposals: SourceResult | null }>({ tick: -1, teams: null, areas: null, people: null, proposals: null });
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [assistantDisabled, setAssistantDisabled] = useState(false);
   const [relations, setRelations] = useState<{ tick: number; body: unknown } | null>(null);
   useEffect(() => {
@@ -554,9 +550,8 @@ export default function Team() {
       <p className="wm-team-intro"><Link to="/areas">查看领域与负责人</Link></p>
       {problem && <Alert className="wm-team-alert" type={problem.type} showIcon message={problem.text} />}
       {notice && <Alert className="wm-team-alert wm-team-note" type="info" showIcon closable onClose={() => setNotice(null)} data-testid="team-notice"
-        message={typeof notice === 'string' ? notice : notice.text}
-        action={typeof notice === 'string' ? undefined : <Link to={notice.link} data-testid="team-notice-link">{notice.linkText}</Link>} />}
-      {!loading && proposals.length > 0 && <ProposalsSection list={proposals} names={names} onDone={reload} onNotice={setNotice} />}
+        message={notice} />}
+      {!loading && proposals.length > 0 && <ProposalsSection list={proposals} names={names} onDone={reload} />}
       {empty && (
         <Empty className="wm-team-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description={<span data-testid="team-empty">{empty}</span>} />
       )}

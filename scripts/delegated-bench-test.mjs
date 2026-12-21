@@ -21,7 +21,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { SESSIONS } from './identity-fake-provider.mjs';
-import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { areaSeed } from './lib/area-seed.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PRELOAD = pathToFileURL(join(ROOT, 'scripts', 'identity-fake-preload.mjs')).href;
@@ -99,9 +99,10 @@ try {
   const A = SESSIONS.alpha;
   await api('GET', '/api/person/delegations', A);
   await api('GET', '/api/person/delegations', SESSIONS.beta);
-  const seed = legacySeed(join(DATA, 'workbench-market.db'));
-  seed.department('alpha', '合成部门甲');
-  seed.grant('user:alpha', 'dept-member', 'dept:alpha');
+  // 部门已清退：台绑领域 alpha，本人的读写权是这个领域的领域成员授予，直接写库造（scripts/lib/area-seed.mjs）
+  const seed = areaSeed(join(DATA, 'workbench-market.db'));
+  seed.area('alpha', '合成领域甲');
+  seed.grant('user:alpha', 'area-member', 'area:alpha');
   for (const slug of ['bench-pd', 'bench-other']) sql("INSERT INTO bench_views (slug, title, created_by, created_at, department_id, team_host, team, workbench_id) VALUES (?, '合成台', 'test', ?, 'alpha', '', '', NULL)", slug, Date.now());
   seedHost(H1, [['node-one/00000001', 'seat-mine'], ['node-one/00000002', 'seat-else']]);
   seedHost(H2, [['node-two/00000001', 'seat-mine']]);
@@ -134,13 +135,13 @@ try {
   ok('写类工具一个都调不了', writes.every(([, e]) => e === -32601), writes);
   ok('没写进委托的台读不了', !(await can(mine, 'bench-other')));
   // 本人有写权时签得出带写作用域的委托；这一片照样不认写
-  seed.grant('user:alpha', 'dept-lead', 'dept:alpha');
+  seed.grant('user:alpha', 'area-lead', 'area:alpha');
   const wide = await api('POST', '/api/person/delegations', A, { seat: MINE, scopes: ['bench:read', 'bench:write', 'view'], benches: ['bench-pd'], expires_in_days: 7 });
   ok('前提：带写作用域的委托签得出来', wide.status === 201, wide);
   const w2 = await tool(mine, 'dataset_define', { bench: 'bench-pd', definition: { name: 'x', columns: [{ name: 'a', type: 'text' }] } });
   ok('委托里带了写的作用域、本人也有写权：照样不认写', w2.rpcError === -32601, w2);
   await api('DELETE', `/api/person/delegations/${wide.body?.delegation?.id ?? wide.body?.id}`, A);
-  sql("UPDATE grants SET status = 'revoked' WHERE principal_id = 'user:alpha' AND role = 'dept-lead'");
+  sql("UPDATE grants SET status = 'revoked' WHERE principal_id = 'user:alpha' AND role = 'area-lead'");
 
   console.log('三、别人拿不走');
   ok('同一宿主的别的席位不行', !(await can(sibling)));
@@ -164,9 +165,9 @@ try {
     sql(undo, ...args);
     ok(`${name} → 下一次就读不了；改回来又行`, !during && await can(mine));
   }
-  sql("UPDATE grants SET status = 'revoked' WHERE principal_id = 'user:alpha' AND role = 'dept-member'");
+  sql("UPDATE grants SET status = 'revoked' WHERE principal_id = 'user:alpha' AND role = 'area-member'");
   const noRight = await can(mine);
-  seed.grant('user:alpha', 'dept-member', 'dept:alpha');
+  seed.grant('user:alpha', 'area-member', 'area:alpha');
   ok('本人自己的权限撤了 → 助理也读不了；重新给了又行', !noRight && await can(mine));
   sql("UPDATE a2a_peers SET status = 'disabled' WHERE root_url = ?", H1.root);
   const dead = (await rpc(mine, 'tools/call', { name: 'dataset_list', arguments: { bench: 'bench-pd' } }));

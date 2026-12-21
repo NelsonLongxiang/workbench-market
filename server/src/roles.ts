@@ -247,15 +247,12 @@ export function roleMatrix(role: { id: string; closure: readonly Permission[]; p
         }
         if (ANONYMOUS_ACTIONS.includes(a)) { full++; continue; }
         if (byDept) {
-          // 领域的三个预设只带 area:<领域> 范围：领域的动作按 areaVerdict；数据视图的台、经验库那些按范围问的动作，
-          // scopedVerdict 认 area:<领域>（第 1 步 PR3b），按 ASKED 的 scoped 类别算
-          if (AREA_PRESETS.includes(role.id)) {
-            const sk = scopedKind(a);
-            if (AREA_VERDICT_DOMAINS.includes(domainOf(a)) ? permits(role.closure, a, k).covers : sk !== null && permits(role.closure, a, sk).covers) scoped++;
-            continue;
-          }
-          const dk = scopedKind(a);
-          if (dk && permits(role.closure, a, dk).covers) scoped++;
+          // 范围由授予给的角色（领域的预设、组织角色、部门负责人、AI 员工、访客）：部门清退以后范围只剩 area:<领域> 这一种。
+          // 领域自己的动作按 areaVerdict（范围正好是 area:<领域>、权限覆盖就认，定规范这类硬规则在上面 narrowed 那一段）；
+          // 数据视图的台、经验库那些按范围问的动作，scopedVerdict 认 area:<领域>，按 ASKED 的 scoped 类别算。
+          // 原来组织角色带的是 dept:<部门>，领域的动作不认 dept:，所以只数台和经验库；改带 area: 之后领域那一块也要数，矩阵才和判定一致
+          const sk = scopedKind(a);
+          if (AREA_VERDICT_DOMAINS.includes(domainOf(a)) ? permits(role.closure, a, k).covers : sk !== null && permits(role.closure, a, sk).covers) scoped++;
           continue;
         }
         const ak = askedKind(a, k);

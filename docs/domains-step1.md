@@ -279,8 +279,8 @@ seq（自增）, area_id, kind ∈ {create, retire, spec-add, spec-activate, mig
 | 片 | 做什么 | PR |
 |---|---|---|
 | 第 1 片 | 界面改叫领域；经验库「项目 → 领域」对照改认领域表；撤掉「把部门迁成领域」按钮和团队页的部门兼容认领 | #1635 |
-| 2a | 部门不再参与判定和展示：团队负责人、可见、同事名字、「记一下」推断、名字和范围的显示都只看领域；表、接口、服务原样留着 | 本节所述 |
-| 2b | 导出只读存档后删部门的表、接口、服务、`dept-lead` 预设与提议、`DEPT_SCOPE`、设置向导的 `dept_leads`、迁移接口；认领和台绑定不再收旧部门 | 待做 |
+| 2a | 部门不再参与判定和展示：团队负责人、可见、同事名字、「记一下」推断、名字和范围的显示都只看领域；表、接口、服务原样留着 | #1636 |
+| 2b | 导出只读存档后删部门的表、接口、服务；部门负责人提议不再受理；`dept:` 授予一律不认、升级时撤销；设置向导的 `dept_leads` 照旧拒；删迁移接口；认领和台绑定只收领域。`dept-lead` 预设留到下一片，等核过生产上没有自定义角色、声明文件引用它 | 本节所述 |
 
 **2a 的旧断言 → 新守护**（原来守部门的断言，改由守领域的同一条规则接上）：
 
@@ -297,6 +297,32 @@ seq（自增）, area_id, kind ∈ {create, retire, spec-add, spec-activate, mig
 | 授予范围名、经验库范围名查部门表 | 先查同标识的领域名，部门名只作兜底（随部门表在 2b 删） | `knowledge-test`、`grants-smoke`、`access-browser` |
 
 对抗组先红后绿：`teams-smoke`、`knowledge-remember-test` 在 main 上的旧服务端各红（29 条、5 条），新代码全绿；三处变异（团队负责人又从部门表推、部门成员又看得到团队、同部门又看得到名字）各自被抓到。
+
+**2b 升级时做的事**（`server/src/db.ts` 的「部门清退」，`migrateOnce`：老库里还有 `departments` 表才做，同一个写事务，多个进程同时启动只有一个做）：
+
+1. `departments`、`department_members`、`dept_lead_grants` 三张表的全部行存进只读存档 `retired_archives`（一行，`subject = departments`，带各表行数和内容摘要；这张表只增不改，三条触发器进启动自检）。
+2. 没结束（草稿、待核、生效）的 `dept:` 范围授予一律撤销，每条一行留痕：理由「领域迁移收尾」，处理人 `system:migration`。已撤、已过期的不动。
+3. 删掉三张表。新库不再建这三张表。
+4. 还待确认的部门负责人提议不在这一步动：提议服务启动那一轮就按「部门已清退」判失效，照常留痕。
+
+**2b 的旧断言 → 新守护**：
+
+| 旧断言（部门） | 新守护（领域，或者说明为什么删） | 在哪里守 |
+|---|---|---|
+| 部门的增删改、成员增删回 410，读接口照旧（`dept-write-stop-test` S1、`departments-smoke`） | 部门接口整组没了：读、写都是 404（本机命令行也一样）；启动自检 `market.departments.gone` 守住它不被挂回来 | `dept-retired-test` A1、A6；`teams-smoke` 七、八之六；`startup-security-self-probe-test` |
+| 新起草 `dept:` 授予 422；停写前的草稿、待核照常提交、放行（S3、S3b） | `dept:` 授予起草、提交、放行一律 422 `dept_scope_closed`；升级时没结束的一律撤销、留痕 | `dept-retired-test` U2、A2；`bench-views-dept-test` 五 |
+| 过渡期 `dept:x` 等同 `area:x`（只对台和经验库）；没迁的部门照旧认 `dept:`（`areas-scope-test` E2～E4、`areas-lead-test` L7） | `dept:` 授予一律不认，只认同标识、没撤的领域上的 `area:` 授予；过渡名单 `DEPT_AREA_TRANSITIONAL` 删掉 | `areas-scope-test` E2～E6；`areas-lead-test` L7；`dept-retired-test` A3；`bench-views-dept-test` 二；`area-task-test` T3 |
+| 部门负责人提议：属主确认改成起草领域负责人；领域没迁 409 `area_not_migrated`；去重、否决后照样起草（S5～S7b） | 谁确认都 410 `dept_lead_retired`（列表上 `can_approve` 是假），不起草任何授予；待确认的判失效，原因「部门已清退」；属主能驳回清掉 | `dept-retired-test` U3、A4；`teams-smoke` 八之三、失效那一轮；`team-ui-unit`；`team-browser`；回放 `relations` |
+| 「把部门迁成领域」：只有属主、幂等、两个进程同时调只成一份、去重、否决不重新起草、标识不合写法的跳过（`areas-test` D1～D4、D6～D11，`areas-lead-test` L6） | 接口删了（404，领域清单的 `can` 里没有 `migrate`）；升级时的一次性清退走 `migrateOnce`，再起一次不重做 | `dept-retired-test` A1、U4；`areas-test` D5a |
+| 设置向导带 `dept_leads` 400（S2） | 照旧 400 `dept_leads_closed`（说法改成「部门已清退」），什么都不落 | `dept-retired-test` A5 |
+| 认领、台绑定也认还没迁成领域的旧部门 | 只认领域：不存在 404，撤了 409 | `teams-smoke` 一；`team-node-binding-test` S0；`areas-scope-test` E4、E5；`bench-views-dept-test` 一 |
+| 接收部门的负责人（`dept:<部门>` 上带业务拍板的授予）能确认挂到他部门的认领 | 只认接收领域的负责人（`area-lead`）、管理层、属主；只有漏撤 `dept:` 负责人授予的人读不到这条提议 | `teams-smoke` 八之三第 3 步 |
+| 部门负责人字段单独不带来权力，部门接口标 `grant=missing` / `superseded`，成员标 `lead_pending`（`teams-smoke` 八之六，红线 `dept-lead-field-no-power`） | 字段、表都没了，这条红线删掉；漏撤的 `dept-lead` 授予不带来任何团队层权力，同一个人持 `area-lead` 就是团队负责人（对照） | `teams-smoke` 八之六 |
+| 部门成员表只是组织信息 | 表删了；要「能读写、不能拍板」的成员，用组织角色 `dept-member` 带 `area:<领域>` 范围授予 | `bench-views-dept-test`、`dataset-undo-browser` |
+| 回应报告时的「位置」记 `dept:<台绑的部门>` 上的授予 | 只记 `*` 和台绑的领域（`area:`），和判定一个口径 | `bench-report-test` F3 |
+| 部门三张表的数据 | 升级时整表进只读存档后删表；存档只增不改 | `dept-retired-test` U1、U5 |
+
+留到下一片的：平台预设 `dept-lead`（部门负责人）。删它之前先在生产上只读核一遍，没有自定义角色、角色声明文件引用它，也没有没结束的 `dept-lead` 授予；引用了不存在的预设或动作，服务会拒绝启动。
 
 ## 七、评审已定（阶段四验收，#828）
 

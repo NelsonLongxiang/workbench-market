@@ -2,7 +2,7 @@
 /** 「团队」页的纯函数单测（web/src/team-view.ts）：应答整形、管理员视图、团队状态、负责人、成员归谁用、计数、空的说法、读不到和被拒的说法、建部门的校验。数据都是合成的。 */
 // 在非 UTC 的时区里跑（东八区）：不带时区的时间写法要按 UTC 解析，在这里才看得出来
 process.env.TZ = 'Asia/Shanghai';
-import { actionProblem, approvedNotice, areasOf, assistantDoneText, assistantOps, assistantProblem, claimedAreaGroups, isAssistantMarkDisabled, isMyAssistant, myAssistantOnHost, needsMigration, DEPT_LEAD_DRAFTED, assignedText, memberlessText, claimedTeams, emptyText, isAdminView, leadsOf, personName, memberLabel, nodeLabel, rosterAt, rosterStaleText, reassignHintText, sourceProblem, teamCounts, teamStatusLabel, teamTitle, teamsOf, pendingText, proposedText , proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, claimButtonText, teamKey, outcomeLabel, outcomeReasonText, assignOps, assigneeOptions, assignDoneText, unassignConfirmText, ASSIGN_BY_TEXT } from '../web/src/team-view.ts';
+import { actionProblem, areasOf, assistantDoneText, assistantOps, assistantProblem, claimedAreaGroups, isAssistantMarkDisabled, isMyAssistant, myAssistantOnHost, needsAreasPage, assignedText, memberlessText, claimedTeams, emptyText, isAdminView, leadsOf, personName, memberLabel, nodeLabel, rosterAt, rosterStaleText, reassignHintText, sourceProblem, teamCounts, teamStatusLabel, teamTitle, teamsOf, pendingText, proposedText , proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, claimButtonText, teamKey, outcomeLabel, outcomeReasonText, assignOps, assigneeOptions, assignDoneText, unassignConfirmText, ASSIGN_BY_TEXT } from '../web/src/team-view.ts';
 import * as teamViewModule from '../web/src/team-view.ts';
 
 import { canOpenSeatSession } from '../web/src/seat-session.ts';
@@ -75,33 +75,30 @@ ok('空态：分组空但有待认领团队，或存在已认领团队时不提�
 
 ok('读不到：401 请先登录、403 不能查看、404 没上线、其余读不到', sourceProblem('团队', { status: 401 }).text.startsWith('请先登录') && /不能查看团队/.test(sourceProblem('团队', { status: 403 }).text) && sourceProblem('团队', { status: 404 }).type === 'info' && sourceProblem('团队', { status: 0 }).text === '读不到团队，稍后再试。' && sourceProblem('团队', { status: 200 }) === null);
 ok('被拒：服务端的说法优先；只有代码不显示代码', actionProblem({ status: 409, body: { error: 'last_lead', message: '最后一个负责人不能直接移除' } }) === '最后一个负责人不能直接移除' && actionProblem({ status: 403, body: { error: 'not_team_lead' } }) === '你的账号现在不能做这一步。' && actionProblem({ status: 201, body: {} }) === null);
-ok('部门负责人的提议确认后（#920）：带 drafted_grant_id 的说「已起草领域负责人授予，待你放行」，链到「谁能做什么」', approvedNotice({ proposal: {}, drafted_grant_id: 7 })?.text === DEPT_LEAD_DRAFTED && DEPT_LEAD_DRAFTED === '已起草领域负责人授予，待你放行' && approvedNotice({ drafted_grant_id: 7 })?.link === '/access');
-ok('已有一条没结束的（skipped: already_open）：说没有另起草、去看那一条；被否决过照样起草的（refused_before_overridden）：说已起草并说之前的被否决过',
-  /没有另起草/.test(approvedNotice({ drafted_grant_id: 3, skipped: 'already_open' })?.text ?? '') && !(approvedNotice({ drafted_grant_id: 3, skipped: 'already_open' })?.text ?? '').includes(DEPT_LEAD_DRAFTED)
-  && (approvedNotice({ drafted_grant_id: 4, refused_before_overridden: true })?.text ?? '').startsWith(DEPT_LEAD_DRAFTED) && /被否决过/.test(approvedNotice({ drafted_grant_id: 4, refused_before_overridden: true })?.text ?? ''));
-ok('别的提议（没有 drafted_grant_id，或者不是数字）：不另提示', approvedNotice({ proposal: { status: 'approved' } }) === null && approvedNotice({ drafted_grant_id: '7' }) === null && approvedNotice(null) === null);
-ok('确认被拒：409 area_not_migrated 才给去「领域」页的链接；照服务端的说法（actionProblem 原样给 message）', needsMigration({ status: 409, body: { error: 'area_not_migrated', message: '合成：先迁' } }) && !needsMigration({ status: 409, body: { error: 'state' } }) && !needsMigration({ status: 200, body: {} })
-  && actionProblem({ status: 409, body: { error: 'area_not_migrated', message: '合成：先迁成领域' } }) === '合成：先迁成领域');
+ok('确认被拒：410 dept_lead_retired（部门负责人提议随部门清退不再受理）才给去「领域」页的链接；照服务端的说法（actionProblem 原样给 message）',
+  needsAreasPage({ status: 410, body: { error: 'dept_lead_retired', message: '合成：部门已清退' } }) && !needsAreasPage({ status: 409, body: { error: 'area_not_migrated' } })
+  && !needsAreasPage({ status: 410, body: { error: 'state' } }) && !needsAreasPage({ status: 200, body: {} })
+  && actionProblem({ status: 410, body: { error: 'dept_lead_retired', message: '合成：部门已清退，到领域页指定' } }) === '合成：部门已清退，到领域页指定');
 ok('说法里没有开发用语', [emptyText(teamsOf({ departments: [] }), [], true), sourceProblem('团队', { status: 500 }).text, actionProblem({ status: 500, body: null })].every((s) => !/接口|字段|暂无数据|待实现|principal|seat/.test(s)));
 
 // 关系确认制（#638）：提议不当成已生效；按钮照服务端的 can
 {
   const pv = teamsOf({ can: { claim: false, propose_claim: true, add_lead: false, propose_lead: true, manage_departments: true },
     departments: [{ id: 'ops', name: '运营部', lead: null, pending_lead: { id: 3, principal: 'user:li', department: 'ops', confirm_by_text: '属主' }, teams: [team({ pending_leads: [{ id: 4, principal: 'user:li', department: null, confirm_by_text: '属主' }, { bad: 1 }] })] }],
-    unclaimed: [{ host: 'a1b2c3d4', team: 'ops/canvas/别队', pending_claim: { id: 5, principal: null, department: 'ops', confirm_by_text: '管理层或接收部门的负责人' } }, { host: 'a1b2c3d4', team: 'ops/canvas/又一队', pending_claim: null }] });
+    unclaimed: [{ host: 'a1b2c3d4', team: 'ops/canvas/别队', pending_claim: { id: 5, principal: null, department: 'ops', confirm_by_text: '管理层或接收领域的负责人' } }, { host: 'a1b2c3d4', team: 'ops/canvas/又一队', pending_claim: null }] });
   ok('整形：can 照服务端（缺的、不是 true 的都当假）；没有 can 是 null（老应答）；部门清退后不再认 manage_departments（老应答带着也丢掉）', J(pv.can) === J({ claim: false, propose_claim: true, add_lead: false, propose_lead: true }) && teamsOf({ departments: [] }).can === null);
   ok('整形：待确认的认领、团队负责人带上；坏的丢掉；没有的是 null；分组不再带部门负责人和部门负责人提议（老应答带着也丢掉）',
     pv.unclaimed[0].pending_claim?.id === 5 && pv.unclaimed[1].pending_claim === null && !('pending_lead' in pv.departments[0]) && !('lead' in pv.departments[0]) && pv.departments[0].teams[0].pending_leads.length === 1);
   ok('「已提出，等〈谁〉确认」：谁照服务端给的；没给写「业务侧」', pendingText({ confirm_by_text: '属主' }) === '已提出，等属主确认' && pendingText({ confirm_by_text: '' }) === '已提出，等业务侧确认'
     && pendingText(teamsOf({ departments: [], unclaimed: [{ host: 'a1b2c3d4', team: 'x', pending_claim: { id: 1 } }] }).unclaimed[0].pending_claim) === '已提出，等业务侧确认');
   ok('写操作的应答：202 带提议、建部门带 lead_proposal 都是「已提出」；直接生效的（200、201 不带提议）不是',
-    proposedText({ status: 202, body: { ok: true, proposed: true, proposal: { id: 1, confirm_by_text: '管理层或接收部门的负责人' } } }) === '已提出，等管理层或接收部门的负责人确认'
+    proposedText({ status: 202, body: { ok: true, proposed: true, proposal: { id: 1, confirm_by_text: '管理层或接收领域的负责人' } } }) === '已提出，等管理层或接收领域的负责人确认'
     && proposedText({ status: 201, body: { department: {}, lead_proposal: { id: 2, confirm_by_text: '属主' } } }) === '已提出，等属主确认'
     && proposedText({ status: 200, body: { ok: true, changed: true } }) === null && proposedText({ status: 201, body: { department: {} } }) === null && proposedText({ status: 202, body: null }) === null);
 }
 
 // ---------- 关系的提议 ----------
-const P = (id, kind, more = {}) => ({ id, kind, status: 'pending', department_id: 'synthetic-ops', host: 'a1b2c3d4', team: 'ops/canvas/合成运营', principal_id: 'user:yi', proposed_by: 'admin-token', proposed_at: 1000 + id, confirm_by_text: '管理层或接收部门的负责人', can_approve: false, approve_denied_text: null, can_reject: false, ...more });
+const P = (id, kind, more = {}) => ({ id, kind, status: 'pending', department_id: 'synthetic-ops', host: 'a1b2c3d4', team: 'ops/canvas/合成运营', principal_id: 'user:yi', proposed_by: 'admin-token', proposed_at: 1000 + id, confirm_by_text: '管理层或接收领域的负责人', can_approve: false, approve_denied_text: null, can_reject: false, ...more });
 const props = proposalsOf({ proposals: [P(1, 'team-claim', { can_approve: true, can_reject: true }), P(2, 'team-lead', { mine: true, can_reject: true, confirm_by_text: '属主' }), P(3, 'dept-lead', { approve_denied_text: '只有属主能放行', can_reject: true }), P(4, 'team-claim', { status: 'approved' }), P(5, 'weird'), { id: 'x' }] });
 ok('提议整形：can_approve、can_reject、mine 只认真正的布尔真（字符串 \'true\'、数字 1 都当不是）', (() => { const q = proposalsOf({ proposals: [P(31, 'team-claim', { can_approve: 'true', can_reject: 1, mine: 'true' }), P(32, 'team-claim', { can_approve: 1 })] }); return q[0].can_approve === false && q[0].can_reject === false && q[0].mine === null && q[1].can_approve === false && proposalGroups(q).forMe.length === 0 && rejectLabel(q[0]) === null; })());
 ok('提议整形：只留待确认的、种类认得的；mine 没给是 null', props.length === 3 && props[0].mine === null && props[1].mine === true && props[2].approve_denied_text === '只有属主能放行');
@@ -114,7 +111,7 @@ const g = proposalGroups(props);
 ok('分组：能确认的进「等你确认」，自己提的进「你提的」（能确认也不进前一组），其余进「别的」', J(g.forMe.map((p) => p.id)) === '[1]' && J(g.mine.map((p) => p.id)) === '[2]' && J(g.others.map((p) => p.id)) === '[3]' && proposalGroups(proposalsOf({ proposals: [P(7, 'team-claim', { mine: true, can_approve: true })] })).forMe.length === 0);
 ok('驳回按钮：自己提的叫「撤回」，别人提的叫「驳回」，服务端说不能就不出', rejectLabel(props[1]) === '撤回' && rejectLabel(props[0]) === '驳回' && rejectLabel(proposalsOf({ proposals: [P(8, 'team-claim')] })[0]) === null);
 const dec = proposalsOf({ proposals: [
-  P(41, 'team-claim', { status: 'rejected', outcome: 'expired', outcome_reason: '部门已经不在了', mine: true, decided_by_name: '系统' }),
+  P(41, 'team-claim', { status: 'rejected', outcome: 'expired', outcome_reason: '部门已清退', mine: true, decided_by_name: '系统' }),
   P(42, 'team-lead', { status: 'rejected', outcome: 'rejected', outcome_reason: '人选再议', mine: true }),
   P(43, 'team-lead', { status: 'rejected', outcome: 'withdrawn', mine: true }),
   P(44, 'team-claim', { status: 'approved', outcome: 'approved', mine: true }),
@@ -127,7 +124,7 @@ ok('结局：处理过的只留自己提的、服务端给了结局的；别人�
 const gd = proposalGroups(dec);
 ok('你提的：待确认的在前，处理过的在后；别的两组只有待确认的', J(gd.mine.map((p) => p.id)) === '[48,41,42,43,44]' && gd.forMe.length === 0 && gd.others.length === 0);
 ok('结局怎么说：失效叫「失效」不叫驳回；被驳回、已撤回、已确认；按 outcome 判，不看处理人', J(dec.slice(0, 4).map((p) => outcomeLabel(p).text)) === '["失效","被驳回","已撤回","已确认"]' && outcomeLabel(dec[4]).text === '待确认');
-ok('结局的原因：失效、驳回写服务端的原因；撤回没给原因不写；失效没给原因写一句兜底；已确认不写', outcomeReasonText(dec[0]) === '原因：部门已经不在了' && outcomeReasonText(dec[1]) === '原因：人选再议' && outcomeReasonText(dec[2]) === null && outcomeReasonText({ outcome: 'expired', outcome_reason: null }) === '原因：没有人否决，已经不能确认了' && outcomeReasonText(dec[3]) === null);
+ok('结局的原因：失效、驳回写服务端的原因；撤回没给原因不写；失效没给原因写一句兜底；已确认不写', outcomeReasonText(dec[0]) === '原因：部门已清退' && outcomeReasonText(dec[1]) === '原因：人选再议' && outcomeReasonText(dec[2]) === null && outcomeReasonText({ outcome: 'expired', outcome_reason: null }) === '原因：没有人否决，已经不能确认了' && outcomeReasonText(dec[3]) === null);
 ok('处理过的不出撤回、驳回（就算 can_reject 写成真）', rejectLabel({ ...dec[0], can_reject: true }) === null && rejectLabel(dec[4]) === '撤回');
 ok('认领按钮照 can：能直接认领写「认领」，只能提议写「提议认领」，都不能不出；没给 can 照旧「认领」', claimButtonText({ claim: true, propose_claim: false }) === '认领' && claimButtonText({ claim: false, propose_claim: true }) === '提议认领' && claimButtonText({ claim: false, propose_claim: false }) === null && claimButtonText(null) === '认领');
 ok('团队键：主机和团队分开算，拼起来相同的不撞', teamKey('a', 'b') !== teamKey('ab', ''));
@@ -159,8 +156,8 @@ ok('收回回 202：照提议说（提示），不说已收回', J(assignDoneTex
 ok('一步改派：本来就分给这个人（changed=false）照实说，是提示；原来没人分着（from=null）写「已分配给」', J(assignDoneText('reassign', '小算', '赵', { status: 200, body: { ok: true, changed: false, id: 4, from: 'user:zhao' } })) === J({ kind: 'info', text: '「小算」本来就分给 赵。' })
   && J(assignDoneText('reassign', '小算', '赵', { status: 200, body: { ok: true, changed: true, id: 5, from: null } })) === J({ kind: 'success', text: '「小算」已分配给 赵。' }));
 ok('改派前的说明：一步办完，事项归属和收回同一个口径', reassignHintText('丙') === '现在分给 丙。改派一步办完：分给 丙 期间接手的事，丙 照样看得到；改派之后再接的事，算新的人的。');
-ok('部门清退（属主 2026-12-21）：部门列表、部门负责人待放行、团队上「部门负责人待放行」、建部门校验这些说法都删掉了',
-  ['departmentsOf', 'deptLeadText', 'leadPendingGrantText', 'newDeptProblem', 'DEPT_ID_RE'].every((k) => !(k in teamViewModule))
+ok('部门清退（属主 2026-12-21）：部门列表、部门负责人待放行、团队上「部门负责人待放行」、建部门校验、确认部门负责人提议后的「已起草」提示、「先迁成领域」这些说法都删掉了',
+  ['departmentsOf', 'deptLeadText', 'leadPendingGrantText', 'newDeptProblem', 'DEPT_ID_RE', 'approvedNotice', 'DEPT_LEAD_DRAFTED', 'needsMigration'].every((k) => !(k in teamViewModule))
   && !('lead_pending_grant' in teamsOf({ departments: [{ id: 'ops', name: '运营部', teams: [team({ lead_pending_grant: { principal: 'user:zhang', display_name: '张经理' } })] }] }).departments[0].teams[0]));
 ok('分配被拒：服务端的说法原样给（409 已分给别人、422 不是启用的人、403 不是负责人）', actionProblem({ status: 409, body: { error: 'seat_assigned', message: '这个成员已经分给 user:wang，先收回再分' } }) === '这个成员已经分给 user:wang，先收回再分' && actionProblem({ status: 403, body: { error: 'not_team_lead' } }) === '你的账号现在不能做这一步。');
 

@@ -8,7 +8,7 @@
  * 身份用合成的（identity-fake-provider）。隔离目录 tmp/dataset-lifecycle-ui-*，跑完清掉。需先 pnpm --filter web build。
  */
 import { pythonBin } from './python-bin.mjs';
-import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { areaSeed } from './lib/area-seed.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -52,9 +52,10 @@ try {
   for (const s of [SESSIONS.alpha, SESSIONS.beta]) await call('GET', '/api/auth/viewer', { session: s });
   const g = await call('POST', '/api/grants', { body: { principal: 'user:alpha', role: 'management', scope: '*', reason: '合成：#1015 页面' } });
   await call('POST', `/api/grants/${g.json?.grant?.id}/submit`); const ga = await call('POST', `/api/grants/${g.json?.grant?.id}/approve`);
-  const seed = legacySeed(join(TMP, 'data', 'workbench-market.db'));
-  seed.department('sales', '合成部门');
-  seed.grant('user:beta', 'management', 'dept:sales');
+  // 部门已清退：台绑领域；beta 持一条范围是这个领域（area:sales）的管理层授予，直接写库造（scripts/lib/area-seed.mjs）
+  const seed = areaSeed(join(TMP, 'data', 'workbench-market.db'));
+  seed.area('sales', '合成领域');
+  seed.grant('user:beta', 'management', 'area:sales');
   const card = await call('POST', '/api/workbenches', { body: { name: '合成·示例台', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·数据集生命周期示例台' } });
   if (card.status !== 201 || !Number.isInteger(card.json?.id)) throw new Error('synthetic card setup failed');
   const cardId = card.json.id;
@@ -71,7 +72,7 @@ try {
   const enabled = await call('GET', path + '?include=dataset_lifecycle', mgr);
   const scoped = await call('GET', path + '?include=dataset_lifecycle', { ...mgr, session: SESSIONS.beta });
   check(ordinary.status === 200 && !Object.hasOwn(ordinary.json.can, 'dataset_lifecycle') && enabled.status === 200 && enabled.json?.can?.dataset_lifecycle === true && scoped.status === 200 && scoped.json?.can?.dataset_lifecycle === false,
-    '入口按需返回现有生命周期许可，普通应答不变、部门范围不获许可');
+    '入口按需返回现有生命周期许可，普通应答不变、领域范围不获许可');
   // #1287：能进这页但没有定义权的人（只有预检、恢复、看清单三个动作）
   await call('GET', '/api/auth/viewer', { session: SESSIONS.truthyAdmin });
   const role = await call('POST', '/api/roles/guest/copy', { body: { id: 'op-no-define', name: '合成·能进数据集页但不能定义' } });

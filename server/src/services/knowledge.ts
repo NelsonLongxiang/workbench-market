@@ -17,7 +17,6 @@ import { defineConfig, loadConfig, str } from '../config.ts';
 import { execYgl, yglCliEntry, yglHome } from '../ygl-cli.ts';
 import { afterStartup } from '../startup-gate.ts';
 import { judge, scopedVerdict, type JudgedActor } from '../judgment.ts';
-import type { DepartmentService } from './department.ts';
 import type { AreaService } from './area.ts';
 
 export const Config = defineConfig((env) => {
@@ -634,10 +633,10 @@ function view(r: Row, scope: string): KnowledgeView {
   };
 }
 
-/** 范围给人看的说法：全公司、领域名（同一个标识的领域；没有再找旧部门名，随部门表在清退第 2 片 2b 一起删；都读不到写「一个领域」）、只给管理层。不露标识 */
+/** 范围给人看的说法：全公司、领域名（同一个标识的领域；读不到写「一个领域」）、只给管理层。不露标识。部门表已删（部门清退 2b） */
 function scopeLabel(scope: string): string {
   if (scope === '*') return '全公司';
-  if (scope.startsWith('dept:')) return svc<AreaService>('areas').get(scope.slice(5))?.name ?? svc<DepartmentService>('departments').scopeName(scope) ?? '一个领域';
+  if (scope.startsWith('dept:')) return svc<AreaService>('areas').get(scope.slice(5))?.name ?? '一个领域';
   return '只给管理层';
 }
 

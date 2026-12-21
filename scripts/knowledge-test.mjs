@@ -7,15 +7,16 @@
  *   二、谁看得到哪条（规范 14：权限由授予给，关系只收窄）：
  *       匿名 401；管理口令 403；跨站 403；
  *       普通员工（范围「全部」的 member）：只看全公司的；
- *       部门负责人（member + dept:sales 的 dept-lead）：全公司的 + 销售部的；别的部门、只给管理层的看不到；
+ *       部门已清退（属主 2026-12-21）：条目范围照旧写 dept:<x>，只认领域 x 上的 area:<x> 授予；只拿着清退前留下的 dept-lead dept:sales 的，和普通员工一样；
+ *       领域负责人（member + area:sales 的 area-lead）：全公司的 + 销售领域的；别的领域、只给管理层的看不到；
  *       身份来源的管理员（迁移出的 admin + member）：和普通员工一样，只看全公司的（系统管理员不看业务内容）；
  *       管理层：全部；
  *       看不到的详情和不存在的逐字相同（404）
  *   三、不露内部标识：任何应答里都没有 ygl-trees 的 id、工作区路径和假命令行塞的多余字段；证据里的 javascript: 地址不给
- *   四、范围的说法：全公司、部门名、只给管理层；bench:、空的、对不上写法的一律当只给管理层
- *   八、「项目 → 领域」对照（原来对部门，属主 2026-12-21 清退部门后改选领域）：只有管理层、属主看和改（管理口令、系统管理员、部门负责人、普通员工 403，
- *       匿名 401，跨站 403）；设了以后，有项目、没给范围的条目（依据）当那个领域的领域级；只有领域、没有部门的也能对，领域成员看得到；
- *       没迁成领域的老部门、撤了的领域选不了；对到的领域撤了，回到只给管理层；条目自己给了范围的（restricted）不受对照影响；
+ *   四、范围的说法：全公司、领域名（dept:<x> 取同标识领域的名字，领域不在写「一个领域」）、只给管理层；bench:、空的、对不上写法的一律当只给管理层
+ *   八、「项目 → 领域」对照（原来对部门，属主 2026-12-21 清退部门后改选领域）：只有管理层、属主看和改（管理口令、系统管理员、领域负责人、普通员工 403，
+ *       匿名 401，跨站 403）；设了以后，有项目、没给范围的条目（依据）当那个领域的领域级；别的领域也能对，领域成员看得到；
+ *       不存在的、撤了的领域选不了；对到的领域撤了，回到只给管理层；条目自己给了范围的（restricted）不受对照影响；
  *       清掉就回到只给管理层；每次改记一行，没改成的不记
  *   五、来源坏了：详情现取失败 503（不当成空）；ygl-trees 说没这一条，回 404 并从目录去掉；
  *       重启后同一个库，键不变
@@ -32,7 +33,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
-import { legacySeed, deptGrantRows } from './lib/legacy-dept-seed.mjs';
+import { areaSeed, scopeGrantRows } from './lib/area-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -136,15 +137,18 @@ try {
   const same = { origin: `http://${srv.host}`, 'sec-fetch-site': 'same-origin' };
   const as = (s) => ({ headers: { ...REMOTE, ...same }, session: s });
   for (const s of [SESSIONS.admin, SESSIONS.alpha, SESSIONS.beta, SESSIONS.noAdminFlag]) await srv.call('GET', '/api/auth/viewer', { session: s });
-  // 本机命令行（属主）建部门、发授予：alpha 普通员工；beta 普通员工 + 销售部负责人；root-admin 迁移出的系统管理员 + 普通员工；no-flag 管理层
-  // 部门已停写：部门和 beta 的销售部负责人授予是停写前就有的，直接写库造（scripts/lib/legacy-dept-seed.mjs）
-  const seed = legacySeed(join(srv.dataDir, 'workbench-market.db'));
-  seed.department('sales', '合成销售部');
-  seed.department('ops', '合成运营部');
+  // 本机命令行（属主）建领域、发授予：alpha 普通员工；beta 普通员工（销售领域负责人在二里再给）；root-admin 迁移出的系统管理员 + 普通员工；no-flag 管理层
+  // 部门已清退（属主 2026-12-21）：部门都已迁成同名领域（名字沿用），经验条目的范围照旧写 dept:<x>。sales、ops 两个合成领域直接写库造（scripts/lib/area-seed.mjs）；
+  // beta 先只拿着清退前留下的销售部负责人授予（dept-lead dept:sales：起草就拒，直接写库造），二里看它不再算数
+  const dbFile = join(srv.dataDir, 'workbench-market.db');
+  const seed = areaSeed(dbFile);
+  seed.area('sales', '合成销售部');
+  seed.area('ops', '合成运营部');
   const issue = async (principal, role, scope) => { const d = await srv.call('POST', '/api/grants', { body: { principal, role, scope, reason: '合成：经验库对抗' } }); await srv.call('POST', `/api/grants/${d.json?.grant?.id}/submit`); return (await srv.call('POST', `/api/grants/${d.json?.grant?.id}/approve`)).status; };
-  const issued = [await issue('user:alpha', 'member', '*'), await issue('user:beta', 'member', '*'), (seed.grant('user:beta', 'dept-lead', 'dept:sales', { reason: '合成：经验库对抗' }), 200),
+  const issued = [await issue('user:alpha', 'member', '*'), await issue('user:beta', 'member', '*'),
     await issue('user:root-admin', 'member', '*'), await issue('user:root-admin', 'admin', '*'), await issue('user:no-flag', 'management', '*')];
-  { const rows = deptGrantRows(join(srv.dataDir, 'workbench-market.db')); check(JSON.stringify(rows) === JSON.stringify(["user:beta dept-lead dept:sales active"]), '（前置）停写前就有的 dept: 授予确实在、状态对（直接写库造；没造出来时后面「被拒 / 不认」的断言不能白白成立）', rows); }
+  seed.grant('user:beta', 'dept-lead', 'dept:sales', { reason: '合成：清退前留下的' });
+  { const rows = scopeGrantRows(dbFile, 'dept:'); check(show(rows) === show(['user:beta dept-lead dept:sales active']), '（前置）清退前留下的 dept: 授予确实在、状态是生效（直接写库造；没造出来时后面「不认」的断言不能白白成立）', rows); }
   const titles = (r) => (r.json?.items ?? []).map((i) => i.title).sort();
   const list = async (who) => srv.call('GET', '/api/knowledge', who);
 
@@ -165,13 +169,19 @@ try {
     const cross = await list({ headers: { ...REMOTE, origin: 'https://elsewhere.example', 'sec-fetch-site': 'cross-site' }, session: SESSIONS.noAdminFlag });
     // 只带 Sec-Fetch-Site、不带 Origin 的跨站（浏览器的简单 GET 就是这样）：靠 sec-fetch-site 那一支拦
     const crossSf = await list({ headers: { ...REMOTE, 'sec-fetch-site': 'cross-site' }, session: SESSIONS.noAdminFlag });
-    const a = await list(as(SESSIONS.alpha)), b = await list(as(SESSIONS.beta)), r = await list(as(SESSIONS.admin));
+    const a = await list(as(SESSIONS.alpha)), r = await list(as(SESSIONS.admin));
+    // beta 这时只拿着清退前留下的 dept-lead dept:sales；再给他 sales 的领域负责人（本机命令行，属主起草、放行）
+    const bLegacy = await list(as(SESSIONS.beta));
+    const betaLead = await issue('user:beta', 'area-lead', 'area:sales');
+    const b = await list(as(SESSIONS.beta));
     check(anon.status === 401 && tok.status === 403 && tok.json?.error === 'knowledge_admin_token_denied' && cross.status === 403 && crossSf.status === 403 && crossSf.json?.error === 'knowledge_cross_origin_denied',
       '匿名 401；管理口令 403（经验是业务内容）；跨站 403（带 Origin 的、只带 Sec-Fetch-Site 的都拦）', show({ anon: anon.status, tok: [tok.status, tok.json?.error], cross: cross.status, crossSf: crossSf.status }));
     check(show(titles(a)) === show(['合成经验：全公司']) && show(titles(r)) === show(['合成经验：全公司']),
       '普通员工、身份来源的管理员（迁移出的 admin + member）：只看得到全公司的', show({ alpha: titles(a), rootAdmin: titles(r) }));
-    check(show(titles(b)) === show(['合成经验：全公司', '合成经验：销售部']),
-      '销售部负责人：全公司的 + 销售部的；运营部的、只给管理层的看不到（范围「全部」的 member 不让人看到每个部门的）', show(titles(b)));
+    check(show(titles(bLegacy)) === show(['合成经验：全公司']),
+      '部门已清退：只拿着清退前留下的销售部负责人授予（dept-lead dept:sales），销售部的条目看不到（dept: 授予不再认），和普通员工一样只看全公司的', show(titles(bLegacy)));
+    check(betaLead === 200 && show(titles(b)) === show(['合成经验：全公司', '合成经验：销售部']),
+      '销售领域负责人（area-lead area:sales）：全公司的 + 销售领域的（条目范围照旧写 dept:sales）；运营领域的、只给管理层的看不到（范围「全部」的 member 不让人看到每个领域的）', show({ betaLead, b: titles(b) }));
     check(all.status === 200 && (all.json?.items ?? []).length === 9 && all.json?.source === 'ok', '管理层：九条全看得到', show(titles(all)));
     // 看不到的详情和不存在的逐字一样
     const hidden = await srv.call('GET', `/api/knowledge/${keyOf('合成经验：销售部')}`, as(SESSIONS.alpha));
@@ -230,7 +240,7 @@ try {
       const leads = await get({ kind: 'skill' }, SESSIONS.beta);
       check(filter.status === 200 && filter.json?.items?.length === 396 && filter.json.items.every(x => x.kind === 'claim') && show(filter.json.counts) === show(expected)
         && leads.json?.counts?.skill === 1 && leads.json?.items?.length === 1,
-        '分类列表仍返回所有可见类别的计数；部门人员只计自己可看的隐藏类别', show({ selected: filter.json?.counts, lead: leads.json?.counts }));
+        '分类列表仍返回所有可见类别的计数；领域负责人只计自己可看的隐藏类别', show({ selected: filter.json?.counts, lead: leads.json?.counts }));
       const forged = await get({ cursor: 'bad' });
       const hidden = await get({ cursor: publicKey(serial) });
       const absent = await get({ cursor: publicKey(9999) });
@@ -266,7 +276,20 @@ try {
   {
     const label = Object.fromEntries((all.json?.items ?? []).map((i) => [i.title, i.scope_label]));
     check(label['合成经验：全公司'] === '全公司' && label['合成经验：销售部'] === '合成销售部' && ['合成经验：只给管理层', '合成经验：没有范围', '合成经验：怪范围', '合成方法', '合成检查', '合成依据：样品要复检'].every((t) => label[t] === '只给管理层'),
-      '范围的说法：全公司、部门名（不露 dept:）；没给范围的、bench:、对不上写法的、依据和检查（没有范围）一律只给管理层', show(label));
+      '范围的说法：全公司、领域名（条目范围 dept:sales 取同标识领域的名字，不露 dept:）；没给范围的、bench:、对不上写法的、依据和检查（没有范围）一律只给管理层', show(label));
+    // 条目范围 dept:<x> 而领域 x 不在：写「一个领域」（部门表已删，不再找部门名）。直接写库放一条，看完删掉
+    {
+      const conn = new DatabaseSync(dbFile, { timeout: 5000 });
+      try {
+        conn.prepare("INSERT INTO knowledge_items (kind, ygl_id, key, title, scope, updated, seen_at) VALUES ('note', 'nowhere-fixture-1', 'nowhereFixtureKey00001', '合成经验：领域不在', 'dept:syn-nowhere', '2026-11-16T08:00:00Z', 1)").run();
+        const nowhere = ((await list(as(SESSIONS.noAdminFlag))).json?.items ?? []).find((i) => i.title === '合成经验：领域不在');
+        check(nowhere?.scope_label === '一个领域',
+          '范围的说法：条目范围 dept:<x> 而同标识的领域不在（部门表已删），写「一个领域」，不露标识', show(nowhere));
+      } finally {
+        conn.prepare("DELETE FROM knowledge_items WHERE ygl_id = 'nowhere-fixture-1'").run();
+        conn.close();
+      }
+    }
     // 标签：library 出口给的是逗号分隔的一串（ygl-trees 0.126.0 实测），拆开、去空白、去空项；数组的写法也认
     const tags = Object.fromEntries((all.json?.items ?? []).map((i) => [i.title, i.tags]));
     check(show(tags['合成经验：全公司']) === show(['market', 'decision']) && show(tags['合成经验：销售部']) === show(['legacy']) && show(tags['合成经验：运营部']) === show([]),
@@ -276,13 +299,9 @@ try {
   // ---------- 八、「项目 → 领域」对照 ----------
   {
     const P = '/api/knowledge/project-depts';
-    // 部门清退（属主 2026-12-21）：对照改选领域。sales、ops 迁成同名领域（生产上部门都迁过了）；syn-area 只有领域、没有部门；
-    // syn-legacy 只有部门、没迁成领域（老部署才会有），选它要被拒。alpha 是 syn-area 的领域成员
-    seed.run((d) => {
-      for (const [id, name, src] of [['sales', '合成销售部', 'department'], ['ops', '合成运营部', 'department'], ['syn-area', '合成领域甲', 'manual']])
-        d.prepare("INSERT INTO areas (id, name, status, source, created_at, created_by, updated_at, updated_by) VALUES (?, ?, 'active', ?, 0, 'cli', 0, 'cli')").run(id, name, src);
-    });
-    seed.department('syn-legacy', '合成老部门');
+    // 部门清退（属主 2026-12-21）：对照改选领域。sales、ops 是一开始建的同名领域（生产上部门都迁过了）；另建一个领域 syn-area（直接当作已有负责人，是 active）。
+    // alpha 是 syn-area 的领域成员
+    seed.run((d) => d.prepare("INSERT INTO areas (id, name, status, source, created_at, created_by, updated_at, updated_by) VALUES ('syn-area', '合成领域甲', 'active', 'manual', 0, 'cli', 0, 'cli')").run());
     const alphaArea = await issue('user:alpha', 'area-member', 'area:syn-area');
     check(alphaArea === 200, '（前置）alpha 拿到 syn-area 的领域成员授予（没拿到时后面「领域成员看得到」的断言不能成立）', alphaArea);
     const who = { token: { headers: token }, rootAdmin: as(SESSIONS.admin), alpha: as(SESSIONS.alpha), beta: as(SESSIONS.beta), mgmt: as(SESSIONS.noAdminFlag),
@@ -293,13 +312,13 @@ try {
       if (k !== 'mgmt') putM[k] = (await srv.call('PUT', P, { ...o, body: { project: 'syn-project', department: 'sales' } })).status;
     }
     check(show(getM) === show({ token: 403, rootAdmin: 403, alpha: 403, beta: 403, mgmt: 200, anon: 401, crossSf: 403 }) && show(putM) === show({ token: 403, rootAdmin: 403, alpha: 403, beta: 403, anon: 401, crossSf: 403 }),
-      '对照表：只有管理层看得到、改得了；管理口令、系统管理员、部门负责人、普通员工 403；匿名 401；跨站 403', show({ getM, putM }));
+      '对照表：只有管理层看得到、改得了；管理口令、系统管理员、领域负责人、普通员工 403；匿名 401；跨站 403', show({ getM, putM }));
     const before = (await srv.call('GET', P, who.mgmt)).json;
     const sp = before?.projects?.find((p) => p.project === 'syn-project');
     const claimTitle = '合成依据：样品要复检';
     const betaBefore = titles(await list(who.beta));
     check(sp && sp.department === null && sp.items === 2 && (before.log ?? []).length === 0 && !betaBefore.includes(claimTitle),
-      '还没设：条目里出现过的项目列出来（没对到部门、两条），没有改动记录（上面被拒的都没记）；依据只给管理层', show({ before, betaBefore }));
+      '还没设：条目里出现过的项目列出来（没对到领域、两条），没有改动记录（上面被拒的都没记）；依据只给管理层', show({ before, betaBefore }));
     const set = await srv.call('PUT', P, { ...who.mgmt, body: { project: 'syn-project', department: 'sales' } });
     const again = await srv.call('PUT', P, { ...who.mgmt, body: { project: 'syn-project', department: 'sales' } });
     const bL = await list(who.beta), aL = await list(who.alpha);
@@ -308,27 +327,26 @@ try {
     check(set.status === 200 && set.json?.changed === true && again.json?.changed === false && (again.json?.log ?? []).length === 1
       && titles(bL).includes(claimTitle) && !titles(bL).includes('合成经验：只给管理层') && bL.json.items.find((i) => i.title === claimTitle)?.scope_label === '合成销售部'
       && !titles(aL).includes(claimTitle) && bD.status === 200 && aD.status === 404,
-      '设成销售部（已迁成同名领域）：原销售部负责人照样看得到依据（列表、详情，说法是领域名）；普通员工还是看不到；自己给了 restricted 的那条不受对照影响；同样再设一次不记',
+      '设成销售领域（部门迁来的同名领域）：销售领域的负责人看得到依据（列表、详情，说法是领域名）；普通员工还是看不到；自己给了 restricted 的那条不受对照影响；同样再设一次不记',
       show({ set: set.status, again: again.json?.changed, beta: titles(bL), alpha: titles(aL), bD: bD.status, aD: aD.status }));
-    // 只有领域、没有部门的 syn-area 也能对：领域成员 alpha 看得到（列表、详情，说法是领域名），原销售部负责人 beta 看不到
+    // 别的领域 syn-area 也能对：领域成员 alpha 看得到（列表、详情，说法是领域名），销售领域的负责人 beta 看不到
     const toArea = await srv.call('PUT', P, { ...who.mgmt, body: { project: 'syn-project', department: 'syn-area' } });
     const aArea = await list(who.alpha), bArea = await list(who.beta);
     const aAreaD = await srv.call('GET', `/api/knowledge/${claimKey}`, who.alpha), bAreaD = await srv.call('GET', `/api/knowledge/${claimKey}`, who.beta);
     check(toArea.status === 200 && toArea.json?.changed === true && titles(aArea).includes(claimTitle) && aArea.json.items.find((i) => i.title === claimTitle)?.scope_label === '合成领域甲'
       && aAreaD.status === 200 && !titles(bArea).includes(claimTitle) && bAreaD.status === 404 && !titles(aArea).includes('合成经验：只给管理层')
       && show((toArea.json?.departments ?? []).map((d) => d.id)) === show(['ops', 'sales', 'syn-area']),
-      '对到只有领域、没有部门的 syn-area：领域成员看得到依据（说法是领域名），别的领域的人看不到；能选的是没撤的领域（不是部门表）',
+      '对到另一个领域 syn-area：领域成员看得到依据（说法是领域名），别的领域的人看不到；能选的是没撤的领域',
       show({ toArea: toArea.status, alpha: titles(aArea), beta: titles(bArea), aAreaD: aAreaD.status, bAreaD: bAreaD.status, opts: (toArea.json?.departments ?? []).map((d) => d.id) }));
     const bad = {
       missingDept: (await srv.call('PUT', P, { ...who.mgmt, body: { project: 'syn-project', department: 'nope' } })).status,
-      legacyDept: (await srv.call('PUT', P, { ...who.mgmt, body: { project: 'syn-project', department: 'syn-legacy' } })).status,
       badDept: (await srv.call('PUT', P, { ...who.mgmt, body: { project: 'syn-project', department: 'dept:sales' } })).status,
       emptyProject: (await srv.call('PUT', P, { ...who.mgmt, body: { project: '', department: 'sales' } })).status,
       ctrlProject: (await srv.call('PUT', P, { ...who.mgmt, body: { project: 'a\nb', department: 'sales' } })).status,
       noBody: (await srv.call('PUT', P, { ...who.mgmt, body: { project: 'syn-project' } })).status,
     };
-    check(show(bad) === show({ missingDept: 404, legacyDept: 404, badDept: 400, emptyProject: 400, ctrlProject: 400, noBody: 400 }),
-      '对照的写法：领域不存在 404；没迁成领域的老部门 404（不再认部门表）；写成 dept:、空项目名、带控制字符、缺 department 都 400', show(bad));
+    check(show(bad) === show({ missingDept: 404, badDept: 400, emptyProject: 400, ctrlProject: 400, noBody: 400 }),
+      '对照的写法：领域不存在 404；写成 dept:、空项目名、带控制字符、缺 department 都 400', show(bad));
     // 对到的领域撤了：对照不再生效（回到只给管理层，领域成员也看不到了），对照表上标出领域不在了；撤了的领域也选不了
     seed.run((d) => d.prepare("INSERT INTO areas (id, name, status, source, created_at, created_by, updated_at, updated_by) VALUES ('syn-gone', '合成临时领域', 'active', 'manual', 0, 'cli', 0, 'cli')").run());
     const goneMember = await issue('user:alpha', 'area-member', 'area:syn-gone');
@@ -352,7 +370,7 @@ try {
       && show(log.map((l) => [l.old_department_name, l.new_department_name])) === show([['合成临时领域', null], ['合成领域甲', '合成临时领域'], ['合成销售部', '合成领域甲'], [null, '合成销售部']])
       && log.every((l) => l.by_name === 'Synthetic no-flag')
       && show((clear.json?.departments ?? []).map((d) => d.id)) === show(['ops', 'sales', 'syn-area']) && clear.json.departments.find((d) => d.id === 'sales')?.name === '合成销售部',
-      '清掉：依据回到只给管理层；改动记录四行、新的在前，带领域名和改的人的名字（撤了的领域照写名字，不露主体标识），被拒的、写坏了的、没变的都没记；能选的是没撤的领域，撤了的、老部门不在里面',
+      '清掉：依据回到只给管理层；改动记录四行、新的在前，带领域名和改的人的名字（撤了的领域照写名字，不露主体标识），被拒的、写坏了的、没变的都没记；能选的是没撤的领域，撤了的不在里面',
       show({ clear: clear.status, beta: titles(bAfter), log }));
     // #1222：未对应领域的项目返回非空 suggested_department（含纯中文理由、不露 dept:），对应后置为 null
     seed.run((d) => d.prepare(

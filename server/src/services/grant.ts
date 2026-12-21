@@ -9,14 +9,14 @@
  *   · 放行分三档（roles.ts 的 approvalOf）：管理员级的、带业务拍板的（管理层、部门负责人）只有属主能放行；
  *     带业务写的（部门成员、AI 员工）要业务侧：属主，或持有范围 * 的、全公司写和决定都有的授予的主体（管理层）；
  *     其余（普通员工、访客、只碰系统域的）管理员即可。
- *     业务侧在自己管的范围里也能放行（2026-11-16 属主定）：持生效的、带业务拍板的授予（管理层、部门负责人）的人，
- *     能看到并放行范围落在他那条授予范围内的「带业务写」和「给业务数据的普通档」授予——管理层（范围 *）管全部，
- *     部门负责人（dept:<部门>）只管同一个部门范围的。
+ *     业务侧在自己管的范围里也能放行（2026-11-16 属主定）：持生效的、带业务拍板的授予的人，
+ *     能看到并放行范围落在他那条授予范围内的「带业务写」和「给业务数据的普通档」授予——管理层（范围 *）管全部。
+ *     原来的部门负责人（dept:<部门>）那一档随部门清退没了（dept: 授予一律拒、升级时撤销）。
  *     属主 = 本机命令行（L1：授予面上本机命令行算属主），或持有生效的 owner 授予的主体。管理口令对不到人，第二、三档放行不了；
  *   · 第二、三档：起草的人不能自己放行（属主除外），一律等另一位放行；
  *   · 不是人的主体要有在职的责任人（责任人是启用的人）才能被授予；
  *   · 决定类权限只给人：角色展开 includes 之后带决定类（按类别或按动作）的，不授予给不是人的主体；
- *   · 角色权限里写了范围的，要在授予的范围之内；部门范围（dept:<标识>）的部门要在部门表里；
+ *   · 角色权限里写了范围的，要在授予的范围之内；部门范围（dept:<标识>）的授予一律拒（部门已清退，dept_scope_closed）；
  *   · 领域范围（area:<标识>，docs/domains-step1.md）：领域要在、没撤、是 active；领域的三个预设只能带 area: 范围。
  *     例外只有一项：领域还是 pending-lead（没有生效的负责人）时，属主（含本机命令行）可以起草覆盖负责人动作的授予，第一位负责人只能这时起草；
  *     放行第一位负责人时，同一个事务里领域改成 active；
@@ -51,11 +51,11 @@ export type Result<T> = { ok: true } & T | Refusal;
 const refuse = (http: Refusal['http'], code: string, message: string): Refusal => ({ ok: false, http, code, message });
 const text = (v: string, max: number) => v.slice(0, max);
 /**
- * 部门范围停止新发（docs/domains-step1.md 第六节，红线 dept-scope-closed）：新起草 dept:<部门> 范围的授予一律拒，不论角色。
- * 只拦「新起草」：停写前就在草稿、待核的照常提交、放行，已生效的过渡期照旧算（统筹 11-20 Q1），第 5 步统一撤。
+ * 部门范围不再发（docs/domains-step1.md 第六之二节，红线 dept-scope-closed）：dept:<部门> 范围的授予起草、提交、放行一律拒，不论角色。
+ * 部门已清退（属主 2026-12-21）：没结束的 dept: 授予在升级时统一撤销（理由「领域迁移收尾」，db.ts），判定也不再认它。
  */
 export function deptScopeClosed(scope: string): Refusal | null {
-  return scope.startsWith('dept:') ? refuse(422, 'dept_scope_closed', '部门已停写，不再新发部门范围（dept:）的授予；改用领域范围（area:<领域>）') : null;
+  return scope.startsWith('dept:') ? refuse(422, 'dept_scope_closed', '部门已清退，不再发部门范围（dept:）的授予；改用领域范围（area:<领域>）') : null;
 }
 const VERB: Record<string, string> = { submit: '提交', approve: '放行', revoke: '撤销', expire: '标成过期' };
 /** 放行被拒时给页面的短说法（按拒绝代码；没列的用拒绝本身的说法） */
@@ -132,11 +132,14 @@ export class GrantService extends Service {
     return !!principal && this.activeFor(principal, now).some((g) => (g.scope === '*' || g.scope === scope) && !!this.roleViews.get(g.role)?.businessDecide);
   }
 
-  /** 这个主体在某个领域或旧部门上是不是生效的业务负责人（管理层/属主、dept:<id> 带业务拍板、或 area:<id> 生效的领域负责人授予） */
-  decidesArea(principal: string | null, areaOrDeptId: string, now = Date.now()): boolean {
-    if (!principal || !areaOrDeptId) return false;
-    if (this.decidesBusinessIn(principal, `dept:${areaOrDeptId}`, now)) return true;
-    return this.leadsOf(areaOrDeptId, now).some((l) => l.status === 'active' && l.principal === principal);
+  /**
+   * 这个主体在某个领域上是不是生效的业务负责人：范围 * 上带业务拍板的（管理层、属主），或 area:<id> 生效的领域负责人授予。
+   * 部门清退（属主 2026-12-21）以后 dept:<id> 上的授予不算（原来同标识的部门负责人也能确认挂到这个领域的认领）
+   */
+  decidesArea(principal: string | null, areaId: string, now = Date.now()): boolean {
+    if (!principal || !areaId) return false;
+    if (this.decidesBusinessIn(principal, '*', now)) return true;
+    return this.leadsOf(areaId, now).some((l) => l.status === 'active' && l.principal === principal);
   }
 
   /** 这个主体持有生效授予的所有领域标识（scope 为 area:<id>） */
@@ -211,8 +214,9 @@ export class GrantService extends Service {
     // 访客必须有期限
     if (EXPIRY_REQUIRED_ROLES.includes(g.role) && (g.expires_at === null || g.expires_at === undefined)) return refuse(422, 'expiry_required', `角色 ${g.role}（访客）的授予必须有期限`);
     if (!scopeOk(g.scope)) return refuse(400, 'scope_invalid', '范围写法不对：*、domain:、dept:、bench:、sop:、tool:、self、object:');
-    // 部门范围只认部门表里有的标识（只有一套部门名）
-    if (g.scope.startsWith('dept:') && !db.prepare('SELECT 1 FROM departments WHERE id = ?').get(g.scope.slice(5))) return refuse(422, 'department_unknown', `部门 ${g.scope.slice(5)} 不存在，先在部门里建好`);
+    // 部门范围：部门已清退（部门表已删），dept: 授予起草、提交、放行都拒
+    const deptClosed = deptScopeClosed(g.scope);
+    if (deptClosed) return deptClosed;
     // 领域的三个预设只能带 area: 范围；area: 范围的领域要在、没撤、是 active（pending-lead 只许属主起草第一位负责人）
     if (AREA_PRESETS.includes(g.role) && !g.scope.startsWith('area:')) return refuse(422, 'area_scope_required', `角色 ${g.role} 只能带领域范围（area:<领域>）授予`);
     if (g.scope.startsWith('area:')) {
@@ -305,28 +309,6 @@ export class GrantService extends Service {
     return [...new Set(this.activeFor(principal, now).filter((g) => g.scope.startsWith('area:') && (() => { const v = this.roleViews.get(g.role); return !!v && coversAreaPower(v.closure).lead; })()).map((g) => g.scope.slice(5)))];
   }
 
-  /**
-   * 在调用方已经开着的写事务里起草一条授予，submit 为真时接着提交（待核），每步记一行痕；自己不开事务，没开着就抛错。
-   * 核对和起草、提交一样（角色、范围、主体、不给自己，领域范围只有属主起草定规范和负责人的）。部门迁成领域时用（services/area.ts 的 migrateDepartments）
-   */
-  draftInTx(input: { principal: string; role: string; scope: string; reason: string }, actor: Actor, now: number, submit: boolean): Result<{ id: number }> {
-    if (!db.isTransaction) throw new Error('draftInTx 要在调用方的写事务里用');
-    const closed = deptScopeClosed(input.scope);
-    if (closed) return closed;
-    const bad = this.check({ principal_id: input.principal, role: input.role, scope: input.scope, expires_at: null }, actor, now);
-    if (bad) return bad;
-    const ownerOnly = this.areaOwnerOnly(input.role, input.scope);
-    if (ownerOnly && !actor.owner) return refuse(403, 'area_owner_only', `角色 ${input.role} 在领域范围里覆盖${ownerOnly}，只有属主能起草`);
-    const id = Number(db.prepare('INSERT INTO grants (principal_id, role, scope, expires_at, reason, created_by, created_by_principal, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?)')
-      .run(input.principal, input.role, input.scope, text(input.reason, 500), actor.by, actor.principal, now, now).lastInsertRowid);
-    const ev = db.prepare('INSERT INTO grant_events (grant_id, event, from_status, to_status, actor, actor_principal, reason, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-    ev.run(id, 'draft', null, 'draft', actor.by, actor.principal, text(input.reason, 500), now);
-    if (submit) {
-      db.prepare("UPDATE grants SET status = 'pending', updated_at = ? WHERE id = ? AND status = 'draft'").run(now, id);
-      ev.run(id, 'submit', 'draft', 'pending', actor.by, actor.principal, '', now);
-    }
-    return { ok: true, id };
-  }
 
   /**
    * 迁移去重（docs/domains-step1.md 第二节第 3 小节，统筹 11-20 裁定）：按「人 + 角色 + 范围」看，不看理由。
@@ -335,17 +317,6 @@ export class GrantService extends Service {
    *   · null：都没有，可以起草。
    * migrateReason 是迁移起草时写的理由，用来认出「迁移起草过」
    */
-  /** 这个人、角色、范围下还没结束（草稿、待核、生效）的那条授予的编号；去重命中 already_open 时给调用方指回去 */
-  openGrantId(principal: string, role: string, scope: string): number | null {
-    const r = db.prepare("SELECT id FROM grants WHERE principal_id = ? AND role = ? AND scope = ? AND status IN ('draft', 'pending', 'active') ORDER BY id LIMIT 1").get(principal, role, scope) as { id: number } | undefined;
-    return r?.id ?? null;
-  }
-
-  migrationHandled(principal: string, role: string, scope: string, migrateReason: string): 'already_open' | 'refused_before' | null {
-    if (db.prepare("SELECT 1 FROM grants WHERE principal_id = ? AND role = ? AND scope = ? AND status IN ('draft', 'pending', 'active')").get(principal, role, scope)) return 'already_open';
-    if (db.prepare("SELECT 1 FROM grants WHERE principal_id = ? AND role = ? AND scope = ? AND reason = ? AND status = 'revoked'").get(principal, role, scope, migrateReason)) return 'refused_before';
-    return null;
-  }
 
   /** 起草 */
   draft(input: { principal: string; role: string; scope: string; expiresAt: number | null; reason: string }, actor: Actor, now = Date.now()): Result<{ grant: GrantRow }> {
