@@ -7,7 +7,7 @@
  *   二、同一个身份真的去改一下（PUT 改名）：过得了门的就是 can.edit 为 true 的那几个，一个不多一个不少
  *   三、读不存在的驾驶舱照旧 404（处理函数改成异步之后，出错照样交给错误中间件）
  *   四、管理层（登录的人，没有管理员身份）：能建、能改共享的、能删；建的时候记下建立人，但读应答里不带；/api/auth/me 说能新建。
- *       普通员工、部门负责人（范围「全部」）：建、改都 403，什么都没改；持 AI 员工授予的席位：判定说建、改、删都是 deny。
+ *       普通员工、部门成员（范围「全部」，读写）：建、改都 403，什么都没改；持 AI 员工授予的席位：判定说建、改、删都是 deny。
  *       管理层授予一撤，这个人当场改不了——连他自己建的那个也改不了（建立人这次不单独给权）。
  *       管理层的授予仍是「只有属主能放行」那一档。
  *       改驾驶舱不带来看数据的权力：管理层把一份数据视图挂进驾驶舱之后，没有台权限的人取那份视图照样 403。
@@ -95,14 +95,15 @@ try {
   // 授予：本机命令行（属主）起草、提交、放行
   const grant = async (principal, role) => { const d = await call('POST', '/api/grants', {}, { principal, role, scope: '*', reason: '合成：驾驶舱的写' }); const gid = d.json?.grant?.id; await call('POST', `/api/grants/${gid}/submit`); const a = await call('POST', `/api/grants/${gid}/approve`); return { id: gid, ok: a.status === 200 }; };
   const gB = await grant('user:beta', 'management');
-  const gL = await grant('user:no-flag', 'dept-lead');
-  check(gB.ok && gL.ok, '（准备）beta 拿到管理层授予、no-flag 拿到部门负责人授予（范围都是「全部」）', { gB, gL });
+  // 驾驶舱的建、改、删是「管理」类：按类别给读写的角色不会顺带拿到（原来用部门负责人，那个预设随部门清退删了；拍板与否和管理类无关）
+  const gL = await grant('user:no-flag', 'dept-member');
+  check(gB.ok && gL.ok, '（准备）beta 拿到管理层授予、no-flag 拿到部门成员授予（范围都是「全部」）', { gB, gL });
   const person = (s) => ({ ...REMOTE, ...SAME, cookie: `session_id=${s}` });
   const mgr = person(SESSIONS.beta), alpha = person(SESSIONS.alpha), lead = person(SESSIONS.noAdminFlag);
   const me = async (h) => (await call('GET', '/api/auth/me', h)).json?.can?.create_cockpit;
   const meSeen = { mgr: await me(mgr), alpha: await me(alpha), lead: await me(lead), anon: await me(REMOTE), cli: await me({}), token: await me({ ...REMOTE, 'x-admin-token': TOKEN }) };
   check(meSeen.mgr === true && meSeen.alpha === false && meSeen.lead === false && meSeen.anon === false && meSeen.cli === true && meSeen.token === true,
-    '/api/auth/me 的 can.create_cockpit：管理层、本机命令行、管理口令能；普通员工、部门负责人、匿名不能', meSeen);
+    '/api/auth/me 的 can.create_cockpit：管理层、本机命令行、管理口令能；普通员工、部门成员、匿名不能', meSeen);
   const mine = await call('POST', '/api/cockpits', mgr, { name: '合成·管理层建的' });
   const db = new DatabaseSync(join(OUT, 'data', 'workbench-market.db'), { readOnly: true });
   const creator = (cid) => db.prepare('SELECT created_by FROM cockpits WHERE id = ?').get(cid)?.created_by;
@@ -125,7 +126,7 @@ try {
   const after = db.prepare('SELECT COUNT(*) AS n FROM cockpits').get().n;
   const names = db.prepare('SELECT name FROM cockpits').all().map((r) => r.name);
   check(tries.alphaCreate.status === 403 && tries.alphaEdit.status === 403 && tries.alphaDelete.status === 403 && tries.alphaCreate.json?.error === 'cockpit_forbidden', '普通员工建、改、删别人建的：都是 403', st);
-  check(tries.leadCreate.status === 403 && tries.leadEdit.status === 403, '部门负责人（范围「全部」，有读写拍板）建、改：403——驾驶舱的写不随普通的读写角色带出去', st);
+  check(tries.leadCreate.status === 403 && tries.leadEdit.status === 403, '部门成员（范围「全部」，有读写）建、改：403——驾驶舱的写不随普通的读写角色带出去', st);
   check(tries.anonEdit.status === 401 && tries.crossSite.status === 403, '远程匿名改：401；管理层的会话从别的站点来：403', st);
   check(after === before && !names.some((n) => n.startsWith('不该')), '被拒的这几次什么都没建、什么都没改', { before, after });
   const roles = (await call('GET', '/api/roles', {})).json?.roles ?? [];
@@ -137,7 +138,7 @@ try {
     '管理层的预设点名了这三个动作；管理层的授予仍是「只有属主能放行」那一档', { perms: role('management')?.permissions, approval: role('management')?.approval });
   check(role('ai-staff') && !kinds(role('ai-staff')).includes('admin') && !COCKPIT.some((a) => named(role('ai-staff')).includes(a)), 'AI 员工的预设：没有管理类，也没有点名这三个动作（席位建、改驾驶舱的判定一定是拒）', role('ai-staff')?.permissions);
   const leadJudge = await call('GET', '/api/principals/user%3Ano-flag/access?action=cockpit.update', {});
-  check(leadJudge.json?.decision?.verdict === 'deny', '对照：判定说部门负责人改驾驶舱是 deny', leadJudge.json?.decision);
+  check(leadJudge.json?.decision?.verdict === 'deny', '对照：判定说部门成员改驾驶舱是 deny', leadJudge.json?.decision);
   // 持 ai-staff 授予（范围「全部」）的席位：路由那一层只认人，这里直接问判定（和路由同一个 judge）——建、改、删都是 deny。
   // 责任人是管理层（beta，这时还没撤），所以拒绝只能来自 AI 员工的预设本身，不是「责任人没有这项权限」
   { const w = new DatabaseSync(join(OUT, 'data', 'workbench-market.db')); try { w.exec("INSERT INTO principals (id, id_key, kind, display_name, owner) VALUES ('seat:ck-bot', 'seat:ck-bot', 'seat', '合成席位', 'user:beta')"); } finally { w.close(); } }

@@ -119,7 +119,8 @@ try {
     `矩阵逐格和真实判定一致：${all.length} 个角色 × ${roles.BLOCKS.length} 块 × ${roles.KINDS.length} 类 = ${cells} 格，每格把这一块这一类的动作都问了一遍`, mismatches.slice(0, 12).join('；'));
 
   const mx = (id) => roles.roleMatrix(all.find((r) => r.id === id), catalog);
-  const member = mx('member'), lead = mx('dept-lead');
+  // 按范围授予的读写拍板角色：组织角色（非平台、非自定义）按范围判，和清退前的内置预设 dept-lead 同一个形状（那个预设随部门清退删了）
+  const member = mx('member'), lead = roles.roleMatrix({ id: 'syn-scoped-lead', closure: [{ kinds: ['read', 'write', 'decide'] }], platform: false, custom: false }, catalog);
   const picks = {
     memberKnowledgeDecide: member.knowledge.decide, leadKnowledgeDecide: lead.knowledge.decide,
     memberBenchRead: member['bench-data'].read, memberWorkDecide: member.work.decide,
@@ -127,7 +128,7 @@ try {
   };
   check(picks.memberKnowledgeDecide === 'none' && picks.leadKnowledgeDecide === 'none' && picks.memberBenchRead !== 'all' && picks.memberWorkDecide === 'self'
       && picks.leadBenchRead === 'scoped' && picks.leadKnowledgeRead === 'scoped' && picks.leadAreaRead === 'scoped' && picks.leadWorkRead !== 'scoped' && picks.leadTeamRead === 'none',
-    '抽格：经验库的拍板，普通员工、部门负责人都不能（不再显示「只限自己的」「范围内」）；普通员工看台的数据不是「全部」（台的读按「写」问）、事项的拍板只限自己的；部门负责人（部门清退后带 area: 范围授予）在台、经验库和领域上「范围内」，事项、团队不是', show(picks));
+    '抽格：经验库的拍板，普通员工、按范围授予的读写拍板角色都不能（不再显示「只限自己的」「范围内」）；普通员工看台的数据不是「全部」（台的读按「写」问）、事项的拍板只限自己的；按范围授予的读写拍板角色（带 area: 范围授予）在台、经验库和领域上「范围内」，事项、团队不是', show(picks));
   // 守护：台里是业务数据。只持普通员工授予（全公司业务的「看」）的人，问任何一个台的动作，统一判定都要拒——
   // 台的读按「写」问（ASKED），不能因为普通员工能「看」就打开台的数据。把哪个台的动作改成按「看」问，这里就红
   const emp = holder.get('member');
