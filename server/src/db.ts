@@ -2619,10 +2619,10 @@ export const DEPT_RETIRE_REASON = '领域迁移收尾';
 /** 部门清退存档、删掉的三张表；升级冒烟只放行这几张表消失，还要核对存档里有它们的行（scripts/upgrade-smoke.mjs） */
 export const DEPT_RETIRED_TABLES = ['departments', 'department_members', 'dept_lead_grants'] as const;
 /** 三张部门表眼下的全部行，排成存档的 payload。存档（2b）和删表前的核对（2c）用同一份写法，摘要才比得上 */
-function deptArchivePayload(): { payload: string; counts: string } {
+function deptArchivePayload(): { payload: string; counts: string; empty: boolean } {
   const rows: Record<string, unknown[]> = {};
   for (const t of DEPT_RETIRED_TABLES) rows[t] = tableColumns(t).length > 0 ? db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all() : [];
-  return { payload: JSON.stringify(rows), counts: JSON.stringify(Object.fromEntries(DEPT_RETIRED_TABLES.map((t) => [t, rows[t].length]))) };
+  return { payload: JSON.stringify(rows), counts: JSON.stringify(Object.fromEntries(DEPT_RETIRED_TABLES.map((t) => [t, rows[t].length]))), empty: DEPT_RETIRED_TABLES.every((t) => rows[t].length === 0) };
 }
 const sha256Hex = (s: string): string => createHash('sha256').update(s).digest('hex');
 function deptArchive(now: number): void {
@@ -2657,13 +2657,15 @@ migrateOnce(
  * 部门清退 2c（docs/domains-step1.md 第六之二节）：三张部门表删掉。还有哪张在就做一次（同一个写事务，多个进程同时启动只有一个做）。
  * 删之前按存档的写法把三张表眼下的内容再排一遍、算摘要，和最新那份 subject = departments 的存档比：
  *   一样就直接删；不一样（没存过档，或者退回过上一版的代码又往表里写过）就先补存一份，再删。哪种情况都不丢行。
+ *   已经存过档、三张表又都是空的（退回上一版的代码时它照自己的建表语句建回来的空表），没有东西可丢，直接删、不补存。
  * 升级冒烟只放行 DEPT_RETIRED_TABLES 这几张表消失，并核对最新一份存档里的行和基线库的一致。
  */
 migrateOnce(
   () => DEPT_RETIRED_TABLES.some((t) => tableColumns(t).length > 0),
   () => {
     const last = db.prepare("SELECT payload_sha256 FROM retired_archives WHERE subject = 'departments' ORDER BY id DESC LIMIT 1").get() as { payload_sha256: string } | undefined;
-    if (last?.payload_sha256 !== sha256Hex(deptArchivePayload().payload)) deptArchive(Date.now());
+    const now = deptArchivePayload();
+    if (!last || (last.payload_sha256 !== sha256Hex(now.payload) && !now.empty)) deptArchive(Date.now());
     for (const t of [...DEPT_RETIRED_TABLES].reverse()) db.exec(`DROP TABLE IF EXISTS ${t}`);
   },
 );

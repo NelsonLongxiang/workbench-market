@@ -20,7 +20,7 @@ import {
   ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf,
   pendingGrants, principalName, responsibleOf, UNOWNED, roleName, roleUsage, rolesOf, SCOPED_CELL, scopeEffectNote, scopeLabel, scopeNotYetEffective, sourceProblem, statusLabel, tabFromQuery, termLabel, SCOPE_PENDING,
   OTHERS_ONLY_ADMINS, myRolesOf, mayReadAccessAdmin, summaryDo, approvalText, approveState, groupAccessGrants, grantOrigin, grantGiverOrigin, grantCurrentlyActive,
-  supersededCloseReason, migrationCloseReason, closurePendingOf, nonHumanAccessOf, accessHeaderCount,
+  migrationCloseReason, closurePendingOf, nonHumanAccessOf, accessHeaderCount,
 } from '../../access-view';
 import type { AccessGroup, AccessTab, Grant, NonHumanAiStaffView, NonHumanNodeView, Principal, RoleInfo, SourceResult, Tone } from '../../access-view';
 
@@ -191,7 +191,6 @@ export default function Access() {
       <b>{roleName(g.role, roles)}</b><span>{scopeText(g.scope, g.scope_name)}</span>
       {scopeEffectNote(g) && <span className="wm-acc-note">{scopeEffectNote(g)}</span>}
     </span>)}{group.covered.size > 0 && <small className="wm-acc-muted" data-testid="acc-covered-count">另有 {group.covered.size} 条授予被「属主 · 全部」覆盖</small>}
-      {group.superseded.size > 0 && <small className="wm-acc-muted" data-testid="acc-superseded-count">另有 {group.superseded.size} 条旧「部门负责人」已由领域负责人接替</small>}
       {closing.size > 0 && <Tag color="warning" data-testid="acc-closure-count">{closing.size} 条旧授予待收口</Tag>}</div>;
   };
   const columns: ColumnsType<AccessGroup> = [
@@ -200,18 +199,14 @@ export default function Access() {
     { title: '授予记录', key: 'total', width: 125, render: (_v, group) => group.grants.length + ' 条' },
   ];
   const details = (group: AccessGroup) => { const closing = closurePendingOf(group); return <div className="wm-acc-grant-detail" data-testid="acc-grant-detail">
-    <p className="wm-acc-cap">全部 {group.grants.length} 条授予保留。覆盖与接替提示只作概览，不自动收回任何授予，也不改变服务端判权。标「待收口」的是迁移补的、或已由领域负责人接替的旧授予，由管理员逐条收口。</p>
-    <Table<Grant> size="small" rowKey="id" className="wm-acc-detail-table" rowClassName={g => group.covered.has(g.id) || group.superseded.has(g.id) ? 'wm-acc-covered' : ''} dataSource={group.grants} pagination={false} scroll={{ x: 880 }} columns={[
+    <p className="wm-acc-cap">全部 {group.grants.length} 条授予保留。覆盖提示只作概览，不自动收回任何授予，也不改变服务端判权。标「待收口」的是迁移补的旧授予，由管理员逐条收口。</p>
+    <Table<Grant> size="small" rowKey="id" className="wm-acc-detail-table" rowClassName={g => group.covered.has(g.id) ? 'wm-acc-covered' : ''} dataSource={group.grants} pagination={false} scroll={{ x: 880 }} columns={[
       { title: '编号', dataIndex: 'id', width: 65, render: (id: number) => '#' + id },
       ...grantColumns,
       { title: '概览说明', key: 'covered', render: (_v, g) => <>{group.covered.has(g.id)
         ? <Tag data-testid="acc-covered">已由属主 · 全部覆盖（#{group.covered.get(g.id)}）</Tag>
-        : group.superseded.has(g.id)
-          ? <Tag color="blue" data-testid="acc-superseded">已由领域负责人接替（#{group.superseded.get(g.id)}）</Tag>
-          : null}{closing.has(g.id) && <Tag color="warning" data-testid="acc-closure-pending">{closing.get(g.id) === 'migration' ? '待收口：迁移补的' : '待收口'}</Tag>}</> },
-      { title: '操作', key: 'revoke', width: 96, render: (_v, g) => !canRevoke ? null : group.superseded.has(g.id)
-        ? <Button size="small" danger onClick={() => setRevoking({ grant: g, defaultReason: supersededCloseReason(group.superseded.get(g.id)!), titlePrefix: '收口旧部门负责人授予' })} data-testid="acc-close-dept-lead">一键收口</Button>
-        : closing.get(g.id) === 'migration'
+        : null}{closing.has(g.id) && <Tag color="warning" data-testid="acc-closure-pending">待收口：迁移补的</Tag>}</> },
+      { title: '操作', key: 'revoke', width: 96, render: (_v, g) => !canRevoke ? null : closing.get(g.id) === 'migration'
           ? <Button size="small" danger onClick={() => setRevoking({ grant: g, defaultReason: migrationCloseReason(group.covered.get(g.id)!), titlePrefix: '收口迁移补的授予' })} data-testid="acc-close-migration">一键收口</Button>
         : ['active', 'draft', 'pending'].includes(g.status)
           ? <Button size="small" danger onClick={() => setRevoking({ grant: g })} data-testid="acc-revoke">收回</Button>
@@ -262,7 +257,7 @@ export default function Access() {
           </>
         )}
         <div className="wm-acc-sec"><h3>给出去的权限</h3><span className="wm-acc-n" data-testid="acc-header-count">{accessHeaderCount(personGroups.length, nonHuman)}</span><span className="wm-acc-cap">一人一行；展开查看全部授予、范围、期限和来源</span></div>
-        {rows.some(scopeNotYetEffective) && <div className="wm-acc-pending-cap" data-testid="acc-pending-cap">标「尚未生效」的是按台、流程、工具、对象给的权限：统一判定还不认这几种范围，现在先按没有算。领域、部门范围的照常起作用。</div>}
+        {rows.some(scopeNotYetEffective) && <div className="wm-acc-pending-cap" data-testid="acc-pending-cap">标「尚未生效」的是按台、流程、工具、对象给的权限：统一判定还不认这几种范围，现在先按没有算。领域范围的照常起作用。</div>}
         {sourceProblem('人的名字', src.principals) && <Alert className="wm-acc-alert" type="info" showIcon message="读不到人的名字，先用标识显示。" />}
         {rows.length === 0 && !(nonHuman && (nonHuman.ai_staff.length > 0 || nonHuman.external_nodes.length > 0))
           ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有给出去的权限。管理员起草一项授予、提交之后，会出现在这里等核准。" />
@@ -357,7 +352,7 @@ export default function Access() {
             </table>
             <div className="wm-acc-legend">
               {CELL_LEGEND.map((c) => { const l = cellLabel(c); return <span key={c} className={`wm-acc-cell wm-acc-cell-${l.tone}`}>{l.text}</span>; })}
-              <span className="wm-acc-cap">能管什么看「管理」一列。「范围内」由给权限时选的范围决定：领域范围在这个领域里起作用，部门范围只在数据视图和经验库里起作用，按台、流程、工具、对象给的范围统一判定还不认。</span>
+              <span className="wm-acc-cap">能管什么看「管理」一列。「范围内」由给权限时选的范围决定：领域范围在这个领域里起作用，按台、流程、工具、对象给的范围统一判定还不认；部门已清退，部门范围不再起作用。</span>
             </div>
           </>
         )}

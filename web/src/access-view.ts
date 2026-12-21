@@ -74,7 +74,7 @@ export function scopeLabel(scope: unknown, blocks?: Map<string, string>, name?: 
 /** 统一判定还不认的范围（台、流程、工具、对象、只限自己，遗留差异 L13）要带的说明 */
 export const SCOPE_PENDING = '尚未生效：按台、流程、工具、对象给的范围，统一判定还不认';
 /** 角色矩阵里「范围内」的格子：起不起作用看给权限时选的范围（一条条授予上标），格子上不再一律标「尚未生效」 */
-export const SCOPED_CELL = '由给权限时选的范围决定：领域范围在这个领域里起作用，部门范围只在数据视图和经验库里，按台、流程、工具、对象给的范围统一判定还不认';
+export const SCOPED_CELL = '由给权限时选的范围决定：领域范围在这个领域里起作用，按台、流程、工具、对象给的范围统一判定还不认；部门已清退，部门范围不再起作用';
 /** 部门范围只在这两处起作用（数据视图的台、经验库按部门问） */
 export const SCOPE_DEPT_NOTE = '只在数据视图和经验库里起作用';
 /** 这个范围起不起作用：照服务端给的 scope_effect；没带的旧应答按「* 才算」（不会因为缺字段放宽） */
@@ -141,7 +141,8 @@ export function rolesOf(body: unknown): Map<string, RoleInfo> {
 }
 /** 角色的名字：取 /api/roles 的；读不到（没有管理权的人不去问）时内置预设用固定的名字（和 server/src/roles.ts 的 PLATFORM_ROLES 一致），
  *  别的写「自定义角色」，不露角色标识 */
-export const PRESET_ROLE_NAMES: Record<string, string> = { owner: '属主', admin: '系统管理员', management: '管理层', 'dept-lead': '部门负责人', member: '普通员工', guest: '访客', 'ai-staff': 'AI 员工' };
+// dept-lead 预设随部门清退删了（属主 2026-12-21）：角色清单里不再有它，留这一个名字只为库里的旧授予显示出来历，不显示成「自定义角色」
+export const PRESET_ROLE_NAMES: Record<string, string> = { owner: '属主', admin: '系统管理员', management: '管理层', 'dept-lead': '部门负责人（已清退）', member: '普通员工', guest: '访客', 'ai-staff': 'AI 员工' };
 export function roleName(id: string, roles: Map<string, RoleInfo>): string {
   return roles.get(id)?.name || (Object.hasOwn(PRESET_ROLE_NAMES, id) ? PRESET_ROLE_NAMES[id] : '自定义角色');
 }
@@ -170,12 +171,10 @@ export function grantRows(grants: Grant[], byId: Map<string, Principal>): Grant[
   return [...grants].sort((a, b) => principalName(a.principal_id, byId).localeCompare(principalName(b.principal_id, byId), 'zh-CN')
     || order(a.status) - order(b.status) || b.id - a.id);
 }
-/** 人员概览只压缩显示，不参与判权。仅认当前仍有效的「属主 · 全部」覆盖，以及同人同范围
- *  「领域负责人（area:<x>）」对旧「部门负责人（dept:<x>）」的接替；不猜其他包含关系，也不隐藏期限更长的授予。 */
+/** 人员概览只压缩显示，不参与判权。仅认当前仍有效的「属主 · 全部」覆盖；不猜其他包含关系，也不隐藏期限更长的授予。
+ *  （原来还认「领域负责人接替旧部门负责人」：部门清退时没结束的 dept: 授予都撤了、dept-lead 预设也删了，这一种没有了。） */
 export interface AccessGroup {
   principal_id: string; kind: PrincipalKind | 'unknown'; grants: Grant[]; effective: Grant[]; covered: Map<number, number>;
-  /** 生效中的旧部门负责人（dept:<x>）已被同人同范围生效领域负责人（area:<x>）接替：deptGrantId -> areaGrantId */
-  superseded: Map<number, number>;
 }
 export function grantCurrentlyActive(g: Grant, now: number): boolean {
   return g.status === 'active' && (g.expires_at === null || Number.isFinite(g.expires_at) && g.expires_at > now);
@@ -184,18 +183,11 @@ export function grantCurrentlyActive(g: Grant, now: number): boolean {
 export function isMigrationGrant(g: Pick<Grant, 'source' | 'created_by'>): boolean {
   return g.source === 'migration' || g.created_by === 'system:migration';
 }
-/** 待收口：还开着、但已不作数的旧授予，只作展示，不自动收回、不改判权。
- *  两种：迁移补的、已被「属主 · 全部」覆盖（migration）；旧部门负责人、已由同人同范围领域负责人接替（superseded）。 */
-export function closurePendingOf(group: Pick<AccessGroup, 'grants' | 'covered' | 'superseded'>): Map<number, 'migration' | 'superseded'> {
-  const out = new Map<number, 'migration' | 'superseded'>();
-  for (const g of group.grants) {
-    if (group.superseded.has(g.id)) out.set(g.id, 'superseded');
-    else if (group.covered.has(g.id) && isMigrationGrant(g)) out.set(g.id, 'migration');
-  }
+/** 待收口：还开着、但已不作数的旧授予，只作展示，不自动收回、不改判权：迁移补的、已被「属主 · 全部」覆盖的（migration）。 */
+export function closurePendingOf(group: Pick<AccessGroup, 'grants' | 'covered'>): Map<number, 'migration'> {
+  const out = new Map<number, 'migration'>();
+  for (const g of group.grants) if (group.covered.has(g.id) && isMigrationGrant(g)) out.set(g.id, 'migration');
   return out;
-}
-export function supersededCloseReason(areaGrantId: number): string {
-  return `已由领域负责人（#${areaGrantId}）接替，收口旧部门负责人授予`;
 }
 /** 迁移补的、已被「属主 · 全部」覆盖的授予：一键收口时预设的理由，带覆盖它的属主授予编号（#1093） */
 export function migrationCloseReason(ownerGrantId: number): string {
@@ -214,23 +206,14 @@ export function groupAccessGrants(grants: Grant[], people: Map<string, Principal
       .sort((a, b) => (b.expires_at ?? Infinity) - (a.expires_at ?? Infinity) || a.id - b.id);
     const covered = new Map<number, number>();
     for (const g of active) {
-      if (!['owner', 'member', 'guest', 'admin', 'management', 'dept-lead', 'dept-member', 'area-member', 'area-lead', 'area-spec', 'area-report'].includes(g.role) || scopeEffectOf(g) === 'none') continue;
+      if (!['owner', 'member', 'guest', 'admin', 'management', 'dept-member', 'area-member', 'area-lead', 'area-spec', 'area-report'].includes(g.role) || scopeEffectOf(g) === 'none') continue;
       const owner = owners.find(o => o.id !== g.id && (o.expires_at === null || g.expires_at !== null && o.expires_at >= g.expires_at)
         && (g.role !== 'owner' || owners.indexOf(o) < owners.indexOf(g)));
       if (owner) covered.set(g.id, owner.id);
     }
-    const areaLeads = active.filter(g => g.role === 'area-lead' && g.scope.startsWith('area:'))
-      .sort((a, b) => (b.expires_at ?? Infinity) - (a.expires_at ?? Infinity) || a.id - b.id);
-    const superseded = new Map<number, number>();
-    for (const g of active) {
-      if (covered.has(g.id) || g.role !== 'dept-lead' || !g.scope.startsWith('dept:')) continue;
-      const targetAreaScope = `area:${g.scope.slice(5)}`;
-      const replacement = areaLeads.find(a => a.scope === targetAreaScope && (a.expires_at === null || g.expires_at !== null && a.expires_at >= g.expires_at));
-      if (replacement) superseded.set(g.id, replacement.id);
-    }
     return { principal_id, kind: p?.kind ?? 'unknown', grants: rows,
-      effective: active.filter(g => !covered.has(g.id) && !superseded.has(g.id)).sort((a, b) => (a.role === 'owner' ? 0 : 1) - (b.role === 'owner' ? 0 : 1) || a.id - b.id),
-      covered, superseded };
+      effective: active.filter(g => !covered.has(g.id)).sort((a, b) => (a.role === 'owner' ? 0 : 1) - (b.role === 'owner' ? 0 : 1) || a.id - b.id),
+      covered };
   });
 }
 

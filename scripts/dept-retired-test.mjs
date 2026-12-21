@@ -13,6 +13,7 @@
  *   U4 再起一次：存档还是一行、不再撤、不多留痕，三张表还是没有
  *   U5 存档只增不改：改、删、同号覆盖都被库拦下
  *   U6 三张表又出现、内容和存档不一样（比如退回过上一版的代码又写过）：先补存一份（第一份原样），再删表，不丢行
+ *   U7 三张表又出现、但都是空的（退回上一版的代码时它照自己的建表语句建回来的）：没东西可丢，直接删、不补存
  *   A1 部门接口整组没了：读、写（本机命令行，鉴权最宽的一档）都是 404；「部门迁成领域」接口也是 404，领域清单的 can 里没有 migrate
  *   A2 [red-line:dept-scope-closed] dept: 授予：新起草 422 dept_scope_closed；库里剩下的草稿提交、待核放行也是 422
  *   A3 判定不认 dept: 授予：库里留着一条生效的 dept-member（dept:sales），按 dept:sales 问台的动作照样不放行；
@@ -326,6 +327,14 @@ try {
       'U6 三张表又出现、内容和存档不一样：先补存一份（存档两行，第一份原样，最新一份逐行就是表里的），再删表；不多撤授予',
       { n: rows.length, counts: last?.row_counts, left: DEPT_TABLES.filter(tableThere) });
   }
+
+  // U7（2c）：三张表又出现、但都是空的（退回上一版的代码时它照自己的建表语句建回来的）：直接删，不补存
+  await stop();
+  sql((d) => d.exec(OLD_DDL));
+  const recreated = DEPT_TABLES.every(tableThere);
+  await start();
+  check(recreated && Number(one('SELECT count(*) AS n FROM retired_archives').n) === 2 && DEPT_TABLES.every((t) => !tableThere(t)),
+    'U7 三张表又出现、但都是空的：直接删，存档还是两行（不为空表补存）', { recreated, n: Number(one('SELECT count(*) AS n FROM retired_archives').n), left: DEPT_TABLES.filter(tableThere) });
 } catch (e) {
   fail++;
   console.log(`  ✗ 跑不下去：${e?.stack ?? e}`);

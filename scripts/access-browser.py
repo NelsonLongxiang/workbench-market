@@ -402,17 +402,19 @@ with sync_playwright() as p:
     check('每个角色一张卡', pg.locator('[data-testid=acc-role]').count() == len(mx['roles']), (pg.locator('[data-testid=acc-role]').count(), len(mx['roles'])))
     rows = pg.locator('[data-testid=acc-matrix] tbody tr')
     check('矩阵：服务端给几块就几行（含经验库）、四类一列一类', rows.count() == len(mx['blocks']) >= 8 and any(b.get('key') == 'knowledge' for b in mx['blocks']) and pg.locator('[data-testid=acc-matrix] thead th').count() == 1 + len(mx['kinds']), (rows.count(), [b.get('key') for b in mx['blocks']]))
-    pg.locator('[data-testid=acc-role][data-id=dept-lead]').click()
-    soft(lambda: pg.locator('[data-testid=acc-matrix] tbody .wm-acc-cell', has_text='范围内').first.wait_for(timeout=10000))  # 等矩阵换成部门负责人的格子
+    # 按范围授予的预设：AI 员工（读、写，范围由授予给）。原来用部门负责人，那个预设随部门清退删了
+    pg.locator('[data-testid=acc-role][data-id=ai-staff]').click()
+    soft(lambda: pg.locator('[data-testid=acc-matrix] tbody .wm-acc-cell', has_text='范围内').first.wait_for(timeout=10000))  # 等矩阵换成 AI 员工的格子
     tds = [''.join(t.split()) for t in pg.locator('[data-testid=acc-matrix] tbody td:not(:first-child)').all_inner_texts()]
     scoped_titles = pg.locator('[data-testid=acc-matrix] tbody .wm-acc-cell', has_text='范围内').evaluate_all('els => els.map(e => e.title)')
-    check('「范围内」的格子不再一律标尚未生效（起不起作用看授予选的范围）；悬停说明领域、部门、台各自怎样', any(tds) and not any('尚未生效' in t for t in tds)
-          and scoped_titles and all('领域范围在这个领域里起作用' in x and '部门范围只在数据视图和经验库里' in x for x in scoped_titles), (tds, scoped_titles))
+    check('「范围内」的格子不再一律标尚未生效（起不起作用看授予选的范围）；悬停说明领域、台各自怎样，部门范围不再起作用', any(tds) and not any('尚未生效' in t for t in tds)
+          and scoped_titles and all('领域范围在这个领域里起作用' in x and '部门范围不再起作用' in x and '只在数据视图和经验库' not in x for x in scoped_titles), (tds, scoped_titles))
     cells = set(t.strip() for t in pg.locator('[data-testid=acc-matrix] tbody .wm-acc-cell').all_inner_texts())
-    check('选部门负责人：格子都在说法里，有「范围内」', cells <= {'全部', '范围内', '部分', '只限自己', '不能', '—'} and '范围内' in cells, cells)
-    want = mx['roles'][[r['id'] for r in mx['roles']].index('dept-lead')]['cells']['work']['read']
+    check('选 AI 员工：格子都在说法里，有「范围内」；角色卡里没有已清退的部门负责人', cells <= {'全部', '范围内', '部分', '只限自己', '不能', '—'} and '范围内' in cells
+          and pg.locator('[data-testid=acc-role][data-id=dept-lead]').count() == 0, cells)
+    want = mx['roles'][[r['id'] for r in mx['roles']].index('ai-staff')]['cells']['work']['read']
     shown = pg.locator('[data-testid=acc-matrix] tbody tr', has_text='事项与对话').locator('.wm-acc-cell').first.inner_text().strip()
-    check('格子和接口算的一致（部门负责人 · 事项与对话 · 看）', {'all': '全部', 'scoped': '范围内', 'some': '部分', 'self': '只限自己', 'none': '不能', 'na': '—'}[want] == shown, (want, shown))
+    check('格子和接口算的一致（AI 员工 · 事项与对话 · 看）', {'all': '全部', 'scoped': '范围内', 'some': '部分', 'self': '只限自己', 'none': '不能', 'na': '—'}[want] == shown, (want, shown))
 
     # ---- 用户卡里的「改密码」：站内账号登录的人才有；改好要重新登录，只有新密码能用 ----
     req = urllib.request.Request(M + '/api/local-accounts', data=json.dumps({'username': 'synth-pw', 'display_name': '合成改密'}).encode(), method='POST', headers={'x-admin-token': TOK, 'content-type': 'application/json'})
