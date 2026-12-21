@@ -5,7 +5,7 @@
  * 隔离实例（NODE_ENV=test，假的登录提供方），一个本机的假公共端（合成内容，记下收到的每个请求）。
  *
  * 一、没接 OA、没配别名的实例
- *   P1 样式、脚本回 200 的说明注释（off），注册表、应用中心回 503（off）；都 no-store、nosniff；P1b 页面上没有 wm-oa-switcher 标记
+ *   P1 样式、脚本回 200 的说明注释（off），注册表、应用中心回 404（off）；都 no-store、nosniff；P1b 页面上没有 wm-oa-switcher 标记
  *   A0 别名没配：Origin、Host 都是那个别名的请求照样当跨站（403）
  * 二、配了 OA_APPS_REGISTRY_URL 和 MARKET_ALIAS_URLS 的实例
  *   P1c 业务面的页面注入 <meta name="wm-oa-switcher" content="on">，管理端口的不注入
@@ -136,8 +136,8 @@ try {
     const js = await call('GET', '/oa-switcher.js', { session: SESSIONS.alpha }), css = await call('GET', '/oa-switcher.css', { session: SESSIONS.alpha });
     const json = await call('GET', '/oa-apps.json', { session: SESSIONS.alpha }), center = await call('GET', '/app-center', { session: SESSIONS.alpha });
     const offAsset = (r, type) => r.status === 200 && r.text.startsWith('/*') && hdr(r).up === 'off' && hdr(r).cc === 'no-store' && hdr(r).nosniff === 'nosniff' && String(hdr(r).type).startsWith(type);
-    check(offAsset(js, 'text/javascript') && offAsset(css, 'text/css') && json.status === 503 && hdr(json).up === 'off' && center.status === 503 && hdr(center).cc === 'no-store',
-      'P1 没接 OA：样式、脚本回 200 的说明注释（off），注册表、应用中心回 503（off）；都 no-store、nosniff',
+    check(offAsset(js, 'text/javascript') && offAsset(css, 'text/css') && json.status === 404 && hdr(json).up === 'off' && center.status === 404 && hdr(center).cc === 'no-store',
+      'P1 没接 OA：样式、脚本回 200 的说明注释（off），注册表、应用中心回 404（off）；都 no-store、nosniff',
       { js: [js.status, hdr(js)], css: [css.status, hdr(css)], json: json.status, center: center.status });
     const r = await asWorkItems({ session: SESSIONS.alpha, host: ALIAS_HOST, origin: ALIAS });
     check(r.status === 403, 'A0 别名没配：Origin、Host 都是那个别名的请求照样当跨站（403）', { status: r.status, error: r.json?.error });

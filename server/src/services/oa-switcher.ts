@@ -4,7 +4,7 @@
  * 浏览器只访问本站同源地址；公共样式、脚本、注册表、应用中心都在集中公共端（OA_APPS_REGISTRY_URL 所在站点），本仓不复制。
  * 开了它，就等于让那个站点的脚本在工作台市场同源运行：只填部署方自己维护的集中公共端。
  *
- *   · 没设 OA_APPS_REGISTRY_URL：样式、脚本回一段写明原因的注释（200，页面照常、控制台不报错），注册表与应用中心回 503；
+ *   · 没设 OA_APPS_REGISTRY_URL：样式、脚本回一段写明原因的注释（200，页面照常、控制台不报错），注册表与应用中心回 404（这个实例没有它们）；
  *   · 设了：服务端留上次取到的内容，30 秒内直接给；过了 30 秒先给旧的、后台重取，重取失败照给旧的；
  *   · 从没取到过时：样式、脚本最多等 3 秒，到点先回说明注释，取数在后台接着走、取到留着下次用；注册表与应用中心照常等（最多 8 秒），
  *     取不到回 502；失败后 30 秒内直接回失败、不再去取（公共端不通时各页不必每次都等）。
@@ -104,7 +104,7 @@ export function createOaProxy(opts: OaProxyOptions) {
       ({ status, headers: headers(state, 'application/json; charset=utf-8'), body: JSON.stringify({ ok: false, error }) });
     const note = (state: string, text: string): OaReply => ({ status: 200, headers: headers(state), body: `/* ${text} */\n` });
     const url = oaUpstream(path, opts.registry);
-    if (!url) return ASSETS.has(path) ? note('off', OFF_NOTE) : fail(503, 'off', OFF_NOTE);
+    if (!url) return ASSETS.has(path) ? note('off', OFF_NOTE) : fail(404, 'off', OFF_NOTE);
     const old = memo.get(url);
     const give = (h: Hit, state: string): OaReply => ({ status: 200, headers: headers(state), body: h.body });
     if (old && now() - old.at < OA_FRESH_MS) return give(old, 'ok');

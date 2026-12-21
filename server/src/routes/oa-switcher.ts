@@ -13,18 +13,23 @@
  */
 import type express from 'express';
 import type { HttpService } from '../http.ts';
-import { OA_PATHS, oaSwitcher, type OaPath, type OaReply } from '../services/oa-switcher.ts';
+import { oaSwitcher, type OaPath, type OaReply } from '../services/oa-switcher.ts';
 
 export function registerOaSwitcherRoutes(app: HttpService, get: (path: OaPath) => Promise<OaReply> = oaSwitcher): void {
-  for (const path of Object.keys(OA_PATHS) as OaPath[]) {
-    app.get(path, { action: 'market.oa-switcher', kind: 'read' }, (_req: express.Request, res: express.Response) => {
-      void get(path).then((r) => {
-        res.status(r.status);
-        for (const [k, v] of Object.entries(r.headers)) res.setHeader(k, v);
-        res.send(r.body);
-      }, () => {
-        res.status(502).set({ 'Cache-Control': 'no-store', 'X-OA-Upstream': 'error' }).json({ ok: false, error: '取不到 OA 公共端' });
-      });
+  const reply = (path: OaPath) => (_req: express.Request, res: express.Response) => {
+    void get(path).then((r) => {
+      res.status(r.status);
+      for (const [k, v] of Object.entries(r.headers)) res.setHeader(k, v);
+      res.send(r.body);
+    }, () => {
+      res.status(502).set({ 'Cache-Control': 'no-store', 'X-OA-Upstream': 'error' }).json({ ok: false, error: '取不到 OA 公共端' });
     });
-  }
+  };
+  // 一条一条写出来（录制回放和快照按字面数路由）；路径和 services/oa-switcher.ts 的 OA_PATHS 一致
+  app.get('/oa-apps.json', { action: 'market.oa-switcher', kind: 'read' }, reply('/oa-apps.json'));
+  app.get('/oa-switcher.css', { action: 'market.oa-switcher', kind: 'read' }, reply('/oa-switcher.css'));
+  app.get('/oa-switcher.js', { action: 'market.oa-switcher', kind: 'read' }, reply('/oa-switcher.js'));
+  app.get('/oa-app-center.html', { action: 'market.oa-switcher', kind: 'read' }, reply('/oa-app-center.html'));
+  app.get('/oa-app-center.js', { action: 'market.oa-switcher', kind: 'read' }, reply('/oa-app-center.js'));
+  app.get('/app-center', { action: 'market.oa-switcher', kind: 'read' }, reply('/app-center'));
 }
