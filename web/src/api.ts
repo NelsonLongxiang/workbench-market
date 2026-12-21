@@ -315,11 +315,10 @@ async function accessCall(url: string, init?: { method: string; body: unknown })
   } catch { return { status: 0, body: null }; }
 }
 export const getAccessGrants = () => accessCall('/api/grants');
-/** 领域（/areas，领域第 1 步）：读、建、把部门迁成领域；负责人走授予（起草 → 提交 → 放行）。和「谁能做什么」同一个调法：被拒时页面自己说，不弹口令 */
+/** 领域（/areas，领域第 1 步）：读、建（「把部门迁成领域」随部门清退撤掉，属主 2026-12-21）；负责人走授予（起草 → 提交 → 放行）。和「谁能做什么」同一个调法：被拒时页面自己说，不弹口令 */
 export const getAreas = () => accessCall('/api/areas');
 export const getArea = (id: string) => accessCall(`/api/areas/${encodeURIComponent(id)}`);
 export const createArea = (id: string, name: string) => accessCall('/api/areas', { method: 'POST', body: { id, name } });
-export const migrateDepartmentsToAreas = () => accessCall('/api/areas/migrate', { method: 'POST', body: {} });
 export const draftAreaLead = (principal: string, area: string) => accessCall('/api/grants', { method: 'POST', body: { principal, role: 'area-lead', scope: `area:${area}`, reason: '在领域页指定负责人' } });
 export const submitAccessGrant = (id: number) => accessCall(`/api/grants/${id}/submit`, { method: 'POST', body: {} });
 export const getAccessPrincipals = () => accessCall('/api/principals');
@@ -403,15 +402,14 @@ export const getMyTeams = () => teamCall('/api/teams/mine');
 export const getTeamDepartments = () => teamCall('/api/departments');
 export const getTeamAreas = () => teamCall('/api/areas');
 export const getTeamPeople = () => teamCall('/api/principals');
+/** 认领只挂领域（部门随清退不再能选，属主 2026-12-21）；负责人随认领一起提 */
 export const claimTeam = (
   host: string,
   team: string,
-  target: string | { areas: { id: string; primary?: boolean }[]; leads?: string[] },
+  target: { areas: { id: string; primary?: boolean }[]; leads?: string[] },
 ) => teamCall('/api/teams/claim', {
   method: 'POST',
-  body: typeof target === 'string'
-    ? { host, team, department: target }
-    : { host, team, areas: target.areas, ...(target.leads?.length ? { leads: target.leads } : {}) },
+  body: { host, team, areas: target.areas, ...(target.leads?.length ? { leads: target.leads } : {}) },
 });
 export const addTeamArea = (host: string, team: string, area: string) => teamCall('/api/teams/areas/add', { method: 'POST', body: { host, team, area } });
 export const removeTeamArea = (host: string, team: string, area: string) => teamCall('/api/teams/areas/remove', { method: 'POST', body: { host, team, area } });

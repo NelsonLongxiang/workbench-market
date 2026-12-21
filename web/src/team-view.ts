@@ -639,5 +639,3 @@ export function claimButtonText(can: TeamsCan | null): string | null {
   if (can.propose_claim) return '提议认领';
   return null;
 }
-/** 认领只是提议、又选了负责人：负责人这一步没做，补一句 */
-export const LEAD_SKIPPED_TEXT = '选的负责人这次没有指定：负责人等认领确认后再指定。';

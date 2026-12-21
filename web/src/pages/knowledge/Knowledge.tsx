@@ -52,7 +52,7 @@ export default function Knowledge() {
     });
     return () => { active = false; };
   }, [query, tab, cursor]);
-  // 「项目对应的部门」的入口：只给读得了那张表的人（接口回 200 的，管理层和属主），别人连入口都没有
+  // 「项目对应的领域」的入口：只给读得了那张表的人（接口回 200 的，管理层和属主），别人连入口都没有
   // 宽屏（≥ lg）左边清单、右边看全文和依据（研究 10.2 R4，属主 12-20「按你建议」）；选中的写进地址的 ?item=。
   // 打开一条没有副作用，所以没选时默认第一条；换类别、翻页时地址重写，选中跟着回到那一页的第一条
   const wide = !!Grid.useBreakpoint().lg;
@@ -138,7 +138,7 @@ export default function Knowledge() {
     </Space>;
   }
 
-  return <WmPage extra={canProjects ? <Link to="/knowledge/projects" data-testid="kn-projects-link"><Button type="text" size="small">项目对应的部门</Button></Link> : undefined}>
+  return <WmPage extra={canProjects ? <Link to="/knowledge/projects" data-testid="kn-projects-link"><Button type="text" size="small">项目对应的领域</Button></Link> : undefined}>
     <Typography.Paragraph className="wm-page-intro wm-reading" data-testid="kn-intro">{KNOWLEDGE_INTRO}</Typography.Paragraph>
     {/* 有内容时宽屏两栏铺满；读取中、出错、没接上这些状态照旧放在阅读宽度里 */}
     {s?.phase === 'ok' && s.data.source !== 'not_connected' && s.data.source !== 'not_ready' && s.data.counts.all > 0 ? body : <div className="wm-reading">{body}</div>}

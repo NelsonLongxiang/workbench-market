@@ -48,7 +48,7 @@ ME = {'member': {'authenticated': True, 'via': 'cookie', 'login': 'synthetic-alp
 asked = []
 list_queries = []
 def fake(route, body, status=200): route.fulfill(status=status, content_type='application/json', body=json.dumps(body))
-# 「项目 → 部门」对照（#729）：只给管理层看得到、改得了；员工 403。合成的项目和部门，部门标识只在下拉的值和请求里
+# 「项目 → 领域」对照（#729；原来对部门，属主 2026-12-21 清退部门后改选领域）：只给管理层看得到、改得了；员工 403。合成的项目和领域，标识只在下拉的值和请求里
 import time
 NOW_MS = int(time.time() * 1000)
 DEPTS = [{'id': 'dept-syn-buy', 'name': '采购部'}, {'id': 'dept-syn-qc', 'name': '品控部'}]
@@ -226,13 +226,13 @@ with sync_playwright() as p:
     check('「再试一次」之后列出来了', pg.locator('[data-testid=kn-item]').count() == 3)
     check('页面只问了经验库的接口', all(a == '/api/knowledge' or a.startswith('/api/knowledge/') for a in asked) and '/api/knowledge' in asked, sorted(set(asked))[:5])
 
-    print('五、项目对应的部门（只给管理层、属主）')
+    print('五、项目对应的领域（只给管理层、属主；原来对部门，属主 2026-12-21 清退部门后改选领域）')
     who['role'] = 'member'
     # 证明「没有」：入口照项目部门表那次 GET 的结果画（403 就不画）。先等这次应答回来、页面画完，再看入口没有
     def open_kn():
         with pg.expect_response(lambda r: r.request.method == 'GET' and r.url.split('?')[0].endswith('/api/knowledge/project-depts'), timeout=10000): pg.goto(M + '/knowledge')
     soft(open_kn); pg.wait_for_selector('[data-testid=kn-list]'); painted(pg)
-    check('普通员工：经验库页上没有「项目对应的部门」的入口（那张表回 403）', pg.locator('[data-testid=kn-projects-link]').count() == 0)
+    check('普通员工：经验库页上没有「项目对应的领域」的入口（那张表回 403）', pg.locator('[data-testid=kn-projects-link]').count() == 0)
     pg.goto(M + '/knowledge/projects'); pg.wait_for_selector('[data-testid=kp-problem]')
     check('普通员工直接打开 /knowledge/projects：说只有管理层和属主能看，不出表', '只有管理层和属主' in pg.locator('[data-testid=kp-problem]').inner_text() and pg.locator('[data-testid=kp-table]').count() == 0)
     who['role'] = 'management'; pg.goto(M + '/knowledge'); pg.wait_for_selector('[data-testid=kn-projects-link]')
@@ -241,11 +241,13 @@ with sync_playwright() as p:
     rows = pg.locator('[data-testid=kp-table] tbody tr')
     projs = pg.locator('[data-testid=kp-project]').all_inner_texts()
     check('一行一个项目，项目名原样；条目数照应答', projs == ['proj-syn-sample', 'proj-syn-gone', 'proj-syn-new'] and rows.nth(0).inner_text().count('3') >= 1, projs)
-    check('对到的部门在下拉里写部门名；没对写「不对应部门（只给管理层看）」；部门已不在的那行提示请重设', '采购部' in rows.nth(0).locator('[data-testid=kp-select]').inner_text() and '不对应部门' in rows.nth(2).locator('[data-testid=kp-select]').inner_text() and '部门已不在，请重设' in rows.nth(1).inner_text())
+    check('对到的领域在下拉里写名字；没对写「不对应领域（只给管理层看）」；领域撤了或不在的那行提示请重设；入口和页头叫「项目对应的领域」',
+          '采购部' in rows.nth(0).locator('[data-testid=kp-select]').inner_text() and '不对应领域' in rows.nth(2).locator('[data-testid=kp-select]').inner_text() and '领域已撤或不在，请重设' in rows.nth(1).inner_text()
+          and '项目对应的部门' not in pg.locator('body').inner_text())
     logs = pg.locator('[data-testid=kp-log-row]').all_inner_texts()
-    check('改动记录写名字：「合成管理层把…改成「采购部」」；人查不到写「一位同事」、部门删了写「一个已删的部门」', any('合成管理层把「proj-syn-sample」从不对应部门改成「采购部」' in x for x in logs) and any('一位同事把「proj-syn-gone」从一个已删的部门改成不对应部门' in x for x in logs), logs)
+    check('改动记录写名字：「合成管理层把…改成「采购部」」；人查不到写「一位同事」、领域不在了写「一个已不在的领域」', any('合成管理层把「proj-syn-sample」从不对应领域改成「采购部」' in x for x in logs) and any('一位同事把「proj-syn-gone」从一个已不在的领域改成不对应领域' in x for x in logs), logs)
     text = pg.locator('main').inner_text()
-    check('页面的字上没有部门标识（dept-…）', 'dept-' not in text)
+    check('页面的字上没有领域标识（dept-…）', 'dept-' not in text)
     if SHOT: pg.wait_for_timeout(400); pg.screenshot(path=SHOT.replace('.png', '-项目部门.png'))
     def pick(label):
         # 上一个下拉收起来有动画：等到只剩这一个开着、动画走完，只在开着的那个下拉里点
@@ -254,16 +256,16 @@ with sync_playwright() as p:
     rows.nth(2).locator('[data-testid=kp-select]').click()
     pick('品控部')
     pg.wait_for_function("() => document.querySelectorAll('[data-testid=kp-table] tbody tr')[2]?.textContent.includes('品控部')")
-    check('改一行：发 PUT { project, department: 部门标识 }，表照应答更新', puts[-1:] == [{'project': 'proj-syn-new', 'department': 'dept-syn-qc'}], puts)
+    check('改一行：发 PUT { project, department: 领域标识（字段名沿用） }，表照应答更新', puts[-1:] == [{'project': 'proj-syn-new', 'department': 'dept-syn-qc'}], puts)
     rows.nth(0).locator('[data-testid=kp-select]').click()
-    pick('不对应部门')
-    pg.wait_for_function("() => document.querySelectorAll('[data-testid=kp-table] tbody tr')[0]?.textContent.includes('不对应部门')")
+    pick('不对应领域')
+    pg.wait_for_function("() => document.querySelectorAll('[data-testid=kp-table] tbody tr')[0]?.textContent.includes('不对应领域')")
     check('清掉：发 department: null，提示这个项目的经验只给管理层看', puts[-1] == {'project': 'proj-syn-sample', 'department': None} and pg.locator('.ant-message', has_text='只给管理层看').count() >= 1, puts[-1:])
     mode['pd'] = '404'
     rows.nth(1).locator('[data-testid=kp-select]').click()
     pick('品控部')
-    pg.locator('.ant-message-notice', has_text='部门已经不在').first.wait_for()
-    check('选的部门已经不在（404）：说刷新再选，不露代号', pg.locator('.ant-message', has_text='department_missing').count() == 0)
+    pg.locator('.ant-message-notice', has_text='领域撤了或不在了').first.wait_for()
+    check('选的领域撤了或不在了（404）：说刷新再选，不露代号', pg.locator('.ant-message', has_text='department_missing').count() == 0)
     b.close()
 
 print(f'knowledge-browser: {ok} 过 / {fail} 败')

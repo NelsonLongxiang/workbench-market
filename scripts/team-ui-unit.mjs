@@ -2,7 +2,7 @@
 /** 「团队」页的纯函数单测（web/src/team-view.ts）：应答整形、管理员视图、团队状态、负责人、成员归谁用、计数、空的说法、读不到和被拒的说法、建部门的校验。数据都是合成的。 */
 // 在非 UTC 的时区里跑（东八区）：不带时区的时间写法要按 UTC 解析，在这里才看得出来
 process.env.TZ = 'Asia/Shanghai';
-import { actionProblem, approvedNotice, areasOf, assistantDoneText, assistantOps, assistantProblem, claimedAreaGroups, isAssistantMarkDisabled, isMyAssistant, myAssistantOnHost, needsMigration, DEPT_LEAD_DRAFTED, assignedText, memberlessText, departmentsOf, claimedTeams, emptyText, isAdminView, leadsOf, newDeptProblem, personName, memberLabel, nodeLabel, rosterAt, rosterStaleText, deptLeadText, leadPendingGrantText, reassignHintText, sourceProblem, teamCounts, teamStatusLabel, teamTitle, teamsOf, pendingText, proposedText , proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, claimButtonText, LEAD_SKIPPED_TEXT, teamKey, outcomeLabel, outcomeReasonText, assignOps, assigneeOptions, assignDoneText, unassignConfirmText, ASSIGN_BY_TEXT } from '../web/src/team-view.ts';
+import { actionProblem, approvedNotice, areasOf, assistantDoneText, assistantOps, assistantProblem, claimedAreaGroups, isAssistantMarkDisabled, isMyAssistant, myAssistantOnHost, needsMigration, DEPT_LEAD_DRAFTED, assignedText, memberlessText, departmentsOf, claimedTeams, emptyText, isAdminView, leadsOf, newDeptProblem, personName, memberLabel, nodeLabel, rosterAt, rosterStaleText, deptLeadText, leadPendingGrantText, reassignHintText, sourceProblem, teamCounts, teamStatusLabel, teamTitle, teamsOf, pendingText, proposedText , proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, claimButtonText, teamKey, outcomeLabel, outcomeReasonText, assignOps, assigneeOptions, assignDoneText, unassignConfirmText, ASSIGN_BY_TEXT } from '../web/src/team-view.ts';
 
 import { canOpenSeatSession } from '../web/src/seat-session.ts';
 
@@ -132,7 +132,7 @@ ok('结局怎么说：失效叫「失效」不叫驳回；被驳回、已撤回�
 ok('结局的原因：失效、驳回写服务端的原因；撤回没给原因不写；失效没给原因写一句兜底；已确认不写', outcomeReasonText(dec[0]) === '原因：部门已经不在了' && outcomeReasonText(dec[1]) === '原因：人选再议' && outcomeReasonText(dec[2]) === null && outcomeReasonText({ outcome: 'expired', outcome_reason: null }) === '原因：没有人否决，已经不能确认了' && outcomeReasonText(dec[3]) === null);
 ok('处理过的不出撤回、驳回（就算 can_reject 写成真）', rejectLabel({ ...dec[0], can_reject: true }) === null && rejectLabel(dec[4]) === '撤回');
 ok('认领按钮照 can：能直接认领写「认领」，只能提议写「提议认领」，都不能不出；没给 can 照旧「认领」', claimButtonText({ claim: true, propose_claim: false }) === '认领' && claimButtonText({ claim: false, propose_claim: true }) === '提议认领' && claimButtonText({ claim: false, propose_claim: false }) === null && claimButtonText(null) === '认领');
-ok('认领只是提议、选了负责人：补一句负责人等认领确认后再指定', /负责人等认领确认后再指定/.test(LEAD_SKIPPED_TEXT) && teamKey('a', 'b') !== teamKey('ab', ''));
+ok('团队键：主机和团队分开算，拼起来相同的不撞', teamKey('a', 'b') !== teamKey('ab', ''));
 
 // ---------- 成员分配（规范 14 第二节）----------
 const asg = teamsOf({ departments: [{ id: 'ops', name: '运营部', teams: [

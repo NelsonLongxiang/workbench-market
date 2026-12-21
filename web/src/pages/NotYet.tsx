@@ -11,7 +11,7 @@ export const NOT_YET: Record<string, NotYetSpec> = {
     meanwhile: [{ to: '/attention', label: '等你拍板的事' }],
   },
   team: {
-    title: '团队', what: '每个部门的负责人和 AI 员工：在办几件、验收通过率、工作方式、会做什么。',
+    title: '团队', what: '每个领域的负责人和 AI 员工：在办几件、验收通过率、工作方式、会做什么。',
   },
   access: {
     title: '谁能做什么', what: '人和权限、角色预设、以某人的身份看；待你核准的授予。',

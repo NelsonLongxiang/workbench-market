@@ -1,10 +1,10 @@
 """领域页（/areas，侧栏一级入口；领域第 1 步只做列表）浏览器回归；由 scripts/sider-menu-browser.mjs 起合成实例后调用，参数为配置 JSON 路径。
 /api/areas*、/api/principals、/api/grants* 用 page.route 截成合成的应答（契约照后端领域第 1 步 PR2b、PR3a 给的），记下页面发了什么：
   一、读：没登录去登录（回到这一页）；403 看不了；出错再试一次；
-  二、不是属主（can 都是假）：列出领域（名字、标识、状态、负责人含待放行），等负责人的写清不能安排事；没有建领域、迁移、指定负责人；
+  二、不是属主（can 都是假）：列出领域（名字、标识、状态、负责人含待放行），等负责人的写清不能安排事；没有建领域、指定负责人；
   三、属主：建一个领域（标识写错不能建，说为什么；被占了照服务端说）；发 { id, name }；
   四、指定负责人：可选的人不列已经是负责人的；起草 area-lead → 提交 → 放行三步；放行被拒时说停在哪一步、给去「谁能做什么」的链接；
-  五、把部门迁成领域：先确认；结果写建了几个、起草了几条待放行，链到「谁能做什么」；跳过的说为什么；服务端还没有这个接口（404）照实说；
+  五、「把部门迁成领域」随部门清退撤掉（属主 2026-12-21）：服务端给了 can.migrate，属主也看不到这个按钮、不标「由部门迁来」，整个测试不发迁移请求；
   六、侧栏：「领域」在「驾驶舱」和「团队」之间；页面上不露主体标识；请求不带 Authorization。
 数据全是合成的。"""
 import json, os, re, sys
@@ -156,7 +156,8 @@ with sync_playwright() as p:
                 check('出错后点「再试一次」：读到了就列出领域', pg.locator('[data-testid=area-card]').count() == 3)
             ctx.close()
         ctx, pg = open_page(b, areas=[], can=OWNER)
-        check('还没有领域（属主）：说建一个或把部门迁成领域，工具照样在', '建一个，或者把部门迁成领域' in pg.locator('[data-testid=areas-empty]').inner_text() and pg.locator('[data-testid=areas-migrate]').count() == 1)
+        check('还没有领域（属主）：说建一个、再指定负责人，「建一个领域」照样在；不再提把部门迁成领域', '建一个，再给它指定负责人' in pg.locator('[data-testid=areas-empty]').inner_text()
+              and pg.locator('[data-testid=area-new-open]').count() == 1 and pg.locator('[data-testid=areas-migrate]').count() == 0 and '部门' not in pg.locator('[data-testid=areas-empty]').inner_text())
         ctx.close()
         # 不是属主、库里其实已经有领域（服务端只列他看得到的，这里列表是空的）：说中性的话，不说「还没有领域」「等属主来建」
         ctx, pg = open_page(b, areas=[], can={'create': False, 'migrate': False, 'assign_lead': False})
@@ -168,11 +169,11 @@ with sync_playwright() as p:
         ctx, pg = open_page(b, can={'create': False, 'migrate': False, 'assign_lead': False})
         fin, buy, old = card(pg, 'syn-fin'), card(pg, 'syn-buy'), card(pg, 'syn-old')
         check('列出三个领域：等负责人的在前，再在用的，已撤的最后', pg.locator('[data-testid=area-card]').evaluate_all('els => els.map(e => e.dataset.area).join()') == 'syn-buy,syn-fin,syn-old')
-        check('一张卡写名字、标识、状态；由部门迁来的标出来', '合成利润核算' in fin.inner_text() and 'syn-fin' in fin.inner_text() and fin.locator('[data-testid=area-status]').inner_text() == '在用'
-              and buy.locator('[data-testid=area-status]').inner_text() == '等负责人' and buy.locator('[data-testid=area-from-dept]').count() == 1 and old.locator('[data-testid=area-status]').inner_text() == '已撤')
+        check('一张卡写名字、标识、状态；由部门迁来的不再另标（部门清退）', '合成利润核算' in fin.inner_text() and 'syn-fin' in fin.inner_text() and fin.locator('[data-testid=area-status]').inner_text() == '在用'
+              and buy.locator('[data-testid=area-status]').inner_text() == '等负责人' and buy.locator('[data-testid=area-from-dept]').count() == 0 and '由部门迁来' not in buy.inner_text() and old.locator('[data-testid=area-status]').inner_text() == '已撤')
         check('负责人：生效的写名字，待放行的标出来；没有的写「还没有」', fin.locator('[data-testid=area-leads]').inner_text().endswith('合成甲、合成乙（待放行）') and buy.locator('[data-testid=area-leads]').inner_text().endswith('还没有'), fin.locator('[data-testid=area-leads]').inner_text())
         check('等负责人的领域：写清还不能安排事、验收', '不能在这个领域安排事' in buy.locator('[data-testid=area-pending-hint]').inner_text() and fin.locator('[data-testid=area-pending-hint]').count() == 0)
-        check('不是属主：没有建领域、迁移、指定负责人', all(pg.locator(f'[data-testid={t}]').count() == 0 for t in ('areas-tools', 'area-new-open', 'areas-migrate', 'area-lead-open')))
+        check('不是属主：没有建领域、指定负责人（也没有迁移）', all(pg.locator(f'[data-testid={t}]').count() == 0 for t in ('areas-tools', 'area-new-open', 'areas-migrate', 'area-lead-open')))
         check('页面上不露主体标识（user:…）', 'user:' not in pg.locator('main').inner_text())
         check('不是属主：不去读主体清单', not any(x['path'] == '/api/principals' for x in sent))
         side = pg.locator('[data-testid=wm-side]').inner_text()
@@ -182,8 +183,8 @@ with sync_playwright() as p:
         print('三、属主：建一个领域')
         ctx, pg = open_page(b)
         if SHOT: os.makedirs(SHOT, exist_ok=True); pg.screenshot(path=f'{SHOT}/areas-owner.png')
-        check('属主：有「建一个领域」「把部门迁成领域」，在用和等负责人的领域有「指定负责人」，已撤的没有',
-              pg.locator('[data-testid=area-new-open]').count() == 1 and pg.locator('[data-testid=areas-migrate]').count() == 1
+        check('属主：有「建一个领域」，没有「把部门迁成领域」（服务端给了 can.migrate 也不出）；在用和等负责人的领域有「指定负责人」，已撤的没有',
+              pg.locator('[data-testid=area-new-open]').count() == 1 and pg.locator('[data-testid=areas-migrate]').count() == 0 and '把部门迁成领域' not in pg.locator('main').inner_text()
               and card(pg, 'syn-fin').locator('[data-testid=area-lead-open]').count() == 1 and card(pg, 'syn-buy').locator('[data-testid=area-lead-open]').count() == 1 and card(pg, 'syn-old').locator('[data-testid=area-lead-open]').count() == 0)
         pg.locator('[data-testid=area-new-open]').click()
         save, hint = pg.locator('[data-testid=area-new-save]'), pg.locator('[data-testid=area-new-hint]')
@@ -265,40 +266,9 @@ with sync_playwright() as p:
         check('再试一次：重读主体清单，读到了提示就收起', any(x['path'] == '/api/principals' for x in sent) and fin.locator('[data-testid=area-lead-candidates-err]').count() == 0)
         ctx.close()
 
-        print('五、属主：把部门迁成领域')
-        ctx, pg = open_page(b, migrate=(200, {'created': [{'id': 'syn-ops', 'name': '合成运营'}, {'id': 'syn-pd', 'name': '合成新品'}], 'drafted': [{'department': 'syn-ops', 'grant': 31, 'principal': 'user:syn-a'}],
-                                              'skipped': [{'department': 'syn-x', 'reason': 'lead_without_grant'}]}))
-        sent.clear(); pg.locator('[data-testid=areas-migrate]').click()
-        dialog = pg.get_by_role('dialog')
-        submit = dialog.get_by_test_id('areas-migrate-submit')
-        submit.wait_for()
-        check('迁移要先确认：打开时没有请求，说明保留旧部门',
-              not any(x['path'] == '/api/areas/migrate' for x in sent) and '旧部门原样留着' in dialog.inner_text())
-        dialog.get_by_role('button', name='再想想', exact=True).click()
-        dialog.wait_for(state='hidden')
-        check('取消迁移不发请求', not any(x['path'] == '/api/areas/migrate' for x in sent))
-        pg.get_by_test_id('areas-migrate').click()
-        submit.click()
-        pg.get_by_test_id('areas-migrated').wait_for()
-        dialog.wait_for(state='hidden')
-        res = pg.get_by_test_id('areas-migrated')
-        requests = [x for x in sent if x['path'] == '/api/areas/migrate']
-        check('迁移只发一次 POST /api/areas/migrate {} 并显示结果',
-              len(requests) == 1 and requests[0]['method'] == 'POST' and requests[0]['body'] == {}
-              and '建了 2 个领域，起草了 1 条负责人授予待你放行' in res.inner_text(), res.inner_text())
-        check('迁移结果：给去「谁能做什么」放行的链接；跳过的部门说为什么', res.locator('[data-testid=areas-migrated-approve]').get_attribute('href') == '/access' and '部门 syn-x：部门负责人只写了名字' in res.inner_text())
-        if SHOT: pg.screenshot(path=f'{SHOT}/areas-migrated.png')
-        ctx.close()
-        ctx, pg = open_page(b, migrate=(404, {'error': 'not_found'}))
-        pg.locator('[data-testid=areas-migrate]').click()
-        pg.get_by_role('dialog').get_by_test_id('areas-migrate-submit').click()
-        pg.get_by_test_id('areas-migrate-err').wait_for()
-        pg.get_by_role('dialog').wait_for(state='hidden')
-        check('服务端还没有迁移接口（404）：说没迁成、还没有这个接口', '还没有这个接口' in pg.locator('[data-testid=areas-migrate-err]').inner_text())
-        ctx.close()
-
         print('六、请求')
         check(f'整个测试里这一页发出的请求（{len(all_sent)} 个）都不带 Authorization', len(all_sent) >= 20 and not any(x['auth'] for x in all_sent))
+        check('整个测试里没有发过迁移请求（POST /api/areas/migrate）', not any(x['path'] == '/api/areas/migrate' for x in all_sent))
     finally:
         b.close()
 

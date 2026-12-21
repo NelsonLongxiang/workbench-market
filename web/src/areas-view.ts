@@ -1,11 +1,12 @@
 /** 领域页（/areas，领域第 1 步的前端）的纯函数：不碰 React，scripts/areas-ui-unit.mjs 直接测。
- *  接口契约由后端（领域第 1 步 PR2b、PR3a）给：GET /api/areas、GET /api/areas/:id、POST /api/areas、POST /api/areas/migrate；
+ *  接口契约由后端（领域第 1 步 PR2b、PR3a）给：GET /api/areas、GET /api/areas/:id、POST /api/areas；
+ *  「把部门迁成领域」随部门清退撤掉（属主 2026-12-21：部门都已迁成同名领域，部门写入早已停用）。
  *  负责人走授予接口（area-lead，起草 → 提交 → 放行，属主一路放行到底）。
  *  原型里没有「负责人」：属主 11-18「有团队就一定会有负责人」，服务端加了 area-lead，前端照服务端做（统筹 11-20 认可）。
  *  不露代号：主体标识（user:…）、授予编号不写在页面的字上；领域标识是属主自己起的名字，照写。 */
 
 export type AreaStatus = 'pending-lead' | 'active' | 'retired';
-export type Area = { id: string; name: string; status: AreaStatus; fromDepartment: boolean; specVersion: number | null };
+export type Area = { id: string; name: string; status: AreaStatus; specVersion: number | null };
 export type AreasCan = { create: boolean; migrate: boolean; assignLead: boolean };
 export type Lead = { grant: number; principal: string; name: string; status: 'active' | 'pending' | 'disabled' };
 export type PersonPick = { id: string; name: string };
@@ -24,7 +25,7 @@ function areaOf(v: unknown): Area | null {
   const a = obj(v);
   const id = str(a.id), name = str(a.name);
   if (!id || !name || !isStatus(a.status)) return null;
-  return { id, name, status: a.status, fromDepartment: a.source === 'department', specVersion: typeof a.spec_version === 'number' && Number.isInteger(a.spec_version) && a.spec_version > 0 ? a.spec_version : null };
+  return { id, name, status: a.status, specVersion: typeof a.spec_version === 'number' && Number.isInteger(a.spec_version) && a.spec_version > 0 ? a.spec_version : null };
 }
 
 /** GET /api/areas 的应答：领域（形状不对的丢掉），按「等负责人、在用、已撤」排，同一组按名字；can 只认严格的 true，没给就都不能 */
@@ -117,9 +118,9 @@ export function actionError(status: number, body: unknown): string {
 
 /** 列表是空的时候怎么说。服务端只列这个人看得到的领域：不是属主的人列表是空的，分不清「还没有领域」和「有、但没给你」，
  *  所以不说「还没有领域」（领域可能已经有了，只是他看不到——阶段七验收 #915 指出会误导），说中性的「还没有你能看到的领域」；
- *  属主看得到全部，空就是真的还没有，照旧说「还没有领域」并指出两条路。判别只看服务端给的 can（建领域只有属主为真） */
+ *  属主看得到全部，空就是真的还没有，照旧说「还没有领域」并指出怎么建。判别只看服务端给的 can（建领域只有属主为真） */
 export function emptyText(can: Pick<AreasCan, 'create'>): string {
-  return can.create ? '还没有领域：建一个，或者把部门迁成领域' : '还没有你能看到的领域：被授予某个领域后，它会出现在这里';
+  return can.create ? '还没有领域：建一个，再给它指定负责人' : '还没有你能看到的领域：被授予某个领域后，它会出现在这里';
 }
 
 /** 读列表的页面状态：401 去登录；403 跨站或没权限；200 看得懂；别的出错 */
@@ -129,28 +130,6 @@ export function pageKind(status: number): { kind: 'ok' | 'login' | 'forbidden' |
   if (status === 403) return { kind: 'forbidden', text: '你看不了领域：要用站内账号登录、在本站页面上打开' };
   if (status === 0) return { kind: 'error', text: '连不上服务器，稍后再试' };
   return { kind: 'error', text: '读不到领域，稍后再试' };
-}
-
-/** 迁移（POST /api/areas/migrate）的结果：建了几个、起草了几条待放行、跳过的各说为什么 */
-const SKIP_WHY: Record<string, string> = {
-  lead_without_grant: '部门负责人只写了名字、没有授予，没起草',
-  lead_not_active: '部门负责人已停用，没起草',
-  id_invalid: '部门标识不合领域标识的写法，没迁',
-  self_grant: '部门负责人就是你自己，不能给自己授予，没起草',
-};
-export function migrateResult(body: unknown): { created: number; drafted: number; summary: string; skipped: string[] } {
-  const b = obj(body);
-  const created = Array.isArray(b.created) ? b.created.length : 0;
-  const drafted = Array.isArray(b.drafted) ? b.drafted.length : 0;
-  const skipped = (Array.isArray(b.skipped) ? b.skipped : []).flatMap((v) => {
-    const s = obj(v);
-    const d = str(s.department);
-    return d ? [`部门 ${d}：${SKIP_WHY[str(s.reason)] ?? '没迁（服务端拒了）'}`] : [];
-  });
-  const summary = created || drafted
-    ? `建了 ${created} 个领域，起草了 ${drafted} 条负责人授予待你放行`
-    : skipped.length ? '这次没有新建领域，也没有起草授予' : '部门都已经迁过了：这次没有新建领域，也没有起草授予';
-  return { created, drafted, summary, skipped };
 }
 
 /** 指定负责人是三步（起草、提交、放行）：停在哪一步、怎么说 */

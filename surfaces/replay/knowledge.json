@@ -25,6 +25,7 @@
       "fixtures": ["identity-fake", "knowledge-fake"],
       "seed": [
         { "table": "departments", "row": { "id": "sales", "name": "合成销售部", "created_at": 0, "updated_at": 0 } },
+        { "table": "areas", "row": { "id": "sales", "name": "合成销售部", "status": "active", "source": "department", "created_at": 0, "created_by": "replay", "updated_at": 0, "updated_by": "replay" } },
         { "table": "knowledge_meta", "row": { "k": "key-secret", "v": "replay-knowledge-key-secret-0001" } },
         {
           "table": "knowledge_items",
@@ -291,7 +292,7 @@
             "status": 403,
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "136", "etag": "W/\"88-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "error": "knowledge_project_depts_denied", "message": "项目对到哪个部门决定谁能看，只有管理层和属主能看、能改" }
+            "body": { "error": "knowledge_project_depts_denied", "message": "项目对到哪个领域决定谁能看，只有管理层和属主能看、能改" }
           }
         },
         {
@@ -317,7 +318,7 @@
             "status": 403,
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "136", "etag": "W/\"88-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "error": "knowledge_project_depts_denied", "message": "项目对到哪个部门决定谁能看，只有管理层和属主能看、能改" }
+            "body": { "error": "knowledge_project_depts_denied", "message": "项目对到哪个领域决定谁能看，只有管理层和属主能看、能改" }
           }
         },
         {
@@ -343,7 +344,7 @@
             "status": 400,
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "97", "etag": "W/\"61-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "error": "body_invalid", "message": "要 { project: 项目名, department: 部门标识或 null }" }
+            "body": { "error": "body_invalid", "message": "要 { project: 项目名, department: 领域标识或 null }" }
           }
         },
         {

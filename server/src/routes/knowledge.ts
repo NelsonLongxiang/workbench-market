@@ -3,7 +3,7 @@
  *   GET /api/knowledge?kind=claim|kb|skill|verify&cursor=<键>&limit=<1–500>  可见条目（新的在前）和这个人的各类总数；
  *                                                  limit 是每页条数，不给就是 500。
  *   GET /api/knowledge/status                      同步状态（管理员看：上次成功、上次失败的原因、条数；不带条目内容）。
- *   GET/PUT /api/knowledge/project-depts           「项目 → 部门」对照（管理层、属主看和改；改了记一行）。
+ *   GET/PUT /api/knowledge/project-depts           「项目 → 领域」对照（管理层、属主看和改；改了记一行。路径和字段名沿用 dept，部门清退后选的是领域）。
  *   GET /api/knowledge/:key                        一条的详情（正文现取）。看不到的和不存在的回同一个 404。
  *
  * 认人和拒法（和数据视图同一个口径）：跨站 403；管理口令 403（经验是业务内容，系统管理员缺省看不到）；没登录 401；
@@ -91,7 +91,7 @@ export function registerKnowledgeRoutes(app: HttpService, deps: KnowledgeRouteDe
     res.json({ kinds: knowledge().status(), writes: knowledge().writeStatus() });
   }));
 
-  // 「项目 → 部门」对照：改它等于改谁能看，所以看和改都只给能对经验库拍板的人（管理层、属主；系统管理员、管理口令不行）。
+  // 「项目 → 领域」对照：改它等于改谁能看，所以看和改都只给能对经验库拍板的人（管理层、属主；系统管理员、管理口令不行）。
   // 直接按统一判定判（knowledge.project-depts，拍板类）；跨站 403、没登录 401
   async function decider(req: express.Request, res: express.Response): Promise<JudgedActor | null> {
     res.set('Cache-Control', 'private, no-store');
@@ -106,7 +106,7 @@ export function registerKnowledgeRoutes(app: HttpService, deps: KnowledgeRouteDe
       res.status(503).json({ error: 'knowledge_judgment_unavailable', message: '暂时判不了谁能看，稍后再试' }); return null;
     }
     if (!allowed) {
-      res.status(403).json({ error: 'knowledge_project_depts_denied', message: '项目对到哪个部门决定谁能看，只有管理层和属主能看、能改' });
+      res.status(403).json({ error: 'knowledge_project_depts_denied', message: '项目对到哪个领域决定谁能看，只有管理层和属主能看、能改' });
       return null;
     }
     return actor;
@@ -123,7 +123,7 @@ export function registerKnowledgeRoutes(app: HttpService, deps: KnowledgeRouteDe
     if (!actor) return;
     const b = req.body as { project?: unknown; department?: unknown } | undefined;
     if (!b || typeof b !== 'object' || typeof b.project !== 'string' || !(b.department === null || typeof b.department === 'string'))
-      return void res.status(400).json({ error: 'body_invalid', message: '要 { project: 项目名, department: 部门标识或 null }' });
+      return void res.status(400).json({ error: 'body_invalid', message: '要 { project: 项目名, department: 领域标识或 null }' });
     const by = actor.type === 'principal' ? actor.id : `builtin:${actor.name}`;
     const r = knowledge().setProjectDept(b.project, b.department as string | null, by, Date.now());
     if (!r.ok) return void res.status(r.error === 'department_missing' ? 404 : 400).json({ error: r.error });

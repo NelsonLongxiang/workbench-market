@@ -1,7 +1,0 @@
-{
-  "id": "areas-migrate",
-  "url": "/areas",
-  "layout": "shell",
-  "click": "[data-testid=areas-migrate]",
-  "expect": "[role=dialog]:visible [data-testid=areas-migrate-submit]"
-}

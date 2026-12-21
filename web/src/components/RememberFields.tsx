@@ -22,7 +22,7 @@ export default function RememberFields({ defaults, lesson, cue, visibility, onLe
       {defaults
         ? <Radio.Group className="wm-remember-vis" value={visibility ?? defaults.default_visibility} onChange={(e) => onVisibility(e.target.value as Visibility)} data-testid="remember-visibility"
             options={visibilityOptions(defaults).map((o) => ({ value: o.value, label: o.label, disabled: o.disabled }))} />
-        : <Typography.Text type="secondary" className="wm-caption" data-testid="remember-visibility-loading">正在看这件事归哪个部门……</Typography.Text>}
+        : <Typography.Text type="secondary" className="wm-caption" data-testid="remember-visibility-loading">正在看这件事归哪个领域……</Typography.Text>}
     </div>
   </Space>;
 }
