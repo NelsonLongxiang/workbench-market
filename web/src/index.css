@@ -635,6 +635,11 @@ body { background: var(--wm-color-page); }
   background: var(--wm-color-nav-bg); border-right: 1px solid var(--wm-color-border);
 }
 .wm-brand { display: flex; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-2) var(--wm-space-3); color: var(--wm-color-text); }
+/* 品牌行：品牌在左，OA 共享切换器的入口（公共端脚本写进挂载点）在右；没接 OA 时挂载点是空的、不占地方 */
+.wm-brand-row { display: flex; align-items: center; gap: var(--wm-space-1); }
+.wm-brand-row .wm-brand { flex: 1; min-width: 0; }
+.wm-brand-row .oa-switcher-mount { flex: none; padding-bottom: var(--wm-space-2); }
+.wm-brand-row .oa-switcher-mount:empty { display: none; }
 .wm-brand b { font-size: var(--wm-font-size-subtitle); font-weight: var(--wm-font-weight-title); }
 .wm-switch { display: flex; margin: 0 var(--wm-space-2) var(--wm-space-3); padding: 2px; gap: 2px; border-radius: var(--wm-radius-md); background: var(--wm-color-page); font-size: var(--wm-font-size-caption); }
 .wm-switch > * { flex: 1; text-align: center; padding: 4px 0; border-radius: var(--wm-radius-md); color: var(--wm-color-nav-text); text-decoration: none; }
