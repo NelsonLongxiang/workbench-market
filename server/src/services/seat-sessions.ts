@@ -14,6 +14,11 @@ const SESSION_ID = /^session-[0-9a-f][0-9a-f-]{7,63}$/i;
  * 所以发话先试 trigger；节点说「正在忙」「确认不了是否空闲」或不认识 trigger（旧节点）时，退回本人选的 steer / queue，和以前一样。
  */
 const TRIGGER_FALLBACK = new Set(['busy', 'no-idle-signal', 'mode']);
+/**
+ * 先问再做（#1107，属主 12-21 选 A：助理要动手时在对话里问本人，本人回「同意」再做）。
+ * 只加在「本人对自己的助理」说的话前面（席位分给他、标了助理）；负责人、属主对席位说话照旧不加。
+ */
+export const ASK_FIRST_LINE = '【工作台市场·本人对自己的助理】你是我的助理。要动手改任何东西（写数据、改文件、发消息、提交、派单）之前，先在这里说清要做什么、会改哪些，等我回「同意」再做；只是查看或回答的，不用问。';
 
 type SeatOperation = { kind: 'read'; page: PageOptions }
   | { kind: 'steer' | 'queue'; text: string; requestId: string }
@@ -121,15 +126,16 @@ export class SeatSessionService extends NodeDelegateService {
       return audit({ ok: true, stopped: result.stopped, replayed: result.replayed === true });
     }
     const delivered = op.kind === 'steer' ? 'steered' : 'queued';
+    const text = this.teams.assistantAssignment(principal, target.seat) !== null ? ASK_FIRST_LINE + '\n' + op.text : op.text;
     // SDK 的类型只写了 steer / queue；trigger 走同一条路由、同一个 session.prompt 权限，节点按 mode 分
-    const woke = await client.prompt(id, { mode: 'trigger' as unknown as 'steer', text: op.text, requestId: op.requestId });
+    const woke = await client.prompt(id, { mode: 'trigger' as unknown as 'steer', text, requestId: op.requestId });
     if (woke.ok) {
       if (woke.delivered !== 'steered') return audit(fail(502, 'seat_session_node_response', '节点返回了无效操作结果'));
       return audit({ ok: true, delivered, woken: (woke as { woken?: unknown }).woken === true, replayed: woke.replayed === true });
     }
     if (!TRIGGER_FALLBACK.has(String(woke.code))) return audit(nodeFailure(woke, stored.secret));
     if (!recheck()) return audit(this.nodeChanged());
-    const result = await client.prompt(id, { mode: op.kind, text: op.text, requestId: op.requestId });
+    const result = await client.prompt(id, { mode: op.kind, text, requestId: op.requestId });
     if (!result.ok) return audit(nodeFailure(result, stored.secret));
     if (result.delivered !== delivered) return audit(fail(502, 'seat_session_node_response', '节点返回了无效操作结果'));
     return audit({ ok: true, delivered, woken: false, replayed: result.replayed === true });
