@@ -63,9 +63,9 @@ GRANTS = {'grants': [
     grant(5, 'user:bing', 'guest', '*', 'draft', reason='还在起草'),
     grant(6, 'user:jia', 'member', '*', 'revoked', appr='odoo:jia', appr_principal='user:jia'),
     grant(7, 'user:bing', 'ai-staff', '*', 'expired', by='', exp=NOW - 1, by_principal='user:jia'),
-    # 服务端给了 scope_name、scope_effect 的（grant-scope-view.ts）：领域范围的负责人只标「生效中」；部门范围标「生效中」再补一句只在哪里起作用
+    # 服务端给了 scope_name、scope_effect 的（grant-scope-view.ts）：领域范围的负责人只标「生效中」；清退前留下的部门范围服务端回 none，标「尚未生效」
     {**grant(8, 'user:bing', 'area-lead', 'area:syn-fin', 'active', appr='cli'), 'scope_name': '合成利润核算', 'scope_effect': 'area'},
-    {**grant(9, 'user:jia', 'dept-lead', 'dept:syn-sales', 'active', appr='cli'), 'scope_name': '合成销售部', 'scope_effect': 'dept'},
+    {**grant(9, 'user:jia', 'dept-lead', 'dept:syn-sales', 'active', appr='cli'), 'scope_name': '合成销售部', 'scope_effect': 'none'},
     grant(10, 'user:jia', 'member', '*', 'active', by='system:migration', appr='system:migration'),
 ]}
 # 5 号是没有 canonical 字段的旧记录；4 号保留显式 null。
@@ -188,7 +188,7 @@ with sync_playwright() as p:
     check('#1093 AI 员工栏：列出会话、挂在谁名下、市场工具、各台工具授权和待审数', all(t in first for t in ('合成会话甲', '甲经理', 'skill_search', '合成台三', 'dataset_query', '另有 1 条待审申请')), first)
     check('#1093 AI 员工栏：没挂人的标「未挂人」；页头写人数和 AI 员工数', second.get_by_test_id('acc-unassigned').inner_text().strip() == '未挂人' and pg.get_by_test_id('acc-header-count').inner_text().strip() == '2 人 · 2 个 AI 员工', pg.get_by_test_id('acc-header-count').inner_text())
     owner_row = people_table.locator('tr[data-row-key="user:jia"]')
-    check('属主概览收起下位角色，普通员工和历史记录不另占人员行', owner_row.get_by_test_id('acc-summary-grant').count() == 1 and '属主' in owner_row.inner_text() and '普通员工' not in owner_row.inner_text() and '4 条' in owner_row.inner_text() and '另有 2 条授予' in owner_row.inner_text(), owner_row.inner_text())
+    check('属主概览收起下位角色，普通员工和历史记录不另占人员行', owner_row.get_by_test_id('acc-summary-grant').count() == 1 and '属主' in owner_row.inner_text() and '普通员工' not in owner_row.inner_text() and '4 条' in owner_row.inner_text() and '另有 1 条授予' in owner_row.inner_text(), owner_row.inner_text())
     check('AI 主体单独显示负责人，未冒充完整节点名册或工具授权', '小算' in staff_table.inner_text() and '甲经理' in staff_table.inner_text() and '不代表节点名册或全部工具授权' in pg.locator('.wm-acc-cap').all_text_contents()[-1])
     if os.environ.get('ACCESS_SHOTS'):
         os.makedirs(os.environ['ACCESS_SHOTS'], exist_ok=True)
@@ -197,7 +197,7 @@ with sync_playwright() as p:
     expect(pg.get_by_test_id('acc-grant-detail')).to_have_count(1)
     owner_detail = pg.get_by_test_id('acc-grant-detail')
     expect(owner_detail.locator('tr[data-row-key]')).to_have_count(4)
-    check('展开后保留原四条记录，已收回的记录不标已覆盖', owner_detail.get_by_test_id('acc-covered').count() == 2 and '已收回' in owner_detail.inner_text() and owner_detail.locator('tr[data-row-key="6"]').get_by_test_id('acc-covered').count() == 0, owner_detail.inner_text())
+    check('展开后保留原四条记录，已收回的记录不标已覆盖', owner_detail.get_by_test_id('acc-covered').count() == 1 and '已收回' in owner_detail.inner_text() and owner_detail.locator('tr[data-row-key="6"]').get_by_test_id('acc-covered').count() == 0, owner_detail.inner_text())
     check('#1093 旧授予标待收口：只有迁移补的 10 号标「待收口：迁移补的」，折叠行写 1 条旧授予待收口', owner_detail.get_by_test_id('acc-closure-pending').count() == 1 and owner_detail.locator('tr[data-row-key="10"]').get_by_test_id('acc-closure-pending').inner_text().strip() == '待收口：迁移补的' and owner_row.get_by_test_id('acc-closure-count').inner_text().strip() == '1 条旧授予待收口', owner_detail.inner_text())
     check('授予来源区分系统迁移与持久核准主体，不随旧登录换绑', '系统（迁移）' in owner_detail.locator('tr[data-row-key="10"]').inner_text() and '甲经理（历史登录）' in owner_detail.locator('tr[data-row-key="6"]').inner_text())
     if os.environ.get('ACCESS_SHOTS'):
@@ -207,11 +207,11 @@ with sync_playwright() as p:
     body = ' '.join(pg.locator('.wm-acc-detail-table tbody').all_inner_texts())
     check('授予来源仅有创建 canonical 而无旧标记时仍显示甲经理', '甲经理' in pg.locator('.wm-acc-detail-table tr[data-row-key="7"]').inner_text())
     check('授予来源 canonical 为 null 或字段缺失都明确未知，不反查现关联人', all('未记录操作人（历史登录）' in pg.locator(f'.wm-acc-detail-table tr[data-row-key="{i}"]').inner_text() for i in (4, 5)))
-    check('展开后：AI 员工按工作台给的权限仍标尚未生效，领域/部门不标', body.count('尚未生效') == 1 and '工作台 3' in body and '统一判定还不认' in pg.get_by_test_id('acc-pending-cap').inner_text(), body)
+    check('展开后：AI 员工按工作台给的权限、清退前留下的部门范围授予都标尚未生效（2 条），领域的不标', body.count('尚未生效') == 2 and '工作台 3' in body and '统一判定还不认' in pg.get_by_test_id('acc-pending-cap').inner_text(), body)
     st = lambda t: ''.join(pg.locator('.wm-acc-detail-table tbody tr', has_text=t).locator('[data-testid=acc-grant-status]').inner_text().split())
     area_row = pg.locator('.wm-acc-detail-table tbody tr', has_text='合成利润核算').inner_text()
     check('已生效的领域负责人仍只标生效中，范围写领域名不露标识', st('合成利润核算') == '生效中' and '「合成利润核算」这个领域' in area_row and 'area:' not in body, area_row)
-    check('部门范围仍标生效中并说明只在数据视图和经验库作用', st('合成销售部') == '生效中只在数据视图和经验库里起作用', st('合成销售部'))
+    check('清退前留下的部门范围授予：服务端回 none，标尚未生效，不再补「只在数据视图和经验库」', st('合成销售部') == '尚未生效', st('合成销售部'))
     check('工作台范围未生效，不同时标生效中', st('工作台 3') == '尚未生效', st('工作台 3'))
     check('1440 宽人员概览没有横向溢出', pg.evaluate('() => document.documentElement.scrollWidth <= window.innerWidth'))
     # 折叠后再用键盘展开，记录数仍与输入一致。

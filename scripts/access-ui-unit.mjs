@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 「谁能做什么」页的纯函数单测（web/src/access-view.ts）：状态、范围、期限的说法，待核准卡片，按人排的权限表，矩阵格子，读不到时怎么说。数据都是合成的。 */
-import { ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantActorRaw, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf, pendingGrants, principalName, responsibleOf, roleName, roleUsage, rolesOf, scopeLabel, scopeNotYetEffective, scopeEffectNote, scopeEffectOf, SCOPE_DEPT_NOTE, sourceProblem, statusLabel, tabFromQuery, termLabel, myRolesOf, summaryDo, OTHERS_ONLY_ADMINS, approvalText, approveState, mayReadAccessAdmin, accountsOf, accountTags, accountOrigin, lastLoginLabel, usernameOk, accountsProblem, accountActionProblem, TEMP_PASSWORD_NOTE, passwordFormProblem, hasLocalAccount, localUsernameOf } from '../web/src/access-view.ts';
+import { ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantActorRaw, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf, pendingGrants, principalName, responsibleOf, roleName, roleUsage, rolesOf, scopeLabel, scopeNotYetEffective, scopeEffectOf, sourceProblem, statusLabel, tabFromQuery, termLabel, myRolesOf, summaryDo, OTHERS_ONLY_ADMINS, approvalText, approveState, mayReadAccessAdmin, accountsOf, accountTags, accountOrigin, lastLoginLabel, usernameOk, accountsProblem, accountActionProblem, TEMP_PASSWORD_NOTE, passwordFormProblem, hasLocalAccount, localUsernameOf } from '../web/src/access-view.ts';
 import { actorLabel } from '../web/src/people.ts';
 import * as accessView from '../web/src/access-view.ts';
 import { readFileSync } from 'node:fs';
@@ -92,11 +92,11 @@ ok('状态：待核准、生效中、草稿、已过期、已收回；颜色跟�
 ok('状态：原型链上的名字不当成状态（toString）', statusLabel('toString').text === 'toString' && statusLabel('toString').tone === 'default');
 
 ok('范围：* 是全部、self 只限自己、工作台和流程说成人话、认不出的原样', scopeLabel('*') === '全部' && scopeLabel('self') === '只限自己' && scopeLabel('bench:12') === '工作台 12' && scopeLabel('sop:purchase') === '流程 purchase' && scopeLabel('domain:nope') === '这一块 nope' && scopeLabel('domain:work', new Map([['work', '事项与对话']])) === '「事项与对话」这一块' && scopeLabel('weird') === 'weird' && scopeLabel('constructor:x') === 'constructor:x');
-ok('尚未生效：照服务端的 scope_effect，只有 none 的生效中授予才标；领域、部门、全部都不标；没生效的不标', scopeNotYetEffective({ scope: 'bench:1', status: 'active', scope_effect: 'none' }) && !scopeNotYetEffective({ scope: 'area:fin', status: 'active', scope_effect: 'area' })
-  && !scopeNotYetEffective({ scope: 'dept:x', status: 'active', scope_effect: 'dept' }) && !scopeNotYetEffective({ scope: '*', status: 'active', scope_effect: 'all' }) && !scopeNotYetEffective({ scope: 'bench:1', status: 'pending', scope_effect: 'none' }));
-ok('已生效的 area-lead 只标生效中：不算尚未生效、也不补说明', !scopeNotYetEffective({ scope: 'area:syn-fin', status: 'active', scope_effect: 'area' }) && scopeEffectNote({ scope: 'area:syn-fin', status: 'active', scope_effect: 'area' }) === '');
+ok('尚未生效：照服务端的 scope_effect，只有 none 的生效中授予才标；领域、全部都不标；没生效的不标', scopeNotYetEffective({ scope: 'bench:1', status: 'active', scope_effect: 'none' }) && !scopeNotYetEffective({ scope: 'area:fin', status: 'active', scope_effect: 'area' })
+  && !scopeNotYetEffective({ scope: '*', status: 'active', scope_effect: 'all' }) && !scopeNotYetEffective({ scope: 'bench:1', status: 'pending', scope_effect: 'none' }));
+ok('已生效的 area-lead 只标生效中：不算尚未生效', !scopeNotYetEffective({ scope: 'area:syn-fin', status: 'active', scope_effect: 'area' }));
 ok('服务端没带 scope_effect（旧应答）：按「* 才算」，不会因为缺字段放宽', scopeEffectOf({ scope: '*' }) === 'all' && scopeEffectOf({ scope: 'area:x' }) === 'none' && scopeEffectOf({ scope: 'area:x', scope_effect: 'weird' }) === 'none' && scopeNotYetEffective({ scope: 'bench:1', status: 'active' }));
-ok('部门范围：生效中后面补一句只在数据视图和经验库里起作用；没生效的不补', scopeEffectNote({ scope: 'dept:x', status: 'active', scope_effect: 'dept' }) === SCOPE_DEPT_NOTE && SCOPE_DEPT_NOTE.includes('数据视图和经验库') && scopeEffectNote({ scope: 'dept:x', status: 'pending', scope_effect: 'dept' }) === '');
+ok('部门范围（清退前留下的）：服务端回 none，生效中的标尚未生效；旧应答里带 dept 的也按 none 算', scopeNotYetEffective({ scope: 'dept:x', status: 'active', scope_effect: 'none' }) && scopeEffectOf({ scope: 'dept:x', scope_effect: 'none' }) === 'none' && scopeNotYetEffective({ scope: 'dept:x', status: 'active', scope_effect: 'none' }));
 ok('领域范围：有名字写「「名字」这个领域」，没有写「一个领域」，不露 area: 标识', scopeLabel('area:syn-fin', undefined, '合成利润核算') === '「合成利润核算」这个领域' && scopeLabel('area:syn-fin') === '一个领域');
 
 ok('期限：没有是长期；以后的写到哪天；过了的写已到期', termLabel(null, NOW) === '长期' && termLabel(Date.parse('2026-12-31T12:00:00Z'), NOW) === '到 2026-12-31' && termLabel(Date.parse('2026-11-01T12:00:00Z'), NOW).startsWith('已到期'));
@@ -311,7 +311,7 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
     g(503, 'user:recipient', 'active', { role: 'member', scope: '*', scope_effect: 'all', expires_at: null, source: 'migration', created_by: 'user:x' }),
     g(504, 'user:recipient', 'active', { role: 'management', scope: '*', scope_effect: 'all', expires_at: null, created_by: 'user:operator-a' }),
     g(505, 'user:recipient', 'revoked', { role: 'member', scope: '*', scope_effect: 'all', expires_at: null, created_by: 'system:migration' }),
-    g(506, 'user:recipient', 'active', { role: 'dept-lead', scope: 'dept:s', scope_effect: 'dept', expires_at: null }),
+    g(506, 'user:recipient', 'active', { role: 'dept-lead', scope: 'dept:s', scope_effect: 'none', expires_at: null }),
   ];
   ok('#1093 待收口：迁移补的按 source 或 system:migration 认，其余不算', isMigrationGrant(rows[1]) && isMigrationGrant(rows[2]) && !isMigrationGrant(rows[3]));
   const [own] = groupAccessGrants(rows, originPeople, nowTs);
@@ -320,7 +320,7 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
     closing.get(502) === 'migration' && closing.get(503) === 'migration' && !closing.has(504) && !closing.has(505) && !closing.has(501) && own.covered.has(504));
   const lead = groupAccessGrants([
     g(601, 'user:recipient', 'active', { role: 'area-lead', scope: 'area:s', scope_effect: 'area', expires_at: null }),
-    g(602, 'user:recipient', 'active', { role: 'dept-lead', scope: 'dept:s', scope_effect: 'dept', expires_at: null }),
+    g(602, 'user:recipient', 'active', { role: 'dept-lead', scope: 'dept:s', scope_effect: 'none', expires_at: null }),
     g(603, 'user:recipient', 'active', { role: 'member', scope: '*', scope_effect: 'all', expires_at: null, created_by: 'system:migration' }),
   ], originPeople, nowTs)[0];
   const leadClosing = closurePendingOf(lead);
@@ -343,7 +343,7 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
     && nodes(note.render(undefined, hist.props.dataSource.find(x => x.id === 502))).some(n => n.props?.['data-testid'] === 'acc-covered'));
   const leadPage = accessPageFixture(false, [
     g(601, 'user:recipient', 'active', { role: 'area-lead', scope: 'area:s', scope_effect: 'area', expires_at: null }),
-    g(602, 'user:recipient', 'active', { role: 'dept-lead', scope: 'dept:s', scope_effect: 'dept', expires_at: null }),
+    g(602, 'user:recipient', 'active', { role: 'dept-lead', scope: 'dept:s', scope_effect: 'none', expires_at: null }),
   ]);
   const leadTable = nodes(leadPage).find(n => n.props?.['data-testid'] === 'acc-people-table');
   const leadHist = nodes(leadTable.props.expandable.expandedRowRender(leadTable.props.dataSource[0])).find(n => n.type === 'Table');
@@ -358,14 +358,14 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
   const nowTs = 2_000_000_000_000;
   const supGrants = [
     g(301, 'user:lead-a', 'active', { role: 'area-lead', scope: 'area:sales', scope_effect: 'area', scope_name: '销售领域', expires_at: null }),
-    g(302, 'user:lead-a', 'active', { role: 'dept-lead', scope: 'dept:sales', scope_effect: 'dept', scope_name: '销售部', expires_at: null }),
+    g(302, 'user:lead-a', 'active', { role: 'dept-lead', scope: 'dept:sales', scope_effect: 'none', scope_name: '销售部', expires_at: null }),
     // 不同范围的旧部门负责人：不能被 area:sales 接替
-    g(303, 'user:lead-a', 'active', { role: 'dept-lead', scope: 'dept:ops', scope_effect: 'dept', scope_name: '运营部', expires_at: null }),
+    g(303, 'user:lead-a', 'active', { role: 'dept-lead', scope: 'dept:ops', scope_effect: 'none', scope_name: '运营部', expires_at: null }),
     // 期限更短的 area-lead 不接替长期 dept-lead
     g(304, 'user:lead-a', 'active', { role: 'area-lead', scope: 'area:fin', scope_effect: 'area', scope_name: '财务领域', expires_at: nowTs + 60_000 }),
-    g(305, 'user:lead-a', 'active', { role: 'dept-lead', scope: 'dept:fin', scope_effect: 'dept', scope_name: '财务部', expires_at: null }),
+    g(305, 'user:lead-a', 'active', { role: 'dept-lead', scope: 'dept:fin', scope_effect: 'none', scope_name: '财务部', expires_at: null }),
     // 已收回的旧部门负责人不标接替
-    g(306, 'user:lead-a', 'revoked', { role: 'dept-lead', scope: 'dept:sales', scope_effect: 'dept', scope_name: '销售部', expires_at: null }),
+    g(306, 'user:lead-a', 'revoked', { role: 'dept-lead', scope: 'dept:sales', scope_effect: 'none', scope_name: '销售部', expires_at: null }),
   ];
   const [grp] = groupAccessGrants(supGrants, leadPeople, nowTs);
   ok('#1093 部门清退后：旧部门负责人授予（同范围有领域负责人的、不同范围的、领域期限更短的）都照常列在生效里，分组上没有接替',

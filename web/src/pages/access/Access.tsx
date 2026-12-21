@@ -18,7 +18,7 @@ import { approveAccessGrant, declineAccessGrant, getAccessGrants, getAccessMatri
 import { adminActive, subscribeAdminToken } from '../../admin-token';
 import {
   ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf,
-  pendingGrants, principalName, responsibleOf, UNOWNED, roleName, roleUsage, rolesOf, SCOPED_CELL, scopeEffectNote, scopeLabel, scopeNotYetEffective, sourceProblem, statusLabel, tabFromQuery, termLabel, SCOPE_PENDING,
+  pendingGrants, principalName, responsibleOf, UNOWNED, roleName, roleUsage, rolesOf, SCOPED_CELL, scopeLabel, scopeNotYetEffective, sourceProblem, statusLabel, tabFromQuery, termLabel, SCOPE_PENDING,
   OTHERS_ONLY_ADMINS, myRolesOf, mayReadAccessAdmin, summaryDo, approvalText, approveState, groupAccessGrants, grantOrigin, grantGiverOrigin, grantCurrentlyActive,
   migrationCloseReason, closurePendingOf, nonHumanAccessOf, accessHeaderCount,
 } from '../../access-view';
@@ -168,12 +168,11 @@ export default function Access() {
 
   const grantColumns: ColumnsType<Grant> = [
     { title: '状态', dataIndex: 'status', width: 120, render: (_v, g) => {
-      // 一条授予只显示一个状态（以服务端的 scope_effect 为准）：范围统一判定还不认的只标「尚未生效」，不再同时标「生效中」；
-      // 部门范围标「生效中」，后面补一句只在哪里起作用（这是说明，不是第二个状态）
+      // 一条授予只显示一个状态（以服务端的 scope_effect 为准）：范围统一判定还不认的只标「尚未生效」，不再同时标「生效中」
       if (g.status === 'active' && !grantCurrentlyActive(g, now)) return <span data-testid="acc-grant-status"><Tag>已过期</Tag></span>;
       if (scopeNotYetEffective(g)) return <span className="wm-acc-st" data-testid="acc-grant-status"><Tag color="warning" title={SCOPE_PENDING}>尚未生效</Tag></span>;
-      const s = statusLabel(g.status === 'active' && !grantCurrentlyActive(g, now) ? 'expired' : g.status), note = scopeEffectNote(g);
-      return <span className="wm-acc-st" data-testid="acc-grant-status"><Tag color={TAG[s.tone]}>{s.text}</Tag>{note && <span className="wm-acc-note">{note}</span>}</span>;
+      const s = statusLabel(g.status === 'active' && !grantCurrentlyActive(g, now) ? 'expired' : g.status);
+      return <span className="wm-acc-st" data-testid="acc-grant-status"><Tag color={TAG[s.tone]}>{s.text}</Tag></span>;
     } },
     { title: '角色', dataIndex: 'role', render: (_v, g) => roleName(g.role, roles) },
     { title: '范围', dataIndex: 'scope', render: (_v, g) => scopeText(g.scope, g.scope_name) },
@@ -189,7 +188,6 @@ export default function Access() {
     if (!visible.length) return <span className="wm-acc-muted">暂无生效权限</span>;
     return <div className="wm-acc-summary">{visible.map(g => <span key={g.id} data-testid="acc-summary-grant">
       <b>{roleName(g.role, roles)}</b><span>{scopeText(g.scope, g.scope_name)}</span>
-      {scopeEffectNote(g) && <span className="wm-acc-note">{scopeEffectNote(g)}</span>}
     </span>)}{group.covered.size > 0 && <small className="wm-acc-muted" data-testid="acc-covered-count">另有 {group.covered.size} 条授予被「属主 · 全部」覆盖</small>}
       {closing.size > 0 && <Tag color="warning" data-testid="acc-closure-count">{closing.size} 条旧授予待收口</Tag>}</div>;
   };
@@ -238,7 +236,6 @@ export default function Access() {
               <span>{scopeText(r.scope, r.scope_name)}</span>
               <span>{termLabel(r.expires_at, Date.now())}</span>
               {scopeNotYetEffective({ ...r, status: 'active' }) && <span className="wm-acc-note" title={SCOPE_PENDING}>尚未生效</span>}
-              {scopeEffectNote({ ...r, status: 'active' }) && <span className="wm-acc-note">{scopeEffectNote({ ...r, status: 'active' })}</span>}
             </li>
           ))}</ul>}
         <p className="wm-acc-mine-cap">{OTHERS_ONLY_ADMINS}</p>
