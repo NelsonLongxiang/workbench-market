@@ -206,7 +206,8 @@ export function groupAccessGrants(grants: Grant[], people: Map<string, Principal
       .sort((a, b) => (b.expires_at ?? Infinity) - (a.expires_at ?? Infinity) || a.id - b.id);
     const covered = new Map<number, number>();
     for (const g of active) {
-      if (!['owner', 'member', 'guest', 'admin', 'management', 'dept-member', 'area-member', 'area-lead', 'area-spec', 'area-report'].includes(g.role) || scopeEffectOf(g) === 'none') continue;
+      // dept-lead 预设已清退，库里留着的旧授予照样算被属主 · 全部覆盖（收起，不另占一条）
+      if (!['owner', 'member', 'guest', 'admin', 'management', 'dept-lead', 'dept-member', 'area-member', 'area-lead', 'area-spec', 'area-report'].includes(g.role) || scopeEffectOf(g) === 'none') continue;
       const owner = owners.find(o => o.id !== g.id && (o.expires_at === null || g.expires_at !== null && o.expires_at >= g.expires_at)
         && (g.role !== 'owner' || owners.indexOf(o) < owners.indexOf(g)));
       if (owner) covered.set(g.id, owner.id);
