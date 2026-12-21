@@ -1,8 +1,8 @@
-/** 经验库的「项目对应的部门」（/knowledge/projects，统筹认的偏离：原型里没有这一页）。
+/** 经验库的「项目对应的领域」（/knowledge/projects，统筹认的偏离：原型里没有这一页；原来对的是部门，属主 2026-12-21 清退部门后改选领域）。
  *  数据是 GET /api/knowledge/project-depts（#729，只有管理层和属主看得到、改得了；改了服务端记一行）。
  *  #1222：review-* 评审过程项目按归属并入对应正式项目，其余版本/提交类过程项目折叠为一行可批量设置；
- *  未对应部门的项目给出建议部门，负责人只需点「确认采用」即可落库。
- *  部门的标识只当下拉的值、在 PUT 里回传，不写在页面的字上。看不了的人（403）只说一句为什么，不出表。 */
+ *  未对应领域的项目给出建议领域，负责人只需点「确认采用」即可落库。
+ *  领域的标识只当下拉的值、在 PUT 里回传，不写在页面的字上。看不了的人（403）只说一句为什么，不出表。 */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, App, Button, Card, Empty, List, Select, Skeleton, Space, Table, Tag, Typography } from 'antd';
@@ -41,7 +41,7 @@ export default function KnowledgeProjects() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  /** 更新一个或一组项目的部门对应（沿用单项目 PUT 接口，逐条留痕） */
+  /** 更新一个或一组项目的领域对应（沿用单项目 PUT 接口，逐条留痕） */
   const changeBatch = async (targets: readonly ProjectDept[], value: string, savingKey: string, label: string) => {
     const department = value === CLEAR ? null : value;
     const toUpdate = targets.filter((p) => (p.department?.id ?? null) !== department || p.department_missing);
@@ -69,11 +69,11 @@ export default function KnowledgeProjects() {
       return;
     }
     if (targets.length === 1) {
-      void message.success(department === null ? `「${label}」不再对应部门，这个项目的经验只给管理层看` : '改好了');
+      void message.success(department === null ? `「${label}」不再对应领域，这个项目的经验只给管理层看` : '改好了');
     } else {
       void message.success(department === null
         ? `已将「${label}」下 ${updatedCount} 个项目改为只给管理层看`
-        : `已将「${label}」下 ${updatedCount} 个项目统一对应到所选部门`);
+        : `已将「${label}」下 ${updatedCount} 个项目统一对应到所选领域`);
     }
   };
 
@@ -101,7 +101,7 @@ export default function KnowledgeProjects() {
 
     body = <Space direction="vertical" size={16} className="wm-w-full">
       <Typography.Paragraph type="secondary" className="wm-mb-0" data-testid="kp-intro">
-        经验库里有项目、没写谁能看的条目，按这张表归到对应部门：那个部门的人能看。不对应部门的，只给管理层看。改了会记下来。
+        经验库里有项目、没写谁能看的条目，按这张表归到对应领域：被授予这个领域的人能看。不对应领域的，只给管理层看。改了会记下来。
       </Typography.Paragraph>
       {showSummaryBanner && (
         <Alert
@@ -110,10 +110,10 @@ export default function KnowledgeProjects() {
           data-testid="kp-summary"
           message={
             summary.reviewCount > 0
-              ? `共 ${summary.formalCount} 个正式项目，另有 ${summary.reviewCount} 个评审过程项目已自动归并（${summary.unmappedCount} 个尚未对应部门）`
-              : `当前 ${summary.total} 个项目均未对应部门，部门成员暂时看不到对应经验`
+              ? `共 ${summary.formalCount} 个正式项目，另有 ${summary.reviewCount} 个评审过程项目已自动归并（${summary.unmappedCount} 个尚未对应领域）`
+              : `当前 ${summary.total} 个项目均未对应领域，领域里的人暂时看不到对应经验`
           }
-          description="已为可识别的项目给出建议部门，点击「确认采用」即可一键设置；也可以直接从下拉菜单选择部门。"
+          description="已为可识别的项目给出建议领域，点击「确认采用」即可一键设置；也可以直接从下拉菜单选择领域。"
         />
       )}
       {projects.length === 0
@@ -136,7 +136,7 @@ export default function KnowledgeProjects() {
                         </Button>
                       </Space>
                       <Typography.Text type="secondary" className="wm-caption">
-                        按版本或提交命名的评审过程项目已折叠为一行，可在此批量设置部门
+                        按版本或提交命名的评审过程项目已折叠为一行，可在此批量设置领域
                       </Typography.Text>
                     </Space>
                   );
@@ -157,7 +157,7 @@ export default function KnowledgeProjects() {
               },
             },
             {
-              title: '对应的部门', key: 'dept', width: 340,
+              title: '对应的领域', key: 'dept', width: 340,
               render: (_: unknown, row) => {
                 const targets = row.kind === 'formal' ? [row.primary, ...row.children] : row.children;
                 const totalCount = targets.length;
@@ -165,8 +165,8 @@ export default function KnowledgeProjects() {
                   ? undefined
                   : (row.department_missing ? undefined : row.department?.id ?? CLEAR);
                 const placeholder = row.mixed
-                  ? `已分别设置（${row.mappedCount}/${totalCount}），选部门可统一`
-                  : '选一个部门';
+                  ? `已分别设置（${row.mappedCount}/${totalCount}），选领域可统一`
+                  : '选一个领域';
                 const t = projectDeptText(row);
                 const sug = row.suggested_department;
                 return (
@@ -174,7 +174,7 @@ export default function KnowledgeProjects() {
                     <Select<string>
                       className="wm-w-full"
                       data-testid="kp-select"
-                      aria-label={`「${row.project}」对应的部门`}
+                      aria-label={`「${row.project}」对应的领域`}
                       value={selectVal}
                       placeholder={placeholder}
                       options={options}
@@ -223,7 +223,7 @@ export default function KnowledgeProjects() {
             columns={[
               { title: '过程项目', dataIndex: 'project', render: (v: string) => <Typography.Text className="wm-mono">{v}</Typography.Text> },
               {
-                title: '对应的部门', key: 'dept', width: 320,
+                title: '对应的领域', key: 'dept', width: 320,
                 render: (_: unknown, p) => {
                   const t = projectDeptText(p);
                   const sug = effectiveSuggestion(p, departments);
@@ -231,9 +231,9 @@ export default function KnowledgeProjects() {
                     <Space direction="vertical" size={4} className="wm-w-full">
                       <Select<string>
                         className="wm-w-full"
-                        aria-label={`「${p.project}」对应的部门`}
+                        aria-label={`「${p.project}」对应的领域`}
                         value={p.department_missing ? undefined : p.department?.id ?? CLEAR}
-                        placeholder="选一个部门"
+                        placeholder="选一个领域"
                         options={options}
                         loading={saving === p.project}
                         disabled={saving !== null}
@@ -275,7 +275,7 @@ export default function KnowledgeProjects() {
     </Space>;
   }
 
-  return <WmPage trail={[{ title: '项目对应的部门' }]}>
+  return <WmPage trail={[{ title: '项目对应的领域' }]}>
     <div className="wm-reading">{body}</div>
   </WmPage>;
 }

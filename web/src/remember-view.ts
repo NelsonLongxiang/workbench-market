@@ -22,18 +22,19 @@ export function defaultsOf(body: unknown): RememberDefaults {
   return b.default_visibility === 'department' && name ? { default_visibility: 'department', department_name: name } : { default_visibility: 'restricted', department_name: null };
 }
 
-/** 「谁能看」三个选项，按范围从窄到宽排（统筹 11-14：全公司夹在中间容易误点）：只给管理层 / 本部门（部门名）/ 全公司。
- *  本部门写上部门名，推不出部门时置灰（传了会回 400 remember_department_unknown） */
+/** 「谁能看」三个选项，按范围从窄到宽排（统筹 11-14：全公司夹在中间容易误点）：只给管理层 / 本领域（领域名）/ 全公司。
+ *  本领域写上名字，推不出时置灰（传了会回 400 remember_department_unknown）。服务端的取值仍叫 department：部门都已迁成同名领域，
+ *  这一档按领域授予判（部门清退，属主 2026-12-21） */
 export function visibilityOptions(d: RememberDefaults): { value: Visibility; label: string; disabled: boolean }[] {
   return [
     { value: 'restricted', label: '只给管理层', disabled: false },
-    { value: 'department', label: d.department_name ? `本部门（${d.department_name}）` : '本部门', disabled: !d.department_name },
+    { value: 'department', label: d.department_name ? `本领域（${d.department_name}）` : '本领域', disabled: !d.department_name },
     { value: 'company', label: '全公司', disabled: false },
   ];
 }
 
 /** 要交的 remember：lesson 必填；cue 空着不传（服务端用条目标题）；visibility 总是带上页面上选中的那一档。
- *  不靠服务端的缺省：页面在缺省档读不到（部门没名字、接口 500、断网）时显示的是「只给管理层」，服务端自己的缺省可能是「本部门」，
+ *  不靠服务端的缺省：页面在缺省档读不到（部门没名字、接口 500、断网）时显示的是「只给管理层」，服务端自己的缺省可能是「本领域」（服务端取值叫 department），
  *  不带就会记得比页面显示的宽（#766 验收退回的那一处） */
 export function rememberPayload(lesson: string, cue: string, chosen: Visibility): { lesson: string; cue?: string; visibility: Visibility } {
   const l = lesson.trim(), c = cue.trim();
@@ -71,7 +72,7 @@ export function rememberLaterResult(status: number, body: unknown): { ok: boolea
   if (status === 401) return { ok: false, status: null, text: '请先登录' };
   if (status === 403) return { ok: false, status: null, text: '你的账号现在不能把拍板记成经验' };
   if (status === 404) return { ok: false, status: null, text: '找不到你 48 小时内答过的这一条' };
-  if (status === 400 && b.error === 'remember_department_unknown') return { ok: false, status: null, text: '推不出这件事所在的部门：选「只给管理层」或「全公司」' };
+  if (status === 400 && b.error === 'remember_department_unknown') return { ok: false, status: null, text: '推不出这件事所在的领域：选「只给管理层」或「全公司」' };
   if (status === 400) return { ok: false, status: null, text: '填得不对，看一下再交' };
   if (status === 0) return { ok: false, status: null, text: '连不上服务器，稍后再试' };
   return { ok: false, status: null, text: '没记上，稍后再试' };

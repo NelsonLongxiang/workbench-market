@@ -2,7 +2,7 @@
 团队的读接口（GET /api/teams）用合成的应答（经 page.route 截下：名册要节点报上来，实例里造不出）；部门、人用实例真的；部门已停写（410），测试直接写库造（scripts/lib/legacy-dept-seed.mjs）。
 认领、指定负责人两个写请求也截下，核对发了什么。
   · 没登录：说请先登录，不弹口令框；
-  · 空列表与兼容认领分开显示；没有可认领的原部门时指去「领域」页，部门夹具用停写前已有的记录；
+  · 认领只挂领域（部门随清退不再能选，属主 2026-12-21）：还没有领域时指去「领域」页；有领域时选领域、一并指定负责人；
   · 待认领的团队：只有管理员的视图里有；挂到部门，发对了请求；
   · 关系确认制（#638）：口令管理员（系统管理员，不是管理层）认领只记成提议（202）——页面说「已提出，等〈谁〉确认」、那张卡标「待确认」，
     不进入已认领列表；管理层确认后才显示团队卡片；
@@ -133,15 +133,18 @@ with sync_playwright() as p:
         props['list'] = [p for p in props['list'] if p['id'] != pid]
         fake(r, {'proposal': {'id': pid, 'status': 'approved' if verb == 'approve' else 'rejected'}})
     pg.route('**/api/relations/proposals/*/*', on_prop)
+    # 领域（合成）：先给空的，验「还没有领域」；后面再给一个在用的领域走认领
+    areas_state = {'list': []}
+    pg.route('**/api/areas', lambda r: fake(r, {'areas': areas_state['list'], 'can': {'create': False, 'migrate': False, 'assign_lead': False}}))
     pg.goto(M + '/team'); pg.wait_for_selector('.wm-team-intro')
     set_token(pg)
     un = pg.locator('[data-testid=team-unclaimed]')
-    un.locator('[data-testid=team-claim-nodept]').wait_for()
+    un.locator('[data-testid=team-claim-noarea]').wait_for()
     check('管理员：页首可去领域，仍没有建部门入口；有待认领团队时不显示整体空态',
           pg.locator('.wm-team-intro a').get_attribute('href') == '/areas' and pg.locator('[data-testid=team-empty]').count() == 0
           and pg.locator('[data-testid=team-newdept-cta], [data-testid=team-newdept-open], [data-testid=team-newdept]').count() == 0)
-    check('待认领的团队：没有可用原部门时指去「领域」页，没有认领按钮', un.count() == 1 and '当前没有可用于认领的原部门' in un.inner_text()
-          and un.locator('[data-testid=team-claim-nodept] a').get_attribute('href') == '/areas' and pg.locator('[data-testid=team-claim]').count() == 0, un.all_inner_texts())
+    check('待认领的团队：还没有领域时指去「领域」页，没有认领按钮（部门随清退不再能选）', un.count() == 1 and '还没有领域可以认领' in un.inner_text()
+          and un.locator('[data-testid=team-claim-noarea] a').get_attribute('href') == '/areas' and pg.locator('[data-testid=team-claim]').count() == 0, un.all_inner_texts())
     check('待认领卡：节点没有名字就不写「来自」这一项，节点标识、团队和席位句柄都不出现', '来自' not in un.inner_text() and not any(x in pg.locator('body').inner_text() for x in [HOST, 'ops/', '/canvas/']), un.inner_text())
 
     check('待认领卡：名册没停推不写', un.locator('[data-testid=team-roster-stale]').count() == 0)
@@ -150,23 +153,20 @@ with sync_playwright() as p:
     pg.reload(); set_token(pg); pg.wait_for_selector('[data-testid=team-unclaimed] [data-testid=team-roster-stale]')  # 口令只在内存里，重载后再输一次
     check('待认领卡：名册停推（服务端说停了 3000 分钟）写「名册已 2 天没更新」', un.locator('[data-testid=team-roster-stale]').inner_text() == '名册已 2 天没更新', un.inner_text())
     state['teams']['unclaimed'] = [UNCLAIMED]
-    pg.reload(); set_token(pg); un.locator('[data-testid=team-claim-nodept]').wait_for()
+    pg.reload(); set_token(pg); un.locator('[data-testid=team-claim-noarea]').wait_for()
 
-    # 部门不再从页面建（换成领域了），旧部门接口也停写了（410）：测试直接写库造进实例（停写前就有的部门，旧部门照旧读、照旧显示），重读页面。
-    # 和别的测试同一个写法：调 scripts/lib/legacy-dept-seed.mjs 的 legacySeed().department
-    seed = "const [db, id, name, at] = process.argv.slice(1); const m = await import(at); m.legacySeed(db).department(id, name);"
-    lib = 'file://' + os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib', 'legacy-dept-seed.mjs')
-    subprocess.run([cfg['node'], '--disable-warning=ExperimentalWarning', '--input-type=module', '-e', seed, cfg['db'], 'synthetic-ops', '合成运营部', lib], check=True)
-    with urllib.request.urlopen(urllib.request.Request(M + '/api/departments', headers={'x-admin-token': TOK})) as r: real = json.load(r)
-    check('部门（写库造的）：实例里有了这个部门', [d['id'] for d in real['departments']] == ['synthetic-ops'], real)
+    # 有了一个在用的领域：出现认领表单，只有领域可选（没有部门的兼容认领），选领域前不能提交
+    areas_state['list'] = [{'id': 'synthetic-ops', 'name': '合成运营部', 'status': 'active'}]
     pg.reload(); set_token(pg); pg.wait_for_selector('[data-testid=team-claim]')
-    check('有旧部门后：出现兼容认领表单，选对象前不能提交', pg.locator('[data-testid=team-empty]').count() == 0 and pg.locator('[data-testid=team-claim]').is_disabled())
+    check('有领域后：出现认领表单，只有领域可选（没有部门的兼容认领），选领域前不能提交',
+          pg.locator('[data-testid=team-empty]').count() == 0 and pg.locator('[data-testid=team-claim]').is_disabled()
+          and pg.locator('[data-testid=team-claim-areas]').count() == 1 and pg.locator('[data-testid=team-claim-dept]').count() == 0)
 
-    # 认领：挂到部门、顺带指定负责人
-    pick(pg, 'team-claim-dept', '合成运营部')
-    check('选了部门才能认领', pg.locator('[data-testid=team-claim]').is_enabled())
+    # 认领：挂到领域、一并指定负责人（多选框选完按 Esc 收起下拉，免得盖住后面的控件）
+    pick(pg, 'team-claim-areas', '合成运营部'); pg.keyboard.press('Escape')
+    check('选了领域才能认领', pg.locator('[data-testid=team-claim]').is_enabled())
     check('系统管理员只能提议：按钮写「提议认领」，不写「认领」', pg.locator('[data-testid=team-claim]').inner_text().replace(' ', '') == '提议认领', pg.locator('[data-testid=team-claim]').inner_text())
-    pick(pg, 'team-claim-lead', '乙主管')
+    pick(pg, 'team-claim-leads', '乙主管'); pg.keyboard.press('Escape')
     def on_claim(r):
         posted.append(('claim', json.loads(r.request.post_data or '{}')))
         pend = {'id': 1, 'principal': None, 'department': 'synthetic-ops', 'confirm_by_text': CONFIRM_BY}
@@ -174,17 +174,16 @@ with sync_playwright() as p:
         fake(r, {'ok': True, 'proposed': True, 'proposal': {'id': 1, 'status': 'pending', 'confirm_by_text': CONFIRM_BY}}, 202)
     pg.unroute('**/api/teams/claim', on_write); pg.route('**/api/teams/claim', on_claim)
     pg.locator('[data-testid=team-claim]').click(); pg.wait_for_selector('[data-testid=team-notice]')
-    check('认领发对了请求：团队的节点和名字、部门', posted and posted[0] == ('claim', {'host': HOST, 'team': 'ops/canvas/合成运营', 'department': 'synthetic-ops'}), posted)
+    check('认领发对了请求：团队的节点和名字、领域（只选一个就是主领域）、一并指定的负责人；不再发部门', posted and posted[0] == ('claim', {'host': HOST, 'team': 'ops/canvas/合成运营', 'areas': [{'id': 'synthetic-ops', 'primary': True}], 'leads': ['user:yi']}), posted)
     notice = pg.locator('[data-testid=team-notice]').inner_text()
     nbg = pg.locator('[data-testid=team-notice]').evaluate('e => getComputedStyle(e).backgroundColor')
     check('「已提出，等谁确认」的提示是浅底（和身份服务那条一样轻），带关闭，不是深灰的整条', nbg == _rgb(DESIGN_COLORS['info-bg']) and pg.locator('[data-testid=team-notice] .ant-alert-close-icon').count() == 1, nbg)
     pg.wait_for_selector('[data-testid=team-claim-pending]')
     check('系统管理员认领只是提议：说「已提出，等管理层或接收部门的负责人确认」，不说认领成功', f'已提出，等{CONFIRM_BY}确认' in notice and '成功' not in notice, notice)
-    check('提议期间：卡上标「待确认」、写挂到哪个部门等谁确认，没有认领按钮；不进入已认领列表',
+    check('提议期间：卡上标「待确认」、写挂到哪个领域等谁确认，没有认领按钮；不进入已认领列表',
           pg.locator('[data-testid=team-claim-state]').inner_text().strip() == '待确认' and '合成运营部' in pg.locator('[data-testid=team-claim-pending]').inner_text()
           and pg.locator('[data-testid=team-claim]').count() == 0 and pg.locator('[data-testid=claimed-teams]').count() == 0, pg.locator('[data-testid=team-unclaimed]').inner_text())
-    check('认领只是提议时不接着指定负责人（团队还没挂上）', all(x[0] == 'claim' for x in posted), posted)
-    check('选了的负责人被跳过时，提示补一句「负责人等认领确认后再指定」', '负责人等认领确认后再指定' in notice, notice)
+    check('负责人随认领一起提，不另发指定负责人的请求', all(x[0] == 'claim' for x in posted), posted)
 
     # 管理层确认之后：应答中的团队移到已认领区域
     state['teams'] = {'can': CAN_ADMIN, 'departments': [{'id': 'synthetic-ops', 'name': '合成运营部', 'lead': {'principal': 'user:jia', 'display_name': '甲经理'}, 'teams': [claimed('合成运营部')]}], 'unclaimed': []}

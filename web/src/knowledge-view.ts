@@ -100,9 +100,9 @@ export const emptyKindText = (tab: KnowledgeTab): string => (tab === 'all' ? KNO
 /** 依据原文的出处链接：只认 http / https，别的不做成链接 */
 export const safeUrl = (u: unknown): string | null => (typeof u === 'string' && /^https?:\/\//i.test(u) ? u : null);
 
-/** 「项目 → 部门」对照（#729，GET/PUT /api/knowledge/project-depts，只有管理层和属主看得到、改得了）。
- *  经验库里有项目、没给范围的条目，按这张表当那个部门的部门级；对不上部门的只给管理层看。
- *  部门的标识只当下拉的值、在 PUT 里回传，不写在页面的字上；项目名照 ygl-trees 原样显示。 */
+/** 「项目 → 领域」对照（#729，GET/PUT /api/knowledge/project-depts，只有管理层和属主看得到、改得了；原来对的是部门，属主 2026-12-21 清退部门后改选领域）。
+ *  经验库里有项目、没给范围的条目，按这张表当那个领域的领域级；对不上领域的只给管理层看。
+ *  领域的标识只当下拉的值、在 PUT 里回传，不写在页面的字上；项目名照 ygl-trees 原样显示。 */
 export type SuggestedDepartment = { id: string; name: string; reason: string };
 export type ProjectDept = {
   project: string;
@@ -153,24 +153,25 @@ export function asProjectDepts(body: unknown): ProjectDepts {
   const departments = (Array.isArray(b.departments) ? b.departments : []).map(deptOf).filter((d): d is { id: string; name: string } => d !== null);
   return { projects, log, departments };
 }
-/** 这个项目现在归谁看：对到部门写部门名；对到的部门已经删了提示重设；没对写只给管理层 */
-export const NO_DEPT = '不对应部门（只给管理层看）';
+/** 这个项目现在归谁看：对到领域写领域名；对到的领域撤了、不在了提示重设；没对写只给管理层。
+ *  部门清退（属主 2026-12-21）后选的是领域，应答字段名沿用 department */
+export const NO_DEPT = '不对应领域（只给管理层看）';
 export function projectDeptText(p: Pick<ProjectDept, 'department' | 'department_missing'>): { text: string; warn: boolean } {
-  if (p.department_missing) return { text: '部门已不在，请重设', warn: true };
+  if (p.department_missing) return { text: '领域已撤或不在，请重设', warn: true };
   if (p.department) return { text: p.department.name, warn: false };
   return { text: NO_DEPT, warn: false };
 }
-/** 改动记录的一句：谁把哪个项目从哪个部门改到哪个部门。名字查不到时不露标识：人写「一位同事」，部门写「一个已删的部门」；没对部门写「不对应部门」 */
-const logDept = (id: string | null, name: string | null): string => (id === null ? '不对应部门' : name ? `「${name}」` : '一个已删的部门');
+/** 改动记录的一句：谁把哪个项目从哪个领域改到哪个领域。名字查不到时不露标识：人写「一位同事」，领域写「一个已不在的领域」；没对写「不对应领域」 */
+const logDept = (id: string | null, name: string | null): string => (id === null ? '不对应领域' : name ? `「${name}」` : '一个已不在的领域');
 export function projectDeptLogLine(l: ProjectDeptLog): string {
   return `${l.by_name ?? '一位同事'}把「${l.project}」从${logDept(l.old_department, l.old_department_name)}改成${logDept(l.new_department, l.new_department_name)}`;
 }
-/** 改没改成：401 请先登录；403 没有这个权限；404 选的部门已经不在了；400 别的不对；断网、别的稍后再试。不露代号 */
+/** 改没改成：401 请先登录；403 没有这个权限；404 选的领域撤了或不在了；400 别的不对；断网、别的稍后再试。不露代号 */
 export function projectDeptSaveError(status: number, body: unknown): string {
   const code = body && typeof body === 'object' ? (body as { error?: unknown }).error : undefined;
   if (status === 401) return '请先登录。';
   if (status === 403) return '只有管理层和属主能改这张表。';
-  if (status === 404 || code === 'department_missing') return '选的部门已经不在了，刷新一下再选。';
+  if (status === 404 || code === 'department_missing') return '选的领域撤了或不在了，刷新一下再选。';
   if (status === 400) return '这一项改不了，刷新一下再试。';
   if (status === 0) return '连不上服务器，没改成，稍后再试。';
   return '没改成，稍后再试。';
@@ -179,17 +180,17 @@ export function projectDeptSaveError(status: number, body: unknown): string {
 export function projectDeptsProblem(status: number): { text: string; retry: boolean } | null {
   if (status >= 200 && status < 300) return null;
   if (status === 401) return { text: '请先登录。', retry: false };
-  if (status === 403) return { text: '项目对应哪个部门决定谁能看哪些经验，只有管理层和属主能看、能改这张表。', retry: false };
+  if (status === 403) return { text: '项目对应哪个领域决定谁能看哪些经验，只有管理层和属主能看、能改这张表。', retry: false };
   if (status === 0) return { text: '连不上服务器，稍后再试。', retry: true };
   return { text: '读不到这张表，稍后再试。', retry: true };
 }
 
-// ---------- #1222 评审过程项目归并 + 建议部门 ----------
+// ---------- #1222 评审过程项目归并 + 建议领域（原「建议部门」） ----------
 
 const REVIEW_PROJECT_RE = /^review-[a-z0-9._-]+$/i;
 const DEPT_SUFFIX_RE = /(部门|部|中心|团队|小组|组)$/;
 const FRONTEND_DEPT_RULES: readonly { projectRe: RegExp; deptRe: RegExp; reason: string }[] = [
-  { projectRe: /^review-/i, deptRe: /研发|技术|开发|工程|产研|信息|dev|tech|eng|rd|it|qa|质量|品控/i, reason: '评审过程项目，建议归属研发或技术部门' },
+  { projectRe: /^review-/i, deptRe: /研发|技术|开发|工程|产研|信息|dev|tech|eng|rd|it|qa|质量|品控/i, reason: '评审过程项目，建议归属研发或技术领域' },
   { projectRe: /(^|[-_./])(qa|qc|test|quality|audit|check)([-_./]|$)/i, deptRe: /品控|质量|测试|质检|审核|qa|qc/i, reason: '按项目名称与性质建议' },
   { projectRe: /(^|[-_./])(ops|sre|deploy|patrol|monitor|infra)([-_./]|$)/i, deptRe: /运维|基础架构|技术|研发|ops|sre/i, reason: '按项目名称与性质建议' },
   { projectRe: /(^|[-_./])(buy|purchase|procure|supply|vendor|stock|warehouse)([-_./]|$)/i, deptRe: /采购|供应|仓储|物流|buy|purchase|supply/i, reason: '按项目名称与性质建议' },
@@ -205,7 +206,7 @@ export function isReviewProcessProject(project: string): boolean {
   return REVIEW_PROJECT_RE.test(project.trim());
 }
 
-/** 前端侧兜底建议部门（服务端未带 suggested_department 时使用；不露部门标识） */
+/** 前端侧兜底建议领域（服务端未带 suggested_department 时使用；不露标识） */
 export function suggestDepartmentForProject(
   project: string,
   departments: readonly { id: string; name: string }[],
@@ -224,7 +225,7 @@ export function suggestDepartmentForProject(
       tokens.has(idLower) ||
       idParts.some((p) => tokens.has(p))
     ) {
-      return { id: d.id, name: d.name, reason: '项目名与该部门名称相关' };
+      return { id: d.id, name: d.name, reason: '项目名与该领域名称相关' };
     }
   }
   for (const rule of FRONTEND_DEPT_RULES) {
@@ -233,12 +234,12 @@ export function suggestDepartmentForProject(
     if (hit) return { id: hit.id, name: hit.name, reason: rule.reason };
   }
   if (departments.length === 1) {
-    return { id: departments[0].id, name: departments[0].name, reason: '当前仅有一个可选部门' };
+    return { id: departments[0].id, name: departments[0].name, reason: '当前仅有一个可选领域' };
   }
   return null;
 }
 
-/** 取一个项目的有效建议部门：优先服务端建议（确认部门仍在），否则走前端规则 */
+/** 取一个项目的有效建议领域：优先服务端建议（确认领域仍在可选里），否则走前端规则 */
 export function effectiveSuggestion(
   p: ProjectDept,
   departments: readonly { id: string; name: string }[],
@@ -424,7 +425,7 @@ export function groupProjectDepts(
   return rows;
 }
 
-/** 汇总项目与未对应部门的数量，供页头通俗提示使用 */
+/** 汇总项目与未对应领域的数量，供页头通俗提示使用 */
 export function projectDeptsSummary(projects: readonly ProjectDept[]): {
   total: number;
   formalCount: number;

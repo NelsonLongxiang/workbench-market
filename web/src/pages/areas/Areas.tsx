@@ -1,18 +1,17 @@
 /** 领域（/areas，侧栏一级入口，照原型 #/domains；领域第 1 步只做列表）。
  *  原型：系统里只有两条边界，人和 AI 之间是任务，AI 和 AI 之间是领域；建、撤领域由属主定。
- *  这一页：领域列表（名字、标识、状态、负责人，含待放行的）；属主能「建一个领域」「指定负责人」「把部门迁成领域」。
+ *  这一页：领域列表（名字、标识、状态、负责人，含待放行的）；属主能「建一个领域」「指定负责人」。
+ *  「把部门迁成领域」随部门清退撤掉（属主 2026-12-21）。
  *  按钮照服务端给的 can 出（只有属主为真），页面不自己判角色。详情页（AI、在办、接入步骤、规范、授予）是第 4 步的事，这次不做。
  *  说法和整形在 web/src/areas-view.ts。 */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, App, Button, Card, Empty, Input, Result, Select, Skeleton, Space, Tag, Typography } from 'antd';
-import { ApartmentOutlined, PlusOutlined, SwapOutlined } from '@ant-design/icons';
+import { ApartmentOutlined, PlusOutlined } from '@ant-design/icons';
 import WmPage from '../../components/WmPage';
-import type { AreasMigrateParams } from '../../components/AreasMigrateDialog';
-import { useDialog } from '../../cordis-shell/ShellContext';
-import { approveAccessGrant, attentionChanged, createArea, draftAreaLead, getAccessPrincipals, getArea, getAreas, getAuthMe, migrateDepartmentsToAreas, submitAccessGrant } from '../../api';
+import { approveAccessGrant, attentionChanged, createArea, draftAreaLead, getAccessPrincipals, getArea, getAreas, getAuthMe, submitAccessGrant } from '../../api';
 import {
-  PENDING_LEAD_HINT, STATUS_TEXT, STATUS_TONE, actionError, areaFormProblem, areasOf, emptyText, leadCandidates, leadLine, leadStepText, leadsOf, migrateResult, pageKind,
+  PENDING_LEAD_HINT, STATUS_TEXT, STATUS_TONE, actionError, areaFormProblem, areasOf, emptyText, leadCandidates, leadLine, leadStepText, leadsOf, pageKind,
   type Area, type AreasCan, type Lead, type LeadStep,
 } from '../../areas-view';
 
@@ -64,7 +63,6 @@ function AreaCard({ a, leads, principals, principalsFailed, me, can, onChanged }
     </div>
     <div className="wm-areas-td wm-areas-tags" role="cell">
       <Tag color={STATUS_TONE[a.status]} data-testid="area-status">{STATUS_TEXT[a.status]}</Tag>
-      {a.fromDepartment && <Tag data-testid="area-from-dept">由部门迁来</Tag>}
     </div>
     <div className="wm-areas-td wm-areas-act" role="cell">
       {can.assignLead && a.status !== 'retired' && !open
@@ -126,11 +124,6 @@ export default function Areas() {
   const [principalsFailed, setPrincipalsFailed] = useState(false);
   const [me, setMe] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const { show: showMigrate, close: closeMigrate } = useDialog<AreasMigrateParams>('areas-migrate');
-  useEffect(() => () => closeMigrate(), [closeMigrate]);
-  useEffect(() => { if (!can.migrate) closeMigrate(); }, [can.migrate, closeMigrate]);
-  const [migrated, setMigrated] = useState<ReturnType<typeof migrateResult> | null>(null);
-  const [migrateErr, setMigrateErr] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const r = await getAreas();
@@ -151,15 +144,6 @@ export default function Areas() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  const migrate = async () => {
-    setMigrateErr(null);
-    const r = await migrateDepartmentsToAreas();
-    if (r.status !== 200) { setMigrateErr(actionError(r.status, r.body)); return; }
-    setMigrated(migrateResult(r.body));
-    attentionChanged();
-    void load();
-  };
-
   const intro = <Typography.Paragraph type="secondary" data-testid="areas-intro">
     系统里只有两条边界：人和 AI 之间是任务，AI 和 AI 之间是领域。一个领域是一类业务；每个领域至少有一位负责人，人按领域被授予。建、撤领域由属主定。
   </Typography.Paragraph>;
@@ -169,23 +153,14 @@ export default function Areas() {
   if (kind.kind === 'forbidden') return <WmPage>{intro}<div data-testid="areas-forbidden"><Result status="403" title={kind.text} /></div></WmPage>;
   if (kind.kind === 'error') return <WmPage>{intro}<Alert type="error" showIcon message={kind.text} action={<Button size="small" onClick={() => void load()}>再试一次</Button>} data-testid="areas-error" /></WmPage>;
 
-  const tools = (can.create || can.migrate) && <Space wrap data-testid="areas-tools">
-    {can.create && !creating && <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)} data-testid="area-new-open">建一个领域</Button>}
-    {can.migrate && <Button icon={<SwapOutlined />} data-testid="areas-migrate"
-      onClick={() => showMigrate({ onConfirm: migrate })}>把部门迁成领域</Button>}
+  const tools = can.create && <Space wrap data-testid="areas-tools">
+    {!creating && <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)} data-testid="area-new-open">建一个领域</Button>}
   </Space>;
 
   return <WmPage>
     {intro}
     <Space direction="vertical" size="middle" className="wm-w-full">
       {tools}
-      {migrated && <Alert type="success" showIcon closable onClose={() => setMigrated(null)} data-testid="areas-migrated"
-        message={migrated.summary}
-        description={<Space direction="vertical" size={2}>
-          {migrated.drafted > 0 && <Link to="/access" data-testid="areas-migrated-approve">去「谁能做什么」放行这 {migrated.drafted} 条 →</Link>}
-          {migrated.skipped.map((s, i) => <Typography.Text key={i} type="secondary" className="wm-caption">{s}</Typography.Text>)}
-        </Space>} />}
-      {migrateErr && <Alert type="warning" showIcon closable onClose={() => setMigrateErr(null)} message={`没迁成：${migrateErr}`} data-testid="areas-migrate-err" />}
       {creating && <NewArea areas={areas} onCancel={() => setCreating(false)} onDone={(name) => { setCreating(false); void message.success(`领域「${name}」建好了，接着给它指定一位负责人`); void load(); }} />}
       {areas.length === 0
         ? <Empty image={<ApartmentOutlined className="wm-areas-empty-icon" />} data-testid="areas-empty"

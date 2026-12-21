@@ -33,7 +33,7 @@ import type { DialogState, RegisteredDialog } from '../../cordis-shell/dialog-pl
 import { subscribeAdminToken } from '../../admin-token';
 import { busyText, sessionLoadedText } from '../../ai-staff-view';
 import {
-  actionProblem, approvedNotice, areasOf, assistantDoneText, assistantMarkLabel, assistantOps, assistantProblem, claimedAreaGroups, isAssistantMarkDisabled, isMyAssistant, needsMigration, ASSIGN_BY_TEXT, assignDoneText, assigneeOptions, assignOps, claimedTeams, leadPendingGrantText, reassignHintText, unassignConfirmText, pendingText, proposedText, claimButtonText, LEAD_SKIPPED_TEXT, proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, outcomeLabel, outcomeReasonText, assignedText, memberlessText, departmentsOf, emptyText, isAdminView, leadsOf, personName, memberLabel, nodeLabel, rosterStaleText, sourceProblem,
+  actionProblem, approvedNotice, areasOf, assistantDoneText, assistantMarkLabel, assistantOps, assistantProblem, claimedAreaGroups, isAssistantMarkDisabled, isMyAssistant, needsMigration, ASSIGN_BY_TEXT, assignDoneText, assigneeOptions, assignOps, claimedTeams, leadPendingGrantText, reassignHintText, unassignConfirmText, pendingText, proposedText, claimButtonText, proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, outcomeLabel, outcomeReasonText, assignedText, memberlessText, departmentsOf, emptyText, isAdminView, leadsOf, personName, memberLabel, nodeLabel, rosterStaleText, sourceProblem,
   teamCounts, teamStatusLabel, teamTitle, teamsOf,
 } from '../../team-view';
 import type { AreaOption, Department, KnownNames, Member, Proposal, SourceResult, Team as TeamT, TeamsCan, Tone } from '../../team-view';
@@ -361,11 +361,8 @@ function ClaimCard({ t, areas, depts, people, can, onDone, onNotice }: { t: Team
   const [selectedAreas, setSelectedAreas] = useState<string[]>([]);
   const [primaryArea, setPrimaryArea] = useState<string | undefined>();
   const [selectedLeads, setSelectedLeads] = useState<string[]>([]);
-  const [dept, setDept] = useState<string | undefined>();
-  const [lead, setLead] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const useAreas = areas.length > 0;
   const n = teamCounts(t);
   const stale = rosterStaleText(t, Date.now());
   const onAreasChange = (ids: string[]) => {
@@ -373,35 +370,18 @@ function ClaimCard({ t, areas, depts, people, can, onDone, onNotice }: { t: Team
     if (ids.length === 0) setPrimaryArea(undefined);
     else if (!primaryArea || !ids.includes(primaryArea)) setPrimaryArea(ids[0]);
   };
+  // 认领只挂领域（部门随清退不再能选，属主 2026-12-21；部门都已迁成同名领域）
   const submit = async () => {
-    if (useAreas) {
-      if (selectedAreas.length === 0) return;
-      const primary = primaryArea && selectedAreas.includes(primaryArea) ? primaryArea : selectedAreas[0];
-      setBusy(true); setErr(null);
-      const r = await claimTeam(t.host, t.team, {
-        areas: selectedAreas.map((id) => ({ id, primary: id === primary })),
-        leads: selectedLeads,
-      });
-      const p = actionProblem(r);
-      const claimProposed = p ? null : proposedText(r);
-      if (claimProposed) onNotice(`认领「${teamTitle(t)}」${claimProposed}。`);
-      setBusy(false);
-      if (p) setErr(p); else onDone();
-      return;
-    }
-    if (!dept) return;
+    if (selectedAreas.length === 0) return;
+    const primary = primaryArea && selectedAreas.includes(primaryArea) ? primaryArea : selectedAreas[0];
     setBusy(true); setErr(null);
-    const r = await claimTeam(t.host, t.team, dept);
-    let p = actionProblem(r);
+    const r = await claimTeam(t.host, t.team, {
+      areas: selectedAreas.map((id) => ({ id, primary: id === primary })),
+      leads: selectedLeads,
+    });
+    const p = actionProblem(r);
     const claimProposed = p ? null : proposedText(r);
-    // 认领只是提议时，团队还没挂上，负责人这一步做不了（等认领确认之后再指定）
-    if (claimProposed) onNotice(`认领「${teamTitle(t)}」${claimProposed}。${lead ? LEAD_SKIPPED_TEXT : ''}`);
-    else if (!p && lead) {
-      const lr = await addTeamLead(t.host, t.team, lead);
-      p = actionProblem(lr);
-      const leadProposed = p ? null : proposedText(lr);
-      if (leadProposed) onNotice(`「${teamTitle(t)}」已认领；负责人${leadProposed}。`);
-    }
+    if (claimProposed) onNotice(`认领「${teamTitle(t)}」${claimProposed}。`);
     setBusy(false);
     if (p) setErr(p); else onDone();
   };
@@ -419,8 +399,10 @@ function ClaimCard({ t, areas, depts, people, can, onDone, onNotice }: { t: Team
       </div>
       {stale && <div className="wm-team-stale" data-testid="team-roster-stale">{stale}</div>}
       {pending ? (
-        <div className="wm-team-pending" data-testid="team-claim-pending">挂到{areas.find((a) => a.id === pending.department)?.name ?? depts.find((d) => d.id === pending.department)?.name ?? pending.department ?? '部门'}：{pendingText(pending)}</div>
-      ) : !canClaim ? null : useAreas ? (
+        <div className="wm-team-pending" data-testid="team-claim-pending">挂到{areas.find((a) => a.id === pending.department)?.name ?? depts.find((d) => d.id === pending.department)?.name ?? pending.department ?? '领域'}：{pendingText(pending)}</div>
+      ) : !canClaim ? null : areas.length === 0 ? (
+        <div className="wm-team-none" data-testid="team-claim-noarea">还没有领域可以认领：先到<Link to="/areas">「领域」</Link>页建一个，再回来认领。</div>
+      ) : (
         <div className="wm-team-claim-form">
           <Select size="small" mode="multiple" placeholder="选择领域（可多选，一主多协作）" value={selectedAreas} onChange={onAreasChange} options={areas.map((a) => ({ value: a.id, label: a.name }))} showSearch optionFilterProp="label" data-testid="team-claim-areas" className="wm-team-select" />
           {selectedAreas.length > 1 && (
@@ -428,12 +410,6 @@ function ClaimCard({ t, areas, depts, people, can, onDone, onNotice }: { t: Team
           )}
           {canLead && <Select size="small" mode="multiple" allowClear placeholder="一并指定负责人（可多选、可不选）" value={selectedLeads} onChange={setSelectedLeads} options={people.map((p) => ({ value: p.id, label: p.name }))} showSearch optionFilterProp="label" data-testid="team-claim-leads" className="wm-team-select" />}
           <Button size="small" type="primary" disabled={selectedAreas.length === 0} loading={busy} onClick={submit} data-testid="team-claim" autoInsertSpace={false}>{claimText}</Button>
-        </div>
-      ) : depts.length === 0 ? <div className="wm-team-none" data-testid="team-claim-nodept">当前没有可用于认领的原部门。领域及负责人可在<Link to="/areas">「领域」</Link>页管理。</div> : (
-        <div className="wm-team-claim-form">
-          <Select size="small" placeholder="现有部门（兼容认领）" value={dept} onChange={setDept} options={depts.map((d) => ({ value: d.id, label: d.lead ? `${d.name}（负责人 ${personName(d.lead)}${d.lead.pending ? '，待属主放行权限' : ''}）` : d.name }))} data-testid="team-claim-dept" className="wm-team-select" />
-          {canLead && <Select size="small" allowClear placeholder={can && !can.add_lead ? '另外提议负责人（可不选）' : '另外指定负责人（可不选）'} value={lead} onChange={setLead} options={people.map((p) => ({ value: p.id, label: p.name }))} showSearch optionFilterProp="label" data-testid="team-claim-lead" className="wm-team-select" />}
-          <Button size="small" type="primary" disabled={!dept} loading={busy} onClick={submit} data-testid="team-claim" autoInsertSpace={false}>{claimText}</Button>
         </div>
       )}
       {err && <Alert className="wm-team-err" type="warning" showIcon message={err} />}

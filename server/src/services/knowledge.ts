@@ -18,6 +18,7 @@ import { execYgl, yglCliEntry, yglHome } from '../ygl-cli.ts';
 import { afterStartup } from '../startup-gate.ts';
 import { judge, scopedVerdict, type JudgedActor } from '../judgment.ts';
 import type { DepartmentService } from './department.ts';
+import type { AreaService } from './area.ts';
 
 export const Config = defineConfig((env) => {
   // 同步间隔（分钟）：缺省 10；0 = 不同步（经验库只显示已经同步过的）；别的值拒绝启动
@@ -86,7 +87,7 @@ export type SuggestedDepartment = { id: string; name: string; reason: string };
 
 const DEPT_SUFFIX_RE = /(部门|部|中心|团队|小组|组)$/;
 const KEYWORD_RULES: readonly { projectRe: RegExp; deptRe: RegExp; reason: string }[] = [
-  { projectRe: /^review-/i, deptRe: /研发|技术|开发|工程|产研|信息|dev|tech|eng|rd|it|qa|质量|品控/i, reason: '评审过程项目，建议归属研发或技术部门' },
+  { projectRe: /^review-/i, deptRe: /研发|技术|开发|工程|产研|信息|dev|tech|eng|rd|it|qa|质量|品控/i, reason: '评审过程项目，建议归属研发或技术领域' },
   { projectRe: /(^|[-_./])(qa|qc|test|quality|audit|check)([-_./]|$)/i, deptRe: /品控|质量|测试|质检|审核|qa|qc/i, reason: '按项目名称与性质建议' },
   { projectRe: /(^|[-_./])(ops|sre|deploy|patrol|monitor|infra)([-_./]|$)/i, deptRe: /运维|基础架构|技术|研发|ops|sre/i, reason: '按项目名称与性质建议' },
   { projectRe: /(^|[-_./])(buy|purchase|procure|supply|vendor|stock|warehouse)([-_./]|$)/i, deptRe: /采购|供应|仓储|物流|buy|purchase|supply/i, reason: '按项目名称与性质建议' },
@@ -115,7 +116,7 @@ export function suggestProjectDepartment(
   if (scopeCounts.size > 0) {
     const ranked = [...scopeCounts.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
     const top = byId.get(ranked[0][0])!;
-    return { id: top.id, name: top.name, reason: '项目下已有条目归属该部门' };
+    return { id: top.id, name: top.name, reason: '项目下已有条目归属该领域' };
   }
 
   // 2) 条目标题或标签里提到现有部门名称：取唯一最高分
@@ -134,7 +135,7 @@ export function suggestProjectDepartment(
       const ranked = [...mentions.entries()].sort((a, b) => b[1] - a[1]);
       if (ranked.length === 1 || ranked[0][1] > ranked[1][1]) {
         const top = byId.get(ranked[0][0])!;
-        return { id: top.id, name: top.name, reason: '项目条目内容提到该部门' };
+        return { id: top.id, name: top.name, reason: '项目条目内容提到该领域' };
       }
     }
   }
@@ -155,7 +156,7 @@ export function suggestProjectDepartment(
       (fnLower.length >= 2 && tokens.has(fnLower)) ||
       idParts.some((p) => tokens.has(p))
     ) {
-      return { id: d.id, name: d.name, reason: '项目名与该部门名称相关' };
+      return { id: d.id, name: d.name, reason: '项目名与该领域名称相关' };
     }
   }
 
@@ -168,7 +169,7 @@ export function suggestProjectDepartment(
 
   // 5) 公司仅有一个部门时直接建议该部门
   if (departments.length === 1) {
-    return { id: departments[0].id, name: departments[0].name, reason: '当前仅有一个可选部门' };
+    return { id: departments[0].id, name: departments[0].name, reason: '当前仅有一个可选领域' };
   }
   return null;
 }
@@ -346,14 +347,16 @@ export class KnowledgeService extends Service {
     return st.some((s) => s.last_error) ? 'degraded' : 'ok';
   }
 
-  /** 「项目 → 部门」对照（只含部门还在的）：判范围时用 */
+  /** 「项目 → 领域」对照（只含领域还在、没撤的）：判范围时用。列名沿用 department_id，存的是领域标识。
+   *  部门清退（属主 2026-12-21）后不再认部门表：部门都已迁成同名领域，没迁的老部门对上的项目回到只给管理层（收紧，不放宽） */
   private projectMap(): Map<string, string> {
-    const rows = db.prepare(`SELECT p.project, p.department_id FROM knowledge_project_depts p JOIN departments d ON d.id = p.department_id`).all() as { project: string; department_id: string }[];
+    const rows = db.prepare(`SELECT p.project, p.department_id FROM knowledge_project_depts p JOIN areas a ON a.id = p.department_id WHERE a.status <> 'retired'`).all() as { project: string; department_id: string }[];
     return new Map(rows.map((r) => [r.project, r.department_id]));
   }
 
   /**
-   * 对照表给管理层看：已经设了的（部门不在了的标 department_missing），加上条目里出现过、还没设的项目，再加最近 50 条改动。
+   * 对照表给管理层看：已经设了的（领域撤了、不在了的标 department_missing），加上条目里出现过、还没设的项目，再加最近 50 条改动。
+   * 能选的、记录里的名字都取领域（部门清退，属主 2026-12-21）；应答的字段名沿用 department*，页面上叫领域。
    * 项目名只在这里给（看的人是能改对照的人），条目的列表、详情里不给。
    */
   projectDepts(): {
@@ -361,7 +364,7 @@ export class KnowledgeService extends Service {
     log: { project: string; old_department: string | null; old_department_name: string | null; new_department: string | null; new_department_name: string | null; by_name: string | null; at: number }[];
     departments: { id: string; name: string }[];
   } {
-    const set = db.prepare(`SELECT p.project, p.department_id, p.updated_at, d.name AS dept_name FROM knowledge_project_depts p LEFT JOIN departments d ON d.id = p.department_id`).all() as { project: string; department_id: string; updated_at: number; dept_name: string | null }[];
+    const set = db.prepare(`SELECT p.project, p.department_id, p.updated_at, a.name AS dept_name FROM knowledge_project_depts p LEFT JOIN areas a ON a.id = p.department_id AND a.status <> 'retired'`).all() as { project: string; department_id: string; updated_at: number; dept_name: string | null }[];
     const counts = new Map((db.prepare(`SELECT project, COUNT(*) AS n FROM knowledge_items WHERE project != '' GROUP BY project`).all() as { project: string; n: number }[]).map((r) => [r.project, Number(r.n)]));
     const itemSignals = new Map<string, { scope: string; title: string; tags: string }[]>();
     for (const r of db.prepare(`SELECT project, scope, title, tags FROM knowledge_items WHERE project != ''`).all() as { project: string; scope: string; title: string; tags: string }[]) {
@@ -369,7 +372,8 @@ export class KnowledgeService extends Service {
       list.push({ scope: r.scope, title: r.title, tags: r.tags });
       itemSignals.set(r.project, list);
     }
-    const deptRows = db.prepare('SELECT id, name, function_code FROM departments ORDER BY id').all() as DeptRow[];
+    // 能选的：没撤的领域（等负责人的也能选：判定照认）。领域没有职能代号，建议只按名字和标识
+    const deptRows = (db.prepare(`SELECT id, name FROM areas WHERE status <> 'retired' ORDER BY id`).all() as { id: string; name: string }[]).map((a) => ({ id: a.id, name: a.name, function_code: '' })) as DeptRow[];
     const out = new Map<string, { project: string; department: { id: string; name: string } | null; department_missing: boolean; items: number; updated_at: number | null; suggested_department: SuggestedDepartment | null }>();
     for (const r of set) {
       const dept = r.dept_name === null ? null : { id: r.department_id, name: r.dept_name };
@@ -394,22 +398,22 @@ export class KnowledgeService extends Service {
         });
       }
     }
-    // 改动记录给名字（部门名、改的人的显示名；查不到给 null），不给主体标识
+    // 改动记录给名字（领域名、改的人的显示名；查不到给 null），不给主体标识
     const log = (db.prepare(`SELECT l.project, l.old_department, od.name AS old_department_name, l.new_department, nd.name AS new_department_name, p.display_name AS by_name, l.at
-      FROM knowledge_project_dept_log l LEFT JOIN departments od ON od.id = l.old_department LEFT JOIN departments nd ON nd.id = l.new_department LEFT JOIN principals p ON p.id = l.actor
+      FROM knowledge_project_dept_log l LEFT JOIN areas od ON od.id = l.old_department LEFT JOIN areas nd ON nd.id = l.new_department LEFT JOIN principals p ON p.id = l.actor
       ORDER BY l.id DESC LIMIT 50`).all() as { project: string; old_department: string | null; old_department_name: string | null; new_department: string | null; new_department_name: string | null; by_name: string | null; at: number }[])
       .map((r) => ({ ...r, old_department_name: r.old_department_name || null, new_department_name: r.new_department_name || null, by_name: r.by_name || null, at: Number(r.at) }));
-    // 能选的部门：全部现有部门（对照只要求部门在）
+    // 能选的领域：没撤的（对照只要求领域在、没撤）
     const departments = deptRows.map(({ id, name }) => ({ id, name }));
     return { projects: [...out.values()].sort((a, b) => (a.project < b.project ? -1 : a.project > b.project ? 1 : 0)), log, departments };
   }
 
-  /** 设或清一个项目对到的部门（department 为 null 是清掉）。部门要在；每次改都记一行（谁、从哪个到哪个） */
+  /** 设或清一个项目对到的领域（department 为 null 是清掉；参数名沿用）。领域要在、没撤；每次改都记一行（谁、从哪个到哪个） */
   setProjectDept(project: string, department: string | null, by: string, now: number): { ok: true; changed: boolean } | { ok: false; error: 'project_invalid' | 'department_invalid' | 'department_missing' } {
     if (!PROJECT_RE.test(project)) return { ok: false, error: 'project_invalid' };
     if (department !== null) {
       if (!/^[a-z][a-z0-9-]{0,47}$/.test(department)) return { ok: false, error: 'department_invalid' };
-      if (!db.prepare('SELECT 1 FROM departments WHERE id = ?').get(department)) return { ok: false, error: 'department_missing' };
+      if (!db.prepare(`SELECT 1 FROM areas WHERE id = ? AND status <> 'retired'`).get(department)) return { ok: false, error: 'department_missing' };
     }
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -630,10 +634,10 @@ function view(r: Row, scope: string): KnowledgeView {
   };
 }
 
-/** 范围给人看的说法：全公司、部门名（读不到写「一个部门」）、只给管理层。不露部门标识 */
+/** 范围给人看的说法：全公司、领域名（同一个标识的领域；没有再找旧部门名；都读不到写「一个领域」）、只给管理层。不露标识 */
 function scopeLabel(scope: string): string {
   if (scope === '*') return '全公司';
-  if (scope.startsWith('dept:')) return svc<DepartmentService>('departments').scopeName(scope) ?? '一个部门';
+  if (scope.startsWith('dept:')) return svc<AreaService>('areas').get(scope.slice(5))?.name ?? svc<DepartmentService>('departments').scopeName(scope) ?? '一个领域';
   return '只给管理层';
 }
 

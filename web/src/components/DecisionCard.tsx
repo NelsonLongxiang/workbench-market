@@ -139,7 +139,7 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
   const rememberHere = canRemember && choices.length > 0 && (answerRoute(admin, item) !== 'via' || viaTakesRemember(via));
   const rememberOn = rememberHere && remOn;
   /** 勾了记成经验、但还不能交（以后怎么办没填、超长、谁能看还在问）：答法按钮置灰，旁边说为什么 */
-  const remBlock = rememberOn ? (remDefaults ? rememberProblem(lesson, cue) : '正在看这件事归哪个部门……') : null;
+  const remBlock = rememberOn ? (remDefaults ? rememberProblem(lesson, cue) : '正在看这件事归哪个领域……') : null;
   const send = async (answer: string, input: Record<string, unknown>) => {
     if (busyRef.current) return;
     busyRef.current = true;

@@ -1,7 +1,7 @@
 """「把这次的取舍记成经验」（经验库第 2 步，#745）浏览器回归；由 scripts/sider-menu-browser.mjs 起合成实例后调用，参数为配置 JSON 路径。
 接口用 page.route 截成合成的应答（身份的 can、「关注」、缺省档、答复、「我处理过的」、补记），记下页面发了什么：
   一、能不能记：can.remember_knowledge 为假的人卡片上没有勾选，也没有「我处理过的」；
-  二、答复卡：勾选默认收着；勾上展开三项，谁能看缺省按服务端推的那一档（推不出部门落在只给管理层，本部门置灰），全公司从不当缺省；
+  二、答复卡：勾选默认收着；勾上展开三项，谁能看缺省按服务端推的那一档（推不出落在只给管理层，本领域置灰），全公司从不当缺省；
       以后怎么办没填，答法按钮置灰；交的时候 remember 跟着答复一起发，没改档不传 visibility，改了才传；
       记上了 / 稍后重试 / 被拒各一句，被拒时答复照常算办完；remember 不合格（400 remember_invalid）说没办成；
   三、驾驶舱右栏窄：展开三项以后答法按钮还在一屏里；
@@ -134,7 +134,7 @@ with sync_playwright() as p:
     c1.locator('[data-testid=remember-visibility]').wait_for()
     radios = c1.locator('[data-testid=remember-visibility] .ant-radio-wrapper')
     labels = radios.all_inner_texts(); checked = c1.locator('[data-testid=remember-visibility] .ant-radio-wrapper-checked').inner_text()
-    check('勾上展开三项；谁能看三个选项从窄到宽（只给管理层 / 本部门 / 全公司），本部门写部门名；缺省选中服务端推的「本部门（采购部）」，不是全公司', labels == ['只给管理层', '本部门（采购部）', '全公司'] and checked == '本部门（采购部）' and c1.locator('[data-testid=remember-lesson]').count() == 1 and c1.locator('[data-testid=remember-cue]').count() == 1, (labels, checked))
+    check('勾上展开三项；谁能看三个选项从窄到宽（只给管理层 / 本领域 / 全公司），本领域写名字；缺省选中服务端推的「本领域（采购部）」，不是全公司（部门清退后叫领域）', labels == ['只给管理层', '本领域（采购部）', '全公司'] and checked == '本领域（采购部）' and c1.locator('[data-testid=remember-lesson]').count() == 1 and c1.locator('[data-testid=remember-cue]').count() == 1, (labels, checked))
     if SHOT: c1.locator('[data-testid=remember-lesson]').fill('合成：只读工具直接批，写的工具先问清用途'); pg.wait_for_timeout(300); pg.screenshot(path=SHOT.replace('.png', '-答复卡.png')); c1.locator('[data-testid=remember-lesson]').fill('')
     approve = c1.get_by_role('button', name=re.compile('批\\s*准'))
     check('以后怎么办没填：答法按钮置灰，旁边说要先填', approve.is_disabled() and '先填' in c1.locator('[data-testid=decision-remember-block]').inner_text())
@@ -142,14 +142,14 @@ with sync_playwright() as p:
     check('填了以后答法按钮能点', approve.is_enabled())
     press(pg, approve)
     pg.wait_for_function("() => document.querySelector('.ant-message')?.textContent.includes('记成了经验')")
-    check('一次办完：答复带着 remember 一起发，谁能看总是带上页面选中的那一档（这里是本部门）', sent[-1].get('source_id') == '9101' and sent[-1].get('remember') == {'lesson': '合成：只读工具直接批，写的工具先问清用途', 'visibility': 'department'}, sent[-1:])
+    check('一次办完：答复带着 remember 一起发，谁能看总是带上页面选中的那一档（这里是本领域，取值仍是 department）', sent[-1].get('source_id') == '9101' and sent[-1].get('remember') == {'lesson': '合成：只读工具直接批，写的工具先问清用途', 'visibility': 'department'}, sent[-1:])
     check('记上了：提示「办好了，也记成了经验（采购部）」', pg.locator('.ant-message', has_text='办好了，也记成了经验（采购部）').count() >= 1)
 
     c2 = card(pg, '9102')
     c2.locator('[data-testid=decision-remember-toggle]').click(); c2.locator('[data-testid=remember-visibility]').wait_for()
-    dept = c2.locator('[data-testid=remember-visibility] .ant-radio-wrapper', has_text='本部门').first
+    dept = c2.locator('[data-testid=remember-visibility] .ant-radio-wrapper', has_text='本领域').first
     checked = c2.locator('[data-testid=remember-visibility] .ant-radio-wrapper-checked').inner_text()
-    check('推不出部门：缺省落在「只给管理层」，不是全公司；本部门置灰', checked == '只给管理层' and 'ant-radio-wrapper-disabled' in (dept.get_attribute('class') or ''), checked)
+    check('推不出领域：缺省落在「只给管理层」，不是全公司；本领域置灰', checked == '只给管理层' and 'ant-radio-wrapper-disabled' in (dept.get_attribute('class') or ''), checked)
     c2.locator('[data-testid=remember-visibility] .ant-radio-wrapper', has_text='全公司').click()
     c2.locator('[data-testid=remember-lesson]').fill('合成：写的工具一律先问用途'); c2.locator('[data-testid=remember-cue]').fill('合成会话要写表')
     state['answer_remember'] = {'status': 'refused', 'error': 'remember_denied', 'message': '你没有对经验库拍板的授予'}
@@ -171,7 +171,7 @@ with sync_playwright() as p:
     state['answer_status'] = 200
     ctx.close()
 
-    # 缺省档读不到（#766 验收退回）：部门没名字、缺省档接口 500——页面显示只给管理层，交出去的也必须是 restricted，不能让服务端按它自己的缺省记成本部门
+    # 缺省档读不到（#766 验收退回）：部门没名字、缺省档接口 500——页面显示只给管理层，交出去的也必须是 restricted，不能让服务端按它自己的缺省记成本领域
     state['extra'] = True
     ctx = b.new_context(viewport={'width': 1440, 'height': 900}); setup(ctx)
     pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention?view=cards'); pg.wait_for_selector('[data-testid=decision-remember]')
@@ -242,12 +242,12 @@ with sync_playwright() as p:
     check('「我处理过的」不露来源代号和编号', not any(x in text for x in ('work-items', 'mcp-access', 'wi-syn-1', '9001')), text[:120])
     rows.nth(0).locator('[data-testid=recent-remember]').click(); rows.nth(0).locator('[data-testid=remember-fields]').wait_for()
     checked = rows.nth(0).locator('[data-testid=remember-visibility] .ant-radio-wrapper-checked').inner_text()
-    check('补记展开同样三项，缺省按这一条带的那一档（本部门（采购部））；没填不能交', checked == '本部门（采购部）' and rows.nth(0).locator('[data-testid=recent-submit]').is_disabled(), checked)
+    check('补记展开同样三项，缺省按这一条带的那一档（本领域（采购部））；没填不能交', checked == '本领域（采购部）' and rows.nth(0).locator('[data-testid=recent-submit]').is_disabled(), checked)
     rows.nth(0).locator('[data-testid=remember-lesson]').fill('合成：比价表先看交期再看价')
     if SHOT: pg.locator('[data-testid=recent-answers]').scroll_into_view_if_needed(); pg.wait_for_timeout(300); pg.screenshot(path=SHOT.replace('.png', '-我处理过的.png'))
     rows.nth(0).locator('[data-testid=recent-submit]').click()
     rows.nth(0).locator('[data-testid=recent-remembered]').wait_for()
-    check('补记放行这一条（#767 起「我处理过的」里会正当出现）：POST /api/knowledge/remember 带对的条目，谁能看带上选中的那一档（本部门）；这一行变成「已记成经验」', later[-1:] == [{'source': 'work-items', 'source_id': 'wi-syn-1', 'lesson': '合成：比价表先看交期再看价', 'visibility': 'department'}] and rows.nth(0).locator('[data-testid=recent-remembered]').inner_text() == '已记成经验', later)
+    check('补记放行这一条（#767 起「我处理过的」里会正当出现）：POST /api/knowledge/remember 带对的条目，谁能看带上选中的那一档（本领域）；这一行变成「已记成经验」', later[-1:] == [{'source': 'work-items', 'source_id': 'wi-syn-1', 'lesson': '合成：比价表先看交期再看价', 'visibility': 'department'}] and rows.nth(0).locator('[data-testid=recent-remembered]').inner_text() == '已记成经验', later)
     for i, what in ((2, '部门没名字'), (3, '缺省档没给')):
         row = pg.locator('[data-testid=recent-row]').nth(i)
         row.locator('[data-testid=recent-remember]').click(); row.locator('[data-testid=remember-fields]').wait_for()

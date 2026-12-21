@@ -40,13 +40,13 @@ const PD = asProjectDepts({ projects: [
 ], log: [{ project: 'proj-a', old_department: null, old_department_name: null, new_department: 'dept-buy', new_department_name: '采购部', by_name: '合成管理层', at: 1763000000000 }, { project: 'x' }],
   departments: [{ id: 'dept-buy', name: '采购部' }, { id: 7, name: 'bad' }] });
 ok('对照整形：形状不对的行丢掉；条数不是数当 0；部门清单只留形状对的', PD.projects.map((p) => p.project).join() === 'proj-a,proj-b,proj-c' && PD.projects[2].items === 0 && PD.log.length === 1 && PD.departments.length === 1 && asProjectDepts(null).projects.length === 0);
-ok('这个项目归谁看：部门名；部门已不在提示重设；没对写只给管理层', projectDeptText(PD.projects[0]).text === '采购部' && projectDeptText(PD.projects[1]).warn && projectDeptText(PD.projects[1]).text.includes('请重设') && projectDeptText(PD.projects[2]).text === NO_DEPT);
+ok('这个项目归谁看：领域名；领域撤了或不在提示重设；没对写只给管理层（部门清退后选的是领域）', projectDeptText(PD.projects[0]).text === '采购部' && projectDeptText(PD.projects[1]).warn && projectDeptText(PD.projects[1]).text.includes('请重设') && projectDeptText(PD.projects[2]).text === NO_DEPT);
 const line = (o) => projectDeptLogLine({ project: 'proj-a', old_department: null, old_department_name: null, new_department: null, new_department_name: null, by_name: null, at: 1, ...o });
-ok('改动记录：写名字，不露部门标识和人的标识；人查不到写「一位同事」，部门删了写「一个已删的部门」，没对写「不对应部门」',
-  line({ new_department: 'dept-buy', new_department_name: '采购部', by_name: '合成管理层' }) === '合成管理层把「proj-a」从不对应部门改成「采购部」'
-  && line({ old_department: 'dept-gone', new_department: null }) === '一位同事把「proj-a」从一个已删的部门改成不对应部门'
+ok('改动记录：写名字，不露领域标识和人的标识；人查不到写「一位同事」，领域不在了写「一个已不在的领域」，没对写「不对应领域」',
+  line({ new_department: 'dept-buy', new_department_name: '采购部', by_name: '合成管理层' }) === '合成管理层把「proj-a」从不对应领域改成「采购部」'
+  && line({ old_department: 'dept-gone', new_department: null }) === '一位同事把「proj-a」从一个已不在的领域改成不对应领域'
   && !line({ old_department: 'dept-gone', new_department: 'dept-x' }).includes('dept-'));
-ok('没改成的说法：401、403、部门不在了、别的；不露代号', projectDeptSaveError(401, null) === '请先登录。' && projectDeptSaveError(403, null).includes('管理层和属主') && projectDeptSaveError(404, { error: 'department_missing' }).includes('部门已经不在') && projectDeptSaveError(400, { error: 'project_invalid' }).includes('改不了') && projectDeptSaveError(0, null).includes('连不上') && ![401, 403, 404, 400, 0, 500].some((x) => /project_|department_|body_/.test(projectDeptSaveError(x, { error: 'department_missing' }))));
+ok('没改成的说法：401、403、领域撤了或不在了、别的；不露代号', projectDeptSaveError(401, null) === '请先登录。' && projectDeptSaveError(403, null).includes('管理层和属主') && projectDeptSaveError(404, { error: 'department_missing' }).includes('领域撤了或不在了') && projectDeptSaveError(400, { error: 'project_invalid' }).includes('改不了') && projectDeptSaveError(0, null).includes('连不上') && ![401, 403, 404, 400, 0, 500].some((x) => /project_|department_|body_/.test(projectDeptSaveError(x, { error: 'department_missing' }))));
 ok('读不到这张表：403 说只有管理层和属主能看、不给再试；别的给再试', projectDeptsProblem(403).text.includes('只有管理层和属主') && !projectDeptsProblem(403).retry && projectDeptsProblem(500).retry && projectDeptsProblem(200) === null);
 ok('经验条目的拍板人（#745）：有名字留着（去空格），没有、空串、不是文字都是 null', asItem({ key: 'k', title: 't', decided_by_name: ' 合成管理层 ' }).decided_by_name === '合成管理层' && asItem({ key: 'k', title: 't', decided_by_name: null }).decided_by_name === null && asItem({ key: 'k', title: 't', decided_by_name: '  ' }).decided_by_name === null && asItem({ key: 'k', title: 't', decided_by_name: 3 }).decided_by_name === null && asItem({ key: 'k', title: 't' }).decided_by_name === null);
 
