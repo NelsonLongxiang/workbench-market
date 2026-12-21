@@ -2,7 +2,8 @@
 /** 身份服务连不上（#639 的 502 identity_unavailable）的纯函数和状态单测：web/src/identity-status.ts、home-view.ts 的总结句。
  *  认法只有「502 且 error 正好是 identity_unavailable」；401 不算；退避重试；连上之后清状态并让页面重读。全是合成值。 */
 import { IDENTITY_UNAVAILABLE, createIdentityWatch, isApiUrl, isIdentityUnavailable, isJsonType, retryDelay } from '../web/src/identity-status.ts';
-import { DECIDE_DOWN, DECIDE_DOWN_SHORT, LINES_DOWN, downLine } from '../web/src/home-view.ts';
+import * as homeView from '../web/src/home-view.ts';
+const { DECIDE_DOWN, DECIDE_DOWN_SHORT } = homeView;
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -56,9 +57,8 @@ const DOWN = { status: 502, body: { error: IDENTITY_UNAVAILABLE } };
   w.retryNow();
   ok('没连不上时「现在重试」什么都不做', !w.down());
 }
-ok('全景总结句：连不上时只说取不到（原因由横幅说），不说「没有要你拍板的」；表读到了照样说几条线在走', downLine(null) === '等你拍板的事暂时取不到。' && !DECIDE_DOWN.includes('没有') && !DECIDE_DOWN_SHORT.includes('身份服务')
-  && downLine([{ terminal: false }, { terminal: true }, { terminal: false }]) === '公司现在有 2 条线在走，等你拍板的事暂时取不到。');
-ok('全景表也取不到时有自己的说法，不是「这里会显示…」那个空态', LINES_DOWN.includes('暂时取不到') && !LINES_DOWN.includes('这里会显示'));
+ok('全景总结句：连不上时只说取不到（原因由横幅说），不说「没有要你拍板的」', DECIDE_DOWN_SHORT === '等你拍板的事暂时取不到。' && !DECIDE_DOWN.includes('没有') && !DECIDE_DOWN_SHORT.includes('身份服务'));
+ok('生命周期全景清退（属主 2026-12-21）后首页不再有「在走的线」：几条线在走的说法和线路取不到的说法都不在了', !('downLine' in homeView) && !('LINES_DOWN' in homeView) && !('summaryLine' in homeView));
 
 console.log(`\nidentity-status-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

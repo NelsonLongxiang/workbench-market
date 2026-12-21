@@ -1,7 +1,7 @@
 import { sessionGeneration, subscribeSession } from './session-watch';
 import React from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { retiredRedirect } from './page-paths';
+import { retiredExtensionPath, retiredRedirect } from './page-paths';
 import type { BuiltInRoutePluginId } from './cordis-shell/route-manifest';
 import { ShellHostProvider, useShellExtensionShown, useShellLayout, useShellRoutes } from './cordis-shell/ShellContext';
 import { shellSeed } from './cordis-shell/boot-browser';
@@ -42,7 +42,6 @@ import NotYet, { NOT_YET } from './pages/NotYet';
 import Team from './pages/team/Team';
 import Areas from './pages/areas/Areas';
 import Home from './pages/Home';
-import LifecycleOverview from './pages/LifecycleOverview';
 
 import WorkItems from './pages/WorkItems';
 import ViewerChip from './components/ViewerChip';
@@ -50,7 +49,6 @@ import LoginChip from './components/LoginChip';
 import PasswordChip from './components/PasswordChip';
 // import.meta.hot 只在 vite dev 时有；正式构建里它是 undefined，这一行连同演示页整个被摇掉
 const extensionRoutes = WEB_EXTENSIONS.flatMap((extension) => (extension.routes ?? []).map((route) => ({ ...route, extensionName: extension.name, key: extension.name + ':' + route.path })));
-const lifecycleExtension = extensionRoutes.find((route) => route.path.replace(/^\/+|\/+$/g, '') === 'lifecycle');
 // 扩展路由在这里登记进首屏宿主。启动模块不能自己去取扩展清单：扩展经 @wm/host 引回导航，导航又引扩展清单，启动模块一取就绕成圈、白屏
 shellSeed.addExtensionRoutes(extensionRoutes.map(({ extensionName, path }) => ({ extensionName, path })));
 for (const { extensionName, path, reason } of shellSeed.rejectedExtensionRoutes) {
@@ -151,7 +149,6 @@ const BUILT_IN_ROUTE_ELEMENTS: Readonly<Record<RenderableBuiltInPluginId, () => 
   'wm.page.attention': () => <Attention />,
   'wm.page.work-items': () => <WorkItems />,
   'wm.page.work-item-detail': () => <WorkItem />,
-  'wm.page.lifecycle': () => <LifecycleOverview extension={lifecycleExtension?.element} />,
   'wm.page.mcp-gateways': () => <McpGateways />,
   'wm.page.bench-mcp': () => <BenchMcp />,
   'wm.page.bench-datasets': () => <BenchDatasets />,
@@ -188,7 +185,7 @@ function MarketRoutes({ frameless }: { frameless: boolean }) {
       {SHELL_ROUTES_BEFORE_EXT.map((entry) => (
         <Route key={entry.id} path={entry.path} element={BUILT_IN_ROUTE_ELEMENTS[entry.id as RenderableBuiltInPluginId]()} />
       ))}
-      {extensionRoutes.filter((route) => route !== lifecycleExtension && extensionShown(route.extensionName, route.path)).map((route) => (
+      {extensionRoutes.filter((route) => !retiredExtensionPath(route.path) && extensionShown(route.extensionName, route.path)).map((route) => (
         <Route key={route.key} path={route.path} element={route.element} />
       ))}
       {SHELL_ROUTES_AFTER_EXT.filter((entry) => !entry.devOnly || BenchBlocksDemo !== null).map((entry) => (

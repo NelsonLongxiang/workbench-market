@@ -3,7 +3,7 @@
  *  卡片上只把站内真有的页面做成链接，别的一律不显示，免得点出一个空白页或一段 JSON。 */
 
 /** App.tsx 里路由的首段（「/」本身另算）。加删页面时跟着改，单测会对 */
-export const PAGE_SEGMENTS: readonly string[] = ['accept-handoff', 'access', 'areas', 'attention', 'bench-datasets', 'bench-mcp', 'cockpit', 'dev', 'knowledge', 'lifecycle', 'market', 'mcp-gateways', 'settings', 'sops', 'team', 'types', 'use', 'vault', 'work-items'];
+export const PAGE_SEGMENTS: readonly string[] = ['accept-handoff', 'access', 'areas', 'attention', 'bench-datasets', 'bench-mcp', 'cockpit', 'dev', 'knowledge', 'market', 'mcp-gateways', 'settings', 'sops', 'team', 'types', 'use', 'vault', 'work-items'];
 
 /** 是站内页面就原样返回，不是就返回 null：要以单个「/」开头、不是 /api/、首段在路由表里（「/」本身也算） */
 export function pageLink(link: unknown): string | null {
@@ -33,7 +33,12 @@ export function fallbackPlace(source: string): { link: string; text: string } {
 export const RETIRED_REDIRECTS: Readonly<Record<string, string>> = {
   skills: '/market?k=技能', // 2026-11-14 上一版的「技能市场」总表删了（属主：demo，没有用于生产）；技能在市场的「技能」分类里，一个技能一页
   'owner-pending': '/', // #1094 待属主看板退役：待答复的事已汇进全景的「等你拍板」，旧链接跳回全景
+  lifecycle: '/', // 生命周期全景清退（属主 12-21：生产上没有在走的产品、数据源都已过期）：旧链接跳回全景
 };
+/** 已清退、扩展也不再挂的页面（键是首段）：部署的私有扩展还带着这些路径的路由或菜单时一律不挂、不进侧栏，旧链接照上表跳走。
+ *  生命周期全景属主 2026-12-21 清退：页面与数据来自私有扩展，扩展从部署里撤掉之前也不再出现 */
+export const RETIRED_EXTENSION_PATHS: ReadonlySet<string> = new Set(['lifecycle']);
+export const retiredExtensionPath = (path: string): boolean => RETIRED_EXTENSION_PATHS.has(String(path ?? '').trim().replace(/^\/+/, '').split(/[/?#]/)[0]);
 /** 一个地址是不是删掉的页面：是就给新去处，不是给 null */
 export function retiredRedirect(pathname: string): string | null {
   const seg = pathname.replace(/^\/+/, '').split(/[/?#]/)[0];

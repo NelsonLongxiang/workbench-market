@@ -105,7 +105,7 @@ export default function Attention() {
     <div className="wm-home">
       {inviteId && <ReportReviewInvitation key={inviteId} id={inviteId} />}
       <Typography.Paragraph type="secondary" className="wm-home-sum" data-testid="attention-summary">
-        {items === null ? '正在读……' : failed ? (state === 'signed-out' || status === 401 ? '请先登录。' : state === 'down' ? DECIDE_DOWN : decideFailed(lastAttentionOkAt())) : sourceWarnings.length > 0 && items.length === 0 ? PARTIAL_ATTENTION_EMPTY : decideLine(all.now.length, allElsewhere.active.length, false, all.proxy.length, stuckTotal(stuckCount, all.stuck.length), allElsewhere.stale.length)}
+        {items === null ? '正在读……' : failed ? (state === 'signed-out' || status === 401 ? '请先登录。' : state === 'down' ? DECIDE_DOWN : decideFailed(lastAttentionOkAt())) : sourceWarnings.length > 0 && items.length === 0 ? PARTIAL_ATTENTION_EMPTY : decideLine(all.now.length, allElsewhere.active.length, all.proxy.length, stuckTotal(stuckCount, all.stuck.length), allElsewhere.stale.length)}
       </Typography.Paragraph>
       {items !== null && state === 'failed' && <Button size="small" onClick={() => attentionChanged()} data-testid="attention-retry">重试</Button>}
       {sourceWarnings.length > 0 && <Typography.Paragraph role="status" type="warning" data-testid="attention-attention-degraded">{sourceWarnings.join('，')}。</Typography.Paragraph>}

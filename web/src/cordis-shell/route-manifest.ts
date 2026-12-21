@@ -30,7 +30,6 @@ export type BuiltInRoutePluginId =
   | 'wm.page.attention'
   | 'wm.page.work-items'
   | 'wm.page.work-item-detail'
-  | 'wm.page.lifecycle'
   | 'wm.page.mcp-gateways'
   | 'wm.page.bench-mcp'
   | 'wm.page.bench-datasets'
@@ -89,7 +88,6 @@ export const BUILT_IN_ROUTE_MANIFEST: readonly BuiltInRouteContribution[] = Obje
   Object.freeze({ pluginId: 'wm.page.attention', path: '/attention', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.work-items', path: '/work-items', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.work-item-detail', path: '/work-items/:id', layout: 'shell' }),
-  Object.freeze({ pluginId: 'wm.page.lifecycle', path: '/lifecycle', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.mcp-gateways', path: '/mcp-gateways', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.bench-mcp', path: '/bench-mcp/:bench', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.bench-datasets', path: '/bench-datasets/:bench', layout: 'shell' }),
@@ -105,7 +103,7 @@ export const DYNAMIC_ROUTE_SOURCES: readonly DynamicRouteSource[] = Object.freez
   Object.freeze({
     expr: 'route.path',
     source: 'WEB_EXTENSIONS',
-    note: 'WEB_EXTENSIONS 构建期注入的扩展路由（lifecycle 特例由内置页承载）',
+    note: 'WEB_EXTENSIONS 构建期注入的扩展路由（已清退的页面扩展带着也不挂，见 page-paths 的 retiredExtensionPath）',
   }),
 ]);
 

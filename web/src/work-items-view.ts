@@ -82,12 +82,12 @@ export function groupCount(counts: Record<string, number>, key: string): number 
   return g ? g.states.reduce((n, s) => n + (Number(counts[s]) || 0), 0) : 0;
 }
 
-/** 对象（哪条线）、阶段的显示名：从生命周期读接口取（和全景同一处）。代号不露给人：
+/** 对象（哪条线）、阶段的显示名。原来从生命周期读接口取，生命周期全景清退（属主 2026-12-21）后不再取。代号不露给人：
  *  线没有名字写「未命名的线」；阶段查不到名字就不写这一格 */
 // 线和阶段的名字只在 names.ts 一处；列表页一直叫 objectName / phaseName，这里转一下名字
-import { NO_NAMES, UNNAMED_LINE, lifecycleNames, lineName as objectName, stageName as phaseName, type Names } from './names.ts';
+import { NO_NAMES, UNNAMED_LINE, lineName as objectName, stageName as phaseName, type Names } from './names.ts';
 import { isTestOrDemo } from './market-view.ts';
-export { NO_NAMES, UNNAMED_LINE, lifecycleNames, objectName, phaseName, type Names };
+export { NO_NAMES, UNNAMED_LINE, objectName, phaseName, type Names };
 
 /** 最后一条进展怎么写成一句人话。节点给的原文像「completed：工单「…」已结束（completed）：【…结果回执】正文…」：
  *  开头的结局代号换成中文（做完了、没办成……），去掉节点自带的套话和代号，只留正文的头一句；清不出正文就只写结局。 */

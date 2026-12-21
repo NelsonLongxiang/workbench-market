@@ -15,9 +15,6 @@ def serve(route):
     """静态资产和页面文档换成带夹具的那份产物；接口照常走服务端。"""
     request = route.request
     path = urlsplit(request.url).path
-    # 全景页要读到数据才嵌扩展内容：这一个读给合成的空结果
-    if path == '/api/lifecycle/board':
-        return route.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': True, 'data': {'summary': {'products': 0, 'sources_stale': 0, 'by_stage': {}}, 'products': [], 'sources': []}}))
     if path.startswith('/api/'): return route.continue_()
     file = os.path.realpath(os.path.join(DIST, path.lstrip('/')))
     if not (file.startswith(DIST + os.sep) and os.path.isfile(file)):
@@ -61,12 +58,16 @@ with sync_playwright() as p:
     landed = visit('/fixture-board/7')
     check('带参数的扩展页（相对写法）深链可开', landed == '/fixture-board/7' and count('item') == 1 and not errors, (landed, count('item'), errors[:3]))
     landed = visit('/settings')
-    check('排在全景页之后的内置页与扩展同名：扩展页生效', landed == '/settings' and count('settings') == 1 and side() == 1 and not errors, (landed, count('settings'), errors[:3]))
+    check('排在插入点（事项详情页）之后的内置页与扩展同名：扩展页生效', landed == '/settings' and count('settings') == 1 and side() == 1 and not errors, (landed, count('settings'), errors[:3]))
     landed = visit('/team')
-    check('排在全景页之前的内置页与扩展同名：内置页生效', landed == '/team' and count('team') == 0 and side() == 1 and not errors, (landed, count('team'), errors[:3]))
+    check('排在插入点（事项详情页）之前的内置页与扩展同名：内置页生效', landed == '/team' and count('team') == 0 and side() == 1 and not errors, (landed, count('team'), errors[:3]))
     landed = visit('/lifecycle')
-    pg.wait_for_selector('[data-testid=wm-fixture-lifecycle]', timeout=20000)
-    check('全景页特例：扩展内容嵌在内置页里', landed == '/lifecycle' and count('lifecycle') == 1 and side() == 1 and not errors, (landed, errors[:3]))
+    check('生命周期全景已清退（属主 2026-12-21）：扩展还带着 /lifecycle 也不挂，旧链接落回全景', landed == '/' and count('lifecycle') == 0 and side() == 1 and not errors, (landed, count('lifecycle'), errors[:3]))
+    nav = pg.locator('[data-testid=wm-side]')
+    check('扩展菜单照常进侧栏（对照）；已清退的 /lifecycle 菜单不进，只有清退页的组整组不出',
+          nav.locator('[data-testid="nav-/fixture-board"]').count() == 1 and nav.locator('[data-testid="nav-/lifecycle"]').count() == 0
+          and nav.get_by_text('合成全景').count() == 0 and nav.get_by_text('只有清退页的组').count() == 0,
+          (nav.locator('[data-testid="nav-/fixture-board"]').count(), nav.locator('[data-testid="nav-/lifecycle"]').count()))
     landed = visit('/market')
     check('内置页照常（带扩展时不受影响）', landed == '/market' and side() == 1 and not errors, (landed, errors[:3]))
     del errors[:]
