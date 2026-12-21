@@ -28,7 +28,7 @@ const stats = async () => (await fetch(`${BASE}/api/stats`)).json();
 rmSync(DATA, { recursive: true, force: true });
 mkdirSync(DATA, { recursive: true });
 let child = start();
-if (!(await waitReady(BASE + '/api/health'))) { console.log('  ✗ 实例未就绪'); process.exit(1); }
+if (!(await waitReady(BASE + '/api/health'))) { console.log('  ✗ 实例未就绪'); child.kill(); process.exit(1); } // 先停起的服务端再退，免得留成孤儿
 
 try {
   // K1：基线 → 两连击 → +2
@@ -53,7 +53,7 @@ try {
   child.kill();
   await new Promise((r) => setTimeout(r, 800));
   child = start();
-  if (!(await waitReady(BASE + '/api/health'))) { console.log('  ✗ 重启失败'); process.exit(1); }
+  if (!(await waitReady(BASE + '/api/health'))) { console.log('  ✗ 重启失败'); throw new Error('重启失败'); } // 抛出去让 finally 停服务端
   const s3 = await stats();
   const persisted = s3.endpoints.find((e) => e.endpoint === '/api/workbenches')?.total ?? 0;
   ok('K1 跨重启计数持久', persisted === after, `重启后 ${persisted} vs ${after}`);

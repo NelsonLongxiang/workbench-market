@@ -130,8 +130,10 @@ try {
     check(r.status === 200 && state(S.passReturn) === 'done', 'passReturn 验收 done（对照件）', show(r));
   }
   console.log(`work-item-override-test: ${pass} passed / ${fail} failed`);
-  process.exit(fail === 0 ? 0 : 1);
+  // 退出码先记下、子进程在 finally 里停干净再退：try 里直接 process.exit 会跳过 finally，起的服务端成了孤儿（本机每跑一次漏一个）
+  process.exitCode = fail === 0 ? 0 : 1;
 } finally {
   if (child) child.kill('SIGKILL');
   try { rmSync(OUT, { recursive: true, force: true }); } catch { /* 清理失败不挡退出码 */ }
 }
+process.exit(process.exitCode ?? 0);
