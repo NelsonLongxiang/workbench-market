@@ -640,6 +640,9 @@ body { background: var(--wm-color-page); }
    品牌照旧占满一行，切换器整宽放在它下面；横排会把品牌挤窄、「工作台市场」竖着折行（12-21 第 42 批线上量到品牌只剩 78px 宽） */
 .wm-brand-row { display: flex; flex-direction: column; align-items: stretch; }
 .wm-brand-row .oa-switcher-mount { min-width: 0; padding: 0 var(--wm-space-2) var(--wm-space-3); }
+/* 公共端的样式按全局 border-box 的页面写（它只给自己的浮层设了），本站没有这条全局设定：按钮 width:100% 再加内边距和边框会伸出挂载点
+   （12-21 第 43 批线上量到右边伸出 12px、两边留白不对称）。只在挂载点里补上 */
+.wm-brand-row .oa-switcher-mount, .wm-brand-row .oa-switcher-mount * { box-sizing: border-box; }
 .wm-brand-row .oa-switcher-mount:empty { display: none; }
 .wm-brand b { font-size: var(--wm-font-size-subtitle); font-weight: var(--wm-font-weight-title); }
 .wm-switch { display: flex; margin: 0 var(--wm-space-2) var(--wm-space-3); padding: 2px; gap: 2px; border-radius: var(--wm-radius-md); background: var(--wm-color-page); font-size: var(--wm-font-size-caption); }
