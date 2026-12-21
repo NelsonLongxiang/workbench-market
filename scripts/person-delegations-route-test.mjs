@@ -56,7 +56,7 @@ child.stdout.on('data', (d) => { out += d; });
 child.stderr.on('data', (d) => { out += d; });
 async function ready() { const end = Date.now() + 30000; while (Date.now() < end) { try { if ((await fetch(BASE + '/api/health')).status === 200) return true; } catch {} await sleep(250); } return false; }
 try {
-  if (!(await ready())) { console.log('  ✗ 服务器没起来'); console.log(out.slice(-1500)); process.exit(1); }
+  if (!(await ready())) { console.log('  ✗ 服务器没起来'); console.log(out.slice(-1500)); throw new Error('服务器没起来'); }
   ok('服务器起来了', true);
 
   const A = SESSIONS.alpha, B = SESSIONS.beta;
@@ -203,9 +203,11 @@ try {
   }
 
   console.log(`person-delegations-route-test: ${pass} passed / ${fail} failed`);
-  process.exit(fail ? 1 : 0);
+  // 退出码先记下、子进程在 finally 里停干净再退：try 里直接 process.exit 会跳过 finally，起的服务端成了孤儿（本机每跑一次漏一个）
+  process.exitCode = fail ? 1 : 0;
 } finally {
   child.kill('SIGTERM');
   await sleep(300);
   try { child.kill('SIGKILL'); } catch {}
 }
+process.exit(process.exitCode ?? 0);

@@ -26,7 +26,7 @@ const gh = await startFakeGithub(); // 自产台/SOP 台只从 GitHub main 同�
 const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/index.ts'], {
   cwd: 'server', env: { ...process.env, ADMIN_TOKEN: 'synthetic-appdata-admin', MCP_GATEWAY: 'off', NODE_ENV: 'test', PORT: String(PORT), DATA_DIR: `../${DATA}`, WM_GITHUB_API: gh.api }, stdio: ['ignore', 'pipe', 'pipe'],
 });
-if (!(await waitReady(BASE + '/api/health'))) { console.log('  ✗ 实例未就绪（20s 超时）'); process.exit(1); }
+if (!(await waitReady(BASE + '/api/health'))) { console.log('  ✗ 实例未就绪（20s 超时）'); child.kill(); await gh.close?.(); process.exit(1); } // 先停起的服务端再退，免得留成孤儿
 
 async function call(method, path, body) {
   const r = await fetch(BASE + path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -44,10 +44,10 @@ try {
     const apps = (await call('GET', '/api/apps')).body ?? [];
     const sops = (await call('GET', '/api/sops')).body ?? [];
     if (!(Array.isArray(apps) && Array.isArray(sops) && apps.length >= sops.length && apps.length >= 1)) {
-      console.log(`  ✗ 双口径闸：apps(${apps.length}) < sops(${sops.length})——口径装反`); process.exit(1);
+      console.log(`  ✗ 双口径闸：apps(${apps.length}) < sops(${sops.length})——口径装反`); throw new Error('双口径闸'); // 抛出去让 finally 停服务端
     }
     if (!apps.some((a) => a.kind === 'app')) {
-      console.log('  ✗ 双口径闸：apps 列表无 app 类台——apps 误用 sops 过滤'); process.exit(1);
+      console.log('  ✗ 双口径闸：apps 列表无 app 类台——apps 误用 sops 过滤'); throw new Error('双口径闸');
     }
     console.log(`  ✓ 双口径闸：apps=${apps.length} ≥ sops=${sops.length}，app 类在场`);
   }
