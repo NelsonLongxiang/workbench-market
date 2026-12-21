@@ -6,7 +6,7 @@ on：接了合成公共端
   · 页面上有接 OA 的标记，挂载点出现后才插样式（一次）和脚本，公共端脚本跑起来把入口写进挂载点，当前应用标出来了
   · 浏览器只访问本站同源地址（注册表、样式、脚本都经本站）
   · 站内换页（外壳不动）入口还在；进无边框页面再回来（外壳卸下又挂回来）重新插脚本、入口又出来
-  · 1093×614 下品牌行不横向溢出，品牌和入口都在侧栏里看得见
+  · 1366×768、1093×614 下品牌行不横向溢出，品牌占满一行没被挤窄（「工作台市场」不折行），切换入口整宽放在品牌下面、在侧栏里看得见
 """
 import json, sys
 from urllib.parse import urlparse
@@ -69,13 +69,18 @@ with sync_playwright() as p:
               pg.locator('script[data-wm-oa-switcher]').count() == 2 and pg.locator('script[data-wm-oa-switcher="2"]').get_attribute('src') == '/oa-switcher.js?again=2'
               and pg.locator('link[data-wm-oa-switcher-css]').count() == 1 and pg.evaluate('window.__oaBoots') == 2)
         check('重挂以后：切换器的请求也没有失败的', not bad, bad)
-        pg.set_viewport_size({'width': 1093, 'height': 614})
-        pg.wait_for_timeout(300)
-        row = pg.evaluate("(() => { const r = document.querySelector('.wm-brand-row'); const s = document.querySelector('[data-testid=wm-side]');"
-                          " const m = document.querySelector('[data-testid=oa-switcher-mount]').getBoundingClientRect(); const sb = s.getBoundingClientRect();"
-                          " return { over: r.scrollWidth - r.clientWidth, pageOver: document.documentElement.scrollWidth - document.documentElement.clientWidth,"
-                          " inside: m.left >= sb.left && m.right <= sb.right + 0.5, w: m.width }; })()")
-        check('1093×614：品牌行、整页都不横向溢出，入口在侧栏里看得见', row['over'] <= 0 and row['pageOver'] <= 0 and row['inside'] and row['w'] > 0, row)
+        for vw, vh in ((1366, 768), (1093, 614)):
+            pg.set_viewport_size({'width': vw, 'height': vh})
+            pg.wait_for_timeout(300)
+            row = pg.evaluate("(() => { const r = document.querySelector('.wm-brand-row'); const s = document.querySelector('[data-testid=wm-side]');"
+                              " const m = document.querySelector('[data-testid=oa-switcher-mount]').getBoundingClientRect(); const sb = s.getBoundingClientRect();"
+                              " const b = document.querySelector('.wm-brand-row .wm-brand').getBoundingClientRect(); const rr = r.getBoundingClientRect();"
+                              " return { over: r.scrollWidth - r.clientWidth, pageOver: document.documentElement.scrollWidth - document.documentElement.clientWidth,"
+                              " inside: m.left >= sb.left && m.right <= sb.right + 0.5, w: Math.round(m.width), brandW: Math.round(b.width), brandH: Math.round(b.height),"
+                              " rowW: Math.round(rr.width), below: m.top >= b.bottom - 1 }; })()")
+            check(f'{vw}×{vh}：品牌行、整页都不横向溢出；品牌占满一行没被挤窄（不折行），切换入口整宽放在品牌下面、在侧栏里看得见',
+                  row['over'] <= 0 and row['pageOver'] <= 0 and row['inside'] and row['w'] >= row['rowW'] - 24
+                  and row['brandW'] >= row['rowW'] - 1 and row['brandH'] <= 64 and row['below'], row)
     ctx.close()
     b.close()
 print(f'oa-switcher-browser（{phase}）: {ok} passed / {fail} failed')
