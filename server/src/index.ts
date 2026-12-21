@@ -47,6 +47,8 @@ import { cockpitAccess } from './cockpit-access.ts';
 import { registerCookieRoutes } from './routes/cookies.ts';
 import { registerStatsRoutes } from './routes/stats.ts';
 import { registerDesignTokenRoutes } from './routes/design-tokens.ts';
+import { registerOaSwitcherRoutes } from './routes/oa-switcher.ts';
+import { oaSwitcherOn } from './services/oa-switcher.ts';
 import { registerAgentCardRoutes } from './routes/agent-card.ts';
 import { registerSummaryRoutes } from './routes/summary.ts';
 import { registerContentObservationRoutes } from './routes/content-observation.ts';
@@ -2934,6 +2936,8 @@ registerAppsStaticRoutes(http, { serveApp });
 // #321 设计 token 的固定路径（自产台 <link> 引入）：/design/tokens@<主版本>.css 推荐（主版本内名字稳定、值可变，按需重新验证），
 // /design/tokens@<完整版本>.css 精确钉版本（内容不变，可长缓存）；其他版本 404，不猜
 registerDesignTokenRoutes(http);
+// OA 共享切换器与应用中心的 6 条同源只读代理（属主 2026-12-21；没设 OA_APPS_REGISTRY_URL 时样式脚本回注释、其余 503）
+registerOaSwitcherRoutes(http);
 
 function summaryPayload() {
   const rows = listWorkbenches();
@@ -4620,7 +4624,9 @@ function sendSurfaceIndex(req: express.Request, res: express.Response): void {
   if (!indexHtmlCache || indexHtmlCache.mtimeMs !== mtimeMs) indexHtmlCache = { mtimeMs, html: readFileSync(file, 'utf8') };
   const attr = (v: string | null) => (v ?? '').replace(/[&"<>]/g, (c) => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' }[c]!));
   const meta = `<meta name="wm-surface" content="${surfaceOf(req) === 'control' ? 'control' : 'market'}">`
-    + `<meta name="wm-control-url" content="${attr(surfaceUrl(req, 'control'))}"><meta name="wm-market-url" content="${attr(surfaceUrl(req, 'market'))}">`;
+    + `<meta name="wm-control-url" content="${attr(surfaceUrl(req, 'control'))}"><meta name="wm-market-url" content="${attr(surfaceUrl(req, 'market'))}">`
+    // 接了 OA 共享切换器（OA_APPS_REGISTRY_URL）：业务面的页面据此在侧栏插切换器的样式和脚本（web/src/components/OaSwitcherMount.tsx）
+    + (surfaceOf(req) === 'market' && oaSwitcherOn() ? '<meta name="wm-oa-switcher" content="on">' : '');
   res.setHeader('Cache-Control', 'no-cache');
   res.type('html').send(indexHtmlCache.html.replace(/<head([^>]*)>/i, (m) => m + meta));
 }

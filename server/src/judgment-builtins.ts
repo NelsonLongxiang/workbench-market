@@ -47,6 +47,7 @@ export const ANONYMOUS_ACTIONS: readonly string[] = [
   'login.form', // 登录方式的站内表单页：给还没登录的人看，凭核心签的 state（state 不对 400）
   'login.page', // 登录页本来就是给还没登录的人看的
   'market.export',
+  'market.oa-switcher', // OA 共享切换器的同源只读代理：和外壳一样谁来都给（登录门开着时它在前面先挡）
   'market.page', // 页面兜底：谁来都回同一个前端外壳（登录门开着时它在前面先挡）
   'portal.use', // 门户 /go/：今天谁来都代理（登录门开着时它在前面先挡），台自己的登录和凭据由台和门户的注入管
   'setting.read',
@@ -176,6 +177,7 @@ export const BUILTINS: readonly BuiltinIdentity[] = [
       'local-account.unlock',
       'login.page',
       'market.export',
+      'market.oa-switcher',
       'market.page',
       'portal.use',
       'principal.bind',

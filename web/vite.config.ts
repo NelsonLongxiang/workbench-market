@@ -62,6 +62,8 @@ export default defineConfig({
       '^/(go|apps|sop|content|a2a)/': { target: SERVER, changeOrigin: true },
       '^/(mcp|login|sso)([/?]|$)': { target: SERVER, changeOrigin: true },
       '^/(openapi\\.json|\\.well-known/)': { target: SERVER, changeOrigin: true },
+      // OA 共享切换器与应用中心的同源代理（server/src/routes/oa-switcher.ts）
+      '^/(oa-apps\\.json|oa-switcher\\.(css|js)|oa-app-center\\.(html|js)|app-center)([?]|$)': { target: SERVER, changeOrigin: true },
     },
   },
 });

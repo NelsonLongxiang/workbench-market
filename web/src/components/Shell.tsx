@@ -13,6 +13,7 @@ import { cockpitDirectory } from '../market-view';
 import { IDENTITY_DOWN_TEXT, identityDown, retryIdentityNow, subscribeIdentity } from '../identity-status';
 import { personLabel } from '../people';
 import { dataCenterHref } from '../site-switch';
+import { OaSwitcherMount } from './OaSwitcherMount';
 
 /** 数据中心的地址：构建时由 WM_DATA_CENTER_URL 给；没给就不显示切换 */
 const DATA_CENTER = dataCenterHref(import.meta.env.WM_DATA_CENTER_URL);
@@ -62,7 +63,10 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
   return (
     <div className="wm-app">
       <aside className="wm-side" data-testid="wm-side">
-        <Link to="/" className="wm-brand"><span className="wm-logo">市</span><b>工作台市场</b></Link>
+        <div className="wm-brand-row">
+          <Link to="/" className="wm-brand"><span className="wm-logo">市</span><b>工作台市场</b></Link>
+          <OaSwitcherMount />
+        </div>
         {DATA_CENTER && <div className="wm-switch" role="group" aria-label="切换系统" data-testid="wm-switch">
           <span className="wm-switch-on" aria-current="true">工作台</span>
           <a className="wm-switch-to" href={DATA_CENTER} data-testid="wm-switch-data-center">数据中心</a>

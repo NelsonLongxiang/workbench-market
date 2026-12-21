@@ -26,6 +26,34 @@ const publicMarketConfig = defineConfig(env => {
 const publicMarket = loadConfig(publicMarketConfig);
 export const marketPublicOrigin = (): string | null => publicMarket?.origin ?? null;
 
+/**
+ * 经入口网关访问业务面的别名地址（MARKET_ALIAS_URLS，逗号分隔）：只收不带路径、查询、账号口令的 https 站点地址，别的值拒绝启动。
+ * 浏览器从别名来的请求——Origin 正好是某个别名、Host 也正好是它——在业务面算本站来源，和直连同一个口径；控制面不认。
+ * 只管来源判断：链接、回调、A2A 名片照旧按 MARKET_PUBLIC_URL。用途：内网统一入口网关（如 OA 切换器的本地域名）转进来的访问，
+ * 网关保留原始的 Host 和 Origin，监听端口和浏览器看到的端口不一样，按端口比的同源判断认不出来。
+ */
+export const MarketAliasConfig = defineConfig((env) => {
+  const raw = env.MARKET_ALIAS_URLS?.trim();
+  if (!raw) return [] as { origin: string; host: string }[];
+  return raw.split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
+    let u: URL;
+    try { u = new URL(x); } catch { throw new Error(`MARKET_ALIAS_URLS 里的「${x}」不是地址`); }
+    if (u.protocol !== 'https:' || u.username || u.password || u.pathname !== '/' || u.search || u.hash) {
+      throw new Error(`MARKET_ALIAS_URLS 只收不带路径、查询、账号口令的 https 站点地址：「${x}」`);
+    }
+    return { origin: u.origin, host: u.host.toLowerCase() };
+  });
+});
+const marketAliases = loadConfig(MarketAliasConfig);
+/** 配置的别名站点（启动自检用：拿第一个造「Host 是别名、Origin 是外站」的请求） */
+export const marketAliasOrigins = (): readonly string[] => marketAliases.map((a) => a.origin);
+/** 这个请求是不是从别名来的：业务面，Origin 和 Host 都正好对上同一个别名 */
+export function fromMarketAlias(req: IncomingMessage): boolean {
+  if (!marketAliases.length || surfaceOf(req) !== 'market') return false;
+  const origin = String(req.headers.origin ?? ''), host = String(req.headers.host ?? '').toLowerCase();
+  return marketAliases.some((a) => origin === a.origin && host === a.host);
+}
+
 /** 读端口配置：WM_CONTROL_PORT 缺省不开（属主 2026-11-02 撤销 #292 M1 控制面强制：管理写凭口令或 Odoo 管理员在业务面即可）；
  *  显式给端口才开一个可选的独立管理端口；'0' 或与业务端口相同 → 不开 */
 export function surfacePorts(env: NodeJS.ProcessEnv = process.env): { market: number; control: number | null } {
@@ -94,6 +122,7 @@ export function originIsThisSurface(req: IncomingMessage, allowPublicMarket = fa
   if (!origin || origin === 'null') return false;
   if (allowPublicMarket && publicMarket && surfaceOf(req) === 'market' &&
       origin === publicMarket.origin && req.headers.host === publicMarket.host) return true;
+  if (fromMarketAlias(req)) return true; // 经入口网关的别名（MARKET_ALIAS_URLS）：和直连同一个口径
   try {
     const u = new URL(String(origin));
     const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
@@ -110,6 +139,7 @@ export function addressesPublicMarketHttps(req: IncomingMessage): boolean {
 /** 明确面向公共 HTTPS 的业务确认。非公共直连仍由原路由校验。 */
 export function publicBusinessConfirmationOrigin(req: IncomingMessage): 'local' | 'public' | 'denied' {
   if (!publicMarket?.origin.startsWith('https://')) return 'local';
+  if (fromMarketAlias(req)) return 'local'; // 内网入口网关的别名和直连同一个口径：回到路由原有的检查
   const { host, origin } = req.headers;
   const addressedPublic = addressesPublicMarketHttps(req);
   if (!addressedPublic && !origin && (browserMarked(req) || (req.headers.cookie && !rawLoopback(req)))) return 'denied';

@@ -191,6 +191,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sider-menu-browser.mjs
+      - name: OA 共享切换器在浏览器里（侧栏品牌行挂载点·挂载点出现后才插公共端脚本·换布局回来重挂·1093×614 不溢出·没接 OA 时空着不报错）
+        env:
+          PYTHON: python
+        run: node scripts/oa-switcher-browser.mjs
       - name: 「等你拍板」三处同数（侧栏角标 · 总结句 · 卡片区件数；只数轮到你且能当场办的；数据走接口造）
         env:
           PYTHON: python

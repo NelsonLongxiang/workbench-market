@@ -10,6 +10,8 @@
  *    - /mcp 与 #385 的 /openapi.json、/api/mcp-rest/*：网关自己的 Bearer 会话认证（enforce 时网关强制开）；
  *    - 签名卡片 GET /.well-known/agent-card.json；工作台事件回执（凭投递里的随机 reply token，库存 sha256、有效期）；
  *    - /api/health（存活）与 /api/health/ready（就绪）、登录页与登录/登出/身份接口、设计 token 样式表（公开仓库里的设计变量）；
+ *    - OA 共享切换器与应用中心的 6 条同源路径（只读，GET/HEAD，逐条写死）：把 OA 集中公共端本来就匿名公开的东西原样转出来，
+ *      转上游时不带请求里的任何东西、上游地址由配置定（routes/oa-switcher.ts）；OA 那边按匿名取这几条验收；
  *    - 发往 /api/apps/<slug>/(data|files) 与 /api/workbenches/<id>/vars 且带本台 X-App-Token 的请求（沙箱页是不透明源，带不了 cookie）；
  *    - SOP run 的按 run 凭据（/a2a/direct 建单时发给派单方）：GET /api/sop/runs/<id>[/files[/<fileId>]] 带该 run 有效的
  *      X-Run-Read-Capability（未吊销、未过期），POST /api/sop/runs/<id>/files 带该 run 的 X-Run-Upload-Token（run 仍在执行）；
@@ -108,6 +110,9 @@ export function holdPage(res: express.Response): void {
   res.status(403).set({ 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'" })
     .type('html').send('<!doctype html><meta charset="utf-8"><title>等管理员处理</title><h1>等管理员处理</h1><p>登录成功了，但你的账号还需要管理员处理，处理好之前用不了本站。请联系管理员。</p>');
 }
+
+/** OA 共享切换器与应用中心的同源路径（routes/oa-switcher.ts）：无身份也放行，只读 */
+const OA_SWITCHER_PUBLIC: ReadonlySet<string> = new Set(['/oa-apps.json', '/oa-switcher.css', '/oa-switcher.js', '/oa-app-center.html', '/oa-app-center.js', '/app-center']);
 
 /** 想要页面的请求（浏览器导航）：给 302；其余给 401 JSON */
 function wantsPage(req: IncomingMessage): boolean {
@@ -284,6 +289,8 @@ export function createLoginGate(deps: LoginGateDeps) {
     // 接单节点取附件：同一个 reply token（请求头 X-Reply-Token），路由内认，认不出一律 404；只放 GET，形状和路由一致
     if (m === 'GET' && /^\/api\/workbench-events\/wbe-[0-9a-f]{16}\/attachments\/[1-9]\d{0,15}$/.test(p)) return true;
     if (get && /^\/design\/tokens@[0-9.]+\.css$/.test(p)) return true;
+    // OA 共享切换器与应用中心：和 services/oa-switcher.ts 的 OA_PATHS 逐条一致，完整路径相等才放（大小写、后缀、多一截都不放）
+    if (get && OA_SWITCHER_PUBLIC.has(p)) return true;
     if (get && /^\/api\/skills\/dl\/[0-9a-f]{64}$/.test(p)) return true; // 技能包下载票据：路由内查票（10 分钟有效、单票至多 5 次），无效 404
     // 验收一次性票据兑现（#1582）：托管应用服务端凭一次性票来兑，不要求站内登录；路由内验票（绑台、单次、过期作废）并按签票人现查权限，无效 409
     if (m === 'POST' && /^\/api\/bench-views\/[a-z0-9][a-z0-9-]{0,63}\/accept-redeem$/.test(p)) return true;

@@ -56,7 +56,9 @@ export const RETIRED_PAGE_SEGMENTS: readonly string[] = [
   'owner-pending', // #1094 退役：待属主看板（信任根是已下线的 Odoo 登录；待答复的事已汇进全景的「等你拍板」）
   'lifecycle', // 2026-12-21 退役：生命周期全景（属主清退；生产上没有在走的线、数据源都已过期，旧链接跳回全景）
 ];
-const RESERVED_SEGMENTS: ReadonlySet<string> = new Set(['api', 'apps', 'go', 'sop', 'design', 'login', 'mcp', 'assets', 'static', 'openapi.json', '.well-known', '~wm', 'favicon.ico', 'index.html', ...SPA_PAGE_SEGMENTS, ...RETIRED_PAGE_SEGMENTS]);
+/** OA 共享切换器与应用中心的同源路径（routes/oa-switcher.ts）：扩展不能占 */
+const OA_SWITCHER_SEGMENTS: readonly string[] = ['oa-apps.json', 'oa-switcher.css', 'oa-switcher.js', 'oa-app-center.html', 'oa-app-center.js', 'app-center'];
+const RESERVED_SEGMENTS: ReadonlySet<string> = new Set(['api', 'apps', 'go', 'sop', 'design', 'login', 'mcp', 'assets', 'static', 'openapi.json', '.well-known', '~wm', 'favicon.ico', 'index.html', ...SPA_PAGE_SEGMENTS, ...RETIRED_PAGE_SEGMENTS, ...OA_SWITCHER_SEGMENTS]);
 /** 扩展路由的模式：warn 点名计数（缺省），enforce 有没报动作的扩展路由就拒绝启动（6d 切换时打开） */
 export type ExtensionRoutesMode = 'warn' | 'enforce';
 export function extensionRoutesMode(raw: string | undefined): ExtensionRoutesMode {
