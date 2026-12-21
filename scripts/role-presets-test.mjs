@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ci-suite: identity
 /**
- * 角色预设（单测）：十一个内置预设在判定里各自能做什么——尤其是两处有意的改变：
+ * 角色预设（单测）：十个内置预设在判定里各自能做什么——尤其是两处有意的改变（原来的 dept-lead 部门负责人随部门清退删了，见 docs/domains-step1.md 第六之二节）：
  *   · 系统管理员默认不看业务数据（系统域的读写管，各处的管理类）；
  *   · 管理层有全公司的读、写、决定，没有管理类。
  * 还有：域两张清单盖住全部已登记动作；访客授予必须有期限；AI 员工只授予非人；管理口令照系统管理员加管理层算（今天的原样）。
@@ -46,11 +46,11 @@ try {
   const grants = svc('grants');
   grants.setRoles(roles.buildRoles([], catalog));
 
-  // ---------- 一、十一个预设、两张域清单 ----------
+  // ---------- 一、十个预设、两张域清单 ----------
   const ids = grants.roles().filter((r) => r.platform).map((r) => r.id);
-  check(show(ids) === show(['owner', 'admin', 'management', 'dept-lead', 'member', 'guest', 'ai-staff', 'area-member', 'area-spec', 'area-lead', 'area-report']), '内置预设十一个：属主、系统管理员、管理层、部门负责人、普通员工、访客、AI 员工（沿用 6b 的 id），加领域的领域成员、定规范、领域负责人（docs/domains-step1.md），和定报告维度（docs/report-step1.md 第四节）', show(ids));
+  check(show(ids) === show(['owner', 'admin', 'management', 'member', 'guest', 'ai-staff', 'area-member', 'area-spec', 'area-lead', 'area-report']), '内置预设十个：属主、系统管理员、管理层、普通员工、访客、AI 员工（沿用 6b 的 id；部门负责人随部门清退删了），加领域的领域成员、定规范、领域负责人（docs/domains-step1.md），和定报告维度（docs/report-step1.md 第四节）', show(ids));
   const names = Object.fromEntries(grants.roles().map((r) => [r.id, r.name]));
-  check(names.admin === '系统管理员' && names.member === '普通员工' && names['dept-lead'] === '部门负责人', '沿用 id、只改显示名：admin 是系统管理员、member 是普通员工、dept-lead 升为内置', show(names));
+  check(names.admin === '系统管理员' && names.member === '普通员工' && !('dept-lead' in names), '沿用 id、只改显示名：admin 是系统管理员、member 是普通员工；dept-lead 已经不在内置预设里', show(names));
   const loose = roles.unclassifiedDomains(catalog.keys());
   const both = roles.SYSTEM_DOMAINS.filter((d) => roles.BUSINESS_DOMAINS.includes(d));
   check(loose.length === 0 && both.length === 0, '每个已登记动作的域都归了类（系统或业务），没有两边都算的', show({ loose, both }));
@@ -71,7 +71,9 @@ try {
     const serverNames = Object.fromEntries(roles.BLOCKS.map((b) => [b.key, b.name]));
     check(JSON.stringify(Object.entries(webNames).sort()) === JSON.stringify(Object.entries(serverNames).sort()), '前端兜底的块名和服务端 BLOCKS 逐块一致', show({ webNames, serverNames }));
     const cell = (id) => { const r = grants.roles().find((x) => x.id === id); return roles.roleMatrix(r, catalog); };
-    const admin = cell('admin'), mgmt = cell('management'), emp = cell('member'), lead = cell('dept-lead'), ai = cell('ai-staff'), owner = cell('owner');
+    // 按范围授予的读写拍板角色：组织角色（非平台、非自定义）按范围判，和清退前的内置预设 dept-lead 同一个形状
+    const lead = roles.roleMatrix({ id: 'syn-scoped-lead', closure: [{ kinds: ['read', 'write', 'decide'] }], platform: false, custom: false }, catalog);
+    const admin = cell('admin'), mgmt = cell('management'), emp = cell('member'), ai = cell('ai-staff'), owner = cell('owner');
     const picks = {
       adminBenchRead: admin['bench-data'].read, adminSystemRead: admin.system.read, adminBenchAdmin: admin['bench-data'].admin, adminWorkDecide: admin.work.decide,
       mgmtAccessAdmin: mgmt.access.admin, mgmtWorkDecide: mgmt.work.decide, empWorkWrite: emp.work.write, empWorkDecide: emp.work.decide, empSystemWrite: emp.system.write,
@@ -80,7 +82,7 @@ try {
     check(picks.adminBenchRead === 'none' && picks.adminSystemRead === 'all' && picks.adminBenchAdmin === 'all' && picks.adminWorkDecide === 'none'
       && picks.mgmtAccessAdmin === 'none' && picks.mgmtWorkDecide === 'all' && picks.empWorkWrite === 'some' && picks.empWorkDecide === 'self' && picks.empSystemWrite !== 'all'
       && picks.leadWorkRead !== 'scoped' && picks.leadBenchRead === 'scoped' && picks.leadKnowledgeDecide === 'none' && picks.empKnowledgeDecide === 'none' && picks.aiDecideAny === false && picks.ownerAll === true && picks.overviewDecide === 'na',
-      '矩阵（服务端从定义算）：系统管理员看不到工作台数据、系统全部、各处能管、不拍业务的板；管理层不管权限；普通员工事项只能做部分、拍板只限自己的（经验库的拍板不算）；部门负责人只在按部门判的台、经验库上范围内（事项、经验库的拍板都不算）；AI 员工哪里都不能拍板；属主全部；这一块没有这一类动作的格子是 na（全景没有可拍板的） [red-line:system-admin-no-business]', show(picks));
+      '矩阵（服务端从定义算）：系统管理员看不到工作台数据、系统全部、各处能管、不拍业务的板；管理层不管权限；普通员工事项只能做部分、拍板只限自己的（经验库的拍板不算）；按范围授予的读写拍板角色只在按范围判的台、经验库上范围内（事项、经验库的拍板都不算）；AI 员工哪里都不能拍板；属主全部；这一块没有这一类动作的格子是 na（全景没有可拍板的） [red-line:system-admin-no-business]', show(picks));
     const sum = roles.matrixSummary(admin);
     check(/工作台数据/.test(sum.cannot) === false && /能看：/.test(sum.see) && !/工作台数据/.test(sum.see), '卡片的四句白话从格子生成：系统管理员的「能看」里没有工作台数据', show(sum));
   }

@@ -2000,7 +2000,7 @@ CREATE TABLE IF NOT EXISTS attention_answers (
 );
 `);
 // 部门（departments、department_members、dept_lead_grants）已清退（属主 2026-12-21，docs/domains-step1.md 第六之二节）：不再建表、不再读写；
-//   老库里的三张表在下面「部门清退」那一步存进只读存档（retired_archives），表本身原地冻结，下一片（2c）再删。
+//   老库里的三张表在下面「部门清退」那两步先整表存进只读存档（retired_archives），再删掉（2c）。
 // 领域（docs/domains-step1.md 第二节；规范 15 两层组织）。领域是分派和规范的边界；领域规范按版本存，版本建好不能改、不能删，
 // 改规范 = 新加一版，回退 = 把生效指针（areas.spec_version）移回旧版本。领域不删，撤了只读（status = retired）。
 //   areas：标识（和部门标识同一套写法）、名字、状态（pending-lead 还没有生效的领域负责人 / active / retired）、生效指针、对应的 a2a-net 团队（第 3 步才写）、来源。
@@ -2616,33 +2616,55 @@ CREATE TRIGGER IF NOT EXISTS retired_archives_no_replace BEFORE INSERT ON retire
 `);
 /** 部门清退时撤授予的留痕理由（grant_events.reason），测试和文档按这一句认 */
 export const DEPT_RETIRE_REASON = '领域迁移收尾';
+/** 部门清退存档、删掉的三张表；升级冒烟只放行这几张表消失，还要核对存档里有它们的行（scripts/upgrade-smoke.mjs） */
+export const DEPT_RETIRED_TABLES = ['departments', 'department_members', 'dept_lead_grants'] as const;
+/** 三张部门表眼下的全部行，排成存档的 payload。存档（2b）和删表前的核对（2c）用同一份写法，摘要才比得上 */
+function deptArchivePayload(): { payload: string; counts: string } {
+  const rows: Record<string, unknown[]> = {};
+  for (const t of DEPT_RETIRED_TABLES) rows[t] = tableColumns(t).length > 0 ? db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all() : [];
+  return { payload: JSON.stringify(rows), counts: JSON.stringify(Object.fromEntries(DEPT_RETIRED_TABLES.map((t) => [t, rows[t].length]))) };
+}
+const sha256Hex = (s: string): string => createHash('sha256').update(s).digest('hex');
+function deptArchive(now: number): void {
+  const { payload, counts } = deptArchivePayload();
+  db.prepare('INSERT INTO retired_archives (subject, archived_at, archived_by, row_counts, payload, payload_sha256) VALUES (?, ?, ?, ?, ?, ?)')
+    .run('departments', now, 'system:migration', counts, payload, sha256Hex(payload));
+}
 /**
  * 部门清退（属主 2026-12-21「把部门迁成领域 分支确认退役，尽快清退」，docs/domains-step1.md 第六之二节）。部门都已迁成同名领域。
  * 老库里还有部门表、存档里还没有这一份就做一次，同一个写事务（migrateOnce，多个进程同时启动只有一个做）：
  *   1) departments、department_members、dept_lead_grants 三张表的全部行存进只读存档（subject = departments）；
  *   2) 没结束（草稿、待核、生效）的 dept: 范围授予一律撤销（不论角色），每条记一行留痕（理由「领域迁移收尾」，actor system:migration）。
  *      判定早已不认 dept: 授予（judgment.ts 的 scopesFor），这一步只是把库里的状态和规则对齐。
- * 三张表原地留着、冻结（没有代码再读写）：升级要能退回上一版的代码（scripts/upgrade-smoke.mjs 只加不删），删表在下一片 2c。
+ * 三张表这一步原地留着（2b 上线时要能退回上一版的代码），紧接着下面 2c 那一步核对存档后删掉。
  * 部门负责人的提议（relation_proposals 的 dept-lead）不在这里动：提议服务按「部门已清退」把待确认的标成失效，照常留痕。
  */
 migrateOnce(
   () => tableColumns('departments').length > 0 && !db.prepare("SELECT 1 FROM retired_archives WHERE subject = 'departments'").get(),
   () => {
     const now = Date.now();
-    const has = (t: string) => tableColumns(t).length > 0;
-    const tables = ['departments', 'department_members', 'dept_lead_grants'] as const;
-    const rows: Record<string, unknown[]> = {};
-    for (const t of tables) rows[t] = has(t) ? db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all() : [];
-    const payload = JSON.stringify(rows);
-    const counts = JSON.stringify(Object.fromEntries(tables.map((t) => [t, rows[t].length])));
-    db.prepare('INSERT INTO retired_archives (subject, archived_at, archived_by, row_counts, payload, payload_sha256) VALUES (?, ?, ?, ?, ?, ?)')
-      .run('departments', now, 'system:migration', counts, payload, createHash('sha256').update(payload).digest('hex'));
+    deptArchive(now);
     const open = db.prepare("SELECT id, status FROM grants WHERE status IN ('draft', 'pending', 'active') AND scope LIKE 'dept:%' ORDER BY id").all() as { id: number; status: string }[];
     const ev = db.prepare("INSERT INTO grant_events (grant_id, event, from_status, to_status, actor, actor_principal, reason, at) VALUES (?, 'revoke', ?, 'revoked', 'system:migration', NULL, ?, ?)");
     for (const g of open) {
       if (db.prepare("UPDATE grants SET status = 'revoked', updated_at = ? WHERE id = ? AND status = ?").run(now, g.id, g.status).changes !== 1) throw new Error(`部门清退：授予 ${g.id} 的状态变了`);
       ev.run(g.id, g.status, DEPT_RETIRE_REASON, now);
     }
+  },
+);
+
+/**
+ * 部门清退 2c（docs/domains-step1.md 第六之二节）：三张部门表删掉。还有哪张在就做一次（同一个写事务，多个进程同时启动只有一个做）。
+ * 删之前按存档的写法把三张表眼下的内容再排一遍、算摘要，和最新那份 subject = departments 的存档比：
+ *   一样就直接删；不一样（没存过档，或者退回过上一版的代码又往表里写过）就先补存一份，再删。哪种情况都不丢行。
+ * 升级冒烟只放行 DEPT_RETIRED_TABLES 这几张表消失，并核对最新一份存档里的行和基线库的一致。
+ */
+migrateOnce(
+  () => DEPT_RETIRED_TABLES.some((t) => tableColumns(t).length > 0),
+  () => {
+    const last = db.prepare("SELECT payload_sha256 FROM retired_archives WHERE subject = 'departments' ORDER BY id DESC LIMIT 1").get() as { payload_sha256: string } | undefined;
+    if (last?.payload_sha256 !== sha256Hex(deptArchivePayload().payload)) deptArchive(Date.now());
+    for (const t of [...DEPT_RETIRED_TABLES].reverse()) db.exec(`DROP TABLE IF EXISTS ${t}`);
   },
 );
 

@@ -104,7 +104,9 @@ try {
   // 外部声明文件：几个测试用的组织角色（合法的）
   const goodRoles = rolesFile('good', { roles: [
     { id: 'dept-member', name: '部门成员', permissions: [{ kinds: ['read', 'write'] }] },
-    { id: 'mid', name: '中间层', includes: ['dept-lead'], permissions: [] },
+    // 业务负责人：读、写、拍板，范围由授予给（和清退前的内置预设 dept-lead 同一个形状；那个预设随部门清退删了，这里用组织角色顶上）
+    { id: 'biz-lead', name: '业务负责人', permissions: [{ kinds: ['read', 'write', 'decide'] }] },
+    { id: 'mid', name: '中间层', includes: ['biz-lead'], permissions: [] },
     { id: 'deep', name: '最外层', includes: ['mid'], permissions: [{ actions: ['workbench_list'] }] },
     { id: 'scoped', name: '只在甲域', permissions: [{ kinds: ['read'], scope: 'domain:a' }] },
     { id: 'obj', name: '观测层对象', permissions: [{ kinds: ['read'], scope: 'object:stage-7f' }] },
@@ -301,7 +303,7 @@ try {
       return r;
     };
     // 验收实测的三条：管理口令起草、提交、放行，范围全部
-    const dm = await pending('dept-member'), dl = await pending('dept-lead'), mg = await pending('management');
+    const dm = await pending('dept-member'), dl = await pending('biz-lead'), mg = await pending('management');
     const byToken = { dm: tried(await approve(dm, { headers: token })), dl: tried(await approve(dl, { headers: token })), mg: tried(await approve(mg, { headers: token })) };
     const byAdmin = { dm: tried(await approve(dm, asRoot)), dl: tried(await approve(dl, asRoot)), mg: tried(await approve(mg, asRoot)) };
     const states = [await state(dm), await state(dl), await state(mg)];
@@ -342,9 +344,9 @@ try {
     const byOwner = { dl: tried(await approve(dl, {})), mg: tried(await approve(mg, {})) };
     const after = await verdicts();
     const roles = (await srv.call('GET', '/api/roles', { headers: token })).json?.roles ?? [];
-    const ap = Object.fromEntries(roles.filter((r) => ['dept-member', 'dept-lead', 'ai-staff', 'member', 'guest', 'admin', 'management'].includes(r.id)).map((r) => [r.id, `${r.approval}:${r.approval_text}`]).sort(([x], [y]) => (x < y ? -1 : 1)));
+    const ap = Object.fromEntries(roles.filter((r) => ['dept-member', 'biz-lead', 'ai-staff', 'member', 'guest', 'admin', 'management'].includes(r.id)).map((r) => [r.id, `${r.approval}:${r.approval_text}`]).sort(([x], [y]) => (x < y ? -1 : 1)));
     check(show(byOwner) === show({ dl: '200:active', mg: '200:active' }) && after['work-item.read'] === 'allow' && after['sop-run.assign'] === 'allow'
-      && show(ap) === show({ admin: 'owner:只有属主能放行', 'ai-staff': 'business:要管理层或属主放行', 'dept-lead': 'owner:只有属主能放行', 'dept-member': 'business:要管理层或属主放行', guest: 'admin:管理员即可放行', management: 'owner:只有属主能放行', member: 'admin:管理员即可放行' }),
+      && show(ap) === show({ admin: 'owner:只有属主能放行', 'ai-staff': 'business:要管理层或属主放行', 'biz-lead': 'owner:只有属主能放行', 'dept-member': 'business:要管理层或属主放行', guest: 'admin:管理员即可放行', management: 'owner:只有属主能放行', member: 'admin:管理员即可放行' }),
       '属主放行带业务拍板的 200，之后被授的人才有事项的读写；角色清单给出每个角色是哪一档和说法（页面照着显示） [red-line:business-decide-grants-owner-approval]',
       show({ byOwner, after, ap }));
     // can_approve 和放行接口一致：三档、口令、自己起草的、不能放行授给自己的，各至少一例
@@ -378,7 +380,7 @@ try {
     await srv.call('GET', '/api/auth/viewer', { session: SESSIONS.noAdminFlag });
     const mg = await activate({ principal: 'user:no-flag', role: 'management' });
     const pend = async (role) => { const d = await draft({ principal: 'user:gamma', role }, { headers: token }); await step(d.json?.grant?.id, 'submit', { headers: token }); return d.json?.grant?.id; };
-    const biz = await pend('dept-member'), basic = await pend('member'), top = await pend('dept-lead'), biz2 = await pend('dept-member');
+    const biz = await pend('dept-member'), basic = await pend('member'), top = await pend('biz-lead'), biz2 = await pend('dept-member');
     const list = await srv.call('GET', '/api/grants', MG);
     const listed = (list.json?.grants ?? []).map((g) => g.id);
     const readBasic = await srv.call('GET', `/api/grants/${basic}`, MG);
@@ -438,8 +440,8 @@ try {
 
   // ---------- 五、决定类权限不给非人主体 ----------
   {
-    const direct = await draft({ principal: 'seat:bot', role: 'dept-lead' });
-    const nested = await draft({ principal: 'seat:bot', role: 'deep' }); // deep → mid → dept-lead（带 decide）
+    const direct = await draft({ principal: 'seat:bot', role: 'biz-lead' });
+    const nested = await draft({ principal: 'seat:bot', role: 'deep' }); // deep → mid → biz-lead（带 decide）
     const owner = await draft({ principal: 'seat:bot', role: 'owner' });
     const member = await draft({ principal: 'seat:bot', role: 'dept-member' });
     const person = await draft({ principal: 'user:beta', role: 'deep' });
@@ -491,7 +493,7 @@ try {
     // 三步都拒，不论角色、同标识的领域在不在：新起草的；清退前就在草稿里的去提交；清退前就在待核的去放行（本机命令行，属主）
     const fresh = await draft({ principal: 'user:beta', role: 'dept-member', scope: 'dept:syn-sales' });
     const inDraft = seed.grant('user:beta', 'dept-member', 'dept:syn-sales', { reason: '合成：清退前的草稿', to: 'draft' });
-    const inPending = seed.grant('user:beta', 'dept-lead', 'dept:syn-gone', { reason: '合成：清退前的待核', to: 'pending' });
+    const inPending = seed.grant('user:beta', 'dept-member', 'dept:syn-gone', { reason: '合成：清退前的待核', to: 'pending' });
     const sub = await step(inDraft, 'submit'), appr = await step(inPending, 'approve');
     const stay = [];
     for (const id of [inDraft, inPending]) stay.push((await srv.call('GET', `/api/grants/${id}`)).json?.grant?.status);
@@ -499,9 +501,9 @@ try {
     check(closed(fresh) === '422:dept_scope_closed' && closed(sub) === '422:dept_scope_closed' && closed(appr) === '422:dept_scope_closed' && show(stay) === show(['draft', 'pending']),
       '部门已清退：dept: 范围的授予起草、提交、放行都 422 dept_scope_closed（同标识的领域在也一样，属主也一样）；清退前的草稿、待核原样不动',
       show({ fresh: closed(fresh), sub: closed(sub), appr: closed(appr), stay }));
-    const dept = { id: seed.grant('user:beta', 'dept-lead', 'dept:syn-sales', { reason: '合成：清退前留下的' }), draft: 201, approve: 200 };
+    const dept = { id: seed.grant('user:beta', 'dept-member', 'dept:syn-sales', { reason: '合成：清退前留下的' }), draft: 201, approve: 200 };
     const gone = { id: seed.grant('user:beta', 'dept-member', 'dept:syn-gone', { reason: '合成：清退前留下的' }), draft: 201, approve: 200 };
-    { const rows = scopeGrantRows(dbFile, 'dept:'); check(['user:beta dept-lead dept:syn-sales active', 'user:beta dept-member dept:syn-gone active'].every((x) => rows.includes(x)), '（前置）清退前留下的 dept: 授予确实在、状态是生效（直接写库造；没造出来时后面名字的断言不能白白成立）', rows); }
+    { const rows = scopeGrantRows(dbFile, 'dept:'); check(['user:beta dept-member dept:syn-sales active', 'user:beta dept-member dept:syn-gone active'].every((x) => rows.includes(x)), '（前置）清退前留下的 dept: 授予确实在、状态是生效（直接写库造；没造出来时后面名字的断言不能白白成立）', rows); }
     const wide = await issue({ principal: 'user:beta', role: 'member', scope: '*' });
     const list = (await srv.call('GET', '/api/grants?principal=user:beta')).json?.grants ?? [];
     const byId = (id) => list.find((g) => g.id === id);
@@ -527,7 +529,7 @@ try {
     const issue = async (body) => { const d = await draft(body); await step(d.json?.grant?.id, 'submit'); const a = await step(d.json?.grant?.id, 'approve'); return { id: d.json?.grant?.id, draft: d.status, approve: a.status, err: a.json?.error ?? d.json?.error }; };
     const all = await issue({ principal: 'user:alpha', role: 'member', scope: '*' });
     const area = await issue({ principal: 'user:alpha', role: 'area-lead', scope: 'area:syn-fin' });
-    const dept = { id: areaSeed(join(srv.data, 'workbench-market.db')).grant('user:alpha', 'dept-lead', 'dept:syn-sales', { reason: '合成：清退前留下的' }), draft: 201, approve: 200 }; // 部门已清退：起草就拒，直接写库造清退前留下的
+    const dept = { id: areaSeed(join(srv.data, 'workbench-market.db')).grant('user:alpha', 'dept-member', 'dept:syn-sales', { reason: '合成：清退前留下的' }), draft: 201, approve: 200 }; // 部门已清退：起草就拒，直接写库造清退前留下的
     const bench = await issue({ principal: 'user:alpha', role: 'member', scope: 'bench:7' });
     const obj = await issue({ principal: 'user:alpha', role: 'obj', scope: 'object:stage-7f' });
     const list = (await srv.call('GET', '/api/grants?principal=user:alpha')).json?.grants ?? [];
@@ -595,7 +597,7 @@ try {
     const reads = { anonList: results.anonList, wrongToken: results.wrongToken, memberList: results.memberList };
     const rest = Object.entries(results).filter(([k]) => !(k in reads)).map(([, s]) => s);
     check(rest.every((s) => s === 403) && reads.anonList === 401 && reads.wrongToken === 401 && reads.memberList === 200 && Array.isArray(memberList.json?.grants) && memberList.json.grants.length === 0
-      && show(ids?.slice(0, 7)) === show(['owner', 'admin', 'management', 'dept-lead', 'member', 'guest', 'ai-staff']) && roles.json?.source === 'file',
+      && show(ids?.slice(0, 6)) === show(['owner', 'admin', 'management', 'member', 'guest', 'ai-staff']) && roles.json?.source === 'file',
       '接口：起草、看角色——匿名、登录的非管理员、跨站都 403；授予的读——没登录、口令错 401，登录的普通员工列得到但是空的（只看自己能放行的）；对照：管理员能列出角色', show({ results, ids }));
   }
 
@@ -622,7 +624,8 @@ try {
     const bad = {
       platformId: { roles: [{ id: 'admin', name: '我的管理员', permissions: [] }] },
       platformName: { roles: [{ id: 'my-admin', name: '系统管理员', permissions: [] }] },
-      presetId: { roles: [{ id: 'dept-lead', name: '我们的部门负责人', permissions: [] }] },
+      presetId: { roles: [{ id: 'area-lead', name: '我们的领域负责人', permissions: [] }] },
+      retiredId: { roles: [{ id: 'dept-lead', name: '我们的部门负责人', permissions: [] }] },
       cycle: { roles: [{ id: 'a', name: '甲', includes: ['b'], permissions: [] }, { id: 'b', name: '乙', includes: ['a'], permissions: [] }] },
       missingInclude: { roles: [{ id: 'a', name: '甲', includes: ['nope'], permissions: [] }] },
       unknownAction: { roles: [{ id: 'a', name: '甲', permissions: [{ actions: ['nope.do'] }] }] },
@@ -646,11 +649,14 @@ try {
     const fine = (await boot('fine-initial', {}, { expectFail: true })).failed;
     const missed = Object.entries(refused).filter(([, v]) => !v).map(([k]) => k);
     check(missed.length === 0 && fine === false,
-      `角色声明不合格拒绝启动：进程自己以非 0 退出、留一行「拒绝启动」、端口没听过（${Object.keys(refused).length} 种：和平台角色同 id、同名，循环包含，包含不存在的角色，引用不存在的动作，类别、范围写法不对，不认识的键，id 重复，空权限，相对路径，文件不存在，不是 JSON）；对照：不设外部文件用初始集合，照常启动`,
+      `角色声明不合格拒绝启动：进程自己以非 0 退出、留一行「拒绝启动」、端口没听过（${Object.keys(refused).length} 种：和平台角色同 id、同名，用已清退的预设 id，循环包含，包含不存在的角色，引用不存在的动作，类别、范围写法不对，不认识的键，id 重复，空权限，相对路径，文件不存在，不是 JSON）；对照：不设外部文件用初始集合，照常启动`,
       show({ missed, codes, fine }));
-    // 升级之后声明文件里还有和新预设同名的（dept-lead 原来是组织角色）：报错说清是哪个名字、怎么改
-    check(refused.presetId && /dept-lead/.test(logs.presetId ?? '') && /改法/.test(logs.presetId ?? '') && /改个 id 和名字，或者删掉它/.test(logs.presetId ?? ''),
-      '升级后声明文件里有和内置预设同 id 的角色（dept-lead）：拒绝启动，报错点名这个 id，并说清怎么改（改 id 和名字，或者删掉改用内置预设）', (logs.presetId ?? '').slice(-300));
+    // 升级之后声明文件里还有和后来才升为预设的角色同 id 的（area-lead）：报错说清是哪个名字、怎么改
+    check(refused.presetId && /area-lead/.test(logs.presetId ?? '') && /改法/.test(logs.presetId ?? '') && /改个 id 和名字，或者删掉它/.test(logs.presetId ?? ''),
+      '升级后声明文件里有和内置预设同 id 的角色（area-lead）：拒绝启动，报错点名这个 id，并说清怎么改（改 id 和名字，或者删掉改用内置预设）', (logs.presetId ?? '').slice(-300));
+    // 部门清退（属主 2026-12-21）：dept-lead 预设删了，库里可能还留着引用它的旧授予；声明文件再用这个 id，旧授予就会凭空带上新角色的权限
+    check(refused.retiredId && /dept-lead/.test(logs.retiredId ?? '') && /已经清退/.test(logs.retiredId ?? '') && /旧授予/.test(logs.retiredId ?? '') && /换一个 id/.test(logs.retiredId ?? ''),
+      '声明文件用已清退的预设 id（dept-lead）：拒绝启动，报错点名这个 id、说清旧授予会复活，改法是换一个 id', (logs.retiredId ?? '').slice(-300));
   }
 } catch (e) {
   fail++;
