@@ -636,9 +636,10 @@ body { background: var(--wm-color-page); }
 }
 .wm-brand { display: flex; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-2) var(--wm-space-3); color: var(--wm-color-text); }
 /* 品牌行：品牌在左，OA 共享切换器的入口（公共端脚本写进挂载点）在右；没接 OA 时挂载点是空的、不占地方 */
-.wm-brand-row { display: flex; align-items: center; gap: var(--wm-space-1); }
-.wm-brand-row .wm-brand { flex: 1; min-width: 0; }
-.wm-brand-row .oa-switcher-mount { flex: none; padding-bottom: var(--wm-space-2); }
+/* OA 共享切换器：公共端的样式按「挂载点单独占一行、放在品牌下面」设计（挂载点 display:block，按钮 width:100%）。
+   品牌照旧占满一行，切换器整宽放在它下面；横排会把品牌挤窄、「工作台市场」竖着折行（12-21 第 42 批线上量到品牌只剩 78px 宽） */
+.wm-brand-row { display: flex; flex-direction: column; align-items: stretch; }
+.wm-brand-row .oa-switcher-mount { min-width: 0; padding: 0 var(--wm-space-2) var(--wm-space-3); }
 .wm-brand-row .oa-switcher-mount:empty { display: none; }
 .wm-brand b { font-size: var(--wm-font-size-subtitle); font-weight: var(--wm-font-weight-title); }
 .wm-switch { display: flex; margin: 0 var(--wm-space-2) var(--wm-space-3); padding: 2px; gap: 2px; border-radius: var(--wm-radius-md); background: var(--wm-color-page); font-size: var(--wm-font-size-caption); }
@@ -742,6 +743,8 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
   .wm-side nav[aria-label="我的驾驶舱"], .wm-nav-sec { display: none; }
   .wm-brand { padding: 0 var(--wm-space-2) 0 0; }
   .wm-brand b { display: none; }
+  .wm-brand-row { flex-direction: row; align-items: center; gap: var(--wm-space-1); }
+  .wm-brand-row .oa-switcher-mount { flex: none; padding: 0; }
   .wm-switch { display: none; }
   .wm-nav-item { width: auto; flex: none; white-space: nowrap; }
   .wm-side-foot { margin: 0 0 0 auto; padding: 0; flex-direction: row; position: static; border-top: 0; background: transparent; }

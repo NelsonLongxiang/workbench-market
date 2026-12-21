@@ -41,7 +41,8 @@ const SWITCHER_JS = `(function(){
   }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',boot); else boot();
 })();`;
-const SWITCHER_CSS = '.oa-switcher-button{font-size:12px;padding:2px 6px}.oa-switcher-list{display:none}';
+// 照公共端真实样式的形状：挂载点 display:block，按钮 width:100%，由图标、文字、下拉箭头撑起约 130px（12-21 线上量到的宽度）
+const SWITCHER_CSS = '.oa-switcher-mount{display:block;min-width:0}.oa-switcher-button{display:flex;align-items:center;gap:6px;box-sizing:border-box;width:100%;min-width:130px;min-height:32px;padding:5px 9px;font-size:12px}.oa-switcher-list{display:none}';
 const upstream = createServer((req, res) => {
   const path = String(req.url).split('?')[0];
   const body = { '/oa-apps.json': JSON.stringify(REGISTRY), '/oa-switcher.js': SWITCHER_JS, '/oa-switcher.css': SWITCHER_CSS }[path];
