@@ -25,7 +25,7 @@
  */
 import { createServer as createHttpServer, request } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
-import { mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from './owned-script-fixture.mjs';
@@ -128,6 +128,14 @@ const hdr = (r) => ({ cc: r.headers['cache-control'], nosniff: r.headers['x-cont
 
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
+// 页面壳：P1b、P1c 读业务面和管理端口的 index.html（服务端往里注入标记）。身份套件的 CI 作业不构建前端（没有 web/dist），
+//   没有就放一个最小的页面壳、测完删掉；已经构建过的一个字节都不碰（dist/ 在 .gitignore 里）。
+const DIST = join(ROOT, 'web', 'dist'), DIST_INDEX = join(DIST, 'index.html');
+const stubDist = !existsSync(DIST) ? 'dir' : !existsSync(DIST_INDEX) ? 'file' : null;
+if (stubDist) {
+  mkdirSync(DIST, { recursive: true });
+  writeFileSync(DIST_INDEX, '<!doctype html><html><head><meta charset="utf-8"><title>合成页面壳</title></head><body><div id="root"></div></body></html>\n');
+}
 try {
   // ================= 一、没接 OA、没配别名 =================
   await start();
@@ -241,6 +249,8 @@ try {
   await stop();
   await new Promise((r) => upstream.close(r));
   rmSync(OUT, { recursive: true, force: true });
+  if (stubDist === 'dir') rmSync(DIST, { recursive: true, force: true });
+  else if (stubDist === 'file') rmSync(DIST_INDEX, { force: true });
 }
 console.log(`\n${fail ? '✗' : '✓'} OA 切换器接入：${pass} 过、${fail} 不过`);
 process.exit(fail ? 1 : 0);
