@@ -5,9 +5,10 @@
  * 隔离实例（NODE_ENV=test，假的登录提供方），一个本机的假公共端（合成内容，记下收到的每个请求）。
  *
  * 一、没接 OA、没配别名的实例
- *   P1 样式、脚本回 200 的说明注释（off），注册表、应用中心回 503（off）；都 no-store、nosniff
+ *   P1 样式、脚本回 200 的说明注释（off），注册表、应用中心回 503（off）；都 no-store、nosniff；P1b 页面上没有 wm-oa-switcher 标记
  *   A0 别名没配：Origin、Host 都是那个别名的请求照样当跨站（403）
  * 二、配了 OA_APPS_REGISTRY_URL 和 MARKET_ALIAS_URLS 的实例
+ *   P1c 业务面的页面注入 <meta name="wm-oa-switcher" content="on">，管理端口的不注入
  *   P0 公共端出错时第一次取：应用中心脚本 502（error），样式回 200 的说明注释（error）
  *   P2 6 条路径各对到公共端的对应路径（/app-center → /oa-app-center.html），内容原样，内容类型按路径定死（公共端给错的也不照搬），
  *      no-store、nosniff、X-OA-Upstream ok
@@ -140,6 +141,8 @@ try {
       { js: [js.status, hdr(js)], css: [css.status, hdr(css)], json: json.status, center: center.status });
     const r = await asWorkItems({ session: SESSIONS.alpha, host: ALIAS_HOST, origin: ALIAS });
     check(r.status === 403, 'A0 别名没配：Origin、Host 都是那个别名的请求照样当跨站（403）', { status: r.status, error: r.json?.error });
+    const page = await call('GET', '/', { session: SESSIONS.alpha });
+    check(page.status === 200 && page.text.includes('name="wm-surface"') && !page.text.includes('wm-oa-switcher'), 'P1b 没接 OA：页面上没有 wm-oa-switcher 标记（侧栏不插切换器）', { status: page.status });
   }
   await stop();
 
@@ -147,6 +150,12 @@ try {
   const cp = await freePort();
   await start({ OA_APPS_REGISTRY_URL: `${UP}/oa-apps.json`, MARKET_ALIAS_URLS: ALIAS, WM_CONTROL_PORT: String(cp) });
   await call('GET', '/api/auth/viewer', { session: SESSIONS.alpha });
+  {
+    const page = await call('GET', '/', { session: SESSIONS.alpha });
+    const control = await call('GET', '/', { session: SESSIONS.alpha, toPort: cp });
+    check(page.text.includes('<meta name="wm-oa-switcher" content="on">') && !control.text.includes('wm-oa-switcher'),
+      'P1c 接了 OA：业务面的页面注入 wm-oa-switcher 标记，管理端口的页面不注入', { market: page.status, control: control.status });
+  }
   {
     failing = true;
     const centerJs = await call('GET', '/oa-app-center.js', { session: SESSIONS.alpha });

@@ -130,5 +130,8 @@ export function createOaProxy(opts: OaProxyOptions) {
   };
 }
 
+const configured = loadConfig(OaSwitcherConfig).registry;
+/** 本实例接没接 OA（配了注册表地址）：页面据此决定插不插切换器（index.ts 往 index.html 注入 <meta name="wm-oa-switcher">） */
+export const oaSwitcherOn = (): boolean => configured !== null;
 /** 本实例按启动配置用的那一个 */
-export const oaSwitcher = createOaProxy({ registry: loadConfig(OaSwitcherConfig).registry });
+export const oaSwitcher = createOaProxy({ registry: configured });

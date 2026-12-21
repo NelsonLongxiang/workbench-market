@@ -48,6 +48,7 @@ import { registerCookieRoutes } from './routes/cookies.ts';
 import { registerStatsRoutes } from './routes/stats.ts';
 import { registerDesignTokenRoutes } from './routes/design-tokens.ts';
 import { registerOaSwitcherRoutes } from './routes/oa-switcher.ts';
+import { oaSwitcherOn } from './services/oa-switcher.ts';
 import { registerAgentCardRoutes } from './routes/agent-card.ts';
 import { registerSummaryRoutes } from './routes/summary.ts';
 import { registerContentObservationRoutes } from './routes/content-observation.ts';
@@ -4625,7 +4626,9 @@ function sendSurfaceIndex(req: express.Request, res: express.Response): void {
   if (!indexHtmlCache || indexHtmlCache.mtimeMs !== mtimeMs) indexHtmlCache = { mtimeMs, html: readFileSync(file, 'utf8') };
   const attr = (v: string | null) => (v ?? '').replace(/[&"<>]/g, (c) => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' }[c]!));
   const meta = `<meta name="wm-surface" content="${surfaceOf(req) === 'control' ? 'control' : 'market'}">`
-    + `<meta name="wm-control-url" content="${attr(surfaceUrl(req, 'control'))}"><meta name="wm-market-url" content="${attr(surfaceUrl(req, 'market'))}">`;
+    + `<meta name="wm-control-url" content="${attr(surfaceUrl(req, 'control'))}"><meta name="wm-market-url" content="${attr(surfaceUrl(req, 'market'))}">`
+    // 接了 OA 共享切换器（OA_APPS_REGISTRY_URL）：业务面的页面据此在侧栏插切换器的样式和脚本（web/src/components/OaSwitcherMount.tsx）
+    + (surfaceOf(req) === 'market' && oaSwitcherOn() ? '<meta name="wm-oa-switcher" content="on">' : '');
   res.setHeader('Cache-Control', 'no-cache');
   res.type('html').send(indexHtmlCache.html.replace(/<head([^>]*)>/i, (m) => m + meta));
 }

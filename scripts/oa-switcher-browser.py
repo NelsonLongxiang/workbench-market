@@ -1,9 +1,9 @@
 """OA 共享切换器在浏览器里（scripts/oa-switcher-browser.mjs 起实例和合成公共端，按 phase 调本脚本）。
 
 off：没接 OA
-  · 侧栏品牌行里有挂载点，空着、不占地方（不可见）；脚本照样插了一次（服务端回的是说明注释），没有失败的请求、控制台没有报错
+  · 侧栏品牌行里有挂载点，空着、不占地方（不可见）；页面上没有接 OA 的标记，样式、脚本都不插，一个切换器请求都不发；控制台没有报错
 on：接了合成公共端
-  · 挂载点出现后脚本才插进来，公共端脚本跑起来把入口写进挂载点，当前应用标出来了
+  · 页面上有接 OA 的标记，挂载点出现后才插样式（一次）和脚本，公共端脚本跑起来把入口写进挂载点，当前应用标出来了
   · 浏览器只访问本站同源地址（注册表、样式、脚本都经本站）
   · 站内换页（外壳不动）入口还在；进无边框页面再回来（外壳卸下又挂回来）重新插脚本、入口又出来
   · 1093×614 下品牌行不横向溢出，品牌和入口都在侧栏里看得见
@@ -31,10 +31,10 @@ with sync_playwright() as p:
     ctx = b.new_context(viewport={'width': 1366, 'height': 768})
     ctx.add_cookies([{'name': 'session_id', 'value': session, 'url': M}])
     pg = ctx.new_page()
-    errors, bad, hosts = [], [], set()
+    errors, bad, hosts, oa_reqs = [], [], set(), []
     pg.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
     pg.on('pageerror', lambda e: errors.append(str(e)))
-    pg.on('request', lambda r: hosts.add(urlparse(r.url).netloc))
+    pg.on('request', lambda r: (hosts.add(urlparse(r.url).netloc), oa_reqs.append(urlparse(r.url).path) if urlparse(r.url).path in OA_PATHS else None))
     pg.on('response', lambda r: bad.append(f'{r.status} {r.url}') if r.status >= 400 and urlparse(r.url).path in OA_PATHS else None)
     pg.goto(M + '/')
     pg.wait_for_selector('[data-testid=oa-switcher-mount]', state='attached')  # 没接 OA 时它空着、按设计不可见
@@ -43,14 +43,15 @@ with sync_playwright() as p:
 
     if phase == 'off':
         pg.wait_for_timeout(800)
-        scripts = pg.locator('script[data-wm-oa-switcher]').count()
-        check('没接 OA：挂载点空着、不可见；脚本照样只插了一次', mount.inner_html() == '' and not mount.is_visible() and scripts == 1, (mount.inner_html()[:60], scripts))
-        check('没接 OA：切换器的请求没有失败的、控制台没有报错', not bad and not errors, (bad, errors[:3]))
+        scripts, css = pg.locator('script[data-wm-oa-switcher]').count(), pg.locator('link[data-wm-oa-switcher-css]').count()
+        check('没接 OA：挂载点空着、不可见；样式、脚本都没插', mount.inner_html() == '' and not mount.is_visible() and scripts == 0 and css == 0, (mount.inner_html()[:60], scripts, css))
+        check('没接 OA：页面上没有 wm-oa-switcher 标记，切换器一个请求都不发，控制台没有报错',
+              pg.locator('meta[name=wm-oa-switcher]').count() == 0 and not oa_reqs and not errors, (oa_reqs, errors[:3]))
     else:
         pg.wait_for_selector('.wm-brand-row [data-oa-synthetic]')
         check('接了 OA：挂载点出现后脚本才插进来，公共端脚本把入口写进挂载点、标出当前应用',
               mount.locator('[data-oa-synthetic]').count() == 1 and mount.locator('[data-app=workbench-market][data-current="1"]').count() == 1
-              and pg.locator('script[data-wm-oa-switcher]').count() == 1 and pg.evaluate('window.__oaBoots') == 1)
+              and pg.locator('script[data-wm-oa-switcher]').count() == 1 and pg.locator('link[data-wm-oa-switcher-css]').count() == 1 and pg.evaluate('window.__oaBoots') == 1)
         check('浏览器只访问本站同源地址（注册表、样式、脚本都经本站）', hosts == {urlparse(M).netloc}, sorted(hosts))
         check('接了 OA：切换器的请求没有失败的、控制台没有报错', not bad and not errors, (bad, errors[:3]))
         pg.locator('[data-testid="nav-/work-items"]').click()
@@ -63,7 +64,7 @@ with sync_playwright() as p:
         pg.wait_for_selector('.wm-brand-row [data-oa-synthetic]', timeout=10000)
         check('进无边框页面再回来（外壳卸下又挂回来）：带计数参数重插脚本，入口又出来',
               pg.locator('script[data-wm-oa-switcher]').count() == 2 and pg.locator('script[data-wm-oa-switcher="2"]').get_attribute('src') == '/oa-switcher.js?again=2'
-              and pg.evaluate('window.__oaBoots') == 2)
+              and pg.locator('link[data-wm-oa-switcher-css]').count() == 1 and pg.evaluate('window.__oaBoots') == 2)
         check('重挂以后：切换器的请求也没有失败的', not bad, bad)
         pg.set_viewport_size({'width': 1093, 'height': 614})
         pg.wait_for_timeout(300)
