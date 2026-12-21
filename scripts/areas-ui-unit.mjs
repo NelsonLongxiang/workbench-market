@@ -12,8 +12,8 @@ const v = areasOf(body);
 ok('列表：形状不对的丢掉（没标识、状态认不出、不是对象）', v.areas.length === 3, J(v.areas));
 ok('列表：等负责人的在前，再在用的，已撤的最后', v.areas.map((a) => a.id).join() === 'buy,fin,old');
 ok('列表：规范版本只认正整数；不再标「由部门迁来」（部门清退，属主 2026-12-21）', !('fromDepartment' in v.areas[0]) && v.areas[1].specVersion === 3 && v.areas[0].specVersion === null);
-ok('can：三项照服务端给', v.can.create && v.can.migrate && v.can.assignLead);
-ok('can：没给、给的不是严格的 true（比如 PR3a 之前的服务端没带 can）：都不能', J(areasOf({ areas: [] }).can) === J({ create: false, migrate: false, assignLead: false }) && areasOf({ can: { create: 'true', migrate: 1 } }).can.create === false);
+ok('can：两项照服务端给；服务端多给的 migrate（部门清退前的老应答）不收', v.can.create && v.can.assignLead && !('migrate' in v.can));
+ok('can：没给、给的不是严格的 true（比如 PR3a 之前的服务端没带 can）：都不能', J(areasOf({ areas: [] }).can) === J({ create: false, assignLead: false }) && areasOf({ can: { create: 'true', assign_lead: 1 } }).can.create === false && areasOf({ can: { create: 'true', assign_lead: 1 } }).can.assignLead === false);
 ok('应答不是对象：空列表、都不能', areasOf(null).areas.length === 0 && areasOf('x').can.create === false);
 ok('状态各一句人话，没有英文代号', ['pending-lead', 'active', 'retired'].every((s) => STATUS_TEXT[s] && !/[A-Za-z]/.test(STATUS_TEXT[s])) && PENDING_LEAD_HINT.includes('安排事'));
 

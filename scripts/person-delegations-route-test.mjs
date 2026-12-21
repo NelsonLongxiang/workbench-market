@@ -3,7 +3,7 @@
 /**
  * #1107 B-3 第三片（最小部分）：按人代办委托的对外面——本人签、列、撤的路由（server/src/routes/person-delegations.ts）。
  * 起真实服务器（隔离数据目录 + 假登录提供方，只在 NODE_ENV=test 下干活），走真 HTTP：
- * 种数据照 person-delegations-unit 的姿势（直接 SQL 种名册席位、分配行、部门授予；不起第二套服务）：
+ * 种数据照 person-delegations-unit 的姿势（直接 SQL 种名册席位、分配行、领域与授予；不起第二套服务）：
  *   一 未登录/认不出：列、签、撤都 401。
  *   二 列：200、空清单也是 200，带期限上限（1..90 缺省 30）与可委托作用域；alpha 看不到 beta 的委托。
  *   三 签：alpha 在自己的助理席位上签成功 201、status=active、principal 是本人；不认识的字段 400、坏期限 400、
@@ -20,7 +20,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { SESSIONS } from './identity-fake-provider.mjs';
-import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { areaSeed } from './lib/area-seed.mjs';
 
 const PRELOAD = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), 'identity-fake-preload.mjs')).href;
 let pass = 0, fail = 0;
@@ -62,7 +62,7 @@ try {
   const A = SESSIONS.alpha, B = SESSIONS.beta;
   const NOPE = 'not-a-real-session-12345';
 
-  // —— 种数据：人、部门与授予、台、名册席位、分给本人并标助理（照 person-delegations-unit 的姿势） ——
+  // —— 种数据：人、领域与授予、台、名册席位、分给本人并标助理（照 person-delegations-unit 的姿势） ——
   // 等等库文件：ready 只代表 HTTP 起来了，库在第一次被碰时才开。直接打开种行。
   const d0 = new DatabaseSync(join(DATA, 'workbench-market.db'), { timeout: 5000 });
   d0.exec('PRAGMA busy_timeout = 5000');
@@ -71,9 +71,10 @@ try {
     // 人不在这里种：直接 INSERT principals 行（不带 principal_identities 绑定行）会让身份解析按
     // 「已有主体未绑定到本提供方」拒绝认领（principal.ts:175 的 unbound 分支），登录反而通不过。
     // 第一次带假会话的请求会自动建人并绑定（真实平台对新人就是这么做的），下面第一条 GET 就是。
-    const seed = legacySeed(join(DATA, 'workbench-market.db'));
-    seed.department('alpha', '合成部门甲');
-    seed.grant('user:alpha', 'dept-member', 'dept:alpha');
+    // 部门已清退：台绑领域 alpha，本人在这个领域的领域成员授予直接写库造（scripts/lib/area-seed.mjs）
+    const seed = areaSeed(join(DATA, 'workbench-market.db'));
+    seed.area('alpha', '合成领域甲');
+    seed.grant('user:alpha', 'area-member', 'area:alpha');
     seeded = 'ok';
   } catch (e) { seeded = 'ERR ' + String(e.message).slice(0, 120); }
   d0.close();
@@ -101,7 +102,7 @@ try {
   ok('带上限（1..90 缺省 30）', empty.body?.limits?.min_expires_in_days === 1 && empty.body?.limits?.max_expires_in_days === 90 && empty.body?.limits?.default_expires_in_days === 30);
   ok('带可委托作用域', Array.isArray(empty.body?.scopes) && empty.body.scopes.includes('bench:read'));
 
-  // —— 造台：直接种 bench_views 行（createBench 在服务进程里才能调；测试进程写同一库，绑到部门 alpha） ——
+  // —— 造台：直接种 bench_views 行（createBench 在服务进程里才能调；测试进程写同一库，绑到领域 alpha） ——
   const slug = 'bench-pd';
   {
     const d2 = new DatabaseSync(join(DATA, 'workbench-market.db'), { timeout: 5000 });

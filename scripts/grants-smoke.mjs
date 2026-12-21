@@ -25,7 +25,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
-import { legacySeed, deptGrantRows } from './lib/legacy-dept-seed.mjs';
+import { areaSeed, scopeGrantRows } from './lib/area-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -481,39 +481,53 @@ try {
       show({ wider: wider.status, objOther: objOther.status, sameScope: sameScope.status, all: all.status, objSame: objSame.status, bad }));
   }
 
-  // ---------- 六之二、范围给人看的名字（scope_name）：部门范围给部门名，别的范围给 null（部门不存在的范围起草就被拒，名字给 null 只是兜底） ----------
+  // ---------- 六之二、部门范围（dept:）：部门已清退，起草、提交、放行一律 422；清退前留下的那种，范围的名字只取同标识领域的名字，取不到给 null ----------
   {
-    // 部门已停写：部门、dept: 范围的授予都是停写前就有的，直接写库造（scripts/lib/legacy-dept-seed.mjs）
-    const seed = legacySeed(join(srv.data, 'workbench-market.db'));
-    seed.department('syn-sales', '合成销售部');
+    // 部门都已迁成同名领域（部门表已删）：syn-sales 有同标识的领域，syn-gone 没有。清退前留下的 dept: 授予起草就拒，只能直接写库造（scripts/lib/area-seed.mjs）
+    const dbFile = join(srv.data, 'workbench-market.db');
+    const seed = areaSeed(dbFile);
+    seed.area('syn-sales', '合成销售');
     const issue = async (body) => { const d = await draft(body); await step(d.json?.grant?.id, 'submit'); const a = await step(d.json?.grant?.id, 'approve'); return { id: d.json?.grant?.id, draft: d.status, approve: a.status }; };
-    const dept = { id: seed.grant('user:beta', 'dept-lead', 'dept:syn-sales', { reason: '合成' }), draft: 201, approve: 200 };
-    { const rows = deptGrantRows(join(srv.data, 'workbench-market.db')); check(["user:beta dept-lead dept:syn-sales active"].every((x) => rows.includes(x)), '（前置）停写前就有的 dept: 授予确实在、状态对（直接写库造；没造出来时后面「被拒 / 不认」的断言不能白白成立）', rows); }
+    // 三步都拒，不论角色、同标识的领域在不在：新起草的；清退前就在草稿里的去提交；清退前就在待核的去放行（本机命令行，属主）
+    const fresh = await draft({ principal: 'user:beta', role: 'dept-member', scope: 'dept:syn-sales' });
+    const inDraft = seed.grant('user:beta', 'dept-member', 'dept:syn-sales', { reason: '合成：清退前的草稿', to: 'draft' });
+    const inPending = seed.grant('user:beta', 'dept-lead', 'dept:syn-gone', { reason: '合成：清退前的待核', to: 'pending' });
+    const sub = await step(inDraft, 'submit'), appr = await step(inPending, 'approve');
+    const stay = [];
+    for (const id of [inDraft, inPending]) stay.push((await srv.call('GET', `/api/grants/${id}`)).json?.grant?.status);
+    const closed = (r) => `${r.status}:${r.json?.error}`;
+    check(closed(fresh) === '422:dept_scope_closed' && closed(sub) === '422:dept_scope_closed' && closed(appr) === '422:dept_scope_closed' && show(stay) === show(['draft', 'pending']),
+      '部门已清退：dept: 范围的授予起草、提交、放行都 422 dept_scope_closed（同标识的领域在也一样，属主也一样）；清退前的草稿、待核原样不动',
+      show({ fresh: closed(fresh), sub: closed(sub), appr: closed(appr), stay }));
+    const dept = { id: seed.grant('user:beta', 'dept-lead', 'dept:syn-sales', { reason: '合成：清退前留下的' }), draft: 201, approve: 200 };
+    const gone = { id: seed.grant('user:beta', 'dept-member', 'dept:syn-gone', { reason: '合成：清退前留下的' }), draft: 201, approve: 200 };
+    { const rows = scopeGrantRows(dbFile, 'dept:'); check(['user:beta dept-lead dept:syn-sales active', 'user:beta dept-member dept:syn-gone active'].every((x) => rows.includes(x)), '（前置）清退前留下的 dept: 授予确实在、状态是生效（直接写库造；没造出来时后面名字的断言不能白白成立）', rows); }
     const wide = await issue({ principal: 'user:beta', role: 'member', scope: '*' });
     const list = (await srv.call('GET', '/api/grants?principal=user:beta')).json?.grants ?? [];
     const byId = (id) => list.find((g) => g.id === id);
     const one = (await srv.call('GET', `/api/grants/${dept.id}`)).json;
+    const oneGone = (await srv.call('GET', `/api/grants/${gone.id}`)).json;
     const me = await srv.call('GET', '/api/auth/me', { headers: { ...REMOTE, ...same }, session: SESSIONS.beta });
     const myRoles = me.json?.roles ?? [];
-    const myDept = myRoles.find((r) => r.scope === 'dept:syn-sales'), myWide = myRoles.find((r) => r.scope === '*' && r.id === 'member');
+    const myDept = myRoles.find((r) => r.scope === 'dept:syn-sales'), myGone = myRoles.find((r) => r.scope === 'dept:syn-gone'), myWide = myRoles.find((r) => r.scope === '*' && r.id === 'member');
     check(dept.approve === 200 && wide.approve === 200
-      && byId(dept.id)?.scope_name === '合成销售部' && byId(wide.id)?.scope_name === null
-      && (one?.grant ?? one)?.scope_name === '合成销售部'
-      && myDept?.scope_name === '合成销售部' && myWide && myWide.scope_name === null
+      && byId(dept.id)?.scope_name === '合成销售' && byId(gone.id)?.scope_name === null && byId(wide.id)?.scope_name === null
+      && (one?.grant ?? one)?.scope_name === '合成销售' && (oneGone?.grant ?? oneGone)?.scope_name === null
+      && myDept?.scope_name === '合成销售' && myGone && myGone.scope_name === null && myWide && myWide.scope_name === null
       && list.every((g) => g.scope_name === null || (typeof g.scope_name === 'string' && !g.scope_name.includes(':'))),
-      '范围的名字：部门范围的授予在授予列表、单条、本人的 /api/auth/me 里都带部门名；* 等别的范围给 null；名字里不带标识',
-      show({ dept, wide, list: list.map((g) => [g.scope, g.scope_name]), one: (one?.grant ?? one)?.scope_name, me: myRoles.map((r) => [r.id, r.scope, r.scope_name]) }));
+      '范围的名字：清退前留下的 dept: 授予在授予列表、单条、本人的 /api/auth/me 里都带同标识领域的名字，没有这个领域的给 null（部门表已删，不再有部门名）；* 等别的范围给 null；名字里不带标识',
+      show({ dept, gone, wide, list: list.map((g) => [g.scope, g.status, g.scope_name]), one: (one?.grant ?? one)?.scope_name, oneGone: (oneGone?.grant ?? oneGone)?.scope_name, me: myRoles.map((r) => [r.id, r.scope, r.scope_name]) }));
   }
 
   // ---------- 六之三、范围起不起作用（scope_effect）和领域的名字：口径由领域第 1 步的后端定（11-20），授予页照它只显示一个状态 ----------
-  //   * → all；area:<x> → area，scope_name 给领域名；dept:<x> → dept；未登记的 bench: → none，scope_name 回退到 slug；object: → none。只看范围前缀，和状态无关。
+  //   * → all；area:<x> → area，scope_name 给领域名；dept:<x>（清退前留下的）→ dept，scope_name 给同标识领域的名字；未登记的 bench: → none，scope_name 回退到 slug；object: → none。只看范围前缀，和状态无关。
   //   列表、单条、本人的 /api/auth/me、以某人的身份看（/api/principals/:id/access 的 effective 跟着 scope_effect）口径一样；领域撤了，scope_name 照样给名字。
   {
     const mk = await srv.call('POST', '/api/areas', { body: { id: 'syn-fin', name: '合成利润核算' } }); // 本机命令行（属主）建领域
     const issue = async (body) => { const d = await draft(body); await step(d.json?.grant?.id, 'submit'); const a = await step(d.json?.grant?.id, 'approve'); return { id: d.json?.grant?.id, draft: d.status, approve: a.status, err: a.json?.error ?? d.json?.error }; };
     const all = await issue({ principal: 'user:alpha', role: 'member', scope: '*' });
     const area = await issue({ principal: 'user:alpha', role: 'area-lead', scope: 'area:syn-fin' });
-    const dept = { id: legacySeed(join(srv.data, 'workbench-market.db')).grant('user:alpha', 'dept-lead', 'dept:syn-sales', { reason: '合成' }), draft: 201, approve: 200 }; // 部门已停写：停写前就有的
+    const dept = { id: areaSeed(join(srv.data, 'workbench-market.db')).grant('user:alpha', 'dept-lead', 'dept:syn-sales', { reason: '合成：清退前留下的' }), draft: 201, approve: 200 }; // 部门已清退：起草就拒，直接写库造清退前留下的
     const bench = await issue({ principal: 'user:alpha', role: 'member', scope: 'bench:7' });
     const obj = await issue({ principal: 'user:alpha', role: 'obj', scope: 'object:stage-7f' });
     const list = (await srv.call('GET', '/api/grants?principal=user:alpha')).json?.grants ?? [];
@@ -524,14 +538,14 @@ try {
     const acc = (await srv.call('GET', '/api/principals/user:alpha/access', { headers: token })).json?.active ?? [];
     const accOf = (scope) => { const g = acc.find((x) => x.scope === scope); return g ? [g.scope_effect, g.effective, g.scope_name] : null; };
     const want = {
-      all: ['active', 'all', null], area: ['active', 'area', '合成利润核算'], dept: ['active', 'dept', '合成销售部'], bench: ['active', 'none', '7'], obj: ['active', 'none', null],
+      all: ['active', 'all', null], area: ['active', 'area', '合成利润核算'], dept: ['active', 'none', '合成销售'], bench: ['active', 'none', '7'], obj: ['active', 'none', null],
     };
     const got = { all: pick(all.id), area: pick(area.id), dept: pick(dept.id), bench: pick(bench.id), obj: pick(obj.id) };
     check(mk.status === 201 && [all, area, dept, bench, obj].every((x) => x.approve === 200) && show(got) === show(want)
       && show(await one(area.id)) === show(['area', '合成利润核算']) && show(await one(bench.id)) === show(['none', '7'])
       && myArea?.scope_effect === 'area' && myArea?.scope_name === '合成利润核算' && myBench?.scope_effect === 'none' && myBench?.scope_name === '7'
-      && show(accOf('area:syn-fin')) === show(['area', true, '合成利润核算']) && show(accOf('dept:syn-sales')) === show(['dept', true, '合成销售部']) && show(accOf('bench:7')) === show(['none', false, '7']) && show(accOf('*')) === show(['all', true, null]),
-      '范围起不起作用：* 是 all，area: 是 area 并带领域名，dept: 是 dept 并带部门名，bench:、object: 是 none；列表、单条、本人的 /api/auth/me、以某人的身份看（effective 跟着它）一样',
+      && show(accOf('area:syn-fin')) === show(['area', true, '合成利润核算']) && show(accOf('dept:syn-sales')) === show(['none', false, '合成销售']) && show(accOf('bench:7')) === show(['none', false, '7']) && show(accOf('*')) === show(['all', true, null]),
+      '范围起不起作用：* 是 all，area: 是 area 并带领域名，dept:（清退前留下的）是 none（判定一律不认）但带同标识领域的名字，bench:、object: 是 none；列表、单条、本人的 /api/auth/me、以某人的身份看（effective 跟着它）一样',
       show({ mk: mk.status, issued: { all, area, dept, bench, obj }, got, one: [await one(area.id), await one(bench.id)], me: me.map((r) => [r.scope, r.scope_effect, r.scope_name]), acc: acc.map((g) => [g.scope, g.scope_effect, g.effective, g.scope_name]) }));
     const ret = await srv.call('POST', '/api/areas/syn-fin/retire', { body: { reason: '合成：撤掉看名字还在不在' } });
     const after = (await srv.call('GET', '/api/grants?principal=user:alpha')).json?.grants?.find((x) => x.id === area.id);

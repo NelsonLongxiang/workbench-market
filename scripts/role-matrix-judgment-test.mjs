@@ -4,10 +4,13 @@
  * 「谁能做什么」的矩阵和真实判定逐格对照（单测）：矩阵（roles.ts 的 roleMatrix）说一个角色在某块某类上能做什么，
  * 就拿一个只持这个角色授予的人，把这一块里登记成这一类的每个动作都真的问一遍统一判定，按同样的口径归拢，结果必须逐格相同。
  *
- *   · 问判定用的类别、按不按部门问，照 judgment-builtins.ts 的 ASKED（和路由放行同一张表）；
- *   · 授予范围由部门给的角色（部门负责人、AI 员工、访客、组织角色）发到 dept:sales，其余发「全部」；
- *     AI 员工发给席位，席位的责任人持管理层授予（责任人复核过得去）；
- *   · 全公司那一档问 judge，部门那一档问 scopedVerdict（dept:sales），只限自己的只在 SELF_DECIDED 上、而且两档都拒时才算；
+ *   · 问判定用的类别、按不按范围问，照 judgment-builtins.ts 的 ASKED（和路由放行同一张表）；
+ *   · 授予范围由授予给的角色（部门负责人、AI 员工、访客、组织角色，和领域的预设）发到领域 sales（area:sales），其余发「全部」；
+ *     部门已清退（属主 2026-12-21）：dept: 范围的授予起草就拒、判定也不认，范围由授予给的只剩领域这一种；
+ *     AI 员工发给席位，席位的责任人持管理层授予，另在 area:sales 上持组织角色 dept-member（读、写）——领域自己的动作（areaVerdict）复核责任人
+ *     只认范围正好是 area:<领域> 的授予，台和经验库（scopedVerdict）认 *，两边都要过得去；
+ *   · 全公司那一档问 judge，范围那一档问 scopedVerdict（台、经验条目照旧写 dept:sales，认的是 area:sales）和 areaVerdict（领域、报告维度），
+ *     只限自己的只在 SELF_DECIDED 上、而且两档都拒时才算；
  *   · 守护：只持普通员工授予的人，台的每个动作统一判定都拒（台的读按「写」问）；
  *   · 还抽几格写死，看矩阵说的正是这次要改的那几处：普通员工、部门负责人在经验库的拍板那一格不能做；
  *     普通员工看台的数据不是「全部」（台的读按「写」问）；部门负责人只在台和经验库上「范围内」。
@@ -18,7 +21,7 @@
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { legacyGrantIn, deptGrantRows } from './lib/legacy-dept-seed.mjs';
+import { scopeGrantRows } from './lib/area-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -49,8 +52,7 @@ try {
   }
   const grants = svc('grants');
   grants.setRoles(roles.buildRoles(roles.INITIAL_ORG_ROLES, catalog));
-  svc('departments').upsert({ id: 'sales', name: '合成 sales', functionCode: null, lead: null }, 'cli', Date.now());
-  // 领域 sales：领域的三个预设授予到 area:sales（建好直接改成 active，起草 area-member 要领域已有负责人）
+  // 领域 sales：范围由授予给的角色都授予到 area:sales（建好直接改成 active，起草 area-member 这些要领域已有负责人）
   svc('areas').create({ id: 'sales', name: '合成 sales' }, { by: 'cli', principal: null }, Date.now());
   db.prepare("UPDATE areas SET status = 'active' WHERE id = 'sales'").run(); // 合成：直接当作已有负责人，这里只看矩阵
 
@@ -58,8 +60,6 @@ try {
   const cli = { by: 'cli', principal: null, owner: true };
   const insert = (id, kind = 'person', owner = '') => db.prepare('INSERT INTO principals (id, id_key, kind, owner) VALUES (?, ?, ?, ?)').run(id, id.toLowerCase(), kind, owner);
   const give = (principal, role, scope) => {
-    // 部门已停写：dept: 范围的授予新起草会被拒，造成「停写前就生效的」那种（scripts/lib/legacy-dept-seed.mjs）
-    if (scope.startsWith('dept:')) return void legacyGrantIn(db, principal, role, scope, { reason: '合成：矩阵对照', expiresAt: role === 'guest' ? now + 86_400_000 : null });
     const d = grants.draft({ principal, role, scope, expiresAt: role === 'guest' ? now + 86_400_000 : null, reason: '合成：矩阵对照' }, cli);
     if (!d.ok) throw new Error(`起草 ${principal} ${role} 失败：${d.code}`);
     grants.submit(d.grant.id, cli);
@@ -70,17 +70,19 @@ try {
   const all = grants.roles();
   const byDept = (r) => roles.SCOPED_PRESETS.includes(r.id) || (!r.platform && !r.custom);
   // 每个角色一个只持这一条授予的主体
-  insert('user:resp'); give('user:resp', 'management', '*');
+  insert('user:resp'); give('user:resp', 'management', '*'); give('user:resp', 'dept-member', 'area:sales');
   const holder = new Map();
   for (const r of all) {
     const nonPerson = roles.NON_PERSON_ONLY_ROLES.includes(r.id);
     const id = nonPerson ? `seat:mx-${r.id}` : `user:mx-${r.id}`;
     insert(id, nonPerson ? 'seat' : 'person', nonPerson ? 'user:resp' : '');
-    give(id, r.id, roles.AREA_PRESETS.includes(r.id) ? 'area:sales' : byDept(r) ? 'dept:sales' : '*');
+    give(id, r.id, byDept(r) ? 'area:sales' : '*');
     holder.set(r.id, { type: 'principal', id, kind: nonPerson ? 'seat' : 'person', status: 'active', owner: nonPerson ? 'user:resp' : '' });
   }
-  { const rows = deptGrantRows(db); const want = all.filter((r) => !roles.AREA_PRESETS.includes(r.id) && byDept(r)).length;
-    check(want > 0 && rows.length === want && rows.every((x) => / dept:sales active$/.test(x)), '（前置）停写前就有的 dept: 授予确实在、状态对（直接写库造；没造出来时后面「被拒 / 不认」的断言不能白白成立）', rows); }
+  { const rows = scopeGrantRows(db, 'area:').filter((x) => !x.startsWith('user:resp ')); const want = all.filter((r) => byDept(r)).map((r) => r.id).sort();
+    const got = rows.map((x) => x.split(' ')[1]).sort();
+    check(want.length > 0 && show(got) === show(want) && rows.every((x) => / area:sales active$/.test(x)) && scopeGrantRows(db, 'dept:').length === 0,
+      '（前置）范围由授予给的角色各有一条 area:sales 上生效的授予，库里没有 dept: 授予', show({ rows, want })); }
 
   // 拿真实判定归拢出来的格子
   const derived = (r) => {
@@ -121,11 +123,11 @@ try {
   const picks = {
     memberKnowledgeDecide: member.knowledge.decide, leadKnowledgeDecide: lead.knowledge.decide,
     memberBenchRead: member['bench-data'].read, memberWorkDecide: member.work.decide,
-    leadBenchRead: lead['bench-data'].read, leadKnowledgeRead: lead.knowledge.read, leadWorkRead: lead.work.read, leadTeamRead: lead.team.read,
+    leadBenchRead: lead['bench-data'].read, leadKnowledgeRead: lead.knowledge.read, leadAreaRead: lead.area.read, leadWorkRead: lead.work.read, leadTeamRead: lead.team.read,
   };
   check(picks.memberKnowledgeDecide === 'none' && picks.leadKnowledgeDecide === 'none' && picks.memberBenchRead !== 'all' && picks.memberWorkDecide === 'self'
-      && picks.leadBenchRead === 'scoped' && picks.leadKnowledgeRead === 'scoped' && picks.leadWorkRead !== 'scoped' && picks.leadTeamRead === 'none',
-    '抽格：经验库的拍板，普通员工、部门负责人都不能（不再显示「只限自己的」「范围内」）；普通员工看台的数据不是「全部」（台的读按「写」问）、事项的拍板只限自己的；部门负责人只在台和经验库上「范围内」', show(picks));
+      && picks.leadBenchRead === 'scoped' && picks.leadKnowledgeRead === 'scoped' && picks.leadAreaRead === 'scoped' && picks.leadWorkRead !== 'scoped' && picks.leadTeamRead === 'none',
+    '抽格：经验库的拍板，普通员工、部门负责人都不能（不再显示「只限自己的」「范围内」）；普通员工看台的数据不是「全部」（台的读按「写」问）、事项的拍板只限自己的；部门负责人（部门清退后带 area: 范围授予）在台、经验库和领域上「范围内」，事项、团队不是', show(picks));
   // 守护：台里是业务数据。只持普通员工授予（全公司业务的「看」）的人，问任何一个台的动作，统一判定都要拒——
   // 台的读按「写」问（ASKED），不能因为普通员工能「看」就打开台的数据。把哪个台的动作改成按「看」问，这里就红
   const emp = holder.get('member');

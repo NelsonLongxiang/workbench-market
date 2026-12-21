@@ -31,7 +31,7 @@
  *   N1（#965 y3）名字取不到给 null，不退回内部串
  *   G12（#930 统筹验收）产出方只有 person 记 human；带报告动作的自定义角色两人放行：提议没放行、授予没放行都不生效
  *   G11（#930 独立验收）只能看台的人读报告、生成、绑定 403；冻结后补论断、论断挂到不存在的报告都拒；三张冻结的表在库里 UPDATE、DELETE、INSERT OR REPLACE 都拒
- *   F（A～D 验收建议的补测）F1 预设 member 读不了报告；F2 领域授予读得了、回应得了；F2b 只有 read 档的领域授予读不了；F3 老部门的授予记进位置；F4 旧报告带它那一版模板
+ *   F（A～D 验收建议的补测）F1 预设 member 读不了报告；F2 领域授予读得了、回应得了；F2b 只有 read 档的领域授予读不了；F3 台绑的领域的授予记进位置、别的领域的不记；F4 旧报告带它那一版模板
  *   S （报告第 1 步 F，用例 16）跨台的同一事物 GET /api/report-subjects/:subject：按读者能读的台裁剪；读不到的台上的报告、台名、份数都不出现；没开过台库的台不建库
  *   S4 （#996 验收探针）只有 render、只有 respond 的授予：单台清单 403，跨台清单也读不了（钉住判法是 report-read）
  *   S5 （#996 验收建议①～④）合计是份数不是台数；?limit=1 每台只回 1 份；names 只带本台报告的维度和产出方；没有这件事物报告的台不列
@@ -49,7 +49,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
-import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { areaSeed } from './lib/area-seed.mjs';
 import { REPORT_LIST_CLAIMS_MAX, reportListSource } from '../server/src/services/bench-store-core.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -996,17 +996,18 @@ try {
     const rvk = await revoke('user:beta', 'k-reader');
     check(kput.status === 200 && gk && bk.status === 200 && f2b.one === 403 && f2b.list === 403 && ubk.status === 200 && rvk === 200,
       'F2b 只有 read 档、范围 area:zeta 的自定义角色，台绑到 zeta：读报告、读清单 403（读报告在范围档也按 write 判）', { kput: kput.status, gk, bk: bk.status, f2b, ubk: ubk.status, rvk });
-    // F3（#932 验收 s1）老部门：台绑到部门 dv-old，dept:dv-old 的授予记进回应的位置，dept:dv-else 的不记
-    const seed = legacySeed(join(srv.data, 'workbench-market.db'));
-    seed.department('dv-old', '合成老部门'); seed.department('dv-else', '合成别的老部门');
-    seed.grant('user:alpha', 'dept-member', 'dept:dv-old'); seed.grant('user:alpha', 'dept-member', 'dept:dv-else');
-    const bd = await bv(boss, 'PUT', '/synth-orders/binding', { department: 'dv-old' });
-    const rep3 = await gen(boss, G({ subject: 'card:synth-orders@dept' }));
-    const r3 = await bv(boss, 'POST', `/synth-orders/reports/${rep3.json?.report?.id}/responses`, { claim_key: 'conclusion-1', stance: 'agree', reason: '合成：看部门位置' });
+    // F3（#932 验收 s1）台绑到一个领域：这个领域（dv-bound）的授予记进回应的位置，同一个人在别的领域（dv-else）的授予不记。
+    // 原来测的是没迁成领域的老部门（dept: 授予）；部门已清退，台只能绑领域，改成同一条规则在两个领域上测（领域和授予直接写库造，scripts/lib/area-seed.mjs）
+    const seed = areaSeed(join(srv.data, 'workbench-market.db'));
+    seed.area('dv-bound', '合成台绑的领域'); seed.area('dv-else', '合成别的领域');
+    seed.grant('user:alpha', 'area-member', 'area:dv-bound'); seed.grant('user:alpha', 'area-member', 'area:dv-else');
+    const bd = await bv(boss, 'PUT', '/synth-orders/binding', { department: 'dv-bound' });
+    const rep3 = await gen(boss, G({ subject: 'card:synth-orders@area' }));
+    const r3 = await bv(boss, 'POST', `/synth-orders/reports/${rep3.json?.report?.id}/responses`, { claim_key: 'conclusion-1', stance: 'agree', reason: '合成：看领域位置' });
     const pos3 = r3.json?.response?.position ?? '';
     const ub3 = await bv(boss, 'PUT', '/synth-orders/binding', { department: '' });
-    check(bd.status === 200 && r3.status === 201 && pos3.includes('dept-member@dept:dv-old') && !pos3.includes('dv-else') && ub3.status === 200,
-      'F3 台绑到老部门 dv-old：dept:dv-old 的授予记进位置，dept:dv-else 的不记', { bd: [bd.status, bd.text?.slice(0, 100)], r3: r3.status, pos3, ub3: ub3.status });
+    check(bd.status === 200 && r3.status === 201 && pos3.includes('area-member@area:dv-bound') && !pos3.includes('dv-else') && ub3.status === 200,
+      'F3 台绑到领域 dv-bound：area:dv-bound 的授予记进位置，同一个人在 area:dv-else 的授予不记', { bd: [bd.status, bd.text?.slice(0, 100)], r3: r3.status, pos3, ub3: ub3.status });
     // F4（#937 验收 s5）读旧报告带的是它生成时那一版模板（第 1 版有结论、风险两类），不是现在生效的第 2 版
     const old = (await bv(boss, 'GET', `/synth-orders/reports/${rid0}`)).json;
     const kinds = (old?.template?.claims ?? []).map((c) => c.kind);

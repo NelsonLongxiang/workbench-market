@@ -13,7 +13,7 @@
       "seed": [
         { "table": "principals", "row": { "id": "user:alpha", "id_key": "user:alpha", "kind": "person", "display_name": "合成alpha", "status": "active" } },
         { "table": "principal_identities", "row": { "provider": "fake", "external_id": "alpha", "external_key": "alpha", "principal_id": "user:alpha", "created_at": "2026-12-09T00:00:00Z" } },
-        { "table": "departments", "row": { "id": "alpha", "name": "合成部门甲", "created_at": 1765200000000, "updated_at": 1765200000000 } },
+        { "table": "areas", "row": { "id": "alpha", "name": "合成部门甲", "status": "active", "source": "manual", "created_at": 0, "created_by": "cli", "updated_at": 0, "updated_by": "cli" } },
         { "table": "bench_views", "row": { "slug": "bench-pd", "title": "委托测试台", "created_by": "replay", "department_id": "alpha", "team_host": "", "team": "", "workbench_id": null, "created_at": 1765200000000 } },
         {
           "table": "a2a_peers",
@@ -31,7 +31,7 @@
           "table": "seat_assignments",
           "row": { "host": "b3c4d5e6", "team": "team-pd", "seat": "zone-pd/00000001", "seat_id": "seat-pd-000001", "principal_id": "user:alpha", "assigned_by": "replay", "assigned_at": 1765200000000, "peer_root": "https://node-pd.synthetic.invalid", "key_fingerprint": "sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", "assistant": 1 }
         },
-        { "table": "grants", "row": { "id": 9501, "principal_id": "user:alpha", "role": "dept-member", "scope": "dept:alpha", "reason": "合成：停写前就有的", "status": "draft", "created_by": "cli", "created_at": 0, "updated_at": 0 } }
+        { "table": "grants", "row": { "id": 9501, "principal_id": "user:alpha", "role": "area-member", "scope": "area:alpha", "reason": "合成", "status": "draft", "created_by": "cli", "created_at": 0, "updated_at": 0 } }
       ],
       "steps": [
         {

@@ -23,7 +23,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { seedMigratedDepartment } from './lib/legacy-dept-seed.mjs';
+import { seedArea } from './lib/area-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -128,7 +128,7 @@ try {
   seatIns.run(HOST, TEAM_A2, LEGACY.seat, '', '合成别队旧席位', 'member', now, now);
   seatIns.run(HOST2, TEAM, MEMBER.seat, MEMBER.seat_id, '合成别节点成员', 'member', now, now);
   // 部门负责人、团队认领由属主（本机命令行）做，直接生效；管理口令做只记成提议（规范 14「关系由谁说了算」），这里要的是已确认的关系
-  const dept = seedMigratedDepartment(DEPT_DB(), 'sales', '合成销售部', 'user:beta');
+  const dept = seedArea(DEPT_DB(), 'sales', '合成销售部', 'user:beta');
   const claim = await call('POST', '/api/teams/claim', {}, { host: HOST, team: TEAM, department: 'sales' });
   const as1 = await call('POST', '/api/teams/assign', WHO.负责人, { host: HOST, team: TEAM, ...MEMBER, principal: 'user:no-flag' });
   const as2 = await call('POST', '/api/teams/assign', WHO.负责人, { host: HOST, team: TEAM, ...LEGACY, principal: 'user:no-flag' });

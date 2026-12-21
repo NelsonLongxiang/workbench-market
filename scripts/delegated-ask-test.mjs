@@ -23,7 +23,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { SESSIONS } from './identity-fake-provider.mjs';
-import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { areaSeed } from './lib/area-seed.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PRELOAD = pathToFileURL(join(ROOT, 'scripts', 'identity-fake-preload.mjs')).href;
@@ -176,9 +176,10 @@ try {
   ok('调不了，事项上没有多出答复', before.rpcError === -32601 && !(await can(mine)) && logged('other').length === 0, before);
 
   console.log('二、签委托');
-  const seed = legacySeed(join(DATA, 'workbench-market.db'));
-  seed.department('alpha', '合成部门甲');
-  seed.grant('user:alpha', 'dept-member', 'dept:alpha');
+  // 部门已清退：台绑领域 alpha，本人在这个领域的领域成员授予直接写库造（scripts/lib/area-seed.mjs）
+  const seed = areaSeed(join(DATA, 'workbench-market.db'));
+  seed.area('alpha', '合成领域甲');
+  seed.grant('user:alpha', 'area-member', 'area:alpha');
   sql("INSERT INTO bench_views (slug, title, created_by, created_at, department_id, team_host, team, workbench_id) VALUES ('bench-pd', '合成台', 'test', ?, 'alpha', '', '', NULL)", Date.now());
   const readOnly = await api('POST', '/api/person/delegations', A, { seat: MINE, scopes: ['bench:read'], benches: ['bench-pd'], expires_in_days: 7 });
   const readOnlyAnswer = await tool(mine, 'ask_answer', { ...S.other, text: 'x' });

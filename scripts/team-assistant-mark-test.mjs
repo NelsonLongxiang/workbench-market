@@ -24,7 +24,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
-import { legacySeed, deptGrantRows, seedMigratedDepartment } from './lib/legacy-dept-seed.mjs';
+import { scopeGrantRows, seedArea } from './lib/area-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(join(HERE, '..'));
@@ -153,7 +153,7 @@ try {
   }
 
   const now = new Date().toISOString();
-  // 种入两个合成节点、两个部门、四个团队
+  // 种入两个合成节点、两个领域、四个团队
   const addNode = (host, root, zone, fp, peerId, name) => {
     db.prepare('INSERT INTO a2a_roster_nodes (host, peer_root, peer_zone, reported_at, received_at, key_fingerprint) VALUES (?, ?, ?, ?, ?, ?)')
       .run(host, root, zone, now, now, fp);
@@ -177,15 +177,14 @@ try {
   // 种入一条在途事项，用来核对开关回滚不碰存量事项
   db.exec("INSERT INTO work_items (id, title, created_by, creator_principal, source_kind, seat) VALUES ('wi_assistant_canary', 'SYNTHETIC-CANARY-ITEM', 'user:alpha', 'user:alpha', 'agent', 'zone1/0000000b')");
 
-  // 部门 sales（负责人 beta，成员 alpha）和 ops（负责人 no-flag，用于测别队负责人越权）。
-  // 部门清退（属主 2026-12-21）：照迁移以后的样子造——同名领域，负责人带生效的领域负责人授予，团队负责人跟领域走
-  const seed = legacySeed(dbPath);
-  seedMigratedDepartment(dbPath, 'sales', '合成销售部', 'user:beta');
-  seedMigratedDepartment(dbPath, 'ops', '合成运营部', 'user:no-flag');
-  seed.member('sales', 'user:alpha');
-  const grantRows = deptGrantRows(dbPath);
-  if (!grantRows.includes('user:beta dept-lead dept:sales active') || !grantRows.includes('user:no-flag dept-lead dept:ops active')) {
-    throw new Error(`部门负责人授予未就绪：${show(grantRows)}`);
+  // 领域 sales（负责人 beta）和 ops（负责人 no-flag，用于测别队负责人越权）。
+  // 部门清退（属主 2026-12-21）：直接造领域，负责人带生效的领域负责人授予，团队负责人跟领域走。
+  // 原来还把 alpha 记成部门 sales 的成员：部门成员从清退 2a 起就不带权限、不影响可见，这里没有断言依赖它，随部门表一起去掉
+  seedArea(dbPath, 'sales', '合成销售部', 'user:beta');
+  seedArea(dbPath, 'ops', '合成运营部', 'user:no-flag');
+  const grantRows = scopeGrantRows(dbPath, 'area:');
+  if (!grantRows.includes('user:beta area-lead area:sales active') || !grantRows.includes('user:no-flag area-lead area:ops active')) {
+    throw new Error(`领域负责人授予未就绪：${show(grantRows)}`);
   }
 
   // 本机命令行（属主）认领 TEAM1（sales）、TEAM2（ops）和 HOST2/TEAM_OTHER_NODE（sales）

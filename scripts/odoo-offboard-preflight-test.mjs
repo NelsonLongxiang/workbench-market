@@ -158,7 +158,8 @@ try {
   // 过期的运行读权不算
   q.prepare("INSERT INTO sop_run_read_grants (run_id, subject, expires_at) VALUES (8, 'user:kim', datetime('now', '-1 day'))").run();
   // 完整管理员不算数的：范围不是 *（lou）、人已停用（mia，停用前放行的）
-  P('user:lou'); B('local', 'lou', 'user:lou'); A('lou'); q.prepare("INSERT INTO departments (id, name, created_at, updated_at) VALUES ('d1', '合成', 1, 1)").run(); G('user:lou', 'owner', 'dept:d1');
+  // 部门清退（属主 2026-12-21）后部门表已删：lou 那条改带领域范围，要守的只是「范围不是 *」
+  P('user:lou'); B('local', 'lou', 'user:lou'); A('lou'); G('user:lou', 'owner', 'area:d1');
   P('user:mia'); B('local', 'mia', 'user:mia'); A('mia'); G('user:mia', 'owner', '*'); q.prepare("UPDATE principals SET status = 'disabled' WHERE id = 'user:mia'").run();
   // 期限被直接写成文本日期（列是 INTEGER，SQLite 原样存文本）：不能当成永不过期
   P('user:nia'); B('local', 'nia', 'user:nia'); A('nia');

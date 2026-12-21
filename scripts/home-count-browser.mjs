@@ -2,8 +2,8 @@
 /** 「等你拍板」三处同数的浏览器回归（Python Playwright/Chromium）：侧栏角标、全景总结句、卡片区的件数必须是同一个数，
  *  而且只数「轮到看的人、能当场办」的；要到别处处理的、别人的事可以代办的都不算。
  *  造数据只走现有接口（名册是节点签名报上来的，没有 HTTP 入口，起实例前经名册服务的 recordRoster 记一份）：
- *    任务中心绑两个通知团队 team-a、team-b；部门「合成采购部」的负责人是会话登录的管理员（root-admin），team-a 认领到这个部门
- *    （都经部门和团队的正式入口，本机命令行即属主）；team-b 没有负责人。
+ *    任务中心绑两个通知团队 team-a、team-b；领域「合成采购部」的负责人是会话登录的管理员（root-admin），team-a 认领到这个领域
+ *    （领域和负责人直接写库造，团队认领经正式入口，本机命令行即属主）；team-b 没有负责人。
  *  第一段（负责人）：合成员工 alpha 给 team-a 建两件先过目的事项 → 放行归负责人，轮到他、能当场放行 → 三处都是 2；
  *    当场放行一件 → 三处都变 1，再放一件 → 都是 0（不刷新页面）；另建 SOP 执行若干，作为「要到别处处理的」，不进这三处；
  *    他这一视角没有「可以代办」那一组（他身上没有管理层授予）。建立人 alpha：不轮到他，三处都是 0。
@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startFakeGithub, ghPublish } from './github-fixture.mjs';
-import { seedMigratedDepartment } from './lib/legacy-dept-seed.mjs';
+import { seedArea } from './lib/area-seed.mjs';
 
 if (!existsSync('web/dist/index.html')) { console.error('缺 web/dist：先跑 pnpm --filter web build'); process.exit(2); }
 const ROOT = resolve('.');
@@ -63,10 +63,10 @@ try {
   // 可派的团队：任务中心上绑两个通知团队（合成名字），投到名册里那台宿主
   for (const t of ['team-a', 'team-b']) await call('POST', '/api/bindings', ADMIN, { target_type: 'sop', target_slug: 'task-center', agent_node: `zone/canvas/${t}`, direction: 'notify', notify_url: PEER });
   for (const h of [ALPHA, LEAD, MGMT]) await call('GET', '/api/auth/me', h); // 先登录一次，主体建出来
-  // 负责人：部门负责人 + 团队认领，都经正式入口（本机命令行即属主，直接生效）；team-b 不认领，没有负责人
+  // 负责人：领域负责人（直接写库造）+ 团队认领（经正式入口，本机命令行即属主，直接生效）；team-b 不认领，没有负责人
   const local = async (method, path, body) => { const r = await fetch(base + path, { method, headers: body !== undefined ? { 'content-type': 'application/json' } : {}, body: body !== undefined ? JSON.stringify(body) : undefined }); let j = null; try { j = await r.json(); } catch {} if (!r.ok) throw new Error(`${method} ${path} → ${r.status} ${JSON.stringify(j)}`); return j; };
-  // 部门清退（属主 2026-12-21）：照迁移以后的样子造——同名领域，负责人 root-admin 带生效的领域负责人授予（scripts/lib/legacy-dept-seed.mjs）
-  seedMigratedDepartment(join(TMP, 'data', 'workbench-market.db'), 'purchasing', '合成采购部', 'user:root-admin');
+  // 部门清退（属主 2026-12-21）：直接造领域，负责人 root-admin 带生效的领域负责人授予（scripts/lib/area-seed.mjs）
+  seedArea(join(TMP, 'data', 'workbench-market.db'), 'purchasing', '合成采购部', 'user:root-admin');
   await local('POST', '/api/teams/claim', { host: HOST, team: 'zone/canvas/team-a', department: 'purchasing' });
   // 管理层授予：只给 user:no-flag（起草→提交→放行）；负责人身上要是迁出了管理层（身份来源说是管理员的，第一次见到时迁），撤掉，让他只剩负责人这一层
   const g = await local('POST', '/api/grants', { principal: 'user:no-flag', role: 'management', scope: '*', reason: '合成：管理层' });

@@ -9,7 +9,7 @@
  * 身份用合成的（identity-fake-provider）。隔离目录 tmp/dataset-undo-ui-*，跑完清掉。需先 pnpm --filter web build。
  */
 import { pythonBin } from './python-bin.mjs';
-import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { areaSeed } from './lib/area-seed.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -55,9 +55,11 @@ try {
     const g = await call('POST', '/api/grants', { body: { principal, role: 'management', scope: '*', reason: '合成：#1456 第三片页面' } });
     await call('POST', `/api/grants/${g.json?.grant?.id}/submit`); grants.push((await call('POST', `/api/grants/${g.json?.grant?.id}/approve`)).status);
   }
-  const seed = legacySeed(join(TMP, 'data', 'workbench-market.db'));
-  seed.department('sales', '销售');
-  seed.grant('user:beta', 'dept-member', 'dept:sales', { reason: '合成：撤销权限回归' });
+  // 部门已清退：台绑领域。beta 要的是「领域里能读写、不是台管理员」的普通写入者：area-member 覆盖台的拍板动作（含 mcp-decide，就成了台管理员），
+  // 所以用组织角色 dept-member（只读、写）带领域范围 area:sales，直接写库造（scripts/lib/area-seed.mjs）
+  const seed = areaSeed(join(TMP, 'data', 'workbench-market.db'));
+  seed.area('sales', '合成销售');
+  seed.grant('user:beta', 'dept-member', 'area:sales', { reason: '合成：撤销权限回归' });
   const card = await call('POST', '/api/workbenches', { body: { name: '合成·示例台', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·按批次撤销示例台' } });
   if (card.status !== 201 || !Number.isInteger(card.json?.id)) throw new Error('synthetic card setup failed');
   const reg = await call('POST', '/api/bench-views', { ...mgr, body: { slug: 'demo', title: '合成·示例台', department: 'sales', workbench_id: card.json.id } });
@@ -66,7 +68,7 @@ try {
   const byOther = await call('POST', '/api/bench-views/demo/datasets/undo_ds/rows?op=append', { ...mgr, raw: JSON.stringify([{ id: 9, v: '别人的' }]) });
   const byMine = await call('POST', '/api/bench-views/demo/datasets/undo_ds/rows?op=append', { ...asBeta, raw: JSON.stringify([{ id: 1, v: '甲' }, { id: 2, v: '乙' }, { id: 3, v: '丙' }]) });
   check(grants.every((s) => s === 200) && reg.status === 201 && def.status === 200 && byOther.status === 200 && byMine.status === 200 && byOther.json?.write_id && byMine.json?.write_id,
-    '（准备）管理层与部门成员、台、数据集 undo_ds、别人的一行一批、自己的三行一批', { grants, reg: reg.status, def: def.status, byOther: byOther.status, byMine: byMine.status });
+    '（准备）管理层与领域里的普通写入者、台、数据集 undo_ds、别人的一行一批、自己的三行一批', { grants, reg: reg.status, def: def.status, byOther: byOther.status, byMine: byMine.status });
   const cfg = join(TMP, 'browser.json');
   writeFileSync(cfg, JSON.stringify({ base, bench: 'demo', session_alpha: SESSIONS.alpha, session_member: SESSIONS.beta, actor_member: 'user:beta', write_seed: byMine.json.write_id, write_mine: byMine.json.write_id, write_other: byOther.json.write_id, row_other: 9, shots: process.env.DATASET_SHOTS ?? '' }));
   const py = spawn(pythonBin(), ['scripts/dataset-undo-browser.py', cfg], { stdio: 'inherit' });

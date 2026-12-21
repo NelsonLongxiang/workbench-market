@@ -51,7 +51,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install playwright==1.57.0
 - `MARKET_TEAM`（A2A team 默认 `market`；名片的 team、会话句柄 `<MARKET_TEAM>/<node8>` 和工作台事件出站的 caller_session 都用它）
 - `MARKET_PUBLIC_URL`（对外基址·A2A 卡片与 MCP `skill_download` 下载链接用；生产建议设成 https 地址——没设时下载链接取请求主机，主机名不规范就不签发）。HTTPS 反代后的数据视图接口也使用这个地址的来源：配置须为不含账号口令的 HTTP(S) URL，反代须保留与之匹配的公共 Host 和浏览器 Origin（非默认端口也须一致）。来源例外限于已注册的业务面，按原规则核个人登录和台授权。未设或无法解析时仅使用原有的来源判断。 当该地址为 HTTPS 时，关系确认与驳回、报告维度激活、报告治理确认与驳回、领域规范激活和领域接入审批也接入该来源。要求真实业务监听端口、精确公共 Host 与 Origin、站内启用本人及原有对象授权。控制监听端口拒绝该公共地址。
 - `A2A_API_KEY`/`A2A_STATE_URL`（A2A 外部面）
-- `WM_BENCH_VIEWS`（数据视图的入口·缺省 `on`（未设即开；不需要时设 `off`，`/api/bench-views` 下的每条路由都直接回 404）：开着时开放给有管理层授予（范围「全部」）的登录账号，和在台所绑的部门上有已放行授予的人；只有普通员工授予的人读也不行，管理口令看不了台里的数据；其它值拒绝启动；见 [docs/data-views.md](docs/data-views.md)）
+- `WM_BENCH_VIEWS`（数据视图的入口·缺省 `on`（未设即开；不需要时设 `off`，`/api/bench-views` 下的每条路由都直接回 404）：开着时开放给有管理层授予（范围「全部」）的登录账号，和在台所绑的领域上有已放行授予（area:）的人；只有普通员工授予的人读也不行，管理口令看不了台里的数据；其它值拒绝启动；见 [docs/data-views.md](docs/data-views.md)）
 - `WM_ACCEPT_TICKETS`（验收一次性票据的开关·#1582·缺省 `off`：未设或设 `off` 时，签票 `POST /api/bench-views/:bench/accept-tickets` 和认票 `POST /api/bench-views/:bench/accept-redeem` 都直接回 404，网页 `/accept-handoff` 拿不到票；设 `on` 才开，其它值拒绝启动。用之前业务方要在台里建两个数据集：`accept_rounds`（主键 `round`，整数、`auto`——轮次号由市场发；列 `subject` 单号、`row` 行号、`version` 版本、`fingerprint` 指纹、`status` 状态、`submitted_by` 提交人）和 `accept_records`（主键 `round`，列 `fingerprint`、`view`、`version`、`kind`、`decision`、`reason`）。`accept_rounds` 不靠普通写入建行：提交待验时市场发下一个整数轮次号并写入，提交人不需要普通写入权；同一张单更早还在待验的轮次置为 `superseded`，只有 `pending` 的轮次能下结论。只能按当前生效的视图版本签票（`request` 的 `item.version` 也须等于票面版本，防预伪造轮次），提交待验与下结论都在同一写事务里复核当前生效视图版本，签票后视图升版旧票即失效（`view_version_stale`）；下结论在同一写事务里核轮次状态、指纹、版本，并拒「自己提交自己验收」（`self_decision_forbidden`）。结论只认 `verify`（通过）和 `return`（退回，须填原因）。给台关联一张指向已发布托管应用的卡片（同源回跳用）；回跳到独立来源的应用另见 `WM_ACCEPT_RETURN_ORIGINS`。一次最多 50 项（items 走 GET 查询串）。开不开由属主定）
 - `WM_ACCEPT_RETURN_ORIGINS`（验收回跳认的外部来源白名单·#1582·缺省空：逗号分隔的 origin，如 `http://shop.example.com:3230,https://shop.example.com`；空就只认同源的托管应用路径。`return` 是绝对地址时，origin 须与其中一项完全相同才回跳（协议、主机、端口都算，不认子域）；不带路径、账号口令、查询串和片段，非 http(s) 或带路径的值拒绝启动。只影响回跳地址，不开 `WM_ACCEPT_TICKETS` 时两条路由照样 404。两种 `return` 都先 `new URL` 规范化再核路径边界：拒绝 ASCII 控制字符、反斜杠、编码点段/斜杠/反斜杠（`%2e`/`%2f`/`%5c`）、路径内 `//` 和 `.`/`..` 段；同源相对地址的托管应用前缀以 `/` 结尾核边界。签票成功应答返回规范化后的 `return`，回跳页只跳这个地址，签票被拒一律停在市场的错误页）
 - `WM_IMAGE_GALLERY_BASE`（图片的图库前缀·可不设；形如 `http://127.0.0.1:8090/`，要是 http(s)、以 `/` 结尾、不带账号口令和查询串，不合法拒绝启动。数据集的图片列里可以写图库内的相对路径，代取时拼在这个前缀后面；不设时只认完整的 http(s) 链接。浏览器不访问图库：图片一律经 `/api/bench-views/<台>/image` 由市场代取，判权同取数（能看这个台或能读它的报告）；不跟随跳转，单张 5 MB、10 秒、同时 8 个；只转出 PNG、JPEG、WebP、GIF；完整链接指向本机或内网地址时不取，图库那台主机除外。图库不要凭据，按属主决定只绑本机回环；见 [docs/image-support-design.md](docs/image-support-design.md)）
@@ -73,7 +73,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install playwright==1.57.0
 - `WM_A2A_TEAM_ROSTER`（缺省 `on`：市场名片声明 `teamRoster`——a2a-net next/0.8 的宿主只给声明了它的画布远端成员推团队名册 `[A2A roster]`，市场照规矩收（投递过的宿主，或已登记 active 且钉住公钥的宿主；仍须 Sig3、固定公钥及节点指纹验证）；`off` 时不声明、入站名册一律不收；其它值拒绝启动）
 - `WM_A2A_DIRECTED_SEATS`（缺省 `on`：市场名片声明 `directedSeats`——宿主只认声明了它的远端成员发来的指名派工行；「安排一件事」带 `seat_id` 时派工正文第一行写指名（对端宿主没声明就退回整队派发并留痕）；`off` 时不声明，带 `seat_id` 的安排 400；其它值拒绝启动）
 - `WM_PROPOSAL_ROSTER_GONE_HOURS`（缺省 `24`：关系的提议指向的团队，在节点照常报名册的情况下连续不在名册超过这么多小时，提议才失效；短暂掉出又回来的不收，节点整个停推的只走总期限；1～720 的整数，别的值拒绝启动）
-- `WM_PROPOSAL_TTL_DAYS`（缺省 `14`：关系的提议（部门负责人、团队负责人、团队认领）超过这么多天没人处理就失效，目标不在了的也失效；每小时收一轮，失效的在提议人那里留 7 天；1～365 的整数，别的值拒绝启动）
+- `WM_PROPOSAL_TTL_DAYS`（缺省 `14`：关系的提议（团队负责人、团队认领）超过这么多天没人处理就失效，目标不在了的也失效（部门负责人提议随部门清退一律失效）；每小时收一轮，失效的在提议人那里留 7 天；1～365 的整数，别的值拒绝启动）
 - `WM_ROSTER_STALE_MINUTES`（缺省 `60`：某个节点的团队名册超过这么多分钟没更新，就在管理员的「等你拍板」里列出来；1～10080 的整数，别的值拒绝启动）
 - `WM_ASSISTANT_SEAT_MARK`（缺省 `on`：#1107 首片个人助理席位标记回滚开关；设为 `off` 时 `POST /api/teams/assistant` 直接回 404、`GET /api/teams/mine` 不返回 `assistant` 标记，既有分配与在途事项不受影响；仅接受 `on` 或 `off`，别的值拒绝启动）
 - `WM_ROW_IMAGE_RETENTION`（#1456 行级前像保留最近多少次写入：未设置 = `5000`（与写入记录 `bs_writes` 同一清旧口径）；`off` = 不记前像；其余须为 1～5000 的整数，否则拒绝启动。追加、按主键更新和页面改单格会把被改行的旧值记进台库的 `bs_row_images`（附加的表：开库不建，第一次记前像时才建，不升结构版本），挂在本次 `bs_writes.id` 上，写入记录清旧时前像一起清；单批前像合计超过 2 MiB 的那一次不记（写入照常）。本片只记不退：撤销接口与页面入口在后片；整份替换和按主键删行不记（它们本来就留整表快照）；[docs/data-views.md](docs/data-views.md) 第十四节）
@@ -411,7 +411,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   cockpit-access.ts（谁能建、改、删驾驶舱：本机命令行和管理员照旧；登录的人交给判定，管理层的预设点名了 cockpit.create / update / delete；写路由、读应答的 can.edit、/api/auth/me 的 can.create_cockpit 都问这一处）
   attention-answers.ts（「关注」各来源的答法：转给原路由的换算表——路径固定、id 核形状后编码、请求体只取这种答法要的字段；席位提问的答复、事项的验收和退回直接实现）
   attention-forward.ts（进程内把答复转给原路由：全局中间件和原路由的守卫照走，身份头原样、来源地址照抄，应答原样交回）
-  attention-names.ts（「关注」条目的显示名 waiting_for_name、creator_name：在汇总那一层统一补，只给看的人本来就看得到的人的名字——管理员、本人、管理层、同部门的；别的给 null，席位、对端这些非人键给 null，MCP 会话给类型加名字）
+  attention-names.ts（「关注」条目的显示名 waiting_for_name、creator_name：在汇总那一层统一补，只给看的人本来就看得到的人的名字——管理员、本人、管理层、同在一个没撤的领域里的；别的给 null，席位、对端这些非人键给 null，MCP 会话给类型加名字）
   attention-providers.ts（「关注」的七个提供方：各来源用旧接口自己的守卫判可见性，只读地取数；阶段三搬完再挪回各域）
   ask-mcp-tools.ts（上面两个 MCP 工具的声明）
   delegated-asks.ts（#1107 助理凭本人的代办委托（ask:answer）替本人回答团队的提问：MCP 的 ask_list、ask_answer 只给席位换来的会话，不能授给会话也不能申请；只认本人建的事、本人当下能答的；提问来自助理自己所在团队或认不出团队的不让代答；记在本人名下带 via: assistant；放行、验收、退回不在这里）
@@ -451,14 +451,14 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   identity.ts（身份契约：核心只经它认人·Cordis 服务 `identity` 认人与 whoami·`/api/auth/viewer`（没登录 401 带登录入口；一种登录方式也没有时 503）·交给扩展的 `ctx.identity.resolveViewer` 同一个口径（`resolveCaller`：有登录方式、没登录时回 401「未登录」）·提供方认出的人要对到主体上才算数，主体停用即不认）
   index.ts（REST+静态+巡检装配）
   judgment-builtins.ts（内置身份：管理口令、本机命令行、本机页面、匿名，权限按动作逐条列出，进快照·问判定用的类别和按部门问的动作（ASKED）、按关系对自己的事拍板的动作（SELF_DECIDED）：路由放行、scopedVerdict、「谁能做什么」的矩阵都照这两张表）
-  knowledge-remember.ts（经验库第 2 步「记成经验」：「关注」的答复带 remember、POST /api/knowledge/remember 都走这一处·只有答这一条的人、持有对经验库拍板的授予才能记·范围缺省取事项所在团队的部门，推不出只给管理层·回写 ygl-trees 的 kb，写不上进待写队列后台重试，不挡答复）
+  knowledge-remember.ts（经验库第 2 步「记成经验」：「关注」的答复带 remember、POST /api/knowledge/remember 都走这一处·只有答这一条的人、持有对经验库拍板的授予才能记·范围缺省取事项所在团队挂的领域，推不出只给管理层·回写 ygl-trees 的 kb，写不上进待写队列后台重试，不挡答复）
   judgment-compare.ts（判定的并行比对：WM_JUDGMENT_COMPARE 打开时比新旧结论、记不一致）
-  team-relation.ts（「这个人或席位，对这个部门、团队、席位是什么关系」：dept-member、dept-lead、team-lead、seat-owner、team-seat、router，另带显示用的名字；过目、安排、事项详情、数据视图「谁能改这个台」共用）
+  team-relation.ts（「这个人或席位，对这个领域、团队、席位是什么关系」：team-lead、seat-owner、team-seat、router，另带显示用的名字（部门清退后不再答 dept-member、dept-lead）；过目、安排、事项详情、数据视图「谁能改这个台」共用）
   judgment-enforce.ts（判定切换的开关 WM_JUDGMENT_ENFORCE：读开关、核域、在切了的域里路由处理之前先判；「暂不切」清单在 judgment-builtins.ts）
   judgment-read-deny.ts（判定切换的读路：新判定拒也让旧处理函数照跑，在应答头发出去那一刻看状态码，旧的要放行才换成拒绝；不依赖服务，单独测）
   red-lines.ts（红线清单：越不过去的规则，每条写明在哪儿管着、哪个对抗组盯着；scripts/red-lines-test.mjs 核对每条都有带 [red-line:<id>] 的对抗例）
-  judgment.ts（判定：Cordis 事件 `judgment/judge`，内置监听器照六步判·scopedVerdict 认 dept:<x>、area:<x>：领域 x 在、没撤时两种都认（dept: 只限过渡清单 DEPT_AREA_TRANSITIONAL 里的台、经验库动作），领域撤了都不认，还没迁的部门照旧只认 dept:；areaVerdict 是领域自己的动作）
-  grant-scope-view.ts（授予范围的展示口径：scope_name（部门名、领域名）和 scope_effect（all / area / dept / none），给授予列表、单条、/api/auth/me、以某人的身份看用；只用于展示，不参与放行）
+  judgment.ts（判定：Cordis 事件 `judgment/judge`，内置监听器照六步判·scopedVerdict 按领域判资源范围 dept:<x>、area:<x>（dept:<x> 是台和经验条目沿用的写法）：只认领域 x（在、没撤）上的 area:<x> 授予，领域撤了或不在都不认，dept: 授予一律不认（部门清退）；areaVerdict 是领域自己的动作）
+  grant-scope-view.ts（授予范围的展示口径：scope_name（领域名；dept: 范围取同标识的领域名，取不到是 null）和 scope_effect（all / area / dept / none），给授予列表、单条、/api/auth/me、以某人的身份看用；只用于展示，不参与放行）
   skill-shadow.ts（技能影子副本：推一版（migrate-layerfs 和补推共用，推完读回摘要一致才记 succeeded）、定时补推（挂在根上下文上随之停·对外断开时整轮跳过、不记失败·LayerFS 没配置不做·连不上这一轮停下、日志只在通断变化时打·异常的版本退避·二进制记 skipped））
   login-gate.ts（全站登录门 WM_LOGIN_GATE：enforce 时页面 302 登录、API 401）
   mcp-tool-list-bus.ts（在线会话的工具表通知：GET /mcp 挂上的流登记在这里，授予一变就写 notifications/tools/list_changed；只在内存，满了不再挂）
@@ -483,7 +483,7 @@ dataset-drop-tickets.ts（删除数据集的一次性确认票，#1439 §2：市
   upload-file-name.ts（上传文件名的统一规则：台文件的 base64、上传票、REST 原始字节、两个 multipart 入口、工作项附件、SOP 运行文件共用，技能包路径和台与 SOP 源码发布的路径逐段用；拒路径分隔符、控制字符、DEL、方向控制符）
   redis.ts（Redis 连接和 SOP 执行实例的热态：连接只有这一条；SOP 的读写经共用状态层的 sop 句柄，只碰 wm:sop: 开头的键）
   request-person.ts  这个请求是哪个人：只经身份服务认请求带的登录凭据（登录提供方的会话或市场会话），主体须是启用的人；认不出就是没有，调用方照常放行（任务中心建录入、发布用）
-  roles.ts（角色声明：平台四个内置角色 owner/admin/member/guest，组织角色初始集合 dept-member/dept-lead 或外部声明文件·启动时校验，不合格拒绝启动·「谁能做什么」的矩阵从统一判定的同一套规则推（permits 和判定共用））
+  roles.ts（角色声明：平台四个内置角色 owner/admin/member/guest，组织角色初始集合 dept-member（带 area: 范围授予）或外部声明文件·启动时校验，不合格拒绝启动·「谁能做什么」的矩阵从统一判定的同一套规则推（permits 和判定共用））
   root-context.ts（全进程唯一的 Cordis 根上下文·不开数据库）
   settings-view.ts（设置读出去的样子：管理员看全部、凭据类的值只说有没有；别人只看巡检参数和开关；导出用管理员那一级）
   sop-field-channel.ts（字段/上传/人工完成通道候选）
@@ -560,7 +560,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   attention-sources.ts（「关注」要用、来源里还没有现成函数的只读查询：席位未答的提问）
   bench-mcp.ts（数据视图的 MCP 工具：授予按「会话 × 台 × 工具」记在自己的表里，不放进会话的 grants·申请由会话提、台的管理层批·读也按台限定·执行时把台库的方法对到工具名上）
   bench-card-health.ts（#1086 卡片地址是市场自己的数据视图台页面 /use/<台> 时健康巡检怎么记：认相对地址和本站已知来源的 /use/<台>·已对应到台的卡片按台算在线、不探测，没对应的记「待对应」并写下一步，不判离线·纯函数，不碰库）
-  bench-registry.ts（视图台的登记：主库里只记有这个台、叫什么、谁建的、绑到哪个部门和团队·登记过的台才有库，没登记的标识一律当作不存在·改绑留痕·卡片 id 为主、台标识为别名：入口写卡片 id 或台标识都认（resolveBenchRef），只给 workbench_id 就开出 wb-<卡片 id>·纯数字标识不许登记·删卡片时登记和授予一起删（removeCardBench）·绑定的标识要是没撤的领域或还没迁的部门，撤了的领域拒）
+  bench-registry.ts（视图台的登记：主库里只记有这个台、叫什么、谁建的、绑到哪个部门和团队·登记过的台才有库，没登记的标识一律当作不存在·改绑留痕·卡片 id 为主、台标识为别名：入口写卡片 id 或台标识都认（resolveBenchRef），只给 workbench_id 就开出 wb-<卡片 id>·纯数字标识不许登记·删卡片时登记和授予一起删（removeCardBench）·绑定的标识要是没撤的领域（部门清退后只认领域），撤了的领域拒）
   bench-store.ts（台库对市场进程的接口：读写不在市场进程里跑，这里只排队、转发给工作线程、看时限、线程出事时收拾·台按标识固定分到几条道上（一道一个线程，默认核数减一、至多 4）·大写入（按体量估，不按行数）全局一次一件、做完换线程·读 3 秒写 15 秒，时限加宽限过了还不停才强行终止线程并另起·排队有上限·接口全异步·还没有对外入口，不判权限）
   bench-store-core.ts（台库的逻辑本体，在工作线程里跑：每个视图台一份自己的库，在数据目录 `bench-stores/` 下·数据集与列定义的版本·整份替换、追加、按主键更新和删行（逐行校验、幂等键、上限）·快照与退回·视图描述的版本、生效指针、并发保存不覆盖、回退只移指针·变更与写入记录只存摘要·视图取数（一次取齐各组件的数据）和表单提交·三道数据量上限·时间由调用方给、一个台的读写排成一队·到时限自己停下并回滚·运行时不引用 `db.ts`，建表语句由调用方递进来）
   bench-store-worker.ts（台库的工作线程入口：一次做一件事，只认登记过的操作名和消息格式，回话带上这件事提交了的变更）
@@ -574,19 +574,17 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   read-grants.ts（待办读授权的存取：ygl-trees 项目授权与 SOP 运行读授权的运行号）
   change-request.ts（人审变更请求；detailOf 给审核卡片看内容所需的最少字段：版本从几到几、目标版本说明、删除连带几个版本几个文件、不可恢复）
   custom-role.ts（自定义角色：Cordis 服务 `customRoles`·从内置预设复制、改、删、属主放行、导出·每步留痕·带来管理类或决定类权限的要属主放行）
-  department.ts（部门：Cordis 服务 `departments`·部门清单、负责人、成员归属、职能代号·部门标识即授予范围 dept:<标识>·还有没结束的部门授予时不能删）
-  team.ts（团队与分配：Cordis 服务 `teams`·团队登记（认领、挂部门）、负责人（另外指定的加所挂部门的负责人）、成员分配（起止时间、同一席位只有一条生效、按时间点查那时归谁）·键和节点名册一致·认领、负责人、分配记下节点的根地址和完整指纹（peer_root、key_fingerprint），用时和名册、对端登记核对，对不上的不算数（状态 node-changed，「等你拍板」的团队归属给管理层列出来）·状态读的时候推·每步留痕 team_events）
+  team.ts（团队与分配：Cordis 服务 `teams`·团队登记（认领、挂领域）、负责人（另外指定的加所挂领域的负责人）、成员分配（起止时间、同一席位只有一条生效、按时间点查那时归谁）·键和节点名册一致·认领、负责人、分配记下节点的根地址和完整指纹（peer_root、key_fingerprint），用时和名册、对端登记核对，对不上的不算数（状态 node-changed，「等你拍板」的团队归属给管理层列出来）·状态读的时候推·每步留痕 team_events）
   seat-sessions.ts（团队席位会话：对端限有效节点和当前完整指纹，属主配对后将限范围委托交给服务端凭据库。登录人按分配和负责人关系核权，通过 sdk/user 翻页、插话、排队和停止，日志只留人、目标、动作及状态）
   conversation-work-decisions.ts（在本人助理会话输入 /放行 wi_ID、/验收 wi_ID 或 /退回 wi_ID： 理由，按当前事项权限执行，每条原话和处理结果一同记账。放行回执给出 /撤回放行 <指令编号>，约 30 秒内且投递尚未开始可恢复待放行。验收及退回沿用已有事项状态迁移。）
   node-delegate.ts（市场向节点配对、取用限定范围属主委托的公用部分：钉住对端、名片复核、配对、凭据库条目、带代办人的节点客户端；每种用途一份范围和一条凭据）
   node-decisions.ts（市场页确认节点决策卡：只认市场属主，发给节点前重判；市场的卡和节点现卡逐项对得上才发，只发选一个选项；同一张卡并发只放一个，没收到结果不重发）
   team-binding-sql.ts（团队归属绑节点的核对条件 boundSql：只有 SQL 文本、不引任何服务，team.ts 和 bench-registry.ts 共用）
-  relation-proposal.ts（关系的提议：Cordis 服务 `relationProposals`·部门负责人、团队负责人只有属主能确认，团队认领到部门要管理层或接收部门的负责人确认·提议期间关系不存在、不带来权限·确认接口和页面的 can_approve 共用 confirmRefusal）
-  dept-lead-grant.ts（部门负责人的字段和授予一起落：属主确认、属主直接指定时同一事务里写负责人字段、发这个部门范围的 dept-lead 授予并记进 dept_lead_grants；换人、移除只收回记着的那条；字段单独不带来权力，只有字段的是「待属主放行」，启动时补记一条负责人提议给属主）
+  relation-proposal.ts（关系的提议：Cordis 服务 `relationProposals`·团队负责人只有属主能确认，团队认领到领域要管理层或接收领域的负责人确认·部门负责人提议随部门清退不再受理（确认 410，待确认的失效，属主能驳回）·提议期间关系不存在、不带来权限·确认接口和页面的 can_approve 共用 confirmRefusal）
   setup-wizard.ts（首次安装向导：Cordis 服务 `setupWizard`·按形态（small / standard）生成一批草稿授予、可重复跑、属主一次放行·「向导建的」记在 setup_wizard_runs / setup_wizard_grants，读的时候推出来源 wizard）
   grant.ts（授予：Cordis 服务 `grants`·草稿→待核→生效→撤销或过期只能往前走·不能给自己授予·管理员级只有属主能放行·决定类只给人·到期自动失效·每步留痕）
   judgment-compare.ts（判定比对的记账：Cordis 服务 `judgmentCompare`·按路由计数·不一致合并计数、有上限）
-  knowledge.ts（经验库：Cordis 服务 `knowledge`·从 ygl-trees 的 library 出口（契约 ygl-library/1）按类增量同步目录、每天全量对账·正文按需取·给页面的键是带本库密钥的 HMAC，不露 ygl-trees 的 id·谁能看哪条按授予逐条判·有项目、没给范围的条目按「项目 → 部门」对照当部门级，对不上的只给管理层）
+  knowledge.ts（经验库：Cordis 服务 `knowledge`·从 ygl-trees 的 library 出口（契约 ygl-library/1）按类增量同步目录、每天全量对账·正文按需取·给页面的键是带本库密钥的 HMAC，不露 ygl-trees 的 id·谁能看哪条按授予逐条判·有项目、没给范围的条目按「项目 → 领域」对照当领域级，对不上的只给管理层）
   local-account.ts（站内账号：Cordis 服务 `localAccounts`·scrypt 密码、输错锁定、临时密码、登录用的一次性码）
   login-session.ts（市场会话与登录 state：Cordis 服务 `loginSessions`·滑动续期加绝对上限（`renewSession`，满一天续一次、注销和过期的续不回来）·注销与停用即失效·state 一次性并绑浏览器·由市场维持的登录提供方会话把提供方凭据加密存放，注销、到期、停用时清掉）
   principal.ts（主体与外部身份：Cordis 服务 `principals`·把登录认出的人对到主体·停用与恢复）
@@ -618,11 +616,10 @@ server/src/routes/    按域分的路由模块，各带一个注册函数（一�
   cockpits.ts（驾驶舱 /api/cockpits：写不经写请求总门，处理之前问 cockpit-access.ts；读应答带 can.edit，不带建立人）
   content-observation.ts（门户观测状态 /api/content/observation）
   cookies.ts（Cookie 池 /api/cookies）
-  departments.ts（部门 /api/departments：登录的人读列表、单个部门的成员、某人属于哪些部门；管理员建改删部门和成员）
-  areas.ts（领域 /api/areas：属主、管理层、管理口令、本机命令行看全部，别人看持有 area:<领域> 授予的那些、单条 404；建、撤只有属主；定规范只认属主和持本领域 area-spec 的人（这两条不经管理员门、路由内认人）；规范的版本清单和单版；列表带 can（建、迁、指定负责人，只有属主为真），单条带 leads；POST /api/areas/migrate 部门迁成领域：只有属主，幂等，给有生效负责人授予的部门起草 area-lead 待核）
+  areas.ts（领域 /api/areas：属主、管理层、管理口令、本机命令行看全部，别人看持有 area:<领域> 授予的那些、单条 404；建、撤只有属主；定规范只认属主和持本领域 area-spec 的人（这两条不经管理员门、路由内认人）；规范的版本清单和单版；列表带 can（建、指定负责人，只有属主为真），单条带 leads）
   area-access.ts（领域接入审批：登录的属主设置动作上限，本领域负责人或属主查看申请并批准或驳回，写入核同源）
   report-dimensions.ts（报告的维度和模板 /api/report-dimensions：登录的人都能读；建维度、发模板、复核、移生效指针、撤是「定报告维度」，只认属主（本机命令行算属主）和持本领域 area-report 授予的人，跨领域的维度只有属主，别的角色覆盖了也不算；不经管理员门，路由内认人、核同源、按对象判，见 [docs/report-step1.md](docs/report-step1.md)）
-  teams.ts（团队与分配 /api/teams：团队页（部门 → 团队 → 成员，按看的人的可见范围在服务端裁好）、「我的 AI 员工」；管理员认领、退回、指定和移除负责人；负责人分配、收回、改派成员（改派一个事务里收回并分给另一个人；状态码不代表授权）；团队的变更记录、某人各段分配的历史（按关系裁：管理员、管理层看全部，负责人看自己的团队，本人看自己的；读不到的按不存在回））
+  teams.ts（团队与分配 /api/teams：团队页（领域 → 团队 → 成员，按看的人的可见范围在服务端裁好）、「我的 AI 员工」；管理员认领、退回、指定和移除负责人；负责人分配、收回、改派成员（改派一个事务里收回并分给另一个人；状态码不代表授权）；团队的变更记录、某人各段分配的历史（按关系裁：管理员、管理层看全部，负责人看自己的团队，本人看自己的；读不到的按不存在回））
   access.ts（角色预设 ②：以某人的身份看 /api/principals/:id/access（管理员看任何人、登录的人看自己，带 action 给判定结论）、红线清单 /api/access/red-lines、首次安装向导 /api/setup/wizard（管理员跑，属主放行））
   design-tokens.ts（设计 token 固定路径 /design/tokens@<版本>.css）
   export-import.ts（导出与导入 /api/export、/api/import）
@@ -652,8 +649,8 @@ server/src/routes/    按域分的路由模块，各带一个注册函数（一�
   summary.ts（首页总览 /api/summary）
   task-center.ts（任务中心 /api/task-center：任务、总开关、模板、任务锁、撤回、派发开关。录入发布 POST /api/task-center/tasks 和按编号发布已退役（404），任务只经「安排一件事」POST /api/work-items 建；存量的录入任务照旧能读、撤回、开关）
   tasks.ts（统一待办 /api/tasks 与 ygl 项目读授权的授予、撤销）
-  bench-views.ts（数据视图的入口 /api/bench-views：台的登记、数据集、四种写入、查询、快照、视图描述与版本、取数、表单·在 `WM_BENCH_VIEWS` 开关后面，缺省开、可设 off 关·先拒管理口令再问判定，放行两档：管理层（范围「全部」，读写都按「能不能写」问判定）；或者台绑了部门、这个人在这个部门上有已放行的授予（scopedVerdict，关系只收窄不放行））
-  knowledge.ts（经验库 /api/knowledge：列表、详情、同步状态（含记成经验的待写、放弃条数）、补记成经验 POST /api/knowledge/remember·跨站和管理口令 403、没登录 401·条目按范围判：全公司认业务的看，部门认这个部门范围的授予，其余只给管理层·看不到的和不存在的同一个 404·「项目 → 部门」对照 /api/knowledge/project-depts 只有管理层、属主看和改，每次改记一行）
+  bench-views.ts（数据视图的入口 /api/bench-views：台的登记、数据集、四种写入、查询、快照、视图描述与版本、取数、表单·在 `WM_BENCH_VIEWS` 开关后面，缺省开、可设 off 关·先拒管理口令再问判定，放行两档：管理层（范围「全部」，读写都按「能不能写」问判定）；或者台绑了领域、这个人在这个领域上有已放行的 area: 授予（scopedVerdict，关系只收窄不放行））
+  knowledge.ts（经验库 /api/knowledge：列表、详情、同步状态（含记成经验的待写、放弃条数）、补记成经验 POST /api/knowledge/remember·跨站和管理口令 403、没登录 401·条目按范围判：全公司认业务的看，dept:<x> 的条目认领域 x 上的 area: 授予，其余只给管理层·看不到的和不存在的同一个 404·「项目 → 领域」对照 /api/knowledge/project-depts 只有管理层、属主看和改，每次改记一行）
   types.ts（类型管理 /api/types）
   relations.ts（关系的提议 /api/relations/proposals：列表（每条带 can_approve）、确认、驳回；确认人大多不是管理员，写请求总门放行这两条，路由内认人）
   seat-token.ts（席位换令牌 POST /api/a2a/seat-token：节点宿主用节点私钥签，换一张 1 小时的 MCP 令牌，只放宿主内存、代成员调用；拒的一律同一个 401，按来源和按席位限频；不往外发请求，不认 X-Team-Seat）

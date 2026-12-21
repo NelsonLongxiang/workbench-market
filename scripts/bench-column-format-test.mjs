@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { areaSeed } from './lib/area-seed.mjs';
 
 let ok = 0, fail = 0;
 const check = (c, n, x = '') => { if (c) { ok++; console.log('  ✓', n); } else { fail++; console.log('  ✗', n, typeof x === 'string' ? x : JSON.stringify(x)); } };
@@ -31,7 +31,8 @@ try {
   for (;;) { try { if ((await fetch(base + '/api/health')).ok) break; } catch {} if (Date.now() > end) throw new Error('server not ready'); await new Promise((x) => setTimeout(x, 250)); }
   const mgr = { headers: { origin: base, 'sec-fetch-site': 'same-origin' }, session: SESSIONS.alpha };
   await call('GET', '/api/auth/viewer', { session: SESSIONS.alpha });
-  const seed = legacySeed(join(TMP, 'data', 'workbench-market.db')); seed.department('sales', 'sales');
+  // 台要绑一个领域（部门已清退，台绑定只认领域）：直接写库造（scripts/lib/area-seed.mjs）
+  areaSeed(join(TMP, 'data', 'workbench-market.db')).area('sales', '合成销售');
   const g = await call('POST', '/api/grants', { body: { principal: 'user:alpha', role: 'management', scope: '*', reason: '合成：#1095' } });
   await call('POST', `/api/grants/${g.json?.grant?.id}/submit`); await call('POST', `/api/grants/${g.json?.grant?.id}/approve`);
   const reg = await call('POST', '/api/bench-views', { ...mgr, body: { slug: 'fmt', title: '合成·格式台', department: 'sales' } });

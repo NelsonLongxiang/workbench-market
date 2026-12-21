@@ -3,13 +3,12 @@
  *
  *   GET  /api/relations/proposals              待确认的提议（和最近处理过的），每条带 can_approve / approve_denied_text / can_reject。登录的人、管理员
  *                                               另带 mine（是不是看的人提的）、outcome（结局，失效和驳回分开）和 outcome_reason、
- *                                               显示名（团队、节点、部门、被提名的人、提议人、处理人），页面不露代号；失效的留 7 天
- *   POST /api/relations/proposals/:id/approve  确认：负责人只有属主；团队认领要管理层或接收部门的负责人。
- *                                              部门负责人提议（部门已停写）改成起草 area-lead：应答多 drafted_grant_id，去重命中带 skipped，推翻迁移否决带 refused_before_overridden；
- *                                              对应的领域不在或撤了 409 area_not_migrated
+ *                                               显示名（团队、节点、领域、被提名的人、提议人、处理人），页面不露代号；失效的留 7 天
+ *   POST /api/relations/proposals/:id/approve  确认：负责人只有属主；团队认领要管理层或接收领域的负责人。
+ *                                              部门负责人提议随部门清退不再受理：谁确认都回 410 dept_lead_retired（待确认的下一轮失效，原因「部门已清退」）
  *   POST /api/relations/proposals/:id/reject   驳回或撤回 { reason }：驳回只归能确认的人，提议的人撤回自己提的（系统管理员不替业务驳回）
  *
- * 确认的人大多不是管理员（管理层、部门负责人），所以这两条写不经管理员门：写请求总门对它们放行（index.ts 的 REMOTE_ALLOW_PREFIX），
+ * 确认的人大多不是管理员（管理层、领域负责人），所以这两条写不经管理员门：写请求总门对它们放行（index.ts 的 REMOTE_ALLOW_PREFIX），
  * 认人、同源在这里判，能不能确认由服务的 confirmRefusal 判（和页面的 can_approve 同一处）。路由声明「状态码不代表授权」。
  */
 import type express from 'express';
@@ -22,7 +21,6 @@ import type { PrincipalService } from '../services/principal.ts';
 import type { GrantService } from '../services/grant.ts';
 import { CONFIRM_TEXT, parseClaimPayload, type ProposalActor, type ProposalRow, type RelationProposalService } from '../services/relation-proposal.ts';
 import type { AreaService } from '../services/area.ts';
-import type { DepartmentService } from '../services/department.ts';
 import type { TeamService } from '../services/team.ts';
 import { teamName } from '../team-relation.ts';
 
@@ -37,7 +35,6 @@ export type RelationRouteDeps = {
 const proposals = () => svc<RelationProposalService>('relationProposals');
 const principals = () => svc<PrincipalService>('principals');
 const grants = () => svc<GrantService>('grants');
-const departments = () => svc<DepartmentService>('departments');
 const areas = () => svc<AreaService>('areas');
 const teams = () => svc<TeamService>('teams');
 /** 主体的显示名；没有显示名、不存在为 null（页面写「一位同事」） */
@@ -85,8 +82,8 @@ export function registerRelationRoutes(app: HttpService, deps: RelationRouteDeps
     if (!/^[1-9][0-9]{0,15}$/.test(raw)) throw new HttpError(404, `提议 ${raw} 不存在`);
     return Number(raw);
   };
-  const areaOrDeptName = (id: string): string | null =>
-    areas().get(id)?.name ?? departments().get(id)?.name ?? null;
+  // 提议里的 department_id 存的是领域标识（字段名沿用）；部门表已删，只取领域名
+  const areaOrDeptName = (id: string): string | null => areas().get(id)?.name ?? null;
   const shape = (p: ProposalRow, w: { actor: ProposalActor; admin: boolean }) => {
     const no = proposals().confirmRefusal(p, w.actor);
     const mine = proposals().isMine(p, w.actor);
@@ -128,8 +125,7 @@ export function registerRelationRoutes(app: HttpService, deps: RelationRouteDeps
     const r = proposals().approve(idOf(req), w.actor, Date.now());
     if (!r.ok) return void res.status(r.http).json({ error: r.code, message: r.message });
     logged('approve', r.proposal, w.actor.by);
-    // 部门负责人提议（部门已停写）：确认改成起草领域负责人，带上起草出的（或已有的）那条授予，页面显示「已起草，待你放行」
-    res.json({ proposal: shape(r.proposal, w), ...(r.converted ?? {}) });
+    res.json({ proposal: shape(r.proposal, w) });
   }));
 
   app.post('/api/relations/proposals/:id/reject', { action: 'relation.proposal-reject', kind: 'write', statusNotVerdict: CONFIRMER_DECIDES }, route(async (req, res) => {

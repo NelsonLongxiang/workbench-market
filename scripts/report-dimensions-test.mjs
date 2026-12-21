@@ -909,10 +909,20 @@ try {
     const spec = await P.cli('POST', '/api/areas/' + area + '/specs', { body: '合成规范' });
     const db = P.db();
     try {
-      // 部门写面已停止；只模拟其历史留下的待确认记录。批准与新领域授予走原有服务。
-      const rel = db.prepare("INSERT INTO relation_proposals (kind, department_id, principal_id, proposed_by, proposed_at) VALUES ('dept-lead', ?, 'user:draftweb', 'admin-token', ?) RETURNING id");
-      const approvePath = '/api/relations/proposals/' + rel.get(area, Date.now()).id + '/approve';
-      const rejectPath = '/api/relations/proposals/' + rel.get(area, Date.now()).id + '/reject';
+      // 关系确认要一条属主能批、一条属主能驳的待确认提议。部门清退（属主 2026-12-21）后部门负责人提议确认一律 410、属主也驳不了，
+      // 换成管理口令提的「把团队认领到这个领域」（两个团队各一条，直接写库造待确认的提议）。批准经原有服务落认领：
+      // 名册、对端照别的测试的做法直接写库造（合成节点，指纹一致、对端启用，节点核得过）
+      const RH = 'b2c3d4e5', RPEER = 'http://relation-peer.synthetic.invalid', RFP = 'sha256:' + RH.padEnd(64, '0');
+      const [teamApprove, teamReject] = ['zone9/canvas/Public Team A', 'zone9/canvas/Public Team B'];
+      const iso = new Date().toISOString(), seenAt = Date.now();
+      db.prepare('INSERT INTO a2a_roster_nodes (host, peer_root, peer_zone, reported_at, received_at, key_fingerprint) VALUES (?, ?, ?, ?, ?, ?)').run(RH, RPEER, 'zone9', iso, iso, RFP);
+      db.prepare("INSERT INTO a2a_peers (id, root_url, zone, name, status, key_fingerprint, registered_by, registered_at, updated_at) VALUES (?, ?, 'zone9', '', 'active', ?, 'seed', '0', '0')").run('peer-' + RH, RPEER, RFP);
+      const seatIns = db.prepare("INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, seat_id, name, role, online, queued, last_active_at, first_seen_at) VALUES (?, ?, ?, ?, ?, ?, '合成总工', 'router', 1, 0, ?, ?)");
+      seatIns.run(RPEER, RFP, RH, teamApprove, 'zone9/0000000a', 'seat-0000000a', seenAt, seenAt);
+      seatIns.run(RPEER, RFP, RH, teamReject, 'zone9/0000000b', 'seat-0000000b', seenAt, seenAt);
+      const rel = db.prepare("INSERT INTO relation_proposals (kind, department_id, host, team, proposed_by, proposed_at) VALUES ('team-claim', ?, ?, ?, 'admin-token', ?) RETURNING id");
+      const approvePath = '/api/relations/proposals/' + rel.get(area, RH, teamApprove, Date.now()).id + '/approve';
+      const rejectPath = '/api/relations/proposals/' + rel.get(area, RH, teamReject, Date.now()).id + '/reject';
       const act = '/api/report-dimensions/public-template/activate';
       const specAct = '/api/areas/' + area + '/specs/activate';
       const token = 'd'.repeat(64);

@@ -9,7 +9,7 @@
  *   GET  /api/access/red-lines                                    红线清单（server/src/red-lines.ts，每条都有对抗例盯着）
  *        登录的人、管理员、本机命令行能读。
  *   GET  /api/setup/wizard                                        向导最近的运行和挂在上面的授予（管理员）
- *   POST /api/setup/wizard { shape, assignments? }                 跑一次：生成一批草稿授予（管理员）；assignments.dept_leads 停收（非空 400 dept_leads_closed）
+ *   POST /api/setup/wizard { shape, assignments? }                 跑一次：生成一批草稿授予（管理员）；assignments.dept_leads 不收（部门已清退；非空 400 dept_leads_closed）
  *   POST /api/setup/wizard/approve { run }                         属主一次放行这一批（只认属主，收窄）
  * 写请求先过 index.ts 的写请求总门。每次跑、放行写一行日志。
  */
@@ -88,12 +88,14 @@ export function registerAccessRoutes(app: HttpService, deps: AccessRouteDeps): v
   }
   /** 带了范围时说一句这个范围在这个动作上怎么算（照 grant-scope-view.ts 的 scope_effect） */
   function scopeNote(scope: string, action: string): string {
+    // dept:<x> 是数据视图的台、经验条目沿用的资源范围写法：按同标识的领域判（部门清退后 dept: 授予一律不认）
+    if (scope.startsWith('dept:')) return scopedKind(action) !== null ? '按领域判：dept:<x> 是台、经验条目沿用的写法，按同标识的领域 x 判，只认 area:<x> 上的授予（领域撤了或不在都不算）'
+      : 'dept:<x> 只在数据视图的台和经验库里按领域判；这个动作不按领域问，结论照不带范围算';
     const e = scopeView(scope).scope_effect;
     if (e === 'all') return '范围是全部';
     if (e === 'area') return action.startsWith('area.') ? '按领域判：属主、管理层看全部领域，别人看在这个领域上的授予（定规范只认属主和本领域的定规范授予）'
       : scopedKind(action) !== null ? '按领域判：数据视图的台、经验库里，领域范围的授予在这个领域上算数（领域撤了不算）'
       : '领域范围只在领域自己的动作和数据视图的台、经验库里起作用；这个动作不按领域问，结论照不带范围算';
-    if (e === 'dept') return scopedKind(action) !== null ? '按部门判：部门范围只在数据视图的台和经验库里起作用' : '部门范围只在数据视图的台和经验库里起作用；这个动作不按部门问，结论照不带范围算';
     return action.startsWith('area.') ? '这类范围统一判定还不认；领域的动作按领域路由判' : '这类范围（台、流程、工具、对象、只限自己、某一块）统一判定还不认：只回显，结论照不带范围算';
   }
 
@@ -116,8 +118,8 @@ export function registerAccessRoutes(app: HttpService, deps: AccessRouteDeps): v
       if (g.status === 'active' && !timeExpired) {
         active.push({
           id: g.id, role: g.role, role_name: role?.name ?? g.role, permissions: role?.closure ?? [], scope: g.scope,
-          // 范围起不起作用和授予页同一个说法（grant-scope-view.ts）：effective 是「不是 none」——*、area:、dept: 都算（dept: 只在数据视图和经验库里）；
-          // bench:、sop:、tool:、object:、self 统一判定还不认（L13），effective 为假
+          // 范围起不起作用和授予页同一个说法（grant-scope-view.ts）：effective 是「不是 none」——*、area: 算；
+          // bench:、sop:、tool:、object:、self 统一判定还不认（L13），dept: 授予随部门清退不认，effective 为假
           ...scopeView(g.scope), effective: scopeView(g.scope).scope_effect !== 'none', expires_at: g.expires_at, approved_by: g.approved_by, source,
         });
       } else {
@@ -179,8 +181,8 @@ export function registerAccessRoutes(app: HttpService, deps: AccessRouteDeps): v
     if (typeof a !== 'object' || Array.isArray(a)) throw new HttpError(400, 'assignments 要是对象', { code: 'assignments_invalid' });
     const management = a.management === undefined ? [] : a.management;
     const deptLeads = a.dept_leads === undefined ? [] : a.dept_leads;
-    // 部门已停写（docs/domains-step1.md 第六节、用例 17）：不再收部门负责人，带了（非空）就拒，什么都不落
-    if (!Array.isArray(deptLeads) || deptLeads.length) throw new HttpError(400, '部门已停写，向导不再收 dept_leads；领域负责人在领域里指定', { code: 'dept_leads_closed' });
+    // 部门已清退（docs/domains-step1.md 第六之二节）：向导不收部门负责人，带了（非空）就明着拒、什么都不落，免得以为落了
+    if (!Array.isArray(deptLeads) || deptLeads.length) throw new HttpError(400, '部门已清退，向导不收 dept_leads；领域负责人在领域里指定', { code: 'dept_leads_closed' });
     if (!Array.isArray(management) || management.length > 200 || !management.every((x) => typeof x === 'string' && PRINCIPAL_RE.test(x))) throw new HttpError(400, 'assignments.management 要是主体标识的数组', { code: 'assignments_invalid' });
     if (b.shape === 'small' && management.length) throw new HttpError(400, 'small 不带 assignments（只给每个人普通员工）', { code: 'assignments_invalid' });
     const out = wizard().run(b.shape, { management: management as string[] }, actor, Date.now());

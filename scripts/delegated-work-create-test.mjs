@@ -26,7 +26,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { SESSIONS } from './identity-fake-provider.mjs';
-import { legacySeed, seedDepartmentAsOwnerDid } from './lib/legacy-dept-seed.mjs';
+import { areaSeed, seedArea } from './lib/area-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -156,7 +156,7 @@ const key = () => 'create-assistant-' + String(++keySeq).padStart(4, '0');
   const before = requests();
   const forged = await make(mine, body({ principal: 'user:beta' }));
   ok('伪造创建人字段被拒', isError(forged, 400, 'work_create_invalid') && requests() === before, forged);
-  const seed = legacySeed(DB);
+  const seed = areaSeed(DB);
   const scope = 'area:delegate-area';
   seed.grant('user:beta', 'area-lead', scope);
   // 唯一变更的是签委托人 alpha 的领域成员授予。beta 一直是生效的领域负责人。
@@ -181,11 +181,12 @@ const key = () => 'create-assistant-' + String(++keySeq).padStart(4, '0');
 
   console.log('二、强制待过目');
   // 本人（alpha）是目标团队的负责人：页面上安排会免过目直派
-  seedDepartmentAsOwnerDid(DB, 'delegate-dept', '合成代建部门', 'user:alpha');
-  const claim = await api('POST', '/api/teams/claim', SESSIONS.admin, { host: H1.id, team: TEAM, department: 'delegate-dept' });
+  // 团队认领到一个领域（部门已清退，认领只认领域）：属主建领域、指定 alpha 为领域负责人的替身（scripts/lib/area-seed.mjs）
+  seedArea(DB, 'delegate-lead-area', '合成代建团队领域', 'user:alpha');
+  const claim = await api('POST', '/api/teams/claim', SESSIONS.admin, { host: H1.id, team: TEAM, department: 'delegate-lead-area' });
   // 派发总开关打开：负责人才会免过目直派（canDispatchWithoutReview 要求 centerOn）
   const policyOn = await asAdmin('PUT', '/api/task-center/policy', { agent_dispatch_enabled: true });
-  // 另外指定 alpha 为这个团队的负责人（属主带拍板直接生效；只认部门字段的不算负责人）
+  // 另外直接指定 alpha 为这个团队的负责人（属主带拍板直接生效），和领域负责人自动带出的那一层并存
   const lead = await api('POST', '/api/teams/leads', SESSIONS.admin, { host: H1.id, team: TEAM, principal: 'user:alpha' });
   ok('前提：派发开关开着，团队认领了，alpha 是负责人', policyOn.status === 200 && claim.status === 200 && lead.status >= 200 && lead.status < 300 && lead.body?.added === true, [policyOn.status, claim.status, lead.status, lead.body]);
   const mineArranged = await api('POST', '/api/work-items', A, { title: '本人自建', intent: 'i', deliverable: 'd', team: TEAM, idempotency_key: 'self-created-0001' });

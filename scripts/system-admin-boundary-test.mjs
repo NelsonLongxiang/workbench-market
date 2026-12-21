@@ -22,8 +22,9 @@
  *     E9 导出真实值（/api/export?reveal=1）：系统管理员 403；属主、管理口令照常；不带 reveal 的导出系统管理员照常
  *     X4 系统管理员经 bind 把（自己控制的）外部身份连新建绑到一个人身上，再给他起草普通员工：放行时同样标「凭据由系统管理员设置」、要确认；
  *        对照：属主绑的不标
- *     X5 业务侧真能放行：管理层看得到并放行给业务数据的普通档授予；部门负责人只看得到、放行得了本部门范围的（部门成员、普通员工），
- *        别的部门、全公司范围的看不到（单条 404）、放行不了
+ *     X5 业务侧真能放行：管理层看得到并放行给业务数据的普通档授予；领域负责人只看得到、放行得了本领域范围的（部门成员、普通员工），
+ *        别的领域、全公司范围的看不到（单条 404）、放行不了；部门已清退：清退前留下的 dept: 范围待放行授予谁都放行不了
+ *        （原来的部门负责人列不到、放行 404，属主放行 422 dept_scope_closed）
  *   乙、口令存库的实例（启动环境不给口令）：
  *     E1 系统管理员改管理口令：403，口令没变；属主能改
  *
@@ -35,7 +36,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { spawn } from './owned-script-fixture.mjs';
-import { legacyGrantIn, deptGrantRows } from './lib/legacy-dept-seed.mjs';
+import { grantIn, scopeGrantRows } from './lib/area-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -290,13 +291,16 @@ try {
       { bind: bind.status, batch: [bb.status, l2?.credentials_set_by_system_admin], listed: listed?.credentials_set_by_system_admin, noConfirm: [noConfirm.status, noConfirm.json?.error], confirmed: confirmed.status, clean: [cl?.credentials_set_by_system_admin, cOk.status] });
   }
   {
-    // X5：业务侧真能放行（管这个范围的）。部门 d1、d2；mona 持管理层（*），dina 持 d1 的部门负责人
-    const d = A.db();
-    try { const now = Date.now(); d.prepare("INSERT INTO departments (id, name, created_at, updated_at) VALUES ('d1', '合成一部', ?, ?), ('d2', '合成二部', ?, ?)").run(now, now, now, now); } finally { d.close(); }
+    // X5：业务侧真能放行（管这个范围的）。领域 d1、d2（属主建，各有一位领域负责人：dina 管 d1，dora 管 d2）；mona 持管理层（*）。
+    // 部门已清退（属主 2026-12-21）：原来 dina 是部门 d1 的负责人（dept-lead dept:d1），部门迁成同名领域后她的放行权来自 d1 的领域负责人授予；
+    // 那条清退前的 dept-lead dept:d1 还留在库里，dept: 范围的待放行授予也还有一条（起草就拒，都直接写库造，scripts/lib/area-seed.mjs）
+    const legacy = (principal, role, scope, to = 'active') => { const d = A.db(); try { return grantIn(d, principal, role, scope, { reason: '合成：清退前留下的', to }); } finally { d.close(); } };
+    const scoped = async (principal, role, scope) => { const d = await A.cli('POST', '/api/grants', { principal, role, scope, reason: '合成' }); const id = d.json?.grant?.id; await A.cli('POST', `/api/grants/${id}/submit`); return (await A.cli('POST', `/api/grants/${id}/approve`)).status; };
+    const areas = [await A.cli('POST', '/api/areas', { id: 'd1', name: '合成领域一' }), await A.cli('POST', '/api/areas', { id: 'd2', name: '合成领域二' })].map((r) => r.status);
     const mona = await A.person('mona', 'Mona-pass-00001', '192.0.2.76'); await A.grant('user:mona', 'management');
     const dina = await A.person('dina', 'Dina-pass-00001', '192.0.2.77');
-    // 部门已停写：dina 的部门负责人授予、各部门待放行的授予都是停写前就有的，直接写库造（scripts/lib/legacy-dept-seed.mjs）
-    const legacy = (principal, role, scope, to = 'active') => { const d = A.db(); try { return legacyGrantIn(d, principal, role, scope, { reason: '合成', to }); } finally { d.close(); } };
+    await A.cli('POST', '/api/local-accounts', { username: 'dora' });
+    const leads = [await scoped('user:dina', 'area-lead', 'area:d1'), await scoped('user:dora', 'area-lead', 'area:d2')];
     legacy('user:dina', 'dept-lead', 'dept:d1');
     const tokenCall = (method, path, json) => fetch(new URL(path, A.base), { method, headers: { 'x-admin-token': ADMIN_TOKEN, 'content-type': 'application/json' }, body: json === undefined ? undefined : JSON.stringify(json) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
     const pend = async (who, role, scope) => {
@@ -306,12 +310,16 @@ try {
       await tokenCall('POST', `/api/grants/${g.json?.grant?.id}/submit`);
       return g.json?.grant?.id;
     };
-    const gAll = await pend('una', 'member', '*');           // 全公司的普通员工
-    const gD1 = await pend('vic', 'member', 'dept:d1');      // 一部的普通员工
-    const gD1m = await pend('wes', 'dept-member', 'dept:d1'); // 一部的部门成员（带业务写）
-    const gD2 = await pend('xia', 'member', 'dept:d2');      // 二部的普通员工
-    { const d = A.db(); let rows; try { rows = deptGrantRows(d); } finally { d.close(); }
-      check(JSON.stringify(rows) === JSON.stringify(['user:dina dept-lead dept:d1 active', 'user:vic member dept:d1 pending', 'user:wes dept-member dept:d1 pending', 'user:xia member dept:d2 pending']), '（前置）停写前就有的 dept: 授予确实在、状态对（直接写库造；没造出来时后面「被拒 / 不认」的断言不能白白成立）', rows); }
+    const gAll = await pend('una', 'member', '*');            // 全公司的普通员工
+    const gD1 = await pend('vic', 'member', 'area:d1');       // 领域一的普通员工
+    const gD1m = await pend('wes', 'dept-member', 'area:d1'); // 领域一的部门成员（组织角色，带业务写）
+    const gD2 = await pend('xia', 'member', 'area:d2');       // 领域二的普通员工
+    const gDept = await pend('vera', 'member', 'dept:d1');    // 清退前就在待放行的部门 d1 的普通员工
+    { const d = A.db(); let area, dept; try { area = scopeGrantRows(d, 'area:'); dept = scopeGrantRows(d, 'dept:'); } finally { d.close(); }
+      check(JSON.stringify(areas) === '[201,201]' && JSON.stringify(leads) === '[200,200]'
+          && JSON.stringify(area) === JSON.stringify(['user:dina area-lead area:d1 active', 'user:dora area-lead area:d2 active', 'user:vic member area:d1 pending', 'user:wes dept-member area:d1 pending', 'user:xia member area:d2 pending'])
+          && JSON.stringify(dept) === JSON.stringify(['user:dina dept-lead dept:d1 active', 'user:vera member dept:d1 pending']),
+        '（前置）领域 d1、d2 各有生效的负责人，领域上的待放行授予在；清退前留下的 dept: 授予在、状态对（直接写库造；没造出来时后面「被拒 / 不认」的断言不能白白成立）', { areas, leads, area, dept }); }
     const ids = (r) => (r.json?.grants ?? []).map((g) => g.id);
     const monaList = ids(await mona.go('GET', '/api/grants?status=pending'));
     const dinaList = ids(await dina.go('GET', '/api/grants?status=pending'));
@@ -322,11 +330,18 @@ try {
     const dinaOkM = await dina.go('POST', `/api/grants/${gD1m}/approve`);
     const monaOk = await mona.go('POST', `/api/grants/${gAll}/approve`);
     check(monaList.includes(gAll) && monaList.includes(gD1) && monaList.includes(gD2) && monaOk.status === 200,
-      'X5a 管理层（*）看得到全公司和各部门待放行的普通员工授予，放行全公司的照常', { monaList, monaOk: monaOk.status });
+      'X5a 管理层（*）看得到全公司和各领域待放行的普通员工授予，放行全公司的照常', { monaList, monaOk: monaOk.status });
     check(dinaList.includes(gD1) && dinaList.includes(gD1m) && !dinaList.includes(gD2) && !dinaList.includes(gAll) && dinaOther.status === 404
         && dinaAll.status === 404 && dinaD2.status === 404 && dinaOk.status === 200 && dinaOkM.status === 200,
-      'X5b 部门负责人（d1）只看得到、放行得了本部门范围的普通员工、部门成员授予；二部、全公司的看不到（单条 404）、放行 404',
+      'X5b 领域负责人（d1）只看得到、放行得了本领域范围的普通员工、部门成员授予；领域二、全公司的看不到（单条 404）、放行 404',
       { dinaList, other: dinaOther.status, all: dinaAll.status, d2: dinaD2.status, ok: dinaOk.status, okM: dinaOkM.status });
+    // X5c 部门已清退：dept: 范围的待放行授予，原来的部门负责人（还拿着 dept-lead dept:d1）、管理层都列不到；负责人放行读不到（404），属主放行 422
+    const dinaDept = await dina.go('POST', `/api/grants/${gDept}/approve`);
+    const ownerDept = await olga.go('POST', `/api/grants/${gDept}/approve`);
+    const deptState = (await A.cli('GET', `/api/grants/${gDept}`)).json?.grant?.status;
+    check(Number.isInteger(gDept) && !dinaList.includes(gDept) && !monaList.includes(gDept) && dinaDept.status === 404 && ownerDept.status === 422 && ownerDept.json?.error === 'dept_scope_closed' && deptState === 'pending',
+      'X5c 部门已清退：清退前留下的 dept:d1 待放行授予谁都放行不了——原来的部门负责人（还拿着 dept-lead dept:d1）、管理层列不到，负责人放行 404（读不到，和不存在一样），属主放行 422 dept_scope_closed，留在待放行',
+      { dinaList, monaList, gDept, dina: dinaDept.status, owner: [ownerDept.status, ownerDept.json?.error], state: deptState });
   }
 
   // ---------------- 乙 ----------------

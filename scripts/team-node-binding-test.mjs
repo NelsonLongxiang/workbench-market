@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ci-suite: identity
 /**
- * 团队归属绑节点本身（根地址 + 完整指纹）的对抗组。全是合成数据：隔离的数据目录，节点、人、部门都是编的，不碰任何外部系统。
+ * 团队归属绑节点本身（根地址 + 完整指纹）的对抗组。全是合成数据：隔离的数据目录，节点、人、领域都是编的，不碰任何外部系统。
  *
  *   一、正常：认领、指定负责人、分配成员时记下这个 host 现在的节点（名册里的根地址、对端登记里的完整指纹）；负责人、成员的主人、事项归属都算数
  *   二、名册被清、别的节点报了同一个 8 位号（根地址、指纹都不同）：原负责人、成员的主人、认领都不转给它——
@@ -55,7 +55,8 @@ const seedNode = (host, root, fp, status = 'active') => {
 };
 const seats = (host, team, list) => { const ins = db.prepare("INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, seat_id, name, role, online, queued, last_active_at, first_seen_at) VALUES ((SELECT peer_root FROM a2a_roster_nodes WHERE host = ?1 ORDER BY rowid LIMIT 1), (SELECT key_fingerprint FROM a2a_roster_nodes WHERE host = ?1 ORDER BY rowid LIMIT 1), ?1, ?2, ?3, ?4, ?5, ?6, 1, 0, '', '0')"); db.prepare('DELETE FROM a2a_roster_node_seats WHERE host = ?').run(host); for (const s of list) ins.run(host, team, s.seat, s.seat_id, s.seat, s.role ?? 'member'); };
 const person = (id) => db.prepare("INSERT INTO principals (id, id_key, kind, display_name, status) VALUES (?, ?, 'person', ?, 'active') ON CONFLICT(id) DO NOTHING").run(id, id, 'Synthetic ' + id);
-const dept = (id) => { const r = svc('departments').upsert({ id, name: '合成' + id, functionCode: null, lead: null }, 'test', 1); if (!r.ok) throw new Error('部门建不起来：' + JSON.stringify(r)); };
+// 部门清退（属主 2026-12-21）：部门表已删，团队认领只认领域。原来建部门的地方改成经领域服务建同标识的领域（没负责人：pending-lead）
+const mkArea = (id) => { const r = svc('areas').create({ id, name: '合成' + id }, { by: 'test', principal: null }, 1); if (!r.ok) throw new Error('领域建不起来：' + JSON.stringify(r)); };
 const A = { by: 'test-management', principal: null };
 let out = {};
 ${body}
@@ -84,7 +85,7 @@ try {
 const K = { host: '${H}', team: '${TEAM}' };
 const S = { ...K, seat: '${SEAT.seat}', seat_id: '${SEAT.seat_id}' };
 for (const p of ['user:lead1', 'user:owner1', 'user:lead2']) person(p);
-dept('sales');
+mkArea('sales');
 // 五：节点没核过——名册里没有 / 对端没登记 / 没指纹 / 停用：都拒、不写
 const refused = {};
 db.prepare("INSERT INTO a2a_roster_nodes (host, peer_root, key_fingerprint, peer_zone, reported_at, received_at) VALUES ('${H}', '${R1}', '${F1}', 'zsyn', '0', '0')").run();
@@ -271,7 +272,7 @@ out.resolvedNode = (await import(${at('server/src/services/team.ts')})).currentN
   const d7 = join(OUT, 'data-7');
   inProc('seed7', d7, `
 person('user:seed-owner');
-dept('sales');
+mkArea('sales');
 seedNode('${H}', '${R1}', '${F1}');
 seats('${H}', '${TEAM}', [${JSON.stringify(SEAT)}]);
 teams.claim({ host: '${H}', team: '${TEAM}' }, 'sales', A, 1);
@@ -316,6 +317,8 @@ out.ok = 1;`);
   check(reclaim.status === 200 && lead.status === 201 && show(evAlpha) === show(['claim', 'lead-add']) && show(evMg) === show(['claim', 'assign', 'claim', 'lead-add']),
     '团队留痕（GET /api/teams/events）：新节点上的负责人只看到现在这个节点上的认领、指定；管理层看全部历史（含旧节点时期的分配）', show({ reclaim: reclaim.status, lead: lead.status, evAlpha, evMg }));
   const area = await call('POST', '/api/areas', { body: { id: 'claim-fixture', name: '合成领域' } });
+  // 部门清退（属主 2026-12-21）：原来「旧部门（不是领域的标识）仍可认领」，现在认领只认领域——字段写成 department 的按领域标识认，不是领域的 404 area_not_found
+  const notArea = await call('POST', '/api/teams/claim', { body: { host: H, team: TEAM, department: 'no-such-fixture' } });
   const missing = await call('POST', '/api/teams/claim', { body: { host: H, team: TEAM, department: 'sales', area: 'missing-fixture' } });
   const moved = await call('POST', '/api/teams/claim', { body: { host: H, team: TEAM, department: 'sales', area: 'claim-fixture' } });
   const again = await call('POST', '/api/teams/claim', { body: { host: H, team: TEAM, area: 'claim-fixture' } });
@@ -323,11 +326,12 @@ out.ok = 1;`);
   const grouping = (await call('GET', '/api/teams')).json?.departments?.find(d => d.id === 'claim-fixture');
   const view = grouping?.teams?.find(t => t.host === H && t.team === TEAM);
   const movements = records.filter(e => e.kind === 'department').map(e => typeof e.detail === 'string' ? JSON.parse(e.detail) : e.detail);
-  check(reclaim.status === 200 && area.status === 201 && missing.status === 404 && missing.json?.error === 'area_not_found'
+  check(reclaim.status === 200 && area.status === 201 && notArea.status === 404 && notArea.json?.error === 'area_not_found'
+    && missing.status === 404 && missing.json?.error === 'area_not_found'
     && moved.status === 200 && moved.json?.changed === true && again.json?.changed === false
     && view?.area?.status === 'pending-lead' && view?.area?.name === '合成领域'
     && movements.length === 1 && movements[0]?.department === 'claim-fixture' && movements[0]?.before === 'sales',
-    'S0：旧部门仍可认领、area 优先、未知领域 404；改挂 pending-lead 领域仅记一条 department 事件', show({ area, missing, moved, again, movements }));
+    'S0：department 字段放领域标识照样认领、不是领域的标识 404 area_not_found（部门已清退）；area 优先、未知领域 404；改挂 pending-lead 领域仅记一条 department 事件', show({ area, notArea, missing, moved, again, movements }));
 
   // ---------- 八、#1101 S1：领域负责人推导 ----------
   const teamView = async () => { const all = (await call('GET', '/api/teams')).json?.departments ?? []; for (const g of all) for (const t of g.teams ?? []) if (t.host === H && t.team === TEAM) return t; return null; };

@@ -133,7 +133,8 @@ try {
   await srv.call('GET', '/api/principals', asRoot); // 系统管理员读管理面：一致
   await srv.call('GET', '/api/types', asAlpha); // 第一次见到 alpha：迁出 member
   await srv.call('POST', '/api/grants', { body: { role: 'member', scope: '*' } }); // 400：不确定
-  await srv.call('GET', '/api/departments/no-such-dept-1', { headers: token }); // 404：不判
+  // 404：不判。部门清退后 /api/departments 已删（没进路由就不比），改用领域路由：本机命令行（属主）撤一个不存在的领域，回 404
+  await srv.call('POST', '/api/areas/no-such-area-1/retire', { body: { reason: '合成：撤一个不存在的领域' } });
   await srv.call('GET', '/legacy-probe/ping'); // 没报动作
   await srv.call('GET', '/api/grants'); // 声明了状态码不代表授权
   await srv.call('GET', '/api/principals', { headers: { ...REMOTE, ...cross }, session: SESSIONS.admin }); // 跨站被拒
