@@ -152,13 +152,6 @@
       "POST /api/grants/:id/revoke  -> grant.revoke  admin",
       "POST /api/grants/revoke-migration  -> grant.revoke-migration  admin",
       "GET /api/judgment/compare  -> judgment.report  admin",
-      "GET /api/departments  -> department.list  read",
-      "GET /api/departments/of/:principal  -> department.membership  read",
-      "GET /api/departments/:id  -> department.read  read",
-      "PUT /api/departments/:id  -> department.upsert  admin",
-      "DELETE /api/departments/:id  -> department.delete  admin",
-      "PUT /api/departments/:id/members/:principal  -> department.member-add  admin",
-      "DELETE /api/departments/:id/members/:principal  -> department.member-remove  admin",
       "GET /api/teams/seat-session  -> team.seat-session-read  read  （状态码不代表授权：由路由按发起人、当前席位及团队关系判定；节点状态也会拒绝）",
       "POST /api/teams/seat-session  -> team.seat-session-write  write  （状态码不代表授权：由路由按发起人、当前席位及团队关系判定；节点状态也会拒绝）",
       "POST /api/teams/seat-session/pair  -> team.seat-session-pair  admin  （状态码不代表授权：由路由判市场属主，并核当前对端登记与配对状态）",
@@ -185,7 +178,6 @@
       "GET /api/areas/:id/specs  -> area.spec-list  read  （状态码不代表授权：按领域看的范围由对象定，统一判定还不认；看不到的按不存在回 404）",
       "GET /api/areas/:id/specs/:version  -> area.spec-read  read  （状态码不代表授权：按领域看的范围由对象定，统一判定还不认；看不到的按不存在回 404）",
       "POST /api/areas  -> area.create  decide",
-      "POST /api/areas/migrate  -> area.migrate  decide",
       "POST /api/areas/:id/retire  -> area.retire  decide；细分：area.release  decide（负责人专有的动作，第 1 步只登记（恒为假），挂在领域的写路由下）；细分：area.reassign  decide（负责人专有的动作，第 1 步只登记（恒为假），挂在领域的写路由下）",
       "POST /api/areas/:id/specs/activate  -> area.spec-set  decide  （状态码不代表授权：定规范认持本领域 area-spec 授予的人，领域范围由对象定，统一判定还不认；路由按对象判（judgment.ts 的 areaVerdict））",
       "POST /api/areas/:id/specs  -> area.spec-set  decide  （状态码不代表授权：定规范认持本领域 area-spec 授予的人，领域范围由对象定，统一判定还不认；路由按对象判（judgment.ts 的 areaVerdict））",
@@ -501,7 +493,6 @@
           "app.sync",
           "area.create",
           "area.list",
-          "area.migrate",
           "area.read",
           "area.retire",
           "area.spec-list",
@@ -517,13 +508,6 @@
           "cookie.create",
           "cookie.delete",
           "cookie.list",
-          "department.delete",
-          "department.list",
-          "department.member-add",
-          "department.member-remove",
-          "department.membership",
-          "department.read",
-          "department.upsert",
           "access.non-human",
           "access.red-lines",
           "principal.access",
@@ -788,14 +772,6 @@
         "why": "建领域只有属主（本机命令行在这里算属主）；管理层、系统管理员、管理口令都不行（docs/domains-step1.md 第三节）"
       },
       {
-        "action": "area.migrate",
-        "only": [
-          "owner",
-          "local-cli"
-        ],
-        "why": "部门迁成领域只有属主（本机命令行在这里算属主）：迁移替部门负责人起草领域负责人的授予，这类授予本来就只有属主能起草（docs/domains-step1.md 第二节第 3 小节）"
-      },
-      {
         "action": "area.retire",
         "only": [
           "owner",
@@ -1053,33 +1029,6 @@
     "selfDecided": [
       "work-items.accept",
       "work-items.asks-answer"
-    ],
-    "deptAreaTransitional": [
-      "bench-store.bench-list",
-      "bench-store.bench-create",
-      "bench-store.dataset-define",
-      "bench-store.dataset-list",
-      "bench-store.rows-write",
-      "bench-store.query",
-      "bench-store.form-submit",
-      "bench-store.render",
-      "bench-store.snapshot-list",
-      "bench-store.snapshot-take",
-      "bench-store.snapshot-restore",
-      "bench-store.view-get",
-      "bench-store.view-put",
-      "bench-store.view-versions",
-      "bench-store.view-diff",
-      "bench-store.view-rollback",
-      "bench-store.log-list",
-      "bench-store.mcp-list",
-      "bench-store.mcp-grant",
-      "bench-store.mcp-decide",
-      "knowledge.read",
-      "bench-store.report-bind",
-      "bench-store.report-generate",
-      "bench-store.report-read",
-      "bench-store.report-respond"
     ]
   },
   "domains": {

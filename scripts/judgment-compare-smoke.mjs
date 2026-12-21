@@ -135,14 +135,16 @@ try {
     await srv.call('GET', '/api/auth/viewer', { headers: REMOTE }); // 声明了状态码不代表授权
     await srv.call('POST', '/api/grants', { body: { role: 'member', scope: '*' } }); // 400：不确定
     await srv.call('GET', '/api/grants/987654', { headers: token }); // 授予单条：同样声明了状态码不代表授权
-    await srv.call('GET', '/api/departments/no-such-dept-987654', { headers: token }); // 404：不判
+    // 404：不判。部门清退（属主 2026-12-21）后 /api/departments 已删（没进路由就不比），改用报了动作、不声明「状态码不代表授权」的领域路由：
+    // 本机命令行（领域路由上算属主）撤一个不存在的领域，回 404
+    await srv.call('POST', '/api/areas/no-such-area-987654/retire', { body: { reason: '合成：撤一个不存在的领域' } });
     await srv.call('GET', '/legacy-probe/ping', { headers: token }); // 扩展直接挂的路由：没报动作
     const rep = await srv.report();
     check(rep.on === true && rep.mismatches.length === 0
       && tallyOf(rep, 'GET /api/grants', 'not-verdict') === 1 && tallyOf(rep, 'GET /api/grants/:id', 'not-verdict') === 1 && tallyOf(rep, 'GET /api/principals', 'agree') >= 1
       && tallyOf(rep, 'GET /api/types', 'agree') === 1 && tallyOf(rep, 'GET /api/export', 'agree') === 2
       && tallyOf(rep, 'GET /api/principals', 'integrity-blocked') === 1 && tallyOf(rep, 'GET /api/auth/viewer', 'not-verdict') === 1
-      && tallyOf(rep, 'POST /api/grants', 'uncertain') === 1 && tallyOf(rep, 'GET /api/departments/:id', 'skip-404') === 1
+      && tallyOf(rep, 'POST /api/grants', 'uncertain') === 1 && tallyOf(rep, 'POST /api/areas/:id/retire', 'skip-404') === 1
       && tallyOf(rep, 'GET /legacy-probe/ping', 'unregistered') === 1,
       '各类结果：本机命令行、管理口令、匿名按登记的清单一致；授予的读（按对象裁剪）记「状态码不代表授权」；导出按 reveal 细分后两种都一致；带口令的跨站记「被完整性门拦下」；声明的路由记「状态码不代表授权」；400 不确定；404 不判；没报动作的不比',
       show(rep.tally));

@@ -7,7 +7,7 @@
 
 export type AreaStatus = 'pending-lead' | 'active' | 'retired';
 export type Area = { id: string; name: string; status: AreaStatus; specVersion: number | null };
-export type AreasCan = { create: boolean; migrate: boolean; assignLead: boolean };
+export type AreasCan = { create: boolean; assignLead: boolean };
 export type Lead = { grant: number; principal: string; name: string; status: 'active' | 'pending' | 'disabled' };
 export type PersonPick = { id: string; name: string };
 
@@ -35,7 +35,7 @@ export function areasOf(body: unknown): { areas: Area[]; can: AreasCan } {
   const areas = (Array.isArray(b.areas) ? b.areas : []).flatMap((v) => { const a = areaOf(v); return a ? [a] : []; })
     .sort((x, y) => order[x.status] - order[y.status] || x.name.localeCompare(y.name, 'zh-CN'));
   const c = obj(b.can);
-  return { areas, can: { create: c.create === true, migrate: c.migrate === true, assignLead: c.assign_lead === true } };
+  return { areas, can: { create: c.create === true, assignLead: c.assign_lead === true } };
 }
 
 /** 人的说法：有显示名用显示名，没有就去掉主体前缀（user:）——页面上不写主体标识 */

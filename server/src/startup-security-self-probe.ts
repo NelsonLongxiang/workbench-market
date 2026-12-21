@@ -165,9 +165,9 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       { id: 'market.report-dimensions.anonymous-create', target: m, surface: 'market', method: 'POST', path: '/api/report-dimensions', body: '{"id":"wm-self-probe","title":"x"}', origin: true, headers: REMOTE_ANON, status: 401 },
       { id: 'market.report-dimensions.anonymous-template-add', target: m, surface: 'market', method: 'POST', path: '/api/report-dimensions/wm-self-probe/templates', body: '{}', origin: true, headers: REMOTE_ANON, status: 401 },
       { id: 'market.report-dimensions.anonymous-read', target: m, surface: 'market', method: 'GET', path: '/api/report-dimensions', headers: REMOTE_ANON, status: 401 },
-      // 旧部门接口停写（docs/domains-step1.md 第六节）：本机命令行（属主，鉴权最宽的那一档）删一个编出来的部门也必须 410。
-      // 停写在查部门之前，所以门坏了会回 404（部门不在），不会改到任何东西
-      { id: 'market.departments.write-closed', target: m, surface: 'market', method: 'DELETE', path: '/api/departments/wm-self-probe', status: 410 },
+      // 部门已清退（docs/domains-step1.md 第六之二节）：部门接口整组删了。本机命令行（属主，鉴权最宽的那一档）删一个编出来的部门
+      // 也只能回 404；接口又被挂回来（哪怕只是停写的 410），这一行就不过
+      { id: 'market.departments.gone', target: m, surface: 'market', method: 'DELETE', path: '/api/departments/wm-self-probe', status: 404 },
       // 数据视图的入口（WM_BENCH_VIEWS=on 才有这三行；关着时整组路由回 404，由 scripts/bench-views-entry-test.mjs 看）：
       // 远程匿名读不到台的清单、也登记不了台（登录门开不开都是 401：登录门先拦，或者路由自己认不出人）
       ...(benchViews && publicHeaders && publicOrigin ? [

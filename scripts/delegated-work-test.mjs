@@ -24,7 +24,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { SESSIONS } from './identity-fake-provider.mjs';
-import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { areaSeed } from './lib/area-seed.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PRELOAD = pathToFileURL(join(ROOT, 'scripts', 'identity-fake-preload.mjs')).href;
@@ -182,7 +182,7 @@ try {
   ok('服务端日志记下替谁、凭哪份委托', out.split('\n').some((l) => l.includes('"source":"delegated-work"') && l.includes('"by":"user:alpha"') && l.includes(delegationId)), out.slice(-300));
 
   console.log('三、本人在页面上看得到别人的事');
-  const seed = legacySeed(join(DATA, 'workbench-market.db'));
+  const seed = areaSeed(join(DATA, 'workbench-market.db'));
   sql("INSERT INTO team_leads (host, team, principal_id, added_by, added_at, peer_root, key_fingerprint) VALUES (?, ?, 'user:alpha', 'cli', ?, ?, ?)", H2.id, H2.team, Date.now(), H2.root, H2.full);
   seed.grant('user:alpha', 'management', '*');
   const seen = await api('GET', `/api/work-items/${S.theirs.item_id}`, A);

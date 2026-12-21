@@ -5,12 +5,13 @@
  * 只在 127.0.0.1 上，不访问任何外部系统。
  *
  *   一、以某人的身份看：管理员看任何人；登录的人只看自己（看别人 403）；远程匿名 401、跨站 403；
- *       生效的授予带展开后的权限、范围、期限、放行人、来源，范围起不起作用照 scope_effect（* 全部、area: 领域、dept: 只在数据视图和经验库、别的还不认）；没生效的各自写明原因；
+ *       生效的授予带展开后的权限、范围、期限、放行人、来源，范围起不起作用照 scope_effect（* 全部、area: 领域、别的还不认）；没生效的各自写明原因；
  *       带 action 给出判定结论和规则（成员能读、不能管；本机命令行起草的、口令放行的）
  *   二、红线清单：登录的人能读，和代码里的规则表一致；远程匿名 401
- *   三、向导：小团队给每个启用的人普通员工；标准形态按指定给管理层、部门负责人，其余普通员工；
- *       重复跑不重复建；给自己起草的那条记成跳过（不能给自己授予）；部门不存在的跳过；写法不对 400；员工跑不了
- *   四、向导这一批只有属主放行：口令管理员、不是属主的管理员登录 403；本机命令行放行后都生效、来源推成 wizard
+ *   三、向导：小团队给每个启用的人普通员工；标准形态按指定给管理层，其余普通员工（部门已清退：带部门负责人 dept_leads 的 400）；
+ *       重复跑不重复建；给自己起草的那条记成跳过（不能给自己授予）；写法不对 400；员工跑不了
+ *   四、向导这一批只有属主放行：口令管理员、不是属主的管理员登录 403；本机命令行放行后管理层都生效、来源推成 wizard；
+ *       清退前挂进这一批的 dept: 授予（部门负责人草稿）放行时被拒（dept_scope_closed，记进 failed），留在草稿、不生效
  *
  *   node scripts/access-smoke.mjs
  */
@@ -21,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
-import { legacySeed, deptGrantRows } from './lib/legacy-dept-seed.mjs';
+import { areaSeed, scopeGrantRows } from './lib/area-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(join(HERE, '..'));
@@ -131,14 +132,14 @@ try {
 
   // ---------- 三、向导 ----------
   {
-    // 部门已停写：部门是停写前就有的，直接写库造（scripts/lib/legacy-dept-seed.mjs）
-    const seed = legacySeed(join(data, 'workbench-market.db'));
-    seed.department('sales', '合成销售部');
+    // 部门已清退（部门都已迁成同名领域）：同标识的领域 sales 直接写库造（scripts/lib/area-seed.mjs），领域在也不影响下面 dept: 授予被拒
+    const seed = areaSeed(join(data, 'workbench-market.db'));
+    seed.area('sales', '合成销售');
     const bad = {
       shape: [await srv.call('POST', '/api/setup/wizard', { body: { shape: 'huge' } }), 400],
       smallWithAssign: [await srv.call('POST', '/api/setup/wizard', { body: { shape: 'small', assignments: { management: ['user:beta'] } } }), 400],
       badLead: [await srv.call('POST', '/api/setup/wizard', { body: { shape: 'standard', assignments: { dept_leads: [{ principal: 'user:beta', department: 'Sales' }] } } }), 400],
-      // 部门已停写：向导不再收部门负责人（docs/domains-step1.md 用例 17），写法对的也 400
+      // 部门已清退：向导不收部门负责人（docs/domains-step1.md 用例 17），写法对的也 400
       deptLeads: [await srv.call('POST', '/api/setup/wizard', { headers: token, body: { shape: 'standard', assignments: { dept_leads: [{ principal: 'user:beta', department: 'sales' }] } } }), 400],
       staff: [await srv.call('POST', '/api/setup/wizard', { ...as(SESSIONS.alpha), body: { shape: 'small' } }), 403],
     };
@@ -153,10 +154,10 @@ try {
       && show(skip) === show([['user:alpha', 'member', '*', 'already']].sort()),
       '向导（标准）：指定的管理层照建；其余的人给普通员工，alpha 已有生效的成员授予就跳过（already）；带部门负责人（dept_leads）400 dept_leads_closed；写法不对 400、员工跑不了 403，被拒的都没建运行',
       show({ badBad, created: tgt, skipped: skip }));
-    // 停写前跑的向导、还没放行的那一批里有部门负责人授予（统筹 11-20 Q1：停写前就在草稿里的照常走完）：挂一条到这次运行上
+    // 清退前跑的向导、还没放行的那一批里有部门负责人授予（dept:sales 的草稿；清退后提交、放行一律 422）：直接写库造一条，挂到这次运行上
     const preStop = seed.grant('user:beta', 'dept-lead', 'dept:sales', { reason: '首次安装向导（标准）', to: 'draft' });
     seed.run((d) => d.prepare('INSERT INTO setup_wizard_grants (run_id, grant_id) VALUES (?, ?)').run(std.json?.run, preStop));
-    { const rows = deptGrantRows(join(data, 'workbench-market.db')); check(JSON.stringify(rows) === JSON.stringify(["user:beta dept-lead dept:sales draft"]), '（前置）停写前就有的 dept: 授予确实在、状态对（直接写库造；没造出来时后面「被拒 / 不认」的断言不能白白成立）', rows); }
+    { const rows = scopeGrantRows(join(data, 'workbench-market.db'), 'dept:'); check(show(rows) === show(['user:beta dept-lead dept:sales draft']), '（前置）清退前挂上的 dept: 授予确实在、状态是草稿（直接写库造；没造出来时后面「被拒」的断言不能白白成立）', rows); }
     // 管理员登录的人自己跑小团队：给自己的那条记成跳过（不能给自己授予）
     const small = await srv.call('POST', '/api/setup/wizard', { ...as(SESSIONS.admin), body: { shape: 'small' } });
     const smallSkip = (small.json?.skipped ?? []).map((c) => [c.principal, c.reason]).sort();
@@ -176,18 +177,18 @@ try {
     const lead = view.json?.active?.find((g) => g.role === 'dept-lead');
     const beta = view.json?.active?.find((g) => g.role === 'management' && g.scope === '*');
     const listed = await srv.call('GET', '/api/setup/wizard', { headers: token });
-    // 属主一次放行的同时，向导指定的部门负责人顺带设上（部门原来没有负责人）：属主本人的动作，就是对这个关系的确认
-    const salesLead = (await srv.call('GET', '/api/departments/sales', { headers: token })).json?.department?.lead?.principal;
-    const leadBeforeApprove = byToken.status === 403; // 放行前没人能设
-    // 随负责人发的那条记下来（以后换人、移除时收回它）；换一个负责人，向导发的那条当场收回
-    const linked = db.prepare("SELECT grant_id FROM dept_lead_grants WHERE department_id = 'sales'").get()?.grant_id;
-    const wizLead = db.prepare("SELECT id FROM grants WHERE principal_id = 'user:beta' AND role = 'dept-lead' AND scope = 'dept:sales' AND status = 'active'").get()?.id;
-    check(salesLead === 'user:beta' && leadBeforeApprove && !!wizLead && linked === wizLead, '向导：停写前就挂在这一批里的部门负责人授予，属主放行时照常生效，对应的部门（原来没有负责人）顺带设上负责人，并记下这条是随负责人发的', show({ salesLead, linked, wizLead }));
-    check(byToken.status === 403 && byAdmin.status === 403 && missing.status === 404 && byCli.status === 200 && byCli.json?.approved?.length === 3 && byCli.json.failed.length === 0 && beta?.source === 'wizard'
-      && lead?.source === 'wizard' && lead.scope === 'dept:sales' && lead.effective === true && lead.scope_effect === 'dept'
-      && listed.json?.runs?.find((r) => r.id === run)?.grants?.every((g) => g.status === 'active'),
-      '向导这一批只有属主放行：口令管理员、不是属主的管理员登录 403；运行不存在 404；本机命令行放行后三条都生效（两条管理层、停写前挂上的部门负责人都是第三档，属主一次放行不受影响），来源推成 wizard；部门范围的 scope_effect 是 dept（只在数据视图和经验库里起作用），effective 为真',
-      show({ byToken: byToken.status, byAdmin: byAdmin.status, byCli: byCli.json, lead }));
+    const runGrants = (listed.json?.runs?.find((r) => r.id === run)?.grants ?? []).map((g) => [g.id === preStop ? 'pre' : 'mgmt', g.status]).sort();
+    // 部门已清退：部门的接口删了（404）；清退前挂上的那条部门负责人授予放行时被拒，留在草稿、库里没有生效的 dept-lead
+    const deptApi = (await srv.call('GET', '/api/departments/sales', { headers: token })).status;
+    const preState = db.prepare('SELECT status FROM grants WHERE id = ?').get(preStop)?.status;
+    const activeLeads = Number(db.prepare("SELECT COUNT(*) AS n FROM grants WHERE role = 'dept-lead' AND status = 'active'").get().n);
+    check(show(byCli.json?.failed) === show([{ grant: preStop, reason: 'dept_scope_closed' }]) && preState === 'draft' && !lead && activeLeads === 0 && deptApi === 404,
+      '向导：清退前挂在这一批里的部门负责人授予（dept:sales 草稿），属主放行这一批时被拒（dept_scope_closed，记进 failed），留在草稿、不生效（同标识的领域在也一样）；部门的接口已删（404）',
+      show({ failed: byCli.json?.failed, preStop, preState, lead, activeLeads, deptApi }));
+    check(byToken.status === 403 && byAdmin.status === 403 && missing.status === 404 && byCli.status === 200 && byCli.json?.approved?.length === 2 && beta?.source === 'wizard'
+      && show(runGrants) === show([['mgmt', 'active'], ['mgmt', 'active'], ['pre', 'draft']]),
+      '向导这一批只有属主放行：口令管理员、不是属主的管理员登录 403；运行不存在 404；本机命令行放行后两条管理层都生效（第三档，属主一次放行），来源推成 wizard；挂上的 dept: 那条不算在放行里',
+      show({ byToken: byToken.status, byAdmin: byAdmin.status, byCli: byCli.json, runGrants }));
     const lines = srv.log().split('\n').filter((l) => l.includes('"source":"setup-wizard"'));
     check(lines.some((l) => l.includes('"event":"run"')) && lines.some((l) => l.includes('"event":"approve"')), '跑向导、放行各记一行日志', `${lines.length} 行`);
   }

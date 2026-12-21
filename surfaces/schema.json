@@ -496,29 +496,6 @@
       "created_at INTEGER NOT NULL",
       "updated_at INTEGER NOT NULL"
     ],
-    "department_members": [
-      "department_id TEXT NOT NULL PK",
-      "principal_id TEXT NOT NULL PK",
-      "source TEXT NOT NULL DEFAULT 'manual'",
-      "created_at INTEGER NOT NULL",
-      "created_by TEXT NOT NULL DEFAULT ''"
-    ],
-    "departments": [
-      "id TEXT PK",
-      "name TEXT NOT NULL",
-      "function_code TEXT NOT NULL DEFAULT ''",
-      "lead_principal TEXT NOT NULL DEFAULT ''",
-      "source TEXT NOT NULL DEFAULT 'manual'",
-      "created_at INTEGER NOT NULL",
-      "updated_at INTEGER NOT NULL",
-      "updated_by TEXT NOT NULL DEFAULT ''"
-    ],
-    "dept_lead_grants": [
-      "department_id TEXT PK",
-      "grant_id INTEGER NOT NULL",
-      "principal_id TEXT NOT NULL",
-      "created_at INTEGER NOT NULL"
-    ],
     "endpoint_stats": [
       "endpoint TEXT NOT NULL PK",
       "day TEXT NOT NULL PK",
@@ -919,6 +896,15 @@
       "created_by TEXT NOT NULL",
       "created_by_principal TEXT",
       "draft_author_principal TEXT"
+    ],
+    "retired_archives": [
+      "id INTEGER PK",
+      "subject TEXT NOT NULL",
+      "archived_at INTEGER NOT NULL",
+      "archived_by TEXT NOT NULL",
+      "row_counts TEXT NOT NULL",
+      "payload TEXT NOT NULL",
+      "payload_sha256 TEXT NOT NULL"
     ],
     "role_bundles": [
       "id INTEGER PK",
@@ -1586,8 +1572,6 @@
     "idx_bindings_node ON bindings: CREATE INDEX idx_bindings_node ON bindings (agent_node, revoked_at)",
     "idx_bindings_target ON bindings: CREATE INDEX idx_bindings_target ON bindings (target_type, target_slug, revoked_at)",
     "idx_change_requests_status ON change_requests: CREATE INDEX idx_change_requests_status ON change_requests (status, created_at)",
-    "idx_department_members_principal ON department_members: CREATE INDEX idx_department_members_principal ON department_members (principal_id)",
-    "idx_departments_function_code ON departments: CREATE UNIQUE INDEX idx_departments_function_code ON departments (function_code) WHERE function_code <> ''",
     "idx_grant_events_grant ON grant_events: CREATE INDEX idx_grant_events_grant ON grant_events (grant_id, seq)",
     "idx_grants_principal ON grants: CREATE INDEX idx_grants_principal ON grants (principal_id, status)",
     "idx_knowledge_items_updated ON knowledge_items: CREATE INDEX idx_knowledge_items_updated ON knowledge_items (updated, kind)",
@@ -1829,6 +1813,9 @@
     "report_templates_no_delete ON report_templates: CREATE TRIGGER report_templates_no_delete BEFORE DELETE ON report_templates BEGIN SELECT RAISE(ABORT, '模板版本不能删'); END",
     "report_templates_no_replace ON report_templates: CREATE TRIGGER report_templates_no_replace BEFORE INSERT ON report_templates WHEN EXISTS (SELECT 1 FROM report_templates WHERE (dimension_id = NEW.dimension_id AND version = NEW.version) OR rowid = NEW.rowid) BEGIN SELECT RAISE(ABORT, '模板版本不能覆盖'); END",
     "report_templates_no_update ON report_templates: CREATE TRIGGER report_templates_no_update BEFORE UPDATE ON report_templates BEGIN SELECT RAISE(ABORT, '模板版本建好不能改'); END",
+    "retired_archives_no_delete ON retired_archives: CREATE TRIGGER retired_archives_no_delete BEFORE DELETE ON retired_archives BEGIN SELECT RAISE(ABORT, 'retired_archives 只增不改'); END",
+    "retired_archives_no_replace ON retired_archives: CREATE TRIGGER retired_archives_no_replace BEFORE INSERT ON retired_archives WHEN EXISTS (SELECT 1 FROM retired_archives WHERE id = NEW.id) BEGIN SELECT RAISE(ABORT, 'retired_archives 只增不改'); END",
+    "retired_archives_no_update ON retired_archives: CREATE TRIGGER retired_archives_no_update BEFORE UPDATE ON retired_archives BEGIN SELECT RAISE(ABORT, 'retired_archives 只增不改'); END",
     "sop_run_closure_batches_no_delete ON sop_run_closure_batches: CREATE TRIGGER sop_run_closure_batches_no_delete BEFORE DELETE ON sop_run_closure_batches BEGIN SELECT RAISE(ABORT, 'sop_run_closure_batches 只增不改'); END",
     "sop_run_closure_batches_no_replace ON sop_run_closure_batches: CREATE TRIGGER sop_run_closure_batches_no_replace BEFORE INSERT ON sop_run_closure_batches WHEN EXISTS (SELECT 1 FROM sop_run_closure_batches WHERE (batch = NEW.batch AND action = NEW.action) OR rowid = NEW.rowid) BEGIN SELECT RAISE(ABORT, 'sop_run_closure_batches 只增不改'); END",
     "sop_run_closure_batches_no_update ON sop_run_closure_batches: CREATE TRIGGER sop_run_closure_batches_no_update BEFORE UPDATE ON sop_run_closure_batches BEGIN SELECT RAISE(ABORT, 'sop_run_closure_batches 只增不改'); END",

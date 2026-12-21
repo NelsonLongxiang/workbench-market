@@ -190,7 +190,7 @@ try {
 
   // 角色与领域配置：
   // - sysId 持 owner + management（负责搭台与生成冻结报告）
-  // - alpha 仅在 dept-open 持 dept_lead（可读 bench-open 报告，不可读 bench-secret 报告），并建事项 #1
+  // - alpha 仅在领域 dept-open 持 area-lead（可读 bench-open 报告，不可读 bench-secret 报告），并建事项 #1
   // - beta 无台读权也看不到事项 #1
   await activateGrant({ principal: sysId, role: 'owner', scope: '*' });
   await activateGrant({ principal: sysId, role: 'management', scope: '*' });
@@ -513,7 +513,7 @@ try {
       leakText.slice(0, 200));
     // 正对照：对 bench-secret 有读权的管理层（会话认出的 person）读同一件事项，报告条目照给
     // 正对照改为只持报告所在台的按台读权。读的人是建立人 alpha（看得到事项）：先撤掉它唯一的 area-lead 授予，
-    // 再只给 bench:bench-secret 的报告读权——除这一条按台授予外不持任何全局、部门授予。
+    // 再只给 bench:bench-secret 的报告读权——除这一条按台授予外不持任何全局、领域授予（按台授予用的是组织角色 dept-member，范围 bench:）。
     const revokeGrant = (gid) => cli('POST', `/api/grants/${gid}/revoke`, { reason: '合成：撤回授予' });
     // 绑定入口只认按台授予：管理层（management 角色）不覆盖挂判据动作，也要先有该台的按台授予
     const binderGid = await activateGrant({ principal: sysId, role: 'dept-member', scope: 'bench:bench-secret' });

@@ -2,13 +2,12 @@
  * 关系的提议（规范 14「关系由谁说了算」）。Cordis 服务 `relationProposals`。
  *
  * 会带来业务权限的关系，只有系统管理员身份的人一个人造不出来：
- *   · 部门负责人（dept-lead）、团队负责人（team-lead）：带拍板，只有属主能放行；
- *   · 团队认领到部门（team-claim，包括换部门）：管理层（业务侧），或接收的那个部门的负责人（在 dept:<部门> 有带业务拍板的授予）确认；
- *   · 不是这些人做的，只记成提议；提议期间关系不存在（不写 departments.lead_principal / team_leads / teams），不带来任何权限。
- * 收紧方向的（清掉部门负责人、移除团队负责人、退回待认领）不经这里，管理员一步完成。
- * 部门已停写（docs/domains-step1.md 第六节，统筹 11-20）：不再收新的部门负责人提议，启动时也不再补记；已有的，属主确认时
- * 不再落字段、发 dept: 授予，改成替这个人起草一条领域负责人（area-lead，area:<同标识>），停在待核等属主放行（confirmDeptLead）。
- * 部门成员表不经这里：它只是组织信息，不带来权限（team-relation.ts 写明了，按部门放行要问 judgment.ts 的 scopedVerdict）。
+ *   · 团队负责人（team-lead）：带拍板，只有属主能放行；
+ *   · 团队认领到领域（team-claim，包括换领域；字段名沿用 department_id，存的是领域标识）：管理层（业务侧），或接收领域的负责人确认；
+ *   · 不是这些人做的，只记成提议；提议期间关系不存在（不写 team_leads / teams），不带来任何权限。
+ * 收紧方向的（移除团队负责人、退回待认领）不经这里，管理员一步完成。
+ * 部门清退（属主 2026-12-21，docs/domains-step1.md 第六之二节）：部门表已删。部门负责人提议（dept-lead）只留历史：还待确认的一律失效
+ * （原因「部门已清退」），确认回 410，驳回只改状态；种类保留在表里，旧记录照样读得出来。
  *
  * 「能不能确认」只有一处（confirmRefusal）：确认接口和页面的 can_approve 都用它。
  * 属主 = 本机命令行（L1：授予面上算属主），或持有生效 owner 授予的主体。管理口令对不到人，确认不了。
@@ -28,10 +27,8 @@ import { Service } from '@deepseek-ai/cordis';
 import { svc } from '../context.ts';
 import { db } from '../db.ts';
 import type { GrantService } from './grant.ts';
-import type { DepartmentService } from './department.ts';
 import type { TeamService, NormalizedArea } from './team.ts';
-import { leadGrantActive, setDepartmentLead } from './dept-lead-grant.ts';
-import { MIGRATE_REASON, type AreaService } from './area.ts';
+import type { AreaService } from './area.ts';
 import type { PrincipalService } from './principal.ts';
 import { isoTime } from './team.ts';
 
@@ -56,29 +53,22 @@ export function parseClaimPayload(raw: string | null | undefined): ClaimProposal
 }
 /** 做这一步的是谁：留痕写法、对到的主体（没有为 null）、是不是属主 */
 export type ProposalActor = { by: string; principal: string | null; owner: boolean };
-export type ProposalRefusal = { ok: false; http: 403 | 404 | 409 | 422; code: string; message: string };
+export type ProposalRefusal = { ok: false; http: 403 | 404 | 409 | 410 | 422; code: string; message: string };
 
 const refuse = (http: ProposalRefusal['http'], code: string, message: string): ProposalRefusal => ({ ok: false, http, code, message });
 const grants = () => svc<GrantService>('grants');
-const departments = () => svc<DepartmentService>('departments');
 const teams = () => svc<TeamService>('teams');
 const principals = () => svc<PrincipalService>('principals');
 const areas = () => svc<AreaService>('areas');
 
 /** 失效的处理人写法（库里沿用 rejected，靠它和人手驳回分开）；失效的在提议人那里留多久 */
 export const EXPIRED_BY = 'system:expire';
-/** 存量补记的负责人提议（停写前：只有字段、没有授予的部门负责人，启动时补一条给属主）的提议人。停写以后不再补记，库里已有的照旧认 */
-export const MIGRATION_BY = 'system:migration';
 export const EXPIRED_SHOW_MS = 7 * 24 * 3600_000;
 const EXPIRE_EVERY_MS = 3600_000;
-/** 属主确认部门负责人提议时，起草的领域负责人授予写的理由 */
-export const DEPT_LEAD_CONVERT_REASON = '由部门负责人提议转来';
-/** 同上，这个人在这个领域的负责人授予是迁移起草、被属主否决过的：属主这次确认照样起草，理由里写明（统筹 11-20 Q2） */
-export const DEPT_LEAD_CONVERT_OVERRIDE_REASON = '由部门负责人提议转来（属主确认；此前迁移起草的那条被否决过）';
 /** 确认部门负责人提议时，对应的领域不在或撤了 */
-export const AREA_NOT_MIGRATED_TEXT = (dept: string) => `部门 ${dept} 还没迁成领域（或对应的领域已经撤了）：先把部门迁成领域，再确认`;
+/** 部门清退以后还来确认部门负责人提议：说清楚到哪里办 */
+export const DEPT_LEAD_RETIRED_TEXT = '部门已清退，部门负责人提议不再受理：到「领域」页给对应的领域指定负责人';
 /** 确认部门负责人提议的结果：起草出的（或已有的）领域负责人授予 */
-export type DeptLeadConversion = { drafted_grant_id: number; skipped?: 'already_open'; refused_before_overridden?: true };
 /** 一条提议的结局：待确认、已确认、被驳回、提的人撤回、失效 */
 export type ProposalOutcome = 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'expired';
 
@@ -102,9 +92,9 @@ export function proposalTtlDaysFromEnv(env: NodeJS.ProcessEnv = process.env): nu
 
 /** 这种提议等谁确认（给页面原样显示：「已提出，等〈谁〉确认」）。和 confirmRefusal 的规则对应 */
 export const CONFIRM_BY: Readonly<Record<ProposalKind, string>> = {
-  'dept-lead': '属主（确认后起草领域负责人，属主放行后生效）',
+  'dept-lead': '不再受理（部门已清退）',
   'team-lead': '属主',
-  'team-claim': '管理层或接收部门的负责人',
+  'team-claim': '管理层或接收领域的负责人',
   'team-area-add': '管理层或接收领域的负责人',
 };
 
@@ -157,12 +147,7 @@ export class RelationProposalService extends Service {
   staleReason(p: ProposalRow, now: number): string | null {
     const personGone = (id: string) => { const x = principals().get(id) as { kind?: string; status?: string } | null; return !x || x.kind !== 'person' || x.status !== 'active'; };
     if (p.kind === 'dept-lead') {
-      const d = departments().get(p.department_id);
-      if (!d) return '部门已经不在了';
-      if (personGone(p.principal_id)) return '被提名的人已停用或不在了';
-      // 存量补记的：字段已经换了人或清掉了、或者他的权限已经放行了，这条就不用再确认
-      if (p.proposed_by === MIGRATION_BY && d.lead?.principal !== p.principal_id) return '部门负责人已经换了';
-      if (p.proposed_by === MIGRATION_BY && leadGrantActive(p.principal_id, p.department_id, now)) return '负责人的权限已经放行了';
+      return '部门已清退';
     } else {
       const k = { host: p.host, team: p.team };
       const inRoster = [...teams().rosterTeams().values()].some((t) => t.host === p.host && t.team === p.team);
@@ -171,11 +156,10 @@ export class RelationProposalService extends Service {
         if (gone !== null && gone > this.rosterGoneMs) return `团队已经不在节点名册里超过 ${Math.round(this.rosterGoneMs / 3600_000)} 小时`;
       }
       const reg = teams().registration(k);
-      // 领域在、没撤；还没迁成领域的旧部门照旧认（旧部门作认领目标随部门表在清退第 2 片 2b 一起删）
+      // 只认领域：在、没撤（部门表已删）
       const targetExists = (id: string) => {
         const a = areas().get(id);
-        if (a) return a.status !== 'retired';
-        return !!departments().get(id);
+        return !!a && a.status !== 'retired';
       };
       if (p.kind === 'team-lead') {
         if (!reg?.claimed) return '团队已退回待认领';
@@ -251,7 +235,7 @@ export class RelationProposalService extends Service {
     return CONFIRM_BY[p.kind];
   }
 
-  /** 这个关系要不要经提议：属主直接做；团队认领（不含指定负责人）与添加协作领域另外认业务侧和接收领域/部门的负责人 */
+  /** 这个关系要不要经提议：属主直接做；团队认领（不含指定负责人）与添加协作领域另外认业务侧和接收领域的负责人 */
   direct(kind: ProposalKind, actor: ProposalActor, departmentId = '', now = Date.now(), opts?: { areas?: readonly NormalizedArea[]; leads?: readonly string[] }): boolean {
     if (actor.owner) return true;
     if (kind === 'team-lead' || kind === 'dept-lead') return false;
@@ -269,8 +253,8 @@ export class RelationProposalService extends Service {
 
   /** 记一条提议。同样的提议已经在等就不重复记，返回原来那条 */
   propose(p: { kind: ProposalKind; department_id?: string; host?: string; team?: string; principal_id?: string; payload?: string }, actor: ProposalActor, now: number): { id: number; created: boolean } {
-    // 部门已停写：不再收部门负责人提议（入口已经 410，这里再兜一层）
-    if (p.kind === 'dept-lead') throw new Error('部门负责人提议已停收：改用领域负责人（area-lead）');
+    // 部门已清退：不收部门负责人提议（没有入口，这里再兜一层）
+    if (p.kind === 'dept-lead') throw new Error('部门已清退，不收部门负责人提议：改用领域负责人（area-lead）');
     const f = { department_id: p.department_id ?? '', host: p.host ?? '', team: p.team ?? '', principal_id: p.principal_id ?? '', payload: p.payload ?? '' };
     const cur = db.prepare("SELECT id FROM relation_proposals WHERE status = 'pending' AND kind = ? AND department_id = ? AND host = ? AND team = ? AND principal_id = ? AND payload = ?")
       .get(p.kind, f.department_id, f.host, f.team, f.principal_id, f.payload) as { id: number } | undefined;
@@ -283,13 +267,15 @@ export class RelationProposalService extends Service {
   /** 这个人能不能确认这条提议：确认接口和页面的 can_approve 共用这一处。能就返回 null */
   confirmRefusal(p: ProposalRow, actor: ProposalActor, now = Date.now()): ProposalRefusal | null {
     if (p.status !== 'pending') return refuse(409, 'state', `提议 ${p.id} 现在是 ${p.status}，不能确认`);
+    // 部门已清退：部门负责人提议谁都确认不了（页面上的 can_approve 也跟着是假），还待确认的下一轮失效
+    if (p.kind === 'dept-lead') return refuse(410, 'dept_lead_retired', DEPT_LEAD_RETIRED_TEXT);
     if (actor.owner) return null;
-    if (p.kind === 'dept-lead' || p.kind === 'team-lead') return refuse(403, 'owner_required', `指定负责人带拍板，${CONFIRM_TEXT.owner_required}`);
+    if (p.kind === 'team-lead') return refuse(403, 'owner_required', `指定负责人带拍板，${CONFIRM_TEXT.owner_required}`);
     if (p.kind === 'team-claim') {
       const parsed = parseClaimPayload(p.payload);
       if (parsed?.leads?.length) return refuse(403, 'owner_required', `认领并指定负责人带拍板，${CONFIRM_TEXT.owner_required}`);
       if (!this.direct('team-claim', actor, p.department_id, now, { areas: parsed?.areas })) {
-        return refuse(403, 'business_confirm_required', `把团队认领到部门，${CONFIRM_TEXT.business_confirm_required}`);
+        return refuse(403, 'business_confirm_required', `把团队认领到领域，${CONFIRM_TEXT.business_confirm_required}`);
       }
     } else if (p.kind === 'team-area-add') {
       if (!this.direct('team-area-add', actor, p.department_id, now)) {
@@ -301,25 +287,18 @@ export class RelationProposalService extends Service {
   }
 
   /** 确认：先把关系写进去（经各自的服务，规则一条不少），成功了才把提议标成 approved */
-  approve(id: number, actor: ProposalActor, now: number): { ok: true; proposal: ProposalRow; converted?: DeptLeadConversion } | ProposalRefusal {
+  approve(id: number, actor: ProposalActor, now: number): { ok: true; proposal: ProposalRow } | ProposalRefusal {
     // 核对（在事务里重读）、落关系、改状态一起：和失效那一轮互斥，不会确认到一半被收掉，也不会落了关系没改状态
-    return this.exclusive((): { ok: true; proposal: ProposalRow; converted?: DeptLeadConversion } | ProposalRefusal => {
+    return this.exclusive((): { ok: true; proposal: ProposalRow } | ProposalRefusal => {
       const p = this.get(id);
       if (!p || !this.visibleTo(p, actor, now)) return refuse(404, 'proposal_missing', `提议 ${id} 不存在`);
       const no = this.confirmRefusal(p, actor, now);
       if (no) return no;
-      let converted: DeptLeadConversion | undefined;
-      if (p.kind === 'dept-lead') {
-        const c = this.confirmDeptLead(p, actor, now);
-        if (!c.ok) return c;
-        converted = c.converted;
-      } else {
-        const applied = this.apply(p, actor, now);
-        if (applied) return applied;
-      }
+      const applied = this.apply(p, actor, now);
+      if (applied) return applied;
       if (db.prepare("UPDATE relation_proposals SET status = 'approved', decided_by = ?, decided_by_principal = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
         .run(actor.by.slice(0, 256), actor.principal, now, id).changes !== 1) return refuse(409, 'state', `提议 ${id} 的状态变了`);
-      return { ok: true, proposal: this.get(id)!, ...(converted ? { converted } : {}) };
+      return { ok: true, proposal: this.get(id)! };
     });
   }
 
@@ -330,6 +309,8 @@ export class RelationProposalService extends Service {
   rejectRefusal(p: ProposalRow, actor: ProposalActor, now = Date.now()): ProposalRefusal | null {
     if (p.status !== 'pending') return refuse(409, 'state', `提议 ${p.id} 现在是 ${p.status}，不能驳回`);
     if (this.isMine(p, actor) || this.confirmRefusal(p, actor, now) === null) return null;
+    // 部门负责人提议（部门已清退）谁都确认不了：属主照样能驳回，把它清掉（不等每小时那一轮失效）
+    if (p.kind === 'dept-lead' && actor.owner) return null;
     return refuse(403, 'reject_not_allowed', '只有能确认的人能驳回；提议的人只能撤回自己提的');
   }
 
@@ -357,33 +338,7 @@ export class RelationProposalService extends Service {
     // 判过之后到写之前，别人可能已经确认或驳回了：没改到就是状态变了，不能回成功、带出别人的结果
     if (db.prepare("UPDATE relation_proposals SET status = 'rejected', decided_by = ?, decided_by_principal = ?, decided_at = ?, reason = ? WHERE id = ? AND status = 'pending'")
       .run(actor.by.slice(0, 256), actor.principal, now, reason.slice(0, 500), id).changes !== 1) return refuse(409, 'state', `提议 ${id} 的状态变了`);
-    // 存量补记的负责人提议被属主驳回：这个字段属主不认，清掉（不清的话每一轮都会再补记）
-    if (p.kind === 'dept-lead' && p.proposed_by === MIGRATION_BY && actor.owner) {
-      const d = departments().get(p.department_id);
-      if (d?.lead?.principal === p.principal_id) setDepartmentLead({ id: d.id, name: d.name, functionCode: d.function_code, lead: null }, { ...actor, owner: false }, now);
-    }
     return { ok: true, proposal: this.get(id)! };
-  }
-
-  /**
-   * 属主确认部门负责人提议（部门已停写，统筹 11-20）：在调用方的写事务里，替这个人起草一条 area-lead（area:<同标识>），提交到待核，
-   * 等属主放行。部门的负责人字段、dept_lead_grants 都不碰，不发 dept: 授予。
-   *   · 同标识的领域不在、或者撤了：409 area_not_migrated，提议保持待确认；
-   *   · 这个人、角色、范围下已经有没结束的授予（already_open）：不另起草，指回那一条；
-   *   · 迁移起草的那条被属主否决过（refused_before）：属主这次是明确确认，照样起草，带 refused_before_overridden，理由里写明。
-   * 团队页的确认和「等你拍板」里关系提议那一条都只走 approve → 这里（「等你拍板」那一条只列、不带答复，确认在团队页）。
-   */
-  private confirmDeptLead(p: ProposalRow, actor: ProposalActor, now: number): { ok: true; converted: DeptLeadConversion } | ProposalRefusal {
-    const area = areas().get(p.department_id);
-    if (!area || area.status === 'retired') return refuse(409, 'area_not_migrated', AREA_NOT_MIGRATED_TEXT(p.department_id));
-    const scope = `area:${area.id}`;
-    const handled = grants().migrationHandled(p.principal_id, 'area-lead', scope, MIGRATE_REASON);
-    if (handled === 'already_open') return { ok: true, converted: { drafted_grant_id: grants().openGrantId(p.principal_id, 'area-lead', scope)!, skipped: 'already_open' } };
-    const overridden = handled === 'refused_before';
-    const r = grants().draftInTx({ principal: p.principal_id, role: 'area-lead', scope, reason: overridden ? DEPT_LEAD_CONVERT_OVERRIDE_REASON : DEPT_LEAD_CONVERT_REASON },
-      { by: actor.by.slice(0, 256), principal: actor.principal, owner: actor.owner }, now, true);
-    if (!r.ok) return refuse(r.http === 400 ? 422 : r.http as ProposalRefusal['http'], r.code, r.message);
-    return { ok: true, converted: { drafted_grant_id: r.id, ...(overridden ? { refused_before_overridden: true as const } : {}) } };
   }
 
   private apply(p: ProposalRow, actor: ProposalActor, now: number): ProposalRefusal | null {

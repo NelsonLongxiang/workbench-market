@@ -300,12 +300,11 @@ export class TeamService extends Service {
     try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 事务已经不在了 */ } throw e; }
   }
 
-  /** 校验单个领域或旧部门是否可挂接（旧部门作认领目标随部门表在清退第 2 片 2b 一起删） */
-  private targetAreaRefusal(areaId: string, areaOnly: boolean): TeamRefusal | null {
+  /** 校验单个领域是否可挂接。部门表已删（部门清退 2b，属主 2026-12-21）：只认领域，入参写成 department 的也按领域标识认 */
+  private targetAreaRefusal(areaId: string, _areaOnly: boolean): TeamRefusal | null {
     const area = db.prepare('SELECT status FROM areas WHERE id = ?').get(areaId) as { status: string } | undefined;
     if (area?.status === 'retired') return refuse(409, 'area_retired', '不能认领到已撤的领域');
-    if (!area && areaOnly) return refuse(404, 'area_not_found', '没有这个领域');
-    if (!area && !db.prepare('SELECT 1 FROM departments WHERE id = ?').get(areaId)) return refuse(422, 'department_unknown', `部门 ${areaId} 不存在`);
+    if (!area) return refuse(404, 'area_not_found', '没有这个领域');
     return null;
   }
 

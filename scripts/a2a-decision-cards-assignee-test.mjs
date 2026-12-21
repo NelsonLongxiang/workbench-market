@@ -30,7 +30,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { signCard } from '@nelsonlongxiang/dsh-open-a2a-net/card';
-import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { areaSeed } from './lib/area-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -144,8 +144,8 @@ try {
   for (const sess of [SESSIONS.alpha, SESSIONS.beta, SESSIONS.noAdminFlag]) await fetch(BASE + '/api/auth/viewer', { headers: { cookie: 'session_id=' + sess } });
   const grant = async (principal, role) => { const g = (await call('POST', '/api/grants', { principal, role, scope: '*', reason: '合成：B-2 投递' })).json; await call('POST', '/api/grants/' + g.grant?.id + '/submit'); return (await call('POST', '/api/grants/' + g.grant?.id + '/approve')).status; };
   const gOwner = await grant('user:alpha', 'owner');
-  // 认领团队（命令行=管理员），把 Ops 分给 user:beta
-  legacySeed(join(DATA, 'workbench-market.db')).department('sales', '合成销售部');
+  // 认领团队（命令行=管理员），把 Ops 分给 user:beta。部门已清退（属主 2026-12-21）：认领目标是领域 sales，直接写库造
+  areaSeed(join(DATA, 'workbench-market.db')).area('sales', '合成销售部');
   const claim = await call('POST', '/api/teams/claim', { host: lab.host, team: 'lab/canvas/Ops', department: 'sales' });
   const assign = await call('POST', '/api/teams/assign', { host: lab.host, team: 'lab/canvas/Ops', seat: 'lab/00000001', seat_id: '', principal: 'user:beta' });
   ok('前置：认领与分配成功（' + claim.status + '/' + assign.status + '）', claim.status === 200 && assign.status === 201, { claim: claim.text, assign: assign.text });

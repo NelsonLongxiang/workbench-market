@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { signCard } from '@nelsonlongxiang/dsh-open-a2a-net/card';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
-import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { areaSeed } from './lib/area-seed.mjs';
 import { openVault } from '../server/src/vault/store.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -161,7 +161,8 @@ try {
   for (const viewer of [SESSIONS.alpha, SESSIONS.beta, SESSIONS.noAdminFlag]) await call('GET', '/api/auth/viewer', undefined, viewer);
   const file = join(data, 'workbench-market.db');
   db = new DatabaseSync(file, { timeout: 5_000 });
-  legacySeed(file).department('fixture', '合成团队部门');
+  // 部门已清退（属主 2026-12-21）：团队认领的目标是领域 fixture，直接写库造
+  areaSeed(file).area('fixture', '合成团队领域');
   const now = new Date().toISOString();
   db.prepare("INSERT INTO a2a_peers (id, root_url, zone, name, status, key_fingerprint, public_key, registered_by, registered_at, updated_at) VALUES ('peer_ab12', ?, 'fixture', '合成节点', 'active', ?, ?, 'cli', ?, ?)")
     .run(peerRoot, fp, publicKey.export({ format: 'der', type: 'spki' }).toString('base64'), now, now);

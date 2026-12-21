@@ -37,8 +37,6 @@
         { "table": "principals", "row": { "id": "user:beta", "id_key": "user:beta", "kind": "person", "display_name": "合成乙" } },
         { "table": "principal_identities", "row": { "provider": "fake", "external_id": "alpha", "external_key": "alpha", "principal_id": "user:alpha" } },
         { "table": "principal_identities", "row": { "provider": "fake", "external_id": "beta", "external_key": "beta", "principal_id": "user:beta" } },
-        { "table": "departments", "row": { "id": "sales", "name": "合成销售部", "lead_principal": "user:beta", "created_at": 0, "updated_at": 0 } },
-        { "table": "department_members", "row": { "department_id": "sales", "principal_id": "user:alpha", "created_at": 0 } },
         {
           "table": "a2a_roster_nodes",
           "row": { "host": "a1b2c3d4", "key_fingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "peer_root": "https://node.synthetic.invalid", "peer_zone": "zone1", "reported_at": "2030-01-01T00:00:00Z", "received_at": "2030-01-01T00:00:00Z" }
@@ -55,26 +53,10 @@
           "table": "a2a_roster_node_seats",
           "row": { "peer_root": "https://node.synthetic.invalid", "host": "a1b2c3d4", "key_fingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "team": "zone1/canvas/Sales Team", "seat": "zone1/0000000b", "seat_id": "seat-0000000b", "name": "合成成员", "role": "member", "online": 1, "first_seen_at": "2030-01-01T00:00:00Z" }
         },
-        { "table": "grants", "row": { "id": 9001, "principal_id": "user:beta", "role": "dept-lead", "scope": "dept:sales", "reason": "随部门负责人确认", "status": "draft", "created_by": "cli", "created_at": 0, "updated_at": 0 } },
-        { "table": "dept_lead_grants", "row": { "department_id": "sales", "grant_id": 9001, "principal_id": "user:beta", "created_at": 0 } },
         { "table": "areas", "row": { "id": "sales", "name": "合成销售部", "status": "active", "source": "department", "created_at": 0, "created_by": "cli", "updated_at": 0, "updated_by": "cli" } },
         { "table": "grants", "row": { "id": 9002, "principal_id": "user:beta", "role": "area-lead", "scope": "area:sales", "reason": "合成：由部门负责人迁移", "status": "draft", "created_by": "cli", "created_at": 0, "updated_at": 0 } }
       ],
       "steps": [
-        {
-          "id": "dept-lead-grant-submit",
-          "what": "布置现场：部门已停写，sales 的负责人 beta 是停写前属主指定的——种进库里的是字段、随负责人发的那条授予（草稿）和对照；这里经授予的路由提交（借授予的路由，只比状态码）",
-          "compare": "status",
-          "request": { "method": "POST", "path": "/api/grants/9001/submit" },
-          "response": { "status": 200 }
-        },
-        {
-          "id": "dept-lead-grant-approve",
-          "what": "布置现场：属主（本机命令行）放行那条授予，beta 才算 sales 的负责人（借授予的路由，只比状态码）",
-          "compare": "status",
-          "request": { "method": "POST", "path": "/api/grants/9001/approve" },
-          "response": { "status": 200 }
-        },
         {
           "id": "area-lead-grant-submit-9002",
           "what": "布置现场：部门清退（属主 2026-12-21）后负责人跟领域走——sales 已迁成同名领域，beta 的领域负责人授予（种进库里的是草稿）经授予的路由提交（只比状态码）",
@@ -218,14 +200,9 @@
           "id": "claim-dept-unknown",
           "route": "POST /api/teams/claim",
           "class": "invalid",
-          "what": "部门不存在：422",
+          "what": "领域不存在：404（部门清退后认领只认领域）",
           "request": { "method": "POST", "path": "/api/teams/claim", "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Sales Team", "department": "nope" } },
-          "response": {
-            "status": 422,
-            "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "64", "etag": "W/\"40-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "department_unknown", "message": "部门 nope 不存在" }
-          }
+          "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "57", "etag": "W/\"39-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "area_not_found", "message": "没有这个领域" } }
         },
         {
           "id": "claim",
@@ -721,7 +698,7 @@
           "id": "lead-remove-dept",
           "route": "POST /api/teams/leads/remove",
           "class": "invalid",
-          "what": "部门负责人跟着部门走：409",
+          "what": "领域负责人跟着领域走：409",
           "request": { "method": "POST", "path": "/api/teams/leads/remove", "json": { "host": "a1b2c3d4", "team": "zone1/canvas/Sales Team", "principal": "user:beta" } },
           "response": {
             "status": 409,
@@ -796,7 +773,7 @@
       "seed": [
         { "table": "principals", "row": { "id": "user:alpha", "id_key": "user:alpha", "kind": "person", "display_name": "合成甲" } },
         { "table": "principal_identities", "row": { "provider": "fake", "external_id": "alpha", "external_key": "alpha", "principal_id": "user:alpha" } },
-        { "table": "departments", "row": { "id": "replay-fixture", "name": "合成部门", "created_at": 0, "updated_at": 0 } },
+        { "table": "areas", "row": { "id": "replay-fixture", "name": "合成部门", "status": "pending-lead", "source": "manual", "created_at": 0, "created_by": "cli", "updated_at": 0, "updated_by": "cli" } },
         {
           "table": "a2a_peers",
           "row": { "id": "peer_f6d0", "root_url": "https://seat-session.synthetic.invalid", "zone": "fixture", "name": "合成节点", "status": "active", "key_fingerprint": "sha256:f6d036fb951b9d0ec1598853f5f9583146241eff5aaeb91d355d38f588ab0aad", "public_key": "MCowBQYDK2VwAyEAbjLBl0Hwr4JgYSrpn9E9ijiURyLgiWTdI5c49VKmFTs=", "registered_by": "seed", "registered_at": "2030-01-01T00:00:00Z", "updated_at": "2030-01-01T00:00:00Z" }
@@ -1114,8 +1091,6 @@
         { "table": "principals", "row": { "id": "user:beta", "id_key": "user:beta", "kind": "person", "display_name": "合成乙" } },
         { "table": "principal_identities", "row": { "provider": "fake", "external_id": "alpha", "external_key": "alpha", "principal_id": "user:alpha" } },
         { "table": "principal_identities", "row": { "provider": "fake", "external_id": "beta", "external_key": "beta", "principal_id": "user:beta" } },
-        { "table": "departments", "row": { "id": "sales", "name": "合成销售部", "lead_principal": "user:beta", "created_at": 0, "updated_at": 0 } },
-        { "table": "department_members", "row": { "department_id": "sales", "principal_id": "user:alpha", "created_at": 0 } },
         {
           "table": "a2a_roster_nodes",
           "row": { "host": "a1b2c3d4", "key_fingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "peer_root": "https://node.synthetic.invalid", "peer_zone": "zone1", "reported_at": "2030-01-01T00:00:00Z", "received_at": "2030-01-01T00:00:00Z" }
@@ -1132,24 +1107,10 @@
           "table": "a2a_roster_node_seats",
           "row": { "peer_root": "https://node.synthetic.invalid", "host": "a1b2c3d4", "key_fingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "team": "zone1/canvas/Sales Team", "seat": "zone1/0000000b", "seat_id": "seat-0000000b", "name": "合成成员甲", "role": "member", "online": 1, "first_seen_at": "2030-01-01T00:00:00Z" }
         },
-        { "table": "grants", "row": { "id": 9101, "principal_id": "user:beta", "role": "dept-lead", "scope": "dept:sales", "reason": "随部门负责人确认", "status": "draft", "created_by": "cli", "created_at": 0, "updated_at": 0 } },
-        { "table": "dept_lead_grants", "row": { "department_id": "sales", "grant_id": 9101, "principal_id": "user:beta", "created_at": 0 } },
         { "table": "areas", "row": { "id": "sales", "name": "合成销售部", "status": "active", "source": "department", "created_at": 0, "created_by": "cli", "updated_at": 0, "updated_by": "cli" } },
         { "table": "grants", "row": { "id": 9102, "principal_id": "user:beta", "role": "area-lead", "scope": "area:sales", "reason": "合成：由部门负责人迁移", "status": "draft", "created_by": "cli", "created_at": 0, "updated_at": 0 } }
       ],
       "steps": [
-        {
-          "id": "grant-submit",
-          "compare": "status",
-          "request": { "method": "POST", "path": "/api/grants/9101/submit" },
-          "response": { "status": 200 }
-        },
-        {
-          "id": "grant-approve",
-          "compare": "status",
-          "request": { "method": "POST", "path": "/api/grants/9101/approve" },
-          "response": { "status": 200 }
-        },
         {
           "id": "area-lead-grant-submit-9102",
           "what": "布置现场：部门清退（属主 2026-12-21）后负责人跟领域走——sales 已迁成同名领域，beta 的领域负责人授予（种进库里的是草稿）经授予的路由提交（只比状态码）",

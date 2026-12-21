@@ -2,13 +2,13 @@
 // ci-suite: identity
 /**
  * 任务带领域（领域第 2 步 4a，docs/domains-step1.md 第三节第 1 小节、第七节第 1 条）：建事项时显式选领域。隔离实例（NODE_ENV=test，假的登录提供方）。
- * 合成的人：alpha 持 area:sales 的领域成员；beta 只持停写前的 dept:sales 部门成员；no-flag 是管理层；strasse 只有范围「全部」的普通员工。
- * 领域 sales 有负责人（active），ops 还没有（pending-lead），old 撤了；部门 sales 还在（停写前的）。任务中心上绑一个通知团队 team-a。
+ * 合成的人：alpha 持 area:sales 的领域成员；beta 只持一条部门清退前遗留的 dept:sales 部门成员授予（直接写库造成生效的）；no-flag 是管理层；strasse 只有范围「全部」的普通员工。
+ * 领域 sales 有负责人（active），ops 还没有（pending-lead），old 撤了；部门表已删（部门清退，属主 2026-12-21）。任务中心上绑一个通知团队 team-a。
  * 授予一律直接写库造，并先断言它们确实在、是 active（统筹 11-20：前置没造出来时，「被拒」的断言不能白白成立）。
  *
  *   T1 持 area:sales 的领域成员带 area=sales 建事项：201，事项记下领域（area_id=sales、area_source=chosen），详情带领域名
  *   T2 没有这个领域授予的人（只有「全部」的普通员工）：403 area_trigger_forbidden，没有建出事项
- *   T3 只持 dept:sales 的人：403（新的 area.* 不认 dept:，过渡期等同只给台和经验库）
+ *   T3 只持 dept:sales 的人：403（dept: 授予一律不认；部门清退后过渡名单也删了）
  *   T4 领域还没有负责人（ops，pending-lead）：管理层建也是 409 area_no_lead
  *   T5 领域撤了（old）：409 area_retired；不存在（nope）：管理层 404 area_missing，看不到全部领域的人 403（不透露在不在）
  *   T6 写法不对（大写、带符号、数字）：400 area_invalid；空串当成没给
@@ -31,7 +31,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
-import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { areaSeed } from './lib/area-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -73,15 +73,15 @@ async function start(name, extra = {}) {
   const q = (sql, ...a) => { const d = new DatabaseSync(dbFile, { timeout: 10000 }); try { return d.prepare(sql).all(...a); } finally { d.close(); } };
   const exec = (fn) => { const d = new DatabaseSync(dbFile, { timeout: 10000 }); try { return fn(d); } finally { d.close(); } };
   for (const s of [SESSIONS.alpha, SESSIONS.beta, SESSIONS.noAdminFlag, SESSIONS.strasse]) await call('GET', '/api/auth/viewer', { session: s });
-  // 现场：通知团队、领域、停写前的部门、授予（直接写库；授予起草、提交、放行三步各记一行痕）
+  // 现场：通知团队、领域、授予（直接写库；授予起草、提交、放行三步各记一行痕）。部门表已删，不再造部门；
+  // beta 那条 dept: 授予照清退前遗留的样子直接写成生效的（服务端起草、提交、放行都拒 dept:），守的是「判定不再认 dept:」
   exec((d) => {
     d.prepare("INSERT INTO bindings (target_type, target_slug, agent_node, direction, mode, notify_url, created_by, revoked_at) VALUES ('sop', 'task-center', ?, 'notify', 'read', 'http://127.0.0.1:1', 'seed', '')").run(TEAM);
     for (const [id, status] of [['sales', 'active'], ['ops', 'pending-lead'], ['old', 'retired']]) d.prepare("INSERT INTO areas (id, name, status, created_at, created_by, updated_at, updated_by) VALUES (?, ?, ?, 0, 'cli', 0, 'cli')").run(id, `合成${id}`, status);
   });
-  const seed = legacySeed(dbFile);
-  seed.department('sales', '合成销售部');
+  const seed = areaSeed(dbFile);
   seed.grant('user:alpha', 'area-member', 'area:sales', { reason: '合成' });
-  seed.grant('user:beta', 'dept-member', 'dept:sales', { reason: '合成：停写前就有的' });
+  seed.grant('user:beta', 'dept-member', 'dept:sales', { reason: '合成：部门清退前遗留的' });
   seed.grant('user:no-flag', 'management', '*', { reason: '合成' });
   seed.grant('user:strasse', 'member', '*', { reason: '合成' });
   return { call, q, exec };
@@ -120,7 +120,7 @@ try {
     const dept = await A.call('POST', '/api/work-items', { session: P.beta, body: body('sales') });
     const s = { staff: `${staff.status}/${staff.json?.error}`, dept: `${dept.status}/${dept.json?.error}`, made: items() - before };
     check(s.staff === '403/area_trigger_forbidden' && s.made === 0, 'T2 没有这个领域授予的人（只有「全部」的普通员工）：403 area_trigger_forbidden，没有建出事项', s);
-    check(s.dept === '403/area_trigger_forbidden' && s.made === 0, 'T3 只持 dept:sales 的人：403（新的 area.* 不认 dept:）', s);
+    check(s.dept === '403/area_trigger_forbidden' && s.made === 0, 'T3 只持 dept:sales 的人：403（dept: 授予一律不认）', s);
   }
 
   // ---- T4、T5 ----
@@ -184,7 +184,7 @@ try {
   // ---- T12（阶段四验收补测 Y2）：真竞态——路由核门时领域还在，进写事务前被另一条连接撤掉 ----
   {
     A.exec((d) => d.prepare("INSERT INTO areas (id, name, status, created_at, created_by, updated_at, updated_by) VALUES ('race', '合成race', 'active', 0, 'cli', 0, 'cli')").run());
-    legacySeed(join(OUT, 'main', 'data', 'workbench-market.db')).grant('user:alpha', 'area-member', 'area:race', { reason: '合成' });
+    areaSeed(join(OUT, 'main', 'data', 'workbench-market.db')).grant('user:alpha', 'area-member', 'area:race', { reason: '合成' });
     const pre = A.q("SELECT (SELECT status FROM areas WHERE id = 'race') AS area, (SELECT status FROM grants WHERE principal_id = 'user:alpha' AND role = 'area-member' AND scope = 'area:race') AS grant")[0];
     check(pre?.area === 'active' && pre?.grant === 'active', '（前置）领域 race 是 active，alpha 持一条生效的 area:race 领域成员授予', pre);
     const n0 = items();
@@ -202,7 +202,7 @@ try {
   // ---- T13（统筹 11-21 定乙）：领域撤了以后，原幂等键重试拿回原来那条，新键被拦 ----
   {
     A.exec((d) => d.prepare("INSERT INTO areas (id, name, status, created_at, created_by, updated_at, updated_by) VALUES ('late', '合成late', 'active', 0, 'cli', 0, 'cli')").run());
-    legacySeed(join(OUT, 'main', 'data', 'workbench-market.db')).grant('user:alpha', 'area-member', 'area:late', { reason: '合成' });
+    areaSeed(join(OUT, 'main', 'data', 'workbench-market.db')).grant('user:alpha', 'area-member', 'area:late', { reason: '合成' });
     const pre = A.q("SELECT (SELECT status FROM areas WHERE id = 'late') AS area, (SELECT status FROM grants WHERE principal_id = 'user:alpha' AND role = 'area-member' AND scope = 'area:late') AS grant")[0];
     check(pre?.area === 'active' && pre?.grant === 'active', '（前置）领域 late 是 active，alpha 持一条生效的 area:late 领域成员授予', pre);
     const bm = body('late'), ba = body('late');

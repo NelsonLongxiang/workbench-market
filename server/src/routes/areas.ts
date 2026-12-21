@@ -1,11 +1,11 @@
 /**
  * 领域（docs/domains-step1.md 第三节；规范 15 两层组织）的读写接口，第 1 步 PR1：
  *
- *   GET  /api/areas                          领域清单（看得到的才列；看不到的人是空数组），另带 can: { create, migrate, assign_lead }（都只有属主为真）
+ *   GET  /api/areas                          领域清单（看得到的才列；看不到的人是空数组），另带 can: { create, assign_lead }（都只有属主为真）
  *   GET  /api/areas/:id                      一个领域，另带 leads: [{ grant, principal, display_name, status: active | pending | disabled }]：
  *                                            属主看全部；别的看得到这个领域的人只看生效的，外加本人那一条；看不到这个领域的照旧 404
  *   POST /api/areas                          建 { id, name }：只有属主（本机命令行在这里算属主）
- *   POST /api/areas/migrate                  部门迁成领域：只有属主；回 { created: [{id,name}], drafted: [{department,grant,principal}], skipped: [{department,reason}] }；幂等
+ *   （「部门迁成领域」POST /api/areas/migrate 随部门清退删掉，属主 2026-12-21：部门都已迁成同名领域，部门表已删）
  *   POST /api/areas/:id/retire               撤 { reason? }：只有属主；范围是 area:<标识> 的没结束的授予同一个事务里一并撤销（应答带 grants_revoked）；撤了只读、不删
  *   GET  /api/areas/:id/specs                规范的版本清单（不带正文）
  *   GET  /api/areas/:id/specs/:version       一版规范（带正文、sha256）
@@ -101,7 +101,7 @@ export function registerAreaRoutes(app: HttpService, deps: AreaRouteDeps): void 
   // 谁能做什么只问 AreaService.decide（access 接口问同一处）
   const subjectOf = (w: Who) => ({ owner: w.owner, seesAll: w.seesAll, principal: w.actor.principal });
   /** 建、撤、迁移：只有属主（本机命令行算属主）。不是就回 403，返回 null */
-  async function ownerOnly(req: express.Request, res: express.Response, action: 'area.create' | 'area.retire' | 'area.migrate'): Promise<Who | null> {
+  async function ownerOnly(req: express.Request, res: express.Response, action: 'area.create' | 'area.retire'): Promise<Who | null> {
     const w = await who(req, res);
     if (!w) return null;
     if (areas().decide(subjectOf(w), action, null).verdict !== 'allow') { res.status(403).json({ error: 'areas_owner_only', message: '建领域、撤领域只有属主能做' }); return null; }
@@ -123,7 +123,7 @@ export function registerAreaRoutes(app: HttpService, deps: AreaRouteDeps): void 
     const w = await who(req, res);
     if (!w) return;
     // can：页面照服务端给的「能做什么」出按钮（建领域、迁移、指定负责人都只有属主）
-    res.json({ areas: areas().list().filter((a) => sees(w, a.id, 'area.list')), can: { create: w.owner, migrate: w.owner, assign_lead: w.owner } });
+    res.json({ areas: areas().list().filter((a) => sees(w, a.id, 'area.list')), can: { create: w.owner, assign_lead: w.owner } });
   }));
 
   app.get('/api/areas/:id', { action: 'area.read', kind: 'read', statusNotVerdict: OBJECT_SCOPED }, route(async (req, res) => {
@@ -171,13 +171,6 @@ export function registerAreaRoutes(app: HttpService, deps: AreaRouteDeps): void 
     res.status(201).json({ area: r.area });
   }));
 
-  app.post('/api/areas/migrate', { action: 'area.migrate', kind: 'decide' }, route(async (req, res) => {
-    const w = await ownerOnly(req, res, 'area.migrate');
-    if (!w) return;
-    const r = areas().migrateDepartments({ ...w.actor, owner: w.owner }, Date.now());
-    logged('migrate', { created: r.created.map((x) => x.id), drafted: r.drafted.map((x) => x.grant), skipped: r.skipped.length }, w.actor.by);
-    res.json(r);
-  }));
 
   app.post('/api/areas/:id/retire', {
     action: 'area.retire', kind: 'decide',

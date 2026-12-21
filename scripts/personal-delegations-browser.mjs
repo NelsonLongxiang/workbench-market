@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /** #1107 D1 设置页「代办委托」：真实后端 → 浏览器（起隔离实例；/api/person/delegations 与 /api/teams/mine 不截）。
- *  准备：alpha 有一个分给他、标了助理的名册席位，且是部门 alpha 的成员；beta 有一个分给他但没标助理的席位；一个绑在部门 alpha 上的台。
+ *  准备：alpha 有一个分给他、标了助理的名册席位，且是领域 alpha 的成员；beta 有一个分给他但没标助理的席位；一个绑在领域 alpha 上的台。
  *  浏览器（scripts/personal-delegations-browser.py）签、列、撤、读回；请求不带管理口令；没有助理席位的人签不了。
- *  身份用合成的（identity-fake-provider）。种子经直接写库：部门与授予走 scripts/lib/legacy-dept-seed.mjs（没有对外的建法）；名册席位与分配行直接插（同上，#1467 的路由测试同款，见该脚本头注）。隔离目录 tmp/personal-delegations-browser-*，跑完清掉。需先 pnpm --filter web build。 */
+ *  身份用合成的（identity-fake-provider）。种子经直接写库：领域与授予走 scripts/lib/area-seed.mjs（领域负责人要属主放行，测试里直接造现成状态）；名册席位与分配行直接插（同上，#1467 的路由测试同款，见该脚本头注）。隔离目录 tmp/personal-delegations-browser-*，跑完清掉。需先 pnpm --filter web build。 */
 import { freePort } from './lib/free-port.mjs';
 import { pythonBin } from './python-bin.mjs';
 import { spawn } from 'node:child_process';
@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { legacySeed } from './lib/legacy-dept-seed.mjs';
+import { areaSeed } from './lib/area-seed.mjs';
 
 if (!existsSync('web/dist/index.html')) { console.error('缺 web/dist：先跑 pnpm --filter web build'); process.exit(2); }
 const ROOT = resolve('.');
@@ -40,10 +40,10 @@ try {
   for (const s of [SESSIONS.alpha, SESSIONS.beta]) await call('GET', '/api/auth/viewer', { session: s });
   const T = Date.now() - 1000; const ISO = new Date(T).toISOString();
   const FP = 'sha256:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3', ROOT_URL = 'https://node-pd.synthetic.invalid', HOST = 'c3d4e5f6';
-  // alpha 是部门 alpha 的成员，台绑在这个部门上 → 本人对台有 bench:read（委托不超过本人：#1467 路由测试同款种子）
-  const seed = legacySeed(join(TMP, 'data', 'workbench-market.db'));
-  seed.department('alpha', '合成部门甲');
-  seed.grant('user:alpha', 'dept-member', 'dept:alpha');
+  // alpha 是领域 alpha 的领域成员，台绑在这个领域上 → 本人对台有 bench:read（委托不超过本人：#1467 路由测试同款种子）
+  const seed = areaSeed(join(TMP, 'data', 'workbench-market.db'));
+  seed.area('alpha', '合成领域甲');
+  seed.grant('user:alpha', 'area-member', 'area:alpha');
   const db = new DatabaseSync(join(TMP, 'data', 'workbench-market.db')); db.exec('PRAGMA busy_timeout = 5000');
   try {
     db.prepare("INSERT OR IGNORE INTO a2a_peers (id, root_url, zone, name, status, key_fingerprint, registered_by, registered_at, updated_at) VALUES ('peer-pd', ?, 'zone-pd', '合成节点', 'active', ?, 'browser-test', ?, ?)").run(ROOT_URL, FP, ISO, ISO);

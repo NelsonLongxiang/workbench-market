@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * 经验库没接入 ygl-trees 时，「记成经验」当场拒（对抗组）。隔离实例：本机找不到 ygl-trees 命令行（WM_YGL_CLI 指向一个不存在的文件），
- * 同步关着（WM_KNOWLEDGE_SYNC_MINUTES=0）；登录、名册、部门、事项都是合成的，只在 127.0.0.1 上。
+ * 同步关着（WM_KNOWLEDGE_SYNC_MINUTES=0）；登录、名册、领域、事项都是合成的，只在 127.0.0.1 上。
  * 接上了的情形（行为不变）在 knowledge-remember-test、attention-via-ledger-test 里，那两本用的是假的命令行。
  *
  *   一、/api/auth/me 的 can.remember_knowledge：持管理层授予的人也是 false（没接入）
@@ -22,12 +22,12 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { seedDepartmentAsOwnerDid } from './lib/legacy-dept-seed.mjs';
+import { seedArea } from './lib/area-seed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(join(HERE, '..'));
 const OUT = join(HERE, '..', 'tmp', `knowledge-remember-offline-${process.pid}-${Date.now().toString(36)}`);
-// 部门已停写（docs/domains-step1.md 第六节）：部门、部门负责人直接写库造（停写前属主建好的样子）
+// 部门已清退（docs/domains-step1.md 第六之二节）：领域、领域负责人直接写库造（属主建好的样子）
 const DEPT_DB = () => join(OUT, 'data', 'workbench-market.db');
 const PRELOAD = pathToFileURL(join(HERE, 'identity-fake-preload.mjs')).href;
 const FAKE_CLI = join(HERE, 'fixtures', 'ygl-library-fake.mjs');
@@ -139,8 +139,8 @@ try {
   const cli = (method, path, body) => call(method, path, {}, body);
   const grant = async (principal, role) => { const d = await cli('POST', '/api/grants', { principal, role, scope: '*', reason: '合成：卡片记账' }); await cli('POST', `/api/grants/${d.body?.grant?.id}/submit`, {}); return (await cli('POST', `/api/grants/${d.body?.grant?.id}/approve`, {})).status; };
   const setup = [
-    (seedDepartmentAsOwnerDid(DEPT_DB(), 'sales', '合成销售部', 'user:beta')).status,
-    (seedDepartmentAsOwnerDid(DEPT_DB(), 'ops', '合成运营部')).status,
+    (seedArea(DEPT_DB(), 'sales', '合成销售部', 'user:beta')).status,
+    (seedArea(DEPT_DB(), 'ops', '合成运营部')).status,
     (await cli('POST', '/api/teams/claim', { host: HOST, team: TEAM, department: 'sales' })).status,
     (await cli('POST', '/api/teams/claim', { host: HOST, team: VACANT, department: 'ops' })).status,
     await grant('user:root-admin', 'management'), await grant('user:alpha', 'member'), await grant('user:bob-synth', 'management'),

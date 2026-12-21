@@ -117,7 +117,7 @@ export default function Areas() {
   const { message } = App.useApp();
   const [kind, setKind] = useState<ReturnType<typeof pageKind> | null>(null);
   const [areas, setAreas] = useState<Area[]>([]);
-  const [can, setCan] = useState<AreasCan>({ create: false, migrate: false, assignLead: false });
+  const [can, setCan] = useState<AreasCan>({ create: false, assignLead: false });
   const [leads, setLeads] = useState<Record<string, Lead[]>>({});
   const [principals, setPrincipals] = useState<unknown>(null);
   // 主体清单这次读失败了：保留上次读到的候选，卡片上提示再试一次（不把候选清空成「没有可选的人」）
