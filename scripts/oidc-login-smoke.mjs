@@ -279,7 +279,8 @@ try {
   // ---------- 七、停用推送和对账 ----------
   {
     const ev = await boot('events', { ...fake.env, WM_OIDC_VAULT_ENTRY: 'oidc-login', WM_OIDC_STATUS_URL: fake.statusUrl }, { secret: CLIENT.secret, fields: { events_secret: EVENTS_SECRET, status_token: STATUS_TOKEN } });
-    for (const [person, id] of [['alice', 'user:alice-ev'], ['bob', 'user:bob-ev'], ['dave', 'user:dave-ev'], ['frank', 'user:frank-ev']]) await bind(ev, person, id);
+    for (const [person, id] of [['alice', 'user:alice-ev'], ['bob', 'user:bob-ev'], ['dave', 'user:dave-ev'], ['frank', 'user:frank-ev'], ['eve', 'user:eve-ev']]) await bind(ev, person, id);
+    const statusOf = async (id) => ((await browser().req('GET', `${ev.base}/api/principals`, { headers: admin })).json?.principals ?? []).find((x) => x.id === id)?.status ?? null;
     const loginOk = async (person) => { const b = browser(); const r = await oidcLogin(b, ev, fake, person); return r.cb?.status === 302 && b.has(host(ev), 'wm_session'); };
 
     const a = browser();
@@ -302,12 +303,13 @@ try {
       const r = await postEvent(ev, e);
       check(r.status === want && await loginOk('bob'), `验不过的推送：${label} → ${want}，什么都不停用；对照：bob 照常登录`, show({ got: r.status }));
     }
-    for (const [label, body] of [
-      ['别的租户', evBody('bob', { tenant_key: 'tenant_synth_other', principal_key: `tenant_synth_other:${PEOPLE.bob.union_id}` })],
-      ['别的事件类型', evBody('bob', { type: 'user.enabled' })],
-    ]) {
-      const r = await postEvent(ev, signedEvent(body));
-      check(r.status === 200 && await loginOk('bob'), `签名对、但不归市场处理：${label} → 200 不处理（免得对方一直重推），bob 照常`, show({ got: r.status }));
+    {
+      // 别的租户：拿一条确实绑过主体的别的租户身份（eve）当靶子，推完这个主体必须还是启用的
+      const r = await postEvent(ev, signedEvent(evBody('eve')));
+      const st = await statusOf('user:eve-ev');
+      check(r.status === 200 && st === 'active', '签名对、但不是本租户：→ 200 不处理（免得对方一直重推），哪怕这条身份绑过主体也不停用', show({ got: r.status, status: st }));
+      const t = await postEvent(ev, signedEvent(evBody('bob', { type: 'user.enabled' })));
+      check(t.status === 200 && await loginOk('bob'), '签名对、但事件类型不是 user.disabled：→ 200 不处理，bob 照常', show({ got: t.status }));
     }
     const signed = signedEvent(evBody('bob'));
     const first = await postEvent(ev, signed);
