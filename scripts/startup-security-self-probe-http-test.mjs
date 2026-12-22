@@ -43,7 +43,7 @@ if(mutation==='grants-admin-read')replace("registerGrantRoutes(http, { markAdmin
 if(mutation==='app-data-read')replace('  cliOk: (req) => !browserMarked(req) && rawLoopback(req),','  cliOk: () => true,');
 if(mutation==='sop-run-write')replace('adminActor, writeMode: SOP_RUN_WRITE });',"adminActor, writeMode: 'warn' });");
 if(mutation==='unsigned-login-event')replace('registerLoginEventRoutes(http);',"app.post('/login/:flow/events', (_q, s) => s.status(200).json({}));");
-if(mutation==='forged-login-callback')replace('registerLoginFlowRoutes(http, { publicUrl: marketPublicUrl, sessionLife: SESSION_LIFE });',"app.get('/login/:flow/callback', (_q, s) => s.redirect(302, '/work-items'));");
+if(mutation==='forged-login-callback')replace('registerLoginFlowRoutes(http, { publicUrl: marketPublicUrl, trustedOrigins: () => [new URL(marketPublicUrl()).origin, ...marketAliasOrigins()], sessionLife: SESSION_LIFE });',"app.get('/login/:flow/callback', (_q, s) => s.redirect(302, '/work-items'));");
 if(mutation==='vars-missing')replace('        const caller = await authorize(req, res, scope, write);','        if (!scope) throw new HttpError(404, "workbench not found");\n        const caller = await authorize(req, res, scope, write);');
 if(mutation==='principals-admin-read')replace('registerPrincipalRoutes(http, { markAdmin, adminGuard, adminActor });','registerPrincipalRoutes(http, { markAdmin, adminGuard: () => true, adminActor });');
 if(mutation==='mcp-timeout'||mutation==='hold-probe'){const a="app.post('/mcp', { action: 'mcp.rpc', kind: 'write', statusNotVerdict: 'MCP 会话令牌与工具授权由网关判，不是登录身份的结论' }, async (req, res) => {";replace(a,a+(mutation==='mcp-timeout'?"if(req.headers['x-wm-self-probe'])return;":"if(req.headers['x-wm-self-probe'])await new Promise(r=>setTimeout(r,500));"));}
@@ -95,7 +95,7 @@ async function runCase(label,{off=false,control=false,occupied=false,unset=false
    if(mutation==='vars-missing')check(label+' only the workbench vars missing-bench row fails',so.includes('"id":"market.workbench-vars.anonymous-read-missing"')&&so.split('"verdict":"fail"').length===2);
    if(mutation==='sop-run-write')check(label+' only the run write row fails',so.includes('"id":"market.sop-run.anonymous-write"')&&so.split('"verdict":"fail"').length===2);
    if(mutation==='unsigned-login-event')check(label+' only the unsigned login event row fails',so.includes('"id":"market.login-flow.unsigned-event"')&&so.split('"verdict":"fail"').length===2);
-   if(mutation==='forged-login-callback')check(label+' only the forged login callback row fails',so.includes('"id":"market.login-flow.forged-callback"')&&so.split('"verdict":"fail"').length===2);
+   if(mutation==='forged-login-callback')check(label+' only the two forged login callback rows (feishu, oidc) fail',so.includes('"id":"market.login-flow.forged-callback"')&&so.includes('"id":"market.login-flow.oidc-forged-callback"')&&so.split('"verdict":"fail"').length===3);
    if(mutation==='principals-admin-read')check(label+' only the principal list row fails',so.includes('"id":"market.principals.admin-read","surface":"market","method":"GET","path":"/api/principals","verdict":"fail"')&&so.split('"verdict":"fail"').length===2);
    let closed=false;try{await fetch('http://127.0.0.1:'+port+'/api/health',{signal:AbortSignal.timeout(300)})}catch{closed=true}
    check(label+' failure closes only the owned listener',closed);
