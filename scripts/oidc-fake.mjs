@@ -12,6 +12,9 @@ import { createServer } from 'node:http';
 import { createHash, createHmac, generateKeyPairSync, randomBytes, sign as signData } from 'node:crypto';
 
 export const CLIENT = { id: 'wm-market-synthetic', secret: 'synthetic-oidc-client-secret-2026' };
+/** 停用推送的签名密钥、状态复核的令牌（真实部署里由属主录进市场凭据库那一条的自定义字段） */
+export const EVENTS_SECRET = 'synthetic-oidc-events-secret-2026';
+export const STATUS_TOKEN = 'synthetic-oidc-status-token-2026';
 export const TENANT = 'tenant_synth_alpha';
 export const PEOPLE = {
   alice: { sub: 'sub-alice-0001', tenant_key: TENANT, union_id: `on_${'a1'.repeat(16)}`, name: '合成用户甲', email: 'alice@synthetic.invalid' },
@@ -23,6 +26,13 @@ export const PEOPLE = {
 
 const b64 = (x) => Buffer.from(typeof x === 'string' ? x : JSON.stringify(x)).toString('base64url');
 
+/** 照接入说明签一条停用推送：X-OA-Signature = v1=hex(HMAC-SHA256(events_secret, `${timestamp}.${原始请求体}`)) */
+export function signedEvent(body, { secret = EVENTS_SECRET, ts = Math.floor(Date.now() / 1000), id = body.id } = {}) {
+  const raw = JSON.stringify(body);
+  const sig = `v1=${createHmac('sha256', secret).update(`${ts}.${raw}`).digest('hex')}`;
+  return { raw, headers: { 'content-type': 'application/json', 'x-oa-event-id': id, 'x-oa-timestamp': String(ts), 'x-oa-signature': sig } };
+}
+
 export async function startFakeOidc() {
   const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const ec = generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -32,7 +42,8 @@ export async function startFakeOidc() {
     { ...ec.publicKey.export({ format: 'jwk' }), kid: 'ec-1', alg: 'ES256', use: 'sig' },
   ] };
   const codes = new Map(), tokens = new Map();
-  const seen = { authorize: [], token: [] };
+  const seen = { authorize: [], token: [], status: [] };
+  const statuses = new Map();
   let next = { person: 'alice', change: 'ok' };
   let url = '';
 
@@ -77,6 +88,15 @@ export async function startFakeOidc() {
       return send(res, 200, { issuer: url, authorization_endpoint: `${url}/authorize`, token_endpoint: `${url}/token`, jwks_uri: `${url}/jwks`, userinfo_endpoint: `${url}/userinfo`, response_types_supported: ['code'], code_challenge_methods_supported: ['S256'], id_token_signing_alg_values_supported: ['RS256', 'ES256'] });
     }
     if (req.method === 'GET' && u.pathname === '/jwks') return send(res, 200, jwks);
+    if (req.method === 'GET' && u.pathname === '/api/authz/user-status') {
+      if (req.headers.authorization !== `Bearer ${STATUS_TOKEN}`) return send(res, 401, { error: 'unauthorized' });
+      const key = u.searchParams.get('principal_key') ?? '';
+      seen.status.push(key);
+      const st = statuses.get(key);
+      if (!st) return send(res, 200, { found: false, active: false });
+      const [tenant_key, union_id] = key.split(':');
+      return send(res, 200, { found: true, active: st.active, banned: st.banned ?? false, reason: st.reason ?? null, sub: 'sub-synthetic', principal_key: key, tenant_key, union_id });
+    }
     if (req.method === 'GET' && u.pathname === '/authorize') {
       const q = Object.fromEntries(u.searchParams);
       seen.authorize.push(q);
@@ -121,9 +141,12 @@ export async function startFakeOidc() {
   url = `http://127.0.0.1:${server.address().port}`;
   return {
     url,
+    get statusUrl() { return `${url}/api/authz/user-status`; },
     seen,
     /** 下一次授权：是谁，令牌怎么变（ok、es256、tamper、alg-none、hs256、wrong-aud、wrong-iss、expired……） */
     as(person, change = 'ok') { next = { person, change }; },
+    /** 状态复核接口对这个 principal_key 的回答：{ active, banned, reason }；不设就是 found:false */
+    setStatus(key, st) { statuses.set(key, st); },
     env: { WM_OIDC_LOGIN: 'on', WM_OIDC_ISSUER: url, WM_OIDC_CLIENT_ID: CLIENT.id, WM_OIDC_TENANT_KEY: TENANT },
     close: () => new Promise((r) => server.close(r)),
   };

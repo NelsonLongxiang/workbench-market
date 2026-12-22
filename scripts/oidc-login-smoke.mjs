@@ -14,9 +14,9 @@ import { createServer } from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { spawn } from './owned-script-fixture.mjs';
-import { CLIENT, PEOPLE, startFakeOidc } from './oidc-fake.mjs';
+import { CLIENT, EVENTS_SECRET, PEOPLE, STATUS_TOKEN, signedEvent, startFakeOidc } from './oidc-fake.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -39,10 +39,10 @@ async function freePort() {
 }
 
 /** 临时凭据库：要放客户端密钥时放一条（username 是客户端标识，password 是密钥） */
-async function makeVault(file, secret) {
+async function makeVault(file, secret, fields) {
   const { openVault } = await import(pathToFileURL(join(ROOT, 'server/src/vault/store.ts')).href);
   const store = await openVault({ masterPassword: MASTER, path: file });
-  if (secret !== undefined) await store.add({ title: 'oidc-login', kind: 'login', username: CLIENT.id, password: secret });
+  if (secret !== undefined) await store.add({ title: 'oidc-login', kind: 'login', username: CLIENT.id, password: secret, ...(fields ? { fields } : {}) });
   await store.lock();
 }
 
@@ -59,16 +59,16 @@ function spawnServer(name, env) {
   return { child, stop, log: () => log };
 }
 
-async function dirs(name, secret) {
+async function dirs(name, secret, fields) {
   const data = join(OUT, name, 'data'), home = join(OUT, name, 'home'), vault = join(OUT, name, 'vault', 'default.json');
   mkdirSync(data, { recursive: true }); mkdirSync(home, { recursive: true }); mkdirSync(dirname(vault), { recursive: true });
-  await makeVault(vault, secret);
+  await makeVault(vault, secret, fields);
   return { data, home, vault };
 }
 
-async function boot(name, extraEnv = {}, { secret, port, publicHost = '127.0.0.1' } = {}) {
+async function boot(name, extraEnv = {}, { secret, fields, port, publicHost = '127.0.0.1' } = {}) {
   port = port ?? await freePort();
-  const d = await dirs(name, secret);
+  const d = await dirs(name, secret, fields);
   const env = {
     HOME: d.home, PORT: String(port), WM_CONTROL_PORT: '0', DATA_DIR: d.data, NODE_ENV: 'test', ADMIN_TOKEN, REDIS_URL: '',
     MARKET_PUBLIC_URL: `http://${publicHost}:${port}`, WM_VAULT_PATH: d.vault, DSH_VAULT_PASSWORD: MASTER, ...extraEnv,
@@ -137,6 +137,10 @@ async function oidcLogin(b, srv, fake, person, change = 'ok', { site = srv.base,
 }
 const host = (srv) => new URL(srv.base).host;
 const whoami = async (b, base) => { const r = await b.req('GET', `${base}/api/auth/viewer`); return { status: r.status, sub: r.json?.viewer?.sub ?? null }; };
+/** 推一条停用事件（照接入说明签好名的，或者故意签坏的）。不带登录态，按远程来源算 */
+const postEvent = (srv, e) => fetch(`${srv.base}/login/oidc/events`, { method: 'POST', headers: { 'x-forwarded-for': '192.0.2.250', ...e.headers }, body: e.raw, signal: AbortSignal.timeout(20000) })
+  .then(async (r) => ({ status: r.status, text: await r.text() })).catch((err) => ({ status: 0, text: String(err) }));
+const evBody = (person, extra = {}) => ({ id: randomUUID(), type: 'user.disabled', occurred_at: new Date().toISOString(), tenant_key: PEOPLE[person].tenant_key, union_id: PEOPLE[person].union_id, principal_key: `${PEOPLE[person].tenant_key}:${PEOPLE[person].union_id}`, reason: '合成：管理员手动禁用', ...extra });
 const bind = (srv, person, principal) => browser().req('POST', `${srv.base}/api/principals/bind`, { headers: admin, body: { provider: 'oidc', external_id: `${PEOPLE[person].tenant_key}:${PEOPLE[person].union_id}`, principal, create: true, reason: '合成' } });
 
 rmSync(OUT, { recursive: true, force: true });
@@ -272,6 +276,62 @@ try {
     await evil.stop();
   }
 
+  // ---------- 七、停用推送和对账 ----------
+  {
+    const ev = await boot('events', { ...fake.env, WM_OIDC_VAULT_ENTRY: 'oidc-login', WM_OIDC_STATUS_URL: fake.statusUrl }, { secret: CLIENT.secret, fields: { events_secret: EVENTS_SECRET, status_token: STATUS_TOKEN } });
+    for (const [person, id] of [['alice', 'user:alice-ev'], ['bob', 'user:bob-ev'], ['dave', 'user:dave-ev'], ['frank', 'user:frank-ev']]) await bind(ev, person, id);
+    const loginOk = async (person) => { const b = browser(); const r = await oidcLogin(b, ev, fake, person); return r.cb?.status === 302 && b.has(host(ev), 'wm_session'); };
+
+    const a = browser();
+    const la = await oidcLogin(a, ev, fake, 'alice');
+    const before = await whoami(a, ev.base);
+    const e1 = await postEvent(ev, signedEvent(evBody('alice')));
+    const after = await whoami(a, ev.base);
+    check(la.cb?.status === 302 && before.status === 200 && e1.status === 200 && after.status === 401 && !(await loginOk('alice')) && await loginOk('bob'),
+      '验过签的停用推送：回 200，这个人的市场会话立即失效、再登录拿不到会话；对照：别人照常', show({ e1: e1.status, before: before.status, after: after.status }));
+
+    const now = Math.floor(Date.now() / 1000);
+    const bads = [
+      ['密钥不对', signedEvent(evBody('bob'), { secret: 'not-the-events-secret' }), 401],
+      ['时间戳是十分钟前', signedEvent(evBody('bob'), { ts: now - 600 }), 401],
+      ['不带签名', { raw: JSON.stringify(evBody('bob')), headers: { 'content-type': 'application/json' } }, 401],
+      ['请求头事件号和请求体 id 不一致', signedEvent(evBody('bob'), { id: randomUUID() }), 400],
+      ['principal_key 和 tenant_key:union_id 对不上', signedEvent(evBody('bob', { principal_key: `${PEOPLE.bob.tenant_key}:${PEOPLE.alice.union_id}` })), 400],
+    ];
+    for (const [label, e, want] of bads) {
+      const r = await postEvent(ev, e);
+      check(r.status === want && await loginOk('bob'), `验不过的推送：${label} → ${want}，什么都不停用；对照：bob 照常登录`, show({ got: r.status }));
+    }
+    for (const [label, body] of [
+      ['别的租户', evBody('bob', { tenant_key: 'tenant_synth_other', principal_key: `tenant_synth_other:${PEOPLE.bob.union_id}` })],
+      ['别的事件类型', evBody('bob', { type: 'user.enabled' })],
+    ]) {
+      const r = await postEvent(ev, signedEvent(body));
+      check(r.status === 200 && await loginOk('bob'), `签名对、但不归市场处理：${label} → 200 不处理（免得对方一直重推），bob 照常`, show({ got: r.status }));
+    }
+    const signed = signedEvent(evBody('bob'));
+    const first = await postEvent(ev, signed);
+    const offAfterFirst = !(await loginOk('bob'));
+    const restore = await browser().req('POST', `${ev.base}/api/principals/restore`, { headers: admin, body: { id: 'user:bob-ev', reason: '合成：恢复' } });
+    const replay = await postEvent(ev, signed);
+    check(first.status === 200 && offAfterFirst && restore.status === 200 && replay.status === 200 && await loginOk('bob'),
+      '同一个事件只处理一次：停用后管理员恢复，原样重推（签名、时间戳都对）不再停用', show({ first: first.status, restore: restore.status, replay: replay.status }));
+
+    fake.setStatus(`${PEOPLE.dave.tenant_key}:${PEOPLE.dave.union_id}`, { active: false, reason: '合成：离职' });
+    const queriedBefore = fake.seen.status.length;
+    const rec = await browser().req('POST', `${ev.base}/api/principals/reconcile`, { headers: admin, body: { flow: 'oidc' } });
+    const queried = fake.seen.status.length - queriedBefore;
+    check(rec.status === 200 && queried >= 3 && !(await loginOk('dave')) && await loginOk('frank') && await loginOk('bob'),
+      '对账：认证中心明说停用的（dave）停用；查不到的（frank，found:false）和在职的（bob）照常——只凭确切证据停用', show({ rec: rec.status, body: rec.json, queried }));
+    await ev.stop();
+  }
+  {
+    const r = await postEvent(open, signedEvent(evBody('alice')));
+    const b = browser(); const ok = await oidcLogin(b, open, fake, 'alice');
+    check(r.status === 503 && ok.cb?.status === 302,
+      '没配推送密钥（凭据库里没有这一条）：签名形状对也不处理，回 503（对方会重推），什么都不停用；对照：alice 照常登录', show({ got: r.status, login: ok.cb?.status }));
+  }
+
   // ---------- 六、部署配置 ----------
   {
     const off = await boot('off', {});
@@ -288,6 +348,7 @@ try {
     ['issuer 是非本机的 http', { ...fake.env, WM_OIDC_ISSUER: 'http://wm-oidc.example.test' }, 'WM_OIDC_ISSUER'],
     ['回调站点带了路径', { ...fake.env, WM_OIDC_CALLBACK_ORIGIN: 'https://wm-alias.example.test/login' }, 'WM_OIDC_CALLBACK_ORIGIN'],
     ['租户形状不对', { ...fake.env, WM_OIDC_TENANT_KEY: 'bad tenant' }, 'WM_OIDC_TENANT_KEY'],
+    ['配了状态复核接口、没配凭据库条目', { ...fake.env, WM_OIDC_STATUS_URL: 'http://127.0.0.1:9/api/authz/user-status' }, 'WM_OIDC_STATUS_URL'],
   ]) {
     const r = await bootRefused(`refuse-${word}-${randomBytes(3).toString('hex')}`, env);
     check(r.exited && r.code !== 0 && r.log.includes('[oidc] 拒绝启动') && r.log.includes(word), `配置不对拒绝启动：${label}`, show({ exited: r.exited, code: r.code, tail: r.log.trim().split('\n').slice(-2).join(' | ').slice(0, 200) }));

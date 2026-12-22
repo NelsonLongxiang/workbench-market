@@ -94,7 +94,7 @@ async function runCase(label,{off=false,control=false,occupied=false,unset=false
    if(mutation==='app-data-read')check(label+' only the app data read row fails',so.includes('"id":"market.app-data.anonymous-read"')&&so.split('"verdict":"fail"').length===2);
    if(mutation==='vars-missing')check(label+' only the workbench vars missing-bench row fails',so.includes('"id":"market.workbench-vars.anonymous-read-missing"')&&so.split('"verdict":"fail"').length===2);
    if(mutation==='sop-run-write')check(label+' only the run write row fails',so.includes('"id":"market.sop-run.anonymous-write"')&&so.split('"verdict":"fail"').length===2);
-   if(mutation==='unsigned-login-event')check(label+' only the unsigned login event row fails',so.includes('"id":"market.login-flow.unsigned-event"')&&so.split('"verdict":"fail"').length===2);
+   if(mutation==='unsigned-login-event')check(label+' only the two unsigned login event rows (feishu, oidc) fail',so.includes('"id":"market.login-flow.unsigned-event"')&&so.includes('"id":"market.login-flow.oidc-unsigned-event"')&&so.split('"verdict":"fail"').length===3);
    if(mutation==='forged-login-callback')check(label+' only the two forged login callback rows (feishu, oidc) fail',so.includes('"id":"market.login-flow.forged-callback"')&&so.includes('"id":"market.login-flow.oidc-forged-callback"')&&so.split('"verdict":"fail"').length===3);
    if(mutation==='principals-admin-read')check(label+' only the principal list row fails',so.includes('"id":"market.principals.admin-read","surface":"market","method":"GET","path":"/api/principals","verdict":"fail"')&&so.split('"verdict":"fail"').length===2);
    let closed=false;try{await fetch('http://127.0.0.1:'+port+'/api/health',{signal:AbortSignal.timeout(300)})}catch{closed=true}
