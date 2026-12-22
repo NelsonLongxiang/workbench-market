@@ -155,6 +155,16 @@ try {
       '还没对到主体的人（bob）：停在「等管理员开通」（403），不发会话，按 tenant_key:union_id 列进待对接清单', show({ cb: r.cb?.status, listed }));
   }
   {
+    const pendingName = async (person) => ((await browser().req('GET', `${open.base}/api/principals/pending`, { headers: admin })).json?.pending ?? [])
+      .find((p) => p.provider === 'oidc' && p.external_id === `${PEOPLE[person].tenant_key}:${PEOPLE[person].union_id}`);
+    const d = await oidcLogin(browser(), open, fake, 'dave', 'no-name');
+    const dave = await pendingName('dave');
+    const f = await oidcLogin(browser(), open, fake, 'frank', 'no-name-other-sub');
+    const frank = await pendingName('frank');
+    check(d.cb?.status === 403 && dave?.display_name === PEOPLE.dave.name && f.cb?.status === 403 && frank && !frank.display_name,
+      'ID 令牌里没有名字：去 userinfo 取显示名进待对接清单；userinfo 的 sub 对不上就不用它的名字（照常按 ID 令牌认人）', show({ dave: dave?.display_name, frank: frank?.display_name }));
+  }
+  {
     const bound = await bind(open, 'alice', 'user:alice');
     const b = browser();
     const r = await oidcLogin(b, open, fake, 'alice');
@@ -162,7 +172,7 @@ try {
     const a = fake.seen.authorize.at(-1), t = fake.seen.token.at(-1);
     check(bound.status === 200 && r.cb?.status === 302 && r.cb.location.endsWith('/work-items') && b.has(host(open), 'wm_session') && me.sub === 'user:alice',
       '绑过的人（alice）：登录后回到 next，发市场会话，认出来是 user:alice', show({ bind: bound.status, cb: r.cb?.status, me }));
-    check(a?.code_challenge_method === 'S256' && /^[A-Za-z0-9_-]{43}$/.test(a?.code_challenge ?? '') && a?.nonce && a?.scope === 'openid' && /^[A-Za-z0-9_-]{43}$/.test(t?.code_verifier ?? '') && t?.auth === '',
+    check(a?.code_challenge_method === 'S256' && /^[A-Za-z0-9_-]{43}$/.test(a?.code_challenge ?? '') && a?.nonce && a?.scope === 'openid profile email' && /^[A-Za-z0-9_-]{43}$/.test(t?.code_verifier ?? '') && t?.auth === '',
       'PKCE：发起带 S256 的 code_challenge 和 nonce，换令牌带 code_verifier（假认证中心逐字核过才发令牌）；没配密钥按公开客户端，不带 Basic 头', show({ a, t }));
   }
   for (const [change, label] of [['es256', 'ES256 签名'], ['userinfo-only', 'ID 令牌里没有人员标识，去 userinfo 取（sub 一致）'], ['multi-aud-azp', '多个受众、azp 是本客户端']]) {

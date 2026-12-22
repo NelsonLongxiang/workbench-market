@@ -17,6 +17,8 @@ export const PEOPLE = {
   alice: { sub: 'sub-alice-0001', tenant_key: TENANT, union_id: `on_${'a1'.repeat(16)}`, name: '合成用户甲', email: 'alice@synthetic.invalid' },
   bob: { sub: 'sub-bob-0002', tenant_key: TENANT, union_id: `on_${'b2'.repeat(16)}`, name: '合成用户乙', email: 'bob@synthetic.invalid' },
   eve: { sub: 'sub-eve-0003', tenant_key: 'tenant_synth_other', union_id: `on_${'e3'.repeat(16)}`, name: '别租户合成用户', email: 'eve@synthetic.invalid' },
+  dave: { sub: 'sub-dave-0004', tenant_key: TENANT, union_id: `on_${'d4'.repeat(16)}`, name: '合成用户丁', email: 'dave@synthetic.invalid' },
+  frank: { sub: 'sub-frank-0005', tenant_key: TENANT, union_id: `on_${'f5'.repeat(16)}`, name: '合成用户戊', email: 'frank@synthetic.invalid' },
 };
 
 const b64 = (x) => Buffer.from(typeof x === 'string' ? x : JSON.stringify(x)).toString('base64url');
@@ -42,13 +44,15 @@ export async function startFakeOidc() {
     if (change === 'multi-aud-no-azp') claims.aud = [CLIENT.id, 'someone-else'];
     if (change === 'multi-aud-azp') { claims.aud = [CLIENT.id, 'someone-else']; claims.azp = CLIENT.id; }
     if (change === 'wrong-iss') claims.iss = `${url}/other`;
-    if (change === 'expired') { claims.iat = now - 900; claims.exp = now - 600; }
+    // 签发在十分钟窗口里、只是过期了：只撞 exp 这一条
+    if (change === 'expired') { claims.iat = now - 300; claims.exp = now - 200; }
     if (change === 'old-iat') { claims.iat = now - 3600; claims.exp = now + 300; }
     if (change === 'future-iat') claims.iat = now + 3600;
     if (change === 'wrong-nonce') claims.nonce = 'not-the-nonce-you-sent';
     if (change === 'no-nonce') delete claims.nonce;
     if (change === 'bad-union') claims.union_id = 'on_not-a-union-id';
     if (change === 'userinfo-only' || change === 'userinfo-other-sub') { delete claims.tenant_key; delete claims.union_id; }
+    if (change === 'no-name' || change === 'no-name-other-sub') { delete claims.name; delete claims.email; }
     if (change === 'crit') header.crit = ['exp'];
     if (change === 'alg-none') { header.alg = 'none'; return `${b64(header)}.${b64(claims)}.`; }
     const input = `${b64(header)}.${b64(claims)}`;
@@ -109,7 +113,7 @@ export async function startFakeOidc() {
       const t = tokens.get(String(req.headers.authorization ?? '').replace(/^Bearer /, ''));
       if (!t) return send(res, 401, { error: 'invalid_token' });
       const p = PEOPLE[t.person];
-      return send(res, 200, { sub: t.change === 'userinfo-other-sub' ? 'sub-someone-else' : p.sub, tenant_key: p.tenant_key, union_id: p.union_id, name: p.name, email: p.email });
+      return send(res, 200, { sub: t.change === 'userinfo-other-sub' || t.change === 'no-name-other-sub' ? 'sub-someone-else' : p.sub, tenant_key: p.tenant_key, union_id: p.union_id, name: p.name, email: p.email });
     }
     send(res, 404, { error: 'not_found' });
   });

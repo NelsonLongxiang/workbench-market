@@ -18,8 +18,9 @@
  * 地址只收 https；本机回环的 http 只给测试用（本机起的假认证中心）。
  *
  * 令牌：只认 RS256 和 ES256，带 crit 的不认。iss 必须等于配置的 issuer，aud 必须含本客户端（多个受众时 azp 必须是本客户端），
- * exp 没过、iat 在十分钟内（各留两分钟钟差），nonce 对得上，sub 不能空。ID 令牌里缺 tenant_key 或 union_id 时去 userinfo 取，
- * 那边的 sub 必须和 ID 令牌一致。union_id 只认飞书的形状（on_ 加 32 位十六进制）。
+ * exp 没过、iat 在十分钟内（各留两分钟钟差），nonce 对得上，sub 不能空。scope 要 openid profile email。
+ * ID 令牌里缺 tenant_key 或 union_id 时去 userinfo 取（取不到就不放行），没有名字时也去取显示名和邮箱（取不到照常）；
+ * userinfo 的 sub 必须和 ID 令牌一致，不一致的回答不用。union_id 只认飞书的形状（on_ 加 32 位十六进制）。
  * PKCE 的 code_verifier 和 nonce 按 state 用进程里的随机密钥算出来，不另存：服务重启后，正在进行的登录要重来一次。
  *
  * 停用推送（handleEvent）和状态复核（checkMembers）等认证中心的接入说明出来再接。
@@ -221,7 +222,7 @@ const flow: LoginFlow = {
     u.searchParams.set('response_type', 'code');
     u.searchParams.set('client_id', config.clientId);
     u.searchParams.set('redirect_uri', callbackUrl);
-    u.searchParams.set('scope', 'openid');
+    u.searchParams.set('scope', 'openid profile email');
     u.searchParams.set('state', state);
     u.searchParams.set('code_challenge', createHash('sha256').update(verifierOf(state)).digest('base64url'));
     u.searchParams.set('code_challenge_method', 'S256');
@@ -246,22 +247,26 @@ const flow: LoginFlow = {
     if (typeof idToken !== 'string' || !idToken || idToken.length > 16 * 1024) return fail(502, '认证中心没有换出 ID 令牌');
     const claims = await verifyIdToken(idToken, doc, nonceOf(state));
     if (!claims) return fail(502, '认证中心交回的身份验不过');
-    let source: Record<string, any> = claims;
-    if ((typeof claims.tenant_key !== 'string' || typeof claims.union_id !== 'string') && doc.userinfo) {
+    // 人员标识以 ID 令牌为准；没有才去 userinfo 取（必须取到）。ID 令牌里没有名字时也去取一次显示名和邮箱（取不到照常登录）。
+    // userinfo 只认同一个人：sub 和 ID 令牌一致，不一致的回答一个字也不用
+    const needIds = typeof claims.tenant_key !== 'string' || typeof claims.union_id !== 'string';
+    let info: Record<string, any> | null = null;
+    if ((needIds || typeof claims.name !== 'string') && doc.userinfo) {
       const accessToken = token?.body?.access_token;
-      if (typeof accessToken !== 'string' || !accessToken || accessToken.length > 8192) return fail(502, '认证中心交回的人员标识缺失');
-      const info = await json(doc.userinfo, { method: 'GET', headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json' } });
-      const body = info && info.status === 200 && info.body && typeof info.body === 'object' ? info.body : null;
-      // userinfo 必须是同一个人：sub 和 ID 令牌一致
-      if (!body || typeof body.sub !== 'string' || !sameText(body.sub, claims.sub)) return fail(502, '认证中心交回的身份验不过');
-      source = body;
+      if (typeof accessToken === 'string' && accessToken && accessToken.length <= 8192) {
+        const r = await json(doc.userinfo, { method: 'GET', headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json' } });
+        const body = r && r.status === 200 && r.body && typeof r.body === 'object' ? r.body : null;
+        if (body && typeof body.sub === 'string' && sameText(body.sub, claims.sub)) info = body;
+      }
     }
+    if (needIds && !info) return fail(502, '认证中心交回的身份验不过');
+    const source: Record<string, any> = needIds ? info! : claims;
     const tenantKey = source.tenant_key, unionId = source.union_id;
     if (typeof unionId !== 'string' || !UNION_ID.test(unionId) || typeof tenantKey !== 'string' || !TENANT.test(tenantKey)) return fail(502, '认证中心交回的人员标识缺失或形状不对');
     // 租户不符：不直接报错，交回身份并标成外人——核心只把它记进待对接清单、留痕，不给会话
     const outsider = tenantKey !== config.tenant;
-    const name = typeof source.name === 'string' ? source.name : typeof claims.name === 'string' ? claims.name : null;
-    const email = typeof source.email === 'string' && source.email ? source.email : null;
+    const name = typeof claims.name === 'string' ? claims.name : typeof info?.name === 'string' ? info.name : null;
+    const email = typeof claims.email === 'string' && claims.email ? claims.email : typeof info?.email === 'string' && info.email ? info.email : null;
     return { ok: true, identity: { externalId: `${tenantKey}:${unionId}`, displayName: name, email, emailTrusted: false, outsider } };
   },
 };
