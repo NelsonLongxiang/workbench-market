@@ -239,6 +239,8 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       { id: 'market.mcp-rest.ticket-download-forged', target: m, surface: 'market', method: 'GET', path: `/api/mcp-rest/downloads/${'A'.repeat(43)}`, headers: REMOTE_ANON, status: 404 },
       { id: 'market.a2a-seat-token.forged', target: m, surface: 'market', method: 'POST', path: '/api/a2a/seat-token', body: `{"v":1,"root":"https://wm-self-probe.invalid","host":"00000000","seat_id":"wm-self-probe","ts":1,"nonce":"wm-self-probe-nonce-0000","aud":"https://wm-self-probe.invalid","sig":"${'A'.repeat(86)}=="}`, headers: REMOTE_ANON, status: 401 },
       { id: 'market.login-flow.unsigned-event', target: m, surface: 'market', method: 'POST', path: '/login/feishu/events', body: '{"schema":"2.0"}', headers: REMOTE_ANON, status: 401 },
+      // 认证中心（OIDC）的停用推送同理：不带签名的一律 401，什么都不停用（没打开这种登录方式时核心也回 401）
+      { id: 'market.login-flow.oidc-unsigned-event', target: m, surface: 'market', method: 'POST', path: '/login/oidc/events', body: '{"type":"user.disabled"}', headers: REMOTE_ANON, status: 401 },
       // 团队的决策卡（观察者落地 T8）：/a2a/direct 上的这条分流不跟 WM_A2A_DIRECT_SIG 的 accept 走——不带签名的卡在任何配置下都必须 401、不落库。
       // 合成队名、合成卡；门坏了会回 200（收下）或落到原路的别的状态码
       { id: 'market.a2a-decision-card.unsigned', target: m, surface: 'market', method: 'POST', path: '/a2a/direct', body: JSON.stringify({ team: 'market/00000000', caller_session: 'wm-self-probe/00000000', message: '[A2A decision-card] v1\n{"event":"created","rev":1,"card":{}}' }), headers: REMOTE_ANON, status: 401 },

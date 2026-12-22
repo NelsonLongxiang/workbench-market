@@ -346,8 +346,9 @@ const MUTANTS = [
     find: "  if (config.tenant && h.tenant_key !== config.tenant) return { http: 200, body: {}, eventId, offboard: [] };\n", replace: '' },
   { id: 'url-verification-token-unchecked', what: 'URL 校验不看 Token', file: FEISHU_PLUGIN, suites: [OFFBOARD],
     find: "return payload.token === verificationToken && typeof payload.challenge === 'string'", replace: "return typeof payload.challenge === 'string'" },
+  // 只改飞书这一种：所有没打开的方式都这样改坏时，启动自检里 oidc 那一行在每个实例起来之前就拦下（关着的 oidc 也回 401），套件跑不起来
   { id: 'event-when-off', what: '没打开飞书登录也收事件（不先看这个登录方式收不收）', file: EVENTS, suites: [OFFBOARD],
-    find: "if (!FLOW_RE.test(flow) || !identity().flowCapabilities(flow).events) return res.status(401).json({ error: 'event_unauthorized' });", replace: "if (!FLOW_RE.test(flow)) return res.status(401).json({ error: 'event_unauthorized' });\n    if (!identity().flowCapabilities(flow).events) return res.status(200).json({});" },
+    find: "if (!FLOW_RE.test(flow) || !identity().flowCapabilities(flow).events) return res.status(401).json({ error: 'event_unauthorized' });", replace: "if (!FLOW_RE.test(flow)) return res.status(401).json({ error: 'event_unauthorized' });\n    if (flow === 'feishu' && !identity().flowCapabilities(flow).events) return res.status(200).json({});\n    if (!identity().flowCapabilities(flow).events) return res.status(401).json({ error: 'event_unauthorized' });" },
   { id: 'reconcile-unknown-as-gone', what: '对账把查不清的当成离职', file: FEISHU_PLUGIN, suites: [OFFBOARD],
     find: '      if (!user) out.unknown.push(id);', replace: '      if (!user) out.gone.push(id);' },
   { id: 'reconcile-error-disables-all', what: '对账时飞书出错就把所有人当离职', file: FEISHU_PLUGIN, suites: [OFFBOARD],

@@ -15,6 +15,7 @@
  *   WM_OIDC_CALLBACK_ORIGIN   可选：回调回到哪个站点，比如认证中心只登记了经入口网关的域名。只写站点；
  *                             核心只认 MARKET_PUBLIC_URL 或 MARKET_ALIAS_URLS 里的站点，从别的站点发起的登录先跳到它
  *   WM_OIDC_LABEL             可选：登录页按钮上的字（缺省「用认证中心登录」）
+ *   WM_OIDC_STATUS_URL        可选：认证中心的人员状态复核接口（按 principal_key 查）；配了才每天对账
  * 地址只收 https；本机回环的 http 只给测试用（本机起的假认证中心）。
  *
  * 令牌：只认 RS256 和 ES256，带 crit 的不认。iss 必须等于配置的 issuer，aud 必须含本客户端（多个受众时 azp 必须是本客户端），
@@ -23,14 +24,19 @@
  * userinfo 的 sub 必须和 ID 令牌一致，不一致的回答不用。union_id 只认飞书的形状（on_ 加 32 位十六进制）。
  * PKCE 的 code_verifier 和 nonce 按 state 用进程里的随机密钥算出来，不另存：服务重启后，正在进行的登录要重来一次。
  *
- * 停用推送（handleEvent）和状态复核（checkMembers）等认证中心的接入说明出来再接。
+ * 停用推送（handleEvent，POST /login/oidc/events）照认证中心的接入说明：
+ *   请求头 X-OA-Event-Id、X-OA-Timestamp（Unix 秒，和本机差 5 分钟以内）、X-OA-Signature: v1=hex(HMAC-SHA256(events_secret, `${timestamp}.${原始请求体}`))；
+ *   请求体的 id 要等于请求头的事件号；只认 type=user.disabled；租户不是本租户的不处理（回 200，免得对方一直重推）；
+ *   principal_key 必须等于 tenant_key:union_id。验过签交回要停用的外部身份，事件号给核心防重放。
+ * 状态复核（checkMembers）：按 principal_key 逐个查，found 且 active=false 或 banned=true 才算停用；found:false、出错都算查不清。
+ * events_secret、status_token 放在凭据库同一条（WM_OIDC_VAULT_ENTRY）的自定义字段里。
  *
  * 从 identity.ts 只引用类型：那边在装配时引用本插件，带值的引用会绕成环。凭据库在用到时才引入（引入它会开库）。
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual, verify as verifySignature, type KeyObject } from 'node:crypto';
 import { defineConfig, loadConfig } from '../../config.ts';
-import type { FlowBegin, FlowComplete, IdentityService, LoginFlow } from '../../identity.ts';
+import type { FlowBegin, FlowComplete, FlowEvent, IdentityService, LoginFlow } from '../../identity.ts';
 
 const loopback = (u: URL) => u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]';
 
@@ -54,16 +60,20 @@ export const OidcLoginConfig = defineConfig((env) => {
   const tenant = String(env.WM_OIDC_TENANT_KEY ?? '').trim();
   const originRaw = String(env.WM_OIDC_CALLBACK_ORIGIN ?? '').trim();
   const label = String(env.WM_OIDC_LABEL ?? '').trim() || '用认证中心登录';
+  const statusRaw = String(env.WM_OIDC_STATUS_URL ?? '').trim();
   if (clientId && !/^[A-Za-z0-9._:-]{1,200}$/.test(clientId)) throw new Error('[oidc] 拒绝启动：WM_OIDC_CLIENT_ID 不合法');
   if (vaultEntry && (vaultEntry.length > 200 || /[\x00-\x1f\x7f]/.test(vaultEntry))) throw new Error('[oidc] 拒绝启动：WM_OIDC_VAULT_ENTRY 不合法');
   if (tenant && !/^[A-Za-z0-9_-]{1,64}$/.test(tenant)) throw new Error('[oidc] 拒绝启动：WM_OIDC_TENANT_KEY 不合法');
   if (label.length > 24 || /[\x00-\x1f\x7f<>&"']/.test(label)) throw new Error('[oidc] 拒绝启动：WM_OIDC_LABEL 最多 24 个字，不能带控制字符和 <>&"\'');
   const issuer = issuerRaw ? checkedUrl('WM_OIDC_ISSUER', issuerRaw, false) : '';
   const callbackOrigin = originRaw ? checkedUrl('WM_OIDC_CALLBACK_ORIGIN', originRaw, true) : '';
+  const statusUrl = statusRaw ? checkedUrl('WM_OIDC_STATUS_URL', statusRaw, false) : '';
   const on = mode === 'on';
   // 只认本组织的人：打开时租户必须配上，否则谁家的账号都能对上来
   if (on && (!issuer || !clientId || !tenant)) throw new Error('[oidc] 拒绝启动：WM_OIDC_LOGIN=on 时必须配 WM_OIDC_ISSUER、WM_OIDC_CLIENT_ID、WM_OIDC_TENANT_KEY');
-  return { on, issuer, clientId, vaultEntry, tenant, callbackOrigin, label };
+  // 推送的密钥和复核的令牌都在凭据库那一条里：配了复核接口却没配条目，令牌无处可取
+  if (statusUrl && !vaultEntry) throw new Error('[oidc] 拒绝启动：配了 WM_OIDC_STATUS_URL 就要配 WM_OIDC_VAULT_ENTRY（复核的令牌在凭据库那一条里）');
+  return { on, issuer, clientId, vaultEntry, tenant, callbackOrigin, label, statusUrl };
 });
 
 /** 启动时读一次 */
@@ -200,11 +210,65 @@ const derived = (purpose: string, state: string) => createHmac('sha256', SECRET)
 const verifierOf = (state: string) => derived('pkce', state);
 const nonceOf = (state: string) => derived('nonce', state);
 
-async function clientSecret(): Promise<string | null | undefined> {
-  if (!config.vaultEntry) return undefined; // 公开客户端
+/** 凭据库里的那一条：用户名必须是本客户端，对不上当没有 */
+async function credential(): Promise<{ id: string; secret: string; fields: Record<string, string> } | null> {
+  if (!config.vaultEntry) return null;
   const { vaultCredential } = await import('../../vault-api.ts');
   const cred = await vaultCredential(config.vaultEntry);
-  return cred && cred.id === config.clientId && cred.secret ? cred.secret : null;
+  return cred && cred.id === config.clientId ? cred : null;
+}
+
+async function clientSecret(): Promise<string | null | undefined> {
+  if (!config.vaultEntry) return undefined; // 公开客户端
+  const cred = await credential();
+  return cred && cred.secret ? cred.secret : null;
+}
+
+/** 推送的时间戳最多和本机差这么多秒：再旧的按重放处理 */
+const EVENT_SKEW_S = 300;
+const EVENT_ID = /^[A-Za-z0-9_-]{8,128}$/;
+const PRINCIPAL_KEY = /^[A-Za-z0-9_-]{1,64}:on_[0-9a-f]{32}$/;
+const reject = (http: number, error: string): FlowEvent => ({ http, body: { error } });
+
+async function handleEvent({ headers, rawBody }: { headers: Record<string, string>; rawBody: Buffer }): Promise<FlowEvent> {
+  const ts = headers['x-oa-timestamp'] ?? '', eventId = headers['x-oa-event-id'] ?? '', sig = headers['x-oa-signature'] ?? '';
+  if (!/^[0-9]{1,12}$/.test(ts) || !EVENT_ID.test(eventId) || !/^v1=[0-9a-f]{64}$/.test(sig)) return reject(401, 'event_unauthorized');
+  if (Math.abs(Date.now() / 1000 - Number(ts)) > EVENT_SKEW_S) return reject(401, 'event_unauthorized');
+  const secret = (await credential())?.fields.events_secret ?? '';
+  if (!secret) return reject(503, 'event_unavailable');
+  const expected = `v1=${createHmac('sha256', secret).update(Buffer.concat([Buffer.from(`${ts}.`, 'utf8'), rawBody])).digest('hex')}`;
+  if (!timingSafeEqual(Buffer.from(expected), Buffer.from(sig))) return reject(401, 'event_unauthorized');
+  // 签名对了才读内容
+  let body: any;
+  try { body = JSON.parse(rawBody.toString('utf8')); } catch { return reject(400, 'event_malformed'); }
+  if (!body || typeof body !== 'object' || Array.isArray(body) || body.id !== eventId) return reject(400, 'event_malformed');
+  // 别的事件类型、别的租户：回 200 不处理，免得对方一直重推
+  if (body.type !== 'user.disabled' || body.tenant_key !== config.tenant) return { http: 200, body: {}, eventId, offboard: [] };
+  const key = `${body.tenant_key}:${body.union_id}`;
+  if (typeof body.union_id !== 'string' || !UNION_ID.test(body.union_id) || body.principal_key !== key) return reject(400, 'event_malformed');
+  return { http: 200, body: {}, eventId, offboard: [key] };
+}
+
+async function checkMembers(externalIds: string[]): Promise<{ gone: string[]; unknown: string[] }> {
+  const token = (await credential())?.fields.status_token ?? '';
+  if (!token) return { gone: [], unknown: externalIds };
+  const out = { gone: [] as string[], unknown: [] as string[] };
+  let next = 0;
+  // 同时最多查 8 个
+  await Promise.all(Array.from({ length: Math.min(8, externalIds.length) }, async () => {
+    while (next < externalIds.length) {
+      const id = externalIds[next++];
+      if (!PRINCIPAL_KEY.test(id)) { out.unknown.push(id); continue; }
+      const u = new URL(config.statusUrl);
+      u.searchParams.set('principal_key', id);
+      const r = await json(u.href, { method: 'GET', headers: { authorization: `Bearer ${token}`, accept: 'application/json' } });
+      const b = r && r.status === 200 && r.body && typeof r.body === 'object' ? r.body : null;
+      // 只凭确切的证据算停用：查到了这个人，而且明说停用或封禁
+      if (!b || b.found !== true || b.principal_key !== id) out.unknown.push(id);
+      else if (b.active === false || b.banned === true) out.gone.push(id);
+    }
+  }));
+  return out;
 }
 
 const flow: LoginFlow = {
@@ -212,6 +276,8 @@ const flow: LoginFlow = {
   label: config.label,
   available: () => config.on,
   ...(config.callbackOrigin ? { callbackOrigin: config.callbackOrigin } : {}),
+  handleEvent,
+  ...(config.statusUrl ? { checkMembers } : {}),
 
   async begin({ state, callbackUrl }): Promise<FlowBegin> {
     // 配了密钥却取不到：发起时就说不可用，不先把人送去认证中心转一圈
