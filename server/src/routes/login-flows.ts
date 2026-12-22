@@ -33,6 +33,8 @@ import type { PrincipalService } from '../services/principal.ts';
 export type LoginFlowRouteDeps = {
   /** 市场对外地址（MARKET_PUBLIC_URL）：回调地址按它拼，要和对方应用里登记的一致；不信请求自带的 Host */
   publicUrl: () => string;
+  /** 受信的站点：MARKET_PUBLIC_URL 的站点加 MARKET_ALIAS_URLS。声明了回调站点的登录方式，只认这里面的 */
+  trustedOrigins: () => readonly string[];
   /** 市场会话的滑动窗口和绝对上限（session-policy.ts） */
   sessionLife: SessionLife;
 };
@@ -57,17 +59,38 @@ const cookieOf = (req: express.Request, name: string): string => {
 };
 
 export function registerLoginFlowRoutes(app: HttpService, deps: LoginFlowRouteDeps): void {
-  const callbackUrl = (flow: string) => `${deps.publicUrl().replace(/\/+$/, '')}/login/${flow}/callback`;
+  /**
+   * 这个登录方式的回调站点：没声明按 MARKET_PUBLIC_URL；声明了就必须在受信的站点里，不在是 null，这个方式不可用
+   * （不悄悄退回 MARKET_PUBLIC_URL：对方登记的回调对不上，登录照样走不通，还会让人以为配好了）
+   */
+  const siteOf = (flow: string): { origin: string; declared: boolean } | null => {
+    const declared = identity().flowCallbackOrigin(flow);
+    if (declared === null) return { origin: deps.publicUrl().replace(/\/+$/, ''), declared: false };
+    return deps.trustedOrigins().includes(declared) ? { origin: declared, declared: true } : null;
+  };
+  const callbackUrl = (origin: string, flow: string) => `${origin}/login/${flow}/callback`;
+  const misconfigured = (res: express.Response) => page(res, 503, '登录方式暂时不可用', '这种登录方式的回调站点没配好，请换一种登录方式，或者联系管理员。');
   const route = (fn: (req: express.Request, res: express.Response) => Promise<unknown>): express.RequestHandler =>
     (req, res, next) => { fn(req, res).catch(next); };
 
   app.get('/login/:flow', { action: 'login.begin', kind: 'write' }, route(async (req, res) => {
     const flow = String(req.params.flow);
     if (!FLOW_RE.test(flow) || !identity().flows().some((f) => f.name === flow)) return page(res, 404, '没有这个登录方式', '请回到登录页选一种可用的登录方式。');
+    const site = siteOf(flow);
+    if (!site) return misconfigured(res);
     const next = safeNext(req.query.next);
+    if (site.declared && String(req.headers.host ?? '').toLowerCase() !== new URL(site.origin).host) {
+      // 回调只回到声明的站点：在别的站点发起，state 的 cookie 落在这边，回调那边收不到。先把浏览器送过去，在那边发起。
+      // 去的是配置里受信的站点，不是请求带来的地址；带上 hop，到了那边还对不上（网关没保留 Host）就停，不来回跳
+      if (req.query.hop !== undefined) return page(res, 400, '请从市场的正式地址登录', '这种登录方式要从市场的正式地址发起，请回到登录页重试。');
+      const to = new URL(`/login/${flow}`, site.origin);
+      to.searchParams.set('next', next);
+      to.searchParams.set('hop', '1');
+      return res.set('Cache-Control', 'no-store').redirect(302, to.href);
+    }
     const issued = sessions().issueState(flow, next, clientIp(req));
     if (!issued) { res.set('Retry-After', '60'); return page(res, 429, '登录请求太频繁', '请稍后再试。'); }
-    const begun = await identity().beginFlow(flow, { state: issued.state, callbackUrl: callbackUrl(flow) });
+    const begun = await identity().beginFlow(flow, { state: issued.state, callbackUrl: callbackUrl(site.origin, flow) });
     if (!begun.ok) return page(res, begun.http === 404 ? 404 : 503, '登录方式暂时不可用', '请稍后再试，或者换一种登录方式。');
     res.cookie(STATE_COOKIE, issued.browser, { httpOnly: true, sameSite: 'lax', secure: secure(req), path: `/login/${flow}/callback`, maxAge: issued.expiresAt - Date.now() });
     res.set('Cache-Control', 'no-store').redirect(302, begun.location);
@@ -82,6 +105,8 @@ export function registerLoginFlowRoutes(app: HttpService, deps: LoginFlowRouteDe
   const formRoute = (method: 'GET' | 'POST') => route(async (req, res) => {
     const flow = String(req.params.flow);
     if (!FLOW_RE.test(flow) || !identity().flowHasForm(flow)) return page(res, 404, '没有这个登录方式', '请回到登录页选一种可用的登录方式。');
+    const site = siteOf(flow);
+    if (!site) return misconfigured(res);
     const state = typeof req.query.state === 'string' ? req.query.state : '';
     // 提交时刚被换掉的 state 也放进去（双击、浏览器重发）：同一份提交由登录方式拿第一次的结果，内容不一样的它照样当重放拒
     if (!sessions().peekState(flow, state, Date.now(), { recentlyRotated: method === 'POST' })) return page(res, 400, '登录请求无效或已过期', '请回到登录页重新登录。');
@@ -101,7 +126,7 @@ export function registerLoginFlowRoutes(app: HttpService, deps: LoginFlowRouteDe
     const onClose = (): void => { if (!res.writableEnded) gone.abort(); };
     res.once('close', onClose);
     let out;
-    try { out = await identity().flowForm(flow, { method, state, callbackUrl: callbackUrl(flow), fields, source: clientIp(req), view, signal: gone.signal }); }
+    try { out = await identity().flowForm(flow, { method, state, callbackUrl: callbackUrl(site.origin, flow), fields, source: clientIp(req), view, signal: gone.signal }); }
     finally { res.off('close', onClose); }
     fields = {};
     if (out.kind === 'redirect') return res.set('Cache-Control', 'no-store').redirect(302, out.location);
@@ -117,10 +142,13 @@ export function registerLoginFlowRoutes(app: HttpService, deps: LoginFlowRouteDe
     if (!FLOW_RE.test(flow)) return page(res, 404, '没有这个登录方式', '请回到登录页重新登录。');
     const taken = sessions().takeState(flow, req.query.state, cookieOf(req, STATE_COOKIE));
     if (!taken) return page(res, 400, '登录请求无效或已过期', '请回到登录页重新登录。');
+    // 站点在核销 state 之后核：伪造的回调不管配置怎样都是 400（启动自检按它）；配错只让这一种登录方式不可用
+    const site = siteOf(flow);
+    if (!site) return misconfigured(res);
     const query: Record<string, string> = {};
     for (const [k, v] of Object.entries(req.query)) if (typeof v === 'string' && k !== 'state') query[k] = v;
-    // 有站内表单的方式（账号密码）把一次性码绑在 state 上：核销过的 state 交给它核对
-    const done = await identity().completeFlow(flow, query, { callbackUrl: callbackUrl(flow), ...(identity().flowHasForm(flow) ? { state: String(req.query.state ?? '') } : {}) });
+    // 核销过的 state 交给登录方式：站内表单把一次性码绑在它上面，OIDC 按它算发起时的 code_verifier 和 nonce
+    const done = await identity().completeFlow(flow, query, { callbackUrl: callbackUrl(site.origin, flow), state: String(req.query.state ?? '') });
     if (!done.ok) return page(res, done.http >= 500 ? 502 : done.http, '登录没有完成', done.http === 401 ? '没有同意授权。' : done.http === 403 ? '这个账号不能登录本站。' : '没能从登录方式那边确认你是谁，请稍后再试。');
     const who = done.identity;
     if (who.outsider) {

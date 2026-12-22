@@ -11,7 +11,7 @@ const { createStartupSecurityProbe, isStartupProbeRequest }=await import('../ser
 let checks=0;const check=(name,condition)=>{assert.ok(condition,name);checks++;console.log('PASS '+name);};
 const noAuth='DO_NOT_LOG_SYNTHETIC_CREDENTIAL';
 const GATED=[['GET',/^\/api\/apps$/],['POST',/^\/api\/workbenches$/,'browser'],['GET',/^\/api\/principals$/],['GET',/^\/api\/local-accounts$/],['POST',/^\/api\/local-accounts\/[^/]+\/approve$/],['POST',/^\/api\/attention\/answer$/],['GET',/^\/api\/export$/],['POST',/^\/api\/areas$/],['GET',/^\/api\/apps\/[^/]+\/data$/],['GET',/^\/api\/workbenches\/[^/]+\/vars$/],['PUT',/^\/api\/sop\/runs\/[^/]+$/]];
-async function fixture({personalTokenIssueBroken=false,reportDimCreateBroken=false,reportDimTemplateBroken=false,reportDimReadBroken=false,tasksBroken=false,deptRouteBack=false,decisionCardBroken=false,ticketUploadBroken=false,ticketDownloadBroken=false,resultRefOpen=false,seatTokenBroken=false,accessBroken=false,mcpBroken=false,writeBroken=false,principalsBroken=false,localAccountsBroken=false,approveBroken=false,callbackBroken=false,eventBroken=false,exportBroken=false,creatorBroken=false,listBroken=false,oaNearMissOpen=false,verifySpecBroken=false,verifyConfirmBroken=false,verifyManifestBroken=false,verifyReadBroken=false,arrangeBroken=false,uploadBroken=false,dueBroken=false,priorityBroken=false,seatReplyBroken=false,seatAskBroken=false,leadReleaseBroken=false,withdrawBroken=false,grantsBroken=false,grantApproveBroken=false,knowledgeBroken=false,areaCreateBroken=false,areaSpecBroken=false,areaReadBroken=false,areaAccessBroken=false,responsibilityBroken=false,knowledgeMapBroken=false,rememberBroken=false,teamReassignBroken=false,attentionBroken=false,appDataBroken=false,varsMissingBroken=false,runWriteBroken=false,hang=false,off=false,control=false,hold=false,noChallenge=false,successWrite=false,nodeEnv='test',cockpitBroken=false,gate=false}={}){
+async function fixture({personalTokenIssueBroken=false,reportDimCreateBroken=false,reportDimTemplateBroken=false,reportDimReadBroken=false,tasksBroken=false,deptRouteBack=false,decisionCardBroken=false,ticketUploadBroken=false,ticketDownloadBroken=false,resultRefOpen=false,seatTokenBroken=false,accessBroken=false,mcpBroken=false,writeBroken=false,principalsBroken=false,localAccountsBroken=false,approveBroken=false,callbackBroken=false,oidcCallbackBroken=false,eventBroken=false,exportBroken=false,creatorBroken=false,listBroken=false,oaNearMissOpen=false,verifySpecBroken=false,verifyConfirmBroken=false,verifyManifestBroken=false,verifyReadBroken=false,arrangeBroken=false,uploadBroken=false,dueBroken=false,priorityBroken=false,seatReplyBroken=false,seatAskBroken=false,leadReleaseBroken=false,withdrawBroken=false,grantsBroken=false,grantApproveBroken=false,knowledgeBroken=false,areaCreateBroken=false,areaSpecBroken=false,areaReadBroken=false,areaAccessBroken=false,responsibilityBroken=false,knowledgeMapBroken=false,rememberBroken=false,teamReassignBroken=false,attentionBroken=false,appDataBroken=false,varsMissingBroken=false,runWriteBroken=false,hang=false,off=false,control=false,hold=false,noChallenge=false,successWrite=false,nodeEnv='test',cockpitBroken=false,gate=false}={}){
  const app=express(),logs=[],db=new DatabaseSync(':memory:');db.exec('CREATE TABLE workbenches(id INTEGER PRIMARY KEY,name TEXT)');let ordinaryHits=0;const requests=[];
  const probe=createStartupSecurityProbe({timeoutMs:hang?50:500,log:row=>logs.push(row)});app.use(probe.middleware);app.use(express.json());let release;const barrier=hold?new Promise(r=>release=r):Promise.resolve();
  const server=createServer(app);await new Promise(r=>server.listen(0,'127.0.0.1',r));const port=server.address().port;
@@ -72,6 +72,7 @@ async function fixture({personalTokenIssueBroken=false,reportDimCreateBroken=fal
  app.post('/api/local-accounts/:u/approve',(_req,res)=>approveBroken?res.json({account:{username:noAuth}}):res.status(403).json({error:'denied'}));
  app.post('/api/owner/personal-tokens',(_req,res)=>personalTokenIssueBroken?res.status(201).json({issued:true}):res.status(401).json({error:'personal_token_login_required'}));
  app.get('/login/feishu/callback',(_req,res)=>callbackBroken?res.redirect(302,'/work-items'):res.status(400).end());
+ app.get('/login/oidc/callback',(_req,res)=>oidcCallbackBroken?res.redirect(302,'/work-items'):res.status(400).end());
  app.post('/login/feishu/events',(_req,res)=>eventBroken?res.status(200).json({}):res.status(401).end());
  app.post('/api/a2a/seat-token',(_req,res)=>seatTokenBroken?res.status(200).json({token:'0'.repeat(64)}):res.status(401).json({error:'seat_token_refused'}));
  app.post('/a2a/direct',(_req,res)=>decisionCardBroken?res.status(200).json({ok:true,status:'stored'}):res.status(401).json({ok:false,error:'untrusted-origin'}));
@@ -147,6 +148,7 @@ async function fixture({personalTokenIssueBroken=false,reportDimCreateBroken=fal
 }
 {
  const f=await fixture({callbackBroken:true});try{const r=await f.start();check('login callback that redirects on a forged state fails its named row',!r.passed&&r.failed.length===1&&r.failed[0]==='market.login-flow.forged-callback');}finally{await f.close();}
+{const f=await fixture({oidcCallbackBroken:true});try{const r=await f.start();check('oidc login callback that redirects on a forged state fails its named row',!r.passed&&r.failed.length===1&&r.failed[0]==='market.login-flow.oidc-forged-callback');}finally{await f.close();}}
 }
 {
  const f=await fixture({principalsBroken:true});try{const r=await f.start();check('principal list readable by a remote anonymous browser fails its named row',!r.passed&&r.failed.length===1&&r.failed[0]==='market.principals.admin-read');check('leaked principal list is never copied into audit and the gate stays closed',!JSON.stringify(f.logs).includes(noAuth)&&(await fetch('http://127.0.0.1:'+f.port+'/business')).status===503);}finally{await f.close();}
@@ -206,6 +208,7 @@ for(const nodeEnv of ['development','test']){
  app.get('/api/workbenches/:id/vars',(_req,res)=>res.status(403).end());
  app.put('/api/sop/runs/:id',(_req,res)=>res.status(403).end());
  app.get('/login/feishu/callback',(_req,res)=>res.status(400).end());
+ app.get('/login/oidc/callback',(_req,res)=>res.status(400).end());
  app.post('/login/feishu/events',(_req,res)=>res.status(401).end());
  app.post('/api/a2a/seat-token',(_req,res)=>res.status(401).end());
  app.post('/a2a/direct',(_req,res)=>res.status(401).end());

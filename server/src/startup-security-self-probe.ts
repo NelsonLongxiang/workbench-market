@@ -243,6 +243,8 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       // 合成队名、合成卡；门坏了会回 200（收下）或落到原路的别的状态码
       { id: 'market.a2a-decision-card.unsigned', target: m, surface: 'market', method: 'POST', path: '/a2a/direct', body: JSON.stringify({ team: 'market/00000000', caller_session: 'wm-self-probe/00000000', message: '[A2A decision-card] v1\n{"event":"created","rev":1,"card":{}}' }), headers: REMOTE_ANON, status: 401 },
       { id: 'market.login-flow.forged-callback', target: m, surface: 'market', method: 'GET', path: '/login/feishu/callback?state=wm-self-probe-forged-state-000000000000000&code=x', headers: REMOTE_ANON, status: 400 },
+      // 认证中心（OIDC）的回调同理：没有这次登录的浏览器半边就不换令牌、不发会话，回调站点配没配对都一样回 400
+      { id: 'market.login-flow.oidc-forged-callback', target: m, surface: 'market', method: 'GET', path: '/login/oidc/callback?state=wm-self-probe-forged-state-000000000000000&code=x', headers: REMOTE_ANON, status: 400 },
       // Login gate (enforce only): fixed synthetic slug, so a bypass shows up as 404/200 instead of the login redirect
       ...(loginGate === 'enforce' ? [
         { id: 'market.a2a-roster.unsigned', target: m, surface: 'market', method: 'POST', path: '/a2a/direct', body: JSON.stringify({ team: 'market/00000000', caller_session: 'dsh-host-selfprobe', message: '[A2A roster] 00000000 2000-01-01T00:00:00.000Z\n{"host":"00000000","seats":[]}' }), headers: REMOTE_ANON, status: 401 },

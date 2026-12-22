@@ -239,8 +239,17 @@ export interface LoginFlow {
   available(): boolean;
   /** 没对到主体的人，要不要按对方给的企业邮箱自动对到已有的主体上（显式开关，缺省关；见 routes/login-flows.ts） */
   readonly autoBindByEmail?: boolean;
+  /**
+   * 回调回到哪个站点（可选，只写站点）：比如对方只登记了经入口网关的域名。核心只认 MARKET_PUBLIC_URL 或 MARKET_ALIAS_URLS
+   * 里的站点，别的值这个方式不可用；从别的站点发起的登录，核心先把浏览器送到这个站点再发起（state 的 cookie 才落在回调那边）。
+   * 不给就按 MARKET_PUBLIC_URL
+   */
+  readonly callbackOrigin?: string;
   begin(input: { state: string; callbackUrl: string }): Promise<FlowBegin>;
-  /** state：这次登录的 state（核心已经核销过，只给有站内表单的插件把一次性码绑在它上面用） */
+  /**
+   * state：这次登录的 state，核心已经核销过。有站内表单的插件把一次性码绑在它上面；
+   * OIDC 按它算出发起时用的 PKCE code_verifier 和 nonce
+   */
   complete(query: Record<string, string>, input: { callbackUrl: string; state?: string }): Promise<FlowComplete>;
   /**
    * 站内表单（可选）：插件自己出一张表单页（GET/POST /login/<name>/form?state=…），比如账号密码。
@@ -619,6 +628,17 @@ export class IdentityService extends Service {
   /** 这个登录方式要不要按邮箱自动对上主体 */
   flowAutoBindsByEmail(name: string): boolean {
     try { return this.flowsByName.get(name)?.autoBindByEmail === true; } catch { return false; }
+  }
+
+  /**
+   * 这个登录方式声明的回调站点：没声明是 null；声明了但不是站点的形状（协议加主机、端口，不带别的）也按声明了算，
+   * 交回原值，由路由按受信的站点核（对不上就不可用，不悄悄退回 MARKET_PUBLIC_URL）
+   */
+  flowCallbackOrigin(name: string): string | null {
+    try {
+      const v = this.flowsByName.get(name)?.callbackOrigin;
+      return v === undefined || v === null || v === '' ? null : String(v);
+    } catch { return 'invalid:'; }
   }
 
   /** 提供方这一层：问提供方，把回答收成契约的形状。认出来的人还没有对到主体，不能直接交出去 */
