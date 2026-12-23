@@ -57,7 +57,7 @@
 - 对标：LobeHub 应用的 token 体系、信息架构与功能（2026-11-10 实地浏览）。
 - 系统定义（私有系统清单仓）：DSH 当中枢、其余独立进程经 CLI / MCP / HTTP / A2A 接入；对外只输出基础架构。
 - superagent 适配研究（2026-11-06）与其 A2A Source 影子验收（2026-11-07 ～ 11-14）。
-- 本仓现状：[workbench-events](../workbench-events.md)、[omni-inbox 的 A2A 来源](../omni-inbox-a2a-source.md)、`server/src/a2a*.ts`、`web/src/pages/Cockpit.tsx`。
+- 本仓现状：[workbench-events](../workbench-events.md)、[omni-inbox 的 A2A 来源](../archive/omni-inbox-a2a-source.md)（已归档）、`server/src/a2a*.ts`、`web/src/pages/Cockpit.tsx`。
 - 本仓结构的实测基线（2026-11-10，main）：数字在 08、09，量法见 [09 的附录](09-constraint-system.md#附录量法)。
 - Cordis 的构件与规则：宿主项目的 Cordis 入门与架构文档。
 

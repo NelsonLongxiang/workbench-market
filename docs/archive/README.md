@@ -50,6 +50,10 @@
 | 2026-11-20 | `docs/content-foundations-integration-296.md` | 归档 | [`docs/archive/content-foundations-integration-296.md`](content-foundations-integration-296.md) | 它说明的内容查看面（`content-surface.ts`、`content-access.ts`、`content-static.ts`、`routes/content-open.ts`）随 Odoo 全面下线删掉了；还在代码里的被动观察（`WM_PORTAL_OBSERVE`）由根目录 README 说明，README 里指向本篇的链接改到归档位置 | #296、#823；#896 |
 | 2026-11-20 | `docs/app-read-scope-266.md` | 归档 | [`docs/archive/app-read-scope-266.md`](app-read-scope-266.md)；取代：无（#266 仍开着、待裁，要按站内主体重写；2026-12-04 PR #1271 在文末补了站内主体版的 §10「D2+ 授权发放、撤回、失效与审计契约」提案，§0–§9 仍只作历史参考） | 设计稿的身份模型建在 Odoo 认人上（`resolveOdooViewer`、Odoo 管理员认定），随 Odoo 全面下线不成立了 | #266、#823；#896 |
 | 2026-11-20 | `docs/app-read-scope-266.matrix.json` | 归档（配套矩阵，随上一篇） | [`docs/archive/app-read-scope-266.matrix.json`](app-read-scope-266.matrix.json) | 和设计稿一起挪，设计稿里的相对链接仍有效；JSON 不留占位，里面的 `doc` 字段是原文未改 | #266；#896 |
+| 2026-12-24 | `docs/assistant-phase1.md` | 归档 | [`docs/archive/assistant-phase1.md`](assistant-phase1.md)；取代：#1107 | 助理改成节点团队里的席位，这套设计不再实现；安全口径沿用到 #1107 | #1107；属主 11-26 裁定 |
+| 2026-12-24 | `docs/owner-pending-board.md` | 归档 | [`docs/archive/owner-pending-board.md`](owner-pending-board.md)；取代：全景的「等你拍板」 | 页面已删，线上那张卡片也停用了，没有剩下的步骤 | #1094 |
+| 2026-12-24 | `docs/login-gate-rollout.md` | 归档 | [`docs/archive/login-gate-rollout.md`](login-gate-rollout.md)；取代：`server/src/login-gate.ts` 开头的说明 | 开登录门之前的一次性评估；登录门已在生产上强制 | #1588 |
+| 2026-12-24 | `docs/omni-inbox-a2a-source.md` | 归档 | [`docs/archive/omni-inbox-a2a-source.md`](omni-inbox-a2a-source.md)；取代：`server/src/tasks.ts`、[读取权限](../tasks-read-authority-324.md) | 写代码之前的预研草稿；适配器已合入，它说的页面已退役 | #664 |
 
 ## 这一批没动、以后再处理的
 

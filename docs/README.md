@@ -33,9 +33,9 @@
 | [等你拍板·按模板走第一遍](attention-first-pass.md) | 01、04、09、12 | 第一个按模板完整走一遍的页面：现状调查、首验任务、两种布局取舍、验收与切片 |
 | [前端交互与产品形态·第一轮研究](ux-product-form.md) | 01、04、09、12 | 生产真实走查的九处卡点、模板的产品形态、三条首验任务、五种页面原型、全景与事项两种布局取舍、用色规则与切片 |
 | [图片设计稿](image-support-design.md)、[图片第 1 步](image-step1.md)、[任务图第 1 步](task-graph-step1.md)、[领域第 1 步](domains-step1.md) | 01、04 | 专题设计稿与实施规格 |
-| [工作台事件](workbench-events.md)、[统一待办读取](tasks-read-authority-324.md)、[omni-inbox 的 A2A 来源](omni-inbox-a2a-source.md) | 02 | 事件层、投递与待办的读取范围 |
+| [工作台事件](workbench-events.md)、[统一待办读取](tasks-read-authority-324.md) | 02 | 事件层、投递与待办的读取范围 |
 | [站内账号](local-accounts.md)、[认证中心登录（OIDC）](oidc-login.md)、[席位换令牌](seat-token-exchange.md)、[属主个人令牌](owner-personal-tokens.md)、[URL 登记准入](r3-url-allowlist-design.md)、[判定切换存量差异](judgment-legacy-differences.md) | 02 | 身份、令牌、准入与判定的明细 |
-| [启动安全自检](startup-security-self-probe.md)、[全站登录门](login-gate-rollout.md)、[升级说明](upgrade-notes.md)、[ADMIN-TOKEN-SETUP.md](../ADMIN-TOKEN-SETUP.md) | 03、09 | 自检表、登录门上线评估、升级与管理口令 |
+| [启动安全自检](startup-security-self-probe.md)、[升级说明](upgrade-notes.md)、[ADMIN-TOKEN-SETUP.md](../ADMIN-TOKEN-SETUP.md) | 03、09 | 自检表、升级与管理口令 |
 | [Docker 与 LayerFS 部署](docker-layerfs-integrated-deployment.md)、[LayerFS 契约 v0](layerfs-service-contract-v0.md)、[v1](layerfs-service-contract-v1.md)、[异机备份与恢复](layerfs-offhost-backup-recovery.md)，以及 `ops-` 开头的三篇排障 | 03 | 部署、文件服务与运维排障 |
 | [任务目标的语义验收](task-goal-verify-design.md)、[云端外部复核者](collab-cloud-reviewers.md) | 09 | 接 ygl verify 的验收设计、非作者复核的协作链路与判词写法 |
 | [归档](archive/README.md) | 全部 | 已归档或被取代的文档。原位置的一行占位指向这里 |
