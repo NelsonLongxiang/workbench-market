@@ -369,6 +369,8 @@ export const removeTeamArea = (host: string, team: string, area: string) => team
 export const setTeamPrimaryArea = (host: string, team: string, area: string) => teamCall('/api/teams/areas/primary', { method: 'POST', body: { host, team, area } });
 export const addTeamLead = (host: string, team: string, principal: string) => teamCall('/api/teams/leads', { method: 'POST', body: { host, team, principal } });
 export const removeTeamLead = (host: string, team: string, principal: string) => teamCall('/api/teams/leads/remove', { method: 'POST', body: { host, team, principal } });
+/** 移除一个节点已经不报的团队：归属结束，市场记着的名册一起收起。节点还在报的服务端会拒（409 team_still_reported） */
+export const removeTeam = (host: string, team: string) => teamCall('/api/teams/release', { method: 'POST', body: { host, team, remove: true } });
 /** 把一个成员分配给某位员工、收回（规范 14 第二节）：席位按 seat 加 seat_id 认；能不能做服务端判（负责人、管理层） */
 export const assignTeamSeat = (host: string, team: string, seat: string, seat_id: string, principal: string) => teamCall('/api/teams/assign', { method: 'POST', body: { host, team, seat, seat_id, principal } });
 /** 一步改派（#682）：一个事务里收回并分给另一个人；200 { ok, changed, id, from }，拒绝的状态码和错误码同分配 */

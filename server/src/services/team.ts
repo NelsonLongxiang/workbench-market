@@ -30,7 +30,7 @@
  */
 import { Service } from '@deepseek-ai/cordis';
 import { db } from '../db.ts';
-import { rosters, LISTED_ROSTERS_SQL, rosterTeamLabels, teamName, type RosterSeat } from './a2a-roster.ts';
+import { rosters, LISTED_ROSTERS_SQL, dropRosterTeam, rosterHasSeats, rosterTeamLabels, teamName, teamReportedAt, type RosterSeat } from './a2a-roster.ts';
 import { svc } from '../context.ts';
 import type { GrantService } from './grant.ts';
 import { boundSql } from './team-binding-sql.ts';
@@ -508,16 +508,24 @@ export class TeamService extends Service {
     });
   }
 
-  /** 退回待认领：另外指定的负责人、在挂领域结束，生效的分配收回 */
-  release(k: TeamKey, actor: Actor, now: number): { ok: true; leads_ended: number; assignments_ended: number } | TeamRefusal {
+  /**
+   * 退回待认领：另外指定的负责人、在挂领域结束，生效的分配收回。
+   * remove＝移除：团队在节点上已经拆了（或者节点不再用了），连同市场记着的这一份名册一起收起，没认领过的也能移除；
+   * 之后团队页、「等你拍板」、它的旧决策卡都不再列。节点还在报的不移除（几分钟后又会出现），照实拒、什么都不动；
+   * 移除以后节点又报来名册，团队作为待认领的回来
+   */
+  release(k: TeamKey, actor: Actor, now: number, remove = false): { ok: true; leads_ended: number; assignments_ended: number } | TeamRefusal {
     const reg = this.registration(k);
-    if (!reg?.claimed) return refuse(409, 'team_not_claimed', '这个团队没有认领');
+    const reportedAt = remove ? teamReportedAt(k.host, k.team) : undefined;
+    if (reportedAt !== undefined && this.staleBy(reportedAt, now) === null) return refuse(409, 'team_still_reported', '节点还在报这个团队：先在节点上把它拆掉，再来移除');
+    if (!reg?.claimed && reportedAt === undefined) return refuse(409, 'team_not_claimed', '这个团队没有认领');
     return this.tx(() => {
       const leads = db.prepare('UPDATE team_leads SET ended_at = ?, ended_by = ? WHERE host = ? AND team = ? AND ended_at IS NULL').run(now, actor.by.slice(0, 256), k.host, k.team).changes;
       const asg = db.prepare('UPDATE seat_assignments SET ended_at = ?, ended_by = ? WHERE host = ? AND team = ? AND ended_at IS NULL').run(now, actor.by.slice(0, 256), k.host, k.team).changes;
       db.prepare('UPDATE team_areas SET ended_at = ?, ended_by = ? WHERE host = ? AND team = ? AND ended_at IS NULL').run(now, actor.by.slice(0, 256), k.host, k.team);
       db.prepare("UPDATE teams SET claimed = 0, department_id = '', updated_at = ? WHERE host = ? AND team = ?").run(now, k.host, k.team);
-      this.event(k, 'release', actor, now, { detail: { department: reg.department_id, leads_ended: Number(leads), assignments_ended: Number(asg) } });
+      const removed = remove ? { removed: true, seats_removed: dropRosterTeam(k.host, k.team, now) } : {};
+      this.event(k, 'release', actor, now, { detail: { department: reg?.department_id ?? '', leads_ended: Number(leads), assignments_ended: Number(asg), ...removed } });
       return { ok: true as const, leads_ended: Number(leads), assignments_ended: Number(asg) };
     });
   }
@@ -839,9 +847,9 @@ export class TeamService extends Service {
     return { roster_stale: m !== null, roster_stale_for_minutes: m };
   }
 
-  /** 超过阈值没更新名册的节点：节点标识、名字、最近收到的时间（页面不显示节点标识，用名字） */
+  /** 超过阈值没更新名册的节点：节点标识、名字、最近收到的时间（页面不显示节点标识，用名字）。名册上一个团队都没有的节点不算 */
   staleRosters(now = Date.now()): { host: string; node_name: string | null; roster_received_at: string }[] {
-    return (db.prepare(`SELECT host, received_at FROM ${LISTED_ROSTERS_SQL} r ORDER BY host`).all() as { host: string; received_at: string }[])
+    return (db.prepare(`SELECT host, received_at FROM ${LISTED_ROSTERS_SQL} r WHERE ${rosterHasSeats('r')} ORDER BY host`).all() as { host: string; received_at: string }[])
       .filter((r) => this.staleBy(r.received_at, now) !== null)
       .map((r) => ({ host: r.host, node_name: this.nodeInfo(r.host).node_name, roster_received_at: isoTime(r.received_at) }));
   }

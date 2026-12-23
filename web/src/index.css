@@ -989,7 +989,7 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-team-prop { padding: var(--wm-space-3) var(--wm-space-4); background: var(--wm-color-surface); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); display: flex; flex-direction: column; gap: var(--wm-space-1); }
 .wm-team-prop-ops { display: flex; gap: var(--wm-space-2); margin-top: var(--wm-space-2); }
 .wm-team-prop-reject { display: flex; flex-direction: column; gap: var(--wm-space-2); margin-top: var(--wm-space-2); }
-.wm-team-stale { font-size: var(--wm-font-size-caption); color: var(--wm-color-warning-text); }
+.wm-team-stale { display: flex; align-items: center; gap: var(--wm-space-2); font-size: var(--wm-font-size-caption); color: var(--wm-color-warning-text); }
 @media (max-width: 767px) {
   .wm-team-th { display: none; }
   .wm-team-tr { grid-template-columns: 1fr 1fr; row-gap: var(--wm-space-1); }
@@ -1004,6 +1004,7 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-team-sec h3 { margin: 0; font-size: var(--wm-font-size-subtitle); }
 .wm-team-claims { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--wm-space-3); }
 .wm-team-claim .wm-team-none { margin-left: 0; }
+.wm-team-table .wm-team-none { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); margin-left: 0; padding: var(--wm-space-3) var(--wm-space-5); }
 .wm-team-claim-form { display: flex; flex-wrap: wrap; gap: var(--wm-space-2); margin-top: var(--wm-space-2); }
 .wm-team-select { min-width: 180px; }
 .wm-team-area-group { margin-bottom: var(--wm-space-4); }

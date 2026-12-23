@@ -10,7 +10,8 @@
  *                                    团队负责人只看自己负责的团队里的那几段；什么都看不到的（和不存在的人）一律 404 principal_not_found。
  *   POST /api/teams/claim            认领团队并挂部门（已认领的就是换部门）。管理员发起；属主、管理层直接生效，
  *                                    别的管理员只记成提议（202，规范 14「关系由谁说了算」），由管理层或接收部门的负责人在 /api/relations 确认。
- *   POST /api/teams/release          退回待认领。管理员。
+ *   POST /api/teams/release          退回待认领。管理员。带 remove: true 是移除：团队在节点上已经拆了，连同市场记着的名册一起收起，没认领过的也能移除；
+ *                                    节点还在报的 409 team_still_reported，什么都不动。
  *   POST /api/teams/leads            另外指定一个负责人。管理员发起；带拍板，属主直接生效，别的管理员只记成提议（202），属主确认。
  *   POST /api/teams/leads/remove     移除负责人（最后一个不能直接移除，409）。管理员。
  *   POST /api/teams/assign           把成员分配给员工。这个团队的负责人，或者管理层（本机命令行也行）；系统管理员、管理口令不能代办。
@@ -452,10 +453,11 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
   app.post('/api/teams/release', { action: 'team.release', kind: 'admin' }, route(async (req, res) => {
     const actor = await admin(req, res);
     if (!actor) return;
-    const k = teamKeyOf(bodyOf(req));
-    const r = teams().release(k, actor, Date.now());
+    const b = bodyOf(req), k = teamKeyOf(b);
+    if (b.remove !== undefined && typeof b.remove !== 'boolean') throw new HttpError(400, 'remove 要写 true 或者 false', { code: 'remove_invalid' });
+    const r = teams().release(k, actor, Date.now(), b.remove === true);
     if (!r.ok) return void refused(res, r);
-    logged('release', k, { leads_ended: r.leads_ended, assignments_ended: r.assignments_ended }, actor.by);
+    logged(b.remove === true ? 'remove' : 'release', k, { leads_ended: r.leads_ended, assignments_ended: r.assignments_ended }, actor.by);
     res.json(r);
   }));
 

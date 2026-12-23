@@ -14,6 +14,7 @@
  *   五、可见范围：对所挂领域有授予的人、负责人、被分到成员的人看得到；不相干的人（含只有漏撤 dept: 授予的人）看不到；管理层授予看全部认领的
  *   六、「我的 AI 员工」；读接口只给团队、人和计数，不带事项内容
  *   七、退回待认领：另外指定的负责人和生效的分配一起结束（部门接口已删，删部门 404）
+ *   八之四之二、移除在节点上拆了的团队（退回带 remove: true）：连市场记着的名册一起收起，旧决策卡和停推提醒跟着走；节点还在报的移除不了；不带 remove 的退回照旧；节点再报来，团队照旧回来
  *   八、关系函数（人和席位都答）：team-lead、seat-owner、team-seat、router，另带显示用的名字（部门清退后不再有 dept-member、dept-lead）
  *   八之二、别队的负责人冒用本队席位的 seat_id 或句柄，动不了本队的分配
  *   九、每一步留痕
@@ -707,6 +708,99 @@ try {
     check(asListed === '2000-01-01T00:00:00.000Z' && item(stale)?.link === '/team' && !item(fresh) && item(stale)?.title?.includes('合成节点') && item(stale)?.title?.includes('60 分钟') && !item(stale)?.title?.includes(HOST) && !item(staff),
       '名册超过阈值（缺省 60 分钟）没更新：进管理员的「等你拍板」，写节点名不写节点标识；新鲜的不列；员工看不到；库里的 SQLite 时刻给出去统一成 ISO',
       show({ fresh: !!item(fresh), stale: item(stale)?.title, staff: !!item(staff) }));
+  }
+
+  // ---------- 八之四之二、团队在节点上拆了：节点不再报名册，退回时连市场记着的这一份名册一起收起 ----------
+  {
+    const H2 = 'b2b2b2b2', FP2 = `sha256:${'b2'.repeat(32)}`, ROOT2 = 'https://node2.synthetic.invalid';
+    const GONE = { host: H2, team: 'zone1/canvas/Dissolved' }, KEPT = { host: H2, team: 'zone1/canvas/Kept' };
+    const G_MEMBER = { seat: 'zone1/0000001b', seat_id: 'seat-0000001b' };
+    const OLD = '2000-01-01 00:00:00';
+    db.prepare('INSERT INTO a2a_roster_nodes (host, peer_root, peer_zone, reported_at, received_at, key_fingerprint) VALUES (?, ?, ?, ?, ?, ?)').run(H2, ROOT2, 'zone1', now, now, FP2);
+    db.prepare("INSERT INTO a2a_peers (id, root_url, zone, name, status, key_fingerprint, registered_by, registered_at, updated_at) VALUES ('peer-syn2', ?, 'zone1', '合成二号节点', 'active', ?, 'cli', ?, ?)").run(ROOT2, FP2, now, now);
+    const seat2 = db.prepare('INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, seat_id, name, role, online, queued, last_active_at, first_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)');
+    seat2.run(ROOT2, FP2, H2, GONE.team, 'zone1/0000001a', 'seat-0000001a', '合成总工二', 'router', now, now);
+    seat2.run(ROOT2, FP2, H2, GONE.team, G_MEMBER.seat, G_MEMBER.seat_id, '合成成员二', 'member', now, now);
+    seat2.run(ROOT2, FP2, H2, KEPT.team, 'zone1/0000001c', 'seat-0000001c', '合成总工三', 'router', now, now);
+    const card = db.prepare("INSERT INTO a2a_decision_cards (peer_root, key_fingerprint, team, card_id, rev, state, doc_sha256, proposer_kind, level, question, options, recommended, created_at, received_at) VALUES (?, ?, ?, ?, 1, 'waiting', 'x', 'router', 'P2', ?, '[\"甲\",\"乙\"]', '甲', ?, ?)");
+    card.run(ROOT2, FP2, GONE.team, 'card-gone', 'CARD-OF-GONE', now, Date.now());
+    card.run(ROOT2, FP2, KEPT.team, 'card-kept', 'CARD-OF-KEPT', now, Date.now());
+    const received = (at) => db.prepare('UPDATE a2a_roster_nodes SET received_at = ? WHERE host = ?').run(at, H2);
+    const look = async () => {
+      // 决策卡只给属主（本机命令行）看，停推提醒只给管理员看：两种身份各读一次
+      const t = (await srv.call('GET', '/api/teams')).json, att = (await srv.call('GET', '/api/attention')).json?.items ?? [], adm = (await srv.call('GET', '/api/attention', { headers: token })).json?.items ?? [];
+      const all = [...(t?.unclaimed ?? []), ...(t?.departments ?? []).flatMap((d) => d.teams)].filter((x) => x.host === H2);
+      return { teams: all.map((x) => `${x.name}:${x.status}`).sort(), cards: att.filter((i) => i.source === 'a2a-decisions' && String(i.title).includes('CARD-OF-')).map((i) => String(i.title).slice(-4)).sort(),
+        stale: adm.filter((i) => i.phase === 'roster-stale' && i.source_id === `roster:${H2}`).length };
+    };
+    const release = (k, who = { headers: token }) => srv.call('POST', '/api/teams/release', { ...who, body: k });
+    const remove = (k, who) => release({ ...k, remove: true }, who);
+    // 旁路进程（同一个数据目录）：健康接口的这一项缓存 5 秒，直接读算出它的函数；节点报名册也走真的收下那一步
+    const roster = (body) => {
+      const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `const m = await import(${JSON.stringify(pathToFileURL(join(ROOT, 'server/src/services/a2a-roster.ts')).href)}); console.log('OUT ' + JSON.stringify(${body})); process.exit(0);`],
+        { cwd: join(ROOT, 'server'), env: { ...process.env, DATA_DIR: data, NODE_ENV: 'test', REDIS_URL: '' }, encoding: 'utf8' });
+      const m = /OUT (.*)/.exec(r.stdout ?? '');
+      return m ? JSON.parse(m[1]) : { error: (r.stderr ?? '').slice(-300) };
+    };
+    const sources = () => roster('m.rosterSourceStats()').sources;
+
+    // 1) 名册还在报：不能移除，认领没认领都一样，什么都不动；普通退回照旧
+    await srv.call('POST', '/api/teams/claim', { body: { ...GONE, department: 'sales', leads: ['user:beta'] } });
+    const liveBefore = await look(), liveRemove = [await remove(GONE), await remove(KEPT)], liveAfter = await look();
+    const liveRelease = await release(GONE), liveReleased = await look();
+    check(liveRemove.every((r) => r.status === 409 && r.json?.error === 'team_still_reported') && show(liveBefore) === show({ teams: ['Dissolved:active', 'Kept:unclaimed'], cards: ['GONE', 'KEPT'], stale: 0 }) && show(liveAfter) === show(liveBefore)
+        && show([liveRelease.status, liveRelease.json]) === show([200, { ok: true, leads_ended: 1, assignments_ended: 0 }]) && show(liveReleased) === show({ teams: ['Dissolved:unclaimed', 'Kept:unclaimed'], cards: ['GONE', 'KEPT'], stale: 0 }),
+      '节点还在报的团队移除不了（409），什么都没变；普通退回照旧只回到待认领', show({ liveRemove: liveRemove.map((r) => [r.status, r.json]), liveBefore, liveAfter, liveRelease: liveRelease.json, liveReleased }));
+
+    // 2) 名册停了：不带 remove 的退回照旧只退归属，马上能再认领；remove 写得不对的 400，不当成退回
+    await srv.call('POST', '/api/teams/claim', { body: { ...GONE, department: 'sales', leads: ['user:beta'] } });
+    received(OLD);
+    const plain = await release(GONE), plainView = await look();
+    const reclaim = await srv.call('POST', '/api/teams/claim', { body: { ...GONE, department: 'sales', leads: ['user:beta'] } });
+    const asg = await srv.call('POST', '/api/teams/assign', { ...as(SESSIONS.beta), body: { ...GONE, ...G_MEMBER, principal: 'user:alpha' } });
+    const before = await look(), malformed = [];
+    for (const v of ['true', 1, null, {}]) malformed.push(await release({ ...GONE, remove: v }));
+    const afterMalformed = await look();
+    check(plain.status === 200 && show(plainView) === show({ teams: ['Dissolved:unclaimed', 'Kept:unclaimed'], cards: ['GONE', 'KEPT'], stale: 1 }) && reclaim.status === 200 && asg.status === 201
+        && malformed.every((r) => r.status === 400 && r.json?.code === 'remove_invalid') && show(before) === show({ teams: ['Dissolved:active', 'Kept:unclaimed'], cards: ['GONE', 'KEPT'], stale: 1 }) && show(afterMalformed) === show(before),
+      '名册停了，不带 remove 的退回照旧只回到待认领，马上能再认领；remove 写得不对的 400，什么都没变', show({ plain: [plain.status, plain.json], plainView, reclaim: reclaim.status, asg: asg.status, malformed: malformed.map((r) => [r.status, r.json]), before, afterMalformed }));
+
+    // 3) 不是管理员的一律移除不了（团队负责人、远程匿名、带口令的跨站）
+    const denied = { lead: await remove(GONE, as(SESSIONS.beta)), anonymous: await remove(GONE, { headers: REMOTE }), cross: await remove(GONE, { headers: { ...token, origin: 'https://elsewhere.example', 'sec-fetch-site': 'cross-site' } }) };
+    const deniedCodes = Object.fromEntries(Object.entries(denied).map(([k, r]) => [k, r.status])), afterDenied = await look();
+    check(show(deniedCodes) === show({ lead: 403, anonymous: 403, cross: 403 }) && show(afterDenied) === show(before),
+      '不是管理员的移除不了（团队负责人、远程匿名、带口令的跨站都 403），什么都没变', show({ deniedCodes, afterDenied }));
+
+    // 4) 管理员移除：这个团队连名册带归属一起收起；同一个节点上没点的那个团队不受影响
+    const had = sources();
+    const gone = await remove(GONE), goneView = await look();
+    const left = { leads: db.prepare('SELECT COUNT(*) AS n FROM team_leads WHERE host = ? AND team = ? AND ended_at IS NULL').get(H2, GONE.team).n, seats: db.prepare('SELECT COUNT(*) AS n FROM seat_assignments WHERE host = ? AND team = ? AND ended_at IS NULL').get(H2, GONE.team).n, areas: db.prepare('SELECT COUNT(*) AS n FROM team_areas WHERE host = ? AND team = ? AND ended_at IS NULL').get(H2, GONE.team).n };
+    check(gone.status === 200 && gone.json?.leads_ended === 1 && gone.json?.assignments_ended === 1 && show(goneView) === show({ teams: ['Kept:unclaimed'], cards: ['KEPT'], stale: 1 }) && show(left) === show({ leads: 0, seats: 0, areas: 0 }),
+      '移除：从团队页离开，负责人、分配、挂的领域都结束，它的旧决策卡也不再列；同一个节点上的另一个团队、它的卡和停推提醒照旧', show({ gone: [gone.status, gone.json], goneView, left }));
+
+    // 没认领过的也能移除；节点上一个团队都不剩了，停推提醒跟着没了，健康接口的名册来源也不再算它；再点一次是 409
+    const kept = await remove(KEPT), keptView = await look(), again = await remove(KEPT), now4 = sources();
+    check(kept.status === 200 && show(keptView) === show({ teams: [], cards: [], stale: 0 }) && again.status === 409 && again.json?.error === 'team_not_claimed' && had - now4 === 1,
+      '没认领过的也能移除；最后一个移除完，停推提醒消失，健康接口的名册来源少一个；重复移除 409', show({ kept: [kept.status, kept.json], keptView, again: [again.status, again.json], had, now4 }));
+
+    // 5) 留痕：谁移除的、收了几个席位；名册变化里记一条团队消失
+    const ev = db.prepare("SELECT actor, detail FROM team_events WHERE host = ? AND team = ? AND kind = 'release' ORDER BY seq DESC LIMIT 1").get(H2, GONE.team);
+    const change = db.prepare("SELECT kind, peer_root, key_fingerprint FROM a2a_roster_changes WHERE host = ? AND team = ? ORDER BY id DESC LIMIT 1").get(H2, GONE.team);
+    check(ev?.actor === 'admin-token' && JSON.parse(ev?.detail ?? '{}').removed === true && JSON.parse(ev?.detail ?? '{}').seats_removed === 2 && show(change) === show({ kind: 'team-removed', peer_root: ROOT2, key_fingerprint: FP2 }),
+      '留痕：团队记录里写明是移除、谁做的、收了几个席位；名册变化里记一条团队消失', show({ ev, change }));
+
+    // 6) 节点又报来名册：团队照旧作为待认领的回来，以前的负责人和分配不会跟着复活
+    const seatOf = (n, role) => ({ seat: `zone1/0000001${n}`, seat_id: `seat-0000001${n}`, name: `合成${n}`, team: GONE.team, role, online: true, active: 0, queued: 0, last_active_at: '' });
+    const report = roster(`m.recordRoster(${JSON.stringify({ host: H2, peerRoot: ROOT2, keyFingerprint: FP2, peerZone: 'zone1', reportedAt: new Date(Date.now() + 60_000).toISOString(), seats: [seatOf('a', 'router'), seatOf('b', 'member')] })})`);
+    const backView = await look();
+    const back = (await srv.call('GET', '/api/teams')).json?.unclaimed?.find((x) => x.host === H2);
+    check(report === 'recorded' && show(backView.teams) === show(['Dissolved:unclaimed']) && back?.leads.length === 0 && back?.members.every((m) => m.assigned_to === null) && back?.members.length === 1,
+      '节点又报来名册：团队照旧作为待认领的回来，以前的负责人和分配不跟着复活', show({ report, backView, leads: back?.leads, members: back?.members }));
+
+    // 收尾：后面几节按原来的数据测
+    for (const t of ['a2a_roster_node_seats', 'a2a_roster_nodes']) db.prepare(`DELETE FROM ${t} WHERE host = ?`).run(H2);
+    db.prepare('DELETE FROM a2a_decision_cards WHERE peer_root = ?').run(ROOT2);
+    db.prepare("DELETE FROM a2a_peers WHERE id = 'peer-syn2'").run();
   }
 
   // ---------- 八之五、没人处理的提议失效（不是驳回）：目标不在了、超过期限；接口给 outcome 和原因；失效的留 7 天 ----------
