@@ -43,6 +43,7 @@ b-path-switch.sh rollback  --workbench-cid <workbench CID> [--lc-cid <CID> --web
 ```
 
 1. T0 落盘 → `docker stop` 目标 → 轮询 `inspect` 至 `exited` → `POST-STOP-PASS` → **补差**（见「冷备」；退出码不是 0 就把旧容器原样启动，这一批不上）。
+   旧容器收到停止信号后，把正在办的请求答完（最多等 5 秒，挂着的通知流和 WebSocket 不等），把攒着的进度和计数落库，关好库再退出：一般一两秒，退出码 0，日志最后一行是「已落库、关库，用了 N 毫秒」。花到 8 秒、退出码 1，说明库没关好：不影响上线（重新打开时会补上），但要报出来。
 2. 入口链 `preflight --originals <实际停的 CID>`（只停 workbench 就只传它；对未停容器传与会 die 3——这是入口链的退出码，不是 `b-path-switch.sh` 的 rc2）。
 3. workbench 改名为 `<workbench 容器>-old-<UTC>`，三网 disconnect（停态保留原 CID）。
 4. 派生 `docker create` 参数：从原容器 `docker inspect` 复刻 Config/HostConfig，只换镜像；旧 `WM_GITHUB_TOKEN` 剔除，新值只经 `--env-file` 交给 `docker create`（不进 argv、不进日志）。

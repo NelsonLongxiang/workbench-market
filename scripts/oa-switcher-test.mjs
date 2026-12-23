@@ -67,7 +67,7 @@ await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
 const UP = `http://127.0.0.1:${upstream.address().port}`;
 const upCount = (path) => seen.filter((s) => s.url === path).length;
 
-let child = null, port = 0, controlPort = 0;
+let child = null, port = 0, controlPort = 0, lastLog = () => '';
 async function start(extraEnv = {}) {
   port = await freePort();
   controlPort = extraEnv.WM_CONTROL_PORT ? Number(extraEnv.WM_CONTROL_PORT) : 0;
@@ -77,14 +77,14 @@ async function start(extraEnv = {}) {
   for (const k of ['SystemRoot', 'WINDIR', 'PATH', 'PATHEXT', 'TEMP', 'TMP']) if (process.env[k]) env[k] = process.env[k];
   Object.assign(env, { HOME: home, PORT: String(port), WM_CONTROL_PORT: '0', DATA_DIR: data, NODE_ENV: 'test', MCP_GATEWAY: 'on', REDIS_URL: '', IDENTITY_SEAM_ROOT: ROOT }, extraEnv);
   child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', PRELOAD, 'src/index.ts'], { cwd: join(ROOT, 'server'), env, stdio: ['ignore', 'pipe', 'pipe'] });
-  let log = '';
+  let log = ''; lastLog = () => log.trim().split('\n').slice(-5).join(' | ');
   child.stdout.on('data', (d) => { log += String(d); }); child.stderr.on('data', (d) => { log += String(d); });
   let ready = false;
   for (const deadline = Date.now() + 40000; !ready && Date.now() < deadline && child.exitCode === null;) {
     ready = (await call('GET', '/api/health').catch(() => ({ status: 0 }))).status === 200;
     if (!ready) await sleep(200);
   }
-  if (!ready) throw new Error(`实例没起来：${log.trim().split('\n').slice(-5).join(' | ')}`);
+  if (!ready) throw new Error(`实例没起来：${lastLog()}`);
 }
 async function stop() {
   if (!child || child.exitCode !== null) return;
@@ -273,7 +273,7 @@ try {
   }
 } catch (e) {
   fail++;
-  console.log(`  ✗ 跑不下去：${e?.stack ?? e}`);
+  console.log(`  ✗ 跑不下去：${e?.stack ?? e}\n    实例退出码 ${child?.exitCode ?? '（还在跑）'}，日志最后几行：${lastLog()}`);
 } finally {
   await stop();
   await new Promise((r) => upstream.close(r));
