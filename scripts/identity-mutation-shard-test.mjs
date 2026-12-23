@@ -6,7 +6,7 @@
  *   1. 全量真实 237 变体在任意 N 分片下构成精确划分（两两互斥、并集等于全量、零遗漏、零重复）；
  *   2. LPT 排序把最慢的套件排在最前，1 号分片预留基线 headroom 后总权重均衡；
  *   3. --shard 与 --skip-baseline 的非法组合一律 fail-closed（退出码 2），不建临时目录；
- *   4. .github/workflows/ci.yml 确实把全部分片 1..N 接进 identity-seam-shard，且同名汇聚作业 identity-seam 依赖它。
+ *   4. .github/workflows/ci.yml 确实把全部分片 1..N 接进 identity-seam-shard，身份单测与席位烟测在 identity-suites，同名汇聚作业 identity-seam 两边都等、两边都核。
  *
  *   node scripts/identity-mutation-shard-test.mjs
  */
@@ -126,12 +126,21 @@ const matrixShards = shardJob?.strategy?.matrix?.shard;
 ok('ci.yml 存在 identity-seam-shard 且 matrix.shard 为 [1,2,3,4]', JSON.stringify(matrixShards) === '[1,2,3,4]', JSON.stringify(matrixShards));
 ok('identity-seam-shard 关闭 fail-fast（便于一次看全所有分片结果）', shardJob?.strategy?.['fail-fast'] === false);
 const shardRuns = (shardJob?.steps ?? []).map((s) => s.run ?? '').join('\n');
-ok('分片 1 跑 --shard 1/4（不带 --skip-baseline）、ci-suite identity 与 seat-sessions-smoke',
-  shardRuns.includes('--shard 1/4') && shardRuns.includes('node scripts/ci-suite.mjs identity') && shardRuns.includes('seat-sessions-smoke.mjs'));
+ok('分片 1 跑 --shard 1/4，不带 --skip-baseline', shardRuns.includes('--shard 1/4') && !/--shard 1\/4[^\n]*--skip-baseline/.test(shardRuns));
+const suitesJob = workflow.jobs['identity-suites'], suiteSteps = (suitesJob?.steps ?? []).filter((s) => s.run && !s.run.startsWith('pnpm install'));
+ok('identity-suites 跑 ci-suite identity 和三种席位烟测；整项和各步都不带条件，每次都跑，红了不放过',
+  suiteSteps.map((s) => s.run.trim()).join('\n') === 'node scripts/ci-suite.mjs identity\nnode scripts/seat-sessions-smoke.mjs && node scripts/seat-sessions-smoke.mjs --outbound-off && node scripts/seat-sessions-smoke.mjs --assistant-mark-off'
+    && [suitesJob, ...suiteSteps].every((x) => x.if === undefined && x['continue-on-error'] === undefined), JSON.stringify(suiteSteps));
 ok('分片 2..4 跑 --shard ${{ matrix.shard }}/4 --skip-baseline',
   shardRuns.includes('--shard ${{ matrix.shard }}/4 --skip-baseline'));
-ok('同名汇聚作业 identity-seam 保留且 needs identity-seam-shard、if: always()',
-  Array.isArray(gateJob?.needs) && gateJob.needs.includes('identity-seam-shard') && gateJob?.if === 'always()');
+ok('同名汇聚作业 identity-seam 保留，if: always()，等的是 identity-suites 和 identity-seam-shard 两项',
+  JSON.stringify([...(gateJob?.needs ?? [])].sort()) === '["identity-seam-shard","identity-suites"]' && gateJob?.if === 'always()');
+// 把两项的结果各种组合代进汇聚作业的那段脚本真跑一遍：只有两边都是 success 才放行
+const gateRun = (gateJob?.steps ?? []).map((s) => s.run ?? '').join('\n');
+const gate = (suites, shards) => spawnSync('bash', ['-e', '-c', gateRun.replaceAll('${{ needs.identity-suites.result }}', suites).replaceAll('${{ needs.identity-seam-shard.result }}', shards)], { encoding: 'utf8' }).status;
+const states = ['success', 'failure', 'cancelled', 'skipped'];
+const letThrough = states.flatMap((a) => states.filter((b) => gate(a, b) === 0).map((b) => `${a}+${b}`));
+ok('汇聚作业：两项都成功才过，任一项失败、取消、跳过都不过', JSON.stringify(letThrough) === '["success+success"]', JSON.stringify(letThrough));
 
 console.log(`identity-mutation-shard-test: ${pass} passed / ${fail} failed`);
 process.exit(fail ? 1 : 0);
