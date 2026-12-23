@@ -5,7 +5,7 @@
  *   1. 用基线的代码在临时目录起一个实例，经它自己的接口建凭据库，再用它自己的库模块灌一份有代表性的合成数据，停掉。
  *   2. 用本检出的代码指向同一个数据目录启动两次：
  *      · 能起来、启动自检全过；原有数据读得出来（总览、事件、凭据库）；
- *      · 表结构只加不改（不删表、不删列、不改列；基线的索引、触发器、视图都还在，定义逐字相同）；
+ *      · 表结构只加不改（不删表、不删列、不改列；基线的索引、触发器、视图都还在，定义逐字相同；有意撤掉的索引写死在 RETIRED_INDEXES）；
  *      · 原有的行内容没被改（每张表按基线的列给原有行算摘要；基线自己每次启动都会动的表先量出来、排除；
  *        唯一写死的例外：回填版本确实升了时，回填进度表 work_item_backfill 的 version、phase、cursor 跟着变，见 upgradeExpected）；
  *      · 幂等：第二次启动后表结构逐字节相同、各表行数相同；
@@ -131,9 +131,15 @@ const UPGRADE_REDEFINED = {
 const REINDENTED_BY_REBUILD = new Set(['team_events_no_update', 'team_events_no_delete', 'team_events_no_replace']);
 const unindent = (sql) => String(sql).replace(/\r?\n[ \t]*/g, '\n');
 const onlyReindented = (n, a, b) => REINDENTED_BY_REBUILD.has(n) && unindent(a) === unindent(b);
-/** 基线里的索引、触发器、视图哪些变了（没了，或者定义变了且不是上面写死的那一版、也不只是重建时换了缩进） */
+/**
+ * 有意撤掉的索引：没有一处查询用它，每次写入却要多写一遍。只有这一处，写死名字和当时的定义、与实现独立列出：
+ * 升级后必须真的没了；名单外的索引没了，照样算改了。
+ */
+const RETIRED_INDEXES = { idx_mcp_calls_session: 'index|mcp_calls|CREATE INDEX idx_mcp_calls_session ON mcp_calls (session_name, at)' };
+const retiredIndexGone = (n, a, b) => Object.hasOwn(RETIRED_INDEXES, n) && a === RETIRED_INDEXES[n] && b === undefined;
+/** 基线里的索引、触发器、视图哪些变了（没了且不是有意撤掉的索引，或者定义变了且不是上面写死的那一版、也不只是重建时换了缩进） */
 function objectsChanged(beforeNamed, afterNamed) {
-  return Object.keys(beforeNamed).filter((n) => afterNamed[n] !== beforeNamed[n] && !(Object.hasOwn(UPGRADE_REDEFINED, n) && afterNamed[n] === UPGRADE_REDEFINED[n]) && !onlyReindented(n, beforeNamed[n], afterNamed[n]));
+  return Object.keys(beforeNamed).filter((n) => afterNamed[n] !== beforeNamed[n] && !retiredIndexGone(n, beforeNamed[n], afterNamed[n]) && !(Object.hasOwn(UPGRADE_REDEFINED, n) && afterNamed[n] === UPGRADE_REDEFINED[n]) && !onlyReindented(n, beforeNamed[n], afterNamed[n]));
 }
 
 /**
@@ -226,6 +232,11 @@ if (argv.includes('--selftest')) {
     t('写死的那条没了：算改了', objectsChanged({ [name]: old }, {}), true);
     t('别的触发器换成同一段文字：算改了', objectsChanged({ other: old }, { other: next }), true);
     t('没写死的对象定义变了：算改了', objectsChanged({ idx: 'index|t|a' }, { idx: 'index|t|b' }), true);
+    const [gone, was] = Object.entries(RETIRED_INDEXES)[0];
+    t('有意撤掉的索引没了：放行', objectsChanged({ [gone]: was }, {}), false);
+    t('有意撤掉的索引换成别的定义：算改了', objectsChanged({ [gone]: was }, { [gone]: was + ' x' }), true);
+    t('同名、原来却不是那一版定义的没了：算改了', objectsChanged({ [gone]: was + ' x' }, {}), true);
+    t('名单外的索引没了：算改了', objectsChanged({ idx_other: was }, {}), true);
   }
   for (const name of ['team_events_no_update', 'team_events_no_delete', 'team_events_no_replace']) {
     const a = `trigger|team_events|CREATE TRIGGER ${name} X ON team_events\n  BEGIN SELECT RAISE(ABORT, 'team_events 只增不改'); END`;
@@ -672,7 +683,9 @@ try {
   check(Object.values(retiredOk).every(Boolean), `清退名单里的表（写死）：升级后没了的，最新一份存档逐行就是基线的行（${Object.keys(retiredOk).map((t) => `${t} ${digestBase2[t]?.length ?? 0} 行`).join('、') || '这次没有'}）`, JSON.stringify(retiredOk));
   const retiredObject = (n) => retiredGone.includes(String(before.named[n]).split('|')[1]) && !(n in after1.named);
   const objChanged = objectsChanged(before.named, after1.named).filter((n) => !retiredObject(n));
-  check(objChanged.length === 0, `基线的索引、触发器、视图都还在、定义逐字相同（${Object.keys(before.named).length} 个；写死要换的几条换成了写死的那一版）`, objChanged.map((n) => `${n}：${after1.named[n] ? '定义变了' : '没了'}`).join('；'));
+  check(objChanged.length === 0, `基线的索引、触发器、视图都还在、定义逐字相同（${Object.keys(before.named).length} 个；写死要换的几条换成了写死的那一版，写死要撤的索引不算）`, objChanged.map((n) => `${n}：${after1.named[n] ? '定义变了' : '没了'}`).join('；'));
+  const stillThere = Object.keys(RETIRED_INDEXES).filter((n) => n in after1.named);
+  check(stillThere.length === 0, `有意撤掉的索引升级后真的没了（${Object.keys(RETIRED_INDEXES).length} 条）`, stillThere.join('、'));
   const notRedefined = Object.keys(UPGRADE_REDEFINED).filter((n) => after1.named[n] !== UPGRADE_REDEFINED[n]);
   check(notRedefined.length === 0, `主库防覆盖那几条升级后是带行号比较的定义（${Object.keys(UPGRADE_REDEFINED).length} 条，#1381）`, notRedefined.join('、'));
   const keptOnly = (o) => Object.fromEntries(Object.entries(o).filter(([t]) => !retiredGone.includes(t)));
@@ -746,7 +759,7 @@ try {
   for (const s of servers) await stopServer(s);
 }
 // 每条检查都无条件执行；条数对不上，说明有一段没跑到（上面已经记过 ✗ 的「跑不下去」除外）
-const EXPECTED = 33;
+const EXPECTED = 34;
 const ran = pass + fail;
 if (ran !== EXPECTED) { fail++; console.log(`  ✗ 检查条数对不上：记了 ${ran} 条，应为 ${EXPECTED} 条`); }
 const line = `${pass} 通过 / ${fail} 失败`;

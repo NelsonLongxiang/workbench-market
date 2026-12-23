@@ -1582,7 +1582,6 @@
     "idx_market_sessions_principal ON market_sessions: CREATE INDEX idx_market_sessions_principal ON market_sessions (principal_id, expires_at)",
     "idx_mcp_access_requests_session ON mcp_access_requests: CREATE INDEX idx_mcp_access_requests_session ON mcp_access_requests (session_id, created_at)",
     "idx_mcp_access_requests_status ON mcp_access_requests: CREATE INDEX idx_mcp_access_requests_status ON mcp_access_requests (status, id)",
-    "idx_mcp_calls_session ON mcp_calls: CREATE INDEX idx_mcp_calls_session ON mcp_calls (session_name, at)",
     "idx_mcp_grant_audit_session ON mcp_grant_audit: CREATE INDEX idx_mcp_grant_audit_session ON mcp_grant_audit (session_id, id)",
     "idx_mcp_responsibility_principal ON mcp_responsibility_proposals: CREATE INDEX idx_mcp_responsibility_principal ON mcp_responsibility_proposals (principal_id, id)",
     "idx_mcp_responsibility_session ON mcp_responsibility_proposals: CREATE INDEX idx_mcp_responsibility_session ON mcp_responsibility_proposals (session_id, id)",
