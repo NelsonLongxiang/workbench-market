@@ -23,6 +23,8 @@ export interface BlockFrameProps {
   asOf?: number | null;
   staleAfterMs?: number;
   loading?: boolean;
+  /** 还没画出来的块先占多高（像素），画出来以后不给（draw-steps.ts 的 heightOf） */
+  minHeight?: number;
   error?: BlockError | null;
   /** 出错时说什么；不给用缺省的说法（blocks-view.ts 的 errorText） */
   errorMessage?: (e: BlockError) => string;
@@ -33,7 +35,7 @@ export interface BlockFrameProps {
   frame?: 'card' | 'none';
 }
 
-export function BlockFrame({ title, span = 6, extra, asOf, staleAfterMs, loading, error, errorMessage, empty, data, frame = 'card', kind, skipEmpty, smallTitle, onClick, label, children }: BlockFrameProps & {
+export function BlockFrame({ title, span = 6, extra, asOf, staleAfterMs, loading, minHeight, error, errorMessage, empty, data, frame = 'card', kind, skipEmpty, smallTitle, onClick, label, children }: BlockFrameProps & {
   /** skipEmpty：这个块没有「空」这一说（筛选栏、表单）。smallTitle：标题画成数字上面那行小标签（统计卡、进度），四种状态下都在 */
   kind: string; skipEmpty?: boolean; smallTitle?: boolean; onClick?: () => void; label?: string; children?: ReactNode;
 }) {
@@ -49,7 +51,7 @@ export function BlockFrame({ title, span = 6, extra, asOf, staleAfterMs, loading
   return (
     <section
       className={`${frame === 'none' ? 'wm-bb-bare' : 'wm-dash-card'} wm-bb wm-bb-${kind} wm-span-${span}${onClick ? ' wm-dash-clickable' : ''}`}
-      data-span={span} data-bb={kind} data-bb-state={state} data-bb-frame={frame}
+      data-span={span} data-bb={kind} data-bb-state={state} data-bb-frame={frame} style={minHeight ? { minHeight } : undefined}
       {...(reportOnly ? { 'data-report-only': 'true' } : {})}
       {...(anchor ? { id: anchor, 'data-anchor': anchor } : {})}
       {...(onClick ? { role: 'button', tabIndex: 0, 'aria-label': label, onClick, onKeyDown: onKey } : {})}
@@ -66,12 +68,13 @@ export function BlockFrame({ title, span = 6, extra, asOf, staleAfterMs, loading
       ) : null}
       <div className="wm-dash-card-body wm-bb-body">
         {smallTitle && title ? <span className="wm-stat-label">{title}</span> : null}
-        {state === 'loading' ? <Skeleton active paragraph={{ rows: 2 }} title={false} />
+        {state === 'loading' ? <Skeleton active={!minHeight} paragraph={{ rows: 2 }} title={false} />
           : state === 'error' ? <Alert type="warning" showIcon message={(errorMessage ?? errorText)(error as BlockError)} />
             : state === 'empty' ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={empty ?? '没有符合条件的数据'} />
               : children}
         {state === 'ready' && data?.truncated ? <div className="wm-bb-truncated">数据不止这些，这里只显示了前 {data.rows.length} 行。把筛选范围缩小一点能看全。</div> : null}
       </div>
+      {state === 'loading' && minHeight ? <p className="wm-bb-wait">这一块还在加载，稍等一下</p> : null}
     </section>
   );
 }

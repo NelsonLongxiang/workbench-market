@@ -276,5 +276,42 @@ console.log('图片列（docs/image-step1.md 用例 9）');
   ok('台页面和驾驶舱面板都给了图片的台', /imageBench=\{cardId\}/.test(page) && /imageBench=\{refItem\.bench\}/.test(panel));
 }
 
+console.log('大视图分几步画、刷新只重画变了的（draw-steps.ts）');
+{
+  const d = await import('../web/src/bench-blocks/draw-steps.ts');
+  const table = (rows, cols, page_size) => ({ type: 'table', ...(page_size ? { page_size } : {}), data: { columns: Array.from({ length: cols }, (_, i) => col('c' + i, 'text')), rows: Array.from({ length: rows }, (_, r) => ({ c0: r })) } });
+  ok('一块的分量：表格按这一页的行数 ×（列数＋操作列）算，不按总行数；没写每页几行照缺省 10 行', d.cellsOf(table(5000, 6, 200)) === 1 + 200 * 7 && d.cellsOf(table(5000, 6)) === 1 + 10 * 7 && d.cellsOf(table(3, 6, 200)) === 1 + 3 * 7, [d.cellsOf(table(5000, 6, 200)), d.cellsOf(table(5000, 6))]);
+  ok('……写了 columns 就按要显示的列数；没数据、出错的块算 1 格；图算重的，统计卡、筛选栏算轻的', d.cellsOf({ ...table(100, 9, 100), columns: ['c0', 'c1'] }) === 1 + 100 * 3 && d.cellsOf({ type: 'table', error: { code: 'limit' } }) === 1 && d.cellsOf({ type: 'bar' }) > 100 && d.cellsOf({ type: 'stat' }) === 1 && d.cellsOf({ type: 'filter-bar' }) === 1);
+  // 照页面上的走法：第一步 drawTo，之后每步 nextTo，走到头为止
+  const walk = (cells) => { const at = [d.drawTo(cells)]; while (at[at.length - 1] < cells.length && at.length < 500) at.push(d.nextTo(cells, at[at.length - 1])); return at; };
+  const small = [1, 1, 71, 300, 141];
+  ok('小视图一步画完，和不分步时一样', JSON.stringify(walk(small)) === JSON.stringify([5]), walk(small));
+  const big = [1, 1, ...Array.from({ length: 30 }, () => 1401)], steps = walk(big);
+  ok('大视图：首屏的轻块第一步就出来，三十张大表一张一步，最后全画到', steps[0] === 2 && steps[1] === 3 && steps[steps.length - 1] === big.length && steps.length === 31 && steps.every((x, i) => i === 0 || x > steps[i - 1]), steps);
+  ok('……没有一步画的超过一步的量，除非那一步只有一张表', steps.every((to, i) => { const part = big.slice(i ? steps[i - 1] : 0, to); return part.length <= 1 || part.reduce((a, b) => a + b, 0) <= d.STEP_CELLS; }));
+  ok('头一张表就很大：第一步先不画它（先出占位），下一步画', walk([5000, 1])[0] === 0 && walk([5000, 1]).at(-1) === 2);
+  ok('没有块：不用走', d.drawTo([]) === 0);
+  ok('占位的高度跟画出来的差不多：行数、有没有翻页都算上；空表、统计卡不占高', d.heightOf(table(200, 6, 200)) === 105 + 200 * 47 && d.heightOf(table(201, 6, 200)) === 105 + 200 * 47 + 59 && d.heightOf(table(10, 3), true) === 105 + 10 * 33 && d.heightOf(table(0, 3)) === undefined && d.heightOf({ type: 'stat' }) === undefined && d.heightOf({ type: 'line' }) === 300);
+
+  const res = (rev, q = 1) => ({ title: 'x', version: 3, cursor: rev, params: { site: '北区' }, blocks: [
+    { type: 'stat', value: 'n', data: { columns: [col('n', 'integer')], rows: [{ n: 7 }], truncated: false } },
+    { type: 'table', table_context: { revision: rev }, value_labels: { s: { a: { text: '甲' } } }, data: { columns: [col('s', 'text')], rows: [{ s: 'a', q: 1 }, { s: 'b', q }], truncated: false } },
+  ] });
+  const a = res('r1'), b = d.keepSame(a, res('r2')), c2 = d.keepSame(a, res('r3', 2));
+  ok('别人写了别的数据集：只有修订变了，数据、说法、没带修订的块都沿用上一次的对象，修订用新的', b !== a && b.cursor === 'r2' && b.blocks[0] === a.blocks[0] && b.blocks[1] !== a.blocks[1] && b.blocks[1].data === a.blocks[1].data && b.blocks[1].value_labels === a.blocks[1].value_labels && b.blocks[1].table_context.revision === 'r2' && b.params === a.params);
+  ok('改了一行：那张表换成新数据，没改的那一行和别的块还是原来的对象', c2.blocks[1].data !== a.blocks[1].data && c2.blocks[1].data.rows[1].q === 2 && c2.blocks[1].data.rows[0] === a.blocks[1].data.rows[0] && c2.blocks[0] === a.blocks[0]);
+  ok('比完的内容和新取回来的逐字一样（只换对象，不改值），也不改动两份原件', JSON.stringify(c2) === JSON.stringify(res('r3', 2)) && JSON.stringify(b) === JSON.stringify(res('r2')) && JSON.stringify(a) === JSON.stringify(res('r1')));
+  ok('一模一样就是同一个对象；第一次（没有上一次）原样给', d.keepSame(a, res('r1')) === a && d.keepSame(null, a) === a);
+  ok('多一行、少一行、多一列、少一列、类型换了、空值换了，都算变了', [[[1, 2], [1, 2, 3]], [[1, 2, 3], [1, 2]], [{ x: 1 }, { x: 1, y: 2 }], [{ x: 1, y: 2 }, { x: 1 }], [{ x: 1 }, { x: '1' }], [{ x: null }, { x: 0 }], [{ x: undefined }, { y: undefined }], [[1], { 0: 1 }], [{ x: [] }, { x: {} }]]
+    .every(([p, n]) => { const k = d.keepSame(p, n); return k !== p && JSON.stringify(k) === JSON.stringify(n) && Object.keys(k).join() === Object.keys(n).join(); }));
+
+  // 组件的接线（React，这里不渲染）：会让整页几千行重画的写法不许回来。真实页面上的表现由 bench-page-browser 核
+  const { readFileSync } = await import('node:fs');
+  const src = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+  const reg = src('../web/src/bench-blocks/jr/registry.tsx'), grid = src('../web/src/bench-blocks/Table.tsx'), nat = src('../web/src/bench-blocks/NativeTable.tsx');
+  ok('块和表格本体都是 memo；每行的操作是一个固定的函数，不在画表时现造', /const BlockBody = memo\(/.test(reg) && /const TableGrid = memo\(/.test(grid) && /^const rowDetail = /m.test(nat) && /rowActions=\{rowDetail\}/.test(nat));
+  ok('有相对时间列的表自己按分钟更新（不重画以后，「3 分钟前」不能停在打开那一刻）', /useTick\(60_000, defs\.some\(\(c\) => cellKind\(c\) === 'time'\)\)/.test(grid));
+}
+
 console.log(`\nbench-blocks-ui-unit: ${pass} passed / ${fail} failed`);
 process.exit(fail ? 1 : 0);

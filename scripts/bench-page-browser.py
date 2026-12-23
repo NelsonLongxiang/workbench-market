@@ -5,8 +5,10 @@
       「巡检明细」那份的三张卡没写宽度：平分一整行，最右一张的右边缘和下面整行的表格对齐（统筹 11-13）；
   三、交表单：请求带视图、第几块、版本、填的值；交上去之后整页重新取数；版本变了、不让交，各说一句；
   四、取数没成：看不到、数据视图没开、只有一份视图（不出页签）；
+  大视图：首屏先出来、其余一步步补，占位不让链接和目录跳走；数据没变不重画，按钮用最新的修订；打印前补齐；
   五、入口：没有台的卡片照原来嵌页面、不存在的卡片照原来说不存在（都走实例里真的入口）；入口 403、读不到（再试一次）。"""
 import json, os, re, sys
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 cfg = json.load(open(sys.argv[1]))
@@ -54,7 +56,22 @@ FORMAT_CONTEXT = {'view': 'vk-board', 'version': 5, 'block': 1, 'revision': 'a' 
 
 LABELS_COLUMNS = [{'name': 'band', 'type': 'text', 'label': '金额分段'}, {'name': 'n', 'type': 'integer', 'label': '单数'}, {'name': 'avg', 'type': 'decimal', 'label': '平均金额', 'format': {'decimals': 1}}]
 LABELS_ROWS = [{'band': 'lt10', 'n': 3, 'avg': 4.25}, {'band': 'ge10', 'n': 2, 'avg': 15}, {'band': 'odd', 'n': 1, 'avg': 7}]
+# 大视图：十四张表、每张 120 行，一口气画完会把浏览器卡住。big 里记着修订（别人写了这个台就变）、改过的那一格
+BIG_TABLES, BIG_ROWS = 14, 120
+BIG_COLS = [{'name': 'id', 'type': 'integer', 'label': '编号'}, {'name': 'sku', 'type': 'text', 'label': '货号'}, {'name': 'n', 'type': 'decimal', 'label': '数量', 'format': {'decimals': 1}},
+            {'name': 'm', 'type': 'decimal', 'label': '金额', 'format': {'decimals': 2}}, {'name': 'k', 'type': 'decimal', 'label': '件重', 'format': {'decimals': 3}}]
+big = {'rev': 'a', 'cell': None}
+def big_context(i): return {'view': 'vk-board', 'version': 5, 'block': i, 'revision': big['rev'] * 64, 'params': {}}
+def big_result(view, params):
+    rows = lambda i: [{'id': r, 'sku': big['cell'] if big['cell'] and i == 3 and r == 0 else f'SYN-{i}-{r}', 'n': r * 1.5, 'm': r * 12.25, 'k': r / 8} for r in range(BIG_ROWS)]
+    blocks = [{'type': 'stat', 'title': '合成总数', 'value': 'v', 'data': {'columns': [{'name': 'v', 'type': 'integer'}], 'rows': [{'v': BIG_TABLES * BIG_ROWS}]}}]
+    blocks += [{'type': 'table', 'title': f'合成大表 {i}', 'span': 12, 'page_size': 200, 'data': {'columns': BIG_COLS, 'rows': rows(i)}, 'table_context': big_context(i)} for i in range(1, BIG_TABLES + 1)]
+    return {**ENTRY, 'view': {'key': view, 'title': '巡检看板'}, 'params': params, 'blocks': blocks, 'cursor': 'cursor-' + big['rev']}
+
 def view_result(view, params):
+    if mode.get('big'): return big_result(view, params)
+    if mode.get('synced'):
+        return {**ENTRY, 'view': {'key': view, 'title': '巡检看板'}, 'params': params, 'blocks': [{'type': 'table', 'title': '合成同步记录', 'data': {'columns': [{'name': 's', 'type': 'text', 'label': '来源'}, {'name': 'at', 'type': 'datetime', 'label': '同步时间'}], 'rows': [{'s': '合成来源', 'at': mode['synced']}]}}]}
     # #1118 1b：柱状图横轴、下拉按 value_labels 显示说法；查询列覆盖的小数位（列的 format.decimals）照写
     if mode.get('labels'):
         data = {'columns': LABELS_COLUMNS, 'rows': LABELS_ROWS}
@@ -128,6 +145,10 @@ def on_bv(route):
         if mode['render'] == '403': return fake(route, {'error': 'bench_views_forbidden'}, 403)
         if mode['render'] == 'off': return fake(route, {'error': 'bench_views_off'}, 404)
         return fake(route, view_result(q.get('view') or 'vk-board', params))
+    if rest == 'changes' and mode.get('big'): return fake(route, {'cursor': 'cursor-' + big['rev']})
+    if rest == 'table/row' and mode.get('big'):
+        body = json.loads(route.request.post_data or '{}'); log.setdefault('row', []).append(body)
+        return fake(route, {'error': 'conflict'}, 409)
     if rest == 'table/row' and mode.get('format'):
         return fake(route, {**FORMAT_CONTEXT, 'dataset_title': '合成明细', 'dataset_description': mode.get('dataset_description', ''), 'filter_labels': {},
                             'row': FORMAT_ROW, 'columns': FORMAT_COLUMNS, 'source_status': 'original-row',
@@ -655,6 +676,9 @@ with sync_playwright() as p:
     if ps.locator('[data-testid=back-to-top]').count(): ps.locator('[data-testid=back-to-top]').click()
     try: ps.wait_for_function("() => document.querySelector('.wm-bp-body').scrollTop === 0", timeout=5000)
     except Exception: pass
+    ps.set_viewport_size({'width': 390, 'height': 844}); ps.wait_for_timeout(200)
+    nar = ps.evaluate("() => { const t = document.querySelector('[data-bb=table]').getBoundingClientRect(), n = document.querySelector('[data-testid=page-toc]'); return [Math.round(t.width), n ? getComputedStyle(n).display : 'none', document.documentElement.scrollWidth - innerWidth]; }")
+    check('390 宽：目录收起，表格占满整行，不横向溢出', nar[0] >= 330 and nar[1] == 'none' and nar[2] <= 0, nar); ps.set_viewport_size({'width': 1440, 'height': 420}); ps.wait_for_timeout(100)
     check('点「回到顶部」：回到页首，按钮收起', ps.evaluate("() => document.querySelector('.wm-bp-body').scrollTop") == 0 and ps.locator('[data-testid=back-to-top]').count() == 0)
     ps.close()
     mode['entry'] = 'many'
@@ -748,6 +772,69 @@ with sync_playwright() as p:
     until(pg, lambda: len(log['render']) > n_lbl)
     check('选「首单」：地址和取数参数都是原值 p0，选择框显示说法', q_of(pg).get('p.stage') == 'p0' and log['render'][-1][1] == {'stage': 'p0'} and '首单' in pg.locator('[data-filter=stage]').inner_text(), (pg.url, log['render'][-1:], pg.locator('[data-filter=stage]').inner_text()))
     mode['labels'] = False
+
+    print('大视图：先出首屏、其余一步步补；没变的不重画')
+    mode['big'] = True
+    ALL = BIG_TABLES * BIG_ROWS
+    # 每一帧记一次：画出来几行、是不是还没画完、几张表、整页多高、几块写着还在加载；数每个格子写数字的次数（重画一格就写一次）；每 5 秒一问的变更改成 0.3 秒，每分钟一次的重画改成 0.2 秒
+    WATCH = """(() => {
+      window.__frames = []; window.__fmt = 0; window.__printed = null;
+      const rows = () => document.querySelectorAll('[data-bb=table] tr.ant-table-row').length;
+      const nf = Intl.NumberFormat.prototype, get = Object.getOwnPropertyDescriptor(nf, 'format').get;
+      Object.defineProperty(nf, 'format', { configurable: true, get() { window.__fmt++; return get.call(this); } });
+      const st = window.setTimeout, si = window.setInterval;
+      window.setTimeout = (f, ms, ...a) => st(f, ms === 5000 ? 300 : ms, ...a); window.setInterval = (f, ms, ...a) => si(f, ms === 60000 ? 200 : ms, ...a);
+      const look = () => { const g = document.querySelector('.wm-dash-grid'); if (g) { const n = rows(), busy = g.getAttribute('aria-busy') === 'true', f = window.__frames, l = f[f.length - 1];
+        if (!l || l[0] !== n || l[1] !== busy) f.push([n, busy, document.querySelectorAll('[data-bb=table]').length, document.querySelector('.wm-bp-body').scrollHeight, document.querySelectorAll('.wm-bb-wait').length]);
+        if (window.__printing && busy && n && window.__printed === null) { window.dispatchEvent(new Event('beforeprint')); window.__printed = [n, rows()]; } }
+        requestAnimationFrame(look); }; requestAnimationFrame(look); })()"""
+    def open_big(hash_='', extra=''):
+        t = ctx.new_page(); t.set_default_timeout(30000); t.route('**/api/bench-views/**', on_bv); t.add_init_script(WATCH + extra); t.goto(f'{M}/use/{CARD}{hash_}')
+        try: t.wait_for_function(f"() => document.querySelectorAll('[data-bb=table] tr.ant-table-row').length === {ALL} && !document.querySelector('.wm-dash-grid').getAttribute('aria-busy')")
+        except PWTimeout: pass  # 没画完由下面的检查报
+        return t
+    t = open_big('#b9')
+    frames = t.evaluate('window.__frames'); steps = sorted(set(f[0] for f in frames if f[1]))
+    check('首屏先出来：第一张表画好时整页还标着没画完，行数一步步加上去，最后一行不少', len([n for n in steps if n]) >= 3 and frames[-1][0] == ALL and frames[-1][1] is False, (steps, frames[-1]))
+    tall = [f[3] for f in frames]
+    check('没画的表先占着位置：从头到尾都是这么多块，整页的高度前后差不到 3%（滚动条、目录和带锚点的链接不跳）', all(f[2] == BIG_TABLES for f in frames) and max(tall) - min(tall) < tall[-1] * 0.03, (frames[:2], frames[-1]))
+    check('没画的每一块都写着还在加载，画好就去掉', all(f[4] == BIG_TABLES - f[0] // BIG_ROWS for f in frames) and frames[-1][4] == 0, (frames[:2], frames[-1]))
+    at = t.evaluate("() => { const m = document.querySelector('.wm-bp-body').getBoundingClientRect(), r = document.getElementById('b9').getBoundingClientRect(); return Math.round(r.top - m.top); }")
+    check('打开带 #b9 的链接：前面的表陆续画出来以后，第 9 张表仍停在顶上', -2 <= at <= 40, at)
+    one = BIG_ROWS * 3  # 一张表有三列数字
+    quiet = lambda: (t.wait_for_timeout(500), t.evaluate('window.__fmt'))[1]
+    n0 = quiet(); r0 = len(log['render']); t.locator('[data-testid=bench-page-refresh]').click(); until(t, lambda: len(log['render']) > r0); n1 = quiet()
+    check('点刷新、数据没变：一格也不重画', n0 >= one * BIG_TABLES and n1 == n0, (n0, n1))
+    big['rev'] = 'b'; r0 = len(log['render']); until(t, lambda: len(log['render']) > r0); n2 = quiet()
+    check('别人写了这个台里别的数据：页面自己取了新的，一格也不重画', len(log['render']) > r0 and n2 == n1, (n1, n2))
+    t.locator('#b9 button', has_text='原行／来源详情').nth(5).click(); until(t, lambda: bool(log.get('row')))
+    got = (log.get('row') or [{}])[-1]
+    check('……这时点「原行／来源详情」：带的是新修订、点的那一行', got.get('target') == big_context(9) and got.get('index') == 5 and got.get('row', {}).get('sku') == 'SYN-9-5', got)
+    t.keyboard.press('Escape')
+    big.update(rev='c', cell='改过的货号'); t.wait_for_function("() => document.getElementById('b3').innerText.includes('改过的货号')"); n3 = quiet()
+    check('别人改了一张表的一格：新值出来了，只重画那一张表', 0 < n3 - n2 <= one * 2, (n2, n3))
+    mode['render'] = 'hold'; held.clear(); t.locator('[data-testid=bench-page-refresh]').click(); until(t, lambda: len(held) > 0)
+    offs = lambda: t.evaluate("() => { const b = [...document.querySelectorAll('[data-bb=table] tr.ant-table-row button')]; return [b.length, b.filter((x) => x.disabled).length, [...document.querySelectorAll('[data-bb=table] header button')].filter((x) => x.textContent.includes('导出') && x.disabled).length]; }")
+    try: t.wait_for_function("() => document.querySelector('[data-bb=table] tr.ant-table-row button').disabled", timeout=5000)
+    except PWTimeout: pass
+    was = offs(); mode['render'] = 'ok'
+    for route, v, ps_ in held: fake(route, big_result(v, ps_))
+    held.clear()
+    try: t.wait_for_function("() => !document.querySelector('[data-bb=table] tr.ant-table-row button').disabled", timeout=5000)
+    except PWTimeout: pass
+    now = offs(); check('取数还在路上：每一行的按钮和「导出」都不能点；取回来以后都能点', was == [ALL, ALL, BIG_TABLES] and now == [ALL, 0, 0], (was, now))
+    t.close()
+    t = open_big('', ';window.__printing = true'); pr = t.evaluate('window.__printed')
+    check('还没画完就打印：打印之前一次补齐，不缺表', bool(pr) and 0 < pr[0] < ALL and pr[1] == ALL, pr); t.close()
+    mode['big'] = False
+    # 不重画以后，「1 小时前」要自己往前走：页面开着不动、数据没变，过两个小时该说 3 小时前
+    mode['synced'] = (datetime.now(timezone.utc) - timedelta(minutes=70)).strftime('%Y-%m-%d %H:%M:%S')
+    t = ctx.new_page(); t.set_default_timeout(10000); t.route('**/api/bench-views/**', on_bv); t.clock.install(); t.goto(f'{M}/use/{CARD}')
+    cell = t.locator('[data-bb=table] tr.ant-table-row'); cell.wait_for(); a = cell.inner_text(); r0 = len(log['render']); t.clock.fast_forward(2 * 3600 * 1000)
+    try: t.wait_for_function("() => document.querySelector('[data-bb=table] tr.ant-table-row').innerText.includes('3 小时前')", timeout=5000)
+    except PWTimeout: pass
+    check('页面开着不动过了两小时：表里的「1 小时前」变成「3 小时前」，没有重新取数', '1 小时前' in a and '3 小时前' in cell.inner_text() and len(log['render']) == r0, (a, cell.inner_text(), len(log['render']) - r0)); t.close()
+    mode.pop('synced', None)
 
     print('五、入口')
     mode['entry'] = '403'; pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('.wm-use-frame')

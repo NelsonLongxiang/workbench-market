@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Descriptions, Drawer, Segmented, Table } from 'antd';
 import { DESIGN_TOKENS as T } from '../design-tokens';
 import { BlockFrame, type BlockFrameProps } from './Frame';
+import { useTick } from './use-tick';
 import { FLASH_MS, diagnosticText, partialText } from './DagBlock';
 import { applyGanttOption, buildGraph, changedNodes, ganttChartOption, ganttLayout, graphHighlight, graphTableRows, type GanttChart, type GanttChartOption, type GanttTokens, type GraphModel, type GraphSpec } from './task-graph';
 
@@ -52,7 +53,8 @@ export function GanttBlock({ spec, graphMeta, ...frame }: GanttBlockProps) {
   const rows = useMemo(() => (frame.data?.rows ?? []) as Record<string, unknown>[], [frame.data]);
   const model = useMemo(() => buildGraph(rows, { ...spec, kind: 'gantt' }, { filtered: !!graphMeta?.filtered, truncated: !!frame.data?.truncated }), [rows, spec, graphMeta, frame.data]);
   // 「今天」随每次取数更新（实时刷新时也跟着走）
-  const now = useMemo(() => Date.now(), [model]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tick = useTick(600_000);
+  const now = useMemo(() => Date.now(), [model, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const lay = useMemo(() => ganttLayout(model, spec, now), [model, spec, now]);
   const [mode, setMode] = useState<'graph' | 'table'>('graph');
   const [open, setOpen] = useState<string | null>(null);

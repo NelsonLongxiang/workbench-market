@@ -1,5 +1,5 @@
 /** Page-owned table actions; the shared renderer still owns columns, pagination and cell formatting. */
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Collapse, Descriptions, Drawer, Spin, Tooltip, Typography } from 'antd';
 import { DownloadOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import { TableBlock, type TableBlockProps } from './Table';
@@ -8,6 +8,16 @@ import { exportBenchTable, readBenchTableRow, updateBenchTableCell, type BenchTa
 import { datasetDescriptionOf, tableReadError, type TableContext } from '../bench-table-view';
 import { cellEditable, cellKey as cellKeyOf, cellSaveFailure, editableColumn, editableNames, tableEditable, tableGoesReadOnly } from '../bench-cell-edit';
 import { cellKind, cellText, type BlockColumn } from './blocks-view';
+
+type Row = Record<string, unknown>;
+/** 每行一个「原行／来源详情」。能不能点、点了做什么从这里拿：取数期间只有这些按钮跟着变，表格本体不重画。
+ *  用普通按钮：一页几百上千个，组件库的按钮每个都要现算样式 */
+const RowDetail = createContext<{ disabled: boolean; show: (row: Row) => void }>({ disabled: true, show: () => {} });
+function RowDetailButton({ row }: { row: Row }) {
+  const { disabled, show } = useContext(RowDetail);
+  return <button type="button" className="wm-bb-row-detail" disabled={disabled} onClick={() => show(row)}>原行／来源详情</button>;
+}
+const rowDetail = (row: Row) => <RowDetailButton row={row} />;
 
 type NativeTableProps = TableBlockProps & { bench: string; context: TableContext; disabled?: boolean; editable?: unknown; can_submit?: unknown };
 
@@ -73,7 +83,7 @@ export function NativeTable({ bench, context, disabled, editable, can_submit, ..
     setEditNotice(message);
     return { state: 'failed' as const, message };
   };
-  const show = async (row: Record<string, unknown>) => {
+  const show = async (row: Row) => {
     if (disabled) return;
     const index = props.data?.rows.indexOf(row) ?? -1; if (index < 0) return;
     const mine = ++seq.current; setOpen(true); setReading(true); setError(''); setDetail(null);
@@ -83,11 +93,14 @@ export function NativeTable({ bench, context, disabled, editable, can_submit, ..
     if (r.status === 200 && r.body?.row && r.body.revision === context.revision && r.body.version === context.version) setDetail(r.body);
     else setError(tableReadError(r.status, r.body));
   };
+  const showRef = useRef(show);
+  useEffect(() => { showRef.current = show; });
+  const detailAction = useMemo(() => ({ disabled: disabled === true, show: (row: Row) => void showRef.current(row) }), [disabled]);
   const fields = (row: Record<string, unknown>, columns: {name:string;label?:string}[]) => columns.map((c, i) => ({ key: c.name, label: c.label || `第 ${i + 1} 列`, children: <span className="wm-prewrap wm-wrap-any">{row[c.name] === null || row[c.name] === undefined ? '未提供' : String(row[c.name])}</span> }));
-  return <>
+  return <RowDetail.Provider value={detailAction}>
     <TableBlock {...props}
       extra={<Button size="small" icon={<DownloadOutlined />} disabled={disabled || !!props.error || !props.data} loading={busy} onClick={() => void download()}>导出全部匹配结果</Button>}
-      rowActions={row => <Button type="link" size="small" disabled={disabled} onClick={() => void show(row)}>原行／来源详情</Button>}
+      rowActions={rowDetail}
       // 声明了可编辑列的表头才带铅笔提示；整表只读（没有 can_submit）时不带
       editableHead={mayEdit ? (c) => editableCols.includes(c.name) : undefined}
       renderCell={mayEdit ? (v, row, c) => {
@@ -112,5 +125,5 @@ export function NativeTable({ bench, context, disabled, editable, can_submit, ..
         <Typography.Paragraph type="secondary">本次未取得原证文件：这里只展示当前原行及已保存的定位／公式，不是原证已核实。缺少原证请向原来源提供方索取；无权时不会代开权限，也不从文字定位猜测文件地址。</Typography.Paragraph>
       </> : null}
     </Drawer>
-  </>;
+  </RowDetail.Provider>;
 }

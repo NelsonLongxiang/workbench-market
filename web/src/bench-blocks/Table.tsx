@@ -2,7 +2,7 @@
  * 表格：列按数据的列定义来，格子按列的画法画——数字右对齐、时间显示相对时间、人和席位照 people.ts 的规则、状态用标签。
  * 状态列排最左（列表的规矩）；整行可以点（onRowClick）。
  */
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { Table, Tag } from 'antd';
 import { EditOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
@@ -10,6 +10,7 @@ import RelTime from '../components/RelTime';
 import { seatLabel, who } from '../people';
 import { BlockFrame, type BlockFrameProps } from './Frame';
 import { BenchImage } from './BenchImage';
+import { useTick } from './use-tick';
 import { cellKind, cellText, mainColumns, nowrapWidth, tableHead, type BlockColumn } from './blocks-view';
 
 type Row = Record<string, unknown>;
@@ -33,13 +34,24 @@ export interface TableBlockProps extends BlockFrameProps {
 
 const TONE: Record<string, string> = { success: 'success', warning: 'warning', danger: 'error', default: 'default' };
 
-export function TableBlock({ columns, pageSize = 10, onRowClick, rowActions, statusText, renderCell, editableHead, dense, span = 12, ...frame }: TableBlockProps) {
-  const defs = frame.data?.columns ?? [];
+export function TableBlock({ columns, pageSize, onRowClick, rowActions, statusText, renderCell, editableHead, dense, span = 12, ...frame }: TableBlockProps) {
+  return (
+    <BlockFrame {...frame} span={span} kind="table">
+      <TableGrid data={frame.data} columns={columns} pageSize={pageSize} onRowClick={onRowClick} rowActions={rowActions} statusText={statusText} renderCell={renderCell} editableHead={editableHead} dense={dense} />
+    </BlockFrame>
+  );
+}
+
+type GridProps = Pick<TableBlockProps, 'data' | 'columns' | 'pageSize' | 'onRowClick' | 'rowActions' | 'statusText' | 'renderCell' | 'editableHead' | 'dense'>;
+/** 表格本体。参数都没换就不重画：几千格重画一遍要几百毫秒，标题栏上的按钮、提示变了不该带着它 */
+const TableGrid = memo(function TableGrid({ data, columns, pageSize = 10, onRowClick, rowActions, statusText, renderCell, editableHead, dense }: GridProps) {
+  const defs = data?.columns ?? [];
+  useTick(60_000, defs.some((c) => cellKind(c) === 'time'));
   // #1095 只在行详情里显示的列不进主表
   const picked = mainColumns(columns ? columns.map((n) => defs.find((c) => c.name === n)).filter((c): c is BlockColumn => !!c) : defs);
   // 状态列排最左
   const ordered = [...picked.filter((c) => cellKind(c) === 'status'), ...picked.filter((c) => cellKind(c) !== 'status')];
-  const rows = frame.data?.rows ?? [];
+  const rows = data?.rows ?? [];
   let fixedSum = 0, flexCount = 0;
   const cols: ColumnsType<Row> = ordered.map((c, i) => {
     const kind = cellKind(c);
@@ -79,12 +91,10 @@ export function TableBlock({ columns, pageSize = 10, onRowClick, rowActions, sta
   // 行没有天然的键：按它在这一页数据里的位置来
   const keyOf = new Map(rows.map((r, i) => [r, String(i)]));
   return (
-    <BlockFrame {...frame} span={span} kind="table">
-      <Table<Row>
-        size={dense ? 'small' : 'middle'} className={dense ? 'wm-bb-dense' : undefined} scroll={rowActions ? { x: 'max-content' } : fixedSum ? { x: fixedSum + flexCount * 160 } : undefined} columns={cols} dataSource={rows} rowKey={(r) => keyOf.get(r) ?? ''}
-        pagination={rows.length > pageSize ? { pageSize, size: 'small', showSizeChanger: false, hideOnSinglePage: true } : false}
-        onRow={onRowClick ? (row) => ({ onClick: () => onRowClick(row), className: 'wm-bb-row-click' }) : undefined}
-      />
-    </BlockFrame>
+    <Table<Row>
+      size={dense ? 'small' : 'middle'} className={dense ? 'wm-bb-dense' : undefined} scroll={rowActions ? { x: 'max-content' } : fixedSum ? { x: fixedSum + flexCount * 160 } : undefined} columns={cols} dataSource={rows} rowKey={(r) => keyOf.get(r) ?? ''}
+      pagination={rows.length > pageSize ? { pageSize, size: 'small', showSizeChanger: false, hideOnSinglePage: true } : false}
+      onRow={onRowClick ? (row) => ({ onClick: () => onRowClick(row), className: 'wm-bb-row-click' }) : undefined}
+    />
   );
-}
+});
