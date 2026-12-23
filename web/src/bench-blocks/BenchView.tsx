@@ -1,13 +1,16 @@
 /**
  * 把一次视图取数的结果（台库 renderView 的应答）排成一页：照视图描述里的次序，一个组件一个块，放进 12 列栅格。
  * 筛选栏变了就把新的值交给调用方去重新取数；表单提交交给调用方。这里不取数、不判权限。
+ * 大视图分几步画、刷新时只重画变了的块（draw-steps.ts）：一口气画几千行会把浏览器卡住好几秒。
  */
-import { useMemo } from 'react';
+import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { JSONUIProvider, Renderer } from '@json-render/react';
 import { viewResultToSpec } from './jr/to-spec';
 import { benchRegistry, BenchBlockContext } from './jr/registry';
 import { ImageSourceContext } from './BenchImage';
 import { layoutSpans, type BlockData, type BlockError } from './blocks-view';
+import { cellsOf, drawTo, keepSame, nextTo } from './draw-steps';
 
 type Block = { type: string; title?: string; span?: number; data?: BlockData; error?: BlockError; [k: string]: unknown };
 /** cursor：变更游标（实时刷新用，见 web/src/bench-change-poll.ts） */
@@ -40,17 +43,47 @@ export interface BenchViewProps {
 }
 
 export { FORM_DENIED } from './jr/render-block';
+const NO_BLOCKS: Block[] = [];
 export function BenchView(props: BenchViewProps) {
-  const { result, imageBench, hideFilters, showReportOnly = false } = props;
-  const imageSource = imageBench && result ? { bench: imageBench, view: result.view.key, version: result.version, params: result.params } : null;
-  const blocks = result?.blocks ?? [];
-  const shown = blocks.map((b, i) => ({ b, i })).filter(({ b }) => !(b.type === 'filter-bar' && hideFilters) && (showReportOnly || b.report_only !== true));
-  const laid = layoutSpans(shown.map(({ b }) => b));
-  const spanOf = new Map(shown.map(({ i }, k) => [i, laid[k]]));
+  const { imageBench, hideFilters, showReportOnly = false, loading, formDisabledReason, frame, dense, tableBench, tableDisabled, filterValue, viewHref } = props;
+  // 取回新结果时，没变的块沿用上一次的对象，下面的 memo 就不用重画它们
+  const last = useRef<ViewResult | null>(null);
+  const result = useMemo(() => (last.current = keepSame(last.current, props.result)), [props.result]);
+  const blocks = result?.blocks ?? NO_BLOCKS;
+  const spanOf = useMemo(() => {
+    const shown = blocks.map((b, i) => ({ b, i })).filter(({ b }) => !(b.type === 'filter-bar' && hideFilters) && (showReportOnly || b.report_only !== true));
+    const laid = layoutSpans(shown.map(({ b }) => b));
+    return new Map(shown.map(({ i }, k) => [i, laid[k]]));
+  }, [blocks, hideFilters, showReportOnly]);
   const spec = useMemo(() => viewResultToSpec(result, hideFilters, showReportOnly), [result, hideFilters, showReportOnly]);
+  const imageSource = useMemo(() => (imageBench && result ? { bench: imageBench, view: result.view.key, version: result.version, params: result.params } : null), [imageBench, result?.view, result?.version, result?.params]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 交给块的两个动作：地址不变，点的时候用的是最新的那一份
+  const act = useRef(props);
+  useLayoutEffect(() => { act.current = props; });
+  const settings = useMemo(() => ({
+    loading, formDisabledReason, frame, dense, hideFilters, showReportOnly, tableBench,
+    onParams: (p: Record<string, string>) => act.current.onParams(p),
+    onSubmit: (i: number, v: Record<string, unknown>) => act.current.onSubmit(i, v),
+  }), [loading, formDisabledReason, frame, dense, hideFilters, showReportOnly, tableBench]);
+
+  // 先画首屏（第一步），剩下的一步一步补；每一步都让得开点击和滚动。打印时一次补齐
+  const cells = useMemo(() => blocks.map((b, i) => (spanOf.has(i) ? cellsOf(b) : 0)), [blocks, spanOf]);
+  const [drawn, setDrawn] = useState(0);
+  const to = Math.max(drawn, drawTo(cells)), busy = to < cells.length;
+  useEffect(() => {
+    if (!busy) return;
+    startTransition(() => setDrawn(nextTo(cells, to)));
+    const all = () => flushSync(() => setDrawn(cells.length));
+    window.addEventListener('beforeprint', all);
+    return () => window.removeEventListener('beforeprint', all);
+  }, [busy, cells, to]);
+
+  const context = useMemo(() => ({ result, response: props.result, spanOf, settings, drawnTo: to, busy, live: { filterValue, tableDisabled, viewHref } }),
+    [result, props.result, spanOf, settings, to, busy, filterValue, tableDisabled, viewHref]);
   return (
     <ImageSourceContext.Provider value={imageSource}>
-      <BenchBlockContext.Provider value={{ result, spanOf, props }}>
+      <BenchBlockContext.Provider value={context}>
         <JSONUIProvider registry={benchRegistry}>
           <Renderer spec={spec} registry={benchRegistry} />
         </JSONUIProvider>

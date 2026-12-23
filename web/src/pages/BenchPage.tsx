@@ -2,7 +2,7 @@
  *  顶栏：返回、台名、右边「详情」；下面一排视图页签（一份视图就不出），兼容路径页签与旧 ?v=<键>，筛选值带 p.<字段>，链接发给别人看到的是同一份。
  *  正文：带外框的 BenchView（和驾驶舱里同一套组件，驾驶舱里是不带外框的紧凑版）。表单在这里能交：交上去之后整页重新取数；没交上去在表单里说原因。
  *  台标识、视图键都不写在页面的字上（键只在地址里）。 */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Empty, Result, Skeleton } from 'antd';
 import { ApiOutlined, EyeInvisibleOutlined, EyeOutlined, InfoCircleOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -28,7 +28,7 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
   const canShowAll = canToggleReportOnly(entry);
   const [showReportOnly, setShowReportOnly] = useState(false);
   const effectiveShowAll = canShowAll && showReportOnly;
-  const shownViews = visibleViewsOf(entry, effectiveShowAll);
+  const shownViews = useMemo(() => visibleViewsOf(entry, effectiveShowAll), [entry, effectiveShowAll]);
   const view = viewFromQuery(entry, q, viewKey, effectiveShowAll);
   const params = paramsFromQuery(q);
   const key = JSON.stringify([cardId, view, params]);
@@ -55,11 +55,12 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
     const mine = ++seq.current;
     const r = await getBenchView({ bench: cardId, view }, params);
     if (mine !== seq.current) return 'ok'; // 连着换了几次视图或筛选：只认最后一次（这一次由新的那次接手）
-    setRefreshing(false);
     const act = pollAction(r.status, r.error, !!r.body);
     const next = afterReload(act, background);
-    if (next === 'show') setS({ phase: 'ok', result: r.body as ViewResult, requestKey: key });
-    else if (next === 'collapse') setS(isBenchViewsOff(r.status, r.error) ? { phase: 'off' } : { phase: 'error', text: benchViewError(r.status, r.error) });
+    // 换上新数据放在过渡里：大视图重画要一会儿，这期间旧数据照常看、照常点，画好了一次换上
+    if (next === 'show') { startTransition(() => { setRefreshing(false); setS({ phase: 'ok', result: r.body as ViewResult, requestKey: key }); }); return act; }
+    setRefreshing(false);
+    if (next === 'collapse') setS(isBenchViewsOff(r.status, r.error) ? { phase: 'off' } : { phase: 'error', text: benchViewError(r.status, r.error) });
     return act;
   // key 是视图和筛选值的指纹
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -82,7 +83,7 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
   }, [load]);
 
   // #1118 记录卡行内下钻：只跳当前可见页签清单里有的视图，地址走 5a 的路径页签写法（reports 同名视图仍回旧 query）
-  const viewHref = (v: string, p: Record<string, string>) => (shownViews.some((x) => x.key === v) ? toViewPath(entry, cardId, v, p) : null);
+  const viewHref = useCallback((v: string, p: Record<string, string>) => (shownViews.some((x) => x.key === v) ? toViewPath(entry, cardId, v, p) : null), [shownViews, entry, cardId]);
   const go = (v: string, p: Record<string, string>) => {
     if (viewKey !== undefined) nav(toViewPath(entry, cardId, v, p));
     else setQ(new URLSearchParams(toQuery(entry, v, p)), { replace: false });

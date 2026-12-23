@@ -1,48 +1,48 @@
 /** Register view blocks without adding catalog schemas to the browser bundle. */
-import { Component, createContext, useContext, type ReactNode } from 'react';
+import { Component, createContext, memo, useContext, type ReactNode } from 'react';
 import type { ComponentRegistry, ComponentRenderProps } from '@json-render/react';
 import { DashGrid } from '../../components/Dash';
 import { BlockFrame, BlockReportOnlyContext } from '../Frame';
 import { snapSpan } from '../blocks-view';
+import { heightOf } from '../draw-steps';
+import type { ViewResult } from '../BenchView';
 import { BLOCK_TYPE_LIST } from './block-types.ts';
-import { renderBenchBlock, type BlockCtx } from './render-block';
+import { renderBenchBlock, type BlockCtx, type BlockProps } from './render-block';
 import { BlockAnchorContext } from '../../components/PageToc';
 import { blockAnchor } from '../../page-toc-view';
 
 export const BenchBlockContext = createContext<BlockCtx | null>(null);
-function BenchGrid({ children }: { children?: ReactNode }) { return <DashGrid top>{children}</DashGrid>; }
+function BenchGrid({ children }: { children?: ReactNode }) { return <DashGrid top busy={useContext(BenchBlockContext)?.busy}>{children}</DashGrid>; }
 
-type Block = NonNullable<BlockCtx['result']>['blocks'][number];
-type BlockProps = { block: Block; index: number; context: BlockCtx };
-type BoundaryState = { block: Block; failed: boolean };
+/** 一个块。它自己的数据、说法和页面设置都没变就不重画：点刷新、切回标签页、别人改了别的数据集，都不该让几千行的表格重画一遍 */
+const BlockBody = memo(function BlockBody(p: BlockProps) { return renderBenchBlock(p); });
+
+type BoundaryState = { response: ViewResult | null; failed: boolean };
 const renderError = { code: 'block_render_failed' };
 
 // Retry a failed block on a new response without remounting healthy blocks on refresh.
-class BlockBoundary extends Component<BlockProps, BoundaryState> {
-  state: BoundaryState = { block: this.props.block, failed: false };
+class BlockBoundary extends Component<BlockProps & { response: ViewResult | null }, BoundaryState> {
+  state: BoundaryState = { response: this.props.response, failed: false };
 
-  static getDerivedStateFromProps({ block }: BlockProps, state: BoundaryState): BoundaryState | null {
-    return block === state.block ? null : { block, failed: false };
+  static getDerivedStateFromProps({ response }: { response: ViewResult | null }, state: BoundaryState): BoundaryState | null {
+    return response === state.response ? null : { response, failed: false };
   }
 
   static getDerivedStateFromError() { return { failed: true }; }
 
   render() {
-    const { block, index, context } = this.props;
-    if (!this.state.failed) return <RenderBlock {...this.props} />;
+    const { response: _response, ...body } = this.props;
+    if (!this.state.failed) return <BlockBody {...body} />;
+    const { block, span, settings } = body;
     return <BlockFrame
       kind="render-error"
-      frame={context.props.frame}
+      frame={settings.frame}
       title={typeof block.title === 'string' ? block.title : undefined}
-      span={context.spanOf.get(index) ?? snapSpan(block.span, block.type)}
+      span={span}
       error={renderError}
       errorMessage={() => '这一块暂时无法显示。刷新数据后会重新尝试。'}
     />;
   }
-}
-
-function RenderBlock({ block, index, context }: BlockProps) {
-  return renderBenchBlock(block, index, context);
 }
 
 function BenchBlockElement({ element }: ComponentRenderProps<{ index?: number }>) {
@@ -51,12 +51,19 @@ function BenchBlockElement({ element }: ComponentRenderProps<{ index?: number }>
   if (!context || typeof index !== 'number') return null;
   const block = context.result?.blocks[index];
   if (!block) return null;
+  const { settings, live } = context, span = context.spanOf.get(index) ?? snapSpan(block.span, block.type);
   // #1099 块锚点：单独成页（带外框）时每块有 b<序号> 锚点；拼进驾驶舱面板的不给（一页里会有好几份同样的序号）
-  const anchor = context.props.frame === 'none' ? null : blockAnchor(index);
+  const anchor = settings.frame === 'none' ? null : blockAnchor(index);
   return (
     <BlockAnchorContext.Provider value={anchor}>
       <BlockReportOnlyContext.Provider value={block.report_only === true}>
-        <BlockBoundary block={block} index={index} context={context} />
+        {index < context.drawnTo
+          // 筛选值、能不能点、下钻地址会随页面状态变，只给用得着它的那类块，别的块不跟着重画
+          ? <BlockBoundary block={block} index={index} span={span} settings={settings} response={context.response}
+            filterValue={block.type === 'filter-bar' ? live.filterValue : undefined} params={block.type === 'filter-bar' ? context.result?.params : undefined}
+            tableDisabled={block.type === 'table' && live.tableDisabled === true}
+            viewHref={block.type === 'records' ? live.viewHref : undefined} />
+          : <BlockFrame kind={block.type} title={typeof block.title === 'string' ? block.title : undefined} span={span} frame={settings.frame} loading minHeight={heightOf(block, settings.dense)} />}
       </BlockReportOnlyContext.Provider>
     </BlockAnchorContext.Provider>
   );

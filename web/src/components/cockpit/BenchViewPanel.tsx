@@ -3,7 +3,7 @@
  *  块不带外框、表格用紧凑的行高（外框是驾驶舱的这一块）。视图自己的筛选栏不画：值由页签顶上那一排共用的筛选经 params 传进来，
  *  取到的结果经 onLoaded 交回去（页签要知道它认哪些筛选项）。原来「不共用、自己画筛选栏」的那种用法没有调用方，已删（要用时按当时的需求写、带测试加回来）。
  *  表单在驾驶舱里先不让提交（写入只对管理层开，入口在台自己的页面）。 */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { Empty, Skeleton, Typography } from 'antd';
 import { BenchView, type ViewResult } from '../../bench-blocks/BenchView';
 import { getBenchView } from '../../api';
@@ -43,7 +43,9 @@ export default function BenchViewPanel({ refItem, params, heading, onLoaded }: {
     if (next === 'keep') return act;
     const got = next === 'show' ? r.body as ViewResult : null;
     onLoaded?.(refItem.i, got);
-    setS(got ? { phase: 'ok', result: got, requestKey: JSON.stringify([refItem.bench, refItem.view, key]) } : isBenchViewsOff(r.status, r.error) ? { phase: 'off' } : { phase: 'error', text: benchViewError(r.status, r.error) });
+    // 换上新数据放在过渡里：大视图重画要一会儿，这期间驾驶舱照常点（BenchPage 同一个做法）
+    if (got) startTransition(() => setS({ phase: 'ok', result: got, requestKey: JSON.stringify([refItem.bench, refItem.view, key]) }));
+    else setS(isBenchViewsOff(r.status, r.error) ? { phase: 'off' } : { phase: 'error', text: benchViewError(r.status, r.error) });
     return act;
   // key 就是筛选值的指纹
   // eslint-disable-next-line react-hooks/exhaustive-deps
