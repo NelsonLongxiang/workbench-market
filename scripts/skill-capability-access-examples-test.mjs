@@ -9,17 +9,23 @@
  *     text、total_chars、next_offset、openapi_url、rest_base、X-Content-Sha256）在真实应答里都有；
  *   - 技能里写的数（64 KB、32768、15 分钟、20 份，申请理由 500 字、每会话每小时 10 条）和代码里的常量对得上；
  *   - 技能里写的说法（MCP 没批回 Method not found；REST 没批 403、没这个工具 404；offset 越界回空）和真实行为一致。
+ *   - references/rest.md：标了 ```sh rest:<名字>``` 的例子按先后用 bash 和 curl 真跑，结果逐个核；地址表和 surfaces/routes.json 里的路由一条不多一条不少；
+ *     状态码表里能在一个隔离实例上打出来的都真的打出来（409 由 mcp-grant-scope-smoke、502 由 mcp-rest-smoke 打）；写的时长和大小和代码里的常量对得上。
  * 代码改了、技能没跟上，这里会红。隔离实例：全新数据目录、NODE_ENV=test、合成的管理口令，用测试专用的 WM_MCP_RESULT_LIMITS 把阈值调到 16 000 字节：目录（约 11 KB）照常整份回，设计规范（约 24 KB）给引用。
  *   node scripts/skill-capability-access-examples-test.mjs
  */
 import { freePort } from './lib/free-port.mjs';
-import { spawn } from 'node:child_process';
+import { startFakeGithub, ghPublish } from './github-fixture.mjs';
+import { SESSIONS } from './identity-fake-provider.mjs';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SKILL = join(ROOT, 'skills', 'wm-capability-access', 'SKILL.md');
+const REST_DOC = join(ROOT, 'skills', 'wm-capability-access', 'references', 'rest.md');
 const ADMIN = 'skill-capability-synthetic-admin';
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${typeof extra === 'string' ? extra : JSON.stringify(extra)}`); } };
@@ -34,9 +40,10 @@ const base = `http://127.0.0.1:${port}`;
 const data = join(ROOT, 'tmp', `skill-capability-${Date.now().toString(36)}`);
 rmSync(data, { recursive: true, force: true });
 mkdirSync(join(data, 'home'), { recursive: true });
-const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/src/index.ts'], {
+const gh = await startFakeGithub(); // 自产台只能从仓库同步：替身仓库
+const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(join(ROOT, 'scripts', 'identity-fake-preload.mjs')).href, 'server/src/index.ts'], {
   cwd: ROOT,
-  env: { PATH: process.env.PATH, HOME: join(data, 'home'), NODE_ENV: 'test', PORT: String(port), WM_CONTROL_PORT: '0', DATA_DIR: data, ADMIN_TOKEN: ADMIN, MCP_GATEWAY: 'on', REDIS_URL: '', MARKET_PUBLIC_URL: base, WM_MCP_RESULT_LIMITS: 'inline=16000,ttl=600000' },
+  env: { PATH: process.env.PATH, HOME: join(data, 'home'), NODE_ENV: 'test', WM_LOGIN_GATE: 'enforce', WM_GITHUB_API: gh.api, IDENTITY_SEAM_ROOT: ROOT, IDENTITY_FAKE_ADMIN_GRANT: 'admin', PORT: String(port), WM_CONTROL_PORT: '0', DATA_DIR: data, ADMIN_TOKEN: ADMIN, MCP_GATEWAY: 'on', REDIS_URL: '', MARKET_PUBLIC_URL: base, WM_MCP_RESULT_LIMITS: 'inline=16000,ttl=600000' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let log = '';
@@ -160,10 +167,131 @@ try {
   ok('按名字取详情：名字不在目录里会报错', unknownDetail.isError, unknownDetail.text.slice(0, 120));
   const listed = (await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }, auth)).json?.result?.tools?.map((t) => t.name) ?? [];
   ok('tools/list 里有免授权的看目录、提申请、读技能、分段读大结果', ['access_info', 'access_request', 'skill_search', 'skill_read', 'result_read'].every((n) => listed.includes(n)), listed);
+
+  console.log('五、references/rest.md：例子用 curl 逐个真跑');
+  const doc = readFileSync(REST_DOC, 'utf8').replace(/\r\n/g, '\n');
+  const sh = Object.fromEntries([...doc.matchAll(/```sh rest:([a-z_]+)\n([\s\S]*?)```/g)].map((m) => [m[1], m[2]]));
+  const SLUG = 'files-demo';
+  const pub = await ghPublish(base, gh, { slug: SLUG, title: '合成：文件台', files: [{ path: 'index.html', content: '<h1>demo</h1>' }] }, AT);
+  await call('POST', `/api/apps/${SLUG}/data`, { data: { title: '合成的一条提交' } });
+  // 数据视图台：管理层登记、建数据集、写行，再把查询批给这个会话
+  await fetch(`${base}/api/auth/viewer`, { headers: { cookie: `session_id=${SESSIONS.alpha}` } });
+  const g = (await call('POST', '/api/grants', { principal: 'user:alpha', role: 'management', scope: '*', reason: '合成：技能例子' })).json?.grant?.id;
+  await call('POST', `/api/grants/${g}/submit`);
+  await call('POST', `/api/grants/${g}/approve`);
+  const mgr = { cookie: `session_id=${SESSIONS.alpha}`, origin: base, 'sec-fetch-site': 'same-origin' };
+  await call('POST', '/api/bench-views', { slug: 'demo', title: '合成：数据台' }, mgr);
+  await call('PUT', '/api/bench-views/demo/datasets/orders', { key: ['id'], columns: [{ name: 'id', type: 'integer' }, { name: 'day', type: 'date' }] }, mgr);
+  await call('POST', '/api/bench-views/demo/datasets/orders/rows?op=replace', [{ id: 1, day: '2026-01-01' }, { id: 2, day: '2026-01-02' }, { id: 3, day: '2026-01-03' }], mgr);
+  const caller = (await call('POST', '/api/mcp/sessions', { name: 'rest-doc' }, AT)).json;
+  await call('PUT', `/api/mcp/sessions/${caller.id}/grants`, { grants: ['app_files_upload', 'app_files_list', 'app_data_list', 'design_standard'] }, AT);
+  const bg = await call('PUT', '/api/bench-views/demo/mcp-grants', { session: 'rest-doc', tools: ['dataset_query'], note: '合成' }, mgr);
+  ok('（准备）自产台、数据台、会话和授予都有了', pub.status === 201 && typeof caller.token === 'string' && bg.status === 200, [pub.status, bg.status, bg.text.slice(0, 160)]);
+
+  const work = join(data, 'rest-work');
+  mkdirSync(work, { recursive: true });
+  const csv = Array.from({ length: 400 }, (_, i) => `${i},合成\n`).join('');
+  writeFileSync(join(work, 'report.csv'), csv);
+  const env = { PATH: process.env.PATH, HOME: work, MARKET: base, TOKEN: caller.token, SLUG };
+  const ran = new Set(['setup']);
+  const run = (name) => {
+    ran.add(name);
+    const r = spawnSync('bash', ['-euo', 'pipefail', '-c', `${sh.setup ?? ''}\n${sh[name] ?? 'exit 99'}`], { cwd: work, env, encoding: 'utf8', timeout: 30000 });
+    let json = null; try { json = JSON.parse(r.stdout); } catch { /* 写进了文件，或者没成 */ }
+    return { code: r.status, json, text: `${r.stdout}${r.stderr}`.slice(0, 200) };
+  };
+  const file = (name) => { try { return readFileSync(join(work, name), 'utf8'); } catch { return ''; } };
+  const bearer = { authorization: `Bearer ${caller.token}` };
+
+  let r = run('openapi');
+  const paths = Object.keys(JSON.parse(file('openapi.json') || '{}').paths ?? {});
+  ok('openapi：拿到接口说明，只列这个会话能调的', r.code === 0 && paths.includes('/api/mcp-rest/apps/{slug}/files/{name}') && paths.includes('/api/mcp-rest/tools/design_standard') && !paths.includes('/api/mcp-rest/tools/workbench_summary'), [r.code, r.text, paths]);
+  r = run('access_request');
+  ok('access_request：收下申请，等批', r.code === 0 && r.json?.request?.status === 'pending', r.text);
+  env.REF = r.json?.request?.ref ?? '';
+  await call('POST', `/api/mcp/access-requests/${r.json?.request?.id}/approve`, { note: '合成：技能例子' }, AT);
+  r = run('request_status');
+  ok('request_status：按编号查到已经批了', r.code === 0 && /^mcp-\d+$/.test(env.REF) && r.json?.request?.status === 'approved', [env.REF, r.text]);
+  r = run('workbench_summary');
+  ok('workbench_summary：批了就调得通', r.code === 0 && r.json !== null, r.text);
+  const mine = (await call('POST', '/api/mcp-rest/tools/access_info', { tool: 'dataset_query' }, bearer)).json?.tool;
+  ok('access_info 按名字取：看得到手上有哪些台', J(mine?.granted_benches) === J(['demo']) && doc.includes('`granted_benches`'), mine?.granted_benches);
+  r = run('dataset_query');
+  ok('dataset_query：按条件查到台里的两行', r.code === 0 && r.json?.rows?.length === 2, r.text);
+  r = run('submissions');
+  ok('submissions：读到自产台收到的提交，翻页的两个字段都有', r.code === 0 && r.json?.items?.length === 1 && ['has_more', 'next_before_id'].every((k) => k in r.json && doc.includes(k)), r.text);
+  const large = (await call('POST', '/api/mcp-rest/tools/design_standard', {}, bearer)).json?.result_ref;
+  env.RESULT_URL = large?.url ?? '';
+  r = run('result');
+  ok('result：按 result_ref.url 一次取完，sha256 对得上', r.code === 0 && createHash('sha256').update(file('result.json')).digest('hex') === large?.sha256, r.text);
+  r = run('upload');
+  ok('upload：存好了，服务端核过 sha256', r.code === 0 && r.json?.integrity === 'sha256-verified' && r.json.sha256 === createHash('sha256').update(csv).digest('hex'), r.text);
+  env.FILE_ID = String(r.json?.id ?? '');
+  ok('upload：应答里的 url 是脚本用的地址，download_url 是页面用的', r.json?.url?.endsWith(`/api/mcp-rest/apps/${SLUG}/files/${env.FILE_ID}`) && r.json.download_url?.endsWith(`/api/apps/${SLUG}/files/${env.FILE_ID}`), [r.json?.url, r.json?.download_url]);
+  r = run('files');
+  ok('files：列表里有刚传的那份', r.code === 0 && r.json?.items?.[0]?.id === Number(env.FILE_ID) && r.json.items[0].original_name === 'report.csv', r.text);
+  r = run('download');
+  ok('download：下下来和原文件一样', r.code === 0 && file('copy.csv') === csv, r.text);
+  writeFileSync(join(work, 'copy.csv'), 'x'.repeat(100)); // 断在半路：前 100 字节做上记号，整份重下的话记号就没了
+  r = run('download');
+  ok('download：断了再跑一遍，只取剩下的', r.code === 0 && file('copy.csv') === 'x'.repeat(100) + Buffer.from(csv).subarray(100).toString('utf8'), r.text);
+  writeFileSync(join(work, 'copy.csv'), csv); // 已经下完了
+  r = run('download');
+  ok('download：下完再跑，416、退出码 22，文件没动', r.code === 22 && file('copy.csv') === csv, [r.code, r.text]);
+  r = run('upload_ticket');
+  env.UPLOAD_URL = r.json?.upload_url ?? '';
+  ok('upload_ticket：拿到一次性的地址', r.code === 0 && env.UPLOAD_URL.includes('/api/mcp-rest/uploads/'), r.text);
+  const token = env.TOKEN; env.TOKEN = '';
+  r = run('upload_by_ticket');
+  const again = run('upload_by_ticket');
+  env.TOKEN = token;
+  ok('upload_by_ticket：不用令牌传上去了；同一张票再用就不行', r.code === 0 && r.json?.integrity === 'sha256-verified' && again.code === 22, [r.text, again.text]);
+  ok('文档里的例子一个不落都跑了', Object.keys(sh).every((n) => ran.has(n)) && Object.keys(sh).length === 13, Object.keys(sh).filter((n) => !ran.has(n)));
+
+  console.log('六、references/rest.md：地址表、状态码、时长和大小');
+  const shape = (p) => p.replace(/<[^>]+>|:[A-Za-z]+/g, '*');
+  const inDoc = [...doc.matchAll(/^\| `(GET|POST|PUT|DELETE) (\/[^`]+)` \|/gm)].map((m) => `${m[1]} ${shape(m[2])}`).sort();
+  const inCode = JSON.parse(readFileSync(join(ROOT, 'surfaces', 'routes.json'), 'utf8')).apps.flat().map((x) => x.split('  <- ')[0]).filter((x) => /^[A-Z]+ (\/openapi\.json$|\/api\/mcp-rest\/)/.test(x)).map(shape).sort();
+  ok(`地址表和路由快照一条不多一条不少（${inCode.length} 条）`, inCode.length > 0 && J(inDoc) === J(inCode), { 文档多写: inDoc.filter((x) => !inCode.includes(x)), 文档漏写: inCode.filter((x) => !inDoc.includes(x)) });
+  const src = (f) => readFileSync(join(ROOT, 'server', 'src', f), 'utf8');
+  const put = (name, body, headers = {}) => fetch(`${base}/api/mcp-rest/apps/${SLUG}/files/${name}`, { method: 'PUT', headers: { ...bearer, ...headers }, body });
+  const got2 = {
+    400: await put('a.txt', 'hi', { 'x-content-sha256': '0'.repeat(64) }),
+    401: await fetch(`${base}/openapi.json`, { headers: { authorization: `Bearer ${'0'.repeat(64)}` } }),
+    403: await fetch(`${base}/api/mcp-rest/sop/runs/1`, { headers: bearer }),
+    404: await fetch(`${base}/api/mcp-rest/tools/no_such_tool`, { method: 'POST', headers: bearer }),
+    413: await fetch(`${base}/api/mcp-rest/tools/app_files_upload`, { method: 'POST', headers: { ...bearer, 'content-type': 'application/json' }, body: J({ slug: SLUG, name: 'big.bin', size: 100 * 1024 * 1024 + 1, sha256: '0'.repeat(64) }) }),
+    415: await put('fake.png', 'not a png', { 'content-type': 'image/png' }),
+    416: await fetch(`${base}/api/mcp-rest/apps/${SLUG}/files/${env.FILE_ID}`, { headers: { ...bearer, range: 'bytes=999999-' } }),
+  };
+  for (const [code, res] of Object.entries(got2)) ok(`状态码 ${code}：文档写了，也真的这么回`, res.status === Number(code) && doc.includes(`| ${code} |`), res.status);
+  // 每小时的申请上限：换着工具一条条提，直到被拦
+  let info = (await call('POST', '/api/mcp-rest/tools/access_info', {}, bearer)).json;
+  if (info?.result_ref) info = await (await fetch(info.result_ref.url, { headers: bearer })).json();
+  ok('access_info 里写着这份文档在哪', info?.rest_hint?.includes('wm-capability-access') && info.rest_hint.includes('references/rest.md'), info?.rest_hint);
+  const names = info.catalog.filter((t) => !t.granted && !t.bench_scoped).map((t) => t.name);
+  let asked = 1, busy = null; // 上面已经提过一条
+  for (const n of names) { const x = await call('POST', '/api/mcp-rest/tools/access_request', { tools: [n], reason: '合成：试上限' }, bearer); if (x.status !== 200) { busy = x; break; } asked++; }
+  const perSession = [src('upload-tickets.ts'), src('download-tickets.ts')].map((s) => Number(/TICKETS_PER_SESSION = (\d+);/.exec(s)?.[1]));
+  ok(`状态码 429：提到第 ${asked + 1} 条申请被拦，票的上限也写对了`, busy?.status === 429 && doc.includes(`每小时最多 ${asked} 条申请`) && perSession.every((n) => doc.includes(`最多 ${n} 张没用的票`)), [busy?.status, asked, perSession]);
+  const denied = await got2[403].json();
+  ok('403：文件类接口带 required_tool 和 hint', denied.required_tool === 'sop_run_get' && typeof denied.hint === 'string', denied);
+  // 冒充远程：本机命令行不过登录门，看不出来
+  const page = await call('GET', '/api/apps', undefined, { ...bearer, 'x-forwarded-for': '198.51.100.9' });
+  ok('拿会话令牌调页面的接口：401 login_required', page.status === 401 && page.json?.error === 'login_required' && doc.includes('401 login_required'), [page.status, page.json]);
+  const uploadMb = Number(/const UPLOAD_MAX = (\d+) \* 1024 \* 1024;/.exec(indexSrc)?.[1]);
+  const upMin = Number(/UPLOAD_TICKET_TTL_MS = (\d+) \* 60_000;/.exec(src('upload-tickets.ts'))?.[1]);
+  const downMin = Number(/DOWNLOAD_TICKET_TTL_MS = (\d+) \* 60_000;/.exec(src('download-tickets.ts'))?.[1]);
+  const imageMb = Number(/bytes: (\d+) \* 1024 \* 1024/.exec(src('bench-image.ts'))?.[1]);
+  const days = /min_expires_in_days: (\d+), max_expires_in_days: (\d+)/.exec(src('services/owner-personal-tokens.ts'));
+  ok('令牌的期限：席位 1 小时，个人令牌和代码里的上下限一样', /SEAT_TOKEN_TTL_MS = 60 \* 60_000;/.test(src('services/seat-tokens.ts')) && doc.includes('| 1 小时，到期重换 |') && doc.includes(`| ${days?.[1]}～${days?.[2]} 天 |`), days?.slice(1));
+  ok(`文件 ${uploadMb} MB、图片 ${imageMb} MB、上传票 ${upMin} 分钟、下载票 ${downMin} 分钟、结果 ${MCP_RESULT_DEFAULTS.ttl / 60000} 分钟、阈值 ${MCP_RESULT_DEFAULTS.inline / 1024} KB`,
+    [`不超过 ${uploadMb} MB`, `不超过 ${imageMb} MB`, `${upMin} 分钟、只能用一次`, `${downMin} 分钟、默认一次`, `${MCP_RESULT_DEFAULTS.ttl / 60000} 分钟内有效`, `超过 ${MCP_RESULT_DEFAULTS.inline / 1024} KB`].every((t) => doc.includes(t)), [uploadMb, imageMb, upMin, downMin]);
 } catch (e) {
   fail++;
   console.log(`  ✗ 没跑完：${e?.message ?? e}`);
 } finally {
+  await gh.close();
   child.kill('SIGTERM');
   await sleep(300);
   rmSync(data, { recursive: true, force: true });

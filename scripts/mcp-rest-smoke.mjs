@@ -35,7 +35,7 @@ async function waitReady(url, ms = 20000) {
   return false;
 }
 
-// 替身上游 MCP（StreamableHTTP JSON）：一个只读工具 echo
+// 替身上游 MCP（StreamableHTTP JSON）：一个只读工具 echo；text 给 'boom' 时按 MCP 的写法报工具失败
 const upstream = createServer((req, res) => {
   let buf = '';
   req.on('data', (c) => { buf += c; });
@@ -43,6 +43,7 @@ const upstream = createServer((req, res) => {
     const msg = JSON.parse(buf || '{}');
     const send = (result) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result })); };
     if (msg.method === 'tools/list') return send({ tools: [{ name: 'echo', description: '回显 text', annotations: { readOnlyHint: true }, inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } }] });
+    if (msg.method === 'tools/call' && msg.params?.arguments?.text === 'boom') return send({ isError: true, content: [{ type: 'text', text: '上游自己失败了' }] });
     if (msg.method === 'tools/call') return send({ content: [{ type: 'text', text: `echo:${msg.params?.arguments?.text ?? ''}` }] });
     send({});
   });
@@ -157,6 +158,8 @@ try {
   ok('写入者为 mcp:<会话名>（与 /mcp 同一身份）', (r.body?.items ?? []).some((x) => x.created_by === 'mcp:agent-rest'), JSON.stringify(r.body).slice(0, 200));
   r = await rest(sess.token, 'up__echo', { text: 'hi' });
   ok('上游工具经 REST 转发', r.status === 200 && r.body?.content?.[0]?.text === 'echo:hi', JSON.stringify(r.body));
+  r = await rest(sess.token, 'up__echo', { text: 'boom' });
+  ok('上游工具自己失败：502，原样附上它的结果', r.status === 502 && r.body?.result?.content?.[0]?.text === '上游自己失败了', JSON.stringify(r.body));
   r = await rest(null, 'access_info', {});
   ok('匿名 REST 调用 401', r.status === 401);
   r = await rest('0'.repeat(64), 'workbench_summary', {});

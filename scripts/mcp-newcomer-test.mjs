@@ -202,7 +202,8 @@ try {
     // #452：按台授权的工具名单同步 MCP_SCOPED_TOOLS——申请说明里只改这一处，别的字不变
     const { MCP_SCOPED_TOOLS } = await import('../server/src/mcp-scope.ts');
     const howTo = before.how_to_request.replace('workbench_vars_get / workbench_vars_set / app_data_list / app_files_list 支持', `${[...MCP_SCOPED_TOOLS].join(' / ')} 支持`);
-    const patched = { ...before, how_to_request: howTo, granted_tools: (() => { const out = [...before.granted_tools]; for (const name of ADDED) { const i = nowFull.granted_tools.indexOf(name); if (i >= 0) out.splice(i, 0, name); } return out; })(), catalog: insertAt(before.catalog.map((t) => changedNow.get(t.name) ?? t), newEntries, (t) => t.name) };
+    const restHint = `${before.rest_hint}，逐步的写法和例子见技能 wm-capability-access 的 references/rest.md（用 skill_read 读）`; // REST 的写法有了单独一份
+    const patched = { ...before, how_to_request: howTo, rest_hint: restHint, granted_tools: (() => { const out = [...before.granted_tools]; for (const name of ADDED) { const i = nowFull.granted_tools.indexOf(name); if (i >= 0) out.splice(i, 0, name); } return out; })(), catalog: insertAt(before.catalog.map((t) => changedNow.get(t.name) ?? t), newEntries, (t) => t.name) };
     const reportCaps = [
       { name: 'report.governance-propose', description: '提出报告治理请求，由站内有权的人确认', area: '按目标台和维度', kind: 'decide', granted: false },
       { name: 'report.governance-result', description: '查询本会话提出的报告治理请求', area: '按原目标台和维度', kind: 'read', granted: false },
