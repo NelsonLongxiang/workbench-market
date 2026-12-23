@@ -135,6 +135,7 @@ with sync_playwright() as p:
     pg.locator('.ant-dropdown-menu a', has_text='管理工作台').click(); pg.wait_for_url(M + '/market/manage'); pg.wait_for_selector('.ant-table-row')
     crumb = pg.locator('.wm-top-crumb').inner_text().replace('\n', ' ')
     check('管理页：顶栏「工作台市场 / 管理工作台」，原来的工作台表格在', '工作台市场' in crumb and '管理工作台' in crumb and pg.locator('.ant-table-row').count() == len(wbs), crumb)
+    check('管理员：「新增工作台」「编辑」和启用开关能点', pg.locator('[data-testid=workbench-form-create]').is_enabled() and pg.locator('[data-testid=workbench-form-edit]').first.is_enabled() and pg.locator('.ant-table-row .ant-switch').first.is_enabled())
     pg.locator('.wm-top-crumb a').click(); pg.wait_for_url(M + '/market'); pg.wait_for_selector('[data-testid=mkt-card]')
     check('点「工作台市场」回到市场', pg.locator('.wm-mkt-tabs').count() == 1)
     tabs = [t.strip() for t in pg.locator('.wm-mkt-tab').all_inner_texts()]

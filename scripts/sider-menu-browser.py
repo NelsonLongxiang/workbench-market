@@ -71,6 +71,10 @@ with sync_playwright() as p:
     check('当前页在侧栏有选中态', pg.locator('[data-testid="nav-/"].on').count() == 1)
     check('没有「旧版页面」菜单', '旧版页面' not in pg.locator(SIDE).inner_text())
     check('没口令：侧栏没有「设置 / 管理」', pg.locator('[data-testid=nav-admin]').count() == 0)
+    # 不能新建驾驶舱的人看不到「+」：点过去只会看到一句「你只能看」
+    soft(lambda: pg.wait_for_load_state('networkidle', timeout=10000)); painted(pg)
+    PLUS = f'{SIDE} [aria-label="新建或管理驾驶舱"]'
+    check('没口令：「我的驾驶舱」旁边没有「+」', pg.locator(f'{SIDE} nav[aria-label="我的驾驶舱"]').count() == 1 and pg.locator(PLUS).count() == 0)
     # 我的驾驶舱
     ck = pg.locator(f'{SIDE} nav[aria-label="我的驾驶舱"] a', has_text=cfg['cockpit_name'])
     try: ck.first.wait_for(timeout=10000)  # 驾驶舱列表是进页面后才读的
@@ -82,7 +86,7 @@ with sync_playwright() as p:
     pg.goto(M + '/'); pg.wait_for_selector(SIDE)
     pg.locator('[data-testid=wm-me]').click()
     pop = pg.locator('.wm-me-pop'); pg.locator('[data-testid=wm-me][aria-expanded=true]').wait_for(); settled(pg, '.wm-me-pop')
-    check('用户卡点开是弹出层（aria-expanded 为真），口令在里面', pop.is_visible() and pg.locator('[data-testid=wm-me]').get_attribute('aria-expanded') == 'true' and pop.locator('button', has_text='口令').count() == 1)
+    check('用户卡点开是弹出层（aria-expanded 为真），口令在里面', pop.is_visible() and pg.locator('[data-testid=wm-me]').get_attribute('aria-expanded') == 'true' and pop.locator('button', has_text='管理员口令').count() == 1)
     pop.locator('button', has_text='口令').click()
     pg.locator('.ant-popover input[type=password]').last.fill(TOK)
     pg.locator('.ant-popover button', has_text='保').last.click()
@@ -90,6 +94,8 @@ with sync_playwright() as p:
     pg.keyboard.press('Escape'); pg.mouse.click(900, 450)  # 关掉用户卡弹出层：等它真收起来
     soft(lambda: pg.wait_for_function("() => ![...document.querySelectorAll('.ant-popover')].some((e) => !e.classList.contains('ant-popover-hidden') && e.getBoundingClientRect().width > 0)"))
     check('有口令：侧栏底部出现「设置 / 管理」', pg.locator('[data-testid=nav-admin]').count() == 1)
+    soft(lambda: pg.locator(PLUS).wait_for(timeout=10000))
+    check('有口令：「我的驾驶舱」旁边出现「+」，通到驾驶舱页', pg.locator(PLUS).count() == 1 and pg.locator(PLUS).get_attribute('href') == '/cockpit')
     # 角标 = 轮到这个身份、能当场办的条数；合成实例里的 25 条统一待办没有当场的答法，不该算进去
     want, total = attention_count(TOK)
     # 换了身份，角标要重读一次：等角标的数变成该有的数（等不到由下面的断言带着当时的值报）
@@ -106,10 +112,16 @@ with sync_playwright() as p:
     pg.locator(OPEN_MENU, has_text='类型管理').click()
     pg.wait_for_url(M + '/types')
     check('点「类型管理」跳到 /types', pg.evaluate('location.pathname') == '/types')
+    DELETE = '[data-testid=type-delete-open]'
+    soft(lambda: pg.locator(DELETE).first.wait_for(timeout=10000))
+    check('有口令：类型页没人用的类型可以删', pg.locator(DELETE).count() > 0 and pg.locator(DELETE).first.is_enabled())
     check('在管理页时「设置 / 管理」是选中态', pg.locator('[data-testid=nav-admin].on').count() == 1)
     # 控制面：没口令看不到管理入口
     pg2 = b.new_page(viewport={'width': 1440, 'height': 900})
     pg2.goto(C + '/types'); pg2.wait_for_selector(SIDE)
     check('控制面没口令：看不到「设置 / 管理」', pg2.locator('[data-testid=nav-admin]').count() == 0)
+    soft(lambda: pg2.locator(DELETE).first.wait_for(timeout=10000))
+    n = pg2.locator(DELETE).count()
+    check(f'没口令直接打开类型页：{n} 个「删除」都按不了，和「编辑」一样', n > 0 and all(pg2.locator(DELETE).nth(i).is_disabled() for i in range(n)))
     b.close()
 print(f'sider-menu-browser: {ok} passed / {fail} failed'); sys.exit(1 if fail else 0)

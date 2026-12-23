@@ -649,11 +649,12 @@ export async function putProjectDept(project: string, department: string | null)
   } catch { return { status: 0, body: null }; }
 }
 /** 这个人能不能新建驾驶舱（/api/auth/me 的 can.create_cockpit，服务端和建驾驶舱的路由同一处判断）。
- *  带着管理口令问（口令持有人也能建）；不缓存：口令输入、清掉之后页面会再问一次。拿不到当不能 */
+ *  输了管理口令就带着口令另问一次（口令持有人也能建）；没输就用外壳刚问过的那一次，不多发请求。拿不到当不能 */
 export async function canCreateCockpit(): Promise<boolean> {
+  const token = getAdminToken();
+  if (!token) return (await getAuthMe())?.can?.create_cockpit === true;
   try {
-    const token = getAdminToken();
-    const r = await fetch('/api/auth/me', { cache: 'no-store', credentials: 'same-origin', headers: token ? { 'X-Admin-Token': token } : {} });
+    const r = await fetch('/api/auth/me', { cache: 'no-store', credentials: 'same-origin', headers: { 'X-Admin-Token': token } });
     const b = r.ok ? await r.json() as { can?: { create_cockpit?: unknown } } : null;
     return b?.can?.create_cockpit === true;
   } catch { return false; }

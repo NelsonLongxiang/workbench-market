@@ -1209,7 +1209,7 @@ with sync_playwright() as p:
         page.wait_for_timeout(800)
         row = page.locator('.ant-table-row').filter(has_text='e2e-sop-ui')
         assert row.count() == 1, f'/sops 未见 draft 行（{row.count()}）'
-        assert row.locator('.ant-tag').filter(has_text='draft').count() >= 1, 'draft 徽章缺失'
+        assert row.locator('.ant-tag').filter(has_text='草稿').count() >= 1, '「草稿」徽章缺失'
         # 执行入口是 href Button（渲染为 a.ant-btn），disabled 体现为 aria-disabled
         exec_link = row.locator('a.ant-btn').filter(has_text='执行').first
         assert exec_link.count() >= 1, 'draft 行未见执行入口'
@@ -1223,7 +1223,7 @@ with sync_playwright() as p:
         # 行键精确定位（文本过滤会命中 changelog 里提到 demo-rack-sop 的其他 SOP 行）
         demo = page.locator('.ant-table-row[data-row-key="demo-rack-sop"]')
         assert demo.count() == 1, '演示 SOP 未出现在 /sops'
-        assert demo.locator('.ant-tag').filter(has_text='published').count() >= 1, 'published 徽章缺失'
+        assert demo.locator('.ant-tag').filter(has_text='已发布').count() >= 1, '「已发布」徽章缺失'
         href = demo.locator('a.ant-btn').first.get_attribute('href') or ''
         assert '/sop/demo-rack-sop/' in href, f'执行入口应指 Runner: {href}'
         # ③ metadata-only history: retain run/step count, never expand or refetch private step values.
@@ -1260,7 +1260,7 @@ with sync_playwright() as p:
             page.reload(); page.wait_for_load_state('networkidle')
         page.wait_for_timeout(1200)
         row2 = page.locator('.ant-table-row').filter(has_text='e2e-sop-ui')
-        assert row2.locator('.ant-tag').filter(has_text='published').count() >= 1, '页面上架后徽章未切换'
+        assert row2.locator('.ant-tag').filter(has_text='已发布').count() >= 1, '页面上架后徽章未切换'
         record('SOP 管理页（状态徽章/Runner 入口/元数据步骤数·无私有展开/' + ('页面上架）' if ADMIN_UI else '上架走 CLI·业务面 403）'), True)
     except Exception as e:
         record('SOP 管理页', False, str(e)); shot('sops-ui')

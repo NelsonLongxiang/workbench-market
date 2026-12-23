@@ -154,6 +154,15 @@ with sync_playwright() as p:
     soft(lambda: pg.wait_for_load_state('networkidle', timeout=10000)); painted(pg)
     shown = pg.locator('[data-testid=work-items-url-filter], [data-testid=work-items-url-filter-note]')
     check('事项列表认地址里的 view / seat：要么按它筛着，要么说清这个视角还看不了', shown.count() >= 1 and pg.locator('.ant-alert-error').count() == 0, shown.all_inner_texts())
+    # 一件都没有时给下一步去哪，不是只有一句「没有」
+    pg.route(re.compile(r'/api/attention$'), lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'items': [], 'counts': {'total': 0}, 'sources': {}})))
+    pg.goto(M + '/')
+    soft(lambda: pg.locator('[data-testid=home-empty-market]').wait_for(timeout=10000))
+    go = pg.locator('[data-testid=home-empty-market]')
+    check('全景空着时给一个去处：去工作台市场', go.count() == 1 and '眼下没有要你拍板的' in pg.locator('.wm-home-box').inner_text(), pg.locator('.wm-home').inner_text())
+    if go.count() == 1:
+        go.click(); soft(lambda: pg.wait_for_url(M + '/market', timeout=10000))
+    check('点了就到工作台市场', pg.evaluate('location.pathname') == '/market', pg.evaluate('location.pathname'))
     ctx.close()
     # 卡片上的链接和两种要填的答法（条目用页面里截下来的合成夹具）：
     #   接口地址、路由表里没有的页面不做成链接；MCP 权限申请「不给」可写一句理由（可空）；对接外部账号勾「新建」要再确认一次

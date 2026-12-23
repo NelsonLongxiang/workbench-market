@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { App, Button, Checkbox, Drawer, Descriptions, Empty, Flex, Input, Select, Space, Switch, Tag, Tooltip, Typography } from 'antd';
 import { CopyOutlined, ExportOutlined, PlusOutlined, RightOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { ProTable } from '@ant-design/pro-components';
 import Markdown from 'react-markdown';
+import { adminActive, subscribeAdminToken } from '../admin-token';
 import { api } from '../api';
 import { cardHealthKey, isPatrolOff } from '../bench-link-view';
 import { healthLabel, workbenchListParams } from '../market-view';
@@ -28,6 +29,8 @@ function typeColor(key: string): string {
 
 export default function Market() {
   const { message } = App.useApp();
+  /** 登记、改、停用、删都只认管理员（服务端照判）：别人直接打开这一页时按钮是灰的，不让他填完一整张表才被拒 */
+  const admin = useSyncExternalStore(subscribeAdminToken, adminActive);
   const actionRef = useRef<ActionType>();
   const [types, setTypes] = useState<WorkbenchType[]>([]);
   const { params: formParams, show: showForm, close: closeForm, update: updateForm } = useDialog<WorkbenchFormParams>('workbench-form');
@@ -205,6 +208,7 @@ export default function Market() {
       render: (_, w) => (
         <Switch
           size="small"
+          disabled={!admin}
           checked={w.enabled}
           onChange={async (v) => {
             try {
@@ -226,14 +230,14 @@ export default function Market() {
         <RowActions
           primary={[
             <Link key="use" to={`/use/${w.id}`}><Button size="small" type="link" icon={<RightOutlined />}>使用</Button></Link>,
-            <Button key="edit" size="small" type="link" data-testid="workbench-form-edit" onClick={() => openForm({ initial: w })}>编辑</Button>,
+            <Button key="edit" size="small" type="link" disabled={!admin} data-testid="workbench-form-edit" onClick={() => openForm({ initial: w })}>编辑</Button>,
           ]}
           more={[
             { key: 'check', label: '检测', icon: <ThunderboltOutlined />, onClick: () => checkOne(w.id) },
             { key: 'open', label: '新窗口打开', icon: <ExportOutlined />, onClick: () => { window.open(w.url, '_blank', 'noopener,noreferrer'); } },
-            { key: 'copy', label: '复制工作台', icon: <CopyOutlined />, onClick: () => openForm({ copySource: w }) },
+            { key: 'copy', label: '复制工作台', icon: <CopyOutlined />, disabled: !admin, onClick: () => openForm({ copySource: w }) },
             {
-                key: 'delete', label: '删除', danger: true,
+                key: 'delete', label: '删除', danger: true, disabled: !admin,
                 onClick: () => deleteDialog.show({ workbench: { id: w.id, name: w.name }, onDeleted: () => actionRef.current?.reload() }),
             },
           ]}
@@ -246,11 +250,12 @@ export default function Market() {
     <WmPage
       detail="管理工作台"
       wide
-      subTitle="登记与发现各端口的 AI 工作台：类型 · 分类 · 在线状态"
+      subTitle={admin ? '登记与发现各端口的 AI 工作台：类型 · 分类 · 在线状态' : '登记、编辑、停用由管理员来；要打开一个台，点那一行的「使用」'}
       extra={(
         <Button
           type="primary"
           icon={<PlusOutlined />}
+          disabled={!admin}
           data-testid="workbench-form-create"
           onClick={() => openForm()}
         >

@@ -15,6 +15,7 @@
       "heading": "全景",
       "testids": [
         "home-decide-n",
+        "home-empty-market",
         "home-greeting",
         "home-summary",
         "nav-/",
@@ -440,9 +441,7 @@
       "title": "工作台市场 · workbench-market",
       "heading": "等你拍板",
       "testids": [
-        "attention-one",
-        "attention-one-detail",
-        "attention-one-note",
+        "attention-one-empty",
         "attention-summary",
         "attention-view",
         "nav-/",
@@ -742,6 +741,7 @@
       "heading": "全景",
       "testids": [
         "home-decide-n",
+        "home-empty-market",
         "home-greeting",
         "home-summary",
         "nav-/",

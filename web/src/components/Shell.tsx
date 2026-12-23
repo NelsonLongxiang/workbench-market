@@ -6,7 +6,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { Alert, Button, Checkbox, Dropdown, Popover } from 'antd';
 import { PlusOutlined, SettingOutlined } from '@ant-design/icons';
 import { NAV_GROUPS, findNav } from '../nav';
-import { ATTENTION_CHANGED, getAttention, getAuthMe, listCockpitsShared } from '../api';
+import { ATTENTION_CHANGED, canCreateCockpit, getAttention, getAuthMe, listCockpitsShared } from '../api';
 import { answerChoices, attentionReadState, decideCount, type AttentionItem } from '../attention-view';
 import type { Cockpit } from '../types';
 import { cockpitDirectory } from '../market-view';
@@ -42,6 +42,8 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
   /** undefined = 还在问是谁（不写「未登录」，不先说一句否定的话）；null = 问过了，没登录 */
   const [login, setLogin] = useState<string | null | undefined>(undefined);
   const [meOpen, setMeOpen] = useState(false);
+  /** 能新建驾驶舱的人才看得到「+」：别人点过去只会看到一句「你只能看」。口令输入、清掉之后重问 */
+  const [canCreate, setCanCreate] = useState(false);
   // 角标随换页、换身份刷新；驾驶舱和登录身份只在进来时读一次
   // 角标 = 轮到你、能当场办的件数，和全景的总结句、「等你拍板」的数是同一个函数算的
   // 一个 effect 管两件事：换页、换身份时读一次；页面上办完一件（卡片会广播 wm-attention-changed）再读一次。
@@ -55,6 +57,7 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
   }, [pathname, admin]);
   // 接口给的不是数组（出错、被拦、形状不对）就不显示这一块，别让侧栏把整页带崩
   useEffect(() => { listCockpitsShared().then((x) => setCockpits(Array.isArray(x) ? x : null), () => setCockpits(null)); }, [admin]);
+  useEffect(() => { let live = true; void canCreateCockpit().then((v) => { if (live) setCanCreate(v); }); return () => { live = false; }; }, [admin]);
   useEffect(() => { void getAuthMe().then((m) => setLogin(m?.authenticated ? personLabel({ principal: m.login ?? '', display_name: m.display_name }) || null : null)); }, []);
 
   const shownCockpits = cockpitDirectory(cockpits ?? [], showTestDemo);
@@ -79,7 +82,7 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
           </Fragment>)}
         </nav>)}
         {cockpits && <nav aria-label="我的驾驶舱">
-          <div className="wm-nav-sec"><span>我的驾驶舱</span><Link to="/cockpit" aria-label="新建或管理驾驶舱" className="wm-nav-sec-act"><PlusOutlined /></Link></div>
+          <div className="wm-nav-sec"><span>我的驾驶舱</span>{canCreate && <Link to="/cockpit" aria-label="新建或管理驾驶舱" className="wm-nav-sec-act"><PlusOutlined /></Link>}</div>
           {cockpits.length > 0 && <div className="wm-nav-sub"><Checkbox checked={showTestDemo} onChange={e => setShowTestDemo(e.target.checked)}>显示测试与演示</Checkbox></div>}
           {shownCockpits.length === 0
             ? <span className="wm-nav-sub wm-nav-empty">{cockpits.length ? '没有正式驾驶舱' : '还没有驾驶舱'}</span>
