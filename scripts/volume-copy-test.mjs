@@ -10,6 +10,7 @@
  *  六、副本被人动过：重拷。
  *  七、大文件只改了几处：只写那几块；变短、变长也对。
  *  八、清单（--manifest）：只有停机那趟成了才写得出来，副本之后又被动过就不写。
+ *  九、停机前占住大库的 checkpoint（scripts/hold-checkpoint.mjs）：补差不用再碰主文件，副本照样完整；到点自己放开。
  */
 import { appendFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -153,6 +154,48 @@ try {
   ok('停机那趟之后没写清单就开始下一批：缺摘要的那一个再比一遍', r.code === 0 && r.out.copied_files === 1 && r.out.written_bytes === 0, r.out);
   poke(join(big, 'poked'), 0, '再'); await sleep(2300); run(big, bigStage, '--final'); r = list(bigStage);
   ok('停机那趟一个摘要都不算，都留到写清单时算', r.code === 0 && r.out.hashed_files === 1 && r.out.files === 4 && !/null/.test(readFileSync(lst, 'utf8')), r.out);
+
+  console.log('九、停机前占住大库的 checkpoint');
+  const HOLD = ['--disable-warning=ExperimentalWarning', 'scripts/hold-checkpoint.mjs'];
+  /** 起辅助进程，等它说出那一行（没说出来的 said 是空的，留给断言去红） */
+  const hold = async (...args) => {
+    const p = spawn(process.execPath, [...HOLD, ...args]), h = { p, line: '', over: new Promise((r2) => p.on('close', (code) => r2(code))) };
+    p.stdout.on('data', (d) => { h.line += d; }); p.stderr.resume();
+    for (let i = 0; i < 200 && !h.line.includes('\n') && p.exitCode === null; i++) await sleep(25);
+    try { h.said = JSON.parse(h.line); } catch { h.said = {}; }
+    return h;
+  };
+  // 演服务：库先长到 8 MB 多，之后一直小笔地写；收到 SIGTERM 就关库退出，报写了几行、关库花了几毫秒
+  const serve = `const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(process.argv[1]);db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;CREATE TABLE t(id INTEGER PRIMARY KEY,k TEXT,v TEXT);CREATE INDEX i ON t(k)');const w=db.prepare('INSERT INTO t(k,v) VALUES(?,?)');let n=0;const put=(c)=>{for(let i=0;i<c;i++){w.run(String(Math.random()),'x'.repeat(900));n++}};db.exec('BEGIN');put(8000);db.exec('COMMIT');db.exec('PRAGMA wal_checkpoint(TRUNCATE)');const go=setInterval(()=>put(10),5);process.on('SIGTERM',()=>{clearInterval(go);const t=performance.now();db.close();process.stdout.write(JSON.stringify({n,close:performance.now()-t}))});console.error('在写')`;
+  const release = async (withHold) => {
+    const vol = join(DIR, `vol-${withHold}`), st = join(DIR, `vol-stage-${withHold}`), db = join(vol, '台库/main.db'); mkdirSync(join(vol, '台库'), { recursive: true });
+    const svc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '-e', serve, db], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let said = ''; svc.stdout.on('data', (d) => { said += d; }); await new Promise((r2) => svc.stderr.once('data', r2));
+    const first = run(vol, st), h = withHold ? await hold('--data', vol, '--min-mb', '4', '--seconds', '60') : null;
+    await sleep(2300); // 主文件要沉两秒，热拷贝才肯记它
+    const second = run(vol, st), size = statSync(db).size; await sleep(1500); // 这一秒半里写的，够触发好几次自动 checkpoint
+    const moved = statSync(db).size !== size, over = new Promise((r2) => svc.on('close', r2)); svc.kill('SIGTERM'); await over;
+    const lived = h?.p.exitCode === null; if (h) { h.p.kill('SIGKILL'); await h.over; } // 容器停了，里面 exec 起来的进程就是这样没的
+    const last = run(vol, st, '--final'), alike = same(vol, join(st, 'data')); let count = -1, sound = '';
+    try { const c = new DatabaseSync(join(st, 'data/台库/main.db')); count = c.prepare('SELECT count(*) n FROM t').get().n; sound = c.prepare('PRAGMA integrity_check').get().integrity_check; c.close(); } catch (e) { sound = e.message; }
+    return { first, second, last, moved, alike, count, sound, lived, svc: JSON.parse(said || '{}'), held: h?.said, main: (last.out?.largest ?? []).find(([rel]) => rel === '台库/main.db') };
+  };
+  const [bare, kept] = await Promise.all([release(false), release(true)]);
+  ok('不占的时候：停机补差要把主文件整个再比一遍（下一条不是碰巧）', bare.last.code === 0 && bare.moved && bare.main?.[1] > 8 * MB && bare.count === bare.svc.n, { last: bare.last.out, moved: bare.moved, count: bare.count, svc: bare.svc });
+  ok('占住以后：主文件不再变，补差只拷 -wal 这些小的', kept.last.code === 0 && !kept.moved && !kept.main && kept.last.out.copied_files > 0 && kept.lived && kept.held.ok && kept.held.held[0][0] === '台库/main.db', { last: kept.last.out, moved: kept.moved, held: kept.held, lived: kept.lived });
+  ok('占住以后拷出来的副本：和源逐字节一样，打得开、完整，最后几笔也在', kept.alike.ok && kept.sound === 'ok' && kept.count === kept.svc.n && kept.count > 8000, { diff: kept.alike.diff, sound: kept.sound, count: kept.count, svc: kept.svc });
+  ok('占着不拖慢服务退出：关库不等它', kept.svc.close < 1000, kept.svc);
+
+  const lone = join(DIR, '带 空格#和?号'); mkdirSync(join(lone, '锁着的'), { recursive: true }); chmodSync(join(lone, '锁着的'), 0o000); const own = new DatabaseSync(join(lone, 'main.db')); own.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE t(v TEXT); INSERT INTO t VALUES('甲')");
+  writeFileSync(join(lone, 'not-a-db'), Buffer.alloc(100)); writeFileSync(join(lone, 'not-a-db-wal'), ''); { const idle = new DatabaseSync(join(lone, 'idle.db')); idle.exec('CREATE TABLE t(v)'); idle.close(); }
+  const timed = await hold('--data', lone, '--min-mb', '0', '--seconds', '1.5'), since = performance.now();
+  const main0 = readFileSync(join(lone, 'main.db')); own.exec("INSERT INTO t VALUES('乙')"); const during = own.prepare('PRAGMA wal_checkpoint(PASSIVE)').get(), untouched = readFileSync(join(lone, 'main.db')).equals(main0), rc = await timed.over, took = performance.now() - since, after = own.prepare('PRAGMA wal_checkpoint(PASSIVE)').get(); own.close();
+  chmodSync(join(lone, '锁着的'), 0o700);
+  ok('只占正开着的库：不是库的、没人开着的都不碰，进不去的目录跳过', timed.said.held?.map((x) => x[0]).join() === 'main.db' && timed.said.missed.length === 0 && !existsSync(join(lone, 'idle.db-wal')), timed.said);
+  ok('占着的时候别人来 checkpoint，主文件一个字节都不动；到点自己放开，服务照常 checkpoint', untouched && during.checkpointed < during.log && rc === 0 && took < 5000 && after.checkpointed === after.log && after.log > 0, { untouched, during, rc, took, after });
+  const small = join(DIR, 'small'); mkdirSync(small); const tiny = new DatabaseSync(join(small, 'main.db')); tiny.exec("PRAGMA journal_mode=WAL; CREATE TABLE t(v)");
+  const tries = [['--data', small], [], ['--data', small, '--seconds', '0'], ['--data', join(DIR, '没有的')]].map((args) => spawnSync(process.execPath, [...HOLD, ...args], { encoding: 'utf8', timeout: 20000 })); tiny.close();
+  ok('只有不够大的库，一个都没占住：退出 1，不空等；参数不对、目录不在：退出 2', tries.map((x) => x.status).join() === '1,2,2,2' && /"ok":false/.test(tries[0].stdout), tries.map((x) => [x.status, x.stdout]));
 } finally { rmSync(DIR, { recursive: true, force: true }); }
 console.log(`volume-copy-test: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
