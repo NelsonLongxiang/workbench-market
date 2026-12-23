@@ -257,7 +257,7 @@ POST             /api/sop/runs/:id/files        上传交付文件（multipart�
 POST             /api/sop/runs/:id/files/refs   引用已有文件（分批，单次 ≤200 条）：items=[{run_id,file_id,read_capability} | {sha256}]，只限同一 SOP；按 run/文件引用要带源 run 读凭证（管理员免），按 sha256 只限管理员；逐条回 linked/duplicate/failed+原因；引用与源共用存储、不占上传配额（20 个/200MB），另限 2000 条；GET …/files 回 quota
 POST             /mcp                           MCP StreamableHTTP（initialize/tools/list/tools/call；35 本地工具，入口开着时另有数据视图 19 个；GET：有效会话令牌挂 SSE、授予变更时写 tools/list_changed，无令牌 401，网关关或通知流已满 405；DELETE → 405）
 GET              /openapi.json                  MCP 工具的 OpenAPI 3.1 文档（同 /api/mcp-rest/openapi.json；只列本会话可调用的工具；会话令牌必带）
-POST             /api/mcp-rest/tools/:name      按 REST 调一个 MCP 工具：请求体 = 工具参数，返回工具结果 JSON；超过 64 KB 只回引用（会话令牌必带；见「MCP 工具的 REST / OpenAPI 开放」）
+POST             /api/mcp-rest/tools/:name      按 REST 调一个 MCP 工具：请求体 = 工具参数（JSON；脚本发来的不看 Content-Type，网页发来的要写明 application/json），返回工具结果 JSON；超过 64 KB 只回引用（会话令牌必带；见「MCP 工具的 REST / OpenAPI 开放」）
 GET              /api/mcp-rest/results/:id      拿引用取大结果：只给建它的会话，按原工具再判一次授权（别的会话、过期、不存在都 404；授权没了 403）
 PUT              /api/mcp-rest/apps/:slug/files/:name  原始字节上传（流式落盘 ≤100MB，返回 id/sha256/mime/url；需 app_files_upload）
 POST             /api/mcp-rest/apps/:slug/files        multipart 上传（字段 file + note/created_by；需 app_files_upload）

@@ -1,6 +1,6 @@
 ---
 name: wm-capability-access
-version: 0.4.1
+version: 0.4.2
 description: 工作台市场·能力接入——agent 怎么找到、申请、调用市场的能力：tools/list 里只有一部分，完整目录在 access_info；参数表按名字取；没批的用 access_request 申请；MCP 和 REST 两条路同一个令牌；结果太大时只给引用，用 url 取或用 result_read 分段读。REST 的完整写法（令牌从哪来、查数据、传文件和取文件、全部地址、状态码）在 references/rest.md。当「找不到想要的工具」「调工具被拒」「要申请权限」「想用 REST 或脚本调」「别的系统要接市场的接口」「用脚本传文件」「结果里只有 result_ref、没有数据」时使用。
 ---
 

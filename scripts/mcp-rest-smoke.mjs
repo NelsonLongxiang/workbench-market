@@ -17,7 +17,7 @@ import { startFakeGithub, ghPublish } from './github-fixture.mjs';
 
 const PORT = Number(process.env.GW_PORT) > 0 ? Number(process.env.GW_PORT) : await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
-const DATA = 'tmp/e2e-mcp-rest-' + Date.now().toString(36);
+const DATA = `tmp/e2e-mcp-rest-${Date.now().toString(36)}-${PORT}`; // 带上端口：两份同一毫秒起跑也不共用一个库
 // --login-gate：同一套判据在 WM_LOGIN_GATE=enforce 下再跑一遍；被测的 /mcp、/openapi.json、/api/mcp-rest/* 请求带 X-Forwarded-For 冒充远程
 // （不享本机命令行豁免，只能靠网关会话令牌过登录门），准备步骤照旧走本机命令行
 const GATE = process.argv.includes('--login-gate');
@@ -165,10 +165,53 @@ try {
   r = await rest('0'.repeat(64), 'workbench_summary', {});
   ok('无效令牌 REST 调用 401', r.status === 401);
 
+  // ============ 写错的时候：参数不悄悄丢掉，地址写错说清楚怎么调 ============
+  const FAR = { 'X-Forwarded-For': '198.51.100.9' }; // 都按远程来的算：本机命令行有豁免，看不出总门怎么回
+  const send = async (method, path, headers = {}, body) => { // 请求头一个不多：给的是字节，不写 Content-Type 就真的没有
+    const x = await fetch(BASE + path, { method, headers: { ...FAR, ...headers }, body: body === undefined ? undefined : Buffer.from(body), redirect: 'manual' });
+    return { status: x.status, body: await x.json().catch(() => null), login: x.headers.get('x-wm-login-required') === '1' };
+  };
+  for (const [what, type] of [['没写', null], ['是表单（curl -d、PowerShell 的缺省）', 'application/x-www-form-urlencoded'], ['是 text/plain', 'text/plain;charset=UTF-8']]) {
+    r = await send('POST', '/api/mcp-rest/tools/access_info', { ...bearer(sess.token), ...(type ? { 'Content-Type': type } : {}) }, '{"tool":"workbench_summary"}');
+    ok(`Content-Type ${what}：JSON 参数照样认，不拿空参数跑完还回 200`, r.status === 200 && r.body?.tool?.name === 'workbench_summary' && !r.body?.catalog, JSON.stringify(r).slice(0, 160));
+  }
+  r = await send('POST', '/api/mcp-rest/tools/access_info', { ...bearer(sess.token), 'Content-Type': 'application/x-www-form-urlencoded' }, 'tool=workbench_summary');
+  ok('请求体真是表单的写法：400 说不是 JSON', r.status === 400 && /JSON/.test(r.body?.error ?? ''), JSON.stringify(r));
+  for (const [what, h] of [['字符集不是 UTF-8', { 'Content-Type': 'application/json; charset=gbk' }], ['压缩方式不认识', { 'Content-Type': 'application/json', 'Content-Encoding': 'zstd' }]]) {
+    r = await send('POST', '/api/mcp-rest/tools/access_info', { ...bearer(sess.token), ...h }, '{}');
+    ok(`请求体${what}：415 说清楚，不是 500`, r.status === 415 && /UTF-8/.test(r.body?.error ?? ''), JSON.stringify(r));
+  }
+  // 网页发来的要写明 JSON（跨站的对抗组在 gateway-default-smoke：网关关着时靠这一条）
+  const PAGE = { Origin: BASE, 'Sec-Fetch-Site': 'same-origin', ...bearer(sess.token) };
+  r = await send('POST', '/api/mcp-rest/tools/access_info', { ...PAGE, 'Content-Type': 'text/plain' }, '{"tool":"workbench_summary"}');
+  ok('网页里写成 text/plain：415 说要写明 JSON，不拿空参数跑', r.status === 415 && /Content-Type: application\/json/.test(r.body?.error ?? ''), JSON.stringify(r).slice(0, 160));
+  r = await send('POST', '/api/mcp-rest/tools/access_info', { ...PAGE, 'Content-Type': 'application/json; charset=utf-8' }, '{"tool":"workbench_summary"}');
+  ok('网页里写明 JSON：照常', r.status === 200 && r.body?.tool?.name === 'workbench_summary', JSON.stringify(r).slice(0, 160));
+  const probe = (id) => ((r.body?.self_probe?.rows ?? []).find((x) => x.id === id) ?? {}).verdict;
+  r = await call('GET', '/api/health');
+  ok('启动自检有两行：别的站的网页写成纯文本要拒；登录门开着时，名字只差一点的地址照样要登录', probe('market.mcp-rest.foreign-page-plain-text') === 'pass' && probe('market.mcp-rest.near-miss-gated') === (GATE ? 'pass' : undefined), JSON.stringify(r.body?.self_probe).slice(0, 200));
+  const teaches = (x) => x.status === 404 && !x.login && /POST \/api\/mcp-rest\/tools\//.test(x.body?.hint ?? '') && !/Admin-Token|登录/.test(JSON.stringify(x.body));
+  for (const [what, m, p] of [
+    ['漏了 tools/', 'POST', '/api/mcp-rest/access_info'], ['没写工具名', 'POST', '/api/mcp-rest/tools/'], ['用 GET 调工具', 'GET', '/api/mcp-rest/tools/access_info'],
+    ['用 DELETE 调工具', 'DELETE', '/api/mcp-rest/tools/access_info'], ['只写到根', 'GET', '/api/mcp-rest'], ['往根上写', 'POST', '/api/mcp-rest'], ['台的标识写得不对', 'PUT', '/api/mcp-rest/apps/Bad_Slug/files/a.csv'],
+    ['票少抄了一截', 'PUT', '/api/mcp-rest/uploads/abc'], ['大小写混着写', 'POST', '/API/MCP-Rest/nope'],
+  ]) {
+    const asked = [await send(m, p, bearer(sess.token), m === 'GET' ? undefined : '{}'), await send(m, p, {}, m === 'GET' ? undefined : '{}')];
+    ok(`地址写错（${what}）：404 加怎么调，带不带令牌都一样，不说要口令、要登录`, asked.every(teaches), JSON.stringify(asked).slice(0, 260));
+  }
+  // 放宽只到这组地址为止：名字相近的照旧拦，带着真口令也不会多出一条写的路
+  const near = [await send('POST', '/api/mcp-restx', bearer(sess.token), '{}'), await send('POST', '/api/mcp-rest.x', bearer(sess.token), '{}'), await send('POST', '/api/mcp/sessions', bearer(sess.token), '{"name":"syn-sneak"}')];
+  ok('名字相近的、别的管理写：照旧要口令或登录', near.every((x) => (GATE ? x.status === 401 && x.login : x.status === 403)), JSON.stringify(near).slice(0, 260));
+  r = await send('POST', '/api/mcp-rest/sessions', { ...AT, 'Content-Type': 'application/json' }, '{"name":"syn-sneak"}');
+  const names = (await call('GET', '/api/mcp/sessions', undefined, AT)).body;
+  ok('带着管理口令写没有的地址：一样 404，什么都没建', teaches(r) && Array.isArray(names) && names.every((x) => x.name !== 'syn-sneak'), JSON.stringify(r));
+
   // ============ 请求体上限 ============
   const big = JSON.stringify({ pad: 'x'.repeat(5 * 1024 * 1024) });
   r = await call('POST', '/api/mcp-rest/tools/workbench_summary', big);
   ok('匿名 5MB 请求体 413', r.status === 413, `status=${r.status}`);
+  r = await call('POST', '/api/mcp-rest/tools/workbench_summary', big, { 'Content-Type': 'text/plain' });
+  ok('匿名 5MB、类型不写成 JSON：一样 413', r.status === 413, `status=${r.status}`);
   r = await call('POST', '/api/mcp-rest/tools/workbench_summary', big, bearer('0'.repeat(64)));
   ok('无效令牌 5MB 请求体 413', r.status === 413, `status=${r.status}`);
   r = await call('POST', '/api/mcp-rest/tools/workbench_summary', big, bearer(sess.token));

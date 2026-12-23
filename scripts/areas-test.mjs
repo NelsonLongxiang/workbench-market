@@ -1035,9 +1035,11 @@ try {
       const visible = await callTool(unbound.token, 'access_info', { capability: readCap });
       const restRead = await restCap(readCap, { text: 'hello' });
       const mcpRead = await invoke(readCap, { text: 'hello' });
+      const restPlain = await restCap(readCap, { text: 'hello' }, { ...bearer, 'content-type': 'application/x-www-form-urlencoded' });
       check(capApprove.status === 200 && visible.json?.capability?.granted && restRead.status === 200 &&
         restRead.json?.principal === 'user:tom' && JSON.stringify(restRead.json) === JSON.stringify(rpcResult(mcpRead)),
         'G3 批准后按实际目标和本人授予走同一个处理器', { capApprove, visible, restRead, mcpRead });
+      check(restPlain.status === 200 && JSON.stringify(restPlain.json) === JSON.stringify(restRead.json), 'G3 没写 Content-Type: application/json：参数照样认，结果一样', restPlain);
       const irrelevant = await invoke('area.read', {});
       const forged = await restCap(readCap, { text: 'x', principal: 'user:olga' });
       const noText = await restCap(readCap, {});
