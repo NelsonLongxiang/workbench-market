@@ -175,6 +175,7 @@ try {
         q.group = { type: 'array', items: { type: 'string' }, description: '按哪些列分组' };
         delete q.measures.items.properties.where;
         delete q.measures.items.properties.format;
+        q.measures.description = q.measures.description.replace(/，一次一起算。查一张表每列缺多少.*$/, ''); // 多列一次问完的写法
         return c;
       },
       // #1287：dataset_define 的说明加了「数据集说明写 description（用途/来源/口径/维护方），可以不写」，

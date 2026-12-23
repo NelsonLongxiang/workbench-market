@@ -205,6 +205,8 @@ const OPS = new Map<string, string>([
 ]);
 /** #1401：is_blank 认的空白，和 JavaScript 的 trim() 同一套（含全角空格 U+3000、不换行空格 U+00A0） */
 const BLANK_CHARS = '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
+/** 别的地方用来表示「没填」的写法：空串、只有空白、null、none、nan、n/a、横线 */
+const blankWord = (v: unknown): boolean => typeof v === 'string' && v.length <= 40 && /^(null|none|nan|undefined|n\/a|-*)$/i.test(v.trim());
 const unknownOp = (at: string, op: unknown): string => `${at}：不认识的比较符 ${String(op).slice(0, 40)}。能用的：${[...OPS.keys()].filter((k) => !CMP.has(k)).join('、')}`;
 const CMP = new Map<string, string>([['eq', '='], ['ne', '<>'], ['gt', '>'], ['gte', '>='], ['lt', '<'], ['lte', '<=']]);
 const FNS = ['count', 'count_distinct', 'sum', 'avg', 'min', 'max'];
@@ -311,7 +313,8 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
     } else if (raw === undefined) invalid(`${at}：缺 value`);
     const one = (v: unknown): string | number => {
       const r = coerceValue(c.type, v, fromParam);
-      if ('error' in r) return invalid(`${at}（列 ${c.name}）：${r.error}`);
+      // 数字、日期这些列写不进空串：拿空串或「null」这类字来查没填的，直接说该用哪个比较符，不让人一列一列地试
+      if ('error' in r) return invalid(`${at}（列 ${c.name}）：${r.error}${blankWord(v) ? '。查没填的用 is_blank，查填了的用 not_null，都不写 value' : ''}`);
       if (r.value === null) return invalid(`${at}：值不能为空（判空用 is_null）`);
       return r.value;
     };

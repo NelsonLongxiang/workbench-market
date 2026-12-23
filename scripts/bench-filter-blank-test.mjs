@@ -33,6 +33,7 @@ try {
     { name: 'price', type: 'decimal', label: '单价' },
     { name: 'moq', type: 'integer', label: '起订量' },
     { name: 'day', type: 'date', label: '日期' },
+    { name: 'at', type: 'datetime', label: '时间' },
     { name: 'sample', type: 'boolean', label: '有样' },
     { name: 'pic', type: 'image', label: '图' },
   ] }, ctx());
@@ -60,11 +61,33 @@ try {
   ok(`和 JavaScript trim() 同一套空白：${SPACES.length} 个逐个都算`, SPACES.length >= 25 && all === SPACES.length, { all, of: SPACES.length });
 
   console.log('二、别的列型（写不进空串，等同 is_null）');
-  await s.append('replies', [{ id: 'z-filled', price: 0, moq: 0, day: '2026-01-02', sample: false, pic: 'a/b.png' }], ctx());
-  for (const col of ['price', 'moq', 'day', 'sample', 'pic']) {
+  await s.append('replies', [{ id: 'z-filled', price: 0, moq: 0, day: '2026-01-02', at: '2026-01-02T08:00:00+08:00', sample: false, pic: 'a/b.png' }], ctx());
+  for (const col of ['price', 'moq', 'day', 'at', 'sample', 'pic']) {
     const a = await ids([{ col, op: 'is_blank' }]), b = await ids([{ col, op: 'is_null' }]);
     ok(`${col}：和 is_null 一样，0 / false / 有值的行不算没填`, a === b && !a.split(',').includes('z-filled') && a.split(',').length === Object.keys(texts).length, { a, b });
   }
+
+  console.log('二之二、拿空串去比（写不进空串的列）：报错直接说该用哪个比较符');
+  const said = async (filter) => { try { await ids(filter); return '没报错'; } catch (e) { return String(e.message); } };
+  const HINT = '查没填的用 is_blank，查填了的用 not_null，都不写 value';
+  for (const [col, was] of [['price', '须为数字'], ['moq', '须为整数'], ['day', '日期须为 YYYY-MM-DD'], ['at', '时间须为带时区的 ISO 写法'], ['sample', '须为 true 或 false']]) {
+    const texts = [await said([{ col, op: '=', value: '' }]), await said([{ col, op: '!=', value: '' }]), await said([{ col, op: 'in', values: ['  '] }])];
+    ok(`${col}：=、!=、in 写空串，原来的话照说（${was}），后面加上该怎么写`, texts.every((t) => t.includes(was) && t.endsWith(HINT)), texts);
+  }
+  const words = await Promise.all(['null', 'None', 'NaN', 'n/a', '-'].map((value) => said([{ col: 'price', op: '!=', value }])));
+  ok('写的是 null、none、n/a、横线这类字：一样', words.every((x) => x.endsWith(HINT)), words);
+  const began = performance.now(), long = await said([{ col: 'price', op: '=', value: ' '.repeat(400_000) + 'x' }]);
+  ok('很长的一串空白：照样马上答（不在这上面反复试）', long.includes('须为数字') && performance.now() - began < 500, { ms: Math.round(performance.now() - began), long: long.slice(0, 80) });
+  let t = await said([{ col: 'moq', op: '=', value: '12' }]);
+  ok('写的不是空串（数字写成了文本）：只说类型不对，不往查缺上引', t.includes('须为整数') && !t.includes('is_blank'), t);
+  t = await said([{ col: 'day', op: '=', value: '-5' }]);
+  ok('带数字的横线不当成没填', t.includes('日期须为') && !t.includes('is_blank'), t);
+  t = await said([{ col: 'moq', op: '=', value: null }]);
+  ok('写 null：照旧提示用 is_null', t.includes('判空用 is_null'), t);
+  got = await ids([{ col: 'lead_time', op: '=', value: '' }]);
+  ok('文本列照旧能和空串比（空串是一个值）', got === 'empty', got);
+  t = await (async () => { try { await s.query({ dataset: 'replies', measures: [{ as: 'n', fn: 'count', where: [{ col: 'id', op: '!=', value: '' }, { col: 'moq', op: '!=', value: '' }] }] }); return '没报错'; } catch (e) { return String(e.message); } })();
+  ok('度量的 where 里一样，还指明是第几项第几条', t.includes('measures 第 1 项 的 where 第 2 条（列 moq）') && t.endsWith(HINT), t);
 
   console.log('三、和别的条件、度量一起用（参数对得上位）');
   got = await ids([{ col: 'line', op: '=', value: 'L2' }, { col: 'lead_time', op: 'is_blank' }, { col: 'id', op: 'prefix', value: 's' }]);
