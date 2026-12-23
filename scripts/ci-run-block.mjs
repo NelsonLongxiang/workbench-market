@@ -5,6 +5,7 @@
  *   node scripts/ci-run-block.mjs --worktree <工作树根> --out <任务输出根> [--job tsc-and-syntax] [--workflow .github/workflows/ci.yml]
  *        [--runtime-dir <短路径>] [--python <已有的 python 命令>] [--profile fast | --step <序号> ... | --step-name <名字片段> ...] [--plan] [--review-env]
  *
+ * 重的服务端套件在另一个作业 server-suites 里（和 tsc-and-syntax 并行）：要全部复放，两个作业各跑一次（--job server-suites）。
  * --profile fast：按 tsc-and-syntax 的脚本身份选秒级基线与路线体检，保留各步骤完整 run。
  * 配合 --plan 可列出命中的步骤、脚本和理由；results.json 的 selection 保留清单。必需脚本未匹配到时报 INCOMPLETE。
  *
