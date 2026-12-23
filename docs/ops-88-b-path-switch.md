@@ -13,6 +13,8 @@
 | `<市场地址>` | 市场对外地址（含端口） |
 | `<网络 A>` `<网络 B>` `<网络 C>` | 容器接入的三张 docker 网络 |
 | `<CID>` | 当窗实际容器 ID（不写死） |
+| `<数据卷>` | workbench 的数据卷 |
+| `<暂存目录>` | 冷备用的副本，和冷备在同一块盘上，一直留着 |
 
 ## 适用与相邻条目
 
@@ -27,6 +29,7 @@
 3. 令牌文件非空且含 `WM_GITHUB_TOKEN=` 行：只查存在性与长度，不打印值。
 4. 静默闸以 `docker inspect <CID> --format '{{.State.Status}}'` 的 `exited` 为准，不看 `compose stop` 的退出码。
 5. 入口链工具可执行、状态目录可写。
+6. 热拷贝两趟都退出 0（见「冷备」）。
 
 ## 序列（参数化，不手抄 CID）
 
@@ -39,7 +42,7 @@ b-path-switch.sh switch    (同参数) [--workbench-name <workbench 容器>] \
 b-path-switch.sh rollback  --workbench-cid <workbench CID> [--lc-cid <CID> --web-cid <CID>] --state-dir <状态目录>
 ```
 
-1. T0 落盘 → `docker stop` 目标 → 轮询 `inspect` 至 `exited` → `POST-STOP-PASS`。
+1. T0 落盘 → `docker stop` 目标 → 轮询 `inspect` 至 `exited` → `POST-STOP-PASS` → **补差**（见「冷备」；退出码不是 0 就把旧容器原样启动，这一批不上）。
 2. 入口链 `preflight --originals <实际停的 CID>`（只停 workbench 就只传它；对未停容器传与会 die 3——这是入口链的退出码，不是 `b-path-switch.sh` 的 rc2）。
 3. workbench 改名为 `<workbench 容器>-old-<UTC>`，三网 disconnect（停态保留原 CID）。
 4. 派生 `docker create` 参数：从原容器 `docker inspect` 复刻 Config/HostConfig，只换镜像；旧 `WM_GITHUB_TOKEN` 剔除，新值只经 `--env-file` 交给 `docker create`（不进 argv、不进日志）。
@@ -47,11 +50,33 @@ b-path-switch.sh rollback  --workbench-cid <workbench CID> [--lc-cid <CID> --web
 6. `entry-chain.sh start --candidate <新 CID>`，守 T0+720；rc124 不重发。
 7. 验收（下节）通过后，`--replace all` 时依次 start 回 lifecycle/web。
 
+## 冷备：停下之前先拷一份，停下之后只补改过的
+
+停机的时间几乎都花在冷备上：第五十次上线停 82 秒，打包 29 秒、算摘要 13 秒、逐字节比对 35 秒，换容器本身 4 秒；数据卷每天还在长。所以分三段做，停机里只剩补差这一段。脚本是 `scripts/volume-copy.mjs`，候选镜像里就有。
+
+```bash
+copy() { docker run --rm --user 0 --network none -v <数据卷>:/from:ro -v <暂存目录>:/stage <候选镜像> \
+  node /app/scripts/volume-copy.mjs --from /from --stage /stage "$@"; }
+
+copy && copy          # 停机前：服务照常跑。第一趟拷全部（以后每批只拷上一批之后改过的），第二趟补上第一趟期间改过的
+# … docker stop，等到 exited …
+copy --final          # 停机中：只补两趟之间改过的，再把两边整个走一遍。退出码 0 才算冷备成了
+# … 换容器、启动、就绪、验收 1～3 …
+sudo tar -C <暂存目录>/data -cf wm-data-cold-<UTC>.tar .     # 就绪之后：对着副本打包、算摘要、比对，都不占停机
+```
+
+- 标准输出一行 JSON：`files`、`bytes` 是整份副本有多少，`copied_files`、`copied_bytes` 是这一趟拷了多少，`ms` 是花了多久。`files`、`bytes` 要和上一批差得不多。
+- `copy --final` 退出 0 说明：源在这一趟里没有变过，副本的路径、大小、权限、属主和源一样，每个拷过的文件都读回来核过摘要。没改过的不重拷：inode、大小、mtime、ctime 都和上一趟记的一样才算没改过，ctime 改不回去。
+- 成了之后暂存目录里有 `manifest.sha256`：在 `data/` 里跑 `sha256sum -c ../manifest.sha256` 就能把整份核一遍；从冷备恢复出来的卷也用它核。
+- 它只在暂存目录里删东西，而且那里要么是空的、要么是它自己建的；数据卷以只读方式挂进去。
+- 数据卷名写错时 docker 会建一个空卷，脚本看到源里一个文件都没有就退出 1，不会把副本清掉。
+
 ## 失败分支
 
 | 分支 | 表现 | 处置 |
 | --- | --- | --- |
 | preflight 拒（`b-path-switch.sh`） | 目标容器仍 running / 令牌文件缺行或为空 / 镜像不可见 / 入口链不可执行 | 先修前置，工具不停未授权的容器；`b-path-switch.sh` 退出 2；入口链自己拒绝时退出 3（如对未停容器传 `--originals`） |
+| 停机后补差不成（`copy --final` 退出 1） | 停机时间里源还在变，或副本对不上 | 把旧容器原样启动，这一批不上；留下那一行 JSON 再查 |
 | compare 失败（入口链退出码） | rc1，候选未启动 | 整改候选参数或镜像；重跑或直接 rollback |
 | start 超时（入口链退出码） | rc124，不重发 | 直接 rollback，别反复 start |
 | 验收 1～3 不过 | rc1 | 先取证（health/日志/令牌长度），再 rollback |

@@ -28,6 +28,7 @@ node scripts/tech-route-check.mjs    # 路线体检：结构数字对照 tech-ro
 node scripts/report-template-p0-browser.mjs  # 报告模板 P0 合成试排（不接生产；范围与可选 PDF 内容核对见 docs/report-template-p0.md）
 node scripts/surface-snapshot.mjs     # 对外面的快照：改了路由、MCP 工具或表结构后，加 --write 重新生成
 node scripts/route-replay-test.mjs    # 路由录制回放：对同一组请求重放，状态码、响应头和响应体要和录下来的一样（有意改了行为加 --record 重录）
+node scripts/volume-copy.mjs          # 上线冷备的两趟拷贝：停机前先拷一份，停下之后只补改过的（用法见 docs/ops-88-b-path-switch.md「冷备」）
 node scripts/upgrade-smoke.mjs        # 升级冒烟：线上发布分支的库换成本检出的代码启动、再退回去，全程合成数据（--base 换基线）
 A2A_UPSTREAM_DIR=<上游检出> node scripts/contract-upstream-test.mjs  # 契约联调：上游 a2a-net 的 superagent 宿主当对端（夹具 scripts/contract/market-superagent.spec.ts，拷进上游 tests/mesh/ 跑；只听回环、临时目录、合成数据；NODE_ENV=production 或设了 DATA_DIR 拒绝运行；CI 的 upstream-contract job）
 ```
