@@ -16,7 +16,6 @@
  *
  *   node scripts/team-assistant-mark-test.mjs
  */
-import { createServer } from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
@@ -25,6 +24,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
 import { scopeGrantRows, seedArea } from './lib/area-seed.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(join(HERE, '..'));
@@ -63,14 +63,6 @@ const check = (ok, label, detail = '') => {
 };
 const show = (o) => JSON.stringify(o);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function freePort() {
-  const probe = createServer();
-  await new Promise((r) => probe.listen(0, '127.0.0.1', r));
-  const { port } = probe.address();
-  await new Promise((r) => probe.close(r));
-  return port;
-}
 
 const data = join(OUT, 'data');
 let child = null;

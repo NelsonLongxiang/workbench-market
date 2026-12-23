@@ -8,7 +8,6 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign as edSign, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { createServer as netServer } from 'node:net';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -17,6 +16,7 @@ import { spawn as nativeSpawn } from 'node:child_process';
 import { spawn } from './owned-script-fixture.mjs';
 import { startFakeGithub, ghPublish } from './github-fixture.mjs';
 import { signCard } from '@nelsonlongxiang/dsh-open-a2a-net/card';
+import { freePort } from './lib/free-port.mjs';
 
 const originSrc = process.env.A2A_ORIGIN_SRC ?? resolve('..', 'dsh-open-a2a-net', 'src', 'origin-claim.ts');
 const { signOriginClaim } = await import(pathToFileURL(originSrc).href);
@@ -26,7 +26,7 @@ const out = mkdtempSync(resolve('tmp', 'a2a-direct-sig-'));
 const DATA = join(out, 'data');
 mkdirSync(DATA);
 const TOKEN = 'sig-smoke-admin';
-const reserve = netServer(); await new Promise((r) => reserve.listen(0, '127.0.0.1', r)); const PORT = reserve.address().port; await new Promise((r) => reserve.close(r));
+const PORT = await freePort();
 const BASE = 'http://127.0.0.1:' + PORT;
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ ' + name + ' ' + extra); } };

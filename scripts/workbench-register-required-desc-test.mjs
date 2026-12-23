@@ -6,10 +6,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
-import { createServer } from 'node:net';
 import { join } from 'node:path';
-
-const freePort = () => new Promise((ok) => { const srv = createServer().listen(0, '127.0.0.1', () => { const p = srv.address().port; srv.close(() => ok(p)); }); });
+import { freePort } from './lib/free-port.mjs';
 
 async function startServer() {
   const port = await freePort();

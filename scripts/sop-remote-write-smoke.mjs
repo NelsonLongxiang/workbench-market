@@ -3,11 +3,11 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { spawn } from './owned-script-fixture.mjs';
 import { instanceStartError, startWithEnvironmentRetry } from './lib/self-probe-env.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 if (process.argv.length !== 2) throw new Error('本脚本使用自建合成 SOP，请直接运行，不传源库或地址');
 
@@ -19,16 +19,6 @@ const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 const tmp = join(ROOT, 'tmp');
 mkdirSync(tmp, { recursive: true });
 const fixture = mkdtempSync(join(tmp, 'sop-remote-write-'));
-
-async function freePort() {
-  const probe = createServer();
-  const listening = once(probe, 'listening');
-  probe.listen(0, '127.0.0.1');
-  await listening;
-  const { port } = probe.address();
-  await new Promise(resolve => probe.close(resolve));
-  return port;
-}
 
 async function stop(child) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;

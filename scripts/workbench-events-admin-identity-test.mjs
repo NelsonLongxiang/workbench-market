@@ -16,10 +16,10 @@
  *   node scripts/workbench-events-admin-identity-test.mjs --root DIR   测另一棵目录树（变异测试用）
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { createServer } from 'node:net';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -94,8 +94,6 @@ const EXPECTED = [
   'GET /api/workbench-events', 'GET /api/workbench-events/:eventId', 'POST /api/workbench-events/:eventId/decision',
 ];
 const ADDED = EXPECTED.filter((r) => r.includes('/api/workbench-events'));
-
-const freePort = () => new Promise((ok, no) => { const s = createServer(); s.unref(); s.on('error', no); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 
 const SEED = `
 const at = (p) => ${JSON.stringify(pathToFileURL(ROOT).href)} + '/' + p;

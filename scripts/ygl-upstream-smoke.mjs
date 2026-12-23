@@ -4,13 +4,12 @@
  *  子进程环境不含市场口令且 YGL_VERIFY_ALLOW_CMD 显式为空、按会话授权（只读会话调不了 write）、超时后杀进程并在下次调用时重启、改配置后换工作区。 */
 import { spawn } from './owned-script-fixture.mjs';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { freePort as reservePort } from './lib/free-port.mjs';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
-async function reservePort() { const s = createServer(); await new Promise((r) => s.listen(0, '127.0.0.1', r)); const p = s.address().port; await new Promise((r) => s.close(r)); return p; }
 
 const tmp = resolve('tmp/ygl-upstream-' + Date.now().toString(36));
 const data = join(tmp, 'data'), pnpm = join(tmp, 'pnpm'), teamA = join(tmp, 'team-a'), teamB = join(tmp, 'team-b'), teamC = join(tmp, 'team-c'), ownHome = join(tmp, 'own-home');

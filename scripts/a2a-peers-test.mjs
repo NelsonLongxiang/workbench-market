@@ -19,13 +19,13 @@
  *   node scripts/a2a-peers-test.mjs --root DIR   测另一棵目录树
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { createServer as netServer } from 'node:net';
 import { createServer } from 'node:http';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { signCard, encodePublicKey } from '@nelsonlongxiang/dsh-open-a2a-net/card';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -37,7 +37,6 @@ const ADMIN_TOKEN = 'peers-synthetic-admin';
 let pass = 0, fail = 0;
 const check = (ok, label, detail = '') => { if (ok) pass++; else fail++; console.log(`  ${ok ? '✓' : '✗'} ${label}${ok || !detail ? '' : `（${detail}）`}`); };
 const show = (v) => JSON.stringify(v);
-const freePort = () => new Promise((ok) => { const s = netServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 const fp = (key) => 'sha256:' + createHash('sha256').update(Buffer.from(encodePublicKey(key.publicKey), 'base64')).digest('hex');
 
 /** 一个假对端：出示签名名片；key 可以换；tamper 为真时出示改过一个字的名片；down 为真时 404 */

@@ -12,11 +12,11 @@
  *   node scripts/mcp-context-size.mjs --json FILE  另把全部数字写成 JSON
  *   node scripts/mcp-context-size.mjs --check      自检：数字都成形（接进 CI 用）
  */
-import { createServer } from 'node:net';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from './owned-script-fixture.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -33,14 +33,6 @@ export function measure(text) {
   let cjk = 0, other = 0;
   for (const ch of s) { if (CJK.test(ch)) cjk++; else other++; }
   return { bytes: Buffer.byteLength(s, 'utf8'), chars: cjk + other, est_tokens: Math.round(cjk + other / 4) };
-}
-
-async function freePort() {
-  const p = createServer();
-  await new Promise((r) => p.listen(0, '127.0.0.1', r));
-  const { port } = p.address();
-  await new Promise((r) => p.close(r));
-  return port;
 }
 
 let child = null, log = '';

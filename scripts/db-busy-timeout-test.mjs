@@ -16,9 +16,9 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -88,7 +88,7 @@ try {
 
   // ---------- 起实例：另一个连接正在写同一个库 ----------
   {
-    const port = await new Promise((ok) => { const v = createServer(); v.listen(0, '127.0.0.1', () => { const { port: p } = v.address(); v.close(() => ok(p)); }); });
+    const port = await freePort();
     mkdirSync(join(OUT, 'ext'), { recursive: true });
     const h = holdLock(join(data, 'workbench-market.db'), 1500);
     await h.locked;

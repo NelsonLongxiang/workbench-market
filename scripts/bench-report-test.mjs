@@ -51,6 +51,7 @@ import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
 import { areaSeed } from './lib/area-seed.mjs';
 import { REPORT_LIST_CLAIMS_MAX, reportListSource } from '../server/src/services/bench-store-core.ts';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -63,7 +64,6 @@ const REMOTE = { 'x-forwarded-for': '192.0.2.62' };
 let pass = 0, fail = 0;
 const check = (ok, label, detail = '') => { if (ok) pass++; else fail++; console.log(`  ${ok ? '✓' : '✗'} ${label}${ok || !detail ? '' : `（${typeof detail === 'string' ? detail : JSON.stringify(detail)}）`}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function freePort() { const p = createServer(); await new Promise((r) => p.listen(0, '127.0.0.1', r)); const { port } = p.address(); await new Promise((r) => p.close(r)); return port; }
 
 const running = [];
 async function boot(name, extraEnv = {}, { expectFail = false } = {}) {

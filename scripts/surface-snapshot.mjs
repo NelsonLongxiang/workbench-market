@@ -14,11 +14,11 @@
  *       缺省打到标准输出，--out 写到指定文件（部署方放进自己的私有仓库）。不写 surfaces/、不和核心快照比、不进体检预算
  */
 import { spawn } from './owned-script-fixture.mjs';
-import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -81,14 +81,6 @@ function releaseStub() {
 const cleanups = [];
 function cleanupAll() { while (cleanups.length) { try { cleanups.pop()(); } catch { /* 收尾不再抛 */ } } }
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { cleanupAll(); process.exit(130); });
-
-async function freePort() {
-  const probe = createServer();
-  await new Promise((r) => probe.listen(0, '127.0.0.1', r));
-  const { port } = probe.address();
-  await new Promise((r) => probe.close(r));
-  return port;
-}
 
 function readSchema(file) {
   const db = new DatabaseSync(file, { readOnly: true });

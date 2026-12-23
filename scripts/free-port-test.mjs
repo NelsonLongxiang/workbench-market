@@ -1,8 +1,16 @@
 #!/usr/bin/env node
-/** scripts/lib/free-port.mjs 的正反例：端口不重复、相邻端口一并预留、被占的端口不会发出、withPortRetry 只对端口原因重试。 */
+/** scripts/lib/free-port.mjs 的正反例：端口不重复、相邻端口一并预留、被占的端口不会发出、几个进程同时取也不撞、withPortRetry 只对端口原因重试。 */
 import { createServer } from 'node:net';
+import { spawn } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { freePort, withPortRetry } from './lib/free-port.mjs';
 
+if (process.argv[2] === '--take') { // 子进程：取够数，一行打出来，等父进程关掉输入再退（取到的端口这期间一直算占着）
+  const mine = []; for (let i = 0; i < 100; i++) mine.push(await freePort());
+  console.log(`TAKEN ${JSON.stringify(mine)}`);
+  process.stdin.resume(); await new Promise((r) => process.stdin.on('end', r)); process.exit(0);
+}
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n} ${x}`); } };
 const listen = (port) => new Promise((resolve) => { const s = createServer(); s.once('error', () => resolve(null)); s.listen(port, '127.0.0.1', () => resolve(s)); });
@@ -45,6 +53,20 @@ held.forEach((s) => s.close());
   } finally { Math.random = realRandom; }
 }
 
+// 几个进程同时取：CI 里身份套件和变异测试在一台机器上同时起实例，「取到端口」到「实例绑上」之间别的进程不能拿到同一个
+{
+  const kids = Array.from({ length: 8 }, () => spawn(process.execPath, [import.meta.filename, '--take'], { stdio: ['pipe', 'pipe', 'inherit'] }));
+  const lists = await Promise.all(kids.map((k) => new Promise((resolve) => { createInterface({ input: k.stdout }).on('line', (l) => { if (l.startsWith('TAKEN ')) resolve(JSON.parse(l.slice(6))); }); k.once('exit', () => resolve([])); })));
+  const owner = new Map(), clash = [];
+  lists.forEach((l, k) => l.forEach((p) => { for (const q of [p, p + 1]) { if (owner.has(q) && owner.get(q) !== k) clash.push(q); owner.set(q, k); } }));
+  ok('8 个进程同时各取 100 次：端口（连同相邻的 +1）没有一个重了', lists.every((l) => l.length === 100) && clash.length === 0, JSON.stringify({ 取到: lists.map((l) => l.length), 撞了: clash.length }));
+  const theirs = lists[0][0], realRandom = Math.random;
+  let again = 0;
+  try { Math.random = () => (theirs - 20000 + 0.5) / 12000; again = await freePort(); } finally { Math.random = realRandom; } // 随机挑中的恒为别的进程取走、还没绑上的那一个
+  ok('别的进程取走、还没绑上的端口，本进程挑中了也不发出', again !== theirs && !owner.has(again), JSON.stringify({ theirs, again }));
+  kids.forEach((k) => k.stdin.end());
+}
+
 // withPortRetry
 let calls = 0;
 const r1 = await withPortRetry(async () => { if (++calls < 3) { const e = new Error('listen EADDRINUSE: address already in use'); throw e; } return 'ok'; }, 3, () => {});
@@ -57,6 +79,10 @@ calls = 0;
 let err2 = null;
 try { await withPortRetry(async () => { calls++; throw new Error('SyntaxError: 代码改坏了'); }, 3, () => {}); } catch (e) { err2 = e; }
 ok('别的原因（代码起不来）不重试，直接抛', err2 && calls === 1);
+
+// 原来一百多个脚本各抄了一份「听 0 端口、记下号、马上关掉」，抄的那份不占住，两套测试同机并行时偶发起不来。都收进共享件，不再各写各的
+const own = readdirSync(import.meta.dirname).filter((f) => f.endsWith('.mjs') && f !== 'free-port-test.mjs').filter((f) => { const s = readFileSync(`${import.meta.dirname}/${f}`, 'utf8'); return /function \w*[pP]ort\w*\([^)]*\) \{\s*const \w+ = \w+\(\);[\s\S]{0,200}?listen\(0/.test(s) || /listen\(0, '127\.0\.0\.1'[^\n]*address\(\)[^\n]*\.close\(/.test(s); });
+ok('脚本都用共享件取端口，没有自己抄一份的', own.length === 0, own.join('、'));
 
 console.log(`free-port-test: ${pass} passed / ${fail} failed`);
 process.exit(fail ? 1 : 0);

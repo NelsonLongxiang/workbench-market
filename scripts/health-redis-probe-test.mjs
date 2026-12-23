@@ -12,11 +12,11 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { createServer } from 'node:net';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { freePort } from './lib/free-port.mjs';
 
 const ROOT = resolve('.');
 const OUT = resolve('tmp/health-redis-probe-' + Date.now());
@@ -71,14 +71,6 @@ process.on('message', (msg) => {
   process.send?.({ kind: 'fake-redis-ack', id: msg.id });
 });
 `, 'utf8');
-
-async function freePort() {
-  const s = createServer();
-  await new Promise((r) => s.listen(0, '127.0.0.1', r));
-  const port = s.address().port;
-  await new Promise((r) => s.close(r));
-  return port;
-}
 
 function httpGet(port, path) {
   return new Promise((res, rej) => {

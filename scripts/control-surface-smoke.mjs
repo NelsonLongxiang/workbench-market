@@ -6,31 +6,15 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { createServer, request } from 'node:http';
-import { createServer as createNetServer } from 'node:net';
 import { join, resolve } from 'node:path';
+import { freePort } from './lib/free-port.mjs';
 
 const TMP = resolve('tmp/control-surface-smoke-' + Date.now().toString(36));
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n} ${x}`); } };
 const servers = [];
 
-// 端口一律让系统分配：先监听 0 拿到空闲端口再关掉；本脚本已发出的端口也不再重复发（关闭到子进程绑定之间的窗口里系统可能把同一端口再给下一次）。
-// 随机取 20000–32000 不查占用，撞上同脚本里已在跑的实例时请求会落到旧实例（PR #1163 的 CI 失败即此例）。
-const taken = new Set();
-// 「缺省不开控制面」的断言看业务端口 + 1 有没有监听，所以相邻的 + 1 也要空闲并一并预留。
-const listenFree = (port) => new Promise((resolveP) => {
-  const probe = createNetServer();
-  probe.once('error', () => resolveP(0));
-  probe.listen(port, '127.0.0.1', () => { const { port: p } = probe.address(); probe.close(() => resolveP(p)); });
-});
-async function freePort() {
-  for (let i = 0; i < 50; i++) {
-    const port = await listenFree(0);
-    if (port && port <= 65533 && !taken.has(port) && !taken.has(port + 1) && await listenFree(port + 1)) { taken.add(port); taken.add(port + 1); return port; }
-  }
-  throw new Error('50 次都没取到未用过的空闲端口');
-}
-
+// 取端口用共享件：「缺省不开控制面」的断言看业务端口 + 1 有没有监听，共享件会把相邻的 + 1 一并留空。
 async function boot(tag, extraEnv) {
   const port = await freePort();
   const data = join(TMP, `data-${tag}`); mkdirSync(data, { recursive: true });

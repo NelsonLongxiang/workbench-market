@@ -13,7 +13,6 @@
  *   node scripts/delegated-bench-test.mjs
  */
 import { spawn } from './owned-script-fixture.mjs';
-import { createServer as netServer } from 'node:net';
 import { createHash, generateKeyPairSync, sign as edSign } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdirSync, rmSync } from 'node:fs';
@@ -22,13 +21,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { SESSIONS } from './identity-fake-provider.mjs';
 import { areaSeed } from './lib/area-seed.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PRELOAD = pathToFileURL(join(ROOT, 'scripts', 'identity-fake-preload.mjs')).href;
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${typeof extra === 'string' ? extra : JSON.stringify(extra)}`.slice(0, 400)); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const freePort = async () => { const s = netServer(); s.listen(0, '127.0.0.1'); await once(s, 'listening'); const p = s.address().port; await new Promise((r) => s.close(r)); return p; };
 const DATA = join(ROOT, 'tmp', 'delegated-bench-' + process.pid);
 rmSync(DATA, { recursive: true, force: true });
 mkdirSync(DATA, { recursive: true });

@@ -2,11 +2,11 @@
 /** 导入/导出行为冒烟（独立实例：独立 DATA_DIR+PORT——replace 全表清写不再碰活库，根治并发撞车）。
  *  覆盖：issue #7 的 query mode 语义 + 内部路径行不丢 + replace 后驾驶舱悬空面板 prune + 掩码行整批拒（#258）。 */
 import { spawn } from './owned-script-fixture.mjs';
-import { createServer } from 'node:http';
 import { rmSync, mkdirSync } from 'node:fs';
 import { startFakeGithub, ghPublish } from './github-fixture.mjs';
+import { freePort } from './lib/free-port.mjs';
 
-const reserve = createServer();await new Promise((r) => reserve.listen(0, '127.0.0.1', r));const PORT = reserve.address().port;await new Promise((r) => reserve.close(r));
+const PORT = await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const DATA = 'tmp/e2e-import-data';
 let pass = 0, fail = 0;

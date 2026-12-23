@@ -16,7 +16,6 @@
  *   node scripts/config-runtime-env-test.mjs --root DIR   测另一棵目录树（变异测试用）
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { createServer } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -71,6 +70,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'wm-config-runtime-env-'));
 const MUTATE = join(tmp, 'mutate-env-preload.mjs');
 writeFileSync(MUTATE, `import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { freePort } from './lib/free-port.mjs';
 const dir = process.env.DATA_DIR;
 setInterval(() => {
   const m = join(dir, 'mutate-env.json');
@@ -80,7 +80,6 @@ setInterval(() => {
 }, 50).unref();
 `);
 const PRELOAD = pathToFileURL(join(HERE, 'identity-fake-preload.mjs')).href;
-const freePort = () => new Promise((ok) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 const running = [];
 async function boot(name, extra) {
   const data = join(tmp, name, 'data'), home = join(tmp, name, 'home'), ext = join(tmp, name, 'ext');

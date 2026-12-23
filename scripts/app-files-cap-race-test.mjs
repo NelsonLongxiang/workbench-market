@@ -7,14 +7,15 @@
  *  自起实例、空数据目录、合成数据、只听回环；不设 WM_APP_DATA_STORE（缺省 main）。 */
 import { spawn } from './owned-script-fixture.mjs';
 import { mkdtempSync, rmSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
-import { createServer, request } from 'node:http';
+import { request } from 'node:http';
 import { join, resolve } from 'node:path';
 import { startFakeGithub, ghPublish } from './github-fixture.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n} ${typeof x === 'string' ? x : JSON.stringify(x)}`); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const port = await new Promise((r) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+const port = await freePort();
 mkdirSync('tmp', { recursive: true });
 const data = mkdtempSync(resolve('tmp/app-files-cap-race-'));
 const ADMIN = 'synthetic-cap-race-admin';

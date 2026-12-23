@@ -19,7 +19,6 @@
  *   node scripts/accept-tickets-e2e-test.mjs              测本仓库
  *   node scripts/accept-tickets-e2e-test.mjs --root DIR   测另一棵目录树（变异测试用）
  */
-import { createServer } from 'node:net';
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -27,6 +26,7 @@ import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
 import { startFakeGithub, ghPublish } from './github-fixture.mjs';
 import { instanceStartError, startWithEnvironmentRetry } from './lib/self-probe-env.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -39,7 +39,6 @@ const REMOTE = { 'x-forwarded-for': '192.0.2.62' };
 let pass = 0, fail = 0;
 const check = (ok, label, detail = '') => { if (ok) pass++; else fail++; console.log(`  ${ok ? '✓' : '✗'} ${label}${ok || !detail ? '' : `（${typeof detail === 'string' ? detail : JSON.stringify(detail)}）`}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function freePort() { const p = createServer(); await new Promise((r) => p.listen(0, '127.0.0.1', r)); const { port } = p.address(); await new Promise((r) => p.close(r)); return port; }
 const fp = (n) => (n.toString(16).padStart(64, '0'));
 
 async function boot(name, extraEnv = {}, { expectFail = false } = {}) {

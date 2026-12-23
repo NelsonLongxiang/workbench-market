@@ -7,13 +7,14 @@
 import { spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, sign as edSign } from 'node:crypto';
 import { createServer } from 'node:http';
-import { connect, createServer as netServer } from 'node:net';
+import { connect } from 'node:net';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { signCard } from '@nelsonlongxiang/dsh-open-a2a-net/card';
 import { startFakeGithub, ghPublish } from './github-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 const jsonOut = process.argv.includes('--json') ? process.argv[process.argv.indexOf('--json') + 1] : '';
 const rows = [];
@@ -25,7 +26,6 @@ const PAGE = { ...REMOTE, accept: 'text/html', 'sec-fetch-dest': 'document', 'se
 mkdirSync('tmp', { recursive: true });
 const OUT = mkdtempSync(resolve('tmp', 'login-gate-rollout-'));
 const DATA = join(OUT, 'data');
-const freePort = async () => { const s = netServer(); await new Promise((r) => s.listen(0, '127.0.0.1', r)); const p = s.address().port; await new Promise((r) => s.close(r)); return p; };
 const PORT = await freePort();
 const B = `http://127.0.0.1:${PORT}`;
 

@@ -30,7 +30,6 @@
  * 退出码：0 全过；1 有检查不过；2 准备阶段出错（取不到基线、装不上依赖）。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { createServer } from 'node:net';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, appendFileSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -350,7 +349,6 @@ function extractBase(sha, dir) {
 }
 
 // ---------- 实例 ----------
-const freePort = () => new Promise((ok, no) => { const s = createServer(); s.unref(); s.on('error', no); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 const sandboxEnv = (extra) => ({
   PATH: process.env.PATH, HOME: join(OUT, 'home'), DSH_HOME: join(OUT, 'home', '.dsh'), YGL_HOME: join(OUT, 'home', '.ygl'), TMPDIR: join(OUT, 'tmp'),
   ADMIN_TOKEN: ADMIN, ...extra,
@@ -423,6 +421,7 @@ const SEED = (baseTree) => `
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
+import { freePort } from './lib/free-port.mjs';
 const at = (p) => ${JSON.stringify(pathToFileURL(baseTree).href)} + '/' + p;
 const { db } = await import(at('server/src/db.ts'));
 try { (await import(at('server/src/workbench-events.ts'))).initWorkbenchEvents?.(); } catch { /* 基线没有就算了 */ }

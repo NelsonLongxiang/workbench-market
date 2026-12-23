@@ -10,13 +10,13 @@
  *   node scripts/oidc-login-smoke.mjs              测本仓库
  *   node scripts/oidc-login-smoke.mjs --root DIR   测另一棵目录树（变异测试用）
  */
-import { createServer } from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { spawn } from './owned-script-fixture.mjs';
 import { CLIENT, EVENTS_SECRET, PEOPLE, STATUS_TOKEN, signedEvent, startFakeOidc } from './oidc-fake.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -29,14 +29,6 @@ const admin = { 'x-admin-token': ADMIN_TOKEN };
 let pass = 0, fail = 0;
 const check = (ok, label, detail = '') => { if (ok) pass++; else fail++; console.log(`  ${ok ? '✓' : '✗'} ${label}${ok || !detail ? '' : `（${detail}）`}`); };
 const show = (o) => JSON.stringify(o);
-
-async function freePort() {
-  const probe = createServer();
-  await new Promise((r) => probe.listen(0, '127.0.0.1', r));
-  const { port } = probe.address();
-  await new Promise((r) => probe.close(r));
-  return port;
-}
 
 /** 临时凭据库：要放客户端密钥时放一条（username 是客户端标识，password 是密钥） */
 async function makeVault(file, secret, fields) {

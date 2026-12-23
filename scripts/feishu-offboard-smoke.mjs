@@ -8,7 +8,6 @@
  *   node scripts/feishu-offboard-smoke.mjs              测本仓库
  *   node scripts/feishu-offboard-smoke.mjs --root DIR   测另一棵目录树（变异测试用）
  */
-import { createServer } from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -16,6 +15,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
 import { APP, PEOPLE, contactEvent, signedEvent, startFakeFeishu } from './feishu-fake.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -30,14 +30,6 @@ const admin = { 'x-admin-token': ADMIN_TOKEN };
 let pass = 0, fail = 0;
 const check = (ok, label, detail = '') => { if (ok) pass++; else fail++; console.log(`  ${ok ? '✓' : '✗'} ${label}${ok || !detail ? '' : `（${detail}）`}`); };
 const show = (o) => JSON.stringify(o);
-
-async function freePort() {
-  const probe = createServer();
-  await new Promise((r) => probe.listen(0, '127.0.0.1', r));
-  const { port } = probe.address();
-  await new Promise((r) => probe.close(r));
-  return port;
-}
 
 async function makeVault(file, fields) {
   const { openVault } = await import(pathToFileURL(join(ROOT, 'server/src/vault/store.ts')).href);
