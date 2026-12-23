@@ -52,7 +52,7 @@ b-path-switch.sh rollback  --workbench-cid <workbench CID> [--lc-cid <CID> --web
 
 ## 冷备：停下之前先拷一份，停下之后只补改过的
 
-停机的时间几乎都花在冷备上：第五十次上线停 82 秒，打包 29 秒、算摘要 13 秒、逐字节比对 35 秒，换容器本身 4 秒；数据卷每天还在长。所以分三段做，停机里只剩补差这一段。脚本是 `scripts/volume-copy.mjs`，候选镜像里就有。
+停机的时间几乎都花在冷备上：第五十次上线停 82 秒，打包 29 秒、算摘要 13 秒、逐字节比对 35 秒，换容器本身 4 秒；数据卷每天还在长。所以分三段做，停机里只剩补差这一段：第五十一次上线停 37 秒，其中补差 21.6 秒、旧容器退出 9 秒。脚本是 `scripts/volume-copy.mjs`，候选镜像里就有。
 
 ```bash
 copy() { docker run --rm --user 0 --network none -v <数据卷>:/from:ro -v <暂存目录>:/stage <候选镜像> \
