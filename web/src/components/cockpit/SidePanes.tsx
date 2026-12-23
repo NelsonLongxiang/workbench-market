@@ -30,7 +30,7 @@ function useList<T>(url: string, pick: (body: unknown) => T[]): Load<T> {
     let live = true;
     void (async () => {
       try {
-        const r = await apiFetch(url);
+        const r = await apiFetch(url, {}, 'return');
         const body: unknown = await r.json().catch(() => ({}));
         if (live) setS(r.ok ? { state: 'ok', rows: pick(body) } : { state: 'error', status: r.status });
       } catch { if (live) setS({ state: 'error', status: 0 }); }
@@ -143,7 +143,7 @@ export function ItemsPane({ onView }: { onView?: (view: unknown) => void }) {
     void (async () => {
       try {
         // 最多等 8 秒：服务端认人要问上游，上游慢的时候不让这一栏一直转（也不拖住整页）
-        const get = (url: string) => apiFetch(url, { signal: AbortSignal.timeout(8000) });
+        const get = (url: string) => apiFetch(url, { signal: AbortSignal.timeout(8000) }, 'return');
         let r = await get('/api/work-items?view=mine&limit=12');
         if (r.status === 403) r = await get('/api/work-items?limit=12');
         const body = await r.json().catch(() => ({})) as { items?: unknown; view?: unknown };

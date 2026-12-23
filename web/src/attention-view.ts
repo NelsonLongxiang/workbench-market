@@ -1,4 +1,5 @@
 /** 「关注」页和事项页共用的纯函数（阶段八 8d）：不碰 React，scripts/attention-ui-unit.mjs 直接测。 */
+import { crossOriginError } from './admin-token.ts';
 
 export type Category = 'ask' | 'review' | 'accept' | 'glance' | 'grant';
 export type AttentionItem = { source: string; source_id: string; category: Category; title: string; waiting_for: string; since: string; answers: string[]; object: string; phase: string; link: string;
@@ -320,7 +321,7 @@ export function answerFailure(status: number, body: unknown): { text: string; re
   if (status === 404 && code === 'attention_item_not_found') return { text: '这一条已经不在等你拍板里了，列表已刷新。', reload: true };
   if (said) return { text: said, reload: false };
   if (status === 401) return { text: '请先登录', reload: false };
-  if (status === 403) return { text: '你没有权限办这一条', reload: false };
+  if (status === 403) return { text: crossOriginError(body) ?? '你没有权限办这一条', reload: false };
   return { text: code && !looksLikeCode(code) ? code : '没办成', reload: false };
 }
 

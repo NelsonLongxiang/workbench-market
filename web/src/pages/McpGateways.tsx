@@ -151,7 +151,7 @@ export default function McpGateways() {
   const [responsibilityError, setResponsibilityError] = useState('');
   const refreshProposals = useCallback(async () => {
     try {
-      const r = await apiFetch('/api/mcp/responsibilities/mine');
+      const r = await apiFetch('/api/mcp/responsibilities/mine', {}, 'return');
       if (r.status === 401) { setProposals([]); setResponsibilityError(''); return; }
       if (!r.ok) throw new Error('归属提议加载失败');
       setProposals((await r.json()).proposals);

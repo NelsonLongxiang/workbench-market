@@ -71,7 +71,7 @@ export default function AcceptHandoff() {
       try {
         const r = await apiFetch(`/api/bench-views/${encodeURIComponent(handoff.bench)}/accept-tickets`, {
           method: 'POST', body: JSON.stringify({ view: handoff.view, version: handoff.version, kind: handoff.kind, items: handoff.items, return: handoff.return, ...(handoff.state !== undefined ? { state: handoff.state } : {}) }),
-        });
+        }, 'return');
         const body = await r.json().catch(() => ({})) as { ticket?: unknown; return?: unknown; state?: unknown; error?: unknown };
         const code = typeof body.error === 'string' ? body.error : 'denied';
         // 成功也只跳服务端返回的规范化 return（同源相对地址或白名单内的绝对地址）

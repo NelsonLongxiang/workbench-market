@@ -150,7 +150,7 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
       const route = answerRoute(admin, item);
       if (route === 'via' && via) {
         // 收 remember 的入口（#767）：remember 和答复同一个请求，应答多一个 remember 字段，形状和答复入口的一样
-        const r = await apiFetch(viaPath(via, answer), { method: via.method, body: JSON.stringify({ ...viaBody(via, answer, String(Object.values(input)[0] ?? '')), ...(later ? { remember: later } : {}) }) });
+        const r = await apiFetch(viaPath(via, answer), { method: via.method, body: JSON.stringify({ ...viaBody(via, answer, String(Object.values(input)[0] ?? '')), ...(later ? { remember: later } : {}) }) }, 'return');
         const vb = await r.json().catch(() => null);
         if (later && r.status === 400 && vb?.error === 'remember_invalid') throw Error('没办成：「记成经验」那几项填得不对，看一下再交');
         if (!r.ok) throw answerError(r.status, vb);
@@ -166,7 +166,7 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
       } else if (route === 'ask') {
         // 建立人答自己事项上的席位提问：选了选项发 answer，否则发自由文本
         if (!wid || !detail?.askId) throw Error('这条提问已经合上了，刷新看看');
-        const r = await apiFetch(`/api/work-items/${encodeURIComponent(wid)}/asks/${encodeURIComponent(detail.askId)}/answer`, { method: 'POST', body: JSON.stringify(choice && input.text === choice ? { answer: choice } : { text: input.text ?? '' }) });
+        const r = await apiFetch(`/api/work-items/${encodeURIComponent(wid)}/asks/${encodeURIComponent(detail.askId)}/answer`, { method: 'POST', body: JSON.stringify(choice && input.text === choice ? { answer: choice } : { text: input.text ?? '' }) }, 'return');
         const body = await r.json().catch(() => ({}));
         if (r.status === 401) throw Error('请先登录');
         if (!r.ok) throw answerError(r.status, body);
@@ -176,7 +176,7 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
         if (status < 200 || status >= 300) throw answerError(status, body);
       } else {
         const remember = later;
-        const r = await apiFetch('/api/attention/answer', { method: 'POST', body: JSON.stringify({ source: item.source, source_id: item.source_id, answer, input, ...(remember ? { remember } : {}) }) });
+        const r = await apiFetch('/api/attention/answer', { method: 'POST', body: JSON.stringify({ source: item.source, source_id: item.source_id, answer, input, ...(remember ? { remember } : {}) }) }, 'return');
         const body = await r.json().catch(() => ({}));
         // remember 不合格时整个答复回 400 remember_invalid、答复没生效：说经验那几项不对（服务端那句带字段名，不原样给人看）
         if (r.status === 400 && body?.error === 'remember_invalid') throw Error('没办成：「记成经验」那几项填得不对，看一下再交');

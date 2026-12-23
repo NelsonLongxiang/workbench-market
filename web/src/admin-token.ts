@@ -95,8 +95,9 @@ export function crossOriginError(body: unknown): string | null {
     : null;
 }
 
-/** 统一 API 包装：写请求自动附 X-Admin-Token；登录门 401 去登录页。 */
-export async function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
+/** 统一 API 包装：写请求自动附 X-Admin-Token；登录门 401 去登录页；别的 401、403 缺省抛「需要管理员」（管理面用）。
+ *  页面自己有话要说、或者被拒还有退路的，传 refused: 'return'，原样拿回应答：答一件事、看自己的归属提议这些认的是人，叫他去填管理口令是把人引错路 */
+export async function apiFetch(url: string, init: RequestInit = {}, refused: 'throw' | 'return' = 'throw'): Promise<Response> {
   const token = getAdminToken();
   const headers = new Headers(init.headers ?? {});
   if (token && !headers.has('X-Admin-Token')) headers.set('X-Admin-Token', token);
@@ -106,17 +107,13 @@ export async function apiFetch(url: string, init: RequestInit = {}): Promise<Res
     redirectToLogin();
     throw new Error('需要登录：正在前往登录页');
   }
-  if ((r.status === 401 || r.status === 403) && url.startsWith('/api/')) {
+  if (refused === 'throw' && (r.status === 401 || r.status === 403) && url.startsWith('/api/')) {
     // 拒绝仍按原来的身份门处理；先读完正文，让浏览器结束这次网络请求。
     if (r.status === 401) await r.text().catch(() => undefined);
     if (r.status === 403) {
       const body = await r.json().catch(() => null);
       const originError = crossOriginError(body);
       if (originError) throw new Error(originError);
-      if (/^\/api\/bench-views\/[^/]+\/mcp-requests\/\d+$/.test(url)) {
-        if (body?.error === 'bench_views_forbidden') throw new Error('你没有权限办理这个台的 MCP 授权。');
-        if (body?.error === 'bench_views_admin_token_denied') throw new Error('台的 MCP 授权需要个人账号。请清除顶栏管理口令后重试。');
-      }
     }
     const err = new Error('需要管理员：请在顶栏输入管理员口令，或用有管理员授予的站内账号登录') as Error & { needAdminToken?: boolean };
     err.needAdminToken = true;

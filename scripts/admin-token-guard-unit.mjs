@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /** #292 M4 口令守卫单测（node 直跑 .ts；替身 window/sessionStorage）：
  *  设口令写 sessionStorage 并广播变更 · pagehide 抹掉 sessionStorage（新文档读不到）但本文档内存保留 · 清除口令后 present=false。 */
+import { readFileSync } from 'node:fs';
 const store = new Map();
 const listeners = new Map();
 globalThis.sessionStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
@@ -32,10 +33,20 @@ off();
 m.setAdminToken('x');
 ok('退订后不再收到变更', changes === 2, String(changes));
 
-for (const [code, text] of [['bench_views_cross_origin_denied', '请求来源'], ['bench_views_forbidden', '台的 MCP 授权']]) {
-  globalThis.fetch = async () => Response.json({ error: code }, { status: 403 });
-  const err = await m.apiFetch('/api/bench-views/example/mcp-requests/1').catch((e) => e);
-  ok(`授权卡区分 ${code}，不引导输入管理员口令`, err.message.includes(text) && !err.needAdminToken, err.message);
+globalThis.fetch = async () => Response.json({ error: 'bench_views_cross_origin_denied' }, { status: 403 });
+const originErr = await m.apiFetch('/api/bench-views/example/mcp-requests/1').catch((e) => e);
+ok('来源不对的 403：说从正式地址打开，不引导输入管理员口令', String(originErr.message).includes('请求来源') && !originErr.needAdminToken, String(originErr.message));
+// 页面自己有话要说的（答一件事、看自己的归属提议、被拒还有退路的列表）：原样拿回应答，正文还读得到
+for (const status of [401, 403]) {
+  globalThis.fetch = async () => Response.json({ error: 'synthetic_refused', message: '合成的理由' }, { status });
+  const r = await m.apiFetch('/api/attention/answer', { method: 'POST', body: '{}' }, 'return').catch((e) => e);
+  ok(`refused: 'return'：${status} 原样交给页面，正文读得到`, r.status === status && (await r.json()).message === '合成的理由', String(r));
+}
+{
+  let went = ''; window.location = { pathname: '/attention', search: '', hash: '', assign: (to) => { went = to; } };
+  globalThis.fetch = async () => new Response('{}', { status: 401, headers: { 'X-WM-Login-Required': '1' } });
+  const err = await m.apiFetch('/api/attention', {}, 'return').catch((e) => e);
+  ok('登录门的 401 照旧去登录页，传了 return 也一样', went === '/login?next=%2Fattention' && err instanceof Error, went);
 }
 globalThis.fetch = async () => Response.json({ error: 'forbidden' }, { status: 403 });
 const adminErr = await m.apiFetch('/api/admin-token').catch((e) => e);
@@ -46,6 +57,16 @@ for (const broken of [false, true]) {
   globalThis.fetch = async () => ({ status: 401, headers: new Headers(), text: async () => { consumed = true; if (broken) throw new Error('synthetic body error'); return '{"error":"mcp_responsibility_person_required"}'; } });
   const err = await m.apiFetch('/api/mcp/responsibilities/mine').catch((e) => e);
   ok('401 正文在拒绝前收尾' + (broken ? '（正文读取失败仍拒绝）' : ''), consumed && err.needAdminToken === true, err.message);
+}
+// 自己会说被拒的原因、或者被拒还有退路的地方，漏传 'return' 那些话和退路就走不到，编译和别的测试都看不出来：照源码核每一处调用
+const callsIn = (file) => {
+  const s = readFileSync(new URL(`../web/src/${file}`, import.meta.url), 'utf8'), out = [];
+  for (let i = s.indexOf('apiFetch('); i >= 0; i = s.indexOf('apiFetch(', i + 1)) { let d = 0, j = i + 8; do { if (s[j] === '(') d++; else if (s[j] === ')') d--; j++; } while (d); out.push(s.slice(i, j)); }
+  return out;
+};
+for (const [file, which] of [['components/DecisionCard.tsx', /method/], ['pages/WorkItem.tsx', /method/], ['components/cockpit/SidePanes.tsx', /./], ['pages/AcceptHandoff.tsx', /./], ['pages/McpGateways.tsx', /responsibilities\/mine/]]) {
+  const calls = callsIn(file).filter((c) => which.test(c)), missed = calls.filter((c) => !/, 'return'\)$/.test(c));
+  ok(`${file}：${calls.length} 处都拿得回被拒的应答`, calls.length > 0 && missed.length === 0, missed.join('\n'));
 }
 console.log(`admin-token-guard-unit: ${pass} passed / ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

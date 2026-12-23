@@ -14,7 +14,7 @@ import RelTime from '../components/RelTime';
 import type { WorkItemWithdrawParams } from '../components/WorkItemWithdrawDialog';
 import { useDialog } from '../cordis-shell/ShellContext';
 import { apiFetch } from '../admin-token';
-import { OUTCOME, VERDICT, answerLabel, type AttentionItem, type LogRow } from '../attention-view';
+import { OUTCOME, VERDICT, answerFailure, answerLabel, type AttentionItem, type LogRow } from '../attention-view';
 import { getRosterTeams, getWorkItem, getWorkItemVerify, postAskAnswer, postCreatorDecision, postSeatMessageReply, postSeatMessagesRead } from '../api';
 import { hasVerifySummaryContent, parseWorkItemVerifySummary, shortDigest, verifyGoalLabel, verifyMachineStateTag, verifyRunOverallTag, verifyUnjudgedNotices, type WorkItemVerifySummary } from '../work-item-verify-view';
 import dayjs from 'dayjs';
@@ -61,17 +61,10 @@ function PendingAction({ item, can, proxy, onDone }: { item: AttentionItem; can:
   const submit = async () => {
     setBusy(true);
     try {
-      if (routeFor(item) === 'creator') {
-        const { status, body } = await postCreatorDecision(item.source_id, answer, text);
-        if (status === 401) throw Error('请先登录');
-        if (status < 200 || status >= 300) throw Error(body?.result?.error || body?.error || '处理失败');
-        void message.success(body?.duplicate ? '这一条已经处理过了' : '已处理');
-      } else {
-        const r = await apiFetch('/api/attention/answer', { method: 'POST', body: JSON.stringify({ source: item.source, source_id: item.source_id, answer, input: field ? { [field.key]: text } : {} }) });
-        const body = await r.json().catch(() => ({}));
-        if (!r.ok) throw Error(body?.result?.error || body?.error || '处理失败');
-        void message.success(body?.duplicate ? '这一条已经处理过了' : '已处理');
-      }
+      const { status, body } = routeFor(item) === 'creator' ? await postCreatorDecision(item.source_id, answer, text)
+        : await apiFetch('/api/attention/answer', { method: 'POST', body: JSON.stringify({ source: item.source, source_id: item.source_id, answer, input: field ? { [field.key]: text } : {} }) }, 'return').then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) }));
+      if (status < 200 || status >= 300) { const f = answerFailure(status, body); if (f.reload) onDone(); throw Error(f.text); } // 和「等你拍板」同一套说法：代号不给人看
+      void message.success(body?.duplicate ? '这一条已经处理过了' : '已处理');
       setText(''); onDone();
     } catch (e) { void message.error(e instanceof Error ? e.message : '处理失败'); }
     finally { setBusy(false); }

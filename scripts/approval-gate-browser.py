@@ -115,12 +115,13 @@ with sync_playwright() as p:
     check('页面没有报错', not errs, errs)
     check('有资格的人这几下没有走错地址（只发到统一答复入口和条目自己的地址）', all(x['path'] in ('/api/attention/answer', VIA['path']) for x in sent), sent)
     ctx.close()
-    # (c) 有资格的人：开页不自动核准；确认框里取消不写；答复入口拒绝（409 / 500）不显示成办完了
-    for status in (409, 500):
+    # (c) 有资格的人：开页不自动核准；确认框里取消不写；答复入口拒绝（409 / 500 / 403）不显示成办完了，照服务端的话说
+    SAID = {409: '合成：这条已经有人定过了', 403: '合成：这条要建立人本人答'}
+    for status in (409, 500, 403):
         sent2 = []
         ctx = b.new_context(viewport={'width': 1440, 'height': 900})
         ctx.add_cookies([{'name': 'session_id', 'value': cfg['admin_session'], 'url': M}])
-        items = [change('9201', op='delete'), change('9202')]
+        items = [change('9201', op='delete'), change('9202')] + ([GRANT] if status == 403 else [])
         reads = []  # 「关注」被读了几次：409 之后要自动重读（#1588 T4 片 1）
         def serve_attention(r, *_):
             reads.append(1)
@@ -130,9 +131,9 @@ with sync_playwright() as p:
           def refuse(r, *_):
             status = code
             sent2.append({'method': r.request.method, 'path': r.request.url.split(M)[-1], 'body': r.request.post_data_json if r.request.post_data else None})
-            r.fulfill(status=status, content_type='application/json', body=json.dumps({'error': 'conflict', 'message': '合成：这条已经有人定过了'} if status == 409 else {'error': 'internal'}))
+            r.fulfill(status=status, content_type='application/json', body=json.dumps({'error': 'synthetic_refused', 'message': SAID[status]} if status in SAID else {'error': 'internal'}))
           return refuse
-        ctx.route('**/api/attention/answer', make_refuse(status))
+        ctx.route('**/api/attention/answer', make_refuse(status)); ctx.route('**/api/bench-views/*/mcp-requests/*', make_refuse(status))
         pg = ctx.new_page(); pg.set_default_timeout(10000)
         writes = []
         pg.on('request', lambda r: writes.append((r.method, r.url.split(M)[-1])) if r.method != 'GET' and '/api/' in r.url else None)
@@ -153,7 +154,14 @@ with sync_playwright() as p:
         soft(lambda: pg.locator('.ant-message-notice').first.wait_for(timeout=10000))
         msgs = ' '.join(pg.locator('.ant-message-notice').all_inner_texts())
         still = card('合成台 9202').count() == 1 and card('合成台 9202').get_by_role('button', name=re.compile(r'通过并回滚')).is_enabled()
-        check(f'答复入口回 {status}：卡片还在、还能再试，给出错误、不说「办好了」', len(sent2) == 1 and still and '办好了' not in msgs and ('合成：这条已经有人定过了' in msgs if status == 409 else len(msgs) > 0), (sent2, msgs))
+        check(f'答复入口回 {status}：卡片还在、还能再试，给出错误、不说「办好了」，也不叫人去填管理口令', len(sent2) == 1 and still and '办好了' not in msgs and '口令' not in msgs and (SAID[status] in msgs if status in SAID else len(msgs) > 0), (sent2, msgs))
+        if status == 403:  # 条目自带答复入口的（台的授权申请）走的是另一条路，一样照服务端的话说
+            soft(lambda: pg.locator('.ant-message-notice').first.wait_for(state='hidden', timeout=10000))
+            n2 = len(sent2); g = card('合成会话'); g.get_by_role('button', name=re.compile(r'批\s*准')).click(); until(pg, lambda: g.locator('textarea').count() > 0 or len(sent2) > n2)
+            if g.locator('textarea').count(): g.get_by_role('button', name=re.compile('确定')).click()  # 有选填的理由框时先展开框
+            until(pg, lambda: len(sent2) > n2)
+            soft(lambda: pg.locator('.ant-message-notice').first.wait_for(timeout=10000)); msgs = ' '.join(pg.locator('.ant-message-notice').all_inner_texts())
+            check('自带答复入口的那条路回 403：照服务端的话说，不叫人去填管理口令', sent2[-1]['path'] == VIA['path'] and SAID[403] in msgs and '口令' not in msgs, (sent2[-1], msgs))
         if status == 409:
             until(pg, lambda: len(reads) > r0, timeout=5000)
             check('答复入口回 409（别处已经办过）：自动重读「关注」，过时的卡由服务端的清单决定去留（docs/attention-first-pass.md P5）', len(reads) > r0, (r0, len(reads)))
