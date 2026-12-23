@@ -532,8 +532,8 @@
           "response": {
             "status": 403,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" }
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
           }
         },
         {
@@ -542,7 +542,12 @@
           "class": "unauthorized",
           "what": "浏览器从别的站点发来的写",
           "request": { "method": "POST", "path": "/api/workbenches", "headers": { "origin": "https://elsewhere.example", "sec-fetch-site": "cross-site" }, "json": { "name": "回放·甲", "url": "http://127.0.0.1:9/a", "description": "用途·回放合成台" } },
-          "response": { "status": 403, "type": "application/json; charset=utf-8", "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "x-powered-by": "Express" }, "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" } }
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
         },
         {
           "id": "list-all",
@@ -2590,8 +2595,8 @@
           "response": {
             "status": 403,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" }
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
           }
         },
         {
@@ -2600,7 +2605,12 @@
           "class": "unauthorized",
           "what": "浏览器从别的站点发来",
           "request": { "method": "PUT", "path": "/api/workbenches/{{a}}", "headers": { "origin": "https://elsewhere.example", "sec-fetch-site": "cross-site" }, "json": { "name": "x" } },
-          "response": { "status": 403, "type": "application/json; charset=utf-8", "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "x-powered-by": "Express" }, "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" } }
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
         },
         {
           "id": "check-refused",
@@ -2675,8 +2685,8 @@
           "response": {
             "status": 403,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" }
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
           }
         },
         {
@@ -2848,8 +2858,8 @@
           "response": {
             "status": 403,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" }
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
           }
         },
         {
@@ -2858,7 +2868,12 @@
           "class": "unauthorized",
           "what": "浏览器从别的站点发来",
           "request": { "method": "POST", "path": "/api/check-all", "headers": { "origin": "https://elsewhere.example", "sec-fetch-site": "cross-site" } },
-          "response": { "status": 403, "type": "application/json; charset=utf-8", "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "x-powered-by": "Express" }, "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" } }
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
         },
         {
           "id": "add-cockpit",
@@ -2929,8 +2944,8 @@
           "response": {
             "status": 403,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" }
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
           }
         },
         {
@@ -2939,7 +2954,12 @@
           "class": "unauthorized",
           "what": "浏览器从别的站点发来",
           "request": { "method": "DELETE", "path": "/api/workbenches/{{a}}", "headers": { "origin": "https://elsewhere.example", "sec-fetch-site": "cross-site" } },
-          "response": { "status": 403, "type": "application/json; charset=utf-8", "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "x-powered-by": "Express" }, "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" } }
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
         },
         {
           "id": "list-final",

@@ -49,7 +49,7 @@ export default function VaultPage() {
   if (!tokenSet) {
     return (
       <WmPage>
-        <Result status="warning" title="先确认管理员身份" subTitle="凭据库的读写都要管理员：在顶栏输入管理员口令，或用有管理员授予的站内账号登录后再回到本页。" />
+        <Result status="warning" title="凭据库只给管理员" subTitle="你是管理员的话，点侧栏底部自己的名字输入管理员口令，或者换有管理员权限的账号登录，再回到这一页。" />
       </WmPage>
     );
   }

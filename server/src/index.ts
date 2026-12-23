@@ -3152,7 +3152,7 @@ function adminHeaderOk(req: express.Request): boolean {
 
 function adminGuard(req: express.Request, res: express.Response): boolean {
   if (!isAdmin(req)) {
-    res.status(403).json({ error: '需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）' }); // 属主报障文案修正：不再把「未带/无效」说成「未设置」
+    res.status(403).json({ error: '需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）' }); // 属主报障文案修正：不再把「未带/无效」说成「未设置」
     return false;
   }
   if (!browserSameSite(req)) {

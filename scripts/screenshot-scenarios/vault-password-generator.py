@@ -26,7 +26,7 @@ def set_vault_admin(pg, base, token, currently_admin):
         if pg.get_by_test_id('wm-me').get_attribute('aria-expanded') == 'true':
             pg.get_by_test_id('wm-me').evaluate('(button) => button.click()', timeout=4000)
     else:
-        pg.get_by_text('先确认管理员身份', exact=True).wait_for(state='visible')
+        pg.get_by_text('凭据库只给管理员', exact=True).wait_for(state='visible')
     check(pg.url == base + '/vault', '权限变化应留在凭据库页')
 
 

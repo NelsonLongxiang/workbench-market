@@ -704,6 +704,7 @@
       "title": "工作台市场 · workbench-market",
       "heading": "",
       "testids": [
+        "use-check",
         "use-crumb-bench",
         "use-crumb-home",
         "use-open-new",

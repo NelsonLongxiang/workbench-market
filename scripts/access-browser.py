@@ -122,6 +122,16 @@ with sync_playwright() as p:
     pg.goto(M + '/access'); pg.wait_for_selector('[data-testid=acc-pending]'); pg.wait_for_load_state('networkidle')
     card = pg.locator('[data-testid=acc-pending]').inner_text()
     check('不是管理员但有轮到他放行的：待核准卡片在「你的权限」里、上面；角色写「管理层」不写标识；还是不问那三个', pg.locator('[data-testid=acc-mine] [data-testid=acc-pending]').count() == 1 and '管理层' in card and 'management' not in card and asked == [], (card, asked))
+    # 只有自定义角色的人（比如只有验收权）：页面不知道他有没有管理权，照旧去问；实例真的回 403，就和明知没有的一样看自己的，不画管理员那张空表
+    MY_GRANTS = {'grants': []}
+    pg.unroute('**/api/auth/me'); pg.route('**/api/auth/me', lambda r: fake(r, dict(ME, roles=[{'id': 'syn-acceptor', 'name': '合成验收人', 'scope': 'bench:demo', 'scope_name': '合成台', 'preset': False, 'expires_at': None}])))
+    with pg.expect_response(lambda r: r.url.split('?')[0].endswith('/api/principals')) as pr: pg.goto(M + '/access')
+    soft(lambda: pg.wait_for_selector('[data-testid=acc-mine]')); pg.wait_for_load_state('networkidle')
+    body = pg.locator('main').inner_text()
+    check('只有自定义角色、没有管理权的人：看到自己的权限，不是一张写着「还没有给出去的权限」的空表', pr.value.status == 403 and pg.locator('[data-testid=acc-mine-role]').count() == 1 and '合成验收人' in body and '「合成台」' in body and '还没有给出去的权限' not in body, (pr.value.status, body[:300]))
+    pg.locator('[data-testid=acc-tab-accounts]').click(); soft(lambda: pg.wait_for_selector('[data-testid=acct-limited]'))
+    check('同一个人点「账号」：说只有管理员能看，不是一张读不到的表', pg.locator('[data-testid=acct-limited]').count() == 1 and pg.locator('[data-testid=acct-tab]').count() == 0)
+    asked.clear(); pg.unroute('**/api/auth/me'); pg.route('**/api/auth/me', lambda r: fake(r, ME))
     # 账号页签：明知不是管理员，不去问 /api/local-accounts，直接说只有管理员能看
     acct_asked = []
     pg.on('request', lambda req: acct_asked.append(req.url) if '/api/local-accounts' in req.url else None)

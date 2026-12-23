@@ -376,6 +376,21 @@ export function mayReadAccessAdmin(me: unknown, adminMode: boolean): boolean {
   return (m.roles as { id?: unknown; preset?: unknown }[]).some((r) => !!r && (r.preset !== true || ADMIN_PRESETS.includes(String(r.id))));
 }
 
+/** 问过才知道的那一种：持自定义角色的人照旧去问，主体清单（只给管理员）回 403、授予里也只有轮到他放行的（没有就是空），就是没有管理权，
+ *  和一开始就明知没有的一样只看自己的。不这样分，空列表会被当成「还没有给出去的权限」，这个人反而看不到自己有什么权限。没认出人的不算 */
+export function refusedAccessAdmin(me: unknown, principals: SourceResult, grants: SourceResult): boolean {
+  if (principals.status !== 403 || myRolesOf(me) === null) return false;
+  return grants.status >= 200 && grants.status < 300 && grantsOf(grants.body).every((g) => g.can_approve === true);
+}
+
+/** 设置页给这个人看哪几张卡。明知不是管理员的，只留和他有关的（代办委托、关于）：健康巡检、备份和口令他改不了，个人令牌只有属主能签发。
+ *  没认出人（没登录、本机命令行、/api/auth/me 读不到）照旧全给，由服务端判：第一次启动要在这里设口令 */
+export function settingsCards(me: unknown, adminMode: boolean): { tokens: boolean; admin: boolean } {
+  if (myRolesOf(me) === null) return { tokens: true, admin: true };
+  const held = (me as { roles: { id?: unknown; preset?: unknown }[] }).roles.filter((r) => r?.preset === true).map((r) => String(r.id));
+  return { tokens: held.includes('owner'), admin: adminMode || held.some((id) => ADMIN_PRESETS.includes(id)) };
+}
+
 /** 角色的「能做」一格：服务端的 summary.do 是「能做：…；能管：…」，能管交给矩阵的「管理」一列去说，这一格只留能做 */
 export function summaryDo(s: unknown): string {
   return String(s ?? '').replace(/^能做：/, '').replace(/；能管：.*$/, '').trim();

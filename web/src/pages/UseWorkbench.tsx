@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useRequest } from 'ahooks';
 import { App, Button, Result, Space, Spin, Tag, Tooltip, Typography } from 'antd';
 import { ExportOutlined, ReloadOutlined } from '@ant-design/icons';
+import { adminActive, subscribeAdminToken } from '../admin-token';
 import { api, getAuthMe, getBenchEntry, getMarketSettings } from '../api';
 import StatusBadge from '../components/StatusBadge';
 import GoFrame from '../components/GoFrame';
@@ -30,6 +31,7 @@ export default function UseWorkbench() {
   const [frameKey, setFrameKey] = useState(0);
   const [checking, setChecking] = useState(false);
   const patrolOff = usePatrolOff();
+  const admin = useSyncExternalStore(subscribeAdminToken, adminActive); // 检测会改在线状态，只有管理员能点；别人看状态、重新载入
 
   const req = useRequest(() => api.getWorkbench(Number(id)), { manual: false });
 
@@ -75,10 +77,11 @@ export default function UseWorkbench() {
           {w.url}
         </Typography.Text>
         <Space className="wm-use-bar-right">
-          <Button
+          {admin && <Button
             type="text"
             size="small"
             loading={checking}
+            data-testid="use-check"
             onClick={async () => {
               setChecking(true);
               try {
@@ -92,7 +95,7 @@ export default function UseWorkbench() {
             }}
           >
             检测
-          </Button>
+          </Button>}
           <Tooltip title="重新载入内嵌页面；若页面空白，说明该工作台禁止被嵌入，请用新窗口打开">
             <Button
               type="text"
