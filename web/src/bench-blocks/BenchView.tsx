@@ -36,6 +36,8 @@ export interface BenchViewProps {
   /** Only the standalone bench page enables authenticated table download/detail actions. */
   tableBench?: string;
   tableDisabled?: boolean;
+  /** 人在表格里改了一格、存上了（#1285）：调用方在后台取一次新的 */
+  onEdited?: () => void;
   /** 图片列经哪个台代取（台页面给卡片 id，驾驶舱给引用的台）；不给就画「图片取不到」占位 */
   imageBench?: string;
   /** 记录卡里跳到本台别的页签的链接（#1118 行内下钻）怎么拼地址；只有台页面给，驾驶舱不给（这类链接不画） */
@@ -65,6 +67,7 @@ export function BenchView(props: BenchViewProps) {
     loading, formDisabledReason, frame, dense, hideFilters, showReportOnly, tableBench,
     onParams: (p: Record<string, string>) => act.current.onParams(p),
     onSubmit: (i: number, v: Record<string, unknown>) => act.current.onSubmit(i, v),
+    onEdited: () => act.current.onEdited?.(),
   }), [loading, formDisabledReason, frame, dense, hideFilters, showReportOnly, tableBench]);
 
   // 先画首屏（第一步），剩下的一步一步补；每一步都让得开点击和滚动。打印时一次补齐

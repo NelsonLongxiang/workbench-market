@@ -215,6 +215,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/dataset-undo-browser.mjs
+      - name: 在表格里直接改一格（#1285·真实例真台，改完从接口核库里的值·双击和键盘·Tab 连着改·百分数和万·下拉和日期·填错留在原处·拼音回车·别人同时在写·没存上怎么说·没权限退回只看）
+        env:
+          PYTHON: python
+        run: node scripts/bench-cell-edit-browser.mjs
       - name: 视图台页面（打开卡片先问入口·视图台进数据视图页·换视图和筛选进地址·重开是同一份·交表单带版本、交完重取·没有台的卡片照原来嵌页面；视图台的接口截成合成的）
         env:
           PYTHON: python

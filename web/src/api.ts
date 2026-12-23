@@ -445,7 +445,7 @@ export async function exportBenchTable(bench: string, target: TableContext): Pro
 /** #1285 行内编辑：按主键改表格的一格（服务端 bench-store.updateCell）。table 原样回传取数时的 TableContext（严格白名单，不加键）；
  *  cell.key 要给齐数据集的全部主键列，value 为 null 表示清空，expect 给了就「值没变才写」。成功时应答里的 value 是服务端规范化后的值，以它为准 */
 export type BenchCellUpdate = { dataset: string; column: string; value: unknown; updated: number; revision: string; updated_by?: string; updated_at?: number; unchanged?: boolean };
-export async function updateBenchTableCell(bench: string, target: TableContext, cell: { key: Record<string, unknown>; column: string; value: unknown; expect?: unknown }): Promise<{ status: number; body: (BenchCellUpdate & { error?: string; message?: string }) | null }> {
+export async function updateBenchTableCell(bench: string, target: TableContext, cell: { key: Record<string, unknown>; column: string; value: unknown; expect?: unknown }): Promise<{ status: number; body: (BenchCellUpdate & { error?: string; message?: string; details?: unknown }) | null }> {
   try {
     const response = await fetch('/api/bench-views/' + encodeURIComponent(bench) + '/table/cell', { method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', Accept: 'application/json'}, body: JSON.stringify({ table: target, cell }) });
     return { status: response.status, body: await response.json().catch(() => null) };

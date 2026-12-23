@@ -20,7 +20,7 @@ type Block = ViewResult['blocks'][number];
 type Span = ReturnType<typeof layoutSpans>[number];
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 /** 整页共用的画法设置：这些没变就是同一个对象 */
-export type BlockSettings = Pick<BenchViewProps, 'loading' | 'formDisabledReason' | 'frame' | 'dense' | 'hideFilters' | 'showReportOnly' | 'tableBench' | 'onParams' | 'onSubmit'>;
+export type BlockSettings = Pick<BenchViewProps, 'loading' | 'formDisabledReason' | 'frame' | 'dense' | 'hideFilters' | 'showReportOnly' | 'tableBench' | 'onParams' | 'onSubmit' | 'onEdited'>;
 export interface BlockCtx {
   result: ViewResult | null;
   /** 这一次取数的应答本身：换了一份就让没画出来的块再试一次，哪怕内容一样 */
@@ -36,16 +36,16 @@ export interface BlockProps extends BlockCtxLive { block: Block; index: number; 
 interface BlockCtxLive extends Pick<BenchViewProps, 'filterValue' | 'tableDisabled' | 'viewHref'> { params?: Record<string, string> }
 
 /** 表格块：数据和说法没变时，交给表格的参数也不换新的，几千行就不用重画 */
-function TableView({ block: b, common, dense, bench, disabled }: { block: Block; common: { data: Block['data'] | null; [k: string]: unknown }; dense?: boolean; bench?: string; disabled?: boolean }) {
+function TableView({ block: b, common, dense, bench, disabled, onEdited }: { block: Block; common: { data: Block['data'] | null; [k: string]: unknown }; dense?: boolean; bench?: string; disabled?: boolean; onEdited?: () => void }) {
   const data = useMemo(() => withLabelColumns(common.data, b.value_labels), [common.data, b.value_labels]);
   const statusText = useCallback((v: unknown, col: string) => valueLabel(b.value_labels, col, v), [b.value_labels]);
   const props = { ...common, dense, data, statusText, columns: Array.isArray(b.columns) ? b.columns as string[] : undefined, pageSize: typeof b.page_size === 'number' ? b.page_size : undefined };
   const context = asTableContext(b.table_context);
-  return bench && context ? <NativeTable {...props} bench={bench} context={context} disabled={disabled} /> : <TableBlock {...props} />;
+  return bench && context ? <NativeTable {...props} bench={bench} context={context} disabled={disabled} editable={b.editable} can_submit={b.can_submit} onEdited={onEdited} /> : <TableBlock {...props} />;
 }
 
 export function renderBenchBlock({ block: b, index: i, span, settings, filterValue, params, tableDisabled, viewHref }: BlockProps) {
-  const { loading, onParams, onSubmit, formDisabledReason, frame, dense, hideFilters, showReportOnly = false, tableBench } = settings;
+  const { loading, onParams, onSubmit, onEdited, formDisabledReason, frame, dense, hideFilters, showReportOnly = false, tableBench } = settings;
   if (b.report_only === true && !showReportOnly) return null;
 
   const common = { frame, title: b.title, span, loading, error: b.error ?? null, data: b.data ?? null };
@@ -53,7 +53,7 @@ export function renderBenchBlock({ block: b, index: i, span, settings, filterVal
   if (b.type === 'form') return <FormBlock key={i} frame={frame} title={b.title} span={common.span} error={b.error ?? null} fields={(b.columns as FormField[]) ?? []} submitLabel={str(b.submit_label) || undefined} onSubmit={(v) => onSubmit(i, v)} disabledReason={formDisabledReason ?? (b.can_submit === false ? FORM_DENIED : undefined)} />;
   if (b.type === 'stat') return <StatBlock key={i} {...common} value={str(b.value)} unit={str(b.unit) || undefined} toneRules={b.tone_rules} />;
   if (b.type === 'progress') return <ProgressBlock key={i} {...common} value={str(b.value)} total={typeof b.total === 'number' ? b.total : str(b.total)} />;
-  if (b.type === 'table') return <TableView key={i} block={b} common={common} dense={dense} bench={tableBench} disabled={tableDisabled} />;
+  if (b.type === 'table') return <TableView key={i} block={b} common={common} dense={dense} bench={tableBench} disabled={tableDisabled} onEdited={onEdited} />;
   if (b.type === 'records') return <RecordsBlock key={i} {...common} dense={dense} empty={str(b.empty_text) || undefined} linkTargets={b.link_targets} viewHref={viewHref} pageSize={typeof b.page_size === 'number' ? b.page_size : undefined}
     spec={{ title_col: str(b.title_col), badges: b.badges as string[] | undefined, fields: b.fields as string[] | undefined, details: b.details as string[] | undefined, date_col: str(b.date_col) || undefined, links: b.links as RecordsSpec['links'], value_labels: b.value_labels }} />;
   if (b.type === 'bar') return <BarBlock key={i} {...common} x={str(b.x)} y={(b.y as string | string[]) ?? []} series={str(b.series) || undefined} stacked={b.stacked === true} horizontal={b.horizontal === true} toneRules={b.tone_rules} valueLabels={b.value_labels} />;

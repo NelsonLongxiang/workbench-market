@@ -3,7 +3,7 @@
   一、视图台：进数据视图页，台名、视图标题、两个视图页签；台标识、视图键不写在页面的字上；
   二、换视图、改筛选：地址跟着变（?v=、p.<字段>），按新的视图和筛选取数；拿这个地址重开，看到的是同一份；
       「巡检明细」那份的三张卡没写宽度：平分一整行，最右一张的右边缘和下面整行的表格对齐（统筹 11-13）；
-  三、交表单：请求带视图、第几块、版本、填的值；交上去之后整页重新取数；版本变了、不让交，各说一句；
+  三、交表单：请求带视图、第几块、版本、填的值；交上去之后整页重新取数，途中换了视图就取眼前那份；版本变了、不让交，各说一句；
   四、取数没成：看不到、数据视图没开、只有一份视图（不出页签）；
   大视图：首屏先出来、其余一步步补，占位不让链接和目录跳走；数据没变不重画，按钮用最新的修订；打印前补齐；
   五、入口：没有台的卡片照原来嵌页面、不存在的卡片照原来说不存在（都走实例里真的入口）；入口 403、读不到（再试一次）。"""
@@ -284,6 +284,13 @@ with sync_playwright() as p:
     until(pg, lambda: len(log['form']) > 0 and len(log['render']) > n2)  # 等交表单的请求记下了、整页的重新取数也发出去了（不固定睡）
     check('请求带视图、第几块（从 0 数）、版本、填的值', log['form'][-1:] == [{'view': 'vk-board', 'block': 5, 'version': 5, 'values': {'site': '南区', 'n': 3}}], log['form'])
     check('交上去了：说「已经交上去了」，整页按现在的视图重新取了一次', '已经交上去了' in form.inner_text() and len(log['render']) > n2 and log['render'][-1] == ('vk-board', {}), log['render'][n2:])
+    # 交上去的应答还在路上，人已经换到别的视图：回来以后按眼前这份重新取，不把上一份盖回来
+    late = []; pg.route(re.compile(r'/api/bench-views/[^/]+/form$'), lambda r: late.append(r))
+    form.locator('textarea').fill('南区'); form.locator('button[type=submit]').click(); until(pg, lambda: len(late) == 1)
+    pg.locator('[data-testid=bench-page-tab]', has_text='巡检明细').click(); pg.wait_for_selector('[data-bb=table] >> text=明细')
+    n2 = len(log['render']); pg.unroute(re.compile(r'/api/bench-views/[^/]+/form$')); on_bv(late[0]); until(pg, lambda: len(log['render']) > n2); pg.wait_for_timeout(400)
+    check('交上去的途中换了视图：重新取的是眼前这份，页面还是「巡检明细」', log['render'][n2:] == [('vk-rows', {})] and pg.locator('[data-bb=form]').count() == 0 and pg.locator('[data-bb=table] >> text=明细').count() >= 1, log['render'][n2:])
+    pg.locator('[data-testid=bench-page-tab]', has_text='巡检看板').click(); form.locator('textarea').wait_for()
     mode['form'] = '409'
     form.locator('textarea').fill('南区'); form.locator('button[type=submit]').click()
     form.locator('.ant-alert-warning').wait_for()

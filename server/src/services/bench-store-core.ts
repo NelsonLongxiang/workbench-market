@@ -2114,9 +2114,9 @@ export class BenchStoreCore {
   }
 
   /** Resolve only a saved table; the browser may not supply a dataset/query. Run entirely in one queue slot. */
-  private async tableRead(raw: TableTarget, reports = false) {
+  private async tableRead(raw: TableTarget, reports = false, ownGuard = false) {
     const target = tableTarget(raw);
-    const { version, doc } = await this.viewDoc(target.version);
+    const { version, active, doc } = await this.viewDoc(target.version);
     const view = doc.views.find(v => v.key === target.view), block = view?.blocks[target.block];
     if (!view || !block || block.type !== 'table') throw new BenchError('not_found', '这个位置不是表格');
     // 报告清单的表格：导出、行详情（含原行）和取数同一道门，要本台的报告读权限；没有的一行都不读（#1197 评审 R1）
@@ -2130,7 +2130,8 @@ export class BenchStoreCore {
       if (value !== '') params[field.name] = value;
     }
     const revision = tableDigest([await this.tableRevision(own), version, view.key, target.block, params, block.query]);
-    if (target.revision !== revision) throw new BenchError('conflict', '数据、筛选或版本已改变，请刷新后重新操作');
+    // ownGuard：调用方自己核要动的那一格变没变，这里只要求视图还是生效的那一版
+    if (target.revision !== revision && !(ownGuard && version === active)) throw new BenchError('conflict', '数据、筛选或版本已改变，请刷新后重新操作');
     return { target, version, view, block, defs, params, revision };
   }
 
@@ -2223,13 +2224,15 @@ export class BenchStoreCore {
    * 只改一格——不批量、不新增行、不改主键列或 auto 列。列类型与 values 一律在服务端判（不依赖前端）；
    * 改动人与时间沿用 logged() 写进 bs_writes 与 bs_dataset_catalog 的 updated_by / updated_at，不另建审计表。
    *
-   * target 是表格取数时拿到的那份上下文（和导出、行详情同一个 tableTarget 校验）：revision 对不上就拒。
-   * key 要给齐数据集的主键列；expect 可选，给了就按「值没变才写」处理，防止覆盖别人刚改的值。
+   * target 是表格取数时拿到的那份上下文（和导出、行详情同一个 tableTarget 校验）。
+   * key 要给齐数据集的主键列；expect 可选，是这一格原来的值，给了就按「值没变才写」处理，防止覆盖别人刚改的值。
+   * 没给 expect 时靠 revision 兜底，对不上就拒。给了就不看 revision：台上随便哪个数据集写一笔它都会变，
+   * 只认它的话，连着改第二格、或者别处正有人写数据，都会被说成「已经被别人改过」。
    * 整笔在一个事务里：定位 → 校验 → 更新 → 记审计，任何一步失败整笔回滚，不留半写。
    */
   updateCell(target: unknown, cell: unknown, ctx: WriteCtx) {
     return this.tx(async () => {
-      const x = await this.tableRead(target as TableTarget);
+      const x = await this.tableRead(target as TableTarget, false, isObj(cell) && Object.hasOwn(cell, 'expect'));
       const query = x.block.query as Record<string, unknown>;
       const ds = x.defs.get(String(planQuery(query, x.defs, { params: x.params }).dataset));
       if (!ds) throw new BenchError('not_found', '这个表格引用的数据集现在不在了');
@@ -2282,10 +2285,11 @@ export class BenchStoreCore {
       if (current.length > 1) throw new BenchError('conflict', '主键对上了不止一行，不能改');
       const before = current[0].v as string | number | null;
       const norm = (v: unknown) => (v === null || v === undefined ? null : String(v));
-      if (expectGiven && norm(before) !== norm(expectVal)) throw new BenchError('conflict', '这一行已经被别人改过，已恢复为原值，请刷新后再改');
+      // 先看是不是已经是要写的值：上一次存上了、应答丢在路上，再存一次不该说成「被别人改过」
       if (norm(before) === norm(typed.value)) {
-        return { dataset: ds.name, column, value: typed.value, updated: 0, revision: x.revision, unchanged: true };
+        return { dataset: ds.name, column, value: decodeValue(col.type, typed.value), updated: 0, revision: x.revision, unchanged: true };
       }
+      if (expectGiven && norm(before) !== norm(expectVal)) throw new BenchError('conflict', '这一行已经被别人改过，已恢复为原值，请刷新后再改');
       await this.checkRefs(ds, [], [{ column, value: typed.value }]);
       // 改单格后整行不一定自洽（改原件的摘要会让它的副本对不上；改 kind 会让副本指向派生件），所以写完整表核一遍
       const res = await this.logged(ds, 'cell-update', { key: keyVals, column, value: typed.value }, ctx, async () => {
@@ -2303,7 +2307,7 @@ export class BenchStoreCore {
           ...(beforeRow.length ? { row_images: [{ op: 'cell-update', key: keyVals, row: Object.values(beforeRow[0]) as unknown[], seq: 0 }] } : {}),
         };
       });
-      return { ...res, column, value: typed.value, updated_by: ctx.actor, updated_at: ctx.at };
+      return { ...res, column, value: decodeValue(col.type, typed.value), updated_by: ctx.actor, updated_at: ctx.at };
     });
   }
   // —— 视图描述与版本 ——

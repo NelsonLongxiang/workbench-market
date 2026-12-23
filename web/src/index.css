@@ -1076,22 +1076,29 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-bb-wait { position: sticky; top: 45%; margin: 0; text-align: center; color: var(--wm-color-text-secondary); opacity: 0; animation: wm-bb-wait 0s 0.6s forwards; }
 @keyframes wm-bb-wait { to { opacity: 1; } }
 .wm-bb-nowrap { white-space: nowrap; }
-/* 表格块行内编辑（#1285）：可编辑格平时与普通格一样，悬停才显浅底和铅笔；编辑中占满单元格；刚保存成功浅绿闪一下 */
-.wm-bb-cell { display: inline-flex; align-items: center; gap: var(--wm-space-1); min-width: 0; border-radius: var(--wm-radius-sm); }
-.wm-bb-cell-editable { cursor: text; }
-.wm-bb-cell-editable:hover, .wm-bb-cell-editable:focus-visible { background: var(--wm-color-primary-subtle); }
-.wm-bb-cell-editable:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: -1px; }
-.wm-bb-cell-on { display: flex; width: 100%; }
-.wm-bb-cell-saved { background: var(--wm-color-success-bg); }
-.wm-bb-cell-failed { background: var(--wm-color-danger-bg); }
-.wm-bb-cell-shown { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wm-bb-cell-pencil { color: var(--wm-color-text-disabled); font-size: var(--wm-font-size-caption); flex: none; }
-.wm-bb-cell-editable:hover .wm-bb-cell-pencil, .wm-bb-cell-editable:focus-visible .wm-bb-cell-pencil { color: var(--wm-color-primary); }
-.wm-bb-cell-box { display: flex; flex-direction: column; gap: var(--wm-space-1); width: 100%; min-width: 0; }
+/* 表格块行内编辑（#1285）：能改的格平时和别的格一样，悬停浅底、选中有框；输入框盖在格子上，列宽行高不跳；存上了绿一下 */
+.wm-bb-cell-edit { cursor: cell; }
+/* 让出钉在右边的操作列 */
+.wm-bb-table .ant-table-content { scroll-padding-inline-end: 144px; }
+.wm-bb-table .ant-table-tbody > tr > td.wm-bb-cell-edit:hover { background: var(--wm-color-primary-subtle); }
+.wm-bb-cell-edit:focus { outline: 2px solid var(--wm-color-primary); outline-offset: -2px; }
+.wm-bb-table td.wm-bb-cell-edit:has(> .wm-bb-cell-box, > .wm-bb-cell-tall) { overflow: visible; }
+.wm-bb-cell-under { visibility: hidden; }
+.wm-bb-cell-box { position: absolute; inset: 2px auto 2px 2px; z-index: 3; display: flex; align-items: center; width: calc(100% - 4px); min-width: 132px; }
+.wm-num > .wm-bb-cell-box { left: auto; right: 2px; }
+/* 多行的撑高这一行，宽了就盖住右边的格，不挤动别的列 */
+.wm-bb-cell-flat { display: block; height: 0; overflow: hidden; visibility: hidden; }
+.wm-bb-cell-tall { position: relative; z-index: 3; display: block; width: 0; min-width: 100%; white-space: normal; }
+.wm-bb-cell-tall > .wm-bb-cell-input { width: 280px; min-width: 100%; max-width: none; transition: none; }
 .wm-bb-cell-input { width: 100%; }
-.wm-bb-cell-spin { color: var(--wm-color-text-secondary); }
-.wm-bb-cell-error { font-size: var(--wm-font-size-caption); color: var(--wm-color-danger); }
-.wm-bb-cell-note { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
+.wm-num input.wm-bb-cell-input, .wm-num .wm-bb-cell-input input { text-align: right; }
+.wm-bb-cell-saving { opacity: 0.55; }
+.wm-bb-cell-saved { border-radius: var(--wm-radius-sm); animation: wm-bb-cell-saved 1.5s ease-out; }
+.wm-bb-cell-failed { border-radius: var(--wm-radius-sm); background: var(--wm-color-danger-bg); }
+.wm-bb-cell-why { display: inline-block; max-width: 280px; }
+@keyframes wm-bb-cell-saved { 0%, 40% { background: var(--wm-color-success-bg); } 100% { background: transparent; } }
+/* 只给读屏听的话 */
+.wm-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* 表头里带「可修改」的铅笔提示 */
 .wm-bb-editable { display: inline-flex; align-items: center; gap: var(--wm-space-1); }
 .wm-bb-editable .anticon { color: var(--wm-color-text-disabled); font-size: var(--wm-font-size-caption); }

@@ -496,7 +496,7 @@
                     "type",
                     "query"
                   ],
-                  "description": "columns 选显示哪些输出列；每列要有说明名（数据集列定义的 label 或 column_labels）；page_size 5～200；value_labels 是「列名 → 取值 → 说法」",
+                  "description": "columns 选显示哪些输出列；每列要有说明名（数据集列定义的 label 或 column_labels）；page_size 5～200；value_labels 是「列名 → 取值 → 说法」；editable 是人在页面上双击就能改的列（主键、自增列不行，查询的输出里要带上主键列），能交这个台的表单的人才能改，改一格存一格",
                   "properties": {
                     "type": {
                       "type": "string",
@@ -842,7 +842,7 @@
                         "type": "string"
                       },
                       "minItems": 1,
-                      "description": "#1285 可在页面上直接改的列名（子集，不能是主键或自增列）"
+                      "description": "人在页面上双击就能改的列名（不能是主键或自增列；查询的输出里要带上主键列）"
                     },
                     "key": {
                       "type": "string",
