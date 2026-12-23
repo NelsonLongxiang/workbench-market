@@ -83,7 +83,19 @@ try {
 
   console.log('四、停机那趟源还在变');
   const live = join(DIR, 'live'), liveStage = join(DIR, 'live-stage'); mkdirSync(live); writeFileSync(join(live, 'big'), Buffer.alloc(64 << 20, 'z')); writeFileSync(join(live, 'log'), ''); writeFileSync(join(live, 'aaa'), '');
-  const noisy = async (body) => { const p = spawn(process.execPath, ['-e', `const fs=require('node:fs');let i=0;setInterval(()=>{i++;${body}},1);console.error('动')`], { cwd: live, stdio: ['ignore', 'ignore', 'pipe'] }); await new Promise((r2) => p.stderr.once('data', r2)); const x = await new Promise((done) => { const c = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/volume-copy.mjs', '--from', live, '--stage', liveStage, '--final']); let o = ''; c.stdout.on('data', (d) => { o += d; }); c.on('close', (status) => done({ code: status, out: JSON.parse(o) })); }); const gone = new Promise((r2) => p.on('close', r2)); p.kill('SIGKILL'); await gone; return x; };
+  /** 一边改源一边跑停机那趟。每次从空的暂存目录开始：大文件要真拷一遍，留给「被改到」的时间才够长（只比不写的话几十毫秒就过了）。
+   *  退出 0 只说明这一趟里恰好没动到（机器忙的时候，改文件的那个进程会被晾着），再来一趟；认不出变化的话几趟都是 0，照样红 */
+  const noisy = async (body) => {
+    let x;
+    for (let turn = 0; turn < 5 && x?.code !== 1; turn++) {
+      rmSync(liveStage, { recursive: true, force: true });
+      const p = spawn(process.execPath, ['-e', `const fs=require('node:fs');let i=0;setInterval(()=>{i++;${body}},1);console.error('动')`], { cwd: live, stdio: ['ignore', 'ignore', 'pipe'] });
+      await new Promise((r2) => p.stderr.once('data', r2));
+      x = await new Promise((done) => { const c = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/volume-copy.mjs', '--from', live, '--stage', liveStage, '--final']); let o = ''; c.stdout.on('data', (d) => { o += d; }); c.on('close', (status) => done({ code: status, out: JSON.parse(o) })); });
+      const gone = new Promise((r2) => p.on('close', r2)); p.kill('SIGKILL'); await gone;
+    }
+    return x;
+  };
   const app = await noisy(`fs.appendFileSync('log','x')`), more = await noisy(`fs.writeFileSync('n'+(i%400),'x')`), late = await noisy(`if(i%15===0)fs.appendFileSync('aaa','x')`);
   ok('有文件一直在追加：退出码 1，说源还在变，不留清单，锁也放掉', app.code === 1 && app.out.ok === false && /源还在变/.test(app.out.error) && !existsSync(join(liveStage, 'manifest.sha256')) && !existsSync(join(liveStage, 'lock')), app);
   ok('已经拷过的小文件，趁拷大文件时又变了：一样', late.code === 1 && /源还在变：aaa/.test(late.out.error) && !existsSync(join(liveStage, 'manifest.sha256')), late);
