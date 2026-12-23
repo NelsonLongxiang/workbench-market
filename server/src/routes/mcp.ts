@@ -13,6 +13,7 @@ import type express from 'express';
 import type { HttpService } from '../http.ts';
 import { svc } from '../context.ts';
 import type { McpService } from '../services/mcp.ts';
+import { outcomeOf } from '../services/request-ttl.ts';
 import type { SettingService } from '../services/setting.ts';
 import type { WorkbenchService } from '../services/workbench.ts';
 import { HttpError } from '../errors.ts';
@@ -255,6 +256,7 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
     res.json(rows);
   });
 
+  const decidedAlready = (r: AccessRequestRow, verb: string) => (outcomeOf(r) === 'expired' ? `申请已经失效（没有人处理，过了期限），不能再${verb}；还要用就让会话重新申请` : `申请已处理（${r.status}），不能再${verb}`);
   app.get('/api/mcp/access-requests', { action: 'mcp.access-requests', kind: 'admin' }, (req, res) => {
     if (!adminGuard(req, res)) return;
     const status = typeof req.query.status === 'string' ? req.query.status : '';
@@ -266,6 +268,7 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
     const wbNames = wids.length ? svc<WorkbenchService>('workbench').namesByIds(wids) : new Map<number, string>();
     res.json(parsed.map(({ row, tools }) => ({
       ...row,
+      status: outcomeOf(row),
       tools,
       tools_view: buildGrantView(tools, wbNames),
       session_revoked: !!row.session_revoked_at || row.session_name === null,
@@ -286,7 +289,7 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
       try {
         const r = mcp.accessRequestById(id) as AccessRequestRow | undefined;
         if (!r) throw new HttpError(404, `access request not found: ${id}`);
-        if (r.status !== 'pending') throw new HttpError(409, `申请已处理（${r.status}），不能再批准`);
+        if (r.status !== 'pending') throw new HttpError(409, decidedAlready(r, '批准'));
         const sess = mcp.sessionFull(r.session_id) as { id: number; name: string; grants: string; revoked_at: string; created_by: string } | undefined;
         if (!sess || sess.revoked_at) throw new HttpError(409, '会话已吊销，不能批准（可驳回）');
         // 申请人和批准人不能是同一个人：建这个会话的主体不能批它的申请（完整的管理员也一样；口令、本机命令行不是主体，不在此限）
@@ -322,7 +325,7 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
     try {
       const r = mcp.accessRequestById(id) as AccessRequestRow | undefined;
       if (!r) throw new HttpError(404, `access request not found: ${id}`);
-      if (r.status !== 'pending') throw new HttpError(409, `申请已处理（${r.status}），不能再驳回`);
+      if (r.status !== 'pending') throw new HttpError(409, decidedAlready(r, '驳回'));
       const sess = mcp.sessionFull(r.session_id) as { grants: string } | undefined;
       const grants = sess?.grants || '[]';
       mcp.accessRequestDecide(id, 'rejected', actor, note);

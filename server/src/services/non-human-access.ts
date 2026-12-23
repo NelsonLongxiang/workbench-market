@@ -6,7 +6,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { db as defaultDb } from '../db.ts';
 import { getBench } from './bench-registry.ts';
-import { EXPIRED_NOTE } from './bench-mcp.ts';
+import { EXPIRED_NOTE } from './request-ttl.ts';
 
 export interface NonHumanBenchGrant {
   readonly bench: string;
