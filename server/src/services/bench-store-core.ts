@@ -1944,9 +1944,9 @@ export class BenchStoreCore {
     });
   }
   /** 查询的本体；要在排着队的那一格里调。room 是还能取回多少个字符，chars 是这次取了多少 */
-  private async runQuery(defs: Map<string, DatasetDef>, spec: unknown, params: Record<string, unknown>, room: number, tellColumns = false) {
+  private async runQuery(defs: Map<string, DatasetDef>, spec: unknown, params: Record<string, unknown>, room: number, tellNames = false) {
     if (isObj(spec) && typeof spec.dataset === 'string' && !defs.has(spec.dataset)) await this.rejectRetired(spec.dataset);
-    const plan = planQuery(spec, defs, { params, contains: (col) => fill(this.kit.contains, { col }), guard: this.guard, tellColumns });
+    const plan = planQuery(spec, defs, { params, contains: (col) => fill(this.kit.contains, { col }), guard: this.guard, tellNames });
     const rows: Record<string, unknown>[] = [];
     let truncated = false, chars = 0;
     // 边取边数：取回的内容太大就停，不先整个装进内存再说
