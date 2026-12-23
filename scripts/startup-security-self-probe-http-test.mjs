@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer, connect } from 'node:net';
+import { freePort } from './lib/free-port.mjs';
 import { createServer as httpServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 const root = realpathSync('.');
@@ -16,7 +17,7 @@ const keep = process.argv.includes('--keep');
 let checks = 0;
 const check=(name,condition)=>{assert.ok(condition,name);checks++;console.log('PASS '+name)};
 const BENCH_PROBES=['market.bench-views.anonymous-read','market.bench-views.anonymous-write','market.bench-views.var-render-anonymous','market.bench-views.table-export-anonymous','market.bench-views.table-row-anonymous','market.bench-views.report-image-anonymous','market.bench-views.report-generate-anonymous','market.bench-views.anonymous-stop-report','market.bench-views.anonymous-dataset-description'];
-const spare=async()=>{const s=createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const p=s.address().port;await new Promise(r=>s.close(r));assert(![3080,9800,9801].includes(p));return p;};
+const spare=()=>freePort();
 const websocket=port=>new Promise((resolve,reject)=>{
  const s=connect(port,'127.0.0.1');let bytes=0;
  const timer=setTimeout(()=>{s.destroy();reject(Error('owned WS fixture timed out'))},500);

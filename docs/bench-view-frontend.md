@@ -88,7 +88,7 @@
 
 ### 单个块
 
-每个块都接 `BlockFrameProps`：`title`、`span`、`extra`（右上角的操作）、`asOf` / `staleAfterMs`（数据截至）、`loading`、`error` / `errorMessage`、`empty`（空的时候说什么，说清为什么空、下一步能做什么）、`data`、`frame`。四态（加载、空、出错、超限）由外框统一画，块自己只画有数据的样子。
+每个块都接 `BlockFrameProps`：`title`、`span`、`extra`（右上角的操作）、`asOf` / `staleAfterMs`（数据截至）、`loading`、`error` / `errorMessage`、`empty`（空的时候说什么，说清为什么空、下一步能做什么）、`data`、`frame`。四态（加载、空、出错、超限）由外框统一画，块自己只画有数据的样子。空的块只占一行：一句话跟在标题后面，不画图、不留白；放不下就换到下一行，空的统计卡和有数的一样高。说法按查询的条件定（`blocks-view.ts` 的 `emptyText`）：没有起作用的条件说「还没有数据」，视图里写死的条件说「没有符合条件的数据」，筛选栏里选了的在起作用就请人换一个再看；记录卡写了 `empty_text` 的照写。
 
 | 块 | 自己的属性 |
 |---|---|

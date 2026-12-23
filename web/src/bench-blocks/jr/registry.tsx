@@ -3,7 +3,7 @@ import { Component, createContext, memo, useContext, type ReactNode } from 'reac
 import type { ComponentRegistry, ComponentRenderProps } from '@json-render/react';
 import { DashGrid } from '../../components/Dash';
 import { BlockFrame, BlockReportOnlyContext } from '../Frame';
-import { snapSpan } from '../blocks-view';
+import { emptyText, isEmptyData, snapSpan } from '../blocks-view';
 import { heightOf } from '../draw-steps';
 import type { ViewResult } from '../BenchView';
 import { BLOCK_TYPE_LIST } from './block-types.ts';
@@ -61,6 +61,7 @@ function BenchBlockElement({ element }: ComponentRenderProps<{ index?: number }>
           // 筛选值、能不能点、下钻地址会随页面状态变，只给用得着它的那类块，别的块不跟着重画
           ? <BlockBoundary block={block} index={index} span={span} settings={settings} response={context.response}
             filterValue={block.type === 'filter-bar' ? live.filterValue : undefined} params={block.type === 'filter-bar' ? context.result?.params : undefined}
+            empty={isEmptyData(block.data) ? emptyText(block.query, context.result?.params) : undefined}
             tableDisabled={block.type === 'table' && live.tableDisabled === true}
             viewHref={block.type === 'records' ? live.viewHref : undefined} />
           : <BlockFrame kind={block.type} title={typeof block.title === 'string' ? block.title : undefined} span={span} frame={settings.frame} loading minHeight={heightOf(block, settings.dense)} />}

@@ -68,8 +68,28 @@ def big_result(view, params):
     blocks += [{'type': 'table', 'title': f'合成大表 {i}', 'span': 12, 'page_size': 200, 'data': {'columns': BIG_COLS, 'rows': rows(i)}, 'table_context': big_context(i)} for i in range(1, BIG_TABLES + 1)]
     return {**ENTRY, 'view': {'key': view, 'title': '巡检看板'}, 'params': params, 'blocks': blocks, 'cursor': 'cursor-' + big['rev']}
 
+# 空块：没写条件的、视图里写死条件的、引用筛选栏的，加上有行但没有大于 0 的数的占比图；最后一张有数，用来量上面几块占了多高
+NONE = {'columns': [{'name': 'site', 'type': 'text', 'label': '区域'}], 'rows': [], 'truncated': False}
+LONG = '合成的一张标题很长的明细表：上半年各仓各周的巡检记录，按区域和负责人排'
+ALL_DONE = '都办完了；新的整改单开出来以后会自己出现在这里，不用刷新页面，也不用再去别处找。要看以前办完的，把上面的区域换一个'  # 够长：390 宽时换什么字体都要折行
+def where(value): return {'dataset': 'd', 'filter': [{'col': 'site', 'op': '=', 'value': value}]}
+def empties(view, params):
+    return {'title': ENTRY['title'], 'version': 5, 'view': {'key': view, 'title': '巡检看板'}, 'params': params, 'blocks': [
+        {'type': 'filter-bar', 'fields': [SITE], 'span': 12},
+        {'type': 'table', 'title': '还没登记的表', 'span': 12, 'query': {'dataset': 'd'}, 'data': NONE},
+        {'type': 'table', 'title': LONG, 'span': 12, 'query': where('写死的'), 'data': NONE},
+        {'type': 'bar', 'title': '选了区域才有', 'x': 'site', 'y': 'n', 'span': 6, 'query': where('$site'), 'data': NONE},
+        {'type': 'pie', 'title': '全是零的占比', 'label': 'site', 'value': 'n', 'span': 6, 'query': {'dataset': 'd'}, 'data': {'columns': NONE['columns'] + [{'name': 'n', 'type': 'integer', 'label': '次数'}], 'rows': [{'site': '东区', 'n': 0}], 'truncated': False}},
+        {'type': 'stat', 'title': '最近一次', 'value': 'n', 'span': 3, 'query': {'dataset': 'd'}, 'data': NONE},
+        {'type': 'stat', 'title': '本月巡检', 'value': 'n', 'span': 3, 'data': {'columns': [{'name': 'n', 'type': 'integer', 'label': '次数'}], 'rows': [{'n': 4}], 'truncated': False}},
+        {'type': 'records', 'title': '自己写了说法的', 'title_col': 'site', 'span': 12, 'query': where('写死的'), 'empty_text': ALL_DONE, 'data': NONE},
+        {'type': 'records', 'title': '没写说法的记录', 'title_col': 'site', 'span': 12, 'query': where('写死的'), 'data': NONE},
+        {'type': 'table', 'title': '有数的表', 'span': 12, 'query': {'dataset': 'd'}, 'data': {**NONE, 'rows': [{'site': '东区'}]}},
+    ]}
+
 def view_result(view, params):
     if mode.get('big'): return big_result(view, params)
+    if mode.get('empties'): return empties(view, params)
     if mode.get('synced'):
         return {**ENTRY, 'view': {'key': view, 'title': '巡检看板'}, 'params': params, 'blocks': [{'type': 'table', 'title': '合成同步记录', 'data': {'columns': [{'name': 's', 'type': 'text', 'label': '来源'}, {'name': 'at', 'type': 'datetime', 'label': '同步时间'}], 'rows': [{'s': '合成来源', 'at': mode['synced']}]}}]}
     # #1118 1b：柱状图横轴、下拉按 value_labels 显示说法；查询列覆盖的小数位（列的 format.decimals）照写
@@ -568,6 +588,29 @@ with sync_playwright() as p:
           rec.locator('.wm-bb-truncated').count() == 1 and '只显示了前 7 行' in rec.locator('.wm-bb-truncated').inner_text() and rec.locator('[data-testid=rec-count]').count() == 0 and rec.inner_text().count('只显示') == 1,
           (rec.locator('.wm-bb-truncated').all_inner_texts(), rec.locator('[data-testid=rec-count]').all_inner_texts()))
     mode['records'] = 'off'
+
+    print('九之二、空块只占一行')
+    # 每个空块：外框多高、那句话在哪、有没有画出图来；标题和那句话是不是排在一行
+    EMPTY = '''() => [...document.querySelectorAll('[data-bb-state=empty]')].map((x) => { const box = (e) => e?.getBoundingClientRect(), t = box(x.querySelector('.wm-dash-card-title')), d = box(x.querySelector('.ant-empty-description')), p = box(x.querySelector('.ant-empty-image')), l = document.querySelector('.wm-stat-label'), ink = (e) => e && getComputedStyle(e).color;
+      return { kind: x.dataset.bb, h: Math.round(box(x).height), text: x.querySelector('.ant-empty-description')?.textContent, pic: p ? Math.round(p.height) : 0, beside: !!t && !!d && Math.abs((t.top + t.bottom) / 2 - (d.top + d.bottom) / 2) < 6 && d.left >= t.right, over: document.documentElement.scrollWidth > innerWidth, ink: !!d && ink(x.querySelector('.ant-empty-description')) === ink(l), left: d && Math.round(d.left - box(x).left), lines: ((r) => { r.selectNodeContents(x.querySelector('.ant-empty-description')); return [...r.getClientRects()].map((c) => Math.round(c.left)); })(document.createRange()) }; })'''
+    mode['empties'] = True; mode['entry'] = 'ok'
+    pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-bb=table][data-bb-state=ready]')
+    em = pg.evaluate(EMPTY)
+    check('空块只占一行：标题旁边一句话，不画图、不留白', len(em) == 7 and all(x['h'] <= 60 and x['beside'] and x['pic'] == 0 for x in em if x['kind'] != 'stat'), em)
+    check('那句话用次要文字色，和统计卡的小标题同色，不是更浅的占位色', bool(em) and all(x['ink'] for x in em), em)
+    stat_h = pg.evaluate("() => ['empty', 'ready'].map((k) => Math.round(document.querySelector(`[data-bb=stat][data-bb-state=${k}]`)?.getBoundingClientRect().height ?? -1))")
+    check('空的统计卡：小标题下面一句话，和旁边有数的统计卡一样高', stat_h[0] == stat_h[1] > 0 and [(x['pic'], x['left']) for x in em if x['kind'] == 'stat'] == [(0, 17)], (stat_h, em))
+    check('空块说清为什么：没设条件的说还没有数据，写死条件的说没有符合条件的，全是零的占比说画不出，视图自己写了说法的照写',
+          [x['text'] for x in em] == ['还没有数据', '没有符合条件的数据', '还没有数据', '没有大于 0 的数，画不出占比', '还没有数据', ALL_DONE, '没有符合条件的数据'], [x['text'] for x in em])
+    pg.goto(f'{M}/use/{CARD}?p.site=北区'); pg.wait_for_selector('[data-bb=table][data-bb-state=ready]')
+    picked = {x['kind']: x['text'] for x in reversed(pg.evaluate(EMPTY))}
+    check('筛选栏里选了区域：引用它的那一块请人换一个再看，别的块不变', picked.get('bar') == '按现在选的条件没有数据，换一个再看' and picked.get('stat') == '还没有数据' and picked.get('records') == ALL_DONE, picked)
+    pg.set_viewport_size({'width': 390, 'height': 844}); pg.wait_for_timeout(200)
+    nar = pg.evaluate(EMPTY)
+    check('390 宽：标题长的那一块，那句话换到下一行，不横向溢出', nar[1]['h'] <= 90 and not nar[1]['beside'] and not nar[1]['over'] and nar[0]['beside'], nar)
+    own = next((x for x in nar if x['text'] == ALL_DONE), {'lines': []})
+    check('390 宽：视图自己写的说法长到折行，每一行都从同一处起，不居中', len(own['lines']) >= 2 and len(set(own['lines'])) == 1, own)
+    pg.set_viewport_size({'width': 1440, 'height': 900}); mode['empties'] = False
 
     print('十、顶栏（#1098）')
     mode['render'] = 'ok'; mode['entry'] = 'reports'

@@ -259,6 +259,22 @@ export function withLabelColumns(data: BlockData | null | undefined, labels: unk
   return { ...data, columns: data.columns.map((c) => (Object.hasOwn(labels, c.name) && !c.display ? { ...c, display: 'status' as const } : c)) };
 }
 
+/**
+ * 空块怎么说。没有起作用的条件（没写，或只引用了筛选栏里没选的那几项）就不给，由块说「还没有数据」；
+ * 筛选栏里选了的在起作用，就请人换一个再看；只有视图里写死的条件，说没有符合条件的。
+ * params 是这一次取数用的筛选值。拼进驾驶舱时视图自己的筛选栏不画，但那几项都在顶上那一排里，一样能换
+ */
+export function emptyText(query: unknown, params: Record<string, string> | undefined): string | undefined {
+  const q = (query && typeof query === 'object' ? query : {}) as { filter?: unknown; current_only?: unknown };
+  let fixed = q.current_only === true, picked = false;
+  for (const f of Array.isArray(q.filter) ? q.filter as { value?: unknown; values?: unknown }[] : []) {
+    const raw = f?.values ?? f?.value;
+    if (typeof raw !== 'string' || !raw.startsWith('$')) fixed = true;
+    else if (params && Object.hasOwn(params, raw.slice(1)) && params[raw.slice(1)]) picked = true;
+  }
+  return picked ? '按现在选的条件没有数据，换一个再看' : fixed ? '没有符合条件的数据' : undefined;
+}
+
 /** 一个块是不是「空」：没有数据，或者一行也没有 */
 export const isEmptyData = (data: BlockData | null | undefined): boolean => !data || !Array.isArray(data.rows) || data.rows.length === 0;
 
