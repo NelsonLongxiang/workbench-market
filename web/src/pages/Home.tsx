@@ -2,7 +2,7 @@
  *  原来总结句下面的「在走的线」表（对象 × 阶段，数据来自生命周期只读接口）随生命周期全景一起清退（属主 2026-12-21：
  *  生产上没有在走的线、数据源都已过期），点格筛选和「刷新线路」一并撤掉。页头的「安排一件事」也收起了（属主 2026-12-23）。 */
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Button, Empty, Skeleton, Typography } from 'antd';
 import { DisconnectOutlined, ExclamationCircleOutlined, UserSwitchOutlined, FieldTimeOutlined, ExportOutlined } from '@ant-design/icons';
 import FilterTiles, { type Tile } from '../components/FilterTiles';
@@ -18,6 +18,7 @@ const PREVIEW = 3;
 type Group = 'now' | 'proxy' | 'stuck' | 'elsewhere';
 
 export default function Home() {
+  const nav = useNavigate();
   const admin = useSyncExternalStore(subscribeAdminToken, adminActive);
   const [name, setName] = useState<string | null>(null);
   const [attention, setAttention] = useState<AttentionItem[]>([]);
@@ -103,7 +104,10 @@ export default function Home() {
         : signedOut
         ? <div className="wm-home-box" data-testid="home-decide-signed-out">{DECIDE_SIGNED_OUT}</div>
         : attention.length === 0
-        ? <div className="wm-home-box"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sourceWarnings.length ? PARTIAL_ATTENTION_EMPTY : '眼下没有要你拍板的。'} /></div>
+        // 空着时给下一步去哪：多数人进来是要打开一个台干活，不是来拍板的
+        ? <div className="wm-home-box"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sourceWarnings.length ? PARTIAL_ATTENTION_EMPTY : '眼下没有要你拍板的。'}>
+          <Button type="primary" onClick={() => nav('/market')} data-testid="home-empty-market">去工作台市场，打开要用的台</Button>
+        </Empty></div>
         : <>
           {/* 汇总格（产品形态研究 S2、S4）：先看每类几件；点一格只看那一类，再点一下回到全部。件数和总结句、侧栏角标同一口径 */}
           <FilterTiles testid="home-tiles" label="等你拍板的分类" value={picked} onChange={(k) => setTile(picked === k ? null : k as Group)} tiles={tiles} />

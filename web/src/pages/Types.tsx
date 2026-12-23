@@ -206,6 +206,7 @@ export default function Types() {
               size="small"
               type="link"
               danger
+              disabled={!admin}
               data-testid="type-delete-open"
               onClick={() => showDelete({ id: t.id, name: t.name, onDeleted: onChanged })}
             >

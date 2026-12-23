@@ -113,7 +113,7 @@ export default function UseWorkbench() {
         type="secondary"
         className="wm-caption wm-use-foot"
       >
-        经统一门户 /go/{w.id}/ 同源代理嵌入（自动剥除上游禁嵌响应头）；个别页面主动跳出到外域时请点右上角「新窗口」 ·{' '}
+        这里显示的是台自己的页面。显示不出来或跳走了，点右上角「新窗口」单独打开 ·{' '}
         <Link to="/market">返回工作台市场</Link>
       </Typography.Paragraph>
     </div>
