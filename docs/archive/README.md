@@ -54,6 +54,8 @@
 | 2026-12-24 | `docs/owner-pending-board.md` | 归档 | [`docs/archive/owner-pending-board.md`](owner-pending-board.md)；取代：全景的「等你拍板」 | 页面已删，线上那张卡片也停用了，没有剩下的步骤 | #1094 |
 | 2026-12-24 | `docs/login-gate-rollout.md` | 归档 | [`docs/archive/login-gate-rollout.md`](login-gate-rollout.md)；取代：`server/src/login-gate.ts` 开头的说明 | 开登录门之前的一次性评估；登录门已在生产上强制 | #1588 |
 | 2026-12-24 | `docs/omni-inbox-a2a-source.md` | 归档 | [`docs/archive/omni-inbox-a2a-source.md`](omni-inbox-a2a-source.md)；取代：`server/src/tasks.ts`、[读取权限](../tasks-read-authority-324.md) | 写代码之前的预研草稿；适配器已合入，它说的页面已退役 | #664 |
+| 2026-12-24 | `docs/image-support-design.md` | 归档 | [`docs/archive/image-support-design.md`](image-support-design.md)；取代：docs/image-step1.md | 写代码之前的设计稿；决定和取舍都写进了实施规格，两篇有 13 句几乎一样 | #1002 #1006 |
+| 2026-12-24 | `docs/03-开发运行时.md` | 改写：「合入与发版」一节改成指路 | 原位置 | 和 CONTRIBUTING「集成分支与版本评测」写了两遍，规矩一改要改两处 | #1588 |
 
 ## 这一批没动、以后再处理的
 
