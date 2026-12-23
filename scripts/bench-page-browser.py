@@ -71,7 +71,7 @@ def big_result(view, params):
 # 空块：没写条件的、视图里写死条件的、引用筛选栏的，加上有行但没有大于 0 的数的占比图；最后一张有数，用来量上面几块占了多高
 NONE = {'columns': [{'name': 'site', 'type': 'text', 'label': '区域'}], 'rows': [], 'truncated': False}
 LONG = '合成的一张标题很长的明细表：上半年各仓各周的巡检记录，按区域和负责人排'
-ALL_DONE = '都办完了；新的整改单开出来以后会自己出现在这里，不用刷新页面'
+ALL_DONE = '都办完了；新的整改单开出来以后会自己出现在这里，不用刷新页面，也不用再去别处找。要看以前办完的，把上面的区域换一个'  # 够长：390 宽时换什么字体都要折行
 def where(value): return {'dataset': 'd', 'filter': [{'col': 'site', 'op': '=', 'value': value}]}
 def empties(view, params):
     return {'title': ENTRY['title'], 'version': 5, 'view': {'key': view, 'title': '巡检看板'}, 'params': params, 'blocks': [
@@ -608,7 +608,7 @@ with sync_playwright() as p:
     pg.set_viewport_size({'width': 390, 'height': 844}); pg.wait_for_timeout(200)
     nar = pg.evaluate(EMPTY)
     check('390 宽：标题长的那一块，那句话换到下一行，不横向溢出', nar[1]['h'] <= 90 and not nar[1]['beside'] and not nar[1]['over'] and nar[0]['beside'], nar)
-    own = next(x for x in nar if x['text'] == ALL_DONE)
+    own = next((x for x in nar if x['text'] == ALL_DONE), {'lines': []})
     check('390 宽：视图自己写的说法长到折行，每一行都从同一处起，不居中', len(own['lines']) >= 2 and len(set(own['lines'])) == 1, own)
     pg.set_viewport_size({'width': 1440, 'height': 900}); mode['empties'] = False
 
