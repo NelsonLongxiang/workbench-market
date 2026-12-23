@@ -4,6 +4,7 @@
   · alpha（管理层·全部）：在用、已退役两张表；被视图引用的 used_orders 退役预检列出视图和块，不出确认；
   · 退役 old_orders：名字复述错或没理由时确认不可点；对了才能点；成功后移到已退役，行数照旧；
   · 恢复预检拿到票之后视图被改（修订推进）：确认 409、说要重新预检、旧票不再出确认；重新预检后恢复成功，回到在用清单。
+  · 占满的台：勾选后一次删多个（用着的勾不上；照着输入个数；中途能停；刚有人改过的留着写明原因），删错了在「删掉的数据集」里找回。
 环境变量 DATASET_SHOTS 指一个目录时（经配置传入），存 1440 宽的截图。"""
 import json, os, sys
 from playwright.sync_api import sync_playwright, expect
@@ -37,6 +38,7 @@ def without_can(name):
 def shot(pg, name):
     if cfg.get('shots'):
         os.makedirs(cfg['shots'], exist_ok=True)
+        pg.wait_for_timeout(400)  # 对话框、确认小窗展开完再拍
         pg.screenshot(path=os.path.join(cfg['shots'], name + '.png'), full_page=True, animations='disabled')
 
 with sync_playwright() as p:
@@ -349,6 +351,90 @@ with sync_playwright() as p:
         dlg.get_by_role('button', name='取 消').or_(dlg.get_by_role('button', name='取消')).first.click(); expect(pg.get_by_role('dialog')).to_have_count(0)
     active.locator('[data-testid=dataset-drop][data-name=t_2]').click(); dlg = pg.get_by_role('dialog'); why = dlg.get_by_test_id('drop-blockers'); expect(why).to_be_visible()
     check('别的数据集指着的：打开就说是哪一个指着它，不让人填完才被拒', '数据集 t_3 有一列指着它' in why.inner_text() and dlg.get_by_test_id('drop-confirm').count() == 0 and dlg.get_by_test_id('drop-confirm-name').count() == 0, why.inner_text())
+    ctx.close()
+
+    print('六、一次删多个，删错了找回')
+    ctx, pg = page_as(cfg['session_alpha'])
+    pg.set_viewport_size({'width': 1366, 'height': 768})
+    pg.goto(f"{B}/bench-datasets/{cfg['full']}")
+    active = pg.get_by_test_id('datasets-active'); slots = pg.get_by_test_id('datasets-slots'); expect(slots).to_be_visible()
+    box = lambda name: active.locator(f'input[type=checkbox][name={name}]')
+    go = pg.get_by_test_id('datasets-clear'); dlg = pg.get_by_role('dialog'); every = active.locator('thead input[type=checkbox]')
+    def small():  # 390 宽时对话框里那张表的几列，在屏外的标出来
+        pg.set_viewport_size({'width': 390, 'height': 844}); pg.wait_for_timeout(200)
+        cols = dlg.evaluate("(e) => { const w = e.querySelector('.ant-table-container').getBoundingClientRect().right + 1; return [...e.querySelectorAll('thead th')].filter((t) => t.innerText.trim()).map((t) => t.innerText.trim() + (t.getBoundingClientRect().right <= w ? '' : '（在屏外）')) }")
+        pg.set_viewport_size({'width': 1366, 'height': 768}); pg.wait_for_timeout(200); return cols
+    states = lambda: {x.get_attribute('data-name'): (x.get_attribute('data-state'), x.inner_text()) for x in dlg.get_by_test_id('clear-step').all()}
+    check('视图、别的数据集用着的勾不上，别的都能勾；没勾时没有删除按钮', [box(f't_{i}').is_disabled() for i in (1, 2, 3, 5, 6)] == [True, True, True, False, False] and go.count() == 0)
+    check('1366 宽：多了一列勾选，操作按钮还是不用横着找', active.locator('.ant-table-content').evaluate('(e) => e.scrollWidth <= e.clientWidth')
+          and active.get_by_test_id('dataset-drop').first.evaluate('(e) => e.getBoundingClientRect().right <= innerWidth'))
+    table_top = lambda: active.evaluate("(e) => e.querySelector('.ant-table-wrapper').getBoundingClientRect().top - e.getBoundingClientRect().top")
+    top = table_top()
+    pg.get_by_test_id('datasets-idle-only').click(); every.click()
+    check('只看没人用的，再点表头：眼前这些全勾上', go.inner_text() == '删除选中的 44 个…', go.inner_text())
+    pg.get_by_test_id('datasets-idle-only').click(); every.click()
+    check('不筛的时候点表头：用着的不算在内', go.inner_text() == '删除选中的 45 个…', go.inner_text())
+    pg.get_by_test_id('datasets-idle-only').click()
+    check('筛掉的不跟着删：还在用的那张勾着，但眼前没有它', go.inner_text() == '删除选中的 44 个…', go.inner_text())
+    pg.get_by_test_id('datasets-idle-only').click(); every.click(); expect(go).to_have_count(0)
+    box('t_7').check(); box('t_5').check(); box('t_6').check()
+    check('勾上以后表不往下跳', abs(table_top() - top) < 1, [top, table_top()])
+    last = active.locator('tbody tr.ant-table-row').last; last.scroll_into_view_if_needed()
+    seen = go.evaluate("(e) => { const b = e.getBoundingClientRect(), at = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return [b.top >= 0 && b.bottom <= innerHeight, e.contains(at), at?.className] }")
+    check('滚到最下面一张：删除的按钮还在屏幕里，没被盖住', seen[0] and seen[1], seen)
+    go.click(); expect(dlg).to_be_visible(); shot(pg, 'clear-ask-1366')
+    warn = dlg.get_by_test_id('clear-readers'); ok_btn = dlg.get_by_test_id('clear-confirm')
+    check('删之前：列出要删哪几个；最近还有人查的排在前面，写明是谁', '删除 3 个数据集' in dlg.inner_text() and '其中 1 个最近还有人直接查' in warn.inner_text() and 'AI 会话「synthetic-reader」' in warn.inner_text()
+          and dlg.locator('tbody tr.ant-table-row').first.inner_text().startswith('第 5 张'), dlg.inner_text()[:400])
+    cols = small(); check('390 宽：几行、最近谁改的都看得到，不用横着划', cols == ['数据集', '行数', '最近改动'], cols)
+    before = ok_btn.is_disabled(); dlg.get_by_test_id('clear-count').fill('2')
+    check('个数没对上：点不了，写明该输入几', before and ok_btn.is_disabled() and dlg.get_by_test_id('clear-problem').inner_text() == '请输入 3 确认')
+    dlg.get_by_role('button', name='取 消').or_(dlg.get_by_role('button', name='取消')).first.click(); expect(dlg).to_have_count(0)
+    check('取消：一个都没删，勾着的还在', active.locator('tr.ant-table-row').count() == 48 and go.inner_text() == '删除选中的 3 个…')
+    # 第二个的删除请求先扣住，看得到进度，点停下，再放行
+    held = []
+    pg.route('**/datasets/t_6?*', lambda r: held.append(r) if r.request.method == 'DELETE' else r.continue_())
+    go.click(); dlg.get_by_test_id('clear-count').fill('3'); dlg.get_by_test_id('clear-confirm').click()
+    expect(dlg.get_by_test_id('clear-progress')).to_have_text('正在删第 2 个，共 3 个')
+    mid = {k: v[0] for k, v in states().items()}; stop = dlg.get_by_test_id('clear-stop'); stop.click()
+    check('正在删：看得到第几个、哪个删了；这时候关不掉，只能停', mid == {'t_5': 'done', 't_6': 'busy', 't_7': 'wait'} and dlg.locator('.ant-modal-close').count() == 0 and stop.is_disabled() and '删完这一个就停' in stop.inner_text(), mid)
+    while not held: pg.wait_for_timeout(20)
+    held[0].continue_(); res = dlg.get_by_test_id('clear-result'); expect(res).to_be_visible()
+    check('停下以后：手上那个删完，后面的没动，说清楚', res.inner_text() == '删了 2 个，1 个没动' and {k: v[0] for k, v in states().items()} == {'t_7': 'wait', 't_5': 'done', 't_6': 'done'}, [res.inner_text(), states()])
+    pg.unroute('**/datasets/t_6?*'); dlg.get_by_test_id('clear-leave').click(); expect(dlg).to_have_count(0); expect(active.locator('tr.ant-table-row')).to_have_count(46)
+    check('回到清单：没删的那个还勾着', go.inner_text() == '删除选中的 1 个…' and box('t_7').is_checked(), go.inner_text())
+    box('t_8').check(); box('t_9').check()
+    added = pg.evaluate("""async (u) => (await fetch(u, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([{ id: 2, region: '合成：刚写的' }]) })).status""", f"/api/bench-views/{cfg['full']}/datasets/t_8/rows?op=append")
+    go.click(); dlg.get_by_test_id('clear-count').fill('3'); dlg.get_by_test_id('clear-confirm').click(); expect(res).to_be_visible()
+    now = states()
+    check('刚有人改过的不删，原因写在它后面，排在最前；另外两个照删', added == 200 and res.inner_text() == '删了 2 个，1 个没删成，原因写在后面' and list(now)[0] == 't_8' and '页面上是 1 行，现在 2 行' in now['t_8'][1] and now['t_7'][0] == now['t_9'][0] == 'done', now)
+    shot(pg, 'clear-result-1366'); cols = small(); check('390 宽：每个的结果和原因都看得到', cols == ['数据集', '结果'], cols)
+    dlg.get_by_test_id('clear-leave').click(); expect(dlg).to_have_count(0); expect(active.locator('tr.ant-table-row')).to_have_count(44)
+    box('t_8').uncheck(); box('t_10').check(); box('t_11').check(); go.click(); dlg.get_by_test_id('clear-count').fill('2'); dlg.get_by_test_id('clear-count').press('Enter')
+    expect(dlg).to_have_count(0); expect(pg.get_by_text('删了 2 个，腾出 2 个位置')).to_be_visible(); expect(active.locator('tr.ant-table-row')).to_have_count(42)
+    check('全删了：对话框自己关上，说腾出几个位置，清单和位置数都跟着变', slots.inner_text() == '占了 43 个位置（在用 42、已退役 1），最多 50 个' and go.count() == 0, slots.inner_text())
+    gone = pg.get_by_test_id('datasets-dropped'); back = lambda name: gone.locator(f'[data-testid=dataset-undrop][data-name={name}]')
+    listed = [x.get_attribute('data-name') for x in gone.get_by_test_id('dataset-undrop').all()]
+    check('删掉的数据集：后删的在前，写着名称、行数、谁删的', listed == ['t_11', 't_10', 't_9', 't_7', 't_6', 't_5', 't_4'] and all(x in gone.locator('tr.ant-table-row').first.inner_text() for x in ('第 11 张', '\t1\t', 'user:alpha')), [listed, gone.inner_text()[:200]])
+    pop = pg.locator('.ant-popconfirm').filter(visible=True)
+    def take(name):
+        back(name).click(); expect(pop).to_be_visible(); said = pop.inner_text(); pop.get_by_role('button', name='找回').or_(pop.get_by_role('button', name='找 回')).first.click(); expect(pop).to_have_count(0); return said
+    back('t_5').scroll_into_view_if_needed(); back('t_5').click(); expect(pop).to_be_visible(); shot(pg, 'dropped-1366')
+    check('找回之前说清楚：几行、占一个位置', '找回「第 5 张」？' in pop.inner_text() and '1 行放回来，占一个位置' in pop.inner_text(), pop.inner_text())
+    pop.get_by_role('button', name='算了').or_(pop.get_by_role('button', name='算 了')).first.click(); expect(pop).to_have_count(0)
+    take('t_5'); expect(back('t_5')).to_have_count(0); expect(active.locator('tr.ant-table-row')).to_have_count(43)
+    row = active.locator('tr.ant-table-row', has=pg.locator('[data-name=t_5]')).first.inner_text()
+    check('找回来了：回到在用清单，名称、行数都在，位置数跟着变', '第 5 张' in row and '\t1\t' in row and slots.inner_text().startswith('占了 44 个位置'), [row, slots.inner_text()])
+    same = pg.evaluate("""async (u) => (await fetch(u, { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: '合成：别人刚建的', key: ['id'], columns: [{ name: 'id', type: 'integer' }] }) })).status""", f"/api/bench-views/{cfg['full']}/datasets/t_6")
+    take('t_6'); err = pg.get_by_test_id('dropped-error'); expect(err).to_be_visible()
+    check('同名的已经有人建了：找回被拒，照服务端的说法写出来，那一张没动', same == 200 and '「第 6 张」没找回：现在已经有同名的数据集' in err.inner_text(), [same, err.inner_text()])
+    pg.route('**/datasets/t_7/undrop', lambda r: r.abort()); take('t_7'); expect(pg.get_by_text('没收到应答，可能已经找回来了')).to_be_visible(); expect(back('t_7')).to_be_visible(); pg.unroute('**/datasets/t_7/undrop')
+    check('没收到应答：不说成功也不说失败，刷新清单让人核对', back('t_6').count() == 0 and active.locator('[data-testid=dataset-drop][data-name=t_6]').count() == 1)
+    pg.set_viewport_size({'width': 1093, 'height': 614}); shot(pg, 'cleared-1093')
+    check('放大到 125%：页面不横向溢出', pg.evaluate('() => document.documentElement.scrollWidth <= window.innerWidth'))
+    ctx.close()
+    ctx, pg = page_as(cfg['session_no_define']); pg.goto(f"{B}/bench-datasets/{cfg['full']}"); expect(pg.get_by_test_id('datasets-active').locator('tr.ant-table-row')).to_have_count(44); expect(pg.get_by_test_id('datasets-retired')).to_be_visible()
+    check('不能删的人：没有勾选，也看不到删掉的', pg.get_by_test_id('datasets-active').locator('input[type=checkbox]:not([data-testid=datasets-idle-only])').count() == 0 and pg.get_by_test_id('datasets-dropped').count() == 0 and pg.get_by_test_id('datasets-clear').count() == 0)
     ctx.close()
     b.close()
 

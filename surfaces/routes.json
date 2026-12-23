@@ -81,6 +81,7 @@
       "PUT /api/bench-views/:bench/datasets/:name/description  <- <anonymous>",
       "POST /api/bench-views/:bench/datasets/:name/drop/precheck  <- <anonymous>",
       "DELETE /api/bench-views/:bench/datasets/:name  <- <anonymous>",
+      "POST /api/bench-views/:bench/datasets/:name/undrop  <- <anonymous>",
       "DELETE /api/bench-views/:bench/datasets/:name/retired  <- <anonymous>",
       "POST /api/bench-views/:bench/datasets/:name/rows  <- <anonymous>",
       "POST /api/bench-views/:bench/datasets/:name/writes/:writeId/undo  <- <anonymous>",

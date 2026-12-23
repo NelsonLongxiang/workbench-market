@@ -398,6 +398,19 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
       const out = await store.dropDataset(name, ctxOf(req, actor, req.query.note), confirmedRows);
       return { ...out, ...(token !== undefined ? { confirmed: true } : {}) };
     }));
+  // 找回删掉的数据集：照删前快照建回来。和删除同一档——谁能删，谁能找回；请求体只收清单上看到的那份快照号
+  app.post('/api/bench-views/:bench/datasets/:name/undrop', { action: 'bench-store.dataset-drop', kind: 'decide', statusNotVerdict: NOT_VERDICT }, wrap(async (req, res) => {
+    if (!deps.on) return res.status(404).json({ error: 'bench_views_off' });
+    const who1 = await lifecycleActor(req, res, 'bench-store.dataset-drop');
+    if (!who1) return;
+    const bench = getBench(req.params.bench);
+    if (!bench) return res.status(404).json({ error: 'bench_not_found' });
+    try {
+      const body = req.body, snapshotId = int(body?.snapshot_id);
+      if (!snapshotId || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 1) throw new BenchError('invalid', '找回要带、也只带 snapshot_id：清单上那份删前快照的号');
+      return res.json(await (await benchStore(bench.slug)).undropDataset(String(req.params.name), snapshotId, ctxOf(req, who1.id, undefined)));
+    } catch (err) { fail(res, err); }
+  }));
   // 物理清理退役数据集（#1015 工程件）：只对退役态放行；保留期 WM_RETIRE_PURGE_AFTER_MS 未配置时通道 fail-closed（口径待属主）
   app.delete('/api/bench-views/:bench/datasets/:name/retired', { action: 'bench-store.dataset-retire-purge', kind: 'decide', statusNotVerdict: NOT_VERDICT }, on('bench-store.dataset-retire-purge',
     (req, _res, s, actor) => s.retirePurge(req.params.name, req.body?.confirm_name, req.body?.reason, ctxOf(req, actor, req.query.note))));
@@ -643,7 +656,14 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     if (!bench) return res.status(404).json({ error: 'bench_not_found' });
     // can.describe：页面出不出「编辑说明」，和 PUT …/description 是同一个判法；can.drop：出不出「删除」，和 DELETE …/datasets/:name 同一个判法（#1439 §2）
     // usage：占了几个位置、每张表谁在用（#1015 的页面用；和删除、退役拦不拦是同一套判断）；reads：谁直接读过，只用来提醒，不拦
-    try { const store = await benchStore(bench.slug); return res.json({ bench: bench.slug, can: { describe: may(who1.judged, 'bench-store.dataset-define', bench), drop: may(who1.judged, 'bench-store.dataset-drop', bench), snapshotRestore: may(who1.judged, 'bench-store.snapshot-restore', bench) }, datasets: await store.retiredDatasets(), usage: await store.datasetUsage(), reads: datasetReads(bench.slug, Date.now()) }); } catch (err) { fail(res, err); }
+    // dropped：删掉的、还能找回的，只给能删的人看
+    try {
+      const store = await benchStore(bench.slug), drop = may(who1.judged, 'bench-store.dataset-drop', bench);
+      return res.json({
+        bench: bench.slug, can: { describe: may(who1.judged, 'bench-store.dataset-define', bench), drop, snapshotRestore: may(who1.judged, 'bench-store.snapshot-restore', bench) },
+        datasets: await store.retiredDatasets(), dropped: drop ? await store.droppedDatasets() : [], usage: await store.datasetUsage(), reads: datasetReads(bench.slug, Date.now()),
+      });
+    } catch (err) { fail(res, err); }
   }));
   // #1015 应答丢失兜底：按操作号只读查 bs_dataset_operations 历史回执；与 retire/restore 同级鉴权，不烧确认票、不改 POST 一票一次 409 契约
   app.get('/api/bench-views/:bench/dataset-operations/:operationId', { action: 'bench-store.dataset-lifecycle-precheck', kind: 'decide', statusNotVerdict: NOT_VERDICT }, wrap(async (req, res) => {

@@ -581,6 +581,14 @@ export async function datasetDropPrecheck(bench: string, name: string): Promise<
     return { status: r.status, body: await r.json().catch(() => null) };
   } catch { return { status: 0, body: null }; }
 }
+/** 找回删掉的数据集：带上清单上那份删前快照的号 */
+export async function datasetUndrop(bench: string, name: string, snapshotId: number): Promise<{ status: number; body: unknown }> {
+  const path = `/api/bench-views/${encodeURIComponent(bench)}/datasets/${encodeURIComponent(name)}/undrop`;
+  try {
+    const r = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ snapshot_id: snapshotId }) });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  } catch { return { status: 0, body: null }; }
+}
 /** #1439 §2 删除数据集：空集不带票直接删；非空集带预检签发的票（只能用一次）。删前服务端自动留快照。 */
 export async function datasetDrop(bench: string, name: string, ticket?: string): Promise<{ status: number; body: unknown }> {
   const q = ticket ? `?confirm_token=${encodeURIComponent(ticket)}` : '';

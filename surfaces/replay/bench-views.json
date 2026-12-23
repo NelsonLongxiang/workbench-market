@@ -9,6 +9,7 @@
     "PUT /api/bench-views/:bench/datasets/:name/description",
     "DELETE /api/bench-views/:bench/datasets/:name",
     "POST /api/bench-views/:bench/datasets/:name/drop/precheck",
+    "POST /api/bench-views/:bench/datasets/:name/undrop",
     "DELETE /api/bench-views/:bench/datasets/:name/retired",
     "POST /api/bench-views/:bench/datasets/:name/rows",
     "POST /api/bench-views/:bench/datasets/:name/writes/:writeId/undo",
@@ -357,6 +358,14 @@
           "class": "invalid",
           "what": "开关关着：这条路由回 404",
           "request": { "method": "POST", "path": "/api/bench-views/demo/accept-redeem", "headers": { "x-forwarded-for": "198.51.100.7", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "27", "etag": "W/\"1b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "bench_views_off" } }
+        },
+        {
+          "id": "off-undrop",
+          "route": "POST /api/bench-views/:bench/datasets/:name/undrop",
+          "class": "invalid",
+          "what": "开关关着：这条路由回 404",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/datasets/gone_orders/undrop", "headers": { "x-forwarded-for": "198.51.100.7", "cookie": "session_id=fake-internal-alpha-0001" }, "json": { "snapshot_id": 1 } },
           "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "27", "etag": "W/\"1b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "bench_views_off" } }
         }
       ]
@@ -6600,11 +6609,12 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "213", "etag": "W/\"d5-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "226", "etag": "W/\"e2-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "bench": "demo",
               "can": { "describe": true, "drop": true, "snapshotRestore": true },
               "datasets": [],
+              "dropped": [],
               "usage": { "limit": 50, "used": 2, "retired": 0, "by": { "used_orders": { "views": ["v"], "datasets": [] } } },
               "reads": { "since": null, "by": {} }
             }
@@ -6886,11 +6896,12 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "293", "etag": "W/\"125-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "306", "etag": "W/\"132-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "bench": "demo",
               "can": { "describe": true, "drop": true, "snapshotRestore": true },
               "datasets": [{ "name": "old_orders", "title": "订单", "row_count": 0, "data_bytes": 0, "revision": 2 }],
+              "dropped": [],
               "usage": { "limit": 50, "used": 2, "retired": 1, "by": { "used_orders": { "views": ["v"], "datasets": [] } } },
               "reads": { "since": null, "by": {} }
             }
@@ -7243,6 +7254,163 @@
                 "key": ["id"]
               },
               "datasets_left": 2
+            }
+          }
+        },
+        {
+          "id": "list-dropped",
+          "route": "GET /api/bench-views/:bench/retired-datasets",
+          "class": "normal",
+          "what": "清理掉的列在 dropped 里：名称、行数、谁删的、删前快照号",
+          "vary": { "dropped.0.at": 60000 },
+          "request": { "method": "GET", "path": "/api/bench-views/demo/retired-datasets", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "332", "etag": "W/\"14c-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "bench": "demo",
+              "can": { "describe": true, "drop": true, "snapshotRestore": true },
+              "datasets": [],
+              "dropped": [{ "name": "gone_orders", "title": "订单", "row_count": 0, "snapshot_id": 1, "by": "user:alpha", "at": 1893456000000 }],
+              "usage": { "limit": 50, "used": 2, "retired": 0, "by": { "used_orders": { "views": ["v"], "datasets": [] } } },
+              "reads": { "since": null, "by": {} }
+            }
+          }
+        },
+        {
+          "id": "undrop-anon",
+          "route": "POST /api/bench-views/:bench/datasets/:name/undrop",
+          "class": "unauthorized",
+          "what": "没登录：找回",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/datasets/gone_orders/undrop", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": { "snapshot_id": 1 } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "26", "etag": "W/\"1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required" }
+          }
+        },
+        {
+          "id": "undrop-staff",
+          "route": "POST /api/bench-views/:bench/datasets/:name/undrop",
+          "class": "unauthorized",
+          "what": "员工：没有 dataset-drop 授予，找不回",
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/demo/datasets/gone_orders/undrop",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-beta-00001" },
+            "json": { "snapshot_id": 1 }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "33", "etag": "W/\"21-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "bench_views_forbidden" }
+          }
+        },
+        {
+          "id": "undrop-noid",
+          "route": "POST /api/bench-views/:bench/datasets/:name/undrop",
+          "class": "invalid",
+          "what": "没带删前快照号",
+          "request": { "method": "POST", "path": "/api/bench-views/demo/datasets/gone_orders/undrop", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "104", "etag": "W/\"68-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "找回要带、也只带 snapshot_id：清单上那份删前快照的号" }
+          }
+        },
+        {
+          "id": "undrop-stale",
+          "route": "POST /api/bench-views/:bench/datasets/:name/undrop",
+          "class": "invalid",
+          "what": "给的不是清单上那一份",
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/demo/datasets/gone_orders/undrop",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "snapshot_id": 9 }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "87", "etag": "W/\"57-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "conflict", "message": "这一份已经不是最新的了，刷新后再找回" }
+          }
+        },
+        {
+          "id": "undrop-nosnap",
+          "route": "POST /api/bench-views/:bench/datasets/:name/undrop",
+          "class": "invalid",
+          "what": "没有这个名字的删前快照",
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/demo/datasets/never_was/undrop",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "snapshot_id": 1 }
+          },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "81", "etag": "W/\"51-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "not_found", "message": "没有 never_was 的删前快照，找不回来" }
+          }
+        },
+        {
+          "id": "undrop-ok",
+          "route": "POST /api/bench-views/:bench/datasets/:name/undrop",
+          "class": "normal",
+          "what": "照删前快照找回",
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/demo/datasets/gone_orders/undrop",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "snapshot_id": 1 }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "74", "etag": "W/\"4a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "dataset": "gone_orders", "title": "订单", "restored_from": 1, "row_count": 0 }
+          }
+        },
+        {
+          "id": "undrop-again",
+          "route": "POST /api/bench-views/:bench/datasets/:name/undrop",
+          "class": "invalid",
+          "what": "再点一次：已经有同名的",
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/demo/datasets/gone_orders/undrop",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "snapshot_id": 1 }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "99", "etag": "W/\"63-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "conflict", "message": "现在已经有同名的数据集，找回会盖住它，没有动" }
+          }
+        },
+        {
+          "id": "list-back",
+          "route": "GET /api/bench-views/:bench/retired-datasets",
+          "class": "normal",
+          "what": "找回以后不在 dropped 里了",
+          "request": { "method": "GET", "path": "/api/bench-views/demo/retired-datasets", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "226", "etag": "W/\"e2-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "bench": "demo",
+              "can": { "describe": true, "drop": true, "snapshotRestore": true },
+              "datasets": [],
+              "dropped": [],
+              "usage": { "limit": 50, "used": 3, "retired": 0, "by": { "used_orders": { "views": ["v"], "datasets": [] } } },
+              "reads": { "since": null, "by": {} }
             }
           }
         }

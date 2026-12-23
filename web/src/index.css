@@ -480,7 +480,9 @@ body .ant-card:not(.ant-card-hoverable) { box-shadow: var(--wm-shadow-1); }
 .wm-ds-intro { margin: 0 0 var(--wm-space-4); }
 .wm-ds-section { margin-bottom: var(--wm-space-6); }
 .wm-ds-slots { margin-bottom: var(--wm-space-3); }
-.wm-ds-idle { margin-bottom: var(--wm-space-3); }
+/* 有没有勾选都占一行按钮的高，勾第一个时下面的表不往下跳；往下滚着勾时吸在顶上，删除的按钮一直够得着 */
+.wm-ds-bar { position: sticky; top: 0; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2) var(--wm-space-4);
+  min-height: 52px; margin: calc(-1 * var(--wm-space-2)) 0 var(--wm-space-1); padding: var(--wm-space-2) 0; background: var(--wm-color-page); }
 .wm-ds-name, .wm-ds-when { display: flex; flex-direction: column; align-items: flex-start; }
 .wm-ds-when .ant-typography { max-width: 100%; }
 .wm-ds-name code { margin-inline: 0; }
