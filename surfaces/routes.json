@@ -263,6 +263,7 @@
       "GET /api/sop/runs/:id(\\d+)  <- <anonymous>",
       "PUT /api/sop/runs/:id(\\d+)  <- <anonymous>",
       "POST /api/sop/runs/:id(\\d+)/finish  <- <anonymous>",
+      "POST /api/sop/runs/:id(\\d+)/void  <- <anonymous>",
       "GET /api/sop/runs/:id(\\d+)/upgrade-preflight  <- <anonymous>",
       "POST /api/sop/runs/:id(\\d+)/upgrade  <- <anonymous>",
       "GET /^\\/apps\\/[a-z0-9][a-z0-9-]*(\\/.*)?$/  <- serveApp",

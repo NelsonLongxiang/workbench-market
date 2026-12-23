@@ -1,6 +1,7 @@
 """#318 SOP 交付空间浏览器回归；由 scripts/sop-space-browser.mjs 起合成实例后调用，参数为配置 JSON 路径。
 业务面（无读授权）：交付空间执行记录只给元数据（复用 #309 assert_metadata_history）、定义不带步骤正文、交付物与单次记录不出现私有值和附件名、
-单次记录不请求附件接口、详情与单次记录刷新不丢；控制面（管理员口令）：填写值按文本显示（不解释 HTML）、未填步骤标「未填写」、附件可下载。"""
+单次记录不请求附件接口、详情与单次记录刷新不丢；控制面（管理员口令）：填写值按文本显示（不解释 HTML）、未填步骤标「未填写」、附件可下载。
+作废：只有管理员有按钮，原因必填，作废后内容还在、写明谁和为什么；没作废成留在窗里、原因不丢；「等你拍板」里的执行点得进记录页。"""
 import json, re, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
@@ -67,6 +68,9 @@ with sync_playwright() as p:
     pg.locator('.ant-table-row', has_text='机柜验收').get_by_role('button', name=re.compile(r'记\s*录')).click()
     pg.wait_for_url(M + f'/sops/{SLUG}')
     check('列表「记录」按钮进入交付空间', True)
+    V = cfg['cable']; VOID = f"/sops/{V['slug']}/runs/"
+    pg.goto(M + VOID + str(V['stuck'])); pg.wait_for_selector('.wm-run-private')
+    check('不是管理员：进行中的记录有「继续执行」，没有「作废」', pg.get_by_role('link', name=re.compile('继续执行')).count() == 1 and pg.get_by_test_id('sop-run-void').count() == 0)
     # ── 控制面：管理员口令（输入后只走前端路由，刷新会按 #292 M4 抹口令）──
     cp = b.new_page(viewport={'width': 1280, 'height': 800}, accept_downloads=True); cp.set_default_timeout(10000)
     cp.goto(C + '/sops'); cp.wait_for_selector('[data-testid=wm-side]')
@@ -90,5 +94,32 @@ with sync_playwright() as p:
     cp.evaluate(f"history.pushState({{}}, '', '/sops/{SLUG}?tab=deliverables'); dispatchEvent(new PopStateEvent('popstate'))")
     cp.wait_for_selector('.ant-tabs-tabpane-active .ant-table-row')
     check('控制面交付物列出附件', 'report-private.txt' in cp.locator('.ant-tabs-tabpane-active').first.inner_text())
+    # ── 作废 ──
+    def go(path): cp.evaluate('p => { history.pushState({}, "", p); dispatchEvent(new PopStateEvent("popstate")); }', path)
+    go('/attention?view=cards')
+    card = lambda text: cp.get_by_test_id('decision-card').filter(has_text=text)
+    card(f"线缆盘点 #{V['sent']}").wait_for()
+    sent, own = card(f"线缆盘点 #{V['sent']}"), card(f"run#{V['stuck']} ")
+    href = lambda c: c.locator('a.wm-decision-more').get_attribute('href')
+    check('「等你拍板」：别处派来的能当场验收，也能进记录页；人开的进记录页去办', sent.get_by_role('button', name='验收通过').count() == 1 and href(sent) == VOID + str(V['sent']) and href(own) == VOID + str(V['stuck']))
+    go(VOID + str(V['stuck']))
+    cp.get_by_test_id('sop-run-void').click()
+    dialog, submit, why = cp.get_by_role('dialog'), cp.get_by_test_id('sop-run-void-submit'), cp.get_by_test_id('sop-run-void-reason')
+    dialog.wait_for()
+    check('作废要先写原因：没写、只有空白都点不了', f"作废执行记录 #{V['stuck']}？" in dialog.inner_text() and submit.is_disabled() and (why.fill('   ') or submit.is_disabled()))
+    why.fill('重复开的，用另一条')
+    submit.click(); dialog.wait_for(state='hidden')
+    line = cp.get_by_test_id('sop-run-closure'); line.wait_for()
+    check('作废之后：标「已作废」，写明谁、为什么，按钮都收起，填过的内容还在', '管理口令' in line.inner_text() and '重复开的，用另一条' in line.inner_text() and cp.locator('.ant-tag', has_text='已作废').count() == 1
+          and cp.get_by_test_id('sop-run-void').count() == 0 and cp.get_by_role('link', name=re.compile('继续执行')).count() == 0 and '还剩 3 根' in cp.locator('.wm-run-body').inner_text(), line.inner_text())
+    go(VOID + str(V['taken']))
+    cp.get_by_test_id('sop-run-void').click(); why.fill('这句不能丢')
+    cp.request.post(M + f"/api/sop/runs/{V['taken']}/finish", headers={'x-admin-token': cfg['token']})
+    submit.click(); cp.get_by_test_id('sop-run-void-error').wait_for()
+    check('弹窗开着时别人先完成了：写明没作废成，原因还在', '只能作废进行中的' in cp.get_by_test_id('sop-run-void-error').inner_text() and why.input_value() == '这句不能丢', cp.get_by_test_id('sop-run-void-error').inner_text())
+    dialog.get_by_role('button', name=re.compile(r'取\s*消')).click(); dialog.wait_for(state='hidden')
+    go(f"/sops/{V['slug']}")
+    log = cp.locator('section[aria-label=作废记录]'); log.wait_for()
+    check('SOP 页的动态里写着作废了哪一条，点编号回到那条记录', f"#{V['stuck']}" in log.inner_text() and '重复开的，用另一条' in log.inner_text() and log.locator('a').get_attribute('href') == VOID + str(V['stuck']), log.inner_text())
     b.close()
 print(f'sop-space-browser: {ok} passed / {fail} failed'); sys.exit(1 if fail else 0)

@@ -1968,7 +1968,7 @@ function receiptStatusOf(runId: number): string {
   return 'none';
 }
 
-async function sopRunGetCore(id: number): Promise<{ id: number; sop_slug: string; sop_version: number; status: string; started_by: string; started_at: string; updated_at: string; finished_at: string | null; data: Record<string, unknown>; receipt: string }> {
+async function sopRunGetCore(id: number): Promise<{ id: number; sop_slug: string; sop_version: number; status: string; started_by: string; started_at: string; updated_at: string; finished_at: string | null; data: Record<string, unknown>; receipt: string; closure?: RunClosure }> {
   return runCheckpoints.serial(id, async () => {
     const row = sopRunRow(id);
     let data = storedRunData(row);
@@ -1979,8 +1979,14 @@ async function sopRunGetCore(id: number): Promise<{ id: number; sop_slug: string
       if (redisHealthy() && live.hot.kind !== 'hit') await runStateRestore(id, { slug: row.sop_slug, version: row.sop_version, status: row.status, started_by: row.started_by, updated_at: Date.now() }, data, runCacheCheckpoint(row));
     }
     // 时间字段与无读凭证的元数据视图（sopRunGetMeta）、sop_run_list 一致
-    return { id: row.id, sop_slug: row.sop_slug, sop_version: row.sop_version, status: row.status, started_by: row.started_by, started_at: row.started_at, updated_at: row.updated_at, finished_at: row.finished_at ?? null, data, receipt: receiptStatusOf(id) };
+    return { id: row.id, sop_slug: row.sop_slug, sop_version: row.sop_version, status: row.status, started_by: row.started_by, started_at: row.started_at, updated_at: row.updated_at, finished_at: row.finished_at ?? null, data, receipt: receiptStatusOf(id), ...closureOf(row) };
   });
+}
+type RunClosure = { at: string; actor: string; reason: string };
+/** 收掉的执行（作废、批次收口）：谁、什么时候、为什么；别的状态不带这一项 */
+function closureOf(row: SopRunRow): { closure?: RunClosure } {
+  const closure = row.status === 'expired' ? svc<SopService>('sop').runClosure(row.id) : null;
+  return closure ? { closure } : {};
 }
 
 /** #309 phase2：未授权单 run 响应——显式元数据白名单，不含私有 data（缺归属即拒私有值）。 */
@@ -1988,7 +1994,7 @@ function sopRunGetMeta(id: number) {
   const row = sopRunRow(id);
   let steps = 0;
   try { steps = Object.keys(JSON.parse(row.data || '{}')).length; } catch { steps = 0; }
-  return { id: row.id, sop_slug: row.sop_slug, sop_version: row.sop_version, status: row.status, started_by: row.started_by, started_at: row.started_at, updated_at: row.updated_at, finished_at: row.finished_at, steps, receipt: receiptStatusOf(id), private_read: 'authorization-required' };
+  return { id: row.id, sop_slug: row.sop_slug, sop_version: row.sop_version, status: row.status, started_by: row.started_by, started_at: row.started_at, updated_at: row.updated_at, finished_at: row.finished_at, steps, receipt: receiptStatusOf(id), private_read: 'authorization-required', ...closureOf(row) };
 }
 function runReadCapHeader(req: express.Request): string | undefined {
   const v = String(req.headers['x-run-read-capability'] ?? '').trim();
@@ -2089,19 +2095,40 @@ async function sopRunFinishLockedCore(id: number): Promise<{ ok: boolean; id: nu
   await runStateRetire(id); // best-effort cache retirement; SQLite status remains authoritative
   let parsed: Record<string, unknown> = {};
   try { parsed = JSON.parse(data); } catch { parsed = {}; }
-  // P3 回执（network/a2a-receipt）：派单来源 + 有效 callback_url → 入 outbox（run_id 唯一幂等）
+  queueRunReceipt(id, '业务专家已完成验收', { outcome: 'completed', idempotencyKey: `run-${id}-finished` });
+  return { ok: true, id, status: 'finished', steps: Object.keys(parsed).length };
+}
+/** P3 回执（network/a2a-receipt）：派单来源 + 有效 callback_url → 入 outbox（run_id 唯一幂等）。回执失败不影响完成、作废本身 */
+function queueRunReceipt(id: number, summary: string, fields: { outcome: 'completed' | 'abandoned'; idempotencyKey: string }): void {
   try {
     const src = svc<SopService>('sop').ctxSourceByRun(id) as { task_id?: string; context_id?: string; callback_url?: string; receipt_status?: string } | undefined;
     if (src && src.receipt_status !== 'rejected:callback-mismatch' && (src.callback_url ?? '') !== '') {
-      const payload = formatA2aReceipt(String(src.task_id ?? ''), '业务专家已完成验收', {
-        outcome: 'completed',
-        idempotencyKey: `run-${id}-finished`,
-      });
+      const payload = formatA2aReceipt(String(src.task_id ?? ''), summary, fields);
       svc<SopService>('sop').outboxInsert({ runId: id, taskId: String(src.task_id ?? ''), contextId: String(src.context_id ?? ''), targetUrl: String(src.callback_url ?? ''), payload });
       void deliverOutboxOnce(id);
     }
-  } catch (e: any) { console.error('[receipt] enqueue failed:', e?.message ?? e); /* 回执失败不影响完成主流程 */ }
-  return { ok: true, id, status: 'finished', steps: Object.keys(parsed).length };
+  } catch (e: any) { console.error('[receipt] enqueue failed:', e?.message ?? e); }
+}
+
+/**
+ * 作废：没办成的执行由人收掉，之后只读。已填的内容（含还没落盘的）和附件都留着，不做完成前的字段校验；
+ * 别处派进来的同时告诉派单方，免得对方一直等。撤销走离线命令（scripts/sop-run-closure.mjs undo）。
+ */
+async function sopRunVoidCore(id: number, actor: string, reason: string): Promise<{ ok: boolean; id: number; status: string }> {
+  return runCheckpoints.serial(id, async () => {
+    const row = sopRunRow(id);
+    if (row.sop_slug === 'task-center') throw new HttpError(400, '任务中心的录入不在这里作废');
+    if (row.status !== 'running') throw new HttpError(409, `第 ${id} 条执行已经${row.status === 'finished' ? '完成' : '作废'}，只能作废进行中的`);
+    const live = await runLiveData(row, true);
+    // 有更新的填写（缓冲或热态）才换；没有就原样留着库里那份，读不懂的也不动它
+    const data = live.buffered || live.hot.kind === 'hit' ? JSON.stringify(live.data) : row.data;
+    if (!svc<SopService>('sop').runVoid({ id, data, actor, reason })) throw new HttpError(409, `第 ${id} 条执行刚刚变了，刷新后再看`);
+    runCheckpoints.forget(id);
+    await runStateRetire(id, 'expired');
+    // 理由是人写的自由文本，回执的首行是一行：空白（含换行）收成一个空格，拼不出另一段回执
+    queueRunReceipt(id, `这次执行已作废：${reason.replace(/\s+/g, ' ')}`, { outcome: 'abandoned', idempotencyKey: `run-${id}-voided` });
+    return { ok: true, id, status: 'expired' };
+  });
 }
 
 // ---------- P3 回执 outbox worker（退避 1m/5m/15m/1h，5 次后 dead；行永不删） ----------
@@ -2858,7 +2885,7 @@ async function sopRunUpgradePlan(id: number) {
     },
   };
 }
-registerSopRunLifecycleRoutes(http, { wrap, adminHeaderOk, runReadCapHeader, sopRunGetCore, sopRunGetMeta, sopRunStepSaveCore, sopRunFinishCore, sopRunAcceptDetail, markAdmin, sopRunUpgradePlan, bad, runCheckpoints, adminActor, writeMode: SOP_RUN_WRITE });
+registerSopRunLifecycleRoutes(http, { wrap, adminHeaderOk, runReadCapHeader, sopRunGetCore, sopRunGetMeta, sopRunStepSaveCore, sopRunFinishCore, sopRunVoidCore, sopRunAcceptDetail, markAdmin, sopRunUpgradePlan, bad, runCheckpoints, adminActor, writeMode: SOP_RUN_WRITE });
 
 // ---------- 自产台静态托管：GET /apps/:slug/* → DATA_DIR/apps/<slug>/v<active>/* ----------
 function serveApp(req: express.Request, res: express.Response) {

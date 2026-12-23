@@ -452,7 +452,7 @@ window.__SOP__ = ${boot};
       if (run.status === 'expired') {
         localStorage.setItem(LS, JSON.stringify({ id: run.id, status: 'expired' }));
         if (ub) ub.disabled = true;
-        setState('已过期——只读');
+        setState('已作废——只读');
         document.querySelectorAll('[data-field]').forEach(function (el) { el.disabled = true; });
       } else if (run.status === 'finished') { setState('已完成——冻结录入（只读）'); document.querySelectorAll('[data-field]').forEach(function (el) { el.disabled = true; }); }
       else if (run.private_read === 'authorization-required' || !run.data) { setState(runReadCap ? '' : '此记录需读授权（旧记录或无凭据）——已回退本地缓冲'); }

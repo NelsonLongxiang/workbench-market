@@ -40,8 +40,17 @@ try {
   const fd = new FormData(); fd.append('file', new Blob(['synthetic deliverable']), 'report-private.txt');
   await api('POST', `/api/sop/runs/${run.id}/files`, undefined, fd);
   await api('POST', `/api/sop/runs/${run.id}/finish`, {});
+  // 作废：另一个 SOP 上三条进行中的执行——人开的两条（一条当场作废，一条在弹窗开着的时候被别人完成），别处派来的一条
+  const cable = await ghPublish(base, gh, { slug: 'cable-check', kind: 'sop', title: '线缆盘点', changelog: '首版', files: [{ path: 'sop.yaml', content: 'title: 线缆盘点\nsteps:\n  - key: count\n    title: 清点\n' }] }, { 'x-admin-token': env.ADMIN_TOKEN });
+  if (!cable.ok) throw new Error(`sync cable-check → ${cable.status} ${await cable.text()}`);
+  await api('POST', '/api/sops/cable-check/publish', {});
+  const [stuck, taken] = [await api('POST', '/api/sop/runs', { slug: 'cable-check', started_by: '合成·李工' }), await api('POST', '/api/sop/runs', { slug: 'cable-check', started_by: '合成·李工' })];
+  await api('PUT', `/api/sop/runs/${stuck.id}`, { stepKey: 'count', value: '还剩 3 根' });
+  await api('POST', '/api/bindings', { target_type: 'sop', target_slug: 'cable-check', agent_node: 'dsh/0123void', mode: 'run', direction: 'admits' });
+  const team = (await api('GET', '/.well-known/agent-card.json')).sessionTeams.find((t) => t.name === 'cable-check').team;
+  const sent = await api('POST', '/a2a/direct', { team, caller_session: 'dsh/0123void', task_id: 'space-task-1', context_id: 'space-ctx-1', message: JSON.stringify({ sop: { slug: 'cable-check', action: 'start' } }) });
   const cfg = join(TMP, 'browser.json');
-  writeFileSync(cfg, JSON.stringify({ base, control: `http://127.0.0.1:${PORT + 1}`, token: env.ADMIN_TOKEN, slug: 'rack-check', run: run.id, private: ['A-12', 'SECRET-POS', 'PRIVATE-TORQUE-42', 'report-private.txt'], step_body: 'STEP-BODY-HTML', downloads: join(TMP, 'dl') }));
+  writeFileSync(cfg, JSON.stringify({ base, control: `http://127.0.0.1:${PORT + 1}`, token: env.ADMIN_TOKEN, slug: 'rack-check', run: run.id, cable: { slug: 'cable-check', stuck: stuck.id, taken: taken.id, sent: sent.sop.run_id }, private: ['A-12', 'SECRET-POS', 'PRIVATE-TORQUE-42', 'report-private.txt'], step_body: 'STEP-BODY-HTML', downloads: join(TMP, 'dl') }));
   const py = spawn(pythonBin(), ['scripts/sop-space-browser.py', cfg], { stdio: 'inherit' });
   code = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
 } catch (e) {

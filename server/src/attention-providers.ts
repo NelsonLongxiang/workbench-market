@@ -304,9 +304,14 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
             }
           }
         }
+        // 流程执行去它的记录页：继续执行、作废都在那里（统一待办给的执行页地址不是站内页面，卡片上点不了）
+        const linkOf = (t: { id: string; link?: string | null; project?: string | null }) => {
+          const run = runIdOf(t.id);
+          return run === null ? t.link ?? null : `/sops/${encodeURIComponent(t.project ?? '')}/runs/${run}`;
+        };
         const rows = filtered.map((t) => item({
           source: 'tasks', source_id: t.id, category: 'review', title: t.title, waiting_for: t.source,
-          since: runSince.get(t.id) ?? '', answers: [], link: t.link ?? null, object: t.project ?? '', // 非 SOP run 的统一待办信封无开始时间；统一待办页已退役（#664），没给链接的就不给
+          since: runSince.get(t.id) ?? '', answers: [], link: linkOf(t), object: t.project ?? '', // 非 SOP run 的统一待办信封无开始时间；统一待办页已退役（#664），没给链接的就不给
           kind: taskKind(t),
         }));
         const degraded = [payload.sources.market, payload.sources.a2a]

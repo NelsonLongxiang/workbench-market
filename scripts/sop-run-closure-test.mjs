@@ -9,7 +9,7 @@ import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { spawn } from './owned-script-fixture.mjs';
-import { CLOSE_REASON, previewStaleSopRuns, updateStaleSopRuns } from '../server/src/services/sop-run-closure.ts';
+import { CLOSE_REASON, closeOneSopRun, previewStaleSopRuns, sopRunClosure, updateStaleSopRuns } from '../server/src/services/sop-run-closure.ts';
 
 const root = process.cwd();
 const task = join(root, 'tmp', 'sop-run-closure-test');
@@ -167,5 +167,23 @@ try {
     assert.ok(restored.attention.includes('market:run-' + id));
   }
   assert.deepEqual(restored.timeline.map(events => events.map(event => event.action).sort()), [['close','undo'],['close','undo']]);
+  edit(db => {
+    const row = id => ({ ...db.prepare('SELECT status, data, hot_pending, updated_at FROM sop_runs WHERE id = ?').get(id) });
+    const ledger = () => db.prepare('SELECT count(*) AS n FROM sop_run_closure_events').get().n;
+    const [ended, n] = [row(7), ledger()];
+    assert.equal(closeOneSopRun(db, { id: 7, data: '{"x":1}', actor: 'cli', reason: 'late' }), null, 'a run that is no longer running');
+    assert.deepEqual([row(7), ledger()], [ended, n], 'nothing written for it');
+    for (const id of [8, 10]) { // 8 still carries hot_pending, 10 holds data that is not JSON
+      const before = row(id);
+      const batch = closeOneSopRun(db, { id, data: before.data, actor: 'user:someone', reason: 'no longer needed' }, now + id);
+      assert.deepEqual(row(id), { ...before, status: 'expired', hot_pending: 0 });
+      assert.deepEqual(sopRunClosure(db, id), { at: new Date(now + id).toISOString(), actor: 'user:someone', reason: 'no longer needed' });
+      assert.equal(updateStaleSopRuns(db, 'undo', batch).reason, 'no longer needed');
+      assert.deepEqual(row(id), { ...before, hot_pending: 0 });
+      assert.equal(updateStaleSopRuns(db, 'undo', batch).reason, 'no longer needed', 'repeated undo still names the reason');
+      assert.equal(sopRunClosure(db, id).at, new Date(now + id).toISOString(), 'the closing entry, not the undo that followed it');
+    }
+    assert.equal(sopRunClosure(db, 9), null);
+  });
   console.log('SOP run closure: dry-run, strict cutoff, hot-state exclusion, two read surfaces, append-only timeline, idempotency and atomic undo passed');
 } finally { rmSync(fixture, { recursive: true, force: true }); }

@@ -216,6 +216,7 @@ export const BUILTINS: readonly BuiltinIdentity[] = [
       'sop-run.start',
       'sop-run.upgrade',
       'sop-run.upgrade-preflight',
+      'sop-run.void',
       'sop.deprecate',
       'sop.list',
       'sop.publish',

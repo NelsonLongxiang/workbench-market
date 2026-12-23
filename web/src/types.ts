@@ -130,7 +130,11 @@ export interface SopRunClosureEvent {
   batch: string;
   action: 'close' | 'undo';
   run_count: number;
+  /** 只收了一条时是哪一条；整批收口为空 */
+  run_id: number | null;
   reason: string;
+  /** 谁作废的；离线批次收口为空 */
+  actor: string;
   at: string;
 }
 
@@ -147,9 +151,10 @@ export interface SopDefinition {
 }
 
 /** 单次记录：已授权回 data（步骤填写值）；未授权服务端只回元数据并带 private_read，前端照此渲染、不自行隐藏。 */
-export type SopRunDetail =
+export type SopRunDetail = (
   | { id: number; sop_slug: string; sop_version: number; status: SopRun['status']; started_by: string; receipt?: string; data: Record<string, unknown> }
-  | (SopRun & { receipt?: string; private_read: 'authorization-required' });
+  | (SopRun & { receipt?: string; private_read: 'authorization-required' })
+) & { /** 收掉的执行：谁、什么时候、为什么 */ closure?: { at: string; actor: string; reason: string } };
 
 export interface SopRunFile {
   id: number;

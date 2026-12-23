@@ -1,8 +1,8 @@
 /** SOP 域（sop_runs ×10 + a2a_run_ctx ×3；绑定读统一表 bindings，旧表 sop_bindings 只在启动平移时读）：SQL 原文自 index.ts 搬入（S1）；run 文件上传与引用路由里的两句随阶段三第十五批搬入。 */
 import type { SQLInputValue } from 'node:sqlite';
 import { Service } from '@deepseek-ai/cordis';
-import { db } from '../db.ts';
-import { staleSopRunEvents } from './sop-run-closure.ts';
+import { db, withImmediateTx } from '../db.ts';
+import { closeOneSopRun, sopRunClosure, staleSopRunEvents } from './sop-run-closure.ts';
 
 /** #309 public run-list contract: explicit metadata only, never spread stored rows. */
 function runMetadata(row:any) {
@@ -79,6 +79,14 @@ export class SopService extends Service {
   }
   runFinish(id: number, data: string) {
     return db.prepare(`UPDATE sop_runs SET status = 'finished', data = ?, finished_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`).run(data, id);
+  }
+  /** 作废：收口成只读，和批次收口同一本账（谁、为什么）。这条已经不在进行中返回 null */
+  runVoid(run: { id: number; data: string; actor: string; reason: string }): string | null {
+    return withImmediateTx(() => closeOneSopRun(db, run));
+  }
+  /** 这条执行是谁、什么时候、为什么收掉的；没收过为 null */
+  runClosure(id: number) {
+    return sopRunClosure(db, id);
   }
   runsDispatchedAll(ids?: readonly number[]) {
     return db.prepare('SELECT r.* FROM sop_runs r JOIN a2a_run_ctx c ON c.run_id = r.id' + (ids ? ' WHERE r.id IN (SELECT value FROM json_each(?))' : '') + ' GROUP BY r.id ORDER BY r.updated_at DESC, r.id DESC').all(...(ids ? [JSON.stringify(ids)] : [])).map(runMetadata);

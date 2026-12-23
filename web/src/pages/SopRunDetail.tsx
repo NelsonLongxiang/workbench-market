@@ -1,16 +1,19 @@
 /** #318 单次记录（/sops/:slug/runs/:id，PATTERNS.md §4）：纵向步骤时间线 + 每步填写值 + 附件。
  *  读授权完全由服务端判（#309/#312）：GET /api/sop/runs/:id 未授权只回元数据并带 private_read，
  *  此时页面只显示元数据和提示，不请求附件、不渲染任何字段值。填写值一律按文本渲染，不当 HTML。 */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Alert, App, Button, Descriptions, Empty, Result, Steps, Table, Tag, Typography } from 'antd';
+import { Alert, App, Button, Descriptions, Empty, Result, Space, Steps, Table, Tag, Typography } from 'antd';
 import { DownloadOutlined, PlayCircleOutlined } from '@ant-design/icons';
-import { api, downloadAuthed } from '../api';
+import { adminActive, subscribeAdminToken } from '../admin-token';
+import { api, attentionChanged, downloadAuthed } from '../api';
+import type { SopRunVoidParams } from '../components/SopRunVoidDialog';
+import { useDialog } from '../cordis-shell/ShellContext';
 import type { SopApp, SopDefinition, SopRun, SopRunDetail as RunDetail, SopRunFile } from '../types';
 import WmPage from '../components/WmPage';
 import RelTime from '../components/RelTime';
-import { fmtSize, RUN_STATUS } from './SopSpace';
+import { fmtSize, RUN_STATUS, runActorText } from './SopSpace';
 
 export default function SopRunDetail() {
   const { slug = '', id: idRaw = '' } = useParams();
@@ -20,16 +23,21 @@ export default function SopRunDetail() {
   const [run, setRun] = useState<RunDetail | null | undefined>(undefined);
   const [meta, setMeta] = useState<SopRun | null>(null);
   const [err, setErr] = useState('');
+  const admin = useSyncExternalStore(subscribeAdminToken, adminActive); // 只决定给不给按钮；能不能作废由服务端每次判
+  const voidDialog = useDialog<SopRunVoidParams>('sop-run-void');
 
+  const load = useCallback(async () => {
+    api.listSopRuns({ slug }).then((l) => setMeta(l.find((r) => r.id === id) ?? null)).catch(() => setMeta(null));
+    await api.getSopRun(id)
+      .then((r) => { if (r.sop_slug !== slug) { setRun(null); setErr(`记录 #${id} 不属于 SOP ${slug}`); } else setRun(r); })
+      .catch((e) => { setRun(null); setErr((e as Error).message); });
+  }, [slug, id]);
   useEffect(() => {
     setRun(undefined); setErr('');
     if (!/^\d+$/.test(idRaw)) { setRun(null); setErr('记录编号不合法'); return; }
     api.listSops().then((l) => setSop(l.find((s) => s.slug === slug) ?? null)).catch(() => setSop(null));
-    api.listSopRuns({ slug }).then((l) => setMeta(l.find((r) => r.id === id) ?? null)).catch(() => setMeta(null));
-    api.getSopRun(id)
-      .then((r) => { if (r.sop_slug !== slug) { setRun(null); setErr(`记录 #${id} 不属于 SOP ${slug}`); } else setRun(r); })
-      .catch((e) => { setRun(null); setErr((e as Error).message); });
-  }, [slug, id, idRaw]);
+    void load();
+  }, [slug, idRaw, load]);
 
   const trail = [{ title: sop?.title ?? slug, to: `/sops/${slug}` }, { title: `记录 #${idRaw}` }];
   if (run === undefined) return <WmPage title={`执行记录 #${idRaw}`} trail={trail} loading />;
@@ -45,12 +53,19 @@ export default function SopRunDetail() {
   const times = isPrivate ? run : meta;
   const stepCount = isPrivate ? run.steps : Object.keys(run.data ?? {}).length;
   const canResume = run.status === 'running' && sop?.status === 'published';
+  const canVoid = admin && run.status === 'running' && run.sop_slug !== 'task-center';
+  const openVoid = () => voidDialog.show({ id: run.id, submit: async (reason) => { await api.voidSopRun(run.id, reason); attentionChanged(); await load(); } });
   return (
     <WmPage
       title={`执行记录 #${run.id}`}
       trail={trail}
       tags={<Tag color={RUN_STATUS[run.status].color}>{RUN_STATUS[run.status].label}</Tag>}
-      extra={canResume ? <Button type="primary" icon={<PlayCircleOutlined />} href={`/sop/${slug}/?run=${run.id}`} target="_blank">继续执行</Button> : undefined}
+      extra={canResume || canVoid ? (
+        <Space>
+          {canVoid && <Button danger onClick={openVoid} data-testid="sop-run-void">作废</Button>}
+          {canResume && <Button type="primary" icon={<PlayCircleOutlined />} href={`/sop/${slug}/?run=${run.id}`} target="_blank">继续执行</Button>}
+        </Space>
+      ) : undefined}
       content={(
         <Descriptions size="small" column={{ xs: 1, sm: 2, lg: 4 }}>
           <Descriptions.Item label="SOP">{sop?.title ?? slug}</Descriptions.Item>
@@ -60,6 +75,7 @@ export default function SopRunDetail() {
           <Descriptions.Item label="开始"><RelTime value={times?.started_at} /></Descriptions.Item>
           <Descriptions.Item label="完成"><RelTime value={times?.finished_at || null} /></Descriptions.Item>
           <Descriptions.Item label="最近活动"><RelTime value={times?.updated_at} /></Descriptions.Item>
+          {run.closure && <Descriptions.Item label="作废" span="filled"><span data-testid="sop-run-closure"><RelTime value={run.closure.at} />{run.closure.actor ? ` · ${runActorText(run.closure.actor)}` : ''} · {run.closure.reason}</span></Descriptions.Item>}
         </Descriptions>
       )}
     >

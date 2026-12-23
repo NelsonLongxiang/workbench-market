@@ -251,6 +251,7 @@ GET/PUT          /api/sop/runs/:id              run 详情 / 步骤保存（{ste
 POST             /api/sop/runs/:id/finish       归档（热态全量沉淀 SQLite，Redis 条目 1h 淘汰）
 GET              /api/sop/runs/:id/upgrade-preflight  进行中的 run 升级到当前 SOP 版本前的预检：旧/新规则各核一遍，列新增、失效字段和没处放的数据（要 run 读授权）
 POST             /api/sop/runs/:id/upgrade      升级到当前版本（管理员或本机命令行，reason 必填，可带 expected_version）；已填数据原样保留，未落盘缓冲一并写回，审计入 sop_run_upgrade_audit
+POST             /api/sop/runs/:id/void         作废一次没办成的执行（管理员或本机命令行，reason 必填，≤200 字）：状态 expired，之后只读；已填内容（含未落盘的）和附件都留着，谁、何时、为什么记进 sop_run_closure_events，GET /api/sop/runs/:id 的 closure 和 GET /api/sops/:slug/timeline 的 closure_events 读得到。撤销：停机后 `node scripts/sop-run-closure.mjs undo --db <库> --batch <closure_events 里的批次号>`
 POST             /api/sop/runs/:id/files        上传交付文件（multipart：file，可选 created_by、sha256）；可带期望的 sha256（请求头 X-Content-SHA256 或表单字段 sha256，两处都带须一致），不符 400、不保存；应答带 sha256、integrity（sha256-verified / unverified）和 next，不需要下载回读
 POST             /api/sop/runs/:id/files/refs   引用已有文件（分批，单次 ≤200 条）：items=[{run_id,file_id,read_capability} | {sha256}]，只限同一 SOP；按 run/文件引用要带源 run 读凭证（管理员免），按 sha256 只限管理员；逐条回 linked/duplicate/failed+原因；引用与源共用存储、不占上传配额（20 个/200MB），另限 2000 条；GET …/files 回 quota
 POST             /mcp                           MCP StreamableHTTP（initialize/tools/list/tools/call；35 本地工具，入口开着时另有数据视图 19 个；GET：有效会话令牌挂 SSE、授予变更时写 tools/list_changed，无令牌 401，网关关或通知流已满 405；DELETE → 405）
@@ -291,7 +292,7 @@ GET              /api/health/ready              就绪：含 `redis` 只读 PING
 
 ### A2A P3 回执（评审席 network/a2a-receipt）
 
-派单 run 完成时向**绑定上人填的 `callback_url`** 投递回执（`[A2A receipt] task <id>` + 上游 `receipt.ts` 信封，outcome=completed、幂等键 `run-<id>-finished`）；
+派单 run 完成时向**绑定上人填的 `callback_url`** 投递回执（`[A2A receipt] task <id>` + 上游 `receipt.ts` 信封，outcome=completed、幂等键 `run-<id>-finished`）；被作废的投 outcome=abandoned、幂等键 `run-<id>-voided`，话里带作废的原因。一个 run 只回执一次，撤销作废收不回已经发出的；
 自报 callback 与绑定不一致 → 不投递且 `receipt=rejected:callback-mismatch`；人自己开的 run 不回执。outbox 退避 1m/5m/15m/1h、5 次后 dead（`A2A_OUTBOX_BACKOFF_SCALE` 可加速）；`GET /api/sop/runs/:id` 返回 `receipt`（none/pending/sent/dead/rejected:*）。
 
 ### A2A 节点（单进程，经上游官方子路径）
@@ -565,7 +566,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   services/non-human-access.ts（#1093 非人主体只读聚合：AI 员工 MCP 会话、台级 MCP 工具授权、外部 A2A 节点与非人主体登记，不露凭据）
   services/db-audit-metadata.ts（审计触发器枚举的注入式入口，在线自检与离线维护共用）
   services/bench-report-guards.ts（台库报告族只增守护的合同清单与只读核账，#994：清单从 benchStoreReportSchema 同一份语句取出，SQLite 与 PostgreSQL 各 15 条；SQLite 同步只读系统目录表，PostgreSQL 异步只读 pg_catalog 核触发器启用态、定义、同 schema 函数体与唯一索引有效性，不建表、不补、不修；六张有清旧职责的表不在清单里）
-  services/sop-run-closure.ts（旧 SOP 运行的只读演练、批次收口与撤销）
+  services/sop-run-closure.ts（SOP 运行没办成就收掉：当场作废一条，旧运行的只读演练、批次收口，撤销；同一本只增的账）
   services/work-item-app-data-closure.ts（#1087 旧 app-data 草稿只读演练、只增批次收口与受限撤销；见 docs/app-data-closure.md）
   services/owner-member-closure.ts（#1093 属主被 owner 完全覆盖的多余迁移 member 收口清单、干跑、只增撤销与可逆回退，不动生产）
   attention-sources.ts（「关注」要用、来源里还没有现成函数的只读查询：席位未答的提问）
@@ -656,7 +657,7 @@ server/src/routes/    按域分的路由模块，各带一个注册函数（一�
   sop-run-access.ts（SOP run 的私有读授权管理 /api/sop/runs/:id/read-grants、/read-caps：授权、撤销、重签读能力、撤销全部读能力，只给管理员）
   sop-run-control.ts（SOP run 的开建、指派与进行中列表 /api/sop/runs、/assign、/active；开 run 是公开入口，task-center 的录入经身份服务认出提需求的人）
   sop-run-files.ts（SOP run 的交付文件 /api/sop/runs/:id/files：上传、列表、下载、引用已有文件；上传是公开入口，读要本 run 的读能力或管理员）
-  sop-run-lifecycle.ts（SOP run 的列表、读、写一步、完成、升级预检、升级 /api/sop/runs、/:id、/finish、/upgrade-preflight、/upgrade；写一步和完成是公开入口，读要读能力或管理员，升级要管理员或本机命令行；「等你拍板」里待验收派单 run 的当场验收经导出的 sopRunAcceptance：不靠上传令牌的那两条（管理员、本机命令行）和完成接口同一处，执行就是完成接口那一个）
+  sop-run-lifecycle.ts（SOP run 的列表、读、写一步、完成、作废、升级预检、升级 /api/sop/runs、/:id、/finish、/void、/upgrade-preflight、/upgrade；写一步和完成是公开入口，读要读能力或管理员，作废、升级要管理员或本机命令行；「等你拍板」里待验收派单 run 的当场验收经导出的 sopRunAcceptance：不靠上传令牌的那两条（管理员、本机命令行）和完成接口同一处，执行就是完成接口那一个）
   sops.ts（SOP 台 /api/sops：列表、发布、废弃，和定义、治理时间线）
   stats.ts（端点命中统计 /api/stats）
   summary.ts（首页总览 /api/summary）
@@ -825,6 +826,7 @@ UI：原来的 `/tasks` 页、总览待办聚合卡和驾驶舱的「统一待�
 | REST `/api/apps/:slug/data`、`/files` | 提交、上传开放（台的匿名提交面）；删、改备注要管理员 | 本台的台令牌、管理员（同源）或本机命令行；下载另认本台页面的查看凭证（`WM_APP_DATA_READ`） |
 | REST `/api/sop/runs`（开建） | 开放：开建的人在应答里拿到这个 run 的上传令牌和读凭证 | — |
 | REST `/api/sop/runs/:id`（保存一步）、`…/finish`（完成） | **这个 run 的 `X-Run-Upload-Token`**（run 还在执行）、管理员（同源）或本机命令行，先于查 run，不满足 403（`WM_SOP_RUN_WRITE`）；执行页自己带上；换了浏览器、本地没存令牌的旧 run 只能管理员处理 | — |
+| REST `/api/sop/runs/:id/void`（作废）、`…/upgrade`（升级） | 管理员（同源）或本机命令行；上传令牌不行 | — |
 | REST `/api/sop/runs/:id/files`、`…/files/refs` | **run-scoped `X-Run-Upload-Token`**（启动响应/派单回执取）或管理员口令；refs 另逐条核源 run 读凭证 | 列附件、下载要这个 run 的读凭证（`X-Run-Read-Capability`）、主体的 run 读授权或管理员（#309 第二段） |
 | MCP REST `/openapi.json`、`/api/mcp-rest/*` | 与 `/mcp` 同一套：只认 `Authorization: Bearer <会话令牌>`，不走浏览器登录与管理口令 | 同左 |
 | MCP `/mcp` | 无独立口令——网关模式下按会话 `grants` 工具白名单授权（`Authorization: Bearer <token>`）；`access_info` / `access_request` 和读技能的 `skills_list` / `skill_search` / `skill_read` 免授权（仍要有效的会话令牌），缺权限的会话据此看目录、提申请、自学 | 同左 |

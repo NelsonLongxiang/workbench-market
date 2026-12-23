@@ -1030,7 +1030,8 @@
       "entries_json TEXT NOT NULL",
       "run_count INTEGER NOT NULL",
       "reason TEXT NOT NULL",
-      "at TEXT NOT NULL"
+      "at TEXT NOT NULL",
+      "actor TEXT NOT NULL DEFAULT ''"
     ],
     "sop_run_file_audit": [
       "id INTEGER PK",
