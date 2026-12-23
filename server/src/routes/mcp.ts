@@ -256,6 +256,15 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
     res.json(rows);
   });
 
+  // 哪个会话老是在哪一步没办成。一天十几万次调用，翻最近几条看不出来
+  app.get('/api/mcp/failures', { action: 'mcp.failures', kind: 'admin' }, (req, res) => {
+    if (!adminGuard(req, res)) return;
+    const hours = req.query.hours === undefined ? 24 : Number(req.query.hours);
+    if (!Number.isInteger(hours) || hours < 1 || hours > 168) return void res.status(400).json({ error: 'hours 须为 1～168 的整数，不写是 24' });
+    const since = new Date(Date.now() - hours * 3_600_000).toISOString().slice(0, 19).replace('T', ' '); // 和表里的 at 同一种写法（UTC）
+    res.json({ hours, since, ...svc<McpService>('mcp').failures(since, 200) });
+  });
+
   const decidedAlready = (r: AccessRequestRow, verb: string) => (outcomeOf(r) === 'expired' ? `申请已经失效（没有人处理，过了期限），不能再${verb}；还要用就让会话重新申请` : `申请已处理（${r.status}），不能再${verb}`);
   app.get('/api/mcp/access-requests', { action: 'mcp.access-requests', kind: 'admin' }, (req, res) => {
     if (!adminGuard(req, res)) return;

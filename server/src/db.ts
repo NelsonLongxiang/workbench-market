@@ -888,6 +888,8 @@ try { addColumnIfMissing('app_files', "sha256 TEXT NOT NULL DEFAULT ''"); } catc
 try { addColumnIfMissing('mcp_calls', "channel TEXT NOT NULL DEFAULT 'mcp'"); } catch { /* 列已在 */ }
 // 按（会话名、时间）的旧索引撤掉：没有一处按会话名查这张表（唯一的读取按来源筛、按 id 倒序取最近几条），每次调用却都要多写它一遍
 db.exec('DROP INDEX IF EXISTS idx_mcp_calls_session');
+// 只收没办成的调用（一百次里两三次），按原因归堆时只读这个索引；办成的调用不多写一笔
+db.exec('CREATE INDEX IF NOT EXISTS idx_mcp_calls_failed ON mcp_calls(at, session_name, tool, error) WHERE ok = 0');
 // 阶段七：席位换来的令牌调用时记下席位（seat = <host>:<seat_id>，从令牌认出来）；claimed_seat 是请求头 X-Team-Seat 自报的，只拿来对账，不认作身份或授权
 try { addColumnIfMissing('mcp_calls', "seat TEXT NOT NULL DEFAULT ''"); addColumnIfMissing('mcp_calls', "claimed_seat TEXT NOT NULL DEFAULT ''"); addColumnIfMissing('mcp_calls', "token_ref TEXT NOT NULL DEFAULT ''"); } catch { /* 列已在 */ }
 // #1462：一条调用是谁发起的。几个客户端共用一个会话身份时，只看 session_name 追不出写入是哪台机器/哪个客户端做的。

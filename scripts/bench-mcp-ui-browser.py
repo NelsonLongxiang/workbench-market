@@ -3,7 +3,8 @@
   二、找得到：管理层 alpha 在 MCP 网关页「台上的申请」看到三条待批，链到台的授权页；台页面顶栏也有「MCP 授权」；
   三、管理页：待批的三条写着编号、会话、工具读写、理由；批准一条（留一句）：状态、谁定的、留的那句、授予标「批准申请 #n」、留痕；
   四、驳回一条：不写理由不能点，写了才驳回；办过的里看得到驳回理由；
-  五、对话框开着时这条被别处先批了：照服务端说（409），对话框不关；之后待批清单空了，MCP 网关页那一栏也空了。"""
+  五、对话框开着时这条被别处先批了：照服务端说（409），对话框不关；之后待批清单空了，MCP 网关页那一栏也空了；
+  六、调用记录：没办成的按会话、工具、原因归成一行，次数多的在前，页签上写着总数；刷新、换成近 7 天、读不到、一次都没有各是什么样；不是管理员的看不到。"""
 import json, sys
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout, expect
 
@@ -181,5 +182,32 @@ with sync_playwright() as p:
         discovery.get_by_test_id('mcp-bench-requests-empty').wait_for()
         check('批准和驳回全部办完后，原列表刷新为后端确认的空态', discovery.locator('[data-testid=mcp-bench-requests] tr[data-row-key]').count() == 0
               and discovery.get_by_test_id('mcp-bench-requests-error').count() == 0)
+
+    print('六、没办成的调用')
+    # alpha 是管理层、不是站内管理员：这一块说要管理员，不一直转圈，也不露一个会话名
+    pg.get_by_role('tab', name='调用记录').click(); box = pg.get_by_test_id('mcp-failures'); box.get_by_text('需要管理员').wait_for()
+    check('不是管理员：说清要管理员，不转圈，页签上没有数', box.locator('.ant-spin-spinning').count() == 0 and box.locator('tr[data-row-key]').count() == 0 and pg.get_by_role('tab', name='调用记录').inner_text() == '调用记录')
+    ctx.close()
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900}); pg = ctx.new_page(); pg.set_default_timeout(15000)
+    pg.goto(f'{M}/mcp-gateways'); pg.locator('input[type=password]').fill(cfg['admin_token']); pg.get_by_role('button', name='载入').click()
+    tab = pg.get_by_role('tab', name='调用记录'); expect(tab).to_contain_text('没办成')
+    api = lambda q='': ctx.request.get(f'{M}/api/mcp/failures{q}', headers={'x-admin-token': cfg['admin_token']}).json()
+    had = api(); tab.click(); box = pg.get_by_test_id('mcp-failures'); lines = box.locator('tr[data-row-key]'); lines.first.wait_for()
+    cells = lambda i: [x.strip() for x in lines.nth(i).locator('td').all_inner_texts()]
+    check('页签上不用点开就写着近 24 小时没办成几次', tab.inner_text() == f"调用记录（近 24 小时 {had['total']} 次没办成）", tab.inner_text())
+    first = cells(0)
+    check('同一个会话、同一个原因归成一行，次数多的在前；没授权写成人话，下面是会话和工具', lines.count() == len(had['groups']) and first[1] == '4' and first[0] == '没有这个台的授权\nsess-ui · dataset_list' and [int(cells(i)[1]) for i in range(lines.count())] == [g['n'] for g in had['groups']], (first, had))
+    ctx.request.post(f'{M}/mcp', headers={'authorization': 'Bearer ' + cfg['mcp_token']}, data={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'workbench_register', 'arguments': {}}})
+    pg.get_by_test_id('mcp-reload').click(); expect(tab).to_have_text(f"调用记录（近 24 小时 {had['total'] + 1} 次没办成）")
+    check('又没办成一次：点页面上的「刷新」，次数跟着变', '2' in [cells(i)[1] for i in range(lines.count())], [cells(i) for i in range(lines.count())])
+    with pg.expect_response(lambda r: r.url.endswith('/api/mcp/failures?hours=168') and r.status == 200): box.get_by_text('近 7 天').click()
+    expect(tab).to_contain_text('近 7 天')
+    check('换成近 7 天：真的按 7 天去取，页签上跟着写', tab.inner_text() == f"调用记录（近 7 天 {api('?hours=168')['total']} 次没办成）", tab.inner_text())
+    pg.route('**/api/mcp/failures*', lambda r: r.fulfill(status=503, json={'error': '合成：读不到'})); pg.get_by_test_id('mcp-reload').click()
+    pg.get_by_test_id('mcp-failures-error').wait_for()
+    check('读不到：照服务端的话说，不拿旧的行当现在的', '合成：读不到' in pg.get_by_test_id('mcp-failures-error').inner_text() and lines.count() == 0)
+    pg.unroute('**/api/mcp/failures*'); pg.route('**/api/mcp/failures*', lambda r: r.fulfill(json={'hours': 168, 'since': '2030-01-01 00:00:00', 'total': 0, 'groups': []})); pg.get_by_test_id('mcp-reload').click()
+    box.get_by_text('近 7 天的调用都办成了').wait_for()
+    check('一次都没有：说都办成了，页签上不挂 0', tab.inner_text() == '调用记录' and pg.get_by_test_id('mcp-failures-error').count() == 0, tab.inner_text())
     ctx.close(); b.close()
 print(f'\nbench-mcp-ui-browser: {ok} 过 / {fail} 败'); sys.exit(1 if fail else 0)

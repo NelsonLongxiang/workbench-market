@@ -89,12 +89,15 @@ try {
   const r2 = await tool(token, 'access_request', { tools: ['view_get@bench:field'], reason: '合成：要被驳回的' });
   const r3 = await tool(token, 'access_request', { tools: ['dataset_query@bench:field'], reason: '合成：别处先批了的' });
   const ids = [r1, r2, r3].map((r) => r.json?.request?.id);
+  // 没办成的调用（页面第六段用）：没授权的再多三次，加一次工具名写错的。连同上面那一次，归成两堆：4 次、1 次
+  for (let i = 0; i < 3; i++) await tool(token, 'dataset_list', { bench: 'field' });
+  await tool(token, 'workbench_register', {});
   const betaEntry = await call('GET', `/api/bench-views/${wb.json?.id}/entry`, { headers: same, session: SESSIONS.beta });
   const listerPage = await call('GET', '/api/bench-views/field/mcp-grants', { headers: same, session: SESSIONS.strasse });
   check(betaEntry.status === 200 && betaEntry.json?.can?.mcp === false && listerPage.status === 200 && listerPage.json?.can?.decide === false && reg.status === 201 && wb.status === 201 && bind.status === 200 && view.status === 200 && typeof token === 'string' && before.isError === true && before.rpcError === null && before.detail?.code === 'forbidden' && ids.every((x) => Number.isInteger(x)),
     '（准备）台、卡片、视图、会话；只看视图的 beta 打得开台、管不了 MCP；能看授予的 strasse 进得了管理页、批不了；会话没授予时调不到台上的工具；经 MCP 提了三条申请', { beta: [betaEntry.status, betaEntry.json?.can], lister: [listerPage.status, listerPage.json?.can], reg: reg.status, wb: wb.status, bind: bind.status, view: [view.status, view.text.slice(0, 200)], before: [before.rpcError, before.detail], ids });
   const cfg = join(TMP, 'browser.json');
-  writeFileSync(cfg, JSON.stringify({ base, card: wb.json?.id, bench: 'field', ids, session_alpha: SESSIONS.alpha, session_beta: SESSIONS.beta, session_lister: SESSIONS.strasse }));
+  writeFileSync(cfg, JSON.stringify({ base, card: wb.json?.id, bench: 'field', ids, session_alpha: SESSIONS.alpha, session_beta: SESSIONS.beta, session_lister: SESSIONS.strasse, admin_token: ADMIN_TOKEN, mcp_token: token }));
   const py = spawn(pythonBin(), ['scripts/bench-mcp-ui-browser.py', cfg], { stdio: 'inherit' });
   const pyCode = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
 

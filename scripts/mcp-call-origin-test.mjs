@@ -8,7 +8,8 @@
  *   一、同一条连接：initialize 记下的 clientInfo 会跟着后面每次调用（tools/list、tools/call 都带）；
  *   二、两个客户端共用一份令牌：三列（client_addr / client_info / transport_id）在审计里能把它们分开；
  *   三、管理面能按这三项筛：按 client_info 筛只剩那个客户端的调用，按 transport_id 筛只剩那一条连接；
- *   四、旧行与认不出的连接：没有这三项时是空串，不拿会话身份冒充，也不编值。
+ *   四、旧行与认不出的连接：没有这三项时是空串，不拿会话身份冒充，也不编值；
+ *   五、没办成的调用按「会话、工具、原因」归堆（GET /api/mcp/failures），只有管理面看得到。
  * 测试数据都是合成的。
  */
 import { freePort } from './lib/free-port.mjs';
@@ -153,6 +154,27 @@ try {
     const o = JSON.parse(r.client_info);
     return o.name.length === 100 && o.version.length === 100;
   }), J(dRows.map((r) => (r.client_info || '').length)));
+
+  // ---------- 五、没办成的调用归堆：真的调错几次，管理面一眼看得出是哪个会话、卡在哪 ----------
+  const failures = async () => { const b = (await call('GET', '/api/mcp/failures')).body; return { total: b?.total ?? -1, groups: b?.groups ?? [] }; };
+  const before = await failures();
+  const other = await newSession('other-identity');
+  const o = client(other.token, { name: 'wm-cli', version: '1' }, 'sid-client-e');
+  for (let i = 0; i < 3; i++) await a.rpc('tools/call', { name: 'workbench_register', arguments: { name: 'x' + i } }); // 没授权，参数每次不一样
+  await b.rpc('tools/call', { name: 'workbench_register', arguments: {} }); // 同一个会话的另一条连接：算在同一堆
+  await o.rpc('tools/call', { name: 'workbench_register', arguments: {} });
+  await a.rpc('tools/call', { name: 'access_info', arguments: {} }); // 办成的
+  const f = await failures(), mine = f.groups.filter((g) => g.tool === 'workbench_register');
+  ok('同一个会话、同一个原因归成一堆，次数对；别的会话另算一堆', J(mine.map((g) => [g.session_name, g.n])) === J([['shared-identity', 4], ['other-identity', 1]]) && mine[0]?.error !== '' && mine[0]?.error === mine[1]?.error, J(mine));
+  ok('合计对得上；办成的不在里面；次数多的在前', f.total === before.total + 5 && f.total === f.groups.reduce((n, g) => n + g.n, 0) && !f.groups.some((g) => g.tool === 'access_info') && f.groups.every((g, i, l) => i === 0 || l[i - 1].n >= g.n), J([before.total, f.total]));
+  ok('和逐条的记录是同一句话', (await calls()).some((r) => r.tool === 'workbench_register' && r.ok === 0 && r.error === mine[0]?.error));
+  for (let i = 0; i < 205; i++) await o.rpc('tools/call', { name: 'no_such_' + i, arguments: {} }); // 每次一个新原因
+  const many = await failures();
+  ok('原因太多时只给次数最多的 200 堆，合计照实', many.groups.length === 200 && many.total === f.total + 205 && many.groups[0]?.n === 4, J([many.groups.length, many.total, many.groups[0]?.n]));
+  for (const [what, headers] of [['不带口令', {}], ['口令不对', { 'x-admin-token': 'wrong' }], ['拿会话自己的令牌', { Authorization: `Bearer ${token}` }]]) {
+    const r = await call('GET', '/api/mcp/failures', undefined, headers);
+    ok(`${what}：看不到，应答里没有会话名`, r.status === 403 && !J(r.body).includes('shared-identity'), J([r.status, r.body]).slice(0, 160));
+  }
 } catch (e) {
   console.error(String(e?.stack ?? e));
   fail += 1;

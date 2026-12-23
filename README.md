@@ -652,7 +652,7 @@ server/src/routes/    按域分的路由模块，各带一个注册函数（一�
   login-gate.ts（登录门的四条路由：登录页 /login、口令登录、登出、我是谁 /api/auth/me；登录 cookie、限频、同源判断、认人留在 server/src/login-gate.ts，经参数传进来）
   mcp-protocol.ts（MCP 协议入口 /mcp：POST 收 JSON-RPC；GET 给已登录会话挂 SSE，授予变更时写 notifications/tools/list_changed（#1452）；DELETE 回 405；认证是 MCP 会话令牌）
   mcp-rest.ts（MCP 内嵌的 REST /api/mcp-rest、/openapi.json：OpenAPI 文档、工具调用、台文件上传（原始字节、multipart）列表下载（Range、ETag）、台数据、SOP run 与附件；认证是 MCP 会话令牌，授权映射到工具 grants）
-  mcp.ts（MCP 网关控制面 /api/mcp：上游、会话、授权、工具目录、调用记录、权限申请的批准与驳回）
+  mcp.ts（MCP 网关控制面 /api/mcp：上游、会话、授权、工具目录、调用记录（最近的、没办成的归堆）、权限申请的批准与驳回）
   portal.ts（门户 /go/<台号>/…：一条 ALL 正则路由、报动作 portal.use；前置准备和代理两个处理函数在 server/src/portal.ts 的 createPortal，原样）
   local-accounts.ts（站内账号的管理 /api/local-accounts：列出、建人、重置密码、解锁，只有管理员能用；本人改密码）
   principals.ts（主体管理 /api/principals：列出、停用、恢复、对一次外部身份、待对接清单，只有管理员能用）
@@ -897,7 +897,7 @@ curl -s -X POST "$REST_BASE/tools/workbench_summary" \
 | 416 | Range 越界 |
 | 502 | 上游工具失败或不可达 |
 
-- **审计**：每次调用都记进 `mcp_calls`，`channel` 列区分 `rest` 和 `mcp`（「MCP 网关」页审计表的「渠道」列）。只有一处合并着记：同一个来源（会话、渠道、席位、令牌、地址、客户端、连接都一样）用 `result_read` 分许多段读同一份结果，只记第一次；没读成的每次都记。文件接口的 method 记为 `rest/file_upload`、`rest/file_download` 等。
+- **审计**：每次调用都记进 `mcp_calls`，`channel` 列区分 `rest` 和 `mcp`（「MCP 网关」页「调用记录」里的「渠道」列）。没办成的在「调用记录」最上面按会话、工具、原因归成一行，次数多的在前（`GET /api/mcp/failures?hours=`，1～168 小时，不写是 24）。只有一处合并着记：同一个来源（会话、渠道、席位、令牌、地址、客户端、连接都一样）用 `result_read` 分许多段读同一份结果，只记第一次；没读成的每次都记。文件接口的 method 记为 `rest/file_upload`、`rest/file_download` 等。
 - **大结果给引用**（渐进开放第 5 步）：工具结果（紧凑 JSON）超过 64 KB 时，`/mcp` 的 `tools/call` 和 `POST /api/mcp-rest/tools/<name>` 都只回 `{result_ref: {id, url, sha256, bytes, expires_at}, summary, how_to_fetch}`，原结果存进 `mcp_result_refs` 15 分钟（每个会话最多留 20 份）。`dataset_list` 的摘要里带上全部数据集的名字，照名字再要一个（写 `dataset`），定义直接在应答里，不用取整份。
   - 手上有会话令牌、能发 HTTP 的：`GET /api/mcp-rest/results/<id>`，原样拿到那份 JSON，`X-Content-Sha256` 对得上；
   - 别的：免授权工具 `result_read {id, offset, length}` 分段读，一段缺省 32768 字符；在代码里读的把 `length` 写大，最多 1048576；

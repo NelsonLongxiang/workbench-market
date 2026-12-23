@@ -524,6 +524,7 @@
       "testids": [
         "also-in-attention",
         "mcp-header-plain",
+        "mcp-reload",
         "mcp-tech-notes",
         "nav-/",
         "nav-/access",

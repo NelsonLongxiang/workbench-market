@@ -269,3 +269,15 @@ export function formatUnavailableGrantLabel(
   }
   return `${token}（当前不可用）`;
 }
+
+/** 调用记录里的「错误」：没授权的几种，服务端记的是固定的英文短语，这里写成人话；其余的就是会话当时收到的那句话，照原样 */
+const CALL_ERRORS: Record<string, string> = {
+  'not granted': '没有这个工具的授权',
+  'not granted: workbench scope': '没有这张卡片的授权',
+  'not granted: bench scope': '没有这个台的授权',
+  'not granted: report dimension scope': '没有这个报告维度的授权',
+  'not granted: delegation': '没有本人签的代办委托',
+  'not granted: upstream tool unavailable': '上游没有这个工具，或者没连上',
+  'not granted: trees action is not read-only': '上游的这个动作会改东西，只放行只读的',
+};
+export const callErrorText = (error: string) => (Object.hasOwn(CALL_ERRORS, error) ? CALL_ERRORS[error] : error);

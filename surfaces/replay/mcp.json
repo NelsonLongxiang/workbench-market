@@ -1,6 +1,6 @@
 {
   "domain": "mcp",
-  "what": "MCP 网关的控制面：上游的读和配、会话的建列吊销、会话授权、工具目录、调用记录、权限申请的列表批准驳回，含管理员控制面和登录本人确认会话归属的入口，共 14 条路由。response 是搬之前录下来的，由 scripts/route-replay-test.mjs --record 写入，不手改。",
+  "what": "MCP 网关的控制面：上游的读和配、会话的建列吊销、会话授权、工具目录、调用记录（最近的、没办成的归堆）、权限申请的列表批准驳回，含管理员控制面和登录本人确认会话归属的入口，共 15 条路由。response 是搬之前录下来的，由 scripts/route-replay-test.mjs --record 写入，不手改。",
   "routes": [
     "GET /api/mcp/upstreams",
     "PUT /api/mcp/upstreams",
@@ -13,6 +13,7 @@
     "PUT /api/mcp/sessions/:id/grants",
     "GET /api/mcp/tools",
     "GET /api/mcp/calls",
+    "GET /api/mcp/failures",
     "GET /api/mcp/access-requests",
     "POST /api/mcp/access-requests/:id/approve",
     "POST /api/mcp/access-requests/:id/reject"
@@ -1382,6 +1383,133 @@
       ]
     },
     {
+      "name": "failures",
+      "what": "没办成的调用按「会话、工具、原因」归堆：时间窗、归堆、排序、不收办成的。预先写进库十一条没办成的、一条办成的。",
+      "env": { "ADMIN_TOKEN": "replay-synthetic-admin" },
+      "clock": "2030-01-01T00:00:00Z",
+      "seed": [
+        { "table": "mcp_calls", "row": { "at": "2029-12-20 12:00:00", "session_name": "seed-a", "method": "tools/call", "tool": "dataset_query", "ok": 0, "error": "没有数据集 old", "duration_ms": 1 } },
+        { "table": "mcp_calls", "row": { "at": "2029-12-28 12:00:01", "session_name": "seed-a", "method": "tools/call", "tool": "dataset_define", "ok": 0, "error": "数据集个数已到上限 50", "duration_ms": 1 } },
+        { "table": "mcp_calls", "row": { "at": "2029-12-28 12:00:02", "session_name": "seed-a", "method": "tools/call", "tool": "dataset_define", "ok": 0, "error": "数据集个数已到上限 50", "duration_ms": 1 } },
+        { "table": "mcp_calls", "row": { "at": "2029-12-28 12:00:03", "session_name": "seed-a", "method": "tools/call", "tool": "dataset_define", "ok": 0, "error": "数据集个数已到上限 50", "duration_ms": 1 } },
+        { "table": "mcp_calls", "row": { "at": "2029-12-28 12:00:04", "session_name": "seed-a", "method": "tools/call", "tool": "dataset_define", "ok": 0, "error": "数据集个数已到上限 50", "duration_ms": 1 } },
+        { "table": "mcp_calls", "row": { "at": "2029-12-31 22:00:00", "session_name": "seed-b", "method": "tools/call", "tool": "dataset_query", "ok": 0, "error": "没有数据集 x", "duration_ms": 1 } },
+        { "table": "mcp_calls", "row": { "at": "2029-12-31 22:10:01", "session_name": "seed-a", "method": "tools/call", "tool": "dataset_query", "ok": 0, "error": "没有数据集 x", "duration_ms": 1 } },
+        { "table": "mcp_calls", "row": { "at": "2029-12-31 22:10:02", "session_name": "seed-a", "method": "tools/call", "tool": "dataset_query", "ok": 0, "error": "没有数据集 x", "duration_ms": 1 } },
+        { "table": "mcp_calls", "row": { "at": "2029-12-31 22:10:03", "session_name": "seed-a", "method": "tools/call", "tool": "dataset_query", "ok": 0, "error": "没有数据集 x", "duration_ms": 1 } },
+        { "table": "mcp_calls", "row": { "at": "2029-12-31 22:20:00", "session_name": "seed-a", "method": "tools/call", "tool": "view_get", "ok": 0, "error": "没有数据集 x", "duration_ms": 1 } },
+        { "table": "mcp_calls", "row": { "at": "2029-12-31 23:30:00", "session_name": "seed-a", "method": "tools/call", "tool": "dataset_query", "ok": 1, "error": "", "duration_ms": 1 } },
+        { "table": "mcp_calls", "row": { "at": "2029-12-31 23:40:00", "session_name": "seed-c", "method": "tools/call", "tool": "dataset_query", "ok": 0, "error": "limit 须为 1～5000 的整数", "duration_ms": 1 } }
+      ],
+      "steps": [
+        {
+          "id": "failures",
+          "route": "GET /api/mcp/failures",
+          "class": "normal",
+          "what": "不写 hours 是 24 小时：次数多的在前，同一句话、不同会话或不同工具各自一堆，办成的不在里面",
+          "request": { "method": "GET", "path": "/api/mcp/failures", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "532", "etag": "W/\"214-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "hours": 24,
+              "since": "YYYY-MM-DD hh:mm:ss",
+              "total": 6,
+              "groups": [
+                { "session_name": "seed-a", "tool": "dataset_query", "error": "没有数据集 x", "n": 3, "last_at": "YYYY-MM-DD hh:mm:ss" },
+                { "session_name": "seed-c", "tool": "dataset_query", "error": "limit 须为 1～5000 的整数", "n": 1, "last_at": "YYYY-MM-DD hh:mm:ss" },
+                { "session_name": "seed-a", "tool": "view_get", "error": "没有数据集 x", "n": 1, "last_at": "YYYY-MM-DD hh:mm:ss" },
+                { "session_name": "seed-b", "tool": "dataset_query", "error": "没有数据集 x", "n": 1, "last_at": "YYYY-MM-DD hh:mm:ss" }
+              ]
+            }
+          }
+        },
+        {
+          "id": "failures-week",
+          "route": "GET /api/mcp/failures",
+          "class": "normal",
+          "what": "7 天：再早的不在里面",
+          "request": { "method": "GET", "path": "/api/mcp/failures?hours=168", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "663", "etag": "W/\"297-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "hours": 168,
+              "since": "YYYY-MM-DD hh:mm:ss",
+              "total": 10,
+              "groups": [
+                { "session_name": "seed-a", "tool": "dataset_define", "error": "数据集个数已到上限 50", "n": 4, "last_at": "YYYY-MM-DD hh:mm:ss" },
+                { "session_name": "seed-a", "tool": "dataset_query", "error": "没有数据集 x", "n": 3, "last_at": "YYYY-MM-DD hh:mm:ss" },
+                { "session_name": "seed-c", "tool": "dataset_query", "error": "limit 须为 1～5000 的整数", "n": 1, "last_at": "YYYY-MM-DD hh:mm:ss" },
+                { "session_name": "seed-a", "tool": "view_get", "error": "没有数据集 x", "n": 1, "last_at": "YYYY-MM-DD hh:mm:ss" },
+                { "session_name": "seed-b", "tool": "dataset_query", "error": "没有数据集 x", "n": 1, "last_at": "YYYY-MM-DD hh:mm:ss" }
+              ]
+            }
+          }
+        },
+        {
+          "id": "failures-hour",
+          "route": "GET /api/mcp/failures",
+          "class": "normal",
+          "what": "1 小时：只剩一条",
+          "request": { "method": "GET", "path": "/api/mcp/failures?hours=1", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "191", "etag": "W/\"bf-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "hours": 1, "since": "YYYY-MM-DD hh:mm:ss", "total": 1, "groups": [{ "session_name": "seed-c", "tool": "dataset_query", "error": "limit 须为 1～5000 的整数", "n": 1, "last_at": "YYYY-MM-DD hh:mm:ss" }] }
+          }
+        },
+        {
+          "id": "failures-zero",
+          "route": "GET /api/mcp/failures",
+          "class": "invalid",
+          "what": "hours=0，400",
+          "request": { "method": "GET", "path": "/api/mcp/failures?hours=0", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "57", "etag": "W/\"39-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "hours 须为 1～168 的整数，不写是 24" } }
+        },
+        {
+          "id": "failures-over",
+          "route": "GET /api/mcp/failures",
+          "class": "invalid",
+          "what": "hours=169，400",
+          "request": { "method": "GET", "path": "/api/mcp/failures?hours=169", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "57", "etag": "W/\"39-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "hours 须为 1～168 的整数，不写是 24" } }
+        },
+        {
+          "id": "failures-half",
+          "route": "GET /api/mcp/failures",
+          "class": "invalid",
+          "what": "hours=1.5，400",
+          "request": { "method": "GET", "path": "/api/mcp/failures?hours=1.5", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "57", "etag": "W/\"39-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "hours 须为 1～168 的整数，不写是 24" } }
+        },
+        {
+          "id": "failures-text",
+          "route": "GET /api/mcp/failures",
+          "class": "invalid",
+          "what": "hours 不是数，400",
+          "request": { "method": "GET", "path": "/api/mcp/failures?hours=abc", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "57", "etag": "W/\"39-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "hours 须为 1～168 的整数，不写是 24" } }
+        },
+        {
+          "id": "failures-no-token",
+          "route": "GET /api/mcp/failures",
+          "class": "unauthorized",
+          "what": "本机不带口令：403",
+          "request": { "method": "GET", "path": "/api/mcp/failures", "headers": {} },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        }
+      ]
+    },
+    {
       "name": "gated",
       "what": "登录门开着（WM_LOGIN_GATE=enforce），管理口令由环境给（合成值）。预先写进库同样的东西。",
       "env": { "WM_LOGIN_GATE": "enforce", "ADMIN_TOKEN": "replay-synthetic-admin" },
@@ -1483,6 +1611,19 @@
           "class": "unauthorized",
           "what": "登录门开着：远程匿名",
           "request": { "method": "GET", "path": "/api/mcp/calls", "headers": { "x-forwarded-for": "198.51.100.7" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "no-store", "content-length": "114", "etag": "W/\"72-<指纹>\"", "x-powered-by": "Express", "x-wm-login-required": "1" },
+            "body": { "error": "login_required", "message": "需要登录：用站内账号或管理员口令登录", "login_url": "/login" }
+          }
+        },
+        {
+          "id": "gated-failures-anonymous",
+          "route": "GET /api/mcp/failures",
+          "class": "unauthorized",
+          "what": "登录门开着：远程匿名",
+          "request": { "method": "GET", "path": "/api/mcp/failures", "headers": { "x-forwarded-for": "198.51.100.7" } },
           "response": {
             "status": 401,
             "type": "application/json; charset=utf-8",
