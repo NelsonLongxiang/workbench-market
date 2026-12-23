@@ -309,8 +309,28 @@ jobs:
           else
             echo "::error title=装环境失败（不是测试失败）::浏览器环境没装好（装环境一步：${{ steps.browser-env.outcome }}），后面的测试没跑；多半是外网原因，隔一会儿重跑"
           fi
-  # 身份接缝与主体：#1532 按 4 分片并行跑满全量变体（零覆盖损失），再由同名汇聚作业 identity-seam 统一收口，保持必需检查名不变。
-  # 分片 1 同时承担身份单测/对抗组、9 套基线自检与团队席位烟测；分片 2..4 专跑各自均衡分摊的变体。
+  # 身份单测与对抗组、团队席位烟测。原来挤在变异分片 1 里和变异抢同一台机器，那一项因此总是整轮最长的；单独一项跑，不用互相等。
+  identity-suites:
+    runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: 身份单测与对抗组（ci-suite 自动收集）
+        # 套件按脚本开头的 `// ci-suite: identity` 自动收集（scripts/ci-suite.mjs），新增身份测试只在脚本里写这一行，不改这里，免得多个 PR 改同一行冲突
+        run: node scripts/ci-suite.mjs identity
+      - name: 团队席位会话（配对、发送前复核、关闭出站）
+        run: node scripts/seat-sessions-smoke.mjs && node scripts/seat-sessions-smoke.mjs --outbound-off && node scripts/seat-sessions-smoke.mjs --assistant-mark-off
+  # 身份接缝与主体：#1532 按 4 分片并行跑满全量变体（零覆盖损失），再由同名汇聚作业 identity-seam 连同上面那一项统一收口，保持必需检查名不变。
+  # 分片 1 同时承担 9 套基线自检；分片 2..4 专跑各自均衡分摊的变体。
   identity-seam-shard:
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
     strategy:
@@ -337,27 +357,15 @@ jobs:
           if ! git rev-parse --verify HEAD^2 >/dev/null || ! git diff --no-renames --name-only -z HEAD^1 HEAD > identity-changed-files.txt; then
             : > identity-changed-files.txt
           fi
-      - name: 身份接缝与主体（分片 1/4：单测与对抗组 + 基线 + 均衡变体）
+      - name: 身份接缝与主体（分片 1/4：基线 + 均衡变体）
         if: matrix.shard == 1
         run: |
-          # 套件按脚本开头的 `// ci-suite: identity` 自动收集（scripts/ci-suite.mjs），新增身份测试只在脚本里写这一行，不改这里，免得多个 PR 改同一行冲突
-          node scripts/ci-suite.mjs identity > identity-suites.log 2>&1 &
-          suites=$!
-          set +e
           # #1532：PR 按路径选、main 全量。pull_request 事件带 --select-from；别的事件没有清单文件，不传即全量
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             node scripts/identity-seam-mutation.mjs --jobs 2 --shard 1/4 --select-from identity-changed-files.txt
           else
             node scripts/identity-seam-mutation.mjs --jobs 2 --shard 1/4
           fi
-          mutation=$?
-          wait "$suites"
-          rc=$?
-          echo "::group::单测与对抗组的输出"
-          cat identity-suites.log
-          echo "::endgroup::"
-          echo "单测与对抗组退出码 $rc；变异测试分片 1/4 退出码 $mutation"
-          [ "$rc" -eq 0 ] && [ "$mutation" -eq 0 ]
       - name: 身份接缝与主体（分片 ${{ matrix.shard }}/4：均衡变体，基线由分片 1 核验）
         if: matrix.shard != 1
         run: |
@@ -366,20 +374,15 @@ jobs:
           else
             node scripts/identity-seam-mutation.mjs --jobs 2 --shard ${{ matrix.shard }}/4 --skip-baseline
           fi
-      - name: 团队席位会话（配对、发送前复核、关闭出站）
-        if: matrix.shard == 1
-        run: node scripts/seat-sessions-smoke.mjs && node scripts/seat-sessions-smoke.mjs --outbound-off && node scripts/seat-sessions-smoke.mjs --assistant-mark-off
   identity-seam:
-    needs: [identity-seam-shard]
+    needs: [identity-suites, identity-seam-shard]
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      - name: 核对全部 4 个身份分片均通过（#1532）
+      - name: 核对身份单测与全部 4 个变异分片均通过（#1532）
         run: |
-          if [ "${{ needs.identity-seam-shard.result }}" != "success" ]; then
-            echo "identity-seam-shard result: ${{ needs.identity-seam-shard.result }}"
-            exit 1
-          fi
+          echo "identity-suites ${{ needs.identity-suites.result }}；identity-seam-shard ${{ needs.identity-seam-shard.result }}"
+          [ "${{ needs.identity-suites.result }}" = success ] && [ "${{ needs.identity-seam-shard.result }}" = success ]
   upgrade-smoke:
     if: github.event_name == 'pull_request'
     # 线上发布分支的库换成这份代码启动两次（自检、只加不改、幂等、回填），再退回发布分支能读能写；全程合成数据、只听回环
