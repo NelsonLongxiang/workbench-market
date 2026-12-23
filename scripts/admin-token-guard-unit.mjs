@@ -38,10 +38,14 @@ const originErr = await m.apiFetch('/api/bench-views/example/mcp-requests/1').ca
 ok('来源不对的 403：说从正式地址打开，不引导输入管理员口令', String(originErr.message).includes('请求来源') && !originErr.needAdminToken, String(originErr.message));
 // 页面自己有话要说的（答一件事、看自己的归属提议、被拒还有退路的列表）：原样拿回应答，正文还读得到
 for (const status of [401, 403]) {
-  globalThis.fetch = async () => Response.json({ error: 'synthetic_refused', message: '合成的理由' }, { status });
+  let raw; globalThis.fetch = async () => (raw = Response.json({ error: 'synthetic_refused', message: '合成的理由' }, { status, headers: { 'X-Synthetic': 'kept' } }));
   const r = await m.apiFetch('/api/attention/answer', { method: 'POST', body: '{}' }, 'return').catch((e) => e);
-  ok(`refused: 'return'：${status} 原样交给页面，正文读得到`, r.status === status && (await r.json()).message === '合成的理由', String(r));
+  const ended = raw.bodyUsed; // 页面还没读，原来那份应答就该读完了：只看状态码的页面不会把请求挂在那里
+  ok(`refused: 'return'：${status} 原样交给页面，正文、头都读得到`, r.status === status && r.headers.get('X-Synthetic') === 'kept' && (await r.json()).message === '合成的理由', String(r));
+  ok(`refused: 'return'：${status} 的正文已经收尾，页面只看状态码也不挂着请求`, ended === true, String(ended));
 }
+globalThis.fetch = async () => ({ status: 401, statusText: '', headers: new Headers(), text: async () => { throw new Error('合成：读不出来'); } });
+ok("refused: 'return'：正文读不出来也照样交回状态码", (await m.apiFetch('/api/attention', {}, 'return').catch((e) => e)).status === 401);
 {
   let went = ''; window.location = { pathname: '/attention', search: '', hash: '', assign: (to) => { went = to; } };
   globalThis.fetch = async () => new Response('{}', { status: 401, headers: { 'X-WM-Login-Required': '1' } });
