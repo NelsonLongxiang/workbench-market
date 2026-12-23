@@ -51,9 +51,9 @@ const run = (extra, dataDir = DATA) => {
   const r = spawnSync(process.execPath, ['scripts/skill-import.mjs', '--target-mode', 'isolated', '--isolated-root', BASE, ...extra], {
     cwd: ROOT, env: { ...process.env, DATA_DIR: dataDir, SKILL_SRC_A: SRC_A, SKILL_SRC_B: SRC_B, SKILL_SRC_C: SRC_C }, encoding: 'utf8', timeout: 90000,
   });
-  let out = null; try { out = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* 不是 JSON */ }
+  let out = null; try { out = JSON.parse(r.stdout); } catch { /* 整段标准输出必须就是那一行结果：上线脚本按整段解析，混进启动日志就读不出来（第 49 批因此多回滚了一次） */ }
   let err = null; try { err = JSON.parse(r.stderr.trim().split('\n').pop()); } catch { /* 不是 JSON */ }
-  return { status: r.status, out, err, raw: `${r.stdout}\n${r.stderr}`.slice(-400) };
+  return { status: r.status, out, err, stderr: r.stderr, raw: `${r.stdout}\n${r.stderr}`.slice(-400) };
 };
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 /** 库的逻辑内容（只读打开）+ 快照目录树 + 固定报告 */
@@ -151,6 +151,7 @@ try {
   ok('6 only-a 多了 v2、new-a 有了 v1，快照只多了这两个目录', same(vOnlyA, [1, 2]) && same(vNewA, [1]) && same(afterDone.tree.filter((p) => !world.tree.includes(p)).filter((p) => p.endsWith('/')).sort(), ['agents%3Anew-a/', 'agents%3Anew-a/v1/', 'agents%3Aonly-a/v2/']), { vOnlyA, vNewA, added: afterDone.tree.filter((p) => !world.tree.includes(p)) });
   world = afterDone;
   const again = run(['--only', 'agents:only-a,agents:new-a']);
+  ok('6 标准输出只有一行结果；加载应用带出来的启动日志没丢，在标准错误里', done.out !== null && /local-accounts/.test(done.stderr), done.raw);
   ok('6 再跑一次：同内容，0 个新版本，什么都没动', again.status === 0 && again.out?.newVersions === 0 && diffKeys(world, snapshotOfWorld()).length === 0, again.out);
 
   console.log('7 中途失败：整体回滚');

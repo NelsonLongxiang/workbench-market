@@ -14,7 +14,7 @@
  *      目标库是 WAL 时（生产就是）：db、-wal 逐字节不动；唯一例外是 -shm——SQLite 读者必然在这个协调索引文件里登记读标记，
  *      统筹 2026-12-01 裁定只豁免它（#783）。不复制库、不自行重放 WAL；对目标库的真实运行仍须另行授权。
  *    · 不带 --dry-run：只动点名的技能——同内容的不碰（连元数据也不 upsert），要导的先把快照放好、再在一个事务里写库；
- *      任何一步失败：事务回滚、刚放的快照删掉，库和快照目录回到前态。不处理角色束，不写固定的全源报告（结果打在标准输出）。
+ *      任何一步失败：事务回滚、刚放的快照删掉，库和快照目录回到前态。不处理角色束，不写固定的全源报告。标准输出只有一行 JSON 结果，加载应用带出来的启动日志都在标准错误。
  *      带 --expect-state <指纹>：执行前重算前态，和试跑时的不一样就不动（退出 4），不拿过期的试跑结果求过。 */
 import { fileURLToPath } from 'node:url';
 import { readdirSync, readFileSync, statSync, existsSync, writeFileSync } from 'node:fs';
@@ -256,6 +256,10 @@ if (DRY) {
 // ---- 正式导入（写库走 SkillService）----
 // context 会初始化库：选择错误必须先拒绝；服务就绪后仍重新解析并核对前态。
 if (ONLY !== undefined) resolveOnly(ONLY);
+// 标准输出只留一行结果：加载应用会带出各模块的启动日志，一律改走标准错误，上线脚本把整段标准输出当 JSON 读
+const toStdout = process.stdout.write.bind(process.stdout);
+process.stdout.write = process.stderr.write.bind(process.stderr);
+const sayResult = (line) => { toStdout(`${line}\n`); };
 const { svc } = await import('../server/src/context.ts');
 await new Promise((r) => setTimeout(r, 400));
 const S = svc('skill');
@@ -311,7 +315,7 @@ if (ONLY !== undefined) {
     fail(5, 'import_failed_rolled_back', { message: String(e?.message ?? e), plans });
   }
   rmSync(staging, { recursive: true, force: true });
-  console.log(JSON.stringify({ ok: true, dry: false, only: plans.map((x) => x.slug), plans, newVersions: plans.reduce((n, x) => n + x.newVersions, 0), state }));
+  sayResult(JSON.stringify({ ok: true, dry: false, only: plans.map((x) => x.slug), plans, newVersions: plans.reduce((n, x) => n + x.newVersions, 0), state }));
   process.exit(0);
 }
 const report = { a: { imported: 0, skipped: [] }, b: { imported: 0, skipped: [] }, c: { imported: 0, skipped: [] }, bundles: 0, digests: [], unsafe: [] };
@@ -371,4 +375,4 @@ if (!DRY) {
   }
 }
 writeFileSync(join(REPO_ROOT, 'tmp/skill-import-report.json'), JSON.stringify(report, null, 2)); // S0⑦ 锚定
-console.log(`导入完成（dry=${DRY}）：A=${report.a.imported} C=${report.c.imported} B=${report.b.imported} bundles=${report.bundles} 跳过=${report.a.skipped.length + report.b.skipped.length + report.c.skipped.length}`);
+sayResult(`导入完成（dry=${DRY}）：A=${report.a.imported} C=${report.c.imported} B=${report.b.imported} bundles=${report.bundles} 跳过=${report.a.skipped.length + report.b.skipped.length + report.c.skipped.length}`);
