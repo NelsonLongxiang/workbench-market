@@ -15,13 +15,13 @@
  *
  *   node scripts/areas-scope-test.mjs
  */
-import { createServer } from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
 import { areaSeed, scopeGrantRows } from './lib/area-seed.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -32,7 +32,6 @@ const REMOTE = { 'x-forwarded-for': '192.0.2.71' };
 let pass = 0, fail = 0;
 const check = (ok, label, detail = '') => { if (ok) pass++; else fail++; console.log(`  ${ok ? '✓' : '✗'} ${label}${ok || !detail ? '' : `（${typeof detail === 'string' ? detail : JSON.stringify(detail)}）`}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function freePort() { const p = createServer(); await new Promise((r) => p.listen(0, '127.0.0.1', r)); const { port } = p.address(); await new Promise((r) => p.close(r)); return port; }
 
 let child = null;
 rmSync(OUT, { recursive: true, force: true });

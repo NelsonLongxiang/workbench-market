@@ -13,7 +13,6 @@
  */
 import { spawn } from './owned-script-fixture.mjs';
 import { createServer } from 'node:http';
-import { createServer as netServer } from 'node:net';
 import { createHash, createPublicKey, generateKeyPairSync, sign as edSign } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -21,6 +20,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { signCard } from '@nelsonlongxiang/dsh-open-a2a-net/card';
 import { SESSIONS } from './identity-fake-provider.mjs';
+import { freePort as port } from './lib/free-port.mjs';
 // 答席位提问是替建立人做业务决定（L21）：只认建立人本人或持有管理层授予的人，管理口令不行。
 // 这里起实例时换上假的登录提供方（测试夹具，只在 NODE_ENV=test 下干活），答复用一个持有管理层授予的人（user:no-flag）
 // 「节点没收下的答复」只给建立人本人和持有管理层授予的人看（不认管理门）：用会话登录的人来看
@@ -28,7 +28,6 @@ const PRELOAD = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), 'ide
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
-const port = async () => { const s = netServer(); await new Promise((r) => s.listen(0, '127.0.0.1', r)); const p = s.address().port; await new Promise((r) => s.close(r)); return p; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const DATA = resolve('tmp/a2a-answers');
 rmSync(DATA, { recursive: true, force: true });

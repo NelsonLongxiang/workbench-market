@@ -5,11 +5,11 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { spawn } from './owned-script-fixture.mjs';
 import { CLOSE_REASON, closeOneSopRun, previewStaleSopRuns, sopRunClosure, updateStaleSopRuns } from '../server/src/services/sop-run-closure.ts';
+import { freePort } from './lib/free-port.mjs';
 
 const root = process.cwd();
 const task = join(root, 'tmp', 'sop-run-closure-test');
@@ -47,10 +47,7 @@ function edit(fn) {
   try { return fn(db); } finally { db.close(); }
 }
 async function readSurfaces() {
-  const socket = createServer();
-  await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve));
-  const { port } = socket.address();
-  await new Promise(resolve => socket.close(resolve));
+  const port = await freePort();
   const preload = 'import net from "node:net"; const listen=net.Server.prototype.listen; net.Server.prototype.listen=function(...args){if(typeof args[0]==="number"&&typeof args[1]!=="string")args.splice(1,0,"127.0.0.1");return listen.apply(this,args)};';
   const child = spawn(process.execPath, ['--import','data:text/javascript,'+encodeURIComponent(preload),'server/src/index.ts'], {
     cwd: root, stdio: ['ignore','pipe','pipe'],

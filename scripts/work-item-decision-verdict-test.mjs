@@ -14,11 +14,11 @@
  *   node scripts/work-item-decision-verdict-test.mjs --root DIR   测另一棵目录树（变异测试用）
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { createServer } from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -31,7 +31,6 @@ const { SESSIONS } = await import('./identity-fake-provider.mjs');
 let pass = 0, fail = 0;
 const check = (ok, label, detail = '') => { if (ok) pass++; else fail++; console.log(`  ${ok ? '✓' : '✗'} ${label}${ok || !detail ? '' : `（${detail}）`}`); };
 const show = (v) => JSON.stringify(v);
-const freePort = () => new Promise((ok) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 const at = (p) => pathToFileURL(join(ROOT, p)).href;
 
 const WHO = ['口令', '系统管理员角色', '管理层授予', '建立人'];

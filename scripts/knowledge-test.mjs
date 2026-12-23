@@ -26,7 +26,6 @@
  *
  *   node scripts/knowledge-test.mjs
  */
-import { createServer } from 'node:net';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { dirname, join } from 'node:path';
@@ -34,6 +33,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
 import { areaSeed, scopeGrantRows } from './lib/area-seed.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -76,14 +76,6 @@ const FIXTURE = {
     ] },
   },
 };
-
-async function freePort() {
-  const probe = createServer();
-  await new Promise((r) => probe.listen(0, '127.0.0.1', r));
-  const { port } = probe.address();
-  await new Promise((r) => probe.close(r));
-  return port;
-}
 
 let child = null;
 async function boot(name, fixture, { data, env: extraEnv = {}, dropEnv = [], fault = false } = {}) {

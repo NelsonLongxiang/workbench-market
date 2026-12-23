@@ -13,11 +13,11 @@
  *   node scripts/work-item-backfill-startup-test.mjs --root DIR   测另一棵目录树（拿旧代码跑，看它红）
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { createServer } from 'node:net';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -29,7 +29,6 @@ const N = 60, SLOW_MS = 200;
 let pass = 0, fail = 0;
 const check = (ok, label, detail = '') => { if (ok) pass++; else fail++; console.log(`  ${ok ? '✓' : '✗'} ${label}${ok || !detail ? '' : `（${detail}）`}`); };
 const show = (v) => JSON.stringify(v);
-const freePort = () => new Promise((ok) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 const ENV = (dataDir) => ({ PATH: process.env.PATH, HOME: dataDir, DATA_DIR: dataDir, NODE_ENV: 'test', ADMIN_TOKEN: 'backfill-startup-synthetic', REDIS_URL: '', MCP_GATEWAY: 'on', WM_CONTROL_PORT: '0', WM_EXTENSIONS_DIR: join(dataDir, 'ext'), MARKET_PUBLIC_URL: 'http://market.synthetic.invalid' });
 
 /** 造 n 个事件（只有事件、投递、日志，没有事项：事项由回填建） */

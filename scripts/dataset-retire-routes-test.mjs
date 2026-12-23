@@ -13,7 +13,6 @@
  *   十、删台与按台授权（#452 G2）：删台被拒（本机不带确认、远端只带口令）时授权原样；删成功才剔，只剔这张台（不按号前缀）；剔除失败不影响删台
  *   十一、只改说明（#1287）：身份对抗、写法不对、版本对不上不覆盖、只动说明；执行顺序排在八之前（八的夹具会挡住退役）
  */
-import { createServer } from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -21,6 +20,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readdirSync, statSync } from 'node:fs';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
@@ -31,7 +31,6 @@ const REMOTE = { 'x-forwarded-for': '192.0.2.71' };
 let pass = 0, fail = 0;
 const check = (ok, label, detail = '') => { if (ok) pass++; else fail++; console.log(`  ${ok ? '✓' : '✗'} ${label}${ok || !detail ? '' : `（${typeof detail === 'string' ? detail : JSON.stringify(detail)}）`}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function freePort() { const p = createServer(); await new Promise((r) => p.listen(0, '127.0.0.1', r)); const { port } = p.address(); await new Promise((r) => p.close(r)); return port; }
 
 let child = null;
 async function boot() {

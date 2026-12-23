@@ -8,12 +8,12 @@
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { request } from 'node:http';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { freePort } from './lib/free-port.mjs';
 
 const ROOT = resolve('.');
 const OUT = resolve('tmp/access-1093-cleanup-' + Date.now());
@@ -130,13 +130,6 @@ async function runMigrateOnSightChecks() {
 }
 
 // ---------- Part 2: 隔离 HTTP 实测 GET /api/access/non-human ----------
-async function freePort() {
-  const s = createServer();
-  await new Promise((r) => s.listen(0, '127.0.0.1', r));
-  const port = s.address().port;
-  await new Promise((r) => s.close(r));
-  return port;
-}
 
 function httpGet(port, path, headers = {}) {
   return new Promise((res, rej) => {

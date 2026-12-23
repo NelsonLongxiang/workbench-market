@@ -16,7 +16,6 @@
  *   node scripts/bench-image-ingest-test.mjs
  */
 import { createServer as createHttpServer } from 'node:http';
-import { createServer as createNetServer } from 'node:net';
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -25,6 +24,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(join(HERE, '..'));
@@ -43,13 +43,6 @@ const check = (ok, label, detail = '') => {
 };
 const sha256Hex = (b) => createHash('sha256').update(b).digest('hex');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function freePort() {
-  const p = createNetServer();
-  await new Promise((r) => p.listen(0, '127.0.0.1', r));
-  const { port } = p.address();
-  await new Promise((r) => p.close(r));
-  return port;
-}
 
 // —— 构造真正合法的合成 PNG / JPEG / WebP 样本 ——
 const CRC_TABLE = (() => {

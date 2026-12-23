@@ -4,19 +4,14 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { createServer } from 'node:net';
 import { startFakeGithub, ghPublish } from './github-fixture.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const fixture = mkdtempSync(join(tmpdir(), 'workbench-layerfs-smokes-'));
 const seed = join(fixture, 'seed');
 mkdirSync(seed, { recursive: true });
-const portServer = createServer();
-const port = await new Promise((resolvePort, reject) => {
-  portServer.once('error', reject);
-  portServer.listen(0, '127.0.0.1', () => resolvePort(portServer.address().port));
-});
-await new Promise(resolveClose => portServer.close(resolveClose));
+const port = await freePort();
 let child;
 let gh;
 const wait = async (url, ms=25000) => {

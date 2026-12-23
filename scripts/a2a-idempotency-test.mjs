@@ -10,10 +10,10 @@
  *    也不能借 409 探出某个 task_id 是否被用过。
  */
 import { spawn } from './owned-script-fixture.mjs';
-import { createServer } from 'node:net';
 import { rmSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { startFakeGithub, ghPublish } from './github-fixture.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -64,7 +64,7 @@ async function waitReady(url, ms = 20000) {
   }
   return false;
 }
-const reserve = createServer(); await new Promise((r) => reserve.listen(0, '127.0.0.1', r)); const PORT = reserve.address().port; await new Promise((r) => reserve.close(r));
+const PORT = await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const gh = await startFakeGithub();
 function boot() {

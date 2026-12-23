@@ -13,12 +13,12 @@
  *
  *   node scripts/bench-cell-update-test.mjs
  */
-import { createServer } from 'node:net';
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
@@ -32,7 +32,6 @@ const check = (ok, label, detail = '') => {
   console.log('  ' + (ok ? '\u2713' : '\u2717') + ' ' + label + (ok || !detail ? '' : '\uff08' + (typeof detail === 'string' ? detail : JSON.stringify(detail).slice(0, 300)) + '\uff09'));
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function freePort() { const p = createServer(); await new Promise((r) => p.listen(0, '127.0.0.1', r)); const { port } = p.address(); await new Promise((r) => p.close(r)); return port; }
 
 let child = null;
 async function boot() {

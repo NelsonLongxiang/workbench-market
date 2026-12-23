@@ -23,7 +23,6 @@
  */
 import { spawn } from './owned-script-fixture.mjs';
 import { createServer } from 'node:http';
-import { createServer as netServer } from 'node:net';
 import { createHash, createPublicKey, generateKeyPairSync, sign as edSign } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -31,6 +30,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { signCard } from '@nelsonlongxiang/dsh-open-a2a-net/card';
 import { SESSIONS } from './identity-fake-provider.mjs';
+import { freePort as port } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -38,7 +38,6 @@ const ROOT = resolve(arg >= 0 ? process.argv[arg + 1] : join(HERE, '..'));
 const PRELOAD = pathToFileURL(join(HERE, 'identity-fake-preload.mjs')).href;
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${typeof extra === 'string' ? extra : JSON.stringify(extra)}`); } };
-const port = async () => { const s = netServer(); await new Promise((r) => s.listen(0, '127.0.0.1', r)); const p = s.address().port; await new Promise((r) => s.close(r)); return p; };
 
 const DATA = join(HERE, '..', 'tmp', `a2a-decision-cards-${process.pid}`);
 rmSync(DATA, { recursive: true, force: true });

@@ -18,13 +18,13 @@
  *   node scripts/team-node-binding-test.mjs
  */
 import { spawnSync } from 'node:child_process';
-import { createServer } from 'node:net';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -280,7 +280,7 @@ teams.assign({ host: '${H}', team: '${TEAM}', ...${JSON.stringify(SEAT)} }, 'use
 db.prepare("DELETE FROM a2a_roster_nodes WHERE host = '${H}'").run();
 seedNode('${H}', '${R2}', '${F2}');
 out.ok = 1;`);
-  const port = await new Promise((r) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+  const port = await freePort();
   child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', PRELOAD, 'src/index.ts'], {
     cwd: join(ROOT, 'server'), stdio: ['ignore', 'pipe', 'pipe'],
     env: { PATH: process.env.PATH, HOME: join(OUT, 'home'), PORT: String(port), WM_CONTROL_PORT: '0', DATA_DIR: d7, NODE_ENV: 'test', MCP_GATEWAY: 'on', ADMIN_TOKEN: 'team-binding-synthetic-admin', REDIS_URL: '', IDENTITY_SEAM_ROOT: ROOT },

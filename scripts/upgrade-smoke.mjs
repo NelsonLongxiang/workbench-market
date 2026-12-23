@@ -30,12 +30,12 @@
  * 退出码：0 全过；1 有检查不过；2 准备阶段出错（取不到基线、装不上依赖）。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { createServer } from 'node:net';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, appendFileSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { freePort } from './lib/free-port.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -322,9 +322,10 @@ function baseResolutionChecks() {
       && must(shared, 'merge-base', 'HEAD', rawTip) === common);
     test('远端缺引用返回缺材料，共享仓仍非浅', resolveBase('origin/missing', linkedGit) === null && full());
     const scripts = join(linked, 'scripts');
-    mkdirSync(scripts);
+    mkdirSync(join(scripts, 'lib'), { recursive: true });
     const script = join(scripts, 'upgrade-smoke.mjs');
     copyFileSync(fileURLToPath(import.meta.url), script);
+    copyFileSync(fileURLToPath(import.meta.resolve('./lib/free-port.mjs')), join(scripts, 'lib/free-port.mjs')); // 它引用的共享件一起抄
     const missing = spawnSync(process.execPath, [script, '--base', 'missing-local-ref'], { cwd: linked, env, encoding: 'utf8' });
     test('缺基线的 CLI 保持退出 2，未进入解包或启动', missing.status === 2 && missing.stderr.includes('取不到基线 missing-local-ref') && missing.stdout === '' && full());
     return checks;
@@ -350,7 +351,6 @@ function extractBase(sha, dir) {
 }
 
 // ---------- 实例 ----------
-const freePort = () => new Promise((ok, no) => { const s = createServer(); s.unref(); s.on('error', no); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 const sandboxEnv = (extra) => ({
   PATH: process.env.PATH, HOME: join(OUT, 'home'), DSH_HOME: join(OUT, 'home', '.dsh'), YGL_HOME: join(OUT, 'home', '.ygl'), TMPDIR: join(OUT, 'tmp'),
   ADMIN_TOKEN: ADMIN, ...extra,

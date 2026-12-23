@@ -18,7 +18,6 @@
  *   node scripts/bench-mcp-test.mjs              测本仓库
  *   node scripts/bench-mcp-test.mjs --root DIR   测另一棵目录树（变异测试用）
  */
-import { createServer } from 'node:net';
 import { request as httpRequest } from 'node:http';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -28,6 +27,7 @@ import { spawn } from './owned-script-fixture.mjs';
 import { spawn as spawnCli } from 'node:child_process';
 import { SESSIONS } from './identity-fake-provider.mjs';
 import { areaSeed } from './lib/area-seed.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -42,7 +42,6 @@ const PUBLIC_HEADERS = { ...REMOTE, host: new URL(PUBLIC_ORIGIN).host, origin: P
 let pass = 0, fail = 0;
 const check = (ok, label, detail = '') => { if (ok) pass++; else fail++; console.log(`  ${ok ? '✓' : '✗'} ${label}${ok || !detail ? '' : `（${typeof detail === 'string' ? detail : JSON.stringify(detail)}）`}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function freePort() { const p = createServer(); await new Promise((r) => p.listen(0, '127.0.0.1', r)); const { port } = p.address(); await new Promise((r) => p.close(r)); return port; }
 
 const running = [];
 const openDbs = [];

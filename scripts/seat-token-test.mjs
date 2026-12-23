@@ -15,7 +15,6 @@
  * 测试数据都是编的：节点、团队、席位都是合成值。
  */
 import { spawn } from './owned-script-fixture.mjs';
-import { createServer as netServer } from 'node:net';
 import { createHash, generateKeyPairSync, sign as edSign } from 'node:crypto';
 import { once } from 'node:events';
 import { lstatSync, mkdirSync, mkdtempSync, rmSync, rmdirSync } from 'node:fs';
@@ -24,19 +23,11 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { instanceStartError } from './lib/self-probe-env.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function freePort() {
-  const server = netServer();
-  const listening = once(server, 'listening');
-  server.listen(0, '127.0.0.1');
-  await listening;
-  const { port } = server.address();
-  await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-  return port;
-}
 
 const tmp = fileURLToPath(new URL('../tmp', import.meta.url));
 const serverDir = fileURLToPath(new URL('../server', import.meta.url));

@@ -6,13 +6,13 @@
  *  不带 → unverified 且 sha256 与内容一致；skill_file_put 同样（不符不暂存）。自起实例、空数据目录、网关开。 */
 import { spawn } from './owned-script-fixture.mjs';
 import { mkdtempSync, rmSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
-import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
+import { freePort } from './lib/free-port.mjs';
 
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n} ${x}`); } };
-const port = await new Promise((r) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+const port = await freePort();
 mkdirSync('tmp', { recursive: true });
 const data = mkdtempSync(resolve('tmp/mcp-upload-integrity-'));
 const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/index.ts'], {
