@@ -10,6 +10,7 @@
  * 哪些不用再拷：源文件的 inode、大小、mtime、ctime 都和上一趟记的一样，副本也没被人动过。ctime 改不回去，把 mtime 设回原样的改动也认得出。
  * 两类一律当改过：上一趟拷的时候两秒之内刚改过的（同一个时间刻度里可能又改了一次），和 SQLite 的 -shm（经内存映射写，时间不一定跟着动）。
  * 每拷一个都把副本读回来核一遍摘要；停机那趟最后再把两边整个走一遍，源中途变过、多了少了、大小权限对不上都算没成。
+ * 有两样不照原样：硬链接拷成几份一样的文件；扩展属性和 ACL 不带。
  *
  * 只在暂存目录里删东西，而且那里要么是空的、要么是这个脚本自己建的；源目录只读（容器里请挂 :ro）。标准输出只有一行 JSON；没成退出 1，用法不对退出 2。
  */
@@ -27,7 +28,7 @@ const idOf = (st) => `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
 function walk(root) {
   const entries = new Map(), special = [], gone = [];
   const visit = (rel) => {
-    let names; try { names = readdirSync(join(root, rel)).sort(); } catch (e) { if (e.code !== 'ENOENT') throw e; gone.push(rel); return; }
+    let names; try { names = readdirSync(join(root, rel), 'buffer').map((b) => { const s = b.toString(); if (!Buffer.from(s).equals(b)) throw new Error(`有个名字不是 UTF-8，这个脚本拷不了：${join(rel, s)}`); return s; }).sort(); } catch (e) { if (e.code !== 'ENOENT') throw e; gone.push(rel); return; }
     for (const name of names) {
       const r = rel ? `${rel}/${name}` : name, at = join(root, r);
       let st, link; try { st = lstatSync(at, { bigint: true }); if (st.isSymbolicLink()) link = readlinkSync(at); } catch (e) { if (e.code !== 'ENOENT') throw e; gone.push(r); continue; }
@@ -50,7 +51,7 @@ function hashOf(file) {
 /** 拷一个文件，权限、属主、时间照原样，再把副本读回来核。steady：拷的前后源文件没变过；settled：而且不是两秒之内刚改的 */
 function copyFile(src, dst) {
   const from = openSync(src, constants.O_RDONLY | constants.O_NOFOLLOW), h = createHash('sha256');
-  let before, after;
+  let before, after, now;
   try {
     before = fstatSync(from, { bigint: true });
     rmSync(dst, { force: true });
@@ -61,12 +62,13 @@ function copyFile(src, dst) {
       fchmodSync(to, Number(before.mode & 0o7777n));
       futimesSync(to, secs(before.atimeNs), secs(before.mtimeNs));
     } finally { closeSync(to); }
+    now = BigInt(Date.now()) * 1_000_000n; // 先取时刻再看源文件：看过之后才有的改动，ctime 一定比它晚
     after = fstatSync(from, { bigint: true });
   } finally { closeSync(from); }
   const sha = h.digest('hex');
   if (hashOf(dst) !== sha) throw new Error(`副本读回来和源不一样：${dst}`);
   const steady = idOf(before) === idOf(after);
-  return { sha, steady, src: idOf(after), settled: steady && BigInt(Date.now()) * 1_000_000n - after.ctimeNs > SETTLED_NS && !dst.endsWith('-shm') };
+  return { sha, steady, src: idOf(after), settled: steady && now - after.ctimeNs > SETTLED_NS && !dst.endsWith('-shm') };
 }
 
 function volumeCopy({ from, stage, final = false }) {
@@ -82,6 +84,7 @@ function volumeCopy({ from, stage, final = false }) {
     if (s?.mark !== MARK) throw new Error(`暂存目录里有东西，又没有这个脚本记的 state.json，不动它：${stage}`);
     known = s.files ?? {};
   } else writeFileSync(stateFile, JSON.stringify({ mark: MARK, files: {} }));
+  chmodSync(b, 0o700); // 副本里有主库和密钥文件：别的用户进不来
   try { closeSync(openSync(lock, 'wx')); } catch (e) { if (e.code !== 'EEXIST') throw e; throw new Error(`另一趟还没完。确认没有在跑，就删掉 ${lock}`); }
   try {
     rmSync(manifestFile, { force: true }); // 有这份清单，就说明副本是停机那趟留下的

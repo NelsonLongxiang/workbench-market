@@ -35,9 +35,11 @@ try {
   await sleep(2300); // 两秒之内刚改过的不算数，等它们沉下来
 
   console.log('一、热拷贝');
+  mkdirSync(stage, { mode: 0o755 });
   let r = run(src, stage), eq = same(src, copy);
   ok('第一趟：退出码 0，标准输出一行 JSON，副本和源逐字节一样', r.code === 0 && r.lines === 1 && r.out.ok && r.out.pass === 'hot' && eq.ok, { r, diff: eq.diff });
   ok('数得对：12 个文件全拷了，没有清单（清单只有停机那趟才有）', r.out.files === 12 && r.out.copied_files === 12 && r.out.bytes === tree(src).reduce((n, l) => n + (/\/ \d+$| → /.test(l) ? 0 : Number(l.split(' ').at(-2))), 0) && !existsSync(join(stage, 'manifest.sha256')), r.out);
+  ok('暂存目录收成只有属主进得去（副本里有主库和密钥文件）', (statSync(stage).mode & 0o777) === 0o700, (statSync(stage).mode & 0o777).toString(8));
   ok('时间也照原样', Math.abs(statSync(join(copy, 'big.bin')).mtimeMs - statSync(join(src, 'big.bin')).mtimeMs) < 1);
   r = run(src, stage);
   ok('再跑一趟：没改过的不拷，-shm 总是重拷', r.code === 0 && r.out.copied_files === 1 && r.out.files === 12, r.out);
@@ -71,7 +73,8 @@ try {
   const hot = run(lib, libStage), hot2 = run(lib, libStage);
   const ended = new Promise((r2) => writer.on('close', r2)); writer.kill('SIGTERM'); await ended;
   r = run(lib, libStage, '--final'); eq = same(lib, join(libStage, 'data'));
-  const db = new DatabaseSync(join(libStage, 'data/main.db')), rows = db.prepare('SELECT count(*) n FROM t').get().n, whole = db.prepare('PRAGMA integrity_check').get().integrity_check; db.close();
+  let rows = -1, whole = ''; // 副本是坏的就打不开：记成红，不让测试自己崩掉
+  try { const db = new DatabaseSync(join(libStage, 'data/main.db')); rows = db.prepare('SELECT count(*) n FROM t').get().n; whole = db.prepare('PRAGMA integrity_check').get().integrity_check; db.close(); } catch (e) { whole = e.message; }
   ok('热拷贝时一直在写也不报错；停下补差之后，副本打得开、完整，行数和写进去的一样', hot.code === 0 && hot2.code === 0 && r.code === 0 && eq.ok && whole === 'ok' && rows === Number(wrote) && rows > 0, { hot: hot.out, final: r.out, rows, wrote, whole, diff: eq.diff });
 
   console.log('四、停机那趟源还在变');
@@ -91,9 +94,14 @@ try {
   const blank = join(DIR, 'blank'); mkdirSync(join(blank, '只有目录'), { recursive: true }); const before = tree(copy).length;
   r = run(blank, stage, '--final'); ok('源是空的（卷名写错时就是这样）：拒，副本一个没删', r.code === 1 && /一个文件都没有/.test(r.out.error) && tree(copy).length === before && before > 12, r.out);
   r = run(join(DIR, '没有的'), stage); ok('源不在：拒', r.code === 1 && /没有这个目录/.test(r.out.error), r.out);
-  writeFileSync(join(stage, 'lock'), ''); r = run(src, stage); ok('上一趟还没完：拒，锁留着', r.code === 1 && /还没完/.test(r.out.error) && existsSync(join(stage, 'lock')), r.out); rmSync(join(stage, 'lock'));
+  writeFileSync(join(stage, 'lock'), ''); r = run(src, stage); ok('上一趟还没完：拒，锁留着', r.code === 1 && /还没完/.test(r.out.error) && existsSync(join(stage, 'lock')), r.out); rmSync(join(stage, 'lock'), { force: true });
   const usage = [run(src, stage, '--fina'), spawnSync(process.execPath, ['scripts/volume-copy.mjs', '--from', src], { encoding: 'utf8' })];
   ok('参数写错、写漏：退出码 2，不当成热拷贝跑', usage[0].code === 2 && usage[1].status === 2 && usage[0].lines === 0, usage.map((x) => [x.code ?? x.status, x.err ?? x.stderr]));
+
+  const odd = join(DIR, 'odd'); mkdirSync(odd); writeFileSync(join(odd, 'a'), '1'); let made = true;
+  try { writeFileSync(Buffer.concat([Buffer.from(join(odd, 'x-')), Buffer.from([0xff, 0xfe])]), '2'); } catch { made = false; }
+  if (made) { r = run(odd, join(DIR, 'odd-stage')); ok('名字不是 UTF-8 的文件：热拷贝就说清楚，不等停机那趟才发现', r.code === 1 && /不是 UTF-8/.test(r.out.error), r.out); }
+  else console.log('  – 名字不是 UTF-8 的文件：这台机器的文件系统建不出来，没测（CI 上测）');
 
   console.log('六、副本被人动过');
   await sleep(2300); run(src, stage); writeFileSync(join(copy, 'same-size.txt'), 'CCCC'); rmSync(join(copy, 'new-name.txt')); writeFileSync(join(copy, '多出来的'), 'x');
