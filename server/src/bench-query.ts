@@ -205,6 +205,7 @@ const OPS = new Map<string, string>([
 ]);
 /** #1401：is_blank 认的空白，和 JavaScript 的 trim() 同一套（含全角空格 U+3000、不换行空格 U+00A0） */
 const BLANK_CHARS = '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
+const unknownOp = (at: string, op: unknown): string => `${at}：不认识的比较符 ${String(op).slice(0, 40)}。能用的：${[...OPS.keys()].filter((k) => !CMP.has(k)).join('、')}`;
 const CMP = new Map<string, string>([['eq', '='], ['ne', '<>'], ['gt', '>'], ['gte', '>='], ['lt', '<'], ['lte', '<=']]);
 const FNS = ['count', 'count_distinct', 'sum', 'avg', 'min', 'max'];
 /** 没给「包含」的写法时占位用：这样的语句只用来核对，拿去执行会被库拒绝，不会悄悄算出别的结果 */
@@ -223,7 +224,8 @@ const onlyKeys = (o: Record<string, unknown>, allowed: string[], where: string) 
  * contains：「包含」在所用的库上怎么写（db.ts 的 benchSqlKit）；要执行语句就必须给，只核对可以不给。
  * guard：把整段筛选条件包一层（扫描守卫，同样出自 benchSqlKit）；参数是条件（没有筛选时是 null），返回包好的条件。
  */
-export type PlanOpts = { params?: Record<string, unknown>; contains?: (col: string) => string; guard?: (cond: string | null) => string | null };
+/** tellColumns：列名写错时，细目里列出这个数据集有哪些列。只给直接查数据集的人用——他不写 select 就读得到全部列；看视图的人不一定读得到，不给 */
+export type PlanOpts = { params?: Record<string, unknown>; contains?: (col: string) => string; guard?: (cond: string | null) => string | null; tellColumns?: boolean };
 type Bucket = { col: ColumnDef; as: string; order: string; bounds: number[]; labels: string[]; label: string };
 const fmtBound = (n: number) => String(n);
 /** 分段的写法核对（#1118 第 1 项）：只用于整数列、小数列；边界 1～20 个、严格递增的有限数；labels 不写就按边界生成（<a、a–b、≥z） */
@@ -265,7 +267,7 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
   const colOf = (name: unknown, where: string): ColumnDef => {
     if (!colName(name)) invalid(`${where}：列名写法不对`);
     const c = readable.find((x) => x.name === name);
-    if (!c) invalid(`${where}：数据集 ${ds.name} 没有列 ${String(name)}`);
+    if (!c) throw new BenchError('invalid', `${where}：数据集 ${ds.name} 没有列 ${String(name)}`, opts.tellColumns ? [`${ds.name} 的列（列名:类型）：${readable.map((x) => `${x.name}:${x.type}`).join('、')}`] : []);
     return c as ColumnDef;
   };
   const strList = (v: unknown, where: string, max: number): string[] => {
@@ -287,7 +289,7 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
     onlyKeys(fo, ['col', 'op', 'value', 'values'], at);
     const c = colOf(fo.col, at), col = physCol(c.name);
     const op = typeof fo.op === 'string' ? OPS.get(fo.op) : undefined;
-    if (!op) return invalid(`${at}：不认识的比较符 ${String(fo.op).slice(0, 40)}`);
+    if (!op) return invalid(unknownOp(at, fo.op));
     if (op === 'is_null' || op === 'not_null') { where.push(`${col} IS ${op === 'is_null' ? '' : 'NOT '}NULL`); return; }
     // #1401「没填」：NULL，或文本列里只有空白。别的类型写不进空串，等同 is_null。trim 带第二个参数的写法 SQLite、PostgreSQL 都认
     if (op === 'is_blank') {
@@ -323,7 +325,7 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
       else { where.push(`substr(${col}, 1, ?) = ?`); args.push((raw as string).length, raw); }
     } else {
       const cmp = CMP.get(op);
-      if (!cmp) return invalid(`${at}：不认识的比较符 ${String(fo.op).slice(0, 40)}`);
+      if (!cmp) return invalid(unknownOp(at, fo.op));
       where.push(`${col} ${cmp} ?`);
       args.push(one(raw));
     }
