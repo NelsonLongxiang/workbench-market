@@ -80,8 +80,9 @@ let err2 = null;
 try { await withPortRetry(async () => { calls++; throw new Error('SyntaxError: 代码改坏了'); }, 3, () => {}); } catch (e) { err2 = e; }
 ok('别的原因（代码起不来）不重试，直接抛', err2 && calls === 1);
 
-// 原来一百多个脚本各抄了一份「听 0 端口、记下号、马上关掉」，抄的那份不占住，两套测试同机并行时偶发起不来。都收进共享件，不再各写各的
-const own = readdirSync(import.meta.dirname).filter((f) => f.endsWith('.mjs') && f !== 'free-port-test.mjs').filter((f) => { const s = readFileSync(`${import.meta.dirname}/${f}`, 'utf8'); return /function \w*[pP]ort\w*\([^)]*\) \{\s*const \w+ = \w+\(\);[\s\S]{0,200}?listen\(0/.test(s) || /listen\(0, '127\.0\.0\.1'[^\n]*address\(\)[^\n]*\.close\(/.test(s); });
+// 原来一百多个脚本各抄了一份「起个空壳服务听 0 端口、记下号、马上关掉」，抄的那份不占住，两套测试同机并行时偶发起不来。都收进共享件，不再各写各的
+const picksOwn = (s) => /(\w+) = (?:\w+\.)?\w*[sS]erver\(\)(?:;[\s\S]{0,200}?\b\1)?\.listen\(0\b[\s\S]{0,300}?\b\1\.close\(/.test(s) || /\d{4,5} \+ Math\.floor\(Math\.random\(\)/.test(s);
+const own = readdirSync(import.meta.dirname).filter((f) => f.endsWith('.mjs') && f !== 'free-port-test.mjs' && picksOwn(readFileSync(`${import.meta.dirname}/${f}`, 'utf8')));
 ok('脚本都用共享件取端口，没有自己抄一份的', own.length === 0, own.join('、'));
 
 console.log(`free-port-test: ${pass} passed / ${fail} failed`);

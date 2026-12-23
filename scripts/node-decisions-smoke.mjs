@@ -16,6 +16,7 @@ import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
 import { openVault } from '../server/src/vault/store.ts';
 import { areaSeed } from './lib/area-seed.mjs';
+import { freePort } from './lib/free-port.mjs';
 
 // #1107 第 2 片：委托与按人拍板串起来。A 经真实接口签最小委托，席位用节点签名换来的 MCP 令牌凭委托读台；
 // 指给 A 的助理卡在「等你拍板」里由 A 确认，节点收到的代办人是 A；撤托后席位立即失去委托，事件表留痕。
@@ -109,16 +110,7 @@ try {
   peer.listen(0, '127.0.0.1');
   await once(peer, 'listening');
   const peerRoot = 'http://127.0.0.1:' + peer.address().port;
-  let port;
-  for (let attempt = 0; attempt < 20 && !port; attempt++) {
-    const probe = createServer();
-    probe.listen(0, '127.0.0.1');
-    await once(probe, 'listening');
-    const candidate = probe.address().port;
-    await new Promise(done => probe.close(done));
-    if (candidate <= 65534) port = candidate;
-  }
-  assert(port, 'could not allocate a fixture port');
+  const port = await freePort();
   const base = 'http://127.0.0.1:' + port;
   const env = {};
   for (const name of ['PATH', 'SystemRoot', 'WINDIR', 'PATHEXT']) if (process.env[name]) env[name] = process.env[name];

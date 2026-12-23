@@ -20,6 +20,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { freePort } from './lib/free-port.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -70,7 +71,6 @@ const tmp = mkdtempSync(join(tmpdir(), 'wm-config-runtime-env-'));
 const MUTATE = join(tmp, 'mutate-env-preload.mjs');
 writeFileSync(MUTATE, `import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { freePort } from './lib/free-port.mjs';
 const dir = process.env.DATA_DIR;
 setInterval(() => {
   const m = join(dir, 'mutate-env.json');
