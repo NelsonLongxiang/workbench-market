@@ -565,7 +565,8 @@ const MUTANTS = [
 ];
 
 if (process.argv.includes('--list')) {
-  for (const m of MUTANTS) console.log(`${m.id}\t${m.file}\t${m.what}`);
+  // 一次写、写完再退出。逐行写完马上 process.exit，读的那头慢一点就丢掉后半截：Linux 上一小段输出占一整块缓冲，约 170 行就满（CI 上见过 237 行只到 172 行）
+  await new Promise((done) => process.stdout.write(MUTANTS.map((m) => `${m.id}\t${m.file}\t${m.what}\n`).join(''), done));
   process.exit(0);
 }
 const onlyArg = process.argv.indexOf('--only');
