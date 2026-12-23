@@ -531,6 +531,10 @@ function bodyLimitFor(req: express.Request): string {
 // 用 req.path（与路由同一个 pathname，已处理绝对形式请求目标 #299）+ 不区分大小写（路由同样不区分）
 // 上传票的直传（PUT /api/mcp-rest/uploads/<票>）同理：请求体就是文件
 const MCP_REST_RAW_UPLOAD = /^\/api\/mcp-rest\/(apps\/[^/]+\/files\/[^/]+|uploads\/[^/]+)$/i;
+// 经 REST 调工具、调领域能力：请求体就是 JSON 参数，脚本发来的不看 Content-Type。curl -d、PowerShell 缺省写的是表单，照类型认就会把参数悄悄丢掉，工具拿空参数跑完还回 200。
+// 网页发来的必须写明 application/json（不带参数也要）：别的站的网页写这个类型，浏览器会先来问（预检），本站不答应就发不出；写成表单、纯文本的不问就发，所以在这里拒。
+// 网关关着时工具不要令牌，跨站的网页能不能带着参数调工具，就看这一条
+const MCP_REST_JSON_ARGS = /^\/api\/mcp-rest\/(tools|capabilities)\/[^/]+\/?$/i;
 app.use((req, res, next) => {
   if ((req.url ?? '').startsWith('/go/')) return next();
   if (req.method === 'PUT' && MCP_REST_RAW_UPLOAD.test(req.path)) return next();
@@ -539,7 +543,9 @@ app.use((req, res, next) => {
   // /a2a/direct 的 body 签名要原始字节（a2a-direct-sig.ts 的 X-WM-Body-Sha256）
   // 登录方式的失效通知（/login/<方式>/events）同样要原始字节：飞书的签名算在原始请求体上
   const keepRaw = req.method === 'POST' && (req.path.toLowerCase() === '/a2a/direct' || /^\/login\/[a-z0-9][a-z0-9-]{0,31}\/events$/i.test(req.path));
-  return express.json({ limit: bodyLimitFor(req), ...(keepRaw ? { verify: (r: IncomingMessage, _res: unknown, buf: Buffer) => { (r as IncomingMessage & { rawBody?: Buffer }).rawBody = buf; } } : {}) })(req, res, next);
+  const anyType = req.method === 'POST' && MCP_REST_JSON_ARGS.test(req.path);
+  if (anyType && browserMarked(req) && !req.is('application/json')) return void res.status(415).json({ error: '在网页里调工具，请求头要写明 Content-Type: application/json' });
+  return express.json({ limit: bodyLimitFor(req), ...(anyType ? { type: () => true } : {}), ...(keepRaw ? { verify: (r: IncomingMessage, _res: unknown, buf: Buffer) => { (r as IncomingMessage & { rawBody?: Buffer }).rawBody = buf; } } : {}) })(req, res, next);
 });
 
 // GH #20 P1 ④远程面收口：非本机请求只放 /mcp、/.well-known/agent-card.json、/a2a/direct——
@@ -715,6 +721,7 @@ app.use(async (req, res, next) => {
   if (!browserMarked(req) && rawLoopback(req)) return next(); // 本机 CLI
   if (workbenchVars.appTokenWrite(req)) return next(); // #336：自产台/SOP 台凭本台令牌写本台变量（路由内再判）
   if (p === '/api/admin-token') return next(); // 设/清口令由路由自己判（首次设置时还没有口令可验）
+  if (/^\/api\/mcp-rest(\/|$)/.test(p)) return mcpRestUnknown(req, res); // 这组地址里能写的都登记在 REMOTE_ALLOW_PREFIX：走到这里是地址写错了，不说成「要管理员口令」
   if (p.startsWith('/api/')) {
     // 其余 /api/* 写：走 adminGuard（函数声明有提升，请求期已定义）；先按需认定站内管理员
     await markAdmin(req);
@@ -4643,6 +4650,12 @@ const portalAccessHttp: express.RequestHandler = (req, res, next) => {
 };
 registerPortalRoutes(http, wbById, { serveApp, readActiveManifest, renderSopRunner, appsRoot, authorize: portalAccessHttp }); // 门户 /go/（路由在 routes/portal.ts），挂在原来两层中间件的位置
 
+// REST 地址写错了（上面的路由都没接住）：说清楚工具怎么调、全部地址在哪看
+function mcpRestUnknown(_req: express.Request, res: express.Response): void {
+  res.status(404).json({ error: 'REST 接口里没有这个地址，或者方法、编号写得不对', hint: '调工具：POST /api/mcp-rest/tools/<工具名>，参数放 JSON 请求体，先调 access_info 看能用什么。全部地址：GET /openapi.json，或读技能 wm-capability-access 的 references/rest.md' });
+}
+app.use('/api/mcp-rest', mcpRestUnknown);
+
 // ---------- 静态托管前端（生产形态：单端口） ----------
 const webDist = join(here, '..', '..', 'web', 'dist');
 // #292 M1：index.html 按面注入 <meta name="wm-surface">（market/control）与另一面的地址，前端据此分流管理入口
@@ -4674,6 +4687,7 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
   if (err?.type === 'entity.parse.failed' || err?.type === 'entity.too.large') {
     return res.status(err.status ?? 400).json({ error: err.type === 'entity.too.large' ? '请求体过大' : '请求体不是合法 JSON' });
   }
+  if (err?.type === 'charset.unsupported' || err?.type === 'encoding.unsupported') return res.status(415).json({ error: '请求体要用 UTF-8 的 JSON；压缩过的只认 gzip 和 deflate' });
   const msg = String(err?.message ?? err);
   let status = err instanceof HttpError ? err.status : 500;
   if (status === 500 && VALIDATION_ERR_PREFIX.some((p) => msg.startsWith(p))) status = 400;

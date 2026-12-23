@@ -276,7 +276,7 @@ export function createLoginGate(deps: LoginGateDeps) {
     const get = m === 'GET' || m === 'HEAD';
     if (p === '/mcp') return true; // 网关 Bearer 会话认证；enforce 时网关强制开
     // #385 MCP 工具的 REST 开放：路由内只认网关会话令牌（mcpGatewaySession，无效 401），同 /mcp 不走浏览器登录
-    if ((get && p === '/openapi.json') || p.startsWith('/api/mcp-rest/')) return true;
+    if ((get && p === '/openapi.json') || p === '/api/mcp-rest' || p.startsWith('/api/mcp-rest/')) return true; // 只写到根的也放：没有路由，回一句怎么调
     if (/^\/api\/report-governance\/proposals(?:\/[pi]-[1-9][0-9]{0,14})?$/.test(p)) return true;
     if (get && (p === '/api/health' || p === '/api/health/ready' || p === '/login' || p === '/api/auth/me' || p === '/.well-known/agent-card.json')) return true;
     if (m === 'POST' && (p === '/api/auth/login' || p === '/api/auth/logout')) return true;

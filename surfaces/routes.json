@@ -399,6 +399,7 @@
       "GET /api/mcp-rest/sop/runs/:id/files  <- <anonymous>",
       "GET /api/mcp-rest/sop/runs/:id/files/:fileId  <- <anonymous>",
       "ALL /^\\/go\\/(\\d+)(.*)$/  <- authorizedPrepare, middleware",
+      "USE /api/mcp-rest  <- mcpRestUnknown",
       "USE /  <- serveStatic",
       "GET /^(?!\\/api\\/|\\/assets\\/|\\/health).*/  <- <anonymous>",
       "USE /  <- <anonymous>",

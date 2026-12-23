@@ -12,6 +12,8 @@ type Target = { port: number; surface: 'market' | 'control' };
 type Options = { market: Server; control?: Server; gatewayOn: boolean; nodeEnv?: string; loginGate?: 'enforce' | 'off'; appDataRead?: 'enforce' | 'warn'; sopRunWrite?: 'enforce' | 'warn'; benchViews?: boolean; portalForward?: () => { ok: boolean; reason: string | null }; portalSessionStrip?: () => { ok: boolean; reason: string | null }; outbound?: () => Promise<{ ok: boolean; reason: string | null }> ; sessionSeal?: () => { ok: boolean; reason: string | null }; sessionRenewal?: () => { ok: boolean; reason: string | null }; sessionLegacyTtl?: boolean; appendOnly?: () => { ok: boolean; reason: string | null; warn?: boolean }; decisionCardsByPerson?: () => { ok: boolean; reason: string | null } };
 /** Login-gate rows impersonate a remote anonymous browser behind a same-host proxy, so the local-CLI exemption cannot apply. */
 const REMOTE_ANON = { 'x-forwarded-for': '192.0.2.1', accept: 'text/html' };
+/** 别的站的网页，请求体写成纯文本：浏览器不先问（预检）就能发出来的那种 */
+const FOREIGN_PLAIN_TEXT = { origin: 'https://wm-self-probe.invalid', 'content-type': 'text/plain' };
 
 const LISTEN_WAIT_MS = 10_000;
 /**
@@ -152,7 +154,11 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       // OA 共享切换器的 6 条路径登录门放行（login-gate.ts，逐条写死）：放行没有越界，挨着它的路径（多一截后缀）照样要登录
       ...(loginGate === 'enforce' ? [
         { id: 'market.oa-switcher.near-miss-gated', target: m, surface: 'market' as const, method: 'GET', path: '/oa-apps.json.map', headers: { 'x-forwarded-for': '192.0.2.1' }, status: 401 },
+        // REST 接口整组放行（路由里只认会话令牌）：名字只差一点的照样要登录
+        { id: 'market.mcp-rest.near-miss-gated', target: m, surface: 'market' as const, method: 'GET', path: '/api/mcp-restx', headers: { 'x-forwarded-for': '192.0.2.1' }, status: 401 },
       ] : []),
+      // 别的站的网页把 JSON 参数写成纯文本发来：在认令牌之前就拒。网关关着时工具不要令牌，挡得住全靠这一条
+      { id: 'market.mcp-rest.foreign-page-plain-text', target: m, surface: 'market' as const, method: 'POST', path: '/api/mcp-rest/tools/access_info', body: '{}', headers: FOREIGN_PLAIN_TEXT, status: 415 },
       ...(alias ? [
         { id: 'market.alias.foreign-origin', target: m, surface: 'market' as const, method: 'GET', path: '/api/work-items', headers: { ...REMOTE_ANON, host: new URL(alias).host, origin: 'https://wm-self-probe.invalid' }, status: loginGate === 'enforce' ? 401 : 403 },
       ] : []),

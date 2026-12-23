@@ -71,6 +71,28 @@ api "$RESULT_URL" -o result.json
 
 有令牌就别用 `result_read` 一段段读：那是给不能发 HTTP 的客户端准备的，一份大结果要调好多次。
 
+**用 Python 写**，下面这段够用，只要标准库。结果太大时它自己再取一次；没成就把状态码、原因和下一步一起报出来：
+
+```python rest:python
+import json, os, urllib.error, urllib.request
+
+def call(tool, **args):
+    out = fetch(os.environ['MARKET'] + '/api/mcp-rest/tools/' + tool, args)
+    big = isinstance(out, dict) and out.get('result_ref')
+    return fetch(big['url']) if big else out
+
+def fetch(url, args=None):
+    body = None if args is None else json.dumps(args).encode()
+    head = {'Authorization': 'Bearer ' + os.environ['TOKEN'], 'Content-Type': 'application/json'}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, body, head), timeout=60) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f'{e.code} {e.read().decode()}') from None
+
+print(call('dataset_query', bench='demo', query={'dataset': 'orders', 'limit': 50}))
+```
+
 ## 四、传文件、取文件
 
 上传：请求体就是文件内容，不超过 100 MB。带上 sha256，对不上就不保存；应答里 `integrity` 是 `sha256-verified` 就是完整存好了，不用再下载回来核对：
@@ -139,10 +161,10 @@ curl --fail-with-body -sS -T report.csv "$UPLOAD_URL"
 | 400 | 参数不对，或者文件的 sha256 对不上；违反台的数据契约时逐条列在 `violations` | 照提示改了再发 |
 | 401 | 没带令牌，或者令牌无效、过期、被吊销 | 找管理员要新的；席位请宿主重换 |
 | 403 | 这个会话没有这项授权；文件类接口在 `required_tool` 里写着缺哪个工具 | 用 `access_request` 申请 |
-| 404 | 工具、台、文件、结果或票不存在，也可能是过期了 | 先用 `access_info` 或列表核对名字 |
+| 404 | 工具、台、文件、结果或票不存在，也可能是过期了；地址或方法写错了时，`hint` 里写着工具怎么调 | 先用 `access_info` 或列表核对名字，地址对着第五节的表 |
 | 409 | 台正在删除 | 换个台，或者问台的管理者 |
 | 413 | 文件超过 100 MB、比申请票时说的大，或者台的文件数满了 | 拆小，或者请管理者清理 |
-| 415 | 内容和扩展名对不上，或者是可执行文件 | 改对扩展名；内容是文本就用 `.txt`、`.csv` |
+| 415 | 文件内容和扩展名对不上，或者是可执行文件；调工具时，参数不是 UTF-8，或者在网页里调没写明 `Content-Type: application/json` | 改对扩展名，内容是文本就用 `.txt`、`.csv`；参数用 UTF-8 的 JSON |
 | 416 | `Range` 超出文件，多半是已经下完了 | 当成功，不用再下 |
 | 429 | 太密了：每个会话每小时最多 10 条申请，手上最多 20 张没用的票 | 先把票用掉，或者等一会儿 |
 | 502、503 | 市场或它后面的上游暂时不可用 | 过一会儿再试 |

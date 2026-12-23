@@ -245,6 +245,15 @@ try {
   const again = run('upload_by_ticket');
   env.TOKEN = token;
   ok('upload_by_ticket：不用令牌传上去了；同一张票再用就不行', r.code === 0 && r.json?.integrity === 'sha256-verified' && again.code === 22, [r.text, again.text]);
+  // Python 那段：原样跑一遍；再借它的 call 去取一份大结果、去碰一个没批的工具
+  const py = /```python rest:python\n([\s\S]*?)```/.exec(doc)?.[1] ?? '';
+  const python = (tail) => { const x = spawnSync('python3', ['-c', py + tail], { cwd: work, env: { ...env, PYTHONIOENCODING: 'utf-8' }, encoding: 'utf8', timeout: 30000 }); return { code: x.status, out: x.stdout ?? '', err: x.stderr ?? String(x.error ?? '') }; };
+  let p = python('');
+  ok('python：原样跑，查到台里的三行', py !== '' && p.code === 0 && /'day': '2026-01-03'/.test(p.out) && (p.out.match(/'day':/g) ?? []).length === 3, [p.code, p.out.slice(0, 200), p.err.slice(-200)]);
+  p = python("\nx = call('design_standard'); print(json.dumps(sorted(x)), len(json.dumps(x)))\n");
+  ok('python：结果太大时自己再取一次，拿到的是全文', p.code === 0 && !p.out.includes('result_ref') && Number(p.out.trim().split(' ').pop()) > 16000, [p.code, p.out.slice(-200), p.err.slice(-200)]);
+  p = python("\ncall('workbench_register')\n");
+  ok('python：没批的工具，报出 403 和下一步；令牌不进报错', p.code === 1 && /RuntimeError: 403 .*access_request/.test(p.err) && !p.err.includes(token), [p.code, p.err.slice(-300)]);
   ok('文档里的例子一个不落都跑了', Object.keys(sh).every((n) => ran.has(n)) && Object.keys(sh).length === 13, Object.keys(sh).filter((n) => !ran.has(n)));
 
   console.log('六、references/rest.md：地址表、状态码、时长和大小');
