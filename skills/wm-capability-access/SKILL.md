@@ -1,6 +1,6 @@
 ---
 name: wm-capability-access
-version: 0.4.0
+version: 0.4.1
 description: 工作台市场·能力接入——agent 怎么找到、申请、调用市场的能力：tools/list 里只有一部分，完整目录在 access_info；参数表按名字取；没批的用 access_request 申请；MCP 和 REST 两条路同一个令牌；结果太大时只给引用，用 url 取或用 result_read 分段读。REST 的完整写法（令牌从哪来、查数据、传文件和取文件、全部地址、状态码）在 references/rest.md。当「找不到想要的工具」「调工具被拒」「要申请权限」「想用 REST 或脚本调」「别的系统要接市场的接口」「用脚本传文件」「结果里只有 result_ref、没有数据」时使用。
 ---
 
@@ -106,8 +106,8 @@ description: 工作台市场·能力接入——agent 怎么找到、申请、�
 
 `summary` 告诉你大概是什么（键和类型、数组有多长），先看它，常常就够了。真要全文，两种取法：
 
-1. **能执行代码的**：用同一个会话令牌 GET `result_ref.url`，拿到的就是原来那份 JSON；对一下 `sha256`（应答头 `X-Content-Sha256` 也有）。
-2. **不能执行代码的**：用免授权的 `result_read` 分段读，一段最多 32768 个字符：
+1. **手上有会话令牌、能发 HTTP 的**：GET `result_ref.url`，拿到的就是原来那份 JSON；对一下 `sha256`（应答头 `X-Content-Sha256` 也有）。
+2. **别的**（聊天客户端；令牌由宿主保管、自己拿不到的席位）：用免授权的 `result_read` 分段读，一段缺省 32768 个字符：
 
 ```json mcp:result_read
 { "id": "{{result_id}}" }
@@ -116,8 +116,10 @@ description: 工作台市场·能力接入——agent 怎么找到、申请、�
 应答里有 `text`（这一段）、`total_chars`（一共多长）和 `next_offset`。接着读就带上 `offset`；`next_offset` 是 `null` 就读完了：
 
 ```json mcp:result_read
-{ "id": "{{result_id}}", "offset": 0, "length": 1000 }
+{ "id": "{{result_id}}", "offset": 0, "length": 1048576 }
 ```
+
+**在代码里循环读**（比如 `run_code`）就像上面这样把 `length` 写到 1048576，一段能有 1 MB，几 MB 的结果几次就读完；用缺省的要上百次。读完拼起来对一下 `sha256`。要直接读进对话的，照缺省来，别把上下文撑满。
 
 规矩：
 

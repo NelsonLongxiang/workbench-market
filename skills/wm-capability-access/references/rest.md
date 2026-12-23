@@ -69,7 +69,7 @@ api "$MARKET/api/mcp-rest/apps/$SLUG/data?limit=50"
 api "$RESULT_URL" -o result.json
 ```
 
-有令牌就别用 `result_read` 一段段读：那是给不能发 HTTP 的客户端准备的，一份大结果要调几十上百次。
+有令牌就别用 `result_read` 一段段读：那是给不能发 HTTP 的客户端准备的，一份大结果要调好多次。
 
 ## 四、传文件、取文件
 

@@ -74,13 +74,13 @@ export const MCP_TOOLS: McpToolDef[] = [
     name: 'result_read',
     category: 'read',
     exempt: true,
-    description: '分段读一份大结果：工具结果太大时应答只给引用（result_ref），能执行代码的直接拿 url 用同一个会话令牌 GET；不能执行代码的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。',
+    description: '分段读一份大结果：工具结果太大时应答只给引用（result_ref），手上有会话令牌、能发 HTTP 的直接 GET url；别的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string', description: '引用的编号（result_ref.id）' },
         offset: { type: 'integer', minimum: 0, description: '从第几个字符读起，缺省 0；接着读用上一段应答里的 next_offset' },
-        length: { type: 'integer', minimum: 1, description: '这一段读多少个字符，缺省也是上限 32768' },
+        length: { type: 'integer', minimum: 1, description: '这一段读多少个字符，缺省 32768；在代码里读的写大些，最多 1048576' },
       },
       required: ['id'],
       additionalProperties: false,

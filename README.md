@@ -479,7 +479,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   mcp-transport-registry.ts（#1462 一条 MCP 连接自己的标识与 initialize 时自报的 clientInfo：transportIdOf / rememberClientInfo / clientInfoOf；只在内存、有时效，认不出连接时留空不冒充会话身份）
   capabilities.ts（领域能力声明、目录与入参校验）
   routes/capabilities.ts（用同一会话授权链调用领域能力的 REST 入口）
-  mcp-result-limits.ts（大结果给引用的阈值和期限：生产固定 64 KB、15 分钟；WM_MCP_RESULT_LIMITS 只在 NODE_ENV=test 时认，别的环境设了拒绝启动）
+  mcp-result-limits.ts（大结果给引用的阈值和期限：生产固定 64 KB、15 分钟；WM_MCP_RESULT_LIMITS 只在 NODE_ENV=test 时认，别的环境设了拒绝启动；分段读一段多长、同一份只记一次）
   outbound-gate.ts（对外断开 WM_OUTBOUND=off 的闸：在 net.Socket.connect、DNS、UDP、子进程这几层拦下一切出站并计数；index.ts 第一个引入它）
   path-inside.ts（路径落点判断，只此一处：规范化后等于根、或以「根加分隔符」开头才算在根里；/apps/ 静态托管、/go/ 转自产台、/sop/ 附件都用它）
   portal-forward-headers.ts（门户转发前去掉市场自身的认证信息：口令、令牌、凭据头和市场的会话 cookie 的清单，HTTP 与 WebSocket 握手共用，启动自检一行）
@@ -889,10 +889,10 @@ curl -s -X POST "$REST_BASE/tools/workbench_summary" \
 | 416 | Range 越界 |
 | 502 | 上游工具失败或不可达 |
 
-- **审计**：每次调用都记进 `mcp_calls`，`channel` 列区分 `rest` 和 `mcp`（「MCP 网关」页审计表的「渠道」列）。文件接口的 method 记为 `rest/file_upload`、`rest/file_download` 等。
+- **审计**：每次调用都记进 `mcp_calls`，`channel` 列区分 `rest` 和 `mcp`（「MCP 网关」页审计表的「渠道」列）。只有一处合并着记：同一个来源（会话、渠道、席位、令牌、地址、客户端、连接都一样）用 `result_read` 分许多段读同一份结果，只记第一次；没读成的每次都记。文件接口的 method 记为 `rest/file_upload`、`rest/file_download` 等。
 - **大结果给引用**（渐进开放第 5 步）：工具结果（紧凑 JSON）超过 64 KB 时，`/mcp` 的 `tools/call` 和 `POST /api/mcp-rest/tools/<name>` 都只回 `{result_ref: {id, url, sha256, bytes, expires_at}, summary, how_to_fetch}`，原结果存进 `mcp_result_refs` 15 分钟（每个会话最多留 20 份）。
-  - 能执行代码的：`GET /api/mcp-rest/results/<id>`，同一个会话令牌，原样拿到那份 JSON，`X-Content-Sha256` 对得上；
-  - 不能执行代码的：免授权工具 `result_read {id, offset, length}` 分段读，一段最多 32768 字符；
+  - 手上有会话令牌、能发 HTTP 的：`GET /api/mcp-rest/results/<id>`，原样拿到那份 JSON，`X-Content-Sha256` 对得上；
+  - 别的：免授权工具 `result_read {id, offset, length}` 分段读，一段缺省 32768 字符；在代码里读的把 `length` 写大，最多 1048576；
   - 两条路都只认建它的会话（别的会话的和不存在的同一句），都按原工具再判一次授权（授权收回了就取不到），都记进 `mcp_calls`（取引用 method 记 `results/get`、tool 记原工具名）；
   - 文件、台数据、SOP run 这些资源接口照旧整份返回，不套引用。
 - **与 `/mcp` 的差异**：`/mcp` 对未授权的工具按「不存在」应答；REST 分开返回 403 和 404，方便脚本区分（工具目录本来就能经 `access_info` 看到）。
