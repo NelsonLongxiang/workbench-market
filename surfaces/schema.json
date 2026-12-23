@@ -507,7 +507,8 @@
     "endpoint_stats": [
       "endpoint TEXT NOT NULL PK",
       "day TEXT NOT NULL PK",
-      "hits INTEGER NOT NULL DEFAULT 0"
+      "hits INTEGER NOT NULL DEFAULT 0",
+      "errors INTEGER NOT NULL DEFAULT 0"
     ],
     "grant_events": [
       "seq INTEGER PK",

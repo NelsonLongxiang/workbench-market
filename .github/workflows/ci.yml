@@ -400,6 +400,8 @@ jobs:
         run: node scripts/upgrade-smoke.mjs
       - name: 升级冒烟（基线 fa89254f，第二次上线的起点 → 本 PR）
         run: node scripts/upgrade-smoke.mjs --base fa89254fe1f4027363df240914d1c8c6e9d02ed2
+      - name: 事项回填不挡启动（后台分批、每片让出事件循环；启动到能应答不随事件数增长·中途被杀重启接着跑、终态同一次跑完·重跑逐行相同、版本没变跳过·回填期间进来的事实不丢不重复）
+        run: node scripts/work-item-backfill-test.mjs
   tsc-and-syntax:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
@@ -947,7 +949,7 @@ jobs:
         run: node scripts/skill-import-smoke.mjs && node scripts/skill-import-only-test.mjs
       - name: 上线冷备的两趟拷贝（停机前拷一份、停下只补改过的·同大小且 mtime 设回去的改动也认得出·停机那趟源还在变就不算成·不是自己建的目录不动·源是空的不清副本）
         run: node scripts/volume-copy-test.mjs
-  # 从 tsc-and-syntax 分出来并行跑的 8 个重套件（各自起隔离实例，不用前面步骤的产物）。
+  # 从 tsc-and-syntax 分出来并行跑的重套件（各自起隔离实例，不用前面步骤的产物）。
   # 秒级单测、类型检查和路线体检留在 tsc-and-syntax；新加的重套件放这里或 server-smokes 都行，只看几边的时长差不多。
   server-suites:
     if: github.event_name == 'pull_request'
@@ -969,8 +971,6 @@ jobs:
         run: node scripts/bench-card-test.mjs && node scripts/bench-sweep-test.mjs && node scripts/bench-report-test.mjs && node scripts/bench-report-guards-test.mjs && node scripts/bench-image-test.mjs && node scripts/bench-image-ingest-test.mjs
       - name: 停机收尾（挂着通知流、WebSocket 也一两秒内以 0 退出·正在办的请求答完·计数和进度落库、关好库·一直不答的请求只等 5 秒）
         run: node scripts/shutdown-drain-test.mjs
-      - name: 事项回填不挡启动（后台分批、每片让出事件循环；启动到能应答不随事件数增长·中途被杀重启接着跑、终态同一次跑完·重跑逐行相同、版本没变跳过·回填期间进来的事实不丢不重复）
-        run: node scripts/work-item-backfill-test.mjs
       - name: 「安排一件事」（放宽访问的对抗：只认会话登录的启用的人·建立人是本人、自报的不认·只能派给绑在任务中心上的团队·缺省先过目、员工直派要两个开关都开·幂等按人·限流管理员可调·匿名、口令、跨站、停用拒·启动自检一行）
         run: node scripts/work-item-arrange-test.mjs && node scripts/work-item-material-test.mjs && node scripts/work-item-verify-read-test.mjs && node scripts/work-item-verify-spec-test.mjs && node scripts/work-item-verify-manifest-test.mjs && node scripts/work-item-verify-run-test.mjs && node scripts/work-item-verify-real-cli-test.mjs && node scripts/work-item-verify-policy-test.mjs && node scripts/work-item-override-test.mjs
       - name: 对外断开（WM_OUTBOUND=off：假网络记账，进程层 17 种出站办法一律在发出前被拦、实例层各触发点走一遍假网络收到 0 个连接、投递与回执保持 pending 不判死、自检与健康检查看得见；对照组不开开关必须收到连接；非法值拒绝启动）

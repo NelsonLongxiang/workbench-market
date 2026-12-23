@@ -964,8 +964,10 @@ db.exec(`CREATE TABLE IF NOT EXISTS endpoint_stats (
   endpoint TEXT NOT NULL,
   day TEXT NOT NULL,
   hits INTEGER NOT NULL DEFAULT 0,
+  errors INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (endpoint, day)
 )`);
+addColumnIfMissing('endpoint_stats', 'errors INTEGER NOT NULL DEFAULT 0');
 
 /** 谁直接读过数据视图的哪张表（services/bench-dataset-reads.ts 的存储）：只有最近一次和次数，不记查了什么；时刻是代码给的毫秒数 */
 db.exec(`CREATE TABLE IF NOT EXISTS bench_dataset_reads (
