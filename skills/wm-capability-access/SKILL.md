@@ -1,7 +1,7 @@
 ---
 name: wm-capability-access
-version: 0.3.1
-description: 工作台市场·能力接入——agent 怎么找到、申请、调用市场的能力：tools/list 里只有一部分，完整目录在 access_info；参数表按名字取；没批的用 access_request 申请；MCP 和 REST 两条路同一个令牌；结果太大时只给引用，用 url 取或用 result_read 分段读。当「找不到想要的工具」「调工具被拒」「要申请权限」「想用 REST 或脚本调」「结果里只有 result_ref、没有数据」时使用。
+version: 0.4.0
+description: 工作台市场·能力接入——agent 怎么找到、申请、调用市场的能力：tools/list 里只有一部分，完整目录在 access_info；参数表按名字取；没批的用 access_request 申请；MCP 和 REST 两条路同一个令牌；结果太大时只给引用，用 url 取或用 result_read 分段读。REST 的完整写法（令牌从哪来、查数据、传文件和取文件、全部地址、状态码）在 references/rest.md。当「找不到想要的工具」「调工具被拒」「要申请权限」「想用 REST 或脚本调」「别的系统要接市场的接口」「用脚本传文件」「结果里只有 result_ref、没有数据」时使用。
 ---
 
 # 工作台市场·能力接入（发现 → 详情 → 申请 → 调用）
@@ -70,13 +70,13 @@ description: 工作台市场·能力接入——agent 怎么找到、申请、�
 两条路用**同一个会话令牌**（`Authorization: Bearer <会话令牌>`），认人、授权、留痕都一样，只是应答的形状不同。调用审计（`mcp_calls`）会记下发起客户端：来源地址 `client_addr`、客户端自报的 `clientInfo`（`name`/`version`，去控制字符、各截 100 字）、传输通道 `transport_id`（#1463）——排查「谁在调」先查它。
 
 - **MCP**：`tools/call`，结果在 `content[0].text` 里，是一段紧凑的 JSON。
-- **REST**：`POST /api/mcp-rest/tools/<工具名>`，请求体就是参数，应答就是那段 JSON。完整接口在 `access_info` 应答里的 `openapi_url`，基址是 `rest_base`。能写脚本的 agent 用这条更顺手。
+- **REST**：`POST /api/mcp-rest/tools/<工具名>`，请求体就是参数，应答就是那段 JSON。完整接口在 `access_info` 应答里的 `openapi_url`，基址是 `rest_base`。能写脚本的 agent 用这条更顺手，从拿令牌到传文件、取文件的写法见 [REST 接口](references/rest.md)。
 
 ```json rest:workbench_summary
 {}
 ```
 
-领域能力经 `access_request { area, actions, reason }` 申请。获批后仍要符合责任人当前的领域授予。
+领域能力经 `access_request { area, actions, reason }` 申请，只收写明了责任人的会话。获批后仍要符合责任人当前的领域授予。
 
 - **MCP 领域调用**：用通用工具 `invoke { target, args }`。目标和参数从能力详情取。
 - **REST 领域调用**：按能力详情的 REST 路径发送 `args`。两条路都按目标能力记审计。决定类成功时只返回待人确认的提案编号和状态。
@@ -127,11 +127,7 @@ description: 工作台市场·能力接入——agent 怎么找到、申请、�
 - `offset` 超出末尾不报错，回空的 `text`。
 - 文件、台数据、SOP run 这些 REST 资源接口照旧整份返回，不给引用。
 
-## 六、还没有的
-
-按领域批的能力（团队负责人批接入、领域动作、纯聊天客户端用的通用「调用」工具）要等渐进开放第 2～4 步上线才有。到时这里补上；现在按上面的按工具申请走。
-
-## 七、常见问题
+## 六、常见问题
 
 | 现象 | 原因 | 怎么办 |
 |---|---|---|

@@ -3978,7 +3978,7 @@ function mcpRestInfo(origin: string) {
   return {
     openapi_url: `${origin}/openapi.json`,
     rest_base: `${origin}/api/mcp-rest`,
-    rest_hint: '同一个会话令牌（Authorization: Bearer）可按 REST 调用：大文件上传 PUT {rest_base}/apps/<slug>/files/<文件名>（请求体为原始字节），下载 GET {rest_base}/apps/<slug>/files/<id>（支持 Range）；完整接口见 openapi_url',
+    rest_hint: '同一个会话令牌（Authorization: Bearer）可按 REST 调用：大文件上传 PUT {rest_base}/apps/<slug>/files/<文件名>（请求体为原始字节），下载 GET {rest_base}/apps/<slug>/files/<id>（支持 Range）；完整接口见 openapi_url，逐步的写法和例子见技能 wm-capability-access 的 references/rest.md（用 skill_read 读）',
   };
 }
 
