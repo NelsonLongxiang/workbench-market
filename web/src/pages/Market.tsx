@@ -233,7 +233,7 @@ export default function Market() {
             <Button key="edit" size="small" type="link" disabled={!admin} data-testid="workbench-form-edit" onClick={() => openForm({ initial: w })}>编辑</Button>,
           ]}
           more={[
-            { key: 'check', label: '检测', icon: <ThunderboltOutlined />, onClick: () => checkOne(w.id) },
+            { key: 'check', label: '检测', icon: <ThunderboltOutlined />, disabled: !admin, onClick: () => checkOne(w.id) },
             { key: 'open', label: '新窗口打开', icon: <ExportOutlined />, onClick: () => { window.open(w.url, '_blank', 'noopener,noreferrer'); } },
             { key: 'copy', label: '复制工作台', icon: <CopyOutlined />, disabled: !admin, onClick: () => openForm({ copySource: w }) },
             {
@@ -338,6 +338,7 @@ export default function Market() {
           <Button
             key="check"
             icon={<ThunderboltOutlined />}
+            disabled={!admin}
             loading={checkingAll}
             onClick={async () => {
               setCheckingAll(true);

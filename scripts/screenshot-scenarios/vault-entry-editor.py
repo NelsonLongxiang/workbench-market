@@ -122,7 +122,7 @@ def check_vault_entry(pg, screenshot_fixture, vault_api, vault_entries, viewport
     }""")
     pg.locator('.ant-popover').filter(has=token).locator('button').filter(has_text=re.compile(r'^保\s*存$')).evaluate('(button) => button.click()', timeout=4000)
     dialog.wait_for(state='hidden')
-    pg.get_by_text('先确认管理员身份', exact=True).wait_for()
+    pg.get_by_text('凭据库只给管理员', exact=True).wait_for()
     assert add.count() == 0 and edit.count() == 0, '同页撤权应移除新增和编辑入口'
     assert writes == ['POST', 'POST', 'PUT'] and pg.url == base + '/vault', '撤权后不得多写或跳转'
     assert not console_leaks, '合成凭据或失败标记进入浏览器日志'

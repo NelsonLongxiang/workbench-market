@@ -71,6 +71,8 @@ with sync_playwright() as p:
         slow(page)
         page.goto(base + f'/use/{wid}'); go_frame_up(page)
         ok('未设口令：使用页照常内嵌 /go/', go_frames(page) == 1)
+        bar = page.locator('.wm-use-bar'); soft(lambda: bar.get_by_test_id('use-open-new').wait_for())
+        ok('不是管理员：台页面顶上没有「检测」（点了只会被拒），重新载入、新窗口照常有', bar.get_by_role('button', name=re.compile(r'^检\s*测$')).count() == 0 and bar.get_by_role('button', name='重新载入').count() == 1 and bar.get_by_test_id('use-open-new').count() == 1)
         page.goto(base + f'/cockpit/{cfg["cockpit"]}'); go_frame_up(page)
         soft(lambda: page.get_by_text('这个驾驶舱你只能看').first.wait_for())
         ok('未设口令：驾驶舱照常内嵌 /go/、只读（没有新建/加面板）', go_frames(page) == 1 and page.get_by_text('这个驾驶舱你只能看').count() >= 1)  # 只读提示改成一行浅色说明（协调 2026-11-12）
@@ -104,6 +106,8 @@ with sync_playwright() as p:
         page.evaluate(f'history.pushState(null, "", "/use/{wid}"); dispatchEvent(new PopStateEvent("popstate"))')
         soft(lambda: page.get_by_role('button', name='清除口令并内嵌').wait_for())
         ok('持口令：使用页不内嵌 /go/，给出「清除口令并内嵌」', go_frames(page) == 0 and page.get_by_role('button', name='清除口令并内嵌').count() == 1)
+        with page.expect_response(lambda r: r.url.endswith(f'/api/workbenches/{wid}/check')) as ck: page.get_by_test_id('use-check').click()
+        ok('持口令：台页面顶上有「检测」，点了真的去测', ck.value.status == 200, ck.value.status)
         page.get_by_role('button', name='清除口令并内嵌').click(); go_frame_up(page)
         until(page, lambda: probe_ready(page))
         ok('清除口令后才内嵌 /go/，存储为空', go_frames(page) == 1 and page.evaluate('sessionStorage.getItem("wm-admin-token")') is None)

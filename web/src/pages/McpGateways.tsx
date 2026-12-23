@@ -123,7 +123,7 @@ const TOOLS = [
 ];
 
 /** MCP 网关管理页（GH #20 P1）：会话/令牌/授权/审计——全部走既有五端点（无新后端）。
- *  #375：接入全局管理身份——持顶栏口令或有管理员授予的站内账号即可载入；口令框只在两者都没有时出现，写入全局口令。 */
+ *  #375：接入全局管理身份——持全局管理员口令或有管理员授予的站内账号即可载入；口令框只在两者都没有时出现，写入全局口令。 */
 export default function McpGateways() {
   const { message, modal } = App.useApp();
   const [active, setActive] = useState(adminActive()); // 持口令或站内管理员

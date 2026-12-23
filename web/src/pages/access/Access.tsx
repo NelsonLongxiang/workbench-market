@@ -19,7 +19,7 @@ import { adminActive, subscribeAdminToken } from '../../admin-token';
 import {
   ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf,
   pendingGrants, principalName, responsibleOf, UNOWNED, roleName, roleUsage, rolesOf, SCOPED_CELL, scopeLabel, scopeNotYetEffective, sourceProblem, statusLabel, tabFromQuery, termLabel, SCOPE_PENDING,
-  OTHERS_ONLY_ADMINS, myRolesOf, mayReadAccessAdmin, summaryDo, approvalText, approveState, groupAccessGrants, grantOrigin, grantGiverOrigin, grantCurrentlyActive,
+  OTHERS_ONLY_ADMINS, myRolesOf, mayReadAccessAdmin, refusedAccessAdmin, summaryDo, approvalText, approveState, groupAccessGrants, grantOrigin, grantGiverOrigin, grantCurrentlyActive,
   migrationCloseReason, closurePendingOf, nonHumanAccessOf, accessHeaderCount,
 } from '../../access-view';
 import type { AccessGroup, AccessTab, Grant, NonHumanAiStaffView, NonHumanNodeView, Principal, RoleInfo, SourceResult, Tone } from '../../access-view';
@@ -30,7 +30,7 @@ import type { DialogState, RegisteredDialog } from '../../cordis-shell/dialog-pl
 const TAG: Record<Tone, string> = { success: 'success', warning: 'warning', danger: 'error', default: 'default' };
 const ok = (r: SourceResult | null) => !!r && r.status >= 200 && r.status < 300;
 
-/** limited：认出了人、明知没有管理权（主体、角色、矩阵、非人清单几个读接口没去问）；授予照常问（L19 起登录的人读得到自己能放行的那些） */
+/** limited：认出了人、明知没有管理权（主体、角色、矩阵、非人清单几个读接口没去问，或自定义角色问了被拒）；授予照常问（L19 起登录的人读得到自己能放行的那些） */
 type Sources = { grants: SourceResult | null; principals: SourceResult | null; roles: SourceResult | null; matrix: SourceResult | null; nonHuman: SourceResult | null; me: unknown; limited: boolean };
 const NONE: Sources = { grants: null, principals: null, roles: null, matrix: null, nonHuman: null, me: null, limited: false };
 /** 没去问的管理读接口：按身份已知问了也是 403，页面照 403 的样子说（不是取到的数据） */
@@ -142,7 +142,7 @@ export default function Access() {
         ...(limited ? [NOT_ASKED, NOT_ASKED, NOT_ASKED, NOT_ASKED] : [getAccessPrincipals(), getAccessRoles(), getAccessMatrix(), getAccessNonHuman()]),
       ]);
       if (!live) return;
-      setSrc({ grants, principals, roles, matrix, nonHuman, me, limited });
+      setSrc({ grants, principals, roles, matrix, nonHuman, me, limited: limited || refusedAccessAdmin(me, principals, grants) });
       setLoading(false);
     });
     return () => { live = false; };

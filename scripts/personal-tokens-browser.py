@@ -46,6 +46,7 @@ with sync_playwright() as p:
     pg.goto(f'{M}/'); pg.evaluate("() => sessionStorage.setItem('wm-admin-token', 'synthetic-pt-admin-token')")
     pg.goto(f'{M}/settings'); pg.wait_for_selector('[data-testid=pt-list]')
     pg.wait_for_function("() => document.querySelector('[data-testid=pt-list]').textContent.includes('还没有签过个人令牌')")
+    pg.locator('[data-testid=pt-new]').wait_for()  # 清单还没读到时也写着「还没有签过」，等到按钮出来才算读完
     check('设置页有「个人令牌」卡片、空清单，属主看得到「签发令牌」', pg.locator('[data-testid=pt-new]').count() == 1)
     guidance = pg.locator('[data-testid=pt-https-note]').all_inner_texts()
     check('个人令牌卡说明从 HTTPS 打开设置，以及没有地址时找部署维护方', len(guidance) == 1
@@ -207,8 +208,10 @@ with sync_playwright() as p:
 
     print('五、非属主')
     ctx = ctx_for(cfg['session_other']); pg = ctx.new_page(); pg.set_default_timeout(15000)
-    pg.goto(f'{M}/settings'); pg.wait_for_selector('[data-testid=pt-problem]')
-    check('卡片说只有属主，没有「签发令牌」', '属主' in pg.locator('[data-testid=pt-problem]').inner_text() and pg.locator('[data-testid=pt-new]').count() == 0)
+    pg.goto(f'{M}/settings'); pg.wait_for_selector('[data-testid=settings-by-admin]'); pg.wait_for_selector('[data-testid=pd-list]')
+    body = pg.locator('main').inner_text()
+    check('设置页只剩和他有关的：代办委托、关于；没有个人令牌、巡检表单、导入和口令，写明由管理员设置', pg.locator('[data-testid=pt-new], [data-testid=pt-problem]').count() == 0
+          and all(w not in body for w in ('个人令牌', '巡检间隔', '导入 JSON', '新口令')) and '代办委托' in body and '构建提交' in body and '由管理员设置' in body, body[:400])
     ctx.close()
 
     print('六、正式地址拒绝')

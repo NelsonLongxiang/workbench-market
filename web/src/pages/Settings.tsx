@@ -2,7 +2,9 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert, App, Button, Card, Descriptions, Flex, Form, Input, InputNumber, Radio, Space, Tag, Typography, Upload } from 'antd';
 import { DownloadOutlined, KeyOutlined, SaveOutlined, UploadOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
-import { api } from '../api';
+import { settingsCards } from '../access-view';
+import { adminActive, subscribeAdminToken } from '../admin-token';
+import { api, getAuthMe } from '../api';
 import { aboutBuildInfo } from '../build-info';
 import { isPatrolOff, patrolDisabledNotice } from '../bench-link-view';
 import type { ExportPayload } from '../types';
@@ -33,6 +35,11 @@ function ShellSelfCheckNotice() {
 
 export default function Settings() {
   const { message } = App.useApp();
+  // 给这个人看哪几张卡：认出人之前先不画，免得改不了的表单闪一下
+  const admin = useSyncExternalStore(subscribeAdminToken, adminActive);
+  const [me, setMe] = useState<unknown>(undefined);
+  useEffect(() => { let live = true; void getAuthMe().then((m) => { if (live) setMe(m); }); return () => { live = false; }; }, []);
+  const cards = me === undefined ? { tokens: false, admin: false } : settingsCards(me, admin);
   const { show: showImportReplace, close: closeImportReplace } = useDialog<SettingsImportReplaceParams>('settings-import-replace');
   useEffect(() => () => closeImportReplace(), [closeImportReplace]);
   const { show: showClearToken, close: closeClearToken } = useDialog<SettingsClearTokenParams>('settings-clear-token');
@@ -136,11 +143,12 @@ export default function Settings() {
   const patrolNotice = patrolDisabledNotice(settingsReq.data);
 
   return (
-    <WmPage subTitle="个人令牌 · 健康巡检 · 导入导出 · 系统信息">
+    <WmPage subTitle={cards.admin || me === undefined ? '个人令牌 · 健康巡检 · 导入导出 · 系统信息' : '代办委托 · 系统信息'}>
     <Flex vertical gap={16} align="flex-start" className="wm-w-full">
-      <PersonalTokensCard />
+      {cards.tokens && <PersonalTokensCard />}
       {/* #1107 D1：代办委托（普通人把权限托给自己的助理席位；不发令牌）。紧挨个人令牌，两件事同属「把身份交出去」 */}
       <PersonalDelegationsCard />
+      {cards.admin && <>
       <Card
         title="健康巡检"
         className="wm-w-full wm-max-w-640"
@@ -265,6 +273,7 @@ export default function Settings() {
           </Space.Compact>
         ) : null}
       </Card>
+      </>}
 
       <Card title="关于" className="wm-w-full wm-max-w-640" styles={{ body: { paddingTop: 8 } }}>
         <Descriptions
@@ -286,6 +295,7 @@ export default function Settings() {
         />
         <ShellSelfCheckNotice />
       </Card>
+      {me !== undefined && !cards.admin && <Typography.Text type="secondary" className="wm-caption" data-testid="settings-by-admin">健康巡检、备份和管理员口令由管理员设置。</Typography.Text>}
     </Flex>
     </WmPage>
   );

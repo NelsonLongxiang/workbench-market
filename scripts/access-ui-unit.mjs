@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 「谁能做什么」页的纯函数单测（web/src/access-view.ts）：状态、范围、期限的说法，待核准卡片，按人排的权限表，矩阵格子，读不到时怎么说。数据都是合成的。 */
-import { ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantActorRaw, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf, pendingGrants, principalName, responsibleOf, roleName, roleUsage, rolesOf, scopeLabel, scopeNotYetEffective, scopeEffectOf, sourceProblem, statusLabel, tabFromQuery, termLabel, myRolesOf, summaryDo, OTHERS_ONLY_ADMINS, approvalText, approveState, mayReadAccessAdmin, accountsOf, accountTags, accountOrigin, lastLoginLabel, usernameOk, accountsProblem, accountActionProblem, TEMP_PASSWORD_NOTE, passwordFormProblem, hasLocalAccount, localUsernameOf } from '../web/src/access-view.ts';
+import { ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantActorRaw, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf, pendingGrants, principalName, responsibleOf, roleName, roleUsage, rolesOf, scopeLabel, scopeNotYetEffective, scopeEffectOf, sourceProblem, statusLabel, tabFromQuery, termLabel, myRolesOf, summaryDo, OTHERS_ONLY_ADMINS, approvalText, approveState, mayReadAccessAdmin, refusedAccessAdmin, settingsCards, accountsOf, accountTags, accountOrigin, lastLoginLabel, usernameOk, accountsProblem, accountActionProblem, TEMP_PASSWORD_NOTE, passwordFormProblem, hasLocalAccount, localUsernameOf } from '../web/src/access-view.ts';
 import { actorLabel } from '../web/src/people.ts';
 import * as accessView from '../web/src/access-view.ts';
 import { readFileSync } from 'node:fs';
@@ -177,6 +177,18 @@ ok('「你的权限」带上服务端给的范围显示名，没给就不带', m
   ok('页面以管理员身份工作（口令或站内管理员）照旧问', mayReadAccessAdmin(me([]), true));
   ok('没认出人（没登录、读不到、没有主体、角色不是数组）照旧问', mayReadAccessAdmin(null, false) && mayReadAccessAdmin({ authenticated: false, roles: [] }, false)
     && mayReadAccessAdmin({ authenticated: true, principal: null, roles: [] }, false) && mayReadAccessAdmin({ authenticated: true, principal: 'user:x' }, false));
+  // 持自定义角色（比如只有验收权）的人问了才知道没有管理权：主体清单被拒、授予里没有别人的，就当明知没有，看自己的
+  const R = (status, body = null) => ({ status, body }), custom = me([{ id: 'custom-x', name: '自定义', scope: 'bench:demo', preset: false }]);
+  const mine = { grants: [] }, row = (id, status, can) => ({ id, principal_id: 'user:y', role: 'member', scope: '*', status, can_approve: can }), toAnswer = { grants: [row(8, 'pending', true)] }, others = { grants: [row(8, 'pending', true), row(9, 'active', false)] };
+  ok('自定义角色问了被拒、授予是空的或只有轮到他放行的：只看自己的', refusedAccessAdmin(custom, R(403), R(200, mine)) && refusedAccessAdmin(custom, R(403), R(200, toAnswer)));
+  ok('问到了主体清单、或授予里有别人的：照旧看整张表', !refusedAccessAdmin(custom, R(200, { principals: [] }), R(200, mine)) && !refusedAccessAdmin(custom, R(403), R(200, others)));
+  ok('主体清单只是读失败（500、断网）、授予读不到、没认出人：不当成没有管理权', !refusedAccessAdmin(custom, R(500), R(200, mine)) && !refusedAccessAdmin(custom, R(0), R(200, mine))
+    && !refusedAccessAdmin(custom, R(403), R(500)) && !refusedAccessAdmin(null, R(403), R(200, mine)) && !refusedAccessAdmin({ authenticated: false, roles: [] }, R(403), R(200, mine)));
+  // 设置页给谁看哪几张卡
+  const cards = (roles, admin = false) => { const c = settingsCards(me(roles), admin); return `${c.tokens ? '令牌' : ''}${c.admin ? '管理' : ''}`; };
+  ok('设置页：普通员工、管理层、领域负责人、只有自定义角色的人看不到令牌和管理那几张卡', [[], [preset('member')], [preset('management'), preset('area-lead')], [{ id: 'custom-x', preset: false }], [{ id: 'owner', preset: false }]].every((r) => cards(r) === ''));
+  ok('设置页：属主两样都看得到；系统管理员、持口令的看得到管理那几张，令牌只有属主', cards([preset('owner')]) === '令牌管理' && cards([preset('admin')]) === '管理' && cards([preset('member')], true) === '管理');
+  ok('设置页：没认出人（本机第一次启动、读不到）照旧全给，由服务端判', [null, { authenticated: false, roles: [] }, { authenticated: true, principal: 'user:x' }].every((m) => { const c = settingsCards(m, false); return c.tokens && c.admin; }));
 }
 
 // #1093 同人一组，概览不修改授予。

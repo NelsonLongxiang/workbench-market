@@ -68,7 +68,7 @@ function WorkbenchForm({ open, types, initial, copySource, onClose, onSaved }: W
       loadCookieSets();
     } catch (e) {
       const err = e as Error & { needAdminToken?: boolean };
-      if (err.needAdminToken) message.error('导入失败：需要管理员口令——请点页面顶栏的钥匙图标输入 ADMIN_TOKEN 后重试');
+      if (err.needAdminToken) message.error('导入失败：这一步要管理员来做。点侧栏底部自己的名字，输入管理员口令后再试');
       else message.error(`导入失败：请粘贴 Cookie-Editor 导出的 JSON 数组——${err.message}`);
     }
   };

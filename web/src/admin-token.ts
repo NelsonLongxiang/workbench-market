@@ -1,6 +1,6 @@
 /**
  * 全局管理员口令（监督席 direct-92be192a 用户报障二连环）：
- * 一处输入（任意页顶栏钥匙图标）· sessionStorage 会话级 · 全页面写请求自动携带。
+ * 一处输入（侧栏底部自己的名字 → 管理员口令）· sessionStorage 会话级 · 全页面写请求自动携带。
  * 管理认证失败引导输入；具名的来源拒绝或台授权错误保留各自的提示。
  */
 let cached: string | null = null;
@@ -119,7 +119,7 @@ export async function apiFetch(url: string, init: RequestInit = {}, refused: 'th
       const originError = crossOriginError(body);
       if (originError) throw new Error(originError);
     }
-    const err = new Error('需要管理员：请在顶栏输入管理员口令，或用有管理员授予的站内账号登录') as Error & { needAdminToken?: boolean };
+    const err = new Error('这一步要管理员来做。你是管理员的话，点侧栏底部自己的名字输入管理员口令，或者换有管理员权限的账号登录') as Error & { needAdminToken?: boolean };
     err.needAdminToken = true;
     throw err;
   }

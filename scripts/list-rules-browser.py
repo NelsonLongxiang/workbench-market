@@ -63,9 +63,9 @@ with sync_playwright() as p:
     open_more(pg, row)
     off = {t: pg.locator('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item', has_text=t).get_attribute('aria-disabled') for t in ('复制工作台', '删除', '检测')}
     pg.keyboard.press('Escape')
-    check('没口令：新增、编辑、启用开关、复制、删除都按不了，写明由管理员来', pg.locator('[data-testid=workbench-form-create]').is_disabled() and row.locator('[data-testid=workbench-form-edit]').is_disabled()
-          and row.locator('.ant-switch').is_disabled() and off['复制工作台'] == 'true' and off['删除'] == 'true' and '由管理员来' in pg.locator('.wm-page').inner_text(), off)
-    check('没口令：「使用」和「检测」照样能点', row.get_by_role('button', name='使用').is_enabled() and off['检测'] != 'true', off)
+    check('没口令：新增、编辑、启用开关、检测、全部检测、复制、删除都按不了，写明由管理员来', pg.locator('[data-testid=workbench-form-create]').is_disabled() and row.locator('[data-testid=workbench-form-edit]').is_disabled()
+          and row.locator('.ant-switch').is_disabled() and pg.get_by_role('button', name='全部检测').is_disabled() and all(v == 'true' for v in off.values()) and '由管理员来' in pg.locator('.wm-page').inner_text(), off)
+    check('没口令：「使用」照样能点', row.get_by_role('button', name='使用').is_enabled())
     # ── SOP 列表 ──
     pg.goto(M + '/sops'); pg.wait_for_selector('.ant-table-row')
     h = headers(pg, '.wm-page .ant-pro-table')
