@@ -8,8 +8,10 @@
  *  四、停机那趟源还在变：没成，不留清单。
  *  五、不该动的不动：暂存目录不是自己建的、两个目录套着、源是空的、上一趟没完、参数写错。
  *  六、副本被人动过：重拷。
+ *  七、大文件只改了几处：只写那几块；变短、变长也对。
+ *  八、清单（--manifest）：只有停机那趟成了才写得出来，副本之后又被动过就不写。
  */
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
@@ -20,7 +22,8 @@ const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 mkdirSync('tmp', { recursive: true });
 const DIR = mkdtempSync(resolve('tmp/volume-copy-'));
-const run = (from, stage, ...more) => { const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/volume-copy.mjs', '--from', from, '--stage', stage, ...more], { encoding: 'utf8' }); let out = null; try { out = JSON.parse(r.stdout); } catch { /* 用法不对时没有 */ } return { code: r.status, out, lines: r.stdout.split('\n').filter(Boolean).length, err: r.stderr }; };
+const run = (from, stage, ...more) => { const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/volume-copy.mjs', ...(from ? ['--from', from] : []), '--stage', stage, ...more], { encoding: 'utf8' }); let out = null; try { out = JSON.parse(r.stdout); } catch { /* 用法不对时没有 */ } return { code: r.status, out, lines: r.stdout.split('\n').filter(Boolean).length, err: r.stderr }; };
+const list = (stage) => run(null, stage, '--manifest');
 /** 不借脚本自己的走法：一棵树摊平成「路径 → 种类、权限、内容摘要或指向」 */
 const tree = (root, rel = '') => readdirSync(join(root, rel)).flatMap((n) => { const r = rel ? `${rel}/${n}` : n, at = join(root, r), st = lstatSync(at); if (st.isSymbolicLink()) return [`${r} → ${readlinkSync(at)}`]; const mode = (st.mode & 0o7777).toString(8); return st.isDirectory() ? [`${r}/ ${mode}`, ...tree(root, r)] : [`${r} ${mode} ${st.size} ${createHash('sha256').update(readFileSync(at)).digest('hex')}`]; }).sort();
 const same = (a, b) => { const x = tree(a), y = tree(b); return { ok: JSON.stringify(x) === JSON.stringify(y), diff: [...x.filter((l) => !y.includes(l)), ...y.filter((l) => !x.includes(l))].slice(0, 6) }; };
@@ -57,11 +60,12 @@ try {
   r = run(src, stage, '--final'); eq = same(src, copy);
   ok('停机那趟：退出码 0，副本和源逐字节一样（追加、同大小改内容、删、改名、目录和文件互换、链接、权限、新目录）', r.code === 0 && r.out.ok && r.out.pass === 'final' && eq.ok, { r, diff: eq.diff });
   ok('只补改过的 7 个，20 MB 的那个没重拷', r.out.copied_files === 7 && r.out.copied_bytes < 1000 && r.out.files === 11, r.out);
-  const manifest = join(stage, 'manifest.sha256'), text = existsSync(manifest) ? readFileSync(manifest, 'utf8') : '';
+  const manifest = join(stage, 'manifest.sha256'), early = existsSync(manifest), made0 = list(stage), text = existsSync(manifest) ? readFileSync(manifest, 'utf8') : '';
   const tool = process.platform === 'darwin' ? ['shasum', '-a', '256', '-c'] : ['sha256sum', '-c', '--quiet']; // Mac 自带的 sha256sum 不认名字里有反斜杠时的标准写法
   const checked = (cwd) => spawnSync(tool[0], [...tool.slice(1), manifest], { cwd, encoding: 'utf8' });
   const good = checked(copy);
-  ok('清单：每个文件一行，标准的 sha256sum -c 核得过（名字带空格、反斜杠、换行的也行）', text.split('\n').filter(Boolean).length === 11 && good.status === 0 && r.out.manifest_sha256 === createHash('sha256').update(text).digest('hex'), good.stdout + good.stderr);
+  ok('清单：停机那趟不写，之后单独一步写；每个文件一行，标准的 sha256sum -c 核得过（名字带空格、反斜杠、换行的也行）', early === false && made0.code === 0 && made0.lines === 1 && made0.out.pass === 'manifest' && made0.out.files === 11 && text.split('\n').filter(Boolean).length === 11 && good.status === 0 && made0.out.manifest_sha256 === createHash('sha256').update(text).digest('hex'), [made0, good.stdout + good.stderr]);
+  ok('只给停机那趟拷过的 7 个算摘要，别的用热拷贝时记下的', made0.out.hashed_files === 7 && made0.out.hashed_bytes === r.out.copied_bytes, made0.out);
   r = run(src, stage);
   ok('之后又跑热拷贝：旧清单先删掉，不会拿它当这一趟的', r.code === 0 && !existsSync(manifest), r.out);
 
@@ -95,8 +99,8 @@ try {
   r = run(blank, stage, '--final'); ok('源是空的（卷名写错时就是这样）：拒，副本一个没删', r.code === 1 && /一个文件都没有/.test(r.out.error) && tree(copy).length === before && before > 12, r.out);
   r = run(join(DIR, '没有的'), stage); ok('源不在：拒', r.code === 1 && /没有这个目录/.test(r.out.error), r.out);
   writeFileSync(join(stage, 'lock'), ''); r = run(src, stage); ok('上一趟还没完：拒，锁留着', r.code === 1 && /还没完/.test(r.out.error) && existsSync(join(stage, 'lock')), r.out); rmSync(join(stage, 'lock'), { force: true });
-  const usage = [run(src, stage, '--fina'), spawnSync(process.execPath, ['scripts/volume-copy.mjs', '--from', src], { encoding: 'utf8' })];
-  ok('参数写错、写漏：退出码 2，不当成热拷贝跑', usage[0].code === 2 && usage[1].status === 2 && usage[0].lines === 0, usage.map((x) => [x.code ?? x.status, x.err ?? x.stderr]));
+  const usage = [run(src, stage, '--fina'), run(src, stage, '--final', '--manifest'), spawnSync(process.execPath, ['scripts/volume-copy.mjs', '--from', src], { encoding: 'utf8' })];
+  ok('参数写错、写漏、两种一起写：退出码 2，不当成热拷贝跑', usage[0].code === 2 && usage[1].code === 2 && usage[2].status === 2 && usage[0].lines === 0, usage.map((x) => [x.code ?? x.status, x.err ?? x.stderr]));
 
   const odd = join(DIR, 'odd'); mkdirSync(odd); writeFileSync(join(odd, 'a'), '1'); let made = true;
   try { writeFileSync(Buffer.concat([Buffer.from(join(odd, 'x-')), Buffer.from([0xff, 0xfe])]), '2'); } catch { made = false; }
@@ -107,6 +111,36 @@ try {
   await sleep(2300); run(src, stage); writeFileSync(join(copy, 'same-size.txt'), 'CCCC'); rmSync(join(copy, 'new-name.txt')); writeFileSync(join(copy, '多出来的'), 'x');
   r = run(src, stage, '--final'); eq = same(src, copy);
   ok('改过的重拷、少了的补上、多出来的删掉', r.code === 0 && eq.ok && r.out.copied_files === 3 && r.out.removed === 1, { out: r.out, diff: eq.diff });
+
+  console.log('七、大文件只改了几处');
+  const MB = 1 << 20, poke = (f, pos, text2) => { const fd = openSync(f, 'r+'); writeSync(fd, text2, pos); closeSync(fd); };
+  const big = join(DIR, 'big'), bigStage = join(DIR, 'big-stage'); mkdirSync(big);
+  for (const n of ['poked', 'shorter', 'longer', 'locked']) writeFileSync(join(big, n), Buffer.alloc(24 * MB, n));
+  chmodSync(join(big, 'locked'), 0o400); await sleep(2300); run(big, bigStage);
+  poke(join(big, 'poked'), 5 * MB + 7, '改'); poke(join(big, 'poked'), 24 * MB - 3, '尾'); // 两处，一处在中间，一处是最后三个字节
+  truncateSync(join(big, 'shorter'), 3 * MB + 11); appendFileSync(join(big, 'longer'), '多出来的一截');
+  chmodSync(join(big, 'locked'), 0o600); poke(join(big, 'locked'), 0, '头'); chmodSync(join(big, 'locked'), 0o400);
+  r = run(big, bigStage, '--final'); eq = same(big, join(bigStage, 'data'));
+  const wrote2 = Object.fromEntries((r.out?.largest ?? []).map(([rel, , n]) => [rel, n]));
+  ok('改几个字节、变短、变长、只读的文件改了内容：副本和源逐字节一样', r.code === 0 && eq.ok, { r, diff: eq.diff });
+  ok('只写不一样的块：改两处写 2 块，变短的只写截断处那块，变长的只写尾巴，加起来不到 5 MB', wrote2.poked === 2 * MB && wrote2.shorter <= MB && wrote2.longer < 100 && wrote2.locked === MB && r.out.written_bytes < 5 * MB && r.out.copied_bytes > 70 * MB, [wrote2, r.out]);
+
+  console.log('八、清单什么时候写得出来');
+  const lst = join(bigStage, 'manifest.sha256');
+  appendFileSync(join(bigStage, 'data/longer'), '!'); r = list(bigStage);
+  ok('停机补差之后副本又被动过：拒，点出是哪个，不留清单', r.code === 1 && /又被动过：longer/.test(r.out.error) && !existsSync(lst), r.out);
+  run(big, bigStage, '--final'); writeFileSync(join(bigStage, 'data/多的'), 'x'); const extra2 = list(bigStage); rmSync(join(bigStage, 'data/多的'));
+  rmSync(join(bigStage, 'data/poked')); const lost = list(bigStage);
+  ok('多了一个、少了一个：一样拒', extra2.code === 1 && /多的/.test(extra2.out.error) && lost.code === 1 && /poked/.test(lost.out.error) && !existsSync(lst), [extra2.out, lost.out]);
+  run(big, bigStage, '--final'); const twice = [list(bigStage), list(bigStage)];
+  ok('重跑停机那趟补齐之后写得出来，再写一次一样', twice.every((x) => x.code === 0) && twice[0].out.manifest_sha256 === twice[1].out.manifest_sha256 && existsSync(lst), twice.map((x) => x.out));
+  await sleep(2300); run(big, bigStage, '--final'); list(bigStage); r = run(big, bigStage);
+  ok('写清单时算出来的摘要接着用：下一批的热拷贝不用再拷', r.code === 0 && r.out.copied_files === 0, r.out);
+  r = list(bigStage); ok('最近一趟是热拷贝：拒，不拿它当停机那趟的', r.code === 1 && /不是成了的停机补差/.test(r.out.error) && !existsSync(lst), r.out);
+  poke(join(big, 'poked'), 0, '又'); await sleep(2300); run(big, bigStage, '--final'); r = run(big, bigStage);
+  ok('停机那趟之后没写清单就开始下一批：缺摘要的那一个再比一遍', r.code === 0 && r.out.copied_files === 1 && r.out.written_bytes === 0, r.out);
+  poke(join(big, 'poked'), 0, '再'); await sleep(2300); run(big, bigStage, '--final'); r = list(bigStage);
+  ok('停机那趟一个摘要都不算，都留到写清单时算', r.code === 0 && r.out.hashed_files === 1 && r.out.files === 4 && !/null/.test(readFileSync(lst, 'utf8')), r.out);
 } finally { rmSync(DIR, { recursive: true, force: true }); }
 console.log(`volume-copy-test: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
