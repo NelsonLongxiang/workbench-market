@@ -72,10 +72,6 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/login-gate-browser.mjs
-      - name: UI 外壳浏览器回归（#316 菜单分组；#317 页面骨架；#319 列表规则；#320 看板 12 列栅格·四类卡片·数据截至·驾驶舱旧布局吸附不丢卡不回写）
-        env:
-          PYTHON: python
-        run: node scripts/sider-menu-browser.mjs
       - name: OA 共享切换器在浏览器里（侧栏品牌行挂载点·挂载点出现后才插公共端脚本·换布局回来重挂·1093×614 不溢出·没接 OA 时空着不报错）
         env:
           PYTHON: python
@@ -209,18 +205,6 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/identity-down-browser.mjs
-      - name: 外壳监听卸载（#1108 U2 生命周期行：带侧栏页恰一份角标监听·与 /use 来回切后不叠·卸掉 Shell 后不留孤儿）
-        env:
-          PYTHON: python
-        run: node scripts/shell-lifecycle-browser.mjs
-      - name: "外壳启动自检（#1108 U3b：真实构建下通过、Cordis 根接手首屏宿主且页面不动·没有 crypto.subtle 也通过·清单不符或资产被换过时留在原外壳、设置页记次数）"
-        env:
-          PYTHON: python
-        run: node scripts/shell-selfcheck-browser.mjs
-      - name: "构建期扩展进外壳宿主（#1108 E3 第 11 组：合成夹具另打一份生产构建·自检通过·扩展页深链·和内置页同名时的先后规则·全景页特例·内置页照常）"
-        env:
-          PYTHON: python
-        run: node scripts/shell-extensions-browser.mjs
       - name: SOP 交付空间浏览器回归（#318：执行记录元数据·单次记录读授权由服务端判·定义不带正文·刷新不丢·附件带口令下载·「等你拍板」到记录页作废一条，原因必填、没成功不丢字、作废后只读）
         env:
           PYTHON: python
@@ -249,6 +233,58 @@ jobs:
         run: node scripts/sop-run-file-refs-smoke.mjs && node scripts/sop-file-list-smoke.mjs
       - name: 完整 E2E 跑器收尾回归（自起 server 未确认退出不删 TMP）
         run: node scripts/e2e-full-run-cleanup-test.mjs
+      - name: 失败归因
+        if: failure()
+        run: |
+          if [ "${{ steps.browser-env.outcome }}" = "success" ]; then
+            echo "::error title=测试失败::浏览器环境装好了（装环境一步成功），失败在后面的测试步骤里，看标红的那一步"
+          else
+            echo "::error title=装环境失败（不是测试失败）::浏览器环境没装好（装环境一步：${{ steps.browser-env.outcome }}），后面的测试没跑；多半是外网原因，隔一会儿重跑"
+          fi
+  # 外壳那几步单独一项：「UI 外壳」一步就占 browser-security 的三成，拆出来并行，两项各约 7 分钟。加新的浏览器测试：讲外壳、菜单、页面骨架的放这里，别的放上面。
+  browser-shell:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
+    env:
+      PLAYWRIGHT_VERSION: '1.57.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pnpm install --frozen-lockfile
+      - name: 装环境：Playwright（Python）+ Chromium 与系统依赖
+        id: browser-env
+        timeout-minutes: 12
+        uses: ./.github/actions/browser-env
+        with:
+          playwright-version: ${{ env.PLAYWRIGHT_VERSION }}
+      - run: pnpm --filter web build
+      - name: UI 外壳浏览器回归（#316 菜单分组；#317 页面骨架；#319 列表规则；#320 看板 12 列栅格·四类卡片·数据截至·驾驶舱旧布局吸附不丢卡不回写）
+        env:
+          PYTHON: python
+        run: node scripts/sider-menu-browser.mjs
+      - name: 外壳监听卸载（#1108 U2 生命周期行：带侧栏页恰一份角标监听·与 /use 来回切后不叠·卸掉 Shell 后不留孤儿）
+        env:
+          PYTHON: python
+        run: node scripts/shell-lifecycle-browser.mjs
+      - name: "外壳启动自检（#1108 U3b：真实构建下通过、Cordis 根接手首屏宿主且页面不动·没有 crypto.subtle 也通过·清单不符或资产被换过时留在原外壳、设置页记次数）"
+        env:
+          PYTHON: python
+        run: node scripts/shell-selfcheck-browser.mjs
+      - name: "构建期扩展进外壳宿主（#1108 E3 第 11 组：合成夹具另打一份生产构建·自检通过·扩展页深链·和内置页同名时的先后规则·全景页特例·内置页照常）"
+        env:
+          PYTHON: python
+        run: node scripts/shell-extensions-browser.mjs
       - name: 失败归因
         if: failure()
         run: |
