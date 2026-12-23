@@ -1,11 +1,11 @@
-/** 数据集退役与恢复页（/bench-datasets/<台标识>，#1015 首版）：在用的数据集可以退役，已退役的可以恢复。
+/** 数据集管理页（/bench-datasets/<台标识>，#1015 首版）：占了几个位置、每张表谁在用；在用的可以退役或删除，已退役的可以恢复。
  *  每次都先预检：有阻断就列出在哪、怎么解，不给确认；没有阻断时服务端发 5 分钟、只能用一次的确认凭据，
  *  确认时要一字不差复述数据集名、写理由。谁能做由服务端判（GET retired-datasets 的门；预检、退役、恢复各自再判），页面只照应答显示。
  *  确认没收到应答时不自动重发（凭据可能已用掉），先刷新清单让人核对。
  *  「编辑说明」（#1287）只改说明、带上看到的定义版本；版本变了不覆盖，让人刷新后再改。 */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Alert, App, Button, Descriptions, Empty, Input, Modal, Select, Skeleton, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Checkbox, Descriptions, Empty, Input, Modal, Select, Skeleton, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { useDialog } from '../cordis-shell/ShellContext';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
@@ -13,15 +13,21 @@ import { subscribeAdminToken } from '../admin-token';
 import WmPage from '../components/WmPage';
 import { datasetDrop, datasetDropPrecheck, datasetLifecyclePost, datasetRestoreSnapshot, getBenchDatasets, getDatasetOperationReceipt, getDatasetSnapshots, getDatasetWrites, getRetiredDatasets, putDatasetDescription, undoDatasetWrite } from '../api';
 import {
-  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asPrecheck, asRetired, asSnapshots, asWrites, restoreSnapshotError, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, dropError, insertHint, lifecycleError, mayDescribe, mayDrop, mayRestoreSnapshot, opText, restoreSuccess, undoBlockedText, undoError, undoLine, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
-  type ActiveDataset, type DatasetWrite, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset, type SubmittedOperation,
+  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asUsage, slotsText, usersText, asPrecheck, asRetired, asSnapshots, asWrites, restoreSnapshotError, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, dropError, insertHint, lifecycleError, mayDescribe, mayDrop, mayRestoreSnapshot, opText, restoreSuccess, undoBlockedText, undoError, undoLine, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
+  type ActiveDataset, type DatasetUsage, type DatasetWrite, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset, type SubmittedOperation,
 } from '../dataset-lifecycle-view';
 
-type RetiredLists = { retired: RetiredDataset[]; canDescribe: boolean; canDrop: boolean; canRestoreSnapshot: boolean };
+type RetiredLists = { retired: RetiredDataset[]; usage: DatasetUsage | null; canDescribe: boolean; canDrop: boolean; canRestoreSnapshot: boolean };
 type Load<T> = { phase: 'loading' } | { phase: 'ok'; data: T } | { phase: 'error'; text: string };
 type Target = { action: LifecycleAction; name: string; title: string };
 type ReceiptLoad = { phase: 'idle' } | { phase: 'loading' } | { phase: 'ok'; receipt: OperationReceipt } | { phase: 'error'; text: string };
-const TITLE = '数据集退役与恢复';
+const TITLE = '数据集管理';
+
+function UsedBy({ users, views, name }: { users: string[]; views: number; name: string }) {
+  if (!users.length) return <Typography.Text type="secondary" data-testid="dataset-users" data-name={name}>没有视图在用</Typography.Text>;
+  const others = users.length - views;
+  return <Tooltip title={<span className="wm-ds-desc-full">{users.join('\n')}</span>}><span tabIndex={0} data-testid="dataset-users" data-name={name}>{[views ? `${views} 个视图` : '', others ? `${others} 张表指着它` : ''].filter(Boolean).join('、')}</span></Tooltip>;
+}
 
 type LifecycleParams = { readonly bench: string; readonly target: Target; readonly onChanged: () => Promise<void>; readonly onSubmitted: (op: SubmittedOperation) => void };
 
@@ -440,6 +446,7 @@ export default function BenchDatasets() {
   useEffect(() => () => closeUndo(), [bench, closeUndo]);
   // #1456 第三片：最近写入。选中的数据集变了就读它的写入清单；读不到显示一句说法，不显示成「没有写入」
   const [picked, setPicked] = useState('');
+  const [idleOnly, setIdleOnly] = useState(false);
   const [writes, setWrites] = useState<{ phase: 'loading' } | { phase: 'ok'; list: DatasetWrite[] } | { phase: 'error'; text: string }>({ phase: 'loading' });
   const [writesTick, setWritesTick] = useState(0);
   const pickedDataset = s.phase === 'ok' ? s.data.find((d) => d.name === picked) ?? null : null;
@@ -477,7 +484,7 @@ export default function BenchDatasets() {
       getRetiredDatasets(bench).then((response) => {
         if (version !== loadVersion.current) return;
         const retired = response.status === 200 ? asRetired(response.body) : null;
-        if (retired) setRetirement({ phase: 'ok', data: { retired, canDescribe: mayDescribe(response.body), canDrop: mayDrop(response.body), canRestoreSnapshot: mayRestoreSnapshot(response.body) } });
+        if (retired) setRetirement({ phase: 'ok', data: { retired, usage: asUsage(response.body), canDescribe: mayDescribe(response.body), canDrop: mayDrop(response.body), canRestoreSnapshot: mayRestoreSnapshot(response.body) } });
         else setRetirement({ phase: 'error', text: response.status === 200 ? '读到的内容不完整，稍后再试' : lifecycleError(response.status, response.body) });
       }),
     ]);
@@ -530,13 +537,16 @@ export default function BenchDatasets() {
   if (s.phase === 'loading') return <WmPage {...header}><Skeleton active /></WmPage>;
   if (s.phase === 'error') return <WmPage {...header}><Alert type="error" showIcon message={s.text} data-testid="datasets-error" /></WmPage>;
   const active = s.data;
-  const { retired, canDescribe, canDrop, canRestoreSnapshot } = retirement.phase === 'ok'
-    ? retirement.data : { retired: [], canDescribe: false, canDrop: false, canRestoreSnapshot: false };
+  const { retired, usage, canDescribe, canDrop, canRestoreSnapshot } = retirement.phase === 'ok'
+    ? retirement.data : { retired: [], usage: null, canDescribe: false, canDrop: false, canRestoreSnapshot: false };
   const open = (action: LifecycleAction, d: { name: string; title: string }) => showLifecycle({ bench, target: { action, name: d.name, title: d.title }, onChanged: load, onSubmitted });
+  const slots = usage ? slotsText(usage, canDrop) : null;
+  const idle = usage ? active.filter((d) => !usersText(usage, d.name).length) : [];
+  const shown = usage && idleOnly ? idle : active;
   const opProblem = operationIdProblem(opInput);
   const receiptLoading = receiptState.phase === 'loading';
   return (
-    <WmPage {...header} content={<Typography.Paragraph type="secondary" className="wm-ds-intro">每次退役或恢复都先预检：被现行视图、报告绑定用着的不能退役，先在原处改掉。确认要复述数据集名并写理由。</Typography.Paragraph>}
+    <WmPage {...header} content={<Typography.Paragraph type="secondary" className="wm-ds-intro">视图、报告还用着的，退役不了也删不掉；别的数据集指着它的，删不掉。先改掉用它的地方。</Typography.Paragraph>}
       extra={<Button onClick={() => { setS({ phase: 'loading' }); void load(); }} data-testid="datasets-refresh">刷新</Button>}>
       {lastOp ? (
         <Alert
@@ -552,14 +562,20 @@ export default function BenchDatasets() {
       ) : null}
       <section className="wm-ds-section" data-testid="datasets-active">
         <Typography.Title level={5}>在用的数据集 <span className="wm-ds-n">{active.length}</span></Typography.Title>
-        <Table rowKey="name" size="middle" pagination={false} dataSource={active} scroll={{ x: canDescribe ? DATASET_TABLE_MIN_WIDTH.activeDescribe : DATASET_TABLE_MIN_WIDTH.active }} locale={{ emptyText: <Empty description="这个台没有在用的数据集" /> }} columns={[
-          { title: '数据集', dataIndex: 'name', width: 260, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
-          { title: '名称', dataIndex: 'title', render: (v: string) => v || '—' },
-          { title: '说明', dataIndex: 'description', width: 320, ellipsis: { showTitle: false }, render: (v: string, d: ActiveDataset) => v
+        {slots?.full ? <Alert type="warning" showIcon className="wm-ds-slots" message={slots.text} data-testid="datasets-slots" />
+          : slots ? <Typography.Paragraph type="secondary" className="wm-ds-slots" data-testid="datasets-slots">{slots.text}</Typography.Paragraph> : null}
+        {usage && idle.length ? <Checkbox className="wm-ds-idle" checked={idleOnly} onChange={(e) => setIdleOnly(e.target.checked)} data-testid="datasets-idle-only">只看没有视图在用的（{idle.length}）</Checkbox> : null}
+        {usage && idleOnly ? <Typography.Paragraph type="secondary" className="wm-ds-note" data-testid="datasets-idle-note">没有视图在用，不等于没人用：别的会话可能直接读它。删之前先问一声最近改它的人。</Typography.Paragraph> : null}
+        <Table rowKey="name" size="middle" pagination={false} dataSource={shown} scroll={{ x: canDescribe ? DATASET_TABLE_MIN_WIDTH.activeDescribe : DATASET_TABLE_MIN_WIDTH.active }} locale={{ emptyText: <Empty description="这个台没有在用的数据集" /> }} columns={[
+          { title: '数据集', dataIndex: 'name', width: 230, render: (v: string, d: ActiveDataset) => <div className="wm-ds-name">{d.title ? <span>{d.title}</span> : null}<Typography.Text code>{v}</Typography.Text></div> },
+          { title: '说明', dataIndex: 'description', ellipsis: { showTitle: false }, render: (v: string, d: ActiveDataset) => v
             ? <Tooltip title={<span className="wm-ds-desc-full">{v}</span>}><span tabIndex={0} data-testid="dataset-desc" data-name={d.name}>{descriptionFirstLine(v)}</span></Tooltip>
             : <Tag color="warning" data-testid="dataset-desc-missing" data-name={d.name}>待补说明</Tag> },
-          { title: '列数', dataIndex: 'columns', width: 100, align: 'right' as const },
-          { title: '', key: 'op', width: canDescribe ? 300 : 240, align: 'right' as const, render: (_: unknown, d: ActiveDataset) => <Space>
+          { title: '行数', dataIndex: 'rows', width: 80, align: 'right' as const, sorter: (a: ActiveDataset, b: ActiveDataset) => (a.rows ?? 0) - (b.rows ?? 0), render: (v: number | null) => (v === null ? '—' : v.toLocaleString()) },
+          { title: '最近改动', dataIndex: 'updatedAt', width: 130, sorter: (a: ActiveDataset, b: ActiveDataset) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0), render: (v: number | null, d: ActiveDataset) => (v
+            ? <div className="wm-ds-when" data-testid="dataset-when" data-name={d.name}><span>{new Date(v).toLocaleDateString()}</span><Typography.Text type="secondary" ellipsis={{ tooltip: d.updatedBy }}>{d.updatedBy}</Typography.Text></div> : '—') },
+          ...(usage ? [{ title: '谁在用', key: 'users', width: 110, render: (_: unknown, d: ActiveDataset) => <UsedBy users={usersText(usage, d.name)} views={usage.users.get(d.name)?.views.length ?? 0} name={d.name} /> }] : []),
+          { title: '', key: 'op', width: canDescribe ? 310 : 180, align: 'right' as const, render: (_: unknown, d: ActiveDataset) => <Space>
             {canDescribe && d.version >= 1 ? <Button size="small" onClick={() => showDescription({ bench, dataset: d, onChanged: load })} data-testid="dataset-describe" data-name={d.name}>编辑说明</Button> : null}
             {canRestoreSnapshot ? <Button size="small" onClick={() => showRestore({ bench, dataset: d, onChanged: load })} data-testid="dataset-restore-snapshot" data-name={d.name}>退回快照…</Button> : null}
             {canAccessLifecycle ? <Button size="small" danger onClick={() => open('retire', d)} data-testid="dataset-retire" data-name={d.name}>退役…</Button> : null}

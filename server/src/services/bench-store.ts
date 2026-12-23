@@ -309,6 +309,7 @@ export class BenchStore {
   }
   datasets(): ReturnType<Core['datasets']> { return this.rpc('datasets', []); }
   retiredDatasets(): ReturnType<Core['retiredDatasets']> { return this.rpc('retiredDatasets', []); }
+  datasetUsage(): ReturnType<Core['datasetUsage']> { return this.rpc('datasetUsage', []); }
   datasetPrecheck(...a: Parameters<Core['datasetPrecheck']>): ReturnType<Core['datasetPrecheck']> { return this.rpc('datasetPrecheck', a); }
   datasetStorageTotals(): ReturnType<Core['datasetStorageTotals']> { return this.rpc('datasetStorageTotals', []); }
   datasetFence(...a: Parameters<Core['datasetFence']>): ReturnType<Core['datasetFence']> { return this.rpc('datasetFence', a); }

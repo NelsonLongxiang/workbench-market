@@ -479,6 +479,11 @@ body .ant-card:not(.ant-card-hoverable) { box-shadow: var(--wm-shadow-1); }
 .wm-bm-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .wm-ds-intro { margin: 0 0 var(--wm-space-4); }
 .wm-ds-section { margin-bottom: var(--wm-space-6); }
+.wm-ds-slots { margin-bottom: var(--wm-space-3); }
+.wm-ds-idle { margin-bottom: var(--wm-space-3); }
+.wm-ds-name, .wm-ds-when { display: flex; flex-direction: column; align-items: flex-start; }
+.wm-ds-when .ant-typography { max-width: 100%; }
+.wm-ds-name code { margin-inline: 0; }
 .wm-ds-n { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); font-weight: normal; }
 .wm-ds-note { margin: var(--wm-space-3) 0; }
 .wm-ds-blockers { margin: 0; padding-left: var(--wm-space-4); }

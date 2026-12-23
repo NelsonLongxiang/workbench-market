@@ -80,8 +80,23 @@ try {
   const g3 = await call('POST', '/api/grants', { body: { principal: 'user:truthy-flag', role: 'op-no-define', scope: '*', reason: '合成：#1287 页面' } });
   await call('POST', `/api/grants/${g3.json?.grant?.id}/submit`); const g3a = await call('POST', `/api/grants/${g3.json?.grant?.id}/approve`);
   check(role.status === 201 && perms.status === 200 && g3a.status === 200, '（准备）没有定义权的角色', [role.status, perms.status, g3a.status, perms.text.slice(0, 160)]);
+  // 占满的台：t_1 被视图用着、t_2 被 t_3 的引用列指着、t_3 也被视图用着、t_4 是空的；最后一张退役了，仍占位置
+  const card2 = await call('POST', '/api/workbenches', { body: { name: '合成·占满的台', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·数据集占满' } });
+  const reg2 = await call('POST', '/api/bench-views', { ...mgr, body: { slug: 'full', title: '合成·占满的台', workbench_id: card2.json?.id } });
+  const made = [];
+  for (let i = 1; i <= 50; i++) {
+    const columns = i === 3 ? [...def.columns, { name: 'parent', type: 'integer', label: '上级', ref: { dataset: 't_2', column: 'id' } }] : def.columns;
+    made.push((await call('PUT', `/api/bench-views/full/datasets/t_${i}`, { ...mgr, body: { title: '第 ' + i + ' 张', key: ['id'], columns } })).status);
+    if (i !== 4 && i !== 50) made.push((await call('POST', `/api/bench-views/full/datasets/t_${i}/rows?op=append`, { ...mgr, body: [{ id: 1, region: '东' }] })).status);
+  }
+  const view2 = await call('PUT', '/api/bench-views/full/view', { ...mgr, body: { base: 0, note: '合成', doc: { title: '台', views: [{ key: 'v', title: '总览', blocks: [{ type: 'table', query: { dataset: 't_1', sort: [{ col: 'id' }] } }, { type: 'table', query: { dataset: 't_3', sort: [{ col: 'id' }] } }] }] } } });
+  const ticket = (await call('POST', '/api/bench-views/full/datasets/t_50/retire/precheck', mgr)).json?.ticket;
+  const off = await call('POST', '/api/bench-views/full/datasets/t_50/retire', { ...mgr, body: { ticket, confirm_name: 't_50', reason: '合成：不用了', operation_id: 'op-synthetic-full' } });
+  const more = await call('PUT', '/api/bench-views/full/datasets/one_more', { ...mgr, body: def });
+  check(reg2.status === 201 && made.every((x) => x === 200) && view2.status === 200 && off.status === 200 && more.status === 413, '（准备）占满的台：49 张在用、1 张退役，再建一张被拒', [reg2.status, [...new Set(made)], view2.status, off.status, more.status, more.text.slice(0, 200)]);
+  check(/在用 49、已退役 1，退役的也占位置/.test(more.json?.message ?? '') && /空着、也没有视图和别的数据集在用的：t_4$/.test(more.json?.message ?? ''), '占满时的拒绝：说清占了多少、怎么腾，点名现在就能删的空表', more.text);
   const cfg = join(TMP, 'browser.json');
-  writeFileSync(cfg, JSON.stringify({ base, bench: 'demo', card_id: cardId, session_alpha: SESSIONS.alpha, session_beta: SESSIONS.beta, session_no_define: SESSIONS.truthyAdmin, shots: process.env.DATASET_SHOTS ?? '' }));
+  writeFileSync(cfg, JSON.stringify({ base, bench: 'demo', full: 'full', card_id: cardId, session_alpha: SESSIONS.alpha, session_beta: SESSIONS.beta, session_no_define: SESSIONS.truthyAdmin, shots: process.env.DATASET_SHOTS ?? '' }));
   const py = spawn(pythonBin(), ['scripts/dataset-lifecycle-browser.py', cfg], { stdio: 'inherit' });
   const pyCode = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
 
@@ -92,6 +107,8 @@ try {
   check(list.json?.datasets?.some((x) => x.name === 'old_orders') && Array.isArray(retired.json?.datasets) && retired.json.datasets.length === 0,
     'old_orders 经页面退役又恢复：回到在用清单，已退役清单为空', { list: list.text.slice(0, 160), retired: retired.text.slice(0, 160) });
   check(q.status === 200 && q.text.includes('东') && q.text.includes('西'), '恢复后数据一行不少', q.text.slice(0, 200));
+  const room = await call('PUT', '/api/bench-views/full/datasets/one_more', { ...mgr, body: def });
+  check(room.status === 200, '占满的台删掉一张后，建得了新的', room.text.slice(0, 200));
   const again = await call('POST', '/api/bench-views/demo/datasets/used_orders/retire/precheck', mgr);
   check(again.json?.blockers?.some((b) => b.kind === 'view') && list.json?.datasets?.some((x) => x.name === 'used_orders'), 'used_orders 被阻断后没有动', again.text.slice(0, 160));
   code = pyCode || fail ? 1 : 0;

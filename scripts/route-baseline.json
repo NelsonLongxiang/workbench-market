@@ -572,8 +572,8 @@
       "route": "/bench-datasets/:bench",
       "url": "/bench-datasets/synthetic-missing",
       "path": "/bench-datasets/synthetic-missing",
-      "title": "数据集退役与恢复 · synthetic-missing",
-      "heading": "数据集退役与恢复/synthetic-missing",
+      "title": "数据集管理 · synthetic-missing",
+      "heading": "数据集管理/synthetic-missing",
       "testids": [
         "datasets-error",
         "nav-/",

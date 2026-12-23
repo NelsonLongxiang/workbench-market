@@ -3,9 +3,11 @@
 import { crossOriginError } from './admin-token.ts';
 
 export type LifecycleAction = 'retire' | 'restore';
-export type ActiveDataset = { name: string; title: string; columns: number; description: string; version: number };
+export type ActiveDataset = { name: string; title: string; description: string; version: number; rows: number | null; updatedAt: number | null; updatedBy: string };
+/** 占了几个位置、谁在用。users 里没有的数据集就是没有视图、也没有别的表在用 */
+export type DatasetUsage = { limit: number; used: number; retired: number; users: Map<string, { views: string[]; datasets: string[] }> };
 export type RetiredDataset = { name: string; title: string; row_count: number; data_bytes: number; revision: number };
-export type Blocker = { kind: string; reason?: string; view?: string; block?: number; dimension?: string };
+export type Blocker = { kind: string; reason?: string; view?: string; block?: number; dimension?: string; dataset?: string };
 export type Precheck = { dataset: string; title: string; rows: number; bytes: number; state: string; blockers: Blocker[]; ticket: string | null; ticket_ref: string | null; expires_at: number | null };
 export type OperationReceipt = {
   bench: string;
@@ -35,19 +37,46 @@ export function asActive(body: unknown): ActiveDataset[] | null {
   for (const d of list) {
     const o = obj(d);
     if (!o || !str(o.name)) return null;
-    out.push({ name: str(o.name), title: str(o.title), columns: Array.isArray(o.columns) ? o.columns.length : 0, description: str(o.description).trim(), version: num(o.version) ?? 0 });
+    out.push({ name: str(o.name), title: str(o.title), description: str(o.description).trim(), version: num(o.version) ?? 0, rows: num(o.row_count), updatedAt: num(o.updated_at), updatedBy: str(o.updated_by) });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** 两张表的最小宽度：定宽列之和再给「名称」留 180。窄屏下表格横向滚动，不把没定宽的「名称」挤成 0 宽、逐字竖排压到说明上（#1287 走查） */
-export const DATASET_NAME_MIN_WIDTH = 180;
+/** GET /retired-datasets 的 usage。老版本服务端没有这一段，或读不全，都回 null：页面不出位置和「谁在用」，不瞎猜成「没人用」 */
+export function asUsage(body: unknown): DatasetUsage | null {
+  const o = obj(obj(body)?.usage), by = obj(o?.by);
+  const limit = num(o?.limit), used = num(o?.used), retired = num(o?.retired);
+  if (!by || limit === null || used === null || retired === null) return null;
+  const list = (v: unknown) => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? v as string[] : null);
+  const users: DatasetUsage['users'] = new Map();
+  for (const [name, u] of Object.entries(by)) {
+    const views = list(obj(u)?.views), datasets = list(obj(u)?.datasets);
+    if (!views || !datasets) return null;
+    users.set(name, { views, datasets });
+  }
+  return { limit, used, retired, users };
+}
+/** 占位怎么说：满了说清建不了新的、怎么腾；没满只报数 */
+export function slotsText(u: DatasetUsage, canDrop: boolean): { full: boolean; text: string } {
+  const split = u.retired ? `（在用 ${u.used - u.retired}、已退役 ${u.retired}）` : '';
+  if (u.used < u.limit) return { full: false, text: `占了 ${u.used} 个位置${split}，最多 ${u.limit} 个` };
+  return { full: true, text: `${u.limit} 个位置占满了${split}，建不了新的数据集。${canDrop ? '删掉不用的' : '请有删除权限的人删掉不用的'}才腾得出来${u.retired ? '；已退役的也占位置，要先恢复再删' : ''}。` };
+}
+/** 谁在用：没有就是空数组 */
+export function usersText(u: DatasetUsage, name: string): string[] {
+  const at = u.users.get(name);
+  return at ? [...at.views.map((v) => `视图「${v}」`), ...at.datasets.map((d) => `数据集 ${d}`)] : [];
+}
+
+/** 两张表的最小宽度：定宽列之和，再给没定宽的那一列（在用的是「说明」，已退役的是「名称」）留 180。
+ *  窄屏下表格横向滚动，不把没定宽的那一列挤成 0 宽、逐字竖排（#1287 走查）。在用的表 1366 宽时放得下，操作按钮不用横着找 */
+export const DATASET_FLEX_MIN_WIDTH = 180;
 export const DATASET_TABLE_MIN_WIDTH = {
-  /** #1456 B：操作列加「退回快照…」按钮，两档各从 140/200 加宽到 240/300 */
-  active: 260 + 320 + 100 + 240 + DATASET_NAME_MIN_WIDTH,
-  /** 能编辑说明时操作列多一个按钮，从 240 加宽到 300 */
-  activeDescribe: 260 + 320 + 100 + 300 + DATASET_NAME_MIN_WIDTH,
-  retired: 260 + 100 + 100 + 120 + 140 + DATASET_NAME_MIN_WIDTH,
+  /** 数据集（名称和标识叠在一列）、行数、最近改动、谁在用、操作（退回快照、退役） */
+  active: 230 + 80 + 130 + 110 + 180 + DATASET_FLEX_MIN_WIDTH,
+  /** 能编辑说明时操作列多「编辑说明」「删除」两个按钮 */
+  activeDescribe: 230 + 80 + 130 + 110 + 310 + DATASET_FLEX_MIN_WIDTH,
+  retired: 260 + 100 + 100 + 120 + 140 + DATASET_FLEX_MIN_WIDTH,
 } as const;
 
 /** 说明列只显示第一行；还有没显示出来的行时末尾加省略号（全文在悬停里）。没写说明回空串 */
@@ -99,7 +128,7 @@ export function asPrecheck(body: unknown): Precheck | null {
   if (ticket && expires === null) return null;
   const blockers = o.blockers.map(obj).filter((b): b is Record<string, unknown> => !!b && !!str(b.kind)).map((b) => ({
     kind: str(b.kind), ...(str(b.reason) ? { reason: str(b.reason) } : {}), ...(str(b.view) ? { view: str(b.view) } : {}),
-    ...(num(b.block) !== null ? { block: num(b.block)! } : {}), ...(str(b.dimension) ? { dimension: str(b.dimension) } : {}),
+    ...(num(b.block) !== null ? { block: num(b.block)! } : {}), ...(str(b.dimension) ? { dimension: str(b.dimension) } : {}), ...(str(b.dataset) ? { dataset: str(b.dataset) } : {}),
   }));
   if (blockers.length !== o.blockers.length) return null;
   if (ticket && blockers.length) return null;
@@ -111,6 +140,7 @@ export function blockerText(b: Blocker): string {
   if (b.kind === 'view') return `视图「${b.view ?? '？'}」第 ${(b.block ?? 0) + 1} 个块在用它：先在视图里改指别的数据集或删掉这个块，再预检`;
   if (b.kind === 'report' && b.reason === 'unresolvable') return `报告维度「${b.dimension ?? '？'}」的现行绑定解析不了：先改绑或停用生成，再预检`;
   if (b.kind === 'report') return `报告维度「${b.dimension ?? '？'}」的现行绑定用到它：先改绑到别的取数块或停用生成，再预检`;
+  if (b.kind === 'dataset') return `数据集 ${b.dataset ?? '？'} 有一列指着它：先改掉那一列，再预检`;
   if (b.kind === 'state' && b.reason === 'already_retired') return '它已经退役了，不用再退役';
   if (b.kind === 'state' && b.reason === 'not_retired') return '它没有退役，不用恢复';
   if (b.kind === 'public_area') return '公共区的数据集首版不能退役';
