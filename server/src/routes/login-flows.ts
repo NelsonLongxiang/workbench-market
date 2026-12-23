@@ -27,6 +27,7 @@ import { svc } from '../context.ts';
 import { identity } from '../identity.ts';
 import { setSessionCookie, type SessionLife } from '../session-policy.ts';
 import { safeNext, clientIp, holdPage } from '../login-gate.ts';
+import { NOTE_HEADERS, note } from '../login-page-shell.ts';
 import type { LoginSessionService } from '../services/login-session.ts';
 import type { PrincipalService } from '../services/principal.ts';
 
@@ -47,9 +48,7 @@ const sessions = () => svc<LoginSessionService>('loginSessions');
 const principals = () => svc<PrincipalService>('principals');
 
 function page(res: express.Response, status: number, title: string, text: string): void {
-  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  res.status(status).set({ 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'" })
-    .type('html').send(`<!doctype html><meta charset="utf-8"><title>${esc(title)}</title><h1>${esc(title)}</h1><p>${esc(text)}</p><p><a href="/login">回到登录页</a></p>`);
+  res.status(status).set(NOTE_HEADERS).type('html').send(note(title, [text]));
 }
 
 const secure = (req: express.Request): boolean => req.secure || String(req.headers['x-forwarded-proto'] ?? '').split(',')[0].trim() === 'https';
@@ -151,11 +150,13 @@ export function registerLoginFlowRoutes(app: HttpService, deps: LoginFlowRouteDe
     const done = await identity().completeFlow(flow, query, { callbackUrl: callbackUrl(site.origin, flow), state: String(req.query.state ?? '') });
     if (!done.ok) return page(res, done.http >= 500 ? 502 : done.http, '登录没有完成', done.http === 401 ? '没有同意授权。' : done.http === 403 ? '这个账号不能登录本站。' : '没能从登录方式那边确认你是谁，请稍后再试。');
     const who = done.identity;
+    // 站上别的登录方式（按钮上的字）：卡住的人可以退回他平常用的那一种
+    const others = () => identity().flows().filter((f) => f.name !== flow).map((f) => f.label);
     if (who.outsider) {
       // 不是本组织的人（插件说的，比如飞书租户不符）：只进待对接清单并留痕，不对主体、不自动绑定、不发会话——哪怕他的身份被绑过
       principals().notePending({ provider: flow, externalId: who.externalId, displayName: who.displayName, email: who.email });
       console.log(JSON.stringify({ source: 'login', event: 'outsider', flow, external_id: who.externalId, at: new Date().toISOString() }));
-      return holdPage(res);
+      return holdPage(res, others());
     }
     let admitted = principals().admitBound({ provider: flow, externalId: who.externalId });
     // 自动对上只用插件确认过来自本组织的邮箱（emailTrusted），别的组织的人哪怕邮箱相同也不绑
@@ -166,7 +167,7 @@ export function registerLoginFlowRoutes(app: HttpService, deps: LoginFlowRouteDe
     if (!admitted.ok) {
       // 停用的和还没对到主体的，给同一页、同一个状态码：等待页不透露系统里有没有这个人、是不是被停用了
       if (admitted.reason !== 'disabled') principals().notePending({ provider: flow, externalId: who.externalId, displayName: who.displayName, email: who.email });
-      return holdPage(res);
+      return holdPage(res, others());
     }
     const session = sessions().createSession(admitted.principal, flow, who.externalId, deps.sessionLife);
     setSessionCookie(req, res, session.token, session.expiresAt);
