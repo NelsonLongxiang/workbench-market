@@ -73,7 +73,7 @@ try {
     const kept = db2.prepare("SELECT count(*) AS n FROM mcp_calls WHERE session_name = 'legacy-session'").get().n;
     const sound = db2.prepare('PRAGMA integrity_check').get().integrity_check;
     db2.close();
-    ok(`旧索引撤掉了，${OLD_ROWS} 行历史调用一条不少，库是好的`, idx.length === 0 && kept === OLD_ROWS && sound === 'ok', J({ idx, kept, sound }));
+    ok(`旧索引撤掉了，只剩「没办成的」那一个，${OLD_ROWS} 行历史调用一条不少，库是好的`, idx.join() === 'idx_mcp_calls_failed' && kept === OLD_ROWS && sound === 'ok', J({ idx, kept, sound }));
     ok('三列都在表里', ['client_addr', 'client_info', 'transport_id'].every((c) => cols.includes(c)), J(cols));
   }
 } catch (e) { console.error(String(e?.stack ?? e)); fail += 1; }

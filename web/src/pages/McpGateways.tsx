@@ -5,6 +5,7 @@ import type { McpSessionRevokeParams } from '../components/McpSessionRevokeDialo
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan.ts';
 import BenchMcpRequests from './BenchMcpRequests';
 import type { ResponsibilityConfirmParams } from './mcp/McpResponsibilityConfirmDialog';
+import McpCallFailures, { spanText, useCallFailures } from './mcp/McpCallFailures';
 import { Link } from 'react-router-dom';
 import { Alert, App, Button, Collapse, Empty, Input, Modal, Popconfirm, Popover, Select, Space, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { KeyOutlined, PlusOutlined } from '@ant-design/icons';
@@ -17,6 +18,7 @@ import { adminActive, adminLogin, apiFetch, checkAdminToken, setAdminToken, subs
 import { api, getMarketSkillFile } from '../api';
 import { skillHref } from '../market-view';
 import {
+  callErrorText,
   formatGrantViewLabel,
   formatGrantViewTooltip,
   formatUnavailableGrantLabel,
@@ -140,6 +142,7 @@ export default function McpGateways() {
   };
   const [sessions, setSessions] = useState<McpSession[]>([]);
   const [calls, setCalls] = useState<McpCall[]>([]);
+  const failures = useCallFailures(active);
   const [loading, setLoading] = useState(false);
   const [callsLoading, setCallsLoading] = useState(false);
   const [newName, setNewName] = useState('');
@@ -498,7 +501,7 @@ export default function McpGateways() {
     { title: '渠道', dataIndex: 'channel', width: 70, render: (_, c) => <Tag>{c.channel === 'rest' ? 'REST' : c.channel === 'mcp-invoke' ? 'MCP 调用' : 'MCP'}</Tag> },
     { title: '方法', dataIndex: 'method', width: 100, render: (_, c) => <Typography.Text className="wm-mono wm-caption">{c.method}</Typography.Text> },
     { title: '耗时', dataIndex: 'duration_ms', width: 80, align: 'right', render: (_, c) => <Typography.Text className="wm-num">{c.duration_ms}ms</Typography.Text> },
-    { title: '错误', dataIndex: 'error', ellipsis: true, render: (_, c) => <Typography.Text type="secondary" className="wm-caption">{c.error || '—'}</Typography.Text> },
+    { title: '错误', dataIndex: 'error', ellipsis: true, render: (_, c) => <Typography.Text type="secondary" className="wm-caption">{callErrorText(c.error) || '—'}</Typography.Text> },
     { title: '时间', dataIndex: 'at', width: 120, render: (_, c) => <RelTime value={c.at} /> },
   ];
 
@@ -557,7 +560,7 @@ export default function McpGateways() {
           <Typography.Text type="secondary" className="wm-caption">
             {adminLogin() ? `已按站内管理员（${(adminLogin() ?? '').replace(/^user:/, '')}）载入` : '已按管理员口令载入'}
           </Typography.Text>
-          <Button onClick={reload} loading={loading}>刷新</Button>
+          <Button onClick={() => { reload(); failures.again(); }} loading={loading} data-testid="mcp-reload">刷新</Button>
         </Space>
       ) : (
         <Space.Compact className="wm-w-full wm-mb-3 wm-max-w-640">
@@ -588,14 +591,22 @@ export default function McpGateways() {
       <Tabs
         items={[
           {
-            key: 'sessions', label: '会话与审计',
+            key: 'sessions', label: '会话',
             children: (
               <>
                 <ProTable<McpSession> rowKey="id" size="middle" columns={sessCols} dataSource={sessions} loading={loading} search={false} options={false} toolBarRender={false} scroll={{ x: 'max-content' }}
                   rowClassName={(s) => (sessionNeedsAttention(s) ? 'wm-row-attention' : '')}
                   pagination={{ pageSize: 20, hideOnSinglePage: true }}
                   locale={{ emptyText: <Empty description={active ? "无会话——创建首个会话" : "需要管理员：输入口令，或用有管理员授予的站内账号登录"} /> }} />
-                <Typography.Title level={5} className="wm-mt-6">审计（最近 100 条）</Typography.Title>
+              </>
+            ),
+          },
+          {
+            key: 'calls', label: failures.data?.total ? `调用记录（${spanText(failures.data.hours)} ${failures.data.total.toLocaleString()} 次没办成）` : '调用记录',
+            children: (
+              <>
+                <McpCallFailures failures={failures} />
+                <Typography.Title level={5} className="wm-mt-6">最近 100 条</Typography.Title>
                 <ProTable<McpCall> rowKey="id" size="middle" columns={callCols} dataSource={calls} loading={callsLoading} search={false} options={false} toolBarRender={false} scroll={{ x: 'max-content' }} pagination={{ pageSize: 20, hideOnSinglePage: true }} />
               </>
             ),

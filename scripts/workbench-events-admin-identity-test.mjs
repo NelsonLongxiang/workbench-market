@@ -11,6 +11,7 @@
  *       · 会话登录的非管理员、远程匿名、提供方不认的会话：照旧 403，应答和管理门原来的一样
  *       · 停用的主体：和一个早就在名单里的管理读面（/api/change-requests）同一个结果
  *       · 决定端点凭回复令牌，不看管理员：会话登录的管理员不带令牌照旧被拒
+ *       · 没办成的调用（/api/mcp/failures）和逐条记录（/api/mcp/calls）对每种人都是同一个结果
  *
  *   node scripts/workbench-events-admin-identity-test.mjs              测本仓库
  *   node scripts/workbench-events-admin-identity-test.mjs --root DIR   测另一棵目录树（变异测试用）
@@ -57,6 +58,8 @@ const EXPECTED = [
   "GET /api/change-requests",
   "GET /api/mcp/access-requests",
   "GET /api/mcp/calls",
+  // 没办成的调用归堆（#1691）：和 calls 是同一份记录、同一批人看，会话登录的管理员也认
+  "GET /api/mcp/failures",
   "GET /api/mcp/sessions",
   "GET /api/mcp/tools",
   "GET /api/mcp/upstreams",
@@ -159,6 +162,11 @@ try {
   // 会话登录的管理员：现在能看、能放行
   const s1 = await call('GET', '/api/workbench-events', sessionAdmin), s2 = await call('GET', `/api/workbench-events/${ev1}`, sessionAdmin);
   check(s1.status === 200 && s1.body.length === 2 && s2.status === 200, '会话登录的管理员：列表、详情现在能看（有意放开）', show([s1.status, s1.body, s2.status]));
+  const mcpReads = async (h) => Promise.all(['/api/mcp/calls', '/api/mcp/failures'].map((p) => call('GET', p, h)));
+  for (const [who, h] of [['口令管理员', token], ['会话登录的管理员', sessionAdmin]]) {
+    const [c, f] = await mcpReads(h);
+    check(c.status === 200 && f.status === 200 && Array.isArray(f.body?.groups), `${who}：MCP 的逐条记录和没办成的归堆都能看`, show([c.status, f.status, f.body]));
+  }
   const rel = await call('POST', `/api/workbench-events/${ev1}/release`, sessionAdmin, {}), relToken = await call('POST', `/api/workbench-events/${ev1}/release`, token, {});
   const after = await call('GET', `/api/workbench-events/${ev1}`, token);
   check(rel.status === 404 && relToken.status === 404 && after.body.deliveries.every((d) => d.status === 'held') && !after.body.log.some((l) => l.action === 'released'), '管理员旧的放行入口已退役：会话管理员、口令来放都是 404，投递照旧搁置、没有 released', show({ rel: rel.status, relToken: relToken.status }));
@@ -173,6 +181,8 @@ try {
   for (const [who, h] of denied) {
     const rs = [await call('GET', '/api/workbench-events', h), await call('GET', `/api/workbench-events/${ev2}`, h)];
     check(rs.every((r) => r.status === 403 && String(r.body?.error ?? '').startsWith(GUARD_403)), `${who}：列表、详情照旧 403，应答是管理门原来那一句`, show(rs.map((r) => [r.status, r.body])));
+    const ms = await mcpReads(h);
+    check(ms.every((r) => r.status === 403 && String(r.body?.error ?? '').startsWith(GUARD_403)), `${who}：MCP 的逐条记录和没办成的归堆都是 403`, show(ms.map((r) => [r.status, r.body])));
   }
   const still = await call('GET', `/api/workbench-events/${ev2}`, token);
   check(still.body.deliveries.every((d) => d.status === 'held'), '没有放行：第二个事件仍然搁置');
@@ -183,8 +193,9 @@ try {
 
   // 停用的主体：和早就在名单里的管理读面同一个结果
   const off = await call('POST', '/api/principals/disable', token, { id: 'user:root-admin', reason: '对抗：停用管理员' });
-  const ref = await call('GET', '/api/change-requests', sessionAdmin), wbe = await call('GET', '/api/workbench-events', sessionAdmin);
+  const ref = await call('GET', '/api/change-requests', sessionAdmin), wbe = await call('GET', '/api/workbench-events', sessionAdmin), offMcp = await mcpReads(sessionAdmin);
   check(off.status === 200 && ref.status === wbe.status && ref.status !== 200, `停用的主体：工作台事件列表和 /api/change-requests 一样被拒（${ref.status}）`, show({ off: [off.status, off.body], ref: ref.status, wbe: wbe.status }));
+  check(offMcp.every((r) => r.status === ref.status), '停用的主体：MCP 的两份记录也一样被拒', show(offMcp.map((r) => r.status)));
 } catch (e) {
   fail++;
   console.log(`  ✗ 跑不下去：${e?.stack ?? e}`);

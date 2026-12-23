@@ -1110,7 +1110,7 @@ with sync_playwright() as p:
         # #375：没有管理身份时显示页内口令框；已持全局口令或 Odoo 管理员时直接载入
         assert page.locator('input[type="password"]').count() >= 1 or '已按' in body_txt, '口令输入或已载入状态都未渲染'
         assert '默认拒绝' in body_txt, '默认拒绝提示未渲染'
-        assert '审计' in body_txt, '审计区未渲染'
+        assert '调用记录' in body_txt, '「调用记录」页签未渲染'
         # C7b（#371）：授权编辑器的工具下拉必须有选项——/api/mcp/tools 回裸数组，前端曾按 {tools} 信封解析导致恒空
         _at7 = _os.environ.get('E2E_ADMIN_TOKEN', '')
         if _at7:

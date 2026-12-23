@@ -354,6 +354,7 @@
       "PUT /api/mcp/sessions/:id/grants  -> mcp.grants-update  admin",
       "GET /api/mcp/tools  -> mcp.tools  admin",
       "GET /api/mcp/calls  -> mcp.calls  admin",
+      "GET /api/mcp/failures  -> mcp.failures  admin",
       "GET /api/mcp/access-requests  -> mcp.access-requests  admin",
       "POST /api/mcp/access-requests/:id/approve  -> mcp.access-approve  decide",
       "POST /api/mcp/access-requests/:id/reject  -> mcp.access-reject  decide",

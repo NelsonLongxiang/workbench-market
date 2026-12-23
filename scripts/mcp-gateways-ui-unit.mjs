@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /** #1221 MCP 网关页纯函数单测（web/src/mcp-gateways-view.ts）：
  *  无责任人判定、长期未用/从未用过判定、页头提醒计数、通俗页头与折叠技术说明。数据都是合成的。 */
+import { readdirSync, readFileSync } from 'node:fs';
 import {
+  callErrorText,
   formatGrantViewLabel,
   formatGrantViewTooltip,
   formatUnavailableGrantLabel,
@@ -218,6 +220,14 @@ ok('summarizeSessionGrants：空=默认拒绝，全全局=N 个，含按台=N �
 ok('formatUnavailableGrantLabel：失效按台项标明已删除及保存时剔除，普通不可用工具保持原措辞',
   formatUnavailableGrantLabel('workbench_vars_get@99', serverViewSample) === 'workbench_vars_get @ 台 #99（已删除或未登记），保存时将剔除'
   && formatUnavailableGrantLabel('up__x', serverViewSample) === 'up__x（当前不可用）');
+
+// 服务端记「没授权」用的英文短语有哪些，从源码里现数：新加一种而页面没有对应的话，这里就红
+const server = new URL('../server/src/', import.meta.url);
+const phrases = [...new Set(readdirSync(server, { recursive: true }).filter((f) => f.endsWith('.ts')).flatMap((f) => readFileSync(new URL(f, server), 'utf8').match(/'not granted(?:: [^']*)?'/g) ?? []))].map((x) => x.slice(1, -1));
+ok(`调用记录的错误：服务端的 ${phrases.length} 种「没授权」都写成人话，其余的照原样`,
+  phrases.length >= 7 && phrases.every((x) => !/[a-z]/i.test(callErrorText(x))) && new Set(phrases.map(callErrorText)).size === phrases.length
+  && callErrorText('没有数据集 x') === '没有数据集 x' && callErrorText('') === '' && callErrorText('constructor') === 'constructor',
+  JSON.stringify(phrases.map((x) => [x, callErrorText(x)])));
 
 console.log(`\nmcp-gateways-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

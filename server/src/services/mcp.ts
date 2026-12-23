@@ -122,6 +122,13 @@ export class McpService extends Service {
     const tail = where.length ? ' WHERE ' + where.join(' AND ') : '';
     return db.prepare(`SELECT * FROM mcp_calls${tail} ORDER BY id DESC LIMIT ?`).all(...args, limit);
   }
+  /** 某个时刻以来没办成的调用：同一个会话、工具、原因归成一堆，次数多的在前 */
+  failures(since: string, limit: number) {
+    const groups = db.prepare(`SELECT session_name, tool, error, COUNT(*) AS n, MAX(at) AS last_at FROM mcp_calls
+      WHERE ok = 0 AND at >= ? GROUP BY session_name, tool, error ORDER BY n DESC, last_at DESC, session_name, tool, error LIMIT ?`).all(since, limit) as
+      { session_name: string; tool: string; error: string; n: number; last_at: string }[];
+    return { total: (db.prepare('SELECT COUNT(*) AS n FROM mcp_calls WHERE ok = 0 AND at >= ?').get(since) as { n: number }).n, groups };
+  }
   // ── 权限自助申请（access_request）与授权审计 ──
   sessionFull(id: number) {
     return db.prepare('SELECT id, name, grants, revoked_at, created_by, responsible_principal, is_system FROM mcp_sessions WHERE id = ?').get(id) as SessionRow | undefined;
