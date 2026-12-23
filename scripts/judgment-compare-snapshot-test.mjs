@@ -12,6 +12,7 @@
  *       --since 不带 --snapshot、--snapshot 和 --from 一起给
  *   四、--require-zero：接口合计里有不一致就失败（退出 1）
  *   五、切换开关拒掉的（enforced 表）进 enforced-deny；记账写失败不是 0 时报告点出来
+ *   六、跑回放的 --require-zero（回放换成替身）：跑完且没有不一致才算过；中途断了，到那里为止没有不一致也算失败
  *
  * 真实的 server/src/index.ts，身份来源是假提供方，只在 127.0.0.1 上，不访问任何外部系统。
  *   node scripts/judgment-compare-snapshot-test.mjs
@@ -206,6 +207,26 @@ try {
     check(r.status === 0 && r.json?.totals?.['enforced-deny'] === 3 && r.json?.by_domain?.grant?.['enforced-deny'] === 3 && r.json?.totals?.agree === 4
       && /记账写失败 2 次/.test(r.md) && /不是 0/.test(r.md),
       '接口合计里切换开关拒掉的（enforced 表）记进 enforced-deny，按动作归域；记账写失败不是 0 时报告点出来', show({ status: r.status, totals: r.json?.totals }));
+  }
+
+  // ---------- 六、跑回放的 --require-zero：回放没跑完，不能当成不一致为 0 ----------
+  {
+    const fake = join(OUT, 'fake-root'); mkdirSync(join(fake, 'scripts'), { recursive: true });
+    for (const f of ['judgment-compare-report.mjs', 'ci-suite.mjs']) writeFileSync(join(fake, 'scripts', f), readFileSync(join(HERE, f), 'utf8'));
+    const line = (outcome) => JSON.stringify({ route: 'GET /api/x', action: 'x.read', outcome, actor: 'anonymous', old: 'allow', new: outcome === 'mismatch' ? 'deny' : 'allow', rule: 'r', status: 200 });
+    const go = (outcomes, exit, ...flags) => {
+      writeFileSync(join(fake, 'scripts', 'route-replay-test.mjs'), `import { appendFileSync, writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(join(fake, 'argv.json'))}, JSON.stringify(process.argv.slice(2)));
+appendFileSync(process.env.WM_JUDGMENT_COMPARE_OUT, ${JSON.stringify(outcomes.map((o) => `${line(o)}\n`).join(''))});
+process.exit(${exit});
+`);
+      const r = spawnSync(process.execPath, [join(fake, 'scripts', 'judgment-compare-report.mjs'), '--replay-only', '--require-zero', ...flags, '--out', join(fake, 'report.md')], { cwd: fake, encoding: 'utf8' });
+      return { code: r.status, said: r.stdout.split('\n').filter((l) => /^ {2}[✓✗] (?!route-replay)/.test(l)).map((l) => l.trim()), argv: JSON.parse(readFileSync(join(fake, 'argv.json'), 'utf8')) };
+    };
+    const whole = go(['agree', 'agree'], 0), differs = go(['agree'], 1), cut = go(['agree', 'agree'], 2), bad = go(['agree', 'mismatch'], 1, '--until-mismatch');
+    check(whole.code === 0 && whole.said.join() === '✓ 比对 2 次，不一致为 0' && differs.code === 0, '回放跑完、没有不一致：过；应答和录下来的不一样（退出 1）另有一项管，这里照算', show({ whole, differs }));
+    check(cut.code === 1 && cut.said.join() === '✗ 回放没跑完（退出 2），不能算不一致为 0', '回放中途断了：到那里为止没有不一致，也算失败，说清没跑完', show(cut));
+    check(bad.code === 1 && bad.said[0].startsWith('✗ 不一致：') && bad.argv.join() === '--until-mismatch' && whole.argv.length === 0, '--until-mismatch 原样交给回放；见到不一致照样失败、照样说是哪一类', show({ bad, whole: whole.argv }));
   }
 } catch (e) {
   fail++;

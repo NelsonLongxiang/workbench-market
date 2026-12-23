@@ -108,7 +108,7 @@ export async function apiFetch(url: string, init: RequestInit = {}, refused: 'th
     throw new Error('需要登录：正在前往登录页');
   }
   if (refused === 'return' && (r.status === 401 || r.status === 403)) {
-    // 有的页面只看状态码就换一条路，正文没人读，这次请求在浏览器里就一直挂着、占着连接：先读完，再交一份读好的
+    // 有的页面只看状态码就换一条路，正文没人读，浏览器就一直当这次请求没完：先读完，再交一份读好的
     return new Response(await r.text().catch(() => ''), { status: r.status, statusText: r.statusText, headers: r.headers });
   }
   if ((r.status === 401 || r.status === 403) && url.startsWith('/api/')) {

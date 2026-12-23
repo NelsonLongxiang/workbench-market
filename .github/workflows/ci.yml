@@ -26,9 +26,7 @@ jobs:
     if: github.event_name == 'pull_request'
     # #292 M4 真实浏览器反例：有口令不嵌 /go/、跳出清口令、登录弹窗不复制口令且无 opener（bfcache 未命中记 SKIP）
     # 系统镜像钉在 24.04：ubuntu-latest 换成 26.04 之后，钉住的 Playwright 不认这个系统，装浏览器那一步直接失败。
-    # 下面两份缓存的键带着镜像标识（ImageOS、ImageVersion，由「取镜像标识」那一步从 runner 的环境变量里读出来），
-    # 换镜像会自动换键，不会把别的系统装的浏览器和系统包拿来用。不能直接写 env.ImageOS：env 上下文只有 workflow 自己定义的变量，
-    # 那样取到的是空串，键里就没有镜像（在 #881 之前一直是这样）。
+    # 装浏览器和它的两份缓存在 .github/actions/browser-env（e2e 也用）。
     # 升级镜像要和升级 Playwright 一起做，另开 PR
     runs-on: ubuntu-24.04
     env:
@@ -49,125 +47,12 @@ jobs:
         with:
           python-version: '3.12'
       - run: pnpm install --frozen-lockfile
-      # 装环境和跑测试分开：装环境只依赖外网（PyPI、Playwright 的浏览器下载、apt 软件源），带重试与缓存；
-      # 失败时标「装环境失败」。浏览器版本由 Playwright 版本决定，缓存键带上它，升级就换键。
-      # 缓存先取后存：存放在装环境之后单独一步，后面的测试红了也照样存
-      - name: 装环境：取镜像标识
-        id: image
-        run: |
-          # ImageOS（如 ubuntu24）、ImageVersion（镜像的小版本）是 runner 镜像自己设的环境变量；取不到就停，不带着空键去取缓存
-          if [ -z "${ImageOS:-}" ] || [ -z "${ImageVersion:-}" ]; then echo "::error::取不到 ImageOS 或 ImageVersion"; exit 1; fi
-          echo "os=${ImageOS}" >> "$GITHUB_OUTPUT"
-          echo "version=${ImageVersion}" >> "$GITHUB_OUTPUT"
-          echo "镜像：${ImageOS}-${ImageVersion}"
-      - name: 装环境：取 Playwright 浏览器缓存
-        id: pw-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-browsers-${{ runner.os }}-${{ steps.image.outputs.os }}-${{ env.PLAYWRIGHT_VERSION }}-chromium
-      - name: 装环境：取系统依赖的 apt 包缓存
-        id: apt-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cache/playwright-apt
-          key: playwright-apt-${{ steps.image.outputs.os }}-${{ steps.image.outputs.version }}-${{ env.PLAYWRIGHT_VERSION }}
       - name: 装环境：Playwright（Python）+ Chromium 与系统依赖
         id: browser-env
         timeout-minutes: 12
-        run: |
-          set -euo pipefail
-          fail() { echo "::error title=装环境失败（不是测试失败）::$1"; exit 1; }
-          # retry 次数 命令…：间隔 15、30、60 秒
-          retry() {
-            local max=$1 n=1 wait=15; shift
-            until "$@"; do
-              if [ "$n" -ge "$max" ]; then return 1; fi
-              echo "::warning title=装环境重试::第 $n 次没成（$(echo "$*" | cut -c1-80)），${wait} 秒后重试"
-              sleep "$wait"; n=$((n + 1)); wait=$((wait * 2))
-            done
-          }
-          retry 4 python -m pip install --retries 5 "playwright==${PLAYWRIGHT_VERSION}" \
-            || fail "pip 装 playwright==${PLAYWRIGHT_VERSION} 四次都没成"
-          # 命中缓存时浏览器已经在 ~/.cache/ms-playwright 里，install 认出来就不下载
-          retry 4 python -m playwright install chromium || fail "下载 Chromium 四次都没成"
-
-          # 两个都要能起：无头壳（Python 测试默认用它）和完整的 Chromium（CHROME_BIN 指的就是它）
-          probe() {
-            python -c 'from playwright.sync_api import sync_playwright
-          with sync_playwright() as p:
-              for channel in (None, "chromium"):
-                  b = p.chromium.launch(channel=channel) if channel else p.chromium.launch()
-                  print("能起：", channel or "chromium-headless-shell", b.version)
-                  b.close()'
-          }
-          # 先不碰 apt：镜像里的系统库够浏览器起来就到此为止
-          if probe; then
-            echo "Chromium 在镜像自带的系统库上能起来，不装系统依赖，不碰 apt"
-            exit 0
-          fi
-
-          echo "Chromium 起不来，补系统依赖。清单取 Playwright 自己的（install-deps --dry-run），只装镜像里没有的"
-          pkgs=$(python -m playwright install-deps --dry-run chromium | sed -nE 's/.*--no-install-recommends (.*)$/\1/p' | tr -d '"') || pkgs=""
-          [ -n "$pkgs" ] || fail "取不到 Playwright 的系统依赖清单，Chromium 又起不来"
-          missing=""
-          for p in $pkgs; do
-            dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null | grep -qx installed || missing="$missing $p"
-          done
-          echo "镜像里缺：${missing:-（都有，但还是起不来）}"
-          debs="$HOME/.cache/playwright-apt"
-          mkdir -p "$debs/partial"
-          # 每次 apt 最多 4 分钟；DNS 解析不了时不要每个源都等满
-          aptget() { sudo timeout 240 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 \
-                    -o Dir::Cache::archives="$debs" -o APT::Keep-Downloaded-Packages=true "$@"; }
-          install_missing() { aptget update && aptget install -y --no-install-recommends $missing; }
-          # 换源：GitHub 的镜像经 mirror+file 列表取包，归档和安全更新都先走同一个源；两类都换成 $1
-          use_mirror() {
-            echo "换源到 $1"
-            for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
-              [ -f "$f" ] || continue
-              sudo sed -i -E "s#mirror\+file:[^ ]*#$1#g; s#https?://[A-Za-z0-9.-]*ubuntu\.com/ubuntu/?#$1#g" "$f"
-            done
-          }
-          if [ -n "$missing" ]; then
-            if compgen -G "$debs/*.deb" >/dev/null && aptget install -y --no-install-recommends --no-download $missing; then
-              echo "用缓存里的 apt 包装好了（没联网）"
-            elif retry 2 install_missing; then
-              echo "从镜像默认的源装好了"
-            else
-              ok=""
-              for m in http://archive.ubuntu.com/ubuntu/ http://mirrors.edge.kernel.org/ubuntu/; do
-                use_mirror "$m"
-                if retry 2 install_missing; then ok=1; echo "从 $m 装好了"; break; fi
-              done
-              [ -n "$ok" ] || fail "默认源和两个备用源都装不上：$missing"
-            fi
-            sudo chown -R "$(id -u):$(id -g)" "$debs"
-          fi
-          probe || fail "补了系统依赖，Chromium 还是起不来"
-      - name: 装环境：存 Playwright 浏览器缓存
-        if: steps.browser-env.outcome == 'success' && steps.pw-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: ./.github/actions/browser-env
         with:
-          path: ~/.cache/ms-playwright
-          key: ${{ steps.pw-cache.outputs.cache-primary-key }}
-      # 只有 Chromium 起不来、真的下载了系统包时，~/.cache/playwright-apt 才会有 .deb；镜像本身就齐全时这个目录不存在，
-      # 照存会报「路径不存在」。先看一眼，没有包就不存
-      - name: 装环境：看有没有要存的 apt 包
-        id: apt-debs
-        if: steps.browser-env.outcome == 'success' && steps.apt-cache.outputs.cache-hit != 'true'
-        run: |
-          if compgen -G "$HOME/.cache/playwright-apt/*.deb" > /dev/null; then
-            echo "has=1" >> "$GITHUB_OUTPUT"
-          else
-            echo "这次没有下载系统包（镜像里已经齐了），不存 apt 包缓存"
-          fi
-      - name: 装环境：存系统依赖的 apt 包缓存
-        if: steps.browser-env.outcome == 'success' && steps.apt-cache.outputs.cache-hit != 'true' && steps.apt-debs.outputs.has == '1'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.cache/playwright-apt
-          key: ${{ steps.apt-cache.outputs.cache-primary-key }}
+          playwright-version: ${{ env.PLAYWRIGHT_VERSION }}
       - run: pnpm --filter web build
       - name: "#1108 E1 构建清单实盘核对（web/dist/client-cordis-manifest.json 必须存在且与磁盘产物/锁摘要一致）"
         run: node scripts/cordis-shell-step1-unit.mjs --require-dist
@@ -344,12 +229,6 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/tokens-surface-smoke.mjs
-      # E2E 组 21 的 a2a-smoke 用上游 verifyCard 当裁判：检出公开的 dsh-open-a2a-net（钉提交），A2A_CARD_SRC 指过去
-      - uses: actions/checkout@v4
-        with:
-          repository: NelsonLongxiang/dsh-open-a2a-net
-          ref: 9c0dfc012fd9c6001da4af0847682dc2700b154c
-          path: dsh-open-a2a-net
       - name: 完整 E2E 跑器隔离回归（宿主 YGL_HOME 诱饵不透传）
         run: node scripts/e2e-full-run-isolation-smoke.mjs
       - name: SOP read-only preview browser (intercepted origin; no TCP or production)
@@ -370,20 +249,58 @@ jobs:
         run: node scripts/sop-run-file-refs-smoke.mjs && node scripts/sop-file-list-smoke.mjs
       - name: 完整 E2E 跑器收尾回归（自起 server 未确认退出不删 TMP）
         run: node scripts/e2e-full-run-cleanup-test.mjs
+      - name: 失败归因
+        if: failure()
+        run: |
+          if [ "${{ steps.browser-env.outcome }}" = "success" ]; then
+            echo "::error title=测试失败::浏览器环境装好了（装环境一步成功），失败在后面的测试步骤里，看标红的那一步"
+          else
+            echo "::error title=装环境失败（不是测试失败）::浏览器环境没装好（装环境一步：${{ steps.browser-env.outcome }}），后面的测试没跑；多半是外网原因，隔一会儿重跑"
+          fi
+  # 完整端到端：控制面开（M1 双面）、控制面关（WM_CONTROL_PORT=0）各一份，互相并行，也和 browser-security 并行（原来串在它后面）。
+  e2e:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
+    strategy:
+      fail-fast: false
+      matrix:
+        control: ['on', 'off']
+    env:
+      PLAYWRIGHT_VERSION: '1.57.0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pnpm install --frozen-lockfile
+      - name: 装环境：Playwright（Python）+ Chromium 与系统依赖
+        id: browser-env
+        timeout-minutes: 12
+        uses: ./.github/actions/browser-env
+        with:
+          playwright-version: ${{ env.PLAYWRIGHT_VERSION }}
+      - run: pnpm --filter web build
+      # E2E 组 21 的 a2a-smoke 用上游 verifyCard 当裁判：检出公开的 dsh-open-a2a-net（钉提交），A2A_CARD_SRC 指过去
+      - uses: actions/checkout@v4
+        with:
+          repository: NelsonLongxiang/dsh-open-a2a-net
+          ref: 9c0dfc012fd9c6001da4af0847682dc2700b154c
+          path: dsh-open-a2a-net
       - name: 宿主 YGL_HOME 诱饵（不可读目录，完整 E2E 两档都带着它跑）
         run: mkdir -p "$RUNNER_TEMP/decoy-ygl-home" && chmod 000 "$RUNNER_TEMP/decoy-ygl-home"
-      - name: 完整 E2E（M1 双面：控制面开，隔离实例）
+      - name: 完整 E2E（隔离实例；控制面 ${{ matrix.control }}）
         env:
           PYTHON: python
           A2A_CARD_SRC: ${{ github.workspace }}/dsh-open-a2a-net/src/card.ts
           YGL_HOME: ${{ runner.temp }}/decoy-ygl-home
-        run: node scripts/e2e-full-run.mjs
-      - name: 完整 E2E（WM_CONTROL_PORT=0 控制面关闭）
-        env:
-          PYTHON: python
-          A2A_CARD_SRC: ${{ github.workspace }}/dsh-open-a2a-net/src/card.ts
-          YGL_HOME: ${{ runner.temp }}/decoy-ygl-home
-        run: node scripts/e2e-full-run.mjs --control-off
+        run: node scripts/e2e-full-run.mjs ${{ matrix.control == 'off' && '--control-off' || '' }}
       - name: 失败归因
         if: failure()
         run: |
@@ -661,161 +578,10 @@ jobs:
         run: node scripts/sop-list-privacy-test.mjs && node scripts/sop-query-token-test.mjs && node scripts/sop-upload-token-rotation-test.mjs && node scripts/sop-list-privacy-http-test.mjs && node scripts/sop-run-read-auth-test.mjs && node scripts/sop-run-closure-test.mjs
       - name: 旧 app-data 草稿可逆批次收口（只读演练、只增事实、整批撤销冲突拒绝）
         run: node scripts/work-item-app-data-closure-test.mjs
-      - name: Verifier criterion65 portal call-chain mutations (synthetic snapshot only)
-        run: node scripts/portal-call-chain-test.mjs && node scripts/verifier-masked-import-test.mjs
-      - name: 统一待办 ygl-trees 项目上限与总预算（合成入口）
-        run: node scripts/ygl-project-cap-smoke.mjs
-      - name: Portal passive observation (synthetic only)
-        run: node scripts/portal-observation-test.mjs
-      - name: SOP read-only preview validation (no browser or production routing)
-        run: node scripts/sop-field-rules-smoke.mjs && node scripts/sop-run-upgrade-smoke.mjs && node scripts/sop-field-finish-test.mjs && node scripts/sop-field-finish-router-test.mjs && node scripts/sop-field-upload-test.mjs && node scripts/sop-field-upload-router-test.mjs && node scripts/sop-field-save-test.mjs && node scripts/sop-field-router-test.mjs && node scripts/sop-field-channel-state-test.mjs && node scripts/sop-run-access-test.mjs && node scripts/sop-readonly-assembly-test.mjs && node scripts/sop-readonly-channel-test.mjs && node scripts/sop-readonly-state-test.mjs
-      - name: 任务中心种子台、录入 run、总开关和任务级派发开关、撤回、任务事件只增（录入发布已退役：404）
-        run: node scripts/taskcenter-intake-smoke.mjs
-      # OriginClaim 绑定形式：裁判是上游 verifyOriginClaim（钉在含 src/origin-claim.ts 的 master 提交），按关窗后的状态判
-      - uses: actions/checkout@v4
-        with:
-          repository: NelsonLongxiang/dsh-open-a2a-net
-          ref: cf4896164b5df2304fc5f5c7bb613cb865e924f6
-          path: dsh-open-a2a-net
-      - name: OriginClaim 绑定形式出站（#64 关窗后对端只认 Sig2：上游裁判·重放换路由/方法/主机皆拒·仅 v1 反例）
-        env:
-          A2A_ORIGIN_SRC: ${{ github.workspace }}/dsh-open-a2a-net/src/origin-claim.ts
-        run: node scripts/origin-claim-bound-smoke.mjs
-      - name: /a2a/direct 入站签名（WM_A2A_DIRECT_SIG accept/require/enforce·上游 signOriginClaim 签·篡改 body/方法/路径/过期/重放/身份不符/未登记/坏卡 401·取卡不跟随重定向·密钥轮换）
-        env:
-          A2A_ORIGIN_SRC: ${{ github.workspace }}/dsh-open-a2a-net/src/origin-claim.ts
-        run: node scripts/a2a-direct-signature-smoke.mjs
-      - name: Signed A2A direct and outbox reject redirects (#349, synthetic loopback only)
-        run: node scripts/a2a-bound-redirect-test.mjs
-      - name: 统一绑定表启动迁移只补不改（重启后撤销、mode、notify_url 不变，id 不变；旧表新增的自然键补进来）
-        run: node scripts/bindings-migrate-test.mjs
-      - name: /a2a/direct 入站签名拒收的对外应答统一；取卡冷却（逐字节相同·冷却期内只取一次卡·换钥匙冷却后生效·非法开关拒启动）
-        run: node scripts/a2a-direct-sig-uniform-test.mjs
-      - name: /a2a/direct 幂等登记落库（重启后同一 task_id 仍判 replay / conflict·30 分钟窗口边界·只存摘要·未绑定来源不占用 id）
-        run: node scripts/a2a-idempotency-test.mjs
-      - name: A2A 错误码表与 /api/health 的 a2a 块（每个原因有中文原因与处理办法·拒收计数·出站积压·公开计数并桶不泄露 SOP 是否存在）
-        run: node scripts/a2a-health-test.mjs
-      # 成员来源（#334）的指纹裁判：上游 src/canvas-id.ts 的 canvasOwnerFingerprint（钉在含它的 master 提交，单独目录）
-      - uses: actions/checkout@v4
-        with:
-          repository: NelsonLongxiang/dsh-open-a2a-net
-          ref: e58a54e6076e2966bfdea2a326fdf2569586a1cf
-          path: dsh-open-a2a-net-provenance
-      - name: 名片声明 canvasMemberProvenance 的义务（只承接本 zone、句柄唯一、只在本节点投递失败关闭、只由本节点密钥签发·上游 verifyOriginClaim 与 canvasOwnerFingerprint 裁判、重启不变、off 与之前相同、非法值拒启动）
-        env:
-          A2A_ORIGIN_SRC: ${{ github.workspace }}/dsh-open-a2a-net/src/origin-claim.ts
-          A2A_MEMBER_FP_SRC: ${{ github.workspace }}/dsh-open-a2a-net-provenance/src/canvas-id.ts
-        run: node scripts/a2a-member-provenance-test.mjs
-      - name: 席位 A2A 回执进事项（签名方 = 当初投递到的宿主·Sig3 不降级·别人的任务号照原路逐字节相同·别的团队签/没签名/重放/词表外/夹带指令/未采信上限·日志无签名材料）
-        run: node scripts/a2a-receipt-inbound-test.mjs && node scripts/a2a-roster-admission-test.mjs
-      - name: 团队的决策卡进「等你拍板」（观察者落地 T8·只认 Sig3 和钉住的公钥·团队要在签名宿主名册里·按 rev 去重、终态不复活·只给属主看）
-        run: node scripts/a2a-decision-cards-test.mjs
-      - name: "#1107 B-2 决策卡按人投递（席位分给谁卡投谁·总工卡留属主·没分配投属主·归属人停用回落属主·撤销后新卡回落属主老卡不动·改派只影响新卡·不进属主清单·管理员与命令行看全部）"
-        run: node scripts/a2a-decision-cards-assignee-test.mjs
-      - name: 名册以根地址和完整指纹为键（升级回填·回填不上的要人确认·同号两个节点都不匹配·换键后的旧行、停用、等确认新键的不匹配）
-        run: node scripts/a2a-roster-key-test.mjs
-      - name: 市场出站补 body 绑定签名 Sig3（a2aSendOutbound 与回执 outbox 都带 Sig2+Sig3·上游新版 verifyOriginClaim 判 bodyBound·改正文被拒·无正文只带 Sig2）
-        env:
-          A2A_ORIGIN_V3_SRC: ${{ github.workspace }}/dsh-open-a2a-net-provenance/src/origin-claim.ts
-        run: node scripts/a2a-outbound-sig3-test.mjs
-      - name: 席位用节点签名换短期 MCP 令牌（钉住的公钥验签·名册里的席位·别的宿主冒名/停用/待确认/时间窗/受众/重放一律同一个 401·每次调用复核·授权挂在席位主体上跨令牌保留·X-Team-Seat 只对账·限频）
-        run: node scripts/seat-token-test.mjs
-      - name: 工作台事件层 v1（安排一件事→事件→团队接单：先过目 held·负责人或管理层放行·自动派发·退避重试/dead·决定端点·撤回与途中撤回·派不了的团队不建事件·表单 unverified·只增日志·终态判据·事项和回填一致；旧的发布和管理员放行入口 404）
-        env:
-          A2A_ORIGIN_SRC: ${{ github.workspace }}/dsh-open-a2a-net/src/origin-claim.ts
-        run: node scripts/workbench-events-smoke.mjs
-      - name: 工作台事件出站的 caller_session 用 MARKET_TEAM（缺省与非缺省团队名各一例）
-        run: node scripts/workbench-events-market-team-test.mjs
-      - name: SSRF 默认关闭与启动告警（隔离实例）
-        run: node scripts/r1-ssrf-smoke.mjs
-      - name: R3 URL 登记准入（#258：精确许可·硬拒·全入口同核·import 全事务注错·审计日志）
-        run: node scripts/r3-url-allowlist-smoke.mjs && node scripts/workbench-register-required-desc-test.mjs
-      - name: 来源收敛（自产台/SOP 台只接受 GitHub 仓库 main·直接发布 410·sync 记 commit·替身仓库）
-        run: node scripts/github-source-smoke.mjs
-      - name: 导入导出（独立实例：replace 语义·内部路径行·掩码整批拒）
-        run: node scripts/import-smoke.mjs
-      - name: MCP 网关缺省开（#284·未设/空/on 匿名 401·off 告警·坏值拒启）
-        run: node scripts/gateway-default-smoke.mjs && node scripts/gateway-smoke.mjs
-      - name: MCP 上传完整性（base64 截断检测：size/sha256 不符拒收、64KB 边界疑似截断拒收、坏 base64 拒收、被拒不落库）
-        run: node scripts/mcp-upload-integrity-smoke.mjs
-      - name: 台的文件数上限（缺省 main 模式·浏览器上传与 MCP 原始字节同时抢最后一个名额·只进一笔其余 413·库里不超上限·磁盘不留多余文件）
-        run: node scripts/app-files-cap-race-test.mjs
-      - name: ygl-trees 作为 MCP 上游（#474：stdio 子进程·配置校验·环境不含口令·命令执行关闭·按会话授权·超时重启）
-        run: node scripts/ygl-upstream-smoke.mjs
       - name: 端点计数（键是路由模板·全部带参路由逐条核填的值不进键·票、结果编号、查看凭证、用户名不进统计·旧行读时合并次数不少·跨重启持久）
         run: node --disable-warning=ExperimentalWarning scripts/endpoint-key-unit.mjs && node --disable-warning=ExperimentalWarning scripts/stats-smoke.mjs
-      - name: 全站登录门（WM_LOGIN_GATE：enforce 匿名 302/401·口令登录 cookie·限频退避·next 防外跳·台令牌/查看凭证·/mcp 网关·本机命令行·假身份来源·off 不变·坏值拒启）
-        run: node scripts/login-gate-smoke.mjs
-      - name: 登录门上线演练（enforce 隔离实例：MCP/健康/A2A/SOP/台与门户/生命周期/运维/回滚逐类真实请求）
-        run: node scripts/login-gate-rollout-check.mjs
-      - name: MCP 权限可见与自助申请（access_info 全目录·access_request 去重限频·管理员批准并集/驳回不动 grants/吊销不能批·app_data_submit 与 REST 同核契约校验·匿名 401）
-        run: node scripts/mcp-scope-unit-test.mjs && node scripts/mcp-access-smoke.mjs && node scripts/mcp-grant-scope-smoke.mjs && node scripts/mcp-newcomer-test.mjs && node scripts/mcp-upload-ticket-test.mjs && node scripts/mcp-download-ticket-test.mjs && node scripts/mcp-app-files-name-test.mjs
-      - name: 台文件下载热度（#1587 第 1 片：旧库补列且幂等·浏览器 GET、MCP REST、下载票三条路各记一次·304、416、HEAD、被拒不记·并发不丢·浏览器原有安全头经统一出口不丢·app_files_list 返回新字段）
-        run: node --disable-warning=ExperimentalWarning scripts/app-file-download-count-test.mjs
-      - name: 台文件久未使用的标记（#1587 第 2 片：旧库补列且幂等·起算日只写一次·没下载过的从起算日算、下载过的只看最后下载·阈值按整天·被 file_ids 引用的不标·软删的不标·引用查不出来整轮不标·只写元数据不动文件·三条列表入口的 stale 筛选与满页边界·非法取值被拒·下载后立即清空；定时器那一段真实跑一遍：到点真的标、出错不冒出回调、之后的轮次照排、卸载即停、非法阈值拒绝启动）
-        run: node --disable-warning=ExperimentalWarning scripts/app-file-stale-mark-test.mjs && node --disable-warning=ExperimentalWarning scripts/app-file-stale-timer-test.mjs
-      - name: 渐进开放第 0 步的两个测量脚本（上下文占用在隔离实例上量得出数字·频次报告只读、不输出会话名和参数）
-        run: node scripts/mcp-context-size.mjs --check && node scripts/mcp-usage-report.mjs --self-test
-      - name: 大结果给引用（两条通道一致·只给建它的会话·取时按原工具再判授权·分段读·过期·留痕·测试限值只在测试环境认）
-        run: node scripts/mcp-result-ref-test.mjs
-      - name: 技能版本链的快照路径只给管理员（远程匿名、本机页面、MCP 会话都拿不到；管理口令、本机命令行拿得到；摘要照给）
-        run: node scripts/skill-versions-path-test.mjs
-      - name: MCP 内嵌 REST / OpenAPI（文件：99MB 流式上传 sha256 一致·Range/ETag 下载·415·403/401；资源：列文件/读数据/SOP 附件；工具映射与 /mcp 同链·审计 channel=rest·匿名 5MB 413）
-        run: node scripts/mcp-rest-smoke.mjs && node scripts/mcp-rest-smoke.mjs --login-gate
-      - name: 台数据与附件的读守卫（台令牌、管理员或本机命令行；匿名、跨站、员工、别台令牌、换过的令牌一律 403 且先于查台；查看凭证只认下载；告警模式；MCP 按台授权）
-        run: node scripts/app-data-read-guard-smoke.mjs
-      - name: 自产台单文件下载票（#266 §3.2：发票/验票/用尽/过期四路径·绑台绑文件·与读守卫共存）
-        run: |
-          node --disable-warning=ExperimentalWarning scripts/app-dl-ticket-test.mjs
-          node --disable-warning=ExperimentalWarning scripts/app-dl-ticket-test.mjs --login-gate
-          node --disable-warning=ExperimentalWarning scripts/app-dl-ticket-test.mjs --login-gate --warn
-      - name: 台令牌按台（#198、#266 A04 跨台那一半与 A15）——页面注入令牌·沙箱页 Origin null 加令牌才给 CORS·别的台的令牌读不通·预检不要令牌也不给数据
-        run: |
-          src="${{ runner.temp }}/app-token-198-src"
-          mkdir -p "$src/apps" "$src/skill-snapshots" "$src/uploads"
-          # 空的源数据目录：加载一次 db.ts 建好主库，脚本照规矩从它拷一份到自己的隔离目录再起实例（不碰任何真实数据）
-          DATA_DIR="$src" NODE_ENV=test node --disable-warning=ExperimentalWarning --input-type=module -e "await import('./server/src/db.ts')"
-          node scripts/app-token-198-smoke.mjs --target-mode isolated --isolated-root "${{ runner.temp }}" --source-data "$src"
-      - name: 台的提交和附件（数据面、文件面冒烟；同台同幂等键并发只落一行，不出 500）
-        run: node scripts/appdata-smoke.mjs && node scripts/appfiles-smoke.mjs
-      - name: 台的提交和附件存进卡片的台库（WM_APP_DATA_STORE 三档；先写主库再照抄、按摘要对齐、迁移能重复跑、只删卡片也删提交；三档录带零差异；main 和 bench 两个实例逐条一样；bench 档同键并发不出 500；久未使用筛选在两档下逐字节一样；台库 RPC 的登记表、核心类、客户端三者对得上）
-        run: node scripts/app-data-store-test.mjs && node scripts/app-data-diff-test.mjs && node --disable-warning=ExperimentalWarning scripts/app-file-stale-store-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-store-methods-test.mjs && WM_APP_DATA_STORE=bench node scripts/appdata-smoke.mjs && WM_APP_DATA_STORE=shadow node scripts/route-replay-test.mjs app-data && WM_APP_DATA_STORE=bench node scripts/route-replay-test.mjs app-data && WM_APP_DATA_STORE=shadow node scripts/route-replay-test.mjs mcp-rest && WM_APP_DATA_STORE=bench node scripts/route-replay-test.mjs mcp-rest
       - name: 设置的读按角色给（别人只看巡检参数和开关；管理员看全部、凭据类的值只说有没有；导出和改设置的应答不带凭据；内部簿记值不出现在任何一级出口、启动自检能抓到）
         run: node scripts/settings-read-smoke.mjs && node --disable-warning=ExperimentalWarning scripts/settings-view-unit.mjs
-      - name: SOP run 的写守卫（上传令牌、管理员或本机命令行；匿名、别的 run 的令牌、已结束的 run、员工、跨站一律 403 且先于查 run；开建照旧开放；告警模式）
-        run: node scripts/sop-run-write-guard-smoke.mjs
-      - name: 作废一次流程执行（只有管理员和本机命令行，上传令牌不行·要写原因·内容和附件都留着、记下谁和为什么·派单方收到 abandoned 回执且原因拼不出假机器行·和完成抢着办只有一个成·离线撤销一字不差）
-        run: node --disable-warning=ExperimentalWarning scripts/sop-run-void-test.mjs
-      - name: 两个守卫告警档的计数接进 /api/health（warn 档匿名读、写各一次管理读看到加一·按路由模板和调用方类别·非管理读和口令不对看不到·不带台名、run 号、会话·enforce 档为空）
-        run: node scripts/health-guard-warn-counts-test.mjs
-      - name: 工作台变量与常量（#336：三类台隔离·权限·常量保护·并发 409·重启恢复·MCP；常量谁写的谁维护）
-        run: node scripts/workbench-vars-smoke.mjs && node scripts/workbench-const-owner-smoke.mjs
-      - name: MCP design_standard 只读读取设计标准（模块+实例·网关开关两态）
-        run: node scripts/design-standard-smoke.mjs
-      - name: design token 管线（#315：产物与 DESIGN.md 同步·引用解析·主题与侧栏不写死色值）
-        run: node scripts/design-tokens-smoke.mjs
-      - name: SOP 定义只读接口（#318：published 公开·draft/deprecated 仅管理员·不带步骤正文·冷版本 404）
-        run: node scripts/sop-definition-smoke.mjs
-      - name: 自产台/SOP 台卡片健康核实台本身（不存在或未上架记 down）与 sop_run_get 时间字段
-        run: node scripts/self-hosted-health-smoke.mjs
-      - name: LayerFS 存活/就绪与删台兜底冒烟
-        run: node scripts/layerfs-health-delete-smoke.mjs
-      - name: sop_run_list 翻页冒烟（limit/offset·同时间戳按 id 排定）
-        run: node scripts/sop-run-list-page-smoke.mjs
-      - name: 技能迁移 LayerFS 冒烟（0 字节文件照常迁移·读回摘要一致才记 commit_id·摘要不符留档）
-        run: node scripts/skill-migrate-layerfs-smoke.mjs
-      - name: 技能影子补推冒烟（导入器写的当前版本定时补推·推完读回一致才记 succeeded·LayerFS 不通不刷屏、不挡启动、每轮撞一次就停·恢复后接着推·二进制记 skipped·摘要不符记 failed·读回不一致下一轮重试·重建同时写 commit_id 和状态、旧版本回到 pending）
-        run: node scripts/skill-shadow-catchup-smoke.mjs
-      - name: LayerFS 适配器请求体按整流解码（多字节 UTF-8 跨 TCP 分块不碎成 U+FFFD·3 字节标点 1+2/2+1 切分·16K 对齐·emoji·ASCII·空体/非法 JSON 契约不变）
-        run: node scripts/layerfs-readbody-utf8-test.mjs
-      - name: 技能发布按字节冒烟（base64 二进制往返：快照/导出/钉装校验逐字节一致·同内容 409·影子 skipped·MCP skill_publish 上传/发版/更新）
-        run: node scripts/skill-binary-publish-smoke.mjs
-      - name: 技能回滚冒烟（回滚=移当前版本指针不新增版本·不撞同指纹唯一索引·回滚后缺省取装/导出/安装计划/校验=目标版本·二进制逐字节一致·MCP 变更申请批准同一执行体·发新版恢复跟随最新·预置孤儿版本目录挪进 .orphans 不混写）
-        run: node scripts/skill-rollback-smoke.mjs
-      - name: 技能导入冒烟（隔离库·源 C 导入、同内容不升版、改了升版旧版不变、无 frontmatter 跳过·导入试跑报技能自己写的版本号，顶层和 metadata 下都认，本仓 skills/ 每个都报得出）；点名导入对抗组（#783：--only 写法/不认识/歧义零写入·只读试跑·同内容不碰·前态指纹·中途失败整体回滚）
-        run: node scripts/skill-import-smoke.mjs && node scripts/skill-import-only-test.mjs
-      - name: 上线冷备的两趟拷贝（停机前拷一份、停下只补改过的·同大小且 mtime 设回去的改动也认得出·停机那趟源还在变就不算成·不是自己建的目录不动·源是空的不清副本）
-        run: node scripts/volume-copy-test.mjs
       - name: 驾驶舱布局吸附单测（#320：宽度只取 3/4/6/12·x 越界收回·不丢面板·读时迁移不回写）
         run: node scripts/cockpit-layout-unit.mjs
       - name: 名字的显示规则单测（纯函数——名册、线和步的名字；单列一步）
@@ -1013,8 +779,176 @@ jobs:
             sleep 1
           done
           echo "server failed to boot" >&2; exit 1
-  # 从 tsc-and-syntax 分出来并行跑的 8 个重套件（各自起隔离实例，不用前面步骤的产物）：一个作业串着跑要 32 分钟，两边各约 16 分钟。
-  # 秒级单测、类型检查和路线体检留在 tsc-and-syntax；新加的重套件放这里，放哪边都行，只看两边的时长差不多。
+  # 要起实例的冒烟：门户、SOP、A2A、MCP、台数据、技能、冷备。从 tsc-and-syntax 里分出来并行跑；秒级单测和路线体检留在那边。
+  server-smokes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verifier criterion65 portal call-chain mutations (synthetic snapshot only)
+        run: node scripts/portal-call-chain-test.mjs && node scripts/verifier-masked-import-test.mjs
+      - name: 统一待办 ygl-trees 项目上限与总预算（合成入口）
+        run: node scripts/ygl-project-cap-smoke.mjs
+      - name: Portal passive observation (synthetic only)
+        run: node scripts/portal-observation-test.mjs
+      - name: SOP read-only preview validation (no browser or production routing)
+        run: node scripts/sop-field-rules-smoke.mjs && node scripts/sop-run-upgrade-smoke.mjs && node scripts/sop-field-finish-test.mjs && node scripts/sop-field-finish-router-test.mjs && node scripts/sop-field-upload-test.mjs && node scripts/sop-field-upload-router-test.mjs && node scripts/sop-field-save-test.mjs && node scripts/sop-field-router-test.mjs && node scripts/sop-field-channel-state-test.mjs && node scripts/sop-run-access-test.mjs && node scripts/sop-readonly-assembly-test.mjs && node scripts/sop-readonly-channel-test.mjs && node scripts/sop-readonly-state-test.mjs
+      - name: 任务中心种子台、录入 run、总开关和任务级派发开关、撤回、任务事件只增（录入发布已退役：404）
+        run: node scripts/taskcenter-intake-smoke.mjs
+      # OriginClaim 绑定形式：裁判是上游 verifyOriginClaim（钉在含 src/origin-claim.ts 的 master 提交），按关窗后的状态判
+      - uses: actions/checkout@v4
+        with:
+          repository: NelsonLongxiang/dsh-open-a2a-net
+          ref: cf4896164b5df2304fc5f5c7bb613cb865e924f6
+          path: dsh-open-a2a-net
+      - name: OriginClaim 绑定形式出站（#64 关窗后对端只认 Sig2：上游裁判·重放换路由/方法/主机皆拒·仅 v1 反例）
+        env:
+          A2A_ORIGIN_SRC: ${{ github.workspace }}/dsh-open-a2a-net/src/origin-claim.ts
+        run: node scripts/origin-claim-bound-smoke.mjs
+      - name: /a2a/direct 入站签名（WM_A2A_DIRECT_SIG accept/require/enforce·上游 signOriginClaim 签·篡改 body/方法/路径/过期/重放/身份不符/未登记/坏卡 401·取卡不跟随重定向·密钥轮换）
+        env:
+          A2A_ORIGIN_SRC: ${{ github.workspace }}/dsh-open-a2a-net/src/origin-claim.ts
+        run: node scripts/a2a-direct-signature-smoke.mjs
+      - name: Signed A2A direct and outbox reject redirects (#349, synthetic loopback only)
+        run: node scripts/a2a-bound-redirect-test.mjs
+      - name: 统一绑定表启动迁移只补不改（重启后撤销、mode、notify_url 不变，id 不变；旧表新增的自然键补进来）
+        run: node scripts/bindings-migrate-test.mjs
+      - name: /a2a/direct 入站签名拒收的对外应答统一；取卡冷却（逐字节相同·冷却期内只取一次卡·换钥匙冷却后生效·非法开关拒启动）
+        run: node scripts/a2a-direct-sig-uniform-test.mjs
+      - name: /a2a/direct 幂等登记落库（重启后同一 task_id 仍判 replay / conflict·30 分钟窗口边界·只存摘要·未绑定来源不占用 id）
+        run: node scripts/a2a-idempotency-test.mjs
+      - name: A2A 错误码表与 /api/health 的 a2a 块（每个原因有中文原因与处理办法·拒收计数·出站积压·公开计数并桶不泄露 SOP 是否存在）
+        run: node scripts/a2a-health-test.mjs
+      # 成员来源（#334）的指纹裁判：上游 src/canvas-id.ts 的 canvasOwnerFingerprint（钉在含它的 master 提交，单独目录）
+      - uses: actions/checkout@v4
+        with:
+          repository: NelsonLongxiang/dsh-open-a2a-net
+          ref: e58a54e6076e2966bfdea2a326fdf2569586a1cf
+          path: dsh-open-a2a-net-provenance
+      - name: 名片声明 canvasMemberProvenance 的义务（只承接本 zone、句柄唯一、只在本节点投递失败关闭、只由本节点密钥签发·上游 verifyOriginClaim 与 canvasOwnerFingerprint 裁判、重启不变、off 与之前相同、非法值拒启动）
+        env:
+          A2A_ORIGIN_SRC: ${{ github.workspace }}/dsh-open-a2a-net/src/origin-claim.ts
+          A2A_MEMBER_FP_SRC: ${{ github.workspace }}/dsh-open-a2a-net-provenance/src/canvas-id.ts
+        run: node scripts/a2a-member-provenance-test.mjs
+      - name: 席位 A2A 回执进事项（签名方 = 当初投递到的宿主·Sig3 不降级·别人的任务号照原路逐字节相同·别的团队签/没签名/重放/词表外/夹带指令/未采信上限·日志无签名材料）
+        run: node scripts/a2a-receipt-inbound-test.mjs && node scripts/a2a-roster-admission-test.mjs
+      - name: 团队的决策卡进「等你拍板」（观察者落地 T8·只认 Sig3 和钉住的公钥·团队要在签名宿主名册里·按 rev 去重、终态不复活·只给属主看）
+        run: node scripts/a2a-decision-cards-test.mjs
+      - name: "#1107 B-2 决策卡按人投递（席位分给谁卡投谁·总工卡留属主·没分配投属主·归属人停用回落属主·撤销后新卡回落属主老卡不动·改派只影响新卡·不进属主清单·管理员与命令行看全部）"
+        run: node scripts/a2a-decision-cards-assignee-test.mjs
+      - name: 名册以根地址和完整指纹为键（升级回填·回填不上的要人确认·同号两个节点都不匹配·换键后的旧行、停用、等确认新键的不匹配）
+        run: node scripts/a2a-roster-key-test.mjs
+      - name: 市场出站补 body 绑定签名 Sig3（a2aSendOutbound 与回执 outbox 都带 Sig2+Sig3·上游新版 verifyOriginClaim 判 bodyBound·改正文被拒·无正文只带 Sig2）
+        env:
+          A2A_ORIGIN_V3_SRC: ${{ github.workspace }}/dsh-open-a2a-net-provenance/src/origin-claim.ts
+        run: node scripts/a2a-outbound-sig3-test.mjs
+      - name: 席位用节点签名换短期 MCP 令牌（钉住的公钥验签·名册里的席位·别的宿主冒名/停用/待确认/时间窗/受众/重放一律同一个 401·每次调用复核·授权挂在席位主体上跨令牌保留·X-Team-Seat 只对账·限频）
+        run: node scripts/seat-token-test.mjs
+      - name: 工作台事件层 v1（安排一件事→事件→团队接单：先过目 held·负责人或管理层放行·自动派发·退避重试/dead·决定端点·撤回与途中撤回·派不了的团队不建事件·表单 unverified·只增日志·终态判据·事项和回填一致；旧的发布和管理员放行入口 404）
+        env:
+          A2A_ORIGIN_SRC: ${{ github.workspace }}/dsh-open-a2a-net/src/origin-claim.ts
+        run: node scripts/workbench-events-smoke.mjs
+      - name: 工作台事件出站的 caller_session 用 MARKET_TEAM（缺省与非缺省团队名各一例）
+        run: node scripts/workbench-events-market-team-test.mjs
+      - name: SSRF 默认关闭与启动告警（隔离实例）
+        run: node scripts/r1-ssrf-smoke.mjs
+      - name: R3 URL 登记准入（#258：精确许可·硬拒·全入口同核·import 全事务注错·审计日志）
+        run: node scripts/r3-url-allowlist-smoke.mjs && node scripts/workbench-register-required-desc-test.mjs
+      - name: 来源收敛（自产台/SOP 台只接受 GitHub 仓库 main·直接发布 410·sync 记 commit·替身仓库）
+        run: node scripts/github-source-smoke.mjs
+      - name: 导入导出（独立实例：replace 语义·内部路径行·掩码整批拒）
+        run: node scripts/import-smoke.mjs
+      - name: MCP 网关缺省开（#284·未设/空/on 匿名 401·off 告警·坏值拒启）
+        run: node scripts/gateway-default-smoke.mjs && node scripts/gateway-smoke.mjs
+      - name: MCP 上传完整性（base64 截断检测：size/sha256 不符拒收、64KB 边界疑似截断拒收、坏 base64 拒收、被拒不落库）
+        run: node scripts/mcp-upload-integrity-smoke.mjs
+      - name: 台的文件数上限（缺省 main 模式·浏览器上传与 MCP 原始字节同时抢最后一个名额·只进一笔其余 413·库里不超上限·磁盘不留多余文件）
+        run: node scripts/app-files-cap-race-test.mjs
+      - name: ygl-trees 作为 MCP 上游（#474：stdio 子进程·配置校验·环境不含口令·命令执行关闭·按会话授权·超时重启）
+        run: node scripts/ygl-upstream-smoke.mjs
+      - name: 全站登录门（WM_LOGIN_GATE：enforce 匿名 302/401·口令登录 cookie·限频退避·next 防外跳·台令牌/查看凭证·/mcp 网关·本机命令行·假身份来源·off 不变·坏值拒启）
+        run: node scripts/login-gate-smoke.mjs
+      - name: 登录门上线演练（enforce 隔离实例：MCP/健康/A2A/SOP/台与门户/生命周期/运维/回滚逐类真实请求）
+        run: node scripts/login-gate-rollout-check.mjs
+      - name: MCP 权限可见与自助申请（access_info 全目录·access_request 去重限频·管理员批准并集/驳回不动 grants/吊销不能批·app_data_submit 与 REST 同核契约校验·匿名 401）
+        run: node scripts/mcp-scope-unit-test.mjs && node scripts/mcp-access-smoke.mjs && node scripts/mcp-grant-scope-smoke.mjs && node scripts/mcp-newcomer-test.mjs && node scripts/mcp-upload-ticket-test.mjs && node scripts/mcp-download-ticket-test.mjs && node scripts/mcp-app-files-name-test.mjs
+      - name: 台文件下载热度（#1587 第 1 片：旧库补列且幂等·浏览器 GET、MCP REST、下载票三条路各记一次·304、416、HEAD、被拒不记·并发不丢·浏览器原有安全头经统一出口不丢·app_files_list 返回新字段）
+        run: node --disable-warning=ExperimentalWarning scripts/app-file-download-count-test.mjs
+      - name: 台文件久未使用的标记（#1587 第 2 片：旧库补列且幂等·起算日只写一次·没下载过的从起算日算、下载过的只看最后下载·阈值按整天·被 file_ids 引用的不标·软删的不标·引用查不出来整轮不标·只写元数据不动文件·三条列表入口的 stale 筛选与满页边界·非法取值被拒·下载后立即清空；定时器那一段真实跑一遍：到点真的标、出错不冒出回调、之后的轮次照排、卸载即停、非法阈值拒绝启动）
+        run: node --disable-warning=ExperimentalWarning scripts/app-file-stale-mark-test.mjs && node --disable-warning=ExperimentalWarning scripts/app-file-stale-timer-test.mjs
+      - name: 渐进开放第 0 步的两个测量脚本（上下文占用在隔离实例上量得出数字·频次报告只读、不输出会话名和参数）
+        run: node scripts/mcp-context-size.mjs --check && node scripts/mcp-usage-report.mjs --self-test
+      - name: 大结果给引用（两条通道一致·只给建它的会话·取时按原工具再判授权·分段读·过期·留痕·测试限值只在测试环境认）
+        run: node scripts/mcp-result-ref-test.mjs
+      - name: 技能版本链的快照路径只给管理员（远程匿名、本机页面、MCP 会话都拿不到；管理口令、本机命令行拿得到；摘要照给）
+        run: node scripts/skill-versions-path-test.mjs
+      - name: MCP 内嵌 REST / OpenAPI（文件：99MB 流式上传 sha256 一致·Range/ETag 下载·415·403/401；资源：列文件/读数据/SOP 附件；工具映射与 /mcp 同链·审计 channel=rest·匿名 5MB 413）
+        run: node scripts/mcp-rest-smoke.mjs && node scripts/mcp-rest-smoke.mjs --login-gate
+      - name: 台数据与附件的读守卫（台令牌、管理员或本机命令行；匿名、跨站、员工、别台令牌、换过的令牌一律 403 且先于查台；查看凭证只认下载；告警模式；MCP 按台授权）
+        run: node scripts/app-data-read-guard-smoke.mjs
+      - name: 自产台单文件下载票（#266 §3.2：发票/验票/用尽/过期四路径·绑台绑文件·与读守卫共存）
+        run: |
+          node --disable-warning=ExperimentalWarning scripts/app-dl-ticket-test.mjs
+          node --disable-warning=ExperimentalWarning scripts/app-dl-ticket-test.mjs --login-gate
+          node --disable-warning=ExperimentalWarning scripts/app-dl-ticket-test.mjs --login-gate --warn
+      - name: 台令牌按台（#198、#266 A04 跨台那一半与 A15）——页面注入令牌·沙箱页 Origin null 加令牌才给 CORS·别的台的令牌读不通·预检不要令牌也不给数据
+        run: |
+          src="${{ runner.temp }}/app-token-198-src"
+          mkdir -p "$src/apps" "$src/skill-snapshots" "$src/uploads"
+          # 空的源数据目录：加载一次 db.ts 建好主库，脚本照规矩从它拷一份到自己的隔离目录再起实例（不碰任何真实数据）
+          DATA_DIR="$src" NODE_ENV=test node --disable-warning=ExperimentalWarning --input-type=module -e "await import('./server/src/db.ts')"
+          node scripts/app-token-198-smoke.mjs --target-mode isolated --isolated-root "${{ runner.temp }}" --source-data "$src"
+      - name: 台的提交和附件（数据面、文件面冒烟；同台同幂等键并发只落一行，不出 500）
+        run: node scripts/appdata-smoke.mjs && node scripts/appfiles-smoke.mjs
+      - name: 台的提交和附件存进卡片的台库（WM_APP_DATA_STORE 三档；先写主库再照抄、按摘要对齐、迁移能重复跑、只删卡片也删提交；三档录带零差异；main 和 bench 两个实例逐条一样；bench 档同键并发不出 500；久未使用筛选在两档下逐字节一样；台库 RPC 的登记表、核心类、客户端三者对得上）
+        run: node scripts/app-data-store-test.mjs && node scripts/app-data-diff-test.mjs && node --disable-warning=ExperimentalWarning scripts/app-file-stale-store-test.mjs && node --disable-warning=ExperimentalWarning scripts/bench-store-methods-test.mjs && WM_APP_DATA_STORE=bench node scripts/appdata-smoke.mjs && WM_APP_DATA_STORE=shadow node scripts/route-replay-test.mjs app-data && WM_APP_DATA_STORE=bench node scripts/route-replay-test.mjs app-data && WM_APP_DATA_STORE=shadow node scripts/route-replay-test.mjs mcp-rest && WM_APP_DATA_STORE=bench node scripts/route-replay-test.mjs mcp-rest
+      - name: SOP run 的写守卫（上传令牌、管理员或本机命令行；匿名、别的 run 的令牌、已结束的 run、员工、跨站一律 403 且先于查 run；开建照旧开放；告警模式）
+        run: node scripts/sop-run-write-guard-smoke.mjs
+      - name: 作废一次流程执行（只有管理员和本机命令行，上传令牌不行·要写原因·内容和附件都留着、记下谁和为什么·派单方收到 abandoned 回执且原因拼不出假机器行·和完成抢着办只有一个成·离线撤销一字不差）
+        run: node --disable-warning=ExperimentalWarning scripts/sop-run-void-test.mjs
+      - name: 两个守卫告警档的计数接进 /api/health（warn 档匿名读、写各一次管理读看到加一·按路由模板和调用方类别·非管理读和口令不对看不到·不带台名、run 号、会话·enforce 档为空）
+        run: node scripts/health-guard-warn-counts-test.mjs
+      - name: 工作台变量与常量（#336：三类台隔离·权限·常量保护·并发 409·重启恢复·MCP；常量谁写的谁维护）
+        run: node scripts/workbench-vars-smoke.mjs && node scripts/workbench-const-owner-smoke.mjs
+      - name: MCP design_standard 只读读取设计标准（模块+实例·网关开关两态）
+        run: node scripts/design-standard-smoke.mjs
+      - name: design token 管线（#315：产物与 DESIGN.md 同步·引用解析·主题与侧栏不写死色值）
+        run: node scripts/design-tokens-smoke.mjs
+      - name: SOP 定义只读接口（#318：published 公开·draft/deprecated 仅管理员·不带步骤正文·冷版本 404）
+        run: node scripts/sop-definition-smoke.mjs
+      - name: 自产台/SOP 台卡片健康核实台本身（不存在或未上架记 down）与 sop_run_get 时间字段
+        run: node scripts/self-hosted-health-smoke.mjs
+      - name: LayerFS 存活/就绪与删台兜底冒烟
+        run: node scripts/layerfs-health-delete-smoke.mjs
+      - name: sop_run_list 翻页冒烟（limit/offset·同时间戳按 id 排定）
+        run: node scripts/sop-run-list-page-smoke.mjs
+      - name: 技能迁移 LayerFS 冒烟（0 字节文件照常迁移·读回摘要一致才记 commit_id·摘要不符留档）
+        run: node scripts/skill-migrate-layerfs-smoke.mjs
+      - name: 技能影子补推冒烟（导入器写的当前版本定时补推·推完读回一致才记 succeeded·LayerFS 不通不刷屏、不挡启动、每轮撞一次就停·恢复后接着推·二进制记 skipped·摘要不符记 failed·读回不一致下一轮重试·重建同时写 commit_id 和状态、旧版本回到 pending）
+        run: node scripts/skill-shadow-catchup-smoke.mjs
+      - name: LayerFS 适配器请求体按整流解码（多字节 UTF-8 跨 TCP 分块不碎成 U+FFFD·3 字节标点 1+2/2+1 切分·16K 对齐·emoji·ASCII·空体/非法 JSON 契约不变）
+        run: node scripts/layerfs-readbody-utf8-test.mjs
+      - name: 技能发布按字节冒烟（base64 二进制往返：快照/导出/钉装校验逐字节一致·同内容 409·影子 skipped·MCP skill_publish 上传/发版/更新）
+        run: node scripts/skill-binary-publish-smoke.mjs
+      - name: 技能回滚冒烟（回滚=移当前版本指针不新增版本·不撞同指纹唯一索引·回滚后缺省取装/导出/安装计划/校验=目标版本·二进制逐字节一致·MCP 变更申请批准同一执行体·发新版恢复跟随最新·预置孤儿版本目录挪进 .orphans 不混写）
+        run: node scripts/skill-rollback-smoke.mjs
+      - name: 技能导入冒烟（隔离库·源 C 导入、同内容不升版、改了升版旧版不变、无 frontmatter 跳过·导入试跑报技能自己写的版本号，顶层和 metadata 下都认，本仓 skills/ 每个都报得出）；点名导入对抗组（#783：--only 写法/不认识/歧义零写入·只读试跑·同内容不碰·前态指纹·中途失败整体回滚）
+        run: node scripts/skill-import-smoke.mjs && node scripts/skill-import-only-test.mjs
+      - name: 上线冷备的两趟拷贝（停机前拷一份、停下只补改过的·同大小且 mtime 设回去的改动也认得出·停机那趟源还在变就不算成·不是自己建的目录不动·源是空的不清副本）
+        run: node scripts/volume-copy-test.mjs
+  # 从 tsc-and-syntax 分出来并行跑的 8 个重套件（各自起隔离实例，不用前面步骤的产物）。
+  # 秒级单测、类型检查和路线体检留在 tsc-and-syntax；新加的重套件放这里或 server-smokes 都行，只看几边的时长差不多。
   server-suites:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
@@ -1042,7 +976,7 @@ jobs:
       - name: 对外断开（WM_OUTBOUND=off：假网络记账，进程层 17 种出站办法一律在发出前被拦、实例层各触发点走一遍假网络收到 0 个连接、投递与回执保持 pending 不判死、自检与健康检查看得见；对照组不开开关必须收到连接；非法值拒绝启动）
         run: node scripts/outbound-off-test.mjs && node scripts/bench-outbound-off-test.mjs && node scripts/bench-views-entry-test.mjs && node scripts/bench-mcp-test.mjs && node scripts/bench-views-dept-test.mjs && node scripts/knowledge-test.mjs && node scripts/knowledge-lifecycle-test.mjs && node scripts/knowledge-remember-test.mjs && node scripts/knowledge-write-claim-test.mjs && node scripts/attention-via-ledger-test.mjs && node scripts/knowledge-remember-offline-test.mjs && node scripts/answer-text-test.mjs && node scripts/knowledge-visibility-test.mjs
       - name: 路由录制回放（搬路由之前录下的应答，对同一组请求重放，状态码、响应头、响应体必须零差异；每条路由都有未授权、参数非法、正常三类，按录下来的应答核对；自检先红后绿）
-        run: node scripts/route-replay-test.mjs --selftest && node scripts/route-replay-test.mjs
+        run: node scripts/route-replay-test.mjs --selftest && node scripts/route-replay-test.mjs --jobs=4
       - name: Startup security self-probe (#326, loopback synthetic only)
         run: node scripts/startup-security-self-probe-test.mjs && node scripts/startup-security-self-probe-http-test.mjs
       - name: 对端钉住的公钥接上入站与出站（回执、跟进、名册只认钉住的那把，改钥待确认、停用的不收·投递和回给团队的消息过 canDeliver，不能发的挂起不判死）

@@ -8,7 +8,8 @@
  *
  *   node scripts/judgment-compare-report.mjs [--out 报告.md] [--replay-only] [--require-zero] [--from 比对输出.jsonl ...]
  *   node scripts/judgment-compare-report.mjs --snapshot 比对结果.json [--since 上一次的比对结果.json] [--out 报告.md] [--require-zero]
- *   --require-zero：有不一致就失败（CI 用：只跑回放，守住内置身份清单和细分动作不漂移）
+ *   --require-zero：有不一致、回放没跑完都失败（CI 用：只跑回放，守住内置身份清单和细分动作不漂移）
+ *   --until-mismatch：回放见到第一处不一致就停，报告只有到那里为止的数（变异测试用）
  *   --from：不起实例、不跑脚本，只汇总给出的比对输出（WM_JUDGMENT_COMPARE_OUT 的文件）；可以给多个
  *   --snapshot：不起实例、不跑脚本，汇总 GET /api/judgment/compare 的应答（存成文件）。生产上不用开 WM_JUDGMENT_COMPARE_OUT
  *     （那个文件每比一次加一行、不轮转），比对的库本来就按路由、结果攒着计数，拿这个接口的应答就够出「按域」那张表。
@@ -49,7 +50,7 @@ function run(name, cmd, args) {
 }
 
 const offline = fromFiles.length > 0 || !!snapshotFile;
-const runs = offline ? [] : [run('route-replay', process.execPath, ['scripts/route-replay-test.mjs'])];
+const runs = offline ? [] : [run('route-replay', process.execPath, ['scripts/route-replay-test.mjs', ...(argv.includes('--until-mismatch') ? ['--until-mismatch'] : [])])];
 if (!replayOnly && !offline) {
   const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
   // node scripts/ci-suite.mjs <套件> 展开成它收集到的每个脚本，各自单独记一份比对（和原来 ci.yml 里逐个写时一样）
@@ -159,5 +160,8 @@ if (requireZero) {
     process.exit(1);
   }
   if (compared === 0) { console.log('  ✗ 一次比对都没有（比对没打开？）'); process.exit(1); }
+  // 退出 1 是跑完了、有应答和录下来的不一样（另有一项专门管）；别的退出码是中途断了：没跑到的那些有没有不一致，不知道
+  const cut = runs.find((r) => r.name === 'route-replay' && r.status !== 0 && r.status !== 1);
+  if (cut) { console.log(`  ✗ 回放没跑完（退出 ${cut.status}），不能算不一致为 0`); process.exit(1); }
   console.log(`  ✓ 比对 ${compared} 次，不一致为 0`);
 }

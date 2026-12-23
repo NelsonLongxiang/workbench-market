@@ -106,6 +106,8 @@ for (const total of [1, 2, 4, 6]) {
 ok('空清单分片返回空数组且不抛错', assignShard([], 2, 4, { shardOneHeadroom: headroom }).length === 0);
 ok('orderMutantsByWeight 保持确定性（最重变体排第一）', mutantWeight(orderMutantsByWeight(realMutants)[0]) === Math.max(...realMutants.map(mutantWeight)));
 ok('未知套件走默认权重', suiteWeight('unknown-future-suite.mjs') === 10);
+const ZERO = 'judgment-compare-zero-test.mjs';
+ok('判定比对在变体里按见红就停算，基线照整套回放算', mutantWeight({ suites: [ZERO] }) * 4 < suiteWeight(ZERO) && mutantWeight({ suites: [ZERO, 'grants-smoke.mjs'] }) === mutantWeight({ suites: [ZERO] }) + suiteWeight('grants-smoke.mjs') && estimateBaselineHeadroom([ZERO], 2) === 2 * suiteWeight(ZERO));
 
 console.log('四、CLI fail-closed 守卫');
 const runCli = (args) => spawnSync(process.execPath, [join(HERE, 'identity-seam-mutation.mjs'), ...args], { encoding: 'utf8', timeout: 5000 });

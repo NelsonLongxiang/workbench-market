@@ -13,33 +13,36 @@
 export const MAX_SHARDS = 32;
 
 /**
- * 各套件在 CI（ubuntu-24.04）上的参考墙钟权重（秒），用于 LPT 排序与分片均衡。
+ * 各套件在 CI（ubuntu-24.04）上的参考墙钟权重（秒，2026-12-23 按四个分片的日志拟合），用于 LPT 排序与分片均衡。
  * 未列出的套件走默认权重（10 秒）；权重只影响排程顺序与分片均衡，绝不影响跑哪些或判定强度。
  */
 export const SUITE_WEIGHT = Object.freeze({
   'judgment-compare-zero-test.mjs': 240,
-  'feishu-login-smoke.mjs': 60,
-  'grants-smoke.mjs': 40,
-  'principal-fold-test.mjs': 30,
-  'system-admin-boundary-test.mjs': 25,
+  'feishu-login-smoke.mjs': 45,
+  'grants-smoke.mjs': 42,
+  'principal-fold-test.mjs': 15,
   'judgment-compare-smoke.mjs': 15,
-  'feishu-offboard-smoke.mjs': 13,
-  'session-persistence-test.mjs': 12,
-  'judgment-compare-sweep-test.mjs': 12,
-  'local-accounts-test.mjs': 10,
-  'identity-seam-smoke.mjs': 8,
-  'role-presets-test.mjs': 8,
-  'custom-roles-smoke.mjs': 8,
-  'team-assistant-mark-test.mjs': 8,
-  'workbench-const-owner-smoke.mjs': 8,
-  'portal-odoo-session-smoke.mjs': 8,
-  'portal-access-test.mjs': 8,
-  'work-item-views-test.mjs': 8,
+  'feishu-offboard-smoke.mjs': 12,
+  'local-accounts-test.mjs': 12,
+  'system-admin-boundary-test.mjs': 8,
+  'portal-access-test.mjs': 7,
+  'session-persistence-test.mjs': 6,
+  'identity-seam-smoke.mjs': 6,
+  'team-assistant-mark-test.mjs': 6,
+  'workbench-const-owner-smoke.mjs': 6,
+  'judgment-compare-sweep-test.mjs': 5,
+  'portal-odoo-session-smoke.mjs': 5,
+  'custom-roles-smoke.mjs': 3,
+  'role-presets-test.mjs': 2,
+  'work-item-views-test.mjs': 2,
   'identity-contract-test.mjs': 2,
   'principal-service-test.mjs': 2,
 });
 
 export const DEFAULT_SUITE_WEIGHT = 10;
+
+/** 在变体里比单独跑快的套件：判定比对见到第一条不一致就停，不用把回放跑完（没改过的副本照样跑完，按上面的算）。 */
+export const EARLY_STOP_WEIGHT = Object.freeze({ 'judgment-compare-zero-test.mjs': 45 });
 
 export function suiteWeight(script) {
   return SUITE_WEIGHT[script] ?? DEFAULT_SUITE_WEIGHT;
@@ -49,7 +52,7 @@ export function mutantWeight(mutant) {
   const suites = Array.isArray(mutant?.suites) ? mutant.suites : [];
   if (suites.length === 0) return DEFAULT_SUITE_WEIGHT;
   let total = 0;
-  for (const s of suites) total += suiteWeight(s);
+  for (const s of suites) total += EARLY_STOP_WEIGHT[s] ?? suiteWeight(s);
   return total;
 }
 
