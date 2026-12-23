@@ -649,7 +649,6 @@ CREATE TABLE IF NOT EXISTS mcp_calls (
   duration_ms INTEGER NOT NULL DEFAULT 0,
   args_sha256 TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS idx_mcp_calls_session ON mcp_calls (session_name, at);
 -- #309 phase2：run 私有读授权（cap 只存摘要；grant 主体制，缺归属即拒私有值）
 CREATE TABLE IF NOT EXISTS sop_run_read_caps (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -887,6 +886,8 @@ try {
 // MCP 内嵌 REST：文件 sha256 入库时存下，下载 ETag 不再整份重算（存量行首次下载时回写）
 try { addColumnIfMissing('app_files', "sha256 TEXT NOT NULL DEFAULT ''"); } catch { /* 列已在 */ }
 try { addColumnIfMissing('mcp_calls', "channel TEXT NOT NULL DEFAULT 'mcp'"); } catch { /* 列已在 */ }
+// 按（会话名、时间）的旧索引撤掉：没有一处按会话名查这张表（唯一的读取按来源筛、按 id 倒序取最近几条），每次调用却都要多写它一遍
+db.exec('DROP INDEX IF EXISTS idx_mcp_calls_session');
 // 阶段七：席位换来的令牌调用时记下席位（seat = <host>:<seat_id>，从令牌认出来）；claimed_seat 是请求头 X-Team-Seat 自报的，只拿来对账，不认作身份或授权
 try { addColumnIfMissing('mcp_calls', "seat TEXT NOT NULL DEFAULT ''"); addColumnIfMissing('mcp_calls', "claimed_seat TEXT NOT NULL DEFAULT ''"); addColumnIfMissing('mcp_calls', "token_ref TEXT NOT NULL DEFAULT ''"); } catch { /* 列已在 */ }
 // #1462：一条调用是谁发起的。几个客户端共用一个会话身份时，只看 session_name 追不出写入是哪台机器/哪个客户端做的。

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
  * #1462：旧库（mcp_calls 还没有 client_addr / client_info / transport_id 三列）升级后能打开、补齐、旧行不丢。
+ * 没人用的旧索引 idx_mcp_calls_session 升级时撤掉，旧行一条不少。
  * 独立实例；只在本机回环；合成数据。
  */
 import { freePort } from './lib/free-port.mjs';
@@ -16,11 +17,12 @@ const ADMIN = 'oldcols-synthetic-admin';
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
 const J = (x) => JSON.stringify(x);
+const OLD_ROWS = 300;
 
 rmSync(DATA, { recursive: true, force: true });
 mkdirSync(DATA, { recursive: true });
 
-// 先造一个「旧库」：只有老列，且已有一行历史调用
+// 先造一个「旧库」：只有老列、带着旧索引，且已有历史调用
 const DB = join(DATA, 'workbench-market.db');
 {
   const db = new DatabaseSync(DB);
@@ -36,8 +38,10 @@ const DB = join(DATA, 'workbench-market.db');
       duration_ms INTEGER NOT NULL DEFAULT 0,
       args_sha256 TEXT NOT NULL DEFAULT ''
     );
+    CREATE INDEX idx_mcp_calls_session ON mcp_calls (session_name, at);
   `);
-  db.prepare("INSERT INTO mcp_calls (session_name, method, tool) VALUES ('legacy-session', 'tools/call', 'workbench_list')").run();
+  const old = db.prepare("INSERT INTO mcp_calls (session_name, method, tool) VALUES ('legacy-session', 'tools/call', 'workbench_list')");
+  for (let i = 0; i < OLD_ROWS; i++) old.run();
   db.close();
 }
 
@@ -65,7 +69,11 @@ try {
       J(legacy && { a: legacy.client_addr, i: legacy.client_info, t: legacy.transport_id }));
     const db2 = new DatabaseSync(DB);
     const cols = db2.prepare("PRAGMA table_info('mcp_calls')").all().map((c) => c.name);
+    const idx = db2.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'mcp_calls'").all().map((r) => r.name);
+    const kept = db2.prepare("SELECT count(*) AS n FROM mcp_calls WHERE session_name = 'legacy-session'").get().n;
+    const sound = db2.prepare('PRAGMA integrity_check').get().integrity_check;
     db2.close();
+    ok(`旧索引撤掉了，${OLD_ROWS} 行历史调用一条不少，库是好的`, idx.length === 0 && kept === OLD_ROWS && sound === 'ok', J({ idx, kept, sound }));
     ok('三列都在表里', ['client_addr', 'client_info', 'transport_id'].every((c) => cols.includes(c)), J(cols));
   }
 } catch (e) { console.error(String(e?.stack ?? e)); fail += 1; }
