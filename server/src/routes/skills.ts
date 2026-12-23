@@ -29,6 +29,7 @@ export interface SkillDeps {
   skillTicketKey: (ticket: string) => string;
   skillVersionDir: (slugIn: unknown, versionIn: unknown) => { row: any; target: any; dir: string };
   skillPackage: (row: any, target: any, dir: string) => Buffer;
+  skillRead: (slugIn: unknown, pathIn: unknown, versionIn: unknown) => Record<string, unknown>;
   skillPkgDir: (slug: string) => string;
   SKILL_DL_MAX: number;
   executeSkillRollback: (slug: string, targetVersion: number, reviewedBy: string) => Promise<Record<string, unknown>>;
@@ -41,7 +42,7 @@ export interface SkillDeps {
 }
 
 export function registerSkillRoutes(app: HttpService, deps: SkillDeps): void {
-  const { adminGuard, adminRead, wrap, bad, resolveSnap, skillPublishCore, skillTicketKey, skillVersionDir, skillPackage, skillPkgDir, SKILL_DL_MAX, executeSkillRollback, executeSkillDelete, layerfsPublish, LAYERFS_SKILLS_PROJECT, layerfsServiceBase, rebuildWmSkills, ustarTar } = deps;
+  const { adminGuard, adminRead, wrap, bad, resolveSnap, skillPublishCore, skillTicketKey, skillVersionDir, skillPackage, skillRead, skillPkgDir, SKILL_DL_MAX, executeSkillRollback, executeSkillDelete, layerfsPublish, LAYERFS_SKILLS_PROJECT, layerfsServiceBase, rebuildWmSkills, ustarTar } = deps;
   // ---------- 技能市场钉装与审计（P1-b · 方案 §1：市场侧 manifest+校验 API+巡检，不动 DSH catalog）----------
   app.post('/api/skills/:slug/install', { action: 'skill.install', kind: 'admin' }, wrap(async (req, res) => {
     if (!adminGuard(req, res)) return;
@@ -195,6 +196,11 @@ export function registerSkillRoutes(app: HttpService, deps: SkillDeps): void {
     res.setHeader('Content-Disposition', 'attachment; filename="' + row.slug.replace(/[^a-z0-9._-]/gi, '_') + '-v' + v + '.tar"');
     res.setHeader('X-Expected-Digest', target.tree_digest);
     res.end(tar);
+  });
+
+  // 技能页看正文：当前版本里的一个文件（缺省 SKILL.md）和文件清单。和 MCP 的 skill_read 是同一个函数；给谁看和上面的整包导出一样
+  app.get('/api/skills/:slug/file', { action: 'skill.file', kind: 'read' }, (req, res) => {
+    res.json(skillRead(req.params.slug, req.query.path, undefined));
   });
 
   // #94 S3③：agent 端摘要上报（K14 漂移记——match/drift 双态入档）

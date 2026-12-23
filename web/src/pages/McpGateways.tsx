@@ -14,7 +14,8 @@ import WmPage from '../components/WmPage';
 import AlsoInAttention from '../components/AlsoInAttention';
 import RelTime from '../components/RelTime';
 import { adminActive, adminLogin, apiFetch, checkAdminToken, setAdminToken, subscribeAdminToken } from '../admin-token';
-import { api } from '../api';
+import { api, getMarketSkillFile } from '../api';
+import { skillHref } from '../market-view';
 import {
   formatGrantViewLabel,
   formatGrantViewTooltip,
@@ -35,6 +36,21 @@ import {
   upstreamPutEntry,
   upstreamReachabilityState,
 } from '../mcp-gateways-view';
+
+/** 拿到令牌的人接下来要知道怎么调：技能「能力接入」里讲 REST 接口的那一页。库里没有这一页就什么都不写；新开一页，只显示一次的令牌还留在这里 */
+const REST_GUIDE = 'references/rest.md';
+function RestGuideLink() {
+  const [to, setTo] = useState('');
+  useEffect(() => {
+    let live = true;
+    void getMarketSkillFile('wm-capability-access', REST_GUIDE).then((r) => {
+      const slug = r.status === 200 ? (r.body as { slug?: unknown } | null)?.slug : null;
+      if (live && typeof slug === 'string') setTo(skillHref(slug, REST_GUIDE));
+    });
+    return () => { live = false; };
+  }, []);
+  return to ? <Typography.Paragraph data-testid="mcp-rest-guide">拿令牌怎么调接口，把这一页一起发给对方：<a href={to} target="_blank" rel="noopener noreferrer">REST 接口说明</a></Typography.Paragraph> : null;
+}
 
 /** #379 / #474：上游带可达状态（reachable=null 表示未探测或已停用） */
 type McpUpstreamRow = McpUpstreamViewRow;
@@ -253,6 +269,7 @@ export default function McpGateways() {
             <Typography.Paragraph copyable className="wm-mono wm-break wm-caption">
               {b.token}
             </Typography.Paragraph>
+            <RestGuideLink />
             <Typography.Text type="secondary">新会话授权为空（默认拒绝）——请到 grants 编辑器分配工具。</Typography.Text>
           </div>
         ),

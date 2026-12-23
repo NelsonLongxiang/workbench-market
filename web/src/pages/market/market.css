@@ -22,3 +22,6 @@
 .wm-wbd-name { margin: 0; font-size: var(--wm-font-size-title); font-weight: var(--wm-font-weight-title); color: var(--wm-color-text); }
 .wm-wbd-sub { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
 .wm-wbd-desc { color: var(--wm-color-text); white-space: pre-wrap; }
+
+/* 技能页「正文」右上角选文件：文件名有长有短，给定宽度；窄屏不把标题挤没 */
+.wm-skd-files { width: 260px; max-width: 60vw; }

@@ -2839,7 +2839,7 @@ function ustarTar(files: { path: string; content: string | Buffer }[], opts: { p
 }
 
 
-registerSkillRoutes(http, { adminGuard, adminRead: (req) => settingsAdminRead(req), wrap, bad, resolveSnap, skillPublishCore, skillTicketKey, skillVersionDir, skillPackage, skillPkgDir, SKILL_DL_MAX, executeSkillRollback, executeSkillDelete, layerfsPublish, LAYERFS_SKILLS_PROJECT, layerfsServiceBase, rebuildWmSkills, ustarTar });
+registerSkillRoutes(http, { adminGuard, adminRead: (req) => settingsAdminRead(req), wrap, bad, resolveSnap, skillPublishCore, skillTicketKey, skillVersionDir, skillPackage, skillRead, skillPkgDir, SKILL_DL_MAX, executeSkillRollback, executeSkillDelete, layerfsPublish, LAYERFS_SKILLS_PROJECT, layerfsServiceBase, rebuildWmSkills, ustarTar });
 // 技能影子的定时补推（导入器写的版本、推失败的、重建漏掉的）：挂在根上下文上，卸载时一起停
 startSkillShadowCatchUp({ layerfsPublish, layerfsServiceBase, LAYERFS_SKILLS_PROJECT, resolveSnap });
 

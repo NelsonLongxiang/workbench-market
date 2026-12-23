@@ -255,7 +255,8 @@ try {
     ok('G5 技能包下载票据路径放行到路由（假票 404，不是 401）', dl.status === 404, `${dl.status}`);
     const dl2 = await req(B, 'GET', '/api/skills/dl/not-a-ticket', REMOTE);
     const sk = await req(B, 'GET', '/api/skills', REMOTE);
-    ok('G5 票号格式不对、技能列表仍要登录', dl2.status === 401 && sk.status === 401, `${dl2.status} ${sk.status}`);
+    const skf = await req(B, 'GET', '/api/skills/any/file', REMOTE), skd = await req(B, 'GET', '/api/skills/dl/file', REMOTE);
+    ok('G5 票号格式不对、技能列表、技能正文（标识写成 dl 的也一样）仍要登录', [dl2, sk, skf, skd].every((x) => x.status === 401), [dl2, sk, skf, skd].map((x) => x.status).join(' '));
     const ar = await req(B, 'POST', '/api/bench-views/demo/accept-redeem', REMOTE, { ticket: 'x' });
     ok('G5 验收兑票路径 POST 放行到路由（缺省关回 404，不是 401）', ar.status === 404, `${ar.status}`);
     for (const [label, method, badPath] of [

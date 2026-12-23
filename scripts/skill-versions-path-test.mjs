@@ -103,7 +103,7 @@ try {
   const pub = await tc('skill_publish', { slug: SLUG, files: [{ path: 'SKILL.md', sha256: putOut?.sha256 }], changelog: 'v3 经 MCP' });
   ok('MCP skill_publish：发成功、应答里没有 skill-snapshots/', !pub.err && pub.text.includes('"version"') && !pub.raw.includes('skill-snapshots/'), pub.raw.slice(0, 300));
   // 整体扫一遍：非管理员能调的技能接口和 MCP 工具
-  for (const [label, path] of [['GET /api/skills', '/api/skills'], ['GET /api/skills/:slug/versions', `/api/skills/${encodeURIComponent(SLUG)}/versions`], ['GET /api/skills/:slug/verify', `/api/skills/${encodeURIComponent(SLUG)}/verify`], ['GET /api/skills/role-packs', '/api/skills/role-packs']]) {
+  for (const [label, path] of [['GET /api/skills', '/api/skills'], ['GET /api/skills/:slug/versions', `/api/skills/${encodeURIComponent(SLUG)}/versions`], ['GET /api/skills/:slug/verify', `/api/skills/${encodeURIComponent(SLUG)}/verify`], ['GET /api/skills/:slug/file', `/api/skills/${encodeURIComponent(SLUG)}/file`], ['GET /api/skills/role-packs', '/api/skills/role-packs']]) {
     const x = await call('GET', path, null, REMOTE);
     ok(`远程匿名 ${label}：应答里没有 skill-snapshots/`, !JSON.stringify(x.body).includes('skill-snapshots/'), `status=${x.status} ${JSON.stringify(x.body).slice(0, 160)}`);
   }
