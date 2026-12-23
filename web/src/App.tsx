@@ -8,6 +8,7 @@ import { shellSeed } from './cordis-shell/boot-browser';
 import DialogHost from './cordis-shell/DialogHost';
 import type { LayoutPluginId } from './cordis-shell/layout-plan';
 import { extensionRouteOverlaps, framelessUseRoutes, shellRoutesAfterExtensions, shellRoutesBeforeExtensions } from './cordis-shell/route-plan';
+import PageBoundary from './components/PageBoundary';
 import Shell from './components/Shell';
 import { KeyOutlined } from '@ant-design/icons';
 import { api } from './api';
@@ -229,7 +230,7 @@ function AppLayout({ gen, admin }: { gen: number; admin: boolean }) {
   return (
     <Layout gen={gen} admin={admin}>
       <OutboundBanner />
-      <MarketRoutes frameless={selection.layout === 'frameless-use'} />
+      <PageBoundary at={location.pathname + location.search}><MarketRoutes frameless={selection.layout === 'frameless-use'} /></PageBoundary>
       {/* #1108 对话框试点：对话框由外壳统一画（槽 wm.dialog），页面只留触发入口 */}
       <DialogHost />
     </Layout>

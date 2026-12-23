@@ -66,6 +66,7 @@ try {
     'scripts/market-detail-browser.py',
     'scripts/work-item-extras-browser.py',
     'scripts/shell-interaction-browser.py',
+    'scripts/page-crash-browser.py',
   ]) {
     const py = spawn(pythonBin(), [script, cfg], { stdio: 'inherit' });
     code |= await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
