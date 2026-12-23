@@ -105,7 +105,7 @@ export function PieBlock({ label, value, donut, onSelect, ...frame }: PieBlockPr
   const option = useMemo(() => pieOption(m.slices, TOKENS, { donut, merged: m.merged, legendBelow }), [m, donut, legendBelow]);
   const aria = `${typeof frame.title === 'string' ? frame.title : '占比'}：${m.slices.map((s) => `${s.name} ${s.value}`).join('；')}`;
   return (
-    <BlockFrame {...frame} kind="pie" data={m.slices.length ? frame.data : null}>
+    <BlockFrame {...frame} kind="pie" data={m.slices.length ? frame.data : null} empty={frame.data?.rows?.length ? '没有大于 0 的数，画不出占比' : frame.empty}>
       <Canvas option={option} label={aria} onPick={onSelect ? (p) => { const s = m.slices.find((z) => z.name === p.name); if (s) onSelect(s.rows, s.name); } : undefined} />
       {m.merged ? mergedNote : null}
     </BlockFrame>

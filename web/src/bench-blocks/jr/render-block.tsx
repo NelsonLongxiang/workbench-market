@@ -32,8 +32,8 @@ export interface BlockCtx {
   live: Pick<BenchViewProps, 'filterValue' | 'tableDisabled' | 'viewHref'>;
 }
 export interface BlockProps extends BlockCtxLive { block: Block; index: number; span: Span; settings: BlockSettings }
-/** 只有对应的那类块才拿得到：筛选栏拿 filterValue、params，表格拿 tableDisabled，记录卡拿 viewHref */
-interface BlockCtxLive extends Pick<BenchViewProps, 'filterValue' | 'tableDisabled' | 'viewHref'> { params?: Record<string, string> }
+/** 只有对应的那类块才拿得到：筛选栏拿 filterValue、params，表格拿 tableDisabled，记录卡拿 viewHref；empty 是空块要说的那句，只给空的块 */
+interface BlockCtxLive extends Pick<BenchViewProps, 'filterValue' | 'tableDisabled' | 'viewHref'> { params?: Record<string, string>; empty?: string }
 
 /** 表格块：数据和说法没变时，交给表格的参数也不换新的，几千行就不用重画 */
 function TableView({ block: b, common, dense, bench, disabled, onEdited }: { block: Block; common: { data: Block['data'] | null; [k: string]: unknown }; dense?: boolean; bench?: string; disabled?: boolean; onEdited?: () => void }) {
@@ -44,17 +44,17 @@ function TableView({ block: b, common, dense, bench, disabled, onEdited }: { blo
   return bench && context ? <NativeTable {...props} bench={bench} context={context} disabled={disabled} editable={b.editable} can_submit={b.can_submit} onEdited={onEdited} /> : <TableBlock {...props} />;
 }
 
-export function renderBenchBlock({ block: b, index: i, span, settings, filterValue, params, tableDisabled, viewHref }: BlockProps) {
+export function renderBenchBlock({ block: b, index: i, span, settings, filterValue, params, empty, tableDisabled, viewHref }: BlockProps) {
   const { loading, onParams, onSubmit, onEdited, formDisabledReason, frame, dense, hideFilters, showReportOnly = false, tableBench } = settings;
   if (b.report_only === true && !showReportOnly) return null;
 
-  const common = { frame, title: b.title, span, loading, error: b.error ?? null, data: b.data ?? null };
+  const common = { frame, title: b.title, span, loading, error: b.error ?? null, data: b.data ?? null, empty };
   if (b.type === 'filter-bar') return hideFilters ? null : <FilterBar key={i} frame={frame} title={b.title} span={common.span} fields={(b.fields as FilterField[]) ?? []} value={filterValue ? filterBarValue((b.fields as FilterField[]) ?? [], filterValue) : params ?? {}} valueLabels={b.value_labels} onChange={onParams} />;
   if (b.type === 'form') return <FormBlock key={i} frame={frame} title={b.title} span={common.span} error={b.error ?? null} fields={(b.columns as FormField[]) ?? []} submitLabel={str(b.submit_label) || undefined} onSubmit={(v) => onSubmit(i, v)} disabledReason={formDisabledReason ?? (b.can_submit === false ? FORM_DENIED : undefined)} />;
   if (b.type === 'stat') return <StatBlock key={i} {...common} value={str(b.value)} unit={str(b.unit) || undefined} toneRules={b.tone_rules} />;
   if (b.type === 'progress') return <ProgressBlock key={i} {...common} value={str(b.value)} total={typeof b.total === 'number' ? b.total : str(b.total)} />;
   if (b.type === 'table') return <TableView key={i} block={b} common={common} dense={dense} bench={tableBench} disabled={tableDisabled} onEdited={onEdited} />;
-  if (b.type === 'records') return <RecordsBlock key={i} {...common} dense={dense} empty={str(b.empty_text) || undefined} linkTargets={b.link_targets} viewHref={viewHref} pageSize={typeof b.page_size === 'number' ? b.page_size : undefined}
+  if (b.type === 'records') return <RecordsBlock key={i} {...common} dense={dense} empty={str(b.empty_text) || empty} linkTargets={b.link_targets} viewHref={viewHref} pageSize={typeof b.page_size === 'number' ? b.page_size : undefined}
     spec={{ title_col: str(b.title_col), badges: b.badges as string[] | undefined, fields: b.fields as string[] | undefined, details: b.details as string[] | undefined, date_col: str(b.date_col) || undefined, links: b.links as RecordsSpec['links'], value_labels: b.value_labels }} />;
   if (b.type === 'bar') return <BarBlock key={i} {...common} x={str(b.x)} y={(b.y as string | string[]) ?? []} series={str(b.series) || undefined} stacked={b.stacked === true} horizontal={b.horizontal === true} toneRules={b.tone_rules} valueLabels={b.value_labels} />;
   if (b.type === 'line') return <LineBlock key={i} {...common} x={str(b.x)} y={(b.y as string | string[]) ?? []} series={str(b.series) || undefined} area={b.area === true} />;

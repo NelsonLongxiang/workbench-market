@@ -69,6 +69,14 @@ ok('超过 5 块：小的并成「其他」', p.merged && p.slices.length === 5 
 
 console.log('四种状态和宽度');
 ok('空：没有数据、rows 不是数组、一行也没有', v.isEmptyData(null) && v.isEmptyData({ columns: [], rows: 'x' }) && v.isEmptyData({ columns: [], rows: [] }) && !v.isEmptyData(one));
+{
+  // 空块说什么：看有没有起作用的条件、是不是人选的
+  const F = (...value) => ({ dataset: 'd', filter: value.map((v) => ({ col: 'c', op: '=', ...v })) }), fixed = { value: '甲' }, bar = { value: '$site' }, many = { op: 'in', values: '$site' };
+  const NONE = undefined, FIXED = '没有符合条件的数据', PICKED = '按现在选的条件没有数据，换一个再看';
+  ok('空块：没写条件，或只引用了没选的筛选项：不说有条件', [v.emptyText({ dataset: 'd' }, {}), v.emptyText(F(bar), {}), v.emptyText(F(bar), { site: '' }), v.emptyText(F(many), { other: '北' }), v.emptyText(F(bar), undefined), v.emptyText(undefined, {}), v.emptyText(F({ value: '$constructor' }), {})].every((x) => x === NONE));
+  ok('空块：视图里写死的条件、只看当前版本：说没有符合条件的', [v.emptyText(F(fixed), {}), v.emptyText(F({ op: 'is_null' }), {}), v.emptyText(F({ op: 'in', values: ['甲'] }), {}), v.emptyText({ dataset: 'd', current_only: true }, {}), v.emptyText(F(fixed, bar), {})].every((x) => x === FIXED));
+  ok('空块：筛选栏里选了的在起作用：请人换一个（同时有写死的条件也一样）', v.emptyText(F(bar), { site: '北' }) === PICKED && v.emptyText(F(many), { site: '北' }) === PICKED && v.emptyText(F(fixed, bar), { site: '北' }) === PICKED);
+}
 const said = ['timeout', 'limit', 'invalid', 'not_found', 'busy', 'forbidden', 'internal', 'whatever'].map((code) => v.errorText({ code, message: 'SQLITE_ERROR: no such column c_x in ds_y' }));
 ok('出错的说法：每种都是一句人话，不带服务端的原话和代号', said.every((s) => s.length > 8 && !/SQLITE|c_x|ds_y|timeout|limit|invalid|internal/.test(s)) && new Set(said).size === 7, said);
 ok('宽度落到 3 / 4 / 6 / 12；不给时按类型', [1, 3, 4, 5, 6, 7, 12].map((s) => v.snapSpan(s, 'bar')).join() === '3,3,4,6,6,12,12' && v.snapSpan(undefined, 'stat') === 3 && v.snapSpan(undefined, 'table') === 12 && v.snapSpan(undefined, 'pie') === 6 && v.snapSpan('6', 'filter-bar') === 12);
@@ -266,7 +274,7 @@ console.log('大视图分几步画、刷新只重画变了的（draw-steps.ts）
   ok('……没有一步画的超过一步的量，除非那一步只有一张表', steps.every((to, i) => { const part = big.slice(i ? steps[i - 1] : 0, to); return part.length <= 1 || part.reduce((a, b) => a + b, 0) <= d.STEP_CELLS; }));
   ok('头一张表就很大：第一步先不画它（先出占位），下一步画', walk([5000, 1])[0] === 0 && walk([5000, 1]).at(-1) === 2);
   ok('没有块：不用走', d.drawTo([]) === 0);
-  ok('占位的高度跟画出来的差不多：行数、有没有翻页都算上；空表、统计卡不占高', d.heightOf(table(200, 6, 200)) === 105 + 200 * 47 && d.heightOf(table(201, 6, 200)) === 105 + 200 * 47 + 59 && d.heightOf(table(10, 3), true) === 105 + 10 * 33 && d.heightOf(table(0, 3)) === undefined && d.heightOf({ type: 'stat' }) === undefined && d.heightOf({ type: 'line' }) === 300);
+  ok('占位的高度跟画出来的差不多：行数、有没有翻页都算上；空表、空的图、统计卡不占高', d.heightOf(table(200, 6, 200)) === 105 + 200 * 47 && d.heightOf(table(201, 6, 200)) === 105 + 200 * 47 + 59 && d.heightOf(table(10, 3), true) === 105 + 10 * 33 && d.heightOf(table(0, 3)) === undefined && d.heightOf({ type: 'stat' }) === undefined && d.heightOf({ type: 'line', data: { columns: [], rows: [{ a: 1 }] } }) === 300 && d.heightOf({ type: 'line', data: { columns: [], rows: [] } }) === undefined && d.heightOf({ type: 'pie' }) === undefined);
 
   const res = (rev, q = 1) => ({ title: 'x', version: 3, cursor: rev, params: { site: '北区' }, blocks: [
     { type: 'stat', value: 'n', data: { columns: [col('n', 'integer')], rows: [{ n: 7 }], truncated: false } },
