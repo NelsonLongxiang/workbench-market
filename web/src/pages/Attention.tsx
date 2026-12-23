@@ -84,6 +84,10 @@ export default function Attention() {
   const failed = items !== null && state !== 'ok';
   const empty = shown.now.length + shown.proxy.length + shown.stuck.length + shown.elsewhere.length === 0;
   const pickedItem = useMemo(() => (items ?? []).find((x) => rowKey(x) === pickedKey) ?? null, [items, pickedKey]);
+  /** 没有轮到你、能当场办的 */
+  const nothingMine = all.now.length === 0;
+  // 最后一条办完、清单空了：选中的和窄屏「正看着详情」一起收掉，下次来了新的从清单开始
+  useEffect(() => { if (view === 'one' && items !== null && !failed && nothingMine) { setDetailOpen(false); if (pickedKey) setPick(null); } }, [view, items, failed, nothingMine, pickedKey, setPick]);
   // 进来时还没选：宽屏选第一条（窄屏先看清单，点了才进这一条）
   const firstNow = all.now[0];
   useEffect(() => { if (view === 'one' && !narrow && !pickedKey && firstNow) setPick(rowKey(firstNow)); }, [view, narrow, pickedKey, firstNow, setPick]);
@@ -116,7 +120,13 @@ export default function Attention() {
         <Segmented className="wm-attention-view" value={view} onChange={(v) => setView(v as 'cards' | 'one')} data-testid="attention-view"
           options={[{ label: '卡片', value: 'cards' }, { label: '一次处理一条', value: 'one' }]} />
       </div>}
-      {items !== null && !failed && view === 'one' && <>
+      {/* 一条轮到你的都没有：不摆两个空框（右边那句「在左边点一条」这时没东西可点），只说一句；别处还有的给个去处 */}
+      {items !== null && !failed && view === 'one' && nothingMine && <div className="wm-home-box" data-testid="attention-one-empty">
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sourceWarnings.length ? PARTIAL_ATTENTION_EMPTY : items.length ? '没有轮到你、能当场办的。' : '眼下没有要你拍板的。'}>
+          {items.length > 0 && <Button onClick={() => setView('cards')} data-testid="attention-one-empty-cards">看另外 {items.length} 条：别人的事、停太久的、要到别处处理的</Button>}
+        </Empty>
+      </div>}
+      {items !== null && !failed && view === 'one' && !nothingMine && <>
         <div className={narrow ? 'wm-one wm-one-narrow' : 'wm-one'} data-testid="attention-one">
           <section className={narrow && detailOpen ? 'wm-one-list wm-one-hidden' : 'wm-one-list'} aria-label="轮到你、能当场办的">
             <AttentionPane picked={pickedKey} onPick={onPick} autoNext arrowKeys scopeNote={false} />

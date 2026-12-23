@@ -74,6 +74,8 @@ with sync_playwright() as p:
     check(f'SOP 每行直接操作 ≤2（{da}）', da and max(da) <= 2)
     upd = pg.locator('.wm-page .ant-pro-table .ant-table-row').first.locator('td').nth(h.index('更新时间')).inner_text()
     check('SOP 更新时间为相对时间', bool(REL.search(upd)), upd)
+    said = [r.locator('td').first.inner_text().strip() for r in pg.locator('.wm-page .ant-pro-table .ant-table-row').all()]
+    check('SOP 状态写中文', said and all(x in ('草稿', '已发布', '已停用') for x in said), said)
     # ── 类型管理：数字右对齐 ──
     pg.goto(M + '/types'); pg.wait_for_selector('.ant-table-row')
     h = headers(pg, '.wm-page')
@@ -82,7 +84,7 @@ with sync_playwright() as p:
     me = pg.get_by_test_id('wm-me')
     if me.get_attribute('aria-expanded') != 'true':
         me.click()
-    pg.locator('.wm-me-pop button', has_text=re.compile(r'^口\s*令$')).click()
+    pg.locator('.wm-me-pop button', has_text='管理员口令').click()
     token_field = pg.get_by_placeholder('ADMIN_TOKEN', exact=False)
     token_field.fill(cfg['token'])
     save_token = pg.locator('.ant-popover:visible button', has_text=re.compile(r'^保\s*存$'))

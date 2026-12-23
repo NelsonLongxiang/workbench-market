@@ -109,7 +109,7 @@ function AdminTokenInput() {
       )}
     >
       <AButton size="small" icon={<KeyOutlined />} type={saved ? 'primary' : 'default'} ghost={saved}>
-        {saved ? '口令已设' : '口令'}
+        {saved ? '管理员口令已设' : '管理员口令'}
       </AButton>
     </Popover>
   );

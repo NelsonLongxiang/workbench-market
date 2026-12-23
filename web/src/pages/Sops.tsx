@@ -18,9 +18,9 @@ import WmPage from '../components/WmPage';
 /** SOP 状态语义：draft 未上架（不入册）/ published 在架可执行 / deprecated 已废弃（市场停用）
  *  #322：色值取 DESIGN.md 状态色——写字用 *-text、浅底用 *-bg（success-text 在 success-bg 上 5.21:1、danger-text 在 danger-bg 上 5.91:1，均 ≥4.5） */
 export const SOP_STATUS: Record<SopApp['status'], { style: CSSProperties; label: string; hint: string }> = {
-  draft: { style: {}, label: 'draft', hint: '草稿——未入册，仅 /sop/:slug/ 直访返回 403' },
-  published: { style: { color: 'var(--wm-color-success-text)', background: 'var(--wm-color-success-bg)', borderColor: 'var(--wm-color-success-bg)' }, label: 'published', hint: '已上架——市场在册，Runner 可执行' },
-  deprecated: { style: { color: 'var(--wm-color-danger-text)', background: 'var(--wm-color-danger-bg)', borderColor: 'var(--wm-color-danger-bg)' }, label: 'deprecated', hint: '已废弃——市场行停用，历史 run 仍可回放' },
+  draft: { style: {}, label: '草稿', hint: '草稿，还没发布：市场里看不到，执行页也打不开' },
+  published: { style: { color: 'var(--wm-color-success-text)', background: 'var(--wm-color-success-bg)', borderColor: 'var(--wm-color-success-bg)' }, label: '已发布', hint: '已发布：市场里看得到，可以执行' },
+  deprecated: { style: { color: 'var(--wm-color-danger-text)', background: 'var(--wm-color-danger-bg)', borderColor: 'var(--wm-color-danger-bg)' }, label: '已停用', hint: '已停用：不能再执行，以前的执行记录还能看' },
 };
 
 
@@ -239,7 +239,7 @@ export default function Sops() {
 
 
   return (
-    <WmPage subTitle="结构化流程即台：状态机 · 版本链 · 执行记录">
+    <WmPage subTitle="每条流程的状态、版本和执行记录">
       <Card size="small" title={`待验收任务（${pendingRuns.length}）`} className="wm-mb-3"
         extra={<Button size="small" onClick={() => { void loadPending(); }}>刷新</Button>}>
         {pendingRuns.length === 0 ? <Typography.Text type="secondary">没有待验收的派单任务</Typography.Text> : (

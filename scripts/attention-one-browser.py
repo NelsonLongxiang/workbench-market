@@ -3,6 +3,7 @@
   · 左边清单只列轮到你、能当场办的：行数和侧栏角标是同一个数，没有驾驶舱那句「还没按这个驾驶舱筛」；
   · 宽屏进来自动选第一条，选中的写进地址（item）；右边是这一条的答法和时间线；上下键换条；
   · 在右边办完一条：它从清单消失，自动选下一条，角标少一；刷新后还是选着同一条；切回「卡片」时地址里是 view=cards、不留 item，刷新还是卡片；不带参数打开就是一次处理一条（12-19 起的默认）；
+  · 没有轮到你的：不摆两个空框，只说一句；别处还有的写出条数、给去「卡片」的按钮；办完最后一条也换成这一句；
   · 390 宽：先只看清单、不自动进详情；点一行进详情（清单藏起），「返回清单」回到清单，选中的那行还在、焦点回到它。
 配置里带 shots 目录时，另按模板三档视口截图（本机看样子用，CI 不传）。数据全是合成的。"""
 import json, re, sys
@@ -111,6 +112,34 @@ with sync_playwright() as p:
     pg.goto(M + '/attention'); soft(lambda: pg.wait_for_selector('[data-testid=attention-one]', timeout=10000))
     check('不带参数打开 /attention：默认就是一次处理一条（属主 12-19「按你的建议做」）', pg.locator('[data-testid=attention-one]').count() == 1 and pg.locator('[data-testid=attention-now]').count() == 0, pg.url)
     pg.close()
+    # 没有轮到你的：不摆两个空框，只说一句；别处还有的给个去处
+    EMPTY = '[data-testid=attention-one-empty]'
+    keep = state['items']
+    state['items'] = []
+    pe = page(b, 1366, 768); pe.goto(M + '/attention'); soft(lambda: pe.wait_for_selector(EMPTY, timeout=10000))
+    said = pe.locator('.wm-home').inner_text()
+    check('一条都没有：一个框、一句话，不再叫人「在左边点一条」', pe.locator(EMPTY).count() == 1 and pe.locator('[data-testid=attention-one]').count() == 0 and '在左边' not in said
+          and pe.locator('[data-testid=attention-one-empty-cards]').count() == 0, said)
+    shot(pe, 'one-empty')
+    state['items'] = [acc(20, mine=False)]
+    pe.goto(M + '/attention'); soft(lambda: pe.wait_for_selector('[data-testid=attention-one-empty-cards]', timeout=10000))
+    more = pe.locator('[data-testid=attention-one-empty-cards]')
+    check('没有轮到你的、别人的还有 1 条：写出条数，给一个去处', more.count() == 1 and '另外 1 条' in more.inner_text(), pe.locator('.wm-home').inner_text())
+    if more.count() == 1:
+        more.click(); soft(lambda: pe.wait_for_selector('[data-testid=attention-proxy]', timeout=10000))
+    check('点了就到「卡片」，那一条在', pe.locator('[data-testid=attention-proxy] [data-testid=decision-card]').count() == 1 and 'view=cards' in pe.url, pe.url)
+    # 办完最后一条：两栏收起来换成那一句，地址里不留办完的那条
+    state['items'] = [acc(1)]
+    pe.goto(M + '/attention'); soft(lambda: pe.wait_for_selector('[data-testid=ck-process-answer]', timeout=10000))
+    had = 'item=' in pe.url
+    n0 = len(decided)
+    pe.locator('[data-testid=ck-process]').get_by_role('button', name=re.compile('验收\\s*通过')).click()
+    sure = pe.locator('[role=dialog]:visible [data-testid=decision-action-confirm-submit], [data-testid=decision-confirm]')
+    until(pe, lambda: sure.count() > 0 or len(decided) > n0)
+    if sure.count(): sure.first.click()
+    soft(lambda: pe.wait_for_selector(EMPTY, timeout=10000)); until(pe, lambda: 'item=' not in pe.url)
+    check('办完最后一条：换成那一句，地址里不留办完的那条', had and decided[n0:] == ['1'] and pe.locator(EMPTY).count() == 1 and pe.locator('[data-testid=attention-one]').count() == 0 and 'item=' not in pe.url, (had, decided[n0:], pe.url))
+    pe.close(); state['items'] = keep
     if SHOTS:
         pc = page(b, 1093, 614); pc.goto(M + '/attention?view=one'); pc.wait_for_selector('[data-testid=ck-process-timeline]'); shot(pc, 'one-compact'); pc.close()
     # 窄屏（模板的 narrow 档 390×844）：先只看清单；点一行进详情，「返回清单」回到原处
