@@ -261,7 +261,7 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
   if (!isObj(spec)) invalid('查询描述须为对象');
   const q = spec as Record<string, unknown>;
   onlyKeys(q, ['dataset', 'select', 'filter', 'group', 'measures', 'sort', 'limit', 'offset', 'current_only'], '查询描述');
-  if (typeof q.dataset !== 'string' || !(NAME_RE.test(q.dataset) || (SYSTEM_DATASET_RE.test(q.dataset) && datasets.get(q.dataset)?.source !== undefined))) invalid('dataset 须为数据集名');
+  if (typeof q.dataset !== 'string' || !(NAME_RE.test(q.dataset) || (SYSTEM_DATASET_RE.test(q.dataset) && datasets.get(q.dataset)?.source !== undefined))) invalid(q.dataset === undefined ? '查询描述里缺 dataset：写要查的数据集名' : 'dataset 须为数据集名');
   const ds = datasets.get(q.dataset as string);
   if (!ds) throw new BenchError('not_found', `没有数据集 ${String(q.dataset)}`, opts.tellNames ? [datasetsHere([...datasets.values()].filter((d) => d.source === undefined).map((d) => d.name))] : []);
   const prov = hasProvenance(ds);
@@ -313,8 +313,9 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
     } else if (raw === undefined) invalid(`${at}：缺 value`);
     const one = (v: unknown): string | number => {
       const r = coerceValue(c.type, v, fromParam);
-      // 数字、日期这些列写不进空串：拿空串或「null」这类字来查没填的，直接说该用哪个比较符，不让人一列一列地试
-      if ('error' in r) return invalid(`${at}（列 ${c.name}）：${r.error}${blankWord(v) ? '。查没填的用 is_blank，查填了的用 not_null，都不写 value' : ''}`);
+      // 数字、日期这些列写不进空串：拿空串或「null」这类字来查没填的，直接说该用哪个比较符，不让人一列一列地试。
+      // 数字、true / false 写成了带引号的，也直说。值本身不写进报错：报错会进调用记录，那里不存参数
+      if ('error' in r) return invalid(`${at}（列 ${c.name}）：${r.error}${blankWord(v) ? '。查没填的用 is_blank，查填了的用 not_null，都不写 value' : 'value' in coerceValue(c.type, v, true) ? '，不加引号' : ''}`);
       if (r.value === null) return invalid(`${at}：值不能为空（判空用 is_null）`);
       return r.value;
     };
@@ -324,7 +325,7 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
       where.push(`${col} IN (${list.map(() => '?').join(', ')})`);
       args.push(...list.map(one));
     } else if (op === 'contains' || op === 'prefix') {
-      if (!['text', 'date', 'datetime'].includes(c.type) || (op === 'contains' && c.type !== 'text')) invalid(`${at}：${op} 只用于文本列${op === 'prefix' ? '、日期列和时间列' : ''}`);
+      if (!['text', 'date', 'datetime'].includes(c.type) || (op === 'contains' && c.type !== 'text')) invalid(`${at}：${op} 只用于文本列${op === 'prefix' ? '、日期列和时间列' : ''}，${c.name} 是 ${c.type}。${c.type === 'date' || c.type === 'datetime' ? '按年月取用 prefix（如 2026-12），按范围取用 >=、<' : '换成 =、>、< 或 in'}`);
       if (typeof raw !== 'string' || !raw || raw.length > 200) invalid(`${at}：取值须为 1～200 个字符的文本`);
       if (op === 'contains') { where.push((opts.contains ?? CONTAINS_UNSET)(col)); args.push(raw); }
       else { where.push(`substr(${col}, 1, ?) = ?`); args.push((raw as string).length, raw); }
