@@ -3257,6 +3257,7 @@ import { closeYglUpstreams, yglHomeProblem, yglUpstreamRpc } from './mcp-stdio-u
 import { loadExtensions, extensionRoutesMode, assertExtensionNamespaces } from './extensions.ts';
 import { authorizeRunRead, issueRunReadCap, runReadGrantCreate, runReadGrantRevoke, runReadCapRevokeAll } from './sop-read-auth.ts';
 import { endpointStatsMiddleware, flushEndpointStats } from './endpoint-stats.ts';
+import { flushDatasetReads } from './services/bench-dataset-reads.ts';
 import { fetchMainFiles, normalizeSource, SourceError, SOURCE_BRANCH } from './github-source.ts';
 import { checkRecord, parseContract, type DataContract } from './app-data-contract.ts';
 import { sniff, type Sniff } from './file-sniff.ts';
@@ -4821,6 +4822,7 @@ async function shutdown(sig: string): Promise<void> {
     if (left) console.error(`[shutdown] ${left} 个请求 ${DRAIN_SECONDS} 秒没答完，不再等`);
     await runCheckpoints.close();
     flushEndpointStats(); // 采纳统计攒着的最后一批
+    flushDatasetReads(Date.now()); // 谁读过哪张表，攒着的最后一批
     try { await flushHotVars(); } catch { console.error('[shutdown] hot_vars_flush_failed'); } // 高频变量退出前落一次（Redis 不通就留给下次起来时落）
     db.close();
     console.log(`[shutdown] 已落库、关库，用了 ${Date.now() - t0} 毫秒`);

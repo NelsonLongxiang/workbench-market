@@ -6,6 +6,8 @@ export type LifecycleAction = 'retire' | 'restore';
 export type ActiveDataset = { name: string; title: string; description: string; version: number; rows: number | null; updatedAt: number | null; updatedBy: string };
 /** 占了几个位置、谁在用。users 里没有的数据集就是没有视图、也没有别的表在用 */
 export type DatasetUsage = { limit: number; used: number; retired: number; users: Map<string, { views: string[]; datasets: string[] }> };
+/** 谁直接查过（不经视图），最近的在前。since 是从什么时候记起的：没有记录的表，只能说从那时起没被查过 */
+export type DatasetReads = { since: number | null; by: Map<string, { reader: string; at: number; hits: number }[]> };
 export type RetiredDataset = { name: string; title: string; row_count: number; data_bytes: number; revision: number };
 export type Blocker = { kind: string; reason?: string; view?: string; block?: number; dimension?: string; dataset?: string };
 export type Precheck = { dataset: string; title: string; rows: number; bytes: number; state: string; blockers: Blocker[]; ticket: string | null; ticket_ref: string | null; expires_at: number | null };
@@ -66,6 +68,36 @@ export function slotsText(u: DatasetUsage, canDrop: boolean): { full: boolean; t
 export function usersText(u: DatasetUsage, name: string): string[] {
   const at = u.users.get(name);
   return at ? [...at.views.map((v) => `视图「${v}」`), ...at.datasets.map((d) => `数据集 ${d}`)] : [];
+}
+/** GET …/retired-datasets 的 reads：谁直接查过。没有这一段或读不全，当成还没开始记 */
+export function asReads(body: unknown): DatasetReads {
+  const o = obj(obj(body)?.reads), out: DatasetReads['by'] = new Map();
+  for (const [name, list] of Object.entries(obj(o?.by) ?? {})) {
+    if (Array.isArray(list)) out.set(name, list.map(obj).filter((r): r is Record<string, unknown> => !!r && !!str(r.reader) && num(r.last_at) !== null).map((r) => ({ reader: str(r.reader), at: num(r.last_at)!, hits: num(r.hits) ?? 0 })));
+  }
+  return { since: num(o?.since), by: out };
+}
+/** 多久之内被直接查过算「还有人用」 */
+export const READ_RECENT_DAYS = 7;
+const RECENT_MS = READ_RECENT_DAYS * 86_400_000;
+/** 夹在中文里的日期：今天写钟点，别的写几月几日；数字挨着中文的那一边空一格 */
+export function dayText(at: number, now: number): string {
+  const d = new Date(at), two = (n: number) => String(n).padStart(2, '0');
+  return d.toDateString() === new Date(now).toDateString() ? `今天 ${two(d.getHours())}:${two(d.getMinutes())} ` : ` ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+}
+/** 一张表有没有被直接查过：recent 是 7 天内有；text 是一句话；readers 一个一行，最近的在前 */
+export function readsText(r: DatasetReads, name: string, now: number): { recent: boolean; text: string; readers: string[] } {
+  const list = r.by.get(name) ?? [];
+  if (!list.length) return { recent: false, text: r.since === null ? '还没开始记有没有被直接查过' : `${dayText(r.since, now)}起没被直接查过`.trim(), readers: [] };
+  return {
+    recent: now - list[0].at < RECENT_MS, text: `${dayText(list[0].at, now)}被直接查过`.trim(),
+    readers: list.map((x) => `${x.reader.startsWith('mcp:') ? `AI 会话「${x.reader.slice(4)}」` : `${x.reader} `}查过 ${x.hits} 次，最近一次是${dayText(x.at, now)}`.trim()),
+  };
+}
+/** 「只看没人用的」凭什么说没人用；记的时间不够长就照实说 */
+export function idleNote(r: DatasetReads, now: number): string {
+  const short = r.since === null ? '直接查的还没开始记' : now - r.since < RECENT_MS ? `直接查的从${dayText(r.since, now)}才开始记` : '';
+  return `没有视图在用，没有别的表指着，${READ_RECENT_DAYS} 天里也没被直接查过。${short ? `${short}，记满 ${READ_RECENT_DAYS} 天之前不作准。` : ''}删之前先问一声最近改它的人。`;
 }
 
 /** 两张表的最小宽度：定宽列之和，再给没定宽的那一列（在用的是「说明」，已退役的是「名称」）留 180。

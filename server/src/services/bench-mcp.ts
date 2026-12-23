@@ -12,6 +12,7 @@ import { db } from '../db.ts';
 import { BenchError, datasetsHere } from '../bench-query.ts';
 import { BENCH_SLUG_RE } from './bench-store-core.ts';
 import { benchStore, type BenchStore } from './bench-store.ts';
+import { noteDatasetRead } from './bench-dataset-reads.ts';
 import { benchAliases, cardSlug, getBench, resolveBenchRef, unopenedCard } from './bench-registry.ts';
 import { takeDropTicket } from '../dataset-drop-tickets.ts';
 import { delegatedAccess } from './delegated-bench.ts';
@@ -417,7 +418,11 @@ export async function runBenchTool(s: BenchStore, toolName: string, input: unkno
       if (!one.length) throw new BenchError('not_found', `没有数据集 ${a.dataset.slice(0, 48)}`, [datasetsHere(all.map((d) => d.name))]);
       return { datasets: one };
     }
-    case 'dataset_query': return s.query(a.query, a.params && typeof a.params === 'object' && !Array.isArray(a.params) ? a.params as Record<string, unknown> : {});
+    case 'dataset_query': {
+      const out = await s.query(a.query, a.params && typeof a.params === 'object' && !Array.isArray(a.params) ? a.params as Record<string, unknown> : {});
+      noteDatasetRead(s.slug, out.dataset, actor, at);
+      return out;
+    }
     case 'dataset_snapshots': return { snapshots: await s.snapshots(dataset()) };
     case 'view_get': {
       const view = await s.getView(a.version === undefined ? undefined : need(int(a.version), 'version（整数）'));

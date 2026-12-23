@@ -30,6 +30,7 @@ import { tableTarget, tableCsv } from '../bench-table.ts';
 import { benchStore, benchStoreExists, type BenchStore } from '../services/bench-store.ts';
 import { captureBenchStorageFence, bindBench, linkWorkbench, renameBench, cardTitle, createBench, getBench, listBenches, resolveBenchRef, unopenedCard, cardSlug, type BenchEntry } from '../services/bench-registry.ts';
 import { checkBenchRequest, decideBenchRequest, listBenchMcp, setBenchGrants } from '../services/bench-mcp.ts';
+import { datasetReads, noteDatasetRead } from '../services/bench-dataset-reads.ts';
 import { personalTokenAuditName, personalTokenOf } from './owner-personal-tokens.ts';
 import { viaBegin, viaSettle } from '../attention-via.ts';
 import { assertBenchBinding, renderBenchView } from '../services/bench-render.ts';
@@ -434,9 +435,11 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
       res.json(await s.undoWrite(req.params.name, id, { ...ctxOf(req, actor, note), benchAdmin }));
     } catch (e) { fail(res, e); }
   }));
-  app.post('/api/bench-views/:bench/query', { action: 'bench-store.query', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.query', (req, _res, s) => {
+  app.post('/api/bench-views/:bench/query', { action: 'bench-store.query', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.query', async (req, _res, s, actor) => {
     const b = (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}) as { query?: unknown; params?: unknown };
-    return s.query(b.query, b.params && typeof b.params === 'object' && !Array.isArray(b.params) ? b.params as Record<string, unknown> : {});
+    const out = await s.query(b.query, b.params && typeof b.params === 'object' && !Array.isArray(b.params) ? b.params as Record<string, unknown> : {});
+    noteDatasetRead(s.slug, out.dataset, actor, Date.now());
+    return out;
   }));
 
   // —— 快照 ——
@@ -639,8 +642,8 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     const bench = getBench(req.params.bench);
     if (!bench) return res.status(404).json({ error: 'bench_not_found' });
     // can.describe：页面出不出「编辑说明」，和 PUT …/description 是同一个判法；can.drop：出不出「删除」，和 DELETE …/datasets/:name 同一个判法（#1439 §2）
-    // usage：占了几个位置、每张表谁在用（#1015 的页面用；和删除、退役拦不拦是同一套判断）
-    try { const store = await benchStore(bench.slug); return res.json({ bench: bench.slug, can: { describe: may(who1.judged, 'bench-store.dataset-define', bench), drop: may(who1.judged, 'bench-store.dataset-drop', bench), snapshotRestore: may(who1.judged, 'bench-store.snapshot-restore', bench) }, datasets: await store.retiredDatasets(), usage: await store.datasetUsage() }); } catch (err) { fail(res, err); }
+    // usage：占了几个位置、每张表谁在用（#1015 的页面用；和删除、退役拦不拦是同一套判断）；reads：谁直接读过，只用来提醒，不拦
+    try { const store = await benchStore(bench.slug); return res.json({ bench: bench.slug, can: { describe: may(who1.judged, 'bench-store.dataset-define', bench), drop: may(who1.judged, 'bench-store.dataset-drop', bench), snapshotRestore: may(who1.judged, 'bench-store.snapshot-restore', bench) }, datasets: await store.retiredDatasets(), usage: await store.datasetUsage(), reads: datasetReads(bench.slug, Date.now()) }); } catch (err) { fail(res, err); }
   }));
   // #1015 应答丢失兜底：按操作号只读查 bs_dataset_operations 历史回执；与 retire/restore 同级鉴权，不烧确认票、不改 POST 一票一次 409 契约
   app.get('/api/bench-views/:bench/dataset-operations/:operationId', { action: 'bench-store.dataset-lifecycle-precheck', kind: 'decide', statusNotVerdict: NOT_VERDICT }, wrap(async (req, res) => {

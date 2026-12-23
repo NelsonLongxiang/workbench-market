@@ -325,6 +325,14 @@
       "note TEXT NOT NULL DEFAULT ''",
       "at INTEGER NOT NULL"
     ],
+    "bench_dataset_reads": [
+      "bench TEXT NOT NULL PK",
+      "dataset TEXT NOT NULL PK",
+      "reader TEXT NOT NULL PK",
+      "first_at INTEGER NOT NULL",
+      "last_at INTEGER NOT NULL",
+      "hits INTEGER NOT NULL"
+    ],
     "bench_image_ingest_log": [
       "id INTEGER PK",
       "bench TEXT NOT NULL",
