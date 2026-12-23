@@ -92,11 +92,17 @@ export function recordRoster(r: { host: string; peerRoot: string; keyFingerprint
 }
 
 /**
+ * 名册上还有团队的节点：SQL 片段，r 是 a2a_roster_nodes 的那一行。团队都收起了（或者节点报的就是空名册）的节点没有东西可更新，
+ * 不再算「名册停推」，也不算名册来源
+ */
+export const rosterHasSeats = (r: string): string => `EXISTS (SELECT 1 FROM a2a_roster_node_seats hs WHERE hs.peer_root = ${r}.peer_root AND hs.key_fingerprint = ${r}.key_fingerprint)`;
+
+/**
  * 名册来源的汇总（health 的 a2a.roster 用，不带任何标识）：有几个来源、最久没收下的那个上次收下是什么时候、
  * 超过 staleMs 没收下的有几个。宿主正常每 5 分钟推一次。received_at 只在收下（recorded）时更新。
  */
 export function rosterSourceStats(now = Date.now(), staleMs = 15 * 60_000): { sources: number; stalest_received_at: string | null; stale_15m: number } {
-  const row = db.prepare('SELECT COUNT(*) AS n, MIN(received_at) AS oldest, SUM(CASE WHEN received_at < ? THEN 1 ELSE 0 END) AS stale FROM a2a_roster_nodes')
+  const row = db.prepare(`SELECT COUNT(*) AS n, MIN(received_at) AS oldest, SUM(CASE WHEN received_at < ? THEN 1 ELSE 0 END) AS stale FROM a2a_roster_nodes n WHERE ${rosterHasSeats('n')}`)
     .get(sqlTime(now - staleMs)) as { n: number; oldest: string | null; stale: number | null };
   return { sources: Number(row.n), stalest_received_at: row.oldest ?? null, stale_15m: Number(row.stale ?? 0) };
 }
@@ -150,6 +156,27 @@ export function rosters(opts: { listed?: boolean } = {}): RosterRow[] {
   const seats = db.prepare(`SELECT s.peer_root, s.key_fingerprint, s.team, s.seat, s.seat_id, s.name, s.role, s.online, s.queued, s.last_active_at, s.team_label, s.active FROM a2a_roster_node_seats s
     JOIN ${src} r ON r.peer_root = s.peer_root AND r.key_fingerprint = s.key_fingerprint ORDER BY r.host, s.team, s.seat`).all() as { peer_root: string; key_fingerprint: string; team: string; seat: string; seat_id: string; name: string; role: RosterSeat['role']; online: number; queued: number; last_active_at: string; team_label: string; active: number | null }[];
   return hosts.map((h) => ({ ...h, seats: seats.filter((s) => s.peer_root === h.peer_root && s.key_fingerprint === h.key_fingerprint).map((s) => ({ seat: s.seat, seat_id: s.seat_id, name: s.name, team: s.team, role: s.role, online: s.online === 1, active: s.active, queued: s.queued, last_active_at: s.last_active_at, ...(s.team_label ? { team_label: s.team_label } : {}) })) }));
+}
+
+/** 展示用的名册里，列着这个团队的那一份（同一个节点号至多列一份，见 LISTED_ROSTERS_SQL） */
+const listedWith = (host: string, team: string) => db.prepare(`SELECT r.peer_root, r.key_fingerprint, r.received_at FROM ${LISTED_ROSTERS_SQL} r WHERE r.host = ?
+    AND EXISTS (SELECT 1 FROM a2a_roster_node_seats s WHERE s.peer_root = r.peer_root AND s.key_fingerprint = r.key_fingerprint AND s.team = ?)`).get(host, team) as { peer_root: string; key_fingerprint: string; received_at: string } | undefined;
+
+/** 这个团队最近一次在名册上是什么时候收到的；不在名册上是 undefined */
+export const teamReportedAt = (host: string, team: string): string | undefined => listedWith(host, team)?.received_at;
+
+/**
+ * 把一个团队从市场记着的名册里收起：团队在节点上拆了、节点已经不报的时候用（判断在 TeamService.release）。
+ * 效果等于节点报来一份没有这个团队的名册——删这个团队的席位行，记一条 team-removed；节点再报来名册照常整份替换。
+ * 返回收起了几个席位。由调用方开事务
+ */
+export function dropRosterTeam(host: string, team: string, now: number): number {
+  const n = listedWith(host, team);
+  if (!n) return 0;
+  const seats = Number(db.prepare('DELETE FROM a2a_roster_node_seats WHERE peer_root = ? AND key_fingerprint = ? AND team = ?').run(n.peer_root, n.key_fingerprint, team).changes);
+  db.prepare("INSERT INTO a2a_roster_changes (host, peer_root, key_fingerprint, kind, team, seat, detail, at) VALUES (?, ?, ?, 'team-removed', ?, '', ?, ?)")
+    .run(host, n.peer_root, n.key_fingerprint, team, JSON.stringify({ by: 'market', seats }), sqlTime(now));
+  return seats;
 }
 
 /** 原画布名。team 值始终用于匹配和派发。 */

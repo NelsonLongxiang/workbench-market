@@ -67,6 +67,14 @@ ok('名册停推：停了多久用服务端的 roster_stale_for_minutes（不看
   && J(teamsOf({ departments: [], roster_stale_minutes: 30 })).includes('roster_stale_minutes') === false);
 ok('名册停推：服务端没给分钟数时按收到时刻算；两样都没有只说停推了', rosterStaleText({ roster_at: T0, roster_stale: true, roster_stale_for: null }, T0 + 5 * 60_000) === '名册已 5 分钟没更新' && rosterStaleText({ roster_stale: true, roster_stale_for: null }, T0) === '节点的名册停推了');
 ok('名册停推：按分钟、两小时以上按小时、两天以上按天', rosterStaleText({ roster_at: T0, roster_stale: true, roster_stale_for: 15 }, T0) === '名册已 15 分钟没更新' && rosterStaleText({ roster_at: T0, roster_stale: true, roster_stale_for: 119 }, T0) === '名册已 119 分钟没更新' && rosterStaleText({ roster_at: T0, roster_stale: true, roster_stale_for: 180 }, T0) === '名册已 3 小时没更新' && rosterStaleText({ roster_at: T0, roster_stale: true, roster_stale_for: 3000 }, T0) === '名册已 2 天没更新');
+{
+  const { removableTeam, REMOVE_TEAM_TEXT } = teamViewModule;
+  const can = (release) => ({ claim: true, propose_claim: false, release, add_lead: true, propose_lead: false });
+  ok('移除团队：服务端说能退回、而且节点已经不报这个团队了（停推或者不在名册）才给按钮；还在报的、不能退回的、老应答没给 can 的都不给',
+    removableTeam({ status: 'active', roster_stale: true }, can(true)) && removableTeam({ status: 'unclaimed', roster_stale: true }, can(true)) && removableTeam({ status: 'off-roster', roster_stale: false }, can(true))
+    && !removableTeam({ status: 'active', roster_stale: false }, can(true)) && !removableTeam({ status: 'node-changed', roster_stale: false }, can(true)) && !removableTeam({ status: 'active', roster_stale: true }, can(false)) && !removableTeam({ status: 'active', roster_stale: true }, null));
+  ok('移除团队：确认的话说清什么跟着结束、怎么回来', /负责人和成员分配一起结束/.test(REMOVE_TEAM_TEXT) && /回到待认领/.test(REMOVE_TEAM_TEXT) && !/接口|字段|principal|release/.test(REMOVE_TEAM_TEXT));
+}
 ok('人名：显示名优先，没有去前缀，空的给空串', personName({ principal: 'user:zhao', display_name: '' }) === 'zhao' && personName(null) === '');
 
 ok('团队按卡片呈现：打平已裁剪的分组，保留成员和负责人，不从待认领列表补进来', claimedTeams(t).length === 1 && claimedTeams(t)[0] === t.departments[0].teams[0] && claimedTeams(teamsOf({ departments: [{ id: 'blank' }], unclaimed: [team()] })).length === 0);
@@ -83,10 +91,10 @@ ok('说法里没有开发用语', [emptyText(teamsOf({ departments: [] }), [], t
 
 // 关系确认制（#638）：提议不当成已生效；按钮照服务端的 can
 {
-  const pv = teamsOf({ can: { claim: false, propose_claim: true, add_lead: false, propose_lead: true, manage_departments: true },
+  const pv = teamsOf({ can: { claim: false, propose_claim: true, release: 'yes', add_lead: false, propose_lead: true, manage_departments: true },
     departments: [{ id: 'ops', name: '运营部', lead: null, pending_lead: { id: 3, principal: 'user:li', department: 'ops', confirm_by_text: '属主' }, teams: [team({ pending_leads: [{ id: 4, principal: 'user:li', department: null, confirm_by_text: '属主' }, { bad: 1 }] })] }],
     unclaimed: [{ host: 'a1b2c3d4', team: 'ops/canvas/别队', pending_claim: { id: 5, principal: null, department: 'ops', confirm_by_text: '管理层或接收领域的负责人' } }, { host: 'a1b2c3d4', team: 'ops/canvas/又一队', pending_claim: null }] });
-  ok('整形：can 照服务端（缺的、不是 true 的都当假）；没有 can 是 null（老应答）；部门清退后不再认 manage_departments（老应答带着也丢掉）', J(pv.can) === J({ claim: false, propose_claim: true, add_lead: false, propose_lead: true }) && teamsOf({ departments: [] }).can === null);
+  ok('整形：can 照服务端（缺的、不是 true 的都当假）；没有 can 是 null（老应答）；部门清退后不再认 manage_departments（老应答带着也丢掉）', J(pv.can) === J({ claim: false, propose_claim: true, release: false, add_lead: false, propose_lead: true }) && teamsOf({ departments: [] }).can === null);
   ok('整形：待确认的认领、团队负责人带上；坏的丢掉；没有的是 null；分组不再带部门负责人和部门负责人提议（老应答带着也丢掉）',
     pv.unclaimed[0].pending_claim?.id === 5 && pv.unclaimed[1].pending_claim === null && !('pending_lead' in pv.departments[0]) && !('lead' in pv.departments[0]) && pv.departments[0].teams[0].pending_leads.length === 1);
   ok('「已提出，等〈谁〉确认」：谁照服务端给的；没给写「业务侧」', pendingText({ confirm_by_text: '属主' }) === '已提出，等属主确认' && pendingText({ confirm_by_text: '' }) === '已提出，等业务侧确认'

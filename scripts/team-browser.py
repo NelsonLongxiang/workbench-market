@@ -17,6 +17,7 @@
     can_assign 不是真（系统管理员、普通员工）：一个按钮都没有；系统管理员的头卡上写一句分配归谁；
     名册停不停推只照服务端的 roster_stale，停了多久照 roster_stale_for_minutes：停推的标「名册过期」（不同时写「正常」），待认领的卡上也写；
     收到时刻再旧、服务端说没停推就标「正常」；
+    节点已经不报的团队（停推、不在名册），管理员的卡上有「移除」：先确认，发 POST /api/teams/release，卡片离开；还在报的、普通员工都没有；
     部门清退（属主 2026-12-21）后：老应答就算带着部门负责人待放行（grant=missing、lead_pending_grant）也不显示，负责人只列有效的，领域负责人标出领域；
     看的人由截下的 /api/auth/me 给，左下角不是「未登录」。
     环境变量 TEAM_SHOTS 指一个目录时，存 1440 截图（分配前、选人弹窗、分配后、收回确认、普通员工只读）；
@@ -147,11 +148,28 @@ with sync_playwright() as p:
           and un.locator('[data-testid=team-claim-noarea] a').get_attribute('href') == '/areas' and pg.locator('[data-testid=team-claim]').count() == 0, un.all_inner_texts())
     check('待认领卡：节点没有名字就不写「来自」这一项，节点标识、团队和席位句柄都不出现', '来自' not in un.inner_text() and not any(x in pg.locator('body').inner_text() for x in [HOST, 'ops/', '/canvas/']), un.inner_text())
 
-    check('待认领卡：名册没停推不写', un.locator('[data-testid=team-roster-stale]').count() == 0)
+    check('待认领卡：名册没停推不写，也没有「移除」（移除了几分钟后又会出现）', un.locator('[data-testid=team-roster-stale]').count() == 0 and pg.locator('[data-testid=team-remove-open]').count() == 0)
     # 待认领的团队也带名册停推（服务端给的）：卡上照写
     state['teams']['unclaimed'] = [{**UNCLAIMED, 'roster_stale': True, 'roster_stale_for_minutes': 3000}]
     pg.reload(); set_token(pg); pg.wait_for_selector('[data-testid=team-unclaimed] [data-testid=team-roster-stale]')  # 口令只在内存里，重载后再输一次
     check('待认领卡：名册停推（服务端说停了 3000 分钟）写「名册已 2 天没更新」', un.locator('[data-testid=team-roster-stale]').inner_text() == '名册已 2 天没更新', un.inner_text())
+    # 团队在节点上拆了、节点不再报：管理员能移除。先确认；被拒照实写、卡片不变；办成了卡片离开
+    release = {'code': 409, 'body': {'error': 'team_still_reported', 'message': '节点还在报这个团队：先在节点上把它拆掉，再来移除'}}
+    released = []
+    def on_release(r):
+        released.append(json.loads(r.request.post_data or '{}'))
+        if release['code'] < 300: state['teams']['unclaimed'] = []
+        fake(r, release['body'], release['code'])
+    pg.route('**/api/teams/release', on_release)
+    un.locator('[data-testid=team-remove-open]').click(); form = pg.locator('[data-testid=team-remove-form]'); form.wait_for()
+    modal = pg.locator('.ant-modal', has=form)
+    check('移除：先确认，说清什么跟着结束、怎么回来，这时还没发请求', '移除「合成运营」？' in modal.inner_text() and '负责人和成员分配一起结束' in form.inner_text() and '回到待认领' in form.inner_text() and not released, modal.inner_text())
+    pg.locator('[data-testid=team-remove-confirm]').click(); pg.locator('[data-testid=team-remove-err]').wait_for()
+    check('移除被拒（节点又在报了）：弹窗里写服务端的说法，卡片还在', '节点还在报这个团队' in pg.locator('[data-testid=team-remove-err]').inner_text() and un.count() == 1)
+    release.update({'code': 200, 'body': {'ok': True, 'leads_ended': 0, 'assignments_ended': 0}})
+    pg.locator('[data-testid=team-remove-confirm]').click(); un.wait_for(state='detached')
+    pg.locator('.ant-message', has_text='已移除「合成运营」').wait_for()
+    check('移除：发对了请求，卡片离开，弹窗关上，用轻提示说已移除', released == [{'host': HOST, 'team': 'ops/canvas/合成运营', 'remove': True}] * 2 and pg.locator('[data-testid=team-remove-form]').count() == 0, released)
     state['teams']['unclaimed'] = [UNCLAIMED]
     pg.reload(); set_token(pg); un.locator('[data-testid=team-claim-noarea]').wait_for()
 
@@ -459,8 +477,8 @@ with sync_playwright() as p:
     t0 = state['teams']['departments'][0]['teams'][0]
     t0.update({'roster_received_at': sql_time(timedelta(minutes=3)), 'roster_stale': True, 'roster_stale_for_minutes': 185})
     pg.reload(); pg.wait_for_selector('[data-testid=team-roster-stale]')
-    check('名册停推（服务端说停了 185 分钟）：头卡写「名册已 3 小时没更新」，状态标「名册过期」，不写「正常」',
-          pg.locator('[data-testid=team-roster-stale]').inner_text() == '名册已 3 小时没更新' and pg.locator('.wm-team-st', has_text='名册过期').count() == 1 and pg.locator('.wm-team-st', has_text='正常').count() == 0,
+    check('名册停推（服务端说停了 185 分钟）：头卡写「名册已 3 小时没更新」，状态标「名册过期」，不写「正常」；普通员工没有「移除」',
+          pg.locator('[data-testid=team-roster-stale]').inner_text() == '名册已 3 小时没更新' and pg.locator('.wm-team-st', has_text='名册过期').count() == 1 and pg.locator('.wm-team-st', has_text='正常').count() == 0 and pg.locator('[data-testid=team-remove-open]').count() == 0,
           pg.locator('[data-testid=team-team] .wm-team-head').inner_text())
     # 服务端说没停推：收到时刻再旧（三天前）也标「正常」，页面不按阈值自己算
     t0.update({'roster_received_at': sql_time(timedelta(days=3)), 'roster_stale': False, 'roster_stale_for_minutes': None})

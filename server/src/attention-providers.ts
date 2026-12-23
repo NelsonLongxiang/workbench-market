@@ -464,7 +464,7 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
         });
         const stale = t.staleRosters().map((r) => item({
           source: 'team-health', source_id: `roster:${r.host}`, category: 'glance',
-          title: `${r.node_name ? `节点 ${r.node_name}` : '一个节点'}的团队名册超过 ${t.rosterStaleMinutes()} 分钟没更新（最近一次收到：${r.roster_received_at}）`,
+          title: `${r.node_name ? `节点 ${r.node_name}` : '一个节点'}的团队名册超过 ${t.rosterStaleMinutes()} 分钟没更新（最近一次收到：${r.roster_received_at}）；团队已经拆了的，到团队页移除`,
           waiting_for: r.node_name ?? '', since: r.roster_received_at, link: '/team', phase: 'roster-stale',
         }));
         return [...stale, ...teamsOut];

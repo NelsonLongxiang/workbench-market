@@ -14,6 +14,7 @@
  *     选人、收回的确认都在弹窗里；收回先照实说后果（分给他期间接手的事他照样看得到）。办成了用几秒自动消失的轻提示。
  *     改派一步办完（POST /api/teams/reassign，一个事务里收回并分给新的人，不会停在团队公用）；分配回 202 时照提议说「已提出，等〈谁〉确认」。办完重读，成员卡和头卡当场更新。
  *   · 名册停推只照服务端的 roster_stale，待认领的卡上也写。
+ *     节点已经不报的团队（停推，或者不在名册里）管理员能移除：确认框说清什么跟着结束、怎么回来；移除走 POST /api/teams/release（remove: true），节点还在报的服务端会拒。
  *     系统管理员（can_assign 为假的管理员视图）头卡上写一句分配归谁。
  * 不做：工作方式开关、本周办结和通过率、技能、招 AI 员工（没有数据，不放占位）。
  */
@@ -23,7 +24,7 @@ import { Alert, App, Button, Dropdown, Empty, Input, Modal, Select, Skeleton, Ta
 import type { ButtonProps, MenuProps } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
 import WmPage from '../../components/WmPage';
-import { addTeamArea, addTeamLead, approveRelationProposal, assignTeamSeat, attentionChanged, claimTeam, getRelationProposals, getTeamAreas, getTeamPeople, getTeams, reassignTeamSeat, rejectRelationProposal, removeTeamArea, removeTeamLead, setTeamPrimaryArea, setTeamSeatAssistant, unassignTeamSeat } from '../../api';
+import { addTeamArea, addTeamLead, approveRelationProposal, assignTeamSeat, attentionChanged, claimTeam, getRelationProposals, getTeamAreas, getTeamPeople, getTeams, reassignTeamSeat, rejectRelationProposal, removeTeam, removeTeamArea, removeTeamLead, setTeamPrimaryArea, setTeamSeatAssistant, unassignTeamSeat } from '../../api';
 import RelTime from '../../components/RelTime';
 import SeatSessionDrawer from './SeatSessionDrawer';
 import DshConversationDrawer, { dshConversationOn } from './DshConversationDrawer';
@@ -34,7 +35,7 @@ import { subscribeAdminToken } from '../../admin-token';
 import { busyText, sessionLoadedText } from '../../ai-staff-view';
 import {
   actionProblem, areasOf, assistantDoneText, assistantMarkLabel, assistantOps, assistantProblem, claimedAreaGroups, isAssistantMarkDisabled, isMyAssistant, needsAreasPage, ASSIGN_BY_TEXT, assignDoneText, assigneeOptions, assignOps, claimedTeams, reassignHintText, unassignConfirmText, pendingText, proposedText, claimButtonText, proposalsOf, knownNames, proposalTitle, proposerText, proposalGroups, rejectLabel, outcomeLabel, outcomeReasonText, assignedText, memberlessText, emptyText, isAdminView, leadsOf, personName, memberLabel, nodeLabel, rosterStaleText, sourceProblem,
-  teamCounts, teamStatusLabel, teamTitle, teamsOf,
+  removableTeam, REMOVE_TEAM_TEXT, teamCounts, teamStatusLabel, teamTitle, teamsOf,
 } from '../../team-view';
 import type { AreaOption, KnownNames, Member, Proposal, SourceResult, Team as TeamT, TeamsCan, Tone } from '../../team-view';
 
@@ -187,6 +188,49 @@ function MemberCard({ m, chief, t, onDone, mine, assistantDisabled, onAssistantD
   );
 }
 
+type RemoveParams = { t: TeamT; onDone: () => void };
+
+export function TeamRemoveDialog({ state, dialog }: { state: DialogState<RemoveParams>; dialog: RegisteredDialog<RemoveParams> }) {
+  if (!state.open || !state.params) return null;
+  return <TeamRemoveForm {...state.params} close={dialog.close} />;
+}
+
+function TeamRemoveForm({ t, onDone, close }: RemoveParams & { close: () => void }) {
+  const { message } = App.useApp();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const submit = async () => {
+    setBusy(true);
+    setErr(null);
+    const problem = actionProblem(await removeTeam(t.host, t.team));
+    setBusy(false);
+    if (problem) { setErr(problem); return; }
+    close();
+    void message.success(`已移除「${teamTitle(t)}」。`);
+    attentionChanged(); // 停推提醒、这个团队的旧决策卡跟着消失，侧栏角标重读
+    onDone();
+  };
+  return (
+    <Modal
+      open title={`移除「${teamTitle(t)}」？`} onCancel={busy ? undefined : close} onOk={submit} destroyOnClose
+      okText="移除" cancelText="算了" confirmLoading={busy}
+      okButtonProps={{ danger: true, 'data-testid': 'team-remove-confirm', ...NO_SPACE } as ButtonProps} cancelButtonProps={{ disabled: busy, ...NO_SPACE } as ButtonProps}
+    >
+      <div data-testid="team-remove-form">
+        <p>{REMOVE_TEAM_TEXT}</p>
+        {err && <Alert className="wm-team-err" type="warning" showIcon message={err} data-testid="team-remove-err" />}
+      </div>
+    </Modal>
+  );
+}
+
+/** 节点已经不报的团队：管理员在写明停推（或者不在名册）的那一句后面能移除 */
+function RemoveTeamButton({ t, can, onDone }: { t: TeamT; can: TeamsCan | null; onDone: () => void }) {
+  const { show } = useDialog<RemoveParams>('team-remove');
+  if (!removableTeam(t, can)) return null;
+  return <Button size="small" onClick={() => show({ t, onDone })} data-testid="team-remove-open" {...NO_SPACE}>移除</Button>;
+}
+
 type UnassignParams = { t: TeamT; m: Member; name: string; holder: string; onDone?: () => void };
 
 export function TeamSeatUnassignDialog({ state, dialog }: { state: DialogState<UnassignParams>; dialog: RegisteredDialog<UnassignParams> }) {
@@ -306,8 +350,8 @@ function TeamManageModal({ t, areas, people, open, onClose, onDone, onNotice }: 
   );
 }
 
-function TeamBlock({ t, nameOf, areas, people, onDone, onNotice, admin, mine, assistantDisabled, onAssistantDisabled }: {
-  t: TeamT; nameOf: (id: string) => string; areas: AreaOption[]; people: Person[]; onDone: () => void; onNotice: (text: string) => void; admin: boolean; mine: unknown; assistantDisabled: boolean; onAssistantDisabled: () => void;
+function TeamBlock({ t, can, nameOf, areas, people, onDone, onNotice, admin, mine, assistantDisabled, onAssistantDisabled }: {
+  t: TeamT; can: TeamsCan | null; nameOf: (id: string) => string; areas: AreaOption[]; people: Person[]; onDone: () => void; onNotice: (text: string) => void; admin: boolean; mine: unknown; assistantDisabled: boolean; onAssistantDisabled: () => void;
 }) {
   const { show: showManage } = useDialog<ManageParams>('team-manage');
   const canManage = admin && manageableTeam(t);
@@ -333,7 +377,7 @@ function TeamBlock({ t, nameOf, areas, people, onDone, onNotice, admin, mine, as
           <span>{n.members} 个成员 · {n.active === null ? '在办数未上报' : `在办 ${n.active} 件`}</span>
           {admin && !t.can_assign && <span data-testid="team-assign-by">{ASSIGN_BY_TEXT}</span>}
         </div>
-        {stale && <div className="wm-team-stale" data-testid="team-roster-stale">{stale}</div>}
+        {stale && <div className="wm-team-stale"><span data-testid="team-roster-stale">{stale}</span><RemoveTeamButton t={t} can={can} onDone={onDone} /></div>}
         {(t.pending_leads ?? []).map((p) => (
           <div key={p.id} className="wm-team-pending" data-testid="team-lead-pending">负责人待确认：{p.principal ? nameOf(p.principal) : '（没写是谁）'}，{pendingText(p)}</div>
         ))}
@@ -348,7 +392,7 @@ function TeamBlock({ t, nameOf, areas, people, onDone, onNotice, admin, mine, as
         </div>
         {t.router && <MemberCard key={JSON.stringify([t.router.seat, t.router.seat_id])} m={t.router} t={t} mine={mine} chief />}
         {t.members.map(m => <MemberCard key={JSON.stringify([m.seat, m.seat_id])} m={m} t={t} mine={mine} onDone={onDone} assistantDisabled={assistantDisabled} onAssistantDisabled={onAssistantDisabled} />)}
-        {t.members.length === 0 && <div className="wm-team-none">{memberlessText(t)}</div>}
+        {t.members.length === 0 && <div className="wm-team-none">{memberlessText(t)}{!stale && <RemoveTeamButton t={t} can={can} onDone={onDone} />}</div>}
       </div>
     </div>
   );
@@ -395,7 +439,7 @@ function ClaimCard({ t, areas, people, can, onDone, onNotice }: { t: TeamT; area
         <span>总工：{t.router ? memberLabel(t.router) : '名册里没有总工'}</span>
         <span>{n.members} 个成员{nodeLabel(t) ? ` · 来自 ${nodeLabel(t)}` : ''}</span>
       </div>
-      {stale && <div className="wm-team-stale" data-testid="team-roster-stale">{stale}</div>}
+      {stale && <div className="wm-team-stale"><span data-testid="team-roster-stale">{stale}</span><RemoveTeamButton t={t} can={can} onDone={onDone} /></div>}
       {pending ? (
         <div className="wm-team-pending" data-testid="team-claim-pending">挂到{areas.find((a) => a.id === pending.department)?.name ?? pending.department ?? '领域'}：{pendingText(pending)}</div>
       ) : !canClaim ? null : areas.length === 0 ? (
@@ -542,6 +586,12 @@ export default function Team() {
     const member = team?.members.find(m => m.seat === params.m.seat && m.seat_id === params.m.seat_id);
     if (!team || !member || !assignOps(team, member).unassign) close();
   }, [teams, open, params, close]);
+  const { params: removing, close: closeRemove } = useDialog<RemoveParams>('team-remove');
+  useEffect(() => {
+    if (!removing) return;
+    const now = [...teams, ...(t.unclaimed ?? [])].find(x => x.host === removing.t.host && x.team === removing.t.team);
+    if (!now || !removableTeam(now, t.can)) closeRemove();
+  }, [teams, t, removing, closeRemove]);
   const areaGrouping = useMemo(() => claimedAreaGroups(t), [t]);
   const empty = problem || loading ? null : emptyText(t, admin);
 
@@ -563,13 +613,13 @@ export default function Team() {
               <div key={g.id} data-testid="team-area-group" data-area={g.id} className="wm-team-area-group">
                 <div className="wm-team-sec"><h4>{g.name}</h4></div>
                 <div className="wm-team-grid">
-                  {g.teams.map((x) => <TeamBlock key={JSON.stringify([g.id, x.host, x.team])} t={x} nameOf={nameOf} areas={areas} people={people} onDone={reload} onNotice={setNotice} admin={admin} mine={mine} assistantDisabled={assistantDisabled} onAssistantDisabled={() => setAssistantDisabled(true)} />)}
+                  {g.teams.map((x) => <TeamBlock key={JSON.stringify([g.id, x.host, x.team])} t={x} can={t.can} nameOf={nameOf} areas={areas} people={people} onDone={reload} onNotice={setNotice} admin={admin} mine={mine} assistantDisabled={assistantDisabled} onAssistantDisabled={() => setAssistantDisabled(true)} />)}
                 </div>
               </div>
             ))
           ) : (
             <div className="wm-team-grid">
-              {teams.map((x) => <TeamBlock key={JSON.stringify([x.host, x.team])} t={x} nameOf={nameOf} areas={areas} people={people} onDone={reload} onNotice={setNotice} admin={admin} mine={mine} assistantDisabled={assistantDisabled} onAssistantDisabled={() => setAssistantDisabled(true)} />)}
+              {teams.map((x) => <TeamBlock key={JSON.stringify([x.host, x.team])} t={x} can={t.can} nameOf={nameOf} areas={areas} people={people} onDone={reload} onNotice={setNotice} admin={admin} mine={mine} assistantDisabled={assistantDisabled} onAssistantDisabled={() => setAssistantDisabled(true)} />)}
             </div>
           )}
         </section>

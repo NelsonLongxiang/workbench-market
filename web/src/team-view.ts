@@ -53,7 +53,7 @@ export interface Pending { id: number; principal: string | null; department: str
 /** 一组：所挂的一个领域和它下面的团队（应答的键沿用 departments；部门清退后组就是领域，属主 2026-12-21） */
 export interface DeptBlock { id: string; name: string; teams: Team[] }
 /** 看的人能做什么（服务端判好）：claim / add_lead 直接生效，propose_claim / propose_lead 只能提议 */
-export interface TeamsCan { claim: boolean; propose_claim: boolean; add_lead: boolean; propose_lead: boolean }
+export interface TeamsCan { claim: boolean; propose_claim: boolean; release: boolean; add_lead: boolean; propose_lead: boolean }
 export interface Teams { departments: DeptBlock[]; unclaimed: Team[] | null; can: TeamsCan | null }
 export interface SourceResult { status: number; body: unknown }
 
@@ -133,7 +133,7 @@ function canOf(v: unknown): TeamsCan | null {
   const c = obj(v);
   if (!c) return null;
   const b = (k: string) => c[k] === true;
-  return { claim: b('claim'), propose_claim: b('propose_claim'), add_lead: b('add_lead'), propose_lead: b('propose_lead') };
+  return { claim: b('claim'), propose_claim: b('propose_claim'), release: b('release'), add_lead: b('add_lead'), propose_lead: b('propose_lead') };
 }
 /** 「已提出，等〈谁〉确认」：谁照服务端给的（没给就写业务侧） */
 export const pendingText = (p: Pick<Pending, 'confirm_by_text'>): string => `已提出，等${p.confirm_by_text || '业务侧'}确认`;
@@ -425,6 +425,13 @@ export function rosterStaleText(t: Pick<Team, 'roster_at' | 'roster_stale' | 'ro
   const span = min >= 2 * 24 * 60 ? `${Math.floor(min / (24 * 60))} 天` : min >= 120 ? `${Math.floor(min / 60)} 小时` : `${min} 分钟`;
   return `名册已 ${span}没更新`;
 }
+
+/** 给不给「移除」：服务端说能退回，而且节点已经不报这个团队了（名册停推，或者不在名册里）。还在报的不给：移除了几分钟后又会出现 */
+export function removableTeam(t: Pick<Team, 'status' | 'roster_stale'>, can: TeamsCan | null): boolean {
+  return can?.release === true && (t.roster_stale === true || t.status === 'off-roster');
+}
+/** 移除前说清：什么情况下移除、什么跟着结束、怎么回来 */
+export const REMOVE_TEAM_TEXT = '团队在节点上已经拆掉，或者节点不再用了，才移除。移除后它从团队页和「等你拍板」里离开，指定的负责人和成员分配一起结束。节点再报这个团队时，它会回到待认领。';
 
 /** 团队页只展示服务端已按当前用户裁剪的团队，旧部门分组仅作传输格式。 */
 export function claimedTeams(t: Teams): Team[] {
