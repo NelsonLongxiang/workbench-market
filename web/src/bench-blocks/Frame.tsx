@@ -17,7 +17,7 @@ export type BlockSpan = 3 | 4 | 6 | 12;
 export interface BlockFrameProps {
   title?: ReactNode;
   span?: BlockSpan;
-  /** 右上角的操作（「查看全部」「就这个安排一件事」这类） */
+  /** 右上角的操作（「查看全部」这类） */
   extra?: ReactNode;
   /** 数据是什么时候的；超过 staleAfterMs 就在块头显示「数据截至 HH:mm」 */
   asOf?: number | null;

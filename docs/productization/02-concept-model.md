@@ -54,7 +54,7 @@
 
   启动自检里有一行，专门核远程匿名上传必须 401。
 
-守着这两处的测试：`work-item-arrange-test`（接口层）、`work-item-extras-browser`（页面上传、上传失败的说法）、`startup-security-self-probe-test`（匿名上传 401）。整条「安排一件事」的浏览器端到端在 `arrange-e2e-browser`：真接口，一个正例、两个反例（缺必填、团队不能派）。
+守着这两处的测试：`work-item-arrange-test`（接口层）、`startup-security-self-probe-test`（匿名上传 401）。页面上「安排一件事」的入口 2026-12-23 收起了，接口和已有的记录都留着。
 
 ## 三、事项状态机
 

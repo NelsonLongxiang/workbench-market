@@ -121,7 +121,7 @@ const FAST_TESTS = new Set([
 const FAST_UNITS = [
   'access-ui-unit.mjs', 'admin-identity-unit.mjs', 'admin-token-guard-unit.mjs',
   'ai-staff-ui-unit.mjs', 'answer-label-unit.mjs', 'answer-via-unit.mjs',
-  'app-html-unit.mjs', 'areas-ui-unit.mjs', 'arrange-ui-unit.mjs',
+  'app-html-unit.mjs', 'areas-ui-unit.mjs',
   'attention-ui-unit.mjs', 'bench-blocks-ui-unit.mjs', 'bench-mcp-page-unit.mjs',
   'bench-page-unit.mjs', 'client-ip-unit.mjs', 'cockpit-attention-unit.mjs',
   'cockpit-bench-view-unit.mjs', 'cockpit-frame-unit.mjs', 'cockpit-layout-unit.mjs',
