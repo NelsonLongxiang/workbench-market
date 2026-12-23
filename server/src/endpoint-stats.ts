@@ -2,16 +2,16 @@
  * 端点命中计数（总工程师 B 类单 direct-10eba7cb · ops-patterns 第一式：采纳监测）。
  *
  * 设计（零业务侵入 K2）：
- * - 一个 app.use 中间件在 res.finish 时按「规范化端点」计数（路径参数折叠为 :id）
+ * - 一个 app.use 中间件在 res.finish 时按端点计数：键是路由模板，路径参数写成占位（规则在 endpoint-key.ts）
  * - SQLite 表 endpoint_stats(endpoint, day, hits)，主键 (endpoint, day)——跨重启持久（K1）
  * - 存取在 services/endpoint-stats-store.ts，表在 db.ts 建；本模块只管计数口径与批量冲刷
- * - GET /api/stats 只读暴露 per-endpoint 总量 + 按日分桶（K3）
+ * - GET /api/stats 只读暴露 per-endpoint 总量 + 按日分桶（K3）；早先按网址原样记的旧行不动，读的时候按同一条规则合并
  */
 import type express from 'express';
 import { addEndpointHits, endpointHitRows } from './services/endpoint-stats-store.ts';
 import { isStartupProbeRequest } from './startup-security-self-probe.ts';
 import { root } from './root-context.ts';
-import { endpointKey, normalizeEndpoint } from './endpoint-key.ts';
+import { endpointKey, normalizeEndpoint, storedKeyFold } from './endpoint-key.ts';
 
 function flushRows(rows: [string, string, number][]) {
   addEndpointHits(rows);
@@ -56,25 +56,27 @@ export function endpointStatsMiddleware(): express.RequestHandler {
         if (!url.startsWith('/api/') && !isPortal) return; // 统一待办页（/tasks）已退役（#664），不再单列
         if (isPortal && res.statusCode >= 400) return; // 门户 4xx/5xx 不计入活跃
         if (url === '/api/stats') return; // 自身不计
-        const key = `${endpointKey(req.route?.path, url)}|${new Date().toISOString().slice(0, 10)}`;
+        const key = `${endpointKey(req.route?.path, url, res.statusCode < 400)}|${new Date().toISOString().slice(0, 10)}`;
         pending.set(key, (pending.get(key) ?? 0) + 1);
       } catch { /* 计数失败不影响业务 */ }
     });
   };
 }
 
-export function statsPayload(): { endpoints: { endpoint: string; total: number; by_day: Record<string, number> }[]; generated_at: string } {
+/** templates：现在登记着的路由路径，合并旧行用 */
+export function statsPayload(templates: readonly string[]): { endpoints: { endpoint: string; total: number; by_day: Record<string, number> }[]; generated_at: string } {
   if (pending.size > 0) { // 读前冲刷，视图不滞后于在途计数
     const rows2: [string, string, number][] = [];
     for (const [key, hits] of pending) { const i = key.lastIndexOf('|'); rows2.push([key.slice(0, i), key.slice(i + 1), hits]); }
     pending.clear();
     try { flushRows(rows2); } catch { /* 忽略 */ }
   }
-  const rows = endpointHitRows();
+  const fold = storedKeyFold(templates);
   const map = new Map<string, { endpoint: string; total: number; by_day: Record<string, number> }>();
-  for (const r of rows) {
-    let e = map.get(r.endpoint);
-    if (!e) { e = { endpoint: r.endpoint, total: 0, by_day: {} }; map.set(r.endpoint, e); }
+  for (const r of endpointHitRows()) {
+    const endpoint = fold(r.endpoint);
+    let e = map.get(endpoint);
+    if (!e) { e = { endpoint, total: 0, by_day: {} }; map.set(endpoint, e); }
     e.total += r.hits;
     e.by_day[r.day] = (e.by_day[r.day] ?? 0) + r.hits;
   }

@@ -8,7 +8,7 @@ export function addEndpointHits(rows: [string, string, number][]): void {
   for (const [endpoint, day, hits] of rows) UPSERT.run(endpoint, day, hits);
 }
 
-/** 全部计数行，按端点、日期排 */
-export function endpointHitRows(): { endpoint: string; day: string; hits: number }[] {
-  return db.prepare('SELECT endpoint, day, hits FROM endpoint_stats ORDER BY endpoint, day').all() as { endpoint: string; day: string; hits: number }[];
+/** 全部计数行，按端点、日期排；逐行给，不一次装进内存（早先每取一次大结果就多一行，旧行有几十万） */
+export function endpointHitRows(): Iterable<{ endpoint: string; day: string; hits: number }> {
+  return db.prepare('SELECT endpoint, day, hits FROM endpoint_stats ORDER BY endpoint, day').iterate() as Iterable<{ endpoint: string; day: string; hits: number }>;
 }

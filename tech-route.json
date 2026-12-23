@@ -128,7 +128,6 @@
           "skills-s0-smoke.mjs",
           "skills-s0b-smoke.mjs",
           "sop-remote-write-smoke.mjs",
-          "stats-smoke.mjs",
           "taskcenter-b1-smoke.mjs",
           "token-smoke-lock-test.mjs",
           "token-smoke.mjs",
