@@ -56,7 +56,7 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['grantRows', 'read'],
   ['defineDataset', 'write'], ['describeDataset', 'write'], ['replace', 'write'], ['append', 'write'], ['upsert', 'write'], ['deleteRows', 'write'], ['undoWrite', 'write'], ['openRound', 'write'], ['decideRound', 'write'],
   ['snapshot', 'write'], ['restore', 'write'], ['putView', 'write'], ['rollbackView', 'write'], ['backupTo', 'write'], ['submitForm', 'write'],
-  ['updateCell', 'write'], ['dropDataset', 'write'], ['retirePurge', 'write'],
+  ['updateCell', 'write'], ['dropDataset', 'write'], ['droppedDatasets', 'read'], ['undropDataset', 'write'], ['retirePurge', 'write'],
   ['varsList', 'read'], ['varGet', 'read'], ['varCount', 'read'], ['varsDigest', 'read'],
   ['varsSyncGet', 'read'],
   ['varInsert', 'write'], ['varUpdate', 'write'], ['varDelete', 'write'], ['varsImport', 'write'], ['varForce', 'write'], ['varsSynced', 'write'], ['varsReplace', 'write'], ['varsHotPending', 'write'], ['varsApplyHot', 'write'],
@@ -69,6 +69,11 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['datasetStorageTotals', 'read'], ['datasetFence', 'read'], ['datasetPrecheck', 'read'], ['retiredDatasets', 'read'], ['datasetUsage', 'read'], ['datasetLifecycle', 'write'], ['datasetLifecycleReceipt', 'read'], ['reportBindingContext', 'read'], ['reportBindingSnapshot', 'read'], ['reportBindingStop', 'write'], ['reportBindingReceipt', 'read'],
 ]);
 
+/** 删前快照里另记的四样：目录行一删就没了，找回要靠它 */
+type DropRecord = { title: string; description: string; by: string; at: number };
+const dropRecordOf = (content: string): DropRecord | undefined => (JSON.parse(content) as { dropped?: DropRecord }).dropped;
+/** 「删掉的数据集」一次最多列多少个（后删的在前） */
+const DROPPED_LISTED = 200;
 /** 卡片的一个常量或变量（和主库 workbench_vars 的一行同形，只是不带 workbench_id） */
 /** 一组常量、变量行的摘要（主库和台库算法一样，才比得上） */
 export function varsDigestOf(rows: { key: string; kind: string; value: string; revision: number; owner: string }[]): string {
@@ -1048,16 +1053,7 @@ export class BenchStoreCore {
       if (old && opts.provenance === false && hasProvenance(old)) throw new BenchError('unsupported', `数据集 ${def.name} 是公共区的，不能去掉来源列`);
       if ((!old && opts.provenance === true) || (old && hasProvenance(old))) def.columns = [...def.columns, ...SYSTEM_COLUMNS];
       if (!old) {
-        const slots = await this.slots();
-        if (slots.used >= slots.limit) throw new BenchError('limit', await this.fullText(slots));
-        await this.conn.run(fill(this.kit.createTable, { table: tbl, columns: def.columns.map((x) => `, ${physCol(x.name)} ${this.sqlType(x.type)}`).join('') }));
-        if (def.key.length) await this.conn.run(fill(this.kit.keyIndex, { index: idx, table: tbl, cols: def.key.map(physCol).join(', ') }));
-        await this.conn.run('INSERT INTO bs_dataset_catalog (name, title, description, version, columns, key_cols, row_count, data_bytes, created_at, updated_at, updated_by) VALUES (?, ?, ?, 1, ?, ?, 0, 0, ?, ?, ?)',
-          [def.name, def.title, def.description ?? '', JSON.stringify(def.columns), JSON.stringify(def.key), c.at, c.at, c.actor]);
-        await this.conn.run("INSERT INTO bs_dataset_lifecycle (name, dataset_id, revision, state) VALUES (?, ?, 1, 'active')", [def.name, randomUUID()]);
-        await this.conn.run('INSERT INTO bs_dataset_versions (dataset, version, title, columns, key_cols, author, note, at) VALUES (?, 1, ?, ?, ?, ?, ?, ?)',
-          [def.name, def.title, JSON.stringify(def.columns), JSON.stringify(def.key), c.actor, c.note, c.at]);
-        await this.change('dataset.define', def.name, 0, 1, c);
+        await this.createDataset(def, c);
         return { name: def.name, version: 1, created: true, unchanged: false, added: def.columns.map((x) => x.name), removed: [] as string[], snapshot_id: undefined as number | undefined };
       }
       const oldBy = new Map(old.columns.map((x) => [x.name, x])), newBy = new Map(def.columns.map((x) => [x.name, x]));
@@ -1105,6 +1101,19 @@ export class BenchStoreCore {
       await this.change('dataset.define', def.name, old.version, version, c);
       return { name: def.name, version, created: false, unchanged: false, added: added.map((x) => x.name), removed: removed.map((x) => x.name), snapshot_id: snapshotId };
     });
+  }
+  /** 新建一个数据集：核名额，建物理表，记目录、生命周期、列定义第 1 版和变更。名字空不空由调用方先核（新建、找回各有各的说法） */
+  private async createDataset(def: ReturnType<typeof normalizeDataset>, c: { actor: string; at: number; note: string }): Promise<void> {
+    const tbl = physTable(def.name), slots = await this.slots();
+    if (slots.used >= slots.limit) throw new BenchError('limit', await this.fullText(slots));
+    await this.conn.run(fill(this.kit.createTable, { table: tbl, columns: def.columns.map((x) => `, ${physCol(x.name)} ${this.sqlType(x.type)}`).join('') }));
+    if (def.key.length) await this.conn.run(fill(this.kit.keyIndex, { index: 'ux_' + tbl, table: tbl, cols: def.key.map(physCol).join(', ') }));
+    await this.conn.run('INSERT INTO bs_dataset_catalog (name, title, description, version, columns, key_cols, row_count, data_bytes, created_at, updated_at, updated_by) VALUES (?, ?, ?, 1, ?, ?, 0, 0, ?, ?, ?)',
+      [def.name, def.title, def.description ?? '', JSON.stringify(def.columns), JSON.stringify(def.key), c.at, c.at, c.actor]);
+    await this.conn.run("INSERT INTO bs_dataset_lifecycle (name, dataset_id, revision, state) VALUES (?, ?, 1, 'active')", [def.name, randomUUID()]);
+    await this.conn.run('INSERT INTO bs_dataset_versions (dataset, version, title, columns, key_cols, author, note, at) VALUES (?, 1, ?, ?, ?, ?, ?, ?)',
+      [def.name, def.title, JSON.stringify(def.columns), JSON.stringify(def.key), c.actor, c.note, c.at]);
+    await this.change('dataset.define', def.name, 0, 1, c);
   }
   /**
    * 只改数据集说明（#1287「编辑说明」）：页面不重发列定义，免得两个人先后保存时后到的把别人加的列删掉。
@@ -1482,13 +1491,18 @@ export class BenchStoreCore {
     const current = await this.datasetStamp(ds.name);
     // logged updates the catalogue once. Its existing trigger increments this revision.
     const fence = { ...current, revision: current.revision + 1 };
-    const { id } = await this.takeSnapshot(ds, WRITE_ROLLBACK_REASON, c, undefined, fence);
+    const { id } = await this.takeSnapshot(ds, WRITE_ROLLBACK_REASON, c, { writeFence: fence });
     return { id, fence };
   }
 
-  private async takeSnapshot(ds: DatasetDef, reason: string, c: { actor: string; at: number }, protect?: number, writeFence?: DatasetFence): Promise<{ id: number; reused: boolean }> {
+  /**
+   * 留一份快照，内容和上一份一样就沿用上一份。protect：清旧时跳过的那一份；writeFence：写前快照的围栏；
+   * dropped：删除前留的，另记名称、说明、谁在什么时候删的，找回时照它建。快照建好就不许改内容，所以得这时候写；带了它就总是新留一份。
+   */
+  private async takeSnapshot(ds: DatasetDef, reason: string, c: { actor: string; at: number }, { protect, writeFence, dropped }: { protect?: number; writeFence?: DatasetFence; dropped?: boolean } = {}): Promise<{ id: number; reused: boolean }> {
     const tbl = physTable(ds.name), rowExpr = fill(this.kit.snapshotRow, { cols: ds.columns.map((x) => physCol(x.name)).join(', ') });
-    const head = JSON.stringify({ columns: ds.columns, key: ds.key, ...(writeFence ? { writeFence } : {}) });
+    const record: DropRecord | undefined = dropped ? { title: ds.title, description: ds.description ?? '', by: c.actor, at: c.at } : undefined;
+    const head = JSON.stringify({ columns: ds.columns, key: ds.key, ...(writeFence ? { writeFence } : {}), ...(record ? { dropped: record } : {}) });
     let bytes = Buffer.byteLength(head);
     const h = createHash('sha256').update(head, 'utf8');
     let n = 0;
@@ -1806,7 +1820,7 @@ export class BenchStoreCore {
    * #1358 删除一个数据集：腾出数据集名额（上限按 bs_dataset_catalog 的条数算，退役的也占名额，所以只有删才会让计数减少）。
    * 同一个事务里：现行视图或报告绑定还引用它就拒（和退役同一道），别的数据集有列 ref 指向它也拒（#1247）；公共区的不删；先留一份快照（reason drop，快照里有列定义和全部行），
    * 再删物理表、生命周期行、目录行和列定义历史，记一条 dataset.drop 变更（谁、何时、哪个集、快照号）。快照与快照行保留：
-   * 按快照里的列定义重新 define 同名数据集后，用现有 restore 退回这份快照即可恢复。退役中的数据集不在这里删（先恢复再删）。
+   * 快照里另记名称、说明、谁删的，找回（undropDataset）照它建回来。退役中的数据集不在这里删（先恢复再删）。
    */
   dropDataset(name: string, ctx: WriteCtx, confirmedRows?: number) {
     return this.tx(async () => {
@@ -1831,7 +1845,7 @@ export class BenchStoreCore {
           throw new BenchError('conflict', `确认票签发的行数与当前不符，数据集在确认之后变过了，未删除。请重新在市场页确认`);
         }
       }
-      const { id: snapshotId } = await this.takeSnapshot(ds, 'drop', c);
+      const { id: snapshotId } = await this.takeSnapshot(ds, 'drop', c, { dropped: true });
       // 系统列只出现在公共区（带来源列）的数据集上，那种上面 needOpen 已经拒了；这里的过滤是兜底，原定义只给写入方自己定义的列
       const definition = { name: ds.name, title: ds.title, description: ds.description, columns: ds.columns.filter((x) => !x.system), key: ds.key };
       await this.conn.run('DROP TABLE ' + physTable(ds.name));
@@ -1843,6 +1857,41 @@ export class BenchStoreCore {
       await this.change('dataset.drop', ds.name, ds.version, 0, { ...c, note: `删除数据集（删前 ${liveRows} 行），删前快照 #${snapshotId}${c.note ? '：' + c.note : ''}` });
       const left = Number((await this.conn.all('SELECT COUNT(*) AS n FROM bs_dataset_catalog'))[0].n);
       return { dataset: ds.name, dropped: true, row_count: ds.row_count, snapshot_id: snapshotId, definition, datasets_left: left };
+    });
+  }
+  /** 删掉的数据集：名字已经不在目录里、还留着快照的，各取最新一份，后删的在前。早先删的没另记：title 是空的，谁删的、时间拿快照的作者和时间顶上 */
+  droppedDatasets(): Promise<{ name: string; title: string; row_count: number; snapshot_id: number; by: string; at: number }[]> {
+    return this.serial(async () => (await this.conn.all(
+      `SELECT s.id, s.dataset, s.row_count, s.content, s.author, s.at FROM bs_snapshots s
+       JOIN (SELECT dataset, MAX(id) AS id FROM bs_snapshots WHERE dataset NOT IN (SELECT name FROM bs_dataset_catalog) GROUP BY dataset) m ON m.id = s.id
+       ORDER BY s.id DESC LIMIT ${DROPPED_LISTED}`)).map((r) => {
+      const kept = dropRecordOf(String(r.content));
+      return { name: String(r.dataset), title: kept?.title ?? '', row_count: Number(r.row_count), snapshot_id: Number(r.id), by: kept?.by ?? String(r.author), at: kept?.at ?? Number(r.at) };
+    }).sort((a, b) => b.at - a.at || (a.name < b.name ? -1 : 1)));
+  }
+  /**
+   * 找回删掉的数据集：照删前快照把列定义、名称、说明建回来，再把行放回去。一个事务，放不全就当没发生过。
+   * 名字现在被别的数据集用着（含退役的）就拒，不碰那一个；给的不是最新一份也拒（清单看过之后又删过一次）。
+   * 占一个名额，字节上限照样核；引用别的数据集的列，被引用的行不在就放不回来——先找回被引用的那个。
+   */
+  undropDataset(name: string, snapshotId: number, ctx: WriteCtx) {
+    return this.tx(async () => {
+      const c = checkCtx(ctx);
+      if (typeof name !== 'string' || !NAME_RE.test(name)) throw new BenchError('invalid', '数据集名写法不对');
+      if ((await this.conn.all('SELECT name FROM bs_dataset_catalog WHERE name = ?', [name])).length) throw new BenchError('conflict', '现在已经有同名的数据集，找回会盖住它，没有动');
+      const s = (await this.conn.all('SELECT id, row_count, content FROM bs_snapshots WHERE dataset = ? ORDER BY id DESC LIMIT 1', [name]))[0];
+      if (!s) throw new BenchError('not_found', `没有 ${name} 的删前快照，找不回来`);
+      if (Number(s.id) !== snapshotId) throw new BenchError('conflict', '这一份已经不是最新的了，刷新后再找回');
+      const snap = JSON.parse(String(s.content)) as { columns: ColumnDef[]; key?: string[] }, kept = dropRecordOf(String(s.content));
+      // 引用列指着的表不在用，行放不回去：先点名是哪张，不等放行时才报「引用不合格」
+      const live = await this.load(), missing = [...new Set(snap.columns.flatMap((x) => (x.ref && x.ref.dataset !== name && !live.has(x.ref.dataset) ? [x.ref.dataset] : [])))];
+      if (missing.length) throw new BenchError('conflict', `它有列指着 ${missing.join('、')}，现在不在用：先把被指着的找回或恢复，再找回它`);
+      const note = `找回删掉的数据集，用删前快照 #${snapshotId}${c.note ? '：' + c.note : ''}`;
+      await this.createDataset(normalizeDataset({ name, title: kept?.title || name, description: kept?.description ?? '', columns: snap.columns, key: snap.key ?? [] }), { ...c, note });
+      const ds = await this.needOpen(name, '找回');
+      const landed = await this.refill(ds, snapshotId, Number(s.row_count), snap.columns.map((x, i) => ({ name: x.name, type: x.type, i })), c);
+      await this.change('dataset.restore', name, ds.version, ds.version, { ...c, note });
+      return { dataset: name, title: ds.title, restored_from: snapshotId, row_count: landed };
     });
   }
   /**
@@ -1881,7 +1930,7 @@ export class BenchStoreCore {
       if (notYet) throw new BenchError('conflict', `退役未满保留期（${Math.ceil((afterMs - since) / 60000)} 分钟后才可清理）；保留期口径待属主定`);
       const live = physTable(ds.name), parked = 'retired_' + live;
       await this.conn.run('ALTER TABLE ' + parked + ' RENAME TO ' + live);
-      const { id: snapshotId } = await this.takeSnapshot(ds, 'purge', c);
+      const { id: snapshotId } = await this.takeSnapshot(ds, 'purge', c, { dropped: true });
       const definition = { name: ds.name, title: ds.title, description: ds.description, columns: ds.columns.filter((x) => !x.system), key: ds.key };
       await this.conn.run('DROP TABLE ' + live);
       await this.conn.run('DELETE FROM bs_dataset_lifecycle WHERE name = ?', [ds.name]);
@@ -1913,6 +1962,30 @@ export class BenchStoreCore {
     } catch { return false; }
   }
 
+  /** 把快照的行放进（已经清空的）表里，更新目录上的行数和字节，回实有几行。一批一批放，不把整份快照读进内存；中途出错由事务整个回滚 */
+  private async refill(ds: DatasetDef, snapshotId: number, want: number, usable: { name: string; type: ColumnDef['type']; i: number }[], c: { actor: string; at: number }): Promise<number> {
+    let after = -1;
+    for (;;) {
+      this.conn.check('退回快照的中途');
+      const page = await this.conn.all('SELECT seq, row FROM bs_snapshot_rows WHERE snapshot_id = ? AND seq > ? ORDER BY seq LIMIT 500', [snapshotId, after]);
+      if (!page.length) break;
+      after = Number(page[page.length - 1].seq);
+      const rows = page.map((p) => { const arr = JSON.parse(String(p.row)) as unknown[]; return Object.fromEntries(usable.map((u) => [u.name, decodeValue(u.type, arr[u.i])])); });
+      const checkedRows = checkRows(ds, rows, 'full', 500, Infinity);
+      // #1247 评审必改 1：退回快照也是往表里放行，引用同样要过守卫——否则「先撤回签认、再删行、再退回」就绕过去了
+      await this.checkRefs(ds, checkedRows);
+      await this.insert(ds, checkedRows);
+    }
+    // 数目标表里实有几行，不数从快照读出了几行：库可能不报错地跳过某次写入或删除（比如表上有触发器）。
+    // 和快照记的对不上就整个回滚，不能报成功
+    const landed = Number((await this.conn.all(`SELECT COUNT(*) AS n FROM ${physTable(ds.name)}`))[0].n);
+    if (landed !== want) throw new BenchError('conflict', `快照 #${snapshotId} 应放回 ${want} 行，表里实际是 ${landed} 行：没有退回，数据没有改动`);
+    // 整轮回填完再核一次：按页核会漏掉「原件在后面页」的情形（评审 R2 的 P12）
+    await this.verifyLineage(ds);
+    const bytes = await this.account(ds);
+    await this.conn.run('UPDATE bs_dataset_catalog SET row_count = ?, data_bytes = ?, updated_at = ?, updated_by = ? WHERE name = ?', [landed, bytes, c.at, c.actor, ds.name]);
+    return landed;
+  }
   /** 把数据退回某一份快照：现在的数据先留一份快照（所以退错了能再退回来）；快照里已经不存在的列丢掉并在结果里说明 */
   restore(snapshotId: number, ctx: WriteCtx) {
     return this.tx(async () => {
@@ -1935,29 +2008,9 @@ export class BenchStoreCore {
       const have = Number((await this.conn.all('SELECT COUNT(*) AS n FROM bs_snapshot_rows WHERE snapshot_id = ?', [snapshotId]))[0].n);
       if (have !== want) throw new BenchError('conflict', `快照 #${snapshotId} 记的是 ${want} 行，实际只有 ${have} 行：没有退回，数据没有改动`);
       // 给现在的数据留快照会按名额清旧的，目标这一份不能清（它可能正是最旧的）
-      const backup = ds.row_count > 0 ? (await this.takeSnapshot(ds, 'before-restore', c, snapshotId)).id : undefined;
+      const backup = ds.row_count > 0 ? (await this.takeSnapshot(ds, 'before-restore', c, { protect: snapshotId })).id : undefined;
       await this.conn.run(`DELETE FROM ${physTable(ds.name)}`);
-      // 一批一批放回去，不把整份快照读进内存；中途出错由事务整个回滚
-      let after = -1;
-      for (;;) {
-        this.conn.check('退回快照的中途');
-        const page = await this.conn.all('SELECT seq, row FROM bs_snapshot_rows WHERE snapshot_id = ? AND seq > ? ORDER BY seq LIMIT 500', [snapshotId, after]);
-        if (!page.length) break;
-        after = Number(page[page.length - 1].seq);
-        const rows = page.map((p) => { const arr = JSON.parse(String(p.row)) as unknown[]; return Object.fromEntries(usable.map((u) => [u.name, decodeValue(u.type, arr[u.i])])); });
-        const checkedRows = checkRows(ds, rows, 'full', 500, Infinity);
-        // #1247 评审必改 1：退回快照也是往表里放行，引用同样要过守卫——否则「先撤回签认、再删行、再退回」就绕过去了
-        await this.checkRefs(ds, checkedRows);
-        await this.insert(ds, checkedRows);
-      }
-      // 数目标表里实有几行，不数从快照读出了几行：库可能不报错地跳过某次写入或删除（比如表上有触发器）。
-      // 和快照记的对不上就整个回滚，不能报成功
-      const landed = Number((await this.conn.all(`SELECT COUNT(*) AS n FROM ${physTable(ds.name)}`))[0].n);
-      if (landed !== want) throw new BenchError('conflict', `快照 #${snapshotId} 应放回 ${want} 行，表里实际是 ${landed} 行：没有退回，数据没有改动`);
-      // 整轮回填完再核一次：按页核会漏掉「原件在后面页」的情形（评审 R2 的 P12）
-      await this.verifyLineage(ds);
-      const bytes = await this.account(ds);
-      await this.conn.run('UPDATE bs_dataset_catalog SET row_count = ?, data_bytes = ?, updated_at = ?, updated_by = ? WHERE name = ?', [landed, bytes, c.at, c.actor, ds.name]);
+      const landed = await this.refill(ds, snapshotId, want, usable, c);
       await this.change('dataset.restore', ds.name, ds.version, ds.version, { ...c, note: c.note || `退回快照 #${snapshotId}` });
       return { dataset: ds.name, restored_from: snapshotId, row_count: landed, dropped_columns: dropped, snapshot_id: backup, rollback: true, ...(backup === undefined ? { rollback_note: `退回完成。注意：退回前的数据集是空的，这次没有留 before-restore 快照` } : { rollback_note: `退回前的状态已留快照 #${String(backup)}，退错了可以再退回它` }) };
     });

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-/** 数据集退役与恢复页（web/src/dataset-lifecycle-view.ts，#1015）的纯函数单测：应答整形、阻断的说法、占用、确认检查、凭据剩余、没成的说法。数据都是合成的。 */
-import { asActive, asReads, asUsage, dayText, idleNote, readsText, slotsText, usersText, describeError, descriptionProblem, insertHint, mayDescribe, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
+/** 数据集退役与恢复页（web/src/dataset-lifecycle-view.ts，#1015；一次删多个的 web/src/clear-datasets.ts）的纯函数单测：应答整形、阻断的说法、占用、确认检查、凭据剩余、没成的说法。数据都是合成的。 */
+import { asDropped, undropError, asActive, asReads, asUsage, dayText, idleNote, readsText, slotsText, usersText, describeError, descriptionProblem, insertHint, mayDescribe, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -187,15 +187,61 @@ ok('编辑说明：版本对不上和没收到应答都只给刷新，别的错�
   const fixed = (block) => [...block.matchAll(/width: (\d+)/g)].reduce((s, m) => s + Number(m[1]), 0);
   const descUnsized = (block) => /title: '说明', dataIndex: 'description', ellipsis/.test(block), nameUnsized = (block) => /title: '名称', dataIndex: 'title', render/.test(block);
   const act = tableOf('shown'), ret = tableOf('retired');
-  // 在用表的操作列按能不能编辑说明取两档宽度，两档各配一个最小宽度
-  const op = /width: canDescribe \? (\d+) : (\d+)/.exec(act);
+  // 在用表的操作列按能不能编辑说明取两档宽度，两档各配一个最小宽度；能删的那一档多一列勾选
+  const op = /width: canDescribe \? (\d+) : (\d+)/.exec(act), tick = Number(/columnWidth: (\d+)/.exec(act)?.[1] ?? NaN);
   ok('#1287 窄屏：在用表最小宽度 = 定宽列之和 + 说明留宽（操作列两档各算），并接到 scroll.x',
     op !== null && act.includes('scroll={{ x: canDescribe ? DATASET_TABLE_MIN_WIDTH.activeDescribe : DATASET_TABLE_MIN_WIDTH.active }}') && descUnsized(act) && DATASET_FLEX_MIN_WIDTH >= 160
-      && DATASET_TABLE_MIN_WIDTH.activeDescribe === fixed(act) + Number(op[1]) + DATASET_FLEX_MIN_WIDTH
-      && DATASET_TABLE_MIN_WIDTH.active === fixed(act) + Number(op[2]) + DATASET_FLEX_MIN_WIDTH, J({ fixed: fixed(act), op: op?.slice(1), min: DATASET_TABLE_MIN_WIDTH }));
+      && DATASET_TABLE_MIN_WIDTH.activeDescribe === tick + fixed(act) + Number(op[1]) + DATASET_FLEX_MIN_WIDTH
+      && DATASET_TABLE_MIN_WIDTH.active === fixed(act) + Number(op[2]) + DATASET_FLEX_MIN_WIDTH, J({ fixed: fixed(act), tick, op: op?.slice(1), min: DATASET_TABLE_MIN_WIDTH }));
   ok('#1287 窄屏：已退役表同样处理',
     ret.includes('scroll={{ x: DATASET_TABLE_MIN_WIDTH.retired }}') && nameUnsized(ret)
       && DATASET_TABLE_MIN_WIDTH.retired === fixed(ret) + DATASET_FLEX_MIN_WIDTH, J({ fixed: fixed(ret), min: DATASET_TABLE_MIN_WIDTH.retired }));
+}
+
+// 删掉的数据集：清单、没找回的说法
+{
+  const one = { name: 'goods', title: '货品', row_count: 2, snapshot_id: 7, by: 'user:a', at: 9 };
+  ok('删掉的：照服务端的先后；早先删的没有名称，留空', J(asDropped({ dropped: [one, { ...one, name: 'old', title: '' }] })) === J([{ name: 'goods', title: '货品', rows: 2, snapshotId: 7, by: 'user:a', at: 9 }, { name: 'old', title: '', rows: 2, snapshotId: 7, by: 'user:a', at: 9 }]));
+  ok('删掉的：应答里没有这一段就是空的；读不全的那条不列，不连累别的', [null, {}, { dropped: 'x' }].every((x) => J(asDropped(x)) === '[]') && J(asDropped({ dropped: [null, { ...one, snapshot_id: '7' }, { ...one, name: '' }, { ...one, at: null }, one] }).map((d) => d.name)) === '["goods"]');
+  ok('没找回：服务端写了原因就照它说，没写才说稍后再试；没登录、没权限另说', undropError(409, { message: '现在已经有同名的数据集' }) === '现在已经有同名的数据集' && undropError(413, { message: '满了' }) === '满了' && undropError(500, null) === '这次没成，稍后再试'
+    && undropError(401, {}) === '请先登录' && undropError(403, { error: 'forbidden', message: '英文代号' }).includes('能删的人才能找回'));
+}
+
+// 一次删多个：一个一个走「预检、带票删」，删不了的记原因接着删，拿不准的停下
+{
+  const { clearDatasets, clearSummary, countProblem } = await import('../web/src/clear-datasets.ts');
+  ok('确认：照着输入个数，多一位少一位都不行，两头空格不算', countProblem(12, '12') === '' && countProblem(12, ' 12 ') === '' && ['', '1', '120', '12个', '十二'].every((x) => countProblem(12, x) === '请输入 12 确认'));
+  /** 假接口：tables[名字] = { rows, blockers?, pre?: 状态码, drop?: 状态码, message? }；calls 记下每一次调用 */
+  const drive = async (items, tables, { stopAfter = Infinity } = {}) => {
+    const calls = [], seen = [];
+    let live = 0, peak = 0;
+    const slow = async (f) => { live++; peak = Math.max(peak, live); await new Promise((r) => setTimeout(r, 1)); live--; return f(); };
+    const steps = await clearDatasets(items, {
+      precheck: (name) => { calls.push('查 ' + name); const t = tables[name]; return slow(() => ({ status: t.pre ?? 200, body: (t.pre ?? 200) === 200
+        ? { ...good, dataset: name, rows: t.rows, blockers: t.blockers ?? [], ...(t.rows > 0 && !t.blockers ? { ticket: 'k-' + name } : { ticket: undefined, ticket_ref: undefined, expires_at: undefined }) } : { message: t.message } })); },
+      drop: (name, ticket) => { calls.push('删 ' + name + (ticket ? ' 带票 ' + ticket : '')); const t = tables[name]; return slow(() => ({ status: t.drop ?? 200, body: { message: t.message } })); },
+    }, (x) => seen.push(x.map((i) => i.state).join(',')), () => calls.filter((c) => c.startsWith('删 ')).length >= stopAfter);
+    return { steps, calls, seen, peak, states: steps.map((x) => x.state).join(','), text: (n) => steps.find((x) => x.name === n)?.text };
+  };
+  const it = (name, rows) => ({ name, rows });
+  const all = await drive([it('a', 2), it('b', 0)], { a: { rows: 2 }, b: { rows: 0 } });
+  ok('一个一个来：先预检再删，有数据的带它自己的票，空的不带', J(all.calls) === J(['查 a', '删 a 带票 k-a', '查 b', '删 b']) && all.peak === 1, J([all.calls, all.peak]));
+  ok('每走一步都报一次全表：看得出在删哪个、后面还有几个', J(all.seen) === J(['busy,wait', 'done,wait', 'done,busy', 'done,done']), J(all.seen));
+  ok('都删了：说删了几个、腾出几个位置', J(clearSummary(all.steps)) === J({ all: true, text: '删了 2 个，腾出 2 个位置' }));
+  const some = await drive([it('a', 1), it('b', 1), it('c', 1), it('d', null)], { a: { rows: 1, blockers: [{ kind: 'view', view: 'v', block: 0 }] }, b: { rows: 5 }, c: { rows: 1, drop: 409, message: '变过了' }, d: { rows: 3 } });
+  ok('有人用上的、刚有人改过的、服务端没让删的：留着并写明原因，后面的照删', some.states === 'kept,kept,kept,done' && some.text('a').includes('视图「v」') && some.text('b') === '刚有人改过：页面上是 1 行，现在 5 行。刷新后再看要不要删' && some.text('c') === '变过了', J(some.steps));
+  ok('有人用上的、刚改过的，一次删除请求都没发', J(some.calls.filter((c) => c.startsWith('删 '))) === J(['删 c 带票 k-c', '删 d 带票 k-d']), J(some.calls));
+  ok('没全删：说删了几个、几个没删成', J(clearSummary(some.steps)) === J({ all: false, text: '删了 1 个，3 个没删成，原因写在后面' }));
+  const lost = await drive([it('a', 1), it('b', 1), it('c', 1)], { a: { rows: 1 }, b: { rows: 1, drop: 0 }, c: { rows: 1 } });
+  ok('删的时候没收到应答：说可能已经删了，停在这里，后面的没碰', lost.states === 'done,unknown,wait' && lost.text('b').includes('可能已经删了') && !lost.calls.includes('查 c') && clearSummary(lost.steps).text === '删了 1 个，1 个没收到应答，1 个没动', J(lost.steps));
+  for (const [what, status, say] of [['连不上', 0, '连不上服务端'], ['登录过期', 401, '请先登录'], ['没有权限', 403, '你不能删除']]) {
+    const x = await drive([it('a', 1), it('b', 1)], { a: { rows: 1, pre: status }, b: { rows: 1 } });
+    ok(`${what}：写明原因就停，不挨个去碰`, x.states === 'kept,wait' && x.text('a').includes(say) && J(x.calls) === '["查 a"]' && clearSummary(x.steps).text === '一个都没删，1 个没删成，原因写在后面，1 个没动', J(x.steps));
+  }
+  const gone = await drive([it('a', 1), it('b', 1)], { a: { rows: 1, pre: 404, message: '没有这个数据集' }, b: { rows: 1 } });
+  ok('已经被别人删了：说没有这个数据集，接着删后面的', gone.states === 'kept,done' && gone.text('a') === '没有这个数据集');
+  const halt = await drive([it('a', 1), it('b', 1), it('c', 1)], { a: { rows: 1 }, b: { rows: 1 }, c: { rows: 1 } }, { stopAfter: 1 });
+  ok('中途点停下：手上这个删完就停，后面的没碰', halt.states === 'done,wait,wait' && !halt.calls.includes('查 b') && clearSummary(halt.steps).text === '删了 1 个，2 个没动', J(halt.steps));
 }
 
 console.log(`dataset-lifecycle-page-unit: ${pass} 过 / ${fail} 败`);

@@ -1,4 +1,4 @@
-/** 数据集管理页（/bench-datasets/<台标识>，#1015 首版）：占了几个位置、每张表谁在用；在用的可以退役或删除，已退役的可以恢复。
+/** 数据集管理页（/bench-datasets/<台标识>，#1015 首版）：占了几个位置、每张表谁在用；在用的可以退役或删除（勾选后一次删多个），已退役的可以恢复，删掉的可以找回。
  *  每次都先预检：有阻断就列出在哪、怎么解，不给确认；没有阻断时服务端发 5 分钟、只能用一次的确认凭据，
  *  确认时要一字不差复述数据集名、写理由。谁能做由服务端判（GET retired-datasets 的门；预检、退役、恢复各自再判），页面只照应答显示。
  *  确认没收到应答时不自动重发（凭据可能已用掉），先刷新清单让人核对。
@@ -11,13 +11,15 @@ import { useDialog } from '../cordis-shell/ShellContext';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
 import { subscribeAdminToken } from '../admin-token';
 import WmPage from '../components/WmPage';
+import type { ClearParams } from './bench-datasets/ClearDatasets';
+import { DroppedDatasets } from './bench-datasets/DroppedDatasets';
 import { datasetDrop, datasetDropPrecheck, datasetLifecyclePost, datasetRestoreSnapshot, getBenchDatasets, getDatasetOperationReceipt, getDatasetSnapshots, getDatasetWrites, getRetiredDatasets, putDatasetDescription, undoDatasetWrite } from '../api';
 import {
-  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asOperationReceipt, asReads, asUsage, idleNote, readsText, slotsText, usersText, asPrecheck, asRetired, asSnapshots, asWrites, restoreSnapshotError, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, dropError, insertHint, lifecycleError, mayDescribe, mayDrop, mayRestoreSnapshot, opText, restoreSuccess, undoBlockedText, undoError, undoLine, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
-  type ActiveDataset, type DatasetReads, type DatasetUsage, type DatasetWrite, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset, type SubmittedOperation,
+  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asDropped, asOperationReceipt, asReads, asUsage, idleNote, readsText, slotsText, usersText, asPrecheck, asRetired, asSnapshots, asWrites, restoreSnapshotError, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, dropError, insertHint, lifecycleError, mayDescribe, mayDrop, mayRestoreSnapshot, opText, restoreSuccess, undoBlockedText, undoError, undoLine, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
+  type ActiveDataset, type DatasetReads, type DatasetUsage, type DatasetWrite, type DroppedDataset, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset, type SubmittedOperation,
 } from '../dataset-lifecycle-view';
 
-type RetiredLists = { retired: RetiredDataset[]; usage: DatasetUsage | null; reads: DatasetReads; at: number; canDescribe: boolean; canDrop: boolean; canRestoreSnapshot: boolean };
+type RetiredLists = { retired: RetiredDataset[]; dropped: DroppedDataset[]; usage: DatasetUsage | null; reads: DatasetReads; at: number; canDescribe: boolean; canDrop: boolean; canRestoreSnapshot: boolean };
 type Load<T> = { phase: 'loading' } | { phase: 'ok'; data: T } | { phase: 'error'; text: string };
 type Target = { action: LifecycleAction; name: string; title: string };
 type ReceiptLoad = { phase: 'idle' } | { phase: 'loading' } | { phase: 'ok'; receipt: OperationReceipt } | { phase: 'error'; text: string };
@@ -143,7 +145,7 @@ function LifecycleDialog({ bench, target, reads, onClose, onChanged, onSubmitted
 
 /**
  * 删除数据集（#1439 §2）：属主在这里确认。空集没有阻断也不发票，直接删；非空集预检发一张绑行数的一次性票，
- * 复述数据集名后带票删。删前服务端自动留快照——恢复方式写在说明里，因为这是本页唯一不可从页面撤销的操作。
+ * 复述数据集名后带票删。删前服务端自动留快照，删错了在下面「删掉的数据集」里找回。
  */
 type DropParams = { bench: string; name: string; reads: Reads; onChanged: () => Promise<void> };
 
@@ -188,9 +190,8 @@ function DropDialog({ bench, name, reads, onClose, onChanged }: { bench: string;
     const r = await datasetDrop(bench, name, needsTicket ? p.ticket ?? undefined : undefined);
     setBusy(false);
     if (r.status === 200) {
-      const o = (r.body && typeof r.body === 'object' ? r.body : {}) as { snapshot_id?: number } | null;
       onClose();
-      void message.success(`已删除数据集「${name}」${typeof o?.snapshot_id === 'number' ? `，删前快照 #${o.snapshot_id}` : ''}`);
+      void message.success(`已删除数据集「${name}」，删错了在下面「删掉的数据集」里找回`);
       await onChanged();
       return;
     }
@@ -221,7 +222,7 @@ function DropDialog({ bench, name, reads, onClose, onChanged }: { bench: string;
             { key: 'rows', label: '行数', children: <span data-testid="drop-rows">{pre.rows}</span> },
             { key: 'bytes', label: '占用', children: bytesText(pre.bytes) },
           ]} />
-          <Typography.Paragraph type="secondary" className="wm-ds-note">删除后腾出一个数据集名额，页面和读写入口都不再有它。删前会自动留一份快照：要找回就按原定义重新定义同名数据集，再恢复那份快照。</Typography.Paragraph>
+          <Typography.Paragraph type="secondary" className="wm-ds-note">删除后腾出一个数据集名额，页面和读写入口都不再有它。删之前会自动留一份，删错了在这一页下面「删掉的数据集」里找回。</Typography.Paragraph>
           {pre.blockers.length ? null : <ReadsNote reads={reads} verb="删除" />}
           {pre.blockers.length ? (
             <Alert type="warning" showIcon message={`有 ${pre.blockers.length} 项阻断，现在不能删除`} data-testid="drop-blockers"
@@ -448,6 +449,9 @@ export default function BenchDatasets() {
   const mayDelete = retirement.phase === 'ok' && retirement.data.canDescribe && retirement.data.canDrop;
   useEffect(() => () => closeDrop(), [bench, closeDrop]);
   useEffect(() => { if (!mayDelete) closeDrop(); }, [mayDelete, closeDrop]);
+  const { show: showClear, close: closeClear } = useDialog<ClearParams>('dataset-clear');
+  useEffect(() => () => closeClear(), [bench, closeClear]);
+  useEffect(() => { if (!mayDelete) closeClear(); }, [mayDelete, closeClear]);
   const { show: showRestore, close: closeRestore } = useDialog<RestoreParams>('dataset-restore-snapshot');
   useEffect(() => () => closeRestore(), [bench, closeRestore]);
   const canRestore = retirement.phase === 'ok' && retirement.data.canRestoreSnapshot;
@@ -459,6 +463,8 @@ export default function BenchDatasets() {
   // #1456 第三片：最近写入。选中的数据集变了就读它的写入清单；读不到显示一句说法，不显示成「没有写入」
   const [picked, setPicked] = useState('');
   const [idleOnly, setIdleOnly] = useState(false);
+  const [ticked, setTicked] = useState<string[]>([]);
+  useEffect(() => setTicked([]), [bench]);
   const [writes, setWrites] = useState<{ phase: 'loading' } | { phase: 'ok'; list: DatasetWrite[] } | { phase: 'error'; text: string }>({ phase: 'loading' });
   const [writesTick, setWritesTick] = useState(0);
   const pickedDataset = s.phase === 'ok' ? s.data.find((d) => d.name === picked) ?? null : null;
@@ -496,7 +502,7 @@ export default function BenchDatasets() {
       getRetiredDatasets(bench).then((response) => {
         if (version !== loadVersion.current) return;
         const retired = response.status === 200 ? asRetired(response.body) : null;
-        if (retired) setRetirement({ phase: 'ok', data: { retired, usage: asUsage(response.body), reads: asReads(response.body), at: Date.now(), canDescribe: mayDescribe(response.body), canDrop: mayDrop(response.body), canRestoreSnapshot: mayRestoreSnapshot(response.body) } });
+        if (retired) setRetirement({ phase: 'ok', data: { retired, dropped: asDropped(response.body), usage: asUsage(response.body), reads: asReads(response.body), at: Date.now(), canDescribe: mayDescribe(response.body), canDrop: mayDrop(response.body), canRestoreSnapshot: mayRestoreSnapshot(response.body) } });
         else setRetirement({ phase: 'error', text: response.status === 200 ? '读到的内容不完整，稍后再试' : lifecycleError(response.status, response.body) });
       }),
     ]);
@@ -549,13 +555,18 @@ export default function BenchDatasets() {
   if (s.phase === 'loading') return <WmPage {...header}><Skeleton active /></WmPage>;
   if (s.phase === 'error') return <WmPage {...header}><Alert type="error" showIcon message={s.text} data-testid="datasets-error" /></WmPage>;
   const active = s.data;
-  const { retired, usage, reads, at, canDescribe, canDrop, canRestoreSnapshot } = retirement.phase === 'ok'
-    ? retirement.data : { retired: [], usage: null, reads: asReads(null), at: 0, canDescribe: false, canDrop: false, canRestoreSnapshot: false };
+  const { retired, dropped, usage, reads, at, canDescribe, canDrop, canRestoreSnapshot } = retirement.phase === 'ok'
+    ? retirement.data : { retired: [], dropped: [], usage: null, reads: asReads(null), at: 0, canDescribe: false, canDrop: false, canRestoreSnapshot: false };
   const readsOf = (name: string): Reads => readsText(reads, name, at);
   const open = (action: LifecycleAction, d: { name: string; title: string }) => showLifecycle({ bench, target: { action, name: d.name, title: d.title }, reads: readsOf(d.name), onChanged: load, onSubmitted });
   const slots = usage ? slotsText(usage, canDrop) : null;
   const idle = usage ? active.filter((d) => !usersText(usage, d.name).length && !readsOf(d.name).recent) : [];
   const shown = usage && idleOnly ? idle : active;
+  // 勾选后一次删多个：视图、别的数据集用着的勾不上（服务端也不会放行）；只算眼前看得见的，筛掉的不跟着删
+  const canClear = canDescribe && canDrop && !!usage;
+  const inUse = (d: ActiveDataset): boolean => !!usage && usersText(usage, d.name).length > 0;
+  const picks = canClear ? shown.filter((d) => ticked.includes(d.name) && !inUse(d)) : [];
+  const clear = () => showClear({ bench, onChanged: load, items: picks.map((d) => ({ ...d, readers: readsOf(d.name).recent ? readsOf(d.name).readers : [] })).sort((a, b) => Number(b.readers.length > 0) - Number(a.readers.length > 0)) });
   const opProblem = operationIdProblem(opInput);
   const receiptLoading = receiptState.phase === 'loading';
   return (
@@ -577,17 +588,21 @@ export default function BenchDatasets() {
         <Typography.Title level={5}>在用的数据集 <span className="wm-ds-n">{active.length}</span></Typography.Title>
         {slots?.full ? <Alert type="warning" showIcon className="wm-ds-slots" message={slots.text} data-testid="datasets-slots" />
           : slots ? <Typography.Paragraph type="secondary" className="wm-ds-slots" data-testid="datasets-slots">{slots.text}</Typography.Paragraph> : null}
-        {usage && idle.length ? <Checkbox className="wm-ds-idle" checked={idleOnly} onChange={(e) => setIdleOnly(e.target.checked)} data-testid="datasets-idle-only">只看没人用的（{idle.length}）</Checkbox> : null}
+        {canClear || (usage && idle.length) ? <div className="wm-ds-bar">
+          {idle.length ? <Checkbox checked={idleOnly} onChange={(e) => setIdleOnly(e.target.checked)} data-testid="datasets-idle-only">只看没人用的（{idle.length}）</Checkbox> : null}
+          {picks.length ? <Button danger onClick={clear} data-testid="datasets-clear">删除选中的 {picks.length} 个…</Button> : canClear ? <Typography.Text type="secondary">不用的勾上，可以一次删掉</Typography.Text> : null}
+        </div> : null}
         {usage && idleOnly ? <Typography.Paragraph type="secondary" className="wm-ds-note" data-testid="datasets-idle-note">{idleNote(reads, at)}</Typography.Paragraph> : null}
-        <Table rowKey="name" size="middle" pagination={false} dataSource={shown} scroll={{ x: canDescribe ? DATASET_TABLE_MIN_WIDTH.activeDescribe : DATASET_TABLE_MIN_WIDTH.active }} locale={{ emptyText: <Empty description="这个台没有在用的数据集" /> }} columns={[
-          { title: '数据集', dataIndex: 'name', width: 230, render: (v: string, d: ActiveDataset) => <div className="wm-ds-name">{d.title ? <span>{d.title}</span> : null}<Typography.Text code>{v}</Typography.Text></div> },
+        <Table rowKey="name" size="middle" pagination={false} dataSource={shown} scroll={{ x: canDescribe ? DATASET_TABLE_MIN_WIDTH.activeDescribe : DATASET_TABLE_MIN_WIDTH.active }} locale={{ emptyText: <Empty description="这个台没有在用的数据集" /> }}
+          rowSelection={canClear ? { columnWidth: 36, selectedRowKeys: picks.map((d) => d.name), onChange: (keys) => setTicked(keys.map(String)), getCheckboxProps: (d) => ({ disabled: inUse(d), name: d.name }) } : undefined} columns={[
+          { title: '数据集', dataIndex: 'name', width: 220, render: (v: string, d: ActiveDataset) => <div className="wm-ds-name">{d.title ? <span>{d.title}</span> : null}<Typography.Text code>{v}</Typography.Text></div> },
           { title: '说明', dataIndex: 'description', ellipsis: { showTitle: false }, render: (v: string, d: ActiveDataset) => v
             ? <Tooltip title={<span className="wm-ds-desc-full">{v}</span>}><span tabIndex={0} data-testid="dataset-desc" data-name={d.name}>{descriptionFirstLine(v)}</span></Tooltip>
             : <Tag color="warning" data-testid="dataset-desc-missing" data-name={d.name}>待补说明</Tag> },
-          { title: '行数', dataIndex: 'rows', width: 80, align: 'right' as const, sorter: (a: ActiveDataset, b: ActiveDataset) => (a.rows ?? 0) - (b.rows ?? 0), render: (v: number | null) => (v === null ? '—' : v.toLocaleString()) },
-          { title: '最近改动', dataIndex: 'updatedAt', width: 130, sorter: (a: ActiveDataset, b: ActiveDataset) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0), render: (v: number | null, d: ActiveDataset) => (v
+          { title: '行数', dataIndex: 'rows', width: 70, align: 'right' as const, sorter: (a: ActiveDataset, b: ActiveDataset) => (a.rows ?? 0) - (b.rows ?? 0), render: (v: number | null) => (v === null ? '—' : v.toLocaleString()) },
+          { title: '最近改动', dataIndex: 'updatedAt', width: 120, sorter: (a: ActiveDataset, b: ActiveDataset) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0), render: (v: number | null, d: ActiveDataset) => (v
             ? <div className="wm-ds-when" data-testid="dataset-when" data-name={d.name}><span>{new Date(v).toLocaleDateString()}</span><Typography.Text type="secondary" ellipsis={{ tooltip: d.updatedBy }}>{d.updatedBy}</Typography.Text></div> : '—') },
-          ...(usage ? [{ title: '谁在用', key: 'users', width: 110, render: (_: unknown, d: ActiveDataset) => <UsedBy users={usersText(usage, d.name)} views={usage.users.get(d.name)?.views.length ?? 0} reads={readsOf(d.name)} name={d.name} /> }] : []),
+          ...(usage ? [{ title: '谁在用', key: 'users', width: 100, render: (_: unknown, d: ActiveDataset) => <UsedBy users={usersText(usage, d.name)} views={usage.users.get(d.name)?.views.length ?? 0} reads={readsOf(d.name)} name={d.name} /> }] : []),
           { title: '', key: 'op', width: canDescribe ? 310 : 180, align: 'right' as const, render: (_: unknown, d: ActiveDataset) => <Space>
             {canDescribe && d.version >= 1 ? <Button size="small" onClick={() => showDescription({ bench, dataset: d, onChanged: load })} data-testid="dataset-describe" data-name={d.name}>编辑说明</Button> : null}
             {canRestoreSnapshot ? <Button size="small" onClick={() => showRestore({ bench, dataset: d, onChanged: load })} data-testid="dataset-restore-snapshot" data-name={d.name}>退回快照…</Button> : null}
@@ -633,6 +648,7 @@ export default function BenchDatasets() {
           { title: '', key: 'op', width: 140, align: 'right' as const, render: (_: unknown, d: RetiredDataset) => <Button size="small" onClick={() => open('restore', d)} data-testid="dataset-restore" data-name={d.name}>恢复…</Button> },
         ]} />
       </section> : null}
+      {dropped.length ? <DroppedDatasets bench={bench} list={dropped} onChanged={load} /> : null}
       {canAccessLifecycle ? <section className="wm-ds-section" data-testid="datasets-receipt">
         <Typography.Title level={5}>操作回执查询</Typography.Title>
         <Typography.Paragraph type="secondary" className="wm-ds-note">确认请求未收到应答或需复核历史操作时，可按操作号只读查询已提交回执（不消耗确认凭据，不重发写入）。</Typography.Paragraph>

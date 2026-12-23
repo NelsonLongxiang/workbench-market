@@ -9,6 +9,8 @@ export type DatasetUsage = { limit: number; used: number; retired: number; users
 /** 谁直接查过（不经视图），最近的在前。since 是从什么时候记起的：没有记录的表，只能说从那时起没被查过 */
 export type DatasetReads = { since: number | null; by: Map<string, { reader: string; at: number; hits: number }[]> };
 export type RetiredDataset = { name: string; title: string; row_count: number; data_bytes: number; revision: number };
+/** 删掉的、还能找回的。title 是空的：删的时候还没记名称和说明 */
+export type DroppedDataset = { name: string; title: string; rows: number; snapshotId: number; by: string; at: number };
 export type Blocker = { kind: string; reason?: string; view?: string; block?: number; dimension?: string; dataset?: string };
 export type Precheck = { dataset: string; title: string; rows: number; bytes: number; state: string; blockers: Blocker[]; ticket: string | null; ticket_ref: string | null; expires_at: number | null };
 export type OperationReceipt = {
@@ -100,14 +102,14 @@ export function idleNote(r: DatasetReads, now: number): string {
   return `没有视图在用，没有别的表指着，${READ_RECENT_DAYS} 天里也没被直接查过。${short ? `${short}，记满 ${READ_RECENT_DAYS} 天之前不作准。` : ''}删之前先问一声最近改它的人。`;
 }
 
-/** 两张表的最小宽度：定宽列之和，再给没定宽的那一列（在用的是「说明」，已退役的是「名称」）留 180。
- *  窄屏下表格横向滚动，不把没定宽的那一列挤成 0 宽、逐字竖排（#1287 走查）。在用的表 1366 宽时放得下，操作按钮不用横着找 */
-export const DATASET_FLEX_MIN_WIDTH = 180;
+/** 两张表的最小宽度：定宽列之和，再给没定宽的那一列（在用的是「说明」，已退役的是「名称」）留 170。
+ *  窄屏下表格横向滚动，不把没定宽的那一列挤成 0 宽、逐字竖排（#1287 走查）。在用的表 1366 宽时放得下（竖着的滚动条占去 17 也放得下），操作按钮不用横着找 */
+export const DATASET_FLEX_MIN_WIDTH = 170;
 export const DATASET_TABLE_MIN_WIDTH = {
   /** 数据集（名称和标识叠在一列）、行数、最近改动、谁在用、操作（退回快照、退役） */
-  active: 230 + 80 + 130 + 110 + 180 + DATASET_FLEX_MIN_WIDTH,
-  /** 能编辑说明时操作列多「编辑说明」「删除」两个按钮 */
-  activeDescribe: 230 + 80 + 130 + 110 + 310 + DATASET_FLEX_MIN_WIDTH,
+  active: 220 + 70 + 120 + 100 + 180 + DATASET_FLEX_MIN_WIDTH,
+  /** 能编辑说明时操作列多「编辑说明」「删除」两个按钮；能删的再多一列勾选 */
+  activeDescribe: 36 + 220 + 70 + 120 + 100 + 310 + DATASET_FLEX_MIN_WIDTH,
   retired: 260 + 100 + 100 + 120 + 140 + DATASET_FLEX_MIN_WIDTH,
 } as const;
 
@@ -150,6 +152,21 @@ export function asRetired(body: unknown): RetiredDataset[] | null {
     out.push({ name: str(o.name), title: str(o.title), row_count: rows, data_bytes: bytes, revision: rev });
   }
   return out;
+}
+
+/** 删掉的数据集，后删的在前。只有能删的人收得到；读不全的那条不列 */
+export function asDropped(body: unknown): DroppedDataset[] {
+  const list = obj(body)?.dropped;
+  return (Array.isArray(list) ? list : []).flatMap((d) => {
+    const o = obj(d), rows = num(o?.row_count), snapshotId = num(o?.snapshot_id), at = num(o?.at);
+    return o && str(o.name) && rows !== null && snapshotId !== null && at !== null ? [{ name: str(o.name), title: str(o.title), rows, snapshotId, by: str(o.by), at }] : [];
+  });
+}
+/** 没找回的说法：服务端写了原因就照它说 */
+export function undropError(status: number, body: unknown): string {
+  if (status === 401) return '请先登录';
+  if (status === 403) return crossOriginError(body) ?? '你不能找回这个台的数据集（能删的人才能找回）';
+  return str(obj(body)?.message) || '这次没成，稍后再试';
 }
 
 /** 预检应答：有票必须同时有到期时刻；阻断必须是数组。不像样回 null */

@@ -114,6 +114,9 @@ try {
   check(q.status === 200 && q.text.includes('东') && q.text.includes('西'), '恢复后数据一行不少', q.text.slice(0, 200));
   const room = await call('PUT', '/api/bench-views/full/datasets/one_more', { ...mgr, body: def });
   check(room.status === 200, '占满的台删掉一张后，建得了新的', room.text.slice(0, 200));
+  const rowsNow = async (name) => { const r = await call('POST', '/api/bench-views/full/query', { ...mgr, body: { query: { dataset: name, sort: [{ col: 'id' }] } } }); return r.status === 200 ? r.json.rows.length : r.status; };
+  const left = [await rowsNow('t_5'), await rowsNow('t_8'), await rowsNow('t_10')];
+  check(left[0] === 1 && left[1] === 2 && left[2] === 404, '一次删多个之后：找回的那张行还在、刚被改过的那张两行都在、删掉的那张查不到', left);
   const again = await call('POST', '/api/bench-views/demo/datasets/used_orders/retire/precheck', mgr);
   check(again.json?.blockers?.some((b) => b.kind === 'view') && list.json?.datasets?.some((x) => x.name === 'used_orders'), 'used_orders 被阻断后没有动', again.text.slice(0, 160));
   code = pyCode || fail ? 1 : 0;
