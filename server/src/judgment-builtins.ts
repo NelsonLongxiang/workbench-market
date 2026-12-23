@@ -199,6 +199,7 @@ export const BUILTINS: readonly BuiltinIdentity[] = [
       'setting.update',
       'skill.download',
       'skill.export',
+      'skill.file',
       'skill.list',
       'skill.role-packs',
       'skill.verify',

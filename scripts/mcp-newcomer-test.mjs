@@ -6,6 +6,7 @@
  *     和 tools/list 里的 inputSchema 一样；老客户端带 full: true 照样拿全量。
  *     免授权 ≠ 免认证：匿名、无效令牌、已吊销的会话照样 401。放开的只有这三个读：skill_download、skill_versions、skill_file_put、skill_publish 照旧要授权。
  *  二、skill_read 只读技能快照里的普通文件：../、绝对路径、反斜杠、点段、快照外的符号链接都读不到，和没有这个文件同一句；二进制只给大小和摘要。
+ *     技能页取正文的 GET /api/skills/<标识>/file 是同一个函数，同一组路径再走一遍。
  *  三、skill_search 的空结果分两种：库里一个技能都没有（不调评估模型，直说还没有导入技能）；有技能但没有够格的（另一句）。
  *  四、申请：通用申请和台申请的编号带类别前缀（mcp-N、bench-N），不会撞；created_at、decided_at 统一成 ISO；应答写清批了之后怎么知道；
  *     access_info {ref} 只查得到自己的申请，别的会话的和不存在的同一句；台申请照旧不核台存不存在（没有授予的会话看不出台存不存在），应答说清写错了怎么办。
@@ -277,10 +278,24 @@ try {
   r = await tool(bare.token, 'skill_read', { slug: 'newcomer-guide', path: 'assets/logo.png' });
   ok('skill_read：二进制不给内容，只给大小和摘要，并指向 skill_download', !r.isError && r.payload?.binary === true && r.payload?.content === undefined && r.payload?.size === BIN.length && /skill_download/.test(r.payload?.note ?? ''), r.text.slice(0, 160));
   const missing = (await tool(bare.token, 'skill_read', { slug: 'newcomer-guide', path: 'nope.md' })).text;
+  const page = (slug, path) => call('GET', `/api/skills/${encodeURIComponent(slug)}/file${path === undefined ? '' : `?path=${encodeURIComponent(path)}`}`);
+  const pageMissing = await page('newcomer-guide', 'nope.md');
   for (const p of ['references/leak.md', 'references/hard.md', 'references/dirlink', 'references/dirlink/outside-secret.txt', 'references', '../v1/SKILL.md', 'references/../SKILL.md', './SKILL.md', '/etc/hosts', 'references\\basics.md', join(process.cwd(), DATA, 'outside-secret.txt'), '.wm-skill.json']) {
     const x = await tool(bare.token, 'skill_read', { slug: 'newcomer-guide', path: p });
     ok(`skill_read 读不到快照外或不规范的路径（${p.length > 40 ? '绝对路径' : p}）：和没有这个文件同一句`, x.isError && x.text.replace(p, 'P') === missing.replace('nope.md', 'P') && !x.text.includes('synthetic-outside-secret'), x.text.slice(0, 160));
+    const y = await page('newcomer-guide', p);
+    ok(`技能页取正文也读不到（${p.length > 40 ? '绝对路径' : p}）：404，和没有这个文件同一句`, y.status === 404 && pageMissing.status === 404 && J(y.body) === J(pageMissing.body), `${y.status} ${J(y.body).slice(0, 160)}`);
   }
+  let g = await page('newcomer-guide');
+  const viaMcp = (await tool(bare.token, 'skill_read', { slug: 'newcomer-guide' })).payload;
+  ok('技能页取正文：缺省是 SKILL.md，和 skill_read 给的一字不差（文件清单也一样，不列快照外的）', g.status === 200 && g.body?.content === SKILL_MD && J(g.body) === J(viaMcp), J(g.body).slice(0, 200));
+  ok('技能页取正文：不带服务端的绝对路径和快照路径', !J(g.body).includes('skill-snapshots') && !J(g.body).includes(process.cwd()), J(g.body).slice(0, 200));
+  g = await page('newcomer-guide', 'references/basics.md');
+  ok('技能页取正文：按 path 取参考文件', g.status === 200 && g.body?.path === 'references/basics.md' && g.body?.content === REF, J(g.body).slice(0, 160));
+  g = await page('newcomer-guide', 'assets/logo.png');
+  ok('技能页取正文：二进制不给内容', g.status === 200 && g.body?.binary === true && g.body?.content === undefined, J(g.body).slice(0, 160));
+  g = await page('no-such-skill');
+  ok('技能页取正文：没有这个技能 404', g.status === 404, `${g.status}`);
   r = await tool(bare.token, 'skill_read', { slug: 'no-such-skill' });
   ok('skill_read 没有这个技能：说没有、并指向 skills_list', r.isError && /skill not found|没有这个技能/.test(r.text) && /skills_list/.test(r.text), r.text.slice(0, 160));
   r = await tool(bare.token, 'skill_read', { slug: 'newcomer-guide', version: 9 });

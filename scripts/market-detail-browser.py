@@ -7,6 +7,8 @@
   · 管理员：立即检测发 POST /check；编辑回到管理页那一行（?q=台名，表里只剩这一行）；停用先确认，「再想想」不发请求，确认才发 PUT {enabled:false}。
   · 技能（/market/skill/<标识>，2026-11-14 属主定了删掉上一版的 /skills 总表）：点技能卡片的「查看」进这个技能自己的页面；
     名字、层、现在第几版、说明、历次版本（不兼容的标出来）；标识、摘要、快照路径、像标识的审阅人都不写在页面的字上；没有这个技能说没有；/skills 不再是页面。
+    正文：看的是哪份写在地址里；表格排成表格；正文里的脚本、HTML、图片都不执行也不去取；链接只有指得到的才能点；读不到、不是文字、没有这份各有说法。
+    「MCP 网关」页建会话时，把讲 REST 接口的那一页的链接和令牌放在一起给。
     合成实例里没有技能：/api/skills 和版本接口用 page.route 截成合成的应答。"""
 import json, re, sys, urllib.request
 from urllib.parse import parse_qs, urlparse
@@ -261,6 +263,88 @@ with sync_playwright() as p:
     check('审阅人写名字；像标识的（user:…）不写', '合成审阅人 审过' in vers[1] and 'syn-reviewer' not in vers[0])
     text = pg.locator('main').inner_text()
     check('技能的标识、摘要、快照路径不写在页面的字上', not any(x in text for x in ('dsh:', 'syn-skill-a', 'sha256', 'feedface', 'skill-snapshots')), text[:120])
+    pg.close()
+
+    # 技能的正文
+    TEXTS = {
+        'SKILL.md': '---\nname: syn-skill-a\ndescription: 给程序读的一句\n---\n\n# 合成标题\n\n看[细则](references/more.md)、[脚本](run.py)、[旁边的技能](../syn-skill-b/SKILL.md)、[外面](https://outside.example.invalid/doc)、'
+                    '[指不到的](references/none.md)、[坏链接](javascript:window.__bad=1)、[锚点](#合成标题)。\n\n<script>window.__bad=1</script>\n\n<img src="https://outside.example.invalid/a.png" onerror="window.__bad=1">\n\n![合成图](https://outside.example.invalid/b.png)\n\n'
+                    '| 列一 | 列二 |\n|---|---|\n| 甲 | 乙 |\n' + '\n| 宽一 | 宽二 | 宽三 |\n|---|---|---|\n| ' + ' | '.join(['`' + 'w' * 40 + '`'] * 3) + ' |\n\n```\n' + 'long ' * 60 + '\n```\n' + '\n一段合成的文字。\n' * 60 + '\n再看一次[细则](references/more.md)。\n',
+        'references/more.md': '# 细则\n\n第二份的正文。回到[说明](../SKILL.md)。\n' + '\n又一段合成的文字。\n' * 60,
+        'run.py': 'print("合成 | 脚本")\n# 不是标题\n'}
+    FILES = [{'path': x, 'size': 1} for x in ['SKILL.md', 'logo.png', 'references/more.md', 'run.py']]
+    asked, broken, hold, held = [], [], [], []
+    def skfile(r):
+        q = parse_qs(urlparse(r.request.url).query).get('path', ['SKILL.md'])[0]
+        asked.append(q)
+        if broken: broken.pop(); return r.fulfill(status=503, content_type='application/json', body='{"error":"x"}')
+        if q in hold: hold.remove(q); held.append(r); return
+        base = {'slug': 'dsh:syn-skill-a', 'short_name': 'syn-skill-a', 'version': 2, 'path': q, 'files': FILES}
+        if q in TEXTS: return r.fulfill(status=200, content_type='application/json', body=json.dumps({**base, 'content': TEXTS[q]}))
+        if q == 'logo.png': return r.fulfill(status=200, content_type='application/json', body=json.dumps({**base, 'binary': True, 'note': 'x'}))
+        r.fulfill(status=404, content_type='application/json', body='{"error":"x"}')
+    pg = b.new_page(viewport={'width': 1440, 'height': 900}); pg.set_default_timeout(10000)
+    outside = []; pg.on('request', lambda r: outside.append(r.url) if 'outside.example' in r.url else None)
+    pg.route(re.compile(r'/api/skills(\?.*)?$'), fake(200, SK + [{**SK[1], 'slug': 'dsh:syn-skill-c', 'name': '合成技能丙', 'versions': 0, 'active_version': None}]))
+    pg.route(re.compile(r'/api/skills/[^/]+/versions'), fake(200, VS))
+    pg.route(re.compile(r'/api/skills/[^/]+/file'), skfile)
+    HOME = M + '/market/skill/dsh%3Asyn-skill-a'
+    pg.goto(HOME); body = pg.locator('[data-testid=skd-body]'); body.wait_for()
+    painted(pg); heads = [pg.locator(f'[data-testid={x}]').bounding_box()['y'] for x in ('skd-main', 'skd-text', 'skd-versions')]
+    check('正文：缺省看说明文件；开头给程序读的那段不显示；排在名字下面、历次版本上面；刚打开停在页面最上面', body.locator('h1').inner_text() == '合成标题' and '给程序读的一句' not in body.inner_text()
+          and heads == sorted(heads) and heads[0] >= 0, (heads, body.inner_text()[:80]))
+    check('正文：表格排成表格', body.locator('table').first.locator('th').all_inner_texts() == ['列一', '列二'] and body.locator('table').first.locator('td').all_inner_texts() == ['甲', '乙'], body.locator('table').count())
+    check('正文里的脚本、HTML 当字显示，图片只写名字：不执行、不去外面取', body.locator('script, img').count() == 0 and pg.evaluate('window.__bad === undefined') and '（图：合成图）' in body.inner_text() and outside == [], outside)
+    links = {a.inner_text(): (a.get_attribute('href'), a.get_attribute('target'), a.get_attribute('rel')) for a in body.locator('a').all()}
+    check('正文里的链接：同一个技能的、旁边技能的、外面的（开新页）能点；指不到的、坏的、锚点只是字', links == {'细则': ('/market/skill/dsh%3Asyn-skill-a?file=references%2Fmore.md', None, None), '脚本': ('/market/skill/dsh%3Asyn-skill-a?file=run.py', None, None),
+          '旁边的技能': ('/market/skill/dsh%3Asyn-skill-b', None, None), '外面': ('https://outside.example.invalid/doc', '_blank', 'noopener noreferrer')} and '指不到的' in body.inner_text() and '坏链接' in body.inner_text(), links)
+    body.locator('a', has_text='细则').last.click(); soft(lambda: pg.wait_for_function("() => document.querySelector('[data-testid=skd-body] h1')?.textContent === '细则'")); painted(pg)
+    head = pg.locator('[data-testid=skd-text]').bounding_box()
+    check('点正文末尾的链接：换成那一份，地址带上是哪份，选择框跟着变，回到正文开头', urlparse(pg.url).query == 'file=references%2Fmore.md' and 'references/more.md' in pg.locator('[data-testid=skd-files]').inner_text() and -1 <= head['y'] < 450, (pg.url, head))
+    pg.reload(); soft(lambda: pg.wait_for_function("() => document.querySelector('[data-testid=skd-body] h1')?.textContent === '细则'"))
+    check('刷新、把地址发给别人：还是这一份', '第二份的正文' in body.inner_text())
+    pg.go_back(); soft(lambda: pg.wait_for_function("() => document.querySelector('[data-testid=skd-body] h1')?.textContent === '合成标题'"))
+    check('后退：回到上一份', urlparse(pg.url).query == '', pg.url)
+    pg.locator('[data-testid=skd-files]').click(); pg.locator('.ant-select-item-option', has_text='run.py').click(); soft(body.locator('pre', has_text='合成 | 脚本').wait_for)
+    check('在选择框里换：脚本照原样显示，不当 markdown 排', body.locator('pre').first.inner_text().rstrip('\n') == TEXTS['run.py'].rstrip('\n') and body.locator('h1, table').count() == 0, body.inner_text())
+    problem = pg.locator('[data-testid=skd-text-problem]')
+    pg.goto(HOME + '?file=logo.png'); problem.wait_for()
+    check('不是文字的文件：说清楚，不出一堆乱码', '不是文字' in problem.inner_text() and body.count() == 0, problem.inner_text())
+    pg.goto(HOME + '?file=gone.md'); problem.wait_for(); said = problem.inner_text()
+    problem.get_by_role('button', name='看技能的说明').click(); body.wait_for()
+    check('没有这一份（换版以后没了）：说没有，能回到说明', '没有这份文件' in said and body.locator('h1').inner_text() == '合成标题' and urlparse(pg.url).query == '', (said, pg.url))
+    broken.append(1); pg.goto(HOME); problem.wait_for(); said = problem.inner_text(); others = pg.locator('[data-testid=skd-version]').count()
+    problem.get_by_role('button', name='再试一次').click(); body.wait_for()
+    check('正文读不到：只有这一块说读不到、能再试，名字和历次版本照常', '读不到正文' in said and others == 2 and body.locator('h1').inner_text() == '合成标题', (said, others))
+    # 先选的那份压着不回，后选的显示出来以后再放它回来
+    hold.append('run.py'); pg.locator('[data-testid=skd-files]').click(); pg.locator('.ant-select-item-option', has_text='run.py').click(); until(pg, lambda: len(held) == 1)
+    pg.locator('[data-testid=skd-files]').click(); pg.locator('.ant-select-item-option', has_text='references/more.md').click()
+    soft(lambda: pg.wait_for_function("() => document.querySelector('[data-testid=skd-body] h1')?.textContent === '细则'"))
+    with pg.expect_response(lambda r: 'run.py' in r.url): held.pop().fulfill(status=200, content_type='application/json', body=json.dumps({'slug': 'dsh:syn-skill-a', 'path': 'run.py', 'files': FILES, 'content': TEXTS['run.py']}))
+    painted(pg); pg.wait_for_timeout(200)
+    check('连着换两份、前一份后回来：显示的还是后选的那份', body.locator('h1').count() == 1 and body.locator('h1').inner_text() == '细则' and '合成 | 脚本' not in body.inner_text(), body.inner_text()[:60])
+    n = len(asked); pg.goto(M + '/market/skill/dsh%3Asyn-skill-c'); pg.wait_for_selector('[data-testid=skd-version]'); painted(pg)
+    check('还没有版本的技能：没有正文这一块，也不去取', pg.locator('[data-testid=skd-text]').count() == 0 and len(asked) == n, asked[n:])
+    pg.set_viewport_size({'width': 390, 'height': 844}); pg.goto(HOME); body.wait_for(); painted(pg)
+    wide = pg.evaluate("() => [document.documentElement.scrollWidth - innerWidth, Math.max(...[...document.querySelectorAll('[data-testid=skd-body] table, [data-testid=skd-body] pre, [data-testid=skd-files]')].map(e => e.getBoundingClientRect().right)) - document.querySelector('[data-testid=skd-text]').getBoundingClientRect().right]")
+    check('窄屏：宽表格、长命令在自己那一块里左右滚，选择框不出卡片，页面不横着滚', wide[0] <= 0 and wide[1] <= 0, wide)
+    pg.close()
+
+    # 「MCP 网关」建会话：令牌和「怎么调」的那一页一起给
+    for has in (True, False):
+        pg = b.new_page(viewport={'width': 1440, 'height': 900}); pg.set_default_timeout(10000)
+        pg.route(re.compile(r'/api/skills/wm-capability-access/file'), fake(200, {'slug': 'syn:wm-capability-access', 'path': 'references/rest.md', 'content': 'x', 'files': []}) if has else fake(404, {'error': 'x'}))
+        pg.goto(M + '/mcp-gateways'); set_token(pg)
+        pg.get_by_placeholder(re.compile('新会话名')).fill('syn-rest-guide-' + ('a' if has else 'b')); pg.locator('button', has_text='创建系统会话').click()
+        box = pg.locator('.ant-modal-confirm'); box.wait_for(); guide = box.locator('[data-testid=mcp-rest-guide] a')
+        if has:
+            guide.wait_for()
+            check('建会话：令牌旁边有「REST 接口说明」，指到技能的那一页，开新页（只显示一次的令牌还在）', guide.get_attribute('href') == '/market/skill/syn%3Awm-capability-access?file=references%2Frest.md' and guide.get_attribute('target') == '_blank' and '令牌仅此一次显示' in box.inner_text(), guide.get_attribute('href'))
+        else:
+            painted(pg); check('库里没有那个技能：照常给令牌，不留打不开的链接', guide.count() == 0 and '令牌仅此一次显示' in box.inner_text(), box.inner_text()[:80])
+        pg.close()
+    pg = b.new_page(viewport={'width': 1440, 'height': 900}); pg.set_default_timeout(10000)
+    pg.route(re.compile(r'/api/skills(\?.*)?$'), fake(200, SK))
     pg.goto(M + '/market/skill/dsh%3Anope'); pg.wait_for_selector('[data-testid=skd-problem]')
     check('没有这个技能：说没有，给回市场的链接', '没有这个技能' in pg.locator('[data-testid=skd-problem]').inner_text() and pg.locator('[data-testid=skd-problem] a', has_text='回到工作台市场').count() == 1)
     for old in ('/skills', '/skills?layer=2'):

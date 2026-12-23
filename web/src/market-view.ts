@@ -352,13 +352,17 @@ export function viewTitles(status: number, body: unknown): string[] {
   return views.flatMap((v) => (v && typeof v === 'object' && (v as { report_only?: unknown }).report_only !== true && typeof (v as { title?: unknown }).title === 'string' && (v as { title: string }).title.trim() ? [(v as { title: string }).title.trim()] : []));
 }
 
-/** 技能自己的页面（/market/skill/<标识>）：标识只在地址里，不写在页面的字上。上一版的「技能市场」总表（/skills）属主 2026-11-14 定了删掉 */
-export const skillHref = (slug: string): string => `/market/skill/${encodeURIComponent(slug)}`;
+/** 技能的说明文件：打开技能先看它，别的文件（references/ 下的细则、脚本）从它链过去或在上面选 */
+export const SKILL_MAIN = 'SKILL.md';
+/** 技能自己的页面（/market/skill/<标识>，?file= 是在看哪份文件）：标识只在地址里，不写在页面的字上。上一版的「技能市场」总表（/skills）属主 2026-11-14 定了删掉 */
+export const skillHref = (slug: string, file = SKILL_MAIN): string => `/market/skill/${encodeURIComponent(slug)}${file === SKILL_MAIN ? '' : `?file=${encodeURIComponent(file)}`}`;
 /** 技能列表里按标识找一条（没有单条的读接口，从 /api/skills 里找）；应答是数组或 { items } 都认 */
-export function skillOf(body: unknown, slug: string): SkillRow | null {
+const skillRows = (body: unknown): SkillRow[] => {
   const list = Array.isArray(body) ? body : (body && typeof body === 'object' && Array.isArray((body as { items?: unknown }).items) ? (body as { items: unknown[] }).items : []);
-  return (list as SkillRow[]).find((k) => !!k && typeof k === 'object' && k.slug === slug) ?? null;
-}
+  return (list as SkillRow[]).filter((k) => !!k && typeof k === 'object');
+};
+export const skillOf = (body: unknown, slug: string): SkillRow | null => skillRows(body).find((k) => k.slug === slug) ?? null;
+export const skillSlugs = (body: unknown): string[] => skillRows(body).map((k) => k.slug);
 /** 一个技能的一个版本（GET /api/skills/:slug/versions 的一行，只取页面用到的；摘要 digest、快照路径这类内部的东西不取） */
 export type SkillVersion = { version: number; changelog: string; breaking: boolean; active: boolean; files: number; bytes: number; reviewer: string; at: string };
 export function skillVersionsOf(body: unknown): SkillVersion[] {
@@ -376,6 +380,32 @@ export function skillVersionHistory(status: number, body: unknown): { versions: 
   if (status < 200 || status >= 300) return { versions: [], message: '读不到版本记录，稍后再试。' };
   const versions = skillVersionsOf(body);
   return { versions, message: versions.length === 0 ? '还没有登记版本（旧版技能）' : null };
+}
+/** 技能的一个文件（GET /api/skills/:slug/file）。text 是 null：不是文字，或者太大，页面上不显示 */
+export type SkillFile = { path: string; text: string | null; files: string[] };
+export function skillFileOf(status: number, body: unknown): SkillFile | null {
+  const x = (status === 200 && body && typeof body === 'object' ? body : {}) as { path?: unknown; content?: unknown; files?: unknown };
+  if (typeof x.path !== 'string') return null;
+  const files = Array.isArray(x.files) ? x.files.flatMap((f: { path?: unknown } | null) => (typeof f?.path === 'string' ? [f.path] : [])) : [];
+  // 开头两行 --- 之间是给程序读的名字和说明，页面上面已经写了
+  return { path: x.path, text: typeof x.content === 'string' ? x.content.replace(/^\uFEFF?---\r?\n(?=[\w-]+\s*:)[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '') : null, files };
+}
+/** 技能的短名字：去掉来源前缀（agents:wm-data-views → wm-data-views） */
+const skillShort = (slug: string): string => slug.slice(slug.lastIndexOf(':') + 1);
+/** 正文里的链接去哪：外面的网址原样给；相对路径按正在看的文件算，落在这个技能里（files 里要有）或者并排放着的另一个技能里（known 里要有，同一个来源）给页面地址；
+ *  别的（页内锚点、指不到的文件、mailto 之类）给 null，照字显示，不留点了没反应的链接 */
+export function skillLink(href: string, at: { slug: string; path: string; files: readonly string[]; known: readonly string[] }): { to: string } | { out: string } | null {
+  if (!href || href.startsWith('#')) return null;
+  const base = 'http://skill.invalid';
+  try {
+    const u = new URL(href, `${base}/${[skillShort(at.slug), ...at.path.split('/')].map(encodeURIComponent).join('/')}`);
+    if (u.origin !== base) return /^https?:$/.test(u.protocol) ? { out: u.href } : null;
+    const [short, ...rest] = u.pathname.slice(1).split('/').map(decodeURIComponent);
+    const path = rest.join('/');
+    if (short === skillShort(at.slug)) return at.files.includes(path) ? { to: skillHref(at.slug, path) } : null;
+    const other = at.slug.slice(0, at.slug.lastIndexOf(':') + 1) + short;
+    return path && at.known.includes(other) ? { to: skillHref(other, path) } : null;
+  } catch { return null; }
 }
 /** 谁审的：写的是名字就写名字；像内部标识（带冒号的 user:…、cli:… 这类）就不写 */
 export function reviewerLabel(v: unknown): string {

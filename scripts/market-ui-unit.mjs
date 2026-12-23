@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** 工作台市场页的纯函数单测（web/src/market-view.ts）：三个来源合成卡片、分类计数、读不到和空着时怎么说。数据都是合成的。 */
 import { readFileSync } from 'node:fs'
-import { COPY_PURPOSE_EXTRA, copyWorkbenchInitial, PURPOSE_PLACEHOLDER, PURPOSE_REQUIRED, purposeProblem, purposeRules, cockpitDirectory, directoryCards, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillHref, skillOf, skillProblem, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, cardTags, connectorCards, detailProblem, filterCards, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
+import { COPY_PURPOSE_EXTRA, copyWorkbenchInitial, PURPOSE_PLACEHOLDER, PURPOSE_REQUIRED, purposeProblem, purposeRules, cockpitDirectory, directoryCards, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillFileOf, skillHref, skillLink, skillOf, skillProblem, skillSlugs, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, cardTags, connectorCards, detailProblem, filterCards, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -113,6 +113,20 @@ ok('侧栏：默认隐藏测试/演示，只给已知零面板的驾驶舱标空
 ok('技能卡片的「查看」去这个技能自己的页面；标识编码进地址', skillHref('dsh:a b') === '/market/skill/dsh%3Aa%20b' && skillCards([skill('s-1')])[0].href === '/market/skill/s-1');
 ok('按标识找技能是整串相等：列表有 s-10，找 s-1 找不到；只有前缀、只有后缀都不算', skillOf([skill('s-10')], 's-1') === null && skillOf([skill('xs-1')], 's-1') === null && skillOf([skill('s-10'), skill('s-1')], 's-1').slug === 's-1');
 ok('按标识在技能列表里找一条：数组、{ items } 都认；找不到给 null', skillOf([skill('s-1'), skill('s-2')], 's-2').slug === 's-2' && skillOf({ items: [skill('s-1')] }, 's-1') !== null && skillOf([skill('s-1')], 'x') === null && skillOf(null, 's-1') === null);
+ok('在看哪份文件写在地址里：说明文件不写，别的写 ?file=', skillHref('a:b', 'SKILL.md') === '/market/skill/a%3Ab' && skillHref('a:b', 'references/x y.md') === '/market/skill/a%3Ab?file=references%2Fx%20y.md');
+ok('技能清单里的全部标识：坏行跳过', J(skillSlugs([skill('s-1'), null, skill('s-2')])) === '["s-1","s-2"]' && J(skillSlugs(null)) === '[]');
+{
+  const file = (content, more = {}) => skillFileOf(200, { slug: 'a:b', path: 'SKILL.md', content, files: [{ path: 'SKILL.md', size: 1 }, null, { path: 'references/x.md' }], ...more });
+  ok('正文：开头给程序读的那段（名字、说明）不显示，后面原样', file('---\nname: b\ndescription: 说明\n---\n\n# 标题\n').text === '\n# 标题\n' && file('\uFEFF---\r\nname: b\r\n---\r\n正文').text === '正文' && file('---\nname: b\n---').text === '');
+  ok('正文：没有那一段的原样；开头是分隔线、后面不是「键: 值」的不当成那一段', file('# 标题\n\n---\n\n尾').text === '# 标题\n\n---\n\n尾' && file('---\n\n先一条线\n\n---\n再一条').text === '---\n\n先一条线\n\n---\n再一条' && file('---\nname: 没收尾\n正文').text === '---\nname: 没收尾\n正文');
+  ok('正文：文件清单只取路径，坏行跳过；二进制（没有 content）给 null；读不到、形状不对整个是 null', J(file('x').files) === '["SKILL.md","references/x.md"]' && file(undefined, { binary: true }).text === null && skillFileOf(404, { error: 'x' }) === null && skillFileOf(200, null) === null && skillFileOf(500, { path: 'a' }) === null);
+  const at = (path = 'SKILL.md') => ({ slug: 'ag:one', path, files: ['SKILL.md', 'references/a.md', 'references/b c.md'], known: ['ag:one', 'ag:two', 'xx:three'] });
+  const to = (href, path) => skillLink(href, at(path))?.to ?? null;
+  ok('正文里的链接：相对路径按正在看的文件算', to('references/a.md') === '/market/skill/ag%3Aone?file=references%2Fa.md' && to('./references/b%20c.md#一节') === '/market/skill/ag%3Aone?file=references%2Fb%20c.md' && to('b%20c.md', 'references/a.md') === '/market/skill/ag%3Aone?file=references%2Fb%20c.md' && to('../SKILL.md', 'references/a.md') === '/market/skill/ag%3Aone');
+  ok('正文里的链接：并排放着的另一个技能，同一个来源、库里有的才给', to('../two/SKILL.md#x') === '/market/skill/ag%3Atwo' && to('../../two/references/z.md', 'references/a.md') === '/market/skill/ag%3Atwo?file=references%2Fz.md' && to('../three/SKILL.md') === null && to('../four/SKILL.md') === null && to('../two') === null);
+  ok('正文里的链接：外面的网址原样，开新页', J(skillLink('https://example.com/a?b=1#c', at())) === '{"out":"https://example.com/a?b=1#c"}' && J(skillLink('//example.com/x', at())) === '{"out":"http://example.com/x"}');
+  ok('正文里的链接：指不到的文件、页内锚点、别的写法都不做成链接', ['', '#一节', 'references/none.md', 'mailto:a@example.com', 'javascript:alert(1)', 'data:text/html,x', 'references/%E0%A4%A', '/etc/hosts', '../../../..'].every((h) => skillLink(h, at()) === null));
+}
 ok('技能版本请求成功但列表为空：说明旧版尚未登记，不报读取错误',
   J(skillVersionHistory(200, { versions: [] })) === J({ versions: [], message: '还没有登记版本（旧版技能）' }));
 ok('技能版本请求失败：非 2xx 或断网才提示稍后再试',

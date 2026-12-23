@@ -285,6 +285,8 @@ export const getMarketWorkbench = (id: number) => marketGet(`/api/workbenches/${
 export const getMarketSops = () => marketGet('/api/sops');
 export const getMarketSkills = () => marketGet('/api/skills');
 export const getMarketSkillVersions = (slug: string) => marketGet(`/api/skills/${encodeURIComponent(slug)}/versions`);
+/** 技能当前版本里的一个文件，连同文件清单 */
+export const getMarketSkillFile = (slug: string, path: string) => marketGet(`/api/skills/${encodeURIComponent(slug)}/file?path=${encodeURIComponent(path)}`);
 export const getMarketRunningSops = () => marketGet('/api/sop/runs/active');
 
 /** 「谁能做什么」（照原型重做的 /access）：授予、主体、角色、角色矩阵各读各的，返回状态码让页面给说法；核准、不给（撤销待核的授予）也一样。

@@ -766,10 +766,13 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-top-sub { order: 3; flex: 1 0 100%; min-width: 0; font-size: var(--wm-font-size-body-sm); line-height: var(--wm-line-height-body-sm); color: var(--wm-color-text-secondary); }
 .wm-top-actions { margin-left: auto; display: flex; align-items: center; gap: var(--wm-space-2); }
 .wm-page-body { padding: 0 0 var(--wm-space-12); }
-/* 经验库一条的正文（markdown）和依据的原文 */
+/* 经验库一条的正文、技能的正文（markdown），和依据的原文 */
 .wm-kn-body { margin-top: var(--wm-space-4); line-height: 1.75; }
 .wm-kn-body h1, .wm-kn-body h2, .wm-kn-body h3 { font-size: var(--wm-font-size-subtitle); margin: var(--wm-space-4) 0 var(--wm-space-2); }
 .wm-kn-body pre { padding: var(--wm-space-3); background: var(--wm-color-page); border-radius: var(--wm-radius-md); overflow-x: auto; }
+.wm-kn-body table { display: block; width: fit-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin-block: var(--wm-space-3); }
+.wm-kn-body th, .wm-kn-body td { padding: var(--wm-space-1) var(--wm-space-3); border: 1px solid var(--wm-color-border); text-align: left; vertical-align: top; }
+.wm-kn-body th { background: var(--wm-color-page); font-weight: var(--wm-font-weight-body-strong); white-space: nowrap; }
 .wm-kn-panel-head { display: flex; justify-content: flex-end; margin-bottom: var(--wm-space-2); }
 /* 长清单的摘要只用 CSS 截断。antd 的 ellipsis 会给每一行量一次是否截断，每量一次整页重排一次：
    500 行要重排一千多次，慢的机器上主线程卡一分钟，右栏也就一直停在加载。 */

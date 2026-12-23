@@ -257,6 +257,7 @@
       "POST /api/skills/:slug/migrate-layerfs  <- <anonymous>",
       "POST /api/admin/rebuild-wm-skills  <- <anonymous>",
       "GET /api/skills/:slug/export  <- <anonymous>",
+      "GET /api/skills/:slug/file  <- <anonymous>",
       "POST /api/skills/:slug/report-digest  <- <anonymous>",
       "GET /api/skills/:slug/versions  <- <anonymous>",
       "GET /api/sop/runs  <- <anonymous>",

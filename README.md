@@ -206,6 +206,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install playwright==1.57.0
 | 发布门禁·预览·元数据（S1/S2/S6） | 发布三闸：空 content 拒（v16 事故锚）/对前版体积骤降>50% 拒（`force:true` 显式越门=合法瘦身通道）/HTML div 开闭配对失衡拒；`?version=N` 历史版本预览槽（`X-App-Version` 头明示所服务版本）；republish 缺省元数据继承现值（title/description/created_by/code），`enabled=false` 仅下架市场列表——API/数据面不受影响（如需彻底下线走台 deprecate） |
 | 类型系统 | 每类型定义探测语义（方法/路径/期望状态码，留空=任意响应即在线）+ 默认端口；内置 9 种（web/openai-api/ollama/gradio/streamlit/jupyter/mcp-sse/docs/market-app），可自定义 |
 | 健康检测 | 单测/全部检测（并发限流、超时控制）、后台定时巡检（间隔可配，0=关闭） |
+| 技能页 | `/market/skill/<标识>`：名字、说明、正文、历次版本。正文缺省是 `SKILL.md`，有几份文件时能换着看，看的是哪份写在地址里（`?file=references/rest.md`），可以直接发给别人；正文里的图片和 HTML 不取、不执行。「MCP 网关」页建会话时，把讲 REST 接口的那一页和令牌一起给 |
 | 全景首页 | `/`：问候语和一句总结，产品线 × 阶段的表（数据来自生命周期只读接口，没挂上时给空状态），下面是「等你拍板」。原来的总览 `/overview`（统计卡、数据卡、可拖拽卡片墙）已在 2026-11-12 #646 删除；按状态筛工作台用管理页的深链 `/market/manage?status=up\|down\|unknown` |
 | 使用页 | `/use/:id` 全屏内嵌（经 `/go/:id/` 统一门户同源代理，禁嵌站也能嵌）+ 顶部状态条 + 新窗口逃生 |
 | 任务驾驶舱 | `/cockpit` 把常用 2-4 个工作台拼成一屏分屏视图（iframe 面板可拖拽/缩放/刷新/单独移除），布局存服务端自动保存；按场景建多个驾驶舱一键切换——从「收藏夹」到「驾驶舱」 |
@@ -651,7 +652,7 @@ server/src/routes/    按域分的路由模块，各带一个注册函数（一�
   principals.ts（主体管理 /api/principals：列出、停用、恢复，只有管理员能用）
   remote-allow.ts（远程写豁免面的变更 /api/remote-allow/diff）
   settings.ts（设置 /api/settings）
-  skills.ts（技能市场 /api/skills：发布、版本、导出、下载、钉装与校验、回滚、删除、迁移，和 /api/admin/rebuild-wm-skills）
+  skills.ts（技能市场 /api/skills：发布、版本、导出、取正文、下载、钉装与校验、回滚、删除、迁移，和 /api/admin/rebuild-wm-skills）
   sop-page.ts（SOP 执行页 /sop/<slug>/：执行页和附件）
   spa-fallback.ts（页面兜底：前端构建目录在时，不是 /api/、/assets/、/health 开头的 GET 回注入过的 index.html，带扩展名的文件不兜底；注入的 sendSurfaceIndex、前面的静态托管和最后的 404 留在 index.ts）
   sop-run-access.ts（SOP run 的私有读授权管理 /api/sop/runs/:id/read-grants、/read-caps：授权、撤销、重签读能力、撤销全部读能力，只给管理员）

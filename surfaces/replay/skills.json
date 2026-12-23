@@ -1,6 +1,6 @@
 {
   "domain": "skills",
-  "what": "技能市场：列表、角色包、发布、版本、导出、下载、钉装、校验、撤销、摘要上报、回滚、删除、迁移到 LayerFS，和重建 wm-skills，共 14 条路由。response 是搬之前录下来的，由 scripts/route-replay-test.mjs --record 写入，不手改。导出和下载回的是 tar、tar.gz：回放解压、遮掉 tar 头里的修改时刻和校验和之后比整个包和每个条目。",
+  "what": "技能市场：列表、角色包、发布、版本、导出、取正文、下载、钉装、校验、撤销、摘要上报、回滚、删除、迁移到 LayerFS，和重建 wm-skills，共 15 条路由。response 是搬之前录下来的，由 scripts/route-replay-test.mjs --record 写入，不手改。导出和下载回的是 tar、tar.gz：回放解压、遮掉 tar 头里的修改时刻和校验和之后比整个包和每个条目。",
   "routes": [
     "POST /api/skills/:slug/install",
     "GET /api/skills/:slug/verify",
@@ -14,6 +14,7 @@
     "POST /api/skills/:slug/migrate-layerfs",
     "POST /api/admin/rebuild-wm-skills",
     "GET /api/skills/:slug/export",
+    "GET /api/skills/:slug/file",
     "POST /api/skills/:slug/report-digest",
     "GET /api/skills/:slug/versions"
   ],
@@ -451,6 +452,168 @@
               "entries": [{ "path": "tool/README.md", "size": 7, "type": "0", "sha256": "a4e3ab8f4f4eefdb107e6e788dcf12f96aaac7e9c31cbe39d0bb4eab0d16c269" }]
             }
           }
+        },
+        {
+          "id": "file",
+          "route": "GET /api/skills/:slug/file",
+          "class": "normal",
+          "what": "正文：缺省当前版本（v2）的 SKILL.md，连同文件清单",
+          "request": { "method": "GET", "path": "/api/skills/demo/file" },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "291", "etag": "W/\"123-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "slug": "demo",
+              "short_name": "demo",
+              "version": 2,
+              "path": "SKILL.md",
+              "size": 17,
+              "sha256": "65578449e36bf0ffe63772ef37c5d57c2b9c79337ae242341edeca418491a193",
+              "files": [{ "path": "SKILL.md", "size": 17 }, { "path": "bin/blob.dat", "size": 4 }, { "path": "scripts/run.sh", "size": 8 }],
+              "content": "# demo\n第二版\n"
+            }
+          }
+        },
+        {
+          "id": "file-path",
+          "route": "GET /api/skills/:slug/file",
+          "class": "normal",
+          "what": "正文：?path= 指一个文件",
+          "request": { "method": "GET", "path": "/api/skills/demo/file?path=scripts%2Frun.sh" },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "286", "etag": "W/\"11e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "slug": "demo",
+              "short_name": "demo",
+              "version": 2,
+              "path": "scripts/run.sh",
+              "size": 8,
+              "sha256": "ab08508fdf5ca4da5c4995987bc41c56c048aaa5eeb046417ae4049b7d40286e",
+              "files": [{ "path": "SKILL.md", "size": 17 }, { "path": "bin/blob.dat", "size": 4 }, { "path": "scripts/run.sh", "size": 8 }],
+              "content": "echo hi\n"
+            }
+          }
+        },
+        {
+          "id": "file-binary",
+          "route": "GET /api/skills/:slug/file",
+          "class": "normal",
+          "what": "正文：二进制不给内容，只给大小和摘要",
+          "request": { "method": "GET", "path": "/api/skills/demo/file?path=bin%2Fblob.dat" },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "343", "etag": "W/\"157-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "slug": "demo",
+              "short_name": "demo",
+              "version": 2,
+              "path": "bin/blob.dat",
+              "size": 4,
+              "sha256": "3d1f57c984978ef98a18378c8166c1cb8ede02c03eeb6aee7e2f121dfeee3e56",
+              "files": [{ "path": "SKILL.md", "size": 17 }, { "path": "bin/blob.dat", "size": 4 }, { "path": "scripts/run.sh", "size": 8 }],
+              "binary": true,
+              "note": "二进制文件不给原文；要整包用 skill_download"
+            }
+          }
+        },
+        {
+          "id": "file-short",
+          "route": "GET /api/skills/:slug/file",
+          "class": "normal",
+          "what": "正文：短名字只有一个来源，就读它",
+          "request": { "method": "GET", "path": "/api/skills/tool/file?path=README.md" },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "215", "etag": "W/\"d7-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "slug": "ns:tool",
+              "short_name": "tool",
+              "version": 1,
+              "path": "README.md",
+              "size": 7,
+              "sha256": "a4e3ab8f4f4eefdb107e6e788dcf12f96aaac7e9c31cbe39d0bb4eab0d16c269",
+              "files": [{ "path": "README.md", "size": 7 }],
+              "content": "# tool\n"
+            }
+          }
+        },
+        {
+          "id": "file-no-main",
+          "route": "GET /api/skills/:slug/file",
+          "class": "invalid",
+          "what": "正文：这个技能没有 SKILL.md，404",
+          "request": { "method": "GET", "path": "/api/skills/ns:tool/file" },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "146", "etag": "W/\"92-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "这一版里没有这个文件：path 写这一版文件列表里的相对路径（缺省 SKILL.md；不带 path 调一次看 files）" }
+          }
+        },
+        {
+          "id": "file-path-missing",
+          "route": "GET /api/skills/:slug/file",
+          "class": "invalid",
+          "what": "正文：没有这个文件，404",
+          "request": { "method": "GET", "path": "/api/skills/demo/file?path=nope.md" },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "146", "etag": "W/\"92-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "这一版里没有这个文件：path 写这一版文件列表里的相对路径（缺省 SKILL.md；不带 path 调一次看 files）" }
+          }
+        },
+        {
+          "id": "file-path-dotdot",
+          "route": "GET /api/skills/:slug/file",
+          "class": "invalid",
+          "what": "正文：path 往上走，404，和没有这个文件同一句",
+          "request": { "method": "GET", "path": "/api/skills/demo/file?path=..%2Fv1%2FSKILL.md" },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "146", "etag": "W/\"92-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "这一版里没有这个文件：path 写这一版文件列表里的相对路径（缺省 SKILL.md；不带 path 调一次看 files）" }
+          }
+        },
+        {
+          "id": "file-path-twice",
+          "route": "GET /api/skills/:slug/file",
+          "class": "invalid",
+          "what": "正文：path 给了两次，404",
+          "request": { "method": "GET", "path": "/api/skills/demo/file?path=SKILL.md&path=scripts%2Frun.sh" },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "146", "etag": "W/\"92-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "这一版里没有这个文件：path 写这一版文件列表里的相对路径（缺省 SKILL.md；不带 path 调一次看 files）" }
+          }
+        },
+        {
+          "id": "file-missing",
+          "route": "GET /api/skills/:slug/file",
+          "class": "invalid",
+          "what": "正文：没有这个技能，404",
+          "request": { "method": "GET", "path": "/api/skills/nope/file" },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "skill not found: nope（没有这个技能；先调 skills_list 看有哪些、完整名字是什么）" }
+          }
+        },
+        {
+          "id": "file-no-version",
+          "route": "GET /api/skills/:slug/file",
+          "class": "invalid",
+          "what": "正文：还没有版本的技能，404",
+          "request": { "method": "GET", "path": "/api/skills/other/file" },
+          "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "29", "etag": "W/\"1d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "无版本：other" } }
         },
         {
           "id": "install-no-token",
@@ -988,6 +1151,19 @@
           "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "31", "etag": "W/\"1f-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "skill not found: .." } }
         },
         {
+          "id": "raw-file-encoded-slash",
+          "route": "GET /api/skills/:slug/file",
+          "class": "invalid",
+          "what": "原样发：正文的 :slug 是 demo%2f..%2fx，404",
+          "request": { "method": "GET", "path": "/api/skills/demo%2f..%2fx/file", "raw": true },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "120", "etag": "W/\"78-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "skill not found: demo/../x（没有这个技能；先调 skills_list 看有哪些、完整名字是什么）" }
+          }
+        },
+        {
           "id": "raw-pub-long",
           "route": "POST /api/skills/:slug/versions",
           "class": "invalid",
@@ -1112,6 +1288,28 @@
                 { "path": "demo/SKILL.md", "size": 26, "type": "0", "sha256": "fb68d402dd8e538d27fd5cfbbc6f2df584fe52a4d9bdc2fca47aa62623105442" },
                 { "path": "demo/scripts/run.sh", "size": 8, "type": "0", "sha256": "ab08508fdf5ca4da5c4995987bc41c56c048aaa5eeb046417ae4049b7d40286e" }
               ]
+            }
+          }
+        },
+        {
+          "id": "file-after-activate",
+          "route": "GET /api/skills/:slug/file",
+          "class": "normal",
+          "what": "回滚之后正文缺省是 v1",
+          "request": { "method": "GET", "path": "/api/skills/demo/file" },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "267", "etag": "W/\"10b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "slug": "demo",
+              "short_name": "demo",
+              "version": 1,
+              "path": "SKILL.md",
+              "size": 26,
+              "sha256": "fb68d402dd8e538d27fd5cfbbc6f2df584fe52a4d9bdc2fca47aa62623105442",
+              "files": [{ "path": "SKILL.md", "size": 26 }, { "path": "scripts/run.sh", "size": 8 }],
+              "content": "# demo\n回放用的技能\n"
             }
           }
         },
@@ -1455,6 +1653,19 @@
           "class": "unauthorized",
           "what": "登录门开着：远程匿名导出",
           "request": { "method": "GET", "path": "/api/skills/other/export", "headers": { "x-forwarded-for": "198.51.100.7" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "no-store", "content-length": "114", "etag": "W/\"72-<指纹>\"", "x-powered-by": "Express", "x-wm-login-required": "1" },
+            "body": { "error": "login_required", "message": "需要登录：用站内账号或管理员口令登录", "login_url": "/login" }
+          }
+        },
+        {
+          "id": "gated-file-anonymous",
+          "route": "GET /api/skills/:slug/file",
+          "class": "unauthorized",
+          "what": "登录门开着：远程匿名取正文",
+          "request": { "method": "GET", "path": "/api/skills/other/file", "headers": { "x-forwarded-for": "198.51.100.7" } },
           "response": {
             "status": 401,
             "type": "application/json; charset=utf-8",
