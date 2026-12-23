@@ -6,6 +6,7 @@ import zhCN from 'antd/locale/zh_CN';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import App from './App';
+import PageBoundary from './components/PageBoundary';
 import { installAdminTokenLeaveGuard } from './admin-token';
 import { attentionChanged } from './api';
 import { installIdentityWatch } from './identity-status';
@@ -85,7 +86,7 @@ if (framedByMarket(window as unknown as Parameters<typeof framedByMarket>[0])) {
           }}
         >
           <AntApp>
-            <App />
+            <PageBoundary><App /></PageBoundary>
           </AntApp>
         </ConfigProvider>
       </BrowserRouter>

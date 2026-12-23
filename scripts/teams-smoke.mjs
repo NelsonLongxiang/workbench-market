@@ -728,10 +728,12 @@ try {
     const release = (k, who = { headers: token }) => srv.call('POST', '/api/teams/release', { ...who, body: k });
     const remove = (k, who) => release({ ...k, remove: true }, who);
     // 旁路进程（同一个数据目录）：健康接口的这一项缓存 5 秒，直接读算出它的函数；节点报名册也走真的收下那一步
-    const roster = (body) => {
+    // 另起的进程先读后写，正好撞上实例自己在写时，SQLite 当场回 database is locked、不等忙等上限（生产里只有一个进程写，没有这回事）：没写进去，整个重来
+    const roster = (body, tries = 5) => {
       const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `const m = await import(${JSON.stringify(pathToFileURL(join(ROOT, 'server/src/services/a2a-roster.ts')).href)}); console.log('OUT ' + JSON.stringify(${body})); process.exit(0);`],
         { cwd: join(ROOT, 'server'), env: { ...process.env, DATA_DIR: data, NODE_ENV: 'test', REDIS_URL: '' }, encoding: 'utf8' });
       const m = /OUT (.*)/.exec(r.stdout ?? '');
+      if (!m && tries > 1 && /database is locked/.test(r.stderr ?? '')) return roster(body, tries - 1);
       return m ? JSON.parse(m[1]) : { error: (r.stderr ?? '').slice(-300) };
     };
     const sources = () => roster('m.rosterSourceStats()').sources;
