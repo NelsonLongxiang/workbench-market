@@ -4,6 +4,8 @@ import { db } from '../db.ts';
 import { root } from '../root-context.ts';
 import { HttpError } from '../errors.ts';
 import type { PrincipalService } from './principal.ts';
+import { sqlTime } from './a2a-replies.ts';
+import { EXPIRED_NOTE, requestDueBefore } from './request-ttl.ts';
 import { seatOfSubject, seatResponsiblePrincipal } from './seat-tokens.ts';
 import { notifyToolsChanged } from '../mcp-tool-list-bus.ts';
 
@@ -172,29 +174,42 @@ export class McpService extends Service {
       return { session_id: row.session_id, responsible_principal: principal };
     });
   }
+  /** 把到期还没定的工具申请标成失效（期限见 request-ttl.ts，和台的申请同一个），各留一行痕：做的人记 system，授权前后一样。读、提、批之前都先做一遍 */
+  expireAccessRequests(at = Date.now()) {
+    const due = db.prepare("SELECT id, session_id FROM mcp_access_requests WHERE status = 'pending' AND created_at <= ? ORDER BY id").all(sqlTime(requestDueBefore(at))) as { id: number; session_id: number }[];
+    for (const q of due) {
+      const grants = (this.sessionFull(q.session_id) as { grants: string } | undefined)?.grants || '[]';
+      this.grantAuditInsert(q.session_id, q.id, 'access_request_expire', 'system', grants, grants, EXPIRED_NOTE);
+      this.accessRequestDecide(q.id, 'rejected', 'system', EXPIRED_NOTE, at);
+    }
+  }
   accessRequestsBySession(sessionId: number, limit = 50) {
-    return db.prepare('SELECT id, tools, reason, status, note, decided_at, created_at FROM mcp_access_requests WHERE session_id = ? ORDER BY id DESC LIMIT ?').all(sessionId, limit);
+    this.expireAccessRequests();
+    return db.prepare('SELECT id, tools, reason, status, decided_by, note, decided_at, created_at FROM mcp_access_requests WHERE session_id = ? ORDER BY id DESC LIMIT ?').all(sessionId, limit);
   }
   accessRequestPendingSame(sessionId: number, tools: string) {
-    return db.prepare("SELECT id, tools, reason, status, note, decided_at, created_at FROM mcp_access_requests WHERE session_id = ? AND tools = ? AND status = 'pending' ORDER BY id LIMIT 1").get(sessionId, tools);
+    this.expireAccessRequests();
+    return db.prepare("SELECT id, tools, reason, status, decided_by, note, decided_at, created_at FROM mcp_access_requests WHERE session_id = ? AND tools = ? AND status = 'pending' ORDER BY id LIMIT 1").get(sessionId, tools);
   }
-  accessRequestCountLastHour(sessionId: number) {
-    return (db.prepare("SELECT COUNT(*) AS n FROM mcp_access_requests WHERE session_id = ? AND created_at > datetime('now', '-1 hour')").get(sessionId) as { n: number }).n;
+  accessRequestCountLastHour(sessionId: number, at = Date.now()) {
+    return (db.prepare('SELECT COUNT(*) AS n FROM mcp_access_requests WHERE session_id = ? AND created_at > ?').get(sessionId, sqlTime(at - 3_600_000)) as { n: number }).n;
   }
-  accessRequestInsert(sessionId: number, tools: string, reason: string) {
-    return db.prepare('INSERT INTO mcp_access_requests (session_id, tools, reason) VALUES (?, ?, ?)').run(sessionId, tools, reason);
+  accessRequestInsert(sessionId: number, tools: string, reason: string, at = Date.now()) {
+    return db.prepare('INSERT INTO mcp_access_requests (session_id, tools, reason, created_at) VALUES (?, ?, ?, ?)').run(sessionId, tools, reason, sqlTime(at));
   }
   accessRequestById(id: number) {
+    this.expireAccessRequests();
     return db.prepare('SELECT * FROM mcp_access_requests WHERE id = ?').get(id);
   }
   accessRequests(status: string, limit: number) {
+    this.expireAccessRequests();
     const sql = 'SELECT r.*, s.name AS session_name, s.revoked_at AS session_revoked_at FROM mcp_access_requests r LEFT JOIN mcp_sessions s ON s.id = r.session_id';
     return status
       ? db.prepare(`${sql} WHERE r.status = ? ORDER BY r.id DESC LIMIT ?`).all(status, limit)
       : db.prepare(`${sql} ORDER BY r.id DESC LIMIT ?`).all(limit);
   }
-  accessRequestDecide(id: number, status: 'approved' | 'rejected', by: string, note: string) {
-    return db.prepare("UPDATE mcp_access_requests SET status = ?, decided_by = ?, decided_at = datetime('now'), note = ? WHERE id = ? AND status = 'pending'").run(status, by, note, id);
+  accessRequestDecide(id: number, status: 'approved' | 'rejected', by: string, note: string, at = Date.now()) {
+    return db.prepare("UPDATE mcp_access_requests SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ? AND status = 'pending'").run(status, by, sqlTime(at), note, id);
   }
   grantAuditInsert(sessionId: number, requestId: number | null, action: string, actor: string, before: string, after: string, note: string) {
     return db.prepare('INSERT INTO mcp_grant_audit (session_id, request_id, action, actor, grants_before, grants_after, note) VALUES (?, ?, ?, ?, ?, ?, ?)').run(sessionId, requestId, action, actor, before, after, note);

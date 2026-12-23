@@ -103,11 +103,11 @@ function McpResponsibilityForm({ state, dialog }: ResponsibilityDialogProps) {
 }
 interface AccessRequest {
   id: number; session_id: number; session_name: string | null; session_revoked: boolean; tools: string[]; tools_view?: GrantViewItem[]; reason: string;
-  status: 'pending' | 'approved' | 'rejected'; decided_by: string; decided_at: string; note: string; created_at: string;
+  status: 'pending' | 'approved' | 'rejected' | 'expired'; decided_by: string; decided_at: string; note: string; created_at: string;
 }
 type ReqStatus = AccessRequest['status'] | 'all';
 const REQ_STATUS: Record<AccessRequest['status'], { color: string; label: string }> = {
-  pending: { color: 'warning', label: '待批' }, approved: { color: 'success', label: '已批准' }, rejected: { color: 'default', label: '已驳回' },
+  pending: { color: 'warning', label: '待批' }, approved: { color: 'success', label: '已批准' }, rejected: { color: 'default', label: '已驳回' }, expired: { color: 'default', label: '已失效' },
 };
 const CATEGORY: Record<string, { color: string; label: string }> = {
   read: { color: 'processing', label: '只读' }, write: { color: 'warning', label: '写' }, admin: { color: 'error', label: '管理' },
@@ -605,7 +605,7 @@ export default function McpGateways() {
             children: (
               <>
                 <Typography.Paragraph type="secondary" className="wm-caption">
-                  会话经 MCP <Typography.Text code>access_request</Typography.Text> 提交；批准把申请的工具并入该会话现有授权（不收走已有工具），立即生效并记审计。已吊销会话只能驳回。
+                  会话经 MCP <Typography.Text code>access_request</Typography.Text> 提交；批准把申请的工具并入该会话现有授权（不收走已有工具），立即生效并记审计。已吊销会话只能驳回。到期没人处理的自动失效，会话还要用可以重新申请。
                 </Typography.Paragraph>
                 <Typography.Paragraph type="secondary" className="wm-caption" data-testid="mcp-bench-hint">
                   这里只有会话自己的工具申请。会话申请在某个台上用工具（台的工具授权）看旁边的「台上的申请」页签，或者在<Link to="/attention">「等你拍板」</Link>里批；

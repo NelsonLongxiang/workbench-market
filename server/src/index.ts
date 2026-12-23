@@ -100,7 +100,8 @@ import { benchViewsConfig, registerBenchViewRoutes, BENCH_ROWS_PATH } from './ro
 import { registerKnowledgeRoutes } from './routes/knowledge.ts';
 import { BENCH_TOOL_NAMES, BENCH_GRANT_RE } from './bench-mcp-tools.ts';
 import { setRowImageRetention, setRetirePurgeAfterMs } from './services/bench-store.ts';
-import { BenchToolScopeError, benchGrantsOf, benchRequestOfSession, benchRequestTtlConfig, benchRequestsOf, benchRefusalReason, benchToolTarget, hasBenchGrant, requestBenchTools, runBenchTool, setBenchRequestTtlHours } from './services/bench-mcp.ts';
+import { BenchToolScopeError, benchGrantsOf, benchRequestOfSession, benchRequestsOf, benchRefusalReason, benchToolTarget, hasBenchGrant, requestBenchTools, runBenchTool } from './services/bench-mcp.ts';
+import { outcomeOf, requestTtlConfig, requestTtlHours, setRequestTtlHours } from './services/request-ttl.ts';
 import { checkBenchImageRateLimit, ingestBenchImage, lookupExistingBenchImage, parseImageIngestSha256, validateOptionalFilename, type ImageIngestConfig } from './services/bench-image-ingest.ts';
 import { IMAGE_LIMITS } from './bench-image.ts';
 import { benchOfCard, captureBenchStorageFence, getBench, resolveBenchRef } from './services/bench-registry.ts';
@@ -204,8 +205,8 @@ let judgmentEnforce: EnforceConfig = { domains: null };
 }
 // 数据视图的入口（WM_BENCH_VIEWS=on|off，缺省 on）：显式 off 时每条路由都直接回 404。值不合法拒绝启动
 const BENCH_VIEWS = (() => { try { return benchViewsConfig(); } catch (e) { console.error(`[bench-views] 拒绝启动：${(e as Error).message}`); process.exit(1); } })();
-// 台的权限申请没人处理的总期限（WM_BENCH_REQUEST_TTL_HOURS，缺省 72，1～720 小时）：启动时读一次，不合法拒绝启动
-setBenchRequestTtlHours((() => { try { return benchRequestTtlConfig(); } catch (e) { console.error(`[bench-views] 拒绝启动：${(e as Error).message}`); process.exit(1); } })());
+// 权限申请（MCP 工具的、台的）没人处理的总期限（WM_BENCH_REQUEST_TTL_HOURS，缺省 72，1～720 小时）：启动时读一次，不合法拒绝启动
+setRequestTtlHours((() => { try { return requestTtlConfig(); } catch (e) { console.error(`[bench-views] 拒绝启动：${(e as Error).message}`); process.exit(1); } })());
 // #1015 退役态数据集的物理清理保留期：与 WM_BENCH_VIEWS 同一处配置读一次（缺省 null=通道停用，待属主裁定），随 workerData 递进台库线程
 setRetirePurgeAfterMs(BENCH_VIEWS.retirePurgeAfterMs);
 // #1456 行级前像保留期：同一处配置读一次，递进台库线程
@@ -3965,14 +3966,14 @@ function isoOf(v: unknown): string | null {
 /** 申请对会话的编号：通用申请 mcp-N，台的申请 bench-N（两套编号各自从 1 起，不带前缀会撞号） */
 const ACCESS_REF_RE = /^(mcp|bench|area)-([1-9]\d{0,11})$/;
 /** 会话看到的申请：不带 decided_by（管理员身份不外露给会话）；时刻统一成 ISO */
-function accessRequestForSession(r: Pick<AccessRequestRow, 'id' | 'tools' | 'reason' | 'status' | 'note' | 'decided_at' | 'created_at'>) {
-  return { id: r.id, ref: `mcp-${r.id}`, tools: parseToolList(r.tools), reason: r.reason, status: r.status, note: r.note, decided_at: isoOf(r.decided_at), created_at: isoOf(r.created_at) };
+function accessRequestForSession(r: Pick<AccessRequestRow, 'id' | 'tools' | 'reason' | 'status' | 'decided_by' | 'note' | 'decided_at' | 'created_at'>) {
+  return { id: r.id, ref: `mcp-${r.id}`, tools: parseToolList(r.tools), reason: r.reason, status: outcomeOf(r), note: r.note, decided_at: isoOf(r.decided_at), created_at: isoOf(r.created_at) };
 }
 function benchRequestForSession<T extends { id: number; created_at: unknown; decided_at: unknown }>(r: T) {
   return { ...r, ref: `bench-${r.id}`, created_at: isoOf(r.created_at), decided_at: isoOf(r.decided_at) };
 }
 /** 申请之后怎么知道批没批：两种申请同一套说法 */
-const accessNext = (ref: string) => `批了就立即生效：回头调 access_info {ref: "${ref}"} 看这一条的 status（approved / rejected，驳回时 note 里有原因），批了之后 tools/list 会多出这些工具。等的时候可以接着申请别的。`;
+const accessNext = (ref: string) => `批了就立即生效：回头调 access_info {ref: "${ref}"} 看这一条的 status（approved / rejected，驳回时 note 里有原因；expired 是 ${requestTtlHours()} 小时没人处理，还要用就重新申请），批了之后 tools/list 会多出这些工具。等的时候可以接着申请别的。`;
 
 /** 对外基址：设了 MARKET_PUBLIC_URL 用它（反代/TLS 终止后 req.protocol 不可信），否则按本次请求的主机 */
 function mcpPublicOrigin(req: express.Request): string {

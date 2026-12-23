@@ -2,7 +2,7 @@
 /** MCP 权限可见 + 自助申请冒烟（独立实例：全新 DATA_DIR + ADMIN_TOKEN + MCP_GATEWAY=on；替身 GitHub 发一个带数据契约的中性台）。
  *  覆盖：未授权会话 access_info 看得到完整目录且 granted 正确、tools/list 始终列出两个免授权工具；
  *  access_request 校验、同组去重、每小时 10 条限频；非管理员（含会话令牌）批准 403；管理员批准 = 并集、tools/list 立即可见、审计同事务；
- *  驳回不动 grants；已吊销会话不能批准；app_data_submit 与 REST 同核——违约 400 + violations、合规写入、幂等键；匿名 /mcp 仍 401。 */
+ *  驳回不动 grants；已吊销会话不能批准；到期没人处理的申请失效，过期不能再批；app_data_submit 与 REST 同核——违约 400 + violations、合规写入、幂等键；匿名 /mcp 仍 401。 */
 import { freePort } from './lib/free-port.mjs';
 import { spawn } from 'node:child_process';
 import { rmSync, mkdirSync } from 'node:fs';
@@ -25,11 +25,12 @@ async function waitReady(url, ms = 20000) {
   return false;
 }
 
+const TTL_HOURS = 48; // 申请没人处理的期限：部署方改成 48 小时（缺省的 72 小时由 bench-mcp-test 核）
 const gh = await startFakeGithub();
 rmSync(DATA, { recursive: true, force: true });
 mkdirSync(DATA, { recursive: true });
 const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/src/index.ts'], {
-  env: { ...process.env, PORT: String(PORT), DATA_DIR: DATA, ADMIN_TOKEN: 'acc-admin-tok', MCP_GATEWAY: 'on', WM_GITHUB_API: gh.api, WM_BENCH_VIEWS: 'off' /* 数的是基础目录，不含数据视图工具 */ },
+  env: { ...process.env, PORT: String(PORT), DATA_DIR: DATA, ADMIN_TOKEN: 'acc-admin-tok', MCP_GATEWAY: 'on', WM_GITHUB_API: gh.api, WM_BENCH_VIEWS: 'off' /* 数的是基础目录，不含数据视图工具 */, WM_BENCH_REQUEST_TTL_HOURS: String(TTL_HOURS) },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 if (!(await waitReady(BASE + '/api/health'))) { console.log('  ✗ 实例未就绪（20s 超时）'); child.kill(); process.exit(1); }
@@ -239,6 +240,63 @@ try {
     ok('审计写不进去：保存失败，授权原样不动', r.status >= 500 && after === kept && auditOf().length === 3, `${r.status} ${after}`);
     r = await put([]);
     ok('撤掉拦截后照常收回并记审计', r.status === 200 && auditOf().length === 4 && auditOf()[3].grants_after === '[]', JSON.stringify(moves()));
+  }
+
+  // ============ 没人处理的申请到期失效：和台的申请同一个期限、同一句话 ============
+  {
+    const NOTE = '失效：没有人处理';
+    const write = (sql, ...args) => { const db = new DatabaseSync(`${DATA}/workbench-market.db`); const out = db.prepare(sql).run(...args); db.close(); return out; };
+    const read = (sql, ...args) => { const db = new DatabaseSync(`${DATA}/workbench-market.db`, { readOnly: true }); const out = db.prepare(sql).all(...args); db.close(); return out; };
+    /** 把一条申请的提出时间改成多少小时之前 */
+    const age = (id, hours) => write('UPDATE mcp_access_requests SET created_at = ? WHERE id = ?', new Date(Date.now() - hours * 3_600_000).toISOString().slice(0, 19).replace('T', ' '), id);
+    const trail = (id) => read('SELECT action, actor, grants_before, grants_after, note FROM mcp_grant_audit WHERE request_id = ? ORDER BY id', id);
+    const ask = async (s, tools, reason) => (await tool(s.token, 'access_request', { tools, reason })).payload;
+    const one = async (s, id) => tool(s.token, 'access_info', { ref: `mcp-${id}` });
+    const queue = async () => ((await call('GET', '/api/attention', null, AT)).body?.items ?? []).filter((x) => x.source === 'mcp-access').map((x) => Number(x.source_id));
+    const pendingIds = async () => ((await call('GET', '/api/mcp/access-requests?status=pending', null, AT)).body ?? []).map((q) => q.id);
+
+    const old = await newSession('agent-old', ['workbench_summary']), other = await newSession('agent-other');
+    const a = await ask(old, ['app_data_list'], '到期前没人批'), b = await ask(old, ['app_sync'], '差一小时到期'), c = await ask(old, ['app_data_submit'], '刚提的');
+    ok('提申请时说清期限（部署方改过的那个数）：没人处理就失效，还要用就重新申请', (a?.next ?? '').includes(`${TTL_HOURS} 小时`) && /expired/.test(a.next) && /重新申请/.test(a.next), a?.next);
+    ok('（对照）到期之前：管理员清单和「等你拍板」里都有这一条', (await pendingIds()).includes(a.request.id) && (await queue()).includes(a.request.id));
+    age(a.request.id, TTL_HOURS + 1); age(b.request.id, TTL_HOURS - 1);
+    // 直接批，中间谁都没读过清单
+    r = await call('POST', `/api/mcp/access-requests/${a.request.id}/approve`, {}, AT);
+    ok('过期的直接批：409，说已经失效；授权一个没多', r.status === 409 && /失效/.test(String(r.body?.error)) && JSON.stringify(await grantsOf(old.id)) === '["workbench_summary"]', `${r.status} ${JSON.stringify(r.body)}`);
+    r = await call('POST', `/api/mcp/access-requests/${a.request.id}/reject`, { note: '不需要' }, AT);
+    ok('过期的再驳回：同样 409，不改写已经有的结局', r.status === 409 && /失效/.test(String(r.body?.error)), `${r.status} ${JSON.stringify(r.body)}`);
+    const seen = Object.fromEntries(((await tool(old.token, 'access_info')).payload?.requests ?? []).map((q) => [q.id, q]));
+    ok('申请的会话看到 expired 和那句话；差一小时的、刚提的照旧待批；不带是谁定的', seen[a.request.id]?.status === 'expired' && seen[a.request.id].note === NOTE && !!seen[a.request.id].decided_at
+      && seen[b.request.id]?.status === 'pending' && seen[c.request.id]?.status === 'pending' && Object.values(seen).every((q) => !('decided_by' in q)), JSON.stringify(seen[a.request.id]));
+    const left = await pendingIds(), q1 = await queue();
+    ok('管理员清单和「等你拍板」里过期的那条不见了，没过期的还在', !left.includes(a.request.id) && !q1.includes(a.request.id) && [b, c].every((x) => left.includes(x.request.id) && q1.includes(x.request.id)), JSON.stringify({ left, q1 }));
+    r = await call('GET', '/api/mcp/access-requests', null, AT);
+    ok('管理员的全部清单里它标着 expired，处理人是 system', r.body?.find((q) => q.id === a.request.id)?.status === 'expired' && r.body.find((q) => q.id === a.request.id).decided_by === 'system');
+    ok('留痕只有一行：做的人是 system，授权前后一样', JSON.stringify(trail(a.request.id)) === JSON.stringify([{ action: 'access_request_expire', actor: 'system', grants_before: '["workbench_summary"]', grants_after: '["workbench_summary"]', note: NOTE }]), JSON.stringify(trail(a.request.id)));
+
+    const again = await ask(old, ['app_data_list'], '还要用');
+    ok('过期之后同一组工具可以重新申请：新的一条，不是返回旧的', again?.duplicate === false && again.request.id !== a.request.id && again.request.status === 'pending', JSON.stringify(again?.request));
+    // 不先查清单，直接再申请：旧的那条这时才到期，也不能当成「已有待批」返回
+    age(c.request.id, TTL_HOURS + 1);
+    const fresh = await ask(old, ['app_data_submit'], '还要用');
+    ok('到期后没人读过、直接重新申请：也是新的一条', fresh?.duplicate === false && fresh.request.id !== c.request.id, JSON.stringify(fresh));
+    age(b.request.id, TTL_HOURS + 1);
+    const single = await one(old, b.request.id);
+    ok('单查一条刚到期的：同样说 expired，不说待批', single.payload?.request?.status === 'expired' && single.payload.request.note === NOTE, single.text.slice(0, 160));
+    const foreign = await one(other, b.request.id), ghost = await one(other, 999999);
+    ok('别的会话查这一条：和查不存在的编号同一句话', foreign.isError && ghost.isError && foreign.text.replace(`mcp-${b.request.id}`, '#') === ghost.text.replace('mcp-999999', '#'), foreign.text.slice(0, 120));
+    r = await call('POST', `/api/mcp/access-requests/${fresh.request.id}/approve`, {}, AT);
+    ok('（对照）没过期的那条照常能批', r.status === 200 && (await grantsOf(old.id)).includes('app_data_submit'), `${r.status}`);
+
+    // 管理员驳回时理由正好写成那句话：仍是人驳回的
+    const f = await ask(other, ['app_data_list'], '要被人驳回的');
+    await call('POST', `/api/mcp/access-requests/${f.request.id}/reject`, { note: NOTE }, AT);
+    ok('管理员驳回时理由正好写「失效：没有人处理」：会话看到的还是 rejected', (await one(other, f.request.id)).payload?.request?.status === 'rejected');
+    // 会话吊销了，它没人处理的申请也一样到期收掉，不再占着待办
+    const g = await ask(other, ['app_sync'], '会话随后吊销');
+    await call('DELETE', `/api/mcp/sessions/${other.id}`, null, AT);
+    age(g.request.id, TTL_HOURS + 1);
+    ok('已吊销会话留下的申请到期也收掉，留痕一行', !(await queue()).includes(g.request.id) && trail(g.request.id).map((x) => x.action).join() === 'access_request_expire', JSON.stringify(trail(g.request.id)));
   }
 
   // ============ app_data_submit：与 REST 同核 ============

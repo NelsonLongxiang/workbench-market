@@ -63,7 +63,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install playwright==1.57.0
 - `WM_MCP_RESULT_LIMITS`（只给测试用：大结果给引用的阈值和期限，写成 `inline=<字节>,ttl=<毫秒>`；只在 `NODE_ENV=test` 时认，别的环境设了就拒绝启动。生产上固定是 64 KB、15 分钟）
 - `WM_TEST_SCHEMA_PAUSE_MS`（只给测试用：主库启动装视图时，在「核对定义」「删」「建」之间各停这么多毫秒；缺列补列（`addColumnIfMissing`）、只做一次的迁移（`migrateOnce`）在「事务里再核一次」和「补」之间也停这么久，0～5000，用来把多进程同时启动的竞态窗口撑大，见 `scripts/db-startup-race-test.mjs`；只在 `NODE_ENV=test` 时认，别的环境设了就拒绝启动。生产上不设，恒为 0）
 - `WM_TEST_SCHEMA_BARRIER`（只给测试用：写成 `<名字>@<进程数>@<绝对路径的目录>`，主库启动迁移走到标着这个名字的地方（现在只有 `teams`，那四张表的补列加回填）时，在目录里留一个以进程号为名的空文件，等目录里凑够这么多个再一起往下，最多等 10 秒；目录要写绝对路径、不能带 `..`、要已经存在，按软链展开以后的真实路径要是 `DATA_DIR` 下面的子目录（不能是 `DATA_DIR` 本身；不认系统临时目录；`DATA_DIR` 自己是 `/` 或只有一层的根也不收），不满足的读配置时就拒绝启动；多个进程同时启动时用来让它们一起进同一段迁移，见 `scripts/db-startup-race-test.mjs`；只在 `NODE_ENV=test` 时认，别的环境设了就拒绝启动。生产上不设）
-- `WM_BENCH_REQUEST_TTL_HOURS`（数据视图·台的权限申请没人处理的总期限，缺省 `72`，1～720 小时：到期还没定的申请标成「失效：没有人处理」，申请的会话查状态时看得到，「关注」里那条一起消失；写错的台标识也是这个结局，不透露台存不存在。不合法拒绝启动）
+- `WM_BENCH_REQUEST_TTL_HOURS`（会话的权限申请没人处理的总期限，申请 MCP 工具和申请数据视图的台都按它，缺省 `72`，1～720 小时：到期还没定的申请标成「失效：没有人处理」，申请的会话查状态时看得到，「等你拍板」里那条一起消失，过期再批回 409，还要用就重新申请；写错的台标识也是这个结局，不透露台存不存在。不合法拒绝启动）
 - `WM_OUTBOUND`（对外断开·预发用·缺省 `on`；`off`=这个进程一个字节都不往外发：TCP、TLS、DNS、UDP 在发出前被拦下并计数，不许起子进程和 Worker，工作台事件投递和回执 outbox 整轮跳过（在途的保持 pending、不加 attempts、不判死），启动时的豁免面变更通知不发，库里的巡检间隔、MCP 上游、沙箱桥一律按关处理，check-all 拒绝探活；只放行本进程自己在听的回环端口。启动自检多一行「对外已断开」，`/api/health` 和 `/api/health/ready` 带 `outbound`，页面顶上有横幅。只能经环境变量打开；其它值拒绝启动。拿生产数据的副本做预发时用，见下方「预发：对外断开」）
 - `WM_A2A_DIRECT_SIG`（`POST /a2a/direct` 入站签名·缺省 `accept`=签名可选：带了 OriginClaim Sig2 就验，取卡或验签这一步验不过（没登记取卡地址、取不到卡、卡上身份不对、签名对不上卡）按未签名走绑定准入——不比不带签名更宽也不更严，格式、时间戳、受众、身份不符、重放照旧 401；`require`=没签名或验不过一律 401；`off`=不验；`WM_LOGIN_GATE=enforce` 时强制 `require`；其它值拒绝启动。公钥只从调用方绑定上登记的 `notify_url` 取卡，不跟随重定向）
 - `WM_A2A_DIRECT_SIG_BODY`（缺省 `accept`；`require`=只认同时签了 body 摘要的 `X-WM-Body-Sha256`/`X-WM-Body-Sig`，现有 DSH 节点只发 Sig2，打开前对端要先升级；其它值拒绝启动）
@@ -267,7 +267,7 @@ GET              /api/mcp-rest/apps/:slug/data         读台数据（分页；�
 GET              /api/mcp-rest/sop/runs/:id[/files[/:fileId]]  SOP run 元数据 / 附件列表 / 附件下载（需 sop_run_get；附件另需 run 读授权）
 POST             /api/apps/:slug/data            自产台数据写入（JSON ≤1MB；按台的 data-contract.json 校验（必填/枚举/格式/条件规则 when 可带 require·equals·pattern/数组对象 items 可带自己的 when），违约 400+violations；契约规则合计 ≤500 条，超出时发布/同步即拒；{data, idempotency_key} 信封或 Idempotency-Key 头幂等（键按提交方隔开：台页面的提交是一方，每个 MCP 会话各是一方；页面里认不出是谁的匿名提交，重复和 409 时不回那条的编号和时间）——沙箱台页（源为 null）预检只放行 content-type、x-app-token，只能用信封；台页 iframe 同源 fetch 直通）
 PUT              /api/mcp/sessions/:id/grants    整体替换会话授权；有增减时记审计（action=grants_update），与改授权同一事务（管理员）
-GET              /api/mcp/access-requests        MCP 权限申请列表（?status=pending|approved|rejected；管理员）
+GET              /api/mcp/access-requests        MCP 权限申请列表（?status=pending|approved|rejected；管理员。到期没人处理的算在 rejected 里，status 给 expired、处理人是 system）
 POST             /api/mcp/access-requests/:id/approve  批准：工具并入会话 grants（并集）+ 审计，同一事务；已吊销会话 409（管理员）
 POST             /api/mcp/access-requests/:id/reject   驳回：grants 不变，记审计（管理员）
 GET              /api/apps/:slug/data            自产台数据列表（游标分页 ?limit=&before_id=）
@@ -559,6 +559,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   report-governance-proposal.ts（报告治理提案账本，同事务审计、确认状态与操作号）
   services/report-governance.ts（报告提案和站内确认编排）
   services/bench-access.ts（台级授权的共享判定）
+  services/request-ttl.ts（权限申请没人处理的总期限和「失效」的说法，申请 MCP 工具和申请台共用）
   routes/report-governance.ts（报告治理的会话和站内入口）
   routes/owner-personal-tokens.ts（属主签发、撤销个人令牌；业务请求按精确动作与台限制）
   services/owner-personal-tokens.ts（个人令牌摘要、期限和使用记录）

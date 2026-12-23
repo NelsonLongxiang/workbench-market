@@ -34,7 +34,7 @@ api -H 'Content-Type: application/json' "$MARKET/api/mcp-rest/tools/access_reque
   -d '{"tools":["workbench_summary"],"reason":"统计市场里有多少台在线，给周报用"}'
 ```
 
-应答里的 `request.ref` 是这条申请的编号，设成 `REF`，用它查批了没有。`request.status` 变成 `approved` 就能直接调，不用换令牌：
+应答里的 `request.ref` 是这条申请的编号，设成 `REF`，用它查批了没有。`request.status` 变成 `approved` 就能直接调，不用换令牌；是 `rejected`（原因在 `note`）或 `expired`（72 小时没人处理，要用就重新申请）就别再等：
 
 ```sh rest:request_status
 api -H 'Content-Type: application/json' "$MARKET/api/mcp-rest/tools/access_info" -d "{\"ref\":\"$REF\"}"

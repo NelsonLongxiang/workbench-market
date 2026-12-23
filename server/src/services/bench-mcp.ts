@@ -15,6 +15,7 @@ import { benchStore, type BenchStore } from './bench-store.ts';
 import { benchAliases, cardSlug, getBench, resolveBenchRef, unopenedCard } from './bench-registry.ts';
 import { takeDropTicket } from '../dataset-drop-tickets.ts';
 import { delegatedAccess } from './delegated-bench.ts';
+import { EXPIRED_NOTE, outcomeOf, requestDueBefore, requestTtlHours } from './request-ttl.ts';
 import { createHash } from 'node:crypto';
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
 import { BENCH_TOOL_DEFS, BENCH_TOOL_NAMES, REPORT_PREFLIGHT_TOOLS } from '../bench-mcp-tools.ts';
@@ -24,26 +25,9 @@ import { DIMENSION_ID_RE, type ReportDimensionService } from './report-dimension
 import { generateReport, listReports, readReport, respondReport, type ReportImageConfig } from './bench-report.ts';
 
 export const BENCH_REQUEST_HOURLY_MAX = 10;
-/**
- * 台的权限申请没人处理的总期限（WM_BENCH_REQUEST_TTL_HOURS，缺省 72 小时，1～720）。启动时读一次（benchRequestTtlConfig），不合法拒绝启动。
- * 到期还没定的申请标成「失效：没有人处理」：申请的会话查状态时看得到这个结局（status = expired），「关注」里那条也一起消失。
- * 库里存成驳回（status = rejected、decided_by = system、note 是这句话）：表上的取值约束不用改；对外由 forSession 换成 expired。
- * 标识写错的台和有台但没人管的，结局完全一样——不因此透露一个台存不存在。
- */
-export const BENCH_REQUEST_TTL_DEFAULT_HOURS = 72;
-let ttlMs = BENCH_REQUEST_TTL_DEFAULT_HOURS * 3_600_000;
-export function benchRequestTtlConfig(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = String(env.WM_BENCH_REQUEST_TTL_HOURS ?? '').trim();
-  if (raw === '') return BENCH_REQUEST_TTL_DEFAULT_HOURS;
-  const n = Number(raw);
-  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n) || n < 1 || n > 720) throw new Error(`WM_BENCH_REQUEST_TTL_HOURS 要是 1～720 的整数（小时），现在是 ${JSON.stringify(raw)}`);
-  return n;
-}
-export function setBenchRequestTtlHours(hours: number): void { ttlMs = hours * 3_600_000; }
-export const EXPIRED_NOTE = '失效：没有人处理';
-/** 把到期还没定的申请标成失效，各留一行痕（谁做的记 system）。读申请、提申请、批申请之前都先做一遍 */
+/** 把到期还没定的申请标成失效（期限见 request-ttl.ts），各留一行痕（谁做的记 system）。读申请、提申请、批申请之前都先做一遍。标识写错的台和有台但没人管的，结局完全一样——不因此透露一个台存不存在 */
 export function expireBenchRequests(at: number): number {
-  const due = db.prepare("SELECT id, bench, session_id, tools FROM bench_mcp_requests WHERE status = 'pending' AND created_at <= ? ORDER BY id").all(at - ttlMs) as Row[];
+  const due = db.prepare("SELECT id, bench, session_id, tools FROM bench_mcp_requests WHERE status = 'pending' AND created_at <= ? ORDER BY id").all(requestDueBefore(at)) as Row[];
   for (const q of due) {
     db.prepare("UPDATE bench_mcp_requests SET status = 'rejected', decided_by = 'system', decided_at = ?, note = ? WHERE id = ? AND status = 'pending'").run(at, EXPIRED_NOTE, Number(q.id));
     db.prepare('INSERT INTO bench_mcp_audit (bench, session_id, action, tools, actor, request_id, note, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(String(q.bench), Number(q.session_id), 'expire', String(q.tools), 'system', Number(q.id), EXPIRED_NOTE, at);
@@ -102,8 +86,7 @@ export function benchGrantsOf(sessionId: number): Map<string, string[]> {
 
 // —— 申请（会话提，台的管理层批） ——
 export type BenchRequest = { id: number; bench: string; tools: string[]; reason: string; status: string; note: string; created_at: number; decided_at: number | null };
-const statusOf = (r: Row): string => (String(r.status) === 'rejected' && String(r.decided_by) === 'system' && String(r.note) === EXPIRED_NOTE ? 'expired' : String(r.status));
-const forSession = (r: Row): BenchRequest => ({ id: Number(r.id), bench: String(r.bench), tools: parseTools(r.tools), reason: String(r.reason), status: statusOf(r), note: String(r.note), created_at: Number(r.created_at), decided_at: r.decided_at === null ? null : Number(r.decided_at) });
+const forSession = (r: Row): BenchRequest => ({ id: Number(r.id), bench: String(r.bench), tools: parseTools(r.tools), reason: String(r.reason), status: outcomeOf(r), note: String(r.note), created_at: Number(r.created_at), decided_at: r.decided_at === null ? null : Number(r.decided_at) });
 export function benchRequestsOf(sessionId: number, at = Date.now()): BenchRequest[] {
   expireBenchRequests(at);
   return (db.prepare('SELECT * FROM bench_mcp_requests WHERE session_id = ? ORDER BY id DESC LIMIT 50').all(sessionId) as Row[]).map(forSession);
@@ -126,7 +109,7 @@ export function requestBenchTools(sessionId: number, bench: string, tools: unkno
   if (!why) throw new BenchError('invalid', 'reason 必填：写清要用这些工具做什么');
   if ([...why].length > REASON_MAX) throw new BenchError('invalid', `reason 超过 ${REASON_MAX} 字`);
   const json = JSON.stringify(want);
-  const note = `台的管理层批准之后生效。${Math.round(ttlMs / 3_600_000)} 小时内没人处理，申请会标成「${EXPIRED_NOTE}」。台的标识只核写法、不核存不存在：写错了不会有人批，也是这个结局`;
+  const note = `台的管理层批准之后生效。${requestTtlHours()} 小时内没人处理，申请会标成「${EXPIRED_NOTE}」。台的标识只核写法、不核存不存在：写错了不会有人批，也是这个结局`;
   db.exec('BEGIN IMMEDIATE');
   try {
     expireBenchRequests(at);
@@ -286,7 +269,7 @@ export function pendingBenchRequests(limit = 200, at = Date.now()): PendingBench
 function decidable(bench: string, id: number, approve: boolean): Row {
   const q = db.prepare('SELECT * FROM bench_mcp_requests WHERE id = ?').get(id) as Row | undefined;
   if (!q || requestTarget(String(q.bench))?.slug !== bench) throw new BenchError('not_found', `这个台上没有申请 #${id}`);
-  if (String(q.status) !== 'pending') throw new BenchError('conflict', statusOf(q) === 'expired' ? `申请 #${id} 已经失效（没有人处理，过了期限）` : `申请 #${id} 已经${String(q.status) === 'approved' ? '批准' : '驳回'}过了`);
+  if (String(q.status) !== 'pending') throw new BenchError('conflict', outcomeOf(q) === 'expired' ? `申请 #${id} 已经失效（没有人处理，过了期限）` : `申请 #${id} 已经${String(q.status) === 'approved' ? '批准' : '驳回'}过了`);
   if (approve) {
     const s = db.prepare('SELECT revoked_at FROM mcp_sessions WHERE id = ?').get(Number(q.session_id)) as Row | undefined;
     if (!s || String(s.revoked_at ?? '') !== '') throw new BenchError('conflict', '提这条申请的会话已经吊销或删除，批不了');
