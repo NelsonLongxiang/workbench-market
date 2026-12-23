@@ -1027,6 +1027,8 @@ jobs:
           python-version: '3.12'
       - name: 台库按卡片 id 开放（卡片 id 和台标识都认·删卡片要管理层并确认、409 只给规模·删前备份·连带清登记、授予、库文件、驾驶舱面板）与清扫（孤儿库、过期备份、Redis 孤儿键）
         run: node scripts/bench-card-test.mjs && node scripts/bench-sweep-test.mjs && node scripts/bench-report-test.mjs && node scripts/bench-report-guards-test.mjs && node scripts/bench-image-test.mjs && node scripts/bench-image-ingest-test.mjs
+      - name: 停机收尾（挂着通知流、WebSocket 也一两秒内以 0 退出·正在办的请求答完·计数和进度落库、关好库·一直不答的请求只等 5 秒）
+        run: node scripts/shutdown-drain-test.mjs
       - name: 事项回填不挡启动（后台分批、每片让出事件循环；启动到能应答不随事件数增长·中途被杀重启接着跑、终态同一次跑完·重跑逐行相同、版本没变跳过·回填期间进来的事实不丢不重复）
         run: node scripts/work-item-backfill-test.mjs
       - name: 「安排一件事」（放宽访问的对抗：只认会话登录的启用的人·建立人是本人、自报的不认·只能派给绑在任务中心上的团队·缺省先过目、员工直派要两个开关都开·幂等按人·限流管理员可调·匿名、口令、跨站、停用拒·启动自检一行）

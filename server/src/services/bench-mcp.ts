@@ -9,7 +9,7 @@
  * 这是过渡做法：会话还不是主体。以后 AI 员工成了主体、对象范围接进统一判定，这张表并过去（见设计稿「以后」）。
  */
 import { db } from '../db.ts';
-import { BenchError } from '../bench-query.ts';
+import { BenchError, datasetsHere } from '../bench-query.ts';
 import { BENCH_SLUG_RE } from './bench-store-core.ts';
 import { benchStore, type BenchStore } from './bench-store.ts';
 import { benchAliases, cardSlug, getBench, resolveBenchRef, unopenedCard } from './bench-registry.ts';
@@ -414,7 +414,7 @@ export async function runBenchTool(s: BenchStore, toolName: string, input: unkno
       if (a.dataset === undefined || a.dataset === null) return { datasets: all };
       if (typeof a.dataset !== 'string' || !a.dataset) throw new BenchError('invalid', 'dataset 须为数据集名；要看全部就不写');
       const one = all.filter((d) => d.name === a.dataset);
-      if (!one.length) throw new BenchError('not_found', `没有数据集 ${a.dataset.slice(0, 48)}`, [all.length ? `这个台有：${all.map((d) => d.name).join('、')}` : '这个台还没有数据集']);
+      if (!one.length) throw new BenchError('not_found', `没有数据集 ${a.dataset.slice(0, 48)}`, [datasetsHere(all.map((d) => d.name))]);
       return { datasets: one };
     }
     case 'dataset_query': return s.query(a.query, a.params && typeof a.params === 'object' && !Array.isArray(a.params) ? a.params as Record<string, unknown> : {});

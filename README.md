@@ -28,7 +28,7 @@ node scripts/tech-route-check.mjs    # 路线体检：结构数字对照 tech-ro
 node scripts/report-template-p0-browser.mjs  # 报告模板 P0 合成试排（不接生产；范围与可选 PDF 内容核对见 docs/report-template-p0.md）
 node scripts/surface-snapshot.mjs     # 对外面的快照：改了路由、MCP 工具或表结构后，加 --write 重新生成
 node scripts/route-replay-test.mjs    # 路由录制回放：对同一组请求重放，状态码、响应头和响应体要和录下来的一样（有意改了行为加 --record 重录）
-node scripts/volume-copy.mjs          # 上线冷备的两趟拷贝：停机前先拷一份，停下之后只补改过的（用法见 docs/ops-88-b-path-switch.md「冷备」）
+node scripts/volume-copy.mjs          # 上线冷备的两趟拷贝：停机前先拷一份，停下之后只补改过的，摘要就绪之后再算（用法见 docs/ops-88-b-path-switch.md「冷备」）
 node scripts/upgrade-smoke.mjs        # 升级冒烟：线上发布分支的库换成本检出的代码启动、再退回去，全程合成数据（--base 换基线）
 A2A_UPSTREAM_DIR=<上游检出> node scripts/contract-upstream-test.mjs  # 契约联调：上游 a2a-net 的 superagent 宿主当对端（夹具 scripts/contract/market-superagent.spec.ts，拷进上游 tests/mesh/ 跑；只听回环、临时目录、合成数据；NODE_ENV=production 或设了 DATA_DIR 拒绝运行；CI 的 upstream-contract job）
 ```
@@ -520,7 +520,7 @@ dataset-drop-tickets.ts（删除数据集的一次性确认票，#1439 §2：市
   startup-gate.ts（启动闸：后台任务——事项回填——等启动自检通过再开始；没拉闸的进程照旧马上开始）
   startup-security-self-probe.ts（#326 启动匿名安全面自检与门闩）
   submitter-ticket.ts  提交人票据：出台页面 HTML 时给认得出的启用的人一张票据（服务端密钥签名，绑主体、台、两小时，不续期），台页面提交时放在信封的 submitter_ticket 里带回，验过才在这个台的提交上记下这个人；别的入口一律不认；启动自检失败就关掉（不出、不认）
-  surfaces.ts（#292 M1 业务面/控制面多端口监听·按 localPort 判面·浏览器标记与回环判定）
+  surfaces.ts（#292 M1 业务面/控制面多端口监听·按 localPort 判面·浏览器标记与回环判定；停机时等正在办的请求答完，最多 5 秒）
   task-center.ts（任务中心元台种子+收件发布）
   tasks-read-access.ts（#324 待办身份与来源授权）
   tasks.ts（定时任务）
