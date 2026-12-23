@@ -10,6 +10,7 @@
  *   五、失败整笔回滚：拒掉之后库里的值一格没变，也不留审计
  *   六、并发：revision 对不上 409；expect 不等于当前值 409；行不存在 404
  *   七、幂等：同值再改一次不发写入、不产生审计噪声
+ *   八、带 expect 的写入只看这一格：连着改第二格、台上别的数据集有人写，都能存；这一格真被别人改过、视图换了新版，仍然 409
  *
  *   node scripts/bench-cell-update-test.mjs
  */
@@ -89,6 +90,7 @@ try {
       { name: 'qty', type: 'integer', label: 'qty' },
       { name: 'note', type: 'text', label: 'note' },
       { name: 'memo', type: 'text', label: 'memo', required: true },
+      { name: 'flag', type: 'boolean', label: 'flag' },
     ],
   };
   r = await srv.call('PUT', B + '/datasets/orders', { ...mgr, body: def });
@@ -105,6 +107,12 @@ try {
   for (const [label, ed] of [['主键列', ['id']], ['不存在的列', ['nope']], ['重复列', ['note', 'note']], ['空数组', []]]) {
     const rr = await srv.call('PUT', B + '/view', { ...mgr, body: { doc: doc(ed), base: ver, note: 'bad ' + label } });
     check(rr.status === 400, '保存被拒：' + label, rr.text.slice(0, 220));
+  }
+
+  const only = (query) => ({ title: 'bench', views: [{ key: 'v', title: 'v', blocks: [{ type: 'table', query: { dataset: 'orders', ...query }, column_labels: { status: 'status', n: 'n' }, editable: ['status'] }] }] });
+  for (const [label, q] of [['查询没带出主键列', { select: ['status'] }], ['分组汇总', { group: ['status'], measures: [{ as: 'n', fn: 'count' }] }]]) {
+    const rr = await srv.call('PUT', B + '/view', { ...mgr, body: { doc: only(q), base: ver, note: 'bad ' + label } });
+    check(rr.status === 400 && rr.text.includes('得带上主键列 id'), '保存被拒，说要带上哪一列：' + label, rr.text.slice(0, 300));
   }
 
   console.log('二、取数应答带 editable 与 table_context');
@@ -173,6 +181,35 @@ try {
   const t4 = await freshCtx();
   r3 = await srv.call('POST', B + '/table/cell', { ...mgr, body: { table: t4, cell: { key: { id: 1 }, column: 'nope', value: 'x' } } });
   check(r3.status === 400, '不存在的列：400', r3.text.slice(0, 160));
+
+  console.log('九、带 expect 的写入只看这一格');
+  const put = (editable, base) => srv.call('PUT', B + '/view', { ...mgr, body: { doc: doc(editable), base, note: 'synthetic' } });
+  r3 = await put(['status', 'note', 'flag'], t4.version);
+  check(r3.status === 200, 'setup: 三列都可编辑', r3.text.slice(0, 200));
+  r3 = await srv.call('PUT', B + '/datasets/other', { ...mgr, body: { title: 'other', key: ['id'], columns: [{ name: 'id', type: 'integer', label: 'id' }] } });
+  check(r3.status === 200, 'setup: 台上另一个数据集', r3.text.slice(0, 200));
+  const t5 = await freshCtx();
+  const cellWith = (cell, t = t5) => srv.call('POST', B + '/table/cell', { ...mgr, body: { table: t, cell } });
+  const rowNow = async (id) => rowsOf(await srv.call('POST', B + '/query', { ...mgr, body: { query: { dataset: 'orders', sort: [{ col: 'id' }] } } })).find((x) => x.id === id);
+  r3 = await cellAt({ key: { id: 1 }, column: 'note', value: (await rowNow(1)).note, expect: '存之前的旧值' });
+  check(r3.status === 200 && r3.json?.unchanged === true, '上一次存上了、应答丢了，再存一次：算存上，不说成被别人改过', r3.text.slice(0, 200));
+  r3 = await cellWith({ key: { id: 1 }, column: 'note', value: 'first', expect: 'a' });
+  const r4 = await cellWith({ key: { id: 1 }, column: 'status', value: 'open', expect: 'done' });
+  check(r3.status === 200 && r4.status === 200, '拿着同一份上下文连着改两格：两格都存上', r3.status + ' ' + r4.status + ' ' + r4.text.slice(0, 200));
+  r3 = await srv.call('POST', B + '/datasets/other/rows?op=append', { ...mgr, body: [{ id: 1 }] });
+  const r5 = await cellWith({ key: { id: 2 }, column: 'note', value: 'second', expect: 'b' });
+  check(r3.status === 200 && r5.status === 200 && (await rowNow(2))?.note === 'second', '台上别的数据集刚有人写过：这一格照样存上', r3.status + ' ' + r5.status + ' ' + r5.text.slice(0, 200));
+  r3 = await cellWith({ key: { id: 1 }, column: 'flag', value: true, expect: null });
+  check(r3.status === 200 && r3.json?.value === true && (await rowNow(1))?.flag === true, '是否列：应答里的值和取数时一样是 true，不是 1', r3.text.slice(0, 200));
+  r3 = await srv.call('POST', B + '/datasets/orders/rows?op=upsert', { ...mgr, body: [{ id: 2, status: 'open', qty: 7, note: 'theirs', memo: 'keep' }] });
+  const r6 = await cellWith({ key: { id: 2 }, column: 'note', value: 'mine', expect: 'second' });
+  check(r3.status === 200 && r6.status === 409 && (await rowNow(2))?.note === 'theirs', '这一格刚被别人改过：409，留着别人的值', r3.status + ' ' + r6.status + ' ' + r6.text.slice(0, 200));
+  r3 = await cellWith({ key: { id: 2 }, column: 'note', value: 'mine' });
+  check(r3.status === 409 && (await rowNow(2))?.note === 'theirs', '没带 expect、上下文过了时：照旧 409', r3.text.slice(0, 160));
+  // 页面还开着旧版视图：新版里 note 已经不让改了，旧上下文带着对的 expect 也不行
+  r3 = await put(['status'], t5.version);
+  const r7 = await cellWith({ key: { id: 2 }, column: 'note', value: 'mine', expect: 'theirs' });
+  check(r3.status === 200 && r7.status === 409 && (await rowNow(2))?.note === 'theirs', '视图换了新版：旧版页面改不进去，409', r3.status + ' ' + r7.status + ' ' + r7.text.slice(0, 200));
   console.log('');
   console.log('bench-cell-update-test: ' + pass + ' passed / ' + fail + ' failed');
 } finally {

@@ -31,12 +31,14 @@
 |---|---|---|
 | 取一份视图的数据 | `GET /api/bench-views/<卡片编号>/render?view=<键>&p.<字段>=<值>` | `getBenchView`。不给 `view` 就是第一份。筛选栏的值经 `p.<字段>` 给，只收文本 |
 | 表单提交 | `POST /api/bench-views/<卡片编号>/form`，请求体 `{ view, block, version, values }` | `submitBenchForm`。`version` 是页面拿到的版本（入口里的 `version`）；版本变了会拒，提示刷新 |
+| 改表格的一格 | `POST /api/bench-views/<卡片编号>/table/cell`，请求体 `{ table, cell: { key, column, value, expect } }` | `updateBenchTableCell`。`table` 原样回传这一块的 `table_context`，`key` 给齐主键列，`expect` 是这一格原来的值。应答里的 `value` 是真正存下的值。权限和交表单一样 |
 | 视图描述全文（一般用不到） | `GET /api/bench-views/<卡片编号>/view` | `getBenchViewDoc`。`render` 已经按块给好了 |
 
 `render` 应答里：
 
 - `blocks` 和视图描述里的块一一对应，每块多了 `data`（`columns`、`rows`、`truncated`）或者 `error`（`code`、`message`）。
 - **表格块的列 `label` 可能是空串**：视图描述没给说明名的旧版本才会这样（新存的视图保存时就要求每列都有说明名）。组件写「第 N 列」，不拿列名（键名）当表头。
+- **写了 `editable` 的表格块**也带 `can_submit`，列上多带 `key`、`auto`、`required`、`values`：页面靠它们认出是哪一行、先拦一道明显不对的值。真正的校验和授权在服务端。
 - **表单块带 `can_submit`**：`false` 时那一块的按钮不可点，旁边写「你的账号不能在这个台上填表。要填的话，请管理层为你开通这个台的权限。」（`FORM_DENIED`）。
 - `filters`：这份视图认哪些筛选项（名字、类型、显示名）。驾驶舱顶上那一排的值按名字传进来，认的就生效。
 - 常量变量引用在服务端按保存的视图解析，前端不另调变量 API。成功块带 `var_revisions`（只含本块显式引用键的 revision）；`value` 已转换成 `data` 中的数值列，`total` 和着色阈值已转成数字，继续用同一套组件。缺键/类型错/热层不可用是块错误，不假零。同一键一次取数只读一次，不承诺不同键之间的跨存储快照。
@@ -57,6 +59,7 @@
 | `loading` | 正在取 |
 | `onParams(params)` | 筛选栏的值变了：用新的值重新取 `render` |
 | `onSubmit(blockIndex, values)` | 表单提交：调 `submitBenchForm`，失败就抛 `{ code, message }` |
+| `onEdited()` | 人在表格里改了一格、存上了，或者发现数据已经变了：在后台重新取 `render` |
 | `formDisabledReason` | 给了，所有表单都不可点（比如驾驶舱里一律不能交）；没给时按块的 `can_submit` |
 | `frame` | `card`（缺省，单独成页）/ `none`（拼进驾驶舱面板，块不带外框） |
 | `dense` | 表格用紧凑的行高（拼进面板里用） |
@@ -71,6 +74,18 @@
 - 取回新结果时逐处比对，没变的块沿用上一次的对象、不重画。所以交给块的参数要稳：函数、对象不要每次渲染都新建一个，会变的只给用得着它的那类块（见 `jr/registry.tsx`）。
 - 不重画以后，「3 分钟前」这类按现在算的显示要自己走：块里用 `use-tick.ts`。
 
+**在表格里直接改一格**（#1285，`EditableCell.tsx`、`web/src/bench-cell-edit.ts`）。视图描述的表格块写 `editable: [列名]`，能交这个台表单的人双击就能改；表头的铅笔标出哪些列能改。
+
+- **开始**：双击；或者先点一下选中，再按 Enter、F2，方向键换格。数字列选中后可以直接打字；文字列不行，拼音输入法的第一个字母会漏进格子。
+- **存**：Enter 或点别处（多行文字按 Ctrl／⌘＋Enter）。Tab 存完接着改下一格，到行尾接下一行，Shift＋Tab 往回。下拉、日期选中就存，手打的日期点别处也存。
+- **不存**：Esc；值没变；填得不合要求的留在输入框里，旁边说原因。
+- **看到什么就改什么**：格子里显示成百分数、带「万」的，输入框也是那个写法，存回去换算好。
+- **存没存上**：输入框一关先显示新值、字变淡，存上了绿一下。没存上退回原来的值，旁边写「没存上：……」和原因，断网的带「再试一次」；那一行没了、人翻了页，就在页面顶上说。没权限、登录过期的，整张表退回只读。
+- **存完**在后台取一次新数据，合计跟着变，连着改几格时等最后一格存完才取。表按这一列排序的，改完这一行会换位置。取新数据不打断正在打的字。
+- **和别人撞上**：这一格没被动过就存，别处同时在写不影响；被人改过就不覆盖，显示最新的值，请人再改一次。
+- **不能改的**：主键、自增列；认不出是哪一行的（汇总、两行同一个主键）；公共区和系统数据集。写错地方的 `editable`，保存视图时就拒，并说清为什么。
+- 真浏览器加真实例的回归是 `scripts/bench-cell-edit-browser.mjs`。
+
 ### 单个块
 
 每个块都接 `BlockFrameProps`：`title`、`span`、`extra`（右上角的操作）、`asOf` / `staleAfterMs`（数据截至）、`loading`、`error` / `errorMessage`、`empty`（空的时候说什么，说清为什么空、下一步能做什么）、`data`、`frame`。四态（加载、空、出错、超限）由外框统一画，块自己只画有数据的样子。
@@ -79,7 +94,7 @@
 |---|---|
 | `StatBlock` 统计卡 | `value`（取哪一列，第一行）、`unit`、`delta`（环比）、`toneRules`（按值着色）、`onClick` |
 | `ProgressBlock` 进度 | `value`、`total`（一列，或者写死的正数）、`unit` |
-| `TableBlock` 表格 | `columns`（显示哪些列、什么次序）、`pageSize`、`statusText`（取值 → 说法和颜色）、`rowActions`、`onRowClick`、`dense`。表头只用列的 `label`，没有就写「第 N 列」（`tableHead`） |
+| `TableBlock` 表格 | `columns`（显示哪些列、什么次序）、`pageSize`、`statusText`（取值 → 说法和颜色）、`rowActions`、`onRowClick`、`dense`、`edit`（哪些列能改、行怎么编号、格子怎么画，由 `NativeTable` 给）。表头只用列的 `label`，没有就写「第 N 列」（`tableHead`） |
 | `BarBlock` / `LineBlock` 柱、线 | `x`、`y`（一个或几个数值列）、`series`；柱多 `stacked`、`horizontal`、`toneRules`；线多 `area` |
 | `PieBlock` 饼 | `label`、`value`、`donut`、`onSelect` |
 | `FilterBar` 筛选栏 | `fields`、`value`、`onChange` |
@@ -93,4 +108,4 @@
 - **状态代号不直接给人看**：表格的 `value_labels` 把取值换成说法；没配说法的取值显示成灰色小字的原文（一眼看得出「这个还没配」）。
 - **读不到不是没有数据**：出错、没权限、超限都要说清是哪一种，不显示成 0 或空表。
 - **只看桌面宽屏**：验收按 1440×900；不做手机视角。
-- 页面上的真实表头、空态、出错态由前端的浏览器回归核（`bench-page-browser`）。
+- 页面上的真实表头、空态、出错态由前端的浏览器回归核（`bench-page-browser`、`bench-cell-edit-browser`）。

@@ -65,6 +65,8 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
   // key 是视图和筛选值的指纹
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cardId, key]);
+  // 交表单、改格都要等一趟网络：回来时人可能已经换了视图，重新取数按那一刻的来
+  const loadNow = useRef(load); loadNow.current = load;
   // 实时刷新：台库或视图变了就在后台重新取数（旧图照常显示）。没权限、台没了、未开启：作废在途的取数、收起旧结果
   const { paused } = useChangePoll({
     bench: cardId, cursor: s.phase === 'ok' ? s.result.cursor : null, active: s.phase === 'ok' && s.requestKey === key && !refreshing,
@@ -102,7 +104,7 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
     const version = s.phase === 'ok' ? s.result.version : entry.version;
     const r = await submitBenchForm(cardId, { view, block, version, values });
     if (r.status !== 200) throw formError(r.status, r.body);
-    void load(); // 交上去了：整页按现在的视图和筛选重新取数
+    void loadNow.current(); // 交上去了：整页按现在的视图和筛选重新取数
   };
 
   return (
@@ -155,7 +157,7 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
         {s.phase === 'loading' ? <div className="wm-dash-card" data-testid="bench-page-loading"><Skeleton active paragraph={{ rows: 6 }} /></div>
           : s.phase === 'off' ? <div className="wm-bp-state" data-testid="bench-page-off"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={BENCH_VIEWS_OFF} /></div>
             : s.phase === 'error' ? <div className="wm-bp-state" data-testid="bench-page-error"><Result status="warning" title={s.text} extra={<Button onClick={() => { setS({ phase: 'loading' }); void load(); }}>再试一次</Button>} /></div>
-              : <TocLayout entries={viewTocEntries(s.result.blocks, effectiveShowAll)}><BenchView result={s.result} tableBench={cardId} imageBench={cardId} viewHref={viewHref} tableDisabled={refreshing || s.requestKey !== key} frame="card" showReportOnly={effectiveShowAll} filterValue={params} onParams={(p) => go(view, p)} onSubmit={submit} /></TocLayout>}
+              : <TocLayout entries={viewTocEntries(s.result.blocks, effectiveShowAll)}><BenchView result={s.result} tableBench={cardId} imageBench={cardId} viewHref={viewHref} tableDisabled={refreshing || s.requestKey !== key} frame="card" showReportOnly={effectiveShowAll} filterValue={params} onParams={(p) => go(view, p)} onSubmit={submit} onEdited={() => void loadNow.current(true)} /></TocLayout>}
         <BackToTop />
       </main>
     </div>

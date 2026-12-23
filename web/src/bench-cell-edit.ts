@@ -1,19 +1,17 @@
 /**
- * #1285 表格块行内编辑：纯逻辑，不碰 React。可编辑的判定、按主键组 cell.key、本地预检、保存失败的说法。
+ * #1285 表格块行内编辑：纯逻辑，不碰 React。可编辑的判定、按主键认行、输入框里的字和存的值怎么互换、本地预检、没存上的说法。
  * 这里判的只是「能不能进入编辑、请求怎么组」；真正的校验与授权在服务端（updateCell 逐项再判），这些不替代它。
  */
 import type { BlockColumn } from './bench-blocks/blocks-view';
+import { columnNumberSpec } from '../../server/src/value-format.ts';
 
 /** 编辑要用的列信息：声明了 editable 的表格块在取数应答的列上带（见 BlockColumn） */
 export type EditableColumn = BlockColumn & { values?: Record<string, string> };
-export type EditableInput = { editable: unknown; can_submit: unknown; columns: EditableColumn[]; disabled?: boolean; reportOnly?: boolean; aggregated?: boolean };
+export type EditableInput = { editable: unknown; can_submit: unknown; columns: EditableColumn[] };
 
-/** 这张表现在能不能改：声明了可编辑列、有 can_submit、页面没禁用、不在只读报告里、也不是分组汇总的结果 */
+/** 这张表现在能不能改：声明了可编辑列、这个人有 can_submit、取回来的列里有主键（没有就认不出是哪一行） */
 export function tableEditable(input: EditableInput): boolean {
-  if (input.disabled === true || input.reportOnly === true || input.aggregated === true) return false;
-  if (input.can_submit !== true) return false;
-  const names = editableNames(input.editable);
-  return names.length > 0 && names.some((n) => editableColumn(input.columns, n) !== null);
+  return input.can_submit === true && keyColumns(input.columns).length > 0 && editableNames(input.editable).some((n) => editableColumn(input.columns, n) !== null);
 }
 
 /** 视图描述里声明的可编辑列名（只收非空字符串、去重，保持声明次序） */
@@ -48,17 +46,49 @@ export function cellKey(columns: EditableColumn[], row: Record<string, unknown>)
   return out;
 }
 
-/** 这一列在不在视图声明的 editable 名单里（名单只是声明；列本身能不能改另见 editableColumn） */
-export function declaredEditable(input: Pick<EditableInput, 'editable'>, column: string): boolean {
-  return editableNames(input.editable).includes(column);
+/** 这一行的编号：主键值连起来。主键给不齐的没有编号，也就改不了 */
+export function rowId(columns: EditableColumn[], row: Record<string, unknown>): string | null {
+  const key = cellKey(columns, row);
+  return key && JSON.stringify(Object.values(key));
 }
 
-/** 这一格现在能不能进入编辑：表可改、这一列在 editable 里声明过、列本身能改、这一行对得回唯一的一行原行（主键给得齐） */
-export function cellEditable(input: EditableInput, column: string, row: Record<string, unknown>): boolean {
-  if (!tableEditable(input)) return false;
-  if (!declaredEditable(input, column)) return false;
-  const c = editableColumn(input.columns, column);
-  return !!c && cellKey(input.columns, row) !== null;
+/** 编号 → 行。两行撞了同一个编号（对不回唯一的一行原行），两行都不收 */
+export function rowsById<R extends Record<string, unknown>>(columns: EditableColumn[], rows: R[]): Map<string, R> {
+  const out = new Map<string, R>(), twice = new Set<string>();
+  for (const r of rows) {
+    const id = rowId(columns, r);
+    if (id === null) continue;
+    if (out.has(id)) twice.add(id); else out.set(id, r);
+  }
+  for (const id of twice) out.delete(id);
+  return out;
+}
+
+const isNumber = (col: EditableColumn) => col.values === undefined && (col.type === 'integer' || col.type === 'decimal');
+/** 去掉换算带出来的浮点尾巴：0.07 / 0.01 是 7，不是 7.000000000000001 */
+const tidy = (n: number) => Number(n.toPrecision(15));
+/** 数字列在格子里是按什么写的：百分比、带单位的，输入框也按那个写，看到什么就改什么。by 是「输入框里的 1 等于存的多少」 */
+export function numberScale(col: EditableColumn): { by: number; suffix: string } {
+  const f = isNumber(col) && col.format ? columnNumberSpec(col.format) : null;
+  if (!f?.ok) return { by: 1, suffix: '' };
+  return f.spec.style === 'percent' ? { by: 0.01, suffix: '%' } : { by: f.spec.divisor, suffix: f.spec.suffix };
+}
+
+/** 存的值写成输入框里的字 */
+export function draftText(col: EditableColumn, value: unknown): string {
+  if (value === null || value === undefined) return '';
+  return isNumber(col) && typeof value === 'number' ? String(tidy(value / numberScale(col).by)) : String(value);
+}
+
+/** 输入框里的字换回要存的值。数字列认全角数字、千分位和自带的单位；认不出是数的原样给，由 precheckValue 说原因 */
+export function readDraft(col: EditableColumn, text: string): unknown {
+  if (!isNumber(col)) return text;
+  const { by, suffix } = numberScale(col);
+  let s = text.normalize('NFKC').replace(/[,\s]/g, '');
+  if (suffix && s.endsWith(suffix)) s = s.slice(0, -suffix.length);
+  if (s === '') return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? tidy(n * by) : text;
 }
 
 export type Precheck = { ok: true; value: unknown } | { ok: false; message: string };
@@ -115,22 +145,20 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return x === y;
 }
 
-/** 保存失败后怎么说。状态码为准；服务端给了 message（400 invalid 的逐条说明）就带上 */
-export function cellSaveFailure(status: number, body: { error?: string; message?: string } | null): string {
-  if (status === 400) {
-    const m = typeof body?.message === 'string' ? body.message : '';
-    return '没改成：' + (m || '这一格的值不合要求');
-  }
-  if (status === 409) return '这一行已经被别人改过，已恢复为原值，请刷新后再改。';
-  if (status === 404) return '这一行已经不在了，请刷新。';
-  if (status === 403) return '你没有改这张表的权限。';
-  if (status === 401) return '请先登录';
-  if (status === 413) return '没改成：内容太长了';
-  if (status === 0) return '没保存上，请稍后再试。';
-  return '没保存上，请稍后再试。';
+/** 没存上怎么说。状态码为准；服务端说了具体原因（400 的说明、引用对不上时 409 逐条的 details）就带上 */
+export function cellSaveFailure(status: number, body: { message?: string; details?: unknown } | null): string {
+  const why = Array.isArray(body?.details) && typeof body.details[0] === 'string' ? body.details[0] : '';
+  if (status === 400) return `没存上：${(typeof body?.message === 'string' && body.message) || '这一格的值不合要求'}`;
+  if (status === 409 && why) return `没存上：${why}`;
+  if (status === 409) return '没存上：这一格刚刚有变化。现在显示的是最新的值，要改请再改一次。';
+  if (status === 404) return '没存上：这一行已经不在了。';
+  if (status === 403) return '没存上：你没有改这张表的权限。';
+  if (status === 401) return '没存上：登录过期了，请重新登录后再改。';
+  if (status === 413) return '没存上：内容太长了。';
+  return '没存上：网络或服务暂时不通。';
 }
 
-/** 失败之后这张表要不要整个退回只读：只有「没有权限」是稳定的（403）；网络、冲突、校验都只影响这一格 */
+/** 失败之后这张表要不要整个退回只读：没有权限、登录过期是稳定的；网络、冲突、校验都只影响这一格 */
 export function tableGoesReadOnly(status: number): boolean {
   return status === 403 || status === 401;
 }

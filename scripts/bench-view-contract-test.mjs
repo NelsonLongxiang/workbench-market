@@ -131,6 +131,18 @@ assert.ok(validateViewDoc({ title: '契约台', views: [{ key: 'src', title: '�
 assert.ok(validateViewDoc(docOf([{ ...positives.table, report_only: 1 }]), datasets).some(x => x.includes('report_only')), '块 report_only 非布尔拒收');
 assert.ok(validateViewDoc(docOf([{ ...positives.table, key: "same" }, { ...positives.table, key: "same" }]), datasets).some(x => x.includes("重复")));
 assert.ok(validateViewDoc(docOf([{ ...positives.table, key: "../bad" }]), datasets).some(x => x.includes("key")));
+// #1285 editable：改格靠主键认行，服务端一定会拒的几种，保存时先说清
+{
+  const cols = [{ name: 'id', type: 'integer', label: '编号' }, { name: 'st', type: 'text', label: '状态' }, { name: 'n', type: 'decimal', label: '数' }];
+  const sets = new Map(Object.entries({ good: { key: ['id'] }, bare: { key: [] }, pub: { key: ['id'], columns: [...cols, { name: '_area', type: 'text', label: '写入方领域', system: true }] }, _sys: { key: ['id'], source: 'SELECT 1' } }).map(([name, x]) => [name, { name, columns: cols, ...x }]));
+  const errsOf = (query, editable = ['st']) => validateViewDoc(docOf([{ type: 'table', query, editable }]), sets);
+  assert.deepEqual(errsOf({ dataset: 'good' }), [], 'editable：输出里有主键，收');
+  assert.deepEqual(validateViewDoc(docOf([{ type: 'table', query: { dataset: 'good', select: ['id', 'st'] }, columns: ['st'], editable: ['st'] }]), sets), [], 'editable：主键在输出里、没显示出来，也收');
+  for (const [why, query, say] of [['没带出主键', { dataset: 'good', select: ['st'] }, '得带上主键列 id'], ['分组汇总', { dataset: 'good', group: ['st'], measures: [{ fn: 'count', as: 'c', label: '数' }] }, '得带上主键列 id'],
+    ['没有主键', { dataset: 'bare' }, '没有主键'], ['公共区', { dataset: 'pub' }, '只能追加'], ['系统数据集', { dataset: '_sys' }, '只读']]) {
+    assert.ok(errsOf(query).some((e) => e.includes('这里不能写 editable') && e.includes(say)), `editable 反例须拒、说清为什么：${why} ${JSON.stringify(errsOf(query))}`);
+  }
+}
 // 任务图的特征反例：聚合查询、写了 limit 或 offset、依赖或角色列不是文本、进度不是数值、缺角色列、done_values 没配状态列、方向不对
 {
   const base = { type: 'dag', query: { dataset: 'tasks' }, id_col: 'id', label_col: 'name', deps_col: 'deps', role_col: 'role' };

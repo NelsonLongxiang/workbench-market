@@ -7,7 +7,7 @@
  * 纯函数，不碰库。组件清单是第一批的八个，加上记录卡 records（#858）、任务图 dag 与甘特图 gantt（docs/task-graph-step1.md）；别的类型做出来之前在这里不认。
  * 描述里的文字只当文字：页面渲染时一律转义，这里不解释其中的任何标记。
  */
-import { BenchError, NAME_RE, planQuery, type DatasetDef, type OutColumn } from './bench-query.ts';
+import { BenchError, NAME_RE, hasProvenance, planQuery, type DatasetDef, type OutColumn } from './bench-query.ts';
 import { isVarRef } from './bench-bindings.ts';
 
 export const BLOCK_TYPES = ['filter-bar', 'stat', 'table', 'records', 'bar', 'line', 'pie', 'progress', 'form', 'dag', 'gantt', 'flow'] as const;
@@ -47,7 +47,7 @@ export type ViewDoc = { title: string; views: { key: string; title: string; bloc
 export const BLOCK_CONTRACT: Record<BlockType, { keys: readonly string[]; required: readonly string[]; note: string }> = {
   'filter-bar': { keys: ['type', 'title', 'span', 'fields', 'value_labels'], required: ['type', 'fields'], note: 'fields 是 1～12 个筛选字段 { name, kind, label?, default?, options? }，kind 只有 month / date / select / search；查询里用 $名字 引用的参数要先在这里声明；只有 select 给 options（一组文本或 { value, label }（可混用），或 { dataset, col } 取某列的不同取值）' },
   stat: { keys: ['type', 'title', 'span', 'query', 'value', 'unit', 'tone_rules'], required: ['type', 'value'], note: 'value 指向查询的一个输出列，或写本台引用 { var: 键名 }（此时不写 query，块独立取值）；tone_rules 按值着色，最多 2 条' },
-  table: { keys: ['type', 'title', 'span', 'query', 'columns', 'page_size', 'value_labels', 'column_labels', 'editable'], required: ['type', 'query'], note: 'columns 选显示哪些输出列；每列要有说明名（数据集列定义的 label 或 column_labels）；page_size 5～200；value_labels 是「列名 → 取值 → 说法」' },
+  table: { keys: ['type', 'title', 'span', 'query', 'columns', 'page_size', 'value_labels', 'column_labels', 'editable'], required: ['type', 'query'], note: 'columns 选显示哪些输出列；每列要有说明名（数据集列定义的 label 或 column_labels）；page_size 5～200；value_labels 是「列名 → 取值 → 说法」；editable 是人在页面上双击就能改的列（主键、自增列不行，查询的输出里要带上主键列），能交这个台的表单的人才能改，改一格存一格' },
   records: { keys: ['type', 'title', 'span', 'query', 'title_col', 'badges', 'fields', 'details', 'date_col', 'links', 'page_size', 'value_labels', 'column_labels', 'empty_text'], required: ['type', 'query', 'title_col'], note: '每行一张卡片。title_col 是卡片标题列；badges 0～3 列显示成徽标（说法走 value_labels），fields 0～8 列一直可见，details 0～12 列收在「展开」里，date_col 是日期或时间列；这五处引用的列互不重复，每列要有说明名（数据集列定义的 label 或 column_labels）。links 0～3 个，两种写法：{ col, label } 的 col 值是网址，只认 http(s)；{ view, params?, label } 跳到本台另一份视图（页签），params 是「目标视图筛选栏的字段名 → 本块查询的输出列」（最多 6 个），取这一行的值带上筛选（#1118）。卡片上只显示 label（12 字以内）；page_size 5～200；empty_text 是没有记录时的说法' },
   bar: { keys: ['type', 'title', 'span', 'query', 'x', 'y', 'series', 'stacked', 'horizontal', 'tone_rules', 'value_labels'], required: ['type', 'query', 'x', 'y'], note: 'x 是分类列，y 是 1～12 个数值列（或用 series 拆系列，不和多个 y 同用）；tone_rules 只用于单系列的柱子' },
   line: { keys: ['type', 'title', 'span', 'query', 'x', 'y', 'series', 'area'], required: ['type', 'query', 'x', 'y'], note: 'x 通常是时间列，y 是 1～12 个数值列；series 拆系列（不和多个 y 同用）；area 是面积填充' },
@@ -313,6 +313,12 @@ export function validateViewDoc(doc: unknown, datasets: Map<string, DatasetDef>)
               if (ds.key.includes(n)) errs.push(`${at}：主键列 ${n} 不能编辑`);
               if (c.auto === true) errs.push(`${at}：自增列 ${n} 不能编辑`);
             }
+            // 改格（updateCell）一定会拒的、页面上认不出是哪一行的，保存时先说清，免得人双击了没反应
+            const unseen = ds && cols ? ds.key.filter((k) => !cols.some((x) => x.name === k)) : [];
+            const why = !ds ? '' : ds.source !== undefined ? `数据集 ${ds.name} 是系统数据集，只读` : hasProvenance(ds) ? `数据集 ${ds.name} 是公共区的，只能追加`
+              : !ds.key.length ? `数据集 ${ds.name} 没有主键，认不出是哪一行`
+                : unseen.length ? `要靠主键认是哪一行，查询的输出里得带上主键列 ${unseen.join('、')}（不想显示出来，就在 columns 里只写要显示的列）` : '';
+            if (why) errs.push(`${at}：这里不能写 editable。${why}`);
           }
         }
         pageSize();
