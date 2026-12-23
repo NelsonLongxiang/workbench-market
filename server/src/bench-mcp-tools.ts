@@ -77,7 +77,7 @@ const QUERY: Schema = {
       }] },
     },
     measures: {
-      type: 'array', description: '聚合，最多 12 项',
+      type: 'array', description: '聚合，最多 12 项，一次一起算。查一张表每列缺多少就一列写一项 { as, fn: "count", where: [{ col, op: "is_blank" }] }，不用一列查一次',
       items: {
         type: 'object', additionalProperties: false, required: ['fn', 'as'],
         properties: {
