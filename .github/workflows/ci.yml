@@ -280,10 +280,6 @@ jobs:
           path: tmp/shot-gate/
           retention-days: 7
           if-no-files-found: ignore
-      - name: 安排一件事端到端（真接口，不截请求·首页打开抽屉→选团队填表→进新事项详情→列表里有它·缺标题不发请求·打开后团队被撤时照服务端说、不跳走）
-        env:
-          PYTHON: python
-        run: node scripts/arrange-e2e-browser.mjs
       - name: 数据视图真实闭环（#762：建数据集→写行→存视图→浏览器真接口打开→筛选改真实结果→表单落库→幂等重放→旧版本拒→回退重读→解绑 403→跨台隔离；业务接口不截）
         env:
           PYTHON: python
@@ -818,8 +814,8 @@ jobs:
         run: node scripts/cockpit-layout-unit.mjs
       - name: 名字的显示规则单测（纯函数——名册、线和步的名字；单列一步）
         run: node scripts/names-ui-unit.mjs
-      - name: 「关注」和各页卡片的前端单测（关注·事项详情·市场·全景·安排一件事·评审；待属主看板已退役 #1094）
-        run: node scripts/attention-ui-unit.mjs && node scripts/work-item-detail-ui-unit.mjs && node scripts/market-ui-unit.mjs && node scripts/home-ui-unit.mjs && node scripts/arrange-ui-unit.mjs && node scripts/review-ui-unit.mjs
+      - name: 「关注」和各页卡片的前端单测（关注·事项详情·市场·全景·评审；待属主看板已退役 #1094）
+        run: node scripts/attention-ui-unit.mjs && node scripts/work-item-detail-ui-unit.mjs && node scripts/market-ui-unit.mjs && node scripts/home-ui-unit.mjs && node scripts/review-ui-unit.mjs
       - name: 数据视图组件单测（纯函数——格式、取值说法、按值着色、图表配置、工具契约一致性；单列一步，不和上面那行挤在一起）
         run: node scripts/bench-blocks-ui-unit.mjs && node scripts/task-graph-unit.mjs && node scripts/bench-var-bindings-test.mjs && node scripts/bench-view-contract-test.mjs && node scripts/bench-table-test.mjs && node scripts/bench-cell-edit-unit.mjs
       - name: 报告模板 P0 编排（正反例、数据完整性、源定义签名、稳定键与冻结值）

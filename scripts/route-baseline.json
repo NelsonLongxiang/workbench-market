@@ -14,7 +14,6 @@
       "title": "工作台市场 · workbench-market",
       "heading": "全景",
       "testids": [
-        "arrange-open",
         "home-decide-n",
         "home-greeting",
         "home-summary",
@@ -742,7 +741,6 @@
       "title": "工作台市场 · workbench-market",
       "heading": "全景",
       "testids": [
-        "arrange-open",
         "home-decide-n",
         "home-greeting",
         "home-summary",

@@ -87,7 +87,9 @@ ok('没列全的那句：说清只列了最早的一批、还有更多，不说�
   const home = readFileSync(web('pages/Home.tsx'), 'utf8');
   ok('清退：首页不再引生命周期的读取和状态框，也不画「在走的线」表、不留点格筛选',
     !/from '\.\.\/(lifecycle-view|components\/LifecycleStatus)'/.test(home) && !/useLifecycleData|readHomepageLines|home-grid|home-cell|toggleFocus|filterAttention/.test(home));
-  ok('清退：「安排一件事」不再带线和阶段的候选（和驾驶舱同一种开法）', /<ArrangeDrawer open=\{arrange\} onClose=\{\(\) => setArrange\(false\)\} \/>/.test(home) && !/lines=|stages=|preset=/.test(home));
+  // 属主 2026-12-23：「安排一件事」先收起入口，记录留着。接口照旧，由 work-item-arrange-test 守
+  ok('收起：首页、驾驶舱没有「安排一件事」的入口，只给它用的页面代码删掉了', [home, readFileSync(web('pages/Cockpit.tsx'), 'utf8')].every((x) => !/ArrangeDrawer|>[^<]*安排一件事</.test(x))
+    && ['components/ArrangeDrawer.tsx', 'arrange-view.ts', 'components/attachments.css'].every((f) => !existsSync(web(f))));
   ok('清退：只给生命周期用的三个文件删掉了', ['lifecycle-view.ts', 'components/LifecycleStatus.tsx', 'pages/LifecycleOverview.tsx'].every((f) => !existsSync(web(f))));
   ok('清退：首页模块里行、格子、点格筛选、线路说法都不在了', ['buildRows', 'splitRows', 'stageColumns', 'panoramaType', 'summaryLine', 'downLine', 'failedLine', 'LINES_DOWN', 'toggleFocus', 'filterAttention', 'daysLabel', 'objectLabel'].every((k) => !(k in homeView)));
   ok('清退：总结句不再说「几条线在走」「红色标出来的格子」', !decideLine(3, 1, 2, 1, 1).includes('线在走') && !decideLine(3, 0).includes('格子') && decideLine(3, 0) === '有 3 件等你拍板。');

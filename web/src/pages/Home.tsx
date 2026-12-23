@@ -1,14 +1,13 @@
 /** 全景（首页，产品化原型 #/home）：问候语 + 一句总结 → 等你拍板（汇总格 + 每类前几条）。数据：市场自己的「关注」。
  *  原来总结句下面的「在走的线」表（对象 × 阶段，数据来自生命周期只读接口）随生命周期全景一起清退（属主 2026-12-21：
- *  生产上没有在走的线、数据源都已过期），点格筛选和「刷新线路」一并撤掉。「安排一件事」在页头。 */
+ *  生产上没有在走的线、数据源都已过期），点格筛选和「刷新线路」一并撤掉。页头的「安排一件事」也收起了（属主 2026-12-23）。 */
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Empty, Skeleton, Typography } from 'antd';
-import { PlusOutlined, DisconnectOutlined, ExclamationCircleOutlined, UserSwitchOutlined, FieldTimeOutlined, ExportOutlined } from '@ant-design/icons';
+import { DisconnectOutlined, ExclamationCircleOutlined, UserSwitchOutlined, FieldTimeOutlined, ExportOutlined } from '@ant-design/icons';
 import FilterTiles, { type Tile } from '../components/FilterTiles';
 import WmPage from '../components/WmPage';
 import DecisionCard from '../components/DecisionCard';
-import ArrangeDrawer from '../components/ArrangeDrawer';
 import { adminActive, subscribeAdminToken } from '../admin-token';
 import { ATTENTION_CHANGED, attentionChanged, getAttention, getAuthMe, lastAttentionOkAt } from '../api';
 import { PARTIAL_ATTENTION_EMPTY, SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, attentionReadState, groupCards, splitElsewhereStale, stuckTotal, type AttentionItem } from '../attention-view';
@@ -34,7 +33,6 @@ export default function Home() {
   const [sourceWarnings, setSourceWarnings] = useState<string[]>([]);
   /** 「关注」第一次读回来之前：总结句和卡片区都不写字（不先说「眼下没有要你拍板的」），用骨架 */
   const [attLoaded, setAttLoaded] = useState(false);
-  const [arrange, setArrange] = useState(false);
   /** 汇总格选中的那一类；null＝全都看（每类前几条） */
   const [tile, setTile] = useState<Group | null>(null);
 
@@ -82,8 +80,7 @@ export default function Home() {
     ? <Link to={to} className="wm-more-link" data-testid={`home-more-${g}`}>还有 {n - PREVIEW} 条，到「等你拍板」看全部 →</Link> : null;
 
   // 模板的页头是「页面名 + 一句说明」：问候语放在「全景」下面那行说明里，不再另起一个更大的一级标题（1.3.0）
-  return <WmPage subTitle={<span data-testid="home-greeting">{greeting(new Date().getHours(), name)}</span>}
-    extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => setArrange(true)} data-testid="arrange-open">安排一件事</Button>}>
+  return <WmPage subTitle={<span data-testid="home-greeting">{greeting(new Date().getHours(), name)}</span>}>
     <div className="wm-home">
       <Typography.Paragraph type="secondary" className="wm-home-sum" data-testid="home-summary" aria-busy={!attLoaded}>
         {!attLoaded ? null : attDown ? DECIDE_DOWN_SHORT : attFailed ? decideFailed(lastAttentionOkAt()) : signedOut ? DECIDE_SIGNED_OUT : sourceWarnings.length > 0 && attention.length === 0 ? PARTIAL_ATTENTION_EMPTY : decideLine(now.length, activeElsewhere.length, proxy.length, stuckN, staleElsewhere.length)}
@@ -133,6 +130,5 @@ export default function Home() {
           </details>}
         </>}
     </div>
-    <ArrangeDrawer open={arrange} onClose={() => setArrange(false)} />
   </WmPage>;
 }

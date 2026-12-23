@@ -12,7 +12,6 @@ import { adminActive, subscribeAdminToken } from '../admin-token';
 import WmPage from '../components/WmPage';
 import CockpitFrame from '../components/cockpit/CockpitFrame';
 import { AttentionPane, ItemsPane, ProcessPane, StaffPane } from '../components/cockpit/SidePanes';
-import ArrangeDrawer from '../components/ArrangeDrawer';
 import BenchViewTab from '../components/cockpit/BenchViewTab';
 import type { CockpitViewsParams } from '../components/cockpit/BenchViewManage';
 import { useDialog } from '../cordis-shell/ShellContext';
@@ -79,7 +78,6 @@ export default function Cockpit() {
   const [picked, setPicked] = useState<AttentionItem | null>(null);
   const [rightTab, setRightTab] = useState<string | null>(null);
   const pick = useCallback((a: AttentionItem | null) => { setPicked(a); if (a) setRightTab('process'); }, []);
-  const [arrange, setArrange] = useState(false);
   const { show: showViews, close: closeViews } = useDialog<CockpitViewsParams>('cockpit-views');
   useEffect(() => () => closeViews(), [id, closeViews]);
   const { show: showDelete, close: closeDelete } = useDialog<CockpitDeleteParams>('cockpit-delete');
@@ -321,13 +319,12 @@ export default function Cockpit() {
         {!READ_ONLY && <Button onClick={() => { setEditOpen(false); if (viewsParams) showViews(viewsParams); }} data-testid="ck-bv-manage">数据视图</Button>}
     </Flex>
   );
-  // 顶上右边：「就这个安排一件事」（原型）；管理员另有「编辑」（改名、加面板），不常驻
-  const extra = <>
-    {!READ_ONLY && <Popover trigger="click" placement="bottomRight" content={editPanel} open={editOpen} onOpenChange={setEditOpen}>
+  // 顶上右边：管理员有「编辑」（改名、加面板），不常驻；别人没有这一排
+  const extra = READ_ONLY ? null : (
+    <Popover trigger="click" placement="bottomRight" content={editPanel} open={editOpen} onOpenChange={setEditOpen}>
       <Button icon={<EditOutlined />} data-testid="ck-edit">编辑</Button>
-    </Popover>}
-    <Button type="primary" icon={<PlusOutlined />} onClick={() => setArrange(true)} data-testid="ck-arrange">就这个安排一件事</Button>
-  </>;
+    </Popover>
+  );
   const refs = benchViewRefs(active.panels);
   const board = (
     <Flex vertical gap={12} className="wm-w-full wm-ck-pad" align="start">
@@ -386,7 +383,6 @@ export default function Cockpit() {
           { key: 'staff', label: 'AI 员工', content: <StaffPane /> },
           { key: 'items', label: itemsTabLabel(itemsView, ADMIN), content: <ItemsPane onView={setItemsView} /> },
         ] }} />
-      <ArrangeDrawer open={arrange} onClose={() => setArrange(false)} />
     </WmPage>
   );
 }

@@ -323,36 +323,6 @@ export const rejectLocalAccount = (u: string) => accessCall(`${acct(u)}/reject`,
 export const changeOwnPassword = (current: string, next: string) => accessCall('/api/local-accounts/_self/password', { method: 'POST', body: { current, next } });
 export const setPrincipalStatus = (id: string, on: boolean, reason: string) => accessCall(`/api/principals/${on ? 'restore' : 'disable'}`, { method: 'POST', body: { id, reason } });
 
-/** 「安排一件事」（#577）：可派的团队。404 = 服务端还没有这个接口，页面给「还没上线」 */
-export async function getAssignableTeams(): Promise<{ status: number; teams: { team: string; name: string }[] }> {
-  try {
-    const r = await fetch('/api/work-items/teams', { credentials: 'same-origin', headers: { Accept: 'application/json' } });
-    const j = r.ok ? await r.json() as { teams?: { team: string; name: string }[] } : null;
-    return { status: r.status, teams: Array.isArray(j?.teams) ? j.teams : [] };
-  } catch { return { status: 0, teams: [] }; }
-}
-
-/** 建一件事：建立人是登录的本人；带幂等键，重试同一个键不会建两件 */
-export async function postWorkItem(body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> | null }> {
-  try {
-    const r = await fetch('/api/work-items', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) });
-    return { status: r.status, body: await r.json().catch(() => null) as Record<string, unknown> | null };
-  } catch { return { status: 0, body: null }; }
-}
-
-/** 「安排一件事」传附件：PUT /api/work-items/attachments/<文件名>，请求体是文件的原始字节，带 X-Content-SHA256 让服务端核对。
- *  返回状态码和应答体（成功 201 { id, name, size, … }，失败带 error 代号）；断网当状态码 0 */
-export async function uploadArrangeAttachment(file: File, sha256: string): Promise<{ status: number; body: Record<string, unknown> | null }> {
-  try {
-    const r = await fetch(`/api/work-items/attachments/${encodeURIComponent(file.name)}`, {
-      method: 'PUT', credentials: 'same-origin', body: file,
-      // 一律按原始字节发（application/octet-stream）：照文件自己的类型发，.json、表单类的文件会先被服务端的解析器读走，回 415（#733）。
-      // 文件的真实类型服务端自己嗅。算不出摘要（不安全的来源里没有 crypto.subtle）就不带核对头，服务端照样收
-      headers: { 'Content-Type': 'application/octet-stream', ...(sha256 ? { 'X-Content-SHA256': sha256 } : {}), Accept: 'application/json' },
-    });
-    return { status: r.status, body: await r.json().catch(() => null) as Record<string, unknown> | null };
-  } catch { return { status: 0, body: null }; }
-}
 /** 改一件事项的期限（只有建立人）：POST /api/work-items/<id>/due { due: 'YYYY-MM-DD' | null }；null 是清掉 */
 export async function setWorkItemDue(id: string, due: string | null): Promise<{ status: number; body: Record<string, unknown> | null }> {
   try {

@@ -948,11 +948,6 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-ended li { display: flex; gap: var(--wm-space-2); align-items: baseline; }
 .wm-ended b { color: var(--wm-color-text); font-weight: var(--wm-font-weight-body); }
 
-/* 安排一件事 */
-.wm-drawer-foot { display: flex; justify-content: flex-end; gap: var(--wm-space-2); }
-.wm-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--wm-space-3); }
-.wm-full { width: 100%; }
-
 /* ---------- 团队页（团队头卡、成员卡、待认领） ---------- */
 .wm-team-intro { margin: 0 0 var(--wm-space-4); color: var(--wm-color-text-secondary); }
 .wm-team-alert, .wm-team-err { margin: var(--wm-space-2) 0; }

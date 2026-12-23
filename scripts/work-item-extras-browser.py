@@ -1,10 +1,9 @@
 """事项的期限和附件浏览器回归（接口照阶段七 claude/stage7-arrange-due-attach）；由 scripts/sider-menu-browser.mjs 起合成实例后调用，参数为配置 JSON 路径。
-事项详情、改期限、传附件、安排都用合成的应答（page.route 截下）：
+事项详情、改期限、改优先级都用合成的应答（page.route 截下）：
   · 详情：有期限写日期和离今天多远；过期照服务端的 overdue 标「已过期」；期限是 null 写「不限」；没有 due 这个键（旧服务端）不画这一行；
   · 附件：右栏「附件 N」，文件名取回、写大小；外链不出现；
   · 改期限：照服务端的 can.due 给「改」；保存发 POST /due { due }，清掉发 { due: null }；结束了的事项、不是建立人都没有「改」；被拒说服务端的说法；
   · 优先级（#941 第 1a 步）：摘要里「优先级」一行；照服务端的 can.priority 给「改」，保存发 POST /priority { priority }；被拒说服务端的说法；没有 priority 这个键不画；
-  · 安排一件事：选文件就传（PUT /api/work-items/attachments/<名字>，原始字节、带摘要头），传上的写大小、没传上的写原因、能去掉；安排时带 attachments:[id]。
   · #1087 系统审计：批量收口／撤销收口显示中文事实名和已有中文原因，其余事实与未知事实回落不变；只读展示不新增操作。
 数据全是合成的。"""
 import json, re, sys
@@ -207,44 +206,6 @@ with sync_playwright() as p:
     check('优先级：旧服务端没有 priority 这个键：不画这一行', pg.locator('[data-testid=work-item-priority-line]').count() == 0)
     summary = pg.locator('[data-testid=work-item-summary]').inner_text()
     check('旧服务端（没有 due 这个键）：不画期限、不写「不限」，没有附件卡片', pg.locator('[data-testid=work-item-due]').count() == 0 and '期限' not in summary and '不限' not in summary and pg.locator('[data-testid=work-item-attachments]').count() == 0, summary)
-
-    # 安排一件事：传附件、带着 id 安排
-    uploads, posted, accepted = [], [], []
-    def on_upload(route):
-        name = route.request.url.rsplit('/', 1)[1]
-        h = route.request.headers
-        uploads.append((name, h.get('content-type', ''), h.get('x-content-sha256', ''), len(route.request.post_data_buffer or b'')))
-        if 'big' in name: return route.fulfill(status=413, content_type='application/json', body=json.dumps({'error': 'attachment_too_large', 'max_bytes': 104857600}))
-        # The id counts accepted uploads only. The page sends both files at once, so counting every request (len(uploads)) gave the
-        # small file id 2 whenever big.bin's request arrived first, and the arrange check below failed at random on CI.
-        accepted.append(name)
-        route.fulfill(status=201, content_type='application/json', body=json.dumps({'id': len(accepted), 'name': name, 'mime': 'text/plain', 'size': 5, 'sha256': 'x', 'integrity': 'sha256-verified'}))
-    pg.route(re.compile(r'/api/work-items/attachments/[^/]+$'), on_upload)
-    pg.route(re.compile(r'/api/work-items/teams$'), lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'teams': [{'team': 'syn/canvas/syn-team', 'name': '合成团队'}]})))
-    def on_post(route):
-        if route.request.method != 'POST': return route.continue_()
-        posted.append(json.loads(route.request.post_data or '{}'))
-        route.fulfill(status=201, content_type='application/json', body=json.dumps({'item_id': 'wi-syn-1', 'event_id': 'e1', 'state': 'held'}))
-    pg.route(re.compile(r'/api/work-items$'), on_post)
-    pg.goto(M + '/'); pg.wait_for_load_state('networkidle'); pg.locator('[data-testid=arrange-open]').first.evaluate('e => e.click()')
-    pg.wait_for_selector('[data-testid=arrange-attachments]')
-    files = pg.locator('[data-testid=arrange-attachments] input[type=file]')
-    files.set_input_files([{'name': '合成说明.txt', 'mimeType': 'text/plain', 'buffer': b'hello'}, {'name': 'big.bin', 'mimeType': 'application/octet-stream', 'buffer': b'12345'}])
-    pg.wait_for_function("() => [...document.querySelectorAll('[data-testid=arrange-attach]')].every(e => e.dataset.state !== 'uploading') && document.querySelectorAll('[data-testid=arrange-attach]').length === 2")
-    rows = pg.locator('[data-testid=arrange-attach]')
-    states = [rows.nth(i).get_attribute('data-state') for i in range(rows.count())]
-    up = [u for u in uploads if 'txt' in u[0] or '%' in u[0]]
-    check('选了就传：PUT 到 /attachments/<文件名（编码过）>，原始字节（一律 application/octet-stream，免得服务端的解析器先读走）、带 64 位十六进制摘要头', len(uploads) == 2 and all(u[1] == 'application/octet-stream' for u in uploads) and any( re.fullmatch(r'[0-9a-f]{64}', u[2] or '') and u[3] == 5 for u in uploads), uploads)
-    check('传上的写大小、没传上的写原因（413 说 100 MB）', sorted(states) == ['done', 'error'] and '100 MB' in rows.filter(has_text='big.bin').inner_text(), (states, rows.all_inner_texts()))
-    rows.filter(has_text='big.bin').get_by_role('button', name=re.compile('去掉')).click()
-    check('没传上的能去掉', pg.locator('[data-testid=arrange-attach]').count() == 1)
-    pg.locator('[data-testid=arrange-form] .ant-select').first.click(); pg.locator('.ant-select-item-option', has_text='合成团队').click()
-    pg.get_by_placeholder('一句话说清是什么事').fill('合成：带附件的一件事')
-    pg.locator('[data-testid=arrange-form] textarea').nth(0).fill('合成：要做什么')
-    pg.locator('[data-testid=arrange-form] textarea').nth(1).fill('合成：交什么')
-    pg.locator('[data-testid=arrange-submit]').evaluate('e => e.click()')
-    until(pg, lambda: posted)  # 等截下安排的 POST
-    check('安排：请求体带 attachments:[传上的那个 id]，没传上的不带', posted and posted[-1].get('attachments') == [1], posted)
     b.close()
 
 print(f'work-item-extras-browser: {ok} 过 / {fail} 败')
