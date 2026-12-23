@@ -1,11 +1,11 @@
 /** #309 phase2: anonymous private-read denial (RED first) + cap/grant authorization on actual synthetic index. */
-import assert from'node:assert/strict';import{createHash}from'node:crypto';import{mkdirSync,writeFileSync}from'node:fs';import{resolve,join}from'node:path';import{pathToFileURL}from'node:url';import{spawn}from'node:child_process';import{once}from'node:events';import{createServer}from'node:net';
+import assert from'node:assert/strict';import{createHash}from'node:crypto';import{mkdirSync,writeFileSync}from'node:fs';import{resolve,join}from'node:path';import{pathToFileURL}from'node:url';import{spawn}from'node:child_process';import{once}from'node:events';import {freePort} from './lib/free-port.mjs';
 const root=resolve('.'),source=root,out=resolve('tmp/sop309-phase2-auth-'+Date.now());mkdirSync(out,{recursive:true});
 const data=join(out,'data'),home=join(out,'home');mkdirSync(join(data,'run-files','12'),{recursive:true});
 writeFileSync(join(data,'run-files','12','synthetic.txt'),'SYNTHETIC_FILE_CONTENT');
 mkdirSync(join(data,'apps','audit-sop','v1'),{recursive:true});
 writeFileSync(join(data,'apps','audit-sop','v1','sop.yaml'),'title: Synthetic Audit'+String.fromCharCode(10)+'steps:'+String.fromCharCode(10)+'  - key: inspect'+String.fromCharCode(10)+'    title: Inspect');
-const s=createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const port=s.address().port;await new Promise(r=>s.close(r));assert.ok(![9800,9801,3080].includes(port));
+const port=await freePort();assert.ok(![9800,9801,3080].includes(port));
 const env={};for(const k of['SystemRoot','WINDIR','PATH','PATHEXT','TEMP','TMP'])if(process.env[k])env[k]=process.env[k];
 Object.assign(env,{DATA_DIR:data,YGL_HOME:home,PORT:String(port),WM_CONTROL_PORT:'0',MCP_GATEWAY:'on',ADMIN_TOKEN:'synthetic-admin',REDIS_URL:''});
 // Seed directly in this process: import db.ts with DATA_DIR set, insert rows, close. No generated code.

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Real backend + real browser synthetic native-table flow. Existing identity fixture, no page.route business mocks. */
 import assert from 'node:assert/strict';
-import { createServer } from 'node:net';
+import { freePort } from './lib/free-port.mjs';
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -22,7 +22,7 @@ const stop=async p=>{if(!p||p.exitCode!==null||p.signalCode!==null)return;p.kill
 const request=async(method,path,{body,raw,session,headers={}}={})=>{const h={...headers};if(session)h.cookie=`session_id=${session}`;if(body!==undefined||raw!==undefined)h['content-type']='application/json';const r=await fetch(base+path,{method,headers:h,body:raw??(body===undefined?undefined:JSON.stringify(body)),signal:AbortSignal.timeout(60000),redirect:'manual'});const text=await r.text();let json=null;try{json=JSON.parse(text)}catch{}return{status:r.status,text,json,headers:Object.fromEntries(r.headers)}};
 try{
  await startWithEnvironmentRetry(async i=>{
-  const server=createServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));const port=server.address().port;await new Promise(r=>server.close(r));base=`http://127.0.0.1:${port}`;
+  const port=await freePort();base=`http://127.0.0.1:${port}`;
   const home=join(OUT,'home-'+i),data=join(OUT,'data-'+i),ext=join(OUT,'ext-'+i);for(const d of[home,data,ext])mkdirSync(d,{recursive:true});
   const env={};for(const k of['SystemRoot','WINDIR','PATH','PATHEXT','TEMP','TMP'])if(process.env[k])env[k]=process.env[k];Object.assign(env,{HOME:home,PORT:String(port),DATA_DIR:data,NODE_ENV:'test',MCP_GATEWAY:'off',ADMIN_TOKEN:token,REDIS_URL:'',WM_CONTROL_PORT:'0',WM_EXTENSIONS_DIR:ext,IDENTITY_SEAM_ROOT:ROOT,IDENTITY_FAKE_ADMIN_GRANT:'admin',WM_BENCH_VIEWS:'on'});
   child=spawn(process.execPath,['--disable-warning=ExperimentalWarning','--import',pathToFileURL(join(ROOT,'scripts/identity-fake-preload.mjs')).href,'--import',pathToFileURL(join(ROOT,'scripts/fixtures/bench-table-publication-preload.mjs')).href,'server/src/index.ts'],{cwd:ROOT,env,stdio:['ignore','pipe','pipe']});child.on('message',onMessage);child.stdout.on('data',b=>log+=b);child.stderr.on('data',b=>log+=b);const end=Date.now()+60000;

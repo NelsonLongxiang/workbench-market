@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { createServer as httpServer } from 'node:http';
 import { createServer } from 'node:net';
+import { freePort } from './lib/free-port.mjs';
 import { mkdirSync,writeFileSync,readFileSync,existsSync } from 'node:fs';
 import { join,resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,7 +18,7 @@ let identityDown=false,aliceRevoked=false,identityCalls=0;
 const odoo=httpServer((req,res)=>{identityCalls++;const cookie=String(req.headers.cookie??'');res.setHeader('content-type','application/json');if(identityDown){res.statusCode=503;res.end('{}');return;}const user=cookie===cookies.alice?'alice':cookie===cookies.bob?'bob':cookie===cookies.plain?'plain':cookie===cookies.portal?'portal':cookie===cookies.oadmin?'root-admin':null;if(user==='portal'){res.end(JSON.stringify({ok:false,http:403,error:'synthetic non-internal'}));return;}res.end(JSON.stringify(user&&!(user==='alice'&&aliceRevoked)?{ok:true,viewer:{login:user,uid:user==='alice'?11:user==='root-admin'?1:22,sub:'user:'+user,name:'Synthetic '+user}}:{ok:false,http:401,error:'synthetic no session'}));});
 await new Promise(r=>odoo.listen(0,'127.0.0.1',r));
 let a2aCalls=0;const a2a=httpServer((_q,r)=>{a2aCalls++;r.setHeader('content-type','application/json');r.end(JSON.stringify({tasks:[{taskId:'synthetic-a2a',brief:'A2A_ADMIN_ONLY',team:'synthetic-team'}]}));});await new Promise(r=>a2a.listen(0,'127.0.0.1',r));
-const reserve=createServer();await new Promise(r=>reserve.listen(0,'127.0.0.1',r));const port=reserve.address().port;await new Promise(r=>reserve.close(r));assert(![3080,9800,9801].includes(port));
+const port=await freePort();assert(![3080,9800,9801].includes(port));
 const env={};for(const k of['SystemRoot','WINDIR','PATH','PATHEXT','TEMP','TMP'])if(process.env[k])env[k]=process.env[k];
 // 经验库的后台同步也读 YGL_HOME 下的 ygl-trees：这里只核统一待办的调用，关掉它（WM_KNOWLEDGE_SYNC_MINUTES=0），免得把同步的调用算进来
 Object.assign(env,{TMPDIR:out,WM_KNOWLEDGE_SYNC_MINUTES:'0',PORT:String(port),WM_CONTROL_PORT:'0',DATA_DIR:data,YGL_HOME:home,PNPM_HOME:out,A2A_STATE_URL:'http://127.0.0.1:'+a2a.address().port,NODE_ENV:'test',MCP_GATEWAY:'on',ADMIN_TOKEN:'synthetic-tasks-admin',REDIS_URL:'',IDENTITY_SEAM_ROOT:root,IDENTITY_FAKE_REMOTE_URL:'http://127.0.0.1:'+odoo.address().port+'/viewer',WM_TASK_TEST_CALLS:join(out,'cli-calls.jsonl'),WM_TASK_TEST_FAILURE:join(out,'cli-fail')});
