@@ -93,6 +93,11 @@ try {
   const ticket = (await call('POST', '/api/bench-views/full/datasets/t_50/retire/precheck', mgr)).json?.ticket;
   const off = await call('POST', '/api/bench-views/full/datasets/t_50/retire', { ...mgr, body: { ticket, confirm_name: 't_50', reason: '合成：不用了', operation_id: 'op-synthetic-full' } });
   const more = await call('PUT', '/api/bench-views/full/datasets/one_more', { ...mgr, body: def });
+  // 一个会话直接查过 t_5（没有视图用它）：页面要写明还有人在查，不算「没人用的」
+  const reader = await call('POST', '/api/mcp/sessions', { headers: { 'x-admin-token': env.ADMIN_TOKEN }, body: { name: 'synthetic-reader' } });
+  const may = await call('PUT', '/api/bench-views/full/mcp-grants', { ...mgr, body: { session: 'synthetic-reader', tools: ['dataset_query'] } });
+  const read = await call('POST', '/api/mcp-rest/tools/dataset_query', { headers: { authorization: `Bearer ${reader.json?.token}` }, body: { bench: 'full', query: { dataset: 't_5', sort: [{ col: 'id' }] } } });
+  check(reader.status === 201 && may.status === 200 && read.status === 200, '（准备）一个会话直接查过一张没有视图用的表', [reader.status, may.status, read.status]);
   check(reg2.status === 201 && made.every((x) => x === 200) && view2.status === 200 && off.status === 200 && more.status === 413, '（准备）占满的台：49 张在用、1 张退役，再建一张被拒', [reg2.status, [...new Set(made)], view2.status, off.status, more.status, more.text.slice(0, 200)]);
   check(/在用 49、已退役 1，退役的也占位置/.test(more.json?.message ?? '') && /空着、也没有视图和别的数据集在用的：t_4$/.test(more.json?.message ?? ''), '占满时的拒绝：说清占了多少、怎么腾，点名现在就能删的空表', more.text);
   const cfg = join(TMP, 'browser.json');

@@ -967,6 +967,17 @@ db.exec(`CREATE TABLE IF NOT EXISTS endpoint_stats (
   PRIMARY KEY (endpoint, day)
 )`);
 
+/** 谁直接读过数据视图的哪张表（services/bench-dataset-reads.ts 的存储）：只有最近一次和次数，不记查了什么；时刻是代码给的毫秒数 */
+db.exec(`CREATE TABLE IF NOT EXISTS bench_dataset_reads (
+  bench TEXT NOT NULL,
+  dataset TEXT NOT NULL,
+  reader TEXT NOT NULL,
+  first_at INTEGER NOT NULL,
+  last_at INTEGER NOT NULL,
+  hits INTEGER NOT NULL,
+  PRIMARY KEY (bench, dataset, reader)
+)`);
+
 /** 主库上的写事务：BEGIN IMMEDIATE 起头，fn 成功就提交，抛错就回滚并原样抛出。fn 必须同步，事务里不让出事件循环 */
 export function withImmediateTx<T>(fn: () => T): T {
   db.exec('BEGIN IMMEDIATE');

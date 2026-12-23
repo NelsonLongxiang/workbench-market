@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 数据集退役与恢复页（web/src/dataset-lifecycle-view.ts，#1015）的纯函数单测：应答整形、阻断的说法、占用、确认检查、凭据剩余、没成的说法。数据都是合成的。 */
-import { asActive, asUsage, slotsText, usersText, describeError, descriptionProblem, insertHint, mayDescribe, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
+import { asActive, asReads, asUsage, dayText, idleNote, readsText, slotsText, usersText, describeError, descriptionProblem, insertHint, mayDescribe, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -12,6 +12,17 @@ ok('在用清单：按名字排序，带行数、最近改动的时间和人；�
 const usage = asUsage({ usage: { limit: 50, used: 50, retired: 2, by: { a: { views: ['总览', '付款'], datasets: [] }, b: { views: [], datasets: ['c'] } } } });
 ok('谁在用：视图写标题，别的数据集写标识；没人用的是空数组', J(usersText(usage, 'a')) === J(['视图「总览」', '视图「付款」']) && J(usersText(usage, 'b')) === J(['数据集 c']) && J(usersText(usage, 'zzz')) === '[]');
 ok('谁在用：应答里没有这一段或读不全，回 null（页面不把它显示成「没有视图在用」）', [undefined, {}, { usage: {} }, { usage: { limit: 50, used: 1, retired: 0 } }, { usage: { limit: 50, used: 1, retired: 0, by: { a: { views: 'x', datasets: [] } } } }, { usage: { limit: 50, used: 1, retired: 0, by: { a: { views: [] } } } }].every((b) => asUsage(b) === null));
+const DAY = 86_400_000, noon = new Date(2026, 11, 24, 12, 30).getTime(), at = (days, extra = 0) => noon - days * DAY + extra;
+const reads = asReads({ reads: { since: at(30), by: { a: [{ reader: 'mcp:读表会话', last_at: noon - 60_000, hits: 1234 }, { reader: 'user:x', last_at: at(9), hits: 2 }], b: [{ reader: 'mcp:读表会话', last_at: at(8), hits: 1 }], c: [{ reader: 'm', last_at: at(7), hits: 1 }], d: [{ reader: 'm', last_at: at(7, 1), hits: 1 }] } } });
+ok('日期：今天写钟点，别的写几月几日', dayText(noon - 60_000, noon) === '今天 12:29 ' && dayText(at(1), noon) === ' 12 月 23 日' && dayText(new Date(2026, 11, 24, 0, 5).getTime(), noon) === '今天 00:05 ');
+ok('谁直接查过：最近的在前，会话写成人话，次数和时间都有', J(readsText(reads, 'a', noon)) === J({ recent: true, text: '今天 12:29 被直接查过', readers: ['AI 会话「读表会话」查过 1234 次，最近一次是今天 12:29', 'user:x 查过 2 次，最近一次是 12 月 15 日'] }));
+ok('谁直接查过：7 天以前的不算还有人用，差一毫秒不到 7 天的算', !readsText(reads, 'b', noon).recent && readsText(reads, 'b', noon).text === '12 月 16 日被直接查过' && !readsText(reads, 'c', noon).recent && readsText(reads, 'd', noon).recent);
+ok('谁直接查过：没有记录的只说从哪天起没有；一笔都还没记的照实说', J(readsText(reads, 'zzz', noon)) === J({ recent: false, text: '11 月 24 日起没被直接查过', readers: [] }) && readsText({ since: null, by: new Map() }, 'a', noon).text === '还没开始记有没有被直接查过');
+ok('谁直接查过：应答里没有这一段、有一条读不全，都不出错；读不全的那条不算', [undefined, {}, { reads: {} }, { reads: { since: 'x', by: { a: 'x' } } }].every((x) => { const r = asReads(x); return r.since === null && r.by.size === 0; })
+  && J(asReads({ reads: { since: 1, by: { a: [null, { reader: 'm' }, { reader: '', last_at: 1 }, { reader: 'n', last_at: 5 }] } } }).by.get('a')) === J([{ reader: 'n', at: 5, hits: 0 }]));
+ok('只看没人用的，凭什么说：记满 7 天就不加「不作准」', idleNote(reads, noon) === '没有视图在用，没有别的表指着，7 天里也没被直接查过。删之前先问一声最近改它的人。'
+  && idleNote({ since: at(7, 1), by: new Map() }, noon).includes('直接查的从 12 月 17 日才开始记，记满 7 天之前不作准。') && !idleNote({ since: at(7), by: new Map() }, noon).includes('不作准')
+  && idleNote({ since: noon - 60_000, by: new Map() }, noon).includes('直接查的从今天 12:29 才开始记，') && idleNote(asReads(null), noon).includes('直接查的还没开始记，记满'));
 ok('占位：没满只报数，满了说清建不了新的、怎么腾；没有删除权限的说找谁', J(slotsText({ ...usage, used: 23, retired: 0 }, true)) === J({ full: false, text: '占了 23 个位置，最多 50 个' })
   && slotsText(usage, true).full && slotsText(usage, true).text === '50 个位置占满了（在用 48、已退役 2），建不了新的数据集。删掉不用的才腾得出来；已退役的也占位置，要先恢复再删。'
   && slotsText({ ...usage, retired: 0 }, false).text === '50 个位置占满了，建不了新的数据集。请有删除权限的人删掉不用的才腾得出来。');

@@ -425,6 +425,36 @@ try {
     check(gone.status === 200 && room.status === 200 && (await usage())?.used === 50, '删掉一张空的，马上建得了新的', [gone.status, room.status, room.text.slice(0, 120)]);
   }
 
+  console.log('八（再续）、谁直接查过哪张表');
+  let queryAs = null;
+  {
+    const U = '/api/bench-views/usage', admin = { headers: { ...REMOTE, 'x-admin-token': ADMIN_TOKEN } };
+    const mk = async (name) => { const r = await srv.call('POST', '/api/mcp/sessions', { ...admin, body: { name } }); await srv.call('PUT', `${U}/mcp-grants`, { ...mgr, body: { session: name, tools: ['dataset_query', 'dataset_list'] } }); return { headers: { authorization: `Bearer ${r.json?.token}` } }; };
+    const one = await mk('reader-one'), two = await mk('reader-two');
+    const mcp = (who, query) => srv.call('POST', '/mcp', { ...who, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'dataset_query', arguments: { bench: 'usage', query } } } });
+    const rest = (who, query) => srv.call('POST', '/api/mcp-rest/tools/dataset_query', { ...who, body: { bench: 'usage', query } });
+    const reads = async () => (await srv.call('GET', `${U}/retired-datasets`, mgr)).json?.reads;
+    const q = (dataset) => ({ dataset, sort: [{ col: 'id' }] }), names = (r, n) => (r?.by?.[n] ?? []).map((x) => [x.reader, x.hits]);
+    const r0 = await reads();
+    const shown = await srv.call('GET', `${U}/render`, mgr);
+    check(r0 && Object.keys(r0.by).length === 0 && shown.status === 200 && Object.keys((await reads()).by).length === 0, '还没人直接查：是空的；打开视图不算', [r0, shown.status]);
+    const t0 = Date.now(), got = [await mcp(one, q('shown')), await mcp(one, q('shown')), await rest(one, q('shown')), await srv.call('POST', `${U}/query`, { ...mgr, body: { query: q('typed') } })];
+    const r1 = await reads(), row = r1.by.shown?.[0];
+    check(got.every((x) => x.status === 200 && !/"isError":true/.test(x.text)) && JSON.stringify([names(r1, 'shown'), names(r1, 'typed')]) === JSON.stringify([[['mcp:reader-one', 3]], [['user:alpha', 1]]]), '会话从 MCP、REST 查，人从接口查，都记到那张表、那个人名下，次数对', [got.map((x) => [x.status, x.text.slice(0, 160)]), r1]);
+    check(row?.last_at >= t0 && row.last_at <= Date.now() && Number.isSafeInteger(r1.since) && r1.since <= row.last_at, '最近一次的时刻是真的；从什么时候记起也给了', [t0, r1]);
+    const bad = [await rest(one, q('no_such')), await rest(one, { dataset: 'picked', select: ['nope'] }), await rest(one, { dataset: 'more_7', filter: [{ col: 'id', op: '??', value: 1 }] })];
+    await sleep(5); await rest(two, q('shown'));
+    const r2 = await reads();
+    check(bad.every((x) => x.status >= 400) && JSON.stringify(Object.keys(r2.by).sort()) === '["shown","typed"]', '没查成的不记（没有这张表、没有这一列、比较符不对）', [bad.map((x) => x.status), Object.keys(r2.by)]);
+    check(JSON.stringify(names(r2, 'shown')) === JSON.stringify([['mcp:reader-two', 1], ['mcp:reader-one', 3]]), '几个会话都查过：最近的在前', r2.by.shown);
+    await sleep(5); await rest(one, q('shown'));
+    const r3 = await reads(), was = r2.by.shown[1];
+    check(JSON.stringify(names(r3, 'shown')) === JSON.stringify([['mcp:reader-one', 4], ['mcp:reader-two', 1]]) && r3.by.shown[0].last_at > was.last_at && r3.since === r1.since, '写过库以后又查一次：次数接着加，最近一次跟着变，从什么时候记起不变', [was, r3]);
+    const other = (await srv.call('GET', `${B}/retired-datasets`, mgr)).json?.reads;
+    check(other && !Object.keys(other.by).some((n) => ['shown', 'typed'].includes(n)), '只说这个台的，别的台的不混进来', other);
+    queryAs = () => rest(two, q('shown'));
+  }
+
   console.log('九、确认票模块（到期、只用一次、绑定、数量上限）');
   const { issueRetireTicket, takeRetireTicket, RETIRE_TICKET_TTL_MS } = await import('../server/src/dataset-retire-tickets.ts');
   const bind = (o = {}) => ({ action: 'retire', actor: 'user:u1', bench: 'demo', benchCreatedAt: 1, dataset: 'ds', contextSha256: 'c1', ...o });
@@ -441,6 +471,15 @@ try {
   const many = Array.from({ length: 10 }, () => issueRetireTicket(bind({ actor: 'user:cap' }), 9000));
   check(many.every(Boolean) && issueRetireTicket(bind({ actor: 'user:cap' }), 9000) === null && issueRetireTicket(bind({ actor: 'user:other' }), 9000) !== null, '每个账号最多 10 张未用的票，第 11 张拒；别的账号不受影响');
   check(takeRetireTicket('short', bind(), 9001) === null && takeRetireTicket(undefined, bind(), 9001) === null && takeRetireTicket('x'.repeat(200), bind(), 9001) === null, '票的写法不对：不收');
+
+  console.log('最后、正常退出时，攒着没写的一起写进库');
+  {
+    const last = await queryAs(), exited = new Promise((r) => child.once('exit', r)); // 一分钟内的记录还在内存里
+    const inDb = () => { const db = srv.db(); try { return db.prepare("SELECT reader, hits FROM bench_dataset_reads WHERE bench = 'usage' AND dataset = 'shown' ORDER BY reader").all().map((x) => [x.reader, Number(x.hits)]); } finally { db.close(); } };
+    const before = inDb();
+    child.kill('SIGTERM'); await Promise.race([exited, sleep(12000)]);
+    check(last.status === 200 && JSON.stringify([before, inDb()]) === JSON.stringify([[['mcp:reader-one', 4], ['mcp:reader-two', 1]], [['mcp:reader-one', 4], ['mcp:reader-two', 2]]]), '退出前那一次也在库里；平时不是查一次写一次', [last.status, before, inDb()]);
+  }
 
   console.log(`dataset-retire-routes-test: ${pass} passed / ${fail} failed`);
 } catch (e) {
