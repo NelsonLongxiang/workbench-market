@@ -54,13 +54,16 @@ b-path-switch.sh rollback  --workbench-cid <workbench CID> [--lc-cid <CID> --web
 | preflight 拒（`b-path-switch.sh`） | 目标容器仍 running / 令牌文件缺行或为空 / 镜像不可见 / 入口链不可执行 | 先修前置，工具不停未授权的容器；`b-path-switch.sh` 退出 2；入口链自己拒绝时退出 3（如对未停容器传 `--originals`） |
 | compare 失败（入口链退出码） | rc1，候选未启动 | 整改候选参数或镜像；重跑或直接 rollback |
 | start 超时（入口链退出码） | rc124，不重发 | 直接 rollback，别反复 start |
-| 验收失败 | rc1 | 先取证（health/日志/令牌长度），再 rollback |
+| 验收 1～3 不过 | rc1 | 先取证（health/日志/令牌长度），再 rollback |
+| 验收 4、5 不过 | 照实报 | 不回滚：私有源和技能都写在数据卷里，退容器退不掉它们，只会多停一次机 |
 
 ## 回滚
 
 `b-path-switch.sh rollback`：停新容器 → workbench 原名改回 → 三网 connect 回原 CID → 按 workbench、lifecycle、web 顺序 start 原 CID。**没停的容器跳过**（`--replace workbench` 时 lifecycle/web 一直 running，不要对它们再执行 start）。不删任何容器或镜像，不动其它容器。
 
 ## 验收
+
+分两组。**1～3 说的是容器自己好不好**，任一条不过就回滚。**4、5 等 1～3 全过之后单独做**，写的是数据卷：不过就停手照实报，容器留着。第四十九次上线把技能导入放进了回滚闸，导入成功了，脚本读结果时出错，容器白退一次、多停 91 秒。
 
 1. `/api/health` 200 且含状态层（Redis）项；
 2. 容器内 `WM_GITHUB_TOKEN` 长度>0（只打印长度）；
@@ -73,6 +76,7 @@ b-path-switch.sh rollback  --workbench-cid <workbench CID> [--lc-cid <CID> --web
    改动面里没有技能时记 NOT_RUN 之前，仍要对上一次上线清单里的每个技能跑一遍 dry-run 确认 `same`，防止同样的窗口外漂移；
    镜像切换后跑 `SKILL_SRC_A=/app/skills SKILL_SRC_B=/app SKILL_SRC_C=/app/skills node /app/scripts/skill-import.mjs --only agents:<本批改动的技能> --target-mode production --ack-production-target --data-dir /data`；
    先 `--dry-run` 拿 state 指纹，正式导入带 `--expect-state <指纹>`（前态不符自动拒导，退出 4）；
+   两种都是标准输出只有一行 JSON，按整段解析；加载应用带出来的启动日志在标准错误里，和结果分开存；成没成先看退出码（0 才是成）；
    dry-run 报 `same` 的 = 内容已在库，不导、不加版本，检查点记「已在库」而非「+1」；
    **检查点：读回版本号**——报 `changed` 的技能 `skill_versions` 最新行应比导入前 +1，且市场面 `skills_list` 的 `active_version` 与之一致；
    报 `missing` 的技能（首次导入）读回应是第 1 版，同样与 `active_version` 一致；
