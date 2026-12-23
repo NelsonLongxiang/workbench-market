@@ -78,6 +78,12 @@ with sync_playwright() as p:
     active = pg.get_by_test_id('datasets-active'); retired = pg.get_by_test_id('datasets-retired')
     expect(active.get_by_test_id('dataset-retire')).to_have_count(2)
     desc = active.locator('[data-testid=dataset-desc][data-name=used_orders]')
+    users = lambda name: active.locator(f'[data-testid=dataset-users][data-name={name}]')
+    check('谁在用：视图引用的写几个视图，没人引用的写「没有视图在用」', users('used_orders').inner_text() == '1 个视图' and users('old_orders').inner_text() == '没有视图在用', [users('used_orders').inner_text(), users('old_orders').inner_text()])
+    row = active.locator('tr.ant-table-row', has=pg.locator('[data-name=old_orders]')).first.inner_text()
+    check('行数和最近改动：看得到几行、谁最后改的', '\t2\t' in row and 'user:alpha' in row, row)
+    slots = pg.get_by_test_id('datasets-slots')
+    check('没占满：只报占了几个，不提醒', slots.inner_text() == '占了 2 个位置，最多 50 个' and 'ant-alert' not in (slots.get_attribute('class') or ''), slots.inner_text())
     check('说明列：写了说明的只显示第一行', desc.inner_text() == '用途：合成对账…', desc.inner_text())
     check('说明列：没写说明的标「待补说明」', active.locator('[data-testid=dataset-desc-missing][data-name=old_orders]').inner_text() == '待补说明'
           and active.get_by_test_id('dataset-desc-missing').count() == 1)
@@ -89,15 +95,15 @@ with sync_playwright() as p:
     expect(tip).to_be_hidden()
     check('两张表：在用有两个，已退役为空', retired.get_by_test_id('dataset-restore').count() == 0 and '没有已退役的数据集' in retired.inner_text())
     shot(pg, 'list-1440')
-    # #1287 走查：1024 宽时「名称」不被定宽列挤成 0 宽、逐字竖排压到说明上；表格改为横向滚动
+    # #1287 走查：1024 宽时没定宽的那一列（在用的是「说明」，已退役的是「名称」）不被挤成 0 宽、逐字竖排；表格改为横向滚动
     pg.set_viewport_size({'width': 1024, 'height': 768})
-    widths = pg.evaluate("""() => ['datasets-active', 'datasets-retired'].map((id) => {
+    widths = pg.evaluate("""() => [['datasets-active', '说明'], ['datasets-retired', '名称']].map(([id, col]) => {
       const t = document.querySelector('[data-testid=' + id + ']');
-      const th = [...t.querySelectorAll('thead th')].find((x) => x.innerText.trim() === '名称');
+      const th = [...t.querySelectorAll('thead th')].find((x) => x.innerText.trim() === col);
       const row = t.querySelector('tbody tr.ant-table-row');
       return { name: Math.round(th.getBoundingClientRect().width), row: row ? Math.round(row.getBoundingClientRect().height) : 0 };
     })""")
-    check('1024 宽：两张表「名称」列至少 170 宽，在用表行高不被竖排撑高', all(w['name'] >= 170 for w in widths) and 0 < widths[0]['row'] <= 80, widths)
+    check('1024 宽：两张表没定宽的那一列至少 170 宽，在用表行高不被竖排撑高', all(w['name'] >= 170 for w in widths) and 0 < widths[0]['row'] <= 80, widths)
     shot(pg, 'list-1024')
     pg.set_viewport_size({'width': 1440, 'height': 900})
     print('二（续）、编辑说明（#1287）')
@@ -298,6 +304,34 @@ with sync_playwright() as p:
     check('重新预检后恢复成功：回到在用清单，已退役为空', retired.get_by_test_id('dataset-restore').count() == 0)
     shot(pg, 'restored-1440')
     check('1440 宽：页面不横向溢出', pg.evaluate('() => document.documentElement.scrollWidth <= window.innerWidth'))
+    ctx.close()
+
+    print('五、占满的台：看得出满了、哪些能删，删一张就建得了新的')
+    ctx, pg = page_as(cfg['session_alpha'])
+    pg.set_viewport_size({'width': 1366, 'height': 768})
+    pg.goto(f"{B}/bench-datasets/{cfg['full']}")
+    slots = pg.get_by_test_id('datasets-slots'); expect(slots).to_be_visible()
+    check('占满了：提醒写明在用几个、退役几个、建不了新的、怎么腾', 'ant-alert-warning' in (slots.get_attribute('class') or '')
+          and all(x in slots.inner_text() for x in ('50 个位置占满了（在用 49、已退役 1）', '建不了新的数据集', '删掉不用的才腾得出来', '要先恢复再删')), slots.inner_text())
+    active = pg.get_by_test_id('datasets-active'); rows = active.locator('tr.ant-table-row')
+    check('1366 宽：操作按钮一眼看得到，不用横着找', active.locator('.ant-table-content').evaluate('(e) => e.scrollWidth <= e.clientWidth')
+          and active.get_by_test_id('dataset-drop').first.evaluate('(e) => e.getBoundingClientRect().right <= innerWidth'))
+    n_all = rows.count(); pg.get_by_test_id('datasets-idle-only').click()
+    names = [x.get_attribute('data-name') for x in active.get_by_test_id('dataset-users').all()]
+    check('只看没有视图在用的：视图、别的数据集用着的都不在里面，并提醒先问一声', n_all == 49 and len(names) == 46 and not {'t_1', 't_2', 't_3'} & set(names)
+          and '（46）' in pg.get_by_test_id('datasets-idle-only').locator('xpath=ancestor::label').inner_text() and '不等于没人用' in pg.get_by_test_id('datasets-idle-note').inner_text(), [n_all, len(names)])
+    active.locator('thead th', has_text='行数').click()
+    first = active.get_by_test_id('dataset-users').first.get_attribute('data-name')
+    check('点「行数」：空的排在前面', first == 't_4', first)
+    shot(pg, 'full-1366')
+    active.locator('[data-testid=dataset-drop][data-name=t_4]').click()
+    dlg = pg.get_by_role('dialog'); expect(dlg).to_be_visible()
+    dlg.get_by_test_id('drop-confirm-name').fill('t_4'); dlg.get_by_test_id('drop-confirm').click()
+    expect(pg.get_by_role('dialog')).to_have_count(0)
+    check('删掉一张空的：马上腾出一个位置，提醒没了', slots.inner_text() == '占了 49 个位置（在用 48、已退役 1），最多 50 个' and '（45）' in pg.get_by_test_id('datasets-idle-only').locator('xpath=ancestor::label').inner_text(), slots.inner_text())
+    pg.get_by_test_id('datasets-idle-only').click()
+    active.locator('[data-testid=dataset-drop][data-name=t_2]').click(); dlg = pg.get_by_role('dialog'); why = dlg.get_by_test_id('drop-blockers'); expect(why).to_be_visible()
+    check('别的数据集指着的：打开就说是哪一个指着它，不让人填完才被拒', '数据集 t_3 有一列指着它' in why.inner_text() and dlg.get_by_test_id('drop-confirm').count() == 0 and dlg.get_by_test_id('drop-confirm-name').count() == 0, why.inner_text())
     ctx.close()
     b.close()
 

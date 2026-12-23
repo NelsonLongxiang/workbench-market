@@ -1,13 +1,20 @@
 #!/usr/bin/env node
 /** 数据集退役与恢复页（web/src/dataset-lifecycle-view.ts，#1015）的纯函数单测：应答整形、阻断的说法、占用、确认检查、凭据剩余、没成的说法。数据都是合成的。 */
-import { asActive, describeError, descriptionProblem, insertHint, mayDescribe, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
+import { asActive, asUsage, slotsText, usersText, describeError, descriptionProblem, insertHint, mayDescribe, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
 const J = (x) => JSON.stringify(x);
 
-const active = asActive({ datasets: [{ name: 'zeta', title: 'Z', columns: [{}, {}] }, { name: 'alpha', title: 'A', columns: [{}] }] });
-ok('在用清单：按名字排序，列数取列定义个数', J(active) === J([{ name: 'alpha', title: 'A', columns: 1, description: '', version: 0 }, { name: 'zeta', title: 'Z', columns: 2, description: '', version: 0 }]));
+const active = asActive({ datasets: [{ name: 'zeta', title: 'Z', row_count: 3, updated_at: 9, updated_by: 'user:a' }, { name: 'alpha', title: 'A', row_count: '7' }] });
+ok('在用清单：按名字排序，带行数、最近改动的时间和人；读不出来的留空，不当成 0 行',
+  J(active) === J([{ name: 'alpha', title: 'A', description: '', version: 0, rows: null, updatedAt: null, updatedBy: '' }, { name: 'zeta', title: 'Z', description: '', version: 0, rows: 3, updatedAt: 9, updatedBy: 'user:a' }]), J(active));
+const usage = asUsage({ usage: { limit: 50, used: 50, retired: 2, by: { a: { views: ['总览', '付款'], datasets: [] }, b: { views: [], datasets: ['c'] } } } });
+ok('谁在用：视图写标题，别的数据集写标识；没人用的是空数组', J(usersText(usage, 'a')) === J(['视图「总览」', '视图「付款」']) && J(usersText(usage, 'b')) === J(['数据集 c']) && J(usersText(usage, 'zzz')) === '[]');
+ok('谁在用：应答里没有这一段或读不全，回 null（页面不把它显示成「没有视图在用」）', [undefined, {}, { usage: {} }, { usage: { limit: 50, used: 1, retired: 0 } }, { usage: { limit: 50, used: 1, retired: 0, by: { a: { views: 'x', datasets: [] } } } }, { usage: { limit: 50, used: 1, retired: 0, by: { a: { views: [] } } } }].every((b) => asUsage(b) === null));
+ok('占位：没满只报数，满了说清建不了新的、怎么腾；没有删除权限的说找谁', J(slotsText({ ...usage, used: 23, retired: 0 }, true)) === J({ full: false, text: '占了 23 个位置，最多 50 个' })
+  && slotsText(usage, true).full && slotsText(usage, true).text === '50 个位置占满了（在用 48、已退役 2），建不了新的数据集。删掉不用的才腾得出来；已退役的也占位置，要先恢复再删。'
+  && slotsText({ ...usage, retired: 0 }, false).text === '50 个位置占满了，建不了新的数据集。请有删除权限的人删掉不用的才腾得出来。');
 const described = asActive({ datasets: [{ name: 'a', title: 'A', description: '  用途：对账\n来源：采集  ' }, { name: 'b', title: 'B', description: '   ' }, { name: 'c', title: 'C', description: 7 }] });
 ok('在用清单：带出说明并去掉首尾空白；只有空白、不是文本都当没写', J(described?.map((d) => d.description)) === J(['用途：对账\n来源：采集', '', '']));
 ok('说明列：只显示第一行，后面还有内容才加省略号', descriptionFirstLine('用途：对账\n来源：采集') === '用途：对账…' && descriptionFirstLine('用途：对账\r\n  \n') === '用途：对账' && descriptionFirstLine('一行') === '一行' && descriptionFirstLine('') === '');
@@ -30,6 +37,7 @@ ok('预检：阻断里有坏条目当不像样（不能当成没有阻断）', a
 ok('阻断说法：视图块从 1 数，写下一步', blockerText({ kind: 'view', view: 'sales', block: 0 }) === '视图「sales」第 1 个块在用它：先在视图里改指别的数据集或删掉这个块，再预检');
 ok('阻断说法：报告绑定用到、解析不了分开说', blockerText({ kind: 'report', dimension: 'w' }).includes('现行绑定用到它') && blockerText({ kind: 'report', dimension: 'w', reason: 'unresolvable' }).includes('解析不了'));
 ok('阻断说法：已退役、没退役、公共区', blockerText({ kind: 'state', reason: 'already_retired' }) === '它已经退役了，不用再退役' && blockerText({ kind: 'state', reason: 'not_retired' }) === '它没有退役，不用恢复' && blockerText({ kind: 'public_area', reason: 'public_area_not_retirable' }) === '公共区的数据集首版不能退役');
+ok('阻断说法：别的数据集指着它，点名是哪一个', blockerText(asPrecheck({ ...good, ticket: undefined, blockers: [{ kind: 'dataset', dataset: 'lines' }] }).blockers[0]) === '数据集 lines 有一列指着它：先改掉那一列，再预检');
 ok('阻断说法：认不出的照实写，仍是阻断', blockerText({ kind: 'job', reason: 'x' }).includes('job') && blockerText({ kind: 'job' }).includes('先处理'));
 
 ok('占用：字节、KB、MB', bytesText(0) === '0 B' && bytesText(1023) === '1023 B' && bytesText(2048) === '2.0 KB' && bytesText(5 * 1024 * 1024) === '5.0 MB' && bytesText(200 * 1024) === '200 KB');
@@ -159,24 +167,24 @@ ok('编辑说明：版本对不上和没收到应答都只给刷新，别的错�
   && describeError(409, {}).stale === true && describeError(409, { message: '这个数据集已退役，不能改说明' }).text.includes('已退役') && describeError(0, null).stale === true
   && describeError(403, {}).stale === false && describeError(403, {}).text.includes('说明') && describeError(400, { message: '数据集说明最多 1000 个字符' }).text === '数据集说明最多 1000 个字符' && describeError(500, null).stale === false);
 
-// #1287 走查：窄屏下「名称」不能被定宽列挤成 0 宽。读页面源码里两张表的定宽，核最小宽度 = 定宽之和 + 名称留宽，且页面确实把它接到 scroll.x
+// #1287 走查：窄屏下没定宽的那一列不能被定宽列挤成 0 宽。读页面源码里两张表的定宽，核最小宽度 = 定宽之和 + 那一列的留宽，且页面确实把它接到 scroll.x
 {
-  const { DATASET_TABLE_MIN_WIDTH, DATASET_NAME_MIN_WIDTH } = await import('../web/src/dataset-lifecycle-view.ts');
+  const { DATASET_TABLE_MIN_WIDTH, DATASET_FLEX_MIN_WIDTH } = await import('../web/src/dataset-lifecycle-view.ts');
   const { readFileSync } = await import('node:fs');
   const page = readFileSync(new URL('../web/src/pages/BenchDatasets.tsx', import.meta.url), 'utf8');
   const tableOf = (source) => { const at = page.indexOf('dataSource={' + source + '}'); const end = page.indexOf(']} />', at); return at < 0 || end < 0 ? '' : page.slice(at, end); };
   const fixed = (block) => [...block.matchAll(/width: (\d+)/g)].reduce((s, m) => s + Number(m[1]), 0);
-  const nameUnsized = (block) => /title: '名称', dataIndex: 'title', render/.test(block);
-  const act = tableOf('active'), ret = tableOf('retired');
+  const descUnsized = (block) => /title: '说明', dataIndex: 'description', ellipsis/.test(block), nameUnsized = (block) => /title: '名称', dataIndex: 'title', render/.test(block);
+  const act = tableOf('shown'), ret = tableOf('retired');
   // 在用表的操作列按能不能编辑说明取两档宽度，两档各配一个最小宽度
   const op = /width: canDescribe \? (\d+) : (\d+)/.exec(act);
-  ok('#1287 窄屏：在用表最小宽度 = 定宽列之和 + 名称留宽（操作列两档各算），并接到 scroll.x',
-    op !== null && act.includes('scroll={{ x: canDescribe ? DATASET_TABLE_MIN_WIDTH.activeDescribe : DATASET_TABLE_MIN_WIDTH.active }}') && nameUnsized(act) && DATASET_NAME_MIN_WIDTH >= 160
-      && DATASET_TABLE_MIN_WIDTH.activeDescribe === fixed(act) + Number(op[1]) + DATASET_NAME_MIN_WIDTH
-      && DATASET_TABLE_MIN_WIDTH.active === fixed(act) + Number(op[2]) + DATASET_NAME_MIN_WIDTH, J({ fixed: fixed(act), op: op?.slice(1), min: DATASET_TABLE_MIN_WIDTH }));
+  ok('#1287 窄屏：在用表最小宽度 = 定宽列之和 + 说明留宽（操作列两档各算），并接到 scroll.x',
+    op !== null && act.includes('scroll={{ x: canDescribe ? DATASET_TABLE_MIN_WIDTH.activeDescribe : DATASET_TABLE_MIN_WIDTH.active }}') && descUnsized(act) && DATASET_FLEX_MIN_WIDTH >= 160
+      && DATASET_TABLE_MIN_WIDTH.activeDescribe === fixed(act) + Number(op[1]) + DATASET_FLEX_MIN_WIDTH
+      && DATASET_TABLE_MIN_WIDTH.active === fixed(act) + Number(op[2]) + DATASET_FLEX_MIN_WIDTH, J({ fixed: fixed(act), op: op?.slice(1), min: DATASET_TABLE_MIN_WIDTH }));
   ok('#1287 窄屏：已退役表同样处理',
     ret.includes('scroll={{ x: DATASET_TABLE_MIN_WIDTH.retired }}') && nameUnsized(ret)
-      && DATASET_TABLE_MIN_WIDTH.retired === fixed(ret) + DATASET_NAME_MIN_WIDTH, J({ fixed: fixed(ret), min: DATASET_TABLE_MIN_WIDTH.retired }));
+      && DATASET_TABLE_MIN_WIDTH.retired === fixed(ret) + DATASET_FLEX_MIN_WIDTH, J({ fixed: fixed(ret), min: DATASET_TABLE_MIN_WIDTH.retired }));
 }
 
 console.log(`dataset-lifecycle-page-unit: ${pass} 过 / ${fail} 败`);

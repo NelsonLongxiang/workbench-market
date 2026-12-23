@@ -393,6 +393,38 @@ try {
       '剔除失败（审计写不进去）：删台照样 200，剔除整段回滚、授权原样（下次保存时再剔）', [failDel.status, await grantsOf(ses2.json?.id)]);
   }
 
+  console.log('八（续）、占了几个位置、谁在用');
+  {
+    const U = '/api/bench-views/usage', put = (n, columns = def.columns) => srv.call('PUT', `${U}/datasets/${n}`, { ...mgr, body: { title: n, key: ['id'], columns } });
+    const made = [(await srv.call('POST', '/api/bench-views', { ...mgr, body: { slug: 'usage', title: '占位台' } })).status];
+    for (const n of ['shown', 'typed', 'picked', 'target', 'idle']) made.push((await put(n)).status);
+    made.push((await put('lines', [...def.columns, { name: 'order_id', type: 'integer', label: '订单', ref: { dataset: 'target', column: 'id' } }, { name: 'parent', type: 'integer', label: '上级', ref: { dataset: 'lines', column: 'id' } }])).status);
+    const filter = { type: 'filter-bar', fields: [{ name: 'region', kind: 'select', options: { dataset: 'picked', col: 'region' } }] };
+    const view = await srv.call('PUT', `${U}/view`, { ...mgr, body: { base: 0, note: '合成', doc: { title: '台', views: [
+      { key: 'v', title: '总览', blocks: [filter, { type: 'table', query: { dataset: 'shown', sort: [{ col: 'id' }] } }, { type: 'stat', value: 'n', query: { dataset: 'shown', measures: [{ fn: 'count', as: 'n' }] } }] },
+      { key: 'w', title: '录入', blocks: [{ type: 'form', dataset: 'typed', fields: ['id', 'region'] }, { type: 'table', query: { dataset: 'shown', sort: [{ col: 'id' }] } }] }] } } });
+    const usage = async () => (await srv.call('GET', `${U}/retired-datasets`, mgr)).json?.usage;
+    const u1 = await usage();
+    check(made.every((x) => [200, 201].includes(x)) && view.status === 200 && JSON.stringify(u1) === JSON.stringify({ limit: 50, used: 6, retired: 0, by: {
+      picked: { views: ['总览'], datasets: [] }, shown: { views: ['总览', '录入'], datasets: [] }, typed: { views: ['录入'], datasets: [] }, target: { views: [], datasets: ['lines'] } } }),
+      '谁在用：取数块、表单、筛选条的备选值、别的数据集的引用列都算；同一个视图只记一次，指着自己的不算', [made, view.status, view.text.slice(0, 200), u1]);
+    const drop = (n) => srv.call('POST', `${U}/datasets/${n}/drop/precheck`, mgr);
+    const pt = await drop('target'), pl = await drop('lines');
+    check(pt.status === 200 && JSON.stringify(pt.json?.blockers) === JSON.stringify([{ kind: 'dataset', dataset: 'lines' }]) && !pt.json?.ticket, '删除预检：别的数据集指着它，先列出来、不发票', pt.text.slice(0, 300));
+    check(pl.status === 200 && pl.json?.blockers?.length === 0 && !!pl.json?.ticket, '删除预检：只有自己的列指着自己，不拦', pl.text.slice(0, 300));
+    const owner = as(SESSIONS.admin), pi = await srv.call('POST', `${U}/datasets/idle/retire/precheck`, owner); // 换属主来退役：alpha 前面几节留下的票够多了，每人最多 10 张
+    const off = await srv.call('POST', `${U}/datasets/idle/retire`, { ...owner, body: { ticket: pi.json?.ticket, confirm_name: 'idle', reason: '合成', operation_id: 'op-usage-0001' } });
+    const u2 = await usage();
+    check(off.status === 200 && u2?.used === 6 && u2.retired === 1, '退役一张：占的位置一个没少', [pi.status, off.status, off.text.slice(0, 200), u2]);
+    for (let i = 7; i <= 50; i++) made.push((await put('more_' + i)).status);
+    const rowed = await srv.call('POST', `${U}/datasets/more_7/rows?op=append`, { ...mgr, body: [{ id: 1, region: '东' }] });
+    const full = await put('one_more'), msg = full.json?.message ?? '';
+    check(made.every((x) => [200, 201].includes(x)) && rowed.status === 200 && full.status === 413 && msg.startsWith('数据集个数已到上限 50（在用 49、已退役 1，退役的也占位置），建不了新的。先删掉不用的'), '占满：第 51 张被拒，说清占了多少、怎么腾', [rowed.status, full.status, msg]);
+    check(/在用的：lines、more_10、more_11、.* 等 44 个$/.test(msg) && !/shown|typed|picked|target|idle|more_7/.test(msg), '占满：点名空着又没人用的，最多列 10 个；有数据的、有人用的、已退役的不点', msg);
+    const gone = await srv.call('DELETE', `${U}/datasets/more_8`, mgr), room = await put('one_more');
+    check(gone.status === 200 && room.status === 200 && (await usage())?.used === 50, '删掉一张空的，马上建得了新的', [gone.status, room.status, room.text.slice(0, 120)]);
+  }
+
   console.log('九、确认票模块（到期、只用一次、绑定、数量上限）');
   const { issueRetireTicket, takeRetireTicket, RETIRE_TICKET_TTL_MS } = await import('../server/src/dataset-retire-tickets.ts');
   const bind = (o = {}) => ({ action: 'retire', actor: 'user:u1', bench: 'demo', benchCreatedAt: 1, dataset: 'ds', contextSha256: 'c1', ...o });

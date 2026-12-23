@@ -363,7 +363,7 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
       const blockers = [
         ...(pre.context.state !== 'active' ? [{ kind: 'state', reason: 'not_active' }] : []),
         ...(pre.public_area ? [{ kind: 'public_area', reason: 'public_area_not_droppable' }] : []),
-        ...pre.references,
+        ...pre.references, ...pre.pointed_by.map((dataset) => ({ kind: 'dataset', dataset })),
       ];
       const issued = blockers.length ? null : issueDropTicket({
         issuedBy: who1.id, bench: bench.slug, benchCreatedAt: bench.created_at, dataset: name,
@@ -639,7 +639,8 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     const bench = getBench(req.params.bench);
     if (!bench) return res.status(404).json({ error: 'bench_not_found' });
     // can.describe：页面出不出「编辑说明」，和 PUT …/description 是同一个判法；can.drop：出不出「删除」，和 DELETE …/datasets/:name 同一个判法（#1439 §2）
-    try { return res.json({ bench: bench.slug, can: { describe: may(who1.judged, 'bench-store.dataset-define', bench), drop: may(who1.judged, 'bench-store.dataset-drop', bench), snapshotRestore: may(who1.judged, 'bench-store.snapshot-restore', bench) }, datasets: await (await benchStore(bench.slug)).retiredDatasets() }); } catch (err) { fail(res, err); }
+    // usage：占了几个位置、每张表谁在用（#1015 的页面用；和删除、退役拦不拦是同一套判断）
+    try { const store = await benchStore(bench.slug); return res.json({ bench: bench.slug, can: { describe: may(who1.judged, 'bench-store.dataset-define', bench), drop: may(who1.judged, 'bench-store.dataset-drop', bench), snapshotRestore: may(who1.judged, 'bench-store.snapshot-restore', bench) }, datasets: await store.retiredDatasets(), usage: await store.datasetUsage() }); } catch (err) { fail(res, err); }
   }));
   // #1015 应答丢失兜底：按操作号只读查 bs_dataset_operations 历史回执；与 retire/restore 同级鉴权，不烧确认票、不改 POST 一票一次 409 契约
   app.get('/api/bench-views/:bench/dataset-operations/:operationId', { action: 'bench-store.dataset-lifecycle-precheck', kind: 'decide', statusNotVerdict: NOT_VERDICT }, wrap(async (req, res) => {

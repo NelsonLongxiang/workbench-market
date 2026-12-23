@@ -37,7 +37,7 @@ import {
   BENCH_LIMITS, BenchError, COLUMN_TYPES, NAME_RE, REPORT_LIST_DATASET, REPORT_READ_REQUIRED, SYSTEM_COLUMNS, coerceValue, decodeValue, hasProvenance, physCol, physTable, planQuery, publicColumn,
   type ColumnDef, type ColumnRef, type DatasetDef, type LineageKind, type LineageRole, type OutColumn,
 } from '../bench-query.ts';
-import { DAG_LIMITS, dagGraphMeta, diffJson, safeLink, validateViewDoc, type JsonDiff, type ViewDoc, type ViewBlock } from '../bench-views.ts';
+import { blockDatasets, DAG_LIMITS, dagGraphMeta, diffJson, safeLink, validateViewDoc, type JsonDiff, type ViewDoc, type ViewBlock } from '../bench-views.ts';
 import { tableTarget, tableDigest, type TableTarget } from '../bench-table.ts';
 
 /** 变更游标：取数修订加启用的视图版本，再摘一次，不露内部编号 */
@@ -66,7 +66,7 @@ export const BENCH_METHODS = new Map<string, 'read' | 'write'>([
   ['responsesOf', 'read'],
   ['reportReviewGet', 'write'], ['reportReviewMove', 'write'], ['reportReviewColumnsPut', 'write'], ['reportReviewEvents', 'write'],
   ['reportBindingPut', 'write'], ['reportInsert', 'write'], ['responseInsert', 'write'],
-  ['datasetStorageTotals', 'read'], ['datasetFence', 'read'], ['datasetPrecheck', 'read'], ['retiredDatasets', 'read'], ['datasetLifecycle', 'write'], ['datasetLifecycleReceipt', 'read'], ['reportBindingContext', 'read'], ['reportBindingSnapshot', 'read'], ['reportBindingStop', 'write'], ['reportBindingReceipt', 'read'],
+  ['datasetStorageTotals', 'read'], ['datasetFence', 'read'], ['datasetPrecheck', 'read'], ['retiredDatasets', 'read'], ['datasetUsage', 'read'], ['datasetLifecycle', 'write'], ['datasetLifecycleReceipt', 'read'], ['reportBindingContext', 'read'], ['reportBindingSnapshot', 'read'], ['reportBindingStop', 'write'], ['reportBindingReceipt', 'read'],
 ]);
 
 /** 卡片的一个常量或变量（和主库 workbench_vars 的一行同形，只是不带 workbench_id） */
@@ -944,6 +944,14 @@ export class BenchStoreCore {
     }
     return ds;
   }
+  /** 位置占满时怎么说：占了多少、怎么腾，点名现在就能删的空表 */
+  private async fullText(slots: { limit: number; used: number; retired: number }): Promise<string> {
+    const by = await this.usedBy();
+    const empty = [...(await this.load()).values()].filter((d) => d.row_count === 0 && !hasProvenance(d) && !Object.hasOwn(by, d.name)).map((d) => d.name);
+    return `数据集个数已到上限 ${slots.limit}${slots.retired ? `（在用 ${slots.used - slots.retired}、已退役 ${slots.retired}，退役的也占位置）` : ''}，建不了新的。`
+      + '先删掉不用的（要有删除权限，数据集管理页上标着哪些没有视图在用），或者把数据并进已有的数据集'
+      + (empty.length ? `。空着、也没有视图和别的数据集在用的：${empty.slice(0, 10).join('、')}${empty.length > 10 ? ` 等 ${empty.length} 个` : ''}` : '');
+  }
   private async rejectRetired(name: string): Promise<void> {
     if ((await this.conn.all("SELECT name FROM bs_dataset_lifecycle WHERE name = ? AND state = 'retired'", [name])).length) {
       throw new BenchError('conflict', '这个数据集已退役');
@@ -958,8 +966,9 @@ export class BenchStoreCore {
   /**
    * 退役预检：和退役时的引用检查是同一套规则，但不抛错、逐条列出。读不出来的现行报告槽也算一条阻断（解析失败继续阻断退役）。
    * 公共区数据集首版不退役，也在这里说明。恢复预检（数据集已退役）references 为空。
+   * pointed_by 是有引用列指着它的别的数据集：不拦退役，只拦删除（#1247），由删除预检列出来。
    */
-  datasetPrecheck(name: string): Promise<{ context: DatasetContext; title: string; rows: number; bytes: number; public_area: boolean; references: { kind: 'view' | 'report'; view?: string; block?: number; dimension?: string; reason?: string }[] }> {
+  datasetPrecheck(name: string): Promise<{ context: DatasetContext; title: string; rows: number; bytes: number; public_area: boolean; references: { kind: 'view' | 'report'; view?: string; block?: number; dimension?: string; reason?: string }[]; pointed_by: string[] }> {
     return this.serial(async () => {
       const stamp = await this.datasetStamp(name);
       const context: DatasetContext = { ...stamp, viewRevision: await this.revisionOf('view_revision'), bindingRevision: await this.revisionOf('binding_revision') };
@@ -968,10 +977,7 @@ export class BenchStoreCore {
       const references: { kind: 'view' | 'report'; view?: string; block?: number; dimension?: string; reason?: string }[] = [];
       if (stamp.state === 'active') {
         const doc = await this.currentViewDoc();
-        for (const v of doc?.views ?? []) v.blocks.forEach((b, i) => {
-          const options = b.type === 'filter-bar' && Array.isArray(b.fields) ? b.fields.map(f => f.options) : [];
-          if ((isObj(b.query) && b.query.dataset === name) || b.dataset === name || options.some(o => isObj(o) && o.dataset === name)) references.push({ kind: 'view', view: v.key, block: i });
-        });
+        for (const v of doc?.views ?? []) v.blocks.forEach((b, i) => { if (blockDatasets(b).includes(name)) references.push({ kind: 'view', view: v.key, block: i }); });
         const rows = await this.conn.all(`SELECT b.dimension_id, b.slots FROM bs_report_bindings b
           WHERE b.version = (SELECT MAX(m.version) FROM bs_report_bindings m WHERE m.dimension_id = b.dimension_id)
           AND NOT EXISTS (SELECT 1 FROM bs_report_binding_stops s WHERE s.dimension_id = b.dimension_id AND s.version = b.version)`);
@@ -982,8 +988,38 @@ export class BenchStoreCore {
           } catch { references.push({ kind: 'report', dimension: String(row.dimension_id), reason: 'unresolvable' }); }
         }
       }
-      return { context, title: String(meta.title), rows: Number(meta.row_count), bytes: Number(meta.data_bytes), public_area: hasProvenance({ columns: JSON.parse(String(meta.columns)) }), references };
+      return { context, title: String(meta.title), rows: Number(meta.row_count), bytes: Number(meta.data_bytes), public_area: hasProvenance({ columns: JSON.parse(String(meta.columns)) }), references, pointed_by: await this.pointedBy(name) };
     });
+  }
+  /** 每个数据集里指向别的数据集的列（#1247 的 ref），退役的也算：恢复后照样要指得到 */
+  private async refColumns(): Promise<{ from: string; col: string; to: string }[]> {
+    return (await this.conn.all('SELECT name, columns FROM bs_dataset_catalog ORDER BY name')).flatMap((r) =>
+      (JSON.parse(String(r.columns)) as ColumnDef[]).flatMap((c) => (c.ref ? [{ from: String(r.name), col: c.name, to: c.ref.dataset }] : [])));
+  }
+  /** 有引用列指着它的别的数据集（指着自己的随表一起删，不算） */
+  private async pointedBy(name: string): Promise<string[]> {
+    return [...new Set((await this.refColumns()).filter((r) => r.to === name && r.from !== name).map((r) => r.from))];
+  }
+  /** 占了几个位置：退役的也占，只有删除才让它变少 */
+  private async slots(): Promise<{ limit: number; used: number; retired: number }> {
+    const count = async (sql: string) => Number((await this.conn.all(sql))[0].n);
+    return { limit: BENCH_LIMITS.datasets, used: await count('SELECT COUNT(*) AS n FROM bs_dataset_catalog'),
+      retired: await count("SELECT COUNT(*) AS n FROM bs_dataset_catalog d JOIN bs_dataset_lifecycle l ON l.name = d.name WHERE l.state = 'retired'") };
+  }
+  /** 谁在用：现行视图（按标题，用着就退役、删除不了）、有引用列指着它的别的数据集（指着就删不了）。不在 by 里的就是都没用到 */
+  private async usedBy(): Promise<Record<string, { views: string[]; datasets: string[] }>> {
+    const by: Record<string, { views: string[]; datasets: string[] }> = {};
+    const add = (name: string, kind: 'views' | 'datasets', who: string) => {
+      const at = Object.hasOwn(by, name) ? by[name] : (by[name] = { views: [], datasets: [] });
+      if (!at[kind].includes(who)) at[kind].push(who);
+    };
+    for (const v of (await this.currentViewDoc())?.views ?? []) for (const b of v.blocks) for (const name of blockDatasets(b)) add(name, 'views', v.title || v.key);
+    for (const r of await this.refColumns()) if (r.from !== r.to) add(r.to, 'datasets', r.from);
+    return by;
+  }
+  /** 数据集管理页：还有几个位置、每张表谁在用 */
+  datasetUsage(): Promise<{ limit: number; used: number; retired: number; by: Record<string, { views: string[]; datasets: string[] }> }> {
+    return this.serial(async () => ({ ...(await this.slots()), by: await this.usedBy() }));
   }
   datasetStorageTotals(): Promise<{ datasets: number; rows: number; bytes: number }> {
     return this.serial(async () => {
@@ -1012,7 +1048,8 @@ export class BenchStoreCore {
       if (old && opts.provenance === false && hasProvenance(old)) throw new BenchError('unsupported', `数据集 ${def.name} 是公共区的，不能去掉来源列`);
       if ((!old && opts.provenance === true) || (old && hasProvenance(old))) def.columns = [...def.columns, ...SYSTEM_COLUMNS];
       if (!old) {
-        if (Number((await this.conn.all('SELECT COUNT(*) AS n FROM bs_dataset_catalog'))[0].n) >= BENCH_LIMITS.datasets) throw new BenchError('limit', `数据集个数已到上限 ${BENCH_LIMITS.datasets}`);
+        const slots = await this.slots();
+        if (slots.used >= slots.limit) throw new BenchError('limit', await this.fullText(slots));
         await this.conn.run(fill(this.kit.createTable, { table: tbl, columns: def.columns.map((x) => `, ${physCol(x.name)} ${this.sqlType(x.type)}`).join('') }));
         if (def.key.length) await this.conn.run(fill(this.kit.keyIndex, { index: idx, table: tbl, cols: def.key.map(physCol).join(', ') }));
         await this.conn.run('INSERT INTO bs_dataset_catalog (name, title, description, version, columns, key_cols, row_count, data_bytes, created_at, updated_at, updated_by) VALUES (?, ?, ?, 1, ?, ?, 0, 0, ?, ?, ?)',
@@ -1190,10 +1227,7 @@ export class BenchStoreCore {
   private async assertNoDatasetReferences(name: string): Promise<void> {
     const doc = await this.currentViewDoc();
     for (const v of doc?.views ?? []) for (const b of v.blocks) {
-      const options = b.type === 'filter-bar' && Array.isArray(b.fields) ? b.fields.map(f => f.options) : [];
-      if ((isObj(b.query) && b.query.dataset === name) || b.dataset === name || options.some(o => isObj(o) && o.dataset === name)) {
-        throw new BenchError('conflict', '现行视图仍引用这个数据集');
-      }
+      if (blockDatasets(b).includes(name)) throw new BenchError('conflict', '现行视图仍引用这个数据集');
     }
     for (const slots of (await this.bindingReferences(doc)).values()) if (Object.values(slots).some(source => source.dataset === name)) {
       throw new BenchError('conflict', '现行报告绑定仍引用这个数据集');
@@ -1780,10 +1814,7 @@ export class BenchStoreCore {
       await this.assertNoDatasetReferences(ds.name);
       // #1247 的写前引用守卫：别的数据集（含退役中的，恢复后照样要指得到）有列 ref 指向它时拒，否则那些列从此写不进去。
       // 只查别的数据集（name <> ?）：本数据集自己的列指向自己，随表一起删，不留悬空
-      const referrers: string[] = [];
-      for (const r of await this.conn.all('SELECT name, columns FROM bs_dataset_catalog WHERE name <> ?', [ds.name])) {
-        for (const col of JSON.parse(String(r.columns)) as ColumnDef[]) if (col.ref?.dataset === ds.name) referrers.push(`${String(r.name)}.${col.name}`);
-      }
+      const referrers = (await this.refColumns()).filter((r) => r.to === ds.name && r.from !== ds.name).map((r) => `${r.from}.${r.col}`);
       if (referrers.length) throw new BenchError('conflict', `别的数据集的列还引用它（${referrers.slice(0, 20).join('、')}），先改掉这些引用再删`);
       // #1439 安全边界：默认只删 0 行的空集。有数据的集要在市场页由属主确认——页面把带行数的一次性票发给确认人，
       // 调用方拿票来删，票绑了签发那一刻的行数与上下文摘要（见 dataset-drop-tickets.ts）。
@@ -1844,10 +1875,7 @@ export class BenchStoreCore {
       const ds = { name, title: String(row.title), description: String(row.description ?? ''), version: Number(row.version), columns: JSON.parse(String(row.columns)) as ColumnDef[], key: JSON.parse(String(row.key_cols ?? '[]')) as string[], row_count: Number(row.row_count), data_bytes: Number(row.data_bytes), created_at: Number(row.created_at), updated_at: Number(row.updated_at), updated_by: String(row.updated_by) } as unknown as DatasetDef;
       if (hasProvenance(ds)) throw new BenchError('unsupported', '公共区（带来源列）的数据集不在这里清理');
       await this.assertNoDatasetReferences(ds.name);
-      const referrers: string[] = [];
-      for (const r of await this.conn.all('SELECT name, columns FROM bs_dataset_catalog WHERE name <> ?', [ds.name])) {
-        for (const col of JSON.parse(String(r.columns)) as ColumnDef[]) if (col.ref?.dataset === ds.name) referrers.push(`${String(r.name)}.${col.name}`);
-      }
+      const referrers = (await this.refColumns()).filter((r) => r.to === ds.name && r.from !== ds.name).map((r) => `${r.from}.${r.col}`);
       if (referrers.length) throw new BenchError('conflict', `别的数据集的列还引用它（${referrers.slice(0, 20).join('、')}），先改掉这些引用再清理`);
       // 保留期检查放在引用检查之后：先解引用、再看时间，报给调用方的总是「先能解决的那个原因」
       if (notYet) throw new BenchError('conflict', `退役未满保留期（${Math.ceil((afterMs - since) / 60000)} 分钟后才可清理）；保留期口径待属主定`);
