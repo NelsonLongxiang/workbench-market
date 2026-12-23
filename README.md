@@ -454,7 +454,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   db-schema-injected.ts（只为调用方传入的 SQLite 连接建表，不导入或打开主库）
   design-standard.ts（MCP design_standard 工具的 design token 标准只读读取）
   design-tokens-css.ts（DESIGN.md 生成的 tokens.css 服务端出口）
-  endpoint-stats.ts（端点数）
+  endpoint-stats.ts（端点数，和其中回了 5xx 的次数；按天，只有次数）
   endpoint-key.ts（端点计数的键：按路由模板记，路径参数写成占位，票、一次性编号、用户名都不进统计；只有 slug 和工具名在请求成功时保留原值；门户一律记成 /go/:id；旧行读的时候按同一条规则合并）
   errors.ts（错误类型）
   eval.ts（#178 jev 评估客户端）
@@ -589,7 +589,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   app-file-stale.ts（台文件久未使用的标记：Cordis 服务 `appFileStale`·起来 1 分钟后一次、之后每天一次、随根上下文停·只写 `stale_since` 一列元数据，不挪不删文件·没被台数据行 `file_ids` 引用的才标，查引用出错整轮不标）
   attention.ts（「关注」：Cordis 服务 `attention`·各来源注册提供方、可撤销·汇总当前这个人的条目和各类条数）
   binding.ts（A2A 人工绑定）
-  endpoint-stats-store.ts（端点命中计数的存取；表在 db.ts，计数口径在 endpoint-stats.ts）
+  endpoint-stats-store.ts（端点命中、出错计数的存取；表在 db.ts，计数口径在 endpoint-stats.ts）
   layerfs-shadow.ts（LayerFS 影子发布结果持久化：只回写 commit_id 为空的版本行，失败标记后可重试）
   read-grants.ts（待办读授权的存取：ygl-trees 项目授权与 SOP 运行读授权的运行号）
   change-request.ts（人审变更请求；detailOf 给审核卡片看内容所需的最少字段：版本从几到几、目标版本说明、删除连带几个版本几个文件、不可恢复）
