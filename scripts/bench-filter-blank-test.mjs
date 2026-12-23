@@ -2,7 +2,7 @@
 /**
  * #1401：台库查询的比较符 is_blank（没填）——NULL，或文本列里去掉空白后是空串。
  * 文本列四种取值（NULL、空串、空白串、有值）、别的列型、度量的 where（参数顺序）、记录卡视图各核一遍；
- * is_null / not_null 的结果和存进去的值都不因此改变。
+ * is_null / not_null 的结果和存进去的值都不因此改变。写错时的报错直接说该怎么写，也在这里核。
  * 用法：node scripts/bench-filter-blank-test.mjs
  */
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -79,7 +79,7 @@ try {
   const began = performance.now(), long = await said([{ col: 'price', op: '=', value: ' '.repeat(400_000) + 'x' }]);
   ok('很长的一串空白：照样马上答（不在这上面反复试）', long.includes('须为数字') && performance.now() - began < 500, { ms: Math.round(performance.now() - began), long: long.slice(0, 80) });
   let t = await said([{ col: 'moq', op: '=', value: '12' }]);
-  ok('写的不是空串（数字写成了文本）：只说类型不对，不往查缺上引', t.includes('须为整数') && !t.includes('is_blank'), t);
+  ok('写的不是空串（数字写成了文本）：说不加引号，不往查缺上引', t === 'filter 第 1 条（列 moq）：须为整数，不加引号', t);
   t = await said([{ col: 'day', op: '=', value: '-5' }]);
   ok('带数字的横线不当成没填', t.includes('日期须为') && !t.includes('is_blank'), t);
   t = await said([{ col: 'moq', op: '=', value: null }]);
@@ -88,6 +88,22 @@ try {
   ok('文本列照旧能和空串比（空串是一个值）', got === 'empty', got);
   t = await (async () => { try { await s.query({ dataset: 'replies', measures: [{ as: 'n', fn: 'count', where: [{ col: 'id', op: '!=', value: '' }, { col: 'moq', op: '!=', value: '' }] }] }); return '没报错'; } catch (e) { return String(e.message); } })();
   ok('度量的 where 里一样，还指明是第几项第几条', t.includes('measures 第 1 项 的 where 第 2 条（列 moq）') && t.endsWith(HINT), t);
+
+  console.log('二之三、别的几种写错：直接说该怎么写');
+  const each = [];
+  for (const [col, value, want] of [['price', ' 12.5 ', '须为数字，不加引号'], ['sample', 'true', '须为 true 或 false，不加引号'], ['moq', '12.5', '须为整数'], ['price', '12a', '须为数字'], ['day', '2026-02-30', '日期须为 YYYY-MM-DD，且是日历上存在的一天']]) {
+    const x = await said([{ col, op: '=', value }]); if (x !== `filter 第 1 条（列 ${col}）：${want}`) each.push(x);
+  }
+  ok('数字、true / false 加了引号的说不加引号；本来就不是这一种的不这么说；报错里不带值', each.length === 0, each);
+  const only = [];
+  for (const [col, op, want] of [['price', 'contains', 'contains 只用于文本列，price 是 decimal。换成 =、>、< 或 in'], ['moq', 'prefix', 'prefix 只用于文本列、日期列和时间列，moq 是 integer。换成 =、>、< 或 in'], ['day', 'contains', 'contains 只用于文本列，day 是 date。按年月取用 prefix（如 2026-12），按范围取用 >=、<']]) {
+    const x = await said([{ col, op, value: '2026-01' }]); if (x !== `filter 第 1 条：${want}`) only.push(x);
+  }
+  ok('contains、prefix 用在别的列型上：说这一列是什么、换成哪几个', only.length === 0, only);
+  got = await ids([{ col: 'day', op: 'prefix', value: '2026-01' }]) + '|' + await ids([{ col: 'price', op: 'in', values: [0] }]) + '|' + await ids([{ col: 'moq', op: '>', value: -1 }]);
+  ok('照报错里说的写，真的查得出来', got === 'z-filled|z-filled|z-filled', got);
+  t = await (async () => { const out = []; for (const q of [{}, { dataset: 7 }]) try { await s.query(q); out.push('没报错'); } catch (e) { out.push(String(e.message)); } return out.join('|'); })();
+  ok('没写 dataset：说缺了什么；写了但不是名字：照旧', t === '查询描述里缺 dataset：写要查的数据集名|dataset 须为数据集名', t);
 
   console.log('三、和别的条件、度量一起用（参数对得上位）');
   got = await ids([{ col: 'line', op: '=', value: 'L2' }, { col: 'lead_time', op: 'is_blank' }, { col: 'id', op: 'prefix', value: 's' }]);
