@@ -144,6 +144,9 @@ def on_bv(route):
         if mode['render'] == 'hold': held.append((route, q.get('view') or 'vk-board', params)); return None
         if mode['render'] == '403': return fake(route, {'error': 'bench_views_forbidden'}, 403)
         if mode['render'] == 'off': return fake(route, {'error': 'bench_views_off'}, 404)
+        if mode['render'] in ('slow', 'slow-once'):
+            if mode['render'] == 'slow-once': mode['render'] = 'ok'
+            return fake(route, {'error': 'timeout', 'message': '台库操作超过时限'}, 504)
         return fake(route, view_result(q.get('view') or 'vk-board', params))
     if rest == 'changes' and mode.get('big'): return fake(route, {'cursor': 'cursor-' + big['rev']})
     if rest == 'table/row' and mode.get('big'):
@@ -302,10 +305,16 @@ with sync_playwright() as p:
     mode['form'] = 'ok'
 
     print('四、取数没成')
-    mode['render'] = '403'; pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=bench-page-error]')
+    mode['render'] = '403'; n = len(log['render']); pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=bench-page-error]')
     check('看不到：说「你看不到这个台的数据」，带「再试一次」', '你看不到这个台的数据' in pg.locator('[data-testid=bench-page-error]').inner_text() and pg.get_by_role('button', name='再试一次').count() == 1)
+    check('……没权限只问一次，不多取', len(log['render']) == n + 1, log['render'][n:])
     mode['render'] = 'ok'; pg.get_by_role('button', name='再试一次').click(); pg.wait_for_selector('[data-bb=stat][data-bb-state=ready]')
     check('「再试一次」之后画出来了', pg.locator('[data-testid=bench-page-error]').count() == 0)
+    mode['render'] = 'slow-once'; n = len(log['render']); pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-bb=stat][data-bb-state=ready]')
+    check('头一次算超时：自己再取一次就画出来，人看不到报错', len(log['render']) == n + 2 and pg.locator('[data-testid=bench-page-error]').count() == 0, log['render'][n:])
+    mode['render'] = 'slow'; n = len(log['render']); pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=bench-page-error]'); pg.wait_for_timeout(300)
+    check('一直超时：只多取一次，照实说取数太慢', len(log['render']) == n + 2 and '取数太慢，这次没取到' in pg.locator('[data-testid=bench-page-error]').inner_text(), log['render'][n:])
+    mode['render'] = 'ok'
     mode['render'] = 'off'; pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=bench-page-off]')
     check('数据视图没开：中性的一句「数据视图未开启」，不用警示色', '数据视图未开启' in pg.locator('[data-testid=bench-page-off]').inner_text() and pg.locator('.ant-result-warning').count() == 0)
     mode['render'] = 'ok'; mode['entry'] = 'one'; pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-bb=stat][data-bb-state=ready]')
