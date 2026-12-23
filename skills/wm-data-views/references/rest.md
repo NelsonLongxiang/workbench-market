@@ -28,7 +28,7 @@
 
 | 做什么 | 方法和地址 | 对应的工具 |
 |---|---|---|
-| 列出台 | `GET /api/bench-views` | — |
+| 列出台 | `GET /api/bench-views`；加 `?include=views` 时每个台多带 `views:[{key, title}]`（打不开的台、还没有视图的是空的，库读不到的是 `null`） | — |
 | 登记一个台 | `POST /api/bench-views`，`{ slug, title, department?, team_host?, team? }`（字段名沿用 `department`，填领域标识；管理层可以不绑；别的人只能登记到自己有拍板授予的领域） | — |
 | 改绑、解绑 | `PUT /api/bench-views/<台>/binding`，`{ department, team_host?, team?, note? }`（`department` 填领域标识，给空串是解绑；只有管理层。领域变了，这个台上批给 MCP 会话的授予会全部收回、没定的申请驳回，应答里给出各有几条） | — |
 | 对应市场登记的台 | `PUT /api/bench-views/<台>/workbench`，`{ workbench_id, note? }`（`workbench_id` 是登记的台号，给 `null` 是去掉对应；只有管理层。一个登记的台最多对应一个视图台，已被占的回 409。登记新台时 `POST /api/bench-views` 也可以带 `workbench_id`）。清单里每个台带 `workbench_id`，没对应的是 `null` | — |
