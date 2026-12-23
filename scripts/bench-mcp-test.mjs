@@ -403,6 +403,29 @@ try {
     check(!after.isError && !JSON.stringify(after.json ?? {}).includes('not-a-date'), '#1444 被拒的写没有落库', after.text.slice(0, 160));
   }
   {
+    // 数据集清单只要其中一个：大的台整份一百多 KB，只能给引用再分段读，会话多半只要一个数据集的列定义
+    const list = (args = {}, who = A) => tool(srv, who.token, 'dataset_list', { bench: 'demo', ...args });
+    const whole = await list(), names = whole.json?.datasets?.map((d) => d.name) ?? [], one = await list({ dataset: 'seed' });
+    check(names.length > 1 && one.json?.datasets?.length === 1 && JSON.stringify(one.json.datasets[0]) === JSON.stringify(whole.json.datasets.find((d) => d.name === 'seed')), '写 dataset 只回那一个，内容和整份清单里的一样', one.text.slice(0, 200));
+    const rest = await srv.call('POST', '/api/mcp-rest/tools/dataset_list', { headers: { authorization: `Bearer ${A.token}` }, body: { bench: 'demo', dataset: 'seed' } });
+    check(rest.status === 200 && rest.text === one.text, 'REST 渠道一样', rest.text.slice(0, 160));
+    const none = await list({ dataset: 'nope' }), near = await list({ dataset: 'see' });
+    check([none, near].every((r) => r.isError && r.detail?.error === 'not_found' && r.detail.details?.[0] === `这个台有：${names.join('、')}`), '名字不对（完全没有的、只差一个字母的）：说没有这个数据集，并列出这个台有哪些', none.text.slice(0, 240) + near.text.slice(0, 80));
+    const odd = []; for (const v of ['', 7, ['seed'], { name: 'seed' }, true]) { const r = await list({ dataset: v }); if (!(r.isError && /dataset 须为数据集名/.test(r.text))) odd.push([v, r.text.slice(0, 80)]); }
+    const nul = await list({ dataset: null });
+    check(odd.length === 0 && nul.text === whole.text, 'dataset 写得不是名字：拒，不当成要整份；写成 null 当没写', JSON.stringify(odd));
+    const stranger = await list({ dataset: 'seed' }, B), strangerNone = await list({ dataset: 'nope' }, B);
+    check(stranger.detail?.code === 'forbidden' && stranger.text === strangerNone.text && !names.some((n) => stranger.text.includes(n)), '没有这个台授权的会话：写不写对名字都是同一句拒绝，一个名字都看不到', stranger.text.slice(0, 160));
+    const made = await tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { name: 'wide', key: ['k'], columns: [{ name: 'k', type: 'integer' }, ...Array.from({ length: 11 }, (_, i) => ({ name: `c${i}`, type: 'text', values: Object.fromEntries(Array.from({ length: 100 }, (__, j) => [`v${j}`, '说明'.repeat(30)])) }))] } });
+    const big = await list(), short = await list({ dataset: 'seed' }), wide = await list({ dataset: 'wide' });
+    check(!made.isError && big.json?.result_ref?.bytes > 65536 && JSON.stringify(big.json.summary?.datasets) === JSON.stringify([...names, 'wide'].sort()) && big.json.how_to_fetch.startsWith('只要其中一个数据集：') && big.text.length < 3000,
+      '清单大到只给引用：摘要里有全部数据集的名字，并告诉怎么只要一个', big.text.slice(0, 400));
+    check(short.json?.datasets?.[0]?.name === 'seed' && !short.json.result_ref, '照名字再要一个：定义直接在应答里', short.text.slice(0, 160));
+    check(wide.json?.result_ref?.bytes > 65536 && !('datasets' in (wide.json.summary ?? {})) && !/只要其中一个/.test(wide.json.how_to_fetch), '只要一个、它自己就很大：照旧给引用，不再叫人缩小范围', wide.text.slice(0, 300));
+    const gone = await srv.call('DELETE', '/api/bench-views/demo/datasets/wide?note=' + encodeURIComponent('测试收尾'), mgr);
+    check(gone.status === 200, '收尾：删掉那个很宽的数据集', gone.text.slice(0, 160));
+  }
+  {
     // #1358 删除数据集：REST 只有台管理员（拍板）能删；MCP 的 dataset_drop 是写类工具，没批不能用
     const mk = (name) => tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { name, key: ['k'], columns: [{ name: 'k', type: 'integer' }] } });
     await mk('droprest'); await mk('dropmcp');

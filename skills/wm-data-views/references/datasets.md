@@ -337,5 +337,5 @@
 
 ## 读
 
-- `dataset_list`：这个台有哪些数据集、列定义、行数、占多少字节、上次谁在什么时候改的。不含快照，快照用 `dataset_snapshots` 看。
+- `dataset_list`：这个台有哪些数据集、列定义、行数、占多少字节、上次谁在什么时候改的。只看一个：`{ "bench": "12", "dataset": "orders" }`。不含快照，快照用 `dataset_snapshots` 看。
 - `dataset_query`：按查询描述读，见 `query.md`。

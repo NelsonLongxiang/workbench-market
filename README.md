@@ -892,7 +892,7 @@ curl -s -X POST "$REST_BASE/tools/workbench_summary" \
 | 502 | 上游工具失败或不可达 |
 
 - **审计**：每次调用都记进 `mcp_calls`，`channel` 列区分 `rest` 和 `mcp`（「MCP 网关」页审计表的「渠道」列）。只有一处合并着记：同一个来源（会话、渠道、席位、令牌、地址、客户端、连接都一样）用 `result_read` 分许多段读同一份结果，只记第一次；没读成的每次都记。文件接口的 method 记为 `rest/file_upload`、`rest/file_download` 等。
-- **大结果给引用**（渐进开放第 5 步）：工具结果（紧凑 JSON）超过 64 KB 时，`/mcp` 的 `tools/call` 和 `POST /api/mcp-rest/tools/<name>` 都只回 `{result_ref: {id, url, sha256, bytes, expires_at}, summary, how_to_fetch}`，原结果存进 `mcp_result_refs` 15 分钟（每个会话最多留 20 份）。
+- **大结果给引用**（渐进开放第 5 步）：工具结果（紧凑 JSON）超过 64 KB 时，`/mcp` 的 `tools/call` 和 `POST /api/mcp-rest/tools/<name>` 都只回 `{result_ref: {id, url, sha256, bytes, expires_at}, summary, how_to_fetch}`，原结果存进 `mcp_result_refs` 15 分钟（每个会话最多留 20 份）。`dataset_list` 的摘要里带上全部数据集的名字，照名字再要一个（写 `dataset`），定义直接在应答里，不用取整份。
   - 手上有会话令牌、能发 HTTP 的：`GET /api/mcp-rest/results/<id>`，原样拿到那份 JSON，`X-Content-Sha256` 对得上；
   - 别的：免授权工具 `result_read {id, offset, length}` 分段读，一段缺省 32768 字符；在代码里读的把 `length` 写大，最多 1048576；
   - 两条路都只认建它的会话（别的会话的和不存在的同一句），都按原工具再判一次授权（授权收回了就取不到），都记进 `mcp_calls`（取引用 method 记 `results/get`、tool 记原工具名）；

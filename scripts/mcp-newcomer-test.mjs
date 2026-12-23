@@ -156,6 +156,14 @@ try {
       app_files_upload: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
       workbench_update: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
       workbench_unregister: (t) => { const c = JSON.parse(J(t)); delete c.scopable; return c; },
+      // dataset_list：加了可选的 dataset（只回一个数据集的定义），说明多一句
+      dataset_list: (t) => {
+        const c = JSON.parse(J(t));
+        if (c.input_schema.properties.dataset?.type !== 'string' || c.input_schema.required.includes('dataset')) return null;
+        delete c.input_schema.properties.dataset;
+        c.description = c.description.replace('。只要其中一个就写 dataset：大的台整份清单有一百多 KB', '');
+        return c;
+      },
       // dataset_query：查询描述加了 current_only、分段对象、条件 where 和度量 format
       dataset_query: (t) => {
         const c = JSON.parse(J(t)), q = c.input_schema.properties.query.properties;

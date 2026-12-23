@@ -3904,10 +3904,12 @@ function mcpByRef(sess: McpSess | null, toolName: string, args: any, out: unknow
   const target = scope !== null && scope !== 'all' ? mcpScopeTarget(toolName, args) : null;
   svc<McpService>('mcp').resultPut({ id, sessionId: sess.id, tool: capabilityScope ? 'capability:' + toolName : toolName, bench, target, sha256, bytes, body, createdAt: now, expiresAt: now + MCP_RESULT_LIMITS.ttl }, MCP_RESULT_KEEP);
   const url = `${origin}${MCP_REST_BASE}/results/${id}`;
+  // 数据集清单大的台有一百多 KB，会话多半只要其中一个的列定义：先给名字，照名字再要那一个
+  const names = toolName === 'dataset_list' && Array.isArray((out as any)?.datasets) && (out as any).datasets.length > 1 ? (out as any).datasets.map((d: any) => String(d.name)) as string[] : null;
   return {
     result_ref: { id, url, sha256, bytes, expires_at: new Date(now + MCP_RESULT_LIMITS.ttl).toISOString() },
-    summary: mcpResultSummary(out),
-    how_to_fetch: `结果有 ${bytes} 字节，没有放进应答。手上有会话令牌、能发 HTTP 的：curl -H "Authorization: Bearer <会话令牌>" ${url}（取到的字节算 sha256 对一下）；别的：result_read {id: "${id}"} 分段读，一段缺省 ${MCP_RESULT_READ_DEFAULT} 个字符，在代码里读就把 length 写大，最多 ${MCP_RESULT_READ_MAX}。引用只给本会话、${Math.round(MCP_RESULT_LIMITS.ttl / 60000) || 1} 分钟内有效，过期就重新调 ${toolName}`,
+    summary: names ? { ...mcpResultSummary(out), datasets: names } : mcpResultSummary(out),
+    how_to_fetch: `${names ? '只要其中一个数据集：再调 dataset_list，加上 dataset（summary.datasets 里的名字），不用取整份。' : ''}结果有 ${bytes} 字节，没有放进应答。手上有会话令牌、能发 HTTP 的：curl -H "Authorization: Bearer <会话令牌>" ${url}（取到的字节算 sha256 对一下）；别的：result_read {id: "${id}"} 分段读，一段缺省 ${MCP_RESULT_READ_DEFAULT} 个字符，在代码里读就把 length 写大，最多 ${MCP_RESULT_READ_MAX}。引用只给本会话、${Math.round(MCP_RESULT_LIMITS.ttl / 60000) || 1} 分钟内有效，过期就重新调 ${toolName}`,
   };
 }
 /** #452 可按台授权（工具@台）的工具清单与严格目标解析抽至 server/src/mcp-scope.ts（N2 共用解析）：
