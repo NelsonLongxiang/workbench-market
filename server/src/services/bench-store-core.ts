@@ -1939,14 +1939,14 @@ export class BenchStoreCore {
   /** 按查询描述读；params 是筛选栏当前的值 */
   query(spec: unknown, params: Record<string, unknown> = {}) {
     return this.serial(async () => {
-      const { chars: _chars, ...out } = await this.runQuery(await this.load(), spec, params, BENCH_LIMITS.resultChars);
+      const { chars: _chars, ...out } = await this.runQuery(await this.load(), spec, params, BENCH_LIMITS.resultChars, true);
       return { ...out, columns: out.columns.map(publicColumn) };
     });
   }
   /** 查询的本体；要在排着队的那一格里调。room 是还能取回多少个字符，chars 是这次取了多少 */
-  private async runQuery(defs: Map<string, DatasetDef>, spec: unknown, params: Record<string, unknown>, room: number) {
+  private async runQuery(defs: Map<string, DatasetDef>, spec: unknown, params: Record<string, unknown>, room: number, tellColumns = false) {
     if (isObj(spec) && typeof spec.dataset === 'string' && !defs.has(spec.dataset)) await this.rejectRetired(spec.dataset);
-    const plan = planQuery(spec, defs, { params, contains: (col) => fill(this.kit.contains, { col }), guard: this.guard });
+    const plan = planQuery(spec, defs, { params, contains: (col) => fill(this.kit.contains, { col }), guard: this.guard, tellColumns });
     const rows: Record<string, unknown>[] = [];
     let truncated = false, chars = 0;
     // 边取边数：取回的内容太大就停，不先整个装进内存再说

@@ -360,6 +360,24 @@ try {
       '#1444 dataset_query 的 filter、measures 写错要报错，不能当成空结果', JSON.stringify({ filter: badFilter.text.slice(0, 120), measures: badMeasures.text.slice(0, 120) }));
   }
   {
+    // 名字写错时说出能用的有哪些，照着改一次就对。只说「没有」的话，会话要把整台的数据集清单读回来才知道（大的台一百多 KB）
+    const ask = (query, more = {}) => tool(srv, A.token, 'dataset_query', { bench: 'demo', query: { dataset: 'seed', ...query }, ...more });
+    const has = 'seed 的列（列名:类型）：id:integer、secret:text', wrong = {};
+    for (const [where, q] of Object.entries({ select: { select: ['nope'] }, filter: { filter: [{ col: 'nope', op: '=', value: 1 }] }, group: { group: ['nope'] }, measures: { measures: [{ as: 'n', fn: 'sum', col: 'nope' }] }, sort: { sort: [{ col: 'nope' }] } })) {
+      const r = await ask(q); if (!(r.isError && r.text.includes('没有列 nope') && r.text.includes(has))) wrong[where] = r.text.slice(0, 160);
+    }
+    check(Object.keys(wrong).length === 0, '列名写错（选、筛、分组、度量、排序五处）：说没有这一列，并列出这个数据集有哪些列、什么类型', JSON.stringify(wrong));
+    const rest = await srv.call('POST', '/api/mcp-rest/tools/dataset_query', { headers: { authorization: `Bearer ${A.token}` }, body: { bench: 'demo', query: { dataset: 'seed', select: ['nope'] } } });
+    check(rest.status === 400 && rest.json?.message === 'select：数据集 seed 没有列 nope' && JSON.stringify(rest.json?.details) === JSON.stringify([has]), 'REST 渠道：原因那一句不变，有哪些列放在 details', rest.text.slice(0, 200));
+    const named = String(rest.json?.details?.[0] ?? '').split('：')[1]?.split('、').map((x) => x.split(':')[0]) ?? [], again = await ask({ select: named });
+    check(named.length === 2 && !again.isError && again.json?.columns?.length === 2, '照细目里的列名再查一次就成', again.text.slice(0, 160));
+    const badOp = await ask({ filter: [{ col: 'secret', op: 'is_not_null' }] }), ops = /能用的：([^\n]+)/.exec(badOp.text)?.[1].split('、') ?? [], refusedOps = [];
+    for (const op of ops) { const r = await ask({ filter: [{ col: 'secret', op, ...(/null|blank/.test(op) ? {} : op === 'in' ? { values: ['x'] } : { value: 'x' }) }] }); if (r.isError) refusedOps.push(op); }
+    check(badOp.isError && badOp.text.includes('不认识的比较符 is_not_null') && ops.length === 12 && refusedOps.length === 0, '比较符写错：列出能用的，列出来的每一个都真能用', JSON.stringify({ said: badOp.text.slice(0, 160), refusedOps }));
+    const badKey = await tool(srv, A.token, 'dataset_query', { bench: 'demo', dataset: 'seed', query: { dataset: 'seed' } });
+    check(badKey.isError && badKey.text.includes('dataset_query 不认识这些参数：dataset。能用的参数：bench、query、params'), '参数写错：列出这个工具收哪些参数', badKey.text.slice(0, 160));
+  }
+  {
     // #1444: the other write tools, and the REST channel for each of them. A rejected write must reach the caller as an error
     // that carries the reason (MCP: isError + the sentence; REST: a 4xx with error=code and message), never as a quiet 200.
     // The session holds dataset_define / dataset_replace / dataset_query here (dataset_append is granted further down); daily is (day date, n integer).

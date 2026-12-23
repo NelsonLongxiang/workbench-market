@@ -402,8 +402,8 @@ async function dropWithToken(s: BenchStore, name: string, ctx: { actor: string; 
 
 export async function runBenchTool(s: BenchStore, toolName: string, input: unknown, actor: string, at: number, fence?: import('./bench-store-core.ts').MainStoreFence, images: ReportImageConfig = { galleryBase: null }): Promise<unknown> {
   const a = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Row;
-  const extra = Object.keys(a).filter((k) => !(KEYS.get(toolName) ?? []).includes(k));
-  if (extra.length) throw new BenchError('invalid', `${toolName} 不认识这些参数：${extra.map((k) => k.slice(0, 40)).join('、')}`);
+  const keys = KEYS.get(toolName) ?? [], extra = Object.keys(a).filter((k) => !keys.includes(k));
+  if (extra.length) throw new BenchError('invalid', `${toolName} 不认识这些参数：${extra.map((k) => k.slice(0, 40)).join('、')}。能用的参数：${keys.join('、')}`);
   if (REPORT_PREFLIGHT_TOOLS.has(toolName)) return readReportPreflight(s, toolName, a);
   if (a.rollback !== undefined && typeof a.rollback !== 'boolean') throw new BenchError('invalid', 'rollback 须为布尔值');
   const ctx = { actor, at, idemKey: text(a.idempotency_key), note: text(a.note), rollback: a.rollback === true };
