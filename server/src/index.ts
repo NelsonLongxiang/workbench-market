@@ -3238,7 +3238,7 @@ const wbById = (id: number): ReturnType<typeof rowToWorkbench> | null => {
   return row ? rowToWorkbench(row) : null;
 };
 
-import { MCP_RESULT_LIMITS } from './mcp-result-limits.ts';
+import { MCP_RESULT_LIMITS, MCP_RESULT_READ_DEFAULT, MCP_RESULT_READ_MAX, auditReadOnce } from './mcp-result-limits.ts';
 import { MCP_SCOPED_TOOLS, YGL_UPSTREAM_TOOLS, isYglReadTool, isYglTreesTool, yglTreesReadRoutes, yglTreesCallAllowed, parseGrant, parseScopedGrantSlug, resolveScopedGrantSlug, resolveScopedTarget, type YglUpstreamTool } from './mcp-scope.ts';
 import { MCP_TOOLS, catalogSummary, type McpToolDef, type McpToolCategory } from './mcp-tools.ts';
 import { evalCandidates, evalConfigured } from './eval.ts'; // #178 评估模型客户端
@@ -3843,9 +3843,8 @@ const MCP_ACCESS_TOOLS: ReadonlySet<string> = new Set(['access_info', 'access_re
 // 工具结果（紧凑 JSON）超过阈值时，存进 mcp_result_refs，tools/call 和 REST 的工具调用都只回引用（地址、sha256、字节数、期限）和摘要。
 // 能执行代码的拿地址、用同一个会话令牌 GET；不能执行代码的用免授权的 result_read 分段读。两条路都只认建它的会话，都按原工具再判一次授权。
 // 阈值和期限的配置在 mcp-result-limits.ts（WM_MCP_RESULT_LIMITS 只给测试调小，别的环境设了就拒绝启动）
-/** 每个会话最多留几份；result_read 一段最多多少字符 */
+/** 每个会话最多留几份 */
 const MCP_RESULT_KEEP = 20;
-const MCP_RESULT_READ_MAX = 32768;
 const MCP_RESULT_ID_RE = /^[A-Za-z0-9_-]{22}$/;
 /** 摘要：让 agent 不取全文也知道大概是什么——对象列键和每个键的类型（数组给长度、短字符串给原文），数组给长度和第一项的键 */
 function mcpResultSummary(out: unknown): Record<string, unknown> {
@@ -3900,7 +3899,7 @@ function mcpByRef(sess: McpSess | null, toolName: string, args: any, out: unknow
   return {
     result_ref: { id, url, sha256, bytes, expires_at: new Date(now + MCP_RESULT_LIMITS.ttl).toISOString() },
     summary: mcpResultSummary(out),
-    how_to_fetch: `结果有 ${bytes} 字节，没有放进应答。能执行代码的：curl -H "Authorization: Bearer <会话令牌>" ${url}（取到的字节算 sha256 对一下）；不能执行代码的：result_read {id: "${id}"} 分段读。引用只给本会话、${Math.round(MCP_RESULT_LIMITS.ttl / 60000) || 1} 分钟内有效，过期就重新调 ${toolName}`,
+    how_to_fetch: `结果有 ${bytes} 字节，没有放进应答。手上有会话令牌、能发 HTTP 的：curl -H "Authorization: Bearer <会话令牌>" ${url}（取到的字节算 sha256 对一下）；别的：result_read {id: "${id}"} 分段读，一段缺省 ${MCP_RESULT_READ_DEFAULT} 个字符，在代码里读就把 length 写大，最多 ${MCP_RESULT_READ_MAX}。引用只给本会话、${Math.round(MCP_RESULT_LIMITS.ttl / 60000) || 1} 分钟内有效，过期就重新调 ${toolName}`,
   };
 }
 /** #452 可按台授权（工具@台）的工具清单与严格目标解析抽至 server/src/mcp-scope.ts（N2 共用解析）：
@@ -3989,7 +3988,7 @@ async function mcpAccessTool(name: string, args: any, sess: McpSess | null, orig
     if (acc.kind === 'denied') throw new HttpError(403, `本会话已经没有 ${acc.tool} 的授权，读不了它的结果`);
     const { row } = acc as { kind: 'ok'; row: NonNullable<ReturnType<McpService['resultGet']>> };
     const offset = args?.offset === undefined ? 0 : Number(args.offset);
-    const length = args?.length === undefined ? MCP_RESULT_READ_MAX : Number(args.length);
+    const length = args?.length === undefined ? MCP_RESULT_READ_DEFAULT : Number(args.length);
     if (!Number.isInteger(offset) || offset < 0) bad('offset 要是不小于 0 的整数');
     if (!Number.isInteger(length) || length < 1) bad('length 要是正整数');
     const n = Math.min(length, MCP_RESULT_READ_MAX);
@@ -4161,7 +4160,8 @@ function mcpGatewaySession(req: express.Request, res: express.Response): McpSess
   const claimed = req.headers['x-team-seat'];
   return typeof claimed === 'string' && claimed !== '' ? { ...sess, claimed: claimed.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 128) } : sess;
 }
-function mcpAudit(sess: McpSess | null, channel: McpChannel, method: string, tool: string, ok: boolean, error: string, durationMs: number, args: unknown, req?: express.Request): void {
+/** resultId 只在分段读读成时给：同一份结果、要写的这一行（除了时刻、耗时、参数摘要）和已经记下的一模一样，就不再写。没读成的不给，每次都写。 */
+function mcpAudit(sess: McpSess | null, channel: McpChannel, method: string, tool: string, ok: boolean, error: string, durationMs: number, args: unknown, req?: express.Request, resultId = ''): void {
   if (!MCP_GATEWAY_ON || !sess) return;
   // #1462：连同「谁发起的」一起记——来源地址、这条连接的 clientInfo、连接 id。
   // 调用点很深（工具执行、能力调用里各有几处），所以按请求作用域取，不逐个改签名；不在请求里（自检、定时）就留空。
@@ -4169,8 +4169,10 @@ function mcpAudit(sess: McpSess | null, channel: McpChannel, method: string, too
   const addr = src === undefined ? '' : clientIp(src);
   const info = src === undefined ? '' : clientInfoOf(src);
   const transport = src === undefined ? '' : transportIdOf(src);
-  svc<McpService>('mcp').callInsertStmt()
-    .run(sess.name, method, tool, ok ? 1 : 0, error, durationMs, sha256Hex(JSON.stringify(args ?? {})), channel, sess.seat ?? '', sess.claimed ?? '', sess.tokenRef ?? '', addr, info, transport); // 不存参数原文
+  const what = [sess.name, method, tool, ok ? 1 : 0, error] as const, who = [channel, sess.seat ?? '', sess.claimed ?? '', sess.tokenRef ?? '', addr, info, transport] as const;
+  const write = () => { svc<McpService>('mcp').callInsertStmt().run(...what, durationMs, sha256Hex(JSON.stringify(args ?? {})), ...who); }; // 不存参数原文
+  if (resultId) auditReadOnce(JSON.stringify([resultId, ...what, ...who]), Date.now(), write);
+  else write();
 }
 /** 会话对某工具的授权范围（#452）：'all'＝免授权/全局授权/网关关；台 id 集合＝只授权了 工具@台；null＝无权 */
 function mcpToolScope(sess: McpSess | null, toolName: string): 'all' | Set<number> | null {
@@ -4358,7 +4360,7 @@ async function mcpInvokeTool(sess: McpSess | null, toolName: string, args: any, 
       : up
       ? await upstreamRpc(up.upstream, 'tools/call', { name: up.remoteTool, arguments: args ?? {} }, 2, sess ? `mcp/${sess.name}` : undefined)
       : await callTool(toolName, args ?? {}, sess ? `mcp:${sess.name}` : 'anonymous', origin);
-    mcpAudit(sess, channel, 'tools/call', toolName, true, '', Date.now() - t0, args);
+    mcpAudit(sess, channel, 'tools/call', toolName, true, '', Date.now() - t0, args, undefined, toolName === 'result_read' ? String(args.id) : '');
     return { kind: 'ok', out, upstream: !!up };
   } catch (e: any) {
     mcpAudit(sess, channel, 'tools/call', toolName, false, String(e?.message ?? e).slice(0, 200), Date.now() - t0, args);

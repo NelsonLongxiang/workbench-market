@@ -123,7 +123,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "35959", "etag": "W/\"8c77-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "35953", "etag": "W/\"8c71-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "openapi": "3.1.0",
               "info": { "title": "workbench-market MCP tools (REST)", "version": "0.1.0", "description": "与 /mcp 同一批工具、同一个会话令牌（Authorization: Bearer <会话令牌>）。含两部分：文件与资源接口（大文件原始字节上传、二进制下载支持 Range/ETag、列文件/读台数据/读 SOP run，授权映射到对应工具）与工具映射（每个工具一个 POST /api/mcp-rest/tools/{name}）。只列当前会话可调用的（会话 replay-agent）；缺权限时调 access_info 查看目录、用 access_request 申请。" },
@@ -514,8 +514,8 @@
                   "post": {
                     "tags": ["tools"],
                     "operationId": "result_read",
-                    "summary": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），能执行代码的直接拿 url 用同一个会话令牌 GET；不能执行代码的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具",
-                    "description": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），能执行代码的直接拿 url 用同一个会话令牌 GET；不能执行代码的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。",
+                    "summary": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），手上有会话令牌、能发 HTTP 的直接 GET url；别的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。",
+                    "description": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），手上有会话令牌、能发 HTTP 的直接 GET url；别的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。",
                     "x-category": "read",
                     "x-granted": true,
                     "x-exempt": true,
@@ -528,7 +528,7 @@
                             "properties": {
                               "id": { "type": "string", "description": "引用的编号（result_ref.id）" },
                               "offset": { "type": "integer", "minimum": 0, "description": "从第几个字符读起，缺省 0；接着读用上一段应答里的 next_offset" },
-                              "length": { "type": "integer", "minimum": 1, "description": "这一段读多少个字符，缺省也是上限 32768" }
+                              "length": { "type": "integer", "minimum": 1, "description": "这一段读多少个字符，缺省 32768；在代码里读的写大些，最多 1048576" }
                             },
                             "required": ["id"],
                             "additionalProperties": false
@@ -804,7 +804,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "14634", "etag": "W/\"392a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "14628", "etag": "W/\"3924-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "openapi": "3.1.0",
               "info": { "title": "workbench-market MCP tools (REST)", "version": "0.1.0", "description": "与 /mcp 同一批工具、同一个会话令牌（Authorization: Bearer <会话令牌>）。含两部分：文件与资源接口（大文件原始字节上传、二进制下载支持 Range/ETag、列文件/读台数据/读 SOP run，授权映射到对应工具）与工具映射（每个工具一个 POST /api/mcp-rest/tools/{name}）。只列当前会话可调用的（会话 replay-none）；缺权限时调 access_info 查看目录、用 access_request 申请。" },
@@ -917,8 +917,8 @@
                   "post": {
                     "tags": ["tools"],
                     "operationId": "result_read",
-                    "summary": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），能执行代码的直接拿 url 用同一个会话令牌 GET；不能执行代码的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具",
-                    "description": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），能执行代码的直接拿 url 用同一个会话令牌 GET；不能执行代码的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。",
+                    "summary": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），手上有会话令牌、能发 HTTP 的直接 GET url；别的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。",
+                    "description": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），手上有会话令牌、能发 HTTP 的直接 GET url；别的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。",
                     "x-category": "read",
                     "x-granted": true,
                     "x-exempt": true,
@@ -931,7 +931,7 @@
                             "properties": {
                               "id": { "type": "string", "description": "引用的编号（result_ref.id）" },
                               "offset": { "type": "integer", "minimum": 0, "description": "从第几个字符读起，缺省 0；接着读用上一段应答里的 next_offset" },
-                              "length": { "type": "integer", "minimum": 1, "description": "这一段读多少个字符，缺省也是上限 32768" }
+                              "length": { "type": "integer", "minimum": 1, "description": "这一段读多少个字符，缺省 32768；在代码里读的写大些，最多 1048576" }
                             },
                             "required": ["id"],
                             "additionalProperties": false
@@ -1066,7 +1066,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "35959", "etag": "W/\"8c77-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "35953", "etag": "W/\"8c71-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "openapi": "3.1.0",
               "info": { "title": "workbench-market MCP tools (REST)", "version": "0.1.0", "description": "与 /mcp 同一批工具、同一个会话令牌（Authorization: Bearer <会话令牌>）。含两部分：文件与资源接口（大文件原始字节上传、二进制下载支持 Range/ETag、列文件/读台数据/读 SOP run，授权映射到对应工具）与工具映射（每个工具一个 POST /api/mcp-rest/tools/{name}）。只列当前会话可调用的（会话 replay-agent）；缺权限时调 access_info 查看目录、用 access_request 申请。" },
@@ -1457,8 +1457,8 @@
                   "post": {
                     "tags": ["tools"],
                     "operationId": "result_read",
-                    "summary": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），能执行代码的直接拿 url 用同一个会话令牌 GET；不能执行代码的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具",
-                    "description": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），能执行代码的直接拿 url 用同一个会话令牌 GET；不能执行代码的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。",
+                    "summary": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），手上有会话令牌、能发 HTTP 的直接 GET url；别的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。",
+                    "description": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），手上有会话令牌、能发 HTTP 的直接 GET url；别的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。",
                     "x-category": "read",
                     "x-granted": true,
                     "x-exempt": true,
@@ -1471,7 +1471,7 @@
                             "properties": {
                               "id": { "type": "string", "description": "引用的编号（result_ref.id）" },
                               "offset": { "type": "integer", "minimum": 0, "description": "从第几个字符读起，缺省 0；接着读用上一段应答里的 next_offset" },
-                              "length": { "type": "integer", "minimum": 1, "description": "这一段读多少个字符，缺省也是上限 32768" }
+                              "length": { "type": "integer", "minimum": 1, "description": "这一段读多少个字符，缺省 32768；在代码里读的写大些，最多 1048576" }
                             },
                             "required": ["id"],
                             "additionalProperties": false
@@ -1836,7 +1836,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "16236", "etag": "W/\"3f6c-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "16229", "etag": "W/\"3f65-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "gateway": "on",
               "session": "replay-none",
@@ -1845,7 +1845,7 @@
                 { "name": "access_info", "description": "查本会话的权限：会话名、已授权工具、工具目录（本地 + 上游聚合；", "category": "read", "granted": true, "always_allowed": true },
                 { "name": "invoke", "description": "调用已声明的领域能力。", "category": "write", "granted": true, "always_allowed": true },
                 { "name": "access_request", "description": "申请把目录里的工具授权给本会话（管理员在「MCP 网关」页批准后立即生效，批准是并入现有授权，不会收走已有工具）。", "category": "write", "granted": true, "always_allowed": true },
-                { "name": "result_read", "description": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），能执行代码的直接拿 url 用同一个会话令牌 GET；", "category": "read", "granted": true, "always_allowed": true },
+                { "name": "result_read", "description": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），手上有会话令牌、能发 HTTP 的直接 GET url；", "category": "read", "granted": true, "always_allowed": true },
                 { "name": "workbench_list", "description": "列出市场中的工作台（可按关键词/类型/状态过滤），返回 id/名称/类型/状态/延迟/地址/分类/启用——找台的入口。", "category": "read", "granted": false },
                 { "name": "workbench_summary", "description": "市场总览统计：总数/启用/在线/离线/未探测/平均延迟/分类聚合。", "category": "read", "granted": false },
                 { "name": "workbench_check", "description": "立即健康探测并回写状态：传 id 探测单个台；", "category": "write", "granted": false, "scopable": true },
@@ -3191,7 +3191,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "70425", "etag": "W/\"11319-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "70419", "etag": "W/\"11313-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "openapi": "3.1.0",
               "info": { "title": "workbench-market MCP tools (REST)", "version": "0.1.0", "description": "与 /mcp 同一批工具、同一个会话令牌（Authorization: Bearer <会话令牌>）。含两部分：文件与资源接口（大文件原始字节上传、二进制下载支持 Range/ETag、列文件/读台数据/读 SOP run，授权映射到对应工具）与工具映射（每个工具一个 POST /api/mcp-rest/tools/{name}）。只列当前会话可调用的；缺权限时调 access_info 查看目录、用 access_request 申请。" },
@@ -3582,8 +3582,8 @@
                   "post": {
                     "tags": ["tools"],
                     "operationId": "result_read",
-                    "summary": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），能执行代码的直接拿 url 用同一个会话令牌 GET；不能执行代码的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具",
-                    "description": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），能执行代码的直接拿 url 用同一个会话令牌 GET；不能执行代码的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。",
+                    "summary": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），手上有会话令牌、能发 HTTP 的直接 GET url；别的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。",
+                    "description": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），手上有会话令牌、能发 HTTP 的直接 GET url；别的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。",
                     "x-category": "read",
                     "x-granted": true,
                     "x-exempt": true,
@@ -3596,7 +3596,7 @@
                             "properties": {
                               "id": { "type": "string", "description": "引用的编号（result_ref.id）" },
                               "offset": { "type": "integer", "minimum": 0, "description": "从第几个字符读起，缺省 0；接着读用上一段应答里的 next_offset" },
-                              "length": { "type": "integer", "minimum": 1, "description": "这一段读多少个字符，缺省也是上限 32768" }
+                              "length": { "type": "integer", "minimum": 1, "description": "这一段读多少个字符，缺省 32768；在代码里读的写大些，最多 1048576" }
                             },
                             "required": ["id"],
                             "additionalProperties": false
@@ -4708,7 +4708,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "35959", "etag": "W/\"8c77-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "35953", "etag": "W/\"8c71-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "openapi": "3.1.0",
               "info": { "title": "workbench-market MCP tools (REST)", "version": "0.1.0", "description": "与 /mcp 同一批工具、同一个会话令牌（Authorization: Bearer <会话令牌>）。含两部分：文件与资源接口（大文件原始字节上传、二进制下载支持 Range/ETag、列文件/读台数据/读 SOP run，授权映射到对应工具）与工具映射（每个工具一个 POST /api/mcp-rest/tools/{name}）。只列当前会话可调用的（会话 replay-agent）；缺权限时调 access_info 查看目录、用 access_request 申请。" },
@@ -5099,8 +5099,8 @@
                   "post": {
                     "tags": ["tools"],
                     "operationId": "result_read",
-                    "summary": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），能执行代码的直接拿 url 用同一个会话令牌 GET；不能执行代码的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具",
-                    "description": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），能执行代码的直接拿 url 用同一个会话令牌 GET；不能执行代码的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。",
+                    "summary": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），手上有会话令牌、能发 HTTP 的直接 GET url；别的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。",
+                    "description": "分段读一份大结果：工具结果太大时应答只给引用（result_ref），手上有会话令牌、能发 HTTP 的直接 GET url；别的用它按段读。只读得到本会话的结果，读的时候按原来那个工具再判一次授权；引用过期就读不到了，重新调原工具。",
                     "x-category": "read",
                     "x-granted": true,
                     "x-exempt": true,
@@ -5113,7 +5113,7 @@
                             "properties": {
                               "id": { "type": "string", "description": "引用的编号（result_ref.id）" },
                               "offset": { "type": "integer", "minimum": 0, "description": "从第几个字符读起，缺省 0；接着读用上一段应答里的 next_offset" },
-                              "length": { "type": "integer", "minimum": 1, "description": "这一段读多少个字符，缺省也是上限 32768" }
+                              "length": { "type": "integer", "minimum": 1, "description": "这一段读多少个字符，缺省 32768；在代码里读的写大些，最多 1048576" }
                             },
                             "required": ["id"],
                             "additionalProperties": false

@@ -138,13 +138,12 @@ try {
   }
 
   console.log('三、技能写的数和代码里的常量对得上');
-  const { MCP_RESULT_DEFAULTS } = await import('../server/src/mcp-result-limits.ts');
+  const { MCP_RESULT_DEFAULTS, MCP_RESULT_READ_DEFAULT, MCP_RESULT_READ_MAX } = await import('../server/src/mcp-result-limits.ts');
   const indexSrc = readFileSync(join(ROOT, 'server', 'src', 'index.ts'), 'utf8');
-  const readMax = Number(/const MCP_RESULT_READ_MAX = (\d+);/.exec(indexSrc)?.[1]);
   const keep = Number(/const MCP_RESULT_KEEP = (\d+);/.exec(indexSrc)?.[1]);
   ok(`阈值 ${MCP_RESULT_DEFAULTS.inline / 1024} KB`, text.includes(`超过 ${MCP_RESULT_DEFAULTS.inline / 1024} KB`), MCP_RESULT_DEFAULTS);
   ok(`引用 ${MCP_RESULT_DEFAULTS.ttl / 60000} 分钟过期`, text.includes(`${MCP_RESULT_DEFAULTS.ttl / 60000} 分钟过期`), MCP_RESULT_DEFAULTS);
-  ok(`result_read 一段最多 ${readMax} 个字符`, Number.isInteger(readMax) && text.includes(`一段最多 ${readMax} 个字符`), readMax);
+  ok(`result_read 一段缺省 ${MCP_RESULT_READ_DEFAULT} 个字符，在代码里读写到 ${MCP_RESULT_READ_MAX}`, text.includes(`一段缺省 ${MCP_RESULT_READ_DEFAULT} 个字符`) && text.includes(`\`length\` 写到 ${MCP_RESULT_READ_MAX}`) && text.includes(`"length": ${MCP_RESULT_READ_MAX} }`), [MCP_RESULT_READ_DEFAULT, MCP_RESULT_READ_MAX]);
   ok(`每个会话最多留最新的 ${keep} 份`, Number.isInteger(keep) && text.includes(`最多留最新的 ${keep} 份`), keep);
   const reasonMax = Number(/const ACCESS_REASON_MAX = (\d+);/.exec(indexSrc)?.[1]);
   const hourlyMax = Number(/const ACCESS_REQUEST_HOURLY_MAX = (\d+);/.exec(indexSrc)?.[1]);
