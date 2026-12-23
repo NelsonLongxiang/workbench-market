@@ -48,7 +48,7 @@ with sync_playwright() as p:
    dialog.locator('input').fill('合成发布说明')
    dialog.get_by_role('button',name='上架',exact=True).click()
    expect(dialog).to_be_hidden()
-   expect(page.get_by_text('published',exact=True)).to_be_visible()
+   expect(page.get_by_text('已发布',exact=True)).to_be_visible()
    assert posts==[{'note':'合成发布说明'}],posts
    page.get_by_role('button',name=re.compile(r'记\s*录')).click()
    expect(page.locator('.wm-sop-runs')).to_be_visible()

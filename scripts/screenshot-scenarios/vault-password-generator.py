@@ -11,7 +11,7 @@ def set_vault_admin(pg, base, token, currently_admin):
     # 遮罩下通过用户卡进入产品的口令保存和权限订阅链。
     if pg.get_by_test_id('wm-me').get_attribute('aria-expanded') != 'true':
         pg.get_by_test_id('wm-me').evaluate('(button) => button.click()', timeout=4000)
-    name = '口令已设' if currently_admin else '口令'
+    name = '管理员口令已设' if currently_admin else '管理员口令'
     pg.locator('.wm-me-pop button').filter(has_text=re.compile('^' + name + '$')).evaluate('(button) => button.click()', timeout=4000)
     token_input = pg.get_by_placeholder('ADMIN_TOKEN（仅本页；刷新或在本标签页跳出后需重输）')
     token_input.evaluate("""(input, next) => {
