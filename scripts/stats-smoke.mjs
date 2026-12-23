@@ -3,8 +3,9 @@
  *  K1 连续两请求计数+2、跨重启持久并续增；K2 业务端点契约不变（/api/tasks 信封仍全字段）；
  *  K3 /api/stats 可读（per-endpoint 总量 + 按日分桶）；
  *  K4 路径里填的值不进统计：随口编的工具名、结果编号只记到各自接口的那一个键上，键的个数不随外来的值增长；
- *  K5 早先按网址原样记的旧行：读的时候合并到今天的键上，次数一次不少，旧行原样留在库里。
- *  K5 的旧行只能直接写库（现在的代码写不出那种行），写在两次启动之间。 */
+ *  K5 早先按网址原样记的旧行：读的时候合并到今天的键上，次数一次不少。取结果的旧行（键里是一次性编号）启动时就在库里按天并好，
+ *  别的旧行原样留在库里；再启动一次什么都不变。
+ *  K5 的旧行只能直接写库（现在的代码写不出那种行），写在两次启动之间；核对也直接读库：接口上看不出并没并。 */
 import { freePort } from './lib/free-port.mjs';
 import { spawn } from 'node:child_process';
 import { rmSync, mkdirSync } from 'node:fs';
@@ -69,12 +70,20 @@ try {
   // K5：放进早先那种旧行（每取一次结果一行；台页面的查看凭证、用户名也在网址里）
   const old = new DatabaseSync(`${DATA}/workbench-market.db`);
   const ins = old.prepare('INSERT INTO endpoint_stats (endpoint, day, hits) VALUES (?, ?, ?)');
-  for (let i = 0; i < 40; i++) ins.run(`/api/mcp-rest/results/b2xkLXJlc3VsdA${i}`, i % 2 ? '2026-01-01' : '2026-01-02', 1);
+  for (let i = 0; i < 40; i++) ins.run(`/api/mcp-rest/results/b2xkLXJlc3VsdA${i}`, i % 2 ? '2026-01-01' : '2026-01-02', i < 10 ? 3 : 1); // 每天 5 行三次、15 行一次
+  ins.run('/api/mcp-rest/results/b2xkLXJlc3VsdA0', '2026-01-01', 2); // 同一个编号跨了零点：两天各有一行
+  ins.run('/api/mcp-rest/results/:id', '2026-01-01', 7); // 同一天模板那一行已经在
+  ins.run('/api/mcp-rest/downloads/:ticket', '2026-01-01', 6);
   ins.run('/go/:id/~wm/mf3k2a.0123456789abcdef0123456789abcdef/index.html', '2026-01-01', 3);
   ins.run('/go/:id/app.js', '2026-01-01', 4);
   ins.run('/api/local-accounts/someone/unlock', '2026-01-01', 2);
-  const rowsBefore = old.prepare('SELECT count(*) AS n FROM endpoint_stats').get().n;
   old.close();
+  const past = () => { // 库里今天以前的行：不受正在记的请求影响
+    const db = new DatabaseSync(`${DATA}/workbench-market.db`, { readOnly: true });
+    const rows = db.prepare("SELECT endpoint, day, hits FROM endpoint_stats WHERE day < '2026-02-01' ORDER BY endpoint, day").all().map((r) => `${r.day} ${r.endpoint} ${r.hits}`);
+    db.close();
+    return JSON.stringify(rows);
+  };
   child = start();
   if (!(await waitReady(BASE + '/api/health'))) { console.log('  ✗ 重启失败'); throw new Error('重启失败'); } // 抛出去让 finally 停服务端
   const s3 = await stats();
@@ -89,11 +98,13 @@ try {
   // K5：旧行读的时候合并，次数不少，按日分桶也对；库里的旧行不动
   const text = JSON.stringify(s3);
   const res = s3.endpoints.find((e) => e.endpoint === '/api/mcp-rest/results/:id');
-  ok('K5 四十行旧的取结果合成一个键，次数和按日分桶都对', res?.total === 45 && res.by_day['2026-01-01'] === 20 && res.by_day['2026-01-02'] === 20 && !text.includes('b2xkLXJlc3VsdA'), JSON.stringify(res));
+  ok('K5 四十一行旧的取结果合成一个键，次数和按日分桶都对', res?.total === 74 && res.by_day['2026-01-01'] === 39 && res.by_day['2026-01-02'] === 30 && !text.includes('b2xkLXJlc3VsdA'), JSON.stringify(res));
   ok('K5 门户旧行合成 /go/:id，查看凭证不再读得到', total(s3, '/go/:id') === 7 && !text.includes('~wm'));
   ok('K5 用户名不再读得到，次数记在 /api/local-accounts/:id/unlock', total(s3, '/api/local-accounts/:id/unlock') === 2 && !text.includes('someone'));
   ok('K5 同一个端点只出现一次', new Set(s3.endpoints.map((e) => e.endpoint)).size === s3.endpoints.length);
-  { const db = new DatabaseSync(`${DATA}/workbench-market.db`, { readOnly: true }); const n = db.prepare('SELECT count(*) AS n FROM endpoint_stats').get().n; db.close(); ok('K5 旧行原样留在库里', n >= rowsBefore, `${rowsBefore} → ${n}`); }
+  const want = JSON.stringify(['2026-01-01 /api/local-accounts/someone/unlock 2', '2026-01-01 /api/mcp-rest/downloads/:ticket 6', '2026-01-01 /api/mcp-rest/results/:id 39', '2026-01-02 /api/mcp-rest/results/:id 30',
+    '2026-01-01 /go/:id/app.js 4', '2026-01-01 /go/:id/~wm/mf3k2a.0123456789abcdef0123456789abcdef/index.html 3']);
+  ok('K5 库里：四十一行旧的取结果并成一天一行，别的旧行原样留着', past() === want, past());
 
   // K3：结构（per-endpoint 总量 + 按日分桶 + generated_at）
   ok('K3 stats 结构（total/by_day/generated_at）', s4.endpoints.every((e) => typeof e.total === 'number' && e.by_day && Object.keys(e.by_day).length > 0) && !!s4.generated_at, JSON.stringify(s4.endpoints[0]));
@@ -103,6 +114,13 @@ try {
   const t = await (await fetch(`${BASE}/api/tasks`, { headers: { 'X-Admin-Token': 'synthetic-stats-admin' } })).json();
   ok('K2 /api/tasks 契约不变（tasks/sources/generated_at）', Array.isArray(t.tasks) && 'sources' in t && 'generated_at' in t);
   ok('K2 静态/非 api 路径不计（/tasks 页只按 URL 计一次，/ 不计）', !s4.endpoints.some((e) => e.endpoint === '/'));
+
+  // K5：并过以后再启动一次，不会再加一遍
+  child.kill();
+  await new Promise((r) => setTimeout(r, 800));
+  child = start();
+  if (!(await waitReady(BASE + '/api/health'))) { console.log('  ✗ 再次重启失败'); throw new Error('再次重启失败'); }
+  ok('K5 再启动一次，旧行一行一次都不变', past() === want, past());
 } finally {
   child.kill();
   await new Promise((r) => setTimeout(r, 500));

@@ -5,10 +5,11 @@
  * - 一个 app.use 中间件在 res.finish 时按端点计数：键是路由模板，路径参数写成占位（规则在 endpoint-key.ts）
  * - SQLite 表 endpoint_stats(endpoint, day, hits)，主键 (endpoint, day)——跨重启持久（K1）
  * - 存取在 services/endpoint-stats-store.ts，表在 db.ts 建；本模块只管计数口径与批量冲刷
- * - GET /api/stats 只读暴露 per-endpoint 总量 + 按日分桶（K3）；早先按网址原样记的旧行不动，读的时候按同一条规则合并
+ * - GET /api/stats 只读暴露 per-endpoint 总量 + 按日分桶（K3）；早先按网址原样记的旧行，读的时候按同一条规则合并。
+ *   其中取结果的那种（键里是一次性编号，几十万行）启动时就在库里按天并好
  */
 import type express from 'express';
-import { addEndpointHits, endpointHitRows } from './services/endpoint-stats-store.ts';
+import { addEndpointHits, endpointHitRows, foldResultRows } from './services/endpoint-stats-store.ts';
 import { isStartupProbeRequest } from './startup-security-self-probe.ts';
 import { root } from './root-context.ts';
 import { endpointKey, normalizeEndpoint, storedKeyFold } from './endpoint-key.ts';
@@ -16,6 +17,11 @@ import { endpointKey, normalizeEndpoint, storedKeyFold } from './endpoint-key.ts
 function flushRows(rows: [string, string, number][]) {
   addEndpointHits(rows);
 }
+
+try {
+  const n = foldResultRows();
+  if (n) console.log(`[stats] 取结果的旧计数行按天并好，并掉 ${n} 行，次数不变`);
+} catch (e) { console.warn(`[stats] 取结果的旧计数行没并成，下次启动再试：${(e as Error).message}`); } // 统计不挡启动
 
 /** 内存累计 + 5s 批量落库：避免每命中同步写放大（token-smoke 直连读库曾撞 database is locked）。挂在根上下文的 effect 上，卸载时一起停 */
 const pending = new Map<string, number>();
