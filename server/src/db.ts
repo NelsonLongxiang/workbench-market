@@ -982,7 +982,7 @@ try { addColumnIfMissing('app_files', "last_download_at TEXT NOT NULL DEFAULT ''
 //   库里已经有这个键就不动，所以重启、再次升级都不会把起算日往后推；时刻由这里给，不在 SQL 里取。
 try {
   addColumnIfMissing('app_files', "stale_since TEXT NOT NULL DEFAULT ''");
-  db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run('app_files_stale_since_epoch', new Date().toISOString());
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING').run('app_files_stale_since_epoch', new Date().toISOString());
 } catch { /* 列或键已在 */ }
 try { addColumnIfMissing('app_data', "deleted_at TEXT NOT NULL DEFAULT ''"); } catch { /* 列已在 */ }
 // 渐进开放第 5 步（docs/productization/16-progressive-capability-access.md）：大结果给引用。工具结果超过阈值时，存在这里，应答只回引用。

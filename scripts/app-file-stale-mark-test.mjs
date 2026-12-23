@@ -58,7 +58,7 @@ console.log('零、迁移（隔离库）');
     const DDL = "stale_since TEXT NOT NULL DEFAULT ''";
     const migrate = (db) => {
       const added = addColumnIfMissingOn(db, 'app_files', DDL);
-      const ins = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run('app_files_stale_since_epoch', new Date().toISOString());
+      const ins = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING').run('app_files_stale_since_epoch', new Date().toISOString());
       return { added, wrote: Number(ins.changes) };
     };
     const db0 = new DatabaseSync(old);
