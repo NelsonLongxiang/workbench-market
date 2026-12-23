@@ -321,7 +321,7 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
         >{actionText}</Button>;
       })}
       {open && needOf(open) && <Button onClick={() => { setOpen(null); setText(''); setCreate(false); }} data-testid="decision-cancel">取消</Button>}
-      {more && !open && place.link && !((cc || rc || gc) && choices.length) && <Link to={place.link} className="wm-decision-more">{choices.length ? '看详情' : '去处理'} →</Link>}
+      {more && !open && place.link && !((cc || gc) && choices.length) && <Link to={place.link} className="wm-decision-more">{choices.length ? '看详情' : '去处理'} →</Link>}
       {!open && !place.link && place.text && !choices.length && <Typography.Text type="secondary" className="wm-caption" data-testid="decision-where">{place.text}</Typography.Text>}
     </Space>}
   </div>;

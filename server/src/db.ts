@@ -375,6 +375,7 @@ CREATE TABLE IF NOT EXISTS sop_run_closure_events (
   run_count INTEGER NOT NULL CHECK (run_count > 0),
   reason TEXT NOT NULL,
   at TEXT NOT NULL,
+  actor TEXT NOT NULL DEFAULT '',
   UNIQUE(batch, action, sop_slug)
 );
 CREATE INDEX IF NOT EXISTS idx_sop_run_closure_slug ON sop_run_closure_events (sop_slug, at, id);
@@ -2844,6 +2845,7 @@ CREATE TRIGGER IF NOT EXISTS principal_pending_appearance AFTER INSERT ON princi
 // #337: a durable monotonic generation invalidates stale Redis snapshots, including same-value writes.
 {
   addColumnIfMissing('sop_runs', 'cache_revision INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('sop_run_closure_events', "actor TEXT NOT NULL DEFAULT ''"); // 谁作废的（页面上当场作废一条）；离线批次收口为空
   db.exec(`CREATE TRIGGER IF NOT EXISTS sop_runs_cache_revision AFTER UPDATE OF data, status ON sop_runs
     BEGIN UPDATE sop_runs SET cache_revision = OLD.cache_revision + 1 WHERE id = NEW.id; END;`);
   // #448: hot_pending=1 while Redis may hold an acknowledged write newer than SQLite. Any durable data write

@@ -16,8 +16,11 @@ import { SOP_STATUS } from './Sops';
 export const RUN_STATUS: Record<SopRun['status'], { color: string; label: string }> = {
   running: { color: 'processing', label: '执行中' },
   finished: { color: 'success', label: '已完成' },
-  expired: { color: 'default', label: '已过期' },
+  expired: { color: 'default', label: '已作废' },
 };
+
+/** 谁作废的：主体标识照原样，两种没有主体的写明是哪一种 */
+export const runActorText = (actor: string): string => (actor === 'cli' ? '本机命令行' : actor === 'admin-token' ? '管理口令' : actor.replace(/^user:/, ''));
 
 export function SopStatusTag({ status }: { status: SopApp['status'] }) {
   const meta = SOP_STATUS[status];
@@ -53,7 +56,7 @@ export default function SopSpace() {
     let live = true;
     setClosureEvents([]);
     api.getSopClosureEvents(slug).then(r => { if (live) setClosureEvents(r.closure_events ?? []); })
-      .catch(() => { if (live) message.error('加载收口记录失败'); });
+      .catch(() => { if (live) message.error('加载作废记录失败'); });
     return () => { live = false; };
   }, [slug, message]);
 
@@ -94,9 +97,9 @@ export default function SopSpace() {
         destroyInactiveTabPane
         items={[
           { key: 'runs', label: `执行记录 ${runs.length}`, children: <>
-            {closureEvents.length > 0 && <section aria-label="运行收口动态" className="wm-mb-2">
+            {closureEvents.length > 0 && <section aria-label="作废记录" className="wm-mb-2">
               {closureEvents.map(event => <Typography.Paragraph key={event.batch + '/' + event.action}>
-                <RelTime value={event.at} /> · {event.action === 'close' ? '收口' : '撤销收口'} {event.run_count} 条运行 · 批次 {event.batch} · {event.reason}
+                <RelTime value={event.at} /> · {event.action === 'close' ? '作废' : '撤销作废'} {event.run_id ? <Link to={`/sops/${slug}/runs/${event.run_id}`} className="wm-mono">#{event.run_id}</Link> : `${event.run_count} 条运行 · 批次 ${event.batch}`}{event.actor ? ` · ${runActorText(event.actor)}` : ''} · {event.reason}
               </Typography.Paragraph>)}
             </section>}
             <RunsTable slug={slug} runs={runs} loading={runsLoading} published={sop.status === 'published'} />

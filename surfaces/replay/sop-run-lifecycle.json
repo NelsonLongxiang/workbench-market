@@ -1,7 +1,15 @@
 {
   "domain": "sop-run-lifecycle",
-  "what": "SOP run 的列表、读、写一步、完成、升级预检、升级，共 6 条路由。response 是搬之前录下来的，由 scripts/route-replay-test.mjs --record 写入，不手改。",
-  "routes": ["GET /api/sop/runs", "GET /api/sop/runs/:id(\\d+)", "PUT /api/sop/runs/:id(\\d+)", "POST /api/sop/runs/:id(\\d+)/finish", "GET /api/sop/runs/:id(\\d+)/upgrade-preflight", "POST /api/sop/runs/:id(\\d+)/upgrade"],
+  "what": "SOP run 的列表、读、写一步、完成、升级预检、升级、作废，共 7 条路由。前 6 条的 response 是搬之前录下来的，由 scripts/route-replay-test.mjs --record 写入，不手改。",
+  "routes": [
+    "GET /api/sop/runs",
+    "GET /api/sop/runs/:id(\\d+)",
+    "PUT /api/sop/runs/:id(\\d+)",
+    "POST /api/sop/runs/:id(\\d+)/finish",
+    "GET /api/sop/runs/:id(\\d+)/upgrade-preflight",
+    "POST /api/sop/runs/:id(\\d+)/upgrade",
+    "POST /api/sop/runs/:id(\\d+)/void"
+  ],
   "exempt": [{ "route": "GET /api/sop/runs", "class": "invalid", "why": "列表的查询参数给什么都不拒（不认识的当没有过滤条件）", "shown_by": "open/list-array-slug" }],
   "scenarios": [
     {
@@ -1082,6 +1090,113 @@
               "receipt": "none"
             }
           }
+        },
+        {
+          "id": "void-remote-anonymous",
+          "route": "POST /api/sop/runs/:id(\\d+)/void",
+          "class": "unauthorized",
+          "what": "远程匿名：写总门 403",
+          "request": { "method": "POST", "path": "/api/sop/runs/3/void", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": { "reason": "x" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" }
+          }
+        },
+        {
+          "id": "void-browser-no-token",
+          "route": "POST /api/sop/runs/:id(\\d+)/void",
+          "class": "unauthorized",
+          "what": "本机但是浏览器（带 sec-fetch 标记）、不带口令：写总门先拦，403",
+          "request": { "method": "POST", "path": "/api/sop/runs/3/void", "headers": { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors" }, "json": { "reason": "x" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "141", "etag": "W/\"8d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；顶栏钥匙图标可输入口令）" }
+          }
+        },
+        {
+          "id": "void-no-reason",
+          "route": "POST /api/sop/runs/:id(\\d+)/void",
+          "class": "invalid",
+          "what": "没写 reason：400",
+          "request": { "method": "POST", "path": "/api/sop/runs/3/void", "headers": { "x-forwarded-for": "198.51.100.7", "x-admin-token": "replay-synthetic-admin" }, "json": {} },
+          "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "49", "etag": "W/\"31-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "作废要写 reason（记进动态）" } }
+        },
+        {
+          "id": "void-reason-not-text",
+          "route": "POST /api/sop/runs/:id(\\d+)/void",
+          "class": "invalid",
+          "what": "reason 不是文字：400",
+          "request": { "method": "POST", "path": "/api/sop/runs/3/void", "headers": { "x-forwarded-for": "198.51.100.7", "x-admin-token": "replay-synthetic-admin" }, "json": { "reason": ["x"] } },
+          "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "49", "etag": "W/\"31-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "作废要写 reason（记进动态）" } }
+        },
+        {
+          "id": "void-missing",
+          "route": "POST /api/sop/runs/:id(\\d+)/void",
+          "class": "invalid",
+          "what": "没有这个 run：404",
+          "request": { "method": "POST", "path": "/api/sop/runs/999/void", "headers": { "x-forwarded-for": "198.51.100.7", "x-admin-token": "replay-synthetic-admin" }, "json": { "reason": "试一下" } },
+          "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "30", "etag": "W/\"1e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "run not found: 999" } }
+        },
+        {
+          "id": "void-finished",
+          "route": "POST /api/sop/runs/:id(\\d+)/void",
+          "class": "invalid",
+          "what": "已完成的 run：409",
+          "request": { "method": "POST", "path": "/api/sop/runs/2/void", "headers": { "x-forwarded-for": "198.51.100.7", "x-admin-token": "replay-synthetic-admin" }, "json": { "reason": "试一下" } },
+          "response": { "status": 409, "type": "application/json; charset=utf-8", "headers": { "content-length": "66", "etag": "W/\"42-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "第 2 条执行已经完成，只能作废进行中的" } }
+        },
+        {
+          "id": "void-task-center",
+          "route": "POST /api/sop/runs/:id(\\d+)/void",
+          "class": "invalid",
+          "what": "task-center 的 run：400",
+          "request": { "method": "POST", "path": "/api/sop/runs/4/void", "headers": { "x-forwarded-for": "198.51.100.7", "x-admin-token": "replay-synthetic-admin" }, "json": { "reason": "试一下" } },
+          "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "51", "etag": "W/\"33-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "任务中心的录入不在这里作废" } }
+        },
+        {
+          "id": "void-admin",
+          "route": "POST /api/sop/runs/:id(\\d+)/void",
+          "class": "normal",
+          "what": "远程管理员作废 run 3",
+          "request": { "method": "POST", "path": "/api/sop/runs/3/void", "headers": { "x-forwarded-for": "198.51.100.7", "x-admin-token": "replay-synthetic-admin" }, "json": { "reason": "  没人接手 " } },
+          "response": { "status": 200, "type": "application/json; charset=utf-8", "headers": { "content-length": "37", "etag": "W/\"25-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "ok": true, "id": 3, "status": "expired" } }
+        },
+        {
+          "id": "void-again",
+          "route": "POST /api/sop/runs/:id(\\d+)/void",
+          "class": "invalid",
+          "what": "再作废：409",
+          "request": { "method": "POST", "path": "/api/sop/runs/3/void", "headers": { "x-forwarded-for": "198.51.100.7", "x-admin-token": "replay-synthetic-admin" }, "json": { "reason": "再来" } },
+          "response": { "status": 409, "type": "application/json; charset=utf-8", "headers": { "content-length": "66", "etag": "W/\"42-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "第 3 条执行已经作废，只能作废进行中的" } }
+        },
+        {
+          "id": "get-after-void",
+          "route": "GET /api/sop/runs/:id(\\d+)",
+          "class": "normal",
+          "what": "作废之后读：expired，数据没动，closure 里是谁、什么时候、为什么",
+          "request": { "method": "GET", "path": "/api/sop/runs/3", "headers": { "x-forwarded-for": "198.51.100.7", "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "292", "etag": "W/\"124-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "id": 3,
+              "sop_slug": "replay-sop",
+              "sop_version": 2,
+              "status": "expired",
+              "started_by": "carol",
+              "started_at": "YYYY-MM-DD hh:mm:ss",
+              "updated_at": "YYYY-MM-DD hh:mm:ss",
+              "finished_at": "",
+              "data": {},
+              "receipt": "none",
+              "closure": { "at": "YYYY-MM-DDThh:mm:ss.fffZ", "actor": "admin-token", "reason": "没人接手" }
+            }
+          }
         }
       ]
     },
@@ -1209,6 +1324,19 @@
             "type": "application/json; charset=utf-8",
             "headers": { "access-control-allow-origin": "http://localhost:5173", "content-length": "56", "etag": "W/\"38-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": { "error": "升级 run 只限管理员或本机命令行" }
+          }
+        },
+        {
+          "id": "dev-void-admin",
+          "route": "POST /api/sop/runs/:id(\\d+)/void",
+          "class": "unauthorized",
+          "what": "同上，作废也一样：写总门放行，路由自己的判定 403",
+          "request": { "method": "POST", "path": "/api/sop/runs/1/void", "headers": { "x-admin-token": "replay-synthetic-admin", "origin": "http://localhost:5173", "sec-fetch-site": "same-site" }, "json": { "reason": "页面上升级" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "access-control-allow-origin": "http://localhost:5173", "content-length": "56", "etag": "W/\"38-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "作废 run 只限管理员或本机命令行" }
           }
         }
       ]
@@ -1339,6 +1467,19 @@
           "class": "unauthorized",
           "what": "远程匿名：401",
           "request": { "method": "POST", "path": "/api/sop/runs/1/upgrade", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": { "reason": "x" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "no-store", "content-length": "114", "etag": "W/\"72-<指纹>\"", "x-powered-by": "Express", "x-wm-login-required": "1" },
+            "body": { "error": "login_required", "message": "需要登录：用站内账号或管理员口令登录", "login_url": "/login" }
+          }
+        },
+        {
+          "id": "gated-void-anonymous",
+          "route": "POST /api/sop/runs/:id(\\d+)/void",
+          "class": "unauthorized",
+          "what": "远程匿名：401",
+          "request": { "method": "POST", "path": "/api/sop/runs/1/void", "headers": { "x-forwarded-for": "198.51.100.7" }, "json": { "reason": "x" } },
           "response": {
             "status": 401,
             "type": "application/json; charset=utf-8",

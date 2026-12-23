@@ -336,7 +336,7 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/shell-extensions-browser.mjs
-      - name: SOP 交付空间浏览器回归（#318：执行记录元数据·单次记录读授权由服务端判·定义不带正文·刷新不丢·附件带口令下载）
+      - name: SOP 交付空间浏览器回归（#318：执行记录元数据·单次记录读授权由服务端判·定义不带正文·刷新不丢·附件带口令下载·「等你拍板」到记录页作废一条，原因必填、没成功不丢字、作废后只读）
         env:
           PYTHON: python
         run: node scripts/sop-space-browser.mjs
@@ -800,6 +800,8 @@ jobs:
         run: node scripts/settings-read-smoke.mjs && node --disable-warning=ExperimentalWarning scripts/settings-view-unit.mjs
       - name: SOP run 的写守卫（上传令牌、管理员或本机命令行；匿名、别的 run 的令牌、已结束的 run、员工、跨站一律 403 且先于查 run；开建照旧开放；告警模式）
         run: node scripts/sop-run-write-guard-smoke.mjs
+      - name: 作废一次流程执行（只有管理员和本机命令行，上传令牌不行·要写原因·内容和附件都留着、记下谁和为什么·派单方收到 abandoned 回执且原因拼不出假机器行·和完成抢着办只有一个成·离线撤销一字不差）
+        run: node --disable-warning=ExperimentalWarning scripts/sop-run-void-test.mjs
       - name: 两个守卫告警档的计数接进 /api/health（warn 档匿名读、写各一次管理读看到加一·按路由模板和调用方类别·非管理读和口令不对看不到·不带台名、run 号、会话·enforce 档为空）
         run: node scripts/health-guard-warn-counts-test.mjs
       - name: 工作台变量与常量（#336：三类台隔离·权限·常量保护·并发 409·重启恢复·MCP；常量谁写的谁维护）

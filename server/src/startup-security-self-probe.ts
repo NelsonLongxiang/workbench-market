@@ -223,6 +223,8 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       // 写 run：远程匿名不带 run 的写凭据，按 run 号保存一步必须被拒（守卫先于查 run，run 不存在也是 403；登录门开着时登录门先拦 401）。
       // 不碰任何真实的 run：号是编出来的。WM_SOP_RUN_WRITE=warn 是上线过渡，这一行不跑
       ...(sopRunWrite === 'warn' ? [] : [{ id: 'market.sop-run.anonymous-write', target: m, surface: 'market' as const, method: 'PUT', path: '/api/sop/runs/999999999', body: '{"stepKey":"wm-self-probe","value":null}', headers: REMOTE_ANON, status: loginGate === 'enforce' ? 401 : 403 }]),
+      // 作废 run：只有管理员和本机命令行，远程匿名必须被拒（守卫先于查 run，号是编出来的，不碰真实的 run；登录门开着时登录门先拦 401）
+      { id: 'market.sop-run.anonymous-void', target: m, surface: 'market', method: 'POST', path: '/api/sop/runs/999999999/void', body: '{"reason":"wm-self-probe"}', headers: REMOTE_ANON, status: loginGate === 'enforce' ? 401 : 403 },
       // 登录回调：拿一个编出来的 state（形状合格、库里没有）来，必须 400、不跳转、不发会话。登录门开不开都一样（回调本来就放行）；
       // 不管配没配登录方式，这条路由都在
       // 失效通知：不带签名的事件必须 401（配没配登录方式都一样），不能停用任何人

@@ -1,8 +1,8 @@
 /**
- * SOP run 的列表、读、写一步、完成、升级预检、升级：GET/PUT /api/sop/runs/:id、GET /api/sop/runs、POST …/finish、GET …/upgrade-preflight、POST …/upgrade。
- * 原样搬自 index.ts，一个字没改，只多了两格缩进。六条在 index.ts 里分五段，中间只夹着升级预检用的几个函数，
+ * SOP run 的列表、读、写一步、完成、作废、升级预检、升级：GET/PUT /api/sop/runs/:id、GET /api/sop/runs、POST …/finish、POST …/void、GET …/upgrade-preflight、POST …/upgrade。
+ * 除作废外原样搬自 index.ts，一个字没改，只多了两格缩进。那六条在 index.ts 里分五段，中间只夹着升级预检用的几个函数，
  * 在原来最后一段（升级预检、升级）的位置注册，路由的挂载顺序不变。
- * 写一步、完成不经写总门（执行页的公开入口）；读要本 run 的读能力或管理员，不然只回元数据；升级要管理员或本机命令行。
+ * 写一步、完成不经写总门（执行页的公开入口）；读要本 run 的读能力或管理员，不然只回元数据；作废、升级要管理员或本机命令行。
  *
  * app 是 HTTP 服务，不是 Express 应用本身：注册的写法和 Express 一样，路由挂在调用那一刻的位置，注册可以撤销。
  * index.ts 里还在用的（读、写一步、完成、升级预检的执行体也给 MCP 工具用）经第二个参数传进来；处理函数照旧用原来的名字。
@@ -51,6 +51,7 @@ export interface SopRunLifecycleDeps {
   sopRunGetMeta: (id: number) => object;
   sopRunStepSaveCore: (id: number, stepKeyRaw: string, value: unknown) => Promise<object>;
   sopRunFinishCore: (id: number) => Promise<object>;
+  sopRunVoidCore: (id: number, actor: string, reason: string) => Promise<object>;
   /** 「等你拍板」里待验收派单 run 的卡片内容（index.ts 的 sopRunAcceptDetail） */
   sopRunAcceptDetail: (id: number) => Promise<Record<string, unknown>>;
   markAdmin: (req: express.Request) => Promise<void>;
@@ -76,7 +77,7 @@ export type SopRunAcceptance = {
 export let sopRunAcceptance: SopRunAcceptance | null = null;
 
 export function registerSopRunLifecycleRoutes(app: HttpService, deps: SopRunLifecycleDeps): void {
-  const { wrap, adminHeaderOk, runReadCapHeader, sopRunGetCore, sopRunGetMeta, sopRunStepSaveCore, sopRunFinishCore, sopRunAcceptDetail, markAdmin, sopRunUpgradePlan, bad, runCheckpoints, adminActor, writeMode } = deps;
+  const { wrap, adminHeaderOk, runReadCapHeader, sopRunGetCore, sopRunGetMeta, sopRunStepSaveCore, sopRunFinishCore, sopRunVoidCore, sopRunAcceptDetail, markAdmin, sopRunUpgradePlan, bad, runCheckpoints, adminActor, writeMode } = deps;
   app.get('/api/sop/runs', { action: 'sop-run.list', kind: 'read' }, (req, res) => {
     // P4（F7）：待验收列表 = running 且有派单来源（a2a_run_ctx 有 callback/task_id），不含人自己开的
     if (req.query.dispatched === '1') {
@@ -140,6 +141,15 @@ export function registerSopRunLifecycleRoutes(app: HttpService, deps: SopRunLife
   app.post('/api/sop/runs/:id(\\d+)/finish', { action: 'sop-run.finish', kind: 'write', statusNotVerdict: RUN_WRITE_DECIDES }, wrap(async (req, res) => {
     if (!(await writeAllowed(req, res, 'POST /api/sop/runs/:id/finish'))) return;
     res.json(await sopRunFinishCore(Number(req.params.id)));
+  }));
+
+  /** 作废要人确认：管理员（口令或会话登录的管理员）或本机命令行，写明 reason（记进这个 SOP 的收口动态）。上传令牌不行：派单方、执行人只能完成，不能替人收掉 */
+  app.post('/api/sop/runs/:id(\\d+)/void', { action: 'sop-run.void', kind: 'admin' }, wrap(async (req, res) => {
+    const cli = !browserMarked(req) && rawLoopback(req);
+    if (!cli && !adminHeaderOk(req)) throw new HttpError(403, '作废 run 只限管理员或本机命令行');
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 200) : '';
+    if (!reason) bad('作废要写 reason（记进动态）');
+    res.json(await sopRunVoidCore(Number(req.params.id), cli ? 'cli' : adminActor(req), reason));
   }));
 
   app.get('/api/sop/runs/:id(\\d+)/upgrade-preflight', { action: 'sop-run.upgrade-preflight', kind: 'read', statusNotVerdict: '按 run 的凭据：读能力、主体读授权由 run 授权判' }, wrap(async (req, res) => {

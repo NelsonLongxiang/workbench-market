@@ -91,6 +91,7 @@ export const api = {
   listSopRuns: (params: Record<string, string> = {}) =>
     req<SopRun[]>(`/api/sop/runs?${new URLSearchParams(params)}`),
   getSopRun: (id: number) => req<SopRunDetail>(`/api/sop/runs/${id}`),
+  voidSopRun: (id: number, reason: string) => req<{ ok: boolean }>(`/api/sop/runs/${id}/void`, { method: 'POST', body: JSON.stringify({ reason }) }),
   getSopDefinition: (slug: string, version?: number) =>
     req<SopDefinition>(`/api/sops/${slug}/definition${version ? `?version=${version}` : ''}`),
   /** 单 run 附件：服务端判读授权，未授权 403（needAdminToken 标记不代表要口令，调用方按「需读授权」处理） */
