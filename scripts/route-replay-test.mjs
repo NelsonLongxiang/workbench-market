@@ -10,6 +10,8 @@
  *   node scripts/route-replay-test.mjs types           只回放一个域（多打印每条路由三类各有几条）
  *   node scripts/route-replay-test.mjs --record [域]   把当前的应答录进去：搬之前录；有意改了行为也用它，PR 里看得见改了什么
  *   node scripts/route-replay-test.mjs --selftest      比较与覆盖检查的自检（不起市场实例）
+ *   加 --jobs=N：同时跑几个场景（1 到 6，缺省 2），打印的先后不变；录制总是一个一个来
+ *   加 --until-mismatch：出判定比对的报告时，见到第一处不一致就不再开新的场景，退出 1（变异测试只要知道会不会变红）
  *
  * 录什么、比什么：状态码、内容类型、其余的响应头、响应体。每次都不一样的东西不比：
  *   · Date、Connection、Keep-Alive 这三个头不录（传输层的，随时间和客户端变）；
@@ -38,6 +40,7 @@
  */
 import { spawn } from './owned-script-fixture.mjs';
 import { freePort } from './lib/free-port.mjs';
+import { inOrder } from './lib/in-order.mjs';
 import { createServer, request as httpRequest } from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -1107,6 +1110,21 @@ process.exit(0);`;
   const stubRefused = spawnSync(process.execPath, ['--import', pathToFileURL(FIXTURES['web-dist-stub'].preload).href, '-e', 'console.log(1)'], { env: { ...stubEnv, NODE_ENV: 'production' }, encoding: 'utf8' });
   rmSync(join(stubData, '..'), { recursive: true, force: true });
   check(stubRun.status === 0 && stubRun.stdout.trim() === '[true,true,true,false,"console.log(\\"stub\\");\\n",true]' && stubRefused.status === 1 && stubRefused.stdout === '', `夹具：前端占位在测试环境里换得上（ESM 具名导入、CJS 的 fs 和读流都读占位，别的路径原样），别的环境直接退出 ${stubRun.stdout.trim() || stubRun.stderr.trim().split('\n').at(-1)}`);
+  // 几个场景一起跑（lib/in-order.mjs）
+  const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  let live = 0, peak = 0; const finished = [];
+  const four = inOrder([60, 5, 20, 1], 2, async (ms, i) => { peak = Math.max(peak, ++live); await nap(ms); live--; finished.push(i); return ms; });
+  const got = []; for (let i = 0; i < 4; i++) got.push(await four.take(i));
+  check(got.join() === '60,5,20,1' && finished[0] === 1 && peak === 2, `一起跑：先做完的先等着，结果照原来的先后交；同时不超过给的个数 ${JSON.stringify({ got, finished, peak })}`);
+  const begun = [], ended = [], said = [];
+  const oneBad = inOrder([0, 1, 2, 3], 2, async (x) => { begun.push(x); await nap(x === 1 ? 5 : 40); ended.push(x); if (x === 1) throw new Error('第 1 个坏了'); return x; });
+  for (const i of [0, 1, 3]) { try { said.push(await oneBad.take(i)); } catch (err) { said.push(`${err.message}，还开着 ${begun.length - ended.length} 个`); } }
+  check(said.join('｜') === '0｜第 1 个坏了，还开着 0 个｜第 1 个坏了，还开着 0 个' && begun.join() === '0,1', `一起跑：有一个抛错就不再开新的，等手上的收完尾才报 ${JSON.stringify({ said, begun })}`);
+  let did = 0; const enough = inOrder([7, 8, 9], 1, async (x) => { did++; return x; }, () => did === 2);
+  check(JSON.stringify([await enough.take(0), await enough.take(1), await enough.take(2) ?? null, did]) === '[7,8,null,2]', '一起跑：说够了就不再开新的，没做的交 undefined');
+  const usage = (...a) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...a], { env: { PATH: process.env.PATH }, encoding: 'utf8' });
+  const refusedUse = [usage('--jobs=0'), usage('--jobs=x'), usage('--jobs=7'), usage('--until-mismatch')];
+  check(refusedUse.every((r) => r.status === 2 && r.stdout === '') && /--jobs=N/.test(refusedUse[0].stderr) && /WM_JUDGMENT_COMPARE/.test(refusedUse[3].stderr), '用法不对（个数不是 1 到 6、没开比对就要见不一致就停）：退出 2，不起实例');
   console.log(failed ? `===== 录制回放自检：${failed} 项失败 =====` : '===== 录制回放自检：全过 =====');
   return failed ? 1 : 0;
 }
@@ -1118,6 +1136,10 @@ async function main() {
   if (argv.includes('--selftest')) return selftest();
   const record = argv.includes('--record');
   const only = argv.find((a) => !a.startsWith('--'));
+  const jobs = record ? 1 : Number(argv.find((a) => a.startsWith('--jobs='))?.slice(7) ?? 2);
+  if (!Number.isInteger(jobs) || jobs < 1 || jobs > 6) { console.error('--jobs=N：N 是 1 到 6 的整数'); return 2; }
+  const untilMismatch = argv.includes('--until-mismatch'), compared = JUDGMENT_ENV.WM_JUDGMENT_COMPARE_OUT;
+  if (untilMismatch && !compared) { console.error('--until-mismatch 要同时设 WM_JUDGMENT_COMPARE=on 和 WM_JUDGMENT_COMPARE_OUT'); return 2; }
   const cassettes = loadCassettes(only);
   if (only && cassettes.length === 0) { console.error(`没有 surfaces/replay/${only}.json`); return 2; }
 
@@ -1133,7 +1155,16 @@ async function main() {
   if (problems.length) { for (const p of problems) console.error(`✗ ${p}`); console.error(`\n请求集不合要求，没有${record ? '录制' : '回放'}。`); return 1; }
 
   await loadVerifiers([...new Set(cassettes.flatMap(({ cassette }) => cassette.scenarios.flatMap((sc) => sc.steps.map((st) => st.verify).filter(Boolean))))]);
-  let total = 0, changed = 0, refused = 0;
+  // 每个场景自己一个隔离实例，跑哪个先都一样：几个一起跑，照请求集的先后取结果
+  const play = async ({ domain, scenario }) => {
+    const instance = await boot(`${domain}-${scenario.name}`, scenario.env ?? {}, scenario.clock, scenario.fixtures ?? []);
+    try { seedInstance(instance.data, scenario.seed); seedFiles(instance.data, scenario.seed_files); return await runSteps(scenario.steps, (request, vars) => send(instance.base, request, vars).then((r) => ({ ...r, selfPort: new URL(instance.base).port })), record, `${domain}/${scenario.name}`); }
+    catch (err) { throw new Error(`${domain}/${scenario.name}/${err.message}`); }
+    finally { await instance.stop(); }
+  };
+  const played = inOrder(cassettes.flatMap(({ domain, cassette }) => cassette.scenarios.map((scenario) => ({ domain, scenario }))), jobs, play,
+    () => untilMismatch && existsSync(compared) && readFileSync(compared, 'utf8').includes('"outcome":"mismatch"'));
+  let total = 0, changed = 0, refused = 0, at = 0, skipped = 0;
   for (const { file, domain, cassette } of cassettes) {
     if (!record) {
       // 豁免总是打印出来：它是「这条路由没有这一类」的声明，要一直看得见
@@ -1147,11 +1178,8 @@ async function main() {
       if (only) for (const line of coverage(cassette)) console.log(`（覆盖，按录下来的应答算）${line}`);
     }
     for (const scenario of cassette.scenarios) {
-      const instance = await boot(`${domain}-${scenario.name}`, scenario.env ?? {}, scenario.clock, scenario.fixtures ?? []);
-      let results;
-      try { seedInstance(instance.data, scenario.seed); seedFiles(instance.data, scenario.seed_files); results = await runSteps(scenario.steps, (request, vars) => send(instance.base, request, vars).then((r) => ({ ...r, selfPort: new URL(instance.base).port })), record, `${domain}/${scenario.name}`); }
-      catch (err) { throw new Error(`${domain}/${scenario.name}/${err.message}`); }
-      finally { await instance.stop(); }
+      const results = await played.take(at++);
+      if (!results) { skipped++; continue; }
       total += results.length;
       let diffs = 0;
       for (const { step, diffs: d } of results) {
@@ -1179,6 +1207,7 @@ async function main() {
     }
   }
   if (record) return refused ? 1 : 0;
+  if (skipped) { console.log(`\n===== 录制回放：判定比对出现不一致，剩下 ${skipped} 个场景不跑了 =====`); return 1; }
   console.log(changed ? `\n===== 录制回放：${total} 条请求，${changed} 条有差异 =====\n行为变了。确认是有意的，就跑 node scripts/route-replay-test.mjs --record，把录制和代码一起提交。`
     : `===== 录制回放：${cassettes.length} 个域、${total} 条请求，零差异 =====`);
   return changed ? 1 : 0;

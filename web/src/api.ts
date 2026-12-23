@@ -386,8 +386,8 @@ export async function getRosterTeams(): Promise<unknown[]> {
   try {
     // 名册只用来把句柄换成名字：最多等 8 秒，读不到就显示句柄，不让它拖住页面
     const r = await fetch('/api/a2a/teams', { credentials: 'same-origin', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
-    const j = r.ok ? await r.json() as { teams?: unknown } : null;
-    return Array.isArray(j?.teams) ? j.teams : [];
+    const j = await r.json() as { teams?: unknown } | null; // 没登录的 401 也读完：正文没人读，浏览器就一直当这次请求没完
+    return r.ok && Array.isArray(j?.teams) ? j.teams : [];
   } catch { return []; }
 }
 
@@ -406,7 +406,7 @@ export async function getBenchView(ref: { bench: string; view: string }, params:
     const get = () => fetch(`/api/bench-views/${encodeURIComponent(ref.bench)}/render?${q}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
     let r = await get();
     // 算超时了：要扫的数据这时多半已经读进内存，马上再取一次就成（刚上线、机器正忙时会这样）。只多取一次，还不成就照实说
-    if (r.status === 504) r = await get();
+    if (r.status === 504) { await r.text().catch(() => ''); r = await get(); }
     const body = await r.json().catch(() => null) as { error?: string } | null;
     return { status: r.status, body: r.ok ? body : null, error: typeof body?.error === 'string' ? body.error : undefined };
   } catch { return { status: 0, body: null }; }

@@ -6,7 +6,7 @@
  * 只在本机起隔离实例，不访问任何外部系统。
  *
  *   node scripts/judgment-compare-zero-test.mjs              测本仓库
- *   node scripts/judgment-compare-zero-test.mjs --root DIR   测另一棵目录树（变异测试用）
+ *   node scripts/judgment-compare-zero-test.mjs --root DIR   测另一棵目录树（变异测试用）：见到第一处不一致就停，没有不一致照样跑完全部
  */
 import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
 const ROOT = resolve(arg >= 0 ? process.argv[arg + 1] : join(HERE, '..'));
-const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'judgment-compare-report.mjs'), '--replay-only', '--require-zero', '--out', join(ROOT, 'tmp', `judgment-compare-zero-${process.pid}.md`)],
+const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'judgment-compare-report.mjs'), '--replay-only', '--require-zero', ...(arg >= 0 ? ['--until-mismatch'] : []), '--out', join(ROOT, 'tmp', `judgment-compare-zero-${process.pid}.md`)],
   { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 30 * 60_000 });
 const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
 const verdict = out.split('\n').filter((l) => /^\s*[✓✗] /.test(l));
