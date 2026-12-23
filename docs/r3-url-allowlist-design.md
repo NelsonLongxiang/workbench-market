@@ -1,5 +1,7 @@
 # R3 业务 URL 登记准入契约 v2（#030 A–F，breaking，#258 已实现·未部署）
 
+> **现状（2026-12-24）**：已随主线上线。没有开关，代码在就生效：公网地址只收 `WM_REGISTER_URL_ALLOWLIST` 里列出的，没设就一个都不收。标题和下面状态行里的「未部署」是 2026-10-31 合入时写的。
+
 状态：**已实现（#258，属主 2026-10-31 本人排期并确认破坏性收紧的迁移），未部署**。代码在 `server/src/url-admission.ts`，回归在 `scripts/r3-url-allowlist-smoke.mjs`（U1–U15）。上线另需第 9 节的部署材料与窗口，不以代码合入报生产已收紧。
 原状态行（保留）：材料修订 → wm-review独立核 → 新spec先红 → 按另行实施/部署授权落地。
 完整依据：KB **069ad84a83**，content_hash **b1afd0f5a9d2e30bfac556d725db980a29057830**；全文已读，A–F逐条映射。前稿=PR#256 head6002c6ee、merge751e19ec。本稿明确替代前稿“需裁R3-A/B”的方向；以下精确分类表和schema为待review冻结的材料，不暗改旧spec。
