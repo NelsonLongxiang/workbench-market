@@ -208,9 +208,14 @@ try {
   ok('openapi：拿到接口说明，只列这个会话能调的', r.code === 0 && paths.includes('/api/mcp-rest/apps/{slug}/files/{name}') && paths.includes('/api/mcp-rest/tools/design_standard') && !paths.includes('/api/mcp-rest/tools/workbench_summary'), [r.code, r.text, paths]);
   r = run('access_request');
   ok('access_request：收下申请，等批', r.code === 0 && r.json?.request?.status === 'pending', r.text);
+  env.REF = r.json?.request?.ref ?? '';
   await call('POST', `/api/mcp/access-requests/${r.json?.request?.id}/approve`, { note: '合成：技能例子' }, AT);
+  r = run('request_status');
+  ok('request_status：按编号查到已经批了', r.code === 0 && /^mcp-\d+$/.test(env.REF) && r.json?.request?.status === 'approved', [env.REF, r.text]);
   r = run('workbench_summary');
   ok('workbench_summary：批了就调得通', r.code === 0 && r.json !== null, r.text);
+  const mine = (await call('POST', '/api/mcp-rest/tools/access_info', { tool: 'dataset_query' }, bearer)).json?.tool;
+  ok('access_info 按名字取：看得到手上有哪些台', J(mine?.granted_benches) === J(['demo']) && doc.includes('`granted_benches`'), mine?.granted_benches);
   r = run('dataset_query');
   ok('dataset_query：按条件查到台里的两行', r.code === 0 && r.json?.rows?.length === 2, r.text);
   r = run('submissions');
@@ -222,6 +227,7 @@ try {
   r = run('upload');
   ok('upload：存好了，服务端核过 sha256', r.code === 0 && r.json?.integrity === 'sha256-verified' && r.json.sha256 === createHash('sha256').update(csv).digest('hex'), r.text);
   env.FILE_ID = String(r.json?.id ?? '');
+  ok('upload：应答里的 url 是脚本用的地址，download_url 是页面用的', r.json?.url?.endsWith(`/api/mcp-rest/apps/${SLUG}/files/${env.FILE_ID}`) && r.json.download_url?.endsWith(`/api/apps/${SLUG}/files/${env.FILE_ID}`), [r.json?.url, r.json?.download_url]);
   r = run('files');
   ok('files：列表里有刚传的那份', r.code === 0 && r.json?.items?.[0]?.id === Number(env.FILE_ID) && r.json.items[0].original_name === 'report.csv', r.text);
   r = run('download');
@@ -229,7 +235,18 @@ try {
   writeFileSync(join(work, 'copy.csv'), 'x'.repeat(100)); // 断在半路：前 100 字节做上记号，整份重下的话记号就没了
   r = run('download');
   ok('download：断了再跑一遍，只取剩下的', r.code === 0 && file('copy.csv') === 'x'.repeat(100) + Buffer.from(csv).subarray(100).toString('utf8'), r.text);
-  ok('文档里的例子一个不落都跑了', Object.keys(sh).every((n) => ran.has(n)) && Object.keys(sh).length === 10, Object.keys(sh).filter((n) => !ran.has(n)));
+  writeFileSync(join(work, 'copy.csv'), csv); // 已经下完了
+  r = run('download');
+  ok('download：下完再跑，416、退出码 22，文件没动', r.code === 22 && file('copy.csv') === csv, [r.code, r.text]);
+  r = run('upload_ticket');
+  env.UPLOAD_URL = r.json?.upload_url ?? '';
+  ok('upload_ticket：拿到一次性的地址', r.code === 0 && env.UPLOAD_URL.includes('/api/mcp-rest/uploads/'), r.text);
+  const token = env.TOKEN; env.TOKEN = '';
+  r = run('upload_by_ticket');
+  const again = run('upload_by_ticket');
+  env.TOKEN = token;
+  ok('upload_by_ticket：不用令牌传上去了；同一张票再用就不行', r.code === 0 && r.json?.integrity === 'sha256-verified' && again.code === 22, [r.text, again.text]);
+  ok('文档里的例子一个不落都跑了', Object.keys(sh).every((n) => ran.has(n)) && Object.keys(sh).length === 13, Object.keys(sh).filter((n) => !ran.has(n)));
 
   console.log('六、references/rest.md：地址表、状态码、时长和大小');
   const shape = (p) => p.replace(/<[^>]+>|:[A-Za-z]+/g, '*');

@@ -34,6 +34,12 @@ api -H 'Content-Type: application/json' "$MARKET/api/mcp-rest/tools/access_reque
   -d '{"tools":["workbench_summary"],"reason":"统计市场里有多少台在线，给周报用"}'
 ```
 
+应答里的 `request.ref` 是这条申请的编号，设成 `REF`，用它查批了没有。`request.status` 变成 `approved` 就能直接调，不用换令牌：
+
+```sh rest:request_status
+api -H 'Content-Type: application/json' "$MARKET/api/mcp-rest/tools/access_info" -d "{\"ref\":\"$REF\"}"
+```
+
 **3. 调。** 请求体就是工具的参数，应答就是结果：
 
 ```sh rest:workbench_summary
@@ -42,14 +48,14 @@ api -H 'Content-Type: application/json' "$MARKET/api/mcp-rest/tools/workbench_su
 
 ## 三、查数据、写数据
 
-数据视图台用工具，授予按台申请（写成 `dataset_query@bench:台的标识`，由台的管理层批）。查询的写法见 `wm-data-views` 的 `references/query.md`：
+数据视图台用工具，授予按台申请（写成 `dataset_query@bench:台的标识`，由台的管理层批）。手上已经有哪些台，看 `access_info` 带 `{"tool":"dataset_query"}` 时应答里的 `granted_benches`。查询的写法见技能 `wm-data-views` 的 `references/query.md`：
 
 ```sh rest:dataset_query
 api -H 'Content-Type: application/json' "$MARKET/api/mcp-rest/tools/dataset_query" \
   -d '{"bench":"demo","query":{"dataset":"orders","filter":[{"col":"day","op":">=","value":"2026-01-02"}],"limit":50}}'
 ```
 
-写行换成 `dataset_upsert`、`dataset_append` 等工具，调法一样。
+写行换成 `dataset_upsert`、`dataset_append`，授予另外申请。参数表同样用 `access_info` 按名字取，没批的工具也取得到。
 
 自产台收到的提交直接读。应答里 `has_more` 是 `true` 时，带上 `before_id=<next_before_id>` 取下一页：
 
@@ -57,7 +63,7 @@ api -H 'Content-Type: application/json' "$MARKET/api/mcp-rest/tools/dataset_quer
 api "$MARKET/api/mcp-rest/apps/$SLUG/data?limit=50"
 ```
 
-**结果太大时**（超过 64 KB）应答里没有数据，只有 `result_ref`。把里面的 `url` 设成 `RESULT_URL`，一次取完，15 分钟内有效：
+**结果太大时**（超过 64 KB）应答里没有数据，只有 `result_ref`。把 `result_ref.url` 设成 `RESULT_URL`，一次取完，15 分钟内有效；`result_ref.sha256` 可以拿来核对：
 
 ```sh rest:result
 api "$RESULT_URL" -o result.json
@@ -74,19 +80,34 @@ api -T report.csv -H "X-Content-SHA256: $(openssl dgst -sha256 -r report.csv | c
   "$MARKET/api/mcp-rest/apps/$SLUG/files/report.csv?note=weekly"
 ```
 
+应答里的 `url` 是脚本用的下载地址；`download_url` 要登录账号，是给人在浏览器里点的。
+
 列出来，最新的在前：
 
 ```sh rest:files
 api "$MARKET/api/mcp-rest/apps/$SLUG/files?limit=20"
 ```
 
-下载：`FILE_ID` 是上传应答或列表里的 `id`。中途断了，把同一条再跑一遍，会接着下：
+下载：`FILE_ID` 是上传应答或列表里的 `id`。中途断了，把同一条再跑一遍，会接着下。已经下完再跑会回 416（curl 退出码 22），当成功就行：
 
 ```sh rest:download
 api -C - -o copy.csv "$MARKET/api/mcp-rest/apps/$SLUG/files/$FILE_ID"
 ```
 
-**手上没有令牌的工具**也能传、能取，用一次性的票：调 `app_files_upload` 时只给 `size` 和 `sha256`、不给内容，应答里有 `upload_url`（10 分钟、只能用一次）；调 `app_files_list` 时带 `ticket_for_id`，应答里有 `download_url`（2 分钟、默认一次）。票就是凭据，不写进日志和回执。
+**手上没有令牌的程序**也能传，用一次性的票。有令牌的一方替它申请，说清是哪个文件：
+
+```sh rest:upload_ticket
+api -H 'Content-Type: application/json' "$MARKET/api/mcp-rest/tools/app_files_upload" -d "{\"slug\":\"$SLUG\",\"name\":\"report.csv\",
+  \"size\":$(wc -c < report.csv),\"sha256\":\"$(openssl dgst -sha256 -r report.csv | cut -d' ' -f1)\"}"
+```
+
+把应答里的 `upload_url` 设成 `UPLOAD_URL` 交给它，10 分钟、只能用一次：
+
+```sh rest:upload_by_ticket
+curl --fail-with-body -sS -T report.csv "$UPLOAD_URL"
+```
+
+取文件同理：调 `app_files_list` 时带 `{"slug":"…","ticket_for_id":文件编号}`，应答里的 `download_url` 不用令牌就能取，2 分钟、默认一次。票就是凭据，不写进日志和回执。
 
 ## 五、全部地址
 
@@ -121,7 +142,7 @@ api -C - -o copy.csv "$MARKET/api/mcp-rest/apps/$SLUG/files/$FILE_ID"
 | 404 | 工具、台、文件、结果或票不存在，也可能是过期了 | 先用 `access_info` 或列表核对名字 |
 | 409 | 台正在删除 | 换个台，或者问台的管理者 |
 | 413 | 文件超过 100 MB、比申请票时说的大，或者台的文件数满了 | 拆小，或者请管理者清理 |
-| 415 | 内容和扩展名对不上，或者是可执行文件 | 改对扩展名 |
-| 416 | `Range` 超出文件，多半是已经下完了 | 不用再下 |
+| 415 | 内容和扩展名对不上，或者是可执行文件 | 改对扩展名；内容是文本就用 `.txt`、`.csv` |
+| 416 | `Range` 超出文件，多半是已经下完了 | 当成功，不用再下 |
 | 429 | 太密了：每个会话每小时最多 10 条申请，手上最多 20 张没用的票 | 先把票用掉，或者等一会儿 |
 | 502、503 | 市场或它后面的上游暂时不可用 | 过一会儿再试 |
