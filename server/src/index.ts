@@ -4842,10 +4842,13 @@ process.on('SIGINT', () => shutdown('SIGINT'));
 // 无服务）→ DSH 台经门户打开后 WS 永远连不上（页面「重新连接中…」，实测踩坑）。
 for (const srv of allSurfaceServers()) if (srv !== goServer) srv.on('upgrade', (_req, socket) => { socket.destroy(); }); // #292 M1：控制面不提供 WS
 goServer.on('upgrade', async (req, socket, head) => {
+  // 升级来的连接没有自带的错误监听：下面等登录和访问判定的时候对方断开，不接住就一路冒到进程级兜底
+  socket.on('error', () => socket.destroy());
   if (!startupSecurity.snapshot().passed) return socket.destroy();
   if (!(await loginGate.upgradeAllowed(req))) return socket.destroy(); // 登录门：WS 升级同样要身份
   const access = await portalAccess(req, 'ws').catch(() => ({ allow: false }));
   if (!access.allow) return socket.destroy();
+  if (socket.destroyed) return; // 判定的工夫里对方已经走了：不替它去连台
   portalObserver?.observe(req);
   const m = goPrefix.exec(req.url ?? '');
   if (!m) return socket.destroy(); // 非 /go/ 的升级请求：本服务自身不提供 WS
