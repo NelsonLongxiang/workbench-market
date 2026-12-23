@@ -32,7 +32,7 @@
 | [报告第 1 步](report-step1.md)、[报告治理](report-governance-capability.md)、[审阅看板](report-review-board.md)、[模板 P0](report-template-p0.md) | 01、02、04 | 报告的规格、接口与试验 |
 | [等你拍板·按模板走第一遍](attention-first-pass.md) | 01、04、09、12 | 第一个按模板完整走一遍的页面：现状调查、首验任务、两种布局取舍、验收与切片 |
 | [前端交互与产品形态·第一轮研究](ux-product-form.md) | 01、04、09、12 | 生产真实走查的九处卡点、模板的产品形态、三条首验任务、五种页面原型、全景与事项两种布局取舍、用色规则与切片 |
-| [图片设计稿](image-support-design.md)、[图片第 1 步](image-step1.md)、[任务图第 1 步](task-graph-step1.md)、[领域第 1 步](domains-step1.md) | 01、04 | 专题设计稿与实施规格 |
+| [图片第 1 步](image-step1.md)、[任务图第 1 步](task-graph-step1.md)、[领域第 1 步](domains-step1.md) | 01、04 | 专题设计稿与实施规格 |
 | [工作台事件](workbench-events.md)、[统一待办读取](tasks-read-authority-324.md) | 02 | 事件层、投递与待办的读取范围 |
 | [站内账号](local-accounts.md)、[认证中心登录（OIDC）](oidc-login.md)、[席位换令牌](seat-token-exchange.md)、[属主个人令牌](owner-personal-tokens.md)、[URL 登记准入](r3-url-allowlist-design.md)、[判定切换存量差异](judgment-legacy-differences.md) | 02 | 身份、令牌、准入与判定的明细 |
 | [启动安全自检](startup-security-self-probe.md)、[升级说明](upgrade-notes.md)、[ADMIN-TOKEN-SETUP.md](../ADMIN-TOKEN-SETUP.md) | 03、09 | 自检表、升级与管理口令 |
