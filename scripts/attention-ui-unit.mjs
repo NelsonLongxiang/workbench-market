@@ -115,7 +115,8 @@ ok('读成什么样：200 且正文读得懂才算读到；身份服务连不上
     JSON.stringify({ gone, otherNotFound }));
   ok('答复没办成：代号不原样给人看，写成句子的 error 和 result.message 照说；401、403 按状态说',
     bareCode.text === '没办成' && !bareCode.reload && sentence.text === '理由不能为空' && nested.text === '这一步要先写理由'
-    && answerFailure(401, null).text === '请先登录' && answerFailure(403, {}).text === '你没有权限办这一条',
+    && answerFailure(401, null).text === '请先登录' && answerFailure(403, {}).text === '你没有权限办这一条'
+    && answerFailure(403, { error: 'attention_cross_origin_denied' }).text.includes('从市场的正式地址打开') && answerFailure(403, { error: 'seat_ask_answer_forbidden', message: '建立人本人才能答' }).text === '建立人本人才能答',
     JSON.stringify({ bareCode, sentence, nested }));
 }
 console.log(`\nattention-ui-unit: ${pass} 过 / ${fail} 败`);

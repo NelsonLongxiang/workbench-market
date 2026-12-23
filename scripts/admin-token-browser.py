@@ -92,6 +92,15 @@ with sync_playwright() as p:
         soft(lambda: page.locator('.wm-go-guard').first.wait_for()); painted(page)
         ok('持口令：驾驶舱可编辑（不再显示只读提示）', page.get_by_text('这个驾驶舱你只能看').count() == 0, page.url)
         ok('持口令：驾驶舱不内嵌 /go/（#292 M4 止血保留）', go_frames(page) == 0)
+        # 只带口令的人没有「我安排的」这个视角（403）：右栏「事项」要退到全部，不能停在「读不到」
+        page.locator('[data-testid=ck-tab-items-items]').click()
+        soft(lambda: page.get_by_text(re.compile('还没有事项|读不到事项')).first.wait_for())
+        ok('持口令：驾驶舱右栏「事项」读得出来（没有「我安排的」视角就读全部）', page.get_by_text('还没有事项').count() == 1 and page.get_by_text('读不到事项').count() == 0)
+        # 网关页：没有个人登录就没有「待我确认的归属」，不是出错，不该有一行红字叫已经是管理员的人去填口令
+        with page.expect_response('**/api/mcp/responsibilities/mine') as mine:
+            page.evaluate('history.pushState(null, "", "/mcp-gateways"); dispatchEvent(new PopStateEvent("popstate"))')
+        soft(lambda: page.get_by_text('无会话——创建首个会话').first.wait_for()); painted(page)
+        ok('持口令：网关页照常列会话，没有「需要管理员」的红字', mine.value.status == 401 and page.get_by_text('无会话——创建首个会话').count() >= 1 and page.locator('.ant-typography-danger').filter(has_text='需要管理员').count() == 0)
         page.evaluate(f'history.pushState(null, "", "/use/{wid}"); dispatchEvent(new PopStateEvent("popstate"))')
         soft(lambda: page.get_by_role('button', name='清除口令并内嵌').wait_for())
         ok('持口令：使用页不内嵌 /go/，给出「清除口令并内嵌」', go_frames(page) == 0 and page.get_by_role('button', name='清除口令并内嵌').count() == 1)
