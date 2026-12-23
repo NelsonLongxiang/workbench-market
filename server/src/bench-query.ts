@@ -224,8 +224,10 @@ const onlyKeys = (o: Record<string, unknown>, allowed: string[], where: string) 
  * contains：「包含」在所用的库上怎么写（db.ts 的 benchSqlKit）；要执行语句就必须给，只核对可以不给。
  * guard：把整段筛选条件包一层（扫描守卫，同样出自 benchSqlKit）；参数是条件（没有筛选时是 null），返回包好的条件。
  */
-/** tellColumns：列名写错时，细目里列出这个数据集有哪些列。只给直接查数据集的人用——他不写 select 就读得到全部列；看视图的人不一定读得到，不给 */
-export type PlanOpts = { params?: Record<string, unknown>; contains?: (col: string) => string; guard?: (cond: string | null) => string | null; tellColumns?: boolean };
+/** tellNames：数据集名、列名写错时，细目里列出能用的。只给直接查数据集的人用——台上有哪些数据集、有哪些列，他本来就读得到；看视图的人不一定读得到，不给 */
+export type PlanOpts = { params?: Record<string, unknown>; contains?: (col: string) => string; guard?: (cond: string | null) => string | null; tellNames?: boolean };
+/** 数据集名写错时给的细目 */
+export const datasetsHere = (names: string[]): string => (names.length ? `这个台有：${names.join('、')}` : '这个台还没有数据集');
 type Bucket = { col: ColumnDef; as: string; order: string; bounds: number[]; labels: string[]; label: string };
 const fmtBound = (n: number) => String(n);
 /** 分段的写法核对（#1118 第 1 项）：只用于整数列、小数列；边界 1～20 个、严格递增的有限数；labels 不写就按边界生成（<a、a–b、≥z） */
@@ -259,7 +261,7 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
   onlyKeys(q, ['dataset', 'select', 'filter', 'group', 'measures', 'sort', 'limit', 'offset', 'current_only'], '查询描述');
   if (typeof q.dataset !== 'string' || !(NAME_RE.test(q.dataset) || (SYSTEM_DATASET_RE.test(q.dataset) && datasets.get(q.dataset)?.source !== undefined))) invalid('dataset 须为数据集名');
   const ds = datasets.get(q.dataset as string);
-  if (!ds) throw new BenchError('not_found', `没有数据集 ${String(q.dataset)}`);
+  if (!ds) throw new BenchError('not_found', `没有数据集 ${String(q.dataset)}`, opts.tellNames ? [datasetsHere([...datasets.values()].filter((d) => d.source === undefined).map((d) => d.name))] : []);
   const prov = hasProvenance(ds);
   // 带来源列的数据集：来源列和行号也能读（选、筛、排序、分组）
   const readable = prov ? [...ds.columns, ROW_COLUMN] : ds.columns;
@@ -267,7 +269,7 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
   const colOf = (name: unknown, where: string): ColumnDef => {
     if (!colName(name)) invalid(`${where}：列名写法不对`);
     const c = readable.find((x) => x.name === name);
-    if (!c) throw new BenchError('invalid', `${where}：数据集 ${ds.name} 没有列 ${String(name)}`, opts.tellColumns ? [`${ds.name} 的列（列名:类型）：${readable.map((x) => `${x.name}:${x.type}`).join('、')}`] : []);
+    if (!c) throw new BenchError('invalid', `${where}：数据集 ${ds.name} 没有列 ${String(name)}`, opts.tellNames ? [`${ds.name} 的列（列名:类型）：${readable.map((x) => `${x.name}:${x.type}`).join('、')}`] : []);
     return c as ColumnDef;
   };
   const strList = (v: unknown, where: string, max: number): string[] => {

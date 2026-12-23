@@ -364,8 +364,11 @@ try {
   const missing = await refused(() => s.query({ dataset: 'scores', select: ['nope'] }));
   let quiet = null; try { planQuery({ dataset: 'scores', select: ['nope'] }, new Map([['scores', { name: 'scores', key: ['id'], columns: [{ name: 'id', type: 'integer' }] }]])); } catch (e) { quiet = e; }
   ok('B4 列名写错：直接查的人看到有哪些列，别的取数路径只说没有这一列', missing?.details?.length === 1 && missing.details[0].startsWith('scores 的列（列名:类型）：') && quiet?.message === missing.message && quiet?.details?.length === 0, { missing: missing?.details, quiet: quiet?.details });
-  let shared = null; try { planQuery({ dataset: 'pool', select: ['nope'] }, new Map([['pool', { name: 'pool', key: ['id'], columns: [{ name: 'id', type: 'integer' }, { name: '_area', type: 'text', system: true }] }]]), { tellColumns: true }); } catch (e) { shared = e; }
+  let shared = null; try { planQuery({ dataset: 'pool', select: ['nope'] }, new Map([['pool', { name: 'pool', key: ['id'], columns: [{ name: 'id', type: 'integer' }, { name: '_area', type: 'text', system: true }] }]]), { tellNames: true }); } catch (e) { shared = e; }
   ok('B5 带来源列的数据集：来源列和行号也读得到，一起列出来', shared?.details?.[0] === 'pool 的列（列名:类型）：id:integer、_area:text、_row:integer', shared?.details);
+  const nameless = (defs, opts) => { try { planQuery({ dataset: 'scroes' }, new Map(defs.map((d) => [d.name, { key: ['id'], columns: [{ name: 'id', type: 'integer' }], ...d }])), opts); } catch (e) { return e; } return null; };
+  const two = [{ name: 'scores' }, { name: 'teams' }, { name: '_sys_runs', source: 'SELECT 1' }], told = nameless(two, { tellNames: true }), untold = nameless(two), blank = nameless([], { tellNames: true });
+  ok('B6 数据集名写错：直接查的人看到这个台有哪些（系统算出来的不列），别的取数路径只说没有', told?.code === 'not_found' && told.details?.[0] === '这个台有：scores、teams' && untold?.message === told.message && untold.details?.length === 0 && blank?.details?.[0] === '这个台还没有数据集', { told: told?.details, untold: untold?.details, blank: blank?.details });
   // 相邻的合法名字照常能用（核对只拦会撞内部列的，不误伤）：cscore、c1、rid2 及其派生 *_order 都不以 c_ 开头、不是 rid
   const bkNear = [];
   for (const as of ['cscore', 'c1', 'rid2', 'band']) { const r = await refused(() => s.query({ dataset: 'scores', group: [{ col: 'score', as, bucket: [20] }], measures: [{ as: 'n', fn: 'count' }] })); bkNear.push([as, r?.code ?? 'ok']); }

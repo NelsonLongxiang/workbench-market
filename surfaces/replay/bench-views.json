@@ -1604,8 +1604,8 @@
           "response": {
             "status": 404,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "54", "etag": "W/\"36-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "error": "not_found", "message": "没有数据集 nope" }
+            "headers": { "cache-control": "private, no-store", "content-length": "90", "etag": "W/\"5a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "not_found", "message": "没有数据集 nope", "details": ["这个台有：orders"] }
           }
         },
         {

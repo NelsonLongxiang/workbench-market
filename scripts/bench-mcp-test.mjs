@@ -411,6 +411,10 @@ try {
     check(rest.status === 200 && rest.text === one.text, 'REST 渠道一样', rest.text.slice(0, 160));
     const none = await list({ dataset: 'nope' }), near = await list({ dataset: 'see' });
     check([none, near].every((r) => r.isError && r.detail?.error === 'not_found' && r.detail.details?.[0] === `这个台有：${names.join('、')}`), '名字不对（完全没有的、只差一个字母的）：说没有这个数据集，并列出这个台有哪些', none.text.slice(0, 240) + near.text.slice(0, 80));
+    const query = (dataset, who = A) => tool(srv, who.token, 'dataset_query', { bench: 'demo', query: { dataset } }), miss = await query('nope');
+    const restMiss = await srv.call('POST', '/api/mcp-rest/tools/dataset_query', { headers: { authorization: `Bearer ${A.token}` }, body: { bench: 'demo', query: { dataset: 'nope' } } });
+    check(miss.isError && miss.text.includes('没有数据集 nope') && miss.text.includes(`这个台有：${names.join('、')}`) && restMiss.status === 404 && JSON.stringify(restMiss.json?.details) === JSON.stringify(none.detail.details), '查数据时数据集名写错：同样列出这个台有哪些，MCP、REST 一样', miss.text.slice(0, 200) + restMiss.text.slice(0, 200));
+    const missB = await query('nope', B); check(missB.isError && !names.some((n) => missB.text.includes(n)), '没有这个台授权的会话查：一个名字都看不到', missB.text.slice(0, 160));
     const odd = []; for (const v of ['', 7, ['seed'], { name: 'seed' }, true]) { const r = await list({ dataset: v }); if (!(r.isError && /dataset 须为数据集名/.test(r.text))) odd.push([v, r.text.slice(0, 80)]); }
     const nul = await list({ dataset: null });
     check(odd.length === 0 && nul.text === whole.text, 'dataset 写得不是名字：拒，不当成要整份；写成 null 当没写', JSON.stringify(odd));
