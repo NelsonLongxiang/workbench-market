@@ -188,6 +188,40 @@ export function searchEmptyText(query: string, tab: MarketTab): string {
   return `没有找到含「${q}」的${tab === '全部' ? '条目' : tab}。`;
 }
 
+/** 市场里按名字找数据视图：一份一行，点开就到那一份。testDemo 和卡片同一个认法：视图或台标了测试、演示的 */
+export interface ViewHit { key: string; title: string; bench: string; href: string; testDemo: boolean }
+/** views：能打开的全部视图；unread：有几个台的库没读到；failed：整张清单没读到 */
+export interface ViewIndex { views: ViewHit[]; unread: number; failed: boolean }
+
+/** 台清单（GET /api/bench-views?include=views）的应答摊成一份一行。没登录、一个台都进不去、入口关着的都当没有，不报错；断网、5xx、形状不对算没读到 */
+export function viewIndexOf(status: number, body: unknown): ViewIndex {
+  const none = { views: [], unread: 0 };
+  if (status === 401 || status === 403 || status === 404) return { ...none, failed: false };
+  const benches = (body as { benches?: unknown } | null)?.benches;
+  if (status !== 200 || !Array.isArray(benches)) return { ...none, failed: true };
+  const views: ViewHit[] = [];
+  let unread = 0;
+  for (const b of benches as { slug?: unknown; title?: unknown; workbench_id?: unknown; views?: unknown }[]) {
+    if (typeof b?.slug !== 'string') continue;
+    if (!Array.isArray(b.views)) { unread++; continue; }
+    const bench = typeof b.title === 'string' && b.title.trim() ? b.title : b.slug, open = `/use/${encodeURIComponent(String(b.workbench_id ?? b.slug))}`;
+    // 键叫 reports 的那份走旧地址：/use/<台>/reports 是报告清单（见 bench-page-view.ts 的 toViewPath）
+    for (const v of b.views as { key?: unknown; title?: unknown }[]) if (typeof v?.key === 'string' && typeof v.title === 'string')
+      views.push({ key: `${b.slug}/${v.key}`, title: v.title, bench, href: v.key === 'reports' ? `${open}?v=reports` : `${open}/${encodeURIComponent(v.key)}`, testDemo: isTestOrDemo(v.title) || isTestOrDemo(bench) });
+  }
+  return { views, unread, failed: false };
+}
+
+/** 找视图：空格隔开的几个词都要对上视图名或台名，至少一个对上视图名（只对上台名的，那个台的卡片已经在下面）。名字就是要找的、以它开头的排前面 */
+export function findViews(views: readonly ViewHit[], query: string | null | undefined): ViewHit[] {
+  const words = String(query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const rank = (t: string) => (t === words.join(' ') ? 0 : t.startsWith(words[0]) ? 1 : 2);
+  return views.map((v) => ({ v, t: v.title.toLowerCase(), b: v.bench.toLowerCase() }))
+    .filter(({ t, b }) => words.some((w) => t.includes(w)) && words.every((w) => t.includes(w) || b.includes(w)))
+    .sort((x, y) => rank(x.t) - rank(y.t)).map(({ v }) => v);
+}
+
 /** 没有说明的卡片在说明区写这一句（卡片等高、同一排底部对齐） */
 export const NO_DESCRIPTION = '待补说明';
 

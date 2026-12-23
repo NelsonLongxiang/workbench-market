@@ -145,6 +145,15 @@ const OPS = new Map<string, 'replace' | 'upsert' | 'append' | 'deleteRows'>([['r
  */
 export let benchMcpDecider: ((req: express.Request, res: express.Response, bench: string | null) => Promise<string | null>) | null = null;
 
+type ViewName = { key: string; title: string; report_only?: true };
+/** 视图描述里各份视图的键和标题；还没有视图描述的是空的 */
+const viewNames = (content: unknown): ViewName[] => {
+  const views = (content as { views?: { key: string; title: string; report_only?: boolean }[] } | undefined)?.views;
+  return Array.isArray(views) ? views.map((v) => ({ key: v.key, title: v.title, ...(v.report_only === true ? { report_only: true as const } : {}) })) : [];
+};
+/** 给人看的那几份：仅供报告取数的不算，全是取数的才都给 */
+const shownViews = (all: ViewName[]): ViewName[] => { const shown = all.filter((v) => !v.report_only); return shown.length ? shown : all; };
+
 export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDeps): void {
   const { wrap: wrapInner, adminTokenOk, devOriginOk } = deps;
   // 开关关着：在一切之前回 404
@@ -294,11 +303,19 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     // 清单只列这个人进得去的台：管理层全部；别的人是自己有授予的部门的台，一个都没有就是 403
     const actor = await who(req, res);
     if (!actor) return;
-    const all = listBenches();
-    if (everywhere(actor, 'bench-store.bench-list')) return void res.json({ benches: all });
-    const mine = all.filter((b) => within(actor, 'bench-store.bench-list', b));
-    if (!mine.length) return void forbid(res);
-    res.json({ benches: mine });
+    const all = everywhere(actor, 'bench-store.bench-list');
+    const benches = all ? listBenches() : listBenches().filter((b) => within(actor, 'bench-store.bench-list', b));
+    if (!all && !benches.length) return void forbid(res);
+    if (req.query.include !== 'views') return void res.json({ benches });
+    // include=views：各台带上视图的键和标题，市场里按名字找视图用。给不给和打开那个台（/entry）同一个判法。
+    // 打不开的、还没有库或视图的给空的；库读不到的那个台给 null，不连累别的台。一次最多问 8 个台：各台的读写共用一个有上限的队，不把它占满
+    const named = async (b: BenchEntry) => {
+      if (!may(actor, 'bench-store.view-get', b) || !benchStoreExists(b.slug)) return { ...b, views: [] };
+      try { return { ...b, views: shownViews(viewNames((await (await benchStore(b.slug)).getView())?.content)).map(({ key, title }) => ({ key, title })) }; } catch { return { ...b, views: null }; }
+    };
+    const out: Awaited<ReturnType<typeof named>>[] = [];
+    for (let i = 0; i < benches.length; i += 8) out.push(...await Promise.all(benches.slice(i, i + 8).map(named)));
+    res.json({ benches: out });
   }));
   app.post('/api/bench-views', { action: 'bench-store.bench-create', kind: 'write', statusNotVerdict: NOT_VERDICT }, wrap(async (req, res) => {
     // 管理层可以登记到任何部门（或者先不绑）；别的人只能登记到自己有拍板授予的部门，而且必须绑。
@@ -474,23 +491,22 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
     if (!actor) return;
     const bench = getBench(req.params.bench);
     const none = () => void res.status(404).json({ error: 'bench_not_found' });
-    if (!bench || !(everywhere(actor, 'bench-store.view-get') || within(actor, 'bench-store.view-get', bench))) return none();
+    if (!bench || !may(actor, 'bench-store.view-get', bench)) return none();
     let view: Awaited<ReturnType<BenchStore['getView']>>;
     try { view = await (await benchStore(bench.slug)).getView(); } catch (e) { return fail(res, e); }
     const doc = view?.content as { title?: unknown; views?: { key: string; title: string; report_only?: boolean; blocks?: { report_only?: unknown }[] }[] } | undefined;
     if (!view || !Array.isArray(doc?.views) || !doc.views.length) return none();
     const rename = mayRename(actor);
     const manageViews = may(actor, 'bench-store.view-put', bench);
-    const allViews = doc.views.map((v) => ({ key: v.key, title: v.title, ...(v.report_only === true ? { report_only: true } : {}) }));
-    const visibleViews = allViews.filter((v) => !v.report_only);
+    const allViews = viewNames(doc), visibleViews = shownViews(allViews);
     const hasReportOnly = doc.views.some((v) => v.report_only === true || (Array.isArray(v.blocks) && v.blocks.some((b) => !!b && typeof b === 'object' && b.report_only === true)));
     res.json({
       // card_title（卡片现在的名字）只给能改名的人：页面据此决定出不出「跟卡片同名」；不能改的人用不上，也不多给
       bench: { slug: bench.slug, title: bench.title, workbench_id: bench.workbench_id, ...(rename ? { card_title: cardTitle(bench.workbench_id) } : {}) },
       version: view.version,
       title: typeof doc.title === 'string' ? doc.title : bench.title,
-      default_view: (visibleViews[0] ?? allViews[0]).key,
-      views: manageViews ? allViews : (visibleViews.length > 0 ? visibleViews : allViews),
+      default_view: visibleViews[0].key,
+      views: manageViews ? allViews : visibleViews,
       ...(hasReportOnly ? { has_report_only: true } : {}),
       // 页面据此决定出不出「改名」按钮、「MCP 授权」入口和上面的批准驳回（#904）、「报告」按钮和报告上的回应框（报告第 1 步 PR D）、「显示全部（含取数块）」切换（#1237）；
       // 和对应接口是同一个判法（PUT /title、mayRename / may）

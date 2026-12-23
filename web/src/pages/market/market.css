@@ -16,6 +16,21 @@
 .wm-mkt-detail:hover { color: var(--wm-color-primary); background: var(--wm-color-primary-subtle); text-decoration: underline; }
 .wm-mkt-detail:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
 
+/* 搜到的数据视图：排在卡片上面，列宽和卡片同一套；一格一份，视图名一行、在哪个台一行 */
+.wm-mkt-views { margin-bottom: var(--wm-space-6); }
+.wm-mkt-views-title { margin: 0 0 var(--wm-space-2); font-size: var(--wm-font-size-body); font-weight: var(--wm-font-weight-body-strong); color: var(--wm-color-text); }
+.wm-mkt-views-title span { margin-left: var(--wm-space-1); color: var(--wm-color-text-secondary); font-weight: var(--wm-font-weight-body); }
+.wm-mkt-views .wm-mkt-grid { list-style: none; margin: 0; padding: 0; row-gap: var(--wm-space-2); }
+.wm-mkt-views li a {
+  display: block; padding: var(--wm-space-2) var(--wm-space-3); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); background: var(--wm-color-surface);
+  transition: border-color var(--wm-motion-fast) var(--wm-motion-easing);
+}
+.wm-mkt-views li a:hover { border-color: var(--wm-color-primary); }
+.wm-mkt-views li a:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
+.wm-mkt-views li b, .wm-mkt-views li span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wm-mkt-views li b { color: var(--wm-color-text); font-weight: var(--wm-font-weight-body-strong); }
+.wm-mkt-views li span { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+
 /* 详情页 */
 .wm-wbd-head { display: flex; align-items: center; gap: var(--wm-space-4); }
 .wm-wbd-head .wm-mkt-ic { width: 56px; height: 56px; font-size: var(--wm-font-size-title); }

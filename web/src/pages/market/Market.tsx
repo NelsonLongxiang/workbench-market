@@ -13,12 +13,13 @@ import { Alert, Button, Checkbox, Dropdown, Empty, Skeleton, Space } from 'antd'
 import { DownOutlined } from '@ant-design/icons';
 import RelTime from '../../components/RelTime';
 import WmPage from '../../components/WmPage';
-import { getMarketConnectors, getMarketRunningSops, getMarketSettings, getMarketSkills, getMarketSops, getMarketWorkbenches } from '../../api';
+import { getMarketConnectors, getMarketRunningSops, getMarketSettings, getMarketSkills, getMarketSops, getMarketWorkbenches, listBenchViewNames } from '../../api';
 import { adminActive, subscribeAdminToken } from '../../admin-token';
 import { isPatrolOff } from '../../bench-link-view';
+import FoundViews from './FoundViews';
 import { MissingDescriptionCard } from './MissingDescription';
-import { NO_DESCRIPTION, cardTags, shouldWarnMissingDescription, cardsOf, connectorCards, directoryCards, emptyText, filterCards, needsDescription, runningBySlug, searchEmptyText, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, workbenchCards } from '../../market-view';
-import type { MarketCard, MarketKind, MarketTab, SourceResult } from '../../market-view';
+import { NO_DESCRIPTION, cardTags, shouldWarnMissingDescription, cardsOf, connectorCards, directoryCards, emptyText, filterCards, findViews, needsDescription, runningBySlug, searchEmptyText, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, viewIndexOf, workbenchCards } from '../../market-view';
+import type { MarketCard, MarketKind, MarketTab, SourceResult, ViewIndex } from '../../market-view';
 
 type Sources = { wb: SourceResult | null; sop: SourceResult | null; skill: SourceResult | null; running: SourceResult | null; conn: SourceResult | null; settings: SourceResult | null };
 const NONE: Sources = { wb: null, sop: null, skill: null, running: null, conn: null, settings: null };
@@ -68,6 +69,17 @@ export default function Market() {
   const [loading, setLoading] = useState(true);
   const [showTestDemo, setShowTestDemo] = useState(false);
   const [onlyNeedsDescription, setOnlyNeedsDescription] = useState(false);
+  // 台里的数据视图：点进搜索框就去读、读一次，打完字时多半已经在了，下面的卡片不用再往下挪。只在「全部」「工作台」里找
+  const [viewIdx, setViewIdx] = useState<ViewIndex | null>(null);
+  const [wantViews, setWantViews] = useState(urlQ !== '');
+  useEffect(() => {
+    if (!wantViews || viewIdx) return;
+    let live = true;
+    void listBenchViewNames().then((r) => { if (live) setViewIdx(viewIndexOf(r.status, r.body)); });
+    return () => { live = false; };
+  }, [wantViews, viewIdx]);
+  const viewsHere = tab === '全部' || tab === '工作台';
+  const findingViews = viewsHere && q.trim() !== '' && !onlyNeedsDescription;
 
   useEffect(() => setQ(urlQ), [urlQ]);
 
@@ -94,6 +106,7 @@ export default function Market() {
   const byTab = cardsOf(cards, tab);
   const listed = directoryCards(byTab, showTestDemo, onlyNeedsDescription);
   const shown = filterCards(listed, q);
+  const found = findingViews && viewIdx ? findViews(viewIdx.views, q).filter((v) => showTestDemo || !v.testDemo) : [];
   const noMatch = q.trim() && listed.length > 0 ? searchEmptyText(q, tab)
     : onlyNeedsDescription || byTab.length > 0 ? '没有符合当前筛选的条目。' : emptyText(tab, admin);
   const problems = ([['工作台', src.wb], ['流程', src.sop], ['技能', src.skill], ...(admin ? [['连接器', src.conn]] : [])] as [MarketKind, SourceResult | null][])
@@ -120,10 +133,11 @@ export default function Market() {
         <input
           type="search"
           className="wm-input wm-mkt-search"
-          placeholder="搜索名称、说明或标签…"
+          placeholder={viewsHere ? '搜名称、说明、标签、数据视图…' : '搜索名称、说明或标签…'}
           aria-label="搜索市场"
           data-testid="mkt-search"
           value={q}
+          onFocus={() => setWantViews(true)}
           onChange={(e) => setQ(e.target.value)}
         />
       </div>
@@ -132,9 +146,11 @@ export default function Market() {
         <Checkbox checked={onlyNeedsDescription} onChange={e => setOnlyNeedsDescription(e.target.checked)}>只看待补说明</Checkbox>
       </Space>
       {problems.map(({ k, p }) => <Alert key={k} className="wm-mkt-alert" type={p!.type} showIcon message={p!.text} />)}
+      {findingViews && viewIdx && <FoundViews key={q} found={found} index={viewIdx} onRetry={() => setViewIdx(null)} />}
       {loading ? <Skeleton active /> : shown.length > 0
         ? <div className="wm-mkt-grid">{shown.map((c) => <Card key={c.key} c={c} tab={tab} />)}</div>
-        : problems.length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={noMatch} />}
+        : findingViews && !viewIdx ? <Skeleton active />
+          : problems.length === 0 && found.length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={noMatch} />}
     </WmPage>
   );
 }

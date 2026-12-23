@@ -2351,6 +2351,34 @@
           }
         },
         {
+          "id": "list-views",
+          "route": "GET /api/bench-views",
+          "class": "normal",
+          "what": "清单带上各台视图的键和标题（市场里按名字找视图用）",
+          "vary": { "benches.0.created_at": 60000 },
+          "request": { "method": "GET", "path": "/api/bench-views?include=views", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "245", "etag": "W/\"f5-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "benches": [
+                {
+                  "slug": "demo",
+                  "title": "示例台",
+                  "created_by": "user:alpha",
+                  "created_at": 1893456000000,
+                  "department_id": "",
+                  "team_host": "",
+                  "team": "",
+                  "workbench_id": null,
+                  "views": [{ "key": "overview", "title": "总览" }, { "key": "entry", "title": "补录" }]
+                }
+              ]
+            }
+          }
+        },
+        {
           "id": "view-get-missing-version",
           "route": "GET /api/bench-views/:bench/view",
           "class": "invalid",

@@ -5,6 +5,8 @@
   · 管理员多一个「连接器」，卡片数 = MCP 上游条数（没有就说为什么空）；
   · 切分类改地址（?k=），只剩那一类；空的一类说为什么空；
   · 一个来源读不到只在它那一类给提示，别的照常；应答形状不对不带崩整页；
+  · 搜索框里按名字找台里的数据视图：点进搜索框才去读、只读一次；排在卡片上面，写明在哪个台，点了直接打开那一份；
+    先给 9 份、其余点「再看」；测试与演示默认不列；没读到照实说、能再试；进不去任何台的人不提这件事（清单用合成的应答，真台真人那一遍在 bench-cell-edit-browser.py）；
   · 管理员才有「管理工作台」，点进去是原来的工作台表格（/market/manage，顶栏「工作台市场 / 管理工作台」）。"""
 import json, sys, urllib.request
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
@@ -123,6 +125,60 @@ with sync_playwright() as p:
     pg2.goto(M + '/market?k=流程'); pg2.wait_for_selector('.ant-alert')
     check('流程 403：说「你的账号现在不能查看流程」，不弹口令', pg2.locator('.ant-alert', has_text='你的账号现在不能查看流程').count() == 1 and pg2.locator('.ant-modal').count() == 0)
     pg2.close()
+
+    # 按名字找数据视图
+    NAMES = {'benches': [{'slug': 's1', 'title': '合成库存台', 'workbench_id': 7, 'views': [{'key': f'v{i}', 'title': f'列表盘点 {i}'} for i in range(12)]},
+                         {'slug': 's2', 'title': '另一个台（演示）', 'workbench_id': 9, 'views': [{'key': 'd', 'title': '列表盘点样例'}]}]}
+    asked, answer, held = [], {'r': (200, NAMES)}, []
+    pg3 = ctx.new_page(); pg3.set_default_timeout(10000); slow(pg3)
+    def names_route(r):
+        asked.append(r.request.url)
+        if answer['r'] is None: held.append(r)
+        else: r.fulfill(status=answer['r'][0], content_type='application/json', body=json.dumps(answer['r'][1]))
+    pg3.route('**/api/bench-views?include=views', names_route)
+    box, hits, more, trouble = (pg3.locator(f'[data-testid={t}]') for t in ('mkt-search', 'mkt-view', 'mkt-views-more', 'mkt-views-problem'))
+    def opened(): pg3.goto(M + '/market'); pg3.wait_for_selector('[data-testid=mkt-card]')
+    opened()
+    check('没点搜索框：不去读视图', asked == [], asked)
+    box.click(); soft(lambda: pg3.wait_for_function('() => document.activeElement?.dataset.testid === "mkt-search"')); box.fill('盘点'); hits.first.wait_for()
+    check('对上的视图先给 9 份，写着一共几份、还有几份；只对上视图时不说「没有找到」', pg3.locator('.ant-empty').count() == 0 and hits.count() == 9 and pg3.locator('.wm-mkt-views-title').inner_text().split() == ['数据视图', '12'] and more.inner_text().split() == ['再看', '3', '份'], (hits.count(), pg3.locator('.wm-mkt-views').inner_text()[-40:]))
+    check('一份一格：视图名、在哪个台，点了去那一份', hits.first.inner_text().split('\n') == ['列表盘点 0', '合成库存台'] and hits.first.get_attribute('href') == '/use/7/v0', hits.first.inner_text())
+    more.click(); soft(lambda: pg3.wait_for_function('() => document.querySelectorAll("[data-testid=mkt-view]").length === 12'))
+    check('点「再看」：全列出来，按钮收掉', hits.count() == 12 and more.count() == 0, hits.count())
+    box.fill('列表盘'); soft(lambda: more.wait_for())
+    check('换了搜的词：又从 9 份开始', hits.count() == 9 and more.count() == 1, hits.count()); box.fill('盘点')
+    demo = pg3.get_by_role('main').get_by_label('显示测试与演示'); total = pg3.locator('.wm-mkt-views-title span'); was = total.inner_text(); demo.check()
+    soft(lambda: pg3.wait_for_function("() => document.querySelector('.wm-mkt-views-title span')?.textContent === '13'"))
+    check('标了演示的台：勾了「显示测试与演示」才列', [was, total.inner_text()] == ['12', '13'], [was, total.inner_text()]); demo.uncheck()
+    only = pg3.get_by_role('main').get_by_label('只看待补说明'); only.check(); soft(lambda: pg3.wait_for_function('() => !document.querySelector("[data-testid=mkt-views]")'))
+    check('勾了「只看待补说明」：不混进视图', hits.count() == 0); only.uncheck(); hits.first.wait_for()
+    pg3.locator('[data-testid="mkt-tab-流程"]').click(); soft(lambda: pg3.wait_for_function('() => !document.querySelector("[data-testid=mkt-views]")'))
+    check('在「流程」里搜：不列视图', hits.count() == 0 and '视图' not in box.get_attribute('placeholder')); pg3.locator('[data-testid="mkt-tab-工作台"]').click(); hits.first.wait_for()
+    check('在「工作台」里搜：照列；从头到尾只去读了一次', hits.count() == 9 and len(asked) == 1, asked)
+    box.fill(wbs[0]['name']); pg3.locator('[data-testid=mkt-card]').first.wait_for()
+    check('只对上卡片：不出视图那一段', pg3.locator('[data-testid=mkt-views]').count() == 0 and trouble.count() == 0)
+    box.fill('谁也对不上'); pg3.locator('.ant-empty-description').wait_for()
+    check('都没对上：说没有找到', '没有找到含「谁也对不上」' in pg3.locator('.ant-empty-description').inner_text())
+    box.fill('列表'); hits.first.wait_for(); pg3.locator('[data-testid=mkt-card]').first.wait_for()
+    pg3.set_viewport_size({'width': 1100, 'height': 700})
+    check('列宽和下面的卡片同一套：左右边对得齐', pg3.evaluate("() => { const [a, b] = [...document.querySelectorAll('.wm-page-body .wm-mkt-grid')].map((g) => getComputedStyle(g).gridTemplateColumns); return !!a && a === b; }"))
+    pg3.set_viewport_size({'width': 390, 'height': 844}); hits.first.wait_for()
+    check('390 宽：一行一份，不横向溢出', pg3.evaluate("() => { const r = [...document.querySelectorAll('[data-testid=mkt-view]')].map((e) => e.getBoundingClientRect()); return r[1].top > r[0].bottom && r.every((x) => x.right <= innerWidth) && document.documentElement.scrollWidth <= innerWidth; }"))
+    pg3.set_viewport_size({'width': 1440, 'height': 900})
+    answer['r'] = None; opened(); box.click(); box.fill('盘点'); soft(lambda: pg3.locator('.wm-page-body .ant-skeleton').wait_for())
+    check('视图还没读到、卡片也没对上：先等着，不抢着说没有找到', len(held) == 1 and pg3.locator('.wm-page-body .ant-skeleton').count() == 1 and pg3.locator('.ant-empty').count() == 0, len(held))
+    held[0].fulfill(status=200, content_type='application/json', body=json.dumps(NAMES)); hits.first.wait_for()
+    answer['r'] = (500, {'error': 'boom'}); opened(); box.click(); box.fill('盘点'); soft(lambda: trouble.wait_for())
+    check('没读到：照实说，卡片照搜', trouble.count() == 1 and '数据视图没读到，搜到的可能不全' in trouble.inner_text() and hits.count() == 0, trouble.all_inner_texts())
+    answer['r'] = (200, NAMES)
+    if trouble.count(): trouble.locator('button').click()
+    soft(lambda: hits.first.wait_for())
+    check('点「再试一次」：读到了就列出来，那句话收掉', hits.count() == 9 and trouble.count() == 0)
+    answer['r'] = (200, {'benches': NAMES['benches'] + [{'slug': 's3', 'title': '库坏了的台', 'workbench_id': 3, 'views': None}]}); opened(); box.click(); box.fill('盘点'); soft(lambda: hits.first.wait_for())
+    check('有一个台没读到：写明几个，别的照列', trouble.count() == 1 and '有 1 个台的数据视图没读到' in trouble.inner_text() and hits.count() == 9, trouble.all_inner_texts())
+    answer['r'] = (403, {'error': 'bench_views_forbidden'}); opened(); box.click(); box.fill('盘点'); pg3.locator('.ant-empty-description').wait_for()
+    check('一个台都进不去的人：不提视图，照常说没有找到', hits.count() == 0 and trouble.count() == 0 and '没有找到含「盘点」' in pg3.locator('.ant-empty-description').inner_text())
+    pg3.close()
 
     # 管理员
     set_token(pg)

@@ -455,6 +455,8 @@ export async function updateBenchTableCell(bench: string, target: TableContext, 
   } catch { return {status: 0, body: null}; }
 }
 export const listBenchViews = () => benchViewsGet('/api/bench-views');
+/** 同一份台清单，各台多带视图的键和标题（市场里按名字找视图） */
+export const listBenchViewNames = () => benchViewsGet('/api/bench-views?include=views');
 export const getBenchViewDoc = (bench: string) => benchViewsGet(`/api/bench-views/${encodeURIComponent(bench)}/view`);
 /** 视图台页面的入口：ref 写卡片 id 或台标识。200 时 body 是 BenchEntry；读不到的、不存在的、没开台库的、还没有视图描述的都是同一个 404（页面照原来的方式打开卡片）；没登录 401 */
 export type BenchEntry = { bench: { slug: string; title: string; workbench_id: number | null; /** 卡片现在的名字：只给能改名的人；没有对应卡片是 null */ card_title?: string | null }; version: number; title: string; default_view: string; views: { key: string; title: string; report_only?: boolean }[]; has_report_only?: boolean; can: { rename: boolean; /** 能进这个台的 MCP 管理页（#904） */ mcp: boolean; /** 能批台上的 MCP 申请 */ mcp_decide: boolean; /** 能看这个台的报告（报告第 1 步 PR D） */ reports: boolean; /** 能对报告回应 */ respond: boolean; /** 能管理这个台的视图，可切换「显示全部（含取数块）」（#1237） */ manage_views?: boolean; /** 能进入数据集退役与恢复页 */ dataset_lifecycle?: boolean } };

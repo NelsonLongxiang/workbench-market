@@ -11,11 +11,13 @@
  *   E3 （统筹 11-20）领域 ops 撤了：ops 的台照样 403
  *   E4 只有 dept:legacy、没有同名领域：台绑不到 legacy 上（404 没有领域）
  *   E6 「以某人的身份看」（/api/principals/:id/access）对台的动作带领域范围：和 E1～E4 实际进不进得去一致
+ *   E7 带视图名的台清单（?include=views，市场里按名字找视图用）：给谁看哪个台的视图名，和他打不打得开那个台一致；仅供报告取数的不列；
+ *      一个台的库坏了只影响它自己；没建过库的台不会因为列一次清单就建出库来
  *   E5 绑台：绑到撤了的领域拒（409）；只有领域的能绑；领域不在的 404
  *
  *   node scripts/areas-scope-test.mjs
  */
-import { mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from './owned-script-fixture.mjs';
@@ -102,6 +104,42 @@ try {
     };
     check(s.ops === 403 && s.area === 404 && s.spec === 403 && s.sales === 403,
       'E2（#12，部门清退后）只持 dept:ops 的人：领域 ops 在、没撤也进不去 ops 的台（dept: 一律不认）；领域 ops 读不到（404）、定不了规范（403）；sales 的台 403', s);
+  }
+
+  // ---- E7 ----（要在 E3 撤领域之前）
+  {
+    const lister = SESSIONS.claimsAdmin; // 自定义角色只点名「列台」：清单里看得到有哪些台，一个也打不开
+    await call('GET', '/api/auth/viewer', { session: lister });
+    await call('POST', '/api/roles/guest/copy', { body: { id: 'bench-lister', name: '合成·只列台' } });
+    await call('PUT', '/api/roles/bench-lister', { body: { permissions: [{ actions: ['bench-store.bench-list'] }] } });
+    await call('POST', '/api/roles/bench-lister/approve');
+    const made = [await issue('user:claims-admin', 'bench-lister', '*')];
+    const doc = (title, views) => ({ base: 0, note: '首版', doc: { title, views: views.map(([key, name, reportOnly]) => ({ key, title: name, ...(reportOnly ? { report_only: true } : {}), blocks: [{ type: 'table', title: name, query: { dataset: 'd' }, column_labels: { a: '合成列' } }] })) } });
+    for (const slug of ['b-bare', 'b-never', 'b-broken']) made.push((await call('POST', '/api/bench-views', { session: P.boss, body: { slug, title: slug } })).status);
+    made.push((await call('PUT', '/api/bench-views/b-bare/datasets/d', { session: P.boss, body: { columns: [{ name: 'a', type: 'text' }] } })).status);
+    made.push((await call('PUT', '/api/bench-views/b-sales/view', { session: P.boss, body: doc('合成销售', [['src', '合成取数', true], ['board', '合成看板']]) })).status);
+    made.push((await call('PUT', '/api/bench-views/b-ops/view', { session: P.boss, body: doc('合成运营', [['src', '只有取数', true]]) })).status);
+    const file = (slug) => join(data, 'bench-stores', `${slug}.sqlite`);
+    writeFileSync(file('b-broken'), 'x'.repeat(8192));
+    check(made.join() === '200,201,201,201,200,200,200', 'E7（准备）只能列台的角色；没有视图、没建过库、库坏了的台各一个；两个台各有视图', made);
+    const list = async (session, q = '?include=views') => { const r = await call('GET', `/api/bench-views${q}`, { session }); return { status: r.status, rows: r.json?.benches ?? null }; };
+    const names = (r) => r.rows && Object.fromEntries(r.rows.map((b) => [b.slug, b.views]).sort());
+    const seen = { boss: await list(P.boss), beta: await list(P.beta), lister: await list(lister), nf: await list(P.nf), anon: (await fetch(`${base}/api/bench-views?include=views`, { headers: REMOTE })).status };
+    check(!existsSync(file('b-never')) && existsSync(file('b-bare')), 'E7 列一次清单不会给没建过库的台建出库来');
+    const board = [{ key: 'board', title: '合成看板' }];
+    check(JSON.stringify(names(seen.boss)) === JSON.stringify({ 'b-bare': [], 'b-broken': null, 'b-never': [], 'b-ops': [{ key: 'src', title: '只有取数' }], 'b-sales': board }),
+      'E7 管理层：各台的视图名都在；仅供取数的不列（全是取数的才列）；库坏了的那个台给 null，别的照常', names(seen.boss));
+    check(JSON.stringify(names(seen.beta)) === JSON.stringify({ 'b-sales': board }) && seen.nf.status === 403 && seen.anon === 401,
+      'E7 领域成员只有自己领域那个台的视图名；没有授予的 403、没登录 401', { beta: names(seen.beta), nf: seen.nf.status, anon: seen.anon });
+    check(seen.lister.status === 200 && seen.lister.rows.length === 5 && seen.lister.rows.every((b) => JSON.stringify(b.views) === '[]'), 'E7 只能列台、打不开台的人：清单照给，一个视图名都不给', names(seen.lister));
+    const odd = [];
+    for (const [who, session] of [['boss', P.boss], ['beta', P.beta], ['lister', lister], ['nf', P.nf]]) for (const slug of ['b-bare', 'b-never', 'b-broken', 'b-ops', 'b-sales']) {
+      const opens = (await call('GET', `/api/bench-views/${slug}/entry`, { session })).status === 200, named = !!seen[who].rows?.find((b) => b.slug === slug)?.views?.length;
+      if (opens !== named) odd.push(`${who} ${slug}：打开 ${opens}、给名字 ${named}`);
+    }
+    check(odd.length === 0, 'E7 四个人对五个台：给不给视图名，和打不打得开一致', odd);
+    const plain = await list(P.boss, ''), other = await list(P.boss, '?include=x');
+    check([plain, other].every((r) => r.status === 200 && r.rows.length === 5 && r.rows.every((b) => !('views' in b))), 'E7 不带 include=views：和原来一样，不带视图名', { plain: plain.rows?.[0], other: other.rows?.[0] });
   }
 
   // ---- E3 ----

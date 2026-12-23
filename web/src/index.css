@@ -809,7 +809,7 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-page-spin { display: block; margin: var(--wm-space-12) auto; }
 /* ---------- 工作台市场（照原型 3fbfd0b 的 #/market：分类胶囊、三列卡片） ---------- */
 .wm-mkt-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: var(--wm-space-1); margin-bottom: var(--wm-space-4); }
-.wm-mkt-search { margin-left: auto; width: 220px; height: 32px; box-sizing: border-box; }
+.wm-mkt-search { margin-left: auto; width: 260px; height: 32px; box-sizing: border-box; }
 .wm-mkt-tab {
   height: 32px; padding: 0 var(--wm-space-4); border: 0; border-radius: var(--wm-radius-full); background: transparent; cursor: pointer;
   color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body); font-family: inherit; display: inline-flex; align-items: center;

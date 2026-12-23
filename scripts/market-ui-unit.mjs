@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** 工作台市场页的纯函数单测（web/src/market-view.ts）：三个来源合成卡片、分类计数、读不到和空着时怎么说。数据都是合成的。 */
 import { readFileSync } from 'node:fs'
-import { COPY_PURPOSE_EXTRA, copyWorkbenchInitial, PURPOSE_PLACEHOLDER, PURPOSE_REQUIRED, purposeProblem, purposeRules, cockpitDirectory, directoryCards, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillFileOf, skillHref, skillLink, skillOf, skillProblem, skillSlugs, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, cardTags, connectorCards, detailProblem, filterCards, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
+import { COPY_PURPOSE_EXTRA, copyWorkbenchInitial, PURPOSE_PLACEHOLDER, PURPOSE_REQUIRED, purposeProblem, purposeRules, cockpitDirectory, directoryCards, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillFileOf, skillHref, skillLink, skillOf, skillProblem, skillSlugs, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, cardTags, connectorCards, detailProblem, filterCards, findViews, viewIndexOf, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -79,6 +79,24 @@ ok('「编辑」回管理页那一行：?q=台名（编码过）', manageHref('�
   ok('清单没取到（401 / 403 / 404 / 出错）或形状不对：当没有', benchSlugFor(403, list, 7) === null && benchSlugFor(404, { error: 'bench_views_off' }, 7) === null && benchSlugFor(200, { benches: 'x' }, 7) === null && benchSlugFor(200, null, 7) === null && benchSlugFor(200, { benches: [{ slug: 'x', workbench_id: '7' }] }, 7) === null);
   const doc = { view: { content: { views: [{ key: 'board', title: '利润看板' }, { key: 'rows', title: ' 商品明细 ' }, { key: 'nokey' }] } } };
   ok('视图的名字：取 view.content.views[].title；没写名字的不拿键顶替；没取到都是空', viewTitles(200, doc).join() === '利润看板,商品明细' && viewTitles(403, doc).length === 0 && viewTitles(200, { view: null }).length === 0);
+}
+
+// 搜索里按名字找数据视图：清单摊成一份一行、怎么算对上
+{
+  const list = { benches: [
+    { slug: 'stock', title: '合成库存台', workbench_id: 7, views: [{ key: 'turn', title: '周转看库存' }, { key: 'board', title: '库存总览' }, { key: 'reports', title: '库存报告' }, { key: 'a b', title: 'SKU 明细' }, { key: 'x' }] },
+    { slug: 'no-card', title: ' ', workbench_id: null, views: [{ key: 'v', title: '库存' }] },
+    { slug: 'demo', title: '合成台（演示）', workbench_id: 9, views: [{ key: 'v', title: '样例' }] },
+    { slug: 'broken', title: '库坏了的台', workbench_id: 8, views: null }, { views: [{ key: 'k', title: '没有台标识' }] }, null,
+  ] };
+  const idx = viewIndexOf(200, list), titles = (q) => findViews(idx.views, q).map((v) => v.title).join();
+  ok('视图清单：一份一行、带着在哪个台；形状不对的跳过；库没读到的台记个数', idx.views.map((v) => `${v.bench}/${v.title}`).join() === '合成库存台/周转看库存,合成库存台/库存总览,合成库存台/库存报告,合成库存台/SKU 明细,no-card/库存,合成台（演示）/样例' && idx.unread === 1 && !idx.failed, J(idx));
+  ok('视图的去处：有卡片的写卡片号，没有的写台标识；键编码进地址；键叫 reports 的走旧地址（/use/<台>/reports 是报告清单）', idx.views.map((v) => v.href).join() === '/use/7/turn,/use/7/board,/use/7?v=reports,/use/7/a%20b,/use/no-card/v,/use/9/v', J(idx.views.map((v) => v.href)));
+  ok('视图或台标了测试、演示的认得出，默认不列（和卡片同一个认法）', idx.views.filter((v) => v.testDemo).map((v) => v.title).join() === '样例' && viewIndexOf(200, { benches: [{ slug: 's', title: '台', views: [{ key: 'k', title: '看板（测试）' }] }] }).views[0].testDemo);
+  ok('没登录、一个台都进不去、入口关着：当没有，不报错；断网、5xx、形状不对：说没读到', [401, 403, 404].every((s) => { const x = viewIndexOf(s, { error: 'x' }); return !x.failed && x.views.length === 0; }) && [[0, null], [500, {}], [200, null], [200, { benches: 'x' }]].every(([s, b]) => viewIndexOf(s, b).failed));
+  ok('找视图：名字正好是它的排最前，再是以它开头的，再是中间带它的', titles('库存') === '库存,库存总览,库存报告,周转看库存', titles('库存'));
+  ok('找视图：几个词都要对上（视图名或台名），不分大小写；只对上台名的不列，那个台的卡片已经在下面', titles('sku') === 'SKU 明细' && titles('SKU') === 'SKU 明细' && titles(' 总览  库存台 ') === '库存总览' && titles('库存台') === '' && titles('总览 采购') === '' && titles('没有') === '');
+  ok('没写搜的词：一份也不列', findViews(idx.views, '').length === 0 && findViews(idx.views, '  ').length === 0 && findViews(idx.views, null).length === 0);
 }
 
 // #1229: presentation-only marker and filter scenarios.

@@ -53,6 +53,12 @@ with sync_playwright() as p:
     SIZES = "() => [...document.querySelectorAll('.wm-bb-table')[0].querySelectorAll('th, tr[data-row-key=\"[24]\"]')].map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.left) + '/' + Math.round(r.width) + '/' + Math.round(r.height); }).join(' ')"
     def total(): return pg.locator('.wm-bb-stat').inner_text()
 
+    print('零、在市场里按名字找到这份视图')
+    pg.goto(M + '/market'); pg.get_by_test_id('mkt-search').click(); pg.get_by_test_id('mkt-search').fill('全部 改格'); hit = pg.get_by_test_id('mkt-view'); hit.first.wait_for()
+    check('搜「视图名 台名」：正好这一份', hit.count() == 1 and hit.inner_text().split('\n') == ['全部', '合成改格台'], hit.all_inner_texts())
+    hit.click(); cell(24, 'qty').wait_for()
+    check('点了直接打开那一份', pg.url == f"{M}/use/{cfg['card']}/all", pg.url)
+
     pg.goto(f"{M}/use/{cfg['card']}"); cell(24, 'qty').wait_for()
 
     print('一、双击改、回车存')
