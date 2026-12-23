@@ -3,12 +3,13 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useRequest } from 'ahooks';
 import { App, Button, Result, Space, Spin, Tag, Tooltip, Typography } from 'antd';
 import { ExportOutlined, ReloadOutlined } from '@ant-design/icons';
-import { api, getBenchEntry, getMarketSettings } from '../api';
+import { api, getAuthMe, getBenchEntry, getMarketSettings } from '../api';
 import StatusBadge from '../components/StatusBadge';
 import GoFrame from '../components/GoFrame';
 import UseTopBar from '../components/UseTopBar';
-import { benchUseRef, benchUseText, isPatrolOff } from '../bench-link-view';
+import { BENCH_DENIED_TEXT, BENCH_DENIED_TITLE, benchAskText, benchUseRef, benchUseText, isPatrolOff } from '../bench-link-view';
 import { USE_SELF_TEXT, pointsAtMarket } from '../embed-guard';
+import { personLabel } from '../people';
 
 function usePatrolOff(): boolean {
   const [patrolOff, setPatrolOff] = useState(false);
@@ -58,7 +59,7 @@ export default function UseWorkbench() {
   // #1086：卡片地址是本站的 /use/<台>：这是一个数据视图台，还没对应到这张卡片。写明下一步；管理层带一个去台上的按钮（不在这里直接跳——入口按卡片 id 判权）
   const benchRef = benchUseRef(w.url, window.location.origin);
   if (benchRef !== null) {
-    return <UseBenchHint bench={benchRef} />;
+    return <UseBenchHint bench={benchRef} card={w} />;
   }
   // 登记的地址指向市场自己：不嵌（嵌出来就是市场套市场），说一句、给个回去的按钮
   if (pointsAtMarket(w.url, window.location.origin)) {
@@ -120,19 +121,36 @@ export default function UseWorkbench() {
   );
 }
 
-/** #1086 卡片地址指向本站台页面时：说清楚是哪个台、下一步做什么；台读得到名字就写名字（读不到不露台标识）；管理层看得到「去台上对应」 */
-function UseBenchHint({ bench }: { bench: string }) {
+/** #1086 卡片地址指向本站台页面时：再问一次台本身。读得到，是卡片还没对应：说清楚是哪个台、下一步做什么，写台名，管理层看得到「去台上对应」；
+ *  读不到，多半是没有查看权限：给一句能转给管理员的话（不露台标识）。两种以前都说成「还没对应」，没权限的人照着做也没用 */
+function UseBenchHint({ bench, card }: { bench: string; card: { id: number; name: string } }) {
   const nav = useNavigate();
-  const [info, setInfo] = useState<{ title: string | null; canLink: boolean }>({ title: null, canLink: false });
+  const [info, setInfo] = useState<{ title: string | null; canLink: boolean } | 'denied' | null>(null);
+  const [me, setMe] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     void getBenchEntry(bench).then((r) => {
-      if (!live || r.status !== 200 || !r.body || typeof r.body !== 'object') return;
-      const e = r.body as { bench?: { title?: unknown }; can?: { rename?: unknown } };
+      if (!live) return;
+      if (r.status === 404 || r.status === 401 || r.status === 403) { setInfo('denied'); return; }
+      const e = (r.status === 200 && r.body && typeof r.body === 'object' ? r.body : {}) as { bench?: { title?: unknown }; can?: { rename?: unknown } };
       setInfo({ title: typeof e.bench?.title === 'string' && e.bench.title.trim() ? e.bench.title.trim() : null, canLink: e.can?.rename === true });
     });
+    void getAuthMe().then((m) => { if (live && m?.authenticated) setMe(personLabel({ principal: m.login ?? '', display_name: m.display_name ?? null })); });
     return () => { live = false; };
   }, [bench]);
+  if (info === null) return <div className="wm-use-loading"><Spin size="large" /></div>;
+  if (info === 'denied') {
+    const ask = benchAskText(card, me);
+    return (
+      <div data-testid="use-bench-denied">
+        <Result status="info" title={BENCH_DENIED_TITLE} extra={<Button onClick={() => nav('/')}>返回全景</Button>}
+          subTitle={<>
+            {BENCH_DENIED_TEXT}
+            <Typography.Paragraph className="wm-use-ask" data-testid="use-bench-ask" copyable={{ text: ask, icon: ['复制', '已复制'], tooltips: false }}>{ask}</Typography.Paragraph>
+          </>} />
+      </div>
+    );
+  }
   return (
     <div data-testid="use-bench-hint">
       <Result status="info" title="这张卡片还没对应到数据视图台" subTitle={benchUseText(info.title)}

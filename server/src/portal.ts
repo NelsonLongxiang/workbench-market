@@ -11,12 +11,16 @@
 import express from 'express';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import { existsSync } from 'node:fs';
+import type { IncomingMessage } from 'node:http';
 import { join, posix } from 'node:path';
 import { svc } from './context.ts';
 import type { WorkbenchService } from './services/workbench.ts';
 import type { CookieService } from './services/cookie.ts';
 import { isInsideRoot } from './path-inside.ts';
 import { stripOutgoing } from './portal-forward-headers.ts';
+import { FRAME_NOTE_HEADERS, frameNote } from './login-page-shell.ts';
+import { asksForPage } from './login-gate.ts';
+import { unreachable } from './portal-failure.ts';
 
 
 export const goPrefix = /^\/go\/(\d+)(.*)$/;
@@ -42,6 +46,37 @@ export function verifyPortalSessionStrip(): { ok: boolean; reason: string | null
   ];
   const ok = cases.every(([cookie, want]) => { const h: { cookie?: string | string[] } = { cookie }; stripSessionIdCookie(h); return h.cookie === want; });
   return { ok, reason: ok ? null : 'session-id-forwarded' };
+}
+
+/** 台打不开时的应答：人点开的，给一页说明（为什么、下一步做什么，附上台的编号好去找管理员）；程序照旧拿 JSON。
+ *  页面里不写登记的地址和上游的报错原文（地址里可能带令牌） */
+export function sendFrameNote(req: IncomingMessage, res: express.Response, status: number, json: Record<string, unknown>, title: string, lines: string[], go?: { href: string; text: string; top?: boolean }): void {
+  if (!asksForPage(req)) return void res.status(status).json(json);
+  res.status(status).set(FRAME_NOTE_HEADERS).type('html').send(frameNote(title, lines, go));
+}
+
+/** 连不上台时的应答（代理的 error 钩子）。代理库缺省往框里写一行英文报错，带着 `主机/路径`——登记的地址里有 `?token=…` 时，令牌就原样给了看的人 */
+export function sendUnreachable(err: unknown, req: IncomingMessage, res: express.Response): void {
+  // 已经发出去一半，或正攒着上游的正文等着改写：断开，别把说明接在半截内容后面
+  if (res.destroyed || res.headersSent || (res as { _wmIntercepting?: boolean })._wmIntercepting) return void res.destroy();
+  const code = String((err as NodeJS.ErrnoException)?.code ?? ''), wid = (req as IncomingMessage & { goWid?: string }).goWid ?? '';
+  const { status, why } = unreachable(code), said = `${why ? `：${why}` : ''}。`;
+  sendFrameNote(req, res, status, { error: 'workbench_unreachable', reason: why ? code : 'unknown', message: `市场连不上这个台登记的地址${said}` }, '打不开这个台',
+    [`市场连不上它登记的地址${said}`, `过一会儿再试。一直打不开，就告诉管理员，台的编号是 ${wid}。`], { href: `/go/${wid}/`, text: '再试一次' });
+}
+
+/** 启动自检：连不上台时，应答里不带登记的地址和令牌。合成的请求和报错，页面、JSON 各走一遍真的应答函数，不碰任何台 */
+export function verifyPortalFailureQuiet(): { ok: boolean; reason: string | null } {
+  const secret = 'wm-self-probe-target';
+  const say = (accept: string): string => {
+    let out = '';
+    const res = { status: () => res, set: () => res, type: () => res, json: (v: unknown) => { out = JSON.stringify(v); return res; }, send: (v: unknown) => { out = String(v); return res; } };
+    const req = { url: `/?token=${secret}`, headers: { accept, host: secret }, goWid: '0', goOrigin: `http://${secret}`, goBase: `/${secret}`, goQuery: `?token=${secret}` };
+    sendUnreachable(Object.assign(new Error(`connect ECONNREFUSED http://${secret}/`), { code: 'ECONNREFUSED', address: secret }), req as unknown as IncomingMessage, res as unknown as express.Response);
+    return out;
+  };
+  const ok = ['text/html', 'application/json'].every((accept) => { const out = say(accept); return out !== '' && !out.includes(secret); });
+  return { ok, reason: ok ? null : 'portal-failure-echoes-target' };
 }
 
 /** 门户的处理函数：同 Express（返回值不用） */
@@ -72,7 +107,7 @@ export function createPortal(
     let origin = '', basePath = '', goQuery = '', goAuth = '';
     try {
       const w = wbById(Number(m[1]));
-      if (!w) return res.status(404).json({ error: `工作台不存在: ${m[1]}` });
+      if (!w) return sendFrameNote(req, res, 404, { error: `工作台不存在: ${m[1]}` }, '没有这个台', [`编号 ${m[1]} 的台已经删了，或者地址写错了。`], { href: '/market', text: '去工作台市场', top: true });
       if (w.url.startsWith('/sop/')) {
         // SOP 台：重写为 /sop/<slug>/… 后直接交给 SOP Runner 路由（同自产台坑：next() 不回流已注册路由）
         req.url = w.url.replace(/\/+$/, '') + (m[2] || '/');
@@ -141,7 +176,7 @@ export function createPortal(
         }
       }
     } catch {
-      return res.status(502).json({ error: `工作台地址非法: ${m[1]}` });
+      return sendFrameNote(req, res, 502, { error: `工作台地址非法: ${m[1]}` }, '打不开这个台', [`它登记的地址写得不对。请告诉管理员改一下，台的编号是 ${m[1]}。`]);
     }
     (req as express.Request & { goOrigin?: string }).goOrigin = origin;
     (req as express.Request & { goBase?: string }).goBase = basePath;
@@ -197,6 +232,8 @@ export function createPortal(
       return base + rest + (goQuery && !rest.includes('?') && !hasAuth ? goQuery : '');
     },
     on: {
+      // 连不上台：换成说得清下一步的一页（给了 error，代理库就不再写它那一行）；WebSocket 断开，和原来一样
+      error: (err, req, res) => { if ('writeHead' in res) sendUnreachable(err, req, res as express.Response); else res.destroy(); },
       // 凭据注入：前置中间件已解析好 req.goAuth（此处 req.url 已被 pathRewrite 改写，
       // 不能再从 URL 反查工作台——实测注入不达的根因）
       // Origin 改写：上游若做 Origin 校验（如 DSH web 的 authority 防护），浏览器经门户
@@ -277,7 +314,8 @@ export function createPortal(
           const wid0 = (req as express.Request & { goWid?: string }).goWid ?? '?';
           const base0 = (req as express.Request & { goBase?: string }).goBase ?? '';
           console.warn('[go-outside-base]', `/go/${wid0}/`, `base ${base0}`, '上游跳转落在台地址路径之外，已拦下');
-          const body = Buffer.from(JSON.stringify({
+          const page = asksForPage(req);
+          const body = Buffer.from(page ? frameNote('打不开这个台', ['它登记的地址带了一段路径，页面跳到了那段路径外面，市场接不上。', `请告诉管理员把登记的地址改成只到端口、不带路径，台的编号是 ${wid0}。`]) : JSON.stringify({
             error: 'go_redirect_outside_base',
             detail: `工作台 ${wid0} 的登记地址带路径 ${base0}，上游跳到了这个路径之外，门户无法映射（硬拼会逐跳叠加前缀）。请把该台地址改成上游的源（不带路径）。`,
           }));
@@ -287,7 +325,8 @@ export function createPortal(
           delete proxyRes.headers['content-length'];
           delete (proxyRes.headers as any)['transfer-encoding'];
           delete proxyRes.headers['content-encoding'];
-          proxyRes.headers['content-type'] = 'application/json; charset=utf-8';
+          proxyRes.headers['content-type'] = page ? 'text/html; charset=utf-8' : 'application/json; charset=utf-8';
+          if (page) proxyRes.headers['content-security-policy'] = FRAME_NOTE_HEADERS['Content-Security-Policy'];
           proxyRes.headers['cache-control'] = 'no-store';
           const origEnd = res.end.bind(res);
           (res as any).write = () => true; // 丢弃上游 3xx 正文

@@ -1,6 +1,7 @@
 /**
  * 登录这一路上几张小页面共用的外壳（#1588 用色照模板）：和登录门（/login）同一套样式——白卡片居中，主色按钮，输入框 36px 高。
- * 用它的：账号密码的表单页（login-providers/local）、走不通时的说明页（routes/login-flows.ts）、等管理员处理的页（login-gate.ts）。
+ * 用它的：账号密码的表单页（login-providers/local）、走不通时的说明页（routes/login-flows.ts）、等管理员处理的页（login-gate.ts）、
+ * 台打不开时框里的说明页（portal.ts 的 sendFrameNote）。
  *
  * 这些页的 CSP 只放行内联样式（style-src 'unsafe-inline'），引不了站内的令牌样式表，
  * 所以设计令牌的当前值直接写在 PAGE_TOKENS 里。scripts/local-login-page-unit.mjs 核它们和 web/src/design-tokens.ts 一致：
@@ -57,6 +58,15 @@ export function shell(title: string, body: string, other = true): string {
 export function note(title: string, lines: string[], back = true): string {
   return shell(title, lines.map((x) => `<p>${esc(x)}</p>`).join('') + (back ? '<a class="go" href="/login">回到登录页</a>' : ''), false);
 }
+/** 框里的说明页（/go/<id>/ 打不开台时）：和 note 同一个外壳，按钮去哪由调用方给；top 为真时在整个窗口里打开，不留在框里 */
+export function frameNote(title: string, lines: string[], go?: { href: string; text: string; top?: boolean }): string {
+  return shell(title, lines.map((x) => `<p>${esc(x)}</p>`).join('') + (go ? `<a class="go" href="${esc(go.href)}"${go.top ? ' target="_top"' : ''}>${esc(go.text)}</a>` : ''), false);
+}
+/** 框里的说明页的头：不缓存，除了内联样式什么都不放行。不限谁能内嵌：页面里只有字和一个打开页面的链接，没有能被骗着点出后果的东西 */
+export const FRAME_NOTE_HEADERS = {
+  'Cache-Control': 'no-store',
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'",
+} as const;
 /** 说明页的头：不缓存、不许内嵌；除了内联样式什么都不放行，也没有表单可交 */
 export const NOTE_HEADERS = {
   'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY',

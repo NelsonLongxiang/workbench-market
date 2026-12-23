@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** #1086 台和主页卡片的对应（web/src/bench-link-view.ts）：本站台页面地址怎么认、卡片状态怎么显示、选卡片清单、改对应的结果怎么说；
  *  加上 market-view 的卡片说法跟着走。数据都是合成的。 */
-import { benchUseRef, benchUseText, cardHealthKey, cardOptions, isPatrolOff, linkOutcome, patrolDisabledNotice, PENDING_LINK_PREFIX } from '../web/src/bench-link-view.ts';
+import { benchAskText, benchUseRef, benchUseText, cardHealthKey, cardOptions, isPatrolOff, linkOutcome, patrolDisabledNotice, PENDING_LINK_PREFIX } from '../web/src/bench-link-view.ts';
 import { workbenchCards } from '../web/src/market-view.ts';
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -16,6 +16,7 @@ const cards = workbenchCards([{ id: 1, name: '台卡', url: `${O}/use/demo`, las
 ok('主页卡片：本站台页面的卡片写「待对应」，别的离线照写离线', J(cards.map((c) => [c.name, c.usage])) === J([['台卡', '待对应'], ['外卡', '离线']]), J(cards.map((c) => c.usage)));
 ok('主页卡片：不传来源时照原来（旧调用方不变）', workbenchCards([{ id: 2, name: '外卡', url: 'http://x.test/', last_status: 'down' }])[0].usage === '离线');
 ok('打开说明：写了下一步；有台名写台名，没有不写台标识', benchUseText('合成台').includes('「合成台」') && benchUseText('合成台').includes('对应卡片') && benchUseText(null).includes('数据视图台，') && !benchUseText(null).includes('数据视图台「'));
+ok('没有查看权限：给管理员的话写卡片名、编号和账号；没名字、认不出账号时也成句', benchAskText({ id: 7, name: '合成台' }, '合成·甲') === '请给我开通「合成台」的查看权限，台的编号是 7，我的账号是 合成·甲。' && benchAskText({ id: 7, name: ' ' }, null) === '请给我开通「未命名」的查看权限，台的编号是 7。');
 ok('选卡片清单：只要启用的、id 正整数、有名字的，按名字排，写「名字（#id）」', J(cardOptions([{ id: 3, name: '乙' }, { id: 1, name: '甲' }, { id: 2, name: '停用的', enabled: false }, { id: 0, name: 'x' }, { id: 'a', name: 'y' }, null])) === J([{ value: 1, label: '甲（#1）' }, { value: 3, label: '乙（#3）' }]) && J(cardOptions(null)) === '[]');
 ok('改对应：办成了说变没变；409、403、404、断网各有说法；服务端中文句子照说', J(linkOutcome(200, { changed: true })) === J({ kind: 'ok', changed: true }) && linkOutcome(200, {}).changed === false
   && linkOutcome(409, { error: 'conflict' }).text.includes('已经对应了别的视图台') && linkOutcome(403, null).text.includes('管理层') && linkOutcome(404, null).text.includes('找不到') && linkOutcome(0, null).text.includes('连不上')

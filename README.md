@@ -475,7 +475,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   grant-scope-view.ts（授予范围的展示口径：scope_name（领域名；dept: 范围取同标识的领域名，取不到是 null）和 scope_effect（all / area / dept / none），给授予列表、单条、/api/auth/me、以某人的身份看用；只用于展示，不参与放行）
   skill-shadow.ts（技能影子副本：推一版（migrate-layerfs 和补推共用，推完读回摘要一致才记 succeeded）、定时补推（挂在根上下文上随之停·对外断开时整轮跳过、不记失败·LayerFS 没配置不做·连不上这一轮停下、日志只在通断变化时打·异常的版本退避·二进制记 skipped））
   login-gate.ts（全站登录门 WM_LOGIN_GATE：enforce 时页面 302 登录、API 401）
-  login-page-shell.ts（登录这一路上小页面的外壳：账号密码的表单页、走不通时的说明页、等管理员处理的页共用；和登录门同一套样式，设计令牌的当前值写在这里，单测核对）
+  login-page-shell.ts（登录这一路上小页面的外壳：账号密码的表单页、走不通时的说明页、等管理员处理的页、台打不开时框里的说明页共用；和登录门同一套样式，设计令牌的当前值写在这里，单测核对）
   mcp-tool-list-bus.ts（在线会话的工具表通知：GET /mcp 挂上的流登记在这里，授予一变就写 notifications/tools/list_changed；只在内存，满了不再挂）
   mcp-tools.ts（MCP 工具注册表）
   mcp-scope.ts（#452 单台授权 工具@台 共用严格解析与目标台判定：parseGrant / strictScopedSlug / resolveScopedTarget）
@@ -489,6 +489,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   portal-observation.ts（无敏感原文的被动计数）
   portal.ts（/go/ 反代·白屏五层+登录态）
   portal-access.ts（门户按台访问范围 all/admin/listed、凭据默认收紧、HTTP/WS同判与审计）
+  portal-failure.ts（连不上台时按错误码给状态码和一句人话；纯函数，不带登记的地址和报错原文）
   skill-snap-path.ts（技能快照的磁盘相对路径，只此一处：`skill-snapshots/<encodeURIComponent(全 slug)>/v<n>`；服务端发布和 scripts/skill-import.mjs、scripts/skill-upload-one.mjs 写快照都用它，snapshot_path 存这个相对形，跨源同名技能各有各的目录，#183、#810）
   upload-tickets.ts（MCP 上传票：先申请、再直传——票只存 sha256、只能用一次、10 分钟过期、每会话 20 张、全局 1000 张，只在内存里；发票在 skill_file_put / app_files_upload 不带内容时，用票在 PUT /api/mcp-rest/uploads/<票>）
   download-tickets.ts（MCP 附件短时下载票：app_files_list 带 ticket_for_id 申请——只读、只绑一份文件和发票的会话，票只存 sha256、2 分钟过期、默认 1 次最多 5 次、每会话 20 张、全局 1000 张，只在内存里；用票在 GET /api/mcp-rest/downloads/<票>，用票时再核会话、授权、台和文件）

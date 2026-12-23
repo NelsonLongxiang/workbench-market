@@ -254,6 +254,17 @@ body .ant-card:not(.ant-card-hoverable) { box-shadow: var(--wm-shadow-1); }
   background: var(--wm-color-page);
 }
 
+/* 没有查看权限时，转给管理员的那句话：白卡片，居中，不铺满整行 */
+.ant-typography.wm-use-ask {
+  max-width: 480px;
+  margin: var(--wm-space-4) auto 0;
+  padding: var(--wm-space-3) var(--wm-space-4);
+  border: 1px solid var(--wm-color-border);
+  border-radius: var(--wm-radius-lg);
+  background: var(--wm-color-surface);
+  text-align: left;
+}
+
 .wm-use-bar {
   display: flex;
   align-items: center;

@@ -554,7 +554,12 @@
           "what": "上游连不上：代理回 504，正文里的端口是本实例的",
           "vary": { "$location": ["port"] },
           "request": { "method": "GET", "path": "/go/8/", "headers": {} },
-          "response": { "status": 504, "type": "", "headers": { "transfer-encoding": "chunked", "vary": "Origin", "x-powered-by": "Express" }, "body": "Error occurred while trying to proxy: 127.0.0.1:<市场端口>/" }
+          "response": {
+            "status": 504,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "166", "etag": "W/\"a6-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "workbench_unreachable", "reason": "ECONNREFUSED", "message": "市场连不上这个台登记的地址：那边没有程序在听，多半是台没在运行。" }
+          }
         },
         {
           "id": "broken-url",

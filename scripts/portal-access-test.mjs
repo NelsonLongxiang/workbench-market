@@ -171,7 +171,7 @@ try {
   ok('A3 门户账号先被登录门拦（401）', (await req(B, 'GET', `/go/${wPlain.body.id}/`, sess(SESSIONS.portal))).status === 401);
   // A4 页面与 WS
   r = await req(B, 'GET', `/go/${wBear.body.id}/`, { ...internal, ...PAGE });
-  ok('A4 页面导航被拒 → 403 HTML', r.status === 403 && typeof r.body === 'string' && r.body.includes('只给管理员'), `${r.status}`);
+  ok('A4 页面导航被拒 → 403 HTML：说只给管理员、下一步找谁、台的编号，去市场的按钮跳出框', r.status === 403 && typeof r.body === 'string' && r.body.includes('只给管理员') && r.body.includes(`台的编号是 ${wBear.body.id}。`) && r.body.includes('href="/market" target="_top"') && r.headers.get('x-wm-access-denied') === 'not-admin', `${r.status} ${String(r.body).slice(-300)}`);
   n0 = hitCount();
   const wsDenied = await rawWs(E.PORT, `/go/${wTok.body.id}/ws`, { 'x-forwarded-for': '198.51.100.7', cookie: `session_id=${SESSIONS.alpha}` });
   ok('A4 WS：内部员工连 admin 台被断开、上游零命中', !wsDenied.includes('101') && hitCount() === n0, JSON.stringify(wsDenied.slice(0, 40)));
