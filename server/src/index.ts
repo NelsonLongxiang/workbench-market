@@ -4623,7 +4623,7 @@ const runIdParam = (v: unknown): number => { if (!/^\d+$/.test(String(v))) throw
 registerMcpRestRoutes(http, { wrap, serveMcpOpenApi, mcpGatewaySession, mcpAudit, mcpRegisteredNames, MCP_REST_DENIED_HINT, mcpInvokeTool, mcpPublicOrigin, mcpRestSession, mcpToolAllowsApp, mcpToolAllowsSopRun, mcpRestRun, bad, getApp, appFilesQuota, APP_FILES_MAX, UPLOAD_MAX, uploadMonthDir, uploadFileName, appFileStoreCore, MCP_REST_BASE, upload, fixFileName, fileSha256, sendStoredFile, restFileItem, mcpRestRunReadable, runIdParam, sopRunRow, runReadCapHeader,
   takeUploadTicket: (token) => uploadTickets.take(token), uploadTicketSession, takeDownloadTicket: (token) => downloadTickets.take(token), dropDownloadTicket: (token) => downloadTickets.drop(token), openDownloadTicket, noteDownloadRejected, skillStageIncomingPath, skillStageFromFile, mcpByRef, mcpResultAccess,
   benchImageTarget, benchImageIngest: (input) => ingestBenchImage({ ...input, config: benchImageIngestConfig() }) });
-import { goPrefix, moduleProxy, stripSessionIdCookie, verifyPortalSessionStrip } from './portal.ts';
+import { goPrefix, moduleProxy, sendFrameNote, stripSessionIdCookie, verifyPortalFailureQuiet, verifyPortalSessionStrip } from './portal.ts';
 import { registerPortalRoutes } from './routes/portal.ts';
 import { stripIncoming as stripPortalForward, verifyPortalForwardStrip, useMarketTokenCheck } from './portal-forward-headers.ts';
 useMarketTokenCheck((token) => mcpSessionByToken(token) !== null); // 门户转发时认得市场的 MCP 会话令牌，摘掉不往台带
@@ -4646,9 +4646,11 @@ const portalAccessHttp: express.RequestHandler = (req, res, next) => {
     if (decision.allow) return next();
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-WM-Access-Denied', decision.reason);
-    const message = decision.reason === 'anonymous' ? '需要先登录。' : decision.reason === 'not-admin' ? '这个工作台只给管理员打开。' : '这个工作台只给指定人员打开。';
-    if (req.headers['sec-fetch-dest'] === 'document' || String(req.headers.accept ?? '').includes('text/html')) return res.status(403).type('html').send('<!doctype html><meta charset="utf-8"><title>无权访问</title><p>'+message+'</p>');
-    res.status(403).json({ error: 'workbench_access_denied', reason: decision.reason, message });
+    const id = goPrefix.exec(req.url ?? '')?.[1] ?? '', anonymous = decision.reason === 'anonymous';
+    const message = anonymous ? '需要先登录。' : decision.reason === 'not-admin' ? '这个工作台只给管理员打开。' : '这个工作台只给指定人员打开。';
+    sendFrameNote(req, res, 403, { error: 'workbench_access_denied', reason: decision.reason, message }, anonymous ? '需要先登录' : '你还打不开这个台',
+      [anonymous ? '这个台要登录以后才能打开。' : message, ...(anonymous ? [] : [`要用它，请告诉管理员把你加进名单，台的编号是 ${id}。`])],
+      anonymous ? { href: `/login?next=${encodeURIComponent(`/use/${id}`)}`, text: '去登录', top: true } : { href: '/market', text: '去工作台市场', top: true });
   }, next);
 };
 registerPortalRoutes(http, wbById, { serveApp, readActiveManifest, renderSopRunner, appsRoot, authorize: portalAccessHttp }); // 门户 /go/（路由在 routes/portal.ts），挂在原来两层中间件的位置
@@ -4781,7 +4783,7 @@ const goServer = registerSurface(app, 'market', PORT, () => {
 
 const controlServer = SURFACE_PORTS.control ? registerSurface(app, 'control', SURFACE_PORTS.control) : undefined;
 
-void startupSecurity.run({ market: goServer, control: controlServer, gatewayOn: MCP_GATEWAY_ON, nodeEnv: process.env.NODE_ENV, loginGate: loginGate.mode, appDataRead: APP_DATA_READ, sopRunWrite: SOP_RUN_WRITE, benchViews: BENCH_VIEWS.on, outbound: outboundOff() ? verifyOutboundGate : undefined, sessionSeal: sealSelfCheck, sessionRenewal: () => renewalSelfCheck(SESSION_LIFE), appendOnly: appendOnlySelfCheck, sessionLegacyTtl: SESSION_LEGACY_ONLY, portalForward: verifyPortalForwardStrip, portalSessionStrip: verifyPortalSessionStrip, decisionCardsByPerson: decisionCardsByPersonSelfCheck }).then((result) => {
+void startupSecurity.run({ market: goServer, control: controlServer, gatewayOn: MCP_GATEWAY_ON, nodeEnv: process.env.NODE_ENV, loginGate: loginGate.mode, appDataRead: APP_DATA_READ, sopRunWrite: SOP_RUN_WRITE, benchViews: BENCH_VIEWS.on, outbound: outboundOff() ? verifyOutboundGate : undefined, sessionSeal: sealSelfCheck, sessionRenewal: () => renewalSelfCheck(SESSION_LIFE), appendOnly: appendOnlySelfCheck, sessionLegacyTtl: SESSION_LEGACY_ONLY, portalForward: verifyPortalForwardStrip, portalSessionStrip: verifyPortalSessionStrip, portalFailure: verifyPortalFailureQuiet, decisionCardsByPerson: decisionCardsByPersonSelfCheck }).then((result) => {
   if (!result.passed) return refuseUnsafeStartup();
   startupPassed(); // 放开启动闸：事项回填这类后台任务从这里开始（自检没过不开始）
   startRedis();

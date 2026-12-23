@@ -118,12 +118,16 @@ export function holdPage(res: express.Response, others: string[] = []): void {
 /** OA 共享切换器与应用中心的同源路径（routes/oa-switcher.ts）：无身份也放行，只读 */
 const OA_SWITCHER_PUBLIC: ReadonlySet<string> = new Set(['/oa-apps.json', '/oa-switcher.css', '/oa-switcher.js', '/oa-app-center.html', '/oa-app-center.js', '/app-center']);
 
-/** 想要页面的请求（浏览器导航）：给 302；其余给 401 JSON */
-function wantsPage(req: IncomingMessage): boolean {
-  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+/** 是人点开的页面（整页或框里），还是程序来取数。浏览器只对 https 和本机地址带 Sec-Fetch-*，内网 http 下看 Accept */
+export function asksForPage(req: IncomingMessage): boolean {
   const dest = String(req.headers['sec-fetch-dest'] ?? '');
   if (dest) return dest === 'document' || dest === 'iframe' || dest === 'frame';
   return String(req.headers.accept ?? '').includes('text/html');
+}
+/** 想要页面的请求（浏览器导航）：给 302；其余给 401 JSON */
+function wantsPage(req: IncomingMessage): boolean {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  return asksForPage(req);
 }
 
 /** 可信反代（WM_TRUSTED_PROXIES）：逗号分隔的 IP 或 CIDR（IPv4/IPv6），如容器里看到的 docker 网桥网关 172.17.0.1 或反代主机网段。

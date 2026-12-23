@@ -109,6 +109,7 @@ def on_bv(route):
     if rest == 'entry':
         log['entry'] += 1
         if mode['entry'] == '403': return fake(route, {'error': 'bench_views_forbidden'}, 403)
+        if mode['entry'] == '404': return fake(route, {'error': 'bench_not_found'}, 404)
         if mode['entry'] == '500': return fake(route, {'error': 'internal'}, 500)
         if mode['entry'] == '401': return fake(route, {'error': 'auth_required'}, 401)
         if mode['entry'] == 'one': return fake(route, {**ENTRY, 'views': ENTRY['views'][:1]})
@@ -601,6 +602,16 @@ with sync_playwright() as p:
     pg.goto(f"{M}/use/{cfg['self_card']}"); pg.wait_for_selector('[data-testid=use-bench-hint]')
     pg.wait_for_function("() => document.querySelector('[data-testid=use-bench-hint]')?.innerText.includes('合成·巡检台')")
     check('不是管理层：只有说明，没有「去台上对应」', pg.locator('[data-testid=use-bench-go]').count() == 0)
+    # 台本身也读不到（多半没有查看权限）：以前也说「还没对应、请管理层去对应」，照着做没用；现在给一句能转给管理员的话
+    mode['entry'] = '404'
+    pg.goto(f"{M}/use/{cfg['self_card']}"); pg.wait_for_selector('[data-testid=use-bench-denied]')
+    denied = pg.locator('[data-testid=use-bench-denied]').inner_text(); ask = pg.locator('[data-testid=use-bench-ask]').inner_text()
+    check('台也读不到：说多半没开通查看权限，不说「还没对应」，不露台标识', '查看权限' in denied and '还没对应' not in denied and pg.locator('[data-testid=use-bench-hint]').count() == 0 and SLUG not in denied, denied)
+    pg.locator('[data-testid=use-bench-ask] .ant-typography-copy').click()
+    try: pg.wait_for_selector('[data-testid=use-bench-ask] >> text=已复制', timeout=3000); copied = True
+    except Exception: copied = False
+    check('……给一句能转给管理员的话：写了卡片名、编号，点「复制」有回应', '合成·本站台卡' in ask and str(cfg['self_card']) in ask and copied, (ask, copied))
+    mode['entry'] = 'ok'
 
     print('十二、块锚点、本页目录、页签条（#1099）')
     mode['render'] = 'ok'; mode['entry'] = 'ok'

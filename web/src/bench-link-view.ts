@@ -49,6 +49,14 @@ export function benchUseText(title: string | null): string {
   return `这张卡片的地址是市场里的数据视图台${title ? `「${title}」` : ''}，从这里打不开。请管理层在台的页面顶栏点「对应卡片」，选这张卡片；对应好以后，从主页点这张卡片就直接进到数据视图页。`;
 }
 
+/** 卡片登记的就是本站台页面、台本身这个人也读不到时的说法。服务端对「没有权限」「台不存在」「还没有视图」的应答是一样的
+ *  （不透露是哪一种），所以两种可能都说；先给一句能直接转给管理员的话 */
+export const BENCH_DENIED_TITLE = '你还打不开这个数据视图台';
+export const BENCH_DENIED_TEXT = '多半是还没给你开通查看权限，把下面这句话发给管理员就行。也可能是这个台的视图还没做好。';
+export function benchAskText(card: { id: number; name: string }, me: string | null): string {
+  return `请给我开通「${card.name.trim() || '未命名'}」的查看权限，台的编号是 ${card.id}${me ? `，我的账号是 ${me}` : ''}。`;
+}
+
 /** 「对应卡片」里能选的卡片：启用的、id 是正整数的，按名字排；写成「名字（#id）」 */
 export function cardOptions(list: unknown): { value: number; label: string }[] {
   if (!Array.isArray(list)) return [];
