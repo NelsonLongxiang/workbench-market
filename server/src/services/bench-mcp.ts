@@ -409,7 +409,14 @@ export async function runBenchTool(s: BenchStore, toolName: string, input: unkno
   const ctx = { actor, at, idemKey: text(a.idempotency_key), note: text(a.note), rollback: a.rollback === true };
   const dataset = () => need(text(a.dataset), 'dataset（数据集名）');
   switch (toolName) {
-    case 'dataset_list': return { datasets: await s.datasets() };
+    case 'dataset_list': {
+      const all = await s.datasets();
+      if (a.dataset === undefined || a.dataset === null) return { datasets: all };
+      if (typeof a.dataset !== 'string' || !a.dataset) throw new BenchError('invalid', 'dataset 须为数据集名；要看全部就不写');
+      const one = all.filter((d) => d.name === a.dataset);
+      if (!one.length) throw new BenchError('not_found', `没有数据集 ${a.dataset.slice(0, 48)}`, [all.length ? `这个台有：${all.map((d) => d.name).join('、')}` : '这个台还没有数据集']);
+      return { datasets: one };
+    }
     case 'dataset_query': return s.query(a.query, a.params && typeof a.params === 'object' && !Array.isArray(a.params) ? a.params as Record<string, unknown> : {});
     case 'dataset_snapshots': return { snapshots: await s.snapshots(dataset()) };
     case 'view_get': {

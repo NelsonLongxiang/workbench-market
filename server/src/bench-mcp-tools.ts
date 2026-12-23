@@ -213,7 +213,7 @@ const VIEW_DOC_MIN: Schema = {
 };
 
 export const BENCH_TOOL_DEFS: BenchToolDef[] = [
-  tool('dataset_list', 'read', '这个台有哪些数据集：列定义（含显示名和取值说明 values——某个取值是什么业务意思看这里）、主键、行数、占多少字节、上次谁在什么时候改的', obj({}, [])),
+  tool('dataset_list', 'read', '这个台有哪些数据集：列定义（含显示名和取值说明 values——某个取值是什么业务意思看这里）、主键、行数、占多少字节、上次谁在什么时候改的。只要其中一个就写 dataset：大的台整份清单有一百多 KB', obj({ dataset: { type: 'string', description: '只回这一个数据集的定义；不写就回全部' } }, [])),
   tool('dataset_query', 'read', `按查询描述读一个数据集（筛选、分组、聚合、排序；不写 SQL）。例：1 月各区域 result 为 bad 的行数——{ dataset, filter: [{ col: "day", op: "prefix", value: "2026-01" }, { col: "result", op: "=", value: "bad" }], group: ["region"], measures: [{ fn: "count", as: "n" }], sort: [{ col: "n", dir: "desc" }] }。${SKILL}`, obj({ query: QUERY, params: { type: 'object', description: '查询描述里 $名字 的取值' } }, ['query'])),
   tool('dataset_snapshots', 'read', '列出一个数据集现有的快照', obj({ dataset: DATASET }, ['dataset'])),
   tool('view_get', 'read', '读视图描述：不写 version 读现在生效的那一版', obj({ version: { type: 'integer', minimum: 1 } }, [])),

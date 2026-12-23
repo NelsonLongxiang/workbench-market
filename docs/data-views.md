@@ -94,7 +94,7 @@
 | `dataset_append` | 只追加。适合流水 |
 | `dataset_delete_rows` | 按主键删行。给的主键一行也没对上时什么都不做（结果里删除数是 0） |
 | `dataset_query` | 用第五节的查询描述读，和页面读到的一样 |
-| `dataset_list` | 列出本台的数据集、列定义、行数、上次更新时间和更新者 |
+| `dataset_list` | 列出本台的数据集、列定义、行数、上次更新时间和更新者；写 `dataset` 只回那一个 |
 | `dataset_snapshots` | 列出一个数据集现有的快照：编号、为什么留的、多少行、谁、什么时候 |
 | `dataset_snapshot` | 手工留一份快照 |
 | `dataset_restore` | 把数据退回到某一份快照 |
