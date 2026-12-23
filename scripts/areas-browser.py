@@ -244,20 +244,18 @@ with sync_playwright() as p:
         # 放行后重读时主体清单读不到：保留上次读到的候选，不清成「没有可选的人」；卡片上提示再试一次，再试一次读到了提示就收起
         ctx, pg = open_page(b)
         buy = card(pg, 'syn-buy')
-        buy.locator('[data-testid=area-lead-open]').click(); buy.locator('[data-testid=area-lead-pick]').click()
-        soft(lambda: pg.locator('.ant-select-dropdown:visible .ant-select-item-option').first.wait_for(timeout=10000))  # 等候选人的下拉选项出来
-        pg.locator('.ant-select-dropdown:visible .ant-select-item-option', has_text='合成甲').click()
+        buy.locator('[data-testid=area-lead-open]').click(); pick_options(pg, 'syn-buy')
+        pg.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option', has_text='合成甲').click()
         state['principals_fail'] = True; sent.clear(); buy.locator('[data-testid=area-lead-save]').click()
         until(pg, lambda: any(x['path'] == '/api/principals' for x in sent))  # 放行后重读，主体清单这一次读不到
         soft(lambda: pg.wait_for_function("() => document.querySelector('[data-testid=area-card][data-area=syn-buy] [data-testid=area-status]')?.innerText === '在用'", timeout=10000))
         fin = card(pg, 'syn-fin')
         fin.locator('[data-testid=area-lead-open]').click()
-        soft(lambda: fin.locator('[data-testid=area-lead-candidates-err]').wait_for(timeout=10000))
-        fin.locator('[data-testid=area-lead-pick]').click()
-        soft(lambda: pg.locator('.ant-select-dropdown:visible .ant-select-item-option').first.wait_for(timeout=10000))  # 等候选人的下拉选项出来
-        opts = pg.locator('.ant-select-dropdown:visible .ant-select-item-option').all_inner_texts()
+        # 提示出来的那一下卡片会往下挤，等画完再点下拉，不然可能点空（本机压着跑时红过一次）
+        soft(lambda: fin.locator('[data-testid=area-lead-candidates-err]').wait_for(timeout=10000)); painted(pg)
+        opts, why = pick_options(pg, 'syn-fin')
         hint = fin.locator('[data-testid=area-lead-candidates-err]')
-        check('重读时主体清单读不到：下拉仍是上次读到的候选（合成丙），不变成「没有可选的人」；卡片上提示候选人没读到、再试一次', opts == ['合成丙'] and hint.count() == 1 and '再试一次' in hint.inner_text(), (opts, hint.count()))
+        check('重读时主体清单读不到：下拉仍是上次读到的候选（合成丙），不变成「没有可选的人」；卡片上提示候选人没读到、再试一次', opts == ['合成丙'] and hint.count() == 1 and '再试一次' in hint.inner_text(), (opts if why is None else why, hint.count()))
         pg.keyboard.press('Escape')
         state['principals_fail'] = False; sent.clear()
         fin.locator('[data-testid=area-lead-candidates-retry]').click()
