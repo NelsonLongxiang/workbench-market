@@ -14,10 +14,6 @@ import { isStartupProbeRequest } from './startup-security-self-probe.ts';
 import { root } from './root-context.ts';
 import { endpointKey, normalizeEndpoint, storedKeyFold } from './endpoint-key.ts';
 
-function flushRows(rows: [string, string, number][]) {
-  addEndpointHits(rows);
-}
-
 try {
   const n = foldResultRows();
   if (n) console.log(`[stats] 取结果的旧计数行按天并好，并掉 ${n} 行，次数不变`);
@@ -25,17 +21,19 @@ try {
 
 /** 内存累计 + 5s 批量落库：避免每命中同步写放大（token-smoke 直连读库曾撞 database is locked）。挂在根上下文的 effect 上，卸载时一起停 */
 const pending = new Map<string, number>();
+/** 把攒着的一批写掉：每 5 秒一次、读统计之前、进程退出前。写不进去就丢这一批，不挡业务 */
+export function flushEndpointStats(): void {
+  if (pending.size === 0) return;
+  const rows: [string, string, number][] = [];
+  for (const [key, hits] of pending) {
+    const i = key.lastIndexOf('|');
+    rows.push([key.slice(0, i), key.slice(i + 1), hits]);
+  }
+  pending.clear();
+  try { addEndpointHits(rows); } catch { /* 落库失败丢本批，不阻塞业务 */ }
+}
 root.effect(() => {
-  const flushTimer = setInterval(() => {
-    if (pending.size === 0) return;
-    const rows: [string, string, number][] = [];
-    for (const [key, hits] of pending) {
-      const i = key.lastIndexOf('|');
-      rows.push([key.slice(0, i), key.slice(i + 1), hits]);
-    }
-    pending.clear();
-    try { flushRows(rows); } catch { /* 落库失败丢本批，不阻塞业务 */ }
-  }, 5_000);
+  const flushTimer = setInterval(flushEndpointStats, 5_000);
   flushTimer.unref?.();
   return () => { clearInterval(flushTimer); };
 }, 'endpoint-stats.flush(5s)');
@@ -71,12 +69,7 @@ export function endpointStatsMiddleware(): express.RequestHandler {
 
 /** templates：现在登记着的路由路径，合并旧行用 */
 export function statsPayload(templates: readonly string[]): { endpoints: { endpoint: string; total: number; by_day: Record<string, number> }[]; generated_at: string } {
-  if (pending.size > 0) { // 读前冲刷，视图不滞后于在途计数
-    const rows2: [string, string, number][] = [];
-    for (const [key, hits] of pending) { const i = key.lastIndexOf('|'); rows2.push([key.slice(0, i), key.slice(i + 1), hits]); }
-    pending.clear();
-    try { flushRows(rows2); } catch { /* 忽略 */ }
-  }
+  flushEndpointStats(); // 读前冲刷，视图不滞后于在途计数
   const fold = storedKeyFold(templates);
   const map = new Map<string, { endpoint: string; total: number; by_day: Record<string, number> }>();
   for (const r of endpointHitRows()) {

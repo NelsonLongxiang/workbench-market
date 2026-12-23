@@ -6,7 +6,7 @@
  *  权威来源：面只按 **req.socket.localPort** 判（内核给的、客户端改不了），不看 Host、不看 X-Forwarded-*。
  *  Host 只用于拼显示链接与 Origin 比对；内容面若需按 Host 选 target，由内容模块自己在本面内做白名单。
  *  WS upgrade 不经过 Express：调用方在每个 server 上挂 'upgrade'，用 surfaceOf(req) 同样判面（req.socket 照样可用）。 */
-import type { Server, IncomingMessage } from 'node:http';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { Express } from 'express';
 import { defineConfig, loadConfig } from './config.ts';
 
@@ -71,6 +71,7 @@ export function registerSurface(app: Express, name: SurfaceName, port: number, o
   if (surfaces.some((s) => s.port === port)) throw new Error(`端口 ${port} 已注册为面 ${surfaces.find((s) => s.port === port)!.name}`);
   const server = host ? app.listen(port, host, onListen) : app.listen(port, onListen);
   surfaces.push({ name, port, server });
+  trackInflight(server);
   // 业务面绑不上时由启动自检拒绝启动（reason 只写 surface-not-listening），这里补一行带错误码的原因（如 EADDRINUSE）便于排查
   if (name === 'market') server.on('error', (e) => console.error(`[surfaces] 业务面监听 ${host ?? '*'}:${port} 失败：${String((e as NodeJS.ErrnoException)?.code ?? (e as Error)?.message ?? e)}`));
   if (name !== 'market') {
@@ -95,6 +96,33 @@ export function surfacePort(name: SurfaceName): number | null {
 
 export function allSurfaceServers(): Server[] {
   return surfaces.map((s) => s.server);
+}
+
+/** 各面上还没答完的请求，停机时等的就是它们 */
+const inflight = new Set<ServerResponse>();
+let draining = false;
+function trackInflight(server: Server): void {
+  server.prependListener('request', (_req, res) => {
+    inflight.add(res);
+    res.once('close', () => inflight.delete(res));
+    if (draining) res.setHeader('Connection', 'close'); // 停机中，老连接上又来的请求照答，答完断开这条连接
+  });
+}
+/** 挂着的通知流：自己的（GET /mcp）和经门户转的，都不会自己结束 */
+const isEventStream = (res: ServerResponse): boolean => res.headersSent && String(res.getHeader('content-type') ?? '').startsWith('text/event-stream');
+
+/**
+ * 停机：不再接新连接，等正在办的请求答完，最多等 limitMs。
+ * 通知流和 WebSocket 不等（等它们就永远等不完），进程退出时一起断。
+ * 交回没等到的请求数；0 是都答完了。
+ */
+export async function drainSurfaces(limitMs: number): Promise<number> {
+  draining = true;
+  for (const server of allSurfaceServers()) server.close();
+  const waiting = () => [...inflight].filter((res) => !isEventStream(res)).length;
+  const end = Date.now() + limitMs;
+  while (waiting() > 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
+  return waiting();
 }
 
 /** 浏览器标记：现代浏览器的非 GET/HEAD 请求一律带 Origin；Sec-Fetch-Site 只在 https/回环时有，作补充。

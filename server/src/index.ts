@@ -25,7 +25,7 @@ import { initializeTaskCenter, taskCenterSteps, taskView, taskListView, taskCent
 import { recordAppDataEvent, cancelTaskCenterDeliveries, kickWorkbenchEvents, startWorkbenchEventWorker, registerWorkbenchEventRoutes } from './workbench-events.ts';
 import cors from 'cors';
 import { createPortalObservation } from './portal-observation.ts';
-import { addressesPublicMarketHttps, allSurfaceServers, marketAliasOrigins, marketPublicOrigin, browserMarked, originIsThisSurface, publicBusinessConfirmationOrigin, rawLoopback, registerSurface, surfaceOf, surfacePorts, surfaceUrl } from './surfaces.ts';
+import { addressesPublicMarketHttps, allSurfaceServers, drainSurfaces, marketAliasOrigins, marketPublicOrigin, browserMarked, originIsThisSurface, publicBusinessConfirmationOrigin, rawLoopback, registerSurface, surfaceOf, surfacePorts, surfaceUrl } from './surfaces.ts';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createReadStream, createWriteStream } from 'node:fs';
@@ -3256,7 +3256,7 @@ import { loadTokensCss } from './design-tokens-css.ts';
 import { closeYglUpstreams, yglHomeProblem, yglUpstreamRpc } from './mcp-stdio-upstream.ts';
 import { loadExtensions, extensionRoutesMode, assertExtensionNamespaces } from './extensions.ts';
 import { authorizeRunRead, issueRunReadCap, runReadGrantCreate, runReadGrantRevoke, runReadCapRevokeAll } from './sop-read-auth.ts';
-import { endpointStatsMiddleware } from './endpoint-stats.ts';
+import { endpointStatsMiddleware, flushEndpointStats } from './endpoint-stats.ts';
 import { fetchMainFiles, normalizeSource, SourceError, SOURCE_BRANCH } from './github-source.ts';
 import { checkRecord, parseContract, type DataContract } from './app-data-contract.ts';
 import { sniff, type Sniff } from './file-sniff.ts';
@@ -4802,21 +4802,26 @@ function refuseUnsafeStartup(): void {
   process.exit(1);
 }
 
-// P1-3（#147）：优雅关闭——停巡检→WAL checkpoint(db.close)→server.close（容器 stop 不丢写）
+// P1-3（#147）：优雅关闭——停巡检→等正在办的请求答完（最多 5 秒，挂着的通知流和 WebSocket 不等）→进度、计数、高频变量落库→WAL checkpoint(db.close)。
+// 有请求一直不答也要走到关库；整个过程 8 秒还没完才强行退出（容器 stop 不丢写）
 let shuttingDown = false;
+const DRAIN_SECONDS = 5;
 async function shutdown(sig: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log('[shutdown] ' + sig + ' received——停止接受新请求');
   if (timer) clearTimeout(timer);
-  const deadline = setTimeout(() => { console.error('[shutdown] checkpoint_or_request_drain_timeout'); process.exit(1); }, 8000);
+  const t0 = Date.now();
+  const deadline = setTimeout(() => { console.error('[shutdown] checkpoint_timeout'); process.exit(1); }, 8000);
   deadline.unref?.();
   try {
-    await Promise.all(allSurfaceServers().map(srv => new Promise<void>(resolve => { srv.close(() => resolve()); })));
+    const left = await drainSurfaces(DRAIN_SECONDS * 1000);
+    if (left) console.error(`[shutdown] ${left} 个请求 ${DRAIN_SECONDS} 秒没答完，不再等`);
     await runCheckpoints.close();
+    flushEndpointStats(); // 采纳统计攒着的最后一批
     try { await flushHotVars(); } catch { console.error('[shutdown] hot_vars_flush_failed'); } // 高频变量退出前落一次（Redis 不通就留给下次起来时落）
     db.close();
-    clearTimeout(deadline);
+    console.log(`[shutdown] 已落库、关库，用了 ${Date.now() - t0} 毫秒`);
     process.exit(0);
   } catch {
     console.error('[shutdown] sqlite_checkpoint_failed');
