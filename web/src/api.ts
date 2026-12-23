@@ -403,7 +403,10 @@ export async function getBenchView(ref: { bench: string; view: string }, params:
   try {
     const q = new URLSearchParams({ view: ref.view });
     for (const [k, v] of Object.entries(params)) if (typeof v === 'string' && v !== '') q.set(`p.${k}`, v);
-    const r = await fetch(`/api/bench-views/${encodeURIComponent(ref.bench)}/render?${q}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+    const get = () => fetch(`/api/bench-views/${encodeURIComponent(ref.bench)}/render?${q}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+    let r = await get();
+    // 算超时了：要扫的数据这时多半已经读进内存，马上再取一次就成（刚上线、机器正忙时会这样）。只多取一次，还不成就照实说
+    if (r.status === 504) r = await get();
     const body = await r.json().catch(() => null) as { error?: string } | null;
     return { status: r.status, body: r.ok ? body : null, error: typeof body?.error === 'string' ? body.error : undefined };
   } catch { return { status: 0, body: null }; }
