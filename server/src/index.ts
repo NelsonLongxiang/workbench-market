@@ -1514,7 +1514,7 @@ async function activateAppVersion(slug: string, vRaw: unknown): Promise<object> 
     if (!base) throw new HttpError(502, `v${v} 为冷版本且 layerfs 服务未配置——拒回滚（不切指针）`);
     let rebuilt = false;
     try {
-      const fr = await fetch(base.replace(/\/+$/, '') + '/v1/projects/' + encodeURIComponent(layerfsProjectName(slug)) + '/branches/release/commits/' + encodeURIComponent(vrow.commit_id) + '/files', { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(10000) });
+      const fr = await fetch(base.replace(/(?<!\/)\/+$/, '') + '/v1/projects/' + encodeURIComponent(layerfsProjectName(slug)) + '/branches/release/commits/' + encodeURIComponent(vrow.commit_id) + '/files', { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(10000) });
       if (fr.ok) {
         const fj = await fr.json() as { files: { path: string; content: string }[] };
         for (const f of fj.files) { const abs = join(dir2, f.path); mkdirSync(join(abs, '..'), { recursive: true }); writeFileSync(abs, f.content, 'utf8'); }
@@ -1589,7 +1589,7 @@ async function layerfsPublish(project: string, files: { path: string; content: s
     const { base, token } = layerfsServiceBase();
     if (!base) return null; // 未配置=不启用（契约 §1）
     // #94 契约 v1（监督席 direct-440fb53c）：项目+分支两级路由
-    const res = await fetch(base.replace(/\/+$/, '') + '/v1/projects/' + encodeURIComponent(project) + '/branches/' + encodeURIComponent(branch) + '/publish', {
+    const res = await fetch(base.replace(/(?<!\/)\/+$/, '') + '/v1/projects/' + encodeURIComponent(project) + '/branches/' + encodeURIComponent(branch) + '/publish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ files, message }),
@@ -1641,7 +1641,7 @@ async function deleteAppCascade(slug: string, card: { deleter: CardDeleter; conf
   if (base && !reserved) {
     let remote: Response;
     try {
-      remote = await fetch(base.replace(/\/+$/, '') + '/v1/projects/' + encodeURIComponent(layerfsProjectName(slug)), {
+      remote = await fetch(base.replace(/(?<!\/)\/+$/, '') + '/v1/projects/' + encodeURIComponent(layerfsProjectName(slug)), {
         method: 'DELETE', headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000),
       });
     } catch (e) {
@@ -2158,7 +2158,7 @@ async function postReceipt(targetUrl: string, row: { run_id: number; task_id: st
     context_id: row.context_id,
     message: row.payload,
   };
-  const url = `${targetUrl.replace(/\/+$/, '')}/a2a/direct`;
+  const url = `${targetUrl.replace(/(?<!\/)\/+$/, '')}/a2a/direct`;
   // OriginClaim：回执同样带绑定形式信封（#64 关窗后未签名的回执会被对端拒收）
   const bodyText = JSON.stringify(body);
   const r = await fetch(url, {
@@ -2367,7 +2367,7 @@ function issueUploadTicket(t: Omit<UploadTicket, 'issuedAt' | 'expiresAt' | 'ses
   if (session === undefined) throw new HttpError(403, '上传票只发给 MCP 会话');
   const { token, expiresAt } = uploadTickets.issue({ ...t, session });
   const path = `/api/mcp-rest/uploads/${token}`;
-  const url = `${origin.replace(/\/+$/, '')}${path}`;
+  const url = `${origin.replace(/(?<!\/)\/+$/, '')}${path}`;
   return {
     upload_url: url,
     upload_path: path,
@@ -2443,7 +2443,7 @@ async function issueDownloadTicket(a: AppRow, args: any, subject: string, origin
   const { token, ref, expiresAt } = downloadTickets.issue({ ...owner, slug: a.slug, appId: a.id, appCreatedAt: a.created_at, fileId: f.id, size: f.size, sha256, storagePath: String(f.storage_path), maxUses });
   record({ action: 'download-ticket.issue', owner, appSlug: a.slug, app: a, fileId: f.id, ticketRef: ref, allowed: true, outcome: 'allow', reason: null, statusCode: 200 });
   const path = `/api/mcp-rest/downloads/${token}`;
-  const url = `${origin.replace(/\/+$/, '')}${path}`;
+  const url = `${origin.replace(/(?<!\/)\/+$/, '')}${path}`;
   return {
     download_url: url,
     download_path: path,
@@ -2768,7 +2768,7 @@ async function rebuildWmSkills(trigger: string): Promise<{ ok: boolean; deleted_
   // ① 整库删（服务删项目·卷·备份——已删技能分支随之灭）
   let deleted = false;
   try {
-    const r = await fetch(base.replace(/\/+$/, '') + '/v1/projects/' + LAYERFS_SKILLS_PROJECT, { method: 'DELETE', headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(15000) });
+    const r = await fetch(base.replace(/(?<!\/)\/+$/, '') + '/v1/projects/' + LAYERFS_SKILLS_PROJECT, { method: 'DELETE', headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(15000) });
     deleted = r.ok;
   } catch { deleted = false; }
   // ② 活技能当前版本重发布（旧 commit_id 清——重建后历史 commit 失效；回滚过的技能分支头即回滚到的版本）
@@ -2936,7 +2936,7 @@ function serveApp(req: express.Request, res: express.Response) {
         }
         const { base, token } = layerfsServiceBase();
         if (!base) return res.status(502).json({ error: '冷版本需 layerfs 服务（未配置）' });
-        const fr = await fetch(base.replace(/\/+$/, '') + '/v1/projects/' + encodeURIComponent(layerfsProjectName(m[1])) + '/branches/release/commits/' + encodeURIComponent(vrow.commit_id) + '/files', { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(10000) });
+        const fr = await fetch(base.replace(/(?<!\/)\/+$/, '') + '/v1/projects/' + encodeURIComponent(layerfsProjectName(m[1])) + '/branches/release/commits/' + encodeURIComponent(vrow.commit_id) + '/files', { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(10000) });
         if (!fr.ok) return res.status(502).json({ error: `冷回读服务 HTTP ${fr.status}` });
         const fj = await fr.json() as { files: { path: string; content: string }[] };
         const hitFile = fj.files.find((f) => f.path === rel) ?? (!posix.extname(rel) ? fj.files.find((f) => f.path === 'index.html') : undefined);
@@ -3050,7 +3050,7 @@ function layerfsReadiness(): Promise<'healthy' | 'unhealthy' | 'unreachable'> {
     let status: 'healthy' | 'unhealthy' | 'unreachable';
     try {
       const { base } = layerfsServiceBase();
-      const r = await fetch(base.replace(/\/+$/, '') + '/healthz', { signal: AbortSignal.timeout(2500) });
+      const r = await fetch(base.replace(/(?<!\/)\/+$/, '') + '/healthz', { signal: AbortSignal.timeout(2500) });
       status = r.ok ? 'healthy' : 'unhealthy';
     } catch { status = 'unreachable'; }
     layerfsProbe = { at: Date.now(), status };
@@ -3260,6 +3260,7 @@ import { endpointStatsMiddleware, flushEndpointStats } from './endpoint-stats.ts
 import { flushDatasetReads } from './services/bench-dataset-reads.ts';
 import { fetchMainFiles, normalizeSource, SourceError, SOURCE_BRANCH } from './github-source.ts';
 import { checkRecord, parseContract, type DataContract } from './app-data-contract.ts';
+import { timeLimitSelfCheck } from './time-limit.ts';
 import { sniff, type Sniff } from './file-sniff.ts';
 import { checkRunData, extractFieldRules, fileListRows, type FieldRule } from './sop-field-rules.ts';
 
@@ -3980,7 +3981,7 @@ const accessNext = (ref: string) => `批了就立即生效：回头调 access_in
 
 /** 对外基址：设了 MARKET_PUBLIC_URL 用它（反代/TLS 终止后 req.protocol 不可信），否则按本次请求的主机 */
 function mcpPublicOrigin(req: express.Request): string {
-  const pub = (process.env.MARKET_PUBLIC_URL ?? '').replace(/\/+$/, '');
+  const pub = (process.env.MARKET_PUBLIC_URL ?? '').replace(/(?<!\/)\/+$/, '');
   return pub || `${req.protocol}://${req.get('host') ?? 'localhost'}`;
 }
 /** MCP 内嵌 REST 的入口（initialize 与 access_info 告诉 agent：大文件与资源走 REST） */
@@ -4784,7 +4785,7 @@ const goServer = registerSurface(app, 'market', PORT, () => {
 
 const controlServer = SURFACE_PORTS.control ? registerSurface(app, 'control', SURFACE_PORTS.control) : undefined;
 
-void startupSecurity.run({ market: goServer, control: controlServer, gatewayOn: MCP_GATEWAY_ON, nodeEnv: process.env.NODE_ENV, loginGate: loginGate.mode, appDataRead: APP_DATA_READ, sopRunWrite: SOP_RUN_WRITE, benchViews: BENCH_VIEWS.on, outbound: outboundOff() ? verifyOutboundGate : undefined, sessionSeal: sealSelfCheck, sessionRenewal: () => renewalSelfCheck(SESSION_LIFE), appendOnly: appendOnlySelfCheck, sessionLegacyTtl: SESSION_LEGACY_ONLY, portalForward: verifyPortalForwardStrip, portalSessionStrip: verifyPortalSessionStrip, portalFailure: verifyPortalFailureQuiet, decisionCardsByPerson: decisionCardsByPersonSelfCheck }).then((result) => {
+void startupSecurity.run({ market: goServer, control: controlServer, gatewayOn: MCP_GATEWAY_ON, nodeEnv: process.env.NODE_ENV, loginGate: loginGate.mode, appDataRead: APP_DATA_READ, sopRunWrite: SOP_RUN_WRITE, benchViews: BENCH_VIEWS.on, outbound: outboundOff() ? verifyOutboundGate : undefined, sessionSeal: sealSelfCheck, sessionRenewal: () => renewalSelfCheck(SESSION_LIFE), appendOnly: appendOnlySelfCheck, timeLimit: timeLimitSelfCheck, sessionLegacyTtl: SESSION_LEGACY_ONLY, portalForward: verifyPortalForwardStrip, portalSessionStrip: verifyPortalSessionStrip, portalFailure: verifyPortalFailureQuiet, decisionCardsByPerson: decisionCardsByPersonSelfCheck }).then((result) => {
   if (!result.passed) return refuseUnsafeStartup();
   startupPassed(); // 放开启动闸：事项回填这类后台任务从这里开始（自检没过不开始）
   startRedis();
@@ -4858,7 +4859,7 @@ goServer.on('upgrade', async (req, socket, head) => {
   }
   const rq = req as typeof req & { goOrigin?: string; goBase?: string; goQuery?: string; goAuth?: string };
   rq.goOrigin = u.origin;
-  rq.goBase = u.pathname.replace(/\/+$/, '');
+  rq.goBase = u.pathname.replace(/(?<!\/)\/+$/, '');
   rq.goQuery = u.search;
   if (w.auth?.type === 'bearer') rq.goAuth = `Bearer ${w.auth.value}`;
   else if (w.auth?.type === 'basic') rq.goAuth = `Basic ${Buffer.from(w.auth.value, 'utf8').toString('base64')}`;

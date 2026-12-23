@@ -253,7 +253,7 @@ interface A2aStateRow {
 }
 
 async function fetchA2aTasks(timeoutMs = 5_000): Promise<{ ok: boolean; tasks: TaskEnvelope[]; latencyMs: number }> {
-  const base = config.a2aStateUrl.replace(/\/+$/, '');
+  const base = config.a2aStateUrl.replace(/(?<!\/)\/+$/, '');
   const key = config.a2aApiKey;
   const t0 = Date.now();
   try {

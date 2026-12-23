@@ -120,7 +120,7 @@ export function registerAppRoutes(app: HttpService, deps: AppDeps): void {
       const { base, token } = layerfsServiceBase();
       let shaMatch = false;
       try {
-        const fr = await fetch(base.replace(/\/+$/, '') + '/v1/projects/' + encodeURIComponent(layerfsProjectName(a.slug)) + '/branches/release/commits/' + encodeURIComponent(out.commit_id) + '/files', { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+        const fr = await fetch(base.replace(/(?<!\/)\/+$/, '') + '/v1/projects/' + encodeURIComponent(layerfsProjectName(a.slug)) + '/branches/release/commits/' + encodeURIComponent(out.commit_id) + '/files', { headers: token ? { Authorization: `Bearer ${token}` } : {} });
         const fj = await fr.json() as { files: { path: string; content: string }[] };
         const { createHash: ch } = await import('node:crypto');
         const h1 = ch('sha256').update(JSON.stringify(files.map((f) => [f.path, ch('sha256').update(f.content, 'utf8').digest('hex')]))).digest('hex');

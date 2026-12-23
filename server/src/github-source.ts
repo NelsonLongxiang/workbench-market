@@ -18,9 +18,9 @@ export class SourceError extends Error {
 
 /** 规范化来源；非法一律 400。path 为空串表示仓库根。 */
 export function normalizeSource(repo: unknown, path: unknown): { repo: string; path: string } {
-  const r = String(repo ?? '').trim().replace(/^https:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
+  const r = String(repo ?? '').trim().replace(/^https:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/(?<!\/)\/+$/, '');
   if (!REPO_RE.test(r) || r.endsWith('/.') || r.endsWith('/..')) throw new SourceError(400, `source_repo 必须是 GitHub 仓库 owner/repo（得: ${String(repo ?? '')}）`);
-  const raw = String(path ?? '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const raw = String(path ?? '').trim().replace(/\\/g, '/').replace(/^\/+|(?<!\/)\/+$/g, '');
   if (raw === '') return { repo: r, path: '' };
   const p = posix.normalize(raw);
   if (p === '.' || p.startsWith('..') || p.includes('/../') || p.length > 200) throw new SourceError(400, `source_path 非法: ${String(path)}`);
@@ -29,7 +29,7 @@ export function normalizeSource(repo: unknown, path: unknown): { repo: string; p
 
 /** GitHub API 地址（测试换成假的）和读私有仓库用的令牌 */
 export const Config = defineConfig((env) => ({
-  apiBase: (env.WM_GITHUB_API || 'https://api.github.com').replace(/\/+$/, ''),
+  apiBase: (env.WM_GITHUB_API || 'https://api.github.com').replace(/(?<!\/)\/+$/, ''),
   token: env.WM_GITHUB_TOKEN || '',
 }));
 const config = loadConfig(Config);

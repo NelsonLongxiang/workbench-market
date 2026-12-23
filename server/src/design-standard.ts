@@ -37,7 +37,7 @@ function sections(doc: 'design' | 'patterns', body: string): Section[] {
   const out: Section[] = [];
   let cur: Section | null = null;
   for (const line of body.split(/\r?\n/)) {
-    const h = /^## (.+?)\s*$/.exec(line);
+    const h = /^## (.*\S)\s*$/.exec(line);
     if (h) { if (cur) out.push(cur); cur = { doc, heading: h[1], body: '' }; continue; }
     if (cur) cur.body += line + '\n';
   }

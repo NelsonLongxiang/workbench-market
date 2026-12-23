@@ -80,7 +80,7 @@ export async function pushSkillVersion(slug: string, v: any, deps: ShadowDeps, o
   let back = '';
   try {
     const { base, token } = layerfsServiceBase();
-    const fr = await fetch(base.replace(/\/+$/, '') + '/v1/projects/' + encodeURIComponent(LAYERFS_SKILLS_PROJECT) + '/branches/' + encodeURIComponent(`skill/${slug}`) + '/commits/' + encodeURIComponent(out.commit_id) + '/files', { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(10000) });
+    const fr = await fetch(base.replace(/(?<!\/)\/+$/, '') + '/v1/projects/' + encodeURIComponent(LAYERFS_SKILLS_PROJECT) + '/branches/' + encodeURIComponent(`skill/${slug}`) + '/commits/' + encodeURIComponent(out.commit_id) + '/files', { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(10000) });
     const fj = await fr.json() as { files?: { path: string; content: string }[] };
     if (fr.ok && Array.isArray(fj.files)) back = SkillService.filesDigest(fj.files).digest;
   } catch { back = ''; }
