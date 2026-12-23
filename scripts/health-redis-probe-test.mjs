@@ -146,7 +146,7 @@ async function startServer({ redisUrl, tag }) {
     if (child.exitCode !== null || child.signalCode !== null) return;
     const exited = once(child, 'exit');
     child.kill('SIGTERM');
-    await Promise.race([exited, new Promise((r) => setTimeout(r, 4000))]);
+    let wait; await Promise.race([exited, new Promise((r) => { wait = setTimeout(r, 4000); })]); clearTimeout(wait);
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
   };
   return { port, setMode, stop };

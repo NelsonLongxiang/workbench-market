@@ -53,7 +53,9 @@ const port = await freePort();
 const env = { ...process.env, NODE_ENV: 'test', MCP_GATEWAY: 'off', PORT: String(port), WM_CONTROL_PORT: '0', DATA_DIR: dir, WM_TRUSTED_PROXIES: '172.17.0.0/12, nope' };
 p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/src/index.ts'], { env, stdio: ['ignore', 'ignore', 'pipe'] });
 let err = ''; p.stderr.on('data', (c) => (err += c));
-const code = await Promise.race([new Promise((r) => p.on('exit', r)), new Promise((r) => setTimeout(() => r('timeout'), 40000))]);
+let deadline; // 用完要清：不清的话测试早就跑完了，进程还要干等到 40 秒才退出
+const code = await Promise.race([new Promise((r) => p.on('exit', r)), new Promise((r) => { deadline = setTimeout(() => r('timeout'), 40000); })]);
+clearTimeout(deadline);
 if (code === 'timeout') p.kill();
 ok('WM_TRUSTED_PROXIES 有非法项：拒绝启动并点名', code === 1 && /WM_TRUSTED_PROXIES 有非法项.*nope/.test(err), `code=${code} ${err.slice(-200)}`);
 
