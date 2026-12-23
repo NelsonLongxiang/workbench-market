@@ -26,7 +26,7 @@ import type { LoginSessionService } from '../../services/login-session.ts';
 import { PASSWORD_MIN, SIGNUP_PENDING_MAX_DEFAULT } from '../../services/local-account.ts';
 import { createHmac, randomBytes } from 'node:crypto';
 import { defineConfig, loadConfig } from '../../config.ts';
-import { esc, shell } from './page.ts';
+import { esc, shell } from '../../login-page-shell.ts';
 
 export const Config = defineConfig((env) => {
   const raw = String(env.WM_LOCAL_LOGIN ?? '').trim();

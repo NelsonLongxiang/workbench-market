@@ -31,6 +31,7 @@ import { BlockList, isIP } from 'node:net';
 import { browserMarked, rawLoopback } from './surfaces.ts';
 import { identity as identityService, IDENTITY_UNAVAILABLE, SESSION_COOKIE } from './identity.ts';
 import { APP_DL_TICKET_RE } from './app-dl-tickets.ts';
+import { NOTE_HEADERS, note } from './login-page-shell.ts';
 import type { LoginGateRouteDeps } from './routes/login-gate.ts';
 
 export type LoginGateMode = 'enforce' | 'off';
@@ -103,12 +104,15 @@ export function safeNext(v: unknown): string {
 
 /**
  * 等管理员处理的页：登录成功了，但停用了、还没对到主体、或者不是本组织的人。几种情况同一页、同一个状态码，逐字节相同，
- * 不透露系统里有没有这个人、是不是被停用了；也不叫人重新登录（重登没用），不给回登录页的链接。页上不带任何数据。
- * 登录方式的回调（routes/login-flows.ts）和登录门共用这一份
+ * 不透露系统里有没有这个人、是不是被停用了。页上不带任何数据。登录方式的回调（routes/login-flows.ts）和登录门共用这一份：
+ *   · 登录门（不给 others）：带着的登录态就是这样，重登没用，不叫人重新登录，也不给回登录页的链接；
+ *   · 回调（others 是站上别的登录方式，按钮上的字）：只说这种方式进不来，指回他平常点的那个按钮。第一次点「用认证中心登录」的人
+ *     多半有账号密码，那一种照常能用，不该让他以为进不来了。写什么只看站上配了哪几种，和来的是谁无关。
  */
-export function holdPage(res: express.Response): void {
-  res.status(403).set({ 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'" })
-    .type('html').send('<!doctype html><meta charset="utf-8"><title>等管理员处理</title><h1>等管理员处理</h1><p>登录成功了，但你的账号还需要管理员处理，处理好之前用不了本站。请联系管理员。</p>');
+export function holdPage(res: express.Response, others: string[] = []): void {
+  const lines = [`登录成功了，但你的账号还需要管理员处理，处理好之前${others.length ? '这种方式进不来' : '用不了本站'}。请联系管理员。`];
+  if (others.length) lines.push(`平常点${others.map((x) => `「${x}」`).join('或')}进来的，照旧点它就行。`);
+  res.status(403).set(NOTE_HEADERS).type('html').send(note('等管理员处理', lines, others.length > 0));
 }
 
 /** OA 共享切换器与应用中心的同源路径（routes/oa-switcher.ts）：无身份也放行，只读 */

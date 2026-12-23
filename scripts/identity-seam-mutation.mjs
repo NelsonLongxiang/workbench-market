@@ -306,7 +306,7 @@ const MUTANTS = [
   { id: 'pending-kept-forever', what: '待对接清单不清过期的', file: PRINCIPAL, suites: [FEISHU],
     find: "export const PENDING_DAYS = 30;", replace: 'export const PENDING_DAYS = 3650;' },
   { id: 'disabled-page-differs', what: '停用的人看到的等待页和没对到主体的不一样（透露这个人被停用了）', file: FLOWS, suites: [FEISHU],
-    find: "displayName: who.displayName, email: who.email });\n      return holdPage(res);\n    }\n    const session", replace: "displayName: who.displayName, email: who.email });\n      if (admitted.reason === 'disabled') return page(res, 403, '等管理员处理', '账号已停用。');\n      return holdPage(res);\n    }\n    const session" },
+    find: "displayName: who.displayName, email: who.email });\n      return holdPage(res, others());\n    }\n    const session", replace: "displayName: who.displayName, email: who.email });\n      if (admitted.reason === 'disabled') return page(res, 403, '等管理员处理', '账号已停用。');\n      return holdPage(res, others());\n    }\n    const session" },
   { id: 'auto-bind-over-existing', what: '自动对上时不管那个人是不是已经有别的飞书身份', file: PRINCIPAL, suites: [FEISHU],
     find: ' && !held && !already) {', replace: ' && !held) {' },
   { id: 'session-ignores-binding', what: '会话不核对凭的那条外部身份还绑没绑着', file: SESSIONS_SVC, suites: [FEISHU],

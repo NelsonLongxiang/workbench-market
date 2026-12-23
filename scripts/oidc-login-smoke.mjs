@@ -17,6 +17,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { spawn } from './owned-script-fixture.mjs';
 import { CLIENT, EVENTS_SECRET, PEOPLE, STATUS_TOKEN, signedEvent, startFakeOidc } from './oidc-fake.mjs';
 import { freePort } from './lib/free-port.mjs';
+import { instanceStartError, startWithEnvironmentRetry } from './lib/self-probe-env.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = process.argv.indexOf('--root');
@@ -58,7 +59,9 @@ async function dirs(name, secret, fields) {
   return { data, home, vault };
 }
 
-async function boot(name, extraEnv = {}, { secret, fields, port, publicHost = '127.0.0.1' } = {}) {
+/** 起一个隔离实例。机器忙、自检等不到应答的，换一套全新的目录和端口再起，最多三次；真的起不来照旧立刻报 */
+const boot = (name, extraEnv = {}, opts = {}) => startWithEnvironmentRetry((i) => bootOnce(i > 1 ? `${name}-r${i}` : name, extraEnv, opts), { label: `隔离实例 ${name}` });
+async function bootOnce(name, extraEnv, { secret, fields, port, publicHost = '127.0.0.1' }) {
   port = port ?? await freePort();
   const d = await dirs(name, secret, fields);
   const env = {
@@ -74,7 +77,7 @@ async function boot(name, extraEnv = {}, { secret, fields, port, publicHost = '1
     try { ready = (await fetch(`${base}/api/health`)).status === 200; } catch { /* 还没起来 */ }
     if (!ready) await new Promise((r) => setTimeout(r, 200));
   }
-  if (!ready) { await proc.stop(); throw new Error(`隔离实例 ${name} 没起来：${proc.log().trim().split('\n').slice(-4).join(' | ') || '没有输出'}`); }
+  if (!ready) { await proc.stop(); throw instanceStartError(`隔离实例 ${name} 没起来`, proc.log()); }
   const srv = { name, base, port, stop: proc.stop, log: proc.log };
   running.push(srv);
   return srv;
@@ -111,7 +114,7 @@ function browser() {
       const text = await res.text();
       let json = null; try { json = JSON.parse(text); } catch { /* 不是 JSON */ }
       const loc = res.headers.get('location');
-      return { status: res.status, location: loc ? new URL(loc, url).href : '', text, json };
+      return { status: res.status, location: loc ? new URL(loc, url).href : '', text, json, csp: res.headers.get('content-security-policy') ?? '' };
     } catch (e) { return { status: 0, location: '', text: String(e?.name ?? e), json: null }; }
   }
   return { req, has: (host, name) => jars.get(host)?.has(name) ?? false };
@@ -215,6 +218,26 @@ try {
     const c = browser(); const ok = await oidcLogin(c, open, fake, 'alice');
     check(r.cb?.status === 403 && again.cb?.status === 403 && !b.has(host(open), 'wm_session') && !b2.has(host(open), 'wm_session') && pendingEve && ok.cb?.status === 302,
       '别的租户的人：哪怕身份被绑过也拿不到会话（403），只进待对接清单；对照：本租户的人照常', show({ first: r.cb?.status, bound: again.cb?.status, pendingEve, own: ok.cb?.status }));
+  }
+
+  // ---------- 三之二、卡住的人看到的那一页 ----------
+  {
+    // 没对到主体的、停用了的、别的组织的：逐字节相同。站上还有「账号密码」，就指回那个按钮：第一次点认证中心登录的人多半是用它进来的
+    await bind(open, 'dave', 'user:dave-held');
+    const off = await browser().req('POST', `${open.base}/api/principals/disable`, { headers: admin, body: { id: 'user:dave-held', reason: '合成' } });
+    const [unbound, disabled, outsider] = [await oidcLogin(browser(), open, fake, 'bob'), await oidcLogin(browser(), open, fake, 'dave'), await oidcLogin(browser(), open, fake, 'eve')].map((x) => x.cb);
+    await browser().req('POST', `${open.base}/api/principals/restore`, { headers: admin, body: { id: 'user:dave-held', reason: '合成' } });
+    const back = await oidcLogin(browser(), open, fake, 'dave');
+    check(off.status === 200 && [unbound, disabled, outsider].every((x) => x?.status === 403 && x.text === unbound.text && x.csp === unbound.csp) && back.cb?.status === 302,
+      '卡住的三种人（没对到主体、停用了、别的组织）看到的是同一页，逐字节相同；对照：恢复之后照常登录', show({ off: off.status, s: [unbound, disabled, outsider].map((x) => [x?.status, x?.text.length]), back: back.cb?.status }));
+    const said = Object.values(PEOPLE).flatMap((p) => [p.name, p.union_id, p.tenant_key, p.email]).filter(Boolean);
+    check(unbound.text.includes('处理好之前这种方式进不来') && !unbound.text.includes('用不了本站') && unbound.text.includes('平常点「账号密码」进来的，照旧点它就行') && unbound.text.includes('href="/login"') && !said.some((x) => unbound.text.includes(x)) && /^default-src 'none'/.test(unbound.csp) && !/script/.test(unbound.csp + unbound.text),
+      '这一页只说这种方式进不来，指回「账号密码」；不带任何人的信息，不带脚本', unbound.text.slice(-420));
+    const only = await boot('only-oidc', { ...fake.env, WM_LOCAL_LOGIN: 'off' });
+    const alone = (await oidcLogin(browser(), only, fake, 'bob')).cb;
+    check(alone?.status === 403 && alone.text.includes('处理好之前用不了本站') && !alone.text.includes('/login"') && !alone.text.includes('平常点'),
+      '站上只有认证中心这一种登录方式：没有别的路可退，照旧说用不了本站，不给回登录页的链接', alone?.text.slice(-300));
+    await only.stop();
   }
 
   // ---------- 四、回调与客户端认证 ----------
