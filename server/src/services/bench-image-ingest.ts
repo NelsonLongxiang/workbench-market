@@ -74,7 +74,7 @@ export function buildGalleryRelativePath(sha256: string, ext: 'png' | 'jpg' | 'w
   const stem = filename
     .replace(/\.[^.]+$/, '')
     .replace(/[^A-Za-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    .replace(/^-+|(?<!-)-+$/g, '')
     .slice(0, 32);
   const suffix = stem ? `-${stem}` : '';
   return `ingested/${sha256.slice(0, 2)}/${sha256.slice(0, 16)}${suffix}.${ext}`;

@@ -96,7 +96,7 @@ export function viewSql(view: string): string | null {
   const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'view' AND name = ?").get(schemaIdent(view)) as { sql: unknown } | undefined;
   return row ? normSql(String(row.sql ?? '')) : null;
 }
-const normSql = (sql: string): string => sql.trim().replace(/;+\s*$/, '');
+const normSql = (sql: string): string => sql.trim().replace(/(?<!;);+\s*$/, '');
 
 /** 测试用的停顿（生产上 pauseMs 恒为 0，不停） */
 const testPause = (): void => { if (schemaTest.pauseMs > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, schemaTest.pauseMs); };

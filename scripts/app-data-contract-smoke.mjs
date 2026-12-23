@@ -146,5 +146,24 @@ ok('可执行文件拒收', sniff('setup.zip', EXE, true).verdict === 'executabl
 ok('未知扩展名有签名时按签名', sniff('blob.bin', PNG, true).mime === 'image/png');
 ok('未知扩展名无签名时沿用上报值', sniff('x.dat', enc('abc'), true, 'application/x-foo').mime === 'application/x-foo');
 
+console.log('作者写的 pattern 太慢：打得断、说得出是哪个字段，不卡住整个市场');
+{
+  // 重复里面又套重复，配 30 个数字加一个字母：不打断要试 5 亿多次（几秒），再长几位就是几小时
+  const SLOW = '^(\\d+,?)+$', endless = '1'.repeat(30) + 'x';
+  const s = parseContract(JSON.stringify({ version: 1, types: { t: {
+    pattern: { codes: SLOW, name: '^[a-z]+$' }, when: [{ if: { kind: ['x'] }, pattern: { memo: SLOW } }], items: { rows: { pattern: { code: SLOW } } },
+  } } }));
+  const check = (data) => checkRecord(s, { type: 't', ...data }, () => true);
+  for (const [what, data, at] of [
+    ['顶层字段', { codes: endless }, 't.codes'], ['顶层字段是数组', { codes: ['1,2', endless] }, 't.codes'],
+    ['带条件的字段', { kind: 'x', memo: endless }, 't.memo'], ['数组里的对象', { rows: [{ code: '1,2' }, { code: endless }] }, 't.rows[1].code'],
+  ]) { const v = check(data); ok(`${what}：算违约，点名 ${at}，请作者改写`, v.length === 1 && v[0].startsWith(`${at} 的格式核不完`) && v[0].includes('请台的作者改写'), JSON.stringify(v)); }
+  ok('同一份契约，填对了照样过', check({ codes: '12,34', name: 'abc', rows: [{ code: '7' }] }).length === 0);
+  ok('打断过一次之后，别的契约照常核（过的过，不符的还是那句话）', checkRecord(C, { type: 'human_task', item: 'a', line: 'other', task_kind: 'todo', owner: 'b', state: '待办' }, () => true).length === 0
+    && checkRecord(C, { type: 'agent_delivery', run_id: 'x' }, () => true).some((e) => e.includes('格式不符')));
+  let own = ''; try { checkRecord(C, { type: 'human_task', item: 'a', line: 'other', task_kind: 'todo', owner: 'b', state: '待办', file_ids: [1] }, () => { throw new Error('查附件时出错'); }); } catch (e) { own = e.message; }
+  ok('核对里面自己抛的错原样抛出来，不当成超时', own === '查附件时出错', own);
+}
+
 console.log(`\n${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

@@ -26,7 +26,7 @@ const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
  * @throws on characters outside the Base32 alphabet.
  */
 export function base32Decode(input: string): Buffer {
-  const cleaned = input.replace(/[\s-]/g, '').replace(/=+$/, '').toUpperCase()
+  const cleaned = input.replace(/[\s-]/g, '').replace(/(?<!=)=+$/, '').toUpperCase()
   if (cleaned.length === 0) {
     throw new Error('invalid Base32 secret: secret is empty')
   }

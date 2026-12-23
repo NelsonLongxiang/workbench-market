@@ -110,7 +110,7 @@ export function createPortal(
       if (!w) return sendFrameNote(req, res, 404, { error: `工作台不存在: ${m[1]}` }, '没有这个台', [`编号 ${m[1]} 的台已经删了，或者地址写错了。`], { href: '/market', text: '去工作台市场', top: true });
       if (w.url.startsWith('/sop/')) {
         // SOP 台：重写为 /sop/<slug>/… 后直接交给 SOP Runner 路由（同自产台坑：next() 不回流已注册路由）
-        req.url = w.url.replace(/\/+$/, '') + (m[2] || '/');
+        req.url = w.url.replace(/(?<!\/)\/+$/, '') + (m[2] || '/');
         const mm = /^\/sop\/([a-z0-9][a-z0-9-]*)\/?(.*)$/.exec(req.path ?? req.url ?? '');
         const rest = mm ? mm[2] || '' : '';
         const hit = readActiveManifest(mm ? mm[1] : '');
@@ -135,12 +135,12 @@ export function createPortal(
         // 自产台：本服务静态路径，重写后直接交给静态托管（/go/N/xyz → /apps/<slug>/xyz）。
         // 不能只 next()：serveApp 路由注册在本中间件之前，重写后的 URL 不会再流经它，
         // 会漏到 web/dist SPA fallback（实测踩坑）。
-        req.url = w.url.replace(/\/+$/, '') + (m[2] || '/');
+        req.url = w.url.replace(/(?<!\/)\/+$/, '') + (m[2] || '/');
         return serveApp(req, res);
       }
       const u = new URL(w.url);
       origin = u.origin;
-      basePath = u.pathname.replace(/\/+$/, ''); // base 自带路径（如 /preview）时保留
+      basePath = u.pathname.replace(/(?<!\/)\/+$/, ''); // base 自带路径（如 /preview）时保留
       // base 自带 query（如 dsh web 启动 token ?token=…）：请求自身无 query 时补上，
       // 否则 token 换 cookie 的一次性认证过不了门户代理（实测 /go/84/ 401 踩坑）
       goQuery = u.search;
@@ -306,9 +306,9 @@ export function createPortal(
           const path = p.split(/[?#]/)[0];
           if (path === base || path.startsWith(base + '/')) return false;
           // req.url 此时已是上游路径（pathRewrite 之后）；去掉尾斜杠再比，/web/ 与 /zh_CN/web/ 也算包含
-          const upPath = String(req.url ?? '').split(/[?#]/)[0].replace(/\/+$/, '');
+          const upPath = String(req.url ?? '').split(/[?#]/)[0].replace(/(?<!\/)\/+$/, '');
           // 按路径段比：两边补尾斜杠再比，/website/info 不算含 /web（子串比会误拦，见 #458 评审 R1）
-          return upPath.length > 1 && (path.replace(/\/+$/, '') + '/').includes(upPath + '/');
+          return upPath.length > 1 && (path.replace(/(?<!\/)\/+$/, '') + '/').includes(upPath + '/');
         })();
         if (outsideBase) {
           const wid0 = (req as express.Request & { goWid?: string }).goWid ?? '?';

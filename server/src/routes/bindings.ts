@@ -51,7 +51,7 @@ export function registerBindingRoutes(app: HttpService, deps: BindingDeps): void
     if (a.kind !== targetType) bad(`target_type=${targetType} 与台型不符（${slug} 是 ${a.kind}）`);
     const mode = targetType === 'sop' && b.mode === 'run' ? 'run' : 'read'; // app 行 mode 恒 read（跨型 CHECK）
     const remoteKey = targetType === 'sop' && typeof b.remote_api_key === 'string' ? b.remote_api_key.trim() : '';
-    const notifyRaw = typeof b.notify_url === 'string' ? b.notify_url.trim().replace(/\/+$/, '') : '';
+    const notifyRaw = typeof b.notify_url === 'string' ? b.notify_url.trim().replace(/(?<!\/)\/+$/, '') : '';
     if (notifyRaw !== '' && !/^https?:\/\/[^\s]+$/.test(notifyRaw)) bad('notify_url 必须是 http(s):// 根地址（达对端：回执投递/推送基址，也是入站验签的取卡地址）');
     // admits+read 不发回执（P3 口径），但 notify_url 照样留：它是 /a2a/direct 入站验签的取卡地址；notify 向必须带 notify_url
     const notifyUrl = notifyRaw;

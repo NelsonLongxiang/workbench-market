@@ -157,7 +157,7 @@ export function createDirectSigVerifier(deps: {
     if (hit && t - hit.at < refreshCooldownMs) return usable ? hit.card : null; // 冷却期内：不再打对端（坏签名放大不了对端取卡流量）
     let card: Card | null = null;
     try {
-      const url = source.replace(/\/+$/, '') + '/.well-known/agent-card.json';
+      const url = source.replace(/(?<!\/)\/+$/, '') + '/.well-known/agent-card.json';
       const v = verifyCard(JSON.parse(await fetchText(url)), t) as { ok: boolean; card?: Card };
       if (v.ok && v.card && typeof v.card.publicKey === 'string') card = { team: v.card.team, publicKey: v.card.publicKey, expiresAt: v.card.expiresAt };
     } catch { card = null; }

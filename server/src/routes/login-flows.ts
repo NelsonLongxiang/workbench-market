@@ -64,7 +64,7 @@ export function registerLoginFlowRoutes(app: HttpService, deps: LoginFlowRouteDe
    */
   const siteOf = (flow: string): { origin: string; declared: boolean } | null => {
     const declared = identity().flowCallbackOrigin(flow);
-    if (declared === null) return { origin: deps.publicUrl().replace(/\/+$/, ''), declared: false };
+    if (declared === null) return { origin: deps.publicUrl().replace(/(?<!\/)\/+$/, ''), declared: false };
     return deps.trustedOrigins().includes(declared) ? { origin: declared, declared: true } : null;
   };
   const callbackUrl = (origin: string, flow: string) => `${origin}/login/${flow}/callback`;

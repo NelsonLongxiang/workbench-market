@@ -18,6 +18,7 @@
  *    }
  *  }
  */
+import { OverTime, within } from './time-limit.ts';
 
 /** 条件规则：if 里每个字段的值都在列表内时，require 必填、equals 恒等、pattern 有值时须匹配 */
 export interface WhenRule { if: Record<string, unknown[]>; require?: string[]; equals?: Record<string, unknown>; pattern?: Record<string, string> }
@@ -107,6 +108,7 @@ function parseWhen(list: unknown, at: string, re: Record<string, RegExp>, prefix
 function patternErr(v: unknown, rx: RegExp, at: string): string {
   const vals = Array.isArray(v) ? v : [v];
   if (vals.some((x) => typeof x === 'string' && x.length > MAX_PATTERN_INPUT)) return `${at} 超过 ${MAX_PATTERN_INPUT} 字符`;
+  testing = at;
   if (!vals.every((x) => (typeof x === 'string' || typeof x === 'number') && rx.test(String(x)))) return `${at} 格式不符（${rx.source}）`;
   return '';
 }
@@ -129,8 +131,19 @@ function applyWhen(rules: WhenRule[] | undefined, o: Record<string, unknown>, at
 
 const present = (v: unknown) => v !== undefined && v !== null && !(typeof v === 'string' && v.trim() === '') && !(Array.isArray(v) && v.length === 0);
 
-/** 按契约检查一条提交；返回违约说明（空数组 = 通过）。fileExists 用于核对 file_ids 属于本台。 */
+/** 按契约检查一条提交；返回违约说明（空数组 = 通过）。fileExists 用于核对 file_ids 属于本台。
+ *  契约里的 pattern 是台的作者写的：整次核对限时，写得太慢的算违约、点名是哪个字段，不让一条提交卡住整个市场。 */
 export function checkRecord(c: DataContract, data: unknown, fileExists: (id: number) => boolean): string[] {
+  testing = '';
+  try { return within(CHECK_MS, () => violationsOf(c, data, fileExists)); }
+  catch (e) {
+    if (!(e instanceof OverTime)) throw e;
+    return [`${testing} 的格式核不完：data-contract.json 里这一条 pattern 写得太慢（重复里面又套重复，碰上填错的值会一直试下去），请台的作者改写`];
+  }
+}
+const CHECK_MS = 500;
+let testing = ''; // 正在拿哪个字段去比：超时了说得出是哪一条
+function violationsOf(c: DataContract, data: unknown, fileExists: (id: number) => boolean): string[] {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return ['data 必须是 JSON 对象'];
   const d = data as Record<string, unknown>;
   let typeName = '';
@@ -148,6 +161,7 @@ export function checkRecord(c: DataContract, data: unknown, fileExists: (id: num
     if (!present(v)) continue;
     const vals = Array.isArray(v) ? v : [v];
     if (vals.some((x) => typeof x === 'string' && x.length > MAX_PATTERN_INPUT)) { errs.push(`${typeName}.${f} 超过 ${MAX_PATTERN_INPUT} 字符`); continue; }
+    testing = `${typeName}.${f}`;
     if (!vals.every((x) => typeof x === 'string' && rx.test(x))) errs.push(`${typeName}.${f} 格式不符（${rx.source}）`);
   }
   applyWhen(t.when, d, typeName, c.re[typeName], '', errs);

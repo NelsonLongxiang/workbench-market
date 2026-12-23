@@ -144,5 +144,12 @@ ok('执行页条件必填正则保留反斜杠', runnerHtml.includes('/^\\s*(?:(
 ok('执行页文件清单认 data-void-statuses', renderSopRunner(fm, { id: 1, slug: 'f', title: 'f', kind: 'sop' }).includes("getAttribute('data-void-statuses')"));
 ok('执行页读清单时非对象行换成空行', renderSopRunner(fm, { id: 1, slug: 'f', title: 'f', kind: 'sop' }).includes("return r && typeof r === 'object' && !Array.isArray(r) ? r : {};"));
 
+{ // 作者写的 pattern 太慢（重复里面又套重复）：打得断、说得出是哪一项，不卡住整个市场。不打断要试 5 亿多次
+  const slow = extractFieldRules({ title: 's', steps: [{ key: 'a', title: '甲', body: `<input data-field="ok" pattern="[a-z]+"><input data-field="codes" data-label="编号们" pattern="(\\d+,?)+">` }] });
+  const bad = checkRunData(slow, { a: { ok: 'abc', codes: '1'.repeat(30) + 'x' } });
+  ok('太慢的 pattern：算违约，点名是哪一项，请作者改写', bad.length === 1 && bad[0].startsWith('a.编号们：格式核不完') && bad[0].includes('请流程的作者改写'), JSON.stringify(bad));
+  ok('同一份模板，填对了照样过；打断过之后别的模板照常核', checkRunData(slow, { a: { ok: 'abc', codes: '12,34' } }).length === 0 && checkRunData(rules, good).length === 0 && v({ scope: { anchor: 'x' } }).length === 1);
+}
+
 console.log(`\n${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

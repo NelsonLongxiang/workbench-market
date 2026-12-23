@@ -121,7 +121,7 @@ function endpointOk(v: unknown): v is string {
 let discovered: { at: number; doc: Discovery } | null = null;
 async function discovery(): Promise<Discovery | null> {
   if (discovered && Date.now() - discovered.at < DISCOVERY_TTL_MS) return discovered.doc;
-  const r = await json(`${config.issuer.replace(/\/+$/, '')}/.well-known/openid-configuration`, { method: 'GET', headers: { accept: 'application/json' } });
+  const r = await json(`${config.issuer.replace(/(?<!\/)\/+$/, '')}/.well-known/openid-configuration`, { method: 'GET', headers: { accept: 'application/json' } });
   const b = r && r.status === 200 && r.body && typeof r.body === 'object' ? r.body : null;
   const methods = b?.code_challenge_methods_supported;
   const ok = b && b.issuer === config.issuer && endpointOk(b.authorization_endpoint) && endpointOk(b.token_endpoint) && endpointOk(b.jwks_uri)

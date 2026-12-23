@@ -11,6 +11,7 @@
  *  提示用 data-check-error，没写就给默认文案。执行页嵌入下面同一份 parseCheckExpr / evalCheckExpr 源码，两边同一语义。
  *  没写这些属性的 SOP 不受影响。 */
 import type { SopManifest } from './sop-types.ts';
+import { OverTime, within } from './time-limit.ts';
 
 export interface FieldRule {
   step: string; field: string; label: string;
@@ -194,8 +195,19 @@ export function extractFieldRules(manifest: SopManifest): FieldRule[] {
   return rules;
 }
 
-/** data 形态与执行页一致：{ [stepKey]: { [field]: value } }。返回违约说明（空 = 通过）。 */
+/** data 形态与执行页一致：{ [stepKey]: { [field]: value } }。返回违约说明（空 = 通过）。
+ *  模板里的 pattern 是流程的作者写的：整次核对限时，写得太慢的算违约、点名是哪个字段，不让一次提交卡住整个市场。 */
 export function checkRunData(rules: FieldRule[], data: Record<string, unknown>): string[] {
+  testing = '';
+  try { return within(CHECK_MS, () => violationsOf(rules, data)); }
+  catch (e) {
+    if (!(e instanceof OverTime)) throw e;
+    return [`${testing}：格式核不完，流程模板里这一项的 pattern 写得太慢（重复里面又套重复，碰上填错的值会一直试下去），请流程的作者改写`];
+  }
+}
+const CHECK_MS = 500;
+let testing = ''; // 正在核哪一项：超时了说得出是哪一条
+function violationsOf(rules: FieldRule[], data: Record<string, unknown>): string[] {
   const errs: string[] = [];
   const valueOf = (step: string, field: string) => {
     const stepVal = data?.[step];
@@ -237,7 +249,7 @@ export function checkRunData(rules: FieldRule[], data: Record<string, unknown>):
     if (r.maxlength !== undefined && v.length > r.maxlength) why(`最多 ${r.maxlength} 字`);
     if (r.pattern) {
       if (v.length > MAX_PATTERN_INPUT) why(`超过 ${MAX_PATTERN_INPUT} 字，未做格式核对`);
-      else if (!new RegExp(`^(?:${r.pattern})$`, 'u').test(v)) why('格式不符');
+      else { testing = name; if (!new RegExp(`^(?:${r.pattern})$`, 'u').test(v)) why('格式不符'); }
     }
     if (r.type === 'url') { try { const u = new URL(v); if (!/^https?:$/.test(u.protocol)) why('须为 http(s) 链接'); } catch { why('不是合法链接'); } }
     if (r.type === 'email' && !/^[^\s@]+@[^\s@]+$/.test(v)) why('不是合法邮箱');
