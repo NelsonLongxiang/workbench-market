@@ -758,6 +758,8 @@ jobs:
         run: node scripts/app-files-cap-race-test.mjs
       - name: ygl-trees 作为 MCP 上游（#474：stdio 子进程·配置校验·环境不含口令·命令执行关闭·按会话授权·超时重启）
         run: node scripts/ygl-upstream-smoke.mjs
+      - name: 端点计数（键是路由模板·全部带参路由逐条核填的值不进键·票、结果编号、查看凭证、用户名不进统计·旧行读时合并次数不少·跨重启持久）
+        run: node --disable-warning=ExperimentalWarning scripts/endpoint-key-unit.mjs && node --disable-warning=ExperimentalWarning scripts/stats-smoke.mjs
       - name: 全站登录门（WM_LOGIN_GATE：enforce 匿名 302/401·口令登录 cookie·限频退避·next 防外跳·台令牌/查看凭证·/mcp 网关·本机命令行·假身份来源·off 不变·坏值拒启）
         run: node scripts/login-gate-smoke.mjs
       - name: 登录门上线演练（enforce 隔离实例：MCP/健康/A2A/SOP/台与门户/生命周期/运维/回滚逐类真实请求）

@@ -197,6 +197,9 @@ try {
     ok('G5 沙箱子资源凭查看凭证（无 cookie）→ 200', js.status === 200 && (await js.text()).includes('GATE_APP'));
     const go = await req(B, 'GET', `${appGo}~wm/${cap}/app.js`, SUB);
     ok('G5 /go/<自产台> 下同一凭证同样可用', go.status === 200, `${go.status}`);
+    const stats = await req(B, 'GET', '/api/stats', { ...REMOTE, 'x-admin-token': ADMIN });
+    const statsText = await stats.text();
+    ok('G5 查看凭证不进端点计数：经 /go/ 打开只记成 /go/:id', stats.status === 200 && statsText.includes('"/go/:id"') && !statsText.includes(cap) && !statsText.includes('~wm'), `${stats.status}`);
     const other = await req(B, 'GET', `/apps/gate-other/~wm/${cap}/app.js`, SUB);
     ok('G5 凭证换到别的台 → 拦', other.status === 401, `${other.status}`);
     const forged = cap.slice(0, -1) + (cap.endsWith('0') ? '1' : '0');
