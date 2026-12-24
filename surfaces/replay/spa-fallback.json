@@ -223,12 +223,12 @@
         },
         {
           "id": "static-asset",
-          "what": "静态资源：静态托管照常 200（不是本路由）",
+          "what": "构建产物（文件名带内容指纹）：静态托管 200，让浏览器留一年、不用再问（不是本路由）",
           "request": { "method": "GET", "path": "/assets/app.js", "headers": {} },
           "response": {
             "status": 200,
-            "type": "application/javascript; charset=UTF-8",
-            "headers": { "accept-ranges": "bytes", "cache-control": "public, max-age=0", "content-length": "21", "etag": "W/\"15-<指纹>\"", "last-modified": "<时间>", "vary": "Origin", "x-powered-by": "Express" },
+            "type": "application/javascript; charset=utf-8",
+            "headers": { "cache-control": "private, max-age=31536000, immutable", "content-encoding": "gzip", "content-length": "41", "etag": "\"app.js.gz\"", "vary": "Origin, Accept-Encoding", "x-powered-by": "Express" },
             "body": "console.log(\"stub\");\n"
           }
         },
@@ -247,7 +247,7 @@
           "id": "assets-missing",
           "what": "/assets/ 下没有的：排除在兜底之外，404 JSON",
           "request": { "method": "GET", "path": "/assets/gone.js", "headers": {} },
-          "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "21", "etag": "W/\"15-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "not found" } }
+          "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "21", "etag": "W/\"15-<指纹>\"", "vary": "Origin, Accept-Encoding", "x-powered-by": "Express" }, "body": { "error": "not found" } }
         },
         {
           "id": "healthz",
@@ -320,6 +320,28 @@
           "what": "登录门开、登录的人、带扩展名的文件不存在：404",
           "request": { "method": "GET", "path": "/missing.js", "headers": { "x-forwarded-for": "198.51.100.7", "cookie": "session_id=fake-internal-alpha-0001" } },
           "response": { "status": 404, "type": "application/json; charset=utf-8", "headers": { "content-length": "21", "etag": "W/\"15-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "not found" } }
+        },
+        {
+          "id": "gated-asset-anon",
+          "what": "登录门开、没登录的人要构建产物：在登录门就挡下，不留下能长期缓存的应答",
+          "request": { "method": "GET", "path": "/assets/app.js", "headers": { "x-forwarded-for": "198.51.100.7", "accept": "*/*" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "no-store", "content-length": "114", "etag": "W/\"72-<指纹>\"", "x-powered-by": "Express", "x-wm-login-required": "1" },
+            "body": { "error": "login_required", "message": "需要登录：用站内账号或管理员口令登录", "login_url": "/login" }
+          }
+        },
+        {
+          "id": "gated-asset-login",
+          "what": "登录门开、登录的人要构建产物：200，只许浏览器自己存",
+          "request": { "method": "GET", "path": "/assets/app.js", "headers": { "x-forwarded-for": "198.51.100.7", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/javascript; charset=utf-8",
+            "headers": { "cache-control": "private, max-age=31536000, immutable", "content-encoding": "gzip", "content-length": "41", "etag": "\"app.js.gz\"", "vary": "Origin, Accept-Encoding", "x-powered-by": "Express" },
+            "body": "console.log(\"stub\");\n"
+          }
         }
       ]
     }

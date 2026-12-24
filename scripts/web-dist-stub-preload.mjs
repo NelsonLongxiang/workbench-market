@@ -3,7 +3,7 @@
  * 有没有 web/dist、里面是什么，会改变最后三层（静态托管、页面兜底、404）的应答：本机常有真的构建产物（每次构建的文件名都不同），
  * CI 跑回放的那一步又没有。录页面兜底这一层时两边都要是同一个占位，所以不看真的目录。
  *
- * 做法：进程里对 web/dist 之下的路径，fs 的几个读函数（existsSync、statSync、readFileSync、stat、lstat、createReadStream）
+ * 做法：进程里对 web/dist 之下的路径，fs 的几个读函数（existsSync、statSync、readFileSync、stat、lstat、createReadStream、promises.readFile）
  * 改读占位目录里同名的文件，再同步给 ESM 的具名导入（index.ts 用的是 import { existsSync } from 'node:fs'）。
  * 只改这一个目录下的路径，别的路径原样走。真的 web/dist 一个字节都不碰（不建、不删、不改）。
  *
@@ -51,4 +51,6 @@ for (const name of ['existsSync', 'statSync', 'readFileSync', 'stat', 'lstat', '
   const original = fs[name];
   fs[name] = function (p, ...rest) { return original.call(this, swap(p), ...rest); };
 }
+const { readFile } = fs.promises; // 压缩后再发的那几种文件用它读（server/src/web-assets.ts）
+fs.promises.readFile = function (p, ...rest) { return readFile.call(this, swap(p), ...rest); };
 syncBuiltinESMExports();
