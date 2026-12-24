@@ -1227,6 +1227,16 @@ try {
     const inbox = await srv.call('GET', '/api/report-governance/inbox', boss);
     const frozen = inbox.json?.proposals?.find(row => row.id === id);
     const path = '/api/report-governance/inbox/' + id + '/confirm';
+    // 「关注」里的同一批请求（角标、全景数的都是它）：谁看得到，和确认入口同一个判法
+    const outsider = who(SESSIONS.noAdminFlag);
+    await srv.call('GET', '/api/auth/viewer', { session: SESSIONS.noAdminFlag });
+    const waiting = async (opts) => ({ cards: (await srv.call('GET', '/api/attention', opts)).json?.items?.filter(row => row.source === 'report-governance') ?? null,
+      inbox: ((await srv.call('GET', '/api/report-governance/inbox', opts)).json?.proposals ?? []).map(row => row.id) });
+    const [bossSees, memberSees, outsiderSees] = [await waiting(boss), await waiting(member), await waiting(outsider)];
+    const [card] = bossSees.cards ?? [];
+    check([bossSees, memberSees].every(x => x.cards?.length === 1 && x.cards[0].source_id === id && x.inbox.join() === id) && outsiderSees.cards?.length === 0 && outsiderSees.inbox.length === 0 &&
+      card.title === '报告绑定：合成订单台 · 合成 zeta 的维度' && card.link === '/attention',
+      'RG8 绑定的请求在能确认的人的「关注」里有一件，写明哪个台、哪个维度；不能确认的人没有，和确认入口逐人一致', { bossSees, memberSees, outsiderSees });
     const confirmation = { snapshot_sha256: frozen?.snapshot_sha256 };
     const cliDenied = await srv.call('POST', path, { body: confirmation });
     const noBrowserEvidence = await srv.call('POST', path, { session: P.boss, body: confirmation });

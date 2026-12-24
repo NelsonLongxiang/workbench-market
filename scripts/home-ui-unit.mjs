@@ -31,6 +31,16 @@ ok('卡片的谁：receiver:<区> 有承接时只写承接席位的名字；只�
   ok('等你拍板：能当场办的在前（在问 → 验收 → 过目），要去别处办的另一组', g.now.map((x) => x.source_id).join(',') === 'q1,v1,g1' && g.elsewhere.map((x) => x.source_id).join(',') === 'r1,r2', JSON.stringify(g.now.map((x) => x.source_id)));
 }
 
+{
+  const on = (source, link, extra = {}) => ({ source, source_id: 's1', category: 'review', title: '', waiting_for: '', since: '', link, answers: [], mine: true, ...extra });
+  const none = () => [];
+  const n = (x) => [decideCount([x], none), groupCards([x], none).now.length, groupCards([x], none).elsewhere.length].join();
+  ok('等你拍板：就在「等你拍板」页上办的（报告治理的请求、报告模板的复核）也算，角标和分组同一个判法',
+    n(on('report-governance', '/attention')) === '1,1,0' && n(on('report-review-invitations', '/attention?item=report-review-invitations%3Ai-1')) === '1,1,0');
+  ok('等你拍板：去处是别的页面、长得像的地址、没有去处、不是轮到你的，都不因此算进来',
+    [on('x', '/team'), on('x', '/attention-old'), on('x', '/attentions?a=1'), on('x', 'https://chat.synthetic.invalid/attention'), on('x', ''), on('x', undefined)].every((x) => n(x) === '0,0,1')
+    && n(on('report-governance', '/attention', { mine: false })) === '0,0,0');
+}
 ok('等你拍板：建立人看到的席位提问算能当场办', groupCards([{ source: 'seat-asks', source_id: 'q', category: 'ask', title: '', waiting_for: '', since: '', answers: ['answer'], object: '', phase: '', link: '' }], (x) => answerChoices(false, x)).now.length === 1);
 ok('不认识的类别写中性的「等你处理」，不露代号', cardWording('stuck', false).label === '等你处理' && cardWording('team-unclaimed', true).label === '等你处理' && !cardWording('stuck', true).proxy);
 ok('总结只数能当场办的，要到别处处理的另说一句', decideLine(0, 3) === '眼下没有要你当场拍板的，另有 3 件要到别处处理。' && decideLine(0, 0) === '眼下没有要你拍板的。' && decideLine(4, 0) === '有 4 件等你拍板。');

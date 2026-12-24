@@ -145,7 +145,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install playwright==1.57.0
 - `YGL_TOTAL_BUDGET_MS`（ygl-trees 源总预算·缺省 8000·超预算未读的报 budget-exhausted；两项非整数或越界都回落缺省）。
 - `WM_PORTAL_OBSERVE`（显式1才记录被动聚合，管理员读`/api/content/observation`；coverageVerified仍false），见[装配说明（已归档）](docs/archive/content-foundations-integration-296.md)。设置键：`run_upload_require_token`（`1`=SOP run 文件上传要令牌·缺省关=旧直传语义）。。凭据库：`WM_VAULT_PATH`（库文件·缺省 `DATA_DIR/vault/default.json`；指向 `$DSH_HOME/vault/default.json` 即与 DSH 插件共用——插件开着时同时写会丢更新）
 - `DSH_VAULT_PASSWORD_FILE`（主密码文件·**设了就以文件为准**：管理员访问凭据库时按需自动解锁、不闲置上锁、页面不再要主密码；每次开库现读、只去掉末尾一个换行；读不到或为空回 503，不回落到环境变量·文件建议 0600、只挂给 market 容器）
-- `DSH_VAULT_PASSWORD`（主密码·同上效果、与插件同名，但会出现在 `docker inspect`，生产优先用文件；两者都不设则在页面输入，只存进程内存）——**服务端持有主密码时凭据库只在凭据库专用域名 `WM_VAULT_HOST`（或控制面）开放，主域名一律 403 `vault_control_only`**：主域名跑着 `/go/` 外站与 SOP 正文，同源脚本可借管理员的登录会话静默读走全库；专用域名是另一个源，那些脚本改不了 Host、也读不到跨源响应。`WM_VAULT_HOST`（凭据库专用域名·只填主机名，如 `vault.example.com`·按请求 Host 精确比较、不分大小写、不看端口·带协议/端口/路径拒绝启动）上与控制面同一道围栏：`/go`、`/sop`、`/apps`、`/mcp`、`/openapi.json`、`/api/mcp-rest/`、`/a2a/` 一律 404，禁止被嵌；反代须原样转发 Host（nginx `proxy_set_header Host $host`）；登录会话按域名分开，在专用域名上要用口令或在该域名 `/login` 登录。代价是「专用域名上的管理员身份 = 能读全部凭据」，服务器被攻破时库也随之暴露。`WM_VAULT_SERVER_PASSWORD_ON_MAIN`（只接受 `accept-same-origin-risk` 或不设，其它值拒绝启动）：设了就让服务端持有主密码时凭据库**在主域名也开放**，不需要专用域名或控制面。**残余风险（属主接受后才设）：管理员登着的时候，经 `/go/` 代理的外站页面或带脚本的 SOP 正文，能不声不响地读走全部凭据明文，不需要主密码，也不受闲置上锁的限制**；不设时保持只在专用域名/控制面开放
+- `DSH_VAULT_PASSWORD`（主密码·同上效果、与插件同名，但会出现在 `docker inspect`，生产优先用文件；两者都不设则在页面输入，只存进程内存）——**服务端持有主密码时凭据库只在凭据库专用域名 `WM_VAULT_HOST`（或控制面）开放，主域名一律 403 `vault_control_only`**：主域名跑着 `/go/` 外站与 SOP 正文，同源脚本可借管理员的登录会话静默读走全库；专用域名是另一个源，那些脚本改不了 Host、也读不到跨源响应。`WM_VAULT_HOST`（凭据库专用域名·只填主机名，如 `vault.example.com`·按请求 Host 精确比较、不分大小写、不看端口·带协议/端口/路径拒绝启动·管理员在主域名打开凭据库页时照它给一个「去凭据库」的按钮，没配就写明为什么看不到）上与控制面同一道围栏：`/go`、`/sop`、`/apps`、`/mcp`、`/openapi.json`、`/api/mcp-rest/`、`/a2a/` 一律 404，禁止被嵌；反代须原样转发 Host（nginx `proxy_set_header Host $host`）；登录会话按域名分开，在专用域名上要用口令或在该域名 `/login` 登录。代价是「专用域名上的管理员身份 = 能读全部凭据」，服务器被攻破时库也随之暴露。`WM_VAULT_SERVER_PASSWORD_ON_MAIN`（只接受 `accept-same-origin-risk` 或不设，其它值拒绝启动）：设了就让服务端持有主密码时凭据库**在主域名也开放**，不需要专用域名或控制面。**残余风险（属主接受后才设）：管理员登着的时候，经 `/go/` 代理的外站页面或带脚本的 SOP 正文，能不声不响地读走全部凭据明文，不需要主密码，也不受闲置上锁的限制**；不设时保持只在专用域名/控制面开放
 - `WM_VAULT_IDLE_MIN`（页面解锁后闲置自动上锁分钟数·缺省 15·`0` 不自动锁）。设置键：`run_upload_require_token`（`1`=SOP run 文件上传要令牌·缺省关=旧直传语义）。
 
 ## 启动安全自检（#326）
@@ -429,7 +429,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   attention-answers.ts（「关注」各来源的答法：转给原路由的换算表——路径固定、id 核形状后编码、请求体只取这种答法要的字段；席位提问的答复、事项的验收和退回直接实现）
   attention-forward.ts（进程内把答复转给原路由：全局中间件和原路由的守卫照走，身份头原样、来源地址照抄，应答原样交回）
   attention-names.ts（「关注」条目的显示名 waiting_for_name、creator_name：在汇总那一层统一补，只给看的人本来就看得到的人的名字——管理员、本人、管理层、同在一个没撤的领域里的；别的给 null，席位、对端这些非人键给 null，MCP 会话给类型加名字）
-  attention-providers.ts（「关注」的七个提供方：各来源用旧接口自己的守卫判可见性，只读地取数；阶段三搬完再挪回各域）
+  attention-providers.ts（「关注」的各个提供方：各来源用旧接口自己的守卫判可见性，只读地取数；阶段三搬完再挪回各域。报告治理的请求也是一个来源，谁看得到和确认入口同一处判）
   ask-mcp-tools.ts（上面两个 MCP 工具的声明）
   delegated-asks.ts（#1107 助理凭本人的代办委托（ask:answer）替本人回答团队的提问：MCP 的 ask_list、ask_answer 只给席位换来的会话，不能授给会话也不能申请；只认本人建的事、本人当下能答的；提问来自助理自己所在团队或认不出团队的不让代答；记在本人名下带 via: assistant；放行、验收、退回不在这里）
   delegated-tools.ts（#1107 只凭本人签的代办委托能用的 MCP 工具的总闸：回答提问、看事项进度；不看会话授予，不能授给会话也不能申请；启动自检在这里）
@@ -634,7 +634,7 @@ server/src/routes/    按域分的路由模块，各带一个注册函数（一�
   app-data.ts（自产台的数据与文件 /api/apps/:slug/data、/files：提交、列表、软删，上传、改备注、下载；提交和上传是匿名提交面，不经写总门）
   apps-static.ts（自产台静态托管 GET /apps/<slug>/…：只是注册那一行，处理函数 serveApp（活跃版本或 ?version、CSP sandbox、注入本台令牌、LayerFS 冷回读）门户也用，留在 index.ts）
   apps.ts（自产台与 SOP 台的登记和生命周期 /api/apps：列表、单个台、task-center 直接发布、从 GitHub 同步、迁进 LayerFS、回滚、删台；台的数据与文件另成一域）
-  attention.ts（「关注」的读 /api/attention：当前这个人在七个来源里等他处理的条目和条数。席位的提问全库直接查还没答的（不按最近多少个事件截断，和事项的 can/turn、列表的 decide 同一个口径），按提问先后分批取、按看得到的过滤，每人最多列 1000 条，他看得到的超了时这个来源的 sources 带 more: true）
+  attention.ts（「关注」的读 /api/attention：当前这个人在各个来源里等他处理的条目和条数。席位的提问全库直接查还没答的（不按最近多少个事件截断，和事项的 can/turn、列表的 decide 同一个口径），按提问先后分批取、按看得到的过滤，每人最多列 1000 条，他看得到的超了时这个来源的 sources 带 more: true）
   auth-viewer.ts（登录探测 /api/auth/viewer）
   bindings.ts（A2A 人工绑定 /api/bindings 和退役的旧面）
   change-requests.ts（人审变更请求 /api/change-requests：列表、批准、拒绝；批准、拒绝的判断和执行收在 changeRequestReview 一处，「关注」的审核卡片当场批也调它，审核人取认出来的管理员、不通过要写理由）

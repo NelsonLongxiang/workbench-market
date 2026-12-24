@@ -97,8 +97,9 @@ export type AttentionProvider<R = unknown> = {
   list: (req: R) => Promise<AttentionList | null> | AttentionList | null;
   /** 这个来源的条目是「卡住的事」：没有当场的答法、不算进角标，汇总里单独数（counts.stuck_count） */
   stuck?: boolean;
-  /** 答一条。返回来源给的状态码和正文（转给原路由的，就是原路由的应答，原样）。不提供就是这个来源没有答法 */
-  answer?: (req: R, sourceId: string, answer: string, input: Record<string, unknown>) => Promise<AnswerOutcome>;
+  /** 答一条。返回来源给的状态码和正文（转给原路由的，就是原路由的应答，原样）。不提供就是这个来源没有答法。
+   *  title：这一条在这个人清单里写着的标题，跟着记进账（「我处理过的」用）；答过的再答一次时没有 */
+  answer?: (req: R, sourceId: string, answer: string, input: Record<string, unknown>, title?: string) => Promise<AnswerOutcome>;
   /** 这个人在这个来源看不到任何东西时，旧入口会怎么拒（状态码和正文）。不提供就回 403 */
   deny?: (req: R) => Promise<AnswerOutcome> | AnswerOutcome;
   /** 记账用的键：缺省就是条目 id。同一个 id 先后可能是不同的待决（席位在同一个投递上又问了一次）时，键要能分开它们 */
@@ -171,27 +172,27 @@ export class AttentionService extends Service {
    * 别人答的、换了答法的都不算，入口对它们回「没有这一条」，和这一条从没存在过一样
    */
   /**
-   * 这个人（bys：他在答复账上可能的几种写法）最近 hours 小时内答成过的这一条（2xx）：那一轮的键和答法；没有为 null。
+   * 这个人（bys：他在答复账上可能的几种写法）最近 hours 小时内答成过的这一条（2xx）：那一轮的键、答法和当时的标题；没有为 null。
    * 账上的键可能带「:那一轮」「@出现序号」的后缀（见 attention-answers.ts 的 keyOf），按前缀认，取最近的一次
    */
-  answeredRecently(source: string, sourceId: string, bys: readonly string[], hours: number): { key: string; answer: string } | null {
+  answeredRecently(source: string, sourceId: string, bys: readonly string[], hours: number): { key: string; answer: string; title: string } | null {
     if (!bys.length || !sourceId) return null;
     const marks = bys.map(() => '?').join(', ');
-    const row = db.prepare(`SELECT source_id AS key, answer FROM attention_answers
+    const row = db.prepare(`SELECT source_id AS key, answer, title FROM attention_answers
       WHERE source = ? AND state = 'done' AND status BETWEEN 200 AND 299 AND answered_by IN (${marks})
         AND (source_id = ? OR substr(source_id, 1, ?) IN (? || ':', ? || '@'))
         AND at >= datetime('now', ?)
-      ORDER BY at DESC LIMIT 1`).get(source, ...bys, sourceId, sourceId.length + 1, sourceId, sourceId, `-${Math.max(1, Math.floor(hours))} hours`) as { key: string; answer: string } | undefined;
+      ORDER BY at DESC LIMIT 1`).get(source, ...bys, sourceId, sourceId.length + 1, sourceId, sourceId, `-${Math.max(1, Math.floor(hours))} hours`) as { key: string; answer: string; title: string } | undefined;
     return row ?? null;
   }
 
-  /** 这个人（bys 里任一写法）最近 hours 小时内答成过的全部条目（2xx），新的在前，最多 limit 条：来源、那一轮的键、答法、什么时候（SQLite 时刻，UTC） */
-  answersBy(bys: readonly string[], hours: number, limit = 200): { source: string; key: string; answer: string; at: string }[] {
+  /** 这个人（bys 里任一写法）最近 hours 小时内答成过的全部条目（2xx），新的在前，最多 limit 条：来源、那一轮的键、答法、什么时候（SQLite 时刻，UTC）、当时的标题（没记过是空串） */
+  answersBy(bys: readonly string[], hours: number, limit = 200): { source: string; key: string; answer: string; at: string; title: string }[] {
     if (!bys.length) return [];
     const marks = bys.map(() => '?').join(', ');
-    return db.prepare(`SELECT source, source_id AS key, answer, at FROM attention_answers
+    return db.prepare(`SELECT source, source_id AS key, answer, at, title FROM attention_answers
       WHERE state = 'done' AND status BETWEEN 200 AND 299 AND answered_by IN (${marks}) AND at >= datetime('now', ?)
-      ORDER BY at DESC, source, source_id LIMIT ?`).all(...bys, `-${Math.max(1, Math.floor(hours))} hours`, limit) as { source: string; key: string; answer: string; at: string }[];
+      ORDER BY at DESC, source, source_id LIMIT ?`).all(...bys, `-${Math.max(1, Math.floor(hours))} hours`, limit) as { source: string; key: string; answer: string; at: string; title: string }[];
   }
 
   answered(source: string, sourceId: string, by: string, answer: string): boolean {
@@ -202,9 +203,9 @@ export class AttentionService extends Service {
    * 来源自己的路由已经答成了（「关注」卡片经 answer_via 直接调的，见 attention-via.ts）：补记一行已答的账。
    * 这一条已经有账（经答复入口答过、或者重复调）的不动；只在原动作成功之后调，记不上由调用方告警，不回滚原动作
    */
-  recordAnswered(source: string, sourceId: string, answer: string, by: string, status: number, body: unknown): void {
-    db.prepare("INSERT OR IGNORE INTO attention_answers (source, source_id, answer, state, status, body, answered_by) VALUES (?, ?, ?, 'done', ?, ?, ?)")
-      .run(source, sourceId, answer, status, JSON.stringify(body ?? null), by);
+  recordAnswered(source: string, sourceId: string, answer: string, by: string, status: number, body: unknown, title = ''): void {
+    db.prepare("INSERT OR IGNORE INTO attention_answers (source, source_id, answer, state, status, body, answered_by, title) VALUES (?, ?, ?, 'done', ?, ?, ?, ?)")
+      .run(source, sourceId, answer, status, JSON.stringify(body ?? null), by, title);
   }
 
   /**
@@ -213,8 +214,9 @@ export class AttentionService extends Service {
    *   · 别人答成过、或换了答法：409，不带上一次的应答（调用方已经判过权，这里只是不把别人的结果给他）；
    *   · 正有人在答：409，告诉他已在处理（并发的两个人，一个生效、另一个被告知）；
    *   · 否则先占住这一条，再 run；成功（2xx）记下应答，失败删掉占位、原样返回失败（不吞），可以再答。
+   * title 跟着占位一起写：办完的那一行不能再改
    */
-  async once(source: string, sourceId: string, answer: string, by: string, run: () => Promise<AnswerOutcome>): Promise<AnswerOutcome> {
+  async once(source: string, sourceId: string, answer: string, by: string, run: () => Promise<AnswerOutcome>, title = ''): Promise<AnswerOutcome> {
     // 占位有期限：超过 PENDING_TTL_SECONDS 还没收尾的（进程在答的途中卡死、或被杀了），当它不存在
     db.prepare(`DELETE FROM attention_answers WHERE source = ? AND source_id = ? AND state = 'pending' AND at < datetime('now', '-${PENDING_TTL_SECONDS} seconds')`).run(source, sourceId);
     type Row = { state: string; status: number; body: string; answer: string; answered_by: string };
@@ -226,7 +228,7 @@ export class AttentionService extends Service {
         : { status: 409, body: { error: 'attention_already_answered', message: '这一条已经处理过了' } };
     const before = prior();
     if (before) return seen(before);
-    const claimed = db.prepare("INSERT OR IGNORE INTO attention_answers (source, source_id, answer, state, answered_by) VALUES (?, ?, ?, 'pending', ?)").run(source, sourceId, answer, by);
+    const claimed = db.prepare("INSERT OR IGNORE INTO attention_answers (source, source_id, answer, state, answered_by, title) VALUES (?, ?, ?, 'pending', ?, ?)").run(source, sourceId, answer, by, title);
     if (Number(claimed.changes) === 0) return seen(prior()!);
     let out: AnswerOutcome;
     try { out = await run(); } catch (e) { db.prepare("DELETE FROM attention_answers WHERE source = ? AND source_id = ? AND state = 'pending'").run(source, sourceId); throw e; }

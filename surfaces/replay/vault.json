@@ -1011,8 +1011,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "76", "etag": "W/\"4c-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "upstream": "dsh-vault@1.10.75", "control_only": true, "password_source": "env" }
+            "headers": { "cache-control": "no-store", "content-length": "99", "etag": "W/\"63-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "upstream": "dsh-vault@1.10.75", "control_only": true, "password_source": "env", "host": "vault.example" }
           }
         },
         {

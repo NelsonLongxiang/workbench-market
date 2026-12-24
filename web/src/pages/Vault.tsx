@@ -73,9 +73,20 @@ function VaultBody() {
 
   if (err) return <WmPage><Result status="error" title="无法读取凭据库状态" subTitle={err} extra={<Button onClick={refreshStatus}>重试</Button>} /></WmPage>;
   if (!status) return <WmPage><Spin /></WmPage>;
-  if (status.control_only) return <WmPage><Result status="info" title="请从凭据库专用域名打开" subTitle="服务端持有主密码、免输入解锁，因此凭据库不在承载外站与 SOP 内容的主域名开放。请改用凭据库专用域名（WM_VAULT_HOST）打开本页。" /></WmPage>;
+  if (status.control_only) return <WmPage><ElsewhereView host={status.host ?? ''} /></WmPage>;
   if (!status.unlocked && !status.env_password) return <UnlockView status={status} onUnlocked={refreshStatus} />;
   return <UnlockedView status={status} onLocked={refreshStatus} onError={onError} />;
+}
+
+/** 主密码放在服务器上、打开的又是平时用的地址：另配了凭据库地址的给一个按钮，没配的说清楚这里为什么看不到（不叫人去一个没有的地方） */
+function ElsewhereView({ host }: { host: string }) {
+  const { protocol, port } = window.location;
+  return <div data-testid="vault-elsewhere">
+    {host
+      ? <Result status="info" title="凭据库在另一个地址" subTitle="主密码放在服务器上，不用人来解锁；平时用的这个地址还开着外站和流程正文，所以凭据不在这里显示。"
+        extra={<Button type="primary" href={`${protocol}//${host}${port ? `:${port}` : ''}/vault`} data-testid="vault-elsewhere-go">去凭据库</Button>} />
+      : <Result status="info" title="凭据不在这个网页上看" subTitle="主密码放在服务器上，各功能要用凭据时由服务器自己取，不用人来解锁。平时用的这个地址还开着外站和流程正文，所以凭据不在这里显示。想在网页上看或改，要先由部署的人给凭据库单独配一个地址（WM_VAULT_HOST）。" />}
+  </div>;
 }
 
 function UnlockView({ status, onUnlocked }: { status: VaultStatus; onUnlocked: () => void }) {

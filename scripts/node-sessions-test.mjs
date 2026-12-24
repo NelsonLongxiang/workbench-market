@@ -25,6 +25,7 @@ const scope = ['session.list', 'session.read', 'session.prompt', 'session.stop']
 const session = 'session-11223344-5566-7788-9900-aabbccddeeff';
 const asleep = 'session-55667788-5566-7788-9900-aabbccddeeff';
 const said = '合成过程正文-不该进日志', asked = '合成要说的话-不该进日志';
+const twoLines = (text) => `${text}\n- 第二行`;
 const DEAD = 'http://127.0.0.1:9'; // 没人应答
 
 const rows = () => [
@@ -44,9 +45,10 @@ const fakeNode = (name) => Object.assign(fakeDshNode(name, scope, {
     await node.during?.();
     return [200, { ok: true, count: 0, truncated: false, sessions: node.bad ? '不是清单' : rows(), machine: { id: 'node-' + name, name: '合成节点' + name }, secret: node.token }];
   },
-  '/__dsh_a2a/user/session': async ({ node }) => {
+  '/__dsh_a2a/user/session': async ({ node, query }) => {
     await node.during?.();
-    return [200, { total: 7, from: 5, to: 7, stale: false, entries: [{ i: 5, role: 'user', text: asked, time: 1_790_000_000_000 }, { i: 6, role: 'assistant', text: said }], secret: node.token }];
+    const as = (text) => (query.lines === 'keep' ? text : text.replace(/\s+/g, ' '));
+    return [200, { total: 7, from: 5, to: 7, stale: false, entries: [{ i: 5, role: 'user', text: as(twoLines(asked)), time: 1_790_000_000_000 }, { i: 6, role: 'assistant', text: as(twoLines(said)) }], secret: node.token }];
   },
   '/__dsh_a2a/user/session/prompt': async ({ node, body }) => {
     await node.during?.();
@@ -174,11 +176,11 @@ try {
       { id: 'future:1', name: '合成别家乙', harness: 'not-seen-before', state: 'pondering', here: false, machine: { name: '合成机器' } },
     ]);
   });
-  await check('读一页：带时间、带翻页参数，代办人写的是属主', async () => {
+  await check('读一页：带时间、带翻页参数，换行照原样；代办人写的是属主', async () => {
     const got = await srv.call('GET', at('peer_01', session, '&before=9&limit=2&chars=500'), owner);
-    assert.deepEqual(got.json, { ok: true, entries: [{ i: 5, role: 'user', text: asked, time: 1_790_000_000_000 }, { i: 6, role: 'assistant', text: said }], total: 7, from: 5, to: 7, stale: false });
+    assert.deepEqual(got.json, { ok: true, entries: [{ i: 5, role: 'user', text: twoLines(asked), time: 1_790_000_000_000 }, { i: 6, role: 'assistant', text: twoLines(said) }], total: 7, from: 5, to: 7, stale: false });
     const sent = one.requests.at(-1);
-    assert.deepEqual(sent.query, { id: session, before: '9', limit: '2', chars: '500' });
+    assert.deepEqual(sent.query, { id: session, before: '9', limit: '2', chars: '500', lines: 'keep' });
     assert.equal(JSON.parse(sent.headers['x-dsh-on-behalf-of']).id, 'user:root-admin');
   });
   await check('说一句、停当前轮：各发一次，原话不改，带请求号；正忙时改用选的方式再发一次', async () => {
@@ -192,6 +194,7 @@ try {
       ['prompt', session, 'trigger', asked, 'fixture-steer'], ['stop', session, undefined, undefined, 'fixture-stop'],
       ['prompt', session, 'trigger', asked, 'fixture-queue'], ['prompt', session, 'queue', asked, 'fixture-queue'],
     ]);
+    assert(one.requests.every((r) => r.path.endsWith('/user/session') === ('lines' in r.query)), '只有读会话才请节点留换行');
   });
   await check('睡着的会话要先叫醒，九秒才回也算送到，不当成没应答', async () => {
     one.wakeMs = 9_000;

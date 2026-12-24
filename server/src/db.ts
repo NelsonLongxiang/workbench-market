@@ -2013,6 +2013,7 @@ CREATE TABLE IF NOT EXISTS attention_answers (
   body TEXT NOT NULL DEFAULT '',
   answered_by TEXT NOT NULL DEFAULT '',
   at TEXT NOT NULL DEFAULT (datetime('now')),
+  title TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (source, source_id)
 );
 `);
@@ -2902,6 +2903,8 @@ db.exec("CREATE INDEX IF NOT EXISTS idx_sop_run_files_sha ON sop_run_files(sha25
 {
   addColumnIfMissing('app_versions', "changelog TEXT NOT NULL DEFAULT ''");
 }
+// 答的那一刻条目写着什么（「我处理过的」显示它；以前答的空着，显示来源名）
+addColumnIfMissing('attention_answers', "title TEXT NOT NULL DEFAULT ''");
 
 /** 内置工作台类型种子：health 探测语义——expect_status 为 NULL 表示任意 HTTP 响应即在线 */
 const seedTypes = [

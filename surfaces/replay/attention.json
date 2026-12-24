@@ -23,7 +23,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "2670", "etag": "W/\"a6e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "2741", "etag": "W/\"ab5-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "items": [
                 {
@@ -87,6 +87,7 @@
                 "areas-no-lead": { "label": "没有负责人的领域", "visible": false, "count": 0 },
                 "team-health": { "label": "团队与名册", "visible": true, "count": 0 },
                 "team-binding": { "label": "团队归属要重新确认", "visible": true, "count": 0 },
+                "report-governance": { "label": "报告治理", "visible": false, "count": 0 },
                 "report-review-invitations": { "label": "报告模板复核", "visible": false, "count": 0 },
                 "relation-proposals": { "label": "关系的提议", "visible": false, "count": 0 },
                 "a2a-decisions-mine": { "label": "投给我的决策卡", "visible": false, "count": 0 },
@@ -105,7 +106,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "2670", "etag": "W/\"a6e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "2741", "etag": "W/\"ab5-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "items": [
                 {
@@ -169,6 +170,7 @@
                 "areas-no-lead": { "label": "没有负责人的领域", "visible": false, "count": 0 },
                 "team-health": { "label": "团队与名册", "visible": true, "count": 0 },
                 "team-binding": { "label": "团队归属要重新确认", "visible": true, "count": 0 },
+                "report-governance": { "label": "报告治理", "visible": false, "count": 0 },
                 "report-review-invitations": { "label": "报告模板复核", "visible": false, "count": 0 },
                 "relation-proposals": { "label": "关系的提议", "visible": false, "count": 0 },
                 "a2a-decisions-mine": { "label": "投给我的决策卡", "visible": false, "count": 0 },
@@ -187,7 +189,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "1862", "etag": "W/\"746-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "1933", "etag": "W/\"78d-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "items": [
                 {
@@ -221,6 +223,7 @@
                 "areas-no-lead": { "label": "没有负责人的领域", "visible": true, "count": 0 },
                 "team-health": { "label": "团队与名册", "visible": false, "count": 0 },
                 "team-binding": { "label": "团队归属要重新确认", "visible": false, "count": 0 },
+                "report-governance": { "label": "报告治理", "visible": false, "count": 0 },
                 "report-review-invitations": { "label": "报告模板复核", "visible": false, "count": 0 },
                 "relation-proposals": { "label": "关系的提议", "visible": true, "count": 0 },
                 "a2a-decisions-mine": { "label": "投给我的决策卡", "visible": false, "count": 0 },
@@ -239,7 +242,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "1539", "etag": "W/\"603-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "1610", "etag": "W/\"64a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "items": [],
               "counts": { "total": 0, "by_category": { "ask": 0, "review": 0, "accept": 0, "glance": 0, "grant": 0 }, "by_source": {}, "stuck_count": 0 },
@@ -258,6 +261,7 @@
                 "areas-no-lead": { "label": "没有负责人的领域", "visible": false, "count": 0 },
                 "team-health": { "label": "团队与名册", "visible": false, "count": 0 },
                 "team-binding": { "label": "团队归属要重新确认", "visible": false, "count": 0 },
+                "report-governance": { "label": "报告治理", "visible": false, "count": 0 },
                 "report-review-invitations": { "label": "报告模板复核", "visible": false, "count": 0 },
                 "relation-proposals": { "label": "关系的提议", "visible": false, "count": 0 },
                 "a2a-decisions-mine": { "label": "投给我的决策卡", "visible": false, "count": 0 },
@@ -276,7 +280,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "1539", "etag": "W/\"603-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "1610", "etag": "W/\"64a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "items": [],
               "counts": { "total": 0, "by_category": { "ask": 0, "review": 0, "accept": 0, "glance": 0, "grant": 0 }, "by_source": {}, "stuck_count": 0 },
@@ -295,6 +299,7 @@
                 "areas-no-lead": { "label": "没有负责人的领域", "visible": false, "count": 0 },
                 "team-health": { "label": "团队与名册", "visible": false, "count": 0 },
                 "team-binding": { "label": "团队归属要重新确认", "visible": false, "count": 0 },
+                "report-governance": { "label": "报告治理", "visible": false, "count": 0 },
                 "report-review-invitations": { "label": "报告模板复核", "visible": false, "count": 0 },
                 "relation-proposals": { "label": "关系的提议", "visible": false, "count": 0 },
                 "a2a-decisions-mine": { "label": "投给我的决策卡", "visible": false, "count": 0 },

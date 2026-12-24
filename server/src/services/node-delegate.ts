@@ -61,6 +61,13 @@ const boundedFetch = (timeoutMs: number): typeof fetch => async (input, init) =>
   return new Response(Buffer.concat(parts), { status: reply.status, headers: reply.headers });
 };
 
+/** 读会话时请节点照原样留着换行（lines=keep，A2A-NET 0.8.26 起认得；旧的不认，照旧压成一行）。用的 SDK 还没有这个选项，加在它拼好的地址上 */
+const keepLines = (send: typeof fetch): typeof fetch => (input, init) => {
+  const url = new URL(String(input));
+  if (init?.method === 'GET' && url.pathname.endsWith('/user/session')) url.searchParams.set('lines', 'keep');
+  return send(url, init);
+};
+
 export function nodeFailure(result: UserFailure, token?: string): UserFailure {
   const validStatus = Number.isInteger(result.status) && result.status >= 400 && result.status < 600;
   const sanitize = (text: string) => (token ? text.replaceAll(token, '[redacted]') : text).slice(0, 512);
@@ -120,7 +127,7 @@ export abstract class NodeDelegateService extends Service {
         id: actor.principal.length <= 64 ? actor.principal : 'wm:' + createHash('sha256').update(actor.principal).digest('base64url'),
         name: [...actor.display_name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\[\]]/gu, '').trim()].slice(0, 32).join('') || '市场用户',
       },
-      fetch: boundedFetch(timeoutMs),
+      fetch: keepLines(boundedFetch(timeoutMs)),
     });
   }
 

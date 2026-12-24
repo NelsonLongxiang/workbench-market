@@ -15,6 +15,7 @@ import type { SeatTarget } from '../../seat-session';
 import SeatSessionDrawer from '../../pages/team/SeatSessionDrawer';
 import DshConversationDrawer, { dshConversationOn } from '../../pages/team/DshConversationDrawer';
 import DecisionCard from '../DecisionCard';
+import ReportReviewInvitation from '../ReportReviewInvitation';
 import WorkItemTimeline from '../WorkItemTimeline';
 import { rosterNames, withRoster } from '../../names';
 import { seatLabel, waitingLabel, who } from '../../people';
@@ -126,10 +127,12 @@ export function ProcessPane({ item }: { item: AttentionItem | null }) {
     return () => { live = false; };
   }, [itemId]);
   if (!item) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="在左边「等你拍板」里点一条，这里显示它的答法和从头到尾怎么办的" />;
+  // 报告模板的复核没有现成的答法，要看过正文再交：直接摆在这里
+  if (item.source === 'report-review-invitations') return <div className="wm-ck-pad wm-ck-picked" data-testid="ck-process"><ReportReviewInvitation key={item.source_id} id={item.source_id} /></div>;
   const more = itemId ? `/work-items/${encodeURIComponent(itemId)}` : pageLink(item.link) ?? fallbackPlace(item.source).link;
   const log = s.state === 'ok' ? (s.d.log ?? []).filter((r) => !hiddenInTimeline(r)) : [];
   return <div className="wm-ck-pad wm-ck-picked" data-testid="ck-process">
-    {more && <div className="wm-ck-picked-top"><Link to={more} data-testid="ck-process-more">看详情 →</Link></div>}
+    {more && <div className="wm-ck-picked-top"><Link to={more} className="wm-decision-more" data-testid="ck-process-more">看详情 →</Link></div>}
     <div data-testid="ck-process-answer"><DecisionCard key={rowKey(item)} item={item} admin={admin} onDone={() => undefined} more={false} /></div>
     {itemId && s.state === 'loading' && <Skeleton active paragraph={{ rows: 4 }} />}
     {itemId && s.state === 'error' && <Typography.Text type="secondary">{s.status === 404 ? '这件事项你看不到，或者已经不在了' : sayError(s.status, '这件事项的办理过程')}</Typography.Text>}

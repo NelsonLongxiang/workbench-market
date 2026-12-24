@@ -277,7 +277,7 @@ export function putVaultCredential(title: string, id: string, secret: string, fi
  * 由这里的 controlOnly 回 403 vault_control_only——那是面的规则，不是「谁能做什么」（判定比对记「被面门拦下」，切换时不抢先）。
  * handler() 只造处理函数（口令门、面门、串行、错误出口），注册在下面逐条写，动作紧跟路径。
  */
-export function mountVault(app: HttpService, guard: Guard, serverPasswordSurface: (req: express.Request) => boolean = () => true): void {
+export function mountVault(app: HttpService, guard: Guard, serverPasswordSurface: (req: express.Request) => boolean = () => true, dedicatedHost = ''): void {
   const controlOnly = (req: express.Request) => serverPasswordSource() !== '' && !serverPasswordSurface(req);
   const GATE = { why: '服务端持有主密码时，凭据库只在控制面或凭据库专用域名开放（主域名承载外站与流程正文）', when: controlOnly };
   const handler = (method: 'get' | 'post' | 'put' | 'delete', path: string, fn: (req: express.Request, res: express.Response) => Promise<unknown>): express.RequestHandler =>
@@ -308,7 +308,7 @@ export function mountVault(app: HttpService, guard: Guard, serverPasswordSurface
     };
 
   app.get('/api/vault/status', { action: 'vault.status', kind: 'admin' }, handler('get', '/api/vault/status', async (req) => {
-    if (controlOnly(req)) return { upstream: VAULT_UPSTREAM, control_only: true, password_source: serverPasswordSource() };
+    if (controlOnly(req)) return { upstream: VAULT_UPSTREAM, control_only: true, password_source: serverPasswordSource(), host: dedicatedHost || null };
     const path = vaultPath();
     const sig = await fileSig(path);
     const idle = idleMs();
