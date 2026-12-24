@@ -208,6 +208,7 @@ export default function Market() {
       render: (_, w) => (
         <Switch
           size="small"
+          aria-label={`启用「${w.name}」`}
           disabled={!admin}
           checked={w.enabled}
           onChange={async (v) => {
@@ -297,6 +298,7 @@ export default function Market() {
           />,
           <Select
             key="type"
+            aria-label="按类型筛"
             className="wm-w-150"
             value={filters.type}
             onChange={(v) => setFilters((f) => ({ ...f, type: v }))}
@@ -307,6 +309,7 @@ export default function Market() {
           />,
           <Select
             key="category"
+            aria-label="按分类筛"
             className="wm-w-130"
             value={filters.category}
             onChange={(v) => setFilters((f) => ({ ...f, category: v }))}
@@ -317,6 +320,7 @@ export default function Market() {
           />,
           <Select
             key="status"
+            aria-label="按状态筛"
             className="wm-w-110"
             value={filters.status}
             onChange={(v) => setFilters((f) => ({ ...f, status: v }))}

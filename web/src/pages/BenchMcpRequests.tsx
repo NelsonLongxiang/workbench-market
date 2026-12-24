@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import { Alert, Button, Empty, Skeleton, Table, Tag, Typography } from 'antd';
 import { ATTENTION_CHANGED, attentionChanged, getAttention } from '../api';
 import { grantDetailOf } from '../review-view';
+import { benchToolText } from '../bench-tool-names';
 import { benchRequestRows, type BenchRequestRow } from '../bench-mcp-view';
 
 type Load = { phase: 'loading' } | { phase: 'ok'; rows: BenchRequestRow[] } | { phase: 'error'; text: string };
@@ -45,10 +46,10 @@ export default function BenchMcpRequests() {
           locale={{ emptyText: <div data-testid="mcp-bench-requests-empty"><Empty description="没有你能批的台上的申请" /></div> }}
           columns={[
             { title: '编号', dataIndex: 'id', width: 70, render: (v: number) => `#${v}` },
-            { title: '台', dataIndex: 'benchTitle', render: (v: string, r) => <>{v} <Typography.Text code>{r.bench}</Typography.Text>{r.registered ? null : <Tag>卡片还没开台库</Tag>}</> },
+            { title: '台', dataIndex: 'benchTitle', render: (v: string, r) => <span className="wm-bm-wrap">{v} <Typography.Text code>{r.bench}</Typography.Text>{r.registered ? null : <Tag>卡片还没开台库</Tag>}</span> },
             { title: '会话', dataIndex: 'session', width: 130, render: (v: string) => v || '（已删）' },
-            { title: '工具', key: 'tools', render: (_: unknown, r) => <>{r.read.map((t) => <Tag key={t} color="processing">{t} · 只读</Tag>)}{r.write.map((t) => <Tag key={t} color="warning">{t} · 写</Tag>)}</> },
-            { title: '理由', dataIndex: 'reason' },
+            { title: '工具', key: 'tools', render: (_: unknown, r) => <>{r.read.map((t) => <Tag key={t} color="processing">{benchToolText(t)} · 只读</Tag>)}{r.write.map((t) => <Tag key={t} color="warning">{benchToolText(t)} · 写</Tag>)}</> },
+            { title: '理由', dataIndex: 'reason', render: (v: string) => <span className="wm-bm-wrap">{v}</span> },
             { title: '办理', key: 'go', width: 120, render: (_: unknown, r) => <Link to={r.to} data-testid="mcp-bench-requests-go">{r.registered ? '去台的授权页' : '去「等你拍板」'}</Link> },
           ]} />
       ) : null}

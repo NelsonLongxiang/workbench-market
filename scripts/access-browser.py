@@ -195,7 +195,7 @@ with sync_playwright() as p:
     ai_table = pg.get_by_test_id('acc-ai-staff-table')
     expect(ai_table).to_be_visible()
     first, second = ai_table.locator('tr[data-row-key="mcp:1"]').inner_text(), ai_table.locator('tr[data-row-key="mcp:2"]')
-    check('#1093 AI 员工栏：列出会话、挂在谁名下、市场工具、各台工具授权和待审数', all(t in first for t in ('合成会话甲', '甲经理', 'skill_search', '合成台三', 'dataset_query', '另有 1 条待审申请')), first)
+    check('#1093 AI 员工栏：列出会话、挂在谁名下、市场工具、各台工具授权和待审数', all(t in first for t in ('合成会话甲', '甲经理', 'skill_search', '合成台三', '查数据', '另有 1 条待审申请')) and 'dataset_query' not in first, first)
     check('#1093 AI 员工栏：没挂人的标「未挂人」；页头写人数和 AI 员工数', second.get_by_test_id('acc-unassigned').inner_text().strip() == '未挂人' and pg.get_by_test_id('acc-header-count').inner_text().strip() == '2 人 · 2 个 AI 员工', pg.get_by_test_id('acc-header-count').inner_text())
     owner_row = people_table.locator('tr[data-row-key="user:jia"]')
     check('属主概览收起下位角色，普通员工和历史记录不另占人员行', owner_row.get_by_test_id('acc-summary-grant').count() == 1 and '属主' in owner_row.inner_text() and '普通员工' not in owner_row.inner_text() and '4 条' in owner_row.inner_text() and '另有 1 条授予' in owner_row.inner_text(), owner_row.inner_text())

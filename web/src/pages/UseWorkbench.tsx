@@ -10,6 +10,7 @@ import GoFrame from '../components/GoFrame';
 import UseTopBar from '../components/UseTopBar';
 import { BENCH_DENIED_TEXT, BENCH_DENIED_TITLE, benchAskText, benchUseRef, benchUseText, isPatrolOff } from '../bench-link-view';
 import { USE_SELF_TEXT, pointsAtMarket } from '../embed-guard';
+import { tabTitle, useTabTitle } from '../tab-title';
 import { personLabel } from '../people';
 
 function usePatrolOff(): boolean {
@@ -34,6 +35,7 @@ export default function UseWorkbench() {
   const admin = useSyncExternalStore(subscribeAdminToken, adminActive); // 检测会改在线状态，只有管理员能点；别人看状态、重新载入
 
   const req = useRequest(() => api.getWorkbench(Number(id)), { manual: false });
+  useTabTitle(tabTitle([req.data?.name]));
 
   if (req.loading) {
     return (

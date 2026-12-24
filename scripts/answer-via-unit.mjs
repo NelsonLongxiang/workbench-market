@@ -3,6 +3,8 @@
  *  全是合成值。 */
 import { answerChoices, answerRoute, answerViaOf, decideCount, safeApiPath, viaBody, viaChoices, viaError, viaInput, viaPath } from '../web/src/attention-view.ts';
 import { grantCard, grantDetailOf, grantDoneText, withDoneText } from '../web/src/review-view.ts';
+import { BENCH_TOOL_SAYS, benchToolSays, benchToolText } from '../web/src/bench-tool-names.ts';
+import { BENCH_TOOL_DEFS } from '../server/src/bench-mcp-tools.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -63,7 +65,7 @@ ok('没办成：有 message 原样给；没有按状态说', viaError(400, { err
   ok('申请详情：读、写分开；没写明是读的按写算；只认 bench-mcp 来源', d && JSON.stringify(d.read) === '["list_rows"]' && JSON.stringify(d.write) === '["update_row","odd"]' && d.reason === '要查上周的数'
     && grantDetailOf({ source: 'tasks', detail }) === null && grantDetailOf(item(via)) === null, JSON.stringify(d));
   const c = grantCard(d);
-  ok('卡片：标题说哪个会话要用哪个台的几个工具；会改数据的单独提醒；带申请理由', c.title === 'AI 会话「demo-session」想用工作台「合成台」的 3 个工具' && c.lines[0] === '只读：list_rows' && c.lines[1] === '申请理由：要查上周的数' && c.warn === '会改数据：update_row、odd', JSON.stringify(c));
+  ok('卡片：标题说哪个会话要用哪个台的几个工具；会改数据的单独提醒；带申请理由', c.title === 'AI 会话「demo-session」想用工作台「合成台」的 3 个工具' && c.lines[0] === '只读：list_rows' && c.lines[1] === '申请理由：要查上周的数' && c.warn === '会改数据：update_row；odd', JSON.stringify(c));
   const e = grantCard(grantDetailOf(item(via, { detail: { tools: 'x' } })));
   ok('字段缺了照实说，不崩', e.title === 'AI 会话「没写名字」想用工作台「没写是哪个」的工具' && e.lines[0] === '没写申请理由' && e.warn === '', JSON.stringify(e));
   const many = grantCard(grantDetailOf(item(via, { detail: { session: 's', bench: 'b', tools: ['a', 'b', 'c', 'd', 'e', 'f'].map((tool) => ({ tool, category: 'read' })) } })));
@@ -76,7 +78,19 @@ ok('没办成：有 message 原样给；没有按状态说', viaError(400, { err
     && grantDoneText({ ok: true, opened_bench: { slug: 'wb-1971' } }).includes('「wb-1971」') && grantDoneText({ ok: true }) === '办好了' && grantDoneText(null) === '办好了' && grantDoneText({ opened_bench: 'x' }) === '办好了');
   ok('批准同时记成经验：开台库那句不被经验那句吞掉；没开台库照旧只说经验', withDoneText('办好了：已为「合成卡片丙」开了台库，授予也写上了', '办好了，也记成了经验（合成部门）') === '办好了：已为「合成卡片丙」开了台库，授予也写上了，也记成了经验（合成部门）'
     && withDoneText('办好了：已为「X」开了台库，授予也写上了', '办好了；经验没记上，稍后会自动重试') === '办好了：已为「X」开了台库，授予也写上了；经验没记上，稍后会自动重试' && withDoneText('办好了', '办好了，也记成了经验') === '办好了，也记成了经验');
-  ok('工具多了只列前四个，写总数；没有台名用台的代号', many.lines[0] === '只读：a、b、c、d 等 6 个' && many.title.includes('「b」'), JSON.stringify(many));
+  ok('只读的工具多了只列前四个，写总数；没有台名用台的代号', many.lines[0] === '只读：a；b；c；d 等 6 个' && many.title.includes('「b」'), JSON.stringify(many));
+}
+
+{
+  const names = BENCH_TOOL_DEFS.map((t) => t.name), missing = names.filter((n) => !Object.hasOwn(BENCH_TOOL_SAYS, n)), extra = Object.keys(BENCH_TOOL_SAYS).filter((n) => !names.includes(n));
+  ok('台上的每个工具都有一句中文说它干什么；多写的、漏写的都红', names.length > 20 && missing.length === 0 && extra.length === 0, JSON.stringify({ missing, extra }));
+  ok('说法各不相同，也不是代号；里面不带分号（一行里靠分号隔开）', new Set(Object.values(BENCH_TOOL_SAYS)).size === names.length && Object.values(BENCH_TOOL_SAYS).every((s) => /[\u4e00-\u9fff]/.test(s) && !/[；;_]/.test(s)));
+  ok('没收录的照原样写代号；对象自带的属性名不会被当成工具', benchToolText('odd_tool') === 'odd_tool' && benchToolSays('odd_tool') === 'odd_tool' && benchToolText('constructor') === 'constructor' && benchToolSays('toString') === 'toString');
+  const tools = BENCH_TOOL_DEFS.map((t) => ({ tool: t.name, category: t.category })), writes = tools.filter((t) => t.category === 'write');
+  const two = grantCard(grantDetailOf(item(via, { detail: { session: 's', bench: 'b', reason: 'r', tools: tools.filter((t) => ['dataset_snapshots', 'dataset_snapshot', 'dataset_restore'].includes(t.tool)) } })));
+  ok('拍板卡上写中文，代号留在括号里', two.lines[0] === '只读：看留过哪些快照（dataset_snapshots）' && two.warn === '会改数据：留一份快照（dataset_snapshot）；把数据集退回到某份快照（dataset_restore）', JSON.stringify(two));
+  const all = grantCard(grantDetailOf(item(via, { detail: { session: 's', bench: 'b', reason: 'r', tools } })));
+  ok('会改数据的一个不落地列出来，不收成「等 N 个」', writes.length > 4 && writes.every((t) => all.warn.includes(`（${t.tool}）`)) && !/等 \d+ 个/.test(all.warn) && /等 \d+ 个$/.test(all.lines[0]), JSON.stringify(all));
 }
 
 console.log(`\n${pass} 过，${fail} 没过`);

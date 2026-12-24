@@ -37,7 +37,7 @@ function Card({ c, tab }: { c: MarketCard; tab: MarketTab }) {
       <div className="wm-mkt-card-head">
         <span className={c.initial ? 'wm-mkt-ic wm-mkt-ic-initial' : 'wm-mkt-ic'} aria-hidden>{c.icon}</span>
         <span className="wm-mkt-name-box">
-          <b className="wm-mkt-name">{c.name}</b>
+          <b className="wm-mkt-name" title={c.name}>{c.name}</b>
           {c.caption && <span className="wm-mkt-caption">{c.caption}</span>}
         </span>
       </div>

@@ -11,7 +11,7 @@
       "route": "/",
       "url": "/",
       "path": "/",
-      "title": "工作台市场 · workbench-market",
+      "title": "全景 · 工作台市场",
       "heading": "全景",
       "testids": [
         "home-decide-n",
@@ -39,7 +39,7 @@
       "route": "/team",
       "url": "/team",
       "path": "/team",
-      "title": "工作台市场 · workbench-market",
+      "title": "团队 · 工作台市场",
       "heading": "团队",
       "testids": [
         "nav-/",
@@ -64,7 +64,7 @@
       "route": "/areas",
       "url": "/areas",
       "path": "/areas",
-      "title": "工作台市场 · workbench-market",
+      "title": "领域 · 工作台市场",
       "heading": "领域",
       "testids": [
         "areas-empty",
@@ -90,7 +90,7 @@
       "route": "/access",
       "url": "/access",
       "path": "/access",
-      "title": "工作台市场 · workbench-market",
+      "title": "谁能做什么 · 工作台市场",
       "heading": "谁能做什么",
       "testids": [
         "acc-header-count",
@@ -120,7 +120,7 @@
       "route": "/knowledge",
       "url": "/knowledge",
       "path": "/knowledge",
-      "title": "工作台市场 · workbench-market",
+      "title": "经验库 · 工作台市场",
       "heading": "经验库",
       "testids": [
         "kn-intro",
@@ -146,7 +146,7 @@
       "route": "/knowledge/projects",
       "url": "/knowledge/projects",
       "path": "/knowledge/projects",
-      "title": "工作台市场 · workbench-market",
+      "title": "项目对应的领域 · 经验库 · 工作台市场",
       "heading": "经验库/项目对应的领域",
       "testids": [
         "kp-problem",
@@ -171,7 +171,7 @@
       "route": "/knowledge/:key",
       "url": "/knowledge/synthetic-missing",
       "path": "/knowledge/synthetic-missing",
-      "title": "工作台市场 · workbench-market",
+      "title": "一条经验 · 经验库 · 工作台市场",
       "heading": "经验库/一条经验",
       "testids": [
         "kn-detail-problem",
@@ -196,7 +196,7 @@
       "route": "/cockpit",
       "url": "/cockpit",
       "path": "/cockpit",
-      "title": "工作台市场 · workbench-market",
+      "title": "驾驶舱 · 工作台市场",
       "heading": "驾驶舱",
       "testids": [
         "nav-/",
@@ -220,7 +220,7 @@
       "route": "/cockpit/:id",
       "url": "/cockpit/999999",
       "path": "/cockpit/999999",
-      "title": "工作台市场 · workbench-market",
+      "title": "驾驶舱 · 工作台市场",
       "heading": "驾驶舱",
       "testids": [
         "ck-not-found",
@@ -246,7 +246,7 @@
       "route": "/market",
       "url": "/market",
       "path": "/market",
-      "title": "工作台市场 · workbench-market",
+      "title": "工作台市场",
       "heading": "工作台市场",
       "testids": [
         "mkt-card",
@@ -280,7 +280,7 @@
       "route": "/market/manage",
       "url": "/market/manage",
       "path": "/market/manage",
-      "title": "工作台市场 · workbench-market",
+      "title": "管理工作台 · 工作台市场",
       "heading": "工作台市场/管理工作台",
       "testids": [
         "filter-no-purpose",
@@ -307,7 +307,7 @@
       "route": "/market/wb/:id",
       "url": "/market/wb/{card}",
       "path": "/market/wb/{card}",
-      "title": "工作台市场 · workbench-market",
+      "title": "合成·基线卡片 · 工作台市场",
       "heading": "工作台市场/合成·基线卡片",
       "testids": [
         "nav-/",
@@ -341,7 +341,7 @@
       "route": "/market/skill/:slug",
       "url": "/market/skill/synthetic-missing",
       "path": "/market/skill/synthetic-missing",
-      "title": "工作台市场 · workbench-market",
+      "title": "技能 · 工作台市场",
       "heading": "工作台市场/技能",
       "testids": [
         "nav-/",
@@ -366,7 +366,7 @@
       "route": "/sops",
       "url": "/sops",
       "path": "/sops",
-      "title": "工作台市场 · workbench-market",
+      "title": "SOP 交付空间 · 工作台市场",
       "heading": "SOP 交付空间",
       "testids": [
         "nav-/",
@@ -390,7 +390,7 @@
       "route": "/sops/:slug",
       "url": "/sops/synthetic-missing",
       "path": "/sops/synthetic-missing",
-      "title": "工作台市场 · workbench-market",
+      "title": "synthetic-missing · SOP 交付空间 · 工作台市场",
       "heading": "SOP 交付空间/synthetic-missing",
       "testids": [
         "nav-/",
@@ -414,7 +414,7 @@
       "route": "/sops/:slug/runs/:id",
       "url": "/sops/synthetic-missing/runs/1",
       "path": "/sops/synthetic-missing/runs/1",
-      "title": "工作台市场 · workbench-market",
+      "title": "记录 #1 · synthetic-missing · SOP 交付空间 · 工作台市场",
       "heading": "SOP 交付空间/synthetic-missing/记录 #1",
       "testids": [
         "nav-/",
@@ -438,7 +438,7 @@
       "route": "/attention",
       "url": "/attention",
       "path": "/attention",
-      "title": "工作台市场 · workbench-market",
+      "title": "等你拍板 · 工作台市场",
       "heading": "等你拍板",
       "testids": [
         "attention-one-empty",
@@ -465,7 +465,7 @@
       "route": "/work-items",
       "url": "/work-items",
       "path": "/work-items",
-      "title": "工作台市场 · workbench-market",
+      "title": "事项 · 工作台市场",
       "heading": "事项",
       "testids": [
         "nav-/",
@@ -494,7 +494,7 @@
       "route": "/work-items/:id",
       "url": "/work-items/999999",
       "path": "/work-items/999999",
-      "title": "工作台市场 · workbench-market",
+      "title": "事项 · 工作台市场",
       "heading": "事项",
       "testids": [
         "nav-/",
@@ -519,7 +519,7 @@
       "route": "/mcp-gateways",
       "url": "/mcp-gateways",
       "path": "/mcp-gateways",
-      "title": "工作台市场 · workbench-market",
+      "title": "MCP 网关 · 工作台市场",
       "heading": "MCP 网关",
       "testids": [
         "also-in-attention",
@@ -547,7 +547,7 @@
       "route": "/bench-mcp/:bench",
       "url": "/bench-mcp/synthetic-missing",
       "path": "/bench-mcp/synthetic-missing",
-      "title": "工作台市场 · workbench-market",
+      "title": "台的 MCP 授权 · 工作台市场",
       "heading": "台的 MCP 授权",
       "testids": [
         "bench-mcp-error",
@@ -573,7 +573,7 @@
       "route": "/bench-datasets/:bench",
       "url": "/bench-datasets/synthetic-missing",
       "path": "/bench-datasets/synthetic-missing",
-      "title": "数据集管理 · synthetic-missing",
+      "title": "synthetic-missing · 数据集管理 · 工作台市场",
       "heading": "数据集管理/synthetic-missing",
       "testids": [
         "datasets-error",
@@ -598,7 +598,7 @@
       "route": "/vault",
       "url": "/vault",
       "path": "/vault",
-      "title": "工作台市场 · workbench-market",
+      "title": "凭据库 · 工作台市场",
       "heading": "凭据库",
       "testids": [
         "nav-/",
@@ -622,7 +622,7 @@
       "route": "/types",
       "url": "/types",
       "path": "/types",
-      "title": "工作台市场 · workbench-market",
+      "title": "类型管理 · 工作台市场",
       "heading": "类型管理",
       "testids": [
         "nav-/",
@@ -647,7 +647,7 @@
       "route": "/settings",
       "url": "/settings",
       "path": "/settings",
-      "title": "工作台市场 · workbench-market",
+      "title": "设置 · 工作台市场",
       "heading": "设置",
       "testids": [
         "nav-/",
@@ -702,7 +702,7 @@
       "route": "/use/:id/:viewKey?",
       "url": "/use/{card}",
       "path": "/use/{card}",
-      "title": "工作台市场 · workbench-market",
+      "title": "合成·基线卡片 · 工作台市场",
       "heading": "",
       "testids": [
         "use-check",
@@ -739,7 +739,7 @@
       "route": "*",
       "url": "/synthetic-unknown-page",
       "path": "/",
-      "title": "工作台市场 · workbench-market",
+      "title": "全景 · 工作台市场",
       "heading": "全景",
       "testids": [
         "home-decide-n",

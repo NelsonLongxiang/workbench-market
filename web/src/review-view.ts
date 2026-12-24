@@ -2,6 +2,7 @@
  *  变更申请（回滚 / 删除一个工作台或技能）当场办：数据是「关注」条目上的 detail（#580）。
  *  统一待办的条目不是审核（kind：任务、SOP 执行……），没有当场的答法，按 kind 说清是什么。 */
 import { HOST_DECISION_SOURCES, hostDecideAt, type AttentionItem } from './attention-view.ts';
+import { benchToolText } from './bench-tool-names.ts';
 
 export type ChangeDetail = {
   kind: 'app' | 'skill'; op: 'rollback' | 'delete'; slug: string; title: string; exists: boolean;
@@ -136,14 +137,15 @@ export function grantDetailOf(item: Pick<AttentionItem, 'source'> & { detail?: u
   return { session: str(d.session), bench: str(d.bench), bench_title: str(d.bench_title), read: tools.filter((t) => t.category === 'read').map((t) => str(t.tool)), write: tools.filter((t) => t.category !== 'read').map((t) => str(t.tool)), reason: str(d.reason).trim(),
     registered: d.bench_registered !== false, workbenchId: typeof wb === 'number' && Number.isSafeInteger(wb) && wb > 0 ? wb : null };
 }
-const few = (names: string[]): string => `${names.slice(0, 4).join('、')}${names.length > 4 ? ` 等 ${names.length} 个` : ''}`;
+/** 只读的列前四个就够；会改数据的一个不落，批的人得看全 */
+const listTools = (names: string[], most = names.length): string => `${names.slice(0, most).map(benchToolText).join('；')}${names.length > most ? ` 等 ${names.length} 个` : ''}`;
 export function grantCard(d: GrantDetail): { title: string; lines: string[]; warn: string; opens: string; cardLink: string | null } {
   const n = d.read.length + d.write.length;
   const name = d.bench_title || d.bench || '没写是哪个';
   return {
     title: `AI 会话「${d.session || '没写名字'}」想用工作台「${name}」的${n ? ` ${n} 个` : ''}工具`,
-    lines: [d.read.length ? `只读：${few(d.read)}` : '', d.reason ? `申请理由：${d.reason}` : '没写申请理由'].filter(Boolean),
-    warn: d.write.length ? `会改数据：${few(d.write)}` : '',
+    lines: [d.read.length ? `只读：${listTools(d.read, 4)}` : '', d.reason ? `申请理由：${d.reason}` : '没写申请理由'].filter(Boolean),
+    warn: d.write.length ? `会改数据：${listTools(d.write)}` : '',
     opens: d.registered ? '' : `这张卡片还没开台库：批准时会顺带为「${name}」开一个，再写上授予；不批就不开`,
     cardLink: d.workbenchId === null ? null : `/market/wb/${d.workbenchId}`,
   };

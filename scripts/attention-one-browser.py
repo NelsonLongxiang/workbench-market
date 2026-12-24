@@ -4,7 +4,7 @@
   · 宽屏进来自动选第一条，选中的写进地址（item）；右边是这一条的答法和时间线；上下键换条；
   · 在右边办完一条：它从清单消失，自动选下一条，角标少一；刷新后还是选着同一条；切回「卡片」时地址里是 view=cards、不留 item，刷新还是卡片；不带参数打开就是一次处理一条（12-19 起的默认）；
   · 没有轮到你的：不摆两个空框，只说一句；别处还有的写出条数、给去「卡片」的按钮；办完最后一条也换成这一句；
-  · 390 宽：先只看清单、不自动进详情；点一行进详情（清单藏起），「返回清单」回到清单，选中的那行还在、焦点回到它。
+  · 390 宽：先只看清单、不自动进详情；点一行进详情（清单藏起），「返回清单」回到清单，选中的那行还在、焦点回到它；换成卡片，一行一张。
 配置里带 shots 目录时，另按模板三档视口截图（本机看样子用，CI 不传）。数据全是合成的。"""
 import json, re, sys
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
@@ -158,6 +158,10 @@ with sync_playwright() as p:
     soft(lambda: pn.wait_for_function("() => document.activeElement?.dataset?.key === 'work-items:wi-syn-5'", timeout=10000))
     check('「返回清单」：清单原样回来，选中的那行还在，焦点回到它', pn.locator('[data-testid=ck-row]').first.is_visible() and not detail_box.is_visible()
           and selected(pn) == ['work-items:wi-syn-5'] and pn.evaluate("() => document.activeElement?.dataset?.key") == 'work-items:wi-syn-5', selected(pn))
+    pn.goto(M + '/attention?view=cards'); soft(lambda: pn.wait_for_selector('[data-testid=attention-now] > *', timeout=10000))
+    boxes = pn.evaluate("() => [...document.querySelectorAll('[data-testid=attention-now] > *')].map(e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)] })")
+    check('390 宽换成卡片：一行一张，占满一行', len(boxes) >= 2 and len({x for x, _ in boxes}) == 1 and min(w for _, w in boxes) >= 320, boxes[:4])
+    shot(pn, 'cards-narrow')
     pn.close()
     b.close()
 
