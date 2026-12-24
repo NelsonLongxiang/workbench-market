@@ -7,6 +7,7 @@ import { adminActive, subscribeAdminToken } from '../admin-token';
 import { api, getAuthMe, getBenchEntry, getMarketSettings } from '../api';
 import StatusBadge from '../components/StatusBadge';
 import GoFrame from '../components/GoFrame';
+import { RecentMark } from '../components/Recent';
 import UseTopBar from '../components/UseTopBar';
 import { BENCH_DENIED_TEXT, BENCH_DENIED_TITLE, benchAskText, benchUseRef, benchUseText, isPatrolOff } from '../bench-link-view';
 import { USE_SELF_TEXT, pointsAtMarket } from '../embed-guard';
@@ -51,18 +52,30 @@ export default function UseWorkbench() {
       </div>
     );
   }
+  // 不在了和这会儿读不到是两回事：读不到时别说「不存在」，给「再试一次」
+  if ((req.error as { status?: number } | undefined)?.status === 404) {
+    return (
+      <div data-testid="use-missing">
+        <RecentMark path={`/use/${id}`} />
+        <Result
+          status="404"
+          title="工作台不存在"
+          subTitle="这张卡片已经删掉了，或者地址不对。"
+          extra={
+            <Button type="primary" onClick={() => nav('/')}>
+              返回全景
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
   if (req.error || !req.data) {
     return (
-      <Result
-        status="404"
-        title="工作台不存在"
-        subTitle={req.error?.message}
-        extra={
-          <Button type="primary" onClick={() => nav('/')}>
-            返回全景
-          </Button>
-        }
-      />
+      <div data-testid="use-unreadable">
+        <Result status="warning" title="这个台这会儿读不到" subTitle={req.error?.message}
+          extra={<Space><Button type="primary" onClick={() => req.refresh()}>再试一次</Button><Button onClick={() => nav('/')}>返回全景</Button></Space>} />
+      </div>
     );
   }
 
@@ -79,6 +92,7 @@ export default function UseWorkbench() {
 
   return (
     <div className="wm-use-wrap">
+      <RecentMark path={`/use/${w.id}`} label={w.name} />
       <UseTopBar cardId={String(id ?? '')} page="card" title={<span className="wm-use-title"><span className="wm-use-icon">{w.icon || '▢'}</span> {w.name}</span>}>
         <StatusBadge status={w.last_status} latency={w.last_latency_ms} error={w.last_error} checkedAt={w.last_checked_at} url={w.url} patrolOff={patrolOff} />
         <Tag color="geekblue">{w.type}</Tag>
@@ -155,6 +169,7 @@ function UseBenchHint({ bench, card }: { bench: string; card: { id: number; name
     const ask = benchAskText(card, me);
     return (
       <div data-testid="use-bench-denied">
+        <RecentMark path={`/use/${card.id}`} />
         <Result status="info" title={BENCH_DENIED_TITLE} extra={<Button onClick={() => nav('/')}>返回全景</Button>}
           subTitle={<>
             {BENCH_DENIED_TEXT}

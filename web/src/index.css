@@ -938,6 +938,16 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 /* ---------- 全景首页（原型 #/home）---------- */
 .wm-ml-1 { margin-left: var(--wm-space-1); }
 .wm-home-sum { margin: var(--wm-space-1) 0 var(--wm-space-6) !important; }
+/* 全景的「最近打开」：总是一行。窄了少给几个，名字长了截断（完整的在悬停提示里） */
+.wm-recent { display: flex; align-items: center; gap: var(--wm-space-2); margin: 0 0 var(--wm-space-3); }
+.wm-recent-h { flex: none; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+.wm-recent .wm-recent-i { flex: 0 1 auto; min-width: 0; max-width: 280px; color: var(--wm-color-text); }
+.wm-recent-i > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wm-recent-i small { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+.wm-recent .wm-recent-i:hover { color: var(--wm-color-primary); border-color: var(--wm-color-primary); }
+.wm-recent-i:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
+@media (max-width: 1199px) { .wm-recent .wm-recent-i:nth-of-type(n+5) { display: none; } }
+@media (max-width: 767px) { .wm-recent .wm-recent-i:nth-of-type(n+3) { display: none; } }
 .wm-home-box { border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); padding: var(--wm-space-6); background: var(--wm-color-surface); }
 .wm-sec-h { display: flex; align-items: center; gap: var(--wm-space-2); margin: var(--wm-space-8) 0 var(--wm-space-3); }
 .wm-sec-h h3 { margin: 0; font-size: var(--wm-font-size-subtitle); }

@@ -10,6 +10,7 @@ import { BenchView, type ViewResult } from '../bench-blocks/BenchView';
 import { getBenchView, submitBenchForm, type BenchEntry } from '../api';
 import { useChangePoll } from '../bench-change-poll';
 import UseTopBar from '../components/UseTopBar';
+import { RecentMark } from '../components/Recent';
 import BenchLink from './BenchLink';
 import { BackToTop, TocLayout, useAnchorJump } from '../components/PageToc';
 import ViewTabs from '../components/ViewTabs';
@@ -18,6 +19,7 @@ import { BENCH_VIEWS_OFF, STILL_READING, benchViewError, isBenchViewsOff } from 
 import { afterReload, canToggleReportOnly, formError, pageTitle, paramsFromQuery, pollAction, shouldRefreshEntry, toQuery, toViewPath, viewFromQuery, visibleViewsOf, type PollAction } from '../bench-page-view';
 import BenchRename from './BenchRename';
 import { ReportsLink } from './BenchReports';
+import { recentOfView } from '../recent-view';
 
 type State = { phase: 'loading' } | { phase: 'ok'; result: ViewResult; requestKey: string } | { phase: 'off' } | { phase: 'error'; text: string };
 
@@ -112,6 +114,7 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
 
   return (
     <div className="wm-use-wrap" data-testid="bench-page">
+      {s.phase === 'ok' && <RecentMark {...recentOfView(entry, cardId, view)} />}
       <UseTopBar cardId={cardId} page="bench" title={<span className="wm-use-title" data-testid="bench-page-name">{entry.bench.title}</span>}>
         <div className="wm-bp-bar-extra">
           <BenchRename cardId={cardId} entry={entry} refreshEntry={refreshEntry} />
