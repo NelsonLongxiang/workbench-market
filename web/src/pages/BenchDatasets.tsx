@@ -1,4 +1,4 @@
-/** 数据集管理页（/bench-datasets/<台标识>，#1015 首版）：占了几个位置、每张表谁在用；在用的可以退役或删除（勾选后一次删多个），已退役的可以恢复，删掉的可以找回。
+/** 数据集管理页（/bench-datasets/<台标识>，#1015 首版）：占了几个位置、每张表谁在用、没人用的以前视图用到哪天；在用的可以退役或删除（勾选后一次删多个），已退役的可以恢复，删掉的可以找回。
  *  每次都先预检：有阻断就列出在哪、怎么解，不给确认；没有阻断时服务端发 5 分钟、只能用一次的确认凭据，
  *  确认时要一字不差复述数据集名、写理由。谁能做由服务端判（GET retired-datasets 的门；预检、退役、恢复各自再判），页面只照应答显示。
  *  确认没收到应答时不自动重发（凭据可能已用掉），先刷新清单让人核对。
@@ -15,7 +15,7 @@ import type { ClearParams } from './bench-datasets/ClearDatasets';
 import { DroppedDatasets } from './bench-datasets/DroppedDatasets';
 import { datasetDrop, datasetDropPrecheck, datasetLifecyclePost, datasetRestoreSnapshot, getBenchDatasets, getDatasetOperationReceipt, getDatasetSnapshots, getDatasetWrites, getRetiredDatasets, putDatasetDescription, undoDatasetWrite } from '../api';
 import {
-  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asDropped, asOperationReceipt, asReads, asUsage, idleNote, readsText, slotsText, usersText, asPrecheck, asRetired, asSnapshots, asWrites, restoreSnapshotError, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, dropError, insertHint, lifecycleError, mayDescribe, mayDrop, mayRestoreSnapshot, opText, restoreSuccess, undoBlockedText, undoError, undoLine, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
+  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asDropped, asOperationReceipt, asReads, asUsage, idleNote, readsText, slotsText, usersText, asPrecheck, asRetired, beforeText, asSnapshots, asWrites, restoreSnapshotError, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, dropError, insertHint, lifecycleError, mayDescribe, mayDrop, mayRestoreSnapshot, opText, restoreSuccess, undoBlockedText, undoError, undoLine, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
   type ActiveDataset, type DatasetReads, type DatasetUsage, type DatasetWrite, type DroppedDataset, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset, type SubmittedOperation,
 } from '../dataset-lifecycle-view';
 
@@ -25,18 +25,21 @@ type Target = { action: LifecycleAction; name: string; title: string };
 type ReceiptLoad = { phase: 'idle' } | { phase: 'loading' } | { phase: 'ok'; receipt: OperationReceipt } | { phase: 'error'; text: string };
 const TITLE = '数据集管理';
 
-type Reads = ReturnType<typeof readsText>;
-/** 谁在用：几个视图、几张表指着它、最近什么时候被直接查过；一样都没有就说没看到。悬停看是哪些 */
+/** 谁直接查过；before 是以前视图用过没有，只有现在没人用的才有 */
+type Reads = ReturnType<typeof readsText> & { before: ReturnType<typeof beforeText> };
+/** 谁在用：几个视图、几张表指着它、最近什么时候被直接查过；一样都没有就说没看到，再写以前视图用到什么时候。悬停看是哪些 */
 function UsedBy({ users, views, reads, name }: { users: string[]; views: number; reads: Reads; name: string }) {
   const others = users.length - views, facts = [[views ? `${views} 个视图` : '', others ? `${others} 张表指着它` : ''].filter(Boolean).join('、'), reads.readers.length ? reads.text : ''].filter(Boolean);
-  if (!facts.length) return <Typography.Text type="secondary" data-testid="dataset-users" data-name={name}>没看到有人用</Typography.Text>;
-  return <Tooltip title={<span className="wm-ds-desc-full">{[...users, ...reads.readers].join('\n')}</span>}>
+  if (!facts.length) return <Tooltip title={reads.before?.full}>
+    <div className="wm-ds-when" tabIndex={0} data-testid="dataset-users" data-name={name}><Typography.Text type="secondary">没看到有人用</Typography.Text>{reads.before ? <span className="wm-ds-n">{reads.before.text}</span> : null}</div>
+  </Tooltip>;
+  return <Tooltip title={<span className="wm-ds-desc-full">{[...users, ...reads.readers, reads.before?.full ?? ''].filter(Boolean).join('\n')}</span>}>
     <div className="wm-ds-when" tabIndex={0} data-testid="dataset-users" data-name={name}>{facts.map((f) => <span key={f}>{f}</span>)}</div>
   </Tooltip>;
 }
-/** 退役、删除之前说一句：最近还有谁在直接查它。只提醒，不拦 */
+/** 退役、删除之前说一句：以前视图用过没有，最近还有谁在直接查它。只提醒，不拦 */
 function ReadsNote({ reads, verb }: { reads: Reads; verb: string }) {
-  if (!reads.recent) return <Typography.Paragraph type="secondary" className="wm-ds-note" data-testid="dataset-reads-note">{reads.text}。</Typography.Paragraph>;
+  if (!reads.recent) return <Typography.Paragraph type="secondary" className="wm-ds-note" data-testid="dataset-reads-note">{reads.before ? `${reads.before.full}。` : ''}{reads.text}。</Typography.Paragraph>;
   return <Alert type="warning" showIcon className="wm-ds-note" data-testid="dataset-reads-note" message={`最近还有人直接查它，${verb}以后就查不到了，先问一声`}
     description={<ul className="wm-ds-blockers">{reads.readers.slice(0, 5).map((r) => <li key={r}>{r}</li>)}{reads.readers.length > 5 ? <li>还有 {reads.readers.length - 5} 个</li> : null}</ul>} />;
 }
@@ -556,7 +559,7 @@ export default function BenchDatasets() {
   const active = s.data;
   const { retired, dropped, usage, reads, at, canDescribe, canDrop, canRestoreSnapshot } = retirement.phase === 'ok'
     ? retirement.data : { retired: [], dropped: [], usage: null, reads: asReads(null), at: 0, canDescribe: false, canDrop: false, canRestoreSnapshot: false };
-  const readsOf = (name: string): Reads => readsText(reads, name, at);
+  const readsOf = (name: string): Reads => ({ ...readsText(reads, name, at), before: usage ? beforeText(usage, name, at) : null });
   const open = (action: LifecycleAction, d: { name: string; title: string }) => showLifecycle({ bench, target: { action, name: d.name, title: d.title }, reads: readsOf(d.name), onChanged: load, onSubmitted });
   const slots = usage ? slotsText(usage, canDrop) : null;
   const idle = usage ? active.filter((d) => !usersText(usage, d.name).length && !readsOf(d.name).recent) : [];
@@ -599,9 +602,9 @@ export default function BenchDatasets() {
             ? <Tooltip title={<span className="wm-ds-desc-full">{v}</span>}><span tabIndex={0} data-testid="dataset-desc" data-name={d.name}>{descriptionFirstLine(v)}</span></Tooltip>
             : <Tag color="warning" data-testid="dataset-desc-missing" data-name={d.name}>待补说明</Tag> },
           { title: '行数', dataIndex: 'rows', width: 70, align: 'right' as const, sorter: (a: ActiveDataset, b: ActiveDataset) => (a.rows ?? 0) - (b.rows ?? 0), render: (v: number | null) => (v === null ? '—' : v.toLocaleString()) },
-          { title: '最近改动', dataIndex: 'updatedAt', width: 120, sorter: (a: ActiveDataset, b: ActiveDataset) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0), render: (v: number | null, d: ActiveDataset) => (v
+          { title: '最近改动', dataIndex: 'updatedAt', width: 108, sorter: (a: ActiveDataset, b: ActiveDataset) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0), render: (v: number | null, d: ActiveDataset) => (v
             ? <div className="wm-ds-when" data-testid="dataset-when" data-name={d.name}><span>{new Date(v).toLocaleDateString()}</span><Typography.Text type="secondary" ellipsis={{ tooltip: d.updatedBy }}>{d.updatedBy}</Typography.Text></div> : '—') },
-          ...(usage ? [{ title: '谁在用', key: 'users', width: 100, render: (_: unknown, d: ActiveDataset) => <UsedBy users={usersText(usage, d.name)} views={usage.users.get(d.name)?.views.length ?? 0} reads={readsOf(d.name)} name={d.name} /> }] : []),
+          ...(usage ? [{ title: '谁在用', key: 'users', width: 112, render: (_: unknown, d: ActiveDataset) => <UsedBy users={usersText(usage, d.name)} views={usage.users.get(d.name)?.views.length ?? 0} reads={readsOf(d.name)} name={d.name} /> }] : []),
           { title: '', key: 'op', width: canDescribe ? 310 : 180, align: 'right' as const, render: (_: unknown, d: ActiveDataset) => <Space>
             {canDescribe && d.version >= 1 ? <Button size="small" onClick={() => showDescription({ bench, dataset: d, onChanged: load })} data-testid="dataset-describe" data-name={d.name}>编辑说明</Button> : null}
             {canRestoreSnapshot ? <Button size="small" onClick={() => showRestore({ bench, dataset: d, onChanged: load })} data-testid="dataset-restore-snapshot" data-name={d.name}>退回快照…</Button> : null}

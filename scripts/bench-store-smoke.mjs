@@ -478,6 +478,35 @@ try {
   ok('V13 变更记录：保存、回退、列定义、快照、退回都在', ['view.put', 'view.rollback', 'dataset.define', 'dataset.snapshot', 'dataset.restore'].every((k) => ch.some((c) => c.kind === k)));
   ok('V13 每次变更提交之后通知一次', events.some((c) => c.kind === 'view.put' && c.bench === 'demo' && c.to === 2) && events.some((c) => c.kind === 'data.replace'));
 
+  // —— 没人用的数据集，以前哪一版视图用过（数据集管理页） ——
+  console.log('没人用的数据集，以前哪一版视图用过');
+  {
+    const u = await benchStore('used-before'), names = ['a', 'b', 'c', 'never'];
+    for (const n of names) await u.defineDataset({ name: n, columns: [{ name: 'id', type: 'integer', label: '编号' }], key: ['id'] }, ctx());
+    const table = (n) => ({ type: 'table', query: { dataset: n } }), view = (key, title, ...uses) => ({ key, title, blocks: uses.map(table) });
+    let at = 0;
+    const put = async (base, title, ...views) => { const c = ctx({ base, note: '合成' }); at = c.at; return u.putView({ title, views }, c); };
+    let un = (await u.datasetUsage()).before;
+    ok('U1 还没有视图：一个都没用过，也不说从什么时候起', un.from === null && JSON.stringify(un.last) === '{}', un);
+    await put(0, '一', view('w', '周会', 'a', 'b'), view('p', '付款', 'a')); const t1 = at;
+    await put(1, '二', view('w', '周会', 'b')); const t2 = at;
+    await put(2, '三', view('w', '周会', 'c')); const t3 = at;
+    un = (await u.datasetUsage()).before;
+    ok('U2 写明最后用它的是哪一版、在哪几个视图里、从哪一版起不用了；在用的和没用过的不列', un.from === null && JSON.stringify(un.last) === JSON.stringify({
+      b: { version: 2, at: t2, views: ['周会'], next: { version: 3, at: t3 } }, a: { version: 1, at: t1, views: ['周会', '付款'], next: { version: 2, at: t2 } } }), un);
+    await u.rollbackView(1, ctx({ base: 3, note: '退回第一版' }));
+    un = await u.datasetUsage();
+    ok('U3 退回旧版：旧版用着的算在用；只在后来那几版里的，说不出从哪一版起不用', Object.keys(un.by).sort().join() === 'a,b' && JSON.stringify(un.before.last) === JSON.stringify({ c: { version: 3, at: t3, views: ['周会'], next: null } }), un);
+    await u.dropDataset('c', ctx());
+    const gone = (await u.datasetUsage()).before.last;
+    await u.defineDataset({ name: 'c', columns: [{ name: 'id', type: 'integer', label: '编号' }], key: ['id'] }, ctx());
+    ok('U4 删掉的不列；同名重建的，照样认得以前的视图', JSON.stringify(gone) === '{}' && (await u.datasetUsage()).before.last.c?.version === 3, gone);
+    let first = 0;
+    for (let v = 4; v <= BENCH_LIMITS.viewVersions + 3; v++) { await put(v === 4 ? 1 : v - 1, `第 ${v} 版`, view('w', '周会', 'b')); if (v === 4) first = at; }
+    un = (await u.datasetUsage()).before;
+    ok('U5 早的版本清掉了：不冒充「没用过」，说从什么时候起有记录', (await u.viewVersions()).at(-1).version === 4 && un.from === first && JSON.stringify(un.last) === '{}', un);
+  }
+
   // —— 排队、隔离、落盘 ——
   console.log('排队、隔离、落盘');
   await s.defineDataset({ name: 'seq', columns: [{ name: 'n', type: 'integer' }], key: ['n'] }, ctx());
@@ -490,7 +519,7 @@ try {
     e = await refused(() => benchStore(slug));
     ok(`I3 台的标识不合规被拒：${JSON.stringify(slug).slice(0, 20)}`, e?.code === 'invalid');
   }
-  ok('I3 数据目录外和上一层没有多出文件', readdirSync(join(DATA, 'bench-stores')).filter((f) => f.endsWith('.sqlite')).sort().join() === 'demo.sqlite,other.sqlite' && !existsSync(join(DATA, 'demo.sqlite')));
+  ok('I3 数据目录外和上一层没有多出文件', readdirSync(join(DATA, 'bench-stores')).filter((f) => f.endsWith('.sqlite')).sort().join() === 'demo.sqlite,other.sqlite,used-before.sqlite' && !existsSync(join(DATA, 'demo.sqlite')));
   ok('I4 问一句有没有，不会把库建出来', benchStoreExists('never') === false && !existsSync(join(DATA, 'bench-stores', 'never.sqlite')));
   const copy = join(DATA, 'demo-backup.sqlite');
   await s.backupTo(copy);

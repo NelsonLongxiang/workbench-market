@@ -403,14 +403,21 @@ try {
     for (const n of ['shown', 'typed', 'picked', 'target', 'idle']) made.push((await put(n)).status);
     made.push((await put('lines', [...def.columns, { name: 'order_id', type: 'integer', label: '订单', ref: { dataset: 'target', column: 'id' } }, { name: 'parent', type: 'integer', label: '上级', ref: { dataset: 'lines', column: 'id' } }])).status);
     const filter = { type: 'filter-bar', fields: [{ name: 'region', kind: 'select', options: { dataset: 'picked', col: 'region' } }] };
-    const view = await srv.call('PUT', `${U}/view`, { ...mgr, body: { base: 0, note: '合成', doc: { title: '台', views: [
+    const doc = { title: '台', views: [
       { key: 'v', title: '总览', blocks: [filter, { type: 'table', query: { dataset: 'shown', sort: [{ col: 'id' }] } }, { type: 'stat', value: 'n', query: { dataset: 'shown', measures: [{ fn: 'count', as: 'n' }] } }] },
-      { key: 'w', title: '录入', blocks: [{ type: 'form', dataset: 'typed', fields: ['id', 'region'] }, { type: 'table', query: { dataset: 'shown', sort: [{ col: 'id' }] } }] }] } } });
+      { key: 'w', title: '录入', blocks: [{ type: 'form', dataset: 'typed', fields: ['id', 'region'] }, { type: 'table', query: { dataset: 'shown', sort: [{ col: 'id' }] } }] }] };
+    const save = (base, d) => srv.call('PUT', `${U}/view`, { ...mgr, body: { base, note: '合成', doc: d } }), view = await save(0, doc);
     const usage = async () => (await srv.call('GET', `${U}/retired-datasets`, mgr)).json?.usage;
     const u1 = await usage();
     check(made.every((x) => [200, 201].includes(x)) && view.status === 200 && JSON.stringify(u1) === JSON.stringify({ limit: 50, used: 6, retired: 0, by: {
-      picked: { views: ['总览'], datasets: [] }, shown: { views: ['总览', '录入'], datasets: [] }, typed: { views: ['录入'], datasets: [] }, target: { views: [], datasets: ['lines'] } } }),
+      picked: { views: ['总览'], datasets: [] }, shown: { views: ['总览', '录入'], datasets: [] }, typed: { views: ['录入'], datasets: [] }, target: { views: [], datasets: ['lines'] } }, before: { from: null, last: {} } }),
       '谁在用：取数块、表单、筛选条的备选值、别的数据集的引用列都算；同一个视图只记一次，指着自己的不算', [made, view.status, view.text.slice(0, 200), u1]);
+    const second = await save(1, { title: '台', views: [doc.views[0]] });
+    const was = (await usage())?.before, typed = was?.last?.typed;
+    check(second.status === 200 && was.from === null && Object.keys(was.last).join() === 'typed' && typed.version === 1 && typed.views.join() === '录入' && typed.next?.version === 2 && typed.next.at >= typed.at,
+      '没人用的：写明以前哪一版视图、在哪个视图里用过，从哪一版起不用了', [second.status, second.text.slice(0, 200), was]);
+    const again = await save(2, doc);
+    check(again.status === 200 && JSON.stringify((await usage())?.before) === JSON.stringify({ from: null, last: {} }), '又用上了：不再说「以前用过」', again.text.slice(0, 200));
     const drop = (n) => srv.call('POST', `${U}/datasets/${n}/drop/precheck`, mgr);
     const pt = await drop('target'), pl = await drop('lines');
     check(pt.status === 200 && JSON.stringify(pt.json?.blockers) === JSON.stringify([{ kind: 'dataset', dataset: 'lines' }]) && !pt.json?.ticket, '删除预检：别的数据集指着它，先列出来、不发票', pt.text.slice(0, 300));

@@ -121,6 +121,8 @@ export type RowImage = { op: string; key: unknown[]; row: unknown[] | null; seq:
 export type WriteResult = { write_id?: number; undo_of?: number; note?: string; dataset: string; op: string; rows: number; row_count: number; data_bytes?: number; snapshot_id?: number; rollback?: boolean; rollback_note?: string; inserted?: number; updated?: number; deleted?: number; duplicate?: boolean; ids?: number[] };
 export type DatasetInput = { name: string; title?: string; description?: string; columns: { name: string; type: string; label?: string; required?: boolean; values?: Record<string, string>; auto?: boolean; format?: unknown; scale?: unknown; detail_only?: unknown; ref?: unknown; lineage?: unknown }[]; key?: string[] };
 export type ViewVersion = { version: number; sha256: string; author: string; note: string; at: number; active: boolean };
+/** last：现在没人用的数据集，以前最后用过它的那一版视图、在哪几个视图里、从哪一版起不用了；from：再早的版本已经清掉了，从什么时候起有记录 */
+export type UsedBefore = { from: number | null; last: Record<string, { version: number; at: number; views: string[]; next: { version: number; at: number } | null }> };
 export type BenchChange = { kind: string; bench: string; target: string; from: number; to: number; actor: string; at: number; note?: string; undo_of?: number; write_id?: number };
 
 // —— 库连接：随库不同的写法只在这里 ——
@@ -1028,20 +1030,47 @@ export class BenchStoreCore {
     return { limit: BENCH_LIMITS.datasets, used: await count('SELECT COUNT(*) AS n FROM bs_dataset_catalog'),
       retired: await count("SELECT COUNT(*) AS n FROM bs_dataset_catalog d JOIN bs_dataset_lifecycle l ON l.name = d.name WHERE l.state = 'retired'") };
   }
+  /** 每一版视图用到哪些数据集、各在哪几个视图里（按标题）。存进去的版本不再变，翻过一次就记住 */
+  private readonly viewUses = new Map<number, Map<string, string[]>>();
+  private async usesOf(version: number): Promise<Map<string, string[]>> {
+    const known = this.viewUses.get(version);
+    if (known) return known;
+    const uses = new Map<string, string[]>();
+    for (const v of (await this.viewDoc(version)).doc.views ?? []) for (const b of v.blocks) for (const name of blockDatasets(b)) {
+      const titles = uses.get(name) ?? [], title = v.title || v.key;
+      if (!titles.includes(title)) uses.set(name, [...titles, title]);
+    }
+    this.viewUses.set(version, uses);
+    return uses;
+  }
   /** 谁在用：现行视图（按标题，用着就退役、删除不了）、有引用列指着它的别的数据集（指着就删不了）。不在 by 里的就是都没用到 */
   private async usedBy(): Promise<Record<string, { views: string[]; datasets: string[] }>> {
-    const by: Record<string, { views: string[]; datasets: string[] }> = {};
-    const add = (name: string, kind: 'views' | 'datasets', who: string) => {
-      const at = Object.hasOwn(by, name) ? by[name] : (by[name] = { views: [], datasets: [] });
-      if (!at[kind].includes(who)) at[kind].push(who);
-    };
-    for (const v of (await this.currentViewDoc())?.views ?? []) for (const b of v.blocks) for (const name of blockDatasets(b)) add(name, 'views', v.title || v.key);
-    for (const r of await this.refColumns()) if (r.from !== r.to) add(r.to, 'datasets', r.from);
+    const by: Record<string, { views: string[]; datasets: string[] }> = {}, active = await this.activeVersion();
+    if (active) for (const [name, views] of await this.usesOf(active)) by[name] = { views: [...views], datasets: [] };
+    for (const r of await this.refColumns()) if (r.from !== r.to) {
+      const at = Object.hasOwn(by, r.to) ? by[r.to] : (by[r.to] = { views: [], datasets: [] });
+      if (!at.datasets.includes(r.from)) at.datasets.push(r.from);
+    }
     return by;
   }
-  /** 数据集管理页：还有几个位置、每张表谁在用 */
-  datasetUsage(): Promise<{ limit: number; used: number; retired: number; by: Record<string, { views: string[]; datasets: string[] }> }> {
-    return this.serial(async () => ({ ...(await this.slots()), by: await this.usedBy() }));
+  /**
+   * 现在没人用的，以前哪一版视图最后用过它：version 是那一版，next 是它后面那一版（从它起不用了）；后来退回了更早的一版，就没有 next。
+   * 视图只留最近若干版：from 是留着的最早一版的时间，更早的不知道；一版都没清过是 null。
+   */
+  private async usedBefore(by: Record<string, unknown>): Promise<UsedBefore> {
+    const idle = new Set((await this.conn.all('SELECT name FROM bs_dataset_catalog')).map((r) => String(r.name)).filter((n) => !Object.hasOwn(by, n)));
+    const kept = (await this.conn.all('SELECT version, at FROM bs_view_versions ORDER BY version DESC')).map((r) => ({ version: Number(r.version), at: Number(r.at) }));
+    for (const v of this.viewUses.keys()) if (!kept.some((k) => k.version === v)) this.viewUses.delete(v);
+    const active = await this.activeVersion(), last: UsedBefore['last'] = {}, first = kept.at(-1);
+    for (const [i, k] of kept.entries()) {
+      if (!idle.size) break;
+      for (const [name, views] of await this.usesOf(k.version)) if (idle.delete(name)) last[name] = { ...k, views, next: k.version < active ? kept[i - 1] : null };
+    }
+    return { from: first && first.version > 1 ? first.at : null, last };
+  }
+  /** 数据集管理页：还有几个位置、每张表谁在用；没人用的，以前哪一版视图用过 */
+  datasetUsage(): Promise<{ limit: number; used: number; retired: number; by: Record<string, { views: string[]; datasets: string[] }>; before: UsedBefore }> {
+    return this.serial(async () => { const by = await this.usedBy(); return { ...(await this.slots()), by, before: await this.usedBefore(by) }; });
   }
   datasetStorageTotals(): Promise<{ datasets: number; rows: number; bytes: number }> {
     return this.serial(async () => {
