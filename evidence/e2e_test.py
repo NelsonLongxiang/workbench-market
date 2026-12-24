@@ -1212,7 +1212,7 @@ with sync_playwright() as p:
         page.goto((ADMIN_UI or BASE) + '/sops')  # #292 M1：上架是管理写，页面在控制面；控制面关闭时读面在业务面、上架走 CLI
         page.wait_for_load_state('networkidle')
         page.wait_for_timeout(800)
-        row = page.locator('.ant-table-row').filter(has_text='e2e-sop-ui')
+        row = page.locator('.ant-table-row[data-row-key="e2e-sop-ui"]')  # 标识不写在行上，按行键找
         assert row.count() == 1, f'/sops 未见 draft 行（{row.count()}）'
         assert row.locator('.ant-tag').filter(has_text='草稿').count() >= 1, '「草稿」徽章缺失'
         # 执行入口是 href Button（渲染为 a.ant-btn），disabled 体现为 aria-disabled
@@ -1225,7 +1225,6 @@ with sync_playwright() as p:
         assert page.get_by_role('menuitem', name='上架').count() >= 1, 'draft 应有上架入口'
         page.keyboard.press('Escape')
         # ② 演示 SOP 常驻行：published 徽章 + 执行锚点
-        # 行键精确定位（文本过滤会命中 changelog 里提到 demo-rack-sop 的其他 SOP 行）
         demo = page.locator('.ant-table-row[data-row-key="demo-rack-sop"]')
         assert demo.count() == 1, '演示 SOP 未出现在 /sops'
         assert demo.locator('.ant-tag').filter(has_text='已发布').count() >= 1, '「已发布」徽章缺失'
@@ -1264,7 +1263,7 @@ with sync_playwright() as p:
             assert api(page, 'POST', '/api/sops/e2e-sop-ui/publish', {}).status == 200, 'CLI 上架应 200'
             page.reload(); page.wait_for_load_state('networkidle')
         page.wait_for_timeout(1200)
-        row2 = page.locator('.ant-table-row').filter(has_text='e2e-sop-ui')
+        row2 = page.locator('.ant-table-row[data-row-key="e2e-sop-ui"]')
         assert row2.locator('.ant-tag').filter(has_text='已发布').count() >= 1, '页面上架后徽章未切换'
         record('SOP 管理页（状态徽章/Runner 入口/元数据步骤数·无私有展开/' + ('页面上架）' if ADMIN_UI else '上架走 CLI·业务面 403）'), True)
     except Exception as e:

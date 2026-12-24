@@ -524,7 +524,7 @@ function ProposalsSection({ list, names, onDone }: { list: Proposal[]; names: Kn
   return (
     <>
       {group('for-me', '等你确认', '认领、指定负责人会带来权限，要能确认的人点头才生效；「等你拍板」里的同一条，这里办了那边就没了。', g.forMe)}
-      {group('mine', '你提的', '还没确认之前关系不生效，不带来权限；不需要了可以撤回。处理过的留几天，看得到结局和原因。', g.mine)}
+      {group('mine', '你提的', '还没确认之前关系不生效，不带来权限；不需要了可以撤回。处理过的留 7 天，看得到结局和原因。', g.mine)}
       {group('others', '还在等别人确认', '你看得到，但不归你确认。', g.others)}
     </>
   );

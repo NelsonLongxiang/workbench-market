@@ -39,7 +39,6 @@ import WorkItem from './pages/WorkItem';
 import Knowledge from './pages/knowledge/Knowledge';
 import KnowledgeItem from './pages/knowledge/KnowledgeItem';
 import KnowledgeProjects from './pages/knowledge/KnowledgeProjects';
-import NotYet, { NOT_YET } from './pages/NotYet';
 import Team from './pages/team/Team';
 import Areas from './pages/areas/Areas';
 import Home from './pages/Home';

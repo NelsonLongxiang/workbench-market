@@ -129,6 +129,16 @@ const dec = proposalsOf({ proposals: [
   P(48, 'team-claim', { mine: true, can_reject: true }),
 ] });
 ok('结局：处理过的只留自己提的、服务端给了结局的；别人的、没给结局的、结局不认得的都不列', J(dec.map((p) => p.id)) === '[41,42,43,44,48]');
+{ // 处理过的留 7 天：过了就不列；待确认的不管多久都在
+  const now = 1_800_000_000_000, day = 24 * 3600_000;
+  const old = (id, more) => P(id, 'team-claim', { mine: true, ...more });
+  const kept = proposalsOf({ proposals: [
+    old(51, { status: 'approved', outcome: 'approved', decided_at: now - 8 * day }), old(52, { status: 'approved', outcome: 'approved', decided_at: now - 6 * day }),
+    old(53, { status: 'rejected', outcome: 'rejected', decided_at: now - 30 * day }), old(54, { status: 'rejected', outcome: 'withdrawn', decided_at: now - day }),
+    old(55, { proposed_at: now - 90 * day }), old(56, { status: 'approved', outcome: 'approved', decided_at: null }),
+  ] }, now);
+  ok('处理过的只留 7 天，确认、驳回、撤回一样；待确认的一直在；没给处理时间的照留', J(kept.map((p) => p.id)) === '[52,54,55,56]', J(kept.map((p) => p.id)));
+}
 const gd = proposalGroups(dec);
 ok('你提的：待确认的在前，处理过的在后；别的两组只有待确认的', J(gd.mine.map((p) => p.id)) === '[48,41,42,43,44]' && gd.forMe.length === 0 && gd.others.length === 0);
 ok('结局怎么说：失效叫「失效」不叫驳回；被驳回、已撤回、已确认；按 outcome 判，不看处理人', J(dec.slice(0, 4).map((p) => outcomeLabel(p).text)) === '["失效","被驳回","已撤回","已确认"]' && outcomeLabel(dec[4]).text === '待确认');

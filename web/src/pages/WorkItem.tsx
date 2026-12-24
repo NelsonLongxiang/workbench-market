@@ -28,7 +28,7 @@ import { choicesFor, routeFor, viewerOf, type Can, seatLine, showProgress, subit
 import { teamLabel } from '../people';
 import { attachmentsOf, dueEditable, dueErrorText, dueSavedText, dueStatus, endedLine, dueOf, hasDueField, overdueOf, PRIORITIES, priorityColor, priorityEditable, priorityErrorText, priorityOf, sizeLabel, type Priority } from '../work-item-extras';
 import { setWorkItemDue, setWorkItemPriority } from '../api';
-import { NO_NAMES, cleanSeatName, lineName, rosterNames, stageName, withRoster, type Names } from '../names';
+import { cleanSeatName, rosterNames, withRoster } from '../names';
 import { actorLabel, seatLabel, askerLabel, textOf, who, PROGRESS_STATE, TERMINAL, creatorLabel, hiddenInTimeline, artifactHref, artifactsFromLog, mergeArtifacts, askAnswerBody, initialChoice, lastAskAnswered, parseArtifacts, pendingFor, progressLine, stateHint, type Artifact, type SeatAsk, type SeatProgress } from '../work-item-view';
 
 type Item = { created_via?: string; id: string; title: string; state: string; created_by: string; creator_principal?: string | null; created_at: string; updated_at: string; source_kind: string; source_ref: string; target_team: string; target_team_name?: string; seat: string; eval: string; eval_reason: string; progress_summary: string; receipt_outcome: string; object: string; phase: string; open_asks: string; outputs: string; evidence: string };
@@ -304,10 +304,8 @@ export function WorkItemBody({ id, panel = false, frame, onChanged, onMarkedRead
   /** 办完一件之后：本页重读，面板外面的清单也刷新 */
   const afterAction = async () => { onChanged?.(); await load(); };
 
-  // 名字只当显示用：席位句柄查名册，读不到就按「查不到名字」处理。线和阶段原来查生命周期，生命周期全景清退（属主 2026-12-21）后
-  // 不再查：带着代号的写「未命名的线」、不写阶段
+  // 名字只当显示用：席位句柄查名册，读不到就按「查不到名字」处理
   const [roster, setRoster] = useState<Record<string, string>>({});
-  const names: Names = NO_NAMES;
   useEffect(() => { void getRosterTeams().then((t) => setRoster(rosterNames(t))); }, []);
   const named = (seat: unknown) => withRoster(who(seat), roster);
   const item = data?.item ? { ...data.item, seat: named(data.item.seat) } : undefined;
@@ -347,7 +345,6 @@ export function WorkItemBody({ id, panel = false, frame, onChanged, onMarkedRead
                 { key: 'seat', label: '承接', children: seatLine(item, tickets, (team) => item.target_team_name || teamLabel(team)) || '—' },
                 { key: 'team', label: '派给', children: item.target_team_name || teamLabel(item.target_team) || '—' },
                 { key: 'by', label: '建立人', children: creatorLabel(item.created_by, item.creator_principal) },
-                { key: 'obj', label: '哪条线 / 哪一步', children: [lineName(item.object, names), stageName(item.phase, names)].filter(Boolean).join(' / ') || '—' },
                 { key: 'eval', label: '接单判断', children: item.eval ? `${VERDICT[item.eval] ?? item.eval}${item.eval_reason ? `（${item.eval_reason}）` : ''}` : '—' },
                 { key: 'at', label: '最近变化', children: <RelTime value={item.updated_at} /> },
                 // 期限：服务端给了这个字段才显示（旧服务端没有这个键，不写「不限」，可能其实有期限）；建立人、事项没结束时能改。

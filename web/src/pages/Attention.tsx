@@ -3,7 +3,7 @@
  *  分四组：轮到你能当场办的、别人的事你可以代办的、停太久的、要到别处处理的。上面一排按类别筛（在问、等验收、等过目、待核准、等审核，另有「停太久」），
  *  筛只影响下面的卡，总结句照全部算。数据来自 GET /api/attention；别处办完一件（卡片会广播）这里跟着重读。 */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Button, Empty, Grid, Segmented, Skeleton, Typography } from 'antd';
+import { Button, Grid, Segmented, Skeleton, Typography } from 'antd';
 import { adminActive, subscribeAdminToken } from '../admin-token';
 import WmPage from '../components/WmPage';
 import DecisionCard from '../components/DecisionCard';
@@ -52,6 +52,8 @@ export default function Attention() {
   const [stuckCount, setStuckCount] = useState<number | null>(null);
   const [more, setMore] = useState(false);
   const [sourceWarnings, setSourceWarnings] = useState<string[]>([]);
+  /** 报告治理等你确认的件数：不在「关注」的清单里，单独读；两种看法都摆在上面 */
+  const [reports, setReports] = useState(0);
 
   const load = useCallback(async () => {
     const r = await getAttention();
@@ -109,27 +111,26 @@ export default function Attention() {
     <div className="wm-home">
       {inviteId && <ReportReviewInvitation key={inviteId} id={inviteId} />}
       <Typography.Paragraph type="secondary" className="wm-home-sum" data-testid="attention-summary">
-        {items === null ? '正在读……' : failed ? (state === 'signed-out' || status === 401 ? '请先登录。' : state === 'down' ? DECIDE_DOWN : decideFailed(lastAttentionOkAt())) : sourceWarnings.length > 0 && items.length === 0 ? PARTIAL_ATTENTION_EMPTY : decideLine(all.now.length, allElsewhere.active.length, all.proxy.length, stuckTotal(stuckCount, all.stuck.length), allElsewhere.stale.length)}
+        {items === null ? '正在读……' : failed ? (state === 'signed-out' || status === 401 ? '请先登录。' : state === 'down' ? DECIDE_DOWN : decideFailed(lastAttentionOkAt())) : sourceWarnings.length > 0 && items.length + reports === 0 ? PARTIAL_ATTENTION_EMPTY : decideLine(all.now.length + reports, allElsewhere.active.length, all.proxy.length, stuckTotal(stuckCount, all.stuck.length), allElsewhere.stale.length)}
       </Typography.Paragraph>
       {items !== null && state === 'failed' && <Button size="small" onClick={() => attentionChanged()} data-testid="attention-retry">重试</Button>}
       {sourceWarnings.length > 0 && <Typography.Paragraph role="status" type="warning" data-testid="attention-attention-degraded">{sourceWarnings.join('，')}。</Typography.Paragraph>}
       {more && !failed && items !== null && <Typography.Paragraph type="secondary" className="wm-caption" data-testid="attention-more">{SEAT_ASKS_MORE}</Typography.Paragraph>}
-      {items !== null && !failed && <div className="wm-attention-bar">
+      <ReportGovernanceInbox onCount={setReports} />
+      {/* 一条都没有：上面那一句就是全部，不再摆切换、不再摆空框（属主 2026-12-24 的 OA 规范） */}
+      {items !== null && !failed && items.length > 0 && !(view === 'one' && nothingMine) && <div className="wm-attention-bar">
         {view === 'cards' && <Segmented value={cat} onChange={(v) => setCat(v as Category | 'all' | 'stuck')} data-testid="attention-filter"
           options={[{ label: `轮到你 ${decideCount(items, choicesOf)}`, value: 'now' }, { label: `全部 ${items.length}`, value: 'all' }, ...CATS.filter((c) => n(c.key) > 0).map((c) => ({ label: `${c.label} ${n(c.key)}`, value: c.key })), ...(nStuck > 0 ? [{ label: `停太久 ${nStuck}`, value: 'stuck' }] : [])]} />}
         <Segmented className="wm-attention-view" value={view} onChange={(v) => setView(v as 'cards' | 'one')} data-testid="attention-view"
           options={[{ label: '卡片', value: 'cards' }, { label: '一次处理一条', value: 'one' }]} />
       </div>}
-      {/* 一条轮到你的都没有：不摆两个空框（右边那句「在左边点一条」这时没东西可点），只说一句；别处还有的给个去处 */}
-      {items !== null && !failed && view === 'one' && nothingMine && <div className="wm-home-box" data-testid="attention-one-empty">
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sourceWarnings.length ? PARTIAL_ATTENTION_EMPTY : items.length ? '没有轮到你、能当场办的。' : '眼下没有要你拍板的。'}>
-          {items.length > 0 && <Button onClick={() => setView('cards')} data-testid="attention-one-empty-cards">看另外 {items.length} 条：别人的事、停太久的、要到别处处理的</Button>}
-        </Empty>
-      </div>}
+      {/* 没有轮到你、能当场办的，别处还有：给个去处 */}
+      {items !== null && !failed && view === 'one' && nothingMine && items.length > 0
+        && <Button onClick={() => setView('cards')} data-testid="attention-one-empty-cards">看另外 {items.length} 条：别人的事、停太久的、要到别处处理的</Button>}
       {items !== null && !failed && view === 'one' && !nothingMine && <>
         <div className={narrow ? 'wm-one wm-one-narrow' : 'wm-one'} data-testid="attention-one">
           <section className={narrow && detailOpen ? 'wm-one-list wm-one-hidden' : 'wm-one-list'} aria-label="轮到你、能当场办的">
-            <AttentionPane picked={pickedKey} onPick={onPick} autoNext arrowKeys scopeNote={false} />
+            <AttentionPane items={items} picked={pickedKey} onPick={onPick} autoNext arrowKeys scopeNote={false} />
           </section>
           <section className={narrow && !detailOpen ? 'wm-one-detail wm-one-hidden' : 'wm-one-detail'} aria-label="这一条" data-testid="attention-one-detail">
             {narrow && <Button onClick={backToList} data-testid="attention-one-back">← 返回清单</Button>}
@@ -140,7 +141,7 @@ export default function Attention() {
       </>}
       {items === null && <Skeleton active paragraph={{ rows: 4 }} />}
       {view === 'cards' && <>
-        {items !== null && !failed && empty && <div className="wm-home-box"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sourceWarnings.length ? PARTIAL_ATTENTION_EMPTY : cat === 'all' ? '眼下没有要你拍板的。' : '这一类没有要你拍板的。'} /></div>}
+        {items !== null && !failed && items.length > 0 && empty && <Typography.Text type="secondary">{cat === 'now' ? '没有轮到你、能当场办的。' : '这一类现在没有。'}</Typography.Text>}
         {shown.now.length > 0 && <>
           <div className="wm-sec-h"><h3>等你拍板</h3><span className="wm-sec-n" data-testid="attention-now-n">{shown.now.length}</span></div>
           <div className="wm-decisions" data-testid="attention-now">{shown.now.map(card)}</div>
@@ -161,7 +162,6 @@ export default function Attention() {
           <summary>陈旧（未指派 SOP 运行，超过 {STALE_UNASSIGNED_SOP_DAYS} 天） {shownElsewhere.stale.length} 件</summary>
           <div className="wm-decisions">{shownElsewhere.stale.map(card)}</div>
         </details>}
-        {(cat === 'all' || cat === 'review') && <ReportGovernanceInbox />}
       </>}
       {canRemember && <RecentAnswers />}
     </div>

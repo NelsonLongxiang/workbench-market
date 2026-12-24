@@ -34,11 +34,13 @@ const actionText = {
   'template-publish': { confirm: '确认发版', question: '确认发布这个模板版本？', done: '报告模板已发布，生效版本保持原样。' },
 };
 
-export default function ReportGovernanceInbox() {
+/** onCount：有几件在等，页面拿去写总结句（不能一边等着人确认，一边说没有要拍板的） */
+export default function ReportGovernanceInbox({ onCount }: { onCount: (n: number) => void }) {
   const [rows, setRows] = useState<Proposal[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+  useEffect(() => onCount(rows.length), [rows.length, onCount]);
   const { show: showDecide, close: closeDecide } = useDialog<ReportGovernanceDecideParams>('report-governance-decide');
   useEffect(() => () => closeDecide(), [closeDecide]);
   const load = useCallback(async (after = 0, signal?: AbortSignal) => {

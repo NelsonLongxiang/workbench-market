@@ -9,17 +9,17 @@ export default function SopPublishDialog({ state, dialog }: { state: DialogState
   return <PublishForm {...state.params} close={dialog.close} />;
 }
 
-function PublishForm({ title, slug, publish, close }: SopPublishParams & { close: () => void }) {
+function PublishForm({ title, publish, close }: SopPublishParams & { close: () => void }) {
   const [note, setNote] = useState('');
   return <Modal open title={`上架 ${title}`} okText="上架" cancelText="取消" onCancel={close}
     onOk={() => { close(); void publish(note); }}>
     <div className="wm-mt-2">
       <Typography.Paragraph type="secondary" className="wm-mb-2 wm-caption">
-        上架后市场在册（{slug} 入册、Runner 可执行）；发布说明可选，会记入当前版本 changelog。
+        上架以后市场里看得到，也能执行。
       </Typography.Paragraph>
-      <Typography.Title level={5} className="wm-mb-1">发布说明（可选）</Typography.Title>
+      <Typography.Title level={5} className="wm-mb-1">发布说明（可不写）</Typography.Title>
       <input
-        className="wm-mono wm-input wm-w-full"
+        className="wm-input wm-w-full"
         placeholder="如：v2 增加通电自检步骤"
         value={note}
         onChange={(e) => setNote(e.target.value)}

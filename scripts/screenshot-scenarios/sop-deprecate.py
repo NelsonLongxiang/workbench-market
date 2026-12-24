@@ -1,7 +1,7 @@
-"""sop-deprecate: SOP 列表「废弃 {slug}？」确认框（#1108 片 D）。
+"""sop-deprecate: SOP 列表「停用「标题」？」确认框（#1108 片 D）。
 
 迁自 Sops.tsx 里经 RowActions 的 modal.confirm。整段 /api/sops 被本场景接管：
-GET 只回一条已上架的合成 SOP（只有 published 行才有「废弃」），POST 只记账不落库——截图门不产生任何真实状态变更。
+GET 只回一条已上架的合成 SOP（只有 published 行才有「停用」），POST 只记账不落库——截图门不产生任何真实状态变更。
 """
 import re
 
@@ -43,7 +43,7 @@ def after_screenshot(env):
     calls = state['calls']
     try:
         dialog = pg.get_by_role('dialog')
-        assert '废弃 ' + SLUG + '？' in dialog.inner_text(), '确认框应点名要废弃的 slug'
+        assert '停用「' + TITLE + '」？' in dialog.inner_text(), '确认框应写要停用的是哪一条（标题）'
         dialog.get_by_role('button', name='取消', exact=True).click()
         dialog.wait_for(state='hidden')
         assert not calls, '取消不应发请求'

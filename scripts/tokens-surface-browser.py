@@ -21,9 +21,13 @@ def rgb(hexv):
 with sync_playwright() as p:
     b = p.chromium.launch(); pg = b.new_page(viewport={'width': 1280, 'height': 800})
     # 市场前端：正文字号取表身里的格子。表头照模板是 12px 说明字（1.3.0），不算正文
-    pg.goto(M + '/sops'); pg.wait_for_selector('.ant-btn-primary')
-    mk = {'primary': css(pg, '.ant-btn-primary', 'backgroundColor'), 'secondary': css(pg, '.wm-top-sub', 'color'),
+    pg.goto(M + '/sops'); pg.wait_for_selector('.ant-table-tbody .ant-table-cell')
+    mk = {'secondary': css(pg, '.wm-top-sub', 'color'),
           'size': css(pg, '.ant-table-tbody .ant-table-cell', 'fontSize'), 'font': css(pg, 'body', 'fontFamily').split(',')[0].strip(' "\'')}
+    # 主按钮到卡片页取（一页一个「打开使用」）：SOP 列表一行一个「执行」，不用主色（一个区域只有一个主按钮，属主 2026-12-24）
+    wid = pg.evaluate("() => fetch('/api/workbenches').then(r => r.json()).then(l => l.find(w => w.enabled !== false).id)")
+    pg.goto(M + f'/market/wb/{wid}'); pg.wait_for_selector('.ant-btn-primary')
+    mk['primary'] = css(pg, '.ant-btn-primary', 'backgroundColor')
     # 执行页
     pg.goto(M + '/sop/tokens-sop/'); pg.wait_for_selector('.step')
     rn = {'primary': css(pg, '.btn.primary', 'backgroundColor'), 'secondary': css(pg, '.muted', 'color'),
@@ -35,7 +39,7 @@ with sync_playwright() as p:
     check('执行页面板为 surface、页底为 page', css(pg, '.step', 'backgroundColor') == rgb(var(pg, '--wm-color-surface')) and css(pg, 'body', 'backgroundColor') == rgb(var(pg, '--wm-color-page')))
     check('执行页顶栏用 nav-bg（唯一深色区）', css(pg, '.bar', 'backgroundColor') == rgb(var(pg, '--wm-color-nav-bg')))
     # 状态标签前的模板图标（组件第二片）：四种状态色各带一个 14px 的遮罩图标，普通标签和自带图标的标签不带；带不带图标，标签都在同一条基线上
-    pg.goto(M + '/sops'); pg.wait_for_selector('.ant-btn-primary')
+    pg.goto(M + '/sops'); pg.wait_for_selector('.ant-table-row')
     tags = pg.evaluate("""() => {
       const box = document.createElement('div'); box.setAttribute('data-testid', 'tag-icon-probe');
       box.innerHTML = ['success', 'warning', 'error', 'processing'].map((c) => `<span class="ant-tag ant-tag-${c}">状态</span>`).join('')

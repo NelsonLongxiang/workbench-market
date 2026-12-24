@@ -19,11 +19,11 @@ export type WorkItemListPage = {
 };
 
 /** 按状态分的四组。「未派发」是只通知、没有目标团队的事件建出来的草稿，不是待办，缺省折叠。 */
-export const STATE_GROUPS: { key: string; title: string; states: string[]; collapsed?: boolean; empty: string }[] = [
-  { key: 'decide', title: '等你拍板', states: ['blocked', 'ready', 'held'], empty: '没有要你拍板的事项' },
-  { key: 'doing', title: '在办', states: ['delivered', 'accepted', 'progress', 'waiting'], empty: '没有在办的事项' },
-  { key: 'closed', title: '已结束', states: ['done', 'failed', 'dropped', 'cancelled'], empty: '没有已结束的事项' },
-  { key: 'draft', title: '未派发', states: ['draft'], collapsed: true, empty: '没有未派发的事项' },
+export const STATE_GROUPS: { key: string; title: string; states: string[]; collapsed?: boolean }[] = [
+  { key: 'decide', title: '等你拍板', states: ['blocked', 'ready', 'held'] },
+  { key: 'doing', title: '在办', states: ['delivered', 'accepted', 'progress', 'waiting'] },
+  { key: 'closed', title: '已结束', states: ['done', 'failed', 'dropped', 'cancelled'] },
+  { key: 'draft', title: '未派发', states: ['draft'], collapsed: true },
 ];
 
 /** 状态归哪一组；不认识的状态归「在办」，宁可多看见也不藏起来 */
@@ -33,7 +33,7 @@ export function groupOf(state: string): string {
 
 /** 「等拍板」那几种状态（等放行、在问、等验收）里不轮到你的，另成一组「等别人处理」，中性色；
  *  每一行写清等谁（拿不到名字就不说是谁，不猜）。轮到不轮到你由页面传进来（「关注」里的同一个判法，见 attention-view 的 workItemTurns），这里不判 */
-export const OTHERS_GROUP = { key: 'others', title: '等别人处理', empty: '没有在等别人处理的事项' };
+export const OTHERS_GROUP = { key: 'others', title: '等别人处理' };
 export const isDecideState = (state: string): boolean => groupOf(state) === 'decide';
 /** 不能当场办时这一行等的是谁：name 是建立人的显示名（「关注」条目带的），等验收没有名字就说「建立人」，不露标识 */
 export function othersTurnLabel(state: string, name = ''): string {
@@ -82,12 +82,14 @@ export function groupCount(counts: Record<string, number>, key: string): number 
   return g ? g.states.reduce((n, s) => n + (Number(counts[s]) || 0), 0) : 0;
 }
 
-/** 对象（哪条线）、阶段的显示名。原来从生命周期读接口取，生命周期全景清退（属主 2026-12-21）后不再取。代号不露给人：
- *  线没有名字写「未命名的线」；阶段查不到名字就不写这一格 */
-// 线和阶段的名字只在 names.ts 一处；列表页一直叫 objectName / phaseName，这里转一下名字
-import { NO_NAMES, UNNAMED_LINE, lineName as objectName, stageName as phaseName, type Names } from './names.ts';
 import { isTestOrDemo } from './market-view.ts';
-export { NO_NAMES, UNNAMED_LINE, objectName, phaseName, type Names };
+
+/** 清单最上面那一句：没有等你拍板的、没有在办的，合成一句说，空的组不再各占一个框（属主 2026-12-24 的 OA 规范：打开就知道该做什么）。
+ *  有等你拍板的就不说，那一组自己排在最前；mine 是 null（读不到「关注」，分不出轮到谁）也不说 */
+export function quietLine(mine: number | null, doing: number): string {
+  if (mine === null || mine > 0) return '';
+  return doing > 0 ? '没有等你拍板的。' : '没有等你拍板的，也没有在办的。';
+}
 
 /** 最后一条进展怎么写成一句人话。节点给的原文像「completed：工单「…」已结束（completed）：【…结果回执】正文…」：
  *  开头的结局代号换成中文（做完了、没办成……），去掉节点自带的套话和代号，只留正文的头一句；清不出正文就只写结局。 */
@@ -118,20 +120,6 @@ export function byState(rows: WorkItemListRow[]): Record<string, WorkItemListRow
   return out;
 }
 
-export const NO_OBJECT = '';
-/** 按对象分组：有对象的按对象标识排，没关联对象的放最后；组内保持服务端的先后 */
-export function byObject(rows: WorkItemListRow[]): { object: string; rows: WorkItemListRow[] }[] {
-  const m = new Map<string, WorkItemListRow[]>();
-  for (const r of rows) {
-    const k = r.object || NO_OBJECT;
-    if (!m.has(k)) m.set(k, []);
-    m.get(k)!.push(r);
-  }
-  return [...m.entries()]
-    .sort(([a], [b]) => (a === NO_OBJECT ? 1 : 0) - (b === NO_OBJECT ? 1 : 0) || a.localeCompare(b))
-    .map(([object, rs]) => ({ object, rows: rs }));
-}
-
 /** 「谁」怎么写由页面传进来（people.ts 的 seatLabel / actorLabel，和详情页同一套）；这里只管拼。
  *  这个文件由 Node 直接加载做单测，只能引类型，所以不直接 import people.ts */
 export type Who = { seat: (s: string) => string; /** seat：这件事的承接席位，来源标记 receiver:<区> 用它顶上 */ actor: (s: string, seat: string) => string };
@@ -144,9 +132,8 @@ export function seatOrWaiting(r: Pick<WorkItemListRow, 'seat' | 'state'>, who: W
   return ['draft', 'held'].includes(r.state) ? '还没派出去' : ['done', 'failed', 'dropped', 'cancelled'].includes(r.state) ? '' : '还没说是哪个席位';
 }
 
-/** 行的第二行说明：位置（对象·阶段；按对象分组时整段省掉，阶段另作标签显示）· 席位 · 最后一条进展 */
-export function rowLine(r: WorkItemListRow, mode: 'state' | 'object', who: Who = PLAIN, names: Names = NO_NAMES): string {
-  const place = mode === 'state' ? [objectName(r.object, names), phaseName(r.phase, names)].filter(Boolean).join(' · ') : '';
+/** 行的第二行说明：席位 · 最后一条进展。哪条线、哪个阶段不写：名字原来从生命周期取，那边清退（属主 2026-12-21）后只剩代号 */
+export function rowLine(r: WorkItemListRow, who: Who = PLAIN): string {
   const seat = seatOrWaiting(r, who);
   const lp = r.last_progress;
   // 说话的就是承接席位时不重复写一遍名字
@@ -155,7 +142,7 @@ export function rowLine(r: WorkItemListRow, mode: 'state' | 'object', who: Who =
   const sameAsSeat = !!actor && [seat, raw, ...raw.split(' · ')].includes(actor);
   const said = lp ? lastSaid(lp) : '';
   const last = said ? `${actor && !sameAsSeat ? `${actor}：` : ''}${said}` : '';
-  return [place, seat, last].filter(Boolean).join(' · ');
+  return [seat, last].filter(Boolean).join(' · ');
 }
 
 /** 行右边的时间：最后一条进展的时间，没有（或是空串）就用事项的更新时间 */

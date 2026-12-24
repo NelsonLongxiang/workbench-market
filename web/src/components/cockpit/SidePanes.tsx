@@ -1,7 +1,7 @@
 /** 驾驶舱两侧的块：左边「等你拍板」（「关注」给这个人的条目，照原型一行一条的紧凑行），
  *  右边「办理过程」（左边选中的那一条：上面是它的答法——全景同一张卡，下面是它挂的事项的时间线，和详情页同一个组件）和「事项」（最近变化的事项）。
  *  都读真接口；读不到、没登录、为空各有一句说法。 */
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Empty, Skeleton, Tag, Typography } from 'antd';
 import './attention-rows.css';
@@ -24,9 +24,11 @@ import RelTime from '../RelTime';
 type Load<T> = { state: 'loading' } | { state: 'ok'; rows: T[] } | { state: 'error'; status: number };
 const sayError = (status: number, what: string) => (status === 401 ? '请先登录' : status === 403 ? `你的账号现在看不了${what}` : `读不到${what}，稍后再试`);
 
-function useList<T>(url: string, pick: (body: unknown) => T[]): Load<T> {
+/** url 给 null 就不读（清单由页面给） */
+function useList<T>(url: string | null, pick: (body: unknown) => T[]): Load<T> {
   const [s, setS] = useState<Load<T>>({ state: 'loading' });
   useEffect(() => {
+    if (url === null) return;
     let live = true;
     void (async () => {
       try {
@@ -46,7 +48,9 @@ function useList<T>(url: string, pick: (body: unknown) => T[]): Load<T> {
  *  只列轮到你、能当场办的——件数和侧栏角标、全景同一个算法（groupCards 的 now，即 isMyDecision）。
  *  选中的那一条答完会从列表里消失：这时告诉页面「没选了」，右栏回到没选的样子。
  *  还没按这个驾驶舱筛：驾驶舱和事项之间没有关联字段，先列该你办的全部 */
-export function AttentionPane({ onCount, onPick, picked, autoNext = false, arrowKeys = false, scopeNote = true }: {
+export function AttentionPane({ items, onCount, onPick, picked, autoNext = false, arrowKeys = false, scopeNote = true }: {
+  /** 页面已经读好的「关注」清单（/attention：总结句和这一栏用同一份，不各读一遍）；不给就自己读 */
+  items?: AttentionItem[];
   onCount?: (n: number) => void; onPick?: (item: AttentionItem | null) => void; picked?: string | null;
   /** 选中的那一条办完、从列表里消失时自动选下一条（/attention 的「一次处理一条」）；不给时照旧回到没选 */
   autoNext?: boolean;
@@ -57,7 +61,8 @@ export function AttentionPane({ onCount, onPick, picked, autoNext = false, arrow
 }) {
   const [tick, setTick] = useState(0);
   useEffect(() => { const on = () => setTick((n) => n + 1); window.addEventListener(ATTENTION_CHANGED, on); return () => window.removeEventListener(ATTENTION_CHANGED, on); }, []);
-  const s = useList<AttentionItem>(`/api/attention?_=${tick}`, (b) => (Array.isArray((b as { items?: unknown }).items) ? (b as { items: AttentionItem[] }).items : []));
+  const read = useList<AttentionItem>(items ? null : `/api/attention?_=${tick}`, (b) => (Array.isArray((b as { items?: unknown }).items) ? (b as { items: AttentionItem[] }).items : []));
+  const s = useMemo<Load<AttentionItem>>(() => (items ? { state: 'ok', rows: items } : read), [items, read]);
   const admin = useSyncExternalStore(subscribeAdminToken, adminActive);
   const rows = s.state === 'ok' ? groupCards(s.rows, (x) => answerChoices(admin, x)).now : [];
   useEffect(() => { if (s.state === 'ok') onCount?.(rows.length); }, [s, rows.length, onCount]);

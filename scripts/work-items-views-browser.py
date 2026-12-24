@@ -138,8 +138,8 @@ with sync_playwright() as p:
         return x.inner_text().strip() if x.count() else None
     tone = lambda k: pg.locator(f'[data-testid=work-items-tiles-{k}] .wm-tile-sym').get_attribute('data-tone') or ''
     got = (tn('decide'), tn('others'), tn('doing'), tn('closed'), tn('draft'))
-    check('汇总格：等你拍板 1（和红色角标、侧栏角标同数，提醒色）、等别人处理 3（中性色）、在办 1、已结束 0，没有未派发那一格',
-          got == ('1', '3', '1', '0', None) and tone('decide') == 'warning' and tone('others') == 'neutral', (got, tone('decide'), tone('others')))
+    check('汇总格：等你拍板 1（和红色角标、侧栏角标同数，提醒色）、等别人处理 3（中性色）、在办 1；一件都没有的已结束、未派发不出格',
+          got == ('1', '3', '1', None, None) and tone('decide') == 'warning' and tone('others') == 'neutral', (got, tone('decide'), tone('others')))
     pg.locator('[data-testid=work-items-tiles-others]').click()
     pg.wait_for_function("() => !document.querySelector('[data-testid=work-items-group-decide]')")
     check('点「等别人处理」：这一格选中，下面只剩这一组', pg.locator('[data-testid=work-items-tiles-others]').get_attribute('aria-pressed') == 'true'
@@ -264,7 +264,7 @@ with sync_playwright() as p:
     check('默认藏起测试与演示：开关没勾，旁边写「已藏 2 件」，列表里只剩正事和轮到你验收的那件',
           not toggle.is_checked() and hid.count() == 1 and hid.inner_text().strip() == '已藏 2 件'
           and sorted(titles()) == sorted(['合成：核对月末快照', '合成：等我验收的通路测试']), (toggle.is_checked(), hid.all_inner_texts(), titles()))
-    check('汇总格扣掉藏起的：等你拍板 1（轮到你的测试件照数）、在办 1、已结束 0', got == ('1', '1', '0'), got)
+    check('汇总格扣掉藏起的：等你拍板 1（轮到你的测试件照数）、在办 1；已结束的两件都藏着，不出格', got == ('1', '1', None), got)
     nav = pg.locator('[data-testid=nav-pending]')
     check('侧栏角标同一个数：1', nav.count() == 1 and nav.inner_text().strip() == '1', nav.all_inner_texts())
     toggle.check()
@@ -274,11 +274,35 @@ with sync_playwright() as p:
     pg.locator('[data-testid=work-items-view-team]').click(); wait_view(pg, 'team')
     only = pg.locator('[data-testid=work-items-only-test]')
     pg.wait_for_selector('[data-testid=work-items-only-test]')
-    check('整个视角只有测试件：说清「只有测试与演示（1 件）」，不出汇总格，给一个显示的入口',
-          '只有测试与演示（1 件）' in only.inner_text() and pg.locator('[data-testid=work-items-tiles]').count() == 0 and pg.locator('[data-testid=work-item-row]').count() == 0, only.inner_text())
+    go = pg.locator('[data-testid=work-items-only-test-go]')
+    check('整个视角只有测试件：说清「只有测试与演示（1 件）」，不出汇总格和重复的开关；主按钮去件数最多的那个视角，另给一个显示的入口',
+          '只有测试与演示（1 件）' in only.inner_text() and pg.locator('[data-testid=work-items-tiles]').count() == 0 and pg.locator('[data-testid=work-item-row]').count() == 0
+          and toggle.count() == 0 and go.inner_text().strip() == '看「我安排的」（4 件）' and pg.locator('[data-testid=work-items-only-test] .ant-btn-primary').count() == 1, (only.inner_text(), toggle.count()))
+    go.click(); wait_view(pg, 'mine')
+    check('点那个按钮：到「我安排的」，正事都在', len(titles()) == 2 and only.count() == 0 and 'view=mine' in pg.url, (titles(), pg.url))
+    pg.locator('[data-testid=work-items-view-team]').click(); wait_view(pg, 'team'); pg.wait_for_selector('[data-testid=work-items-only-test]')
     pg.locator('[data-testid=work-items-only-test-show]').click()
     pg.wait_for_selector('[data-testid=work-item-row]')
     check('点「显示测试与演示」：那一件出来，开关勾上', pg.locator('[data-testid=work-item-row]').count() == 1 and toggle.is_checked() and only.count() == 0)
+    ctx.close()
+
+    # 空的分组不各占一块，合成最上面一句；点着的那一格办空了（格子没了），回到都看，不留一片空
+    calm = {'items': [], 'counts': {'total': 0, 'by_category': {}}, 'sources': {}}
+    box = {'mine': [item(1), item(2, 'done')], 'team': [item(3, 'done')]}
+    handler, seen = serve(V(mine=2, team=1), box, 'mine')
+    ctx = b.new_context(viewport={'width': 1366, 'height': 768}); pg = ctx.new_page(); pg.set_default_timeout(10000)
+    pg.route(LIST, handler)
+    pg.route(re.compile(r'/api/attention$'), lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(calm)))
+    GROUPS = "() => [...document.querySelectorAll('[data-testid^=work-items-group-]')].map(e => e.dataset.testid.slice('work-items-group-'.length)).join()"
+    pg.goto(M + '/work-items'); wait_view(pg, 'mine'); pg.wait_for_selector('[data-testid=work-items-quiet]')
+    said = pg.locator('[data-testid=work-items-quiet]').inner_text().strip()
+    check('没有等你拍板的：上面一句说完，下面只出有内容的两组，没有写着「没有」的空卡片', said == '没有等你拍板的。' and pg.evaluate(GROUPS) == 'doing,closed' and pg.locator('[data-testid=work-items-tiles-decide]').count() == 0, (said, pg.evaluate(GROUPS)))
+    pg.locator('[data-testid=work-items-tiles-doing]').click(); pg.wait_for_function("() => !document.querySelector('[data-testid=work-items-group-closed]')")
+    box['mine'] = [item(1, 'done'), item(2, 'done')]
+    pg.get_by_role('button', name=re.compile(r'刷\s*新')).first.click()
+    pg.wait_for_function("() => document.querySelectorAll('[data-testid=work-items-group-closed] [data-testid=work-item-row]').length === 2")
+    check('点着「在办」、刷新以后一件都不在办了：回到都看，那两件在「已结束」里；只剩一类时不摆统计格', pg.evaluate(GROUPS) == 'closed' and pg.locator('[data-testid=work-items-tiles]').count() == 0
+          and pg.locator('[data-testid=work-items-quiet]').inner_text().strip() == '没有等你拍板的，也没有在办的。', (pg.evaluate(GROUPS), pg.locator('[data-testid=work-items-quiet]').all_inner_texts()))
     ctx.close()
 
     # 两栏（产品形态研究 S3 第二片）：宽屏左边清单、右边面板。点一行在右边看这一件，地址带 ?item=，刷新还在；

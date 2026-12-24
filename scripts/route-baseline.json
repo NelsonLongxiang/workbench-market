@@ -444,9 +444,7 @@
       "title": "等你拍板 · 工作台市场",
       "heading": "等你拍板",
       "testids": [
-        "attention-one-empty",
         "attention-summary",
-        "attention-view",
         "nav-/",
         "nav-/access",
         "nav-/areas",
@@ -486,8 +484,6 @@
         "wm-side",
         "wm-top",
         "work-items-empty",
-        "work-items-mode",
-        "work-items-test-toggle",
         "work-items-view-all",
         "work-items-views"
       ],
