@@ -217,9 +217,9 @@ export function blockerText(b: Blocker): string {
   if (b.kind === 'dataset') return `数据集 ${b.dataset ?? '？'} 有一列指着它：先改掉那一列，再预检`;
   if (b.kind === 'state' && b.reason === 'already_retired') return '它已经退役了，不用再退役';
   if (b.kind === 'state' && b.reason === 'not_retired') return '它没有退役，不用恢复';
-  if (b.kind === 'public_area') return '公共区的数据集首版不能退役';
-  if (b.kind === 'state' && b.reason === 'not_active') return '它不在用（已退役），不用删除：先恢复再删，或者走退役清理';
   if (b.kind === 'public_area' && b.reason === 'public_area_not_droppable') return '公共区的数据集不能删除';
+  if (b.kind === 'public_area') return '公共区的数据集不能退役';
+  if (b.kind === 'state' && b.reason === 'not_active') return '它已经退役了。要删的话，先恢复，再删除';
   return `还有一项阻断（${b.kind}${b.reason ? '：' + b.reason : ''}），先处理再预检`;
 }
 

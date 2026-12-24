@@ -289,6 +289,8 @@ try {
     const shapeBad = [];
     for (const [label, body] of shapes) { const x = await put(body); if (x.status !== 400) shapeBad.push([label, x.status]); }
     check(shapeBad.length === 0, '改说明：写法不对的请求一律 400', shapeBad);
+    const long = await put({ description: 'x'.repeat(1040), base: v });
+    check(long.status === 400 && /这一份有 1040 个，至少要减掉 40 个/.test(long.text), '改说明：写长了报出要减掉几个', [long.status, long.text.slice(0, 160)]);
     const missing = await put({ description: 'x', base: 1 }, mgr, 'ghost_ds');
     const badName = await put({ description: 'x', base: 1 }, mgr, 'Bad-Name');
     check(missing.status === 404 && badName.status === 400, '改说明：没有这个数据集 404，名字写法不对 400', [missing.status, badName.status]);

@@ -122,7 +122,7 @@ function LifecycleDialog({ bench, target, reads, onClose, onChanged, onSubmitted
             { key: 'rows', label: '行数', children: <span data-testid="lifecycle-rows">{pre.rows}</span> },
             { key: 'bytes', label: '占用', children: bytesText(pre.bytes) },
           ]} />
-          {action === 'retire' ? <Typography.Paragraph type="secondary" className="wm-ds-note">退役后原数据、列定义和名称都保留，配额照算；普通列表和读写入口不再可用，同名也不能重新定义。之后可以在这里恢复。</Typography.Paragraph> : <Typography.Paragraph type="secondary" className="wm-ds-note">恢复后数据集回到普通列表，原数据和列定义不变；视图和报告绑定不会自动改回来。</Typography.Paragraph>}
+          {action === 'retire' ? <Typography.Paragraph type="secondary" className="wm-ds-note">退役是先收起来：读不到、写不进，数据、列和名字都留着，位置也还占着，随时可以恢复。想腾出位置，直接用「删除…」，删掉的也找得回来。</Typography.Paragraph> : <Typography.Paragraph type="secondary" className="wm-ds-note">恢复后数据集回到普通列表，原数据和列定义不变；视图和报告绑定不会自动改回来。</Typography.Paragraph>}
           {action === 'retire' && !pre.blockers.length ? <ReadsNote reads={reads} verb="退役" /> : null}
           {pre.blockers.length ? (
             <Alert type="warning" showIcon message={`有 ${pre.blockers.length} 项阻断，现在不能${text.verb}`} data-testid="lifecycle-blockers"

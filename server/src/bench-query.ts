@@ -300,6 +300,9 @@ export function planQuery(spec: unknown, datasets: Map<string, DatasetDef>, opts
       if (c.type !== 'text') { where.push(`${col} IS NULL`); return; }
       where.push(`(${col} IS NULL OR trim(${col}, ?) = '')`); args.push(BLANK_CHARS); return;
     }
+    // 别的类型写不进空串，「不等于空串」就只有「填了的」一个意思，和文本列上的结果也一样（那里 NULL 同样不算）。
+    // 「等于空串」不认：文本列上它不含 NULL，用在别的列上一行也没有，来问的人多半是想查没填的
+    if (op === 'ne' && fo.value === '' && c.type !== 'text') { where.push(`${col} IS NOT NULL`); return; }
     if (c.type === 'image') invalid(`${at}：图片列只能判空（is_null、not_null、is_blank），不能按值筛选`);
     // 取值：字面值，或 $名字 引用筛选栏
     let raw: unknown = op === 'in' && fo.values !== undefined ? fo.values : fo.value, fromParam = false;
