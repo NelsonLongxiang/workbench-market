@@ -303,7 +303,7 @@
 
 列定义每改一次是一个新版本，留最近 100 版。
 
-例：给 `orders` 加一列可空的备注（给的是完整的新定义，原来的列一个不少）。
+例：给 `orders` 加一列可空的备注（给的是完整的新定义，原来的列一个不少，列上的 `values` 这些说明也照写）。
 
 ```json dataset
 { "name": "orders", "title": "订单", "key": ["id"],
@@ -311,8 +311,9 @@
     { "name": "id", "type": "integer", "label": "单号" },
     { "name": "day", "type": "date", "label": "日期", "required": true },
     { "name": "region", "type": "text", "label": "区" },
-    { "name": "status", "type": "text", "label": "状态" },
+    { "name": "status", "type": "text", "label": "状态", "values": { "done": "已完成", "late": "已超期" } },
     { "name": "amount", "type": "decimal", "label": "金额" },
+    { "name": "photo", "type": "image", "label": "照片" },
     { "name": "memo", "type": "text", "label": "备注" }
   ] }
 ```
