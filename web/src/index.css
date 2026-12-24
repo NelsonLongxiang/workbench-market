@@ -1106,9 +1106,14 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 [aria-sort=ascending] .wm-bb-sort-mark::before { border-bottom-color: var(--wm-color-primary); }
 [aria-sort=descending] .wm-bb-sort-mark::after { border-top-color: var(--wm-color-primary); }
 /* 说明跟着横向滚动走：滚到右边去点表头，也看得见 */
-body .wm-bb-table .ant-table .ant-table-tbody > tr.wm-bb-sort-part > td { padding: var(--wm-space-1) var(--wm-space-2); }
-.wm-bb-sort-part > td > span { position: sticky; left: var(--wm-space-2); display: inline-block; max-width: calc(100vw - 96px); }
-@media print { .wm-bb-sort-mark { display: none; } }
+body .wm-bb-table .ant-table .ant-table-tbody > tr.wm-bb-note > td { padding: var(--wm-space-1) var(--wm-space-2); }
+.wm-bb-note > td > span { position: sticky; left: var(--wm-space-2); display: inline-block; max-width: calc(100vw - 96px); }
+/* 在表里找：放在导出旁边。标题和它们一行放不下，就把它们换到下一行，标题先看得全；窄屏上框占满剩下的宽度 */
+.wm-bb-table > .wm-dash-card-head { flex-wrap: wrap; }
+.wm-bb-table > .wm-dash-card-head > .wm-dash-card-extra { flex: 1 1 auto; justify-content: flex-end; }
+.wm-bb-find { flex: 0 1 160px; min-width: 110px; }
+@media (max-width: 767px) { .wm-bb-find { flex-grow: 1; } }
+@media print { .wm-bb-sort-mark, .wm-bb-find { display: none; } }
 .wm-bb-truncated { font-size: var(--wm-font-size-caption); line-height: var(--wm-line-height-caption); color: var(--wm-color-text-secondary); }
 .wm-bb-canvas { width: 100%; height: 240px; }
 .wm-bb-canvas-click { cursor: pointer; }

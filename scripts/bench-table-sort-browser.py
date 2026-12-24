@@ -1,11 +1,12 @@
-"""数据视图的表格点表头排序的浏览器回归；由 scripts/bench-table-sort-browser.mjs 起真实例、建真的台以后调用，参数为配置 JSON 路径。
+"""数据视图的表格点表头排序、在表里找的浏览器回归；由 scripts/bench-table-sort-browser.mjs 起真实例、建真的台以后调用，参数为配置 JSON 路径。
   一、点一下、两下、三下；键盘；整个表头格都点得中；
   二、各种列怎么比：状态要留意的在前，文字里的数当数，空的总在最后；图片列、只有一行的表不能排；
   三、数据没显示全：第一行上面说明只排了显示的这些，表头不挪；来源详情开的是点的那一行；
   四、换筛选：排法留着，从第一页看起（记录卡也是）；别人加了一行，落在该在的位置；
   五、在排过序的表里改格：改完那一行先不挪窝，焦点还在；翻页接着往下看，不跳过哪一行；再点表头、换筛选才按新值排；
   六、换一份视图：不带着上一份的排法；
-  七、表头的字在一条线上、不被切掉；窄窗口滚到最右也看得见说明，页面不横着溢出。"""
+  七、在表里找：照看得见的字找，几个词都要有；和排序、筛选、改格、别人加行一起用；没显示全、没找到都说清；
+  八、表头的字在一条线上、不被切掉；窄窗口滚到最右也看得见说明，页面不横着溢出。"""
 import json, sys
 from playwright.sync_api import sync_playwright
 cfg = json.load(open(sys.argv[1]))
@@ -36,6 +37,7 @@ def walk(p):
     def head(t, name): return t.locator('thead th', has_text=name)
     def way(t, name): return head(t, name).get_attribute('aria-sort')
     def ids(t): return [int(x) for x in t.locator('tbody tr[data-row-key]').evaluate_all("(rows) => rows.map((r) => r.children[1].innerText)")]
+    def ids2(t): return [int(x) for x in t.locator('tbody tr[data-row-key]').evaluate_all("(rows) => rows.map((r) => r.children[0].innerText)")]
     def turn(t, n): t.locator(f'.ant-pagination-item-{n}').click()
     def on(t): return t.locator('.ant-pagination-item-active').inner_text()
     def pick(area):
@@ -82,7 +84,7 @@ def walk(p):
     check('图片列、操作列不能排；只有一行的表都不能排', head(main, '照片').get_by_role('button').count() == 0 and head(main, '操作').get_by_role('button').count() == 0 and one.locator('thead button').count() == 0)
 
     print('三、数据没显示全')
-    note = part.locator('.wm-bb-sort-part')
+    note = part.locator('.wm-bb-note')
     check('没点表头：不说明', note.count() == 0 and part.locator('tbody tr[data-row-key]').count() == 12)
     th = head(part, '费用'); th.scroll_into_view_if_needed(); was = th.bounding_box(); th.click()
     check('点了：第一行上面说明只排了显示的 12 行', note.all_inner_texts() == ['只在显示出来的 12 行里排，没显示的行不在内。'] and note.bounding_box()['y'] < part.locator('tr[data-row-key]').first.bounding_box()['y'], note.all_inner_texts())
@@ -120,14 +122,48 @@ def walk(p):
     head(main, '费用').click(); pg.get_by_role('tab', name='另一份').click(); same = block('同样的列'); same.locator('tr[data-row-key]').first.wait_for()
     check('同样的列、同样的位置：不带着上一份的排法', same.locator('th[aria-sort]').count() == 0 and way(same, '费用') is None, way(same, '费用'))
 
-    print('七、表头的字、窄窗口')
+    print('七、在表里找')
+    def find(t, text): t.locator('.wm-bb-find input').fill(text)
+    def said(t): return t.locator('.wm-bb-note').all_inner_texts()
+    second = block('其二'); find(second, '风机'); few = [r['id'] for r in rows[:12] if '风机' in r['item']]
+    check('没显示全的表：找到几行，说清只在显示出来的里找', until(lambda: ids2(second) == few) and said(second) == [f'找到 {len(few)} 行。只在显示出来的 12 行里找，没显示的行不在内。'], [ids2(second), said(second)])
+    find(second, '风机20'); check('打字不带空格也找得到', until(lambda: ids2(second) == [r['id'] for r in rows[:12] if r['item'].startswith('风机 20')]) and ids2(second), ids2(second))
+    find(second, '第 1 次'); check('页面上没有的列不找；一行也没有时说没有找到', until(lambda: second.locator('tr[data-row-key]').count() == 0) and '没有找到。只在显示出来的 12 行里找' in second.locator('tbody').inner_text(), second.locator('tbody').inner_text())
+    third = block('其三'); find(third, '2026-11-06 04:30'); check('时间照悬停看到的那个时刻找（世界时 11-05 20:30 是本地 11-06 04:30）', until(lambda: ids2(third) == [5]), ids2(third))
+    half = block('其四'); name, tools, box = half.locator('.wm-dash-card-title'), half.locator('.wm-dash-card-extra').bounding_box(), half.locator('.wm-bb-find').bounding_box()
+    check('标题长、只占半行宽：标题看得全，框和按钮让到下一行', name.evaluate('(e) => e.scrollWidth <= e.clientWidth') and tools['y'] >= name.bounding_box()['y'] + name.bounding_box()['height'] and box['width'] == 160, [name.bounding_box(), tools, box])
     pg.get_by_role('tab', name='本月巡检').click(); main.locator('tr[data-row-key]').first.wait_for()
+    check('要翻页的表才有「在表里找」；换过视图，框里是空的', main.locator('.wm-bb-find input').input_value() == '' and part.locator('.wm-bb-find').count() == 0 and one.locator('.wm-bb-find').count() == 0)
+    rows = api('/query', {'query': {'dataset': 'checks', 'limit': 100, 'sort': [{'col': 'id'}]}})['rows']
+    head(main, '费用').click(); turn(main, 2); find(main, '西区  风机'); fans = [i for i in want(lambda r: r['cost'], True) if next(r for r in rows if r['id'] == i)['item'].startswith('风机') and next(r for r in rows if r['id'] == i)['area'] == '西区']
+    check('几个词都要有，分在两列也算；还照费用排，从第一页看起', until(lambda: ids(main) == fans[:5]) and said(main) == [f'找到 {len(fans)} 行。'], [ids(main), fans, said(main)])
+    find(main, '号西区'); check('一个词不会跨着两格对上', until(lambda: '没有找到。' in main.locator('tbody').inner_text()), said(main))
+    big = next(r for r in rows if (r['cost'] or 0) >= 1000 and r['cost'] % 1)
+    for text in (f"{big['cost']:,.2f}", str(big['cost'])): find(main, text); check(f'带千分位的和不带的都找得到（{text}）', until(lambda: ids(main) == [r['id'] for r in rows if r['cost'] == big['cost']]), ids(main))
+    late = [r['id'] for r in rows if r['state'] == 'late']
+    find(main, '已超期'); check('状态照说法找', until(lambda: said(main) == [f'找到 {len(late)} 行。']) and set(ids(main)) <= set(late), said(main))
+    find(main, 'a_done'); check('……页面上看不到的代号找不出来', until(lambda: '没有找到。' in main.locator('tbody').inner_text()) and main.locator('tr[data-row-key]').count() == 0)
+    find(main, '后来的'); until(lambda: ids(main) == [40]); cell = main.locator('tr[data-row-key="[40]"] td[data-col=memo]'); cell.dblclick(); pg.keyboard.press('ControlOrMeta+a'); pg.keyboard.type('改过了'); pg.keyboard.press('Enter')
+    check('改完对不上了，那一行先留着', until(lambda: api('/query', {'query': {'dataset': 'checks', 'filter': [{'col': 'id', 'op': '=', 'value': 40}]}})['rows'][0]['memo'] == '改过了') and pg.wait_for_timeout(1500) is None and ids(main) == [40] and cell.inner_text().strip() == '改过了', ids(main))
+    find(main, '后来'); check('……换了要找的字就按新的来', until(lambda: main.locator('tr[data-row-key]').count() == 0), ids(main))
+    find(main, '风机'); every = [r['id'] for r in rows if r['item'].startswith('风机')]; until(lambda: said(main) == [f'找到 {len(every)} 行。'])
+    api('/datasets/checks/rows?op=append', [{**rows[1], 'id': 41, 'item': '风机 99 号', 'area': '东区'}]); check('别人加了一行对得上的：自己出来', until(lambda: said(main) == [f'找到 {len(every) + 1} 行。'], 12), said(main))
+    pick('西区'); west = [i for i in every if next(r for r in rows if r['id'] == i)['area'] == '西区']; check('换了筛选：要找的字留着，在新的结果里找', until(lambda: said(main) == [f'找到 {len(west)} 行。']) and main.locator('.wm-bb-find input').input_value() == '风机', said(main))
+    with pg.expect_download() as d: main.get_by_role('button', name='导出全部匹配结果').click()
+    whole_west = len([r for r in rows if r['area'] == '西区']); lines = open(d.value.path(), encoding='utf-8-sig').read().strip().split('\n')
+    check('导出的照旧是筛选条件下的全部行，并且说明白', len(lines) == whole_west + 1 and until(lambda: '不受当前分页和「在表里找」限制' in pg.get_by_role('main').inner_text()), [len(lines), whole_west])
+    main.locator('.wm-bb-find .ant-input-clear-icon').click(); check('清空：都回来了，说明也收了', until(lambda: said(main) == []) and set(ids(main)) - set(every), [said(main), ids(main)])
+    pick('全部')
+
+    print('八、表头的字、窄窗口')
     tops = main.locator('thead th').evaluate_all('''(all) => all.map((th) => { const w = document.createTreeWalker(th, NodeFilter.SHOW_TEXT), r = document.createRange(); r.selectNodeContents(w.nextNode()); const b = r.getBoundingClientRect(); return [th.innerText.trim(), Math.round(b.top * 2) / 2]; })''')
     check('能排的、不能排的、带铅笔的，表头的字在一条线上', len(tops) == 12 and len({y for _, y in tops}) == 1, tops)
     check('列宽没有因为多了箭头把表头的字切掉', main.locator('.wm-bb-sort-name').evaluate_all('(all) => all.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.innerText)') == [])
     pg.set_viewport_size({'width': 390, 'height': 844}); pg.goto(f"{M}/use/{cfg['card']}"); part.locator('tr[data-row-key]').first.wait_for()
     head(part, '费用').scroll_into_view_if_needed(); head(part, '费用').click(); part.locator('.ant-table-content').evaluate('(e) => { e.scrollLeft = 9999; }'); pg.wait_for_timeout(200)
     at = note.locator('span').bounding_box()
+    frame, box, out = (e.bounding_box() for e in (main, main.locator('.wm-bb-find'), main.get_by_role('button', name='导出全部匹配结果')))
+    check('窄窗口：框和导出在标题下面一行，都没有出边', box['x'] >= frame['x'] + 8 and box['width'] >= 110 and box['x'] + box['width'] < out['x'] and out['x'] + out['width'] <= frame['x'] + frame['width'] - 8 and box['y'] > main.locator('.wm-dash-card-title').bounding_box()['y'] + 20, [frame, box, out])
     check('滚到最右：说明还在看得见的地方；页面不横着溢出', at['x'] >= 0 and at['x'] + at['width'] <= 390 and pg.evaluate('() => document.documentElement.scrollWidth') <= 390, at)
     check('页面没有脚本错误', errors == [], errors[:3])
     b.close()

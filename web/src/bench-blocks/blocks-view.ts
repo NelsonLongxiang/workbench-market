@@ -357,6 +357,17 @@ export function sortHint(kind: CellKind, first: boolean, desc: boolean | null): 
   return `点一下${desc === null ? '' : '改成'}${way}`;
 }
 
+/** 在表里找：空格隔开的几个词，一行里每个词都要出现。大小写、全角半角、字中间的空格都不计较；全是空格就是没在找 */
+export const findWords = (find: string): string[] => find.normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
+/** 一行的字，格和格之间隔开：一个词不会跨着两格对上 */
+export const findText = (cells: readonly string[]): string => cells.map((s) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '')).join('\n');
+export const hasWords = (text: string, words: readonly string[]): boolean => words.every((w) => text.includes(w));
+/** 表头和第一行之间的那句话：找到几行；数据没显示全时说清只在显示出来的里找、排。没什么要说的给空串 */
+export function tableNote({ found, sorted, rows, truncated }: { /** 没在找给 null */ found: number | null; sorted: boolean; rows: number; truncated: boolean }): string {
+  const did = [found === null ? '' : '找', sorted ? '排' : ''].filter(Boolean).join('和');
+  return `${found === null ? '' : found ? `找到 ${found} 行。` : '没有找到。'}${truncated && did ? `只在显示出来的 ${rows} 行里${did}，没显示的行不在内。` : ''}`;
+}
+
 /** 视图描述里的 span（1～12）落到看板只认的四种宽度上；不给时按组件类型取 */
 export function snapSpan(span: unknown, type: string): 3 | 4 | 6 | 12 {
   if (typeof span === 'number') return span <= 3 ? 3 : span <= 4 ? 4 : span <= 6 ? 6 : 12;
