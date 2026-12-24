@@ -33,7 +33,8 @@ ENTRY2 = {**ENTRY, 'version': 6, 'title': '合成巡检总览·二',
           'views': [{'key': 'vk-board', 'title': '巡检看板'}, {'key': 'vk-rows', 'title': '巡检明细'}, {'key': 'vk-extra', 'title': '新加的视角'}]}
 ENTRY3 = {**ENTRY, 'version': 7, 'title': '合成巡检总览·三', 'views': [ENTRY['views'][0]]}
 # #1099 页签多的台：20 份视图
-# 页签总宽要稳稳超出页签条：20 个时贴着边，CI 上没有中文字体、字形变窄就放得下了（#1603 撞过），改成 40 个，换哪种字体都放不下
+# 页签总宽要稳稳超出页签条：20 个时贴着边，CI 上没有中文字体、字形变窄就放得下了（#1603 撞过），改成 40 个，换哪种字体都放不下。
+# 开着的选靠右的那个（第 33 个）：页签条现在独占一行，字形窄时前二十几个都露得全，选第 20 个就挤不走第一个
 MANY = {**ENTRY, 'views': ENTRY['views'] + [{'key': f'vk-x{i}', 'title': f'合成视角{i}'} for i in range(38)]}
 SITE = {'name': 'site', 'kind': 'search', 'label': '区域'}
 OWNER = {'name': 'owner', 'kind': 'search', 'label': '负责人'}
@@ -771,12 +772,12 @@ with sync_playwright() as p:
     check('点「回到顶部」：回到页首，按钮收起', ps.evaluate("() => document.querySelector('.wm-bp-body').scrollTop") == 0 and ps.locator('[data-testid=back-to-top]').count() == 0)
     ps.close()
     mode['entry'] = 'many'
-    pg.goto(f'{M}/use/{CARD}?v=vk-x17'); pg.wait_for_selector('[data-testid=bench-page-tab][aria-selected=true]'); pg.wait_for_timeout(300)
+    pg.goto(f'{M}/use/{CARD}?v=vk-x30'); pg.wait_for_selector('[data-testid=bench-page-tab][aria-selected=true]'); pg.wait_for_timeout(300)
     GEO = """() => { const s = document.querySelector('.wm-bp-tabs').getBoundingClientRect(); const tabs = [...document.querySelectorAll('[data-testid=bench-page-tab]')];
       const c = document.querySelector('[data-testid=bench-page-tab][aria-selected=true]'); const r = c.getBoundingClientRect();
       return { n: tabs.length, rows: new Set(tabs.map((t) => Math.round(t.getBoundingClientRect().top))).size, h: Math.round(s.height), cur: c.textContent, curIn: r.left >= s.left - 1 && r.right <= s.right + 1 }; }"""
     geo = pg.evaluate(GEO)
-    check('40 个页签：只占一行，当前页签露在页签条里', geo['n'] == 40 and geo['rows'] == 1 and geo['h'] <= 40 and geo['cur'] == '合成视角17' and geo['curIn'], geo)
+    check('40 个页签：只占一行，当前页签露在页签条里', geo['n'] == 40 and geo['rows'] == 1 and geo['h'] <= 40 and geo['cur'] == '合成视角30' and geo['curIn'], geo)
     more = pg.locator('[data-testid=bench-page-tabs-more]')
     check('放不下：最右有「更多」', more.count() == 1)
     more.click()
@@ -784,33 +785,33 @@ with sync_playwright() as p:
     try: pg.wait_for_selector('[data-testid=bench-page-tabs-more-item]', timeout=5000)
     except Exception: pass
     items = [x.inner_text().strip() for x in pg.locator('[data-testid=bench-page-tabs-more-item]').all()]
-    check('「更多」里列出没露全的页签：有第一个「巡检看板」，没有当前这个', '巡检看板' in items and '合成视角17' not in items, items)
+    check('「更多」里列出没露全的页签：有第一个「巡检看板」，没有当前这个', '巡检看板' in items and '合成视角30' not in items, items)
     if pg.locator('[data-testid=bench-page-tabs-more-item]', has_text='巡检看板').count(): pg.locator('[data-testid=bench-page-tabs-more-item]', has_text='巡检看板').click()
     try: pg.wait_for_function("() => document.querySelector('[data-testid=bench-page-tab][aria-selected=true]')?.textContent === '巡检看板'", timeout=10000)
     except Exception: pass
     pg.wait_for_timeout(300); geo = pg.evaluate(GEO)
     check('从「更多」选「巡检看板」：换到这份视图，它也露在页签条里', geo['cur'] == '巡检看板' and geo['curIn'], geo)
 
-    pg.goto(f'{M}/use/{CARD}?v=vk-x17')
+    pg.goto(f'{M}/use/{CARD}?v=vk-x30')
     pg.wait_for_selector('[data-testid=bench-page-tab][aria-selected=true]')
     more.wait_for()
     pg.set_viewport_size({'width': 1024, 'height': 900})
     try: pg.wait_for_function(f'() => ({GEO})().curIn', timeout=3000)
     except Exception: pass
     geo = pg.evaluate(GEO)
-    check('B1：1440 缩到 1024 仍溢出时，当前页签完整可见', more.count() == 1 and geo['cur'] == '合成视角17' and geo['curIn'], geo)
+    check('B1：1440 缩到 1024 仍溢出时，当前页签完整可见', more.count() == 1 and geo['cur'] == '合成视角30' and geo['curIn'], geo)
 
     pg.evaluate("() => { document.querySelector('.wm-bp-tabs').scrollLeft = 0; }")
     pg.wait_for_function(f'() => !({GEO})().curIn')
     more.click()
-    current_item = pg.locator('[data-testid=bench-page-tabs-more-item]', has_text='合成视角17')
+    current_item = pg.locator('[data-testid=bench-page-tabs-more-item]', has_text='合成视角30')
     current_item.wait_for()
     before = (pg.url, len(log['render']))
     current_item.click()
     try: pg.wait_for_function(f'() => ({GEO})().curIn', timeout=3000)
     except Exception: pass
     geo = pg.evaluate(GEO)
-    check('B1：更多里重选当前项只显露页签，不导航或重新取数', geo['cur'] == '合成视角17' and geo['curIn'] and before == (pg.url, len(log['render'])), (geo, before, pg.url, len(log['render'])))
+    check('B1：更多里重选当前项只显露页签，不导航或重新取数', geo['cur'] == '合成视角30' and geo['curIn'] and before == (pg.url, len(log['render'])), (geo, before, pg.url, len(log['render'])))
     pg.set_viewport_size({'width': 1440, 'height': 900})
     mode['entry'] = 'ok'
 
