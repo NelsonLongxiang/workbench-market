@@ -486,6 +486,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   routes/capabilities.ts（用同一会话授权链调用领域能力的 REST 入口）
   mcp-result-limits.ts（大结果给引用的阈值和期限：生产固定 64 KB、15 分钟；WM_MCP_RESULT_LIMITS 只在 NODE_ENV=test 时认，别的环境设了拒绝启动；分段读一段多长、同一份只记一次）
   outbound-gate.ts（对外断开 WM_OUTBOUND=off 的闸：在 net.Socket.connect、DNS、UDP、子进程这几层拦下一切出站并计数；index.ts 第一个引入它）
+  web-assets.ts（前端构建产物 /assets/ 怎么发给浏览器：文件名带内容指纹，留一年、不用再回来问；脚本和样式压缩了传，压一次留在内存里）
   path-inside.ts（路径落点判断，只此一处：规范化后等于根、或以「根加分隔符」开头才算在根里；/apps/ 静态托管、/go/ 转自产台、/sop/ 附件都用它）
   portal-forward-headers.ts（门户转发前去掉市场自身的认证信息：口令、令牌、凭据头和市场的会话 cookie 的清单，HTTP 与 WebSocket 握手共用，启动自检一行）
   portal-observation.ts（无敏感原文的被动计数）
