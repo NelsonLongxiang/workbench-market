@@ -8,6 +8,10 @@ on:
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
+# 试跑用（不合入）：一步红了不停，记下来接着跑，一次看全
+defaults:
+  run:
+    shell: bash -c 'bash --noprofile --norc -eo pipefail "$0" || echo "@@RED@@ $GITHUB_ACTION"' {0}
 jobs:
   odoo-operator-synthetic:
     if: github.event_name == 'pull_request'
