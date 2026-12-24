@@ -8,6 +8,8 @@ import { useDialog } from '../cordis-shell/ShellContext';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
 import { subscribeAdminToken } from '../admin-token';
 import WmPage from '../components/WmPage';
+import ReasonPick from '../components/ReasonPick';
+import { REASONS } from '../reasons';
 import { decideBenchMcp, getBenchMcp, type BenchMcpEffectiveGrant, type BenchMcpPage, type BenchMcpRequest, type BenchMcpTool } from '../api';
 import { benchToolText } from '../bench-tool-names';
 import { actorDisplay, asMcpPage, categoryText, decideProblem, effectiveGrantsOf, grantAccessKinds, grantSource, logActionText, mcpError, requestStatusDisplay, splitRequests, statusOf, timeText } from '../bench-mcp-view';
@@ -177,8 +179,9 @@ function DecideDialog({ bench, req, approve, onClose, onDone }: { bench: string;
       <div className="wm-bm-dialog" data-testid="bench-mcp-dialog">
         <div>会话 {req.session || '（已删）'} 申请：<Tools list={req.tool_kinds ?? []} /></div>
         <div className="wm-caption">理由：{req.reason}</div>
-        <Input.TextArea value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} showCount autoSize={{ minRows: 2, maxRows: 5 }}
-          placeholder={approve ? '可以留一句（会话看得到）' : '驳回理由（必填，会话看得到）'} aria-label="说明" data-testid="bench-mcp-note-input" />
+        {approve
+          ? <Input.TextArea value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} showCount autoSize={{ minRows: 1, maxRows: 5 }} placeholder="可以留一句（可不填，会话看得到）" aria-label="说明" data-testid="bench-mcp-note-input" />
+          : <ReasonPick options={REASONS.deny} label="驳回的理由，会话看得到" disabled={busy} onChange={setNote} testId="bench-mcp-note-input" />}
         {msg ? <Alert type="error" showIcon message={msg} data-testid="bench-mcp-dialog-msg" /> : null}
       </div>
     </Modal>

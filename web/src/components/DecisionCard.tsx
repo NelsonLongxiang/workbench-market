@@ -13,11 +13,13 @@ import { apiFetch } from '../admin-token';
 import { attentionChanged, canRememberKnowledge, getRememberDefaults, postCreatorDecision, postRememberLater } from '../api';
 import { useDialog } from '../cordis-shell/ShellContext';
 import type { DecisionActionConfirmParams } from './DecisionActionConfirmDialog';
+import ReasonPick from './ReasonPick';
 import RememberFields from './RememberFields';
 import HostDecisionConfirm from './HostDecisionConfirm';
 import { REMEMBER_LABEL, answeredWithRemember, defaultsOf, rememberLaterResult, rememberPayload, rememberProblem, type RememberDefaults, type Visibility } from '../remember-view';
 import { answerChoices, answerLabel, confirmButtonText, answerRoute, answerViaOf, viaInputLabel, viaTakesRemember, workItemIdOf, viaBody, viaInput, viaPath, answerFailure, waited, type AttentionItem, isStuck, stuckLabel } from '../attention-view';
 import { cardWording, splitAskTitle } from '../home-view';
+import { reasonsFor } from '../reasons';
 import { seatLabel, teamLabel, waitingLabel } from '../people';
 import { fallbackPlace, pageLink } from '../page-paths';
 import { REVIEW_NEEDS, changeCard, changeDetailOf, confirmText, grantCard, grantDetailOf, grantDoneText, withDoneText, hostDecisionCard, hostDecisionOf, LEVEL_TONE, reviewAnswerLabel, runCard, runDetailOf, taskKindLabel } from '../review-view';
@@ -30,11 +32,11 @@ const PROXY: Record<string, string> = { answer: '代答', verify: '代为验收'
 /** 要先填一句的答法：键是来源 → 答法 → 要填的字段 */
 const NEEDS: Record<string, Record<string, { key: string; label: string; max?: number; optional?: boolean }>> = {
   'seat-asks': { answer: { key: 'text', label: '你的答复' } },
-  'work-items': { return: { key: 'reason', label: '打回的理由' } },
+  'work-items': { return: { key: 'reason', label: '打回的理由，席位会照这个改' } },
   // 待对接的外部账号：对到哪个主体（必填）；下面另有「这个主体还没有，就新建」的勾选（BIND_CREATE）
   'principal-pending': { bind: { key: 'principal', label: '对到哪个主体（user:<名>）', max: 160 } },
-  // MCP 权限申请：不给时可以写一句理由（可不填），申请的 AI 会话会看到；批的时候不写
-  'mcp-access': { reject: { key: 'note', label: '不给的理由（可不填，申请的 AI 会话会看到）', max: 500, optional: true } },
+  // MCP 权限申请：不给时可以说一句为什么（可不选），申请的 AI 会话会看到；批的时候不写
+  'mcp-access': { reject: { key: 'note', label: '不给的理由（可不选，申请的 AI 会话会看到）', max: 500, optional: true } },
   ...REVIEW_NEEDS,
 };
 /** 要额外勾一项的答法：对接外部账号时，主体还没有就新建（服务端要的是 create: true） */
@@ -63,7 +65,8 @@ function answerError(status: number, body: unknown): Error & { reload: boolean }
 export default function DecisionCard({ item, admin, onDone, more = true }: { item: AttentionItem; admin: boolean; onDone: () => void; more?: boolean }) {
   const { message } = App.useApp();
   const choices = answerChoices(admin, item);
-  const [open, setOpen] = useState<string | null>(null);
+  // 席位提问没给选项的，不用先点「答复」：现成的答复直接排出来，点一个再交
+  const [open, setOpen] = useState<string | null>(item.source === 'seat-asks' && choices.includes('answer') ? 'answer' : null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   // 「把这次的取舍记成经验」（#745）：只给能记的人（can.remember_knowledge）。
@@ -103,6 +106,8 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
     if (via) { const i = viaInput(via, a); return i ? { key: i.to, label: viaInputLabel(i), max: i.max, optional: !i.required, options: i.options } : null; }
     return NEEDS[item.source]?.[a] ?? null;
   };
+  /** 这个答法有没有现成的理由可点（web/src/reasons.ts）；没有的照旧是一格输入 */
+  const reasons = open ? reasonsFor(item.source, open, needOf(open)?.key) : [];
   const isAsk = item.source === 'seat-asks';
   const parsed = isAsk ? splitAskTitle(item.title) : { question: item.title, options: [] };
   // 选项以事项详情里的为准；详情还没带提问列表时用标题里服务端写的「（可选：…）」
@@ -253,7 +258,9 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
     </>}
     {open && !!needOf(open)?.options?.length && <Radio.Group value={text} onChange={(e) => setText(String(e.target.value))} optionType="button" data-testid="decision-via-options"
       options={(needOf(open)?.options ?? []).map((o) => ({ label: o, value: o }))} />}
-    {open && !needOf(open)?.options?.length && <Input.TextArea autoSize={{ minRows: 2, maxRows: 5 }} maxLength={needOf(open)?.max ?? 4000} showCount={!!needOf(open)?.max} placeholder={needOf(open)?.label} value={text} onChange={(e) => setText(e.target.value)} />}
+    {open && !(isAsk && options.length > 0) && !needOf(open)?.options?.length && (reasons.length
+      ? <ReasonPick key={open} options={reasons} label={needOf(open)?.label ?? ''} max={needOf(open)?.max ?? 4000} disabled={busy} onChange={setText} testId="decision-reason" />
+      : <Input.TextArea autoSize={{ minRows: 2, maxRows: 5 }} maxLength={needOf(open)?.max ?? 4000} showCount={!!needOf(open)?.max} placeholder={needOf(open)?.label} value={text} onChange={(e) => setText(e.target.value)} />)}
     {open && BIND_CREATE(item.source, open) && <Checkbox checked={create} onChange={(e) => setCreate(e.target.checked)} data-testid="decision-bind-create">这个主体还没有，就新建</Checkbox>}
     {rememberHere && <div className="wm-decision-remember" data-testid="decision-remember">
       <Checkbox checked={remOn} onChange={(e) => toggleRemember(e.target.checked)} data-testid="decision-remember-toggle">{REMEMBER_LABEL}</Checkbox>
@@ -320,8 +327,8 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
           }}
         >{actionText}</Button>;
       })}
-      {open && needOf(open) && <Button onClick={() => { setOpen(null); setText(''); setCreate(false); }} data-testid="decision-cancel">取消</Button>}
-      {more && !open && place.link && !((cc || gc) && choices.length) && <Link to={place.link} className="wm-decision-more">{choices.length ? '看详情' : '去处理'} →</Link>}
+      {open && !isAsk && needOf(open) && <Button onClick={() => { setOpen(null); setText(''); setCreate(false); }} data-testid="decision-cancel">取消</Button>}
+      {more && (!open || isAsk) && place.link && !((cc || gc) && choices.length) && <Link to={place.link} className="wm-decision-more">{choices.length ? '看详情' : '去处理'} →</Link>}
       {!open && !place.link && place.text && !choices.length && <Typography.Text type="secondary" className="wm-caption" data-testid="decision-where">{place.text}</Typography.Text>}
     </Space>}
   </div>;

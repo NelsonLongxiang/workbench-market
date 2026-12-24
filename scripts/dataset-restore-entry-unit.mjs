@@ -36,7 +36,7 @@ ok('有快照退回权限时显示入口', guardedButton && mayRestoreSnapshot({
 ok('只读时隐藏入口，旧应答缺字段时也隐藏', guardedButton && !mayRestoreSnapshot({ can: { snapshotRestore: false } }) && !mayRestoreSnapshot({ can: {} }));
 ok('确认说明为空时不留快照，成功时显示服务端说明', page.includes('退回前数据集为空时，不会留这份快照') && page.includes('restoreSuccess(picked, r.body)') && restoreSuccess(7, { rollback_note: '本次没有留快照' }).includes('本次没有留快照'));
 ok('入口点开 RestoreDialog 并挂载', page.includes('<RestoreDialog') && page.includes('data-testid="restore-dialog"'));
-ok('确认前必选快照、必填理由', page.includes('data-testid="restore-confirm"') && page.includes('disabled={picked === null || reasonBad}') && page.includes('data-testid="restore-reason"'));
+ok('确认前必选快照、必填理由', page.includes('data-testid="restore-confirm"') && page.includes('disabled={picked === null || reasonBad}') && page.includes('options={REASONS.rollback}') && page.includes('testId="restore-reason"'));
 ok('空清单明示「没有可退回点」不默不作声', page.includes('data-testid="restore-empty"') && page.includes('没有可退回的点'));
 ok('清单不可读（403 等）也明示，不出空白对话框', page.includes('data-testid="restore-error"'));
 ok('用的纯函数在 dataset-lifecycle-view（逻辑与渲染分开，D1 先例）', !page.includes('function restoreProblem') && page.includes('restoreSnapshotError') && page.includes('asSnapshots'));

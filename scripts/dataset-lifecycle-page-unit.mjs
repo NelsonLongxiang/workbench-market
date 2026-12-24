@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 数据集退役与恢复页（web/src/dataset-lifecycle-view.ts，#1015；一次删多个的 web/src/clear-datasets.ts）的纯函数单测：应答整形、阻断的说法、占用、确认检查、凭据剩余、没成的说法。数据都是合成的。 */
-import { asDropped, asWrites, emptiedText, undropError, asActive, asReads, asUsage, dayText, idleNote, beforeText, readsText, slotsText, usersText, describeError, descriptionProblem, insertHint, mayDescribe, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
+import { asDropped, asWrites, emptiedText, undropError, asActive, asReads, asUsage, dayText, idleNote, beforeText, readsText, slotsText, usersText, describeError, descriptionProblem, insertHint, mayDescribe, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, reasonProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -72,8 +72,7 @@ ok('阻断说法：认不出的照实写，仍是阻断', blockerText({ kind: 'j
 
 ok('占用：字节、KB、MB', bytesText(0) === '0 B' && bytesText(1023) === '1023 B' && bytesText(2048) === '2.0 KB' && bytesText(5 * 1024 * 1024) === '5.0 MB' && bytesText(200 * 1024) === '200 KB');
 
-ok('确认检查：名字要一字不差（大小写、空格都算）', confirmProblem('old', 'Old', '理由') !== '' && confirmProblem('old', 'old ', '理由') !== '' && confirmProblem('old', 'old', '理由') === '');
-ok('确认检查：理由不能只有空白，最多 500 字', confirmProblem('old', 'old', '   ') !== '' && confirmProblem('old', 'old', 'x'.repeat(501)) === '理由最多 500 个字' && confirmProblem('old', 'old', 'x'.repeat(500)) === '');
+ok('确认检查：点一个现成的就行；理由不能只有空白，最多 500 字', reasonProblem('没人用了') === '' && reasonProblem('   ') !== '' && reasonProblem('') !== '' && reasonProblem('x'.repeat(501)) === '理由最多 500 个字' && reasonProblem('x'.repeat(500)) === '');
 
 const id = newOperationId(new Uint8Array(16).fill(171));
 ok('操作号：符合服务端写法（8～64 位字母数字、下划线、连字符）', /^[A-Za-z0-9_-]{8,64}$/.test(id) && id === 'op-' + 'ab'.repeat(16));
@@ -228,8 +227,7 @@ ok('编辑说明：版本对不上和没收到应答都只给刷新，别的错�
 
 // 一次删多个：一个一个走「预检、带票删」，删不了的记原因接着删，拿不准的停下
 {
-  const { clearDatasets, clearSummary, countProblem } = await import('../web/src/clear-datasets.ts');
-  ok('确认：照着输入个数，多一位少一位都不行，两头空格不算', countProblem(12, '12') === '' && countProblem(12, ' 12 ') === '' && ['', '1', '120', '12个', '十二'].every((x) => countProblem(12, x) === '请输入 12 确认'));
+  const { clearDatasets, clearSummary } = await import('../web/src/clear-datasets.ts');
   /** 假接口：tables[名字] = { rows, blockers?, pre?: 状态码, drop?: 状态码, message? }；calls 记下每一次调用 */
   const drive = async (items, tables, { stopAfter = Infinity } = {}) => {
     const calls = [], seen = [];

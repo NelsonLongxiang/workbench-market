@@ -1303,8 +1303,7 @@ body .ant-btn.wm-ck-del:hover, body .ant-btn.wm-ck-del:focus-visible { color: va
 .wm-acct-new { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 16px; }
 .wm-acct-new .ant-input { width: 200px; }
 .wm-acct-ops { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.wm-acct-reason { display: inline-flex; gap: 6px; align-items: center; }
-.wm-acct-reason .ant-input { width: 200px; }
+.wm-acct-reason { display: grid; gap: var(--wm-space-3); width: 320px; }
 
 /* 用户卡里的「改密码」弹框（PasswordChip.tsx） */
 .wm-pw-form { display: flex; flex-direction: column; gap: 6px; }
@@ -1405,6 +1404,17 @@ body .ant-btn.wm-ck-del:hover, body .ant-btn.wm-ck-del:focus-visible { color: va
 .wm-ss-say { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-4) var(--wm-space-3); }
 .wm-ss-say > .ant-segmented { margin-left: auto; }
 @media (max-width: 991px) { .wm-page.wm-ss { height: auto; } .wm-ss-two { grid-template-columns: minmax(0, 1fr); } .wm-ss-two > .wm-box { max-height: 80vh; } }
+
+/* ---------- 点理由（components/ReasonPick）：现成的排成一排，点一下选上，前面多一个勾；左右各留出勾的位置，选上时不挪窝 ---------- */
+.wm-reason { display: grid; gap: var(--wm-space-2); }
+.wm-reason-q { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+.wm-reason-tags { display: flex; flex-wrap: wrap; gap: var(--wm-space-2); }
+.wm-pick { position: relative; min-height: 32px; padding: var(--wm-space-1) 20px; border: 1px solid var(--wm-color-border-strong); border-radius: var(--wm-radius-md); background: var(--wm-color-surface); color: var(--wm-color-text); font: inherit; cursor: pointer; }
+.wm-pick:hover { border-color: var(--wm-color-primary); }
+.wm-pick:focus-visible { outline: 2px solid var(--wm-color-focus); outline-offset: 2px; }
+.wm-pick[aria-pressed=true] { background: var(--wm-color-primary-subtle); border-color: var(--wm-color-primary); color: var(--wm-color-primary); }
+.wm-pick .anticon { position: absolute; left: 5px; top: 50%; transform: translateY(-50%); font-size: var(--wm-font-size-caption); }
+.wm-pick:disabled { color: var(--wm-color-text-disabled); cursor: not-allowed; }
 
 /* ---------- 看得见、点得到（属主 2026-12-24 的 OA 产品设计规范：鼠标目标不小于 32×32，不藏到悬停才出现） ----------
    小号按钮、下拉、页码的高度在主题里定（DESIGN.md 的 button-small）。这里管两样，放在最后，压过上面各处的 padding：

@@ -11,6 +11,8 @@ import { Alert, App, Badge, Button, Card, Col, DatePicker, Descriptions, Empty, 
 import { ReloadOutlined } from '@ant-design/icons';
 import WmPage from '../components/WmPage';
 import RelTime from '../components/RelTime';
+import ReasonPick from '../components/ReasonPick';
+import { REASONS, reasonsFor } from '../reasons';
 import type { WorkItemWithdrawParams } from '../components/WorkItemWithdrawDialog';
 import { useDialog } from '../cordis-shell/ShellContext';
 import { apiFetch } from '../admin-token';
@@ -44,8 +46,8 @@ const REPLY_ERROR: Record<string, string> = { text_required: '先写点什么', 
 /** 等你处理的：答法、要填的东西和「关注」页一致（各来源自己定，入口原样转交） */
 const CATEGORY: Record<string, { label: string; color: string }> = { ask: { label: '席位提问', color: 'warning' }, accept: { label: '等验收', color: 'processing' }, glance: { label: '过目', color: 'default' }, review: { label: '审核', color: 'processing' }, grant: { label: '授权', color: 'processing' } };
 const FIELDS: Record<string, Record<string, { key: string; label: string; required: boolean }>> = {
-  'seat-asks': { answer: { key: 'text', label: '你的答复（会发回提问的席位）', required: true } },
-  'work-items': { return: { key: 'reason', label: '打回的理由（席位会照这个改）', required: true } },
+  'seat-asks': { answer: { key: 'text', label: '你的答复，会发回提问的席位', required: true } },
+  'work-items': { return: { key: 'reason', label: '打回的理由，席位会照这个改', required: true } },
 };
 
 /** 替建立人办的答法：管理员代答、代为验收、代为打回 */
@@ -75,8 +77,8 @@ function PendingAction({ item, can, proxy, onDone }: { item: AttentionItem; can:
     {choices.length === 0
       ? <Typography.Text type="secondary">这一条要管理员处理，你这里只能看。</Typography.Text>
       : <>
-        {choices.length > 1 && <Segmented value={answer} onChange={(v) => setAnswer(String(v))} options={choices.map((a) => ({ label: label(a), value: a }))} />}
-        {field && <Input.TextArea aria-label={field.label} placeholder={field.label} autoSize={{ minRows: 2, maxRows: 6 }} maxLength={4000} value={text} onChange={(e) => setText(e.target.value)} />}
+        {choices.length > 1 && <Segmented value={answer} onChange={(v) => { setAnswer(String(v)); setText(''); }} options={choices.map((a) => ({ label: label(a), value: a }))} />}
+        {field && <ReasonPick key={answer} options={reasonsFor(item.source, answer, field.key)} label={field.label} max={4000} disabled={busy} onChange={setText} />}
         <Space>
           <Button type="primary" loading={busy} disabled={!answer || (!!field?.required && !text.trim())} onClick={() => void submit()}>{answer ? label(answer) : '选一种答法'}</Button>
         </Space>
@@ -122,8 +124,10 @@ function AskRow({ itemId, ask, seat, proxy, onDone }: { itemId: string; ask: Sea
       {ask.status === 'open' && <>
         {ask.options.length > 0 && <Radio.Group value={choice} onChange={(e) => setChoice(String(e.target.value))} optionType="button" buttonStyle="solid" data-testid="seat-ask-options"
           options={ask.options.map((o) => ({ label: o === ask.default ? `${o}（席位建议）` : o, value: o }))} />}
-        <Input.TextArea aria-label="答复" autoSize={{ minRows: 1, maxRows: 6 }} maxLength={4000} value={text} disabled={!!choice}
-          placeholder={ask.options.length ? (choice ? '已选了答法；要自己写，先取消选择' : '或者自己写一句') : '写下你的答复（会发回提问的席位）'} onChange={(e) => setText(e.target.value)} />
+        {ask.options.length > 0
+          ? <Input.TextArea aria-label="答复" autoSize={{ minRows: 1, maxRows: 6 }} maxLength={4000} value={text} disabled={!!choice}
+            placeholder={choice ? '已选了答法；要自己写，先取消选择' : '或者自己写一句'} onChange={(e) => setText(e.target.value)} />
+          : <ReasonPick options={REASONS.answer} label="答复" max={4000} disabled={busy} onChange={setText} />}
         <Space>
           <Button type="primary" loading={busy} disabled={!body} onClick={() => void submit()}>{proxy ? '代答' : '答复'}</Button>
           {choice && <Button onClick={() => setChoice('')}>取消选择</Button>}

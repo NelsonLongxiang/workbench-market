@@ -15,6 +15,8 @@ import type { ProColumns } from '@ant-design/pro-components';
 import WmPage from '../components/WmPage';
 import AlsoInAttention from '../components/AlsoInAttention';
 import RelTime from '../components/RelTime';
+import ReasonPick from '../components/ReasonPick';
+import { REASONS } from '../reasons';
 import { adminActive, adminLogin, apiFetch, checkAdminToken, setAdminToken, subscribeAdminToken } from '../admin-token';
 import { api, getMarketSkillFile } from '../api';
 import { skillHref } from '../market-view';
@@ -712,8 +714,9 @@ export default function McpGateways() {
               {resolveGrantViewItems(deciding.req.tools, deciding.req.tools_view, wbNames).map(grantViewTag)}
             </Space>
             <Typography.Paragraph type="secondary" className="wm-caption">用途：{deciding.req.reason}</Typography.Paragraph>
-            <Input.TextArea rows={2} maxLength={500} value={decideNote} onChange={(e) => setDecideNote(e.target.value)}
-              placeholder="备注（可选，会话在 access_info 里能看到）" className="wm-text-body" />
+            {deciding.action === 'approve'
+              ? <Input.TextArea rows={2} maxLength={500} value={decideNote} onChange={(e) => setDecideNote(e.target.value)} placeholder="可以留一句（可不填，会话看得到）" className="wm-text-body" />
+              : <ReasonPick key={deciding.req.id} options={REASONS.deny} label="驳回的理由（可不选，会话看得到）" disabled={reqLoading} onChange={setDecideNote} testId="mcp-decide-note" />}
           </>
         ) : null}
       </Modal>

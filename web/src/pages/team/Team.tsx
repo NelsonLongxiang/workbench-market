@@ -26,6 +26,8 @@ import { DownOutlined } from '@ant-design/icons';
 import WmPage from '../../components/WmPage';
 import { addTeamArea, addTeamLead, approveRelationProposal, assignTeamSeat, attentionChanged, claimTeam, getRelationProposals, getTeamAreas, getTeamPeople, getTeams, reassignTeamSeat, rejectRelationProposal, removeTeam, removeTeamArea, removeTeamLead, setTeamPrimaryArea, setTeamSeatAssistant, unassignTeamSeat } from '../../api';
 import RelTime from '../../components/RelTime';
+import ReasonPick from '../../components/ReasonPick';
+import { REASONS } from '../../reasons';
 import SeatSessionDrawer from './SeatSessionDrawer';
 import DshConversationDrawer, { dshConversationOn } from './DshConversationDrawer';
 import { canOpenSeatSession, getSeatSessionRelations, type SeatTarget } from '../../seat-session';
@@ -492,9 +494,9 @@ function ProposalCard({ p, names, onDone }: { p: Proposal; names: KnownNames; on
       </div>
       {rejecting ? (
         <div className="wm-team-prop-reject">
-          <Input.TextArea size="small" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} autoSize={{ minRows: 1, maxRows: 3 }} placeholder={p.mine === true ? '为什么撤回（可不写）' : '为什么不同意（可不写，会留痕）'} data-testid="team-proposal-reason" />
+          <ReasonPick options={REASONS.team} label={p.mine === true ? '为什么撤回（可不选）' : '为什么不同意（可不选，会留痕）'} disabled={busy} onChange={setReason} testId="team-proposal-reason" />
           <div className="wm-team-prop-ops">
-            <Button size="small" danger loading={busy} onClick={() => act(() => rejectRelationProposal(p.id, reason.trim()))} data-testid="team-proposal-reject-confirm">确认{rl}</Button>
+            <Button size="small" type="primary" danger loading={busy} onClick={() => act(() => rejectRelationProposal(p.id, reason.trim()))} data-testid="team-proposal-reject-confirm">确认{rl}</Button>
             <Button size="small" autoInsertSpace={false} type="text" disabled={busy} onClick={() => { setRejecting(false); setReason(''); }}>算了</Button>
           </div>
         </div>
