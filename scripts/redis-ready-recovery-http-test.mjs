@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {createServer} from 'node:net';
+import {freePort} from './lib/free-port.mjs';
 import {request} from 'node:http';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -15,7 +15,7 @@ const root=resolve('.'),out=resolve('tmp/sop-state-restart-'+Date.now()+'-'+whic
 const legacy=new DatabaseSync(join(data,'workbench-market.db'), { timeout: 5000 });
 legacy.exec(`CREATE TABLE sop_runs(id INTEGER PRIMARY KEY AUTOINCREMENT,sop_slug TEXT NOT NULL,sop_version INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'running',started_by TEXT NOT NULL DEFAULT '',data TEXT NOT NULL DEFAULT '{}',started_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')),finished_at TEXT NOT NULL DEFAULT '');
 INSERT INTO sop_runs(sop_slug,sop_version,status,data) VALUES('synthetic-legacy',1,'finished','{"legacy":"PRESERVED"}');`);legacy.close();
-const reserve=createServer();await new Promise(r=>reserve.listen(0,'127.0.0.1',r));const port=reserve.address().port;await new Promise(r=>reserve.close(r));assert(![3080,9800,9801].includes(port));
+const port=await freePort();assert(![3080,9800,9801].includes(port));
 const gh=await startFakeGithub();
 const env={};for(const k of ['SystemRoot','WINDIR','PATH','PATHEXT','TEMP','TMP'])if(process.env[k])env[k]=process.env[k];Object.assign(env,{WM_GITHUB_API:gh.api,PORT:String(port),WM_CONTROL_PORT:'0',MCP_GATEWAY:'on',ADMIN_TOKEN:'synthetic-restart-admin',NODE_ENV:'test',DATA_DIR:data,YGL_HOME:home,REDIS_URL:'redis://127.0.0.1:1',SYNTHETIC_REDIS_MODULE:pathToFileURL(join(root,'scripts/fixtures/sop-state-redis.mjs')).href,SYNTHETIC_REDIS_STATE:join(out,'redis.json')});
 const preload="import net from'node:net';import{registerHooks}from'node:module';const listen=net.Server.prototype.listen;net.Server.prototype.listen=function(...a){if(typeof a[0]==='number'&&typeof a[1]!=='string')a.splice(1,0,'127.0.0.1');return listen.apply(this,a)};registerHooks({resolve(s,c,next){return s==='redis'?{url:process.env.SYNTHETIC_REDIS_MODULE,shortCircuit:true}:next(s,c)}});";

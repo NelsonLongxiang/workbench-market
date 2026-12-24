@@ -1067,6 +1067,11 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 /* 无外框（拼进面板里用）：统计卡和进度是浅底圆角的一块，图表和表格是裸内容 */
 .wm-bb-bare { display: flex; flex-direction: column; gap: var(--wm-space-2); min-width: 0; }
 .wm-bb-bare.wm-bb-stat, .wm-bb-bare.wm-bb-progress { padding: var(--wm-space-3) var(--wm-space-4); background: var(--wm-color-primary-subtle); border-radius: var(--wm-radius-lg); }
+/* 空块只占一行：一句话跟在标题后面，放不下就换到下一行 */
+.wm-bb[data-bb-state='empty'] { flex-flow: row wrap; align-items: baseline; gap: var(--wm-space-1) var(--wm-space-3); }
+.wm-bb[data-bb-state='empty'] .ant-empty { margin: 0; text-align: left; }
+.wm-bb[data-bb-state='empty'] .ant-empty-description { color: var(--wm-color-text-secondary); }
+.wm-bb-stat[data-bb-state='empty'] .ant-empty { line-height: var(--wm-line-height-display); }
 .wm-bb-raw { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-disabled); }
 .wm-bb-dense .ant-table-tbody > tr > td, .wm-bb-dense .ant-table-thead > tr > th { padding: 5px var(--wm-space-2); }
 .wm-bb-truncated { font-size: var(--wm-font-size-caption); line-height: var(--wm-line-height-caption); color: var(--wm-color-text-secondary); }

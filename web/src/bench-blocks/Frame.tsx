@@ -1,6 +1,7 @@
 /**
  * 数据视图组件的外框和四种状态。每个块都包这一层，驾驶舱不用再包：
  * 标题在左，右上角是调用方给的操作和「数据截至 HH:mm」；读取中、出错、空、数据不全各有固定的样子。
+ * 空的只占一行：一句话写在标题旁边，不画图、不留白（一页里常有好几块是空的，各占两百像素要多翻两屏）。
  * 外框的类名沿用现有看板的（.wm-dash-card、.wm-span-N），放进 12 列栅格（DashGrid）里，宽度只取 3 / 4 / 6 / 12。
  */
 import { CopyAnchorButton, useBlockAnchor } from '../components/PageToc';
@@ -28,7 +29,7 @@ export interface BlockFrameProps {
   error?: BlockError | null;
   /** 出错时说什么；不给用缺省的说法（blocks-view.ts 的 errorText） */
   errorMessage?: (e: BlockError) => string;
-  /** 空的时候说什么：说清为什么空、下一步能做什么。不给就只说没有符合条件的数据 */
+  /** 空的时候说什么：说清为什么空、下一步能做什么。不给就只说还没有数据 */
   empty?: string;
   data?: BlockData | null;
   /** 外框：card（缺省，单独成页时用）带白底细边框；none 没有外框，拼进驾驶舱的面板里用——统计卡和进度是浅底圆角的一块，图表和表格是裸内容 */
@@ -70,7 +71,7 @@ export function BlockFrame({ title, span = 6, extra, asOf, staleAfterMs, loading
         {smallTitle && title ? <span className="wm-stat-label">{title}</span> : null}
         {state === 'loading' ? <Skeleton active={!minHeight} paragraph={{ rows: 2 }} title={false} />
           : state === 'error' ? <Alert type="warning" showIcon message={(errorMessage ?? errorText)(error as BlockError)} />
-            : state === 'empty' ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={empty ?? '没有符合条件的数据'} />
+            : state === 'empty' ? <Empty image={<></>} styles={{ image: { display: 'none' } }} description={empty ?? '还没有数据'} />
               : children}
         {state === 'ready' && data?.truncated ? <div className="wm-bb-truncated">数据不止这些，这里只显示了前 {data.rows.length} 行。把筛选范围缩小一点能看全。</div> : null}
       </div>

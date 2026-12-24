@@ -32,7 +32,7 @@ export const nextTo = (cells: readonly number[], from: number): number => Math.m
 const ROW = 47, ROW_DENSE = 33, HEAD = 105, PAGER = 59, CHART = 300;
 /** 还没画出来的块先占多高（像素）：和画出来的差不多，滚动条、本页目录和带 # 的链接就不会跟着跳。不占高的给 undefined */
 export function heightOf(b: Sized, dense = false): number | undefined {
-  if (CHARTS.has(b.type)) return CHART;
+  if (CHARTS.has(b.type)) return count(b.data?.rows) ? CHART : undefined;
   if (b.type !== 'table' || !count(b.data?.rows)) return undefined;
   const rows = pageRows(b, 10);
   return HEAD + rows * (dense ? ROW_DENSE : ROW) + (count(b.data?.rows) > rows ? PAGER : 0);

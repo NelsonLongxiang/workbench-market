@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {createServer} from 'node:net';
+import {freePort} from './lib/free-port.mjs';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {DatabaseSync} from 'node:sqlite';
@@ -11,7 +11,7 @@ const which=process.argv[2]??'all';assert(['all','checkpoint','active'].includes
 const root=resolve('.'),out=resolve('tmp/sop-state-http-'+Date.now()+'-'+which),data=join(out,'data'),home=join(out,'home');
 mkdirSync(join(data,'apps','durability-sop','v1'),{recursive:true});mkdirSync(home,{recursive:true});
 writeFileSync(join(data,'apps','durability-sop','v1','sop.yaml'),'title: Synthetic durability\nsteps:\n  - key: inspect\n    title: Inspect\n');
-const listener=createServer();await new Promise(r=>listener.listen(0,'127.0.0.1',r));const port=listener.address().port;await new Promise(r=>listener.close(r));assert(![3080,9800,9801].includes(port));
+const port=await freePort();assert(![3080,9800,9801].includes(port));
 const env={};for(const k of ['SystemRoot','WINDIR','PATH','PATHEXT','TEMP','TMP'])if(process.env[k])env[k]=process.env[k];
 Object.assign(env,{PORT:String(port),WM_CONTROL_PORT:'0',MCP_GATEWAY:'on',ADMIN_TOKEN:'synthetic-state-admin',NODE_ENV:'test',DATA_DIR:data,YGL_HOME:home,REDIS_URL:'redis://127.0.0.1:1',SYNTHETIC_REDIS_MODULE:pathToFileURL(join(root,'scripts/fixtures/sop-state-redis.mjs')).href});
 for(const[k,v]of Object.entries(env))process.env[k]=v;

@@ -1,6 +1,7 @@
 /** #349: real a2aSendOutbound + actual finish/outbox HTTP; synthetic DB/home, owned loopback only. */
 import assert from 'node:assert/strict';
 import {createServer,request} from 'node:http';
+import {freePort} from './lib/free-port.mjs';
 import {mkdirSync,mkdtempSync,writeFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -29,7 +30,7 @@ const receive=(role)=>(req,res)=>{let body='';req.setEncoding('utf8');req.on('da
  });};
 const peerA=createServer(receive('intended')),peerB=createServer(receive('sink'));await new Promise(r=>peerA.listen(0,'127.0.0.1',r));await new Promise(r=>peerB.listen(0,'127.0.0.1',r));originA='http://127.0.0.1:'+peerA.address().port;originB='http://127.0.0.1:'+peerB.address().port;
 for(const c of cases.filter(x=>x.kind==='outbox'))ctx.run('synthetic-context-'+c.id,c.id,'synthetic-task-'+c.id,'synthetic/caller','market/12345678',originA+'/case/'+c.id);ctx.run('synthetic-success-context',100,'synthetic-success-task','synthetic/caller','market/12345678',originA+'/success');db.close();
-const reserve=createServer();await new Promise(r=>reserve.listen(0,'127.0.0.1',r));const port=reserve.address().port;await new Promise(r=>reserve.close(r));assert(![9800,9801,3080,13080].includes(port));env.PORT=String(port);env.MARKET_PUBLIC_URL='http://127.0.0.1:'+port;
+const port=await freePort();assert(![9800,9801,3080,13080].includes(port));env.PORT=String(port);env.MARKET_PUBLIC_URL='http://127.0.0.1:'+port;
 const preload='import net from"node:net";const original=net.Server.prototype.listen;net.Server.prototype.listen=function(...args){if(typeof args[0]==="number"&&typeof args[1]!=="string")args.splice(1,0,"127.0.0.1");return original.apply(this,args)};';
 const child=spawn(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(preload),'server/src/index.ts'],{cwd:root,env,stdio:['ignore','pipe','pipe']}),exited=once(child,'exit');let stdout='',stderr='';child.stdout.on('data',b=>stdout+=b);child.stderr.on('data',b=>stderr+=b);
 function http(path,method='GET',body){return new Promise((resolve,reject)=>{const bytes=body===undefined?undefined:Buffer.from(JSON.stringify(body));const q=request({host:'127.0.0.1',port,path,method,agent:false,headers:{connection:'close','X-Admin-Token':env.ADMIN_TOKEN,...(bytes?{'content-type':'application/json','content-length':String(bytes.length)}:{})}},r=>{let text='';r.setEncoding('utf8');r.on('data',b=>text+=b);r.on('end',()=>{let j;try{j=JSON.parse(text)}catch{}resolve({status:r.statusCode,j})})});q.on('error',reject);q.setTimeout(20000,()=>q.destroy(Error('synthetic HTTP deadline')));if(bytes)q.write(bytes);q.end()})}
