@@ -21,7 +21,7 @@ ok('路由表里没有的页面不给（/teams、/a2a-peers）', pageLink('/team
 ok('不是站内路径的不给：外链、//主机、相对路径、空、不是字符串、带控制字符', pageLink('https://evil.invalid/team') === null && pageLink('//evil.invalid/team') === null
   && pageLink('team') === null && pageLink('') === null && pageLink(null) === null && pageLink(7) === null && pageLink('/team\n') === null && pageLink('/team\\x') === null);
 
-ok('没给可用链接时的缺省去处：关系提议、团队状态去团队页；没有页面的写一句；认不出的来源什么都不给', fallbackPlace('relation-proposals').link === '/team' && fallbackPlace('team-health').link === '/team'
+ok('没给可用链接时的缺省去处：关系提议、团队状态去团队页；没有页面的写一句；认不出的来源什么都不给', fallbackPlace('relation-proposals').link === '/team' && fallbackPlace('team-health').link === '/team' && fallbackPlace('mcp-access').link === '/mcp-gateways?tab=requests'
   && fallbackPlace('a2a-peers').link === '' && fallbackPlace('a2a-peers').text.length > 0 && fallbackPlace('bogus').link === '' && fallbackPlace('bogus').text === '');
 
 ok('删掉的页面有去处：/skills（和它下面的地址、带参数的）跳到市场的「技能」分类；别的地址不归它管', retiredRedirect('/skills') === '/market?k=技能' && retiredRedirect('/skills/x') === '/market?k=技能' && retiredRedirect('/skills?layer=2') === '/market?k=技能' && retiredRedirect('/skillsx') === null && retiredRedirect('/market') === null && retiredRedirect('/toString') === null);

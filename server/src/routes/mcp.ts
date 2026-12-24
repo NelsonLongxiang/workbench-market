@@ -242,18 +242,25 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
       .catch(next);
   });
 
-  // #1462：几个客户端共用一个会话身份时，按「谁发起的」筛——来源地址、客户端标识（initialize 时的 clientInfo）、
-  // 连接 id。三个参数都可选，一起给就是「这台机器上的这个客户端、这一条连接」的调用。
-  app.get('/api/mcp/calls', { action: 'mcp.calls', kind: 'admin' }, (req, res) => {
+  // 调用记录，新的在前。按会话、工具筛，只看没办成的或者某一种原因，从某个时刻往前；#1462：几个客户端共用一个会话身份时，按来源地址、
+  // 客户端标识（initialize 时的 clientInfo）、连接 id 分开看。都可选，一起给就是都要对上。
+  // 没到头就在 X-WM-Next-Before-Id 里写下接着往前找该带的 before_id
+  app.get('/api/mcp/calls', { action: 'mcp.calls', kind: 'admin' }, (req, res, next) => {
     if (!adminGuard(req, res)) return;
-    const limit = Math.min(Number(req.query.limit) || 200, 1000);
-    const text = (v: unknown): string => (typeof v === 'string' ? v.trim().slice(0, 200) : '');
-    const rows = svc<McpService>('mcp').calls(limit, {
-      clientAddr: text(req.query.client_addr),
-      clientInfo: text(req.query.client_info),
-      transportId: text(req.query.transport_id),
-    });
-    res.json(rows);
+    const q = req.query, text = (v: unknown): string => (typeof v === 'string' ? v.trim().slice(0, 200) : '');
+    const n = Number(q.limit), limit = Number.isInteger(n) && n > 0 ? Math.min(n, 1000) : 200; // 负数在 SQLite 里是不限，会把整张表一次读出来
+    const beforeId = q.before_id === undefined ? 0 : Number(q.before_id);
+    if (!Number.isInteger(beforeId) || beforeId < 0) return void res.status(400).json({ error: 'before_id 须是整数，照上一次应答头里的 X-WM-Next-Before-Id 写' });
+    const until = q.until === undefined ? 0 : /(Z|[+-]\d\d:?\d\d)$/.test(text(q.until)) ? Date.parse(text(q.until)) : NaN;
+    if (Number.isNaN(until)) return void res.status(400).json({ error: 'until 须是带时区的时刻，比如 2026-12-24T02:00:00Z' });
+    svc<McpService>('mcp').calls(limit, {
+      session: text(q.session), tool: text(q.tool), failed: q.failed === '1', beforeId, until,
+      error: typeof q.error === 'string' ? q.error.slice(0, 200) : '', // 记的时候截到 200 字，末尾可能正好是空格：照原样比，不去空格
+      clientAddr: text(q.client_addr), clientInfo: text(q.client_info), transportId: text(q.transport_id),
+    }).then(({ rows, next: more }) => {
+      if (more) res.setHeader('X-WM-Next-Before-Id', String(more));
+      res.json(rows);
+    }).catch(next);
   });
 
   // 哪个会话老是在哪一步没办成。一天十几万次调用，翻最近几条看不出来

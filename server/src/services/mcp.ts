@@ -9,6 +9,10 @@ import { EXPIRED_NOTE, requestDueBefore } from './request-ttl.ts';
 import { seatOfSubject, seatResponsiblePrincipal } from './seat-tokens.ts';
 import { notifyToolsChanged } from '../mcp-tool-list-bus.ts';
 
+/** 找调用记录时能给的条件；until 是毫秒数，只要这个时刻和更早的 */
+export type CallFilter = { session?: string; tool?: string; error?: string; failed?: boolean; until?: number; beforeId?: number; clientAddr?: string; clientInfo?: string; transportId?: string };
+const CALLS_STEP = 20_000;
+
 type SessionRow = { id: number; name: string; grants: string; revoked_at: string; created_by: string; responsible_principal: string | null; is_system: number };
 function eligiblePerson(id: string): boolean {
   const p = (root.get('principals') as unknown as PrincipalService).get(id);
@@ -110,17 +114,35 @@ export class McpService extends Service {
       { id: string; session_id: number; tool: string; bench: string; target: number | null; sha256: string; bytes: number; body: string; created_at: number; expires_at: number } | undefined;
   }
   /**
-   * 最近的调用。可按 #1462 的三项筛：来源地址、客户端标识、连接 id（都是精确匹配，空字符串表示不筛）。
-   * 三个条件一起给就是「同一个会话身份下，这台机器上的这个客户端、这一条连接」的调用。
+   * 调用记录，新的在前。能按会话、工具、没办成的原因、来源地址、客户端标识、连接 id（#1462）筛，都是精确匹配，空的不筛；也能只要没办成的、只要某个时刻以前的。
+   * 一天十几万条，除了 id 没有索引（加一个，每次调用就多写一笔）。所以从新往旧两万条一段地找，段和段之间让别的请求先走；
+   * 找够了、到头了、或者找满 budgetMs 就停。next：接着往前找从哪个 id 起，到头了是 0。
    */
-  calls(limit: number, filter: { clientAddr?: string; clientInfo?: string; transportId?: string } = {}) {
-    const where: string[] = [];
-    const args: (string | number)[] = [];
-    if (filter.clientAddr) { where.push('client_addr = ?'); args.push(filter.clientAddr); }
-    if (filter.clientInfo) { where.push('client_info = ?'); args.push(filter.clientInfo); }
-    if (filter.transportId) { where.push('transport_id = ?'); args.push(filter.transportId); }
-    const tail = where.length ? ' WHERE ' + where.join(' AND ') : '';
-    return db.prepare(`SELECT * FROM mcp_calls${tail} ORDER BY id DESC LIMIT ?`).all(...args, limit);
+  async calls(limit: number, f: CallFilter = {}, budgetMs = 3000): Promise<{ rows: Record<string, unknown>[]; next: number }> {
+    const where: string[] = [], args: string[] = [];
+    for (const [col, v] of [['session_name', f.session], ['tool', f.tool], ['error', f.error], ['client_addr', f.clientAddr], ['client_info', f.clientInfo], ['transport_id', f.transportId]]) if (v) { where.push(` AND ${col} = ?`); args.push(v); }
+    if (f.failed) where.push(' AND ok = 0');
+    // 两头各取一次：写进一句里 SQLite 要把整张表走一遍
+    const first = (db.prepare('SELECT MIN(id) AS id FROM mcp_calls').get() as { id: number | null }).id ?? 0;
+    let hi = ((db.prepare('SELECT MAX(id) AS id FROM mcp_calls').get() as { id: number | null }).id ?? 0) + 1;
+    if (f.until) { // 时刻跟着 id 往上长，折半找第一条比它晚的
+      const at = db.prepare('SELECT at FROM mcp_calls WHERE id >= ? ORDER BY id LIMIT 1'), until = sqlTime(f.until);
+      for (let lo = first; lo < hi;) {
+        const mid = Math.floor((lo + hi) / 2), row = at.get(mid) as { at: string } | undefined;
+        if (row && row.at <= until) lo = mid + 1; else hi = mid;
+      }
+    }
+    if (f.beforeId) hi = Math.min(hi, f.beforeId);
+    const page = db.prepare(`SELECT * FROM mcp_calls WHERE id < ? AND id >= ?${where.join('')} ORDER BY id DESC LIMIT ?`);
+    const rows: Record<string, unknown>[] = [];
+    for (const stop = Date.now() + budgetMs; hi > first; await new Promise((go) => setImmediate(go))) {
+      const lo = Math.max(first, hi - CALLS_STEP);
+      rows.push(...page.all(hi, lo, ...args, limit - rows.length) as Record<string, unknown>[]);
+      if (rows.length >= limit) return { rows, next: Number(rows[rows.length - 1].id) > first ? Number(rows[rows.length - 1].id) : 0 };
+      hi = lo;
+      if (Date.now() >= stop) break;
+    }
+    return { rows, next: hi > first ? hi : 0 };
   }
   /** 某个时刻以来没办成的调用：同一个会话、工具、原因归成一堆，次数多的在前 */
   failures(since: string, limit: number) {

@@ -4,7 +4,8 @@
   三、管理页：待批的三条写着编号、会话、工具读写、理由；批准一条（留一句）：状态、谁定的、留的那句、授予标「批准申请 #n」、留痕；
   四、驳回一条：不写理由不能点，写了才驳回；办过的里看得到驳回理由；
   五、对话框开着时这条被别处先批了：照服务端说（409），对话框不关；之后待批清单空了，MCP 网关页那一栏也空了；
-  六、调用记录：没办成的按会话、工具、原因归成一行，次数多的在前，页签上写着总数；刷新、换成近 7 天、读不到、一次都没有各是什么样；不是管理员的看不到。"""
+  六、调用记录：没办成的按会话、工具、原因归成一行，次数多的在前，页签上写着总数；刷新、换成近 7 天、读不到、一次都没有各是什么样；不是管理员的看不到；
+  七、一条条的调用：从会话、从没办成的那一行、从网址都直接到；按会话、工具、时刻、没办成的找，一页一页往前翻；没找到、没找完、读不到、应答晚到各是什么样；从「等你拍板」点过来只列那一条申请。"""
 import json, sys
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout, expect
 
@@ -221,5 +222,87 @@ with sync_playwright() as p:
     pg.unroute('**/api/mcp/failures*'); pg.route('**/api/mcp/failures*', lambda r: r.fulfill(json={'hours': 168, 'since': '2030-01-01 00:00:00', 'total': 0, 'groups': []})); pg.get_by_test_id('mcp-reload').click()
     box.get_by_text('近 7 天的调用都办成了').wait_for()
     check('一次都没有：说都办成了，页签上不挂 0', tab.inner_text() == '调用记录' and pg.get_by_test_id('mcp-failures-error').count() == 0, tab.inner_text())
+    ctx.close()
+
+    print('七、一条条的调用')
+    ctx = b.new_context(viewport={'width': 1366, 'height': 768}); pg = ctx.new_page(); pg.set_default_timeout(8000); admin = {'x-admin-token': cfg['admin_token']}
+    def session(name): return ctx.request.post(f'{M}/api/mcp/sessions', headers=admin, data={'name': name}).json()
+    def call(token, name, args={}): return ctx.request.post(f'{M}/mcp', headers={'authorization': 'Bearer ' + token}, data={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': args}})
+    busy = session('sess-busy')
+    for i in range(56): call(busy['token'], 'access_info')
+    for i in range(3): call(busy['token'], 'workbench_register')
+    asks = [json.loads(call(busy['token'], 'access_request', {'tools': [t], 'reason': '合成：' + t}).json()['result']['content'][0]['text'])['request']['id'] for t in ('workbench_list', 'workbench_summary')]
+    call(session('sess-quiet')['token'], 'access_info'); mixed = session('sess-mixed')['token']
+    for args in ({'tools': ['workbench_list']}, {'tools': ['workbench_list']}, {'tools': ['no_such_tool'], 'reason': '合成'}): call(mixed, 'access_request', args)
+    log = pg.get_by_test_id('mcp-call-log'); rows = log.locator('tbody tr[data-row-key]'); more = pg.get_by_test_id('mcp-call-more')
+    def enter(path):
+        pg.goto(M + path); pg.locator('input[type=password]').fill(cfg['admin_token']); pg.get_by_role('button', name='载入').click()
+    def wait_rows(n): soft(lambda: pg.wait_for_function('(n) => document.querySelectorAll("[data-testid=mcp-call-log] tbody tr[data-row-key]").length === n && !document.querySelector("[data-testid=mcp-call-log] .ant-spin-spinning")', arg=n))
+    def col(i): return sorted(set(' '.join(x.split()) for x in rows.locator(f'td:nth-child({i})').all_inner_texts()))
+    def press(loc): soft(lambda: loc.click(timeout=4000))
+    def bar(): return pg.url[len(M):]
+    def on_tab(): return ' '.join(pg.locator('.ant-tabs-tab-active').first.inner_text().split())
+    enter('/mcp-gateways'); press(pg.locator('[data-testid=mcp-see-calls][data-name=sess-busy]').first); wait_rows(50)
+    check('会话列表里点「看调用」：到调用记录，只列这个会话的，新的在前，一次 50 条', bar() == '/mcp-gateways?tab=calls&session=sess-busy' and on_tab().startswith('调用记录') and rows.count() == 50 and col(2) == ['sess-busy']
+          and rows.locator('td:nth-child(3)').first.inner_text().strip() == 'access_request' and more.inner_text().strip() == '再往前 50 条', (bar(), on_tab(), rows.count(), col(2)))
+    press(more.get_by_role('button')); wait_rows(61)
+    check('再往前翻：接在后面，不重不漏，翻到头说清就这些', rows.count() == 61 and len(set(rows.evaluate_all('(l) => l.map((e) => e.dataset.rowKey)'))) == 61 and more.inner_text().strip() == '从头到尾就这些', (rows.count(), more.inner_text()))
+    pg.go_back(); soft(lambda: pg.wait_for_url('**/mcp-gateways'))
+    check('后退：回到会话列表', bar() == '/mcp-gateways' and on_tab() == '会话', (bar(), on_tab()))
+    press(pg.get_by_role('tab', name='调用记录')); line = pg.get_by_test_id('mcp-failures').locator('tr[data-row-key]', has_text='sess-busy · workbench_register'); soft(lambda: line.wait_for())
+    times = line.locator('td').nth(1).inner_text(); press(line.get_by_text('看这几次')); wait_rows(3)
+    check('没办成的那一行点「看这几次」：正好是那几次，每条写着原因；上面那张总表收起来，要看的就在第一屏', 'session=sess-busy&tool=workbench_register&failed=1&error=' in bar() and rows.count() == 3 and times == '3' and pg.get_by_test_id('mcp-failures').count() == 0 and col(2) == ['sess-busy'] and col(3) == ['workbench_register'] and len(col(4)) == 1 and col(4)[0].startswith('失败') and len(col(4)[0]) > 4
+          and rows.last.evaluate('(e) => e.getBoundingClientRect().bottom < innerHeight'), (rows.count(), times, col(3), col(4)))
+    pg.go_back(); soft(lambda: line.wait_for()); check('后退：回到那张总表', bar() == '/mcp-gateways?tab=calls' and line.count() == 1, bar()); press(line.get_by_text('看这几次')); wait_rows(3)
+    enter('/mcp-gateways?tab=calls'); two = pg.get_by_test_id('mcp-failures').locator('tr[data-row-key]', has_text='sess-mixed · access_request'); soft(lambda: two.first.wait_for()); n = two.count(); times = two.first.locator('td').nth(1).inner_text()
+    why = two.first.locator('td').first.inner_text().split('\n')[0].strip(); press(two.first.get_by_text('看这几次')); wait_rows(2); reason = pg.get_by_test_id('mcp-call-reason'); chip = reason.inner_text().strip() if reason.count() else ''
+    check('同一个工具有两种原因：点哪一行就只列哪一种，和那一行的次数对得上，原因写在条件里', n == 2 and times == '2' and rows.count() == 2 and len(col(4)) == 1 and why in col(4)[0] and chip == '原因：' + why, (n, times, rows.count(), col(4), why, chip))
+    press(reason.locator('.ant-tag-close-icon')); wait_rows(3)
+    check('叉掉原因：这个工具没办成的都列出来', rows.count() == 3 and len(col(4)) == 2 and 'error=' not in bar() and reason.count() == 0, (rows.count(), col(4), bar()))
+    pg.go_back(); soft(lambda: two.first.wait_for()); press(two.first.get_by_text('看这几次')); wait_rows(2); press(log.get_by_label('只看没办成的')); wait_rows(3)
+    check('不再只看没办成的：原因也跟着去掉', bar() == '/mcp-gateways?tab=calls&session=sess-mixed&tool=access_request' and rows.count() == 3 and reason.count() == 0, (bar(), rows.count()))
+    press(pg.get_by_test_id('mcp-call-clear')); wait_rows(50)
+    check('去掉条件：什么会话都有，不带条件的网址', bar() == '/mcp-gateways?tab=calls' and len(col(2)) >= 2 and pg.get_by_test_id('mcp-call-clear').count() == 0, (bar(), col(2)))
+    press(rows.locator('a', has_text='sess-quiet').first); wait_rows(1)
+    check('点一行里的会话名：只看它的', bar().endswith('session=sess-quiet') and rows.count() == 1 and col(2) == ['sess-quiet'], (bar(), rows.count()))
+    enter('/mcp-gateways?tab=calls&session=sess-busy&tool=access_request'); wait_rows(2)
+    check('把网址发给别人：打开就是同样的条件，选择框里写着', rows.count() == 2 and col(3) == ['access_request'] and [x.strip() for x in log.locator('.ant-select-selection-item').all_inner_texts()] == ['sess-busy', 'access_request'], (rows.count(), log.locator('.ant-select-selection-item').all_inner_texts()))
+    press(log.get_by_label('只看没办成的')); wait_rows(0)
+    check('一条都没有：说清是从头到尾找过了', bar().endswith('&failed=1') and '从头到尾找过了，没有对得上的' in log.inner_text() and more.count() == 0, (bar(), log.inner_text()[-80:]))
+    press(pg.get_by_test_id('mcp-call-clear')); wait_rows(50); press(log.locator('.ant-picker')); soft(lambda: log.locator('.ant-picker input').fill('2020-01-01 00:00:00')); pg.keyboard.press('Enter'); wait_rows(0)
+    check('从某个时刻往前：真的按那个时刻去找', 'until=20' in bar() and '没有对得上的' in log.inner_text(), (bar(), log.inner_text()[-80:]))
+    press(pg.get_by_test_id('mcp-call-clear')); wait_rows(50)
+    asked = []
+    def part(r):
+        asked.append(r.request.url); r.fulfill(json=[], headers={'X-WM-Next-Before-Id': '123'})
+    pg.route('**/api/mcp/calls?*', part); press(pg.get_by_test_id('mcp-reload')); wait_rows(0); soft(lambda: more.get_by_text('接着往前找').wait_for())
+    said = log.inner_text(); press(more.get_by_role('button')); soft(lambda: pg.wait_for_function('() => !document.querySelector("[data-testid=mcp-call-more] .ant-btn-loading")')); pg.wait_for_timeout(150)
+    check('找了一阵还没找完：不说没有，能从停下的地方接着找', '找了一阵还没找到' in said and '没有对得上的' not in said and len(asked) == 2 and asked[-1].endswith('&before_id=123'), (said[-60:], asked))
+    pg.unroute('**/api/mcp/calls?*'); press(pg.get_by_test_id('mcp-reload')); wait_rows(50)
+    pg.route('**/api/mcp/calls?*', lambda r: r.fulfill(status=503, json={'error': '合成：读不到'})); press(more.get_by_role('button')); soft(lambda: pg.get_by_test_id('mcp-call-error').wait_for())
+    kept = rows.count(); pg.unroute('**/api/mcp/calls?*'); press(pg.get_by_test_id('mcp-call-error').get_by_role('button', name='再试一次')); soft(lambda: pg.wait_for_function('() => document.querySelectorAll("[data-testid=mcp-call-log] tbody tr[data-row-key]").length > 50'))
+    check('往前翻时读不到：照服务端的话说，已经列出来的留着；再试一次接着翻', kept == 50 and rows.count() > 50 and pg.get_by_test_id('mcp-call-error').count() == 0, (kept, rows.count()))
+    pg.route('**/api/mcp/calls?*', lambda r: r.fulfill(status=503, json={'error': '合成：读不到'})); press(log.get_by_label('只看没办成的')); soft(lambda: pg.get_by_test_id('mcp-call-error').wait_for())
+    check('换了条件读不到：不拿旧条件的几行冒充', '合成：读不到' in pg.get_by_test_id('mcp-call-error').inner_text() and rows.count() == 0, rows.count())
+    pg.unroute('**/api/mcp/calls?*'); hold = {'on': True, 'held': []}
+    def slow(r):
+        if hold['on'] and 'tool=access_info' in r.request.url: hold['held'].append(r)
+        else: r.continue_()
+    pg.route('**/api/mcp/calls?*', slow); enter('/mcp-gateways?tab=calls&session=sess-busy&tool=access_info'); soft(lambda: pg.wait_for_function('() => document.querySelector("[data-testid=mcp-call-log] .ant-spin-spinning")'))
+    # 下拉框刚打开时还在找位置，Playwright 认它在屏幕外、怎么点都点不中：等它停稳再点
+    press(log.locator('.ant-select').nth(1)); pg.wait_for_timeout(400); press(pg.locator('.ant-select-item-option[title=access_request]')); wait_rows(2); hold['on'] = False
+    for r in hold['held']: r.continue_()
+    pg.wait_for_timeout(400)
+    check('先前那次应答晚到：不盖掉现在的条件', len(hold['held']) == 1 and rows.count() == 2 and col(3) == ['access_request'], (len(hold['held']), rows.count(), col(3)))
+    pg.unroute('**/api/mcp/calls?*')
+    wide = log.locator('.ant-table-content').evaluate('(e) => e.scrollWidth <= e.clientWidth + 1'); pg.set_viewport_size({'width': 390, 'height': 844}); painted(pg)
+    slim = pg.evaluate("() => { const m = document.querySelector('.wm-main'), e = document.querySelector('[data-testid=mcp-call-log] .ant-table-content'); return [Math.max(document.documentElement.scrollWidth - innerWidth, m.scrollWidth - m.clientWidth), e.scrollWidth > e.clientWidth]; }"); pg.set_viewport_size({'width': 1366, 'height': 768})
+    check('1366 宽：六列都看得到，不用左右滚；390 宽：表在自己框里滚，整页不横着滚', wide and slim[0] <= 0 and slim[1], (wide, slim))
+    enter(f'/mcp-gateways?access_request={asks[0]}'); reqs = pg.locator('.ant-tabs-tabpane-active tbody tr[data-row-key]'); soft(lambda: reqs.first.wait_for())
+    one = [reqs.count(), reqs.first.get_attribute('data-row-key') if reqs.count() else '', on_tab(), pg.get_by_test_id('mcp-only-request').count()]; press(pg.get_by_role('button', name='看全部待批的')); soft(lambda: expect(reqs).to_have_count(2))
+    check('从「等你拍板」点过来：直接到「权限申请」，只列那一条；点一下看全部待批的', one == [1, str(asks[0]), '权限申请（2 待批）', 1] and reqs.count() == 2 and bar() == '/mcp-gateways?tab=requests' and pg.get_by_test_id('mcp-only-request').count() == 0, (one, reqs.count(), bar()))
+    ctx.close(); ctx = ctx_for(cfg['session_alpha']); pg = ctx.new_page(); pg.set_default_timeout(8000); sent = []; pg.on('request', lambda r: sent.append(r.url) if '/api/mcp/calls' in r.url else None)
+    pg.goto(f'{M}/mcp-gateways?tab=calls&session=sess-busy'); log = pg.get_by_test_id('mcp-call-log'); soft(lambda: log.get_by_text('需要管理员').wait_for()); pg.wait_for_timeout(200)
+    check('不是管理员：说清要管理员，不去取，也不露一行', '需要管理员' in log.inner_text() and log.locator('tbody tr[data-row-key]').count() == 0 and sent == [], (log.inner_text()[-60:], sent))
     ctx.close(); b.close()
 print(f'\nbench-mcp-ui-browser: {ok} 过 / {fail} 败'); sys.exit(1 if fail else 0)

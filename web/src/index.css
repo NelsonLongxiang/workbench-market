@@ -74,6 +74,7 @@ body .ant-card:not(.ant-card-hoverable) { box-shadow: var(--wm-shadow-1); }
 .wm-prewrap { white-space: pre-wrap; }
 .wm-break { word-break: break-all; }
 .wm-wrap-any { overflow-wrap: anywhere; }
+body .ant-tag.wm-wrap-any { white-space: normal; }
 .wm-grid-full { grid-column: 1 / -1; }
 .wm-w-full { width: 100%; }
 .wm-reading { width: 100%; max-width: 960px; } /* 一次读一件事的页面（「关注」、事项页）：桌面宽屏下不铺满 */

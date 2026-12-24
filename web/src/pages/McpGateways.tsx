@@ -6,7 +6,8 @@ import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan.
 import BenchMcpRequests from './BenchMcpRequests';
 import type { ResponsibilityConfirmParams } from './mcp/McpResponsibilityConfirmDialog';
 import McpCallFailures, { spanText, useCallFailures } from './mcp/McpCallFailures';
-import { Link } from 'react-router-dom';
+import McpCallLog from './mcp/McpCallLog';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Alert, App, Button, Collapse, Empty, Input, Modal, Popconfirm, Popover, Select, Space, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { KeyOutlined, PlusOutlined } from '@ant-design/icons';
 import { ProTable } from '@ant-design/pro-components';
@@ -18,10 +19,13 @@ import { adminActive, adminLogin, apiFetch, checkAdminToken, setAdminToken, subs
 import { api, getMarketSkillFile } from '../api';
 import { skillHref } from '../market-view';
 import {
-  callErrorText,
+  callAsked,
+  callLogHref,
+  callQuery,
   formatGrantViewLabel,
   formatGrantViewTooltip,
   formatUnavailableGrantLabel,
+  gatewayTab,
   type GrantViewItem,
   IDLE_SESSION_DAYS,
   MCP_HEADER_PLAIN,
@@ -114,7 +118,6 @@ const REQ_STATUS: Record<AccessRequest['status'], { color: string; label: string
 const CATEGORY: Record<string, { color: string; label: string }> = {
   read: { color: 'processing', label: '只读' }, write: { color: 'warning', label: '写' }, admin: { color: 'error', label: '管理' },
 };
-interface McpCall { id: number; at: string; session_name: string; method: string; tool: string; ok: number; error: string; duration_ms: number; args_sha256: string; channel?: string; }
 
 const TOOLS = [
   'workbench_list', 'workbench_summary', 'workbench_check', 'use_url',
@@ -141,10 +144,11 @@ export default function McpGateways() {
     setAdminToken(t);
   };
   const [sessions, setSessions] = useState<McpSession[]>([]);
-  const [calls, setCalls] = useState<McpCall[]>([]);
+  const [params, setParams] = useSearchParams();
+  const only = Number(params.get('access_request')) || 0; // 从「等你拍板」的某条申请点过来的：只列这一条
   const failures = useCallFailures(active);
   const [loading, setLoading] = useState(false);
-  const [callsLoading, setCallsLoading] = useState(false);
+  const [turn, setTurn] = useState(0);
   const [newName, setNewName] = useState('');
   const [newSystem, setNewSystem] = useState(false);
   const [proposals, setProposals] = useState<ResponsibilityProposal[]>([]);
@@ -179,8 +183,8 @@ export default function McpGateways() {
   const [wbNames, setWbNames] = useState<{ id: number; name: string }[]>([]);
   // 权限申请（会话经 MCP access_request 提交；这里批准/驳回）
   const [requests, setRequests] = useState<AccessRequest[]>([]);
-  const [reqStatus, setReqStatus] = useState<ReqStatus>('pending');
-  const reqStatusRef = useRef<ReqStatus>('pending'); // 刷新时沿用当前筛选，不让 reload 随筛选重建
+  const [reqStatus, setReqStatus] = useState<ReqStatus>(only ? 'all' : 'pending');
+  const reqStatusRef = useRef<ReqStatus>(reqStatus); // 刷新时沿用当前筛选，不让 reload 随筛选重建
   const [reqLoading, setReqLoading] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const [deciding, setDeciding] = useState<{ req: AccessRequest; action: 'approve' | 'reject' } | null>(null);
@@ -236,12 +240,6 @@ export default function McpGateways() {
       .then(setUpstreams)
       .catch(() => setUpstreams([]));
     loadRequests(reqStatusRef.current);
-    setCallsLoading(true);
-    apiFetch('/api/mcp/calls?limit=100')
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then(setCalls)
-      .catch(() => undefined)
-      .finally(() => setCallsLoading(false));
   }, [message, loadRequests]);
 
   // 身份变化（顶栏输入或清除口令、站内管理员认定完成）后重新判定并载入
@@ -429,19 +427,17 @@ export default function McpGateways() {
       },
     },
     {
-      title: '最近使用', dataIndex: 'last_used_at', width: 170,
+      title: '最近使用', dataIndex: 'last_used_at', width: 190,
       render: (_, s) => {
         const idle = sessionIdleState(s);
         if (idle === 'never') return <Tag color="warning">从未用过</Tag>;
-        if (idle === 'stale') {
-          return (
-            <Space size={4} wrap>
-              <RelTime value={s.last_used_at || null} />
-              <Tag color="warning">长期未用</Tag>
-            </Space>
-          );
-        }
-        return <RelTime value={s.last_used_at || null} />;
+        return (
+          <Space size={4} wrap>
+            <RelTime value={s.last_used_at || null} />
+            {idle === 'stale' && <Tag color="warning">长期未用</Tag>}
+            {s.last_used_at && <Link className="wm-caption" to={callLogHref({ session: s.name })} data-testid="mcp-see-calls" data-name={s.name}>看调用</Link>}
+          </Space>
+        );
       },
     },
     {
@@ -494,17 +490,6 @@ export default function McpGateways() {
       ),
     },
   ];
-  const callCols: ProColumns<McpCall>[] = [
-    { title: '结果', dataIndex: 'ok', width: 70, fixed: 'left', render: (_, c) => (c.ok ? <Tag color="success">成功</Tag> : <Tag color="error">失败</Tag>) },
-    { title: '工具', dataIndex: 'tool', width: 160, render: (_, c) => <Typography.Text className="wm-mono wm-caption">{c.tool || '—'}</Typography.Text> },
-    { title: '会话', dataIndex: 'session_name', width: 120, render: (_, c) => <Typography.Text className="wm-mono wm-caption">{c.session_name}</Typography.Text> },
-    { title: '渠道', dataIndex: 'channel', width: 70, render: (_, c) => <Tag>{c.channel === 'rest' ? 'REST' : c.channel === 'mcp-invoke' ? 'MCP 调用' : 'MCP'}</Tag> },
-    { title: '方法', dataIndex: 'method', width: 100, render: (_, c) => <Typography.Text className="wm-mono wm-caption">{c.method}</Typography.Text> },
-    { title: '耗时', dataIndex: 'duration_ms', width: 80, align: 'right', render: (_, c) => <Typography.Text className="wm-num">{c.duration_ms}ms</Typography.Text> },
-    { title: '错误', dataIndex: 'error', ellipsis: true, render: (_, c) => <Typography.Text type="secondary" className="wm-caption">{callErrorText(c.error) || '—'}</Typography.Text> },
-    { title: '时间', dataIndex: 'at', width: 120, render: (_, c) => <RelTime value={c.at} /> },
-  ];
-
   return (
     <WmPage subTitle={MCP_HEADER_SUBTITLE}>
       {responsibilityError && <Typography.Paragraph type="danger">{responsibilityError}</Typography.Paragraph>}
@@ -560,7 +545,7 @@ export default function McpGateways() {
           <Typography.Text type="secondary" className="wm-caption">
             {adminLogin() ? `已按站内管理员（${(adminLogin() ?? '').replace(/^user:/, '')}）载入` : '已按管理员口令载入'}
           </Typography.Text>
-          <Button onClick={() => { reload(); failures.again(); }} loading={loading} data-testid="mcp-reload">刷新</Button>
+          <Button onClick={() => { reload(); failures.again(); setTurn((n) => n + 1); }} loading={loading} data-testid="mcp-reload">刷新</Button>
         </Space>
       ) : (
         <Space.Compact className="wm-w-full wm-mb-3 wm-max-w-640">
@@ -588,7 +573,7 @@ export default function McpGateways() {
         <Button type="primary" onClick={createSession} loading={loading} disabled={!active || !newName}>{newSystem || !adminLogin() ? '创建系统会话' : '创建会话'}</Button>
       </Space.Compact>
 
-      <Tabs
+      <Tabs activeKey={gatewayTab(params)} onChange={(k) => setParams(k === 'sessions' ? {} : { tab: k }, { replace: true })}
         items={[
           {
             key: 'sessions', label: '会话',
@@ -603,11 +588,12 @@ export default function McpGateways() {
           },
           {
             key: 'calls', label: failures.data?.total ? `调用记录（${spanText(failures.data.hours)} ${failures.data.total.toLocaleString()} 次没办成）` : '调用记录',
+            destroyOnHidden: true, // 换到别的页签就收掉：条件写在网址里，留着会照没有条件的样子再取一遍
             children: (
               <>
-                <McpCallFailures failures={failures} />
-                <Typography.Title level={5} className="wm-mt-6">最近 100 条</Typography.Title>
-                <ProTable<McpCall> rowKey="id" size="middle" columns={callCols} dataSource={calls} loading={callsLoading} search={false} options={false} toolBarRender={false} scroll={{ x: 'max-content' }} pagination={{ pageSize: 20, hideOnSinglePage: true }} />
+                {/* 带着条件来的是冲着某个会话、某个工具，只给他要的那一段 */}
+                {callAsked(callQuery(params)) ? null : <McpCallFailures failures={failures} />}
+                <McpCallLog active={active} sessions={sessions} tools={[...regTools, ...exemptTools, ...delegatedTools]} turn={turn} />
               </>
             ),
           },
@@ -622,13 +608,15 @@ export default function McpGateways() {
                   这里只有会话自己的工具申请。会话申请在某个台上用工具（台的工具授权）看旁边的「台上的申请」页签，或者在<Link to="/attention">「等你拍板」</Link>里批；
                   台里是业务数据，要用有管理层授予的账号登录才看得到、批得了，只有系统管理员授予或管理口令的看不到。
                 </Typography.Paragraph>
-                <Space className="wm-mb-3">
+                {only ? <Alert type="info" showIcon className="wm-mb-3" data-testid="mcp-only-request" message="只列出你点过来的这一条"
+                  action={<Button size="small" onClick={() => { setParams({ tab: 'requests' }, { replace: true }); setReqStatus('pending'); reqStatusRef.current = 'pending'; loadRequests('pending'); }}>看全部待批的</Button>} /> : null}
+                <Space className="wm-mb-3" hidden={!!only}>
                   <Select<ReqStatus> value={reqStatus} onChange={(v) => { setReqStatus(v); reqStatusRef.current = v; loadRequests(v); }} className="wm-w-140"
                     options={[{ value: 'pending', label: '待批' }, { value: 'approved', label: '已批准' }, { value: 'rejected', label: '已驳回' }, { value: 'all', label: '全部' }]} />
                 </Space>
-                <ProTable<AccessRequest> rowKey="id" size="middle" columns={reqCols} dataSource={requests} loading={reqLoading} search={false} options={false} toolBarRender={false} scroll={{ x: 'max-content' }}
+                <ProTable<AccessRequest> rowKey="id" size="middle" columns={reqCols} dataSource={only ? requests.filter((r) => r.id === only) : requests} loading={reqLoading} search={false} options={false} toolBarRender={false} scroll={{ x: 'max-content' }}
                   pagination={{ pageSize: 20, hideOnSinglePage: true }}
-                  locale={{ emptyText: <Empty data-testid="mcp-requests-empty" description={reqStatus === 'pending'
+                  locale={{ emptyText: <Empty data-testid="mcp-requests-empty" description={only ? '最近 200 条里没有这一条' : reqStatus === 'pending'
                     ? <>这里没有待批的会话工具申请。台的工具授权在<Link to="/attention">「等你拍板」</Link>里批，要用有管理层授予的账号。</>
                     : '没有记录'} /> }} />
               </>

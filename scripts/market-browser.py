@@ -230,7 +230,7 @@ with sync_playwright() as p:
     pg.locator('[data-testid=mkt-tab-连接器]').click(); pg.wait_for_selector('[data-testid=mkt-card][data-kind=连接器]')
     conn = [''.join(t.split()) for t in pg.locator('[data-testid=mkt-card][data-kind=连接器]').all_inner_texts()]
     check('连接器卡片：按名字排，写连得上几个工具 / 连不上；点了去 MCP 网关管理页；没有「详情」入口', len(conn) == 2 and 'syna' in conn[0] and 'synb' in conn[1] and '连得上·3个工具' in conn[0] and '连不上' in conn[1]
-          and all(h == '/mcp-gateways' for h in pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-card][data-kind=连接器]')].map(e=>e.getAttribute('href'))")) and pg.locator('[data-testid=mkt-detail]').count() == 0, conn)
+          and all(h == '/mcp-gateways?tab=upstreams' for h in pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-card][data-kind=连接器]')].map(e=>e.getAttribute('href'))")) and pg.locator('[data-testid=mkt-detail]').count() == 0, conn)
     pg.unroute('**/api/mcp/upstreams')
     b.close()
 

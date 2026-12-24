@@ -73,7 +73,7 @@ ok('分类页签：不是管理员没有「连接器」，管理员有、排最�
   ok('正好六个：全列，没有「还有几个」', shape(sectionsOf(many.slice(0, 6), false)) === '技能 6/6');
 }
 const conns = connectorCards([{ prefix: 'zz', reachable: false }, { prefix: 'aa', kind: 'ygl-trees', reachable: true, tools: 4, last_checked_at: '2026-11-12 08:00:00' }, { prefix: 'mm', enabled: false, reachable: true, tools: 2 }, { prefix: 'nn' }, { prefix: '' }, null]);
-ok('连接器卡片：按名字排；连得上写几个工具，连不上、停用、还没检查过各说各的；去 MCP 网关管理页', conns.map((c) => `${c.name}:${c.usage}`).join('|') === 'aa:连得上 · 4 个工具|mm:已停用|nn:还没检查过|zz:连不上' && conns.every((c) => c.kind === '连接器' && c.href === '/mcp-gateways') && conns[0].caption === '经验库连接' && conns[0].checkedAt && !conns[1].checkedAt, JSON.stringify(conns.map((c) => [c.name, c.usage])));
+ok('连接器卡片：按名字排；连得上写几个工具，连不上、停用、还没检查过各说各的；直接到 MCP 网关页的「上游聚合」', conns.map((c) => `${c.name}:${c.usage}`).join('|') === 'aa:连得上 · 4 个工具|mm:已停用|nn:还没检查过|zz:连不上' && conns.every((c) => c.kind === '连接器' && c.href === '/mcp-gateways?tab=upstreams') && conns[0].caption === '经验库连接' && conns[0].checkedAt && !conns[1].checkedAt, JSON.stringify(conns.map((c) => [c.name, c.usage])));
 ok('连接器应答形状不对：按空处理', connectorCards(null).length === 0 && connectorCards({ upstreams: [] }).length === 0);
 ok('详情页读不到：不在了 / 请先登录 / 没权限 / 读不到 各说各的；读到了是 null', detailProblem(200) === null && detailProblem(404).kind === 'gone' && detailProblem(401).kind === 'login' && detailProblem(403).kind === 'denied' && detailProblem(500).kind === 'error' && detailProblem(0).kind === 'error');
 ok('地址里的台号：正整数才认', workbenchIdOf('12') === 12 && workbenchIdOf('0') === null && workbenchIdOf('abc') === null && workbenchIdOf('1.5') === null && workbenchIdOf(undefined) === null && workbenchIdOf('-3') === null);

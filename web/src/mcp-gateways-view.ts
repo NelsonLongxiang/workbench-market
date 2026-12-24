@@ -281,3 +281,30 @@ const CALL_ERRORS: Record<string, string> = {
   'not granted: trees action is not read-only': '上游的这个动作会改东西，只放行只读的',
 };
 export const callErrorText = (error: string) => (Object.hasOwn(CALL_ERRORS, error) ? CALL_ERRORS[error] : error);
+
+/** 页签写在网址里。「等你拍板」的链接带着申请编号（?access_request=3），直接到「权限申请」 */
+export const GATEWAY_TABS = ['sessions', 'calls', 'requests', 'bench-requests', 'upstreams'] as const;
+export type GatewayTab = (typeof GATEWAY_TABS)[number];
+export const gatewayTab = (q: URLSearchParams): GatewayTab => GATEWAY_TABS.find((t) => t === q.get('tab')) ?? (q.get('access_request') ? 'requests' : 'sessions');
+
+/** 「调用记录」里找一条条调用的条件，也写在网址里；until 是带时区的时刻，写坏了当没写 */
+export interface CallQuery { session: string; tool: string; error: string; failed: boolean; until: string }
+export const CALLS_PAGE = 50;
+export function callQuery(q: URLSearchParams): CallQuery {
+  const until = Date.parse(q.get('until') ?? '');
+  return { session: q.get('session')?.trim() ?? '', tool: q.get('tool')?.trim() ?? '', error: q.get('error') ?? '', failed: q.get('failed') === '1', until: Number.isNaN(until) ? '' : new Date(until).toISOString() };
+}
+export const callAsked = (q: CallQuery): boolean => !!(q.session || q.tool || q.error || q.failed || q.until);
+const callParams = (q: Partial<CallQuery>): Record<string, string> => ({ ...(q.session && { session: q.session }), ...(q.tool && { tool: q.tool }), ...(q.failed && { failed: '1' }), ...(q.error && { error: q.error }), ...(q.until && { until: q.until }) });
+export const callsUrl = (q: CallQuery): string => `/api/mcp/calls?${new URLSearchParams({ limit: String(CALLS_PAGE), ...callParams(q) })}`;
+export const callLogHref = (q: Partial<CallQuery>): string => `/mcp-gateways?${new URLSearchParams({ tab: 'calls', ...callParams(q) })}`;
+
+export interface CallOrigin { channel?: string; client_info?: string; client_addr?: string; transport_id?: string }
+/** 一次调用从哪来：走哪条路、哪个程序（接入时自报的名字和版本，没报就看 User-Agent 的头一段）、哪个地址。没记下来的不写 */
+export function callFrom(c: CallOrigin): string {
+  let who = '';
+  try { const i = JSON.parse(c.client_info || '{}') as { name?: unknown; version?: unknown }; who = [i?.name, i?.version].filter((x) => typeof x === 'string' && x).join(' '); } catch { /* 不是 JSON，当没报 */ }
+  const agent = c.transport_id?.startsWith('ua:') ? c.transport_id.slice(3).split(/[|\s]/)[0] : '';
+  if (!who) who = agent.startsWith('Mozilla/') ? '浏览器' : agent;
+  return [c.channel === 'rest' ? 'REST' : c.channel === 'mcp-invoke' ? 'MCP 调用' : 'MCP', who, c.client_addr].filter(Boolean).join(' · ');
+}

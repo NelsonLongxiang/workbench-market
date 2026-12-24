@@ -4,9 +4,14 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import {
   callErrorText,
+  callFrom,
+  callLogHref,
+  callQuery,
+  callsUrl,
   formatGrantViewLabel,
   formatGrantViewTooltip,
   formatUnavailableGrantLabel,
+  gatewayTab,
   IDLE_SESSION_DAYS,
   MCP_HEADER_PLAIN,
   MCP_HEADER_SUBTITLE,
@@ -228,6 +233,21 @@ ok(`调用记录的错误：服务端的 ${phrases.length} 种「没授权」都
   phrases.length >= 7 && phrases.every((x) => !/[a-z]/i.test(callErrorText(x))) && new Set(phrases.map(callErrorText)).size === phrases.length
   && callErrorText('没有数据集 x') === '没有数据集 x' && callErrorText('') === '' && callErrorText('constructor') === 'constructor',
   JSON.stringify(phrases.map((x) => [x, callErrorText(x)])));
+
+// 页签和找调用的条件都写在网址里
+const Q = (s) => new URLSearchParams(s);
+ok('网址里写着哪个页签就开哪个；认不出的开「会话」；从「等你拍板」带着申请编号来的直接到「权限申请」',
+  JSON.stringify(['', 'tab=calls', 'tab=upstreams', 'tab=bench-requests', 'tab=toString', 'access_request=3', 'tab=calls&access_request=3'].map((s) => gatewayTab(Q(s)))) === JSON.stringify(['sessions', 'calls', 'upstreams', 'bench-requests', 'sessions', 'requests', 'calls']));
+const ALL = { session: 'a b&c', tool: 'x@1', error: 'not granted: x ', failed: true, until: '2026-12-24T02:00:00.000Z' };
+ok('找调用的条件：写进网址再读回来一个不差；发给接口的也是这几个', JSON.stringify(callQuery(Q(callLogHref(ALL).split('?')[1]))) === JSON.stringify(ALL)
+  && JSON.stringify([...Q(callsUrl(ALL).split('?')[1])]) === JSON.stringify([['limit', '50'], ['session', 'a b&c'], ['tool', 'x@1'], ['failed', '1'], ['error', 'not granted: x '], ['until', '2026-12-24T02:00:00.000Z']]), callsUrl(ALL));
+ok('没给的条件不写；时刻写坏了当没写；带时区的换成同一种写法', callLogHref({}) === '/mcp-gateways?tab=calls' && callsUrl(callQuery(Q('until=garbage&failed=yes&session=%20'))) === '/api/mcp/calls?limit=50'
+  && callQuery(Q('until=2026-12-24T10%3A00%3A00%2B08%3A00')).until === '2026-12-24T02:00:00.000Z');
+ok('从哪来：走哪条路、哪个程序、哪个地址；自报的名字优先，没报才看 User-Agent 的头一段，浏览器就写「浏览器」，都没有就不写', JSON.stringify([
+  callFrom({ channel: 'rest', client_info: '', client_addr: '198.51.100.7', transport_id: 'ua:node|http/1.1' }), callFrom({ channel: 'mcp', client_info: '{"name":"wm-cli","version":"1.2"}', transport_id: 'ua:node|http/1.1' }),
+  callFrom({ channel: 'mcp-invoke', client_info: '不是 JSON', transport_id: 'sid:abc' }), callFrom({}), callFrom({ client_info: 'null' }), callFrom({ client_info: '{"name":7}' }),
+  callFrom({ channel: 'rest', transport_id: 'ua:Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36|http/1.1' }), callFrom({ channel: 'rest', transport_id: 'ua:Python-urllib/3.9 (合成)|x' }),
+]) === JSON.stringify(['REST · node · 198.51.100.7', 'MCP · wm-cli 1.2', 'MCP 调用', 'MCP', 'MCP', 'MCP', 'REST · 浏览器', 'REST · Python-urllib/3.9']));
 
 console.log(`\nmcp-gateways-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

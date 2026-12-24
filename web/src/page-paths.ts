@@ -21,7 +21,7 @@ const FALLBACK: Record<string, { link?: string; text?: string }> = {
   'principal-pending': { link: '/access', text: '到「谁能做什么」里处理这个外部账号' },
   'a2a-peers': { text: '管理员在 A2A 对端的设置里核对新公钥的指纹后确认' },
   'change-requests': { link: '/market' },
-  'mcp-access': { link: '/mcp-gateways' },
+  'mcp-access': { link: '/mcp-gateways?tab=requests' },
 };
 export function fallbackPlace(source: string): { link: string; text: string } {
   const f = Object.hasOwn(FALLBACK, source) ? FALLBACK[source] : {};
