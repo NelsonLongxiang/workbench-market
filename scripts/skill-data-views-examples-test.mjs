@@ -60,6 +60,34 @@ try {
     } else ok(`${say(b)}：标记认得`, false, `不认识的标记 ${b.kind}`);
   }
   ok('七种标记技能里都有例子', ['dataset', 'rows', 'upsert', 'append', 'delete', 'query', 'view-doc'].every((k) => seen.has(k)), [...seen]);
+  // 建新表之前（references/datasets.md 第一节）：能接着用的接着用、列像意思不一样的不硬并、说不清有没有人用的先留着，逐条用真实现核
+  {
+    const M = 'meter_readings', tables = async () => (await s.datasets()).length, all = async (n) => JSON.stringify((await s.query({ dataset: n, sort: [{ col: 'month' }, { col: 'meter_id' }] }, {})).rows);
+    const def = blocks.map((b) => (b.kind === 'dataset' ? JSON.parse(b.body) : null)).find((d) => d?.name === M), march = [{ month: '2026-03', meter_id: 'M1', area: '东区', reading: 101 }];
+    const had = await tables(), one = await s.upsert(M, march, ctx()), after = await all(M), again = await s.upsert(M, march, ctx());
+    ok('查重：三月来了写进同一张，同一批再写一次不多出行，表一张也没多', one.inserted === 1 && again.inserted === 0 && again.updated === 1 && (await all(M)) === after && (await tables()) === had, [one, again]);
+    const gas = await s.defineDataset({ ...def, name: 'gas_readings', title: '燃气读数', description: '口径：单位立方米，和抄表读数不能加在一起。' }, ctx());
+    ok('查重：列一样、单位不一样的照样建得成；应答点名像哪一张，说清单位、口径不一样的就分开', gas.created && gas.similar?.[0]?.name === M && gas.similar[0].same_columns === def.columns.length && !gas.similar[0].differ.length && /单位、币种、口径/.test(gas.similar_note) && /就留着这一张/.test(gas.similar_note), gas);
+    await s.append('gas_readings', [{ month: '2026-01', meter_id: 'M1', area: '东区', reading: 7 }], ctx());
+    ok('查重：只提示，没有替人并——两张各放各的行，原来那张一格没动', (await all(M)) === after && JSON.parse(await all('gas_readings')).length === 1 && (await tables()) === had + 1);
+    const text = await tryIt(() => s.defineDataset({ ...def, columns: def.columns.map((c) => (c.name === 'reading' ? { ...c, type: 'text' } : c)) }, ctx()));
+    ok('查重：硬把类型不一样的并进来（改列的类型）被拒，数据没动', text.error?.code === 'unsupported' && (await all(M)) === after, text.error ?? text.value);
+    const twice = await Promise.all([1, 2].map(() => s.defineDataset({ ...def, name: 'water_readings' }, ctx())));
+    ok('查重：两个席位同时建同名的，只建成一张，后到的应答写着没有改动', twice.filter((r) => r.created).length === 1 && twice.filter((r) => !r.created && r.unchanged).length === 1 && (await tables()) === had + 2, twice);
+    const base = (await s.getView())?.version ?? 0, cols = { month: '月份', reading: '读数' };
+    const look = (dataset, from) => s.putView({ title: 'gas', views: [{ key: 'gas', title: '燃气', blocks: [{ type: 'table', query: { dataset, select: Object.keys(cols) }, column_labels: cols }] }] }, ctx({ base: from, note: `查重例子：看 ${dataset}` }));
+    await look('gas_readings', base);
+    const used = await tryIt(() => s.dropDataset('gas_readings', ctx()));
+    ok('清理：还有视图在用的删不掉，数据没动', used.error?.code === 'conflict' && JSON.parse(await all('gas_readings')).length === 1, used.error ?? used.value);
+    await look(M, base + 1);
+    const unsaid = await tryIt(() => s.dropDataset('gas_readings', ctx()));
+    ok('清理：视图不看了、还有行的，没有人在页面上确认也删不掉', unsaid.error?.code === 'conflict' && JSON.parse(await all('gas_readings')).length === 1, unsaid.error ?? unsaid.value);
+    const gone = await s.dropDataset('gas_readings', ctx(), 1);
+    ok('清理：确认过了才删，删前留了整张的快照', Number.isInteger(gone.snapshot_id) && (await tables()) === had + 1, gone);
+    const back = await tryIt(() => s.undropDataset('gas_readings', gone.snapshot_id, ctx()));
+    ok('清理：删错了找得回来，行和说明都在', !back.error && JSON.parse(await all('gas_readings')).length === 1 && (await s.datasets()).find((d) => d.name === 'gas_readings')?.description === '口径：单位立方米，和抄表读数不能加在一起。', back.error ?? back.value);
+    ok('技能里写了比哪五样、拿不准和查不了各怎么办、空着和退役不等于没人用', ['装的是什么、一行代表什么、主键、单位和币种、口径', '先不并，也不删，去问维护方', '不当成「没有」去新建', '这两样都不说明没人用'].every((t) => readFileSync(join(DIR, 'references/datasets.md'), 'utf8').includes(t)));
+  }
   // 谱系列（references/datasets.md「原件、派生与同源副本」）：文字里写的拒收规则，逐条用真实现核——例子只证明「写得进」，这里证明「该拒的拒」，文字和代码对不上会红
   {
     const E = 'evidence_index', SHA_A = 'a'.repeat(64), SHA_B = 'b'.repeat(64);

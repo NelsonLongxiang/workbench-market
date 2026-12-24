@@ -269,6 +269,39 @@ try {
   ok('C6 点了名才删，全空的列不用点名；删列先自动留快照', r.version === 3 && r.removed.join() === 'amount,note' && Number.isInteger(r.snapshot_id));
   r = await define(noAmount, ['amount']);
   ok('C6g 同一句再来一次：那一列已经没了，当没有改动，不报错', r.unchanged === true && r.version === 3, r);
+  // 同一种东西别按月份再拆一张：新建时把列几乎一样的点出来，只提示不拦
+  {
+    const fee = ['bill:text', 'sku:text', 'qty:integer', 'fee:decimal', 'day:date'], as = (list) => list.map((x) => ({ name: x.split(':')[0], type: x.split(':')[1] }));
+    const n = await benchStore('nearly-same'), make = async (name, list, more = {}) => n.defineDataset({ name, title: name + '的标题', columns: as(list), key: ['bill'], ...more }, ctx());
+    const first = await make('fees_01', fee);
+    ok('C7a 台里还没有像的：应答不带 similar', first.created && !('similar' in first) && !('similar_note' in first), first);
+    await n.append('fees_01', [{ bill: 'B1', sku: 'S', qty: 1, fee: 2, day: '2026-01-02' }], ctx());
+    const second = await make('fees_02', [...fee, 'note:text']);
+    ok('C7b 又建一张列几乎一样的：照建，应答点名是哪一张、主键、几行、差哪一列，说清什么时候并、什么时候分开', second.created && second.version === 1
+      && JSON.stringify(second.similar) === JSON.stringify([{ name: 'fees_01', title: 'fees_01的标题', key: ['bill'], row_count: 1, same_columns: 5, differ: ['note'] }])
+      && /写进那一张/.test(second.similar_note) && /口径/.test(second.similar_note) && /就留着这一张/.test(second.similar_note), second);
+    const again = await make('fees_02', [...fee, 'note:text', 'memo:text']);
+    ok('C7c 改已有的表：不提', again.created === false && !('similar' in again), again);
+    const typed = await make('fees_text', fee.map((x) => x.split(':')[0] + ':text').map((x, i) => (i < 2 ? x : x.replace(/^/, 't_'))));
+    ok('C7d 名字不一样的列多了，不算像', !('similar' in typed), typed);
+    const other = await make('fees_kind', ['bill:text', 'sku:text', 'qty:text', 'fee:text', 'day:date']);
+    ok('C7e 列名一样、类型不一样的不算对得上', !('similar' in other), other.similar);
+    const small = await make('pair_a', ['bill:text', 'sku:text', 'qty:integer']), small2 = await make('pair_b', ['bill:text', 'sku:text', 'qty:integer']);
+    ok('C7f 不到四列的小表不比：碰巧一样的多', !('similar' in small) && !('similar' in small2), small2);
+    for (const k of ['03', '04', '05']) await make('fees_' + k, fee);
+    const many = await make('fees_06', fee);
+    ok('C7g 像的有好几张：给最像的 3 张，列全一样的在前', many.similar.map((x) => x.name).join() === 'fees_01,fees_03,fees_04' && many.similar.every((x) => x.same_columns === 5 && !x.differ.length), many.similar);
+    // 公共区的来源列（六列）是系统加的，不拿来比：四列里只对得上三列的两张，算上来源列就过八成了
+    await n.defineDataset({ name: 'pub_a', columns: as(['x1:text', 'x2:text', 'x3:text', 'x4:text']), key: ['x1'] }, ctx(), { provenance: true });
+    const pub = await n.defineDataset({ name: 'pub_b', columns: as(['x1:text', 'x2:text', 'x3:text', 'y4:text']), key: ['x1'] }, ctx(), { provenance: true });
+    ok('C7h 系统加的来源列不参加比较', pub.created && !('similar' in pub), pub.similar);
+    // 占满时：几乎一样的归成组点出来，接着怎么腾一眼看得到
+    const left = BENCH_LIMITS.datasets - (await n.datasets()).length;
+    for (let i = 0; i < left; i++) await make('pad_' + i, ['bill:text', `p${i}:text`]);
+    const full = await refused(() => make('one_more', fee));
+    const groups = full?.message.split('可以并成一张的：')[1];
+    ok('C7i 占满时把列几乎一样的归成组点名：太多只列前三个，差得多的（fees_02 多了两列）、不到四列的、只有来源列一样的都不在里面', full?.code === 'limit' && groups === 'fees_01、fees_03、fees_04 等 5 个', full?.message);
+  }
   await s.defineDataset({ name: 'blank_cols', columns: [{ name: 'a', type: 'text' }, { name: 'b', type: 'text' }] }, ctx());
   r = await s.defineDataset({ name: 'blank_cols', columns: [{ name: 'a', type: 'text' }] }, ctx());
   ok('C6h 空表少写一列：没有数据可丢，照旧直接存', r.version === 2 && r.removed.join() === 'b', r);
@@ -574,7 +607,7 @@ try {
     e = await refused(() => benchStore(slug));
     ok(`I3 台的标识不合规被拒：${JSON.stringify(slug).slice(0, 20)}`, e?.code === 'invalid');
   }
-  ok('I3 数据目录外和上一层没有多出文件', readdirSync(join(DATA, 'bench-stores')).filter((f) => f.endsWith('.sqlite')).sort().join() === 'demo.sqlite,other.sqlite,used-before.sqlite' && !existsSync(join(DATA, 'demo.sqlite')));
+  ok('I3 数据目录外和上一层没有多出文件', readdirSync(join(DATA, 'bench-stores')).filter((f) => f.endsWith('.sqlite')).sort().join() === 'demo.sqlite,nearly-same.sqlite,other.sqlite,used-before.sqlite' && !existsSync(join(DATA, 'demo.sqlite')));
   ok('I4 问一句有没有，不会把库建出来', benchStoreExists('never') === false && !existsSync(join(DATA, 'bench-stores', 'never.sqlite')));
   const copy = join(DATA, 'demo-backup.sqlite');
   await s.backupTo(copy);

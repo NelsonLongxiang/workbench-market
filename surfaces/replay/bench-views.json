@@ -5600,8 +5600,17 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "114", "etag": "W/\"72-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "name": "dropme", "version": 1, "created": true, "unchanged": false, "added": ["id", "day", "region", "amount"], "removed": [] }
+            "headers": { "cache-control": "private, no-store", "content-length": "525", "etag": "W/\"20d-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "name": "dropme",
+              "version": 1,
+              "created": true,
+              "unchanged": false,
+              "added": ["id", "day", "region", "amount"],
+              "removed": [],
+              "similar": [{ "name": "orders", "title": "订单", "key": ["id"], "row_count": 5, "same_columns": 4, "differ": [] }],
+              "similar_note": "台里已经有列几乎一样的表（见 similar）。装的是同一种东西、只差月份、批次或站点的，写进那一张、用一列区分，再把这张空的删掉；单位、币种、口径或一行代表什么不一样的，就留着这一张，把差别写进 description"
+            }
           }
         },
         {

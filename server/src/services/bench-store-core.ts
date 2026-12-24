@@ -300,6 +300,26 @@ function namedColumns(raw: unknown, param: string): string[] {
   if (!Array.isArray(raw) || raw.some((x) => typeof x !== 'string')) throw new BenchError('invalid', `${param} 须为一组列名`);
   return raw as string[];
 }
+/** 两张表算「列几乎一样」：列名和类型都对得上的占到两边合起来的八成。列太少的表（不到 4 列）碰巧对上的多，不算 */
+const ALIKE = { columns: 4, share: 0.8 };
+function alike(a: ColumnDef[], b: ColumnDef[]): { same: number; differ: string[] } | null {
+  const sig = (cols: ColumnDef[]) => new Map(cols.filter((c) => !c.name.startsWith('_')).map((c) => [`${c.name}:${c.type}`, c.name]));
+  const x = sig(a), y = sig(b), differ = [...x, ...y].filter(([k]) => !(x.has(k) && y.has(k))).map(([, n]) => n), same = [...x.keys()].filter((k) => y.has(k)).length;
+  return Math.min(x.size, y.size) >= ALIKE.columns && same / (same + differ.length) >= ALIKE.share ? { same, differ: [...new Set(differ)] } : null;
+}
+
+/** 列几乎一样的归成一组（像甲的又像乙，三张就在一组），张数多的在前 */
+function alikeGroups(defs: DatasetDef[]): string[][] {
+  let groups: DatasetDef[][] = [];
+  for (const d of defs) {
+    const near = groups.filter((g) => g.some((x) => alike(x.columns, d.columns)));
+    groups = [...groups.filter((g) => !near.includes(g)), [...near.flat(), d]];
+  }
+  return groups.filter((g) => g.length > 1).sort((a, b) => b.length - a.length).map((g) => g.map((d) => d.name).sort());
+}
+const SIMILAR_NOTE = '台里已经有列几乎一样的表（见 similar）。装的是同一种东西、只差月份、批次或站点的，写进那一张、用一列区分，再把这张空的删掉；'
+  + '单位、币种、口径或一行代表什么不一样的，就留着这一张，把差别写进 description';
+
 /** 整份替换时，一列原来至少有这么多行有值，照原来的比例这一份里也该有这么多行，却一行都没有，才当是漏带了：该有 5 行，碰巧一行都没有的机会不到 1% */
 const EMPTIED_MIN = 5;
 
@@ -977,10 +997,12 @@ export class BenchStoreCore {
   /** 位置占满时怎么说：占了多少、怎么腾，点名现在就能删的空表 */
   private async fullText(slots: { limit: number; used: number; retired: number }): Promise<string> {
     const by = await this.usedBy();
-    const empty = [...(await this.load()).values()].filter((d) => d.row_count === 0 && !hasProvenance(d) && !Object.hasOwn(by, d.name)).map((d) => d.name);
+    const defs = [...(await this.load()).values()], alikes = alikeGroups(defs);
+    const empty = defs.filter((d) => d.row_count === 0 && !hasProvenance(d) && !Object.hasOwn(by, d.name)).map((d) => d.name);
     return `数据集个数已到上限 ${slots.limit}${slots.retired ? `（在用 ${slots.used - slots.retired}、已退役 ${slots.retired}，退役的也占位置）` : ''}，建不了新的。`
       + '先删掉不用的（要有删除权限，数据集管理页上标着哪些没有视图在用），或者把数据并进已有的数据集'
-      + (empty.length ? `。空着、也没有视图和别的数据集在用的：${empty.slice(0, 10).join('、')}${empty.length > 10 ? ` 等 ${empty.length} 个` : ''}` : '');
+      + (empty.length ? `。空着、也没有视图和别的数据集在用的：${empty.slice(0, 10).join('、')}${empty.length > 10 ? ` 等 ${empty.length} 个` : ''}` : '')
+      + (alikes.length ? `。列几乎一样、口径也一样的话可以并成一张的：${alikes.slice(0, 3).map((g) => `${g.slice(0, 3).join('、')}${g.length > 3 ? ` 等 ${g.length} 个` : ''}`).join('；')}` : '');
   }
   private async rejectRetired(name: string): Promise<void> {
     if ((await this.conn.all("SELECT name FROM bs_dataset_lifecycle WHERE name = ? AND state = 'retired'", [name])).length) {
@@ -1103,15 +1125,16 @@ export class BenchStoreCore {
       const c = checkCtx(ctx), def = normalizeDataset(input), dropping = namedColumns(opts.dropColumns, 'drop_columns');
       const old = (await this.load()).get(def.name), tbl = physTable(def.name), idx = 'ux_' + tbl;
       if (!old && (await this.conn.all('SELECT name FROM bs_dataset_lifecycle WHERE name = ?', [def.name])).length) {
-        throw new BenchError('conflict', '这个数据集已退役，原名称仍保留');
+        throw new BenchError('conflict', '这个数据集已退役，原名称仍保留：要接着用，请有退役权限的人在数据集管理页恢复它；装的是别的东西，就换一个名称');
       }
       if (opts.provenance !== undefined && typeof opts.provenance !== 'boolean') throw new BenchError('invalid', 'provenance 须为布尔值');
       if (old && opts.provenance === true && !hasProvenance(old)) throw new BenchError('unsupported', `数据集 ${def.name} 已经存在且不带来源列，不能改成公共区的`);
       if (old && opts.provenance === false && hasProvenance(old)) throw new BenchError('unsupported', `数据集 ${def.name} 是公共区的，不能去掉来源列`);
       if ((!old && opts.provenance === true) || (old && hasProvenance(old))) def.columns = [...def.columns, ...SYSTEM_COLUMNS];
       if (!old) {
+        const near = await this.nearlySame(def);
         await this.createDataset(def, c);
-        return { name: def.name, version: 1, created: true, unchanged: false, added: def.columns.map((x) => x.name), removed: [] as string[], snapshot_id: undefined as number | undefined };
+        return { name: def.name, version: 1, created: true, unchanged: false, added: def.columns.map((x) => x.name), removed: [] as string[], snapshot_id: undefined as number | undefined, ...near };
       }
       const oldBy = new Map(old.columns.map((x) => [x.name, x])), newBy = new Map(def.columns.map((x) => [x.name, x]));
       for (const x of def.columns) { const o = oldBy.get(x.name); if (o && o.type !== x.type) throw new BenchError('unsupported', `列 ${x.name} 的类型不能从 ${o.type} 改成 ${x.type}：新建一列，由写入方重写数据`); }
@@ -1169,6 +1192,18 @@ export class BenchStoreCore {
       await this.change('dataset.define', def.name, old.version, version, c);
       return { name: def.name, version, created: false, unchanged: false, added: added.map((x) => x.name), removed: removed.map((x) => x.name), snapshot_id: snapshotId };
     });
+  }
+  /**
+   * 新建之前台里已经有的、列几乎一样的表（最像的 3 张，退役的也算）：多半是同一种东西又按月份、批次或站点拆了一张。
+   * 只提示不拦——列一样、意思不一样的表是有的（两个站点的币种不同），该不该并由写的人看口径定。
+   */
+  private async nearlySame(def: { name: string; columns: ColumnDef[] }) {
+    const rows = await this.conn.all('SELECT d.name, d.title, d.columns, d.key_cols, d.row_count, l.state FROM bs_dataset_catalog d JOIN bs_dataset_lifecycle l ON l.name = d.name WHERE d.name <> ? ORDER BY d.name', [def.name]);
+    const similar = rows.flatMap((r) => {
+      const m = alike(def.columns, JSON.parse(String(r.columns)));
+      return m ? [{ name: String(r.name), title: String(r.title), key: JSON.parse(String(r.key_cols)) as string[], row_count: Number(r.row_count), same_columns: m.same, differ: m.differ, ...(r.state === 'retired' ? { retired: true as const } : {}) }] : [];
+    }).sort((a, b) => b.same_columns / (b.same_columns + b.differ.length) - a.same_columns / (a.same_columns + a.differ.length)).slice(0, 3);
+    return similar.length ? { similar, similar_note: SIMILAR_NOTE + (similar.some((x) => x.retired) ? '。标着 retired 的已经退役，要接着用先请有退役权限的人在数据集管理页恢复' : '') } : {};
   }
   /** 新建一个数据集：核名额，建物理表，记目录、生命周期、列定义第 1 版和变更。名字空不空由调用方先核（新建、找回各有各的说法） */
   private async createDataset(def: ReturnType<typeof normalizeDataset>, c: { actor: string; at: number; note: string }): Promise<void> {
