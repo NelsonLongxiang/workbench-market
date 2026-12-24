@@ -93,8 +93,22 @@
 - **只排手上这些行**，不重新取数。数据没显示全的，排的时候第一行上面写「只在显示出来的 N 行里排，没显示的行不在内」。
 - **不影响别的**：导出还是视图的次序和全部匹配的行；来源详情、改格认的是那一行，不认位置。排法不进地址，刷新网页、换一份视图就没了；自动刷新和换筛选留着。
 - **改格**：在排过序的表里改完一格，那一行先留在原处，一行行往下改不丢位置；翻页接着往下，不会跳过没看到的行；换筛选、再点表头时才按新值排。别人新加的行直接落在该在的位置。
-- 换了筛选条件，表格和记录卡都从第一页看起（`use-page.ts`）。
-- 真浏览器加真实例的回归是 `scripts/bench-table-sort-browser.mjs`。
+- 真浏览器加真实例的回归是 `scripts/bench-table-sort-browser.mjs`，下面三节也在里面。
+
+**一页画几行**（规矩在 `page-rows.ts`，翻页在 `use-page.ts`，表格和记录卡共用）。
+
+- 视图里写的 `page_size`，20 以内照写的来。写得更多的，整张不超过 31 行就一页放完，再多先画 20 行。页码前面写「共 N 行」。
+- **要多看**，在页码旁边换成 50、100、200，到一页放得完为止。换的时候，原来那一页的第一行还在眼前。换过的按「哪个台、哪份视图、第几块」记在浏览器的 `wm.rows` 里，下次打开还是那么多；换回去就不记了，退出登录清掉。
+- **翻了页从头看起**：这一块的标题已经滚出去了就滚回来，还看得见就不动。换了筛选条件、换了要找的字，从第一页看起。
+- **打印**照视图里写的行数来，纸上不缺行，不印「每页几行」。
+- 分步画（`draw-steps.ts`）按这里算出来的行数估高度，这个人选过 200 行的就按 200 行估。
+
+**筛选栏**（`FilterBar.tsx`）。四种筛选都是点开选：月份、日期旁边有「这个月」「昨天」这几个一点就填好的；下拉照视图里写的选项。
+
+- **搜索也是点开选**（`SearchPick.tsx`）：列着引用它的那几列里取回来过的取值，照表格里的说法写，按拼音和号数排。选了一个以后别的还在，换一个不用先清空。
+- 也能打字：先在这些取值里缩小，第一行总是「找「…」」，按回车就照打的字去库里找，没列出来的也找得到。
+- 数据没显示全，或者打开时就已经筛过，框里写「这里列的不是全部」。
+- 取值从已经取回来的结果里算（`search-values.ts`），不多取一次数。驾驶舱顶上那一排把几份视图的合在一起列。
 
 **在表里找**（框在 `NativeTable.tsx`，怎么找在 `Table.tsx`、`blocks-view.ts` 的 `findWords`、`tableNote`）。要翻页的表，导出旁边有一个框，一边打字一边只留对得上的行；一页放得下的表不给。
 
@@ -115,7 +129,7 @@
 | `TableBlock` 表格 | `columns`（显示哪些列、什么次序）、`pageSize`、`statusText`（取值 → 说法和颜色）、`rowActions`、`onRowClick`、`dense`、`edit`（哪些列能改、行怎么编号、格子怎么画，由 `NativeTable` 给）。表头只用列的 `label`，没有就写「第 N 列」（`tableHead`） |
 | `BarBlock` / `LineBlock` 柱、线 | `x`、`y`（一个或几个数值列）、`series`；柱多 `stacked`、`horizontal`、`toneRules`；线多 `area` |
 | `PieBlock` 饼 | `label`、`value`、`donut`、`onSelect` |
-| `FilterBar` 筛选栏 | `fields`、`value`、`onChange` |
+| `FilterBar` 筛选栏 | `fields`、`value`、`onChange`、`searchValues`（每个搜索框点开能选的取值，由 `use-search-values.ts` 算） |
 | `FormBlock` 表单 | `fields`、`submitLabel`、`onSubmit`（失败抛 `{ code, message }`）、`disabledReason` |
 
 纯函数（数字的写法、格子按什么画、图表的系列、宽度、表头）在 `blocks-view.ts` 和 `chart-option.ts`，单测在 `scripts/bench-blocks-ui-unit.mjs`；改了它们先跑这个。

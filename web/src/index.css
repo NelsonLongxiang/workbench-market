@@ -1120,7 +1120,7 @@ body .wm-bb-table .ant-table .ant-table-tbody > tr.wm-bb-note > td { padding: va
 .wm-bb-table > .wm-dash-card-head > .wm-dash-card-extra { flex: 1 1 auto; justify-content: flex-end; }
 .wm-bb-find { flex: 0 1 160px; min-width: 110px; }
 @media (max-width: 767px) { .wm-bb-find { flex-grow: 1; } }
-@media print { .wm-bb-sort-mark, .wm-bb-find { display: none; } }
+@media print { .wm-bb-sort-mark, .wm-bb-find, .wm-bb .ant-pagination-options { display: none; } }
 .wm-bb-truncated { font-size: var(--wm-font-size-caption); line-height: var(--wm-line-height-caption); color: var(--wm-color-text-secondary); }
 .wm-bb-canvas { width: 100%; height: 240px; }
 .wm-bb-canvas-click { cursor: pointer; }
@@ -1214,6 +1214,7 @@ body .wm-bb-table .ant-table .ant-table-tbody > tr.wm-bb-note > td { padding: va
 .wm-bb-filter-label { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); white-space: nowrap; }
 .wm-bb-filter-select { min-width: 120px; }
 .wm-bb-filter-search { width: 180px; }
+.wm-bb-filter-more { padding: var(--wm-space-2) var(--wm-space-3); border-top: 1px solid var(--wm-color-border); font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
 .wm-bb-form .ant-form-item { margin-bottom: var(--wm-space-3); }
 .wm-bb-form-wide { width: 100%; }
 .wm-bb-form-msg { margin-bottom: var(--wm-space-3); }
@@ -1252,7 +1253,7 @@ button.wm-view:focus-visible { outline: 3px solid var(--wm-color-focus); outline
 .wm-ck-mid { display: grid; min-height: 0; min-width: 0; }
 .wm-ck-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); background: var(--wm-color-surface); overflow: hidden; }
 .wm-ck-pane-h { display: flex; align-items: center; gap: var(--wm-space-1); height: 36px; flex: none; padding: 0 var(--wm-space-2); border-bottom: 1px solid var(--wm-color-border); }
-.wm-ck-tab { height: 32px; padding: 0 var(--wm-space-2); border: 0; border-radius: var(--wm-radius-md); background: transparent; color: var(--wm-color-text-secondary); font: inherit; font-size: var(--wm-font-size-caption); cursor: pointer; display: inline-flex; align-items: center; gap: var(--wm-space-1); }
+.wm-ck-tab { height: 32px; min-width: 32px; justify-content: center; padding: 0 var(--wm-space-2); border: 0; border-radius: var(--wm-radius-md); background: transparent; color: var(--wm-color-text-secondary); font: inherit; font-size: var(--wm-font-size-caption); cursor: pointer; display: inline-flex; align-items: center; gap: var(--wm-space-1); }
 .wm-ck-tab.on { color: var(--wm-color-text); font-weight: var(--wm-font-weight-body-strong); background: var(--wm-color-page); }
 /* 驾驶舱列表上的删除：平时是次要色图标，悬停才变成出错红（研究第一轮 S6） */
 body .ant-btn.wm-ck-del { color: var(--wm-color-text-secondary); }
@@ -1458,6 +1459,8 @@ body .ant-input-affix-wrapper .ant-input-clear-icon { width: 32px; height: 32px;
 /* 选了东西，「清除」就一直在，不等鼠标移上去；原来那个位置的箭头、日历图标让开 */
 body .ant-select .ant-select-clear, body .ant-picker .ant-picker-clear { display: grid; place-items: center; top: 0; inset-inline-end: 0; width: 32px; height: 100%; margin-top: 0; transform: none; opacity: 1; color: var(--wm-color-text-secondary); }
 body .ant-select:has(> .ant-select-clear) > .ant-select-arrow, body .ant-picker:has(.ant-picker-clear) .ant-picker-suffix { opacity: 0; }
+/* 日历：翻月、翻年、选月份的按钮，和旁边的「今天」「昨天」 */
+body .ant-picker-dropdown .ant-picker-header button { min-width: 32px; }
 /* 展开行的小方块：按钮 33 见方（方块 17，四边各让出 8），行高不变；加减号照组件库自己的转 */
 body .ant-table-wrapper .ant-table-row-expand-icon, body .ant-table-wrapper .ant-table-row-expand-icon-cell .ant-table-row-expand-icon {
   --wm-expand-line: var(--wm-color-border-strong);

@@ -24,10 +24,10 @@
 <!-- 由 node scripts/gen-view-doc-schema.mjs 生成。 -->
 | 类型 | 必填键 | 组件键 | 说明 |
 | --- | --- | --- | --- |
-| `filter-bar` | `fields` | `fields`、`value_labels`、`key`、`report_only` | fields 是 1～12 个筛选字段 { name, kind, label?, default?, options? }，kind 只有 month / date / select / search；查询里用 $名字 引用的参数要先在这里声明；只有 select 给 options（一组文本或 { value, label }（可混用），或 { dataset, col } 取某列的不同取值） |
+| `filter-bar` | `fields` | `fields`、`value_labels`、`key`、`report_only` | fields 是 1～12 个筛选字段 { name, kind, label?, default?, options? }，kind 只有 month / date / select / search（search 的框点开就列着取回来的取值，点一个或打字都行）；查询里用 $名字 引用的参数要先在这里声明；只有 select 给 options（一组文本或 { value, label }（可混用），或 { dataset, col } 取某列的不同取值） |
 | `stat` | `value` | `query`、`value`、`unit`、`tone_rules`、`key`、`report_only` | value 指向查询的一个输出列，或写本台引用 { var: 键名 }（此时不写 query，块独立取值）；tone_rules 按值着色，最多 2 条 |
-| `table` | `query` | `query`、`columns`、`page_size`、`value_labels`、`column_labels`、`editable`、`key`、`report_only` | columns 选显示哪些输出列；每列要有说明名（数据集列定义的 label 或 column_labels）；page_size 5～200；value_labels 是「列名 → 取值 → 说法」；editable 是人在页面上点一下就能改的列（主键、自增列不行，查询的输出里要带上主键列），能交这个台的表单的人才能改，改一格存一格 |
-| `records` | `query`、`title_col` | `query`、`title_col`、`badges`、`fields`、`details`、`date_col`、`links`、`page_size`、`value_labels`、`column_labels`、`empty_text`、`key`、`report_only` | 每行一张卡片。title_col 是卡片标题列；badges 0～3 列显示成徽标（说法走 value_labels），fields 0～8 列一直可见，details 0～12 列收在「展开」里，date_col 是日期或时间列；这五处引用的列互不重复，每列要有说明名（数据集列定义的 label 或 column_labels）。links 0～3 个，两种写法：{ col, label } 的 col 值是网址，只认 http(s)；{ view, params?, label } 跳到本台另一份视图（页签），params 是「目标视图筛选栏的字段名 → 本块查询的输出列」（最多 6 个），取这一行的值带上筛选（#1118）。卡片上只显示 label（12 字以内）；page_size 5～200；empty_text 是没有记录时的说法 |
+| `table` | `query` | `query`、`columns`、`page_size`、`value_labels`、`column_labels`、`editable`、`key`、`report_only` | columns 选显示哪些输出列；每列要有说明名（数据集列定义的 label 或 column_labels）；page_size 5～200（20 以内照写的来；写得更多的，整张不超过 31 行就一页放完，再多先画 20 行，看的人在页码旁边换成 50、100、200）；value_labels 是「列名 → 取值 → 说法」；editable 是人在页面上点一下就能改的列（主键、自增列不行，查询的输出里要带上主键列），能交这个台的表单的人才能改，改一格存一格 |
+| `records` | `query`、`title_col` | `query`、`title_col`、`badges`、`fields`、`details`、`date_col`、`links`、`page_size`、`value_labels`、`column_labels`、`empty_text`、`key`、`report_only` | 每行一张卡片。title_col 是卡片标题列；badges 0～3 列显示成徽标（说法走 value_labels），fields 0～8 列一直可见，details 0～12 列收在「展开」里，date_col 是日期或时间列；这五处引用的列互不重复，每列要有说明名（数据集列定义的 label 或 column_labels）。links 0～3 个，两种写法：{ col, label } 的 col 值是网址，只认 http(s)；{ view, params?, label } 跳到本台另一份视图（页签），params 是「目标视图筛选栏的字段名 → 本块查询的输出列」（最多 6 个），取这一行的值带上筛选（#1118）。卡片上只显示 label（12 字以内）；page_size 5～200（一页几张和表格同一个规矩）；empty_text 是没有记录时的说法 |
 | `bar` | `query`、`x`、`y` | `query`、`x`、`y`、`series`、`stacked`、`horizontal`、`tone_rules`、`value_labels`、`key`、`report_only` | x 是分类列，y 是 1～12 个数值列（或用 series 拆系列，不和多个 y 同用）；tone_rules 只用于单系列的柱子 |
 | `line` | `query`、`x`、`y` | `query`、`x`、`y`、`series`、`area`、`key`、`report_only` | x 通常是时间列，y 是 1～12 个数值列；series 拆系列（不和多个 y 同用）；area 是面积填充 |
 | `pie` | `query`、`label`、`value` | `query`、`label`、`value`、`donut`、`key`、`report_only` | label 是分类列，value 是数值列，donut 画环形 |
@@ -134,7 +134,7 @@
 - `links`：0～3 个 `{ col, label }`。`col` 的值是网址，卡片上**只显示 `label`**（比如「查看依据」「打开资料」，12 字以内），不露网址；鼠标悬停和读屏会说出要去的主机名。只认 `http://`、`https://` 开头的完整网址，`javascript:`、`data:`、相对地址、以 `//` 开头的地址一律当无效，卡片上标「来源地址无效」，不渲染成链接。这一行没有网址的，就不显示这一项。`links` 的列可以和上面五处重叠。
 - `links` 也可以写成 `{ view, params?, label }`，跳到**本台另一份视图（页签）**并带上这一行的筛选（#1118）：`view` 是本视图描述里某份视图的 key；`params` 是 1～6 项「目标视图筛选栏的字段名 → 本块查询的输出列」，例如 `{ "view": "detail", "params": { "owner": "who" }, "label": "看他的明细" }`。点了在同一页打开目标页签，地址是 `/use/<卡片编号>/<视图key>?p.<字段>=<值>`，前进后退照常。`col` 和 `view` 不能写在同一个链接里；`view` 不存在、`params` 的字段不在目标视图的筛选栏、取值列不是输出列，保存时都会拒。这一行的取值列为空时不显示这条链接（免得跳过去看到没筛的全部）；驾驶舱里拼的面板不显示这类链接。网址链接和下钻链接可以混着放，合计不超过 3 个。
 - 所有字段都当纯文本显示，不解析 HTML 或 markdown。
-- 分页在页面上做，每页 `page_size` 张（缺省 20）；上方写「共 N 条」；查询被截断时不写这一行，由块框架统一说「数据不止这些，只显示了前 N 行」（和表格一样，只说一次）。
+- 分页在页面上做，每页 `page_size` 张（缺省 20；写得更多的照表格的规矩，见下面「一页几行」）；上方写「共 N 条」；查询被截断时不写这一行，由块框架统一说「数据不止这些，只显示了前 N 行」（和表格一样，只说一次）。
 - 新增、更新了数据，卡片跟着变，不用每行写一个组件。
 
 ## 引用本台常量与变量
@@ -176,9 +176,11 @@
 | `month` | `YYYY-MM` |
 | `date` | `YYYY-MM-DD` |
 | `select` | 选项里的一个。`options` 给一组文本或 `{ value, label }`（可混用，各≤64 字，显示 `label`、取参传 `value`），或者 `{ dataset, col }`（取那一列出现过的值，最多 100 个） |
-| `search` | 人输入的文本 |
+| `search` | 人点的一个取值，或者打的字 |
 
 `name` 就是查询里 `$名字` 引用的那个名字。`default` 是没选的时候用的值（一段文本）。
+
+`search` 的框点开就列着取值，点一个就筛：引用它的那几列里取回来过的，写法和表格里一样（配了 `value_labels` 的写说法），不用你配。数据没取全的，框里说明列的不是全部，打字照旧去库里找。条件的 `op` 写 `contains`，点选和只打一半都找得到；写 `=` 的，打字要打全。
 
 ## 表格的表头（每一列都要有说明名）
 
@@ -206,6 +208,8 @@
 
 - 打开时的次序写在 `query.sort`。给人看「最大的 N 个」，`limit` 和 `sort` 要一起写：表头排序只在取回来的这些行里排，没显示全的页面会说明。
 - 状态列按颜色排：`danger`、`warning`、没写颜色的、`success`，同一种颜色按说法。要人先看到的取值，给它配上 `tone`。
+
+**一页几行**（`page_size`）：20 以内照你写的来，没写是 10。写得更多的，整张不超过 31 行就一页放完，再多打开先画 20 行；看的人在页码旁边换成 50、100、200，换过的记在他自己的浏览器里。打印照你写的行数来。所以不用为了「一眼看全」写 200：要人先看到的，靠 `sort` 排到前面，或者另做一张汇总。
 
 要翻页的表自带「在表里找」，照看得见的字找已经取回来的行，不用为了在一张表里找一行再加 `search` 筛选。行数多、取不全的才用 `search`：它在库里查，全部数据都算，一处输入管这份视图里引用它的每个组件。
 

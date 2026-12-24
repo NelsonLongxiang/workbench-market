@@ -38,6 +38,7 @@ BENCHES = [{'slug': 'synth-a', 'title': '合成·巡检台'}, {'slug': 'synth-b'
 DOCS = {'synth-a': [{'key': 'board', 'title': '巡检看板'}, {'key': 'rows', 'title': '巡检明细'}], 'synth-b': [{'key': 'main', 'title': '报修概况'}]}
 MONTH = {'name': 'month', 'kind': 'month', 'label': '月份'}
 SITE = {'name': 'site', 'kind': 'search', 'label': '区域'}
+AREAS = {'synth-a': ['北区', '东区'], 'synth-b': ['西区', '北区']}
 JOINT_PARAMS = {'month': '2026-03', 'site': '北区'}
 JOINT_MARKERS = {'synth-a': '联合响应 · 巡检', 'synth-b': '联合响应 · 报修'}
 JOINT_ADOPTED = """(markers) => {
@@ -46,13 +47,17 @@ JOINT_ADOPTED = """(markers) => {
     && markers.every(m => panels.filter(p => p.innerText.includes(m)).length === 1)
     && panels.every(p => markers.filter(m => p.innerText.includes(m)).length === 1);
 }"""
+def chosen(box):
+    """选择框里现在选的是什么；没选就是空的"""
+    at = box.locator('.ant-select-selection-item')
+    return at.inner_text() if at.count() else ''
 def joint_state_applied(pg, site, month, timeout=5000):
     # 请求在扣住响应前已经写入 renders；必须先等两份面板实际采用本轮联合响应。
     try: pg.wait_for_function(JOINT_ADOPTED, arg=list(JOINT_MARKERS.values()), timeout=timeout)
     except PWTimeout: return False
     last = {(bn, v): ps for bn, v, ps in renders}
     return (all(last.get(k) == JOINT_PARAMS for k in VIEWS)
-            and site.input_value() == JOINT_PARAMS['site'] and month.input_value() == JOINT_PARAMS['month'])
+            and chosen(site) == JOINT_PARAMS['site'] and month.input_value() == JOINT_PARAMS['month'])
 
 flags = {'two': False, 'hold': False}
 held = []  # 压住不回的取数（应答由测试自己放行）
@@ -65,7 +70,9 @@ def view_result(bench, view, params):
     stat_title = JOINT_MARKERS[bench] if eff == JOINT_PARAMS else '合成计数'
     return {'title': title, 'version': 1, 'active_version': 1, 'views': DOCS[bench], 'view': {'key': view, 'title': vt}, 'filters': [MONTH] + ([SITE] if flags['two'] else []), 'params': eff,
             'blocks': [{'type': 'filter-bar', 'fields': fields, 'span': 12},
-                       {'type': 'stat', 'title': stat_title, 'unit': '次', 'value': 'v', 'span': 3, 'data': {'columns': [{'name': 'v', 'type': 'integer'}], 'rows': [{'v': n}]}}]}
+                       {'type': 'stat', 'title': stat_title, 'unit': '次', 'value': 'v', 'span': 3, 'data': {'columns': [{'name': 'v', 'type': 'integer'}], 'rows': [{'v': n}]}},
+                       *([{'type': 'table', 'title': '按区域', 'span': 12, 'query': {'dataset': 'x', 'filter': [{'col': 'area', 'op': 'contains', 'value': '$site'}]},
+                           'data': {'columns': [{'name': 'area', 'type': 'text', 'label': '区域'}], 'rows': [{'area': a} for a in AREAS[bench] if params.get('site', '') in a]}}] if flags['two'] else [])]}
 renders = []
 def fake(route, body, status=200): route.fulfill(status=status, content_type='application/json', body=json.dumps(body))
 def on_bv(route):
@@ -196,6 +203,10 @@ with sync_playwright() as p:
     pg.wait_for_timeout(1500)
     check('改完之后不再来回取数（1.5 秒内没有多余的请求）', len(renders) - before <= 4, renders[before:])
 
+    inp.click(); pg.locator('.ant-picker-dropdown:visible .ant-picker-presets li', has_text='上个月').click()
+    last_month = pg.evaluate("() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }")
+    check('月份旁边点一下「上个月」就填好，两份都照它重取', until(lambda: {(bn, v) for bn, v, ps in renders if ps.get('month') == last_month} >= {('synth-a', 'board'), ('synth-b', 'main')} and inp.input_value() == last_month), (last_month, inp.input_value(), renders[-2:]))
+
     print('五、连着改两个共用筛选（第一次取数还没回来就改第二个）')
     flags['two'] = True
     inp.click(); inp.fill('2026-01'); inp.press('Enter'); pg.mouse.click(800, 64)  # 换回去重取一次：这一回视图认「区域」了
@@ -203,6 +214,9 @@ with sync_playwright() as p:
     # 只等顶上出现「区域」的话一份收下就够了，另一份的应答要是晚到、又被下面改月份作废，它到放行前都不知道认「区域」，取数就不带——这是间歇红的来源
     pg.wait_for_function("() => { const s = [...document.querySelectorAll('[data-testid=ck-bench-view] [data-bb=stat]')]; return s.length === 2 && s.every((e) => e.innerText.includes('63')); }")
     pg.wait_for_selector('[data-testid=ck-bv-filters] [data-filter=site]')
+    site = pg.locator('[data-testid=ck-bv-filters] [data-filter=site]'); site.locator('.ant-select-selector').click()
+    menu = pg.locator('.ant-select-dropdown:visible .ant-select-item-option'); until(lambda: menu.count() == 3)
+    check('「区域」点开就能选：两份视图里有过的取值合在一起列，一样的只列一次', menu.all_inner_texts() == ['北区', '东区', '西区'], menu.all_inner_texts()); pg.keyboard.press('Escape')
     VIEWS = {('synth-a', 'board'), ('synth-b', 'main')}
     def held_views(pred): return {(bn, v) for _, bn, v, ps in held if pred(ps)}
     flags['hold'] = True; held.clear(); before = len(renders)
@@ -211,7 +225,7 @@ with sync_playwright() as p:
         if VIEWS <= held_views(lambda ps: ps.get('month') == '2026-03'): break
         pg.wait_for_timeout(20)
     check('（前提）改了月份：两份的取数都压在半路还没回来', VIEWS <= held_views(lambda ps: ps.get('month') == '2026-03'), [h[1:] for h in held])
-    site = pg.locator('[data-testid=ck-bv-filters] [data-filter=site] input'); site.fill('北区'); site.press('Enter')
+    site.locator('input').fill('北区'); site.locator('input').press('Enter')
     for _ in range(250):  # 两份都发出带「区域」的取数才往下（原来有一份发出就停，另一份可能还在路上）
         if VIEWS <= held_views(lambda ps: ps.get('site') == '北区'): break
         pg.wait_for_timeout(20)
@@ -224,7 +238,7 @@ with sync_playwright() as p:
     held.clear()
     applied = joint_state_applied(pg, site, inp)
     check('放行以后：两份面板采用可区分的联合响应，最后请求都保持新月份加区域', applied, {(bn, v): ps for bn, v, ps in renders})
-    check('放行以后：顶上一排两个框都是选的值', site.input_value() == '北区' and inp.input_value() == '2026-03', (inp.input_value(), site.input_value()))
+    check('放行以后：顶上一排两个框都是选的值', chosen(site) == '北区' and inp.input_value() == '2026-03', (inp.input_value(), chosen(site)))
 
     print('六、不存在的驾驶舱、列表读不到（不一直转圈）')
     pg.goto(f'{M}/cockpit/999999')

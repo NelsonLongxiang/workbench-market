@@ -3,20 +3,21 @@
  * 起因：有的视图三十来张表、每张两百行，一口气画完浏览器要停住一秒到四秒，这期间点什么都没反应。
  * 纯函数，不碰 React、不碰 DOM，Node 直接加载做单测。
  */
+import { firstRows, PAGE_ROWS } from './page-rows.ts';
 
 /** 一步大约画多少格。整份视图不超过这个数就一次画完（多数视图是这样），和不分步时一样 */
 export const STEP_CELLS = 800;
 
 type Sized = { type?: unknown; page_size?: unknown; columns?: unknown; data?: { columns?: unknown; rows?: unknown } | null };
 const count = (v: unknown): number => (Array.isArray(v) ? v.length : 0);
-/** 这一页要画几行（没写每页几行时照组件的缺省） */
-const pageRows = (b: Sized, fallback: number): number => Math.min(count(b.data?.rows), typeof b.page_size === 'number' ? b.page_size : fallback);
+/** 这一页要画几行（没写每页几行时照组件的缺省）；picked 是看的人上次选的每页几行 */
+const pageRows = (b: Sized, fallback: number, picked = 0): number => { const all = count(b.data?.rows); return Math.min(all, Math.max(picked, firstRows(all, typeof b.page_size === 'number' ? b.page_size : fallback))); };
 const CHARTS = new Set<unknown>(['bar', 'line', 'pie', 'dag', 'flow', 'gantt']);
 
 /** 画一块的分量，拿表格的一格当尺子：表格＝行数 ×（列数＋操作列）；记录卡一张约合 8 格；一张图约合 300 格；统计卡、筛选栏这些算 1 格 */
-export function cellsOf(b: Sized): number {
-  if (b.type === 'table') return 1 + pageRows(b, 10) * ((count(b.columns) || count(b.data?.columns)) + 1);
-  if (b.type === 'records') return 1 + pageRows(b, 20) * 8;
+export function cellsOf(b: Sized, picked?: number): number {
+  if (b.type === 'table') return 1 + pageRows(b, PAGE_ROWS, picked) * ((count(b.columns) || count(b.data?.columns)) + 1);
+  if (b.type === 'records') return 1 + pageRows(b, 20, picked) * 8;
   return CHARTS.has(b.type) ? 300 : 1;
 }
 
@@ -31,10 +32,10 @@ export const nextTo = (cells: readonly number[], from: number): number => Math.m
 
 const ROW = 47, ROW_DENSE = 33, HEAD = 105, PAGER = 59, CHART = 300;
 /** 还没画出来的块先占多高（像素）：和画出来的差不多，滚动条、本页目录和带 # 的链接就不会跟着跳。不占高的给 undefined */
-export function heightOf(b: Sized, dense = false): number | undefined {
+export function heightOf(b: Sized, dense = false, picked?: number): number | undefined {
   if (CHARTS.has(b.type)) return count(b.data?.rows) ? CHART : undefined;
   if (b.type !== 'table' || !count(b.data?.rows)) return undefined;
-  const rows = pageRows(b, 10);
+  const rows = pageRows(b, PAGE_ROWS, picked);
   return HEAD + rows * (dense ? ROW_DENSE : ROW) + (count(b.data?.rows) > rows ? PAGER : 0);
 }
 

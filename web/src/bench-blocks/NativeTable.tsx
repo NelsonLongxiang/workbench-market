@@ -2,7 +2,8 @@
 import { createContext, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Collapse, Descriptions, Drawer, Input, Spin, Tooltip, Typography } from 'antd';
 import { DownloadOutlined, InfoCircleOutlined } from '@ant-design/icons';
-import { PAGE_ROWS, TableBlock, type TableBlockProps } from './Table';
+import { TableBlock, type TableBlockProps } from './Table';
+import { firstRows } from './page-rows';
 import { CellEditProvider, useCellEdit, type CellEditOptions } from './EditableCell';
 import { exportBenchTable, readBenchTableRow, type BenchTableDetail } from '../api';
 import { datasetDescriptionOf, tableReadError, type TableContext } from '../bench-table-view';
@@ -21,6 +22,7 @@ type NativeTableProps = Omit<TableBlockProps, 'edit' | 'find'> & Omit<CellEditOp
 
 export function NativeTable({ bench, context, disabled, editable, can_submit, onEdited, ...props }: NativeTableProps) {
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
+  const rows = props.data?.rows.length ?? 0;
   const [open, setOpen] = useState(false), [detail, setDetail] = useState<BenchTableDetail | null>(null), [error, setError] = useState('');
   const [reading, setReading] = useState(false);
   // 在表里找：要翻页的表才给；字打得快时先跟上输入，表格随后跟上
@@ -60,7 +62,7 @@ export function NativeTable({ bench, context, disabled, editable, can_submit, on
   return <RowDetail.Provider value={detailAction}><CellEditProvider value={editing}>
     <TableBlock {...props}
       find={asked} extra={<>
-        {(props.data?.rows.length ?? 0) > (props.pageSize ?? PAGE_ROWS) || find ? <Input size="small" allowClear className="wm-bb-find" maxLength={100} placeholder="在表里找" aria-label={typeof props.title === 'string' ? `在「${props.title}」里找` : '在表里找'}
+        {rows > firstRows(rows, props.pageSize) || find ? <Input size="small" allowClear className="wm-bb-find" maxLength={100} placeholder="在表里找" aria-label={typeof props.title === 'string' ? `在「${props.title}」里找` : '在表里找'}
           value={find} onChange={(e) => setFind(e.target.value)} /> : null}
         {/* 一行都没有就没什么可导的 */}
         {props.data?.rows.length !== 0 && <Button size="small" icon={<DownloadOutlined />} disabled={disabled || !!props.error || !props.data} loading={busy} onClick={() => void download()}>导出全部匹配结果</Button>}

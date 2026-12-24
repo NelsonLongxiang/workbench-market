@@ -7,11 +7,13 @@ import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState 
 import { flushSync } from 'react-dom';
 import { JSONUIProvider, Renderer } from '@json-render/react';
 import { viewResultToSpec } from './jr/to-spec';
-import { benchRegistry, BenchBlockContext } from './jr/registry';
+import { benchRegistry, BenchBlockContext, blockPlace } from './jr/registry';
 import { ImageSourceContext } from './BenchImage';
 import { layoutSpans, type BlockData, type BlockError } from './blocks-view';
 import { cellsOf, drawTo, keepSame, nextTo } from './draw-steps';
-import { FilterKeyContext } from './use-page';
+import { FilterKeyContext, PrintingContext } from './use-page';
+import { pickedRows } from './page-rows';
+import { useSearchValues } from './use-search-values';
 
 type Block = { type: string; title?: string; span?: number; data?: BlockData; error?: BlockError; [k: string]: unknown };
 /** cursor：变更游标（实时刷新用，见 web/src/bench-change-poll.ts） */
@@ -65,34 +67,38 @@ export function BenchView(props: BenchViewProps) {
   const act = useRef(props);
   useLayoutEffect(() => { act.current = props; });
   const settings = useMemo(() => ({
-    loading, formDisabledReason, frame, dense, hideFilters, showReportOnly, tableBench,
+    loading, formDisabledReason, frame, dense, hideFilters, showReportOnly, tableBench, imageBench,
     onParams: (p: Record<string, string>) => act.current.onParams(p),
     onSubmit: (i: number, v: Record<string, unknown>) => act.current.onSubmit(i, v),
     onEdited: () => act.current.onEdited?.(),
-  }), [loading, formDisabledReason, frame, dense, hideFilters, showReportOnly, tableBench]);
+  }), [loading, formDisabledReason, frame, dense, hideFilters, showReportOnly, tableBench, imageBench]);
 
   // 先画首屏（第一步），剩下的一步一步补；每一步都让得开点击和滚动。打印时一次补齐
-  const cells = useMemo(() => blocks.map((b, i) => (spanOf.has(i) ? cellsOf(b) : 0)), [blocks, spanOf]);
+  const viewKey = result?.view.key ?? '';
+  const cells = useMemo(() => blocks.map((b, i) => (spanOf.has(i) ? cellsOf(b, pickedRows(blockPlace(imageBench, viewKey, i))) : 0)), [blocks, spanOf, imageBench, viewKey]);
   const [drawn, setDrawn] = useState(0);
   const to = Math.max(drawn, drawTo(cells)), busy = to < cells.length;
+  useEffect(() => { if (busy) startTransition(() => setDrawn(nextTo(cells, to))); }, [busy, cells, to]);
+  const [printing, setPrinting] = useState(false);
   useEffect(() => {
-    if (!busy) return;
-    startTransition(() => setDrawn(nextTo(cells, to)));
-    const all = () => flushSync(() => setDrawn(cells.length));
-    window.addEventListener('beforeprint', all);
-    return () => window.removeEventListener('beforeprint', all);
-  }, [busy, cells, to]);
+    const on = () => flushSync(() => { setDrawn(cells.length); setPrinting(true); }), off = () => setPrinting(false);
+    window.addEventListener('beforeprint', on); window.addEventListener('afterprint', off);
+    return () => { window.removeEventListener('beforeprint', on); window.removeEventListener('afterprint', off); };
+  }, [cells]);
 
-  const context = useMemo(() => ({ result, response: props.result, spanOf, settings, drawnTo: to, busy, live: { filterValue, tableDisabled, viewHref } }),
-    [result, props.result, spanOf, settings, to, busy, filterValue, tableDisabled, viewHref]);
+  const searchValues = useSearchValues(useMemo(() => [result], [result]));
+  const context = useMemo(() => ({ result, response: props.result, spanOf, settings, drawnTo: to, busy, live: { filterValue, tableDisabled, viewHref, searchValues } }),
+    [result, props.result, spanOf, settings, to, busy, filterValue, tableDisabled, viewHref, searchValues]);
   return (
     <ImageSourceContext.Provider value={imageSource}>
       <FilterKeyContext.Provider value={JSON.stringify(result?.params ?? {})}>
-        <BenchBlockContext.Provider value={context}>
-          <JSONUIProvider registry={benchRegistry}>
-            <Renderer spec={spec} registry={benchRegistry} />
-          </JSONUIProvider>
-        </BenchBlockContext.Provider>
+        <PrintingContext.Provider value={printing}>
+          <BenchBlockContext.Provider value={context}>
+            <JSONUIProvider registry={benchRegistry}>
+              <Renderer spec={spec} registry={benchRegistry} />
+            </JSONUIProvider>
+          </BenchBlockContext.Provider>
+        </PrintingContext.Provider>
       </FilterKeyContext.Provider>
     </ImageSourceContext.Provider>
   );

@@ -49,7 +49,7 @@
                     "type",
                     "fields"
                   ],
-                  "description": "fields 是 1～12 个筛选字段 { name, kind, label?, default?, options? }，kind 只有 month / date / select / search；查询里用 $名字 引用的参数要先在这里声明；只有 select 给 options（一组文本或 { value, label }（可混用），或 { dataset, col } 取某列的不同取值）",
+                  "description": "fields 是 1～12 个筛选字段 { name, kind, label?, default?, options? }，kind 只有 month / date / select / search（search 的框点开就列着取回来的取值，点一个或打字都行）；查询里用 $名字 引用的参数要先在这里声明；只有 select 给 options（一组文本或 { value, label }（可混用），或 { dataset, col } 取某列的不同取值）",
                   "properties": {
                     "type": {
                       "type": "string",
@@ -496,7 +496,7 @@
                     "type",
                     "query"
                   ],
-                  "description": "columns 选显示哪些输出列；每列要有说明名（数据集列定义的 label 或 column_labels）；page_size 5～200；value_labels 是「列名 → 取值 → 说法」；editable 是人在页面上点一下就能改的列（主键、自增列不行，查询的输出里要带上主键列），能交这个台的表单的人才能改，改一格存一格",
+                  "description": "columns 选显示哪些输出列；每列要有说明名（数据集列定义的 label 或 column_labels）；page_size 5～200（20 以内照写的来；写得更多的，整张不超过 31 行就一页放完，再多先画 20 行，看的人在页码旁边换成 50、100、200）；value_labels 是「列名 → 取值 → 说法」；editable 是人在页面上点一下就能改的列（主键、自增列不行，查询的输出里要带上主键列），能交这个台的表单的人才能改，改一格存一格",
                   "properties": {
                     "type": {
                       "type": "string",
@@ -863,7 +863,7 @@
                     "query",
                     "title_col"
                   ],
-                  "description": "每行一张卡片。title_col 是卡片标题列；badges 0～3 列显示成徽标（说法走 value_labels），fields 0～8 列一直可见，details 0～12 列收在「展开」里，date_col 是日期或时间列；这五处引用的列互不重复，每列要有说明名（数据集列定义的 label 或 column_labels）。links 0～3 个，两种写法：{ col, label } 的 col 值是网址，只认 http(s)；{ view, params?, label } 跳到本台另一份视图（页签），params 是「目标视图筛选栏的字段名 → 本块查询的输出列」（最多 6 个），取这一行的值带上筛选（#1118）。卡片上只显示 label（12 字以内）；page_size 5～200；empty_text 是没有记录时的说法",
+                  "description": "每行一张卡片。title_col 是卡片标题列；badges 0～3 列显示成徽标（说法走 value_labels），fields 0～8 列一直可见，details 0～12 列收在「展开」里，date_col 是日期或时间列；这五处引用的列互不重复，每列要有说明名（数据集列定义的 label 或 column_labels）。links 0～3 个，两种写法：{ col, label } 的 col 值是网址，只认 http(s)；{ view, params?, label } 跳到本台另一份视图（页签），params 是「目标视图筛选栏的字段名 → 本块查询的输出列」（最多 6 个），取这一行的值带上筛选（#1118）。卡片上只显示 label（12 字以内）；page_size 5～200（一页几张和表格同一个规矩）；empty_text 是没有记录时的说法",
                   "properties": {
                     "type": {
                       "type": "string",

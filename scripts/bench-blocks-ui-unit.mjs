@@ -292,12 +292,61 @@ console.log('图片列（docs/image-step1.md 用例 9）');
   ok('台页面和驾驶舱面板都给了图片的台', /imageBench=\{cardId\}/.test(page) && /imageBench=\{refItem\.bench\}/.test(panel));
 }
 
+console.log('一页画几行（page-rows.ts）');
+{
+  const p = await import('../web/src/bench-blocks/page-rows.ts');
+  ok('视图里写的每页几行，20 以内照写的来；没写就是 10', p.firstRows(500, 5) === 5 && p.firstRows(500, 20) === 20 && p.firstRows(500) === 10 && p.firstRows(3, 5) === 5);
+  ok('写得更多的：整张不超过 31 行一页放完，再多就先画 20 行', p.firstRows(31, 200) === 31 && p.firstRows(32, 200) === 20 && p.firstRows(5000, 21) === 20 && p.firstRows(25, 25) === 31 && p.firstRows(0, 200) === 31);
+  ok('能选的每页几行：从打开时的往上，到一页放得完为止', JSON.stringify([p.rowChoices(36, 20), p.rowChoices(50, 20), p.rowChoices(51, 20), p.rowChoices(36, 5), p.rowChoices(12, 5), p.rowChoices(5000, 10)]) === JSON.stringify([[20, 50], [20, 50], [20, 50, 100], [5, 20, 50], [5, 20], [10, 20, 50, 100, 200]]), [p.rowChoices(36, 20), p.rowChoices(12, 5)]);
+  ok('换了每页几行：原来那一页的第一行还在眼前', p.samePlace(5, 5, 20) === 2 && p.samePlace(1, 20, 50) === 1 && p.samePlace(3, 20, 50) === 1 && p.samePlace(4, 20, 50) === 2 && p.samePlace(2, 50, 20) === 3 && p.samePlace(7, 20, 20) === 7);
+  const list = p.withPicked(p.withPicked([], 'a/v/1', 50), 'b/v/1', 200);
+  ok('记下选过的：最近选的在最后；同一张表再选就换掉，选回打开时的就不记了', JSON.stringify(p.withPicked(list, 'a/v/1', 100)) === '[["b/v/1",200],["a/v/1",100]]' && JSON.stringify(p.withPicked(list, 'a/v/1', null)) === '[["b/v/1",200]]' && JSON.stringify(list) === '[["a/v/1",50],["b/v/1",200]]');
+  let many = []; for (let i = 0; i < 130; i++) many = p.withPicked(many, 't/' + i, 50);
+  ok('只留最近 100 张', many.length === 100 && many[0][0] === 't/30' && many[99][0] === 't/129');
+  ok('浏览器里存的读不懂就当没选过；认不得的行数、别的形状丢掉，认得的留着', [null, '', '{', '7', '{"a":50}', 'null'].every((t) => p.parsePicked(t).length === 0) && JSON.stringify(p.parsePicked('[["a",50],["b",7],["c","50"],[1,50],["d",50,1],null,["e",200]]')) === '[["a",50],["e",200]]');
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage'), box = new Map();
+  const give = (store) => Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: store });
+  try {
+    give({ getItem: (k) => box.get(k) ?? null, setItem: (k, v) => box.set(k, v) });
+    p.pickRows('a/v/1', 50); p.pickRows('b/v/2', 100); p.pickRows('', 200);
+    ok('选了就存进浏览器，读得回来；不知道是哪张表就不存', p.pickedRows('a/v/1') === 50 && p.pickedRows('b/v/2') === 100 && p.pickedRows('c') === undefined && p.pickedRows('') === undefined && [...box.keys()].join() === 'wm.rows' && JSON.parse(box.get('wm.rows')).length === 2);
+    p.pickRows('a/v/1', null); ok('选回打开时的：那一条拿掉，别的还在', p.pickedRows('a/v/1') === undefined && p.pickedRows('b/v/2') === 100);
+    give({ getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } });
+    p.pickRows('a/v/1', 50); ok('浏览器不让存：不报错，当没选过', p.pickedRows('a/v/1') === undefined);
+  } finally { if (had) Object.defineProperty(globalThis, 'localStorage', had); else delete globalThis.localStorage; }
+}
+
+console.log('搜索能点的取值（search-values.ts）');
+{
+  const { searchValues } = await import('../web/src/bench-blocks/search-values.ts');
+  const bar = (...names) => ({ type: 'filter-bar', fields: names.map((n) => ({ name: n, kind: 'search', label: n })) });
+  const on = (...items) => ({ query: { dataset: 'd', filter: items.map(([c, op, value]) => ({ col: c, op, value })) } });
+  const table = (rows, over = {}) => ({ type: 'table', ...on(['item', 'contains', '$item']), data: { columns: [col('item', 'text'), col('area', 'text'), col('n', 'integer')], rows, truncated: false }, ...over });
+  const values = (r, name = 'item') => r[name].options.map((o) => o.value), one = (...blocks) => [{ params: {}, blocks }];
+  const rows = [{ item: '风机 10 号', area: '东区', n: 1 }, { item: '风机 2 号', area: '西区', n: 2 }, { item: '风机 10 号', area: '东区', n: 3 }, { item: null, area: '', n: 4 }, { item: '', area: '北区', n: 5 }];
+  const got = searchValues(one(bar('item'), table(rows)));
+  ok('从引用这个筛选项的那一列里取：去掉重复和空的，照名字排（2 号在 10 号前面）', JSON.stringify(got) === JSON.stringify({ item: { options: [{ value: '风机 2 号', label: '风机 2 号' }, { value: '风机 10 号', label: '风机 10 号' }], partial: false } }), JSON.stringify(got));
+  ok('只取引用它的列：别的列、写死的条件、别的筛选项都不算', values(searchValues(one(bar('item', 'area'), table(rows, on(['item', 'contains', '$item'], ['area', '=', '东区'], ['n', '=', '$other'])))), 'area').length === 0);
+  ok('一个筛选项管几块、几列：合在一起；数字照原文给', JSON.stringify(values(searchValues(one(bar('item'), table(rows, on(['item', '=', '$item'])), table([{ item: '水泵 1 号', area: '东区', n: 7 }], on(['item', 'prefix', '$item'], ['n', '=', '$item'])))))) === JSON.stringify(['7', '风机 2 号', '风机 10 号', '水泵 1 号']));
+  ok('一次选几个的写法（values）也认', values(searchValues(one(bar('item'), table(rows, { query: { filter: [{ col: 'item', op: 'in', values: '$item' }] } })))).length === 2);
+  ok('配了说法的：列出来的是说法，选中的是原文', JSON.stringify(searchValues(one(bar('item'), table([{ item: 'late' }, { item: 'wait' }], { value_labels: { item: { late: { text: '已超期', tone: 'danger' }, wait: '待安排' } } }))).item.options) === JSON.stringify([{ value: 'wait', label: '待安排' }, { value: 'late', label: '已超期' }]));
+  ok('数据没显示全：说明这里列的不是全部', searchValues(one(bar('item'), table(rows, { data: { columns: [col('item', 'text')], rows, truncated: true } }))).item.partial === true && got.item.partial === false);
+  ok('月份、日期、下拉不归这里；没有筛选栏、没有数据、块取数出错都不报错', Object.keys(searchValues(one({ type: 'filter-bar', fields: [{ name: 'item', kind: 'select' }, { name: 'day', kind: 'date' }] }, table(rows)))).length === 0 && Object.keys(searchValues([null, undefined, {}])).length === 0 && values(searchValues(one(bar('item'), { type: 'table', ...on(['item', '=', '$item']), error: { code: 'limit' } }))).length === 0);
+  const picked = [{ params: { item: '风机 2 号' }, blocks: [bar('item'), table(rows.slice(1, 2))] }];
+  ok('选了一个以后：取回来的只剩对得上的，没选它时见过的还在，换一个不用先清空', JSON.stringify(values(searchValues(picked, got))) === JSON.stringify(['风机 2 号', '风机 10 号']) && searchValues(picked, got).item.partial === false);
+  ok('……清空以后照这一次取回来的重新列，不把老的一直留着', JSON.stringify(values(searchValues(one(bar('item'), table(rows.slice(1, 2))), got))) === JSON.stringify(['风机 2 号']));
+  ok('打开时地址里就带着筛选：只知道对得上的这些，说明不是全部', JSON.stringify(searchValues(picked).item) === JSON.stringify({ options: [{ value: '风机 2 号', label: '风机 2 号' }], partial: true }));
+  ok('太长的取值不列（台库收的筛选值最长 200 个字）', JSON.stringify(values(searchValues(one(bar('item'), table([{ item: '长'.repeat(201) }, { item: '长'.repeat(200) }]))))) === JSON.stringify(['长'.repeat(200)]));
+  ok('筛选项的名字和对象自带的名字撞了也不出错', searchValues(one(bar('constructor'), table([{ item: '甲' }], on(['item', '=', '$constructor'])))).constructor.options.length === 1 && searchValues([{ params: { toString: 'x' }, blocks: [bar('toString'), table([], on(['item', '=', '$toString']))] }], {}).toString.partial === true);
+}
+
 console.log('大视图分几步画、刷新只重画变了的（draw-steps.ts）');
 {
   const d = await import('../web/src/bench-blocks/draw-steps.ts');
   const table = (rows, cols, page_size) => ({ type: 'table', ...(page_size ? { page_size } : {}), data: { columns: Array.from({ length: cols }, (_, i) => col('c' + i, 'text')), rows: Array.from({ length: rows }, (_, r) => ({ c0: r })) } });
-  ok('一块的分量：表格按这一页的行数 ×（列数＋操作列）算，不按总行数；没写每页几行照缺省 10 行', d.cellsOf(table(5000, 6, 200)) === 1 + 200 * 7 && d.cellsOf(table(5000, 6)) === 1 + 10 * 7 && d.cellsOf(table(3, 6, 200)) === 1 + 3 * 7, [d.cellsOf(table(5000, 6, 200)), d.cellsOf(table(5000, 6))]);
-  ok('……写了 columns 就按要显示的列数；没数据、出错的块算 1 格；图算重的，统计卡、筛选栏算轻的', d.cellsOf({ ...table(100, 9, 100), columns: ['c0', 'c1'] }) === 1 + 100 * 3 && d.cellsOf({ type: 'table', error: { code: 'limit' } }) === 1 && d.cellsOf({ type: 'bar' }) > 100 && d.cellsOf({ type: 'stat' }) === 1 && d.cellsOf({ type: 'filter-bar' }) === 1);
+  ok('一块的分量：表格按这一页的行数 ×（列数＋操作列）算，不按总行数；没写每页几行照缺省 10 行，写得多的先画 20 行', d.cellsOf(table(5000, 6, 200)) === 1 + 20 * 7 && d.cellsOf(table(5000, 6)) === 1 + 10 * 7 && d.cellsOf(table(3, 6, 200)) === 1 + 3 * 7, [d.cellsOf(table(5000, 6, 200)), d.cellsOf(table(5000, 6))]);
+  ok('……这个人选过一页几行的，按选的算（有几行算几行）', d.cellsOf(table(5000, 6, 200), 200) === 1 + 200 * 7 && d.cellsOf(table(120, 6), 200) === 1 + 120 * 7 && d.cellsOf({ ...table(90, 6), type: 'records' }, 50) === 1 + 50 * 8 && d.cellsOf(table(5000, 6, 200), undefined) === 1 + 20 * 7);
+  ok('……写了 columns 就按要显示的列数；没数据、出错的块算 1 格；图算重的，统计卡、筛选栏算轻的', d.cellsOf({ ...table(100, 9, 100), columns: ['c0', 'c1'] }) === 1 + 20 * 3 && d.cellsOf({ type: 'table', error: { code: 'limit' } }) === 1 && d.cellsOf({ type: 'bar' }) > 100 && d.cellsOf({ type: 'stat' }) === 1 && d.cellsOf({ type: 'filter-bar' }) === 1);
   // 照页面上的走法：第一步 drawTo，之后每步 nextTo，走到头为止
   const walk = (cells) => { const at = [d.drawTo(cells)]; while (at[at.length - 1] < cells.length && at.length < 500) at.push(d.nextTo(cells, at[at.length - 1])); return at; };
   const small = [1, 1, 71, 300, 141];
@@ -307,7 +356,7 @@ console.log('大视图分几步画、刷新只重画变了的（draw-steps.ts）
   ok('……没有一步画的超过一步的量，除非那一步只有一张表', steps.every((to, i) => { const part = big.slice(i ? steps[i - 1] : 0, to); return part.length <= 1 || part.reduce((a, b) => a + b, 0) <= d.STEP_CELLS; }));
   ok('头一张表就很大：第一步先不画它（先出占位），下一步画', walk([5000, 1])[0] === 0 && walk([5000, 1]).at(-1) === 2);
   ok('没有块：不用走', d.drawTo([]) === 0);
-  ok('占位的高度跟画出来的差不多：行数、有没有翻页都算上；空表、空的图、统计卡不占高', d.heightOf(table(200, 6, 200)) === 105 + 200 * 47 && d.heightOf(table(201, 6, 200)) === 105 + 200 * 47 + 59 && d.heightOf(table(10, 3), true) === 105 + 10 * 33 && d.heightOf(table(0, 3)) === undefined && d.heightOf({ type: 'stat' }) === undefined && d.heightOf({ type: 'line', data: { columns: [], rows: [{ a: 1 }] } }) === 300 && d.heightOf({ type: 'line', data: { columns: [], rows: [] } }) === undefined && d.heightOf({ type: 'pie' }) === undefined);
+  ok('占位的高度跟画出来的差不多：行数、有没有翻页都算上；空表、空的图、统计卡不占高', d.heightOf(table(31, 6, 200)) === 105 + 31 * 47 && d.heightOf(table(32, 6, 200)) === 105 + 20 * 47 + 59 && d.heightOf(table(201, 6, 200), false, 200) === 105 + 200 * 47 + 59 && d.heightOf(table(10, 3), true) === 105 + 10 * 33 && d.heightOf(table(0, 3)) === undefined && d.heightOf({ type: 'stat' }) === undefined && d.heightOf({ type: 'line', data: { columns: [], rows: [{ a: 1 }] } }) === 300 && d.heightOf({ type: 'line', data: { columns: [], rows: [] } }) === undefined && d.heightOf({ type: 'pie' }) === undefined);
 
   const res = (rev, q = 1) => ({ title: 'x', version: 3, cursor: rev, params: { site: '北区' }, blocks: [
     { type: 'stat', value: 'n', data: { columns: [col('n', 'integer')], rows: [{ n: 7 }], truncated: false } },

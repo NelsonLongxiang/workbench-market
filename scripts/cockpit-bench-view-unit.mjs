@@ -105,11 +105,19 @@ helpers=[n for n in ast.walk(source) if isinstance(n,ast.FunctionDef) and n.name
 class Field:
     def __init__(self,value): self.value=value
     def input_value(self): return self.value
+class Pick:
+    # 选择框：选了什么写在 .ant-select-selection-item 里，没选就没有这一个
+    def __init__(self,value): self.value=value
+    def locator(self,css):
+        assert css=='.ant-select-selection-item', css
+        return self
+    def count(self): return 1 if self.value else 0
+    def inner_text(self): return self.value
 class Page:
     def __init__(self,seen): self.seen=seen
     def wait_for_function(self,*args,**kwargs):
         if self.seen!=2: raise TimeoutError('synthetic missing adopted responses')
-month,site=Field('2026-03'),Field('北区')
+month,site=Field('2026-03'),Pick('北区')
 if not helpers:
     # 旧头采用的真实原谓词：完整请求日志即 True，零个已采用响应也误判完成。
     last=next(n for n in ast.walk(source) if isinstance(n,ast.FunctionDef) and n.name=='last_render')
@@ -119,11 +127,13 @@ if not helpers:
     assert observed is False, '放行前的联合请求不能证明响应已采用：旧谓词在零响应观察时为True'
 else:
     constants=[n for n in source.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id in ['JOINT_PARAMS','JOINT_MARKERS','JOINT_ADOPTED'] for t in n.targets)]
+    helpers+=[n for n in ast.walk(source) if isinstance(n,ast.FunctionDef) and n.name=='chosen']
     exec(compile(ast.Module(body=constants+helpers,type_ignores=[]),sys.argv[1],'exec'),ns)
-    call=lambda seen: ns['joint_state_applied'](Page(seen),site,month,timeout=1)
+    call=lambda seen,at=site: ns['joint_state_applied'](Page(seen),at,month,timeout=1)
     assert call(0) is False, '只有请求、零响应观察不能通过'
     assert call(1) is False, '只有一份面板采用不能通过'
     assert call(2) is True, '两份已采用且请求和框值正确应通过，不要求额外重取'
+    assert call(2,Pick('')) is False, '框里还是空的不能通过'
     ns['renders'].append(('synth-b','main',{'month':'2026-01','site':'北区'}))
     assert call(2) is False, '采用后参数回退必须被抓住'
     print(json.dumps({'predicate':ns['JOINT_ADOPTED'],'markers':list(ns['JOINT_MARKERS'].values())}))
