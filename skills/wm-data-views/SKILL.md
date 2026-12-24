@@ -130,8 +130,8 @@ access_request { "tools": ["dataset_list@bench:12", "dataset_query@bench:12"], "
 
 | 工具 | 要给的 |
 |---|---|
-| `dataset_replace`、`dataset_upsert`、`dataset_append` | `bench`、`dataset`（数据集名）、`rows`（行的数组，写法同上面第 ② 步）、`idempotency_key`、`note`（一句说明，可不给）；`dataset_replace` 另有 `empty_columns`（这次确实整列都空的列名） |
-| `dataset_delete_rows` | `bench`、`dataset`、`keys`（只含主键列的对象的数组）、`idempotency_key` |
+| `dataset_replace`、`dataset_upsert`、`dataset_append` | `bench`、`dataset`（数据集名）、`rows`（行的数组，写法同上面第 ② 步）、`idempotency_key`、`note`（一句说明：这次写的是什么、从哪来，可不给；「数据集管理」页的「最近写入」里看得到）；`dataset_replace` 另有 `empty_columns`（这次确实整列都空的列名） |
+| `dataset_delete_rows` | `bench`、`dataset`、`keys`（只含主键列的对象的数组）、`idempotency_key`、`note` |
 
 ```json upsert:orders
 [ { "id": 2, "day": "2026-01-20", "status": "done" },

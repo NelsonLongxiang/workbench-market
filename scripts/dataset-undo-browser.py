@@ -98,7 +98,8 @@ with sync_playwright() as p:
     gone.hover()
     tip = pg.get_by_role('tooltip').filter(has_text='整列都空了')
     expect(tip).to_be_visible()
-    check('悬停写原来几行有值、换之前的那一份在哪', tip.inner_text() == '这次换完，sku（原来 6 行有值）整列都空了。换之前的那一份留了快照', tip.inner_text())
+    check('悬停写原来几行有值、换之前的那一份在哪', tip.inner_text() == '这次换完，sku（原来 6 行有值）整列都空了。换之前的那一份留了快照。写的人说：第二天', tip.inner_text())
+    check('写入时给的说明显示在说明列，悬停看得全', section.locator('tr[data-row-key]').nth(1).get_by_test_id('write-note').inner_text() == '第一天，从合成来源取的' and section.locator('tr[data-row-key]').nth(1).locator('td[title="第一天，从合成来源取的"]').count() == 1, section.locator('tr[data-row-key]').nth(1).inner_html())
     ctx.close()
     b.close()
 

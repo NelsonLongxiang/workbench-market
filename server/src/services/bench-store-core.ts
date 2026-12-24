@@ -1422,6 +1422,8 @@ export class BenchStoreCore {
       res.rollback = true;
       res.rollback_note = `写前快照 #${point.id}。数据集再次写入后，本退回点失效`;
     }
+    // 写的人给的那一句说明跟着写入记录走，「最近写入」里看得到。以前只核了长度，哪里都没存
+    if (c.note) res.note = c.note;
     // RETURNING id：和快照取编号同一写法，两种库都认（conn.run 的返回里没有自增号）
     const undoFence = await this.datasetStamp(ds.name);
     const w = await this.conn.all('INSERT INTO bs_writes (dataset, op, idem_key, body_sha256, row_count, actor, at, result) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',

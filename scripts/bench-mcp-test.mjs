@@ -393,6 +393,9 @@ try {
     check(byRest.status === 200 && JSON.stringify(byRest.json?.emptied) === '[{"column":"sku","had":8}]' && Number.isInteger(byRest.json?.snapshot_id), 'REST 在地址里点名（逗号隔开）：照换，应答写明哪一列空了、原来几行有值', byRest.text.slice(0, 260));
     await viaMcp(day(8)); const byMcp = await viaMcp(bare, { empty_columns: ['sku'] });
     check(!byMcp.isError && /"emptied":\[\{"column":"sku","had":8\}\]/.test(byMcp.text), 'MCP 点了名就换，应答同样写明', byMcp.text.slice(0, 260));
+    const told = await viaMcp(day(8), { note: '经 MCP 整份' }); await viaRest([{ id: 51 }], '&note=' + encodeURIComponent('经 REST 更新'), 'upsert');
+    const listed = await srv.call('GET', '/api/bench-views/demo/datasets/dailycols/writes', mgr);
+    check(listed.status === 200 && !told.isError && JSON.stringify(listed.json?.writes?.slice(0, 3).map((x) => x.note)) === JSON.stringify(['经 REST 更新', '经 MCP 整份', null]), '写入时给的一句说明留在写入记录里，MCP 和 REST 都一样；没给的是空', listed.text.slice(0, 400));
   }
   {
     // 改列时只写了新列、漏写了旧列：以前照存，旧列连数据一起没了。MCP 和 REST 两条路都拦，点了名才删

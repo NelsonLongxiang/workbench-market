@@ -324,6 +324,19 @@ try {
     ok('E15 漏带的列很多：列前 5 个，写明一共几列', e?.code === 'conflict' && e.message.includes('c4（现在 6 行有值） 等 7 列') && !e.message.includes('c5（'), e?.message);
     await s.dropDataset('daily', ctx()); await s.dropDataset('daily7', ctx(), 6);
   }
+  {
+    // 写的人给的一句说明：以前只核了长度，哪里都没存，「最近写入」的说明列永远是空的
+    await s.defineDataset({ name: 'told', columns: [{ name: 'id', type: 'integer' }, { name: 'v', type: 'text' }], key: ['id'] }, ctx());
+    const said = async () => (await s.datasetWrites('told', { actor: 'tester', benchAdmin: true })).map((w) => w.note), w1 = { id: 1, v: 'a' };
+    const r1 = await s.replace('told', [w1], ctx({ note: '  第一天整份  ', idemKey: 'told-key-1' })), r2 = await s.upsert('told', [{ id: 2, v: 'b' }], ctx({ note: '补一行' })), r3 = await s.append('told', [{ id: 3, v: 'c' }], ctx({ note: '追加' })), r4 = await s.deleteRows('told', [{ id: 3 }], ctx({ note: '删掉重复的' }));
+    const r5 = await s.append('told', [{ id: 4, v: 'd' }], ctx());
+    ok('N1 整份替换、按主键更新、追加、删行时给的说明都留在写入记录里，应答也带着；没给的不编', JSON.stringify(await said()) === JSON.stringify([null, '删掉重复的', '追加', '补一行', '第一天整份']) && [r1, r2, r3, r4].map((x) => x.note).join('|') === '第一天整份|补一行|追加|删掉重复的' && !('note' in r5), { said: await said(), r5 });
+    const again = await s.replace('told', [w1], ctx({ idemKey: 'told-key-1' }));
+    ok('N2 同一个幂等键重发，说明写得不一样也是同一次：回第一次的说明，不多记一条', again.duplicate === true && again.note === '第一天整份' && (await said()).length === 5, again);
+    e = await refused(() => s.append('told', [{ id: 9, v: 'x' }], ctx({ note: '长'.repeat(201) })));
+    ok('N3 说明太长：整批不写', e?.code === 'invalid' && /200/.test(e.message) && (await said()).length === 5, e?.message);
+    await s.dropDataset('told', ctx(), (await s.query({ dataset: 'told' })).rows.length);
+  }
   const sn = (await s.snapshots('runs'))[0];
   const back2 = await s.restore(sn.id, ctx());
   ok('C6 从删列前的快照退回：已经不存在的列丢掉并说明', back2.dropped_columns.sort().join() === 'amount,note' && back2.row_count === 4);

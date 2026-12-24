@@ -453,7 +453,7 @@ export const undoLine = (w: DatasetWrite): string => (w.undo_of !== null ? `撤�
 export function emptiedText(w: DatasetWrite): { text: string; full: string } | null {
   if (!w.emptied.length) return null;
   return { text: `${w.emptied[0].column} ${w.emptied.length > 1 ? `等 ${w.emptied.length} 列` : '一列'}空了`,
-    full: `这次换完，${w.emptied.map((x) => `${x.column}（原来 ${x.had.toLocaleString()} 行有值）`).join('、')}整列都空了。换之前的那一份留了快照` };
+    full: `这次换完，${w.emptied.map((x) => `${x.column}（原来 ${x.had.toLocaleString()} 行有值）`).join('、')}整列都空了。换之前的那一份留了快照${w.note ? `。写的人说：${w.note}` : ''}` };
 }
 /** 不能撤的原因（undo_blocked 原因码 → 说法）。能撤或没有原因码回空串 */
 export function undoBlockedText(w: DatasetWrite): string {
