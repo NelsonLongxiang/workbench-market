@@ -291,9 +291,9 @@ try {
     for (const k of ['03', '04', '05']) await make('fees_' + k, fee);
     const many = await make('fees_06', fee);
     ok('C7g 像的有好几张：给最像的 3 张，列全一样的在前', many.similar.map((x) => x.name).join() === 'fees_01,fees_03,fees_04' && many.similar.every((x) => x.same_columns === 5 && !x.differ.length), many.similar);
-    // 公共区的来源列是系统加的，不拿来比：两张不相干的公共区表，不会因为来源列一样就算像
+    // 公共区的来源列（六列）是系统加的，不拿来比：四列里只对得上三列的两张，算上来源列就过八成了
     await n.defineDataset({ name: 'pub_a', columns: as(['x1:text', 'x2:text', 'x3:text', 'x4:text']), key: ['x1'] }, ctx(), { provenance: true });
-    const pub = await n.defineDataset({ name: 'pub_b', columns: as(['y1:text', 'y2:text', 'y3:text', 'y4:text']), key: ['y1'] }, ctx(), { provenance: true });
+    const pub = await n.defineDataset({ name: 'pub_b', columns: as(['x1:text', 'x2:text', 'x3:text', 'y4:text']), key: ['x1'] }, ctx(), { provenance: true });
     ok('C7h 系统加的来源列不参加比较', pub.created && !('similar' in pub), pub.similar);
     // 占满时：几乎一样的归成组点出来，接着怎么腾一眼看得到
     const left = BENCH_LIMITS.datasets - (await n.datasets()).length;
