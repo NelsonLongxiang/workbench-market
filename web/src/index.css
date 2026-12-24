@@ -1321,23 +1321,83 @@ body .ant-btn.wm-ck-del:hover, body .ant-btn.wm-ck-del:focus-visible { color: va
 /* MCP 网关：无责任人或长期未用的有效会话行醒目底色（#1221） */
 .ant-table-tbody > tr.wm-row-attention > td { background: var(--wm-color-warning-bg); }
 
-/* #1107 D2：席位会话的 DSH 对话界面。上游组件的样式靠它自己的主题变量，市场没引那一套，
-   这里用市场的变量补上。只认 data- 属性和无障碍名称，不认上游会变的类名。 */
+/* #1107 D2：DSH 对话界面（席位会话的抽屉、「会话」页）。上游组件的样式靠它自己的主题变量，市场没引那一套，
+   这里用市场的变量补上。上游的部分只认 data- 属性和无障碍名称，不认上游会变的类名；消息列表是市场自己画的（ChatView.tsx），用 .wm-chat-*。 */
 .wm-dsh-conversation [data-testid=conversation-seat] { color: var(--wm-color-text-secondary); margin-bottom: var(--wm-space-2); }
 /* 上游的面包屑标题栏在这里是空的，只占一截空白 */
 .wm-dsh-conversation header[data-window-drag] { display: none; }
-.wm-dsh-conversation [data-testid=seat-conversation-refresh],
-.wm-dsh-conversation [data-testid=seat-conversation-older] { padding: var(--wm-space-1) var(--wm-space-3); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); background: var(--wm-color-surface); color: var(--wm-color-text); cursor: pointer; }
-.wm-dsh-conversation [data-testid=seat-conversation-refresh]:disabled,
-.wm-dsh-conversation [data-testid=seat-conversation-older]:disabled { color: var(--wm-color-text-disabled); cursor: default; }
-.wm-dsh-conversation [data-testid=seat-conversation-messages] { display: flex; flex-direction: column; gap: var(--wm-space-2); margin: var(--wm-space-3) 0; padding: 0; list-style: none; }
-.wm-dsh-conversation [data-testid=seat-conversation-message] { align-self: flex-start; max-width: 92%; padding: var(--wm-space-2) var(--wm-space-3); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); background: var(--wm-color-surface); overflow-wrap: anywhere; }
-.wm-dsh-conversation [data-testid=seat-conversation-message][data-role=user] { align-self: flex-end; background: var(--wm-color-primary-subtle); }
-.wm-dsh-conversation [data-composer-card] { border: 1px solid var(--wm-color-border-strong); border-radius: var(--wm-radius-lg); padding: var(--wm-space-2) var(--wm-space-3); background: var(--wm-color-surface); }
+.wm-chat { position: relative; padding: var(--wm-space-3) 0; }
+.wm-chat-top { display: flex; justify-content: center; gap: var(--wm-space-2); margin-bottom: var(--wm-space-3); }
+.wm-chat-top button, .wm-chat-latest { min-height: 32px; padding: 0 var(--wm-space-3); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); background: var(--wm-color-surface); color: var(--wm-color-text); cursor: pointer; font: inherit; font-size: var(--wm-font-size-body-sm); }
+.wm-chat-top button:disabled { color: var(--wm-color-text-disabled); cursor: default; }
+.wm-chat > ol, .wm-chat > .wm-chat-sent { display: flex; flex-direction: column; gap: var(--wm-space-4); margin: 0; padding: 0; list-style: none; }
+.wm-chat > .wm-chat-sent { margin-top: var(--wm-space-4); }
+/* 别人对它说的话有底色，它自己写的没有 */
+.wm-chat li[data-role=user], .wm-chat-sent > li { padding: var(--wm-space-2) var(--wm-space-3); border-radius: var(--wm-radius-lg); background: var(--wm-color-primary-subtle); }
+.wm-chat-sent > li { border: 1px dashed var(--wm-color-border-strong); background: transparent; }
+.wm-chat-by { display: flex; align-items: baseline; gap: var(--wm-space-2); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+.wm-chat-by strong { min-width: 0; overflow-wrap: anywhere; color: var(--wm-color-text); font-weight: var(--wm-font-weight-body-strong); }
+.wm-chat-text { overflow-wrap: anywhere; }
+.wm-chat-text:not(.wm-kn-body) { white-space: pre-wrap; }
+.wm-chat .wm-kn-body { margin-top: 0; }
+.wm-chat .wm-kn-body > :first-child { margin-top: 0; }
+.wm-chat .wm-kn-body > :last-child { margin-bottom: 0; }
+.wm-chat-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.wm-chat-link { min-height: 32px; margin-inline: calc(-1 * var(--wm-space-2)); padding: 0 var(--wm-space-2); border: 0; background: none; color: var(--wm-color-primary); cursor: pointer; font: inherit; font-size: var(--wm-font-size-body-sm); }
+.wm-chat-notes { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+.wm-chat-notes summary { line-height: 32px; cursor: pointer; }
+.wm-chat-notes pre { margin: var(--wm-space-2) 0 0; padding: var(--wm-space-2) var(--wm-space-3); border-radius: var(--wm-radius-md); background: var(--wm-color-page); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wm-chat-problem { margin-top: var(--wm-space-3); padding: var(--wm-space-2) var(--wm-space-3); border-radius: var(--wm-radius-md); background: var(--wm-color-warning-bg); color: var(--wm-color-warning-text); }
+.wm-chat-latest { position: sticky; bottom: calc(var(--wm-chat-seat, 0px) + var(--wm-space-2)); display: block; margin: var(--wm-space-2) auto 0; box-shadow: var(--wm-shadow-1); }
+/* 输入框的内边距上游自己有；它下面放用量的那一条在这里是空的 */
+.wm-dsh-conversation [data-composer-card] { border: 1px solid var(--wm-color-border-strong); border-radius: var(--wm-radius-lg); padding: var(--wm-space-1) 0 0; background: var(--wm-color-surface); }
+.wm-dsh-conversation [data-composer-dock] { display: none; }
 .wm-dsh-conversation [data-composer-card]:focus-within { border-color: var(--wm-color-primary); }
-.wm-dsh-conversation [data-composer-input] { min-height: 48px; outline: none; }
-/* 席位会话只发纯文字，这个按钮本来就是灰的 */
+.wm-dsh-conversation [data-composer-input] { min-height: 24px; outline: none; }
+.wm-dsh-conversation [data-composer-placeholder] { color: var(--wm-color-text-secondary); }
+/* 只发纯文字，这个按钮本来就是灰的 */
 .wm-dsh-conversation button[aria-label="添加文件或调用指令"] { display: none; }
-.wm-dsh-conversation button[aria-label="发送消息"] { display: grid; place-items: center; margin-left: auto; border: 0; border-radius: var(--wm-radius-md); background: var(--wm-color-primary); color: var(--wm-color-surface); cursor: pointer; }
-.wm-dsh-conversation button[aria-label="发送消息"]:disabled { opacity: 0.4; cursor: default; }
+/* 上游的发送、停止只有图标：把字写出来，不用悬停才知道是什么 */
+.wm-dsh-conversation button:is([aria-label="发送消息"], [aria-label="正在发送消息"], [aria-label="排队发送"], [aria-label="插话发送"], [aria-label="停止生成"]) { display: inline-flex; align-items: center; justify-content: center; gap: var(--wm-space-1); width: auto; margin-left: auto; padding: 0 var(--wm-space-3); border: 0; border-radius: var(--wm-radius-md); background: var(--wm-color-primary); color: var(--wm-color-surface); cursor: pointer; font: inherit; }
+.wm-dsh-conversation button:is([aria-label="发送消息"], [aria-label="正在发送消息"], [aria-label="排队发送"], [aria-label="插话发送"])::after { content: "发出"; }
+.wm-dsh-conversation button[aria-label="停止生成"]::after { content: "停下"; }
+.wm-dsh-conversation button:is([aria-label="发送消息"], [aria-label="正在发送消息"], [aria-label="停止生成"]):disabled { opacity: 0.4; cursor: default; }
+/* 「会话」页（只做桌面）：左清单、右窗口，占满一屏，各滚各的，说话框和常用的话一直在底边 */
+.wm-page.wm-ss { height: 100%; }
+.wm-ss > .wm-page-body { flex: 1; display: flex; flex-direction: column; gap: var(--wm-space-3); min-height: 0; padding-bottom: var(--wm-space-4); }
+.wm-ss-two { flex: 1; display: grid; grid-template-columns: minmax(280px, 2fr) minmax(0, 5fr); gap: var(--wm-space-4); min-height: 0; }
+.wm-ss-two > .wm-box { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.wm-ss-find { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: var(--wm-space-2); padding: var(--wm-space-3); border-bottom: 1px solid var(--wm-color-border); }
+.wm-ss-scroll { flex: 1; min-height: 0; overflow: auto; padding-bottom: var(--wm-space-3); }
+.wm-ss-scroll ul { margin: 0; padding: 0; list-style: none; }
+.wm-ss-scroll > p { margin: 0; padding: var(--wm-space-2) var(--wm-space-3); }
+.wm-ss-part { display: flex; align-items: center; gap: var(--wm-space-2); margin: 0; padding: var(--wm-space-3) var(--wm-space-3) var(--wm-space-1); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); font-weight: var(--wm-font-weight-body-strong); }
+.wm-ss-row { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: var(--wm-space-2) var(--wm-space-3); border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.wm-ss-row:focus-visible { outline-offset: -3px; }
+.wm-ss-name { display: flex; align-items: baseline; gap: var(--wm-space-2); }
+.wm-ss-name b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--wm-font-weight-body-strong); }
+.wm-ss-name .ant-typography { flex: none; }
+.wm-ss-quiet { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); overflow-wrap: anywhere; }
+.wm-ss-ask, .wm-ss-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--wm-font-size-body-sm); }
+.wm-ss-ask { color: var(--wm-color-warning-text); }
+.wm-ss-said { color: var(--wm-color-text-secondary); }
+.wm-ss-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-1) var(--wm-space-3); min-height: 36px; padding: var(--wm-space-2) var(--wm-space-4); border-bottom: 1px solid var(--wm-color-border); }
+.wm-ss-head h2 { margin: 0; font-size: var(--wm-font-size-subtitle); overflow-wrap: anywhere; }
+.wm-ss-head > .wm-ss-quiet { flex: 1; }
+.wm-ss-pad { margin: 0; padding: var(--wm-space-4); }
+.wm-ss-chat { flex: 1; min-height: 0; padding: 0 var(--wm-space-4); }
+/* 上游的对话面板按「有确定高度的盒子」排：自己滚动消息，输入框贴底 */
+.wm-ss-chat > div, .wm-ss-chat [data-testid=seat-conversation-frame] { height: 100%; }
+.wm-ss-chat [data-conversation-scroll] { overflow-anchor: none; }
+.wm-ss-chat div:has(> [data-composer-card]) { padding: 0; }
+/* 消息从输入框后面滚过去，圆角外面不能透出来 */
+.wm-ss-chat [data-composer-seat] { background: var(--wm-color-surface); }
+/* 字和「发出」一行；停下另有一个一直看得见的按钮（在窗口标题那一行） */
+.wm-ss-chat [data-composer-card] { flex-direction: row; align-items: flex-end; gap: 0; padding: 0; }
+.wm-ss-chat [data-composer-card] > :last-child { flex: none; container-type: normal; padding: var(--wm-space-1); }
+.wm-ss-chat [data-input-scroll] { flex: 1; align-self: center; }
+.wm-ss-chat button[aria-label="停止生成"] { display: none; }
+.wm-ss-say { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-4) var(--wm-space-3); }
+.wm-ss-say > .ant-segmented { margin-left: auto; }
+@media (max-width: 991px) { .wm-page.wm-ss { height: auto; } .wm-ss-two { grid-template-columns: minmax(0, 1fr); } .wm-ss-two > .wm-box { max-height: 80vh; } }
 

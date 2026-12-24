@@ -39,9 +39,14 @@ function validPin(peer: PinnedPeer | undefined): peer is PinnedPeer {
   return !!peer && peer.status === 'active' && peer.public_key !== '' && peer.key_fingerprint === keyFingerprint(peer.public_key);
 }
 
+/** 读节点最多等这么久 */
+const READ_TIMEOUT_MS = 8_000;
+/** 说话要等得久一点：闲着的会话已经从内存里收起来了，节点先把它叫醒再送话，最长要半分钟 */
+export const PROMPT_TIMEOUT_MS = 45_000;
+
 // Bound the node response before giving it to sdk/user's JSON reader.
-const boundedFetch: typeof fetch = async (input, init) => {
-  const reply = await fetch(input, { ...init, redirect: 'error', signal: AbortSignal.timeout(8_000) });
+const boundedFetch = (timeoutMs: number): typeof fetch => async (input, init) => {
+  const reply = await fetch(input, { ...init, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
   const reader = reply.body?.getReader();
   if (!reader) return reply;
   const parts: Uint8Array[] = [];
@@ -71,7 +76,7 @@ export abstract class NodeDelegateService extends Service {
     this.spec = spec;
   }
 
-  private get peers(): A2aPeerService { return this.ctx.get('a2aPeers') as A2aPeerService; }
+  protected get peers(): A2aPeerService { return this.ctx.get('a2aPeers') as A2aPeerService; }
 
   protected nodeChanged(): UserFailure { return fail(409, this.spec.code + '_node_changed', this.spec.nodeChangedText); }
   protected vaultLocked(): UserFailure { return fail(503, this.spec.code + '_vault_unavailable', '无法读取节点委托凭据，请检查市场凭据库和配对状态'); }
@@ -108,21 +113,21 @@ export abstract class NodeDelegateService extends Service {
 
   /** 节点客户端。代办人只用于节点留痕，不参与授权 */
   protected clientFor(node: PinnedPeer, delegate: NonNullable<Awaited<ReturnType<NodeDelegateService['storedDelegate']>>>['delegate'],
-    actor: { principal: string; display_name: string }) {
+    actor: { principal: string; display_name: string }, timeoutMs = READ_TIMEOUT_MS) {
     return createUserClient({
       baseUrl: node.root_url, delegate,
       onBehalfOf: {
         id: actor.principal.length <= 64 ? actor.principal : 'wm:' + createHash('sha256').update(actor.principal).digest('base64url'),
         name: [...actor.display_name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\[\]]/gu, '').trim()].slice(0, 32).join('') || '市场用户',
       },
-      fetch: boundedFetch,
+      fetch: boundedFetch(timeoutMs),
     });
   }
 
   private async pairingRequest(peer: PinnedPeer, fields: JsonObject): Promise<UserResult<{ body: JsonObject }>> {
     const failed = (status: number) => fail(status, this.spec.code + '_pairing_failed', '节点未能完成配对请求');
     try {
-      const reply = await boundedFetch(peer.root_url + PAIR_PATH, {
+      const reply = await boundedFetch(READ_TIMEOUT_MS)(peer.root_url + PAIR_PATH, {
         method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify(fields),
       });
       const body: unknown = await reply.json();

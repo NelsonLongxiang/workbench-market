@@ -1,5 +1,5 @@
-import type { OwnerAction, PageOptions, UserResult } from 'market-a2a-user-sdk/sdk/user';
-import { fail, NodeDelegateService, nodeFailure, object, type JsonObject } from './node-delegate.ts';
+import type { createUserClient, OwnerAction, PageOptions, UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
+import { fail, NodeDelegateService, nodeFailure, object, PROMPT_TIMEOUT_MS, type DelegateSpec, type JsonObject } from './node-delegate.ts';
 import type { SeatKey, TeamService } from './team.ts';
 import { executeConversationDecision, parseConversationDecision } from './conversation-work-decisions.ts';
 
@@ -7,7 +7,11 @@ import { executeConversationDecision, parseConversationDecision } from './conver
 const SEAT_SESSION_SCOPE: readonly OwnerAction[] = Object.freeze([
   'session.list', 'session.read', 'session.prompt', 'session.stop',
 ]);
-const SESSION_ID = /^session-[0-9a-f][0-9a-f-]{7,63}$/i;
+/** 这份委托在节点上的名字和凭据条目：席位会话配对一次，属主的会话页用的也是它 */
+export const SEAT_SESSION_DELEGATE: Pick<DelegateSpec, 'scope' | 'pairName' | 'titlePrefix'> = Object.freeze({
+  scope: SEAT_SESSION_SCOPE, pairName: 'WorkBench Market seat sessions', titlePrefix: 'Market seat sessions',
+});
+export const SESSION_ID = /^session-[0-9a-f][0-9a-f-]{7,63}$/i;
 /**
  * 先叫醒再说（#1107 12-20 现场体验）：节点的 steer 只插进正在跑的那一轮，queue 只排到下一轮；席位闲着时两种都不会让它开新的一轮，
  * 本人说的话就一直挂着。节点的 trigger 在席位空闲时把这句话送进去并叫醒它（同一个 session.prompt 权限）。
@@ -20,9 +24,53 @@ const TRIGGER_FALLBACK = new Set(['busy', 'no-idle-signal', 'mode']);
  */
 export const ASK_FIRST_LINE = '【工作台市场·本人对自己的助理】你是我的助理。要动手改任何东西（写数据、改文件、发消息、提交、派单）之前，先在这里说清要做什么、会改哪些，等我回「同意」再做；只是查看或回答的，不用问。';
 
-type SeatOperation = { kind: 'read'; page: PageOptions }
+export type SessionOperation = { kind: 'read'; page: PageOptions }
   | { kind: 'steer' | 'queue'; text: string; requestId: string }
   | { kind: 'stop'; requestId: string };
+type SessionClient = ReturnType<typeof createUserClient>;
+
+/**
+ * 对一个已经认准的会话做一件事：读一页、说一句、停当前轮。席位会话（本人、负责人）和属主的会话页（node-sessions.ts）共用这一处。
+ * still 问的是「这个人此刻还许不许、节点还是不是那一个」：等过节点之后、把内容交出去或再发一次之前都要问，不行就回它给的话。
+ */
+export async function actOnSession(client: SessionClient, id: string, op: SessionOperation, secret: string, still: () => UserFailure | undefined): Promise<UserResult<JsonObject>> {
+  if (op.kind === 'read') {
+    const result = await client.read(id, op.page);
+    if (!result.ok) return nodeFailure(result, secret);
+    const gone = still();
+    if (gone) return gone;
+    const { from, to, total, stale } = result;
+    if (![from, to, total].every(Number.isSafeInteger) || from < 0 || to < from || total < to || typeof stale !== 'boolean' ||
+        !Array.isArray(result.entries) || result.entries.length > 100 || result.entries.length !== to - from) {
+      return fail(502, 'seat_session_node_response', '节点返回了无效会话页');
+    }
+    const entries = result.entries.filter((row, offset) => object(row) && row.i === from + offset &&
+      (row.role === 'user' || row.role === 'assistant') && typeof row.text === 'string')
+      .map(row => ({ i: row.i, role: row.role, text: row.text, ...(Number.isFinite(row.time) ? { time: row.time } : {}) }));
+    if (entries.length !== result.entries.length) return fail(502, 'seat_session_node_response', '节点返回了无效会话条目');
+    return { ok: true, entries, total, from, to, stale };
+  }
+  if (op.kind === 'stop') {
+    const result = await client.stop(id, { requestId: op.requestId });
+    if (!result.ok) return nodeFailure(result, secret);
+    if (typeof result.stopped !== 'boolean') return fail(502, 'seat_session_node_response', '节点返回了无效停止结果');
+    return { ok: true, stopped: result.stopped, replayed: result.replayed === true };
+  }
+  const delivered = op.kind === 'steer' ? 'steered' : 'queued';
+  // SDK 的类型只写了 steer / queue；trigger 走同一条路由、同一个 session.prompt 权限，节点按 mode 分
+  const woke = await client.prompt(id, { mode: 'trigger' as unknown as 'steer', text: op.text, requestId: op.requestId });
+  if (woke.ok) {
+    if (woke.delivered !== 'steered') return fail(502, 'seat_session_node_response', '节点返回了无效操作结果');
+    return { ok: true, delivered, woken: (woke as { woken?: unknown }).woken === true, replayed: woke.replayed === true };
+  }
+  if (!TRIGGER_FALLBACK.has(String(woke.code))) return nodeFailure(woke, secret);
+  const gone = still();
+  if (gone) return gone;
+  const result = await client.prompt(id, { mode: op.kind, text: op.text, requestId: op.requestId });
+  if (!result.ok) return nodeFailure(result, secret);
+  if (result.delivered !== delivered) return fail(502, 'seat_session_node_response', '节点返回了无效操作结果');
+  return { ok: true, delivered, woken: false, replayed: result.replayed === true };
+}
 
 function sameSeat(a: SeatKey, b: SeatKey): boolean {
   return a.host === b.host && a.team === b.team && a.seat === b.seat && a.seat_id === b.seat_id;
@@ -46,9 +94,7 @@ function hasNoSession(response: unknown): boolean {
 export class SeatSessionService extends NodeDelegateService {
   constructor(ctx: any) {
     super(ctx, 'seatSessions', {
-      scope: SEAT_SESSION_SCOPE,
-      pairName: 'WorkBench Market seat sessions',
-      titlePrefix: 'Market seat sessions',
+      ...SEAT_SESSION_DELEGATE,
       code: 'seat_session',
       blocked: 'seat-session',
       nodeChangedText: '节点或席位绑定已变化，请重新打开会话',
@@ -58,7 +104,7 @@ export class SeatSessionService extends NodeDelegateService {
 
   private get teams(): TeamService { return this.ctx.get('teams') as TeamService; }
 
-  async execute(principal: string, seat: SeatKey, op: SeatOperation): Promise<UserResult<JsonObject>> {
+  async execute(principal: string, seat: SeatKey, op: SessionOperation): Promise<UserResult<JsonObject>> {
     const target = this.teams.resolveSeatSessionTarget(principal, seat);
     if (!target.ok) return fail(target.http, target.code, target.message);
     const audit = <T extends UserResult<JsonObject>>(result: T): T => {
@@ -81,7 +127,7 @@ export class SeatSessionService extends NodeDelegateService {
       const current = this.teams.resolveSeatSessionTarget(principal, seat, target.node);
       return current.ok && sameSeat(current.seat, target.seat) && this.current(node) ? current : undefined;
     };
-    const clientFor = (actor: typeof target.actor) => this.clientFor(node, stored.delegate, actor);
+    const clientFor = (actor: typeof target.actor, timeoutMs?: number) => this.clientFor(node, stored.delegate, actor, timeoutMs);
     const beforeList = recheck();
     if (!beforeList) return audit(this.nodeChanged());
     const listed = await clientFor(beforeList.actor).sessions({ team: beforeList.seat.seat });
@@ -103,41 +149,9 @@ export class SeatSessionService extends NodeDelegateService {
       return audit(result.body.ok === true ? { ...result.body, ok: true, conversation_decision: true } :
         fail(result.status, String(result.body.error), '指令未执行，请确认事项状态、权限和输入。'));
     }
-    const client = clientFor(beforeAction.actor);
-    if (op.kind === 'read') {
-      const result = await client.read(id, op.page);
-      if (!result.ok) return audit(nodeFailure(result, stored.secret));
-      if (!recheck()) return audit(this.nodeChanged());
-      const { from, to, total, stale } = result;
-      if (![from, to, total].every(Number.isSafeInteger) || from < 0 || to < from || total < to || typeof stale !== 'boolean' ||
-          !Array.isArray(result.entries) || result.entries.length > 100 || result.entries.length !== to - from) {
-        return audit(fail(502, 'seat_session_node_response', '节点返回了无效会话页'));
-      }
-      const entries = result.entries.filter((row, offset) => object(row) && row.i === from + offset &&
-        (row.role === 'user' || row.role === 'assistant') && typeof row.text === 'string')
-        .map(row => ({ i: row.i, role: row.role, text: row.text, ...(Number.isFinite(row.time) ? { time: row.time } : {}) }));
-      if (entries.length !== result.entries.length) return audit(fail(502, 'seat_session_node_response', '节点返回了无效会话条目'));
-      return audit({ ok: true, entries, total, from, to, stale });
-    }
-    if (op.kind === 'stop') {
-      const result = await client.stop(id, { requestId: op.requestId });
-      if (!result.ok) return audit(nodeFailure(result, stored.secret));
-      if (typeof result.stopped !== 'boolean') return audit(fail(502, 'seat_session_node_response', '节点返回了无效停止结果'));
-      return audit({ ok: true, stopped: result.stopped, replayed: result.replayed === true });
-    }
-    const delivered = op.kind === 'steer' ? 'steered' : 'queued';
-    const text = this.teams.assistantAssignment(principal, target.seat) !== null ? ASK_FIRST_LINE + '\n' + op.text : op.text;
-    // SDK 的类型只写了 steer / queue；trigger 走同一条路由、同一个 session.prompt 权限，节点按 mode 分
-    const woke = await client.prompt(id, { mode: 'trigger' as unknown as 'steer', text, requestId: op.requestId });
-    if (woke.ok) {
-      if (woke.delivered !== 'steered') return audit(fail(502, 'seat_session_node_response', '节点返回了无效操作结果'));
-      return audit({ ok: true, delivered, woken: (woke as { woken?: unknown }).woken === true, replayed: woke.replayed === true });
-    }
-    if (!TRIGGER_FALLBACK.has(String(woke.code))) return audit(nodeFailure(woke, stored.secret));
-    if (!recheck()) return audit(this.nodeChanged());
-    const result = await client.prompt(id, { mode: op.kind, text, requestId: op.requestId });
-    if (!result.ok) return audit(nodeFailure(result, stored.secret));
-    if (result.delivered !== delivered) return audit(fail(502, 'seat_session_node_response', '节点返回了无效操作结果'));
-    return audit({ ok: true, delivered, woken: false, replayed: result.replayed === true });
+    const says = op.kind === 'steer' || op.kind === 'queue';
+    const todo = says && this.teams.assistantAssignment(principal, target.seat) !== null ? { ...op, text: ASK_FIRST_LINE + '\n' + op.text } : op;
+    const client = clientFor(beforeAction.actor, says ? PROMPT_TIMEOUT_MS : undefined);
+    return audit(await actOnSession(client, id, todo, stored.secret, () => (recheck() ? undefined : this.nodeChanged())));
   }
 }

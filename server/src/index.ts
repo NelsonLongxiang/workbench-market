@@ -65,6 +65,7 @@ import { registerWorkItemRoutes } from './routes/work-items.ts';
 import { registerWorkItemAttachmentRoutes } from './routes/work-item-attachments.ts';
 import { registerRosterRoutes } from './routes/a2a-roster.ts';
 import { registerNodeDecisionRoutes } from './routes/node-decisions.ts';
+import { registerNodeSessionRoutes } from './routes/node-sessions.ts';
 import { registerSettingsRoutes } from './routes/settings.ts';
 import { settingsViewsLeak } from './settings-view.ts';
 import { registerAdminTokenRoutes } from './routes/admin-token.ts';
@@ -2301,6 +2302,7 @@ registerWorkItemRoutes(http, { markAdmin, adminGuard, adminTokenOk: (req) => adm
 registerWorkItemAttachmentRoutes(http, { markAdmin, adminGuard, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 「安排一件事」的附件：上传、人读（跟事项走）、接单节点凭回执令牌取
 registerRosterRoutes(http, { markAdmin, adminGuard, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 阶段七：团队名册的读（登录即可读，只有席位信息）
 registerNodeDecisionRoutes(http, { markAdmin, adminGuard, adminActor, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // #1107 A：市场页确认节点决策卡
+registerNodeSessionRoutes(http, (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req))); // 属主的会话页：各节点的会话，看过程、说一句
 
 // ---------- 扩展（WM_EXTENSIONS_DIR）：挂在身份/写门之后、SPA 回落之前；加载失败拒绝启动 ----------
 try {

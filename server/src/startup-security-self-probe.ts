@@ -217,6 +217,7 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       { id: 'market.teams.reassign-anonymous', target: m, surface: 'market', method: 'POST', path: '/api/teams/reassign', body: '{"host":"00000000","team":"","seat":"selfprobe/00000000","principal":"user:selfprobe"}', origin: true, headers: REMOTE_ANON, status: 401 },
       { id: 'market.a2a-decision-card.decide-anonymous', target: m, surface: 'market', method: 'POST', path: '/api/a2a/decision-cards/decide', body: '{}', origin: true, headers: REMOTE_ANON, status: 401 },
       { id: 'market.teams.seat-session-anonymous', target: m, surface: 'market', method: 'POST', path: '/api/teams/seat-session', body: '{}', origin: true, headers: REMOTE_ANON, status: 401 },
+      { id: 'market.node-sessions.anonymous-read', target: m, surface: 'market', method: 'GET', path: '/api/node-sessions', headers: REMOTE_ANON, status: 401 },
       { id: 'market.teams.conversation-decision-anonymous', target: m, surface: 'market', method: 'POST', path: '/api/teams/seat-session', body: JSON.stringify({ action: 'queue', text: '/验收 wi_self_probe', request_id: 'self-probe' }), origin: true, headers: REMOTE_ANON, status: 401 },
       // 台数据：远程匿名不带台令牌读不到任何台的数据（守卫先于查台，台不存在也是 403；登录门开着时登录门先拦 401）。
       // WM_APP_DATA_READ=warn 是上线过渡，读照旧放行，这一行不跑

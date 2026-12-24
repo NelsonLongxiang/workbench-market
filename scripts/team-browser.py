@@ -536,7 +536,9 @@ with sync_playwright() as p:
         if session_state['mode'] == 'off':
             return fake(r, {'ok': False, 'code': 'outbound_off', 'error': '对外已断开'}, 503)
         if 'before' in query:
-            return fake(r, {'ok': True, 'from': 0, 'to': 1, 'total': 2, 'stale': True, 'entries': [{'i': 0, 'role': 'user', 'text': '合成旧消息'}]})
+            # 和真节点一样：给的是这一条之前的全部
+            to = int(query['before'][0])
+            return fake(r, {'ok': True, 'from': 0, 'to': to, 'total': 2, 'stale': True, 'entries': [{'i': 0, 'role': 'user', 'text': '合成旧消息'}, {'i': 1, 'role': 'assistant', 'text': '<b>合成最新消息</b>'}][:to]})
         if session_state.get('echo'):
             return fake(r, {'ok': True, 'from': 2, 'to': 3, 'total': 3, 'stale': False, 'entries': [{'i': 2, 'role': 'user', 'text': session_state['echo']}]})
         return fake(r, {'ok': True, 'from': 1, 'to': 2, 'total': 2, 'stale': False, 'entries': [{'i': 1, 'role': 'assistant', 'text': '<b>合成最新消息</b>'}]})
@@ -617,7 +619,7 @@ with sync_playwright() as p:
         if round_ == '第一次':
             pg.get_by_test_id('seat-conversation-older').click()
             expect(messages).to_have_count(2)
-            check('D2 读更早：带 before 游标请求，接在前面', requests[-1][1].get('before') == ['1'] and '合成旧消息' in messages.first.inner_text())
+            check('D2 读更早：带 before 游标请求（多要一条和手上的对得上），接在前面', requests[-1][1].get('before') == ['2'] and '合成旧消息' in messages.first.inner_text())
             look = host.evaluate("""(h) => {
               const css = (s) => { const e = h.querySelector(s); return e ? getComputedStyle(e) : null; };
               const bg = (role) => css(`[data-testid=seat-conversation-message][data-role=${role}]`)?.backgroundColor;

@@ -86,8 +86,8 @@ const manifestLiteralRoutes = BUILT_IN_ROUTE_MANIFEST
   .map((e) => e.path)
   .sort();
 ok(
-  '纯数据路由清单与冻结基线 scripts/route-baseline.json 28 条字面量路由 1:1 完全一致（生命周期全景 12-21 清退后少一条）',
-  JSON.stringify(manifestLiteralRoutes) === JSON.stringify(baselineLiteralRoutes) && manifestLiteralRoutes.length === 28,
+  '纯数据路由清单与冻结基线 scripts/route-baseline.json 29 条字面量路由 1:1 完全一致',
+  JSON.stringify(manifestLiteralRoutes) === JSON.stringify(baselineLiteralRoutes) && manifestLiteralRoutes.length === 29,
   JSON.stringify({ manifestCount: manifestLiteralRoutes.length, baselineCount: baselineLiteralRoutes.length }),
 );
 ok(
@@ -102,7 +102,7 @@ ok(
   '清单不含 /apps/ 沙箱路径与 /api/ 服务端路径',
   BUILT_IN_ROUTE_MANIFEST.every((e) => !e.path.startsWith('/apps') && !e.path.startsWith('/api')),
 );
-ok('manifestPageSegments 提取 18 个一级路由段（没有 lifecycle）', manifestPageSegments().length === 18 && !manifestPageSegments().includes('lifecycle'), JSON.stringify(manifestPageSegments()));
+ok('manifestPageSegments 提取 19 个一级路由段（没有 lifecycle）', manifestPageSegments().length === 19 && !manifestPageSegments().includes('lifecycle'), JSON.stringify(manifestPageSegments()));
 
 // 1b. 清单拒绝反例
 const dupPath = validateRouteManifest([
@@ -471,9 +471,9 @@ try {
   // 5a. 内置路由清单注册 + StrictMode 双挂载释放零泄漏
   const disposeBuiltIn1 = host.registerBuiltInRoutes();
   ok(
-    'ShellHost.registerBuiltInRoutes 完整挂入 30 条冻结路由并触发订阅',
+    'ShellHost.registerBuiltInRoutes 完整挂入 31 条冻结路由并触发订阅',
     host.getRoutes().length === BUILT_IN_ROUTE_MANIFEST.length
-      && host.getRoutes().length === 30
+      && host.getRoutes().length === 31
       && Object.isFrozen(host.getRoutes())
       && host.getRoutes().every((r) => r.source === 'built-in' && Object.isFrozen(r))
       && notifyCount > 0,
@@ -487,7 +487,7 @@ try {
   const dA = host.registerBuiltInRoutes();
   dA();
   const dB = host.registerBuiltInRoutes();
-  ok('StrictMode 重挂后路由数量精确为 30 且无重复', host.getRoutes().length === 30);
+  ok('StrictMode 重挂后路由数量精确为 31 且无重复', host.getRoutes().length === 31);
   dB();
   unsub();
   ok('StrictMode 全释放后无孤儿路由与泄漏监听', host.getRoutes().length === 0 && host.listenerCount() === 0);
@@ -649,7 +649,7 @@ try {
     'mountWithGate 通过门控后完整挂入内置路由与插槽，释放后全部清零',
     okMount.activated === true
       && okGate.activated() === true
-      && okHost.getRoutes().length === 30
+      && okHost.getRoutes().length === 31
       && okHost.getSlots('shell.footer').length === 1,
   );
   okMount.dispose();
@@ -1493,6 +1493,7 @@ try {
     ['wm.group.market', ['wm.page.market', 'wm.page.market-manage', 'wm.page.market-workbench-detail', 'wm.page.market-skill-detail']],
     ['wm.group.sops', ['wm.page.sops', 'wm.page.sop-space', 'wm.page.sop-run-detail']],
     ['wm.group.work-items', ['wm.page.attention', 'wm.page.work-items', 'wm.page.work-item-detail']],
+    ['wm.group.sessions', ['wm.page.sessions']],
     ['wm.group.lifecycle-tools', ['wm.page.mcp-gateways', 'wm.page.bench-mcp', 'wm.page.bench-datasets']],
     ['wm.group.settings', ['wm.page.vault', 'wm.page.types', 'wm.page.settings']],
     ['wm.group.fallbacks', ['wm.page.dev-bench-blocks', 'wm.page.fallback']],

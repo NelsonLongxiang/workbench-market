@@ -230,6 +230,9 @@
       "GET /api/a2a/teams  -> a2a.teams-read  read",
       "POST /api/a2a/decision-cards/decide  -> a2a.decision-card-decide  decide  （状态码不代表授权：只认同源登录的本人：属主，或卡出自自己的助理；节点也会拒绝）",
       "POST /api/a2a/decision-cards/pair  -> a2a.decision-card-pair  admin  （状态码不代表授权：由路由判市场属主，并核当前对端登记与配对状态）",
+      "GET /api/node-sessions  -> node-session.list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "GET /api/node-sessions/messages  -> node-session.read  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "POST /api/node-sessions/messages  -> node-session.write  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/skills/:slug/install  -> skill.install  admin",
       "GET /api/skills/:slug/verify  -> skill.verify  read",
       "POST /api/skills/:slug/install/:ledgerId/revoke  -> skill.install-revoke  admin",
@@ -811,6 +814,27 @@
         "why": "「安排一件事」只认人：建立人就是提需求的本人。任何启用的人都能安排（不靠角色给写权限）；管理口令、本机命令行、席位都不是人，一律不能"
       },
       {
+        "action": "node-session.list",
+        "only": [
+          "owner"
+        ],
+        "why": "各节点上有哪些会话只给属主看：会话里是各处的业务内容，管理层、系统管理员也看不到；管理口令、本机命令行都不是属主本人"
+      },
+      {
+        "action": "node-session.read",
+        "only": [
+          "owner"
+        ],
+        "why": "一个会话的最近过程只给属主看，理由同上"
+      },
+      {
+        "action": "node-session.write",
+        "only": [
+          "owner"
+        ],
+        "why": "对会话说一句、停它的当前轮只有属主能做：话是以属主代办人的名义送到节点上的"
+      },
+      {
         "action": "person-delegations.list",
         "only": [
           "person"
@@ -1090,6 +1114,7 @@
       "work-item",
       "work-items",
       "workbench-event",
+      "node-session",
       "bench-store",
       "knowledge",
       "area",

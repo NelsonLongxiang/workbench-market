@@ -12,7 +12,7 @@
  * 不用再动服务端。
  */
 
-import { readSeatSession, sendSeatAction, type SeatTarget, type SessionPage } from '../seat-session.ts';
+import { readSeatSession, sendSeatAction, type SeatAction, type SeatTarget, type SessionPage, type SessionResult } from '../seat-session.ts';
 
 /** ui-conversation 需要的消息形状（TODO(conversation-live)：与 rc.5 包的实际 props 对齐后收紧字段名）。 */
 export type ConversationMessage = {
@@ -20,6 +20,8 @@ export type ConversationMessage = {
   readonly i: number;
   readonly role: 'user' | 'assistant';
   readonly text: string;
+  /** 毫秒；节点没给就没有 */
+  readonly time?: number;
 };
 
 /** 数据源对外契约：ui-conversation 只看这两个动作（TODO(conversation-live)：包若要 streaming/stop 再扩）。 */
@@ -27,9 +29,9 @@ export interface ConversationDataSource {
   /** 从游标往前读一页（更早的方向）。 */
   readonly readPage: (before: number | undefined, signal: AbortSignal) => Promise<ConversationPage>;
   /** 插话或排队（steer/queue）。 */
-  readonly send: (text: string, mode: 'steer' | 'queue', signal: AbortSignal) => Promise<Result<string>>;
+  readonly send: (text: string, mode: 'steer' | 'queue', signal: AbortSignal) => Promise<SessionResult<string>>;
   /** 停掉当前会话动作。 */
-  readonly stop: (signal: AbortSignal) => Promise<Result<string>>;
+  readonly stop: (signal: AbortSignal) => Promise<SessionResult<string>>;
 }
 
 export type ConversationPage = {
@@ -42,23 +44,32 @@ export type ConversationPage = {
   readonly problem?: { readonly text: string; readonly unavailable: boolean };
 };
 
-type Result<T> = { ok: true; data: T; decision?: boolean } | { ok: false; text: string; unavailable: boolean };
-
 const toMessages = (page: SessionPage): readonly ConversationMessage[] =>
-  page.entries.map((e) => ({ i: e.i, role: e.role, text: e.text }));
+  page.entries.map((e) => ({ i: e.i, role: e.role, text: e.text, ...(e.time === undefined ? {} : { time: e.time }) }));
+
+/** 一个会话的读一页和说一句（席位会话、各节点的会话都是这两个动作），收成数据源 */
+export interface SessionChannel {
+  readonly read: (before: number | undefined, signal: AbortSignal) => Promise<SessionResult<SessionPage>>;
+  readonly act: (action: SeatAction, signal: AbortSignal) => Promise<SessionResult<string>>;
+}
 
 /** 用市场现有席位会话通道造一个数据源（纯复用，无新服务端面）。 */
-export function createSeatConversationDataSource(target: SeatTarget): ConversationDataSource {
+export const createSeatConversationDataSource = (target: SeatTarget): ConversationDataSource => conversationDataSource({
+  read: (before, signal) => readSeatSession(target, before, signal),
+  act: (action, signal) => sendSeatAction(target, action, signal),
+});
+
+export function conversationDataSource(channel: SessionChannel): ConversationDataSource {
   return {
     readPage: async (before, signal) => {
-      // readSeatSession 返回 Result<SessionPage>；不 ok 时把问题归一成空页 + stale（渲染层据 stale 显问题，同自研 drawer 的做法）
-      const result = await readSeatSession(target, before, signal);
+      // 不 ok 时把问题归一成空页 + stale（渲染层据 stale 显问题，同自研 drawer 的做法）
+      const result = await channel.read(before, signal);
       if (!result.ok) return { messages: [], from: 0, to: 0, total: 0, stale: true, problem: { text: result.text, unavailable: result.unavailable } };
       const page = result.data;
       return { messages: toMessages(page), from: page.from, to: page.to, total: page.total, stale: page.stale };
     },
-    send: (text, mode, signal) => sendSeatAction(target, { action: mode, text }, signal),
-    stop: (signal) => sendSeatAction(target, { action: 'stop' }, signal),
+    send: (text, mode, signal) => channel.act({ action: mode, text }, signal),
+    stop: (signal) => channel.act({ action: 'stop' }, signal),
   };
 }
 

@@ -216,7 +216,7 @@ export function registerGrantRoutes(app: HttpService, deps: GrantRouteDeps): voi
     });
   }));
 
-  // 「谁能做什么」的角色矩阵：角色 × 七大块 × 看/做/拍板/管理，服务端从角色定义算，前端不自己拼
+  // 「谁能做什么」的角色矩阵：角色 × 各大块 × 看/做/拍板/管理，服务端从角色定义算，前端不自己拼
   app.get('/api/roles/matrix', { action: 'role.matrix', kind: 'admin' }, route(async (req, res) => {
     if (!(await actorOf(req, res))) return;
     const roles = grants().roles();

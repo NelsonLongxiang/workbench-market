@@ -1,0 +1,246 @@
+{
+  "domain": "node-sessions",
+  "what": "会话页（只给市场属主）。response 由 scripts/route-replay-test.mjs --record 写入，不手改。登录人、节点、会话都是合成的；越权、节点变更、对外断开这些在 scripts/node-sessions-test.mjs。",
+  "routes": ["GET /api/node-sessions", "GET /api/node-sessions/messages", "POST /api/node-sessions/messages"],
+  "exempt": [],
+  "scenarios": [
+    {
+      "name": "owner",
+      "what": "root-admin 持属主授予，alpha 是普通员工；登记了一个合成节点，配对走真实路由。",
+      "env": {},
+      "clock": "2030-01-01T00:00:00Z",
+      "fixtures": ["identity-fake", "seat-sessions-fake"],
+      "seed": [
+        {
+          "table": "a2a_peers",
+          "row": { "id": "peer_f6d0", "root_url": "https://seat-session.synthetic.invalid", "zone": "fixture", "name": "合成节点", "status": "active", "key_fingerprint": "sha256:f6d036fb951b9d0ec1598853f5f9583146241eff5aaeb91d355d38f588ab0aad", "public_key": "MCowBQYDK2VwAyEAbjLBl0Hwr4JgYSrpn9E9ijiURyLgiWTdI5c49VKmFTs=", "registered_by": "seed", "registered_at": "2030-01-01T00:00:00Z", "updated_at": "2030-01-01T00:00:00Z" }
+        }
+      ],
+      "steps": [
+        {
+          "id": "nodes-anonymous",
+          "route": "GET /api/node-sessions",
+          "class": "unauthorized",
+          "what": "没登录：401",
+          "request": { "method": "GET", "path": "/api/node-sessions", "headers": { "x-forwarded-for": "192.0.2.99" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "nodes-staff",
+          "route": "GET /api/node-sessions",
+          "class": "unauthorized",
+          "what": "普通员工：403",
+          "request": { "method": "GET", "path": "/api/node-sessions", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 403, "code": "node_session_owner_required", "error": "只有市场属主能看各节点的会话" }
+          }
+        },
+        {
+          "id": "nodes-before-pair",
+          "route": "GET /api/node-sessions",
+          "class": "normal",
+          "what": "节点登记着，还没接通",
+          "request": { "method": "GET", "path": "/api/node-sessions", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "98", "etag": "W/\"62-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "paired": false }] }
+          }
+        },
+        {
+          "id": "pair-start",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/teams/seat-session/pair", "json": { "action": "start", "peer_id": "peer_f6d0" } },
+          "save": { "pair_handle": "handle" },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "pair-poll",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/teams/seat-session/pair", "json": { "action": "poll", "handle": "{{pair_handle}}" } },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "nodes",
+          "route": "GET /api/node-sessions",
+          "class": "normal",
+          "what": "接通了",
+          "request": { "method": "GET", "path": "/api/node-sessions", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "97", "etag": "W/\"61-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "paired": true }] }
+          }
+        },
+        {
+          "id": "sessions",
+          "route": "GET /api/node-sessions",
+          "class": "normal",
+          "what": "这个节点上的会话",
+          "request": { "method": "GET", "path": "/api/node-sessions?node=peer_f6d0", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "193", "etag": "W/\"c1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "sessions": [{ "id": "session-11223344-0000-0000-0000-aabbccddeeff", "name": "session-11223344-0000-0000-0000-aabbccddeeff", "harness": "dsh", "state": "idle", "here": true }], "truncated": false }
+          }
+        },
+        {
+          "id": "sessions-bad-node",
+          "route": "GET /api/node-sessions",
+          "class": "invalid",
+          "what": "节点编号写法不对：400",
+          "request": { "method": "GET", "path": "/api/node-sessions?node=..%2Fother", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "51", "etag": "W/\"33-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node 写法不对", "code": "node_invalid" }
+          }
+        },
+        {
+          "id": "read-anonymous",
+          "route": "GET /api/node-sessions/messages",
+          "class": "unauthorized",
+          "what": "没登录：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/messages?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff", "headers": { "x-forwarded-for": "192.0.2.99" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "read-staff",
+          "route": "GET /api/node-sessions/messages",
+          "class": "unauthorized",
+          "what": "普通员工：403",
+          "request": { "method": "GET", "path": "/api/node-sessions/messages?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 403, "code": "node_session_owner_required", "error": "只有市场属主能看各节点的会话" }
+          }
+        },
+        {
+          "id": "read-bad-page",
+          "route": "GET /api/node-sessions/messages",
+          "class": "invalid",
+          "what": "一页太多：400",
+          "request": {
+            "method": "GET",
+            "path": "/api/node-sessions/messages?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&limit=101",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "53", "etag": "W/\"35-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "limit 超出范围", "code": "limit_invalid" }
+          }
+        },
+        {
+          "id": "read",
+          "route": "GET /api/node-sessions/messages",
+          "class": "normal",
+          "what": "最近过程",
+          "request": {
+            "method": "GET",
+            "path": "/api/node-sessions/messages?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&limit=20",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "122", "etag": "W/\"7a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "entries": [{ "i": 0, "role": "user", "text": "replay synthetic transcript" }], "total": 1, "from": 0, "to": 1, "stale": false }
+          }
+        },
+        {
+          "id": "stop-anonymous",
+          "route": "POST /api/node-sessions/messages",
+          "class": "unauthorized",
+          "what": "没登录：写请求总门拒",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/messages",
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "action": "stop", "request_id": "replay" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "stop-staff",
+          "route": "POST /api/node-sessions/messages",
+          "class": "unauthorized",
+          "what": "普通员工：写请求总门拒",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/messages",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "action": "stop", "request_id": "replay" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "say-empty",
+          "route": "POST /api/node-sessions/messages",
+          "class": "invalid",
+          "what": "没写要说的话：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/messages",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "action": "queue", "request_id": "replay", "text": "  " }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "80", "etag": "W/\"50-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "要说的话须为 1 到 8000 字", "code": "node_session_text_invalid" }
+          }
+        },
+        {
+          "id": "stop",
+          "route": "POST /api/node-sessions/messages",
+          "class": "normal",
+          "what": "停当前轮",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/messages",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "action": "stop", "request_id": "replay" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "43", "etag": "W/\"2b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "stopped": true, "replayed": false }
+          }
+        }
+      ]
+    }
+  ]
+}

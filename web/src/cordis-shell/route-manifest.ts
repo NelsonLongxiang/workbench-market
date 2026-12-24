@@ -30,6 +30,7 @@ export type BuiltInRoutePluginId =
   | 'wm.page.attention'
   | 'wm.page.work-items'
   | 'wm.page.work-item-detail'
+  | 'wm.page.sessions'
   | 'wm.page.mcp-gateways'
   | 'wm.page.bench-mcp'
   | 'wm.page.bench-datasets'
@@ -58,7 +59,7 @@ export interface DynamicRouteSource {
 
 /**
  * 市场内置页面路由贡献清单（按匹配顺序排列）。
- * 与冻结基线 scripts/route-baseline.json 保持 1:1 对应（不含 devOnly 与 fallback `*` 时共 29 条字面量路由）。
+ * 与冻结基线 scripts/route-baseline.json 保持 1:1 对应（不含 devOnly 与 fallback `*` 时共 30 条字面量路由）。
  */
 export const BUILT_IN_ROUTE_MANIFEST: readonly BuiltInRouteContribution[] = Object.freeze([
   // 验收一次性票据的回跳页（#1582）：登录后自动签票再回跳托管应用，无侧栏、不弹确认
@@ -88,6 +89,7 @@ export const BUILT_IN_ROUTE_MANIFEST: readonly BuiltInRouteContribution[] = Obje
   Object.freeze({ pluginId: 'wm.page.attention', path: '/attention', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.work-items', path: '/work-items', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.work-item-detail', path: '/work-items/:id', layout: 'shell' }),
+  Object.freeze({ pluginId: 'wm.page.sessions', path: '/sessions', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.mcp-gateways', path: '/mcp-gateways', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.bench-mcp', path: '/bench-mcp/:bench', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.bench-datasets', path: '/bench-datasets/:bench', layout: 'shell' }),

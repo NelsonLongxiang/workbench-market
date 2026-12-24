@@ -281,6 +281,10 @@ export const NARROWED: readonly NarrowedAction[] = [
   { action: 'area.spec-set', only: ['owner', 'local-cli'], scopedHolder: 'area-spec', why: '定规范是硬规则，角色覆盖不算：只认属主（本机命令行在这里算属主），和持本领域 area-spec 授予（范围正好是 area:<领域>）的人；后者由路由按对象判' },
   { action: 'report.dimension-set', only: ['owner', 'local-cli'], scopedHolder: 'area-report', why: '定报告维度（建维度、发模板、复核、移指针、撤）是硬规则，角色覆盖不算：只认属主（本机命令行在这里算属主），和持本领域 area-report 授予（范围正好是 area:<领域>）的人；跨领域的维度只认属主；后者由路由按对象判（docs/report-step1.md 第四节）' },
   { action: 'work-items.create', only: ['person'], why: '「安排一件事」只认人：建立人就是提需求的本人。任何启用的人都能安排（不靠角色给写权限）；管理口令、本机命令行、席位都不是人，一律不能' },
+  // 各节点的会话（services/node-sessions.ts 里还按登录的本人再判一次）：看内容、说话、停当前轮，只给属主本人
+  { action: 'node-session.list', only: ['owner'], why: '各节点上有哪些会话只给属主看：会话里是各处的业务内容，管理层、系统管理员也看不到；管理口令、本机命令行都不是属主本人' },
+  { action: 'node-session.read', only: ['owner'], why: '一个会话的最近过程只给属主看，理由同上' },
+  { action: 'node-session.write', only: ['owner'], why: '对会话说一句、停它的当前轮只有属主能做：话是以属主代办人的名义送到节点上的' },
   // #1107 B-3 第三片：按人代办委托——签、列、撤都只认签的人本人（登录会话认出的启用的人）。
   // 委托是把本人的权限托给别人，口令、命令行、席位令牌谁来的都不算「本人」；列、撤也只看自己的（撤销只认签的人）。
   { action: 'person-delegations.list', only: ['person'], why: '代办委托的清单只认人：只列登录着的本人自己的委托。管理口令、本机命令行、席位都不是人，一律不能' },

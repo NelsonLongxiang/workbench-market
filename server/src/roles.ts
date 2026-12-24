@@ -64,6 +64,8 @@ export const BUSINESS_DOMAINS: readonly string[] = [
   'app-data', 'attention', 'change-request', 'cockpit', 'mcp-rest', 'mcp-tool', 'sop', 'sop-run', 'summary', 'task-center', 'tasks', 'work-item', 'work-items',
   // 工作台事件（派单投递的列表、详情、放行、接单回写）：和任务中心、事项同属派活，算业务
   'workbench-event',
+  // 各节点上的会话（清单、过程、对它说话）：智能体在做的业务内容，只给属主，系统管理员看不到
+  'node-session',
   // 视图台的数据（数据集、视图描述、取数、表单）：台里的业务数据，系统管理员缺省看不到
   'bench-store',
   // 经验库（依据、经验、方法、检查）：公司的业务知识，系统管理员缺省看不到
@@ -146,12 +148,14 @@ export function unclassifiedDomains(actions: Iterable<string>): string[] {
 }
 
 /**
- * 界面上的七大块（「谁能做什么」的角色矩阵按它分行）：每个动作的域归且只归一块，每块里的域要么全是系统的、要么全是业务的。
+ * 界面上的各大块（「谁能做什么」的角色矩阵按它分行）：每个动作的域归且只归一块，每块里的域要么全是系统的、要么全是业务的。
  * 矩阵由服务端从角色定义算（roleMatrix），前端不自己拼
  */
 export const BLOCKS: readonly { key: string; name: string; domains: readonly string[] }[] = [
   { key: 'overview', name: '全景', domains: ['cockpit', 'summary'] },
   { key: 'work', name: '事项与对话', domains: ['change-request', 'sop', 'sop-run', 'task-center', 'tasks', 'work-item', 'work-items', 'workbench-event'] },
+  // 各节点的会话（routes/node-sessions.ts）：只认属主的收窄动作（judgment-builtins.ts 的 NARROWED），单独一行，看得出只有属主能看、能说
+  { key: 'session', name: '各节点的会话', domains: ['node-session'] },
   { key: 'attention', name: '关注', domains: ['attention'] },
   { key: 'bench-data', name: '工作台数据', domains: ['app-data', 'bench-store', 'mcp-rest', 'mcp-tool'] },
   { key: 'knowledge', name: '经验库', domains: ['knowledge'] },
@@ -219,7 +223,7 @@ export function permits(closure: readonly Permission[], action: string, kind: Ki
 }
 
 /**
- * 一个角色在七大块 × 四类上的格子。从统一判定的同一套规则推，不另写一份（只管角色带来的能力）：
+ * 一个角色在各大块 × 四类上的格子。从统一判定的同一套规则推，不另写一份（只管角色带来的能力）：
  *   · 每一格看这一块里登记成这一类的动作，逐个问「这个角色的授予能不能让判定放行」：
  *       问判定用的类别照 judgment-builtins.ts 的 ASKED（数据视图的台读也按「写」问）；覆盖与否用 permits（和 judge 同一处）；
  *   · 授予的范围由部门给的角色（部门负责人、AI 员工、访客这几个预设，和组织角色）：judge 只认范围「全部」的授予，

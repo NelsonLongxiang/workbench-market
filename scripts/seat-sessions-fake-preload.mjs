@@ -1,4 +1,4 @@
-/** Test-only upstream for the team session replay. All other fetches pass through. */
+/** Test-only upstream for the team session and node session replays. All other fetches pass through. */
 import { createPrivateKey } from 'node:crypto';
 import { signCard } from '@nelsonlongxiang/dsh-open-a2a-net/card';
 
@@ -30,7 +30,7 @@ globalThis.fetch = async (input, init) => {
     }
   }
   if (headers.get('x-dsh-owner-delegate') !== delegate) return json({ code: 'scope', error: 'missing synthetic delegate' }, 403);
-  if (url.pathname === '/__dsh_a2a/user/sessions' && method === 'GET' && url.searchParams.get('team') === 'fixture/11223344') {
+  if (url.pathname === '/__dsh_a2a/user/sessions' && method === 'GET' && ['fixture/11223344', null].includes(url.searchParams.get('team'))) {
     return json({ sessions: [{ id: session, team: 'fixture/11223344', joined: true, live: true, archived: false }], count: 1, truncated: false });
   }
   if (url.pathname === '/__dsh_a2a/user/session' && method === 'GET' && url.searchParams.get('id') === session) {
