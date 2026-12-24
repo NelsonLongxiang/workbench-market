@@ -6,5 +6,5 @@
   "admin": false,
   "mcp_decision_fixture": true,
   "click": "[data-testid=bench-mcp-approve]",
-  "expect": "[role=dialog]:has([data-testid=bench-mcp-dialog]) textarea[data-testid=bench-mcp-note-input][placeholder=\"可以留一句（会话看得到）\"]"
+  "expect": "[role=dialog]:has([data-testid=bench-mcp-dialog]) textarea[data-testid=bench-mcp-note-input][placeholder=\"可以留一句（可不填，会话看得到）\"]"
 }

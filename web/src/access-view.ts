@@ -286,11 +286,6 @@ export function nonHumanAccessOf(body: unknown): NonHumanAccessView | null {
   };
 }
 
-export function accessHeaderCount(personCount: number, nonHuman: NonHumanAccessView | null): string {
-  const ai = nonHuman?.counts.ai_staff ?? 0;
-  return ai > 0 ? `${personCount} 人 · ${ai} 个 AI 员工` : `${personCount} 人`;
-}
-
 /** 来源字段只用于显示，不参与判权。空值和旧应答均不能据当前登录关联推定历史操作人。 */
 function originPrincipal(raw: unknown): string | null {
   return typeof raw === 'string' && raw.trim() ? raw.trim() : null;

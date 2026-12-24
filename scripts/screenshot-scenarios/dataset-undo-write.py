@@ -11,7 +11,7 @@ def setup(env):
     """#1456 第三片：普通部门成员看「最近写入」并撤销自己的批次。
 
     合成一个数据集、两批写入：我的可撤、别人的不可撤。退役清单对成员回 403：
-    页面要照常画出在用清单和最近写入（#1556），退役、恢复不出现。
+    页面要照常画出最近写入（#1556），退役、恢复不出现。
     只拦这个页面用到的三个读接口和撤销写接口；其余请求照常走真实实例。
     """
     pg, base, bench, state = env['pg'], env['base'], env['cfg']['bench'], env['state']
@@ -62,9 +62,9 @@ def before_screenshot(env):
 def after_screenshot(env):
     pg, vp, state = env['pg'], env['vp'], env['state']
     posts, heads = state['posts'], state['heads']
-    # 普通成员：在用清单和最近写入照常，退役、恢复不出现（#1556）
-    assert pg.get_by_test_id('datasets-active').is_visible(), '成员应看得到在用数据集'
-    assert pg.get_by_test_id('datasets-retired').count() == 0, '成员不应看到退役清单'
+    # 普通成员：在用、最近写入两块照常，已退役、恢复不出现（#1556）
+    assert pg.get_by_test_id('datasets-part-active').is_visible(), '成员应看得到在用数据集'
+    assert pg.get_by_test_id('datasets-part-retired').count() == 0, '成员不应看到退役清单'
     assert pg.get_by_test_id('dataset-retire').count() == 0 and pg.get_by_test_id('dataset-restore').count() == 0, '成员不应有退役、恢复按钮'
     # 只取数据行：这张表设了 scroll.x，antd 会多渲染一行 aria-hidden 的测量行（.ant-table-measure-row），
     # 里面没有 write-id；按裸的 tbody tr 遍历会在它身上等到超时（#1556 评审）。数据行带 data-row-key（= rowKey "id"）。

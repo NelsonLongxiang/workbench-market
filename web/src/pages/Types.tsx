@@ -6,6 +6,7 @@ import { ModalForm, ProFormDigit, ProFormSelect, ProFormText, ProFormTextArea } 
 import { ProTable } from '@ant-design/pro-components';
 import { api } from '../api';
 import type { WorkbenchType } from '../types';
+import { PAGING } from '../paging';
 import WmPage from '../components/WmPage';
 
 import { adminActive, subscribeAdminToken } from '../admin-token';
@@ -244,7 +245,7 @@ export default function Types() {
           const data = await api.listTypes();
           return { data, success: true };
         }}
-        pagination={false}
+        pagination={PAGING}
         options={{ reload: true }}
       />
     </WmPage>

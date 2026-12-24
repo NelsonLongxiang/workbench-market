@@ -8,6 +8,7 @@ import { ATTENTION_CHANGED, attentionChanged, getAttention } from '../api';
 import { grantDetailOf } from '../review-view';
 import { benchToolText } from '../bench-tool-names';
 import { benchRequestRows, type BenchRequestRow } from '../bench-mcp-view';
+import { paging } from '../paging';
 
 type Load = { phase: 'loading' } | { phase: 'ok'; rows: BenchRequestRow[] } | { phase: 'error'; text: string };
 
@@ -42,7 +43,7 @@ export default function BenchMcpRequests() {
       {s.phase === 'loading' ? <Skeleton active /> : null}
       {s.phase === 'error' ? <Alert type="error" showIcon message={s.text} data-testid="mcp-bench-requests-error" /> : null}
       {s.phase === 'ok' ? (
-        <Table<BenchRequestRow> rowKey="key" size="small" dataSource={s.rows} pagination={{ pageSize: 20, hideOnSinglePage: true }} scroll={{ x: true }}
+        <Table<BenchRequestRow> rowKey="key" size="small" dataSource={s.rows} pagination={paging(s.rows.length)} scroll={{ x: true }}
           locale={{ emptyText: <div data-testid="mcp-bench-requests-empty"><Empty description="没有你能批的台上的申请" /></div> }}
           columns={[
             { title: '编号', dataIndex: 'id', width: 70, render: (v: number) => `#${v}` },

@@ -1,4 +1,5 @@
 /** 台的 MCP 管理页（/bench-mcp/<台标识>，#904）：AI 会话在这个台上的工具授予、申请、写法对不上的申请、留痕；能批的人在这里批准或驳回。
+ *  一次只看一块（?v=）：有待批的先看待批的，没有就看当前生效的；生效的一行一个会话，能用的工具和谁给的展开看。
  *  入口：视图台页面顶栏的「MCP 授权」（入口说 can.mcp 才出）、MCP 网关页「台上的申请」。
  *  页面只消费接口：谁能看（GET mcp-grants 的门）、谁能批（应答里的 can.decide）、批得了批不了，都由服务端说；没成照服务端的说法提示，读不到不显示成「没有申请」。 */
 import { useCallback, useEffect, useState, type HTMLAttributes } from 'react';
@@ -7,8 +8,10 @@ import { Alert, Button, Empty, Input, Modal, Skeleton, Table, Tag, Typography } 
 import { useDialog } from '../cordis-shell/ShellContext';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
 import { subscribeAdminToken } from '../admin-token';
+import Parts, { usePart } from '../components/Parts';
 import WmPage from '../components/WmPage';
 import ReasonPick from '../components/ReasonPick';
+import { paging } from '../paging';
 import { REASONS } from '../reasons';
 import { decideBenchMcp, getBenchMcp, type BenchMcpEffectiveGrant, type BenchMcpPage, type BenchMcpRequest, type BenchMcpTool } from '../api';
 import { benchToolText } from '../bench-tool-names';
@@ -50,12 +53,18 @@ export default function BenchMcp() {
   useEffect(() => () => close(), [bench, close]);
   useEffect(() => subscribeAdminToken(() => { void refresh(); }), [refresh]);
   const refreshButton = <Button loading={s.phase === 'loading'} onClick={() => void refresh()} data-testid="bench-mcp-refresh">{s.phase === 'error' ? '重试' : '刷新'}</Button>;
+  const data = s.phase === 'ok' ? s.data : null;
+  const effective = data ? effectiveGrantsOf(data) : [];
+  const { pending, done } = splitRequests(data?.requests ?? []);
+  const parts = [
+    { key: 'pending', label: '待批的申请', n: pending.length }, { key: 'effective', label: '当前生效', n: effective.length }, { key: 'done', label: '办过的申请', n: done.length },
+    ...(data?.unmatched.length ? [{ key: 'unmatched', label: '写法对不上的', n: data.unmatched.length }] : []), { key: 'log', label: '留痕' },
+  ];
+  const [part, toPart] = usePart(parts, pending.length ? 'pending' : 'effective');
   if (s.phase === 'loading') return <WmPage title="台的 MCP 授权" extra={refreshButton}><Skeleton active /></WmPage>;
   if (s.phase === 'error') return <WmPage title="台的 MCP 授权" extra={refreshButton}><Alert type="error" showIcon message={s.text} data-testid="bench-mcp-error" /></WmPage>;
   const d = s.data;
   const actors = d.names?.actors;
-  const effective = effectiveGrantsOf(d);
-  const { pending, done } = splitRequests(d.requests);
   const reqCols = (withActions: boolean) => [
     { title: '编号', dataIndex: 'id', width: 70, render: (v: number) => `#${v}` },
     { title: '会话', dataIndex: 'session', width: 140, render: (v: string) => v || '（已删）' },
@@ -83,15 +92,15 @@ export default function BenchMcp() {
         AI 会话经 MCP 申请在这个台上用工具；批准后立即生效，会话看得到结果和理由。{d.can.decide ? '' : '你能看、不能批（要有这个台的拍板授予）。'}
       </Typography.Paragraph>
 
-      <Typography.Title level={5}>当前生效（{effective.length}）</Typography.Title>
-      <div data-testid="bench-mcp-grants">
-        <Table<BenchMcpEffectiveGrant> rowKey="session_id" size="small" dataSource={effective} pagination={false} scroll={{ x: true }} data-testid="bench-mcp-effective"
+      <Parts parts={parts} value={part} onChange={toPart} label="看哪一块" testId="bench-mcp-part" />
+      {part === 'effective' ? <div data-testid="bench-mcp-grants">
+        <Table<BenchMcpEffectiveGrant> rowKey="session_id" size="small" dataSource={effective} pagination={paging(effective.length)} scroll={{ x: true }} data-testid="bench-mcp-effective"
           locale={{ emptyText: <Empty description="这个台上当前没有生效的会话授权" /> }}
           onRow={(g) => ({ 'data-testid': 'bench-mcp-grant', 'data-session': g.session } as HTMLAttributes<HTMLElement>)}
           columns={[
-            { title: '会话', dataIndex: 'session', width: 160, render: (v: string) => v || '（已删）' },
+            { title: '会话', dataIndex: 'session', width: 260, render: (v: string) => v || '（已删）' },
             {
-              title: '读 / 写', key: 'kinds', width: 140,
+              title: '能用的工具', key: 'kinds', width: 180,
               render: (_: unknown, g: BenchMcpEffectiveGrant) => {
                 const k = grantAccessKinds(g.tools);
                 return (
@@ -103,30 +112,33 @@ export default function BenchMcp() {
               },
             },
             {
-              title: '工具', dataIndex: 'tools',
-              render: (_: unknown, g: BenchMcpEffectiveGrant) => (
-                <ul className="wm-bm-grant-tools">
-                  {g.tools.map((t) => (
-                    <li key={t.tool} data-testid="bench-mcp-grant-tool" data-tool={t.tool} data-category={t.category} data-source={t.inherited ? 'inherited' : t.request_id === null ? 'direct' : 'request'}>
-                      <Tag color={t.category === 'read' ? 'processing' : 'warning'}>{benchToolText(t.tool)} · {categoryText(t.category)}</Tag>
-                      <span className="wm-caption">{grantSource(t.request_id, t.inherited)} · <Actor raw={t.granted_by} actors={actors} /> · {timeText(t.granted_at)}</span>
-                    </li>
-                  ))}
-                </ul>
-              ),
+              title: '最近一次给的', key: 'last',
+              render: (_: unknown, g: BenchMcpEffectiveGrant) => {
+                const t = g.tools.reduce((a, b) => (b.granted_at > a.granted_at ? b : a), g.tools[0]!);
+                return <span className="wm-caption" data-testid="bench-mcp-last">{grantSource(t.request_id, t.inherited)} · <Actor raw={t.granted_by} actors={actors} /> · {timeText(t.granted_at)}</span>;
+              },
             },
-          ]} />
-      </div>
+          ]}
+          expandable={{ expandedRowRender: (g: BenchMcpEffectiveGrant) => (
+            <ul className="wm-bm-grant-tools">
+              {g.tools.map((t) => (
+                <li key={t.tool} data-testid="bench-mcp-grant-tool" data-tool={t.tool} data-category={t.category} data-source={t.inherited ? 'inherited' : t.request_id === null ? 'direct' : 'request'}>
+                  <Tag color={t.category === 'read' ? 'processing' : 'warning'}>{benchToolText(t.tool)} · {categoryText(t.category)}</Tag>
+                  <span className="wm-caption">{grantSource(t.request_id, t.inherited)} · <Actor raw={t.granted_by} actors={actors} /> · {timeText(t.granted_at)}</span>
+                </li>
+              ))}
+            </ul>
+          ) }} />
+      </div> : null}
 
-      <Typography.Title level={5} className="wm-bm-block">待批的申请（{pending.length}）</Typography.Title>
-      <div data-testid="bench-mcp-pending">
-        <Table<BenchMcpRequest> rowKey="id" size="small" columns={reqCols(true)} dataSource={pending} pagination={false} scroll={{ x: true }}
+      {part === 'pending' ? <div data-testid="bench-mcp-pending">
+        <Table<BenchMcpRequest> rowKey="id" size="small" columns={reqCols(true)} dataSource={pending} pagination={paging(pending.length)} scroll={{ x: true }}
           locale={{ emptyText: <Empty description="没有待批的申请" /> }} />
-      </div>
+      </div> : null}
 
-      {d.unmatched.length ? (
-        <div data-testid="bench-mcp-unmatched" className="wm-bm-block">
-          <Typography.Title level={5}>写法对不上、这个台批不了的申请（{d.unmatched.length}）</Typography.Title>
+      {part === 'unmatched' ? (
+        <div data-testid="bench-mcp-unmatched">
+          <Typography.Paragraph type="secondary" className="wm-caption">申请里写的工具或台和这个台对不上，这里批不了，要对方照对的写法重新申请。</Typography.Paragraph>
           {d.unmatched.map((u) => (
             <Alert key={u.id} type="warning" showIcon className="wm-bm-gap"
               message={<>#{u.id} · 会话 {u.session || '（已删）'} · {statusOf(u.status).text} · {timeText(u.created_at)}</>}
@@ -135,14 +147,13 @@ export default function BenchMcp() {
         </div>
       ) : null}
 
-      <Typography.Title level={5} className="wm-bm-block">办过的申请（{done.length}）</Typography.Title>
-      <div data-testid="bench-mcp-done">
-        <Table<BenchMcpRequest> rowKey="id" size="small" columns={reqCols(false)} dataSource={done} pagination={{ pageSize: 20, hideOnSinglePage: true }} scroll={{ x: true }}
+      {part === 'done' ? <div data-testid="bench-mcp-done">
+        <Table<BenchMcpRequest> rowKey="id" size="small" columns={reqCols(false)} dataSource={done} pagination={paging(done.length)} scroll={{ x: true }}
           locale={{ emptyText: <Empty description="还没有办过的申请" /> }} />
-      </div>
+      </div> : null}
 
-      <Typography.Title level={5} className="wm-bm-block">留痕（最近 100 条）</Typography.Title>
-      <Table rowKey="id" size="small" dataSource={d.log} pagination={{ pageSize: 20, hideOnSinglePage: true }} scroll={{ x: true }} data-testid="bench-mcp-log"
+      {part === 'log' ? <><Typography.Paragraph type="secondary" className="wm-caption">最近 100 条。</Typography.Paragraph>
+      <Table rowKey="id" size="small" dataSource={d.log} pagination={paging(d.log.length)} scroll={{ x: true }} data-testid="bench-mcp-log"
         columns={[
           { title: '时间', dataIndex: 'at', width: 140, render: (v: number) => timeText(v) },
           { title: '动作', dataIndex: 'action', width: 100, render: (v: string) => logActionText(v) },
@@ -150,7 +161,7 @@ export default function BenchMcp() {
           { title: '谁', dataIndex: 'actor', width: 130, render: (v: string) => <Actor raw={v} actors={actors} /> },
           { title: '申请', dataIndex: 'request_id', width: 80, render: (v: number | null) => (v === null ? '—' : `#${v}`) },
           { title: '说明', dataIndex: 'note', render: (v: string) => <span className="wm-bm-wrap">{v || '—'}</span> },
-        ]} />
+        ]} /></> : null}
 
     </WmPage>
   );

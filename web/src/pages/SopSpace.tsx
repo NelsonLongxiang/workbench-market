@@ -9,6 +9,7 @@ import { ProTable } from '@ant-design/pro-components';
 import type { ProColumns } from '@ant-design/pro-components';
 import { api, downloadAuthed } from '../api';
 import type { SopApp, SopDefinition, SopRun, SopRunClosureEvent, SopRunFile } from '../types';
+import { paging } from '../paging';
 import WmPage from '../components/WmPage';
 import RelTime from '../components/RelTime';
 import { SOP_STATUS } from './Sops';
@@ -137,7 +138,7 @@ function RunsTable({ slug, runs, loading, published }: { slug: string; runs: Sop
         loading={loading}
         search={false}
         options={false}
-        pagination={{ pageSize: 20, hideOnSinglePage: true }}
+        pagination={paging(runs.length)}
         onRow={(r) => ({ onClick: () => nav(`/sops/${slug}/runs/${r.id}`), style: { cursor: 'pointer' } })}
         locale={{ emptyText: <Empty description={published ? '还没有执行记录——点右上角「开始执行」跑第一次' : '还没有执行记录——上架后才能执行'} /> }}
       />
@@ -205,7 +206,7 @@ function Deliverables({ runs }: { runs: SopRun[] }) {
         columns={columns}
         dataSource={rows}
         loading={loading}
-        pagination={{ pageSize: 20, hideOnSinglePage: true }}
+        pagination={paging(rows.length)}
         locale={{ emptyText: <Empty description={finished.length ? '没有附件' : '还没有完成的执行，交付物会在执行完成后出现在这里'} /> }}
       />
     </Space>

@@ -1,10 +1,11 @@
 """#1015 数据集退役与恢复页的浏览器回归；由 scripts/dataset-lifecycle-browser.mjs 起真实后端后调用，参数为配置 JSON 路径。业务接口不截。
   · 没授予的 beta：只看到要什么授予的说法，没有清单、没有按钮；
   · 编辑说明（#1287）：没定义权没有按钮；内容没变不发请求；超长本地拦；保存成功；别处先改过不覆盖；清空标待补；
-  · alpha（管理层·全部）：在用、已退役两张表；被视图引用的 used_orders 退役预检列出视图和块，不出确认；
+  · alpha（管理层·全部）：看得到在用的和已退役的；被视图引用的 used_orders 退役预检列出视图和块，不出确认；
   · 退役 old_orders：没点理由时确认不可点，点一个就能点，全程不打字；成功后移到已退役，行数照旧；
   · 恢复预检拿到票之后视图被改（修订推进）：确认 409、说要重新预检、旧票不再出确认；重新预检后恢复成功，回到在用清单。
-  · 占满的台：勾选后一次删多个（用着的勾不上；勾一下「看过了」才能删；中途能停；刚有人改过的留着写明原因），删错了在「删掉的数据集」里找回。
+  · 占满的台：勾选后一次删多个（用着的勾不上；勾一下「看过了」才能删；中途能停；刚有人改过的留着写明原因），删错了在「已删除」里找回。
+  · 一次看一块：在用、最近写入、已退役、已删除、查回执，选的哪块在地址里，刷新和重读清单都不跳走；一页十个，跨页也能勾。
 环境变量 DATASET_SHOTS 指一个目录时（经配置传入），存 1440 宽的截图。"""
 import json, os, re, sys
 from playwright.sync_api import sync_playwright, expect
@@ -39,6 +40,11 @@ MOUSE = open('scripts/lib/mouse-targets.js', encoding='utf-8').read()  # 量鼠�
 def tight(pg, root='[role=dialog]'):
     pg.wait_for_timeout(400)  # 对话框展开的动画放完再量，展开时是缩着的
     return pg.evaluate(MOUSE, root)
+look = lambda pg, key: pg.get_by_test_id('datasets-part-' + key)  # 一次看一块：换到哪一块的按钮
+parts = lambda pg: [t.strip() for t in pg.get_by_test_id('datasets-part').locator('button').all_inner_texts()]
+def per(pg, n):  # 一页看几个
+    pg.locator('.ant-pagination-options-size-changer').click(); pg.wait_for_timeout(400)
+    pg.locator('.ant-select-item-option', has_text=f'{n} 条/页').click(); pg.wait_for_timeout(300)
 def shot(pg, name):
     if cfg.get('shots'):
         os.makedirs(cfg['shots'], exist_ok=True)
@@ -63,7 +69,7 @@ with sync_playwright() as p:
     expect(err).to_be_visible()
     check('部门成员可看在用清单，退役、恢复及操作回执仍需专用授予', '专用授予' in err.inner_text()
           and pg.get_by_test_id('datasets-active').is_visible() and pg.get_by_test_id('dataset-retire').count() == 0
-          and pg.get_by_test_id('datasets-retired').count() == 0 and pg.get_by_test_id('datasets-receipt').count() == 0, err.inner_text())
+          and parts(pg) == ['在用 2', '最近写入'], [err.inner_text(), parts(pg)])
     ctx.close()
 
     print('一（续）、能进这页但没有定义权的人')
@@ -99,17 +105,20 @@ with sync_playwright() as p:
     check('说明列：悬停看到全文', '维护方：合成组' in tip.inner_text(), tip.inner_text())
     pg.mouse.move(0, 0)
     expect(tip).to_be_hidden()
-    check('两张表：在用有两个，已退役为空', retired.get_by_test_id('dataset-restore').count() == 0 and '没有已退役的数据集' in retired.inner_text())
+    check('一次看一块：先看在用的，别的写着各有几个；没删过的不出「已删除」', parts(pg) == ['在用 2', '最近写入', '已退役 0', '查回执'] and look(pg, 'active').get_attribute('aria-pressed') == 'true' and retired.count() == 0, parts(pg))
+    look(pg, 'retired').click(); expect(retired).to_be_visible()
+    check('点「已退役」：换成那一块，在用的收起来；地址里记着', '没有已退役的数据集' in retired.inner_text() and active.count() == 0 and pg.url == URL + '?v=retired', pg.url)
+    look(pg, 'active').click(); expect(active).to_be_visible(); check('点回「在用」：地址回到原样', pg.url == URL, pg.url)
     shot(pg, 'list-1440')
     # #1287 走查：1024 宽时没定宽的那一列（在用的是「说明」，已退役的是「为什么退役」）不被挤成 0 宽、逐字竖排；表格改为横向滚动
     pg.set_viewport_size({'width': 1024, 'height': 768})
-    widths = pg.evaluate("""() => [['datasets-active', '说明'], ['datasets-retired', '为什么退役']].map(([id, col]) => {
+    widths = lambda box, col: pg.evaluate("""([id, col]) => {
       const t = document.querySelector('[data-testid=' + id + ']');
       const th = [...t.querySelectorAll('thead th')].find((x) => x.innerText.trim() === col);
       const row = t.querySelector('tbody tr.ant-table-row');
-      return { name: Math.round(th.getBoundingClientRect().width), row: row ? Math.round(row.getBoundingClientRect().height) : 0 };
-    })""")
-    check('1024 宽：两张表没定宽的那一列至少 170 宽，在用表行高不被竖排撑高', all(w['name'] >= 170 for w in widths) and 0 < widths[0]['row'] <= 80, widths)
+      return [Math.round(th.getBoundingClientRect().width), row ? Math.round(row.getBoundingClientRect().height) : 0]; }""", [box, col])
+    wide = widths('datasets-active', '说明')
+    check('1024 宽：在用表没定宽的那一列至少 170 宽，行高不被竖排撑高', wide[0] >= 170 and 0 < wide[1] <= 80, wide)
     shot(pg, 'list-1024')
     pg.set_viewport_size({'width': 1440, 'height': 900})
     print('二（续）、编辑说明（#1287）')
@@ -266,9 +275,11 @@ with sync_playwright() as p:
     shot(pg, 'confirm-1440')
     confirm.click()
     expect(pg.get_by_role('dialog')).to_have_count(0)
-    expect(retired.get_by_test_id('dataset-restore')).to_have_count(1)
-    check('退役成功：old_orders 移到已退役，行数照旧；在用只剩 used_orders', active.locator('[data-name=old_orders]').count() == 0
-          and active.get_by_test_id('dataset-retire').count() == 1 and '2' in retired.locator('tr', has_text='old_orders').inner_text())
+    expect(look(pg, 'retired')).to_have_text('已退役 1'); expect(active.get_by_test_id('dataset-retire')).to_have_count(1)
+    check('退役成功：在用只剩 used_orders，「已退役」多了一个', active.locator('[data-name=old_orders]').count() == 0 and parts(pg)[0] == '在用 1', parts(pg))
+    look(pg, 'retired').click(); expect(retired.get_by_test_id('dataset-restore')).to_have_count(1)
+    check('退掉的在「已退役」里，行数照旧', '2' in retired.locator('tr', has_text='old_orders').inner_text())
+    pg.reload(); expect(retired.get_by_test_id('dataset-restore')).to_have_count(1); check('刷新：还停在「已退役」', look(pg, 'retired').get_attribute('aria-pressed') == 'true')
     when = retired.locator('[data-testid=retired-when][data-name=old_orders]').inner_text()
     check('已退役清单写明为什么退、什么时候退、谁退的', retired.locator('[data-testid=retired-reason][data-name=old_orders]').inner_text() == '没人用了；测试用的；合成：旧表'
           and pg.evaluate('() => new Date().toLocaleDateString()') in when and 'user:alpha' in when, when)
@@ -278,7 +289,8 @@ with sync_playwright() as p:
     pg.mouse.move(0, 0); exact.wait_for(state='hidden')
     pg.set_viewport_size({'width': 1024, 'height': 768})
     low = pg.evaluate("() => Math.round(document.querySelector('[data-testid=datasets-retired] tbody tr.ant-table-row').getBoundingClientRect().height)")
-    check('1024 宽：已退役那一行不被竖排撑高', 0 < low <= 80, low)
+    wide = widths('datasets-retired', '为什么退役')
+    check('1024 宽：已退役那一行不被竖排撑高，「为什么退役」至少 170 宽', 0 < low <= 80 and wide[0] >= 170, [low, wide])
     shot(pg, 'retired-1024'); pg.set_viewport_size({'width': 1093, 'height': 614})
     edge = pg.evaluate("() => { const t = document.querySelector('[data-testid=datasets-retired]'); return [t.querySelector('.ant-table-content').getBoundingClientRect().right, t.querySelector('[data-testid=dataset-restore]').getBoundingClientRect().right].map(Math.round) }")
     check('125% 缩放（1093 宽）：「恢复」整个在框里，不用横着拖', edge[1] <= edge[0], edge)
@@ -290,6 +302,7 @@ with sync_playwright() as p:
     pg.get_by_test_id('last-op-lookup').click()
     rec_box = pg.get_by_test_id('receipt-result')
     expect(rec_box).to_be_visible()
+    check('点提醒里的「查询回执」：直接换到「查回执」那一块', look(pg, 'receipt').get_attribute('aria-pressed') == 'true' and retired.count() == 0)
     rec_txt = rec_box.inner_text()
     check('按操作号查到历史退役回执（含数据集、提交时状态、当前代次、理由）',
           op_id_text.startswith('op-') and op_id_text in rec_txt and 'old_orders' in rec_txt and '已退役（提交时点）' in rec_txt and '当前代次' in rec_txt and '没人用了；测试用的；合成：旧表' in rec_txt,
@@ -301,6 +314,7 @@ with sync_playwright() as p:
     check('查不存在的操作号：显示 404 未命中提示', '没有这条操作回执' in rec_err.inner_text(), rec_err.inner_text())
 
     print('四、恢复：预检后视图变了要重新预检')
+    look(pg, 'retired').click()
     retired.locator('[data-testid=dataset-restore][data-name=old_orders]').click()
     dlg = pg.get_by_role('dialog')
     confirm = dlg.get_by_test_id('lifecycle-confirm')
@@ -322,8 +336,9 @@ with sync_playwright() as p:
     pick('退役错了').click()
     confirm.click()
     expect(pg.get_by_role('dialog')).to_have_count(0)
-    expect(active.get_by_test_id('dataset-retire')).to_have_count(2)
-    check('重新预检后恢复成功：回到在用清单，已退役为空', retired.get_by_test_id('dataset-restore').count() == 0)
+    expect(look(pg, 'active')).to_have_text('在用 2')
+    check('重新预检后恢复成功：已退役空了，看的还是这一块，不自己跳走', retired.get_by_test_id('dataset-restore').count() == 0 and '没有已退役的数据集' in retired.inner_text() and look(pg, 'retired').get_attribute('aria-pressed') == 'true', parts(pg))
+    look(pg, 'active').click(); expect(active.get_by_test_id('dataset-retire')).to_have_count(2)
     shot(pg, 'restored-1440')
     check('1440 宽：页面不横向溢出', pg.evaluate('() => document.documentElement.scrollWidth <= window.innerWidth'))
     ctx.close()
@@ -338,7 +353,9 @@ with sync_playwright() as p:
     active = pg.get_by_test_id('datasets-active'); rows = active.locator('tr.ant-table-row')
     check('1366 宽：操作按钮一眼看得到，不用横着找', active.locator('.ant-table-content').evaluate('(e) => e.scrollWidth <= e.clientWidth')
           and active.get_by_test_id('dataset-drop').first.evaluate('(e) => e.getBoundingClientRect().right <= innerWidth'))
-    n_all = rows.count(); pg.get_by_test_id('datasets-idle-only').click()
+    pager = active.locator('.ant-pagination')
+    check('一页十个，写着一共几个、一页能看几个', rows.count() == 10 and '共 49 条' in pager.inner_text() and pager.locator('.ant-pagination-options-size-changer').count() == 1, [rows.count(), pager.inner_text()])
+    per(pg, 50); n_all = rows.count(); pg.get_by_test_id('datasets-idle-only').click()
     names = [x.get_attribute('data-name') for x in active.get_by_test_id('dataset-users').all()]
     note = pg.get_by_test_id('datasets-idle-note').inner_text()
     check('只看没人用的：视图、别的数据集用着的、最近被直接查过的都不在里面', n_all == 49 and len(names) == 45 and not {'t_1', 't_2', 't_3', 't_5'} & set(names)
@@ -392,6 +409,12 @@ with sync_playwright() as p:
         cols = dlg.evaluate("(e) => { const w = e.querySelector('.ant-table-container').getBoundingClientRect().right + 1; return [...e.querySelectorAll('thead th')].filter((t) => t.innerText.trim()).map((t) => t.innerText.trim() + (t.getBoundingClientRect().right <= w ? '' : '（在屏外）')) }")
         pg.set_viewport_size({'width': 1366, 'height': 768}); pg.wait_for_timeout(200); return cols
     states = lambda: {x.get_attribute('data-name'): (x.get_attribute('data-state'), x.inner_text()) for x in dlg.get_by_test_id('clear-step').all()}
+    who = active.locator('.wm-ds-when > :last-child'); who.evaluate_all("(all) => all.forEach((e) => { e.textContent = 'mcp:名字很长的一个会话，格子里放不下' })"); tiny = pg.evaluate(MOUSE, '[data-testid=datasets-active]')
+    check('写入人的名字长得放不下时，「最近改动」照样整格点得中', tiny == [] and who.first.evaluate('(e) => e.scrollWidth > e.clientWidth'), [tiny, who.first.evaluate('(e) => [e.scrollWidth, e.clientWidth]')])
+    pick_all = pg.get_by_test_id('datasets-all'); pg.get_by_test_id('datasets-idle-only').click(); every.click(); one_page = go.inner_text()
+    active.locator('.ant-pagination li[title="2"]').click(); active.locator('tr.ant-table-row input[type=checkbox]').first.check(); two = go.inner_text(); pick_all.click()
+    check('一页十个：表头的勾只管这一页，翻一页接着勾不会丢；「全勾上」一下勾全', [one_page, two, go.inner_text(), pick_all.inner_text()] == ['删除选中的 10 个…', '删除选中的 11 个…', '删除选中的 44 个…', '都不勾'], [one_page, two, go.inner_text(), pick_all.inner_text()])
+    pick_all.click(); expect(go).to_have_count(0); check('再点一下：都不勾了', pick_all.inner_text() == '全勾上（44）', pick_all.inner_text()); pg.get_by_test_id('datasets-idle-only').click(); per(pg, 50)
     check('视图、别的数据集用着的勾不上，别的都能勾；没勾时没有删除按钮', [box(f't_{i}').is_disabled() for i in (1, 2, 3, 5, 6)] == [True, True, True, False, False] and go.count() == 0)
     check('1366 宽：多了一列勾选，操作按钮还是不用横着找', active.locator('.ant-table-content').evaluate('(e) => e.scrollWidth <= e.clientWidth')
           and active.get_by_test_id('dataset-drop').first.evaluate('(e) => e.getBoundingClientRect().right <= innerWidth'))
@@ -441,7 +464,7 @@ with sync_playwright() as p:
     box('t_8').uncheck(); box('t_10').check(); box('t_11').check(); go.click(); sure.check(); dlg.get_by_test_id('clear-confirm').click()
     expect(dlg).to_have_count(0); expect(pg.get_by_text('删了 2 个，腾出 2 个位置')).to_be_visible(); expect(active.locator('tr.ant-table-row')).to_have_count(42)
     check('全删了：对话框自己关上，说腾出几个位置，清单和位置数都跟着变', slots.inner_text() == '占了 43 个位置（在用 42、已退役 1），最多 50 个' and go.count() == 0, slots.inner_text())
-    gone = pg.get_by_test_id('datasets-dropped'); back = lambda name: gone.locator(f'[data-testid=dataset-undrop][data-name={name}]')
+    look(pg, 'dropped').click(); gone = pg.get_by_test_id('datasets-dropped'); expect(gone).to_be_visible(); back = lambda name: gone.locator(f'[data-testid=dataset-undrop][data-name={name}]')
     listed = [x.get_attribute('data-name') for x in gone.get_by_test_id('dataset-undrop').all()]
     check('删掉的数据集：后删的在前，写着名称、行数、谁删的', listed == ['t_11', 't_10', 't_9', 't_7', 't_6', 't_5', 't_4'] and all(x in gone.locator('tr.ant-table-row').first.inner_text() for x in ('第 11 张', '\t1\t', 'user:alpha')), [listed, gone.inner_text()[:200]])
     pop = pg.locator('.ant-popconfirm').filter(visible=True)
@@ -450,19 +473,21 @@ with sync_playwright() as p:
     back('t_5').scroll_into_view_if_needed(); back('t_5').click(); expect(pop).to_be_visible(); shot(pg, 'dropped-1366')
     check('找回之前说清楚：几行、占一个位置', '找回「第 5 张」？' in pop.inner_text() and '1 行放回来，占一个位置' in pop.inner_text(), pop.inner_text())
     pop.get_by_role('button', name='算了').or_(pop.get_by_role('button', name='算 了')).first.click(); expect(pop).to_have_count(0)
-    take('t_5'); expect(back('t_5')).to_have_count(0); expect(active.locator('tr.ant-table-row')).to_have_count(43)
+    take('t_5'); expect(back('t_5')).to_have_count(0); expect(look(pg, 'active')).to_have_text('在用 43'); check('找回一个以后，看的还是「已删除」这一块', gone.is_visible() and look(pg, 'dropped').inner_text() == '已删除 6', parts(pg))
+    look(pg, 'active').click(); per(pg, 50); expect(active.locator('tr.ant-table-row')).to_have_count(43)
     row = active.locator('tr.ant-table-row', has=pg.locator('[data-name=t_5]')).first.inner_text()
     check('找回来了：回到在用清单，名称、行数都在，位置数跟着变', '第 5 张' in row and '\t1\t' in row and slots.inner_text().startswith('占了 44 个位置'), [row, slots.inner_text()])
     same = pg.evaluate("""async (u) => (await fetch(u, { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: '合成：别人刚建的', key: ['id'], columns: [{ name: 'id', type: 'integer' }] }) })).status""", f"/api/bench-views/{cfg['full']}/datasets/t_6")
-    take('t_6'); err = pg.get_by_test_id('dropped-error'); expect(err).to_be_visible()
+    look(pg, 'dropped').click(); take('t_6'); err = pg.get_by_test_id('dropped-error'); expect(err).to_be_visible()
     check('同名的已经有人建了：找回被拒，照服务端的说法写出来，那一张没动', same == 200 and '「第 6 张」没找回：现在已经有同名的数据集' in err.inner_text(), [same, err.inner_text()])
     pg.route('**/datasets/t_7/undrop', lambda r: r.abort()); take('t_7'); expect(pg.get_by_text('没收到应答，可能已经找回来了')).to_be_visible(); expect(back('t_7')).to_be_visible(); pg.unroute('**/datasets/t_7/undrop')
-    check('没收到应答：不说成功也不说失败，刷新清单让人核对', back('t_6').count() == 0 and active.locator('[data-testid=dataset-drop][data-name=t_6]').count() == 1)
+    expect(back('t_6')).to_have_count(0); look(pg, 'active').click(); per(pg, 50); expect(active.locator('[data-testid=dataset-drop][data-name=t_6]')).to_have_count(1)
+    check('没收到应答：不说成功也不说失败，刷新清单让人核对', True)
     pg.set_viewport_size({'width': 1093, 'height': 614}); shot(pg, 'cleared-1093')
     check('放大到 125%：页面不横向溢出', pg.evaluate('() => document.documentElement.scrollWidth <= window.innerWidth'))
     ctx.close()
-    ctx, pg = page_as(cfg['session_no_define']); pg.goto(f"{B}/bench-datasets/{cfg['full']}"); expect(pg.get_by_test_id('datasets-active').locator('tr.ant-table-row')).to_have_count(44); expect(pg.get_by_test_id('datasets-retired')).to_be_visible()
-    check('不能删的人：没有勾选，也看不到删掉的', pg.get_by_test_id('datasets-active').locator('input[type=checkbox]:not([data-testid=datasets-idle-only])').count() == 0 and pg.get_by_test_id('datasets-dropped').count() == 0 and pg.get_by_test_id('datasets-clear').count() == 0)
+    ctx, pg = page_as(cfg['session_no_define']); pg.goto(f"{B}/bench-datasets/{cfg['full']}"); expect(look(pg, 'retired')).to_be_visible(); expect(pg.get_by_test_id('datasets-active').locator('tr.ant-table-row')).to_have_count(10)
+    check('不能删的人：没有勾选，也看不到删掉的', pg.get_by_test_id('datasets-active').locator('input[type=checkbox]:not([data-testid=datasets-idle-only])').count() == 0 and look(pg, 'dropped').count() == 0 and pg.get_by_test_id('datasets-clear').count() == 0 and pg.get_by_test_id('datasets-all').count() == 0)
     ctx.close()
     b.close()
 

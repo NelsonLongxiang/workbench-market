@@ -13,6 +13,7 @@ import { api } from '../api';
 import type { SopApp } from '../types';
 import RelTime from '../components/RelTime';
 import RowActions from '../components/RowActions';
+import { paging } from '../paging';
 import WmPage from '../components/WmPage';
 
 /** SOP 状态语义：draft 未上架（不入册）/ published 在架可执行 / deprecated 已废弃（市场停用）
@@ -263,7 +264,7 @@ export default function Sops() {
         dataSource={items}
         loading={loading}
         search={false}
-        pagination={false}
+        pagination={paging(items.length)}
         // 列宽合计比主区宽（桌面约 990px）：表格在自己的容器里横向滚动，状态、操作两列固定（按模板三档视口查出的溢出，#1588）
         scroll={{ x: 'max-content' }}
         locale={{ emptyText: <Empty description="还没有 SOP——把 sop.yaml 合进 GitHub 仓库 main，再由管理员 POST /api/apps/<slug>/sync（带 source_repo、kind=sop）登记第一个" /> }}
@@ -339,7 +340,7 @@ export default function Sops() {
           size="small"
           loading={netLoading}
           dataSource={bindings}
-          pagination={false}
+          pagination={paging(bindings.length)}
           columns={[
             { title: '节点', dataIndex: 'agent_node', render: (v: string) => <Typography.Text className="wm-mono wm-caption">{v}</Typography.Text> },
             { title: '方向', dataIndex: 'direction', width: 80, render: (v: string) => v === 'admits' ? '入站准入' : v === 'notify' ? '出站推送' : '双向' },

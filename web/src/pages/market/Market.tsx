@@ -1,6 +1,7 @@
 /**
  * 工作台市场（照产品化原型 3fbfd0b 的 #/market）：一个入口里按「工作台 / 流程 / 技能 / 连接器」分类浏览，卡片三列；「全部」里一类一段。
  * 原来分散的三处并进来：工作台、/sops 的已发布流程、技能；「连接器」（MCP 上游）只给管理员。原型里的「质量评级」没有数据来源，不出现。
+ * 找台不用打字（属主 2026-12-24 的 OA 规范）：上面一排是最近用过的和主题，点一下就筛；一页九张、正好一屏，多了翻页，翻到哪一页写在地址里，点进去再回来还在原处。
  * 卡片点了照原型直接「打开」；工作台卡片右下「打开 →」旁边另有一个次要的「详情」入口，去 /market/wb/:id（右上角是原型里质量评级那一格，不放东西）。
  * 技能卡片的「查看」去这个技能自己的页面 /market/skill/<标识>（名字、说明、历次版本）；上一版的「技能市场」总表 /skills 2026-11-14 删了，旧链接跳到「技能」分类。
  * 管理（只对管理员露出）：工作台的登记、停用、删除、检测在 /market/manage（原来的表格）；流程的发布、停用、绑定在 /sops。
@@ -9,28 +10,30 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import './market.css';
-import { Alert, Button, Checkbox, Dropdown, Empty, Skeleton, Space } from 'antd';
+import { Alert, Button, Checkbox, Dropdown, Empty, Pagination, Skeleton } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
 import RelTime from '../../components/RelTime';
 import WmPage from '../../components/WmPage';
+import { useRecent } from '../../components/Recent';
 import { getMarketConnectors, getMarketRunningSops, getMarketSettings, getMarketSkills, getMarketSops, getMarketWorkbenches, listBenchViewNames } from '../../api';
 import { adminActive, subscribeAdminToken } from '../../admin-token';
 import { isPatrolOff } from '../../bench-link-view';
 import FoundViews from './FoundViews';
 import { MissingDescriptionCard } from './MissingDescription';
-import { NO_DESCRIPTION, extraTags, shouldWarnMissingDescription, cardsOf, connectorCards, directoryCards, emptyText, filterCards, findViews, needsDescription, runningBySlug, searchEmptyText, sectionsOf, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, viewIndexOf, workbenchCards } from '../../market-view';
+import { NO_DESCRIPTION, PAGE_CARDS, inTopic, shouldWarnMissingDescription, cardsOf, connectorCards, directoryCards, emptyText, filterCards, findViews, needsDescription, runningBySlug, searchEmptyText, sectionsOf, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, topicsOf, viewIndexOf, workbenchCards } from '../../market-view';
 import type { MarketCard, MarketKind, MarketSection, MarketTab, SourceResult, ViewIndex } from '../../market-view';
 
 type Sources = { wb: SourceResult | null; sop: SourceResult | null; skill: SourceResult | null; running: SourceResult | null; conn: SourceResult | null; settings: SourceResult | null };
 const NONE: Sources = { wb: null, sop: null, skill: null, running: null, conn: null, settings: null };
 const ok = (r: SourceResult | null) => !!r && r.status >= 200 && r.status < 300;
+/** 主题那一排的第一个：这个人最近打开过的台 */
+const RECENT = '最近用过';
 
 /** 详情入口：只有工作台有详情页（/market/wb/:id）。放在卡片外面一层，免得链接套链接 */
 const detailHref = (c: MarketCard): string | null => (c.kind === '工作台' && c.key.startsWith('wb-') ? `/market/wb/${c.key.slice(3)}` : null);
 
 function Card({ c }: { c: MarketCard }) {
   const detail = detailHref(c);
-  const tags = extraTags(c);
   return (
     <div className="wm-mkt-cell">
     <Link to={c.href} className="wm-mkt-card" data-testid="mkt-card" data-kind={c.kind}>
@@ -46,9 +49,8 @@ function Card({ c }: { c: MarketCard }) {
         : needsDescription(c)
           ? <div className="wm-mkt-desc wm-mkt-desc-none">{NO_DESCRIPTION}</div>
           : <div className="wm-mkt-desc">{c.description}</div>}
-      {tags.length > 0 && <div className="wm-mkt-tags">{tags.map((t) => <span key={t} className="wm-mkt-tag">{t}</span>)}</div>}
       <div className="wm-mkt-foot">
-        <span className="wm-mkt-usage">{c.usage}{c.checkedAt && <> · <RelTime value={c.checkedAt} suffix={c.checkedSuffix} /></>}</span>
+        <span className="wm-mkt-usage">{c.usage}{c.checkedAt && <> · <RelTime value={c.checkedAt} /></>}</span>
         <span className="wm-mkt-go">{c.action} →</span>
       </div>
     </Link>
@@ -57,15 +59,25 @@ function Card({ c }: { c: MarketCard }) {
   );
 }
 
-const Cards = ({ list }: { list: MarketCard[] }) => <div className="wm-mkt-grid">{list.map((c) => <Card key={c.key} c={c} />)}</div>;
+/** 一页九张，多了翻页。page、turn 不给就自己记着（搜索时几类各翻各的） */
+function Cards({ list, page, turn }: { list: MarketCard[]; page?: number; turn?: (n: number) => void }) {
+  const [own, setOwn] = useState(1);
+  const last = Math.max(1, Math.ceil(list.length / PAGE_CARDS)), at = Math.min(page ?? own, last);
+  return <>
+    <div className="wm-mkt-grid">{list.slice((at - 1) * PAGE_CARDS, at * PAGE_CARDS).map((c) => <Card key={c.key} c={c} />)}</div>
+    {last > 1 && <div className="wm-mkt-pager" data-testid="mkt-pager">
+      <Pagination current={at} pageSize={PAGE_CARDS} total={list.length} showSizeChanger={false} showTotal={(n) => `共 ${n} 个`} onChange={turn ?? setOwn} />
+    </div>}
+  </>;
+}
 
 /** 「全部」里的一段。没列全的写还有几个，点了到那一类的页签，从头看起 */
-function Section({ s, onMore }: { s: MarketSection; onMore: () => void }) {
+function Section({ s, onMore, page, turn }: { s: MarketSection; onMore: () => void; page?: number; turn?: (n: number) => void }) {
   const rest = s.total - s.cards.length;
   return (
     <section className="wm-mkt-sec" aria-label={s.kind} data-testid="mkt-section" data-kind={s.kind}>
       <div className="wm-sec-h"><h3>{s.kind}</h3><span className="wm-sec-n">{s.total}</span></div>
-      <Cards list={s.cards} />
+      <Cards list={s.cards} page={page} turn={turn} />
       {rest > 0 && <Link to={`/market?k=${s.kind}`} className="wm-more-link" data-testid="mkt-more" onClick={onMore}>还有 {rest} 个{s.kind}，看全部 →</Link>}
     </section>
   );
@@ -125,9 +137,19 @@ export default function Market() {
   ], [src, admin, patrolOff]);
   const byTab = cardsOf(cards, tab);
   const listed = directoryCards(byTab, showTestDemo, onlyNeedsDescription);
-  const shown = filterCards(listed, q);
+  // 最近用过、主题：点一下筛，再点一下放开；记在地址里（?t=），刷新、从台里回来都还在
+  const recent = useRecent(), recentHrefs = (recent ?? []).map((r) => r.path.split('/').slice(0, 3).join('/'));
+  const mine = recentHrefs.map((h) => listed.find((c) => c.href === h)).filter((c): c is MarketCard => !!c);
+  const topics = topicsOf(listed.filter((c) => c.kind === '工作台'));
+  const t = params.get('t') ?? '', topic = t === RECENT ? (mine.length > 0 ? t : '') : topics.some((x) => x.word === t) ? t : '';
+  const narrowed = topic === RECENT ? mine : topic ? listed.filter((c) => inTopic(c, topic)) : listed;
+  const shown = filterCards(narrowed, q);
+  const page = Math.max(1, Number.parseInt(params.get('p') ?? '1', 10) || 1);
+  /** 改地址里的一项；换了筛选从第一页看起 */
+  const go = (key: 't' | 'p', value: string) => setParams((old) => { const n = new URLSearchParams(old); if (key === 't') n.delete('p'); if (value) n.set(key, value); else n.delete(key); return n; }, { replace: true });
+  const turn = (n: number) => go('p', n > 1 ? String(n) : '');
   const found = findingViews && viewIdx ? findViews(viewIdx.views, q).filter((v) => showTestDemo || !v.testDemo) : [];
-  const noMatch = q.trim() && listed.length > 0 ? searchEmptyText(q, tab)
+  const noMatch = q.trim() && narrowed.length > 0 ? searchEmptyText(q, tab)
     : onlyNeedsDescription || byTab.length > 0 ? '没有符合当前筛选的条目。' : emptyText(tab, admin);
   const problems = ([['工作台', src.wb], ['流程', src.sop], ['技能', src.skill], ...(admin ? [['连接器', src.conn]] : [])] as [MarketKind, SourceResult | null][])
     .filter(([k]) => tab === '全部' || tab === k)
@@ -158,18 +180,23 @@ export default function Market() {
           data-testid="mkt-search"
           value={q}
           onFocus={() => setWantViews(true)}
-          onChange={(e) => setQ(e.target.value)}
+          onChange={(e) => { setQ(e.target.value); if (page > 1) turn(1); }}
         />
       </div>
-      <Space wrap className="wm-mb-4">
+      <div className="wm-mkt-topics">
+        {viewsHere && !loading && (mine.length > 0 || topics.length > 0) && <div role="group" aria-label="按主题筛" data-testid="mkt-topics">
+          {[...(mine.length > 0 ? [{ word: RECENT, n: mine.length }] : []), ...topics].map((x) => (
+            <button key={x.word} type="button" className="wm-pick" aria-pressed={topic === x.word} data-testid="mkt-topic" onClick={() => go('t', topic === x.word ? '' : x.word)}>{x.word} {x.n}</button>
+          ))}
+        </div>}
         <Checkbox checked={showTestDemo} onChange={e => setShowTestDemo(e.target.checked)}>显示测试与演示</Checkbox>
         <Checkbox checked={onlyNeedsDescription} onChange={e => setOnlyNeedsDescription(e.target.checked)}>只看待补说明</Checkbox>
-      </Space>
+      </div>
       {problems.map(({ k, p }) => <Alert key={k} className="wm-mkt-alert" type={p!.type} showIcon message={p!.text} />)}
       {findingViews && viewIdx && <FoundViews key={q} found={found} index={viewIdx} onRetry={() => setViewIdx(null)} />}
       {loading ? <Skeleton active /> : shown.length > 0
-        ? tab !== '全部' ? <Cards list={shown} />
-          : sectionsOf(shown, q.trim() !== '' || onlyNeedsDescription).map((s) => <Section key={s.kind} s={s} onMore={() => { toTop.current = true; }} />)
+        ? tab !== '全部' ? <Cards list={shown} page={page} turn={turn} />
+          : sectionsOf(shown, q.trim() !== '' || onlyNeedsDescription || topic !== '').map((s) => <Section key={s.kind} s={s} onMore={() => { toTop.current = true; }} {...(s.kind === '工作台' ? { page, turn } : {})} />)
         : findingViews && !viewIdx ? <Skeleton active />
           : problems.length === 0 && found.length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={noMatch} />}
     </WmPage>

@@ -8,6 +8,7 @@ import { CopyOutlined, DeleteOutlined, EditOutlined, UndoOutlined, EyeInvisibleO
 import { VAULT_KINDS, VaultError, vaultApi, type MasterCheck, type Strength, type VaultEntry, type VaultEvent, type VaultHealth, type VaultKind, type VaultStats, type VaultStatus, type VaultSummary } from '../vault-api';
 import { adminActive, subscribeAdminToken } from '../admin-token';
 import { DESIGN_TOKENS as T } from '../design-tokens';
+import { paging } from '../paging';
 import WmPage from '../components/WmPage';
 import RowActions from '../components/RowActions';
 import type { VaultEntryTrashParams } from './vault/VaultEntryTrashDialog';
@@ -243,7 +244,7 @@ function UnlockedView({ status, onLocked, onError }: { status: VaultStatus; onLo
                     {stats ? <Typography.Text type="secondary">含 TOTP {stats.withTotp} · 已过期 {stats.expired} · 回收站 {stats.trashCount}</Typography.Text> : null}
                   </Space>
                   <ProTable<VaultSummary>
-                    rowKey="id" size="middle" loading={loading} dataSource={rows} columns={columns} scroll={{ x: 960 }} pagination={{ pageSize: 20, hideOnSinglePage: true }}
+                    rowKey="id" size="middle" loading={loading} dataSource={rows} columns={columns} scroll={{ x: 960 }} pagination={paging(rows.length)}
                     search={false} options={false} toolBarRender={false}
                     locale={{ emptyText: <Empty description={q || kind ? '没有匹配的条目' : '还没有凭据'}>{!q && !kind ? <Button type="primary" icon={<PlusOutlined />} onClick={() => openEdit(null)}>新增第一条凭据</Button> : null}</Empty> }}
                   />
@@ -606,7 +607,7 @@ function TrashTab({ onError, onChanged }: { onError: (e: unknown) => void; onCha
   const after = (msg: string) => () => { message.success(msg); load(); onChanged(); };
   return (
     <ProTable<VaultSummary>
-      rowKey="id" size="middle" loading={rows === null} dataSource={rows ?? []} pagination={{ pageSize: 20, hideOnSinglePage: true }}
+      rowKey="id" size="middle" loading={rows === null} dataSource={rows ?? []} pagination={paging(rows?.length ?? 0)}
       search={false} options={false} toolBarRender={false}
       locale={{ emptyText: <Empty description="回收站是空的" /> }}
       columns={[
@@ -638,7 +639,7 @@ function HistoryTab({ onError }: { onError: (e: unknown) => void }) {
   useEffect(() => { vaultApi.history().then(setRows).catch(onError); }, [onError]);
   return (
     <ProTable<VaultEvent>
-      rowKey={(r) => `${r.at}-${r.action}-${r.id ?? ''}`} size="middle" loading={rows === null} dataSource={rows ?? []} pagination={{ pageSize: 30, hideOnSinglePage: true }}
+      rowKey={(r) => `${r.at}-${r.action}-${r.id ?? ''}`} size="middle" loading={rows === null} dataSource={rows ?? []} pagination={paging(rows?.length ?? 0)}
       search={false} options={false} toolBarRender={false}
       locale={{ emptyText: <Empty description="暂无活动" /> }}
       columns={[

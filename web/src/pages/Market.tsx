@@ -18,6 +18,7 @@ import type { WorkbenchFormParams } from '../components/WorkbenchForm';
 import { useDialog } from '../cordis-shell/ShellContext';
 import type { WorkbenchDeleteParams } from './market/WorkbenchDeleteDialog';
 import AppDataDrawer from '../components/AppDataDrawer';
+import { PAGING } from '../paging';
 import WmPage from '../components/WmPage';
 
 const TYPE_COLORS = ['geekblue', 'green', 'gold', 'cyan', 'purple', 'volcano', 'magenta', 'orange'];
@@ -286,7 +287,7 @@ export default function Market() {
           });
           return { data, success: true };
         }}
-        pagination={{ pageSize: 20, showSizeChanger: true }}
+        pagination={PAGING}
         scroll={{ x: 'max-content' }}
         toolBarRender={() => [
           <Input.Search

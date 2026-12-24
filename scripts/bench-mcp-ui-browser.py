@@ -1,7 +1,7 @@
 """#904 台上的 MCP 申请：浏览器这一段；由 scripts/bench-mcp-ui-browser.mjs 起合成实例、经 MCP 提好三条申请后调用，参数为配置 JSON 路径。审批/授予和工具接口不截；仅在读取异常用例替换关注 GET 正文。
   一、看不到的人：只能取数、读视图的 beta，台页面打得开、不出「MCP 授权」，直接打开管理页照服务端说不能管；能看授予、不能批的人看得到申请、没有批准驳回；
   二、找得到：管理层 alpha 在 MCP 网关页「台上的申请」看到三条待批，链到台的授权页；台页面顶栏也有「MCP 授权」；
-  三、管理页：待批的三条写着编号、会话、工具读写、理由；批准一条（留一句）：状态、谁定的、留的那句、授予标「批准申请 #n」、留痕；
+  三、管理页：一次看一块（待批、当前生效、办过、留痕，选的哪块在地址里）；待批的三条写着编号、会话、工具读写、理由；批准一条（留一句）：状态、谁定的、留的那句、授予标「批准申请 #n」、留痕；
   四、驳回一条：不写理由不能点，写了才驳回；办过的里看得到驳回理由；
   五、对话框开着时这条被别处先批了：照服务端说（409），对话框不关；之后待批清单空了，MCP 网关页那一栏也空了；
   六、调用记录：没办成的按会话、工具、原因归成一行，次数多的在前，页签上写着总数；刷新、换成近 7 天、读不到、一次都没有各是什么样；不是管理员的看不到；
@@ -24,6 +24,8 @@ def check(n, c, x=''):
     if c: ok += 1; print('  ✓', n)
     else: fail += 1; print('  ✗', n, x)
 def row(scope, id): return scope.locator(f'tr[data-row-key="{id}"]')
+def see(pg, key): pg.get_by_test_id('bench-mcp-part-' + key).click(); painted(pg)  # 授权页一次看一块
+def blocks(pg): return [t.strip() for t in pg.get_by_test_id('bench-mcp-part').locator('button').all_inner_texts()]
 NARROWEST = """(box) => { const heads = [...box.querySelectorAll('thead th')].map(e => e.innerText.trim()), cols = ['台', '理由'].map(h => heads.indexOf(h)).filter(i => i >= 0);
   const w = [...box.querySelectorAll('tbody tr[data-row-key]')].flatMap(r => cols.map(i => Math.round(r.children[i].getBoundingClientRect().width))); return w.length ? Math.min(...w) : 0 }"""
 def readable(pg, box):
@@ -76,6 +78,7 @@ with sync_playwright() as p:
     check('可发现的待批列表有原位刷新入口，无需重载整个网关页', has_refresh)
     pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=bench-page-mcp]')
     pg.locator('[data-testid=bench-page-mcp]').click(); pg.wait_for_selector('[data-testid=bench-mcp-pending]')
+    check('授权页一次看一块：有待批的先看待批的，别的写着各有几个', blocks(pg) == ['待批的申请 3', '当前生效 0', '办过的申请 0', '留痕'] and pg.get_by_test_id('bench-mcp-part-pending').get_attribute('aria-pressed') == 'true' and pg.locator('.ant-table-wrapper').count() == 1, blocks(pg))
     check('台页面顶栏「MCP 授权」：进到这个台的管理页', pg.url.endswith(f'/bench-mcp/{BENCH}') and BENCH in pg.locator('[data-testid=bench-mcp-bench]').inner_text())
 
     # 浏览器侧暂时离线，不截业务接口或模拟批准/授予应答。
@@ -87,7 +90,7 @@ with sync_playwright() as p:
     net.send('Network.emulateNetworkConditions', {'offline': False, 'latency': 0, 'downloadThroughput': -1, 'uploadThroughput': -1})
     pg.get_by_test_id('bench-mcp-refresh').click()
     pg.locator('[data-testid=bench-mcp-pending] tr[data-row-key]').first.wait_for()
-    check('读取恢复后原位重试看见真实三条待批，未把申请当授予', pg.locator('[data-testid=bench-mcp-pending] tr[data-row-key]').count() == 3 and pg.get_by_test_id('bench-mcp-grant').count() == 0)
+    check('读取恢复后原位重试看见真实三条待批，未把申请当授予', pg.locator('[data-testid=bench-mcp-pending] tr[data-row-key]').count() == 3 and '当前生效 0' in blocks(pg), blocks(pg))
 
     approve = pg.get_by_test_id('bench-mcp-approve').first
     approve.click()
@@ -122,13 +125,17 @@ with sync_playwright() as p:
     check('批准可以不写理由：「批准」一打开就能点', not pg.locator('[data-testid=bench-mcp-confirm]').is_disabled())
     pg.locator('[data-testid=bench-mcp-confirm]').click()
     pg.wait_for_function(f"() => document.querySelectorAll('[data-testid=bench-mcp-pending] tr[data-row-key]').length === 2")
-    done = pg.locator('[data-testid=bench-mcp-done]'); d1 = row(done, IDS[0]).inner_text()
+    check('按钮上的数跟着变', blocks(pg) == ['待批的申请 2', '当前生效 1', '办过的申请 1', '留痕'], blocks(pg))
+    see(pg, 'done'); done = pg.locator('[data-testid=bench-mcp-done]'); d1 = row(done, IDS[0]).inner_text()
     actor_el = row(done, IDS[0]).locator('[data-testid=bench-mcp-actor]').first
     check('批准后：从待批里挪到办过的，状态已批准、谁定的显示名字（原始主体放悬停）、留的那句', '已批准' in d1 and 'Synthetic alpha' in d1 and 'user:alpha' not in d1 and actor_el.get_attribute('title') == 'user:alpha' and '合成：同意' in d1, (d1, actor_el.get_attribute('title')))
-    g = pg.locator('[data-testid=bench-mcp-grant][data-session=sess-ui]')
+    see(pg, 'effective'); g = pg.locator('[data-testid=bench-mcp-grant][data-session=sess-ui]'); line = g.inner_text()
+    check('当前生效：一个会话一行，写着能用几个只读、几个写的，最近一次是哪条申请给的；选的是哪块在地址里', all(t in line for t in ('sess-ui', '只读 1', '写 1', f'批准申请 #{IDS[0]}')) and pg.url.endswith('?v=effective'), (line, pg.url))
+    g.locator('.ant-table-row-expand-icon').click(); g = pg.locator('[data-testid=bench-mcp-effective] .ant-table-expanded-row'); g.wait_for()
     srcs = {g.locator('[data-testid=bench-mcp-grant-tool]').nth(i).get_attribute('data-tool'): g.locator('[data-testid=bench-mcp-grant-tool]').nth(i).inner_text() for i in range(g.locator('[data-testid=bench-mcp-grant-tool]').count())}
     check('现有授予：两个工具都在，写明是干什么的，标着「批准申请 #编号」（和直接授予分得开）', set(srcs) == {'dataset_list', 'dataset_append'} and all(f'批准申请 #{IDS[0]}' in v for v in srcs.values()) and '加行（dataset_append）' in srcs.get('dataset_append', ''), srcs)
-    check('留痕里有这次批准', '批准申请' in pg.locator('[data-testid=bench-mcp-log]').inner_text())
+    see(pg, 'log'); check('留痕里有这次批准', '批准申请' in pg.locator('[data-testid=bench-mcp-log]').inner_text())
+    pg.reload(); pg.wait_for_selector('[data-testid=bench-mcp-log]'); check('刷新：还停在「留痕」', pg.get_by_test_id('bench-mcp-part-log').get_attribute('aria-pressed') == 'true'); see(pg, 'pending')
 
     if has_refresh:
         with discovery.expect_response(lambda r: r.url.endswith('/api/attention') and r.status == 200):
@@ -175,9 +182,10 @@ with sync_playwright() as p:
     pg.locator('[data-testid=bench-mcp-note-input]').fill('合成：这个会话不看页面')
     confirm.click()
     pg.wait_for_function(f"() => document.querySelectorAll('[data-testid=bench-mcp-pending] tr[data-row-key]').length === 1")
-    d2 = row(done, IDS[1]).inner_text()
+    see(pg, 'done'); d2 = row(done, IDS[1]).inner_text()
     check('驳回后：办过的里状态已驳回、驳回理由回读得到', '已驳回' in d2 and '合成：这个会话不看页面' in d2, d2)
-    check('驳回的工具没进现有授予', g.locator('[data-tool=view_get]').count() == 0)
+    see(pg, 'effective'); pg.locator('[data-testid=bench-mcp-grant] .ant-table-row-expand-icon').click(); g.wait_for()
+    check('驳回的工具没进现有授予', g.locator('[data-tool=dataset_list]').count() == 1 and g.locator('[data-tool=view_get]').count() == 0); see(pg, 'pending')
 
     print('五、别处先批了')
     row(pend, IDS[2]).locator('[data-testid=bench-mcp-approve]').click(); pg.wait_for_selector('[data-testid=bench-mcp-dialog]')
@@ -185,8 +193,10 @@ with sync_playwright() as p:
     pg.locator('[data-testid=bench-mcp-confirm]').click(); pg.wait_for_selector('[data-testid=bench-mcp-dialog-msg]')
     check('对话框开着时别处先批了：照服务端说（已经批准过了），对话框不关', other.status == 200 and '批准过' in pg.locator('[data-testid=bench-mcp-dialog-msg]').inner_text() and pg.locator('[data-testid=bench-mcp-dialog]').count() == 1, (other.status, pg.locator('[data-testid=bench-mcp-dialog-msg]').inner_text()))
     pg.get_by_test_id('bench-mcp-refresh-status').click()
-    pg.wait_for_selector('[data-testid=bench-mcp-pending]')
-    check('冲突后只读最新状态：待批空了，原申请是已批准，对话框关闭', pg.get_by_test_id('bench-mcp-dialog').count() == 0 and pg.locator('[data-testid=bench-mcp-pending] tr[data-row-key]').count() == 0 and '已批准' in row(pg.locator('[data-testid=bench-mcp-done]'), IDS[2]).inner_text())
+    expect(pg.get_by_test_id('bench-mcp-part-pending')).to_have_text('待批的申请 0')
+    turned = pg.get_by_test_id('bench-mcp-part-effective').get_attribute('aria-pressed') == 'true'; see(pg, 'done')
+    check('待批的办完了：直接看到当前生效的', turned)
+    check('冲突后只读最新状态：待批空了，原申请是已批准，对话框关闭', pg.get_by_test_id('bench-mcp-dialog').count() == 0 and '已批准' in row(pg.locator('[data-testid=bench-mcp-done]'), IDS[2]).inner_text())
     pg.goto(f'{M}/mcp-gateways'); pg.get_by_role('tab', name='台上的申请').click(); pg.wait_for_selector('[data-testid=mcp-bench-requests-empty]')
     check('MCP 网关页「台上的申请」也空了，说「没有你能批的」', '没有你能批的' in pg.locator('[data-testid=mcp-bench-requests-empty]').inner_text())
     if has_refresh:

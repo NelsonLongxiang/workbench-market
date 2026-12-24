@@ -1,14 +1,15 @@
 """工作台市场（照原型 3fbfd0b 重做的 /market）浏览器回归；由 scripts/sider-menu-browser.mjs 起合成实例后调用，参数为配置 JSON 路径。
 合成实例里有两个登记的工作台、一个发布了的流程，没有技能。
   · 不是管理员：分类胶囊只有 全部 / 工作台 / 流程 / 技能（「连接器」只给管理员，也不去问），1440 宽三列卡片，卡片数 = 三个接口里该上市场的条数；
-  · 「全部」里卡片第一个标签补类别，某一类的页签里不重复类别（#584）；工作台卡片右上角有「详情」入口，卡片本身照旧去打开；
+  · 卡片上不挂标签；工作台卡片右下角有「详情」入口，卡片本身照旧去打开；
   · 管理员多一个「连接器」，卡片数 = MCP 上游条数（没有就说为什么空）；
   · 切分类改地址（?k=），只剩那一类；空的一类说为什么空；
+  · 不打字也能找：点「最近用过」、点主题就筛（?t=），一页九张、翻到第几页在地址里（?p=），进一个台再回来还在原处；
   · 一个来源读不到只在它那一类给提示，别的照常；应答形状不对不带崩整页；
   · 搜索框里按名字找台里的数据视图：点进搜索框才去读、只读一次；排在卡片上面，写明在哪个台，点了直接打开那一份；
     先给 9 份、其余点「再看」；测试与演示默认不列；没读到照实说、能再试；进不去任何台的人不提这件事（清单用合成的应答，真台真人那一遍在 bench-cell-edit-browser.py）；
   · 管理员才有「管理工作台」，点进去是原来的工作台表格（/market/manage，顶栏「工作台市场 / 管理工作台」）。"""
-import json, sys, urllib.request
+import json, os, sys, urllib.request
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 cfg = json.load(open(sys.argv[1]))
 M, TOK = cfg['base'], cfg['token']
@@ -76,9 +77,8 @@ with sync_playwright() as p:
     hrefs = pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-card]')].map(e=>e.getAttribute('href'))")
     check('工作台卡片去 /use/<id>，流程卡片去 /sops/<slug>', all(f'/use/{w["id"]}' in hrefs for w in wbs) and all(f'/sops/{s["slug"]}' in hrefs for s in sops), hrefs)
     check('没有管理员：不露「管理」', pg.locator('[data-testid=mkt-manage]').count() == 0)
-    tags_rows = pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-card]')].map(e=>[e.dataset.kind,[...e.querySelectorAll('.wm-mkt-tag')].map(t=>t.innerText.trim())])")
     heads = pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-section]')].map(e=>[e.querySelector('h3').innerText,e.querySelector('.wm-sec-n').innerText,new Set([...e.querySelectorAll('[data-testid=mkt-card]')].map(c=>c.dataset.kind)).size])")
-    check('「全部」里一类一段：标题写类别和一共几个，段里只有这一类，卡片上不再重复类别', heads == [[k, str(n), 1] for k, n in (('工作台', len(wbs)), ('流程', len(sops)), ('技能', len(skills))) if n] and all(kind not in tags for kind, tags in tags_rows), (heads, tags_rows))
+    check('「全部」里一类一段：标题写类别和一共几个，段里只有这一类，卡片上不挂标签', heads == [[k, str(n), 1] for k, n in (('工作台', len(wbs)), ('流程', len(sops)), ('技能', len(skills))) if n] and pg.locator('[data-testid=mkt-card] .wm-mkt-tag').count() == 0, heads)
     details = pg.evaluate("[...document.querySelectorAll('.wm-mkt-cell')].map(c=>[c.querySelector('[data-testid=mkt-card]').dataset.kind, c.querySelector('[data-testid=mkt-detail]')?.getAttribute('href')||''])")
     check('工作台卡片右上角有「详情」入口去 /market/wb/<id>，流程卡片没有；卡片本身照旧去打开', sorted(h for k, h in details if k == '工作台') == sorted(f'/market/wb/{w["id"]}' for w in wbs) and all(h == '' for k, h in details if k != '工作台'), details)
     descs = pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-card]')].map(e=>e.querySelector('.wm-mkt-desc')?.innerText.trim()||'')")
@@ -102,8 +102,6 @@ with sync_playwright() as p:
     check('切到「流程」：地址带 ?k=流程，只剩流程', '?k=' in pg.url and kinds == {'流程'} and pg.locator('[data-testid=mkt-card]').count() == len(sops), (pg.url, kinds))
     pg.reload(); pg.wait_for_selector('[data-testid=mkt-card]')
     check('刷新后停在「流程」', pg.locator('.wm-mkt-tab.on').inner_text().strip() == '流程')
-    one_kind = pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-card]')].map(e=>[...e.querySelectorAll('.wm-mkt-tag')].map(t=>t.innerText.trim()))")
-    check('某一类的页签里不重复类别（#584）', all('流程' not in tags for tags in one_kind), one_kind)
     if not skills:
         pg.locator('[data-testid="mkt-tab-技能"]').click()
         soft(lambda: pg.locator('.ant-empty-description', has_text='还没有发布的技能').wait_for(timeout=10000))
@@ -128,16 +126,18 @@ with sync_playwright() as p:
     pg2.route('**/api/skills', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(LOTS)))
     in_skills, go = pg2.locator('[data-testid=mkt-section][data-kind=技能] [data-testid=mkt-card]'), pg2.locator('[data-testid=mkt-more]')
     pg2.goto(M + '/market'); in_skills.first.wait_for()
-    check('「全部」里技能只列两行，写着还有几个；工作台一个不少', in_skills.count() == 6 and go.all_inner_texts() == ['还有 34 个技能，看全部 →'] and pg2.locator('[data-testid=mkt-card][data-kind=工作台]').count() == len(wbs), (in_skills.count(), go.all_inner_texts()))
-    pg2.locator('[data-testid=mkt-search]').fill('合成技能'); soft(lambda: pg2.wait_for_function("() => document.querySelectorAll('[data-testid=mkt-card][data-kind=技能]').length === 40"))
-    check('搜的时候一条不藏', in_skills.count() == 40 and go.count() == 0, in_skills.count()); pg2.locator('[data-testid=mkt-search]').fill('')
+    check('「全部」里技能只列一行，写着还有几个；工作台一个不少', in_skills.count() == 3 and go.all_inner_texts() == ['还有 37 个技能，看全部 →'] and pg2.locator('[data-testid=mkt-card][data-kind=工作台]').count() == len(wbs), (in_skills.count(), go.all_inner_texts()))
+    pg2.locator('[data-testid=mkt-search]').fill('合成技能'); soft(lambda: pg2.wait_for_function("() => document.querySelectorAll('[data-testid=mkt-card][data-kind=技能]').length === 9"))
+    pager = pg2.locator('[data-testid=mkt-pager]'); told = pager.inner_text().split('\n')[0]
+    pager.locator('li[title="5"]').click(); soft(lambda: pg2.wait_for_function("() => document.querySelectorAll('[data-testid=mkt-card][data-kind=技能]').length === 4"))
+    check('搜的时候一条不藏：一页九张，写着共 40 个，翻到最后一页是剩下的四张', told == '共 40 个' and go.count() == 0 and in_skills.last.get_attribute('href').endswith('/s39'), (told, in_skills.count())); pg2.locator('[data-testid=mkt-search]').fill('')
     todo = pg2.get_by_role('main').get_by_label('只看待补说明'); todo.check(); soft(lambda: pg2.wait_for_function("() => document.querySelectorAll('[data-testid=mkt-card][data-kind=技能]').length === 9"))
     check('只看待补说明时也一条不藏', in_skills.count() == 9 and go.count() == 0, in_skills.count()); todo.uncheck(); go.wait_for()
     pg2.set_viewport_size({'width': 390, 'height': 700}); go.scroll_into_view_if_needed(); was = pg2.evaluate("() => document.querySelector('.wm-mkt-tabs').getBoundingClientRect().bottom"); go.click()
-    soft(lambda: pg2.wait_for_function("() => document.querySelectorAll('[data-testid=mkt-card]').length === 40 && document.querySelector('.wm-mkt-tabs').getBoundingClientRect().top >= 0"))
+    soft(lambda: pg2.wait_for_function("() => document.querySelectorAll('[data-testid=mkt-card]').length === 9 && document.querySelector('.wm-mkt-tabs').getBoundingClientRect().top >= 0"))
     seen = pg2.evaluate("() => { const t = document.querySelector('.wm-mkt-tabs').getBoundingClientRect(), c = document.querySelector('[data-testid=mkt-card]').getBoundingClientRect(); return [t.top >= 0, c.top > t.bottom, c.top < innerHeight, document.querySelector('.wm-mkt-tab.on').innerText.trim()]; }")
     check('点「看全部」：到「技能」这一类、从头看起；后退回到「全部」', was < 0 and seen == [True, True, True, '技能'], (was, seen))
-    pg2.go_back(); soft(lambda: in_skills.first.wait_for()); check('后退：回到「全部」', in_skills.count() == 6 and pg2.locator('.wm-mkt-tab.on').inner_text().strip() == '全部', in_skills.count())
+    pg2.go_back(); soft(lambda: in_skills.first.wait_for()); check('后退：回到「全部」', in_skills.count() == 3 and pg2.locator('.wm-mkt-tab.on').inner_text().strip() == '全部', in_skills.count())
     pg2.set_viewport_size({'width': 1440, 'height': 900})
     pg2.route('**/api/sops', lambda r: r.fulfill(status=403, content_type='application/json', body='{"error":"forbidden"}'))
     pg2.goto(M + '/market?k=流程'); pg2.wait_for_selector('.ant-alert')
@@ -197,6 +197,36 @@ with sync_playwright() as p:
     answer['r'] = (403, {'error': 'bench_views_forbidden'}); opened(); box.click(); box.fill('盘点'); pg3.locator('.ant-empty-description').wait_for()
     check('一个台都进不去的人：不提视图，照常说没有找到', hits.count() == 0 and trouble.count() == 0 and '没有找到含「盘点」' in pg3.locator('.ant-empty-description').inner_text())
     pg3.close()
+
+    # 不打字找台：点主题筛，一页九张、翻到第几页记在地址里；最近用过的是这个人在这个浏览器里开过的
+    def wb(n, name, category=''): return {'id': n, 'name': name, 'type': 'iframe', 'url': 'https://synthetic.example/' + str(n), 'category': category, 'tags': [], 'icon': '', 'description': '用途：合成', 'enabled': True, 'last_status': 'up'}
+    MANY = [wb(100 + n, f'合成·财务对账 {n:02d}') for n in range(11)] + [wb(200 + n, f'合成·收货登记 {n:02d}', '采购') for n in range(9)] + [wb(300, '合成·只此一份的物流表'), wb(301, '合成·值班表')]
+    ctx4 = b.new_context(viewport={'width': 1366, 'height': 768}); pg4 = ctx4.new_page(); pg4.set_default_timeout(10000); slow(pg4)
+    pg4.route('**/api/workbenches', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(MANY)))
+    pg4.route('**/api/auth/me', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'authenticated': True, 'login': 'synthetic', 'display_name': '合成甲', 'roles': []})))
+    pg4.add_init_script("localStorage.setItem('wm.recent', JSON.stringify({ who: 'synthetic', list: [{ path: '/use/203/rows', name: '合成·收货登记 03', view: '明细', at: 2 }, { path: '/use/301', name: '合成·值班表', view: '', at: 1 }, { path: '/use/999', name: '已经不在的台', view: '', at: 0 }] }))")
+    mine4, pick4, pages4 = (pg4.locator(q) for q in ('[data-testid=mkt-card][data-kind=工作台]', '[data-testid=mkt-topic]', '[data-testid=mkt-pager]'))
+    names4 = lambda: [x.split('\n')[0] for x in pg4.locator('[data-testid=mkt-card][data-kind=工作台] .wm-mkt-name').all_inner_texts()]
+    wait4 = lambda n: soft(lambda: pg4.wait_for_function("(n) => document.querySelectorAll('[data-testid=mkt-card][data-kind=工作台]').length === n", arg=n))
+    pg4.goto(M + '/market'); mine4.first.wait_for(); soft(lambda: pick4.first.wait_for())
+    said4 = [t.strip() for t in pick4.all_inner_texts()]
+    check('主题：最近用过的排第一，再是名字、分类里带着的词，多的在前；只有一个台的（物流）不列', said4 == ['最近用过 2', '财务 11', '采购 9'], said4)
+    fit = pg4.evaluate("() => { const c = [...document.querySelectorAll('[data-testid=mkt-card][data-kind=工作台]')].map((e) => e.getBoundingClientRect()); return [c.length, Math.round(Math.max(...c.map((r) => r.bottom))), innerHeight]; }")
+    check('1366×768：工作台一页九张，九张都在一屏里', fit[0] == 9 and fit[1] <= fit[2], fit)
+    quiet = [t for t in pg4.locator('[data-testid=mkt-card][data-kind=工作台] .wm-mkt-usage').all_inner_texts() if t.strip()]
+    check('在线的台不写状态：卡片上只说要人知道的', quiet == [], quiet)
+    pages4.first.locator('li[title="2"]').click(); soft(lambda: pg4.wait_for_function("() => new URLSearchParams(location.search).get('p') === '2'"))
+    second = names4(); mine4.nth(1).click(); pg4.wait_for_url('**/use/**'); pg4.go_back(); mine4.first.wait_for()
+    check('翻到第 2 页，点进一个台再后退：还在第 2 页', len(second) == 9 and names4() == second and 'p=2' in pg4.url, (second[:2], names4()[:2], pg4.url))
+    pick4.filter(has_text='采购').click(); wait4(9); soft(lambda: pg4.wait_for_function("() => !new URLSearchParams(location.search).get('p')"))
+    check('点「采购」：分类是采购的都在，从第一页看起，按下的看得出', len(names4()) == 9 and all('收货登记' in x for x in names4()) and pick4.filter(has_text='采购').get_attribute('aria-pressed') == 'true', names4())
+    pg4.reload(); mine4.first.wait_for(); wait4(9); check('刷新：还停在「采购」', all('收货登记' in x for x in names4()) and pages4.count() == 0, names4())
+    pick4.filter(has_text='最近用过').click(); wait4(2)
+    check('点「最近用过」：照打开的先后，不在的台不列', names4() == ['合成·收货登记 03', '合成·值班表'], names4())
+    pick4.filter(has_text='最近用过').click(); wait4(9); check('再点一下放开：又是全部', pages4.count() == 1 and '共 22 个' in pages4.inner_text() and 't=' not in pg4.url, pg4.url)
+    small4 = pg4.evaluate(open('scripts/lib/mouse-targets.js', encoding='utf-8').read(), '.wm-page'); check('主题、页码、卡片都点得到（不小于 32 见方）', small4 == [], small4)
+    if os.environ.get('WM_SHOT'): pg4.screenshot(path=os.environ['WM_SHOT'] + '/market-1366.png')  # 本机看样子用，CI 不设
+    ctx4.close()
 
     # 管理员
     set_token(pg)
