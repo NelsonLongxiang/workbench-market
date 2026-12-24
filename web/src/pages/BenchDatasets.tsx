@@ -1,6 +1,6 @@
 /** 数据集管理页（/bench-datasets/<台标识>，#1015 首版）：占了几个位置、每张表谁在用、没人用的以前视图用到哪天；在用的可以退役或删除（勾选后一次删多个），已退役的可以恢复，删掉的可以找回。
  *  每次都先预检：有阻断就列出在哪、怎么解，不给确认；没有阻断时服务端发 5 分钟、只能用一次的确认凭据，
- *  确认时要一字不差复述数据集名、写理由。谁能做由服务端判（GET retired-datasets 的门；预检、退役、恢复各自再判），页面只照应答显示。
+ *  确认时点一个理由（删除是勾一下「看过了」），不用打字。谁能做由服务端判（GET retired-datasets 的门；预检、退役、恢复各自再判），页面只照应答显示。
  *  确认没收到应答时不自动重发（凭据可能已用掉），先刷新清单让人核对。
  *  「编辑说明」（#1287）只改说明、带上看到的定义版本；版本变了不覆盖，让人刷新后再改。 */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -11,11 +11,13 @@ import { useDialog } from '../cordis-shell/ShellContext';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
 import { subscribeAdminToken } from '../admin-token';
 import WmPage from '../components/WmPage';
+import ReasonPick from '../components/ReasonPick';
+import { REASONS } from '../reasons';
 import type { ClearParams } from './bench-datasets/ClearDatasets';
 import { DroppedDatasets } from './bench-datasets/DroppedDatasets';
 import { datasetDrop, datasetDropPrecheck, datasetLifecyclePost, datasetRestoreSnapshot, getBenchDatasets, getDatasetOperationReceipt, getDatasetSnapshots, getDatasetWrites, getRetiredDatasets, putDatasetDescription, undoDatasetWrite } from '../api';
 import {
-  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asDropped, asOperationReceipt, asReads, asUsage, idleNote, readsText, slotsText, usersText, asPrecheck, asRetired, beforeText, asSnapshots, asWrites, restoreSnapshotError, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, dropError, emptiedText, insertHint, lifecycleError, mayDescribe, mayDrop, mayRestoreSnapshot, opText, restoreSuccess, undoBlockedText, undoError, undoLine, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
+  ACTION_TEXT, DESCRIPTION_HINTS, DESCRIPTION_MAX, UNKNOWN_RESULT_TEXT, asActive, asDropped, asOperationReceipt, asReads, asUsage, idleNote, readsText, slotsText, usersText, asPrecheck, asRetired, beforeText, asSnapshots, asWrites, restoreSnapshotError, blockerText, bytesText, reasonProblem, createReceiptLookupGuard, describeError, descriptionFirstLine, DATASET_TABLE_MIN_WIDTH, descriptionProblem, dropError, emptiedText, insertHint, lifecycleError, mayDescribe, mayDrop, mayRestoreSnapshot, opText, restoreSuccess, undoBlockedText, undoError, undoLine, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation,
   type ActiveDataset, type DatasetReads, type DatasetUsage, type DatasetWrite, type DroppedDataset, type LifecycleAction, type OperationReceipt, type Precheck, type RetiredDataset, type SubmittedOperation,
 } from '../dataset-lifecycle-view';
 
@@ -58,7 +60,6 @@ function LifecycleDialog({ bench, target, reads, onClose, onChanged, onSubmitted
   const [pre, setPre] = useState<Precheck | null>(null);
   const [preErr, setPreErr] = useState('');
   const [checking, setChecking] = useState(true);
-  const [typed, setTyped] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -80,11 +81,11 @@ function LifecycleDialog({ bench, target, reads, onClose, onChanged, onSubmitted
   }, [pre]);
 
   const left = pre?.ticket && pre.expires_at ? ticketLeft(pre.expires_at, now) : null;
-  const problem = pre?.ticket ? confirmProblem(name, typed, reason) : '';
+  const problem = pre?.ticket ? reasonProblem(reason) : '';
   const confirm = async () => {
     if (!pre?.ticket || !left || problem || busy) return;
     setBusy(true); setErr('');
-    const r = await datasetLifecyclePost(bench, name, action, 'confirm', { ticket: pre.ticket, confirm_name: typed, reason: reason.trim(), operation_id: opId.current });
+    const r = await datasetLifecyclePost(bench, name, action, 'confirm', { ticket: pre.ticket, confirm_name: name, reason: reason.trim(), operation_id: opId.current });
     setBusy(false);
     if (r.status === 200) {
       onSubmitted({ operationId: opId.current, dataset: name, action, outcome: 'ok' });
@@ -131,11 +132,7 @@ function LifecycleDialog({ bench, target, reads, onClose, onChanged, onSubmitted
           {pre.ticket && left ? (
             <div className="wm-ds-confirm">
               <Typography.Text type="secondary" data-testid="lifecycle-ticket-left">确认凭据 {left} 后失效，只能用一次</Typography.Text>
-              <label className="wm-ds-field"><span>请输入数据集名 <Typography.Text code>{name}</Typography.Text> 确认</span>
-                <Input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} data-testid="lifecycle-confirm-name" /></label>
-              <label className="wm-ds-field"><span>理由（会留在审计记录里）</span>
-                <Input.TextArea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} showCount autoSize={{ minRows: 2, maxRows: 5 }} data-testid="lifecycle-reason" /></label>
-              {problem && (typed || reason) ? <Typography.Text type="secondary" data-testid="lifecycle-problem">{problem}</Typography.Text> : null}
+              <ReasonPick options={action === 'retire' ? REASONS.retire : REASONS.unretire} label={`为什么${text.verb}（会留在审计记录里）`} disabled={busy} onChange={setReason} testId="lifecycle-reason" />
             </div>
           ) : null}
           {pre.expires_at !== null && !left && !pre.blockers.length ? <Alert type="info" showIcon message="确认凭据已过期，请重新预检" data-testid="lifecycle-expired" /> : null}
@@ -148,7 +145,7 @@ function LifecycleDialog({ bench, target, reads, onClose, onChanged, onSubmitted
 
 /**
  * 删除数据集（#1439 §2）：属主在这里确认。空集没有阻断也不发票，直接删；非空集预检发一张绑行数的一次性票，
- * 复述数据集名后带票删。删前服务端自动留快照，删错了在下面「删掉的数据集」里找回。
+ * 勾一下「看过了」后带票删。删前服务端自动留快照，删错了在下面「删掉的数据集」里找回。
  */
 type DropParams = { bench: string; name: string; reads: Reads; onChanged: () => Promise<void> };
 
@@ -162,12 +159,12 @@ function DropDialog({ bench, name, reads, onClose, onChanged }: { bench: string;
   const [pre, setPre] = useState<Precheck | null>(null);
   const [preErr, setPreErr] = useState('');
   const [checking, setChecking] = useState(true);
-  const [typed, setTyped] = useState('');
+  const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [now, setNow] = useState(() => Date.now());
   const precheck = useCallback(async () => {
-    setChecking(true); setPre(null); setPreErr(''); setErr('');
+    setChecking(true); setPre(null); setPreErr(''); setErr(''); setSure(false);
     const r = await datasetDropPrecheck(bench, name);
     const p = r.status === 200 ? asPrecheck(r.body) : null;
     setChecking(false);
@@ -181,9 +178,9 @@ function DropDialog({ bench, name, reads, onClose, onChanged }: { bench: string;
     return () => window.clearInterval(t);
   }, [pre]);
   const left = pre?.ticket && pre.expires_at ? ticketLeft(pre.expires_at, now) : null;
-  // 非空集要票，并复述数据集名；空集没有票，但同样要复述（防点错行）
+  // 非空集要票；空集没有票。两样都要先勾「看过了」（防点错行），预检重做一次就要重新勾
   const needsTicket = !!pre && pre.rows > 0;
-  const problem = !pre ? '' : needsTicket && !left ? '确认票已失效，请重新预检' : typed !== name ? `请输入数据集名 ${name} 确认` : '';
+  const problem = !pre ? '' : needsTicket && !left ? '确认票已失效，请重新预检' : sure ? '' : '先勾上面那一格';
   const remove = async () => {
     const p = pre;
     if (!p || busy || problem || p.blockers.length) return;
@@ -234,9 +231,7 @@ function DropDialog({ bench, name, reads, onClose, onChanged }: { bench: string;
           {!pre.blockers.length ? (
             <div className="wm-ds-confirm">
               {needsTicket && left ? <Typography.Text type="secondary" data-testid="drop-ticket-left">确认票 {left} 后失效，只能用一次</Typography.Text> : null}
-              <label className="wm-ds-field"><span>请输入数据集名 <Typography.Text code>{name}</Typography.Text> 确认</span>
-                <Input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} data-testid="drop-confirm-name" /></label>
-              {problem && typed ? <Typography.Text type="secondary" data-testid="drop-problem">{problem}</Typography.Text> : null}
+              <Checkbox checked={sure} disabled={busy} onChange={(e) => setSure(e.target.checked)} data-testid="drop-sure">看过了，删除「{pre.title || name}」{pre.rows > 0 ? `和里面的 ${pre.rows} 行` : ''}</Checkbox>
             </div>
           ) : null}
           {needsTicket && pre.expires_at !== null && !left ? <Alert type="info" showIcon message="确认票已过期，请重新预检" data-testid="drop-expired" /> : null}
@@ -311,8 +306,7 @@ function RestoreDialog({ bench, dataset, onClose, onChanged }: { bench: string; 
             { title: '时间', dataIndex: 'at', width: 170, render: (v: number) => new Date(v).toLocaleString() },
           ]} />
           <div style={{ marginTop: 12 }}>
-            <Typography.Paragraph className="wm-ds-note">退回理由（必填，记入台账）</Typography.Paragraph>
-            <Input.TextArea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={300} placeholder="为什么退回，例如：写错了哪批数据" data-testid="restore-reason" />
+            <ReasonPick options={REASONS.rollback} label="为什么退回（记入台账）" max={300} disabled={busy} onChange={setReason} testId="restore-reason" />
           </div>
         </>
       ) : null}
@@ -374,8 +368,7 @@ function UndoDialog({ bench, dataset, write, onClose, onChanged }: UndoParams & 
       ]} />
       <Typography.Paragraph type="secondary" className="wm-ds-note">撤销会把这一批改过的行整批恢复成写入前的样子（新插入的行删掉，改过的行改回原值）。只撤这一批：后来的批次照常保留；后来的批次改过这批里的行时，服务端会拒绝。撤销本身也记入台账，理由必填。</Typography.Paragraph>
       <div className="wm-ds-confirm">
-        <label className="wm-ds-field"><span>撤销理由（会留在审计记录里）</span>
-          <Input.TextArea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} showCount autoSize={{ minRows: 2, maxRows: 5 }} disabled={busy} data-testid="undo-reason" /></label>
+        <ReasonPick options={REASONS.undo} label="为什么撤销（会留在审计记录里）" max={300} disabled={busy} onChange={setReason} testId="undo-reason" />
       </div>
       {err ? <Alert type="error" showIcon message={err} className="wm-ds-err" data-testid="undo-error" /> : null}
     </Modal>

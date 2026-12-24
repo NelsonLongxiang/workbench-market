@@ -2,12 +2,14 @@
  * 「谁能做什么」的「账号」页签（docs/local-accounts.md P4）：站内账号的管理，只有管理员能用（系统管理员也行，账号是系统的事）。
  *  · 待核准：自己注册的账号，核准（新建对应的人）或拒绝（删掉这个还没对接的账号）；
  *  · 建一个账号：用户名、显示名，建好后临时密码只显示这一次；
- *  · 全部账号：状态（正常、已停用、已锁定、要改密码），谁建的、最近登录；重置密码（同样只显示一次新临时密码）、解锁、停用和恢复（要写理由，会留痕）。
+ *  · 全部账号：状态（正常、已停用、已锁定、要改密码），谁建的、最近登录；重置密码（同样只显示一次新临时密码）、解锁、停用和恢复（点一个理由，会留痕）。
  * 接口都在服务端判权；页面只照应答说话。判断和说法在 web/src/access-view.ts（有单测）。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Empty, Input, Skeleton, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Empty, Input, Popover, Skeleton, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import ReasonPick from '../../components/ReasonPick';
+import { REASONS } from '../../reasons';
 import { approveLocalAccount, createLocalAccount, getLocalAccounts, rejectLocalAccount, resetLocalAccount, setPrincipalStatus, unlockLocalAccount } from '../../api';
 import {
   TEMP_PASSWORD_NOTE, USERNAME_HINT, accountActionProblem, accountOrigin, accountTags, accountsOf, accountsProblem, declineReasonOk, lastLoginLabel, usernameOk,
@@ -28,18 +30,23 @@ function StatusEdit({ a, onDone }: { a: LocalAccount; onDone: (err: string | nul
   const [busy, setBusy] = useState(false);
   const disabled = a.principal_status === 'disabled';
   if (!a.principal) return null;
-  if (!open) return <Button size="small" danger={!disabled} data-testid={disabled ? 'acct-restore' : 'acct-disable'} onClick={() => setOpen(true)}>{disabled ? '恢复' : '停用'}</Button>;
+  const shut = () => { setOpen(false); setReason(''); };
   return (
-    <span className="wm-acct-reason" data-testid="acct-status-form">
-      <Input size="small" data-testid="acct-status-reason" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} placeholder={disabled ? '为什么恢复（会留痕）' : '为什么停用（会留痕）'} />
-      <Button size="small" danger={!disabled} type="primary" disabled={!declineReasonOk(reason)} loading={busy} data-testid="acct-status-confirm" onClick={async () => {
-        setBusy(true);
-        const r = await setPrincipalStatus(a.principal!, disabled, reason.trim());
-        setBusy(false); setOpen(false); setReason('');
-        onDone(accountActionProblem(r));
-      }}>{disabled ? '确认恢复' : '确认停用'}</Button>
-      <Button size="small" type="text" disabled={busy} onClick={() => { setOpen(false); setReason(''); }}>算了</Button>
-    </span>
+    <Popover trigger="click" placement="bottomRight" open={open} destroyOnHidden onOpenChange={(o) => { if (busy) return; if (o) setOpen(true); else shut(); }}
+      content={<div className="wm-acct-reason" data-testid="acct-status-form">
+        <ReasonPick options={disabled ? REASONS.enable : REASONS.disable} label={`为什么${disabled ? '恢复' : '停用'}「${a.display_name || a.username}」（会留痕）`} disabled={busy} onChange={setReason} testId="acct-status-reason" />
+        <div className="wm-acc-ask-ops">
+          <Button size="small" danger={!disabled} type="primary" disabled={!declineReasonOk(reason)} loading={busy} data-testid="acct-status-confirm" onClick={async () => {
+            setBusy(true);
+            const r = await setPrincipalStatus(a.principal!, disabled, reason.trim());
+            setBusy(false); shut();
+            onDone(accountActionProblem(r));
+          }}>{disabled ? '确认恢复' : '确认停用'}</Button>
+          <Button size="small" disabled={busy} onClick={shut}>算了</Button>
+        </div>
+      </div>}>
+      <Button size="small" danger={!disabled} data-testid={disabled ? 'acct-restore' : 'acct-disable'}>{disabled ? '恢复' : '停用'}</Button>
+    </Popover>
   );
 }
 

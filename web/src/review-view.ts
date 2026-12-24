@@ -64,7 +64,7 @@ export function reviewAnswerLabel(source: string, answer: string, item?: { sourc
 
 /** 这一步要不要先填一句：变更申请不通过必须写理由（≤500 字，会记在申请上） */
 export const REVIEW_NEEDS: Record<string, Record<string, { key: string; label: string; max: number }>> = {
-  'change-requests': { reject: { key: 'reason', label: '不通过的理由（必填，会记在这条申请上）', max: 500 } },
+  'change-requests': { reject: { key: 'reason', label: '不通过的理由，会记在这条申请上', max: 500 } },
 };
 
 /** 点下去之前要不要再确认一次，以及确认时说什么；不用确认返回 null。

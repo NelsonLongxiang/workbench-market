@@ -10,7 +10,7 @@
 - 全景首页依次是总结句、降级提示、「等你拍板 N」和「全部 →」。卡片分四组，另有一组折叠的陈旧 SOP（`web/src/pages/Home.tsx:74-142`）。
 - `/attention` 有总结句、类别筛选，卡片分组同全景，下面接报告治理收件和「我处理过的」（`web/src/pages/Attention.tsx:66-98`）。
 - 侧栏没有「等你拍板」这一项：`/attention` 在隐藏的「旧入口」组（`web/src/nav.tsx:38-41`），角标挂在「全景」上（`web/src/components/Shell.tsx:49,73`）。
-- 每张卡在卡上答（中文答法按钮，要写理由的先展开输入框，不可逆的先确认），依据要点「看详情 / 去处理 →」跳到别的页面看（`web/src/components/DecisionCard.tsx:217-313`）。
+- 每张卡在卡上答（中文答法按钮，要理由的先展开几个现成的说法，点一个就能交，不可逆的先确认），依据要点「看详情 / 去处理 →」跳到别的页面看（`web/src/components/DecisionCard.tsx:217-313`）。
 
 **数据**
 - 一个读模型 `GET /api/attention`，18 个来源并行取，单个来源最多等 1500ms（`server/src/services/attention.ts:245-290`，`server/src/attention-providers.ts:136-588`）。

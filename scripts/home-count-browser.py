@@ -3,7 +3,7 @@ phase=lead（team-a 的负责人，也是会话登录的管理员、没有管理
   要到别处处理的不进这三处，单列一组；没有「可以代办」那一组。不刷新页面，当场放行一件 → 三处一起变成 1；
   再放行一件 → 角标消失、总结句不再说有等你拍板的、卡片区为 0。建立人 alpha：这两件等的是负责人放行，不轮到他 → 三处都是 0。
 phase=proxy（只有管理层授予）：两件交给没有负责人的 team-b → 在「可以代办」那一组，不进角标、不算进总结句的等你拍板数，三处都是 0。"""
-import json, re, sys, urllib.request
+import json, os, re, sys, urllib.request
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 cfg = json.load(open(sys.argv[1])); M = cfg['base']
 ok = fail = 0
@@ -195,16 +195,18 @@ with sync_playwright() as p:
     check('站内真有的页面照样是链接', card('合成会话').locator('a.wm-decision-more').get_attribute('href') == '/mcp-gateways?access_request=9002')
     mc = card('合成会话'); mc.get_by_role('button', name=re.compile('不\\s*给')).click()
     soft(lambda: mc.locator('textarea').wait_for(state='visible', timeout=10000))
-    check('MCP 权限申请「不给」：展开一格理由，可以空着直接确定', mc.locator('textarea').count() == 1 and mc.get_by_role('button', name=re.compile('确定')).is_enabled())
+    check('MCP 权限申请「不给」：列出现成的理由、下面一格可以补一句；一个都不点也能直接确定', mc.get_by_role('button', name='用途没写清', exact=True).count() == 1 and mc.locator('textarea').count() == 1 and mc.get_by_role('button', name=re.compile('确定')).is_enabled())
     check('展开理由时只留「确定不给」和「取消」，「批准」先收起来', mc.get_by_role('button', name=re.compile('批\\s*准')).count() == 0 and mc.locator('[data-testid=decision-cancel]').count() == 1)
     mc.locator('[data-testid=decision-cancel]').click()
     soft(lambda: mc.locator('textarea').wait_for(state='detached', timeout=10000))
     check('「取消」收起理由框、回到原来两个按钮', mc.locator('textarea').count() == 0 and mc.get_by_role('button', name=re.compile('批\\s*准')).count() == 1)
     mc.get_by_role('button', name=re.compile('不\\s*给')).click()
     soft(lambda: mc.locator('textarea').wait_for(state='visible', timeout=10000))
-    mc.locator('textarea').fill('先不开'); mc.get_by_role('button', name=re.compile('确定')).click()
+    pg.wait_for_timeout(300); small = pg.evaluate(open('scripts/lib/mouse-targets.js', encoding='utf-8').read(), '[data-testid=reason-pick]')
+    check('现成的理由每个都点得到（不小于 32 见方）', small == [], small)
+    mc.get_by_role('button', name='先用只读的', exact=True).click(); mc.locator('textarea').fill('先不开'); mc.get_by_role('button', name=re.compile('确定')).click()
     until(pg, lambda: any(x.get('source') == 'mcp-access' for x in sent))
-    check('理由带在请求里', any(x.get('source') == 'mcp-access' and x.get('answer') == 'reject' and x.get('input', {}).get('note') == '先不开' for x in sent), sent)
+    check('理由带在请求里：点的那个，加上补的那句', any(x.get('source') == 'mcp-access' and x.get('answer') == 'reject' and x.get('input', {}).get('note') == '先用只读的；先不开' for x in sent), sent)
     kc = card('合成对端的名片公钥变了')
     kbtn = [t.strip() for t in kc.locator('.wm-decision-actions button').all_inner_texts()]
     check('对端公钥卡片：两个按钮写「确认新公钥」「停用这个对端」，不露 confirm-key、disable 这类代号', kbtn == ['确认新公钥', '停用这个对端'] and not any(re.search('[A-Za-z]', t) for t in kbtn), kbtn)
@@ -228,6 +230,34 @@ with sync_playwright() as p:
     pg.get_by_role('button', name='新建并对接').click()
     until(pg, lambda: any(x.get('source') == 'principal-pending' for x in sent))
     check('确认之后发：对到的主体、create 为真', any(x.get('source') == 'principal-pending' and x.get('input', {}).get('principal') == 'user:synthetic-new' and x.get('input', {}).get('create') is True for x in sent), sent)
+    ctx.close()
+    shot = os.environ.get('WM_SHOT')  # 本机看样子用，CI 不设
+    # 理由和答复不用打字（属主 2026-12-24 的 OA 产品设计规范）：验收打回、答席位的提问，都是点一个现成的再交；席位给了选项的照旧点选项
+    asks = {'w1': [{'id': 'a1', 'status': 'open', 'question': '合成：数量对不上，要不要先停', 'options': []}], 'w2': [{'id': 'a2', 'status': 'open', 'question': '合成：按哪个口径', 'options': ['旧口径', '新口径']}]}
+    item = lambda i, source, sid, title, answers: {'source': source, 'source_id': sid, 'category': 'ask' if source == 'seat-asks' else 'accept', 'title': title, 'waiting_for': 'person:synthetic-beta', 'since': '2026-11-12T0%d:00:00Z' % i, 'answers': answers, 'object': 'work-item:w%d' % i, 'phase': '', 'link': '/work-items/w%d' % i, 'mine': True}
+    todo = [item(1, 'seat-asks', 'w1:a1', '合成：数量对不上，要不要先停', ['answer']), item(2, 'seat-asks', 'w2:a2', '合成：按哪个口径（可选：旧口径 / 新口径）', ['answer']), item(3, 'work-items', 'w3', '合成：到货数量核对完了', ['verify', 'return'])]
+    ctx = b.new_context(viewport={'width': 1366, 'height': 768}); ctx.add_cookies([{'name': 'session_id', 'value': cfg['lead_session'], 'url': M}])
+    ctx.route('**/api/attention', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'items': todo, 'counts': {'total': len(todo)}, 'sources': {}})))
+    told = []
+    def work_item(r):
+        path = r.request.url.split('/api/work-items/')[1]
+        return r.fulfill(status=200, content_type='application/json', body=json.dumps({'item': {'id': path, 'title': '合成', 'state': 'in_progress'}, 'asks': asks.get(path, []), 'events': []}))
+    ctx.route(re.compile(r'.*/api/work-items/w\d$'), work_item)
+    ctx.route('**/api/attention/answer', lambda r: (told.append(json.loads(r.request.post_data or '{}')), r.fulfill(status=200, content_type='application/json', body='{"ok":true}')))
+    pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention?view=cards'); pg.wait_for_selector('[data-testid=decision-card]')
+    soft(lambda: pg.wait_for_function("() => document.querySelectorAll('[data-testid=decision-card]').length === 3", timeout=10000)); painted(pg)
+    card = lambda t: pg.locator('[data-testid=decision-card]', has_text=t).first
+    q1, q2, w3 = card('数量对不上'), card('按哪个口径'), card('到货数量核对完了')
+    tag = lambda c, text: c.get_by_role('button', name=text, exact=True)
+    send = q1.locator('[data-testid=decision-confirm]')
+    check('席位的提问没给选项：现成的答复直接排着，没点之前不能交；给了选项的只列选项', tag(q1, '先不办').count() == 1 and send.is_disabled() and q2.locator('[data-testid=reason-pick]').count() == 0 and '旧口径' in q2.inner_text(), (q1.inner_text(), q2.inner_text()))
+    tag(q1, '可以，按你说的办').click(); send.click(); until(pg, lambda: len(told) == 1)
+    check('点一个答复再交：两下，不打字', told == [{'source': 'seat-asks', 'source_id': 'w1:a1', 'answer': 'answer', 'input': {'text': '可以，按你说的办'}}], (told, q1.inner_text()))
+    w3.get_by_role('button', name='打回重做', exact=True).click(); go = w3.locator('[data-testid=decision-confirm]'); go.wait_for()
+    off = go.is_disabled(); tag(w3, '数字不对，再核一遍').click()
+    if shot: pg.wait_for_timeout(500); pg.screenshot(path=shot.replace('.png', '-点理由.png'))  # 按钮变色的过渡放完再截
+    go.click(); until(pg, lambda: len(told) == 2)
+    check('打回：点「打回重做」、点一个理由、交上去，三下，不打字；没点理由之前交不了', off and told[-1] == {'source': 'work-items', 'source_id': 'w3', 'answer': 'return', 'input': {'reason': '数字不对，再核一遍'}}, told)
     ctx.close()
     # 停太久的事项（#649，来源 work-items-stuck，类别 glance、没有答法）：单独一组「停太久的」，标签写停了多久；
     # 不在「要到别处处理」、不算等你拍板；总结句另说一句，件数用服务端的 stuck_count（含超出上限没列出来的）
@@ -326,8 +356,6 @@ with sync_playwright() as p:
         pg.close()
     ctx.close()
     # 本机看样子用（CI 不设 WM_SHOT）：三组都有内容、按类别筛过、「不给」展开理由，各截一张 1440
-    import os
-    shot = os.environ.get('WM_SHOT')
     if shot:
         full = syn + [
             {'source': 'work-items', 'source_id': 'wi-synthetic-proxy', 'category': 'accept', 'title': '合成：核对到货数量（等建立人验收）', 'waiting_for': 'person:synthetic-beta', 'since': '2026-11-12T01:00:00Z', 'answers': ['verify', 'return'], 'object': '', 'phase': '', 'link': '', 'mine': False, 'creator': {'principal': 'person:synthetic-beta', 'display_name': 'Synthetic beta'}},

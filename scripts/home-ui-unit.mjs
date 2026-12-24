@@ -5,6 +5,7 @@
 import { cleanWho, seatLabel, teamLabel, waitingLabel } from '../web/src/people.ts';
 import { SEAT_ASKS_MORE, answerChoices, decideCount, groupCards, isMine, isStuck, seatAsksMore, stuckLabel, stuckTotal } from '../web/src/attention-view.ts';
 import * as homeView from '../web/src/home-view.ts';
+import { REASONS, joinReason, reasonsFor, stanceReasons } from '../web/src/reasons.ts';
 import { RECENT_MAX, parseRecent, recentOfView, recentText, withRecent, withoutRecent } from '../web/src/recent-view.ts';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 const { cardWording, splitAskTitle, greeting, decideLine, decideFailed, DECIDE_SIGNED_OUT } = homeView;
@@ -125,6 +126,16 @@ ok('没列全的那句：说清只列了最早的一批、还有更多，不说�
     && at(entry, '42', 'a b/c') === JSON.stringify({ path: '/use/42/a%20b%2Fc', label: '合成·巡检台', view: '明细' }) && at(entry, '42', 'reports') === JSON.stringify({ path: '/use/42', label: '合成·巡检台', view: '' }));
   ok('接着用：没有卡片的台用台标识；视图认不出就只记到台', at({ ...entry, bench: { ...entry.bench, workbench_id: null } }, 'synth', 'board') === JSON.stringify({ path: '/use/synth', label: '合成·巡检台', view: '' }) && at(entry, '42', 'gone') === at(entry, '42', 'board'));
   ok('接着用：台页记下的地址都能读回来', [['synth', 'board'], ['42', 'a b/c']].every(([id, v]) => { const m = recentOfView(entry, id, v); return parseRecent(recentText('user:alpha', [it(m.path, m.label, m.view)]), 'user:alpha').length === 1; }));
+}
+{ // 现成的理由（属主 2026-12-24 的 OA 产品设计规范：原因用标签选，关键字段不要求打字）
+  const o = REASONS.rework;
+  ok('点的几个照清单的次序连起来，补的那句放最后；一个都没点就只有那一句', joinReason(o, [o[2], o[0]], '  合成：第 3 行 ') === `${o[0]}；${o[2]}；合成：第 3 行` && joinReason(o, [], ' 合成 ') === '合成' && joinReason(o, [o[1]], '') === o[1] && joinReason(o, [], '   ') === '');
+  ok('清单里没有的不算；太长的截到上限', joinReason(o, ['不在清单里'], '') === '' && joinReason(o, [o[0]], 'x'.repeat(600)).length === 500 && joinReason(o, [o[0]], 'x'.repeat(600), 100).startsWith(o[0] + '；x'));
+  const groups = Object.entries(REASONS);
+  ok('每组 2～5 个、不重样、每个不超过 14 个字', groups.every(([, list]) => list.length >= 2 && list.length <= 5 && new Set(list).size === list.length && list.every((x) => x.length <= 14 && !x.includes('；'))), groups.filter(([, l]) => l.some((x) => x.length > 14)).map(([k]) => k).join('、'));
+  ok('拍板：打回、答提问、不同意变更、停用对端各配一组；台的授予和 MCP 权限不给是同一组', reasonsFor('work-items', 'return') === REASONS.rework && reasonsFor('seat-asks', 'answer') === REASONS.answer && reasonsFor('change-requests', 'reject') === REASONS.change && reasonsFor('a2a-peers', 'disable') === REASONS.peer && reasonsFor('mcp-access', 'reject', 'note') === REASONS.deny && reasonsFor('bench-mcp', 'reject', 'note') === REASONS.deny);
+  ok('要照原样填的不给现成的：对接主体、新指纹、批准时留的话', [['principal-pending', 'bind', 'principal'], ['a2a-peers', 'confirm-key', 'fingerprint'], ['bench-mcp', 'approve', 'note'], ['work-items', 'verify']].every((x) => reasonsFor(...x).length === 0));
+  ok('报告的三种立场各一组；模板自己加的立场没有现成的，也不出错', ['agree', 'dispute', 'supplement'].every((x) => stanceReasons(x) === REASONS[x]) && ['toString', '别的', ''].every((x) => stanceReasons(x).length === 0));
 }
 console.log(`\nhome-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

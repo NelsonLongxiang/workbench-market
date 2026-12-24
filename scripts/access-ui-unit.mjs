@@ -4,6 +4,7 @@ import { ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, gr
 import { actorLabel } from '../web/src/people.ts';
 import * as accessView from '../web/src/access-view.ts';
 import * as benchToolNames from '../web/src/bench-tool-names.ts';
+import * as reasons from '../web/src/reasons.ts';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
@@ -49,7 +50,8 @@ ok('谁建的：口令管理员与授予表「谁给的」写法一致', J(accou
   const modules = {
     react: { useState: (initial) => [hook++ === 0 ? { status: 200, body } : initial, () => {}], useEffect() {}, useCallback: (fn) => fn },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
-    antd: Object.fromEntries(['Alert', 'Button', 'Empty', 'Input', 'Skeleton', 'Table', 'Tag', 'Typography'].map((n) => [n, n === 'Typography' ? { Text: 'Text', Paragraph: 'Paragraph' } : n])),
+    '../../components/ReasonPick': { default: 'ReasonPick' }, '../../reasons': reasons,
+    antd: Object.fromEntries(['Alert', 'Button', 'Empty', 'Input', 'Popover', 'Skeleton', 'Table', 'Tag', 'Typography'].map((n) => [n, n === 'Typography' ? { Text: 'Text', Paragraph: 'Paragraph' } : n])),
     // 拒绝与重置密码确认框迁到 wm.dialog 后，账号页经这个钩子打开它们
     '../../cordis-shell/ShellContext': { useDialog: (id) => ({ show: (params) => shownDialogs.push([id, params]), close: () => {} }) },
     '../../api': new Proxy({}, { get: () => () => { throw Error('HTTP is outside this fixture'); } }),
@@ -256,8 +258,8 @@ function accessPageFixture(limited, grant, source = accessPageSource, extraPrinc
     react: { useState: initial => { const n = hook++; return [n === 0 ? state : n === 2 ? false : typeof initial === 'function' ? initial() : initial, () => {}]; }, useEffect() {}, useMemo: fn => fn(), useCallback: fn => fn, useRef: current => ({ current }), useSyncExternalStore: (_sub, get) => get() },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'react-router-dom': { useSearchParams: () => [new URLSearchParams(), () => {}] },
-    antd: { ...Object.fromEntries(['Alert', 'Button', 'Modal', 'Skeleton', 'Table', 'Tag'].map(n => [n, n])), App: {}, Input: { TextArea: 'TextArea' }, Empty: Object.assign(() => null, { PRESENTED_IMAGE_SIMPLE: 'simple' }) },
-    '../../components/WmPage': { default: 'WmPage' }, '../../components/RelTime': { default: 'RelTime' }, '../../bench-tool-names': benchToolNames, './AccountsTab': { default: 'AccountsTab' },
+    antd: { ...Object.fromEntries(['Alert', 'Button', 'Modal', 'Skeleton', 'Table', 'Tag'].map(n => [n, n])), App: {}, Empty: Object.assign(() => null, { PRESENTED_IMAGE_SIMPLE: 'simple' }) },
+    '../../components/WmPage': { default: 'WmPage' }, '../../components/RelTime': { default: 'RelTime' }, '../../components/ReasonPick': { default: 'ReasonPick' }, '../../reasons': reasons, '../../bench-tool-names': benchToolNames, './AccountsTab': { default: 'AccountsTab' },
     // #1108：收回对话框走 wm.dialog 句柄；这里只记录关闭调用
     '../../cordis-shell/ShellContext': { useDialog: () => ({ show: () => {}, close: () => {} }) },
     '../../api': new Proxy({}, { get: () => () => { throw Error('HTTP is outside this fixture'); } }),
@@ -416,8 +418,8 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
       react: { useState: initial => { const n = hook++; return [n === 0 ? state : n === 2 ? false : typeof initial === 'function' ? initial() : initial, () => {}]; }, useEffect() {}, useMemo: fn => fn(), useCallback: fn => fn, useRef: current => ({ current }), useSyncExternalStore: (_sub, get) => get() },
       'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
       'react-router-dom': { useSearchParams: () => [new URLSearchParams(), () => {}] },
-      antd: { ...Object.fromEntries(['Alert', 'Button', 'Modal', 'Skeleton', 'Table', 'Tag'].map(n => [n, n])), App: {}, Input: { TextArea: 'TextArea' }, Empty: Object.assign(() => null, { PRESENTED_IMAGE_SIMPLE: 'simple' }) },
-      '../../components/WmPage': { default: 'WmPage' }, '../../components/RelTime': { default: 'RelTime' }, '../../bench-tool-names': benchToolNames, './AccountsTab': { default: 'AccountsTab' },
+      antd: { ...Object.fromEntries(['Alert', 'Button', 'Modal', 'Skeleton', 'Table', 'Tag'].map(n => [n, n])), App: {}, Empty: Object.assign(() => null, { PRESENTED_IMAGE_SIMPLE: 'simple' }) },
+      '../../components/WmPage': { default: 'WmPage' }, '../../components/RelTime': { default: 'RelTime' }, '../../components/ReasonPick': { default: 'ReasonPick' }, '../../reasons': reasons, '../../bench-tool-names': benchToolNames, './AccountsTab': { default: 'AccountsTab' },
     // #1108：收回对话框走 wm.dialog 句柄；这里只记录关闭调用
     '../../cordis-shell/ShellContext': { useDialog: () => ({ show: () => {}, close: () => {} }) },
       '../../api': new Proxy({}, { get: () => () => { throw Error('HTTP is outside this fixture'); } }),

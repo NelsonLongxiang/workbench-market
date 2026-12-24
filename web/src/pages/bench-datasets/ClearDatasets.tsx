@@ -1,9 +1,9 @@
-/** 一次删多个数据集的对话框（/bench-datasets/<台> 勾选后打开）。先列出要删哪些、谁最近还查过，照着输入个数才删；
+/** 一次删多个数据集的对话框（/bench-datasets/<台> 勾选后打开）。先列出要删哪些、谁最近还查过，勾一下「看过了」才删；
  *  每个照旧是预检、带票删两步（clear-datasets.ts）。全删了就关；有没删成的留着，写明每个的原因。 */
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Input, Modal, Table, Typography } from 'antd';
+import { Alert, App, Button, Checkbox, Modal, Table, Typography } from 'antd';
 import { datasetDrop, datasetDropPrecheck } from '../../api';
-import { CLEAR_STATE_TEXT, clearDatasets, clearSummary, countProblem, type ClearStep } from '../../clear-datasets';
+import { CLEAR_STATE_TEXT, clearDatasets, clearSummary, type ClearStep } from '../../clear-datasets';
 import type { DialogState, RegisteredDialog } from '../../cordis-shell/dialog-plan';
 import type { ActiveDataset } from '../../dataset-lifecycle-view';
 
@@ -18,15 +18,15 @@ export function DatasetClearDialog({ state, dialog }: { state: DialogState<Clear
 
 function ClearDialog({ bench, items, onClose, onChanged }: ClearParams & { onClose: () => void }) {
   const { message } = App.useApp(), n = items.length;
-  const [typed, setTyped] = useState('');
+  const [sure, setSure] = useState(false);
   const [phase, setPhase] = useState<'ask' | 'run' | 'end'>('ask');
   const [steps, setSteps] = useState<ClearStep[]>([]);
   const [halting, setHalting] = useState(false);
   const halt = useRef(false);
   useEffect(() => { halt.current = false; return () => { halt.current = true; }; }, []);
-  const asked = items.filter((x) => x.readers.length), problem = countProblem(n, typed);
+  const asked = items.filter((x) => x.readers.length);
   const run = async () => {
-    if (problem || phase !== 'ask') return;
+    if (!sure || phase !== 'ask') return;
     setPhase('run');
     const out = await clearDatasets(items, { precheck: (name) => datasetDropPrecheck(bench, name), drop: (name, ticket) => datasetDrop(bench, name, ticket) }, setSteps, () => halt.current);
     const sum = clearSummary(out);
@@ -44,7 +44,7 @@ function ClearDialog({ bench, items, onClose, onChanged }: ClearParams & { onClo
     <Modal open title={`删除 ${n} 个数据集`} onCancel={phase === 'run' ? undefined : () => void leave()} closable={phase !== 'run'} maskClosable={false} width={760} destroyOnHidden data-testid="clear-dialog"
       footer={phase === 'run' ? [<Button key="stop" disabled={halting} onClick={stop} data-testid="clear-stop">{halting ? '删完这一个就停' : '停下'}</Button>]
         : phase === 'end' ? [<Button key="ok" type="primary" onClick={() => void leave()} data-testid="clear-leave">知道了</Button>]
-          : [<Button key="cancel" onClick={() => void leave()}>取消</Button>, <Button key="ok" type="primary" danger disabled={!!problem} onClick={() => void run()} data-testid="clear-confirm">删除这 {n} 个</Button>]}>
+          : [<Button key="cancel" onClick={() => void leave()}>取消</Button>, <Button key="ok" type="primary" danger disabled={!sure} onClick={() => void run()} data-testid="clear-confirm">删除这 {n} 个</Button>]}>
       {phase === 'end' ? <Alert type="warning" showIcon className="wm-ds-note" message={clearSummary(steps).text} data-testid="clear-result" />
         : phase === 'run' ? <Typography.Paragraph className="wm-ds-note" aria-live="polite" data-testid="clear-progress">正在删第 {nth || 1} 个，共 {n} 个</Typography.Paragraph>
           : <Typography.Paragraph type="secondary" className="wm-ds-note">删掉就腾出 {n} 个位置，页面和读写入口都不再有它们。删之前各留一份，删错了在这一页下面「删掉的数据集」里找回。</Typography.Paragraph>}
@@ -58,9 +58,7 @@ function ClearDialog({ bench, items, onClose, onChanged }: ClearParams & { onClo
         ] : [{ title: '结果', key: 'state', width: '58%', render: (_: unknown, d: Item) => { const s = at.get(d.name) ?? { state: 'wait' as const, text: '' }; return <span data-testid="clear-step" data-name={d.name} data-state={s.state}>{CLEAR_STATE_TEXT[s.state]}{s.text ? `：${s.text}` : ''}</span>; } }]),
       ]} />
       {phase === 'ask' ? <div className="wm-ds-confirm">
-        <label className="wm-ds-field"><span>请输入个数 <Typography.Text code>{n}</Typography.Text> 确认</span>
-          <Input value={typed} onChange={(e) => setTyped(e.target.value)} onPressEnter={() => void run()} inputMode="numeric" autoComplete="off" data-testid="clear-count" /></label>
-        {typed && problem ? <Typography.Text type="secondary" data-testid="clear-problem">{problem}</Typography.Text> : null}
+        <Checkbox checked={sure} onChange={(e) => setSure(e.target.checked)} data-testid="clear-sure">看过了，这 {n} 个都删</Checkbox>
       </div> : null}
     </Modal>
   );

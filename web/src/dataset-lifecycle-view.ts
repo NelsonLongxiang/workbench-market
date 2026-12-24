@@ -232,10 +232,9 @@ export function bytesText(n: number): string {
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
 }
 
-/** 确认前：复述的名字要一字不差，理由 1～500 字。没问题回空串（服务端也核） */
-export function confirmProblem(name: string, typed: string, reason: string): string {
-  if (typed !== name) return `请一字不差地输入数据集名「${name}」`;
-  if (!reason.trim()) return '请写理由，会留在审计记录里';
+/** 退役、恢复确认前：理由 1～500 字，点一个现成的就算写了。没问题回空串（服务端也核） */
+export function reasonProblem(reason: string): string {
+  if (!reason.trim()) return '先点一个理由，会留在审计记录里';
   if (reason.trim().length > 500) return '理由最多 500 个字';
   return '';
 }

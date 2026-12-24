@@ -2,9 +2,9 @@
   · 没授予的 beta：只看到要什么授予的说法，没有清单、没有按钮；
   · 编辑说明（#1287）：没定义权没有按钮；内容没变不发请求；超长本地拦；保存成功；别处先改过不覆盖；清空标待补；
   · alpha（管理层·全部）：在用、已退役两张表；被视图引用的 used_orders 退役预检列出视图和块，不出确认；
-  · 退役 old_orders：名字复述错或没理由时确认不可点；对了才能点；成功后移到已退役，行数照旧；
+  · 退役 old_orders：没点理由时确认不可点，点一个就能点，全程不打字；成功后移到已退役，行数照旧；
   · 恢复预检拿到票之后视图被改（修订推进）：确认 409、说要重新预检、旧票不再出确认；重新预检后恢复成功，回到在用清单。
-  · 占满的台：勾选后一次删多个（用着的勾不上；照着输入个数；中途能停；刚有人改过的留着写明原因），删错了在「删掉的数据集」里找回。
+  · 占满的台：勾选后一次删多个（用着的勾不上；勾一下「看过了」才能删；中途能停；刚有人改过的留着写明原因），删错了在「删掉的数据集」里找回。
 环境变量 DATASET_SHOTS 指一个目录时（经配置传入），存 1440 宽的截图。"""
 import json, os, re, sys
 from playwright.sync_api import sync_playwright, expect
@@ -35,6 +35,10 @@ def without_can(name):
                 raise
     return handler
 
+MOUSE = open('scripts/lib/mouse-targets.js', encoding='utf-8').read()  # 量鼠标真点得中的范围，返回小于 32 见方的
+def tight(pg, root='[role=dialog]'):
+    pg.wait_for_timeout(400)  # 对话框展开的动画放完再量，展开时是缩着的
+    return pg.evaluate(MOUSE, root)
 def shot(pg, name):
     if cfg.get('shots'):
         os.makedirs(cfg['shots'], exist_ok=True)
@@ -245,18 +249,20 @@ with sync_playwright() as p:
     dlg.get_by_role('button', name='取消').click()
     expect(pg.get_by_role('dialog')).to_have_count(0)
 
-    print('三、退役：复述名字和理由')
+    print('三、退役：点一个理由')
     active.locator('[data-testid=dataset-retire][data-name=old_orders]').click()
     dlg = pg.get_by_role('dialog')
     confirm = dlg.get_by_test_id('lifecycle-confirm')
     expect(confirm).to_be_visible()
     check('预检通过：行数 2、凭据剩余时间可见', dlg.get_by_test_id('lifecycle-rows').inner_text() == '2' and '后失效' in dlg.get_by_test_id('lifecycle-ticket-left').inner_text())
-    check('没复述名字、没理由：确认不可点', confirm.is_disabled())
-    dlg.get_by_test_id('lifecycle-confirm-name').fill('Old_orders')
-    dlg.get_by_test_id('lifecycle-reason').fill('合成：已废弃的旧表')
-    check('名字大小写不对：确认仍不可点，提示一字不差', confirm.is_disabled() and '一字不差' in dlg.get_by_test_id('lifecycle-problem').inner_text())
-    dlg.get_by_test_id('lifecycle-confirm-name').fill('old_orders')
-    expect(confirm).to_be_enabled()
+    pick = lambda text: dlg.get_by_role('button', name=text, exact=True)
+    check('没点理由：确认不可点；不用再抄一遍名字', confirm.is_disabled() and dlg.locator('input[type=text]').count() == 0)
+    tiny = tight(pg); check('对话框里每样都点得到（不小于 32 见方）', tiny == [], tiny)
+    left = pick('换成新的那份了').bounding_box()['x']; pick('没人用了').click(); expect(confirm).to_be_enabled()
+    check('点一个理由就能确认；选上的多一个勾，旁边的不挪窝', pick('没人用了').get_attribute('aria-pressed') == 'true' and pick('没人用了').locator('.anticon').count() == 1 and pick('换成新的那份了').bounding_box()['x'] == left)
+    pick('没人用了').click(); expect(confirm).to_be_disabled()
+    check('再点一下去掉：又不能确认了', pick('没人用了').get_attribute('aria-pressed') == 'false')
+    pick('没人用了').click(); pick('测试用的').click(); dlg.get_by_test_id('lifecycle-reason').fill('  合成：旧表 '); expect(confirm).to_be_enabled()
     shot(pg, 'confirm-1440')
     confirm.click()
     expect(pg.get_by_role('dialog')).to_have_count(0)
@@ -264,7 +270,7 @@ with sync_playwright() as p:
     check('退役成功：old_orders 移到已退役，行数照旧；在用只剩 used_orders', active.locator('[data-name=old_orders]').count() == 0
           and active.get_by_test_id('dataset-retire').count() == 1 and '2' in retired.locator('tr', has_text='old_orders').inner_text())
     when = retired.locator('[data-testid=retired-when][data-name=old_orders]').inner_text()
-    check('已退役清单写明为什么退、什么时候退、谁退的', retired.locator('[data-testid=retired-reason][data-name=old_orders]').inner_text() == '合成：已废弃的旧表'
+    check('已退役清单写明为什么退、什么时候退、谁退的', retired.locator('[data-testid=retired-reason][data-name=old_orders]').inner_text() == '没人用了；测试用的；合成：旧表'
           and pg.evaluate('() => new Date().toLocaleDateString()') in when and 'user:alpha' in when, when)
     retired.locator('[data-testid=retired-when][data-name=old_orders] span').first.hover()
     exact = pg.locator('.ant-tooltip:visible').last; exact.wait_for()
@@ -286,7 +292,7 @@ with sync_playwright() as p:
     expect(rec_box).to_be_visible()
     rec_txt = rec_box.inner_text()
     check('按操作号查到历史退役回执（含数据集、提交时状态、当前代次、理由）',
-          op_id_text.startswith('op-') and op_id_text in rec_txt and 'old_orders' in rec_txt and '已退役（提交时点）' in rec_txt and '当前代次' in rec_txt and '合成：已废弃的旧表' in rec_txt,
+          op_id_text.startswith('op-') and op_id_text in rec_txt and 'old_orders' in rec_txt and '已退役（提交时点）' in rec_txt and '当前代次' in rec_txt and '没人用了；测试用的；合成：旧表' in rec_txt,
           rec_txt[:240])
     pg.get_by_test_id('receipt-op-id').fill('op-0000000000000000')
     pg.get_by_test_id('receipt-lookup').click()
@@ -305,8 +311,7 @@ with sync_playwright() as p:
       const r = await fetch('/api/bench-views/%s/view', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ base: cur.view.version, note: '合成：别处改了视图', doc: { ...cur.view.content, title: '台（改过）' } }) });
       return r.status; }""" % (BENCH, BENCH))
-    dlg.get_by_test_id('lifecycle-confirm-name').fill('old_orders')
-    dlg.get_by_test_id('lifecycle-reason').fill('合成：误退役，恢复')
+    pick('退役错了').click()
     confirm.click()
     expect(dlg.get_by_test_id('lifecycle-error')).to_be_visible()
     check('预检之后视图被改：确认 409，照服务端说要重新预检；旧凭据不再出确认', bumped == 200 and '重新预检' in dlg.get_by_test_id('lifecycle-error').inner_text()
@@ -314,8 +319,7 @@ with sync_playwright() as p:
     dlg.get_by_test_id('lifecycle-recheck').click()
     confirm = dlg.get_by_test_id('lifecycle-confirm')
     expect(confirm).to_be_visible()
-    dlg.get_by_test_id('lifecycle-confirm-name').fill('old_orders')
-    dlg.get_by_test_id('lifecycle-reason').fill('合成：误退役，恢复')
+    pick('退役错了').click()
     confirm.click()
     expect(pg.get_by_role('dialog')).to_have_count(0)
     expect(active.get_by_test_id('dataset-retire')).to_have_count(2)
@@ -353,7 +357,9 @@ with sync_playwright() as p:
     dlg = pg.get_by_role('dialog'); expect(dlg).to_be_visible()
     said = dlg.get_by_test_id('dataset-reads-note')
     check('删没被查过的：只平平说一句，以前进没进过视图也说，不拦也不吓人', '没有哪个视图用过它。' in said.inner_text() and '起没被直接查过' in said.inner_text() and 'ant-alert' not in (said.get_attribute('class') or ''), said.inner_text())
-    dlg.get_by_test_id('drop-confirm-name').fill('t_4'); dlg.get_by_test_id('drop-confirm').click()
+    tiny = tight(pg); go4 = dlg.get_by_test_id('drop-confirm'); off = go4.is_disabled(); dlg.get_by_test_id('drop-sure').check(); expect(go4).to_be_enabled()
+    check('删除：勾一下「看过了」才能点，不用抄名字；每样都点得到', off and tiny == [] and dlg.locator('input[type=text]').count() == 0, tiny)
+    go4.click()
     expect(pg.get_by_role('dialog')).to_have_count(0)
     check('删掉一张空的：马上腾出一个位置，提醒没了', slots.inner_text() == '占了 49 个位置（在用 48、已退役 1），最多 50 个' and '（44）' in pg.get_by_test_id('datasets-idle-only').locator('xpath=ancestor::label').inner_text(), slots.inner_text())
     pg.get_by_test_id('datasets-idle-only').click()
@@ -371,7 +377,7 @@ with sync_playwright() as p:
         shot(pg, f'reads-{button}')
         dlg.get_by_role('button', name='取 消').or_(dlg.get_by_role('button', name='取消')).first.click(); expect(pg.get_by_role('dialog')).to_have_count(0)
     active.locator('[data-testid=dataset-drop][data-name=t_2]').click(); dlg = pg.get_by_role('dialog'); why = dlg.get_by_test_id('drop-blockers'); expect(why).to_be_visible()
-    check('别的数据集指着的：打开就说是哪一个指着它，不让人填完才被拒', '数据集 t_3 有一列指着它' in why.inner_text() and dlg.get_by_test_id('drop-confirm').count() == 0 and dlg.get_by_test_id('drop-confirm-name').count() == 0, why.inner_text())
+    check('别的数据集指着的：打开就说是哪一个指着它，不让人填完才被拒', '数据集 t_3 有一列指着它' in why.inner_text() and dlg.get_by_test_id('drop-confirm').count() == 0 and dlg.get_by_test_id('drop-sure').count() == 0, why.inner_text())
     ctx.close()
 
     print('六、一次删多个，删错了找回')
@@ -408,14 +414,15 @@ with sync_playwright() as p:
     check('删之前：列出要删哪几个；最近还有人查的排在前面，写明是谁', '删除 3 个数据集' in dlg.inner_text() and '其中 1 个最近还有人直接查' in warn.inner_text() and 'AI 会话「synthetic-reader」' in warn.inner_text()
           and dlg.locator('tbody tr.ant-table-row').first.inner_text().startswith('第 5 张'), dlg.inner_text()[:400])
     cols = small(); check('390 宽：几行、最近谁改的都看得到，不用横着划', cols == ['数据集', '行数', '最近改动'], cols)
-    before = ok_btn.is_disabled(); dlg.get_by_test_id('clear-count').fill('2')
-    check('个数没对上：点不了，写明该输入几', before and ok_btn.is_disabled() and dlg.get_by_test_id('clear-problem').inner_text() == '请输入 3 确认')
+    before = ok_btn.is_disabled(); sure = dlg.get_by_test_id('clear-sure'); tiny = tight(pg); sure.check(); expect(ok_btn).to_be_enabled()
+    check('没勾「看过了」点不了，勾上就能点；每样都点得到', before and '这 3 个都删' in dlg.inner_text() and tiny == [], tiny)
     dlg.get_by_role('button', name='取 消').or_(dlg.get_by_role('button', name='取消')).first.click(); expect(dlg).to_have_count(0)
     check('取消：一个都没删，勾着的还在', active.locator('tr.ant-table-row').count() == 48 and go.inner_text() == '删除选中的 3 个…')
     # 第二个的删除请求先扣住，看得到进度，点停下，再放行
     held = []
     pg.route('**/datasets/t_6?*', lambda r: held.append(r) if r.request.method == 'DELETE' else r.continue_())
-    go.click(); dlg.get_by_test_id('clear-count').fill('3'); dlg.get_by_test_id('clear-confirm').click()
+    go.click(); again = dlg.get_by_test_id('clear-confirm').is_disabled(); sure.check(); dlg.get_by_test_id('clear-confirm').click()
+    check('取消以后再打开：要重新勾', again)
     expect(dlg.get_by_test_id('clear-progress')).to_have_text('正在删第 2 个，共 3 个')
     mid = {k: v[0] for k, v in states().items()}; stop = dlg.get_by_test_id('clear-stop'); stop.click()
     check('正在删：看得到第几个、哪个删了；这时候关不掉，只能停', mid == {'t_5': 'done', 't_6': 'busy', 't_7': 'wait'} and dlg.locator('.ant-modal-close').count() == 0 and stop.is_disabled() and '删完这一个就停' in stop.inner_text(), mid)
@@ -426,12 +433,12 @@ with sync_playwright() as p:
     check('回到清单：没删的那个还勾着', go.inner_text() == '删除选中的 1 个…' and box('t_7').is_checked(), go.inner_text())
     box('t_8').check(); box('t_9').check()
     added = pg.evaluate("""async (u) => (await fetch(u, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([{ id: 2, region: '合成：刚写的' }]) })).status""", f"/api/bench-views/{cfg['full']}/datasets/t_8/rows?op=append")
-    go.click(); dlg.get_by_test_id('clear-count').fill('3'); dlg.get_by_test_id('clear-confirm').click(); expect(res).to_be_visible()
+    go.click(); sure.check(); dlg.get_by_test_id('clear-confirm').click(); expect(res).to_be_visible()
     now = states()
     check('刚有人改过的不删，原因写在它后面，排在最前；另外两个照删', added == 200 and res.inner_text() == '删了 2 个，1 个没删成，原因写在后面' and list(now)[0] == 't_8' and '页面上是 1 行，现在 2 行' in now['t_8'][1] and now['t_7'][0] == now['t_9'][0] == 'done', now)
     shot(pg, 'clear-result-1366'); cols = small(); check('390 宽：每个的结果和原因都看得到', cols == ['数据集', '结果'], cols)
     dlg.get_by_test_id('clear-leave').click(); expect(dlg).to_have_count(0); expect(active.locator('tr.ant-table-row')).to_have_count(44)
-    box('t_8').uncheck(); box('t_10').check(); box('t_11').check(); go.click(); dlg.get_by_test_id('clear-count').fill('2'); dlg.get_by_test_id('clear-count').press('Enter')
+    box('t_8').uncheck(); box('t_10').check(); box('t_11').check(); go.click(); sure.check(); dlg.get_by_test_id('clear-confirm').click()
     expect(dlg).to_have_count(0); expect(pg.get_by_text('删了 2 个，腾出 2 个位置')).to_be_visible(); expect(active.locator('tr.ant-table-row')).to_have_count(42)
     check('全删了：对话框自己关上，说腾出几个位置，清单和位置数都跟着变', slots.inner_text() == '占了 43 个位置（在用 42、已退役 1），最多 50 个' and go.count() == 0, slots.inner_text())
     gone = pg.get_by_test_id('datasets-dropped'); back = lambda name: gone.locator(f'[data-testid=dataset-undrop][data-name={name}]')

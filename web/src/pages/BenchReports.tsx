@@ -9,6 +9,8 @@ import { FileTextOutlined } from '@ant-design/icons';
 import { archiveBenchReport, getBenchEntry, getBenchReport, listBenchReports, respondBenchReport, type BenchEntry, type ReportListItem, type ReportListNames, type ReportNames, type ReportNode, type ReportRead, type ReportResponse } from '../api';
 import { entryOutcome } from '../bench-page-view';
 import UseTopBar from '../components/UseTopBar';
+import ReasonPick, { type ReasonDraft } from '../components/ReasonPick';
+import { stanceReasons } from '../reasons';
 import ReportReviewList from '../components/ReportReviewList';
 import { BackToTop, CopyAnchorButton, TocLayout, useAnchorJump } from '../components/PageToc';
 import { reportSectionAnchor, reportTocEntries } from '../page-toc-view';
@@ -223,7 +225,7 @@ function Responses({ list, names, fresh }: { list: ReportResponse[]; names: Repo
 }
 
 /**
- * 回应框：立场是几块带颜色、带一句说明的选项（模板允许哪些就列哪些），选了立场理由框的提示跟着变；
+ * 回应框：立场是几块带颜色、带一句说明的选项（模板允许哪些就列哪些），选了立场就列出配它的现成理由，点一下就算写好，补一句的提示跟着变；
  * 缺什么在框下直接写；Ctrl/⌘+Enter 提交；收起不丢草稿；改主意时先列出自己上一条全文，接在自己的链头后面。
  * 打开时把焦点放进来，但人已经点进了框里的某处就不抢焦点（否则 Ctrl/⌘+Enter 会落空）
  */
@@ -231,6 +233,7 @@ function RespondBox({ cardId, reportId, claimKey, stances, mine, onDone }: { car
   const [open, setOpen] = useState(false);
   const [stance, setStance] = useState('');
   const [reason, setReason] = useState('');
+  const [draft, setDraft] = useState<ReasonDraft>({ picks: [], note: '' });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const box = useRef<HTMLDivElement>(null);
@@ -269,21 +272,24 @@ function RespondBox({ cardId, reportId, claimKey, stances, mine, onDone }: { car
       setBusy(false);
     }
   };
+  // 点过的理由跟着立场走，换了立场就清；自己补的那句留着
+  const choose = (x: string) => { if (x === stance) return; const kept = { picks: [], note: draft.note }; setStance(x); setDraft(kept); setReason(kept.note.trim()); };
   const pick = (i: number) => {
     const index = (i + stances.length) % stances.length;
-    setStance(stances[index]);
+    choose(stances[index]);
     box.current?.querySelectorAll<HTMLElement>('[role=radio]')[index]?.focus();
   };
   const counter = reasonCounter(reason.length);
   return (
-    <div ref={box} className="wm-rp-respond" data-testid="report-respond">
+    <div ref={box} className="wm-rp-respond" data-testid="report-respond"
+      onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }}>
       {mine ? <div className="wm-rp-respond-prev" data-testid="report-respond-prev">你上一条（{stanceText(mine.stance)}）：{mine.reason}　—— 提交后上一条会划掉，仍然留着</div> : null}
       <div className="wm-rp-stances" role="radiogroup" aria-label="立场" data-testid="report-respond-stance">
         {stances.map((x, i) => {
           const h = stanceHelp(x);
           return (
             <button key={x} type="button" role="radio" aria-checked={stance === x} tabIndex={stance ? (stance === x ? 0 : -1) : i === 0 ? 0 : -1}
-              className={`wm-rp-stance wm-rp-tone-${h.tone}`} data-stance={x} disabled={busy} onClick={() => setStance(x)}
+              className={`wm-rp-stance wm-rp-tone-${h.tone}`} data-stance={x} disabled={busy} onClick={() => choose(x)}
               onKeyDown={(e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); pick(i + 1); } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); pick(i - 1); } }}>
               <span className="wm-rp-stance-name"><span className={`wm-rp-dot wm-rp-tone-${h.tone}`} aria-hidden="true" />{stanceText(x)}</span>
               {h.desc ? <span className="wm-rp-stance-desc">{h.desc}</span> : null}
@@ -291,15 +297,13 @@ function RespondBox({ cardId, reportId, claimKey, stances, mine, onDone }: { car
           );
         })}
       </div>
-      <Input.TextArea value={reason} readOnly={busy} onChange={(e) => setReason(e.target.value)} maxLength={4000} autoSize={{ minRows: 4, maxRows: 10 }}
-        placeholder={stance ? stanceHelp(stance).prompt : '先在上面选一个立场'} aria-label="理由" data-testid="report-respond-reason"
-        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }} />
+      {stance ? <ReasonPick key={stance} options={stanceReasons(stance)} label="理由" note={stanceHelp(stance).prompt} max={4000} initial={draft} disabled={busy} testId="report-respond-reason"
+        onChange={(t, d) => { setReason(t); setDraft(d); }} /> : null}
       {msg ? <Alert type="error" showIcon message={msg} data-testid="report-respond-msg" /> : null}
       <div className="wm-rp-respond-actions">
         <span className="wm-rp-respond-problem" role="status" data-testid="report-respond-problem">{problem}</span>
         <span className="wm-rp-respond-spacer" />
         {counter ? <span className="wm-rp-meta wm-rp-respond-counter">{counter}</span> : null}
-        <span className="wm-rp-meta">Ctrl/⌘ + Enter 提交</span>
         <Button size="small" onClick={() => setOpen(false)} disabled={busy} data-testid="report-respond-close">收起（保留草稿）</Button>
         <Button size="small" type="primary" loading={busy} disabled={busy || !!problem} onClick={() => void send()} data-testid="report-respond-send">提交</Button>
       </div>

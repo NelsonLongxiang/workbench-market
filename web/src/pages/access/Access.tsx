@@ -10,10 +10,12 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Alert, App, Button, Empty, Input, Modal, Skeleton, Table, Tag } from 'antd';
+import { Alert, App, Button, Empty, Modal, Skeleton, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import WmPage from '../../components/WmPage';
 import RelTime from '../../components/RelTime';
+import ReasonPick from '../../components/ReasonPick';
+import { REASONS } from '../../reasons';
 import { benchToolSays } from '../../bench-tool-names';
 import AccountsTab from './AccountsTab';
 import { approveAccessGrant, declineAccessGrant, getAccessGrants, getAccessMatrix, getAccessNonHuman, getAccessPrincipals, getAccessRoles, getAuthMe } from '../../api';
@@ -63,9 +65,9 @@ function PendingCard({ g, who, kind, role, by, scope, approval, onDone }: { g: G
       {approval && <div className="wm-acc-ask-approval" data-testid="acc-approval">这一项{approval}</div>}
       {declining ? (
         <div className="wm-acc-decline">
-          <Input.TextArea data-testid="acc-decline-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} autoSize={{ minRows: 2, maxRows: 4 }} placeholder="写一句为什么不给（会留痕）" />
+          <ReasonPick options={REASONS.deny} label="为什么不给（会留痕）" disabled={busy} onChange={setReason} testId="acc-decline-reason" />
           <div className="wm-acc-ask-ops">
-            <Button size="small" danger disabled={!declineReasonOk(reason)} loading={busy} data-testid="acc-decline-confirm" onClick={() => act(() => declineAccessGrant(g.id, reason.trim()))}>确认不给</Button>
+            <Button size="small" type="primary" danger disabled={!declineReasonOk(reason)} loading={busy} data-testid="acc-decline-confirm" onClick={() => act(() => declineAccessGrant(g.id, reason.trim()))}>确认不给</Button>
             <Button size="small" type="text" disabled={busy} onClick={() => { setDeclining(false); setReason(''); }}>算了</Button>
           </div>
         </div>
@@ -110,7 +112,7 @@ function RevokeGrant({ target, people, roles, onClose, onDone }: { target: Revok
     okText="确认收回" cancelText="取消" okButtonProps={{ danger: true, disabled: !reason.trim() }} confirmLoading={busy} onOk={() => void submit()}>
     <p>{principalName(grant.principal_id, people)} · {roleName(grant.role, roles)} · {scopeLabel(grant.scope, undefined, grant.scope_name)}</p>
     <p>只收回这一条授予，其他授予保留；收回会完整留痕在授予记录里，收回后仍可能通过其他授予拥有相同权限。</p>
-    <label>收回理由<Input.TextArea aria-label="收回理由" value={reason} maxLength={500} autoSize={{ minRows: 2, maxRows: 4 }} onChange={e => setReason(e.target.value)} /></label>
+    <ReasonPick options={REASONS.revoke} label="收回理由" initial={{ note: defaultReason }} disabled={busy} onChange={setReason} />
     {error && <Alert className="wm-acc-err" type="error" showIcon message={error} data-testid="acc-revoke-error" />}
   </Modal>;
 }

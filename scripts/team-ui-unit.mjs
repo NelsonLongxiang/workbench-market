@@ -308,6 +308,7 @@ ok('分配被拒：服务端的说法原样给（409 已分给别人、422 不�
   const vm = (await import('node:vm')).default;
   const teamView = await import('../web/src/team-view.ts');
   const aiStaff = await import('../web/src/ai-staff-view.ts');
+  const reasons = await import('../web/src/reasons.ts');
   const ts = createRequire(new URL('../web/package.json', import.meta.url))('typescript');
   const src = readFileSync(new URL('../web/src/pages/team/Team.tsx', import.meta.url), 'utf8') + '\nexports.__MemberCard = MemberCard;\n';
   const jsx = (type, props) => ({ type, props: props ?? {} });
@@ -319,7 +320,7 @@ ok('分配被拒：服务端的说法原样给（409 已分给别人、422 不�
     'react-router-dom': { Link: 'Link' },
     antd: { ...Object.fromEntries(['Alert', 'Button', 'Dropdown', 'Empty', 'Input', 'Modal', 'Select', 'Skeleton', 'Tag', 'Tooltip'].map((n) => [n, n])), App: { useApp: () => ({ message: { open: (o) => said.push(o.content) } }) } },
     '@ant-design/icons': { DownOutlined: 'DownOutlined' },
-    '../../components/WmPage': { default: 'WmPage' }, '../../components/RelTime': { default: 'RelTime' }, './SeatSessionDrawer': { default: 'SeatSessionDrawer' }, './DshConversationDrawer': { default: 'DshConversationDrawer', dshConversationOn: () => false },
+    '../../components/WmPage': { default: 'WmPage' }, '../../components/RelTime': { default: 'RelTime' }, '../../components/ReasonPick': { default: 'ReasonPick' }, '../../reasons': reasons, './SeatSessionDrawer': { default: 'SeatSessionDrawer' }, './DshConversationDrawer': { default: 'DshConversationDrawer', dshConversationOn: () => false },
     '../../api': new Proxy({}, { get: (_t, k) => k === 'setTeamSeatAssistant' ? async (...a) => { posted.push(a); return { status: 200, body: { ok: true, changed: true } }; } : () => { throw Error('HTTP is outside this fixture'); } }),
     '../../seat-session': { canOpenSeatSession: () => false, getSeatSessionRelations: async () => null },
     '../../cordis-shell/ShellContext': { useDialog: () => ({ open: false, params: null, show() {}, close() {} }) },

@@ -1,4 +1,4 @@
-/** 一次删多个数据集（/bench-datasets/<台> 勾选后）：确认前的检查、一个一个删、最后怎么说。不碰 DOM，单测见 scripts/dataset-lifecycle-page-unit.mjs。
+/** 一次删多个数据集（/bench-datasets/<台> 勾选后）：一个一个删、最后怎么说。不碰 DOM，单测见 scripts/dataset-lifecycle-page-unit.mjs。
  *  每一个照旧走服务端那两步（预检拿一次性确认票，再带票删），这里只是替人一个一个点，服务端的规矩一条没少。 */
 import { asPrecheck, blockerText, dropError } from './dataset-lifecycle-view.ts';
 
@@ -7,9 +7,6 @@ type Reply = { status: number; body: unknown };
 export type ClearItem = { name: string; rows: number | null };
 export type ClearStep = { name: string; state: 'wait' | 'busy' | 'done' | 'kept' | 'unknown'; text: string };
 export const CLEAR_STATE_TEXT: Record<ClearStep['state'], string> = { wait: '还没动', busy: '正在删', done: '删了', kept: '没删', unknown: '没收到应答' };
-
-/** 确认：照着输入个数，免得没看清就点 */
-export const countProblem = (count: number, typed: string): string => (typed.trim() === String(count) ? '' : `请输入 ${count} 确认`);
 
 /** 一个一个删。删不了的记下原因，接着删后面的；没收到应答就停，不带着疑问往下删。onStep 每走一步给一份全表 */
 export async function clearDatasets(items: readonly ClearItem[], api: { precheck: (name: string) => Promise<Reply>; drop: (name: string, ticket?: string) => Promise<Reply> }, onStep: (steps: ClearStep[]) => void, stopped: () => boolean): Promise<ClearStep[]> {
