@@ -370,7 +370,7 @@
 | `dataset_drop` | 删掉整个数据集，腾出名额；#1439 起**默认只删 0 行空集**，有数据的集先走市场页预检签一次性确认票再带 `confirm_token`；删前自动留一份快照 | `bench`、`dataset`、`note`（空集）；`confirm_token`（有数据的集，从 `drop/precheck` 票拿） |
 | `dataset_purge` | 物理清理**退役中的**数据集；保留期未配置时永远拒绝（fail-closed），满了才放行；删前自动留快照 | `bench`、`dataset`、`confirm_name`（复述数据集名）、`reason`、`note` |
 
-删掉的数据集怎么恢复：`dataset_drop` 的结果里有 `snapshot_id` 和原定义 `definition`。先用 `definition` 重新 `dataset_define` 同名数据集，再 `dataset_restore` 这份快照。同名重建后再留满 5 份新快照，删前那份会被挤掉，要恢复趁早。人也可以在市场的「数据集管理」页「删掉的数据集」里点一下找回，名称和说明一起回来。
+删掉的数据集怎么恢复：`dataset_drop` 的结果里有 `snapshot_id` 和原定义 `definition`。先用 `definition` 重新 `dataset_define` 同名数据集，再 `dataset_restore` 这份快照。同名重建后再留满 5 份新快照，删前那份会被挤掉，要恢复趁早。人也可以在市场的「数据集管理」页点「已删除」，再点「找回」，名称和说明一起回来。
 
 每次写入的结果里也带着这次自动留的快照编号（`snapshot_id`），记下来最省事。
 - `append` 和 `upsert` 不自动留快照。要保险，写之前手工留一份。

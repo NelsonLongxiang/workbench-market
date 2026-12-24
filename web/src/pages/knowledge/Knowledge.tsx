@@ -26,8 +26,8 @@ type State = { query: string; phase: 'ok'; data: ReturnType<typeof asList> } | {
 
 /** 汇总格每类的一句提示（研究 10.2 R4）：短，一行放得下 */
 const KIND_HINT: Record<KnowledgeKind, string> = { claim: '复核过的结论', kb: '拍过板的取舍', skill: '公司的标准做法', verify: '数据规范检查' };
-/** 清单一页几条：一页只画这么多行，翻页走接口游标。一页 500 行在慢的机器上要画十几秒，右栏也跟着等 */
-const KN_PAGE_SIZE = 50;
+/** 清单一页几条，翻页走接口游标：连上面的汇总格正好一屏左右（属主 2026-12-24 的 OA 规范）。原来一页 50 条，要滚八屏 */
+const KN_PAGE_SIZE = 10;
 /** 汇总格的色调：紫色没有档位，归中性 */
 const TILE_TONE: Record<'success' | 'info' | 'purple', TileTone> = { success: 'success', info: 'info', purple: 'neutral' };
 
@@ -103,13 +103,16 @@ export default function Knowledge() {
         <List.Item data-testid="kn-item" data-key={x.key} aria-current={sel === x.key ? 'true' : undefined}
           className={wide ? (sel === x.key ? 'wm-wi-row on' : 'wm-wi-row') : undefined} onClick={wide ? () => pick(x.key) : undefined}>
           <List.Item.Meta
-            title={<Space size={8} wrap>{kindTag(x.kind)}<Link to={`/knowledge/${encodeURIComponent(x.key)}`} onClick={plainClick} className="wm-tap" data-testid="kn-item-title">{x.title}</Link>{statusTag(x.status)}</Space>}
+            title={<Link to={`/knowledge/${encodeURIComponent(x.key)}`} onClick={plainClick} className="wm-tap" data-testid="kn-item-title">{x.title}</Link>}
             description={<Space direction="vertical" size={2} className="wm-w-full">
-              {x.summary && <Typography.Paragraph type="secondary" className={`wm-mb-0 ${wide ? 'wm-clamp-1' : 'wm-clamp-2'}`} data-testid="kn-item-summary">{x.summary}</Typography.Paragraph>}
+              {/* 宽屏右边就是全文，左边不再放摘要：一条两行，一屏多看几条 */}
+              {!wide && x.summary && <Typography.Paragraph type="secondary" className="wm-mb-0 wm-clamp-2" data-testid="kn-item-summary">{x.summary}</Typography.Paragraph>}
               <Space size={8} wrap className="wm-caption">
+                {/* 筛到一类以后，每行都是这一类，不再写；「还没定」在详情里写 */}
+                {tab === 'all' && kindTag(x.kind)}{x.status !== 'open' && statusTag(x.status)}
                 {x.decided_by_name && <Typography.Text type="secondary" className="wm-caption" data-testid="kn-item-decider">拍板：{x.decided_by_name}</Typography.Text>}
                 {x.scope_label && <Typography.Text type="secondary" className="wm-caption" data-testid="kn-item-scope">{x.scope_label}</Typography.Text>}
-                {x.tags.slice(0, 3).map((t) => <Tag key={t} bordered={false}>{t}</Tag>)}
+                {!wide && x.tags.slice(0, 3).map((t) => <Tag key={t} bordered={false}>{t}</Tag>)}
                 <RelTime value={x.updated || x.created} />
               </Space>
             </Space>} />

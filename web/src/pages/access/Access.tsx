@@ -1,6 +1,6 @@
 /**
  * 谁能做什么（照产品化原型 3fbfd0b 的 #/access）：两个页签。
- *  · 人和权限：上面是「待你核准的授予」卡片（当场核准，或者不给并写理由），下面是给出去的全部权限，按人排。
+ *  · 人和权限：上面是「待你核准的授予」卡片（当场核准，或者不给并写理由），下面是给出去的全部权限：人、AI 员工、外部节点、其他主体一次看一类（?who=），一行一个，展开看全部。
  *  · 角色预设：每个角色一张卡（几条生效中的授予在用），选一个看它在各大块上能看、能做、能拍板、能管什么；矩阵由服务端算。
  *  · 账号（P4）：站内账号的管理——待核准的注册、建人、重置密码、解锁、停用恢复（AccountsTab.tsx）。只给管理员；认出了人、明知没有管理权的不去问。
  * 「以某人的身份看」、红线清单、AI 员工遇到动作怎么办、全部留痕，等身份线的接口，现在不出现（不放占位）。
@@ -13,8 +13,10 @@ import { useSearchParams } from 'react-router-dom';
 import { Alert, App, Button, Empty, Modal, Skeleton, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import WmPage from '../../components/WmPage';
+import Parts, { usePart } from '../../components/Parts';
 import RelTime from '../../components/RelTime';
 import ReasonPick from '../../components/ReasonPick';
+import { paging } from '../../paging';
 import { REASONS } from '../../reasons';
 import { benchToolSays } from '../../bench-tool-names';
 import AccountsTab from './AccountsTab';
@@ -24,7 +26,7 @@ import {
   ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf,
   pendingGrants, principalName, responsibleOf, UNOWNED, roleName, roleUsage, rolesOf, SCOPED_CELL, scopeLabel, scopeNotYetEffective, sourceProblem, statusLabel, tabFromQuery, termLabel, SCOPE_PENDING,
   OTHERS_ONLY_ADMINS, myRolesOf, mayReadAccessAdmin, refusedAccessAdmin, summaryDo, approvalText, approveState, groupAccessGrants, grantOrigin, grantGiverOrigin, grantCurrentlyActive,
-  migrationCloseReason, closurePendingOf, nonHumanAccessOf, accessHeaderCount,
+  migrationCloseReason, closurePendingOf, nonHumanAccessOf,
 } from '../../access-view';
 import type { AccessGroup, AccessTab, Grant, NonHumanAiStaffView, NonHumanNodeView, Principal, RoleInfo, SourceResult, Tone } from '../../access-view';
 
@@ -39,6 +41,16 @@ type Sources = { grants: SourceResult | null; principals: SourceResult | null; r
 const NONE: Sources = { grants: null, principals: null, roles: null, matrix: null, nonHuman: null, me: null, limited: false };
 /** 没去问的管理读接口：按身份已知问了也是 403，页面照 403 的样子说（不是取到的数据） */
 const NOT_ASKED: SourceResult = { status: 403, body: null };
+
+/** 每一类上面的那一句 */
+const PART_CAP: Record<string, string> = {
+  people: '一人一行，展开看全部授予、范围、期限和来源。负责的人停用了，挂在他名下的也一起不能用。',
+  ai: '能用哪些市场工具、在哪些台上能做什么；展开看全部。',
+  nodes: '已上报的外部 A2A 节点与席位概览。',
+  other: '这里是授予主体，不代表节点名册或全部工具授权。',
+};
+/** 台多的只写头两个和一共几个，全的在展开里 */
+const benchNames = (names: string[]) => (names.length > 2 ? `${names.slice(0, 2).join('、')} 等 ${names.length} 个台` : names.join('、'));
 
 function PendingCard({ g, who, kind, role, by, scope, approval, onDone }: { g: Grant; who: string; kind: string; role: string; by: string; scope: string; approval: string | null; onDone: () => void }) {
   const [declining, setDeclining] = useState(false);
@@ -163,6 +175,11 @@ export default function Access() {
   const groups = groupAccessGrants(grants, people, now);
   const personGroups = groups.filter(g => g.kind === 'person');
   const otherGroups = groups.filter(g => g.kind !== 'person');
+  const staff = nonHuman?.ai_staff ?? [], nodes = nonHuman?.external_nodes ?? [];
+  // 一次看一类：没有的那类不出按钮
+  const parts = [{ key: 'people', label: '人', n: personGroups.length }, { key: 'ai', label: 'AI 员工', n: staff.length }, { key: 'nodes', label: '外部节点', n: nodes.length }, { key: 'other', label: '其他主体', n: otherGroups.length }]
+    .filter((x) => x.key === 'people' || x.n > 0);
+  const [part, toPart] = usePart(parts, 'people', 'who');
   const usage = roleUsage(grants);
   const selected = matrix?.roles.find((r) => r.id === roleSel) ?? matrix?.roles[0] ?? null;
   const blocks = useMemo(() => new Map((matrix?.blocks ?? []).map((b) => [b.key, b.name])), [matrix]);
@@ -202,7 +219,7 @@ export default function Access() {
   ];
   const details = (group: AccessGroup) => { const closing = closurePendingOf(group); return <div className="wm-acc-grant-detail" data-testid="acc-grant-detail">
     <p className="wm-acc-cap">全部 {group.grants.length} 条授予保留。覆盖提示只作概览，不自动收回任何授予，也不改变服务端判权。标「待收口」的是迁移补的旧授予，由管理员逐条收口。</p>
-    <Table<Grant> size="small" rowKey="id" className="wm-acc-detail-table" rowClassName={g => group.covered.has(g.id) ? 'wm-acc-covered' : ''} dataSource={group.grants} pagination={false} scroll={{ x: 880 }} columns={[
+    <Table<Grant> size="small" rowKey="id" className="wm-acc-detail-table" rowClassName={g => group.covered.has(g.id) ? 'wm-acc-covered' : ''} dataSource={group.grants} pagination={paging(group.grants.length)} scroll={{ x: 880 }} columns={[
       { title: '编号', dataIndex: 'id', width: 65, render: (id: number) => '#' + id },
       ...grantColumns,
       { title: '概览说明', key: 'covered', render: (_v, g) => <>{group.covered.has(g.id)
@@ -215,6 +232,12 @@ export default function Access() {
           : null },
     ]} />
   </div>; };
+
+  // AI 员工展开：能用的市场工具、每个台上能做什么，全写出来
+  const staffDetail = (r: NonHumanAiStaffView) => <div className="wm-acc-grant-detail" data-testid="acc-staff-detail">
+    {r.market_tools.length > 0 && <p><b>市场工具</b>：{r.market_tools.join('、')}</p>}
+    {r.bench_grants.map((bg) => <p key={bg.bench}><b>{bg.bench_title}</b>：<span title={bg.tools.join('、')}>{bg.tools.map(benchToolSays).join('；')}</span></p>)}
+  </div>;
 
   const peopleTab = (() => {
     const p = sourceProblem('给出去的权限', src.grants);
@@ -248,7 +271,6 @@ export default function Access() {
     if (p) return <Alert className="wm-acc-alert" type={p.type} showIcon message={p.text} />;
     return (
       <>
-        <p className="wm-acc-intro">一个人或一个 AI 员工能做什么，看四样：是谁、给了什么角色、在什么范围里、到什么时候。AI 员工、工作台和外部节点都要挂在一个负责的人名下；那个人被停用，名下的权限也一起不能用。</p>
         {pending.length > 0 && (
           <>
             <div className="wm-acc-sec"><h3>待你核准</h3><span className="wm-acc-n">{pending.length}</span></div>
@@ -257,64 +279,39 @@ export default function Access() {
             ))}</div>
           </>
         )}
-        <div className="wm-acc-sec"><h3>给出去的权限</h3><span className="wm-acc-n" data-testid="acc-header-count">{accessHeaderCount(personGroups.length, nonHuman)}</span><span className="wm-acc-cap">一人一行；展开查看全部授予、范围、期限和来源</span></div>
+        <Parts parts={parts} value={part} onChange={toPart} label="看哪一类" testId="acc-part" />
+        <p className="wm-acc-cap" data-testid="acc-part-cap">{PART_CAP[part]}{part === 'ai' && nonHuman && nonHuman.counts.unassigned > 0 ? ` ${nonHuman.counts.unassigned} 个还没挂人。` : ''}</p>
         {rows.some(scopeNotYetEffective) && <div className="wm-acc-pending-cap" data-testid="acc-pending-cap">标「尚未生效」的是按台、流程、工具、对象给的权限：统一判定还不认这几种范围，现在先按没有算。领域范围的照常起作用。</div>}
         {sourceProblem('人的名字', src.principals) && <Alert className="wm-acc-alert" type="info" showIcon message="读不到人的名字，先用标识显示。" />}
-        {rows.length === 0 && !(nonHuman && (nonHuman.ai_staff.length > 0 || nonHuman.external_nodes.length > 0))
+        {parts.length === 1 && rows.length === 0
           ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有给出去的权限。管理员起草一项授予、提交之后，会出现在这里等核准。" />
-          : <>
-            {rows.length > 0 && <Table<AccessGroup> className="wm-acc-table" data-testid="acc-people-table" size="middle" rowKey="principal_id" columns={columns} dataSource={personGroups}
-              expandable={{ expandedRowRender: details, expandRowByClick: false }}
-              locale={{ emptyText: '当前授予中没有人员记录' }} pagination={personGroups.length > 20 ? { pageSize: 20 } : false} />}
-            {otherGroups.length > 0 && <>
-              <div className="wm-acc-sec"><h3>其他主体的权限</h3><span className="wm-acc-n">{otherGroups.length}</span><span className="wm-acc-cap">这里是授予主体，不代表节点名册或全部工具授权</span></div>
-              <Table<AccessGroup> className="wm-acc-table" data-testid="acc-other-table" size="middle" rowKey="principal_id" columns={[
+          : part === 'ai' ? <Table<NonHumanAiStaffView> key="ai" className="wm-acc-table" data-testid="acc-ai-staff-table" size="middle" rowKey="id" dataSource={staff} pagination={paging(staff.length)}
+              expandable={{ expandedRowRender: staffDetail, rowExpandable: (r) => r.market_tools.length > 0 || r.bench_grants.length > 0 }}
+              columns={[
+                { title: 'AI 员工', key: 'name', width: 240, render: (_v, r) => <span className="wm-acc-who"><b>{r.name}</b>{r.status !== 'active' && <Tag>已停用</Tag>}</span> },
+                { title: '挂在谁名下', key: 'owner', width: 200, render: (_v, r) => r.unassigned
+                  ? <Tag color="warning" data-testid="acc-unassigned">未挂人</Tag>
+                  : <span>{r.responsible_name || '—'}{r.responsible_active === false && <Tag color="error">责任人已停用</Tag>}</span> },
+                { title: '市场工具', key: 'market_tools', width: 110, render: (_v, r) => r.market_tools.length > 0 ? `${r.market_tools.length} 种` : <span className="wm-acc-muted">无</span> },
+                { title: '能用哪些台', key: 'bench_grants', render: (_v, r) => <>
+                  {r.bench_grants.length > 0 ? benchNames(r.bench_grants.map((bg) => bg.bench_title)) : <span className="wm-acc-muted">无</span>}
+                  {r.pending_requests > 0 && <small className="wm-acc-muted">（另有 {r.pending_requests} 条待审申请）</small>}
+                </> },
+              ]} />
+          : part === 'nodes' ? <Table<NonHumanNodeView> key="nodes" className="wm-acc-table" data-testid="acc-external-nodes-table" size="middle" rowKey="id" dataSource={nodes} pagination={paging(nodes.length)}
+              columns={[
+                { title: '外部节点', key: 'name', width: 220, render: (_v, r) => <span className="wm-acc-who"><b>{r.name}</b>{r.needs_review && <Tag color="warning">待核</Tag>}</span> },
+                { title: '挂在谁名下', key: 'owner', width: 180, render: (_v, r) => r.unassigned ? <Tag color="warning" data-testid="acc-unassigned">未挂人</Tag> : (r.responsible_name || '—') },
+                { title: '席位数', dataIndex: 'seat_count', width: 100 },
+                { title: '最近上报', dataIndex: 'reported_at', render: (v: string) => <RelTime value={v} /> },
+              ]} />
+          : part === 'other' ? <Table<AccessGroup> key="other" className="wm-acc-table" data-testid="acc-other-table" size="middle" rowKey="principal_id" columns={[
                 ...columns,
                 { title: '挂在谁名下', key: 'responsible', width: 180, render: (_v, group) => { const who = responsibleOf(group.principal_id, people); return who === UNOWNED ? <Tag color="warning" data-testid="acc-other-unowned">{who}</Tag> : who; } },
-              ]} dataSource={otherGroups} expandable={{ expandedRowRender: details }} pagination={otherGroups.length > 20 ? { pageSize: 20 } : false} />
-            </>}
-            {nonHuman && (nonHuman.ai_staff.length > 0 || nonHuman.external_nodes.length > 0) && (
-              <div data-testid="acc-non-human-section">
-                {nonHuman.ai_staff.length > 0 && <>
-                  <div className="wm-acc-sec">
-                    <h3>AI 员工</h3>
-                    <span className="wm-acc-n" data-testid="acc-ai-staff-count">{nonHuman.ai_staff.length}</span>
-                    <span className="wm-acc-muted">MCP 会话、挂在谁名下、市场工具与各台工具授权{nonHuman.counts.unassigned > 0 ? ` · ${nonHuman.counts.unassigned} 项未挂人` : ''}</span>
-                  </div>
-                  <Table<NonHumanAiStaffView> className="wm-acc-table" data-testid="acc-ai-staff-table" size="middle" rowKey="id" dataSource={nonHuman.ai_staff}
-                    pagination={nonHuman.ai_staff.length > 20 ? { pageSize: 20 } : false}
-                    columns={[
-                      { title: 'AI 员工', key: 'name', width: 200, render: (_v, r) => <span className="wm-acc-who"><b>{r.name}</b><Tag color={r.status === 'active' ? 'success' : 'default'}>{r.status === 'active' ? '启用' : '已停用'}</Tag></span> },
-                      { title: '挂在谁名下', key: 'owner', width: 180, render: (_v, r) => r.unassigned
-                        ? <Tag color="warning" data-testid="acc-unassigned">未挂人</Tag>
-                        : <span>{r.responsible_name || '—'}{r.responsible_active === false && <Tag color="error">责任人已停用</Tag>}</span> },
-                      { title: '市场工具', key: 'market_tools', render: (_v, r) => r.market_tools.length > 0 ? r.market_tools.join('、') : <span className="wm-acc-muted">无</span> },
-                      { title: '工作台工具授权', key: 'bench_grants', render: (_v, r) => <>
-                        {r.bench_grants.length > 0
-                          ? r.bench_grants.map((bg) => <div key={bg.bench}><b>{bg.bench_title}</b>：<span title={bg.tools.join('、')}>{bg.tools.map(benchToolSays).join('；')}</span></div>)
-                          : <span className="wm-acc-muted">无</span>}
-                        {r.pending_requests > 0 && <small className="wm-acc-muted">（另有 {r.pending_requests} 条待审申请）</small>}
-                      </> },
-                    ]} />
-                </>}
-                {nonHuman.external_nodes.length > 0 && <>
-                  <div className="wm-acc-sec">
-                    <h3>外部节点</h3>
-                    <span className="wm-acc-n" data-testid="acc-external-nodes-count">{nonHuman.external_nodes.length}</span>
-                    <span className="wm-acc-muted">已上报的外部 A2A 节点与席位概览</span>
-                  </div>
-                  <Table<NonHumanNodeView> className="wm-acc-table" data-testid="acc-external-nodes-table" size="middle" rowKey="id" dataSource={nonHuman.external_nodes}
-                    pagination={nonHuman.external_nodes.length > 20 ? { pageSize: 20 } : false}
-                    columns={[
-                      { title: '外部节点', key: 'name', width: 220, render: (_v, r) => <span className="wm-acc-who"><b>{r.name}</b>{r.needs_review && <Tag color="warning">待核</Tag>}</span> },
-                      { title: '挂在谁名下', key: 'owner', width: 180, render: (_v, r) => r.unassigned ? <Tag color="warning" data-testid="acc-unassigned">未挂人</Tag> : (r.responsible_name || '—') },
-                      { title: '席位数', dataIndex: 'seat_count', width: 100 },
-                      { title: '最近上报', dataIndex: 'reported_at', render: (v: string) => <RelTime value={v} /> },
-                    ]} />
-                </>}
-              </div>
-            )}
-          </>}
+              ]} dataSource={otherGroups} expandable={{ expandedRowRender: details }} pagination={paging(otherGroups.length)} />
+          : <Table<AccessGroup> key="people" className="wm-acc-table" data-testid="acc-people-table" size="middle" rowKey="principal_id" columns={columns} dataSource={personGroups}
+              expandable={{ expandedRowRender: details, expandRowByClick: false }}
+              locale={{ emptyText: '当前授予中没有人员记录' }} pagination={paging(personGroups.length)} />}
       </>
     );
   })();

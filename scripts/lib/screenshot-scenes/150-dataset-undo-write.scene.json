@@ -1,6 +1,6 @@
 {
   "id": "dataset-undo-write",
-  "url": "/bench-datasets/{bench}",
+  "url": "/bench-datasets/{bench}?v=writes",
   "layout": "shell",
   "person": true,
   "admin": false,

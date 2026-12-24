@@ -490,7 +490,10 @@ body .ant-tag.wm-wrap-any { white-space: normal; }
 .wm-ds-bar { position: sticky; top: 0; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2) var(--wm-space-4);
   min-height: 52px; margin: calc(-1 * var(--wm-space-2)) 0 var(--wm-space-1); padding: var(--wm-space-2) 0; background: var(--wm-color-page); }
 .wm-ds-name, .wm-ds-when { display: flex; flex-direction: column; align-items: flex-start; }
-.wm-ds-when .ant-typography { max-width: 100%; }
+.wm-ds-when { justify-content: center; width: 100%; min-height: 32px; padding: 0; border: 0; background: none; color: var(--wm-color-text-secondary); font: inherit; text-align: start; cursor: pointer; }
+.wm-ds-when span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wm-ds-when .wm-ds-day { color: var(--wm-color-primary); }
+.wm-ds-when:hover .wm-ds-day { text-decoration: underline; }
 .wm-ds-name code { margin-inline: 0; }
 .wm-ds-n { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); font-weight: normal; }
 .wm-ds-note { margin: var(--wm-space-3) 0; }
@@ -825,7 +828,7 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-mkt-alert { margin-bottom: var(--wm-space-3); }
 .wm-mkt-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--wm-space-3); }
 .wm-mkt-card {
-  display: flex; flex-direction: column; gap: var(--wm-space-2); min-height: 170px; padding: var(--wm-space-4); box-sizing: border-box;
+  display: flex; flex-direction: column; gap: var(--wm-space-2); min-height: 144px; padding: var(--wm-space-3) var(--wm-space-4); box-sizing: border-box;
   background: var(--wm-color-surface); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); color: var(--wm-color-text);
   transition: border-color var(--wm-motion-base), box-shadow var(--wm-motion-base), transform var(--wm-motion-base) var(--wm-motion-easing);
 }
@@ -854,6 +857,10 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-mkt-usage .wm-caption { font-size: inherit; }
 .wm-mkt-go { margin-left: auto; }
 .wm-mkt-card:hover .wm-mkt-go { color: var(--wm-color-primary); }
+/* 主题和两个开关一行：点主题就筛，开关靠右 */
+.wm-mkt-topics { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2) var(--wm-space-3); margin-bottom: var(--wm-space-4); }
+.wm-mkt-topics > [role=group] { display: flex; flex-wrap: wrap; gap: var(--wm-space-2); margin-right: auto; }
+.wm-mkt-pager { display: flex; justify-content: flex-end; margin-top: var(--wm-space-3); }
 @media (max-width: 960px) { .wm-mkt-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 767px) { .wm-mkt-grid { grid-template-columns: 1fr; } }
 /* ---------- 谁能做什么（照原型 3fbfd0b 的 #/access：人和权限、角色预设） ---------- */
@@ -1413,6 +1420,8 @@ body .ant-btn.wm-ck-del:hover, body .ant-btn.wm-ck-del:focus-visible { color: va
 .wm-pick:hover { border-color: var(--wm-color-primary); }
 .wm-pick:focus-visible { outline: 2px solid var(--wm-color-focus); outline-offset: 2px; }
 .wm-pick[aria-pressed=true] { background: var(--wm-color-primary-subtle); border-color: var(--wm-color-primary); color: var(--wm-color-primary); }
+/* 一次只看一块：一排写着数的按钮（components/Parts.tsx） */
+.wm-parts { display: flex; flex-wrap: wrap; gap: var(--wm-space-2); margin-bottom: var(--wm-space-3); }
 .wm-pick .anticon { position: absolute; left: 5px; top: 50%; transform: translateY(-50%); font-size: var(--wm-font-size-caption); }
 .wm-pick:disabled { color: var(--wm-color-text-disabled); cursor: not-allowed; }
 

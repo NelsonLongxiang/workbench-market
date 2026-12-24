@@ -544,7 +544,7 @@
 
 ## 三张只插入的记录表（#994）
 
-`bs_dataset_operations`（数据集停用、恢复的回执；「数据集管理」页「已退役的数据集」一节的什么时候、谁、为什么，取的就是最近一次停用的回执）、`bs_report_binding_stops`（报告绑定停用记录）、`bs_report_binding_operations`（绑定操作号回执）只插入，不改也不清旧。库层守三样：不能改、不能删、不能用同一个键覆盖（`<表名>_no_update` / `_no_delete` / `_no_replace`，SQLite 与 PostgreSQL 成对）。开库时补建，存量台库打开后同样带上。PostgreSQL 语句还没在实库上跑过。
+`bs_dataset_operations`（数据集停用、恢复的回执；「数据集管理」页「已退役」那一块的什么时候、谁、为什么，取的就是最近一次停用的回执）、`bs_report_binding_stops`（报告绑定停用记录）、`bs_report_binding_operations`（绑定操作号回执）只插入，不改也不清旧。库层守三样：不能改、不能删、不能用同一个键覆盖（`<表名>_no_update` / `_no_delete` / `_no_replace`，SQLite 与 PostgreSQL 成对）。开库时补建，存量台库打开后同样带上。PostgreSQL 语句还没在实库上跑过。
 
 ## 十四、台库 `bs_*` 六张清旧表的守护口径（#994 路线 A）
 

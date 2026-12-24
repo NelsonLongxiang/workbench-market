@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /** 工作台市场页的纯函数单测（web/src/market-view.ts）：三个来源合成卡片、分类计数、读不到和空着时怎么说。数据都是合成的。 */
 import { readFileSync } from 'node:fs'
-import { COPY_PURPOSE_EXTRA, copyWorkbenchInitial, PURPOSE_PLACEHOLDER, PURPOSE_REQUIRED, purposeProblem, purposeRules, directoryCards, menuCockpits, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillFileOf, skillHref, skillLink, skillOf, skillProblem, skillSlugs, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, SECTION_MAX, sectionsOf, connectorCards, detailProblem, filterCards, findViews, viewIndexOf, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
+import { TOPICS_MAX, inTopic, topicsOf, COPY_PURPOSE_EXTRA, copyWorkbenchInitial, PURPOSE_PLACEHOLDER, PURPOSE_REQUIRED, purposeProblem, purposeRules, directoryCards, menuCockpits, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillFileOf, skillHref, skillLink, skillOf, skillProblem, skillSlugs, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, SECTION_MAX, sectionsOf, connectorCards, detailProblem, filterCards, findViews, viewIndexOf, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
+import { PAGE_SIZE, PAGING, paging } from '../web/src/paging.ts'
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -21,8 +22,10 @@ const wbs = workbenchCards([wb(2, '乙台', { sort: 1 }), wb(1, '甲台', { icon
 ok('工作台：停用的、形状不对的不列；按 sort 再按名字排', J(wbs.map((c) => c.name)) === '["甲台","乙台"]', J(wbs.map((c) => c.name)));
 ok('工作台：图标、分类、标签最多三个、健康、去处 /use/<id>、「打开」', wbs[0].icon === '💹' && !wbs[0].initial && wbs[0].caption === '分类一' && J(wbs[0].tags) === '["a","b","c"]' && wbs[0].usage === '离线' && wbs[0].href === '/use/1' && wbs[0].action === '打开');
 ok('工作台：没有图标用名字的头一个字', wbs[1].icon === '乙' && wbs[1].initial === true);
-const checked = workbenchCards([wb(5, '有检测', { last_checked_at: '2026-11-11 10:00:00' }), wb(6, '空检测', { last_checked_at: '  ' })]);
-ok('工作台：带最近一次检测时间（页面接相对时间）；空的不带', checked.find((c) => c.name === '有检测').checkedAt === '2026-11-11 10:00:00' && !('checkedAt' in checked.find((c) => c.name === '空检测')));
+const checked = workbenchCards([wb(5, '有检测', { last_status: 'down', last_checked_at: '2026-11-11 10:00:00' }), wb(6, '空检测', { last_status: 'down', last_checked_at: '  ' }), wb(7, '在线的', { last_status: 'up', last_checked_at: '2026-11-11 10:00:00' })]);
+const checkedOf = (name) => checked.find((c) => c.name === name);
+ok('工作台：不在线的写状态，带最近一次检测时间（页面接相对时间）；空的不带', checkedOf('有检测').usage === '离线' && checkedOf('有检测').checkedAt === '2026-11-11 10:00:00' && !('checkedAt' in checkedOf('空检测')));
+ok('工作台：在线的、巡检关着的不写状态，卡片上只说要人知道的', checkedOf('在线的').usage === '' && !('checkedAt' in checkedOf('在线的')) && workbenchCards([wb(8, '关着巡检')], '', true)[0].usage === '');
 ok('工作台：应答不是数组按空处理，不抛', workbenchCards({ error: 'x' }).length === 0 && workbenchCards(null).length === 0);
 
 // 流程
@@ -31,7 +34,7 @@ ok('在办：只数 running，按流程分', running.get('p-a') === 2 && running
 ok('在办：应答不是数组就是空的', runningBySlug({}).size === 0);
 const sops = sopCards([sop('p-b', { title: '乙流程', active_version: 3 }), sop('p-a', { title: '甲流程', description: ' 说明 ' }), sop('draft', { status: 'draft' }), sop('old', { status: 'deprecated' }), sop('task-center', { title: '任务中心' })], running);
 ok('流程：只列已发布的；草稿、停用的、任务中心的录入模板不进市场', J(sops.map((c) => c.name)) === '["甲流程","乙流程"]', J(sops.map((c) => c.name)));
-ok('流程：版本、在办数、去处 /sops/<slug>', sops[1].caption === '第 3 版' && sops[0].usage === '在办 2 件' && sops[1].usage === '现在没有在办的' && sops[0].href === '/sops/p-a' && sops[0].description === '说明');
+ok('流程：版本、在办数（没有在办的不写）、去处 /sops/<slug>', sops[1].caption === '第 3 版' && sops[0].usage === '在办 2 件' && sops[1].usage === '' && sops[0].href === '/sops/p-a' && sops[0].description === '说明');
 ok('流程：在办数读不到时不写，不说成 0', sopCards([sop('p-a')], null)[0].usage === '');
 ok('流程：slug 里的怪字符编码进地址', sopCards([sop('a b')], null)[0].href === '/sops/a%20b');
 
@@ -42,7 +45,6 @@ ok('技能：层、族和「旧版」标签、版本数、「查看」', sks[1].
 ok('技能：应答是 { items } 也认；别的形状按空', skillCards({ items: [skill('s-1')] }).length === 1 && skillCards({ error: 'x' }).length === 0);
 
 // 标签行、说明
-ok('标签行：只放类别以外的标签；只有类别时是空的（页面不显示这一行）', J(extraTags({ kind: '工作台', tags: ['工作台', '财务'] })) === '["财务"]' && extraTags({ kind: '流程', tags: [] }).length === 0);
 ok('没有说明的卡片写待补说明，不补造业务内容', NO_DESCRIPTION === '待补说明');
 ok('#1288 只有工作台卡片缺说明才标黄；流程/技能/连接器保持中性占位（连接器说明恒为空串）', shouldWarnMissingDescription({ kind: '工作台', description: '' }) && shouldWarnMissingDescription({ kind: '工作台', description: '   ' }) && !shouldWarnMissingDescription({ kind: '工作台', description: '用途：有说明' }) && !shouldWarnMissingDescription({ kind: '流程', description: '' }) && !shouldWarnMissingDescription({ kind: '技能', description: '' }) && !shouldWarnMissingDescription({ kind: '连接器', description: '' }));
 ok('#1288 缺说明的标黄提示点名四件事，且只对缺说明的卡片成立', MISSING_DESCRIPTION_HINT.includes('用途') && MISSING_DESCRIPTION_HINT.includes('数据来源') && MISSING_DESCRIPTION_HINT.includes('谁维护') && MISSING_DESCRIPTION_HINT.includes('更新方式')
@@ -68,10 +70,18 @@ ok('分类页签：不是管理员没有「连接器」，管理员有、排最�
 {
   const many = [...Array.from({ length: 9 }, (_, i) => ({ key: `k${i}`, kind: '技能' })), ...Array.from({ length: 8 }, (_, i) => ({ key: `w${i}`, kind: '工作台' })), { key: 'p1', kind: '流程' }];
   const shape = (list) => list.map((s) => `${s.kind} ${s.cards.length}/${s.total}`).join('，');
-  ok('「全部」按页签的次序分段，空的类不占位置；工作台全列，别的类最多两行', SECTION_MAX === 6 && shape(sectionsOf(many, false)) === '工作台 8/8，流程 1/1，技能 6/9', shape(sectionsOf(many, false)));
-  ok('在搜索、在筛选时一条不藏；段里照原来的次序；一条都没有就没有段', shape(sectionsOf(many, true)) === '工作台 8/8，流程 1/1，技能 9/9' && sectionsOf(many, false)[2].cards.map((c) => c.key).join() === 'k0,k1,k2,k3,k4,k5' && sectionsOf([], false).length === 0);
-  ok('正好六个：全列，没有「还有几个」', shape(sectionsOf(many.slice(0, 6), false)) === '技能 6/6');
+  ok('「全部」按页签的次序分段，空的类不占位置；工作台全列，别的类只列一行', SECTION_MAX === 3 && shape(sectionsOf(many, false)) === '工作台 8/8，流程 1/1，技能 3/9', shape(sectionsOf(many, false)));
+  ok('在搜索、在筛选时一条不藏；段里照原来的次序；一条都没有就没有段', shape(sectionsOf(many, true)) === '工作台 8/8，流程 1/1，技能 9/9' && sectionsOf(many, false)[2].cards.map((c) => c.key).join() === 'k0,k1,k2' && sectionsOf([], false).length === 0);
+  ok('正好三个：全列，没有「还有几个」', shape(sectionsOf(many.slice(0, 3), false)) === '技能 3/3');
 }
+{
+  const card = (name, caption = '', tags = []) => ({ key: name, kind: '工作台', name, caption, tags });
+  const few = [...Array.from({ length: 6 }, (_, i) => card(`财务甲 ${i}`)), card('乙', '采购'), card('丙', '', ['采购']), card('只此一份的物流')];
+  const many = [...few, card('丁')];
+  ok('主题：名字、分类、标签里带着就算，多的在前；只有一个的、全都带着的不列', J(topicsOf(many)) === '[{"word":"财务","n":6},{"word":"采购","n":2}]' && inTopic(many[7], '采购') && !inTopic(many[7], '财务') && topicsOf([...many.slice(0, 6), ...Array.from({ length: 6 }, (_, i) => card(`财务乙 ${i}`))]).length === 0, J(topicsOf(many)));
+  ok('主题：一屏看得完的不列；最多六个', topicsOf(few).length === 0 && TOPICS_MAX === 6);
+}
+ok('翻页：十个以内不分页，多一个就分，写着一共几条，一页能看 10、20、50', PAGE_SIZE === 10 && paging(10) === false && paging(0) === false && paging(11) === PAGING && PAGING.showTotal(11, [1, 10]) === '共 11 条' && J(PAGING.pageSizeOptions) === '[10,20,50]');
 const conns = connectorCards([{ prefix: 'zz', reachable: false }, { prefix: 'aa', kind: 'ygl-trees', reachable: true, tools: 4, last_checked_at: '2026-11-12 08:00:00' }, { prefix: 'mm', enabled: false, reachable: true, tools: 2 }, { prefix: 'nn' }, { prefix: '' }, null]);
 ok('连接器卡片：按名字排；连得上写几个工具，连不上、停用、还没检查过各说各的；直接到 MCP 网关页的「上游聚合」', conns.map((c) => `${c.name}:${c.usage}`).join('|') === 'aa:连得上 · 4 个工具|mm:已停用|nn:还没检查过|zz:连不上' && conns.every((c) => c.kind === '连接器' && c.href === '/mcp-gateways?tab=upstreams') && conns[0].caption === '经验库连接' && conns[0].checkedAt && !conns[1].checkedAt, JSON.stringify(conns.map((c) => [c.name, c.usage])));
 ok('连接器应答形状不对：按空处理', connectorCards(null).length === 0 && connectorCards({ upstreams: [] }).length === 0);

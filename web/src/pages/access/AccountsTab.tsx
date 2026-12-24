@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Empty, Input, Popover, Skeleton, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import ReasonPick from '../../components/ReasonPick';
+import { paging } from '../../paging';
 import { REASONS } from '../../reasons';
 import { approveLocalAccount, createLocalAccount, getLocalAccounts, rejectLocalAccount, resetLocalAccount, setPrincipalStatus, unlockLocalAccount } from '../../api';
 import {
@@ -147,7 +148,7 @@ export default function AccountsTab() {
       <div className="wm-acc-sec"><h3>全部账号</h3><span className="wm-acc-n">{accounts.length}</span><span className="wm-acc-cap">状态 · 账号 · 谁建的 · 最近登录</span></div>
       {accounts.length === 0
         ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有站内账号。在上面建一个，或者等有人自己注册。" />
-        : <Table<LocalAccount> className="wm-acc-table" size="middle" rowKey="username" columns={columns} dataSource={accounts} pagination={accounts.length > 20 ? { pageSize: 20 } : false} />}
+        : <Table<LocalAccount> className="wm-acc-table" size="middle" rowKey="username" columns={columns} dataSource={accounts} pagination={paging(accounts.length)} />}
     </div>
   );
 }

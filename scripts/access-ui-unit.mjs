@@ -50,7 +50,7 @@ ok('谁建的：口令管理员与授予表「谁给的」写法一致', J(accou
   const modules = {
     react: { useState: (initial) => [hook++ === 0 ? { status: 200, body } : initial, () => {}], useEffect() {}, useCallback: (fn) => fn },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
-    '../../components/ReasonPick': { default: 'ReasonPick' }, '../../reasons': reasons,
+    '../../components/ReasonPick': { default: 'ReasonPick' }, '../../reasons': reasons, '../../paging': { paging: n => n > 10 },
     antd: Object.fromEntries(['Alert', 'Button', 'Empty', 'Input', 'Popover', 'Skeleton', 'Table', 'Tag', 'Typography'].map((n) => [n, n === 'Typography' ? { Text: 'Text', Paragraph: 'Paragraph' } : n])),
     // 拒绝与重置密码确认框迁到 wm.dialog 后，账号页经这个钩子打开它们
     '../../cordis-shell/ShellContext': { useDialog: (id) => ({ show: (params) => shownDialogs.push([id, params]), close: () => {} }) },
@@ -245,7 +245,7 @@ ok('grantsOf 归一 canonical 字符串与空值，同时保留旧渠道和其�
 // no HTTP, authentication or permission decision is exercised here.
 const ts = createRequire(new URL('../web/package.json', import.meta.url))('typescript');
 const accessPageSource = readFileSync(new URL('../web/src/pages/access/Access.tsx', import.meta.url), 'utf8');
-function accessPageFixture(limited, grant, source = accessPageSource, extraPrincipals = []) {
+function accessPageFixture(limited, grant, source = accessPageSource, extraPrincipals = [], part = 'people') {
   const state = {
     grants: { status: 200, body: { grants: Array.isArray(grant) ? grant : [grant] } },
     principals: { status: 200, body: { principals: [...originPeople.values(), ...extraPrincipals] } },
@@ -259,7 +259,7 @@ function accessPageFixture(limited, grant, source = accessPageSource, extraPrinc
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'react-router-dom': { useSearchParams: () => [new URLSearchParams(), () => {}] },
     antd: { ...Object.fromEntries(['Alert', 'Button', 'Modal', 'Skeleton', 'Table', 'Tag'].map(n => [n, n])), App: {}, Empty: Object.assign(() => null, { PRESENTED_IMAGE_SIMPLE: 'simple' }) },
-    '../../components/WmPage': { default: 'WmPage' }, '../../components/RelTime': { default: 'RelTime' }, '../../components/ReasonPick': { default: 'ReasonPick' }, '../../reasons': reasons, '../../bench-tool-names': benchToolNames, './AccountsTab': { default: 'AccountsTab' },
+    '../../components/WmPage': { default: 'WmPage' }, '../../components/RelTime': { default: 'RelTime' }, '../../components/Parts': { default: 'Parts', usePart: () => [part, () => {}] }, '../../paging': { paging: n => n > 10 }, '../../components/ReasonPick': { default: 'ReasonPick' }, '../../reasons': reasons, '../../bench-tool-names': benchToolNames, './AccountsTab': { default: 'AccountsTab' },
     // #1108：收回对话框走 wm.dialog 句柄；这里只记录关闭调用
     '../../cordis-shell/ShellContext': { useDialog: () => ({ show: () => {}, close: () => {} }) },
     '../../api': new Proxy({}, { get: () => () => { throw Error('HTTP is outside this fixture'); } }),
@@ -304,7 +304,7 @@ ok('无 canonical 的旧记录明确未知操作人，不从当前旧登录关�
 
 // 「其他主体」表的「挂在谁名下」列：执行真实 Access JSX 的列回调
 function ownerCell(principalId, extra = []) {
-  const page = accessPageFixture(false, originGrant({ principal_id: principalId, status: 'active' }), accessPageSource, extra);
+  const page = accessPageFixture(false, originGrant({ principal_id: principalId, status: 'active' }), accessPageSource, extra, 'other');
   const table = nodes(page).find(n => n.props?.['data-testid'] === 'acc-other-table');
   const col = table.props.columns.find(c => c.title === '挂在谁名下');
   return col.render(undefined, table.props.dataSource[0]);
@@ -368,7 +368,7 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
 
 // ---------- #1093：非人主体清单与页头双计数；部门清退后旧部门负责人只剩显示名（接替那几条随功能删了） ----------
 {
-  const { groupAccessGrants, migrationCloseReason, nonHumanAccessOf, accessHeaderCount, roleName } = accessView;
+  const { groupAccessGrants, migrationCloseReason, nonHumanAccessOf, roleName } = accessView;
   const leadPeople = indexPrincipals({ principals: [{ id: 'user:lead-a', kind: 'person', display_name: '负责人甲', status: 'active' }] });
   const nowTs = 2_000_000_000_000;
   const supGrants = [
@@ -389,7 +389,7 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
     roleName('dept-lead', new Map()) === '部门负责人（已清退）' && roleName('nope-x', new Map()) === '自定义角色');
   ok('#1093 迁移补的一键收口预设理由带覆盖它的属主授予编号', migrationCloseReason(701) === '迁移补的授予已由属主 · 全部（#701）覆盖，收口');
 
-  // 非人主体解析与页头双计数
+  // 非人主体解析
   const parsed = nonHumanAccessOf({
     ai_staff: [
       { id: 'mcp:1', session_id: 1, name: '小助', kind: 'seat', responsibility_kind: 'named', status: 'active', responsible_principal: 'user:lead-a', responsible_name: '负责人甲', responsible_active: true, unassigned: false, market_tools: ['workbench_list'], bench_grants: [{ bench: 'demo-app', bench_title: '演示台', tools: ['dataset_query', 'app_data_list'] }], pending_requests: 1, last_used_at: '' },
@@ -399,11 +399,9 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
     counts: { ai_staff: 2, active_ai_staff: 2, external_nodes: 1, other_principals: 0, unassigned: 2 },
   });
   ok('#1093 nonHumanAccessOf 保留 AI 员工、台授权与外部节点', parsed !== null && parsed.ai_staff.length === 2 && parsed.ai_staff[0].bench_grants[0].bench_title === '演示台' && parsed.external_nodes.length === 1);
-  ok('#1093 页头双计数：有 AI 员工时同时显示人数与 AI 员工数，否则只显示人数',
-    accessHeaderCount(3, parsed) === '3 人 · 2 个 AI 员工' && accessHeaderCount(3, null) === '3 人');
 
   // 实际 Access.tsx JSX 渲染核对：旧部门负责人那一行、迁移补的一键收口按钮、非人主体区块与页头计数
-  function accessPageFull(grantsList, nonHumanBody) {
+  function accessPageFull(grantsList, nonHumanBody, part = 'people') {
     const state = {
       grants: { status: 200, body: { grants: grantsList } },
       principals: { status: 200, body: { principals: [...leadPeople.values()] } },
@@ -419,7 +417,7 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
       'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
       'react-router-dom': { useSearchParams: () => [new URLSearchParams(), () => {}] },
       antd: { ...Object.fromEntries(['Alert', 'Button', 'Modal', 'Skeleton', 'Table', 'Tag'].map(n => [n, n])), App: {}, Empty: Object.assign(() => null, { PRESENTED_IMAGE_SIMPLE: 'simple' }) },
-      '../../components/WmPage': { default: 'WmPage' }, '../../components/RelTime': { default: 'RelTime' }, '../../components/ReasonPick': { default: 'ReasonPick' }, '../../reasons': reasons, '../../bench-tool-names': benchToolNames, './AccountsTab': { default: 'AccountsTab' },
+      '../../components/WmPage': { default: 'WmPage' }, '../../components/RelTime': { default: 'RelTime' }, '../../components/Parts': { default: 'Parts', usePart: () => [part, () => {}] }, '../../paging': { paging: n => n > 10 }, '../../components/ReasonPick': { default: 'ReasonPick' }, '../../reasons': reasons, '../../bench-tool-names': benchToolNames, './AccountsTab': { default: 'AccountsTab' },
     // #1108：收回对话框走 wm.dialog 句柄；这里只记录关闭调用
     '../../cordis-shell/ShellContext': { useDialog: () => ({ show: () => {}, close: () => {} }) },
       '../../api': new Proxy({}, { get: () => () => { throw Error('HTTP is outside this fixture'); } }),
@@ -433,12 +431,12 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
     });
     return exports.default();
   }
-  const page = accessPageFull(supGrants.slice(0, 2), {
-    ai_staff: parsed.ai_staff, external_nodes: parsed.external_nodes, counts: parsed.counts,
-  });
-  const allNodes = nodes(page);
-  const hdr = allNodes.find(n => n.props?.['data-testid'] === 'acc-header-count');
-  ok('#1093 Access.tsx 页头同时显示人数与 AI 员工数', text(hdr) === '1 人 · 2 个 AI 员工');
+  const nonHumanBody = { ai_staff: parsed.ai_staff, external_nodes: parsed.external_nodes, counts: parsed.counts };
+  const seen = part => nodes(accessPageFull(supGrants.slice(0, 2), nonHumanBody, part));
+  const allNodes = seen('people'), tableOf = (list, id) => list.find(n => n.props?.['data-testid'] === id);
+  const parts = allNodes.find(n => n.type === 'Parts').props.parts;
+  ok('一次看一类：按钮上写着人、AI 员工、外部节点各有几个，没有的那类不出按钮', J(parts.map(x => x.label + ' ' + x.n)) === '["人 1","AI 员工 2","外部节点 1"]', J(parts));
+  ok('选「人」时只有人的那张表，别的表不往下堆', ['acc-ai-staff-table', 'acc-external-nodes-table', 'acc-other-table'].every(id => !tableOf(allNodes, id)));
   const pTable = allNodes.find(n => n.props?.['data-testid'] === 'acc-people-table');
   const detailTree = pTable.props.expandable.expandedRowRender(pTable.props.dataSource[0]);
   const detailTable = nodes(detailTree).find(n => n.type === 'Table');
@@ -462,13 +460,16 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
       text(opOf(702)) === '一键收口' && opOf(702).props['data-testid'] === 'acc-close-migration'
       && text(opOf(703)) === '收回' && opOf(703).props['data-testid'] === 'acc-revoke');
   }
-  const aiTable = allNodes.find(n => n.props?.['data-testid'] === 'acc-ai-staff-table');
-  const nodeTable = allNodes.find(n => n.props?.['data-testid'] === 'acc-external-nodes-table');
+  const aiTable = tableOf(seen('ai'), 'acc-ai-staff-table'), nodeTable = tableOf(seen('nodes'), 'acc-external-nodes-table');
   ok('#1093 Access.tsx 渲染 AI 员工与外部节点两张表且列名为挂在谁名下',
     aiTable?.props.dataSource.length === 2
     && aiTable.props.columns.some(c => c.title === '挂在谁名下')
     && nodeTable?.props.dataSource.length === 1);
-  const benchCell = aiTable.props.columns.find(c => c.key === 'bench_grants').render(undefined, aiTable.props.dataSource[0]);
+  const colOf = key => aiTable.props.columns.find(c => c.key === key), first = aiTable.props.dataSource[0];
+  ok('AI 员工一行一个：市场工具写几种，能用的台写名字，各能做什么放在展开里', text(colOf('market_tools').render(undefined, first)) === '1 种' && text(colOf('bench_grants').render(undefined, first)).startsWith('演示台') && !text(colOf('bench_grants').render(undefined, first)).includes('查数据'));
+  const three = { ...first, bench_grants: ['甲台', '乙台', '丙台'].map(bench_title => ({ ...first.bench_grants[0], bench: bench_title, bench_title })) };
+  ok('台多的只写头两个和一共几个', text(colOf('bench_grants').render(undefined, three)).startsWith('甲台、乙台 等 3 个台'), text(colOf('bench_grants').render(undefined, three)));
+  const benchCell = aiTable.props.expandable.expandedRowRender(first);
   ok('AI 员工在台上能做的事写中文，代号放在悬停里；没收录的照原样写代号', text(benchCell).includes('演示台：查数据；app_data_list') && nodes(benchCell).some(n => n.props?.title === 'dataset_query、app_data_list'), text(benchCell));
   const reported = nodeTable.props.columns.find(c => c.dataIndex === 'reported_at').render('2030-01-01T04:20:03.050Z');
   ok('外部节点最近上报的时间交给 RelTime 写（不把带 T、Z 的原文给人看）', reported.type === 'RelTime' && reported.props.value === '2030-01-01T04:20:03.050Z');

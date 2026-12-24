@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, App, Button, Card, Empty, List, Select, Skeleton, Space, Table, Tag, Typography } from 'antd';
+import { paging } from '../../paging';
 import WmPage from '../../components/WmPage';
 import RelTime from '../../components/RelTime';
 import { getProjectDepts, putProjectDept } from '../../api';
@@ -118,7 +119,7 @@ export default function KnowledgeProjects() {
       )}
       {projects.length === 0
         ? <Card data-testid="kp-empty"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="经验库里还没有带项目的条目。" /></Card>
-        : <Card size="small" data-testid="kp-table"><Table<ProjectDeptGroupRow> className="wm-table-narrow" rowKey="key" pagination={false} dataSource={rows} size="middle"
+        : <Card size="small" data-testid="kp-table"><Table<ProjectDeptGroupRow> className="wm-table-narrow" rowKey="key" pagination={paging(rows.length)} dataSource={rows} size="middle"
           columns={[
             {
               title: '项目', dataIndex: 'project',
@@ -217,7 +218,7 @@ export default function KnowledgeProjects() {
         >
           <Table<ProjectDept>
             rowKey="project"
-            pagination={false}
+            pagination={paging(expandedRow.children.length)}
             size="small"
             dataSource={expandedRow.children}
             columns={[

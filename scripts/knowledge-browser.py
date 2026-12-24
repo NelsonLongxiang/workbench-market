@@ -129,7 +129,7 @@ with sync_playwright() as p:
     pg.locator('[data-testid=kn-tabs] .wm-tile[data-tile="经验 1"]').click()
     pg.wait_for_function("() => new URLSearchParams(location.search).get('k') === 'kb'")
     pg.wait_for_selector('[data-testid=kn-list]')
-    check('点「经验」：地址带 ?k=kb，只剩那一条经验', rows.count() == 1 and '经验' in rows.nth(0).locator('[data-testid=kn-item-kind]').inner_text())
+    check('点「经验」：地址带 ?k=kb，只剩那一条经验；都是经验了，行里不再标类别', rows.count() == 1 and rows.nth(0).get_attribute('data-key') == KEYS['kb'] and rows.nth(0).locator('[data-testid=kn-item-kind]').count() == 0)
     # 换成管理层：应答里多了「只给管理层」的那条，页面照着多画一条
     who['role'] = 'management'; pg.goto(M + '/knowledge'); pg.wait_for_selector('[data-testid=kn-list]')
     pg.wait_for_function("() => document.querySelector('[data-testid=wm-me-name]')?.textContent.trim() === '合成管理层'")
@@ -192,18 +192,17 @@ with sync_playwright() as p:
     pg.goto(M + '/knowledge?cursor=vanished'); pg.get_by_role('button', name='回到第一页').click(); pg.locator('[data-testid=kn-list]').get_by_text('首页的记录').wait_for()
     check('失效游标提示能够回到第一页', 'cursor=' not in pg.url)
 
-    check('清单每次都按一页 50 条要（limit=50）', len(list_queries) > 0 and all(q.get('limit') == ['50'] for q in list_queries), list_queries[-3:])
+    check('清单每次都按一页 10 条要（limit=10）', len(list_queries) > 0 and all(q.get('limit') == ['10'] for q in list_queries), list_queries[-3:])
 
-    print('六之二、一页 50 行不逐行量摘要')
+    print('六之二、一次来 50 行也不逐行量')
     mode['list'] = 'page50'
     perf = pg.context.new_cdp_session(pg); perf.send('Performance.enable')
     layouts = lambda: int({m['name']: m['value'] for m in perf.send('Performance.getMetrics')['metrics']}.get('LayoutCount', 0))
     before = layouts()
     pg.goto(M + '/knowledge'); pg.wait_for_selector('[data-testid=kn-panel] [data-testid=kn-detail]'); pg.wait_for_timeout(800)
     after = layouts(); spent = after - before if after >= before else after
-    summaries = pg.locator('[data-testid=kn-list] [data-testid=kn-item-summary]')
-    clamp = summaries.evaluate_all("els => els.map((e) => e.classList.contains('wm-clamp-1'))")
-    check('50 行的摘要都用 CSS 截一行，清单里没有 antd 的逐行截断', len(clamp) == 50 and all(clamp) and pg.locator('[data-testid=kn-list] .ant-typography-ellipsis').count() == 0, (len(clamp), sum(clamp)))
+    tall = pg.locator('[data-testid=kn-item]').evaluate_all("els => Math.max(...els.map((e) => e.getBoundingClientRect().height))")
+    check('宽屏：右边就是全文，左边不再放摘要，一条不过 100 高；清单里没有 antd 的逐行截断', pg.locator('[data-testid=kn-item]').count() == 50 and pg.locator('[data-testid=kn-item-summary]').count() == 0 and tall <= 100 and pg.locator('[data-testid=kn-list] .ant-typography-ellipsis').count() == 0, tall)
     check('画 50 行不逐行重排（整页重排次数 < 40）', spent < 40, spent)
     perf.detach()
     mode['list'] = 'ok'

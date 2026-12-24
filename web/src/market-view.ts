@@ -61,12 +61,10 @@ export interface MarketCard {
   description: string;
   tags: string[];
   testDemo?: boolean;
-  /** 卡片底部左边：一句有来源的事实（工作台的在线状态、流程在办几件、技能几个版本）；没有来源就只写状态，不造数字 */
+  /** 卡片底部左边：一句有来源、用得上的事实（工作台离线了、流程在办几件、技能几个版本）。一切正常就空着，不占地方 */
   usage: string;
   /** 工作台最近一次检测的时间（服务端 UTC 时间）：页面在状态后面接相对时间 */
   checkedAt?: string;
-  /** 时间后面接的话：周期巡检关着时写「检测过」，页面显示「巡检已关 · 33 分钟前检测过」（研究第 10 节，属主 12-20「按你建议」） */
-  checkedSuffix?: string;
   /** 卡片底部右边的去处 */
   href: string;
   action: '打开' | '查看';
@@ -103,7 +101,9 @@ export function workbenchCards(list: unknown, origin = '', patrolOff = false): M
     .map((w) => {
       const icon = usableIcon(w.icon);
       const key = cardHealthKey(w.last_status, w.last_error, w.url, origin, patrolOff);
-      const checkedAt = typeof w.last_checked_at === 'string' && w.last_checked_at.trim() ? w.last_checked_at.trim() : '';
+      // 在线、巡检关着：不用人做什么，卡片上不写（管理页和详情页照常有）
+      const usage = key === 'up' || key === 'unchecked' ? '' : healthLabel(key);
+      const checkedAt = usage && typeof w.last_checked_at === 'string' && w.last_checked_at.trim() ? w.last_checked_at.trim() : '';
       return {
         key: `wb-${w.id}`, kind: '工作台' as const,
         icon: icon ?? initialOf(w.name), initial: !icon,
@@ -111,8 +111,8 @@ export function workbenchCards(list: unknown, origin = '', patrolOff = false): M
         name: w.name, caption: String(w.category ?? '').trim(),
         description: String(w.description ?? '').trim(),
         tags: Array.isArray(w.tags) ? w.tags.filter((t) => typeof t === 'string' && t.trim()).slice(0, 3) : [],
-        usage: healthLabel(key),
-        ...(checkedAt ? { checkedAt, ...(key === 'unchecked' ? { checkedSuffix: '检测过' } : {}) } : {}),
+        usage,
+        ...(checkedAt ? { checkedAt } : {}),
         href: `/use/${w.id}`, action: '打开' as const,
       };
     });
@@ -145,8 +145,8 @@ export function sopCards(list: unknown, running: Map<string, number> | null): Ma
         name, caption: Number.isInteger(s.active_version) && s.active_version > 0 ? `第 ${s.active_version} 版` : '',
         description: String(s.description ?? '').trim(),
         tags: [],
-        // 在办数读不到时不写（不说成 0）
-        usage: running === null ? '' : n > 0 ? `在办 ${n} 件` : '现在没有在办的',
+        // 有在办的才写；没有、读不到都不写
+        usage: n > 0 ? `在办 ${n} 件` : '',
         href: `/sops/${encodeURIComponent(s.slug)}`, action: '打开' as const,
       };
     });
@@ -181,14 +181,28 @@ export function cardsOf(cards: MarketCard[], tab: MarketTab): MarketCard[] {
 
 /** 「全部」里的一段：这一类一共几个、这里列哪些 */
 export interface MarketSection { kind: MarketKind; total: number; cards: MarketCard[] }
-/** 工作台以外的类，「全部」里最多列这么多（一行三张时是两行），其余到那一类的页签看 */
-export const SECTION_MAX = 6;
-/** 「全部」按类分段，空的类不占位置。工作台全列：来这页多半是找它。every：在搜索、在筛选时一条不藏 */
+/** 一页几张：一行三张、三行，连上面的筛选正好一屏（属主 2026-12-24 的 OA 规范：首屏 6 到 8 条，长清单分页） */
+export const PAGE_CARDS = 9;
+/** 工作台以外的类，「全部」里只列一行，其余到那一类的页签看 */
+export const SECTION_MAX = 3;
+/** 「全部」按类分段，空的类不占位置。工作台全给（页面上翻页）：来这页多半是找它。every：在搜索、在筛选时一条不藏 */
 export function sectionsOf(cards: MarketCard[], every: boolean): MarketSection[] {
   return (MARKET_TABS.slice(1) as MarketKind[]).map((kind) => {
     const own = cardsOf(cards, kind);
     return { kind, total: own.length, cards: every || kind === '工作台' ? own : own.slice(0, SECTION_MAX) };
   }).filter((s) => s.total > 0);
+}
+
+/** 主题：不打字也能筛。业务上常说的几个词，名字、分类、标签里带着它的归一堆；页面只列用得上的（至少两个、又不是全部），多的在前 */
+const TOPICS = ['财务', '采购', '产品', '库存', '物流', '运营', '销售', '多平台', '工厂', '客服', '人事', '报告', '看板', '任务', '运维'];
+export const TOPICS_MAX = 6;
+export function inTopic(c: MarketCard, word: string): boolean {
+  return [c.name, c.caption, ...c.tags].some((s) => s.includes(word));
+}
+export function topicsOf(cards: MarketCard[]): { word: string; n: number }[] {
+  if (cards.length <= PAGE_CARDS) return []; // 一屏看得完，不用筛
+  return TOPICS.map((word) => ({ word, n: cards.filter((c) => inTopic(c, word)).length }))
+    .filter((t) => t.n >= 2 && t.n < cards.length).sort((a, b) => b.n - a.n).slice(0, TOPICS_MAX);
 }
 
 /** 按关键词筛卡片（名字、小字说明、正文说明、标签，大小写不敏感；空串原样返回） */
@@ -306,11 +320,6 @@ export function shouldWarnMissingDescription(card: Pick<MarketCard, 'kind' | 'de
 
 export function directoryCards(cards: MarketCard[], showTestDemo: boolean, onlyNeedsDescription: boolean): MarketCard[] {
   return cards.filter(c => (showTestDemo || !c.testDemo) && (!onlyNeedsDescription || needsDescription(c)));
-}
-
-/** 标签行只放类别以外的标签（类别已经写在分类页签或段的标题上，#584）；没有就不显示这一行 */
-export function extraTags(c: MarketCard): string[] {
-  return c.tags.filter((t) => t !== c.kind);
 }
 
 /** GET /api/mcp/upstreams 的一行（只取卡片用到的） */

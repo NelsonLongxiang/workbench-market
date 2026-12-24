@@ -93,7 +93,9 @@
       "title": "谁能做什么 · 工作台市场",
       "heading": "谁能做什么",
       "testids": [
-        "acc-header-count",
+        "acc-part",
+        "acc-part-cap",
+        "acc-part-people",
         "acc-people-table",
         "acc-summary-grant",
         "acc-tab-accounts",

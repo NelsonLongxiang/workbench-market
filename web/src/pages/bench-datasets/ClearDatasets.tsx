@@ -47,7 +47,7 @@ function ClearDialog({ bench, items, onClose, onChanged }: ClearParams & { onClo
           : [<Button key="cancel" onClick={() => void leave()}>取消</Button>, <Button key="ok" type="primary" danger disabled={!sure} onClick={() => void run()} data-testid="clear-confirm">删除这 {n} 个</Button>]}>
       {phase === 'end' ? <Alert type="warning" showIcon className="wm-ds-note" message={clearSummary(steps).text} data-testid="clear-result" />
         : phase === 'run' ? <Typography.Paragraph className="wm-ds-note" aria-live="polite" data-testid="clear-progress">正在删第 {nth || 1} 个，共 {n} 个</Typography.Paragraph>
-          : <Typography.Paragraph type="secondary" className="wm-ds-note">删掉就腾出 {n} 个位置，页面和读写入口都不再有它们。删之前各留一份，删错了在这一页下面「删掉的数据集」里找回。</Typography.Paragraph>}
+          : <Typography.Paragraph type="secondary" className="wm-ds-note">删掉就腾出 {n} 个位置，页面和读写入口都不再有它们。删之前各留一份，删错了在「已删除」里找回。</Typography.Paragraph>}
       {phase === 'ask' && asked.length ? <Alert type="warning" showIcon className="wm-ds-note" data-testid="clear-readers" message={`其中 ${asked.length} 个最近还有人直接查，删除以后就查不到了，先问一声`}
         description={<ul className="wm-ds-blockers">{asked.slice(0, 5).map((x) => <li key={x.name}>{x.title || x.name}：{x.readers[0]}</li>)}{asked.length > 5 ? <li>还有 {asked.length - 5} 个</li> : null}</ul>} /> : null}
       <Table<Item> rowKey="name" size="small" pagination={false} dataSource={rows} scroll={{ x: 320, y: 320 }} columns={[

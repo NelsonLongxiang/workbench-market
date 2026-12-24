@@ -12,6 +12,7 @@ import { Alert, App, Button, Collapse, Empty, Input, Modal, Popconfirm, Popover,
 import { KeyOutlined, PlusOutlined } from '@ant-design/icons';
 import { ProTable } from '@ant-design/pro-components';
 import type { ProColumns } from '@ant-design/pro-components';
+import { paging } from '../paging';
 import WmPage from '../components/WmPage';
 import AlsoInAttention from '../components/AlsoInAttention';
 import RelTime from '../components/RelTime';
@@ -583,7 +584,7 @@ export default function McpGateways() {
               <>
                 <ProTable<McpSession> rowKey="id" size="middle" columns={sessCols} dataSource={sessions} loading={loading} search={false} options={false} toolBarRender={false} scroll={{ x: 'max-content' }}
                   rowClassName={(s) => (sessionNeedsAttention(s) ? 'wm-row-attention' : '')}
-                  pagination={{ pageSize: 20, hideOnSinglePage: true }}
+                  pagination={paging(sessions.length)}
                   locale={{ emptyText: <Empty description={active ? "无会话——创建首个会话" : "需要管理员：输入口令，或用有管理员授予的站内账号登录"} /> }} />
               </>
             ),
@@ -617,7 +618,7 @@ export default function McpGateways() {
                     options={[{ value: 'pending', label: '待批' }, { value: 'approved', label: '已批准' }, { value: 'rejected', label: '已驳回' }, { value: 'all', label: '全部' }]} />
                 </Space>
                 <ProTable<AccessRequest> rowKey="id" size="middle" columns={reqCols} dataSource={only ? requests.filter((r) => r.id === only) : requests} loading={reqLoading} search={false} options={false} toolBarRender={false} scroll={{ x: 'max-content' }}
-                  pagination={{ pageSize: 20, hideOnSinglePage: true }}
+                  pagination={paging(only ? 1 : requests.length)}
                   locale={{ emptyText: <Empty data-testid="mcp-requests-empty" description={only ? '最近 200 条里没有这一条' : reqStatus === 'pending'
                     ? <>这里没有待批的会话工具申请。台的工具授权在<Link to="/attention">「等你拍板」</Link>里批，要用有管理层授予的账号。</>
                     : '没有记录'} /> }} />
@@ -645,7 +646,7 @@ export default function McpGateways() {
                 <Input.TextArea rows={2} value={upHeaders} onChange={(e) => setUpHeaders(e.target.value)}
                   className="wm-mono wm-caption wm-mb-3 wm-max-w-720"
                   placeholder='上游请求头 JSON（如 {"X-Market-Client":"mcp/market-gateway"}）' />
-                <Table rowKey="prefix" size="small" dataSource={upstreams} loading={loading} pagination={false}
+                <Table rowKey="prefix" size="small" dataSource={upstreams} loading={loading} pagination={paging(upstreams.length)}
                   columns={[
                     { title: 'prefix', dataIndex: 'prefix', render: (v: string) => <Typography.Text className="wm-mono" strong>{v}</Typography.Text> },
                     {
