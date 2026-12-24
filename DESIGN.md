@@ -1,6 +1,6 @@
 ---
 name: workbench-market
-version: 1.3.0
+version: 1.4.0
 description: 工作台 design token 标准——市场前端、SOP 执行页与自产台共用的唯一事实源（仅浅色）；1.1.0 起取值跟 PM-OA 项目模板
 colors:
   # 品牌（1.1.0 起跟 PM-OA 项目模板：青绿主色、石板蓝灰正文，属主 2026-12-19）
@@ -80,6 +80,7 @@ motion:
 components:
   button-primary:   { backgroundColor: "{colors.primary}", textColor: "{colors.on-primary}", rounded: "{rounded.md}", height: 36px, padding: "0 12px", typography: "{typography.control}" }
   button-danger:    { backgroundColor: "{colors.danger}", textColor: "{colors.on-primary}", rounded: "{rounded.md}", height: 36px, padding: "0 12px", typography: "{typography.control}" }
+  button-small:     { rounded: "{rounded.md}", height: 32px, padding: "0 8px", typography: "{typography.control}" }   # 表格、工具条里的小号按钮、下拉、输入框、页码：鼠标目标不小于 32×32
   input:            { backgroundColor: "{colors.surface}", textColor: "{colors.text}", rounded: "{rounded.md}", height: 36px, padding: "0 12px", typography: "{typography.body-sm}" }
   card:             { backgroundColor: "{colors.surface}", textColor: "{colors.text}", rounded: "{rounded.lg}", padding: "{spacing.5}" }
   tag-success:      { backgroundColor: "{colors.success-bg}", textColor: "{colors.success-text}", rounded: "{rounded.sm}", typography: "{typography.caption-strong}" }
@@ -106,6 +107,8 @@ components:
 **1.2.0（属主 2026-12-19 选外壳 B）**：外壳照模板改成顶部白色页眉，`nav-bg` 由引用 `page` 改为引用 `surface`（白）；`nav-text` 在白底上 5.50:1，选中字 5.69:1。只改这一项的取值，名字都不变。精确版本的 `tokens@1.1.0.css` 内容不能变，所以升版；`tokens@1.css` 照常可用。
 
 **1.3.0（属主 2026-12-19「整体风格和样式都需要跟模版保持一致」，组件第一片）**：清单与标签跟模板。新增四个模板色：`table-header-bg`、`row-hover`（模板的表头和悬停），`neutral`、`neutral-bg`（模板「全部」那档，用于不分状态的灰标签）。表头 12px 次要色，卡片表头 52 高、带 elevation 1 的极淡阴影，状态标签去边框。只加不改名。
+
+**1.4.0（属主 2026-12-24 的 OA 产品设计规范：只做桌面端、只用鼠标就能走完）**：新增 `button-small`，小号按钮、下拉、页码统一 32 高（原来 27）。只加不改名。鼠标目标的规则见 Components，整份规范见 `docs/04-界面与交互设计.md` 的 4.6。
 
 agent 经市场 MCP 工具 `design_standard` 直接读取本标准（`part=tokens` 取结构化 token，`section` 按标题取章节），读的就是本文件与 PATTERNS.md 的现行版本。
 
@@ -146,7 +149,9 @@ agent 经市场 MCP 工具 `design_standard` 直接读取本标准（`part=token
 
 ## Components
 
-- **按钮**：一屏最多一个 primary；危险操作用 `danger`，不用红色 primary。高度统一 36、13px 加粗、不带投影（模板）；悬停颜色加深到 `primary-hover`。
+- **按钮**：一个区域最多一个 primary；危险操作用 `danger`，不用红色 primary。高度统一 36、13px 加粗、不带投影（模板），小号 32（`button-small`）；悬停颜色加深到 `primary-hover`。
+- **鼠标目标**：能点的都不小于 32×32（1.4.0）。图标、文字链接、勾选框看上去可以小，点得中的范围撑到 32：上下补内边距，再用一样多的负外边距收回来，版面不动。`pnpm run test:ui` 逐页量。
+- **平时就看得见**：按钮、清除、关闭不等鼠标移上去才出现；表格能横着滚时，操作列钉在右边。悬停只放补充说明。
 - **状态标签**：用 `tag-success` / `tag-warning` / `tag-danger`，不手写 `color`/`background`；字 12px 加粗（`caption-strong`），圆角 5。`StatusBadge` 组件是唯一入口。
 - **卡片**：`surface` 底 + `border` 边 + `elevation.1`，悬停升到 `elevation.2`，边框不变色。
 - **空态、加载、错误**：统一用 antd `Empty` / `Spin` / `Result`，文字用 `text-secondary`。

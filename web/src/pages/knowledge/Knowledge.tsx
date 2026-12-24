@@ -103,7 +103,7 @@ export default function Knowledge() {
         <List.Item data-testid="kn-item" data-key={x.key} aria-current={sel === x.key ? 'true' : undefined}
           className={wide ? (sel === x.key ? 'wm-wi-row on' : 'wm-wi-row') : undefined} onClick={wide ? () => pick(x.key) : undefined}>
           <List.Item.Meta
-            title={<Space size={8} wrap>{kindTag(x.kind)}<Link to={`/knowledge/${encodeURIComponent(x.key)}`} onClick={plainClick} data-testid="kn-item-title">{x.title}</Link>{statusTag(x.status)}</Space>}
+            title={<Space size={8} wrap>{kindTag(x.kind)}<Link to={`/knowledge/${encodeURIComponent(x.key)}`} onClick={plainClick} className="wm-tap" data-testid="kn-item-title">{x.title}</Link>{statusTag(x.status)}</Space>}
             description={<Space direction="vertical" size={2} className="wm-w-full">
               {x.summary && <Typography.Paragraph type="secondary" className={`wm-mb-0 ${wide ? 'wm-clamp-1' : 'wm-clamp-2'}`} data-testid="kn-item-summary">{x.summary}</Typography.Paragraph>}
               <Space size={8} wrap className="wm-caption">
@@ -129,7 +129,7 @@ export default function Knowledge() {
           <div className="wm-wi-list">{column}</div>
           <section className="wm-one-detail wm-wi-detail" aria-label="这一条" data-testid="kn-panel">
             <KnowledgeBody key={sel} itemKey={sel} panel frame={({ content }) => <>
-              <div className="wm-kn-panel-head"><Link to={`/knowledge/${encodeURIComponent(sel)}`} data-testid="kn-panel-open">打开整页 →</Link></div>
+              <div className="wm-kn-panel-head"><Link to={`/knowledge/${encodeURIComponent(sel)}`} className="wm-tap" data-testid="kn-panel-open">打开整页 →</Link></div>
               {content}
             </>} />
           </section>

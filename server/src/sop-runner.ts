@@ -37,7 +37,9 @@ ${tokensCss.replace(/<\/style/gi, '')}
   .bar h1 { font-size:var(--wm-font-size-subtitle); line-height:var(--wm-line-height-subtitle); margin:0; font-weight:var(--wm-font-weight-subtitle); }
   .badge { font-size:var(--wm-font-size-caption); padding:2px var(--wm-space-2); border-radius:var(--wm-radius-full); background:var(--wm-color-success-bg); color:var(--wm-color-success-text); }
   .runmeta { margin-left:auto; font-family:var(--wm-font-mono); font-size:var(--wm-font-size-caption); color:var(--wm-color-nav-text); }
-  main { max-width:860px; margin:var(--wm-space-6) auto; padding:0 var(--wm-space-4); }
+  /* 跳到某一格时，让开吸顶的页眉和吸底的操作栏 */
+  html { scroll-padding:var(--wm-space-12) 0 calc(var(--wm-space-12) + var(--wm-space-8)); }
+  main { max-width:860px; margin:var(--wm-space-6) auto 0; padding:0 var(--wm-space-4); }
   .step { background:var(--wm-color-surface); border:1px solid var(--wm-color-border); border-radius:var(--wm-radius-lg); padding:var(--wm-space-4) var(--wm-space-6); margin-bottom:var(--wm-space-3); box-shadow:var(--wm-shadow-1); }
   .step header { display:flex; align-items:center; gap:var(--wm-space-2); }
   .step .no { width:24px; height:24px; border-radius:var(--wm-radius-full); background:var(--wm-color-primary); color:var(--wm-color-on-primary); font-size:var(--wm-font-size-caption); display:flex; align-items:center; justify-content:center; font-family:var(--wm-font-mono); }
@@ -49,6 +51,11 @@ ${tokensCss.replace(/<\/style/gi, '')}
   .body:empty { display:none; }
   .muted { color:var(--wm-color-text-secondary); }
   input[data-field], select[data-field], textarea[data-field] { width:100%; max-width:420px; padding:var(--wm-space-2) var(--wm-space-3); border:1px solid var(--wm-color-border-strong); border-radius:var(--wm-radius-md); font:inherit; font-family:var(--wm-font-mono); font-size:var(--wm-font-size-body); color:var(--wm-color-text); background:var(--wm-color-surface); }
+  textarea[data-field] { vertical-align:top; }
+  /* 勾选、单选挨着自己的文字；框看着小，点得中的范围撑到 32（属主 2026-12-24 的 OA 产品设计规范，docs/04 的 4.6） */
+  input[data-field]:is([type="checkbox"], [type="radio"]) { position:relative; width:18px; height:18px; margin:0 var(--wm-space-2) 0 0; padding:0; vertical-align:middle; accent-color:var(--wm-color-primary); cursor:pointer; }
+  input[data-field]:is([type="checkbox"], [type="radio"])::after { content:''; position:absolute; inset:-7px; }
+  label:has(> input[data-field]:is([type="checkbox"], [type="radio"])) { display:inline-flex; align-items:center; min-height:32px; cursor:pointer; }
   input[data-field]:focus-visible, textarea[data-field]:focus-visible, select[data-field]:focus-visible { outline:2px solid var(--wm-color-primary); outline-offset:1px; }
   [data-field][aria-invalid="true"] { border-color:var(--wm-color-danger) !important; }
   .fv-msg { display:block; margin-top:2px; font-size:12px; line-height:20px; color:var(--wm-color-danger-text); }
@@ -56,16 +63,22 @@ ${tokensCss.replace(/<\/style/gi, '')}
   .fv-summary:focus-visible { outline:2px solid var(--wm-color-primary); outline-offset:2px; }
   .fv-summary h2 { font-size:var(--wm-font-size-body); margin:0 0 var(--wm-space-1); }
   .fv-summary ul { margin:0; padding-left:var(--wm-space-4); }
+  .fv-summary a, #extras-files a { display:inline-block; padding-block:calc((32px - 1lh) / 2); }
   .fv-summary a { color:var(--wm-color-danger-text); }
+  #extras-files a { color:var(--wm-color-primary); }
   .fl-editor { border:1px solid var(--wm-color-border); border-radius:var(--wm-radius-md); padding:var(--wm-space-2); margin:var(--wm-space-1) 0; }
   .fl-editor:focus-visible { outline:2px solid var(--wm-color-primary); outline-offset:1px; }
   .fl-editor table { width:100%; border-collapse:collapse; font-size:var(--wm-font-size-caption); }
   .fl-editor th { text-align:left; color:var(--wm-color-text-secondary); font-weight:var(--wm-font-weight-body-strong); padding:2px var(--wm-space-1); }
   .fl-editor td { padding:2px var(--wm-space-1); vertical-align:top; }
-  .fl-editor td select, .fl-editor td input { width:100%; padding:2px var(--wm-space-1); border:1px solid var(--wm-color-border-strong); border-radius:var(--wm-radius-sm); font:inherit; }
-  .fl-editor .fl-sha { font-family:var(--wm-font-mono); color:var(--wm-color-text-secondary); }
-  .foot { display:flex; align-items:center; gap:var(--wm-space-3); margin:var(--wm-space-6) 0 var(--wm-space-8); }
-  .btn { border:1px solid var(--wm-color-border-strong); border-radius:var(--wm-radius-md); padding:var(--wm-space-2) var(--wm-space-6); font:inherit; font-weight:var(--wm-font-weight-body-strong); cursor:pointer; background:var(--wm-color-surface); color:var(--wm-color-text); }
+  .fl-editor td select, .fl-editor td input { width:100%; min-height:32px; padding:2px var(--wm-space-1); border:1px solid var(--wm-color-border-strong); border-radius:var(--wm-radius-sm); font:inherit; }
+  .fl-editor .fl-sha { font-family:var(--wm-font-mono); color:var(--wm-color-text-secondary); line-height:32px; }
+  /* 操作栏固定在底部：步骤再多，「完成执行」和还差几项都看得见 */
+  .foot { position:sticky; bottom:0; z-index:4; display:flex; align-items:center; gap:var(--wm-space-3); margin-top:var(--wm-space-6); padding:var(--wm-space-3) 0; background:var(--wm-color-page); border-top:1px solid var(--wm-color-border); }
+  .btn { border:1px solid var(--wm-color-border-strong); border-radius:var(--wm-radius-md); padding:var(--wm-space-2) var(--wm-space-6); font:inherit; font-weight:var(--wm-font-weight-body-strong); cursor:pointer; white-space:nowrap; background:var(--wm-color-surface); color:var(--wm-color-text); }
+  .fl-editor .btn { padding:var(--wm-space-1) var(--wm-space-3); }
+  #upload-input { font:inherit; color:var(--wm-color-text-secondary); }
+  #upload-input::file-selector-button { min-height:36px; margin-right:var(--wm-space-3); padding:0 var(--wm-space-3); border:1px solid var(--wm-color-border-strong); border-radius:var(--wm-radius-md); font:inherit; font-weight:var(--wm-font-weight-body-strong); color:var(--wm-color-text); background:var(--wm-color-surface); cursor:pointer; }
   .btn.primary { background:var(--wm-color-primary); border-color:var(--wm-color-primary); color:var(--wm-color-on-primary); }
   .btn:disabled { opacity:.5; cursor:default; }
   .state { font-size:var(--wm-font-size-caption); color:var(--wm-color-text-secondary); font-family:var(--wm-font-mono); }

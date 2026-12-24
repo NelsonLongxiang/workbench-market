@@ -37,7 +37,7 @@ export default function McpCallFailures({ failures: f }: { failures: ReturnType<
     <section data-testid="mcp-failures">
       <Space wrap className="wm-mb-3">
         <Typography.Title level={5} className="wm-m-0 wm-mb-0">没办成的调用</Typography.Title>
-        <Segmented size="small" aria-label="看多久以内的" options={SPANS} value={f.hours} onChange={(v) => f.setHours(Number(v))} />
+        <Segmented aria-label="看多久以内的" options={SPANS} value={f.hours} onChange={(v) => f.setHours(Number(v))} />
       </Space>
       <Typography.Paragraph type="secondary" className="wm-caption">
         同一个会话、同一个原因归成一行，次数多的在前。缺授权的到「权限申请」「台上的申请」里批；写法不对的，把原因转给用这个会话的人。

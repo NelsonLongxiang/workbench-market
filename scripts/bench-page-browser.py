@@ -625,7 +625,7 @@ with sync_playwright() as p:
     check('筛选栏里选了区域：引用它的那一块请人换一个再看，别的块不变', picked.get('bar') == '按现在选的条件没有数据，换一个再看' and picked.get('stat') == '还没有数据' and picked.get('records') == ALL_DONE, picked)
     pg.set_viewport_size({'width': 390, 'height': 844}); pg.wait_for_timeout(200)
     nar = pg.evaluate(EMPTY)
-    check('390 宽：标题长的那一块，那句话换到下一行，不横向溢出', nar[1]['h'] <= 90 and not nar[1]['beside'] and not nar[1]['over'] and nar[0]['beside'], nar)
+    check('390 宽：标题长的那一块，那句话换到下一行，不横向溢出', nar[1]['h'] <= 96 and not nar[1]['beside'] and not nar[1]['over'] and nar[0]['beside'], nar)
     own = next((x for x in nar if x['text'] == ALL_DONE), {'lines': []})
     check('390 宽：视图自己写的说法长到折行，每一行都从同一处起，不居中', len(own['lines']) >= 2 and len(set(own['lines'])) == 1, own)
     pg.set_viewport_size({'width': 1440, 'height': 900}); mode['empties'] = False

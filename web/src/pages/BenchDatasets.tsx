@@ -605,7 +605,7 @@ export default function BenchDatasets() {
           { title: '最近改动', dataIndex: 'updatedAt', width: 108, sorter: (a: ActiveDataset, b: ActiveDataset) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0), render: (v: number | null, d: ActiveDataset) => (v
             ? <div className="wm-ds-when" data-testid="dataset-when" data-name={d.name}><span>{new Date(v).toLocaleDateString()}</span><Typography.Text type="secondary" ellipsis={{ tooltip: d.updatedBy }}>{d.updatedBy}</Typography.Text></div> : '—') },
           ...(usage ? [{ title: '谁在用', key: 'users', width: 112, render: (_: unknown, d: ActiveDataset) => <UsedBy users={usersText(usage, d.name)} views={usage.users.get(d.name)?.views.length ?? 0} reads={readsOf(d.name)} name={d.name} /> }] : []),
-          { title: '', key: 'op', width: canDescribe ? 310 : 180, align: 'right' as const, render: (_: unknown, d: ActiveDataset) => <Space>
+          { title: '', key: 'op', width: canDescribe ? 310 : 180, align: 'right' as const, fixed: 'right' as const, render: (_: unknown, d: ActiveDataset) => <Space>
             {canDescribe && d.version >= 1 ? <Button size="small" onClick={() => showDescription({ bench, dataset: d, onChanged: load })} data-testid="dataset-describe" data-name={d.name}>编辑说明</Button> : null}
             {canRestoreSnapshot ? <Button size="small" onClick={() => showRestore({ bench, dataset: d, onChanged: load })} data-testid="dataset-restore-snapshot" data-name={d.name}>退回快照…</Button> : null}
             {canAccessLifecycle ? <Button size="small" danger onClick={() => open('retire', d)} data-testid="dataset-retire" data-name={d.name}>退役…</Button> : null}
@@ -636,7 +636,7 @@ export default function BenchDatasets() {
               return gone ? <Tooltip title={gone.full}><span tabIndex={0} data-testid="write-emptied" data-write={String(r.id)}>{gone.text}</span></Tooltip>
                 : <span data-testid="write-note">{r.undo_of !== null ? undoLine(r) : (r.note || '—')}</span>;
             } },
-            { title: '', key: 'op', width: 150, align: 'right' as const, render: (_: unknown, r: DatasetWrite) => (r.can_undo
+            { title: '', key: 'op', width: 150, align: 'right' as const, fixed: 'right' as const, render: (_: unknown, r: DatasetWrite) => (r.can_undo
               ? <Button size="small" danger onClick={() => showUndo({ bench, dataset: pickedDataset!, write: r, onChanged: async () => { setWritesTick((t) => t + 1); await load(); } })} data-testid="write-undo" data-write={String(r.id)}>撤销本批…</Button>
               : <Tooltip title={undoBlockedText(r)}><Typography.Text type="secondary" data-testid="write-undo-blocked" data-write={String(r.id)} data-why={r.undo_blocked ?? ''}>{r.undo_blocked === 'undone' ? '已撤销' : '不可撤'}</Typography.Text></Tooltip>) },
           ]} />
@@ -653,7 +653,7 @@ export default function BenchDatasets() {
           { title: '占用', dataIndex: 'data_bytes', width: 84, align: 'right' as const, render: (v: number) => bytesText(v) },
           { title: '什么时候退的', dataIndex: 'at', width: 160, sorter: (a: RetiredDataset, b: RetiredDataset) => (a.at ?? 0) - (b.at ?? 0), render: (v: number | null, d: RetiredDataset) => (v
             ? <div className="wm-ds-when" data-testid="retired-when" data-name={d.name}><Tooltip title={new Date(v).toLocaleString()}><span tabIndex={0}>{new Date(v).toLocaleDateString()}</span></Tooltip><Typography.Text type="secondary" ellipsis={{ tooltip: d.by }}>{d.by}</Typography.Text></div> : '—') },
-          { title: '', key: 'op', width: 80, align: 'right' as const, render: (_: unknown, d: RetiredDataset) => <Button size="small" onClick={() => open('restore', d)} data-testid="dataset-restore" data-name={d.name}>恢复…</Button> },
+          { title: '', key: 'op', width: 80, align: 'right' as const, fixed: 'right' as const, render: (_: unknown, d: RetiredDataset) => <Button size="small" onClick={() => open('restore', d)} data-testid="dataset-restore" data-name={d.name}>恢复…</Button> },
         ]} />
       </section> : null}
       {dropped.length ? <DroppedDatasets bench={bench} list={dropped} onChanged={load} /> : null}

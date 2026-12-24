@@ -110,6 +110,7 @@ with sync_playwright() as p:
     # 登录着的合成员工（左下角写名字；经验库是业务内容，真实环境里要登录）
     pg.route(re.compile(r'/api/auth/me$'), lambda r: fake(r, ME[who['role']]))
 
+    MOUSE = open('scripts/lib/mouse-targets.js', encoding='utf-8').read()  # 量鼠标真点得中的范围，返回小于 32 见方的
     print('一、有内容')
     pg.goto(M + '/knowledge'); pg.wait_for_selector('[data-testid=kn-list]')
     check('顶栏标题是导航名「经验库」；顶上那一句照原型', pg.locator('.wm-top-title').inner_text().strip() == '经验库' and pg.locator('[data-testid=kn-intro]').inner_text().startswith('公司越用越聪明'))
@@ -148,6 +149,7 @@ with sync_playwright() as p:
     check('点标题：右栏打开这一条，不跳走，地址带 ?item=<编号>', urlparse(pg.url).path == '/knowledge' and parse_qs(urlparse(pg.url).query).get('item') == [KEYS['claim']], pg.url)
     check('右栏的「打开整页」链到 /knowledge/<编号>；面板里不出「回经验库」', pg.locator('[data-testid=kn-panel-open]').get_attribute('href') == '/knowledge/' + KEYS['claim']
           and pg.locator('[data-testid=kn-panel] [data-testid=kn-back]').count() == 0)
+    small = pg.evaluate(MOUSE, 'body'); check('清单和右栏：标题、「打开整页」、出处链接都点得到（不小于 32 见方）', small == [], small)
 
     print('四、详情')
     d = pg.locator('[data-testid=kn-detail]')
@@ -172,6 +174,7 @@ with sync_playwright() as p:
     pg.goto(M + '/knowledge'); pg.wait_for_selector('[data-testid=kn-list]')
     check('窄屏（< 992）：没有右栏，清单照旧在阅读宽度里', pg.locator('[data-testid=kn-workspace]').count() == 0 and pg.locator('[data-testid=kn-panel]').count() == 0)
     pg.locator('[data-testid=kn-item-title]').first.click(); pg.wait_for_selector('[data-testid=kn-detail]')
+    small = pg.evaluate(MOUSE, 'body'); check('整页：「回经验库」也点得到', small == [], small)
     check('窄屏点标题：照旧进整页 /knowledge/<编号>，整页底下有「回经验库」', urlparse(pg.url).path == '/knowledge/' + KEYS['claim'] and pg.locator('[data-testid=kn-back]').count() == 1, pg.url)
     pg.set_viewport_size({'width': 1440, 'height': 900})
     print('六、超过一页')

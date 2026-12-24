@@ -98,7 +98,7 @@ export function GanttBlock({ spec, graphMeta, ...frame }: GanttBlockProps) {
     overdue ? `过期 ${overdue}` : null, s.errors ? `出错 ${s.errors}` : null, s.rate !== null ? `完成率 ${Math.round(s.rate * 100)}%` : null, s.remaining !== null ? `到主线终点还差 ${s.remaining} 个` : null, s.note ?? null].filter(Boolean).join(' · ');
   return (
     <BlockFrame {...frame} kind="gantt" empty={frame.empty ?? '还没有任务'}
-      extra={<Segmented size="small" value={mode} onChange={(v) => { setHover(null); setMode(v as 'graph' | 'table'); }} options={[{ label: '图', value: 'graph' }, { label: '表格', value: 'table' }]} />}>
+      extra={<Segmented value={mode} onChange={(v) => { setHover(null); setMode(v as 'graph' | 'table'); }} options={[{ label: '图', value: 'graph' }, { label: '表格', value: 'table' }]} />}>
       <div className={`wm-dag-summary${s.errors || overdue ? ' wm-dag-summary-bad' : ''}`} role="status" data-testid="gantt-summary">{summary}</div>
       {partial && <div className="wm-bb-truncated" data-testid="gantt-partial">{partial}</div>}
       {lay.badDates.length > 0 && <div className="wm-bb-truncated" data-testid="gantt-bad-dates">这些任务的开始或截止读不出来，或截止不晚于开始，没画横条：{lay.badDates.slice(0, 8).join('、')}{lay.badDates.length > 8 ? ` 等 ${lay.badDates.length} 个` : ''}</div>}

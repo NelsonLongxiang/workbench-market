@@ -11,8 +11,8 @@
  *  自检用脚本里固定的样本和基线，不依赖真实 App.tsx 的写法。
  *  页面在限定时间内没画完（转圈、骨架屏还在）的路由会点名并判失败；--record 遇到这种情况不写基线。
  *  例外只认基线里逐条写了原因的 known_unsettled（页面本身的已知问题），指纹照比。
- *  --ui（pnpm run test:ui）：不比指纹，改按 PM-OA 项目模板的三档视口（desktop 1366×768、compact 1093×614 即 1366×768 下 125% 缩放、narrow 390×844）
- *  逐页量横向溢出（整页能横向滚动、内容超出右边又不在横向滚动容器里）、记脚本错误和画没画完，每页每档截图到 tmp/test-ui/<时刻>/<档名>/
+ *  --ui（pnpm run test:ui）：不比指纹，改按桌面两档视口（desktop 1366×768、compact 1093×614 即 1366×768 下 125% 缩放；属主 2026-12-24 定只做桌面端）
+ *  逐页量横向溢出（整页能横向滚动、内容超出右边又不在横向滚动容器里）和鼠标点得中的范围（不小于 32×32、行内操作不横着滚就看得见）、记脚本错误和画没画完，每页每档截图到 tmp/test-ui/<时刻>/<档名>/
  *  （ROUTE_BASELINE_SHOTS 可改目录）；--route <地址> 可重复，只看这几页（不在基线里的地址照开，比如 /attention?view=one）。
  *  用法：node scripts/route-baseline-browser.mjs [--record | --check-routes | --ui [--route <地址>]…]；除 --check-routes 外需先 pnpm --filter web build。 */
 import { freePort } from './lib/free-port.mjs';
@@ -30,11 +30,10 @@ const ROOT = resolve('.');
 const BASELINE = join(ROOT, 'scripts/route-baseline.json');
 const RECORD = process.argv.includes('--record');
 const UI = process.argv.includes('--ui');
-/** --ui 的三档视口（PM-OA 项目模板，docs/09-测试与验证.md 9.2）；compact 用 1.25 倍像素比模拟 1366×768 下的 125% 缩放 */
+/** --ui 的两档视口（docs/09-测试与验证.md 9.2）；compact 用 1.25 倍像素比模拟 1366×768 下的 125% 缩放 */
 const VIEWPORTS = Object.freeze([
   { name: 'desktop', width: 1366, height: 768, scale: 1 },
   { name: 'compact', width: 1093, height: 614, scale: 1.25 },
-  { name: 'narrow', width: 390, height: 844, scale: 1 },
 ]);
 
 /** --ui 的结果：每页每档一行。脚本错误、没画完（基线里写了原因的 known_unsettled 照旧放行）、整页能横向滚动、内容超出右边、页面标题折成多行，任一项就算没过 */
@@ -48,6 +47,7 @@ function uiReport(rows, knownSlow = new Map()) {
     if (r.overflow > 1) why.push(`整页能横向滚动 ${r.overflow}px`);
     if (r.clipped) why.push(`内容超出右边 ${r.clipped} 处：${(r.worst ?? []).join('、')}`);
     if (r.top_wrapped?.length) why.push(`页面标题折成多行：${r.top_wrapped.join('、')}`);
+    if (r.small?.length) why.push(`鼠标点得到的范围不到 32×32 的 ${r.small.length} 处：${r.small.slice(0, 3).map(([name, w, h]) => `${name}（${w}×${h}）`).join('、')}`);
     if (why.length) bad++;
     lines.push(`  ${why.length ? '✗' : '✓'} ${String(r.viewport).padEnd(7)} ${r.url}${why.length ? '：' + why.join('；') : ''}`);
   }
@@ -1131,7 +1131,8 @@ try {
     if (UI) {
       const { bad, lines } = uiReport(actual, knownSlow);
       for (const l of lines) console.log(l);
-      console.log(`\ntest:ui（模板三档视口）：${actual.length - bad} 过 / ${bad} 败；截图在 ${relative(ROOT, uiShots)}`);
+      writeFileSync(join(uiShots, 'result.json'), JSON.stringify(actual, null, 1));
+      console.log(`\ntest:ui（桌面两档视口）：${actual.length - bad} 过 / ${bad} 败；截图在 ${relative(ROOT, uiShots)}`);
       code = bad ? 1 : 0;
     } else {
       for (const a of actual) if (!a.settled && knownSlow.has(a.url)) console.log(`  （已知）${a.url} 一直在转：${knownSlow.get(a.url)}`);

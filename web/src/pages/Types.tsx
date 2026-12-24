@@ -179,6 +179,7 @@ export default function Types() {
       title: '操作',
       valueType: 'option',
       width: 120,
+      fixed: 'right',
       render: (_, t) => (
         <Space size={0}>
           <Button

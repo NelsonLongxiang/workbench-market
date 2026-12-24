@@ -156,7 +156,7 @@ export function DagBlock({ spec, graphMeta, valueLabels, kind = 'dag', ...frame 
     s.errors ? `出错 ${s.errors}` : null, s.rate !== null ? `完成率 ${Math.round(s.rate * 100)}%` : null, s.remaining !== null ? `到主线终点还差 ${s.remaining} 个` : null, s.note ?? null].filter(Boolean).join(' · ');
   return (
     <BlockFrame {...frame} kind={kind} empty={frame.empty ?? '还没有任务'}
-      extra={<Segmented size="small" value={mode} onChange={(v) => { setHover(null); setMode(v as 'graph' | 'table'); }} options={[{ label: '图', value: 'graph' }, { label: '表格', value: 'table' }]} />}>
+      extra={<Segmented value={mode} onChange={(v) => { setHover(null); setMode(v as 'graph' | 'table'); }} options={[{ label: '图', value: 'graph' }, { label: '表格', value: 'table' }]} />}>
       <div className={`wm-dag-summary${s.errors ? ' wm-dag-summary-bad' : ''}`} role="status" data-testid="dag-summary">{summary}</div>
       {s.branches.length > 0 && <div className="wm-dag-branches">{s.branches.map((b) => <span key={b.id}>支线 {b.id}：{b.done}/{b.size}</span>)}</div>}
       {partial && <div className="wm-bb-truncated" data-testid="dag-partial">{partial}</div>}

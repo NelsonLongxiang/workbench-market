@@ -62,7 +62,7 @@ export default function BenchMcp() {
     { title: '提出', dataIndex: 'created_at', width: 140, render: (v: number) => timeText(v) },
     { title: '状态', dataIndex: 'status', width: withActions ? 90 : 180, render: (_: string, r: BenchMcpRequest) => { const st = requestStatusDisplay(r); return <Tag color={st.color} data-testid="bench-mcp-status">{st.text}</Tag>; } },
     ...(withActions ? (d.can.decide ? [{
-      title: '办理', key: 'act', width: 150,
+      title: '办理', key: 'act', width: 150, fixed: 'right' as const,
       render: (_: unknown, r: BenchMcpRequest) => (
         <span className="wm-bm-acts">
           <Button size="small" type="primary" onClick={() => show({ bench: d.bench.slug, req: r, approve: true, onDone: refresh })} data-testid="bench-mcp-approve">批准</Button>
