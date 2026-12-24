@@ -42,8 +42,8 @@ export default function WmPage({ title, subTitle, content, extra, detail, trail,
         {onBack && <Button type="text" size="small" aria-label="返回" icon={<ArrowLeftOutlined />} onClick={onBack} />}
         {tail.length ? <span className="wm-top-crumb">
           {nav ? <Link to={nav.page.path}>{nav.page.name}</Link> : <span>{title}</span>}
-          {tail.map((t, i) => <span key={i}><span className="wm-top-sep">/</span>{t.to && i < tail.length - 1 ? <Link to={t.to}>{t.title}</Link> : <b>{t.title}</b>}</span>)}
-        </span> : <b className="wm-top-title">{title ?? name}</b>}
+          {tail.map((t, i) => <span key={i}><span className="wm-top-sep">/</span>{t.to && i < tail.length - 1 ? <Link to={t.to}>{t.title}</Link> : <b role="heading" aria-level={1}>{t.title}</b>}</span>)}
+        </span> : <b className="wm-top-title" role="heading" aria-level={1}>{title ?? name}</b>}
         {tags}
         {subTitle && <span className="wm-top-sub" title={typeof subTitle === 'string' ? subTitle : undefined}>{subTitle}</span>}
         <span className="wm-top-actions">{extra}</span>

@@ -1,12 +1,12 @@
 /**
- * 工作台市场（照产品化原型 3fbfd0b 的 #/market）：一个入口里按「工作台 / 流程 / 技能 / 连接器」分类浏览，卡片三列。
+ * 工作台市场（照产品化原型 3fbfd0b 的 #/market）：一个入口里按「工作台 / 流程 / 技能 / 连接器」分类浏览，卡片三列；「全部」里一类一段。
  * 原来分散的三处并进来：工作台、/sops 的已发布流程、技能；「连接器」（MCP 上游）只给管理员。原型里的「质量评级」没有数据来源，不出现。
  * 卡片点了照原型直接「打开」；工作台卡片右下「打开 →」旁边另有一个次要的「详情」入口，去 /market/wb/:id（右上角是原型里质量评级那一格，不放东西）。
  * 技能卡片的「查看」去这个技能自己的页面 /market/skill/<标识>（名字、说明、历次版本）；上一版的「技能市场」总表 /skills 2026-11-14 删了，旧链接跳到「技能」分类。
  * 管理（只对管理员露出）：工作台的登记、停用、删除、检测在 /market/manage（原来的表格）；流程的发布、停用、绑定在 /sops。
  * 判断逻辑在 web/src/market-view.ts（有单测）。
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import './market.css';
 import { Alert, Button, Checkbox, Dropdown, Empty, Skeleton, Space } from 'antd';
@@ -18,8 +18,8 @@ import { adminActive, subscribeAdminToken } from '../../admin-token';
 import { isPatrolOff } from '../../bench-link-view';
 import FoundViews from './FoundViews';
 import { MissingDescriptionCard } from './MissingDescription';
-import { NO_DESCRIPTION, cardTags, shouldWarnMissingDescription, cardsOf, connectorCards, directoryCards, emptyText, filterCards, findViews, needsDescription, runningBySlug, searchEmptyText, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, viewIndexOf, workbenchCards } from '../../market-view';
-import type { MarketCard, MarketKind, MarketTab, SourceResult, ViewIndex } from '../../market-view';
+import { NO_DESCRIPTION, extraTags, shouldWarnMissingDescription, cardsOf, connectorCards, directoryCards, emptyText, filterCards, findViews, needsDescription, runningBySlug, searchEmptyText, sectionsOf, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, viewIndexOf, workbenchCards } from '../../market-view';
+import type { MarketCard, MarketKind, MarketSection, MarketTab, SourceResult, ViewIndex } from '../../market-view';
 
 type Sources = { wb: SourceResult | null; sop: SourceResult | null; skill: SourceResult | null; running: SourceResult | null; conn: SourceResult | null; settings: SourceResult | null };
 const NONE: Sources = { wb: null, sop: null, skill: null, running: null, conn: null, settings: null };
@@ -28,9 +28,9 @@ const ok = (r: SourceResult | null) => !!r && r.status >= 200 && r.status < 300;
 /** 详情入口：只有工作台有详情页（/market/wb/:id）。放在卡片外面一层，免得链接套链接 */
 const detailHref = (c: MarketCard): string | null => (c.kind === '工作台' && c.key.startsWith('wb-') ? `/market/wb/${c.key.slice(3)}` : null);
 
-function Card({ c, tab }: { c: MarketCard; tab: MarketTab }) {
+function Card({ c }: { c: MarketCard }) {
   const detail = detailHref(c);
-  const tags = cardTags(c, tab);
+  const tags = extraTags(c);
   return (
     <div className="wm-mkt-cell">
     <Link to={c.href} className="wm-mkt-card" data-testid="mkt-card" data-kind={c.kind}>
@@ -57,12 +57,32 @@ function Card({ c, tab }: { c: MarketCard; tab: MarketTab }) {
   );
 }
 
+const Cards = ({ list }: { list: MarketCard[] }) => <div className="wm-mkt-grid">{list.map((c) => <Card key={c.key} c={c} />)}</div>;
+
+/** 「全部」里的一段。没列全的写还有几个，点了到那一类的页签，从头看起 */
+function Section({ s, onMore }: { s: MarketSection; onMore: () => void }) {
+  const rest = s.total - s.cards.length;
+  return (
+    <section className="wm-mkt-sec" aria-label={s.kind} data-testid="mkt-section" data-kind={s.kind}>
+      <div className="wm-sec-h"><h3>{s.kind}</h3><span className="wm-sec-n">{s.total}</span></div>
+      <Cards list={s.cards} />
+      {rest > 0 && <Link to={`/market?k=${s.kind}`} className="wm-more-link" data-testid="mkt-more" onClick={onMore}>还有 {rest} 个{s.kind}，看全部 →</Link>}
+    </section>
+  );
+}
+
 export default function Market() {
   const [params, setParams] = useSearchParams();
   const [admin, setAdmin] = useState(adminActive());
   // 连接器只给管理员：别人地址里带 ?k=连接器 也落「全部」
   const asked = tabFromQuery(params.get('k'));
   const tab: MarketTab = tabsFor(admin).includes(asked) ? asked : '全部';
+  // 从「全部」某一段点「看全部」过来的：回到页面开头。要等新的一类画上去再滚，早滚了浏览器会照着下面的卡片把位置又挪走
+  const top = useRef<HTMLDivElement>(null), toTop = useRef(false);
+  useLayoutEffect(() => {
+    if (toTop.current) top.current?.closest('.wm-page')?.scrollIntoView({ block: 'start' });
+    toTop.current = false;
+  }, [tab]);
   const urlQ = (params.get('q') ?? '').slice(0, 100);
   const [q, setQ] = useState(urlQ);
   const [src, setSrc] = useState<Sources>(NONE);
@@ -124,7 +144,7 @@ export default function Market() {
         <Button data-testid="mkt-manage">管理 <DownOutlined /></Button>
       </Dropdown>
     ) : undefined}>
-      <div className="wm-mkt-tabs" role="tablist">
+      <div className="wm-mkt-tabs" role="tablist" ref={top}>
         {tabsFor(admin).map((t) => (
           <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? 'wm-mkt-tab on' : 'wm-mkt-tab'} data-testid={`mkt-tab-${t}`} onClick={() => pick(t)}>
             {t}
@@ -148,7 +168,8 @@ export default function Market() {
       {problems.map(({ k, p }) => <Alert key={k} className="wm-mkt-alert" type={p!.type} showIcon message={p!.text} />)}
       {findingViews && viewIdx && <FoundViews key={q} found={found} index={viewIdx} onRetry={() => setViewIdx(null)} />}
       {loading ? <Skeleton active /> : shown.length > 0
-        ? <div className="wm-mkt-grid">{shown.map((c) => <Card key={c.key} c={c} tab={tab} />)}</div>
+        ? tab !== '全部' ? <Cards list={shown} />
+          : sectionsOf(shown, q.trim() !== '' || onlyNeedsDescription).map((s) => <Section key={s.kind} s={s} onMore={() => { toTop.current = true; }} />)
         : findingViews && !viewIdx ? <Skeleton active />
           : problems.length === 0 && found.length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={noMatch} />}
     </WmPage>

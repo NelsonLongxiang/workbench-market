@@ -34,6 +34,8 @@ with sync_playwright() as p:
         over = pg.evaluate("(() => { const b = document.querySelector('.wm-page-body'), m = document.querySelector('.wm-main'); if (!b || !m) return 0; return Math.round(b.getBoundingClientRect().right - m.getBoundingClientRect().right); })()")
         check(f'{path} 页面标题区：标题「{name}」一行放下 · 主操作 ≤1 · 无旧面包屑大标题 · 内容区不溢出', title == name and th <= 40 and primaries <= 1 and old == 0 and over <= 0, (title, th, primaries, old, over))
         check(f'{path} 浏览器标签写的是「{name}」', tab_is(pg, name), pg.title())
+        h1 = [t.strip() for t in pg.get_by_role('heading', level=1).all_inner_texts()]
+        check(f'{path} 读屏认得出页面名：一级标题只有「{name}」', h1 == [name], h1)
     # 宽表页（WmPage wide）：现在没有页面在用，所以在一个页面上临时加上 wide 的类来量——
     # 内容区含内边距不能超出主区卡片，左右留白对称（1440 下曾经向右溢出 64px）
     pg.goto(M + '/market'); pg.wait_for_selector('.wm-page-body')
@@ -45,6 +47,7 @@ with sync_playwright() as p:
     pg.wait_for_function(f"document.querySelector('.wm-top-crumb')?.innerText.includes({json.dumps(cfg['cockpit_name'])})")
     crumb = pg.locator('.wm-top-crumb').inner_text().replace('\n', '').replace(' ', '')
     check('驾驶舱详情顶栏 = 驾驶舱 / 详情名', crumb == f"驾驶舱/{cfg['cockpit_name']}".replace(' ', ''), crumb)
+    h1 = [t.strip() for t in pg.get_by_role('heading', level=1).all_inner_texts()]; check('详情页的一级标题是这一个的名字', h1 == [cfg['cockpit_name']], h1)
     check('详情页的浏览器标签先写是哪一个', tab_is(pg, cfg['cockpit_name'], '驾驶舱'), pg.title())
     pg.locator('.wm-top-crumb a', has_text='驾驶舱').click()
     pg.wait_for_url(M + '/cockpit')

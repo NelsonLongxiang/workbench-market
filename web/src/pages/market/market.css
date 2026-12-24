@@ -16,6 +16,9 @@
 .wm-mkt-detail:hover { color: var(--wm-color-primary); background: var(--wm-color-primary-subtle); text-decoration: underline; }
 .wm-mkt-detail:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
 
+/* 「全部」里一类一段；第一段紧跟着筛选那一行，不再空一截 */
+.wm-mkt-sec:first-of-type .wm-sec-h { margin-top: 0; }
+
 /* 搜到的数据视图：排在卡片上面，列宽和卡片同一套；一格一份，视图名一行、在哪个台一行 */
 .wm-mkt-views { margin-bottom: var(--wm-space-6); }
 .wm-mkt-views-title { margin: 0 0 var(--wm-space-2); font-size: var(--wm-font-size-body); font-weight: var(--wm-font-weight-body-strong); color: var(--wm-color-text); }

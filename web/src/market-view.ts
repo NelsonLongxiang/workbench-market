@@ -175,6 +175,18 @@ export function cardsOf(cards: MarketCard[], tab: MarketTab): MarketCard[] {
   return tab === '全部' ? cards : cards.filter((c) => c.kind === tab);
 }
 
+/** 「全部」里的一段：这一类一共几个、这里列哪些 */
+export interface MarketSection { kind: MarketKind; total: number; cards: MarketCard[] }
+/** 工作台以外的类，「全部」里最多列这么多（一行三张时是两行），其余到那一类的页签看 */
+export const SECTION_MAX = 6;
+/** 「全部」按类分段，空的类不占位置。工作台全列：来这页多半是找它。every：在搜索、在筛选时一条不藏 */
+export function sectionsOf(cards: MarketCard[], every: boolean): MarketSection[] {
+  return (MARKET_TABS.slice(1) as MarketKind[]).map((kind) => {
+    const own = cardsOf(cards, kind);
+    return { kind, total: own.length, cards: every || kind === '工作台' ? own : own.slice(0, SECTION_MAX) };
+  }).filter((s) => s.total > 0);
+}
+
 /** 按关键词筛卡片（名字、小字说明、正文说明、标签，大小写不敏感；空串原样返回） */
 export function filterCards(cards: MarketCard[], query: string | null | undefined): MarketCard[] {
   const q = String(query ?? '').trim().toLowerCase();
@@ -292,13 +304,9 @@ export function directoryCards(cards: MarketCard[], showTestDemo: boolean, onlyN
   return cards.filter(c => (showTestDemo || !c.testDemo) && (!onlyNeedsDescription || needsDescription(c)));
 }
 
-/** 标签行只放类别以外的标签（类别已经是上面的分类页签了）；没有就不显示这一行 */
+/** 标签行只放类别以外的标签（类别已经写在分类页签或段的标题上，#584）；没有就不显示这一行 */
 export function extraTags(c: MarketCard): string[] {
   return c.tags.filter((t) => t !== c.kind);
-}
-/** 卡片上的标签：某一类的页签里不重复类别（#584）；「全部」里几类混排，第一个补上类别，分得清是台、流程还是技能 */
-export function cardTags(c: MarketCard, tab: MarketTab): string[] {
-  return tab === '全部' ? [c.kind, ...extraTags(c)] : extraTags(c);
 }
 
 /** GET /api/mcp/upstreams 的一行（只取卡片用到的） */

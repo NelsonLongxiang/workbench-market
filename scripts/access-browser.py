@@ -203,6 +203,12 @@ with sync_playwright() as p:
     if os.environ.get('ACCESS_SHOTS'):
         os.makedirs(os.environ['ACCESS_SHOTS'], exist_ok=True)
         pg.screenshot(path=os.path.join(os.environ['ACCESS_SHOTS'], 'summary-1440.png'), full_page=True, animations='disabled')
+    pg.set_viewport_size({'width': 390, 'height': 844}); pg.wait_for_timeout(300)
+    slim = pg.evaluate("""() => { const m = document.querySelector('.wm-main') || document.body, box = [...document.querySelectorAll('.wm-acc-table > * > * > .ant-table > .ant-table-container > .ant-table-content')];
+      return { page: Math.max(document.documentElement.scrollWidth - innerWidth, m.scrollWidth - m.clientWidth), out: box.filter((e) => e.getBoundingClientRect().right > innerWidth).length, tables: box.length, inside: box.filter((e) => e.scrollWidth > e.clientWidth).length,
+        grant: Math.round(Math.min(...[...document.querySelectorAll('[data-testid=acc-summary-grant]')].map((e) => e.getBoundingClientRect().width))) }; }""")
+    check('390 宽：表自己左右滚，整页不横着滚；「当前权限」不挤成一两个字一行', slim['page'] <= 0 and slim['out'] == 0 and slim['tables'] == slim['inside'] == 3 and slim['grant'] >= 80, slim)
+    pg.set_viewport_size({'width': 1440, 'height': 900}); pg.wait_for_timeout(300)
     owner_row.locator('.ant-table-row-expand-icon').click()
     expect(pg.get_by_test_id('acc-grant-detail')).to_have_count(1)
     owner_detail = pg.get_by_test_id('acc-grant-detail')

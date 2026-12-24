@@ -118,7 +118,7 @@ export default function KnowledgeProjects() {
       )}
       {projects.length === 0
         ? <Card data-testid="kp-empty"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="经验库里还没有带项目的条目。" /></Card>
-        : <Card size="small" data-testid="kp-table"><Table<ProjectDeptGroupRow> rowKey="key" pagination={false} dataSource={rows} size="middle"
+        : <Card size="small" data-testid="kp-table"><Table<ProjectDeptGroupRow> className="wm-table-narrow" rowKey="key" pagination={false} dataSource={rows} size="middle"
           columns={[
             {
               title: '项目', dataIndex: 'project',
