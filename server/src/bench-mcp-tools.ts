@@ -219,7 +219,7 @@ export const BENCH_TOOL_DEFS: BenchToolDef[] = [
   tool('view_get', 'read', '读视图描述：不写 version 读现在生效的那一版', obj({ version: { type: 'integer', minimum: 1 } }, [])),
   tool('view_versions', 'read', '视图描述的版本清单', obj({}, [])),
   tool('view_diff', 'read', '两版视图描述差在哪', obj({ a: { type: 'integer', minimum: 1 }, b: { type: 'integer', minimum: 1 } }, ['a', 'b'])),
-  tool('dataset_define', 'write', '建数据集，或者改它的列（给完整的新定义：columns 写全部要留的列，不能只写新加的）。要删有数据的列，把列名写进 drop_columns。列可以带取值说明 values；唯一的整数主键可以设 auto 由服务端分配；数据集说明写 description（用途/来源/口径/维护方），可以不写', obj({ definition: DEFINITION, drop_columns: { type: 'array', items: { type: 'string' }, description: '要删掉的列名。columns 里少写了有数据的列、又没在这里点名，整份不存；点了名就删，删前自动留快照' }, note: NOTE }, ['definition'])),
+  tool('dataset_define', 'write', '建数据集，或者改它的列（给完整的新定义：columns 写全部要留的列，不能只写新加的）。要删有数据的列，把列名写进 drop_columns。建新的之前先看 dataset_list 里有没有装同一种东西的：只差月份、批次或站点的，写进同一张、用一列区分（和已有的列几乎一样时，应答的 similar 会点名）。列可以带取值说明 values；唯一的整数主键可以设 auto 由服务端分配；数据集说明写 description（用途/来源/口径/维护方），可以不写', obj({ definition: DEFINITION, drop_columns: { type: 'array', items: { type: 'string' }, description: '要删掉的列名。columns 里少写了有数据的列、又没在这里点名，整份不存；点了名就删，删前自动留快照' }, note: NOTE }, ['definition'])),
   tool('dataset_replace', 'write', '整份替换一个数据集的行（给全部行，每一列都带上）；替换前的那一份自动留作快照。原来有值的列、这一份里一个值都没有，多半是漏带了，整份不换；这次确实都空，把列名写进 empty_columns', rows('全部行，每一列都带上', false, { empty_columns: { type: 'array', items: { type: 'string' }, description: '这次确实整列都空的列名：点了名就照换，换之前自动留快照' } })),
   tool('dataset_upsert', 'write', '按主键更新：有的改、没有的加', rows('要更新或新增的行', true)),
   tool('dataset_append', 'write', '追加行；主键和已有的行撞了整批拒收。主键列设了 auto 的数据集，行里不给主键，由服务端按现有最大值往上数，应答的 ids 是分配到的号（不要自己查最大值再加一：两个席位同时写会撞）。重放同一个幂等键时 duplicate 为 true、inserted 为 0', rows('要追加的行', true)),

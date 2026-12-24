@@ -58,6 +58,8 @@ access_request { "tools": ["dataset_list@bench:12", "dataset_query@bench:12"], "
 
 **① 建数据集**（`dataset_define`，要给 `bench` 和 `definition`——下面这一块就是 `definition`）：起名、写这张表的说明、列出列和类型、定主键。
 
+先 `dataset_list` 看台里有没有装同一种东西的表：只差月份、批次或站点的，写进同一张、用一列区分，不再建一张。列像、但单位或口径不一样的，分开放（怎么比，见 [数据集参考](references/datasets.md) 的「建新表之前」）。
+
 每个数据集都带 `description`，一段话写四项：**用途**、**来源**、**口径**、**维护方**（最多 1000 字；写法见 [数据集参考](references/datasets.md) 的「数据集怎么设计」）。第 0 步的台说明讲整个台，这里讲这一张表，两处都要写。数据集里放历史记录、证据资料、要区分原件／派生件／同源副本时，在列上声明 `lineage`（写法和拒收规则见数据集参考的「原件、派生与同源副本」）。
 
 要让「询价只能指向已签认的规格」这类约束由服务端每次写入时核，在列定义里给 `ref`（写法、拒收规则和例子见 [数据集参考](references/datasets.md) 的「引用另一份数据集的行」）。
@@ -291,7 +293,7 @@ access_request { "tools": ["dataset_list@bench:12", "dataset_query@bench:12"], "
 ## 细节在这几份参考里
 
 - `references/rest.md`：REST 入口的地址（每个工具对应哪条）、谁进得来、大写入怎么发
-- `references/datasets.md`：列的类型和值怎么写、改列的规矩、快照与退回
+- `references/datasets.md`：建新表之前怎么查重、列的类型和值怎么写、改列的规矩、快照与退回
 - `references/query.md`：查询描述的全部写法（筛选、分组、聚合、排序、`$参数`）
 - `references/views.md`：十二种组件各自的键、筛选栏、表单、取值的说法、按值着色、宽度；任务图三种组件（依赖图、甘特图、流程图）的任务表、依赖写法、起点终点、实时刷新
 - `references/view-doc-schema.json`：视图描述的完整机器可读契约（每种组件的键、必填、上限）。`view_put` 的参数说明里只给大致形状，写视图前先读这份；它由代码生成，和服务端校验同一来源

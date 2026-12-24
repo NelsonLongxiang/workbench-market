@@ -413,6 +413,15 @@ try {
     check(goneRest.status === 200 && goneRest.json?.removed?.join() === 'a' && Number.isInteger(goneRest.json?.snapshot_id) && kept?.columns?.map((c) => c.name).join() === 'id' && !JSON.stringify(kept).includes('drop_columns'), 'REST 点名写在请求体里：照删，不算进定义', goneRest.text.slice(0, 260));
   }
   {
+    // 同一种东西又按月份拆一张：照建，应答点名像哪一张。MCP 和 REST 说的一样
+    const columns = ['bill', 'sku', 'qty', 'fee'].map((name) => ({ name, type: name === 'qty' ? 'integer' : 'text' })), def = { key: ['bill'], columns };
+    const viaMcp = (name) => tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { name, ...def } }), viaRest = (name) => srv.call('PUT', `/api/bench-views/demo/datasets/${name}`, { ...mgr, body: def });
+    const first = await viaMcp('bills_01'), second = await viaMcp('bills_02'), third = await viaRest('bills_03');
+    check(!first.isError && !first.text.includes('similar') && !second.isError && second.json?.created === true && second.json.similar?.map((x) => x.name).join() === 'bills_01' && /写进那一张/.test(second.json.similar_note), 'MCP 建一张列几乎一样的表：照建，应答点名像哪一张', second.text.slice(0, 300));
+    check(third.status === 200 && third.json?.created === true && third.json.similar?.map((x) => x.name).join() === 'bills_01,bills_02' && third.json.similar_note === second.json.similar_note, 'REST 同一条：点名两张', third.text.slice(0, 300));
+    for (const n of ['bills_01', 'bills_02', 'bills_03']) await srv.call('DELETE', `/api/bench-views/demo/datasets/${n}`, mgr);
+  }
+  {
     // #1444: the other write tools, and the REST channel for each of them. A rejected write must reach the caller as an error
     // that carries the reason (MCP: isError + the sentence; REST: a 4xx with error=code and message), never as a quiet 200.
     // The session holds dataset_define / dataset_replace / dataset_query here (dataset_append is granted further down); daily is (day date, n integer).

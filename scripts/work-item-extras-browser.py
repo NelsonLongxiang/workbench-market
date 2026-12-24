@@ -51,6 +51,7 @@ def with_priority(d, pr, can):
 DETAILS.update({'7': with_priority(item(7), 'P1', True), '8': with_priority(item(8), 'P0', False), '9': with_priority(item(9), 'P2', True)})
 # #1091：期限 7 天前、对方 1 天前放弃（终态，服务端给 overdue=false）——详情要同时写过期天数和放弃时间
 DUE7 = (date.today() - timedelta(days=7)).isoformat()
+DUE7_TEXT = DUE7[5:] if DUE7[:4] == str(date.today().year) else DUE7  # 页面：不是今年的写上年份（元旦那几天，七天前是去年）
 DROPPED_AT = (datetime.now(timezone.utc) - timedelta(days=1, hours=1)).strftime('%Y-%m-%d %H:%M:%S')
 DETAILS['10'] = item(10, state='dropped', due=DUE7, overdue=False, updated_at=DROPPED_AT)
 # #1087：按后端 #1177 契约造只读日志；不是调用离线服务或普通 Fact 写入口。
@@ -180,8 +181,8 @@ with sync_playwright() as p:
     check('事项结束了：期限照写，没有「改」', pg.locator('[data-testid=work-item-due]').count() == 1 and pg.locator('[data-testid=work-item-due-edit]').count() == 0)
     open_item(10)
     ended = pg.locator('[data-testid=work-item-ended]'); ov = pg.locator('[data-testid=work-item-overdue]')
-    check('#1091 期限过了、对方放弃：标题旁写「对方 1 天前放弃」，期限写「已过期 7 天（期限 MM-DD）」，两者都在', ended.count() == 1 and ended.inner_text().strip() == '对方 1 天前放弃'
-          and ov.count() == 1 and ov.inner_text().strip() == f'已过期 7 天（期限 {DUE7[5:]}）', (ended.all_inner_texts(), ov.all_inner_texts()))
+    check('#1091 期限过了、对方放弃：标题旁写「对方 1 天前放弃」，期限写「已过期 7 天（期限 MM-DD，不是今年的带年份）」，两者都在', ended.count() == 1 and ended.inner_text().strip() == '对方 1 天前放弃'
+          and ov.count() == 1 and ov.inner_text().strip() == f'已过期 7 天（期限 {DUE7_TEXT}）', (ended.all_inner_texts(), ov.all_inner_texts()))
     open_item(6)
     check('服务端说不能改（can.due 为假：不是建立人，或管理员）：期限照写，没有「改」', pg.locator('[data-testid=work-item-due]').count() == 1 and pg.locator('[data-testid=work-item-due-edit]').count() == 0)
     # 优先级（#941 第 1a 步）

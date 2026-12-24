@@ -437,6 +437,20 @@ try {
     check(gone.status === 200 && room.status === 200 && (await usage())?.used === 50, '删掉一张空的，马上建得了新的', [gone.status, room.status, room.text.slice(0, 120)]);
   }
 
+  console.log('八（续二）、新建的撞上退役的');
+  {
+    const U = '/api/bench-views/again', columns = ['id:integer', 'region:text', 'day:date', 'amount:decimal'].map((x) => ({ name: x.split(':')[0], type: x.split(':')[1] }));
+    const put = (n) => srv.call('PUT', `${U}/datasets/${n}`, { ...mgr, body: { title: n, key: ['id'], columns } }), owner = as(SESSIONS.admin);
+    await srv.call('POST', '/api/bench-views', { ...mgr, body: { slug: 'again', title: '再建台' } });
+    await put('bills'); await put('bills_live');
+    const pre = await srv.call('POST', `${U}/datasets/bills/retire/precheck`, owner);
+    const off = await srv.call('POST', `${U}/datasets/bills/retire`, { ...owner, body: { ticket: pre.json?.ticket, confirm_name: 'bills', reason: '合成', operation_id: 'op-again-0001' } });
+    const same = await put('bills'), near = await put('bills_2');
+    check(off.status === 200 && same.status === 409 && /已退役/.test(same.json?.message) && /恢复它/.test(same.json.message) && /换一个名称/.test(same.json.message), '名称和退役的撞了：拒，说清要接着用找谁恢复、装别的就换名称', [off.status, same.text.slice(0, 260)]);
+    const by = Object.fromEntries((near.json?.similar ?? []).map((x) => [x.name, x]));
+    check(near.status === 200 && by.bills?.retired === true && by.bills_live && !('retired' in by.bills_live) && /标着 retired 的已经退役/.test(near.json.similar_note), '换个名称又建一张一样的：退役的那一张也点名，标着已退役，说清要先恢复', near.text.slice(0, 400));
+  }
+
   console.log('八（再续）、谁直接查过哪张表');
   let queryAs = null;
   {
