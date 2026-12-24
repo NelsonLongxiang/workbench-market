@@ -282,6 +282,47 @@ try {
   e = await refused(() => s.defineDataset({ name: 'blank_cols', columns: seven.slice(2) }, ctx()));
   ok('C6j 只有一部分行有值：报的是有值的行数，不是总行数', e?.code === 'conflict' && e.message.includes('c0（3 行有值）、c1（2 行有值）'), e?.message);
   await s.dropDataset('blank_cols', ctx(), 3);
+  {
+    // 整份替换：原来有值的列、这一份里一个值都没有，多半是漏带了。以前照换，那一列就悄悄全空了，看报表的人事后才发现
+    await s.defineDataset({ name: 'daily', columns: [{ name: 'id', type: 'integer' }, { name: 'sku', type: 'text' }, { name: 'qty', type: 'integer' }, { name: 'ok', type: 'boolean' }, { name: 'memo', type: 'text' }, { name: 'unused', type: 'text' }], key: ['id'] }, ctx());
+    const day = (n, fill = (i) => ({ sku: `S${i}`, qty: 0, ok: false })) => Array.from({ length: n }, (_, i) => ({ id: i, ...fill(i) }));
+    const now = async () => JSON.stringify([(await s.query({ dataset: 'daily', limit: 5000 })).rows, await s.snapshots('daily'), (await s.datasetWrites('daily', { actor: 'x', benchAdmin: true })).length]);
+    const swap = (rows, emptyColumns, more = {}) => s.replace('daily', rows, ctx(more), { emptyColumns });
+    r = await swap(day(40, (i) => ({ sku: `S${i}`, qty: 0, ok: false, ...(i < 3 ? { memo: '记一笔' } : {}) })));
+    ok('E1 第一次写：本来就没有数据，不说哪一列空了', r.rows === 40 && r.emptied === undefined, r);
+    const was = await now();
+    const none = day(38, () => ({ qty: 1, ok: true })), saw = [];
+    for (const rows of [none, none.map((x) => ({ ...x, sku: null })), none.map((x) => ({ ...x, sku: '' }))]) saw.push(await refused(() => swap(rows)));
+    ok('E2 有值的列一行都没带、全写成 null、全写成空串：都不换，点名哪一列、现在有几行值，说清两种写法', saw.every((x) => x?.code === 'conflict' && x.message.includes('sku（现在 40 行有值）') && /补上再发/.test(x.message) && /empty_columns/.test(x.message)), saw.map((x) => x?.message));
+    ok('E3 只点名多半是漏带的：原来零星几行有值的（备注 3 行）、从来没填过的，都不提', saw.every((x) => !/memo|unused/.test(x.message)), saw[0]?.message);
+    ok('E4 被拦的几次什么都没动：行、快照、写入记录都和刚才一样', (await now()) === was);
+    const odd = []; for (const x of ['sku', [1], ['nope']]) odd.push(await refused(() => swap(none, x)));
+    ok('E5 empty_columns 不是一组列名、写了没有的列：拒，说清是哪一个', odd.map((x) => x?.code).join() === 'invalid,invalid,invalid' && odd[2].message.includes('nope'), odd.map((x) => x?.message));
+    ok('E6 点名的是另一列：没点名的那一列照样拦', (await refused(() => swap(none, ['memo'])))?.message.includes('sku（现在 40 行有值）') && (await now()) === was);
+    r = await swap(none, ['sku', 'qty'], { idemKey: 'emptied-once-1' });
+    ok('E7 点了名就换，应答写明哪几列空了、原来几行有值；点名的列里有值的照样存', r.rows === 38 && JSON.stringify(r.emptied) === JSON.stringify([{ column: 'sku', had: 40 }, { column: 'memo', had: 3 }]) && Number.isInteger(r.snapshot_id) && (await s.query({ dataset: 'daily', limit: 1 })).rows[0].qty === 1, r);
+    ok('E8 写入记录里也写着，页面照它显示', JSON.stringify((await s.datasetWrites('daily', { actor: 'x', benchAdmin: true })).map((w) => w.emptied ?? null)) === JSON.stringify([r.emptied, null]));
+    const again = await swap(none, undefined, { idemKey: 'emptied-once-1' });
+    ok('E9 同一个幂等键重发、没再点名：还是第一次的结果，不当成又漏带了', again.duplicate === true && JSON.stringify(again.emptied) === JSON.stringify(r.emptied), again);
+    await s.restore(r.snapshot_id, ctx());
+    ok('E10 退回替换前的那一份：那一列的值都回来了', Number((await s.query({ dataset: 'daily', filter: [{ col: 'sku', op: 'not_null' }], measures: [{ fn: 'count', as: 'n' }] })).rows[0].n) === 40);
+    r = await swap(day(40, () => ({ sku: 'x', qty: 0, ok: false })));
+    ok('E11 零星几行有值的列这次全空：照换，应答里写明', r.rows === 40 && JSON.stringify(r.emptied) === JSON.stringify([{ column: 'memo', had: 3 }]), r);
+    r = await swap(day(40, () => ({ sku: 'x', qty: 0, ok: false })));
+    ok('E12 一列全是 0、全是「否」也是有值；本来就空的列不再提', r.rows === 40 && r.emptied === undefined, r);
+    // 边上的几种：原来的行数、这一份的行数、有值的行数，折算下来够不够 5 行
+    const edge = async (had, of, next) => { await swap(day(of, (i) => (i < had ? { sku: 'x' } : {})), ['sku', 'qty', 'ok']); return (await refused(() => swap(day(next, () => ({})))))?.code ?? 'ok'; };
+    const cases = [[5, 10, 10], [4, 10, 100], [5, 100, 99], [5, 100, 100], [25, 25, 4], [25, 25, 5]], got = []; for (const c of cases) got.push(await edge(...c));
+    ok('E13 原来 5 行以上有值、照比例这一份也该有 5 行以上，才拦', got.join() === 'conflict,ok,ok,conflict,ok,conflict', got);
+    r = await swap([]);
+    ok('E14 给空数组是清空整份：照旧，不当成漏带', r.rows === 0 && r.row_count === 0 && r.emptied === undefined, r);
+    const seven = Array.from({ length: 7 }, (_, i) => ({ name: `c${i}`, type: 'text' }));
+    await s.defineDataset({ name: 'daily7', columns: [{ name: 'id', type: 'integer' }, ...seven] }, ctx());
+    await s.replace('daily7', day(6, () => Object.fromEntries(seven.map((c) => [c.name, 'x']))), ctx());
+    e = await refused(() => s.replace('daily7', day(6, () => ({})), ctx()));
+    ok('E15 漏带的列很多：列前 5 个，写明一共几列', e?.code === 'conflict' && e.message.includes('c4（现在 6 行有值） 等 7 列') && !e.message.includes('c5（'), e?.message);
+    await s.dropDataset('daily', ctx()); await s.dropDataset('daily7', ctx(), 6);
+  }
   const sn = (await s.snapshots('runs'))[0];
   const back2 = await s.restore(sn.id, ctx());
   ok('C6 从删列前的快照退回：已经不存在的列丢掉并说明', back2.dropped_columns.sort().join() === 'amount,note' && back2.row_count === 4);

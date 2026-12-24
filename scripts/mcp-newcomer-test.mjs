@@ -190,6 +190,14 @@ try {
         delete c.input_schema.properties.definition.properties.columns.items.properties.ref;
         return c;
       },
+      // 整份替换：漏带了有值的列就不换，确实都空得点名
+      dataset_replace: (t) => {
+        const c = JSON.parse(J(t));
+        c.description = c.description.replace('（给全部行，每一列都带上）', '').replace(/。原来有值的列、这一份里.*$/, '');
+        c.input_schema.properties.rows.description = '全部行';
+        delete c.input_schema.properties.empty_columns;
+        return c;
+      },
       // #1456：追加和按主键更新只增加可选的 rollback 布尔参数。
       dataset_upsert: withoutWriteRollback,
       dataset_append: withoutWriteRollback,

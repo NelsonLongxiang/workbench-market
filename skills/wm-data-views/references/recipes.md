@@ -11,6 +11,8 @@
   { "id": 2, "day": "2026-01-31", "region": "西区", "status": "hold", "amount": 75.5 } ]
 ```
 
+报错「没有换：这一份里 …… 一个值都没有」：那几列现在有值，这一份里漏带了。补上再发；要是这次确实都是空的，加上 `"empty_columns": ["amount"]` 再发一次。照换以后哪几列空了、原来几行有值，应答的 `emptied` 里写着。
+
 替换错了：`dataset_snapshots` 看这个数据集的快照（或者用替换那次结果里带的 `snapshot_id`），`dataset_restore` 退回到替换前的那一份。
 
 误删了整个数据集（`dataset_drop`）：用删除结果里的 `definition` 重新 `dataset_define` 同名数据集，再 `dataset_restore` 结果里的 `snapshot_id`。

@@ -64,6 +64,11 @@ try {
   if (card.status !== 201 || !Number.isInteger(card.json?.id)) throw new Error('synthetic card setup failed');
   const reg = await call('POST', '/api/bench-views', { ...mgr, body: { slug: 'demo', title: '合成·示例台', department: 'sales', workbench_id: card.json.id } });
   const def = await call('PUT', '/api/bench-views/demo/datasets/undo_ds', { ...mgr, body: { title: '可撤写入', key: ['id'], columns: [{ name: 'id', type: 'integer', label: '编号' }, { name: 'v', type: 'text', label: '值' }] } });
+  // 另一个数据集：整份替换时点名清空了一列（名字排在后面，不改默认选中的那一个；先写，不占下面几批的号）
+  const day = (sku) => JSON.stringify(Array.from({ length: 6 }, (_, i) => ({ id: i, ...(sku ? { sku: `S${i}` } : {}) })));
+  await call('PUT', '/api/bench-views/demo/datasets/zz_daily', { ...mgr, body: { title: '每日整份', key: ['id'], columns: [{ name: 'id', type: 'integer' }, { name: 'sku', type: 'text' }] } });
+  const swaps = []; for (const [body, more] of [[day(true), ''], [day(false), ''], [day(false), '&empty_columns=sku']]) swaps.push(await call('POST', `/api/bench-views/demo/datasets/zz_daily/rows?op=replace${more}`, { ...asBeta, raw: body }));
+  check(swaps.map((x) => x.status).join() === '200,409,200' && swaps[1].json?.message?.includes('sku（现在 6 行有值）'), '（准备）整份替换漏带了一列：不换、说清是哪一列；点了名才换', swaps.map((x) => x.text.slice(0, 200)));
   // beta 先写一行（对 alpha 是别人的批次），alpha 再写三行（自己的批次，页面撤这一批）
   const byOther = await call('POST', '/api/bench-views/demo/datasets/undo_ds/rows?op=append', { ...mgr, raw: JSON.stringify([{ id: 9, v: '别人的' }]) });
   const byMine = await call('POST', '/api/bench-views/demo/datasets/undo_ds/rows?op=append', { ...asBeta, raw: JSON.stringify([{ id: 1, v: '甲' }, { id: 2, v: '乙' }, { id: 3, v: '丙' }]) });

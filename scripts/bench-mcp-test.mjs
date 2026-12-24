@@ -378,6 +378,23 @@ try {
     check(badKey.isError && badKey.text.includes('dataset_query 不认识这些参数：dataset。能用的参数：bench、query、params'), '参数写错：列出这个工具收哪些参数', badKey.text.slice(0, 160));
   }
   {
+    // 整份替换时漏带了一列：以前照换，那一列就悄悄全空了。MCP 和 REST 两条路都拦，点了名才换
+    const day = (n, more = {}) => Array.from({ length: n }, (_, i) => ({ id: i, ...(more.sku === false ? {} : { sku: `S${i}` }) })), at = { bench: 'demo', dataset: 'dailycols' };
+    await tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { name: 'dailycols', key: ['id'], columns: [{ name: 'id', type: 'integer' }, { name: 'sku', type: 'text' }] } });
+    const viaMcp = (rows, more = {}) => tool(srv, A.token, 'dataset_replace', { ...at, rows, ...more }), viaRest = (rows, q = '', op = 'replace') => srv.call('POST', `/api/bench-views/demo/datasets/dailycols/rows?op=${op}${q}`, { ...mgr, body: rows });
+    const see = async () => (await tool(srv, A.token, 'dataset_query', { bench: 'demo', query: { dataset: 'dailycols' } })).text;
+    await viaMcp(day(8)); const was = await see(), bare = day(8, { sku: false });
+    const lone = await viaMcp(bare), rest = await viaRest(bare);
+    check(lone.isError && /"error":"conflict"/.test(lone.text) && lone.text.includes('sku（现在 8 行有值）') && lone.text.includes('empty_columns') && was.includes('S7') && (await see()) === was, 'MCP 整份替换漏带一列：不换，点名是哪一列、现在几行有值，数据没动', lone.text.slice(0, 260));
+    check(rest.status === 409 && rest.json?.error === 'conflict' && rest.json.message.includes('sku（现在 8 行有值）') && (await see()) === was, 'REST 同一条规矩：409，说清是哪一列', rest.text.slice(0, 260));
+    const wrong = [await viaRest(bare, '&empty_columns=nope'), await viaRest(bare, '&empty_columns=sku', 'upsert'), await viaRest(bare, '&empty_columns=')];
+    check(wrong.map((x) => x.status).join() === '400,400,409' && wrong[0].json.message.includes('nope') && wrong[1].json.message.includes('op=replace') && (await see()) === was, 'REST 点了没有的列、用在别的写法上：400；写了空的等于没点名，照样拦', wrong.map((x) => x.text.slice(0, 160)));
+    const byRest = await viaRest(bare, '&empty_columns=id,%20sku');
+    check(byRest.status === 200 && JSON.stringify(byRest.json?.emptied) === '[{"column":"sku","had":8}]' && Number.isInteger(byRest.json?.snapshot_id), 'REST 在地址里点名（逗号隔开）：照换，应答写明哪一列空了、原来几行有值', byRest.text.slice(0, 260));
+    await viaMcp(day(8)); const byMcp = await viaMcp(bare, { empty_columns: ['sku'] });
+    check(!byMcp.isError && /"emptied":\[\{"column":"sku","had":8\}\]/.test(byMcp.text), 'MCP 点了名就换，应答同样写明', byMcp.text.slice(0, 260));
+  }
+  {
     // 改列时只写了新列、漏写了旧列：以前照存，旧列连数据一起没了。MCP 和 REST 两条路都拦，点了名才删
     const def = (...n) => ({ key: ['id'], columns: n.map((name) => ({ name, type: name === 'id' ? 'integer' : 'text' })) }), named = (...n) => ({ name: 'keepcols', ...def(...n) });
     const viaMcp = (definition, more = {}) => tool(srv, A.token, 'dataset_define', { bench: 'demo', definition, ...more }), viaRest = (body) => srv.call('PUT', '/api/bench-views/demo/datasets/keepcols', { ...mgr, body });

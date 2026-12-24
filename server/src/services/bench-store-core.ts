@@ -118,7 +118,9 @@ const WRITE_ROLLBACK_LIMITS = { rows: 10_000, bytes: 4 * 1024 * 1024, perDataset
 const PROV_TEXT_RE = /^[\x21-\x7e]{1,128}$/;
 /** #1456：一行前像。key 是主键值（按数据集定义的主键列序），row 是整行旧值（按列定义序）；新插入的行 row 为 null */
 export type RowImage = { op: string; key: unknown[]; row: unknown[] | null; seq: number };
-export type WriteResult = { write_id?: number; undo_of?: number; note?: string; dataset: string; op: string; rows: number; row_count: number; data_bytes?: number; snapshot_id?: number; rollback?: boolean; rollback_note?: string; inserted?: number; updated?: number; deleted?: number; duplicate?: boolean; ids?: number[] };
+export type WriteResult = { write_id?: number; undo_of?: number; note?: string; dataset: string; op: string; rows: number; row_count: number; data_bytes?: number; snapshot_id?: number; rollback?: boolean; rollback_note?: string; inserted?: number; updated?: number; deleted?: number; duplicate?: boolean; ids?: number[]; emptied?: EmptiedColumn[] };
+/** 整份替换以后整列变空的一列，和替换前它有几行有值 */
+export type EmptiedColumn = { column: string; had: number };
 export type DatasetInput = { name: string; title?: string; description?: string; columns: { name: string; type: string; label?: string; required?: boolean; values?: Record<string, string>; auto?: boolean; format?: unknown; scale?: unknown; detail_only?: unknown; ref?: unknown; lineage?: unknown }[]; key?: string[] };
 export type ViewVersion = { version: number; sha256: string; author: string; note: string; at: number; active: boolean };
 /** last：现在没人用的数据集，以前最后用过它的那一版视图、在哪几个视图里、从哪一版起不用了；from：再早的版本已经清掉了，从什么时候起有记录 */
@@ -292,12 +294,14 @@ function normalizeColumnLineage(col: string, raw: unknown, at: string): LineageR
   return raw;
 }
 
-/** 改定义时点名要删的列（drop_columns）；没给就是一列都不删 */
-function dropNames(raw: unknown): string[] {
+/** 点名的列：改定义时要删的（drop_columns）、整份替换时确实整列都空的（empty_columns）；没给就是一列都没点 */
+function namedColumns(raw: unknown, param: string): string[] {
   if (raw === undefined || raw === null) return [];
-  if (!Array.isArray(raw) || raw.some((x) => typeof x !== 'string')) throw new BenchError('invalid', 'drop_columns 须为一组列名');
+  if (!Array.isArray(raw) || raw.some((x) => typeof x !== 'string')) throw new BenchError('invalid', `${param} 须为一组列名`);
   return raw as string[];
 }
+/** 整份替换时，一列原来至少有这么多行有值，照原来的比例这一份里也该有这么多行，却一行都没有，才当是漏带了：该有 5 行，碰巧一行都没有的机会不到 1% */
+const EMPTIED_MIN = 5;
 
 /** 把一份数据集定义核对并规范化（列名、类型、主键）；主键列一律必填 */
 function normalizeDataset(input: DatasetInput): { name: string; title: string; description: string | undefined; columns: ColumnDef[]; key: string[] } {
@@ -1091,7 +1095,7 @@ export class BenchStoreCore {
    */
   defineDataset(input: DatasetInput, ctx: WriteCtx, opts: { provenance?: boolean; dropColumns?: unknown } = {}) {
     return this.tx(async () => {
-      const c = checkCtx(ctx), def = normalizeDataset(input), dropping = dropNames(opts.dropColumns);
+      const c = checkCtx(ctx), def = normalizeDataset(input), dropping = namedColumns(opts.dropColumns, 'drop_columns');
       const old = (await this.load()).get(def.name), tbl = physTable(def.name), idx = 'ux_' + tbl;
       if (!old && (await this.conn.all('SELECT name FROM bs_dataset_lifecycle WHERE name = ?', [def.name])).length) {
         throw new BenchError('conflict', '这个数据集已退役，原名称仍保留');
@@ -1603,17 +1607,38 @@ export class BenchStoreCore {
     return { id, reused: false };
   }
 
-  /** 整份替换：给全部行，原子切换；原来有数据就先留一份快照（上一代）。行可以给数组，也可以给原始字节（见 decodeInput） */
-  replace(name: string, input: unknown, ctx: WriteCtx) {
+  /**
+   * 整份替换以后整列变空的那几列：现在有值，这一份里一个值都没有。照原来的比例该有好几行有值的，多半是漏带了，不点名就整份不换：
+   * 有过一个日更把三千多行的一列映射全写空了，看报表的人事后才发现。原来只有零星几行有值的是平常的事（今天的清单里没有人写备注，或者先写了两行样例），照换，写进应答。
+   * 先看这一份：没有空着的列，就不用去数现有的。
+   */
+  private async emptiedBy(ds: DatasetDef, checked: CheckedRow[], allowed: string[]): Promise<EmptiedColumn[]> {
+    const bare = ds.columns.filter((_, i) => !checked.some((r) => r.vals[i] !== null && r.vals[i] !== ''));
+    if (!checked.length || !ds.row_count || !bare.length) return [];
+    const n = (await this.conn.all(`SELECT ${bare.map((x, i) => `COUNT(${x.type === 'text' ? `NULLIF(${physCol(x.name)}, '')` : physCol(x.name)}) AS c${i}`).join(', ')} FROM ${physTable(ds.name)}`))[0];
+    const emptied = bare.map((x, i) => ({ column: x.name, had: Number(n['c' + i]) })).filter((x) => x.had > 0);
+    const lost = emptied.filter((x) => !allowed.includes(x.column) && x.had >= EMPTIED_MIN && x.had * checked.length >= EMPTIED_MIN * ds.row_count);
+    if (lost.length) {
+      throw new BenchError('conflict', `没有换：这一份里 ${lost.slice(0, 5).map((x) => `${x.column}（现在 ${x.had} 行有值）`).join('、')}${lost.length > 5 ? ` 等 ${lost.length} 列` : ''}一个值都没有，照换会把整列清空。`
+        + '漏带了就补上再发；这次确实都是空的，把列名写进 empty_columns 再发，换之前自动留快照');
+    }
+    return emptied;
+  }
+  /** 整份替换：给全部行，原子切换；原来有数据就先留一份快照（上一代）。行可以给数组，也可以给原始字节（见 decodeInput）。opts.emptyColumns：这次确实整列都空的列（见 emptiedBy） */
+  replace(name: string, input: unknown, ctx: WriteCtx, opts: { emptyColumns?: unknown } = {}) {
     return this.tx(async () => {
-      const ds = await this.needOpen(name, '整份替换'), rows = decodeInput(input, this.caps.replaceBytes), checked = checkRows(ds, rows, 'full', BENCH_LIMITS.rows, Math.min(this.caps.datasetBytes, this.caps.replaceBytes));
+      const ds = await this.needOpen(name, '整份替换'), allowed = namedColumns(opts.emptyColumns, 'empty_columns');
+      const odd = allowed.filter((n) => !ds.columns.some((x) => x.name === n));
+      if (odd.length) throw new BenchError('invalid', `empty_columns 里的 ${odd.slice(0, 5).map((n) => n.slice(0, 60)).join('、')} 不是数据集 ${ds.name} 的列`);
+      const rows = decodeInput(input, this.caps.replaceBytes), checked = checkRows(ds, rows, 'full', BENCH_LIMITS.rows, Math.min(this.caps.datasetBytes, this.caps.replaceBytes));
       return this.logged(ds, 'replace', rows, ctx, async (c) => {
         await this.checkRefs(ds, checked);
+        const emptied = await this.emptiedBy(ds, checked, allowed);
         const snapshot_id = ds.row_count > 0 ? (await this.takeSnapshot(ds, 'replace', c)).id : undefined;
         await this.conn.run(`DELETE FROM ${physTable(ds.name)}`);
         await this.insert(ds, checked);
         await this.verifyLineage(ds);
-        return { dataset: ds.name, op: 'replace', rows: checked.length, row_count: 0, snapshot_id, ...(snapshot_id === undefined ? { rollback: false, rollback_note: '本次写入没有退回点：写入前数据集是空的，没有留快照' } : { rollback: true }) };
+        return { dataset: ds.name, op: 'replace', rows: checked.length, row_count: 0, snapshot_id, ...(snapshot_id === undefined ? { rollback: false, rollback_note: '本次写入没有退回点：写入前数据集是空的，没有留快照' } : { rollback: true }), ...(emptied.length ? { emptied } : {}) };
       });
     });
   }
@@ -2833,7 +2858,7 @@ export class BenchStoreCore {
         return Number((await this.conn.all('SELECT COUNT(DISTINCT key) AS n FROM bs_row_images WHERE write_id = ?', [writeId]))[0].n) === rowCount;
       };
       const keysOf = async (writeId: number): Promise<Set<string>> => new Set((await this.conn.all('SELECT key FROM bs_row_images WHERE write_id = ?', [writeId])).map((r) => canonical(JSON.parse(String(r.key)))));
-      const out: { id: number; dataset: string; op: string; rows: number; actor: string; at: number; undo_of: number | null; note: string | null; can_undo: boolean; undo_blocked: string | null }[] = [];
+      const out: { id: number; dataset: string; op: string; rows: number; actor: string; at: number; undo_of: number | null; note: string | null; can_undo: boolean; undo_blocked: string | null; emptied?: EmptiedColumn[] }[] = [];
       for (const r of rows) {
         const id = Number(r.id), rec = all.find((x) => x.id === id)!;
         const later = all.filter((x) => x.id > id);
@@ -2853,7 +2878,7 @@ export class BenchStoreCore {
         }
         out.push({ id, dataset: name, op: rec.op, rows: rec.rowCount, actor: rec.actor, at: Number(r.at),
           undo_of: typeof rec.result.undo_of === 'number' ? rec.result.undo_of : null, note: typeof rec.result.note === 'string' ? rec.result.note : null,
-          can_undo: why === null, undo_blocked: why });
+          can_undo: why === null, undo_blocked: why, ...(rec.result.emptied ? { emptied: rec.result.emptied } : {}) });
       }
       return out;
     });
