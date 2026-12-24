@@ -14,13 +14,14 @@ import { BlockFrame } from '../Frame';
 import { asTableContext } from '../../bench-table-view';
 import { filterBarValue, valueLabel, withLabelColumns, type layoutSpans, type RecordsSpec } from '../blocks-view';
 import type { BenchViewProps, ViewResult } from '../BenchView';
+import type { SearchValues } from '../search-values';
 export const FORM_DENIED = '你的账号不能在这个台上填表。要填的话，请管理层为你开通这个台的权限。';
 
 type Block = ViewResult['blocks'][number];
 type Span = ReturnType<typeof layoutSpans>[number];
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 /** 整页共用的画法设置：这些没变就是同一个对象 */
-export type BlockSettings = Pick<BenchViewProps, 'loading' | 'formDisabledReason' | 'frame' | 'dense' | 'hideFilters' | 'showReportOnly' | 'tableBench' | 'onParams' | 'onSubmit' | 'onEdited'>;
+export type BlockSettings = Pick<BenchViewProps, 'loading' | 'formDisabledReason' | 'frame' | 'dense' | 'hideFilters' | 'showReportOnly' | 'tableBench' | 'imageBench' | 'onParams' | 'onSubmit' | 'onEdited'>;
 export interface BlockCtx {
   result: ViewResult | null;
   /** 这一次取数的应答本身：换了一份就让没画出来的块再试一次，哪怕内容一样 */
@@ -29,11 +30,11 @@ export interface BlockCtx {
   /** 画到第几块（不含）；后面的先占位，busy 时还有没画的 */
   drawnTo: number; busy: boolean;
   /** 会随取数和筛选变来变去的几项 */
-  live: Pick<BenchViewProps, 'filterValue' | 'tableDisabled' | 'viewHref'>;
+  live: Pick<BenchViewProps, 'filterValue' | 'tableDisabled' | 'viewHref'> & { searchValues: SearchValues };
 }
 export interface BlockProps extends BlockCtxLive { block: Block; index: number; span: Span; settings: BlockSettings }
-/** 只有对应的那类块才拿得到：筛选栏拿 filterValue、params，表格拿 tableDisabled，记录卡拿 viewHref；empty 是空块要说的那句，只给空的块 */
-interface BlockCtxLive extends Pick<BenchViewProps, 'filterValue' | 'tableDisabled' | 'viewHref'> { params?: Record<string, string>; empty?: string }
+/** 只有对应的那类块才拿得到：筛选栏拿 filterValue、params、searchValues，表格拿 tableDisabled，记录卡拿 viewHref；empty 是空块要说的那句，只给空的块 */
+interface BlockCtxLive extends Pick<BenchViewProps, 'filterValue' | 'tableDisabled' | 'viewHref'> { params?: Record<string, string>; searchValues?: SearchValues; empty?: string }
 
 /** 表格块：数据和说法没变时，交给表格的参数也不换新的，几千行就不用重画 */
 function TableView({ block: b, common, dense, bench, disabled, onEdited }: { block: Block; common: { data: Block['data'] | null; [k: string]: unknown }; dense?: boolean; bench?: string; disabled?: boolean; onEdited?: () => void }) {
@@ -44,12 +45,12 @@ function TableView({ block: b, common, dense, bench, disabled, onEdited }: { blo
   return bench && context ? <NativeTable {...props} bench={bench} context={context} disabled={disabled} editable={b.editable} can_submit={b.can_submit} onEdited={onEdited} /> : <TableBlock {...props} />;
 }
 
-export function renderBenchBlock({ block: b, index: i, span, settings, filterValue, params, empty, tableDisabled, viewHref }: BlockProps) {
+export function renderBenchBlock({ block: b, index: i, span, settings, filterValue, params, searchValues, empty, tableDisabled, viewHref }: BlockProps) {
   const { loading, onParams, onSubmit, onEdited, formDisabledReason, frame, dense, hideFilters, showReportOnly = false, tableBench } = settings;
   if (b.report_only === true && !showReportOnly) return null;
 
   const common = { frame, title: b.title, span, loading, error: b.error ?? null, data: b.data ?? null, empty };
-  if (b.type === 'filter-bar') return hideFilters ? null : <FilterBar key={i} frame={frame} title={b.title} span={common.span} fields={(b.fields as FilterField[]) ?? []} value={filterValue ? filterBarValue((b.fields as FilterField[]) ?? [], filterValue) : params ?? {}} valueLabels={b.value_labels} onChange={onParams} />;
+  if (b.type === 'filter-bar') return hideFilters ? null : <FilterBar key={i} frame={frame} title={b.title} span={common.span} fields={(b.fields as FilterField[]) ?? []} value={filterValue ? filterBarValue((b.fields as FilterField[]) ?? [], filterValue) : params ?? {}} valueLabels={b.value_labels} searchValues={searchValues} onChange={onParams} />;
   if (b.type === 'form') return <FormBlock key={i} frame={frame} title={b.title} span={common.span} error={b.error ?? null} fields={(b.columns as FormField[]) ?? []} submitLabel={str(b.submit_label) || undefined} onSubmit={(v) => onSubmit(i, v)} disabledReason={formDisabledReason ?? (b.can_submit === false ? FORM_DENIED : undefined)} />;
   if (b.type === 'stat') return <StatBlock key={i} {...common} value={str(b.value)} unit={str(b.unit) || undefined} toneRules={b.tone_rules} />;
   if (b.type === 'progress') return <ProgressBlock key={i} {...common} value={str(b.value)} total={typeof b.total === 'number' ? b.total : str(b.total)} />;

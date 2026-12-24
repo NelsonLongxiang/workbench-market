@@ -4,15 +4,15 @@
  * 点表头按那一列排：再点反过来，第三下回到视图给的次序；find 是要在表里找的字，只留对得上的行。
  * 排和找都只管手上这些行，数据没显示全时在第一行上面说明。
  */
-import { createContext, memo, useContext, useMemo, useState, type HTMLAttributes, type ReactNode } from 'react';
-import { Table, Tag } from 'antd';
+import { createContext, memo, useContext, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
+import { Table, Tag, type GetRef } from 'antd';
 import { EditOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import RelTime, { parseServerTime } from '../components/RelTime';
 import { seatLabel, who } from '../people';
 import { BlockFrame, type BlockFrameProps } from './Frame';
 import { BenchImage } from './BenchImage';
-import { usePage } from './use-page';
+import { usePager } from './use-page';
 import { useTick } from './use-tick';
 import { bigFirst, cellKind, cellText, findText, findWords, hasWords, mainColumns, nowrapWidth, sortHint, sortKey, sortRows, statusKey, tableHead, tableNote, type BlockColumn, type SortKey } from './blocks-view';
 
@@ -20,6 +20,7 @@ type Row = Record<string, unknown>;
 export interface TableBlockProps extends BlockFrameProps {
   /** 显示哪些列、按什么次序；不给就是数据里的全部列 */
   columns?: string[];
+  /** 视图里写的每页几行；真画几行见 page-rows.ts */
   pageSize?: number;
   onRowClick?: (row: Row) => void;
   /** 每行的操作：内容由调用方给，这里把它放在最右一列并固定。直接露出的不超过 2 个，多的由调用方收进「更多」（components/RowActions.tsx） */
@@ -33,8 +34,6 @@ export interface TableBlockProps extends BlockFrameProps {
   /** 在表里找的字，见 blocks-view.ts 的 findWords */
   find?: string;
 }
-/** 没写每页几行时一页的行数 */
-export const PAGE_ROWS = 10;
 export interface TableEdit {
   /** 哪些列能改：表头带铅笔提示 */
   cols: { has: (column: string) => boolean };
@@ -65,9 +64,12 @@ const SortHead = ({ name, hint }: { name: string; hint: string }) => (
 const TableNote = createContext<ReactNode>(null);
 const TableBody = ({ children, ...rest }: HTMLAttributes<HTMLTableSectionElement>) => <tbody {...rest}>{useContext(TableNote)}{children}</tbody>;
 const PARTS = { body: { wrapper: TableBody } };
+const NO_ROWS: Row[] = [];
 /** 表格本体。参数都没换就不重画：几千格重画一遍要几百毫秒，标题栏上的按钮、提示变了不该带着它 */
-const TableGrid = memo(function TableGrid({ data, columns, pageSize = PAGE_ROWS, onRowClick, rowActions, statusText, edit, dense, find = '' }: GridProps) {
-  const [sort, setSort] = useState<{ col: string; desc: boolean } | null>(null), [page, setPage, asked] = usePage(find);
+const TableGrid = memo(function TableGrid({ data, columns, pageSize, onRowClick, rowActions, statusText, edit, dense, find = '' }: GridProps) {
+  const rows = data?.rows ?? NO_ROWS, box = useRef<GetRef<typeof Table>>(null);
+  const [sort, setSort] = useState<{ col: string; desc: boolean } | null>(null);
+  const { key: asked, setPage, pager } = usePager({ total: rows.length, asked: pageSize, more: find, at: () => box.current?.nativeElement });
   const sortBy = (next: typeof sort) => { setSort(next); setPage(1); };
   // 能改的表：改完一格，那一行先留在原处（和要找的字对不上了也留着），一行行、一页页往下改的人不丢位置，也不会跳过没看到的行；再点表头、换筛选、换要找的字时才按新值来
   const [held, kept] = useMemo(() => [new Map<string, SortKey>(), new Set<string>()], [sort, asked]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -77,7 +79,6 @@ const TableGrid = memo(function TableGrid({ data, columns, pageSize = PAGE_ROWS,
   const picked = mainColumns(columns ? columns.map((n) => defs.find((c) => c.name === n)).filter((c): c is BlockColumn => !!c) : defs);
   // 状态列排最左
   const ordered = [...picked.filter((c) => cellKind(c) === 'status'), ...picked.filter((c) => cellKind(c) !== 'status')];
-  const rows = data?.rows ?? [];
   // 格子里的字（时间、人、席位由组件自己画，见 seen）
   const shownText = (c: BlockColumn, v: unknown) => (cellKind(c) === 'status' ? (statusText?.(v, c.name)?.text ?? String(v ?? '')) : cellText(v, cellKind(c), c));
   // 在表里找：照页面上看得见的字找。带格式的数再认原来的写法（1234.5 找得到 1,234.50），时间认悬停看到的那个时刻
@@ -159,9 +160,9 @@ const TableGrid = memo(function TableGrid({ data, columns, pageSize = PAGE_ROWS,
   const note = tableNote({ found: words.length ? found.length : null, sorted: !!by, rows: rows.length, truncated: data?.truncated === true });
   const said = <span role="status" className="wm-bb-truncated">{note}</span>;
   return <TableNote.Provider value={note && found.length ? <tr className="wm-bb-note"><td colSpan={cols.length}>{said}</td></tr> : null}>
-    <Table<Row> components={PARTS} locale={words.length ? { emptyText: said } : undefined}
+    <Table<Row> ref={box} components={PARTS} locale={words.length ? { emptyText: said } : undefined}
       size={dense ? 'small' : 'middle'} className={dense ? 'wm-bb-dense' : undefined} scroll={rowActions ? { x: 'max-content' } : fixedSum ? { x: fixedSum + flexCount * 160 } : undefined} columns={cols} dataSource={shownRows} rowKey={(r) => edit?.rowKey(r) ?? place.get(r) ?? ''}
-      pagination={rows.length > pageSize ? { pageSize, current: page, onChange: setPage, size: 'small', showSizeChanger: false, hideOnSinglePage: true } : false}
+      pagination={pager && { ...pager, showTotal: words.length || data?.truncated ? undefined : (n) => `共 ${n} 行` }}
       onRow={onRowClick ? (row) => ({ onClick: () => onRowClick(row), className: 'wm-bb-row-click' }) : undefined}
     />
   </TableNote.Provider>;

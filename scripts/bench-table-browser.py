@@ -25,7 +25,13 @@ with sync_playwright() as p:
     table_rows = page.locator(
         "[data-bb=table] .ant-table-tbody > tr:not(.ant-table-measure-row)"
     )
-    assert table_rows.count() == 50
+    assert table_rows.count() == 20
+    page.locator("[data-bb=table] .ant-pagination-options .ant-select").click()
+    page.locator(".ant-select-item-option", has_text="50 条/页").click()
+    page.wait_for_function(
+        "() => document.querySelectorAll('[data-bb=table] tr.ant-table-row').length === 50"
+    )
+    print("PASS a long page starts with20 rows and one pick shows all50")
     with page.expect_download() as event:
         button.click()
     download = event.value

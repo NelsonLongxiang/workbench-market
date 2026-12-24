@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** 数据视图的表格点表头排序、在表里找、换筛选回第一页：真实后端 → 浏览器，见 scripts/bench-table-sort-browser.py。
+/** 数据视图的表格点表头排序、在表里找、换筛选回第一页、一页画几行、搜索筛选点开就能选：真实后端 → 浏览器，见 scripts/bench-table-sort-browser.py。
  *  起一个全新的合成实例，经接口建一个真的台（数据集、视图、行）；页面上排出来的次序和从接口读回的行自己排的比，不截业务接口。
  *  需先 pnpm --filter web build。 */
 import { spawn } from 'node:child_process';
@@ -37,6 +37,7 @@ const COLUMNS = [
 // 颜色的次序故意和代号的字母序、说法的拼音、取值在数据里出现的先后都不一样；hold 没配说法
 const labels = { state: { a_done: { text: '按时完成', tone: 'success' }, doing: '巡检中', late: { text: '已超期', tone: 'danger' }, wait: '待安排' } };
 const query = { dataset: 'checks', filter: [{ col: 'area', op: '=', value: '$area' }], sort: [{ col: 'id' }] };
+const seek = () => ({ dataset: 'checks', filter: [{ col: 'item', op: 'contains', value: '$item' }, { col: 'state', op: '=', value: '$state' }, { col: 'day', op: '=', value: '$day' }], sort: [{ col: 'id' }] });
 const table = (over) => ({ type: 'table', span: 12, page_size: 5, query, value_labels: labels, ...over });
 const view = { title: '合成巡检台', views: [
   { key: 'month', title: '本月巡检', blocks: [
@@ -51,6 +52,13 @@ const view = { title: '合成巡检台', views: [
     table({ title: '同样的列', columns: ['id', 'item', 'cost'] }),
     table({ title: '其二', query: { dataset: 'checks', sort: query.sort, limit: 12 }, columns: ['id', 'item'] }),
     table({ title: '其三', columns: ['id', 'at'] }), table({ title: '其四：标题很长的一张表，只占半行宽也要看得全，框让到下一行', span: 6, columns: ['id', 'item'] }),
+  ] },
+  { key: 'long', title: '长表', blocks: [ // 视图里写着一页 200 行、50 张的；三个搜索筛选：包含、等于带说法、只管一张没显示全的表
+    { type: 'filter-bar', fields: [{ name: 'item', kind: 'search', label: '设备' }, { name: 'state', kind: 'search', label: '状态' }, { name: 'area', kind: 'search', label: '区域' }, { name: 'day', kind: 'date', label: '计划日期' }] },
+    table({ title: '全部设备', page_size: 200, query: seek(), columns: ['id', 'state', 'item', 'area', 'day'] }),
+    table({ title: '三十一条', page_size: 200, query: { dataset: 'checks', sort: query.sort, limit: 31 }, columns: ['id', 'item'] }),
+    { type: 'records', title: '设备卡片', query: seek(), title_col: 'item', page_size: 50 },
+    table({ title: '前 4 条', query: { dataset: 'checks', filter: [{ col: 'area', op: '=', value: '$area' }], sort: query.sort, limit: 4 }, columns: ['id', 'area'] }),
   ] },
 ] };
 const states = ['a_done', 'hold', 'wait', 'doing', 'late'], names = ['水泵', '风机', '空压机', '电梯'];

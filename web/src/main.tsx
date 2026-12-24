@@ -44,6 +44,9 @@ if (framedByMarket(window as unknown as Parameters<typeof framedByMarket>[0])) {
               colorPrimary: T.colors.primary,
               colorPrimaryHover: T.colors['primary-hover'],
               colorPrimaryActive: T.colors['primary-hover'],
+              // 下拉、树、日历里选中的那一项：浅青绿，和选中的行一样；antd 自己从主色推的是一块灰绿，模板里没有
+              controlItemBgActive: T.colors['primary-subtle'],
+              controlItemBgActiveHover: T.colors['primary-subtle'],
               colorLink: T.colors.primary,
               colorLinkHover: T.colors['primary-hover'],
               colorLinkActive: T.colors['primary-hover'],

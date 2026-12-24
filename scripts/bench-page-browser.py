@@ -57,7 +57,7 @@ FORMAT_CONTEXT = {'view': 'vk-board', 'version': 5, 'block': 1, 'revision': 'a' 
 
 LABELS_COLUMNS = [{'name': 'band', 'type': 'text', 'label': '金额分段'}, {'name': 'n', 'type': 'integer', 'label': '单数'}, {'name': 'avg', 'type': 'decimal', 'label': '平均金额', 'format': {'decimals': 1}}]
 LABELS_ROWS = [{'band': 'lt10', 'n': 3, 'avg': 4.25}, {'band': 'ge10', 'n': 2, 'avg': 15}, {'band': 'odd', 'n': 1, 'avg': 7}]
-# 大视图：十四张表、每张 120 行，一口气画完会把浏览器卡住。big 里记着修订（别人写了这个台就变）、改过的那一格
+# 大视图：十四张表、每张 120 行，每张都选过一页 200 行，一口气画完会把浏览器卡住。big 里记着修订（别人写了这个台就变）、改过的那一格
 BIG_TABLES, BIG_ROWS = 14, 120
 BIG_COLS = [{'name': 'id', 'type': 'integer', 'label': '编号'}, {'name': 'sku', 'type': 'text', 'label': '货号'}, {'name': 'n', 'type': 'decimal', 'label': '数量', 'format': {'decimals': 1}},
             {'name': 'm', 'type': 'decimal', 'label': '金额', 'format': {'decimals': 2}}, {'name': 'k', 'type': 'decimal', 'label': '件重', 'format': {'decimals': 3}}]
@@ -194,6 +194,10 @@ def on_bv(route):
 
 def q_of(pg): return {k: v[0] for k, v in parse_qs(urlparse(pg.url).query).items()}
 def body_text(pg): return pg.locator('body').inner_text()
+def chosen(pg, name):
+    """筛选栏里这一项现在选的是什么；没选就是空的"""
+    at = pg.locator(f'[data-filter={name}] .ant-select-selection-item')
+    return at.inner_text() if at.count() else ''
 def until(pg, pred, timeout_ms=10000):
     """等这边记下的状态（请求日志之类，页面看不到）成立：每 20 毫秒看一次，期间照常处理截下的请求；等到了返回 True，到点返回 False（由后面的断言报）"""
     for _ in range(max(1, timeout_ms // 20)):
@@ -275,13 +279,13 @@ with sync_playwright() as p:
     pg2 = ctx.new_page(); pg2.route('**/api/bench-views/**', on_bv)
     n1 = len(log['render'])
     pg2.goto(url); pg2.wait_for_selector('[data-bb=stat][data-bb-state=ready] >> text=7')
-    check('拿这个地址重开：同一份视图、同一个筛选', log['render'][n1:][:1] == [('vk-rows', {'site': '北区'})] and pg2.locator('[data-testid=bench-page-tab][aria-selected=true]').inner_text() == '巡检明细' and pg2.locator('[data-filter=site] input').input_value() == '北区', log['render'][n1:])
+    check('拿这个地址重开：同一份视图、同一个筛选', log['render'][n1:][:1] == [('vk-rows', {'site': '北区'})] and pg2.locator('[data-testid=bench-page-tab][aria-selected=true]').inner_text() == '巡检明细' and chosen(pg2, 'site') == '北区', log['render'][n1:])
     pg2.close()
     # #1118 5a：直接页签路径；沿原 page.route 合成应答，验证真实浏览器路由与历史。
     deep = ctx.new_page(); deep.route('**/api/bench-views/**', on_bv)
     deep.goto(M + f'/use/{CARD}/vk-rows?p.site=%E5%8C%97%E5%8C%BA')
     deep.wait_for_selector('[data-bb=stat][data-bb-state=ready] >> text=7')
-    check('路径页签直接打开：页签和筛选对应，不再空白', deep.locator('[data-testid=bench-page-tab][aria-selected=true]').inner_text() == '巡检明细' and deep.locator('[data-filter=site] input').input_value() == '北区' and log['render'][-1] == ('vk-rows', {'site': '北区'}))
+    check('路径页签直接打开：页签和筛选对应，不再空白', deep.locator('[data-testid=bench-page-tab][aria-selected=true]').inner_text() == '巡检明细' and chosen(deep, 'site') == '北区' and log['render'][-1] == ('vk-rows', {'site': '北区'}))
     deep.reload(); deep.wait_for_selector('[data-bb=stat][data-bb-state=ready] >> text=7')
     check('路径刷新保留页签与筛选', urlparse(deep.url).path.endswith('/vk-rows') and q_of(deep).get('p.site') == '北区' and log['render'][-1] == ('vk-rows', {'site': '北区'}))
     deep.locator('[data-filter=site] input').fill('东区'); deep.locator('[data-filter=site] input').press('Enter')
@@ -291,13 +295,13 @@ with sync_playwright() as p:
     deep.locator('[data-testid=bench-page-tab]', has_text='巡检看板').click(); deep.wait_for_selector('[data-bb=form]')
     check('路径换页签：换路径并清旧筛选', urlparse(deep.url).path.endswith('/vk-board') and 'p.site' not in q_of(deep))
     deep.go_back(); deep.wait_for_selector('[data-filter=site] input')
-    check('路径后退恢复上一页签和筛选', urlparse(deep.url).path.endswith('/vk-rows') and deep.locator('[data-filter=site] input').input_value() == '东区')
+    check('路径后退恢复上一页签和筛选', urlparse(deep.url).path.endswith('/vk-rows') and chosen(deep, 'site') == '东区')
     deep.go_forward(); deep.wait_for_selector('[data-bb=form]')
     check('路径前进恢复下一页签', urlparse(deep.url).path.endswith('/vk-board'))
     deep.go_back(); deep.wait_for_selector('[data-testid=copy-anchor]')
     block = deep.locator('[data-testid=copy-anchor]').last.get_attribute('data-anchor')
     deep.goto(deep.url.split('#')[0] + '#' + block); deep.reload(); deep.wait_for_selector('[data-filter=site] input')
-    check('路径加块锚点刷新仍能定位该视图的块', urlparse(deep.url).fragment == block and deep.evaluate('(key) => !!document.getElementById(key)', block) and deep.locator('[data-filter=site] input').input_value() == '东区')
+    check('路径加块锚点刷新仍能定位该视图的块', urlparse(deep.url).fragment == block and deep.evaluate('(key) => !!document.getElementById(key)', block) and chosen(deep, 'site') == '东区')
     deep.goto(M + f'/use/{CARD}/vk-board?v=vk-rows'); deep.wait_for_selector('[data-bb=form]')
     check('路径优先于旧v参数', deep.locator('[data-testid=bench-page-tab][aria-selected=true]').inner_text() == '巡检看板')
     deep.goto(M + f'/use/{CARD}/missing?v=vk-rows'); deep.wait_for_selector('[data-bb=form]')
@@ -556,8 +560,9 @@ with sync_playwright() as p:
     for route, view, params in held: fake(route, view_result(view, params))
     held.clear()
     pg.wait_for_selector('[data-bb=stat][data-bb-state=ready]')
-    q = q_of(pg)
-    check('压着的取数放行以后：地址里两个筛选仍在，筛选栏里两个框都是填的值', q.get('p.site') == '北区' and q.get('p.owner') == '合成甲' and pg.locator('[data-filter=site] input').input_value() == '北区' and pg.locator('[data-filter=owner] input').input_value() == '合成甲', (q, pg.locator('[data-filter=site] input').input_value()))
+    boxes = lambda: (chosen(pg, 'site'), chosen(pg, 'owner'))
+    until(pg, lambda: boxes() == ('北区', '合成甲')); q = q_of(pg)
+    check('压着的取数放行以后：地址里两个筛选仍在，筛选栏里两个框都是填的值', q.get('p.site') == '北区' and q.get('p.owner') == '合成甲' and boxes() == ('北区', '合成甲'), (q, boxes()))
     mode['filters'] = 'one'
 
     print('九、记录卡（#858）')
@@ -878,9 +883,10 @@ with sync_playwright() as p:
         if (!l || l[0] !== n || l[1] !== busy) f.push([n, busy, document.querySelectorAll('[data-bb=table]').length, document.querySelector('.wm-bp-body').scrollHeight, document.querySelectorAll('.wm-bb-wait').length]);
         if (window.__printing && busy && n && window.__printed === null) { window.dispatchEvent(new Event('beforeprint')); window.__printed = [n, rows()]; } }
         requestAnimationFrame(look); }; requestAnimationFrame(look); })()"""
-    def open_big(hash_='', extra=''):
-        t = ctx.new_page(); t.set_default_timeout(30000); t.route('**/api/bench-views/**', on_bv); t.add_init_script(WATCH + extra); t.goto(f'{M}/use/{CARD}{hash_}')
-        try: t.wait_for_function(f"() => document.querySelectorAll('[data-bb=table] tr.ant-table-row').length === {ALL} && !document.querySelector('.wm-dash-grid').getAttribute('aria-busy')")
+    PICKED = f";localStorage.setItem('wm.rows', JSON.stringify({json.dumps([[f'{CARD}/vk-board/{i}', 200] for i in range(1, BIG_TABLES + 1)])}))"
+    def open_big(hash_='', extra='', picked=PICKED, rows=ALL):
+        t = ctx.new_page(); t.set_default_timeout(30000); t.route('**/api/bench-views/**', on_bv); t.add_init_script(WATCH + picked + extra); t.goto(f'{M}/use/{CARD}{hash_}')
+        try: t.wait_for_function(f"() => document.querySelectorAll('[data-bb=table] tr.ant-table-row').length === {rows} && !document.querySelector('.wm-dash-grid').getAttribute('aria-busy')")
         except PWTimeout: pass  # 没画完由下面的检查报
         return t
     t = open_big('#b9')
@@ -916,7 +922,17 @@ with sync_playwright() as p:
     t.close()
     t = open_big('', ';window.__printing = true'); pr = t.evaluate('window.__printed')
     check('还没画完就打印：打印之前一次补齐，不缺表', bool(pr) and 0 < pr[0] < ALL and pr[1] == ALL, pr); t.close()
-    mode['big'] = False
+    # 没选过每页几行：视图里写着一页 200 行，打开先画 20 行；打印照视图里写的来，纸上不缺行
+    first = BIG_TABLES * 20; t = open_big('', '', ';localStorage.removeItem("wm.rows")', first)
+    frames = t.evaluate('window.__frames'); tall = [f[3] for f in frames]
+    check('没选过的：每张先画 20 行，也是首屏先出来、高度前后不跳', frames[-1][0] == first and frames[-1][1] is False and any(f[1] for f in frames) and max(tall) - min(tall) < tall[-1] * 0.03, (frames[:3], frames[-1]))
+    check('……每张都写着共几行、能翻页', t.locator('.ant-pagination-total-text').all_inner_texts() == [f'共 {BIG_ROWS} 行'] * BIG_TABLES, t.locator('.ant-pagination-total-text').all_inner_texts()[:3])
+    count = "() => [document.querySelectorAll('[data-bb=table] tr.ant-table-row').length, document.querySelectorAll('.wm-bb .ant-pagination').length]"
+    t.locator('#b2 .ant-pagination-item-3').click(); t.wait_for_function("() => document.querySelector('#b2 tr.ant-table-row').innerText.includes('SYN-2-40')")
+    t.evaluate("() => window.dispatchEvent(new Event('beforeprint'))"); paper = t.evaluate(count)
+    t.evaluate("() => window.dispatchEvent(new Event('afterprint'))"); until(t, lambda: t.evaluate(count)[0] == first)
+    check('打印时每张表都是全的，不带页码；打完回到原来那样、停在原来那一页', paper == [ALL, 0] and t.evaluate(count) == [first, BIG_TABLES] and 'SYN-2-40' in t.locator('#b2 tr.ant-table-row').first.inner_text(), (paper, t.evaluate(count)))
+    t.close(); mode['big'] = False
     # 不重画以后，「1 小时前」要自己往前走：页面开着不动、数据没变，过两个小时该说 3 小时前
     mode['synced'] = (datetime.now(timezone.utc) - timedelta(minutes=70)).strftime('%Y-%m-%d %H:%M:%S')
     t = ctx.new_page(); t.set_default_timeout(10000); t.route('**/api/bench-views/**', on_bv); t.clock.install(); t.goto(f'{M}/use/{CARD}')

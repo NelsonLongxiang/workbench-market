@@ -6,8 +6,11 @@
   五、在排过序的表里改格：改完那一行先不挪窝，焦点还在；翻页接着往下看，不跳过哪一行；再点表头、换筛选才按新值排；
   六、换一份视图：不带着上一份的排法；
   七、在表里找：照看得见的字找，几个词都要有；和排序、筛选、改格、别人加行一起用；没显示全、没找到都说清；
-  八、表头的字在一条线上、不被切掉；窄窗口滚到最右也看得见说明，页面不横着溢出。"""
-import json, sys
+  八、一页画几行：视图里写得多的先画 20 行，要多看在页码旁边选，选过的记着；翻了页从头看起；打印不缺行；
+  九、搜索筛选点开就能选：换一个不用先清空，打字照旧能找，后退跟着变；日期旁边点一下就填好；
+  十、表头的字在一条线上、不被切掉；窄窗口滚到最右也看得见说明，页面不横着溢出。"""
+import json, re, sys
+from urllib.parse import parse_qs, urlparse
 from playwright.sync_api import sync_playwright
 cfg = json.load(open(sys.argv[1]))
 M, API, HEAD = cfg['base'], cfg['base'] + '/api/bench-views/checks', {'origin': cfg['base'], 'sec-fetch-site': 'same-origin'}
@@ -157,7 +160,62 @@ def walk(p):
     main.locator('.wm-bb-find .ant-input-clear-icon').click(); check('清空：都回来了，说明也收了', until(lambda: said(main) == []) and set(ids(main)) - set(every), [said(main), ids(main)])
     pick('全部')
 
-    print('八、表头的字、窄窗口')
+    print('八、一页画几行')
+    small = lambda root='body': pg.evaluate(open('scripts/lib/mouse-targets.js', encoding='utf-8').read(), root)
+    pg.get_by_role('tab', name='长表').click(); long, all31, deck = block('全部设备'), block('三十一条'), block('设备卡片'); long.locator('tr[data-row-key]').first.wait_for()
+    rows = api('/query', {'query': {'dataset': 'checks', 'limit': 100, 'sort': [{'col': 'id'}]}})['rows']; total = len(rows)
+    lines = lambda t: t.locator('tr[data-row-key]').count(); held = lambda: pg.evaluate("() => JSON.parse(localStorage.getItem('wm.rows') || '[]').map((x) => x[1])")
+    def per(t, n): t.locator('.ant-pagination-options .ant-select').click(); pg.wait_for_timeout(400); pg.locator('.ant-select-dropdown:visible .ant-select-item-option', has_text=f'{n} 条/页').click()
+    check('视图里写着一页 200 行：先画 20 行，写明一共几行；记录卡也是', lines(long) == 20 and f'共 {total} 行' in long.inner_text() and deck.get_by_test_id('rec-card').count() == 20 and f'共 {total} 条' in deck.inner_text(), [lines(long), total, deck.get_by_test_id('rec-card').count()])
+    check('整张三十一行：一页放完，不翻页', lines(all31) == 31 and all31.locator('.ant-pagination').count() == 0, lines(all31))
+    check('页码、每页几行、筛选：鼠标点得中的都不小于 32 见方', small() == [], small())
+    top = lambda: pg.evaluate("() => document.querySelector('.wm-bp-body').getBoundingClientRect().top")
+    long.locator('.ant-pagination-item-2').scroll_into_view_if_needed(); gone = long.locator('header').bounding_box()['y'] < top(); turn(long, 2)
+    seen = lambda e: e.bounding_box()['y'] >= top() - 1 and e.bounding_box()['y'] + e.bounding_box()['height'] <= 768
+    check('在表的末尾翻页：从下一页的头看起', gone and until(lambda: seen(long.locator('header')) and seen(long.locator('tr[data-row-key]').first)) and ids(long)[0] == rows[20]['id'], [gone, long.locator('header').bounding_box(), ids(long)[:2]])
+    was = pg.evaluate("() => { const b = document.querySelector('.wm-bp-body'); b.scrollTop -= 60; return b.scrollTop; }"); room = long.locator('header').bounding_box()['y'] - top()
+    long.locator('.ant-pagination-item-1').evaluate('(e) => e.click()'); pg.wait_for_timeout(300); now = pg.evaluate("() => document.querySelector('.wm-bp-body').scrollTop")
+    check('……表头还看得见时翻页：页面不动，不往上顶', room > 20 and now == was and ids(long)[0] == rows[0]['id'], [room, was, now])
+    per(long, 50); check('选一页 50 行：全画出来，页码还在，好换回去；旁边的不跟着变', until(lambda: lines(long) == total) and long.locator('.ant-pagination').count() == 1 and deck.get_by_test_id('rec-card').count() == 20 and held() == [50], [lines(long), held()])
+    pg.reload(); long.locator('tr[data-row-key]').first.wait_for(); check('重新打开：还是一页 50 行', until(lambda: lines(long) == total), lines(long))
+    pg.evaluate("() => window.dispatchEvent(new Event('beforeprint'))"); paper = [lines(long), lines(all31), deck.get_by_test_id('rec-card').count()]; pg.evaluate("() => window.dispatchEvent(new Event('afterprint'))")
+    check('打印：照视图里写的来，纸上不缺行', paper == [total, 31, total] and until(lambda: deck.get_by_test_id('rec-card').count() == 20), paper)
+    per(long, 20); check('换回 20 行：不再记着它', until(lambda: lines(long) == 20) and held() == [], [lines(long), held()])
+    pg.get_by_role('tab', name='本月巡检').click(); main.locator('tr[data-row-key]').first.wait_for(); turn(main, 5); at = ids(main)[0]; per(main, 20)
+    check('换了每页几行：正看的那一行还在这一页上，表格还照 5 行起选', until(lambda: at in ids(main) and len(ids(main)) > 5) and on(main) == '2', [at, on(main), ids(main)])
+    per(main, 5); check('……换回去也是', until(lambda: len(ids(main)) == 5) and at in ids(main) and on(main) == '5', [at, on(main), ids(main)])
+
+    print('九、搜索筛选点开就能选')
+    pg.get_by_role('tab', name='长表').click(); long.locator('tr[data-row-key]').first.wait_for()
+    menu, param = pg.locator('.ant-select-dropdown:visible:not(.ant-slide-up-leave)'), lambda name: parse_qs(urlparse(pg.url).query).get('p.' + name, [''])[0]
+    def pull(name): pg.locator(f'[data-filter={name}] .ant-select-selector').click(); menu.wait_for(); pg.wait_for_timeout(400); return menu.locator('.ant-select-item-option').all_inner_texts()
+    def take(text): menu.locator('.ant-select-item-option', has_text=re.compile(f'^{re.escape(text)}$')).first.click()
+    def shown(name): at = pg.locator(f'[data-filter={name}] .ant-select-selection-item'); return at.inner_text() if at.count() else ''
+    def have(f): return [r['id'] for r in rows if f(r)][:20]
+    names_ = pg.evaluate("(all) => [...new Set(all)].sort(new Intl.Collator('zh-CN', { numeric: true }).compare)", [r['item'] for r in rows])
+    got = pull('item'); check('点开就列着这一列有过的取值，照名字和号数排，不用打字', len(got) >= 6 and got == names_[:len(got)], got)
+    a, z = got[1], got[3]; take(a); check('点一个就筛：地址带上，框里写着它', until(lambda: ids(long) == have(lambda r: a in r['item'])) and param('item') == a and shown('item') == a, [ids(long), shown('item'), pg.url])
+    again = pull('item'); picked = menu.locator('.ant-select-item-option-selected').evaluate("(e) => { const at = document.body.appendChild(document.createElement('i')); at.style.background = 'var(--wm-color-primary-subtle)'; const want = getComputedStyle(at).backgroundColor; at.remove(); return [e.innerText, getComputedStyle(e).backgroundColor === want]; }")
+    check('下拉里选中的那一项：浅青绿，和选中的行一个颜色', picked == [a, True], picked)
+    take(z); check('再点开：别的取值都还在；换一个不用先清空', again == got and until(lambda: ids(long) == have(lambda r: z in r['item'])) and param('item') == z, [again, ids(long)])
+    pg.go_back(); check('后退：框里和表里都回到上一个', until(lambda: shown('item') == a and ids(long) == have(lambda r: a in r['item'])), [shown('item'), ids(long)])
+    pg.locator('[data-filter=item] .ant-select-clear').click(); check('点 ×：都回来了', until(lambda: ids(long) == have(lambda r: True)) and param('item') == '' and shown('item') == '', [ids(long), pg.url])
+    type_ = pg.locator('[data-filter=item] input'); pull('item'); type_.fill('风机'); pg.wait_for_timeout(400); near = menu.locator('.ant-select-item-option').all_inner_texts()
+    check('打字：第一行是照打的字找，下面是对得上的取值', near[0] == '找「风机」' and len(near) > 2 and all('风机' in x for x in near[1:]), near)
+    type_.press('Enter'); check('……按回车就照打的字去库里找', until(lambda: ids(long) == have(lambda r: '风机' in r['item'])) and param('item') == '风机' and shown('item') == '风机', [ids(long), pg.url])
+    pull('item'); type_.fill('没有这个设备'); type_.press('Enter'); check('取回来的里没有的字也照样去找，不悄悄换成别的', until(lambda: long.get_attribute('data-bb-state') == 'empty') and param('item') == '没有这个设备', [param('item'), long.get_attribute('data-bb-state')])
+    pg.locator('[data-filter=item] .ant-select-clear').click(); until(lambda: lines(long) == 20)
+    kinds = pull('state'); check('配了说法的：列的是说法，没配的写原文', set(kinds) == {'已超期', '待安排', '巡检中', '按时完成', 'hold'}, kinds)
+    plain = menu.inner_text(); take('已超期'); check('……地址里是代号，框里是说法', until(lambda: ids(long) == have(lambda r: r['state'] == 'late')) and param('state') == 'late' and shown('state') == '已超期', [ids(long), shown('state'), pg.url])
+    pg.reload(); long.locator('tr[data-row-key]').first.wait_for(); pull('state'); check('带着筛选重新打开：框里还是说法，并且说明列的不是全部', shown('state') == '已超期' and '这里列的不是全部' in menu.inner_text() and '这里列的不是全部' not in plain, [shown('state'), menu.inner_text()])
+    pg.keyboard.press('Escape'); pg.locator('[data-filter=state] .ant-select-clear').click(); until(lambda: lines(long) == 20)
+    pull('area'); check('管的那张表没显示全：说明列的不是全部', '这里列的不是全部，没有的打字找' in menu.inner_text(), menu.inner_text()); pg.keyboard.press('Escape')
+    pg.locator('[data-filter=day] input').click(); panel = pg.locator('.ant-picker-dropdown:visible'); panel.wait_for(); pg.wait_for_timeout(400); tight = small('.ant-picker-dropdown')
+    day = pg.evaluate("() => { const d = new Date(); d.setDate(d.getDate() - 1); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); }")
+    panel.locator('.ant-picker-presets li', has_text='昨天').click(); check('日期：点一下「昨天」就填好，点得中的都不小于 32 见方', until(lambda: param('day') == day and pg.locator('[data-filter=day] input').input_value() == day) and tight == [], [pg.url, day, tight])
+
+    print('十、表头的字、窄窗口')
+    pg.get_by_role('tab', name='本月巡检').click(); main.locator('tr[data-row-key]').first.wait_for()
     tops = main.locator('thead th').evaluate_all('''(all) => all.map((th) => { const w = document.createTreeWalker(th, NodeFilter.SHOW_TEXT), r = document.createRange(); r.selectNodeContents(w.nextNode()); const b = r.getBoundingClientRect(); return [th.innerText.trim(), Math.round(b.top * 2) / 2]; })''')
     check('能排的、不能排的、带铅笔的，表头的字在一条线上', len(tops) == 12 and len({y for _, y in tops}) == 1, tops)
     check('列宽没有因为多了箭头把表头的字切掉', main.locator('.wm-bb-sort-name').evaluate_all('(all) => all.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.innerText)') == [])

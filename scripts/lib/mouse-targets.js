@@ -7,7 +7,7 @@
 (root) => {
   const MIN = 32;
   // 组件的外框才是人点的东西：里面的输入框、单选框不单独算
-  const WHOLE = '.ant-select, .ant-picker, .ant-checkbox-wrapper, .ant-radio-wrapper, .ant-radio-button-wrapper, .ant-segmented-item, .ant-tabs-tab, .ant-input-affix-wrapper, .ant-input-number, .ant-pagination-item, .ant-pagination-prev, .ant-pagination-next';
+  const WHOLE = '.ant-select, .ant-picker, .ant-checkbox-wrapper, .ant-radio-wrapper, .ant-radio-button-wrapper, .ant-segmented-item, .ant-tabs-tab, .ant-input-affix-wrapper, .ant-input-number, .ant-pagination-item, .ant-pagination-prev, .ant-pagination-next, .ant-select-item-option, .ant-picker-cell, .ant-picker-presets li';
   const TARGET = 'a[href], button, summary, input:not([type=hidden]), textarea, [role=button], [role=link], [role=tab], [role=switch], [role=checkbox], [role=radio], [role=menuitem], ' + WHOLE;
   // 夹在组件里、要单独点的
   const PART = '.ant-select-clear, .ant-picker-clear, .ant-input-clear-icon, .ant-tag-close-icon';
