@@ -907,6 +907,9 @@ try {
       const refusal = await refused(call);
       if (refusal?.code !== 'conflict' || !/已退役/.test(refusal.message)) notRefused.push([entry, refusal]);
     }
+    const listing = await life.retiredDatasets();
+    ok('F4d 已退役清单写明什么时候、谁、为什么退的，和那次退役的回执一致', listing.length === 1 && listing[0].name === 'alpha' && listing[0].retired_at === first.at &&
+      listing[0].retired_by === first.actor && listing[0].reason === '合成退役操作', listing);
     ok('F4b 退役后追加、替换、按主键改、删行、留快照、列快照、退回快照都回「已退役」，原行不动', notRefused.length === 0 &&
       legacy.prepare('SELECT COUNT(*) AS n FROM retired_ds_alpha').get().n === 2, notRefused);
     const totalsRetired = await life.datasetStorageTotals();
@@ -962,6 +965,20 @@ try {
       (await life.query({ dataset: 'alpha' })).rows.length === 2, { fresh, badAba, liveOpReceipt });
     const historyBack = await life.snapshots('alpha');
     ok('F5b 恢复后退役前的快照历史还在', historyBack.some(x => x.id === keptSnapshot.id && x.row_count === 1), historyBack);
+    const emptied = await life.retiredDatasets();
+    const later = { ...context(fresh, 'retire-alpha-2'), reason: '合成第二次退役', actor: 'tester-2', at: first.at + 60_000 };
+    await doTransition(later);
+    await life.defineDataset({ name: 'gamma', columns: [{ name: 'n', type: 'integer' }] }, ctx());
+    await doTransition({ ...context(await life.datasetFence('gamma'), 'retire-gamma-1'), reason: '合成另一张表', at: first.at + 120_000 });
+    const twice = await life.retiredDatasets();
+    // 回执表不许删（#994），这里拆掉守卫再清空，造出「退役着、没有回执」的库
+    legacy.exec('DROP TRIGGER bs_dataset_operations_no_delete; DELETE FROM bs_dataset_operations');
+    const orphan = await life.retiredDatasets();
+    ok('F5c 恢复后不在已退役清单里；再退役一次，写的是最近那一次；两张表各写各的', emptied.length === 0 && twice.map((x) => x.name).join() === 'alpha,gamma' &&
+      twice[0].retired_at === later.at && twice[0].retired_by === 'tester-2' && twice[0].reason === '合成第二次退役' &&
+      twice[1].retired_at === first.at + 120_000 && twice[1].retired_by === first.actor && twice[1].reason === '合成另一张表', { emptied, twice });
+    ok('F5d 没有回执的照样列出来（它占着位置），什么时候、谁、为什么是空', orphan.map((x) => x.name).join() === 'alpha,gamma' && orphan[0].row_count === 2 &&
+      orphan.every((x) => x.retired_at === null && x.retired_by === null && x.reason === null), orphan);
     const staged = join(DATA, 'lifecycle-staged.sqlite'), stagedAgain = join(DATA, 'lifecycle-staged-again.sqlite');
     const target = { slug: 'lifecycle', identity: db.prepare("SELECT identity FROM bench_storage_identities WHERE slug = 'lifecycle'").get().identity };
     const wrongIdentity = await refused(() => stageBenchRecovery(backup, staged, { ...target, identity: '0'.repeat(32) }, kit));

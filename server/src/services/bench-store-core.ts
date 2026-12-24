@@ -970,10 +970,13 @@ export class BenchStoreCore {
     }
   }
   datasets(): Promise<DatasetDef[]> { return this.serial(async () => [...(await this.load()).values()]); }
-  /** 已退役的数据集（元数据，不含行）：退役页面「已退役数据集」用 */
-  retiredDatasets(): Promise<{ name: string; title: string; row_count: number; data_bytes: number; revision: number }[]> {
-    return this.serial(async () => (await this.conn.all("SELECT d.name, d.title, d.row_count, d.data_bytes, l.revision FROM bs_dataset_catalog d JOIN bs_dataset_lifecycle l ON l.name = d.name WHERE l.state = 'retired' ORDER BY d.name"))
-      .map(r => ({ name: String(r.name), title: String(r.title), row_count: Number(r.row_count), data_bytes: Number(r.data_bytes), revision: Number(r.revision) })));
+  /** 已退役的数据集（元数据，不含行）：退役页面「已退役数据集」用。什么时候、谁、为什么退的取最近一次退役的回执；没有回执的（老数据）回 null */
+  retiredDatasets(): Promise<{ name: string; title: string; row_count: number; data_bytes: number; revision: number; retired_at: number | null; retired_by: string | null; reason: string | null }[]> {
+    return this.serial(async () => (await this.conn.all(`SELECT d.name, d.title, d.row_count, d.data_bytes, l.revision, o.at, o.actor, o.reason FROM bs_dataset_catalog d JOIN bs_dataset_lifecycle l ON l.name = d.name
+      LEFT JOIN bs_dataset_operations o ON o.operation_id = (SELECT x.operation_id FROM bs_dataset_operations x WHERE x.dataset_id = l.dataset_id AND x.action = 'retire' ORDER BY x.at DESC LIMIT 1)
+      WHERE l.state = 'retired' ORDER BY d.name`))
+      .map(r => ({ name: String(r.name), title: String(r.title), row_count: Number(r.row_count), data_bytes: Number(r.data_bytes), revision: Number(r.revision),
+        retired_at: r.at === null ? null : Number(r.at), retired_by: r.actor === null ? null : String(r.actor), reason: r.reason === null ? null : String(r.reason) })));
   }
   /**
    * 退役预检：和退役时的引用检查是同一套规则，但不抛错、逐条列出。读不出来的现行报告槽也算一条阻断（解析失败继续阻断退役）。

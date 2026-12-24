@@ -32,6 +32,8 @@ ok('说明列：只显示第一行，后面还有内容才加省略号', descrip
 ok('在用清单：应答不像样当读取出错，不显示成空', asActive(null) === null && asActive({ datasets: 'x' }) === null && asActive({ datasets: [{ title: '没名字' }] }) === null);
 ok('在用清单：空数组就是没有', J(asActive({ datasets: [] })) === '[]');
 const retired = asRetired({ datasets: [{ name: 'old', title: '旧', row_count: 2, data_bytes: 2048, revision: 3 }] });
+const retiredWhy = asRetired({ datasets: [{ name: 'old', title: '旧', row_count: 2, data_bytes: 2048, revision: 3, retired_at: 1893456000000, retired_by: 'user:a', reason: '搬走了' }, { name: 'x', title: '', row_count: 0, data_bytes: 0, revision: 1, retired_at: null, retired_by: null, reason: null }] });
+ok('已退役清单：带上什么时候、谁、为什么；没有回执的、老版本服务端没给的，都当不知道，不当读取出错', J(retiredWhy?.map((d) => [d.at, d.by, d.reason])) === J([[1893456000000, 'user:a', '搬走了'], [null, '', '']]) && J([retired?.[0]?.at, retired?.[0]?.by, retired?.[0]?.reason]) === J([null, '', '']), J(retiredWhy));
 ok('已退役清单：保留行数、占用、修订', retired?.[0]?.row_count === 2 && retired[0].data_bytes === 2048 && retired[0].revision === 3);
 ok('已退役清单：缺行数或占用当读取出错', asRetired({ datasets: [{ name: 'old', title: '旧', data_bytes: 1, revision: 1 }] }) === null && asRetired({}) === null);
 
@@ -185,7 +187,7 @@ ok('编辑说明：版本对不上和没收到应答都只给刷新，别的错�
   const page = readFileSync(new URL('../web/src/pages/BenchDatasets.tsx', import.meta.url), 'utf8');
   const tableOf = (source) => { const at = page.indexOf('dataSource={' + source + '}'); const end = page.indexOf(']} />', at); return at < 0 || end < 0 ? '' : page.slice(at, end); };
   const fixed = (block) => [...block.matchAll(/width: (\d+)/g)].reduce((s, m) => s + Number(m[1]), 0);
-  const descUnsized = (block) => /title: '说明', dataIndex: 'description', ellipsis/.test(block), nameUnsized = (block) => /title: '名称', dataIndex: 'title', render/.test(block);
+  const descUnsized = (block) => /title: '说明', dataIndex: 'description', ellipsis/.test(block), whyUnsized = (block) => /title: '为什么退役', dataIndex: 'reason', ellipsis/.test(block);
   const act = tableOf('shown'), ret = tableOf('retired');
   // 在用表的操作列按能不能编辑说明取两档宽度，两档各配一个最小宽度；能删的那一档多一列勾选
   const op = /width: canDescribe \? (\d+) : (\d+)/.exec(act), tick = Number(/columnWidth: (\d+)/.exec(act)?.[1] ?? NaN);
@@ -194,7 +196,7 @@ ok('编辑说明：版本对不上和没收到应答都只给刷新，别的错�
       && DATASET_TABLE_MIN_WIDTH.activeDescribe === tick + fixed(act) + Number(op[1]) + DATASET_FLEX_MIN_WIDTH
       && DATASET_TABLE_MIN_WIDTH.active === fixed(act) + Number(op[2]) + DATASET_FLEX_MIN_WIDTH, J({ fixed: fixed(act), tick, op: op?.slice(1), min: DATASET_TABLE_MIN_WIDTH }));
   ok('#1287 窄屏：已退役表同样处理',
-    ret.includes('scroll={{ x: DATASET_TABLE_MIN_WIDTH.retired }}') && nameUnsized(ret)
+    ret.includes('scroll={{ x: DATASET_TABLE_MIN_WIDTH.retired }}') && whyUnsized(ret)
       && DATASET_TABLE_MIN_WIDTH.retired === fixed(ret) + DATASET_FLEX_MIN_WIDTH, J({ fixed: fixed(ret), min: DATASET_TABLE_MIN_WIDTH.retired }));
 }
 

@@ -164,6 +164,9 @@ try {
   check(redef.status === 409, '同名重新定义被拒（不能借定义复活）', redef.status);
   const rlist = await srv.call('GET', `${B}/retired-datasets`, mgr);
   check(rlist.status === 200 && rlist.json?.datasets?.some((x) => x.name === 'old_orders' && x.row_count === 2), '「已退役」清单：有它，行数保留', rlist.text.slice(0, 200));
+  const listed = rlist.json?.datasets?.find((x) => x.name === 'old_orders');
+  check(listed?.retired_by === 'user:alpha' && listed?.reason === '合成：废弃' && Number.isSafeInteger(listed?.retired_at) && Math.abs(Date.now() - listed.retired_at) < 60_000,
+    '「已退役」清单：写明什么时候、谁、为什么退的', listed);
   const again = await pre('old_orders', mgr);
   check(again.status === 200 && again.json?.ticket === undefined && again.json?.blockers?.some((x) => x.reason === 'already_retired'), '已退役的再预检退役：阻断，不发票', again.text.slice(0, 200));
   const aud = db.prepare("SELECT COUNT(*) n FROM sqlite_master").get();
@@ -183,7 +186,7 @@ try {
   check(opRet.status === 200 && opRet.json?.bench === 'demo' && opRet.json?.operation_id === 'op-retire-0001' &&
     opRet.json?.dataset === 'old_orders' && opRet.json?.action === 'retire' && opRet.json?.actor === 'user:alpha' &&
     opRet.json?.reason === '合成：废弃' && opRet.json?.state === 'retired' && opRet.json?.revision === done.json?.revision &&
-    Number.isSafeInteger(opRet.json?.at) && opRet.json?.current_generation === true,
+    opRet.json?.at === listed?.retired_at && opRet.json?.current_generation === true,
     '按操作号查退役历史回执：返回提交态、修订、理由与操作时点，且不烧恢复票', opRet.text.slice(0, 240));
   const stale = await srv.call('POST', `${B}/datasets/old_orders/retire`, { ...mgr, body: { ...ok0, ticket: rp.json.ticket, operation_id: 'op-wrong-action1' } });
   check(stale.status === 409, '恢复票不能拿去退役', stale.status);
