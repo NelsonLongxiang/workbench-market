@@ -1411,7 +1411,9 @@ body .ant-btn.wm-ck-del:hover, body .ant-btn.wm-ck-del:focus-visible { color: va
    pnpm run test:ui 每页都量真正点得中的范围（scripts/lib/mouse-targets.js） */
 summary, .wm-tap, .wm-decision-more, .wm-sec-more, .wm-more-link, .wm-toc li a, .wm-review-group-toggle, .wm-bb-sort, .wm-rec-toggle, .wm-rec-link { padding-block: calc((32px - 1lh) / 2); }
 .wm-tap, .wm-decision-more, .wm-sec-more, .wm-review-group-toggle, .wm-bb-sort, .wm-rec-toggle, .wm-rec-link { margin-block: calc((1lh - 32px) / 2); }
-.wm-tap, .wm-rec-toggle { display: inline-block; min-width: 32px; }
+.wm-tap, .wm-rec-toggle, .wm-use-crumbs a { display: inline-block; }
+/* 两个字的在汉字窄的字体里不到 32 宽，宽也兜住 */
+.wm-tap, .wm-rec-toggle, .wm-use-crumbs a, .wm-bb-sort, .wm-decision-more, .wm-sec-more, .wm-more-link, .wm-review-group-toggle, .wm-rec-link, .wm-chat-link { min-width: 32px; }
 summary { cursor: pointer; }
 /* 表格里的链接还是行内的：上下的内边距不占行高，只把点得到的范围撑开 */
 body .ant-table-cell a:not(.ant-btn, .wm-tap) { padding-block: 9px; }
