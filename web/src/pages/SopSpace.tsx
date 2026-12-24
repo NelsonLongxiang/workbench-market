@@ -117,7 +117,7 @@ function RunsTable({ slug, runs, loading, published }: { slug: string; runs: Sop
   const nav = useNavigate();
   const columns: ProColumns<SopRun>[] = [
     { title: '状态', dataIndex: 'status', width: 90, render: (_, r) => <Tag color={RUN_STATUS[r.status].color}>{RUN_STATUS[r.status].label}</Tag> },
-    { title: '记录', dataIndex: 'id', width: 90, render: (_, r) => <Link to={`/sops/${slug}/runs/${r.id}`} className="wm-mono" onClick={(e) => e.stopPropagation()}>#{r.id}</Link> },
+    { title: '记录', dataIndex: 'id', width: 90, render: (_, r) => <Link to={`/sops/${slug}/runs/${r.id}`} className="wm-mono wm-tap" onClick={(e) => e.stopPropagation()}>#{r.id}</Link> },
     { title: '版本', dataIndex: 'sop_version', width: 70, render: (_, r) => <Typography.Text className="wm-mono">v{r.sop_version}</Typography.Text> },
     { title: '执行人', dataIndex: 'started_by', width: 140, render: (_, r) => r.started_by || <Typography.Text type="secondary">-</Typography.Text> },
     { title: '步骤数', dataIndex: 'steps', width: 80, align: 'right', render: (_, r) => <Typography.Text className="wm-num">{r.steps ?? 0}</Typography.Text> },

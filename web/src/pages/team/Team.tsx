@@ -597,7 +597,7 @@ export default function Team() {
 
   return (
     <WmPage wide loading={loading}>
-      <p className="wm-team-intro"><Link to="/areas">查看领域与负责人</Link></p>
+      <p className="wm-team-intro"><Link className="wm-tap" to="/areas">查看领域与负责人</Link></p>
       {problem && <Alert className="wm-team-alert" type={problem.type} showIcon message={problem.text} />}
       {notice && <Alert className="wm-team-alert wm-team-note" type="info" showIcon closable onClose={() => setNotice(null)} data-testid="team-notice"
         message={notice} />}

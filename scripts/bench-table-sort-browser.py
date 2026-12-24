@@ -56,6 +56,8 @@ def walk(p):
     def pct(r): return int(r['rate'][:-1]) if r['rate'] else None
 
     pg.goto(f"{M}/use/{cfg['card']}"); main.locator('tr[data-row-key]').first.wait_for()
+    small = pg.evaluate(open('scripts/lib/mouse-targets.js', encoding='utf-8').read(), 'body')
+    check('表头、找的框、翻页、行里的按钮、目录：鼠标点得中的都不小于 32 见方', small == [], small)
 
     print('一、点一下、两下、三下')
     check('没点过：照视图给的次序，哪一列都不算在排', ids(main) == [1, 2, 3, 4, 5] and main.locator('th[aria-sort]').count() == 0, ids(main))

@@ -254,7 +254,7 @@ export default function WorkItems() {
           {hidden.length > 0 && <Typography.Text type="secondary" className="wm-caption" data-testid="work-items-test-hidden">
             {cursor ? `已加载的里藏了 ${hidden.length} 件` : `已藏 ${hidden.length} 件`}</Typography.Text>}
           <Typography.Text type="secondary" className="wm-caption">分组</Typography.Text>
-          <Segmented<Mode> size="small" value={mode} onChange={changeMode} data-testid="work-items-mode"
+          <Segmented<Mode> value={mode} onChange={changeMode} data-testid="work-items-mode"
             options={[{ label: '按状态', value: 'state' }, { label: '按对象', value: 'object' }]} />
         </span>
       </div>

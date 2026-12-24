@@ -50,7 +50,7 @@ export default function BenchMcpRequests() {
             { title: '会话', dataIndex: 'session', width: 130, render: (v: string) => v || '（已删）' },
             { title: '工具', key: 'tools', render: (_: unknown, r) => <>{r.read.map((t) => <Tag key={t} color="processing">{benchToolText(t)} · 只读</Tag>)}{r.write.map((t) => <Tag key={t} color="warning">{benchToolText(t)} · 写</Tag>)}</> },
             { title: '理由', dataIndex: 'reason', render: (v: string) => <span className="wm-bm-wrap">{v}</span> },
-            { title: '办理', key: 'go', width: 120, render: (_: unknown, r) => <Link to={r.to} data-testid="mcp-bench-requests-go">{r.registered ? '去台的授权页' : '去「等你拍板」'}</Link> },
+            { title: '办理', key: 'go', width: 120, fixed: 'right', render: (_: unknown, r) => <Link to={r.to} data-testid="mcp-bench-requests-go">{r.registered ? '去台的授权页' : '去「等你拍板」'}</Link> },
           ]} />
       ) : null}
     </div>

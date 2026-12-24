@@ -48,7 +48,7 @@ export default function McpCallLog({ active, sessions, tools, turn }: { active: 
         <DatePicker showTime aria-label="从哪个时刻往前" placeholder="从现在往前" value={want.until ? dayjs(want.until) : null} onChange={(d) => put({ until: d ? d.toISOString() : '' })} disabledDate={(d) => d.isAfter(dayjs(), 'day')} />
         <Checkbox checked={want.failed} onChange={(e) => put(e.target.checked ? { failed: '1' } : { failed: '', error: '' })}>只看没办成的</Checkbox>
         {want.error ? <Tag closable className="wm-wrap-any" data-testid="mcp-call-reason" onClose={(e) => { e.preventDefault(); put({ error: '' }); }}>原因：{callErrorText(want.error)}</Tag> : null}
-        {any ? <Link to={callLogHref({})} data-testid="mcp-call-clear">去掉条件</Link> : null}
+        {any ? <Link to={callLogHref({})} className="wm-tap" data-testid="mcp-call-clear">去掉条件</Link> : null}
       </Space>
       {error ? <Alert type="error" showIcon className="wm-mb-3" message={`没取到：${error}`} data-testid="mcp-call-error" action={<Button size="small" onClick={() => load(got.rows.length ? got.next : '')}>再试一次</Button>} /> : null}
       <Table<McpCall> rowKey="id" size="small" className="wm-table-narrow" dataSource={got.rows} loading={busy} pagination={false}

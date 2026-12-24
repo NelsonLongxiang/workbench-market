@@ -7,6 +7,7 @@ from playwright.sync_api import sync_playwright
 cfg = json.load(open(sys.argv[1], encoding='utf-8'))
 html = open(cfg['html'], encoding='utf-8').read()
 ORIGIN = 'http://sop.synthetic.test'
+SMALL = open('scripts/lib/mouse-targets.js', encoding='utf-8').read()
 checks = []
 
 
@@ -29,7 +30,7 @@ STATE = """() => [...document.querySelectorAll('[data-field]')].map(el => {
 
 with sync_playwright() as p:
     b = p.chromium.launch(headless=True)
-    pg = b.new_page(viewport={'width': 1440, 'height': 900})
+    pg = b.new_page(viewport={'width': 1366, 'height': 768})
     errors = []
     pg.on('pageerror', lambda e: errors.append(str(e)))
     pg.route('**/*', route)
@@ -44,6 +45,18 @@ with sync_playwright() as p:
     check('A1 跨步字段没有文字时退回字段名', s['period']['name'] == 'period', s['period'])
     check('A2 隔着 <br> 的 <small> 说明关联到 aria-describedby', '选了类型，下面的字段按类型必填' in s['task_type']['desc'] and 'B0 开头 10 位' in s['anchor']['desc'], {k: s[k]['desc'] for k in s})
 
+    seen = lambda: pg.evaluate("() => { const r = document.querySelector('#finish').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }")
+    check('A6 打开时「完成执行」就在屏幕里，页面比一屏长也一样', seen() and pg.evaluate('document.documentElement.scrollHeight > innerHeight'))
+    pg.click('.fl-editor >> text=加一行')
+    box = pg.evaluate("""() => { const i = document.querySelector('[data-field="checked"]'), t = i.nextSibling, g = document.createRange(); g.selectNodeContents(t);
+      return [Math.round(i.getBoundingClientRect().width), Math.round(g.getBoundingClientRect().left - i.getBoundingClientRect().right)]; }""")
+    check('A6 勾选框是一个小方框，挨着自己的文字', box[0] <= 24 and 0 <= box[1] <= 16, box)
+    pg.click('text=已核对来源')
+    check('A6 点文字也能勾上', pg.is_checked('[data-field="checked"]'))
+    small = pg.evaluate(SMALL, 'body')
+    check('A6 能点的都不小于 32×32（含文件清单里的下拉、删除、加一行）', not small, small)
+    pg.click('[aria-label="删除第 1 行"]')
+
     pg.fill('[data-field="anchor"]', 'x')
     pg.click('#finish')
     summary = pg.locator('#fv-summary')
@@ -56,6 +69,9 @@ with sync_playwright() as p:
     check('A2 错误提示也关联到 aria-describedby（说明不丢）', 'ASIN 为 B0 开头的 10 位' in s['anchor']['desc'] and 'B0 开头 10 位' in s['anchor']['desc'], s['anchor']['desc'])
     items.nth(next(i for i, t in enumerate(texts) if t.startswith('锚 ASIN'))).click()
     check('A3 点汇总里的一项跳到对应控件', pg.evaluate("document.activeElement && document.activeElement.getAttribute('data-field')") == 'anchor')
+    small = pg.evaluate(SMALL, 'body')
+    check('A6 汇总里的每一项也点得中', not small, small)
+    check('A6 跳过去以后「完成执行」还在屏幕里', seen())
 
     pg.select_option('[data-field="task_type"]', '单商品研究')
     pg.fill('[data-field="anchor"]', 'B0TEST0001')

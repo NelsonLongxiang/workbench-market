@@ -206,7 +206,7 @@ export default function Access() {
       { title: '概览说明', key: 'covered', render: (_v, g) => <>{group.covered.has(g.id)
         ? <Tag data-testid="acc-covered">已由属主 · 全部覆盖（#{group.covered.get(g.id)}）</Tag>
         : null}{closing.has(g.id) && <Tag color="warning" data-testid="acc-closure-pending">待收口：迁移补的</Tag>}</> },
-      { title: '操作', key: 'revoke', width: 96, render: (_v, g) => !canRevoke ? null : closing.get(g.id) === 'migration'
+      { title: '操作', key: 'revoke', width: 96, fixed: 'right', render: (_v, g) => !canRevoke ? null : closing.get(g.id) === 'migration'
           ? <Button size="small" danger onClick={() => setRevoking({ grant: g, defaultReason: migrationCloseReason(group.covered.get(g.id)!), titlePrefix: '收口迁移补的授予' })} data-testid="acc-close-migration">一键收口</Button>
         : ['active', 'draft', 'pending'].includes(g.status)
           ? <Button size="small" danger onClick={() => setRevoking({ grant: g })} data-testid="acc-revoke">收回</Button>

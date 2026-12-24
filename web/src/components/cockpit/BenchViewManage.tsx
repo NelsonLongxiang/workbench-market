@@ -81,7 +81,7 @@ function BenchViewManage({ cockpit, open, onClose, onSaved }: CockpitViewsParams
             {mine.length === 0 ? <div className="wm-ck-bv-none">还没有视图。</div> : <div className="wm-ck-bv-list">
               {mine.map((x, n) => <div key={x.i} className="wm-ck-bv-row" data-testid="ck-bv-row" data-ref={x.i}>
                 <span className="wm-ck-bv-row-name">{name(x)}</span>
-                <Segmented size="small" options={TABS} value={x.tab} disabled={saving} onChange={(v) => void save(retabRef(benchViewRefs, panels, x.i, v as Tab))} />
+                <Segmented options={TABS} value={x.tab} disabled={saving} onChange={(v) => void save(retabRef(benchViewRefs, panels, x.i, v as Tab))} />
                 <Button size="small" type="text" icon={<ArrowUpOutlined />} aria-label="往前挪" disabled={saving || n === 0} onClick={() => void save(moveRef(benchViewRefs, panels, x.i, -1))} />
                 <Button size="small" type="text" icon={<ArrowDownOutlined />} aria-label="往后挪" disabled={saving || n === mine.length - 1} onClick={() => void save(moveRef(benchViewRefs, panels, x.i, 1))} />
                 <Button size="small" type="text" danger disabled={saving} onClick={() => void save(removeRef(benchViewRefs, panels, x.i))}>移除</Button>

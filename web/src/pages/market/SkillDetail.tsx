@@ -97,7 +97,7 @@ export default function SkillDetail() {
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={s.text}>
           <Space>
             {s.kind === 'error' && <Button icon={<ReloadOutlined />} onClick={() => void load()}>再试一次</Button>}
-            <Link to="/market?k=技能">回到工作台市场</Link>
+            <Link className="wm-tap" to="/market?k=技能">回到工作台市场</Link>
           </Space>
         </Empty>
       </Card>}

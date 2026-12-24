@@ -63,14 +63,14 @@ export function KnowledgeBody({ itemKey, panel = false, frame }: {
             return <List.Item key={i} data-testid="kn-evidence-row">
               <Space direction="vertical" size={4} className="wm-w-full">
                 <Space size={8}>{stanceLabel(e.stance) && <Tag color={e.stance === 'refutes' ? 'error' : 'success'}>{stanceLabel(e.stance)}</Tag>}
-                  {e.source?.title && (url ? <a href={url} target="_blank" rel="noopener noreferrer">{e.source.title}</a> : <Typography.Text type="secondary">{e.source.title}</Typography.Text>)}</Space>
+                  {e.source?.title && (url ? <a href={url} target="_blank" rel="noopener noreferrer" className="wm-tap">{e.source.title}</a> : <Typography.Text type="secondary">{e.source.title}</Typography.Text>)}</Space>
                 <blockquote className="wm-kn-quote">{e.quote}</blockquote>
                 {e.note && <Typography.Text type="secondary">{e.note}</Typography.Text>}
               </Space>
             </List.Item>;
           }} />
         </Card>}
-        {!panel && <Link to="/knowledge" data-testid="kn-back">← 回经验库</Link>}
+        {!panel && <Link to="/knowledge" className="wm-tap" data-testid="kn-back">← 回经验库</Link>}
       </Space>
     </div>;
   }

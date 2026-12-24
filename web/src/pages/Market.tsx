@@ -205,6 +205,7 @@ export default function Market() {
       title: '启用',
       dataIndex: 'enabled',
       width: 70,
+      fixed: 'right',
       render: (_, w) => (
         <Switch
           size="small"

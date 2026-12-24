@@ -237,7 +237,7 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
       {gc.lines.map((l, i) => <Typography.Text key={i} type="secondary">{l}</Typography.Text>)}
       {gc.warn && <Typography.Text type="warning">{gc.warn}</Typography.Text>}
       {gc.opens && <Typography.Text type="warning" data-testid="decision-grant-opens">{gc.opens}</Typography.Text>}
-      {gc.cardLink && <Link to={gc.cardLink} data-testid="decision-grant-card">看这张卡片 →</Link>}
+      {gc.cardLink && <Link to={gc.cardLink} className="wm-tap" data-testid="decision-grant-card">看这张卡片 →</Link>}
     </div>}
     {cc && <div className="wm-decision-lines" data-testid="decision-change">
       {cc.lines.map((l, i) => <Typography.Text key={i} type="secondary">{l}</Typography.Text>)}

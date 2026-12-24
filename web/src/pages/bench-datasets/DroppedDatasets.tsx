@@ -27,7 +27,7 @@ export function DroppedDatasets({ bench, list, onChanged }: { bench: string; lis
         { title: '数据集', dataIndex: 'name', render: (v: string, d) => <div className="wm-ds-name">{d.title ? <span>{d.title}</span> : null}<Typography.Text code>{v}</Typography.Text></div> },
         { title: '行数', dataIndex: 'rows', width: 100, align: 'right' as const, render: (v: number) => v.toLocaleString() },
         { title: '什么时候删的', dataIndex: 'at', width: 190, render: (v: number, d) => <div className="wm-ds-when"><span>{new Date(v).toLocaleString()}</span><Typography.Text type="secondary" ellipsis={{ tooltip: d.by }}>{d.by}</Typography.Text></div> },
-        { title: '', key: 'op', width: 110, align: 'right' as const, render: (_: unknown, d) => <Popconfirm title={`找回「${d.title || d.name}」？`} description={`${d.rows.toLocaleString()} 行放回来，占一个位置${d.title ? '' : '。删的时候没记下名称和说明，找回后要自己补上'}`} okText="找回" cancelText="算了" onConfirm={() => void back(d)}>
+        { title: '', key: 'op', width: 110, align: 'right' as const, fixed: 'right' as const, render: (_: unknown, d) => <Popconfirm title={`找回「${d.title || d.name}」？`} description={`${d.rows.toLocaleString()} 行放回来，占一个位置${d.title ? '' : '。删的时候没记下名称和说明，找回后要自己补上'}`} okText="找回" cancelText="算了" onConfirm={() => void back(d)}>
           <Button size="small" loading={busy === d.name} disabled={!!busy && busy !== d.name} data-testid="dataset-undrop" data-name={d.name}>找回…</Button>
         </Popconfirm> },
       ]} />

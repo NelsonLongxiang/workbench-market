@@ -78,11 +78,11 @@ export default function WorkbenchDetail() {
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={s.text}>
           <Space>
             {s.kind === 'error' && <Button icon={<ReloadOutlined />} onClick={() => void load()}>再试一次</Button>}
-            <Link to="/market">回到工作台市场</Link>
+            <Link className="wm-tap" to="/market">回到工作台市场</Link>
           </Space>
         </Empty>
       </Card>}
-      {hidden && <Card data-testid="wbd-disabled"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="这个台已经停用，现在打不开。"><Link to="/market">回到工作台市场</Link></Empty></Card>}
+      {hidden && <Card data-testid="wbd-disabled"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="这个台已经停用，现在打不开。"><Link className="wm-tap" to="/market">回到工作台市场</Link></Empty></Card>}
       {w && !hidden && <Flex vertical gap="middle">
         <Card data-testid="wbd-main">
           <Flex vertical gap="middle">

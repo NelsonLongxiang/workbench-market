@@ -68,6 +68,8 @@ if (framedByMarket(window as unknown as Parameters<typeof framedByMarket>[0])) {
               borderRadiusSM: parseInt(T.rounded.sm, 10),
               borderRadiusLG: parseInt(T.rounded.lg, 10),
               controlHeight: parseInt(T.components['button-primary'].height, 10),
+              // 小号也不小于 32（属主 2026-12-24 的 OA 产品设计规范）；antd 自己推的是 27
+              controlHeightSM: parseInt(T.components['button-small'].height, 10),
               fontFamily: T.typography['family-sans'],
               fontSize: parseInt(T.typography.body.fontSize, 10),
             },

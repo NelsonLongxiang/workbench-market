@@ -184,7 +184,7 @@ body .ant-tag.wm-wrap-any { white-space: normal; }
 .wm-panel-actions {
   margin-left: auto;
   display: inline-flex;
-  gap: var(--wm-space-3);
+  margin-right: -9px;
   color: var(--wm-color-text-secondary);
   cursor: default;
 }
@@ -197,14 +197,17 @@ body .ant-tag.wm-wrap-any { white-space: normal; }
   cursor: pointer;
 }
 
+.wm-panel-actions a,
 .wm-panel-act-btn {
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 0;
   background: transparent;
   font: inherit;
   line-height: 1;
-  display: inline-flex;
-  align-items: center;
+  display: inline-grid;
+  place-items: center;
 }
 
 .wm-panel-actions .anticon:hover,
@@ -319,6 +322,7 @@ body .ant-tag.wm-wrap-any { white-space: normal; }
 .wm-use-crumbs li:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .wm-use-bar > .ant-btn, .wm-use-bar > .wm-use-brand { flex: none; }
 .wm-use-crumbs a, .wm-use-crumbs .ant-breadcrumb-separator { color: var(--wm-color-nav-text) !important; }
+.wm-use-crumbs li a { height: 32px !important; line-height: 32px; }
 .wm-use-crumbs a:hover { color: var(--wm-color-nav-text-active) !important; background: transparent !important; }
 .wm-use-crumbs [aria-current=page] { color: var(--wm-color-nav-text-active); }
 .wm-use-crumbs .wm-use-title { white-space: nowrap; }
@@ -367,7 +371,7 @@ body .ant-tag.wm-wrap-any { white-space: normal; }
 .wm-toc { position: sticky; top: 0; max-height: calc(100vh - 160px); overflow-y: auto; padding: var(--wm-space-2) 0; font-size: var(--wm-font-size-caption); }
 .wm-toc-title { color: var(--wm-color-text-secondary); padding: 0 var(--wm-space-2) var(--wm-space-1); }
 .wm-toc ul { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--wm-color-border); }
-.wm-toc li a { display: block; padding: 2px var(--wm-space-2); margin-left: -1px; border-left: 2px solid transparent; color: var(--wm-color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wm-toc li a { display: block; padding-inline: var(--wm-space-2); margin-left: -1px; border-left: 2px solid transparent; color: var(--wm-color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wm-toc li.wm-toc-l2 a { padding-left: var(--wm-space-4); }
 .wm-toc li.wm-toc-l3 a { padding-left: var(--wm-space-6); }
 .wm-toc li a:hover { color: var(--wm-color-text); }
@@ -406,7 +410,7 @@ body .ant-tag.wm-wrap-any { white-space: normal; }
 .wm-review-editor-actions { display: flex; justify-content: flex-end; gap: var(--wm-space-2); margin-top: var(--wm-space-4); }
 .wm-review-error { color: var(--wm-color-danger-text); }
 .wm-review-history { margin-top: var(--wm-space-4); padding: var(--wm-space-3) var(--wm-space-4); background: var(--wm-color-surface); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); overflow-wrap: anywhere; }
-.wm-review-history summary { cursor: pointer; font-weight: var(--wm-font-weight-subtitle); }
+.wm-review-history summary { font-weight: var(--wm-font-weight-subtitle); }
 .wm-rp-groups { display: flex; flex-direction: column; gap: var(--wm-space-4); }
 .wm-rp-group { background: var(--wm-color-surface); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); padding: var(--wm-space-4); }
 .wm-rp-group-head { display: flex; align-items: baseline; gap: var(--wm-space-3); flex-wrap: wrap; }
@@ -447,7 +451,7 @@ body .ant-tag.wm-wrap-any { white-space: normal; }
 .wm-rp-resp-who { font-weight: var(--wm-font-weight-subtitle); }
 .wm-rp-reason { margin: var(--wm-space-1) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .wm-rp-replaced .wm-rp-reason { text-decoration: line-through; color: var(--wm-color-text-secondary); }
-.wm-rp-olds summary { cursor: pointer; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+.wm-rp-olds summary { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
 .wm-rp-olds details[open] > summary { margin-bottom: var(--wm-space-2); }
 .wm-rp-fresh { animation: wm-rp-flash 2s ease-out; }
 @keyframes wm-rp-flash { from { background: var(--wm-color-warning-bg); border-color: var(--wm-color-warning); } to { background: var(--wm-color-page); border-color: var(--wm-color-border); } }
@@ -693,7 +697,8 @@ body { background: var(--wm-color-page); }
   display: flex; align-items: center; justify-content: space-between;
   padding: var(--wm-space-4) var(--wm-space-3) var(--wm-space-1); font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary);
 }
-.wm-nav-sec-act { color: var(--wm-color-text-secondary); }
+.wm-nav-sec-act { display: grid; place-items: center; width: 32px; height: 32px; margin: -8px -10px -8px 0; border-radius: var(--wm-radius-md); color: var(--wm-color-text-secondary); }
+.wm-nav-sec-act:hover { background: var(--wm-color-nav-item-active-bg); color: var(--wm-color-text); }
 .wm-nav-sub {
   display: flex; align-items: center; gap: var(--wm-space-2); height: 32px; padding: 0 var(--wm-space-3);
   border-radius: var(--wm-radius-md); color: var(--wm-color-nav-text); font-size: var(--wm-font-size-caption);
@@ -754,7 +759,7 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
   .wm-tile-go { display: none; }
 }
 /* 全景：每类只列前几条，多出来的入口 */
-.wm-more-link { display: inline-block; margin: var(--wm-space-2) 0 var(--wm-space-4); font-size: var(--wm-font-size-body-sm); }
+.wm-more-link { display: inline-block; margin: 2px 0 10px; font-size: var(--wm-font-size-body-sm); }
 /* 在走的线读到了却是 0 条：收成一行（产品形态研究 S4） */
 .wm-lines-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--wm-space-1) var(--wm-space-3); margin: 0 0 var(--wm-space-4); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); }
 .wm-lines-line .ant-btn-link { padding: 0; height: auto; }
@@ -782,7 +787,7 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 /* 标题放不下时照模板正常折行：标题行可以换行，按钮放不下先挪到下一行，所以标题不会被挤成一字一行 */
 .wm-top-title { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: var(--wm-font-size-title); line-height: var(--wm-line-height-title); font-weight: var(--wm-font-weight-title); color: var(--wm-color-text); }
 .wm-top-crumb { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: var(--wm-font-size-title); line-height: var(--wm-line-height-title); font-weight: var(--wm-font-weight-title); color: var(--wm-color-text-secondary); }
-.wm-top-crumb a { color: var(--wm-color-text-secondary); font-weight: var(--wm-font-weight-body-strong); }
+.wm-top-crumb a { display: inline-flex; align-items: center; min-height: 32px; color: var(--wm-color-text-secondary); font-weight: var(--wm-font-weight-body-strong); }
 .wm-top-crumb b { color: var(--wm-color-text); }
 .wm-top-sep { margin: 0 var(--wm-space-2); }
 .wm-top-sub { order: 3; flex: 1 0 100%; min-width: 0; font-size: var(--wm-font-size-body-sm); line-height: var(--wm-line-height-body-sm); color: var(--wm-color-text-secondary); }
@@ -985,7 +990,6 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-decision-more { margin-left: auto; }
 .wm-decision-lines { display: flex; flex-direction: column; gap: var(--wm-space-1); font-size: var(--wm-font-size-caption); }
 .wm-ended { margin: 0 0 var(--wm-space-2); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
-.wm-ended summary { cursor: pointer; padding: var(--wm-space-1) 0; }
 .wm-ended ul { margin: var(--wm-space-1) 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: var(--wm-space-2) var(--wm-space-6); }
 .wm-ended li { display: flex; gap: var(--wm-space-2); align-items: baseline; }
 .wm-ended b { color: var(--wm-color-text); font-weight: var(--wm-font-weight-body); }
@@ -1120,7 +1124,7 @@ body .wm-bb-table .ant-table .ant-table-tbody > tr.wm-bb-note > td { padding: va
 .wm-bb-progress-nums { display: flex; align-items: baseline; gap: var(--wm-space-1); }
 .wm-bb-row-click { cursor: pointer; }
 .wm-bb-actions { white-space: nowrap; }
-.wm-bb-row-detail { border: none; background: none; padding: 0 var(--wm-space-2); font: inherit; line-height: inherit; color: var(--wm-color-primary); cursor: pointer; border-radius: var(--wm-radius-sm); }
+.wm-bb-row-detail { border: none; background: none; min-height: 32px; margin-block: -5px; padding: 0 var(--wm-space-2); font: inherit; line-height: inherit; color: var(--wm-color-primary); cursor: pointer; border-radius: var(--wm-radius-sm); }
 .wm-bb-row-detail:hover { color: var(--wm-color-primary-hover); }
 .wm-bb-row-detail:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: -1px; }
 .wm-bb-row-detail:disabled { color: var(--wm-color-text-disabled); cursor: not-allowed; }
@@ -1175,7 +1179,7 @@ body .wm-bb-table .ant-table .ant-table-tbody > tr.wm-bb-note > td { padding: va
 .wm-rec-details { border-top: 1px dashed var(--wm-color-border); padding-top: var(--wm-space-2); }
 .wm-rec-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-3); margin-top: auto; }
 .wm-rec-toggle { border: none; background: none; padding: 0; color: var(--wm-color-primary); cursor: pointer; font-size: var(--wm-font-size-caption); }
-.wm-rec-link { color: var(--wm-color-primary); font-size: var(--wm-font-size-caption); }
+.wm-rec-link { display: inline-block; color: var(--wm-color-primary); font-size: var(--wm-font-size-caption); }
 .wm-rec-toggle:focus-visible, .wm-rec-link:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; border-radius: var(--wm-radius-sm); }
 .wm-rec-link-invalid { color: var(--wm-color-text-disabled); font-size: var(--wm-font-size-caption); }
 /* 图片列（docs/image-step1.md 用例 9）：表格 48px 见方、记录卡 160px 高占满宽，裁切不变形；取不到时虚线占位 */
@@ -1245,13 +1249,13 @@ button.wm-view:focus-visible { outline: 3px solid var(--wm-color-focus); outline
 .wm-ck-mid { display: grid; min-height: 0; min-width: 0; }
 .wm-ck-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); background: var(--wm-color-surface); overflow: hidden; }
 .wm-ck-pane-h { display: flex; align-items: center; gap: var(--wm-space-1); height: 36px; flex: none; padding: 0 var(--wm-space-2); border-bottom: 1px solid var(--wm-color-border); }
-.wm-ck-tab { height: 28px; padding: 0 var(--wm-space-2); border: 0; border-radius: var(--wm-radius-md); background: transparent; color: var(--wm-color-text-secondary); font: inherit; font-size: var(--wm-font-size-caption); cursor: pointer; display: inline-flex; align-items: center; gap: var(--wm-space-1); }
+.wm-ck-tab { height: 32px; padding: 0 var(--wm-space-2); border: 0; border-radius: var(--wm-radius-md); background: transparent; color: var(--wm-color-text-secondary); font: inherit; font-size: var(--wm-font-size-caption); cursor: pointer; display: inline-flex; align-items: center; gap: var(--wm-space-1); }
 .wm-ck-tab.on { color: var(--wm-color-text); font-weight: var(--wm-font-weight-body-strong); background: var(--wm-color-page); }
 /* 驾驶舱列表上的删除：平时是次要色图标，悬停才变成出错红（研究第一轮 S6） */
 body .ant-btn.wm-ck-del { color: var(--wm-color-text-secondary); }
 body .ant-btn.wm-ck-del:hover, body .ant-btn.wm-ck-del:focus-visible { color: var(--wm-color-danger-text); }
 .wm-ck-tab-n { min-width: 16px; padding: 0 4px; border-radius: var(--wm-radius-full); background: var(--wm-color-warning-bg); color: var(--wm-color-warning-text); font-size: var(--wm-font-size-caption); line-height: 16px; text-align: center; }
-.wm-ck-max { margin-left: auto; width: 28px; height: 28px; border: 0; border-radius: var(--wm-radius-md); background: transparent; color: var(--wm-color-text-secondary); cursor: pointer; }
+.wm-ck-max { margin-left: auto; width: 32px; height: 32px; border: 0; border-radius: var(--wm-radius-md); background: transparent; color: var(--wm-color-text-secondary); cursor: pointer; }
 .wm-ck-max:hover { background: var(--wm-color-page); color: var(--wm-color-text); }
 .wm-ck-pane-b { flex: 1; min-height: 0; overflow: auto; }
 .wm-ck-split { background: transparent; touch-action: none; }
@@ -1345,7 +1349,6 @@ body .ant-btn.wm-ck-del:hover, body .ant-btn.wm-ck-del:focus-visible { color: va
 .wm-chat-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .wm-chat-link { min-height: 32px; margin-inline: calc(-1 * var(--wm-space-2)); padding: 0 var(--wm-space-2); border: 0; background: none; color: var(--wm-color-primary); cursor: pointer; font: inherit; font-size: var(--wm-font-size-body-sm); }
 .wm-chat-notes { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
-.wm-chat-notes summary { line-height: 32px; cursor: pointer; }
 .wm-chat-notes pre { margin: var(--wm-space-2) 0 0; padding: var(--wm-space-2) var(--wm-space-3); border-radius: var(--wm-radius-md); background: var(--wm-color-page); white-space: pre-wrap; overflow-wrap: anywhere; }
 .wm-chat-problem { margin-top: var(--wm-space-3); padding: var(--wm-space-2) var(--wm-space-3); border-radius: var(--wm-radius-md); background: var(--wm-color-warning-bg); color: var(--wm-color-warning-text); }
 .wm-chat-latest { position: sticky; bottom: calc(var(--wm-chat-seat, 0px) + var(--wm-space-2)); display: block; margin: var(--wm-space-2) auto 0; box-shadow: var(--wm-shadow-1); }
@@ -1401,3 +1404,36 @@ body .ant-btn.wm-ck-del:hover, body .ant-btn.wm-ck-del:focus-visible { color: va
 .wm-ss-say > .ant-segmented { margin-left: auto; }
 @media (max-width: 991px) { .wm-page.wm-ss { height: auto; } .wm-ss-two { grid-template-columns: minmax(0, 1fr); } .wm-ss-two > .wm-box { max-height: 80vh; } }
 
+/* ---------- 看得见、点得到（属主 2026-12-24 的 OA 产品设计规范：鼠标目标不小于 32×32，不藏到悬停才出现） ----------
+   小号按钮、下拉、页码的高度在主题里定（DESIGN.md 的 button-small）。这里管两样，放在最后，压过上面各处的 padding：
+   一、文字样子的按钮、链接和折叠标题：上下各补一截内边距，正好 32 高；夹在行里的再用一样多的负外边距收回来，版面不动。
+   二、组件库自己画得小的、悬停才出现的几样。antd 的样式后注入，前面加 body 压过它。
+   pnpm run test:ui 每页都量真正点得中的范围（scripts/lib/mouse-targets.js） */
+summary, .wm-tap, .wm-decision-more, .wm-sec-more, .wm-more-link, .wm-toc li a, .wm-review-group-toggle, .wm-bb-sort, .wm-rec-toggle, .wm-rec-link { padding-block: calc((32px - 1lh) / 2); }
+.wm-tap, .wm-decision-more, .wm-sec-more, .wm-review-group-toggle, .wm-bb-sort, .wm-rec-toggle, .wm-rec-link { margin-block: calc((1lh - 32px) / 2); }
+.wm-tap, .wm-rec-toggle { display: inline-block; min-width: 32px; }
+summary { cursor: pointer; }
+/* 表格里的链接还是行内的：上下的内边距不占行高，只把点得到的范围撑开 */
+body .ant-table-cell a:not(.ant-btn, .wm-tap) { padding-block: 9px; }
+body .ant-checkbox-wrapper, body .ant-radio-wrapper { padding-block: 5px; }
+body .ant-table-cell .ant-checkbox-wrapper { margin-block: -5px; }
+body .ant-table-selection-column .ant-checkbox-wrapper { margin-inline: -7px; padding-inline: 7px; }
+body .ant-switch::after { position: absolute; top: 50%; left: 50%; width: max(100%, 32px); height: 32px; transform: translate(-50%, -50%); content: ''; }
+body .ant-typography-copy { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin-block: -5px; margin-inline-start: 0; }
+body .ant-tabs-tab { justify-content: center; min-width: 32px; }
+body .ant-drawer-close { width: 32px; height: 32px; }
+body .ant-alert .ant-alert-close-icon { width: 32px; height: 32px; margin: -5px -8px -5px 0; }
+body .ant-tag .ant-tag-close-icon { margin: -11px -11px -11px -4px; padding: 11px; }
+body .ant-input-affix-wrapper .ant-input-clear-icon { width: 32px; height: 32px; margin: -5px -8px -5px 0; }
+/* 选了东西，「清除」就一直在，不等鼠标移上去；原来那个位置的箭头、日历图标让开 */
+body .ant-select .ant-select-clear, body .ant-picker .ant-picker-clear { display: grid; place-items: center; top: 0; inset-inline-end: 0; width: 32px; height: 100%; margin-top: 0; transform: none; opacity: 1; color: var(--wm-color-text-secondary); }
+body .ant-select:has(> .ant-select-clear) > .ant-select-arrow, body .ant-picker:has(.ant-picker-clear) .ant-picker-suffix { opacity: 0; }
+/* 展开行的小方块：按钮 33 见方（方块 17，四边各让出 8），行高不变；加减号照组件库自己的转 */
+body .ant-table-wrapper .ant-table-row-expand-icon, body .ant-table-wrapper .ant-table-row-expand-icon-cell .ant-table-row-expand-icon {
+  --wm-expand-line: var(--wm-color-border-strong);
+  width: 33px; height: 33px; margin: -5.5px -8.5px; padding: 1px; border: 8px solid transparent; border-radius: 13px; transform: none; vertical-align: top;
+  background: linear-gradient(var(--wm-color-surface) 0 0) content-box, linear-gradient(var(--wm-expand-line) 0 0) padding-box;
+}
+body .ant-table-wrapper .ant-table-row-expand-icon-cell .ant-table-row-expand-icon:is(:hover, :focus, :active) { --wm-expand-line: var(--wm-color-primary); border-color: transparent; color: var(--wm-color-primary); }
+body .ant-table-wrapper .ant-table-row-expand-icon::before { top: 8px; inset-inline: 4px; }
+body .ant-table-wrapper .ant-table-row-expand-icon::after { inset-block: 4px; inset-inline-start: 8px; }
