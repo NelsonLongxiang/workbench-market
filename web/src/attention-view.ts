@@ -108,10 +108,14 @@ export function hostDecideAt(item: { source: string; detail?: unknown }): string
     return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null;
   } catch { return null; }
 }
-/** 能动手：有当场的答法，或者是带宿主拍板地址的决策卡 */
-const actionable = (x: AttentionItem, choicesOf: (x: AttentionItem) => string[]): boolean => choicesOf(x).length > 0 || hostDecideAt(x) !== null;
+/** 报告治理的请求：确认、驳回在「等你拍板」页最上面那一栏里（ReportGovernanceInbox），那一页的清单不重复列 */
+export const REPORT_GOVERNANCE_SOURCE = 'report-governance';
+/** 就在「等你拍板」页上办的：报告治理的请求、报告模板的复核。条目不带答法，去处就是那一页 */
+const doneOnAttention = (x: Pick<AttentionItem, 'link'>): boolean => /^\/attention(?:[?#]|$)/.test(x.link || '');
+/** 能动手：有当场的答法，或者是带宿主拍板地址的决策卡，或者就在「等你拍板」页上办 */
+const actionable = (x: AttentionItem, choicesOf: (x: AttentionItem) => string[]): boolean => choicesOf(x).length > 0 || hostDecideAt(x) !== null || doneOnAttention(x);
 
-/** 算不算「等你拍板」只有这一个判法：轮到你、而且能动手（当场办，或去宿主拍板）。侧栏角标、全景、事项列表都用它 */
+/** 算不算「等你拍板」只有这一个判法：轮到你、而且能动手（当场办，去宿主拍板，或在「等你拍板」页上办）。侧栏角标、全景、事项列表都用它 */
 export const isMyDecision = (x: AttentionItem, choicesOf: (x: AttentionItem) => string[]): boolean => isMine(x) && actionable(x, choicesOf);
 
 /** 「等你拍板」的件数——侧栏角标、总结句、卡片区的数都用它 */

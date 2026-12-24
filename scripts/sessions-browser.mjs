@@ -81,7 +81,9 @@ const answers = (name) => ({
   '/__dsh_a2a/user/session': ({ query }) => {
     if (down.has(name)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
     const all = short(query.id), to = Math.min(Number(query.before ?? all.length), all.length), from = Math.max(0, to - Number(query.limit ?? 30));
-    return [200, { total: all.length, from, to, stale: false, entries: all.slice(from, to) }];
+    // 照真节点的样子：要了 lines=keep 才留换行，没要就压成一行（表格、列表就画不出来了）
+    const as = (e) => (query.lines === 'keep' ? e : { ...e, text: e.text.replace(/\s+/g, ' ').trim() });
+    return [200, { total: all.length, from, to, stale: false, entries: all.slice(from, to).map(as) }];
   },
   '/__dsh_a2a/user/session/prompt': ({ body }) => {
     const all = short(body.id);

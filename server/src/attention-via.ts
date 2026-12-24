@@ -49,7 +49,7 @@ export async function viaBegin(req: express.Request, source: string, sourceId: s
 export async function viaSettle(req: express.Request, plan: ViaPlan | null, status: number, body: unknown, rememberActor: (req: express.Request) => Promise<{ actor: JudgedActor }>): Promise<Record<string, unknown> | undefined> {
   if (!plan || status < 200 || status >= 300) return undefined;
   if (plan.key) {
-    try { svc<AttentionService>('attention').recordAnswered(plan.source, plan.key, plan.answer, plan.by, status, body); }
+    try { svc<AttentionService>('attention').recordAnswered(plan.source, plan.key, plan.answer, plan.by, status, body, plan.title); }
     catch (e) { console.warn(JSON.stringify({ source: 'attention', event: 'attention-via-record-failed', from: plan.source, answer: plan.answer, error: String((e as Error)?.message ?? e).slice(0, 200), at: new Date().toISOString() })); }
   }
   if (!plan.remember) return undefined;

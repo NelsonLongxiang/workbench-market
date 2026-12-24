@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Card, Space, Typography } from 'antd';
-import { getReportGovernanceInbox, decideReportGovernance } from '../api';
+import { ATTENTION_CHANGED, attentionChanged, getReportGovernanceInbox, decideReportGovernance } from '../api';
 import { useDialog } from '../cordis-shell/ShellContext';
 import type { ReportGovernanceDecideParams } from './ReportGovernanceDecideDialog';
 
@@ -34,13 +34,11 @@ const actionText = {
   'template-publish': { confirm: '确认发版', question: '确认发布这个模板版本？', done: '报告模板已发布，生效版本保持原样。' },
 };
 
-/** onCount：有几件在等，页面拿去写总结句（不能一边等着人确认，一边说没有要拍板的） */
-export default function ReportGovernanceInbox({ onCount }: { onCount: (n: number) => void }) {
+export default function ReportGovernanceInbox() {
   const [rows, setRows] = useState<Proposal[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
-  useEffect(() => onCount(rows.length), [rows.length, onCount]);
   const { show: showDecide, close: closeDecide } = useDialog<ReportGovernanceDecideParams>('report-governance-decide');
   useEffect(() => () => closeDecide(), [closeDecide]);
   const load = useCallback(async (after = 0, signal?: AbortSignal) => {
@@ -59,7 +57,10 @@ export default function ReportGovernanceInbox({ onCount }: { onCount: (n: number
   useEffect(() => {
     const controller = new AbortController();
     void load(0, controller.signal);
-    return () => controller.abort();
+    // 「关注」重读的时候跟着重读：总结句和角标数了它，这里就得有它；读完才放开按钮
+    const again = () => { void load(0, controller.signal).then(() => setBusy(null)); };
+    window.addEventListener(ATTENTION_CHANGED, again);
+    return () => { controller.abort(); window.removeEventListener(ATTENTION_CHANGED, again); };
   }, [load]);
   const act = async (row: Proposal, action: 'confirm' | 'reject') => {
     setBusy(row.id);
@@ -71,7 +72,7 @@ export default function ReportGovernanceInbox({ onCount }: { onCount: (n: number
       const labels: Record<string, string> = { pending: '正在对账，请稍后再查。', confirmed: actionText[row.op].done, rejected: '请求已驳回。', expired: '请求已过期。', conflict: '授权或冻结目标已变化，需要重新提案。' };
       setMessage({ error: result.status === 'conflict' || result.status === 'expired', text: labels[result.status] ?? '请求状态已更新。' });
     } catch (error) { setMessage({ error: true, text: (error as Error).message }); }
-    finally { await load(); setBusy(null); }
+    finally { attentionChanged(); }
   };
   if (!rows.length && next === null && !message) return null;
   return <section aria-label="报告治理待确认">

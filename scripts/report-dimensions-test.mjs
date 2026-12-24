@@ -654,6 +654,13 @@ try {
       const missingArea = await propose('governance-register', { area: 'absent-area' });
       const badArgs = await propose('governance-register', { area_status: 'active' });
       const countBefore = counts(A);
+      // 「关注」里的同一批请求（侧栏角标、全景、「等你拍板」页数的都是它）：谁看得到，和确认入口同一个判法
+      const board = async who => (await who.go('GET', '/api/attention')).json?.items?.filter(row => row.source === 'report-governance') ?? null;
+      const boardOf = async (who, id) => (await board(who))?.find(row => row.source_id === id);
+      const everyone = { olga, mona, sam, tom, nina, leo, rex, ria, sid, cal };
+      const seen = async () => Object.fromEntries(await Promise.all(Object.entries(everyone).map(async ([name, who]) =>
+        [name, { board: (await board(who))?.map(row => row.source_id) ?? null, inbox: ((await who.go('GET', '/api/report-governance/inbox')).json?.proposals ?? []).map(row => row.id) }])));
+      const nothingYet = await seen();
       const pending = await propose('governance-register');
       const mcp = await A.remote('POST', '/mcp', { headers, json: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
         name: 'invoke', arguments: { target: 'report.governance-propose', args: {
@@ -668,9 +675,22 @@ try {
       const confirm = (actor, id, digest) => actor.go('POST', '/api/report-governance/inbox/' + id + '/confirm', { json: { snapshot_sha256: digest } });
       const frozen = await inbox(pending.json?.id);
       if (!frozen) throw Error('登记提案未出现：' + JSON.stringify(pending));
+      const waiting = await seen();
+      const card = await boardOf(rex, frozen.id);
+      const anonymous = await A.remote('GET', '/api/attention');
+      const agentBoard = await A.remote('GET', '/api/attention', { headers });
       const noPermission = await confirm(mona, frozen.id, frozen.snapshot_sha256);
       const wrongDigest = await confirm(rex, frozen.id, 'b'.repeat(64));
       const created = await confirm(rex, frozen.id, frozen.snapshot_sha256);
+      const settled = await seen();
+      check(Object.values(nothingYet).every(x => same(x, { board: [], inbox: [] })) && same(waiting.rex, { board: [frozen.id], inbox: [frozen.id] }) &&
+        Object.values(waiting).every(x => same(x.board, x.inbox)) && ['mona', 'tom', 'nina', 'sid', 'cal'].every(name => same(waiting[name].board, [])) &&
+        Object.values(settled).every(x => same(x, { board: [], inbox: [] })),
+        'RGC1 等确认的请求在「关注」里：能确认的人各有一件，不能确认的人一件也没有，和确认入口逐人一致；办完就都没有了', { nothingYet, waiting, settled });
+      check(card?.title === '登记报告维度：己领域 · 合成维度' && card.category === 'review' && card.link === '/attention' && card.mine === true && same(card.answers, []) &&
+        card.waiting_for === 'user:ria' && !JSON.stringify(card).includes(frozen.snapshot_sha256) && !('frozen' in card) &&
+        [anonymous, agentBoard].every(r => !r.text.includes(frozen.id + '"') && !r.text.includes('登记报告维度')),
+        'RGC2 一句话说清是哪件事、谁提的，去处是「等你拍板」；冻结的内容和摘要不带出去，没登录的和提请求的会话都读不到', { card, anonymous: anonymous.status, agentBoard: agentBoard.status });
       const again = await confirm(rex, frozen.id, frozen.snapshot_sha256);
       const read = await rex.go('GET', '/api/report-dimensions/governance-register');
       const receipt = await A.remote('GET', '/api/report-governance/proposals/' + frozen.id, { headers });
@@ -678,6 +698,16 @@ try {
         read.json?.dimension?.title === '合成维度' && read.json.dimension.area_id === 'zeta' && read.json.dimension.active_version === null &&
         read.json.dimension.created_by === 'user:rex' && receipt.json?.result?.dimension === 'governance-register' && counts(A).dims === countBefore.dims + 1,
         'RGD2 由本人对冻结摘要确认，登记一次、无生效模板，查询只回维度标识', { frozen, noPermission, wrongDigest, created, again, read, receipt });
+
+      // 过期的不再列、不再数，不用等每小时一次的收尾改状态。冻结的列改不了（库里有守护），照原样抄一行、把期限写到过去
+      const live = await propose('governance-lapsed-pair');
+      const lapsed = Number(db.prepare(`INSERT INTO report_governance_proposals (session_id, principal_id, op, target_key, idempotency_key, request_sha256, snapshot_sha256, frozen, created_at, expires_at)
+        SELECT session_id, principal_id, op, target_key, 'governance-lapsed-copy', request_sha256, snapshot_sha256, frozen, 1, 2 FROM report_governance_proposals WHERE id = ?`).run(Number(live.json?.id?.slice(2))).lastInsertRowid);
+      const mixed = await seen();
+      const stored = db.prepare('SELECT status FROM report_governance_proposals WHERE id = ?').get(lapsed)?.status;
+      check(live.status === 202 && lapsed > 0 && stored === 'pending' && same(mixed.rex, { board: [live.json.id], inbox: [live.json.id] }) && Object.values(mixed).every(x => same(x.board, x.inbox)),
+        'RGC3 过了期限、状态还没改成过期的那一条：确认入口和「关注」都不列，没过期的那条照常在', { live, lapsed, stored, mixed });
+      await confirm(rex, live.json.id, (await inbox(live.json.id)).snapshot_sha256);
 
       const collision = await propose('governance-collision');
       const colliding = await inbox(collision.json?.id);
@@ -732,6 +762,7 @@ try {
       const publishFrozen = await inbox(publishPending.json?.id);
       const publishRace = await inbox(racePending.json?.id);
       if (!publishFrozen || !publishRace) throw Error('发版提案未冻结：' + JSON.stringify(publishPending));
+      const publishCard = await boardOf(rex, publishFrozen.id);
       const published = await confirm(rex, publishFrozen.id, publishFrozen.snapshot_sha256);
       const publishedAgain = await confirm(rex, publishFrozen.id, publishFrozen.snapshot_sha256);
       const superseded = await confirm(rex, publishRace.id, publishRace.snapshot_sha256);
@@ -798,6 +829,9 @@ try {
           'RGA5 冻结的复核版本、主体和时点等于人工复核入口实存的记录', { recordedReview, pinnedReview: pinned.review });
         const beforeConfirm = await rex.go('GET', dimensionPath);
         const noPermission = await tom.go('POST', '/api/report-governance/inbox/' + frozenActivation.id + '/confirm', { json: { snapshot_sha256: frozenActivation.snapshot_sha256 } });
+        const activateCard = await boardOf(rex, frozenActivation.id);
+        check(publishCard?.title === '发布报告模板：己领域 · 合成维度' && activateCard?.title === '报告模板生效：己领域 · 合成维度 第 1 版',
+          'RGC4 发模板、换生效版的请求也各有一句话：哪个领域、哪个维度、第几版', { publishCard, activateCard });
         const done = await confirm(rex, frozenActivation.id, frozenActivation.snapshot_sha256);
         const doneAgain = await confirm(rex, frozenActivation.id, frozenActivation.snapshot_sha256);
         const back = await rex.go('GET', dimensionPath);
@@ -864,9 +898,10 @@ try {
       const uninvited = await ria.go('GET', invitePath);
       const inboxInvite = await nina.go('GET', '/api/attention');
       const robot = await A.remote('GET', invitePath, { headers });
+      const inviteCards = inboxInvite.json?.items?.filter(x => x.source === 'report-review-invitations' && x.source_id === createdInvite.json.id) ?? [];
       check(invited.status === 200 && invited.json?.template?.sha256 === target.sha256 && uninvited.status === 403 && robot.status === 403 &&
-        inboxInvite.json?.items?.filter(x => x.source === 'report-review-invitations' && x.source_id === createdInvite.json.id).length === 1,
-        'RGI2 站内待办只发指定人一次，打开重新判权查看精确版本', { invited, uninvited, robot, inbox: inboxInvite.status });
+        inviteCards.length === 1 && inviteCards[0].link === '/attention?item=' + encodeURIComponent('report-review-invitations:' + createdInvite.json.id),
+        'RGI2 站内待办只发指定人一次，去处直接选中这一条，打开重新判权查看精确版本', { invited, uninvited, robot, inviteCards });
       const revokedInvitee = await A.cli('POST', '/api/grants/' + ninaGrant.id + '/revoke', { reason: '合成：复核人失权' });
       const vanished = await nina.go('GET', invitePath);
       const voided = await agentResult();

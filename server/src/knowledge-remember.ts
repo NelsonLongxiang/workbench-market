@@ -99,7 +99,7 @@ function baseIdOf(source: string, key: string): string {
 }
 
 /**
- * 这个人 48 小时内答过的条目（「我处理过的」，补记成经验的入口）：来源、条目 id、标题（对得到事项的给事项标题，别的 null）、答法和它的说法、
+ * 这个人 48 小时内答过的条目（「我处理过的」，补记成经验的入口）：来源、条目 id、标题（对得到事项的给事项标题，别的给答的那一刻清单里写着的；没记过的 null）、答法和它的说法、
  * 什么时候答的（ISO）、记成经验了没有（没记 null，记了给状态）、缺省会记成哪一档范围
  */
 export function recentAnswers(actor: JudgedActor): { source: string; source_id: string; title: string | null; answer: string; answer_text: string; answered_at: string; remembered: RememberOutcome['status'] | null; default_visibility: 'department' | 'restricted'; department_name: string | null }[] {
@@ -111,7 +111,7 @@ export function recentAnswers(actor: JudgedActor): { source: string; source_id: 
     const id = baseIdOf(r.source, r.key);
     const d = defaultVisibility(r.source, id);
     return {
-      source: r.source, source_id: id, title: itemOf(r.source, id)?.title ?? null, answer: r.answer, answer_text: ANSWER_TEXT[r.answer] ?? r.answer,
+      source: r.source, source_id: id, title: itemOf(r.source, id)?.title ?? (r.title || null), answer: r.answer, answer_text: ANSWER_TEXT[r.answer] ?? r.answer,
       answered_at: new Date(`${r.at.replace(' ', 'T')}Z`).toISOString(), remembered: done.get(keyOf(r)) ?? null, ...d,
     };
   });
@@ -143,8 +143,8 @@ export async function rememberAnswer(actor: JudgedActor, req: RememberRequest, f
   }
   const k = svc<KnowledgeService>('knowledge');
   const answerKey = `${req.source}\u0000${hit.key}\u0000${actor.id}`;
-  // 这件事是什么情况：调用方给的；没给就用「关注」条目的标题，再没有用对到的事项的标题
-  const cue = req.cue ?? (fallbackCue.trim() || itemOf(req.source, req.sourceId)?.title.trim() || `「关注」里的一次拍板（${hit.answer}）`);
+  // 这件事是什么情况：调用方给的；没给就用「关注」条目的标题，再没有用对到的事项的标题、答的那一刻记下的标题
+  const cue = req.cue ?? (fallbackCue.trim() || itemOf(req.source, req.sourceId)?.title.trim() || hit.title.trim() || `「关注」里的一次拍板（${hit.answer}）`);
   const outcome = await k.remember({ answerKey, principal: actor.id, scope, cue, lesson: req.lesson, evidence: k.evidenceRef(answerKey) });
   return { ok: true, outcome, scope_label: SCOPE_LABEL(scope) };
 }

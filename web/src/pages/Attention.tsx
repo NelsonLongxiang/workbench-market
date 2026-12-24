@@ -12,7 +12,7 @@ import RecentAnswers from '../components/RecentAnswers';
 import ReportGovernanceInbox from '../components/ReportGovernanceInbox';
 import ReportReviewInvitation from '../components/ReportReviewInvitation';
 import { useSearchParams } from 'react-router-dom';
-import { PARTIAL_ATTENTION_EMPTY, SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, attentionReadState, decideCount, groupCards, isMyDecision, isStuck, splitElsewhereStale, stuckTotal, type AttentionItem, type AttentionReadState, type Category } from '../attention-view';
+import { PARTIAL_ATTENTION_EMPTY, REPORT_GOVERNANCE_SOURCE, SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, attentionReadState, decideCount, groupCards, isMyDecision, isStuck, splitElsewhereStale, stuckTotal, type AttentionItem, type AttentionReadState, type Category } from '../attention-view';
 import { DECIDE_DOWN, decideFailed, decideLine } from '../home-view';
 import { AttentionPane, ProcessPane } from '../components/cockpit/SidePanes';
 import { rowKey } from '../cockpit-attention';
@@ -52,7 +52,7 @@ export default function Attention() {
   const [stuckCount, setStuckCount] = useState<number | null>(null);
   const [more, setMore] = useState(false);
   const [sourceWarnings, setSourceWarnings] = useState<string[]>([]);
-  /** 报告治理等你确认的件数：不在「关注」的清单里，单独读；两种看法都摆在上面 */
+  /** 报告治理等你确认的几件：都在最上面那一栏里办（ReportGovernanceInbox），下面的清单不重复列，只把件数算进总结句 */
   const [reports, setReports] = useState(0);
 
   const load = useCallback(async () => {
@@ -63,7 +63,10 @@ export default function Attention() {
     setStuckCount(r.stuckCount);
     setMore(r.seatAsksMore);
     setSourceWarnings(r.sourceWarnings);
-    setItems(s === 'ok' ? r.items as unknown as AttentionItem[] : []);
+    const got = s === 'ok' ? r.items as unknown as AttentionItem[] : [];
+    const list = got.filter((x) => x.source !== REPORT_GOVERNANCE_SOURCE);
+    setReports(got.length - list.length);
+    setItems(list);
   }, []);
   useEffect(() => { void load(); }, [load, admin]);
   useEffect(() => {
@@ -116,7 +119,7 @@ export default function Attention() {
       {items !== null && state === 'failed' && <Button size="small" onClick={() => attentionChanged()} data-testid="attention-retry">重试</Button>}
       {sourceWarnings.length > 0 && <Typography.Paragraph role="status" type="warning" data-testid="attention-attention-degraded">{sourceWarnings.join('，')}。</Typography.Paragraph>}
       {more && !failed && items !== null && <Typography.Paragraph type="secondary" className="wm-caption" data-testid="attention-more">{SEAT_ASKS_MORE}</Typography.Paragraph>}
-      <ReportGovernanceInbox onCount={setReports} />
+      <ReportGovernanceInbox />
       {/* 一条都没有：上面那一句就是全部，不再摆切换、不再摆空框（属主 2026-12-24 的 OA 规范） */}
       {items !== null && !failed && items.length > 0 && !(view === 'one' && nothingMine) && <div className="wm-attention-bar">
         {view === 'cards' && <Segmented value={cat} onChange={(v) => setCat(v as Category | 'all' | 'stuck')} data-testid="attention-filter"

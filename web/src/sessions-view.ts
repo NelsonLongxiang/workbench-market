@@ -157,7 +157,7 @@ export function chatItems(messages: readonly Message[], name: string): (Said | N
   return out;
 }
 
-/** 节点今天会把换行压成空格：没有换行的只认行内写法（加粗、代码、链接），免得一整段变成一个大标题 */
+/** A2A-NET 0.8.26 以前的节点会把换行压成空格：没有换行的只认行内写法（加粗、代码、链接），免得一整段变成一个大标题 */
 export const inlineOnly = (text: string): boolean => !text.includes('\n');
 
 /** 多久再读一遍这个会话：在干活或者刚说过话就勤一点 */

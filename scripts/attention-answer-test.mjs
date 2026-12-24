@@ -57,7 +57,7 @@ const putVar = (key, value, owner) => db.prepare("INSERT INTO workbench_vars (wo
 putVar('config.owner', { owner_principal: 'user:root-admin', writers: ['mcp:writer'] }, 'user:root-admin');
 putVar('item.1', { question: '问题一', source: '登记方' }, 'mcp:writer');
 putVar('item.2', { question: '问题二', source: '登记方' }, 'mcp:writer');
-for (const id of ['ext-new', 'ext-old', 'ext-extra']) db.prepare("INSERT INTO principal_pending (provider, external_id, display_name) VALUES ('synthetic', ?, ?)").run(id, 'Name ' + id);
+for (const id of ['ext-new', 'ext-old', 'ext-extra', 'ext-title']) db.prepare("INSERT INTO principal_pending (provider, external_id, display_name) VALUES ('synthetic', ?, ?)").run(id, 'Name ' + id);
 db.prepare("INSERT INTO bindings (target_type, target_slug, agent_node, direction, notify_url) VALUES ('sop', 'task-center', 'team-a', 'notify', 'http://team-a.synthetic.invalid/a2a')").run();
 const publish = (id, open) => { db.exec('BEGIN IMMEDIATE'); const e = events.recordTaskCenterEvent({ id, data: {}, stepValue: () => '', publishedBy: 'alpha', templateVersion: 1, materialSha256: 'c'.repeat(64), agentDispatch: open, centerOn: open , arranged: { team: 'team-a', submitter: 'human:alpha' } }); db.exec('COMMIT'); return e; };
 out.release = { new: publish(801, false), old: publish(802, false) };
@@ -269,6 +269,24 @@ try {
     const done = [r1, r2].filter((r) => r.status === 200 && !r.body.duplicate), told = [r1, r2].filter((r) => r.status === 409 || r.body?.duplicate === true);
     const who = q('SELECT reviewed_by FROM change_requests WHERE id = ?', S.cr.race)[0].reviewed_by;
     check(done.length === 1 && told.length === 1 && who === done[0].body.result.reviewed_by, '两个人同时答：一个生效，另一个被告知已处理（正在处理或已答过）', show({ r1, r2, who }));
+  }
+
+  // ---------- 三之一、「我处理过的」写得出是哪一件 ----------
+  {
+    const board = async (h) => (await call('GET', '/api/attention', h)).body.items;
+    const mine = async (h) => (await call('GET', '/api/knowledge/remember/recent', h));
+    const written = (await board(ADMIN)).find((x) => x.source === 'principal-pending' && x.source_id === 'synthetic:ext-title')?.title;
+    const forged = { title: '伪造的标题' };
+    const kept = () => q("SELECT title FROM attention_answers WHERE source = 'principal-pending' AND source_id LIKE 'synthetic:ext-title%'").map((r) => r.title);
+    const bad = await answer('principal-pending', 'synthetic:ext-title', 'bind', { principal: '不成样子', ...forged }, ADMIN, forged);
+    const afterBad = kept();
+    const a = await answer('principal-pending', 'synthetic:ext-title', 'bind', { principal: 'user:bound-title', create: true, ...forged }, ADMIN, forged);
+    const b = await answer('principal-pending', 'synthetic:ext-title', 'bind', { principal: 'user:bound-title', create: true, title: '再答一次的标题' }, ADMIN, { title: '再答一次的标题' });
+    const row = (await mine(ADMIN)).body.items.find((x) => x.source === 'principal-pending' && x.source_id === 'synthetic:ext-title');
+    const others = await Promise.all([MGMT, { ...SAME, cookie: `session_id=${SESSIONS.alpha}` }].map(mine));
+    check(!!written && bad.status >= 400 && afterBad.length === 0 && a.status === 200 && b.body?.duplicate === true && same(kept(), [written]) && row?.title === written,
+      '答过的在「我处理过的」里写得出是哪一件：记的是清单里写着的标题，外层和 input 里自带的 title 都不算；没办成的不留，再答一次不改', show({ written, bad, afterBad, a: a.status, b: b.body?.duplicate, kept: kept(), row }));
+    check(others.every((r) => !JSON.stringify(r.body).includes(written)), '别人的「我处理过的」里没有这一条，也看不到它的标题', show(others));
   }
 
   // ---------- 三之二、重放答过的一条：先判权，再认重复 ----------

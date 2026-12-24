@@ -18,6 +18,7 @@
  *   十四、原动作失败（非 2xx）：不记账、不记成经验
  *   十二、团队挂的领域撤了（部门清退后按领域推，属主 2026-12-21）：缺省范围应答、不传 visibility 的写入都落「只给管理层」
  *   十一、伪造标记：带了 from_attention、但这一条不在这个人的「关注」里：动作照旧，不记账，记成经验 404
+ *   十五、「我处理过的」写得出是哪一件：账上记的是答之前清单里写着的标题，请求体里伪造的 title 不算；别人看不到；以前答的没记过标题，给 null
  *
  *   node scripts/attention-via-ledger-test.mjs
  */
@@ -150,12 +151,15 @@ try {
   const release = (h, id, extra = {}) => call('POST', `/api/work-items/${id}/release`, h, extra);
   const later = (h, body) => call('POST', '/api/knowledge/remember', h, { source: 'work-items', ...body });
   const released = (id) => { const d = new DatabaseSync(join(data, 'workbench-market.db'), { readOnly: true, timeout: BUSY_MS }); try { return Number(d.prepare("SELECT COUNT(*) AS n FROM work_item_log WHERE item_id = ? AND fact = 'release'").get(id).n); } finally { d.close(); } };
-  const ledger = (source, like) => { const d = new DatabaseSync(join(data, 'workbench-market.db'), { readOnly: true, timeout: BUSY_MS }); try { return d.prepare("SELECT source_id, answer, state, status, answered_by FROM attention_answers WHERE source = ? AND (source_id = ? OR source_id LIKE ? || ':%')").all(source, like, like); } finally { d.close(); } };
+  const ledger = (source, like) => { const d = new DatabaseSync(join(data, 'workbench-market.db'), { readOnly: true, timeout: BUSY_MS }); try { return d.prepare("SELECT source_id, answer, state, status, answered_by, title FROM attention_answers WHERE source = ? AND (source_id = ? OR source_id LIKE ? || ':%')").all(source, like, like); } finally { d.close(); } };
   const benchReq = (id) => { const d = new DatabaseSync(join(data, 'workbench-market.db'), { readOnly: true, timeout: BUSY_MS }); try { return d.prepare('SELECT status FROM bench_mcp_requests WHERE id = ?').get(id)?.status; } finally { d.close(); } };
   const lastNote = () => { const f = JSON.parse(readFileSync(FX, 'utf8')); const n = f.items.note.at(-1); return n ? { ...n, body: f.bodies[`note:${n.id}`]?.body } : null; };
   const recent = async (h) => ((await call('GET', '/api/knowledge/remember/recent', h)).body?.items ?? []);
   const attention = async (h) => ((await call('GET', '/api/attention', h)).body?.items ?? []);
 
+  /** 答之前清单里写着的标题：账上记的就该是它 */
+  const written = new Map((await attention(WHO.管理层)).map((x) => [`${x.source}|${x.source_id}`, x.title]));
+  const forged = { title: '伪造的标题' };
   // ---------- 十（先看列表：答之前条目都还在） ----------
   {
     const items = await attention(WHO.管理层);
@@ -214,7 +218,7 @@ try {
   // ---------- 七 ----------
   {
     const c7 = kbCalls();
-    const k = await call('POST', '/api/a2a/peers/peer_00000000000a/confirm-key', WHO.管理层, { ...VIA, fingerprint: KC(2), remember: { lesson: '换钥先电话核对指纹', visibility: 'company' } });
+    const k = await call('POST', '/api/a2a/peers/peer_00000000000a/confirm-key', WHO.管理层, { ...VIA, ...forged, fingerprint: KC(2), remember: { lesson: '换钥先电话核对指纹', visibility: 'company' } });
     await sleep(300);
     const n7 = lastNote();
     const d = await call('POST', '/api/a2a/peers/peer_00000000000b/disable', WHO.管理层, { reason: '合成：直接停用' });
@@ -227,7 +231,7 @@ try {
   // ---------- 八 ----------
   {
     const c8 = kbCalls();
-    const ap = await call('POST', '/api/bench-views/demo/mcp-requests/1', WHO.管理层, { approve: true, ...VIA, remember: { lesson: '只读工具可以先给' } });
+    const ap = await call('POST', '/api/bench-views/demo/mcp-requests/1', WHO.管理层, { approve: true, ...VIA, ...forged, remember: { lesson: '只读工具可以先给' } });
     await sleep(300);
     const n8 = lastNote();
     const rj = await call('POST', '/api/bench-views/demo/mcp-requests/2', WHO.管理层, { approve: false, note: '合成：直接驳回' });
@@ -286,6 +290,18 @@ try {
     const f = await release(WHO.管理层, I.v8, { ...VIA, remember: { lesson: '失败了也想记' } });
     check(f.status === 409 && ledger('work-items', I.v8).length === 0 && f.body?.remember === undefined && kbCalls() === c14 && !(await recent(WHO.管理层)).some((x) => x.source_id === I.v8),
       '十四、照卡片放行、原动作回非 2xx（409）：答复账里没有这一行，也不记成经验，「我处理过的」里没有', show({ f: [f.status, f.body], l: ledger('work-items', I.v8), c: [c14, kbCalls()] }));
+  }
+  // ---------- 十五 ----------
+  {
+    // 以前答的：账上那一行没有标题（合成：照加列之前的样子写一行）
+    { const d = new DatabaseSync(join(data, 'workbench-market.db'), { timeout: BUSY_MS }); try { d.prepare("INSERT INTO attention_answers (source, source_id, answer, state, status, answered_by) VALUES ('bench-mcp', 'demo:99', 'approve', 'done', 200, 'user:root-admin')").run(); } finally { d.close(); } }
+    const titles = new Map((await recent(WHO.管理层)).map((x) => [`${x.source}|${x.source_id}`, x.title]));
+    const [peer, bench] = ['a2a-peers|peer_00000000000a', 'bench-mcp|demo:1'];
+    const seen = await Promise.all([WHO.乙, WHO.负责人, WHO.普通员工].map((h) => call('GET', '/api/knowledge/remember/recent', h)));
+    check(!!written.get(peer) && !!written.get(bench) && titles.get(peer) === written.get(peer) && titles.get(bench) === written.get(bench)
+        && ledger('a2a-peers', 'peer_00000000000a')[0]?.title === written.get(peer) && titles.get('bench-mcp|demo:99') === null && ![...titles.values()].includes(forged.title),
+      '十五、照卡片答的在「我处理过的」里写得出是哪一件（清单里写着的标题，不是请求体里伪造的）；以前答的没记过，给 null', show({ written: [written.get(peer), written.get(bench)], titles: [...titles] }));
+    check(seen.every((r) => !r.text.includes(written.get(peer)) && !r.text.includes(written.get(bench))), '十五、别人的「我处理过的」里看不到这两件的标题', show(seen.map((r) => [r.status, r.text.slice(0, 200)])));
   }
 } catch (e) {
   fail++;

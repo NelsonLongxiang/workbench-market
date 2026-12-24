@@ -1,5 +1,5 @@
 /**
- * 「关注」的七个提供方（阶段八 8c）。规格见产品化文档 02 附录 8c。
+ * 「关注」的各个提供方（阶段八 8c）。规格见产品化文档 02 附录 8c。
  *
  * 先都写在「关注」自己的这个文件里：只读地调用各来源现有的服务和查询函数，不改来源的文件
  * （阶段三还在搬这些域）。等阶段三做完，再把提供方挪回各域插件（另排）。
@@ -20,6 +20,8 @@
  *   a2a-peers         GET /api/a2a/peers（对端名片的公钥变了、等确认的）adminGuard           授权
  *   team-health       GET /api/teams（待认领、不在名册里、没有负责人的团队；名册超过阈值没更新的节点） adminGuard  过目
  *   a2a-decisions     没有旧接口：宿主推来的团队决策卡（总工、观察者提的，T8）  只给属主（持范围 * 的属主授予的人）和本机命令行  提问（宿主上拍板；节点配了决卡委托的，属主可在市场页确认）
+ *   report-governance GET /api/report-governance/inbox（登记维度、发模板、换生效版、台绑定的请求）  和确认入口同一处判（mayConfirm），过期的不列  审核（在「等你拍板」页最上面确认、驳回，条目不带答法）
+ *   report-review-invitations GET /api/report-governance/review-invites/:id  只给被邀请、此刻仍够格的人  审核（在「等你拍板」页右边看过正文再交）
  *   relation-proposals GET /api/relations/proposals（这个人能确认的关系提议，和确认接口同一处 confirmRefusal） 登录的人   授权
  *   areas-no-lead     没有旧接口：没有负责人的领域（pending-lead），等属主指定负责人（docs/domains-step1.md）  只有属主（本机命令行、持 owner 授予的人）  授权（只提醒，没有答法）
  *                     验收条目给看得到这件事项的人（itemRoles 的 canSee，和事项页同一个函数），mine 只对建立人为真
@@ -36,7 +38,7 @@ import { openSeatAsks, rejectedReplies, SEAT_ASK_BATCH, SEAT_ASK_LIMIT } from '.
 import { benchMcpDecider, benchViewsConfig } from './routes/bench-views.ts';
 import { pendingBenchRequests } from './services/bench-mcp.ts';
 import { requestPerson } from './request-person.ts';
-import { reviewInvitationsFor } from './services/report-governance.ts';
+import { governanceWaiting, reviewInvitationsFor } from './services/report-governance.ts';
 
 /** 提问回执带的选项，接在问题后面给人看（答复仍是自由文本） */
 function optionsHint(json: string): string {
@@ -491,6 +493,18 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
       },
     }),
     provide({
+      // 报告治理的请求：只列这个人此刻能确认的（和 /api/report-governance/inbox 同一处判）。确认、驳回在「等你拍板」页最上面，这里只管有几件、是哪件
+      source: 'report-governance', label: '报告治理',
+      async list(req) {
+        const { principal } = await requestPerson(req);
+        if (!principal) return null;
+        return governanceWaiting(principal).map(row => item({
+          source: 'report-governance', source_id: row.id, category: 'review',
+          title: row.title, object: row.object, waiting_for: row.by, since: new Date(row.created_at).toISOString(), link: '/attention',
+        }));
+      },
+    }),
+    provide({
       source: 'report-review-invitations', label: '报告模板复核',
       async list(req) {
         const person = await requestPerson(req);
@@ -499,7 +513,7 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
         return reviewInvitationsFor(principal).map(row => item({
           source: 'report-review-invitations', source_id: row.id, category: 'review',
           title: '复核报告模板第 ' + row.version + ' 版', object: row.dimension, waiting_for: principal,
-          since: new Date(row.created_at).toISOString(), link: '/attention?report-review=' + row.id,
+          since: new Date(row.created_at).toISOString(), link: '/attention?item=' + encodeURIComponent('report-review-invitations:' + row.id),
         }));
       },
     }),

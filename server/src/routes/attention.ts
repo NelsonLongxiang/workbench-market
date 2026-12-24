@@ -1,7 +1,7 @@
 /**
  * 「关注」的只读接口（阶段八 8c）：GET /api/attention 返回当前这个人的全部条目和各类条数。
  *
- * app 是 HTTP 服务，不是 Express 应用本身。七个提供方在这里装到「关注」服务上（见 attention-providers.ts），
+ * app 是 HTTP 服务，不是 Express 应用本身。各个提供方在这里装到「关注」服务上（见 attention-providers.ts），
  * 每个提供方用那个来源旧接口自己的守卫判可见性：看不到的来源不报错、不计数，sources 里标 visible:false。
  * 跨站请求一律拒（和统一待办 /api/tasks 同一个口径）。答复入口在 8d。
  */
@@ -95,7 +95,7 @@ export function registerAttentionRoutes(app: HttpService, deps: AttentionRouteDe
       // 不在列表里（答完了、或本来就没有）：只有这个人用这种答法答成过，才往下走拿第一次的应答；别人答的、换了答法的，
       // 回的和这一条不存在时一模一样，不靠「重复」透露它存在过、上一次怎么答的
       if (!hit && !attention.answered(source, provider.key ? await provider.key(sourceId) : sourceId, await actorOf(req), answer)) return void res.status(404).json({ error: 'attention_item_not_found' });
-      const out = await provider.answer(req, sourceId, answer, input);
+      const out = await provider.answer(req, sourceId, answer, input, hit?.title);
       let remembered: Record<string, unknown> | undefined;
       if (remember?.ok && out.status >= 200 && out.status < 300) {
         const r = await rememberAnswer((await rememberActorOf(req)).actor, { source, sourceId, ...remember.value }, hit?.title ?? '');

@@ -396,11 +396,31 @@ export function openReviewInvitation(principal: string, id: unknown) {
   });
 }
 
+/** 此刻等这个人确认的：他有权确认、没过期（过期的由每小时一次的收尾改状态，在那之前也不列） */
+const waitingOn = (principal: string, now = Date.now()) => (p: Proposal) => (p.status === 'confirming' || p.expires_at > now) && mayConfirm(principal, p);
 /** 提案列表只在人有权确认时带冻结内容。 */
 export function governanceInbox(principal: string, after: number) {
-  const page = ledger().pendingPage(after, p => mayConfirm(principal, p));
+  const page = ledger().pendingPage(after, waitingOn(principal));
   return { proposals: page.proposals.map(p => ({ ...projectProposal(p), status: p.status,
     expires_at: p.expires_at, snapshot_sha256: p.snapshot_sha256, frozen: JSON.parse(p.frozen) })), next: page.next };
+}
+/** 同一批请求在「关注」里的样子：一句话说清是哪件事，不带冻结内容。最多给两百条 */
+export function governanceWaiting(principal: string): { id: string; title: string; object: string; by: string; created_at: number }[] {
+  const mine = waitingOn(principal), out: Proposal[] = [];
+  for (let after: number | null = 0; after !== null && out.length < 200;) {
+    const page = ledger().pendingPage(after, mine);
+    out.push(...page.proposals);
+    after = page.next;
+  }
+  return out.slice(0, 200).map(p => {
+    const { area, dimension } = scopeOf(p);
+    const of = `${areas().get(area)?.name || area} · ${dimensions().get(dimension)?.title || dimension}`;
+    const title = p.op === 'dimension-create' ? `登记报告维度：${areas().get(area)?.name || area} · ${(JSON.parse(p.frozen) as FrozenDimensionCreate).args.title}`
+      : p.op === 'template-publish' ? `发布报告模板：${of}`
+      : p.op === 'dimension-activate' ? `报告模板生效：${of} 第 ${(JSON.parse(p.frozen) as FrozenDimensionActivation).snapshot.target.version} 版`
+      : `报告绑定：${getBench(scopeOf(p).bench)?.title || scopeOf(p).bench} · ${dimensions().get(dimension)?.title || dimension}`;
+    return { id: 'p-' + p.id, title, object: dimension, by: p.principal_id, created_at: p.created_at };
+  });
 }
 export function rejectReportGovernance(principal: string, id: number) {
   return projectProposal(ledger().cancel(id, principal, 'rejected', Date.now(), p => mayConfirm(principal, p)));

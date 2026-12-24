@@ -81,9 +81,9 @@ const MASTER = 'synthetic-master-pass-42';
 const SECRET_PW = 'Synthetic-Pw-Do-Not-Leak-7731';
 const SECRET_KEY = 'sk-synthetic-apikey-0099887766';
 const OTP = 'JBSWY3DPEHPK3PXP';
-// 状态接口的键集合：多吐一个字段（比如透露主密码或路径的提示）也要看得出来。完整的（锁着、解锁都一样）和走错面时只报的三个
+// 状态接口的键集合：多吐一个字段（比如透露主密码或路径的提示）也要看得出来。完整的（锁着、解锁都一样）和走错面时只报的四个
 const STATUS_KEYS = ['count', 'env_password', 'exists', 'idle_lock_minutes', 'master_policy', 'password_source', 'path', 'shared_with_dsh', 'unlocked', 'upstream', 'weak_master', 'weak_reasons'];
-const STATUS_KEYS_CONTROL_ONLY = ['control_only', 'password_source', 'upstream'];
+const STATUS_KEYS_CONTROL_ONLY = ['control_only', 'host', 'password_source', 'upstream'];
 const keysAre = (body, want) => !!body && typeof body === 'object' && JSON.stringify(Object.keys(body).sort()) === JSON.stringify(want);
 
 try {
@@ -258,7 +258,8 @@ try {
   ok('服务端持有主密码时业务面一律 403（vault_control_only）', r.status === 403 && r.body?.code === 'vault_control_only', `${r.status} ${r.text.slice(0, 120)}`);
   r = await http(D.port, 'GET', '/api/vault/status', { 'x-admin-token': TOK });
   ok('业务面状态只报 control_only，不给库信息', r.status === 200 && r.body?.control_only === true && r.body?.path === undefined && r.body?.count === undefined, JSON.stringify(r.body).slice(0, 120));
-  ok('走错面的状态键正好是三个（control_only、password_source、upstream）：不多不少', keysAre(r.body, STATUS_KEYS_CONTROL_ONLY), JSON.stringify(Object.keys(r.body ?? {})));
+  ok('走错面的状态键正好是四个（control_only、host、password_source、upstream）：不多不少', keysAre(r.body, STATUS_KEYS_CONTROL_ONLY), JSON.stringify(Object.keys(r.body ?? {})));
+  ok('没有给凭据库另配地址：host 是 null（页面照实说这里没有，不叫人去一个不存在的地方）', r.body?.host === null, JSON.stringify(r.body));
   await stop(D);
 
   section('⑤b 主密码文件（DSH_VAULT_PASSWORD_FILE）：管理员免输入');
@@ -297,6 +298,9 @@ try {
   ok('专用域名上不是管理员仍 403', r.status === 403 && r.body?.code !== 'vault_control_only', `${r.status}`);
   r = await http(VH.port, 'GET', '/api/vault/status', onHost(`127.0.0.1:${VH.port}`));
   ok('主域名状态脱敏（只 control_only）', r.status === 200 && r.body?.control_only === true && r.body?.path === undefined && r.body?.count === undefined, JSON.stringify(r.body).slice(0, 120));
+  ok('主域名状态告诉管理员凭据库在哪个地址：照配置里的主机名（小写），键不多不少', r.body?.host === 'vault.synthetic.test' && keysAre(r.body, STATUS_KEYS_CONTROL_ONLY), JSON.stringify(r.body));
+  r = await http(VH.port, 'GET', '/api/vault/status', { host: `127.0.0.1:${VH.port}` });
+  ok('不是管理员：403，看不到凭据库在哪个地址', r.status === 403 && !/vault\.synthetic\.test/i.test(r.text), `${r.status} ${r.text.slice(0, 120)}`);
   for (const p of ['/go/1/', '/sop/demo/', '/apps/demo/', '/mcp', '/a2a/direct', '/openapi.json']) {
     r = await http(VH.port, 'GET', p, { host: 'vault.synthetic.test' });
     ok(`专用域名上 ${p} → 404`, r.status === 404, `${r.status}`);

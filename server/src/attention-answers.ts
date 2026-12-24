@@ -360,7 +360,7 @@ export function withAnswers(p: AttentionProvider<Req>, deps: AnswerDeps): Attent
     ...p,
     deny: (req) => denial(p.source, req, deps),
     key: (sourceId) => keyOf(p.source, sourceId),
-    answer: async (req, sourceId, answer, input) => {
+    answer: async (req, sourceId, answer, input, title) => {
       // 事项上替人做决定的答法（验收、退回、答席位提问）：谁能答只看 itemDecisionVerdict（和事项自己的入口、详情的 can 同一处），
       // 过了管理门不等于能答；看得到也不等于能答
       const decision = p.source === 'work-items' && (CREATOR_ANSWERS as readonly string[]).includes(answer) ? answer as 'verify' | 'return'
@@ -384,7 +384,7 @@ export function withAnswers(p: AttentionProvider<Req>, deps: AnswerDeps): Attent
         const route = make(sourceId, input);
         if ('error' in route) return route.error;
         return forward(svc<HttpService>('http').expressApp(), req, route.method, route.path, route.body);
-      });
+      }, title);
     },
   };
 }
