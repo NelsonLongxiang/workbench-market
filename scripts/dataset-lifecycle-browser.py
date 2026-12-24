@@ -236,6 +236,8 @@ with sync_playwright() as p:
     active.locator('[data-testid=dataset-retire][data-name=used_orders]').click()
     dlg = pg.get_by_role('dialog')
     expect(dlg.get_by_test_id('lifecycle-blockers')).to_be_visible()
+    said = dlg.inner_text()
+    check('退役的对话框说清：位置还占着、随时能恢复，想腾位置直接删、删了也找得回来', all(x in said for x in ('位置也还占着', '随时可以恢复', '想腾出位置，直接用「删除…」', '找得回来')), said[:300])
     items = dlg.get_by_test_id('lifecycle-blocker').all_inner_texts()
     check('被视图引用：列出视图「v」第 1 个块，写下一步；不出确认，只有重新预检', len(items) == 1 and '视图「v」第 1 个块' in items[0]
           and dlg.get_by_test_id('lifecycle-confirm').count() == 0 and dlg.get_by_test_id('lifecycle-recheck').count() == 1, items)

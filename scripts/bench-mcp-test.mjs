@@ -590,7 +590,7 @@ try {
     const kept = await tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: def });
     check(!kept.isError && (await readBack()) === text, '#1287 MCP 重定义时不带说明：原说明还在', kept.text.slice(0, 160));
     const bad = await tool(srv, A.token, 'dataset_define', { bench: 'demo', definition: { ...def, description: 'x'.repeat(1001) } });
-    check(bad.isError && (await readBack()) === text, '#1287 MCP 说明超过 1000 字：拒，原说明不变', bad.text.slice(0, 160));
+    check(bad.isError && /这一份有 1001 个，至少要减掉 1 个/.test(bad.text) && (await readBack()) === text, '#1287 MCP 说明超过 1000 字：拒，报出要减掉几个，原说明不变', bad.text.slice(0, 160));
   }
   const rows = [{ day: '2026-01-01', n: 3 }, { day: '2026-01-02', n: 5 }];
   r = await tool(srv, A.token, 'dataset_replace', { bench: 'demo', dataset: 'daily', rows, idempotency_key: 'mcp-replace-0001', note: '日报' });

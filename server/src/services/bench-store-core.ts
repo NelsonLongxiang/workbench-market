@@ -303,6 +303,11 @@ function namedColumns(raw: unknown, param: string): string[] {
 /** 整份替换时，一列原来至少有这么多行有值，照原来的比例这一份里也该有这么多行，却一行都没有，才当是漏带了：该有 5 行，碰巧一行都没有的机会不到 1% */
 const EMPTIED_MIN = 5;
 
+/** 说明写长了：报出这一份有多长、至少要减掉多少。来写的多半是程序，只说上限它算不准，会一次次地试 */
+function checkDescriptionLength(text: string): void {
+  if (text.length > 1000) throw new BenchError('invalid', `数据集说明最多 1000 个字符，这一份有 ${text.length} 个，至少要减掉 ${text.length - 1000} 个`);
+}
+
 /** 把一份数据集定义核对并规范化（列名、类型、主键）；主键列一律必填 */
 function normalizeDataset(input: DatasetInput): { name: string; title: string; description: string | undefined; columns: ColumnDef[]; key: string[] } {
   if (!isObj(input)) throw new BenchError('invalid', '数据集定义须为对象');
@@ -316,7 +321,7 @@ function normalizeDataset(input: DatasetInput): { name: string; title: string; d
   // #1287 评审必改 2：不写（undefined）和写空串是两回事——不写表示「这次不动说明」，写空串才是清空。
   // 旧调用方给的是完整定义但不认识这个字段，不能因为省略就把别人写的说明抹掉。
   const description = typeof input.description === 'string' ? input.description.trim() : undefined;
-  if (description !== undefined && description.length > 1000) throw new BenchError('invalid', '数据集说明最多 1000 个字符');
+  if (description !== undefined) checkDescriptionLength(description);
   if (!Array.isArray(input.columns) || !input.columns.length) throw new BenchError('invalid', '至少要有一列');
   if (input.columns.length > BENCH_LIMITS.columns) throw new BenchError('limit', `列数超过上限 ${BENCH_LIMITS.columns}`);
   const key = input.key ?? [];
@@ -1190,7 +1195,7 @@ export class BenchStoreCore {
       const { description, base } = input as { description?: unknown; base?: unknown };
       if (typeof description !== 'string') throw new BenchError('invalid', '数据集说明须为文本');
       const next = description.trim();
-      if (next.length > 1000) throw new BenchError('invalid', '数据集说明最多 1000 个字符');
+      checkDescriptionLength(next);
       if (typeof base !== 'number' || !Number.isSafeInteger(base) || base < 1) throw new BenchError('invalid', 'base 须为你看到的定义版本号');
       const old = (await this.load()).get(name);
       if (!old) {

@@ -71,9 +71,18 @@ try {
   const said = async (filter) => { try { await ids(filter); return '没报错'; } catch (e) { return String(e.message); } };
   const HINT = '查没填的用 is_blank，查填了的用 not_null，都不写 value';
   for (const [col, was] of [['price', '须为数字'], ['moq', '须为整数'], ['day', '日期须为 YYYY-MM-DD'], ['at', '时间须为带时区的 ISO 写法'], ['sample', '须为 true 或 false']]) {
-    const texts = [await said([{ col, op: '=', value: '' }]), await said([{ col, op: '!=', value: '' }]), await said([{ col, op: 'in', values: ['  '] }])];
-    ok(`${col}：=、!=、in 写空串，原来的话照说（${was}），后面加上该怎么写`, texts.every((t) => t.includes(was) && t.endsWith(HINT)), texts);
+    const texts = [await said([{ col, op: '=', value: '' }]), await said([{ col, op: '!=', value: ' ' }]), await said([{ col, op: 'in', values: ['  '] }])];
+    ok(`${col}：= 空串、!= 空格、in 空白，原来的话照说（${was}），后面加上该怎么写`, texts.every((t) => t.includes(was) && t.endsWith(HINT)), texts);
   }
+  const filled = [];
+  for (const col of ['price', 'moq', 'day', 'at', 'sample', 'pic']) for (const op of ['!=', 'ne']) {
+    const a = await ids([{ col, op, value: '' }]).catch((e) => String(e.message)), b = await ids([{ col, op: 'not_null' }]); if (a !== b || a !== 'z-filled') filled.push([col, op, a, b]);
+  }
+  ok('不等于空串只有「填了的」一个意思：六种列型都认，和 not_null 一样，0、false 也算填了', filled.length === 0, filled);
+  got = await ids([{ col: 'lead_time', op: '!=', value: '' }]);
+  ok('文本列照旧按字面比：NULL 和空串都不算，空白串算', got === sorted(Object.keys(texts).filter((k) => k !== 'n' && k !== 'empty')), got);
+  got = (await s.query({ dataset: 'replies', filter: [{ col: 'moq', op: '!=', value: '$least' }], limit: 100 }, { least: '' })).rows.length;
+  ok('筛选栏给的空串照旧是「没选」，这一条不生效', got === Object.keys(texts).length + 1, got);
   const words = await Promise.all(['null', 'None', 'NaN', 'n/a', '-'].map((value) => said([{ col: 'price', op: '!=', value }])));
   ok('写的是 null、none、n/a、横线这类字：一样', words.every((x) => x.endsWith(HINT)), words);
   const began = performance.now(), long = await said([{ col: 'price', op: '=', value: ' '.repeat(400_000) + 'x' }]);
@@ -86,8 +95,11 @@ try {
   ok('写 null：照旧提示用 is_null', t.includes('判空用 is_null'), t);
   got = await ids([{ col: 'lead_time', op: '=', value: '' }]);
   ok('文本列照旧能和空串比（空串是一个值）', got === 'empty', got);
-  t = await (async () => { try { await s.query({ dataset: 'replies', measures: [{ as: 'n', fn: 'count', where: [{ col: 'id', op: '!=', value: '' }, { col: 'moq', op: '!=', value: '' }] }] }); return '没报错'; } catch (e) { return String(e.message); } })();
+  t = await (async () => { try { await s.query({ dataset: 'replies', measures: [{ as: 'n', fn: 'count', where: [{ col: 'id', op: '!=', value: '' }, { col: 'moq', op: '=', value: '' }] }] }); return '没报错'; } catch (e) { return String(e.message); } })();
   ok('度量的 where 里一样，还指明是第几项第几条', t.includes('measures 第 1 项 的 where 第 2 条（列 moq）') && t.endsWith(HINT), t);
+
+  got = await s.query({ dataset: 'replies', measures: [{ as: 'all', fn: 'count' }, ...['price', 'moq', 'day', 'at', 'sample', 'lead_time'].map((col) => ({ as: 'has_' + col, fn: 'count', where: [{ col: 'id', op: 'not_null' }, { col, op: '!=', value: '' }] }))] }).then((r) => r.rows[0], (e) => String(e.message));
+  ok('一次问每一列填了多少，不用管列型', JSON.stringify(got) === JSON.stringify({ all: 11, has_price: 1, has_moq: 1, has_day: 1, has_at: 1, has_sample: 1, has_lead_time: 8 }), got);
 
   console.log('二之三、别的几种写错：直接说该怎么写');
   const each = [];

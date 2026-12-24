@@ -65,7 +65,8 @@ ok('预检：阻断里有坏条目当不像样（不能当成没有阻断）', a
 
 ok('阻断说法：视图块从 1 数，写下一步', blockerText({ kind: 'view', view: 'sales', block: 0 }) === '视图「sales」第 1 个块在用它：先在视图里改指别的数据集或删掉这个块，再预检');
 ok('阻断说法：报告绑定用到、解析不了分开说', blockerText({ kind: 'report', dimension: 'w' }).includes('现行绑定用到它') && blockerText({ kind: 'report', dimension: 'w', reason: 'unresolvable' }).includes('解析不了'));
-ok('阻断说法：已退役、没退役、公共区', blockerText({ kind: 'state', reason: 'already_retired' }) === '它已经退役了，不用再退役' && blockerText({ kind: 'state', reason: 'not_retired' }) === '它没有退役，不用恢复' && blockerText({ kind: 'public_area', reason: 'public_area_not_retirable' }) === '公共区的数据集首版不能退役');
+ok('阻断说法：已退役、没退役、公共区', blockerText({ kind: 'state', reason: 'already_retired' }) === '它已经退役了，不用再退役' && blockerText({ kind: 'state', reason: 'not_retired' }) === '它没有退役，不用恢复' && blockerText({ kind: 'public_area', reason: 'public_area_not_retirable' }) === '公共区的数据集不能退役');
+ok('阻断说法：要删的是公共区的、已经退役的，说的是删，不说成退役', blockerText({ kind: 'public_area', reason: 'public_area_not_droppable' }) === '公共区的数据集不能删除' && blockerText({ kind: 'state', reason: 'not_active' }) === '它已经退役了。要删的话，先恢复，再删除');
 ok('阻断说法：别的数据集指着它，点名是哪一个', blockerText(asPrecheck({ ...good, ticket: undefined, blockers: [{ kind: 'dataset', dataset: 'lines' }] }).blockers[0]) === '数据集 lines 有一列指着它：先改掉那一列，再预检');
 ok('阻断说法：认不出的照实写，仍是阻断', blockerText({ kind: 'job', reason: 'x' }).includes('job') && blockerText({ kind: 'job' }).includes('先处理'));
 
