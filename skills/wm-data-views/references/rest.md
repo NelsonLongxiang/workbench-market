@@ -36,7 +36,7 @@
 | 列出数据集 | `GET /api/bench-views/<台>/datasets` | `dataset_list`（写 `dataset` 只看一个） |
 | 建、改数据集 | `PUT /api/bench-views/<台>/datasets/<集>`，请求体是定义（不用再写 `name`） | `dataset_define` |
 | 只改数据集说明 | `PUT /api/bench-views/<台>/datasets/<集>/description`，`{ description, base }`（`base` 是你读到的定义版本号，版本变了回 409、不覆盖；列、主键和数据不动；和改定义同一个权限；个人令牌不能用） | — |
-| 写行 | `POST /api/bench-views/<台>/datasets/<集>/rows?op=replace`（或 `upsert`、`append`、`delete`），**请求体就是行的数组**（`delete` 时是主键的数组） | `dataset_replace` 等四个 |
+| 写行 | `POST /api/bench-views/<台>/datasets/<集>/rows?op=replace`（或 `upsert`、`append`、`delete`），**请求体就是行的数组**（`delete` 时是主键的数组）。整份替换时确实整列都空的列，在地址里点名：`&empty_columns=a,b` | `dataset_replace` 等四个 |
 | 查询 | `POST /api/bench-views/<台>/query`，`{ query, params }` | `dataset_query` |
 | 列出快照 | `GET /api/bench-views/<台>/datasets/<集>/snapshots` | `dataset_snapshots` |
 | 手工留快照 | `POST /api/bench-views/<台>/datasets/<集>/snapshots`，`{ note }` | `dataset_snapshot` |
@@ -59,6 +59,7 @@
 几条规矩：
 
 - **幂等键走请求头** `Idempotency-Key`（写行、提交表单）。
+- **一句说明写在地址里** `&note=…`（写行）：这次写的是什么、从哪来，「数据集管理」页的「最近写入」里看得到。
 - **编号要写成数字**：请求体里的 `snapshot_id`、`base`、`to`、`block`、`version` 写成文字（`"1"`）会被拒；查询串里的 `version`、`a`、`b` 写错了也会被拒，不会当成没写。
-- **大的写入**：写行的那一条不经市场的 JSON 解析，请求体原样递给台库，最大到数据集的上限（见 `limits.md`）。别的地址的请求体是普通 JSON，不要往里塞大数据。
+- **大的写入**：写行的那一条不经市场的 JSON 解析，请求体原样递给台库：整份替换最大 32 MB，追加、更新、删行最大 16 MB（见 `limits.md`）。别的地址的请求体是普通 JSON，不要往里塞大数据。
 - 出错的应答是 `{ error, message, details }`，`error` 就是 SKILL.md「出错了怎么办」那张表里的代号；另有 `bench_not_found`（台没登记）、`bench_views_forbidden`、`bench_views_admin_token_denied`、`bench_views_cross_origin_denied`、`login_required`。

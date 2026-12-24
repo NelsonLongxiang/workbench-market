@@ -426,8 +426,8 @@ export function asSnapshots(body: unknown): SnapshotItem[] | null {
 }
 
 // —— #1456 第三片：最近写入与「撤销本批」 ——
-/** 一条写入批次：id 是批次号；can_undo 由服务端按 undoWrite 同一口径判，undo_blocked 是不能撤的原因码（能撤时为 null） */
-export type DatasetWrite = { id: number; op: string; rows: number; actor: string; at: number; undo_of: number | null; note: string | null; can_undo: boolean; undo_blocked: string | null };
+/** 一条写入批次：id 是批次号；can_undo 由服务端按 undoWrite 同一口径判，undo_blocked 是不能撤的原因码（能撤时为 null）；emptied 是整份替换以后整列变空的列、原来几行有值 */
+export type DatasetWrite = { id: number; op: string; rows: number; actor: string; at: number; undo_of: number | null; note: string | null; can_undo: boolean; undo_blocked: string | null; emptied: { column: string; had: number }[] };
 const UNDO_OPS = ['append', 'upsert', 'cell-update'];
 /** GET …/datasets/:name/writes 的应答整形。不像样回 null（当读取出错） */
 export function asWrites(body: unknown): DatasetWrite[] | null {
@@ -440,7 +440,8 @@ export function asWrites(body: unknown): DatasetWrite[] | null {
     if (!o || id === null || rows === null || at === null || typeof o.op !== 'string' || typeof o.actor !== 'string' || typeof o.can_undo !== 'boolean') return null;
     const undo_of = o.undo_of === null || o.undo_of === undefined ? null : num(o.undo_of);
     if (o.undo_of !== null && o.undo_of !== undefined && undo_of === null) return null;
-    out.push({ id, op: o.op, rows, actor: o.actor, at, undo_of, note: typeof o.note === 'string' ? o.note : null, can_undo: o.can_undo, undo_blocked: typeof o.undo_blocked === 'string' ? o.undo_blocked : null });
+    const emptied = (Array.isArray(o.emptied) ? o.emptied : []).flatMap((x) => { const e = obj(x), column = str(e?.column), had = num(e?.had); return column && had !== null ? [{ column, had }] : []; });
+    out.push({ id, op: o.op, rows, actor: o.actor, at, undo_of, note: typeof o.note === 'string' ? o.note : null, can_undo: o.can_undo, undo_blocked: typeof o.undo_blocked === 'string' ? o.undo_blocked : null, emptied });
   }
   return out;
 }
@@ -448,6 +449,12 @@ export const OP_TEXT: Record<string, string> = { append: '追加', upsert: '按�
 export const opText = (op: string): string => OP_TEXT[op] ?? op;
 /** 撤销批次行上的一句话：撤了哪一批、当时的理由 */
 export const undoLine = (w: DatasetWrite): string => (w.undo_of !== null ? `撤销了批次 #${w.undo_of}${w.note ? `：${w.note}` : ''}` : '');
+/** 整份替换以后哪几列空了：格子里一句，悬停写全。没有就回 null */
+export function emptiedText(w: DatasetWrite): { text: string; full: string } | null {
+  if (!w.emptied.length) return null;
+  return { text: `${w.emptied[0].column} ${w.emptied.length > 1 ? `等 ${w.emptied.length} 列` : '一列'}空了`,
+    full: `这次换完，${w.emptied.map((x) => `${x.column}（原来 ${x.had.toLocaleString()} 行有值）`).join('、')}整列都空了。换之前的那一份留了快照${w.note ? `。写的人说：${w.note}` : ''}` };
+}
 /** 不能撤的原因（undo_blocked 原因码 → 说法）。能撤或没有原因码回空串 */
 export function undoBlockedText(w: DatasetWrite): string {
   switch (w.undo_blocked) {

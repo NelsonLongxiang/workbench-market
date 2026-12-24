@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 数据集退役与恢复页（web/src/dataset-lifecycle-view.ts，#1015；一次删多个的 web/src/clear-datasets.ts）的纯函数单测：应答整形、阻断的说法、占用、确认检查、凭据剩余、没成的说法。数据都是合成的。 */
-import { asDropped, undropError, asActive, asReads, asUsage, dayText, idleNote, beforeText, readsText, slotsText, usersText, describeError, descriptionProblem, insertHint, mayDescribe, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
+import { asDropped, asWrites, emptiedText, undropError, asActive, asReads, asUsage, dayText, idleNote, beforeText, readsText, slotsText, usersText, describeError, descriptionProblem, insertHint, mayDescribe, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -28,6 +28,13 @@ ok('谁直接查过：应答里没有这一段、有一条读不全，都不出�
   ok('以前没用过：旧版本都在才说没进过；清掉过的只说从哪天起没有', J(of({ from: null, last }, 'never')) === J({ text: '没进过视图', full: '没有哪个视图用过它' })
     && J(of({ from: day(12, 9), last }, 'never')) === J({ text: '最近没进视图', full: '12 月 9 日以来没有视图用过它，更早的版本已经清掉，查不到' }), J(of({ from: day(12, 9), last }, 'never')));
   ok('以前用过没有：有人在用的不说；服务端没给、读不全的也不说，不冒充「没进过视图」', [of({ from: null, last }, 'used'), ...[undefined, null, {}, { from: 'x', last }, { last }, { from: null }, { from: null, last: { old: { views: [] } } }, { from: null, last: { old: { version: 1, at: 1 } } }].map((x) => of(x, 'never'))].every((x) => x === null));
+}
+{
+  const w = (more) => asWrites({ writes: [{ id: 1, op: 'replace', rows: 40, actor: 'x', at: 1, can_undo: false, undo_blocked: 'op', ...more }] })?.[0], sku = { column: 'sku', had: 3658 };
+  ok('整份替换空了一列：格子里一句，整句写原来几行有值、换之前那一份在哪', J(emptiedText(w({ emptied: [sku] }))) === J({ text: 'sku 一列空了', full: `这次换完，sku（原来 ${(3658).toLocaleString()} 行有值）整列都空了。换之前的那一份留了快照` }), J(emptiedText(w({ emptied: [sku] }))));
+  ok('空了好几列：格子里写几列，整句逐列写', J(emptiedText(w({ emptied: [sku, { column: 'memo', had: 3 }] }))) === J({ text: 'sku 等 2 列空了', full: `这次换完，sku（原来 ${(3658).toLocaleString()} 行有值）、memo（原来 3 行有值）整列都空了。换之前的那一份留了快照` }), J(emptiedText(w({ emptied: [sku, { column: 'memo', had: 3 }] }))));
+  ok('空了一列、写的人又给了说明：格子里先说空了哪一列，整句里带上说明', J(emptiedText(w({ emptied: [sku], note: '第二天' }))) === J({ text: 'sku 一列空了', full: `这次换完，sku（原来 ${(3658).toLocaleString()} 行有值）整列都空了。换之前的那一份留了快照。写的人说：第二天` }), J(emptiedText(w({ emptied: [sku], note: '第二天' }))));
+  ok('没有空列、老版本服务端没给、写得不像样的：不说，写入记录照常列出来', [undefined, null, [], 'sku', [null, { column: '', had: 1 }, { column: 'a' }, { had: 2 }]].every((emptied) => w({ emptied })?.id === 1 && emptiedText(w({ emptied })) === null));
 }
 ok('只看没人用的，凭什么说：记满 7 天就不加「不作准」', idleNote(reads, noon) === '没有视图在用，没有别的表指着，7 天里也没被直接查过。删之前先问一声最近改它的人。'
   && idleNote({ since: at(7, 1), by: new Map() }, noon).includes('直接查的从 12 月 17 日才开始记，记满 7 天之前不作准。') && !idleNote({ since: at(7), by: new Map() }, noon).includes('不作准')

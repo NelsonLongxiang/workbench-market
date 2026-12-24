@@ -1273,6 +1273,24 @@
           }
         },
         {
+          "id": "rows-empty-columns-append",
+          "route": "POST /api/bench-views/:bench/datasets/:name/rows",
+          "class": "invalid",
+          "what": "empty_columns 只用在整份替换上",
+          "request": {
+            "method": "POST",
+            "path": "/api/bench-views/demo/datasets/orders/rows?op=append&empty_columns=status",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json" },
+            "text": "[]"
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "83", "etag": "W/\"53-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "empty_columns 只用在整份替换（op=replace）" }
+          }
+        },
+        {
           "id": "rows-bad-json",
           "route": "POST /api/bench-views/:bench/datasets/:name/rows",
           "class": "invalid",

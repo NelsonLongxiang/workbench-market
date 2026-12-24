@@ -444,11 +444,15 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
       const rollback = req.query.rollback;
       if (rollback !== undefined && rollback !== 'true' && rollback !== 'false') throw new BenchError('invalid', 'rollback 须为 true 或 false');
       if (rollback === 'true' && op !== 'append' && op !== 'upsert') throw new BenchError('invalid', '只有追加和按主键更新支持 rollback=true');
+      // 请求体整个是行的数组，确实整列都空的列名写在地址里：empty_columns=a,b
+      const named = req.query.empty_columns;
+      if (named !== undefined && op !== 'replace') throw new BenchError('invalid', 'empty_columns 只用在整份替换（op=replace）');
       if (!bigBodyGate(req, res)) return;
       try {
         await new Promise<void>((ok, no) => rawRows(req, res, (e?: unknown) => (e ? no(e) : ok())));
         const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-        return await s[op](req.params.name, body, { ...ctxOf(req, actor, req.query.note), rollback: rollback === 'true' });
+        const c = { ...ctxOf(req, actor, req.query.note), rollback: rollback === 'true' };
+        return await (op === 'replace' ? s.replace(req.params.name, body, c, { emptyColumns: named === undefined ? undefined : String(named).split(',').map((x) => x.trim()).filter(Boolean) }) : s[op](req.params.name, body, c));
       } finally { bigBodyRelease(); }
     }));
   app.post('/api/bench-views/:bench/datasets/:name/writes/:writeId/undo', { action: 'bench-store.rows-write', kind: 'write', statusNotVerdict: NOT_VERDICT }, wrap(async (req, res) => {

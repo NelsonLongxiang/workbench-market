@@ -86,6 +86,20 @@ with sync_playwright() as p:
     check('撤过的那批标「已撤销」、按钮没了', '已撤销' in seed.inner_text() and seed.get_by_test_id('write-undo').count() == 0, seed.inner_text())
     check('撤过的那批写明撤了哪一批、当时的理由', f"撤销了批次 #{cfg['write_seed']}" in top.inner_text() and '写错了，整批撤回' in top.inner_text(), top.inner_text())
     shot(pg, 'dataset-undo-after')
+
+    print('三之二、整份替换以后空了一列')
+    section.get_by_test_id('writes-pick').click()
+    pg.wait_for_timeout(400)
+    pg.locator('.ant-select-item-option').filter(has_text='zz_daily').click()
+    gone = section.get_by_test_id('write-emptied')
+    expect(gone).to_have_count(1)
+    first = section.locator('tr[data-row-key]').first
+    check('写明是哪一列空了，写在最近那一批上，前一批不写', first.get_by_test_id('write-emptied').inner_text() == 'sku 一列空了' and '整份替换' in first.inner_text() and section.locator('tr[data-row-key]').count() == 2, first.inner_text())
+    gone.hover()
+    tip = pg.get_by_role('tooltip').filter(has_text='整列都空了')
+    expect(tip).to_be_visible()
+    check('悬停写原来几行有值、换之前的那一份在哪', tip.inner_text() == '这次换完，sku（原来 6 行有值）整列都空了。换之前的那一份留了快照。写的人说：第二天', tip.inner_text())
+    check('写入时给的说明显示在说明列，悬停看得全', section.locator('tr[data-row-key]').nth(1).get_by_test_id('write-note').inner_text() == '第一天，从合成来源取的' and section.locator('tr[data-row-key]').nth(1).locator('td[title="第一天，从合成来源取的"]').count() == 1, section.locator('tr[data-row-key]').nth(1).inner_html())
     ctx.close()
     b.close()
 
