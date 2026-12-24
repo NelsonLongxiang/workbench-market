@@ -1,7 +1,0 @@
-{
-  "id": "dsh-conversation-stop",
-  "url": "/team",
-  "layout": "shell",
-  "click": "[data-testid=conversation-stop]",
-  "expect": "[data-testid=dsh-conversation-stop-submit]"
-}

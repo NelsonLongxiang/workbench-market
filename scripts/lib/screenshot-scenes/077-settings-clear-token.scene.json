@@ -1,7 +1,0 @@
-{
-  "id": "settings-clear-token",
-  "url": "/settings?v=password",
-  "layout": "shell",
-  "click": "[data-testid=settings-clear-token-open]",
-  "expect": "[data-testid=settings-clear-token-submit]"
-}

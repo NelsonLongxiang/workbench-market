@@ -1,0 +1,5 @@
+{
+  "url": "/work-items/wi-shot-withdraw",
+  "click": "[data-testid=work-item-withdraw-open]",
+  "expect": "[role=dialog]:visible [data-testid=work-item-withdraw-submit]"
+}

@@ -1,0 +1,6 @@
+{
+  "url": "/settings?v=delegations",
+  "person": true,
+  "click": "[data-testid=pd-new]",
+  "expect": "[role=dialog]:visible [data-testid=pd-draft-seat]"
+}

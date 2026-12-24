@@ -1,0 +1,7 @@
+{
+  "url": "/bench-mcp/{bench}",
+  "admin": false,
+  "person": true,
+  "click": "[data-testid=bench-mcp-reject]",
+  "expect": "[role=dialog]:has([data-testid=bench-mcp-dialog]) [role=group][aria-label=\"驳回的理由，会话看得到\"] textarea[data-testid=bench-mcp-note-input]"
+}

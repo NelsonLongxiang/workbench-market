@@ -1,0 +1,5 @@
+{
+  "url": "/vault",
+  "click": ":text-is(\"新增条目\")",
+  "expect": ".ant-modal-title:text-is(\"新增凭据\")"
+}

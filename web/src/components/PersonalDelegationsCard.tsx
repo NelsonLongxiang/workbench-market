@@ -40,7 +40,7 @@ function RevokeConfirmation({ seat, revoke, close }: RevokeParams & { close: () 
     try { await revoke(); }
     finally { close(); }
   }
-  return <Modal open title="撤销这条委托？" okText="撤销" cancelText="算了" closable={false} maskClosable={false} keyboard={!busy}
+  return <Modal open title="撤销这条委托？" okText="撤销" cancelText="算了" closable={!busy} maskClosable={false} keyboard={!busy}
     confirmLoading={busy} cancelButtonProps={{ disabled: busy }} okButtonProps={{ danger: true, 'data-testid': 'pd-revoke-confirm' }}
     onCancel={() => { if (!pending.current) close(); }} onOk={submit}>
     <p>助理席位：{seat}</p>

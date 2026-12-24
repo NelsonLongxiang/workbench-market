@@ -19,6 +19,7 @@ export default function SettingsImportReplaceDialog({ state, dialog }: {
     let active = true;
     const confirmation = modal.confirm({
       title: '替换模式将清空现有工作台与自定义类型',
+      closable: true,
       content: `将导入 ${params.count} 个工作台，此操作不可撤销。确认继续？`,
       okButtonProps: { danger: true, 'data-testid': 'settings-import-replace-submit' },
       onOk: params.confirm,

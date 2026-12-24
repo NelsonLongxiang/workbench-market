@@ -37,7 +37,7 @@ function DeleteConfirmation({ workbench, onDeleted, close }: WorkbenchDeletePara
     onDeleted();
     close();
   };
-  return <Modal open title={`删除工作台「${workbench.name}」？`} width={416} closable={false} maskClosable={false} keyboard={!busy}
+  return <Modal open title={`删除工作台「${workbench.name}」？`} width={416} closable={!busy} maskClosable={false} keyboard={!busy}
     okText="删除" cancelText="取消" confirmLoading={busy} cancelButtonProps={{ disabled: busy }}
     okButtonProps={{ danger: true, 'data-testid': 'workbench-delete-submit' }}
     onCancel={() => { if (!pending.current) close(); }} onOk={() => void submit()}>

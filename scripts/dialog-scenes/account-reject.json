@@ -1,0 +1,5 @@
+{
+  "url": "/access?tab=accounts",
+  "click": "[data-testid=acct-reject]",
+  "expect": "[role=dialog]:visible [data-testid=acct-reject-submit]"
+}

@@ -1,0 +1,7 @@
+{
+  "url": "/use/{card}",
+  "person": true,
+  "pre_click": "[data-testid=bar-manage]",
+  "click": "[data-testid=bench-page-link]",
+  "expect": "[data-testid=bench-link-current]"
+}

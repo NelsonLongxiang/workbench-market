@@ -1,8 +1,0 @@
-{
-  "id": "workbench-form-copy",
-  "url": "/market/manage",
-  "layout": "shell",
-  "pre_click": ".ant-table-row:has-text(\"合成·截图卡片\") [aria-label=\"更多操作\"]",
-  "click": "[role=menuitem]:has-text(\"复制工作台\")",
-  "expect": "[role=dialog]:visible .ant-modal-title:text-is(\"复制工作台：合成·截图卡片\")"
-}

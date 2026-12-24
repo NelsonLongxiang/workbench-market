@@ -1,0 +1,6 @@
+{
+  "url": "/cockpit/{cockpit}",
+  "pre_click": "[data-testid=ck-edit]",
+  "click": "[data-testid=ck-bv-manage]",
+  "expect": "[data-testid=ck-bv-manage-panel]"
+}

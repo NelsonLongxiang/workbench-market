@@ -1,0 +1,5 @@
+{
+  "url": "/settings?v=password",
+  "click": "[data-testid=settings-clear-token-open]",
+  "expect": "[data-testid=settings-clear-token-submit]"
+}

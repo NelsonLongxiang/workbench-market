@@ -1,0 +1,5 @@
+{
+  "url": "/attention?report-review=inv-shot-1",
+  "click": "[data-testid=report-review-submit-open]",
+  "expect": "[data-testid=report-review-submit-confirm]"
+}

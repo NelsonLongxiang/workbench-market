@@ -1,0 +1,5 @@
+{
+  "url": "/mcp-gateways",
+  "click": "[data-testid=mcp-session-new]",
+  "expect": "[role=dialog]:visible .ant-modal-title:text-is(\"新建会话\")"
+}

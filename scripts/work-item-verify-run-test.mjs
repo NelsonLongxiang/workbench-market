@@ -407,7 +407,7 @@ try {
       '清单附件按原文件名进了 --submission 目录（CLI 才看得到）', (() => { try { return readdirSync(subDir); } catch { return []; } })());
     // 第二轮第 1 条：verify run 必须跑在冻结这份 spec 的工作区（市场配置的 YGL_HOME），不是空目录
     check(runCall?.env?.YGL_HOME === yglHomeDir, 'verify run 的 home 是市场配置的工作区（spec 在那里才找得到）', runCall?.env?.YGL_HOME);
-    const envKeys = Object.keys(runCall?.env ?? {}).sort();
+    const envKeys = Object.keys(runCall?.env ?? {}).filter((k) => k !== '__CF_USER_TEXT_ENCODING').sort(); // macOS 自己给每个子进程加的一项，只写用户编号和文字编码
     check(envKeys.every((k) => ['PATH', 'SystemRoot', 'TMPDIR', 'TEMP', 'TMP', 'YGL_VERIFY_ALLOW_CMD', 'YGL_HOME'].includes(k)),
       'CLI 只拿到最小 env 白名单（不含任何密钥、会话或任意命令开关）', envKeys);
     check(runCall?.env?.YGL_VERIFY_ALLOW_CMD === '', 'YGL_VERIFY_ALLOW_CMD 强制为空（命令型判据不可被开通）', runCall?.env?.YGL_VERIFY_ALLOW_CMD);

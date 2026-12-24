@@ -1,0 +1,4 @@
+{
+  "url": "/settings?v=backup",
+  "expect": "[role=dialog]:visible [data-testid=settings-import-replace-submit]"
+}

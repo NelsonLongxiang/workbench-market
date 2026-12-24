@@ -1,0 +1,7 @@
+{
+  "url": "/mcp-gateways",
+  "admin": true,
+  "person": true,
+  "click": "button:has-text(\"移除\")",
+  "expect": "[role=dialog]:visible"
+}

@@ -1,0 +1,6 @@
+{
+  "url": "/settings",
+  "person": true,
+  "click": "[data-testid=pt-revoke]",
+  "expect": "[role=dialog]:visible [data-testid=pt-revoke-warning]"
+}

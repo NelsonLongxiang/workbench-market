@@ -1,0 +1,8 @@
+{
+  "url": "/team",
+  "admin": false,
+  "person": true,
+  "pre_click": "[data-testid=team-seat-session-open]",
+  "click": "[data-testid=seat-session-stop-open]",
+  "expect": "[role=dialog]:visible [data-testid=seat-session-stop-confirm]"
+}

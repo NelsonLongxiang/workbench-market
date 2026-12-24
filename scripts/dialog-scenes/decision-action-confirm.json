@@ -1,0 +1,5 @@
+{
+  "url": "/attention",
+  "click": "[data-testid=decision-card] button:has-text(\"通过并删除\")",
+  "expect": "[role=dialog]:visible [data-testid=decision-action-confirm-submit]"
+}

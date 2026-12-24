@@ -1,9 +1,0 @@
-{
-  "id": "dataset-lifecycle",
-  "url": "/bench-datasets/{bench}",
-  "layout": "shell",
-  "person": true,
-  "admin": false,
-  "click": "[data-testid=dataset-retire][data-name=runs]",
-  "expect": "[data-testid=lifecycle-blockers]"
-}

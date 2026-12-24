@@ -1,7 +1,0 @@
-{
-  "id": "report-governance-decide",
-  "url": "/attention",
-  "layout": "shell",
-  "click": "[data-testid=report-gov-confirm-open]",
-  "expect": "[role=dialog]:visible [data-testid=report-gov-decide-submit]"
-}

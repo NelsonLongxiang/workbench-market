@@ -34,7 +34,7 @@ function VoidForm({ id, submit, close }: SopRunVoidParams & { close: () => void 
   };
   return (
     <Modal open title={`作废执行记录 #${id}？`} okText="作废" cancelText="取消"
-      closable={false} maskClosable={false} keyboard={!busy} confirmLoading={busy} cancelButtonProps={{ disabled: busy }}
+      closable={!busy} maskClosable={false} keyboard={!busy} confirmLoading={busy} cancelButtonProps={{ disabled: busy }}
       zIndex={token.zIndexPopupBase + 10} okButtonProps={{ danger: true, disabled: !reason.trim(), 'data-testid': 'sop-run-void-submit' }}
       onCancel={() => { if (!pending.current) close(); }} onOk={send}
     >

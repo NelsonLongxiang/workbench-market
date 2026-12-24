@@ -2,7 +2,7 @@
  *  一次只看一块（?v=）：有待批的先看待批的，没有就看当前生效的；生效的一行一个会话，能用的工具和谁给的展开看。
  *  入口：视图台页面右上角「管理」里的「MCP 授权」（入口说 can.mcp 才出）、MCP 网关页「台上的申请」。
  *  页面只消费接口：谁能看（GET mcp-grants 的门）、谁能批（应答里的 can.decide）、批得了批不了，都由服务端说；没成照服务端的说法提示，读不到不显示成「没有申请」。 */
-import { useCallback, useEffect, useState, type HTMLAttributes } from 'react';
+import { useCallback, useEffect, useRef, useState, type HTMLAttributes } from 'react';
 import { useParams } from 'react-router-dom';
 import { Alert, Button, Empty, Input, Modal, Skeleton, Table, Tag, Typography } from 'antd';
 import { useDialog } from '../cordis-shell/ShellContext';
@@ -39,9 +39,12 @@ export default function BenchMcp() {
   const { bench = '' } = useParams();
   const [s, setS] = useState<Load>({ phase: 'loading' });
   const { show, close } = useDialog<DecideParams>('bench-mcp-decide');
-  const load = useCallback(async () => {
-    setS({ phase: 'loading' });
+  const reads = useRef(0);
+  const load = useCallback(async (quiet = false) => {
+    const mine = ++reads.current;
+    if (!quiet) setS({ phase: 'loading' });
     const r = await getBenchMcp(bench);
+    if (mine !== reads.current) return; // 后发的那次才算
     const page = r.status === 200 ? asMcpPage(r.body) : null;
     setS(page ? { phase: 'ok', data: page } : { phase: 'error', text: r.status === 200 ? '读到的内容不完整，稍后再试' : mcpError(r.status, r.body) });
   }, [bench]);
@@ -51,7 +54,8 @@ export default function BenchMcp() {
   const canDecide = s.phase === 'ok' && s.data.can.decide;
   useEffect(() => { if (!canDecide) close(); }, [canDecide, close]);
   useEffect(() => () => close(), [bench, close]);
-  useEffect(() => subscribeAdminToken(() => { void refresh(); }), [refresh]);
+  // 管理员身份比清单晚一步读到、口令换了：按新身份悄悄重读，页面不闪、点开的弹窗不收。重读后不能批了，上面那条会收
+  useEffect(() => subscribeAdminToken(() => { void load(true); }), [load]);
   const refreshButton = <Button loading={s.phase === 'loading'} onClick={() => void refresh()} data-testid="bench-mcp-refresh">{s.phase === 'error' ? '重试' : '刷新'}</Button>;
   const data = s.phase === 'ok' ? s.data : null;
   const effective = data ? effectiveGrantsOf(data) : [];

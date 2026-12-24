@@ -246,7 +246,9 @@ function ReviewStatusForm({ latest: page, busy, loading, save, close }: ReviewDi
     else close();
   };
   return (
-    <Modal title="设置审阅状态" open onCancel={() => { if (!busy) close(); }} footer={null} closable={!busy} maskClosable={!busy}>
+    <Modal title="设置审阅状态" open onCancel={() => { if (!busy) close(); }} closable={!busy} maskClosable={!busy}
+      okText="保存设置" cancelText="取消" confirmLoading={busy} cancelButtonProps={{ disabled: busy }} onOk={() => void submit()}
+      okButtonProps={{ disabled: loading || !page.can.edit_columns || !!columnProblem(editing.columns), 'data-testid': 'review-save-columns' }}>
       <div data-testid="review-columns-editor"><p>状态名称和顺序在这个台上共享。新报告和更正版默认归入第一项。</p>
         {editing.columns.map((c, i) => <div className="wm-review-column-row" key={c.id ?? 'new-' + i}>
           <Input aria-label={'第 ' + (i + 1) + ' 个状态名'} value={c.name} disabled={busy} onChange={e => editColumns(editing.columns.map((x, n) => n === i ? { ...x, name: e.target.value } : x))} />
@@ -258,7 +260,6 @@ function ReviewStatusForm({ latest: page, busy, loading, save, close }: ReviewDi
         {columnProblem(editing.columns) ? <p role="status" className="wm-review-error">{columnProblem(editing.columns)}</p> : null}
         {editError ? <Alert type="error" showIcon message={editError} data-testid="review-columns-error" /> : null}
         {editError ? <Button disabled={busy || loading} onClick={() => { setEditing({ columns: page.columns.map(({ id, name }) => ({ id, name })), version: page.updated_at }); setEditError(''); }}>采用最新设置（放弃本次编辑）</Button> : null}
-        <div className="wm-review-editor-actions"><Button disabled={busy} onClick={() => close()}>取消</Button><Button type="primary" loading={busy} disabled={busy || loading || !page.can.edit_columns || !!columnProblem(editing.columns)} onClick={() => void submit()} data-testid="review-save-columns">保存设置</Button></div>
       </div>
     </Modal>
   );

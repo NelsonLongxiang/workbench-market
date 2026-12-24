@@ -1,0 +1,6 @@
+{
+  "url": "/mcp-gateways",
+  "seed_mcp_session": "shot-gate-grants",
+  "click": "[data-testid=mcp-grants-edit]",
+  "expect": "[role=dialog]:has-text(\"授权编辑：shot-gate-grants\") [role=combobox]:visible"
+}

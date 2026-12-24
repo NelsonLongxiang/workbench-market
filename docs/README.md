@@ -27,7 +27,7 @@
 | 产品化 09 | 03、09 | 约束系统：路线清单、三道闸、体检表 |
 | 产品化 12 | 12 | 实现计划。第零节是各次上线和在做的线 |
 | [DESIGN.md](../DESIGN.md)、[页面模式](../design-system/workbench-market/PATTERNS.md) | 04 | 设计 token 的唯一事实源，菜单、骨架、列表、看板等页面模式 |
-| [Cordis 客户端外壳第一步](cordis-client-shell-step1.md)、[第二步](cordis-client-shell-step2.md) | 02、04、09 | #1108：浏览器侧 Cordis 根、页面零差异验收、截图门与回退 |
+| [Cordis 客户端外壳第一步](cordis-client-shell-step1.md)、[第二步](cordis-client-shell-step2.md) | 02、04、09 | #1108：浏览器侧 Cordis 根、页面零差异验收与回退 |
 | [数据视图](data-views.md)、[给前端的说明](bench-view-frontend.md)、[数据面语义](datastore-and-semantics.md)、[数据集退役围栏](dataset-lifecycle-fence.md) | 01、02、04 | 数据视图、台数据层、数据集生命周期 |
 | [报告第 1 步](report-step1.md)、[报告治理](report-governance-capability.md)、[审阅看板](report-review-board.md)、[模板 P0](report-template-p0.md) | 01、02、04 | 报告的规格、接口与试验 |
 | [等你拍板·按模板走第一遍](attention-first-pass.md) | 01、04、09、12 | 第一个按模板完整走一遍的页面：现状调查、首验任务、两种布局取舍、验收与切片 |

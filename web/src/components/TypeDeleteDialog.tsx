@@ -34,7 +34,7 @@ function DeleteConfirmation({ id, name, onDeleted, close }: TypeDeleteParams & {
     }
   };
 
-  return <Modal open title={`删除类型「${name}」？`} closable={false} maskClosable={false}
+  return <Modal open title={`删除类型「${name}」？`} closable={!busy} maskClosable={false}
     keyboard={!busy} okText="删除" cancelText="取消" confirmLoading={busy}
     okButtonProps={{ danger: true, 'data-testid': 'type-delete-submit' }} cancelButtonProps={{ disabled: busy }}
     onCancel={() => { if (!pending.current) close(); }} onOk={() => void submit()} />;

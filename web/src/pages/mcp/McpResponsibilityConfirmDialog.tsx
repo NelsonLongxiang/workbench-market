@@ -30,7 +30,7 @@ function ConfirmResponsibility({ session, onConfirm, close }: ResponsibilityConf
     if (active.current) close();
   };
 
-  return <Modal open title="确认担任这个会话的责任人？" closable={false} maskClosable={false}
+  return <Modal open title="确认担任这个会话的责任人？" closable={!busy} maskClosable={false}
     okText="确认" cancelText="取消" confirmLoading={busy}
     okButtonProps={{ 'data-testid': 'mcp-responsibility-confirm-submit' }} cancelButtonProps={{ disabled: busy }}
     onCancel={() => { if (!pending.current) close(); }} onOk={() => void submit()}>

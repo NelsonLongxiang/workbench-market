@@ -71,7 +71,7 @@ function BenchViewManage({ cockpit, open, onClose, onSaved }: CockpitViewsParams
   const taken = new Set(refs.map((x) => x.i));
 
   return (
-    <Modal open={open} onCancel={onClose} footer={null} title="这个驾驶舱里的数据视图" width={640} destroyOnClose>
+    <Modal open={open} onCancel={onClose} footer={<Button onClick={onClose}>关闭</Button>} title="这个驾驶舱里的数据视图" width={640} destroyOnClose>
       <div data-testid="ck-bv-manage-panel">
         <Typography.Paragraph type="secondary">挂上的视图出现在中间一栏的「看板」「明细」页签里，从上到下照这里的次序。这里存的只是引用：别人打开这个驾驶舱时，他没有权限的台，那一块会告诉他看不到。</Typography.Paragraph>
         {(['board', 'detail'] as const).map((t) => {

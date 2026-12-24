@@ -1,6 +1,0 @@
-{
-  "id": "vault-entry-trash",
-  "url": "/vault",
-  "layout": "shell",
-  "expect": "[role=dialog]:visible [data-testid=vault-entry-trash-submit]"
-}

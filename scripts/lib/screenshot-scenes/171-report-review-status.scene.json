@@ -1,7 +1,0 @@
-{
-  "id": "report-review-status",
-  "url": "/use/{card}/reports",
-  "layout": "frameless-use",
-  "click": "[data-testid=review-columns]",
-  "expect": "[role=dialog]:visible [data-testid=review-columns-editor]"
-}

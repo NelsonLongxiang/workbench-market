@@ -48,7 +48,7 @@ function ReviewSubmitConfirmation({
   return <Modal
     open
     title="确认已核对该版本的判据？"
-    closable={false}
+    closable={!busy}
     maskClosable={false}
     keyboard={!busy}
     okText="确认提交"

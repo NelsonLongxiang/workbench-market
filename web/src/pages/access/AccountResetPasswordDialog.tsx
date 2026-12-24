@@ -27,7 +27,7 @@ function ResetPasswordConfirmation({ username, onConfirm, close }: AccountResetP
     }
   };
 
-  return <Modal open title={`给 ${username} 重置密码？`} closable={false} maskClosable={false}
+  return <Modal open title={`给 ${username} 重置密码？`} closable={!busy} maskClosable={false}
     keyboard={!busy} okText="重置" cancelText="算了" confirmLoading={busy}
     okButtonProps={{ 'data-testid': 'acct-reset-submit' }} cancelButtonProps={{ disabled: busy }}
     onCancel={() => { if (!pending.current) close(); }} onOk={() => void submit()}>

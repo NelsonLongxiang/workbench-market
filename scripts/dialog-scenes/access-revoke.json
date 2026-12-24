@@ -1,0 +1,7 @@
+{
+  "url": "/access",
+  "person": true,
+  "pre_click": "[data-testid=acc-people-table] .ant-table-row-expand-icon",
+  "click": "[data-testid=acc-revoke]",
+  "expect": "[role=dialog] [aria-label=\"收回理由\"]"
+}

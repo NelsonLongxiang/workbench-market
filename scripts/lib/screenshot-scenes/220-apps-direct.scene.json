@@ -1,6 +1,0 @@
-{
-  "id": "apps-direct",
-  "url": "/apps/{app}/",
-  "layout": "server",
-  "expect": "#shot-app[data-ready=yes]"
-}
