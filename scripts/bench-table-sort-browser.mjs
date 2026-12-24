@@ -30,7 +30,7 @@ const me = (...a) => send({ origin: base, 'sec-fetch-site': 'same-origin', cooki
 
 const COLUMNS = [
   { name: 'id', type: 'integer', label: '编号' }, { name: 'state', type: 'text', label: '状态' }, { name: 'item', type: 'text', label: '设备' }, { name: 'area', type: 'text', label: '区域' },
-  { name: 'day', type: 'date', label: '计划日期' }, { name: 'times', type: 'integer', label: '次数' }, { name: 'cost', type: 'decimal', label: '费用（元）', format: { decimals: 2 } },
+  { name: 'day', type: 'date', label: '计划日期' }, { name: 'times', type: 'integer', label: '本月应巡检次数' }, { name: 'cost', type: 'decimal', label: '费用（元）', format: { decimals: 2 } },
   { name: 'rate', type: 'text', label: '完成率' }, { name: 'late', type: 'boolean', label: '是否超期' }, { name: 'photo', type: 'image', label: '照片' }, { name: 'memo', type: 'text', label: '备注' },
 ];
 // 颜色的次序故意和代号的字母序、说法的拼音、取值在数据里出现的先后都不一样；hold 没配说法
@@ -45,9 +45,10 @@ const view = { title: '合成巡检台', views: [
     table({ title: '只有一条', query: { dataset: 'checks', filter: [{ col: 'id', op: '=', value: 1 }] }, columns: ['id', 'item'] }),
     { type: 'records', title: '巡检卡片', query, title_col: 'item', page_size: 5 },
   ] },
-  { key: 'other', title: '另一份', blocks: [ // 表格在同样的位置上
+  { key: 'other', title: '另一份', blocks: [ // 块数一样多（页面的框架不变）、表格在同样的位置上：不清掉的话，排法就会带过来
     { type: 'filter-bar', fields: [{ name: 'area', kind: 'select', label: '区域', options: ['东区', '西区'] }] },
     table({ title: '同样的列', columns: ['id', 'item', 'cost'] }),
+    ...['其二', '其三', '其四'].map((title) => table({ title, columns: ['id', 'item'] })),
   ] },
 ] };
 const states = ['a_done', 'hold', 'wait', 'doing', 'late'], names = ['水泵', '风机', '空压机', '电梯'];

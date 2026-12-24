@@ -100,7 +100,7 @@ const TableGrid = memo(function TableGrid({ data, columns, pageSize = 10, onRowC
     const headWithPencil = editing ? <span className="wm-bb-editable" title="双击单元格可修改">{name}<EditOutlined aria-hidden /></span> : name;
     // 短值列（数字、日期、时间、是否、状态）不折行：按这一页最长的值给列宽；文本列分剩下的宽度、超长省略
     const shownText = (v: unknown) => (kind === 'status' ? (statusText?.(v, c.name)?.text ?? String(v ?? '')) : cellText(v, kind, c));
-    const width = nowrapWidth(kind, first !== null && editing ? `${head}  ` : head, rows.map((r) => shownText(r[c.name]))); // 列宽留的余地放得下箭头；再加铅笔就要多两个单位
+    const width = nowrapWidth(kind, head, rows.map((r) => shownText(r[c.name])));
     if (width) fixedSum += width; else flexCount++;
     const draw = (v: unknown): ReactNode => {
       if (kind === 'image') return <BenchImage value={v} size="cell" />;

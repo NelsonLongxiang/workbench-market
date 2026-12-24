@@ -16,7 +16,7 @@ def check(n, c, x=''):
     if c: ok += 1; print('  ✓', n)
     else: fail += 1; print('  ✗', n, x)
 
-with sync_playwright() as p:
+def walk(p):
     b = p.chromium.launch()
     ctx = b.new_context(viewport={'width': 1366, 'height': 768}, locale='zh-CN', timezone_id='Asia/Shanghai')
     ctx.add_cookies([{'name': 'session_id', 'value': cfg['session'], 'url': M}])
@@ -85,7 +85,7 @@ with sync_playwright() as p:
     note = part.locator('.wm-bb-sort-part')
     check('没点表头：不说明', note.count() == 0 and part.locator('tbody tr[data-row-key]').count() == 12)
     th = head(part, '费用'); th.scroll_into_view_if_needed(); was = th.bounding_box(); th.click()
-    check('点了：第一行上面说明只排了显示的 12 行', note.inner_text() == '只在显示出来的 12 行里排，没显示的行不在内。' and note.bounding_box()['y'] < part.locator('tr[data-row-key]').first.bounding_box()['y'], note.all_inner_texts())
+    check('点了：第一行上面说明只排了显示的 12 行', note.all_inner_texts() == ['只在显示出来的 12 行里排，没显示的行不在内。'] and note.bounding_box()['y'] < part.locator('tr[data-row-key]').first.bounding_box()['y'], note.all_inner_texts())
     check('表头没挪，接着点还点得中', th.bounding_box() == was, [was, th.bounding_box()])
     top = max((r for r in rows[:12] if r['cost'] is not None), key=lambda r: r['cost'])
     check('显示的 12 行里最大的在最上面', ids(part)[0] == top['id'], [ids(part), top['id']])
@@ -130,5 +130,8 @@ with sync_playwright() as p:
     check('页面没有脚本错误', errors == [], errors[:3])
     b.close()
 
+with sync_playwright() as p:
+    try: walk(p)
+    except Exception as e: check('用例走到了底', False, str(e)[:400]) # 半路停下也算红，照样报数
 print(f'\nbench-table-sort-browser: {ok} passed / {fail} failed')
 sys.exit(1 if fail else 0)
