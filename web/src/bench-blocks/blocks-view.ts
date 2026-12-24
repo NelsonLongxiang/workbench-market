@@ -317,6 +317,46 @@ export function nowrapWidth(kind: CellKind, title: string, values: string[]): nu
   return Math.min(240, Math.max(64, Math.ceil(longest * 7.5) + 32));
 }
 
+/** 排序时一格当什么比：数、文字，或者空（null） */
+export type SortKey = number | string | null;
+/** 整格就是一个数的文字：1,234.50、¥12、-3、12%。带别的字的（「约 3 件」「3 天」「2026-01」）和逗号隔开的几个数（「12,15」）照文字比 */
+const NUMBER_TEXT = /^(?:[-+]?[¥￥$]?|[¥￥$][-+]?)(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?$/;
+/** 库里不少数是存在文字列里的：照数比，不然 100 排在 20 前面。十五位以上的编号当数会丢尾数，照文字比（比法认得出里面的数） */
+export function sortKey(v: unknown): SortKey {
+  if (v === null || v === undefined) return null;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v === 'boolean') return v ? 1 : 0;
+  const s = String(v).trim();
+  return !s ? null : NUMBER_TEXT.test(s) && s.replace(/\D/g, '').length <= 15 ? Number(s.replace(/[^\d.-]/g, '')) : s;
+}
+/** 状态列照什么比：要留意的在前（红、橙、灰、绿），同一种颜色的按说法排；没配说法的取值再往后。对照里谁先谁后用不上，存视图时键按字母排过 */
+export const statusKey = (v: unknown, said: { text: string; tone?: string } | null | undefined): SortKey =>
+  (said ? `${['danger', 'warning', 'default', 'success'].indexOf(said.tone ?? 'default')} ${said.text}` : v === null || v === undefined || v === '' ? null : `9 ${String(v)}`);
+const collator = new Intl.Collator('zh-Hans-CN', { numeric: true });
+const compareKeys = (a: number | string, b: number | string): number =>
+  (typeof a === 'number' ? (typeof b === 'number' ? a - b : -1) : typeof b === 'number' ? 1 : collator.compare(a, b));
+/** 排好的新数组，原来的不动。空的不管正倒都在最后；一样大的保持原来的先后 */
+export function sortRows<T>(rows: readonly T[], keyOf: (row: T) => SortKey, desc: boolean): T[] {
+  return rows.map((row, i) => ({ row, i, k: keyOf(row) }))
+    .sort((a, b) => (a.k === null || b.k === null ? Number(a.k === null) - Number(b.k === null) : (desc ? -1 : 1) * compareKeys(a.k, b.k)) || a.i - b.i)
+    .map((x) => x.row);
+}
+/** 表头第一下往哪边排：数、日期、是否先看大的、新的、是的；文字和状态先正序。文字列里装的全是数，也当数 */
+export function bigFirst(kind: CellKind, values: readonly unknown[]): boolean {
+  if (kind !== 'text') return ['number', 'date', 'time', 'bool'].includes(kind);
+  let numbers = false;
+  for (const v of values) { const k = sortKey(v); if (typeof k === 'string') return false; if (k !== null) numbers = true; } // 遇到文字就停，几千行也不费事
+  return numbers;
+}
+/** 悬停时说点一下会怎样。first 是第一下往哪边排（bigFirst），desc 是现在的次序，没排是 null；点三下回到原来的次序 */
+export function sortHint(kind: CellKind, first: boolean, desc: boolean | null): string {
+  if (desc !== null && desc !== first) return '点一下回到原来的次序';
+  const down = desc === null ? first : !first;
+  const way = kind === 'date' || kind === 'time' ? (down ? '从新到旧排' : '从旧到新排') : kind === 'bool' ? (down ? '把「是」排在前' : '把「否」排在前')
+    : first ? (down ? '从大到小排' : '从小到大排') : kind === 'status' ? (down ? '反过来排' : '按状态排') : down ? '按倒序排' : '按正序排';
+  return `点一下${desc === null ? '' : '改成'}${way}`;
+}
+
 /** 视图描述里的 span（1～12）落到看板只认的四种宽度上；不给时按组件类型取 */
 export function snapSpan(span: unknown, type: string): 3 | 4 | 6 | 12 {
   if (typeof span === 'number') return span <= 3 ? 3 : span <= 4 ? 4 : span <= 6 ? 6 : 12;

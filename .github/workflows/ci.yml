@@ -189,6 +189,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/bench-table-browser.mjs
+      - name: 表格点表头排序（合成真实接口：三下一轮·各种列怎么比·没显示全时说明·换筛选回第一页·改完一格那一行不挪窝·换视图不带排法·窄窗口）
+        env:
+          PYTHON: python
+        run: node scripts/bench-table-sort-browser.mjs
       - name: 报告模板 P0（合成隔离：308 行完整长表、50 个重复详情、冻结输入、Chromium 打印）
         env:
           PYTHON: python

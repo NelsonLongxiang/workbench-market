@@ -9,6 +9,7 @@ import { Link } from 'react-router-dom';
 import { Pagination, Tag } from 'antd';
 import { BlockFrame, type BlockFrameProps } from './Frame';
 import { BenchImage } from './BenchImage';
+import { usePage } from './use-page';
 import { isLongText, recordCards, type RecordCard, type RecordField, type RecordsSpec } from './blocks-view';
 
 const TONE: Record<string, string> = { success: 'success', warning: 'warning', danger: 'error', default: 'default' };
@@ -75,7 +76,7 @@ function Card({ c, viewHref }: { c: RecordCard; viewHref?: RecordsBlockProps['vi
 
 export function RecordsBlock({ spec, linkTargets, viewHref, pageSize = 20, dense, span = 12, empty, ...frame }: RecordsBlockProps) {
   const cards = recordCards(frame.data, spec, linkTargets);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = usePage();
   const pages = Math.max(1, Math.ceil(cards.length / pageSize));
   const cur = Math.min(page, pages);
   const shown = cards.slice((cur - 1) * pageSize, cur * pageSize);

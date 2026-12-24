@@ -155,6 +155,27 @@ ok('文本、人、席位列不给宽度（分剩下的、超长省略）；宽�
 console.log('表格的表头');
 ok('有说明名用说明名；没有（空、空白、没给）写「第 N 列」，按页面上的次序，不露列名', v.tableHead(col('qty', 'integer', '件数'), 0) === '件数' && v.tableHead(col('qty', 'integer', ''), 2) === '第 3 列' && v.tableHead(col('qty', 'integer', '  '), 0) === '第 1 列' && v.tableHead(col('qty', 'integer'), 1) === '第 2 列');
 
+console.log('点表头排序');
+{
+  const K = (list) => list.map((x) => v.sortKey(x)), S = (list, desc) => v.sortRows(list, v.sortKey, desc), J = JSON.stringify;
+  ok('整格是一个数的文字当数比：千分位、金额、百分数、负数', J(K(['1,234.50', '¥12', '-3', '12%', '-¥1,200', '¥-5', ' 7 ', '+8'])) === J([1234.5, 12, -3, 12, -1200, -5, 7, 8]));
+  const words = ['约 3 件', '3 天', '2026-01', '1e5', '1.2.3', '1234567890123456', '12a', '12,15,18', '1,23'];
+  ok('带别的字的、日期、科学计数、逗号隔开的几个数、十五位以上的编号照文字比', J(K(words)) === J(words));
+  ok('空、空白、不是数的数都当空；是否当 1 和 0；0 不是空', J(K([null, undefined, '', '  ', NaN, true, false, 0])) === J([null, null, null, null, null, 1, 0, 0]));
+  ok('文字列里的数：20 在 100 前面，不照字母排', J(S(['100', '20', '9', '1,000'], false)) === J(['9', '20', '100', '1,000']) && J(S(['100', '20', '9'], true)) === J(['100', '20', '9']));
+  ok('空的正着排、倒着排都在最后', J(S(['b', null, 'a', ''], false)) === J(['a', 'b', null, '']) && J(S(['b', null, 'a', ''], true)) === J(['b', 'a', null, '']));
+  const same = [{ k: 1, n: 'x' }, { k: 2, n: 'y' }, { k: 1, n: 'z' }, { k: 2, n: 'w' }], asIs = J(same);
+  ok('一样大的保持原来的先后，正倒都是；原来的数组不动', v.sortRows(same, (r) => r.k, false).map((r) => r.n).join('') === 'xzyw' && v.sortRows(same, (r) => r.k, true).map((r) => r.n).join('') === 'ywxz' && J(same) === asIs);
+  ok('文字里带的数认得出来：第 2 次在第 10 次前面；中文按拼音', J(S(['第 10 次', '第 2 次'], false)) === J(['第 2 次', '第 10 次']) && J(S(['中', '安', '北'], false)) === J(['安', '北', '中']));
+  ok('有数有文字的列：正着排数在前，不会两头乱跳', J(S(['b', '（待定）', 1.5, '-3', '1.25', 3], false)) === J(['-3', '1.25', 1.5, 3, '（待定）', 'b']) && J(S(['b', '（待定）', 1.5, '-3', '1.25', 3], true)) === J(['b', '（待定）', 3, 1.5, '1.25', '-3']));
+  ok('第一下：数、日期、时间、是否先看大的，文字、状态、人先正序；文字列里全是数的当数', ['number', 'date', 'time', 'bool'].every((k) => v.bigFirst(k, [])) && ['status', 'person', 'seat'].every((k) => !v.bigFirst(k, [1])) && !v.bigFirst('text', ['a', 1]) && !v.bigFirst('text', [null, null]) && !v.bigFirst('text', []) && v.bigFirst('text', [1, null, 2]));
+  ok('悬停说的是点一下会怎样：数、日期、是否、文字各有各的说法，第三下回到原来的次序', J([v.sortHint('number', true, null), v.sortHint('number', true, true), v.sortHint('number', true, false)]) === J(['点一下从大到小排', '点一下改成从小到大排', '点一下回到原来的次序'])
+    && v.sortHint('date', true, null) === '点一下从新到旧排' && v.sortHint('bool', true, null) === '点一下把「是」排在前' && v.sortHint('text', false, null) === '点一下按正序排' && v.sortHint('text', false, false) === '点一下改成按倒序排' && v.sortHint('text', false, true) === '点一下回到原来的次序' && v.sortHint('text', true, null) === '点一下从大到小排');
+  const labels = { state: { a: { text: '按时完成', tone: 'success' }, b: '进行中', c: { text: '已超期', tone: 'danger' }, d: '待安排', e: { text: '快到期', tone: 'warning' } } }, st = (x) => v.statusKey(x, v.valueLabel(labels, 'state', x));
+  ok('状态列：要留意的在前（红、橙、灰、绿），同色按说法排，没配说法的再往后，空的最后；倒着排空的还在最后', v.sortRows(['a', null, 'zz', 'b', 'c', '', 'd', 'e'], st, false).join() === 'c,e,d,b,a,zz,,' && v.sortRows(['a', null, 'zz', 'b', 'c', '', 'd', 'e'], st, true).join() === 'zz,a,b,d,e,c,,');
+  ok('状态列的悬停', v.sortHint('status', false, null) === '点一下按状态排' && v.sortHint('status', false, false) === '点一下改成反过来排' && v.sortHint('status', false, true) === '点一下回到原来的次序');
+}
+
 // 表格组件本身（React，这里不渲染）：表头和列宽都经 tableHead，源码里不再有拿列名兜底的写法（页面上的真实表头由前端的浏览器回归核）
 const tableSrc = (await import('node:fs')).readFileSync(new URL('../web/src/bench-blocks/Table.tsx', import.meta.url), 'utf8');
 // 表头文字的唯一来源是 tableHead（#1285 起它可能被包一层铅笔，所以这里不再钉 title 的具体形式，只钉来源与不得拿列名兜底）
