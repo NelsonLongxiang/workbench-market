@@ -33,7 +33,8 @@ ENTRY2 = {**ENTRY, 'version': 6, 'title': '合成巡检总览·二',
           'views': [{'key': 'vk-board', 'title': '巡检看板'}, {'key': 'vk-rows', 'title': '巡检明细'}, {'key': 'vk-extra', 'title': '新加的视角'}]}
 ENTRY3 = {**ENTRY, 'version': 7, 'title': '合成巡检总览·三', 'views': [ENTRY['views'][0]]}
 # #1099 页签多的台：20 份视图
-# 页签总宽要稳稳超出页签条：20 个时贴着边，CI 上没有中文字体、字形变窄就放得下了（#1603 撞过），改成 40 个，换哪种字体都放不下
+# 页签总宽要稳稳超出页签条：20 个时贴着边，CI 上没有中文字体、字形变窄就放得下了（#1603 撞过），改成 40 个，换哪种字体都放不下。
+# 开着的选靠右的那个（第 33 个）：页签条现在独占一行，字形窄时前二十几个都露得全，选第 20 个就挤不走第一个
 MANY = {**ENTRY, 'views': ENTRY['views'] + [{'key': f'vk-x{i}', 'title': f'合成视角{i}'} for i in range(38)]}
 SITE = {'name': 'site', 'kind': 'search', 'label': '区域'}
 OWNER = {'name': 'owner', 'kind': 'search', 'label': '负责人'}
@@ -209,13 +210,23 @@ with sync_playwright() as p:
     pg = ctx.new_page(); pg.set_default_timeout(10000)
     pg.route('**/api/bench-views/**', on_bv)
 
+    def manage(item):
+        """管台的动作收在「管理」里：点开，点那一件"""
+        pg.get_by_test_id('bar-manage').click(); pg.get_by_test_id(item).click()
+    def managed():
+        """「管理」里现在有哪几件；没有「管理」就是 None"""
+        if pg.get_by_test_id('bar-manage').count() == 0: return None
+        pg.get_by_test_id('bar-manage').click(); menu = pg.locator('.ant-dropdown:not(.ant-dropdown-hidden) [role=menuitem]'); menu.first.wait_for(); pg.wait_for_timeout(300)
+        got = [t.strip() for t in menu.all_inner_texts()]; pg.get_by_test_id('bar-manage').click(); pg.locator('.ant-dropdown:not(.ant-dropdown-hidden)').wait_for(state='detached')
+        return got
+
     print('一、视图台')
     pg.goto(f'{M}/use/{CARD}')
     pg.wait_for_selector('[data-testid=bench-page] [data-bb=stat][data-bb-state=ready]')
     pg.wait_for_selector('[data-bb=bar][data-bb-state=ready]')
     if SHOT: pg.wait_for_timeout(600); pg.screenshot(path=SHOT)  # 只为截图等图表的动画走完，不影响后面的断言
     tabs = [t.inner_text() for t in pg.locator('[data-testid=bench-page-tab]').all()]
-    check('进的是数据视图页：顶栏台名「合成·巡检台」，标题「合成巡检总览」', pg.locator('[data-testid=bench-page-name]').inner_text() == '合成·巡检台' and pg.locator('[data-testid=bench-page-title]').inner_text() == '合成巡检总览')
+    check('进的是数据视图页：顶栏台名「合成·巡检台」，旁边是视图自己的标题「合成巡检总览」', pg.locator('[data-testid=bench-page-name]').inner_text() == '合成·巡检台' and pg.locator('[data-testid=bench-page-title]').inner_text() == '合成巡检总览')
     check('两个视图页签，按入口的次序；默认那一份选中', tabs == ['巡检看板', '巡检明细'] and pg.locator('[data-testid=bench-page-tab][aria-selected=true]').inner_text() == '巡检看板', tabs)
     check('第一次取数取的是默认那一份，没带筛选', log['render'][:1] == [('vk-board', {})], log['render'])
     check('块都在：筛选栏、统计、进度、柱图、表格、两张表单，带外框', all(pg.locator(f'[data-bb={k}][data-bb-frame=card]').count() == (2 if k == 'form' else 1) for k in ('filter-bar', 'stat', 'progress', 'bar', 'table', 'form')))
@@ -224,7 +235,9 @@ with sync_playwright() as p:
     t = body_text(pg)
     check('台标识、视图键、卡片背后的编号不写在页面的字上', SLUG not in t and 'vk-' not in t and '4242' not in t)
     check('浏览器标签页标题：视图标题 · 台名', pg.title() == '合成巡检总览 · 合成·巡检台', pg.title())
-    check('「详情」去这张卡片的详情页', pg.locator('[data-testid=bench-page-detail]').get_attribute('href') == f'/market/wb/{CARD}')
+    check('「详情」去这张卡片的详情页；只有这一件就不收进「管理」', pg.locator('a[data-testid=bench-page-detail]').get_attribute('href') == f'/market/wb/{CARD}' and managed() is None)
+    rows = pg.evaluate("() => ['.wm-use-bar', '.wm-bp-head', '.wm-bp-body'].map((s) => document.querySelector(s).getBoundingClientRect()).map((r) => [Math.round(r.top), Math.round(r.height)])")
+    check('顶上只有一条顶栏加一排页签，合起来不到 100 像素，正文紧接着', rows[0][0] == 0 and rows[2][0] == rows[0][1] + rows[1][1] < 100, rows)
     check('没有嵌页面的框', pg.locator('iframe').count() == 0)
     heads = [h.inner_text().strip() for h in pg.locator('[data-bb=table] th').all()]
     # 统筹 11-13 后改定（阶段四验收要求）：没配说明名的列，表头写「第 N 列」，悬停也不露键名；夹具里 state 那一列故意没配说明名
@@ -417,11 +430,11 @@ with sync_playwright() as p:
     print('七、改台名（#905）')
     mode['render'] = 'ok'; mode['entry'] = 'ok'
     pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-bb=stat][data-bb-state=ready]')
-    check('入口没给 can.rename（不是管理层）：顶栏不出「改名」', pg.locator('[data-testid=bench-page-rename]').count() == 0)
+    check('入口没给 can.rename（不是管理层）：没有「管理」，也没有「改名」', managed() is None and pg.locator('[data-testid=bench-page-rename]').count() == 0)
     mode['entry'] = 'mgr'; mgr['title'] = ENTRY['bench']['title']
-    pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=bench-page-rename]')
-    check('入口给了 can.rename：顶栏台名旁出「改名」，和「详情」在一处', pg.locator('.wm-bp-bar-extra [data-testid=bench-page-rename]').count() == 1)
-    pg.locator('[data-testid=bench-page-rename]').click(); inp = pg.locator('[data-testid=bench-rename-input]'); inp.wait_for()
+    pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=bar-manage]'); had = managed()
+    check('入口给了 can.rename：「管理」里有改名、对应卡片，「详情」也收在一处', had == ['改名', '对应卡片', '详情'], had)
+    manage('bench-page-rename'); inp = pg.locator('[data-testid=bench-rename-input]'); inp.wait_for()
     check('点开：输入框预填现在的台名', inp.input_value() == '合成·巡检台', inp.input_value()); dialog_shot('rename-open.png')
     check('卡片名和台名一样：不出「跟卡片同名」（#927）', pg.locator('[data-testid=bench-rename-from-card]').count() == 0)
     inp.fill('合成·巡检台（新）'); pg.locator('[data-testid=bench-rename-save]').click()
@@ -432,7 +445,7 @@ with sync_playwright() as p:
           log['title'][-1:] == [{'title': '合成·巡检台（新）', 'base_title': '合成·巡检台'}] and pg.locator('[data-testid=bench-rename-input]').count() == 0 and pg.title() == '合成巡检总览 · 合成·巡检台（新）', (log['title'][-1:], pg.title()))
     # 409：别人在这之间改过
     mode['title'] = '409'
-    pg.locator('[data-testid=bench-page-rename]').click(); inp = pg.locator('[data-testid=bench-rename-input]'); inp.wait_for()
+    manage('bench-page-rename'); inp = pg.locator('[data-testid=bench-rename-input]'); inp.wait_for()
     inp.fill('我想改成这个'); pg.locator('[data-testid=bench-rename-save]').click()
     pg.wait_for_selector('[data-testid=bench-rename-msg]')
     msg = pg.locator('[data-testid=bench-rename-msg]').inner_text()
@@ -473,11 +486,11 @@ with sync_playwright() as p:
     # 在同一页面刷新：收回改名权要关闭弹窗、移除触发器，恢复后能再次打开。
     mode['entry'] = 'ok'
     pg.evaluate("() => { window.__wmShift += 31000; window.dispatchEvent(new Event('focus')); }")
-    pg.wait_for_selector('[data-testid=bench-page-rename]', state='detached')
+    pg.wait_for_selector('[data-testid=bar-manage]', state='detached')
     pg.wait_for_selector('[data-testid=bench-rename-input]', state='detached')
     mode['entry'] = 'mgr'
     pg.evaluate("() => { window.__wmShift += 31000; window.dispatchEvent(new Event('focus')); }")
-    pg.locator('[data-testid=bench-page-rename]').click()
+    manage('bench-page-rename')
     inp.wait_for()
     check('同页收回并恢复改名权：重新打开时预填当前台名', inp.input_value() == mgr['title'])
     inp.press('Escape')
@@ -486,20 +499,20 @@ with sync_playwright() as p:
     mgr['card'] = None
     # 等这一次入口真回来再往下（等不到就超时失败），不靠固定时长：机器慢时入口没回来就点开对话框，用的还是旧的 card_title
     with pg.expect_response(lambda r: urlparse(r.url).path.endswith('/entry')): pg.locator('[data-testid=bench-page-refresh]').click()
-    pg.locator('[data-testid=bench-page-rename]').click(); pg.locator('[data-testid=bench-rename-input]').wait_for()
+    manage('bench-page-rename'); pg.locator('[data-testid=bench-rename-input]').wait_for()
     check('台没有对应卡片（card_title 为 null）：不出「跟卡片同名」', pg.locator('[data-testid=bench-rename-from-card]').count() == 0)
-    # Esc 要落在对话框里才关（焦点还在顶栏的「改名」上时按 Esc 不关），所以按在输入框上
+    # Esc 要落在对话框里才关（焦点还在顶栏的「管理」上时按 Esc 不关），所以按在输入框上
     pg.locator('[data-testid=bench-rename-input]').press('Escape'); pg.wait_for_selector('[data-testid=bench-rename-input]', state='detached')
     mgr['card'] = '合成·巡检卡片'
     # 等这一次入口真回来再往下（等不到就超时失败），不靠固定时长：机器慢时入口没回来就点开对话框，用的还是旧的 card_title
     with pg.expect_response(lambda r: urlparse(r.url).path.endswith('/entry')): pg.locator('[data-testid=bench-page-refresh]').click()
-    pg.locator('[data-testid=bench-page-rename]').click(); fc = pg.locator('[data-testid=bench-rename-from-card]'); fc.wait_for()
+    manage('bench-page-rename'); fc = pg.locator('[data-testid=bench-rename-from-card]'); fc.wait_for()
     check('卡片名和台名不同：出「跟卡片同名」，按钮上写着卡片名', '合成·巡检卡片' in fc.inner_text(), fc.inner_text()); dialog_shot('rename-from-card.png')
     base = mgr['title']; fc.click()
     pg.wait_for_function("() => document.querySelector('[data-testid=bench-page-name]')?.textContent === '合成·巡检卡片'")
     pg.wait_for_selector('[data-testid=bench-rename-input]', state='detached')
     check('点了「跟卡片同名」：请求带 from_card 和 base_title，顶栏换成卡片名', log['title'][-1:] == [{'from_card': True, 'base_title': base}], log['title'][-1:])
-    pg.locator('[data-testid=bench-page-rename]').click(); pg.locator('[data-testid=bench-rename-input]').wait_for()
+    manage('bench-page-rename'); pg.locator('[data-testid=bench-rename-input]').wait_for()
     check('同名之后再点开：不再出「跟卡片同名」', pg.locator('[data-testid=bench-rename-from-card]').count() == 0)
     pg.locator('[data-testid=bench-rename-input]').press('Escape'); mode['entry'] = 'ok'
 
@@ -667,11 +680,11 @@ with sync_playwright() as p:
     print('十一、对应卡片（#1086）')
     mode['render'] = 'ok'; mode['entry'] = 'ok'
     pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-bb=stat][data-bb-state=ready]')
-    check('没有管理层授予（入口没给 can.rename）：顶栏不出「对应卡片」', pg.locator('[data-testid=bench-page-link]').count() == 0)
+    check('没有管理层授予（入口没给 can.rename）：不出「对应卡片」', managed() is None and pg.locator('[data-testid=bench-page-link]').count() == 0)
     mode['entry'] = 'mgr'
-    pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=bench-page-link]')
-    pg.locator('[data-testid=bench-page-link]').click(); pg.wait_for_selector('[data-testid=bench-link-current]')  # Modal 的 testid 落在零尺寸的外壳上，等对话框里的字
-    check('管理层：顶栏有「对应卡片」，对话框写现在对应的卡片名', mgr['card'] in pg.locator('[data-testid=bench-link-current]').inner_text(), pg.locator('[data-testid=bench-link-current]').inner_text())
+    pg.goto(f'{M}/use/{CARD}')
+    manage('bench-page-link'); pg.wait_for_selector('[data-testid=bench-link-current]')  # Modal 的 testid 落在零尺寸的外壳上，等对话框里的字
+    check('管理层：「管理」里有「对应卡片」，对话框写现在对应的卡片名', mgr['card'] in pg.locator('[data-testid=bench-link-current]').inner_text(), pg.locator('[data-testid=bench-link-current]').inner_text())
     pg.locator('[data-testid=bench-link-select]').click()
     opt = pg.locator('.ant-select-item-option', has_text='合成·本站台卡'); opt.first.wait_for()
     check('选卡片：清单来自市场里登记的卡片，写名字和编号', opt.count() == 1 and f"#{cfg['self_card']}" in opt.first.inner_text(), opt.all_inner_texts())
@@ -683,7 +696,7 @@ with sync_playwright() as p:
     try: pg.wait_for_selector('[data-testid=bench-page]', timeout=10000)
     except Exception: pass
     check('保存：发 PUT /workbench { workbench_id: 选的卡片 }；页面换成按台标识打开，留在这个台上', log['link'][n0:] == [{'workbench_id': cfg['self_card']}] and urlparse(pg.url).path == f'/use/{SLUG}' and pg.locator('[data-testid=bench-page]').count() == 1, (log.get('link'), pg.url))
-    pg.locator('[data-testid=bench-page-link]').click(); pg.wait_for_selector('[data-testid=bench-link-remove]')
+    manage('bench-page-link'); pg.wait_for_selector('[data-testid=bench-link-remove]')
     n0 = len(log['link']); pg.locator('[data-testid=bench-link-remove]').click()
     until(pg, lambda: len(log['link']) > n0)
     check('去掉对应：发 { workbench_id: null }', log['link'][n0:] == [{'workbench_id': None}], log['link'])
@@ -759,12 +772,12 @@ with sync_playwright() as p:
     check('点「回到顶部」：回到页首，按钮收起', ps.evaluate("() => document.querySelector('.wm-bp-body').scrollTop") == 0 and ps.locator('[data-testid=back-to-top]').count() == 0)
     ps.close()
     mode['entry'] = 'many'
-    pg.goto(f'{M}/use/{CARD}?v=vk-x17'); pg.wait_for_selector('[data-testid=bench-page-tab][aria-selected=true]'); pg.wait_for_timeout(300)
+    pg.goto(f'{M}/use/{CARD}?v=vk-x30'); pg.wait_for_selector('[data-testid=bench-page-tab][aria-selected=true]'); pg.wait_for_timeout(300)
     GEO = """() => { const s = document.querySelector('.wm-bp-tabs').getBoundingClientRect(); const tabs = [...document.querySelectorAll('[data-testid=bench-page-tab]')];
       const c = document.querySelector('[data-testid=bench-page-tab][aria-selected=true]'); const r = c.getBoundingClientRect();
       return { n: tabs.length, rows: new Set(tabs.map((t) => Math.round(t.getBoundingClientRect().top))).size, h: Math.round(s.height), cur: c.textContent, curIn: r.left >= s.left - 1 && r.right <= s.right + 1 }; }"""
     geo = pg.evaluate(GEO)
-    check('40 个页签：只占一行，当前页签露在页签条里', geo['n'] == 40 and geo['rows'] == 1 and geo['h'] <= 40 and geo['cur'] == '合成视角17' and geo['curIn'], geo)
+    check('40 个页签：只占一行，当前页签露在页签条里', geo['n'] == 40 and geo['rows'] == 1 and geo['h'] <= 40 and geo['cur'] == '合成视角30' and geo['curIn'], geo)
     more = pg.locator('[data-testid=bench-page-tabs-more]')
     check('放不下：最右有「更多」', more.count() == 1)
     more.click()
@@ -772,33 +785,33 @@ with sync_playwright() as p:
     try: pg.wait_for_selector('[data-testid=bench-page-tabs-more-item]', timeout=5000)
     except Exception: pass
     items = [x.inner_text().strip() for x in pg.locator('[data-testid=bench-page-tabs-more-item]').all()]
-    check('「更多」里列出没露全的页签：有第一个「巡检看板」，没有当前这个', '巡检看板' in items and '合成视角17' not in items, items)
+    check('「更多」里列出没露全的页签：有第一个「巡检看板」，没有当前这个', '巡检看板' in items and '合成视角30' not in items, items)
     if pg.locator('[data-testid=bench-page-tabs-more-item]', has_text='巡检看板').count(): pg.locator('[data-testid=bench-page-tabs-more-item]', has_text='巡检看板').click()
     try: pg.wait_for_function("() => document.querySelector('[data-testid=bench-page-tab][aria-selected=true]')?.textContent === '巡检看板'", timeout=10000)
     except Exception: pass
     pg.wait_for_timeout(300); geo = pg.evaluate(GEO)
     check('从「更多」选「巡检看板」：换到这份视图，它也露在页签条里', geo['cur'] == '巡检看板' and geo['curIn'], geo)
 
-    pg.goto(f'{M}/use/{CARD}?v=vk-x17')
+    pg.goto(f'{M}/use/{CARD}?v=vk-x30')
     pg.wait_for_selector('[data-testid=bench-page-tab][aria-selected=true]')
     more.wait_for()
     pg.set_viewport_size({'width': 1024, 'height': 900})
     try: pg.wait_for_function(f'() => ({GEO})().curIn', timeout=3000)
     except Exception: pass
     geo = pg.evaluate(GEO)
-    check('B1：1440 缩到 1024 仍溢出时，当前页签完整可见', more.count() == 1 and geo['cur'] == '合成视角17' and geo['curIn'], geo)
+    check('B1：1440 缩到 1024 仍溢出时，当前页签完整可见', more.count() == 1 and geo['cur'] == '合成视角30' and geo['curIn'], geo)
 
     pg.evaluate("() => { document.querySelector('.wm-bp-tabs').scrollLeft = 0; }")
     pg.wait_for_function(f'() => !({GEO})().curIn')
     more.click()
-    current_item = pg.locator('[data-testid=bench-page-tabs-more-item]', has_text='合成视角17')
+    current_item = pg.locator('[data-testid=bench-page-tabs-more-item]', has_text='合成视角30')
     current_item.wait_for()
     before = (pg.url, len(log['render']))
     current_item.click()
     try: pg.wait_for_function(f'() => ({GEO})().curIn', timeout=3000)
     except Exception: pass
     geo = pg.evaluate(GEO)
-    check('B1：更多里重选当前项只显露页签，不导航或重新取数', geo['cur'] == '合成视角17' and geo['curIn'] and before == (pg.url, len(log['render'])), (geo, before, pg.url, len(log['render'])))
+    check('B1：更多里重选当前项只显露页签，不导航或重新取数', geo['cur'] == '合成视角30' and geo['curIn'] and before == (pg.url, len(log['render'])), (geo, before, pg.url, len(log['render'])))
     pg.set_viewport_size({'width': 1440, 'height': 900})
     mode['entry'] = 'ok'
 

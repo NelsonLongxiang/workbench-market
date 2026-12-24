@@ -1,6 +1,6 @@
 /** 台的 MCP 管理页（/bench-mcp/<台标识>，#904）：AI 会话在这个台上的工具授予、申请、写法对不上的申请、留痕；能批的人在这里批准或驳回。
  *  一次只看一块（?v=）：有待批的先看待批的，没有就看当前生效的；生效的一行一个会话，能用的工具和谁给的展开看。
- *  入口：视图台页面顶栏的「MCP 授权」（入口说 can.mcp 才出）、MCP 网关页「台上的申请」。
+ *  入口：视图台页面右上角「管理」里的「MCP 授权」（入口说 can.mcp 才出）、MCP 网关页「台上的申请」。
  *  页面只消费接口：谁能看（GET mcp-grants 的门）、谁能批（应答里的 can.decide）、批得了批不了，都由服务端说；没成照服务端的说法提示，读不到不显示成「没有申请」。 */
 import { useCallback, useEffect, useState, type HTMLAttributes } from 'react';
 import { useParams } from 'react-router-dom';

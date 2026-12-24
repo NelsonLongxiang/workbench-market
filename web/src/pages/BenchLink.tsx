@@ -1,8 +1,6 @@
-/** #1086 台页面顶栏的「对应卡片」入口。 */
+/** #1086 台页面「管理」里的「对应卡片」：能改台的人才有，别人拿到 null。 */
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button } from 'antd';
-import { LinkOutlined } from '@ant-design/icons';
 import type { BenchEntry } from '../api';
 import { useDialog } from '../cordis-shell/ShellContext';
 
@@ -15,7 +13,7 @@ export interface BenchLinkParams {
   readonly onSaved: () => void;
 }
 
-export default function BenchLink({ cardId, entry, refreshEntry }: { cardId: string; entry: BenchEntry; refreshEntry: () => Promise<BenchEntry | null> }) {
+export function useBenchLink({ cardId, entry, refreshEntry }: { cardId: string; entry: BenchEntry; refreshEntry: () => Promise<BenchEntry | null> }): (() => void) | null {
   const nav = useNavigate();
   const { show, close, update, open, params } = useDialog<BenchLinkParams>('bench-link');
   const owner = useRef<number | null>(null);
@@ -29,7 +27,7 @@ export default function BenchLink({ cardId, entry, refreshEntry }: { cardId: str
     else if (params.entry !== entry) update({ ...params, entry });
   }, [open, params, entry, close, update]);
   if (!entry.can.rename) return null;
-  const openDialog = () => {
+  return () => {
     const opening = ++nextOpening;
     owner.current = opening;
     show({
@@ -40,5 +38,4 @@ export default function BenchLink({ cardId, entry, refreshEntry }: { cardId: str
       },
     });
   };
-  return <Button type="text" size="small" icon={<LinkOutlined />} onClick={openDialog} data-testid="bench-page-link">对应卡片</Button>;
 }

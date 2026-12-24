@@ -702,10 +702,14 @@ with sync_playwright() as p:
     }'''
     # 使用页目标台动态化：导入 replace 等操作会重排自增 id，固定 /use/1 会在台不存在时假红
     _use_wid = next((w['id'] for w in api(page, 'GET', '/api/workbenches').json() if w['enabled']), 1)
+    # 使用页的状态只在巡检开着、连不上时才亮：另登记一张连不上的卡片来量，量完删掉、巡检关回去
+    api(page, 'PUT', '/api/settings', {'health_interval_seconds': '30'})
+    _down_wid = api(page, 'POST', '/api/workbenches', {'name': 'E2E 连不上的台', 'url': 'http://127.0.0.1:9/', 'type': 'web', 'description': '用途·量离线状态的对比度'}).json()['id']
+    api(page, 'POST', f'/api/workbenches/{_down_wid}/check')
     CONTRAST_TARGETS = [
-        ('/ 使用页·状态文字（用户报告的 XPath）', f'/use/{_use_wid}', '.wm-use-bar .ant-badge-status-text', 4.5),
+        ('/ 使用页·状态文字（用户报告的 XPath）', f'/use/{_down_wid}', '.wm-use-bar .ant-badge-status-text', 4.5),
         ('/ 使用页·标题', f'/use/{_use_wid}', '.wm-use-bar .wm-use-title', 4.5),
-        ('/ 使用页·地址文字', f'/use/{_use_wid}', '.wm-use-bar .wm-mono', 4.5),
+        ('/ 使用页·面包屑', f'/use/{_use_wid}', '.wm-use-bar [data-testid=use-crumb-home]', 4.5),
         ('/ 使用页·顶栏按钮', f'/use/{_use_wid}', '.wm-use-bar .ant-btn', 4.5),
         ('/ 全景·侧栏主入口', '/', '[data-testid=wm-side] .wm-nav-item:not(.on)', 4.5),
         ('/market/manage 表格·状态文字', '/market/manage', '.ant-table-tbody .ant-badge-status-text', 4.5),
@@ -728,6 +732,7 @@ with sync_playwright() as p:
                '; '.join(f"{r['label']}={r['ratio']}" for r in bad))
     except Exception as e:
         record('渲染层对比度', False, str(e)); shot('contrast')
+    api(page, 'DELETE', f'/api/workbenches/{_down_wid}'); api(page, 'PUT', '/api/settings', {'health_interval_seconds': '0'})
 
     # ---------- 14. 自产台（台生成器：AI 发布 API → 入册 → 门户嵌入 → 版本回滚） ----------
     try:

@@ -111,13 +111,13 @@ def walk(p):
 
     print('五、在排过序的表里改格')
     turn(main, 2); second = ids(main); turn(main, 1)
-    cell = main.locator('tr[data-row-key="[40]"] td[data-col=times]'); cell.dblclick(); pg.keyboard.type('0'); pg.keyboard.press('Enter')
+    cell = main.locator('tr[data-row-key="[40]"] td[data-col=times]'); cell.click(); pg.keyboard.type('0'); pg.keyboard.press('Enter')
     check('改成最小的：存上了', until(lambda: api('/query', {'query': {'dataset': 'checks', 'filter': [{'col': 'id', 'op': '=', 'value': 40}]}})['rows'][0]['times'] == 0))
     pg.wait_for_timeout(1500) # 等页面取回新数据：行要是会挪，这时已经挪了
     check('那一行先不挪窝，焦点还在这一格', ids(main)[0] == 40 and cell.inner_text().strip() == '0' and pg.evaluate("() => document.activeElement.dataset.col") == 'times', [ids(main), cell.count()])
     turn(main, 2); check('翻到第 2 页：接着往下看，没有哪一行被跳过', ids(main) == second, [ids(main), second]); turn(main, 1)
     head(main, '次数').click(); check('再点表头：按新值排，改成最小的在最前', way(main, '次数') == 'ascending' and ids(main)[0] == 40, ids(main))
-    head(main, '次数').click(); head(main, '次数').click(); first = ids(main)[0]; cell = main.locator('tr[data-row-key]').first.locator('td[data-col=times]'); cell.dblclick(); pg.keyboard.type('1'); pg.keyboard.press('Enter'); pg.wait_for_timeout(1500)
+    head(main, '次数').click(); head(main, '次数').click(); first = ids(main)[0]; cell = main.locator('tr[data-row-key]').first.locator('td[data-col=times]'); cell.click(); pg.keyboard.type('1'); pg.keyboard.press('Enter'); pg.wait_for_timeout(1500)
     stay = ids(main)[0]; pick('全部'); every = until(lambda: any(i % 2 for i in ids(main))); check('换了筛选：按新值排，刚改小的不再占着第一行', first == west[0] and stay == first and every and ids(main)[0] != first, [first, stay, ids(main)])
 
     print('六、换一份视图')
@@ -145,7 +145,7 @@ def walk(p):
     late = [r['id'] for r in rows if r['state'] == 'late']
     find(main, '已超期'); check('状态照说法找', until(lambda: said(main) == [f'找到 {len(late)} 行。']) and set(ids(main)) <= set(late), said(main))
     find(main, 'a_done'); check('……页面上看不到的代号找不出来', until(lambda: '没有找到。' in main.locator('tbody').inner_text()) and main.locator('tr[data-row-key]').count() == 0)
-    find(main, '后来的'); until(lambda: ids(main) == [40]); cell = main.locator('tr[data-row-key="[40]"] td[data-col=memo]'); cell.dblclick(); pg.keyboard.press('ControlOrMeta+a'); pg.keyboard.type('改过了'); pg.keyboard.press('Enter')
+    find(main, '后来的'); until(lambda: ids(main) == [40]); cell = main.locator('tr[data-row-key="[40]"] td[data-col=memo]'); cell.click(); pg.keyboard.press('ControlOrMeta+a'); pg.keyboard.type('改过了'); pg.keyboard.press('Enter')
     check('改完对不上了，那一行先留着', until(lambda: api('/query', {'query': {'dataset': 'checks', 'filter': [{'col': 'id', 'op': '=', 'value': 40}]}})['rows'][0]['memo'] == '改过了') and pg.wait_for_timeout(1500) is None and ids(main) == [40] and cell.inner_text().strip() == '改过了', ids(main))
     find(main, '后来'); check('……换了要找的字就按新的来', until(lambda: main.locator('tr[data-row-key]').count() == 0), ids(main))
     find(main, '风机'); every = [r['id'] for r in rows if r['item'].startswith('风机')]; until(lambda: said(main) == [f'找到 {len(every)} 行。'])

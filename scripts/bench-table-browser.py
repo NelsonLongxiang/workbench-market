@@ -86,6 +86,13 @@ with sync_playwright() as p:
     )
     page.keyboard.press("Escape")
     drawer.wait_for(state="hidden")
+    here = page.url
+    page.goto(f"{base}/use/{card}?p.sku=No%20Such%20Item")
+    page.locator("[data-bb=table][data-bb-state=empty]").wait_for()
+    assert button.count() == 0, "a table without rows still offers the export"
+    page.goto(here)
+    button.wait_for()
+    print("PASS an empty table offers no export, a filled one still does")
     page.set_viewport_size({"width": 390, "height": 844})
     page.get_by_role("button", name="原行／来源详情").first.click()
     drawer.get_by_text("同上下文原行及来源定位").wait_for()

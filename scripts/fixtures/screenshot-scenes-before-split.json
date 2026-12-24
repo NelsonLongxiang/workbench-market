@@ -140,6 +140,7 @@
     "url": "/use/{card}",
     "layout": "frameless-use",
     "person": true,
+    "pre_click": "[data-testid=bar-manage]",
     "click": "[data-testid=bench-page-rename]",
     "expect": "[data-testid=bench-rename-input]"
   },
@@ -148,6 +149,7 @@
     "url": "/use/{card}",
     "layout": "frameless-use",
     "person": true,
+    "pre_click": "[data-testid=bar-manage]",
     "click": "[data-testid=bench-page-link]",
     "expect": "[data-testid=bench-link-current]"
   },

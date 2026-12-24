@@ -731,9 +731,9 @@
       "url": "/use/{card}",
       "path": "/use/{card}",
       "title": "合成·基线卡片 · 工作台市场",
-      "heading": "",
+      "heading": "合成·基线卡片",
       "testids": [
-        "use-check",
+        "bar-manage",
         "use-crumb-bench",
         "use-crumb-home",
         "use-open-new",

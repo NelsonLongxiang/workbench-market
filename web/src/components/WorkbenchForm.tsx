@@ -158,7 +158,7 @@ function WorkbenchForm({ open, types, initial, copySource, onClose, onSaved }: W
         showSearch
         options={types.map((t) => ({
           value: t.key,
-          label: `${t.icon || '▢'} ${t.name}（${t.key}）`,
+          label: `${t.icon ? `${t.icon} ` : ''}${t.name}（${t.key}）`,
         }))}
         extra="类型的探测语义决定健康检查方式（见类型管理）"
         fieldProps={{

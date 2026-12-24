@@ -44,7 +44,7 @@ with sync_playwright() as p:
     ctx = ctx_for(cfg['session_beta']); pg = ctx.new_page(); pg.set_default_timeout(15000)
     # 证明「没有」：台名画出来说明入口应答已经到了（出不出「MCP 授权」也看这份应答），网络静下来、再画两帧再看
     pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=bench-page-name]'); pg.wait_for_load_state('networkidle'); painted(pg)
-    check('只能取数、读视图的人：台页面打得开，但顶栏不出「MCP 授权」', pg.locator('[data-testid=bench-page-mcp]').count() == 0)
+    check('只能取数、读视图的人：台页面打得开，没有「管理」，也就没有「MCP 授权」', pg.locator('[data-testid=bar-manage], [data-testid=bench-page-mcp]').count() == 0)
     pg.goto(f'{M}/bench-mcp/{BENCH}'); pg.wait_for_selector('[data-testid=bench-mcp-error]')
     check('直接打开管理页：照服务端说不能管（要有拍板授予），不显示成「没有申请」', '拍板' in pg.locator('[data-testid=bench-mcp-error]').inner_text() and pg.locator('[data-testid=bench-mcp-pending]').count() == 0)
     check('读取失败后有原位重试入口', pg.get_by_test_id('bench-mcp-refresh').count() == 1)
@@ -76,10 +76,10 @@ with sync_playwright() as p:
     discovery.locator('[data-testid=mcp-bench-requests] tr[data-row-key]').first.wait_for()
     has_refresh = discovery.get_by_test_id('mcp-bench-requests-refresh').count() == 1
     check('可发现的待批列表有原位刷新入口，无需重载整个网关页', has_refresh)
-    pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=bench-page-mcp]')
+    pg.goto(f'{M}/use/{CARD}'); pg.locator('[data-testid=bar-manage]').click()
     pg.locator('[data-testid=bench-page-mcp]').click(); pg.wait_for_selector('[data-testid=bench-mcp-pending]')
     check('授权页一次看一块：有待批的先看待批的，别的写着各有几个', blocks(pg) == ['待批的申请 3', '当前生效 0', '办过的申请 0', '留痕'] and pg.get_by_test_id('bench-mcp-part-pending').get_attribute('aria-pressed') == 'true' and pg.locator('.ant-table-wrapper').count() == 1, blocks(pg))
-    check('台页面顶栏「MCP 授权」：进到这个台的管理页', pg.url.endswith(f'/bench-mcp/{BENCH}') and BENCH in pg.locator('[data-testid=bench-mcp-bench]').inner_text())
+    check('台页面「管理」里的「MCP 授权」：进到这个台的管理页', pg.url.endswith(f'/bench-mcp/{BENCH}') and BENCH in pg.locator('[data-testid=bench-mcp-bench]').inner_text())
 
     # 浏览器侧暂时离线，不截业务接口或模拟批准/授予应答。
     net = ctx.new_cdp_session(pg)
