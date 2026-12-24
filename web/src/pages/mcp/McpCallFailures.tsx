@@ -1,10 +1,11 @@
 /** MCP 网关页「调用记录」最上面一块：会话调工具没办成的，同一个会话、工具、原因归成一行，次数多的在前（GET /api/mcp/failures）。
  *  一天十几万次调用，翻最近一百条只看得到最近几秒，看不出谁一直卡在哪。 */
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Alert, Empty, Segmented, Space, Table, Typography } from 'antd';
 import { apiFetch } from '../../admin-token';
 import RelTime from '../../components/RelTime';
-import { callErrorText } from '../../mcp-gateways-view';
+import { callErrorText, callLogHref } from '../../mcp-gateways-view';
 
 interface Failure { session_name: string; tool: string; error: string; n: number; last_at: string }
 interface Failures { hours: number; total: number; groups: Failure[] }
@@ -52,6 +53,7 @@ export default function McpCallFailures({ failures: f }: { failures: ReturnType<
             </> },
             { title: '次数', dataIndex: 'n', width: 80, align: 'right', render: (n: number) => <span className="wm-num">{n.toLocaleString()}</span> },
             { title: '最近一次', dataIndex: 'last_at', width: 110, render: (at: string) => <RelTime value={at} /> },
+            { title: '', key: 'see', width: 90, render: (_, r) => <Link className="wm-caption" to={callLogHref({ session: r.session_name, tool: r.tool, failed: true, error: r.error })}>看这几次</Link> },
           ]} />
       )}
       {groups.length >= 200 ? <Typography.Text type="secondary" className="wm-caption">只列次数最多的 200 行</Typography.Text> : null}

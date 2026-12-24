@@ -9,7 +9,8 @@
  *   二、两个客户端共用一份令牌：三列（client_addr / client_info / transport_id）在审计里能把它们分开；
  *   三、管理面能按这三项筛：按 client_info 筛只剩那个客户端的调用，按 transport_id 筛只剩那一条连接；
  *   四、旧行与认不出的连接：没有这三项时是空串，不拿会话身份冒充，也不编值；
- *   五、没办成的调用按「会话、工具、原因」归堆（GET /api/mcp/failures），只有管理面看得到。
+ *   五、没办成的调用按「会话、工具、原因」归堆（GET /api/mcp/failures），只有管理面看得到；
+ *   六、按会话、工具、时刻找一条条的调用，一页一页往前翻（GET /api/mcp/calls），写错的条件说清楚，同样只有管理面看得到。
  * 测试数据都是合成的。
  */
 import { freePort } from './lib/free-port.mjs';
@@ -174,6 +175,39 @@ try {
   for (const [what, headers] of [['不带口令', {}], ['口令不对', { 'x-admin-token': 'wrong' }], ['拿会话自己的令牌', { Authorization: `Bearer ${token}` }]]) {
     const r = await call('GET', '/api/mcp/failures', undefined, headers);
     ok(`${what}：看不到，应答里没有会话名`, r.status === 403 && !J(r.body).includes('shared-identity'), J([r.status, r.body]).slice(0, 160));
+  }
+
+  // ---------- 六、找一条条的调用 ----------
+  const ask = async (q, headers = AT) => { const r = await fetch(`${BASE}/api/mcp/calls${q}`, { headers }); return { status: r.status, next: r.headers.get('x-wm-next-before-id'), rows: await r.json() }; };
+  const ids = (l) => J(l.map((r) => r.id));
+  for (const args of [{ tools: ['workbench_list'] }, { tools: ['workbench_list'] }, { tools: ['no_such_tool'], reason: '合成' }]) await a.rpc('tools/call', { name: 'access_request', arguments: args }); // 同一个工具，两种没办成的原因
+  await a.rpc('tools/call', { name: 'skill_read', arguments: {} });
+  const { rows: whole, next: none } = await ask('?limit=1000');
+  ok('一页装得下：全给，应答头里不说还有', whole.length > 220 && whole.length < 1000 && none === null, J([whole.length, none]));
+  const same = async (what, q, keep) => { const got = await ask(q + '&limit=1000'), want = whole.filter(keep); ok(what, want.length > 0 && ids(got.rows) === ids(want), J([got.status, got.rows.length, want.length])); };
+  await same('按会话筛', '?session=other-identity', (r) => r.session_name === 'other-identity');
+  await same('按工具筛，再加「没办成的」', '?tool=workbench_register&failed=1', (r) => r.tool === 'workbench_register' && r.ok === 0);
+  const reasons = [...new Set(whole.filter((r) => r.tool === 'access_request' && !r.ok).map((r) => r.error))];
+  ok('同一个工具有两种没办成的原因', reasons.length === 2, J(reasons));
+  for (const why of reasons) await same('按原因筛：只有这一种，别的原因不算', `?tool=access_request&error=${encodeURIComponent(why)}`, (r) => r.tool === 'access_request' && r.error === why);
+  const tail = whole.find((r) => r.tool === 'skill_read' && !r.ok)?.error ?? '';
+  ok('有的原因末尾就是空格', tail.endsWith(' '), J(tail));
+  await same('末尾是空格的原因：照原样比，也对得上', `?error=${encodeURIComponent(tail)}`, (r) => r.error === tail);
+  await same('会话和连接一起给：都要对上', `?session=shared-identity&transport_id=${encodeURIComponent('sid:sid-client-b')}`, (r) => r.transport_id === 'sid:sid-client-b');
+  const paged = []; let from = '', pages = 0;
+  do { const r = await ask(`?limit=50${from && '&before_id=' + from}`); paged.push(...r.rows); from = r.next ?? ''; pages++; } while (from && pages < 40);
+  ok('照应答头里的编号一页一页往前翻：不漏不重，翻完就不再给编号', ids(paged) === ids(whole) && pages === Math.ceil(whole.length / 50), J([paged.length, whole.length, pages]));
+  const mid = whole[Math.floor(whole.length / 2)], utc = (t) => `${t.replace(' ', 'T')}Z`, plus8 = new Date(Date.parse(utc(mid.at)) + 8 * 3_600_000).toISOString().slice(0, 19) + '+08:00';
+  for (const t of [utc(mid.at), plus8]) await same(`从某个时刻往前（${t.slice(19)}）：那一秒的算在内`, `?until=${encodeURIComponent(t)}`, (r) => r.at <= mid.at);
+  const few = []; for (const n of ['-1', '-1000000', '0', '1.5', 'abc', '']) few.push([n, (await ask(`?limit=${n}`)).rows.length]);
+  ok('条数写成负数、小数、不是数：当没写，取 200 条，不会把整张表给出来', few.every(([, n]) => n === 200), J(few));
+  const bad = []; for (const q of ['before_id=x', 'before_id=-3', 'before_id=1.5', 'until=x', 'until=2026-12-24T02:00:00', `until=${encodeURIComponent('2026-12-24T10:00:00 08:00')}`]) { const r = await ask(`?${q}`); bad.push([q, r.status, r.rows.error]); }
+  ok('翻页的编号、时刻写错：400，说清楚该怎么写', bad.every(([q, st, why]) => st === 400 && String(why).startsWith(q.startsWith('until') ? 'until 须是带时区的时刻' : 'before_id 须是整数')), J(bad));
+  const odd = await ask(`?session=${encodeURIComponent("' OR 1=1 --")}`);
+  ok('会话名里带引号：只当名字比，一条都对不上', odd.status === 200 && odd.rows.length === 0 && odd.next === null, J(odd).slice(0, 120));
+  for (const [what, headers] of [['不带口令', {}], ['口令不对', { 'x-admin-token': 'wrong' }], ['拿会话自己的令牌', { Authorization: `Bearer ${token}` }]]) {
+    const r = await ask('?session=shared-identity&limit=1', headers);
+    ok(`${what}：找不了，应答里没有会话名，也不给接着翻的编号`, r.status === 403 && r.next === null && !J(r.rows).includes('shared-identity'), J([r.status, r.next, r.rows]).slice(0, 160));
   }
 } catch (e) {
   console.error(String(e?.stack ?? e));

@@ -22,8 +22,7 @@
     { "route": "GET /api/mcp/responsibilities/mine", "class": "invalid", "why": "本人列表不读输入参数", "shown_by": "responsibility/mine" },
     { "route": "GET /api/mcp/upstreams", "class": "invalid", "why": "上游列表不读请求里的任何东西", "shown_by": "open/upstreams-none" },
     { "route": "GET /api/mcp/sessions", "class": "invalid", "why": "会话列表不读请求里的任何东西", "shown_by": "open/sessions" },
-    { "route": "GET /api/mcp/tools", "class": "invalid", "why": "工具目录不读请求里的任何东西", "shown_by": "open/tools" },
-    { "route": "GET /api/mcp/calls", "class": "invalid", "why": "调用记录只读 limit，给什么都不拒（不是数取 200，太大封顶 1000）", "shown_by": "open/calls-limit-text" }
+    { "route": "GET /api/mcp/tools", "class": "invalid", "why": "工具目录不读请求里的任何东西", "shown_by": "open/tools" }
   ],
   "scenarios": [
     {
@@ -654,7 +653,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "259", "etag": "W/\"103-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "259", "etag": "W/\"103-<指纹>\"", "vary": "Origin", "x-powered-by": "Express", "x-wm-next-before-id": "3" },
             "body": [
               { "id": 3, "at": "YYYY-MM-DD hh:mm:ss", "session_name": "seed-agent", "method": "tools/list", "tool": "", "ok": 1, "error": "", "duration_ms": 2, "args_sha256": "", "channel": "mcp", "seat": "", "claimed_seat": "", "token_ref": "", "client_addr": "", "client_info": "", "transport_id": "" }
             ]
@@ -692,6 +691,110 @@
               { "id": 2, "at": "YYYY-MM-DD hh:mm:ss", "session_name": "seed-agent", "method": "tools/call", "tool": "skill_publish", "ok": 0, "error": "forbidden", "duration_ms": 1, "args_sha256": "", "channel": "mcp", "seat": "", "claimed_seat": "", "token_ref": "", "client_addr": "", "client_info": "", "transport_id": "" },
               { "id": 1, "at": "YYYY-MM-DD hh:mm:ss", "session_name": "seed-agent", "method": "tools/call", "tool": "workbench_list", "ok": 1, "error": "", "duration_ms": 3, "args_sha256": "", "channel": "mcp", "seat": "", "claimed_seat": "", "token_ref": "", "client_addr": "", "client_info": "", "transport_id": "" }
             ]
+          }
+        },
+        {
+          "id": "calls-asked",
+          "route": "GET /api/mcp/calls",
+          "class": "normal",
+          "what": "调用记录：按会话、工具、没办成的一起找，都要对上",
+          "request": { "method": "GET", "path": "/api/mcp/calls?session=seed-agent&tool=skill_publish&failed=1", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "281", "etag": "W/\"119-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": [
+              { "id": 2, "at": "YYYY-MM-DD hh:mm:ss", "session_name": "seed-agent", "method": "tools/call", "tool": "skill_publish", "ok": 0, "error": "forbidden", "duration_ms": 1, "args_sha256": "", "channel": "mcp", "seat": "", "claimed_seat": "", "token_ref": "", "client_addr": "", "client_info": "", "transport_id": "" }
+            ]
+          }
+        },
+        {
+          "id": "calls-why",
+          "route": "GET /api/mcp/calls",
+          "class": "normal",
+          "what": "调用记录：按没办成的原因找",
+          "request": { "method": "GET", "path": "/api/mcp/calls?error=forbidden", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "281", "etag": "W/\"119-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": [
+              { "id": 2, "at": "YYYY-MM-DD hh:mm:ss", "session_name": "seed-agent", "method": "tools/call", "tool": "skill_publish", "ok": 0, "error": "forbidden", "duration_ms": 1, "args_sha256": "", "channel": "mcp", "seat": "", "claimed_seat": "", "token_ref": "", "client_addr": "", "client_info": "", "transport_id": "" }
+            ]
+          }
+        },
+        {
+          "id": "calls-nobody",
+          "route": "GET /api/mcp/calls",
+          "class": "normal",
+          "what": "调用记录：没有对得上的，空的，不写还能往前找",
+          "request": { "method": "GET", "path": "/api/mcp/calls?session=no-such-session", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": { "status": 200, "type": "application/json; charset=utf-8", "headers": { "content-length": "2", "etag": "W/\"2-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": [] }
+        },
+        {
+          "id": "calls-older",
+          "route": "GET /api/mcp/calls",
+          "class": "normal",
+          "what": "调用记录：照应答头里的编号接着往前翻",
+          "request": { "method": "GET", "path": "/api/mcp/calls?limit=1&before_id=3", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "281", "etag": "W/\"119-<指纹>\"", "vary": "Origin", "x-powered-by": "Express", "x-wm-next-before-id": "2" },
+            "body": [
+              { "id": 2, "at": "YYYY-MM-DD hh:mm:ss", "session_name": "seed-agent", "method": "tools/call", "tool": "skill_publish", "ok": 0, "error": "forbidden", "duration_ms": 1, "args_sha256": "", "channel": "mcp", "seat": "", "claimed_seat": "", "token_ref": "", "client_addr": "", "client_info": "", "transport_id": "" }
+            ]
+          }
+        },
+        {
+          "id": "calls-long-ago",
+          "route": "GET /api/mcp/calls",
+          "class": "normal",
+          "what": "调用记录：某个时刻以前的，那时一条都没有",
+          "request": { "method": "GET", "path": "/api/mcp/calls?until=2020-01-01T00%3A00%3A00Z", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": { "status": 200, "type": "application/json; charset=utf-8", "headers": { "content-length": "2", "etag": "W/\"2-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": [] }
+        },
+        {
+          "id": "calls-limit-negative",
+          "route": "GET /api/mcp/calls",
+          "class": "normal",
+          "what": "调用记录：limit=-1，当没写，不是整张表",
+          "request": { "method": "GET", "path": "/api/mcp/calls?limit=-1", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "811", "etag": "W/\"32b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": [
+              { "id": 3, "at": "YYYY-MM-DD hh:mm:ss", "session_name": "seed-agent", "method": "tools/list", "tool": "", "ok": 1, "error": "", "duration_ms": 2, "args_sha256": "", "channel": "mcp", "seat": "", "claimed_seat": "", "token_ref": "", "client_addr": "", "client_info": "", "transport_id": "" },
+              { "id": 2, "at": "YYYY-MM-DD hh:mm:ss", "session_name": "seed-agent", "method": "tools/call", "tool": "skill_publish", "ok": 0, "error": "forbidden", "duration_ms": 1, "args_sha256": "", "channel": "mcp", "seat": "", "claimed_seat": "", "token_ref": "", "client_addr": "", "client_info": "", "transport_id": "" },
+              { "id": 1, "at": "YYYY-MM-DD hh:mm:ss", "session_name": "seed-agent", "method": "tools/call", "tool": "workbench_list", "ok": 1, "error": "", "duration_ms": 3, "args_sha256": "", "channel": "mcp", "seat": "", "claimed_seat": "", "token_ref": "", "client_addr": "", "client_info": "", "transport_id": "" }
+            ]
+          }
+        },
+        {
+          "id": "calls-before-bad",
+          "route": "GET /api/mcp/calls",
+          "class": "invalid",
+          "what": "调用记录：before_id 不是整数，400",
+          "request": { "method": "GET", "path": "/api/mcp/calls?before_id=abc", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "88", "etag": "W/\"58-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "before_id 须是整数，照上一次应答头里的 X-WM-Next-Before-Id 写" }
+          }
+        },
+        {
+          "id": "calls-until-bad",
+          "route": "GET /api/mcp/calls",
+          "class": "invalid",
+          "what": "调用记录：until 没带时区，400",
+          "request": { "method": "GET", "path": "/api/mcp/calls?until=2026-12-24T02:00:00", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "72", "etag": "W/\"48-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "until 须是带时区的时刻，比如 YYYY-MM-DDThh:mm:ssZ" }
           }
         },
         {

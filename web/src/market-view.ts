@@ -327,7 +327,7 @@ export function connectorCards(list: unknown): MarketCard[] {
         name: u.prefix, caption: u.kind === 'ygl-trees' ? '经验库连接' : 'MCP 上游',
         description: '', tags: [], usage,
         ...(typeof u.last_checked_at === 'string' && u.last_checked_at.trim() && u.enabled !== false ? { checkedAt: u.last_checked_at.trim() } : {}),
-        href: '/mcp-gateways', action: '查看' as const,
+        href: '/mcp-gateways?tab=upstreams', action: '查看' as const,
       };
     });
 }
