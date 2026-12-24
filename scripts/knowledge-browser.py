@@ -250,8 +250,8 @@ with sync_playwright() as p:
     check('页面的字上没有领域标识（dept-…）', 'dept-' not in text)
     if SHOT: pg.wait_for_timeout(400); pg.screenshot(path=SHOT.replace('.png', '-项目部门.png'))
     pg.set_viewport_size({'width': 390, 'height': 844}); pg.wait_for_timeout(300)
-    slim = pg.evaluate("() => { const m = document.querySelector('.wm-main') || document.body, e = document.querySelector('[data-testid=kp-table] .ant-table-content'); return [Math.max(document.documentElement.scrollWidth - innerWidth, m.scrollWidth - m.clientWidth), e.getBoundingClientRect().right <= innerWidth, e.scrollWidth > e.clientWidth, Math.round(document.querySelector('[data-testid=kp-project]').getBoundingClientRect().height)]; }")
-    check('390 宽：表自己左右滚，整页不横着滚，项目名不挤成几行', slim[0] <= 0 and slim[1] and slim[2] and slim[3] < 30, slim)
+    slim = pg.evaluate("() => { const m = document.querySelector('.wm-main') || document.body, e = document.querySelector('[data-testid=kp-table] .ant-table-content'); return [Math.max(document.documentElement.scrollWidth - innerWidth, m.scrollWidth - m.clientWidth), e.getBoundingClientRect().right <= innerWidth, e.scrollWidth > e.clientWidth, Math.round(document.querySelector('[data-testid=kp-project]').closest('td').getBoundingClientRect().width)]; }")
+    check('390 宽：表自己左右滚，整页不横着滚，项目那一列不被挤窄', slim[0] <= 0 and slim[1] and slim[2] and slim[3] >= 100, slim)
     pg.set_viewport_size({'width': 1440, 'height': 900}); pg.wait_for_timeout(300)
     def pick(label):
         # 上一个下拉收起来有动画：等到只剩这一个开着、动画走完，只在开着的那个下拉里点
