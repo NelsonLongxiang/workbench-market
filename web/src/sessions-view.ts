@@ -106,6 +106,9 @@ function scheduled(text: string): string {
   return text;
 }
 
+/** 团队的路由器往会话里送的单据；没列出来的都写「团队通知」 */
+const TEAM: Record<string, string> = { assignment: '团队派单', input: '单上补充', reply: '单上回复', report: '成员回报', question: '成员提问' };
+
 /** 会话里「用户」那一侧的一句话到底是谁说的。节点把来历写在正文前面，这里认出来、从正文里拿掉 */
 function saidBy(text: string): { who: string; text: string; origin?: string } {
   if (text.startsWith('[SCHEDULE REMINDER')) return { who: '定时提醒', text: scheduled(text) };
@@ -115,9 +118,14 @@ function saidBy(text: string): { who: string; text: string; origin?: string } {
     try { name = String(JSON.parse(name)); } catch { /* 照原样写 */ }
     return { who: name, text: text.slice(peer[0].length), origin: peer[0].trim() };
   }
-  // [来源：<哪条路> · <委托名或登录名> · <代谁> · <怎么送的>]，没有代谁就少一段
-  const mark = /^\[来源：([^\]]{1,300})\]\s*/.exec(text);
-  const body = mark ? text.slice(mark[0].length).replace(ASK_FIRST, '') : text;
+  // 组网送来的别的东西（回执、文件、补送）：没有写明是谁，就不冒充有人在页面上说话
+  if (/^\[A2A [a-z ]+\]/.test(text)) return { who: '组网送来', text };
+  const team = /^\[superagent(?: ([a-z ]+))?\](?: ticket \S+(?= «))?\s*/.exec(text);
+  if (team) return { who: TEAM[team[1]] ?? '团队通知', text: text.slice(team[0].length), origin: team[0].trim() };
+  // [来源：<哪条路> · <委托名或登录名> · <代谁> · <怎么送的>]，没有代谁就少一段。早先的节点写成 [属主代输入 · <委托名> · <怎么送的>]
+  const now = text.replace(/^\[属主代输入 · (?=(browser-owner)?)/, (_, browser?: string) => `[来源：${browser ? '属主浏览器登录' : '属主授权的运维 CLI'} · `);
+  const mark = /^\[来源：([^\]]{1,300})\]\s*/.exec(now);
+  const body = mark ? now.slice(mark[0].length).replace(ASK_FIRST, '') : text;
   const deputy = DEPUTY.exec(body);
   const [way, name, ...rest] = mark?.[1].split(' · ') ?? [];
   const person = rest.slice(0, -1).join(' · ');
@@ -125,10 +133,12 @@ function saidBy(text: string): { who: string; text: string; origin?: string } {
     : !mark ? '节点页面上发来'
       : name === MARKET ? person || '市场'
         : way === '属主浏览器登录' ? '属主的浏览器发来' : person || name;
-  return { who, text: deputy ? body.slice(deputy[0].length) : body, ...(mark ? { origin: mark[0].trim() } : {}) };
+  return { who, text: deputy ? body.slice(deputy[0].length) : body, ...(mark ? { origin: text.slice(0, text.indexOf(']') + 1) } : {}) };
 }
 
-const isNote = (m: Message) => m.role === 'user' && /^(<system-reminder>|\[A2A (nudge|cancel|note)\])/.test(m.text);
+/** 宿主和插件自己塞的：报时、换模型、改定时、压缩后的摘要、目标走到哪、后台任务办完、同一个调用重复了、定时注入、重置留下的交接记录、A2A 的催办和对账、团队的健康自检 */
+const NOTE = /^(<system-reminder>|<goal_[a-z]+>|Time sampled while preparing turn \d|This is an automatically generated checkpoint |background job \S+ \(|You are repeating the exact same tool call |Repeated tool call detected:|⚙️ (定时注入|事件提醒) · 第 \d|\[(A2A (nudge|cancel|note|reconciliation reminder|reconciliation notice|receipt delivery blocked)\]|model changed: |SCHEDULE CHANGE\]|superagent health\]|原地重置生成的历史交接记录))/;
+const isNote = (m: Message) => m.role === 'user' && NOTE.test(m.text);
 
 /** 一段会话画成什么：每句话写明谁说的；系统塞的提示折起来 */
 export function chatItems(messages: readonly Message[], name: string): (Said | Notes)[] {

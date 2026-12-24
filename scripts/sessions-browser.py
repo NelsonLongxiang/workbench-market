@@ -88,6 +88,8 @@ def walk(p):
     until(pg, lambda: '14 条排好' in said(pg).last.inner_text())
     who = pg.evaluate("() => [...document.querySelectorAll('[data-testid=seat-conversation-who]')].map((e) => e.textContent)")
     check('每句话写着谁说的：定时提醒、本人、别的智能体、替属主说的、它自己', who[-6:] == ['定时提醒', '巡检记录整理', '合成属主', '巡检记录整理', '仓库助理', '巡检统筹（替属主说）'] or who[-7:-1] == ['定时提醒', '巡检记录整理', '合成属主', '巡检记录整理', '仓库助理', '巡检统筹（替属主说）'], who[-8:])
+    notes = pg.get_by_test_id('seat-conversation-notes')
+    check('宿主插的提示（报时、催办）收成一行，不写成有人在说话；点开看得到原文', notes.count() == 1 and notes.locator('summary').inner_text() == '系统提示 3 条' and notes.locator('pre').nth(1).text_content().startswith('Time sampled'), notes.all_inner_texts())
     report = said(pg).filter(has_text='三号泵的振动值连续三天在涨')
     check('表格、加粗、列表照样画；图不去取；到不了的本机路径不做成链接', report.locator('table').count() == 1 and report.locator('strong', has_text='先停机检查').count() == 1 and report.locator('ol > li').count() == 2 and report.locator('img').count() == 0 and report.locator('a').count() == 1, report.inner_html()[:400])
     ctl(say=[1, 'assistant', '合成新话：<b>不当标签</b> <img src=x onerror="window.__bad=1"> [点我](javascript:window.__bad=2)'])
