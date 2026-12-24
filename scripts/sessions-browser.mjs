@@ -43,6 +43,7 @@ const talk = log([
   ['assistant', '昨晚 12 台设备都巡过了，没有超限的。三号泵的振动在涨，我再看一眼趋势。', ago(78 * MIN)],
   ['user', mark('WorkBench Market seat sessions', '合成属主', 'queue') + '三号泵什么情况？要不要停机？', ago(40 * MIN)],
   ['user', '<system-reminder>context: 41% used</system-reminder>', ago(40 * MIN)],
+  ['user', 'Time sampled while preparing turn 72, step 1: 2026-12-24T09:00:00+08:00[Asia/Shanghai]\nElapsed since the preceding model-visible message: 38m.', ago(40 * MIN)],
   ['user', '[A2A nudge] 有一条回执还没确认', ago(39 * MIN)],
   ['assistant', REPORT, ago(36 * MIN)],
   ['user', '[A2A direct] (task direct-1) 已验证来源 仓库组 from "仓库助理" (routed to 巡检队) sent:\n\n轴承 2 套已经预留，今晚 19:30 前送到现场。', ago(20 * MIN)],
