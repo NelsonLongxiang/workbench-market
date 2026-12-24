@@ -102,6 +102,22 @@ with sync_playwright() as p:
     check('看不到的那份：写「你看不到这个台的数据」，小标题是「一份数据视图」', '你看不到这个台的数据' in pg.locator('[data-testid=ck-bench-view-error]').inner_text() and '一份数据视图' in heads, heads)
     check('看不到的那份的台标识、视图键不出现在页面上', 'synth-hidden' not in body and 'secret' not in body, [h for h in heads])
     check('看得到的那份：小标题是「视图名 · 台名」', '巡检看板 · 合成·巡检台' in heads, heads)
+    # 大视图隔一阵没人看，头一次取会超时：自己接着取，写「还在读」；人离开驾驶舱就不再取
+    slow = pg.locator('[data-testid=ck-bench-view-slow]')
+    def until(pred):
+        for _ in range(500):
+            if pred(): return True
+            pg.wait_for_timeout(20)
+        return pred()
+    late = lambda i: fake(held[i][0], {'error': 'timeout', 'message': '台库操作超过时限'}, 504)
+    flags['hold'] = True; held.clear(); pg.goto(f'{M}/cockpit/{CK}'); until(lambda: len(held) == 1); before = slow.count()
+    late(0); until(lambda: len(held) == 2 and slow.count() == 1)
+    check('驾驶舱里的一份算超时：自己接着取，这时写「还在读」', before == 0 and len(held) == 2 and slow.count() == 1 and '还在读' in slow.inner_text(), [before, len(held), slow.count()])
+    pg.locator('a[href="/market"]').first.click(); pg.wait_for_url('**/market')
+    if len(held) == 2: late(1)
+    pg.wait_for_timeout(300)
+    check('还没取完就离开了驾驶舱：不再取', len(held) == 2, len(held))
+    flags['hold'] = False; held.clear(); pg.goto(f'{M}/cockpit/{CK}'); pg.wait_for_selector('[data-testid=ck-bench-view]')
 
     print('二、能改驾驶舱的人')
     set_token(pg)
