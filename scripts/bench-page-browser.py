@@ -139,6 +139,7 @@ held_entry = []  # 压住不回的入口应答
 mgr = {'title': ENTRY['bench']['title'], 'card': ENTRY['bench']['title']}
 def mgr_entry(): return {**ENTRY, 'bench': {**ENTRY['bench'], 'title': mgr['title'], 'card_title': mgr['card']}, 'can': {'rename': True}}
 def fake(route, body, status=200): route.fulfill(status=status, content_type='application/json', body=json.dumps(body))
+TIMED_OUT = ({'error': 'timeout', 'message': '台库操作超过时限'}, 504)
 def on_bv(route):
     u = urlparse(route.request.url); parts = u.path.split('/')
     if parts[3] not in (str(CARD), SLUG): return route.continue_()  # 别的卡片走实例里真的入口（#1086：按台标识打开的也截下）
@@ -164,9 +165,7 @@ def on_bv(route):
         if mode['render'] == 'hold': held.append((route, q.get('view') or 'vk-board', params)); return None
         if mode['render'] == '403': return fake(route, {'error': 'bench_views_forbidden'}, 403)
         if mode['render'] == 'off': return fake(route, {'error': 'bench_views_off'}, 404)
-        if mode['render'] in ('slow', 'slow-once'):
-            if mode['render'] == 'slow-once': mode['render'] = 'ok'
-            return fake(route, {'error': 'timeout', 'message': '台库操作超过时限'}, 504)
+        if mode['render'] == 'slow': return fake(route, *TIMED_OUT)
         return fake(route, view_result(q.get('view') or 'vk-board', params))
     if rest == 'changes' and mode.get('big'): return fake(route, {'cursor': 'cursor-' + big['rev']})
     if rest == 'table/row' and mode.get('big'):
@@ -330,10 +329,29 @@ with sync_playwright() as p:
     check('……没权限只问一次，不多取', len(log['render']) == n + 1, log['render'][n:])
     mode['render'] = 'ok'; pg.get_by_role('button', name='再试一次').click(); pg.wait_for_selector('[data-bb=stat][data-bb-state=ready]')
     check('「再试一次」之后画出来了', pg.locator('[data-testid=bench-page-error]').count() == 0)
-    mode['render'] = 'slow-once'; n = len(log['render']); pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-bb=stat][data-bb-state=ready]')
-    check('头一次算超时：自己再取一次就画出来，人看不到报错', len(log['render']) == n + 2 and pg.locator('[data-testid=bench-page-error]').count() == 0, log['render'][n:])
+    # 大视图隔一阵没人看，数据不在内存里：头两次都算超时，第三次才取到
+    slow_line = pg.locator('[data-testid=bench-page-slow]')
+    mode['render'] = 'hold'; held.clear(); n = len(log['render']); pg.goto(f'{M}/use/{CARD}'); until(pg, lambda: len(held) == 1)
+    before = slow_line.count()
+    fake(held[0][0], *TIMED_OUT); until(pg, lambda: len(held) == 2 and slow_line.count() == 1)
+    check('算超时：自己接着取，这时写「还在读」，头一次取的时候不写', before == 0 and slow_line.count() == 1 and '还在读' in slow_line.inner_text() and slow_line.get_attribute('role') == 'status', [before, slow_line.count()])
+    fake(held[1][0], *TIMED_OUT); until(pg, lambda: len(held) == 3)
+    if len(held) == 3: fake(held[2][0], view_result(held[2][1], held[2][2]))
+    until(pg, lambda: pg.locator('[data-bb=stat][data-bb-state=ready]').count() > 0)
+    check('头两次都超时、第三次取到：画出来，没有报错，「还在读」也收了', len(log['render']) == n + 3 and pg.locator('[data-bb=stat][data-bb-state=ready]').count() > 0 and pg.locator('[data-testid=bench-page-error]').count() == 0 and slow_line.count() == 0, log['render'][n:])
+    # 取着的时候人换了页签：旧的那份不再接着取，不占着台库
+    held.clear(); pg.goto(f'{M}/use/{CARD}'); until(pg, lambda: len(held) == 1)
+    pg.locator('[data-testid=bench-page-tab]').nth(1).click(); until(pg, lambda: len(held) == 2)
+    fake(held[0][0], *TIMED_OUT); pg.wait_for_timeout(300)
+    check('还没取完就换了页签：旧的那份超时以后不再取', [h[1] for h in held] == ['vk-board', 'vk-rows'] and slow_line.count() == 0, [h[1] for h in held])
+    if len(held) > 1: fake(held[1][0], view_result(held[1][1], held[1][2]))
+    held.clear(); pg.goto(f'{M}/use/{CARD}'); until(pg, lambda: len(held) == 1)
+    pg.locator('[data-testid=bench-page-detail]').click(); pg.wait_for_url(f'**/market/wb/{CARD}')
+    fake(held[0][0], *TIMED_OUT); pg.wait_for_timeout(300)
+    check('还没取完就离开了这一页：超时以后不再取', len(held) == 1, [h[1] for h in held])
+    held.clear()
     mode['render'] = 'slow'; n = len(log['render']); pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=bench-page-error]'); pg.wait_for_timeout(300)
-    check('一直超时：只多取一次，照实说取数太慢', len(log['render']) == n + 2 and '取数太慢，这次没取到' in pg.locator('[data-testid=bench-page-error]').inner_text(), log['render'][n:])
+    check('一直超时：一共取四次，照实说取数太慢，不再写「还在读」', len(log['render']) == n + 4 and '取数太慢，这次没取到' in pg.locator('[data-testid=bench-page-error]').inner_text() and slow_line.count() == 0, log['render'][n:])
     mode['render'] = 'ok'
     mode['render'] = 'off'; pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=bench-page-off]')
     check('数据视图没开：中性的一句「数据视图未开启」，不用警示色', '数据视图未开启' in pg.locator('[data-testid=bench-page-off]').inner_text() and pg.locator('.ant-result-warning').count() == 0)

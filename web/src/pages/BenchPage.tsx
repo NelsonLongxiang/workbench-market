@@ -14,7 +14,7 @@ import BenchLink from './BenchLink';
 import { BackToTop, TocLayout, useAnchorJump } from '../components/PageToc';
 import ViewTabs from '../components/ViewTabs';
 import { viewTocEntries } from '../page-toc-view';
-import { BENCH_VIEWS_OFF, benchViewError, isBenchViewsOff } from '../cockpit-frame-view';
+import { BENCH_VIEWS_OFF, STILL_READING, benchViewError, isBenchViewsOff } from '../cockpit-frame-view';
 import { afterReload, canToggleReportOnly, formError, pageTitle, paramsFromQuery, pollAction, shouldRefreshEntry, toQuery, toViewPath, viewFromQuery, visibleViewsOf, type PollAction } from '../bench-page-view';
 import BenchRename from './BenchRename';
 import { ReportsLink } from './BenchReports';
@@ -34,7 +34,9 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
   const key = JSON.stringify([cardId, view, params]);
   const [s, setS] = useState<State>({ phase: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
+  const [slow, setSlow] = useState(false); // 头一次没取完，还在接着读
   const seq = useRef(0);
+  useEffect(() => () => { seq.current++; }, []); // 人离开了：在途的取数不用再接着取
 
   useEffect(() => { document.title = pageTitle(entry); }, [entry]);
   // 标签页切回前台：重新问一次入口（别人改了台名，回来看到的是新名字）；30 秒内只问一次，不轮询
@@ -53,7 +55,8 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
   // background：实时刷新触发的后台取数。临时失败时留着旧图（afterReload 的 keep），交给轮询退避再试
   const load = useCallback(async (background = false): Promise<PollAction> => {
     const mine = ++seq.current;
-    const r = await getBenchView({ bench: cardId, view }, params);
+    setSlow(false);
+    const r = await getBenchView({ bench: cardId, view }, params, () => { if (mine !== seq.current) return false; setSlow(true); return true; });
     if (mine !== seq.current) return 'ok'; // 连着换了几次视图或筛选：只认最后一次（这一次由新的那次接手）
     const act = pollAction(r.status, r.error, !!r.body);
     const next = afterReload(act, background);
@@ -154,7 +157,7 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
             message="当前页签标为「仅供报告取数」，前台默认对读者隐藏，不影响报告绑定与生成。"
           />
         )}
-        {s.phase === 'loading' ? <div className="wm-dash-card" data-testid="bench-page-loading"><Skeleton active paragraph={{ rows: 6 }} /></div>
+        {s.phase === 'loading' ? <div className="wm-dash-card" data-testid="bench-page-loading">{slow && <div className="wm-bb-truncated" role="status" data-testid="bench-page-slow">{STILL_READING}</div>}<Skeleton active paragraph={{ rows: 6 }} /></div>
           : s.phase === 'off' ? <div className="wm-bp-state" data-testid="bench-page-off"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={BENCH_VIEWS_OFF} /></div>
             : s.phase === 'error' ? <div className="wm-bp-state" data-testid="bench-page-error"><Result status="warning" title={s.text} extra={<Button onClick={() => { setS({ phase: 'loading' }); void load(); }}>再试一次</Button>} /></div>
               : <TocLayout entries={viewTocEntries(s.result.blocks, effectiveShowAll)}><BenchView result={s.result} tableBench={cardId} imageBench={cardId} viewHref={viewHref} tableDisabled={refreshing || s.requestKey !== key} frame="card" showReportOnly={effectiveShowAll} filterValue={params} onParams={(p) => go(view, p)} onSubmit={submit} onEdited={() => void loadNow.current(true)} /></TocLayout>}
