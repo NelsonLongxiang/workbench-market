@@ -8,6 +8,7 @@ import { api, getAuthMe } from '../api';
 import { aboutBuildInfo } from '../build-info';
 import { isPatrolOff, patrolDisabledNotice } from '../bench-link-view';
 import type { ExportPayload } from '../types';
+import RelTime from '../components/RelTime';
 import WmPage from '../components/WmPage';
 import PersonalTokensCard from '../components/PersonalTokensCard';
 import PersonalDelegationsCard from '../components/PersonalDelegationsCard';
@@ -284,7 +285,7 @@ export default function Settings() {
             { key: 'ver', label: '构建提交', children: (
               <>
                 <span className="wm-num">{build.version}</span>
-                {build.builtAt && <details><summary>构建时间</summary><time dateTime={build.builtAt}>{build.builtAt}</time></details>}
+                {build.builtAt && <> · <RelTime value={build.builtAt} suffix="构建" /></>}
               </>
             ) },
             ...(build.batch ? [{ key: 'batch', label: '发布批次', children: <span className="wm-num">{build.batch}</span> }] : []),

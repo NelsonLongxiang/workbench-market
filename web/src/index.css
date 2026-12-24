@@ -929,6 +929,12 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-acc-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); margin-top: var(--wm-space-3); }
 @media (max-width: 960px) { .wm-acc-roles, .wm-acc-four { grid-template-columns: repeat(2, minmax(0, 1fr)); } .wm-acc-asks { grid-template-columns: 1fr; } }
 
+/* 窄屏上列多的表：表自己左右滚，整页不跟着滚，列也不会挤成一两个字一行 */
+@media (max-width: 767px) {
+  :is(.wm-table-narrow, .wm-acc-table) .ant-table-content { overflow-x: auto; }
+  :is(.wm-table-narrow, .wm-acc-table) .ant-table-content > table { min-width: 680px; }
+}
+
 /* ---------- 全景首页（原型 #/home）---------- */
 .wm-ml-1 { margin-left: var(--wm-space-1); }
 .wm-home-sum { margin: var(--wm-space-1) 0 var(--wm-space-6) !important; }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** 工作台市场页的纯函数单测（web/src/market-view.ts）：三个来源合成卡片、分类计数、读不到和空着时怎么说。数据都是合成的。 */
 import { readFileSync } from 'node:fs'
-import { COPY_PURPOSE_EXTRA, copyWorkbenchInitial, PURPOSE_PLACEHOLDER, PURPOSE_REQUIRED, purposeProblem, purposeRules, cockpitDirectory, directoryCards, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillFileOf, skillHref, skillLink, skillOf, skillProblem, skillSlugs, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, cardTags, connectorCards, detailProblem, filterCards, findViews, viewIndexOf, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
+import { COPY_PURPOSE_EXTRA, copyWorkbenchInitial, PURPOSE_PLACEHOLDER, PURPOSE_REQUIRED, purposeProblem, purposeRules, cockpitDirectory, directoryCards, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillFileOf, skillHref, skillLink, skillOf, skillProblem, skillSlugs, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, SECTION_MAX, sectionsOf, connectorCards, detailProblem, filterCards, findViews, viewIndexOf, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -64,7 +64,14 @@ ok('说法里没有开发用语', [emptyText('全部', true), emptyText('工作�
 
 // 连接器只给管理员；类别标签只在「全部」补；详情页的说法
 ok('分类页签：不是管理员没有「连接器」，管理员有、排最后', tabsFor(false).join() === '全部,工作台,流程,技能' && tabsFor(true).join() === '全部,工作台,流程,技能,连接器');
-ok('卡片标签：「全部」里第一个补类别；某一类的页签里不重复类别（#584）', cardTags({ kind: '工作台', tags: ['财务', '工作台'] }, '全部').join() === '工作台,财务' && cardTags({ kind: '工作台', tags: ['财务', '工作台'] }, '工作台').join() === '财务' && cardTags({ kind: '技能', tags: [] }, '技能').length === 0);
+// 「全部」一类一段
+{
+  const many = [...Array.from({ length: 9 }, (_, i) => ({ key: `k${i}`, kind: '技能' })), ...Array.from({ length: 8 }, (_, i) => ({ key: `w${i}`, kind: '工作台' })), { key: 'p1', kind: '流程' }];
+  const shape = (list) => list.map((s) => `${s.kind} ${s.cards.length}/${s.total}`).join('，');
+  ok('「全部」按页签的次序分段，空的类不占位置；工作台全列，别的类最多两行', SECTION_MAX === 6 && shape(sectionsOf(many, false)) === '工作台 8/8，流程 1/1，技能 6/9', shape(sectionsOf(many, false)));
+  ok('在搜索、在筛选时一条不藏；段里照原来的次序；一条都没有就没有段', shape(sectionsOf(many, true)) === '工作台 8/8，流程 1/1，技能 9/9' && sectionsOf(many, false)[2].cards.map((c) => c.key).join() === 'k0,k1,k2,k3,k4,k5' && sectionsOf([], false).length === 0);
+  ok('正好六个：全列，没有「还有几个」', shape(sectionsOf(many.slice(0, 6), false)) === '技能 6/6');
+}
 const conns = connectorCards([{ prefix: 'zz', reachable: false }, { prefix: 'aa', kind: 'ygl-trees', reachable: true, tools: 4, last_checked_at: '2026-11-12 08:00:00' }, { prefix: 'mm', enabled: false, reachable: true, tools: 2 }, { prefix: 'nn' }, { prefix: '' }, null]);
 ok('连接器卡片：按名字排；连得上写几个工具，连不上、停用、还没检查过各说各的；去 MCP 网关管理页', conns.map((c) => `${c.name}:${c.usage}`).join('|') === 'aa:连得上 · 4 个工具|mm:已停用|nn:还没检查过|zz:连不上' && conns.every((c) => c.kind === '连接器' && c.href === '/mcp-gateways') && conns[0].caption === '经验库连接' && conns[0].checkedAt && !conns[1].checkedAt, JSON.stringify(conns.map((c) => [c.name, c.usage])));
 ok('连接器应答形状不对：按空处理', connectorCards(null).length === 0 && connectorCards({ upstreams: [] }).length === 0);
