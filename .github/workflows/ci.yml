@@ -53,6 +53,13 @@ jobs:
         uses: ./.github/actions/browser-env
         with:
           playwright-version: ${{ env.PLAYWRIGHT_VERSION }}
+      - name: 试跑：把系统时钟往后拨 8 天（不合入）
+        run: |
+          sudo timedatectl set-ntp false || true
+          sudo systemctl stop chrony chronyd systemd-timesyncd 2>/dev/null || true
+          sudo date -s "+8 days"
+          sleep 12; date -u
+          env -i PATH="$PATH" node -e 'console.log("node", new Date().toISOString(), new (require("node:sqlite").DatabaseSync)(":memory:").prepare("SELECT CURRENT_TIMESTAMP AS t").get().t)'
       - run: pnpm --filter web build
       - name: "#1108 E1 构建清单实盘核对（web/dist/client-cordis-manifest.json 必须存在且与磁盘产物/锁摘要一致）"
         run: node scripts/cordis-shell-step1-unit.mjs --require-dist
@@ -268,6 +275,13 @@ jobs:
         uses: ./.github/actions/browser-env
         with:
           playwright-version: ${{ env.PLAYWRIGHT_VERSION }}
+      - name: 试跑：把系统时钟往后拨 8 天（不合入）
+        run: |
+          sudo timedatectl set-ntp false || true
+          sudo systemctl stop chrony chronyd systemd-timesyncd 2>/dev/null || true
+          sudo date -s "+8 days"
+          sleep 12; date -u
+          env -i PATH="$PATH" node -e 'console.log("node", new Date().toISOString(), new (require("node:sqlite").DatabaseSync)(":memory:").prepare("SELECT CURRENT_TIMESTAMP AS t").get().t)'
       - run: pnpm --filter web build
       - name: 只动自己的代码，第三方那一大块的文件名不变（真打两次包比，不然每上线一批人人都要重下两兆多）
         run: node scripts/vendor-surface-test.mjs
@@ -324,6 +338,13 @@ jobs:
         uses: ./.github/actions/browser-env
         with:
           playwright-version: ${{ env.PLAYWRIGHT_VERSION }}
+      - name: 试跑：把系统时钟往后拨 8 天（不合入）
+        run: |
+          sudo timedatectl set-ntp false || true
+          sudo systemctl stop chrony chronyd systemd-timesyncd 2>/dev/null || true
+          sudo date -s "+8 days"
+          sleep 12; date -u
+          env -i PATH="$PATH" node -e 'console.log("node", new Date().toISOString(), new (require("node:sqlite").DatabaseSync)(":memory:").prepare("SELECT CURRENT_TIMESTAMP AS t").get().t)'
       - run: pnpm --filter web build
       # E2E 组 21 的 a2a-smoke 用上游 verifyCard 当裁判：检出公开的 dsh-open-a2a-net（钉提交），A2A_CARD_SRC 指过去
       - uses: actions/checkout@v4
@@ -362,6 +383,13 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: 试跑：把系统时钟往后拨 8 天（不合入）
+        run: |
+          sudo timedatectl set-ntp false || true
+          sudo systemctl stop chrony chronyd systemd-timesyncd 2>/dev/null || true
+          sudo date -s "+8 days"
+          sleep 12; date -u
+          env -i PATH="$PATH" node -e 'console.log("node", new Date().toISOString(), new (require("node:sqlite").DatabaseSync)(":memory:").prepare("SELECT CURRENT_TIMESTAMP AS t").get().t)'
       - name: 身份单测与对抗组（ci-suite 自动收集）
         # 套件按脚本开头的 `// ci-suite: identity` 自动收集（scripts/ci-suite.mjs），新增身份测试只在脚本里写这一行，不改这里，免得多个 PR 改同一行冲突
         run: node scripts/ci-suite.mjs identity
@@ -387,6 +415,13 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: 试跑：把系统时钟往后拨 8 天（不合入）
+        run: |
+          sudo timedatectl set-ntp false || true
+          sudo systemctl stop chrony chronyd systemd-timesyncd 2>/dev/null || true
+          sudo date -s "+8 days"
+          sleep 12; date -u
+          env -i PATH="$PATH" node -e 'console.log("node", new Date().toISOString(), new (require("node:sqlite").DatabaseSync)(":memory:").prepare("SELECT CURRENT_TIMESTAMP AS t").get().t)'
       # #1532 变异测试按路径选：只在 pull_request 事件下列出改动文件交给变异脚本；push / schedule / 手动不生成清单 → 脚本全量。
       # 默认全量的规则在 scripts/lib/identity-mutation-scope.mjs（分不出类、碰共享层、读不到清单都全量）。
       - name: 列出本 PR 的改动文件（#1532：变异测试按路径选；main 每次全量）
@@ -435,6 +470,13 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: 试跑：把系统时钟往后拨 8 天（不合入）
+        run: |
+          sudo timedatectl set-ntp false || true
+          sudo systemctl stop chrony chronyd systemd-timesyncd 2>/dev/null || true
+          sudo date -s "+8 days"
+          sleep 12; date -u
+          env -i PATH="$PATH" node -e 'console.log("node", new Date().toISOString(), new (require("node:sqlite").DatabaseSync)(":memory:").prepare("SELECT CURRENT_TIMESTAMP AS t").get().t)'
       - name: 升级冒烟的比对口径自检（只有回填版本升了时才放回填进度表的 version、phase、cursor；版本没升、别的表、别的列一律算改了）
         run: node scripts/upgrade-smoke.mjs --selftest
       - name: 升级冒烟（基线 origin/release/prod-hotfix-1 → 本 PR）
@@ -459,6 +501,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: 试跑：把系统时钟往后拨 8 天（不合入）
+        run: |
+          sudo timedatectl set-ntp false || true
+          sudo systemctl stop chrony chronyd systemd-timesyncd 2>/dev/null || true
+          sudo date -s "+8 days"
+          sleep 12; date -u
+          env -i PATH="$PATH" node -e 'console.log("node", new Date().toISOString(), new (require("node:sqlite").DatabaseSync)(":memory:").prepare("SELECT CURRENT_TIMESTAMP AS t").get().t)'
       - name: Explicit script data/library targets (#341, missing-target IO intercepted)
         run: node scripts/explicit-data-targets-test.mjs && node scripts/explicit-data-target-positive-test.mjs && node scripts/explicit-source-links-test.mjs && node scripts/owned-script-fixture-test.mjs && node scripts/owned-script-fixture-lan-test.mjs
       - name: Explicit script targets (#341, negative calls intercepted, loopback fixtures)
@@ -843,6 +892,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: 试跑：把系统时钟往后拨 8 天（不合入）
+        run: |
+          sudo timedatectl set-ntp false || true
+          sudo systemctl stop chrony chronyd systemd-timesyncd 2>/dev/null || true
+          sudo date -s "+8 days"
+          sleep 12; date -u
+          env -i PATH="$PATH" node -e 'console.log("node", new Date().toISOString(), new (require("node:sqlite").DatabaseSync)(":memory:").prepare("SELECT CURRENT_TIMESTAMP AS t").get().t)'
       - name: Verifier criterion65 portal call-chain mutations (synthetic snapshot only)
         run: node scripts/portal-call-chain-test.mjs && node scripts/verifier-masked-import-test.mjs
       - name: 统一待办 ygl-trees 项目上限与总预算（合成入口）
@@ -1012,6 +1068,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: 试跑：把系统时钟往后拨 8 天（不合入）
+        run: |
+          sudo timedatectl set-ntp false || true
+          sudo systemctl stop chrony chronyd systemd-timesyncd 2>/dev/null || true
+          sudo date -s "+8 days"
+          sleep 12; date -u
+          env -i PATH="$PATH" node -e 'console.log("node", new Date().toISOString(), new (require("node:sqlite").DatabaseSync)(":memory:").prepare("SELECT CURRENT_TIMESTAMP AS t").get().t)'
       - name: 台库按卡片 id 开放（卡片 id 和台标识都认·删卡片要管理层并确认、409 只给规模·删前备份·连带清登记、授予、库文件、驾驶舱面板）与清扫（孤儿库、过期备份、Redis 孤儿键）
         run: node scripts/bench-card-test.mjs && node scripts/bench-sweep-test.mjs && node scripts/bench-report-test.mjs && node scripts/bench-report-guards-test.mjs && node scripts/bench-image-test.mjs && node scripts/bench-image-ingest-test.mjs
       - name: 停机收尾（挂着通知流、WebSocket 也一两秒内以 0 退出·正在办的请求答完·计数和进度落库、关好库·一直不答的请求只等 5 秒）
@@ -1055,6 +1118,13 @@ jobs:
           repository: NelsonLongxiang/dsh-open-a2a-net
           ref: f458294bd6352be7a90c4d20b1fb84c6e1843dbb
           path: dsh-open-a2a-net-contract
+      - name: 试跑：把系统时钟往后拨 8 天（不合入）
+        run: |
+          sudo timedatectl set-ntp false || true
+          sudo systemctl stop chrony chronyd systemd-timesyncd 2>/dev/null || true
+          sudo date -s "+8 days"
+          sleep 12; date -u
+          env -i PATH="$PATH" node -e 'console.log("node", new Date().toISOString(), new (require("node:sqlite").DatabaseSync)(":memory:").prepare("SELECT CURRENT_TIMESTAMP AS t").get().t)'
       - name: 上游依赖与构建（缓存键带钉住的提交）
         uses: actions/cache@v4
         with:
