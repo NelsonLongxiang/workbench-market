@@ -83,7 +83,8 @@ try {
   const ins = old.prepare('INSERT INTO endpoint_stats (endpoint, day, hits) VALUES (?, ?, ?)');
   for (let i = 0; i < 40; i++) ins.run(`/api/mcp-rest/results/b2xkLXJlc3VsdA${i}`, i % 2 ? '2026-01-01' : '2026-01-02', i < 10 ? 3 : 1); // 每天 5 行三次、15 行一次
   ins.run('/api/mcp-rest/results/b2xkLXJlc3VsdA0', '2026-01-01', 2); // 同一个编号跨了零点：两天各有一行
-  ins.run('/api/mcp-rest/results/:id', '2026-01-01', 7); // 同一天模板那一行已经在
+  ins.run('/api/mcp-rest/results/:id', '2026-01-01', 7); // 同一天模板那一行已经在，自己也出过错
+  old.exec("UPDATE endpoint_stats SET errors = 5 WHERE endpoint = '/api/mcp-rest/results/:id' AND day = '2026-01-01'");
   ins.run('/api/mcp-rest/downloads/:ticket', '2026-01-01', 6);
   old.exec("UPDATE endpoint_stats SET errors = 2 WHERE endpoint IN ('/api/mcp-rest/results/b2xkLXJlc3VsdA1', '/api/mcp-rest/results/b2xkLXJlc3VsdA3')");
   ins.run('/go/:id/~wm/mf3k2a.0123456789abcdef0123456789abcdef/index.html', '2026-01-01', 3);
@@ -114,7 +115,7 @@ try {
   const text = JSON.stringify(s3);
   const res = s3.endpoints.find((e) => e.endpoint === '/api/mcp-rest/results/:id');
   ok('K5 四十一行旧的取结果合成一个键，次数和按日分桶都对', res?.total === 74 && res.by_day['2026-01-01'] === 39 && res.by_day['2026-01-02'] === 30 && !text.includes('b2xkLXJlc3VsdA'), JSON.stringify(res));
-  ok('K5 并行的时候，出错次数也加在一起', JSON.stringify(res?.errors) === '{"2026-01-01":4}', JSON.stringify(res));
+  ok('K5 并行的时候，出错次数也加在一起，模板那一行原来的也在里面', JSON.stringify(res?.errors) === '{"2026-01-01":9}', JSON.stringify(res));
   ok('K6 跨重启，出错次数还在', of(s3, '/go/:id')?.errors?.[today] === 3, JSON.stringify(of(s3, '/go/:id')));
   ok('K5 门户旧行合成 /go/:id，查看凭证不再读得到', total(s3, '/go/:id') === 7 && !text.includes('~wm'));
   ok('K5 用户名不再读得到，次数记在 /api/local-accounts/:id/unlock', total(s3, '/api/local-accounts/:id/unlock') === 2 && !text.includes('someone'));

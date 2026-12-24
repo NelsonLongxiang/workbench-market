@@ -179,6 +179,10 @@ try {
     ok('经 REST 读同一份：另记一行，渠道写 rest', rest.length === 1 && rest[0].channel === 'rest', J(rest));
     const failed = await added(async () => { for (let k = 0; k < 3; k++) await tool(s.token, 'result_read', { id: one.id, offset: -1 }); });
     ok('没读成的（参数不对）：每次都记', failed.length === 3 && failed.every((r) => r.ok === 0), J(failed));
+    const others = () => q.prepare("SELECT count(*) AS n FROM mcp_calls WHERE session_name = 'ref-trace' AND tool = 'access_info' AND ok = 1").get().n;
+    const had = others();
+    for (let k = 0; k < 2; k++) await tool(s.token, 'access_info');
+    ok('只有分段读这样合：别的工具一模一样连调两次，就记两行', others() - had === 2, String(others() - had));
     await call('PUT', `/api/mcp/sessions/${s.id}/grants`, { grants: [] }, AT);
     const denied = await added(async () => { for (let k = 0; k < 3; k++) await tool(s.token, 'result_read', { id: one.id }); });
     ok('读成过的，授权被收回后再读：每次被拒都记', denied.length === 3 && denied.every((r) => r.ok === 0 && r.error.includes('已经没有')), J(denied));
