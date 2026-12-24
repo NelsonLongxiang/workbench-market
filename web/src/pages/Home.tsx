@@ -8,6 +8,7 @@ import { DisconnectOutlined, ExclamationCircleOutlined, UserSwitchOutlined, Fiel
 import FilterTiles, { type Tile } from '../components/FilterTiles';
 import WmPage from '../components/WmPage';
 import DecisionCard from '../components/DecisionCard';
+import RecentRow from '../components/Recent';
 import { adminActive, subscribeAdminToken } from '../admin-token';
 import { ATTENTION_CHANGED, attentionChanged, getAttention, getAuthMe, lastAttentionOkAt } from '../api';
 import { PARTIAL_ATTENTION_EMPTY, SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, attentionReadState, groupCards, splitElsewhereStale, stuckTotal, type AttentionItem } from '../attention-view';
@@ -83,6 +84,7 @@ export default function Home() {
   // 模板的页头是「页面名 + 一句说明」：问候语放在「全景」下面那行说明里，不再另起一个更大的一级标题（1.3.0）
   return <WmPage subTitle={<span data-testid="home-greeting">{greeting(new Date().getHours(), name)}</span>}>
     <div className="wm-home">
+      <RecentRow />
       <Typography.Paragraph type="secondary" className="wm-home-sum" data-testid="home-summary" aria-busy={!attLoaded}>
         {!attLoaded ? null : attDown ? DECIDE_DOWN_SHORT : attFailed ? decideFailed(lastAttentionOkAt()) : signedOut ? DECIDE_SIGNED_OUT : sourceWarnings.length > 0 && attention.length === 0 ? PARTIAL_ATTENTION_EMPTY : decideLine(now.length, activeElsewhere.length, proxy.length, stuckN, staleElsewhere.length)}
       </Typography.Paragraph>

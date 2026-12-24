@@ -24,6 +24,7 @@ import { attentionSourceWarnings, seatAsksMore } from './attention-view';
 import type { Cockpit, ExportPayload, PanelConfig, SopApp, SopDefinition, SopRun, SopRunClosureEvent, SopRunDetail, SopRunFile, Summary, Workbench, WorkbenchDraft, WorkbenchType } from './types';
 import { getAdminToken, loginRequired, redirectToLogin } from './admin-token';
 import { IDENTITY_DOWN_TEXT, isIdentityUnavailable } from './identity-status';
+import { RECENT_KEY } from './recent-view';
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const token = getAdminToken();
@@ -40,7 +41,8 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
     const b = body as { error?: string; message?: string; row_index?: number; control_url?: string | null };
     // #258 准入错误带具名码 + 中文 message（导入另带 row_index）：两者都显示，不当成缺口令
     const text = b.message ? `${b.message}（${b.error}${b.row_index !== undefined ? ` · 第 ${b.row_index + 1} 行` : ''}）` : (b.error || `HTTP ${res.status}`);
-    const err = new Error(text + (b.control_url ? `：${b.control_url}${window.location.pathname}` : '')) as Error & { needAdminToken?: boolean };
+    const err = new Error(text + (b.control_url ? `：${b.control_url}${window.location.pathname}` : '')) as Error & { needAdminToken?: boolean; status?: number };
+    err.status = res.status; // 让页面分得清「不在了」和「这会儿读不到」
     const admission = typeof b.error === 'string' && /^url_/.test(b.error);
     if ((res.status === 401 || res.status === 403) && !admission) err.needAdminToken = true; // 前端可捕获弹口令输入
     throw err;
@@ -111,6 +113,7 @@ export function typeLabel(types: WorkbenchType[], key: string): WorkbenchType | 
  *  普通 <a href> 不带 X-Admin-Token，控制面上会 403。 */
 /** 退出：注销市场会话（站内账号、飞书登录的都是市场会话）。Odoo 已下线（2026-11-17），不再顺带撤 Odoo 会话。 */
 export async function logoutCurrentSession(): Promise<{ ok: boolean; message?: string }> {
+  try { localStorage.removeItem(RECENT_KEY); } catch { /* 浏览器不让存：本来就没记 */ } // 「最近打开」不留给下一个用这台电脑的人
   try {
     const r = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     const body = await r.json().catch(() => null);
