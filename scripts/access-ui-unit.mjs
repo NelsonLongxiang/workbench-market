@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 「谁能做什么」页的纯函数单测（web/src/access-view.ts）：状态、范围、期限的说法，待核准卡片，按人排的权限表，矩阵格子，读不到时怎么说。数据都是合成的。 */
-import { ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantActorRaw, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf, pendingGrants, principalName, responsibleOf, roleName, roleUsage, rolesOf, scopeLabel, scopeNotYetEffective, scopeEffectOf, sourceProblem, statusLabel, tabFromQuery, termLabel, myRolesOf, summaryDo, OTHERS_ONLY_ADMINS, approvalText, approveState, mayReadAccessAdmin, refusedAccessAdmin, settingsCards, accountsOf, accountTags, accountOrigin, lastLoginLabel, usernameOk, accountsProblem, accountActionProblem, TEMP_PASSWORD_NOTE, passwordFormProblem, hasLocalAccount, localUsernameOf } from '../web/src/access-view.ts';
+import { ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantActorRaw, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf, newPersonId, pendingGrants, personOptions, principalName, responsibleOf, roleName, roleUsage, rolesOf, scopeLabel, scopeNotYetEffective, scopeEffectOf, sourceProblem, statusLabel, tabFromQuery, termLabel, myRolesOf, summaryDo, OTHERS_ONLY_ADMINS, approvalText, approveState, mayReadAccessAdmin, refusedAccessAdmin, settingsCards, accountsOf, accountTags, accountOrigin, lastLoginLabel, usernameOk, accountsProblem, accountActionProblem, TEMP_PASSWORD_NOTE, passwordFormProblem, hasLocalAccount, localUsernameOf } from '../web/src/access-view.ts';
 import { actorLabel } from '../web/src/people.ts';
 import * as accessView from '../web/src/access-view.ts';
 import * as benchToolNames from '../web/src/bench-tool-names.ts';
@@ -111,6 +111,12 @@ const principals = indexPrincipals({ principals: [
   { bad: true },
 ] });
 ok('主体：有显示名用显示名，没有就去掉前缀', principalName('user:alpha', principals) === '甲' && principalName('user:beta', principals) === 'beta' && principalName('user:gamma', principals) === 'gamma');
+{ // 要指到某个人的地方从名单里点（属主 2026-12-24 的 OA 规范）
+  const who = (id, display_name, kind = 'person', status = 'active') => ({ id, kind, display_name, owner: false, status });
+  const list = personOptions({ principals: [who('user:b', '乙'), who('user:c', '乙'), who('user:a', '甲'), who('user:x', '停用的', 'person', 'disabled'), who('seat:s', '席位', 'seat')] });
+  ok('选人的名单：只有在用的人，写名字；重名的带上标识；名单没读到就是空的', JSON.stringify(list.map((o) => o.value).sort()) === '["user:a","user:b","user:c"]' && list.find((o) => o.value === 'user:a').label === '甲' && list.find((o) => o.value === 'user:b').label === '乙（b）' && personOptions(null).length === 0);
+  ok('新建一个人：账号名能当标识就先填好（小写），带冒号、中文、符号的空着让人写', newPersonId('odoo:Zhang.San') === 'zhang.san' && ['oidc:t:u', 'odoo:张三', 'odoo:a@b', 'odoo:', 'x'.repeat(60)].every((x) => newPersonId(x) === ''));
+}
 ok('主体：形状不对的跳过；应答不是对象按空', principals.size === 3 && indexPrincipals(null).size === 0 && indexPrincipals({ principals: 'x' }).size === 0);
 ok('种类：人、AI 员工、工作台、系统、外部节点', J(['person', 'seat', 'app', 'system', 'node'].map(kindLabel)) === '["人","AI 员工","工作台","系统","外部节点"]' && kindLabel('toString') === '');
 ok('负责人：人是本人；AI 员工是它挂在谁名下', responsibleOf('user:alpha', principals) === '本人' && responsibleOf('seat:robot', principals) === '甲');

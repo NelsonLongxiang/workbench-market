@@ -44,7 +44,7 @@ export default function ReportReviewInvitation({ id }: { id: string }) {
       <Typography.Text copyable className="wm-break">判据摘要 {target.template.criteria_sha256}</Typography.Text>
       <details open><summary>模板正文</summary><pre className="wm-prewrap wm-wrap-any">{JSON.stringify(target.template.body, null, 2)}</pre></details>
       {target.template.review ? <Typography.Text>该版本已复核。</Typography.Text> : !done && <>
-        <Input.TextArea aria-label="复核说明" value={note} onChange={event => setNote(event.target.value)} maxLength={200} placeholder="复核说明" />
+        <Input.TextArea aria-label="复核说明" value={note} onChange={event => setNote(event.target.value)} maxLength={200} placeholder="复核说明（可不填）" />
         <Button type="primary" data-testid="report-review-submit-open" onClick={openConfirm}>提交复核</Button>
       </>}
     </Space>}

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** 领域页（/areas）的说法和整形（web/src/areas-view.ts）：接口契约按后端领域第 1 步（PR2b、PR3a）给的。全是合成值。 */
 const areasView = await import('../web/src/areas-view.ts');
-const { AREA_ID_RE, PENDING_LEAD_HINT, STATUS_TEXT, actionError, emptyText, areaFormProblem, areasOf, leadCandidates, leadLine, leadStepText, leadsOf, pageKind, personLabel } = areasView;
+const { AREA_ID_RE, PENDING_LEAD_HINT, STATUS_TEXT, actionError, emptyText, areaFormProblem, areaIdFor, areasOf, leadCandidates, leadLine, leadStepText, leadsOf, pageKind, personLabel } = areasView;
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log('  ✓', n); } else { fail++; console.log('  ✗', n, x); } };
 const J = JSON.stringify;
@@ -57,6 +57,8 @@ ok('可选的人：主体清单读不到就是空', leadCandidates(null, []).len
 ok('建领域：名字必填、1～64 个字、不带控制字符', /领域名字/.test(areaFormProblem('fin2', ' ', v.areas)) && /1～64/.test(areaFormProblem('fin2', '长'.repeat(65), v.areas)) && /控制字符/.test(areaFormProblem('fin2', 'a\nb', v.areas)));
 ok('建领域：标识照服务端那条规则（小写字母开头，字母、数字、连字符，最多 48 个字）', /标识/.test(areaFormProblem('', '新', v.areas)) && ['Fin', '2fin', 'fin_x', 'a'.repeat(49)].every((i) => /小写字母开头/.test(areaFormProblem(i, '新', v.areas))) && AREA_ID_RE.test('a' + 'b'.repeat(47)));
 ok('建领域：标识不能和已有的重（撤了的也占着）', /撤了的领域也占着/.test(areaFormProblem('old', '新', v.areas)) && areaFormProblem('fin-2', '利润核算二', v.areas) === null);
+ok('建领域：标识先替人填好一个能用的；名字里有英文就用它，被占了或没有英文就往下编号', ['利润核算', 'Fin 核算 2', 'old 旧的', '1', ''].every((n) => areaFormProblem(areaIdFor(n, v.areas), n || '新', v.areas) === null)
+  && areaIdFor('新品 New Item', v.areas) === 'new-item' && /^area-\d+$/.test(areaIdFor('利润核算', v.areas)) && /^area-\d+$/.test(areaIdFor('old 旧的', v.areas)) && areaIdFor('甲', [{ id: 'area-2' }]) === 'area-3');
 
 ok('出错：后端的错误代号各一句（不是属主、标识被占、给自己授予、领域已撤、最后一位负责人）',
   actionError(403, { error: 'areas_owner_only' }).includes('只有属主') && actionError(409, { error: 'area_exists', message: 'x' }).includes('撤了的领域也占着')

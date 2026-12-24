@@ -107,7 +107,6 @@ body .ant-tag.wm-wrap-any { white-space: normal; }
 .wm-w-280 { width: 280px; }
 .wm-w-360 { width: 360px; }
 .wm-min-w-220 { min-width: 220px; }
-.wm-max-w-300 { max-width: 300px; }
 .wm-max-w-640 { max-width: 640px; }
 .wm-max-w-720 { max-width: 720px; }
 .wm-ck-item { flex: 1 1 260px; max-width: 360px; min-width: 240px; }
@@ -1323,11 +1322,10 @@ body .ant-btn.wm-ck-del:hover, body .ant-btn.wm-ck-del:focus-visible { color: va
 .wm-vault-form-kind { width: 150px; }
 .wm-vault-tag-click { cursor: pointer; }
 .wm-set-form { max-width: 480px; }
-.wm-set-num { width: 160px; }
 /* 设置页「个人令牌」（#1063）：清单比表单宽 */
 .wm-pt-card { max-width: 960px; }
-/* MCP 网关：无责任人或长期未用的有效会话行醒目底色（#1221） */
-.ant-table-tbody > tr.wm-row-attention > td { background: var(--wm-color-warning-bg); }
+/* 表格里一个能点开的数：看着是字，点得中的范围照旧不小于 32 见方 */
+.wm-cell-btn.ant-btn { min-width: 32px; padding-inline: 0; }
 
 /* #1107 D2：DSH 对话界面（席位会话的抽屉、「会话」页）。上游组件的样式靠它自己的主题变量，市场没引那一套，
    这里用市场的变量补上。上游的部分只认 data- 属性和无障碍名称，不认上游会变的类名；消息列表是市场自己画的（ChatView.tsx），用 .wm-chat-*。 */

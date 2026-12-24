@@ -87,7 +87,8 @@ export function usableIcon(icon: unknown): string | null {
   return Array.from(s).length <= 2 ? s : null;
 }
 
-const HEALTH: Record<string, string> = { up: '在线', down: '离线', unknown: '还没检查过', pending: '待对应', unchecked: '巡检已关' }; // 和管理工作台那页的说法一致
+/** 没开定期巡检时不用这里的说法：管理页和详情页写上次什么时候测的、通不通（StatusBadge 的 lastCheck） */
+const HEALTH: Record<string, string> = { up: '在线', down: '离线', unknown: '还没检查过', pending: '待对应' };
 export function healthLabel(status: unknown): string {
   return HEALTH[String(status)] ?? '还没检查过';
 }

@@ -16,6 +16,7 @@ def check(n, c, x=''):
 
 SIDE = '[data-testid=wm-side]'
 NOTICE = '[data-testid=settings-shell-selfcheck]'
+ABOUT = '/settings?v=about'  # 提示在设置页「关于」那一块
 MANIFEST = '**/client-cordis-manifest.json'
 NO_SUBTLE = "Object.defineProperty(window.crypto, 'subtle', { configurable: true, get: () => undefined });"
 
@@ -59,9 +60,9 @@ with sync_playwright() as p:
     check('接手不多发接口请求', len(api) == before, api[before:][:4])
     spa_go(pg, '/market')
     check('接手之后照常跳页', pg.url.endswith('/market') and pg.locator(SIDE).count() == 1, pg.url)
-    spa_go(pg, '/settings')
+    spa_go(pg, ABOUT)
     check('通过时设置页不出现自检提示', pg.locator(NOTICE).count() == 0)
-    pg.goto(M + '/settings'); check('深链直接进设置页仍是设置页（首屏不等自检）', status(pg) == 'active' and pg.url.endswith('/settings'), pg.url)
+    pg.goto(M + ABOUT); check('深链直接进设置页仍是设置页（首屏不等自检）', status(pg) == 'active' and pg.url.endswith(ABOUT), pg.url)
     check('通过的这一路没有脚本异常或 console.error', not errors, errors[:3])
     del errors[:]
     # #1108 E3：分组接手的页面（分组表见 web/src/cordis-shell/route-groups.ts）深链打开照常
@@ -101,10 +102,10 @@ with sync_playwright() as p:
     settle(pg)
     check('回落时页面照常：侧栏在、地址没变', pg.locator(SIDE).count() == 1 and pg.url.endswith('/team'), pg.url)
     check('控制台报一次，带原因代号', len(errors) == 1 and 'cordis-version-mismatch' in errors[0], errors[:3])
-    spa_go(pg, '/settings')
+    spa_go(pg, ABOUT)
     text = pg.locator(NOTICE).inner_text()
     check('设置页显示本机累计 1 次和原因', '累计 1 次' in text and 'cordis-version-mismatch' in text, text)
-    pg.goto(M + '/settings'); status(pg); settle(pg)
+    pg.goto(M + ABOUT); status(pg); settle(pg)
     text = pg.locator(NOTICE).inner_text()
     check('再开一次页面累计到 2 次', '累计 2 次' in text, text)
     ctx.close()
@@ -117,11 +118,11 @@ with sync_playwright() as p:
                                    ('清单报出两个实例', two_instances, 'invalid-cordis-instance-count:2')):
         ctx, pg, errors = open_ctx()
         pg.route(MANIFEST, handler)
-        pg.goto(M + '/settings')
+        pg.goto(M + ABOUT)
         stayed = status(pg) == 'fallback'
         settle(pg)
         check(f'{label}：留在原外壳、页面照常、控制台报一次、设置页记下原因',
-              stayed and len(errors) == 1 and reason in errors[0] and pg.url.endswith('/settings') and reason in pg.locator(NOTICE).inner_text(), errors[:2])
+              stayed and len(errors) == 1 and reason in errors[0] and pg.url.endswith(ABOUT) and reason in pg.locator(NOTICE).inner_text(), errors[:2])
         ctx.close()
 
     # 资产被换过：页面照常装的是原件，取证读到的是另一份

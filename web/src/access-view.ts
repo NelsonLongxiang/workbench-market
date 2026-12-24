@@ -111,6 +111,19 @@ export function indexPrincipals(body: unknown): Map<string, Principal> {
   return new Map(list.filter((p) => p && typeof p.id === 'string').map((p) => [p.id, p]));
 }
 
+/** 要指到某个人的地方，从名单里点（属主 2026-12-24 的 OA 规范：打字换成选择）：在用的人，按名字排；重名的后面带上标识。名单没读到就是空的 */
+export function personOptions(body: unknown): { value: string; label: string }[] {
+  const byId = indexPrincipals(body);
+  const list = [...byId.values()].filter((p) => p.kind === 'person' && p.status === 'active').map((p) => ({ value: p.id, label: principalName(p.id, byId) }));
+  return list.map((o) => (list.filter((x) => x.label === o.label).length > 1 ? { ...o, label: `${o.label}（${o.value.replace(/^[a-z]+:/, '')}）` } : o)).sort((x, y) => x.label.localeCompare(y.label, 'zh'));
+}
+
+/** 新建一个人时替他起好标识：来源:账号 里的账号名正好能当标识就用它（小写），不然空着让人写 */
+export function newPersonId(account: string): string {
+  const name = account.slice(account.indexOf(':') + 1).toLowerCase();
+  return /^[a-z0-9][a-z0-9._-]{0,47}$/.test(name) ? name : '';
+}
+
 /** 授予留痕特有的两种写法先换成人话，其余交给 people.ts 的 actorLabel：本机命令行 cli；Odoo 下线前的管理员登录 odoo:<登录名>（历史记录），
  *  能从主体的登录身份对到人就用那个人的名字，对不到就用登录名 */
 export function grantActorRaw(raw: unknown, byId?: Map<string, Principal>): string {

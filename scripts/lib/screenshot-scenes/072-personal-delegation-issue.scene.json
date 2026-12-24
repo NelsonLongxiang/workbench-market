@@ -1,6 +1,6 @@
 {
   "id": "personal-delegation-issue",
-  "url": "/settings",
+  "url": "/settings?v=delegations",
   "layout": "shell",
   "person": true,
   "click": "[data-testid=pd-new]",

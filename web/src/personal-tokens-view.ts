@@ -105,7 +105,16 @@ export function benchesLabel(t: TokenRow, titles: Map<string, string>): string {
   return t.benches.map((s) => titles.get(s) ?? s).join('、') || '不限台（只有报告维度）';
 }
 
-export function newDraft(limits: Limits = FALLBACK_LIMITS): TokenDraft { return { name: '', scopes: [], benches: [], days: limits.defaultDays, assistant: false }; }
+/** 名字先填好一个没用过的（token-3），要认得出是给谁用的就改 */
+export function newDraft(limits: Limits = FALLBACK_LIMITS, taken: readonly string[] = []): TokenDraft {
+  let n = taken.length + 1;
+  while (taken.includes(`token-${n}`)) n++;
+  return { name: `token-${n}`, scopes: [], benches: [], days: limits.defaultDays, assistant: false };
+}
+/** 有效期点着选：常用的几档，加上缺省和上限 */
+export function dayChoices(limits: Limits): number[] {
+  return [...new Set([7, 30, 90, limits.defaultDays, limits.maxDays])].filter((d) => d >= limits.minDays && d <= limits.maxDays).sort((a, b) => a - b);
+}
 /** 选的作用域里有没有按台的（这时必须选台） */
 export function needsBench(scopes: string[]): boolean { return scopes.some((k) => k !== 'report-dimensions'); }
 /** 签发前核一遍（与服务端同规则）：哪一项没填好就说哪一项；都好返回 null */

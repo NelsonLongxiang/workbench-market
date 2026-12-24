@@ -2,7 +2,7 @@
 /** 设置页「个人令牌」（#1063）的纯函数单测（web/src/personal-tokens-view.ts）与接口适配层实发请求，加上原文不落地、不带管理口令的源码检查。数据都是合成的。 */
 import { readFileSync } from 'node:fs';
 import { PERSONAL_TOKENS_PATH, issuePersonalToken, listPersonalTokens, personalTokenPath, revokePersonalToken } from '../web/src/personal-tokens-api.ts';
-import { FALLBACK_LIMITS, limitsOf, scopesOf, MAX_DAYS, ONE_TIME_NOTE, SCOPES, actionProblem, benchesLabel, draftProblem, expiryLabel, issueBody, issuedOf, lastUsedLabel, listProblem, needsBench, newDraft, scopesLabel, stateTag, tokenRowOf, tokenState, tokensOf } from '../web/src/personal-tokens-view.ts';
+import { FALLBACK_LIMITS, dayChoices, limitsOf, scopesOf, MAX_DAYS, ONE_TIME_NOTE, SCOPES, actionProblem, benchesLabel, draftProblem, expiryLabel, issueBody, issuedOf, lastUsedLabel, listProblem, needsBench, newDraft, scopesLabel, stateTag, tokenRowOf, tokenState, tokensOf } from '../web/src/personal-tokens-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ ' + name + ' ' + extra); } };
@@ -22,7 +22,9 @@ ok('作用域：正好是契约五项，只有报告维度不按台', J(SCOPES.m
 ok('作用域说法：认得的写中文，认不得的只说有几项、不露代号', scopesLabel(tokenRowOf(row('s', { scopes: ['bench:read', 'secret:x'] }))) === '读台数据、另有 1 项');
 ok('台说法：标题、没标题用标识、空的说只有报告维度', benchesLabel(tokenRowOf(row('b', { benches: ['a', 'z'] })), new Map([['a', '甲台']])) === '甲台、z' && benchesLabel(tokenRowOf(row('b', { benches: [] })), new Map()).includes('报告维度'));
 const d = (more) => ({ ...newDraft(), name: 'laptop wm', scopes: ['bench:read'], benches: ['ecom'], ...more });
-ok('新表单：缺省 30 天，名字作用域台都空；上限 90 天', J(newDraft()) === J({ name: '', scopes: [], benches: [], days: 30, assistant: false }) && MAX_DAYS === 90);
+ok('新表单：缺省 30 天，作用域台都空；上限 90 天', J(newDraft()) === J({ name: 'token-1', scopes: [], benches: [], days: 30, assistant: false }) && MAX_DAYS === 90);
+ok('名字先填好一个没用过的，自己就合规矩', newDraft(undefined, ['laptop', 'token-3']).name === 'token-4' && newDraft(undefined, ['token-2']).name === 'token-3' && draftProblem({ ...newDraft(), scopes: ['report-dimensions'] }) === null);
+ok('有效期给几档点着选：不超出上下限，缺省的那一档一定在', J(dayChoices(FALLBACK_LIMITS)) === '[7,30,90]' && J(dayChoices({ defaultDays: 14, minDays: 10, maxDays: 60 })) === '[14,30,60]');
 ok('名字和服务端同一条：1～48、字母数字开头、前后无空格、只收空格点短横下划线', draftProblem(d({ name: '' })).includes('名字') && draftProblem(d({ name: ' a' })).includes('名字') && draftProblem(d({ name: 'a ' })).includes('名字') && draftProblem(d({ name: '_a' })).includes('名字')
   && draftProblem(d({ name: 'a'.repeat(49) })).includes('名字') && draftProblem(d({ name: 'a/b' })).includes('名字') && draftProblem(d({ name: '笔记本 wm_1.x-2' })) === null && draftProblem(d({ name: 'a'.repeat(48) })) === null);
 ok('作用域与台：至少一项；按台的必须选台，只有报告维度可以不选', draftProblem(d({ scopes: [] })).includes('能做的事') && draftProblem(d({ benches: [] })).includes('台') && draftProblem(d({ scopes: ['report-dimensions'], benches: [] })) === null && needsBench(['report-dimensions', 'view']) && !needsBench(['report-dimensions']));

@@ -9,6 +9,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { App, Button, Checkbox, Input, Radio, Space, Tag, Typography } from 'antd';
+import BindPerson from './BindPerson';
 import { apiFetch } from '../admin-token';
 import { attentionChanged, canRememberKnowledge, getRememberDefaults, postCreatorDecision, postRememberLater } from '../api';
 import { useDialog } from '../cordis-shell/ShellContext';
@@ -33,13 +34,13 @@ const PROXY: Record<string, string> = { answer: '代答', verify: '代为验收'
 const NEEDS: Record<string, Record<string, { key: string; label: string; max?: number; optional?: boolean }>> = {
   'seat-asks': { answer: { key: 'text', label: '你的答复' } },
   'work-items': { return: { key: 'reason', label: '打回的理由，席位会照这个改' } },
-  // 待对接的外部账号：对到哪个主体（必填）；下面另有「这个主体还没有，就新建」的勾选（BIND_CREATE）
-  'principal-pending': { bind: { key: 'principal', label: '对到哪个主体（user:<名>）', max: 160 } },
+  // 待对接的外部账号：对到哪个人（必填），从名单里点，名单里没有就新建一个（BindPerson）
+  'principal-pending': { bind: { key: 'principal', label: '对到哪个人', max: 160 } },
   // MCP 权限申请：不给时可以说一句为什么（可不选），申请的 AI 会话会看到；批的时候不写
   'mcp-access': { reject: { key: 'note', label: '不给的理由（可不选，申请的 AI 会话会看到）', max: 500, optional: true } },
   ...REVIEW_NEEDS,
 };
-/** 要额外勾一项的答法：对接外部账号时，主体还没有就新建（服务端要的是 create: true） */
+/** 对接外部账号：选人用 BindPerson；勾了新建，服务端要的是 create: true */
 const BIND_CREATE = (source: string, answer: string | null) => source === 'principal-pending' && answer === 'bind';
 
 type Ask = { status?: string; options?: unknown; default?: unknown; id?: unknown };
@@ -258,10 +259,11 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
     </>}
     {open && !!needOf(open)?.options?.length && <Radio.Group value={text} onChange={(e) => setText(String(e.target.value))} optionType="button" data-testid="decision-via-options"
       options={(needOf(open)?.options ?? []).map((o) => ({ label: o, value: o }))} />}
-    {open && !(isAsk && options.length > 0) && !needOf(open)?.options?.length && (reasons.length
+    {open && !(isAsk && options.length > 0) && !needOf(open)?.options?.length && (BIND_CREATE(item.source, open)
+      ? <BindPerson account={item.source_id} create={create} disabled={busy} onCreate={setCreate} onChange={setText} />
+      : reasons.length
       ? <ReasonPick key={open} options={reasons} label={needOf(open)?.label ?? ''} max={needOf(open)?.max ?? 4000} disabled={busy} onChange={setText} testId="decision-reason" />
       : <Input.TextArea autoSize={{ minRows: 2, maxRows: 5 }} maxLength={needOf(open)?.max ?? 4000} showCount={!!needOf(open)?.max} placeholder={needOf(open)?.label} value={text} onChange={(e) => setText(e.target.value)} />)}
-    {open && BIND_CREATE(item.source, open) && <Checkbox checked={create} onChange={(e) => setCreate(e.target.checked)} data-testid="decision-bind-create">这个主体还没有，就新建</Checkbox>}
     {rememberHere && <div className="wm-decision-remember" data-testid="decision-remember">
       <Checkbox checked={remOn} onChange={(e) => toggleRemember(e.target.checked)} data-testid="decision-remember-toggle">{REMEMBER_LABEL}</Checkbox>
       {remOn && <RememberFields defaults={remDefaults} lesson={lesson} cue={cue} visibility={vis} onLesson={setLesson} onCue={setCue} onVisibility={setVis} cuePlaceholder={parsed.question || undefined} />}
@@ -286,8 +288,8 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
                 showActionConfirm({
                   ownerId,
                   confirmKey: `${ownerId}:${item.source}:${item.source_id}:${a}:create`,
-                  title: '会新建一个主体',
-                  description: `建了就多一个人「${trimmed || '（没写名字）'}」，确定新建并对接？`,
+                  title: '会新建一个人',
+                  description: `建了就多一个人「${trimmed.replace(/^user:/, '')}」，确定新建并对接？`,
                   okText: '新建并对接',
                   onConfirm: go,
                 });

@@ -22,15 +22,22 @@ def mcp_responsibility_fixture(pg, base):
         route.fulfill(status=201, json={'id': 17})
 
     pg.route(proposal_url, submit)
+    who = lambda name, label: {'id': 'user:' + name, 'kind': 'person', 'display_name': label, 'owner': False, 'status': 'active'}
+    pg.route(base + '/api/principals', respond({'principals': [who('discarded-fixture', '合成同事甲'), who('proposed-fixture', '合成同事乙')]}))
     return posts, proposal_url
 
 
+def pick(pg, label):
+    pg.get_by_test_id('mcp-responsibility-person').click()
+    pg.wait_for_timeout(300)
+    pg.locator('.ant-select-dropdown:visible .ant-select-item-option', has_text=label).click()
+
+
 def check_mcp_responsibility(pg, selector, posts, viewport, base, cfg, proposal_url):
-    field = pg.get_by_label('站内个人主体')
     title = pg.locator(selector)
-    trigger = pg.get_by_role('button', name='提议归属', exact=True)
-    ok = pg.locator('.ant-modal:visible').get_by_role('button', name=re.compile(r'^确\s*定$'))
-    field.fill('user:discarded-fixture')
+    trigger = pg.get_by_test_id('mcp-owner-open')
+    ok = pg.locator('.ant-modal:visible').get_by_role('button', name=re.compile(r'^提\s*交$'))
+    pick(pg, '合成同事甲')
 
     # 遮罩下走用户卡的真实口令清除入口，保持路由与页面实例。
     pg.get_by_test_id('wm-me').evaluate('(button) => button.click()', timeout=4000)
@@ -50,8 +57,8 @@ def check_mcp_responsibility(pg, selector, posts, viewport, base, cfg, proposal_
     pg.get_by_role('button', name=re.compile(r'^载\s*入$')).click()
     trigger.click()
     title.wait_for(state='visible')
-    assert field.input_value() == '' and ok.is_disabled(), '恢复后重开应是空白表单'
-    field.fill('  user:proposed-fixture  ')
+    assert '合成同事甲' not in pg.locator('.ant-modal:visible').inner_text() and ok.is_disabled(), '恢复后重开应是空白表单'
+    pick(pg, '合成同事乙')
     with pg.expect_response(lambda response: response.url == proposal_url) as submitted:
         ok.click()
     assert submitted.value.status == 201 and posts == [{'principal': 'user:proposed-fixture'}], '应只向合成旧会话提交一次当前值'

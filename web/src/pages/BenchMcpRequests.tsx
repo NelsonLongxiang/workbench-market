@@ -37,8 +37,7 @@ export default function BenchMcpRequests() {
         {s.phase === 'error' ? '重试' : '刷新'}
       </Button>
       <Typography.Paragraph type="secondary" className="wm-caption">
-        AI 会话申请在某个台上用工具（台里是业务数据）。这里列出你能批的待批申请；到各台的「MCP 授权」页去批准或驳回，那里也看得到办过的申请、现有授予和留痕。在其它页面办完后，可在这里刷新。
-        要用有台的拍板授予（现在是管理层）的账号登录才看得到，只有系统管理员授予或管理口令的看不到。
+        想在某个台上用工具的会话，等你批的列在这里，点右边去那个台批。要用有管理层授予的账号登录才看得到，只有系统管理员授予或管理口令的看不到。
       </Typography.Paragraph>
       {s.phase === 'loading' ? <Skeleton active /> : null}
       {s.phase === 'error' ? <Alert type="error" showIcon message={s.text} data-testid="mcp-bench-requests-error" /> : null}

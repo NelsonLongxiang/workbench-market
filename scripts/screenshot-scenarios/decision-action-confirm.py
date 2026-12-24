@@ -109,12 +109,12 @@ def after_screenshot(env):
 
         bind_card = pg.locator('[data-testid=decision-card]', has_text='合成外部账号待对接')
         bind_card.get_by_role('button', name=re.compile(r'^对\s*接$')).click()
-        bind_card.locator('textarea').fill('user:synthetic-new')
         bind_card.get_by_test_id('decision-bind-create').click()
+        bind_card.get_by_test_id('decision-bind-name').fill('synthetic-new')
         bind_card.get_by_test_id('decision-confirm').click()
         dialog.wait_for(state='visible')
         bind_said = dialog.inner_text()
-        assert '会新建一个主体' in bind_said and 'user:synthetic-new' in bind_said, f'新建主体确认文案缺失：{bind_said}'
+        assert '会新建一个人' in bind_said and 'synthetic-new' in bind_said, f'新建一个人的确认文案缺失：{bind_said}'
 
         dialog.get_by_role('button', name=re.compile(r'^再\s*想\s*想$')).click()
         dialog.wait_for(state='hidden')

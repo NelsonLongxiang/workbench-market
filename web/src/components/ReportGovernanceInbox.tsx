@@ -46,7 +46,8 @@ export default function ReportGovernanceInbox({ onCount }: { onCount: (n: number
   const load = useCallback(async (after = 0, signal?: AbortSignal) => {
     try {
       const r = await getReportGovernanceInbox(after, signal);
-      if (r.status === 401 || r.status === 403) { setRows([]); setNext(null); return; }
+      // 没权限：正文不读也要收掉，不然浏览器一直当这条请求没结束
+      if (r.status === 401 || r.status === 403) { await r.body?.cancel(); setRows([]); setNext(null); return; }
       if (!r.ok) throw Error('未能读取待确认的报告治理请求');
       const page = await r.json() as { proposals: Proposal[]; next: number | null };
       setRows(current => after ? [...current, ...page.proposals] : page.proposals);

@@ -87,6 +87,16 @@ export function areaFormProblem(id: string, name: string, existing: Pick<Area, '
   return null;
 }
 
+/** 替人起好标识：名字里有英文就用它（利润核算 Fin → fin），没有或被占了就用 area-<下一个没用过的号>；可以改，建好以后不能改 */
+export function areaIdFor(name: string, existing: Pick<Area, 'id'>[]): string {
+  const used = new Set(existing.map((a) => a.id));
+  const own = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 48);
+  if (own.length > 1 && !used.has(own)) return own;
+  let n = existing.length + 1;
+  while (used.has(`area-${n}`)) n++;
+  return `area-${n}`;
+}
+
 /** 写操作没办成怎么说：先认后端的错误代号，没认出来的用后端给的 message，再不行按状态码 */
 const CODES: Record<string, string> = {
   areas_owner_only: '只有属主能做这一步',

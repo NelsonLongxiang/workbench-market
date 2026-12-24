@@ -31,11 +31,11 @@ export function isPatrolOff(settings: unknown): boolean {
 /** 设置页在周期巡检关闭时的提示文案（#1220）；开启或未读到设置时返回 null */
 export function patrolDisabledNotice(settings: unknown): string | null {
   if (!isPatrolOff(settings)) return null;
-  return '当前未开启定期巡检，卡片只会显示「巡检已关」和上次检测的时间，不会自动刷新在线状态。如需定时巡检，请将巡检间隔设为 10 秒及以上并保存。';
+  return '现在没有开定期巡检，管理工作台那一页写的是上次测的结果。要定期测，选一个间隔再保存。';
 }
 
 /** 卡片的健康状态：服务端记了「待对应」，或地址是本站 /use/<台> 而且不在线——都是「待对应」，不显示「离线」；
- *  周期巡检关闭时（#1220）不标「在线 / 离线」，统一标「巡检已关」（仍保留「待对应」提示）。 */
+ *  周期巡检关闭时（#1220）不标「在线 / 离线」，写上次什么时候测的、通不通（仍保留「待对应」提示）。 */
 export function cardHealthKey(status: unknown, lastError: unknown, url: unknown, origin: string, patrolOff = false): CardHealthKey {
   if (typeof lastError === 'string' && lastError.startsWith(PENDING_LINK_PREFIX)) return 'pending';
   if (status !== 'up' && benchUseRef(url, origin) !== null) return 'pending';

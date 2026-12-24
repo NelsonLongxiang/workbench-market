@@ -11,7 +11,7 @@ import { ApartmentOutlined, PlusOutlined } from '@ant-design/icons';
 import WmPage from '../../components/WmPage';
 import { approveAccessGrant, attentionChanged, createArea, draftAreaLead, getAccessPrincipals, getArea, getAreas, getAuthMe, submitAccessGrant } from '../../api';
 import {
-  PENDING_LEAD_HINT, STATUS_TEXT, STATUS_TONE, actionError, areaFormProblem, areasOf, emptyText, leadCandidates, leadLine, leadStepText, leadsOf, pageKind,
+  PENDING_LEAD_HINT, STATUS_TEXT, STATUS_TONE, actionError, areaFormProblem, areaIdFor, areasOf, emptyText, leadCandidates, leadLine, leadStepText, leadsOf, pageKind,
   type Area, type AreasCan, type Lead, type LeadStep,
 } from '../../areas-view';
 
@@ -83,12 +83,13 @@ function AreaCard({ a, leads, principals, principalsFailed, me, can, onChanged }
   </div>;
 }
 
-/** 建一个领域（属主）：名字、标识；建好是「等负责人」 */
+/** 建一个领域（属主）：写名字，标识跟着名字填好（自己改过就不再跟）；建好是「等负责人」 */
 function NewArea({ areas, onDone, onCancel }: { areas: Area[]; onDone: (name: string) => void; onCancel: () => void }) {
   const [name, setName] = useState('');
-  const [id, setId] = useState('');
+  const [own, setId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const id = own ?? areaIdFor(name, areas);
   const problem = areaFormProblem(id, name, areas);
   const submit = async () => {
     if (problem) return;
@@ -101,9 +102,9 @@ function NewArea({ areas, onDone, onCancel }: { areas: Area[]; onDone: (name: st
     <Space direction="vertical" className="wm-w-full">
       <Space wrap>
         <Input placeholder="领域名字，比如 利润核算" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} data-testid="area-new-name" />
-        <Input placeholder="标识，比如 fin（以后不能改）" value={id} onChange={(e) => setId(e.target.value)} maxLength={48} data-testid="area-new-id" />
+        <Input addonBefore="标识" placeholder="比如 fin" value={id} onChange={(e) => setId(e.target.value)} maxLength={48} data-testid="area-new-id" />
       </Space>
-      <Typography.Text type="secondary" className="wm-caption" data-testid="area-new-hint">{(name || id) && problem ? problem : '建好以后是「等负责人」：指定一位负责人并放行后才能在这个领域安排事、验收。'}</Typography.Text>
+      <Typography.Text type="secondary" className="wm-caption" data-testid="area-new-hint">{(name || own !== null) && problem ? problem : '标识建好以后不能改。建好是「等负责人」：指定一位负责人并放行后，才能在这个领域安排事、验收。'}</Typography.Text>
       <Space>
         <Button type="primary" disabled={!!problem} loading={busy} onClick={() => void submit()} data-testid="area-new-save">建领域</Button>
         <Button type="text" disabled={busy} onClick={onCancel}>算了</Button>

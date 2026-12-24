@@ -14,7 +14,6 @@ const PRESET = /["'](orange|green|red|gold|volcano|lime|yellow)["']/g;
 /** 白名单：文件（相对 web/src）+ 这一行里认得出来的一段 + 这一行允许的预设色 + 理由 */
 const ALLOW = [
   // 12-19 研究第一轮 S1：「关注」卡片、DecisionCard、事项详情三处的待办类别改用模板状态色（warning / processing / default），不再手写 gold、green，三条白名单随之删除
-  { file: 'pages/Market.tsx', has: 'const TYPE_COLORS = [', colors: ['green', 'gold', 'volcano', 'orange'], why: '台的类型轮换色，区分类型，不是状态' },
   { file: 'pages/Vault.tsx', has: 'const KIND_COLOR: Record<VaultKind, string>', colors: ['gold', 'volcano'], why: '凭据的种类（登录 / SSH / Cookie…），类别色' },
   { file: 'pages/knowledge/Knowledge.tsx', has: 'const KIND_COLOR: Record<string, string> = { claim:', colors: ['green'], why: '经验库条目的种类，类别色' },
   { file: 'components/WorkItemTimeline.tsx', has: "color: g.row.rejected ? 'gray'", colors: ['green'], why: '时间线圆点（antd Timeline），不是标签；Timeline 只认这几种颜色名' },

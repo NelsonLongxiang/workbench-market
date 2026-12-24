@@ -1,7 +1,7 @@
 /**
  * #1221 MCP 网关页的纯函数与通俗文案：
- * - 识别有效会话里的「无责任人」「从未用过」「长期未用（>=14 天）」并统计页头提示计数
- * - 页头主文案写通俗中文，运维/实现细节收进折叠说明
+ * - 识别有效会话里没有责任人的、从未用过的、满 14 天没用的；清单按这几类分着看，写着各有几个
+ * - 页头一句通俗中文，长说明和运维、实现细节收在「说明」按钮里
  * 纯函数，不碰 React、不碰网络，Node 直接加载做单测。
  */
 
@@ -18,16 +18,7 @@ export interface McpSessionViewRow {
 
 export type SessionIdleState = 'none' | 'never' | 'stale';
 
-export interface McpSessionSummary {
-  activeCount: number;
-  noOwnerCount: number;
-  idleCount: number;
-  neverUsedCount: number;
-  staleCount: number;
-  attentionCount: number;
-}
-
-export const MCP_HEADER_SUBTITLE = '管理接入本平台的工具会话、责任人归属、工具权限与调用记录';
+export const MCP_HEADER_SUBTITLE = '外部助手接进来的会话：新建的默认拒绝，要用什么再给；吊销以后令牌马上失效';
 
 export const MCP_HEADER_PLAIN =
   '这里管理外部助手接入本平台的访问会话：新建会话通过认证后默认仅可使用平台基础自助与技能查阅等免逐会话授权操作，其余业务能力默认拒绝，需明确授权后才能使用；一旦吊销，对应令牌会立即失效，历史调用记录仍会保留备查。';
@@ -68,56 +59,37 @@ export function sessionIdleState(
   return nowMs - lastMs >= idleDays * DAY_MS ? 'stale' : 'none';
 }
 
-/** 有效会话是否需要在列表里醒目提醒（无责任人或长期未用/从未用过） */
-export function sessionNeedsAttention(
-  session: McpSessionViewRow,
-  nowMs = Date.now(),
-  idleDays = IDLE_SESSION_DAYS,
-): boolean {
-  return sessionNeedsOwner(session) || sessionIdleState(session, nowMs, idleDays) !== 'none';
+/** 会话清单一次看一类（属主 2026-12-24 的 OA 规范：数字能点，点了就筛）。还有效的是缺省那类，一直在；别的一条都没有就不出 */
+export type SessionPart = 'active' | 'no-owner' | 'idle' | 'revoked';
+const isRevoked = (s: McpSessionViewRow): boolean => !!s.revoked_at?.trim();
+export function inSessionPart(part: SessionPart, s: McpSessionViewRow, nowMs = Date.now()): boolean {
+  if (part === 'revoked') return isRevoked(s);
+  if (part === 'no-owner') return sessionNeedsOwner(s);
+  if (part === 'idle') return sessionIdleState(s, nowMs) !== 'none';
+  return !isRevoked(s);
+}
+export function sessionParts(sessions: readonly McpSessionViewRow[], nowMs = Date.now()): { key: SessionPart; label: string; n: number }[] {
+  const n = (k: SessionPart) => sessions.filter((s) => inSessionPart(k, s, nowMs)).length;
+  const all: { key: SessionPart; label: string; n: number }[] = [
+    { key: 'active', label: '有效', n: n('active') }, { key: 'no-owner', label: '没有责任人', n: n('no-owner') },
+    { key: 'idle', label: `${IDLE_SESSION_DAYS} 天没用`, n: n('idle') }, { key: 'revoked', label: '已吊销', n: n('revoked') },
+  ];
+  return all.filter((p) => p.key === 'active' || p.n > 0);
 }
 
-/** 统计页头提醒计数（只统计有效会话） */
-export function summarizeMcpSessions(
-  sessions: readonly McpSessionViewRow[],
-  nowMs = Date.now(),
-  idleDays = IDLE_SESSION_DAYS,
-): McpSessionSummary {
-  let activeCount = 0;
-  let noOwnerCount = 0;
-  let neverUsedCount = 0;
-  let staleCount = 0;
-  let attentionCount = 0;
-  for (const s of sessions) {
-    if (!s || (s.revoked_at && s.revoked_at.trim())) continue;
-    activeCount++;
-    const noOwner = sessionNeedsOwner(s);
-    const idle = sessionIdleState(s, nowMs, idleDays);
-    if (noOwner) noOwnerCount++;
-    if (idle === 'never') neverUsedCount++;
-    else if (idle === 'stale') staleCount++;
-    if (noOwner || idle !== 'none') attentionCount++;
-  }
-  return {
-    activeCount,
-    noOwnerCount,
-    idleCount: neverUsedCount + staleCount,
-    neverUsedCount,
-    staleCount,
-    attentionCount,
-  };
+/** 新会话的名字：点一下是什么程序，名字就按同类里没用过的号填好（吊销了的也占着名字），要改还能改。规则和服务端的 MCP_SESSION_NAME_RE 一样 */
+export const SESSION_KINDS: readonly { key: string; label: string }[] = [
+  { key: 'agent', label: '智能体' }, { key: 'claude-code', label: 'Claude Code' }, { key: 'codex', label: 'Codex' }, { key: 'script', label: '脚本' },
+];
+export function nextSessionName(kind: string, taken: readonly string[]): string {
+  const used = new Set(taken);
+  for (let i = 1; ; i++) if (!used.has(`${kind}-${i}`)) return `${kind}-${i}`;
 }
-
-/** 页头提醒的通俗中文说明；全部正常时返回 null */
-export function sessionAttentionMessage(
-  summary: McpSessionSummary,
-  idleDays = IDLE_SESSION_DAYS,
-): string | null {
-  if (summary.noOwnerCount === 0 && summary.idleCount === 0) return null;
-  const parts: string[] = [];
-  if (summary.noOwnerCount > 0) parts.push(`${summary.noOwnerCount} 个还没有责任人`);
-  if (summary.idleCount > 0) parts.push(`${summary.idleCount} 个已满 ${idleDays} 天未使用或从未用过`);
-  return `当前 ${summary.activeCount} 个有效会话中，有 ${parts.join('、')}。是否绑定责任人或吊销由管理员自行决定，这里只做提醒。`;
+export function sessionNameProblem(name: string, taken: readonly string[]): string | null {
+  const s = name.trim().toLowerCase();
+  if (!/^[a-z][a-z0-9-]{0,63}$/.test(s)) return '小写字母开头，只用小写字母、数字、连字符，最多 64 个字';
+  if (s.startsWith('seat-')) return 'seat- 开头的留给席位，换一个';
+  return taken.includes(s) ? `${s} 已经有会话在用了（吊销了的也占着名字），换一个` : null;
 }
 
 export interface McpUpstreamViewRow {

@@ -335,7 +335,7 @@ with sync_playwright() as p:
         pg = b.new_page(viewport={'width': 1440, 'height': 900}); pg.set_default_timeout(10000)
         pg.route(re.compile(r'/api/skills/wm-capability-access/file'), fake(200, {'slug': 'syn:wm-capability-access', 'path': 'references/rest.md', 'content': 'x', 'files': []}) if has else fake(404, {'error': 'x'}))
         pg.goto(M + '/mcp-gateways'); set_token(pg)
-        pg.get_by_placeholder(re.compile('新会话名')).fill('syn-rest-guide-' + ('a' if has else 'b')); pg.locator('button', has_text='创建系统会话').click()
+        pg.get_by_test_id('mcp-session-new').click(); pg.get_by_test_id('mcp-session-name').fill('syn-rest-guide-' + ('a' if has else 'b')); pg.get_by_test_id('mcp-session-create').click()
         box = pg.locator('.ant-modal-confirm'); box.wait_for(); guide = box.locator('[data-testid=mcp-rest-guide] a')
         if has:
             guide.wait_for()
