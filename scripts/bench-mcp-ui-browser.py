@@ -23,6 +23,12 @@ def check(n, c, x=''):
     if c: ok += 1; print('  ✓', n)
     else: fail += 1; print('  ✗', n, x)
 def row(scope, id): return scope.locator(f'tr[data-row-key="{id}"]')
+NARROWEST = """(box) => { const heads = [...box.querySelectorAll('thead th')].map(e => e.innerText.trim()), cols = ['台', '理由'].map(h => heads.indexOf(h)).filter(i => i >= 0);
+  const w = [...box.querySelectorAll('tbody tr[data-row-key]')].flatMap(r => cols.map(i => Math.round(r.children[i].getBoundingClientRect().width))); return w.length ? Math.min(...w) : 0 }"""
+def readable(pg, box):
+    """窗口收窄到 900，看写字的列（台名、理由）最窄多少；量完还原"""
+    pg.set_viewport_size({'width': 900, 'height': 900}); painted(pg); w = box.evaluate(NARROWEST)
+    pg.set_viewport_size({'width': 1440, 'height': 900}); painted(pg); return w
 
 with sync_playwright() as p:
     b = p.chromium.launch()
@@ -56,6 +62,10 @@ with sync_playwright() as p:
     box = pg.locator('[data-testid=mcp-bench-requests]'); box.locator('tr[data-row-key]').first.wait_for()
     keys = [box.locator('tr[data-row-key]').nth(i).get_attribute('data-row-key') for i in range(box.locator('tr[data-row-key]').count())]
     check('MCP 网关页「台上的申请」：三条待批都在，按编号先来先办', keys == [f'{BENCH}:{i}' for i in IDS], keys)
+    said = box.locator(f'tr[data-row-key="{BENCH}:{IDS[0]}"]').inner_text()
+    check('工具写明是干什么的，代号留在括号里', '看有哪些数据集（dataset_list）' in said and '加行（dataset_append）' in said, said)
+    w = readable(pg, box)
+    check('窗口窄的时候，台名、理由照样成行，不被工具标签挤成一行一个字', w >= 140, w)
     go = box.locator(f'tr[data-row-key="{BENCH}:{IDS[0]}"] [data-testid=mcp-bench-requests-go]')
     check('每条链到台的授权页', go.get_attribute('href') == f'/bench-mcp/{BENCH}', go.get_attribute('href'))
     discovery = ctx.new_page(); discovery.set_default_timeout(15000)
@@ -104,6 +114,8 @@ with sync_playwright() as p:
     r1 = row(pend, IDS[0]); t1 = r1.inner_text()
     cats = sorted(r1.locator('[data-testid=bench-mcp-tool]').nth(i).get_attribute('data-category') for i in range(r1.locator('[data-testid=bench-mcp-tool]').count()))
     check('待批的一行：编号、会话、工具（一读一写分开标）、理由', f'#{IDS[0]}' in t1 and 'sess-ui' in t1 and '维护巡检记录' in t1 and cats == ['read', 'write'] and pend.locator('tr[data-row-key]').count() == 3, (t1, cats))
+    w = readable(pg, pend)
+    check('台的授权页也一样：工具写明是干什么的；窗口窄的时候理由照样成行', '加行（dataset_append）' in t1 and w >= 140, (t1, w))
     r1.locator('[data-testid=bench-mcp-approve]').click(); pg.wait_for_selector('[data-testid=bench-mcp-dialog]')
     pg.locator('[data-testid=bench-mcp-note-input]').fill('合成：同意')
     check('批准可以不写理由：「批准」一打开就能点', not pg.locator('[data-testid=bench-mcp-confirm]').is_disabled())
@@ -114,7 +126,7 @@ with sync_playwright() as p:
     check('批准后：从待批里挪到办过的，状态已批准、谁定的显示名字（原始主体放悬停）、留的那句', '已批准' in d1 and 'Synthetic alpha' in d1 and 'user:alpha' not in d1 and actor_el.get_attribute('title') == 'user:alpha' and '合成：同意' in d1, (d1, actor_el.get_attribute('title')))
     g = pg.locator('[data-testid=bench-mcp-grant][data-session=sess-ui]')
     srcs = {g.locator('[data-testid=bench-mcp-grant-tool]').nth(i).get_attribute('data-tool'): g.locator('[data-testid=bench-mcp-grant-tool]').nth(i).inner_text() for i in range(g.locator('[data-testid=bench-mcp-grant-tool]').count())}
-    check('现有授予：两个工具都在，标着「批准申请 #编号」（和直接授予分得开）', set(srcs) == {'dataset_list', 'dataset_append'} and all(f'批准申请 #{IDS[0]}' in v for v in srcs.values()), srcs)
+    check('现有授予：两个工具都在，写明是干什么的，标着「批准申请 #编号」（和直接授予分得开）', set(srcs) == {'dataset_list', 'dataset_append'} and all(f'批准申请 #{IDS[0]}' in v for v in srcs.values()) and '加行（dataset_append）' in srcs.get('dataset_append', ''), srcs)
     check('留痕里有这次批准', '批准申请' in pg.locator('[data-testid=bench-mcp-log]').inner_text())
 
     if has_refresh:

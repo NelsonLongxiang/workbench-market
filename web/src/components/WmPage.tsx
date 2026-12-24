@@ -5,6 +5,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { Button, Spin } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { findNav } from '../nav';
+import { tabTitle, useTabTitle } from '../tab-title';
 
 export interface WmPageProps {
   /** 缺省取菜单里的页面名 */
@@ -34,6 +35,7 @@ export default function WmPage({ title, subTitle, content, extra, detail, trail,
   const nav = findNav(useLocation().pathname);
   const tail = trail ?? (detail ? [{ title: detail }] : []);
   const name = nav?.page.name ?? title;
+  useTabTitle(tabTitle([...tail.map((t) => t.title).reverse(), tail.length ? name : title ?? name])); // 和下面顶栏写的是同一串，倒过来
   return (
     <div className={['wm-page', className].filter(Boolean).join(' ')}>
       <div className="wm-top" data-testid="wm-top">

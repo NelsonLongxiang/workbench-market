@@ -3,6 +3,7 @@
 import { ACCESS_TABS, CELL_LEGEND, actionProblem, cellLabel, declineReasonOk, grantActorRaw, grantRows, grantsOf, indexPrincipals, kindLabel, matrixOf, pendingGrants, principalName, responsibleOf, roleName, roleUsage, rolesOf, scopeLabel, scopeNotYetEffective, scopeEffectOf, sourceProblem, statusLabel, tabFromQuery, termLabel, myRolesOf, summaryDo, OTHERS_ONLY_ADMINS, approvalText, approveState, mayReadAccessAdmin, refusedAccessAdmin, settingsCards, accountsOf, accountTags, accountOrigin, lastLoginLabel, usernameOk, accountsProblem, accountActionProblem, TEMP_PASSWORD_NOTE, passwordFormProblem, hasLocalAccount, localUsernameOf } from '../web/src/access-view.ts';
 import { actorLabel } from '../web/src/people.ts';
 import * as accessView from '../web/src/access-view.ts';
+import * as benchToolNames from '../web/src/bench-tool-names.ts';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
@@ -256,7 +257,7 @@ function accessPageFixture(limited, grant, source = accessPageSource, extraPrinc
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'react-router-dom': { useSearchParams: () => [new URLSearchParams(), () => {}] },
     antd: { ...Object.fromEntries(['Alert', 'Button', 'Modal', 'Skeleton', 'Table', 'Tag'].map(n => [n, n])), App: {}, Input: { TextArea: 'TextArea' }, Empty: Object.assign(() => null, { PRESENTED_IMAGE_SIMPLE: 'simple' }) },
-    '../../components/WmPage': { default: 'WmPage' }, './AccountsTab': { default: 'AccountsTab' },
+    '../../components/WmPage': { default: 'WmPage' }, '../../components/RelTime': { default: 'RelTime' }, '../../bench-tool-names': benchToolNames, './AccountsTab': { default: 'AccountsTab' },
     // #1108：收回对话框走 wm.dialog 句柄；这里只记录关闭调用
     '../../cordis-shell/ShellContext': { useDialog: () => ({ show: () => {}, close: () => {} }) },
     '../../api': new Proxy({}, { get: () => () => { throw Error('HTTP is outside this fixture'); } }),
@@ -389,7 +390,7 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
   // 非人主体解析与页头双计数
   const parsed = nonHumanAccessOf({
     ai_staff: [
-      { id: 'mcp:1', session_id: 1, name: '小助', kind: 'seat', responsibility_kind: 'named', status: 'active', responsible_principal: 'user:lead-a', responsible_name: '负责人甲', responsible_active: true, unassigned: false, market_tools: ['workbench_list'], bench_grants: [{ bench: 'demo-app', bench_title: '演示台', tools: ['app_data_list'] }], pending_requests: 1, last_used_at: '' },
+      { id: 'mcp:1', session_id: 1, name: '小助', kind: 'seat', responsibility_kind: 'named', status: 'active', responsible_principal: 'user:lead-a', responsible_name: '负责人甲', responsible_active: true, unassigned: false, market_tools: ['workbench_list'], bench_grants: [{ bench: 'demo-app', bench_title: '演示台', tools: ['dataset_query', 'app_data_list'] }], pending_requests: 1, last_used_at: '' },
       { id: 'mcp:2', session_id: 2, name: '孤儿会话', kind: 'seat', responsibility_kind: 'legacy', status: 'active', responsible_principal: null, responsible_name: null, responsible_active: null, unassigned: true, market_tools: [], bench_grants: [], pending_requests: 0, last_used_at: '' },
     ],
     external_nodes: [{ id: 'node:peer-a', name: 'peer-a', peer_zone: 'peer-a', host: 'peer-a', seat_count: 2, needs_review: false, reported_at: '2030-01-01', responsible_principal: null, responsible_name: null, unassigned: true }],
@@ -416,7 +417,7 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
       'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
       'react-router-dom': { useSearchParams: () => [new URLSearchParams(), () => {}] },
       antd: { ...Object.fromEntries(['Alert', 'Button', 'Modal', 'Skeleton', 'Table', 'Tag'].map(n => [n, n])), App: {}, Input: { TextArea: 'TextArea' }, Empty: Object.assign(() => null, { PRESENTED_IMAGE_SIMPLE: 'simple' }) },
-      '../../components/WmPage': { default: 'WmPage' }, './AccountsTab': { default: 'AccountsTab' },
+      '../../components/WmPage': { default: 'WmPage' }, '../../components/RelTime': { default: 'RelTime' }, '../../bench-tool-names': benchToolNames, './AccountsTab': { default: 'AccountsTab' },
     // #1108：收回对话框走 wm.dialog 句柄；这里只记录关闭调用
     '../../cordis-shell/ShellContext': { useDialog: () => ({ show: () => {}, close: () => {} }) },
       '../../api': new Proxy({}, { get: () => () => { throw Error('HTTP is outside this fixture'); } }),
@@ -465,6 +466,10 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
     aiTable?.props.dataSource.length === 2
     && aiTable.props.columns.some(c => c.title === '挂在谁名下')
     && nodeTable?.props.dataSource.length === 1);
+  const benchCell = aiTable.props.columns.find(c => c.key === 'bench_grants').render(undefined, aiTable.props.dataSource[0]);
+  ok('AI 员工在台上能做的事写中文，代号放在悬停里；没收录的照原样写代号', text(benchCell).includes('演示台：查数据；app_data_list') && nodes(benchCell).some(n => n.props?.title === 'dataset_query、app_data_list'), text(benchCell));
+  const reported = nodeTable.props.columns.find(c => c.dataIndex === 'reported_at').render('2030-01-01T04:20:03.050Z');
+  ok('外部节点最近上报的时间交给 RelTime 写（不把带 T、Z 的原文给人看）', reported.type === 'RelTime' && reported.props.value === '2030-01-01T04:20:03.050Z');
 }
 
 console.log(`\naccess-ui-unit: ${pass} 过 / ${fail} 败`);

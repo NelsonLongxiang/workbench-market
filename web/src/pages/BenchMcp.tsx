@@ -9,12 +9,13 @@ import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan'
 import { subscribeAdminToken } from '../admin-token';
 import WmPage from '../components/WmPage';
 import { decideBenchMcp, getBenchMcp, type BenchMcpEffectiveGrant, type BenchMcpPage, type BenchMcpRequest, type BenchMcpTool } from '../api';
+import { benchToolText } from '../bench-tool-names';
 import { actorDisplay, asMcpPage, categoryText, decideProblem, effectiveGrantsOf, grantAccessKinds, grantSource, logActionText, mcpError, requestStatusDisplay, splitRequests, statusOf, timeText } from '../bench-mcp-view';
 
 type Load = { phase: 'loading' } | { phase: 'ok'; data: BenchMcpPage } | { phase: 'error'; text: string };
 
 const Tools = ({ list }: { list: BenchMcpTool[] }) => (
-  <span className="wm-bm-tools">{list.map((t) => <Tag key={t.tool} color={t.category === 'read' ? 'processing' : 'warning'} data-testid="bench-mcp-tool" data-category={t.category}>{t.tool} · {categoryText(t.category)}</Tag>)}</span>
+  <span className="wm-bm-tools">{list.map((t) => <Tag key={t.tool} color={t.category === 'read' ? 'processing' : 'warning'} data-testid="bench-mcp-tool" data-category={t.category}>{benchToolText(t.tool)} · {categoryText(t.category)}</Tag>)}</span>
 );
 const Actor = ({ raw, actors }: { raw: string; actors?: Record<string, string | null> }) => {
   const { label, raw: title } = actorDisplay(raw, actors);
@@ -40,7 +41,6 @@ export default function BenchMcp() {
     setS(page ? { phase: 'ok', data: page } : { phase: 'error', text: r.status === 200 ? '读到的内容不完整，稍后再试' : mcpError(r.status, r.body) });
   }, [bench]);
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { if (s.phase === 'ok') document.title = `MCP 授权 · ${s.data.bench.title}`; }, [s]);
 
   const refresh = useCallback(async () => { close(); await load(); }, [close, load]);
   const canDecide = s.phase === 'ok' && s.data.can.decide;
@@ -106,7 +106,7 @@ export default function BenchMcp() {
                 <ul className="wm-bm-grant-tools">
                   {g.tools.map((t) => (
                     <li key={t.tool} data-testid="bench-mcp-grant-tool" data-tool={t.tool} data-category={t.category} data-source={t.inherited ? 'inherited' : t.request_id === null ? 'direct' : 'request'}>
-                      <Tag color={t.category === 'read' ? 'processing' : 'warning'}>{t.tool} · {categoryText(t.category)}</Tag>
+                      <Tag color={t.category === 'read' ? 'processing' : 'warning'}>{benchToolText(t.tool)} · {categoryText(t.category)}</Tag>
                       <span className="wm-caption">{grantSource(t.request_id, t.inherited)} · <Actor raw={t.granted_by} actors={actors} /> · {timeText(t.granted_at)}</span>
                     </li>
                   ))}

@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { PAGE_SEGMENTS, RETIRED_EXTENSION_PATHS, RETIRED_REDIRECTS, fallbackPlace, pageLink, retiredExtensionPath, retiredRedirect } from '../web/src/page-paths.ts';
 import { BUILT_IN_ROUTE_MANIFEST, manifestPageSegments } from '../web/src/cordis-shell/route-manifest.ts';
+import { tabTitle } from '../web/src/tab-title.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -33,5 +34,7 @@ ok('已清退的页面扩展也不再挂：按首段认（含首尾斜杠、子�
   retiredExtensionPath('/lifecycle') && retiredExtensionPath('lifecycle/') && retiredExtensionPath(' /lifecycle/x ') && retiredExtensionPath('/lifecycle?a=1')
   && !retiredExtensionPath('/lifecycles') && !retiredExtensionPath('/knowledge') && !retiredExtensionPath('') && !retiredExtensionPath('/')
   && [...RETIRED_EXTENSION_PATHS].every((k) => Object.hasOwn(RETIRED_REDIRECTS, k)));
+ok('浏览器标签：先写具体的，再写在哪一页，最后写市场；一样的只写一遍；市场自己那一页不写两遍', tabTitle(['合成事项', '合成事项', '事项']) === '合成事项 · 事项 · 工作台市场' && tabTitle(['事项']) === '事项 · 工作台市场' && tabTitle(['工作台市场']) === '工作台市场' && tabTitle([]) === '工作台市场');
+ok('浏览器标签：还没读到名字（…、空、没有）和不是文字的跳过；数字照写；两头的空白去掉', tabTitle(['…', '经验库']) === '经验库 · 工作台市场' && tabTitle([undefined, null, '  ', { type: 'b' }, ['x'], '事项']) === '事项 · 工作台市场' && tabTitle([12, ' 甲 ']) === '12 · 甲 · 工作台市场');
 console.log(`\npage-paths-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

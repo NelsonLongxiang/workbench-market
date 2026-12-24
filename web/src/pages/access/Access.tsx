@@ -13,6 +13,8 @@ import { useSearchParams } from 'react-router-dom';
 import { Alert, App, Button, Empty, Input, Modal, Skeleton, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import WmPage from '../../components/WmPage';
+import RelTime from '../../components/RelTime';
+import { benchToolSays } from '../../bench-tool-names';
 import AccountsTab from './AccountsTab';
 import { approveAccessGrant, declineAccessGrant, getAccessGrants, getAccessMatrix, getAccessNonHuman, getAccessPrincipals, getAccessRoles, getAuthMe } from '../../api';
 import { adminActive, subscribeAdminToken } from '../../admin-token';
@@ -287,7 +289,7 @@ export default function Access() {
                       { title: '市场工具', key: 'market_tools', render: (_v, r) => r.market_tools.length > 0 ? r.market_tools.join('、') : <span className="wm-acc-muted">无</span> },
                       { title: '工作台工具授权', key: 'bench_grants', render: (_v, r) => <>
                         {r.bench_grants.length > 0
-                          ? r.bench_grants.map((bg) => <div key={bg.bench}><b>{bg.bench_title}</b>：{bg.tools.join('、')}</div>)
+                          ? r.bench_grants.map((bg) => <div key={bg.bench}><b>{bg.bench_title}</b>：<span title={bg.tools.join('、')}>{bg.tools.map(benchToolSays).join('；')}</span></div>)
                           : <span className="wm-acc-muted">无</span>}
                         {r.pending_requests > 0 && <small className="wm-acc-muted">（另有 {r.pending_requests} 条待审申请）</small>}
                       </> },
@@ -305,7 +307,7 @@ export default function Access() {
                       { title: '外部节点', key: 'name', width: 220, render: (_v, r) => <span className="wm-acc-who"><b>{r.name}</b>{r.needs_review && <Tag color="warning">待核</Tag>}</span> },
                       { title: '挂在谁名下', key: 'owner', width: 180, render: (_v, r) => r.unassigned ? <Tag color="warning" data-testid="acc-unassigned">未挂人</Tag> : (r.responsible_name || '—') },
                       { title: '席位数', dataIndex: 'seat_count', width: 100 },
-                      { title: '最近上报', dataIndex: 'reported_at', render: (v: string) => v || '—' },
+                      { title: '最近上报', dataIndex: 'reported_at', render: (v: string) => <RelTime value={v} /> },
                     ]} />
                 </>}
               </div>

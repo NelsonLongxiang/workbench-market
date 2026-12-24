@@ -10,6 +10,7 @@ import GoFrame from '../components/GoFrame';
 import UseTopBar from '../components/UseTopBar';
 import { BENCH_DENIED_TEXT, BENCH_DENIED_TITLE, benchAskText, benchUseRef, benchUseText, isPatrolOff } from '../bench-link-view';
 import { USE_SELF_TEXT, pointsAtMarket } from '../embed-guard';
+import { tabTitle, useTabTitle } from '../tab-title';
 import { personLabel } from '../people';
 
 function usePatrolOff(): boolean {
@@ -24,6 +25,14 @@ function usePatrolOff(): boolean {
   return patrolOff;
 }
 
+/** 取这张卡片，浏览器标签写成它的名字 */
+function useCard(id: number) {
+  const req = useRequest(() => api.getWorkbench(id), { manual: false });
+  useTabTitle(tabTitle([req.data?.name]));
+  return req;
+}
+
+// 这个函数里只放变量和提前返回，别的语句写到外面去：嵌进来的地址只能由卡片编号得出，scripts/portal-call-chain-test.mjs 守着
 export default function UseWorkbench() {
   const { id } = useParams();
   const nav = useNavigate();
@@ -33,7 +42,7 @@ export default function UseWorkbench() {
   const patrolOff = usePatrolOff();
   const admin = useSyncExternalStore(subscribeAdminToken, adminActive); // 检测会改在线状态，只有管理员能点；别人看状态、重新载入
 
-  const req = useRequest(() => api.getWorkbench(Number(id)), { manual: false });
+  const req = useCard(Number(id));
 
   if (req.loading) {
     return (

@@ -476,7 +476,8 @@ body .ant-card:not(.ant-card-hoverable) { box-shadow: var(--wm-shadow-1); }
 /* 台的 MCP 授权页（/bench-mcp/<台>，#904） */
 .wm-bm-acts { display: inline-flex; gap: var(--wm-space-2); }
 .wm-bm-tools { display: inline-flex; flex-wrap: wrap; gap: var(--wm-space-1); }
-.wm-bm-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 旁边那一列工具标签很长，不给个下限，这一列会被挤成一行一个字 */
+.wm-bm-wrap { display: inline-block; min-width: 12em; white-space: pre-wrap; overflow-wrap: anywhere; }
 .wm-ds-intro { margin: 0 0 var(--wm-space-4); }
 .wm-ds-section { margin-bottom: var(--wm-space-6); }
 .wm-ds-slots { margin-bottom: var(--wm-space-3); }
@@ -937,6 +938,7 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-sec-n { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); padding: 0 6px; border-radius: var(--wm-radius-full); background: var(--wm-color-page); }
 .wm-sec-more { margin-left: auto; font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
 .wm-decisions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--wm-space-3); align-items: start; }
+@media (max-width: 767px) { .wm-decisions { grid-template-columns: minmax(0, 1fr); } }
 /* 一次处理一条（/attention?view=one，#1588 T4 片 2）：左边清单、右边这一条；窄屏一次只显示一边，返回清单时清单原样留着（只藏不卸） */
 .wm-one { display: grid; grid-template-columns: minmax(280px, 2fr) minmax(0, 3fr); gap: var(--wm-space-4); align-items: start; margin-top: var(--wm-space-3); }
 .wm-one-narrow { grid-template-columns: minmax(0, 1fr); }

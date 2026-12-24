@@ -523,7 +523,6 @@ export default function BenchDatasets() {
   useEffect(() => {
     if (!canEditDescription) closeDescription();
   }, [canEditDescription, closeDescription]);
-  useEffect(() => { document.title = `${TITLE} · ${bench}`; }, [bench]);
 
   const lookupReceipt = useCallback(async (raw?: string) => {
     const id = (raw ?? opInput).trim();
