@@ -6,7 +6,7 @@
   · 恢复预检拿到票之后视图被改（修订推进）：确认 409、说要重新预检、旧票不再出确认；重新预检后恢复成功，回到在用清单。
   · 占满的台：勾选后一次删多个（用着的勾不上；照着输入个数；中途能停；刚有人改过的留着写明原因），删错了在「删掉的数据集」里找回。
 环境变量 DATASET_SHOTS 指一个目录时（经配置传入），存 1440 宽的截图。"""
-import json, os, sys
+import json, os, re, sys
 from playwright.sync_api import sync_playwright, expect
 
 cfg = json.load(open(sys.argv[1]))
@@ -81,7 +81,7 @@ with sync_playwright() as p:
     expect(active.get_by_test_id('dataset-retire')).to_have_count(2)
     desc = active.locator('[data-testid=dataset-desc][data-name=used_orders]')
     users = lambda name: active.locator(f'[data-testid=dataset-users][data-name={name}]')
-    check('谁在用：视图引用的写几个视图，没人用的写「没看到有人用」', users('used_orders').inner_text() == '1 个视图' and users('old_orders').inner_text() == '没看到有人用', [users('used_orders').inner_text(), users('old_orders').inner_text()])
+    check('谁在用：视图引用的写几个视图；没人用的写「没看到有人用」，再写以前也没进过视图', users('used_orders').inner_text() == '1 个视图' and users('old_orders').inner_text() == '没看到有人用\n没进过视图', [users('used_orders').inner_text(), users('old_orders').inner_text()])
     row = active.locator('tr.ant-table-row', has=pg.locator('[data-name=old_orders]')).first.inner_text()
     check('行数和最近改动：看得到几行、谁最后改的', '\t2\t' in row and 'user:alpha' in row, row)
     slots = pg.get_by_test_id('datasets-slots')
@@ -338,6 +338,11 @@ with sync_playwright() as p:
     check('只看没人用的：视图、别的数据集用着的、最近被直接查过的都不在里面', n_all == 49 and len(names) == 45 and not {'t_1', 't_2', 't_3', 't_5'} & set(names)
           and '（45）' in pg.get_by_test_id('datasets-idle-only').locator('xpath=ancestor::label').inner_text(), [n_all, len(names)])
     check('只看没人用的：凭什么说没人用写在旁边，刚开始记就说不作准，并提醒先问一声', '7 天里也没被直接查过' in note and '才开始记，记满 7 天之前不作准' in note and '先问一声最近改它的人' in note, note)
+    was = active.locator('[data-testid=dataset-users][data-name=t_6]'); day = pg.evaluate('() => new Date().toLocaleDateString()')
+    was.hover(); tip = pg.get_by_role('tooltip'); expect(tip).to_be_visible()
+    check('没人用的：以前视图用过的写用到哪天，悬停看是哪个视图、从哪一版起不用了', was.inner_text() == f'没看到有人用\n用到 {day}'
+          and re.fullmatch(r'视图「周会」用过它，今天 \d\d:\d\d 存的第 2 版起不用了', tip.inner_text()) is not None, [was.inner_text(), tip.inner_text()])
+    pg.mouse.move(0, 0); expect(tip).to_have_count(0)
     active.locator('thead th', has_text='行数').click()
     first = active.get_by_test_id('dataset-users').first.get_attribute('data-name')
     check('点「行数」：空的排在前面', first == 't_4', first)
@@ -345,7 +350,7 @@ with sync_playwright() as p:
     active.locator('[data-testid=dataset-drop][data-name=t_4]').click()
     dlg = pg.get_by_role('dialog'); expect(dlg).to_be_visible()
     said = dlg.get_by_test_id('dataset-reads-note')
-    check('删没被查过的：只平平说一句，不拦也不吓人', '起没被直接查过' in said.inner_text() and 'ant-alert' not in (said.get_attribute('class') or ''), said.inner_text())
+    check('删没被查过的：只平平说一句，以前进没进过视图也说，不拦也不吓人', '没有哪个视图用过它。' in said.inner_text() and '起没被直接查过' in said.inner_text() and 'ant-alert' not in (said.get_attribute('class') or ''), said.inner_text())
     dlg.get_by_test_id('drop-confirm-name').fill('t_4'); dlg.get_by_test_id('drop-confirm').click()
     expect(pg.get_by_role('dialog')).to_have_count(0)
     check('删掉一张空的：马上腾出一个位置，提醒没了', slots.inner_text() == '占了 49 个位置（在用 48、已退役 1），最多 50 个' and '（44）' in pg.get_by_test_id('datasets-idle-only').locator('xpath=ancestor::label').inner_text(), slots.inner_text())

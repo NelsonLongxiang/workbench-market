@@ -4,8 +4,10 @@ import { crossOriginError } from './admin-token.ts';
 
 export type LifecycleAction = 'retire' | 'restore';
 export type ActiveDataset = { name: string; title: string; description: string; version: number; rows: number | null; updatedAt: number | null; updatedBy: string };
-/** 占了几个位置、谁在用。users 里没有的数据集就是没有视图、也没有别的表在用 */
-export type DatasetUsage = { limit: number; used: number; retired: number; users: Map<string, { views: string[]; datasets: string[] }> };
+/** 占了几个位置、谁在用。users 里没有的数据集就是没有视图、也没有别的表在用；before 是这些表以前在视图里的最后一次，老版本服务端没有这一段是 null */
+export type DatasetUsage = { limit: number; used: number; retired: number; users: Map<string, { views: string[]; datasets: string[] }>; before: UsedBefore | null };
+/** last：最后用它的那一版视图、在哪几个视图里、从哪一版起不用了（后来退回了更早的一版就没有 next）；from：更早的版本已经清掉，从什么时候起有记录 */
+export type UsedBefore = { from: number | null; last: Map<string, { version: number; at: number; views: string[]; next: { version: number; at: number } | null }> };
 /** 谁直接查过（不经视图），最近的在前。since 是从什么时候记起的：没有记录的表，只能说从那时起没被查过 */
 export type DatasetReads = { since: number | null; by: Map<string, { reader: string; at: number; hits: number }[]> };
 /** at、by、reason 是最近一次退役的回执：什么时候、谁、为什么。没有回执的回 null 和空串 */
@@ -59,7 +61,19 @@ export function asUsage(body: unknown): DatasetUsage | null {
     if (!views || !datasets) return null;
     users.set(name, { views, datasets });
   }
-  return { limit, used, retired, users };
+  return { limit, used, retired, users, before: asBefore(obj(o?.before)) };
+}
+/** usage 的 before：读不全就当没有这一段，页面不说「没进过视图」 */
+function asBefore(o: Record<string, unknown> | null): UsedBefore | null {
+  const last = obj(o?.last), out: UsedBefore['last'] = new Map();
+  if (!o || !last || (o.from !== null && num(o.from) === null)) return null;
+  const point = (v: unknown) => { const version = num(obj(v)?.version), at = num(obj(v)?.at); return version === null || at === null ? null : { version, at }; };
+  for (const [name, u] of Object.entries(last)) {
+    const at = point(u), views = obj(u)?.views;
+    if (!at || !Array.isArray(views)) return null;
+    out.set(name, { ...at, views: views.map(str).filter(Boolean), next: point(obj(u)?.next) });
+  }
+  return { from: num(o.from), last: out };
 }
 /** 占位怎么说：满了说清建不了新的、怎么腾；没满只报数 */
 export function slotsText(u: DatasetUsage, canDrop: boolean): { full: boolean; text: string } {
@@ -97,6 +111,15 @@ export function readsText(r: DatasetReads, name: string, now: number): { recent:
     readers: list.map((x) => `${x.reader.startsWith('mcp:') ? `AI 会话「${x.reader.slice(4)}」` : `${x.reader} `}查过 ${x.hits} 次，最近一次是${dayText(x.at, now)}`.trim()),
   };
 }
+/** 没有视图也没有别的表在用的，以前视图用过没有：text 放表格里，full 是整句。有人在用、或服务端没说，回 null */
+export function beforeText(u: DatasetUsage, name: string, now: number): { text: string; full: string } | null {
+  if (!u.before || u.users.has(name)) return null;
+  const { from, last } = u.before, b = last.get(name), day = (at: number) => dayText(at, now).trimStart();
+  if (!b) return from === null ? { text: '没进过视图', full: '没有哪个视图用过它' } : { text: '最近没进视图', full: `${day(from)}以来没有视图用过它，更早的版本已经清掉，查不到` };
+  const views = `视图${b.views.map((v) => `「${v}」`).join('')}`;
+  return b.next ? { text: `用到 ${new Date(b.next.at).toLocaleDateString()}`, full: `${views}用过它，${day(b.next.at)}存的第 ${b.next.version} 版起不用了` }
+    : { text: '以前用过', full: `${views}用过它（${day(b.at)}存的第 ${b.version} 版），后来退回了更早的一版` };
+}
 /** 「只看没人用的」凭什么说没人用；记的时间不够长就照实说 */
 export function idleNote(r: DatasetReads, now: number): string {
   const short = r.since === null ? '直接查的还没开始记' : now - r.since < RECENT_MS ? `直接查的从${dayText(r.since, now)}才开始记` : '';
@@ -108,9 +131,9 @@ export function idleNote(r: DatasetReads, now: number): string {
 export const DATASET_FLEX_MIN_WIDTH = 170;
 export const DATASET_TABLE_MIN_WIDTH = {
   /** 数据集（名称和标识叠在一列）、行数、最近改动、谁在用、操作（退回快照、退役） */
-  active: 220 + 70 + 120 + 100 + 180 + DATASET_FLEX_MIN_WIDTH,
+  active: 220 + 70 + 108 + 112 + 180 + DATASET_FLEX_MIN_WIDTH,
   /** 能编辑说明时操作列多「编辑说明」「删除」两个按钮；能删的再多一列勾选 */
-  activeDescribe: 36 + 220 + 70 + 120 + 100 + 310 + DATASET_FLEX_MIN_WIDTH,
+  activeDescribe: 36 + 220 + 70 + 108 + 112 + 310 + DATASET_FLEX_MIN_WIDTH,
   /** 数据集（名称和标识叠在一列）、行数、占用、什么时候退的、恢复。125% 缩放（1093 宽）放得下，「恢复」不用横着找 */
   retired: 190 + 76 + 84 + 160 + 80 + DATASET_FLEX_MIN_WIDTH,
 } as const;

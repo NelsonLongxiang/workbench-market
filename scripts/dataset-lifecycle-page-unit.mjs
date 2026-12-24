@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 数据集退役与恢复页（web/src/dataset-lifecycle-view.ts，#1015；一次删多个的 web/src/clear-datasets.ts）的纯函数单测：应答整形、阻断的说法、占用、确认检查、凭据剩余、没成的说法。数据都是合成的。 */
-import { asDropped, undropError, asActive, asReads, asUsage, dayText, idleNote, readsText, slotsText, usersText, describeError, descriptionProblem, insertHint, mayDescribe, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
+import { asDropped, undropError, asActive, asReads, asUsage, dayText, idleNote, beforeText, readsText, slotsText, usersText, describeError, descriptionProblem, insertHint, mayDescribe, asOperationReceipt, asPrecheck, asRetired, blockerText, bytesText, confirmProblem, createReceiptLookupGuard, descriptionFirstLine, lifecycleError, newOperationId, operationIdProblem, readLastOperation, receiptError, receiptTimeText, ticketLeft, writeLastOperation } from '../web/src/dataset-lifecycle-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -20,6 +20,15 @@ ok('谁直接查过：7 天以前的不算还有人用，差一毫秒不到 7 �
 ok('谁直接查过：没有记录的只说从哪天起没有；一笔都还没记的照实说', J(readsText(reads, 'zzz', noon)) === J({ recent: false, text: '11 月 24 日起没被直接查过', readers: [] }) && readsText({ since: null, by: new Map() }, 'a', noon).text === '还没开始记有没有被直接查过');
 ok('谁直接查过：应答里没有这一段、有一条读不全，都不出错；读不全的那条不算', [undefined, {}, { reads: {} }, { reads: { since: 'x', by: { a: 'x' } } }].every((x) => { const r = asReads(x); return r.since === null && r.by.size === 0; })
   && J(asReads({ reads: { since: 1, by: { a: [null, { reader: 'm' }, { reader: '', last_at: 1 }, { reader: 'n', last_at: 5 }] } } }).by.get('a')) === J([{ reader: 'n', at: 5, hits: 0 }]));
+{
+  const day = (m, d) => new Date(2026, m - 1, d, 9, 5).getTime(), last = { old: { version: 41, at: day(12, 1), views: ['周会', '付款'], next: { version: 42, at: day(12, 5) } }, back: { version: 9, at: noon - 60_000, views: ['周会'], next: null } };
+  const of = (before, name) => beforeText(asUsage({ usage: { limit: 50, used: 5, retired: 0, by: { used: { views: ['总览'], datasets: [] } }, ...(before === undefined ? {} : { before }) } }), name, noon);
+  ok('以前用过：表格里写用到哪天，整句写清哪几个视图、从哪一版起不用了', J(of({ from: null, last }, 'old')) === J({ text: `用到 ${new Date(day(12, 5)).toLocaleDateString()}`, full: '视图「周会」「付款」用过它，12 月 5 日存的第 42 版起不用了' }), J(of({ from: null, last }, 'old')));
+  ok('以前用过：后来退回了更早的一版，不编一个「用到哪天」', J(of({ from: null, last }, 'back')) === J({ text: '以前用过', full: '视图「周会」用过它（今天 12:29 存的第 9 版），后来退回了更早的一版' }), J(of({ from: null, last }, 'back')));
+  ok('以前没用过：旧版本都在才说没进过；清掉过的只说从哪天起没有', J(of({ from: null, last }, 'never')) === J({ text: '没进过视图', full: '没有哪个视图用过它' })
+    && J(of({ from: day(12, 9), last }, 'never')) === J({ text: '最近没进视图', full: '12 月 9 日以来没有视图用过它，更早的版本已经清掉，查不到' }), J(of({ from: day(12, 9), last }, 'never')));
+  ok('以前用过没有：有人在用的不说；服务端没给、读不全的也不说，不冒充「没进过视图」', [of({ from: null, last }, 'used'), ...[undefined, null, {}, { from: 'x', last }, { last }, { from: null }, { from: null, last: { old: { views: [] } } }, { from: null, last: { old: { version: 1, at: 1 } } }].map((x) => of(x, 'never'))].every((x) => x === null));
+}
 ok('只看没人用的，凭什么说：记满 7 天就不加「不作准」', idleNote(reads, noon) === '没有视图在用，没有别的表指着，7 天里也没被直接查过。删之前先问一声最近改它的人。'
   && idleNote({ since: at(7, 1), by: new Map() }, noon).includes('直接查的从 12 月 17 日才开始记，记满 7 天之前不作准。') && !idleNote({ since: at(7), by: new Map() }, noon).includes('不作准')
   && idleNote({ since: noon - 60_000, by: new Map() }, noon).includes('直接查的从今天 12:29 才开始记，') && idleNote(asReads(null), noon).includes('直接查的还没开始记，记满'));

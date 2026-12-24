@@ -80,7 +80,7 @@ try {
   const g3 = await call('POST', '/api/grants', { body: { principal: 'user:truthy-flag', role: 'op-no-define', scope: '*', reason: '合成：#1287 页面' } });
   await call('POST', `/api/grants/${g3.json?.grant?.id}/submit`); const g3a = await call('POST', `/api/grants/${g3.json?.grant?.id}/approve`);
   check(role.status === 201 && perms.status === 200 && g3a.status === 200, '（准备）没有定义权的角色', [role.status, perms.status, g3a.status, perms.text.slice(0, 160)]);
-  // 占满的台：t_1 被视图用着、t_2 被 t_3 的引用列指着、t_3 也被视图用着、t_4 是空的；最后一张退役了，仍占位置
+  // 占满的台：t_1 被视图用着、t_2 被 t_3 的引用列指着、t_3 也被视图用着、t_4 是空的、t_6 只有第一版视图用过；最后一张退役了，仍占位置
   const card2 = await call('POST', '/api/workbenches', { body: { name: '合成·占满的台', url: 'http://127.0.0.1:9/', type: 'web', description: '用途·数据集占满' } });
   const reg2 = await call('POST', '/api/bench-views', { ...mgr, body: { slug: 'full', title: '合成·占满的台', workbench_id: card2.json?.id } });
   const made = [];
@@ -89,7 +89,8 @@ try {
     made.push((await call('PUT', `/api/bench-views/full/datasets/t_${i}`, { ...mgr, body: { title: '第 ' + i + ' 张', key: ['id'], columns } })).status);
     if (i !== 4 && i !== 50) made.push((await call('POST', `/api/bench-views/full/datasets/t_${i}/rows?op=append`, { ...mgr, body: [{ id: 1, region: '东' }] })).status);
   }
-  const view2 = await call('PUT', '/api/bench-views/full/view', { ...mgr, body: { base: 0, note: '合成', doc: { title: '台', views: [{ key: 'v', title: '总览', blocks: [{ type: 'table', query: { dataset: 't_1', sort: [{ col: 'id' }] } }, { type: 'table', query: { dataset: 't_3', sort: [{ col: 'id' }] } }] }] } } });
+  made.push((await call('PUT', '/api/bench-views/full/view', { ...mgr, body: { base: 0, note: '合成：第一版', doc: { title: '台', views: [{ key: 'w', title: '周会', blocks: [{ type: 'table', query: { dataset: 't_6', sort: [{ col: 'id' }] } }] }] } } })).status);
+  const view2 = await call('PUT', '/api/bench-views/full/view', { ...mgr, body: { base: 1, note: '合成', doc: { title: '台', views: [{ key: 'v', title: '总览', blocks: [{ type: 'table', query: { dataset: 't_1', sort: [{ col: 'id' }] } }, { type: 'table', query: { dataset: 't_3', sort: [{ col: 'id' }] } }] }] } } });
   const ticket = (await call('POST', '/api/bench-views/full/datasets/t_50/retire/precheck', mgr)).json?.ticket;
   const off = await call('POST', '/api/bench-views/full/datasets/t_50/retire', { ...mgr, body: { ticket, confirm_name: 't_50', reason: '合成：不用了', operation_id: 'op-synthetic-full' } });
   const more = await call('PUT', '/api/bench-views/full/datasets/one_more', { ...mgr, body: def });
