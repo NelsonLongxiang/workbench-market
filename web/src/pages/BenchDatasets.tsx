@@ -644,8 +644,8 @@ export default function BenchDatasets() {
             ? <Tooltip title={<span className="wm-ds-desc-full">{v}</span>}><span tabIndex={0} data-testid="retired-reason" data-name={d.name}>{descriptionFirstLine(v)}</span></Tooltip> : '—') },
           { title: '行数', dataIndex: 'row_count', width: 76, align: 'right' as const, render: (v: number) => v.toLocaleString() },
           { title: '占用', dataIndex: 'data_bytes', width: 84, align: 'right' as const, render: (v: number) => bytesText(v) },
-          { title: '什么时候退的', dataIndex: 'at', width: 180, sorter: (a: RetiredDataset, b: RetiredDataset) => (a.at ?? 0) - (b.at ?? 0), render: (v: number | null, d: RetiredDataset) => (v
-            ? <div className="wm-ds-when" data-testid="retired-when" data-name={d.name}><span>{new Date(v).toLocaleString()}</span><Typography.Text type="secondary" ellipsis={{ tooltip: d.by }}>{d.by}</Typography.Text></div> : '—') },
+          { title: '什么时候退的', dataIndex: 'at', width: 160, sorter: (a: RetiredDataset, b: RetiredDataset) => (a.at ?? 0) - (b.at ?? 0), render: (v: number | null, d: RetiredDataset) => (v
+            ? <div className="wm-ds-when" data-testid="retired-when" data-name={d.name}><Tooltip title={new Date(v).toLocaleString()}><span tabIndex={0}>{new Date(v).toLocaleDateString()}</span></Tooltip><Typography.Text type="secondary" ellipsis={{ tooltip: d.by }}>{d.by}</Typography.Text></div> : '—') },
           { title: '', key: 'op', width: 80, align: 'right' as const, render: (_: unknown, d: RetiredDataset) => <Button size="small" onClick={() => open('restore', d)} data-testid="dataset-restore" data-name={d.name}>恢复…</Button> },
         ]} />
       </section> : null}

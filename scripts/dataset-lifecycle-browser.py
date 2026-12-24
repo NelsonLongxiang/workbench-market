@@ -263,7 +263,11 @@ with sync_playwright() as p:
           and active.get_by_test_id('dataset-retire').count() == 1 and '2' in retired.locator('tr', has_text='old_orders').inner_text())
     when = retired.locator('[data-testid=retired-when][data-name=old_orders]').inner_text()
     check('已退役清单写明为什么退、什么时候退、谁退的', retired.locator('[data-testid=retired-reason][data-name=old_orders]').inner_text() == '合成：已废弃的旧表'
-          and pg.evaluate('() => String(new Date().getFullYear())') in when and 'user:alpha' in when, when)
+          and pg.evaluate('() => new Date().toLocaleDateString()') in when and 'user:alpha' in when, when)
+    retired.locator('[data-testid=retired-when][data-name=old_orders] span').first.hover()
+    exact = pg.locator('.ant-tooltip:visible').last; exact.wait_for()
+    check('退役那一天悬停看得到准确时刻', pg.evaluate("(t) => Math.abs(Date.now() - Date.parse(t)) < 120000 && /:\\d\\d/.test(t)", exact.inner_text()), exact.inner_text())
+    pg.mouse.move(0, 0); exact.wait_for(state='hidden')
     pg.set_viewport_size({'width': 1024, 'height': 768})
     low = pg.evaluate("() => Math.round(document.querySelector('[data-testid=datasets-retired] tbody tr.ant-table-row').getBoundingClientRect().height)")
     check('1024 宽：已退役那一行不被竖排撑高', 0 < low <= 80, low)

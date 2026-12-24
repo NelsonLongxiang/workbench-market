@@ -112,7 +112,7 @@ export const DATASET_TABLE_MIN_WIDTH = {
   /** 能编辑说明时操作列多「编辑说明」「删除」两个按钮；能删的再多一列勾选 */
   activeDescribe: 36 + 220 + 70 + 120 + 100 + 310 + DATASET_FLEX_MIN_WIDTH,
   /** 数据集（名称和标识叠在一列）、行数、占用、什么时候退的、恢复。125% 缩放（1093 宽）放得下，「恢复」不用横着找 */
-  retired: 190 + 76 + 84 + 180 + 80 + DATASET_FLEX_MIN_WIDTH,
+  retired: 190 + 76 + 84 + 160 + 80 + DATASET_FLEX_MIN_WIDTH,
 } as const;
 
 /** 说明列只显示第一行；还有没显示出来的行时末尾加省略号（全文在悬停里）。没写说明回空串 */
