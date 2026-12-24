@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /** 「会话」页：真实后端 → 浏览器闭环，见 scripts/sessions-browser.py。
  *  全新的合成实例 + 回环上的三个假节点（两个配好对、一个没配对）：清单、读、说、停都真的经过服务端走到节点。
- *  浏览器脚本经一个小口子（POST <ctl>）让节点断开、往会话里添话、翻页，并取节点收到的请求来核。需先 pnpm --filter web build。
+ *  闲着的会话有新有旧：最近一天说完话的三个，只被宿主提示碰过的一个，三天以内的十五个，更早的六个。
+ *  浏览器脚本经一个小口子（POST <ctl>）让节点断开、让一个会话读不到、往会话里添话，并取节点收到的请求来核。需先 pnpm --filter web build。
  *  node scripts/sessions-browser.mjs [别的脚本.py]：同一套实例跑另一个脚本（出图用）。 */
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -54,16 +55,21 @@ const TALKS = {
   [dsh(1)]: talk,
   [dsh(40)]: log([['user', '排一下下周的点检班次。', ago(3 * HOUR)], ['assistant', '两种排法都行：每人连上三天，或者隔天轮。连上三天交接少，隔天轮不累。选哪种？', ago(170 * MIN)]]),
 };
-const short = (id) => TALKS[id] ??= log([['user', '上次的事做完了吗？', ago(5 * HOUR)], ['assistant', '做完了，结果在台上。', ago(5 * HOUR - MIN)]]);
+/** 没单独写的会话：最后一句是记录变动的那一刻说的 */
+const short = (id) => TALKS[id] ??= ((at) => log([['user', '上次的事做完了吗？', at - MIN], ['assistant', '做完了，结果在台上。', at]]))(Object.values(LISTS).flat().find((s) => s.id === id).mtimeMs);
 
 // —— 清单 ——
 const office = { id: 'm-office', name: '合成办公室电脑', seenAt: new Date(ago(30_000)).toISOString() };
 const same = { id: 'claude-code:c1', name: '合同模板校对', harness: 'claude-code', machine: office, state: 'stopped', why: 'limit', said: { text: '第 7 条和第 12 条的付款日期对不上，已经标出来。剩下 5 份等额度恢复再看。', at: ago(50 * MIN) }, mtimeMs: ago(50 * MIN), url: 'https://chat.synthetic.invalid/s/c1' };
 const idleNames = ['备件库存核对', '巡检路线更新', '能耗日报', '工单归档', '供应商名录整理', '说明书翻译'];
+/** 闲着的 24 个最后动过的时刻（小时前）：头两个刚说完；第三个的话是两天前说的，刚才只有宿主插了一条提示 */
+const idleHours = [0.8, 3, 0.3, ...Array.from({ length: 15 }, (_, i) => 25 + i * 2), ...Array.from({ length: 6 }, (_, i) => 61 + i * 60)];
+TALKS[dsh(100)] = log([['user', '备件对得怎么样了？', ago(HOUR)], ['assistant', '## 备件对完了\n\n账上 214 件，实数 212 件，**差的两件**在 [二号柜](https://docs.synthetic.invalid/box/2)，要不要补记？', ago(0.8 * HOUR)]]);
+TALKS[dsh(102)] = log([['user', '发一下昨天的能耗日报。', ago(51 * HOUR)], ['assistant', '昨天的能耗日报发了。', ago(50 * HOUR)], ['user', '[SCHEDULE CHANGE] A scheduled task involving this session was changed outside this session.', ago(0.3 * HOUR)]]);
 const LISTS = {
   甲: [
     { id: dsh(1), name: '巡检记录整理', joined: true, live: true, archived: false, status: 'running', queued: 1, mtimeMs: ago(2 * MIN) },
-    ...Array.from({ length: 24 }, (_, i) => ({ id: dsh(100 + i), name: idleNames[i % 6] + (i < 6 ? '' : ' ' + (Math.floor(i / 6) + 1)), joined: true, live: i < 3, archived: false, ...(i < 3 ? { status: 'idle' } : {}), mtimeMs: ago((i + 1) * 47 * MIN) })),
+    ...Array.from({ length: 24 }, (_, i) => ({ id: dsh(100 + i), name: idleNames[i % 6] + (i < 6 ? '' : ' ' + (Math.floor(i / 6) + 1)), joined: true, live: i < 3, archived: false, ...(i < 3 ? { status: 'idle' } : {}), mtimeMs: ago(idleHours[i] * HOUR) })),
     { id: 'claude-code:c2', name: '采购比价', harness: 'claude-code', machine: office, state: 'working', waiting: [{ what: '两家报价差 8%：选便宜的，还是选交期短 6 天的？', since: ago(25 * MIN) }], said: { text: '两家都能做，差在交期。', at: ago(25 * MIN) }, mtimeMs: ago(25 * MIN), url: 'https://chat.synthetic.invalid/s/c2' },
     same,
     { id: 'codex:x1', name: '接口文档补全', harness: 'codex', machine: office, state: 'lost', said: { text: '还差三个接口的出参说明。', at: ago(4 * HOUR) }, mtimeMs: ago(4 * HOUR) },
@@ -74,12 +80,13 @@ const LISTS = {
     same,
   ],
 };
-const down = new Set();
+/** 没应答的节点；读不到的会话 */
+const down = new Set(), mute = new Set();
 const answers = (name) => ({
   '/__dsh_a2a/user/sessions': () => (down.has(name) ? [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }]
     : [200, { ok: true, count: 0, truncated: false, sessions: LISTS[name], machine: { id: 'node-' + name, name: `合成车间${name}` } }]),
   '/__dsh_a2a/user/session': ({ query }) => {
-    if (down.has(name)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
+    if (down.has(name) || mute.has(query.id)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
     const all = short(query.id), to = Math.min(Number(query.before ?? all.length), all.length), from = Math.max(0, to - Number(query.limit ?? 30));
     // 照真节点的样子：要了 lines=keep 才留换行，没要就压成一行（表格、列表就画不出来了）
     const as = (e) => (query.lines === 'keep' ? e : { ...e, text: e.text.replace(/\s+/g, ' ').trim() });
@@ -99,18 +106,24 @@ const answers = (name) => ({
 });
 const nodes = { 甲: fakeDshNode('jia', SCOPE, answers('甲')), 乙: fakeDshNode('yi', SCOPE, answers('乙')), 丙: fakeDshNode('bing', SCOPE, {}) };
 
-/** 浏览器脚本用的口子：{ down, up, say: [会话号, 谁, 话], row: [节点, 会话号, 改什么] }，回节点收到过的说和停 */
+/** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁, 话], row: [节点, 会话号, 改什么] }，回节点收到过的说和停，和甲节点被读过的会话 */
 const ctl = createServer(async (req, res) => {
   let text = '';
   for await (const c of req) text += c;
   const ask = JSON.parse(text || '{}');
   if (ask.down) down.add(ask.down);
   if (ask.up) down.delete(ask.up);
-  if (ask.say) { const all = short(dsh(ask.say[0])); all.push({ i: all.length, role: ask.say[1], text: ask.say[2], time: Date.now() }); }
-  if (ask.row) Object.assign(LISTS[ask.row[0]].find((s) => s.id === dsh(ask.row[1])), ask.row[2]);
+  if (ask.mute) mute.add(dsh(ask.mute));
+  if (ask.say) {
+    const all = short(dsh(ask.say[0])), time = Date.now();
+    all.push({ i: all.length, role: ask.say[1], text: ask.say[2], time });
+    Object.values(LISTS).flat().find((s) => s.id === dsh(ask.say[0])).mtimeMs = time;
+  }
+  if (ask.row) Object.assign(LISTS[ask.row[0]].find((s) => [ask.row[1], dsh(ask.row[1])].includes(s.id)), ask.row[2]);
   const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body })));
   res.setHeader('content-type', 'application/json');
-  res.end(JSON.stringify({ got, reads: nodes.甲.requests.filter((r) => r.path.endsWith('/user/session')).length }));
+  const reads = nodes.甲.requests.filter((r) => r.path.endsWith('/user/session')).map((r) => [Number(r.query.id.slice(-12)), Number(r.query.chars)]);
+  res.end(JSON.stringify({ got, reads }));
 });
 
 let code = 1, server, serverErr = '';

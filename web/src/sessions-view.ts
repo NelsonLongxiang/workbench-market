@@ -35,17 +35,91 @@ export function allRows(lists: readonly NodeList[]): Row[] {
 const HARNESS: Record<string, string> = { dsh: 'DSH', 'claude-code': 'Claude Code', codex: 'Codex' };
 export const harnessText = (h: string): string => HARNESS[h] ?? h;
 
-/** 清单的几段，按要不要人管排：等你的在最前，空着的在最后 */
-const PARTS = [['waiting', '等你'], ['stopped', '停了'], ['lost', '断了'], ['working', '在干活'], ['other', '其他'], ['idle', '空着']] as const;
+// —— 看到哪儿了、钉了哪几个：每个人记在自己的浏览器里，只有会话的编号和时刻 ——
+
+export const MARKS_KEY = 'wm.sessions';
+const HOUR = 3_600_000;
+/** 记到这么多个会话，再多就去掉最早的 */
+const SEEN_MAX = 500;
+/** seen：每个会话看到哪一刻（节点的钟）；since 以前说的都当看过；pins 按钉的先后 */
+export interface Marks { since: number; seen: Readonly<Record<string, number>>; pins: readonly string[] }
+/** 头一次用：最近一天说完的才算没看过，更早的不翻旧账 */
+export const newMarks = (now: number): Marks => ({ since: now - 24 * HOUR, seen: {}, pins: [] });
+
+/** 读出来的那一段：不是这个人的、读不懂的，都当没有 */
+export function parseMarks(raw: string | null, who: string): Marks | null {
+  if (!raw || !who) return null;
+  let d: unknown;
+  try { d = JSON.parse(raw); } catch { return null; }
+  const { who: owner, since, seen, pins } = (d ?? {}) as Record<string, unknown>;
+  if (owner !== who || !Number.isFinite(since) || !seen || typeof seen !== 'object' || !Array.isArray(pins)) return null;
+  return { since: since as number, seen: Object.fromEntries(Object.entries(seen).filter(([, at]) => Number.isFinite(at))), pins: pins.filter((p): p is string => typeof p === 'string') };
+}
+export const marksText = (who: string, marks: Marks): string => JSON.stringify({ who, ...marks });
+
+const seenTo = (m: Marks, key: string): number => Math.max(m.since, m.seen[key] ?? 0);
+/** 看到了哪一刻，只往后记；没有新的就原样还回去。去掉最早的时候 since 跟着往后挪，免得去掉的又算没看过 */
+export function withSeen(m: Marks, read: Readonly<Record<string, number>>): Marks {
+  const news = Object.entries(read).filter(([key, at]) => at > seenTo(m, key));
+  if (!news.length) return m;
+  const all = Object.entries({ ...m.seen, ...Object.fromEntries(news) }).sort((a, b) => b[1] - a[1]);
+  return { ...m, since: Math.max(m.since, all[SEEN_MAX]?.[1] ?? 0), seen: Object.fromEntries(all.slice(0, SEEN_MAX)) };
+}
+export const withPin = (m: Marks, key: string, on: boolean): Marks => ({ ...m, pins: [...m.pins.filter((p) => p !== key), ...(on ? [key] : [])] });
+
+/** 最后有动静是什么时候。空着的看它最后一句是几时说的：宿主插的提示、重启也会改记录的时刻，不算它动过 */
+export const movedAt = (r: Pick<SessionRow, 'state' | 'said' | 'at'>): number | undefined => (r.state === 'idle' ? r.said?.at ?? r.at : r.at ?? r.said?.at);
+/** 这一轮停下了，也没在等人 */
+export const resting = (r: Row): boolean => r.state === 'idle' && !r.waiting?.length;
+/** 说完了你还没看：停下了，最后一句是你上次看过以后说的 */
+export const unread = (r: Row, m: Marks): boolean => resting(r) && (r.said?.at ?? 0) > seenTo(m, r.key);
+/** 记录在你上次看过以后变过，清单又没带它最后一句：要去会话里看一眼才知道是不是它说的 */
+export const unsure = (r: Row, m: Marks): boolean => resting(r) && r.here && !r.said && (r.at ?? 0) > seenTo(m, r.key);
+/** 一段会话里它自己说的最后一句；没写时刻的不算 */
+export function lastSaid(entries: readonly { role: string; text: string; time?: number }[]): { text: string; at: number } | undefined {
+  const last = [...entries].reverse().find((e) => e.role === 'assistant' && e.text.trim() && e.time);
+  return last && { text: last.text.slice(0, 200), at: last.time! };
+}
+
+// —— 清单 ——
+
+/** 清单的几段，按要不要人管排：你钉的、等你的、说完了你还没看的在前，空着的、三天没动的在最后 */
+const PARTS = [['pinned', '常用'], ['waiting', '等你'], ['unread', '说完了你还没看'], ['stopped', '停了'], ['lost', '断了'], ['working', '在干活'], ['other', '其他'], ['idle', '空着'], ['old', '三天没动的']] as const;
 export type Part = typeof PARTS[number][0];
-export const partOf = (r: Pick<SessionRow, 'state' | 'waiting'>): Part =>
-  (r.waiting?.length ? 'waiting' : (['stopped', 'lost', 'working', 'idle'] as const).find((s) => s === r.state) ?? 'other');
+const titleOf = (part: Part): string => PARTS.find(([k]) => k === part)![1];
+const STATES = ['stopped', 'lost', 'working', 'idle'] as const;
+/** 清单怎么看。open：正开着的那个，stay 是打开时它还没看过、要留在原来的位置 */
+export interface Look { marks: Marks; find?: string; open?: { key: string; stay: boolean }; now?: number }
+/** 算不算没看过。正开着的，窗口里就看得到它说了什么：打开时没看过的留在原来的位置，点下一个才走，不在手底下挪；别的不算。钉住的本来就不挪 */
+const isNew = (r: Row, { marks, open }: Look): boolean => (r.key === open?.key ? open.stay && !marks.pins.includes(r.key) : unread(r, marks));
+/** 多久没动算三天没动。一行里的时间按天四舍五入，满两天半就写「3 天前」：照它算，写着「3 天前」的不会还留在空着里 */
+const OLD = 60 * HOUR;
+/** 该在哪一段；钉没钉另算 */
+export function partOf(r: Row, look: Look): Part {
+  if (r.waiting?.length) return 'waiting';
+  const state = STATES.find((s) => s === r.state) ?? 'other';
+  if (state !== 'idle') return state;
+  return isNew(r, look) ? 'unread' : (look.now ?? Date.now()) - (movedAt(r) ?? 0) < OLD ? 'idle' : 'old';
+}
 
 const WHY: Record<string, string> = { limit: '额度用完', error: '出错', dialog: '等弹窗' };
 export function stateText(r: Pick<SessionRow, 'state' | 'why'>): string {
-  const state = PARTS.find(([k]) => k === r.state)?.[1] ?? r.state;
+  const known = STATES.find((s) => s === r.state), state = known ? titleOf(known) : r.state;
   return r.why ? `${state}：${WHY[r.why] ?? r.why}` : state;
 }
+/** 一行里要不要再写状态：段名已经说了就不写，除非还有原因要说。钉住的几个什么状态都有，都写 */
+export function rowState(r: Row, part: Part, look: Look): string {
+  if (part === 'pinned' && partOf(r, look) === 'unread') return titleOf('unread');
+  return part === 'pinned' || part === 'waiting' || part === 'other' || r.why ? stateText(r) : '';
+}
+
+/** 清单里那一句只写字：标题号、加粗、代码、链接、表格这些写法去掉 */
+export const plain = (text: string): string => text
+  .replace(/^[\s|:-]+$/gm, ' ')
+  .replace(/^\s*(?:#{1,6}|[>*+-])\s+/gm, '')
+  .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+  .replace(/```\w*|\*\*|`/g, '')
+  .replace(/[\s|]+/g, ' ').trim();
 
 /** 等你定的一件事：有期限的先写期限 */
 export function askText({ what, by }: { what: string; by?: string }): string {
@@ -56,19 +130,28 @@ export function askText({ what, by }: { what: string; by?: string }): string {
 /** 等你的：有期限的在前、期限近的更前，然后是等得久的 */
 const urgent = (r: Row): string => `${r.waiting?.find((w) => w.by)?.by ?? '~'} ${String(r.waiting?.[0]?.since ?? r.at ?? 0).padStart(15, '0')}`;
 
-/** 按段分好：等你的按紧急排，别的最近有动静的在前。没有的段不出现 */
-export function parts(rows: readonly Row[], find = ''): { part: Part; title: string; rows: Row[] }[] {
-  const words = findWords(find);
+/** 按段分好：钉住的按钉的先后，等你的按紧急，别的最近有动静的在前。没有的段不出现 */
+export function parts(rows: readonly Row[], look: Look): { part: Part; title: string; rows: Row[] }[] {
+  const words = findWords(look.find ?? ''), pins = look.marks.pins;
   const hit = words.length ? rows.filter((r) => hasWords(findText([r.name, r.where, harnessText(r.harness), ...(r.waiting ?? []).map((w) => w.what), r.said?.text ?? '']), words)) : rows;
+  const order = (part: Part) => (a: Row, b: Row): number => (part === 'pinned' ? pins.indexOf(a.key) - pins.indexOf(b.key)
+    : part === 'waiting' ? (urgent(a) < urgent(b) ? -1 : 1) : (movedAt(b) ?? 0) - (movedAt(a) ?? 0));
   return PARTS.flatMap(([part, title]) => {
-    const mine = hit.filter((r) => partOf(r) === part).sort((a, b) => (part === 'waiting' ? (urgent(a) < urgent(b) ? -1 : 1) : (b.at ?? 0) - (a.at ?? 0)));
+    const mine = hit.filter((r) => (pins.includes(r.key) ? 'pinned' : partOf(r, look)) === part).sort(order(part));
     return mine.length ? [{ part, title, rows: mine }] : [];
   });
 }
 
-/** 页头一句：现在最该看的有几个。空着的不报 */
-export function summary(rows: readonly Row[]): string {
-  const busy = parts(rows).filter((g) => g.part !== 'idle').map((g) => (g.part === 'waiting' ? `${g.rows.length} 个在等你` : `${g.rows.length} 个${g.title}`));
+/** 没选过时先打开哪个：最急的那个等你的；没有就最近说完、你还没看的 */
+export const firstUp = (rows: readonly Row[], marks: Marks): Row | undefined =>
+  parts(rows, { marks: { ...marks, pins: [] } }).find((g) => g.part === 'waiting' || g.part === 'unread')?.rows[0];
+
+/** 页头一句：现在最该看的有几个，钉住的也算。空着的不报 */
+export function summary(rows: readonly Row[], look: Look): string {
+  const busy = PARTS.slice(1, -2).flatMap(([part, title]) => {
+    const n = rows.filter((r) => partOf(r, look) === part).length;
+    return n ? [`${n} 个${part === 'waiting' ? '在等你' : title}`] : [];
+  });
   return busy.length ? busy.join('，') : `${rows.length} 个会话都空着`;
 }
 

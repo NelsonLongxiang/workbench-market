@@ -248,6 +248,8 @@ export function getAuthMe(): Promise<AuthMe | null> {
     try { const r = await fetch('/api/auth/me', { cache: 'no-store', credentials: 'same-origin' }); return r.ok ? await r.json() as AuthMe : null; } catch { return null; }
   });
 }
+/** 登录的是谁：按人记在本机浏览器里的东西用。没登录、拿不到是空串，就不记 */
+export const loginNow = (): Promise<string> => getAuthMe().then((m) => (m?.authenticated && m.login) || '');
 /** 能不能把拍板记成经验（/api/auth/me 的 can.remember_knowledge，和记的时候同一处判断）：拿不到当不能 */
 export const canRememberKnowledge = (): Promise<boolean> => getAuthMe().then((m) => m?.can?.remember_knowledge === true);
 /** 「记成经验」的三个口子（#745）：缺省档、「我处理过的」、补记。带登录的 cookie；返回状态码和应答体，让页面给说法；断网当 0 */

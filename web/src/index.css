@@ -1375,7 +1375,10 @@ body .ant-btn.wm-ck-del:hover, body .ant-btn.wm-ck-del:focus-visible { color: va
 .wm-ss-scroll { flex: 1; min-height: 0; overflow: auto; padding-bottom: var(--wm-space-3); }
 .wm-ss-scroll ul { margin: 0; padding: 0; list-style: none; }
 .wm-ss-scroll > p { margin: 0; padding: var(--wm-space-2) var(--wm-space-3); }
-.wm-ss-part { display: flex; align-items: center; gap: var(--wm-space-2); margin: 0; padding: var(--wm-space-3) var(--wm-space-3) var(--wm-space-1); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); font-weight: var(--wm-font-weight-body-strong); }
+.wm-ss-part { display: flex; align-items: center; justify-content: space-between; gap: var(--wm-space-2); min-height: 36px; padding: var(--wm-space-2) var(--wm-space-3) 0; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); }
+.wm-ss-part > h2 { display: inline-flex; align-items: center; gap: var(--wm-space-2); margin: 0; font-size: inherit; font-weight: var(--wm-font-weight-body-strong); }
+/* 收成一行的那一段留着折叠的三角 */
+summary.wm-ss-part { display: list-item; padding-block: var(--wm-space-2); list-style-position: inside; }
 .wm-ss-row { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: var(--wm-space-2) var(--wm-space-3); border: 0; background: none; color: inherit; font: inherit; text-align: left; }
 .wm-ss-row:focus-visible { outline-offset: -3px; }
 .wm-ss-name { display: flex; align-items: baseline; gap: var(--wm-space-2); }
@@ -1385,6 +1388,8 @@ body .ant-btn.wm-ck-del:hover, body .ant-btn.wm-ck-del:focus-visible { color: va
 .wm-ss-ask, .wm-ss-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--wm-font-size-body-sm); }
 .wm-ss-ask { color: var(--wm-color-warning-text); }
 .wm-ss-said { color: var(--wm-color-text-secondary); }
+/* 空着的、好几天没动的，那一句只留一行 */
+[data-testid=sessions-idle] .wm-ss-said, [data-testid=sessions-old] .wm-ss-said { -webkit-line-clamp: 1; }
 .wm-ss-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-1) var(--wm-space-3); min-height: 36px; padding: var(--wm-space-2) var(--wm-space-4); border-bottom: 1px solid var(--wm-color-border); }
 .wm-ss-head h2 { margin: 0; font-size: var(--wm-font-size-subtitle); overflow-wrap: anywhere; }
 .wm-ss-head > .wm-ss-quiet { flex: 1; }
