@@ -183,6 +183,8 @@ with sync_playwright() as p:
     ctx = b.new_context(viewport={'width': 1440, 'height': 900}); ctx.add_cookies([{'name': 'session_id', 'value': cfg['lead_session'], 'url': M}])
     ctx.route('**/api/attention', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'items': syn, 'counts': {'total': len(syn)}, 'sources': {}})))
     sent = []
+    who = lambda i, name, kind='person', status='active': {'id': i, 'kind': kind, 'display_name': name, 'owner': False, 'status': status}
+    ctx.route('**/api/principals', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'principals': [who('user:syn-a', '合成同事甲'), who('user:syn-b', '合成同事乙'), who('user:syn-c', '合成同事乙'), who('user:syn-d', '合成停用的', status='disabled'), who('seat:syn-e', '合成席位', 'seat')]})))
     ctx.route('**/api/attention/answer', lambda r: (sent.append(json.loads(r.request.post_data or '{}')), r.fulfill(status=200, content_type='application/json', body='{"ok":true}')))
     pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/attention?view=cards'); pg.wait_for_selector('[data-testid=decision-card]')
     soft(lambda: pg.wait_for_function(f"() => document.querySelectorAll('[data-testid=decision-card]').length >= {len(syn)}", timeout=10000)); painted(pg)
@@ -218,9 +220,21 @@ with sync_playwright() as p:
     soft(lambda: kc.locator('textarea').wait_for(state='detached', timeout=10000))
     allbtn = ' '.join(pg.locator('[data-testid=decision-card] button').all_inner_texts())
     check('「关注」里所有卡片的按钮都不露答法代号', not re.search(r'\b(confirm-key|disable|approve|reject|release|withdraw|finish|bind|verify)\b', allbtn), allbtn)
+    # 外部账号对到人：从名单里点，不用打标识；名单里没有才新建，标识按账号名填好
     pc = card('合成账号'); pc.get_by_role('button', name=re.compile('对\\s*接')).click()
-    soft(lambda: pc.locator('textarea').wait_for(state='visible', timeout=10000))
-    pc.locator('textarea').fill('user:synthetic-new'); pc.locator('[data-testid=decision-bind-create]').click()
+    soft(lambda: pc.locator('[data-testid=decision-bind-person]').wait_for(state='visible', timeout=10000))
+    check('点「对接」：给一个选人的下拉，没有要打字的框；没选人之前不能确定', pc.locator('textarea').count() == 0 and pc.locator('[data-testid=decision-bind-name]').count() == 0 and pc.locator('[data-testid=decision-confirm]').is_disabled())
+    pc.locator('[data-testid=decision-bind-person]').click(); pg.wait_for_timeout(400)
+    names = [x.strip() for x in pg.locator('.ant-select-dropdown:visible .ant-select-item-option').all_inner_texts()]
+    check('名单里只有在用的人，写名字；重名的带上标识，停用的和席位不进来', names == ['合成同事甲', '合成同事乙（syn-b）', '合成同事乙（syn-c）'], names)
+    pg.locator('.ant-select-dropdown:visible .ant-select-item-option', has_text='合成同事甲').click()
+    pc.locator('[data-testid=decision-confirm]').click()
+    until(pg, lambda: any(x.get('source') == 'principal-pending' for x in sent))
+    check('选了人就能确定：发出去的是那个人的标识，不带新建', [x.get('input') for x in sent if x.get('source') == 'principal-pending'] == [{'principal': 'user:syn-a'}], sent)
+    sent[:] = [x for x in sent if x.get('source') != 'principal-pending']
+    pc.get_by_role('button', name=re.compile('对\\s*接')).click(); pc.locator('[data-testid=decision-bind-create]').click()
+    check('名单里没有这个人：勾「新建」，标识按账号名填好', pc.locator('[data-testid=decision-bind-name] input, input[data-testid=decision-bind-name]').first.input_value() == 'ext-1', pc.inner_text())
+    pc.locator('[data-testid=decision-bind-name] input, input[data-testid=decision-bind-name]').first.fill('synthetic-new')
     pc.locator('[data-testid=decision-confirm]').click()
     # 证明「没确认不发」：等再确认弹层出来（或回归时请求已发出），再等两帧让同步/微任务请求落到截留列表
     dlg = pg.locator('[role=dialog]:visible [data-testid=decision-action-confirm-submit]')

@@ -198,12 +198,11 @@ with sync_playwright() as p:
     pg = ctx.new_page(); pg.set_default_timeout(10000)
     visit(pg, '/mcp-gateways'); pg.get_by_role('tab', name=re.compile('权限申请')).click()
     soft(lambda: pg.locator('[data-testid=mcp-requests-empty]').wait_for(timeout=10000))  # 等「没有待批」那块画出来
-    empty, hint = pg.locator('[data-testid=mcp-requests-empty]'), pg.locator('[data-testid=mcp-bench-hint]')
+    empty = pg.locator('[data-testid=mcp-requests-empty]')
     check('MCP 网关「权限申请」没有待批时：说台的工具授权在「等你拍板」里批，链到 /attention（不再只说「没有待批的申请」）',
-          empty.count() == 1 and '台的工具授权在「等你拍板」里批' in empty.inner_text() and empty.get_by_role('link').count() == 1 and empty.get_by_role('link').get_attribute('href') == '/attention'
-          and hint.count() == 1 and hint.get_by_role('link').get_attribute('href') == '/attention', pg.locator('main').inner_text()[:300])
-    check('写明台的工具授权要用有管理层授予的账号来批（系统管理员、管理口令看不到）', '有管理层授予的账号' in hint.inner_text() and '管理口令' in hint.inner_text() and '有管理层授予的账号' in empty.inner_text())
-    check('页头那句提示也指「等你拍板」，不再说「关注」', '「等你拍板」' in pg.locator('[data-testid=also-in-attention]').inner_text() and '「关注」' not in pg.locator('main').inner_text())
+          empty.count() == 1 and '台的工具授权在「等你拍板」里批' in empty.inner_text() and empty.get_by_role('link').count() == 1 and empty.get_by_role('link').get_attribute('href') == '/attention', pg.locator('main').inner_text()[:300])
+    check('写明台的工具授权要用有管理层授予的账号来批', '有管理层授予的账号' in empty.inner_text(), empty.inner_text())
+    check('这一页上面那句提示也指「等你拍板」，不再说「关注」', '「等你拍板」' in pg.locator('[data-testid=also-in-attention]').inner_text() and '「关注」' not in pg.locator('main').inner_text())
     ctx.close()
     # (e) 团队的决策卡
     def deccard(sid, decide_at, level='P1'):

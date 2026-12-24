@@ -152,6 +152,7 @@ const ENTRY_DIALOG = 'vault-entry-editor';
 type EntryDialogParams = {
   readonly key: number;
   readonly id: string | null;
+  readonly tags: string[];
   readonly onSaved: () => void;
   readonly onLocked: (error: VaultError) => void;
 };
@@ -187,7 +188,7 @@ function UnlockedView({ status, onLocked, onError }: { status: VaultStatus; onLo
   const lock = () => vaultApi.lock().then(onLocked).catch(onError);
   const openEdit = (id: string | null) => {
     if (!adminActive()) return;
-    show({ key: ++nextEdit.current, id, onSaved: load, onLocked: onError });
+    show({ key: ++nextEdit.current, id, tags: [...new Set(rows.flatMap((r) => r.tags ?? []))].sort(), onSaved: load, onLocked: onError });
   };
 
   const columns: ProColumns<VaultSummary>[] = [
@@ -476,11 +477,13 @@ function VaultEntrySession({ params, dialog }: { params: EntryDialogParams; dial
   if (params.id !== null && !entry) {
     return <Modal open title="编辑凭据" onCancel={close} footer={null} width={600}><Spin /></Modal>;
   }
-  return <EntryForm entry={entry} onClose={close} isCurrent={isCurrent} onSaved={() => { close(); params.onSaved(); }} onError={onError} />;
+  return <EntryForm entry={entry} tags={params.tags} onClose={close} isCurrent={isCurrent} onSaved={() => { close(); params.onSaved(); }} onError={onError} />;
 }
 
-function EntryForm({ entry, onClose, onSaved, onError, isCurrent }: {
+function EntryForm({ entry, tags, onClose, onSaved, onError, isCurrent }: {
   entry: VaultEntry | null;
+  /** 清单里已经用着的标签 */
+  tags: string[];
   onClose: () => void;
   onSaved: () => void;
   onError: (error: unknown, fallback: string) => void;
@@ -556,7 +559,7 @@ function EntryForm({ entry, onClose, onSaved, onError, isCurrent }: {
           if (SECRET_FIELDS.has(k)) return <Form.Item key={k} name={k} label={label} extra={k === 'otpSecret' ? 'Base32 密钥或 otpauth:// 链接（扫码页面里的「手动输入密钥」）' : undefined}><Input.Password autoComplete="off" /></Form.Item>;
           return <Form.Item key={k} name={k} label={label}><Input /></Form.Item>;
         })}
-        <Form.Item name="tags" label="标签"><Select mode="tags" tokenSeparators={[',', ' ']} placeholder="回车添加" /></Form.Item>
+        <Form.Item name="tags" label="标签"><Select mode="tags" tokenSeparators={[',', ' ']} options={tags.map((value) => ({ value }))} placeholder="点已有的；没有就写一个新的，按回车" /></Form.Item>
         <Form.Item name="notes" label="备注"><Input.TextArea rows={2} /></Form.Item>
         <Form.Item name="favorite" label="收藏（置顶）" valuePropName="checked"><Switch /></Form.Item>
       </Form>

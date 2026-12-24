@@ -1,13 +1,13 @@
 /** 设置页「个人令牌」（#1063）：签发（名字、能做的事、台、有效期）、原文只显示一次、清单看最近使用、撤销。
  *  原文只放在这个组件的状态里：不进地址、不进本地存储、不打日志；点「我已保存」或离开页面就没了。 */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Checkbox, Input, Modal, Radio, Select, Space, Table, Tag, Typography } from 'antd';
 import { KeyOutlined } from '@ant-design/icons';
 import { listBenchViews } from '../api';
 import { issuePersonalToken, listPersonalTokens, revokePersonalToken, type SourceResult } from '../personal-tokens-api';
 import {
   ASSISTANT_NOTE, HTTPS_GUIDANCE, SURFACE_DENIED_HERE, personalTokenSurfaceHere, NAME_HINT, NAME_MAX, ONE_TIME_NOTE, SCOPE_NOTE, limitsOf, scopesOf, actionProblem, benchesLabel, draftProblem, expiryLabel, issueBody, issuedOf, lastUsedLabel, listProblem,
-  needsBench, newDraft, scopesLabel, stateTag, tokenState, tokensOf, type Limits, type ScopeDef, type TokenRow,
+  dayChoices, needsBench, newDraft, scopesLabel, stateTag, tokenState, tokensOf, type Limits, type ScopeDef, type TokenRow,
 } from '../personal-tokens-view';
 import { useDialog } from '../cordis-shell/ShellContext';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
@@ -18,6 +18,8 @@ type IssueParams = {
   scopes: ScopeDef[];
   limits: Limits;
   issuing: boolean;
+  /** 已经用过的名字 */
+  taken: string[];
   requestIssue: (body: object) => Promise<SourceResult | undefined>;
   onIssued: (name: string, token: string) => void;
 };
@@ -77,7 +79,7 @@ export default function PersonalTokensCard() {
   };
   const openIssue = () => {
     setErr(null);
-    show({ benches, limits, scopes, issuing, requestIssue, onIssued: (name, token) => {
+    show({ benches, limits, scopes, issuing, taken: tokens.map((t) => t.name), requestIssue, onIssued: (name, token) => {
       setFresh({ name, token });
       reload();
     } });
@@ -163,8 +165,8 @@ export function PersonalTokenIssueDialog({ state, dialog }: {
   return <PersonalTokenIssueForm {...state.params} onClose={dialog.close} />;
 }
 
-function PersonalTokenIssueForm({ benches, scopes, limits, issuing, requestIssue, onIssued, onClose }: IssueParams & { onClose: () => void }) {
-  const [draft, setDraft] = useState(() => newDraft(limits));
+function PersonalTokenIssueForm({ benches, scopes, limits, issuing, taken, requestIssue, onIssued, onClose }: IssueParams & { onClose: () => void }) {
+  const [draft, setDraft] = useState(() => newDraft(limits, taken));
   const [issueErr, setIssueErr] = useState<string | null>(null);
   const active = useRef(false);
   useLayoutEffect(() => {
@@ -205,8 +207,8 @@ function PersonalTokenIssueForm({ benches, scopes, limits, issuing, requestIssue
         <span>台</span>
         <Select mode="multiple" className="wm-w-full" data-testid="pt-draft-benches" loading={!benches} value={draft.benches}
           placeholder={needsBench(draft.scopes) ? '选台（按台的作用域必选）' : '只有报告维度时可以不选台'} onChange={(v) => setDraft({ ...draft, benches: v })} options={(benches ?? []).map((b) => ({ value: b.slug, label: b.title }))} />
-        <span>有效期（天，{limits.minDays}～{limits.maxDays}）</span>
-        <InputNumber data-testid="pt-draft-days" min={limits.minDays} max={limits.maxDays} precision={0} value={draft.days} onChange={(v) => setDraft({ ...draft, days: typeof v === 'number' ? v : 0 })} />
+        <span>有效期</span>
+        <Radio.Group data-testid="pt-draft-days" value={draft.days} onChange={(e) => setDraft({ ...draft, days: Number(e.target.value) })} options={dayChoices(limits).map((d) => ({ value: d, label: `${d} 天` }))} />
         <Checkbox data-testid="pt-draft-assistant" checked={draft.assistant} onChange={(e) => setDraft({ ...draft, assistant: e.target.checked })}>交给团队助理代办</Checkbox>
         {draft.assistant && <Typography.Text type="secondary" data-testid="pt-draft-assistant-note">{ASSISTANT_NOTE}</Typography.Text>}
         {draftErr && <Typography.Text type="secondary" data-testid="pt-draft-problem">{draftErr}</Typography.Text>}

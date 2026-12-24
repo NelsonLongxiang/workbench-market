@@ -34,7 +34,7 @@ with sync_playwright() as p:
     ctx = ctx_for(cfg['session_alpha']); pg = ctx.new_page(); pg.set_default_timeout(15000)
     reqs = []
     pg.on('request', lambda r: reqs.append((r.method, dict(r.headers))) if '/api/person/delegations' in r.url else None)
-    pg.goto(f'{M}/settings'); pg.wait_for_selector('[data-testid=pd-list]')
+    pg.goto(f'{M}/settings?v=delegations'); pg.wait_for_selector('[data-testid=pd-list]')
     pg.wait_for_function("() => document.querySelector('[data-testid=pd-list]')?.textContent.includes('还没有签过委托')")
     check('设置页有「代办委托」卡片、空清单；有助理席位的人看得到「签委托」', pg.locator('[data-testid=pd-card]').count() == 1 and pg.locator('[data-testid=pd-new]').count() == 1)
     check('说明：只认本人登录', '只有你自己' in pg.locator('[data-testid=pd-note]').inner_text())
@@ -78,7 +78,7 @@ with sync_playwright() as p:
 
     print('三、没有助理席位的人')
     ctx = ctx_for(cfg['session_beta']); pg = ctx.new_page(); pg.set_default_timeout(15000)
-    pg.goto(f'{M}/settings'); pg.wait_for_selector('[data-testid=pd-list]')
+    pg.goto(f'{M}/settings?v=delegations'); pg.wait_for_selector('[data-testid=pd-list]')
     pg.wait_for_selector('[data-testid=pd-no-seat]')
     note = pg.locator('[data-testid=pd-no-seat]').inner_text()
     check('卡片说明下一步（团队页标助理），没有「签委托」按钮', '团队负责人' in note and pg.locator('[data-testid=pd-new]').count() == 0, note)

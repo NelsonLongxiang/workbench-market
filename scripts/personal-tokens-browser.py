@@ -53,7 +53,11 @@ with sync_playwright() as p:
           and 'HTTPS' in guidance[0] and '部署维护方' in guidance[0], guidance)
     pg.locator('[data-testid=pt-new]').click(); pg.wait_for_selector('.ant-modal [data-testid=pt-draft-name]')
     issue = pg.locator('[data-testid=pt-issue]')
-    check('没填之前「签发」不能点，说名字怎么写', issue.is_disabled() and '名字' in pg.locator('[data-testid=pt-draft-problem]').inner_text())
+    check('名字已经填好一个、有效期点着选；没选能做的事之前「签发」不能点，说先选', issue.is_disabled() and pg.locator('[data-testid=pt-draft-name]').input_value() == 'token-1'
+          and pg.locator('[data-testid=pt-draft-days] input[type=radio]').count() >= 2 and pg.locator('[data-testid=pt-draft-days] input[type=radio]:checked').count() == 1 and '能做的事' in pg.locator('[data-testid=pt-draft-problem]').inner_text(), pg.locator('[data-testid=pt-draft-problem]').inner_text())
+    pg.locator('[data-testid=pt-draft-name]').fill('')
+    pg.wait_for_function("() => document.querySelector('[data-testid=pt-draft-problem]')?.textContent.includes('名字')")
+    check('名字清空：不能点，说名字怎么写', issue.is_disabled())
     pg.locator('[data-testid=pt-draft-name]').fill('laptop wm')
     tick(pg, 'view', True)
     pg.wait_for_function("() => document.querySelector('[data-testid=pt-draft-problem]')?.textContent.includes('台')")
@@ -209,9 +213,13 @@ with sync_playwright() as p:
     print('五、非属主')
     ctx = ctx_for(cfg['session_other']); pg = ctx.new_page(); pg.set_default_timeout(15000)
     pg.goto(f'{M}/settings'); pg.wait_for_selector('[data-testid=settings-by-admin]'); pg.wait_for_selector('[data-testid=pd-list]')
+    parts = pg.locator('[data-testid^=settings-parts-]').all_inner_texts()
     body = pg.locator('main').inner_text()
-    check('设置页只剩和他有关的：代办委托、关于；没有个人令牌、巡检表单、导入和口令，写明由管理员设置', pg.locator('[data-testid=pt-new], [data-testid=pt-problem]').count() == 0
-          and all(w not in body for w in ('个人令牌', '巡检间隔', '导入 JSON', '新口令')) and '代办委托' in body and '构建提交' in body and '由管理员设置' in body, body[:400])
+    check('设置页只剩和他有关的两块：代办委托、关于；没有个人令牌、巡检、备份和口令，写明由管理员设置', [x.strip() for x in parts] == ['代办委托', '关于'] and pg.locator('[data-testid=pt-new], [data-testid=pt-problem]').count() == 0 and '由管理员设置' in body, (parts, body[:400]))
+    pg.get_by_test_id('settings-parts-about').click(); pg.get_by_text('构建提交').wait_for()
+    check('点「关于」换成那一块，地址跟着变；手写别人那块的地址，也只到自己看得见的第一块', 'v=about' in pg.url and pg.locator('[data-testid=pd-list]').count() == 0, pg.url)
+    pg.goto(f'{M}/settings?v=backup'); pg.wait_for_selector('[data-testid=pd-list]')
+    check('没有的那一块：回到第一块，不出导入导出', pg.get_by_role('button', name='导入 JSON').count() == 0 and pg.get_by_test_id('settings-parts-delegations').get_attribute('aria-pressed') == 'true')
     ctx.close()
 
     print('六、正式地址拒绝')

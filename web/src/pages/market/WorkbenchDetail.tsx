@@ -11,6 +11,7 @@ import { ExportOutlined, ReloadOutlined } from '@ant-design/icons';
 import './market.css';
 import WmPage from '../../components/WmPage';
 import RelTime from '../../components/RelTime';
+import { lastCheck } from '../../components/StatusBadge';
 import { api, getBenchViewDoc, getMarketSettings, getMarketWorkbench, listBenchViews } from '../../api';
 import { adminActive, subscribeAdminToken } from '../../admin-token';
 import { cardHealthKey, isPatrolOff } from '../../bench-link-view';
@@ -94,12 +95,11 @@ export default function WorkbenchDetail() {
                   {w.category && <span data-testid="wbd-category">{w.category}</span>}
                   {(() => {
                     const k = cardHealthKey(w.last_status, w.last_error, w.url, window.location.origin, patrolOff);
-                    const tip = k === 'pending' && typeof w.last_error === 'string'
-                      ? w.last_error
-                      : k === 'unchecked' ? '定期健康巡检已关闭，状态不会自动更新' : undefined;
-                    return <Tag color={TONE[k] ?? 'default'} data-testid="wbd-status" title={tip}>{healthLabel(k)}</Tag>;
+                    // 没开定期巡检：不说现在在不在线，只说上次什么时候测的、通不通
+                    if (k === 'unchecked') return <span data-testid="wbd-status">{lastCheck(w.last_status, w.last_checked_at)}</span>;
+                    const tip = k === 'pending' && typeof w.last_error === 'string' ? w.last_error : undefined;
+                    return <><Tag color={TONE[k] ?? 'default'} data-testid="wbd-status" title={tip}>{healthLabel(k)}</Tag>{w.last_checked_at && <span>上次检测 <RelTime value={w.last_checked_at} /></span>}</>;
                   })()}
-                  {w.last_checked_at && <span>上次检测 <RelTime value={w.last_checked_at} /></span>}
                   {w.enabled === false && <Tag data-testid="wbd-off">已停用</Tag>}
                 </Space>
               </div>

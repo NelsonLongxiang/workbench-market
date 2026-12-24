@@ -482,8 +482,10 @@ with sync_playwright() as p:
             page.get_by_role('button', name='新增类型').click()
             modal = page.locator('.ant-modal-content').filter(has_text='新增类型')
             modal.wait_for(state='visible')
-            modal.get_by_label('类型标识').fill('e2e-custom')
+            modal.get_by_label('名称').fill('自定义类型 E2E custom')
+            assert modal.get_by_label('类型标识').input_value() == 'e2e-custom', '标识没有跟着名称填好'
             modal.get_by_label('名称').fill('E2E 自定义类型')
+            modal.get_by_label('类型标识').fill('e2e-custom')
             modal.get_by_label('探测路径').fill('/healthz')
             submit_modal(modal)
             page.wait_for_timeout(1000)
@@ -496,9 +498,8 @@ with sync_playwright() as p:
             page.reload(); page.wait_for_load_state('networkidle'); page.wait_for_timeout(800)
             trow = page.locator('.ant-table-row').filter(has_text='e2e-custom')
             assert '1 个' in trow.inner_text(), '使用中计数未更新'
-            del_btn = trow.get_by_role('button', name='删除')
-            assert del_btn.is_disabled(), '引用中删除按钮未禁用'
-            record('类型引用保护（计数 + 删除禁用）', True)
+            assert trow.get_by_role('button', name='编辑').count() == 1 and trow.get_by_role('button', name='删除').count() == 0, '还有台在用的类型不应给删除按钮'
+            record('类型引用保护（计数 + 在用的不给删除）', True)
             for w in api(page, 'GET', '/api/workbenches').json():
                 if w['name'].startswith('E2E'):
                     api(page, 'DELETE', f"/api/workbenches/{w['id']}")
@@ -519,16 +520,19 @@ with sync_playwright() as p:
             page.goto(ADMIN_UI + '/settings')
             page.wait_for_load_state('networkidle')
             page.wait_for_timeout(800)
-            page.get_by_label('巡检间隔（秒）').fill('30')
+            page.get_by_test_id('settings-parts-patrol').click()
+            page.get_by_role('radio', name='每 5 分钟').check()
             page.get_by_role('button', name='保存').click()
             expect(page.locator('.ant-message')).to_contain_text('已保存', timeout=8000)
             s = api(page, 'GET', '/api/settings').json()
-            assert s['health_interval_seconds'] == '30', f'API settings={s}'
+            assert s['health_interval_seconds'] == '300', f'API settings={s}'
+            page.get_by_test_id('settings-parts-backup').click()
             with page.expect_download() as dl:
                 page.get_by_role('button', name='导出 JSON').click()
             assert dl.value.suggested_filename.startswith('workbench-market-'), dl.value.suggested_filename
             record('设置保存（API 确认）+ 导出下载', True)
-            page.get_by_label('巡检间隔（秒）').fill('0')
+            page.get_by_test_id('settings-parts-patrol').click()
+            page.get_by_role('radio', name='不巡检').check()
             page.get_by_role('button', name='保存').click()
             page.wait_for_timeout(800)
         except Exception as e:
@@ -1113,7 +1117,7 @@ with sync_playwright() as p:
         body_txt = page.locator('body').inner_text()
         assert 'MCP 网关' in body_txt, '管理页标题未渲染'
         # #375：没有管理身份时显示页内口令框；已持全局口令或 Odoo 管理员时直接载入
-        assert page.locator('input[type="password"]').count() >= 1 or '已按' in body_txt, '口令输入或已载入状态都未渲染'
+        assert page.locator('input[type="password"]').count() >= 1 or page.get_by_test_id('mcp-reload').count() == 1, '口令输入或已载入状态都未渲染'
         assert '默认拒绝' in body_txt, '默认拒绝提示未渲染'
         assert '调用记录' in body_txt, '「调用记录」页签未渲染'
         # C7b（#371）：授权编辑器的工具下拉必须有选项——/api/mcp/tools 回裸数组，前端曾按 {tools} 信封解析导致恒空
@@ -1139,9 +1143,11 @@ with sync_playwright() as p:
                 page.locator('.ant-popover').get_by_role('button', name=_re7.compile(r'保\s*存')).last.click()
             _row7 = page.locator('.ant-table-row').filter(has_text=_s7['name'])
             _row7.wait_for(state='visible', timeout=8000)
-            assert page.get_by_placeholder(__import__('re').compile('Odoo 管理员账号登录后免输')).count() == 0, '持全局口令时页内口令框不应出现（#375）'
-            assert '已按管理员口令载入' in page.locator('body').inner_text(), '未显示按全局口令载入（#375）'
-            _row7.get_by_role('button', name='grants').click()
+            assert page.get_by_placeholder(__import__('re').compile('登录后免输')).count() == 0, '持全局口令时页内口令框不应出现（#375）'
+            page.get_by_test_id('mcp-about').click()
+            expect(page.get_by_test_id('mcp-about-text')).to_contain_text('现在是按管理员口令看的')  # 按全局口令载入（#375）
+            page.keyboard.press('Escape')
+            _row7.get_by_role('button', name='改授权').click()
             _m7 = page.locator('.ant-modal-content').filter(has_text='授权编辑')
             _m7.wait_for(state='visible')
             assert f'工具面共 {_n7} 个' in _m7.inner_text(), f'工具总数说明不符: {_m7.inner_text()[:120]}'

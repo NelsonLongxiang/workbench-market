@@ -49,8 +49,8 @@
     "id": "mcp-responsibility",
     "url": "/mcp-gateways",
     "layout": "shell",
-    "click": ":text-is(\"提议归属\")",
-    "expect": "[aria-label=\"站内个人主体\"]"
+    "click": "[data-testid=mcp-owner-open]",
+    "expect": "[role=dialog]:visible [data-testid=mcp-responsibility-person]"
   },
   {
     "id": "cockpit-views",

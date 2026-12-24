@@ -29,6 +29,15 @@ def setup(env):
     pg.route(base + '/api/mcp/sessions/81', revoke_session)
 
 
+def open_more(pg):
+    pg.get_by_role('row').filter(has_text='截图会话').get_by_role('button', name='更多操作').click()
+    pg.wait_for_timeout(300)
+
+
+def before_click(env):
+    open_more(env['pg'])
+
+
 def after_screenshot(env):
     pg, vp, state = env['pg'], env['vp'], env['state']
     mcp_revoke_requests = state['mcp_revoke_requests']
@@ -36,9 +45,11 @@ def after_screenshot(env):
     modal.get_by_role('button', name='取消', exact=True).click()
     modal.wait_for(state='hidden')
     assert mcp_revoke_requests == [], '取消不能发出吊销请求'
-    pg.get_by_test_id('mcp-session-revoke-open').click()
+    open_more(pg)
+    pg.get_by_role('menuitem', name='吊销').click()
     modal.get_by_test_id('mcp-session-revoke-confirm').click()
     modal.wait_for(state='hidden')
-    pg.get_by_role('row').filter(has_text='截图会话').get_by_text('留审计', exact=True).wait_for()
-    assert mcp_revoke_requests == ['DELETE'], '确认必须软吊销一次并保留审计行'
+    pg.get_by_test_id('mcp-session-parts-revoked').click()
+    pg.get_by_role('row').filter(has_text='截图会话').get_by_text('已吊销', exact=True).wait_for()
+    assert mcp_revoke_requests == ['DELETE'], '确认必须软吊销一次，「已吊销」里还看得到它'
     print(f"  ✓ mcp-session-revoke@{vp['id']} 取消不写入，确认后软吊销并保留审计行")

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { App, Button, Checkbox, Drawer, Descriptions, Empty, Flex, Input, Select, Space, Switch, Tag, Tooltip, Typography } from 'antd';
-import { CopyOutlined, ExportOutlined, PlusOutlined, RightOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { CopyOutlined, ExportOutlined, PlusOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { ProTable } from '@ant-design/pro-components';
 import Markdown from 'react-markdown';
@@ -20,13 +20,6 @@ import type { WorkbenchDeleteParams } from './market/WorkbenchDeleteDialog';
 import AppDataDrawer from '../components/AppDataDrawer';
 import { PAGING } from '../paging';
 import WmPage from '../components/WmPage';
-
-const TYPE_COLORS = ['geekblue', 'green', 'gold', 'cyan', 'purple', 'volcano', 'magenta', 'orange'];
-function typeColor(key: string): string {
-  let sum = 0;
-  for (const ch of key) sum += ch.charCodeAt(0);
-  return TYPE_COLORS[sum % TYPE_COLORS.length];
-}
 
 export default function Market() {
   const { message } = App.useApp();
@@ -77,12 +70,6 @@ export default function Market() {
     });
   };
 
-  const categories = useMemo(() => {
-    const set = new Set<string>();
-    // 从 actionRef 缓存中收集不可靠，这里从表格请求回调里同步维护
-    return set;
-  }, []);
-
   const [allItems, setAllItems] = useState<Workbench[]>([]);
   const categoryOptions = useMemo(
     () => Array.from(new Set(allItems.map((w) => w.category).filter(Boolean))),
@@ -102,7 +89,7 @@ export default function Market() {
     const t = types.find((x) => x.key === key);
     return (
       <Tooltip title={t ? `${t.health_method} ${t.health_path} · ${t.expect_status == null ? '任意响应即在线' : `期望 ${t.expect_status}`}` : key}>
-        <Tag color={typeColor(key)}>{t?.name ?? key}</Tag>
+        <Tag>{t?.name ?? key}</Tag>
       </Tooltip>
     );
   };
@@ -128,7 +115,7 @@ export default function Market() {
     {
       title: '状态',
       dataIndex: 'last_status',
-      width: 120,
+      width: patrolOff ? 170 : 120,
       fixed: 'left',
       render: (_, w) => (
         <Flex vertical gap={0}>
@@ -140,11 +127,7 @@ export default function Market() {
             url={w.url}
             patrolOff={patrolOff}
           />
-          {w.last_checked_at ? (
-            patrolOff
-              ? <RelTime value={w.last_checked_at} suffix="检测过" />
-              : <RelTime value={w.last_checked_at} />
-          ) : null}
+          {w.last_checked_at && !patrolOff ? <RelTime value={w.last_checked_at} /> : null}
         </Flex>
       ),
     },
@@ -161,46 +144,18 @@ export default function Market() {
         </Space>
       ),
     },
-    { title: '类型', dataIndex: 'type', width: 130, render: (_, w) => typeTag(w.type) },
+    { title: '分类', dataIndex: 'category', width: 96, render: (_, w) => w.category || <Typography.Text type="secondary">-</Typography.Text> },
+    { title: '类型', dataIndex: 'type', width: 140, render: (_, w) => types.find((x) => x.key === w.type)?.name ?? w.type },
     {
       title: '服务地址',
       dataIndex: 'url',
-      width: 260,
-      ellipsis: true,
       render: (_, w) => (
-        <Space size={4}>
+        <Flex align="center" gap={4}>
           {accessTag(w)}
-          <Typography.Text className="wm-mono wm-caption wm-max-w-300" copyable={{ text: w.url }} ellipsis={{ tooltip: w.url }}>
-            {w.url}
-          </Typography.Text>
-        </Space>
+          {/* 「http://」省掉，留出地方给看得出是哪一个的那一段；复制的是整个地址 */}
+          <Typography.Text className="wm-mono wm-caption wm-flex-1" copyable={{ text: w.url }} ellipsis={{ tooltip: w.url }}>{w.url.replace(/^http:\/\//, '')}</Typography.Text>
+        </Flex>
       ),
-    },
-    {
-      title: '分类',
-      dataIndex: 'category',
-      width: 110,
-      render: (_, w) => (w.category ? <Tag>{w.category}</Tag> : <Typography.Text type="secondary">-</Typography.Text>),
-    },
-    {
-      title: '标签',
-      dataIndex: 'tags',
-      width: 160,
-      render: (_, w) => {
-        if (!w.tags?.length) return <Typography.Text type="secondary">-</Typography.Text>;
-        const shown = w.tags.slice(0, 2).map((t) => <Tag key={t}>{t}</Tag>);
-        const rest = w.tags.slice(2);
-        return (
-          <Space size={4} wrap>
-            {shown}
-            {rest.length ? (
-              <Tooltip title={rest.join('、')}>
-                <Tag>+{rest.length}</Tag>
-              </Tooltip>
-            ) : null}
-          </Space>
-        );
-      },
     },
     {
       title: '启用',
@@ -227,12 +182,12 @@ export default function Market() {
     {
       title: '操作',
       valueType: 'option',
-      width: 150,
+      width: 136,
       fixed: 'right',
       render: (_, w) => (
         <RowActions
           primary={[
-            <Link key="use" to={`/use/${w.id}`}><Button size="small" type="link" icon={<RightOutlined />}>使用</Button></Link>,
+            <Link key="use" to={`/use/${w.id}`}><Button size="small" type="link">使用</Button></Link>,
             <Button key="edit" size="small" type="link" disabled={!admin} data-testid="workbench-form-edit" onClick={() => openForm({ initial: w })}>编辑</Button>,
           ]}
           more={[
@@ -253,7 +208,8 @@ export default function Market() {
     <WmPage
       detail="管理工作台"
       wide
-      subTitle={admin ? '登记与发现各端口的 AI 工作台：类型 · 分类 · 在线状态' : '登记、编辑、停用由管理员来；要打开一个台，点那一行的「使用」'}
+      subTitle={!admin ? '登记、编辑、停用由管理员来；要打开一个台，点那一行的「使用」'
+        : patrolOff ? '没有开定期巡检，状态写的是上次测的结果；要看现在通不通，点「全部检测」' : '市场里登记的工作台，登记、编辑、停用、删除都在这里'}
       extra={(
         <Button
           type="primary"
@@ -288,7 +244,7 @@ export default function Market() {
           return { data, success: true };
         }}
         pagination={PAGING}
-        scroll={{ x: 'max-content' }}
+        scroll={{ x: 960 }}
         toolBarRender={() => [
           <Input.Search
             key="q"
@@ -328,9 +284,9 @@ export default function Market() {
             onChange={(v) => setFilters((f) => ({ ...f, status: v }))}
             options={[
               { value: 'all', label: '全部状态' },
-              { value: 'up', label: '在线' },
-              { value: 'down', label: '离线' },
-              { value: 'unknown', label: '未探测' },
+              { value: 'up', label: patrolOff ? '上次通' : '在线' },
+              { value: 'down', label: patrolOff ? '上次不通' : '离线' },
+              { value: 'unknown', label: patrolOff ? '没测过' : '未探测' },
             ]}
           />,
           <Checkbox
@@ -361,9 +317,10 @@ export default function Market() {
           >
             全部检测
           </Button>,
+          <Button key="reload" onClick={() => actionRef.current?.reload()}>刷新</Button>,
         ]}
         locale={{ emptyText: <Empty description="暂无工作台，点右上角「新增工作台」注册第一个" /> }}
-        options={{ reload: true, density: true, setting: true }}
+        options={false}
       />
 
       <Drawer
