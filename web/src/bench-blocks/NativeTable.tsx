@@ -1,8 +1,8 @@
 /** Page-owned table actions; the shared renderer still owns columns, pagination and cell formatting. */
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Collapse, Descriptions, Drawer, Spin, Tooltip, Typography } from 'antd';
+import { createContext, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Button, Collapse, Descriptions, Drawer, Input, Spin, Tooltip, Typography } from 'antd';
 import { DownloadOutlined, InfoCircleOutlined } from '@ant-design/icons';
-import { TableBlock, type TableBlockProps } from './Table';
+import { PAGE_ROWS, TableBlock, type TableBlockProps } from './Table';
 import { CellEditProvider, useCellEdit, type CellEditOptions } from './EditableCell';
 import { exportBenchTable, readBenchTableRow, type BenchTableDetail } from '../api';
 import { datasetDescriptionOf, tableReadError, type TableContext } from '../bench-table-view';
@@ -17,12 +17,14 @@ function RowDetailButton({ row }: { row: Row }) {
 }
 const rowDetail = (row: Row) => <RowDetailButton row={row} />;
 
-type NativeTableProps = Omit<TableBlockProps, 'edit'> & Omit<CellEditOptions, 'data'>;
+type NativeTableProps = Omit<TableBlockProps, 'edit' | 'find'> & Omit<CellEditOptions, 'data'>;
 
 export function NativeTable({ bench, context, disabled, editable, can_submit, onEdited, ...props }: NativeTableProps) {
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
   const [open, setOpen] = useState(false), [detail, setDetail] = useState<BenchTableDetail | null>(null), [error, setError] = useState('');
   const [reading, setReading] = useState(false);
+  // 在表里找：要翻页的表才给；字打得快时先跟上输入，表格随后跟上
+  const [find, setFind] = useState(''), asked = useDeferredValue(find);
   const seq = useRef(0), exportSeq = useRef(0), exporting = useRef(false);
   const { edit, editing, said } = useCellEdit({ bench, context, disabled, editable, can_submit, onEdited, data: props.data });
   const identity = JSON.stringify([bench, context, disabled === true]);
@@ -38,7 +40,7 @@ export function NativeTable({ bench, context, disabled, editable, can_submit, on
       const url = URL.createObjectURL(r.blob), a = document.createElement('a');
       a.href = url; a.download = `table-${context.view}-v${context.version}-${r.count}.csv`; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setNotice(`已生成 ${r.count} 行完整匹配结果（另含表头，不受当前分页限制）。`);
+      setNotice(`已生成 ${r.count} 行完整匹配结果（另含表头，不受当前分页${find.trim() ? '和「在表里找」' : ''}限制）。`);
     } finally { exporting.current = false; setBusy(false); }
   };
   const show = async (row: Row) => {
@@ -57,7 +59,11 @@ export function NativeTable({ bench, context, disabled, editable, can_submit, on
   const fields = (row: Record<string, unknown>, columns: {name:string;label?:string}[]) => columns.map((c, i) => ({ key: c.name, label: c.label || `第 ${i + 1} 列`, children: <span className="wm-prewrap wm-wrap-any">{row[c.name] === null || row[c.name] === undefined ? '未提供' : String(row[c.name])}</span> }));
   return <RowDetail.Provider value={detailAction}><CellEditProvider value={editing}>
     <TableBlock {...props}
-      extra={<Button size="small" icon={<DownloadOutlined />} disabled={disabled || !!props.error || !props.data} loading={busy} onClick={() => void download()}>导出全部匹配结果</Button>}
+      find={asked} extra={<>
+        {(props.data?.rows.length ?? 0) > (props.pageSize ?? PAGE_ROWS) || find ? <Input size="small" allowClear className="wm-bb-find" maxLength={100} placeholder="在表里找" aria-label={typeof props.title === 'string' ? `在「${props.title}」里找` : '在表里找'}
+          value={find} onChange={(e) => setFind(e.target.value)} /> : null}
+        <Button size="small" icon={<DownloadOutlined />} disabled={disabled || !!props.error || !props.data} loading={busy} onClick={() => void download()}>导出全部匹配结果</Button>
+      </>}
       rowActions={rowDetail} edit={edit} />
     <span role="status" className="wm-sr-only">{said}</span>
     {notice && <div role="status" className="wm-grid-full">{notice}</div>}

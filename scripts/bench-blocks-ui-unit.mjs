@@ -155,6 +155,18 @@ ok('文本、人、席位列不给宽度（分剩下的、超长省略）；宽�
 console.log('表格的表头');
 ok('有说明名用说明名；没有（空、空白、没给）写「第 N 列」，按页面上的次序，不露列名', v.tableHead(col('qty', 'integer', '件数'), 0) === '件数' && v.tableHead(col('qty', 'integer', ''), 2) === '第 3 列' && v.tableHead(col('qty', 'integer', '  '), 0) === '第 1 列' && v.tableHead(col('qty', 'integer'), 1) === '第 2 列');
 
+console.log('在表里找');
+{
+  const hit = (cells, find) => v.hasWords(v.findText(cells), v.findWords(find));
+  ok('空格隔开的几个词都要有，先后不限；多敲的空格不算；不分大小写', hit(['风机 20 号', '北区'], '北区 风机') && !hit(['风机 20 号', '南区'], '北区 风机') && hit(['SKU-A1', '北区'], '  sku-a1\t 北 ') && hit(['sku-a1'], 'SKU') && v.findWords(' \u3000 ').length === 0);
+  ok('字中间的空格、全角半角不计较', hit(['风机 20 号'], '风机20号') && hit(['ＳＫＵ－１（样品）'], 'sku-1(样') && hit(['1,234.50'], '１，２３４'));
+  ok('一个词不会跨着两格对上', !hit(['风机', '20 号'], '机2') && hit(['风机 20 号'], '机2'));
+  const note = (o) => v.tableNote({ found: null, sorted: false, rows: 200, truncated: false, ...o });
+  ok('表头下面那句：没在找、都显示全了就不说；找到几行；没找到', note({}) === '' && note({ sorted: true }) === '' && note({ found: 3 }) === '找到 3 行。' && note({ found: 0 }) === '没有找到。');
+  ok('没显示全：排、找、又找又排各说清只管显示出来的这些；都没有就不说', note({ truncated: true }) === '' && note({ truncated: true, sorted: true }) === '只在显示出来的 200 行里排，没显示的行不在内。'
+    && note({ truncated: true, found: 3 }) === '找到 3 行。只在显示出来的 200 行里找，没显示的行不在内。' && note({ truncated: true, found: 0, sorted: true }) === '没有找到。只在显示出来的 200 行里找和排，没显示的行不在内。');
+}
+
 console.log('点表头排序');
 {
   const K = (list) => list.map((x) => v.sortKey(x)), S = (list, desc) => v.sortRows(list, v.sortKey, desc), J = JSON.stringify;
