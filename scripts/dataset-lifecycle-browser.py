@@ -97,9 +97,9 @@ with sync_playwright() as p:
     expect(tip).to_be_hidden()
     check('两张表：在用有两个，已退役为空', retired.get_by_test_id('dataset-restore').count() == 0 and '没有已退役的数据集' in retired.inner_text())
     shot(pg, 'list-1440')
-    # #1287 走查：1024 宽时没定宽的那一列（在用的是「说明」，已退役的是「名称」）不被挤成 0 宽、逐字竖排；表格改为横向滚动
+    # #1287 走查：1024 宽时没定宽的那一列（在用的是「说明」，已退役的是「为什么退役」）不被挤成 0 宽、逐字竖排；表格改为横向滚动
     pg.set_viewport_size({'width': 1024, 'height': 768})
-    widths = pg.evaluate("""() => [['datasets-active', '说明'], ['datasets-retired', '名称']].map(([id, col]) => {
+    widths = pg.evaluate("""() => [['datasets-active', '说明'], ['datasets-retired', '为什么退役']].map(([id, col]) => {
       const t = document.querySelector('[data-testid=' + id + ']');
       const th = [...t.querySelectorAll('thead th')].find((x) => x.innerText.trim() === col);
       const row = t.querySelector('tbody tr.ant-table-row');
@@ -261,6 +261,20 @@ with sync_playwright() as p:
     expect(retired.get_by_test_id('dataset-restore')).to_have_count(1)
     check('退役成功：old_orders 移到已退役，行数照旧；在用只剩 used_orders', active.locator('[data-name=old_orders]').count() == 0
           and active.get_by_test_id('dataset-retire').count() == 1 and '2' in retired.locator('tr', has_text='old_orders').inner_text())
+    when = retired.locator('[data-testid=retired-when][data-name=old_orders]').inner_text()
+    check('已退役清单写明为什么退、什么时候退、谁退的', retired.locator('[data-testid=retired-reason][data-name=old_orders]').inner_text() == '合成：已废弃的旧表'
+          and pg.evaluate('() => new Date().toLocaleDateString()') in when and 'user:alpha' in when, when)
+    retired.locator('[data-testid=retired-when][data-name=old_orders] span').first.hover()
+    exact = pg.locator('.ant-tooltip:visible').last; exact.wait_for()
+    check('退役那一天悬停看得到准确时刻', pg.evaluate("(t) => Math.abs(Date.now() - Date.parse(t)) < 120000 && /:\\d\\d/.test(t)", exact.inner_text()), exact.inner_text())
+    pg.mouse.move(0, 0); exact.wait_for(state='hidden')
+    pg.set_viewport_size({'width': 1024, 'height': 768})
+    low = pg.evaluate("() => Math.round(document.querySelector('[data-testid=datasets-retired] tbody tr.ant-table-row').getBoundingClientRect().height)")
+    check('1024 宽：已退役那一行不被竖排撑高', 0 < low <= 80, low)
+    shot(pg, 'retired-1024'); pg.set_viewport_size({'width': 1093, 'height': 614})
+    edge = pg.evaluate("() => { const t = document.querySelector('[data-testid=datasets-retired]'); return [t.querySelector('.ant-table-content').getBoundingClientRect().right, t.querySelector('[data-testid=dataset-restore]').getBoundingClientRect().right].map(Math.round) }")
+    check('125% 缩放（1093 宽）：「恢复」整个在框里，不用横着拖', edge[1] <= edge[0], edge)
+    shot(pg, 'retired-1093'); pg.set_viewport_size({'width': 1440, 'height': 900}); shot(pg, 'retired-1440')
 
     print('三（续）、按操作号只读查询刚提交的退役回执与未命中提示')
     expect(pg.get_by_test_id('datasets-last-op')).to_be_visible()

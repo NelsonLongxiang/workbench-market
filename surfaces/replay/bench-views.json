@@ -6919,16 +6919,17 @@
           "id": "list-one",
           "route": "GET /api/bench-views/:bench/retired-datasets",
           "class": "normal",
-          "what": "退役之后清单里有它",
+          "what": "退役之后清单里有它，写着什么时候、谁、为什么",
+          "vary": { "datasets.0.retired_at": 60000 },
           "request": { "method": "GET", "path": "/api/bench-views/demo/retired-datasets", "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "306", "etag": "W/\"132-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "386", "etag": "W/\"182-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "bench": "demo",
               "can": { "describe": true, "drop": true, "snapshotRestore": true },
-              "datasets": [{ "name": "old_orders", "title": "订单", "row_count": 0, "data_bytes": 0, "revision": 2 }],
+              "datasets": [{ "name": "old_orders", "title": "订单", "row_count": 0, "data_bytes": 0, "revision": 2, "retired_at": 1893456000000, "retired_by": "user:alpha", "reason": "合成：回放" }],
               "dropped": [],
               "usage": { "limit": 50, "used": 2, "retired": 1, "by": { "used_orders": { "views": ["v"], "datasets": [] } } },
               "reads": { "since": null, "by": {} }
