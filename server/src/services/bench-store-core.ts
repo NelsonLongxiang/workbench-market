@@ -290,6 +290,13 @@ function normalizeColumnLineage(col: string, raw: unknown, at: string): LineageR
   return raw;
 }
 
+/** 改定义时点名要删的列（drop_columns）；没给就是一列都不删 */
+function dropNames(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.some((x) => typeof x !== 'string')) throw new BenchError('invalid', 'drop_columns 须为一组列名');
+  return raw as string[];
+}
+
 /** 把一份数据集定义核对并规范化（列名、类型、主键）；主键列一律必填 */
 function normalizeDataset(input: DatasetInput): { name: string; title: string; description: string | undefined; columns: ColumnDef[]; key: string[] } {
   if (!isObj(input)) throw new BenchError('invalid', '数据集定义须为对象');
@@ -1046,14 +1053,16 @@ export class BenchStoreCore {
   /**
    * 建数据集，或改已有数据集的列定义。
    * 加列、改显示名、改必填随时可以（改成必填或设主键前核对现有行）；删列是破坏性的，先自动留快照；改列的类型不支持（新建一列，由写入方重写数据）。
+   * 新定义里漏写的列就是要删的列：里面有数据就得在 opts.dropColumns 里点名，没点名整份不存。
+   * 只想加一列、columns 里只写了新列的调用，以前会把旧列连数据一起删掉，应答里虽有 removed，但没人看。
    */
   /**
    * opts.provenance：建的是公共区的数据集（带来源列，只能经公共区的写入口追加）。只在新建时给；
    * 已有的数据集不能改成带来源列，带来源列的也不能改回去——改它的列定义时来源列自动保留，调用方不用给（也给不了）。
    */
-  defineDataset(input: DatasetInput, ctx: WriteCtx, opts: { provenance?: boolean } = {}) {
+  defineDataset(input: DatasetInput, ctx: WriteCtx, opts: { provenance?: boolean; dropColumns?: unknown } = {}) {
     return this.tx(async () => {
-      const c = checkCtx(ctx), def = normalizeDataset(input);
+      const c = checkCtx(ctx), def = normalizeDataset(input), dropping = dropNames(opts.dropColumns);
       const old = (await this.load()).get(def.name), tbl = physTable(def.name), idx = 'ux_' + tbl;
       if (!old && (await this.conn.all('SELECT name FROM bs_dataset_lifecycle WHERE name = ?', [def.name])).length) {
         throw new BenchError('conflict', '这个数据集已退役，原名称仍保留');
@@ -1069,6 +1078,17 @@ export class BenchStoreCore {
       const oldBy = new Map(old.columns.map((x) => [x.name, x])), newBy = new Map(def.columns.map((x) => [x.name, x]));
       for (const x of def.columns) { const o = oldBy.get(x.name); if (o && o.type !== x.type) throw new BenchError('unsupported', `列 ${x.name} 的类型不能从 ${o.type} 改成 ${x.type}：新建一列，由写入方重写数据`); }
       const added = def.columns.filter((x) => !oldBy.has(x.name)), removed = old.columns.filter((x) => !newBy.has(x.name));
+      const both = dropping.filter((n) => newBy.has(n));
+      if (both.length) throw new BenchError('invalid', `drop_columns 里的 ${both.join('、')} 还写在 columns 里：要留就从 drop_columns 去掉，要删就从 columns 去掉`);
+      const unsaid = old.row_count > 0 ? removed.filter((x) => !dropping.includes(x.name)) : [];
+      if (unsaid.length) {
+        const n = (await this.conn.all(`SELECT ${unsaid.map((x, i) => `COUNT(${physCol(x.name)}) AS c${i}`).join(', ')} FROM ${tbl}`))[0];
+        const held = unsaid.map((x, i) => ({ name: x.name, n: Number(n['c' + i]) })).filter((x) => x.n > 0);
+        if (held.length) {
+          throw new BenchError('conflict', `没有存：columns 里少写了 ${held.slice(0, 5).map((x) => `${x.name}（${x.n} 行有值）`).join('、')}${held.length > 5 ? ` 等 ${held.length} 列` : ''}，照存会连数据一起删掉。`
+            + '要留就写回 columns（columns 要写全部要留的列）；确实要删，把列名写进 drop_columns 再存一次，删前自动留快照');
+        }
+      }
       const keyChanged = JSON.stringify(old.key) !== JSON.stringify(def.key);
       // 更新时省略说明表示「不动」：沿用旧值，不因此清空、也不因此判成 changed
       const nextDescription = def.description === undefined ? (old.description ?? '') : def.description;

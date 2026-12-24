@@ -360,7 +360,11 @@ export function registerBenchViewRoutes(app: HttpService, deps: BenchViewRouteDe
   // —— 数据集 ——
   app.get('/api/bench-views/:bench/datasets', { action: 'bench-store.dataset-list', kind: 'read', statusNotVerdict: NOT_VERDICT }, on('bench-store.dataset-list', async (_req, _res, s) => ({ datasets: await s.datasets() })));
   app.put('/api/bench-views/:bench/datasets/:name', { action: 'bench-store.dataset-define', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.dataset-define',
-    (req, _res, s, actor) => s.defineDataset({ ...(req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}), name: req.params.name }, ctxOf(req, actor, req.query.note))));
+    (req, _res, s, actor) => {
+      // drop_columns：点名要删的列，不是定义的一部分
+      const { drop_columns: dropColumns, ...def } = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      return s.defineDataset({ ...def, name: req.params.name }, ctxOf(req, actor, req.query.note), { dropColumns });
+    }));
   // 只改说明（#1287）：同一个定义权限；请求体 { description, base }，base 对不上 409
   app.put('/api/bench-views/:bench/datasets/:name/description', { action: 'bench-store.dataset-define', kind: 'write', statusNotVerdict: NOT_VERDICT }, on('bench-store.dataset-define',
     (req, _res, s, actor) => s.describeDataset(req.params.name, req.body, ctxOf(req, actor, req.query.note))));

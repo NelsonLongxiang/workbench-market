@@ -1489,6 +1489,42 @@
           }
         },
         {
+          "id": "define-drops-held",
+          "route": "PUT /api/bench-views/:bench/datasets/:name",
+          "class": "invalid",
+          "what": "少写了有数据的列、又没点名要删：409，整份不存",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/datasets/orders",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "title": "订单", "key": ["id"], "columns": [{ "name": "id", "type": "integer" }, { "name": "day", "type": "date" }, { "name": "region", "type": "text" }] }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "269", "etag": "W/\"10d-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "conflict", "message": "没有存：columns 里少写了 amount（4 行有值），照存会连数据一起删掉。要留就写回 columns（columns 要写全部要留的列）；确实要删，把列名写进 drop_columns 再存一次，删前自动留快照" }
+          }
+        },
+        {
+          "id": "define-drop-clash",
+          "route": "PUT /api/bench-views/:bench/datasets/:name",
+          "class": "invalid",
+          "what": "点名要删的列还写在 columns 里：400",
+          "request": {
+            "method": "PUT",
+            "path": "/api/bench-views/demo/datasets/orders",
+            "headers": { "x-forwarded-for": "198.51.100.7", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "title": "订单", "key": ["id"], "columns": [{ "name": "id", "type": "integer" }, { "name": "day", "type": "date" }, { "name": "region", "type": "text" }, { "name": "amount", "type": "decimal" }], "drop_columns": ["amount"] }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "145", "etag": "W/\"91-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "invalid", "message": "drop_columns 里的 amount 还写在 columns 里：要留就从 drop_columns 去掉，要删就从 columns 去掉" }
+          }
+        },
+        {
           "id": "writes-anon",
           "route": "GET /api/bench-views/:bench/datasets/:name/writes",
           "class": "unauthorized",

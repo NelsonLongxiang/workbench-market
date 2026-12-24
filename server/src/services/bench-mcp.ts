@@ -430,7 +430,7 @@ export async function runBenchTool(s: BenchStore, toolName: string, input: unkno
     }
     case 'view_versions': return { versions: await s.viewVersions() };
     case 'view_diff': return { diff: await s.diffViews(need(int(a.a), 'a（版本号）'), need(int(a.b), 'b（版本号）')) };
-    case 'dataset_define': return s.defineDataset(a.definition as never, ctx);
+    case 'dataset_define': return s.defineDataset(a.definition as never, ctx, { dropColumns: a.drop_columns });
     case 'dataset_replace': return s.replace(dataset(), a.rows as never, ctx);
     case 'dataset_upsert': return s.upsert(dataset(), a.rows as never, ctx);
     case 'dataset_append': return s.append(dataset(), a.rows as never, ctx);
