@@ -183,7 +183,7 @@ try {
       dataset_define: (t) => {
         const c = JSON.parse(J(t));
         c.description = c.description.replace('；数据集说明写 description（用途/来源/口径/维护方），可以不写', '')
-          .replace('改它的列。改列要给完整的新定义：columns 写全部要留的列，不能只写新加的；要删有数据的列，把列名写进 drop_columns。', '改它的列（给完整的新定义）。');
+          .replace('（给完整的新定义：columns 写全部要留的列，不能只写新加的）。要删有数据的列，把列名写进 drop_columns。', '（给完整的新定义）。');
         delete c.input_schema.properties.drop_columns; // 漏写的列里有数据，得点名才删
         delete c.input_schema.properties.definition.properties.description;
         // #1247：列定义多了 ref（写前引用守卫）。放回基准时把这一项从列的 properties 里去掉。
