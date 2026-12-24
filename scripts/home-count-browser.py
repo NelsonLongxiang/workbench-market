@@ -31,15 +31,15 @@ def three(pg):
     badge = pg.locator('[data-testid=nav-pending]')
     summary = pg.locator('[data-testid=home-summary]').inner_text()
     m = re.search(r'有 (\d+) 件等你拍板', summary)
-    head = pg.locator('.wm-sec-h .wm-sec-n').first.inner_text().strip()
-    return (int(badge.inner_text()) if badge.count() else 0, int(m.group(1)) if m else 0, int(head), summary)
+    head = pg.locator('[data-testid=home-decide-n]')  # 一件也没有时首屏给「接着用」，不摆「等你拍板 0」这一段
+    return (int(badge.inner_text()) if badge.count() else 0, int(m.group(1)) if m else 0, int(head.inner_text()) if head.count() else 0, summary)
 def open_home(b, session):
     ctx = b.new_context(viewport={'width': 1440, 'height': 900})
     ctx.add_cookies([{'name': 'session_id', 'value': session, 'url': M}])
     pg = ctx.new_page(); pg.set_default_timeout(10000); pg.goto(M + '/')
     pg.wait_for_selector('[data-testid=home-summary]')
     # 等全景与侧栏各自的 /api/attention、/api/auth/me 都回来并画出摘要和人名，再等网络静下来和两帧绘制
-    soft(lambda: pg.wait_for_function("() => document.querySelector('.wm-sec-h .wm-sec-n') && !document.querySelector('.wm-home .ant-skeleton') && !document.querySelector('[data-testid=home-decide-loading]') && (document.querySelector('[data-testid=home-summary]')?.textContent || '').trim().length > 0 && (document.querySelector('[data-testid=wm-me-name]')?.textContent || '').trim().length > 0", timeout=10000))
+    soft(lambda: pg.wait_for_function("() => document.querySelector('.wm-home .wm-sec-h, [data-testid=home-start]') && !document.querySelector('.wm-home .ant-skeleton') && !document.querySelector('[data-testid=home-decide-loading]') && (document.querySelector('[data-testid=home-summary]')?.textContent || '').trim().length > 0 && (document.querySelector('[data-testid=wm-me-name]')?.textContent || '').trim().length > 0", timeout=10000))
     soft(lambda: pg.wait_for_load_state('networkidle', timeout=10000)); painted(pg)
     return ctx, pg
 
@@ -159,7 +159,10 @@ with sync_playwright() as p:
     pg.goto(M + '/')
     soft(lambda: pg.locator('[data-testid=home-empty-market]').wait_for(timeout=10000))
     go = pg.locator('[data-testid=home-empty-market]')
-    check('全景空着时给一个去处：去工作台市场', go.count() == 1 and '眼下没有要你拍板的' in pg.locator('.wm-home-box').inner_text(), pg.locator('.wm-home').inner_text())
+    whole = pg.locator('main').inner_text()
+    check('一件也没有、也没开过台：「没有要你拍板的」只说一遍，给一个主按钮去工作台市场，不摆「等你拍板 0」和空的图',
+          go.count() == 1 and whole.count('眼下没有要你拍板的') == 1 and pg.locator('[data-testid=home-decide-n], main .ant-empty').count() == 0
+          and pg.locator('main .ant-btn-primary, main .wm-go-btn').count() == 1, whole)
     if go.count() == 1:
         go.click(); soft(lambda: pg.wait_for_url(M + '/market', timeout=10000))
     check('点了就到工作台市场', pg.evaluate('location.pathname') == '/market', pg.evaluate('location.pathname'))
@@ -291,7 +294,7 @@ with sync_playwright() as p:
     pg.goto(M + '/attention?view=cards'); pg.wait_for_selector('[data-testid=attention-more]')
     check('AI 员工的提问没列全：/attention 总结句下面写一句「还有更多没列出来」，不用警示色', '还有更多没列出来' in pg.locator('[data-testid=attention-more]').inner_text() and pg.locator('.ant-alert-warning, .ant-alert-error').count() == 0)
     pg.goto(M + '/'); pg.wait_for_selector('[data-testid=home-more]')
-    check('全景：总结句下面也写这一句', '还有更多没列出来' in pg.locator('[data-testid=home-more]').inner_text())
+    check('全景：总结句下面也写这一句；只有一类时不摆分类格', '还有更多没列出来' in pg.locator('[data-testid=home-more]').inner_text() and pg.locator('[data-testid=home-tiles]').count() == 0)
     ctx.close()
     ctx, pg = open_with_sources({'seat-asks': {}})
     # 证明列全时不出现「还有更多」：more 与 summary 在同一次状态更新里渲染，等 summary 画出非加载文案后再等两帧

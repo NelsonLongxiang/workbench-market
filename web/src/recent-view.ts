@@ -1,4 +1,4 @@
-/** 全景的「最近打开」：这个人在这个浏览器里开过哪些台，点一下接着用。只存在本机浏览器里，服务端不记；
+/** 全景的「接着用」：这个人在这个浏览器里开过哪些台，点一下回到原处。只存在本机浏览器里，服务端不记；
  *  按登录的人分：退出登录就清掉；没退出、换了一个人，上一个人的不显示，他一打开什么就整份换掉。这里只有纯函数，读写在 components/Recent.tsx。 */
 
 import type { BenchEntry } from './api';
@@ -14,8 +14,9 @@ export interface RecentItem {
 }
 
 export const RECENT_KEY = 'wm.recent';
-/** 全景上一行放得下的个数；再早的不留 */
-export const RECENT_MAX = 5;
+/** 全景首屏放得下的个数：最近那一个放大，下面六个；再早的不留。有事等着拍板时只列前三个 */
+export const RECENT_MAX = 7;
+export const RECENT_BESIDE = 3;
 
 /** 存的东西要拿来当链接：只认「打开一个台」这一种地址，别的一律不收 */
 const USE_PATH = /^\/use\/([^/?#\s]+)(?:\/[^/?#\s]+)?$/;

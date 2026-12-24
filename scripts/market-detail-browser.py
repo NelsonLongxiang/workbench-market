@@ -365,23 +365,19 @@ with sync_playwright() as p:
     pg.route(re.compile(r'/api/cockpits$'), fake(200, [
         {'id': 101, 'name': '合成空驾驶舱', 'description': '', 'panels': []},
         {'id': 102, 'name': '合成驾驶舱（演示）', 'description': '', 'panels': [{'kind': 'tasks'}]},
+        {'id': 103, 'name': '合成产线驾驶舱', 'description': '', 'panels': [{'kind': 'tasks'}]},
     ]))
     pg.goto(M + '/market?k=流程')
     cards = pg.get_by_test_id('mkt-card')
     cards.filter(has_text='合成正式流程').wait_for()
     nav = pg.get_by_role('navigation', name='我的驾驶舱')
-    empty_link = nav.get_by_role('link', name='合成空驾驶舱 · 空')
-    empty_link.wait_for()
-    check('#1229 默认目录和侧栏隐藏测试和演示，已知零面板写「空」',
-          cards.count() == 2 and empty_link.get_attribute('href') == '/cockpit/101'
-          and nav.locator('a[href="/cockpit/102"]').count() == 0)
+    nav.get_by_role('link', name='合成产线驾驶舱', exact=True).wait_for()
+    check('#1229 默认目录和侧栏隐藏测试和演示；空的驾驶舱也不占菜单',
+          cards.count() == 2 and nav.get_by_role('link').all_inner_texts() == ['合成产线驾驶舱'], nav.inner_text())
     pg.locator('main').get_by_role('checkbox', name='显示测试与演示').check()
     cards.filter(has_text='合成探测流程').wait_for()
-    nav.get_by_role('checkbox', name='显示测试与演示').check()
-    demo_link = nav.get_by_role('link', name='合成驾驶舱（演示）', exact=True)
-    demo_link.wait_for()
-    check('#1229 打开开关可找回演示和测试，非空舱不标空',
-          cards.count() == 4 and demo_link.get_attribute('href') == '/cockpit/102')
+    check('#1229 打开开关可找回演示和测试；侧栏里没有另一个开关',
+          cards.count() == 4 and nav.get_by_role('checkbox').count() == 0)
     pg.get_by_role('checkbox', name='只看待补说明').check()
     check('#1229 说明筛选只保留待补卡片',
           cards.count() == 1 and '合成流程待维护' in cards.first.inner_text())

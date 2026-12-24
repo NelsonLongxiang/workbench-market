@@ -296,7 +296,7 @@ with sync_playwright() as p:
     ctx.route('**/api/attention', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'items': [], 'counts': {'total': 0, 'by_category': {}}, 'sources': {'a2a-decisions': {'label': '团队的决策卡', 'visible': False}}})))
     pg = ctx.new_page(); pg.set_default_timeout(10000)
     visit(pg, '/')
-    check('非属主（这个来源不可见）：全景「等你拍板」0 件，侧栏不出计数，没有决策卡', pg.locator('[data-testid=home-decide-n]').inner_text().strip() == '0' and pg.locator('[data-testid=nav-pending]').count() == 0 and pg.locator('[data-testid=decision-host-go]').count() == 0)
+    check('非属主（这个来源不可见）：全景说没有要拍板的、不摆那一段，侧栏不出计数，没有决策卡', '眼下没有要你拍板的' in pg.locator('[data-testid=home-summary]').inner_text() and pg.locator('[data-testid=home-decide-n]').count() == 0 and pg.locator('[data-testid=nav-pending]').count() == 0 and pg.locator('[data-testid=decision-host-go]').count() == 0)
     ctx.close()
     b.close()
 print(f'approval-gate-browser: {ok} passed / {fail} failed'); sys.exit(1 if fail else 0)

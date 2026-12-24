@@ -3,13 +3,13 @@
  *  入口数据只来自 nav.tsx；AI 员工列表、在岗数、搜索等接口有了再加（不放占位）。 */
 import { Fragment, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Alert, Button, Checkbox, Dropdown, Popover } from 'antd';
-import { PlusOutlined, SettingOutlined } from '@ant-design/icons';
+import { Alert, Button, Dropdown, Popover } from 'antd';
+import { SettingOutlined } from '@ant-design/icons';
 import { NAV_GROUPS, findNav } from '../nav';
-import { ATTENTION_CHANGED, canCreateCockpit, getAttention, getAuthMe, listCockpitsShared } from '../api';
+import { ATTENTION_CHANGED, getAttention, getAuthMe, listCockpitsShared } from '../api';
 import { answerChoices, attentionReadState, decideCount, type AttentionItem } from '../attention-view';
 import type { Cockpit } from '../types';
-import { cockpitDirectory } from '../market-view';
+import { menuCockpits } from '../market-view';
 import { IDENTITY_DOWN_TEXT, identityDown, retryIdentityNow, subscribeIdentity } from '../identity-status';
 import { personLabel } from '../people';
 import { dataCenterHref } from '../site-switch';
@@ -37,15 +37,12 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
   const [pending, setPending] = useState<Pending>(null);
   const down = useSyncExternalStore(subscribeIdentity, identityDown);
   const [cockpits, setCockpits] = useState<Cockpit[] | null>(null);
-  const [showTestDemo, setShowTestDemo] = useState(false);
   /** 用户卡上的名字：有显示名用显示名，没有再退登录名（people.ts 同一个取名函数） */
   /** undefined = 还在问是谁（不写「未登录」，不先说一句否定的话）；null = 问过了，没登录 */
   const [login, setLogin] = useState<string | null | undefined>(undefined);
   const [owner, setOwner] = useState(false);
   const [meOpen, setMeOpen] = useState(false);
-  /** 能新建驾驶舱的人才看得到「+」：别人点过去只会看到一句「你只能看」。口令输入、清掉之后重问 */
-  const [canCreate, setCanCreate] = useState(false);
-  // 角标随换页、换身份刷新；驾驶舱和登录身份只在进来时读一次
+  // 角标随换页、换身份刷新；驾驶舱在进出驾驶舱页时重读（刚建的、刚摆上面板的跟着进菜单）；登录身份只在进来时读一次
   // 角标 = 轮到你、能当场办的件数，和全景的总结句、「等你拍板」的数是同一个函数算的
   // 一个 effect 管两件事：换页、换身份时读一次；页面上办完一件（卡片会广播 wm-attention-changed）再读一次。
   // 监听写在同一个 effect 里、依赖带上 admin：分开写、依赖留空时，监听拿到的是第一次渲染的 admin，办完一件角标会被算成 0
@@ -57,8 +54,8 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
     return () => { live = false; window.removeEventListener(ATTENTION_CHANGED, read); };
   }, [pathname, admin]);
   // 接口给的不是数组（出错、被拦、形状不对）就不显示这一块，别让侧栏把整页带崩
-  useEffect(() => { listCockpitsShared().then((x) => setCockpits(Array.isArray(x) ? x : null), () => setCockpits(null)); }, [admin]);
-  useEffect(() => { let live = true; void canCreateCockpit().then((v) => { if (live) setCanCreate(v); }); return () => { live = false; }; }, [admin]);
+  const inCockpit = pathname.startsWith('/cockpit');
+  useEffect(() => { listCockpitsShared().then((x) => setCockpits(Array.isArray(x) ? x : null), () => setCockpits(null)); }, [admin, inCockpit]);
   useEffect(() => {
     void getAuthMe().then((m) => {
       setLogin(m?.authenticated ? personLabel({ principal: m.login ?? '', display_name: m.display_name }) || null : null);
@@ -66,7 +63,7 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
     });
   }, []);
 
-  const shownCockpits = cockpitDirectory(cockpits ?? [], showTestDemo);
+  const shownCockpits = menuCockpits(cockpits ?? [], Number(/^\/cockpit\/(\d+)/.exec(pathname)?.[1]));
   const groups = NAV_GROUPS.filter((g) => !g.admin && !g.hidden);
   const adminPages = NAV_GROUPS.filter((g) => g.admin).flatMap((g) => g.pages);
   return (
@@ -87,15 +84,13 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
             <NavItem to={p.path} icon={p.icon} name={p.name} on={current?.page.path === p.path} count={p.path === '/' ? pending : null} />
           </Fragment>)}
         </nav>)}
-        {cockpits && <nav aria-label="我的驾驶舱">
-          <div className="wm-nav-sec"><span>我的驾驶舱</span>{canCreate && <Link to="/cockpit" aria-label="新建或管理驾驶舱" className="wm-nav-sec-act"><PlusOutlined /></Link>}</div>
-          {cockpits.length > 0 && <div className="wm-nav-sub"><Checkbox checked={showTestDemo} onChange={e => setShowTestDemo(e.target.checked)}>显示测试与演示</Checkbox></div>}
-          {shownCockpits.length === 0
-            ? <span className="wm-nav-sub wm-nav-empty">{cockpits.length ? '没有正式驾驶舱' : '还没有驾驶舱'}</span>
-            : shownCockpits.map(({ cockpit: c, empty }) => <Link key={c.id} to={`/cockpit/${c.id}`} className={pathname === `/cockpit/${c.id}` ? 'wm-nav-sub on' : 'wm-nav-sub'}>{c.name}{empty && <span className="wm-mkt-caption"> · 空</span>}</Link>)}
+        {/* 只放点进去有东西的；一个也没有就不占地方。新建、空的、演示的都在上面的「驾驶舱」页 */}
+        {shownCockpits.length > 0 && <nav aria-label="我的驾驶舱">
+          <div className="wm-nav-sec">我的驾驶舱</div>
+          {shownCockpits.map((c) => <Link key={c.id} to={`/cockpit/${c.id}`} className={pathname === `/cockpit/${c.id}` ? 'wm-nav-sub on' : 'wm-nav-sub'}>{c.name}</Link>)}
         </nav>}
         <div className="wm-side-foot">
-          {admin && adminPages.length > 0 && <Dropdown placement="topLeft" trigger={['click', 'hover']} menu={{ items: adminPages.map((p) => ({ key: p.path, icon: p.icon, label: <Link to={p.path}>{p.name}</Link> })) }}>
+          {admin && adminPages.length > 0 && <Dropdown placement="topLeft" trigger={['click']} menu={{ items: adminPages.map((p) => ({ key: p.path, icon: p.icon, label: <Link to={p.path}>{p.name}</Link> })) }}>
             <button type="button" className={current && adminPages.some((p) => p.path === current.page.path) ? 'wm-nav-item on' : 'wm-nav-item'} data-testid="nav-admin">
               <span className="wm-nav-icon"><SettingOutlined /></span><span>设置 / 管理</span>
             </button>

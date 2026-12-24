@@ -1,6 +1,6 @@
 """外壳浏览器回归（产品化原型 3fbfd0b 的新外壳，#571）；由 scripts/sider-menu-browser.mjs 起合成实例后调用，参数为配置 JSON 路径。
 断言：旧路由直接打开仍可用 · 侧栏主入口八个按序（原型七个加上先保留的「团队」）、各有专属图标 · 侧栏文字对比度 ≥4.5 · 「全景」角标 = 轮到你且能当场办的条数（别处处理的不算）·
-我的驾驶舱列出驾驶舱并可跳转 · 「设置 / 管理」只对管理员出现、点开五项可跳转 · 用户卡点开是弹出层（口令在里面）·
+我的驾驶舱只列摆了面板的和正开着的、可跳转 · 「设置 / 管理」只对管理员出现、鼠标停着再点也打得开、点开五项可跳转 · 用户卡点开是弹出层（口令在里面）·
 / 是全景 · 没有「旧版页面」菜单 · 控制面没口令也看不到管理入口。"""
 import json, sys, urllib.request
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
@@ -71,17 +71,16 @@ with sync_playwright() as p:
     check('当前页在侧栏有选中态', pg.locator('[data-testid="nav-/"].on').count() == 1)
     check('没有「旧版页面」菜单', '旧版页面' not in pg.locator(SIDE).inner_text())
     check('没口令：侧栏没有「设置 / 管理」', pg.locator('[data-testid=nav-admin]').count() == 0)
-    # 不能新建驾驶舱的人看不到「+」：点过去只会看到一句「你只能看」
-    soft(lambda: pg.wait_for_load_state('networkidle', timeout=10000)); painted(pg)
-    PLUS = f'{SIDE} [aria-label="新建或管理驾驶舱"]'
-    check('没口令：「我的驾驶舱」旁边没有「+」', pg.locator(f'{SIDE} nav[aria-label="我的驾驶舱"]').count() == 1 and pg.locator(PLUS).count() == 0)
-    # 我的驾驶舱
-    ck = pg.locator(f'{SIDE} nav[aria-label="我的驾驶舱"] a', has_text=cfg['cockpit_name'])
-    try: ck.first.wait_for(timeout=10000)  # 驾驶舱列表是进页面后才读的
-    except Exception: pass
-    check('「我的驾驶舱」列出驾驶舱', ck.count() == 1, pg.locator(SIDE).inner_text())
-    ck.first.click(); pg.wait_for_url(M + f"/cockpit/{cfg['cockpit']}")
-    check('点驾驶舱跳到它的详情', pg.evaluate('location.pathname') == f"/cockpit/{cfg['cockpit']}")
+    # 我的驾驶舱：合成实例里有两个，一个摆了面板，一个是空的
+    ck = pg.locator(f'{SIDE} nav[aria-label="我的驾驶舱"] a')
+    soft(lambda: ck.first.wait_for(timeout=10000))  # 驾驶舱列表是进页面后才读的
+    check('「我的驾驶舱」只列摆了面板的；没有勾选框、「+」、「· 空」', ck.all_inner_texts() == ['旧布局舱'] and pg.locator(f'{SIDE} input').count() == 0 and '空' not in pg.locator(SIDE).inner_text(), pg.locator(SIDE).inner_text())
+    if ck.count(): ck.first.click(); soft(lambda: pg.wait_for_url(M + f"/cockpit/{cfg['legacy_cockpit']}"))
+    check('点驾驶舱跳到它的详情，菜单里是选中的', pg.evaluate('location.pathname') == f"/cockpit/{cfg['legacy_cockpit']}" and pg.locator(f'{SIDE} nav[aria-label="我的驾驶舱"] a.on').all_inner_texts() == ['旧布局舱'])
+    pg.goto(M + f"/cockpit/{cfg['cockpit']}"); soft(lambda: pg.locator(f'{SIDE} a.wm-nav-sub.on').wait_for(timeout=10000))
+    check('空的那个：开着的时候才在菜单里', sorted(ck.all_inner_texts()) == sorted(['旧布局舱', cfg['cockpit_name']]) and pg.locator(f'{SIDE} a.wm-nav-sub.on').all_inner_texts() == [cfg['cockpit_name']], ck.all_inner_texts())
+    pg.locator('[data-testid="nav-/cockpit"]').click(); soft(lambda: pg.get_by_role('main').get_by_text(cfg['cockpit_name']).wait_for(timeout=10000))
+    check('「驾驶舱」页里两个都在', all(pg.get_by_role('main').get_by_text(n, exact=True).count() == 1 for n in ('旧布局舱', cfg['cockpit_name'])))
     # 用户卡 → 弹出层 → 口令
     pg.goto(M + '/'); pg.wait_for_selector(SIDE)
     pg.locator('[data-testid=wm-me]').click()
@@ -94,8 +93,6 @@ with sync_playwright() as p:
     pg.keyboard.press('Escape'); pg.mouse.click(900, 450)  # 关掉用户卡弹出层：等它真收起来
     soft(lambda: pg.wait_for_function("() => ![...document.querySelectorAll('.ant-popover')].some((e) => !e.classList.contains('ant-popover-hidden') && e.getBoundingClientRect().width > 0)"))
     check('有口令：侧栏底部出现「设置 / 管理」', pg.locator('[data-testid=nav-admin]').count() == 1)
-    soft(lambda: pg.locator(PLUS).wait_for(timeout=10000))
-    check('有口令：「我的驾驶舱」旁边出现「+」，通到驾驶舱页', pg.locator(PLUS).count() == 1 and pg.locator(PLUS).get_attribute('href') == '/cockpit')
     # 角标 = 轮到这个身份、能当场办的条数；合成实例里的 25 条统一待办没有当场的答法，不该算进去
     want, total = attention_count(TOK)
     # 换了身份，角标要重读一次：等角标的数变成该有的数（等不到由下面的断言带着当时的值报）
@@ -103,7 +100,8 @@ with sync_playwright() as p:
     got = pg.locator('[data-testid=nav-pending]')
     got_n = int(got.inner_text()) if got.count() else 0
     check(f'「全景」角标 = 轮到你且能当场办的条数（{got_n} / {want}；关注共 {total} 条，别处处理的不算）', total > 0 and got_n == want and want < total, (got_n, want, total))
-    # 设置 / 管理：五项，点了跳转
+    # 设置 / 管理：五项，点了跳转。鼠标先停在上面一会儿再点（人就是这么点的）：要打开，不是把自己弹出来的又收回去
+    pg.locator('[data-testid=nav-admin]').hover(); pg.wait_for_timeout(500)
     pg.locator('[data-testid=nav-admin]').click()
     OPEN_MENU = '.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item'
     pg.locator(OPEN_MENU, has_text='类型管理').first.wait_for(); settled(pg, OPEN_MENU)

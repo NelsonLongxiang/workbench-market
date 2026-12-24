@@ -101,30 +101,30 @@ ok('没列全的那句：说清只列了最早的一批、还有更多，不说�
   ok('清退：前端没有哪个文件再读 /api/lifecycle（事项列表、事项详情也不再取线和阶段的名字）', files.length > 50 && readers.length === 0, readers.join(' '));
 }
 
-// 全景的「最近打开」：存在本机浏览器里的那一小段，读出来先核一遍再当链接用
+// 全景的「接着用」：存在本机浏览器里的那一小段，读出来先核一遍再当链接用
 {
   const it = (path, name = '合成台', view = '', at = 1) => ({ path, name, view, at });
   const kept = [it('/use/12'), it('/use/9/rows', '合成巡检台', '巡检明细')];
   const raw = recentText('user:alpha', kept);
-  ok('最近打开：这个人存的原样读回来；换一个人、没登录都是空的', JSON.stringify(parseRecent(raw, 'user:alpha')) === JSON.stringify(kept)
+  ok('接着用：这个人存的原样读回来；换一个人、没登录都是空的', JSON.stringify(parseRecent(raw, 'user:alpha')) === JSON.stringify(kept)
     && parseRecent(raw, 'user:beta').length === 0 && parseRecent(raw, '').length === 0 && parseRecent(recentText('', kept), '').length === 0);
-  ok('最近打开：没存过、存坏了、形状不对，都当没有，不抛错', [null, '', '{', 'null', '7', '[]', '{"who":"user:alpha"}', '{"who":"user:alpha","list":{}}', '{"who":"user:alpha","list":[null,1,"x",{}]}'].every((r) => { try { return parseRecent(r, 'user:alpha').length === 0; } catch { return false; } }));
+  ok('接着用：没存过、存坏了、形状不对，都当没有，不抛错', [null, '', '{', 'null', '7', '[]', '{"who":"user:alpha"}', '{"who":"user:alpha","list":{}}', '{"who":"user:alpha","list":[null,1,"x",{}]}'].every((r) => { try { return parseRecent(r, 'user:alpha').length === 0; } catch { return false; } }));
   const bad = ['javascript:alert(1)', '//evil.example/use/1', 'https://evil.example/use/1', '/use/', '/use/1/2/3', '/use/1?x=1', '/use/1#x', '/login', '/use/1 2', ''];
-  ok('最近打开：只认「打开一个台」这种站内地址，别的不当链接', parseRecent(recentText('user:alpha', bad.map((p) => it(p))), 'user:alpha').length === 0
+  ok('接着用：只认「打开一个台」这种站内地址，别的不当链接', parseRecent(recentText('user:alpha', bad.map((p) => it(p))), 'user:alpha').length === 0
     && parseRecent(recentText('user:alpha', [it('/use/1', ' '), { ...it('/use/2'), at: null }, { ...it('/use/3'), view: 3 }, it('/use/4')]), 'user:alpha').map((x) => x.path).join() === '/use/4');
   const many = Array.from({ length: 9 }, (_, i) => it(`/use/${i}`));
-  ok(`最近打开：最多留 ${RECENT_MAX} 个`, parseRecent(recentText('user:alpha', many), 'user:alpha').length === RECENT_MAX && RECENT_MAX === 5);
-  const after = many.slice(0, 5).reduce((l, x) => withRecent(l, x), []);
-  ok('最近打开：刚打开的排最前，满了挤掉最早的那个', after.map((x) => x.path).join() === '/use/4,/use/3,/use/2,/use/1,/use/0' && withRecent(after, it('/use/7')).map((x) => x.path).join() === '/use/7,/use/4,/use/3,/use/2,/use/1');
+  ok(`接着用：最多留 ${RECENT_MAX} 个`, parseRecent(recentText('user:alpha', many), 'user:alpha').length === RECENT_MAX && RECENT_MAX === 7);
+  const after = many.slice(0, 7).reduce((l, x) => withRecent(l, x), []);
+  ok('接着用：刚打开的排最前，满了挤掉最早的那个', after.map((x) => x.path).join() === '/use/6,/use/5,/use/4,/use/3,/use/2,/use/1,/use/0' && withRecent(after, it('/use/7')).map((x) => x.path).join() === '/use/7,/use/6,/use/5,/use/4,/use/3,/use/2,/use/1');
   const again = withRecent(after, it('/use/2/rows', '合成台', '明细', 9));
-  ok('最近打开：同一个台只留一条，记最后停的那一份视图', again.length === 5 && again[0].path === '/use/2/rows' && again.filter((x) => x.path.startsWith('/use/2')).length === 1 && withRecent(again, it('/use/22')).some((x) => x.path === '/use/2/rows'));
-  ok('最近打开：打不开的拿掉，不管记的是哪一份视图；别的台不动', withoutRecent(again, '/use/2').map((x) => x.path).join() === '/use/4,/use/3,/use/1,/use/0' && withoutRecent(again, '/use/99').length === 5);
+  ok('接着用：同一个台只留一条，记最后停的那一份视图', again.length === 7 && again[0].path === '/use/2/rows' && again.filter((x) => x.path.startsWith('/use/2')).length === 1 && withRecent(again, it('/use/22')).some((x) => x.path === '/use/2/rows'));
+  ok('接着用：打不开的拿掉，不管记的是哪一份视图；别的台不动', withoutRecent(again, '/use/2').map((x) => x.path).join() === '/use/6,/use/5,/use/4,/use/3,/use/1,/use/0' && withoutRecent(again, '/use/99').length === 7);
   const entry = { bench: { slug: 'synth', title: '合成·巡检台', workbench_id: 42 }, title: '合成巡检总览', version: 1, default_view: 'board', views: [{ key: 'board', title: '看板' }, { key: 'a b/c', title: '明细' }, { key: 'reports', title: '报告表' }], can: {} };
   const at = (e, id, v) => JSON.stringify(recentOfView(e, id, v));
-  ok('最近打开：停在默认那一份只记台名；停在别的视图记到那一份；叫 reports 的视图和报告页撞名，只记到台', at(entry, 'synth', 'board') === JSON.stringify({ path: '/use/42', label: '合成·巡检台', view: '' })
+  ok('接着用：停在默认那一份只记台名；停在别的视图记到那一份；叫 reports 的视图和报告页撞名，只记到台', at(entry, 'synth', 'board') === JSON.stringify({ path: '/use/42', label: '合成·巡检台', view: '' })
     && at(entry, '42', 'a b/c') === JSON.stringify({ path: '/use/42/a%20b%2Fc', label: '合成·巡检台', view: '明细' }) && at(entry, '42', 'reports') === JSON.stringify({ path: '/use/42', label: '合成·巡检台', view: '' }));
-  ok('最近打开：没有卡片的台用台标识；视图认不出就只记到台', at({ ...entry, bench: { ...entry.bench, workbench_id: null } }, 'synth', 'board') === JSON.stringify({ path: '/use/synth', label: '合成·巡检台', view: '' }) && at(entry, '42', 'gone') === at(entry, '42', 'board'));
-  ok('最近打开：台页记下的地址都能读回来', [['synth', 'board'], ['42', 'a b/c']].every(([id, v]) => { const m = recentOfView(entry, id, v); return parseRecent(recentText('user:alpha', [it(m.path, m.label, m.view)]), 'user:alpha').length === 1; }));
+  ok('接着用：没有卡片的台用台标识；视图认不出就只记到台', at({ ...entry, bench: { ...entry.bench, workbench_id: null } }, 'synth', 'board') === JSON.stringify({ path: '/use/synth', label: '合成·巡检台', view: '' }) && at(entry, '42', 'gone') === at(entry, '42', 'board'));
+  ok('接着用：台页记下的地址都能读回来', [['synth', 'board'], ['42', 'a b/c']].every(([id, v]) => { const m = recentOfView(entry, id, v); return parseRecent(recentText('user:alpha', [it(m.path, m.label, m.view)]), 'user:alpha').length === 1; }));
 }
 console.log(`\nhome-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);
