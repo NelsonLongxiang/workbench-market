@@ -278,7 +278,10 @@ try {
   await s.append('blank_cols', [Object.fromEntries(seven.map((c) => [c.name, 'x']))], ctx());
   e = await refused(() => s.defineDataset({ name: 'blank_cols', columns: [{ name: 'a', type: 'text' }] }, ctx()));
   ok('C6i 漏写的列很多：列前 5 个，写明一共几列', e?.code === 'conflict' && e.message.includes('c4（1 行有值） 等 7 列') && !e.message.includes('c5（'), e?.message);
-  await s.dropDataset('blank_cols', ctx(), 1);
+  await s.append('blank_cols', [{ c0: 'x' }, { c0: 'x', c1: 'x' }], ctx());
+  e = await refused(() => s.defineDataset({ name: 'blank_cols', columns: seven.slice(2) }, ctx()));
+  ok('C6j 只有一部分行有值：报的是有值的行数，不是总行数', e?.code === 'conflict' && e.message.includes('c0（3 行有值）、c1（2 行有值）'), e?.message);
+  await s.dropDataset('blank_cols', ctx(), 3);
   const sn = (await s.snapshots('runs'))[0];
   const back2 = await s.restore(sn.id, ctx());
   ok('C6 从删列前的快照退回：已经不存在的列丢掉并说明', back2.dropped_columns.sort().join() === 'amount,note' && back2.row_count === 4);
