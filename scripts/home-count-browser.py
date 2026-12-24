@@ -306,14 +306,18 @@ with sync_playwright() as p:
     until(pg, lambda: any('/api/work-items' in r.request.url for r in held) and any('/api/attention' in r.request.url for r in held))
     painted(pg)
     check('事项页加载中：是骨架，不留白、不说「没有」', pg.locator('[data-testid=work-items-loading]').count() == 1 and '没有' not in pg.locator('main').inner_text(), pg.locator('main').inner_text()[:80])
-    # 列表先回来、「关注」还没回来：「等你拍板」那一组是骨架，不先按状态数出一个数
-    for r in [r for r in held if '/api/work-items' in r.request.url]: r.continue_()
+    # 列表先回来、「关注」还没回来：「等你拍板」那一组是骨架，不先按状态数出一个数。清单用合成的（一件等我验收、一件在办），没有等拍板的就没有这一组
+    wi = lambda i, state: {'id': f'wi-syn-load-{i}', 'title': f'合成：加载中的那件 {i}', 'state': state, 'object': None, 'phase': None, 'seat': None, 'last_progress': None, 'updated_at': '2026-11-12T00:00:00Z'}
+    lst = [wi(1, 'ready'), wi(2, 'progress')]
+    listed = {'view': 'all', 'views': {k: {'available': k == 'all', 'count': len(lst) if k == 'all' else 0} for k in ('mine', 'seats', 'team', 'all')}, 'items': lst, 'counts': {'ready': 1, 'progress': 1}, 'total': len(lst), 'next_cursor': None}
+    mine = [{'source': 'work-items', 'source_id': 'wi-syn-load-1', 'category': 'accept', 'title': '合成：加载中的那件 1', 'waiting_for': '', 'since': '2026-11-12T00:00:00Z', 'answers': ['verify', 'return'], 'object': '', 'phase': '', 'link': '/work-items/wi-syn-load-1', 'mine': True}]
+    for r in [r for r in held if '/api/work-items' in r.request.url]: r.fulfill(status=200, content_type='application/json', body=json.dumps(listed))
     pg.wait_for_selector('[data-testid=work-items-group-decide-loading]')
-    check('列表回来、「关注」没回来：「等你拍板」那组是骨架，不出「等拍板」和件数', pg.locator('[data-testid=work-items-group-decide]').count() == 0)
-    for r in [r for r in held if '/api/attention' in r.request.url]: r.continue_()
+    check('列表回来、「关注」没回来：「等你拍板」那组是骨架，不出「等拍板」和件数，也不先说「没有等你拍板的」', pg.locator('[data-testid=work-items-group-decide]').count() == 0 and pg.locator('[data-testid=work-items-quiet]').count() == 0)
+    for r in [r for r in held if '/api/attention' in r.request.url]: r.fulfill(status=200, content_type='application/json', body=json.dumps({'items': mine, 'counts': {'total': 1}, 'sources': {}}))
     ctx.unroute(re.compile(r'.*/api/(attention|work-items)(\?.*)?$'))
     pg.wait_for_selector('[data-testid=work-items-group-decide]')
-    check('「关注」回来以后：「等你拍板」那组出来', pg.locator('[data-testid=work-items-group-decide-loading]').count() == 0)
+    check('「关注」回来以后：「等你拍板」那组出来，写着 1 件', pg.locator('[data-testid=work-items-group-decide-loading]').count() == 0 and pg.locator('[data-testid=work-items-group-decide] [data-testid=work-item-row]').count() == 1)
     ctx.close()
     # AI 员工的提问没列全（#720：sources['seat-asks'].more 为 true）：/attention 和全景的总结句下面各写一句「还有更多」；件数照列出来的算。没有这一项就不写
     def open_with_sources(src):

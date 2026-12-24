@@ -120,7 +120,7 @@ body .ant-tag.wm-wrap-any { white-space: normal; }
 .wm-cookie-textarea { min-height: 44px; resize: vertical; }
 .wm-run-body { display: flex; flex-direction: column; gap: var(--wm-space-4); }
 .wm-entry-loading { display: flex; height: 100vh; align-items: center; justify-content: center; }
-/* 原生输入框（少数非 antd 表单，如 SOP 网络暴露抽屉、Cookie 粘贴框） */
+/* 原生输入框（少数非 antd 表单，如 Cookie 粘贴框、上架说明） */
 .wm-input {
   padding: var(--wm-space-1) var(--wm-space-3);
   border: 1px solid var(--wm-color-border-strong);
@@ -241,6 +241,8 @@ body .ant-tag.wm-wrap-any { white-space: normal; }
 .wm-panel-body .ant-empty {
   margin-top: var(--wm-space-8);
 }
+/* 空的时候只写一句话，不放插图（属主 2026-12-24 的 OA 规范：避免装饰）。抽屉、下拉里的也一样，所以不套在 .wm-app 里 */
+body .ant-empty-image { display: none; }
 
 
 /* ---------- 嵌入使用页（顶栏用 nav-*，和侧栏一致） ---------- */

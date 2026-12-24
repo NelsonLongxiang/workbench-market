@@ -2,8 +2,8 @@ import { useRef, useState } from 'react';
 import { Modal, Typography, theme } from 'antd';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
 
-/** 「废弃 {slug}？」：市场行停用，历史 run 保留可回放。迁自 Sops.tsx 里经 RowActions 的 modal.confirm（#1108）。 */
-export type SopDeprecateParams = { slug: string; deprecate: () => Promise<void> };
+/** 「停用「标题」？」：市场行停用，历史 run 保留可回放。迁自 Sops.tsx 里经 RowActions 的 modal.confirm（#1108）。 */
+export type SopDeprecateParams = { title: string; slug: string; deprecate: () => Promise<void> };
 
 export default function SopDeprecateDialog({ state, dialog }: {
   state: DialogState<SopDeprecateParams>;
@@ -18,12 +18,12 @@ export default function SopDeprecateDialog({ state, dialog }: {
   return <DeprecateConfirmation key={params.slug} {...params} close={close} />;
 }
 
-function DeprecateConfirmation({ slug, deprecate, close }: SopDeprecateParams & { close: () => void }) {
+function DeprecateConfirmation({ title, deprecate, close }: SopDeprecateParams & { close: () => void }) {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const { token } = theme.useToken();
   return (
-    <Modal open title={`废弃 ${slug}？`} okText="废弃" cancelText="取消"
+    <Modal open title={`停用「${title}」？`} okText="停用" cancelText="取消"
       closable={false} maskClosable={false} keyboard={!busy} confirmLoading={busy} cancelButtonProps={{ disabled: busy }}
       zIndex={token.zIndexPopupBase + 10} okButtonProps={{ danger: true, 'data-testid': 'sop-deprecate-submit' }}
       onCancel={() => { if (!pending.current) close(); }}
@@ -35,7 +35,7 @@ function DeprecateConfirmation({ slug, deprecate, close }: SopDeprecateParams & 
         void deprecate().then(close, close);
       }}
     >
-      <Typography.Paragraph className="wm-mb-0">市场行将停用；历史 run 保留可回放</Typography.Paragraph>
+      <Typography.Paragraph className="wm-mb-0">停用以后不能再执行；以前的执行记录还能看。</Typography.Paragraph>
     </Modal>
   );
 }

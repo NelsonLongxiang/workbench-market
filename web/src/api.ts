@@ -25,6 +25,7 @@ import type { Cockpit, ExportPayload, PanelConfig, SopApp, SopDefinition, SopRun
 import { getAdminToken, loginRequired, redirectToLogin } from './admin-token';
 import { IDENTITY_DOWN_TEXT, isIdentityUnavailable } from './identity-status';
 import { RECENT_KEY } from './recent-view';
+import type { BindMode, SopBinding } from './sop-binding-view';
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const token = getAdminToken();
@@ -90,6 +91,11 @@ export const api = {
   publishSop: (slug: string, note?: string) =>
     req<SopApp>(`/api/sops/${slug}/publish`, { method: 'POST', body: JSON.stringify(note ? { note } : {}) }),
   deprecateSop: (slug: string) => req<SopApp>(`/api/sops/${slug}/deprecate`, { method: 'POST', body: '{}' }),
+  // 给智能体用（A2A 人工绑定）：页面上只加「它能把这条流程叫起来」这一种
+  listSopBindings: (slug: string) => req<SopBinding[]>(`/api/bindings?${new URLSearchParams({ type: 'sop', slug })}`),
+  addSopBinding: (slug: string, node: string, mode: BindMode) =>
+    req<{ ok: boolean }>('/api/bindings', { method: 'POST', body: JSON.stringify({ target_type: 'sop', target_slug: slug, agent_node: node, mode, direction: 'admits' }) }),
+  revokeSopBinding: (id: number) => req<{ ok: boolean }>(`/api/bindings/${id}`, { method: 'DELETE' }),
   listSopRuns: (params: Record<string, string> = {}) =>
     req<SopRun[]>(`/api/sop/runs?${new URLSearchParams(params)}`),
   getSopRun: (id: number) => req<SopRunDetail>(`/api/sop/runs/${id}`),

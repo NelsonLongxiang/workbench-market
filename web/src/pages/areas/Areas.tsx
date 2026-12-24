@@ -157,10 +157,9 @@ export default function Areas() {
     {!creating && <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)} data-testid="area-new-open">建一个领域</Button>}
   </Space>;
 
-  return <WmPage>
+  return <WmPage extra={tools}>
     {intro}
     <Space direction="vertical" size="middle" className="wm-w-full">
-      {tools}
       {creating && <NewArea areas={areas} onCancel={() => setCreating(false)} onDone={(name) => { setCreating(false); void message.success(`领域「${name}」建好了，接着给它指定一位负责人`); void load(); }} />}
       {areas.length === 0
         ? <Empty image={<ApartmentOutlined className="wm-areas-empty-icon" />} data-testid="areas-empty"

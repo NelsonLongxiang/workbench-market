@@ -1,10 +1,11 @@
 /** 「我处理过的（48 小时内）」：/attention 最下面一组，只给能把拍板记成经验的人（can.remember_knowledge）。数据是 GET /api/knowledge/remember/recent（#745）。
- *  一行一条：标题（没有标题写来源名）、答的是什么、什么时候答的、记没记过；没记过的「记成经验」在这一行里展开同样的三项，交了就变成「已记成经验」。
+ *  48 小时内没答过就整段不出；一页十条。一行一条：标题（没有标题写来源名）、答的是什么、什么时候答的、记没记过；没记过的「记成经验」在这一行里展开同样的三项，交了就变成「已记成经验」。
  *  条目的来源代号、编号不写在页面的字上。说法在 web/src/remember-view.ts。 */
 import { useCallback, useEffect, useState } from 'react';
-import { App, Button, Empty, List, Space, Tag, Typography } from 'antd';
+import { App, Button, List, Space, Tag, Typography } from 'antd';
 import RelTime from './RelTime';
 import RememberFields from './RememberFields';
+import { paging } from '../paging';
 import { ATTENTION_CHANGED, getRecentAnswers, postRememberLater } from '../api';
 import { recentOf, recentTitle, rememberLaterResult, rememberPayload, rememberProblem, rememberedLabel, type RecentAnswer, type Visibility } from '../remember-view';
 
@@ -47,13 +48,12 @@ export default function RecentAnswers() {
     } else void message.error(out.text);
   };
 
+  if (rows === null || (rows.length === 0 && !failed)) return null;
   return <>
-    <div className="wm-sub-h">我处理过的（48 小时内）{rows && rows.length > 0 && <span className="wm-sec-n">{rows.length}</span>}</div>
+    <div className="wm-sub-h">我处理过的（48 小时内）{rows.length > 0 && <span className="wm-sec-n">{rows.length}</span>}</div>
     <div className="wm-home-box" data-testid="recent-answers">
-      {rows === null ? <Typography.Text type="secondary">正在读……</Typography.Text>
-        : failed ? <Space><Typography.Text type="secondary">读不到你处理过的，稍后再试。</Typography.Text><Button size="small" onClick={() => void load()}>再试一次</Button></Space>
-          : rows.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="48 小时内你没拍过板。拍板时勾上「把这次的取舍记成经验」，或者答完以后在这里补记。" />
-            : <List dataSource={rows} rowKey={keyOf} renderItem={(r) => {
+      {failed ? <Space><Typography.Text type="secondary">读不到你处理过的，稍后再试。</Typography.Text><Button size="small" onClick={() => void load()}>再试一次</Button></Space>
+          : <List dataSource={rows} rowKey={keyOf} pagination={paging(rows.length)} renderItem={(r) => {
               const done = rememberedLabel(r.remembered);
               const here = open === keyOf(r);
               const block = here ? rememberProblem(lesson, cue, 'later') : null;

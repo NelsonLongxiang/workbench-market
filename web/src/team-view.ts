@@ -502,10 +502,12 @@ function outcomeOf(p: Record<string, unknown>): ProposalOutcome | null {
   if (typeof p.outcome === 'string') return (OUTCOMES as readonly string[]).includes(p.outcome) ? p.outcome as ProposalOutcome : null;
   return p.status === 'pending' ? 'pending' : null;
 }
-/** 应答整形：待确认的都留；处理过的只留自己提的、服务端给了结局的（「你提的」里看得到结局，失效的服务端留 7 天）；形状不对的丢掉 */
-export function proposalsOf(body: unknown): Proposal[] {
+/** 处理过的提议在「你提的」里留几天：确认、驳回、撤回和失效都是 7 天（服务端只给失效的定了期限，别的一直给着，页面照同一个期限收） */
+const HANDLED_SHOW_MS = 7 * 24 * 3600_000;
+/** 应答整形：待确认的都留；处理过的只留自己提的、服务端给了结局的、处理了不到 7 天的（没给处理时间的照留）；形状不对的丢掉 */
+export function proposalsOf(body: unknown, now = Date.now()): Proposal[] {
   return arr<unknown>(obj(body)?.proposals).map(obj).filter((p): p is Record<string, unknown> => !!p && typeof p.id === 'number' && KINDS.includes(p.kind as ProposalKind)
-      && (outcomeOf(p) === 'pending' || (outcomeOf(p) !== null && p.mine === true)))
+      && (outcomeOf(p) === 'pending' || (outcomeOf(p) !== null && p.mine === true && !(typeof p.decided_at === 'number' && p.decided_at < now - HANDLED_SHOW_MS))))
     .map((p) => {
       const areas = arr<unknown>(p.areas).map(teamAreaOf).filter((a): a is TeamArea => !!a);
       const leads = arr<unknown>(p.leads).map(personOf).filter((x): x is Person => !!x);

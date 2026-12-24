@@ -1,6 +1,7 @@
 """#318 SOP 交付空间浏览器回归；由 scripts/sop-space-browser.mjs 起合成实例后调用，参数为配置 JSON 路径。
 业务面（无读授权）：交付空间执行记录只给元数据（复用 #309 assert_metadata_history）、定义不带步骤正文、交付物与单次记录不出现私有值和附件名、
 单次记录不请求附件接口、详情与单次记录刷新不丢；控制面（管理员口令）：填写值按文本显示（不解释 HTML）、未填步骤标「未填写」、附件可下载。
+给智能体用：给谁从名册里选，不用手打、不另填口令；句柄不写在页面上；收回先确认。不是管理员的看到要谁来办，没有能点的。
 作废：只有管理员有按钮，原因必填，作废后内容还在、写明谁和为什么；没作废成留在窗里、原因不丢；「等你拍板」里的执行点得进记录页。"""
 import json, re, sys
 from pathlib import Path
@@ -68,6 +69,15 @@ with sync_playwright() as p:
     pg.locator('.ant-table-row', has_text='机柜验收').get_by_role('button', name=re.compile(r'记\s*录')).click()
     pg.wait_for_url(M + f'/sops/{SLUG}')
     check('列表「记录」按钮进入交付空间', True)
+    def share(page, title):
+        page.locator('.ant-table-row', has_text=title).get_by_role('button', name='更多操作').click()
+        page.get_by_role('menuitem', name='给智能体用', exact=True).click()
+        box = page.locator('.ant-drawer-content'); box.wait_for(); return box
+    pg.goto(M + '/sops'); pg.wait_for_selector('.ant-table-row')
+    check('SOP 列表：表格放得下，不用横着滚；一行里没有主色按钮', pg.evaluate("() => { const e = document.querySelector('.ant-table-content, .ant-table-body'); return e.scrollWidth <= e.clientWidth + 1; }") and pg.locator('.ant-table-tbody .ant-btn-primary').count() == 0)
+    check('没有派下来等验收的：「待验收任务」整块不出', pg.get_by_test_id('sop-pending').count() == (1 if pg.evaluate("() => fetch('/api/sop/runs?dispatched=1').then(r => r.json()).then(l => l.length > 0)") else 0))
+    box = share(pg, '机柜验收'); pg.get_by_test_id('sop-binding-err').wait_for()
+    check('给智能体用·不是管理员：写明要管理员，没有能加、能收回的', '管理员' in box.inner_text() and pg.get_by_test_id('sop-binding-add').count() == 0 and pg.get_by_test_id('sop-binding-revoke-open').count() == 0, box.inner_text()[:200])
     V = cfg['cable']; VOID = f"/sops/{V['slug']}/runs/"
     pg.goto(M + VOID + str(V['stuck'])); pg.wait_for_selector('.wm-run-private')
     check('不是管理员：进行中的记录有「继续执行」，没有「作废」', pg.get_by_role('link', name=re.compile('继续执行')).count() == 1 and pg.get_by_test_id('sop-run-void').count() == 0)
@@ -94,6 +104,28 @@ with sync_playwright() as p:
     cp.evaluate(f"history.pushState({{}}, '', '/sops/{SLUG}?tab=deliverables'); dispatchEvent(new PopStateEvent('popstate'))")
     cp.wait_for_selector('.ant-tabs-tabpane-active .ant-table-row')
     check('控制面交付物列出附件', 'report-private.txt' in cp.locator('.ant-tabs-tabpane-active').first.inner_text())
+    # ── 给智能体用（A2A 绑定）：名册是合成的，绑定走实例里真的接口 ──
+    cp.route('**/api/a2a/teams', lambda r: r.fulfill(json={'teams': [{'team': 'dsh/canvas/合成对账队', 'name': '合成对账队', 'seats': [{'seat': 'dsh/0123void', 'name': '合成盘点员'}, {'seat': 'dsh/0456pair', 'name': '合成对账员'}]}]}))
+    cp.evaluate("history.pushState({}, '', '/sops'); dispatchEvent(new PopStateEvent('popstate'))")
+    cp.locator('.ant-table-row', has_text='线缆盘点').wait_for()
+    box = share(cp, '线缆盘点'); rows = box.locator('.ant-table-row')
+    rows.first.wait_for(); expect(rows.first).to_contain_text('合成盘点员')
+    check('已经给的写着名字和能做到哪一步，不露句柄、不要再填口令', '能执行' in rows.first.inner_text() and '有效' in rows.first.inner_text() and 'dsh/' not in box.inner_text() and box.locator('input[type=password]').count() == 0, box.inner_text())
+    add = cp.get_by_test_id('sop-binding-add')
+    check('没选给谁：「给它用」点不了', add.is_disabled())
+    cp.get_by_test_id('sop-binding-node').click(); cp.wait_for_timeout(400)
+    names = [x.strip() for x in cp.locator('.ant-select-dropdown:visible .ant-select-item-option').all_inner_texts()]
+    check('给谁从名册里选：团队、智能体两组；已经给过的不再列', names == ['合成对账队', '合成对账员（合成对账队）'], names)
+    cp.locator('.ant-select-dropdown:visible .ant-select-item-option', has_text='合成对账员').click()
+    add.click(); expect(rows).to_have_count(2)
+    saved = [x for x in cp.request.get(M + f"/api/bindings?type=sop&slug={V['slug']}", headers={'x-admin-token': cfg['token']}).json() if x['agent_node'] == 'dsh/0456pair']
+    check('选一个、点一下就给上了：缺省只能看，照「它能把这条流程叫起来」存', len(saved) == 1 and saved[0]['mode'] == 'read' and saved[0]['direction'] == 'admits' and not saved[0]['revoked_at'] and '只能看' in rows.filter(has_text='合成对账员').inner_text(), saved)
+    rows.filter(has_text='合成对账员').get_by_test_id('sop-binding-revoke-open').click()
+    ask = cp.get_by_role('dialog', name='不给合成对账员用了？'); ask.wait_for()
+    ask.get_by_test_id('sop-binding-revoke-confirm').click(); ask.wait_for(state='hidden')
+    expect(rows.filter(has_text='合成对账员')).to_contain_text('已收回')
+    check('收回：先确认，写的是名字；收回以后标「已收回」，没有按钮了', rows.filter(has_text='合成对账员').locator('button').count() == 0 and rows.filter(has_text='合成盘点员').locator('button').count() == 1, rows.all_inner_texts())
+    cp.locator('.ant-drawer-close').click(); box.wait_for(state='hidden')
     # ── 作废 ──
     def go(path): cp.evaluate('p => { history.pushState({}, "", p); dispatchEvent(new PopStateEvent("popstate")); }', path)
     go('/attention?view=cards')
