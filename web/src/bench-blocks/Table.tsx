@@ -1,8 +1,9 @@
 /**
  * 表格：列按数据的列定义来，格子按列的画法画——数字右对齐、时间显示相对时间、人和席位照 people.ts 的规则、状态用标签。
  * 状态列排最左（列表的规矩）；整行可以点（onRowClick）。
+ * 点表头按那一列排：再点反过来，第三下回到视图给的次序。只排手上这些行，数据没显示全时在第一行上面说明。
  */
-import { memo, type HTMLAttributes, type ReactNode } from 'react';
+import { createContext, memo, useContext, useMemo, useState, type HTMLAttributes, type ReactNode } from 'react';
 import { Table, Tag } from 'antd';
 import { EditOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
@@ -10,8 +11,9 @@ import RelTime from '../components/RelTime';
 import { seatLabel, who } from '../people';
 import { BlockFrame, type BlockFrameProps } from './Frame';
 import { BenchImage } from './BenchImage';
+import { usePage } from './use-page';
 import { useTick } from './use-tick';
-import { cellKind, cellText, mainColumns, nowrapWidth, tableHead, type BlockColumn } from './blocks-view';
+import { bigFirst, cellKind, cellText, mainColumns, nowrapWidth, sortHint, sortKey, sortRows, statusKey, tableHead, type BlockColumn, type SortKey } from './blocks-view';
 
 type Row = Record<string, unknown>;
 export interface TableBlockProps extends BlockFrameProps {
@@ -50,8 +52,20 @@ export function TableBlock({ columns, pageSize, onRowClick, rowActions, statusTe
 }
 
 type GridProps = Pick<TableBlockProps, 'data' | 'columns' | 'pageSize' | 'onRowClick' | 'rowActions' | 'statusText' | 'edit' | 'dense'>;
+/** 表头：能排的是一个按钮（键盘走得到），整个表头格都点得中；箭头和 aria-sort 说明现在怎么排 */
+const SortHead = ({ name, hint }: { name: string; hint: string }) => (
+  <button type="button" className="wm-bb-sort" title={`${name}（${hint}）`}><span className="wm-bb-sort-name">{name}</span><i className="wm-bb-sort-mark" aria-hidden /></button>
+);
+/** 数据没显示全时的说明，夹在表头和第一行之间：表头不挪，接着点还点得中 */
+const PartNote = createContext<ReactNode>(null);
+const TableBody = ({ children, ...rest }: HTMLAttributes<HTMLTableSectionElement>) => <tbody {...rest}>{useContext(PartNote)}{children}</tbody>;
+const PARTS = { body: { wrapper: TableBody } };
 /** 表格本体。参数都没换就不重画：几千格重画一遍要几百毫秒，标题栏上的按钮、提示变了不该带着它 */
 const TableGrid = memo(function TableGrid({ data, columns, pageSize = 10, onRowClick, rowActions, statusText, edit, dense }: GridProps) {
+  const [sort, setSort] = useState<{ col: string; desc: boolean } | null>(null), [page, setPage, filters] = usePage();
+  const sortBy = (next: typeof sort) => { setSort(next); setPage(1); };
+  // 能改的表：改完一格，那一行先留在原处，一行行、一页页往下改的人不丢位置，也不会跳过没看到的行；再点表头、换筛选时才按新值排
+  const held = useMemo(() => new Map<string, SortKey>(), [sort, filters]); // eslint-disable-line react-hooks/exhaustive-deps
   const defs = data?.columns ?? [];
   useTick(60_000, defs.some((c) => cellKind(c) === 'time'));
   // #1095 只在行详情里显示的列不进主表
@@ -59,6 +73,18 @@ const TableGrid = memo(function TableGrid({ data, columns, pageSize = 10, onRowC
   // 状态列排最左
   const ordered = [...picked.filter((c) => cellKind(c) === 'status'), ...picked.filter((c) => cellKind(c) !== 'status')];
   const rows = data?.rows ?? [];
+  const keyOf = (c: BlockColumn, row: Row): SortKey => {
+    const v = row[c.name], kind = cellKind(c);
+    return kind === 'status' ? statusKey(v, statusText?.(v, c.name)) : sortKey(kind === 'person' ? who(v) : kind === 'seat' ? seatLabel(who(v)) : v);
+  };
+  const by = sort && rows.length > 1 ? ordered.find((c) => c.name === sort.col) : undefined;
+  const shownRows = useMemo(() => (!by || !sort ? rows : sortRows(rows, (r) => {
+    const id = edit?.rowKey(r) ?? null, k = id === null ? undefined : held.get(id);
+    if (k !== undefined) return k;
+    const now = keyOf(by, r);
+    if (id !== null) held.set(id, now);
+    return now;
+  }, sort.desc)), [rows, by, sort, held, statusText]); // eslint-disable-line react-hooks/exhaustive-deps
   let fixedSum = 0, flexCount = 0;
   const cols: ColumnsType<Row> = ordered.map((c, i) => {
     const kind = cellKind(c);
@@ -66,7 +92,12 @@ const TableGrid = memo(function TableGrid({ data, columns, pageSize = 10, onRowC
     const head = tableHead(c, i);
     // #1285 行内编辑：能改的列，表头后面加个铅笔并说明「双击可以改」；整表只读时调用方不给 edit，就不画
     const editing = edit?.cols.has(c.name) ? edit : undefined;
-    const headWithPencil = editing ? <span className="wm-bb-editable" title="双击单元格可修改">{head}<EditOutlined aria-hidden /></span> : head;
+    // 点表头排序：图片没有先后，只有一行也不用排
+    const first = kind !== 'image' && rows.length > 1 ? bigFirst(kind, rows.map((r) => r[c.name])) : null;
+    const now = by === c && sort ? sort.desc : null;
+    const name = first === null ? head : <SortHead name={head} hint={sortHint(kind, first, now)} />;
+    const turn = () => sortBy(now === null ? { col: c.name, desc: first === true } : now === first ? { col: c.name, desc: !first } : null);
+    const headWithPencil = editing ? <span className="wm-bb-editable" title="双击单元格可修改">{name}<EditOutlined aria-hidden /></span> : name;
     // 短值列（数字、日期、时间、是否、状态）不折行：按这一页最长的值给列宽；文本列分剩下的宽度、超长省略
     const shownText = (v: unknown) => (kind === 'status' ? (statusText?.(v, c.name)?.text ?? String(v ?? '')) : cellText(v, kind, c));
     const width = nowrapWidth(kind, head, rows.map((r) => shownText(r[c.name])));
@@ -89,6 +120,7 @@ const TableGrid = memo(function TableGrid({ data, columns, pageSize = 10, onRowC
       title: headWithPencil,
       dataIndex: c.name, key: c.name, align: kind === 'number' ? 'right' : 'left', ellipsis: kind === 'text',
       width, className: [kind === 'number' ? 'wm-num' : '', width ? 'wm-bb-nowrap' : ''].filter(Boolean).join(' ') || undefined,
+      onHeaderCell: first === null ? undefined : () => ({ onClick: turn, 'aria-sort': now === null ? undefined : now ? 'descending' : 'ascending', className: 'wm-bb-sortable' }),
       // 套了一层以后组件库认不出格里的字，截断了的全文由这里给 title
       onCell: editing ? (row: Row) => { const shown = shownText(row[c.name]); return { title: kind === 'text' ? shown : undefined, ...editing.cell(row, c, shown) }; } : undefined,
       render: (v: unknown, row: Row) => (editing ? editing.wrap(row, c, draw, shownText) : draw(v)),
@@ -97,12 +129,13 @@ const TableGrid = memo(function TableGrid({ data, columns, pageSize = 10, onRowC
   // 操作列排最右、固定；点操作不算点这一行
   if (rowActions) cols.push({ title: '操作', key: '__actions', align: 'right', fixed: 'right', width: 1, className: 'wm-bb-actions', render: (_: unknown, row) => <span onClick={(e) => e.stopPropagation()}>{rowActions(row)}</span> });
   // 行没有天然的键：按它在这一页数据里的位置来；能改的表按主键
-  const keyOf = new Map(rows.map((r, i) => [r, String(i)]));
-  return (
-    <Table<Row>
-      size={dense ? 'small' : 'middle'} className={dense ? 'wm-bb-dense' : undefined} scroll={rowActions ? { x: 'max-content' } : fixedSum ? { x: fixedSum + flexCount * 160 } : undefined} columns={cols} dataSource={rows} rowKey={(r) => edit?.rowKey(r) ?? keyOf.get(r) ?? ''}
-      pagination={rows.length > pageSize ? { pageSize, size: 'small', showSizeChanger: false, hideOnSinglePage: true } : false}
+  const place = new Map(rows.map((r, i) => [r, String(i)]));
+  const part = by && data?.truncated ? <tr className="wm-bb-sort-part"><td colSpan={cols.length}><span role="status" className="wm-bb-truncated">只在显示出来的 {rows.length} 行里排，没显示的行不在内。</span></td></tr> : null;
+  return <PartNote.Provider value={part}>
+    <Table<Row> components={PARTS}
+      size={dense ? 'small' : 'middle'} className={dense ? 'wm-bb-dense' : undefined} scroll={rowActions ? { x: 'max-content' } : fixedSum ? { x: fixedSum + flexCount * 160 } : undefined} columns={cols} dataSource={shownRows} rowKey={(r) => edit?.rowKey(r) ?? place.get(r) ?? ''}
+      pagination={rows.length > pageSize ? { pageSize, current: page, onChange: setPage, size: 'small', showSizeChanger: false, hideOnSinglePage: true } : false}
       onRow={onRowClick ? (row) => ({ onClick: () => onRowClick(row), className: 'wm-bb-row-click' }) : undefined}
     />
-  );
+  </PartNote.Provider>;
 });

@@ -11,6 +11,7 @@ import { benchRegistry, BenchBlockContext } from './jr/registry';
 import { ImageSourceContext } from './BenchImage';
 import { layoutSpans, type BlockData, type BlockError } from './blocks-view';
 import { cellsOf, drawTo, keepSame, nextTo } from './draw-steps';
+import { FilterKeyContext } from './use-page';
 
 type Block = { type: string; title?: string; span?: number; data?: BlockData; error?: BlockError; [k: string]: unknown };
 /** cursor：变更游标（实时刷新用，见 web/src/bench-change-poll.ts） */
@@ -86,11 +87,13 @@ export function BenchView(props: BenchViewProps) {
     [result, props.result, spanOf, settings, to, busy, filterValue, tableDisabled, viewHref]);
   return (
     <ImageSourceContext.Provider value={imageSource}>
-      <BenchBlockContext.Provider value={context}>
-        <JSONUIProvider registry={benchRegistry}>
-          <Renderer spec={spec} registry={benchRegistry} />
-        </JSONUIProvider>
-      </BenchBlockContext.Provider>
+      <FilterKeyContext.Provider value={JSON.stringify(result?.params ?? {})}>
+        <BenchBlockContext.Provider value={context}>
+          <JSONUIProvider registry={benchRegistry}>
+            <Renderer spec={spec} registry={benchRegistry} />
+          </JSONUIProvider>
+        </BenchBlockContext.Provider>
+      </FilterKeyContext.Provider>
     </ImageSourceContext.Provider>
   );
 }

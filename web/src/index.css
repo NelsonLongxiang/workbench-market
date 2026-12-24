@@ -1093,6 +1093,22 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-bb-stat[data-bb-state='empty'] .ant-empty { line-height: var(--wm-line-height-display); }
 .wm-bb-raw { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-disabled); }
 .wm-bb-dense .ant-table-tbody > tr > td, .wm-bb-dense .ant-table-thead > tr > th { padding: 5px var(--wm-space-2); }
+/* 点表头排序：按钮就是表头的字，右边两个小三角；数字列靠右，三角放在字的左边，字才和下面的数对齐 */
+.wm-bb-sortable { cursor: pointer; }
+.wm-bb-sort { display: inline-flex; align-items: baseline; gap: var(--wm-space-1); max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; }
+.wm-num .wm-bb-sort { flex-direction: row-reverse; }
+.wm-bb-sort-name { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
+.wm-bb-sort-mark { position: relative; top: 1px; flex: none; width: 7px; height: 12px; }
+.wm-bb-sort-mark::before, .wm-bb-sort-mark::after { position: absolute; left: 0; border: 3.5px solid transparent; content: ''; }
+.wm-bb-sort-mark::before { top: -2px; border-bottom-color: var(--wm-color-text-disabled); }
+.wm-bb-sort-mark::after { bottom: -2px; border-top-color: var(--wm-color-text-disabled); }
+[aria-sort] > .wm-bb-sort, [aria-sort] > .wm-bb-editable > .wm-bb-sort { color: var(--wm-color-primary); }
+[aria-sort=ascending] .wm-bb-sort-mark::before { border-bottom-color: var(--wm-color-primary); }
+[aria-sort=descending] .wm-bb-sort-mark::after { border-top-color: var(--wm-color-primary); }
+/* 说明跟着横向滚动走：滚到右边去点表头，也看得见 */
+body .wm-bb-table .ant-table .ant-table-tbody > tr.wm-bb-sort-part > td { padding: var(--wm-space-1) var(--wm-space-2); }
+.wm-bb-sort-part > td > span { position: sticky; left: var(--wm-space-2); display: inline-block; max-width: calc(100vw - 96px); }
+@media print { .wm-bb-sort-mark { display: none; } }
 .wm-bb-truncated { font-size: var(--wm-font-size-caption); line-height: var(--wm-line-height-caption); color: var(--wm-color-text-secondary); }
 .wm-bb-canvas { width: 100%; height: 240px; }
 .wm-bb-canvas-click { cursor: pointer; }
