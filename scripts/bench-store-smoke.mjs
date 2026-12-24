@@ -251,8 +251,37 @@ try {
   ok('C4 列里有空值时不能改成必填', e?.code === 'invalid');
   e = await refused(() => s.defineDataset({ name: 'runs', columns: [...cols, { name: 'note', type: 'text' }], key: ['status'] }, ctx()));
   ok('C5 现有数据在新主键上有重复时不能改主键', e?.code === 'conflict', e);
-  r = await s.defineDataset({ name: 'runs', title: '运行', columns: cols.filter((c) => c.name !== 'amount'), key: ['id'] }, ctx({ note: '删金额列' }));
-  ok('C6 删列先自动留快照', r.version === 3 && r.removed.join() === 'amount,note' && Number.isInteger(r.snapshot_id));
+  // 漏写的列里有数据：不点名就不存。以前只写新列会把旧列连数据一起删掉，应答里的 removed 没人看
+  const runsNow = async () => JSON.stringify([(await s.datasets()).find((d) => d.name === 'runs'), (await s.query({ dataset: 'runs' })).rows, await s.snapshots('runs'), (await s.datasetVersions('runs')).length]);
+  const asIs = await runsNow(), noAmount = cols.filter((c) => c.name !== 'amount'), define = (columns, dropColumns, key = ['id']) => s.defineDataset({ name: 'runs', title: '运行', columns, key }, ctx({ note: '删金额列' }), { dropColumns });
+  e = await refused(() => define([{ name: 'extra', type: 'text' }], undefined, []));
+  ok('C6a 只写新列：不存，点名哪几列、各有几行值，说清两种写法', e?.code === 'conflict' && cols.every((c) => !['id', 'status', 'amount'].includes(c.name) || e.message.includes(c.name + '（')) && e.message.includes('id（4 行有值）') && !e.message.includes('note') && /写回 columns/.test(e.message) && /drop_columns/.test(e.message), e?.message);
+  e = await refused(() => define(noAmount));
+  ok('C6b 少写两列：只点名有数据的那一列，全空的那一列不提', e?.code === 'conflict' && /amount（\d 行有值）/.test(e.message) && !e.message.includes('note'), e?.message);
+  e = await refused(() => define(noAmount.filter((c) => c.name !== 'status'), ['amount']));
+  ok('C6c 少写两列只点名一列：没点名的那一列照样拦', e?.code === 'conflict' && e.message.includes('status（') && !e.message.includes('amount（'), e?.message);
+  e = await refused(() => define([...cols, { name: 'note', type: 'text' }], ['amount']));
+  ok('C6d 点名要删、columns 里又写着：说清去掉哪一边', e?.code === 'invalid' && /amount 还写在 columns 里/.test(e.message), e?.message);
+  const odd = []; for (const x of ['amount', [1], { amount: 1 }]) odd.push((await refused(() => define(noAmount, x)))?.code);
+  ok('C6e drop_columns 不是一组列名：拒', odd.join() === 'invalid,invalid,invalid', odd);
+  ok('C6f 被拦的几次什么都没动：定义、行、快照、版本数都和刚才一样', (await runsNow()) === asIs);
+  r = await define(noAmount, ['amount']);
+  ok('C6 点了名才删，全空的列不用点名；删列先自动留快照', r.version === 3 && r.removed.join() === 'amount,note' && Number.isInteger(r.snapshot_id));
+  r = await define(noAmount, ['amount']);
+  ok('C6g 同一句再来一次：那一列已经没了，当没有改动，不报错', r.unchanged === true && r.version === 3, r);
+  await s.defineDataset({ name: 'blank_cols', columns: [{ name: 'a', type: 'text' }, { name: 'b', type: 'text' }] }, ctx());
+  r = await s.defineDataset({ name: 'blank_cols', columns: [{ name: 'a', type: 'text' }] }, ctx());
+  ok('C6h 空表少写一列：没有数据可丢，照旧直接存', r.version === 2 && r.removed.join() === 'b', r);
+  await s.dropDataset('blank_cols', ctx());
+  const seven = Array.from({ length: 7 }, (_, i) => ({ name: `c${i}`, type: 'text' }));
+  await s.defineDataset({ name: 'blank_cols', columns: seven }, ctx());
+  await s.append('blank_cols', [Object.fromEntries(seven.map((c) => [c.name, 'x']))], ctx());
+  e = await refused(() => s.defineDataset({ name: 'blank_cols', columns: [{ name: 'a', type: 'text' }] }, ctx()));
+  ok('C6i 漏写的列很多：列前 5 个，写明一共几列', e?.code === 'conflict' && e.message.includes('c4（1 行有值） 等 7 列') && !e.message.includes('c5（'), e?.message);
+  await s.append('blank_cols', [{ c0: 'x' }, { c0: 'x', c1: 'x' }], ctx());
+  e = await refused(() => s.defineDataset({ name: 'blank_cols', columns: seven.slice(2) }, ctx()));
+  ok('C6j 只有一部分行有值：报的是有值的行数，不是总行数', e?.code === 'conflict' && e.message.includes('c0（3 行有值）、c1（2 行有值）'), e?.message);
+  await s.dropDataset('blank_cols', ctx(), 3);
   const sn = (await s.snapshots('runs'))[0];
   const back2 = await s.restore(sn.id, ctx());
   ok('C6 从删列前的快照退回：已经不存在的列丢掉并说明', back2.dropped_columns.sort().join() === 'amount,note' && back2.row_count === 4);
@@ -699,11 +728,11 @@ try {
   pgr = await pg.renderView({ version: pv });
   ok('R6 可以指定看旧的一版（预览）', pgr.title === '取数台' && pgr.version === pv && pgr.active_version === pv2, pgr.title);
   // 视图引用的列后来被删了：那个组件带 error，别的照常
-  await pg.defineDataset({ name: 'runs', columns: [{ name: 'id', type: 'integer' }, { name: 'day', type: 'date' }, { name: 'done', type: 'integer' }], key: ['id'] }, ctx());
+  await pg.defineDataset({ name: 'runs', columns: [{ name: 'id', type: 'integer' }, { name: 'day', type: 'date' }, { name: 'done', type: 'integer' }], key: ['id'] }, ctx(), { dropColumns: ['status'] });
   pgr = await pg.renderView({ params: { month: '2026-01' } });
   ok('R7 引用的列被删了：只那几个组件带 error，取数不整个失败', pgr.blocks[1].data.rows[0].v === 4 && pgr.blocks[2].error?.code === 'invalid' && pgr.blocks[0].fields[1].error?.code === 'invalid' && pgr.blocks[0].fields[1].options.length === 0, pgr.blocks[2]);
   // 表单引用的列被删了：取数说表单坏了，提交也拒，不收剩下的字段
-  await pg.defineDataset({ name: 'reports', columns: [{ name: 'title', type: 'text', required: true }, { name: 'secret', type: 'text' }] }, ctx());
+  await pg.defineDataset({ name: 'reports', columns: [{ name: 'title', type: 'text', required: true }, { name: 'secret', type: 'text' }] }, ctx(), { dropColumns: ['kind'] });
   pgr = await pg.renderView({ view: 'report' });
   e = await refused(() => pg.submitForm({ view: 'report', block: 0, version: pv2 }, { title: '只填还在的那一列' }, ctx()));
   ok('R7 表单引用的列被删了：取数带 error，提交同样被拒', pgr.blocks[0].error?.code === 'invalid' && e?.code === 'invalid' && /不在了/.test(e.message) && (await pg.query({ dataset: 'reports' })).rows.length === 1, { e, block: pgr.blocks[0] });
@@ -1045,7 +1074,7 @@ try {
   await rs.replace('gen', [{ id: 1, v: 'abc' }], ctx());
   r = await rs.defineDataset({ name: 'gen', columns: [{ name: 'id', type: 'integer' }, { name: 'v', type: 'text' }, { name: 'extra', type: 'text' }], key: ['id'] }, ctx());
   const withExtra = (await rs.datasets()).find((d) => d.name === 'gen').data_bytes;
-  await rs.defineDataset({ name: 'gen', columns: [{ name: 'id', type: 'integer' }, { name: 'extra', type: 'text' }], key: ['id'] }, ctx());
+  await rs.defineDataset({ name: 'gen', columns: [{ name: 'id', type: 'integer' }, { name: 'extra', type: 'text' }], key: ['id'] }, ctx(), { dropColumns: ['v'] });
   ok('L9 加列、删列之后数据量重量过', withExtra === 12 && (await rs.datasets()).find((d) => d.name === 'gen').data_bytes === 9, withExtra);
   await rawHost.closeAll();
 

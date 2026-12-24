@@ -378,6 +378,21 @@ try {
     check(badKey.isError && badKey.text.includes('dataset_query 不认识这些参数：dataset。能用的参数：bench、query、params'), '参数写错：列出这个工具收哪些参数', badKey.text.slice(0, 160));
   }
   {
+    // 改列时只写了新列、漏写了旧列：以前照存，旧列连数据一起没了。MCP 和 REST 两条路都拦，点了名才删
+    const def = (...n) => ({ key: ['id'], columns: n.map((name) => ({ name, type: name === 'id' ? 'integer' : 'text' })) }), named = (...n) => ({ name: 'keepcols', ...def(...n) });
+    const viaMcp = (definition, more = {}) => tool(srv, A.token, 'dataset_define', { bench: 'demo', definition, ...more }), viaRest = (body) => srv.call('PUT', '/api/bench-views/demo/datasets/keepcols', { ...mgr, body });
+    await viaMcp(named('id', 'a', 'b'));
+    await tool(srv, A.token, 'dataset_replace', { bench: 'demo', dataset: 'keepcols', rows: [{ id: 1, a: 'x', b: 'y' }, { id: 2, a: 'z', b: null }] });
+    const see = async () => (await tool(srv, A.token, 'dataset_query', { bench: 'demo', query: { dataset: 'keepcols' } })).text, was = await see();
+    const lone = await viaMcp(named('id', 'c')), rest = await viaRest(def('id', 'a'));
+    check(lone.isError && /"error":"conflict"/.test(lone.text) && lone.text.includes('a（2 行有值）、b（1 行有值）') && lone.text.includes('drop_columns') && (await see()) === was, 'MCP 改列只写新列：不存，点名哪几列、各有几行值，数据没动', lone.text.slice(0, 260));
+    check(rest.status === 409 && rest.json?.error === 'conflict' && rest.json.message.includes('b（1 行有值）') && !rest.json.message.includes('a（') && was.includes('"x"') && (await see()) === was, 'REST 改列同一条规矩：409，只点名漏写的那一列', rest.text.slice(0, 260));
+    const gone = await viaMcp(named('id', 'a'), { drop_columns: ['b'] }), goneRest = await viaRest({ ...def('id'), drop_columns: ['a'] });
+    const kept = (await srv.call('GET', '/api/bench-views/demo/datasets', mgr)).json?.datasets?.find((d) => d.name === 'keepcols');
+    check(!gone.isError && /"removed":\["b"\]/.test(gone.text) && /"snapshot_id":\d+/.test(gone.text), 'MCP 点了名就删，删前留快照', gone.text.slice(0, 260));
+    check(goneRest.status === 200 && goneRest.json?.removed?.join() === 'a' && Number.isInteger(goneRest.json?.snapshot_id) && kept?.columns?.map((c) => c.name).join() === 'id' && !JSON.stringify(kept).includes('drop_columns'), 'REST 点名写在请求体里：照删，不算进定义', goneRest.text.slice(0, 260));
+  }
+  {
     // #1444: the other write tools, and the REST channel for each of them. A rejected write must reach the caller as an error
     // that carries the reason (MCP: isError + the sentence; REST: a 4xx with error=code and message), never as a quiet 200.
     // The session holds dataset_define / dataset_replace / dataset_query here (dataset_append is granted further down); daily is (day date, n integer).

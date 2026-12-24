@@ -247,13 +247,13 @@ try {
   ], key: ['id'] }, ctx())
   await s.defineDataset({ name: 'drop_tgt', title: '删掉 tag 列', columns: [
     { name: 'k', type: 'text' }, { name: 'status', type: 'text' }
-  ], key: ['k'] }, ctx())
+  ], key: ['k'] }, ctx(), { dropColumns: ['tag'] })
   const missCol = await refused(() => s.append('drop_src', [{ id: 'D1', k: 'K1', tag: 'T1' }], ctx()))
   ok('18g 目标引用列被删后写入：返回 409 conflict 而非 SQLite 缺列崩溃',
     missCol?.code === 'conflict' && missCol.details?.some((x) => /没有列 tag/.test(x)), missCol)
   await s.defineDataset({ name: 'drop_tgt', title: '恢复 tag 但删掉 require 的 status 列', columns: [
     { name: 'k', type: 'text' }, { name: 'tag', type: 'text' }
-  ], key: ['k'] }, ctx())
+  ], key: ['k'] }, ctx(), { dropColumns: ['status'] })
   await s.upsert('drop_tgt', [{ k: 'K1', tag: 'T1' }], ctx())
   const missReq = await refused(() => s.append('drop_src', [{ id: 'D2', k: 'K1', tag: 'T1' }], ctx()))
   ok('18h 目标 require 列被删后写入：返回 409 conflict 而非 SQLite 缺列崩溃',

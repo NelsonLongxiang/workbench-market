@@ -290,18 +290,20 @@
 
 ## 改列（再调一次 `dataset_define`，给完整的新定义）
 
+`columns` 写**全部要留的列**，不是只写新加的那一列：没写进去的列就是要删的列。里面有数据的列，没在 `drop_columns` 里点名就整份不存，报错里列出是哪几列、各有几行值。
+
 | 想做的事 | 行不行 |
 |---|---|
-| 加一列 | 行。已有数据时只能加成可空的；写完数据再改必填 |
+| 加一列 | 行。原来的列照写，再加上新的。已有数据时只能加成可空的；写完数据再改必填 |
 | 改显示名、改标题 | 行 |
 | 把一列改成必填 | 行，前提是现有的行这一列都不空 |
 | 改主键 | 行，前提是现有数据按新主键不重复 |
-| 删一列 | 行。会先自动留一份快照 |
+| 删一列 | 行。从 `columns` 里去掉，再把列名写进 `drop_columns`（和 `definition` 并排，例：`"drop_columns": ["note"]`；REST 直接写在请求体里）。会先自动留一份快照；全空的列不用点名 |
 | 改一列的类型 | **不行**。新建一列，把数据重写进去，再删旧列 |
 
 列定义每改一次是一个新版本，留最近 100 版。
 
-例：给 `orders` 加一列可空的备注（给的是完整的新定义，原来的列一个不少）。
+例：给 `orders` 加一列可空的备注（给的是完整的新定义，原来的列一个不少，列上的 `values` 这些说明也照写）。
 
 ```json dataset
 { "name": "orders", "title": "订单", "key": ["id"],
@@ -309,8 +311,9 @@
     { "name": "id", "type": "integer", "label": "单号" },
     { "name": "day", "type": "date", "label": "日期", "required": true },
     { "name": "region", "type": "text", "label": "区" },
-    { "name": "status", "type": "text", "label": "状态" },
+    { "name": "status", "type": "text", "label": "状态", "values": { "done": "已完成", "late": "已超期" } },
     { "name": "amount", "type": "decimal", "label": "金额" },
+    { "name": "photo", "type": "image", "label": "照片" },
     { "name": "memo", "type": "text", "label": "备注" }
   ] }
 ```

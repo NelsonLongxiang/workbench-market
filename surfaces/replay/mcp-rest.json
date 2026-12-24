@@ -1836,7 +1836,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "16229", "etag": "W/\"3f65-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "16285", "etag": "W/\"3f9d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "gateway": "on",
               "session": "replay-none",
@@ -1892,7 +1892,7 @@
                 { "name": "view_get", "description": "[数据视图·必须限定到台] 读视图描述：不写 version 读现在生效的那一版", "category": "read", "granted": false, "bench_scoped": true, "scope": "必须限定到台", "granted_benches": [] },
                 { "name": "view_versions", "description": "[数据视图·必须限定到台] 视图描述的版本清单", "category": "read", "granted": false, "bench_scoped": true, "scope": "必须限定到台", "granted_benches": [] },
                 { "name": "view_diff", "description": "[数据视图·必须限定到台] 两版视图描述差在哪", "category": "read", "granted": false, "bench_scoped": true, "scope": "必须限定到台", "granted_benches": [] },
-                { "name": "dataset_define", "description": "[数据视图·必须限定到台] 建数据集，或者改它的列（给完整的新定义）。", "category": "write", "granted": false, "bench_scoped": true, "scope": "必须限定到台", "granted_benches": [] },
+                { "name": "dataset_define", "description": "[数据视图·必须限定到台] 建数据集，或者改它的列（给完整的新定义：columns 写全部要留的列，不能只写新加的）。", "category": "write", "granted": false, "bench_scoped": true, "scope": "必须限定到台", "granted_benches": [] },
                 { "name": "dataset_replace", "description": "[数据视图·必须限定到台] 整份替换一个数据集的行；", "category": "write", "granted": false, "bench_scoped": true, "scope": "必须限定到台", "granted_benches": [] },
                 { "name": "dataset_upsert", "description": "[数据视图·必须限定到台] 按主键更新：有的改、没有的加", "category": "write", "granted": false, "bench_scoped": true, "scope": "必须限定到台", "granted_benches": [] },
                 { "name": "dataset_append", "description": "[数据视图·必须限定到台] 追加行；", "category": "write", "granted": false, "bench_scoped": true, "scope": "必须限定到台", "granted_benches": [] },
