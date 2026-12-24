@@ -93,6 +93,7 @@ import { registerLoginFlowRoutes } from './routes/login-flows.ts';
 import { registerLoginGateRoutes } from './routes/login-gate.ts';
 import { registerWorkbenchRoutes } from './routes/workbenches.ts';
 import { registerSpaFallbackRoute } from './routes/spa-fallback.ts';
+import { webAssets } from './web-assets.ts';
 import { registerSopPageRoutes } from './routes/sop-page.ts';
 import { registerLoginEventRoutes } from './routes/login-events.ts';
 import { registerTaskRoutes } from './routes/tasks.ts';
@@ -4680,6 +4681,7 @@ function sendSurfaceIndex(req: express.Request, res: express.Response): void {
   res.type('html').send(indexHtmlCache.html.replace(/<head([^>]*)>/i, (m) => m + meta));
 }
 if (existsSync(webDist)) {
+  app.use('/assets', ...webAssets(join(webDist, 'assets'))); // 带内容指纹的构建产物：留一年、压缩了传
   app.use(express.static(webDist, { index: false })); // index.html 由 sendSurfaceIndex 注入后下发
   registerSpaFallbackRoute(http, sendSurfaceIndex); // 页面兜底（路由在 routes/spa-fallback.ts），必须在静态托管之后、404 之前
   app.use((_req, res) => res.status(404).json({ error: 'not found' }));
