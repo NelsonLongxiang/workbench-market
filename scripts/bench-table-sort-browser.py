@@ -3,7 +3,7 @@
   二、各种列怎么比：状态要留意的在前，文字里的数当数，空的总在最后；图片列、只有一行的表不能排；
   三、数据没显示全：第一行上面说明只排了显示的这些，表头不挪；来源详情开的是点的那一行；
   四、换筛选：排法留着，从第一页看起（记录卡也是）；别人加了一行，落在该在的位置；
-  五、在排过序的表里改格：改完那一行先不挪窝，焦点还在；换筛选、翻页再回来才按新值排；
+  五、在排过序的表里改格：改完那一行先不挪窝，焦点还在；翻页接着往下看，不跳过哪一行；再点表头、换筛选才按新值排；
   六、换一份视图：不带着上一份的排法；
   七、表头的字在一条线上、不被切掉；窄窗口滚到最右也看得见说明，页面不横着溢出。"""
 import json, sys
@@ -106,13 +106,15 @@ def walk(p):
     turn(main, 1); check('……新的一行在第一页最上面', ids(main)[0] == 40, ids(main))
 
     print('五、在排过序的表里改格')
+    turn(main, 2); second = ids(main); turn(main, 1)
     cell = main.locator('tr[data-row-key="[40]"] td[data-col=times]'); cell.dblclick(); pg.keyboard.type('0'); pg.keyboard.press('Enter')
     check('改成最小的：存上了', until(lambda: api('/query', {'query': {'dataset': 'checks', 'filter': [{'col': 'id', 'op': '=', 'value': 40}]}})['rows'][0]['times'] == 0))
     pg.wait_for_timeout(1500) # 等页面取回新数据：行要是会挪，这时已经挪了
     check('那一行先不挪窝，焦点还在这一格', ids(main)[0] == 40 and cell.inner_text().strip() == '0' and pg.evaluate("() => document.activeElement.dataset.col") == 'times', [ids(main), cell.count()])
-    pick('全部'); every = until(lambda: any(i % 2 for i in ids(main))); check('换了筛选：按新值排，不再占着第一行', every and ids(main)[0] != 40, ids(main))
-    pick('西区'); until(lambda: ids(main) == west[:5]); cell2 = main.locator('tr[data-row-key]').first.locator('td[data-col=times]'); first = ids(main)[0]; cell2.dblclick(); pg.keyboard.type('1'); pg.keyboard.press('Enter'); pg.wait_for_timeout(1500)
-    stay = ids(main)[0]; turn(main, 2); turn(main, 1); check('翻一页再回来：也按新值排了', stay == first and ids(main) == west[1:6], [stay, ids(main), west[1:6]])
+    turn(main, 2); check('翻到第 2 页：接着往下看，没有哪一行被跳过', ids(main) == second, [ids(main), second]); turn(main, 1)
+    head(main, '次数').click(); check('再点表头：按新值排，改成最小的在最前', way(main, '次数') == 'ascending' and ids(main)[0] == 40, ids(main))
+    head(main, '次数').click(); head(main, '次数').click(); first = ids(main)[0]; cell = main.locator('tr[data-row-key]').first.locator('td[data-col=times]'); cell.dblclick(); pg.keyboard.type('1'); pg.keyboard.press('Enter'); pg.wait_for_timeout(1500)
+    stay = ids(main)[0]; pick('全部'); every = until(lambda: any(i % 2 for i in ids(main))); check('换了筛选：按新值排，刚改小的不再占着第一行', first == west[0] and stay == first and every and ids(main)[0] != first, [first, stay, ids(main)])
 
     print('六、换一份视图')
     head(main, '费用').click(); pg.get_by_role('tab', name='另一份').click(); same = block('同样的列'); same.locator('tr[data-row-key]').first.wait_for()

@@ -63,8 +63,8 @@ const PARTS = { body: { wrapper: TableBody } };
 /** 表格本体。参数都没换就不重画：几千格重画一遍要几百毫秒，标题栏上的按钮、提示变了不该带着它 */
 const TableGrid = memo(function TableGrid({ data, columns, pageSize = 10, onRowClick, rowActions, statusText, edit, dense }: GridProps) {
   const [sort, setSort] = useState<{ col: string; desc: boolean } | null>(null), [page, setPage, filters] = usePage();
-  const sortBy = (next: typeof sort, to: number) => { setSort(next); setPage(to); };
-  // 能改的表：改完一格，那一行先留在原处，一行行往下改的人不丢位置；再点表头、翻页、换筛选时才按新值排
+  const sortBy = (next: typeof sort) => { setSort(next); setPage(1); };
+  // 能改的表：改完一格，那一行先留在原处，一行行、一页页往下改的人不丢位置，也不会跳过没看到的行；再点表头、换筛选时才按新值排
   const held = useMemo(() => new Map<string, SortKey>(), [sort, filters]); // eslint-disable-line react-hooks/exhaustive-deps
   const defs = data?.columns ?? [];
   useTick(60_000, defs.some((c) => cellKind(c) === 'time'));
@@ -96,7 +96,7 @@ const TableGrid = memo(function TableGrid({ data, columns, pageSize = 10, onRowC
     const first = kind !== 'image' && rows.length > 1 ? bigFirst(kind, rows.map((r) => r[c.name])) : null;
     const now = by === c && sort ? sort.desc : null;
     const name = first === null ? head : <SortHead name={head} hint={sortHint(kind, first, now)} />;
-    const turn = () => sortBy(now === null ? { col: c.name, desc: first === true } : now === first ? { col: c.name, desc: !first } : null, 1);
+    const turn = () => sortBy(now === null ? { col: c.name, desc: first === true } : now === first ? { col: c.name, desc: !first } : null);
     const headWithPencil = editing ? <span className="wm-bb-editable" title="双击单元格可修改">{name}<EditOutlined aria-hidden /></span> : name;
     // 短值列（数字、日期、时间、是否、状态）不折行：按这一页最长的值给列宽；文本列分剩下的宽度、超长省略
     const shownText = (v: unknown) => (kind === 'status' ? (statusText?.(v, c.name)?.text ?? String(v ?? '')) : cellText(v, kind, c));
@@ -134,7 +134,7 @@ const TableGrid = memo(function TableGrid({ data, columns, pageSize = 10, onRowC
   return <PartNote.Provider value={part}>
     <Table<Row> components={PARTS}
       size={dense ? 'small' : 'middle'} className={dense ? 'wm-bb-dense' : undefined} scroll={rowActions ? { x: 'max-content' } : fixedSum ? { x: fixedSum + flexCount * 160 } : undefined} columns={cols} dataSource={shownRows} rowKey={(r) => edit?.rowKey(r) ?? place.get(r) ?? ''}
-      pagination={rows.length > pageSize ? { pageSize, current: page, onChange: (to) => sortBy(sort && { ...sort }, to), size: 'small', showSizeChanger: false, hideOnSinglePage: true } : false}
+      pagination={rows.length > pageSize ? { pageSize, current: page, onChange: setPage, size: 'small', showSizeChanger: false, hideOnSinglePage: true } : false}
       onRow={onRowClick ? (row) => ({ onClick: () => onRowClick(row), className: 'wm-bb-row-click' }) : undefined}
     />
   </PartNote.Provider>;
