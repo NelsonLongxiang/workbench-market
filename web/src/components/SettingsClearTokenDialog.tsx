@@ -18,6 +18,7 @@ export default function SettingsClearTokenDialog({ state, dialog }: {
     let active = true;
     const confirmation = modal.confirm({
       title: '清除口令？',
+      closable: true,
       content: '控制面将回到休眠（需重新设置才能用绑定/MCP 会话）',
       okButtonProps: { danger: true, 'data-testid': 'settings-clear-token-submit' },
       onOk: params.confirm,

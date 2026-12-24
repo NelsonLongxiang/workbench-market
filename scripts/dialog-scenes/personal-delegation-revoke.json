@@ -1,0 +1,7 @@
+{
+  "url": "/settings?v=delegations",
+  "admin": false,
+  "person": true,
+  "click": "[data-testid=pd-revoke]",
+  "expect": "[role=dialog]:visible [data-testid=pd-revoke-confirm]"
+}

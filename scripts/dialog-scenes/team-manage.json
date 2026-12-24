@@ -1,0 +1,5 @@
+{
+  "url": "/team",
+  "click": "[data-testid=team-manage-open]",
+  "expect": "[data-testid=team-manage-modal]"
+}

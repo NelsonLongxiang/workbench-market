@@ -302,7 +302,7 @@ function TeamManageModal({ t, areas, people, open, onClose, onDone, onNotice }: 
     onDone();
   };
   return (
-    <Modal open={open} title={`管理「${teamTitle(t)}」的领域与负责人`} onCancel={busy ? undefined : onClose} footer={null} destroyOnClose data-testid="team-manage-dialog">
+    <Modal open={open} title={`管理「${teamTitle(t)}」的领域与负责人`} onCancel={busy ? undefined : onClose} footer={<Button disabled={busy} onClick={onClose}>关闭</Button>} destroyOnClose data-testid="team-manage-dialog">
       <div data-testid="team-manage-modal" className="wm-team-manage">
         <div>
           <div className="wm-team-manage-title">挂载领域</div>
@@ -577,7 +577,9 @@ export default function Team() {
       updateManage({ ...manage, t: selected, areas, people });
     }
   }, [admin, areas, closeManage, manage, people, t, updateManage]);
-  const mine = src.tick === tick && relations?.tick === tick ? relations.body : null;
+  // 「哪些席位归我」和团队是一对，两边都读回来才一起换；重读的时候照上一对，开着的会话窗口不跟着没了
+  const [mine, setMine] = useState<unknown>(null);
+  useEffect(() => { if (src.tick === tick && relations?.tick === tick) setMine(relations.body); }, [src, relations, tick]);
 
   const problem = sourceProblem('团队', src.teams);
   const teams = useMemo(() => claimedTeams(t), [t]);

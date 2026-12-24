@@ -1,0 +1,5 @@
+{
+  "url": "/market/manage",
+  "click": ".ant-table-row:has-text(\"合成·卡片\") [data-testid=workbench-form-edit]",
+  "expect": "[role=dialog]:visible .ant-modal-title:text-is(\"编辑工作台：合成·卡片\")"
+}

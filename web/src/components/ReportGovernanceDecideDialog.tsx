@@ -41,7 +41,7 @@ function DecideConfirmation({
   return <Modal
     open
     title={title}
-    closable={false}
+    closable={!busy}
     maskClosable={false}
     keyboard={!busy}
     okText={okText}

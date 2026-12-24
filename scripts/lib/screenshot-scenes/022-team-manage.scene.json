@@ -1,7 +1,0 @@
-{
-  "id": "team-manage",
-  "url": "/team",
-  "layout": "shell",
-  "click": "[data-testid=team-manage-open]",
-  "expect": "[data-testid=team-manage-modal]"
-}

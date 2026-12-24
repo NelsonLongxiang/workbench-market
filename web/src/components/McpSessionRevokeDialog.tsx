@@ -18,7 +18,7 @@ function RevokeConfirmation({ session, revoke, close }: McpSessionRevokeParams &
   const [busy, setBusy] = useState(false);
   const { token } = theme.useToken();
   return (
-    <Modal open title={`吊销 ${session.name}？`} okText="吊销" cancelText="取消" closable={false} maskClosable={false}
+    <Modal open title={`吊销 ${session.name}？`} okText="吊销" cancelText="取消" closable={!busy} maskClosable={false}
       keyboard={!busy} confirmLoading={busy} cancelButtonProps={{ disabled: busy }} okButtonProps={{ danger: true, 'data-testid': 'mcp-session-revoke-confirm' }}
       zIndex={token.zIndexPopupBase + 10}
       onCancel={() => { if (!busy) close(); }}

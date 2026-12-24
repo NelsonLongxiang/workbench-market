@@ -35,7 +35,7 @@ function PurgeConfirmation({ params, dialog }: {
   };
 
   return <Modal open title={'永久删除「' + params.title + '」？'} okText="永久删除" cancelText="取消"
-    closable={false} maskClosable={false} keyboard={!busy} confirmLoading={busy}
+    closable={!busy} maskClosable={false} keyboard={!busy} confirmLoading={busy}
     okButtonProps={{ danger: true, 'data-testid': 'vault-trash-purge-submit' }} cancelButtonProps={{ disabled: busy }}
     onCancel={() => { if (!pending.current) close(); }} onOk={confirm}>
     从库文件中彻底移除，无法恢复

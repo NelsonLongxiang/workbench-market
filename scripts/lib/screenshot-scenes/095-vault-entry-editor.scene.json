@@ -1,7 +1,0 @@
-{
-  "id": "vault-entry-editor",
-  "url": "/vault",
-  "layout": "shell",
-  "click": ":text-is(\"新增条目\")",
-  "expect": ".ant-modal-title:text-is(\"新增凭据\")"
-}

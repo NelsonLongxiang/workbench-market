@@ -153,7 +153,7 @@ function DisableConfirmation({ name, disable, close }: DisableParams & { close: 
     try { ok = await disable(); } finally { pending.current = false; if (active.current) setBusy(false); }
     if (ok && active.current) close();
   };
-  return <Modal open title={`停用「${name}」？`} width={416} closable={false} maskClosable={false} keyboard={!busy}
+  return <Modal open title={`停用「${name}」？`} width={416} closable={!busy} maskClosable={false} keyboard={!busy}
     okText="停用" cancelText="再想想" confirmLoading={busy} cancelButtonProps={{ disabled: busy }}
     okButtonProps={{ danger: true, 'data-testid': 'wbd-disable-submit' }}
     onCancel={() => { if (!pending.current) close(); }} onOk={() => void submit()}>

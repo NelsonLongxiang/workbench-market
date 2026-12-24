@@ -16,7 +16,7 @@ function RevokeConfirmation({ id, name, sop, revoke, close }: SopBindingRevokePa
   const [busy, setBusy] = useState(false);
   const { token } = theme.useToken();
   return (
-    <Modal open title={`不给${name}用了？`} okText="收回" cancelText="取消" closable={false} maskClosable={false}
+    <Modal open title={`不给${name}用了？`} okText="收回" cancelText="取消" closable={!busy} maskClosable={false}
       keyboard={!busy} confirmLoading={busy} cancelButtonProps={{ disabled: busy }}
       zIndex={token.zIndexPopupBase + 10} okButtonProps={{ danger: true, 'data-testid': 'sop-binding-revoke-confirm' }}
       onCancel={() => { if (!busy) close(); }}

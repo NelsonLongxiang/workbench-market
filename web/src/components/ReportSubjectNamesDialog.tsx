@@ -28,7 +28,8 @@ function SubjectNamesForm({ initial, close }: { initial: ReportSubjectNamesParam
       if (failure) setError(failure);
     } finally { setSaving(false); }
   };
-  return <Modal open title="对象显示名映射" onCancel={saving ? undefined : close} footer={null} closable={!saving} maskClosable={!saving}>
+  return <Modal open title="对象显示名映射" onCancel={saving ? undefined : close} closable={!saving} maskClosable={!saving}
+    okText="保存映射" cancelText="取消" confirmLoading={saving} cancelButtonProps={{ disabled: saving }} okButtonProps={{ 'data-testid': 'review-subject-names-save' }} onOk={() => void submit()}>
     <div data-testid="review-subject-names-modal">
       <p>报告自身没有对象名称时，清单和页眉按此映射显示中文名（不改冻结报告正文）。留空保存即清除映射。</p>
       {rows.map((row, i) => <div className="wm-review-column-row" key={i}>
@@ -37,10 +38,6 @@ function SubjectNamesForm({ initial, close }: { initial: ReportSubjectNamesParam
       </div>)}
       <Button disabled={saving} onClick={() => setRows(current => [...current, { subject: '', display_name: '' }])} data-testid="review-subject-names-add">新增一条</Button>
       {error ? <Alert type="error" showIcon message={error} data-testid="review-subject-names-error" /> : null}
-      <div className="wm-review-editor-actions">
-        <Button disabled={saving} onClick={close}>取消</Button>
-        <Button type="primary" loading={saving} disabled={saving} onClick={() => void submit()} data-testid="review-subject-names-save">保存映射</Button>
-      </div>
     </div>
   </Modal>;
 }

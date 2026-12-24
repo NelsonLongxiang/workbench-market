@@ -1,7 +1,0 @@
-{
-  "id": "report-subject-names",
-  "url": "/use/{card}/reports",
-  "layout": "frameless-use",
-  "click": "[data-testid=review-subject-names-open]",
-  "expect": "[role=dialog]:visible [data-testid=review-subject-names-modal]"
-}

@@ -1,0 +1,5 @@
+{
+  "url": "/attention",
+  "click": "[data-testid=decision-host-submit]",
+  "expect": "[role=dialog]:visible [data-testid=host-decision-confirm-submit]"
+}

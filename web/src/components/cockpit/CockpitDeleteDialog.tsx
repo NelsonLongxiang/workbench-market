@@ -38,7 +38,7 @@ function DeleteConfirmation({ id, name, onDeleted, close }: CockpitDeleteParams 
     close();
   };
 
-  return <Modal open title={`删除「${name}」？`} closable={false} maskClosable={false}
+  return <Modal open title={`删除「${name}」？`} closable={!busy} maskClosable={false}
     keyboard={!busy} okText="删除" cancelText="取消" confirmLoading={busy}
     okButtonProps={{ danger: true, 'data-testid': 'cockpit-delete-submit' }} cancelButtonProps={{ disabled: busy }}
     onCancel={() => { if (!pending.current) close(); }} onOk={() => void submit()} />;

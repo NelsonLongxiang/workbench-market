@@ -1,9 +1,0 @@
-{
-  "id": "mcp-session-revoke",
-  "url": "/mcp-gateways",
-  "layout": "shell",
-  "person": true,
-  "admin": true,
-  "click": ".ant-dropdown:visible [role=menuitem]:has-text(\"吊销\")",
-  "expect": "[role=dialog]:visible [data-testid=mcp-session-revoke-confirm]"
-}

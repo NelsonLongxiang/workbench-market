@@ -1,8 +1,0 @@
-{
-  "id": "personal-token-revoke",
-  "url": "/settings",
-  "layout": "shell",
-  "person": true,
-  "click": "[data-testid=pt-revoke]",
-  "expect": "[role=dialog]:visible [data-testid=pt-revoke-warning]"
-}

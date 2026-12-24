@@ -35,7 +35,7 @@ function WithdrawConfirmation({ id, onResult, close }: WorkItemWithdrawParams & 
     if (active.current) close();
   };
 
-  return <Modal open title="撤回这件事项？" width={416} closable={false} maskClosable={false}
+  return <Modal open title="撤回这件事项？" width={416} closable={!busy} maskClosable={false}
     keyboard={!busy} okText="撤回" cancelText="取消" okButtonProps={{ 'data-testid': 'work-item-withdraw-submit' }}
     confirmLoading={busy} cancelButtonProps={{ disabled: busy }} onCancel={() => { if (!pending.current) close(); }} onOk={() => void submit()} />;
 }

@@ -32,7 +32,7 @@ function StopConfirmation({ params, dialog }: {
   }
 
   return (
-    <Modal open title="停止当前轮？" okText="停止" cancelText="取消" closable={false} maskClosable={false}
+    <Modal open title="停止当前轮？" okText="停止" cancelText="取消" closable={!busy} maskClosable={false}
       keyboard={!busy} confirmLoading={busy} cancelButtonProps={{ disabled: busy }}
       okButtonProps={{ danger: true, 'data-testid': 'seat-session-stop-confirm' }}
       zIndex={token.zIndexPopupBase + 10} onCancel={() => { if (!pending.current && isCurrent()) dialog.close(); }}

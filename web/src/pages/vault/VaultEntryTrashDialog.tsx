@@ -36,7 +36,7 @@ function TrashConfirmation({ entry, onTrashed, onError, close }: VaultEntryTrash
     onTrashed();
     close();
   };
-  return <Modal open title={`把「${entry.title}」移入回收站？`} width={416} closable={false} maskClosable={false} keyboard={!busy}
+  return <Modal open title={`把「${entry.title}」移入回收站？`} width={416} closable={!busy} maskClosable={false} keyboard={!busy}
     okText="移入回收站" cancelText="取消" confirmLoading={busy} cancelButtonProps={{ disabled: busy }}
     okButtonProps={{ danger: true, 'data-testid': 'vault-entry-trash-submit' }}
     onCancel={() => { if (!pending.current) close(); }} onOk={() => void submit()}>

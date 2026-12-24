@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Modal, Typography } from 'antd';
+import { Input, Modal, Typography } from 'antd';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
 
 export type SopPublishParams = { title: string; slug: string; publish: (note: string) => Promise<void> };
@@ -18,12 +18,7 @@ function PublishForm({ title, publish, close }: SopPublishParams & { close: () =
         上架以后市场里看得到，也能执行。
       </Typography.Paragraph>
       <Typography.Title level={5} className="wm-mb-1">发布说明（可不写）</Typography.Title>
-      <input
-        className="wm-input wm-w-full"
-        placeholder="如：v2 增加通电自检步骤"
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-      />
+      <Input aria-label="发布说明" placeholder="如：v2 增加通电自检步骤" value={note} onChange={(e) => setNote(e.target.value)} />
     </div>
   </Modal>;
 }

@@ -1,0 +1,5 @@
+{
+  "url": "/mcp-gateways",
+  "click": "[data-testid=mcp-responsibility-confirm-open]",
+  "expect": "[role=dialog]:visible [data-testid=mcp-responsibility-confirm-submit]"
+}

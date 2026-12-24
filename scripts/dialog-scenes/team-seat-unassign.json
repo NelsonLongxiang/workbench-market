@@ -1,0 +1,6 @@
+{
+  "url": "/team",
+  "pre_click": "[data-testid=team-member-more]",
+  "click": "[data-testid=team-unassign-open]",
+  "expect": "[data-testid=team-unassign-form]:visible"
+}

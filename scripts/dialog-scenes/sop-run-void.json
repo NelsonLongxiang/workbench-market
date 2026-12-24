@@ -1,0 +1,5 @@
+{
+  "url": "/sops/snapshot-sop/runs/7",
+  "click": "[data-testid=sop-run-void]",
+  "expect": "[role=dialog]:visible [data-testid=sop-run-void-reason]"
+}

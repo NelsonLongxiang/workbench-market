@@ -287,7 +287,7 @@ with sync_playwright() as p:
     pg.locator('[data-testid=review-add-column]').click()
     editor = pg.locator('[data-testid=review-columns-editor]')
     editor.locator('input').last.fill('取消后应丢弃')
-    editor.get_by_role('button', name='取消', exact=True).click()
+    pg.get_by_role('dialog', name='设置审阅状态').get_by_role('button', name=re.compile(r'^取\s*消$')).click()
     editor.wait_for(state='hidden')
     pg.get_by_test_id('review-columns').click()
     editor.wait_for()

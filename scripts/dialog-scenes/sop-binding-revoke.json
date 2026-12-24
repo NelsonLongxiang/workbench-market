@@ -1,0 +1,7 @@
+{
+  "url": "/sops",
+  "admin": true,
+  "person": true,
+  "click": "[data-testid=sop-binding-revoke-open]",
+  "expect": "[role=dialog]:visible [data-testid=sop-binding-revoke-confirm]"
+}

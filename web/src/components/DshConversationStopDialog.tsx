@@ -20,6 +20,7 @@ export default function ConversationStopDialog({ state, dialog }: {
     let active = true;
     const confirmation = modal.confirm({
       title: '停止当前轮？',
+      closable: true,
       content: '已排队的内容会保留。',
       okText: '停止',
       cancelText: '取消',

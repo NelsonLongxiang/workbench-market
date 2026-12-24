@@ -1,9 +1,0 @@
-{
-  "id": "personal-delegation-revoke",
-  "url": "/settings?v=delegations",
-  "layout": "shell",
-  "person": true,
-  "admin": false,
-  "click": "[data-testid=pd-revoke]",
-  "expect": "[role=dialog]:visible [data-testid=pd-revoke-confirm]"
-}

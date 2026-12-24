@@ -1,0 +1,5 @@
+{
+  "url": "/use/{card}/reports",
+  "click": "[data-testid=review-subject-names-open]",
+  "expect": "[role=dialog]:visible [data-testid=review-subject-names-modal]"
+}

@@ -1,0 +1,5 @@
+{
+  "url": "/cockpit",
+  "click": "[data-testid=cockpit-delete-open]",
+  "expect": "[role=dialog]:visible [data-testid=cockpit-delete-submit]"
+}

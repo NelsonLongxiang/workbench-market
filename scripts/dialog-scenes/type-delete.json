@@ -1,0 +1,5 @@
+{
+  "url": "/types",
+  "click": "[data-testid=type-delete-open]",
+  "expect": "[role=dialog]:visible [data-testid=type-delete-submit]"
+}

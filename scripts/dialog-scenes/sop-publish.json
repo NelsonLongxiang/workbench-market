@@ -1,0 +1,5 @@
+{
+  "url": "/sops",
+  "click": "[role=menuitem]:has-text(\"上架\")",
+  "expect": "[role=dialog]:visible input"
+}

@@ -38,7 +38,7 @@ function ConfirmModal({
   return <Modal
     open
     title={`确定选「${choice}」？`}
-    closable={false}
+    closable={!busy}
     maskClosable={false}
     keyboard={!busy}
     okText="确认"

@@ -24,7 +24,7 @@ function RejectConfirmation({ username, onConfirm, close }: AccountRejectParams 
     if (active.current) close();
   };
 
-  return <Modal open title={`拒绝 ${username} 的注册？`} closable={false} maskClosable={false}
+  return <Modal open title={`拒绝 ${username} 的注册？`} closable={!busy} maskClosable={false}
     keyboard={!busy} okText="拒绝" cancelText="算了" confirmLoading={busy}
     okButtonProps={{ danger: true, 'data-testid': 'acct-reject-submit' }} cancelButtonProps={{ disabled: busy }}
     onCancel={() => { if (!pending.current) close(); }} onOk={() => void submit()}>

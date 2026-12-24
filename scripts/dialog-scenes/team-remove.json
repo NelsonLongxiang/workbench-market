@@ -1,0 +1,5 @@
+{
+  "url": "/team",
+  "click": "[data-testid=team-remove-open]",
+  "expect": "[role=dialog]:visible [data-testid=team-remove-confirm]"
+}

@@ -1,9 +1,0 @@
-{
-  "id": "sop-deprecate",
-  "url": "/sops",
-  "layout": "shell",
-  "person": true,
-  "admin": true,
-  "click": "[role=menuitem]:has-text(\"停用\")",
-  "expect": "[role=dialog]:visible [data-testid=sop-deprecate-submit]"
-}

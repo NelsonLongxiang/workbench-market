@@ -1,0 +1,7 @@
+{
+  "url": "/bench-datasets/{bench}",
+  "admin": false,
+  "person": true,
+  "click": "[data-testid=dataset-drop][data-name=runs]",
+  "expect": "[data-testid=drop-blockers]"
+}

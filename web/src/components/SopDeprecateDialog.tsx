@@ -24,7 +24,7 @@ function DeprecateConfirmation({ title, deprecate, close }: SopDeprecateParams &
   const { token } = theme.useToken();
   return (
     <Modal open title={`停用「${title}」？`} okText="停用" cancelText="取消"
-      closable={false} maskClosable={false} keyboard={!busy} confirmLoading={busy} cancelButtonProps={{ disabled: busy }}
+      closable={!busy} maskClosable={false} keyboard={!busy} confirmLoading={busy} cancelButtonProps={{ disabled: busy }}
       zIndex={token.zIndexPopupBase + 10} okButtonProps={{ danger: true, 'data-testid': 'sop-deprecate-submit' }}
       onCancel={() => { if (!pending.current) close(); }}
       onOk={() => {

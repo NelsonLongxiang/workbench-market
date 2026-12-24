@@ -438,8 +438,10 @@ export default function BenchDatasets() {
   const [s, setS] = useState<Load<ActiveDataset[]>>({ phase: 'loading' });
   const [retirement, setRetirement] = useState<Reload<RetiredLists>>({ phase: 'loading' });
   const loadVersion = useRef(0);
+  // 重读的时候照上一次的：身份晚一步到、点「刷新」，都不把点开的弹窗收了；重读回来没有这份权限了再收
+  const got = retirement.phase === 'ok' ? retirement.data : retirement.phase === 'loading' ? retirement.was ?? null : null;
   const { show: showLifecycle, close: closeLifecycle } = useDialog<LifecycleParams>('dataset-lifecycle');
-  const canAccessLifecycle = retirement.phase === 'ok';
+  const canAccessLifecycle = got !== null;
   useEffect(() => {
     if (!canAccessLifecycle) closeLifecycle();
   }, [canAccessLifecycle, closeLifecycle]);
@@ -447,7 +449,7 @@ export default function BenchDatasets() {
   const { show: showDescription, close: closeDescription } = useDialog<DescribeParams>('dataset-describe');
   useEffect(() => () => closeDescription(), [bench, closeDescription]);
   const { show: showDrop, close: closeDrop } = useDialog<DropParams>('dataset-drop');
-  const mayDelete = retirement.phase === 'ok' && retirement.data.canDescribe && retirement.data.canDrop;
+  const mayDelete = !!got && got.canDescribe && got.canDrop;
   useEffect(() => () => closeDrop(), [bench, closeDrop]);
   useEffect(() => { if (!mayDelete) closeDrop(); }, [mayDelete, closeDrop]);
   const { show: showClear, close: closeClear } = useDialog<ClearParams>('dataset-clear');
@@ -455,7 +457,7 @@ export default function BenchDatasets() {
   useEffect(() => { if (!mayDelete) closeClear(); }, [mayDelete, closeClear]);
   const { show: showRestore, close: closeRestore } = useDialog<RestoreParams>('dataset-restore-snapshot');
   useEffect(() => () => closeRestore(), [bench, closeRestore]);
-  const canRestore = retirement.phase === 'ok' && retirement.data.canRestoreSnapshot;
+  const canRestore = !!got && got.canRestoreSnapshot;
   useEffect(() => {
     if (!canRestore) closeRestore();
   }, [canRestore, closeRestore]);
@@ -463,7 +465,6 @@ export default function BenchDatasets() {
   useEffect(() => () => closeUndo(), [bench, closeUndo]);
   // #1456 第三片：最近写入。选中的数据集变了就读它的写入清单；读不到显示一句说法，不显示成「没有写入」
   // 一次只看一块（属主 2026-12-24 的 OA 规范）：在用的、最近写入、已退役、已删除、查回执；没有的、不归他的不出按钮
-  const got = retirement.phase === 'ok' ? retirement.data : retirement.phase === 'loading' ? retirement.was ?? null : null;
   const parts = [
     { key: 'active', label: '在用', n: s.phase === 'ok' ? s.data.length : undefined }, { key: 'writes', label: '最近写入' },
     ...(got ? [{ key: 'retired', label: '已退役', n: got.retired.length }] : []),
@@ -532,7 +533,7 @@ export default function BenchDatasets() {
     return () => { guard.cancel(); loadVersion.current++; };
   }, [bench, load]);
   useEffect(() => subscribeAdminToken(() => { void load(); }), [load]);
-  const canEditDescription = retirement.phase === 'ok' && retirement.data.canDescribe;
+  const canEditDescription = !!got && got.canDescribe;
   useEffect(() => {
     if (!canEditDescription) closeDescription();
   }, [canEditDescription, closeDescription]);

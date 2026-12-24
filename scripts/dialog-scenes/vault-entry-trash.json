@@ -1,0 +1,4 @@
+{
+  "url": "/vault",
+  "expect": "[role=dialog]:visible [data-testid=vault-entry-trash-submit]"
+}

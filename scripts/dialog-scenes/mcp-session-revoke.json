@@ -1,0 +1,7 @@
+{
+  "url": "/mcp-gateways",
+  "admin": true,
+  "person": true,
+  "click": ".ant-dropdown:visible [role=menuitem]:has-text(\"吊销\")",
+  "expect": "[role=dialog]:visible [data-testid=mcp-session-revoke-confirm]"
+}
