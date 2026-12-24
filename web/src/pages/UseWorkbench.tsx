@@ -1,18 +1,20 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { useRequest } from 'ahooks';
-import { App, Button, Result, Space, Spin, Tag, Tooltip, Typography } from 'antd';
+import { App, Button, Result, Space, Spin, Typography } from 'antd';
 import { ExportOutlined, ReloadOutlined } from '@ant-design/icons';
 import { adminActive, subscribeAdminToken } from '../admin-token';
 import { api, getAuthMe, getBenchEntry, getMarketSettings } from '../api';
 import StatusBadge from '../components/StatusBadge';
+import BarMenu from '../components/BarMenu';
 import GoFrame from '../components/GoFrame';
 import { RecentMark } from '../components/Recent';
 import UseTopBar from '../components/UseTopBar';
-import { BENCH_DENIED_TEXT, BENCH_DENIED_TITLE, benchAskText, benchUseRef, benchUseText, isPatrolOff } from '../bench-link-view';
+import { BENCH_DENIED_TEXT, BENCH_DENIED_TITLE, benchAskText, benchUseRef, benchUseText, cardHealthKey, isPatrolOff } from '../bench-link-view';
 import { USE_SELF_TEXT, pointsAtMarket } from '../embed-guard';
 import { tabTitle, useTabTitle } from '../tab-title';
 import { personLabel } from '../people';
+import type { Workbench } from '../types';
 
 function usePatrolOff(): boolean {
   const [patrolOff, setPatrolOff] = useState(false);
@@ -25,6 +27,9 @@ function usePatrolOff(): boolean {
   }, []);
   return patrolOff;
 }
+
+/** 连不上、还没对应到台的，顶上才亮状态；平时不写「在线」 */
+const cardTrouble = (w: Workbench, patrolOff: boolean) => ['down', 'pending'].includes(cardHealthKey(w.last_status, w.last_error, w.url, window.location.origin, patrolOff));
 
 /** 取这张卡片，浏览器标签写成它的名字 */
 function useCard(id: number) {
@@ -93,55 +98,38 @@ export default function UseWorkbench() {
   return (
     <div className="wm-use-wrap">
       <RecentMark path={`/use/${w.id}`} label={w.name} />
-      <UseTopBar cardId={String(id ?? '')} page="card" title={<span className="wm-use-title"><span className="wm-use-icon">{w.icon || '▢'}</span> {w.name}</span>}>
-        <StatusBadge status={w.last_status} latency={w.last_latency_ms} error={w.last_error} checkedAt={w.last_checked_at} url={w.url} patrolOff={patrolOff} />
-        <Tag color="geekblue">{w.type}</Tag>
-        <Typography.Text className="wm-num wm-mono wm-caption">
-          {w.url}
-        </Typography.Text>
-        <Space className="wm-use-bar-right">
-          {admin && <Button
-            type="text"
-            size="small"
-            loading={checking}
-            data-testid="use-check"
-            onClick={async () => {
-              setChecking(true);
-              try {
-                const r = await api.checkOne(w.id);
-                if (r.last_status === 'up') message.success(`在线（${r.last_latency_ms}ms）`);
-                else message.error(`离线：${r.last_error || '未知原因'}`);
-                req.refresh();
-              } finally {
-                setChecking(false);
-              }
-            }}
-          >
-            检测
-          </Button>}
-          <Tooltip title="重新载入内嵌页面；若页面空白，说明该工作台禁止被嵌入，请用新窗口打开">
-            <Button
-              type="text"
-              size="small"
-              icon={<ReloadOutlined />}
-              onClick={() => setFrameKey((k) => k + 1)}
-              aria-label="重新载入"
-            />
-          </Tooltip>
+      <UseTopBar cardId={String(id ?? '')} page="card" title={<h1 className="wm-use-title">{w.icon && <><span className="wm-use-icon">{w.icon}</span> </>}{w.name}</h1>}>
+        {cardTrouble(w, patrolOff) && <StatusBadge status={w.last_status} latency={w.last_latency_ms} error={w.last_error} checkedAt={w.last_checked_at} url={w.url} patrolOff={patrolOff} />}
+        <div className="wm-bp-bar-extra">
+          <Button type="text" size="small" icon={<ReloadOutlined />} onClick={() => setFrameKey((k) => k + 1)}>重新载入</Button>
           <a href={w.url} target="_blank" rel="noreferrer">
-            <Button type="text" size="small" icon={<ExportOutlined />} aria-label="新窗口" data-testid="use-open-new">
-              新窗口
-            </Button>
+            <Button type="text" size="small" icon={<ExportOutlined />} data-testid="use-open-new">新窗口</Button>
           </a>
-        </Space>
+          <BarMenu actions={[
+            ...(admin ? [{
+              key: 'check', label: '检测在不在线', testId: 'use-check', disabled: checking,
+              onClick: async () => {
+                setChecking(true);
+                try {
+                  const r = await api.checkOne(w.id);
+                  if (r.last_status === 'up') message.success(`在线（${r.last_latency_ms}ms）`);
+                  else message.error(`离线：${r.last_error || '未知原因'}`);
+                  req.refresh();
+                } finally {
+                  setChecking(false);
+                }
+              },
+            }] : []),
+            { key: 'detail', label: '详情', testId: 'use-detail', to: `/market/wb/${w.id}` },
+          ]} />
+        </div>
       </UseTopBar>
       <GoFrame wid={w.id} name={w.name} frameKey={frameKey} className="wm-use-frame" />
       <Typography.Paragraph
         type="secondary"
         className="wm-caption wm-use-foot"
       >
-        这里显示的是台自己的页面。显示不出来或跳走了，点右上角「新窗口」单独打开 ·{' '}
-        <Link to="/market">返回工作台市场</Link>
+        显示不出来，点右上角「新窗口」单独打开。
       </Typography.Paragraph>
     </div>
   );

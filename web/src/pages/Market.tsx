@@ -154,7 +154,7 @@ export default function Market() {
       width: 200,
       render: (_, w) => (
         <Space size={6}>
-          <span className="wm-text-subtitle">{w.icon || '▢'}</span>
+          {w.icon && <span className="wm-text-subtitle">{w.icon}</span>}
           <a onClick={() => setDetail(w)} className="wm-strong">
             {w.name}
           </a>

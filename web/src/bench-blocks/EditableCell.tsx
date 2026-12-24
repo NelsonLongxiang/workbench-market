@@ -1,7 +1,7 @@
 /**
  * #1285 在表格里直接改一格（界面席 2026-12-06 的交互规范）。
  *
- * 开始改：双击；选中以后按 Enter 或 F2；数字列选中后直接打字。方向键在能改的格之间走。
+ * 开始改：点一下（拖着选字、点格里的链接不算）；用键盘的，选中以后按 Enter 或 F2，数字列选中后直接打字，方向键在能改的格之间走。
  * 存：按 Enter（多行的按 Ctrl／⌘＋Enter）或点别处；Tab 存完接着改下一格，Shift＋Tab 往回；下拉、日期选中就存。
  * 不存：Esc；没改过；填得不合要求（留在输入框里，旁边说原因）。
  * 输入框一关就先显示新值，后台去存：存上绿一下；没存上退回原来的值、旁边说原因，断网的给一个「再试一次」。
@@ -10,7 +10,7 @@
  * 文字列不接「选中后直接打字」：拼音输入法的第一个字母会原样漏进格子。
  * 能不能改按取数应答判（bench-cell-edit.ts），真正的校验与授权在服务端。
  */
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from 'react';
 import { App, Button, DatePicker, Input, Popover, Select, type InputRef } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -49,6 +49,11 @@ const pinned = (m: Mark | undefined): m is Mark & { value: unknown } => !!m && O
 const isNumber = (c: EditableColumn) => c.values === undefined && (c.type === 'integer' || c.type === 'decimal');
 /** 这张表里能改的格，按从左到右、从上到下 */
 const editCells = (td: HTMLElement) => [...(td.closest('table')?.querySelectorAll<HTMLElement>('td[data-col]') ?? [])];
+/** 点的是不是这一格本身：格里的链接、开着的输入框，还有说明、下拉这些画在页面别处、事件却冒到格子上的，都不是；从 from 按下、拖着选了字的也不是 */
+const picksCell = (e: MouseEvent<HTMLElement>, from: { x: number; y: number }) => {
+  const at = e.target as Element, dragged = Math.hypot(e.clientX - from.x, e.clientY - from.y) > 4 && !!window.getSelection()?.toString();
+  return e.currentTarget.contains(at) && !at.closest('.wm-bb-cell-box, .wm-bb-cell-tall, a, button') && !dragged;
+};
 /** 方向键：同一行左右、同一列上下，只在能改的格之间走 */
 function neighbour(td: HTMLElement, key: string): HTMLElement | undefined {
   const by = key === 'ArrowRight' || key === 'ArrowDown' ? 1 : key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 0;
@@ -83,7 +88,7 @@ export function useCellEdit(given: CellEditOptions): { edit?: TableEdit; editing
 
   const live = useRef({ ...given, columns, rows, open, marks });
   useLayoutEffect(() => { live.current = { ...given, columns, rows, open, marks }; });
-  const gone = useRef(false), flying = useRef(0), finish = useRef(() => {});
+  const gone = useRef(false), flying = useRef(0), finish = useRef(() => {}), press = useRef({ x: 0, y: 0 });
   useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
 
   const begin = useCallback((td: HTMLElement, seed?: string) => {
@@ -161,7 +166,8 @@ export function useCellEdit(given: CellEditOptions): { edit?: TableEdit; editing
       cols, rowKey: idFor,
       cell: (row, c, shown) => (idFor(row) === null ? undefined : {
         className: 'wm-bb-cell-edit', tabIndex: 0, 'data-col': c.name, 'aria-label': `${c.label || '这一格'}：${shown}，可编辑`,
-        onDoubleClick: (e) => begin(e.currentTarget), onKeyDown: onKey,
+        onMouseDown: (e) => { press.current = { x: e.clientX, y: e.clientY }; },
+        onClick: (e) => { if (picksCell(e, press.current)) { e.stopPropagation(); begin(e.currentTarget); } }, onKeyDown: onKey,
       }),
       wrap: (row, c, draw, shown) => { const id = idFor(row); return id === null ? draw(row[c.name]) : <Slot row={id} column={c} value={row[c.name]} draw={draw} say={shown} />; },
     };
@@ -239,13 +245,16 @@ function Editor({ column, open, under, say }: { column: EditableColumn; open: Op
     // 切到别的窗口去抄个数，不算离开这一格
     onBlur: () => { if (document.hasFocus()) giveText('away'); },
   };
+  // 从下拉里选的：点两下的人，第二下落在刚打开的框上，不算把它合上
+  const list = !!column.values || column.type === 'boolean';
   const isTime = column.type === 'datetime', stored = (d: Dayjs | null | undefined) => (d ? (isTime ? d.toISOString() : d.format('YYYY-MM-DD')) : null);
   return <>
     <span className={tall ? 'wm-bb-cell-flat' : 'wm-bb-cell-under'} aria-hidden>{under}</span>
     <Popover open={!!error} content={<span className="wm-bb-cell-why" role="alert">{error}</span>}>
       <span ref={box} className={tall ? 'wm-bb-cell-tall' : 'wm-bb-cell-box'} onKeyDown={onKey}
+        onMouseDownCapture={(e) => { if (list && e.detail > 1) { e.preventDefault(); e.stopPropagation(); } }}
         onKeyDownCapture={(e) => { going.current = e.key !== 'Tab' ? 'here' : e.shiftKey ? -1 : 1; }}>
-        {column.values || column.type === 'boolean'
+        {list
           ? <Select {...pick} showSearch optionFilterProp="label" popupMatchSelectWidth={false} value={first || undefined}
             options={column.values ? Object.entries(column.values).map(([value, name]) => { const s = say(value); return { value, label: s && s !== value ? s : name || value }; }) : YES_NO}
             onChange={(v?: string) => give(v === undefined ? null : column.type === 'boolean' ? v === 'true' : v, going.current)} />

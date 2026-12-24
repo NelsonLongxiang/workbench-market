@@ -131,7 +131,8 @@ with sync_playwright() as p:
     pg.locator('[data-testid=bench-page-tab]', has_text='总览').click()
     pg.wait_for_selector('[data-bb=stat][data-bb-state=ready]')
     pg.wait_for_function("() => document.querySelectorAll('[data-bb=table] .ant-table-tbody > tr:not(.ant-table-measure-row)').length === 6")
-    check('整页重开：标题回到首版，取数照常', pg.locator('[data-testid=bench-page-title]').inner_text() == '现场登记台' and abs(float(stat_num(pg)) - float(q_sum())) < 0.01, pg.locator('[data-testid=bench-page-title]').inner_text())
+    top = pg.locator('.wm-use-bar').inner_text()
+    check('整页重开：回到首版，标题和台名一样就不写第二遍，取数照常', top.count('现场登记台') == 1 and '现场登记台·二' not in top and pg.locator('[data-testid=bench-page-title]').count() == 0 and abs(float(stat_num(pg)) - float(q_sum())) < 0.01, top)
 
     print('七、解绑（撤权）')
     st, j = rest('PUT', '/api/bench-views/field/binding', {'department': ''}, session=ALPHA)

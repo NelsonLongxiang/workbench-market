@@ -1,23 +1,24 @@
 /** 视图台页面：从市场打开一张视图台卡片（入口 200）后画这一页。
- *  顶栏：返回、台名、右边「详情」；下面一排视图页签（一份视图就不出），兼容路径页签与旧 ?v=<键>，筛选值带 p.<字段>，链接发给别人看到的是同一份。
+ *  顶上只有一条：返回、台名、报告、刷新，管台的动作收在「管理」里；有几份视图时下面多一排页签（一份就不出），兼容路径页签与旧 ?v=<键>，筛选值带 p.<字段>，链接发给别人看到的是同一份。
  *  正文：带外框的 BenchView（和驾驶舱里同一套组件，驾驶舱里是不带外框的紧凑版）。表单在这里能交：交上去之后整页重新取数；没交上去在表单里说原因。
  *  台标识、视图键都不写在页面的字上（键只在地址里）。 */
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Empty, Result, Skeleton } from 'antd';
-import { ApiOutlined, EyeInvisibleOutlined, EyeOutlined, InfoCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { ReloadOutlined } from '@ant-design/icons';
 import { BenchView, type ViewResult } from '../bench-blocks/BenchView';
 import { getBenchView, submitBenchForm, type BenchEntry } from '../api';
 import { useChangePoll } from '../bench-change-poll';
+import BarMenu, { type BarAction } from '../components/BarMenu';
 import UseTopBar from '../components/UseTopBar';
 import { RecentMark } from '../components/Recent';
-import BenchLink from './BenchLink';
+import { useBenchLink } from './BenchLink';
 import { BackToTop, TocLayout, useAnchorJump } from '../components/PageToc';
 import ViewTabs from '../components/ViewTabs';
 import { viewTocEntries } from '../page-toc-view';
 import { BENCH_VIEWS_OFF, STILL_READING, benchViewError, isBenchViewsOff } from '../cockpit-frame-view';
 import { afterReload, canToggleReportOnly, formError, pageTitle, paramsFromQuery, pollAction, shouldRefreshEntry, toQuery, toViewPath, viewFromQuery, visibleViewsOf, type PollAction } from '../bench-page-view';
-import BenchRename from './BenchRename';
+import { useBenchRename } from './BenchRename';
 import { ReportsLink } from './BenchReports';
 import { recentOfView } from '../recent-view';
 
@@ -103,6 +104,15 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
       if (fallback !== view) go(fallback, {});
     }
   };
+  const rename = useBenchRename({ cardId, entry, refreshEntry }), link = useBenchLink({ cardId, entry, refreshEntry });
+  const manage: BarAction[] = [
+    ...(rename ? [{ key: 'rename', label: '改名', testId: 'bench-page-rename', onClick: rename }] : []),
+    ...(link ? [{ key: 'link', label: '对应卡片', testId: 'bench-page-link', onClick: link }] : []),
+    ...(entry.can.dataset_lifecycle === true ? [{ key: 'datasets', label: '数据集管理', testId: 'bench-page-datasets', to: `/bench-datasets/${encodeURIComponent(entry.bench.slug)}` }] : []),
+    ...(entry.can.mcp ? [{ key: 'mcp', label: 'MCP 授权', testId: 'bench-page-mcp', to: `/bench-mcp/${encodeURIComponent(entry.bench.slug)}` }] : []),
+    ...(canShowAll ? [{ key: 'all', label: effectiveShowAll ? '收起取数用的块' : '显示取数用的块', testId: 'bench-page-show-report-only', onClick: toggleShowAll }] : []),
+    { key: 'detail', label: '详情', testId: 'bench-page-detail', to: `/market/wb/${encodeURIComponent(cardId)}` },
+  ];
   // #1099 打开带 #<块键> 的地址：这份视图画好以后定位到那一块
   useAnchorJump(s.phase === 'ok', view);
   const submit = async (block: number, values: Record<string, unknown>) => {
@@ -115,40 +125,21 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
   return (
     <div className="wm-use-wrap" data-testid="bench-page">
       {s.phase === 'ok' && <RecentMark {...recentOfView(entry, cardId, view)} />}
-      <UseTopBar cardId={cardId} page="bench" title={<span className="wm-use-title" data-testid="bench-page-name">{entry.bench.title}</span>}>
+      <UseTopBar cardId={cardId} page="bench" title={<h1 className="wm-use-title" data-testid="bench-page-name">{entry.bench.title}</h1>}>
+        {entry.title !== entry.bench.title && <span className="wm-bp-sub" title={entry.title} data-testid="bench-page-title">{entry.title}</span>}
         <div className="wm-bp-bar-extra">
-          <BenchRename cardId={cardId} entry={entry} refreshEntry={refreshEntry} />
-          <BenchLink cardId={cardId} entry={entry} refreshEntry={refreshEntry} />
           <ReportsLink cardId={cardId} entry={entry} />
-          {entry.can.dataset_lifecycle === true && <Link to={`/bench-datasets/${encodeURIComponent(entry.bench.slug)}`} data-testid="bench-page-datasets"><Button type="text" size="small">数据集管理</Button></Link>}
-          {entry.can.mcp ? <Link to={`/bench-mcp/${encodeURIComponent(entry.bench.slug)}`} data-testid="bench-page-mcp"><Button type="text" size="small" icon={<ApiOutlined />}>MCP 授权</Button></Link> : null}
-          <Link to={`/market/wb/${encodeURIComponent(cardId)}`} data-testid="bench-page-detail"><Button type="text" size="small" icon={<InfoCircleOutlined />}>详情</Button></Link>
+          <Button size="small" type="text" icon={<ReloadOutlined />} loading={refreshing && s.phase === 'ok'} onClick={() => { setRefreshing(true); void refreshEntry(); void load(); }} data-testid="bench-page-refresh">刷新</Button>
+          <BarMenu actions={manage} />
         </div>
       </UseTopBar>
-      <div className="wm-bp-head">
-        <h1 className="wm-bp-title" data-testid="bench-page-title">{entry.title}</h1>
-        {shownViews.length > 1 ? (
-          <ViewTabs views={shownViews} view={view} onPick={(k) => { if (k !== view) go(k, {}); }}>{shownViews.map((v) => (
-              <button key={v.key} type="button" role="tab" aria-selected={v.key === view} className={v.key === view ? 'wm-ck-tab on' : 'wm-ck-tab'} onClick={() => { if (v.key !== view) go(v.key, {}); }} data-testid="bench-page-tab" {...(v.report_only ? { 'data-report-only': 'true' } : {})}>
-                {v.title}{v.report_only ? <span className="wm-bp-report-tag" data-testid="bench-tab-report-only">仅供取数</span> : null}
-              </button>
-            ))}</ViewTabs>
-        ) : null}
-        <div className="wm-bp-head-actions">
-          {canShowAll && (
-            <Button
-              size="small"
-              type={effectiveShowAll ? 'primary' : 'default'}
-              icon={effectiveShowAll ? <EyeInvisibleOutlined /> : <EyeOutlined />}
-              onClick={toggleShowAll}
-              data-testid="bench-page-show-report-only"
-            >
-              {effectiveShowAll ? '隐藏取数块' : '显示全部（含取数块）'}
-            </Button>
-          )}
-          <Button size="small" type="text" icon={<ReloadOutlined />} loading={refreshing && s.phase === 'ok'} onClick={() => { setRefreshing(true); void refreshEntry(); void load(); }} data-testid="bench-page-refresh">刷新</Button>
-        </div>
-      </div>
+      {shownViews.length > 1 && <div className="wm-bp-head">
+        <ViewTabs views={shownViews} view={view} onPick={(k) => { if (k !== view) go(k, {}); }}>{shownViews.map((v) => (
+          <button key={v.key} type="button" role="tab" aria-selected={v.key === view} className={v.key === view ? 'wm-ck-tab on' : 'wm-ck-tab'} onClick={() => { if (v.key !== view) go(v.key, {}); }} data-testid="bench-page-tab" {...(v.report_only ? { 'data-report-only': 'true' } : {})}>
+            {v.title}{v.report_only ? <span className="wm-bp-report-tag" data-testid="bench-tab-report-only">仅供取数</span> : null}
+          </button>
+        ))}</ViewTabs>
+      </div>}
       <main className="wm-bp-body">
         {paused && s.phase === 'ok' && <div className="wm-bb-truncated" role="status" data-testid="bench-page-poll-paused">自动刷新暂停（连不上服务），稍后会再试；现在显示的是上一次取到的数据。</div>}
         {s.phase === 'ok' && s.result.view.report_only === true && (

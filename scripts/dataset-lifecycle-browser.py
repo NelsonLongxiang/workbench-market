@@ -63,6 +63,7 @@ with sync_playwright() as p:
     bench_url = f"{B}/use/{cfg['card_id']}"
     pg.goto(bench_url)
     expect(pg.get_by_test_id('bench-page-name')).to_be_visible()
+    if pg.get_by_test_id('bar-manage').count(): pg.get_by_test_id('bar-manage').click(); pg.wait_for_timeout(400)
     check('部门范围可以看视图台，但看不到数据集管理入口', pg.get_by_test_id('bench-page-datasets').count() == 0)
     pg.goto(URL)
     err = pg.get_by_test_id('datasets-retired-error')
@@ -82,7 +83,7 @@ with sync_playwright() as p:
     print('二、管理层看清单、被引用的阻断')
     ctx, pg = page_as(cfg['session_alpha'])
     pg.goto(bench_url)
-    link = pg.get_by_role('link', name='数据集管理')
+    pg.get_by_test_id('bar-manage').click(); link = pg.get_by_role('link', name='数据集管理')
     expect(link).to_have_attribute('href', f'/bench-datasets/{BENCH}')
     link.click()
     expect(pg).to_have_url(URL)

@@ -62,7 +62,8 @@ export function NativeTable({ bench, context, disabled, editable, can_submit, on
       find={asked} extra={<>
         {(props.data?.rows.length ?? 0) > (props.pageSize ?? PAGE_ROWS) || find ? <Input size="small" allowClear className="wm-bb-find" maxLength={100} placeholder="在表里找" aria-label={typeof props.title === 'string' ? `在「${props.title}」里找` : '在表里找'}
           value={find} onChange={(e) => setFind(e.target.value)} /> : null}
-        <Button size="small" icon={<DownloadOutlined />} disabled={disabled || !!props.error || !props.data} loading={busy} onClick={() => void download()}>导出全部匹配结果</Button>
+        {/* 一行都没有就没什么可导的 */}
+        {props.data?.rows.length !== 0 && <Button size="small" icon={<DownloadOutlined />} disabled={disabled || !!props.error || !props.data} loading={busy} onClick={() => void download()}>导出全部匹配结果</Button>}
       </>}
       rowActions={rowDetail} edit={edit} />
     <span role="status" className="wm-sr-only">{said}</span>

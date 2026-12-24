@@ -40,7 +40,7 @@ export interface TableEdit {
   cols: { has: (column: string) => boolean };
   /** 行按主键认：前面插进一行，正在改的那一格不会跑到别的行上。给不出的行改不了 */
   rowKey: (row: Row) => string | null;
-  /** 能改的格上的属性（双击、键盘、读屏）；shown 是格子里现在的字 */
+  /** 能改的格上的属性（点一下、键盘、读屏）；shown 是格子里现在的字 */
   cell: (row: Row, column: BlockColumn, shown: string) => (HTMLAttributes<HTMLElement> & { 'data-col': string }) | undefined;
   /** 包住原来的画法 draw：轮到这一格时换成输入框。shown 把一个值写成格子里的字，下拉里的说法照它来 */
   wrap: (row: Row, column: BlockColumn, draw: (value: unknown) => ReactNode, shown: (value: unknown) => string) => ReactNode;
@@ -116,14 +116,14 @@ const TableGrid = memo(function TableGrid({ data, columns, pageSize = PAGE_ROWS,
     const kind = cellKind(c);
     // 表头只用说明名；没配的写「第 N 列」（按页面上的次序），不拿列名（键名）兜底——表头和悬停都不露键名
     const head = tableHead(c, i);
-    // #1285 行内编辑：能改的列，表头后面加个铅笔并说明「双击可以改」；整表只读时调用方不给 edit，就不画
+    // #1285 行内编辑：能改的列，表头后面加个铅笔，格子下面有一条虚线；整表只读时调用方不给 edit，就不画
     const editing = edit?.cols.has(c.name) ? edit : undefined;
     // 点表头排序：图片没有先后，只有一行也不用排
     const first = kind !== 'image' && rows.length > 1 ? bigFirst(kind, rows.map((r) => r[c.name])) : null;
     const now = by === c && sort ? sort.desc : null;
     const name = first === null ? head : <SortHead name={head} hint={sortHint(kind, first, now)} />;
     const turn = () => sortBy(now === null ? { col: c.name, desc: first === true } : now === first ? { col: c.name, desc: !first } : null);
-    const headWithPencil = editing ? <span className="wm-bb-editable" title="双击单元格可修改">{name}<EditOutlined aria-hidden /></span> : name;
+    const headWithPencil = editing ? <span className="wm-bb-editable" title="这一列点一下格子就能改">{name}<EditOutlined aria-hidden /></span> : name;
     // 短值列（数字、日期、时间、是否、状态）不折行：按这一页最长的值给列宽；文本列分剩下的宽度、超长省略
     const shown = (v: unknown) => shownText(c, v);
     const width = nowrapWidth(kind, head, rows.map((r) => shown(r[c.name])));

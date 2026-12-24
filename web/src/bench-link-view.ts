@@ -46,7 +46,7 @@ export function cardHealthKey(status: unknown, lastError: unknown, url: unknown,
 
 /** /use/<卡片 id> 打开、卡片地址又是本站台页面时的说法：写明下一步（不在这里跳转——入口按卡片 id 判权） */
 export function benchUseText(title: string | null): string {
-  return `这张卡片的地址是市场里的数据视图台${title ? `「${title}」` : ''}，从这里打不开。请管理层在台的页面顶栏点「对应卡片」，选这张卡片；对应好以后，从主页点这张卡片就直接进到数据视图页。`;
+  return `这张卡片的地址是市场里的数据视图台${title ? `「${title}」` : ''}，从这里打不开。请管理层打开台的页面，点右上角「管理」里的「对应卡片」，选这张卡片；对应好以后，从主页点这张卡片就直接进到数据视图页。`;
 }
 
 /** 卡片登记的就是本站台页面、台本身这个人也读不到时的说法。服务端对「没有权限」「台不存在」「还没有视图」的应答是一样的

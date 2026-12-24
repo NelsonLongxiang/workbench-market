@@ -309,7 +309,7 @@ export default function Cockpit() {
             .filter((w) => !inCockpit.has(w.id))
             .map((w: Workbench) => ({
               value: w.id,
-              label: `${w.icon || '▢'} ${w.name}（${w.last_status === 'up' ? '在线' : w.last_status === 'down' ? '离线' : '未探测'}）`,
+              label: `${w.icon ? `${w.icon} ` : ''}${w.name}（${w.last_status === 'up' ? '在线' : w.last_status === 'down' ? '离线' : '未探测'}）`,
             }))}
         />}
         {!READ_ONLY && <Button onClick={() => { setEditOpen(false); if (viewsParams) showViews(viewsParams); }} data-testid="ck-bv-manage">数据视图</Button>}
@@ -342,7 +342,7 @@ export default function Cockpit() {
                     status={w?.last_status === 'up' ? 'success' : w?.last_status === 'down' ? 'error' : 'default'}
                     text={
                       <Typography.Text strong className="wm-text-body">
-                        {w?.icon || '▢'} {w?.name ?? `工作台 #${p.workbenchId}`}
+                        {w?.icon && `${w.icon} `}{w?.name ?? `工作台 #${p.workbenchId}`}
                       </Typography.Text>
                     }
                   />
