@@ -659,6 +659,8 @@ body { background: var(--wm-color-page); }
   display: flex; flex-direction: column; gap: var(--wm-space-1); min-height: 0; overflow-y: auto;
   padding: var(--wm-space-3) var(--wm-space-2) var(--wm-space-3) var(--wm-space-3);
   background: var(--wm-color-nav-bg); border-right: 1px solid var(--wm-color-border);
+  /* 放得下就没有滚动条；放不下时用细的，不占掉菜单一截（Windows 上原生的有 17px 宽） */
+  scrollbar-width: thin; scrollbar-color: var(--wm-color-border) transparent;
 }
 .wm-brand { display: flex; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-2) var(--wm-space-3); color: var(--wm-color-text); }
 /* 品牌行：品牌在左，OA 共享切换器的入口（公共端脚本写进挂载点）在右；没接 OA 时挂载点是空的、不占地方 */
@@ -697,16 +699,12 @@ body { background: var(--wm-color-page); }
   display: flex; align-items: center; justify-content: space-between;
   padding: var(--wm-space-4) var(--wm-space-3) var(--wm-space-1); font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary);
 }
-.wm-nav-sec-act { display: grid; place-items: center; width: 32px; height: 32px; margin: -8px -10px -8px 0; border-radius: var(--wm-radius-md); color: var(--wm-color-text-secondary); }
-.wm-nav-sec-act:hover { background: var(--wm-color-nav-item-active-bg); color: var(--wm-color-text); }
 .wm-nav-sub {
   display: flex; align-items: center; gap: var(--wm-space-2); height: 32px; padding: 0 var(--wm-space-3);
   border-radius: var(--wm-radius-md); color: var(--wm-color-nav-text); font-size: var(--wm-font-size-caption);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .wm-nav-sub:hover, .wm-nav-sub.on { background: var(--wm-color-nav-item-active-bg); color: var(--wm-color-text); }
-.wm-nav-empty { color: var(--wm-color-text-secondary); cursor: default; }
-.wm-nav-empty:hover { background: transparent; }
 /* 侧栏底部（设置与用户卡）钉在侧栏底边：「我的驾驶舱」多了侧栏要滚动时，底部照样看得见，菜单从它下面滚过去（生产走查第 28 批发现） */
 .wm-side-foot { margin-top: auto; display: flex; flex-direction: column; gap: var(--wm-space-2); padding-top: var(--wm-space-3);
   position: sticky; bottom: calc(-1 * var(--wm-space-3)); padding-bottom: var(--wm-space-3); background: var(--wm-color-nav-bg); border-top: 1px solid var(--wm-color-border); }
@@ -943,17 +941,21 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 
 /* ---------- 全景首页（原型 #/home）---------- */
 .wm-ml-1 { margin-left: var(--wm-space-1); }
+/* 全景的「接着用」：一个台一格，整格都能点，名字写全（长了折行，不截断）；最近那一个放大、带主按钮 */
+.wm-home > :first-child .wm-sec-h, .wm-home > .wm-sec-h:first-child { margin-top: 0; }
+.wm-go-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: var(--wm-space-3); }
+.wm-go { display: flex; flex-direction: column; gap: var(--wm-space-1); padding: var(--wm-space-4); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); background: var(--wm-color-surface); box-shadow: var(--wm-shadow-1); color: var(--wm-color-text); }
+.wm-go:hover { border-color: var(--wm-color-primary); color: var(--wm-color-text); }
+.wm-go b { overflow-wrap: anywhere; }
+.wm-go-at { display: flex; flex-wrap: wrap; gap: 0 var(--wm-space-3); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); line-height: var(--wm-line-height-caption); }
+.wm-go-lead { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: var(--wm-space-4); margin-bottom: var(--wm-space-3); padding: var(--wm-space-5); }
+.wm-go-lead b { font-size: var(--wm-font-size-subtitle); line-height: var(--wm-line-height-subtitle); }
+.wm-go-lead .wm-go-btn { grid-column: 2; grid-row: 1 / span 2; }
+.wm-go-btn { display: inline-flex; align-items: center; justify-content: center; height: 36px; padding: 0 var(--wm-space-4); border-radius: var(--wm-radius-md); background: var(--wm-color-primary); color: var(--wm-color-on-primary); font-size: var(--wm-font-size-control); font-weight: var(--wm-font-weight-control); white-space: nowrap; }
+.wm-go:hover .wm-go-btn, a.wm-go-btn:hover { background: var(--wm-color-primary-hover); color: var(--wm-color-on-primary); }
+.wm-go:focus-visible, .wm-go-btn:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
+.wm-go-none { display: flex; align-items: center; justify-content: space-between; gap: var(--wm-space-4); }
 .wm-home-sum { margin: var(--wm-space-1) 0 var(--wm-space-6) !important; }
-/* 全景的「最近打开」：总是一行。窄了少给几个，名字长了截断（完整的在悬停提示里） */
-.wm-recent { display: flex; align-items: center; gap: var(--wm-space-2); margin: 0 0 var(--wm-space-3); }
-.wm-recent-h { flex: none; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
-.wm-recent .wm-recent-i { flex: 0 1 auto; min-width: 0; max-width: 280px; color: var(--wm-color-text); }
-.wm-recent-i > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wm-recent-i small { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
-.wm-recent .wm-recent-i:hover { color: var(--wm-color-primary); border-color: var(--wm-color-primary); }
-.wm-recent-i:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
-@media (max-width: 1199px) { .wm-recent .wm-recent-i:nth-of-type(n+5) { display: none; } }
-@media (max-width: 767px) { .wm-recent .wm-recent-i:nth-of-type(n+3) { display: none; } }
 .wm-home-box { border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); padding: var(--wm-space-6); background: var(--wm-color-surface); }
 .wm-sec-h { display: flex; align-items: center; gap: var(--wm-space-2); margin: var(--wm-space-8) 0 var(--wm-space-3); }
 .wm-sec-h h3 { margin: 0; font-size: var(--wm-font-size-subtitle); }

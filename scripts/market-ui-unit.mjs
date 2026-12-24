@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** 工作台市场页的纯函数单测（web/src/market-view.ts）：三个来源合成卡片、分类计数、读不到和空着时怎么说。数据都是合成的。 */
 import { readFileSync } from 'node:fs'
-import { COPY_PURPOSE_EXTRA, copyWorkbenchInitial, PURPOSE_PLACEHOLDER, PURPOSE_REQUIRED, purposeProblem, purposeRules, cockpitDirectory, directoryCards, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillFileOf, skillHref, skillLink, skillOf, skillProblem, skillSlugs, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, SECTION_MAX, sectionsOf, connectorCards, detailProblem, filterCards, findViews, viewIndexOf, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
+import { COPY_PURPOSE_EXTRA, copyWorkbenchInitial, PURPOSE_PLACEHOLDER, PURPOSE_REQUIRED, purposeProblem, purposeRules, directoryCards, menuCockpits, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillFileOf, skillHref, skillLink, skillOf, skillProblem, skillSlugs, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, SECTION_MAX, sectionsOf, connectorCards, detailProblem, filterCards, findViews, viewIndexOf, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, extraTags, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -128,11 +128,10 @@ const unknownCockpit = { id: 2, name: '未返回面板信息' };
 const demoCockpit = { id: 99, name: '示例【演示】', panels: [] };
 const regularCockpits = Array.from({ length: 9 }, (_, i) => ({ id: i + 10, name: '合成驾驶舱 ' + i, panels: [{}] }));
 const cockpits = [emptyCockpit, unknownCockpit, ...regularCockpits, demoCockpit];
-const initialCockpits = cockpitDirectory(cockpits, false), expandedCockpits = cockpitDirectory(cockpits, true);
-ok('侧栏：默认隐藏测试/演示，只给已知零面板的驾驶舱标空；开关也能找回排在第八条之后的演示',
-  initialCockpits.length === 8 && !initialCockpits.some(c => c.cockpit === demoCockpit)
-  && initialCockpits[0].empty && !initialCockpits[1].empty && !initialCockpits[2].empty
-  && expandedCockpits.length === 9 && expandedCockpits.at(-1).cockpit === demoCockpit && expandedCockpits.at(-1).empty);
+const ids = (open) => menuCockpits(cockpits, open).map((c) => c.id).join();
+ok('侧栏的驾驶舱：空的、测试与演示的不列，没给面板信息的照列，最多八个', ids() === '2,10,11,12,13,14,15,16');
+ok('正开着的那一个总在：空的、演示的、排在八个以后的都算，也不挤掉别的',
+  ids(1) === '1,2,10,11,12,13,14,15,16' && ids(99) === '2,10,11,12,13,14,15,16,99' && ids(18) === '2,10,11,12,13,14,15,16,18' && ids(10) === ids() && ids(NaN) === ids());
 
 // 技能自己的页面（/market/skill/<标识>；上一版的 /skills 总表删了）
 ok('技能卡片的「查看」去这个技能自己的页面；标识编码进地址', skillHref('dsh:a b') === '/market/skill/dsh%3Aa%20b' && skillCards([skill('s-1')])[0].href === '/market/skill/s-1');

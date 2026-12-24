@@ -37,11 +37,15 @@ export function isTestOrDemo(name: string, description?: string, tags?: readonly
     || (tags?.some(tag => typeof tag === 'string' && NON_OFFICIAL_MARKER.test(tag.trim())) ?? false);
 }
 
-export function cockpitDirectory<T extends { name: string; description?: string; panels?: unknown }>(items: readonly T[], showTestDemo: boolean) {
-  // Keep the existing eight formal entries; revealing demos cannot displace them.
-  let ordinary = 0;
-  return items.filter(c => c && typeof c.name === 'string' && (isTestOrDemo(c.name, c.description) ? showTestDemo : ordinary++ < 8))
-    .map(c => ({ cockpit: c, empty: Array.isArray(c.panels) && c.panels.length === 0 }));
+/** 侧栏「我的驾驶舱」列哪些：摆了面板的正式驾驶舱，最多八个，再加上正开着的那一个（open）。
+ *  空的、测试与演示的不占菜单，在「驾驶舱」页里都找得到（属主 2026-12-24 的规范：菜单只放点进去有用的） */
+export function menuCockpits<T extends { id: number; name: string; description?: string; panels?: unknown }>(items: readonly T[], open?: number): T[] {
+  let n = 0;
+  return items.filter((c) => {
+    if (!c || typeof c.name !== 'string') return false;
+    const listed = !isTestOrDemo(c.name, c.description) && !(Array.isArray(c.panels) && c.panels.length === 0) && n++ < 8;
+    return listed || c.id === open;
+  });
 }
 
 export interface MarketCard {

@@ -1,25 +1,26 @@
-/** 全景（首页，产品化原型 #/home）：问候语 + 一句总结 → 等你拍板（汇总格 + 每类前几条）。数据：市场自己的「关注」。
+/** 全景（首页）：打开就是手上的事（属主 2026-12-24 的 OA 产品设计规范，docs/04 的 4.6）。
+ *  有等着拍板的：一句总结 → 最急的几张卡，当场办 → 后面三个接着用的台。没有：最近用的那个台放大，点一下回到原处。数据：市场自己的「关注」。
  *  原来总结句下面的「在走的线」表（对象 × 阶段，数据来自生命周期只读接口）随生命周期全景一起清退（属主 2026-12-21：
  *  生产上没有在走的线、数据源都已过期），点格筛选和「刷新线路」一并撤掉。页头的「安排一件事」也收起了（属主 2026-12-23）。 */
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Button, Empty, Skeleton, Typography } from 'antd';
+import { Link } from 'react-router-dom';
+import { Button, Skeleton, Typography } from 'antd';
 import { DisconnectOutlined, ExclamationCircleOutlined, UserSwitchOutlined, FieldTimeOutlined, ExportOutlined } from '@ant-design/icons';
 import FilterTiles, { type Tile } from '../components/FilterTiles';
 import WmPage from '../components/WmPage';
 import DecisionCard from '../components/DecisionCard';
-import RecentRow from '../components/Recent';
+import ContinueWith, { useRecent } from '../components/Recent';
 import { adminActive, subscribeAdminToken } from '../admin-token';
 import { ATTENTION_CHANGED, attentionChanged, getAttention, getAuthMe, lastAttentionOkAt } from '../api';
 import { PARTIAL_ATTENTION_EMPTY, SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, attentionReadState, groupCards, splitElsewhereStale, stuckTotal, type AttentionItem } from '../attention-view';
 import { greeting, decideLine, decideFailed, DECIDE_DOWN, DECIDE_DOWN_SHORT, DECIDE_SIGNED_OUT } from '../home-view';
 
-/** 全景每一类只列前几条（产品形态研究 5.1 B：总览加入口），其余到「等你拍板」看全部 */
+/** 全景每一类只列最急的几条，其余到「等你拍板」看全部 */
 const PREVIEW = 3;
 type Group = 'now' | 'proxy' | 'stuck' | 'elsewhere';
 
 export default function Home() {
-  const nav = useNavigate();
+  const recent = useRecent();
   const admin = useSyncExternalStore(subscribeAdminToken, adminActive);
   const [name, setName] = useState<string | null>(null);
   const [attention, setAttention] = useState<AttentionItem[]>([]);
@@ -64,9 +65,9 @@ export default function Home() {
   const { active: activeElsewhere, stale: staleElsewhere } = splitElsewhereStale(elsewhere);
   const stuckN = stuckTotal(stuckCount, stuck.length);
   const card = (a: AttentionItem) => <DecisionCard key={`${a.source}:${a.source_id}`} item={a} admin={admin} onDone={() => undefined} />;
-  // 汇总格：「轮到你」一格总在；代办、停太久、要到别处有件数才出（多数人没有，不摆一排 0）。停太久用服务端的总数，和总结句同数
+  // 汇总格：有件数的才出一格（不摆 0）。停太久用服务端的总数，和总结句同数
   const tiles: Tile[] = [
-    { key: 'now', icon: <ExclamationCircleOutlined />, tone: 'warning', count: now.length, label: '轮到你拍板', hint: '能当场办的' },
+    ...(now.length > 0 ? [{ key: 'now', icon: <ExclamationCircleOutlined />, tone: 'warning' as const, count: now.length, label: '轮到你拍板', hint: '能当场办的' }] : []),
     ...(proxy.length > 0 ? [{ key: 'proxy', icon: <UserSwitchOutlined />, tone: 'info' as const, count: proxy.length, label: '你可以代办', hint: '别人的事' }] : []),
     ...(stuckN > 0 ? [{ key: 'stuck', icon: <FieldTimeOutlined />, tone: 'danger' as const, count: stuckN, label: '停太久', hint: '该追一下了' }] : []),
     ...(activeElsewhere.length > 0 ? [{ key: 'elsewhere', icon: <ExportOutlined />, tone: 'neutral' as const, count: activeElsewhere.length, label: '要到别处处理', hint: '在别的地方办' }] : []),
@@ -81,38 +82,35 @@ export default function Home() {
   const moreLink = (g: Group, n: number, to: string) => n > PREVIEW
     ? <Link to={to} className="wm-more-link" data-testid={`home-more-${g}`}>还有 {n - PREVIEW} 条，到「等你拍板」看全部 →</Link> : null;
 
-  // 模板的页头是「页面名 + 一句说明」：问候语放在「全景」下面那行说明里，不再另起一个更大的一级标题（1.3.0）
-  return <WmPage subTitle={<span data-testid="home-greeting">{greeting(new Date().getHours(), name)}</span>}>
+  /** 读到了、一件也没有：这时首屏给「接着用」 */
+  const idle = attLoaded && !attDown && !attFailed && !signedOut && attention.length === 0;
+  const summary = !attLoaded ? null : attDown ? DECIDE_DOWN_SHORT : attFailed ? decideFailed(lastAttentionOkAt()) : signedOut ? DECIDE_SIGNED_OUT
+    : sourceWarnings.length > 0 && attention.length === 0 ? PARTIAL_ATTENTION_EMPTY
+    : decideLine(now.length, activeElsewhere.length, proxy.length, stuckN, staleElsewhere.length);
+
+  // 页头一句话：问候，加上现在有几件等着拍板。只在这里说一遍
+  return <WmPage subTitle={<><span data-testid="home-greeting">{greeting(new Date().getHours(), name)}</span><span data-testid="home-summary" aria-busy={!attLoaded}>{summary}</span></>}>
     <div className="wm-home">
-      <RecentRow />
-      <Typography.Paragraph type="secondary" className="wm-home-sum" data-testid="home-summary" aria-busy={!attLoaded}>
-        {!attLoaded ? null : attDown ? DECIDE_DOWN_SHORT : attFailed ? decideFailed(lastAttentionOkAt()) : signedOut ? DECIDE_SIGNED_OUT : sourceWarnings.length > 0 && attention.length === 0 ? PARTIAL_ATTENTION_EMPTY : decideLine(now.length, activeElsewhere.length, proxy.length, stuckN, staleElsewhere.length)}
-      </Typography.Paragraph>
       {sourceWarnings.length > 0 && <Typography.Paragraph role="status" type="warning" data-testid="home-attention-degraded">{sourceWarnings.join('，')}。</Typography.Paragraph>}
       {attLoaded && !attDown && more && <Typography.Paragraph type="secondary" className="wm-caption" data-testid="home-more">{SEAT_ASKS_MORE}</Typography.Paragraph>}
-
-      <div className="wm-sec-h">
-        <h3>等你拍板</h3><span className="wm-sec-n" data-testid="home-decide-n">{attDown || attFailed ? '暂时取不到' : signedOut ? '—' : now.length}</span>
-        <Link to="/attention" className="wm-sec-more">全部 →</Link>
-      </div>
-      {!attLoaded
+      {/* 两样都读到了再画：先画一样、另一样再挤进来，手上正要点的会跳走 */}
+      {!attLoaded || recent === null
         ? <div className="wm-home-box" data-testid="home-decide-loading"><Skeleton active paragraph={{ rows: 3 }} /></div>
-        : attDown
-        // 不用空态的图（那是「没有」的意思），写清是取不到
-        ? <div className="wm-home-box wm-home-down" data-testid="home-decide-down"><DisconnectOutlined /><span>{DECIDE_DOWN}</span></div>
-        : attFailed
-        // 读不到也不用空态的图：写清读不到、上次读到是什么时候，给重试（重试会让侧栏角标和本页一起重读）
-        ? <div className="wm-home-box wm-home-down" data-testid="home-decide-failed"><DisconnectOutlined /><span>{decideFailed(lastAttentionOkAt())}</span><Button size="small" onClick={() => attentionChanged()} data-testid="home-decide-retry">重试</Button></div>
-        : signedOut
-        ? <div className="wm-home-box" data-testid="home-decide-signed-out">{DECIDE_SIGNED_OUT}</div>
-        : attention.length === 0
-        // 空着时给下一步去哪：多数人进来是要打开一个台干活，不是来拍板的
-        ? <div className="wm-home-box"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sourceWarnings.length ? PARTIAL_ATTENTION_EMPTY : '眼下没有要你拍板的。'}>
-          <Button type="primary" onClick={() => nav('/market')} data-testid="home-empty-market">去工作台市场，打开要用的台</Button>
-        </Empty></div>
+        : idle ? <ContinueWith items={recent} />
         : <>
-          {/* 汇总格（产品形态研究 S2、S4）：先看每类几件；点一格只看那一类，再点一下回到全部。件数和总结句、侧栏角标同一口径 */}
-          <FilterTiles testid="home-tiles" label="等你拍板的分类" value={picked} onChange={(k) => setTile(picked === k ? null : k as Group)} tiles={tiles} />
+          <div className="wm-sec-h">
+            <h3>等你拍板</h3><span className="wm-sec-n" data-testid="home-decide-n">{attDown || attFailed ? '暂时取不到' : signedOut ? '—' : now.length}</span>
+            <Link to="/attention" className="wm-sec-more">全部 →</Link>
+          </div>
+          {attDown
+            // 写清是取不到，不是没有
+            ? <div className="wm-home-box wm-home-down" data-testid="home-decide-down"><DisconnectOutlined /><span>{DECIDE_DOWN}</span></div>
+            : attFailed
+            // 写清读不到、上次读到是什么时候，给重试（重试会让侧栏角标和本页一起重读）
+            ? <div className="wm-home-box wm-home-down" data-testid="home-decide-failed"><DisconnectOutlined /><span>{decideFailed(lastAttentionOkAt())}</span><Button size="small" onClick={() => attentionChanged()} data-testid="home-decide-retry">重试</Button></div>
+            : signedOut && <div className="wm-home-box wm-go-none" data-testid="home-decide-signed-out"><span>{DECIDE_SIGNED_OUT}</span><Link to="/login" className="wm-go-btn">去登录</Link></div>}
+          {/* 汇总格：不止一类才出，点一格只看那一类，再点一下回到全部。件数和总结句、侧栏角标同一口径 */}
+          {tiles.length > 1 && <FilterTiles testid="home-tiles" label="等你拍板的分类" value={picked} onChange={(k) => setTile(picked === k ? null : k as Group)} tiles={tiles} />}
           {show('now') && now.length > 0 && <div className="wm-decisions" data-testid="decisions-now">{now.slice(0, PREVIEW).map(card)}</div>}
           {show('now') && moreLink('now', now.length, '/attention')}
           {show('proxy') && proxy.length > 0 && <>
@@ -134,6 +132,7 @@ export default function Home() {
             <summary>陈旧（未指派 SOP 运行，超过 {STALE_UNASSIGNED_SOP_DAYS} 天） {staleElsewhere.length} 件</summary>
             <div className="wm-decisions">{staleElsewhere.map(card)}</div>
           </details>}
+          <ContinueWith items={recent} beside={attention.length > 0 || signedOut} />
         </>}
     </div>
   </WmPage>;

@@ -58,7 +58,7 @@ export default function Cockpit() {
   // 管理身份（口令或站内管理员）：只用在右栏事项的标签上，和驾驶舱无关。
   // 改某一个驾驶舱（改名、加面板、删除……）照服务端在这个驾驶舱上给的 can.edit；新建照 /api/auth/me 的 can.create_cockpit
   const ADMIN = useSyncExternalStore(subscribeAdminToken, adminActive);
-  const [canCreate, setCanCreate] = useState(false);
+  const [canCreate, setCanCreate] = useState<boolean | null>(null); // null＝还没问到：先不说「你只能看」
   useEffect(() => {
     let live = true;
     const ask = () => { void canCreateCockpit().then((v) => { if (live) setCanCreate(v); }); };
@@ -179,12 +179,15 @@ export default function Cockpit() {
 
   const inCockpit = new Set((panels ?? []).map((p) => p.workbenchId));
 
+  // 列表没读到：说明白、给「再试一次」。不一直转圈，也不说成「还没有驾驶舱」
+  const listError = <div className="wm-w-full" data-testid="ck-list-error"><Result status="warning" title="驾驶舱列表读不到" subTitle="稍后再试。" extra={<Button onClick={() => listReq.refresh()} data-testid="ck-list-retry">再试一次</Button>} /></div>;
+
   // ---------- 列表视图 ----------
   if (!id) {
     return (
       <WmPage
         subTitle="一屏看住一条线或一个工作台：中间是它的看板和明细，左边是等你拍板的，右边是办理过程"
-        extra={canCreate && <Button
+        extra={canCreate === true && <Button
             type="primary"
             icon={<PlusOutlined />}
             onClick={async () => {
@@ -201,8 +204,8 @@ export default function Cockpit() {
           </Button>}
       >
       <Flex vertical gap={16} className="wm-w-full" align="start">
-        {!canCreate && <Typography.Text type="secondary" className="wm-cockpit-readonly wm-caption">{READ_ONLY_LIST}</Typography.Text>}
-        {listReq.data?.length ? (
+        {canCreate === false && <Typography.Text type="secondary" className="wm-cockpit-readonly wm-caption">{READ_ONLY_LIST}</Typography.Text>}
+        {!listReq.data ? (listReq.error && !listReq.loading ? listError : <div className="wm-ck-loading wm-w-full" data-testid="ck-list-loading"><Spin size="large" /></div>) : listReq.data.length ? (
           <Flex gap={16} wrap="wrap" className="wm-w-full">
             {listReq.data.map((c) => (
               <div key={c.id} className="wm-ck-item">
@@ -229,8 +232,8 @@ export default function Cockpit() {
             ))}
           </Flex>
         ) : (
-          <Empty description={!canCreate ? '还没有驾驶舱' : '还没有驾驶舱。建一个，就能一屏看住一条线或一个工作台的看板、等你拍板的事和办理过程'} className="wm-mt-12">
-            {canCreate && <Button
+          <Empty description={canCreate !== true ? '还没有驾驶舱' : '还没有驾驶舱。建一个，就能一屏看住一条线或一个工作台的看板、等你拍板的事和办理过程'} className="wm-mt-12">
+            {canCreate === true && <Button
               type="primary"
               onClick={() => api.createCockpit({ name: '我的驾驶舱' }).then((c) => nav(`/cockpit/${c.id}`))}
             >
@@ -244,14 +247,7 @@ export default function Cockpit() {
   }
 
   // ---------- 单驾驶舱视图 ----------
-  // 列表没读到：说明白、给「再试一次」，不一直转圈
-  if (!listReq.loading && !listReq.data && listReq.error) {
-    return (
-      <WmPage>
-        <div data-testid="ck-list-error"><Result status="warning" title="驾驶舱列表读不到" subTitle="稍后再试。" extra={<Button onClick={() => listReq.refresh()} data-testid="ck-list-retry">再试一次</Button>} /></div>
-      </WmPage>
-    );
-  }
+  if (!listReq.loading && !listReq.data && listReq.error) return <WmPage>{listError}</WmPage>;
   // 重读过一次列表仍没有这个编号（不存在，或没有权限看）：不当成加载中
   if (!listReq.loading && listReq.data && !active && recheckedId === id) {
     return (

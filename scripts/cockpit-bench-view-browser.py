@@ -242,6 +242,25 @@ with sync_playwright() as p:
     pg.wait_for_selector('[data-testid=ck-list-error]', state='detached', timeout=10000)
     check('点「再试一次」：读到了就进这个驾驶舱，不再是错误页', pg.locator('[data-testid=ck-not-found]').count() == 0 and pg.locator('[data-testid=ck-list-error]').count() == 0)
 
+    # 清单页也一样：没读到之前只转圈，不先说「还没有驾驶舱」「你只能看」；读不到就说读不到，给「再试一次」
+    waiting = []
+    for url in (r'/api/cockpits$', r'/api/auth/me$'): pg.route(re.compile(url), lambda r: waiting.append(r))
+    pg.goto(f'{M}/cockpit')
+    pg.wait_for_selector('.wm-page')
+    pg.wait_for_function("() => document.querySelector('[data-testid=ck-list-loading]') || document.querySelector('.wm-page .ant-empty')", timeout=10000)
+    said = pg.locator('.wm-page').inner_text()
+    check('驾驶舱清单还没读到：只转圈，不说「还没有驾驶舱」，也不说「你只能看」', '还没有驾驶舱' not in said and '你只能看' not in said and pg.locator('.wm-ck-loading').count() == 1, said[:160])
+    for url in (r'/api/cockpits$', r'/api/auth/me$'): pg.unroute(re.compile(url))
+    for r in waiting:
+        if r.request.url.endswith('/api/cockpits'): fake(r, {'error': 'internal'}, 500)
+        else: r.continue_()
+    pg.wait_for_function("() => !document.querySelector('.wm-ck-loading')", timeout=10000)
+    said = pg.locator('.wm-page').inner_text()
+    check('驾驶舱清单读不到：说「驾驶舱列表读不到」，不说成「还没有驾驶舱」', '驾驶舱列表读不到' in said and '还没有驾驶舱' not in said, said[:160])
+    retry = pg.locator('[data-testid=ck-list-retry]')
+    if retry.count(): retry.click(); pg.wait_for_selector('.wm-ck-item', timeout=10000)
+    check('点「再试一次」：清单出来了', pg.locator('.wm-ck-item').count() > 0)
+
     # 新建后直接跳到新编号：手上的列表还没有它，页面要先重读列表，不能说「找不到」，也不能一直转圈
     pg.goto(f'{M}/cockpit')
     set_token(pg)

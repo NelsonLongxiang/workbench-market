@@ -14,9 +14,9 @@
       "title": "全景 · 工作台市场",
       "heading": "全景",
       "testids": [
-        "home-decide-n",
         "home-empty-market",
         "home-greeting",
+        "home-start",
         "home-summary",
         "nav-/",
         "nav-/access",
@@ -768,9 +768,9 @@
       "title": "全景 · 工作台市场",
       "heading": "全景",
       "testids": [
-        "home-decide-n",
         "home-empty-market",
         "home-greeting",
+        "home-start",
         "home-summary",
         "nav-/",
         "nav-/access",
