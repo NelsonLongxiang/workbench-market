@@ -26,7 +26,7 @@ export function webAssets(dir: string): express.RequestHandler[] {
     let body = packed.get(name);
     if (!body) packed.set(name, body = readFile(join(dir, name)).then((raw) => gzipAsync(raw, { level: 9 })));
     body.then((buf) => {
-      res.set({ 'Cache-Control': KEEP, 'Content-Encoding': 'gzip', ETag: `"${name}.gz"` }).type(extname(name)).send(buf);
+      res.set({ 'Cache-Control': KEEP, 'Content-Encoding': 'gzip' }).type(extname(name)).send(buf);
     }, () => { packed.delete(name); next(); }); // 没有这个文件：不记着，交给静态托管回 404
   };
   return [compressed, express.static(dir, { index: false, setHeaders: (res) => { res.setHeader('Cache-Control', KEEP); } })];

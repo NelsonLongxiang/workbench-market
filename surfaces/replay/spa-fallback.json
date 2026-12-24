@@ -228,7 +228,7 @@
           "response": {
             "status": 200,
             "type": "application/javascript; charset=utf-8",
-            "headers": { "cache-control": "private, max-age=31536000, immutable", "content-encoding": "gzip", "content-length": "41", "etag": "\"app.js.gz\"", "vary": "Origin, Accept-Encoding", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, max-age=31536000, immutable", "content-encoding": "gzip", "content-length": "41", "etag": "W/\"29-<指纹>\"", "vary": "Origin, Accept-Encoding", "x-powered-by": "Express" },
             "body": "console.log(\"stub\");\n"
           }
         },
@@ -339,7 +339,7 @@
           "response": {
             "status": 200,
             "type": "application/javascript; charset=utf-8",
-            "headers": { "cache-control": "private, max-age=31536000, immutable", "content-encoding": "gzip", "content-length": "41", "etag": "\"app.js.gz\"", "vary": "Origin, Accept-Encoding", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, max-age=31536000, immutable", "content-encoding": "gzip", "content-length": "41", "etag": "W/\"29-<指纹>\"", "vary": "Origin, Accept-Encoding", "x-powered-by": "Express" },
             "body": "console.log(\"stub\");\n"
           }
         }
