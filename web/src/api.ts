@@ -397,16 +397,18 @@ export const getRelationProposals = () => teamCall('/api/relations/proposals');
 export const approveRelationProposal = (id: number) => teamCall(`/api/relations/proposals/${id}/approve`, { method: 'POST', body: {} });
 export const rejectRelationProposal = (id: number, reason: string) => teamCall(`/api/relations/proposals/${id}/reject`, { method: 'POST', body: { reason } });
 
+/** 算超时了最多一共取几次。隔一阵没人看的大视图，数据不在内存里，要从盘上读：每取一次多读进来一截，实测头两次都超时、第三次才出来 */
+const RENDER_TRIES = 4;
 /** 数据视图的取数入口（驾驶舱按引用取一份视图）：带登录的 cookie，不带管理口令（入口不认口令）。
- *  返回状态码和 error 代号，让块自己给说法；断网当状态码 0 */
-export async function getBenchView(ref: { bench: string; view: string }, params: Record<string, string> = {}): Promise<{ status: number; body: unknown; error?: string }> {
+ *  返回状态码和 error 代号，让块自己给说法；断网当状态码 0。
+ *  again：算超时、准备接着取之前问一句，页面在这时写「还在读」；人已经换了别的，回 false 就不再取（一次取数要占住台库几秒） */
+export async function getBenchView(ref: { bench: string; view: string }, params: Record<string, string> = {}, again: () => boolean = () => true): Promise<{ status: number; body: unknown; error?: string }> {
   try {
     const q = new URLSearchParams({ view: ref.view });
     for (const [k, v] of Object.entries(params)) if (typeof v === 'string' && v !== '') q.set(`p.${k}`, v);
     const get = () => fetch(`/api/bench-views/${encodeURIComponent(ref.bench)}/render?${q}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
     let r = await get();
-    // 算超时了：要扫的数据这时多半已经读进内存，马上再取一次就成（刚上线、机器正忙时会这样）。只多取一次，还不成就照实说
-    if (r.status === 504) { await r.text().catch(() => ''); r = await get(); }
+    for (let n = 1; r.status === 504 && n < RENDER_TRIES && again(); n++) { await r.text().catch(() => ''); r = await get(); }
     const body = await r.json().catch(() => null) as { error?: string } | null;
     return { status: r.status, body: r.ok ? body : null, error: typeof body?.error === 'string' ? body.error : undefined };
   } catch { return { status: 0, body: null }; }

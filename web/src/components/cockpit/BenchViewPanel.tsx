@@ -9,7 +9,7 @@ import { BenchView, type ViewResult } from '../../bench-blocks/BenchView';
 import { getBenchView } from '../../api';
 import { useChangePoll } from '../../bench-change-poll';
 import { afterReload, pollAction, type PollAction } from '../../bench-page-view';
-import { BENCH_VIEWS_OFF, benchViewError, isBenchViewsOff, type BenchViewRef } from '../../cockpit-frame-view';
+import { BENCH_VIEWS_OFF, STILL_READING, benchViewError, isBenchViewsOff, type BenchViewRef } from '../../cockpit-frame-view';
 import { panelHeading } from '../../cockpit-bench-view';
 
 /** 视图自己的筛选栏不画，所以不会有筛选改动交上来 */
@@ -30,12 +30,15 @@ export default function BenchViewPanel({ refItem, params, heading, onLoaded }: {
   const key = JSON.stringify(params ?? {});
   const reqKey = JSON.stringify([refItem.bench, refItem.view, key]);
   const seq = useRef(0);
+  useEffect(() => () => { seq.current++; }, []); // 人离开了：在途的取数不用再接着取
   // fetching：换了台、视图或筛选后正在取数；这期间不轮询（旧结果不再对应当前筛选）
   const [fetching, setFetching] = useState(false);
+  const [slow, setSlow] = useState(false); // 头一次没取完，还在接着读
   // background：实时刷新触发的后台取数。临时失败时留着旧图、也不叫外面清空（afterReload 的 keep），交给轮询退避再试
   const load = useCallback(async (background = false): Promise<PollAction> => {
     const mine = ++seq.current;
-    const r = await getBenchView(refItem, params ?? {});
+    setSlow(false);
+    const r = await getBenchView(refItem, params ?? {}, () => { if (mine !== seq.current) return false; setSlow(true); return true; });
     if (mine !== seq.current) return 'ok'; // 筛选连着变了几次：只认最后一次取数的应答，早先的晚到了也不用
     setFetching(false);
     const act = pollAction(r.status, r.error, !!r.body);
@@ -60,7 +63,7 @@ export default function BenchViewPanel({ refItem, params, heading, onLoaded }: {
   });
 
   const head = heading ? <div className="wm-ck-bv-head" data-testid="ck-bv-head">{panelHeading(s.phase === 'ok' ? s.result : null)}</div> : null;
-  if (s.phase === 'loading') return <>{head}<div className="wm-ck-pad" data-testid="ck-bench-view-loading"><Skeleton active paragraph={{ rows: 3 }} /></div></>;
+  if (s.phase === 'loading') return <>{head}<div className="wm-ck-pad" data-testid="ck-bench-view-loading">{slow && <div className="wm-bb-truncated" role="status" data-testid="ck-bench-view-slow">{STILL_READING}</div>}<Skeleton active paragraph={{ rows: 3 }} /></div></>;
   // 开关关着不是出错：不用警示色，说一句「数据视图未开启」，面板位照样留着
   if (s.phase === 'off') return <>{head}<div className="wm-ck-pad" data-testid="ck-bench-view-off"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={BENCH_VIEWS_OFF} /></div></>;
   if (s.phase === 'error') return <>{head}<div className="wm-ck-pad" data-testid="ck-bench-view-error"><Typography.Text type="secondary">{s.text}</Typography.Text></div></>;

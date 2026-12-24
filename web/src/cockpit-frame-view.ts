@@ -92,6 +92,8 @@ export function benchViewUrl(ref: Pick<BenchViewRef, 'bench' | 'view'>, params: 
 /** 整份视图没取到时的一句话（单个块的问题由块自己说）。403 一律说看不到：没权限的人打不存在的台也是 403 */
 /** 服务端的数据视图开关关着（404 bench_views_off，#619 缺省关）：这不是出错，面板位上平平地说一句 */
 export const BENCH_VIEWS_OFF = '数据视图未开启';
+/** 头一次没取完、自己接着取的时候写这句：隔一阵没人看的大视图，头一次打开要多等几秒 */
+export const STILL_READING = '数据比较多，还在读，再等几秒。';
 export const isBenchViewsOff = (status: number, code?: string): boolean => status === 404 && code === 'bench_views_off';
 export function benchViewError(status: number, code?: string): string {
   if (status === 401) return '请先登录';

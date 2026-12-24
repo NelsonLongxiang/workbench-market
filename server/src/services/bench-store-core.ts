@@ -143,6 +143,12 @@ interface Conn {
   backupTo(file: string): Promise<void>;
   close(): void;
 }
+/**
+ * 台库文件读多少走内存映射：SQLite 自己的上限（2 GB 差 64 KB），超出的部分照旧一页一页读。
+ * 整表扫大表时，不在内存里的页一缺就连附近的一起读进来，在内存里的也不用再拷一份。在生产同样的盘上量过，
+ * 六张大表（近 1 GB）整扫一遍：没进内存 13.7～14.8 秒降到 5.7～6.4 秒，已在内存 0.48 秒降到 0.33 秒。
+ */
+const MMAP_BYTES = 0x7fff0000;
 class SqliteConn implements Conn {
   readonly dialect: BenchDialect = 'sqlite';
   private db: DatabaseSync;
@@ -157,6 +163,7 @@ class SqliteConn implements Conn {
     try {
       this.opened = statSync(file);
       openWithWAL(this.db, ''); // #1510：两个 worker 同时第一次打开一个台库时，切 WAL 不报 locked
+      this.db.exec(`PRAGMA main.mmap_size = ${MMAP_BYTES}`); // 只管这个台库，临时附加的主库照旧
       this.db.function('bench_protocol_v2', { deterministic: true }, () => 1);
       // 扫描守卫（db.ts 的 scanGuard 模板引用它）：库每扫过若干行回到这里看一眼时限，过了就抛错，语句当场停下
       this.db.function('bench_tick', { deterministic: false }, () => { this.check('扫描数据的中途'); return 1; });
