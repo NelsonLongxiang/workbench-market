@@ -83,6 +83,9 @@ try {
       && picks.mgmtAccessAdmin === 'none' && picks.mgmtWorkDecide === 'all' && picks.empWorkWrite === 'some' && picks.empWorkDecide === 'self' && picks.empSystemWrite !== 'all'
       && picks.leadWorkRead !== 'scoped' && picks.leadBenchRead === 'scoped' && picks.leadKnowledgeDecide === 'none' && picks.empKnowledgeDecide === 'none' && picks.aiDecideAny === false && picks.ownerAll === true && picks.overviewDecide === 'na',
       '矩阵（服务端从定义算）：系统管理员看不到工作台数据、系统全部、各处能管、不拍业务的板；管理层不管权限；普通员工事项只能做部分、拍板只限自己的（经验库的拍板不算）；按范围授予的读写拍板角色只在按范围判的台、经验库上范围内（事项、经验库的拍板都不算）；AI 员工哪里都不能拍板；属主全部；这一块没有这一类动作的格子是 na（全景没有可拍板的） [red-line:system-admin-no-business]', show(picks));
+    const seats = grants.roles().map((r) => [r.id, roles.roleMatrix(r, catalog).session]);
+    check(seats.length >= 10 && seats.every(([id, c]) => c.read === (id === 'owner' ? 'all' : 'none') && c.write === (id === 'owner' ? 'all' : 'none') && c.decide === 'na' && c.admin === 'na'),
+      '矩阵：各节点的会话只有属主能看、能说；管理层、系统管理员和别的角色都不能', show(seats));
     const sum = roles.matrixSummary(admin);
     check(/工作台数据/.test(sum.cannot) === false && /能看：/.test(sum.see) && !/工作台数据/.test(sum.see), '卡片的四句白话从格子生成：系统管理员的「能看」里没有工作台数据', show(sum));
   }
@@ -109,6 +112,9 @@ try {
   const boss = { businessRead: v('user:boss', 'work-item.read'), decide: v('user:boss', 'change-request.approve'), admin: v('user:boss', 'principal.disable'), adminBusiness: v('user:boss', 'app-data.delete') };
   check(boss.businessRead === 'allow' && boss.decide === 'allow' && boss.admin === 'deny' && boss.adminBusiness === 'deny',
     '管理层：全公司的读、拍板可以；管理类一律没有（管主体、删数据都不行）', show(boss));
+  const talk = Object.fromEntries(['user:boss', 'user:sys', 'user:emp', 'user:both'].map((id) => [id, ['node-session.list', 'node-session.read', 'node-session.write'].map((a) => v(id, a))]));
+  for (const name of ['admin-token', 'local-cli', 'anonymous']) talk[name] = ['node-session.list', 'node-session.read', 'node-session.write'].map((a) => v({ type: 'builtin', name }, a));
+  check(Object.values(talk).every((vs) => vs.every((x) => x === 'deny')), '各节点的会话：管理层、系统管理员、普通员工、两样都有的，还有管理口令、本机命令行、匿名，三个动作一律拒', show(talk));
   const bothV = { businessRead: v('user:both', 'work-item.read'), admin: v('user:both', 'principal.disable'), decide: v('user:both', 'change-request.approve') };
   check(Object.values(bothV).every((x) => x === 'allow'), '同时有系统管理员和管理层两条（迁移给现有管理员的）：等于今天的「什么都能看、能管」', show(bothV));
   const emp = { read: v('user:emp', 'work-item.read'), submit: v('user:emp', 'sop-run.start'), adminWrite: v('user:emp', 'type.create'), decideAny: v('user:emp', 'change-request.approve') };

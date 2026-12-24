@@ -4,6 +4,8 @@ import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan'
 
 export interface ConversationStopParams {
   confirm: () => Promise<void>;
+  /** 没点「停止」就关掉了 */
+  cancel?: () => void;
 }
 
 export default function ConversationStopDialog({ state, dialog }: {
@@ -23,6 +25,7 @@ export default function ConversationStopDialog({ state, dialog }: {
       cancelText: '取消',
       okButtonProps: { danger: true, 'data-testid': 'dsh-conversation-stop-submit' },
       onOk: params.confirm,
+      onCancel: () => params.cancel?.(),
       afterClose: () => { if (active) close(); },
     });
     return () => {

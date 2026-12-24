@@ -5,25 +5,17 @@
  *  上一版的「技能市场」总表（/skills，按层分类）属主 2026-11-14 定了删掉：那只是 demo，没有用于生产。判断和说法在 web/src/market-view.ts。 */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import Markdown, { type Options } from 'react-markdown';
-import { gfm } from 'micromark-extension-gfm';
-import { gfmFromMarkdown } from 'mdast-util-gfm';
+import Markdown from 'react-markdown';
 import { Button, Card, Empty, Flex, Select, Skeleton, Space, Tag, Timeline, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import './market.css';
 import WmPage from '../../components/WmPage';
 import RelTime from '../../components/RelTime';
+import { noImage, tables } from '../../components/markdown';
 import { getMarketSkillFile, getMarketSkills, getMarketSkillVersions } from '../../api';
 import { NO_DESCRIPTION, SKILL_MAIN, initialOf, sizeLabel, skillFileOf, skillLink, skillOf, skillProblem, skillSlugs, skillVersionHistory, type SkillFile, type SkillRow } from '../../market-view';
 
 type State = { phase: 'loading' } | { phase: 'ok'; k: SkillRow; known: string[]; history: ReturnType<typeof skillVersionHistory> | null } | { phase: 'problem'; kind: 'gone' | 'login' | 'denied' | 'error'; text: string };
-
-/** 表格这些 GitHub 写法 react-markdown 自己不认；用已经装着的两个解析件接上，不另加依赖 */
-const tables: NonNullable<Options['remarkPlugins']>[number] = function (this: { data: () => unknown }) {
-  const d = this.data() as { micromarkExtensions?: unknown[]; fromMarkdownExtensions?: unknown[] };
-  (d.micromarkExtensions ??= []).push(gfm());
-  (d.fromMarkdownExtensions ??= []).push(gfmFromMarkdown());
-};
 
 /** 正文：看的是哪份文件写在地址里（?file=），能发给别人、刷新不丢，后退回到上一份 */
 function SkillText({ slug, known }: { slug: string; known: string[] }) {
@@ -69,7 +61,7 @@ function SkillText({ slug, known }: { slug: string; known: string[] }) {
                 const to = skillLink(href ?? '', { slug, path: f.path, files: f.files, known });
                 return !to ? <>{children}</> : 'to' in to ? <Link to={to.to}>{children}</Link> : <a href={to.out} target="_blank" rel="noopener noreferrer">{children}</a>;
               },
-              img: ({ alt }) => <>{alt ? `（图：${alt}）` : '（图）'}</>, // 图不取：技能里的图只在包里，外面的图不替人去连
+              img: noImage,
             }}>{f.text}</Markdown></div>
             : <div className="wm-kn-body" data-testid="skd-body"><pre>{f.text}</pre></div>}
   </Card>;

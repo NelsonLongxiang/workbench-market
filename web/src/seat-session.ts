@@ -2,12 +2,14 @@ import type { Member, Team } from './team-view';
 
 export type SeatTarget = { host: string; team: string; seat: string; seat_id: string };
 export type SeatAction = { action: 'steer' | 'queue'; text: string } | { action: 'stop' };
-type SessionEntry = { i: number; role: 'user' | 'assistant'; text: string };
+type SessionEntry = { i: number; role: 'user' | 'assistant'; text: string; time?: number };
 export type SessionPage = { entries: SessionEntry[]; from: number; to: number; total: number; stale: boolean };
-type SessionProblem = { ok: false; text: string; unavailable: boolean };
-type Result<T> = { ok: true; data: T; decision?: boolean } | SessionProblem;
+export type SessionProblem = { ok: false; text: string; unavailable: boolean };
+export type SessionResult<T> = { ok: true; data: T; decision?: boolean } | SessionProblem;
 const ROUTE = '/api/teams/seat-session';
 const PAGE_SIZE = 20;
+/** 说一句可能要先把睡着的会话叫醒，服务端最多等节点 45 秒 */
+const READ_MS = 30_000, WRITE_MS = 60_000;
 const record = (v: unknown): Record<string, unknown> | null =>
   v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
 const matchesTeam = (v: unknown, t: Team) => {
@@ -26,10 +28,11 @@ export function canOpenSeatSession(mine: unknown, team: Team, member: Member): b
   });
 }
 
-async function call(url: string, signal: AbortSignal, body?: object) {
+/** status 为 0：没收到答复（断网、超时） */
+export async function call(url: string, signal: AbortSignal, body?: object) {
   try {
     const response = await fetch(url, {
-      credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+      credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(body ? WRITE_MS : READ_MS)]),
       ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
       headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     });
@@ -72,24 +75,33 @@ function problem(status: number, body: Record<string, unknown> | null, writing =
   };
 }
 
-export async function readSeatSession(target: SeatTarget, before: number | undefined, signal: AbortSignal): Promise<Result<SessionPage>> {
+/** 读一页的查询参数 */
+export function pageQuery(target: Record<string, string>, before: number | undefined): URLSearchParams {
   const query = new URLSearchParams({ ...target, limit: String(PAGE_SIZE), chars: '4000' });
   if (before !== undefined) query.set('before', String(before));
-  const r = await call(ROUTE + '?' + query, signal);
-  if (r.status !== 200 || r.body?.ok !== true) return problem(r.status, r.body);
-  const { entries, from, to, total, stale } = r.body;
+  return query;
+}
+/** 节点给的一页，形状对得上才要 */
+export function pageOf(body: Record<string, unknown>): SessionResult<SessionPage> {
+  const { entries, from, to, total, stale } = body;
   if (typeof from !== 'number' || typeof to !== 'number' || typeof total !== 'number' ||
       ![from, to, total].every(Number.isSafeInteger) || from < 0 || to < from || total < to ||
       typeof stale !== 'boolean' || !Array.isArray(entries) || entries.length > PAGE_SIZE || entries.length !== to - from ||
-      !entries.every((row, i) => row?.i === from + i && (row.role === 'user' || row.role === 'assistant') && typeof row.text === 'string')) {
+      !entries.every((row, i) => row?.i === from + i && (row.role === 'user' || row.role === 'assistant') && typeof row.text === 'string' && (row.time === undefined || typeof row.time === 'number'))) {
     return { ok: false, text: '节点返回的会话页格式不正确，请刷新后重试。', unavailable: true };
   }
   return { ok: true, data: { entries, from, to, total, stale } };
 }
 
-export async function sendSeatAction(target: SeatTarget, action: SeatAction, signal: AbortSignal): Promise<Result<string>> {
-  const request_id = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
-  const r = await call(ROUTE, signal, { ...target, ...action, request_id });
+export async function readSeatSession(target: SeatTarget, before: number | undefined, signal: AbortSignal): Promise<SessionResult<SessionPage>> {
+  const r = await call(ROUTE + '?' + pageQuery(target, before), signal);
+  return r.status !== 200 || r.body?.ok !== true ? problem(r.status, r.body) : pageOf(r.body);
+}
+
+export const requestId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+
+export async function sendSeatAction(target: SeatTarget, action: SeatAction, signal: AbortSignal): Promise<SessionResult<string>> {
+  const r = await call(ROUTE, signal, { ...target, ...action, request_id: requestId() });
   if (r.status !== 200 || r.body?.ok !== true) return problem(r.status, r.body, true);
   if (r.body.conversation_decision === true) {
     const state = r.body.state === 'held' ? '已撤回放行' : r.body.state === 'delivered' ? '已放行，等待派出' :
@@ -98,14 +110,16 @@ export async function sendSeatAction(target: SeatTarget, action: SeatAction, sig
       ? '。派出前可输入 ' + r.body.undo_command + ' 撤回。截止时间 ' + new Date(r.body.undo_until).toLocaleTimeString() : '';
     return { ok: true, data: state + undo, decision: true };
   }
-  if (action.action === 'stop' && typeof r.body.stopped === 'boolean') {
-    return { ok: true, data: r.body.stopped ? '已停止当前轮，队列保留。' : '当前没有可停止的轮次。' };
+  const said = actionText(action, r.body, '助理已被叫醒，正在处理这句话。');
+  return said ? { ok: true, data: said } : { ok: false, text: '节点未确认操作结果，请先刷新会话确认。', unavailable: true };
+}
+
+/** 说或停成了之后给人看的一句；节点的答复对不上做的事，就是没确认（null） */
+export function actionText(action: SeatAction, body: Record<string, unknown>, woken: string): string | null {
+  if (action.action === 'stop') {
+    return typeof body.stopped !== 'boolean' ? null : body.stopped ? '已停止当前轮，队列保留。' : '当前没有可停止的轮次。';
   }
+  if (body.delivered !== (action.action === 'steer' ? 'steered' : 'queued')) return null;
   // #1107：席位闲着时服务端先叫醒它再送话（woken），本人看到的是「它已经在处理」，不是「排上了」
-  if ((action.action === 'steer' && r.body.delivered === 'steered') || (action.action === 'queue' && r.body.delivered === 'queued')) {
-    if (r.body.woken === true) return { ok: true, data: '助理已被叫醒，正在处理这句话。' };
-  }
-  if (action.action === 'steer' && r.body.delivered === 'steered') return { ok: true, data: '已发给当前轮。' };
-  if (action.action === 'queue' && r.body.delivered === 'queued') return { ok: true, data: '已加入队列。' };
-  return { ok: false, text: '节点未确认操作结果，请先刷新会话确认。', unavailable: true };
+  return body.woken === true ? woken : action.action === 'steer' ? '已发给当前轮。' : '已加入队列。';
 }

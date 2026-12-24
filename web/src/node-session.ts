@@ -1,0 +1,54 @@
+/** 「会话」页读写各节点会话的接口（server/src/routes/node-sessions.ts）。是不是属主、能不能读能不能说，每次都由服务端判 */
+import { actionText, call, pageOf, pageQuery, requestId, type SessionProblem, type SessionResult } from './seat-session.ts';
+import type { SessionChannel } from './cordis-shell/conversation-datasource.ts';
+import type { NodeList, NodeRow, SessionRow } from './sessions-view.ts';
+
+const LIST = '/api/node-sessions', MESSAGES = '/api/node-sessions/messages';
+
+/** 节点不接的几种，按它给的代号说清楚 */
+const REFUSED: Record<string, string> = {
+  archived: '这个会话归档了，不再接话。',
+  'not-joined': '这个会话没有接入组网，不能从这里说话。',
+  'not-live': '叫不醒这个会话，它没在跑。',
+};
+/** unavailable：不许看了、会话没了，已经显示的也要清掉 */
+function problem(status: number, body: Record<string, unknown> | null, writing = false): SessionProblem {
+  const code = String(body?.code ?? body?.error ?? '');
+  const said = (text: string, unavailable = false): SessionProblem => ({ ok: false, text, unavailable });
+  if (status === 0) return said(writing ? '没收到结果，不知道发出去没有。先看看会话里有没有这句话。' : '连不上市场，稍后会再试。');
+  if (code === 'node_session_login_required') return said('登录过期了，重新登录后再看。', true);
+  if (code === 'node_session_owner_required') return said('只有市场属主能看各节点的会话。', true);
+  if (code === 'outbound_off') return said('这个实例对外断开了，读不到节点。', true);
+  if (code === 'node_session_node_changed') return said('这个节点现在连不上，稍后会再试。');
+  if (/^node_session_(vault_unavailable|pairing_[a-z_]+|node_version)$/.test(code)) return said('市场还没和这个节点接通，要管理员配对。');
+  if (/^owner-delegate/.test(code)) return said('市场在这个节点上的委托失效了，要管理员重新配对。');
+  if (REFUSED[code]) return said(REFUSED[code]);
+  if (status === 404) return said('节点上找不到这个会话了。', true);
+  const chinese = [body?.message, body?.error].find((t) => typeof t === 'string' && /[^\x00-\x7f]/.test(t)) as string | undefined;
+  return said(chinese ? chinese.slice(0, 300) : writing ? '节点没有接这句话，稍后再试。' : '这个节点没应答，稍后会再试。');
+}
+
+export async function getNodes(signal: AbortSignal): Promise<SessionResult<NodeRow[]>> {
+  const r = await call(LIST, signal);
+  return r.status === 200 && Array.isArray(r.body?.nodes) ? { ok: true, data: r.body.nodes as NodeRow[] } : problem(r.status, r.body);
+}
+
+export async function getSessions(node: string, signal: AbortSignal): Promise<SessionResult<Pick<NodeList, 'machine' | 'truncated'> & { sessions: SessionRow[] }>> {
+  const r = await call(`${LIST}?${new URLSearchParams({ node })}`, signal);
+  if (r.status !== 200 || !Array.isArray(r.body?.sessions)) return problem(r.status, r.body);
+  return { ok: true, data: { sessions: r.body.sessions as SessionRow[], machine: r.body.machine as NodeList['machine'], truncated: r.body.truncated === true } };
+}
+
+/** 读一页、说一句、停当前轮 */
+export const sessionChannel = (node: string, session: string): SessionChannel => ({
+  async read(before, signal) {
+    const r = await call(`${MESSAGES}?${pageQuery({ node, session }, before)}`, signal);
+    return r.status !== 200 || r.body?.ok !== true ? problem(r.status, r.body) : pageOf(r.body);
+  },
+  async act(action, signal) {
+    const r = await call(MESSAGES, signal, { node, session, ...action, request_id: requestId() });
+    if (r.status !== 200 || r.body?.ok !== true) return problem(r.status, r.body, true);
+    const text = actionText(action, r.body, '已叫醒它，正在处理这句话。');
+    return text ? { ok: true, data: text } : { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
+  },
+});

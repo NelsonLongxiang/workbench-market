@@ -45,6 +45,7 @@ import Areas from './pages/areas/Areas';
 import Home from './pages/Home';
 
 import WorkItems from './pages/WorkItems';
+import Sessions from './pages/Sessions';
 import ViewerChip from './components/ViewerChip';
 import LoginChip from './components/LoginChip';
 import PasswordChip from './components/PasswordChip';
@@ -150,6 +151,7 @@ const BUILT_IN_ROUTE_ELEMENTS: Readonly<Record<RenderableBuiltInPluginId, () => 
   'wm.page.attention': () => <Attention />,
   'wm.page.work-items': () => <WorkItems />,
   'wm.page.work-item-detail': () => <WorkItem />,
+  'wm.page.sessions': () => <Sessions />,
   'wm.page.mcp-gateways': () => <McpGateways />,
   'wm.page.bench-mcp': () => <BenchMcp />,
   'wm.page.bench-datasets': () => <BenchDatasets />,

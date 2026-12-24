@@ -52,6 +52,8 @@ let drop = false;
 let wrongCard = false;
 let cardRequests = 0;
 let afterSessionList;
+// 节点答完「读一页」或回了「正忙」、市场还没往下走的那一刻
+let whileAnswering;
 let child;
 let db;
 let count = 0;
@@ -92,6 +94,7 @@ const peer = createServer(async (req, res) => {
     return json(res, 200, { sessions, count: sessions.length, truncated: false });
   }
   if (url.pathname === '/__dsh_a2a/user/session' && url.searchParams.get('id') === session) {
+    whileAnswering?.();
     if (assignmentExchange.length && !url.searchParams.has('before')) {
       const entries = [{ i: 0, role: 'user', text: line }, ...assignmentExchange];
       return json(res, 200, { total: entries.length, from: 0, to: entries.length, stale: false, entries });
@@ -104,6 +107,7 @@ const peer = createServer(async (req, res) => {
       assignmentExchange = [{ i: 1, role: 'user', text: assignmentMessage }, { i: 2, role: 'assistant', text: assignmentReply }];
     }
     if (body.mode === 'trigger') {
+      if (seatBusy) whileAnswering?.();
       if (seatBusy) return json(res, 409, { ok: false, code: 'busy', error: 'trigger requires an idle session' });
       if (oldNode) return json(res, 400, { ok: false, code: 'mode', error: "mode must be 'steer' or 'queue'" });
       return json(res, 200, { mode: 'trigger', delivered: 'steered', woken: true, secret: token });
@@ -482,6 +486,19 @@ try {
         const posts = requests.slice(before).filter(x => x.method === 'POST' && x.path === '/__dsh_a2a/user/session/prompt');
         assert.deepEqual(posts.map(x => [x.body.mode, x.body.request_id]), [['trigger', 'fixture-queue'], ['queue', 'fixture-queue']], flag);
       }
+    });
+    await check('读回来以后、正忙要改发第二次之前，都按现状再核：不许了就不给内容，也不再往节点发', async () => {
+      const status = db.prepare("UPDATE a2a_peers SET status = ? WHERE id='peer_ab12'");
+      whileAnswering = () => status.run('disabled');
+      try {
+        const page = await read(SESSIONS.alpha);
+        assert.deepEqual([page.status, page.json.code, 'entries' in page.json], [409, 'seat_session_node_changed', false]);
+        status.run('active'); seatBusy = true;
+        const before = requests.length;
+        const said = await write('queue');
+        assert.deepEqual([said.status, said.json.code], [409, 'seat_session_node_changed']);
+        assert.deepEqual(requests.slice(before).filter(x => x.method === 'POST').map(x => x.body.mode), ['trigger']);
+      } finally { whileAnswering = undefined; seatBusy = false; status.run('active'); }
     });
     await check('node refusal preserves its code, redacts the delegate and does not send writes', async () => {
       refuse = true;

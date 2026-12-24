@@ -1,0 +1,153 @@
+/**
+ * 属主的会话页：各节点上有哪些会话，看其中一个的最近过程、对它说话、停它的当前轮。
+ *
+ * 用的就是「席位会话」那份配对（同一条凭据、同一组动作：session.list / read / prompt / stop），不另外配对。
+ * 只有启用的市场属主能用。每次等过节点或凭据库之后，把内容交出去、再往节点发之前，都按现状再核一遍人和节点。
+ * 一个节点一个请求：哪台没应答只影响它自己。会话内容只经过这里，不入库、不进日志。
+ *
+ * 清单一行的样子由 A2A-NET 定（GET /__dsh_a2a/user/sessions），别家 harness 的会话以后也报到同一处。
+ * 还没报 harness、state 的节点，按它现有的 live、status 推；没见过的 harness、state、why 原样交出去。
+ */
+import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
+import { vaultHasCredential } from '../vault-api.ts';
+import { fail, NodeDelegateService, nodeFailure, object, PROMPT_TIMEOUT_MS, type JsonObject } from './node-delegate.ts';
+import { actOnSession, SEAT_SESSION_DELEGATE, SESSION_ID, type SessionOperation } from './seat-sessions.ts';
+import type { GrantService } from './grant.ts';
+import type { PrincipalService } from './principal.ts';
+
+/** 节点一次最多给两百行，这里放宽到五百，再多的不收 */
+const MAX_ROWS = 500;
+const clip = (v: unknown, max: number): string | undefined => {
+  if (typeof v !== 'string' || !v.trim()) return undefined;
+  const chars = [...v.trim()];
+  return chars.length > max ? chars.slice(0, max).join('') + '…' : chars.join('');
+};
+/** 时刻：毫秒数，或者能认出来的时间写法 */
+const instant = (v: unknown): number | undefined => {
+  const ms = typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN;
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+};
+const webLink = (v: unknown): string | undefined => {
+  if (typeof v !== 'string' || v.length > 2000) return undefined;
+  try { return ['http:', 'https:'].includes(new URL(v).protocol) ? v : undefined; } catch { return undefined; }
+};
+const machineOf = (v: unknown): JsonObject | undefined => {
+  if (!object(v)) return undefined;
+  const id = clip(v.id, 200), name = clip(v.name, 200), seenAt = instant(v.seenAt);
+  return id || name ? { ...(id ? { id } : {}), ...(name ? { name } : {}), ...(seenAt ? { seen_at: seenAt } : {}) } : undefined;
+};
+
+/** 节点给的一行收成页面要的样子。认不出编号的、归档了的不要 */
+function rowOf(raw: unknown): JsonObject | null {
+  if (!object(raw) || typeof raw.id !== 'string' || !/^[\x21-\x7e]{1,300}$/.test(raw.id) || raw.archived === true) return null;
+  const machine = machineOf(raw.machine);
+  const waiting = Array.isArray(raw.waiting) ? raw.waiting.slice(0, 20).flatMap((x) => {
+    const what = object(x) ? clip(x.what, 500) : undefined;
+    return what ? [{ what, by: clip((x as JsonObject).by, 40), since: instant((x as JsonObject).since) }] : [];
+  }) : [];
+  const said = object(raw.said) ? clip(raw.said.text, 2000) : undefined;
+  return {
+    id: raw.id,
+    name: clip(raw.name, 200) ?? raw.id,
+    harness: clip(raw.harness, 40) ?? 'dsh',
+    // 在干活的会话一定在内存里；收起来的（live 为 false）一叫就醒，等于空着
+    state: clip(raw.state, 40) ?? (raw.live === true && raw.status === 'running' ? 'working' : 'idle'),
+    // 能在这里打开的：节点自己的 DSH 会话。别家的只有最后一句和去它自己界面的链接
+    here: !machine && SESSION_ID.test(raw.id),
+    why: clip(raw.why, 40), machine, ...(waiting.length ? { waiting } : {}),
+    ...(said ? { said: { text: said, at: instant((raw.said as JsonObject).at) } } : {}),
+    queued: Number.isSafeInteger(raw.queued) && (raw.queued as number) > 0 ? raw.queued : undefined,
+    at: instant(raw.mtimeMs), url: webLink(raw.url),
+  };
+}
+
+export class NodeSessionService extends NodeDelegateService {
+  constructor(ctx: any) {
+    super(ctx, 'nodeSessions', {
+      ...SEAT_SESSION_DELEGATE,
+      code: 'node_session',
+      blocked: 'node-session',
+      nodeChangedText: '这个节点连不上，或者登记变了，请稍后重试',
+      notFoundText: '没有登记这个节点',
+    });
+  }
+
+  /** 此刻是不是启用的属主。是就给出代办人，不是就给回给他的话 */
+  private permit(principal: string): { principal: string; display_name: string } | UserFailure {
+    const p = (this.ctx.get('principals') as PrincipalService).get(principal) as { kind?: string; status?: string; display_name?: string } | null;
+    if (!p || p.kind !== 'person' || p.status !== 'active' || !(this.ctx.get('grants') as GrantService).isOwner(principal)) {
+      return fail(403, 'node_session_owner_required', '只有市场属主能看各节点的会话');
+    }
+    return { principal, display_name: p.display_name ?? '' };
+  }
+
+  private audit<T extends UserResult<JsonObject>>(by: string, node: string, action: string, session: string | null, result: T): T {
+    console.log(JSON.stringify({ source: 'node-sessions', by, node, session, action, status: result.ok ? 200 : result.status, at: new Date().toISOString() }));
+    return result;
+  }
+
+  /** 登记着、能用的节点。各节点名片上的名字都一样，页面认地址；接没接通只看有没有那条凭据，不取出来 */
+  async nodes(principal: string): Promise<UserResult<JsonObject>> {
+    const may = this.permit(principal);
+    if ('ok' in may) return may;
+    const off = this.off();
+    if (off) return off;
+    const found = this.peers.list({ status: 'active' }).flatMap((p) => {
+      const node = this.pin({ peer_root: p.root_url, key_fingerprint: p.key_fingerprint });
+      return node ? [node] : [];
+    });
+    const nodes = await Promise.all(found.map(async (node) => ({
+      id: node.id, address: new URL(node.root_url).host,
+      paired: await vaultHasCredential(this.credentialTitle(node), node.key_fingerprint, { scope: JSON.stringify(this.spec.scope) }),
+    })));
+    return { ok: true, nodes };
+  }
+
+  /** 人、节点、名片、委托都过了，给出一个能发请求的口子 */
+  private async open(principal: string, peerId: string) {
+    const may = this.permit(principal);
+    if ('ok' in may) return may;
+    const off = this.off();
+    if (off) return off;
+    const row = this.peers.byId(peerId);
+    const node = row && this.pin({ peer_root: row.root_url, key_fingerprint: row.key_fingerprint });
+    if (!node) return this.missing();
+    if (!await this.checkCard(node)) return this.nodeChanged();
+    const stored = await this.storedDelegate(node);
+    if (!stored) return this.vaultLocked();
+    const still = () => {
+      const now = this.permit(principal);
+      return 'ok' in now ? now : this.current(node) ? undefined : this.nodeChanged();
+    };
+    const gone = still();
+    if (gone) return gone;
+    return { secret: stored.secret, still, client: (timeoutMs?: number) => this.clientFor(node, stored.delegate, may, timeoutMs) };
+  }
+
+  /** 一个节点上的会话 */
+  async sessions(principal: string, peerId: string): Promise<UserResult<JsonObject>> {
+    const list = async (): Promise<UserResult<JsonObject>> => {
+      const node = await this.open(principal, peerId);
+      if ('ok' in node) return node;
+      const listed = await node.client().sessions();
+      if (!listed.ok) return nodeFailure(listed, node.secret);
+      const gone = node.still();
+      if (gone) return gone;
+      const rows: unknown = listed.sessions;
+      if (!Array.isArray(rows)) return fail(502, 'node_session_node_response', '节点返回了无效的会话清单');
+      const sessions = rows.slice(0, MAX_ROWS).flatMap((raw) => rowOf(raw) ?? []);
+      return { ok: true, sessions, truncated: listed.truncated === true || rows.length > MAX_ROWS, machine: machineOf((listed as unknown as JsonObject).machine) };
+    };
+    return this.audit(principal, peerId, 'list', null, await list());
+  }
+
+  /** 读一页、说一句、停当前轮 */
+  async act(principal: string, peerId: string, session: string, op: SessionOperation): Promise<UserResult<JsonObject>> {
+    const run = async (): Promise<UserResult<JsonObject>> => {
+      const node = await this.open(principal, peerId);
+      if ('ok' in node) return node;
+      return actOnSession(node.client(op.kind === 'steer' || op.kind === 'queue' ? PROMPT_TIMEOUT_MS : undefined), session, op, node.secret, node.still);
+    };
+    return this.audit(principal, peerId, op.kind, session, await run());
+  }
+}

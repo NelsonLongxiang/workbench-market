@@ -20,7 +20,7 @@ export interface SeatEventWindow {
   readonly entries: readonly SeatEventEntry[];
   readonly hasMore: boolean;
   readonly revision: number;
-  readonly change: { readonly kind: 'replace' | 'prepend'; readonly entries: readonly SeatEventEntry[] };
+  readonly change: { readonly kind: 'replace' | 'prepend' | 'append'; readonly entries: readonly SeatEventEntry[] };
 }
 
 /** 一条记录占的序号段：第 i 条用 (i*SPAN, (i+1)*SPAN] */
@@ -29,8 +29,8 @@ export const SEQ_SPAN = 8;
 export function entryEvents(sessionId: string, entry: ConversationMessage): SeatEventEntry[] {
   const turn = entry.i + 1;
   const step = 1;
-  // 接口的读页结果里不一定带时间，没有就给 0
-  const time = 0;
+  // 节点不一定给时间，没有就给 0
+  const time = entry.time ?? 0;
   const id = `${sessionId}:${entry.i}`;
   const content = [{ type: 'text', text: entry.text }];
   const at = (k: number, type: string, data: Record<string, unknown>, surface = false): SeatEventEntry =>
@@ -47,7 +47,7 @@ export function entryEvents(sessionId: string, entry: ConversationMessage): Seat
   ];
 }
 
-/** 对话组件读事件的地方（上游的 `SessionEventSource`）：整窗替换＝读最新页，往前接＝读更早页 */
+/** 对话组件读事件的地方（上游的 `SessionEventSource`）：整窗替换＝重新读，往前接＝读更早页，往后接＝多出来的几条 */
 export class SeatEventSource {
   private readonly listeners = new Set<() => void>();
   private snapshot: SeatEventWindow = { entries: [], hasMore: false, revision: 0, change: { kind: 'replace', entries: [] } };
@@ -65,6 +65,10 @@ export class SeatEventSource {
 
   prepend(entries: readonly SeatEventEntry[], hasMore: boolean): void {
     this.publish([...entries, ...this.snapshot.entries], hasMore, { kind: 'prepend', entries });
+  }
+
+  append(entries: readonly SeatEventEntry[]): void {
+    this.publish([...this.snapshot.entries, ...entries], this.snapshot.hasMore, { kind: 'append', entries });
   }
 
   private publish(entries: readonly SeatEventEntry[], hasMore: boolean, change: SeatEventWindow['change']): void {

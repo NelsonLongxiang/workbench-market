@@ -517,6 +517,31 @@
       "errors": 0
     },
     {
+      "route": "/sessions",
+      "url": "/sessions",
+      "path": "/sessions",
+      "title": "会话 · 工作台市场",
+      "heading": "会话",
+      "testids": [
+        "nav-/",
+        "nav-/access",
+        "nav-/areas",
+        "nav-/cockpit",
+        "nav-/knowledge",
+        "nav-/market",
+        "nav-/team",
+        "nav-/work-items",
+        "nav-admin",
+        "sessions-problem",
+        "wm-me",
+        "wm-me-avatar",
+        "wm-me-name",
+        "wm-side",
+        "wm-top"
+      ],
+      "errors": 0
+    },
+    {
       "route": "/mcp-gateways",
       "url": "/mcp-gateways",
       "path": "/mcp-gateways",

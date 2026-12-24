@@ -41,6 +41,7 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
   /** 用户卡上的名字：有显示名用显示名，没有再退登录名（people.ts 同一个取名函数） */
   /** undefined = 还在问是谁（不写「未登录」，不先说一句否定的话）；null = 问过了，没登录 */
   const [login, setLogin] = useState<string | null | undefined>(undefined);
+  const [owner, setOwner] = useState(false);
   const [meOpen, setMeOpen] = useState(false);
   /** 能新建驾驶舱的人才看得到「+」：别人点过去只会看到一句「你只能看」。口令输入、清掉之后重问 */
   const [canCreate, setCanCreate] = useState(false);
@@ -58,7 +59,12 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
   // 接口给的不是数组（出错、被拦、形状不对）就不显示这一块，别让侧栏把整页带崩
   useEffect(() => { listCockpitsShared().then((x) => setCockpits(Array.isArray(x) ? x : null), () => setCockpits(null)); }, [admin]);
   useEffect(() => { let live = true; void canCreateCockpit().then((v) => { if (live) setCanCreate(v); }); return () => { live = false; }; }, [admin]);
-  useEffect(() => { void getAuthMe().then((m) => setLogin(m?.authenticated ? personLabel({ principal: m.login ?? '', display_name: m.display_name }) || null : null)); }, []);
+  useEffect(() => {
+    void getAuthMe().then((m) => {
+      setLogin(m?.authenticated ? personLabel({ principal: m.login ?? '', display_name: m.display_name }) || null : null);
+      setOwner(m?.roles?.some((r) => r.id === 'owner') === true);
+    });
+  }, []);
 
   const shownCockpits = cockpitDirectory(cockpits ?? [], showTestDemo);
   const groups = NAV_GROUPS.filter((g) => !g.admin && !g.hidden);
@@ -76,7 +82,7 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
         </div>}
         {groups.map((g, gi) => <nav key={g.key} aria-label={g.name}>
           {gi > 0 && <div className="wm-nav-sec">{g.name}</div>}
-          {g.pages.map((p) => <Fragment key={p.path}>
+          {g.pages.filter((p) => !p.owner || owner).map((p) => <Fragment key={p.path}>
             {p.section && <div className="wm-nav-sec">{p.section}</div>}
             <NavItem to={p.path} icon={p.icon} name={p.name} on={current?.page.path === p.path} count={p.path === '/' ? pending : null} />
           </Fragment>)}
