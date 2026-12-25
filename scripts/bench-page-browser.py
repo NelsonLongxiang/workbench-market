@@ -664,6 +664,10 @@ with sync_playwright() as p:
         off = [(c, [round(x[2]) for x in r]) for c, r in zip(cols, rows) if abs(r[0][1]) > 1 or abs(r[-1][1] + r[-1][2] - W) > 1 or any(abs(x[2] - ((W + 12) * n / sum(c) - 12)) > 1 for n, x in zip(c, r))]
         want = [[3, 3, 3, 3], [3, 3, 6], [6, 6], [3, 3, 3], [6], [12], [3, 6], [12], [4, 4], [6, 3]] if w >= 1200 else [[6, 6], [6, 6], [6, 6], [6, 6], [6, 6], [6, 6], [6], [12], [6, 6], [12], [6, 6], [6, 6]]
         check(f'{w} 宽：每一行都占满，右边不留空；正好占满的行，各块还是原来那么宽', cols == want and off == [], (cols, off))
+        if w == 1093:
+            pg.get_by_test_id('page-toc').click(); m = pg.locator('.wm-toc-menu .ant-dropdown-menu'); m.wait_for(); pg.wait_for_timeout(300)
+            low = m.evaluate('(e) => [Math.round(e.getBoundingClientRect().bottom), e.scrollHeight > e.clientHeight]'); m.get_by_test_id('page-toc-item').last.click(); pg.wait_for_timeout(200)
+            at = pg.evaluate('() => location.hash'); check('块很多、窗口又矮：目录留在窗口里自己滚，最后一条也点得到', low[0] <= h and low[1] and at == f'#b{len(SPANS) - 1}', (low, at))
     pg.set_viewport_size({'width': 1440, 'height': 900}); mode['spans'] = False
 
     print('九之二、空块只占一行')

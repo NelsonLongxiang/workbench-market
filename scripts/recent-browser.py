@@ -113,9 +113,10 @@ with sync_playwright() as p:
             asks['n'] = n; pg.evaluate("(l) => localStorage.setItem('wm.recent', JSON.stringify({ who: 'user:beta', list: l }))", long); home()
             g = pg.evaluate("""() => { const m = document.querySelector('.wm-main'), a = [...document.querySelectorAll('[data-testid=home-recent-item]')];
               return { n: a.length, full: a.every((e) => { const b = e.querySelector('b'); return b.scrollWidth <= b.clientWidth + 1 && getComputedStyle(b).textOverflow !== 'ellipsis' }), big: a.every((e) => e.getBoundingClientRect().height >= 32),
+                row: (() => { const g = a[0].parentElement.getBoundingClientRect(), top = Math.round(a[0].getBoundingClientRect().top); return Math.round(g.right - Math.max(...a.filter((e) => Math.round(e.getBoundingClientRect().top) === top).map((e) => e.getBoundingClientRect().right))); })(),
                 fits: m.scrollHeight <= m.clientHeight + 1, across: m.scrollWidth <= m.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth }; }""")
             if os.environ.get('WM_SHOT'): pg.screenshot(path=f"{os.environ['WM_SHOT']}/home-{w}-{n}.png")  # 本机看样子用，CI 不设
-            check(f'{w}×{h}，{name}，名字写全，不横向溢出' + ('，一屏放完不用滚' if n == 0 else ''), g['n'] == most and g['full'] and g['big'] and g['across'] and (n > 0 or g['fits']), g)
+            check(f'{w}×{h}，{name}，名字写全，铺满一行，不横向溢出' + ('，一屏放完不用滚' if n == 0 else ''), g['n'] == most and g['full'] and g['row'] == 0 and g['big'] and g['across'] and (n > 0 or g['fits']), g)
     asks['n'] = 0
     pg.set_viewport_size({'width': 1366, 'height': 768})
     pg.evaluate("localStorage.setItem('wm.recent', '{')"); home()
