@@ -51,7 +51,7 @@ const view = { title: '合成巡检台', views: [
     { type: 'filter-bar', fields: [{ name: 'area', kind: 'select', label: '区域', options: ['东区', '西区'] }] },
     table({ title: '同样的列', columns: ['id', 'item', 'cost'] }),
     table({ title: '其二', query: { dataset: 'checks', sort: query.sort, limit: 12 }, columns: ['id', 'item'] }),
-    table({ title: '其三', columns: ['id', 'at'] }), table({ title: '其四：标题很长的一张表，只占半行宽也要看得全，框让到下一行', span: 6, columns: ['id', 'item'] }),
+    table({ title: '其三', span: 6, columns: ['id', 'at'] }), table({ title: '其四：标题很长的一张表，只占半行宽也要看得全，框让到下一行', span: 6, columns: ['id', 'item'] }),
   ] },
   { key: 'long', title: '长表', blocks: [ // 视图里写着一页 200 行、50 张的；三个搜索筛选：包含、等于带说法、只管一张没显示全的表
     { type: 'filter-bar', fields: [{ name: 'item', kind: 'search', label: '设备' }, { name: 'state', kind: 'search', label: '状态' }, { name: 'area', kind: 'search', label: '区域' }, { name: 'day', kind: 'date', label: '计划日期' }] },
