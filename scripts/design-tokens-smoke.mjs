@@ -51,7 +51,9 @@ const WEAK = [null, [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099
 const times = (m, v) => m.map((r) => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
 const lab = (hex, eye) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return times(LAB, times(LMS, eye ? times(eye, c).map((x) => Math.min(1, Math.max(0, x))) : c).map(Math.cbrt)); };
 const apart = (a, b, eye) => { const [p, q] = [lab(a, eye), lab(b, eye)]; return 100 * Math.hypot(...p.map((x, i) => x - q[i])); };
-const order = [...(/series: \[([^\]\n]*colors\.[^\n]*)\],/.exec(readFileSync('web/src/bench-blocks/Chart.tsx', 'utf8'))?.[1] ?? '').matchAll(/colors(?:\.([\w-]+)|\['([\w-]+)'\])/g)].map((m) => m[1] ?? m[2]);
+const series = (file) => [...(/series: \[((?:[^[\]\n]|\['[\w-]+'\])*)\]/.exec(readFileSync(file, 'utf8'))?.[1] ?? '').matchAll(/colors(?:\.([\w-]+)|\['([\w-]+)'\])/g)].map((m) => m[1] ?? m[2]);
+const order = series('web/src/bench-blocks/Chart.tsx'), report = series('web/src/report-template/P0Report.tsx');
+ok('报告里的图和数据视图的图，照同一个顺序取色', report.length > 1 && report.every((color, i) => color === order[i]), `${report.join('、')}；${order.join('、')}`);
 for (const [name, colors] of [['浅色', t.colors], ['深色', t.dark.colors]]) {
   const near = order.slice(1).flatMap((b, i) => WEAK.map((eye, k) => [order[i], b, apart(colors[order[i]], colors[b], eye), k ? 8 : 15])).filter(([, , got, need]) => !(got >= need)).map(([a, b, got, need]) => `${a} 和 ${b} 只差 ${got.toFixed(1)}，要 ${need}`);
   ok(`${name}：图表 5 个系列，相邻两种颜色分得开，红绿色弱也是`, order.length === 5 && near.length === 0, `${order.join('、')}：${near.join('；')}`);

@@ -9,7 +9,7 @@
 import json, sys, urllib.request
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
-from theme_look import turn
+from theme_look import pale, turn
 
 cfg = json.load(open(sys.argv[1])); M = cfg['base']
 ok = fail = 0
@@ -21,12 +21,13 @@ with urllib.request.urlopen(M + '/api/workbenches') as r: CARDS = [w for w in js
 APP, BENCH = CARDS[0], CARDS[1]
 ENTRY = {'bench': {'slug': 'synth-theme', 'title': '合成·巡检台', 'workbench_id': BENCH['id']}, 'version': 1, 'title': '合成巡检总览', 'default_view': 'board', 'views': [{'key': 'board', 'title': '巡检看板'}]}
 BAR = {'type': 'bar', 'title': '各泵次数', 'x': 'k', 'y': 'n', 'data': {'columns': [{'name': 'k', 'type': 'text'}, {'name': 'n', 'type': 'number'}], 'rows': [{'k': '一号泵', 'n': 12}, {'k': '二号泵', 'n': 7}]}}
+LONG = {'type': 'table', 'title': '巡检记录', 'data': {'columns': [{'name': 'k', 'type': 'text', 'label': '哪一次'}], 'rows': [{'k': f'第 {i + 1} 次'} for i in range(200)]}}
 def fake(route, body): route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
 def on_bench(route):
     rest = urlparse(route.request.url).path.split('/')[4:]
     if rest == ['entry']: return fake(route, ENTRY)
     if rest == ['changes']: return fake(route, {'cursor': 'c1'})
-    fake(route, {'title': ENTRY['title'], 'version': 1, 'cursor': 'c1', 'view': {'key': 'board', 'title': '巡检看板'}, 'params': {}, 'blocks': [BAR]})
+    fake(route, {'title': ENTRY['title'], 'version': 1, 'cursor': 'c1', 'view': {'key': 'board', 'title': '巡检看板'}, 'params': {}, 'blocks': [BAR, LONG]})
 
 BACK = "(s) => { for (let e = document.querySelector(s); e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (c !== 'rgba(0, 0, 0, 0)') return c } }"
 light = lambda c: sum(int(x) for x in c[4:-1].split(', ')[:3]) / 3 if c and c.startswith('rgb(') else -1
@@ -114,6 +115,10 @@ with sync_playwright() as p:
     check('打印一律浅色：印之前已经换好、图表画全、柱子也是浅色那套，印完换回深色', paper[0] == 'light' and light(paper[1]) > 235 and paper[2] > 3000 and paper[3:] == ['0,116,102', 'dark'], paper)
     pg.emulate_media(media='print'); ink = pg.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--wm-color-text')").strip(); pg.emulate_media(media='screen')
     check('不经脚本的打印也是浅色的字', ink.upper() == '#192E44', ink)
+
+    # 表很长时页码中间收成「•••」，点一下跳五页
+    dots = pg.locator('.ant-pagination-item-ellipsis'); dots.first.wait_for(); faint = pale(pg, '.ant-pagination'); turn(pg, 'dark')
+    check('页码里的「•••」：浅色、深色都看得清', dots.count() == 1 and faint == [], (dots.count(), faint))
 
     # 嵌进来的外站页面：字和透明底是按白底做的
     pg.route(f"**/go/{APP['id']}/**", lambda r: r.fulfill(status=200, content_type='text/html', body='<!doctype html><p id=x>外站</p>'))

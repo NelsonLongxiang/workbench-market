@@ -1521,6 +1521,8 @@ body .ant-select:has(> .ant-select-clear) > .ant-select-arrow, body .ant-picker:
 body .ant-picker-dropdown .ant-picker-header button { min-width: 32px; }
 /* 日历里不在这个月的那几天也能点，字要看得清，比这个月的浅一档就够 */
 body .ant-picker-dropdown .ant-picker-cell:not(.ant-picker-cell-in-view, .ant-picker-cell-disabled) { color: var(--wm-color-text-secondary); }
+/* 页码中间的「•••」：点一下跳五页，不是停用的 */
+body .ant-pagination .ant-pagination-item-container .ant-pagination-item-ellipsis.ant-pagination-item-ellipsis { color: var(--wm-color-text-secondary); }
 /* 展开行的小方块：按钮 33 见方（方块 17，四边各让出 8），行高不变；加减号照组件库自己的转 */
 body .ant-table-wrapper .ant-table-row-expand-icon, body .ant-table-wrapper .ant-table-row-expand-icon-cell .ant-table-row-expand-icon {
   --wm-expand-line: var(--wm-color-border-strong);
